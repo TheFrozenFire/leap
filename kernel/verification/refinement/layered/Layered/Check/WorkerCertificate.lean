@@ -2,6 +2,7 @@ import Layered.Check.WorkerCalls
 import Layered.Check.CheckSoundness
 import Layered.Check.TermStep
 import Layered.Check.VerdictProvenance
+import Layered.Check.DeclDerivesCert
 
 /-! # The declaration certificate of the final successful worker attempt -/
 
@@ -12,16 +13,6 @@ open Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 
 namespace Layered.Check
-
-def DeclDerivesCert (W : World) (d : env.Decl) (value : Option U32) (thm : Bool) : Prop :=
-  ∃ (Δ : Ctx) (τ : CVal) (u : Lvl),
-    NoLocals Δ ∧
-    Δ.unsafe_ = false ∧
-    Δ.params = d.params.val ∧
-    Derives W Δ (.infer .full CEnv.empty d.ty τ) ∧
-    Derives W Δ (.whnf τ (.sort u)) ∧
-    (thm = true → u = Lvl.zero) ∧
-    (∀ v, value = some v → Derives W Δ (.checkValue true CEnv.empty v d.ty))
 
 private theorem inv_on_demand {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine}
     (hinv : Inv W G Δ en) (dl : U32) (b : limits.Budget) :

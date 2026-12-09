@@ -102,6 +102,9 @@ import SessionTheory.SigsEmb
 import Layered.Check.SigsEmbSyntax
 import Layered.Check.Stage1Bridge
 import Layered.Check.Strengthen
+import Layered.Check.StrengthenCore
+import Layered.Check.DeclDerivesCert
+import Layered.Check.TermLevelsIn
 import Layered.Check.Transaction
 import Layered.Check.TypeFormers
 import Layered.Check.ValidateAllDeps
