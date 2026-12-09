@@ -18,10 +18,10 @@ Complete stage-by-stage decomposition of `inductive.add_typed` (`Declare.lean`) 
   `Nested.replace_ctors`, `Nested.group_order`, `Nested.recursor_names`,
   `Nested.check_container_levels`, `Nested.restore`/`restore_binders`/`restore_recursor`/
   `restore_recursors`, `generate_auxiliary`);
-- §2.2 N4: zero-rank template check with local `Store::default()` (`TermNamesInUnder`,
-  `checker_phys_frame_under_bound`, `zero_rank_template_iter_frame`, `zero_rank_kahn_order_sound`,
-  `zero_rank_rewind_restores_phys` — isolating the `local_names ≥ arenaLen env.names` frame gap
-  Flag 2a-7);
+- §2.2 N4: zero-rank template check with local `Store::default()` using the name-blind half
+  `EngineTermsPhysOK` (`zero_rank_param_locals_terms_frame`, `zero_rank_kahn_order_sound`,
+  `zero_rank_rewind_restores_phys` — `input.t.rewind(t_cp)` restores global `TermNamesIn` on
+  both `Ok` and `Err`);
 - §2.2 N5–N6, S7: `check_original_ctors`, `check_occurrences`, `check_all_restored`,
   `install_inductive_metadata`, `validate_all`;
 - §§2.4–2.6: `IndStage`, `Mid`, `stage_world_agrees`, and `inductive_unsafe_block_sim`;
@@ -371,18 +371,8 @@ theorem install_rules_frame {s s' : parse.Input} {rows : U32 → Option env.Decl
 
 /-! ### §2.2 N1–N3: Nested discovery, group order, auxiliary generation, and restoration -/
 
-/-- Bound-restricted `TermNamesIn`: every node at index `< bound` (and every level in `t.u.levels`)
-references only name handles `< arenaLen names`. Used during `check_zero_rank_inner` (Flag 2a-7),
-where synthetic `local_names ≥ arenaLen names` exist only in scratch nodes at indices `≥ bound`. -/
-def TermNamesInUnder (t : term.Terms) (bound : Nat) (names : verified_arena.Arena (alloc.sync.Arc Str)) :
-    Prop :=
-  (∀ (i : Nat) (u : level_ast.Univ), arenaCell t.u.levels i = some u →
-    UnivNamesIn (arenaLen names) u) ∧
-  (∀ (i : Nat) (nd : expr_ast.Node), i < bound → arenaCell t.scope.nodes i = some nd →
-    NodeNamesIn (arenaLen names) nd)
-
 /-- `copy_levels`: substitutes universe parameter handles `ps ↦ ls` in `e`, preserving
-`TermsPhysOK`, `TermsPrefix`, and `TermNamesInUnder` (and full `TermNamesIn` when `e` uses only
+`TermsPhysOK` and `TermsPrefix` (name-blind; and full `TermNamesIn` when `e` uses only
 in-range names). -/
 theorem copy_levels_phys_frame {t t' : term.Terms} {e : U32} {ps ls : Slice U32}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
@@ -393,10 +383,10 @@ theorem copy_levels_phys_frame {t t' : term.Terms} {e : U32} {ps ls : Slice U32}
     ∀ e', r = .Ok e' → e'.val < arenaLen t'.scope.nodes := by
   sorry
 
-/-- `Nested.bind` physical frame (Flag 2a-7): `Checker::bind` only calls `Terms::abstract_range`
-and `Terms::node(Lam/Pi)`, never dereferencing `env.names` or `env.decls`. Consequently it
-preserves `TermsPhysOK`, `TermsPrefix`, and `s'.env = s.env` WITHOUT requiring global
-`TermNamesIn s.t s.env.names` (crucial inside `check_zero_rank_inner`'s template run!). -/
+/-- `Nested.bind` physical frame (name-blind half, `checker_bind_terms_phys_frame`): `Checker::bind`
+only calls `Terms::abstract_range`/`abstract_free` and `Terms::node(Lam/Pi)`, preserving
+`TermsPhysOK`, `TermsPrefix`, and `s'.env = s.env` without global `TermNamesIn` (used inside
+`check_zero_rank_inner`). -/
 theorem nested_bind_terms_frame {nst : inductive.Nested} {s s' : parse.Input}
     {e e' : U32} {lambda : Bool}
     (ht : TermsPhysOK s.t) (he : e.val < arenaLen s.t.scope.nodes)
@@ -536,20 +526,24 @@ theorem generate_auxiliary_sim {s s' : parse.Input} {rows : U32 → Option env.D
     ∃ rows', ArenasExtend s s' ∧ RepPhysFailed s' rows' := by
   sorry
 
-/-! ### §2.2 N4: Zero-rank check with local default store (`c34cd01426`, Flag 2a-7) -/
+/-! ### §2.2 N4: Zero-rank check under name-blind `EngineTermsPhysOK` (`stateful-layer-m3-inductive.md` §2.4) -/
 
-/-- N4.1 (Flag 2a-7): `Checker` frame under `TermNamesInUnder t bound env.names`.
-When `check_zero_rank_inner` runs iteration `g ≥ 1`, scratch nodes from earlier iterations
-`g' < g` sit at indices `≥ bound` carrying synthetic `local_names ≥ arenaLen env.names`, so
-global `TermNamesIn` fails. Because `k_inds[0].d.ty` and all rows of `env.decls` live `< bound`,
-every node reached by `Checker` (`param_locals`) has in-range names, preserving `TermsPhysOK`,
-`TermsPrefix`, and `TermNamesInUnder t' bound env.names`. -/
-theorem checker_phys_frame_under_bound {t t' : term.Terms} {ev : env.Environment}
-    {bound : Nat} {rows : U32 → Option env.Decl}
-    (ht : TermsPhysOK t) (hunder : TermNamesInUnder t bound ev.names)
-    (hpre : TermsPrefix t t') (ht' : TermsPhysOK t')
-    (hbound : bound ≤ arenaLen t.scope.nodes) :
-    TermNamesInUnder t' bound ev.names := by
+/-- N4.1: Name-blind `param_locals` frame inside `Nested::new_template` (`check_zero_rank_inner`).
+Because `Nested::new_template` mints synthetic out-of-table auxiliary names counted down from
+`u32::MAX` and `replace_ctors` stores `Node::Const` nodes with them in `input.t`, global
+`TermNamesIn` (and `EngineNamesOK`) is false across groups `g ≥ 1` until `input.t.rewind(t_cp)`.
+`param_locals` runs `Checker::pi`, `Checker::checked_local`, and `Terms::subst` under the
+name-blind half `EngineTermsPhysOK` (`checker_with_safety_terms_phys_ok`,
+`checker_pi_terms_phys_frame`, `checker_checked_local_terms_phys_frame`), preserving
+`EngineTermsPhysOK` and `TermsPrefix` across every group `g` and every parameter `np` with zero
+`TermNamesIn` premise. -/
+theorem zero_rank_param_locals_terms_frame {ck ck' : check.Checker}
+    {ty : U32} {np : Usize}
+    {r : core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic)}
+    (hp : EngineTermsPhysOK ck.en) (hty : ty.val < arenaLen ck.en.t.scope.nodes)
+    (hcall : inductive.param_locals ck ty np = .ok (r, ck')) :
+    EngineTermsPhysOK ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
+    (∀ ps, r = .Ok ps → ∀ p ∈ ps.val, p.val < arenaLen ck'.en.t.scope.nodes) := by
   sorry
 
 /-- N4.2: Kahn topological sort soundness for R4 (`check_zero_rank_inner` and `group_order`):
