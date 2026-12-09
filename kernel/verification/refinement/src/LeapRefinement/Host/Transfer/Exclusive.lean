@@ -126,7 +126,7 @@ theorem hasTransfer_bind {α β : Type} {first : Result α} {next : α → Resul
     HasTransfer (f.bind g).implementation.core (first >>= next) := by
   intro q out rest h hq
   obtain ⟨⟨a, mid⟩, h1, h2⟩ := bind_eq_ok h
-  obtain ⟨used, rfl, -⟩ := f.implementation.factors.recover _ a mid h1
+  obtain ⟨used, rfl, -⟩ := f.implementation.recovers _ a mid h1
   rw [hf _ a mid h1 hq, bind_tc_ok]
   exact hg a mid out rest h2 hq.of_suffix
 
@@ -142,7 +142,7 @@ theorem hasTransfer_iterate {S R : Type} {step : S → Result (Sum R S)}
     partial_induct repeatCore
     intro loop ih s q out rest h hq
     obtain ⟨⟨action, mid⟩, taken, h⟩ := bind_eq_ok h
-    obtain ⟨used, rfl, -⟩ := (round s).implementation.factors.recover _ action mid taken
+    obtain ⟨used, rfl, -⟩ := (round s).implementation.recovers _ action mid taken
     have hs := hround s _ action mid taken hq
     cases action with
     | inl v =>
@@ -153,6 +153,23 @@ theorem hasTransfer_iterate {S R : Type} {step : S → Result (Sum R S)}
       exact ih next mid out rest h hq.of_suffix
   intro q out rest h hq
   exact (returns out).2 (key start q out rest h hq)
+
+/-- Prefix-consuming contract recovery (`RecoversOn SiteContractOK`) implies `HasTransfer`. -/
+theorem hasTransfer_of_recoversOn {α : Type} {core : Core signature α} {source : Result α}
+    (h : RecoversOn SiteContractOK source core) : HasTransfer core source := by
+  intro q out rest hrun hq
+  obtain ⟨used, rfl, hrec⟩ := h q out rest hrun
+  exact hrec (fun r hr => hq r (List.mem_append_left rest hr))
+
+/-- Mutual/general recursion transfer: if every member's local `MBody` recovers `target i x`
+under `SiteContractOK`, then `BodyImplementation.mutual members i₀ x₀` transfers to `target i₀ x₀`. -/
+theorem hasTransfer_mutual {I : Type} {In Out : I → Type}
+    {target : ∀ i, In i → Result (Out i)}
+    (members : ∀ i (x : In i), MBodyImpl target (target i x))
+    (hrec : ∀ i x, MBodyRecovers SiteContractOK target (target i x) (members i x).body)
+    (i₀ : I) (x₀ : In i₀) :
+    HasTransfer (BodyImplementation.mutual members i₀ x₀).implementation.core (target i₀ x₀) :=
+  hasTransfer_of_recoversOn (Body.mutual_recovers (fun i x => (members i x).body) hrec i₀ x₀)
 
 /-- A body implementation transfers to the source it implements. -/
 def Transfers {α : Type} {original : Result α} (b : BodyImplementation original) : Prop :=

@@ -26,38 +26,23 @@ def repeatCore (step : S → Core σ (Sum R S)) (state : S) (q : Cursor σ) : Re
   | .inr next => repeatCore step next rest
 partial_fixpoint
 
-theorem repeat_factors {step : S → Result (Sum R S)} {body : S → Core σ (Sum R S)}
-    (hf : ∀ s, Factors call (step s) (body s)) (s : S) :
-    Factors call (repeatSource step s) (repeatCore body s) := by
-  constructor
-  · revert s
-    partial_induct repeatSource
-    intro loop ih s out h
-    obtain ⟨action, taken, h⟩ := bind_eq_ok h
-    obtain ⟨first, mf, replay⟩ := (hf s).replay action taken
-    cases action with
-    | inl v =>
-      cases Result.ok_injective h
-      exact ⟨first, mf, fun tickets i rest => by rw [repeatCore, replay, bind_ok]; rfl⟩
-    | inr next =>
-      obtain ⟨later, ml, tailReplay⟩ := ih next out h
-      refine ⟨first ++ later, fun r m => (List.mem_append.mp m).elim (mf r) (ml r), ?_⟩
-      intro tickets i rest
-      rw [repeatCore, reticket_append, List.append_assoc, replay, bind_ok]
-      exact tailReplay tickets (i + first.length) rest
-  · revert s
-    partial_induct repeatCore
-    intro loop ih s q out rest h
-    obtain ⟨⟨action, mid⟩, taken, h⟩ := bind_eq_ok h
-    obtain ⟨first, rfl, recover⟩ := (hf s).recover q action mid taken
-    cases action with
-    | inl v =>
-      cases Result.ok_injective h
-      exact ⟨first, rfl, fun m => by rw [repeatSource, recover m, bind_ok]⟩
-    | inr next =>
-      obtain ⟨later, rfl, tailRecover⟩ := ih next mid out rest h
-      refine ⟨first ++ later, (List.append_assoc ..).symm, fun m => ?_⟩
-      rw [repeatSource, recover (fun r mem => m r (List.mem_append_left _ mem)), bind_ok]
-      exact tailRecover (fun r mem => m r (List.mem_append_right _ mem))
+theorem repeat_recovers {P : ReplyAt σ → Prop} {step : S → Result (Sum R S)}
+    {body : S → Core σ (Sum R S)}
+    (hf : ∀ s, RecoversOn P (step s) (body s)) (s : S) :
+    RecoversOn P (repeatSource step s) (repeatCore body s) := by
+  revert s
+  partial_induct repeatCore
+  intro loop ih s q out rest h
+  obtain ⟨⟨action, mid⟩, taken, h⟩ := bind_eq_ok h
+  obtain ⟨first, rfl, recover⟩ := hf s q action mid taken
+  cases action with
+  | inl v =>
+    cases Result.ok_injective h
+    exact ⟨first, rfl, fun m => by rw [repeatSource, recover m, bind_ok]⟩
+  | inr next =>
+    obtain ⟨later, rfl, tailRecover⟩ := ih next mid out rest h
+    refine ⟨first ++ later, (List.append_assoc ..).symm, fun m => ?_⟩
+    rw [repeatSource, recover (fun r mem => m r (List.mem_append_left _ mem)), bind_ok]
+    exact tailRecover (fun r mem => m r (List.mem_append_right _ mem))
 
 end Leap.Host

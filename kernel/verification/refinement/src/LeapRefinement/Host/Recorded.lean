@@ -90,90 +90,114 @@ theorem reticket_append (tickets : Nat → Nat) (i : Nat) (xs ys : Cursor σ) :
   | nil => simp [reticket]
   | cons x xs ih => simp [reticket, ih, Nat.add_assoc, Nat.add_comm]
 
-/-- Any returning source path can be replayed with an arbitrary suffix. Conversely,
-a returning core consumes a prefix, whose agreement suffices to recover the source result. -/
-structure Factors (call : (k : σ.Site) → σ.Arg k → Result (σ.Reply k))
-    (original : Result α) (core : Core σ α) : Prop where
-  replay : ∀ x, original = ok x → ∃ used, Matches call used ∧
-    ∀ tickets i rest, core (reticket tickets i used ++ rest) = ok (x, rest)
-  recover : ∀ q x rest, core q = ok (x, rest) →
-    ∃ used, q = used ++ rest ∧ (Matches call used → original = ok x)
+/-- Every consumed reply satisfies the per-reply predicate `P`. -/
+def AllReplies (P : ReplyAt σ → Prop) (used : Cursor σ) : Prop :=
+  ∀ r ∈ used, P r
+
+/-- Every returning execution of `core` consumes a prefix `used` of the cursor such that
+`AllReplies P used → original = ok x`. Specializes to `Recovers` when `P` is `call` agreement,
+and to contract-indexed body transfer when `P` is the site contract predicate. -/
+def RecoversOn (P : ReplyAt σ → Prop) (original : Result α) (core : Core σ α) : Prop :=
+  ∀ q x rest, core q = ok (x, rest) →
+    ∃ used, q = used ++ rest ∧ (AllReplies P used → original = ok x)
+
+/-- Every returning execution of `core` consumes a prefix whose agreement with `call` suffices
+to recover `original = ok x`. -/
+abbrev Recovers (call : (k : σ.Site) → σ.Arg k → Result (σ.Reply k))
+    (original : Result α) (core : Core σ α) : Prop :=
+  RecoversOn (fun r => call r.site r.arg = ok r.val) original core
+
+theorem RecoversOn.liftCore {P : ReplyAt σ → Prop} (f : Result α) :
+    RecoversOn P f (liftCore f) := by
+  intro q x rest h
+  obtain ⟨v, hv, eq⟩ := bind_eq_ok h
+  cases Result.ok_injective eq
+  exact ⟨[], rfl, fun _ => hv⟩
+
+theorem RecoversOn.takeReply {P : ReplyAt σ → Prop} (k : σ.Site) (a : σ.Arg k)
+    {original : Result (σ.Reply k)} (h : ∀ x t, P ⟨k, a, x, t⟩ → original = ok x) :
+    RecoversOn P original (takeReply k a) := by
+  intro q x rest hq
+  obtain ⟨t, rfl⟩ := (takeReply_ok_iff ..).1 hq
+  exact ⟨[⟨k, a, x, t⟩], rfl, fun m => h x t (m _ (List.mem_singleton_self _))⟩
+
+theorem RecoversOn.bind {P : ReplyAt σ → Prop} {f : Result α} {g : α → Result β}
+    {fc : Core σ α} {gc : α → Core σ β}
+    (hf : RecoversOn P f fc) (hg : ∀ x, RecoversOn P (g x) (gc x)) :
+    RecoversOn P (f >>= g) (bindCore fc gc) := by
+  intro q y rest h
+  obtain ⟨⟨x, mid⟩, hx, hy⟩ := bind_eq_ok h
+  obtain ⟨left, rfl, hl⟩ := hf q x mid hx
+  obtain ⟨right, rfl, hr⟩ := hg x mid y rest hy
+  refine ⟨left ++ right, (List.append_assoc ..).symm, fun m => ?_⟩
+  change Std.bind f g = ok y
+  rw [hl (fun r mem => m r (List.mem_append_left _ mem)), bind_ok]
+  exact hr (fun r mem => m r (List.mem_append_right _ mem))
+
+theorem RecoversOn.of_eq {P : ReplyAt σ → Prop} {o₁ o₂ : Result α} {core : Core σ α}
+    (h : o₁ = o₂) (hr : RecoversOn P o₂ core) : RecoversOn P o₁ core :=
+  h ▸ hr
+
+theorem RecoversOn.mono {P Q : ReplyAt σ → Prop} {original : Result α} {core : Core σ α}
+    (hpq : ∀ r, Q r → P r) (h : RecoversOn P original core) : RecoversOn Q original core := by
+  intro q x rest hq
+  obtain ⟨used, eq, rec⟩ := h q x rest hq
+  exact ⟨used, eq, fun m => rec (fun r hr => hpq r (m r hr))⟩
 
 variable {call : (k : σ.Site) → σ.Arg k → Result (σ.Reply k)}
 
-theorem Factors.liftCore (f : Result α) : Factors call f (liftCore f) where
-  replay x hx := ⟨[], by simp [Matches], by simp [reticket, Leap.Host.liftCore, hx, bind_ok]⟩
-  recover q x rest h := by
-    obtain ⟨v, hv, eq⟩ := bind_eq_ok h
-    cases Result.ok_injective eq
-    exact ⟨[], rfl, fun _ => hv⟩
+theorem Recovers.liftCore (f : Result α) : Recovers call f (liftCore f) :=
+  RecoversOn.liftCore f
 
-theorem Factors.takeReply (k : σ.Site) (a : σ.Arg k) :
-    Factors call (call k a) (takeReply k a) where
-  replay x hx := by
-    refine ⟨[⟨k, a, x, 0⟩], ?_, fun tickets i _ => (takeReply_ok_iff ..).2 ⟨tickets i, rfl⟩⟩
-    simpa [Matches] using hx
-  recover q x rest h := by
-    obtain ⟨t, rfl⟩ := (takeReply_ok_iff ..).1 h
-    exact ⟨[⟨k, a, x, t⟩], rfl, fun m => m _ (List.mem_singleton_self _)⟩
+theorem Recovers.takeReply (k : σ.Site) (a : σ.Arg k) :
+    Recovers call (call k a) (takeReply k a) :=
+  RecoversOn.takeReply k a (fun _ _ h => h)
 
-theorem Factors.bind {f : Result α} {g : α → Result β} {fc : Core σ α} {gc : α → Core σ β}
-    (hf : Factors call f fc) (hg : ∀ x, Factors call (g x) (gc x)) :
-    Factors call (f >>= g) (bindCore fc gc) where
-  replay y h := by
-    obtain ⟨x, hx, hy⟩ := bind_eq_ok h
-    obtain ⟨left, ml, hl⟩ := hf.replay x hx
-    obtain ⟨right, mr, hr⟩ := (hg x).replay y hy
-    refine ⟨left ++ right, ?_, fun tickets i rest => ?_⟩
-    · intro r mem
-      exact (List.mem_append.mp mem).elim (ml r) (mr r)
-    · simp only [reticket_append, List.append_assoc, bindCore, hl, bind_ok]
-      exact hr tickets (i + left.length) rest
-  recover q y rest h := by
-    obtain ⟨⟨x, mid⟩, hx, hy⟩ := bind_eq_ok h
-    obtain ⟨left, rfl, hl⟩ := hf.recover q x mid hx
-    obtain ⟨right, rfl, hr⟩ := (hg x).recover mid y rest hy
-    refine ⟨left ++ right, (List.append_assoc ..).symm, fun m => ?_⟩
-    change Std.bind f g = ok y
-    rw [hl (fun r mem => m r (List.mem_append_left _ mem)), bind_ok]
-    exact hr (fun r mem => m r (List.mem_append_right _ mem))
+theorem Recovers.bind {f : Result α} {g : α → Result β} {fc : Core σ α} {gc : α → Core σ β}
+    (hf : Recovers call f fc) (hg : ∀ x, Recovers call (g x) (gc x)) :
+    Recovers call (f >>= g) (bindCore fc gc) :=
+  RecoversOn.bind hf hg
 
 /-- Paired interpretations of a nonrecursive body. The source projection lets Lean check
 the generated bind tree against the extracted declaration by definitional equality. -/
 structure Equation (call : (k : σ.Site) → σ.Arg k → Result (σ.Reply k)) (α : Type) where
   source : Result α
   core : Core σ α
-  factors : Factors call source core
+  recovers : Recovers call source core
 
 /-- A callee implementation indexed by its concrete extracted source expression. -/
 structure Implementation (call : (k : σ.Site) → σ.Arg k → Result (σ.Reply k))
     (original : Result α) where
   core : Core σ α
-  factors : Factors call original core
+  recovers : Recovers call original core
 
 def Implementation.lift (f : Result α) : Implementation call f :=
-  ⟨liftCore f, .liftCore f⟩
+  ⟨liftCore f, Recovers.liftCore f⟩
 
 noncomputable def Implementation.read (k : σ.Site) (a : σ.Arg k) : Implementation call (call k a) :=
-  ⟨takeReply k a, .takeReply k a⟩
+  ⟨takeReply k a, Recovers.takeReply k a⟩
 
 def Implementation.bind {f : Result α} {g : α → Result β} (fc : Implementation call f)
     (gc : ∀ x, Implementation call (g x)) : Implementation call (f >>= g) :=
-  ⟨bindCore fc.core (fun x => (gc x).core), fc.factors.bind (fun x => (gc x).factors)⟩
+  ⟨bindCore fc.core (fun x => (gc x).core), Recovers.bind fc.recovers (fun x => (gc x).recovers)⟩
+
+def Implementation.of_eq {o₁ o₂ : Result α} (h : o₁ = o₂) (f : Implementation call o₂) :
+    Implementation call o₁ :=
+  ⟨f.core, h ▸ f.recovers⟩
 
 def Implementation.equation {original : Result α} (f : Implementation call original) :
-    Equation call α := ⟨original, f.core, f.factors⟩
+    Equation call α := ⟨original, f.core, f.recovers⟩
 
 def Equation.lift (f : Result α) : Equation call α :=
-  ⟨f, liftCore f, .liftCore f⟩
+  ⟨f, liftCore f, Recovers.liftCore f⟩
 
 noncomputable def Equation.read (k : σ.Site) (a : σ.Arg k) : Equation call (σ.Reply k) :=
-  ⟨call k a, takeReply k a, .takeReply k a⟩
+  ⟨call k a, takeReply k a, Recovers.takeReply k a⟩
 
 instance : Monad (Equation call) where
   pure x := .lift (ok x)
   bind f g := ⟨f.source >>= fun x => (g x).source,
-    bindCore f.core (fun x => (g x).core), f.factors.bind (fun x => (g x).factors)⟩
+    bindCore f.core (fun x => (g x).core), Recovers.bind f.recovers (fun x => (g x).recovers)⟩
 
 instance : MonadLift Result (Equation call) := ⟨Equation.lift⟩
 

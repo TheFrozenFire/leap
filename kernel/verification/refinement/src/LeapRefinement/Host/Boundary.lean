@@ -312,17 +312,12 @@ theorem stepGraph_iff_retained (st : HostState) (ev : CallEvent) :
     · rintro ⟨⟨inp, inp'⟩, ⟨h0, rest⟩, eq⟩
       exact ⟨inp, inp', h0, eq, rest⟩
 
-theorem sourceEq_iff_bodyEq (ev : CallEvent) (w : ArmWitness ev.call) :
-    SourceEq ev w ↔ ∃ received : Cursor signature, Matches sourceCall received ∧ BodyEq ev w received := by
+theorem sourceEq_of_bodyEq (ev : CallEvent) (w : ArmWitness ev.call)
+    {received : Cursor signature} (hm : Matches sourceCall received)
+    (h : BodyEq ev w received) : SourceEq ev w := by
   let arm := armEquation ev w
-  constructor
-  · intro h
-    obtain ⟨used, hm, replay⟩ := arm.body.factors.replay arm.value h
-    exact ⟨reticket (fun _ => 0) 0 used, (matches_reticket ..).2 hm,
-      by simpa [BodyEq, arm] using replay (fun _ => 0) 0 []⟩
-  · rintro ⟨received, hm, h⟩
-    obtain ⟨used, eq, recover⟩ := arm.body.factors.recover received arm.value [] h
-    apply recover
-    simpa [eq] using hm
+  obtain ⟨used, eq, recover⟩ := arm.body.recovers received arm.value [] h
+  apply recover
+  simpa [eq] using hm
 
 end Leap.EndStatement
