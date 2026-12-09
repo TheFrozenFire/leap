@@ -4,6 +4,7 @@ import Layered.Terms.MetaCell
 import Layered.Nbe.Physical.InitEngine
 import Layered.Nbe.Sound.DerivesSound
 import Layered.Check.RowNodesCongr
+import Layered.Check.RenameCtx
 
 /-!
 # Native Arithmetic Verifier Bridge — Core State, Builders, and `holds → ClosedCheck`
@@ -656,14 +657,188 @@ theorem VRead.mono {L : LogicalWorld} {v w : native.Verifier} {g : GenContextC} 
     fun c hc => cfootprint_of_vext (hct c (cTermNames_of_denotes hn hc hden)) hext,
     ExprDenotes.mono_nodes hn hden, ExprProjTeleOK.mono_nodes hn hpt, hty⟩
 
+/-! ### Weakening a reading by one placeholder -/
+
+private theorem exprDenotes_raw {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
+    {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as} {B : BindingTable E pre}
+    {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
+    {ps : List U32} {hnd : ps.Nodup} {n m : Nat} {Ξ : LocalTele ζ ps.length n m}
+    {φ : U32 → Option (Var n)} {e : U32} {t : Expr ζ ps.length n}
+    (h : ExprDenotes E K B nodes levels ps hnd Ξ φ e t) : ∃ r, RawTermDenotes nodes e r := by
+  induction h with
+  | bound _ hc => exact ⟨_, .bound hc⟩
+  | free hc _ => exact ⟨_, .free hc⟩
+  | sort hc _ => exact ⟨_, .sort hc⟩
+  | const hc _ _ _ _ => exact ⟨_, .const hc⟩
+  | app hc _ _ ih1 ih2 =>
+    obtain ⟨r1, h1⟩ := ih1; obtain ⟨r2, h2⟩ := ih2; exact ⟨_, .app hc h1 h2⟩
+  | lam hc _ _ ih1 ih2 =>
+    obtain ⟨r1, h1⟩ := ih1; obtain ⟨r2, h2⟩ := ih2; exact ⟨_, .lam hc h1 h2⟩
+  | pi hc _ _ ih1 ih2 =>
+    obtain ⟨r1, h1⟩ := ih1; obtain ⟨r2, h2⟩ := ih2; exact ⟨_, .pi hc h1 h2⟩
+  | letE hc _ _ _ ih1 ih2 ih3 =>
+    obtain ⟨r1, h1⟩ := ih1; obtain ⟨r2, h2⟩ := ih2; obtain ⟨r3, h3⟩ := ih3
+    exact ⟨_, .letE hc h1 h2 h3⟩
+  | natLit hc _ => exact ⟨_, .natLit hc⟩
+  | strLit hc _ => exact ⟨_, .strLit hc⟩
+  | proj hc _ _ _ _ _ _ _ _ _ _ ih => obtain ⟨r, hr⟩ := ih; exact ⟨_, .proj hc hr⟩
+
+/-- A handle that avoids every bound index from `k` on decodes with loose indices below `k`. -/
+private theorem maxBound_le_of_avoids {W : Layered.Nbe.World} {nodes : Nat → Option expr_ast.Node}
+    (hW : ∀ e, W.node e = nodes e.val) {e : U32} {r : RawTerm} (hr : RawTermDenotes nodes e r) :
+    ∀ k, (∀ i, k ≤ i → Avoids W e i) → r.maxBound ≤ k := by
+  induction hr with
+  | @bound e idx hc =>
+    intro k hk
+    simp only [RawTerm.maxBound]
+    by_contra hlt
+    have h := hk idx.val (by omega)
+    cases h <;> simp_all
+  | free _ | sort _ | const _ | natLit _ | strLit _ => intro k _; simp [RawTerm.maxBound]
+  | @app e f a rf ra hc _ _ ih1 ih2 =>
+    intro k hk
+    have hav : ∀ i, k ≤ i → Avoids W f i ∧ Avoids W a i := fun i hi => by
+      have h := hk i hi; cases h <;> simp_all
+    simp only [RawTerm.maxBound]
+    exact Nat.max_le.mpr ⟨ih1 k (fun i hi => (hav i hi).1), ih2 k (fun i hi => (hav i hi).2)⟩
+  | @lam e t b rt rb hc _ _ ih1 ih2 =>
+    intro k hk
+    have hav : ∀ i, k ≤ i → Avoids W t i ∧ Avoids W b (i + 1) := fun i hi => by
+      have h := hk i hi; cases h <;> simp_all
+    have h2 := ih2 (k + 1) fun i hi => by
+      obtain ⟨j, rfl⟩ : ∃ j, i = j + 1 := ⟨i - 1, by omega⟩
+      exact (hav j (by omega)).2
+    simp only [RawTerm.maxBound]
+    exact Nat.max_le.mpr ⟨ih1 k (fun i hi => (hav i hi).1), by omega⟩
+  | @pi e t b rt rb hc _ _ ih1 ih2 =>
+    intro k hk
+    have hav : ∀ i, k ≤ i → Avoids W t i ∧ Avoids W b (i + 1) := fun i hi => by
+      have h := hk i hi; cases h <;> simp_all
+    have h2 := ih2 (k + 1) fun i hi => by
+      obtain ⟨j, rfl⟩ : ∃ j, i = j + 1 := ⟨i - 1, by omega⟩
+      exact (hav j (by omega)).2
+    simp only [RawTerm.maxBound]
+    exact Nat.max_le.mpr ⟨ih1 k (fun i hi => (hav i hi).1), by omega⟩
+  | @letE e t v b rt rv rb hc _ _ _ ih1 ih2 ih3 =>
+    intro k hk
+    have hav : ∀ i, k ≤ i → Avoids W t i ∧ Avoids W v i ∧ Avoids W b (i + 1) := fun i hi => by
+      have h := hk i hi; cases h <;> simp_all
+    have h3 := ih3 (k + 1) fun i hi => by
+      obtain ⟨j, rfl⟩ : ∃ j, i = j + 1 := ⟨i - 1, by omega⟩
+      exact (hav j (by omega)).2.2
+    simp only [RawTerm.maxBound]
+    exact Nat.max_le.mpr ⟨ih1 k (fun i hi => (hav i hi).1),
+      Nat.max_le.mpr ⟨ih2 k (fun i hi => (hav i hi).2.1), by omega⟩⟩
+  | @proj e nm idx s rs hc _ ih =>
+    intro k hk
+    have hav : ∀ i, k ≤ i → Avoids W s i := fun i hi => by
+      have h := hk i hi; cases h <;> simp_all
+    simp only [RawTerm.maxBound]
+    exact ih k hav
+
+private theorem localTeleOfCtx_letSubst {ζ : Sigs} {ℓ : Nat} :
+    ∀ {k : Nat} (Γ : Metalean.Ctx ζ ℓ 0 k), (localTeleOfCtx Γ).letSubst = Subst.id
+  | 0, .nil => funext fun v => v.elim0
+  | _ + 1, .snoc Γ _ => by
+    simp only [localTeleOfCtx, LocalTele.letSubst, localTeleOfCtx_letSubst Γ, Subst.lift_id]
+
+private theorem localTeleOfCtx_toCtx {ζ : Sigs} {ℓ : Nat} :
+    ∀ {k : Nat} (Γ : Metalean.Ctx ζ ℓ 0 k), (localTeleOfCtx Γ).toCtx = Γ
+  | 0, .nil => rfl
+  | _ + 1, .snoc Γ _ => by
+    simp only [localTeleOfCtx, LocalTele.toCtx, localTeleOfCtx_letSubst, Expr.subst_id, localTeleOfCtx_toCtx Γ]
+
+private theorem placeholderMap_append {p : U32} :
+    ∀ {ps : List U32} {q : U32} {v : Var ps.length}, placeholderMap ps q = some v →
+      placeholderMap (ps ++ [p]) q = some ⟨v.val, by simp⟩
+  | [], _, _, h => by simp [placeholderMap] at h
+  | a :: ps, q, v, h => by
+    change placeholderMap (a :: (ps ++ [p])) q = _
+    unfold placeholderMap at h ⊢
+    by_cases hq : q = a
+    · subst hq
+      simp only [↓reduceIte, Option.some.injEq] at h ⊢
+      subst h; rfl
+    · simp only [hq, ↓reduceIte] at h ⊢
+      obtain ⟨w, hw, rfl⟩ := Option.map_eq_some_iff.mp h
+      rw [placeholderMap_append hw]; rfl
+
+private theorem rename_succ_heq {ζ : Sigs} {ℓ n m : Nat} (hm : n + 1 = m) (e : Expr ζ ℓ n) :
+    HEq (e.rename (fun v : Fin n => (⟨v.val, by omega⟩ : Fin m))) e.wk := by
+  subst hm
+  apply heq_of_eq
+  simp only [Expr.wk, Expr.wkFrom]
+  congr 1
+  funext v
+  exact Fin.ext (by simp [Ren.wkFrom, Fin.castSucc])
+
+private theorem snoc_substWF_heq {ζ : Sigs} {ℓ n m : Nat} {E : Env ζ} (hm : n + 1 = m)
+    {Γ : Metalean.Ctx ζ ℓ 0 n} {D : Expr ζ ℓ n} {Γ' : Metalean.Ctx ζ ℓ 0 m}
+    (hΓ' : HEq Γ' (Γ.snoc D)) (hok : E[Γ] ⊢ ok) :
+    E[Γ'] ⊢ (fun v : Fin n => (Expr.var ⟨v.val, by omega⟩ : Expr ζ ℓ m)) ⊣ Γ := by
+  subst hm
+  obtain rfl := eq_of_heq hΓ'
+  convert SubstWF.wk D hok using 1
+  funext v
+  simp [Subst.wk]; rfl
+
+private theorem snoc_typing_heq {ζ : Sigs} {ℓ n m : Nat} {E : Env ζ} (hm : n + 1 = m)
+    {Γ : Metalean.Ctx ζ ℓ 0 n} {D e T : Expr ζ ℓ n} {Γ' : Metalean.Ctx ζ ℓ 0 m} {e' T' : Expr ζ ℓ m}
+    (hΓ' : HEq Γ' (Γ.snoc D)) (he' : HEq e' e.wk) (hT' : HEq T' T.wk) (h : E[Γ] ⊢ e : T) :
+    E[Γ'] ⊢ e' : T' := by
+  subst hm
+  obtain rfl := eq_of_heq hΓ'
+  obtain rfl := eq_of_heq he'
+  obtain rfl := eq_of_heq hT'
+  exact Defeq.wk D h
+
+private theorem VRead.wk_heq {L : LogicalWorld} {v : native.Verifier} {g : GenContextC} {K₀ : U32 → Prop}
+    {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length} {p : U32}
+    {D : Expr L.ζ 0 ps.length} {e : U32} {E_e : Expr L.ζ 0 ps.length}
+    (h : VRead L v g K₀ ps Γ e E_e) (hfresh : p ∉ ps) (hp : p.val < v.next.val)
+    (hok : L.E[(localTeleOfCtx Γ).toCtx] ⊢ ok)
+    {Γ' : Metalean.Ctx L.ζ 0 0 (ps ++ [p]).length} {E' : Expr L.ζ 0 (ps ++ [p]).length}
+    (hΓ' : HEq Γ' (Γ.snoc D)) (hE' : HEq E' E_e.wk) :
+    VRead L v g K₀ (ps ++ [p]) Γ' e E' := by
+  obtain ⟨hnd, hlt, hav, hct, hden, hpt, ⟨T, hty⟩⟩ := h
+  obtain ⟨r, hr⟩ := exprDenotes_raw hden
+  have hmb : r.maxBound ≤ 0 :=
+    maxBound_le_of_avoids (W := natFreeWorld v.en.t v.en.env v.en.known) (fun _ => rfl) hr 0 (fun i _ => hav i)
+  have hm : ps.length + 1 = (ps ++ [p]).length := by simp
+  rw [localTeleOfCtx_toCtx, localTeleOfCtx_letSubst, Expr.subst_id] at hty
+  rw [localTeleOfCtx_toCtx] at hok
+  obtain rfl : E' = E_e.rename (fun v => ⟨v.val, by omega⟩) :=
+    eq_of_heq (hE'.trans (rename_succ_heq hm E_e).symm)
+  refine ⟨?_, fun q hq => ?_, hav, hct, ?_⟩
+  · simp only [List.nodup_append, hnd, List.nodup_singleton, true_and]
+    simp only [List.mem_singleton]
+    exact fun a ha b hb => hb ▸ fun h => hfresh (h ▸ ha)
+  · simp only [List.mem_append, List.mem_singleton] at hq
+    rcases hq with hq | rfl
+    · exact hlt q hq
+    · exact hp
+  obtain ⟨hden', hpt'⟩ := Layered.Check.exprDenotes_rename_ctx hden hpt (localTeleOfCtx Γ')
+    (placeholderMap (ps ++ [p]))
+    (fun v => ⟨v.val, by omega⟩) (fun v => .var ⟨v.val, by omega⟩) 0 r hr hmb (Nat.zero_le _) (Nat.zero_le _)
+    (fun _ hi => absurd hi (Nat.not_lt_zero _)) (fun _ _ hv => placeholderMap_append hv)
+    (fun v => by simp [localTeleOfCtx_letSubst, Expr.subst, Subst.id])
+    (by rw [localTeleOfCtx_toCtx, localTeleOfCtx_toCtx]; exact snoc_substWF_heq hm hΓ' hok)
+    (by rw [localTeleOfCtx_toCtx]; exact hok)
+    ⟨T, by rw [localTeleOfCtx_toCtx, localTeleOfCtx_letSubst, Expr.subst_id]; exact hty⟩
+  refine ⟨hden', hpt', ⟨T.rename (fun v => ⟨v.val, by omega⟩), ?_⟩⟩
+  rw [localTeleOfCtx_toCtx, localTeleOfCtx_letSubst, Expr.subst_id]
+  exact snoc_typing_heq hm hΓ' (rename_succ_heq hm E_e) (rename_succ_heq hm T) hty
+
 theorem VRead.wk {L : LogicalWorld} {v : native.Verifier} {g : GenContextC} {K₀ : U32 → Prop}
     {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length} {p : U32}
     {D : Expr L.ζ 0 ps.length} {e : U32} {E_e : Expr L.ζ 0 ps.length}
     (h : VRead L v g K₀ ps Γ e E_e) (hfresh : p ∉ ps) (hp : p.val < v.next.val)
     (hok : L.E[(localTeleOfCtx Γ).toCtx] ⊢ ok) :
     VRead L v g K₀ (ps ++ [p]) (by simpa [List.length_append] using Γ.snoc D) e
-      (by simpa [List.length_append] using E_e.wk) := by
-  sorry
+      (by simpa [List.length_append] using E_e.wk) :=
+  VRead.wk_heq h hfresh hp hok
+    (cast_heq _ _)
+    (cast_heq _ _)
 
 theorem VTeles.mono {L : LogicalWorld} {v w : native.Verifier} {g : GenContextC} {K₀ : U32 → Prop}
     {ctx : List (U32 × U32)} {Γ : Metalean.Ctx L.ζ 0 0 ctx.length}
