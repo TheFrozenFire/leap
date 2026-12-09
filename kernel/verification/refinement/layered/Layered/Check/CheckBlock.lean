@@ -105,7 +105,7 @@ theorem check_block_front (hRA : RecursorNamesAuthFrame)
     (h : inductive.check_block input inds ctors header recursors = ok (.Ok (), out)) :
     ∃ (recorded : parse.Input) (ctx : synthetic.Context),
       parse.Input.record_package_verdicts input = ok recorded ∧ recorded.env = input.env ∧
-      arenaCell recorded.t.scope.nodes = arenaCell input.t.scope.nodes ∧
+      termCell recorded.t.scope = termCell input.t.scope ∧
       arenaCell recorded.t.u.levels = arenaCell input.t.u.levels ∧
       StoreOK recorded.t.u.levels recorded.t.scope ∧ LevelArenaWF recorded.t.u.levels ∧ InstOK recorded.t ∧
       EnvOK recorded.t input.env ctx rows ∧ VerdictsOK recorded.t input.env ctx recorded.checks.native ∧
@@ -129,7 +129,7 @@ theorem check_block_front (hRA : RecursorNamesAuthFrame)
       (∀ i ∈ inds.val, i.d.unsafe_ = i0.d.unsafe_ ∧ i.params = header.np ∧ i.d.params.val = header.ps.val ∧
         i.all.val = header.names.val) ∧
       (∀ c ∈ ctors.val, c.d.unsafe_ = i0.d.unsafe_ ∧ c.d.params.val = header.ps.val ∧ c.params = header.np ∧
-        ∀ raw, RawTermDenotes (arenaCell input.t.scope.nodes) c.d.ty raw →
+        ∀ raw, RawTermDenotes (termCell input.t.scope) c.d.ty raw →
           Uniform header.names.val header.levels.val header.np.val
             (inductive.literal_has_occ input.env (Array.to_slice term.NAT_LITERAL_NAMES)
               (alloc.vec.Vec.deref header.names) = ok false)
@@ -421,7 +421,7 @@ theorem check_block_front_generated (hRA : RecursorNamesAuthFrame)
     (h : inductive.check_block input inds ctors header .Generated = ok (.Ok (), out)) :
     ∃ (recorded : parse.Input) (ctx : synthetic.Context),
       parse.Input.record_package_verdicts input = ok recorded ∧ recorded.env = input.env ∧
-      arenaCell recorded.t.scope.nodes = arenaCell input.t.scope.nodes ∧
+      termCell recorded.t.scope = termCell input.t.scope ∧
       arenaCell recorded.t.u.levels = arenaCell input.t.u.levels ∧
       StoreOK recorded.t.u.levels recorded.t.scope ∧ LevelArenaWF recorded.t.u.levels ∧ InstOK recorded.t ∧
       EnvOK recorded.t input.env ctx rows ∧ VerdictsOK recorded.t input.env ctx recorded.checks.native ∧
@@ -440,7 +440,7 @@ theorem check_block_front_generated (hRA : RecursorNamesAuthFrame)
       (∀ i ∈ inds.val, i.d.unsafe_ = i0.d.unsafe_ ∧ i.params = header.np ∧ i.d.params.val = header.ps.val ∧
         i.all.val = header.names.val) ∧
       (∀ c ∈ ctors.val, c.d.unsafe_ = i0.d.unsafe_ ∧ c.d.params.val = header.ps.val ∧ c.params = header.np ∧
-        ∀ raw, RawTermDenotes (arenaCell input.t.scope.nodes) c.d.ty raw →
+        ∀ raw, RawTermDenotes (termCell input.t.scope) c.d.ty raw →
           Uniform header.names.val header.levels.val header.np.val
             (inductive.literal_has_occ input.env (Array.to_slice term.NAT_LITERAL_NAMES)
               (alloc.vec.Vec.deref header.names) = ok false)
@@ -527,7 +527,7 @@ theorem check_block_generated_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAut
     (hntI : NameTablesOK input.env) (hnp : header.np.val < 2 ^ 32)
     (h : inductive.check_block input inds ctors header .Generated = ok (.Ok (), out)) :
     ∃ recorded : parse.Input, parse.Input.record_package_verdicts input = ok recorded ∧ recorded.env = input.env ∧
-      arenaCell recorded.t.scope.nodes = arenaCell input.t.scope.nodes ∧
+      termCell recorded.t.scope = termCell input.t.scope ∧
       arenaCell recorded.t.u.levels = arenaCell input.t.u.levels ∧
     ∃ (input3 : parse.Input) (recnames : alloc.vec.Vec U32) (nst1 : inductive.Nested) (inp2 out4 : parse.Input)
       (decls : alloc.vec.Vec env.Decl) (recursive reflexive : Bool) (nested : Usize) (res : U32)
@@ -539,7 +539,7 @@ theorem check_block_generated_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAut
       (∀ i ∈ inds.val, i.d.unsafe_ = i0.d.unsafe_ ∧ i.params = header.np ∧ i.d.params.val = header.ps.val ∧
         i.all.val = header.names.val) ∧
       (∀ c ∈ ctors.val, c.d.unsafe_ = i0.d.unsafe_ ∧ c.d.params.val = header.ps.val ∧ c.params = header.np ∧
-        ∀ raw, RawTermDenotes (arenaCell input.t.scope.nodes) c.d.ty raw →
+        ∀ raw, RawTermDenotes (termCell input.t.scope) c.d.ty raw →
           Uniform header.names.val header.levels.val header.np.val
             (inductive.literal_has_occ input.env (Array.to_slice term.NAT_LITERAL_NAMES)
               (alloc.vec.Vec.deref header.names) = ok false)
@@ -688,7 +688,7 @@ theorem check_block_export_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFr
     (hntI : NameTablesOK input.env) (hnp : header.np.val < 2 ^ 32)
     (h : inductive.check_block input inds ctors header (.Export recs) = ok (.Ok (), out)) :
     ∃ recorded : parse.Input, parse.Input.record_package_verdicts input = ok recorded ∧ recorded.env = input.env ∧
-      arenaCell recorded.t.scope.nodes = arenaCell input.t.scope.nodes ∧
+      termCell recorded.t.scope = termCell input.t.scope ∧
       arenaCell recorded.t.u.levels = arenaCell input.t.u.levels ∧
     ∃ (input3 : parse.Input) (recnames : alloc.vec.Vec U32) (nst1 : inductive.Nested) (inp2 out4 : parse.Input)
       (decls : alloc.vec.Vec env.Decl) (recursive reflexive : Bool) (nested : Usize) (res : U32)
@@ -703,7 +703,7 @@ theorem check_block_export_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFr
       (∀ i ∈ inds.val, i.d.unsafe_ = i0.d.unsafe_ ∧ i.params = header.np ∧ i.d.params.val = header.ps.val ∧
         i.all.val = header.names.val) ∧
       (∀ c ∈ ctors.val, c.d.unsafe_ = i0.d.unsafe_ ∧ c.d.params.val = header.ps.val ∧ c.params = header.np ∧
-        ∀ raw, RawTermDenotes (arenaCell input.t.scope.nodes) c.d.ty raw →
+        ∀ raw, RawTermDenotes (termCell input.t.scope) c.d.ty raw →
           Uniform header.names.val header.levels.val header.np.val
             (inductive.literal_has_occ input.env (Array.to_slice term.NAT_LITERAL_NAMES)
               (alloc.vec.Vec.deref header.names) = ok false)

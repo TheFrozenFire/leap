@@ -623,7 +623,7 @@ theorem artifact_ruleSpinesPlaced {before after : parse.Input}
     (source : StoreOK before.t.u.levels before.t.scope)
     (target : StoreOK after.t.u.levels after.t.scope)
     {ρ : Reloc} {rhs : U32} {raw : Leap.Refinement.Terms.RawTerm}
-    (read : Leap.Refinement.Terms.RawTermDenotes (arenaCell before.t.scope.nodes) rhs raw)
+    (read : Leap.Refinement.Terms.RawTermDenotes (termCell before.t.scope) rhs raw)
     (tree : TreePlaced (artifactCells before) (artifactCells after) ρ rhs.val) :
     RuleSpinesPlaced (artifactCells before) (artifactCells after) ρ
       (ruleRank before.t.scope.nodes) (ruleRank after.t.scope.nodes) rhs.val := by
@@ -635,7 +635,7 @@ arena. Its accepted metadata access bounds the slot in the parallel node arena. 
 theorem RuleReadAt.rhs_denotes {block : parse.artifact.decls.BlockReader} {input : parse.Input}
     {wire : ModuleWire.RuleRec} {rule : env.Rule}
     (read : RuleReadAt block input wire rule) (store : StoreOK input.t.u.levels input.t.scope) :
-    ∃ raw, Leap.Refinement.Terms.RawTermDenotes (arenaCell input.t.scope.nodes) rule.rhs raw := by
+    ∃ raw, Leap.Refinement.Terms.RawTermDenotes (termCell input.t.scope) rule.rhs raw := by
   obtain ⟨_, _, _, _, _, _, rhs⟩ := read
   obtain ⟨_, _, metadata, derefAt, indexed, _, _⟩ := block_term_fields rhs
   unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at derefAt

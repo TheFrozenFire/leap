@@ -390,7 +390,7 @@ def InstallPost (inp inp' : parse.Input) (rows : U32 → Option env.Decl) (d : e
   ∃ d1 : env.Decl, d1.name = d.name ∧ d1.ty = d.ty ∧ d1.kind = d.kind ∧
     ReadPhys inp' (Function.update rows d.name (some d1)) ∧
     inp'.context.live = false ∧ KnownOK inp'.env inp'.context inp'.context.known ∧ NoLocalViews inp' ∧
-    DepClosed inp' ∧ (MarksBelow inp (arenaLen inp.t.scope.nodes) → MarksBelow inp' (arenaLen inp.t.scope.nodes)) ∧
+    DepClosed inp' ∧ (MarksBelow inp (termLen inp.t.scope) → MarksBelow inp' (termLen inp.t.scope)) ∧
     inp'.defer_submit = true ∧ ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧
     ArenaExtends inp.t.u.levels inp'.t.u.levels ∧ ArenaExtends inp.env.name_keys inp'.env.name_keys ∧
     MapsKeep inp' inp
@@ -406,8 +406,8 @@ theorem ReadPhys.install_safe (hbv : BuiltinsValidateFrame) {inp inp' : parse.In
     (hSafe : d.unsafe_ = false ∧ d.«partial» = false)
     (hKind : d.kind = .Axiom ∨ (∃ v hints, d.kind = .Definition v hints ∧ value = some v) ∨ d.kind = .Opaque)
     (hNamed : d.name.val < arenaLen inp.env.names)
-    (hty : ∃ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) d.ty raw)
-    (hval : ∀ v, value = some v → ∃ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) v raw)
+    (hty : ∃ raw, RawTermDenotes (termCell inp.t.scope) d.ty raw)
+    (hval : ∀ v, value = some v → ∃ raw, RawTermDenotes (termCell inp.t.scope) v raw)
     (h : parse.Input.install inp d value thm fp = Result.ok (.Ok (), inp')) :
     InstallPost inp inp' rows d := by
   obtain ⟨hok, hlw, hinst, hnt, hE, hT⟩ := hp
@@ -446,8 +446,8 @@ theorem ReadPhys.install_unsafe (hbv : BuiltinsValidateFrame) {inp inp' : parse.
     (hu : d.unsafe_ = true ∨ d.«partial» = true)
     (hKind : d.kind = .Axiom ∨ (∃ v hints, d.kind = .Definition v hints ∧ value = some v) ∨ d.kind = .Opaque)
     (hNamed : d.name.val < arenaLen inp.env.names)
-    (hty : ∃ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) d.ty raw)
-    (hval : ∀ v, value = some v → ∃ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) v raw)
+    (hty : ∃ raw, RawTermDenotes (termCell inp.t.scope) d.ty raw)
+    (hval : ∀ v, value = some v → ∃ raw, RawTermDenotes (termCell inp.t.scope) v raw)
     (h : parse.Input.install inp d value thm fp = Result.ok (.Ok (), inp')) :
     InstallPost inp inp' rows d := by
   obtain ⟨hok, hlw, hinst, hnt, hE, hT⟩ := hp
@@ -485,7 +485,7 @@ theorem RowsIn.congr {a b : verified_arena.Arena expr_ast.Node} {rows : U32 → 
   exact h
 
 theorem TermClosed.shrink {t t' : term.Terms} {e : U32} (hx : ArenaExtends t.scope.nodes t'.scope.nodes)
-    (hc : TermClosed t' e) (hd : ∃ raw, RawTermDenotes (arenaCell t.scope.nodes) e raw) : TermClosed t e := by
+    (hc : TermClosed t' e) (hd : ∃ raw, RawTermDenotes (termCell t.scope) e raw) : TermClosed t e := by
   obtain ⟨raw, hr⟩ := hd
   obtain ⟨raw', hr', h0⟩ := hc
   obtain rfl := RawTermDenotes.functional (hr.mono hx) hr'
@@ -523,20 +523,20 @@ theorem ReadPhys.commit_rewind (hArc : ArcGetMutLaw) {self1 self2 : parse.Input}
     (hxL : ArenaExtends self1.t.u.levels self2.t.u.levels)
     (hxK : ArenaExtends self1.env.name_keys self2.env.name_keys)
     (hR : RowsIn self1.t.scope.nodes rows2)
-    (hdc : DepClosed self2) (hmb : MarksBelow self2 (arenaLen self1.t.scope.nodes))
-    (hn : nodes.val = arenaLen self1.t.scope.nodes)
+    (hdc : DepClosed self2) (hmb : MarksBelow self2 (termLen self1.t.scope))
+    (hn : nodes.val = termLen self1.t.scope)
     (htw : env.Environment.take_writes self2.env = Result.ok (written, e1))
     (hrw : term.Terms.rewind_nodes self2.t nodes = Result.ok t)
     (hkh : parse.Input.check_kept_handles { self2 with t := t, env := e1 } (alloc.vec.Vec.deref written) nodes =
       Result.ok ()) :
     ReadPhys { self2 with t := t, env := e1 } rows2 ∧ DepClosed { self2 with t := t, env := e1 } ∧
-      MarksBelow { self2 with t := t, env := e1 } (arenaLen self1.t.scope.nodes) ∧
-      (∀ k, arenaCell t.scope.nodes k = arenaCell self1.t.scope.nodes k) := by
+      MarksBelow { self2 with t := t, env := e1 } (termLen self1.t.scope) ∧
+      (∀ k, termCell t.scope k = termCell self1.t.scope k) := by
   obtain ⟨hok1, -, -, -, -, hT1⟩ := hp1
   obtain ⟨hokT, hinstT, hu, hcells, he1, hdc', hmb', -⟩ :=
     commit_rewind_ok hArc hok1 hok2 hxN hn hdc hmb htw hrw hkh
   subst he1
-  have hcellsF : arenaCell t.scope.nodes = arenaCell self1.t.scope.nodes := funext hcells
+  have hcellsF : termCell t.scope = termCell self1.t.scope := funext hcells
   have hxT : ArenaExtends t.scope.nodes self2.t.scope.nodes := fun i x h => hxN i x (by rw [← hcells]; exact h)
   refine ⟨⟨hokT, by rw [hu]; exact hlw2, hinstT, hnt2.congr rfl rfl rfl rfl, ?_, ?_⟩, hdc', hmb', hcells⟩
   · exact (hE2.env_congr (ev' := { self2.env with written := none }) rfl rfl rfl rfl).shrink hxT hu (hR.congr hcellsF)
@@ -575,8 +575,8 @@ theorem ReadPhys.declaration (hbv : BuiltinsValidateFrame) {inp inp' : parse.Inp
     (hdc : DepClosed inp) (hdefer : inp.defer_submit = true)
     (hKind : d.kind = .Axiom ∨ (∃ v hints, d.kind = .Definition v hints ∧ value = some v) ∨ d.kind = .Opaque)
     (hNamed : d.name.val < arenaLen inp.env.names)
-    (hty : ∃ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) d.ty raw)
-    (hval : ∀ v, value = some v → ∃ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) v raw)
+    (hty : ∃ raw, RawTermDenotes (termCell inp.t.scope) d.ty raw)
+    (hval : ∀ v, value = some v → ∃ raw, RawTermDenotes (termCell inp.t.scope) v raw)
     (h : parse.Input.declaration inp d value thm = Result.ok (.Ok (), inp')) :
     InstallPost inp inp' rows d := by
   unfold parse.Input.declaration at h
@@ -606,16 +606,16 @@ def ArmPost (inp inp' : parse.Input) : Prop :=
     (inp'.names = inp.names ∧ inp'.levels = inp.levels ∧ inp'.exprs = inp.exprs) ∧
     ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels ∧
     ArenaExtends inp.env.name_keys inp'.env.name_keys ∧ RowsIn inp.t.scope.nodes rows2 ∧
-    DepClosed inp' ∧ (MarksBelow inp (arenaLen inp.t.scope.nodes) → MarksBelow inp' (arenaLen inp.t.scope.nodes)) ∧
+    DepClosed inp' ∧ (MarksBelow inp (termLen inp.t.scope) → MarksBelow inp' (termLen inp.t.scope)) ∧
     inp'.context.live = false ∧ KnownOK inp'.env inp'.context inp'.context.known ∧ NoLocalViews inp' ∧
     inp'.defer_submit = true
 
 theorem InstallPost.armPost {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {d : env.Decl}
     (hp : ReadPhys inp rows) (hpost : InstallPost inp inp' rows d)
-    (hty : ∃ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) d.ty raw)
-    (hval : ∀ val hints, d.kind = .Definition val hints → ∃ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) val raw)
+    (hty : ∃ raw, RawTermDenotes (termCell inp.t.scope) d.ty raw)
+    (hval : ∀ val hints, d.kind = .Definition val hints → ∃ raw, RawTermDenotes (termCell inp.t.scope) val raw)
     (hrec : ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val,
-      ∃ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) r.rhs raw) :
+      ∃ raw, RawTermDenotes (termCell inp.t.scope) r.rhs raw) :
     ArmPost inp inp' := by
   obtain ⟨d1, -, hty1, hk1, ⟨hok, hlw, hinst, hnt, hE, -⟩, hlive, hkn, hloc, hdc, hmk, hdef, hxN, hxL, hxK, hmaps⟩ :=
     hpost
@@ -678,7 +678,7 @@ theorem RowsIn.foldl {a : verified_arena.Arena expr_ast.Node} :
     exact RowsIn.foldl L _ (h.update h1 h2 h3) fun q' hq' => hL q' (List.mem_cons_of_mem _ hq')
 
 theorem TermClosed.decodes {t : term.Terms} {e : U32} (h : TermClosed t e) :
-    ∃ raw, RawTermDenotes (arenaCell t.scope.nodes) e raw :=
+    ∃ raw, RawTermDenotes (termCell t.scope) e raw :=
   let ⟨raw, hr, _⟩ := h; ⟨raw, hr⟩
 
 /-- A constant record (`parse.rs:1141-1205`) leaves what its commit reads, and the open mutual block stays

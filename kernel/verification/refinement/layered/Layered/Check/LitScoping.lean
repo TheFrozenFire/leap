@@ -68,7 +68,7 @@ theorem RawLit.litTerm {en : nbe.Engine} {e : U32} {F : Nat → Prop} (hR : RawS
 
 /-- A term that holds no string literal in the engine's world decodes to a string-free raw term. -/
 theorem RawLit.of_litTerm {en : nbe.Engine} {e : U32} {F : Nat → Prop} {raw : RawTerm}
-    (hr : RawTermDenotes (arenaCell en.t.scope.nodes) e raw) (h : LitTerm (engineWorld en) strGate F e) :
+    (hr : RawTermDenotes (termCell en.t.scope) e raw) (h : LitTerm (engineWorld en) strGate F e) :
     RawLit en.t.scope.nodes e :=
   ⟨raw, hr, fun hl => h.1 (Layered.Nbe.RawTermDenotes.termHasLit hr hl)⟩
 

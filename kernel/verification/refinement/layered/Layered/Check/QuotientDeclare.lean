@@ -30,7 +30,7 @@ theorem check_closed_ok {inp : parse.Input} {n root : U32}
   have hcell := arena_index_cell hok.terms.metasWF hm
   rw [cast_usize_val] at hcell
   by_cases h0 : m.free = 0#u32
-  · have hlt : root.val < arenaLen inp.t.scope.nodes := by
+  · have hlt : root.val < termLen inp.t.scope := by
       rw [← hok.terms.len]
       exact arenaCell_some_lt hok.terms.metasWF hcell
     obtain ⟨raw, hraw⟩ := hok.terms.decodes root hlt
@@ -103,7 +103,7 @@ theorem arena_index_of_cell {α : Type} {a : verified_arena.Arena α} {i : Usize
 
 /-- The view of an engine whose node overlay agrees with its arena reads every occupied cell. -/
 theorem view_node_cell {en : nbe.Engine} (hwf : InMemoryArenaWF en.t.scope.nodes) (hnb : NodeOverlayOK en)
-    {e : U32} {n : expr_ast.Node} (hc : arenaCell en.t.scope.nodes e.val = some n) :
+    {e : U32} {n : expr_ast.Node} (hc : termCell en.t.scope e.val = some n) :
     nbe.View.node (engineView en) e = ok n := by
   unfold nbe.View.node
   simp only [lift, bind_ok]
@@ -188,7 +188,7 @@ theorem not_hasFree_of_matches {W : World} {en : nbe.Engine} (hw : WorldMatches 
     (hc : TermClosed en.t e) : ¬ HasFree W e := by
   obtain ⟨raw, hr, h0⟩ := hc
   intro hf
-  have := hasFree_raw_of_agree (nodes := arenaCell en.t.scope.nodes)
+  have := hasFree_raw_of_agree (nodes := termCell en.t.scope)
     (fun e' n hn => hw.node (engineView en) e' n rfl (view_node_cell hwf hnb hn)) hf hr
   omega
 

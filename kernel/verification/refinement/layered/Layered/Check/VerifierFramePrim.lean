@@ -432,7 +432,7 @@ theorem app {rows Δ} {v w : native.Verifier} {f r : U32} {args : Slice U32} (hv
     (call : native.Verifier.app v f args = ok (r, w)) (hf : Live v f := by vlive)
     (hargs : ∀ a ∈ args.val, Live v a := by vlive_slice) : Step v w ∧ VS rows Δ w ∧ Live w r := by
   obtain ⟨rf, hrf⟩ := hf.raw hv.base
-  have hraws : ∀ a ∈ args.val, ∃ raw, RawTermDenotes (arenaCell v.en.t.scope.nodes) a raw :=
+  have hraws : ∀ a ∈ args.val, ∃ raw, RawTermDenotes (termCell v.en.t.scope) a raw :=
     fun a ha => (hargs a ha).raw hv.base
   obtain ⟨rs, hrs⟩ := forall2_of_raws args.val hraws
   obtain ⟨hen, b⟩ := verifier_app_term hv.base hrf hrs call

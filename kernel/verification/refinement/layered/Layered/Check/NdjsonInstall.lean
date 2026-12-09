@@ -409,17 +409,17 @@ theorem constantArm_depClosed (hbv : BuiltinsValidateFrame) {inp inp' : parse.In
     (hE : EnvOK inp.t inp.env ctx rows) (hT : IngestTablesOK inp) (hdc : DepClosed inp)
     (hdefer : inp.defer_submit = true)
     (h : ConstantArm inp inp' v) :
-    DepClosed inp' ∧ (MarksBelow inp (arenaLen inp.t.scope.nodes) → MarksBelow inp' (arenaLen inp.t.scope.nodes)) := by
+    DepClosed inp' ∧ (MarksBelow inp (termLen inp.t.scope) → MarksBelow inp' (termLen inp.t.scope)) := by
   have dec : ∀ {w : json.Value} {e : U32}, parse.Input.expr inp w = Result.ok (.Ok e) →
-      ∃ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) e raw := fun hw => by
+      ∃ raw, RawTermDenotes (termCell inp.t.scope) e raw := fun hw => by
     obtain ⟨raw, hr, -⟩ := expr_ok hT hw
     exact ⟨raw, hr⟩
   rcases h with ⟨d, value, thm, ⟨kind, d0, hb, hcases⟩, hdecl⟩ | ⟨d, all, safety, -, -, hcm⟩
   · unfold parse.Input.declaration at hdecl
     obtain ⟨-, -, -, ⟨w, hw⟩, -, -⟩ := base_decl_ok hb
     have hty0 := dec hw
-    have hcore : (∃ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) d.ty raw) ∧
-        ∀ x, value = some x → ∃ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) x raw := by
+    have hcore : (∃ raw, RawTermDenotes (termCell inp.t.scope) d.ty raw) ∧
+        ∀ x, value = some x → ∃ raw, RawTermDenotes (termCell inp.t.scope) x raw := by
       rcases hcases with ⟨-, rfl, rfl⟩ | ⟨e, hints, x, wa, wb, -, rfl, -, hwb, -, -, u, p, rfl⟩ |
         ⟨-, rfl, x, w', rfl, hw'⟩
       · exact ⟨hty0, fun _ h => by cases h⟩

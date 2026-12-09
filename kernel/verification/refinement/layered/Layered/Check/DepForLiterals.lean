@@ -29,16 +29,16 @@ def QuietLeaf (nodes : Nat → Option expr_ast.Node) (e : U32) : Prop :=
 /-- The literal check of a popped node: it was marked already, or it is a node whose literal the walk checked. -/
 abbrev ForLit (a b : parse.Input) (e : U32) : Prop :=
   (Marked a.dep_graph.owner e ∧ b.string_package = a.string_package) ∨
-    ∃ x, arenaCell a.t.scope.nodes e.val = some x ∧ WalkLiteral a b x
+    ∃ x, termCell a.t.scope e.val = some x ∧ WalkLiteral a b x
 
 /-- The marking step on a popped node: it keeps the owner table, the node being marked or a quiet leaf, or it marks
 the node and pushes its children. -/
 abbrev ForStep (a b : parse.Input) (tail next : List U32) (e : U32) : Prop :=
   (b.dep_graph.owner = a.dep_graph.owner ∧ next = tail ∧
-      (Marked a.dep_graph.owner e ∨ QuietLeaf (arenaCell a.t.scope.nodes) e)) ∨
+      (Marked a.dep_graph.owner e ∨ QuietLeaf (termCell a.t.scope) e)) ∨
     (∃ v, v ≠ core.num.U32.MAX ∧ e.val < a.dep_graph.owner.val.length ∧
       b.dep_graph.owner.val = a.dep_graph.owner.val.set e.val v ∧
-      ∃ x, arenaCell a.t.scope.nodes e.val = some x ∧
+      ∃ x, termCell a.t.scope e.val = some x ∧
         (Marked a.dep_graph.owner e ∨ ∀ n ∈ nodeConsts x, Declared a n) ∧
         next = tail ++ nodeChildren x)
 
@@ -472,11 +472,11 @@ theorem dep_for_loop_literals (owner_id : U32) (is_job : Bool) (hid : owner_id �
     (todo : alloc.vec.Vec U32) (self : parse.Input)
     (h : parse.Input.check_dependencies_for_loop_loop todo self owner_id is_job = Result.ok out) (hok : out.1 = .Ok ())
     (hwf : InMemoryArenaWF self.t.scope.nodes) (ht : self.t = s0.t) (he : self.env = s0.env)
-    (hp : ForPending s0.env (arenaCell s0.t.scope.nodes) M0 self todo.val)
-    (hr : Marked self.dep_graph.owner root ∨ root ∈ todo.val ∨ QuietLeaf (arenaCell s0.t.scope.nodes) root) :
-    ForPending s0.env (arenaCell s0.t.scope.nodes) M0 out.2.1 ([]) ∧
-      (Marked out.2.1.dep_graph.owner root ∨ QuietLeaf (arenaCell s0.t.scope.nodes) root) := by
-  let nodes := arenaCell s0.t.scope.nodes
+    (hp : ForPending s0.env (termCell s0.t.scope) M0 self todo.val)
+    (hr : Marked self.dep_graph.owner root ∨ root ∈ todo.val ∨ QuietLeaf (termCell s0.t.scope) root) :
+    ForPending s0.env (termCell s0.t.scope) M0 out.2.1 ([]) ∧
+      (Marked out.2.1.dep_graph.owner root ∨ QuietLeaf (termCell s0.t.scope) root) := by
+  let nodes := termCell s0.t.scope
   let P := fun (a : parse.Input) (xs : List U32) => a.t = s0.t → a.env = s0.env →
     ForPending s0.env nodes M0 a xs → (Marked a.dep_graph.owner root ∨ root ∈ xs ∨ QuietLeaf nodes root) →
     ForPending s0.env nodes M0 out.2.1 ([]) ∧ (Marked out.2.1.dep_graph.owner root ∨ QuietLeaf nodes root)
@@ -487,7 +487,7 @@ theorem dep_for_loop_literals (owner_id : U32) (is_job : Bool) (hid : owner_id �
   · intro a b tail next e ht' he' _ _ hl hst ih hta hea pend rt
     have htb : b.t = s0.t := ht'.trans hta
     have heb : b.env = s0.env := he'.trans hea
-    have hcellA : arenaCell a.t.scope.nodes = nodes := by rw [hta]
+    have hcellA : termCell a.t.scope = nodes := by rw [hta]
     -- the literal check of `e` and the flag of `b`
     have lit : (Marked a.dep_graph.owner e ∧ b.string_package = a.string_package) ∨
         ∃ x, nodes e.val = some x ∧ LitSpelled s0.env x ∧
@@ -615,13 +615,13 @@ theorem dep_for_literals {self self' : parse.Input} {root owner_id : U32} (hid :
     (hrec : self.recording_deps = true) (hnt : NameTablesOK self.env) (hwf : InMemoryArenaWF self.t.scope.nodes)
     (hdc : DepClosed self) (hlit : LiteralAdmission self)
     (h : parse.Input.check_dependencies_for self root owner_id = Result.ok (.Ok (), self')) :
-    LiteralAdmission self' ∧ ∀ nm, LiteralAt (arenaCell self.t.scope.nodes) root nm → Spelled self.env nm := by
-  have hlc : LocalClosed self (arenaCell self.t.scope.nodes) self.dep_graph.owner ([]) := by
+    LiteralAdmission self' ∧ ∀ nm, LiteralAt (termCell self.t.scope) root nm → Spelled self.env nm := by
+  have hlc : LocalClosed self (termCell self.t.scope) self.dep_graph.owner ([]) := by
     unfold DepClosed at hdc
     simp only [hrec, ↓reduceIte] at hdc
     exact hdc.1
   obtain ⟨ht', he', -, hr', -, -, -⟩ := dep_for_ok hid hwf hlc h
-  let nodes := arenaCell self.t.scope.nodes
+  let nodes := termCell self.t.scope
   let M0 := Marked self.dep_graph.owner
   have hold : ∀ m nm, M0 m → LiteralAt nodes m nm → Spelled self.env nm := fun m nm hm hl =>
     hlit.memo m nm (by simp only [DepMarked, hrec, ↓reduceIte]; exact hm) hl

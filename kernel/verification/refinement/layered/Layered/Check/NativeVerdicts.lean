@@ -19,7 +19,7 @@ private theorem cells_of_values {α : Type} {a b : verified_arena.Arena α}
   exact congrArg (fun (xs : List α) => xs[i]?) h
 
 private theorem env_at_cells {t t' : term.Terms} {ev ctx rows}
-    (he : EnvOK t ev ctx rows) (hn : arenaCell t'.scope.nodes = arenaCell t.scope.nodes)
+    (he : EnvOK t ev ctx rows) (hn : termCell t'.scope = termCell t.scope)
     (hl : arenaLen t'.u.levels = arenaLen t.u.levels) : EnvOK t' ev ctx rows :=
   { he with
     tyClosed := by simpa only [TermClosed, hn] using he.tyClosed
@@ -28,7 +28,7 @@ private theorem env_at_cells {t t' : term.Terms} {ev ctx rows}
     resLevel := by simpa only [hl] using he.resLevel }
 
 theorem NativeMatch.of_equal_cells {t t' : term.Terms} {ev ctx n}
-    (hn : arenaCell t'.scope.nodes = arenaCell t.scope.nodes)
+    (hn : termCell t'.scope = termCell t.scope)
     (hl : arenaCell t'.u.levels = arenaCell t.u.levels)
     (h : NativeMatch t ev ctx n) : NativeMatch t' ev ctx n :=
   h.grow (fun _ _ hx => hn ▸ hx) (fun _ _ hx => hl ▸ hx)
@@ -41,7 +41,7 @@ private theorem authorization_cells (vf : VerifierFrame) {t ev ctx rows kn vs n 
     (ha : native.authorized t ev ctx vs n = ok (b, t', vs')) :
     StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
     EnvOK t' ev ctx rows ∧ DeclsClosed t' ev ∧
-    arenaCell t'.scope.nodes = arenaCell t.scope.nodes ∧ arenaCell t'.u.levels = arenaCell t.u.levels ∧
+    termCell t'.scope = termCell t.scope ∧ arenaCell t'.u.levels = arenaCell t.u.levels ∧
     arenaVals t'.scope.«meta» = arenaVals t.scope.«meta» ∧ PackingKeep t t' := by
   obtain ⟨hs', hl', hi', hn, hm, hlevels, -, -, -, pk⟩ := vf _ _ _ _ _ _ _ _ _ _ hs hl hi he hk hr hc hv ha
   have hn' := cells_of_values hs'.terms.nodesWF hs.terms.nodesWF hn
@@ -225,12 +225,12 @@ theorem record_frame_verdicts (vf : VerifierFrame) {t ev ctx rows kn vs t' vs' o
     (he : EnvOK t ev ctx rows) (hk : nbe.Known.new ev ctx = ok kn)
     (hr : KnownResolutions ev ctx kn) (hc : DeclsClosed t ev) (hv : VerdictsOK t ev ctx vs)
     (h : native.record t ev ctx vs operations = ok (t', vs')) : StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
-      EnvOK t' ev ctx rows ∧ arenaCell t'.scope.nodes = arenaCell t.scope.nodes ∧
+      EnvOK t' ev ctx rows ∧ termCell t'.scope = termCell t.scope ∧
       arenaCell t'.u.levels = arenaCell t.u.levels ∧ VerdictsOK t' ev ctx vs' ∧
       arenaVals t'.scope.«meta» = arenaVals t.scope.«meta» ∧ PackingKeep t t' := by
   suffices loop : ∀ t vs i t' vs', native.record_loop operations t ev ctx vs i = ok (t', vs') →
       AtEntry t ev ctx rows vs (StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
-        EnvOK t' ev ctx rows ∧ arenaCell t'.scope.nodes = arenaCell t.scope.nodes ∧
+        EnvOK t' ev ctx rows ∧ termCell t'.scope = termCell t.scope ∧
         arenaCell t'.u.levels = arenaCell t.u.levels ∧ VerdictsOK t' ev ctx vs' ∧
         arenaVals t'.scope.«meta» = arenaVals t.scope.«meta» ∧ PackingKeep t t') from
     loop _ _ _ _ _ h hs hl hi he hc hv

@@ -67,9 +67,9 @@ inductive FlushBatchAdmit (inp' : parse.Input) (gOf : synthetic.Context → GenC
       (occNew : Occurrence)
       (ty₀ : Expr Tₘ.ζ job.decl.params.val.length 0)
       (hKind : job.decl.kind = .Axiom)
-      (htyD : ExprDenotes Tₘ.E .all Tₘ.B (arenaCell inp'.t.scope.nodes) (arenaCell inp'.t.u.levels)
+      (htyD : ExprDenotes Tₘ.E .all Tₘ.B (termCell inp'.t.scope) (arenaCell inp'.t.u.levels)
         job.decl.params.val hndNew .nil (fun _ => none) job.decl.ty ty₀)
-      (htyP : ExprProjTeleOK Tₘ.E Tₘ.B (arenaCell inp'.t.scope.nodes) job.decl.ty ty₀)
+      (htyP : ExprProjTeleOK Tₘ.E Tₘ.B (termCell inp'.t.scope) job.decl.ty ty₀)
       (hAxOK : Metalean.ClassicalAxiomOK Tₘ.E ty₀)
       (g₁ : GenContextC) (K₁ : U32 → Prop)
       (ps₁ : List U32) (hnodup₁ : ps₁.Nodup) (u₁ p₁ : Bool)
@@ -171,7 +171,7 @@ inductive FlushBatchAdmit (inp' : parse.Input) (gOf : synthetic.Context → GenC
           Tₘ.B.resolve cname = some occ ∧ Tₘ.B.coord occ = some rc₀ ∧ rc = rc₀.map (.step .refl))
       (hPropProj : ∀ hE₁ : EnvWF (Tₘ.E.snoc (.axiom ty₀)),
         PropProjMotiveOK (LogicalWorld.mk _ (Tₘ.E.snoc (.axiom ty₀)) hE₁ Tₘ.pre.step B₁
-          (arenaCell inp'.t.scope.nodes) (arenaCell inp'.t.u.levels) ps₁ hnodup₁ u₁ p₁)) :
+          (termCell inp'.t.scope) (arenaCell inp'.t.u.levels) ps₁ hnodup₁ u₁ p₁)) :
       FlushBatchAdmit inp' gOf (jobs ++ [job]) T₀
         ⟨g₁, K₁, _, Tₘ.E.snoc (.axiom ty₀), Tₘ.pre.step, B₁, ps₁, hnodup₁, u₁, p₁⟩
   | snocOpaque {jobs : List parse.Job} {job : parse.Job} {T₀ Tₘ : M1Target}
@@ -181,9 +181,9 @@ inductive FlushBatchAdmit (inp' : parse.Input) (gOf : synthetic.Context → GenC
       (val : U32) (hVal : job.value = some val)
       (ty₀ : Expr Tₘ.ζ job.decl.params.val.length 0)
       (hKind : job.decl.kind = .Opaque)
-      (htyD : ExprDenotes Tₘ.E .all Tₘ.B (arenaCell inp'.t.scope.nodes) (arenaCell inp'.t.u.levels)
+      (htyD : ExprDenotes Tₘ.E .all Tₘ.B (termCell inp'.t.scope) (arenaCell inp'.t.u.levels)
         job.decl.params.val hndNew .nil (fun _ => none) job.decl.ty ty₀)
-      (htyP : ExprProjTeleOK Tₘ.E Tₘ.B (arenaCell inp'.t.scope.nodes) job.decl.ty ty₀)
+      (htyP : ExprProjTeleOK Tₘ.E Tₘ.B (termCell inp'.t.scope) job.decl.ty ty₀)
       (g₁ : GenContextC) (K₁ : U32 → Prop)
       (ps₁ : List U32) (hnodup₁ : ps₁.Nodup) (u₁ p₁ : Bool)
       (B₁ : BindingTable (Tₘ.E.snoc (.opaque ty₀)) Tₘ.pre.step)
@@ -284,7 +284,7 @@ inductive FlushBatchAdmit (inp' : parse.Input) (gOf : synthetic.Context → GenC
           Tₘ.B.resolve cname = some occ ∧ Tₘ.B.coord occ = some rc₀ ∧ rc = rc₀.map (.step .refl))
       (hPropProj : ∀ hE₁ : EnvWF (Tₘ.E.snoc (.opaque ty₀)),
         PropProjMotiveOK (LogicalWorld.mk _ (Tₘ.E.snoc (.opaque ty₀)) hE₁ Tₘ.pre.step B₁
-          (arenaCell inp'.t.scope.nodes) (arenaCell inp'.t.u.levels) ps₁ hnodup₁ u₁ p₁)) :
+          (termCell inp'.t.scope) (arenaCell inp'.t.u.levels) ps₁ hnodup₁ u₁ p₁)) :
       FlushBatchAdmit inp' gOf (jobs ++ [job]) T₀
         ⟨g₁, K₁, _, Tₘ.E.snoc (.opaque ty₀), Tₘ.pre.step, B₁, ps₁, hnodup₁, u₁, p₁⟩
   | snocDef {jobs : List parse.Job} {job : parse.Job} {T₀ Tₘ : M1Target}
@@ -294,12 +294,12 @@ inductive FlushBatchAdmit (inp' : parse.Input) (gOf : synthetic.Context → GenC
       (val : U32) (hints : env.Hints) (hVal : job.value = some val)
       (ty₀ v₀ : Expr Tₘ.ζ job.decl.params.val.length 0)
       (hKind : job.decl.kind = .Definition val hints)
-      (htyD : ExprDenotes Tₘ.E .all Tₘ.B (arenaCell inp'.t.scope.nodes) (arenaCell inp'.t.u.levels)
+      (htyD : ExprDenotes Tₘ.E .all Tₘ.B (termCell inp'.t.scope) (arenaCell inp'.t.u.levels)
         job.decl.params.val hndNew .nil (fun _ => none) job.decl.ty ty₀)
-      (htyP : ExprProjTeleOK Tₘ.E Tₘ.B (arenaCell inp'.t.scope.nodes) job.decl.ty ty₀)
-      (hvD : ExprDenotes Tₘ.E .all Tₘ.B (arenaCell inp'.t.scope.nodes) (arenaCell inp'.t.u.levels)
+      (htyP : ExprProjTeleOK Tₘ.E Tₘ.B (termCell inp'.t.scope) job.decl.ty ty₀)
+      (hvD : ExprDenotes Tₘ.E .all Tₘ.B (termCell inp'.t.scope) (arenaCell inp'.t.u.levels)
         job.decl.params.val hndNew .nil (fun _ => none) val v₀)
-      (hvP : ExprProjTeleOK Tₘ.E Tₘ.B (arenaCell inp'.t.scope.nodes) val v₀)
+      (hvP : ExprProjTeleOK Tₘ.E Tₘ.B (termCell inp'.t.scope) val v₀)
       (g₁ : GenContextC) (K₁ : U32 → Prop)
       (ps₁ : List U32) (hnodup₁ : ps₁.Nodup) (u₁ p₁ : Bool)
       (B₁ : BindingTable (Tₘ.E.snoc (.def ty₀ v₀)) Tₘ.pre.step)
@@ -409,7 +409,7 @@ inductive FlushBatchAdmit (inp' : parse.Input) (gOf : synthetic.Context → GenC
           ((Tₘ.E.snoc (.def ty₀ v₀))[.nil] ⊢ .app (.app h' a') b' ≡ r' : T)))
       (hPropProj : ∀ hE₁ : EnvWF (Tₘ.E.snoc (.def ty₀ v₀)),
         PropProjMotiveOK (LogicalWorld.mk _ (Tₘ.E.snoc (.def ty₀ v₀)) hE₁ Tₘ.pre.step B₁
-          (arenaCell inp'.t.scope.nodes) (arenaCell inp'.t.u.levels) ps₁ hnodup₁ u₁ p₁)) :
+          (termCell inp'.t.scope) (arenaCell inp'.t.u.levels) ps₁ hnodup₁ u₁ p₁)) :
       FlushBatchAdmit inp' gOf (jobs ++ [job]) T₀
         ⟨g₁, K₁, _, Tₘ.E.snoc (.def ty₀ v₀), Tₘ.pre.step, B₁, ps₁, hnodup₁, u₁, p₁⟩
 
@@ -449,10 +449,10 @@ noncomputable def FlushBatchAdmit.run {inp' : parse.Input} {gOf : synthetic.Cont
     let Wjob := staticWorld inp'.t inp'.env job.context job.context.known
     have hWAJob : WorldAgreesC Wjob (gOf job.context) (DeclInputNames Wjob job.decl job.value)
         (LogicalWorld.mk Tₘ.ζ Tₘ.E hEm Tₘ.pre Tₘ.B
-          (arenaCell inp'.t.scope.nodes) (arenaCell inp'.t.u.levels)
+          (termCell inp'.t.scope) (arenaCell inp'.t.u.levels)
           job.decl.params.val hndNew false false) :=
       worldAgreesC_retarget hWAm
-        (arenaCell inp'.t.scope.nodes) (arenaCell inp'.t.u.levels)
+        (termCell inp'.t.scope) (arenaCell inp'.t.u.levels)
         job.decl.params.val hndNew false false
         (fun _ _ h => h) (fun _ _ h => h)
         (fun _ _ _ hd _ => hd)
@@ -474,7 +474,7 @@ noncomputable def FlushBatchAdmit.run {inp' : parse.Input} {gOf : synthetic.Cont
           obtain ⟨lv, hTy₀⟩ := hTyEx
           exact const_decl_step_axiom_sound (nNew := job.decl.name) (dNew := declInfo job.decl)
             (hndNew := hndNew) (occNew := occNew) hW hKindInfo htyD htyP hTy₀
-            (arenaCell inp'.t.scope.nodes) (arenaCell inp'.t.u.levels) ps₁ hnodup₁ u₁ p₁
+            (termCell inp'.t.scope) (arenaCell inp'.t.u.levels) ps₁ hnodup₁ u₁ p₁
             B₁ hext (fun _ _ h => h) (fun _ _ h => h) hdecInj hcoNew
             (fun n d occ hd hres => by
               rcases hDeclNew n d occ hd hres with hOld | hNew
@@ -506,10 +506,10 @@ noncomputable def FlushBatchAdmit.run {inp' : parse.Input} {gOf : synthetic.Cont
     let Wjob := staticWorld inp'.t inp'.env job.context job.context.known
     have hWAJob : WorldAgreesC Wjob (gOf job.context) (DeclInputNames Wjob job.decl job.value)
         (LogicalWorld.mk Tₘ.ζ Tₘ.E hEm Tₘ.pre Tₘ.B
-          (arenaCell inp'.t.scope.nodes) (arenaCell inp'.t.u.levels)
+          (termCell inp'.t.scope) (arenaCell inp'.t.u.levels)
           job.decl.params.val hndNew false false) :=
       worldAgreesC_retarget hWAm
-        (arenaCell inp'.t.scope.nodes) (arenaCell inp'.t.u.levels)
+        (termCell inp'.t.scope) (arenaCell inp'.t.u.levels)
         job.decl.params.val hndNew false false
         (fun _ _ h => h) (fun _ _ h => h)
         (fun _ _ _ hd _ => hd)
@@ -535,7 +535,7 @@ noncomputable def FlushBatchAdmit.run {inp' : parse.Input} {gOf : synthetic.Cont
           obtain ⟨lv, v', hTy₀, hv₀⟩ := hOpEx
           exact const_decl_step_opaque_sound (nNew := job.decl.name) (dNew := declInfo job.decl)
             (hndNew := hndNew) (occNew := occNew) hW hKindInfo htyD htyP hTy₀ hv₀
-            (arenaCell inp'.t.scope.nodes) (arenaCell inp'.t.u.levels) ps₁ hnodup₁ u₁ p₁
+            (termCell inp'.t.scope) (arenaCell inp'.t.u.levels) ps₁ hnodup₁ u₁ p₁
             B₁ hext (fun _ _ h => h) (fun _ _ h => h) hdecInj hcoNew
             (fun n d occ hd hres => by
               rcases hDeclNew n d occ hd hres with hOld | hNew
@@ -567,10 +567,10 @@ noncomputable def FlushBatchAdmit.run {inp' : parse.Input} {gOf : synthetic.Cont
     let Wjob := staticWorld inp'.t inp'.env job.context job.context.known
     have hWAJob : WorldAgreesC Wjob (gOf job.context) (DeclInputNames Wjob job.decl job.value)
         (LogicalWorld.mk Tₘ.ζ Tₘ.E hEm Tₘ.pre Tₘ.B
-          (arenaCell inp'.t.scope.nodes) (arenaCell inp'.t.u.levels)
+          (termCell inp'.t.scope) (arenaCell inp'.t.u.levels)
           job.decl.params.val hndNew false false) :=
       worldAgreesC_retarget hWAm
-        (arenaCell inp'.t.scope.nodes) (arenaCell inp'.t.u.levels)
+        (termCell inp'.t.scope) (arenaCell inp'.t.u.levels)
         job.decl.params.val hndNew false false
         (fun _ _ h => h) (fun _ _ h => h)
         (fun _ _ _ hd _ => hd)
@@ -596,7 +596,7 @@ noncomputable def FlushBatchAdmit.run {inp' : parse.Input} {gOf : synthetic.Cont
           obtain ⟨lv, hTy₀, hv₀⟩ := hDefEx
           exact const_decl_step_def_sound (nNew := job.decl.name) (dNew := declInfo job.decl)
             (hndNew := hndNew) (occNew := occNew) hW hKindInfo htyD htyP hTy₀ hvD hvP hv₀
-            (arenaCell inp'.t.scope.nodes) (arenaCell inp'.t.u.levels) ps₁ hnodup₁ u₁ p₁
+            (termCell inp'.t.scope) (arenaCell inp'.t.u.levels) ps₁ hnodup₁ u₁ p₁
             B₁ hext (fun _ _ h => h) (fun _ _ h => h) hdecInj hcoNew
             (fun n d occ hd hres => by
               rcases hDeclNew n d occ hd hres with hOld | hNew

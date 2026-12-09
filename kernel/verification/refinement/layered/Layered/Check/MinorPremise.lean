@@ -169,9 +169,9 @@ include hF in
 /-- `Terms::app` on the engine's terms as a checker step. -/
 theorem app_post {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {f a i : U32} {t' : term.Terms} {rf ra : RawTerm}
     (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en)
-    (hf : RawTermDenotes (arenaCell en.t.scope.nodes) f rf) (ha : RawTermDenotes (arenaCell en.t.scope.nodes) a ra)
+    (hf : RawTermDenotes (termCell en.t.scope) f rf) (ha : RawTermDenotes (termCell en.t.scope) a ra)
     (h : term.Terms.app en.t f a = ok (i, t')) :
-    QuotePost rows G Δ en { en with t := t' } G ∧ RawTermDenotes (arenaCell t'.scope.nodes) i (.app rf ra) := by
+    QuotePost rows G Δ en { en with t := t' } G ∧ RawTermDenotes (termCell t'.scope) i (.app rf ra) := by
   unfold term.Terms.app at h
   obtain ⟨hinv', ho', hX, hxN, hxL, -, hr⟩ :=
     hinv.node_step hF ho (n := .App f a) (r := .app rf ra) ⟨rf, ra, rfl, hf, ha⟩ h
@@ -196,7 +196,7 @@ theorem minor_premise_loop_ok (inds : Slice inductive.Ind) (params levels motive
       ∀ fqR, List.Forall₂ (VarOK c.en.t.scope.nodes c.en.locals) (sliceRest iter.fst) fqR →
       ∀ shR, List.Forall₂ (ShapeDen c.en.t.scope.nodes) (sliceRest iter.snd) shR → fqR.length = shR.length →
       ∀ ihqs, OpenedRun c.en.t.scope.nodes c.en.locals ihs.val ihqs → (∀ q ∈ ihqs, 0 < q.1.val) →
-      ∀ rmt, RawTermDenotes (arenaCell c.en.t.scope.nodes) mt1 rmt →
+      ∀ rmt, RawTermDenotes (termCell c.en.t.scope) mt1 rmt →
       ∃ G' w zq new, QuotePost rows G Δ c.en ck'.en G' ∧ ck'.en.«meta».val = [] ∧
         GadgetsInv ck'.en.t rows ck'.gadgets ∧ (∀ g, c.gadgets = some g → ck'.gadgets = some g) ∧
         MinorWalk ck'.gadgets params.val.length inds.val levels.val pqs mqs oqs fqR shR w ∧
@@ -562,7 +562,7 @@ theorem minor_premise_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {c : in
     (h : inductive.minor_premise ck c shapes inds params levels motives = ok (.Ok (z, fields, recs), ck'))
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
     (hne : ck.en.locals.val ≠ [])
-    {rc : RawTerm} (hrc : RawTermDenotes (arenaCell ck.en.t.scope.nodes) c.d.ty rc)
+    {rc : RawTerm} (hrc : RawTermDenotes (termCell ck.en.t.scope) c.d.ty rc)
     {pqs : List (U32 × RawTerm)} (hps : List.Forall₂ (VarOK ck.en.t.scope.nodes ck.en.locals) params.val pqs)
     {mqs : List (U32 × RawTerm)} (hmq : List.Forall₂ (VarOK ck.en.t.scope.nodes ck.en.locals) motives.val mqs)
     {shR : List (Option (RawTerm × Nat))} (hsh : List.Forall₂ (ShapeDen ck.en.t.scope.nodes) shapes.val shR)
@@ -570,7 +570,7 @@ theorem minor_premise_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {c : in
     ∃ G' rbP fqs rbF w zq, ∃ (idx : Nat) (ind : inductive.Ind) (mq : U32 × RawTerm), QuotePost rows G Δ ck.en ck'.en G' ∧ ck'.en.«meta».val = [] ∧
       GadgetsInv ck'.en.t rows ck'.gadgets ∧ (∀ g, ck.gadgets = some g → ck'.gadgets = some g) ∧
       PeelRaw rc params.val.length rbP ∧
-      (∃ h, RawTermDenotes (arenaCell ck'.en.t.scope.nodes) h (rbP.substBlock (pqs.map fun q => RawTerm.free q.1) 0)) ∧
+      (∃ h, RawTermDenotes (termCell ck'.en.t.scope) h (rbP.substBlock (pqs.map fun q => RawTerm.free q.1) 0)) ∧
       OpenedRun ck'.en.t.scope.nodes ck'.en.locals fields.val fqs ∧
       (∀ q ∈ fqs, ck.en.locals.val.length ≤ q.1.val) ∧
       FieldPeel ck'.gadgets (rbP.substBlock (pqs.map fun q => RawTerm.free q.1) 0) [] fqs rbF ∧
@@ -589,8 +589,8 @@ theorem minor_premise_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {c : in
           ((fqs.map fun q => RawTerm.free q.1).foldl .app
             ((pqs.map fun q => RawTerm.free q.1).foldl .app (.const c.d.name levels.val))))) ∧
       (∃ hs, OpenedRun ck'.en.t.scope.nodes ck'.en.locals hs (w.map Prod.snd)) ∧
-      (∃ hr, RawTermDenotes (arenaCell ck'.en.t.scope.nodes) hr (rbF.substBlock (fqs.map fun q => RawTerm.free q.1) 0)) ∧
-      (∃ hb, RawTermDenotes (arenaCell ck'.en.t.scope.nodes) hb
+      (∃ hr, RawTermDenotes (termCell ck'.en.t.scope) hr (rbF.substBlock (fqs.map fun q => RawTerm.free q.1) 0)) ∧
+      (∃ hb, RawTermDenotes (termCell ck'.en.t.scope) hb
         (.app (((RawTerm.spine (rbF.substBlock (fqs.map fun q => RawTerm.free q.1) 0)).2.drop
             params.val.length).foldl .app (.free mq.1))
           ((fqs.map fun q => RawTerm.free q.1).foldl .app

@@ -52,7 +52,7 @@ theorem engineWorld_matches_with_authorization {en : nbe.Engine} {rows : U32 →
         ¬ HasFree { engineWorld en with authorized := authorization } e := by
       obtain ⟨raw, read, bound⟩ := hc
       intro free
-      have := hasFree_raw (nodes := arenaCell en.t.scope.nodes) (fun _ _ h => h) free read
+      have := hasFree_raw (nodes := termCell en.t.scope) (fun _ _ h => h) free read
       omega
     intro n d hd
     obtain ⟨row, hr, rfl⟩ := engineWorld_decl_some hE.table hd

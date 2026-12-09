@@ -51,11 +51,11 @@ theorem check_ctor_loop_ok (inds : Slice inductive.Ind) :
       inductive.check_ctor_loop inds ck c result fields np reflexive rf opened shapes values ty count idx
         indices iter i s s1 e c1 s2 s3 e1 c2 = ok out →
       TermStoreOK ck.en.t.u.levels ck.en.t.scope →
-      (∀ x ∈ sliceRest iter, x.val < arenaLen ck.en.t.scope.nodes) →
+      (∀ x ∈ sliceRest iter, x.val < termLen ck.en.t.scope) →
       ∀ b ck', out = .inr (b, ck') →
         ck' = ck ∧ b = reflexive ∧
-        (∀ x ∈ sliceRest iter, ∀ raw, RawTermDenotes (arenaCell ck.en.t.scope.nodes) x raw →
-          ∀ y ∈ rf.val, ∀ j, arenaCell ck.en.t.scope.nodes y.val = some (.Free j) → ¬ FreeIn j raw) ∧
+        (∀ x ∈ sliceRest iter, ∀ raw, RawTermDenotes (termCell ck.en.t.scope) x raw →
+          ∀ y ∈ rf.val, ∀ j, termCell ck.en.t.scope y.val = some (.Free j) → ¬ FreeIn j raw) ∧
         ∃ i1, inds.val[idx.val]? = some i1 ∧ i1.d.name = c.induct ∧ np.val ≤ count.val ∧
           count.val - np.val = c.fields.val ∧ i1.ctors.val[c.index.val]? = some c.d.name := by
   partial_induct inductive.check_ctor_loop
@@ -137,7 +137,7 @@ theorem check_ctor_loop_ok (inds : Slice inductive.Ind) :
     | Ok u =>
       cases Result.ok_injective hr1
       cases Result.ok_injective hD
-      have hlt0 : index.val < arenaLen ck.en.t.scope.nodes := hlt index (by rw [hrest']; exact List.mem_cons_self)
+      have hlt0 : index.val < termLen ck.en.t.scope := hlt index (by rw [hrest']; exact List.mem_cons_self)
       obtain ⟨rawi, hrawi⟩ := hok.decodes index hlt0
       have hind := independent_sound hok hrawi hr
       obtain ⟨rfl, rfl, hall, hmeta⟩ := ih ck c result fields np reflexive rf opened shapes values ty count idx
@@ -204,11 +204,11 @@ so the checker needs locals only when there are values. -/
 theorem subst_many_post {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {e r : U32} {values : Slice U32}
     {t' : term.Terms} {te : RawTerm} {args : List RawTerm} (hinv : Inv (engineWorld en) G Δ en)
     (ho : OuterOK rows en) (hmeta : en.«meta».val = []) (_hloc : values.val ≠ [] → en.locals.val ≠ [])
-    (he : RawTermDenotes (arenaCell en.t.scope.nodes) e te)
-    (hv : List.Forall₂ (RawTermDenotes (arenaCell en.t.scope.nodes)) values.val args)
+    (he : RawTermDenotes (termCell en.t.scope) e te)
+    (hv : List.Forall₂ (RawTermDenotes (termCell en.t.scope)) values.val args)
     (h : term.Terms.subst_many en.t e values = ok (r, t')) :
     QuotePost rows G Δ en { en with t := t' } G ∧
-      RawTermDenotes (arenaCell t'.scope.nodes) r (te.substBlock args 0) := by
+      RawTermDenotes (termCell t'.scope) r (te.substBlock args 0) := by
   obtain ⟨hso, hok', hx, hr⟩ := terms_subst_many_ok ho.store he hv h
   have hu : t'.u = en.t.u := by rw [hso]
   have hsc : ScopeOnly en.t t' := hso
@@ -229,10 +229,10 @@ theorem checker_bind_post {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {vars 
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
     (_hloc : ck.en.locals.val ≠ [])
     (hfor : List.Forall₂ (VarOK ck.en.t.scope.nodes ck.en.locals) vars.val xs) (hsmall : vars.val.length < 2 ^ 32)
-    (hrb : RawTermDenotes (arenaCell ck.en.t.scope.nodes) body rb)
+    (hrb : RawTermDenotes (termCell ck.en.t.scope) body rb)
     (h : check.Checker.bind ck vars body lambda = ok (r, ck')) :
     QuotePost rows G Δ ck.en ck'.en G ∧ ck'.en.«meta».val = [] ∧
-      RawTermDenotes (arenaCell ck'.en.t.scope.nodes) r (bindRaw lambda xs rb) := by
+      RawTermDenotes (termCell ck'.en.t.scope) r (bindRaw lambda xs rb) := by
   obtain ⟨tb, hck, hsc⟩ := checker_bind_scope h
   obtain ⟨t', rfl, hok', hx, hu, hr⟩ := checker_bind_ok ho.store hfor hsmall hrb h
   have htb : tb = t' := (congrArg (fun c : check.Checker => c.en.t) hck).symm
@@ -320,7 +320,7 @@ theorem ShapeScope.of_pos {c ck' : check.Checker} {rows : U32 → Option env.Dec
   obtain ⟨hfam, -, -, hxs, -⟩ := hsome fam xs' hpo
   have hE := hst.2.2.2.1
   have hrows : ∀ n d value hints V, rows n = some d → d.kind = .Definition value hints →
-      RawTermDenotes (arenaCell ck'.en.t.scope.nodes) value V → ∀ i, ¬ FreeIn i V := by
+      RawTermDenotes (termCell ck'.en.t.scope) value V → ∀ i, ¬ FreeIn i V := by
     intro n d value hints V hd hk hV i hi
     obtain ⟨raw0, hr, h0⟩ := hE.valueClosed n d value hints hd hk
     rw [RawTermDenotes.functional hV hr] at hi
@@ -364,7 +364,7 @@ theorem ctor_step_ok
       ok (r, ck', c', k0, k1, k2, k3))
     {o : Option U32} (hro : r = .Ok o)
     {G : Ghost} {Δ : Ctx} (hflag : ctor.d.unsafe_ = Δ.unsafe_) (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
-    (hmeta : ck.en.«meta».val = []) {ra : RawTerm} (ha : RawTermDenotes (arenaCell ck.en.t.scope.nodes) a ra)
+    (hmeta : ck.en.«meta».val = []) {ra : RawTerm} (ha : RawTermDenotes (termCell ck.en.t.scope) a ra)
     {ul : Lvl} (hrl : LvlEval (arenaCell ck.en.t.u.levels) rl ul) {qs : List (U32 × RawTerm)}
     (hopen : OpenedRun ck.en.t.scope.nodes ck.en.locals opened.val qs) (hvf : ValueFree ck.en.locals qs)
     (hpar : count.val < np.val → ∀ p, ps.val[count.val]? = some p →
@@ -384,7 +384,7 @@ theorem ctor_step_ok
           (f = .Positive → ∃ (cA cB : check.Checker) (nm : alloc.vec.Vec U32)
               (po : Option (U32 × alloc.vec.Vec U32)),
             nm.val = inds.val.map (·.d.name) ∧ PosState cA cB rows ∧ GadgetsInv cA.en.t rows cA.gadgets ∧
-            RawTermDenotes (arenaCell cA.en.t.scope.nodes) a ra ∧
+            RawTermDenotes (termCell cA.en.t.scope) a ra ∧
             cA.en.env = ck.en.env ∧ cA.en.context = ck.en.context ∧
             ArenaExtends ck.en.t.scope.nodes cA.en.t.scope.nodes ∧ q.1.val = cB.en.locals.val.length ∧
             (∃ added, cA.en.locals.val = ck.en.locals.val ++ added) ∧
@@ -398,8 +398,8 @@ theorem ctor_step_ok
               ∃ fam xs i3 pps rfam, po = some (fam, xs) ∧
                 shapes'.val = shapes.val ++ [some (i3, alloc.vec.Vec.len xs)] ∧ rf'.val = rf.val ++ [x] ∧
                 List.Forall₂ (VarOK ck'.en.t.scope.nodes ck'.en.locals) xs.val pps ∧
-                RawTermDenotes (arenaCell ck'.en.t.scope.nodes) fam rfam ∧
-                RawTermDenotes (arenaCell ck'.en.t.scope.nodes) i3 (bindRaw false (qs ++ pps) rfam)))) ∧
+                RawTermDenotes (termCell ck'.en.t.scope) fam rfam ∧
+                RawTermDenotes (termCell ck'.en.t.scope) i3 (bindRaw false (qs ++ pps) rfam)))) ∧
         StepBacks np ps ctor opened rl f inds lvls rf names refl shapes k0 k1 k2 k3 := by
   unfold inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut13CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut at h
   change (if count < np then _ else _) = _ at h
@@ -557,7 +557,7 @@ theorem ctor_step_ok
               | Err _ => cases Result.ok_injective hs5
               | Ok po =>
                 cases Result.ok_injective hs5
-                have hla : a.val < arenaLen ckA.en.t.scope.nodes := by
+                have hla : a.val < termLen ckA.en.t.scope := by
                   obtain ⟨_, hc⟩ := rawTermDenotes_cell (ha.mono hqA.xN)
                   exact arenaCell_some_lt hqA.outer.store.terms.nodesWF hc
                 obtain ⟨⟨GB, hqB, hmB⟩, hgB, hout⟩ := recursive_argument_ok hF hrec rfl hqA.inv hqA.outer hmA hla
@@ -767,7 +767,7 @@ abbrev CtorArg (rows : U32 → Option env.Decl) (W : World) (T : LocalTable) (Δ
     (f = .Positive → ∃ (cA cB : check.Checker) (nm : alloc.vec.Vec U32)
         (po : Option (U32 × alloc.vec.Vec U32)),
       nm.val = inds.val.map (·.d.name) ∧ PosState cA cB rows ∧ GadgetsInv cA.en.t rows cA.gadgets ∧
-      RawTermDenotes (arenaCell cA.en.t.scope.nodes) a ra ∧
+      RawTermDenotes (termCell cA.en.t.scope) a ra ∧
       cA.en.env = ck.en.env ∧ cA.en.context = ck.en.context ∧
       ArenaExtends ck.en.t.scope.nodes cA.en.t.scope.nodes ∧ q.1.val = cB.en.locals.val.length ∧
       (∃ added, cA.en.locals.val = ck.en.locals.val ++ added) ∧
@@ -781,8 +781,8 @@ abbrev CtorArg (rows : U32 → Option env.Decl) (W : World) (T : LocalTable) (Δ
         ∃ fam xs i3 pps rfam, po = some (fam, xs) ∧
           shapes'.val = shapes.val ++ [some (i3, alloc.vec.Vec.len xs)] ∧ rf'.val = rf.val ++ [x] ∧
           List.Forall₂ (VarOK ck'.en.t.scope.nodes ck'.en.locals) xs.val pps ∧
-          RawTermDenotes (arenaCell ck'.en.t.scope.nodes) fam rfam ∧
-          RawTermDenotes (arenaCell ck'.en.t.scope.nodes) i3 (bindRaw false (qs ++ pps) rfam))))
+          RawTermDenotes (termCell ck'.en.t.scope) fam rfam ∧
+          RawTermDenotes (termCell ck'.en.t.scope) i3 (bindRaw false (qs ++ pps) rfam))))
 
 theorem CtorArg.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {ck ck' ck'' : check.Checker}
     {np : Usize} {ps : Slice U32} {ul : Lvl} {f : inductive.Fields} {inds : Slice inductive.Ind}
@@ -862,11 +862,11 @@ def CtorStep (rows : U32 → Option env.Decl) (W : World) (T : LocalTable) (Δ :
     (s : List (U32 × RawTerm) × alloc.vec.Vec U32 × alloc.vec.Vec (Option (U32 × Usize))) (a x : U32)
     (s' : List (U32 × RawTerm) × alloc.vec.Vec U32 × alloc.vec.Vec (Option (U32 × Usize))) : Prop :=
   ∃ (ck0 : check.Checker) (q : U32 × RawTerm) (ra : RawTerm) (d : U32), s'.1 = s.1 ++ [q] ∧
-    (∀ y ∈ s.2.1.val, ∃ j, arenaCell ck0.en.t.scope.nodes y.val = some (.Free j)) ∧
+    (∀ y ∈ s.2.1.val, ∃ j, termCell ck0.en.t.scope y.val = some (.Free j)) ∧
     ck0.en.env = ckF.en.env ∧ ck0.en.context = ckF.en.context ∧
     (∀ p ∈ s.1, p.1.val < ck0.en.locals.val.length) ∧
-    RawTermDenotes (arenaCell ckF.en.t.scope.nodes) a ra ∧
-    RawTermDenotes (arenaCell ckF.en.t.scope.nodes) d (ra.substBlock (s.1.map fun q => RawTerm.free q.1) 0) ∧
+    RawTermDenotes (termCell ckF.en.t.scope) a ra ∧
+    RawTermDenotes (termCell ckF.en.t.scope) d (ra.substBlock (s.1.map fun q => RawTerm.free q.1) 0) ∧
     CtorArg rows W T Δ ck0 ckF np ps ul f inds lvls s.1.length (ra.substBlock (s.1.map fun q => RawTerm.free q.1) 0)
       d x q s.1 s.2.1 s'.2.1 s.2.2 s'.2.2
 
@@ -899,7 +899,7 @@ theorem ctor_tele_loop_ok :
       ∀ (G : Ghost) (Δ : Ctx), ctor.d.unsafe_ = Δ.unsafe_ → Inv (engineWorld self.en) G Δ self.en →
         OuterOK rows self.en →
         self.en.«meta».val = [] →
-      ∀ rb, RawTermDenotes (arenaCell self.en.t.scope.nodes) body rb →
+      ∀ rb, RawTermDenotes (termCell self.en.t.scope) body rb →
       ∀ ul, LvlEval (arenaCell self.en.t.u.levels) rl ul →
       ∀ qs pqs, OpenedRun self.en.t.scope.nodes self.en.locals values.val qs →
         OpenedRun self.en.t.scope.nodes self.en.locals ps.val pqs →
@@ -911,11 +911,11 @@ theorem ctor_tele_loop_ok :
           GadgetsInv ckF.en.t rows ckF.gadgets ∧ ckF.en.«meta».val = [] ∧
           nextF = (np, ps, ctor, vs, rl, f, inds, lvls, rfF, names, reflF, shF) ∧ vs.val = values.val ++ xs ∧
           OpenedRun ckF.en.t.scope.nodes ckF.en.locals vs.val qsF ∧
-          CtorTele (arenaCell ckF.en.t.scope.nodes)
+          CtorTele (termCell ckF.en.t.scope)
             (CtorStep rows (engineWorld ckF.en) GF.locals Δ ckF np ps ul f inds lvls)
             (qs, rf, shapes) body xs (qsF, rfF, shF) bodyF ∧
-          RawTermDenotes (arenaCell ckF.en.t.scope.nodes) bodyF rbF ∧
-          RawTermDenotes (arenaCell ckF.en.t.scope.nodes) rest
+          RawTermDenotes (termCell ckF.en.t.scope) bodyF rbF ∧
+          RawTermDenotes (termCell ckF.en.t.scope) rest
             (rbF.substBlock (qsF.map fun q => RawTerm.free q.1) 0) ∧
           ProjBacks k0 k1 k2 k3 := by
   partial_induct check.Checker.telescope01check_ctorclosure_loop
@@ -934,7 +934,7 @@ theorem ctor_tele_loop_ok :
   have hcell := arena_index_cell ho.store.terms.nodesWF hn
   rw [cast_usize_val] at hcell
   have hdv : (alloc.vec.Vec.deref values).val = values.val := by simp [alloc.vec.Vec.deref]
-  have hvargs : List.Forall₂ (RawTermDenotes (arenaCell self.en.t.scope.nodes)) (alloc.vec.Vec.deref values).val
+  have hvargs : List.Forall₂ (RawTermDenotes (termCell self.en.t.scope)) (alloc.vec.Vec.deref values).val
       (qs.map fun q => RawTerm.free q.1) := by
     rw [hdv]; exact varOK_args hopen.1
   have hloc : (alloc.vec.Vec.deref values).val ≠ [] → self.en.locals.val ≠ [] := by
@@ -1127,18 +1127,18 @@ abbrev CtorCert (rows : U32 → Option env.Decl) (W : World) (T : LocalTable) (�
     (bodyF : U32) (rbF : RawTerm), inds.val[0]? = some i0 ∧
     (∃ τ u, Replays W T Δ (.infer .full CEnv.empty c.d.ty τ) ∧ Replays W T Δ (.whnf τ (.sort u))) ∧
     OpenedRun ck'.en.t.scope.nodes ck'.en.locals xs qsF ∧ (∀ y ∈ rfF.val, y ∈ xs) ∧
-    CtorTele (arenaCell ck'.en.t.scope.nodes)
+    CtorTele (termCell ck'.en.t.scope)
       (CtorStep rows W T Δ ck' i0.params params ul fields inds levels)
       ([], alloc.vec.Vec.new U32, alloc.vec.Vec.new (Option (U32 × Usize))) c.d.ty xs (qsF, rfF, shapes) bodyF ∧
-    RawTermDenotes (arenaCell ck'.en.t.scope.nodes) bodyF rbF ∧
+    RawTermDenotes (termCell ck'.en.t.scope) bodyF rbF ∧
     ∃ (idx : Usize) (indices : alloc.vec.Vec U32) (ind : inductive.Ind) (rr : RawTerm),
       rr = rbF.substBlock (qsF.map fun q => RawTerm.free q.1) 0 ∧
       inds.val[idx.val]? = some ind ∧ ind.d.name = c.induct ∧
       (RawTerm.spine rr).1 = .const ind.d.name levels.val ∧
       (RawTerm.spine rr).2.length = params.val.length + ind.indices.val ∧
-      List.Forall₂ (RawTermDenotes (arenaCell ck'.en.t.scope.nodes)) params.val
+      List.Forall₂ (RawTermDenotes (termCell ck'.en.t.scope)) params.val
         ((RawTerm.spine rr).2.take params.val.length) ∧
-      List.Forall₂ (RawTermDenotes (arenaCell ck'.en.t.scope.nodes)) indices.val
+      List.Forall₂ (RawTermDenotes (termCell ck'.en.t.scope)) indices.val
         ((RawTerm.spine rr).2.drop params.val.length) ∧
       (∃ ns : Slice U32, ns.val = inds.val.map (·.d.name) ∧
         ∀ r ∈ (RawTerm.spine rr).2.drop params.val.length,
@@ -1146,8 +1146,8 @@ abbrev CtorCert (rows : U32 → Option env.Decl) (W : World) (T : LocalTable) (�
             (inductive.literal_has_occ ck0.en.env (Array.to_slice term.NAT_LITERAL_NAMES) ns = ok true)
             (inductive.literal_has_occ ck0.en.env (Array.to_slice term.STRING_LITERAL_NAMES) ns
               = ok true) r) ∧
-      (∀ x ∈ indices.val, ∀ raw, RawTermDenotes (arenaCell ck'.en.t.scope.nodes) x raw →
-        ∀ y ∈ rfF.val, ∀ j, arenaCell ck'.en.t.scope.nodes y.val = some (.Free j) → ¬ FreeIn j raw) ∧
+      (∀ x ∈ indices.val, ∀ raw, RawTermDenotes (termCell ck'.en.t.scope) x raw →
+        ∀ y ∈ rfF.val, ∀ j, termCell ck'.en.t.scope y.val = some (.Free j) → ¬ FreeIn j raw) ∧
       i0.params.val ≤ xs.length ∧ xs.length - i0.params.val = c.fields.val ∧
       ind.ctors.val[c.index.val]? = some c.d.name
 
@@ -1224,7 +1224,7 @@ theorem check_ctor_ok {ck ck' : check.Checker} {c : inductive.Ctor}
     {b : Bool} {shapes : alloc.vec.Vec (Option (U32 × Usize))}
     (h : inductive.check_ctor ck c inds params levels result names fields = ok (.Ok (b, shapes), ck'))
     {G : Ghost} {Δ : Ctx} (hsafe : c.d.unsafe_ = Δ.unsafe_) (hinv : Inv (engineWorld ck.en) G Δ ck.en)
-    (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = []) (hty : c.d.ty.val < arenaLen ck.en.t.scope.nodes)
+    (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = []) (hty : c.d.ty.val < termLen ck.en.t.scope)
     {ul : Lvl} (hrl : LvlEval (arenaCell ck.en.t.u.levels) result ul) {pqs : List (U32 × RawTerm)}
     (hps : OpenedRun ck.en.t.scope.nodes ck.en.locals params.val pqs) (hvfp : ValueFree ck.en.locals pqs)
     (hgI : GadgetsInv ck.en.t rows ck.gadgets) :
@@ -1338,7 +1338,7 @@ theorem check_ctors_loop_ok (inds : Slice inductive.Ind)
       inductive.check_ctors_loop inds params levels names iter c result fields reflexive shapes = ok out →
       ∀ refl' shapes' ck', out = (.Ok (refl', shapes'), ck') →
       ∀ (G : Ghost) (Δ : Ctx),
-      (∀ x ∈ sliceRest iter, x.d.unsafe_ = Δ.unsafe_ ∧ ∃ r, RawTermDenotes (arenaCell c.en.t.scope.nodes) x.d.ty r) →
+      (∀ x ∈ sliceRest iter, x.d.unsafe_ = Δ.unsafe_ ∧ ∃ r, RawTermDenotes (termCell c.en.t.scope) x.d.ty r) →
       Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → c.en.«meta».val = [] →
       ∀ ul, LvlEval (arenaCell c.en.t.u.levels) result ul →
       ∀ pqs, OpenedRun c.en.t.scope.nodes c.en.locals params.val pqs → ValueFree c.en.locals pqs →
@@ -1401,7 +1401,7 @@ theorem check_ctors_ok {ck ck' : check.Checker} {ctors : Slice inductive.Ctor}
     {refl : Bool} {shapes : alloc.vec.Vec (alloc.vec.Vec (Option (U32 × Usize)))}
     (h : inductive.check_ctors ck ctors inds params levels result names fields = ok (.Ok (refl, shapes), ck'))
     {G : Ghost} {Δ : Ctx}
-    (hall : ∀ x ∈ ctors.val, x.d.unsafe_ = Δ.unsafe_ ∧ ∃ r, RawTermDenotes (arenaCell ck.en.t.scope.nodes) x.d.ty r)
+    (hall : ∀ x ∈ ctors.val, x.d.unsafe_ = Δ.unsafe_ ∧ ∃ r, RawTermDenotes (termCell ck.en.t.scope) x.d.ty r)
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     (hmeta : ck.en.«meta».val = []) {ul : Lvl} (hrl : LvlEval (arenaCell ck.en.t.u.levels) result ul)
     {pqs : List (U32 × RawTerm)} (hps : OpenedRun ck.en.t.scope.nodes ck.en.locals params.val pqs)

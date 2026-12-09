@@ -563,7 +563,7 @@ theorem recrRowBind_parts {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : I
     (hpw : ∀ t : Fin ι.nsorts, (pqs ++ (Is[t.val]'(by omega)).1 ++ [(Is[t.val]'(by omega)).2.1]).Pairwise
       (fun a b => a.1.val < b.1.val))
     (h0s : 0 < ι.nsorts) {e0 : U32}
-    (hpeel0 : PiPeel W T Δ (arenaCell en.t.scope.nodes) gs (inds[0]'(by omega)).d.ty pqs e0)
+    (hpeel0 : PiPeel W T Δ (termCell en.t.scope) gs (inds[0]'(by omega)).d.ty pqs e0)
     {params : List U32} (hVarP : List.Forall₂ (VarOK en.t.scope.nodes en.locals) params pqs)
     (hlv : List.Forall₂ (fun l p => LvOut l.val = some (.Param p)) levels.val ps0)
     (helim : (dec.onlyProp = true ∧ LvOut elim.val = some .Zero) ∨

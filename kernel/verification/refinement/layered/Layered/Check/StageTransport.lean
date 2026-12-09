@@ -83,7 +83,7 @@ theorem RawHasLit.off {g : LitGate} (hn : g.nat = false) (hs : g.str = false) (r
 /-- Every root of a row decodes. -/
 theorem EnvOK.root_decodes {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {rows : U32 → Option env.Decl} (hE : EnvOK t ev ctx rows) {n : U32} {d : env.Decl} (hd : rows n = some d)
-    {root : U32} (hroot : root ∈ declRoots d) : ∃ raw, RawTermDenotes (arenaCell t.scope.nodes) root raw := by
+    {root : U32} (hroot : root ∈ declRoots d) : ∃ raw, RawTermDenotes (termCell t.scope) root raw := by
   unfold declRoots at hroot
   rcases List.mem_cons.mp hroot with rfl | hr
   · obtain ⟨raw, h, -⟩ := hE.tyClosed n d hd
@@ -153,7 +153,7 @@ theorem stage2_transport {inp : parse.Input} {rows : U32 → Option env.Decl} {c
     {tU : term.Terms} {evU : env.Environment} (hxU : ArenaExtends tU.scope.nodes ck3.en.t.scope.nodes)
     (hgetU : ∀ K ∈ knownTexts, nameGet evU (toStr K) = nameGet inp.env (toStr K))
     (hunU : evU.name_map.flat = none)
-    (hU : ∀ c ∈ ctors, ∀ raw, RawTermDenotes (arenaCell tU.scope.nodes) c.d.ty raw →
+    (hU : ∀ c ∈ ctors, ∀ raw, RawTermDenotes (termCell tU.scope) c.d.ty raw →
       Uniform names.val levels np
         (inductive.literal_has_occ evU (Array.to_slice term.NAT_LITERAL_NAMES) (alloc.vec.Vec.deref names) =
           Result.ok false)
@@ -167,8 +167,8 @@ theorem stage2_transport {inp : parse.Input} {rows : U32 → Option env.Decl} {c
     (∀ m ∈ ds.map (·.name), ∀ i : Nat, (knownOptions ck1.en.known)[i]? ≠ some (some m)) ∧
     KnownAgrees ck3.en.known ck1.en.known gL ∧ KnownAgrees ck1.en.known ck3.en.known gL ∧
     LitWorld (engineWorld ck3.en) gL (fun _ => False) ∧
-    (∀ c ∈ ctors, ∀ rc, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) c.d.ty rc → ¬ RawHasLit gL rc) ∧
-    (∀ c ∈ ctors, ∀ rc, RawTermDenotes (arenaCell ck3.en.t.scope.nodes) c.d.ty rc →
+    (∀ c ∈ ctors, ∀ rc, RawTermDenotes (termCell ck3.en.t.scope) c.d.ty rc → ¬ RawHasLit gL rc) ∧
+    (∀ c ∈ ctors, ∀ rc, RawTermDenotes (termCell ck3.en.t.scope) c.d.ty rc →
       ∀ nm : alloc.vec.Vec U32, nm.val = names.val →
       (inductive.literal_has_occ ck3.en.env (Array.to_slice term.NAT_LITERAL_NAMES) (alloc.vec.Vec.deref nm) =
           Result.ok true → ¬ RawHasLit ⟨true, false⟩ rc) ∧
@@ -207,7 +207,7 @@ theorem stage2_transport {inp : parse.Input} {rows : U32 → Option env.Decl} {c
     no_stringTypeSchema (hempty.2 h)
   -- the former types hold no gated literal
   have hformerLit : ∀ {g : LitGate}, (g.nat = true → gL.nat = true) → (g.str = true → gL.str = true) →
-      ∀ ind ∈ inds, ∀ raw, RawTermDenotes (arenaCell ck1.en.t.scope.nodes) ind.d.ty raw → ¬ RawHasLit g raw := by
+      ∀ ind ∈ inds, ∀ raw, RawTermDenotes (termCell ck1.en.t.scope) ind.d.ty raw → ¬ RawHasLit g raw := by
     intro g hgn hgs ind hind raw hraw hl
     obtain ⟨τ, hτ⟩ := hformer ind hind
     exact Replays.inferFull_noLit hτ (fun h => hnat1 (hgn h)) (fun h => hstr1 (hgs h))
@@ -215,7 +215,7 @@ theorem stage2_transport {inp : parse.Input} {rows : U32 → Option env.Decl} {c
   -- the entry's rows hold no gated literal
   have hrowsLit : ∀ {g : LitGate}, (g.nat = true → gL.nat = true) → (g.str = true → gL.str = true) →
       ∀ n d, rows n = some d → ∀ root ∈ declRoots d, ∀ raw,
-        RawTermDenotes (arenaCell inp.t.scope.nodes) root raw → ¬ RawHasLit g raw := fun hgn hgs n d hd root hroot
+        RawTermDenotes (termCell inp.t.scope) root raw → ¬ RawHasLit g raw := fun hgn hgs n d hd root hroot
       raw hraw => by
     obtain ⟨raw0, hraw0⟩ := hE0.root_decodes hd hroot
     rw [RawTermDenotes.functional hraw (hraw0.mono hx0)]
@@ -223,7 +223,7 @@ theorem stage2_transport {inp : parse.Input} {rows : U32 → Option env.Decl} {c
       hroot raw0 hraw0
   have hrows3 : ∀ n d, (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) =>
       Function.update r d.name (some d)) rows) n = some d → ∀ root ∈ declRoots d, ∀ raw,
-        RawTermDenotes (arenaCell ck3.en.t.scope.nodes) root raw → ¬ RawHasLit gL raw := by
+        RawTermDenotes (termCell ck3.en.t.scope) root raw → ¬ RawHasLit gL raw := by
     intro n d hd root hroot raw hraw
     rcases foldl_update_some (·.name) id ds rows hd with hd0 | ⟨x, hx, -, rfl⟩
     · obtain ⟨raw0, hraw0⟩ := hEI.root_decodes hd0 hroot

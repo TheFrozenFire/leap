@@ -33,7 +33,7 @@ private theorem worker_finish_success {t nextTerms outTerms s saved out pb job r
     (nat : ∀ n, (staticWorld t pb.env job.context job.context.known).authorized n →
       NatReservedOK (staticWorld t pb.env job.context job.context.known))
     (safe : job.decl.unsafe_ = false) (dead : job.context.live = false)
-    (bounds : job.decl.ty.val < arenaLen t.scope.nodes ∧ ∀ v, job.value = some v → v.val < arenaLen t.scope.nodes)
+    (bounds : job.decl.ty.val < termLen t.scope ∧ ∀ v, job.value = some v → v.val < termLen t.scope)
     (start : term.Terms.checkpoint t = Result.ok base)
     (jobRun : parse.check_job t pb.env s job = Result.ok (nextTerms, saved, .Ok ()))
     (finish : (outTerms = nextTerms ∧ out = saved ∧ term.Terms.checkpoint nextTerms = Result.ok base) ∨
@@ -43,7 +43,7 @@ private theorem worker_finish_success {t nextTerms outTerms s saved out pb job r
     outTerms.scope.nodes.private = true ∧ outTerms.scope.«meta».private = true ∧ outTerms.u.levels.private = true ∧
     outTerms.scope.nodes.tail.val = [] ∧ outTerms.scope.«meta».tail.val = [] ∧ outTerms.u.levels.tail.val = [] ∧
     term.Terms.checkpoint outTerms = Result.ok base ∧
-    (∀ k, arenaCell outTerms.scope.nodes k = arenaCell t.scope.nodes k) ∧
+    (∀ k, termCell outTerms.scope k = termCell t.scope k) ∧
     (∀ k, arenaCell outTerms.scope.«meta» k = arenaCell t.scope.«meta» k) ∧
     (∀ k, arenaCell outTerms.u.levels k = arenaCell t.u.levels k) ∧
     out.generation = some job.context.generation ∧ out.verdict_known = job.context.known ∧
@@ -78,7 +78,7 @@ private theorem worker_entry_returns {R : Type} (ri : parse.Ranges R)
     (jobFacts : ∀ j ∈ pb.jobs.val, EnvOK fork pb.env j.context rows ∧ KnownResolutions pb.env j.context j.context.known ∧
       j.decl.unsafe_ = false ∧ j.context.live = false ∧
       (∀ n, (staticWorld fork pb.env j.context j.context.known).authorized n → NatReservedOK (staticWorld fork pb.env j.context j.context.known)) ∧
-      j.decl.ty.val < arenaLen fork.scope.nodes ∧ ∀ v, j.value = some v → v.val < arenaLen fork.scope.nodes)
+      j.decl.ty.val < termLen fork.scope ∧ ∀ v, j.value = some v → v.val < termLen fork.scope)
     (unique : ∀ j ∈ pb.jobs.val, ∀ k ∈ pb.jobs.val, j.context.generation = k.context.generation → j.context = k.context)
     (run : parse.worker_entry ri fork pb.env initial pb.jobs.slice pb.order.slice ranges pb.store_budget =
       Result.ok ((res, returned, lr, pan, covered), flag)) :
@@ -91,7 +91,7 @@ private theorem worker_entry_returns {R : Type} (ri : parse.Ranges R)
     (t.scope.nodes.private = true ∧ t.scope.«meta».private = true ∧ t.u.levels.private = true) ∧
     (t.scope.nodes.tail.val = [] ∧ t.scope.«meta».tail.val = [] ∧ t.u.levels.tail.val = []) ∧
     term.Terms.checkpoint t = term.Terms.checkpoint fork ∧
-    (∀ k, arenaCell t.scope.nodes k = arenaCell fork.scope.nodes k) ∧
+    (∀ k, termCell t.scope k = termCell fork.scope k) ∧
     (∀ k, arenaCell t.scope.«meta» k = arenaCell fork.scope.«meta» k) ∧
     (∀ k, arenaCell t.u.levels k = arenaCell fork.u.levels k) ∧
     SavedStore t pb s ∧ WorkerStoreAt fork pb initial s
@@ -134,7 +134,7 @@ private theorem worker_entry_returns {R : Type} (ri : parse.Ranges R)
 
 
 private theorem DeclsClosed.snapshot {a b : term.Terms} {owner reader : env.Environment}
-    (h : DeclsClosed a owner) (nodes : ∀ i, arenaCell b.scope.nodes i = arenaCell a.scope.nodes i)
+    (h : DeclsClosed a owner) (nodes : ∀ i, termCell b.scope i = termCell a.scope i)
     (decls : reader.decls = owner.decls) (map : reader.name_map = owner.name_map)
     (keys : ∀ i, arenaCell reader.name_keys i = arenaCell owner.name_keys i) : DeclsClosed b reader := by
   obtain ⟨shape, consts, blockMeta, nat, str⟩ := h.of_cells (funext nodes)
@@ -212,7 +212,7 @@ theorem submit_jobs_results
       staticWorld b.t b.env job.context job.context.known = staticWorld a.t a.env job.context job.context.known := by
     obtain ⟨start, _, _, dead, _⟩ := jobFacts job (sameJobs ▸ mem)
     exact staticWorld_congr_env_cells dead start (secondEnv _ _ start) bnC blC bN bK
-  have bounded {e} (closedTerm : TermClosed a.t e) : e.val < arenaLen fork.scope.nodes := by
+  have bounded {e} (closedTerm : TermClosed a.t e) : e.val < termLen fork.scope := by
     obtain ⟨_, denotes, _⟩ := closedTerm
     obtain ⟨_, cell, _⟩ := rawDenotes_children denotes
     exact arenaCell_some_lt sf.terms.nodesWF (hn _ _ cell)
@@ -222,7 +222,7 @@ theorem submit_jobs_results
       refine ⟨(reader mem).1, fun i text o ht hv => (resolve_dead _ _ _ _ dead).trans (kj i text o ht hv), safe, dead,
         (reader mem).2 ▸ nat, bounded ty, fun v hv => bounded (val v (by simp [hv]))⟩)
     (fun j hj k hk => unique j (sameJobs ▸ hj) k (sameJobs ▸ hk)) call
-  have fb : ∀ k, arenaCell b.t.scope.nodes k = arenaCell fork.scope.nodes k :=
+  have fb : ∀ k, termCell b.t.scope k = termCell fork.scope k :=
     fun k => (bnC k).trans ((baseN k).symm.trans (cellsN k).symm)
   have fbl : ∀ k, arenaCell b.t.u.levels k = arenaCell fork.u.levels k :=
     fun k => (blC k).trans ((baseL k).symm.trans (cellsL k).symm)

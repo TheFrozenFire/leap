@@ -579,7 +579,7 @@ theorem RawScoped.of_raw {nodes : verified_arena.Arena expr_ast.Node} {e : U32} 
 
 /-- A clean term of an engine's world that decodes is scoped. -/
 theorem RawScoped.of_clean {en : nbe.Engine} {e : U32} {raw : RawTerm} {F : Nat → Prop}
-    (hr : RawTermDenotes (arenaCell en.t.scope.nodes) e raw) (h : CleanTerm (engineWorld en) (fun _ => false) F e) :
+    (hr : RawTermDenotes (termCell en.t.scope) e raw) (h : CleanTerm (engineWorld en) (fun _ => false) F e) :
     RawScoped en.t.scope.nodes e F :=
   ⟨raw, hr, fun _ hi => cleanTerm_none_iff.mp h _ (cTermFrees_of_freeIn (fun _ => rfl) hr hi)⟩
 

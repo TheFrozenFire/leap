@@ -30,7 +30,7 @@ decoding to terms without free variables. -/
 def IngestTablesOK (inp : parse.Input) : Prop :=
   IndexMapOK (NameOK inp.env) inp.names ∧
   IndexMapOK (fun l => ∃ u, arenaCell inp.t.u.levels l.val = some u) inp.levels ∧
-  IndexMapOK (fun e => ∃ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) e raw ∧ raw.freeBound = 0) inp.exprs
+  IndexMapOK (fun e => ∃ raw, RawTermDenotes (termCell inp.t.scope) e raw ∧ raw.freeBound = 0) inp.exprs
 
 theorem NameOK.mono {ev ev' : env.Environment} (hx : ArenaExtends ev.name_keys ev'.name_keys) {n : U32}
     (h : NameOK ev n) : NameOK ev' n := by
@@ -211,14 +211,14 @@ theorem level_record_sound {inp inp' : parse.Input} {id : ingest.Index} {lv : in
 
 private theorem expr_index_ok {inp : parse.Input} {i : ingest.Index} {v : U32} (hT : IngestTablesOK inp)
     (h : parse.Input.expr_index inp i = ok (.Ok v)) :
-    ∃ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) v raw ∧ raw.freeBound = 0 :=
+    ∃ raw, RawTermDenotes (termCell inp.t.scope) v raw ∧ raw.freeBound = 0 :=
   lookup_ok hT.2.2 (by unfold parse.Input.expr_index at h; exact h)
 
 private theorem expr_leaf {inp : parse.Input} {n : expr_ast.Node} {r : RawTerm} {e : U32} {t' : term.Terms}
     {id : ingest.Index} {im : parse.IndexMap} {rows : U32 → Option env.Decl} {ctx : synthetic.Context}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
     (hE : EnvOK inp.t inp.env ctx rows) (hT : IngestTablesOK inp)
-    (hr : RawOfNode (arenaCell inp.t.scope.nodes) n r) (hf : r.freeBound = 0)
+    (hr : RawOfNode (termCell inp.t.scope) n r) (hf : r.freeBound = 0)
     (hn : term.Terms.import_node inp.t n = ok (e, t')) (him : parse.IndexMap.insert inp.exprs id e = ok im) :
     let inp' : parse.Input := { inp with t := t', exprs := im }
     inp'.t = { inp.t with scope := inp'.t.scope } ∧ StoreOK inp'.t.u.levels inp'.t.scope ∧
@@ -269,7 +269,7 @@ theorem expr_record_sound {inp inp' : parse.Input} {id : ingest.Index} {ex : ing
       ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧ ArenaExtends inp.t.scope.«meta» inp'.t.scope.«meta» ∧
       InstOK inp'.t ∧ EnvOK inp'.t inp'.env ctx rows ∧ IngestTablesOK inp' := by
   have fin : ∀ {n : expr_ast.Node} {r : RawTerm} {e : U32} {t' : term.Terms} {im : parse.IndexMap},
-      RawOfNode (arenaCell inp.t.scope.nodes) n r → r.freeBound = 0 →
+      RawOfNode (termCell inp.t.scope) n r → r.freeBound = 0 →
       term.Terms.import_node inp.t n = ok (e, t') → parse.IndexMap.insert inp.exprs id e = ok im →
       inp' = { inp with t := t', exprs := im } →
       (∃ (t' : term.Terms) (im : parse.IndexMap), inp' = { inp with t := t', exprs := im }) ∧

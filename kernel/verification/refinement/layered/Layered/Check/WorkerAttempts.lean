@@ -83,7 +83,7 @@ theorem WorkerAttempts.success_state {ev ctx d value th lim t s result rows}
     (privateFork : t.scope.nodes.private = true ∧ t.scope.«meta».private = true ∧ t.u.levels.private = true)
     (env : EnvOK t ev ctx rows) (closed : DeclsClosed t ev)
     (nat : ∀ n, (staticWorld t ev ctx ctx.known).authorized n → NatReservedOK (staticWorld t ev ctx ctx.known))
-    (bounds : d.ty.val < arenaLen t.scope.nodes ∧ ∀ v, value = some v → v.val < arenaLen t.scope.nodes)
+    (bounds : d.ty.val < termLen t.scope ∧ ∀ v, value = some v → v.val < termLen t.scope)
     (holder : HolderOK t ev s.verdict_known s.native)
     {G} (store : StoreInv (staticWorld t ev ctx ctx.known) G s ev) (empty : ∀ lid, G.locals s.context.val lid = none) :
     TermsPrivExt t result.1 ∧ ArenaExtends t.scope.«meta» result.1.scope.«meta» ∧
@@ -127,7 +127,7 @@ theorem worker_job_success {t nextTerms s out pb job rows}
     (nat : ∀ n, (staticWorld t pb.env job.context job.context.known).authorized n →
       NatReservedOK (staticWorld t pb.env job.context job.context.known))
     (safe : job.decl.unsafe_ = false)
-    (bounds : job.decl.ty.val < arenaLen t.scope.nodes ∧ ∀ v, job.value = some v → v.val < arenaLen t.scope.nodes)
+    (bounds : job.decl.ty.val < termLen t.scope ∧ ∀ v, job.value = some v → v.val < termLen t.scope)
     (run : parse.check_job t pb.env s job = Result.ok (nextTerms, out, .Ok ())) :
     TermsPrivExt t nextTerms ∧ ArenaExtends t.scope.«meta» nextTerms.scope.«meta» ∧
     out.generation = some job.context.generation ∧ out.verdict_known = job.context.known ∧

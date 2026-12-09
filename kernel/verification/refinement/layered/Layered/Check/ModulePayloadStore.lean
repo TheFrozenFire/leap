@@ -27,7 +27,7 @@ theorem declaration_type_closed {block : parse.artifact.decls.BlockReader} {inpu
   cases Result.ok_injective derefAt
   have cell := arena_index_cell store.terms.metasWF indexed
   rw [cast_usize_val] at cell
-  have inBounds : ty.val < arenaLen input.t.scope.nodes := by
+  have inBounds : ty.val < termLen input.t.scope := by
     rw [← store.terms.len]
     exact arenaCell_some_lt store.terms.metasWF cell
   obtain ⟨raw, decoded⟩ := store.terms.decodes ty inBounds

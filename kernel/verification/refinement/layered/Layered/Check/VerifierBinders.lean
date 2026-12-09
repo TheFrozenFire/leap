@@ -11,7 +11,7 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Laye
 
 namespace Layered.Check
 
-def InNodes (t : term.Terms) (e : U32) : Prop := e.val < arenaLen t.scope.nodes
+def InNodes (t : term.Terms) (e : U32) : Prop := e.val < termLen t.scope
 
 theorem nodes_mono {t u : term.Terms} (wf : StoreOK t.u.levels t.scope) (ext : TermsPrivExt t u)
     {e : U32} (h : InNodes t e) : InNodes u e :=
@@ -117,9 +117,9 @@ theorem VerifierState.empty_table {rows G Δ en} (state : VerifierState rows G �
 /-- A returning schema keeps the verifier ready for the next one and yields its certificate in the returned world. -/
 theorem holds_verifier_state {v out : native.Verifier} {ctx : Slice (U32 × U32)} {ty lhs rhs : U32}
     {rows G Δ} (state : VerifierState rows G Δ v.en)
-    (ht : ty.val < arenaLen v.en.t.scope.nodes) (hl : lhs.val < arenaLen v.en.t.scope.nodes)
-    (hr : rhs.val < arenaLen v.en.t.scope.nodes)
-    (domains : ∀ pair ∈ ctx.val, pair.2.val < arenaLen v.en.t.scope.nodes)
+    (ht : ty.val < termLen v.en.t.scope) (hl : lhs.val < termLen v.en.t.scope)
+    (hr : rhs.val < termLen v.en.t.scope)
+    (domains : ∀ pair ∈ ctx.val, pair.2.val < termLen v.en.t.scope)
     (call : native.Verifier.holds v ctx ty lhs rhs = ok (some (), out)) :
     ∃ built pi l r G', native.Verifier.holds_loop ctx v ty lhs rhs (Slice.len ctx) = ok (built, pi, l, r) ∧
       out.en.t = built.en.t ∧ TermsPrivExt v.en.t out.en.t ∧

@@ -39,7 +39,7 @@ theorem declared_mono {pre post : parse.Input} {ctx ctx' : synthetic.Context} {r
   exact ⟨d, (env_get_rows hE'.table n d).mpr (hsub n d ((env_get_rows hE.table n d).mp hd))⟩
 
 theorem TermClosed.of_cells {t t' : term.Terms} {e : U32} (h : TermClosed t e)
-    (hc : arenaCell t'.scope.nodes = arenaCell t.scope.nodes) : TermClosed t' e := by
+    (hc : termCell t'.scope = termCell t.scope) : TermClosed t' e := by
   unfold TermClosed at h ⊢; rw [hc]; exact h
 
 theorem CliqueOK.grow {a b : parse.Input} (h : CliqueOK a) (hcl : b.clique = a.clique)
@@ -48,7 +48,7 @@ theorem CliqueOK.grow {a b : parse.Input} (h : CliqueOK a) (hcl : b.clique = a.c
   exact ⟨termClosed_mono (h m hm).1 hx, termClosed_mono (h m hm).2 hx⟩
 
 theorem CliqueOK.of_cells {a b : parse.Input} (h : CliqueOK a) (hcl : b.clique = a.clique)
-    (hc : arenaCell b.t.scope.nodes = arenaCell a.t.scope.nodes) : CliqueOK b := fun m hm => by
+    (hc : termCell b.t.scope = termCell a.t.scope) : CliqueOK b := fun m hm => by
   rw [hcl] at hm
   exact ⟨(h m hm).1.of_cells hc, (h m hm).2.of_cells hc⟩
 
@@ -376,7 +376,7 @@ theorem readStep_quot (hArc : ArcGetMutLaw) {pre post mid m1 : parse.Input} {e :
   have hW : ∀ ctx kn, staticWorld pre.t { pre.env with written := wl } ctx kn = staticWorld pre.t pre.env ctx kn :=
     fun _ _ => staticWorld_env_congr authorizedEnvCongr rfl rfl rfl rfl rfl rfl
   obtain ⟨hCp, hWAp⟩ := hrw' (st.preserves hWAw)
-  have hcellsF : arenaCell t.scope.nodes = arenaCell pre.t.scope.nodes := funext hcells
+  have hcellsF : termCell t.scope = termCell pre.t.scope := funext hcells
   have hTp : IngestTablesOK { mid with t := t, env := { mid.env with written := none } } :=
     ⟨hT2.1, by rw [hu]; exact hT2.2.1, by
       rw [hOm.maps.2.2.1]
@@ -456,7 +456,7 @@ theorem readInv_clique_collect (hArc : ArcGetMutLaw) {pre post mid : parse.Input
   have hV := (show NoLocalViews _ from hloc).visible
   obtain ⟨hty, -⟩ := BaseDeclOf.basics (inp := { pre with env := { pre.env with written := wl } }) hT hV hnt hbd
   have hxc := expr_ok (inp := { pre with env := { pre.env with written := wl } }) hT hx
-  have hcellsF : arenaCell t.scope.nodes = arenaCell pre.t.scope.nodes := funext hcells
+  have hcellsF : termCell t.scope = termCell pre.t.scope := funext hcells
   refine ⟨hCp, hWAp, ⟨hT.1, by rw [hu]; exact hT.2.1, hT.2.2.mono fun _ ⟨raw, hraw, h0⟩ =>
     ⟨raw, by rw [hcellsF]; exact hraw, h0⟩⟩, hdc', hdefer, fun m hm => ?_⟩
   simp only [cliqueDefs, hcl, hdefs, List.mem_append, List.mem_singleton] at hm

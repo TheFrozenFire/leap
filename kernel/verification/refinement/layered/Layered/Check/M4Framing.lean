@@ -2427,7 +2427,7 @@ theorem get_level_spec {inp : parse.Input} {l : U32} {u : level_ast.Univ}
 theorem get_node_spec {inp : parse.Input} {e : U32} {nd : expr_ast.Node}
     (hwf : InMemoryArenaWF inp.t.scope.nodes)
     (h : parse.Input.get_node inp e = Result.ok nd) :
-    arenaCell inp.t.scope.nodes e.val = some nd := by
+    termCell inp.t.scope e.val = some nd := by
   unfold parse.Input.get_node term.Terms.Insts.CoreOpsDerefDerefStorage.deref at h
   simp only [lift, bind_ok] at h
   exact arena_index_cell hwf h
@@ -2435,7 +2435,7 @@ theorem get_node_spec {inp : parse.Input} {e : U32} {nd : expr_ast.Node}
 /-- The node and level counts are the respective physical arena lengths modulo `2 ^ Usize.numBits`. -/
 theorem term_counts_spec {inp : parse.Input} {nn nl : Usize}
     (h : parse.Input.term_counts inp = Result.ok (nn, nl)) :
-    nn.val = arenaLen inp.t.scope.nodes % (2 ^ Usize.numBits) ∧
+    nn.val = termLen inp.t.scope % (2 ^ Usize.numBits) ∧
     nl.val = arenaLen inp.t.u.levels % (2 ^ Usize.numBits) := by
   unfold parse.Input.term_counts term.Terms.checkpoint term.Terms.Insts.CoreOpsDerefDerefStorage.deref at h
   simp only [bind_ok] at h

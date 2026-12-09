@@ -109,7 +109,7 @@ theorem PrivGrow.of_eq {en : nbe.Engine} {t' : term.Terms} (ho : OuterOK rows en
 
 /-- `Terms::node` writes privately and extends the metadata arena. -/
 theorem node_privGrow {en : nbe.Engine} {n : expr_ast.Node} {i : U32} {t' : term.Terms} {r : RawTerm}
-    (ho : OuterOK rows en) (hr : RawOfNode (arenaCell en.t.scope.nodes) n r)
+    (ho : OuterOK rows en) (hr : RawOfNode (termCell en.t.scope) n r)
     (h : term.Terms.node en.t n = ok (i, t')) : PrivGrow en.t t' := by
   obtain ⟨-, -, -, -, hxM, -⟩ := terms_node_spec ho.store.terms.wf h
   exact ⟨(terms_node_priv_ext (PrivGrow.of_outer ho).1 h hr).1, hxM⟩
@@ -127,7 +127,7 @@ theorem LevelSteps.privGrow {t t' : term.Terms} (h : LevelSteps t t') (hok : Sto
 
 /-- `FailureOK` against an engine's terms: source terms are cells of its node arena. -/
 abbrev FailureAt (G : Ghost) (Δ : Ctx) (en : nbe.Engine) (f : nbe.Failure) : Prop :=
-  FailureOK G Δ (EngineRd en) (fun e => e.val < arenaLen en.t.scope.nodes) f
+  FailureOK G Δ (EngineRd en) (fun e => e.val < termLen en.t.scope) f
 
 /-- A refusal from inside the engine reads back against the engine's terms: a node of the engine's world is a
 cell of its node arena. -/
@@ -166,7 +166,7 @@ theorem into_failure_str {m : Str} {f : nbe.Failure}
 
 /-- A quoted term lies in the written store. -/
 def QuoteOut (r : core.result.Result U32 nbe.Failure) (en' : nbe.Engine) : Prop :=
-  ∀ e, r = .Ok e → e.val < arenaLen en'.t.scope.nodes
+  ∀ e, r = .Ok e → e.val < termLen en'.t.scope
 
 /-- A quoted term is clean in every clean world and local table extending the written engine's world
 and ghost locals in which the quoted inputs `P` are clean. -/
@@ -200,8 +200,8 @@ def QuoteSpec (rows : U32 → Option env.Decl)
 /-! ### Helpers -/
 
 theorem QuotePost.lt {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} (h : QuotePost rows G Δ en en' G')
-    (ho : OuterOK rows en) {e : U32} (he : e.val < arenaLen en.t.scope.nodes) :
-    e.val < arenaLen en'.t.scope.nodes := by
+    (ho : OuterOK rows en) {e : U32} (he : e.val < termLen en.t.scope) :
+    e.val < termLen en'.t.scope := by
   obtain ⟨x, hx⟩ := arenaCell_of_lt ho.store.terms.nodesWF he
   exact arenaCell_some_lt h.outer.store.terms.nodesWF (h.xN _ _ hx)
 
@@ -212,21 +212,21 @@ theorem FailureAt.quote {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
   FailureOK.mono hp.ext hp.ghost (fun _ he => hp.lt ho he) h
 
 theorem OuterOK.decodes {en : nbe.Engine} (ho : OuterOK rows en) {e : U32}
-    (he : e.val < arenaLen en.t.scope.nodes) : ∃ raw, RawTermDenotes (arenaCell en.t.scope.nodes) e raw :=
+    (he : e.val < termLen en.t.scope) : ∃ raw, RawTermDenotes (termCell en.t.scope) e raw :=
   ho.store.terms.decodes e he
 
 /-- `Terms::node` as a quoting step. -/
 theorem QuotePost.node (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {en : nbe.Engine}
     {n : expr_ast.Node} {i : U32} {t' : term.Terms} {r : RawTerm}
     (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en)
-    (hr : RawOfNode (arenaCell en.t.scope.nodes) n r) (_hfree : ∀ v, n = .Free v → en.locals.val ≠ [])
+    (hr : RawOfNode (termCell en.t.scope) n r) (_hfree : ∀ v, n = .Free v → en.locals.val ≠ [])
     (h : term.Terms.node en.t n = ok (i, t')) :
-    QuotePost rows G Δ en { en with t := t' } G ∧ i.val < arenaLen t'.scope.nodes ∧
+    QuotePost rows G Δ en { en with t := t' } G ∧ i.val < termLen t'.scope ∧
       Found t'.scope.nodes n i := by
   obtain ⟨hinv', ho', hX, hxN, hxL, hxM, hraw⟩ := hinv.node_step hF ho hr h
   obtain ⟨-, -, -, hfd, -, -⟩ := terms_node_spec ho.store.terms.wf h
   refine ⟨QuotePost.of_terms hinv' ho' hxN hxL hX, ?_, hfd⟩
-  obtain ⟨n0, hc⟩ : ∃ n0, arenaCell t'.scope.nodes i.val = some n0 := by cases hraw <;> exact ⟨_, ‹_›⟩
+  obtain ⟨n0, hc⟩ : ∃ n0, termCell t'.scope i.val = some n0 := by cases hraw <;> exact ⟨_, ‹_›⟩
   exact arenaCell_some_lt ho'.store.terms.nodesWF hc
 
 theorem QuotePost.later {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} (h : QuotePost rows G Δ en en' G')
@@ -498,9 +498,9 @@ theorem of_write (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {en : nbe.E
 /-- `Terms::node`. -/
 theorem node (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {n : expr_ast.Node} {i : U32}
     {t' : term.Terms} {r : RawTerm} (hinv : Inv (worldIn A en) G Δ en) (ho : OuterOKIn A rows en)
-    (hr : RawOfNode (arenaCell en.t.scope.nodes) n r) (_hfree : ∀ v, n = .Free v → en.locals.val ≠ [])
+    (hr : RawOfNode (termCell en.t.scope) n r) (_hfree : ∀ v, n = .Free v → en.locals.val ≠ [])
     (h : term.Terms.node en.t n = ok (i, t')) :
-    ReadbackPostIn A rows G Δ en { en with t := t' } G ∧ i.val < arenaLen t'.scope.nodes ∧
+    ReadbackPostIn A rows G Δ en { en with t := t' } G ∧ i.val < termLen t'.scope ∧
       Found t'.scope.nodes n i := by
   obtain ⟨-, -, -, hfd, hxM, -⟩ := terms_node_spec ho.store.terms.wf h
   have hg : PrivGrow en.t t' :=
@@ -508,7 +508,7 @@ theorem node (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {en : nbe.Engin
   have hp := of_write hF hinv ho hg fun _ => Layered.Session.terms_node_mapKeep h
   obtain ⟨hok', -, -, hraw⟩ := terms_node_store_ok ho.store hr h
   refine ⟨hp, ?_, hfd⟩
-  obtain ⟨n0, hc⟩ : ∃ n0, arenaCell t'.scope.nodes i.val = some n0 := by cases hraw <;> exact ⟨_, ‹_›⟩
+  obtain ⟨n0, hc⟩ : ∃ n0, termCell t'.scope i.val = some n0 := by cases hraw <;> exact ⟨_, ‹_›⟩
   exact arenaCell_some_lt hok'.terms.nodesWF hc
 
 /-- Interning levels. -/
@@ -526,8 +526,8 @@ theorem redepth {G G' : Ghost} {Δ : Ctx} {en e0 en' : nbe.Engine} {x y z w : U3
     h.context, h.known, h.sameLocals, rfl, h.wx, h.meta, h.generation, h.native, h.verdictKnown, h.grow, h.map⟩
 
 theorem lt {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} (h : ReadbackPostIn A rows G Δ en en' G')
-    (ho : OuterOKIn A rows en) {e : U32} (he : e.val < arenaLen en.t.scope.nodes) :
-    e.val < arenaLen en'.t.scope.nodes := by
+    (ho : OuterOKIn A rows en) {e : U32} (he : e.val < termLen en.t.scope) :
+    e.val < termLen en'.t.scope := by
   obtain ⟨x, hx⟩ := arenaCell_of_lt ho.store.terms.nodesWF he
   exact arenaCell_some_lt h.outer.store.terms.nodesWF (h.xN _ _ hx)
 
@@ -545,7 +545,7 @@ theorem toQuotePost {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} (h : Readbac
 end ReadbackPostIn
 
 theorem OuterOKIn.decodes {A : Bool} {en : nbe.Engine} (ho : OuterOKIn A rows en) {e : U32}
-    (he : e.val < arenaLen en.t.scope.nodes) : ∃ raw, RawTermDenotes (arenaCell en.t.scope.nodes) e raw :=
+    (he : e.val < termLen en.t.scope) : ∃ raw, RawTermDenotes (termCell en.t.scope) e raw :=
   ho.store.terms.decodes e he
 
 /-- A quoted term is clean in every clean world and local table extending the written engine's world under the mode
@@ -697,13 +697,13 @@ def QuoteLoopSpecIn (A : Bool) (rows : U32 → Option env.Decl)
       Result (_root_.Sum (nbe.Engine × U32) ((core.result.Result U32 nbe.Failure) × nbe.Engine))) : Prop :=
   ∀ {G : Ghost} {Δ : Ctx} {iter : core.ops.range.Range Usize} {en : nbe.Engine} {e start : U32}
     {out : _root_.Sum (nbe.Engine × U32) ((core.result.Result U32 nbe.Failure) × nbe.Engine)},
-    Inv (worldIn A en) G Δ en → OuterOKIn A rows en → e.val < arenaLen en.t.scope.nodes →
+    Inv (worldIn A en) G Δ en → OuterOKIn A rows en → e.val < termLen en.t.scope →
     (∀ j, iter.start.val ≤ j → j < iter.«end».val → ∃ w a,
       en.s.spine_args.val[start.val + j]? = some w ∧ ReadsVal (EngineRd en) w a ∧ a.Below en.d.val ∧
         (G.handles.val w).Allows Δ) →
     fn iter en e start = ok out →
     match out with
-    | .inl (en', e') => ∃ G', ReadbackPostIn A rows G Δ en en' G' ∧ e'.val < arenaLen en'.t.scope.nodes ∧
+    | .inl (en', e') => ∃ G', ReadbackPostIn A rows G Δ en en' G' ∧ e'.val < termLen en'.t.scope ∧
         QuoteCleanIn A en' G' Δ (fun W S F => CleanTerm W S F e ∧ ArgsClean en iter start W S F) (.Ok e') ∧
         QuoteLitIn A en' G' Δ (fun W F => LitTerm W strGate F e ∧ ArgsLit en iter start W F) (.Ok e')
     | .inr (r, en') => ∃ G', ReadbackPostIn A rows G Δ en en' G' ∧ QuoteOut r en' ∧
@@ -915,7 +915,7 @@ theorem quote_call_step (fs : Proof.Quote.Functions) (hc : QuoteContractIn A row
       | neutral hh hargs => exact ⟨hh, hargs⟩
     obtain ⟨s, hs, h⟩ := bind_eq_ok h
     have hS : (∃ G1 E hd' e1, s = .inl (E, hd', sp, e1) ∧ ReadbackPostIn A rows G Δ en E G1 ∧
-          e1.val < arenaLen E.t.scope.nodes ∧ QuoteCleanIn A E G1 Δ (fun W S F => CleanHead W S F ch) (.Ok e1) ∧
+          e1.val < termLen E.t.scope ∧ QuoteCleanIn A E G1 Δ (fun W S F => CleanHead W S F ch) (.Ok e1) ∧
           QuoteLitIn A E G1 Δ (fun W F => LitHead W strGate F ch) (.Ok e1)) ∨
         (∃ G1 p, s = .inr p ∧ ReadbackPostIn A rows G Δ en p.2 G1 ∧ QuoteOut p.1 p.2 ∧
           QuoteCleanIn A p.2 G1 Δ (fun W S F => CleanHead W S F ch) p.1 ∧
@@ -1194,7 +1194,7 @@ theorem quote_call_step (fs : Proof.Quote.Functions) (hc : QuoteContractIn A row
           obtain ⟨xv2, _, h⟩ := bind_eq_ok h
           obtain ⟨bb, _, h⟩ := bind_eq_ok h
           have hlt1 := hseg.lt hp3.outer (hp3.lt hp2.outer (hout2 val1 rfl))
-          have hlt2 : body.val < arenaLen en4.t.scope.nodes := hout4 body rfl
+          have hlt2 : body.val < termLen en4.t.scope := hout4 body rfl
           obtain ⟨rd, hrd⟩ := hseg.outer.decodes hlt1
           obtain ⟨rbd, hrbd⟩ := hseg.outer.decodes hlt2
           split at h
@@ -1465,9 +1465,9 @@ include hF in
 clean later world in which the term is. -/
 theorem reduce_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U32}
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
-    (he : e.val < arenaLen ck.en.t.scope.nodes) (h : check.Checker.reduce ck e = ok (.Ok w, ck')) :
+    (he : e.val < termLen ck.en.t.scope) (h : check.Checker.reduce ck e = ok (.Ok w, ck')) :
     ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck' = { ck with en := ck'.en } ∧
-      w.val < arenaLen ck'.en.t.scope.nodes ∧
+      w.val < termLen ck'.en.t.scope ∧
       (∀ W T S F, WorldExtends (engineWorld ck'.en) W → LocalTable.Grows G'.locals T →
         CleanWorld W T Δ.context S F → CleanTerm W S F e → CleanTerm W S F w) ∧
       ∀ W T F, WorldExtends (engineWorld ck'.en) W → LocalTable.Grows G'.locals T →
@@ -1539,9 +1539,9 @@ include hF in
 and either the term itself or a certified reduct. -/
 theorem checker_whnf_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U32}
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
-    (he : e.val < arenaLen ck.en.t.scope.nodes) (h : check.Checker.whnf ck e = ok (.Ok w, ck')) :
+    (he : e.val < termLen ck.en.t.scope) (h : check.Checker.whnf ck e = ok (.Ok w, ck')) :
     ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck' = { ck with en := ck'.en } ∧
-      w.val < arenaLen ck'.en.t.scope.nodes ∧ (w = e ∨ WhnfCert (engineWorld ck'.en) G'.locals Δ e w) ∧
+      w.val < termLen ck'.en.t.scope ∧ (w = e ∨ WhnfCert (engineWorld ck'.en) G'.locals Δ e w) ∧
       (∀ W T S F, WorldExtends (engineWorld ck'.en) W → LocalTable.Grows G'.locals T →
         CleanWorld W T Δ.context S F → CleanTerm W S F e → CleanTerm W S F w) ∧
       ∀ W T F, WorldExtends (engineWorld ck'.en) W → LocalTable.Grows G'.locals T →
@@ -1573,7 +1573,7 @@ theorem checker_whnf_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U
 theorem QuotePost.scoped {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} (hq : QuotePost rows G Δ en en' G')
     {e w : U32} (hcl : ∀ W T S F, WorldExtends (engineWorld en') W → LocalTable.Grows G'.locals T →
       CleanWorld W T Δ.context S F → CleanTerm W S F e → CleanTerm W S F w)
-    (hw : w.val < arenaLen en'.t.scope.nodes) {F : Nat → Prop} (hFlt : ∀ i, F i → i < en.locals.val.length)
+    (hw : w.val < termLen en'.t.scope) {F : Nat → Prop} (hFlt : ∀ i, F i → i < en.locals.val.length)
     (hLS : LocalsScoped en.t.scope.nodes en.locals.val F) (hRS : RawScoped en.t.scope.nodes e F) :
     RawScoped en'.t.scope.nodes w F := by
   obtain ⟨raw, hr⟩ := hq.outer.decodes hw

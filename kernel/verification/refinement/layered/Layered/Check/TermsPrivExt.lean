@@ -301,8 +301,8 @@ private theorem terms_node_growth {t t' : term.Terms} {nd : expr_ast.Node} {i : 
 
 theorem terms_node_priv_ext {t₀ t₁ t₂ : term.Terms} {nd : expr_ast.Node} {r : RawTerm} {i : U32}
     (hExt : TermsPrivExt t₀ t₁) (h : term.Terms.node t₁ nd = Result.ok (i, t₂))
-    (hr : RawOfNode (arenaCell t₁.scope.nodes) nd r) :
-    TermsPrivExt t₀ t₂ ∧ i.val < arenaLen t₂.scope.nodes := by
+    (hr : RawOfNode (termCell t₁.scope) nd r) :
+    TermsPrivExt t₀ t₂ ∧ i.val < termLen t₂.scope := by
   obtain ⟨hok2, hxN, hu2, hraw⟩ := terms_node_store_ok hExt.1 hr h
   have hsc := terms_node_scope h
   have hbp := terms_node_growth h
@@ -313,9 +313,9 @@ theorem terms_node_priv_ext {t₀ t₁ t₂ : term.Terms} {nd : expr_ast.Node} {
 
 theorem terms_app_priv_ext {t₀ t₁ t₂ : term.Terms} {f a r : U32}
     (hExt : TermsPrivExt t₀ t₁)
-    (hf : f.val < arenaLen t₁.scope.nodes) (ha : a.val < arenaLen t₁.scope.nodes)
+    (hf : f.val < termLen t₁.scope) (ha : a.val < termLen t₁.scope)
     (h : term.Terms.app t₁ f a = Result.ok (r, t₂)) :
-    TermsPrivExt t₀ t₂ ∧ r.val < arenaLen t₂.scope.nodes := by
+    TermsPrivExt t₀ t₂ ∧ r.val < termLen t₂.scope := by
   unfold term.Terms.app at h
   obtain ⟨rf, hrf⟩ := hExt.1.terms.decodes f hf
   obtain ⟨ra, hra⟩ := hExt.1.terms.decodes a ha
@@ -324,9 +324,9 @@ theorem terms_app_priv_ext {t₀ t₁ t₂ : term.Terms} {f a r : U32}
 theorem terms_apps_loop_priv_ext (t₀ : term.Terms) :
     ∀ (iter : core.slice.iter.Iter U32) (t₁ : term.Terms) (f : U32) (res : U32 × term.Terms),
       term.Terms.apps_loop iter t₁ f = Result.ok res →
-      TermsPrivExt t₀ t₁ → f.val < arenaLen t₁.scope.nodes →
-      (∀ a ∈ iter.slice.val.drop iter.i, a.val < arenaLen t₁.scope.nodes) →
-      TermsPrivExt t₀ res.2 ∧ res.1.val < arenaLen res.2.scope.nodes := by
+      TermsPrivExt t₀ t₁ → f.val < termLen t₁.scope →
+      (∀ a ∈ iter.slice.val.drop iter.i, a.val < termLen t₁.scope) →
+      TermsPrivExt t₀ res.2 ∧ res.1.val < termLen res.2.scope := by
   partial_induct term.Terms.apps_loop
   intro loop ih iter t₁ f res h hExt hf hargs
   obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
@@ -339,10 +339,10 @@ theorem terms_apps_loop_priv_ext (t₀ : term.Terms) :
         iter.slice.val[iter.i] :: iter.slice.val.drop (iter.i + 1) :=
       (List.cons_getElem_drop_succ (h := hlt')).symm
     obtain ⟨⟨f1, t2⟩, happ, hloop⟩ := bind_eq_ok h
-    have ha0 : (iter.slice.val[iter.i]'hlt').val < arenaLen t₁.scope.nodes :=
+    have ha0 : (iter.slice.val[iter.i]'hlt').val < termLen t₁.scope :=
       hargs _ (by rw [hdrop]; exact .head _)
     obtain ⟨hExt2, hf1⟩ := terms_app_priv_ext (t₀ := t₁) (TermsPrivExt.of_base hExt.1 hExt.2.1 hExt.2.2.1) hf ha0 happ
-    have hle : arenaLen t₁.scope.nodes ≤ arenaLen t2.scope.nodes :=
+    have hle : termLen t₁.scope ≤ termLen t2.scope :=
       arenaLen_le_of_extends hExt.1.terms.nodesWF hExt2.1.terms.nodesWF hExt2.nodesExt
     exact ih { iter with i := iter.i + 1 } t2 f1 res hloop (hExt.trans hExt2) hf1
       (fun a ha => Nat.lt_of_lt_of_le (hargs a (by rw [hdrop]; exact .tail _ ha)) hle)
@@ -352,10 +352,10 @@ theorem terms_apps_loop_priv_ext (t₀ : term.Terms) :
 
 theorem terms_apps_priv_ext {t₀ t₁ t₂ : term.Terms} {f r : U32} {args : Slice U32}
     (hExt : TermsPrivExt t₀ t₁)
-    (hf : f.val < arenaLen t₁.scope.nodes)
-    (hargs : ∀ a ∈ args.val, a.val < arenaLen t₁.scope.nodes)
+    (hf : f.val < termLen t₁.scope)
+    (hargs : ∀ a ∈ args.val, a.val < termLen t₁.scope)
     (h : term.Terms.apps t₁ f args = Result.ok (r, t₂)) :
-    TermsPrivExt t₀ t₂ ∧ r.val < arenaLen t₂.scope.nodes := by
+    TermsPrivExt t₀ t₂ ∧ r.val < termLen t₂.scope := by
   unfold term.Terms.apps SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at h
   obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
   cases Result.ok_injective hiter
@@ -363,7 +363,7 @@ theorem terms_apps_priv_ext {t₀ t₁ t₂ : term.Terms} {f r : U32} {args : Sl
 
 theorem terms_constant_priv_ext {t₀ t₁ t₂ : term.Terms} {n r : U32} {us : Slice U32}
     (hExt : TermsPrivExt t₀ t₁) (h : term.Terms.constant t₁ n us = Result.ok (r, t₂)) :
-    TermsPrivExt t₀ t₂ ∧ r.val < arenaLen t₂.scope.nodes := by
+    TermsPrivExt t₀ t₂ ∧ r.val < termLen t₂.scope := by
   unfold term.Terms.constant at h
   obtain ⟨ua, _, h⟩ := bind_eq_ok h
   exact terms_node_priv_ext hExt h (r := .const n (UniverseArgs.toList ua)) rfl
@@ -465,9 +465,9 @@ theorem terms_abstract_range_growth {t₁ t₂ : term.Terms} {e lo hi r : U32}
   exact abstract_range_go_growth _ _ _ _ _ _ hgo
 
 theorem terms_abstract_range_priv_ext {t₀ t₁ t₂ : term.Terms} {e lo hi r : U32}
-    (hExt : TermsPrivExt t₀ t₁) (he : e.val < arenaLen t₁.scope.nodes)
+    (hExt : TermsPrivExt t₀ t₁) (he : e.val < termLen t₁.scope)
     (h : term.Terms.abstract_range t₁ e lo hi = Result.ok (r, t₂)) :
-    TermsPrivExt t₀ t₂ ∧ r.val < arenaLen t₂.scope.nodes := by
+    TermsPrivExt t₀ t₂ ∧ r.val < termLen t₂.scope := by
   obtain ⟨hok2, hxN, hu2, hraw⟩ := abstract_range_ok hExt.1 h
   have hsc := abstract_range_scope h
   have hbp := terms_abstract_range_growth h
@@ -694,9 +694,9 @@ theorem terms_abstract_free_growth {t₁ t₂ : term.Terms} {e var depth r : U32
     exact ⟨bp1.1.trans bp2.1, bp1.2.trans bp2.2⟩
 
 theorem terms_abstract_free_priv_ext {t₀ t₁ t₂ : term.Terms} {e var depth r : U32}
-    (hExt : TermsPrivExt t₀ t₁) (he : e.val < arenaLen t₁.scope.nodes)
+    (hExt : TermsPrivExt t₀ t₁) (he : e.val < termLen t₁.scope)
     (h : term.Terms.abstract_free t₁ e var depth = Result.ok (r, t₂)) :
-    TermsPrivExt t₀ t₂ ∧ r.val < arenaLen t₂.scope.nodes := by
+    TermsPrivExt t₀ t₂ ∧ r.val < termLen t₂.scope := by
   obtain ⟨hok2, hxN, hu2, hraw⟩ := abstract_free_ok hExt.1 h
   have hsc := abstract_free_scope h
   have hbp := terms_abstract_free_growth h

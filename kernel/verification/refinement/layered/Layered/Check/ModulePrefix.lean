@@ -234,7 +234,7 @@ theorem ModuleInputAt.level {before after : parse.Input} {event : Nat} {level : 
 theorem ModuleInputAt.node {before after : parse.Input} {event : Nat} {node : expr_ast.Node} {key : U32}
     (entry : ModuleInputAt before event)
     (live : NodeHandlesLive (arenaLen before.env.name_keys) (arenaLen before.t.u.levels)
-      (arenaLen before.t.scope.nodes) node)
+      (termLen before.t.scope) node)
     (call : parse.Input.node before node = Result.ok (key, after)) :
     ModuleInputAt after (event + 1) := by
   obtain ⟨ready, views⟩ := entry.ready.node live call

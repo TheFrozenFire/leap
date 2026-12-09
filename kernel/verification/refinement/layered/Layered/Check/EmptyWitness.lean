@@ -231,7 +231,7 @@ private theorem exprDenotes_unique_defeq_nil {ζ : Sigs} {E : Env ζ} (hE : EnvW
 terms read in the earlier arena, which the later one extends. -/
 theorem cRowEdge_back_static {t₀ : term.Terms} {ev₀ : env.Environment} {ctx₀ : synthetic.Context} {kn₀ : nbe.Known}
     {rows : U32 → Option env.Decl} {W₁ : World} (hE₀ : EnvOK t₀ ev₀ ctx₀ rows)
-    (hxNode : ∀ e nd, arenaCell t₀.scope.nodes e.val = some nd → W₁.node e = some nd)
+    (hxNode : ∀ e nd, termCell t₀.scope e.val = some nd → W₁.node e = some nd)
     {n m : U32} (hdecl : W₁.decl n = (rows n).map declInfo) (he : CRowEdge W₁ n m) :
     CRowEdge (staticWorld t₀ ev₀ ctx₀ kn₀) n m := by
   have hdecl₀ : (staticWorld t₀ ev₀ ctx₀ kn₀).decl n = (rows n).map declInfo := staticWorld_decl_eq_rows hE₀ n
@@ -379,7 +379,7 @@ theorem m1_step_declare_empty
     (hTypes : block.types.val = [tyb]) (hNp : block.params = 0#u32) (hIdx : tyb.indices = 0#u32)
     (hNoCtors : tyb.constructors.val = []) (hTybSafe : tyb.unsafe_ = false)
     (hSigPs : tyb.signature.params.val = [])
-    (hTyCell : arenaCell inp.t.scope.nodes tyb.signature.ty.val = some (.«Sort» l1))
+    (hTyCell : termCell inp.t.scope tyb.signature.ty.val = some (.«Sort» l1))
     (hL1 : arenaCell inp.t.u.levels l1.val = some (.Succ l0))
     (hL0 : arenaCell inp.t.u.levels l0.val = some .Zero)
     (hRecNm : env.Environment.str_name inp.env tyb.signature.name (toStr "rec") = Result.ok (nRec, inp.env))
@@ -473,7 +473,7 @@ theorem m1_step_declare_empty
   have hWALive0 : WorldAgreesC (staticWorld inp.t inp.env synthetic.Context.LIVE knLive0) emptyGen (fun _ => False)
       (M1Target.toLogicalWorld ⟨emptyGen, fun _ => False, Metalean.Checker.Value.punitSigs,
         Metalean.Checker.Value.punitEnv, Env.Prefix.refl, B₀, [], .nil, false, false⟩ inp hE₀) :=
-    worldAgreesC_retarget hWA₀ (arenaCell inp.t.scope.nodes) (arenaCell inp.t.u.levels)
+    worldAgreesC_retarget hWA₀ (termCell inp.t.scope) (arenaCell inp.t.u.levels)
       List.nil .nil false false (fun _ _ h => h) (fun _ _ h => h)
       (fun n _ _ hd _ => hd) (fun n occ hres => hWA₀.resolveSafe n occ hres)
       (fun _ _ hf => (hFootEmpty hf).elim) (fun sp _ => hB₀Supp sp) hGkm0
@@ -727,7 +727,7 @@ theorem m1_step_declare_empty
       rw [hFirst] at hTyD
       have hU : Leap.EndStatement.UnivDenotes (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0' l1
           (.succ .zero) := ⟨.succ .zero, .succ (hCellCk1 _ _ hL1) (.zero (hCellCk1 _ _ hL0)), rfl⟩
-      have hSortD : ExprDenotes (Metalean.Checker.Value.punitEnv) .all B₀ (arenaCell ck1.en.t.scope.nodes)
+      have hSortD : ExprDenotes (Metalean.Checker.Value.punitEnv) .all B₀ (termCell ck1.en.t.scope)
           (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0' .nil (fun _ => none) i0.d.ty (.sort (.succ .zero)) :=
         .sort hTyCk1 hU
       have hdf := exprDenotes_unique_defeq_nil hE₀ hSortD hTyD .sortDF
@@ -743,7 +743,7 @@ theorem m1_step_declare_empty
       obtain ⟨d, hd, -⟩ := hWA₀.resolveSafe _ occ h
       change (staticWorld inp.t inp.env inp.context inp.context.known).decl tyb.signature.name = some d at hd
       rw [staticWorld_decl_eq_rows hE, ← hrowsEq, hrowsE] at hd; cases hd
-    have hNodeCk1 : ∀ e nd, arenaCell inp.t.scope.nodes e.val = some nd → (engineWorld ck1.en).node e = some nd :=
+    have hNodeCk1 : ∀ e nd, termCell inp.t.scope e.val = some nd → (engineWorld ck1.en).node e = some nd :=
       fun e nd h => hWExt1.node e nd (hxN2 _ _ h)
     have hctx3 : ck3.en.context = synthetic.Context.LIVE := hck3.2.2.1
     have hnames3 : ck3.en.env.names = inp.env.names := by

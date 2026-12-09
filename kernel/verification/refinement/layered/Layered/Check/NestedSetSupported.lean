@@ -64,7 +64,7 @@ def ContainerLevelCert (inp inp' : parse.Input) (res : U32) (p : U32 × U32) : P
     ArenaExtends tMid.u.levels inp'.t.u.levels ∧
     LevelArenaWF tMid.u.levels ∧
     inductive.Nested.check_container_levels_loop0_loop0 { inp with t := tPre } p.2 = Result.ok head ∧
-    arenaCell inp.t.scope.nodes head.val = some (.Const container us) ∧
+    termCell inp.t.scope head.val = some (.Const container us) ∧
     env.Environment.get inp.env container = Result.ok (.Ok val) ∧
     val.kind = .Inductive np ni ctors rc rf ns al result1 index ∧
     (∃ (params : alloc.vec.Vec U32) (s2 : Slice U32),
@@ -110,7 +110,7 @@ private theorem check_container_levels_loop_cert (ils : Slice U32) (nst : induct
     cases Result.ok_injective hn2
     cases n1 with
     | Const container us =>
-      have hcell : arenaCell inp.t.scope.nodes head.val = some (.Const container us) := by
+      have hcell : termCell inp.t.scope head.val = some (.Const container us) := by
         have hc := arena_index_cell hok.terms.nodesWF hn1
         simpa [cast_usize_val] using hc
       have hlev : ∀ tt : term.Terms, tt.scope = inp.t.scope → StoreOK tt.u.levels tt.scope →

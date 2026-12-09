@@ -304,7 +304,7 @@ include hwf hcl hcells hkeys hcat
 
 /-- Every constant and projection owner below a declared row's roots is declared. -/
 theorem consts_of_cut : ∀ m d, lookupDeclInMap inp.env.decls m = Result.ok (some d) → ∀ root ∈ declRoots d, ∀ n,
-    ConstReach (arenaCell inp.t.scope.nodes) root n → ∃ d', lookupDeclInMap inp.env.decls n = Result.ok (some d') := by
+    ConstReach (termCell inp.t.scope) root n → ∃ d', lookupDeclInMap inp.env.decls n = Result.ok (some d') := by
   intro m d hd root hroot n hreach
   obtain ⟨r, hr, hrow, -⟩ := row_of_decl hwf hcat hd
   have hroot' : root ∈ RowView.termRoots r.row := by rw [hrow, termRoots_rowV]; exact hroot
@@ -320,7 +320,7 @@ theorem blockMeta_of_cut : ∀ m d, lookupDeclInMap inp.env.decls m = Result.ok 
 
 /-- A declared row with a natural literal below a root has the literal's support names spelled. -/
 theorem nat_of_cut : ∀ m d, lookupDeclInMap inp.env.decls m = Result.ok (some d) → ∀ root ∈ declRoots d, ∀ e k,
-    NodeBelow (arenaCell inp.t.scope.nodes) root e → arenaCell inp.t.scope.nodes e.val = some (.Nat k) →
+    NodeBelow (termCell inp.t.scope) root e → termCell inp.t.scope e.val = some (.Nat k) →
     ∀ nm ∈ natLitNames, Spelled inp.env nm := by
   intro m d hd root hroot e k hb he nm hnm
   obtain ⟨r, hr, hrow, -⟩ := row_of_decl hwf hcat hd
@@ -333,7 +333,7 @@ theorem nat_of_cut : ∀ m d, lookupDeclInMap inp.env.decls m = Result.ok (some 
 
 /-- A declared row with a string literal below a root has the literal's support names spelled. -/
 theorem str_of_cut : ∀ m d, lookupDeclInMap inp.env.decls m = Result.ok (some d) → ∀ root ∈ declRoots d, ∀ e x,
-    NodeBelow (arenaCell inp.t.scope.nodes) root e → arenaCell inp.t.scope.nodes e.val = some (.Str x) →
+    NodeBelow (termCell inp.t.scope) root e → termCell inp.t.scope e.val = some (.Str x) →
     ∀ nm ∈ strLitNames, Spelled inp.env nm := by
   intro m d hd root hroot e x hb he nm hnm
   obtain ⟨r, hr, hrow, -⟩ := row_of_decl hwf hcat hd

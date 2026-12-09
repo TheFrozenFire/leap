@@ -13,11 +13,11 @@ namespace Layered.Check
 structure BuiltTerm (before after : term.Terms) (e : U32) (raw : RawTerm) : Prop where
   growth : TermsPrivExt before after
   metas : ArenaExtends before.scope.«meta» after.scope.«meta»
-  reads : RawTermDenotes (arenaCell after.scope.nodes) e raw
+  reads : RawTermDenotes (termCell after.scope) e raw
   u : after.u = before.u
 
 theorem BuiltTerm.bound {a b : term.Terms} {e : U32} {raw : RawTerm} (h : BuiltTerm a b e raw) :
-    e.val < arenaLen b.scope.nodes := rawTermDenotes_lt h.growth.1.terms.nodesWF h.reads
+    e.val < termLen b.scope := rawTermDenotes_lt h.growth.1.terms.nodesWF h.reads
 
 theorem BuiltTerm.before {a b c : term.Terms} {e : U32} {raw : RawTerm}
     (built : BuiltTerm b c e raw) (ab : TermsPrivExt a b)
@@ -26,7 +26,7 @@ theorem BuiltTerm.before {a b c : term.Terms} {e : U32} {raw : RawTerm}
 
 theorem built_node {a b : term.Terms} {nd : expr_ast.Node} {e : U32} {raw : RawTerm}
     (base : TermsPrivExt a a) (call : term.Terms.node a nd = ok (e, b))
-    (reads : RawOfNode (arenaCell a.scope.nodes) nd raw) : BuiltTerm a b e raw := by
+    (reads : RawOfNode (termCell a.scope) nd raw) : BuiltTerm a b e raw := by
   obtain ⟨growth, _⟩ := terms_node_priv_ext base call reads
   exact ⟨growth, terms_node_meta_ext base.1.terms.metasWF growth.1.terms.metasWF call,
     (node_raw base.1.terms.wf reads call).2.2.2, (terms_node_scope call).u⟩
@@ -77,8 +77,8 @@ theorem verifier_prop_term {v w : native.Verifier} {i : U32} (base : TermsPrivEx
 
 private theorem inputs_bounded {t : term.Terms} {xs : List U32} {rs : List RawTerm}
     (wf : InMemoryArenaWF t.scope.nodes)
-    (args : List.Forall₂ (RawTermDenotes (arenaCell t.scope.nodes)) xs rs) :
-    ∀ x ∈ xs, x.val < arenaLen t.scope.nodes := by
+    (args : List.Forall₂ (RawTermDenotes (termCell t.scope)) xs rs) :
+    ∀ x ∈ xs, x.val < termLen t.scope := by
   induction args with
   | nil => simp
   | cons hd _ ih =>
@@ -89,8 +89,8 @@ private theorem inputs_bounded {t : term.Terms} {xs : List U32} {rs : List RawTe
 
 theorem verifier_app_term {v w : native.Verifier} {f i : U32} {args : Slice U32}
     {head : RawTerm} {operands : List RawTerm} (base : TermsPrivExt v.en.t v.en.t)
-    (hhead : RawTermDenotes (arenaCell v.en.t.scope.nodes) f head)
-    (hargs : List.Forall₂ (RawTermDenotes (arenaCell v.en.t.scope.nodes)) args.val operands)
+    (hhead : RawTermDenotes (termCell v.en.t.scope) f head)
+    (hargs : List.Forall₂ (RawTermDenotes (termCell v.en.t.scope)) args.val operands)
     (call : native.Verifier.app v f args = ok (i, w)) :
     w = {v with en := {v.en with t := w.en.t}} ∧
     BuiltTerm v.en.t w.en.t i (operands.foldl .app head) := by
@@ -116,8 +116,8 @@ theorem verifier_c1_term {v w : native.Verifier} {n i : U32} {k : Usize}
 
 theorem verifier_app2_term {v w : native.Verifier} {n a b i : U32} {ra rb : RawTerm}
     (base : TermsPrivExt v.en.t v.en.t)
-    (left : RawTermDenotes (arenaCell v.en.t.scope.nodes) a ra)
-    (right : RawTermDenotes (arenaCell v.en.t.scope.nodes) b rb)
+    (left : RawTermDenotes (termCell v.en.t.scope) a ra)
+    (right : RawTermDenotes (termCell v.en.t.scope) b rb)
     (call : native.Verifier.app2 v n a b = ok (i, w)) :
     w = {v with en := {v.en with t := w.en.t}} ∧ BuiltTerm v.en.t w.en.t i (.app (.app (.const n []) ra) rb) := by
   unfold native.Verifier.app2 at call
@@ -131,7 +131,7 @@ theorem verifier_app2_term {v w : native.Verifier} {n a b i : U32} {ra rb : RawT
   exact ⟨by conv_lhs => rw [fw, fu], app.before head.growth head.metas head.u⟩
 
 theorem verifier_succ_term {v w : native.Verifier} {a i : U32} {ra : RawTerm}
-    (base : TermsPrivExt v.en.t v.en.t) (arg : RawTermDenotes (arenaCell v.en.t.scope.nodes) a ra)
+    (base : TermsPrivExt v.en.t v.en.t) (arg : RawTermDenotes (termCell v.en.t.scope) a ra)
     (call : native.Verifier.impl.succ v a = ok (i, w)) :
     w = {v with en := {v.en with t := w.en.t}} ∧ BuiltTerm v.en.t w.en.t i (.app (.const v.succ []) ra) := by
   unfold native.Verifier.impl.succ at call
@@ -161,8 +161,8 @@ theorem verifier_bool_lit_term {v w : native.Verifier} {bit : Bool} {i : U32}
       exact ⟨b, no, yes, rfl, by simpa only [found] using verifier_c_term base build⟩
 
 theorem verifier_arrow_term {v w : native.Verifier} {dom body i : U32} {rd rb : RawTerm}
-    (base : TermsPrivExt v.en.t v.en.t) (domain : RawTermDenotes (arenaCell v.en.t.scope.nodes) dom rd)
-    (term : RawTermDenotes (arenaCell v.en.t.scope.nodes) body rb)
+    (base : TermsPrivExt v.en.t v.en.t) (domain : RawTermDenotes (termCell v.en.t.scope) dom rd)
+    (term : RawTermDenotes (termCell v.en.t.scope) body rb)
     (call : native.Verifier.arrow v dom body = ok (i, w)) :
     w = {v with en := {v.en with t := w.en.t}} ∧ BuiltTerm v.en.t w.en.t i (.pi rd rb) := by
   unfold native.Verifier.arrow at call
@@ -171,8 +171,8 @@ theorem verifier_arrow_term {v w : native.Verifier} {dom body i : U32} {rd rb : 
   exact ⟨rfl, built_node base node ⟨rd, rb, rfl, domain, term⟩⟩
 
 theorem verifier_konst_term {v w : native.Verifier} {dom body i : U32} {rd rb : RawTerm}
-    (base : TermsPrivExt v.en.t v.en.t) (domain : RawTermDenotes (arenaCell v.en.t.scope.nodes) dom rd)
-    (term : RawTermDenotes (arenaCell v.en.t.scope.nodes) body rb)
+    (base : TermsPrivExt v.en.t v.en.t) (domain : RawTermDenotes (termCell v.en.t.scope) dom rd)
+    (term : RawTermDenotes (termCell v.en.t.scope) body rb)
     (call : native.Verifier.konst v dom body = ok (i, w)) :
     w = {v with en := {v.en with t := w.en.t}} ∧ BuiltTerm v.en.t w.en.t i (.lam rd rb) := by
   unfold native.Verifier.konst at call
@@ -181,15 +181,15 @@ theorem verifier_konst_term {v w : native.Verifier} {dom body i : U32} {rd rb : 
   exact ⟨rfl, built_node base node ⟨rd, rb, rfl, domain, term⟩⟩
 
 private theorem verifier_abstract_body {t out : term.Terms} {body p j : U32} {rb : RawTerm}
-    (base : TermsPrivExt t t) (term : RawTermDenotes (arenaCell t.scope.nodes) body rb)
+    (base : TermsPrivExt t t) (term : RawTermDenotes (termCell t.scope) body rb)
     (call : Kernel.term.Terms.abstract_free t body p 0#u32 = ok (j, out)) : BuiltTerm t out j (rb.close p 0) := by
   obtain ⟨growth, _⟩ := terms_abstract_free_priv_ext base (rawTermDenotes_lt base.1.terms.nodesWF term) call
   exact ⟨growth, terms_abstract_free_meta_ext base.1.terms.metasWF growth.1.terms.metasWF call,
     (abstract_free_ok base.1 call).2.2.2 _ term, (abstract_free_scope call).u⟩
 
 theorem verifier_pi_term {v w : native.Verifier} {p dom body i : U32} {rd rb : RawTerm}
-    (base : TermsPrivExt v.en.t v.en.t) (domain : RawTermDenotes (arenaCell v.en.t.scope.nodes) dom rd)
-    (term : RawTermDenotes (arenaCell v.en.t.scope.nodes) body rb)
+    (base : TermsPrivExt v.en.t v.en.t) (domain : RawTermDenotes (termCell v.en.t.scope) dom rd)
+    (term : RawTermDenotes (termCell v.en.t.scope) body rb)
     (call : native.Verifier.pi v p dom body = ok (i, w)) :
     w = {v with en := {v.en with t := w.en.t}} ∧ BuiltTerm v.en.t w.en.t i (.pi rd (rb.close p 0)) := by
   unfold native.Verifier.pi at call
@@ -202,8 +202,8 @@ theorem verifier_pi_term {v w : native.Verifier} {p dom body i : U32} {rd rb : R
   exact ⟨rfl, post.before closed.growth closed.metas closed.u⟩
 
 theorem verifier_lam_term {v w : native.Verifier} {p dom body i : U32} {rd rb : RawTerm}
-    (base : TermsPrivExt v.en.t v.en.t) (domain : RawTermDenotes (arenaCell v.en.t.scope.nodes) dom rd)
-    (term : RawTermDenotes (arenaCell v.en.t.scope.nodes) body rb)
+    (base : TermsPrivExt v.en.t v.en.t) (domain : RawTermDenotes (termCell v.en.t.scope) dom rd)
+    (term : RawTermDenotes (termCell v.en.t.scope) body rb)
     (call : native.Verifier.lam v p dom body = ok (i, w)) :
     w = {v with en := {v.en with t := w.en.t}} ∧ BuiltTerm v.en.t w.en.t i (.lam rd (rb.close p 0)) := by
   unfold native.Verifier.lam at call

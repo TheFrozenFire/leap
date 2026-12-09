@@ -432,7 +432,7 @@ theorem M1EntryStep.physCore (hbv : BuiltinsValidateFrame) {p₀ p₁ : parse.In
     obtain ⟨-, -, -, -, hnt', -⟩ := hC₁
     have hWALive0 : WorldAgreesC (staticWorld inp.t inp.env synthetic.Context.LIVE knLive0)
         gLive0 KLive0 (T₀.toLogicalWorld inp hE₀) :=
-      worldAgreesC_retarget hWA₀ (arenaCell inp.t.scope.nodes) (arenaCell inp.t.u.levels)
+      worldAgreesC_retarget hWA₀ (termCell inp.t.scope) (arenaCell inp.t.u.levels)
         T₀.ps T₀.hnodup T₀.unsafe_ T₀.partial_ (fun _ _ h => h) (fun _ _ h => h)
         (fun n _ _ hd _ => hd) (fun n occ hres => hWA₀.resolveSafe n occ hres)
         hLiveBridge0.1 hLiveBridge0.2.1 hLiveBridge0.2.2.1

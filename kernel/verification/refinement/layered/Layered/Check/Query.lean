@@ -483,13 +483,13 @@ theorem openSteps_post (hF : NativeAuthorizedFrame) {rows : U32 → Option env.D
     (hs : OpenSteps q c ls e k c' ls' body) :
     ∀ {te : RawTerm} {fs : List RawTerm},
       Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → c.en.«meta».val = [] →
-      RawTermDenotes (arenaCell c.en.t.scope.nodes) e te →
-      List.Forall₂ (RawTermDenotes (arenaCell c.en.t.scope.nodes)) ls.val fs →
+      RawTermDenotes (termCell c.en.t.scope) e te →
+      List.Forall₂ (RawTermDenotes (termCell c.en.t.scope)) ls.val fs →
       (ls.val ≠ [] → c.en.locals.val ≠ []) →
       QuotePost rows G Δ c.en c'.en G ∧ c'.en.«meta».val = [] ∧ c'.gadgets = c.gadgets ∧
         (ls'.val ≠ [] → c'.en.locals.val ≠ []) ∧
-        ∃ tb fs', RawTermDenotes (arenaCell c'.en.t.scope.nodes) body tb ∧
-          List.Forall₂ (RawTermDenotes (arenaCell c'.en.t.scope.nodes)) ls'.val fs' := by
+        ∃ tb fs', RawTermDenotes (termCell c'.en.t.scope) body tb ∧
+          List.Forall₂ (RawTermDenotes (termCell c'.en.t.scope)) ls'.val fs' := by
   induction hs with
   | done =>
     intro te fs hinv ho hmeta he hfs hne
@@ -554,13 +554,13 @@ theorem openRun_post (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Dec
     (hr : OpenRun n c ls bs es q c' ls' bs') :
     ∀ {tes fs gs : List RawTerm},
       Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → c.en.«meta».val = [] →
-      List.Forall₂ (RawTermDenotes (arenaCell c.en.t.scope.nodes)) es tes →
-      List.Forall₂ (RawTermDenotes (arenaCell c.en.t.scope.nodes)) ls.val fs →
-      List.Forall₂ (RawTermDenotes (arenaCell c.en.t.scope.nodes)) bs.val gs →
+      List.Forall₂ (RawTermDenotes (termCell c.en.t.scope)) es tes →
+      List.Forall₂ (RawTermDenotes (termCell c.en.t.scope)) ls.val fs →
+      List.Forall₂ (RawTermDenotes (termCell c.en.t.scope)) bs.val gs →
       (ls.val ≠ [] → c.en.locals.val ≠ []) →
       QuotePost rows G Δ c.en c'.en G ∧ c'.en.«meta».val = [] ∧ c'.gadgets = c.gadgets ∧
-        ∃ fs' gs', List.Forall₂ (RawTermDenotes (arenaCell c'.en.t.scope.nodes)) ls'.val fs' ∧
-          List.Forall₂ (RawTermDenotes (arenaCell c'.en.t.scope.nodes)) bs'.val gs' := by
+        ∃ fs' gs', List.Forall₂ (RawTermDenotes (termCell c'.en.t.scope)) ls'.val fs' ∧
+          List.Forall₂ (RawTermDenotes (termCell c'.en.t.scope)) bs'.val gs' := by
   induction hr with
   | nil =>
     intro tes fs gs hinv ho hmeta _ hfs hgs _
@@ -646,7 +646,7 @@ theorem peelWrittenBinders_let {nodes : Nat → Option expr_ast.Node} {e t v b b
 theorem openSteps_later {q : Usize} {c c' : check.Checker} {ls ls' : alloc.vec.Vec U32} {e body : U32}
     {k : Nat} (hs : OpenSteps q c ls e k c' ls' body) (hq : q ≠ 0#usize)
     (hwf : InMemoryArenaWF c.en.t.scope.nodes) :
-    c' = c ∧ ls' = ls ∧ ∃ bs, peelWrittenBinders (arenaCell c.en.t.scope.nodes) k e = some (bs, body) := by
+    c' = c ∧ ls' = ls ∧ ∃ bs, peelWrittenBinders (termCell c.en.t.scope) k e = some (bs, body) := by
   induction hs with
   | done => exact ⟨rfl, rfl, [], rfl⟩
   | lamFirst h0 => exact absurd h0 hq
@@ -672,13 +672,13 @@ theorem openSteps_first (hF : NativeAuthorizedFrame) {rows : U32 → Option env.
     (hs : OpenSteps q c ls e k c' ls' body) :
     ∀ {te : RawTerm} {fs : List RawTerm},
       Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → c.en.«meta».val = [] →
-      RawTermDenotes (arenaCell c.en.t.scope.nodes) e te →
-      List.Forall₂ (RawTermDenotes (arenaCell c.en.t.scope.nodes)) ls.val fs →
+      RawTermDenotes (termCell c.en.t.scope) e te →
+      List.Forall₂ (RawTermDenotes (termCell c.en.t.scope)) ls.val fs →
       (ls.val ≠ [] → c.en.locals.val ≠ []) → q = 0#usize →
-      ∃ bs xs ids zs, peelWrittenBinders (arenaCell c'.en.t.scope.nodes) k e = some (bs, body) ∧
+      ∃ bs xs ids zs, peelWrittenBinders (termCell c'.en.t.scope) k e = some (bs, body) ∧
         ls'.val = ls.val ++ xs ∧ c'.en.locals.val = c.en.locals.val ++ zs ∧
-        List.Forall₂ (fun (x i : U32) => arenaCell c'.en.t.scope.nodes x.val = some (.Free i)) xs ids ∧
-        OpenedBinders (arenaCell c'.en.t.scope.nodes) fs c.en.locals.val.length bs ids zs := by
+        List.Forall₂ (fun (x i : U32) => termCell c'.en.t.scope x.val = some (.Free i)) xs ids ∧
+        OpenedBinders (termCell c'.en.t.scope) fs c.en.locals.val.length bs ids zs := by
   induction hs with
   | done =>
     intro te fs _ _ _ _ _ _ _
@@ -694,7 +694,7 @@ theorem openSteps_first (hF : NativeAuthorizedFrame) {rows : U32 → Option env.
       checker_local_post hF (ck := { c with en := { c.en with t := t1 } }) hp1.inv hp1.outer hmeta hloc
     have hls1 := vec_push_val hpush
     have hx2 := hp1.xN.trans hp2.xN
-    have hfs1 : List.Forall₂ (RawTermDenotes (arenaCell c1.en.t.scope.nodes)) ls1.val (fs ++ [.free x']) := by
+    have hfs1 : List.Forall₂ (RawTermDenotes (termCell c1.en.t.scope)) ls1.val (fs ++ [.free x']) := by
       rw [hls1]
       exact List.rel_append (hfs.imp (fun _ _ h => RawTermDenotes.mono hx2 h)) (.cons (.free hxc) .nil)
     have hne1 : ls1.val ≠ [] → c1.en.locals.val ≠ [] := fun _ => by rw [hl1]; simp
@@ -724,7 +724,7 @@ theorem openSteps_first (hF : NativeAuthorizedFrame) {rows : U32 → Option env.
       checker_local_post hF (ck := { c with en := { c.en with t := t2 } }) hp1v.inv hp1v.outer hmeta hloc
     have hls1 := vec_push_val hpush
     have hx2 := (hp1.xN.trans hp1v.xN).trans hp2.xN
-    have hfs1 : List.Forall₂ (RawTermDenotes (arenaCell c1.en.t.scope.nodes)) ls1.val (fs ++ [.free x']) := by
+    have hfs1 : List.Forall₂ (RawTermDenotes (termCell c1.en.t.scope)) ls1.val (fs ++ [.free x']) := by
       rw [hls1]
       exact List.rel_append (hfs.imp (fun _ _ h => RawTermDenotes.mono hx2 h)) (.cons (.free hxc) .nil)
     have hne1 : ls1.val ≠ [] → c1.en.locals.val ≠ [] := fun _ => by rw [hl1]; simp
@@ -1303,7 +1303,7 @@ theorem is_def_eq_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {ro
         (∀ m, (staticWorld t ready.env synthetic.Context.LIVE kn).authorized m →
           NatReservedOK (staticWorld t ready.env synthetic.Context.LIVE kn)) →
         StoreInv (staticWorld t ready.env synthetic.Context.LIVE kn) G s ready.env →
-        a.val < arenaLen t.scope.nodes → b.val < arenaLen t.scope.nodes →
+        a.val < termLen t.scope → b.val < termLen t.scope →
         ck1.en.env = ready.env ∧ ck1.en.context = synthetic.Context.LIVE ∧ ck1.en.known = kn ∧
         ArenaExtends t.scope.nodes ck1.en.t.scope.nodes ∧ ArenaExtends t.u.levels ck1.en.t.u.levels ∧
         inp'.t = ck1.en.t ∧ StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
@@ -1342,7 +1342,7 @@ theorem is_def_eq_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {ro
     query_checker_ok (rows := rows) hq hok hlw hinst hE hK hNat hst
   obtain ⟨ta, hta⟩ := ho.decodes (by rw [hckt]; exact hlta)
   obtain ⟨tb, htb⟩ := ho.decodes (by rw [hckt]; exact hltb)
-  have hnil : List.Forall₂ (RawTermDenotes (arenaCell ck.en.t.scope.nodes)) (alloc.vec.Vec.new U32).val
+  have hnil : List.Forall₂ (RawTermDenotes (termCell ck.en.t.scope)) (alloc.vec.Vec.new U32).val
       ([] : List RawTerm) := .nil
   have hne0 : (alloc.vec.Vec.new U32).val ≠ [] → ck.en.locals.val ≠ [] := fun h => absurd rfl h
   obtain ⟨hpA, hmA, -, hneA, tbA, fsA, htbA, hfsA⟩ := openSteps_post hF hsA hinv ho hmeta hta hnil hne0
@@ -1381,7 +1381,7 @@ theorem is_def_eq_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {ro
       cases hl : L.nodes u.val with
       | none => rfl
       | some nd => rw [hL.nodesAgreeInv u nd hl] at hw; cases hw
-  have hnd' : ∀ u : U32, arenaCell t2.scope.nodes u.val = L.nodes u.val := hnd
+  have hnd' : ∀ u : U32, termCell t2.scope u.val = L.nodes u.val := hnd
   have hx2 : ArenaExtends t1.scope.nodes t2.scope.nodes := by
     have := hpSB.xN; rw [hc2] at this; exact this
   have hxA : ArenaExtends c1.en.t.scope.nodes t2.scope.nodes := hx12.trans hpSB.xN
@@ -1414,7 +1414,7 @@ theorem is_def_eq_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {ro
     (List.prefix_refl _)
   have hnd_ids := (OpenedBinders.ids_ge hobL).2
   have hfsE : fsA = ids.map .free := by
-    have h1 : List.Forall₂ (RawTermDenotes (arenaCell c1.en.t.scope.nodes)) xs fsA := by
+    have h1 : List.Forall₂ (RawTermDenotes (termCell c1.en.t.scope)) xs fsA := by
       have := hfsA; rw [hls1] at this; simpa [alloc.vec.Vec.new] using this
     exact freeArgs_eq hxs h1
   subst hfsE

@@ -167,7 +167,7 @@ theorem input_new_worldAgreesC {threads : core.num.nonzero.NonZero Usize core.nu
   obtain ⟨f, _, hnew⟩ := bind_eq_ok hnew
   cases Result.ok_injective hnew
   -- 1. Term store: `nodes` is empty, `u.levels` has `Univ::Zero` at 0 and `none` elsewhere.
-  have hTerms : (∀ x : U32, Leap.EndStatement.arenaCell t.scope.nodes x.val = none) ∧
+  have hTerms : (∀ x : U32, Leap.EndStatement.termCell t.scope x.val = none) ∧
       (∀ k : Nat, Leap.EndStatement.arenaCell t.u.levels k = inputNewSrcLevels k) := by
     unfold term.Terms.new term.Terms.Insts.CoreDefaultDefault.default at ht
     obtain ⟨st, hst, ht⟩ := bind_eq_ok ht

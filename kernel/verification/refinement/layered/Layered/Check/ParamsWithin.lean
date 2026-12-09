@@ -126,19 +126,19 @@ visit, or monomorphic. -/
 def PWalkOK (t : term.Terms) (P : U32 → Prop)
     (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
     (todo : List U32) : Prop :=
-  ∀ x, SetMem seen x → ∃ n, arenaCell t.scope.nodes x.val = some n ∧ NodeLevelsOK P n ∧
+  ∀ x, SetMem seen x → ∃ n, termCell t.scope x.val = some n ∧ NodeLevelsOK P n ∧
     ∀ c ∈ nodeChildren n, SetMem seen c ∨ c ∈ todo ∨ NonPoly t c
 
 /-- A set of nodes each monomorphic, or with its own levels satisfying `P` and its children in the set. -/
 def ScopeClosed (t : term.Terms) (P : U32 → Prop) (F : U32 → Prop) : Prop :=
-  ∀ x, F x → NonPoly t x ∨ ∃ n, arenaCell t.scope.nodes x.val = some n ∧ NodeLevelsOK P n ∧
+  ∀ x, F x → NonPoly t x ∨ ∃ n, termCell t.scope x.val = some n ∧ NodeLevelsOK P n ∧
     ∀ c ∈ nodeChildren n, F c
 
 theorem scopeClosed_levelsOK {t : term.Terms} {P : U32 → Prop} {F : U32 → Prop}
     (hok : StoreOK t.u.levels t.scope) (hP : ∀ l, LevelClosedA (arenaCell t.u.levels) l → P l)
     (hF : ScopeClosed t P F) :
-    ∀ {x : U32} {raw : RawTerm}, RawTermDenotes (arenaCell t.scope.nodes) x raw → F x → raw.LevelsOK P := by
-  have key : ∀ {x : U32} {raw : RawTerm}, RawTermDenotes (arenaCell t.scope.nodes) x raw → NonPoly t x →
+    ∀ {x : U32} {raw : RawTerm}, RawTermDenotes (termCell t.scope) x raw → F x → raw.LevelsOK P := by
+  have key : ∀ {x : U32} {raw : RawTerm}, RawTermDenotes (termCell t.scope) x raw → NonPoly t x →
       raw.LevelsOK P := fun {x} {raw} hr ⟨m, hm, hpm⟩ =>
     RawTerm.LevelsOK.mono hP raw (hok.terms.poly x m raw hm hr hpm)
   intro x raw hr
@@ -366,7 +366,7 @@ theorem params_within_loop_ok (ps : Slice U32) (hnd : ps.val.Nodup) :
 parameters. -/
 theorem params_within_levelsOK {t : term.Terms} {e : U32} {ps : Slice U32} {raw : RawTerm}
     (hnd : ps.val.Nodup) (hok : StoreOK t.u.levels t.scope) (hlw : LevelArenaWF t.u.levels)
-    (h : inductive.params_within t e ps = ok true) (hr : RawTermDenotes (arenaCell t.scope.nodes) e raw) :
+    (h : inductive.params_within t e ps = ok true) (hr : RawTermDenotes (termCell t.scope) e raw) :
     raw.LevelsOK (fun l => ∃ u, UnivDenotes (arenaCell t.u.levels) ps.val hnd l u) := by
   unfold inductive.params_within at h
   obtain ⟨y, hy, h⟩ := bind_eq_ok h

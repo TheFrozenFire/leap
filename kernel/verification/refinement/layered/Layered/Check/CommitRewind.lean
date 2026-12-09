@@ -27,10 +27,10 @@ namespace Layered.Check
 the earlier arena's, the levels stay, and the store invariants hold. -/
 theorem terms_rewind_nodes_ok (hArc : ArcGetMutLaw) {t0 t t' : term.Terms} {n : Usize}
     (hok0 : StoreOK t0.u.levels t0.scope) (hok : StoreOK t.u.levels t.scope)
-    (hx : ArenaExtends t0.scope.nodes t.scope.nodes) (hn : n.val = arenaLen t0.scope.nodes)
+    (hx : ArenaExtends t0.scope.nodes t.scope.nodes) (hn : n.val = termLen t0.scope)
     (h : term.Terms.rewind_nodes t n = Result.ok t') :
     StoreOK t'.u.levels t'.scope ∧ InstOK t' ∧ t'.u = t.u ∧
-      ∀ k, arenaCell t'.scope.nodes k = arenaCell t0.scope.nodes k := by
+      ∀ k, termCell t'.scope k = termCell t0.scope k := by
   unfold term.Terms.rewind_nodes at h
   obtain ⟨hm', hhm', h⟩ := bind_eq_ok h
   obtain ⟨vp', -, h⟩ := bind_eq_ok h
@@ -55,7 +55,7 @@ theorem terms_rewind_nodes_ok (hArc : ArcGetMutLaw) {t0 t t' : term.Terms} {n : 
     rcases Nat.lt_or_ge k (arenaVals t0.scope.nodes).length with hk | hk
     · rw [List.getElem?_append_left hk, ← arenaCell_eq_vals hok0.terms.nodesWF,
         ← arenaCell_eq_vals hok.terms.nodesWF]
-      obtain ⟨x, hxk⟩ : ∃ x, arenaCell t0.scope.nodes k = some x := by
+      obtain ⟨x, hxk⟩ : ∃ x, termCell t0.scope k = some x := by
         rw [arenaCell_eq_vals hok0.terms.nodesWF]
         exact ⟨_, List.getElem?_eq_getElem hk⟩
       rw [hxk, hx _ _ hxk]
@@ -67,9 +67,9 @@ theorem terms_rewind_nodes_ok (hArc : ArcGetMutLaw) {t0 t t' : term.Terms} {n : 
   have hvN : arenaVals s'.nodes = arenaVals t0.scope.nodes := by
     rw [hvn, hlen0]
     exact (List.prefix_iff_eq_take.mp hpre).symm
-  have hcn' : ∀ k, arenaCell s'.nodes k = arenaCell t0.scope.nodes k := fun k => by
+  have hcn' : ∀ k, arenaCell s'.nodes k = termCell t0.scope k := fun k => by
     rw [arenaCell_eq_vals hwn', arenaCell_eq_vals hok0.terms.nodesWF, hvN]
-  have hSameBelow : ∀ k, k < n.val → arenaCell t.scope.nodes k = arenaCell t0.scope.nodes k := by
+  have hSameBelow : ∀ k, k < n.val → termCell t.scope k = termCell t0.scope k := by
     intro k hk
     rw [arenaCell_eq_vals hok.terms.nodesWF, arenaCell_eq_vals hok0.terms.nodesWF,
       List.prefix_iff_eq_take.mp hpre, List.getElem?_take_of_lt (by omega)]
@@ -117,7 +117,7 @@ theorem terms_rewind_nodes_ok (hArc : ArcGetMutLaw) {t0 t t' : term.Terms} {n : 
       have hlt : e.val < n.val := by
         rw [hn]
         exact arenaCell_some_lt hok0.terms.nodesWF hce
-      have hceVal : arenaCell t.scope.nodes e.val = some (.Free v) := by
+      have hceVal : termCell t.scope e.val = some (.Free v) := by
         rw [hSameBelow e.val hlt]
         exact hce
       obtain ⟨k, hk, hl⟩ := hok.freeNames.complete e v hceVal
@@ -148,7 +148,7 @@ theorem terms_rewind_nodes_ok (hArc : ArcGetMutLaw) {t0 t t' : term.Terms} {n : 
 /-- The dependency table stays closed when the expressions are cut back to a prefix below which it marks
 everything, with the declared constants unchanged. -/
 theorem DepClosed.rewind {a b : parse.Input} {N : Nat} (hdc : DepClosed a) (hmb : MarksBelow a N)
-    (hbelow : ∀ i, i < N → arenaCell b.t.scope.nodes i = arenaCell a.t.scope.nodes i)
+    (hbelow : ∀ i, i < N → termCell b.t.scope i = termCell a.t.scope i)
     (hsub : ArenaExtends b.t.scope.nodes a.t.scope.nodes)
     (hdecl : ∀ n, Declared b n ↔ Declared a n) (hrd : b.recording_deps = a.recording_deps)
     (hown : b.dep_graph.owner = a.dep_graph.owner) (hdeps : b.dependencies = a.dependencies) :
@@ -375,7 +375,7 @@ theorem check_kept_handles_ok {i : parse.Input} {written : Slice U32} {nodes : U
 
 /-- A closed dependency table marks only nodes of the arena. -/
 theorem DepClosed.marksBelow {inp : parse.Input} (hwf : InMemoryArenaWF inp.t.scope.nodes) (hdc : DepClosed inp) :
-    MarksBelow inp (arenaLen inp.t.scope.nodes) := by
+    MarksBelow inp (termLen inp.t.scope) := by
   intro u hu
   unfold DepClosed at hdc
   unfold DepMarked at hu
@@ -392,7 +392,7 @@ theorem DepClosed.marksBelow {inp : parse.Input} (hwf : InMemoryArenaWF inp.t.sc
 
 /-- `Terms::checkpoint` reads the lengths of the node and level arenas. -/
 theorem checkpoint_nodes {t : term.Terms} {nodes lv : Usize} (hw : InMemoryArenaWF t.scope.nodes)
-    (h : term.Terms.checkpoint t = Result.ok (nodes, lv)) : nodes.val = arenaLen t.scope.nodes := by
+    (h : term.Terms.checkpoint t = Result.ok (nodes, lv)) : nodes.val = termLen t.scope := by
   unfold term.Terms.checkpoint at h
   simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
   obtain ⟨i, hi, h⟩ := bind_eq_ok h
@@ -467,18 +467,18 @@ handles below the checkpoint. -/
 theorem commit_rewind_ok (hArc : ArcGetMutLaw) {self1 self2 : parse.Input} {nodes : Usize}
     {written : alloc.vec.Vec U32} {e1 : env.Environment} {t : term.Terms}
     (hok1 : StoreOK self1.t.u.levels self1.t.scope) (hok2 : StoreOK self2.t.u.levels self2.t.scope)
-    (hx : ArenaExtends self1.t.scope.nodes self2.t.scope.nodes) (hn : nodes.val = arenaLen self1.t.scope.nodes)
-    (hdc : DepClosed self2) (hmb : MarksBelow self2 (arenaLen self1.t.scope.nodes))
+    (hx : ArenaExtends self1.t.scope.nodes self2.t.scope.nodes) (hn : nodes.val = termLen self1.t.scope)
+    (hdc : DepClosed self2) (hmb : MarksBelow self2 (termLen self1.t.scope))
     (htw : env.Environment.take_writes self2.env = Result.ok (written, e1))
     (hrw : term.Terms.rewind_nodes self2.t nodes = Result.ok t)
     (hkh : parse.Input.check_kept_handles { self2 with t := t, env := e1 } (alloc.vec.Vec.deref written) nodes =
       Result.ok ()) :
     StoreOK t.u.levels t.scope ∧ InstOK t ∧ t.u = self2.t.u ∧
-      (∀ k, arenaCell t.scope.nodes k = arenaCell self1.t.scope.nodes k) ∧
+      (∀ k, termCell t.scope k = termCell self1.t.scope k) ∧
       e1 = { self2.env with written := none } ∧
       DepClosed { self2 with t := t, env := e1 } ∧
-      MarksBelow { self2 with t := t, env := e1 } (arenaLen self1.t.scope.nodes) ∧
-      ∀ n ∈ written.val, ∀ d, env.Environment.get e1 n = Result.ok (.Ok d) → KeptExprs d (arenaLen self1.t.scope.nodes) := by
+      MarksBelow { self2 with t := t, env := e1 } (termLen self1.t.scope) ∧
+      ∀ n ∈ written.val, ∀ d, env.Environment.get e1 n = Result.ok (.Ok d) → KeptExprs d (termLen self1.t.scope) := by
   obtain ⟨hokT, hinst, hu, hcells⟩ := terms_rewind_nodes_ok hArc hok1 hok2 hx hn hrw
   have he1 := take_writes_env htw
   refine ⟨hokT, hinst, hu, hcells, he1, ?_, fun u hu => hmb u hu, ?_⟩
@@ -486,7 +486,7 @@ theorem commit_rewind_ok (hArc : ArcGetMutLaw) {self1 self2 : parse.Input} {node
     refine DepClosed.rewind (a := self2) hdc hmb (fun i hi => ?_) (fun i y hy => ?_) (declared_written (inp := self2))
       rfl rfl rfl
     · rw [hcells]
-      obtain ⟨y, hy⟩ : ∃ y, arenaCell self1.t.scope.nodes i = some y := by
+      obtain ⟨y, hy⟩ : ∃ y, termCell self1.t.scope i = some y := by
         rw [arenaCell_eq_vals hok1.terms.nodesWF]
         exact ⟨_, List.getElem?_eq_getElem (by rw [arenaVals_length hok1.terms.nodesWF]; exact hi)⟩
       rw [hy, hx _ _ hy]
@@ -528,7 +528,7 @@ theorem submit_depClosed
     DepClosed inp' ∧ ∀ N, MarksBelow inp N → MarksBelow inp' N := by
   obtain ⟨-, -, hrd, hdeps, hown, -, -, -, hcells, -, -, -, -, -, -, -, -, hdecl⟩ :=
     submit_dep_frame hMapErrOk hArcGetMut hok hlw hinst hnt h
-  have hfn : arenaCell inp'.t.scope.nodes = arenaCell inp.t.scope.nodes := funext hcells
+  have hfn : termCell inp'.t.scope = termCell inp.t.scope := funext hcells
   have hD : ∀ n, Declared inp n → Declared inp' n := fun n ⟨d, hd⟩ => ⟨d, hdecl n d hd⟩
   have hmarks : ∀ u, DepMarked inp' u → DepMarked inp u := by
     intro u hu

@@ -295,7 +295,7 @@ theorem worker_store_at_base {parent child : term.Terms} {reader : env.Environme
     (known : KnownResolutions reader tag tag.known) (receipts : HolderOK child reader s.verdict_known s.native)
     (inv : StoreInv (staticWorld child reader tag tag.known) G s reader)
     (empty : ∀ lid, G.locals s.context.val lid = none)
-    (finish : (out = s ∧ (∀ k, arenaCell child.scope.nodes k = arenaCell parent.scope.nodes k) ∧
+    (finish : (out = s ∧ (∀ k, termCell child.scope k = termCell parent.scope k) ∧
         ∀ k, arenaCell child.u.levels k = arenaCell parent.u.levels k) ∨
       nbe.Store.release_values s = Result.ok out ∨ nbe.Store.clear s = Result.ok out) :
     out.generation = some tag.generation ∧ out.verdict_known = tag.known ∧
@@ -328,7 +328,7 @@ theorem saved_store_of_dispatch {inp : parse.Input} {child : term.Terms} {pb : p
     (keys : ∀ i, arenaCell pb.env.name_keys i = arenaCell inp.env.name_keys i)
     (envAt : ∀ ctx rs, EnvOK inp.t inp.env ctx rs → EnvOK inp.t pb.env ctx rs)
     (levels : LevelArenaWF inp.t.u.levels) (levels' : LevelArenaWF child.u.levels)
-    (nodes : ∀ i, arenaCell child.scope.nodes i = arenaCell inp.t.scope.nodes i)
+    (nodes : ∀ i, termCell child.scope i = termCell inp.t.scope i)
     (univs : ∀ i, arenaCell child.u.levels i = arenaCell inp.t.u.levels i) :
     SavedStore child pb s := by
   have hn := arenaExtends_of_cells nodes
@@ -363,7 +363,7 @@ theorem submitted_worker_start
       SavedStore t pb s ∧ StoreOK t.u.levels t.scope ∧ LevelArenaWF t.u.levels ∧ InstOK t ∧
       t.scope.nodes.private = true ∧ t.scope.«meta».private = true ∧ t.u.levels.private = true ∧
       t.scope.nodes.tail.val = [] ∧ t.scope.«meta».tail.val = [] ∧ t.u.levels.tail.val = [] ∧
-      (∀ k, arenaCell t.scope.nodes k = arenaCell inp.t.scope.nodes k) ∧
+      (∀ k, termCell t.scope k = termCell inp.t.scope k) ∧
       (∀ k, arenaCell t.scope.«meta» k = arenaCell inp.t.scope.«meta» k) ∧
       (∀ k, arenaCell t.u.levels k = arenaCell inp.t.u.levels k) ∧
       parse.worker_entry rangesInst t pb.env s pb.jobs.slice pb.order.slice ranges pb.store_budget =

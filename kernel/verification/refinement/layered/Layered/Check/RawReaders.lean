@@ -189,7 +189,7 @@ private def LiteralNames (ev : env.Environment) : expr_ast.Node → Prop
 
 private def PendingLiterals (input : parse.Input) (todo : List U32) : Prop :=
   (input.string_package = true → ∀ nm ∈ strLitNames, Spelled input.env nm) ∧
-  ∀ e nd, MarkedB input.dependencies e → arenaCell input.t.scope.nodes e.val = some nd →
+  ∀ e nd, MarkedB input.dependencies e → termCell input.t.scope e.val = some nd →
     e ∉ todo → LiteralNames input.env nd
 
 private theorem walk_literal_names {a b nd} (tables : NameTablesOK a.env)
@@ -292,7 +292,7 @@ theorem plain_dependencies_literals {a b : parse.Input} {root : U32}
     (plain : a.recording_deps = false) (tables : NameTablesOK a.env) (wf : InMemoryArenaWF a.t.scope.nodes)
     (closed : DepClosed a) (lit : LiteralAdmission a)
     (call : parse.Input.check_dependencies a root = Result.ok (.Ok (), b)) :
-    b.base_verdicts = a.base_verdicts ∧ LiteralAdmission b ∧ ∀ nm, LiteralAt (arenaCell a.t.scope.nodes) root nm → Spelled a.env nm := by
+    b.base_verdicts = a.base_verdicts ∧ LiteralAdmission b ∧ ∀ nm, LiteralAt (termCell a.t.scope) root nm → Spelled a.env nm := by
   have ready := pending_of_admission lit plain
   obtain ⟨terms, envEq, _, recorded, closed', _⟩ := dep_ok wf closed call
   have endPlain := recorded.trans plain
@@ -313,7 +313,7 @@ theorem plain_dependencies_literals {a b : parse.Input} {root : U32}
     rw [markedAt]
     simp only [MarkedB, memo_cover_flag cover]
   have atRoot := (markEq root).2 (.inl rfl)
-  have oldCells {x nd} (m : MarkedB a.dependencies x) (c : arenaCell marked.t.scope.nodes x.val = some nd) :
+  have oldCells {x nd} (m : MarkedB a.dependencies x) (c : termCell marked.t.scope x.val = some nd) :
       LiteralNames marked.env nd := he ▸ ready.2 x nd m (ht ▸ c) List.not_mem_nil
   have cache : marked.string_package = true → ∀ nm ∈ strLitNames, Spelled marked.env nm := he ▸ flag ▸ ready.1
   cases old with

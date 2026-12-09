@@ -82,9 +82,9 @@ theorem bind_loop1_ok (self : check.Checker) (e : env.Environment) (c : syntheti
         v4 o1 b4 body lambda = ok out →
       iter.iter.i = 0 → StoreOK t.u.levels t.scope →
       ∀ xs, List.Forall₂ (VarOK t.scope.nodes v1) iter.iter.slice.val xs →
-      ∀ rb, RawTermDenotes (arenaCell t.scope.nodes) body rb →
+      ∀ rb, RawTermDenotes (termCell t.scope) body rb →
       StoreOK out.1.u.levels out.1.scope ∧ ArenaExtends t.scope.nodes out.1.scope.nodes ∧ out.1.u = t.u ∧
-        RawTermDenotes (arenaCell out.1.scope.nodes) out.2 (bindRaw lambda xs rb) := by
+        RawTermDenotes (termCell out.1.scope) out.2 (bindRaw lambda xs rb) := by
   partial_induct check.Checker.bind_loop1
   intro loop ih iter t body out h hi0 hok xs hfor rb hrb
   obtain ⟨⟨o2, iter1⟩, hnext, h⟩ := bind_eq_ok h
@@ -125,7 +125,7 @@ theorem bind_loop1_ok (self : check.Checker) (e : env.Environment) (c : syntheti
     cases hix'
     obtain ⟨n1, hn1, h⟩ := bind_eq_ok h
     obtain ⟨⟨body2, t4⟩, hnode, h⟩ := bind_eq_ok h
-    have hro : RawOfNode (arenaCell t3.scope.nodes) n1
+    have hro : RawOfNode (termCell t3.scope) n1
         (binderRaw lambda (xs[xs.length - 1]'(by omega)).2
           (rb.close (xs[xs.length - 1]'(by omega)).1 0)) := by
       cases lambda <;> cases Result.ok_injective hn1 <;>
@@ -203,9 +203,9 @@ theorem bind_loop0_ok (self : check.Checker) (e : env.Environment) (c : syntheti
         v4 o1 b4 o2 body lambda first last first1 last1 lo = ok out →
       iter.iter.start = lo → lo.val ≤ iter.iter.«end».val → StoreOK t.u.levels t.scope →
       ∀ xs, xs.length = iter.iter.«end».val - lo.val → RangeVarsOK t.scope.nodes v1 lo.val xs →
-      ∀ S, RawTermDenotes (arenaCell t.scope.nodes) body (S.absRange lo.val iter.iter.«end».val 0) →
+      ∀ S, RawTermDenotes (termCell t.scope) body (S.absRange lo.val iter.iter.«end».val 0) →
       StoreOK out.1.u.levels out.1.scope ∧ ArenaExtends t.scope.nodes out.1.scope.nodes ∧ out.1.u = t.u ∧
-        RawTermDenotes (arenaCell out.1.scope.nodes) out.2 (bindRaw lambda xs S) := by
+        RawTermDenotes (termCell out.1.scope) out.2 (bindRaw lambda xs S) := by
   partial_induct check.Checker.bind_loop0
   intro loop ih iter t body out h hst hle hok xs hlen hxs S hrb
   obtain ⟨⟨o3, iter1⟩, hnext, h⟩ := bind_eq_ok h
@@ -230,7 +230,7 @@ theorem bind_loop0_ok (self : check.Checker) (e : env.Environment) (c : syntheti
     cases hix'
     obtain ⟨⟨t3, ty1⟩, hty1, h⟩ := bind_eq_ok h
     have key : StoreOK t3.u.levels t3.scope ∧ ArenaExtends t.scope.nodes t3.scope.nodes ∧ t3.u = t.u ∧
-        RawTermDenotes (arenaCell t3.scope.nodes) ty1
+        RawTermDenotes (termCell t3.scope) ty1
           ((xs[xs.length - 1]'(by omega)).2.absRange lo.val i5.val 0) := by
       split at hty1
       · rename_i hgt
@@ -252,7 +252,7 @@ theorem bind_loop0_ok (self : check.Checker) (e : env.Environment) (c : syntheti
     obtain ⟨k1, k2, k3, k4⟩ := key
     obtain ⟨n1, hn1, h⟩ := bind_eq_ok h
     obtain ⟨⟨body1, t4⟩, hnode, h⟩ := bind_eq_ok h
-    have hro : RawOfNode (arenaCell t3.scope.nodes) n1
+    have hro : RawOfNode (termCell t3.scope) n1
         ((binderRaw lambda (xs[xs.length - 1]'(by omega)).2
           (S.close (xs[xs.length - 1]'(by omega)).1 0)).absRange lo.val i5.val 0) := by
       rw [binderRaw_absRange, RawTerm.absRange_close (by omega) (by omega),
@@ -301,7 +301,7 @@ theorem consecutive_loop_ok (self : check.Checker) (vars : Slice U32) (t : term.
         (xs[j]).1.val = (xs[j - 1]'(by omega)).1.val + 1 := by
   have hlen : vars.val.length = xs.length := hfor.length_eq
   have hvar : ∀ (n : Usize) (h : U32) (hn : n.val < xs.length), Slice.index_usize vars n = ok h →
-      arenaCell t.scope.nodes h.val = some (.Free (xs[n.val]).1) := by
+      termCell t.scope h.val = some (.Free (xs[n.val]).1) := by
     intro n h hn hix
     have hv := slice_index_usize_eq' hix
     obtain ⟨_, _, hc, _, _⟩ := hfor.get (i := n.val) (by omega) hn
@@ -359,11 +359,11 @@ theorem checker_bind_ok {ck ck' : check.Checker} {vars : Slice U32} {body r : U3
     {xs : List (U32 × RawTerm)} {rb : RawTerm} (hok : StoreOK ck.en.t.u.levels ck.en.t.scope)
     (hfor : List.Forall₂ (VarOK ck.en.t.scope.nodes ck.en.locals) vars.val xs)
     (hsmall : vars.val.length < 2 ^ 32)
-    (hrb : RawTermDenotes (arenaCell ck.en.t.scope.nodes) body rb)
+    (hrb : RawTermDenotes (termCell ck.en.t.scope) body rb)
     (h : check.Checker.bind ck vars body lambda = ok (r, ck')) :
     ∃ t' : term.Terms, ck' = { ck with en := { ck.en with t := t' } } ∧ StoreOK t'.u.levels t'.scope ∧
       ArenaExtends ck.en.t.scope.nodes t'.scope.nodes ∧ t'.u = ck.en.t.u ∧
-      RawTermDenotes (arenaCell t'.scope.nodes) r (bindRaw lambda xs rb) := by
+      RawTermDenotes (termCell t'.scope) r (bindRaw lambda xs rb) := by
   have hlen : vars.val.length = xs.length := hfor.length_eq
   unfold check.Checker.bind at h
   obtain ⟨o, ho, h⟩ := bind_eq_ok h
@@ -376,7 +376,7 @@ theorem checker_bind_ok {ck ck' : check.Checker} {vars : Slice U32} {body r : U3
   have key : ∀ p : U32 × check.Checker, sm = .inr p →
       ∃ t' : term.Terms, p.2 = { ck with en := { ck.en with t := t' } } ∧ StoreOK t'.u.levels t'.scope ∧
         ArenaExtends ck.en.t.scope.nodes t'.scope.nodes ∧ t'.u = ck.en.t.u ∧
-        RawTermDenotes (arenaCell t'.scope.nodes) p.1 (bindRaw lambda xs rb) := by
+        RawTermDenotes (termCell t'.scope) p.1 (bindRaw lambda xs rb) := by
     intro p hp
     subst hp
     split at hsm

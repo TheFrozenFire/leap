@@ -2349,7 +2349,7 @@ private theorem arenaExtends_of_prefix {α : Type} {a b : verified_arena.Arena �
 yield an identical `staticWorld` regardless of whether `ev.checking_cache` is `none`). -/
 private theorem staticWorld_agree_gen {t t' : term.Terms} {ev ev' : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl}
-    (hcN : arenaCell t'.scope.nodes = arenaCell t.scope.nodes)
+    (hcN : termCell t'.scope = termCell t.scope)
     (hcL : arenaCell t'.u.levels = arenaCell t.u.levels)
     (hE : EnvAgrees ev' ev)
     (hc : ev'.checking_cache = none ∨ ev'.checking_cache = ev.checking_cache)
@@ -4616,7 +4616,7 @@ theorem m4_install_safe_in_view_step (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLa
                             (by rw [heF]; exact hnt4.2.1) hsj'
                         obtain ⟨batch, hpbJ, hbjVal⟩ := hBatchJ rfl
                         have hntJ : NameTablesOK sJ.env := NameTablesOK.agree (by rw [heF]; exact hnt4) hagJ hwNJ hwKJ
-                        have hcnJ : arenaCell sJ.t.scope.nodes = arenaCell self3.t.scope.nodes :=
+                        have hcnJ : termCell sJ.t.scope = termCell self3.t.scope :=
                           arenaCell_agree hok3.terms.nodesWF hokJ.terms.nodesWF (hvNJ.trans (by rw [htF]))
                         have hclJ : arenaCell sJ.t.u.levels = arenaCell self3.t.u.levels :=
                           arenaCell_agree hlw3.mem hlwJ.mem (hvLJ.trans (by rw [htF]))

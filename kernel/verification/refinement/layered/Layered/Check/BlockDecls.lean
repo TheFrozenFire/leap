@@ -19,7 +19,7 @@ namespace Layered.Check
 
 /-- A marked root of closed marks names only declared constants. -/
 theorem RootMarked.consts {b : parse.Input} {r : U32} (hdc : DepClosed b) (h : RootMarked b r) {n : U32}
-    (hn : ConstReach (arenaCell b.t.scope.nodes) r n) : Declared b n := by
+    (hn : ConstReach (termCell b.t.scope) r n) : Declared b n := by
   rcases h with hm | ⟨x, hx, hch, -, -, hk⟩
   · unfold DepClosed at hdc
     unfold DepMarked at hm
@@ -39,7 +39,7 @@ theorem RootMarked.consts {b : parse.Input} {r : U32} (hdc : DepClosed b) (h : R
 
 /-- A marked root has its literals' support spelled. -/
 theorem RootMarked.literals {b : parse.Input} {r : U32} (hlit : LiteralAdmission b) (h : RootMarked b r)
-    {nm : Lean.Name} (hl : LiteralAt (arenaCell b.t.scope.nodes) r nm) : Spelled b.env nm := by
+    {nm : Lean.Name} (hl : LiteralAt (termCell b.t.scope) r nm) : Spelled b.env nm := by
   rcases h with hm | hq
   · exact hlit.memo r nm hm hl
   · exact absurd hl (hq.no_literal nm)
@@ -84,8 +84,8 @@ theorem DeclsClosed.of_rows {t0 t : term.Terms} {ev0 ev : env.Environment} {ctx 
     (hspell : ∀ nm ∈ strLitNames, Spelled ev0 nm → Spelled ev nm)
     (hnew : ∀ n d, R n = some d → rows n = none →
       (d.«partial» = true → plainKind d.kind) ∧ (∀ m ∈ declMeta d, ∃ x, R m = some x) ∧
-      ∀ root ∈ declRoots d, (∀ c, ConstReach (arenaCell t.scope.nodes) root c → ∃ x, R c = some x) ∧
-        ∀ nm, LiteralAt (arenaCell t.scope.nodes) root nm → Spelled ev nm) :
+      ∀ root ∈ declRoots d, (∀ c, ConstReach (termCell t.scope) root c → ∃ x, R c = some x) ∧
+        ∀ nm, LiteralAt (termCell t.scope) root nm → Spelled ev nm) :
     DeclsClosed t ev := by
   have hg := hdc.grow henv0 hx
   have src {m d} (hit : lookupDeclInMap ev.decls m = Result.ok (some d)) :
@@ -152,8 +152,8 @@ def GenerateNestedOK : Prop :=
     HolderOK input3.t input3.env input3.base_verdicts.1 input3.base_verdicts.2 →
     StoreInv (staticWorld input3.t input3.env input3.context input3.context.known) G input3.checks input3.env →
     DeclsClosed input3.t input3.env →
-    (∀ x ∈ inds.val, x.d.ty.val < arenaLen input3.t.scope.nodes ∧ DeclFacts input3.t input3.env x.d) →
-    (∀ c ∈ ctors.val, c.d.ty.val < arenaLen input3.t.scope.nodes ∧ DeclFacts input3.t input3.env c.d ∧
+    (∀ x ∈ inds.val, x.d.ty.val < termLen input3.t.scope ∧ DeclFacts input3.t input3.env x.d) →
+    (∀ c ∈ ctors.val, c.d.ty.val < termLen input3.t.scope ∧ DeclFacts input3.t input3.env c.d ∧
       c.fields.val ≤ 2 ^ 32) →
     (∀ c ∈ ctors.val, ∀ x ∈ inds.val, c.d.unsafe_ = x.d.unsafe_) → inds.val ≠ ([]) →
     inds.val.length ≤ recnames.val.length → (∀ rn ∈ recnames.val, RecGood input3.env rn) →
@@ -264,8 +264,8 @@ theorem block_tail_declsClosed (hbv : BuiltinsValidateFrame) {input out4 input5 
     exact .inl (.inl ⟨i, hi, rfl⟩)
   have rootsOf : ∀ n d, R' n = some d → n ∈ blockNames inds.val ctors.val ([]) ∨ n ∈ decls.val.map (·.name) →
       (∀ val hints, d.kind ≠ .Definition val hints) →
-      ∀ root ∈ declRoots d, (∀ c, ConstReach (arenaCell out.t.scope.nodes) root c → ∃ x, R' c = some x) ∧
-        ∀ nm, LiteralAt (arenaCell out.t.scope.nodes) root nm → Spelled out.env nm := by
+      ∀ root ∈ declRoots d, (∀ c, ConstReach (termCell out.t.scope) root c → ∃ x, R' c = some x) ∧
+        ∀ nm, LiteralAt (termCell out.t.scope) root nm → Spelled out.env nm := by
     intro n d hd hn hnodef root mem
     obtain ⟨mty, mrules⟩ := hmarks n (hused n hn) d hd
     have hm : RootMarked out root := by

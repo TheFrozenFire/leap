@@ -446,7 +446,7 @@ theorem quotient_declare_metalean_sound {inp inp' : parse.Input} {d : env.Decl} 
       d.params.val.length = (if kind = toStr "lift" then 2 else 1) ∧
       arenaCell ck6.en.t.u.levels u.val = d.params.val[0]?.map level_ast.Univ.Param ∧
       (kind = toStr "lift" → arenaCell ck6.en.t.u.levels v.val = d.params.val[1]?.map level_ast.Univ.Param) ∧
-      RawTermDenotes (arenaCell inp.t.scope.nodes) d.ty (quotSigRaw kind quot mk eq u v) ∧
+      RawTermDenotes (termCell inp.t.scope) d.ty (quotSigRaw kind quot mk eq u v) ∧
       (kind ≠ toStr "type" → ∃ dq, rows quot = some dq ∧ dq.kind = .Quot "type" ∧ dq.unsafe_ = false ∧
         dq.«partial» = false) ∧
       ((kind = toStr "lift" ∨ kind = toStr "ind") → ∃ dm, rows mk = some dm ∧ dm.kind = .Quot "ctor" ∧
@@ -457,8 +457,8 @@ theorem quotient_declare_metalean_sound {inp inp' : parse.Input} {d : env.Decl} 
           np.val = 2 ∧ ni.val = 1 ∧ ctors.val = [c]) ∧
         eqi.params.val.length = 1 ∧ rows c = some eqc ∧
         arenaCell ck6.en.t.u.levels eu.val = eqi.params.val[0]?.map level_ast.Univ.Param ∧
-        RawTermDenotes (arenaCell inp.t.scope.nodes) eqi.ty (eqTypeRaw eu) ∧
-        RawTermDenotes (arenaCell inp.t.scope.nodes) eqc.ty TC ∧
+        RawTermDenotes (termCell inp.t.scope) eqi.ty (eqTypeRaw eu) ∧
+        RawTermDenotes (termCell inp.t.scope) eqc.ty TC ∧
         RawLvlMap (LevelSubst (arenaCell ck6.en.t.u.levels) eqc.params.val (eqi.params.val.map Lvl.param)) TC
           (eqReflRaw eq eu)) ∧
       d.unsafe_ = false ∧ d.«partial» = false ∧

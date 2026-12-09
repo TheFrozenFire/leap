@@ -140,12 +140,12 @@ private theorem has_occ_loop_ok {names : Slice U32} {t : term.Terms} {ev : env.E
     ∀ (todo : alloc.vec.Vec U32)
       (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global) (r : Bool),
       inductive.has_occ_loop names todo t ev seen = ok r → r = false →
-      WalkOK (arenaCell t.scope.nodes) (NodeClean names.val
+      WalkOK (termCell t.scope) (NodeClean names.val
         (¬ inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
         (¬ inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true))
         seen todo.val →
       ∃ F : U32 → Prop, (∀ x, SetMem seen x → F x) ∧ (∀ x ∈ todo.val, F x) ∧
-        ClosedClean (arenaCell t.scope.nodes) (NodeClean names.val
+        ClosedClean (termCell t.scope) (NodeClean names.val
           (¬ inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
           (¬ inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true)) F := by
   partial_induct inductive.has_occ_loop
@@ -163,12 +163,12 @@ private theorem has_occ_loop_ok {names : Slice U32} {t : term.Terms} {ev : env.E
   simp only [Aeneas.Std.uncurry_apply_pair] at h
   have he1 : SetMem seen1 e := (hmem e).mpr (.inl rfl)
   have finish : ∀ (todo2 : alloc.vec.Vec U32), loop todo2 seen1 = ok r →
-      WalkOK (arenaCell t.scope.nodes) (NodeClean names.val
+      WalkOK (termCell t.scope) (NodeClean names.val
         (¬ inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
         (¬ inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true))
         seen1 todo2.val → (∀ x ∈ todo1.val, x ∈ todo2.val) →
       ∃ F : U32 → Prop, (∀ x, SetMem seen x → F x) ∧ (∀ x ∈ todo.val, F x) ∧
-        ClosedClean (arenaCell t.scope.nodes) (NodeClean names.val
+        ClosedClean (termCell t.scope) (NodeClean names.val
           (¬ inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
           (¬ inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true)) F := by
     intro todo2 hl hw2 hsub
@@ -181,7 +181,7 @@ private theorem has_occ_loop_ok {names : Slice U32} {t : term.Terms} {ev : env.E
       subst hx
       exact hF1 _ he1
   have hold : ∀ (extra : List U32) x, SetMem seen x →
-      ∃ n, arenaCell t.scope.nodes x.val = some n ∧ NodeClean names.val
+      ∃ n, termCell t.scope x.val = some n ∧ NodeClean names.val
         (¬ inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
         (¬ inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true) n ∧
         ∀ c ∈ nodeChildren n, SetMem seen1 c ∨ c ∈ todo1.val ++ extra := by
@@ -206,7 +206,7 @@ private theorem has_occ_loop_ok {names : Slice U32} {t : term.Terms} {ev : env.E
         (¬ inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
         (¬ inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true) n →
         (∀ c ∈ nodeChildren n, c ∈ extra) →
-        WalkOK (arenaCell t.scope.nodes) (NodeClean names.val
+        WalkOK (termCell t.scope) (NodeClean names.val
           (¬ inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
           (¬ inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true))
           seen1 (todo1.val ++ extra) := by
@@ -220,7 +220,7 @@ private theorem has_occ_loop_ok {names : Slice U32} {t : term.Terms} {ev : env.E
           (¬ inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true) n →
         (∀ c ∈ nodeChildren n, c ∈ extra) →
         ∃ F : U32 → Prop, (∀ x, SetMem seen x → F x) ∧ (∀ x ∈ todo.val, F x) ∧
-          ClosedClean (arenaCell t.scope.nodes) (NodeClean names.val
+          ClosedClean (termCell t.scope) (NodeClean names.val
             (¬ inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
             (¬ inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true)) F :=
       fun todo2 extra hl hv hcl hch =>
@@ -266,7 +266,7 @@ private theorem has_occ_loop_ok {names : Slice U32} {t : term.Terms} {ev : env.E
 certifies that the decoded term has none. -/
 theorem has_occ_false {t : term.Terms} {ev : env.Environment} {e : U32}
     {names : Slice U32} {raw : RawTerm} (hw : InMemoryArenaWF t.scope.nodes)
-    (hr : RawTermDenotes (arenaCell t.scope.nodes) e raw)
+    (hr : RawTermDenotes (termCell t.scope) e raw)
     (h : inductive.has_occ t ev e names = ok false) :
     ¬ Occ names.val (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
       (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true) raw := by

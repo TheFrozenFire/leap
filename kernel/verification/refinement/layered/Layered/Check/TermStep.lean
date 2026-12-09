@@ -133,13 +133,13 @@ theorem terms_node_scopeOnly {t t' : term.Terms} {n : expr_ast.Node} {i : U32}
 theorem _root_.Layered.Nbe.Physical.Inv.node_step (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx}
     {en : nbe.Engine} {n : expr_ast.Node} {i : U32} {t' : term.Terms} {r : RawTerm}
     (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en)
-    (hr : RawOfNode (arenaCell en.t.scope.nodes) n r)
+    (hr : RawOfNode (termCell en.t.scope) n r)
     (h : term.Terms.node en.t n = ok (i, t')) :
     Inv (engineWorld { en with t := t' }) G Δ { en with t := t' } ∧ OuterOK rows { en with t := t' } ∧
       WorldExtends (engineWorld en) (engineWorld { en with t := t' }) ∧
       ArenaExtends en.t.scope.nodes t'.scope.nodes ∧ ArenaExtends en.t.u.levels t'.u.levels ∧
       ArenaExtends en.t.scope.«meta» t'.scope.«meta» ∧
-      RawTermDenotes (arenaCell t'.scope.nodes) i r := by
+      RawTermDenotes (termCell t'.scope) i r := by
   obtain ⟨hok', hxN, hu, hraw⟩ := terms_node_store_ok ho.store hr h
   obtain ⟨-, -, -, -, hxM, -⟩ := terms_node_spec ho.store.terms.wf h
   have hxL : ArenaExtends en.t.u.levels t'.u.levels := by rw [hu]; exact ArenaExtends.refl _
