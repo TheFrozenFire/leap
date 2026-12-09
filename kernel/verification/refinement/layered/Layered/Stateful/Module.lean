@@ -692,7 +692,7 @@ theorem import_read_terms_sim {s s' : parse.Input} {rows : U32 → Option env.De
     (hcall : parse.artifact.arena.read_terms s rd imported arows declBlocks declArities =
       .ok (.Ok needs, s', rd', arows')) :
     ArenasExtend s s' ∧ RepPacked s' rows ∧ rd'.remaining.val <:+ rd.remaining.val ∧
-    ∀ h ∈ arows'.terms.val, h.val < arenaLen s'.t.scope.nodes := by
+    ∀ h ∈ arows'.terms.val, h.val < termLen s'.t.scope := by
   sorry
 
 /-- Reader helper R6 (`decls.validate_inductive_links`): read-only verification that every
@@ -862,7 +862,7 @@ theorem native_record_phys_frame {rows : U32 → Option env.Decl}
     (hkeys : NameKeysOK ev) (hctx : ContextNamesIn ctx ev.names)
     (hcall : native.record t ev ctx vs ops = .ok (t', vs')) :
     TermsPhysOK t' ∧ TermNamesIn t' ev.names ∧
-    arenaVals t'.scope.nodes = arenaVals t.scope.nodes ∧
+    TermsCellsEq t' t ∧
     arenaVals t'.scope.«meta» = arenaVals t.scope.«meta» ∧
     arenaVals t'.u.levels = arenaVals t.u.levels := by
   sorry
