@@ -1115,8 +1115,7 @@ fn empty_infer_memo() -> InferMemo {
 }
 
 pub(super) struct RealizationMemos {
-    pub(super) imv_memo: memo::IdMemo<(u32, u64, u64)>,
-    pub(super) imv_done: memo::IdMemo<u64>,
+    pub(super) imv_memo: memo::ImvMemo,
     pub(super) assign_epoch: u64,
     pub(super) undo_epoch: u64,
     pub(super) whnf_memo: WhnfMemo,
@@ -1720,7 +1719,7 @@ pub struct Meta {
     state_ids: Vec<u64>,
     next_state_id: u64,
     /// Results of `instantiate_mvars` by term, with the assignment and undo epochs they were computed in.
-    imv_memo: memo::IdMemo<(u32, u64, u64)>,
+    imv_memo: memo::ImvMemo,
     /// Changes on every change of the assignments other than a new assignment: undoing, overwriting, or a
     /// change from outside. Between two values of `undo_epoch` assignments only grow.
     pub undo_epoch: u64,
@@ -1729,7 +1728,6 @@ pub struct Meta {
     /// length), the trail is as it was when the state was saved.
     undo_floors: Vec<(u64, usize)>,
     /// Terms that `instantiate_mvars` returned or built, which are instantiated as of their epoch.
-    imv_done: memo::IdMemo<u64>,
     /// Results of `whnf` of terms with metavariables by (term, transparency), valid in their epoch.
     whnf_memo: WhnfMemo,
     /// Results of `infer` for terms with free variables or metavariables, valid in their epoch.
@@ -1804,11 +1802,11 @@ pub struct Meta {
     found: Found,
     /// Direct-mapped hits for the current declaration's dependency set.
     recent_finds: [std::cell::Cell<Name>; 256],
-    /// 256-slot L1-resident cache for `seen_form::<false>`: `(name, gen, packed_result)`.
+    /// 1024-slot cache for `seen_form_with_kind::<false>`: `(name, gen, packed_result)`.
     /// Validated in O(1) against `(env.revision, env.len, env.kernel_only_len, modules.seen_stamp, visible_id, view_flags)`.
     pub(super) seen_cache_stamp: std::cell::Cell<(usize, usize, usize, u64, u64, u8)>,
     pub(super) seen_cache_gen: std::cell::Cell<u32>,
-    pub(super) seen_cache: [std::cell::Cell<(u32, u32, u32)>; 256],
+    pub(super) seen_cache: Box<[std::cell::Cell<(u32, u32, u32)>; 1024]>, 
     /// While positive, an instance search is running; `searched_hidden` notes a lookup of the hidden target in it.
     pub searching: u32,
     pub searched_hidden: std::cell::Cell<bool>,
@@ -1877,10 +1875,9 @@ impl Meta {
         st: Store, env: Env, info: Info, k: crate::known::Known,
         memos: Option<RealizationMemos>, vacant: bool,
     ) -> Meta {
-        let (imv_memo, imv_done, assign_epoch, undo_epoch, whnf_memo, infer_memo) = if vacant {
+        let (imv_memo, assign_epoch, undo_epoch, whnf_memo, infer_memo) = if vacant {
             (
-                memo::IdMemo::new(),
-                memo::IdMemo::new(),
+                memo::ImvMemo::new(),
                 1,
                 1,
                 empty_whnf_memo(),
@@ -1889,18 +1886,16 @@ impl Meta {
         } else if let Some(mut memos) = memos {
             memos.whnf_memo.clear();
             memos.infer_memo.clear();
-            memos.imv_memo.clear();
-            memos.imv_done.clear();
             let (assign_epoch, undo_epoch) = if memos.assign_epoch < u64::MAX - 1 && memos.undo_epoch < u64::MAX - 1 {
                 (memos.assign_epoch + 1, memos.undo_epoch + 1)
             } else {
                 (1, 1)
             };
-            (memos.imv_memo, memos.imv_done, assign_epoch, undo_epoch, memos.whnf_memo, memos.infer_memo)
+            memos.imv_memo.clear(assign_epoch, undo_epoch);
+            (memos.imv_memo, assign_epoch, undo_epoch, memos.whnf_memo, memos.infer_memo)
         } else {
             (
-                memo::IdMemo::new(),
-                memo::IdMemo::new(),
+                memo::ImvMemo::new(),
                 1,
                 1,
                 empty_whnf_memo(),
@@ -2008,7 +2003,6 @@ impl Meta {
             imv_memo,
             undo_epoch,
             undo_floors: Vec::new(),
-            imv_done,
             whnf_memo,
             infer_memo,
             free_whnf_memos: Vec::new(),
@@ -2051,7 +2045,7 @@ impl Meta {
             recent_finds: [const { std::cell::Cell::new(Name::ANON) }; 256],
             seen_cache_stamp: std::cell::Cell::new((usize::MAX, 0, 0, 0, 0, 0)),
             seen_cache_gen: std::cell::Cell::new(0),
-            seen_cache: [const { std::cell::Cell::new((0, 0, 0)) }; 256],
+            seen_cache: vec![std::cell::Cell::new((0, 0, 0)); 1024].into_boxed_slice().try_into().unwrap(),
             searching: 0,
             searched_hidden: Default::default(),
             environment_limit: usize::MAX,
@@ -2112,8 +2106,7 @@ impl Meta {
         // The memos are by term, and the declaration's terms go.
         self.whnf_memo.clear();
         self.infer_memo.clear();
-        self.imv_memo.clear();
-        self.imv_done.clear();
+        self.imv_memo.clear(self.assign_epoch, self.undo_epoch);
         self.view_epoch += 1;
         self.stashed_views = [None, None, None];
         self.zeta_delta = true;
@@ -2261,6 +2254,12 @@ impl Meta {
             return None;
         }
         let (i, axiom) = self.seen_form::<KERNEL>(n)?;
+        self.note_find(n);
+        Some(Resolved::Indexed { i, axiom })
+    }
+
+    #[inline]
+    fn note_find(&self, n: Name) {
         let slot = &self.recent_finds[(n.0 & 255) as usize];
         if slot.get() != n {
             slot.set(n);
@@ -2270,7 +2269,34 @@ impl Meta {
                 x = self.st.names.prefix(x);
             }
         }
-        Some(Resolved::Indexed { i, axiom })
+    }
+
+    /// The visible constant's [`crate::env::Kind::tag`], noting the lookup as [`Meta::find`] does without decoding or
+    /// touching `Env::at` when cached.
+    #[inline]
+    pub fn const_kind_tag(&self, n: Name) -> Option<u8> {
+        if self.branch_viewing && let Some(&seen) = self.branch_view.get(&n) {
+            if let Some(entry) = self.branch_aux(n) {
+                return self.find_aux(entry).map(|c| c.kind.tag());
+            }
+            if self.searching > 0 {
+                self.searched_hidden.set(true);
+            }
+            return seen.map(|i| i as usize).filter(|&i| !self.is_kernel_only(i))
+                .map(|i| self.env.kind_tag(&self.st, i));
+        }
+        if !self.aux.is_empty() && let Some(entry) = self.aux.entry(n) {
+            return self.find_aux(entry).map(|c| c.kind.tag());
+        }
+        if self.is_hidden(n) {
+            if self.searching > 0 {
+                self.searched_hidden.set(true);
+            }
+            return None;
+        }
+        let (_, tag, _) = self.seen_form_with_kind::<false>(n)?;
+        self.note_find(n);
+        Some(tag)
     }
     /// Whether [`Meta::find`] of `n` reads only the constant index and the module views: `n` is a constant of an
     /// imported module, neither hidden nor shadowed by an auxiliary declaration.

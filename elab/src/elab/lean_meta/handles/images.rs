@@ -23,7 +23,9 @@ impl ImageRanges {
     /// A build module's published entry region contains only immutable serialized data.
     pub(super) fn insert_export(&mut self, begin: usize, size: usize) {
         if size == 0 { return; }
-        let end = begin + size;
+        // Page-aligned mappings (`ZygotePack` and mmap regions) own their trailing partial page exclusively;
+        // rounding `end` to the page boundary lets contiguous packed sections coalesce into one interval.
+        let end = if begin & 4095 == 0 { (begin + size).next_multiple_of(4096) } else { begin + size };
         let range = (begin, end);
         self.exports.push(range);
         let pos = self.ranges.partition_point(|r| r.0 < begin);

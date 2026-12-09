@@ -186,8 +186,8 @@ fn read_resolved(path: &std::path::Path, nslots: &[usize]) -> Option<Vec<Box<[u3
 
 /// A runtime's native code: the context, the modules' tables and the trap native code raised.
 pub struct State {
-    pub ctx: Box<NativeCtx>,
-    tables: Box<[*mut u64]>,
+    pub ctx: std::rc::Rc<NativeCtx>,
+    tables: std::rc::Rc<[std::cell::Cell<*mut u64>]>,
     /// The loaded libraries and modules, and the modules' position by module index.
     libraries: Vec<Library>,
     modules: Vec<Module>,
@@ -211,11 +211,12 @@ pub struct State {
 
 impl State {
     fn new<H: Host>() -> Box<State> {
-        let mut tables = vec![std::ptr::null_mut(); MAX_MODULES].into_boxed_slice();
-        let ctx = Box::new(NativeCtx {
-            trapped: 0,
-            rt: std::ptr::null_mut(),
-            tables: tables.as_mut_ptr(),
+        let tables: std::rc::Rc<[std::cell::Cell<*mut u64>]> =
+            (0..MAX_MODULES).map(|_| std::cell::Cell::new(std::ptr::null_mut())).collect();
+        let ctx = std::rc::Rc::new(NativeCtx {
+            trapped: std::cell::Cell::new(0),
+            rt: std::cell::Cell::new(std::ptr::null_mut()),
+            tables: tables.as_ptr() as *mut *mut u64,
             call: n_call::<H>,
             apply: n_apply::<H>,
             constant: n_constant::<H>,
@@ -237,7 +238,7 @@ impl State {
             live: n_live,
             name_eq: n_name_eq,
             pop_check: n_pop_check,
-            cell_context: &ESCAPED_CONTEXT,
+            cell_context: std::cell::Cell::new(&ESCAPED_CONTEXT),
             addr_uses: crate::obj::addr_uses_cell(),
         });
         Box::new(State { ctx, tables, libraries: Vec::new(), modules: Vec::new(), by_index: Default::default(), by_table: Default::default(), trap: None, pending: Default::default(), pending_named: Default::default(), by_decl: Default::default(), newly_resolved: Vec::new() })
@@ -383,7 +384,7 @@ impl<H: Host> Rt<H> {
                 let resolved = st.libraries[library].resolved.get(position).filter(|r| !r.is_empty()).map(|r| &r[..]);
                 let mut table = make_table(self, d, begin, resolved);
                 let st = self.native.as_mut().unwrap();
-                st.tables[mi as usize] = table.as_mut_ptr();
+                st.tables[mi as usize].set(table.as_mut_ptr());
                 st.by_table.insert(table.as_ptr() as usize, st.modules.len());
                 st.by_index.insert(mi, st.modules.len());
                 st.modules.push(Module { desc: d, begin, table, library, position });

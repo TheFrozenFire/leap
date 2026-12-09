@@ -6,6 +6,7 @@ use crate::level::Level;
 use crate::name::Name;
 use num_bigint::BigUint;
 use rustc_hash::FxHashMap;
+use smallvec::SmallVec;
 use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -350,8 +351,10 @@ impl Meta {
             E::Const(c, us) if self.st.lv.list_flags(us) & crate::level::HAS_MVAR != 0 => {
                 let us = self.instantiate_levels(us);
                 let p = self.st.lv.param(self.k.fun_info_param);
-                let v: Vec<Level> = self.st.lv.list_get(us).to_vec();
-                let v: Vec<Level> = v.into_iter().map(|l| self.st.lv.replace_mvars(l, p)).collect();
+                let mut v: SmallVec<[Level; 8]> = SmallVec::from_slice(self.st.lv.list_get(us));
+                for l in &mut v {
+                    *l = self.st.lv.replace_mvars(*l, p);
+                }
                 self.st.cnst(c, &v)
             }
             _ => f,
@@ -1237,7 +1240,7 @@ impl Meta {
             // `defaultCase` assigns the constant function of the original value.
             let v0 = v;
             let Ok(mut v) = self.mk_lambda_with_let_deps(&ys, v) else { return self.assign_const(mvar, args.len(), v0) };
-            let mut pre: Vec<Expr> = args[..prefix].to_vec();
+            let mut pre: SmallVec<[Expr; 16]> = SmallVec::from_slice(&args[..prefix]);
             loop {
                 if let Some(vn) = self.check_assignment(m, &pre, v)?
                     && let Ok(vn2) = self.mk_lambda_with_let_deps(&pre, vn)
@@ -1405,10 +1408,9 @@ impl Meta {
     }
 
     fn process_assignment_core(&mut self, mvar_app: Expr, v: Expr) -> R<bool> {
-        let (mvar, args) = self.st.app_args(mvar_app);
+        let (mvar, mut args) = self.st.app_args(mvar_app);
         let E::MVar(m) = self.st.get(mvar) else { return Ok(false) };
         let lctx = self.mvars[m as usize].lctx;
-        let mut args: Vec<Expr> = args.to_vec();
         let mut i = 0;
         let use_fo = |me: &mut Self, args: &[Expr], i: usize| -> R<bool> {
             if me.fo_approx(mvar, args, v)? {
@@ -1906,9 +1908,7 @@ impl Meta {
         match (self.st.get(t), self.st.get(s)) {
             (E::Const(c, us), E::Const(d, vs)) => {
                 if c == d {
-                    let us = self.st.lv.list_get(us).to_vec();
-                    let vs = self.st.lv.list_get(vs).to_vec();
-                    self.is_levels_defeq(&us, &vs)
+                    self.is_levels_defeq_lists(us, vs)
                 } else {
                     Ok(false)
                 }
@@ -2192,7 +2192,7 @@ impl Meta {
         let sf = self.st.app_fn(s);
         let E::Const(c, us) = self.st.get(tf) else { return Ok(false) };
         let E::Const(_, vs) = self.st.get(sf) else { return Ok(false) };
-        if !matches!(self.find(c).map(|x| &x.kind), Some(Kind::Def { .. })) {
+        if self.const_kind_tag(c) != Some(Kind::DEFINITION) {
             return Ok(false);
         }
         if !self.is_non_trivial_regular(c) && !self.info.matchers.contains_key(&c) && !self.st.has_mvar(t) && !self.st.has_mvar(s) {
@@ -2201,18 +2201,14 @@ impl Meta {
         self.record_defeq_heuristic(c);
         let a1 = self.st.app_args(t).1;
         let a2 = self.st.app_args(s).1;
-        let us = self.st.lv.list_get(us).to_vec();
-        let vs = self.st.lv.list_get(vs).to_vec();
-        self.checkpoint_defeq(true, |me| Ok(me.defeq_args(tf, &a1, &a2)? && me.is_levels_defeq(&us, &vs)?))
+        self.checkpoint_defeq(true, |me| Ok(me.defeq_args(tf, &a1, &a2)? && me.is_levels_defeq_lists(us, vs)?))
     }
 
     fn unfold_both(&mut self, t: Expr, s: Expr) -> R<LB> {
         match (self.st.get(t), self.st.get(s)) {
             (E::Const(_, us), E::Const(_, vs)) => {
-                let us = self.st.lv.list_get(us).to_vec();
-                let vs = self.st.lv.list_get(vs).to_vec();
                 // Lean's `unfoldBothDefEq`: a failed level comparison is not rolled back.
-                if self.is_levels_defeq(&us, &vs)? {
+                if self.is_levels_defeq_lists(us, vs)? {
                     return Ok(LB::True);
                 }
                 let (Some(t2), Some(s2)) = (self.unfold_definition(t)?, self.unfold_definition(s)?) else { return Ok(LB::Undef) };
@@ -2529,7 +2525,7 @@ impl Meta {
         }
         let af = self.st.app_fn(a);
         if let E::Const(ac, _) = self.st.get(af)
-            && matches!(self.find(ac).map(|x| &x.kind), Some(Kind::Ctor { .. }))
+            && self.const_kind_tag(ac) == Some(Kind::CTOR)
         {
             return Ok(false);
         }
@@ -2560,15 +2556,23 @@ impl Meta {
         })
     }
 
+    #[inline]
+    fn is_levels_defeq_lists(&mut self, us: crate::level::Levels, vs: crate::level::Levels) -> R<bool> {
+        if us == vs && (us == crate::level::Levels(0) || (!self.trace_enabled(super::trace::Class::LevelDefEq) && !self.opts.trace_profiler)) {
+            return Ok(true);
+        }
+        let us: SmallVec<[Level; 8]> = SmallVec::from_slice(self.st.lv.list_get(us));
+        let vs: SmallVec<[Level; 8]> = SmallVec::from_slice(self.st.lv.list_get(vs));
+        self.is_levels_defeq(&us, &vs)
+    }
+
     fn defeq_app(&mut self, t: Expr, s: Expr) -> R<bool> {
         let (tf, a1) = self.st.app_args(t);
         let (sf, a2) = self.st.app_args(s);
         if let (E::Const(c, us), E::Const(d, vs)) = (self.st.get(tf), self.st.get(sf))
             && c == d
         {
-            let us = self.st.lv.list_get(us).to_vec();
-            let vs = self.st.lv.list_get(vs).to_vec();
-            return self.checkpoint_defeq(true, |me| Ok(me.defeq_args(tf, &a1, &a2)? && me.is_levels_defeq(&us, &vs)?));
+            return self.checkpoint_defeq(true, |me| Ok(me.defeq_args(tf, &a1, &a2)? && me.is_levels_defeq_lists(us, vs)?));
         }
         self.checkpoint_defeq(true, |me| Ok(me.defeq(tf, sf)? && me.defeq_args(tf, &a1, &a2)?))
     }
@@ -3091,6 +3095,9 @@ fn eqv_small(st: &crate::env::Store, a: Expr, b: Expr, budget: &mut u32) -> Opti
     }
     *budget -= 1;
     crate::units::unit(crate::units::Path::Eqv);
+    if st.ex.properties(a) != st.ex.properties(b) {
+        return Some(false);
+    }
     Some(match (st.get(a), st.get(b)) {
         (E::App(f, x), E::App(g, y)) => eqv_small(st, f, g, budget)? && eqv_small(st, x, y, budget)?,
         (E::Lam(_, _, t, x), E::Lam(_, _, u, y)) | (E::Pi(_, _, t, x), E::Pi(_, _, u, y)) => {
@@ -3111,6 +3118,9 @@ fn eqv_go(st: &crate::env::Store, a: Expr, b: Expr, seen: &mut rustc_hash::FxHas
         return true;
     }
     crate::units::unit(crate::units::Path::Eqv);
+    if st.ex.properties(a) != st.ex.properties(b) {
+        return false;
+    }
     if !seen.insert((a, b)) {
         return true;
     }

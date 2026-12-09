@@ -2627,8 +2627,7 @@ impl Workspace {
     {
         let set = self.set();
         // A set a leap of another artifact format wrote has nothing this one imports.
-        let format = std::fs::read_to_string(set.join("format")).unwrap_or_default();
-        if !set.join("modules.txt").is_file() || format.trim() != crate::artifact::hex(&crate::artifact::toolchain()) { return built; }
+        if !crate::build::deps::DependencySet::is_complete(&set) { return built; }
         let earlier = crate::build::deps::DependencySet::load(&set);
         let n = base.modules.len();
         if earlier.modules.len() < n || earlier.modules[..n].iter().zip(&base.modules).any(|(a, b)| a.hash != b.hash) {
@@ -2704,7 +2703,7 @@ impl Workspace {
         #[derive(serde::Serialize, serde::Deserialize)]
         struct Memo { inputs: String, set: PathBuf, taken: i64, files: Vec<(PathBuf, crate::build::plan_cache::Stamp)> }
         let remembered = std::fs::read(&memo).ok().and_then(|bytes| serde_json::from_slice::<Memo>(&bytes).ok())
-            .filter(|m| m.inputs == inputs && m.set.join("modules.txt").is_file())
+            .filter(|m| m.inputs == inputs && crate::build::deps::DependencySet::is_complete(&m.set))
             .filter(|m| crate::build::par::map(&m.files.iter().collect::<Vec<_>>(), |(file, s)| {
                 s.settled(m.taken) && crate::build::plan_cache::stamp(file) == Some(*s)
             }).into_iter().all(|held| held));
@@ -2728,7 +2727,7 @@ impl Workspace {
         for hash in base.modules.iter().map(|m| &m.hash).chain(modules.iter().map(|(_, h)| h)) { key.update(hash); }
         key.update(crate::build::deps::Layers::over(&base).text().as_bytes());
         let dir = crate::elab::lean_meta::cache_dir().join("sets").join(key.finalize().to_hex().as_str());
-        if !dir.join("modules.txt").is_file() {
+        if !crate::build::deps::DependencySet::is_complete(&dir) {
             std::fs::create_dir_all(dir.parent().expect("the sets' directory")).expect("create the sets' directory");
             crate::build::deps::DependencySet::write(&dir, &base, cache.store(), &modules, &self.base.join("head.jsonl"),
                 Some(crate::build::deps::Layers::over(&base)));
@@ -3738,7 +3737,7 @@ fn meta_export_program(set: &Path) -> PathBuf {
     let toolchain = toolchain_set();
     use_toolchain(&toolchain);
     let (base_set, dir) = program_set_dir(set, "term-elab", TERM_ELAB);
-    if dir.join("set/modules.txt").is_file() {
+    if crate::build::deps::DependencySet::is_complete(&dir.join("set")) {
         return dir.join("set");
     }
     let tc_canon = std::fs::canonicalize(&toolchain).unwrap_or_else(|_| toolchain.clone());
@@ -3752,8 +3751,7 @@ fn meta_export_program(set: &Path) -> PathBuf {
                 .map(|m| (m.header.module.clone(), m.hash))
                 .collect();
             if !built.is_empty() {
-                let work = dir.with_extension(format!("{}.tmp", std::process::id()));
-                let _ = std::fs::remove_dir_all(&work);
+                let work = crate::build::deps::sibling_temp(&dir, "tmp");
                 std::fs::create_dir_all(&work).unwrap_or_else(|e| fail(&format!("{}: {e}", work.display())));
                 crate::build::deps::DependencySet::write(
                     &work.join("set"),
@@ -3763,13 +3761,7 @@ fn meta_export_program(set: &Path) -> PathBuf {
                     &set.join("head.jsonl"),
                     Some(crate::build::deps::Layers::over(&base_set)),
                 );
-                if let Some(parent) = dir.parent() {
-                    let _ = std::fs::create_dir_all(parent);
-                }
-                if std::fs::rename(&work, &dir).is_err() {
-                    let _ = std::fs::remove_dir_all(&work);
-                }
-                if dir.join("set/modules.txt").is_file() {
+                if publish_program_dir(&work, &dir) {
                     return dir.join("set");
                 }
             }
@@ -3848,8 +3840,7 @@ fn materialize_bundled_program(
     let Some(built) = bundled_program_built(bundled) else {
         return false;
     };
-    let work = dir.with_extension(format!("{}.tmp", std::process::id()));
-    let _ = std::fs::remove_dir_all(&work);
+    let work = crate::build::deps::sibling_temp(dir, "tmp");
     if std::fs::create_dir_all(&work).is_err() {
         return false;
     }
@@ -3861,18 +3852,19 @@ fn materialize_bundled_program(
         &base.join("head.jsonl"),
         Some(crate::build::deps::Layers::over(base_set)),
     );
-    if let Some(parent) = dir.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    if std::fs::rename(&work, dir).is_err() {
-        let _ = std::fs::remove_dir_all(&work);
-    }
-    dir.join("set/modules.txt").is_file()
+    publish_program_dir(&work, dir)
+}
+
+/// Atomically publish a staged program cache directory `work` (holding a complete `set/`) at `dir`, retiring any
+/// incomplete leftover at `dir` first.
+fn publish_program_dir(work: &Path, dir: &Path) -> bool {
+    crate::build::deps::publish_complete_dir(work, dir, |d| crate::build::deps::DependencySet::is_complete(&d.join("set"))).is_ok()
+        && crate::build::deps::DependencySet::is_complete(&dir.join("set"))
 }
 
 fn program_set_cached(base: &Path, kind: &str, source: &str) -> bool {
     let (base_set, dir) = program_set_dir(base, kind, source);
-    if dir.join("set/modules.txt").is_file() {
+    if crate::build::deps::DependencySet::is_complete(&dir.join("set")) {
         return true;
     }
     let key = program_set_key(&base_set, source);
@@ -3887,7 +3879,7 @@ fn program_set_cached(base: &Path, kind: &str, source: &str) -> bool {
 /// materializes the set directly without elaborating from source.
 fn program_set(base: &Path, kind: &str, module: &str, source: &str, env: &[(&str, String)]) -> PathBuf {
     let (base_set, dir) = program_set_dir(base, kind, source);
-    if dir.join("set/modules.txt").is_file() { return dir.join("set"); }
+    if crate::build::deps::DependencySet::is_complete(&dir.join("set")) { return dir.join("set"); }
     let key = program_set_key(&base_set, source);
     if let Some(root) = exe_root() {
         let bundled = root.join("programs").join(kind).join(key);
@@ -3895,9 +3887,8 @@ fn program_set(base: &Path, kind: &str, module: &str, source: &str, env: &[(&str
             return dir.join("set");
         }
     }
-    // Built beside its place and renamed into it, so that a program's set exists only complete.
-    let work = dir.with_extension(format!("{}.tmp", std::process::id()));
-    let _ = std::fs::remove_dir_all(&work);
+    // Built in a unique staging directory beside its place and published atomically so a program's set exists only complete.
+    let work = crate::build::deps::sibling_temp(&dir, "tmp");
     std::fs::create_dir_all(&work).unwrap_or_else(|e| fail(&format!("{}: {e}", work.display())));
     let file = work.join(format!("{module}.lean"));
     std::fs::write(&file, source).expect("write the program's source");
@@ -3923,9 +3914,9 @@ fn program_set(base: &Path, kind: &str, module: &str, source: &str, env: &[(&str
     }
     crate::build::deps::DependencySet::write(&work.join("set"), &base_set, &out.join("artifacts"), &built, &base.join("head.jsonl"),
         Some(crate::build::deps::Layers::over(&base_set)));
-    std::fs::create_dir_all(dir.parent().expect("the programs' directory")).expect("create the programs' directory");
-    // A concurrent `leap` that made it first leaves its own.
-    if std::fs::rename(&work, &dir).is_err() { let _ = std::fs::remove_dir_all(&work); }
+    if !publish_program_dir(&work, &dir) {
+        fail(&format!("failed to publish {module} cache entry at {}", dir.display()));
+    }
     dir.join("set")
 }
 
@@ -5427,5 +5418,34 @@ mod tests {
         assert_eq!(i, 1);
         assert!(opts.olean_only);
         assert!(!opts.no_olean);
+    }
+
+    #[test]
+    fn publish_program_dir_replaces_incomplete_resolver_entry() {
+        let root = std::env::temp_dir().join(format!("leap-resolver-publish-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let head = root.join("head.jsonl");
+        let parse = root.join("parse.jsonl");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(&head, "").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{}}\n").unwrap();
+
+        // Simulate an incomplete cached resolver entry left behind without `set/format`.
+        let dir = root.join("resolver/abc123");
+        std::fs::create_dir_all(dir.join("set/artifacts")).unwrap();
+        std::fs::write(dir.join("set/modules.txt"), "").unwrap();
+        assert!(!crate::build::deps::DependencySet::is_complete(&dir.join("set")));
+
+        // Stage a complete program set and publish over the broken cache entry.
+        let work = crate::build::deps::sibling_temp(&dir, "tmp");
+        std::fs::create_dir_all(&work).unwrap();
+        crate::build::deps::empty(&head, &parse, &work.join("set"));
+        assert!(super::publish_program_dir(&work, &dir));
+        assert!(!work.exists());
+        assert!(crate::build::deps::DependencySet::is_complete(&dir.join("set")));
+        let loaded = crate::build::deps::DependencySet::load(&dir.join("set"));
+        assert!(loaded.modules.is_empty());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

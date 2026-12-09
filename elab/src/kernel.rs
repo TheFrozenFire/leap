@@ -29,25 +29,29 @@ enum Logged {
 /// Sparse pages cover the environment and persistent expression segments without allocating their gap.
 #[derive(Default)]
 struct ExprMemo {
-    pages: Vec<Option<Box<[Option<kt::Expr>; 1024]>>>,
+    pages: Vec<Option<Box<[kt::Expr; 1024]>>>,
 }
 
 impl ExprMemo {
+    const EMPTY: kt::Expr = u32::MAX;
+
     fn get(&self, e: Expr) -> Option<kt::Expr> {
         let page = self.pages.get(e.0 as usize / 1024)?.as_ref()?;
-        page[e.0 as usize % 1024]
+        let h = page[e.0 as usize % 1024];
+        (h != Self::EMPTY).then_some(h)
     }
 
     fn insert(&mut self, e: Expr, h: kt::Expr) {
+        debug_assert_ne!(h, Self::EMPTY);
         let i = e.0 as usize / 1024;
         if i >= self.pages.len() {
             self.pages.resize_with(i + 1, || None);
         }
-        self.pages[i].get_or_insert_with(|| Box::new([None; 1024]))[e.0 as usize % 1024] = Some(h);
+        self.pages[i].get_or_insert_with(|| Box::new([Self::EMPTY; 1024]))[e.0 as usize % 1024] = h;
     }
 
     fn remove(&mut self, e: Expr) {
-        self.pages[e.0 as usize / 1024].as_mut().unwrap()[e.0 as usize % 1024] = None;
+        self.pages[e.0 as usize / 1024].as_mut().unwrap()[e.0 as usize % 1024] = Self::EMPTY;
     }
 }
 
@@ -512,9 +516,9 @@ impl ToKernel {
             }
         }
         for (i, page) in self.exprs.pages.iter().enumerate() {
-            for (j, h) in page.iter().flat_map(|p| p.iter().enumerate()) {
-                if let Some(h) = h {
-                    ours.entry(*h).or_insert(Expr((i * 1024 + j) as u32));
+            for (j, &h) in page.iter().flat_map(|p| p.iter().enumerate()) {
+                if h != ExprMemo::EMPTY {
+                    ours.entry(h).or_insert(Expr((i * 1024 + j) as u32));
                 }
             }
         }

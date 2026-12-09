@@ -44,6 +44,14 @@ thread_local! {
 }
 
 static MULTIPLEXED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Disable hardware perf counter opens/reads and `getrusage` polling for non-profiled user builds.
+pub fn disable() { ENABLED.store(false, std::sync::atomic::Ordering::Relaxed); }
+
+/// Whether instruction/cycle counters are active.
+#[inline(always)]
+pub fn enabled() -> bool { ENABLED.load(std::sync::atomic::Ordering::Relaxed) }
 
 /// Whether a counter read so far ran for less time than it was enabled: the processor's counters were time-shared, and
 /// counts undercount.
@@ -104,6 +112,7 @@ pub fn count() -> u64 {
 /// (building environment extension states), which the meta layer does on first use. Returns `f`'s result
 /// and the instructions excluded.
 pub fn excluding<T>(f: impl FnOnce() -> T) -> (T, u64) {
+    if !enabled() { return (f(), 0); }
     let outer = EXCLUDING.get() == 0;
     EXCLUDING.set(EXCLUDING.get() + 1);
     let a = raw();
@@ -119,11 +128,13 @@ pub fn excluding<T>(f: impl FnOnce() -> T) -> (T, u64) {
 /// Instructions retired in user mode by this thread and the threads it started and that have ended, since the
 /// first call (0 if unavailable).
 pub fn count_with_threads() -> u64 {
+    if !enabled() { return 0; }
     FD_THREADS.with(|f| f.borrow_mut().read_or_open(Scope::Threads, Event::Instructions))
 }
 
 /// User and kernel cycles of this thread and the threads it started and that have ended, since the first call.
 pub fn cycles_with_threads() -> u64 {
+    if !enabled() { return 0; }
     CYCLES_THREADS.with(|f| f.borrow_mut().read_or_open(Scope::Threads, Event::Cycles))
 }
 
@@ -141,7 +152,10 @@ pub fn cycles_with_workers() -> u64 { cycles_with_threads() + background_cycles(
 pub struct ProcessTree(Option<OwnedFd>, Option<OwnedFd>);
 
 impl ProcessTree {
-    pub fn start() -> Self { Self(open(Scope::ProcessTree), open_event(Scope::ProcessTree, Event::Cycles)) }
+    pub fn start() -> Self {
+        if !enabled() { return Self(None, None); }
+        Self(open(Scope::ProcessTree), open_event(Scope::ProcessTree, Event::Cycles))
+    }
 
     pub fn count(&self) -> Option<u64> { self.0.as_ref().map(|fd| read_fd(fd.as_raw_fd())) }
 
@@ -152,10 +166,10 @@ impl ProcessTree {
 /// instruction counts, which `trace.jsonl` records per unit and the speed number does not use. They take no hardware
 /// counter: the build's instruction counters already use most of the processor's, and an event more makes the kernel
 /// time-share them, which undercounts the instructions.
-pub fn cpu_times() -> [u64; 2] { rusage(libc::RUSAGE_SELF) }
+pub fn cpu_times() -> [u64; 2] { if !enabled() { return [0; 2]; } rusage(libc::RUSAGE_SELF) }
 
 /// The user and kernel CPU time of this process's children that ended and were waited for, in nanoseconds.
-fn children_cpu_times() -> [u64; 2] { rusage(libc::RUSAGE_CHILDREN) }
+fn children_cpu_times() -> [u64; 2] { if !enabled() { return [0; 2]; } rusage(libc::RUSAGE_CHILDREN) }
 
 fn rusage(who: libc::c_int) -> [u64; 2] {
     let mut usage = std::mem::MaybeUninit::<libc::rusage>::zeroed();
@@ -217,6 +231,7 @@ pub fn count_with_workers() -> u64 { count_with_threads() + background() + tools
 /// measured with the counter [`count_with_workers`] subtracts it from: another counter, time-shared differently, could
 /// measure more than this one grew by.
 pub fn uncharged<T>(f: impl FnOnce() -> T) -> T {
+    if !enabled() { return f(); }
     let a = count_with_threads();
     let r = f();
     UNCHARGED.set(UNCHARGED.get() + (count_with_threads() - a));
@@ -225,6 +240,7 @@ pub fn uncharged<T>(f: impl FnOnce() -> T) -> T {
 
 /// Instructions retired by this thread, including environment-extension preparation.
 pub fn raw() -> u64 {
+    if !enabled() { return 0; }
     FD.with(|f| f.borrow_mut().read_or_open(Scope::Thread, Event::Instructions))
 }
 

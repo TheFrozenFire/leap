@@ -123,7 +123,69 @@ fn try_write_set_index(path: &Path, idx: &SetIndex) -> bool {
     true
 }
 
+static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A unique sibling path beside `target` for staging or retiring a directory.
+pub(crate) fn sibling_temp(target: &Path, tag: &str) -> PathBuf {
+    let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = target.file_name().expect("a directory path").to_string_lossy();
+    target.with_file_name(format!("{name}.{tag}.{}.{seq}", std::process::id()))
+}
+
+/// Move `target` aside to a unique sibling name and remove it so no reader ever sees a half-deleted directory.
+pub(crate) fn retire_dir(target: &Path) {
+    let stale = sibling_temp(target, "stale");
+    if std::fs::rename(target, &stale).is_ok() {
+        let _ = super::par::remove_dir_all(&stale);
+    } else if target.exists() {
+        let _ = super::par::remove_dir_all(target);
+    }
+}
+
+/// Atomically publish `staging` at `dir`, replacing any incomplete leftover at `dir`.
+/// Returns `true` when `dir` is complete (published by this call or by a concurrent writer).
+pub(crate) fn publish_complete_dir(staging: &Path, dir: &Path, is_complete: impl Fn(&Path) -> bool) -> Result<(), std::io::Error> {
+    if let Some(parent) = dir.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    match std::fs::rename(staging, dir) {
+        Ok(()) => Ok(()),
+        Err(first_err) => {
+            if is_complete(dir) {
+                let _ = super::par::remove_dir_all(staging);
+                return Ok(());
+            }
+            if dir.exists() {
+                retire_dir(dir);
+                match std::fs::rename(staging, dir) {
+                    Ok(()) => return Ok(()),
+                    Err(e) => {
+                        let _ = super::par::remove_dir_all(staging);
+                        if is_complete(dir) {
+                            return Ok(());
+                        }
+                        return Err(e);
+                    }
+                }
+            }
+            let _ = super::par::remove_dir_all(staging);
+            if is_complete(dir) { Ok(()) } else { Err(first_err) }
+        }
+    }
+}
+
 impl DependencySet {
+    /// Whether `dir` holds a complete dependency set for this binary's artifact format: its `format` file matches
+    /// the current toolchain, and its manifest, header, builtin parser state, and artifact directory are all present.
+    pub fn is_complete(dir: &Path) -> bool {
+        let Ok(format) = std::fs::read_to_string(dir.join("format")) else { return false };
+        format.trim() == crate::artifact::hex(&crate::artifact::toolchain())
+            && dir.join("modules.txt").is_file()
+            && dir.join("head.jsonl").is_file()
+            && dir.join(BUILTIN_PARSER).is_file()
+            && dir.join("artifacts").is_dir()
+    }
+
     pub fn load(dir: &Path) -> DependencySet {
         Self::load_with_cache(dir, true)
     }
@@ -364,9 +426,8 @@ impl DependencySet {
     /// artifacts were checked against their hashes as they entered it (a build writes each under its content's hash, a
     /// download's are checked as it unpacks them), so the set takes them as they are.
     pub fn write(dir: &Path, base: &DependencySet, store: &Path, modules: &[(String, Hash)], head: &Path, layers: Option<Layers>) {
-        // Written beside its place and renamed into it, so that a set exists only complete.
-        let staging = dir.with_file_name(format!("{}.tmp", dir.file_name().expect("a set directory").to_string_lossy()));
-        let _ = std::fs::remove_dir_all(&staging);
+        // Written in a unique sibling staging directory and renamed into place, so a set exists only complete.
+        let staging = sibling_temp(dir, "tmp");
         let artifacts = staging.join("artifacts");
         std::fs::create_dir_all(&artifacts).expect("create the dependency set");
         let mut manifest = String::new();
@@ -389,9 +450,31 @@ impl DependencySet {
         if let Some(layers) = layers {
             std::fs::write(staging.join(LAYERS), layers.text()).expect("write the dependency set's layers");
         }
+        let manifest_hash = *blake3::hash(manifest.as_bytes()).as_bytes();
         std::fs::write(staging.join("modules.txt"), manifest).expect("write the dependency set's modules.txt");
-        DependencySet::load_uncached(&staging);
-        std::fs::rename(&staging, dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+        // Validate newly added module artifacts and write the set index directly using `base.modules`,
+        // avoiding re-reading thousands of already-validated base artifact headers from disk.
+        let added = super::par::map(modules, |(module, hash)| {
+            let path = crate::artifact::path(&artifacts, hash);
+            let (header, directory) = Artifact::header(&path).unwrap_or_else(|e| panic!("{module}: {e}"));
+            assert_eq!(header.module, *module, "{}: modules.txt names {module} for artifact {}", staging.display(), crate::artifact::hex(hash));
+            SetIndexEntry { hash: *hash, header, directory }
+        });
+        if base.modules.len() + added.len() >= 16 {
+            let mut entries = Vec::with_capacity(base.modules.len() + added.len());
+            for m in &base.modules {
+                entries.push(SetIndexEntry { hash: m.hash, header: m.header.clone(), directory: m.directory.clone() });
+            }
+            entries.extend(added);
+            let idx = SetIndex {
+                version: SET_INDEX_VERSION,
+                toolchain: crate::artifact::toolchain(),
+                manifest_hash,
+                modules: entries,
+            };
+            let _ = try_write_set_index(&staging.join(SET_INDEX), &idx);
+        }
+        publish_complete_dir(&staging, dir, Self::is_complete).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
     }
 
     /// Make the dependency set `dir` the one [`DependencySet::write`] would write, from the set already there: the
@@ -401,8 +484,8 @@ impl DependencySet {
     /// is `leap build`'s, layered over `base`.
     pub fn update(dir: &Path, base: &DependencySet, store: &Path, modules: &[(String, Hash)], head: &Path) {
         let format = format!("{}\n", crate::artifact::hex(&crate::artifact::toolchain()));
-        if !dir.join("modules.txt").is_file() || std::fs::read_to_string(dir.join("format")).ok().as_deref() != Some(format.as_str()) {
-            if dir.exists() { super::par::remove_dir_all(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())); }
+        if !Self::is_complete(dir) {
+            if dir.exists() { retire_dir(dir); }
             return DependencySet::write(dir, base, store, modules, head, Some(Layers::over(base)));
         }
         let artifacts = dir.join("artifacts");
@@ -509,7 +592,7 @@ pub fn for_core(deps: &Path, toolchain: &Path) -> PathBuf {
     let name = deps.file_name().unwrap_or_else(|| panic!("{}: a dependency set's directory", deps.display()));
     let kept = deps.parent().map(|d| d.join("by-core").join(&core).join(name));
     match kept {
-        Some(kept) if kept.join("modules.txt").is_file() => kept,
+        Some(kept) if DependencySet::is_complete(&kept) => kept,
         _ => {
             eprintln!("{}: built over Lean core {}, but this build's toolchain set {} holds Lean core {}, and no set of \
                 {} over that core is kept beside it (by-core/{core}/{}): merge main, whose toolchain set the published \
@@ -540,13 +623,15 @@ pub fn from_build(out: &Path, base: &Path, set: &Path) {
 /// `deps-empty HEAD PARSE SET`: the empty dependency set SET, of a build whose modules import nothing outside it (Lean
 /// core's first), with HEAD as its `head.jsonl` and the builtin state of the parser export PARSE.
 pub fn empty(head: &Path, parse: &Path, set: &Path) {
-    std::fs::create_dir_all(set.join("artifacts")).expect("create the dependency set");
-    std::fs::write(set.join("modules.txt"), "").expect("write the dependency set's modules.txt");
-    std::fs::copy(head, set.join("head.jsonl")).expect("copy head.jsonl");
+    let staging = sibling_temp(set, "tmp");
+    std::fs::create_dir_all(staging.join("artifacts")).expect("create the dependency set");
+    std::fs::write(staging.join("modules.txt"), "").expect("write the dependency set's modules.txt");
+    std::fs::copy(head, staging.join("head.jsonl")).expect("copy head.jsonl");
     let export = std::fs::read_to_string(parse).unwrap_or_else(|e| panic!("{}: {e}", parse.display()));
     let builtin = export.lines().next().filter(|l| l.starts_with(r#"{"builtin":"#)).unwrap_or_else(|| panic!("{}: no builtin state", parse.display()));
-    std::fs::write(set.join(BUILTIN_PARSER), format!("{builtin}\n")).expect("write the builtin parser state");
-    std::fs::write(set.join("format"), format!("{}\n", crate::artifact::hex(&crate::artifact::toolchain()))).expect("write the dependency set's format");
+    std::fs::write(staging.join(BUILTIN_PARSER), format!("{builtin}\n")).expect("write the builtin parser state");
+    std::fs::write(staging.join("format"), format!("{}\n", crate::artifact::hex(&crate::artifact::toolchain()))).expect("write the dependency set's format");
+    publish_complete_dir(&staging, set, DependencySet::is_complete).unwrap_or_else(|e| panic!("{}: {e}", set.display()));
 }
 
 /// The part of a set module's data ([`ModuleData`]) a build reads at startup: its auxiliary renaming, its recursion
@@ -623,5 +708,44 @@ mod tests {
         set(&deps.join("aeneas"), "Init 01\nMathlib 06\n", Some(&core));
         assert_eq!(for_core(&deps.join("aeneas"), &toolchain), deps.join("aeneas"));
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn incomplete_set_is_rejected_and_replaced_atomically() {
+        use super::*;
+        let dir = std::env::temp_dir().join(format!("leap-deps-incomplete-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let head = dir.join("head.jsonl");
+        let parse = dir.join("parse.jsonl");
+        std::fs::write(&head, "").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{}}\n").unwrap();
+
+        let base_dir = dir.join("base");
+        empty(&head, &parse, &base_dir);
+        assert!(DependencySet::is_complete(&base_dir));
+        let base = DependencySet::load(&base_dir);
+
+        // Simulate an interrupted write that left a set directory without its `format` file.
+        let target = dir.join("target");
+        std::fs::create_dir_all(target.join("artifacts")).unwrap();
+        std::fs::write(target.join("modules.txt"), "").unwrap();
+        std::fs::write(target.join("head.jsonl"), "").unwrap();
+        std::fs::write(target.join(BUILTIN_PARSER), "{\"builtin\":{}}\n").unwrap();
+        assert!(!DependencySet::is_complete(&target), "set missing format must not be treated as complete");
+
+        // Writing over an incomplete target replaces it cleanly and yields a loadable set.
+        DependencySet::write(&target, &base, &base_dir.join("artifacts"), &[], &head, None);
+        assert!(DependencySet::is_complete(&target));
+        let loaded = DependencySet::load(&target);
+        assert!(loaded.modules.is_empty());
+
+        // Missing any required file invalidates completeness.
+        std::fs::remove_file(target.join("format")).unwrap();
+        assert!(!DependencySet::is_complete(&target));
+        std::fs::write(target.join("format"), "0000\n").unwrap();
+        assert!(!DependencySet::is_complete(&target));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

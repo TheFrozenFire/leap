@@ -31,6 +31,14 @@ impl Meta {
     #[inline]
     pub(crate) fn seen_form<const KERNEL: bool>(&self, n: Name) -> Option<(usize, bool)> {
         if !KERNEL {
+            return self.seen_form_with_kind::<false>(n).map(|(i, _, axiom)| (i, axiom));
+        }
+        self.seen_form_slow::<KERNEL>(n)
+    }
+
+    #[inline]
+    pub(crate) fn seen_form_with_kind<const KERNEL: bool>(&self, n: Name) -> Option<(usize, u8, bool)> {
+        if !KERNEL {
             let stamp = (
                 self.env.revision(),
                 self.env.len(),
@@ -44,33 +52,39 @@ impl Meta {
                 self.seen_cache_stamp.set(stamp);
                 epoch = epoch.wrapping_add(1);
                 if epoch == 0 {
-                    for slot in &self.seen_cache { slot.set((0, 0, 0)); }
+                    for slot in self.seen_cache.iter() { slot.set((0, 0, 0)); }
                     epoch = 1;
                 }
                 self.seen_cache_gen.set(epoch);
             }
-            let slot = &self.seen_cache[(n.0 & 255) as usize];
+            let idx = (n.0.wrapping_mul(0x9E37_79B9) >> 22) as usize;
+            let slot = &self.seen_cache[idx];
             let (k, g, packed) = slot.get();
             if k == n.0 && g == epoch {
                 return if packed == u32::MAX {
                     None
                 } else {
-                    Some(((packed >> 1) as usize, (packed & 1) != 0))
+                    Some(((packed >> 4) as usize, ((packed >> 1) & 7) as u8, (packed & 1) != 0))
                 };
             }
             let res = self.seen_form_slow::<false>(n);
             match res {
-                Some((i, axiom)) if i < (1 << 31) => {
-                    slot.set((n.0, epoch, ((i as u32) << 1) | (axiom as u32)));
+                Some((i, axiom)) => {
+                    let tag = if axiom { Kind::AXIOM } else { self.env.kind_tag(&self.st, i) };
+                    if i < ((1 << 28) - 1) {
+                        slot.set((n.0, epoch, ((i as u32) << 4) | (((tag & 7) as u32) << 1) | (axiom as u32)));
+                    }
+                    return Some((i, tag, axiom));
                 }
                 None => {
                     slot.set((n.0, epoch, u32::MAX));
+                    return None;
                 }
-                _ => {}
             }
-            return res;
         }
-        self.seen_form_slow::<KERNEL>(n)
+        let (i, axiom) = self.seen_form_slow::<KERNEL>(n)?;
+        let tag = if axiom { Kind::AXIOM } else { self.env.kind_tag(&self.st, i) };
+        Some((i, tag, axiom))
     }
 
     #[inline(never)]

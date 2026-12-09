@@ -434,15 +434,18 @@ pub(crate) fn in_lane() -> bool { IN_LANE.load(std::sync::atomic::Ordering::Rela
 /// again for its next, and afresh to replay without a module it faulted in. The parent stays single-threaded and
 /// samples the memory of the whole build into OUT. `startup` is the shared load's instructions and cycles, the build's
 /// first unit.
-pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote: &mut super::checkpoint::Zygote) -> Fork {
+pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_mem: bool, zygote: &mut super::checkpoint::Zygote) -> Fork {
     let main = std::process::id();
-    let unit = serde_json::json!({"unit": "startup", "module": null, "stage": "startup", "instructions": startup.0,
-        "cycles": startup.1, "after": [], "resource": null});
-    fs::write(lanes.root.join("startup.jsonl"), format!("{unit}\n")).expect("write the lanes' startup unit");
-    let mut recorder = super::memory::Recorder::new(out, false);
+    if crate::instr::enabled() {
+        let unit = serde_json::json!({"unit": "startup", "module": null, "stage": "startup", "instructions": startup.0,
+            "cycles": startup.1, "after": [], "resource": null});
+        fs::write(lanes.root.join("startup.jsonl"), format!("{unit}\n")).expect("write the lanes' startup unit");
+    }
+    let mut recorder = track_mem.then(|| super::memory::Recorder::new(out, false));
     let works: Vec<PathBuf> = (0..lanes.count).map(|i| {
         let work = lanes.root.join(format!(".recovery-{i}"));
         fs::create_dir_all(&work).expect("create a lane's recovery directory");
+        fs::create_dir_all(lanes.root.join(i.to_string())).expect("create a lane's output directory");
         work
     }).collect();
     let mut failures: Vec<Failures> = (0..lanes.count).map(|_| Failures::new()).collect();
@@ -455,21 +458,30 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
     let mut codes = vec![None; lanes.count];
     // The lanes between two processes, lowest index first.
     let mut idle: std::collections::BTreeSet<usize> = (0..lanes.count).collect();
+    let mut lane_dirty = vec![true; lanes.count];
+    let mut lane_externs_len = vec![usize::MAX; lanes.count];
     // In the lane: its index; in the parent: none, with the lane running.
     let fork = |i: usize, module: usize, kernel: Option<(String, crate::kernel::worker::EndpointId)>, failures: &Failures,
+                dirty: &mut bool, externs_stale: bool, oom_before: Option<u64>,
                 running: &mut rustc_hash::FxHashMap<libc::pid_t, LaneProcess>, watch: &mut Watch| -> Option<usize> {
         let work = &works[i];
-        for f in ["active.json", "panic.txt"] { remove_if_present(&work.join(f)).expect("clear a lane's position"); }
-        let skips = work.join("skips.json");
-        if !failures.is_empty() || !skips.exists() {
-            fs::write(&skips, serde_json::to_vec(failures).expect("serialize skips")).expect("write a lane's skips");
+        if *dirty {
+            for f in ["active.json", "panic.txt"] { remove_if_present(&work.join(f)).expect("clear a lane's position"); }
+            let skips = work.join("skips.json");
+            if !failures.is_empty() || !skips.exists() {
+                fs::write(&skips, serde_json::to_vec(failures).expect("serialize skips")).expect("write a lane's skips");
+            }
+            *dirty = false;
         }
-        *watch = Watch { oom_before: oom_kills(), kernel: kernel.as_ref().map(|k| k.1), ..Watch::default() };
+        *watch = Watch { oom_before, kernel: kernel.as_ref().map(|k| k.1), ..Watch::default() };
         let (done_read, done_write) = std::io::pipe().expect("a lane's pipe");
         super::memory::collapse_heap();
         match fork_child("a lane") {
             Forked::Child => {
                 IN_LANE.store(true, std::sync::atomic::Ordering::Relaxed);
+                if externs_stale {
+                    crate::elab::lean_meta::mark_externs_stale();
+                }
                 drop(done_read);
                 *LANE_DONE.lock().unwrap_or_else(|e| e.into_inner()) = Some(done_write);
                 yield_to_zygote();
@@ -514,7 +526,9 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
         any
     };
     let mut held_back = false;
+    const WATCH_INTERVAL: Duration = Duration::from_secs(5);
     let mut next_sample = std::time::Instant::now();
+    let mut next_watch = next_sample + WATCH_INTERVAL;
     let (census, mut installs) = (super::census::file(), 0usize);
     loop {
         // Between processes: take what the ended lanes learned, reap any exiting lanes that finished, and fork a lane
@@ -525,6 +539,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
         zygote.absorb();
         reap_leaving(&mut leaving, &mut idle);
         let mut install_paused = false;
+        let mut oom_batch: Option<Option<u64>> = None;
         for round in 0..2 {
             if round == 1 {
                 install_paused = zygote.install(&mut || reap_leaving(&mut leaving, &mut idle));
@@ -548,8 +563,12 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
                 held_back = false;
                 if !zygote.claim(i) { break; }
                 idle.remove(&i);
+                let oom = *oom_batch.get_or_insert_with(oom_kills);
                 let kernel = zygote.fork_kernel(i);
-                if let Some(i) = fork(i, zygote.module_of(i), kernel, &failures[i], &mut running, &mut watch[i]) { return Fork::Lane(i); }
+                let cur_len = crate::elab::lean_meta::externs_reached_len();
+                let externs_stale = lane_externs_len[i] != cur_len;
+                lane_externs_len[i] = cur_len;
+                if let Some(i) = fork(i, zygote.module_of(i), kernel, &failures[i], &mut lane_dirty[i], externs_stale, oom, &mut running, &mut watch[i]) { return Fork::Lane(i); }
             }
         }
         if install_paused && !idle.is_empty() && !held_back {
@@ -561,12 +580,17 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
             zygote.emit_progress();
             assert!(idle.is_empty() || zygote.done(), "no lane running and no module ready while some are unpublished");
             for i in idle { codes[i].get_or_insert(0); }
-            recorder.save(None);
+            zygote.report_restores();
+            if let Some(recorder) = &recorder { recorder.save(None); }
             return Fork::Parent(codes.into_iter().flatten().find(|&c| c != 0).unwrap_or(0));
         }
-        if std::time::Instant::now() >= next_sample {
-            next_sample += super::memory::SAMPLE_INTERVAL;
+        let now = std::time::Instant::now();
+        if let Some(recorder) = &mut recorder && now >= next_sample {
+            next_sample = now + super::memory::SAMPLE_INTERVAL;
             recorder.sample(main);
+        }
+        if now >= next_watch {
+            next_watch = now + WATCH_INTERVAL;
             // A lane that computes past the limit between two module boundaries is stopped and replays without the
             // module it was in.
             for (&pid, process) in &running {
@@ -585,14 +609,19 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
                 }
             }
         }
-        // Wait for a lane to publish or end, or for the next sample, whichever comes first.
+        // Wait for a lane to publish or end, or for the next sample/watchdog tick, whichever comes first.
         use std::os::fd::AsRawFd;
         let dones: Vec<libc::pid_t> = running.iter().filter(|(_, p)| p.done.is_some()).map(|(&pid, _)| pid).collect();
         let mut fds: Vec<libc::pollfd> = std::iter::once(zygote.watch())
             .chain(dones.iter().map(|pid| running[pid].done.as_ref().expect("a done pipe").as_raw_fd()))
             .chain(running.values().chain(leaving.values()).map(|p| p.pidfd.as_raw_fd()))
             .map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 }).collect();
-        let timeout = next_sample.saturating_duration_since(std::time::Instant::now()).as_millis() as libc::c_int;
+        let next_wake = match (recorder.is_some(), held_back) {
+            (true, _) => next_sample.min(next_watch),
+            (false, true) => (now + super::memory::SAMPLE_INTERVAL).min(next_watch),
+            (false, false) => next_watch,
+        };
+        let timeout = next_wake.saturating_duration_since(std::time::Instant::now()).as_millis() as libc::c_int;
         let polled = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout) };
         if polled < 0 {
             let err = std::io::Error::last_os_error();
@@ -629,6 +658,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
                 continue;
             }
             let i = running.remove(&pid).expect("a lane process").lane;
+            lane_dirty[i] = true;
             zygote.lane_ended(i);
             watch[i].kill_kernel();
             let result = <ExitStatus as ExitStatusExt>::from_raw(status);
@@ -645,7 +675,13 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
                     codes[i] = Some(code);
                 }
                 // The lane replays the module it claimed, without what it faulted in.
-                None => if let Some(i) = fork(i, zygote.module_of(i), zygote.fork_kernel(i), &failures[i], &mut running, &mut watch[i]) { return Fork::Lane(i); },
+                None => {
+                    let oom = oom_kills();
+                    let cur_len = crate::elab::lean_meta::externs_reached_len();
+                    let externs_stale = lane_externs_len[i] != cur_len;
+                    lane_externs_len[i] = cur_len;
+                    if let Some(i) = fork(i, zygote.module_of(i), zygote.fork_kernel(i), &failures[i], &mut lane_dirty[i], externs_stale, oom, &mut running, &mut watch[i]) { return Fork::Lane(i); }
+                }
             }
         }
     }
@@ -798,7 +834,7 @@ mod lanes {
                 if !target.exists() { let _ = fs::hard_link(e.path(), &target); }
             }
         }
-        merge_traces(&root, out, lanes);
+        if crate::instr::enabled() { merge_traces(&root, out, lanes); }
         code
     }
 
