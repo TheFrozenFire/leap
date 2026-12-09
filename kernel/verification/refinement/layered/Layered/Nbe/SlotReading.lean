@@ -50,10 +50,13 @@ structure Rd where
   s : nbe.Store
   environment : env.Environment
 
-/-- The portion of the frame-value vector addressed by an inlined sparse environment frame. -/
+/-- The portion of the frame-value store addressed by a sparse environment frame.
+When `mask` has a single set bit (`mask = 2 ^ i`), the value lives inline in `inlineVal`
+(`EnvNode.value`) with no `frame_values` entry; otherwise values live at `start + bitsBelow`. -/
 structure FrameRegion where
   mask : U64
   start : U32
+  inlineVal : nbe.V
 
 /-- The frame word an environment node's tagged `link` denotes (`nbe.rs` `EnvNode`): `NONE` for a
 cons or root node (`link < ENV_PRUNED`), `DENSE_FRAME_MASK ||| start` for a dense frame
@@ -63,7 +66,8 @@ def frameWord (link : U32) : U32 :=
   else if (link &&& DENSE_FRAME_MASK) ≠ 0#u32 then DENSE_FRAME_MASK ||| (link &&& 0x3fffffff#u32)
   else link &&& 0x3fffffff#u32
 
-def FrameRegion.ofNode (node : nbe.EnvNode) : FrameRegion := ⟨node.presence, frameWord node.link⟩
+def FrameRegion.ofNode (node : nbe.EnvNode) : FrameRegion :=
+  ⟨node.presence, frameWord node.link, node.value⟩
 
 /-- Direct semantic evaluation of a `level_ast.Univ` arena cell to `Lvl` (no `ConLeche`). -/
 inductive LvlEval (levels : Nat → Option level_ast.Univ) : Std.U32 → Lvl → Prop where
@@ -90,7 +94,7 @@ structure EnvCore where
   base : nbe.EnvId
   presence : U64
 
-def EnvCore.region (node : EnvCore) : FrameRegion := ⟨node.presence, node.frame_start⟩
+def EnvCore.region (node : EnvCore) : FrameRegion := ⟨node.presence, node.frame_start, node.value⟩
 
 def EnvCore.ofNode (node : nbe.EnvNode) : EnvCore :=
   ⟨node.parent, node.value, node.len, node.subst, frameWord node.link, node.link, node.presence⟩
@@ -137,9 +141,11 @@ end Rd
 /-- The number of set bits of `m` below bit `i`: a pruned frame's offset for variable `i`. -/
 def bitsBelow (m i : Nat) : Nat := ((List.range i).filter (m.testBit ·)).length
 
-/-- The value a pruned sparse frame stores for variable `i`. -/
+/-- The value a pruned sparse frame stores for variable `i`: inline in `inlineVal`
+when `mask` is the singleton `2 ^ i`, otherwise in `s.frame_values`. -/
 def frameValue (s : nbe.Store) (fr : FrameRegion) (i : Nat) : Option nbe.V :=
-  s.frame_values.val[fr.start.val + bitsBelow fr.mask.val i]?
+  if fr.mask.val = 2 ^ i then some fr.inlineVal
+  else s.frame_values.val[fr.start.val + bitsBelow fr.mask.val i]?
 
 /-- The value a dense-collapsed frame stores for variable `i`. -/
 def denseFrameValue (s : nbe.Store) (frameStart : U32) (i : Nat) : Option nbe.V :=

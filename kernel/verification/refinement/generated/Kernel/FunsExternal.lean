@@ -1460,9 +1460,9 @@ def core.mem.size_of_val {T : Type _} (_ : T) : Result Std.Usize :=
     Source: '/rustc/library/alloc/src/string.rs', lines 1207:4-1207:41
     Name pattern: [alloc::string::{alloc::string::String}::capacity]
     Visibility: public
-    Proof device: the length. No trusted object depends on it: `gen-host-graph.py` refuses every
-    generated body core and arm equation that reaches it. -/
+    Proof device: zero. No trusted object depends on it: `gen-host-graph.py` refuses every generated body core and
+    arm equation that reaches it; `decoded_bytes`, its one reader, is the `decodedBytes` site. -/
 @[rust_fun "alloc::string::{alloc::string::String}::capacity"]
-def alloc.string.String.capacity (s : String) : Result Std.Usize :=
-  do let bytes ← alloc.string.String.as_bytes s; ok (Slice.len bytes)
+def alloc.string.String.capacity (_ : String) : Result Std.Usize :=
+  ok 0#usize
 

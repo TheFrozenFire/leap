@@ -331,8 +331,11 @@ theorem StoreExtends.substOpt {R R' : Rd} (hx : StoreExtends R R') {s f} (h : R.
   · exact Or.inr ⟨hs, sb, us, hx.substs _ _ hsb, hx.lvls hus, hf⟩
 
 theorem StoreExtends.frameValue {R R' : Rd} (hx : StoreExtends R R') {fr i v}
-    (h : frameValue R.s fr i = some v) : frameValue R'.s fr i = some v :=
-  hx.frame_values _ _ h
+    (h : frameValue R.s fr i = some v) : frameValue R'.s fr i = some v := by
+  unfold Layered.Nbe.frameValue at h ⊢
+  split_ifs at h ⊢
+  · exact h
+  · exact hx.frame_values _ _ h
 
 theorem StoreExtends.denseFrameValue {R R' : Rd} (hx : StoreExtends R R') {fs i v}
     (h : denseFrameValue R.s fs i = some v) : denseFrameValue R'.s fs i = some v :=
