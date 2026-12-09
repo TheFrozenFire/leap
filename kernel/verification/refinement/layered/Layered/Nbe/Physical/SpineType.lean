@@ -196,7 +196,7 @@ theorem spine_type_loop_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     SpineTypeLoopSpec W (Proof.Core.spine_type_loop (Proof.Core.body fs)) := by
   rw [Proof.Core.spine_type_loop.eq_body]
-  intro G Δ iter en h sp check1 t start len start1 len1 ty s s1 e c e1 c1
+  intro G Δ iter en h sp check1 t start len start1 len1 ty s s1 dm1 e c e1 c1
     ch args vs tc o out hinv hh hcls hsp hbvs hspNd hle htyR hbel htcBel hoA hheadUs hargUs htyUs htyA hcall
   core_opaque dsimp only [Proof.Core.spine_type_loop.body] at hcall
   obtain ⟨⟨opt, iter1⟩, hnext, hcall⟩ := bind_eq_ok hcall

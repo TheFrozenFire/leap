@@ -109,9 +109,84 @@ def KM.toK (k : KM) : K :=
 def KM.flushed (k : KM) : KM :=
   { k with entries := k.entries.map fun e => { e with checked := true } }
 
-/-- All row names installed by a list of `MEntry`s, in order. -/
+/-- Interleave `formers` with chunks of `rest` of sizes given by `counts`, appending any
+unconsumed elements of `formers` and `rest` at the end. -/
+def interleaveByCounts {α : Type} : List Nat → List α → List α → List α
+  | [], fs, rest => fs ++ rest
+  | _ :: _, [], rest => rest
+  | c :: cs, f :: fs, rest =>
+      f :: rest.take c ++ interleaveByCounts cs fs (rest.drop c)
+
+theorem interleaveByCounts_perm {α : Type} :
+    ∀ (cs : List Nat) (fs rest : List α), List.Perm (interleaveByCounts cs fs rest) (fs ++ rest)
+  | [], _, _ => List.Perm.refl _
+  | _ :: _, [], _ => List.Perm.refl _
+  | c :: cs, f :: fs, rest => by
+      simp only [interleaveByCounts, List.cons_append]
+      refine List.Perm.cons f ?_
+      have h1 : List.Perm (rest.take c ++ interleaveByCounts cs fs (rest.drop c))
+          (rest.take c ++ (fs ++ rest.drop c)) :=
+        (interleaveByCounts_perm cs fs (rest.drop c)).append_left (rest.take c)
+      have h2 : List.Perm (rest.take c ++ (fs ++ rest.drop c))
+          (fs ++ (rest.take c ++ rest.drop c)) := by
+        rw [← List.append_assoc, ← List.append_assoc]
+        exact (List.perm_append_comm (l₁ := rest.take c) (l₂ := fs)).append_right (rest.drop c)
+      simpa [List.take_append_drop] using h1.trans h2
+
+theorem interleaveByCounts_map {α β : Type} (g : α → β) :
+    ∀ (cs : List Nat) (fs rest : List α),
+      interleaveByCounts cs (fs.map g) (rest.map g) = (interleaveByCounts cs fs rest).map g
+  | [], _, _ => by simp [interleaveByCounts]
+  | _ :: _, [], _ => by simp [interleaveByCounts]
+  | c :: cs, f :: fs, rest => by
+      simp only [interleaveByCounts, List.map_cons, List.map_append, List.map_take, ← List.map_drop, interleaveByCounts_map]
+
+/-- Wire order of the rows installed by declaration `d`. The identity except on `.inductive`,
+where `BlockRows` lists all formers first, then all constructors, then recursors, whereas the
+kernel section wire order interleaves each former with its constructors and places recursors last
+(`declaration.rs:147-155`, `views.rs:1018-1037`). -/
+def wireRows : Decl → List Row → List Row
+  | .inductive _ types, rs =>
+      interleaveByCounts (types.map (·.ctors.length)) (rs.take types.length) (rs.drop types.length)
+  | _, rs => rs
+
+theorem wireRows_perm (d : Decl) (rs : List Row) : List.Perm (wireRows d rs) rs := by
+  cases d with
+  | «inductive» np types =>
+      exact (interleaveByCounts_perm _ _ _).trans (by rw [List.take_append_drop])
+  | _ => exact List.Perm.refl _
+
+theorem wireRows_length (d : Decl) (rs : List Row) : (wireRows d rs).length = rs.length :=
+  (wireRows_perm d rs).length_eq
+
+theorem wireRows_mem_iff (d : Decl) (rs : List Row) (r : Row) : r ∈ wireRows d rs ↔ r ∈ rs :=
+  (wireRows_perm d rs).mem_iff
+
+theorem wireRows_rename (φ : Renaming) (d : Decl) (rs : List Row) :
+    wireRows (d.rename φ) (rs.map (·.rename φ)) = (wireRows d rs).map (·.rename φ) := by
+  cases d with
+  | «inductive» np types =>
+      simp only [Decl.rename, wireRows, List.length_map, List.map_map, Function.comp_def]
+      have hct : (types.map fun x => (x.rename φ).ctors.length) = types.map (·.ctors.length) := by
+        congr 1; funext x; cases x; simp [IndDecl.rename]
+      rw [← List.map_take, ← List.map_drop, hct, interleaveByCounts_map]
+  | _ => rfl
+
+/-- Wire-ordered rows of one `MEntry`. -/
+def MEntry.wireRows (e : MEntry) : List Row := Model.wireRows e.decl e.rows
+
+theorem MEntry.wireRows_perm (e : MEntry) : List.Perm e.wireRows e.rows :=
+  Model.wireRows_perm e.decl e.rows
+
+theorem MEntry.wireRows_length (e : MEntry) : e.wireRows.length = e.rows.length :=
+  Model.wireRows_length e.decl e.rows
+
+theorem MEntry.wireRows_mem_iff (e : MEntry) (r : Row) : r ∈ e.wireRows ↔ r ∈ e.rows :=
+  Model.wireRows_mem_iff e.decl e.rows r
+
+/-- All row names installed by a list of `MEntry`s, in wire order. -/
 def rowNamesOf (es : List MEntry) : List Name :=
-  (es.flatMap (·.rows)).map (·.name)
+  (es.flatMap (·.wireRows)).map (·.name)
 
 /-- Owning module of an installed row name, derived directly from `k.entries`. -/
 def KM.ownerOf (k : KM) (n : Name) : Option ModIdx :=

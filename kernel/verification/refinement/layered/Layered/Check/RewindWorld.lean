@@ -1,4 +1,4 @@
-import Layered.Check.EntryPointsSoundness
+import Layered.Check.FlushBatchPrep
 import Layered.Check.DropRecs
 
 /-!

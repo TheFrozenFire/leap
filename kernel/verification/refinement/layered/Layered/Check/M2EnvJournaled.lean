@@ -1,6 +1,7 @@
 import Layered.Check.EnvOps
 import Layered.Check.Transaction
-import Layered.Check.EntryPointsSoundness
+import Layered.Check.PoolGrowth
+import Layered.Check.FlushBatchPrep
 
 /-!
 # M2 `EnvJournaled` Preservation across `with_saved_decls`, `flush`, `install`, and `declare`
@@ -165,7 +166,7 @@ theorem submit_jobs_journaled
   obtain ⟨_, _, -, -, -, -, -, -, -, -,
     hd, hm, hi, -, hcn, hck, hnt', hE', -, -, -, -, -, -,
     -, -, -, -, -, -, -, -, -, -, hok', hlw', hinst', -⟩ :=
-    submit_jobs_ok hPool hArcGetMut (fun _ => True) (fun _ _ => trivial) (fun _ _ => trivial)
+    submit_jobs_ok hPool hArcGetMut (fun _ => True) (fun _ _ _ _ => trivial) (fun _ _ => trivial)
       hok hlw hinst hnt.flush h
   exact ⟨hj.congr_vals hd hm hi
     (arenaVals_eq_of_cells hnt.1 hnt'.1 hcn)
@@ -365,7 +366,7 @@ theorem input_install_safe_journaled
                 obtain ⟨⟨r2, self1'⟩, hd2, hs2⟩ := bind_eq_ok hs2
                 change (match r2 with | core.result.Result.Ok _ => _ | core.result.Result.Err _ => _) = _ at hs2
                 have hC1' : InputInstallCoreEq self1' inp :=
-                  (check_dependencies_for_install_core hd2).trans ⟨rfl, rfl, rfl, rfl, InputOuterEq.refl _⟩
+                  (check_dependencies_for_install_core hd2).trans ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, InputOuterEq.refl _⟩
                 cases r2 with
                 | Err e => dsimp only at hs2; cases Result.ok_injective hs2; exact ⟨e, rfl⟩
                 | Ok _ =>
@@ -476,15 +477,15 @@ theorem input_install_safe_journaled
                   obtain ⟨lim, _, h⟩ := bind_eq_ok h
                   obtain ⟨vJobs, _, h⟩ := bind_eq_ok h
                   have hE2 : EnvOK self2.t self2.env self2.context rows := by
-                    rw [hCore20.1, hCore20.2.1, hCore20.2.2.2.2.2.2.2.2.2.2.2.2.1]; exact hE
+                    rw [hCore20.1, hCore20.2.1, hCore20.2.2.2.2.1]; exact hE
                   have hnt2 : NameTablesOK self2.env := by rw [hCore20.2.1]; exact hnt
                   have hlive2 : self2.context.live = false := by
-                    rw [hCore20.2.2.2.2.2.2.2.2.2.2.2.2.1]; exact hlive
+                    rw [hCore20.2.2.2.2.1]; exact hlive
                   have hknOK2 : KnownOK self2.env self2.context self2.context.known := by
-                    rw [hCore20.2.1, hCore20.2.2.2.2.2.2.2.2.2.2.2.2.1]; exact hknOK
+                    rw [hCore20.2.1, hCore20.2.2.2.2.1]; exact hknOK
                   have hNoLoc2 : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
                       U32.Insts.Leap_kernelStorageStableHash self2.views.«local» = Result.ok 0#usize := by
-                    rw [hCore20.2.2.2.2.2.2.2.2.2.1]; exact hNoLoc
+                    rw [hCore20.2.2.2.2.2.2.2.2.2.2.2.1]; exact hNoLoc
                   obtain ⟨ht3, he3, -, -, -, -, -, -, -, -, -, -, -, -, -, hE3⟩ :=
                     views_context_ok (self := { self2 with dep_graph := dg }) hnt2 hE2 hlive2 hknOK2 hNoLoc2 hctx3
                   have hEnv3 : self3.env = inp.env := he3.trans hCore20.2.1
@@ -632,265 +633,22 @@ theorem quotient_declare_journaled {inp inp' : parse.Input} {d : env.Decl} {kind
     {snaps : List env.Environment} (hj : EnvJournaled inp.env snaps)
     (h : quotient.declare inp d kind = Result.ok (.Ok (), inp')) :
     EnvJournaled inp'.env snaps := by
-  unfold quotient.declare at h
-  obtain ⟨r, _, h⟩ := bind_eq_ok h
-  cases r with
-  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
-  | Ok _ =>
-    obtain ⟨b, _, h⟩ := bind_eq_ok h
-    obtain ⟨s, hs, h⟩ := bind_eq_ok h
-    cases s with
-    | inr p =>
-      have hp := (Prod.mk.inj (Result.ok_injective h)).1
-      have hErr : ∃ e, p.1 = .Err e := by
-        split at hs
-        · cases Result.ok_injective hs
-        · obtain ⟨_, _, hs⟩ := bind_eq_ok hs
-          split at hs
-          · cases Result.ok_injective hs
-          · obtain ⟨_, _, hs⟩ := bind_eq_ok hs
-            split at hs
-            · cases Result.ok_injective hs
-            · obtain ⟨_, _, hs⟩ := bind_eq_ok hs
-              split at hs
-              · cases Result.ok_injective hs
-              · obtain ⟨e, _, hs⟩ := bind_eq_ok hs
-                cases Sum.inr.inj (Result.ok_injective hs); exact ⟨e, rfl⟩
-      obtain ⟨_, he⟩ := hErr; rw [he] at hp; cases hp
-    | inl expected =>
-      obtain ⟨bRoot, _, h⟩ := bind_eq_ok h
-      obtain ⟨⟨input1, display⟩, hdisp, h⟩ := bind_eq_ok h
-      have hj1 : EnvJournaled input1.env snaps := by
-        cases bRoot with
-        | false =>
-          rw [ite_eq_right_of_eq_false _ _ (eq_false Bool.false_ne_true)] at hdisp
-          obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective hdisp)
-          exact hj
-        | true =>
-          rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)] at hdisp
-          obtain ⟨⟨d1, inp2⟩, hdn, hdisp⟩ := bind_eq_ok hdisp
-          obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective hdisp)
-          exact display_name_journaled hj hdn
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨b2, _, h⟩ := bind_eq_ok h
-      cases b2 with
-      | true =>
-        rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)] at h
-        obtain ⟨_, _, h⟩ := bind_eq_ok h; cases (Prod.mk.inj (Result.ok_injective h)).1
-      | false =>
-        rw [ite_eq_right_of_eq_false _ _ (eq_false Bool.false_ne_true)] at h
-        obtain ⟨b3, _, h⟩ := bind_eq_ok h
-        obtain ⟨count, _, h⟩ := bind_eq_ok h
-        by_cases hlenc : (alloc.vec.Vec.len d.params != count) = true
-        · rw [ite_eq_left_of_eq_true _ _ (eq_true hlenc)] at h
-          obtain ⟨_, _, h⟩ := bind_eq_ok h; cases (Prod.mk.inj (Result.ok_injective h)).1
-        · rw [ite_eq_right_of_eq_false _ _ (eq_false hlenc)] at h
-          obtain ⟨_, _, h⟩ := bind_eq_ok h
-          obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-          obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-          obtain ⟨⟨_, input2⟩, hpr1, h⟩ := bind_eq_ok h
-          have hj2 := quotient_prerequisite_journaled hpr1 hj1
-          obtain ⟨⟨_, input3⟩, hpr2, h⟩ := bind_eq_ok h
-          have hj3 := quotient_prerequisite_journaled hpr2 hj2
-          obtain ⟨_, _, h⟩ := bind_eq_ok h
-          obtain ⟨s2, hs2, h2⟩ := bind_eq_ok h
-          clear h
-          cases s2 with
-          | inr p =>
-            have hp := (Prod.mk.inj (Result.ok_injective h2)).1
-            have hErr : ∃ e0, p.1 = .Err e0 := by
-              split at hs2
-              · obtain ⟨r1, _, hs2⟩ := bind_eq_ok hs2
-                cases r1 with
-                | Err e0 => cases Sum.inr.inj (Result.ok_injective hs2); exact ⟨e0, rfl⟩
-                | Ok val =>
-                  obtain ⟨⟨d1, b5⟩, _, hs2⟩ := bind_eq_ok hs2
-                  change (if b5 = true then _ else _) = _ at hs2
-                  split at hs2
-                  · split at hs2
-                    · obtain ⟨e0, _, hs2⟩ := bind_eq_ok hs2
-                      cases Sum.inr.inj (Result.ok_injective hs2); exact ⟨e0, rfl⟩
-                    · split at hs2
-                      · obtain ⟨e0, _, hs2⟩ := bind_eq_ok hs2
-                        cases Sum.inr.inj (Result.ok_injective hs2); exact ⟨e0, rfl⟩
-                      · cases Result.ok_injective hs2
-                  · obtain ⟨e0, _, hs2⟩ := bind_eq_ok hs2
-                    cases Sum.inr.inj (Result.ok_injective hs2); exact ⟨e0, rfl⟩
-              · cases Result.ok_injective hs2
-            obtain ⟨_, he0⟩ := hErr; rw [he0] at hp; cases hp
-          | inl input4 =>
-            have h4Eq : input4 = input3 := by
-              split at hs2
-              · obtain ⟨r1, _, hs2⟩ := bind_eq_ok hs2
-                cases r1 with
-                | Err _ => cases Result.ok_injective hs2
-                | Ok val =>
-                  obtain ⟨⟨d1, b5⟩, _, hs2⟩ := bind_eq_ok hs2
-                  change (if b5 = true then _ else _) = _ at hs2
-                  split at hs2
-                  · split at hs2
-                    · obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hs2
-                    · split at hs2
-                      · obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hs2
-                      · exact (Sum.inl.inj (Result.ok_injective hs2)).symm
-                  · obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hs2
-              · exact (Sum.inl.inj (Result.ok_injective hs2)).symm
-            subst input4
-            obtain ⟨_, _, h⟩ := bind_eq_ok h2
-            obtain ⟨s3, hs3, h⟩ := bind_eq_ok h
-            cases s3 with
-            | inr p =>
-              have hp := (Prod.mk.inj (Result.ok_injective h)).1
-              have hErr : ∃ e0, p.1 = .Err e0 := by
-                split at hs3
-                · obtain ⟨r1, _, hs3⟩ := bind_eq_ok hs3
-                  cases r1 with
-                  | Err e0 => cases Sum.inr.inj (Result.ok_injective hs3); exact ⟨e0, rfl⟩
-                  | Ok val =>
-                    obtain ⟨⟨d1, b6⟩, _, hs3⟩ := bind_eq_ok hs3
-                    change (if b6 = true then _ else _) = _ at hs3
-                    split at hs3
-                    · split at hs3
-                      · obtain ⟨e0, _, hs3⟩ := bind_eq_ok hs3
-                        cases Sum.inr.inj (Result.ok_injective hs3); exact ⟨e0, rfl⟩
-                      · split at hs3
-                        · obtain ⟨e0, _, hs3⟩ := bind_eq_ok hs3
-                          cases Sum.inr.inj (Result.ok_injective hs3); exact ⟨e0, rfl⟩
-                        · cases Result.ok_injective hs3
-                    · obtain ⟨e0, _, hs3⟩ := bind_eq_ok hs3
-                      cases Sum.inr.inj (Result.ok_injective hs3); exact ⟨e0, rfl⟩
-                · cases Result.ok_injective hs3
-              obtain ⟨_, he0⟩ := hErr; rw [he0] at hp; cases hp
-            | inl _ =>
-              obtain ⟨⟨_, input5⟩, hpr3, h⟩ := bind_eq_ok h
-              have hj5 := quotient_prerequisite_journaled hpr3 hj3
-              obtain ⟨r1, _, h⟩ := bind_eq_ok h
-              cases r1 with
-              | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
-              | Ok _ =>
-                obtain ⟨r2, _, h⟩ := bind_eq_ok h
-                cases r2 with
-                | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
-                | Ok val =>
-                  simp only [] at h
-                  cases hvk : val.kind with
-                  | Inductive i3 i4 ctors _ _ nst all _ _ =>
-                    rw [hvk] at h; dsimp only at h
-                    cases hi3 : i3.val with
-                    | zero =>
-                      rw [hi3] at h; obtain ⟨_, _, h⟩ := bind_eq_ok h
-                      cases (Prod.mk.inj (Result.ok_injective h)).1
-                    | succ k1 =>
-                      cases k1 with
-                      | zero =>
-                        rw [hi3] at h; obtain ⟨_, _, h⟩ := bind_eq_ok h
-                        cases (Prod.mk.inj (Result.ok_injective h)).1
-                      | succ k2 =>
-                        cases k2 with
-                        | succ _ =>
-                          rw [hi3] at h; obtain ⟨_, _, h⟩ := bind_eq_ok h
-                          cases (Prod.mk.inj (Result.ok_injective h)).1
-                        | zero =>
-                          rw [hi3] at h
-                          cases hi4 : i4.val with
-                          | zero =>
-                            rw [hi4] at h; obtain ⟨_, _, h⟩ := bind_eq_ok h
-                            cases (Prod.mk.inj (Result.ok_injective h)).1
-                          | succ m1 =>
-                            cases m1 with
-                            | succ _ =>
-                              rw [hi4] at h; obtain ⟨_, _, h⟩ := bind_eq_ok h
-                              cases (Prod.mk.inj (Result.ok_injective h)).1
-                            | zero =>
-                              rw [hi4] at h
-                              obtain ⟨_, _, h⟩ := bind_eq_ok h
-                              obtain ⟨b6All, _, h⟩ := bind_eq_ok h
-                              cases b6All with
-                              | true =>
-                                rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)] at h
-                                obtain ⟨_, _, h⟩ := bind_eq_ok h; cases (Prod.mk.inj (Result.ok_injective h)).1
-                              | false =>
-                                rw [ite_eq_right_of_eq_false _ _ (eq_false Bool.false_ne_true)] at h
-                                by_cases hnst0 : (nst != 0#usize) = true
-                                · rw [ite_eq_left_of_eq_true _ _ (eq_true hnst0)] at h
-                                  obtain ⟨_, _, h⟩ := bind_eq_ok h; cases (Prod.mk.inj (Result.ok_injective h)).1
-                                · rw [ite_eq_right_of_eq_false _ _ (eq_false hnst0)] at h
-                                  by_cases hplen : (alloc.vec.Vec.len val.params != 1#usize) = true
-                                  · rw [ite_eq_left_of_eq_true _ _ (eq_true hplen)] at h
-                                    obtain ⟨_, _, h⟩ := bind_eq_ok h; cases (Prod.mk.inj (Result.ok_injective h)).1
-                                  · rw [ite_eq_right_of_eq_false _ _ (eq_false hplen)] at h
-                                    by_cases hclen : (alloc.vec.Vec.len ctors != 1#usize) = true
-                                    · rw [ite_eq_left_of_eq_true _ _ (eq_true hclen)] at h
-                                      obtain ⟨_, _, h⟩ := bind_eq_ok h; cases (Prod.mk.inj (Result.ok_injective h)).1
-                                    · rw [ite_eq_right_of_eq_false _ _ (eq_false hclen)] at h
-                                      obtain ⟨_, _, h⟩ := bind_eq_ok h
-                                      obtain ⟨r3, _, h⟩ := bind_eq_ok h
-                                      cases r3 with
-                                      | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
-                                      | Ok _ =>
-                                        obtain ⟨r4, _, h⟩ := bind_eq_ok h
-                                        cases r4 with
-                                        | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
-                                        | Ok _ =>
-                                          obtain ⟨⟨d1Eq, b7Eq⟩, _, h⟩ := bind_eq_ok h
-                                          change (if b7Eq = true then _ else _) = _ at h
-                                          cases b7Eq with
-                                          | false =>
-                                            rw [ite_eq_right_of_eq_false _ _ (eq_false Bool.false_ne_true)] at h
-                                            obtain ⟨_, _, h⟩ := bind_eq_ok h; cases (Prod.mk.inj (Result.ok_injective h)).1
-                                          | true =>
-                                            rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)] at h
-                                            by_cases hvu : val.unsafe_ = true
-                                            · rw [ite_eq_left_of_eq_true _ _ (eq_true hvu)] at h
-                                              obtain ⟨_, _, h⟩ := bind_eq_ok h; cases (Prod.mk.inj (Result.ok_injective h)).1
-                                            · rw [ite_eq_right_of_eq_false _ _ (eq_false hvu)] at h
-                                              by_cases hvp : val.partial = true
-                                              · rw [ite_eq_left_of_eq_true _ _ (eq_true hvp)] at h
-                                                obtain ⟨_, _, h⟩ := bind_eq_ok h; cases (Prod.mk.inj (Result.ok_injective h)).1
-                                              · rw [ite_eq_right_of_eq_false _ _ (eq_false hvp)] at h
-                                                by_cases hdu : d1Eq.unsafe_ = true
-                                                · rw [ite_eq_left_of_eq_true _ _ (eq_true hdu)] at h
-                                                  obtain ⟨_, _, h⟩ := bind_eq_ok h; cases (Prod.mk.inj (Result.ok_injective h)).1
-                                                · rw [ite_eq_right_of_eq_false _ _ (eq_false hdu)] at h
-                                                  by_cases hdp : d1Eq.partial = true
-                                                  · rw [ite_eq_left_of_eq_true _ _ (eq_true hdp)] at h
-                                                    obtain ⟨_, _, h⟩ := bind_eq_ok h; cases (Prod.mk.inj (Result.ok_injective h)).1
-                                                  · rw [ite_eq_right_of_eq_false _ _ (eq_false hdp)] at h
-                                                    obtain ⟨_, _, h⟩ := bind_eq_ok h
-                                                    obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-                                                    obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-                                                    obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-                                                    obtain ⟨_, _, h⟩ := bind_eq_ok h
-                                                    obtain ⟨_, _, h⟩ := bind_eq_ok h
-                                                    obtain ⟨⟨r5, _⟩, _, h⟩ := bind_eq_ok h
-                                                    obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-                                                    cases r5 with
-                                                    | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
-                                                    | Ok _ =>
-                                                      obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-                                                      obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-                                                      obtain ⟨_, _, h⟩ := bind_eq_ok h
-                                                      obtain ⟨_, _, h⟩ := bind_eq_ok h
-                                                      obtain ⟨⟨r6, _⟩, _, h⟩ := bind_eq_ok h
-                                                      obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-                                                      cases r6 with
-                                                      | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
-                                                      | Ok _ =>
-                                                        obtain ⟨⟨r7, _⟩, _, h⟩ := bind_eq_ok h
-                                                        cases r7 with
-                                                        | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
-                                                        | Ok _ =>
-                                                          obtain ⟨⟨r8, e4⟩, hins, h⟩ := bind_eq_ok h
-                                                          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-                                                          exact env_insert_journaled hj5 hins
-                  | _ =>
-                    rw [hvk] at h; dsimp only at h
-                    obtain ⟨_, _, h⟩ := bind_eq_ok h
-                    cases (Prod.mk.inj (Result.ok_injective h)).1
-
+  obtain ⟨_, _, first, _, selected, _, atMk, _, atEq, _, checked, _, _, _, _, display,
+    _, family, lookupMk, _, _, lookupEq, _, _, _, primitive, _, _, insert, rfl⟩ :=
+    quotient_declare_calls h
+  have hj1 : EnvJournaled first.env snaps := by
+    rcases display with ⟨_, rfl, _⟩ | ⟨_, call⟩
+    · exact hj
+    · exact display_name_journaled hj call
+  have hj2 : EnvJournaled selected.env snaps := by
+    rcases family with ⟨_, _, rfl⟩ | ⟨_, call⟩
+    · exact hj1
+    · exact quotient_prerequisite_journaled call hj1
+  have hj3 := quotient_prerequisite_journaled lookupMk hj2
+  have hj4 := quotient_prerequisite_journaled lookupEq hj3
+  obtain ⟨_, hchecked⟩ : ∃ t, checked = { atEq with t := t } := ⟨_, quotient_primitive_frame primitive⟩
+  subst checked
+  exact env_insert_journaled hj4 insert
 /-- `declaration.Input.declare` preserves `EnvJournaled` on identical redeclarations,
 safe `Axiom`/`Definition`/`Theorem`/`Opaque` declarations, and `Quotient` declarations. -/
 theorem declare_safe_ordinary_or_quot_journaled

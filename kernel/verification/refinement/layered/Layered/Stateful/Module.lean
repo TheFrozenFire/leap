@@ -10,10 +10,12 @@ Outlines `stateful-layer-m6.md` §5 against `theory/Model/Module/*` (`KM`, `KM.S
 in `Kernel.Funs`:
 1. ABI decoding helpers for M6 module/artifact structures (`digestOfArray`, `provenanceOfRaw`,
    `DenotesModuleArg`).
-2. Relation extensions (§5.1): `RepPacked` (generalizing `InputUnpacked` with `FlatBaseOK` /
-   `FlatMapOK` / `OwnerMapOK` / `HintIndexOK`), `EqRouteImmutable`, `RepViews` (tying all 23 fields
-   of `ModuleViews` + `OwnerMap` + `MappedArtifactRows` to `KM`), `MarkOKM` / `RepMarksM`, `RepM` /
-   `RepMFailed`, structural `RepFrozen`, and `rep_to_repM`.
+2. Relation extensions (§5.1): `RepPacked` (flat-aware `PackedNameKeysOK` / `PackedTermsPhysOK`
+   with `FlatBaseOK` / `FlatMapOK` / `SingleBaseImage` / `BaseImageOK` / `OwnerMapOK` /
+   `HintIndexOK`), `RepViews` (tying all 23 fields of `ModuleViews` + `OwnerMap` +
+   `MappedArtifactRows` to `KM`, with step-level `EqRoutePreserved`), `MarkOKM` / `RepMarksM`,
+   `RepM` / `RepMFailed`, `IsEqName` / `QuotEqName` / `QuotEqNameM6`, structural `RepFrozen`,
+   and `rep_to_repM`.
 3. Named simulation lemmas (§5.2):
    - **V (Views & naming):** `new_root_sim`, `name_native_module_sim`, `add_module_sim`,
      `select_partial_axioms_sim`, `restore_partial_definitions_sim`, `select_all_sim`,
@@ -22,22 +24,21 @@ in `Kernel.Funs`:
      `register_installed_sim`, `register_artifact_declaration_sim`, and the six view/naming
      operations (`visible_constant`, `declaration_name`, `declared`, `display_name`, `repeated`,
      `view_generation`, valid on both `RepM` and `RepMFailed`).
-   - **3b (Lifted session calls):** `declare_repM_body_sim` / `declare_repM_sim` (covering both
-     normal `transaction_result` refusal and import-root early refusal), `flush_repM_sim`,
-     `whnf_under_repM_sim`, `infer_under_repM_sim`, `is_def_eq_under_repM_sim`,
-     `checkpoint_repM_sim` (draw-explicit), `commit_checkpoint_repM_sim`, `rollback_repM_sim`.
-   - **A (Artifacts — W & R):** draw-explicit `openModuleArtifactDraw` / `beginModuleArtifactDraw`
-     / `importHashedArtifactDraw` / `importModuleArtifactDraw`, `begin_module_artifact_sim`,
-     `rollback_module_artifact_sim`, W1–W6 (`EncoderStateOK`, `encoder_declaration_exact`,
-     `encoder_{name,level,term}_self_only`, `encoder_tables_self_only`, `encoder_terms_self_only`,
+   - **3b (Lifted session calls):** `declare_repM_body_sim` / `declare_repM_sim` (over
+     `QuotEqNameM6`, covering both normal `transaction_result` refusal and import-root early
+     refusal), `flush_repM_sim`, `whnf_under_repM_sim`, `infer_under_repM_sim`,
+     `is_def_eq_under_repM_sim`, `checkpoint_repM_sim` (draw-explicit),
+     `commit_checkpoint_repM_sim`, `rollback_repM_sim`.
+   - **A (Artifacts — W + signed R leaves):** draw-explicit `openModuleArtifactDraw` /
+     `beginModuleArtifactDraw` / `importHashedArtifactDraw` / `importModuleArtifactDraw` and
+     their five source pins, `begin_module_artifact_sim`, `rollback_module_artifact_sim`, W1–W6
+     (`EncoderStateOK`, `EncoderResolvesDecl`, `encoder_declaration_exact`,
+     `encoder_{name,level,term}_self_only`, `encoder_{tables,terms}_self_only`,
      `write_decl_encodes`, `manifest_write_encodes`, `write_block_encodes`, `artifact_encode_sim`,
-     `commit_hashed_artifact_sim`) → `commit_encodes`, R1–R9 (`import_manifest_read_sim`,
-     `import_manifest_references_sim`, `import_read_tables_sim`, `import_directory_read_block_sim`,
-     `import_read_directory_sim`, `import_read_level_sim`, `import_read_child_sim`,
-     `import_read_terms_sim`, `import_validate_inductive_links_sim`,
-     `import_block_reader_declaration_sim`, `import_read_block_sim`, `import_read_blocks_sim`,
-     `import_replay_sim`, `import_open_module_artifact_sim`, `import_hashed_artifact_sim`) →
-     `import_realizes` → `import_module_artifact_sim`.
+     `commit_hashed_artifact_sim`) → `commit_encodes`, plus signed R leaves
+     (`import_manifest_read_sim`, `import_check_relocation_sim`, `import_read_level_sim`,
+     `import_read_child_sim`). Remaining R2–R9 and `import_module_artifact_sim` live in
+     `Layered.Stateful.ModuleImport`.
    - **F (`freeze`/`thaw`/`from_image`):** `freeze_within_sim`, `freeze_sim`, `thaw_sim`,
      structural `ImageEncodesInput`, `encode_bootstrap_registry_sim`, `snapshot_encode_sim`,
      `from_image_sim`, and `load_bootstrap_mapped_sim`.
@@ -268,13 +269,114 @@ def HintIndexOK (h : scope_backend.TermHints) (sc : scope_backend.Storage)
     hi.names.val ≤ arenaLen names ∧
     hi.image.sections.val.length = 20
 
+/-- Flat-aware name-table invariant replacing `NameKeysOK` (which requires `InMemoryArenaWF` /
+`base.flat = none`) inside `RepPacked`: `names` and `name_keys` have equal length with root `0`,
+all display strings are valid UTF-8, and `name_map` / `name_intern` invert `names` / `name_keys`
+through `arenaCell` (valid for both `flat = none` and `flat = some _`). -/
+structure PackedNameKeysOK (ev : env.Environment) : Prop where
+  lenEq : arenaLen ev.names = arenaLen ev.name_keys
+  rootPos : 0 < arenaLen ev.names
+  rootName : ∃ s0, arenaCell ev.names 0 = some s0 ∧ strToUTF8? s0 = some ""
+  rootKey : arenaCell ev.name_keys 0 = some .Root
+  entriesOK : ∀ (i : Nat), i < arenaLen ev.names →
+    ∃ (nm : alloc.sync.Arc Str) (nk : env.NameKey) (idx : U32),
+      idx.val = i ∧
+      arenaCell ev.names i = some nm ∧
+      arenaCell ev.name_keys i = some nk ∧
+      (strToUTF8? nm).isSome ∧
+      lookupStrU32 ev.name_map nm = .ok (some idx) ∧
+      lookupNameKeyMap ev.name_intern nk = .ok (some idx)
+
+/-- Flat-aware terms/levels invariant replacing `TermsPhysOK` (which requires `InMemoryArenaWF` /
+`base.flat = none`) inside `RepPacked`: `u.levels` has root `.Zero` and valid level references,
+every packed term cell `< termLen t.scope` decodes cleanly, and every string literal in
+`t.scope.strs` is valid UTF-8 (`snapshot/decode.rs:132`). -/
+structure PackedTermsPhysOK (t : term.Terms) : Prop where
+  levelsPos : 0 < arenaLen t.u.levels
+  levelZero : arenaCell t.u.levels 0 = some .Zero
+  levelsOK : ∀ i : Nat, i < arenaLen t.u.levels → (arenaCell t.u.levels i).isSome
+  levelMapOK : ∀ (u : level_ast.Univ) (id : U32),
+    lookupLevelMap t.u.map.base u = .ok (some id) →
+    id.val < arenaLen t.u.levels ∧ arenaCell t.u.levels id.val = some u
+  termsOK : ∀ i : Nat, i < termLen t.scope → (termCell t.scope i).isSome
+  strsUtf8 : ∀ (i : Nat) (str : alloc.sync.Arc String),
+    arenaCell t.scope.strs i = some str →
+    ∃ bs v, alloc.string.String.as_bytes str = .ok bs ∧
+      alloc.slice.Slice.to_vec core.clone.CloneU8 bs = .ok v ∧
+      alloc.string.String.from_utf8 v = .ok (.Ok str)
+
+/-- Single-base-image coherence (`snapshot/encode.rs:40-59`): every flat-backed base, map, and
+hint index in `s` shares at most one backing `flat.Image` `baseImg` (so `shared_base_image`
+never copies from a mismatched image regardless of `Arc::ptr_eq`). -/
+def SingleBaseImage (s : parse.Input) (baseImg : Option flat.Image) : Prop :=
+  let baseMatches {T : Type} (b : storage.Base T) : Prop :=
+    match baseImg with
+    | none => b.flat = none
+    | some img => ∀ fl, b.flat = some fl → ∀ pg, fl.pages = some pg → pg.cache.image = img
+  let mapMatches {K V : Type} (m : storage.Map K V) : Prop :=
+    match baseImg with
+    | none => m.flat = none
+    | some img => ∀ fa, m.flat = some fa → baseMatches fa.entries
+  baseMatches s.t.scope.packed.base ∧
+  baseMatches s.t.scope.extra.base ∧
+  baseMatches s.t.scope.level_args.base ∧
+  baseMatches s.t.scope.wide_masks.base ∧
+  baseMatches s.t.scope.nats.base ∧
+  baseMatches s.t.scope.strs.base ∧
+  baseMatches s.t.scope.free_bounds.base ∧
+  baseMatches s.t.u.levels.base ∧
+  baseMatches s.env.names.base ∧
+  baseMatches s.env.name_keys.base ∧
+  mapMatches s.t.u.map.base ∧
+  mapMatches s.env.name_map ∧
+  mapMatches s.env.name_intern ∧
+  mapMatches s.env.decls ∧
+  match baseImg with
+  | none => s.t.scope.hints.packed = none
+  | some img => ∀ hi, s.t.scope.hints.packed = some hi → hi.image = img
+
+/-- Base-image coherence for the `shared_base_image = some img` extending path
+(`snapshot/encode.rs:228-601`): `img` has all 20 format-v10 sections, its sealed prefix matches
+`s`'s flat bases, its `DECLS` keys are strictly ascending, and its index/hash/hint/free sections
+(`HINTS`, `HINT_TABLE`, `LEVEL_TABLE`, `NAME_TABLE`, `DISPLAY_TABLE`, `DECL_INDEX`, `FREE_NAMES`,
+`FREE_BOUNDS`) are valid for `s`'s sealed prefix. -/
+structure BaseImageOK (img : flat.Image) (s : parse.Input) : Prop where
+  sectionsLen : img.sections.val.length = 20
+  packedLe : ∃ n, flat.Image.records img flat.PACKED_NODES = .ok n ∧ n.val ≤ arenaLen s.t.scope.packed
+  extraLe : ∃ n, flat.Image.records img flat.EXTRA = .ok n ∧ n.val ≤ arenaLen s.t.scope.extra
+  levelArgsLe : ∃ n, flat.Image.records img flat.LEVEL_ARGS = .ok n ∧ n.val ≤ arenaLen s.t.scope.level_args
+  wideMasksLe : ∃ n, flat.Image.records img flat.WIDE_MASKS = .ok n ∧ n.val ≤ arenaLen s.t.scope.wide_masks
+  natsLe : ∃ n, flat.Image.records img flat.NATS = .ok n ∧ n.val ≤ arenaLen s.t.scope.nats
+  strsLe : ∃ n, flat.Image.records img flat.STRS = .ok n ∧ n.val ≤ arenaLen s.t.scope.strs
+  levelsLe : ∃ n, flat.Image.records img flat.LEVELS = .ok n ∧ n.val ≤ arenaLen s.t.u.levels
+  namesLe : ∃ n, flat.Image.records img flat.NAMES = .ok n ∧ n.val ≤ arenaLen s.env.names
+  declsSorted : ∃ n, flat.Image.records img flat.DECLS = .ok n ∧
+    ∀ (i j : Usize) (k₁ k₂ : U32) (d₁ d₂ : alloc.sync.Arc env.Decl),
+      i.val < j.val → j.val < n.val →
+      PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord.decode img i = .ok (k₁, d₁) →
+      PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord.decode img j = .ok (k₂, d₂) →
+      k₁.val < k₂.val
+  freeNamesOK : ∃ fn, flat.Image.u32s img flat.FREE_NAMES = .ok fn
+  freeBoundsOK : ∃ fb, flat.Image.u32s img flat.FREE_BOUNDS = .ok fb ∧ fb.val.length % 2 = 0
+  hintsOK : ∃ hi, hint_index.HintIndex.new img = .ok hi ∧
+    hi.nodes.val ≤ termLen s.t.scope ∧ hi.names.val ≤ arenaLen s.env.names ∧
+    (∃ hs, flat.Image.u32s img flat.HINTS = .ok hs) ∧
+    (∃ ht, flat.Image.u32s img flat.HINT_TABLE = .ok ht)
+  tablesOK :
+    (∃ hs, storage.packed.HashSlots.new img flat.LEVEL_TABLE = .ok hs) ∧
+    (∃ hs, storage.packed.HashSlots.new img flat.NAME_TABLE = .ok hs) ∧
+    (∃ hs, storage.packed.HashSlots.new img flat.DISPLAY_TABLE = .ok hs) ∧
+    (∃ di, storage.packed.DenseIndex.new img flat.DECL_INDEX = .ok di)
+
 /-- Packed / flat-backed physical invariant generalizing `InputUnpacked` (`stateful-layer-m6.md`
-§5.1): covers flat-backed `storage::Base` across all 10 storage arenas, flat-backed `storage::Map`
-across `u.map`, `name_map`, `name_intern`, and `decls`, plus `OwnerMapOK` and `HintIndexOK`. -/
+§5.1): uses flat-aware `PackedNameKeysOK` and `PackedTermsPhysOK` (no `InMemoryArenaWF` /
+`base.flat = none` restriction), covers flat-backed `storage::Base` across all 10 storage arenas,
+flat-backed `storage::Map` across `u.map`, `name_map`, `name_intern`, and `decls`, single-base-
+image coherence (`SingleBaseImage` + `BaseImageOK`), `OwnerMapOK`, and `HintIndexOK`. -/
 structure RepPacked (s : parse.Input) (rows : U32 → Option env.Decl) : Prop where
   envRows : EnvRows s.env rows
-  keys : NameKeysOK s.env
-  terms : TermsPhysOK s.t
+  keys : PackedNameKeysOK s.env
+  terms : PackedTermsPhysOK s.t
   termNames : TermNamesIn s.t s.env.names
   envNames : EnvNamesIn rows (arenaLen s.env.names)
   envHandles : EnvHandlesIn s.t rows
@@ -302,27 +404,21 @@ structure RepPacked (s : parse.Input) (rows : U32 → Option env.Decl) : Prop wh
     lookupNameKeyMap s.env.name_intern
   declsFlat : FlatMapOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord
     lookupDeclInMap s.env.decls
+  baseCoherence : ∃ baseImg, SingleBaseImage s baseImg ∧
+    ∀ img, baseImg = some img → BaseImageOK img s
   ownerMapOK : OwnerMapOK s.views.owners
   hintsOK : HintIndexOK s.t.scope.hints s.t.scope s.env.names
-
-/-- `Eq`-route immutability invariant (`stateful-layer-m6.md` §5.1, `views.rs:451, 712, 717, 888`):
-once `visible_constant` resolves `Eq` inside an open view `views.current` to an installed visible
-declaration `eq₀`, the local routing of `Eq` does not change while that view remains open. -/
-def EqRouteImmutable (s : parse.Input) (rows : U32 → Option env.Decl) : Prop :=
-  ∀ eqDisp eqActual,
-    DenotesName s eqDisp `Eq →
-    parse.views.Input.visible_constant s eqDisp = .ok eqActual →
-    (rows eqActual).isSome →
-    lookupModU32 s.views.«local» eqDisp = .ok (some eqActual) ∨
-      lookupModU32 s.views.«local» eqDisp = .ok none
 
 /-- Full view-layer simulation invariant replacing `ViewsIdle` (`stateful-layer-m6.md` §5.1):
 ties `s.root` and all 23 fields of `s.views` (`ModuleViews`, `OwnerMap`, `MappedArtifactRows`,
 module registry, `native_modules`/`native_indices`, `artifacts`, `owners`, active view & closures,
-`installed_blocks`, `partial_definitions`, display routing `copies`/`copy_of`/`repeated`/`local`/
-`minted`, and `EqRouteImmutable`) to `k : Model.KM`.
+`installed_blocks` for non-root module views, `partial_definitions`, display routing
+`copies`/`copy_of`/`repeated`/`local`/`minted`, and quotient display-name placement) to
+`k : Model.KM`.
 Installed rows match `k.effectiveRows`, while safe rows match `Model.logical k.toK.entries`
-(`effectiveRows_safe_eq`). -/
+(`effectiveRows_safe_eq`). Step-level `Eq`-route immutability while a view stays open is stated on
+the mutating view/declaration steps (`view_declaration_name_sim`, `declaration_name_repM_sim`,
+`declare_repM_body_sim`). -/
 structure RepViews (s : parse.Input) (k : Model.KM) (rows : U32 → Option env.Decl) : Prop where
   rootEq : s.root = k.isRoot
   nativesByIdx : ∀ idx : U32,
@@ -389,12 +485,13 @@ structure RepViews (s : parse.Input) (k : Model.KM) (rows : U32 → Option env.D
           ∃ mIdx : U32, lookupModU32 s.views.modules mIdx = .ok (some ord) ∧
             UInt32.ofNat mIdx.val ∈ v.closure) ∧
         (∀ imp ∈ s.views.direct_imports.val, (k.artifactOf (UInt32.ofNat imp.val)).isSome) ∧
-        (s.views.installed_blocks.val.map fun blk => blk.val.length) =
-          (k.entries.filter (·.owner == some v.module)).map (·.rows.length) ∧
-        List.Forall₂
-          (fun blk e => List.Forall₂ (fun h r => DenotesName s h r.name) blk.val e.rows)
-          s.views.installed_blocks.val
-          (k.entries.filter (·.owner == some v.module))) ∧
+        (v.root = false →
+          (s.views.installed_blocks.val.map fun blk => blk.val.length) =
+            (k.entries.filter (·.owner == some v.module)).map (·.wireRows.length) ∧
+          List.Forall₂
+            (fun blk e => List.Forall₂ (fun h r => DenotesName s h r.name) blk.val e.wireRows)
+            s.views.installed_blocks.val
+            (k.entries.filter (·.owner == some v.module)))) ∧
     (∀ h nm, (rows h).isSome → DenotesName s h nm →
       (parse.views.ModuleViews.visible s.views h = .ok true ↔ Model.Visible k nm))
   displayRouting :
@@ -403,13 +500,18 @@ structure RepViews (s : parse.Input) (k : Model.KM) (rows : U32 → Option env.D
       ∃ cn dn, DenotesName s c cn ∧ DenotesName s disp dn ∧ (cn = dn ∨ Model.IsCopyOf dn cn)) ∧
     (∀ disp actual, lookupModU32 s.views.«local» disp = .ok (some actual) →
       actual.val < arenaLen s.env.names ∧
-      (actual = disp ∨ lookupModU32 s.views.copy_of actual = .ok (some disp)) ∧
+      (actual = disp ∨ lookupModU32 s.views.copy_of actual = .ok (some disp) ∨
+        lookupModU32 s.views.minted actual = .ok (some disp)) ∧
       ((rows actual).isSome → parse.views.ModuleViews.visible s.views actual = .ok true)) ∧
     (∀ c disp, lookupModU32 s.views.minted c = .ok (some disp) →
       c.val < arenaLen s.env.names ∧ disp.val < arenaLen s.env.names) ∧
     (∀ disp cs, lookupCopiesMap s.views.copies disp = .ok (some cs) →
       ∀ c ∈ cs.val, c.val < arenaLen s.env.names)
-  eqRoute : EqRouteImmutable s rows
+  quotientDisplay : ∀ h raw r qk fam eqName,
+    rows h = some raw → DenotesRow s raw r → r.kind = .quotient qk fam eqName → qk ≠ .type →
+    DenotesName s h (Model.quotName qk) ∨
+      ∃ disp cs, DenotesName s disp (Model.quotName qk) ∧
+        lookupCopiesMap s.views.copies disp = .ok (some cs) ∧ h ∈ cs.val
   effectiveForward : ∀ r ∈ k.effectiveRows, ∃ h raw, rows h = some raw ∧ DenotesRow s raw r
   effectiveBackward : ∀ h raw, rows h = some raw →
     ∃ r ∈ k.effectiveRows, DenotesRow s raw r
@@ -550,10 +652,11 @@ def BaseMatchesArena {T : Type} [ArenaRecord T] (inst : storage.PageRecord T)
 /-- Frozen snapshot invariant (`stateful-layer-m6.md` §5.1): structurally ties
 `snapshot.thaw.Frozen`'s `FrozenStorage`, 7 sealed tables (`levels`, `level_map`, `names`,
 `name_keys`, `name_map`, `name_intern`, `decls`), `FrozenViews`, `count`, and recorded verdicts
-(`HolderOK`) to quiescent `k : Model.FrozenK` and its producer input `s₀`. -/
+(`HolderOK`) to quiescent `k : Model.FrozenK` and its unpoisoned `RepM` producer `s₀`. -/
 structure RepFrozen (fr : snapshot.thaw.Frozen) (k : Model.FrozenK) (s₀ : parse.Input) : Prop where
   quiescent : k.Quiescent
   inv : Model.KM.Inv k
+  producerRep : ∃ g ctr, RepM s₀ k g ctr
   countEq : fr.count = s₀.count
   packedNodes : BaseMatchesArena scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord
     fr.storage.packed s₀.t.scope.packed
@@ -650,6 +753,7 @@ theorem select_partial_axioms_sim {mv mv' : parse.views.ModuleViews}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrows : EnvRows ev rows) (hkeys : NameKeysOK ev)
     (hnames : EnvNamesIn rows (arenaLen ev.names))
+    (hempty : mv.partial_definitions.val = [])
     (hcall : parse.views.ModuleViews.select_partial_axioms mv ev axioms = .ok (r, mv', ev')) :
     ev'.names = ev.names ∧ ev'.name_keys = ev.name_keys ∧ NameKeysOK ev' ∧
     ∃ rows', EnvRows ev' rows' ∧ EnvNamesIn rows' (arenaLen ev'.names) ∧
@@ -721,6 +825,18 @@ theorem enter_module_view_sim {s s' : parse.Input} {k : Model.KM} {g : RepGhost}
     (∀ err, r = .Err err → RepM s' k g ctr) := by
   sorry
 
+/-- Step-level `Eq`-route immutability (`stateful-layer-m6.md` §5.1, `views.rs:451, 712, 717, 888`):
+while a view remains open, any display name `` `Eq `` that already resolved to an installed visible
+declaration `eqActual` in `s` still resolves to the exact same `eqActual` in `s'`. -/
+def EqRoutePreserved (s s' : parse.Input) (rows : U32 → Option env.Decl) : Prop :=
+  s.views.current.isSome → s'.views.current = s.views.current →
+  ∀ eqDisp eqActual,
+    DenotesName s eqDisp `Eq →
+    parse.views.Input.visible_constant s eqDisp = .ok eqActual →
+    (rows eqActual).isSome →
+    parse.views.ModuleViews.visible s.views eqActual = .ok true →
+    parse.views.Input.visible_constant s' eqDisp = .ok eqActual
+
 /-- `Input::enter_root_view` simulates `KM.Step.enterRootView` / `enterRootViewRefused`. -/
 theorem enter_root_view_sim {blake3 : List UInt8 → Model.Digest}
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
@@ -735,13 +851,13 @@ theorem enter_root_view_sim {blake3 : List UInt8 → Model.Digest}
         partialAxioms.val[i]? = some p → axioms[i]? = some q →
         UInt32.ofNat p.1.val = q.1 ∧ DenotesName s p.2 q.2)
     (hcall : parse.views.Input.enter_root_view s modIdx modName imports partialAxioms = .ok (r, s')) :
-    ∃ k',
+    ∃ k' g',
       ArenasExtend s s' ∧ ArenasExtend s' s ∧
       Model.KM.Step blake3 k
         (.enterRootView (UInt32.ofNat modIdx.val) modStr
           (imports.val.map fun x => UInt32.ofNat x.val) axioms)
         (match r with | .Ok () => .ok | .Err _ => .err) k' ∧
-      RepM s' k' g ctr := by
+      RepM s' k' g' ctr := by
   sorry
 
 /-- View helper V5 (`Input.view_declaration_name` & `replay_declaration_name`): may intern a fresh
@@ -749,13 +865,15 @@ theorem enter_root_view_sim {blake3 : List UInt8 → Model.Digest}
 `views.local` / `views.generation` without modifying `s.t` or `s.env.decls`. When `protect = true`
 (an import root's `declaration_name`), protected/fixed names are relocated into copies; committed
 and replayed native artifacts (`protect = false` + `check_relocation`) keep `Model.FixedNamesUnrelocated`.
-Does not require `transaction_ready()`, so it preserves either `RepM` or `RepMFailed`. -/
+Does not require `transaction_ready()`, so it preserves either `RepM` or `RepMFailed`, and keeps
+any existing installed visible `Eq` route immutable (`EqRoutePreserved`). -/
 theorem view_declaration_name_sim {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {n ret : U32} {protect : Bool}
     (hrep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr)
     (hinv : Model.KM.Inv k)
     (hcall : parse.views.Input.view_declaration_name s n protect = .ok (ret, s')) :
-    (if k.failed then RepMFailed s' k g ctr else RepM s' k g ctr) ∧ ArenasExtend s s' := by
+    (if k.failed then RepMFailed s' k g ctr else RepM s' k g ctr) ∧
+    ArenasExtend s s' ∧ EqRoutePreserved s s' g.rows := by
   sorry
 
 /-- `Input::replay_declaration_name` (`view_declaration_name s n false`): used during artifact
@@ -764,18 +882,19 @@ theorem replay_declaration_name_sim {s s' : parse.Input} {k : Model.KM} {g : Rep
     {n ret : U32}
     (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
     (hcall : parse.views.Input.replay_declaration_name s n = .ok (ret, s')) :
-    RepM s' k g ctr ∧ ArenasExtend s s' := by
+    RepM s' k g ctr ∧ ArenasExtend s s' ∧ EqRoutePreserved s s' g.rows := by
   sorry
 
 /-- View naming call `declaration_name` (`view_declaration_name s n s.root`): valid on both
-`RepM` and `RepMFailed` (no `transaction_ready()` guard), preserving `RepM`/`RepMFailed` and
-`ArenasExtend`. -/
+`RepM` and `RepMFailed` (no `transaction_ready()` guard), preserving `RepM`/`RepMFailed`,
+`ArenasExtend`, and `EqRoutePreserved`. -/
 theorem declaration_name_repM_sim {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {n ret : U32}
     (hrep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr)
     (hinv : Model.KM.Inv k)
     (hcall : parse.views.Input.declaration_name s n = .ok (ret, s')) :
-    (if k.failed then RepMFailed s' k g ctr else RepM s' k g ctr) ∧ ArenasExtend s s' := by
+    (if k.failed then RepMFailed s' k g ctr else RepM s' k g ctr) ∧
+    ArenasExtend s s' ∧ EqRoutePreserved s s' g.rows := by
   sorry
 
 /-- View naming call `display_name`: valid on both `RepM` and `RepMFailed`, may intern display
@@ -789,13 +908,16 @@ theorem display_name_repM_sim {s s' : parse.Input} {k : Model.KM} {g : RepGhost}
   sorry
 
 /-- Read-only view queries (`visible_constant`, `declared`, `repeated`, `view_generation`):
-valid on both `RepM` and `RepMFailed`, do not mutate `s`, and reflect `RepPacked`/`RepViews`. -/
+valid on both `RepM` and `RepMFailed`, do not mutate `s`, and reflect `RepPacked`/`RepViews`
+(`declared` returns `contains_key(c) && visible(c)`, `views.rs:826-829`). -/
 theorem view_queries_repM_sim {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     (hrep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr) :
     (∀ n ret, parse.views.Input.visible_constant s n = .ok ret →
       n.val < arenaLen s.env.names → ret.val < arenaLen s.env.names) ∧
     (∀ n b, parse.views.Input.declared s n = .ok b →
-      ∃ vis, parse.views.Input.visible_constant s n = .ok vis ∧ (g.rows vis).isSome = b) := by
+      ∃ vis v, parse.views.Input.visible_constant s n = .ok vis ∧
+        parse.views.ModuleViews.visible s.views vis = .ok v ∧
+        ((g.rows vis).isSome && v) = b) := by
   sorry
 
 /-- View helper V6a (`Input.check_quotient_member`): read-only verification that a quotient
@@ -882,6 +1004,7 @@ theorem declare_repM_body_sim {blake3 : List UInt8 → Model.Digest}
       (r = .Ok () →
         ∃ d, DenotesDeclaration s raw d ∧
           QuotEqNameM6 k' ∧
+          EqRoutePreserved s s' g.rows ∧
           Model.KM.Step blake3 k (.session (.declare d)) .ok k' ∧
           RepM s' k' g' ctr) ∧
       (∀ err, r = .Err err →
@@ -903,6 +1026,7 @@ theorem declare_repM_sim {blake3 : List UInt8 → Model.Digest}
       (r = .Ok () →
         ∃ d, DenotesDeclaration s raw d ∧
           QuotEqNameM6 k' ∧
+          EqRoutePreserved s s' g.rows ∧
           Model.KM.Step blake3 k (.session (.declare d)) .ok k' ∧
           RepM s' k' g' ctr) ∧
       (∀ err, r = .Err err →
@@ -1010,7 +1134,7 @@ theorem checkpoint_repM_sim {blake3 : List UInt8 → Model.Digest}
       (∀ cp, r = .Ok cp →
         drawAns = some cp.owner ∧ ctr' = cp.owner.val ∧
         Model.KM.Step blake3 k (.session .checkpoint) .ok k' ∧
-        ArenasExtend s' s ∧ RepM s' k' g' ctr') ∧
+        RepM s' k' g' ctr') ∧
       (∀ err, r = .Err err →
         ctr' = ctr ∧
         Model.KM.Step blake3 k (.session .checkpoint) .err k' ∧
@@ -1021,15 +1145,17 @@ theorem checkpoint_repM_sim {blake3 : List UInt8 → Model.Digest}
 /-- Lifted `commit_checkpoint` simulation under `RepM`: flushes (via `hwork`), verifies session
 mark ownership and the `m.view = none → k.view = none` guard (`KM.Step.commit`), and preserves
 `RepM` on `.Ok ()` or `RepM`/`RepMFailed` on `.Err`. `hkind` captures Rust's type-level separation
-between session `Checkpoint` handles and opaque `ModuleCheckpoint` wrappers. -/
+between session `Checkpoint` handles and opaque `ModuleCheckpoint` wrappers (provided at the call
+site by `HostTokensM6OK`). -/
 theorem commit_checkpoint_repM_sim {blake3 : List UInt8 → Model.Digest}
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {cp : parse.transaction.Checkpoint}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
     (hwork : FlushWorkerContracts s k.toK g)
-    (hkind : ∀ m ms sm srest, k.marks = m :: ms → g.marks = sm :: srest →
-      sm.cp.owner = cp.owner → m.kind = .session)
+    (hkind : s.transaction = some cp.owner →
+      ∃ m ms sm srest, k.marks = m :: ms ∧ g.marks = sm :: srest ∧
+        m.kind = .session ∧ sm.cp = cp)
     (hcall : parse.transaction.Input.commit_checkpoint s cp = .ok (r, s')) :
     ∃ k' g',
       ArenasExtend s s' ∧
@@ -1051,8 +1177,9 @@ theorem rollback_repM_sim {blake3 : List UInt8 → Model.Digest}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr)
     (hinv : Model.KM.Inv k)
-    (hkind : ∀ m ms sm srest, k.marks = m :: ms → g.marks = sm :: srest →
-      sm.cp.owner = cp.owner → m.kind = .session)
+    (hkind : s.transaction = some cp.owner →
+      ∃ m ms sm srest, k.marks = m :: ms ∧ g.marks = sm :: srest ∧
+        m.kind = .session ∧ sm.cp = cp)
     (hcall : parse.transaction.Input.rollback s cp = .ok (r, s')) :
     ∃ k' g',
       (r = .Ok () →
@@ -1304,6 +1431,12 @@ theorem import_module_artifact_eq_draw
       importModuleArtifactDraw o o s m bytes expected_hash := by
   sorry
 
+/-- A declaration is not a `BootstrapInductive` stand-in (`Kind::Axiom` with
+`Identity::Inductive { unsafe_: true }`, `artifact/decls.rs:52-55`). -/
+def NotBootstrapInductiveDecl (d : env.Decl) : Prop :=
+  ¬ (d.kind = .Axiom ∧
+    ∃ np ni cs all nst rec refl, d.identity = some (.Inductive np ni cs all nst rec refl true))
+
 /-- Draw-explicit `begin_module_artifact` flushes pending jobs (via `hwork`), opens the paired
 `(modOuter, modInner)` checkpoints (`publication` at `draw₁`, `module` at `draw₂`), enters `M`'s
 view, and simulates `KM.Step.beginModule` / `beginModuleRefused*`. -/
@@ -1324,7 +1457,6 @@ theorem begin_module_artifact_sim {blake3 : List UInt8 → Model.Digest}
         draw₁ = some mcp.publication.owner ∧ draw₂ = some mcp.module.owner ∧
         ctr' = mcp.module.owner.val ∧
         Model.KM.Step blake3 k (.beginModule M) .ok k' ∧
-        ArenasExtend s' s ∧
         RepM s' k' g' ctr') ∧
       (∀ err, r = .Err err →
         ctr' = ctr ∧
@@ -1335,18 +1467,19 @@ theorem begin_module_artifact_sim {blake3 : List UInt8 → Model.Digest}
 
 /-- `rollback_module_artifact` rolls back both `modInner` and `modOuter` checkpoints, restoring
 unpoisoned `RepM` at `mOut.len` (from either `RepM` or `RepMFailed`) and simulating
-`KM.Step.rollbackModule` / `rollbackModuleRefused`. `hkind` captures Rust's type-level separation
-of `ModuleCheckpoint` from session `Checkpoint` handles. -/
+`KM.Step.rollbackModule` / `rollbackModuleRefused`. `hkind` ties an owned `mcp.module.owner` to the
+top paired `(modInner, modOuter)` checkpoints (`HostTokensM6OK`). -/
 theorem rollback_module_artifact_sim {blake3 : List UInt8 → Model.Digest}
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {mcp : parse.artifact.ModuleCheckpoint}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr)
     (hinv : Model.KM.Inv k)
-    (hkind : ∀ mIn mOut ms smIn smOut srest,
-      k.marks = mIn :: mOut :: ms → g.marks = smIn :: smOut :: srest →
-      smIn.cp.owner = mcp.module.owner → smOut.cp.owner = mcp.publication.owner →
-      mIn.kind = .modInner ∧ mOut.kind = .modOuter)
+    (hkind : s.transaction = some mcp.module.owner →
+      ∃ mIn mOut ms smIn smOut srest,
+        k.marks = mIn :: mOut :: ms ∧ g.marks = smIn :: smOut :: srest ∧
+        mIn.kind = .modInner ∧ mOut.kind = .modOuter ∧
+        smIn.cp = mcp.module ∧ smOut.cp = mcp.publication)
     (hcall : parse.artifact.Input.rollback_module_artifact s mcp = .ok (r, s')) :
     ∃ k' g',
       (r = .Ok () →
@@ -1380,20 +1513,42 @@ theorem artifact_commit_imports_sim {s : parse.Input} {k : Model.KM} {g : RepGho
     imports.direct.val.map (fun x => UInt32.ofNat x.val) = M.imports.map Prod.fst := by
   sorry
 
+/-- Resolve one wire declaration reference `(slot, index)` against own-module handle table
+`ownNames` and `enc.imported` (`artifact/mod.rs:410-449`, `arena.rs:95-130`). -/
+def EncoderResolvesDecl (enc : parse.artifact.arena.Encoder) (ownNames : List U32)
+    (row : parse.artifact.wire.Row) (h : U32) : Prop :=
+  (row.slot = parse.artifact.wire.SELF_SLOT ∧
+    ownNames[row.index.val]? = some h) ∨
+  (∃ art, enc.imported.val[row.slot.val]? = some art ∧
+    storage.packed.MappedArtifactRows.declaration art.rows
+      ⟨BitVec.ofNat System.Platform.numBits row.index.val⟩ = .ok (some h))
+
 /-- Semantic invariant of an artifact `arena.Encoder` building a section for module `M` from `k`
-(`stateful-layer-m6.md` §5.2 W):
-- `enc.module` matches `M.index` and `enc.input` satisfies `RepM` at `k`;
+over own-module declaration handles `ownNames` (`stateful-layer-m6.md` §5.2 W, `arena.rs:46-280`):
+- `enc.addresses = none` (`Encoder::new`, not `Encoder::for_address`), `enc.module` matches
+  `M.index`, and `enc.input` satisfies `RepM` at `k`;
+- `ownNames.Nodup`, and every `ownNames[i]` is pre-seeded in `enc.declarations` at `Row.local i`;
 - `enc.imported` holds distinct installed artifacts in `closureOf' k (M.imports.map Prod.fst)`
-  matching `k.artifactOf`;
-- `enc.rows.{names,levels,terms}` and the corresponding wire buffers `enc.{names,levels,terms}`
-  decode via `ModuleWire` + `Model.decode{Name,Level,Term}Table` (`SELF_SLOT`-only) to the exact
-  denotations of `enc.rows`;
-- `enc.rows.declarations` holds the own-module declaration handles in section order, and every
-  declaration reference resolves to `SELF_SLOT` (own) or `(slot, rowIdx)` matching `Model.depRowOf`. -/
+  matching `k.artifactOf`, and all encoder caches (`declarations`, `import_slots`, `name_ids`,
+  `level_ids`, `level_parameters`, `term_ids`, `term_keys`) agree with `ownNames`, `enc.imported`,
+  and `enc.rows`;
+- `enc.rows.{names,levels,terms}` and `enc.{names,levels,terms}` decode via `ModuleWire` +
+  `Model.decode{Name,Level,Term}Table` (`SELF_SLOT`-only) to the exact denotations of `enc.rows`
+  under `ownFn` and `deps`. -/
 structure EncoderStateOK (enc : parse.artifact.arena.Encoder) (k : Model.KM) (M : Model.ModuleArg)
-    (g : RepGhost) (ctr : Nat) : Prop where
+    (g : RepGhost) (ctr : Nat) (ownNames : List U32)
+    (ownFn : Nat → Model.Name) (deps : Nat → Nat → Model.Name) : Prop where
+  addrNone : enc.addresses = none
   modEq : UInt32.ofNat enc.module.val = M.index
   repInput : RepM enc.input k g ctr
+  ownNodup : ownNames.Nodup
+  ownDen : ∀ i h, ownNames[i]? = some h → DenotesName enc.input h (ownFn i)
+  ownSeeded : ∀ i h, ownNames[i]? = some h →
+    KernelModel.FiniteMap.lookup enc.declarations.contents h =
+      some ⟨parse.artifact.wire.SELF_SLOT, ⟨BitVec.ofNat 32 i⟩⟩
+  declsCacheOK : ∀ h row,
+    KernelModel.FiniteMap.lookup enc.declarations.contents h = some row →
+    EncoderResolvesDecl enc ownNames row h
   importedValid : ∀ (slot : Nat) (art : parse.artifact.Installed),
     enc.imported.val[slot]? = some art →
     ∃ (idx : Model.ModIdx) (mArt : Model.Installed),
@@ -1401,9 +1556,26 @@ structure EncoderStateOK (enc : parse.artifact.arena.Encoder) (k : Model.KM) (M 
       k.artifactOf idx = some mArt ∧
       strToUTF8? art.«name» = some mArt.name ∧
       digestOfArray art.hash = mArt.hash ∧
-      digestOfArray art.toolchain = mArt.toolchain
+      digestOfArray art.toolchain = mArt.toolchain ∧
+      ∀ (rowIdx : Nat) (h : U32),
+        storage.packed.MappedArtifactRows.declaration art.rows
+          ⟨BitVec.ofNat System.Platform.numBits rowIdx⟩ = .ok (some h) →
+        DenotesName enc.input h (deps slot rowIdx)
   importedNodup :
     (enc.imported.val.filterMap fun art => strToUTF8? art.«name»).Nodup
+  importSlotsOK : ∀ modIdx slot,
+    KernelModel.FiniteMap.lookup enc.import_slots.contents modIdx = some slot →
+    ∃ art, enc.imported.val[slot.val]? = some art ∧
+      ∃ mArt, k.artifactOf (UInt32.ofNat modIdx.val) = some mArt ∧
+        strToUTF8? art.«name» = some mArt.name
+  nameIdsOK : ∀ h idx,
+    KernelModel.FiniteMap.lookup enc.name_ids.contents h = some idx →
+    enc.rows.names.val[idx.val]? = some h
+  levelIdsOK :
+    enc.rows.level_parameters.val.length = enc.rows.levels.val.length ∧
+    ∀ h idx,
+      KernelModel.FiniteMap.lookup enc.level_ids.contents h = some idx →
+      enc.rows.levels.val[idx.val]? = some h
   namesTableOK :
     ∃ (recs : List ModuleWire.NameRec) (decNames : Array Model.Name),
       ModuleWire.readMany enc.rows.names.val.length ModuleWire.readName
@@ -1433,30 +1605,26 @@ structure EncoderStateOK (enc : parse.artifact.arena.Encoder) (k : Model.KM) (M 
       ModuleWire.readMany enc.rows.terms.val.length ModuleWire.readTerm
         (bytesOfU8List enc.terms.bytes.val) = some (tRecs, []) ∧
       Model.decodeTermTable decLevels tRecs = some decTerms ∧
-      decTerms.size = enc.rows.terms.val.length
-
-/-- Resolve one wire declaration reference `(slot, index)` in an `Encoder`'s tables into its
-concrete handle in `enc.input`. -/
-def EncoderResolvesDecl (enc : parse.artifact.arena.Encoder)
-    (row : parse.artifact.wire.Row) (h : U32) : Prop :=
-  (row.slot = parse.artifact.wire.SELF_SLOT ∧
-    enc.rows.declarations.val[row.index.val]? = some h) ∨
-  (∃ art, enc.imported.val[row.slot.val]? = some art ∧
-    storage.packed.MappedArtifactRows.declaration art.rows
-      ⟨BitVec.ofNat System.Platform.numBits row.index.val⟩ = .ok (some h))
+      List.Forall₂ (fun h st => DenotesTerm enc.input h (st.inst ownFn deps))
+        enc.rows.terms.val decTerms.toList ∧
+      (∀ h idx, KernelModel.FiniteMap.lookup enc.term_ids.contents h = some idx →
+        ∃ st, decTerms[idx.val]? = some st ∧ DenotesTerm enc.input h (st.inst ownFn deps)) ∧
+      (∀ node idx, KernelModel.FiniteMap.lookup enc.term_keys.contents node = some idx →
+        ∃ h', enc.rows.terms.val[idx.val]? = some h' ∧ termCell enc.input.t.scope h'.val = some node)
 
 /-- Writer helper W1 (`writer_decl_ref_exact`, `Encoder.declaration`): preserves `EncoderStateOK`
-and maps every in-module declaration to `SELF_SLOT` (`enc'.rows.declarations[index] = n`) and
-every imported declaration in `closure(M) \ {M}` to `(slot, rowIdx)` in `enc'.imported[slot]`
-matching `Model.depRowOf`. -/
+and maps every in-module declaration to `SELF_SLOT` (`ownNames[index] = n`) and every imported
+declaration in `closure(M) \ {M}` to `(slot, rowIdx)` in `enc'.imported[slot]` matching
+`Model.depRowOf`. -/
 theorem encoder_declaration_exact {enc enc' : parse.artifact.arena.Encoder}
-    {k : Model.KM} {M : Model.ModuleArg} {g : RepGhost} {ctr : Nat} {n : U32}
-    {r : core.result.Result parse.artifact.wire.Row (error_ast.Error error.Diagnostic)}
-    (henc : EncoderStateOK enc k M g ctr)
+    {k : Model.KM} {M : Model.ModuleArg} {g : RepGhost} {ctr : Nat}
+    {ownNames : List U32} {ownFn : Nat → Model.Name} {deps : Nat → Nat → Model.Name}
+    {n : U32} {r : core.result.Result parse.artifact.wire.Row (error_ast.Error error.Diagnostic)}
+    (henc : EncoderStateOK enc k M g ctr ownNames ownFn deps)
     (hcall : parse.artifact.arena.Encoder.declaration enc n = .ok (r, enc')) :
     enc'.input = enc.input ∧
-    EncoderStateOK enc' k M g ctr ∧
-    ∀ row, r = .Ok row → EncoderResolvesDecl enc' row n := by
+    EncoderStateOK enc' k M g ctr ownNames ownFn deps ∧
+    ∀ row, r = .Ok row → EncoderResolvesDecl enc' ownNames row n := by
   sorry
 
 /-- Writer helper W1a (`Encoder.name`): encodes a name tree into `enc`'s local name table,
@@ -1464,11 +1632,12 @@ returning a `SELF_SLOT` wire row whose index in `enc'.rows.names` is `root` and 
 `EncoderStateOK`. -/
 theorem encoder_name_self_only {enc enc' : parse.artifact.arena.Encoder}
     {k : Model.KM} {M : Model.ModuleArg} {g : RepGhost} {ctr : Nat}
+    {ownNames : List U32} {ownFn : Nat → Model.Name} {deps : Nat → Nat → Model.Name}
     {root : U32} {row : parse.artifact.wire.Row}
-    (henc : EncoderStateOK enc k M g ctr)
+    (henc : EncoderStateOK enc k M g ctr ownNames ownFn deps)
     (hcall : parse.artifact.arena.Encoder.name enc root = .ok (.Ok row, enc')) :
     enc'.input = enc.input ∧
-    EncoderStateOK enc' k M g ctr ∧
+    EncoderStateOK enc' k M g ctr ownNames ownFn deps ∧
     row.slot = parse.artifact.wire.SELF_SLOT ∧
     enc'.rows.names.val[row.index.val]? = some root := by
   sorry
@@ -1478,28 +1647,41 @@ table, returning a `SELF_SLOT` wire row whose index in `enc'.rows.levels` is `ro
 `EncoderStateOK`. -/
 theorem encoder_level_self_only {enc enc' : parse.artifact.arena.Encoder}
     {k : Model.KM} {M : Model.ModuleArg} {g : RepGhost} {ctr : Nat}
+    {ownNames : List U32} {ownFn : Nat → Model.Name} {deps : Nat → Nat → Model.Name}
     {root : U32} {row : parse.artifact.wire.Row}
-    (henc : EncoderStateOK enc k M g ctr)
+    (henc : EncoderStateOK enc k M g ctr ownNames ownFn deps)
     (hcall : parse.artifact.arena.Encoder.level enc root = .ok (.Ok row, enc')) :
     enc'.input = enc.input ∧
-    EncoderStateOK enc' k M g ctr ∧
+    EncoderStateOK enc' k M g ctr ownNames ownFn deps ∧
     row.slot = parse.artifact.wire.SELF_SLOT ∧
     enc'.rows.levels.val[row.index.val]? = some root := by
   sorry
 
 /-- Writer helper W1c (`Encoder.term`): encodes a term DAG in post-order into `enc`'s local term
-table using `encoder_name_self_only`, `encoder_level_self_only`, and `encoder_declaration_exact`,
-returning a `SELF_SLOT` wire row whose index in `enc'.rows.terms` is `root` and preserving
+table (deduplicating structurally equal `Node` keys via `term_keys`, `arena.rs:261-270`), returning
+a `SELF_SLOT` wire row whose decoded `STerm` denotes `root` under `(ownFn, deps)` and preserving
 `EncoderStateOK`. -/
 theorem encoder_term_self_only {enc enc' : parse.artifact.arena.Encoder}
     {k : Model.KM} {M : Model.ModuleArg} {g : RepGhost} {ctr : Nat}
+    {ownNames : List U32} {ownFn : Nat → Model.Name} {deps : Nat → Nat → Model.Name}
     {root : U32} {row : parse.artifact.wire.Row}
-    (henc : EncoderStateOK enc k M g ctr)
+    (henc : EncoderStateOK enc k M g ctr ownNames ownFn deps)
     (hcall : parse.artifact.arena.Encoder.term enc root = .ok (.Ok row, enc')) :
     enc'.input = enc.input ∧
-    EncoderStateOK enc' k M g ctr ∧
+    EncoderStateOK enc' k M g ctr ownNames ownFn deps ∧
     row.slot = parse.artifact.wire.SELF_SLOT ∧
-    enc'.rows.terms.val[row.index.val]? = some root := by
+    ∃ nRecs decNames lRecs decLevels tRecs decTerms st,
+      ModuleWire.readMany enc'.rows.names.val.length ModuleWire.readName
+        (bytesOfU8List enc'.names.bytes.val) = some (nRecs, []) ∧
+      Model.decodeNameTable nRecs = some decNames ∧
+      ModuleWire.readMany enc'.rows.levels.val.length ModuleWire.readLevel
+        (bytesOfU8List enc'.levels.bytes.val) = some (lRecs, []) ∧
+      Model.decodeLevelTable decNames lRecs = some decLevels ∧
+      ModuleWire.readMany enc'.rows.terms.val.length ModuleWire.readTerm
+        (bytesOfU8List enc'.terms.bytes.val) = some (tRecs, []) ∧
+      Model.decodeTermTable decLevels tRecs = some decTerms ∧
+      decTerms[row.index.val]? = some st ∧
+      DenotesTerm enc'.input root (st.inst ownFn deps) := by
   sorry
 
 /-- Writer helper W2 (`encoder_tables` / `writer_tables_self_only`, `Encoder.write_tables` —
@@ -1507,8 +1689,9 @@ closes Finding A): emits the name and level vectors into `w` so they decode via 
 using `SELF_SLOT` only, matching `enc.rows.names` and `enc.rows.levels`. -/
 theorem encoder_tables_self_only {enc : parse.artifact.arena.Encoder}
     {k : Model.KM} {M : Model.ModuleArg} {g : RepGhost} {ctr : Nat}
+    {ownNames : List U32} {ownFn : Nat → Model.Name} {deps : Nat → Nat → Model.Name}
     {w w' : parse.artifact.wire.Writer}
-    (henc : EncoderStateOK enc k M g ctr)
+    (henc : EncoderStateOK enc k M g ctr ownNames ownFn deps)
     (hcall : parse.artifact.arena.Encoder.write_tables enc w = .ok (.Ok (), w')) :
     ∃ suffix names levels decNames decLevels,
       bytesOfU8List w'.bytes.val = bytesOfU8List w.bytes.val ++ suffix ∧
@@ -1526,11 +1709,12 @@ theorem encoder_tables_self_only {enc : parse.artifact.arena.Encoder}
 /-- Writer helper W3 (`Encoder.write_terms`): emits the first-use term DAG whose non-declaration
 references (levels and child terms) decode via `ModuleWire` using `SELF_SLOT` only, while
 declaration references match `EncoderResolvesDecl`, decoding via `Model.decodeTermTable` to
-`decTerms` of length `enc.rows.terms.val.length`. -/
+`decTerms` denoting `enc.rows.terms` under `(ownFn, deps)`. -/
 theorem encoder_terms_self_only {enc : parse.artifact.arena.Encoder}
     {k : Model.KM} {M : Model.ModuleArg} {g : RepGhost} {ctr : Nat}
+    {ownNames : List U32} {ownFn : Nat → Model.Name} {deps : Nat → Nat → Model.Name}
     {w w' : parse.artifact.wire.Writer}
-    (henc : EncoderStateOK enc k M g ctr)
+    (henc : EncoderStateOK enc k M g ctr ownNames ownFn deps)
     (hcall : parse.artifact.arena.Encoder.write_terms enc w = .ok (.Ok (), w')) :
     ∃ suffix terms decNames decLevels decTerms,
       bytesOfU8List w'.bytes.val = bytesOfU8List w.bytes.val ++ suffix ∧
@@ -1546,21 +1730,23 @@ theorem encoder_terms_self_only {enc : parse.artifact.arena.Encoder}
           (bytesOfU8List enc.levels.bytes.val) = some (lRecs, []) ∧
         Model.decodeLevelTable decNames lRecs = some decLevels ∧
         Model.decodeTermTable decLevels terms = some decTerms ∧
-        decTerms.size = enc.rows.terms.val.length) := by
+        List.Forall₂ (fun h st => DenotesTerm enc.input h (st.inst ownFn deps))
+          enc.rows.terms.val decTerms.toList) := by
   sorry
 
 /-- Writer helper W4a (`write_decl_records`, `decls.write_decl`): encodes one declaration `d`
 (denoting `r : Model.Row`) into `w`, preserving `EncoderStateOK` and appending a suffix that
-decodes via `ModuleWire.readPayload` to `pl` matching `d.unsafe_`, `d.«partial»`, `d.params`,
-`d.ty`, and `d.kind`. -/
+decodes via `ModuleWire.readPayload` to `pl` whose `decodeKind` / `decodeIdentity` / `params` /
+`ty` match `r` under `(ownFn, deps)`. -/
 theorem write_decl_encodes {enc enc' : parse.artifact.arena.Encoder}
     {k : Model.KM} {M : Model.ModuleArg} {g : RepGhost} {ctr : Nat}
+    {ownNames : List U32} {ownFn : Nat → Model.Name} {deps : Nat → Nat → Model.Name}
     {w w' : parse.artifact.wire.Writer} {d : env.Decl} {r : Model.Row}
-    (henc : EncoderStateOK enc k M g ctr)
+    (henc : EncoderStateOK enc k M g ctr ownNames ownFn deps)
     (hden : DenotesRow enc.input d r)
     (hcall : parse.artifact.decls.write_decl enc w d = .ok (.Ok (), enc', w')) :
     enc'.input = enc.input ∧
-    EncoderStateOK enc' k M g ctr ∧
+    EncoderStateOK enc' k M g ctr ownNames ownFn deps ∧
     ∃ suffix pl,
       bytesOfU8List w'.bytes.val = bytesOfU8List w.bytes.val ++ suffix ∧
       ModuleWire.readPayload suffix = some (pl, []) ∧
@@ -1572,11 +1758,13 @@ theorem write_decl_encodes {enc enc' : parse.artifact.arena.Encoder}
 /-- Writer helper W4b (`manifest_written`, `manifest.write`): appends `MAGIC`, `VERSION`,
 `toolchain`, `provenance`, `nm`, `direct`, and `refs` so the appended suffix decodes via
 `ModuleWire.readManifestPrefix` followed by `ModuleWire.readVec 36 ModuleWire.readDependency`
-to the exact manifest fields. -/
+to the exact manifest fields (requiring valid UTF-8 module names on `nm`, `direct`, and `refs`). -/
 theorem manifest_write_encodes {w w' : parse.artifact.wire.Writer} {nm : Str} {nmStr : String}
     {toolchain : Array Std.U8 32#usize} {prov : parse.artifact.manifest.Provenance}
     {direct refs : Slice (alloc.sync.Arc parse.artifact.Installed)}
     (hnm : strToUTF8? nm = some nmStr)
+    (hdirUtf8 : ∀ art ∈ direct.val, (strToUTF8? art.«name»).isSome)
+    (hrefUtf8 : ∀ art ∈ refs.val, (strToUTF8? art.«name»).isSome)
     (hcall : parse.artifact.manifest.write w nm toolchain prov direct refs = .ok (.Ok (), w')) :
     ∃ suffix hd sparse,
       bytesOfU8List w'.bytes.val = bytesOfU8List w.bytes.val ++ suffix ∧
@@ -1596,20 +1784,26 @@ theorem manifest_write_encodes {w w' : parse.artifact.wire.Writer} {nm : Str} {n
         refs.val sparse := by
   sorry
 
-/-- Writer helper W4 (`block_order`, `decls.write_block`): encodes one owned declaration block
+/-- Writer helper W4 (`block_order`, `decls.write_block`): encodes one owned entry `e` of `k`
 into `dir` (one `DirBlock` with `names.val.length` members, digest `addr`, and recursor parents
 recorded) and `pay` (`names.val.length` `PayloadRec`s in exact entry order), preserving
-`EncoderStateOK`. -/
+`EncoderStateOK`. Requires `names` to match an actual entry `e ∈ k.entries` (so `0 < names.length`,
+`Group.Single → names.length = 1`) and non-bootstrap identity unless `prov = .StockBootstrap`. -/
 theorem write_block_encodes {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {M : Model.ModuleArg} {prov : parse.artifact.manifest.Provenance}
-    {names : Slice U32} {addr : Array Std.U8 32#usize}
+    {ownNames : List U32} {ownFn : Nat → Model.Name} {deps : Nat → Nat → Model.Name}
+    {e : Model.MEntry} {names : Slice U32} {addr : Array Std.U8 32#usize}
     {enc enc' : parse.artifact.arena.Encoder}
     {dir dir' pay pay' : parse.artifact.wire.Writer}
-    (henc : EncoderStateOK enc k M g ctr) (hinput : enc.input = s)
+    (henc : EncoderStateOK enc k M g ctr ownNames ownFn deps) (hinput : enc.input = s)
+    (he : e ∈ k.entries ∧ e.owner = some M.index ∧
+      List.Forall₂ (fun h r => DenotesName s h r.name) names.val e.wireRows)
+    (hboot : prov ≠ .StockBootstrap → ∀ h ∈ names.val, ∀ d, g.rows h = some d →
+      NotBootstrapInductiveDecl d)
     (hcall : parse.artifact.decls.write_block s names addr enc dir pay =
       .ok (.Ok (), enc', dir', pay')) :
     enc'.input = s ∧
-    EncoderStateOK enc' k M g ctr ∧
+    EncoderStateOK enc' k M g ctr ownNames ownFn deps ∧
     ∃ dirSuffix paySuffix blk pls,
       bytesOfU8List dir'.bytes.val = bytesOfU8List dir.bytes.val ++ dirSuffix ∧
       bytesOfU8List pay'.bytes.val = bytesOfU8List pay.bytes.val ++ paySuffix ∧
@@ -1621,7 +1815,8 @@ theorem write_block_encodes {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr
 
 /-- Writer helper W5 (`parse.artifact.encode`): assembles `manifest_write_encodes`,
 `encoder_tables_self_only`, `write_block_encodes`, and `encoder_terms_self_only` into a
-writer-shaped `ASection` satisfying `SectionOf k M σ`, `Encodes σ bytes`, and `blake3 bytes = h`. -/
+writer-shaped `ASection` satisfying `SectionOf k M σ`, `Encodes σ bytes`, and `blake3 bytes = h`.
+Takes the exact preconditions established by `artifact_commit_imports` and `RepViews.viewMatch`. -/
 theorem artifact_encode_sim {H : Type} {inst : parse.artifact.SectionHasher H}
     {blake3 : List UInt8 → Model.Digest}
     {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
@@ -1633,6 +1828,22 @@ theorem artifact_encode_sim {H : Type} {inst : parse.artifact.SectionHasher H}
     {addrs : alloc.vec.Vec (Array Std.U8 32#usize × U32)}
     (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
     (hmod : DenotesModuleArg s rawMod M)
+    (hnat : k.nativeNameOf M.index = some M.name ∧ k.artifactOf M.index = none)
+    (hview : ∃ v, k.view = some v ∧ v.module = M.index ∧ v.root = false ∧
+      (∀ o, o ∈ v.closure ↔ o ∈ Model.closureOf k M))
+    (himps : imports.direct.val.map (fun x => UInt32.ofNat x.val) = M.imports.map Prod.fst ∧
+      List.Forall₂
+        (fun (art : parse.artifact.Installed) (imp : Model.ModIdx × Model.Digest) =>
+          ∃ mArt, k.artifactOf imp.1 = some mArt ∧
+            strToUTF8? art.«name» = some mArt.name ∧
+            digestOfArray art.hash = mArt.hash ∧ mArt.hash = imp.2 ∧
+            digestOfArray art.toolchain = mArt.toolchain ∧ mArt.toolchain = M.toolchain)
+        imports.modules.val M.imports)
+    (hblks : List.Forall₂
+      (fun blk e => List.Forall₂ (fun h r => DenotesName s h r.name) blk.val e.wireRows)
+      blocks.val (k.entries.filter (·.owner == some M.index)))
+    (hboot : rawProv ≠ .StockBootstrap →
+      ∀ blk ∈ blocks.val, ∀ h ∈ blk.val, ∀ d, g.rows h = some d → NotBootstrapInductiveDecl d)
     (hhash : ∀ bs h, inst.hash hasher bs = .ok h →
       digestOfArray h = blake3 (bytesOfU8List bs.val))
     (hcall : parse.artifact.encode inst s rawMod rawProv imports blocks hasher =
@@ -1657,10 +1868,14 @@ theorem commit_hashed_artifact_sim {H : Type} {inst : parse.artifact.SectionHash
     (hinv : Model.KM.Inv k)
     (hwork : k.failed = false → FlushWorkerContracts s k.toK g)
     (hmod : DenotesModuleArg s rawMod M)
-    (hkind : ∀ mIn mOut ms smIn smOut srest,
-      k.marks = mIn :: mOut :: ms → g.marks = smIn :: smOut :: srest →
-      smIn.cp.owner = mcp.module.owner → smOut.cp.owner = mcp.publication.owner →
-      mIn.kind = .modInner ∧ mOut.kind = .modOuter)
+    (hkind : s.transaction = some mcp.module.owner →
+      ∃ mIn mOut ms smIn smOut srest,
+        k.marks = mIn :: mOut :: ms ∧ g.marks = smIn :: smOut :: srest ∧
+        mIn.kind = .modInner ∧ mOut.kind = .modOuter ∧
+        smIn.cp = mcp.module ∧ smOut.cp = mcp.publication)
+    (hboot : rawProv ≠ .StockBootstrap →
+      ∀ h ∈ s.views.installed_blocks.val.flatMap (·.val),
+        ∀ d, g.rows h = some d → NotBootstrapInductiveDecl d)
     (hhash : ∀ bs h, inst.hash hasher bs = .ok h →
       digestOfArray h = blake3 (bytesOfU8List bs.val))
     (hcall : parse.artifact.Input.commit_hashed_artifact inst s mcp rawMod rawProv hasher =
@@ -1690,10 +1905,14 @@ theorem commit_encodes
     (hinv : Model.KM.Inv k)
     (hwork : k.failed = false → FlushWorkerContracts s k.toK g)
     (hmod : DenotesModuleArg s rawMod M)
-    (hkind : ∀ mIn mOut ms smIn smOut srest,
-      k.marks = mIn :: mOut :: ms → g.marks = smIn :: smOut :: srest →
-      smIn.cp.owner = mcp.module.owner → smOut.cp.owner = mcp.publication.owner →
-      mIn.kind = .modInner ∧ mOut.kind = .modOuter)
+    (hkind : s.transaction = some mcp.module.owner →
+      ∃ mIn mOut ms smIn smOut srest,
+        k.marks = mIn :: mOut :: ms ∧ g.marks = smIn :: smOut :: srest ∧
+        mIn.kind = .modInner ∧ mOut.kind = .modOuter ∧
+        smIn.cp = mcp.module ∧ smOut.cp = mcp.publication)
+    (hboot : rawProv ≠ .StockBootstrap →
+      ∀ h ∈ s.views.installed_blocks.val.flatMap (·.val),
+        ∀ d, g.rows h = some d → NotBootstrapInductiveDecl d)
     (hcall : parse.artifact.io.Input.commit_module_artifact s mcp rawMod rawProv = .ok (r, s')) :
     ∃ k' g',
       (∀ sec, r = .Ok sec →
@@ -1730,50 +1949,6 @@ theorem import_manifest_read_sim {rd rd' : parse.artifact.wire.Reader}
         direct.val hd.direct := by
   sorry
 
-/-- Reader helper R2 (`manifest.read_references`): consumes the sparse referenced-module vector
-(`ModuleWire.readVec 36 ModuleWire.readDependency`), verifying distinctness (`Nodup`), closure
-membership (`closureOf' k (M.imports.map Prod.fst)`), and matching installed name, toolchain, and
-hash (`RefsInstalled`). -/
-theorem import_manifest_references_sim {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    {rd rd' : parse.artifact.wire.Reader} {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
-    {refs : alloc.vec.Vec (alloc.sync.Arc parse.artifact.Installed)}
-    (hrep : RepM s k g ctr) (hmod : DenotesModuleArg s rawMod M)
-    (hcall : parse.artifact.manifest.read_references rd s rawMod = .ok (.Ok refs, rd')) :
-    ∃ sparse,
-      ModuleWire.readVec 36 ModuleWire.readDependency (bytesOfU8List rd.remaining.val) =
-        some (sparse, bytesOfU8List rd'.remaining.val) ∧
-      (sparse.map Prod.fst).Nodup ∧
-      List.Forall₂
-        (fun art pair =>
-          ∃ idx mArt,
-            idx ∈ Model.closureOf' k (M.imports.map Prod.fst) ∧
-            k.artifactOf idx = some mArt ∧
-            strToUTF8? art.«name» = some pair.1 ∧
-            digestOfArray art.hash = pair.2 ∧
-            mArt.name = pair.1 ∧ mArt.hash = pair.2 ∧ mArt.toolchain = M.toolchain)
-        refs.val sparse := by
-  sorry
-
-/-- Reader helper R3 (`tables_read`, `arena.read_tables`): consumes `ModuleWire.readVec 1 readName`
-and `readLevel` from `rd`, interning the decoded `SELF_SLOT`-only tables into `s` so `arows'.names`
-and `arows'.levels` denote `decNames` and `decLevels`, preserving `RepPacked` and `ArenasExtend`. -/
-theorem import_read_tables_sim {s s' : parse.Input} {rows : U32 → Option env.Decl}
-    {rd rd' : parse.artifact.wire.Reader} {imported : Slice parse.artifact.InstalledRows}
-    {arows arows' : parse.artifact.arena.Rows}
-    (hp : RepPacked s rows)
-    (hcall : parse.artifact.arena.read_tables s rd imported arows = .ok (.Ok (), s', rd', arows')) :
-    ArenasExtend s s' ∧ RepPacked s' rows ∧
-    ∃ nRecs lRecs decNames decLevels,
-      (do
-        let (ns, rest₁) ← ModuleWire.readVec 1 ModuleWire.readName (bytesOfU8List rd.remaining.val)
-        let (ls, rest₂) ← ModuleWire.readVec 1 ModuleWire.readLevel rest₁
-        pure ((ns, ls), rest₂)) = some ((nRecs, lRecs), bytesOfU8List rd'.remaining.val) ∧
-      Model.decodeNameTable nRecs = some decNames ∧
-      Model.decodeLevelTable decNames lRecs = some decLevels ∧
-      List.Forall₂ (DenotesName s') arows'.names.val decNames.toList ∧
-      List.Forall₂ (DenotesLevel s') arows'.levels.val decLevels.toList := by
-  sorry
-
 /-- Reader helper R4a (`decls.check_relocation`): read-only check that any relocated declaration
 (`name ≠ display`) is neither a `fixedNames` entry nor a protected spelling (`FixedPreserving`). -/
 theorem import_check_relocation_sim {s : parse.Input} {rows : U32 → Option env.Decl}
@@ -1781,54 +1956,6 @@ theorem import_check_relocation_sim {s : parse.Input} {rows : U32 → Option env
     (hp : RepPacked s rows) (hden : DenotesName s disp dn)
     (hcall : parse.artifact.decls.check_relocation s disp nm = .ok (.Ok ())) :
     dn ∈ Model.fixedNames → nm = disp := by
-  sorry
-
-/-- Reader helper R4b (`Directory.read_block`): consumes one `ModuleWire.readDirBlock` from `rd`,
-allocating `blk.members.length` fresh, duplicate-free handles in `arows'.declarations` satisfying
-`check_relocation` (fixing `fixedNames`) and parent-suffix preservation (`RecSuffixPreserving`). -/
-theorem import_directory_read_block_sim {dir dir' : parse.artifact.decls.Directory}
-    {s s' : parse.Input} {rows : U32 → Option env.Decl}
-    {rd rd' : parse.artifact.wire.Reader} {imported : Slice parse.artifact.InstalledRows}
-    {arows arows' : parse.artifact.arena.Rows}
-    {res res' : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
-    {blkIdx : U32} {prov : parse.artifact.manifest.Provenance}
-    (hp : RepPacked s rows)
-    (hcall : parse.artifact.decls.Directory.read_block dir s rd imported arows res blkIdx prov =
-      .ok (.Ok (), dir', s', rd', arows', res')) :
-    ArenasExtend s s' ∧ RepPacked s' rows ∧
-    ∃ blk : ModuleWire.DirBlock,
-      ModuleWire.readDirBlock (wireProvenanceOfRaw prov) (bytesOfU8List rd.remaining.val) =
-        some (blk, bytesOfU8List rd'.remaining.val) ∧
-      arows'.declarations.val.length = arows.declarations.val.length + blk.members.length ∧
-      (arows'.declarations.val.drop arows.declarations.val.length).Nodup ∧
-      ∀ h ∈ arows'.declarations.val.drop arows.declarations.val.length,
-        h.val < arenaLen s'.env.names ∧ rows h = none := by
-  sorry
-
-/-- Reader helper R4 (`directory_read`, `decls.read_directory`): consumes
-`ModuleWire.readVec 37 (ModuleWire.readDirBlock tag)` from `rd`, allocating fresh duplicate-free
-declaration handles in `arows'.declarations` whose denoted names `ν` satisfy `FixedPreserving`
-and `RecSuffixPreserving` against `dirBlocks`. -/
-theorem import_read_directory_sim {s s' : parse.Input} {rows : U32 → Option env.Decl}
-    {rd rd' : parse.artifact.wire.Reader} {imported : Slice parse.artifact.InstalledRows}
-    {arows arows' : parse.artifact.arena.Rows} {prov : parse.artifact.manifest.Provenance}
-    {dir : parse.artifact.decls.Directory} {decNames : Array Model.Name}
-    (hp : RepPacked s rows)
-    (hnames : List.Forall₂ (DenotesName s) arows.names.val decNames.toList)
-    (hcall : parse.artifact.decls.read_directory s rd imported arows prov =
-      .ok (.Ok dir, s', rd', arows')) :
-    ArenasExtend s s' ∧ RepPacked s' rows ∧
-    ∃ dirBlocks : List ModuleWire.DirBlock,
-      ModuleWire.readVec 37 (ModuleWire.readDirBlock (wireProvenanceOfRaw prov))
-        (bytesOfU8List rd.remaining.val) =
-        some (dirBlocks, bytesOfU8List rd'.remaining.val) ∧
-      arows'.declarations.val.length = (dirBlocks.map (·.members.length)).sum ∧
-      arows'.declarations.val.Nodup ∧
-      (∀ h ∈ arows'.declarations.val, h.val < arenaLen s'.env.names ∧ rows h = none) ∧
-      ∃ ν : Nat → Model.Name,
-        (∀ i h, arows'.declarations.val[i]? = some h → DenotesName s' h (ν i)) ∧
-        (∀ i j, i < arows'.declarations.val.length → j < arows'.declarations.val.length →
-          ν i = ν j → i = j) := by
   sorry
 
 /-- Reader helper R5a (`arena.read_level` & `arena.read_child`): consumes one `ModuleWire.readRow`
@@ -1859,273 +1986,6 @@ theorem import_read_child_sim {rd rd' : parse.artifact.wire.Reader}
         (∃ ir, imported.val[wr.slot.toNat]? = some ir ∧
           storage.packed.MappedArtifactRows.term ir
             ⟨BitVec.ofNat System.Platform.numBits wr.index.toNat⟩ = .ok (some child))) := by
-  sorry
-
-/-- Reader helper R5 (`terms_read`, `arena.read_terms`): consumes `ModuleWire.readVec 1 readTerm`
-from `rd`, building `arows'.terms` so every decoded `STerm` instantiates under `(ν, deps)` to the
-exact `DenotesTerm s'` of `arows'.terms`, preserving `RepPacked` and `ArenasExtend`. -/
-theorem import_read_terms_sim {s s' : parse.Input} {rows : U32 → Option env.Decl}
-    {rd rd' : parse.artifact.wire.Reader} {imported : Slice parse.artifact.InstalledRows}
-    {arows arows' : parse.artifact.arena.Rows}
-    {declBlocks : Slice U32} {declArities : Slice Usize}
-    {needs : alloc.vec.Vec parse.artifact.arena.Needs × parse.artifact.arena.Needs}
-    {decLevels : Array Model.ULevel} {ν : Nat → Model.Name} {deps : Nat → Nat → Model.Name}
-    (hp : RepPacked s rows)
-    (hlevels : List.Forall₂ (DenotesLevel s) arows.levels.val decLevels.toList)
-    (hdecls : ∀ i h, arows.declarations.val[i]? = some h → DenotesName s h (ν i))
-    (hdeps : ∀ slot ir idx h, imported.val[slot]? = some ir →
-      storage.packed.MappedArtifactRows.declaration ir
-        ⟨BitVec.ofNat System.Platform.numBits idx⟩ = .ok (some h) →
-      DenotesName s h (deps slot idx))
-    (hcall : parse.artifact.arena.read_terms s rd imported arows declBlocks declArities =
-      .ok (.Ok needs, s', rd', arows')) :
-    ArenasExtend s s' ∧ RepPacked s' rows ∧
-    ∃ tRecs decTerms,
-      ModuleWire.readVec 1 ModuleWire.readTerm (bytesOfU8List rd.remaining.val) =
-        some (tRecs, bytesOfU8List rd'.remaining.val) ∧
-      Model.decodeTermTable decLevels tRecs = some decTerms ∧
-      List.Forall₂ (fun h st => DenotesTerm s' h (st.inst ν deps))
-        arows'.terms.val decTerms.toList ∧
-      ∀ h ∈ arows'.terms.val, h.val < termLen s'.t.scope := by
-  sorry
-
-/-- Reader helper R6 (`links_valid`, `decls.validate_inductive_links`, `artifact/decls.rs:765-805`):
-read-only verification that every member of `decls` is an inductive former, constructor, or
-recursor, every constructor matches a former in `decls` with the same `params` and appears in a
-former's `ctors`, and every recursor targets a former in `decls`. -/
-theorem import_validate_inductive_links_sim {s : parse.Input} {decls : Slice env.Decl}
-    (hcall : parse.artifact.decls.validate_inductive_links s decls = .ok (.Ok ())) :
-    ∀ d ∈ decls.val,
-      match d.kind with
-      | .Inductive _ _ _ _ _ _ _ _ _ => True
-      | .Constructor ind params _ =>
-          ∃ f ∈ decls.val, f.«name» = ind ∧
-            ∃ ni ctors rec refl nst all r i,
-              f.kind = .Inductive params ni ctors rec refl nst all r i ∧
-              d.«name» ∈ ctors.val
-      | .Recursor _ _ _ _ _ _ ind =>
-          ∃ f ∈ decls.val, f.«name» = ind ∧
-            ∃ np ni ctors rec refl nst all r i,
-              f.kind = .Inductive np ni ctors rec refl nst all r i
-      | _ => False := by
-  sorry
-
-/-- Reader helper R7a (`BlockReader.declaration`): consumes one `ModuleWire.readPayload` from `rd`
-without mutating `s`, producing `d` with `DeclHandlesIn s.t d` whose denotation matches
-`decodeRow` instantiated at `(ν, deps)`. -/
-theorem import_block_reader_declaration_sim {br : parse.artifact.decls.BlockReader}
-    {s : parse.Input} {rows : U32 → Option env.Decl}
-    {rd rd' : parse.artifact.wire.Reader} {grp : parse.artifact.decls.Group}
-    {idx : Usize} {d : env.Decl}
-    {decNames : Array Model.Name} {decLevels : Array Model.ULevel} {decTerms : Array Model.STerm}
-    {ν : Nat → Model.Name} {deps : Nat → Nat → Model.Name}
-    (hp : RepPacked s rows)
-    (hnames : List.Forall₂ (DenotesName s) br.rows.names.val decNames.toList)
-    (hlevels : List.Forall₂ (DenotesLevel s) br.rows.levels.val decLevels.toList)
-    (hterms : List.Forall₂ (fun h st => DenotesTerm s h (st.inst ν deps))
-      br.rows.terms.val decTerms.toList)
-    (hdecls : ∀ i h, br.rows.declarations.val[i]? = some h → DenotesName s h (ν i))
-    (hcall : parse.artifact.decls.BlockReader.declaration br s rd grp idx = .ok (.Ok d, rd')) :
-    DeclHandlesIn s.t d ∧
-    ∃ pl : ModuleWire.PayloadRec,
-      ModuleWire.readPayload (bytesOfU8List rd.remaining.val) =
-        some (pl, bytesOfU8List rd'.remaining.val) ∧
-      ∃ dm : ModuleWire.DirMember, ∃ sr : Model.SRow,
-        Model.decodeRow decNames decLevels decTerms dm pl = some sr ∧
-        DenotesRow s d (sr.inst (ν idx.val) ν deps) := by
-  sorry
-
-/-- Reader helper R7 (`BlockReader.read_block`): consumes `size.val` `ModuleWire.readPayload`
-records from `rd`, runs `mutual_definitions` recheck on `Group.Partial` when `has_partial_axioms`,
-`validate_inductive_links` on `Group.Inductive`, and `quotient::check_replayed` on `Group.Single`
-`.Quot`, installs those `size.val` rows into `rows'` (leaving existing rows unchanged), and
-registers them in `s'.views`. -/
-theorem import_read_block_sim {br : parse.artifact.decls.BlockReader}
-    {s s' : parse.Input} {rows : U32 → Option env.Decl}
-    {rd rd' : parse.artifact.wire.Reader} {grp : parse.artifact.decls.Group}
-    {size start : Usize}
-    (hp : RepPacked s rows)
-    (hcall : parse.artifact.decls.BlockReader.read_block br s rd grp size start =
-      .ok (.Ok (), s', rd')) :
-    ∃ rows' pls,
-      ArenasExtend s s' ∧ RepPacked s' rows' ∧
-      ModuleWire.readMany size.val ModuleWire.readPayload (bytesOfU8List rd.remaining.val) =
-        some (pls, bytesOfU8List rd'.remaining.val) ∧
-      (∀ h raw, rows h = some raw → rows' h = some raw) ∧
-      (∀ j < size.val, ∃ h d,
-        br.rows.declarations.val[start.val + j]? = some h ∧ rows' h = some d) := by
-  sorry
-
-/-- Reader helper R8 (`blocks_read`, `decls.read_blocks`): chains `import_read_block_sim` over
-every block in `dir`, consuming all `(dir.sizes.val.map (·.val)).sum` `ModuleWire.readPayload`
-records from `rd` and installing every declaration of `arows.declarations` into `rows'`. -/
-theorem import_read_blocks_sim {s s' : parse.Input} {rows : U32 → Option env.Decl}
-    {rd rd' : parse.artifact.wire.Reader} {imported : Slice parse.artifact.InstalledRows}
-    {arows : parse.artifact.arena.Rows} {dir : parse.artifact.decls.Directory}
-    {needs : Slice parse.artifact.arena.Needs}
-    (hp : RepPacked s rows)
-    (hcall : parse.artifact.decls.read_blocks s rd imported arows dir needs =
-      .ok (.Ok (), s', rd')) :
-    ∃ rows' pls,
-      ArenasExtend s s' ∧ RepPacked s' rows' ∧
-      ModuleWire.readMany ((dir.sizes.val.map (·.val)).sum) ModuleWire.readPayload
-        (bytesOfU8List rd.remaining.val) =
-        some (pls, bytesOfU8List rd'.remaining.val) ∧
-      (∀ h raw, rows h = some raw → rows' h = some raw) ∧
-      (∀ h ∈ arows.declarations.val, (rows' h).isSome) := by
-  sorry
-
-/-- Reader helper R9 (`parse.artifact.replay`): chains R2–R8, `reader.end()`, and
-`literal_dependencies` on the post-manifest wire suffix of a writer-shaped section `σ` inside an
-open module checkpoint, establishing `RefsInstalled`, `Realized`, and `FixedNamesUnrelocated`. -/
-theorem import_replay_sim {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    {rd : parse.artifact.wire.Reader} {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
-    {prov : parse.artifact.manifest.Provenance}
-    {arows : parse.artifact.arena.Rows}
-    {addrs : alloc.vec.Vec (Array Std.U8 32#usize × U32)}
-    {σ : Model.ASection} {manifestPrefix : List UInt8}
-    (hrep : RepM s k g ctr) (hmod : DenotesModuleArg s rawMod M)
-    (henc : Model.Encodes σ (manifestPrefix ++ bytesOfU8List rd.remaining.val))
-    (hpre : ∃ hd, ModuleWire.readManifestPrefix (manifestPrefix ++ bytesOfU8List rd.remaining.val) =
-      some (hd, bytesOfU8List rd.remaining.val))
-    (hprov : provenanceOfRaw prov = σ.provenance)
-    (hcall : parse.artifact.replay s rd rawMod prov = .ok (.Ok (arows, addrs), s')) :
-    ∃ (ν : Nat → Model.Name) (new : List Model.MEntry) (rows' : U32 → Option env.Decl),
-      ArenasExtend s s' ∧ RepPacked s' rows' ∧
-      Model.RefsInstalled k M σ ∧ Model.Realized k M σ ν new ∧
-      (∀ e ∈ new, ∀ r ∈ e.rows, ∀ fn ∈ Model.fixedNames, ¬ Model.IsCopyOf fn r.name) := by
-  sorry
-
-/-- Reader helper R9a (`openModuleArtifactDraw`): flushes pending jobs (via `hwork`), opens
-the paired `(publication, module)` checkpoints at `(draw₁, draw₂)`, and enters `M`'s view inside
-`importHashedArtifactDraw`, preserving `ArenasExtend` and establishing `RepM` on `.Ok mcp` or
-`RepM`/`RepMFailed` on `.Err`. -/
-theorem import_open_module_artifact_sim {draw₁ draw₂ : Option U64}
-    {s s' : parse.Input} {k : Model.KM} {g : RepGhost}
-    {ctr : Nat} {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
-    {imports : parse.artifact.ResolvedImports}
-    {r : core.result.Result parse.artifact.ModuleCheckpoint (error_ast.Error error.Diagnostic)}
-    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
-    (hwork : FlushWorkerContracts s k.toK g)
-    (hmod : DenotesModuleArg s rawMod M)
-    (hdraws : (∀ o₁, draw₁ = some o₁ → ctr < o₁.val) ∧
-      (∀ o₁ o₂, draw₁ = some o₁ → draw₂ = some o₂ → o₁.val < o₂.val))
-    (hcall : openModuleArtifactDraw draw₁ draw₂ s rawMod imports = .ok (r, s')) :
-    ∃ k' g' ctr',
-      ctr ≤ ctr' ∧ ArenasExtend s s' ∧
-      (∀ mcp, r = .Ok mcp →
-        draw₁ = some mcp.publication.owner ∧ draw₂ = some mcp.module.owner ∧
-        ctr' = mcp.module.owner.val ∧
-        k.toK.FlushOK ∧ ArenasExtend s' s ∧ RepM s' k' g' ctr') ∧
-      (∀ err, r = .Err err →
-        ctr' = ctr ∧
-        if k'.failed then RepMFailed s' k' g' ctr' else RepM s' k' g' ctr') := by
-  sorry
-
-/-- Reader helper R9b (`importHashedArtifactDraw`): verifies the section hash via `hasher`,
-reads the manifest, calls `openModuleArtifactDraw` (using `hwork` and fresh `(draw₁, draw₂)`),
-`replay`, and `commit_artifact_checkpoint` (rolling back cleanly via `rollback_module_artifact` on
-error), establishing `RefsInstalled`, `Realized`, and `RepM` at the post-import state. -/
-theorem import_hashed_artifact_sim {H : Type} {inst : parse.artifact.SectionHasher H}
-    {blake3 : List UInt8 → Model.Digest}
-    {draw₁ draw₂ : Option U64}
-    {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
-    {rawBytes : Slice Std.U8} {rawHash : Array Std.U8 32#usize} {hasher : H}
-    {σ : Model.ASection} {prov : parse.artifact.manifest.Provenance}
-    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
-    (hwork : FlushWorkerContracts s k.toK g)
-    (hmod : DenotesModuleArg s rawMod M)
-    (hdraws : (∀ o₁, draw₁ = some o₁ → ctr < o₁.val) ∧
-      (∀ o₁ o₂, draw₁ = some o₁ → draw₂ = some o₂ → o₁.val < o₂.val))
-    (hhashFn : ∀ bs h, inst.hash hasher bs = .ok h →
-      digestOfArray h = blake3 (bytesOfU8List bs.val))
-    (hhash : blake3 (bytesOfU8List rawBytes.val) = digestOfArray rawHash)
-    (henc : Model.Encodes σ (bytesOfU8List rawBytes.val))
-    (hcall : importHashedArtifactDraw inst draw₁ draw₂ s rawMod rawBytes rawHash hasher =
-      .ok (.Ok prov, s')) :
-    ∃ (ν : Nat → Model.Name) (new : List Model.MEntry) (g' : RepGhost),
-      provenanceOfRaw prov = σ.provenance ∧ k.toK.FlushOK ∧
-      Model.RefsInstalled k.flushed M σ ∧ Model.Realized k.flushed M σ ν new ∧
-      (∀ e ∈ new, ∀ r ∈ e.rows, ∀ fn ∈ Model.fixedNames, ¬ Model.IsCopyOf fn r.name) ∧
-      ArenasExtend s s' ∧
-      RepM s'
-        { k.flushed with
-          entries := k.flushed.entries ++ new
-          artifacts := (M.index, k.flushed.entries.length + new.length,
-            ⟨M.name, digestOfArray rawHash, M.toolchain, σ.provenance,
-              M.imports.map Prod.fst, Model.rowNamesOf new⟩) :: k.artifacts }
-        g' ctr := by
-  sorry
-
-/-- Reader lemma R (`import_realizes`, `stateful-layer-m6.md` §5.2): instantiates
-`import_hashed_artifact_sim` with the extracted BLAKE3 section hasher `blake3M6`. -/
-theorem import_realizes
-    {draw₁ draw₂ : Option U64}
-    {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
-    {rawBytes : Slice Std.U8} {rawHash : Array Std.U8 32#usize}
-    {σ : Model.ASection} {prov : parse.artifact.manifest.Provenance}
-    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
-    (hwork : FlushWorkerContracts s k.toK g)
-    (hmod : DenotesModuleArg s rawMod M)
-    (hdraws : (∀ o₁, draw₁ = some o₁ → ctr < o₁.val) ∧
-      (∀ o₁ o₂, draw₁ = some o₁ → draw₂ = some o₂ → o₁.val < o₂.val))
-    (hhash : blake3M6 (bytesOfU8List rawBytes.val) = digestOfArray rawHash)
-    (henc : Model.Encodes σ (bytesOfU8List rawBytes.val))
-    (hcall : importModuleArtifactDraw draw₁ draw₂ s rawMod rawBytes rawHash =
-      .ok (.Ok prov, s')) :
-    ∃ (ν : Nat → Model.Name) (new : List Model.MEntry) (g' : RepGhost),
-      provenanceOfRaw prov = σ.provenance ∧
-      k.toK.FlushOK ∧
-      Model.RefsInstalled k.flushed M σ ∧
-      Model.Realized k.flushed M σ ν new ∧
-      (∀ e ∈ new, ∀ r ∈ e.rows, ∀ fn ∈ Model.fixedNames, ¬ Model.IsCopyOf fn r.name) ∧
-      ArenasExtend s s' ∧
-      RepM s'
-        { k.flushed with
-          entries := k.flushed.entries ++ new
-          artifacts := (M.index, k.flushed.entries.length + new.length,
-            ⟨M.name, digestOfArray rawHash, M.toolchain, σ.provenance,
-              M.imports.map Prod.fst, Model.rowNamesOf new⟩) :: k.artifacts }
-        g' ctr := by
-  sorry
-
-/-- Full `importModuleArtifactDraw` simulation combining `import_realizes` (R) with the DAG writer's
-certified `SectionOf k_W M_W σ` and `Model.Module.ImportSound` (`deps_correspond` +
-`renaming_of_partial` + `import_entries_valid`) to step `KM.Step.importModule`. -/
-theorem import_module_artifact_sim
-    {draw₁ draw₂ : Option U64}
-    {s s' : parse.Input} {k kW : Model.KM} {g : RepGhost} {ctr : Nat}
-    {rawMod : parse.artifact.Module} {M MW : Model.ModuleArg}
-    {rawBytes : Slice Std.U8} {rawHash : Array Std.U8 32#usize}
-    {σ : Model.ASection}
-    {r : core.result.Result parse.artifact.manifest.Provenance (error_ast.Error error.Diagnostic)}
-    {secOfHash : Model.Digest → Option Model.ASection}
-    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
-    (hwork : FlushWorkerContracts s k.toK g)
-    (hinvW : Model.KM.Inv kW)
-    (hcertR : Model.ArtifactsCertified secOfHash k)
-    (hcertW : Model.ArtifactsCertified secOfHash kW)
-    (hmod : DenotesModuleArg s rawMod M)
-    (hdraws : (∀ o₁, draw₁ = some o₁ → ctr < o₁.val) ∧
-      (∀ o₁ o₂, draw₁ = some o₁ → draw₂ = some o₂ → o₁.val < o₂.val))
-    (hsecW : Model.SectionOf kW MW σ)
-    (hhash : blake3M6 (bytesOfU8List rawBytes.val) = digestOfArray rawHash)
-    (henc : Model.Encodes σ (bytesOfU8List rawBytes.val))
-    (hsecH : secOfHash (digestOfArray rawHash) = some σ)
-    (hcall : importModuleArtifactDraw draw₁ draw₂ s rawMod rawBytes rawHash = .ok (r, s')) :
-    ∃ k' g',
-      ArenasExtend s s' ∧
-      (∀ prov, r = .Ok prov →
-        Model.KM.Step blake3M6 k (.importModule M (bytesOfU8List rawBytes.val) (digestOfArray rawHash))
-          .ok k' ∧
-        RepM s' k' g' ctr) ∧
-      (∀ err, r = .Err err →
-        Model.KM.Step blake3M6 k (.importModule M (bytesOfU8List rawBytes.val) (digestOfArray rawHash))
-          .err k' ∧
-        (k'.failed = false → RepM s' k' g' ctr) ∧
-        (k'.failed = true → RepMFailed s' k' g' ctr)) := by
   sorry
 
 /-! ### 5. Named simulation lemmas — F (`freeze_within` / `freeze` / `thaw` / `from_image`, `stateful-layer-m6.md` §5.2) -/
@@ -2210,14 +2070,32 @@ theorem thaw_sim {fr : alloc.sync.Arc snapshot.thaw.Frozen} {k : Model.FrozenK} 
     ∃ g', TermsCellsEq s'.t s₀.t ∧ NamesCellsEq s'.env s₀.env ∧ RepM s' k.thaw g' 0 := by
   sorry
 
-/-- Structural record-level encoding invariant relating an immutable format-v10 flat `Image` to
-the quiescent source input `s₀` it was encoded from (`snapshot.encode.encode`, `stateful-layer-m6.md`
-§5.2 I): `img.count = s₀.count`, all 20 format-v10 sections are present, and `PageRecord.decode`
-across the packed term arenas, levels, names, name keys, and declaration catalogue agrees cell-for-
-cell with `s₀`. -/
-structure ImageEncodesInput (img : flat.Image) (s₀ : parse.Input) : Prop where
+/-- Structural record- and index-level encoding invariant relating an immutable format-v10 flat
+`Image` to the quiescent source input `s₀` and bootstrap registry payload `bootstrap` it was
+encoded from (`snapshot.encode.encode`, `snapshot/thaw.rs:151-200`, `stateful-layer-m6.md` §5.2 I):
+- exact `count`, 20 sections, and exact `flat.Image.records` counts across all 9 data sections;
+- cell-for-cell `PageRecord.decode` agreement for `PACKED_NODES`, `EXTRA`, `LEVEL_ARGS`,
+  `WIDE_MASKS`, `NATS`, `STRS`, `LEVELS`, `NAMES` (`Arc Str` + `NameKey`), and `DECLS` (strictly
+  ascending keys);
+- `FREE_BOUNDS` (section 19) `img.u32s` pairs in strictly increasing `id` order matching
+  `scope_backend.Storage.free_bound_lookup s₀.t.scope`;
+- lookup/index sections 12–18 (`HINTS`/`HINT_TABLE`, `LEVEL_TABLE`, `NAME_TABLE`, `DISPLAY_TABLE`,
+  `DECL_INDEX`, `FREE_NAMES`) matching `s₀`'s maps and hints;
+- `BOOTSTRAP` (section 20) equal to `bootstrap`. -/
+structure ImageEncodesInput (img : flat.Image) (s₀ : parse.Input) (bootstrap : List UInt8) : Prop where
   countEq : img.count = s₀.count
   sectionsLen : img.sections.val.length = 20
+  packedNodesCount : ∃ n, flat.Image.records img flat.PACKED_NODES = .ok n ∧
+    n.val = arenaLen s₀.t.scope.packed
+  extraCount : ∃ n, flat.Image.records img flat.EXTRA = .ok n ∧ n.val = arenaLen s₀.t.scope.extra
+  levelArgsCount : ∃ n, flat.Image.records img flat.LEVEL_ARGS = .ok n ∧
+    n.val = arenaLen s₀.t.scope.level_args
+  wideMasksCount : ∃ n, flat.Image.records img flat.WIDE_MASKS = .ok n ∧
+    n.val = arenaLen s₀.t.scope.wide_masks
+  natsCount : ∃ n, flat.Image.records img flat.NATS = .ok n ∧ n.val = arenaLen s₀.t.scope.nats
+  strsCount : ∃ n, flat.Image.records img flat.STRS = .ok n ∧ n.val = arenaLen s₀.t.scope.strs
+  levelsCount : ∃ n, flat.Image.records img flat.LEVELS = .ok n ∧ n.val = arenaLen s₀.t.u.levels
+  namesCount : ∃ n, flat.Image.records img flat.NAMES = .ok n ∧ n.val = arenaLen s₀.env.names
   packedNodesEq : ∀ i : Usize, i.val < arenaLen s₀.t.scope.packed →
     ∃ v, scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord.decode img i = .ok v ∧
       arenaCell s₀.t.scope.packed i.val = some v
@@ -2236,9 +2114,6 @@ structure ImageEncodesInput (img : flat.Image) (s₀ : parse.Input) : Prop where
   strsEq : ∀ i : Usize, i.val < arenaLen s₀.t.scope.strs →
     ∃ v, alloc.sync.ArcString.Insts.Leap_kernelStoragePageRecord.decode img i = .ok v ∧
       arenaCell s₀.t.scope.strs i.val = some v
-  freeBoundsEq : ∀ i : Usize, i.val < arenaLen s₀.t.scope.free_bounds →
-    ∃ v, ArrayU322.Insts.Leap_kernelStoragePageRecord.decode img i = .ok v ∧
-      arenaCell s₀.t.scope.free_bounds i.val = some v
   levelsEq : ∀ i : Usize, i.val < arenaLen s₀.t.u.levels →
     ∃ v, level_ast.Univ.Insts.Leap_kernelStoragePageRecord.decode img i = .ok v ∧
       arenaCell s₀.t.u.levels i.val = some v
@@ -2248,13 +2123,70 @@ structure ImageEncodesInput (img : flat.Image) (s₀ : parse.Input) : Prop where
   nameKeysEq : ∀ i : Usize, i.val < arenaLen s₀.env.name_keys →
     ∃ v, env.NameKey.Insts.Leap_kernelStoragePageRecord.decode img i = .ok v ∧
       arenaCell s₀.env.name_keys i.val = some v
-  declsEq : ∃ n : Nat,
-    (∀ i : Usize, i.val < n →
+  declsEq : ∃ n : Usize,
+    flat.Image.records img flat.DECLS = .ok n ∧
+    (∀ i j : Usize, ∀ k₁ k₂ d₁ d₂, i.val < j.val → j.val < n.val →
+      PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord.decode img i = .ok (k₁, d₁) →
+      PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord.decode img j = .ok (k₂, d₂) →
+      k₁.val < k₂.val) ∧
+    (∀ i : Usize, i.val < n.val →
       ∃ k d, PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord.decode img i = .ok (k, d) ∧
         lookupDeclInMap s₀.env.decls k = .ok (some d)) ∧
     (∀ k d, lookupDeclInMap s₀.env.decls k = .ok (some d) →
-      ∃ i : Usize, i.val < n ∧
+      ∃ i : Usize, i.val < n.val ∧
         PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord.decode img i = .ok (k, d))
+  freeBoundsEq : ∃ fb,
+    flat.Image.u32s img flat.FREE_BOUNDS = .ok fb ∧
+    fb.val.length % 2 = 0 ∧
+    (∀ p q, 2 * p + 1 < fb.val.length → 2 * q + 1 < fb.val.length → p < q →
+      ∀ id₁ id₂, fb.val[2 * p]? = some id₁ → fb.val[2 * q]? = some id₂ → id₁.val < id₂.val) ∧
+    (∀ p id bnd, fb.val[2 * p]? = some id → fb.val[2 * p + 1]? = some bnd →
+      id.val < arenaLen s₀.t.scope.packed ∧
+      scope_backend.Storage.free_bound_lookup s₀.t.scope id = .ok bnd) ∧
+    (∀ id : U32, id.val < arenaLen s₀.t.scope.packed →
+      ∀ bnd, scope_backend.Storage.free_bound_lookup s₀.t.scope id = .ok bnd →
+      bnd.val ≥ scope_backend.FREE_SAT.val →
+      ∃ p, fb.val[2 * p]? = some id ∧ fb.val[2 * p + 1]? = some bnd)
+  freeNamesEq : ∃ fn, flat.Image.u32s img flat.FREE_NAMES = .ok fn
+  hintsEq : ∃ hi, hint_index.HintIndex.new img = .ok hi ∧
+    hi.nodes.val = arenaLen s₀.t.scope.packed ∧
+    hi.names.val = arenaLen s₀.env.names
+  levelMapEq : ∀ n b hs m,
+    flat.Image.records img flat.LEVELS = .ok n →
+    snapshot.thaw.base PairUnivU32.Insts.Leap_kernelStoragePageRecord img n = .ok b →
+    storage.packed.HashSlots.new img flat.LEVEL_TABLE = .ok hs →
+    storage.Map.from_mapped_hash level_ast.Univ.Insts.CoreHashHash
+      level_ast.Univ.Insts.CoreCmpEq level_ast.Univ.Insts.Leap_kernelStorageStableHash b hs = .ok m →
+    FlatMapOK PairUnivU32.Insts.Leap_kernelStoragePageRecord lookupLevelMap m ∧
+    ∀ u id, lookupLevelMap m u = .ok (some id) ↔
+      id.val < arenaLen s₀.t.u.levels ∧ arenaCell s₀.t.u.levels id.val = some u
+  nameMapEq : ∀ n b hs m,
+    flat.Image.records img flat.NAMES = .ok n →
+    snapshot.thaw.base PairArcStrU32.Insts.Leap_kernelStoragePageRecord img n = .ok b →
+    storage.packed.HashSlots.new img flat.DISPLAY_TABLE = .ok hs →
+    storage.Map.from_mapped_hash
+      (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+      (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+      alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash b hs = .ok m →
+    FlatMapOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord lookupStrU32 m ∧
+    ∀ nm, lookupStrU32 m nm = lookupStrU32 s₀.env.name_map nm
+  nameInternEq : ∀ n b hs m,
+    flat.Image.records img flat.NAMES = .ok n →
+    snapshot.thaw.base PairNameKeyU32.Insts.Leap_kernelStoragePageRecord img n = .ok b →
+    storage.packed.HashSlots.new img flat.NAME_TABLE = .ok hs →
+    storage.Map.from_mapped_hash env.NameKey.Insts.CoreHashHash
+      env.NameKey.Insts.CoreCmpEq env.NameKey.Insts.Leap_kernelStorageStableHash b hs = .ok m →
+    FlatMapOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord lookupNameKeyMap m ∧
+    ∀ nk, lookupNameKeyMap m nk = lookupNameKeyMap s₀.env.name_intern nk
+  declIndexEq : ∀ n b di m,
+    flat.Image.records img flat.DECLS = .ok n →
+    snapshot.thaw.base PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord img n = .ok b →
+    storage.packed.DenseIndex.new img flat.DECL_INDEX = .ok di →
+    storage.Map.from_mapped_dense U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash b di = .ok m →
+    FlatMapOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord lookupDeclInMap m ∧
+    ∀ k, lookupDeclInMap m k = lookupDeclInMap s₀.env.decls k
+  bootstrapEq : ∃ bs, flat.Image.bootstrap img = .ok bs ∧ bytesOfU8List bs.val = bootstrap
 
 /-- Bootstrap registry encoder (`parse.artifact.io.bootstrap.encode_bootstrap_registry`):
 serializes `s`'s quiescent module views and artifact registry for `(sections, toolchain)` without
@@ -2272,8 +2204,8 @@ theorem encode_bootstrap_registry_sim {s : parse.Input} {k : Model.KM} {g : RepG
 
 /-- Snapshot writer (`snapshot.encode.encode` on `ByteBuf`, `stateful-layer-m6.md` §5.2 I):
 encodes a quiescent `RepM` input (via either the fresh 20-section or `shared_base_image` extending
-path) so that any `flat.Image.load` over a `Backing` exposing `buf.bytes` satisfies
-`ImageEncodesInput img s`. -/
+path, with zero `Arc::ptr_eq` axiom via `RepPacked.baseCoherence`) so that any `flat.Image.load`
+over a `Backing` exposing `buf.bytes` satisfies `ImageEncodesInput img s (bytesOfU8List bootstrap.val)`. -/
 theorem snapshot_encode_sim {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {bootstrap : Slice Std.U8} {src : U64 × U64} {ioErr : core.io.error.Error} {buf : ByteBuf}
     (hrep : RepM s k g ctr) (hq : k.Quiescent)
@@ -2282,38 +2214,45 @@ theorem snapshot_encode_sim {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr
     ∀ (backing : Backing) (img : flat.Image),
       BackingBytes backing buf.bytes →
       flat.Image.load backing src = .ok (.Ok img) →
-      ImageEncodesInput img s := by
+      ImageEncodesInput img s (bytesOfU8List bootstrap.val) := by
   sorry
 
 /-- Bootstrap image helper (`snapshot.thaw.from_image`): decodes a flat image satisfying
-structural `ImageEncodesInput img s₀` (from a quiescent `RepM s₀ k₀ g₀ ctr₀` producer) into a fresh
-`parse.Input` satisfying `RepPacked s' g₀.rows`, `TermsCellsEq`, `NamesCellsEq`,
+structural `ImageEncodesInput img s₀ bootstrap` (from a quiescent `RepM s₀ k₀ g₀ ctr₀` producer)
+into a fresh `parse.Input` satisfying `RepPacked s' g₀.rows`, `TermsCellsEq`, `NamesCellsEq`,
 `s'.transaction_failed = false`, `s'.transaction = none`, and `s'.jobs.val = []`. -/
 theorem from_image_sim {img : alloc.sync.Arc flat.Image} {s₀ s' : parse.Input}
-    {k₀ : Model.KM} {g₀ : RepGhost} {ctr₀ : Nat} {threads : NonZeroUsize}
+    {k₀ : Model.KM} {g₀ : RepGhost} {ctr₀ : Nat} {bootstrap : List UInt8}
+    {threads : NonZeroUsize}
     (hrep₀ : RepM s₀ k₀ g₀ ctr₀) (hq₀ : k₀.Quiescent)
-    (henc : ImageEncodesInput img s₀)
+    (henc : ImageEncodesInput img s₀ bootstrap)
     (hcall : snapshot.thaw.from_image img threads = .ok (.Ok s')) :
     RepPacked s' g₀.rows ∧ TermsCellsEq s'.t s₀.t ∧ NamesCellsEq s'.env s₀.env ∧
       s'.transaction_failed = false ∧ s'.transaction = none ∧ s'.jobs.val = [] := by
   sorry
 
 /-- Bootstrap registry decoder (`parse.artifact.io.bootstrap.decode_bootstrap_registry`) paired
-with `check_quotient_members` inside `load_bootstrap_mapped{,_root}`: restores `RepViews` for
-`k₀.loadBootstrap isRoot` on the decoded input `s'`. -/
+with `check_quotient_members` inside `load_bootstrap_mapped{,_root}`: takes separate writer
+`(rawSecsW, rawTcW)` and loader `(rawSecsL, rawTcL)` arguments, proves that a successful load
+verifies the loader's sections and toolchain against the encoded bootstrap registry, and restores
+`RepM s' (k₀.loadBootstrap isRoot) g' 0`. -/
 theorem load_bootstrap_mapped_sim {s₀ s' : parse.Input} {k₀ : Model.KM} {g₀ : RepGhost}
     {ctr₀ : Nat} {backing : Backing}
-    {rawSecs : Slice (U32 × Array Std.U8 32#usize)} {rawTc : Array Std.U8 32#usize}
+    {rawSecsW rawSecsL : Slice (U32 × Array Std.U8 32#usize)}
+    {rawTcW rawTcL : Array Std.U8 32#usize}
     {reg : alloc.vec.Vec Std.U8} {hreg : reg.val.length ≤ Usize.max}
     {ioErr : core.io.error.Error} {buf : ByteBuf}
     {threads : NonZeroUsize} (isRoot : Bool)
     (hrep₀ : RepM s₀ k₀ g₀ ctr₀) (hq₀ : k₀.Quiescent)
-    (hregEnc : parse.artifact.io.bootstrap.encode_bootstrap_registry s₀ rawSecs rawTc = .ok (.Ok reg))
+    (hregEnc : parse.artifact.io.bootstrap.encode_bootstrap_registry s₀ rawSecsW rawTcW = .ok (.Ok reg))
     (himgEnc : snapshot.encode.encode (ByteBuf.writeInst ioErr) (ByteBuf.seekInst ioErr)
       s₀ (Slice.from reg.val hreg) (0#u64, 0#u64) ByteBuf.empty = .ok (.Ok buf))
     (hback : BackingBytes backing buf.bytes)
     (hload : (if isRoot then snapshot.load_bootstrap_mapped_root else snapshot.load_bootstrap_mapped)
-      backing rawSecs rawTc threads = .ok (.Ok s')) :
+      backing rawSecsL rawTcL threads = .ok (.Ok s')) :
+    (rawSecsL.val.map fun p => (UInt32.ofNat p.1.val, digestOfArray p.2)) =
+      (rawSecsW.val.map fun p => (UInt32.ofNat p.1.val, digestOfArray p.2)) ∧
+    digestOfArray rawTcL = digestOfArray rawTcW ∧
     ∃ g', TermsCellsEq s'.t s₀.t ∧ NamesCellsEq s'.env s₀.env ∧
       RepM s' (k₀.loadBootstrap isRoot) g' 0 := by
   sorry

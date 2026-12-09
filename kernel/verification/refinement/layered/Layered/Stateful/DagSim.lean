@@ -1,4 +1,5 @@
 import Layered.Stateful.Module
+import Layered.Stateful.ModuleImport
 import Layered.Stateful.StepSim
 import LeapRefinement.Statement.Theorem
 import LeapRefinement.Statement.ConsistencyBridge
@@ -669,14 +670,15 @@ structure DagWiring (F : List TranscriptM6) where
         importSrc ⟨k, i⟩ = some t ∧ F[t.run]? = some trJ ∧
         trJ[t.step]? = some (⟨.commitModuleArtifact iidJ cpJ argJ provJ, .Ok (bytes, hash)⟩ : EventM6)
   snapshotMatch : ∀ (k i : Nat) (trK : TranscriptM6) (ev : EventM6)
-      (bytes : List UInt8) (secs : List (U32 × Model.Digest))
-      (tc : Model.Digest) (threads : NonZeroUsize) (iid' : InputId),
+      (bytes : List UInt8) (secsL : List (U32 × Model.Digest))
+      (tcL : Model.Digest) (threads : NonZeroUsize) (iid' : InputId),
       F[k]? = some trK → trK[i]? = some ev →
-      (ev = ⟨.loadBootstrapMapped bytes secs tc threads, .Ok iid'⟩ ∨
-       ev = ⟨.loadBootstrapMappedRoot bytes secs tc threads, .Ok iid'⟩) →
-      ∃ (t : Model.DagSite) (trJ : TranscriptM6) (iidJ : InputId) (pathJ : String),
+      (ev = ⟨.loadBootstrapMapped bytes secsL tcL threads, .Ok iid'⟩ ∨
+       ev = ⟨.loadBootstrapMappedRoot bytes secsL tcL threads, .Ok iid'⟩) →
+      ∃ (t : Model.DagSite) (trJ : TranscriptM6) (iidJ : InputId) (pathJ : String)
+        (secsW : List (U32 × Model.Digest)) (tcW : Model.Digest),
         snapshotSrc ⟨k, i⟩ = some t ∧ F[t.run]? = some trJ ∧
-        trJ[t.step]? = some (⟨.writeBootstrap iidJ pathJ secs tc, .Ok bytes⟩ : EventM6)
+        trJ[t.step]? = some (⟨.writeBootstrap iidJ pathJ secsW tcW, .Ok bytes⟩ : EventM6)
 
 /-- Whether event `i` of `tr` rolls back its input: an `Ok` session rollback, an `Ok` module
 rollback, or a refused commit of the innermost open module (`OwnsModule tr i iid cp`). -/
@@ -752,14 +754,14 @@ structure ReadableDag (F : List TranscriptM6) (W : DagWiring F)
       tr[i]? = some (⟨.thaw fid threads, iid'⟩ : EventM6) →
       ms k (i + 1) iid' = ms k j iidF
   loadInherits : ∀ (k i : Nat) (trK : TranscriptM6) (ev : EventM6)
-      (bytes : List UInt8) (secs : List (U32 × Model.Digest))
-      (tc : Model.Digest) (threads : NonZeroUsize) (iid' : InputId)
+      (bytes : List UInt8) (secsL secsW : List (U32 × Model.Digest))
+      (tcL tcW : Model.Digest) (threads : NonZeroUsize) (iid' : InputId)
       (t : Model.DagSite) (trJ : TranscriptM6) (iidJ : InputId) (pathJ : String),
       F[k]? = some trK → trK[i]? = some ev →
-      (ev = ⟨.loadBootstrapMapped bytes secs tc threads, .Ok iid'⟩ ∨
-       ev = ⟨.loadBootstrapMappedRoot bytes secs tc threads, .Ok iid'⟩) →
+      (ev = ⟨.loadBootstrapMapped bytes secsL tcL threads, .Ok iid'⟩ ∨
+       ev = ⟨.loadBootstrapMappedRoot bytes secsL tcL threads, .Ok iid'⟩) →
       W.snapshotSrc ⟨k, i⟩ = some t → F[t.run]? = some trJ →
-      trJ[t.step]? = some (⟨.writeBootstrap iidJ pathJ secs tc, .Ok bytes⟩ : EventM6) →
+      trJ[t.step]? = some (⟨.writeBootstrap iidJ pathJ secsW tcW, .Ok bytes⟩ : EventM6) →
       ms k (i + 1) iid' = ms t.run t.step iidJ
 
 /-- State of the transcript pass for one input (`stateful-layer-m6.md` §4.1). -/
@@ -1002,7 +1004,8 @@ structure CertFrozen (emitted : List (List UInt8)) (kF : Model.FrozenK) (mF : Me
   invF : Model.KM.Inv kF
   quotF : QuotEqNameM6 kF
   certF : Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 emitted) kF
-  witness : ∃ sF : parse.Input, meaningOfInput sF = mF ∧ RepFrozen fr kF sF
+  witness : ∃ (sF : parse.Input) (gF : RepGhost) (ctrF : Nat),
+    RepM sF kF gF ctrF ∧ meaningOfInput sF = mF ∧ RepFrozen fr kF sF
 
 /-- Site-linked product registry certified at every site `t` strictly below `cur` in `W.lt`,
 binding each producer's `CertSection` / `CertSnapshot` directly to `kAt`, `ms`, and
@@ -1165,6 +1168,7 @@ theorem dag_step_import {F : List TranscriptM6} {W : DagWiring F}
 /-- Certified bootstrap load step (`CertReg.snapshots` + `Module.load_bootstrap_mapped_sim` +
 `Model.DagTransition.loadBootstrapFrom`): from producer site `src = W.snapshotSrc cur`
 (`W.lt src cur`) with `stateAt src = kAt src.run src.step iidJ`, verifies `load_bootstrap_mapped{,_root}`
+derives `secsL = secsW ∧ tcL = tcW` from `decode_bootstrap_registry` (`snapshot.rs:118-132`) and
 produces a fresh input at `(kAt src.run src.step iidJ).loadBootstrap isRoot` with
 `meaningOfInput s' = ms src.run src.step iidJ` (for `ReadableDag.loadInherits`). -/
 theorem dag_step_loadBootstrap {F : List TranscriptM6} {W : DagWiring F}
@@ -1172,18 +1176,19 @@ theorem dag_step_loadBootstrap {F : List TranscriptM6} {W : DagWiring F}
     {kAt : Nat → Nat → InputId → Model.KM}
     {cur src : Model.DagSite} {trJ : TranscriptM6} {iidJ : InputId} {pathJ : String}
     {backing : Backing} {bytes : List UInt8}
-    {secs : List (U32 × Model.Digest)} {tc : Model.Digest}
+    {secsW secsL : List (U32 × Model.Digest)} {tcW tcL : Model.Digest}
     {threads : NonZeroUsize} {s' : parse.Input}
     (isRoot : Bool) {stateAt : Model.DagSite → Model.KM}
     (hreg : CertReg F W ms importRen kAt cur)
     (hlt : W.lt src cur)
     (hsrc : W.snapshotSrc cur = some src)
     (hFsrc : F[src.run]? = some trJ)
-    (hevSrc : trJ[src.step]? = some (⟨.writeBootstrap iidJ pathJ secs tc, .Ok bytes⟩ : EventM6))
+    (hevSrc : trJ[src.step]? = some (⟨.writeBootstrap iidJ pathJ secsW tcW, .Ok bytes⟩ : EventM6))
     (hstateSrc : stateAt src = kAt src.run src.step iidJ)
     (hback : BackingBytes backing bytes)
-    (hload : LoadBootstrapStep isRoot backing secs tc threads (.Ok s')) :
+    (hload : LoadBootstrapStep isRoot backing secsL tcL threads (.Ok s')) :
     let kW := kAt src.run src.step iidJ
+    secsL = secsW ∧ tcL = tcW ∧
     ∃ (g' : RepGhost),
       kW.Quiescent ∧
       meaningOfInput s' = ms src.run src.step iidJ ∧

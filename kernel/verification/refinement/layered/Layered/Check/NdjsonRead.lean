@@ -724,7 +724,7 @@ theorem constantArm_post (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input} 
       simp only [cliqueDefs, hcl] at hm
       exact hdefsOK m hm
     · have hfr := mutual_definition_block_frame (inp := { inp with clique := none }) (ctx := inp.context) hok hE hmb
-      obtain ⟨u, p, decls, -, -, hF, -, -, -, hE2, hnm, hmap, hkeys, hint, -⟩ :=
+      obtain ⟨u, p, decls, -, hF, -, -, -, hE2, hnm, hmap, hkeys, hint, -⟩ :=
         mutual_definition_block_ok (inp := { inp with clique := none }) (ctx := inp.context) hok hE hmb
       have hdc2 := mutual_definition_block_depClosed (inp := { inp with clique := none }) (ctx := inp.context) hok hE hdc hmb
       have ht : inp'.t = inp.t := by rw [hfr]

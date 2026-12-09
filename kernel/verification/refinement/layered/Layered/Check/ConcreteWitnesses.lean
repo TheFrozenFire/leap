@@ -8,7 +8,8 @@ Concrete witnesses on the post-re-pin extraction (`aeneas-pp @ 03c159c3`):
    of the combined `punitEnv ⟶ Nat ⟶ Bool ⟶ Eq ⟶ List ⟶ Vec` chain.
 -/
 
-import Layered.Check.EntryPointsSoundness
+import Layered.Check.FlushBatchPrep
+import Layered.Check.Stage1Bridge
 import Metalean.Metatheory.NestedExamples
 
 set_option autoImplicit false
@@ -43,13 +44,17 @@ theorem nat_concrete_admit_setSupported {ζ₀ : Sigs} (E₀ : Env ζ₀) (hE₀
     InductiveBlockWF E₀ (Metalean.Nat.block (ζ := ζ₀)) ∧
     EnvWF (E₀.snoc (.inductive (Metalean.Nat.block (ζ := ζ₀)))) ∧
     Entry.SetSupported E₀ (.inductive (Metalean.Nat.block (ζ := ζ₀))) :=
-  nat_block_admit_and_setSupported E₀ hE₀
+  ⟨nat_inductiveBlockWF E₀,
+   envWF_snoc_inductive_of_famAx hE₀ _ (nat_inductiveBlockWF E₀),
+   setSupported_of_ordinary (nat_setSmall E₀)⟩
 
 theorem bool_concrete_admit_setSupported {ζ₀ : Sigs} (E₀ : Env ζ₀) (hE₀ : EnvWF E₀) :
     InductiveBlockWF E₀ (Metalean.Bool.block (ζ := ζ₀)) ∧
     EnvWF (E₀.snoc (.inductive (Metalean.Bool.block (ζ := ζ₀)))) ∧
     Entry.SetSupported E₀ (.inductive (Metalean.Bool.block (ζ := ζ₀))) :=
-  bool_block_admit_and_setSupported E₀ hE₀
+  ⟨bool_inductiveBlockWF E₀,
+   envWF_snoc_inductive_of_famAx hE₀ _ (bool_inductiveBlockWF E₀),
+   setSupported_of_ordinary (bool_setSmall E₀)⟩
 
 /-- Concrete `Eq.{u} (α : Sort u) (a : α) : α → Prop` admission and `SetSupported` witness. -/
 theorem eq_concrete_admit_setSupported {ζ₀ : Sigs} (E₀ : Env ζ₀) (hE₀ : EnvWF E₀) :
@@ -245,7 +250,7 @@ theorem treeBlock_nestedSupported :
   · intro ⟨s, hs⟩ ⟨c, hc⟩ ⟨r, hr⟩ ⟨a, ha⟩ _ ⟨q, hq⟩
     match s, hs, c, hc, r, hr, a, ha, q, hq with
     | 0, _, 0, _, 0, _, 0, _, 0, _ =>
-      exact ⟨⟨funext fun x => Fin.elim0 x, fun p => Fin.elim0 p⟩, fun i => Fin.elim0 i⟩
+      exact .of_selfUniform ⟨⟨funext fun x => Fin.elim0 x, fun p => Fin.elim0 p⟩, fun i => Fin.elim0 i⟩
   · let st0 : NestedState E₀ I := NestedState.ofAux I ⟨0, by decide⟩
     let S : Fin 1 → NestedState E₀ I := fun _ => st0
     let hpt0 : ∀ q, DefeqNoRec E₀ I (I.params.map (.step .refl)) (st0.params q) (st0.params q)
@@ -270,7 +275,8 @@ theorem treeBlock_nestedSupported :
                   targetNoHere := fun i => Fin.elim0 i
                   recTeleNoHere := fun r => Fin.elim0 r
                   recIdxNoHere := fun r => Fin.elim0 r
-                  recTarget := fun r => Fin.elim0 r }
+                  recTargetIdx := fun r => Fin.elim0 r
+                  recTargetMatch := fun r => Fin.elim0 r }
               | 1, _ =>
                 { isChild := fun _ => true
                   ordNonChild := fun ⟨f, hf⟩ h => by cases h
@@ -303,8 +309,9 @@ theorem treeBlock_nestedSupported :
                   targetNoHere := fun i => Fin.elim0 i
                   recTeleNoHere := fun ⟨r, hr⟩ j => match r, hr with | 0, _ => Fin.elim0 j
                   recIdxNoHere := fun ⟨r, hr⟩ i => match r, hr with | 0, _ => Fin.elim0 i
-                  recTarget := fun ⟨r, hr⟩ => match r, hr with
-                    | 0, _ => ⟨⟨0, by decide⟩, StateEqNoRec.of_eq rfl hpt0⟩ } }
+                  recTargetIdx := fun ⟨r, hr⟩ => match r, hr with | 0, _ => ⟨0, by decide⟩
+                  recTargetMatch := fun ⟨r, hr⟩ => match r, hr with
+                    | 0, _ => StateEqNoRec.of_eq rfl hpt0 } }
     · match a, ha with | 0, _ => exact StateEqNoRec.of_eq rfl hpt0
 
 /-- Concrete nested `Tree : Type | node : List Tree → Tree` admission, `SetSupported`,
