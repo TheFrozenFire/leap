@@ -22,4 +22,11 @@ def ArcBaseGetMutLaw : Prop :=
 
 theorem ArcGetMutLaw.base (h : ArcGetMutLaw) : ArcBaseGetMutLaw := fun x o back hg => h x o back hg
 
+/-- The contract holds of the extracted model: `Arc::get_mut` hands out the contents and writes back what it is
+given. -/
+theorem arcGetMutLaw : ArcGetMutLaw := by
+  intro T x o back h
+  cases Result.ok_injective h
+  exact .inr ⟨rfl, fun _ => rfl⟩
+
 end Layered.Check
