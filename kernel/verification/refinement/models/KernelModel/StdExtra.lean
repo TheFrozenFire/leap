@@ -939,16 +939,21 @@ def TupleVUT.Insts.CoreCmpPartialOrdTupleVUT.ge
     | some .eq => poT.ge a.2.2 b.2.2
     | some .gt => ok true
     | _ => ok false
+  | some .gt => ok true
+  | _ => ok false
 
 @[rust_fun "core::tuple::{core::cmp::Ord<(@W, @V, @U, @T)>}::cmp"]
 def TupleWVUT.Insts.CoreCmpOrd.cmp
     {W V U T : Type _} (ordW : core.cmp.Ord W) (ordV : core.cmp.Ord V) (ordU : core.cmp.Ord U)
     (ordT : core.cmp.Ord T) (a b : W × V × U × T) : Result Ordering := do
-  match ← ordW.cmp a.1 b.1 with
+  let first ← ordW.cmp a.1 b.1
+  match first with
   | .eq =>
-    match ← ordV.cmp a.2.1 b.2.1 with
+    let second ← ordV.cmp a.2.1 b.2.1
+    match second with
     | .eq =>
-      match ← ordU.cmp a.2.2.1 b.2.2.1 with
+      let third ← ordU.cmp a.2.2.1 b.2.2.1
+      match third with
       | .eq => ordT.cmp a.2.2.2 b.2.2.2
       | o => ok o
     | o => ok o
@@ -958,11 +963,14 @@ def TupleWVUT.Insts.CoreCmpOrd.cmp
 def TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT.partial_cmp
     {W V U T : Type _} (poW : core.cmp.PartialOrd W W) (poV : core.cmp.PartialOrd V V)
     (poU : core.cmp.PartialOrd U U) (poT : core.cmp.PartialOrd T T) (a b : W × V × U × T) : Result (Option Ordering) := do
-  match ← poW.partial_cmp a.1 b.1 with
+  let first ← poW.partial_cmp a.1 b.1
+  match first with
   | some .eq =>
-    match ← poV.partial_cmp a.2.1 b.2.1 with
+    let second ← poV.partial_cmp a.2.1 b.2.1
+    match second with
     | some .eq =>
-      match ← poU.partial_cmp a.2.2.1 b.2.2.1 with
+      let third ← poU.partial_cmp a.2.2.1 b.2.2.1
+      match third with
       | some .eq => poT.partial_cmp a.2.2.2 b.2.2.2
       | o => ok o
     | o => ok o
@@ -973,11 +981,14 @@ def TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT.partial_cmp
 def TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT.lt
     {W V U T : Type _} (poW : core.cmp.PartialOrd W W) (poV : core.cmp.PartialOrd V V)
     (poU : core.cmp.PartialOrd U U) (poT : core.cmp.PartialOrd T T) (a b : W × V × U × T) : Result Bool := do
-  match ← poW.partial_cmp a.1 b.1 with
+  let first ← poW.partial_cmp a.1 b.1
+  match first with
   | some .eq =>
-    match ← poV.partial_cmp a.2.1 b.2.1 with
+    let second ← poV.partial_cmp a.2.1 b.2.1
+    match second with
     | some .eq =>
-      match ← poU.partial_cmp a.2.2.1 b.2.2.1 with
+      let third ← poU.partial_cmp a.2.2.1 b.2.2.1
+      match third with
       | some .eq => poT.lt a.2.2.2 b.2.2.2
       | some .lt => ok true
       | _ => ok false
@@ -991,11 +1002,14 @@ def TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT.lt
 def TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT.le
     {W V U T : Type _} (poW : core.cmp.PartialOrd W W) (poV : core.cmp.PartialOrd V V)
     (poU : core.cmp.PartialOrd U U) (poT : core.cmp.PartialOrd T T) (a b : W × V × U × T) : Result Bool := do
-  match ← poW.partial_cmp a.1 b.1 with
+  let first ← poW.partial_cmp a.1 b.1
+  match first with
   | some .eq =>
-    match ← poV.partial_cmp a.2.1 b.2.1 with
+    let second ← poV.partial_cmp a.2.1 b.2.1
+    match second with
     | some .eq =>
-      match ← poU.partial_cmp a.2.2.1 b.2.2.1 with
+      let third ← poU.partial_cmp a.2.2.1 b.2.2.1
+      match third with
       | some .eq => poT.le a.2.2.2 b.2.2.2
       | some .lt => ok true
       | _ => ok false
@@ -1009,11 +1023,14 @@ def TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT.le
 def TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT.gt
     {W V U T : Type _} (poW : core.cmp.PartialOrd W W) (poV : core.cmp.PartialOrd V V)
     (poU : core.cmp.PartialOrd U U) (poT : core.cmp.PartialOrd T T) (a b : W × V × U × T) : Result Bool := do
-  match ← poW.partial_cmp a.1 b.1 with
+  let first ← poW.partial_cmp a.1 b.1
+  match first with
   | some .eq =>
-    match ← poV.partial_cmp a.2.1 b.2.1 with
+    let second ← poV.partial_cmp a.2.1 b.2.1
+    match second with
     | some .eq =>
-      match ← poU.partial_cmp a.2.2.1 b.2.2.1 with
+      let third ← poU.partial_cmp a.2.2.1 b.2.2.1
+      match third with
       | some .eq => poT.gt a.2.2.2 b.2.2.2
       | some .gt => ok true
       | _ => ok false
@@ -1027,17 +1044,18 @@ def TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT.gt
 def TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT.ge
     {W V U T : Type _} (poW : core.cmp.PartialOrd W W) (poV : core.cmp.PartialOrd V V)
     (poU : core.cmp.PartialOrd U U) (poT : core.cmp.PartialOrd T T) (a b : W × V × U × T) : Result Bool := do
-  match ← poW.partial_cmp a.1 b.1 with
+  let first ← poW.partial_cmp a.1 b.1
+  match first with
   | some .eq =>
-    match ← poV.partial_cmp a.2.1 b.2.1 with
+    let second ← poV.partial_cmp a.2.1 b.2.1
+    match second with
     | some .eq =>
-      match ← poU.partial_cmp a.2.2.1 b.2.2.1 with
+      let third ← poU.partial_cmp a.2.2.1 b.2.2.1
+      match third with
       | some .eq => poT.ge a.2.2.2 b.2.2.2
       | some .gt => ok true
       | _ => ok false
     | some .gt => ok true
     | _ => ok false
-  | some .gt => ok true
-  | _ => ok false
   | some .gt => ok true
   | _ => ok false
