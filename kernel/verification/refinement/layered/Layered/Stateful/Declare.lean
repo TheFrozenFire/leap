@@ -330,7 +330,7 @@ theorem quotient_check_eq_sim {s : parse.Input} {rows : U32 → Option env.Decl}
     (hinfoTy : DenotesTerm { s with t := ck.en.t } eqInfo.ty eqTy)
     (hctorTy : DenotesTerm { s with t := ck.en.t } eqCtor.ty eqCtorTy)
     (hctorPs : List.Forall₂ (DenotesName s) eqCtor.params.val eqCtorPs)
-    (hctorLevels : TermLevelsIn eqCtorPs eqCtorTy)
+    (hctorLevels : eqCtorTy.LevelsIn eqCtorPs)
     (hcall : quotient.check_eq ck eq eu eqInfo eqCtor = .ok (r, ck')) :
     EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
     (r = .Ok () →
