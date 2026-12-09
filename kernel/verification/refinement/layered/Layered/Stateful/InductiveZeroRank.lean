@@ -378,17 +378,17 @@ theorem zero_rank_param_locals_terms_frame {ck ck' : check.Checker}
   sorry
 
 /-- `Nested.new_template`: opens container parameter locals under name-blind `TermsPhysOK` +
-`StoreStrIn` with `local_names = some U32.MAX`, mutating only `s.t` and `checks`. -/
+`StoreTermsIn` with `local_names = some U32.MAX`, mutating only `s.t` and `checks`. -/
 theorem nested_new_template_terms_frame {s s' : parse.Input} {checks checks' : nbe.Store}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {skip : alloc.vec.Vec U32}
     {r : core.result.Result inductive.Nested (error_ast.Error error.Diagnostic)}
-    (ht : TermsPhysOK s.t) (hstr : StoreStrIn checks s.t.scope)
+    (ht : TermsPhysOK s.t) (hstr : StoreTermsIn checks s.t.scope)
     (hinds : ∀ ind ∈ inds.val, IndHandlesIn s.t ind)
     (hctors : ∀ c ∈ ctors.val, CtorHandlesIn s.t c)
     (hcall : inductive.Nested.new_template s checks inds ctors skip = .ok (r, s', checks')) :
     s' = { s with t := s'.t } ∧
-    TermsPhysOK s'.t ∧ TermsPrefix s.t s'.t ∧ StoreStrIn checks' s'.t.scope ∧
+    TermsPhysOK s'.t ∧ TermsPrefix s.t s'.t ∧ StoreTermsIn checks' s'.t.scope ∧
     ∀ tmpl, r = .Ok tmpl →
       NestedTermsWF tmpl s'.t ∧
       tmpl.local_names = some core.num.U32.MAX ∧

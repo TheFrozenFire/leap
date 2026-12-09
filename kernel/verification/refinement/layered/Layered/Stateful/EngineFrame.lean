@@ -30,11 +30,29 @@ namespace Layered.Stateful
 
 /-! ### Pure physical `Store`, `Engine`, `Error`, and `Failure` predicates (`stateful-layer-frame.md` §3.1) -/
 
-/-- Name-blind string-handle bound on `nbe::Store`: every `Val::Str(e)` pushed into `s.vals` is
-a valid handle into the term store `sc`. -/
-def StoreStrIn (s : nbe.Store) (sc : scope_backend.Storage) : Prop :=
-  ∀ (i : Nat) (slot : nbe.Slot) (e : U32),
-    s.vals.val[i]? = some slot → slot.val = .Str e → e.val < termLen sc
+/-- Every term handle a value holds (a string literal, a closure's domain and body, a typed
+lambda's body) is below `N`. -/
+def ValTermsIn (N : Nat) : nbe.Val → Prop
+  | .Str e => e.val < N
+  | .Lam d _ b => d.val < N ∧ b.val < N
+  | .Pi d _ b => d.val < N ∧ b.val < N
+  | .LamType _ _ b => b.val < N
+  | _ => True
+
+theorem ValTermsIn.mono {N N' : Nat} {v : nbe.Val} (h : ValTermsIn N v) (hle : N ≤ N') :
+    ValTermsIn N' v := by
+  cases v <;> simp only [ValTermsIn] at h ⊢ <;> first | trivial | omega
+
+/-- Name-blind term-handle bound on `nbe::Store`: every term handle held by a value slot or by a
+local's value is a valid handle into the term store `sc`. -/
+def StoreTermsIn (s : nbe.Store) (sc : scope_backend.Storage) : Prop :=
+  (∀ (i : Nat) (slot : nbe.Slot), s.vals.val[i]? = some slot → ValTermsIn (termLen sc) slot.val) ∧
+  (∀ (i : Nat) (li : nbe.LocalInfo), s.locals.val[i]? = some li →
+    ∀ v, li.value = some v → v.val < termLen sc)
+
+theorem StoreTermsIn.mono {s : nbe.Store} {sc sc' : scope_backend.Storage} (h : StoreTermsIn s sc)
+    (hle : termLen sc ≤ termLen sc') : StoreTermsIn s sc' :=
+  ⟨fun i slot hi => (h.1 i slot hi).mono hle, fun i li hi v hv => by have := h.2 i li hi v hv; omega⟩
 
 /-- Name-boundedness half of `StorePhysOK`: every `Name` handle inside `s.u.levels` or `s.vals`'s
 `Head::{Const, Proj}` is interned in `names`. -/
@@ -46,10 +64,10 @@ structure StoreNamesOK (s : nbe.Store)
     | _ => True
 
 /-- Pure physical invariant of an `nbe::Store` relative to `(sc, names)`.
-Factors into the name-blind handle bound `StoreStrIn` and the name bound `StoreNamesOK`. -/
+Factors into the name-blind handle bound `StoreTermsIn` and the name bound `StoreNamesOK`. -/
 structure StorePhysOK (s : nbe.Store) (sc : scope_backend.Storage)
     (names : verified_arena.Arena (alloc.sync.Arc Str)) : Prop where
-  strIn : StoreStrIn s sc
+  termsIn : StoreTermsIn s sc
   names : StoreNamesOK s names
 
 /-- Every resolved `Option Name` inside a `nbe::Known` is below `arenaLen names`. -/
@@ -157,7 +175,7 @@ name ids in `input.t` until `input.t.rewind(t_cp)`) can run `Checker` methods wi
 `TermNamesIn`. -/
 structure EngineTermsPhysOK (en : nbe.Engine) : Prop where
   terms    : TermsPhysOK en.t
-  storeStr : StoreStrIn en.s en.t.scope
+  storeTerms : StoreTermsIn en.s en.t.scope
   locals   : LocalsIn en.locals en.t.scope
   frozen   : en.packed.val <+: arenaVals en.t.scope.packed ∧
              en.extra.val <+: arenaVals en.t.scope.extra
@@ -303,9 +321,8 @@ theorem FailureExprPhysOK.mono {f : nbe.Failure} {sc sc' : scope_backend.Storage
 theorem EngineTermsPhysOK.withTerms {en : nbe.Engine} {t' : term.Terms} (hp : EngineTermsPhysOK en)
     (ht' : TermsPhysOK t') (hpre : TermsPrefix en.t t') : EngineTermsPhysOK { en with t := t' } := by
   have hle := termLen_le_of_prefix hp.terms.store.terms.store ht'.store.terms.store hpre
-  refine ⟨ht', fun i slot e hi hs => ?_, fun q hq => ?_, ⟨hp.frozen.1.trans hpre.packed,
+  refine ⟨ht', hp.storeTerms.mono hle, fun q hq => ?_, ⟨hp.frozen.1.trans hpre.packed,
     hp.frozen.2.trans hpre.extra⟩, fun f hf => (hp.failureExpr f hf).mono hle⟩
-  · have := hp.storeStr i slot e hi hs; simp only; omega
   · obtain ⟨h1, h2⟩ := hp.locals q hq
     exact ⟨by simp only; omega, fun v hv => by have := h2 v hv; simp only; omega⟩
 
@@ -422,7 +439,7 @@ theorem quote_terms_phys_frame {en en' : nbe.Engine} {v : nbe.V}
   sorry
 
 /-- Step 3 (full): `Engine.quote` preserves `EnginePhysOK`, `TermsPrefix`, and `FailurePhysOK` on `Err`.
-Proof idea: mutual recursion over `quote` using `export_level_phys_frame`, `StoreStrIn`,
+Proof idea: mutual recursion over `quote` using `export_level_phys_frame`, `StoreTermsIn`,
 `StoreNamesOK.valNames`, and `terms_{node,constant,app}_phys_frame`. -/
 theorem quote_phys_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine} {v : nbe.V}
     {r : core.result.Result U32 nbe.Fail} (hp : EnginePhysOK rows en)
@@ -432,7 +449,7 @@ theorem quote_phys_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine} 
   sorry
 
 /-- Step 1 (name-blind half): core evaluator calls preserve `EngineTermsPhysOK` (`en'.t = en.t`,
-`StoreStrIn`, and `FailureExprPhysOK` on `Err`) with zero `TermNamesIn`/`EnvOK`/`StoreInv` premises. -/
+`StoreTermsIn`, and `FailureExprPhysOK` on `Err`) with zero `TermNamesIn`/`EnvOK`/`StoreInv` premises. -/
 theorem engine_eval_terms_phys_frame {en en' : nbe.Engine}
     {envId : nbe.EnvId} {e : U32} {r : core.result.Result nbe.V nbe.Fail}
     (hp : EngineTermsPhysOK en) (he : e.val < termLen en.t.scope)
@@ -681,12 +698,12 @@ theorem engine_types_agree_phys_frame {rows : U32 → Option env.Decl} {en en' :
   sorry
 
 /-- Name-blind `Checker.with_safety`: establishes `EngineTermsPhysOK` from `TermsPhysOK` and
-`StoreStrIn` alone (zero `TermNamesIn` premise — used by `Nested::new_template` inside
+`StoreTermsIn` alone (zero `TermNamesIn` premise — used by `Nested::new_template` inside
 `check_zero_rank_inner`). -/
 theorem checker_with_safety_terms_phys_ok {t : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {st : nbe.Store} {params : alloc.vec.Vec U32}
     {u : Bool} {ck : check.Checker}
-    (ht : TermsPhysOK t) (hst : StoreStrIn st t.scope)
+    (ht : TermsPhysOK t) (hst : StoreTermsIn st t.scope)
     (hcall : check.Checker.with_safety t ev ctx st params u = .ok ck) :
     EngineTermsPhysOK ck.en ∧ ck.en.t = t ∧ ck.en.env = ev := by
   sorry
@@ -809,7 +826,7 @@ theorem error_import_phys_frame {t t' : term.Terms}
 
 /-- `native::authorized` builds schema terms on a temporary checkpoint of `t` and rewinds back to
 the exact pre-call arena lengths, preserving `TermsPhysOK`, `TermNamesIn`, and exact `arenaVals`
-(so caller `StoreStrIn` survives intact). -/
+(so caller `StoreTermsIn` survives intact). -/
 theorem native_authorized_phys_frame {rows : U32 → Option env.Decl}
     {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {vs vs' : NativeVerdicts} {n : U32} {b : Bool}
@@ -822,7 +839,7 @@ theorem native_authorized_phys_frame {rows : U32 → Option env.Decl}
     arenaVals t'.u.levels = arenaVals t.u.levels := by
   sorry
 
-/-! ### Step 7: `StorePhysOK` / `StoreStrIn` lifecycle and `Engine::new` establishment -/
+/-! ### Step 7: `StorePhysOK` / `StoreTermsIn` lifecycle and `Engine::new` establishment -/
 
 section StoreLifecycle
 open Leap.Refinement.Fixpoint Layered.Nbe Layered.Nbe.Physical
@@ -830,25 +847,28 @@ open Leap.Refinement.Fixpoint Layered.Nbe Layered.Nbe.Physical
 /-- `StorePhysOK` reads only the value slots and the level arena. -/
 private theorem storePhysOK_congr {st st' : nbe.Store} {sc : scope_backend.Storage}
     {names : verified_arena.Arena (alloc.sync.Arc Str)}
-    (hv : st'.vals = st.vals) (hu : st'.u = st.u) (h : StorePhysOK st sc names) :
-    StorePhysOK st' sc names := by
-  obtain ⟨h1, ⟨h2, h3⟩⟩ := h
-  refine ⟨fun i slot e hi hs => h1 i slot e (by rw [← hv]; exact hi) hs,
+    (hv : st'.vals = st.vals) (hu : st'.u = st.u) (hl : st'.locals = st.locals)
+    (h : StorePhysOK st sc names) : StorePhysOK st' sc names := by
+  obtain ⟨⟨h1, h1'⟩, ⟨h2, h3⟩⟩ := h
+  refine ⟨⟨fun i slot hi => h1 i slot (by rw [← hv]; exact hi),
+      fun i li hi => h1' i li (by rw [← hl]; exact hi)⟩,
     ⟨fun i u hu' => h2 i u (by rw [← hu]; exact hu'), fun i slot hi => h3 i slot (by rw [← hv]; exact hi)⟩⟩
 
 /-- A store holding only the unused slot and `.Zero` levels satisfies `StorePhysOK`. -/
 private theorem storePhysOK_fresh {st : nbe.Store} {sc : scope_backend.Storage}
     {names : verified_arena.Arena (alloc.sync.Arc Str)}
     (hv : st.vals.val = [{ val := nbe.Val.Unused, whnf_or_domain := nbe.NONE, red := nbe.NONE }])
-    (hl : ∀ i nd, arenaCell st.u.levels i = some nd → nd = .Zero) : StorePhysOK st sc names := by
+    (hl : ∀ i nd, arenaCell st.u.levels i = some nd → nd = .Zero) (hloc : st.locals.val = []) :
+    StorePhysOK st sc names := by
   have hslot : ∀ (i : Nat) (slot : nbe.Slot), st.vals.val[i]? = some slot → slot.val = .Unused := by
     intro i slot h
     rw [hv] at h
     rcases i with _ | i
     · cases h; rfl
     · simp at h
-  refine ⟨fun i slot e h hs => ?_, ⟨fun i u hu => ?_, fun i slot h => ?_⟩⟩
-  · rw [hslot i slot h] at hs; cases hs
+  refine ⟨⟨fun i slot h => ?_, fun i li h => ?_⟩, ⟨fun i u hu => ?_, fun i slot h => ?_⟩⟩
+  · simp only [hslot i slot h, ValTermsIn]
+  · rw [hloc] at h; simp at h
   · rw [hl i u hu]; trivial
   · simp only [hslot i slot h]
 
@@ -863,13 +883,15 @@ private theorem vec_push_val_ef {α : Type} {v v' : alloc.vec.Vec α} {x : α}
 /-- `Store::clear` leaves only the unused value slot and the default level arena. -/
 private theorem store_clear_fresh {s s' : nbe.Store} (h : nbe.Store.clear s = .ok s') :
     s'.vals.val = [{ val := nbe.Val.Unused, whnf_or_domain := nbe.NONE, red := nbe.NONE }] ∧
-    ∀ i nd, arenaCell s'.u.levels i = some nd → nd = .Zero := by
+    (∀ i nd, arenaCell s'.u.levels i = some nd → nd = .Zero) ∧ s'.locals.val = [] := by
   unfold nbe.Store.clear at h
   obtain ⟨u, hu, h⟩ := bind_eq_ok h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨vals, hvals, h⟩ := bind_eq_ok h
-  iterate 55 obtain ⟨_, _, h⟩ := bind_eq_ok h
+  iterate 17 obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨locs, hlocs, h⟩ := bind_eq_ok h
+  iterate 37 obtain ⟨_, _, h⟩ := bind_eq_ok h
   rcases s.last_scope with ⟨_, _, _, _⟩
   dsimp only at h
   unfold nbe.Store.init at h
@@ -882,11 +904,15 @@ private theorem store_clear_fresh {s s' : nbe.Store} (h : nbe.Store.clear s = .o
     unfold alloc.vec.Vec.clear at hvals
     cases Result.ok_injective hvals
     rfl
-  refine ⟨?_, (universes_default_spec hu).2⟩
+  have hl0 : locs.val = [] := by
+    unfold alloc.vec.Vec.clear at hlocs
+    cases Result.ok_injective hlocs
+    rfl
+  refine ⟨?_, (universes_default_spec hu).2, hl0⟩
   rw [vec_push_val_ef hv, hv0]
   rfl
 
-/-- `Store::default` satisfies `StorePhysOK` (hence `StoreStrIn` and `StoreNamesOK`) for any
+/-- `Store::default` satisfies `StorePhysOK` (hence `StoreTermsIn` and `StoreNamesOK`) for any
 term store and `names` arena. -/
 theorem storePhysOK_default {st : nbe.Store}
     {sc : scope_backend.Storage}
@@ -894,6 +920,7 @@ theorem storePhysOK_default {st : nbe.Store}
     (hcall : nbe.Store.Insts.CoreDefaultDefault.default = .ok st) :
     StorePhysOK st sc names := by
   exact storePhysOK_fresh (store_default_spec hcall).1.vals (store_default_levels_spec hcall).2
+    (store_default_spec hcall).1.locals
 
 private theorem arenaLen_le_of_prefix_ef {α : Type} {a b : verified_arena.Arena α}
     (hwa : InMemoryArenaWF a) (hwb : InMemoryArenaWF b)
@@ -904,15 +931,12 @@ private theorem arenaLen_le_of_prefix_ef {α : Type} {a b : verified_arena.Arena
   simp only [arenaLen, hwa.baseLen, hwb.baseLen]
   omega
 
-/-- `StoreStrIn` is preserved when the term store grows (name-blind monotonicity). -/
-theorem storeStrIn_mono {st : nbe.Store} {t₀ t : term.Terms}
+/-- `StoreTermsIn` is preserved when the term store grows (name-blind monotonicity). -/
+theorem storeTermsIn_mono {st : nbe.Store} {t₀ t : term.Terms}
     (hw₀ : TermStoreWF t₀.scope) (hw : TermStoreWF t.scope)
-    (hs : StoreStrIn st t₀.scope) (ht : TermsPrefix t₀ t) :
-    StoreStrIn st t.scope := by
-  have hle : termLen t₀.scope ≤ termLen t.scope := arenaLen_le_of_prefix_ef hw₀.packed hw.packed ht.packed
-  intro i slot e hi hv
-  have := hs i slot e hi hv
-  omega
+    (hs : StoreTermsIn st t₀.scope) (ht : TermsPrefix t₀ t) :
+    StoreTermsIn st t.scope :=
+  hs.mono (arenaLen_le_of_prefix_ef hw₀.packed hw.packed ht.packed)
 
 /-- `StorePhysOK` is preserved when the term store and `names` grow. -/
 theorem storePhysOK_mono {st : nbe.Store} {t₀ t : term.Terms} {e₀ e : env.Environment}
@@ -922,7 +946,7 @@ theorem storePhysOK_mono {st : nbe.Store} {t₀ t : term.Terms} {e₀ e : env.En
     (ht : TermsPrefix t₀ t) (hn : NamesPrefix e₀ e) :
     StorePhysOK st t.scope e.names := by
   have hle := arenaLen_le_of_prefix_ef hnw₀ hnw hn.1
-  refine ⟨storeStrIn_mono hw₀ hw hs.strIn ht, ⟨fun i u hu => ?_, fun i slot hi => ?_⟩⟩
+  refine ⟨storeTermsIn_mono hw₀ hw hs.termsIn ht, ⟨fun i u hu => ?_, fun i slot hi => ?_⟩⟩
   · have h := hs.names.lvlNames i u hu
     cases u <;> simp only [UnivNamesIn] at h ⊢ <;> omega
   · have h := hs.names.valNames i slot hi
@@ -939,8 +963,8 @@ theorem storePhysOK_clear {st st' : nbe.Store}
     {names : verified_arena.Arena (alloc.sync.Arc Str)}
     (hcall : nbe.Store.clear st = .ok st') :
     StorePhysOK st' sc names := by
-  obtain ⟨hv, hl⟩ := store_clear_fresh hcall
-  exact storePhysOK_fresh hv hl
+  obtain ⟨hv, hl, hloc⟩ := store_clear_fresh hcall
+  exact storePhysOK_fresh hv hl hloc
 
 /-- `Store::release_values` keeps only `native`/`signatures`/`generation`/`verdict_known`, establishing `StorePhysOK`. -/
 theorem storePhysOK_release_values {st st' : nbe.Store}
@@ -953,7 +977,7 @@ theorem storePhysOK_release_values {st st' : nbe.Store}
   obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
   obtain ⟨s1, hs1, hcall⟩ := bind_eq_ok hcall
   cases Result.ok_injective hcall
-  exact storePhysOK_congr (st := s1) rfl rfl (storePhysOK_default hs1)
+  exact storePhysOK_congr (st := s1) rfl rfl rfl (storePhysOK_default hs1)
 
 /-- `Store::reset_keeping_verdicts` resets value/level arenas while preserving verdicts, establishing `StorePhysOK`. -/
 theorem storePhysOK_reset_keeping_verdicts {st st' : nbe.Store}
@@ -965,7 +989,7 @@ theorem storePhysOK_reset_keeping_verdicts {st st' : nbe.Store}
   obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
   obtain ⟨s1, hs1, hcall⟩ := bind_eq_ok hcall
   cases Result.ok_injective hcall
-  exact storePhysOK_congr (st := s1) rfl rfl (storePhysOK_default hs1)
+  exact storePhysOK_congr (st := s1) rfl rfl rfl (storePhysOK_default hs1)
 
 /-- `Store::with_verdicts` builds a fresh store with empty value/level arenas, establishing `StorePhysOK`. -/
 theorem storePhysOK_with_verdicts {known : nbe.Known}
@@ -978,7 +1002,7 @@ theorem storePhysOK_with_verdicts {known : nbe.Known}
   unfold nbe.Store.with_verdicts at hcall
   obtain ⟨s1, hs1, hcall⟩ := bind_eq_ok hcall
   cases Result.ok_injective hcall
-  exact storePhysOK_congr (st := s1) rfl rfl (storePhysOK_default hs1)
+  exact storePhysOK_congr (st := s1) rfl rfl rfl (storePhysOK_default hs1)
 
 /-- `Store::for_context` preserves `StorePhysOK` on both the generation-hit (reused values) and
 generation-miss (fresh store keeping verdicts) branches. -/
@@ -995,8 +1019,8 @@ theorem storePhysOK_for_context {st st' : nbe.Store} {ctx : synthetic.Context}
     · by_cases hgc : g = ctx.generation
       · rw [hsame (.inr (by rw [hg, hgc]))]; exact hs
       · obtain ⟨fresh, hf, rfl⟩ := hreset g hg hgc
-        exact storePhysOK_congr (st := fresh) rfl rfl (storePhysOK_default hf)
-  exact storePhysOK_congr (st := base) rfl rfl hbase
+        exact storePhysOK_congr (st := fresh) rfl rfl rfl (storePhysOK_default hf)
+  exact storePhysOK_congr (st := base) rfl rfl rfl hbase
 
 /-- The fields of a fresh engine that the physical invariants read. -/
 private theorem engine_new_fields {t : term.Terms} {frozen : Option term.Frozen}
@@ -1004,7 +1028,7 @@ private theorem engine_new_fields {t : term.Terms} {frozen : Option term.Frozen}
     {params : alloc.vec.Vec U32} {u p : Bool} {en : nbe.Engine}
     (hcall : nbe.Engine.new t frozen ev ctx st params u p = .ok en) :
     en.t = t ∧ en.env = ev ∧ en.context = ctx ∧ en.params = params ∧ en.s.vals = st.vals ∧
-      en.s.u = st.u ∧ en.locals.val = [] ∧ en.failure = none ∧
+      en.s.u = st.u ∧ en.s.locals = st.locals ∧ en.locals.val = [] ∧ en.failure = none ∧
       nbe.Known.new ev ctx = .ok en.known ∧
       (frozen = none → en.packed.val = [] ∧ en.extra.val = []) ∧
       (∀ fz, frozen = some fz →
@@ -1013,12 +1037,13 @@ private theorem engine_new_fields {t : term.Terms} {frozen : Option term.Frozen}
   unfold nbe.Engine.new at hcall
   obtain ⟨s1, hs1, hcall⟩ := bind_eq_ok hcall
   obtain ⟨⟨frozen1, env2, context1, s2, scope1⟩, hfr, hk⟩ := bind_eq_ok hcall
-  have hfs : frozen1 = frozen ∧ env2 = ev ∧ context1 = ctx ∧ s2.vals = st.vals ∧ s2.u = st.u := by
+  have hfs : frozen1 = frozen ∧ env2 = ev ∧ context1 = ctx ∧ s2.vals = st.vals ∧ s2.u = st.u ∧
+      s2.locals = st.locals := by
     cases s1 with
     | inl _ =>
       iterate 8 obtain ⟨_, _, hfr⟩ := bind_eq_ok hfr
       cases Result.ok_injective hfr
-      exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+      exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
     | inr t1 =>
       cases Result.ok_injective hfr
       split at hs1
@@ -1037,12 +1062,12 @@ private theorem engine_new_fields {t : term.Terms} {frozen : Option term.Frozen}
               · obtain ⟨b2, _, hs3'⟩ := bind_eq_ok hs3'
                 split at hs3'
                 · cases Result.ok_injective hs3'
-                  exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+                  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
                 · cases Result.ok_injective hs3'
               · cases Result.ok_injective hs3'
           · cases Result.ok_injective hs2'
       · cases Result.ok_injective hs1
-  obtain ⟨hf1, he2, hc2, hv2, hu2⟩ := hfs
+  obtain ⟨hf1, he2, hc2, hv2, hu2, hl2⟩ := hfs
   obtain ⟨known, hknown, hk⟩ := bind_eq_ok hk
   obtain ⟨s3, hs3, hk⟩ := bind_eq_ok hk
   obtain ⟨s4, hs4, hk⟩ := bind_eq_ok hk
@@ -1052,16 +1077,16 @@ private theorem engine_new_fields {t : term.Terms} {frozen : Option term.Frozen}
   iterate 8 obtain ⟨_, _, hk⟩ := bind_eq_ok hk
   cases Result.ok_injective hk
   subst hf1 he2 hc2
-  have hs3' : s3.vals = s2.vals ∧ s3.u = s2.u := by
+  have hs3' : s3.vals = s2.vals ∧ s3.u = s2.u ∧ s3.locals = s2.locals := by
     rw [keep_verdicts_for_spec] at hs3
     split at hs3
-    · cases Result.ok_injective hs3; exact ⟨rfl, rfl⟩
+    · cases Result.ok_injective hs3; exact ⟨rfl, rfl, rfl⟩
     · obtain ⟨_, _, hs3⟩ := bind_eq_ok hs3
-      cases Result.ok_injective hs3; exact ⟨rfl, rfl⟩
+      cases Result.ok_injective hs3; exact ⟨rfl, rfl, rfl⟩
   simp only [lift] at hs4 hs6
   cases Result.ok_injective hs4
   cases Result.ok_injective hs6
-  refine ⟨rfl, rfl, rfl, rfl, hs3'.1.trans hv2, hs3'.2.trans hu2, rfl, rfl, hknown, ?_, ?_⟩
+  refine ⟨rfl, rfl, rfl, rfl, hs3'.1.trans hv2, hs3'.2.1.trans hu2, hs3'.2.2.trans hl2, rfl, rfl, hknown, ?_, ?_⟩
   · rintro rfl
     simp only [core.option.Option.map_or] at hs5 hs7
     cases Result.ok_injective hs5
@@ -1094,19 +1119,21 @@ private theorem frozen_prefix {t₀ t : term.Terms} {fz : term.Frozen}
   cases Result.ok_injective ha1
   exact ⟨(List.prefix_append _ _).trans hpre.packed, (List.prefix_append _ _).trans hpre.extra⟩
 
-/-- Name-blind `Engine::new`: establishes `EngineTermsPhysOK` from `TermsPhysOK` and `StoreStrIn`
+/-- Name-blind `Engine::new`: establishes `EngineTermsPhysOK` from `TermsPhysOK` and `StoreTermsIn`
 alone (zero `TermNamesIn` premise). -/
 theorem engine_new_terms_phys_ok {t : term.Terms}
     {frozen : Option term.Frozen}
     {ev : env.Environment} {ctx : synthetic.Context} {st : nbe.Store}
     {params : alloc.vec.Vec U32} {u p : Bool} {en : nbe.Engine}
-    (ht : TermsPhysOK t) (hst : StoreStrIn st t.scope)
+    (ht : TermsPhysOK t) (hst : StoreTermsIn st t.scope)
     (hfz : ∀ fz, frozen = some fz → ∃ t₀, TermsPrefix t₀ t ∧ term.Terms.frozen t₀ = .ok fz)
     (hcall : nbe.Engine.new t frozen ev ctx st params u p = .ok en) :
     EngineTermsPhysOK en := by
-  obtain ⟨ht', -, -, -, hv, -, hl, hf, -, hnone, hsome⟩ := engine_new_fields hcall
-  refine ⟨by rw [ht']; exact ht, fun i slot e hi hs => ?_, fun q hq => ?_, ?_, fun f hfo => ?_⟩
-  · rw [ht']; rw [hv] at hi; exact hst i slot e hi hs
+  obtain ⟨ht', -, -, -, hv, -, hlo, hl, hf, -, hnone, hsome⟩ := engine_new_fields hcall
+  refine ⟨by rw [ht']; exact ht, ⟨fun i slot hi => ?_, fun i li hi => ?_⟩, fun q hq => ?_, ?_,
+    fun f hfo => ?_⟩
+  · rw [ht']; rw [hv] at hi; exact hst.1 i slot hi
+  · rw [ht']; rw [hlo] at hi; exact hst.2 i li hi
   · rw [hl] at hq; cases hq
   · rw [ht']
     cases hfr : frozen with
@@ -1186,10 +1213,10 @@ theorem engine_new_phys_ok {rows : U32 → Option env.Decl}
     (hfz : ∀ fz, frozen = some fz → ∃ t₀, TermsPrefix t₀ t ∧ term.Terms.frozen t₀ = .ok fz)
     (hcall : nbe.Engine.new t frozen ev ctx st params u p = .ok en) :
     EnginePhysOK rows en := by
-  obtain ⟨ht', he', hc', hpar, hv, hu, -, hf, hkn, -, -⟩ := engine_new_fields hcall
-  refine ⟨engine_new_terms_phys_ok ht hst.strIn hfz hcall, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩⟩
+  obtain ⟨ht', he', hc', hpar, hv, hu, hlo, -, hf, hkn, -, -⟩ := engine_new_fields hcall
+  refine ⟨engine_new_terms_phys_ok ht hst.termsIn hfz hcall, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩⟩
   · rw [ht', he']; exact hn
-  · rw [he']; exact (storePhysOK_congr (st := st) (st' := en.s) hv hu hst).names
+  · rw [he']; exact (storePhysOK_congr (st := st) (st' := en.s) hv hu hlo hst).names
   · rw [he']; exact hrows
   · rw [he']; exact hen
   · rw [he']; exact hkeys
