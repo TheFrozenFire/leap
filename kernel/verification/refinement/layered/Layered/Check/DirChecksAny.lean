@@ -2462,6 +2462,93 @@ theorem write_decls_ext_count (hs : SinkFollows wi si abs) {inp : parse.Input}
         _ _ _ _ _ _ _ _ _ _ _ _ hx hdil (Or.inl rfl) hs'
     exact ⟨d', c', R, hx', ho', hl', by simpa using hR, hdl'⟩
 
+/-! ### The gathered hint entries -/
+
+/-- `x` is `n` `previous` steps from `h` in the hint chains of `s`. -/
+inductive PrevPath (s : scope_backend.Storage) (h : U32) : Nat → U32 → Prop where
+  | zero : PrevPath s h 0 h
+  | succ {n y x} : PrevPath s h n y → hintGet s.hints.previous y = Result.ok (some x) → PrevPath s h (n + 1) x
+
+/-- Two paths from heads meeting at a node start at the same head and have the same length. -/
+theorem PrevPath.unique {s : scope_backend.Storage} (hc : HintChainsOK s) {h₁ h₂ : U32} {k₁ k₂ : U32}
+    (hh₁ : hintGet s.hints.heads k₁ = Result.ok (some h₁)) (hh₂ : hintGet s.hints.heads k₂ = Result.ok (some h₂)) :
+    ∀ {n m : Nat} {y : U32}, PrevPath s h₁ n y → PrevPath s h₂ m y → h₁ = h₂ ∧ n = m := by
+  intro n
+  induction n with
+  | zero =>
+    intro m y p₁ p₂
+    cases p₁
+    cases p₂ with
+    | zero => exact ⟨rfl, rfl⟩
+    | succ _ hz => exact absurd hz (hc.headNotPrev _ _ _ hh₁)
+  | succ n ih =>
+    intro m y p₁ p₂
+    cases p₁ with
+    | succ q₁ hz₁ =>
+      cases p₂ with
+      | zero => exact absurd hz₁ (hc.headNotPrev _ _ _ hh₂)
+      | succ q₂ hz₂ =>
+        have he := hc.prevInj _ _ _ hz₁ hz₂
+        subst he
+        obtain ⟨rfl, rfl⟩ := ih q₁ q₂
+        exact ⟨rfl, rfl⟩
+
+/-- Nodes on a chain lie at or below its head. -/
+theorem PrevPath.le {s : scope_backend.Storage} (hc : HintChainsOK s) {h : U32} :
+    ∀ {n : Nat} {y : U32}, PrevPath s h n y → y.val ≤ h.val := by
+  intro n y p
+  induction p with
+  | zero => exact le_refl _
+  | succ _ hz ih => have := hc.prevDown _ _ hz; omega
+
+/-- Walking a chain from the node `n` steps below a head appends one entry per node, the `k`-th at
+`n + k` steps. -/
+theorem hints_chain_loop {i : parse.Input} {nc nn : U32} {hd : U32} :
+    ∀ (next : Option U32) (ne ne' : alloc.vec.Vec (U32 × U64 × U32)) (n : Nat),
+      snapshot.encode.write_hints_extending_loop0_loop0 next i nc nn ne = Result.ok ne' →
+      (∀ x, next = some x → PrevPath i.t.scope hd n x) →
+      ∃ added : List (U32 × U64 × U32), ne'.val = ne.val ++ added ∧
+        ∀ k (hk : k < added.length), PrevPath i.t.scope hd (n + k) (added[k]).2.2 := by
+  partial_induct snapshot.encode.write_hints_extending_loop0_loop0
+  intro f ih next ne ne' n h hp
+  cases next with
+  | none =>
+    simp only at h
+    cases Result.ok_injective h
+    exact ⟨[], by simp, fun k hk => by simp at hk⟩
+  | some id =>
+    simp only at h
+    obtain ⟨s, hs, g1⟩ := bind_eq_ok h
+    have hsE : s = i.t.scope := by
+      unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs
+      exact (Result.ok_injective hs).symm
+    obtain ⟨node, -, g2⟩ := bind_eq_ok g1
+    obtain ⟨o, -, g3⟩ := bind_eq_ok g2
+    obtain ⟨key, -, g4⟩ := bind_eq_ok g3
+    obtain ⟨fp, -, g5⟩ := bind_eq_ok g4
+    obtain ⟨ne1, hne1, g6⟩ := bind_eq_ok g5
+    obtain ⟨s1, hs1, g7⟩ := bind_eq_ok g6
+    have hs1E : s1 = i.t.scope := by
+      unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs1
+      exact (Result.ok_injective hs1).symm
+    obtain ⟨o1, ho1, g8⟩ := bind_eq_ok g7
+    obtain ⟨nx, hn1, g9⟩ := bind_eq_ok g8
+    have hn1E : nx = o1 := by
+      unfold core.option.OptionShared0T.copied at hn1
+      cases o1 <;> simp at hn1 <;> first | exact hn1.symm | (cases hn1; rfl)
+    rw [hs1E] at ho1
+    rw [hn1E] at g9
+    have hpid := hp id rfl
+    obtain ⟨added, hadd, hpath⟩ := ih _ _ _ (n + 1) g9 (fun x hx => by
+      subst hx; exact PrevPath.succ hpid ho1)
+    refine ⟨(key, fp, id) :: added, ?_, fun k hk => ?_⟩
+    · rw [hadd, Leap.Refinement.Models.vec_push_val hne1]; simp
+    · cases k with
+      | zero => simpa using hpid
+      | succ k =>
+        have := hpath k (by simpa using hk)
+        simpa [Nat.add_assoc, Nat.add_comm 1 k] using this
+
 /-- The extending branch of `encodeBody`, over any bootstrap slice, writes a stream passing the
 directory checks. The hint counts fit in `u32` because `write_hints_extending` refuses to return
 past them (`checked_add … expect("hint index exhausted")`). -/
