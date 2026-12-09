@@ -120,9 +120,10 @@ impl Stripe {
     }
 
     /// Import module `k`, `module`, from the artifact its status row `row` names.
-    pub(super) fn restore(&self, cx: &mut Cx, k: usize, module: &str, row: &Value, verify: bool) -> bool {
+    pub(super) fn restore(&self, cx: &mut Cx, k: usize, module: &str, row: &Value, verify: bool, cache_store: Option<&Path>) -> bool {
         let hash = crate::artifact::of_hex(row["artifact"].as_str().expect("a built module's artifact")).expect("an artifact hash");
-        let Some([ingest, kernel, rest]) = restore_artifact(cx, k, module, &hash, verify) else { return false };
+        let store = cache_store.map(Path::to_path_buf).unwrap_or_else(|| cx.artifacts.dir.clone());
+        let Some([ingest, kernel, rest]) = restore_artifact_with_trust(cx, &store, k, module, &hash, verify, true, cache_store.is_some()) else { return false };
         let [n, i, kn, r] = self.restores.get();
         self.restores.set([n + 1, i + ingest, kn + kernel, r + rest]);
         true
@@ -148,6 +149,30 @@ pub(super) fn restore_artifact_from(
     hash: &crate::artifact::Hash,
     verify: bool,
     load_entries: bool,
+) -> Option<[u64; 3]> {
+    restore_artifact_with_trust(cx, store, k, module, hash, verify, load_entries, false)
+}
+
+pub(super) fn restore_artifact_from_cache(
+    cx: &mut Cx,
+    cache_store: &Path,
+    k: usize,
+    module: &str,
+    hash: &crate::artifact::Hash,
+) -> Option<[u64; 3]> {
+    restore_artifact_with_trust(cx, cache_store, k, module, hash, true, true, true)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn restore_artifact_with_trust(
+    cx: &mut Cx,
+    store: &Path,
+    k: usize,
+    module: &str,
+    hash: &crate::artifact::Hash,
+    verify: bool,
+    load_entries: bool,
+    from_user_cache: bool,
 ) -> Option<[u64; 3]> {
     // An artifact the build did not make comes from another process's store, often another machine's.
     let artifact = Artifact::open(store, hash).unwrap_or_else(|e| panic!("{module}: {e}"));
@@ -237,10 +262,11 @@ pub(super) fn restore_artifact_from(
     let native = cx.artifacts.native(k, modules);
     let is_zygote = !super::recovery::in_lane();
     meta.with_live_kernel(|kernel| {
-        if is_zygote {
-            kernel.import_section_async(native.clone(), at.clone())
-        } else {
-            kernel.import_section(native.clone(), at.clone())
+        match (is_zygote, from_user_cache) {
+            (true, false) => kernel.import_section_async(native.clone(), at.clone()),
+            (false, false) => kernel.import_section(native.clone(), at.clone()),
+            (true, true) => kernel.import_cached_section_async(native.clone(), at.clone()),
+            (false, true) => kernel.import_cached_section(native.clone(), at.clone()),
         }
     }).expect("checkpoint imports use the kernel")
         .unwrap_or_else(|e| panic!("{module}: installing its kernel section: {e}"));
@@ -290,15 +316,16 @@ impl Stripe {
     /// Install published module `k` from its checkpoint `row` into `held`, restoring it from its artifact when it is built
     /// or stood in and `held` has every module of the build it imports.
     pub(super) fn install(&self, cx: &mut Cx, layout: &Layout, k: usize, row: &Value, held: &mut Held) -> Install {
-        self.install_checked(cx, layout, k, row, held, true)
+        self.install_checked(cx, layout, k, row, held, true, None)
     }
 
-    pub(super) fn install_checked(&self, cx: &mut Cx, layout: &Layout, k: usize, row: &Value, held: &mut Held, verify: bool) -> Install {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn install_checked(&self, cx: &mut Cx, layout: &Layout, k: usize, row: &Value, held: &mut Held, verify: bool, cache_store: Option<&Path>) -> Install {
         let m = &layout.names[k];
         assert_eq!(row["module"], m.as_str(), "checkpoint at build index {k}");
         let imports = || layout.imports[k].iter().map(|&(j, _)| j).filter(|&j| j >= layout.deps);
         if row.get("artifact").is_none() || !imports().all(|j| held.present[j]) { return Install::Left; }
-        if !self.restore(cx, k, m, row, verify) { return Install::Stale; }
+        if !self.restore(cx, k, m, row, verify, cache_store) { return Install::Stale; }
         held.present[k] = true;
         held.on_stand_ins[k] = layout.imports[k].iter().any(|&(j, _)| held.on_stand_ins[j]) || row["onStandIns"] == true || row["standIn"] == true
             || row["olean"] == true;
@@ -419,6 +446,8 @@ pub(super) struct Zygote<'a> {
     reported: Vec<bool>,
     /// Modules whose checkpoint came from outside this run's lanes (pre-existing checkpoint or user cache) and must be verified.
     needs_verify: Vec<bool>,
+    /// Modules published from `UserCache` in this run (imported from `cache.store()` via `import_cached_section`).
+    cached_from_user: Vec<bool>,
     /// Whether `info` has received installs since the last `prepare_for_fork`.
     info_dirty: bool,
     /// In-flight asynchronous kernel image write (`StartWriteImage` running on a worker thread).
@@ -477,12 +506,32 @@ impl<'a> Zygote<'a> {
         let progress = fs::File::options().create(true).write(true).append(true)
             .open(cx.out.join("progress.jsonl")).expect("the build's progress stream");
         let n = layout.names.len();
-        let needs_verify = (0..n).map(|k| lane.is_published(k)).collect();
+        let needs_verify: Vec<bool> = (0..n).map(|k| lane.is_published(k)).collect();
+        // Register kernel section digests of checkpoints already present on disk before any lane forks.
+        let mut preexisting = Vec::new();
+        let art_store = stripe.artifacts();
+        for k in layout.deps..n {
+            if !lane.is_published(k) { continue; }
+            if let Some(row) = stripe.load(k, false)
+                && let Some(hex) = row["artifact"].as_str()
+                && let Ok(hash) = crate::artifact::of_hex(hex)
+                && let Ok(art) = Artifact::open(&art_store, &hash)
+                && let Ok((_, _, k_hash)) = art.place(Section::Kernel)
+            {
+                preexisting.push((k as u32, k_hash));
+            }
+        }
+        if !preexisting.is_empty()
+            && let Some(kernel) = cx.e.m.kernel.as_mut()
+        {
+            kernel.allow_preexisting(preexisting).expect("register preexisting checkpoint sections");
+        }
         let mut zygote = Zygote { cx, layout, stripe, lane, held, settled: vec![false; n], trace, kernels: 0, root: lanes.root.clone(), restages: 0,
             simp_restages: 0, last_simp_file: None, inst_restages: 0, last_inst_file: None, installed_count: 0,
             learned: Default::default(), persisted_learned: Default::default(), prepared_since_ir_release: 0, cache,
             uncached: vec![false; n], published: vec![None; n], parser_reports: Default::default(), lane_module: vec![None; lanes.count],
-            ended: Vec::new(), absorbed_directory: false, uncached_count: 0, install_stamp: (u64::MAX, 0), progress, reported: vec![false; n], needs_verify, info_dirty: true,
+            ended: Vec::new(), absorbed_directory: false, uncached_count: 0, install_stamp: (u64::MAX, 0), progress, reported: vec![false; n], needs_verify,
+            cached_from_user: vec![false; n], info_dirty: true,
             pending_kernel_restage: None, pending_simp_restage: None, pending_inst_restage: None };
         zygote.restage_inst_sync();
         zygote
@@ -594,6 +643,7 @@ impl<'a> Zygote<'a> {
                 }
                 // A plan's build stands nothing in but the conversions of stock's `.olean` files the cache kept.
                 self.needs_verify[k] = true;
+                self.cached_from_user[k] = true;
                 let mut row = serde_json::json!({"module": m, "status": "built", "artifact": crate::artifact::hex(&entry.artifact),
                     "cached": true, "onStandIns": false});
                 if super::user_cache::stand_in(c.cache, &entry) { row["olean"] = serde_json::json!(true); }
@@ -643,7 +693,8 @@ impl<'a> Zygote<'a> {
             if self.lane.imports[k].iter().any(|&j| !self.settled[j]) { continue; }
             let row = self.stripe.load(k, false).expect("a published module's checkpoint");
             let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
-            let install = self.stripe.install_checked(self.cx, self.layout, k, &row, self.held, self.needs_verify[k]);
+            let cache_store = self.cached_from_user[k].then(|| self.cache.as_ref().expect("user cache").cache.store());
+            let install = self.stripe.install_checked(self.cx, self.layout, k, &row, self.held, self.needs_verify[k], cache_store);
             if install == Install::Stale {
                 self.stripe.unpublish(k);
                 self.lane.withdraw(k);
@@ -1054,12 +1105,24 @@ impl<'a> Zygote<'a> {
                     Ok(p) => p,
                     Err(e) => { failed = Some(format!("{m}: {e}")); return; }
                 };
+                let from_cache = self.cached_from_user[k] && self.cache.is_some();
+                let sec_path = if from_cache {
+                    crate::artifact::path(self.cache.as_ref().unwrap().cache.store(), hash)
+                } else {
+                    artifact.path.clone()
+                };
                 let at = crate::kernel::worker::SectionAt {
-                    path: artifact.path.clone(), offset: offset as u64, len: len as u64, hash: kernel_hash,
+                    path: sec_path, offset: offset as u64, len: len as u64, hash: kernel_hash,
                 };
                 let modules = self.cx.e.m.modules.as_ref().expect("the build's modules");
                 let native = self.cx.artifacts.native(k, modules);
-                if let Err(e) = self.cx.e.m.with_live_kernel(|kernel| kernel.import_section(native.clone(), at.clone()))
+                if let Err(e) = self.cx.e.m.with_live_kernel(|kernel| {
+                    if from_cache {
+                        kernel.import_cached_section(native.clone(), at.clone())
+                    } else {
+                        kernel.import_section(native.clone(), at.clone())
+                    }
+                })
                     .expect("zygote kernel")
                 {
                     failed = Some(format!("{m}: {e}"));

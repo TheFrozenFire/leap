@@ -615,7 +615,7 @@ pub fn resolve_from_meta(meta: WorkspaceMeta, kept_path: &Path, cwd: &Path) -> R
     let mut discovered: FxHashSet<String> = FxHashSet::default();
     let mut frontier: Vec<(String, PathBuf)> = Vec::new();
     let mut read_files: Vec<PathBuf> = Vec::new();
-    let mut enqueue = |name: String, file: PathBuf, discovered: &mut FxHashSet<String>, frontier: &mut Vec<(String, PathBuf)>| {
+    let enqueue = |name: String, file: PathBuf, discovered: &mut FxHashSet<String>, frontier: &mut Vec<(String, PathBuf)>| {
         if discovered.insert(name.clone()) {
             frontier.push((name, file));
         }
