@@ -448,7 +448,7 @@ theorem push_node_slow_ok {L : verified_arena.Arena level_ast.Univ} {s s' : scop
     obtain ⟨hwf', hx', hf', hlen', hi', -⟩ := pack_and_push_spec hwf h'
     obtain ⟨hk, -⟩ := pack_and_push_meta (L := L) hwf hok.tailBase (meta_of_exact hok hom hraw0)
       (meta_of_poly hok hleaf hom hraw0) h'
-    exact hok.push_cell (hfbok := sorry) hwf' hx' hlen' hi' hf' hcb hin hk.bounds hk.older
+    exact hok.push_cell (hshape := hk.shape) (hend := hk.tailEnd hok.freeBounds.tailEnd) (hbl := hk.baseLen) hwf' hx' hlen' hi' hf' hcb hin hk.bounds hk.older
       (fun hne => by rw [hlen']; exact hk.base hne)
       (fun p raw hp hr => (pack_and_push_meta hwf hok.tailBase (meta_of_exact hok hom hr)
         (meta_of_poly hok hleaf hom hr) h').2 p hp)
@@ -469,12 +469,12 @@ theorem bound_push_ok {L : verified_arena.Arena level_ast.Univ} {s S : scope_bac
       val.val = termLen s)
     (hpush : verified_arena.Arena.push s.packed pn = ok S.packed) (hroom : arenaLen s.packed < Usize.max)
     (hfb : S.free_bounds = s.free_bounds) (hft : S.free_tail = s.free_tail)
-    (hftb : S.free_tail_base = s.free_tail_base) (hmeta : CellMetaOK L S val pn (.bound i.val)) :
+    (hftb : S.free_tail_base = s.free_tail_base) (hbl : S.base_len = s.base_len) (hmeta : CellMetaOK L S val pn (.bound i.val)) :
     TermStoreOK L S := by
   obtain ⟨hwf', hx, hf, hlen, hidx⟩ := hk
   obtain ⟨-, -, -, hc1, -⟩ := arena_push_spec hok.store.packed hroom hpush
-  have hkept := tailKept_plain hok.tailBase hfb hft hftb
-  refine hok.push_cell (hfbok := sorry) hwf' hx hlen hidx hf trivial trivial hkept.bounds hkept.older
+  have hkept := tailKept_plain hok.tailBase hfb hft hftb hbl
+  refine hok.push_cell (hshape := hkept.shape) (hend := hkept.tailEnd hok.freeBounds.tailEnd) (hbl := hkept.baseLen) hwf' hx hlen hidx hf trivial trivial hkept.bounds hkept.older
     (fun hne => by rw [hlen]; exact hkept.base hne) (fun p raw hp hr => ?_)
   simp only [RawOfNode] at hr
   subst hr
@@ -530,7 +530,7 @@ theorem intern_bound_loop0_ok {L : verified_arena.Arena level_ast.Univ} (s : sco
           obtain ⟨th, -, h⟩ := bind_eq_ok h
           cases Result.ok_injective h
           refine ⟨⟨rfl, rfl, rfl, rfl, rfl⟩, fun _ _ => ?_⟩
-          refine bound_push_ok (val := val) hok ?_ ha1 (by omega) rfl rfl rfl (bound_short_cell h31')
+          refine bound_push_ok (val := val) hok ?_ ha1 (by omega) rfl rfl rfl rfl (bound_short_cell h31')
           exact commit_packed' hwf hidx hroom ha1 (.same hwf.extra) (.same hwf.nats) (.same hwf.strs)
             ⟨hwf.level_args, .refl _, hwf.levelArgsBound⟩ ⟨hwf.wide_masks, .refl _, hwf.wideMasksBound⟩
             rfl ⟨_, rfl, NodeSame.refl _⟩
@@ -569,7 +569,7 @@ theorem intern_bound_loop0_ok {L : verified_arena.Arena level_ast.Univ} (s : sco
                 have hwbd := hwf.wideMasksBound
                 obtain ⟨hwst, hwc, hwl1⟩ := SideStep.push hwf.wide_masks (by omega) hwa
                 refine ⟨⟨rfl, rfl, rfl, rfl, rfl⟩, fun _ _ => ?_⟩
-                refine bound_push_ok (val := val) hok ?_ ha1 (by omega) rfl rfl rfl (bound_wide_cell hge' h64' hwlt'
+                refine bound_push_ok (val := val) hok ?_ ha1 (by omega) rfl rfl rfl rfl (bound_wide_cell hge' h64' hwlt'
                   (by change arenaCell wa widx.val = _; rw [hwidx, hwlv]; exact hwc))
                 exact commit_packed' hwf hidx hroom ha1 (.same hwf.extra) (.same hwf.nats) (.same hwf.strs)
                   ⟨hwf.level_args, .refl _, hwf.levelArgsBound⟩
@@ -590,7 +590,7 @@ theorem intern_bound_loop0_ok {L : verified_arena.Arena level_ast.Univ} (s : sco
               obtain ⟨th, -, h⟩ := bind_eq_ok h
               cases Result.ok_injective h
               refine ⟨⟨rfl, rfl, rfl, rfl, rfl⟩, fun _ _ => ?_⟩
-              refine bound_push_ok (val := val) hok ?_ ha1 (by omega) rfl rfl rfl (bound_all_cell hm')
+              refine bound_push_ok (val := val) hok ?_ ha1 (by omega) rfl rfl rfl rfl (bound_all_cell hm')
               exact commit_packed' hwf hidx hroom ha1 (.same hwf.extra) (.same hwf.nats) (.same hwf.strs)
                 ⟨hwf.level_args, .refl _, hwf.levelArgsBound⟩ ⟨hwf.wide_masks, .refl _, hwf.wideMasksBound⟩
                 rfl ⟨_, rfl, NodeSame.refl _⟩
@@ -677,7 +677,7 @@ theorem bin_inline_ok {L : verified_arena.Arena level_ast.Univ} {s self : scope_
         (fun k => by simp [RawTerm.Occurs]) (by simp [RawTerm.freeBound]) (fun h1 h2 => ⟨h1, h2⟩) h
   obtain ⟨raw0, hraw0⟩ := rawOfNode_exists hcb hok.decodes
   obtain ⟨hk, -⟩ := hmeta raw0 hraw0
-  exact ⟨hok.push_cell (hfbok := sorry) hwf' hx' hlen' hi' hf' hcb hin hk.bounds hk.older
+  exact ⟨hok.push_cell (hshape := hk.shape) (hend := hk.tailEnd hok.freeBounds.tailEnd) (hbl := hk.baseLen) hwf' hx' hlen' hi' hf' hcb hin hk.bounds hk.older
     (fun hne => by rw [hlen']; exact hk.base hne) (fun p raw hp hr => (hmeta raw hr).2 p hp), hkc⟩
 
 /-- What one round of `intern_binary`'s lookup loop keeps. -/

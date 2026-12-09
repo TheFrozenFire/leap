@@ -407,23 +407,25 @@ theorem binary_cell_meta {L : verified_arena.Arena level_ast.Univ} {s S : scope_
 theorem tailKept_plain {s S : scope_backend.Storage}
     (hbase : s.free_tail.val ≠ [] → s.free_tail_base.val ≤ termLen s)
     (hb : S.free_bounds = s.free_bounds) (ht : S.free_tail = s.free_tail)
-    (htb : S.free_tail_base = s.free_tail_base) : TailKept s S :=
+    (htb : S.free_tail_base = s.free_tail_base) (hbl : S.base_len = s.base_len) : TailKept s S :=
   ⟨hb, fun e _ => by simp only [tailBound, ht, htb], fun hne => by
-    rw [htb]; have := hbase (ht ▸ hne); omega⟩
+    rw [htb]; have := hbase (ht ▸ hne); omega, fun hne => .inl ⟨ht ▸ hne, htb⟩,
+    fun hp hne => by rw [ht, htb]; exact Nat.le_succ_of_le (hp (ht ▸ hne)), hbl⟩
 
 /-- A fresh cell committed with its saturated free bound recorded at its handle `index`. -/
 theorem commit_record {s S s' : scope_backend.Storage} {index free : U32}
     (hbase : s.free_tail.val ≠ [] → s.free_tail_base.val ≤ termLen s)
     (hb : S.free_bounds = s.free_bounds) (ht : S.free_tail = s.free_tail)
-    (htb : S.free_tail_base = s.free_tail_base) (hidx : index.val = termLen s)
+    (htb : S.free_tail_base = s.free_tail_base) (hbl : S.base_len = s.base_len) (hidx : index.val = termLen s)
     (hmax : index.val < U32.max) (hnz : free ≠ 0#u32)
     (hrec : scope_backend.Storage.record_free_bound S index free = ok s') :
     TailKept s s' ∧ s'.packed = S.packed ∧ s'.wide_masks = S.wide_masks ∧
       tailBound s' index.val = some free := by
-  obtain ⟨⟨t, b', heq⟩, hold, hnew, hle⟩ := record_free_bound_spec hrec
+  obtain ⟨⟨t, b', heq⟩, hold, hnew, hle, hsh, hend⟩ := record_free_bound_spec hrec
     (fun hne => by rw [htb, hidx]; exact hbase (ht ▸ hne)) hnz hmax
   subst heq
-  refine ⟨⟨hb, fun e he => ?_, fun _ => by simp only at hle ⊢; omega⟩, rfl, rfl, hnew⟩
+  have hsh' := tailShape_of_record hidx ht htb hsh hend
+  refine ⟨⟨hb, fun e he => ?_, fun _ => by simp only at hle ⊢; omega, hsh'.1, hsh'.2, hbl⟩, rfl, rfl, hnew⟩
   rw [hold e (by omega)]
   simp only [tailBound, ht, htb]
 
@@ -650,7 +652,7 @@ theorem push_binary_inline_meta {L : verified_arena.Arena level_ast.Univ}
           have hs' := hpair.2
           subst hs'
           obtain ⟨-, -, -, hc1, -⟩ := arena_push_spec hwf.packed (by omega) ha1
-          refine ⟨tailKept_plain hbase rfl rfl rfl, fun p hpc => ?_⟩
+          refine ⟨tailKept_plain hbase rfl rfl rfl rfl, fun p hpc => ?_⟩
           change arenaCell a1 _ = some p at hpc
           rw [hidx, hc1] at hpc
           cases hpc
@@ -694,7 +696,7 @@ theorem push_binary_inline_meta {L : verified_arena.Arena level_ast.Univ}
           · have := hfas hs; omega
           · have := hfbs hs; omega
         have hnz : core.cmp.impls.OrdU32.max fra frb ≠ 0#u32 := fun hz => by rw [hz] at h127; simp at h127
-        obtain ⟨hk, hp1, hw1, htb⟩ := commit_record (S := { s with packed := a1 }) hbase rfl rfl rfl
+        obtain ⟨hk, hp1, hw1, htb⟩ := commit_record (S := { s with packed := a1 }) hbase rfl rfl rfl rfl
           (by rw [hidx]; rfl) (by rw [hidx]; omega) hnz hrec
         obtain ⟨-, -, -, hc1, -⟩ := arena_push_spec hwf.packed (by omega) ha1
         refine ⟨hk, fun p hpc => ?_⟩
@@ -817,7 +819,7 @@ theorem push_binary_inline_meta {L : verified_arena.Arena level_ast.Univ}
                           cases Result.ok_injective hs4''
                           cases Result.ok_injective hs12
                           obtain ⟨-, -, -, hc2, -⟩ := arena_push_spec hwf.packed (by omega) ha2
-                          refine ⟨tailKept_plain hbase rfl rfl rfl, fun p hpc => ?_⟩
+                          refine ⟨tailKept_plain hbase rfl rfl rfl rfl, fun p hpc => ?_⟩
                           change arenaCell a2 _ = some p at hpc
                           rw [hidx, hc2] at hpc
                           cases hpc
@@ -857,7 +859,7 @@ theorem push_binary_inline_meta {L : verified_arena.Arena level_ast.Univ}
                         have hnz : core.cmp.impls.OrdU32.max fra frb ≠ 0#u32 := fun hz => by
                           rw [hz] at h127; simp at h127
                         obtain ⟨hk, hp1, hw1, htb⟩ := commit_record
-                          (S := { s with packed := a2, wide_masks := a1 }) hbase rfl rfl rfl
+                          (S := { s with packed := a2, wide_masks := a1 }) hbase rfl rfl rfl rfl
                           (by rw [hidx]; rfl) (by rw [hidx]; omega) hnz hrec
                         obtain ⟨-, -, -, hc2, -⟩ := arena_push_spec hwf.packed (by omega) ha2
                         refine ⟨hk, fun p hpc => ?_⟩
@@ -1099,7 +1101,7 @@ theorem try_push_inline_meta {L : verified_arena.Arena level_ast.Univ}
     have hs' := hpair.2
     subst hs'
     obtain ⟨-, -, -, hc1, -⟩ := arena_push_spec hwf.packed (by omega) ha1
-    refine ⟨tailKept_plain hbase rfl rfl rfl, fun p hpc => ?_⟩
+    refine ⟨tailKept_plain hbase rfl rfl rfl rfl, fun p hpc => ?_⟩
     change arenaCell a1 _ = some p at hpc
     rw [hidx, hc1] at hpc
     cases hpc
@@ -1166,7 +1168,7 @@ theorem try_push_inline_meta {L : verified_arena.Arena level_ast.Univ}
               have hwbd := hwf.wideMasksBound
               obtain ⟨-, hwc, -⟩ := SideStep.push hwf.wide_masks (by omega) hwa
               obtain ⟨-, -, -, hc1, -⟩ := arena_push_spec hwf.packed (by omega) ha1
-              refine ⟨tailKept_plain hbase rfl rfl rfl, fun p hpc => ?_⟩
+              refine ⟨tailKept_plain hbase rfl rfl rfl rfl, fun p hpc => ?_⟩
               change arenaCell a1 _ = some p at hpc
               rw [hidx, hc1] at hpc
               cases hpc
@@ -1223,7 +1225,7 @@ theorem try_push_inline_meta {L : verified_arena.Arena level_ast.Univ}
       obtain ⟨a1, ha1, hs7⟩ := bind_eq_ok hs6
       cases Result.ok_injective hs7
       obtain ⟨-, -, -, hc1, -⟩ := arena_push_spec hwf.packed (by omega) ha1
-      refine ⟨tailKept_plain hbase rfl rfl rfl, fun p hpc => ?_⟩
+      refine ⟨tailKept_plain hbase rfl rfl rfl rfl, fun p hpc => ?_⟩
       change arenaCell a1 _ = some p at hpc
       rw [hidx, hc1] at hpc
       cases hpc
@@ -1296,7 +1298,7 @@ theorem try_push_inline_meta {L : verified_arena.Arena level_ast.Univ}
           subst fr
           have hnz : f ≠ 0#u32 := fun hz => by rw [hz] at h127; simp at h127
           obtain ⟨hk, hp1, -, htb⟩ := commit_record (S := { s with packed := a1, extra := ea }) hbase
-            rfl rfl rfl (by rw [hidx]; rfl) (by rw [hidx]; omega) hnz hrec
+            rfl rfl rfl rfl (by rw [hidx]; rfl) (by rw [hidx]; omega) hnz hrec
           refine ⟨hk, fun p hpc => ?_⟩
           rw [hp1] at hpc
           change arenaCell a1 _ = some p at hpc
@@ -1305,7 +1307,7 @@ theorem try_push_inline_meta {L : verified_arena.Arena level_ast.Univ}
           exact proj_cell_meta cms hlt' hu' (fun _ => ⟨f, htb, hfv, h127⟩)
         · rename_i hsat
           cases Result.ok_injective hs8
-          refine ⟨tailKept_plain hbase rfl rfl rfl, fun p hpc => ?_⟩
+          refine ⟨tailKept_plain hbase rfl rfl rfl rfl, fun p hpc => ?_⟩
           change arenaCell a1 _ = some p at hpc
           rw [hidx, hc1] at hpc
           cases hpc
@@ -1408,7 +1410,7 @@ theorem try_push_inline_meta {L : verified_arena.Arena level_ast.Univ}
                 obtain ⟨a1, ha1, hs3b⟩ := bind_eq_ok hs3a
                 cases Result.ok_injective hs3b
                 obtain ⟨-, -, -, hc1, -⟩ := arena_push_spec hwf.packed (by omega) ha1
-                refine ⟨tailKept_plain hbase rfl rfl rfl, fun p hpc => ?_⟩
+                refine ⟨tailKept_plain hbase rfl rfl rfl rfl, fun p hpc => ?_⟩
                 change arenaCell a1 _ = some p at hpc
                 rw [hidx, hc1] at hpc
                 cases hpc
@@ -1458,7 +1460,7 @@ theorem try_push_inline_meta {L : verified_arena.Arena level_ast.Univ}
           have hnz : core.cmp.impls.OrdU32.max (core.cmp.impls.OrdU32.max frt frv) frb ≠ 0#u32 :=
             fun hz => by rw [hz] at h127; simp at h127
           obtain ⟨hk, hp1, hw1, htb⟩ := commit_record (S := { s with packed := a1, extra := ea }) hbase
-            rfl rfl rfl (by rw [hidx]; rfl) (by rw [hidx]; omega) hnz hrec
+            rfl rfl rfl rfl (by rw [hidx]; rfl) (by rw [hidx]; omega) hnz hrec
           obtain ⟨-, -, -, hc1, -⟩ := arena_push_spec hwf.packed (by omega) ha1
           refine ⟨hk, fun p hpc => ?_⟩
           rw [hp1] at hpc

@@ -249,7 +249,7 @@ def storeContract (L : verified_arena.Arena level_ast.Univ) (args : List RawTerm
       exact hr
     | _ => exact raw_inv hsh hd
   intern_spec := by
-    intro s sh o s' hinv h
+    intro s sh o s' hinv h _
     obtain ⟨hst, hx, hv, hf⟩ := store_intern hinv.store h
     refine ⟨⟨hst, by rw [hv]; exact hinv.args.imp (fun _ _ hr => hr.mono hx.cells)⟩, ⟨hx, hv⟩, ?_⟩
     intro r hr
@@ -301,5 +301,81 @@ def storeContract (L : verified_arena.Arena level_ast.Univ) (args : List RawTerm
     intro s e v d r s' te tv hinv he hv hr h
     obtain ⟨hst, hn, hvs⟩ := save_subst_ok hinv.store he hv hr h
     exact ⟨⟨hst, by rw [hvs]; exact hinv.args.imp (fun _ _ hr => hr.mono hn.cells)⟩, hn, hvs⟩
+
+/-! ### Name handles through substitution -/
+
+/-- `Store::intern` keeps every cell's names below `N` when a `Proj` shape comes from a projection the
+store denotes. -/
+theorem intern_names {s s' : scope_backend.Storage} {sh : scope_store.Shape} {o : Option U32} {N : Nat}
+    (hok : StoreOK L s) (hn : AllCellNames N s)
+    (hprov : ShapeFrom (fun s e t => RawTermDenotes (termCell s) e t) s sh)
+    (h : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s sh = ok (o, s')) :
+    AllCellNames N s' := by
+  cases sh with
+  | Rigid k => cases intern_rigid_same h; exact hn
+  | Proj n i a =>
+    obtain ⟨e, ta, hd⟩ := hprov
+    obtain ⟨x, hx⟩ := rawTermDenotes_cell hd
+    have hr := raw_inv hx hd
+    have hnx := hn _ _ hx
+    have hcn : CellNamesIn N (.Proj n i a) := by
+      cases x <;> simp [RawOfNode] at hr
+      obtain ⟨rfl, rfl, -⟩ := hr
+      exact hnx
+    exact AllCellNames.write (r := (o, s')) hok (intern_nodeSpec hok rfl h) hn hcn
+  | Bind k a b =>
+    cases k
+    · exact AllCellNames.write (nd := .Pi a b) (r := (o, s')) hok (intern_nodeSpec hok rfl h) hn trivial
+    · exact AllCellNames.write (nd := .Lam a b) (r := (o, s')) hok (intern_nodeSpec hok rfl h) hn trivial
+  | Bound i => exact AllCellNames.write (nd := .Bound i) (r := (o, s')) hok (intern_nodeSpec hok rfl h) hn trivial
+  | App a b => exact AllCellNames.write (nd := .App a b) (r := (o, s')) hok (intern_nodeSpec hok rfl h) hn trivial
+  | Let a v b => exact AllCellNames.write (nd := .Let a v b) (r := (o, s')) hok (intern_nodeSpec hok rfl h) hn trivial
+
+theorem save_block_cells {s s' : scope_backend.Storage} {e d r : U32}
+    (h : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_block s e d r = ok s') :
+    termCell s' = termCell s := by
+  unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_block at h
+  obtain ⟨c, -, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  rfl
+
+theorem save_subst_cells {s s' : scope_backend.Storage} {e v d r : U32}
+    (h : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_subst s e v d r = ok s') :
+    termCell s' = termCell s := by
+  unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_subst at h
+  obtain ⟨i, _, h⟩ := bind_eq_ok h
+  split at h
+  · obtain ⟨c, -, h⟩ := bind_eq_ok h
+    obtain ⟨c1, -, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    rfl
+  · obtain ⟨c, -, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    rfl
+
+/-- `storeContract` whose invariant also keeps every cell's names below `N`. -/
+def namedContract (L : verified_arena.Arena level_ast.Univ) (args : List RawTerm) (N : Nat) :
+    ScopeStoreContract SI :=
+  let C := storeContract L args
+  { C with
+    inv := fun s => ScopeInv L args s ∧ AllCellNames N s
+    bound_spec := fun hinv hd h => C.bound_spec hinv.1 hd h
+    shape_spec := fun hinv hd h => C.shape_spec hinv.1 hd h
+    intern_spec := by
+      intro s sh o s' hinv h hprov
+      obtain ⟨inv', ext, den⟩ := C.intern_spec hinv.1 h hprov
+      exact ⟨⟨inv', intern_names hinv.1.store hinv.2 hprov h⟩, ext, den⟩
+    argCount_spec := fun hinv h => C.argCount_spec hinv.1 h
+    arg_spec := fun hinv h => C.arg_spec hinv.1 h
+    cachedBlock_spec := fun hinv hd h => C.cachedBlock_spec hinv.1 hd h
+    saveBlock_spec := by
+      intro s e d r s' t hinv he hr h
+      obtain ⟨inv', ext⟩ := C.saveBlock_spec hinv.1 he hr h
+      exact ⟨⟨inv', hinv.2.congr (save_block_cells h)⟩, ext⟩
+    cachedSubst_spec := fun hinv he hv h => C.cachedSubst_spec hinv.1 he hv h
+    saveSubst_spec := by
+      intro s e v d r s' te tv hinv he hv hr h
+      obtain ⟨inv', ext⟩ := C.saveSubst_spec hinv.1 he hv hr h
+      exact ⟨⟨inv', hinv.2.congr (save_subst_cells h)⟩, ext⟩ }
 
 end Layered.Terms
