@@ -2197,7 +2197,7 @@ impl<C: Core> Elab<C> {
     /// name. Returns the proof of the step and the new goals; `tactic` names the conv tactic in errors.
     pub(super) fn conv_congr(&mut self, tactic: &str, f: Expr, args: &[Expr], arg_zero: bool, tag: Name) -> R<(Expr, Vec<Expr>)> {
         let infos = self.param_deps(f, args.len())?;
-        let fail_msg = if arg_zero { format!("`{tactic}` conv tactic failed to create congruence theorem") } else { "`congr` conv tactic failed to create congruence theorem".to_string() };
+        let fail_msg = if arg_zero { format!("`{tactic}` conv tactic failed to create congruence theorem") } else { "'congr' conv tactic failed to create congruence theorem".to_string() };
         let fail = || err(fail_msg.clone());
         let cannot_select = || err(format!("`{tactic}` conv tactic failed, cannot select argument"));
         let mut kinds = if arg_zero {
@@ -2409,6 +2409,9 @@ impl<C: Core> Elab<C> {
                     }
                 }
             }
+            // Restore `saved` before descending so each `have` value is simplified in its own
+            // outer context without itself or later telescope binders in scope (Lean's `simpHaveTelescopeAux`).
+            self.m.set_lctx(saved);
             let r = self.simp_have_aux(ctx, &xs, &decls, &fixed, &used, body, body_ty, u, 0)?;
             if !r.modified {
                 return Ok(SRes::same(e));
@@ -2478,7 +2481,10 @@ impl<C: Core> Elab<C> {
         }
         if fixed[i] {
             let v2 = self.dsimp(ctx, v)?;
-            let rb = self.with_new_lemmas(ctx, &[x], |me, ctx| me.simp_have_aux(ctx, xs, decls, fixed, used, body, body_ty, u, i + 1))?;
+            let prev_lctx = self.m.push_existing_local(self.m.fvar_id(x));
+            let rb = self.with_new_lemmas(ctx, &[x], |me, ctx| me.simp_have_aux(ctx, xs, decls, fixed, used, body, body_ty, u, i + 1));
+            self.m.set_lctx(prev_lctx);
+            let rb = rb?;
             let (el, tl, il) = (lam(self, rb.expr), lam(self, rb.ty), lam(self, rb.init));
             let expr = self.m.st().app(el, v2);
             let ty = self.m.st().app(tl, v2);
@@ -2499,7 +2505,10 @@ impl<C: Core> Elab<C> {
             Some(p) => p,
             None => self.mk_const_app("Eq.refl", &[lt], &[t, v2]),
         };
-        let rb = self.with_new_lemmas(ctx, &[x], |me, ctx| me.simp_have_aux(ctx, xs, decls, fixed, used, body, body_ty, u, i + 1))?;
+        let prev_lctx = self.m.push_existing_local(self.m.fvar_id(x));
+        let rb = self.with_new_lemmas(ctx, &[x], |me, ctx| me.simp_have_aux(ctx, xs, decls, fixed, used, body, body_ty, u, i + 1));
+        self.m.set_lctx(prev_lctx);
+        let rb = rb?;
         let (el, il) = (lam(self, rb.expr), lam(self, rb.init));
         let expr = self.m.st().app(el, v2);
         let ty = rb.ty;

@@ -1978,7 +1978,7 @@ impl<C: Core> Elab<C> {
             if num_ctors == 1 {
                 // A single constructor's `@[macro_inline]`.
                 self.set_inline(n, 2);
-            } else if num_ctors > 1 && !self.is_runtime_builtin_type(ind) {
+            } else if !self.is_runtime_builtin_type(ind) {
                 let get_obj_tag = self.m.n("getObjTagNat");
                 if self.m.find(get_obj_tag).is_some() {
                     let impl_c = self.mk_ctor_idx_impl(ind, &lparams, decl_type)?;

@@ -209,7 +209,7 @@ pub struct MetaHost<C: Core> {
     reducibility: boundary::Reducibility,
     smart_unfolding_cache: Option<(Obj<lean_rt::views::Options>, bool)>,
     option_diff_cache: Option<(Obj<lean_rt::views::Options>, Obj<lean_rt::views::Options>, std::rc::Rc<[(String, String)]>)>,
-    simp_reducible_cfg_cache: Option<(Obj<lean_rt::views::MetaConfigWithKey>, Obj<lean_rt::views::MetaConfigWithKey>)>,
+    simp_reducible_cfg_cache: Option<(Obj<lean_rt::views::MetaConfigWithKey>, u8, Obj<lean_rt::views::MetaConfigWithKey>)>,
     simp_method_const_cache: FxHashMap<u32, lean_rt::interp::SimpMethodConst>,
     postponed_cache: Option<(Obj, Vec<crate::meta::Postponed>)>,
     simp_bases_cache: Option<(Obj, Obj, env::BuiltStateStamp, Vec<(usize, Option<usize>)>, std::rc::Rc<Vec<(Obj<lean_rt::views::Name>, Obj<lean_rt::views::MetaSimpTheorems>)>>)>,
@@ -1415,6 +1415,9 @@ fn boxed_function<C: Core>(rt: &mut Rt<MetaHost<C>>, f: u32) -> lean_rt::interp:
     let needs_boxed = head.params.len() > 16 || (!head.params.is_empty() && (scalar(&head.ret) || head.is_extern()
         || head.params.iter().any(|p| p.borrow || scalar(&p.ty) || p.ty == lean_rt::ir::Ty::Void)));
     if !needs_boxed {
+        if !rt.host.exts.resolved_ir.contains_key(&f) {
+            rt.host.boxed_fn_cache.insert(f, f);
+        }
         return Ok(f);
     }
     let boxed = lean_rt::name::mk_str(rt.fns[f as usize].name.to_owned(), "_boxed");
@@ -7163,10 +7166,14 @@ impl<C: Core> Elab<C> {
         let kind = self.m.st_ref().names.display(stx.kind());
         if kind == "choice" {
             // Lean's `evalChoice`: the first alternative that does not reject its syntax as unsupported.
-            for alt in stx.args().to_vec() {
+            for (i, alt) in stx.args().to_vec().into_iter().enumerate() {
                 let r = self.backtracking(goals, |e, g| e.eval_tactic(&alt, g));
                 match &r {
                     Err(ex) if ex.error_msg().and_then(|m| m.formatted()).is_some_and(|m| m.starts_with("unsupported syntax")) => continue,
+                    Ok(()) => {
+                        self.push_info_leaf(super::info_tree::Info::ChoiceResolution { stx: stx.clone(), chosen_alt_idx: i });
+                        return Some(r);
+                    }
                     _ => return Some(r),
                 }
             }

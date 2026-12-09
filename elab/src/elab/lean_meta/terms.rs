@@ -63,7 +63,7 @@ const SORT: usize = 3;
 const CONST: usize = 4;
 const APP: usize = 5;
 const LAM: usize = 6;
-const FORALL: usize = 7;
+pub(super) const FORALL: usize = 7;
 const LET: usize = 8;
 const MDATA: usize = 10;
 const PROJ: usize = 11;
@@ -156,6 +156,7 @@ fn expr_data<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<u64> {
     super::handles::expr_data(rt, e.erase())
 }
 /// The term's variable flags and loose bound variable range, in `Expr.data`'s layout without its hash.
+#[inline(always)]
 fn expr_flags<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<u64> {
     super::handles::expr_flags(rt, e.erase())
 }
@@ -163,7 +164,8 @@ fn expr_flags<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<u64> {
 fn known_expr<C: Core>(h: &mut MetaHost<C>, e: E) -> R<Option<crate::expr::Expr>> {
     super::handles::known_expr(h, e.erase())
 }
-fn has_fvar<C: Core>(rt: &mut Rt<H<C>>, o: E) -> R<bool> {
+#[inline(always)]
+pub(super) fn has_fvar<C: Core>(rt: &mut Rt<H<C>>, o: E) -> R<bool> {
     Ok((expr_flags(rt, o)? >> 40) & 1 == 1)
 }
 fn has_mvar<C: Core>(rt: &mut Rt<H<C>>, o: E) -> R<bool> {
@@ -197,8 +199,9 @@ pub(super) fn mk_proj<C: Core>(rt: &mut Rt<H<C>>, s: Obj<lean::Name>, i: Obj<Nat
     }
     calls::expr_proj(rt, s, i, e)
 }
-use constructors::{mk_app, mk_binding, mk_let, mk_mvar};
-pub(super) use queries::{core_type_cache, expr_eq};
+pub(super) use constructors::{mk_app, mk_binding, mk_const, mk_fvar};
+use constructors::{mk_let, mk_mvar};
+pub(super) use queries::{core_type_cache, expr_eq, name_tree_insert, fvar_hash_index, fvar_hashmap_find, fvar_hashmap_find_hashed, name_set_insert_obj, name_tree_value};
 
 /// `EST.Out.ok v`.
 fn io_ok<T>(v: Obj<T>) -> Obj<lean_rt::view::IoResult<T>> {

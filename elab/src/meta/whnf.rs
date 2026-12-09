@@ -995,7 +995,7 @@ impl Meta {
         prefix: usize,
         nalts: usize,
     ) -> R<Option<Result<(usize, crate::term::Args, bool), Option<Expr>>>> {
-        if self.opts.diagnostics || self.cfg.no_beta {
+        if self.opts.diagnostics || self.cfg.no_beta || self.cfg.no_iota {
             return Ok(None);
         }
         let (raw_val, ps) = {
