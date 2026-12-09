@@ -1198,7 +1198,7 @@ impl<'a, 'b> Eval<'a, 'b> {
             }
             VersoCommentBody => {
                 let verso_name = self.src.names_mut().of("Lean.Parser.Command.versoCommentBody");
-                let mut kinds = vec![verso_name];
+                let mut kinds = Vec::new();
                 let doc_kinds = self.src.names_mut().of("Lean.Doc.Parser.documentKinds");
                 if let Ok(v) = self.constant(doc_kinds)
                     && let Ok(xs) = self.list(&Self::val(v))
@@ -1215,6 +1215,7 @@ impl<'a, 'b> Eval<'a, 'b> {
                 {
                     kinds.push(k);
                 }
+                kinds.push(verso_name);
                 let info = PInfo { first: First::Unknown, tokens: Vec::new(), kinds };
                 let fn_id = if self.src.runs_lean() {
                     self.lean_parser(verso_name, Vec::new()).unwrap_or_else(|_| {
