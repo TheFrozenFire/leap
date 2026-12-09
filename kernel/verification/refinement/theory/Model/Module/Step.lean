@@ -164,7 +164,7 @@ inductive KM.Step (blake3 : List UInt8 → Digest) : KM → MCall → MOutcome �
           masked := m.masked
           failed := false }
   | sessionRefusedBefore {k c} :
-      ((∃ q, c = .query q) ∨ c = .checkpoint ∨ c = .commit ∨ c = .rollback) →
+      ((∃ d, c = .declare d) ∨ (∃ q, c = .query q) ∨ c = .checkpoint ∨ c = .commit ∨ c = .rollback) →
       KM.Step blake3 k (.session c) .err k
   | sessionRefusedInFlush {k c} :
       ((∃ q, c = .query q) ∨ c = .checkpoint ∨ c = .commit) →
