@@ -76,7 +76,6 @@ theorem RawTraceReaders.flush {a b : parse.Input} {ctx rows}
 theorem RawTraceReaders.install {a b : parse.Input} {d row : env.Decl} {value : Option U32} {th fp rows}
     (state : RawTraceReaders a) (store : StoreOK a.t.u.levels a.t.scope) (tables : NameTablesOK a.env)
     (env : EnvRows a.env rows) (safe : d.unsafe_ = false) (part : d.«partial» = false)
-    (room : a.jobs.val.length + 1 < parse.BATCH.val)
     (call : parse.Input.install a d value th fp = Result.ok (.Ok (), b))
     (fresh : rows d.name = none) (out : EnvRows b.env (Function.update rows d.name (some row)))
     (ty : row.ty = d.ty) (rowKind : row.kind = d.kind) (rowPart : row.«partial» = false)
