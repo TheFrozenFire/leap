@@ -167,7 +167,7 @@ theorem uninterp_loop_inr (params : Slice U32) (scope : Slice (U32 × Usize)) (r
 root, and the input differs from the start only in its string-package flag, which is set only after the string
 support was checked. -/
 theorem uninterp_loop_ok (inp0 : parse.Input) (params : Slice U32) (scope : Slice (U32 × Usize)) (root : U32)
-    (rej : Bool) (m : scope_backend.Meta) (hnt : NameTablesOK inp0.env) (hwf : InMemoryArenaWF inp0.t.scope.nodes) :
+    (rej : Bool) (m : scope_backend.Meta) (hnt : NameTablesOK inp0.env) (hwf : TermStoreWF inp0.t.scope) :
     ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) (seen : USeen)
       (res : _root_.Sum parse.Input (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input)),
       parse.Input.check_uninterpreted_expr_loop0 params scope todo self root rej m seen = Result.ok res →
@@ -377,7 +377,7 @@ theorem uninterp_loop_ok (inp0 : parse.Input) (params : Slice U32) (scope : Slic
 a member of the scope, every literal below it has its support spelled, and only the string-package flag changes,
 set only after the string support was checked. -/
 theorem uninterp_ok {self self' : parse.Input} {root : U32} {params : Slice U32} {scope : Slice (U32 × Usize)}
-    {rej : Bool} (hnt : NameTablesOK self.env) (hwf : InMemoryArenaWF self.t.scope.nodes)
+    {rej : Bool} (hnt : NameTablesOK self.env) (hwf : TermStoreWF self.t.scope)
     (hc : self.string_package = true → ∀ nm ∈ strLitNames, Spelled self.env nm)
     (h : parse.Input.check_uninterpreted_expr self root params scope rej = Result.ok (.Ok (), self')) :
     SPOnly self' self ∧ (self'.string_package = true → ∀ nm ∈ strLitNames, Spelled self.env nm) ∧
@@ -475,11 +475,11 @@ theorem IChecked.scope {inp s s' : parse.Input} {root : U32} {params : Slice U32
   hk.tables (check_universe_scope_install_core h) (universe_scope_tables h) (universe_scope_flag h)
 
 theorem IChecked.dep {inp s s' : parse.Input} {root self : U32} (hk : IChecked inp s) (hplain : inp.recording_deps = false)
-    (hnt : NameTablesOK inp.env) (hwf : InMemoryArenaWF inp.t.scope.nodes)
+    (hnt : NameTablesOK inp.env) (hwf : TermStoreWF inp.t.scope)
     (h : parse.Input.check_dependencies s root = Result.ok (.Ok (), s')) : IChecked inp s' ∧ RootOK inp self root := by
   have ht := hk.t
   have he := hk.env
-  have hwf' : InMemoryArenaWF s.t.scope.nodes := ht ▸ hwf
+  have hwf' : TermStoreWF s.t.scope := ht ▸ hwf
   obtain ⟨-, -, -, hr, hdc', hreach, -⟩ := dep_ok hwf' hk.closed h
   obtain ⟨-, hlit', hroot⟩ := plain_dependencies_literals (hk.mode.trans hplain) (he ▸ hnt) hwf' hk.closed hk.literals h
   refine ⟨⟨(check_dependencies_install_core h).trans hk.core, hr.trans hk.mode, hdc', hlit'⟩,
@@ -487,19 +487,19 @@ theorem IChecked.dep {inp s s' : parse.Input} {root self : U32} (hk : IChecked i
 
 theorem IChecked.dep_for {inp s s' : parse.Input} {root owner self : U32} (hk : IChecked inp s)
     (hid : owner ≠ core.num.U32.MAX) (hrec : s.recording_deps = true)
-    (hnt : NameTablesOK inp.env) (hwf : InMemoryArenaWF inp.t.scope.nodes)
+    (hnt : NameTablesOK inp.env) (hwf : TermStoreWF inp.t.scope)
     (h : parse.Input.check_dependencies_for s root owner = Result.ok (.Ok (), s')) :
     IChecked inp s' ∧ RootOK inp self root := by
   have ht := hk.t
   have he := hk.env
-  have hwf' : InMemoryArenaWF s.t.scope.nodes := ht ▸ hwf
+  have hwf' : TermStoreWF s.t.scope := ht ▸ hwf
   obtain ⟨-, -, -, hr, hdc', hreach⟩ := dep_for_closed h hid hwf' hk.closed hrec
   obtain ⟨hlit', hroot⟩ := dep_for_literals hid hrec (he ▸ hnt) hwf' hk.closed hk.literals h
   refine ⟨⟨(check_dependencies_for_install_core h).trans hk.core, hr.trans hk.mode, hdc', hlit'⟩,
     fun n hn => .inl (hk.declared (hreach n (ht ▸ hn))), fun nm hl => he ▸ hroot nm (ht ▸ hl)⟩
 
 theorem IChecked.uninterp {inp s s' : parse.Input} {root : U32} {params : Slice U32} {scope : Slice (U32 × Usize)}
-    {rej : Bool} (hk : IChecked inp s) (hnt : NameTablesOK inp.env) (hwf : InMemoryArenaWF inp.t.scope.nodes)
+    {rej : Bool} (hk : IChecked inp s) (hnt : NameTablesOK inp.env) (hwf : TermStoreWF inp.t.scope)
     (h : parse.Input.check_uninterpreted_expr s root params scope rej = Result.ok (.Ok (), s')) :
     IChecked inp s' ∧ (∀ n, ConstReach (termCell inp.t.scope) root n → Declared inp n ∨ ∃ p ∈ scope.val, p.1 = n) ∧
       ∀ nm, LiteralAt (termCell inp.t.scope) root nm → Spelled inp.env nm := by

@@ -88,7 +88,7 @@ theorem verify_rec_rules_same (i : parse.Input) (i1 : U32) (v : alloc.vec.Vec U3
       (out : _root_.Sum parse.Input (error_ast.Error error.Diagnostic)),
       inductive.verify_rec_loop0_loop1 iter i i1 v i2 ap ai am an rules ak i3 b b1 o v1 i4 v2 i5 ep ei em en er ek
         i6 b2 b3 o1 us actual_ty rhss seen s s1 = Result.ok out →
-      ∀ i', out = .inl i' → InMemoryArenaWF i.t.scope.nodes → SameSeen (termCell i.t.scope) seen →
+      ∀ i', out = .inl i' → TermStoreWF i.t.scope → SameSeen (termCell i.t.scope) seen →
       i' = i ∧ ∀ p ∈ (sliceRest iter.fst).zip (sliceRest iter.snd), ∀ ra rb,
         RawTermDenotes (termCell i.t.scope) p.1 ra →
         RawTermDenotes (termCell i.t.scope) p.2.rhs rb → ra = rb := by

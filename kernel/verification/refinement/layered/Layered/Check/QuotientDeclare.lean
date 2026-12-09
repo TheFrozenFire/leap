@@ -102,7 +102,7 @@ theorem arena_index_of_cell {α : Type} {a : verified_arena.Arena α} {i : Usize
   simp [core.option.Option.expect]
 
 /-- The view of an engine whose node overlay agrees with its arena reads every occupied cell. -/
-theorem view_node_cell {en : nbe.Engine} (hwf : InMemoryArenaWF en.t.scope.nodes) (hnb : NodeOverlayOK en)
+theorem view_node_cell {en : nbe.Engine} (hwf : TermStoreWF en.t.scope) (hnb : NodeOverlayOK en)
     {e : U32} {n : expr_ast.Node} (hc : termCell en.t.scope e.val = some n) :
     nbe.View.node (engineView en) e = ok n := by
   unfold nbe.View.node
@@ -184,7 +184,7 @@ theorem hasFree_raw_of_agree {W : World} {nodes : Nat → Option expr_ast.Node}
 
 /-- A world matching an engine sees no free variable in a closed term of its store. -/
 theorem not_hasFree_of_matches {W : World} {en : nbe.Engine} (hw : WorldMatches W en)
-    (hwf : InMemoryArenaWF en.t.scope.nodes) (hnb : NodeOverlayOK en) {e : U32}
+    (hwf : TermStoreWF en.t.scope) (hnb : NodeOverlayOK en) {e : U32}
     (hc : TermClosed en.t e) : ¬ HasFree W e := by
   obtain ⟨raw, hr, h0⟩ := hc
   intro hf

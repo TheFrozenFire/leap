@@ -320,7 +320,7 @@ private theorem checker_app_priv_ext {t₀ : term.Terms} {ck : check.Checker} {t
 
 private theorem lt_of_priv_ext {t₀ t₁ : term.Terms} (hExt : TermsPrivExt t₀ t₁)
     {x : U32} (hx : x.val < termLen t₀.scope)
-    (hwf0 : InMemoryArenaWF t₀.scope.nodes) :
+    (hwf0 : TermStoreWF t₀.scope) :
     x.val < termLen t₁.scope :=
   Nat.lt_of_lt_of_le hx (arenaLen_le_of_extends hwf0 hExt.1.terms.nodesWF hExt.2.2.2.2.2.2.2.2.2.1)
 
@@ -1403,7 +1403,7 @@ private theorem children_lt_of_storeOK {t : term.Terms} (hok : StoreOK t.u.level
 
 private theorem node_down {t₀ t₁ : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {kn : nbe.Known}
-    (hwf0 : InMemoryArenaWF t₀.scope.nodes) (hxN : TermArenasExtend t₀.scope t₁.scope)
+    (hwf0 : TermStoreWF t₀.scope) (hxN : TermArenasExtend t₀.scope t₁.scope)
     {e : U32} {nd : expr_ast.Node} (he : e.val < termLen t₀.scope)
     (h1 : (staticWorld t₁ ev ctx kn).node e = some nd) :
     (staticWorld t₀ ev ctx kn).node e = some nd := by

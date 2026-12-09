@@ -145,7 +145,7 @@ private theorem independent_loop_ok :
     ∀ (todo : alloc.vec.Vec U32) (t : term.Terms) (e : U32) (indices : alloc.vec.Vec U32) (first : U32)
       (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global) r,
       inductive.independent_loop todo t e indices first seen = ok r → r = Sum.inl () →
-      InMemoryArenaWF t.scope.nodes → InMemoryArenaWF t.scope.meta →
+      TermStoreWF t.scope → InMemoryArenaWF t.scope.meta →
       IndepWalkOK (termCell t.scope) (arenaCell t.scope.meta) first indices.val seen todo.val →
       ∃ F : U32 → Prop, (∀ x, SetMem seen x → F x) ∧ (∀ x ∈ todo.val, F x) ∧
         IndepClosed (termCell t.scope) (arenaCell t.scope.meta) first indices.val F := by

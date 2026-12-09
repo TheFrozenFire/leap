@@ -61,7 +61,7 @@ theorem universe_scope_tables {self self' : parse.Input} {root : U32} {params : 
 /-- `check_dependencies_for` with a job owner keeps the dependency table in use closed. -/
 theorem dep_for_closed {self self' : parse.Input} {root owner_id : U32}
     (h : parse.Input.check_dependencies_for self root owner_id = ok (.Ok (), self'))
-    (hid : owner_id ≠ core.num.U32.MAX) (hwf : InMemoryArenaWF self.t.scope.nodes) (hdc : DepClosed self)
+    (hid : owner_id ≠ core.num.U32.MAX) (hwf : TermStoreWF self.t.scope) (hdc : DepClosed self)
     (hrec : self.recording_deps = true) :
     self'.t = self.t ∧ self'.env = self.env ∧ self'.views = self.views ∧
       self'.recording_deps = self.recording_deps ∧ DepClosed self' ∧
@@ -78,7 +78,7 @@ theorem dep_for_closed {self self' : parse.Input} {root owner_id : U32}
 and at or below its value, is declared in the input it started from. -/
 theorem install_footprint {inp inp' : parse.Input} {d : env.Decl} {value : Option U32} {thm fp : Bool}
     (hsafe : d.unsafe_ = false) (hpart : d.«partial» = false)
-    (hwf : InMemoryArenaWF inp.t.scope.nodes) (hdc : DepClosed inp)
+    (hwf : TermStoreWF inp.t.scope) (hdc : DepClosed inp)
     (h : parse.Input.install inp d value thm fp = ok (.Ok (), inp')) :
     (∀ n, ConstReach (termCell inp.t.scope) d.ty n → Declared inp n) ∧
       ∀ v, value = some v → ∀ n, ConstReach (termCell inp.t.scope) v n → Declared inp n := by

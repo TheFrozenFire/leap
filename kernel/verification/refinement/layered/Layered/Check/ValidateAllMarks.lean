@@ -33,7 +33,7 @@ theorem dep_for_loop_marks (owner_id : U32) (is_job : Bool) (hid : owner_id ≠ 
     {out : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32}
     (s0 : parse.Input) (root : U32) (todo : alloc.vec.Vec U32) (self : parse.Input)
     (h : parse.Input.check_dependencies_for_loop_loop todo self owner_id is_job = Result.ok out)
-    (hok : out.1 = .Ok ()) (hwf : InMemoryArenaWF self.t.scope.nodes) (ht : self.t = s0.t) :
+    (hok : out.1 = .Ok ()) (hwf : TermStoreWF self.t.scope) (ht : self.t = s0.t) :
     (∀ u, Marked self.dep_graph.owner u → Marked out.2.1.dep_graph.owner u) ∧
       ((Marked self.dep_graph.owner root ∨ root ∈ todo.val ∨ QuietLeaf (termCell s0.t.scope) root) →
         Marked out.2.1.dep_graph.owner root ∨ QuietLeaf (termCell s0.t.scope) root) := by
@@ -73,7 +73,7 @@ theorem dep_for_loop_marks (owner_id : U32) (is_job : Bool) (hid : owner_id ≠ 
 /-- `check_dependencies_for` (`parse.rs:1552-1576`) keeps every mark and marks its root, unless the root is a quiet
 leaf. -/
 theorem dep_for_marks {self self' : parse.Input} {root owner_id : U32} (hid : owner_id ≠ core.num.U32.MAX)
-    (hwf : InMemoryArenaWF self.t.scope.nodes)
+    (hwf : TermStoreWF self.t.scope)
     (h : parse.Input.check_dependencies_for self root owner_id = Result.ok (.Ok (), self')) :
     (∀ u, Marked self.dep_graph.owner u → Marked self'.dep_graph.owner u) ∧
       (Marked self'.dep_graph.owner root ∨ QuietLeaf (termCell self.t.scope) root) := by
@@ -156,7 +156,7 @@ theorem dep_for_marks {self self' : parse.Input} {root owner_id : U32} (hid : ow
 
 /-- The plain walk (`parse.rs:1529-1545`, loop `:1577-1621`) keeps every mark and marks its root. -/
 theorem plain_dep_marks {a b : parse.Input} {root : U32} (plain : a.recording_deps = false)
-    (wf : InMemoryArenaWF a.t.scope.nodes)
+    (wf : TermStoreWF a.t.scope)
     (call : parse.Input.check_dependencies a root = Result.ok (.Ok (), b)) :
     (∀ u, MarkedB a.dependencies u → MarkedB b.dependencies u) ∧ MarkedB b.dependencies root := by
   unfold parse.Input.check_dependencies at call
@@ -187,7 +187,7 @@ theorem plain_dep_marks {a b : parse.Input} {root : U32} (plain : a.recording_de
     exact ⟨fun u hu => mono u (keep u hu), mono root atRoot⟩
 
 /-- `check_dependencies` in either mode keeps every mark and leaves its root marked or a quiet leaf. -/
-theorem dep_marks {a b : parse.Input} {root : U32} (wf : InMemoryArenaWF a.t.scope.nodes) (hdc : DepClosed a)
+theorem dep_marks {a b : parse.Input} {root : U32} (wf : TermStoreWF a.t.scope) (hdc : DepClosed a)
     (call : parse.Input.check_dependencies a root = Result.ok (.Ok (), b)) :
     (∀ u, DepMarked a u → DepMarked b u) ∧ RootMarked b root := by
   obtain ⟨ht, -, -, hr, -, -, -⟩ := dep_ok wf hdc call
@@ -228,7 +228,7 @@ theorem validate_rules_marks {n0 : U32} {iter1 : std.collections.hash.set.IntoIt
     {i4 i5 : U32} {v : alloc.vec.Vec U32} {i6 : U32} {b1 b2 : Bool} {o : Option (alloc.sync.Arc env.Identity)} :
     ∀ (iter : core.slice.iter.Iter env.Rule) (input : parse.Input) res,
       inductive.validate_all_loop0_loop0 iter input n0 iter1 n1 decl i i1 i2 i3 rules b i4 i5 v i6 b1 b2 o =
-        Result.ok res → ∀ inp', res = Sum.inl inp' → InMemoryArenaWF input.t.scope.nodes → DepClosed input →
+        Result.ok res → ∀ inp', res = Sum.inl inp' → TermStoreWF input.t.scope → DepClosed input →
         DepClosed inp' ∧ inp'.t = input.t ∧ inp'.env = input.env ∧ inp'.views = input.views ∧
         (∀ u, DepMarked input u → DepMarked inp' u) ∧ ∀ r ∈ sliceRest iter, RootMarked inp' r.rhs := by
   partial_induct inductive.validate_all_loop0_loop0

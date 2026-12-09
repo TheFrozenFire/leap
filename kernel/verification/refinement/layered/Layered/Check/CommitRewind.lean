@@ -374,7 +374,7 @@ theorem check_kept_handles_ok {i : parse.Input} {written : Slice U32} {nodes : U
   exact check_kept_handles_loop_ok _ h n (by simpa [sliceRest] using hn) d hd
 
 /-- A closed dependency table marks only nodes of the arena. -/
-theorem DepClosed.marksBelow {inp : parse.Input} (hwf : InMemoryArenaWF inp.t.scope.nodes) (hdc : DepClosed inp) :
+theorem DepClosed.marksBelow {inp : parse.Input} (hwf : TermStoreWF inp.t.scope) (hdc : DepClosed inp) :
     MarksBelow inp (termLen inp.t.scope) := by
   intro u hu
   unfold DepClosed at hdc
@@ -391,7 +391,7 @@ theorem DepClosed.marksBelow {inp : parse.Input} (hwf : InMemoryArenaWF inp.t.sc
     · exact arenaCell_some_lt hwf hx
 
 /-- `Terms::checkpoint` reads the lengths of the node and level arenas. -/
-theorem checkpoint_nodes {t : term.Terms} {nodes lv : Usize} (hw : InMemoryArenaWF t.scope.nodes)
+theorem checkpoint_nodes {t : term.Terms} {nodes lv : Usize} (hw : TermStoreWF t.scope)
     (h : term.Terms.checkpoint t = Result.ok (nodes, lv)) : nodes.val = termLen t.scope := by
   unfold term.Terms.checkpoint at h
   simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h

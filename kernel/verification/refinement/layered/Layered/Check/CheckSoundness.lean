@@ -119,7 +119,7 @@ theorem engine_new_frozen_fields {t : term.Terms} {ev : env.Environment} {ctx : 
 
 /-- A node overlay equal to the arena's frozen base satisfies `NodeOverlayOK`. -/
 theorem nodeOverlayOK_of_base {en : nbe.Engine}
-    (hwf : InMemoryArenaWF en.t.scope.nodes)
+    (hwf : TermStoreWF en.t.scope)
     (hval : en.nodes.val = en.t.scope.nodes.base.values.val) : NodeOverlayOK en := by
   intro k x hx
   rw [hval] at hx

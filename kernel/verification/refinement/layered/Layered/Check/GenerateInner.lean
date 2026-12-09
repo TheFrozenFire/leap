@@ -328,7 +328,7 @@ def piDoms : RawTerm → List RawTerm
 /-- `inductive::has_recursive_binder` loop (`inductive.rs:1187-1195`): a walk that finds no
 occurrence of `names` certifies that no leading Π domain has one. -/
 theorem has_recursive_binder_loop_false (names : Slice U32) (t : term.Terms) (ev : env.Environment) :
-    ∀ ty, inductive.has_recursive_binder_loop names t ev ty = ok false → InMemoryArenaWF t.scope.nodes →
+    ∀ ty, inductive.has_recursive_binder_loop names t ev ty = ok false → TermStoreWF t.scope →
       ∀ raw, RawTermDenotes (termCell t.scope) ty raw → ∀ a ∈ piDoms raw,
         ¬ Occ names.val (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
           (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true) a := by
@@ -362,7 +362,7 @@ theorem has_recursive_binder_loop_false (names : Slice U32) (t : term.Terms) (ev
 
 /-- `inductive::has_recursive_ctor` loop (`inductive.rs:1179-1186`). -/
 theorem has_recursive_ctor_loop_false (names : Slice U32) (t : term.Terms) (ev : env.Environment) :
-    ∀ iter, inductive.has_recursive_ctor_loop names iter t ev = ok false → InMemoryArenaWF t.scope.nodes →
+    ∀ iter, inductive.has_recursive_ctor_loop names iter t ev = ok false → TermStoreWF t.scope →
       ∀ c ∈ sliceRest iter, ∀ raw, RawTermDenotes (termCell t.scope) c.d.ty raw → ∀ a ∈ piDoms raw,
         ¬ Occ names.val (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)
           (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok true) a := by
@@ -396,7 +396,7 @@ theorem has_recursive_ctor_loop_false (names : Slice U32) (t : term.Terms) (ev :
 /-- `inductive::has_recursive_ctor` (`inductive.rs:1179-1186`): when it reports no recursive
 constructor, no leading Π domain of any constructor type has an occurrence of `names`. -/
 theorem has_recursive_ctor_false {t : term.Terms} {ev : env.Environment}
-    {ctors : Slice inductive.Ctor} {names : Slice U32} (hw : InMemoryArenaWF t.scope.nodes)
+    {ctors : Slice inductive.Ctor} {names : Slice U32} (hw : TermStoreWF t.scope)
     (h : inductive.has_recursive_ctor t ev ctors names = ok false) :
     ∀ c ∈ ctors.val, ∀ raw, RawTermDenotes (termCell t.scope) c.d.ty raw → ∀ a ∈ piDoms raw,
       ¬ Occ names.val (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)

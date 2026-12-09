@@ -510,7 +510,7 @@ theorem TeleSteps.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx}
 
 /-- `Checker::annotation` (`check.rs`): the term `p` is a checker local's free variable, and the
 annotation is that local's type. -/
-theorem annotation_ok {ck : check.Checker} {p pt : U32} (hwf : InMemoryArenaWF ck.en.t.scope.nodes)
+theorem annotation_ok {ck : check.Checker} {p pt : U32} (hwf : TermStoreWF ck.en.t.scope)
     (h : check.Checker.annotation ck p = ok pt) :
     ∃ (i : U32) (o : Option U32), termCell ck.en.t.scope p.val = some (.Free i) ∧
       ck.en.locals.val[i.val]? = some (pt, o) := by

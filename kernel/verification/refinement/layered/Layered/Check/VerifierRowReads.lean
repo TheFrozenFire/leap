@@ -11,7 +11,7 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Laye
 namespace Layered.Check
 
 theorem bitwise_function_row {t : term.Terms} {ev : env.Environment} {rows : U32 → Option env.Decl}
-    {op bitwise f : U32} (table : EnvRows ev rows) (wf : InMemoryArenaWF t.scope.nodes)
+    {op bitwise f : U32} (table : EnvRows ev rows) (wf : TermStoreWF t.scope)
     (call : native.bitwise_function t ev op bitwise = ok (some f)) :
     ∃ d v hints head us, rows op = some d ∧ d.kind = .Definition v hints ∧
       termCell t.scope v.val = some (.App head f) ∧
@@ -46,7 +46,7 @@ theorem bitwise_function_row {t : term.Terms} {ev : env.Environment} {rows : U32
 
 theorem fix_functional_row {t : term.Terms} {ev : env.Environment} {rows : U32 → Option env.Decl}
     {unary f : U32} {over : Bool} {domain : Option U32}
-    (table : EnvRows ev rows) (wf : InMemoryArenaWF t.scope.nodes)
+    (table : EnvRows ev rows) (wf : TermStoreWF t.scope)
     (call : native.fix_functional t ev unary over = ok (some (domain, f))) :
     ∃ d v hints body head args sl, rows unary = some d ∧ d.kind = .Definition v hints ∧
       ((over = false ∧ domain = none ∧ body = v) ∨
@@ -95,7 +95,7 @@ theorem fix_functional_row {t : term.Terms} {ev : env.Environment} {rows : U32 �
 
 private theorem fourth_spine_argument {t : term.Terms} {body f head : U32}
     {args : small_args.Arguments} {sl : Slice U32} {raw : RawTerm}
-    (wf : InMemoryArenaWF t.scope.nodes)
+    (wf : TermStoreWF t.scope)
     (value : RawTermDenotes (termCell t.scope) body raw)
     (spine : term.Terms.spine t body = ok (head, args))
     (sliced : small_args.Arguments.Insts.CoreOpsDerefDerefSliceU32.deref args = ok sl)
@@ -122,7 +122,7 @@ private theorem fourth_spine_argument {t : term.Terms} {body f head : U32}
 The bitwise verifier wraps that domain and argument together before applying them. -/
 theorem fix_functional_terms {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {rows : U32 → Option env.Decl} {unary f : U32} {over : Bool} {domain : Option U32}
-    (envOK : EnvOK t ev ctx rows) (wf : InMemoryArenaWF t.scope.nodes)
+    (envOK : EnvOK t ev ctx rows) (wf : TermStoreWF t.scope)
     (call : native.fix_functional t ev unary over = ok (some (domain, f))) :
     ∃ d v hints left right, rows unary = some d ∧ d.kind = .Definition v hints ∧
       RawTermDenotes (termCell t.scope) f right ∧
@@ -141,7 +141,7 @@ theorem fix_functional_terms {t : term.Terms} {ev : env.Environment} {ctx : synt
 
 theorem bitwise_function_terms {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {rows : U32 → Option env.Decl} {op bitwise f : U32}
-    (envOK : EnvOK t ev ctx rows) (wf : InMemoryArenaWF t.scope.nodes)
+    (envOK : EnvOK t ev ctx rows) (wf : TermStoreWF t.scope)
     (call : native.bitwise_function t ev op bitwise = ok (some f)) :
     ∃ d v hints us rf, rows op = some d ∧ d.kind = .Definition v hints ∧
       RawTermDenotes (termCell t.scope) v (.app (.const bitwise us) rf) ∧

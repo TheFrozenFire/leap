@@ -60,7 +60,7 @@ theorem verifier_lam_operand {v domain f wrapped : U32} {rd fn arg : RawTerm} {V
 section
 variable {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
   {out : verified_arena.Arena expr_ast.Node}
-  (envOK : EnvOK t ev ctx rows) (wf : InMemoryArenaWF t.scope.nodes)
+  (envOK : EnvOK t ev ctx rows) (wf : TermStoreWF t.scope)
   (growth : ArenaExtends t.scope.nodes out) (nodes : L.nodes = Leap.EndStatement.arenaCell out)
 
 include envOK wf growth nodes

@@ -386,8 +386,8 @@ theorem submitted_worker_start
 /-- At detachment the stored receipt comes from the batch snapshot. Eligibility supplies the class-bearing store only on a matching generation. -/
 theorem saved_store_of_batch {H Q inp b mid rows s} (reach : Layered.Session.BatchReach H Q inp b mid)
     (member : s ∈ inp.stores.val) (entry : StorePoolEntryOK inp rows s)
-    (postNodes : InMemoryArenaWF b.post.t.scope.nodes) (postLevels : InMemoryArenaWF b.post.t.u.levels)
-    (nodes : InMemoryArenaWF inp.t.scope.nodes) (levels : InMemoryArenaWF inp.t.u.levels) :
+    (postNodes : TermStoreWF b.post.t.scope) (postLevels : InMemoryArenaWF b.post.t.u.levels)
+    (nodes : TermStoreWF inp.t.scope) (levels : InMemoryArenaWF inp.t.u.levels) :
     SavedStore inp.t b.pb s := by
   obtain ⟨prefixN, _, prefixL⟩ := reach.terms
   refine ⟨(reach.poolAtBatch s member).grow (extends_of_prefix postNodes nodes prefixN)

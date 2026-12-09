@@ -136,7 +136,7 @@ theorem vec_pop_spec {v v' : alloc.vec.Vec U32} {o : Option U32}
     simp
 
 private theorem has_occ_loop_ok {names : Slice U32} {t : term.Terms} {ev : env.Environment}
-    (hw : InMemoryArenaWF t.scope.nodes) :
+    (hw : TermStoreWF t.scope) :
     ∀ (todo : alloc.vec.Vec U32)
       (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global) (r : Bool),
       inductive.has_occ_loop names todo t ev seen = ok r → r = false →
@@ -265,7 +265,7 @@ private theorem has_occ_loop_ok {names : Slice U32} {t : term.Terms} {ev : env.E
 /-- `inductive::has_occ` (`inductive.rs:58-83`): a walk that finds no occurrence of `names`
 certifies that the decoded term has none. -/
 theorem has_occ_false {t : term.Terms} {ev : env.Environment} {e : U32}
-    {names : Slice U32} {raw : RawTerm} (hw : InMemoryArenaWF t.scope.nodes)
+    {names : Slice U32} {raw : RawTerm} (hw : TermStoreWF t.scope)
     (hr : RawTermDenotes (termCell t.scope) e raw)
     (h : inductive.has_occ t ev e names = ok false) :
     ¬ Occ names.val (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok true)

@@ -645,7 +645,7 @@ theorem peelWrittenBinders_let {nodes : Nat → Option expr_ast.Node} {e t v b b
 /-- On a later operand `open` only steps under the binders. -/
 theorem openSteps_later {q : Usize} {c c' : check.Checker} {ls ls' : alloc.vec.Vec U32} {e body : U32}
     {k : Nat} (hs : OpenSteps q c ls e k c' ls' body) (hq : q ≠ 0#usize)
-    (hwf : InMemoryArenaWF c.en.t.scope.nodes) :
+    (hwf : TermStoreWF c.en.t.scope) :
     c' = c ∧ ls' = ls ∧ ∃ bs, peelWrittenBinders (termCell c.en.t.scope) k e = some (bs, body) := by
   induction hs with
   | done => exact ⟨rfl, rfl, [], rfl⟩

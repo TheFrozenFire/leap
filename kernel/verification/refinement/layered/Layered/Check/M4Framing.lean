@@ -2425,7 +2425,7 @@ theorem get_level_spec {inp : parse.Input} {l : U32} {u : level_ast.Univ}
 
 /-- `parse.Input.get_node` is pure and returns the exact cell in `inp.t.scope.nodes`. -/
 theorem get_node_spec {inp : parse.Input} {e : U32} {nd : expr_ast.Node}
-    (hwf : InMemoryArenaWF inp.t.scope.nodes)
+    (hwf : TermStoreWF inp.t.scope)
     (h : parse.Input.get_node inp e = Result.ok nd) :
     termCell inp.t.scope e.val = some nd := by
   unfold parse.Input.get_node term.Terms.Insts.CoreOpsDerefDerefStorage.deref at h
