@@ -157,16 +157,26 @@ pub(in crate::elab::lean_meta) fn scoped_prefixes<C: Core>(rt: &mut Rt<H<C>>, e:
         Some((native, image))
     }).collect();
     let modules = e.m.modules.as_ref().expect("the build's modules");
-    // Stop each target's warmable image prefix before any image with pending initializers so warming never
-    // runs an initializer outside the startup roots' closure (`assert_initializers_pending`).
-    let chains: Vec<Vec<(usize, bool)>> = targets.iter().map(|&target| {
+    // Pure-data scoped extensions (`simpExtension`, `instanceExtension`, `grindExt`) never run `evalConst` or
+    // touch pending initializers, so they can warm the full shared dependency-image prefix; extensions whose
+    // `decode` evaluates constants stop before any image with pending initializers (`assert_initializers_pending`).
+    const PURE_DATA_SCOPED_EXTENSIONS: &[&str] = &[
+        "Lean.Meta.simpExtension",
+        "Lean.Meta.instanceExtension",
+        "Lean.Meta.Grind.grindExt",
+    ];
+    let full_chains: Vec<Vec<(usize, bool)>> = targets.iter().map(|&target| {
         let visible = modules.visible(target);
         modules.import_order(target, &visible).into_iter().filter(|&(module, _)| module != modules.name(target))
             .map_while(|(module, private)| {
                 let &image = images.get(&module)?;
-                if rt.host.pending_inits.get(&image).is_some_and(|v| !v.is_empty()) { return None; }
                 Some((image, private))
             }).collect()
+    }).collect();
+    let no_init_chains: Vec<Vec<(usize, bool)>> = full_chains.iter().map(|chain| {
+        chain.iter().copied()
+            .take_while(|&(image, _)| !rt.host.pending_inits.get(&image).is_some_and(|v| !v.is_empty()))
+            .collect()
     }).collect();
     // Pick up to `MAX_PREFIXES` deepest entry-array prefixes shared by at least `min_readers` targets (or all
     // targets when fewer than `MIN_READERS`), so one small target (e.g. `Batteries.Init`) does not truncate
@@ -182,6 +192,7 @@ pub(in crate::elab::lean_meta) fn scoped_prefixes<C: Core>(rt: &mut Rt<H<C>>, e:
     }
     let mut out = Vec::new();
     for &ext_name in WARMED_SCOPED_EXTENSIONS {
+        let chains = if PURE_DATA_SCOPED_EXTENSIONS.contains(&ext_name) { &full_chains } else { &no_init_chains };
         let table = image_entry_table(rt, ext_name)?;
         let mut nodes = vec![Node { count: 0, depth: 0, example: 0, children: FxHashMap::default() }];
         for (ti, chain) in chains.iter().enumerate() {

@@ -311,6 +311,10 @@ pub struct MetaHost<C: Core> {
     /// image index: the first import that reaches the image (a module's header, an `importModules` with `loadExts`)
     /// runs them (`env::run_initializers`), as Lean's `runInitAttrs` does at import.
     pending_inits: FxHashMap<usize, Vec<u32>>,
+    /// Imported image functions carrying `Lean.regularInitAttr` (whether already run or still pending).
+    imported_regular_inits: rustc_hash::FxHashSet<u32>,
+    imported_regular_inits_ready: bool,
+    imported_fns_len: usize,
     /// How many initializers waited for an import when the runtime started.
     pending_at_start: usize,
     /// Trace-free `FrameOptions` by scope options. The cache retains keys and values.
@@ -1905,6 +1909,9 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         native_lib: None,
         native_stale: Vec::new(),
         pending_inits: FxHashMap::default(),
+        imported_regular_inits: rustc_hash::FxHashSet::default(),
+        imported_regular_inits_ready: false,
+        imported_fns_len: 0,
         pending_at_start: 0,
         frame_options: Vec::new(),
         keyed_configs: FxHashMap::default(),
@@ -2161,6 +2168,9 @@ impl<C: Core> Meta<C> {
                 assert_eq!(origins.len(), rt.init_order.len(), "an origin for each imported initializer");
                 let order = std::mem::take(&mut rt.init_order);
                 for (f, (image, regular)) in order.into_iter().zip(origins) {
+                    if regular {
+                        rt.host.imported_regular_inits.insert(f);
+                    }
                     if runs[image] {
                         rt.init_order.push(f);
                         continue;
@@ -2172,6 +2182,8 @@ impl<C: Core> Meta<C> {
                     }
                 }
                 rt.host.pending_at_start = rt.host.pending_inits.values().map(Vec::len).sum();
+                rt.host.imported_regular_inits_ready = true;
+                rt.host.imported_fns_len = rt.fns.len();
             }
             let t = std::time::Instant::now();
             let n = rt.init_order.len();
