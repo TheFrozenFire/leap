@@ -421,9 +421,12 @@ theorem commit_packed' {sc S : scope_backend.Storage} {pn : scope_backend.Packed
   exact ⟨hk.1, hk.2.1, hk.2.2.1, hk.2.2.2, by simp only [termLen]; exact hval⟩
 
 /-- A committing path that records a free bound afterwards: `record_free_bound` leaves the arenas. -/
-theorem commit_packed_rec {sc S S' : scope_backend.Storage} {pn : scope_backend.PackedNode}
+theorem commit_packed_rec {sc S S1 S' : scope_backend.Storage} {pn : scope_backend.PackedNode}
     {node : expr_ast.Node} {val idx free : U32}
-    (hrec : scope_backend.Storage.record_free_bound S idx free = ok S')
+    (hrec : scope_backend.Storage.record_free_bound S idx free = ok S1)
+    (hS : S'.packed = S1.packed ∧ S'.extra = S1.extra ∧ S'.level_args = S1.level_args ∧
+      S'.wide_masks = S1.wide_masks ∧ S'.nats = S1.nats ∧ S'.strs = S1.strs ∧
+      S'.free_bounds = S1.free_bounds)
     (hwf : TermStoreWF sc) (hval : val.val = arenaLen sc.packed) (hroom : arenaLen sc.packed < U32.max)
     (hpush : verified_arena.Arena.push sc.packed pn = ok S.packed)
     (hextra : SideStep sc.extra S.extra) (hnats : SideStep sc.nats S.nats)
@@ -437,18 +440,15 @@ theorem commit_packed_rec {sc S S' : scope_backend.Storage} {pn : scope_backend.
     TermStoreWF S' ∧ TermArenasExtend sc S' ∧ Found S' node val ∧ termLen S' = termLen sc + 1 ∧
       val.val = termLen sc := by
   obtain ⟨hp, he, hl, hw, hn, hs, hf⟩ := record_free_bound_arenas hrec
-  have hk := arenas_transfer hp he hl hw hn hs hf
+  obtain ⟨hp', he', hl', hw', hn', hs', hf'⟩ := hS
+  have hk := arenas_transfer (hp'.trans hp) (he'.trans he) (hl'.trans hl) (hw'.trans hw) (hn'.trans hn)
+    (hs'.trans hs) (hf'.trans hf)
     (commit_packed hwf hval hroom hpush hextra hnats hstrs hlevels hwide hfree hdec)
   exact ⟨hk.1, hk.2.1, hk.2.2.1, hk.2.2.2, by simp only [termLen]; exact hval⟩
 
-/-- Close a returning path of an unwound inline write: a refused path left the store alone, and a
-committing path wrote its side arenas and then the packed cell (and possibly a free bound). -/
-macro "inline_close " hwf:ident h:ident dec:tacticSeq : tactic => `(tactic| (
-  have hc := Result.ok_injective $h
-  subst hc
-  first
-  | (simp only [PushResult]; done)
-  | (simp only [PushResult]
+/-- Close a committing path whose goal is the commit shape: gather the step arithmetic, then commit
+the packed cell (directly, or followed by `record_free_bound`). -/
+macro "commit_close " hwf:ident dec:tacticSeq : tactic => `(tactic| (
      gather_store_facts $hwf
      have hx := ($hwf).extraLe; have hn := ($hwf).natsLe; have hs := ($hwf).strsLe
      have hu := u32_max_le_usize_max
@@ -466,7 +466,7 @@ macro "inline_close " hwf:ident h:ident dec:tacticSeq : tactic => `(tactic| (
                obtain ⟨st, -, hl⟩ := SideStep.push ($hwf).wide_masks (by omega) (by assumption)
                exact ⟨st.wf, st.ext, by simp at *; omega⟩))
           (by rfl) (by $dec)
-     | exact commit_packed_rec (by assumption) $hwf (by omega) (by omega) (by assumption)
+     | exact commit_packed_rec (by assumption) (by exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩) $hwf (by omega) (by omega) (by assumption)
           (by first | exact .same ($hwf).extra | exact (SideStep.push ($hwf).extra (by omega) (by assumption)).1)
           (by first | exact .same ($hwf).nats | exact (SideStep.push ($hwf).nats (by omega) (by assumption)).1)
           (by first | exact .same ($hwf).strs | exact (SideStep.push ($hwf).strs (by omega) (by assumption)).1)
@@ -477,7 +477,16 @@ macro "inline_close " hwf:ident h:ident dec:tacticSeq : tactic => `(tactic| (
                simp only [u32_wide_sub_one, u32_wide_low_val, ge_iff_le, UScalar.le_equiv, not_le] at *
                obtain ⟨st, -, hl⟩ := SideStep.push ($hwf).wide_masks (by omega) (by assumption)
                exact ⟨st.wf, st.ext, by simp at *; omega⟩))
-          (by rfl) (by $dec))))
+          (by rfl) (by $dec)))
+
+/-- Close a returning path of an unwound inline write: a refused path left the store alone, and a
+committing path wrote its side arenas and then the packed cell (and possibly a free bound). -/
+macro "inline_close " hwf:ident h:ident dec:tacticSeq : tactic => `(tactic| (
+  have hc := Result.ok_injective $h
+  subst hc
+  first
+  | (simp only [PushResult]; done)
+  | (simp only [PushResult]; commit_close $hwf $dec)))
 
 set_option maxHeartbeats 8000000 in
 -- the inline binary write has some forty returning paths, each closed by the same commit argument
@@ -629,6 +638,84 @@ theorem try_push_inline_spec {sc : scope_backend.Storage} {node : expr_ast.Node}
       all_goals
         have hst2 := congrArg Result.ok (Sum.inr.inj (Result.ok_injective hst))
         inline_close hwf hst2 (inline_dec hwf)
+
+/-- The result of `Storage::node`: a returned handle reads a node `NodeSame` to the requested one,
+the arenas only grew, and the only handle beyond the old end is the returned one; returning no
+handle leaves the store alone. -/
+def NodeSpec (sc : scope_backend.Storage) (node : expr_ast.Node) :
+    Option U32 × scope_backend.Storage → Prop
+  | (some i, s') => TermStoreWF s' ∧ TermArenasExtend sc s' ∧ Found s' node i ∧
+      ∀ k, termLen sc ≤ k → k < termLen s' → k = i.val
+  | (none, s') => s' = sc
+
+theorem nodeSpec_of_fresh {sc s' : scope_backend.Storage} {node : expr_ast.Node} {i : U32}
+    (h : TermStoreWF s' ∧ TermArenasExtend sc s' ∧ Found s' node i ∧ termLen s' = termLen sc + 1 ∧
+      i.val = termLen sc) : NodeSpec sc node (some i, s') :=
+  ⟨h.1, h.2.1, h.2.2.1, fun k h1 h2 => by have := h.2.2.2.1; have := h.2.2.2.2; omega⟩
+
+theorem nodeSpec_of_push {sc s' : scope_backend.Storage} {node : expr_ast.Node} {o : Option U32}
+    (h : PushResult sc node (some o, s')) : NodeSpec sc node (o, s') := by
+  cases o with
+  | none => exact h
+  | some i => exact nodeSpec_of_fresh h
+
+theorem packedKind_eq_true {k k' : scope_backend.PackedKind}
+    (h : scope_backend.PackedKind.Insts.CoreCmpPartialEqPackedKind.eq k k' = ok true) : k = k' := by
+  unfold scope_backend.PackedKind.Insts.CoreCmpPartialEqPackedKind.eq at h
+  have := Result.ok_injective h
+  cases k <;> cases k' <;> first | rfl | exact absurd this (by decide)
+
+/-- `free_variable` (`scope_backend.rs`): a free variable's cell is reused from the `free_names`
+cache only after checking that it holds that variable, and is otherwise packed at the end. -/
+theorem free_variable_spec {sc : scope_backend.Storage} {var : U32}
+    {r : Option U32 × scope_backend.Storage} (hwf : TermStoreWF sc)
+    (h : scope_backend.Storage.free_variable sc var = ok r) : NodeSpec sc (.Free var) r := by
+  unfold scope_backend.Storage.free_variable at h
+  obtain ⟨o, -, h⟩ := bind_eq_ok h
+  obtain ⟨st, hst, h⟩ := bind_eq_ok h
+  cases st with
+  | inr p =>
+    simp only at h
+    cases Result.ok_injective h
+    cases o with
+    | none => cases Result.ok_injective hst
+    | some idx =>
+      simp only [lift, bind_ok] at hst
+      obtain ⟨o1, ho1, hst⟩ := bind_eq_ok hst
+      obtain ⟨s1, hs1, hst⟩ := bind_eq_ok hst
+      cases s1 with
+      | inl _ => cases Result.ok_injective hst
+      | inr q =>
+        cases Result.ok_injective hst
+        cases o1 with
+        | none => cases Result.ok_injective hs1
+        | some pk =>
+          obtain ⟨bk, hbk, hs1⟩ := bind_eq_ok hs1
+          obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
+          cases s2 with
+          | inl _ => cases Result.ok_injective hs1
+          | inr q' =>
+            cases Result.ok_injective hs1
+            rcases ite_ok hs2 with ⟨hb, hs2⟩ | ⟨-, hs2⟩
+            · rcases ite_ok hs2 with ⟨ha, hs2⟩ | ⟨-, hs2⟩
+              · cases Sum.inr.inj (Result.ok_injective hs2)
+                subst hb
+                have hk := packedKind_eq_true hbk
+                have hcell := arenaCell_of_tryGet (a := sc.packed) ho1
+                rw [cast_usize_val] at hcell
+                refine ⟨hwf, .refl _, ⟨_, ?_, NodeSame.refl _⟩, fun k h1 h2 => by omega⟩
+                rw [termCell_eq, hcell]
+                simp only [Option.bind_some, packedTerm, hk, ha]
+              · cases Result.ok_injective hs2
+            · cases Result.ok_injective hs2
+  | inl _ =>
+    simp only at h
+    wind h
+    all_goals first
+      | (cases Result.ok_injective h; rfl)
+      | (cases Result.ok_injective h
+         apply nodeSpec_of_fresh
+         commit_close hwf (exact ⟨_, rfl, NodeSame.refl _⟩))
 
 /-- `pack_and_push` (`scope_backend.rs`): the returned handle is the fresh last packed cell, it reads
 a node `NodeSame` to `node`, every arena only grows, and `TermStoreWF` is kept. -/
