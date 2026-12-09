@@ -1730,22 +1730,28 @@ fn expr_data_native<C: Core>(h: &mut MetaHost<C>, root: Expr) -> R<Option<u64>> 
                     continue;
                 }
                 E::App(f, a) => {
-                    if let (Some(&fd), Some(&ad)) = (h.hs.expr_data_cache.get(&f.0), h.hs.expr_data_cache.get(&a.0)) {
-                        h.hs.expr_data_cache.insert(e.0, lean_rt::prog::expr_app_data(fd, ad));
-                    } else {
-                        stack.push((e, true));
-                        if !h.hs.expr_data_cache.contains_key(&a.0) { stack.push((a, false)); }
-                        if !h.hs.expr_data_cache.contains_key(&f.0) { stack.push((f, false)); }
+                    match (h.hs.expr_data_cache.get(&f.0).copied(), h.hs.expr_data_cache.get(&a.0).copied()) {
+                        (Some(fd), Some(ad)) => {
+                            h.hs.expr_data_cache.insert(e.0, lean_rt::prog::expr_app_data(fd, ad));
+                        }
+                        (fd, ad) => {
+                            stack.push((e, true));
+                            if ad.is_none() { stack.push((a, false)); }
+                            if fd.is_none() { stack.push((f, false)); }
+                        }
                     }
                     continue;
                 }
                 E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => {
-                    if let (Some(&td), Some(&bd)) = (h.hs.expr_data_cache.get(&t.0), h.hs.expr_data_cache.get(&b.0)) {
-                        h.hs.expr_data_cache.insert(e.0, binding_data_words(td, None, bd));
-                    } else {
-                        stack.push((e, true));
-                        if !h.hs.expr_data_cache.contains_key(&b.0) { stack.push((b, false)); }
-                        if !h.hs.expr_data_cache.contains_key(&t.0) { stack.push((t, false)); }
+                    match (h.hs.expr_data_cache.get(&t.0).copied(), h.hs.expr_data_cache.get(&b.0).copied()) {
+                        (Some(td), Some(bd)) => {
+                            h.hs.expr_data_cache.insert(e.0, binding_data_words(td, None, bd));
+                        }
+                        (td, bd) => {
+                            stack.push((e, true));
+                            if bd.is_none() { stack.push((b, false)); }
+                            if td.is_none() { stack.push((t, false)); }
+                        }
                     }
                     continue;
                 }

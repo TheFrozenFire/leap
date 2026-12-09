@@ -630,8 +630,8 @@ impl SockAddr {
         // SAFETY: the caller's.
         unsafe {
             match (*s).sa_family as i32 {
-                AF_INET => Some(SockAddr::V4(*(s as *const sockaddr_in))),
-                AF_INET6 => Some(SockAddr::V6(*(s as *const sockaddr_in6))),
+                AF_INET => Some(SockAddr::V4((s as *const sockaddr_in).read_unaligned())),
+                AF_INET6 => Some(SockAddr::V6((s as *const sockaddr_in6).read_unaligned())),
                 _ => None,
             }
         }
@@ -650,7 +650,7 @@ pub fn take_addrinfo(res: *mut addrinfo) -> Vec<IpAddr> {
     // SAFETY: libuv's list of answers, each with a socket address of the family it names, freed once.
     unsafe {
         while !ai.is_null() {
-            if let Some(a) = SockAddr::read((*ai).ai_addr) { out.push(a.parts().0); }
+            if !(*ai).ai_addr.is_null() && let Some(a) = SockAddr::read((*ai).ai_addr) { out.push(a.parts().0); }
             ai = (*ai).ai_next;
         }
         if !res.is_null() { uv_freeaddrinfo(res); }

@@ -99,9 +99,8 @@ fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C
         None => Obj::none(),
         Some(xs) => Obj::some(Obj::array_of(xs.into_iter().map(|x| super::boundary::lean_expr(&mut rt.host, x)).collect::<Vec<_>>().into_iter())),
     };
-    // `Term.Context.sectionFVars`: the section variables among the frame's locals (those of the declaration being
-    // elaborated; the engine keeps the last declaration's after it ends). A local `instantiateLCtxMVars` redeclared
-    // is an alias of the section variable's free variable, the same `FVarId`.
+    // `Term.Context.sectionFVars`: the section variables among the frame's locals. A local `instantiateLCtxMVars`
+    // redeclared is an alias of the section variable's free variable, the same `FVarId`.
     let section: Vec<(crate::name::Name, Expr)> = {
         let e = rt.elab();
         let st = e.m.st_ref();

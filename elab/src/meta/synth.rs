@@ -4,6 +4,7 @@ use crate::expr::{E, Expr, BI};
 use crate::level::{LNode, Level};
 use crate::name::Name;
 use rustc_hash::FxHashMap;
+use smallvec::SmallVec;
 use std::rc::Rc;
 
 
@@ -87,8 +88,7 @@ struct GNode {
     snap: Snap,
     insts: Vec<Cand>,
     /// Each constant candidate's fresh universe metavariables, made with the node as `getInstances` makes them.
-    levels: Vec<Vec<Level>>,
-    idx: usize,
+    levels: Vec<SmallVec<[Level; 8]>>,
     type_has_mvars: bool,
 }
 
@@ -298,7 +298,7 @@ impl Meta {
             if matches!(self.st.get(body), E::Const(..)) {
                 return Ok((ty2, ty2, false));
             }
-            let (f, args) = self.st.app_args(body);
+            let (f, mut nargs) = self.st.app_args(body);
             let E::Const(c, us) = self.st.get(f) else { return Ok((ty2, ty2, false)) };
             let Some(outs) = self.info.classes.get(&c).map(|ci| ci.out_params.clone()) else { return Ok((ty2, ty2, false)) };
             let out_levels = self.out_level_params(c);
@@ -306,7 +306,6 @@ impl Meta {
                 return Ok((ty2, ty2, false));
             }
             let wild = self.st.fvar(TC_FVAR_BASE - 1);
-            let mut nargs = args.to_vec();
             for &i in &outs {
                 if (i as usize) < nargs.len() {
                     nargs[i as usize] = wild;
@@ -317,7 +316,7 @@ impl Meta {
             } else {
                 let wild_name = self.st.names.of("__wild__");
                 let wild_level = self.st.lv.param(wild_name);
-                let mut ls = self.st.lv.list_get(us).to_vec();
+                let mut ls: SmallVec<[Level; 8]> = SmallVec::from_slice(self.st.lv.list_get(us));
                 for &k in &out_levels {
                     ls[k] = wild_level;
                 }
@@ -339,7 +338,7 @@ impl Meta {
             if matches!(self.st.get(body), E::Const(..)) {
                 return Ok(ty);
             }
-            let (f, args) = self.st.app_args(body);
+            let (f, mut nargs) = self.st.app_args(body);
             let E::Const(c, us) = self.st.get(f) else { return Ok(ty) };
             let Some(outs) = self.info.classes.get(&c).map(|ci| ci.out_params.clone()) else { return Ok(ty) };
             let out_levels = self.out_level_params(c);
@@ -350,14 +349,13 @@ impl Meta {
             let f = if out_levels.is_empty() {
                 f
             } else {
-                let mut ls = self.st.lv.list_get(us).to_vec();
+                let mut ls: SmallVec<[Level; 8]> = SmallVec::from_slice(self.st.lv.list_get(us));
                 for &k in &out_levels {
                     ls[k] = self.new_lmvar();
                 }
                 self.st.cnst(c, &ls)
             };
             let mut ct = self.infer(f)?;
-            let mut nargs = args.to_vec();
             for i in 0..nargs.len() {
                 ct = self.whnf(ct)?;
                 let E::Pi(_, _, d, b) = self.st.get(ct) else { return Err(Ex::error("type class resolution failed, insufficient number of arguments")) };
@@ -547,8 +545,10 @@ impl Meta {
                 self.st.sort(l)
             }
             E::Const(c, us) => {
-                let v: Vec<Level> = self.st.lv.list_get(us).to_vec();
-                let v: Vec<Level> = v.into_iter().map(|l| self.abst_level(l, lmap, lparams)).collect();
+                let mut v: SmallVec<[Level; 8]> = SmallVec::from_slice(self.st.lv.list_get(us));
+                for l in &mut v {
+                    *l = self.abst_level(*l, lmap, lparams);
+                }
                 self.st.cnst(c, &v)
             }
             E::MVar(m) => {
@@ -992,9 +992,9 @@ impl Meta {
         self.lctx = self.mvars[m as usize].lctx;
         let candidates = self.trace_action(Class::Synth, |me| {
             let insts = me.get_instances(mt)?;
-            let levels: Vec<Vec<Level>> = insts.iter().map(|c| match c.val {
+            let levels: Vec<SmallVec<[Level; 8]>> = insts.iter().map(|c| match c.val {
                 CandVal::Const(_, nl) => (0..nl).map(|_| me.new_lmvar()).collect(),
-                CandVal::FVar(_) => Vec::new(),
+                CandVal::FVar(_) => SmallVec::new(),
             }).collect();
             me.trace_leaf(Class::Instances, |me| {
                 MsgData::ExprArray(insts.iter().zip(&levels).map(|(inst, levels)| me.candidate_expr(inst, levels)).collect())
@@ -1012,11 +1012,10 @@ impl Meta {
         }
         let has = self.st.ex.has_any_mvar(mt);
         let snap = self.snapshot(&s.base);
-        let n = insts.len();
         if self.trace_tc {
-            eprintln!("TC new goal [{}] {} ({} instances)", s.table.len(), crate::pp::pp(self, mt, 5), n);
+            eprintln!("TC new goal [{}] {} ({} instances)", s.table.len(), crate::pp::pp(self, mt, 5), insts.len());
         }
-        s.gstack.push(GNode { mvar, key, snap, insts, levels, idx: n, type_has_mvars: has });
+        s.gstack.push(GNode { mvar, key, snap, insts, levels, type_has_mvars: has });
         s.table.insert(key, Entry { waiters: vec![w], answers: Vec::new() });
         Ok(())
     }
@@ -1030,7 +1029,7 @@ impl Meta {
 
     fn tc_generate(&mut self, s: &mut Search) -> R<()> {
         let top = s.gstack.len() - 1;
-        if s.gstack[top].idx == 0 {
+        if s.gstack[top].insts.is_empty() {
             s.gstack.pop();
             return Ok(());
         }
@@ -1042,13 +1041,10 @@ impl Meta {
             s.gstack.pop();
             return Ok(());
         }
-        s.gstack[top].idx -= 1;
-        let idx = s.gstack[top].idx;
-        let inst = s.gstack[top].insts[idx].clone();
-        let us = s.gstack[top].levels[idx].clone();
+        let inst = s.gstack[top].insts.pop().unwrap();
+        let us = s.gstack[top].levels.pop().unwrap();
         let mvar = s.gstack[top].mvar;
-        let snap = s.gstack[top].snap.clone();
-        self.goto(&s.base, &snap);
+        self.goto(&s.base, &s.gstack[top].snap);
         if self.trace_tc {
             let v = match inst.val {
                 CandVal::Const(n, _) => self.st.cnst(n, &[]),
@@ -1057,21 +1053,20 @@ impl Meta {
             eprintln!("TC try {}", crate::pp::pp(self, v, 2));
         }
         let E::MVar(m) = self.st.get(mvar) else { unreachable!() };
-        let trace_us = (self.trace_enabled(Class::Apply) || self.opts.trace_profiler).then(|| us.clone());
         let r = self.trace_action(Class::Apply, |me| {
-            let Some(subgoals) = me.try_resolve(mvar, &inst, us)? else { return Ok(false) };
+            let Some(subgoals) = me.try_resolve(mvar, &inst, &us)? else { return Ok(false) };
             let snap = me.snapshot(&s.base);
             me.consume(s, CNode { mvar, key, snap, subgoals, size: 0 })?;
             Ok(true)
         }, |me, result| {
-            let value = me.candidate_expr(&inst, trace_us.as_deref().unwrap_or(&[]));
+            let value = me.candidate_expr(&inst, &us);
             let ty = me.instantiate_mvars(me.mvars[m as usize].ty);
             (crate::md!["apply ", value, " to ", ty], matches!(result, Ok(true)))
         });
         r.map(drop)
     }
 
-    fn try_resolve(&mut self, mvar: Expr, inst: &Cand, us: Vec<Level>) -> R<Option<Vec<Expr>>> {
+    fn try_resolve(&mut self, mvar: Expr, inst: &Cand, us: &[Level]) -> R<Option<Vec<Expr>>> {
         if let CandVal::Const(name, _) = inst.val {
             self.record_instance(name);
         }
@@ -1081,39 +1076,47 @@ impl Meta {
         self.lctx = self.mvars[m as usize].lctx;
         let r = (|| {
             let lctx = self.lctx;
-            let (xs, body) = self.forall_telescope_reducing(mt)?;
+            let (xs, body) = if matches!(self.st.get(mt), E::App(..) | E::Const(..))
+                && let Some(n) = self.st.const_name(self.st.app_fn(mt))
+                && self.const_kind_tag(n) == Some(crate::env::Kind::INDUCT)
+            {
+                (Vec::new(), mt)
+            } else {
+                self.forall_telescope_reducing(mt)?
+            };
             // getSubgoals
             // The instance's type with its universe parameters `ps` still to be replaced by `us`.
-            let (mut val, mut cur, mut ps, us) = match inst.val {
+            let (mut val, mut cur, mut ps, us): (Expr, Expr, SmallVec<[Name; 8]>, &[Level]) = match inst.val {
                 CandVal::Const(n, _) => {
                     let c = self.find(n).expect("instance constant");
-                    let (ty, ps) = (c.ty, c.lparams.clone());
-                    (self.st.cnst(n, &us), ty, ps, us)
+                    let ty = c.ty;
+                    let ps = SmallVec::from_slice(&c.lparams);
+                    (self.st.cnst(n, us), ty, ps, us)
                 }
-                CandVal::FVar(x) => (self.st.fvar(x), self.fvars[x as usize].ty, Vec::new(), Vec::new()),
+                CandVal::FVar(x) => (self.st.fvar(x), self.fvars[x as usize].ty, SmallVec::new(), &[]),
             };
-            let mut mvars = Vec::new();
+            let mut mvars: SmallVec<[Expr; 16]> = SmallVec::new();
             // The binders of `cur` refer to `apps[start..]`, which are substituted lazily.
-            let mut apps: Vec<Expr> = Vec::new();
+            let mut apps: SmallVec<[Expr; 16]> = SmallVec::new();
             let mut start = 0;
             let mut lists = Vec::new();
             let ity = loop {
                 if let E::Pi(_, _, d, b) = self.st.get(cur) {
-                    let d = self.st.instantiate_rev_lparams_with(d, &apps[start..], &ps, &us, &mut lists);
-                    let dt = self.mk_forall(&xs, d)?;
+                    let d = self.st.instantiate_rev_lparams_with(d, &apps[start..], &ps, us, &mut lists);
+                    let dt = if xs.is_empty() { d } else { self.mk_forall(&xs, d)? };
                     let mv = self.new_mvar_in(dt, lctx, MKind::Natural, Name::ANON);
-                    let app = self.st.apps(mv, &xs);
+                    let app = if xs.is_empty() { mv } else { self.st.apps(mv, &xs) };
                     val = self.st.app(val, app);
                     apps.push(app);
                     mvars.push(mv);
                     cur = b;
                     continue;
                 }
-                let t = self.st.instantiate_rev_lparams_with(cur, &apps[start..], &ps, &us, &mut lists);
+                let t = self.st.instantiate_rev_lparams_with(cur, &apps[start..], &ps, us, &mut lists);
                 // An application of an inductive type, as a class is, is its own weak head normal form.
                 let h = self.st.app_fn(t);
                 if let Some(n) = self.st.const_name(h)
-                    && matches!(self.const_kind(n), Some(crate::env::Kind::Induct { .. }))
+                    && self.const_kind_tag(n) == Some(crate::env::Kind::INDUCT)
                 {
                     break t;
                 }
@@ -1126,10 +1129,11 @@ impl Meta {
                 start = apps.len();
                 ps.clear();
             };
-            let subgoals: Vec<Expr> = inst.synth_order.iter().filter_map(|&i| mvars.get(i as usize).copied()).collect();
-            for &g in &subgoals {
-                let E::MVar(gm) = self.st.get(g) else { unreachable!() };
-                self.mvars[gm as usize].instance_typed = true;
+            for &i in inst.synth_order.iter() {
+                if let Some(&g) = mvars.get(i as usize) {
+                    let E::MVar(gm) = self.st.get(g) else { unreachable!() };
+                    self.mvars[gm as usize].instance_typed = true;
+                }
             }
             let i0 = if self.trace_tc { crate::instr::count() } else { 0 };
             self.trace_action(Class::TryResolve, |me| {
@@ -1141,7 +1145,7 @@ impl Meta {
                 if !ok? {
                     return Ok(None);
                 }
-                let lam = me.mk_lambda_eta_pub(&xs, val)?;
+                let lam = if xs.is_empty() { val } else { me.mk_lambda_eta_pub(&xs, val)? };
                 let body_i = me.instantiate_mvars(body);
                 if !me.st.has_mvar(body_i) {
                     if !me.is_assigned(m) {
@@ -1150,6 +1154,7 @@ impl Meta {
                 } else if !me.is_def_eq(mvar, lam)? {
                     return Ok(None);
                 }
+                let subgoals: Vec<Expr> = inst.synth_order.iter().filter_map(|&i| mvars.get(i as usize).copied()).collect();
                 Ok(Some(subgoals))
             }, |me, result| {
                 let lhs = me.instantiate_mvars(body);

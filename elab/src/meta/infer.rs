@@ -459,8 +459,10 @@ impl Meta {
     fn sub_head(&mut self, e: Expr, sub: &LSub) -> Expr {
         match self.st.get(e) {
             E::Const(c, us) if !sub.0.is_empty() => {
-                let v: Vec<Level> = self.st.lv.list_get(us).to_vec();
-                let v: Vec<Level> = v.into_iter().map(|l| self.st.lv.instantiate(l, &sub.0, &sub.1)).collect();
+                let mut v: SmallVec<[Level; 8]> = SmallVec::from_slice(self.st.lv.list_get(us));
+                for l in &mut v {
+                    *l = self.st.lv.instantiate(*l, &sub.0, &sub.1);
+                }
                 self.st.cnst(c, &v)
             }
             _ => e,
@@ -631,7 +633,7 @@ impl Meta {
                     };
                     let Some(c) = self.st.const_name(head) else { break None };
                     if self.info.is_class(c) { break Some(c); }
-                    if matches!(self.const_kind(c), Some(Kind::Def { .. })) {
+                    if self.const_kind_tag(c) == Some(Kind::DEFINITION) {
                         // The quick test of a definition depends on transparency.
                         if self.info.red(c) == crate::info::Red::Reducible {
                             break self.is_class_reducing(ty)?;
