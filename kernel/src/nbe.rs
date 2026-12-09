@@ -227,13 +227,6 @@ enum Head {
     Const(Name, List, Class),
 }
 
-/// The two notions of a value's closedness (`Engine::closed`, `Engine::closed_used`).
-#[derive(Clone, Copy)]
-enum Closedness {
-    Whole,
-    Used,
-}
-
 #[derive(Clone, Copy, Debug)]
 enum Val {
     /// A head and a contiguous argument spine (index into `Store::spines`, 0 for empty).
@@ -607,10 +600,8 @@ pub(crate) struct Store {
     types: FxHashMap<V, V>,
     checked: Table<V>,
     props: FxHashMap<V, bool>,
-    /// Closedness of immutable value graphs (`Engine::closed`), computed only when queried.
+    /// Closedness of immutable value graphs, computed only when queried.
     closed: Vec<Option<bool>>,
-    /// Closedness by used variables (`Engine::closed_used`), computed only when queried.
-    closed_used: Vec<Option<bool>>,
     /// Conversion verdicts by ordered pair, for lazy and eager comparison.
     equal: [Table<()>; 2],
     unequal: [Table<()>; 2],
@@ -679,7 +670,6 @@ impl Default for Store {
             checked: Default::default(),
             props: Default::default(),
             closed: Default::default(),
-            closed_used: Default::default(),
             equal: Default::default(),
             unequal: Default::default(),
             incongruent: Default::default(),
@@ -751,7 +741,6 @@ impl Store {
             checked,
             props,
             closed,
-            closed_used,
             equal,
             unequal,
             incongruent,
@@ -812,7 +801,6 @@ impl Store {
         checked.clear();
         props.clear();
         closed.clear();
-        closed_used.clear();
         equal[0].clear();
         equal[1].clear();
         unequal[0].clear();
@@ -1002,7 +990,6 @@ impl Store {
             checked,
             props,
             closed,
-            closed_used,
             equal,
             unequal,
             incongruent,
@@ -1066,7 +1053,6 @@ impl Store {
             + table(checked)
             + map(props)
             + vec(closed)
-            + vec(closed_used)
             + equal
                 .iter()
                 .chain(unequal)
@@ -1141,7 +1127,6 @@ impl Store {
             checked,
             props,
             closed,
-            closed_used,
             equal,
             unequal,
             incongruent,
@@ -1200,7 +1185,6 @@ impl Store {
             + table(checked)
             + map(props)
             + vec(closed)
-            + vec(closed_used)
             + equal
                 .iter()
                 .chain(unequal)
@@ -3983,9 +3967,10 @@ impl<'a> Engine<'a> {
         self.nat_from_whnf(w)
     }
 
-    /// The numeral weak head normal form `v` denotes: a literal or `Nat.zero` under `Nat.succ`s. Only a predecessor
-    /// that uses no variable is reduced; another is taken as no numeral, since reducing an open term to a numeral can
-    /// take as many steps as the numeral it is added to (`x + k` reduces to `Nat.succ (x + (k - 1))`).
+    /// The numeral weak head normal form `v` denotes: a literal or `Nat.zero` under `Nat.succ`s. Only a closed
+    /// predecessor is reduced; an open one is taken as no numeral, since reducing it to find out can take as many steps
+    /// as the numeral it is added to (`x + k` reduces to `Nat.succ (x + (k - 1))`). So reading an argument as a numeral
+    /// never normalizes an open chain down a large literal, in weak head normalization and in conversion alike.
     fn nat_from_whnf(&mut self, mut v: V) -> Result<Option<BigUint>> {
         let mut succs = 0u64;
         loop {
@@ -4001,7 +3986,7 @@ impl<'a> Engine<'a> {
             if Some(c) == self.known.nat_succ && self.view().spine_len(sp) == 1 {
                 succs = succs.checked_add(1).expect("nat successor count overflow");
                 let pred = self.view().args(sp)[0];
-                if !self.closed_used(pred) {
+                if !self.closed(pred) {
                     return Ok(None);
                 }
                 v = self.whnf(pred)?;
@@ -4153,37 +4138,6 @@ impl<'a> Engine<'a> {
         }
     }
 
-    /// One lazy delta step of a definition application `v` in conversion.
-    /// As in Lean's lazy delta reduction, Nat literal arithmetic applies here
-    /// only to arguments without variables, or under `eagerReduce`: on open
-    /// arguments it could normalize a long open chain down a large literal.
-    /// Such an operation unfolds to its definition instead, and the result is
-    /// not recorded as `v`'s reduct, so that weak head normalization, which
-    /// computes the arithmetic regardless, still does.
-    fn delta_step(&mut self, v: V) -> Result<Option<V>> {
-        if let Val::Neutral(Head::Const(n, levels, Class::Definition), sp) = self.view().val(v)
-            && self.s.vals[v.0 as usize].red == NONE
-            && !self.eager
-            && self.view().spine_len(sp) == 2
-            && Op::of(self.view().name(n)).is_some()
-        {
-            let (a0, a1) = {
-                let args = self.view().args(sp);
-                (args[0], args[1])
-            };
-            if !(self.closed_used(a0) && self.closed_used(a1)) {
-                self.charge_probe()?;
-                return self.guarded(|en| {
-                    let Some(h) = en.definition(n, levels)? else {
-                        return Ok(None);
-                    };
-                    en.apply_spine(h, sp).map(Some)
-                });
-            }
-        }
-        self.step(v, false)
-    }
-
     /// The value of definition `n` at `levels`, evaluated once per store.
     fn definition(&mut self, n: Name, levels: List) -> Result<Option<V>> {
         if let Some(&v) = self.s.unfolded.get(&(n, levels)) {
@@ -4216,59 +4170,34 @@ impl<'a> Engine<'a> {
         self.apply_spine(h, sp).map(Some)
     }
 
-    /// Whether an immutable value graph contains no bound variable, a closure's whole environment included.
+    /// Whether an immutable value graph contains no bound variable.
     fn closed(&mut self, root: V) -> bool {
-        self.closedness(root, Closedness::Whole)
-    }
-
-    /// Whether an immutable value graph uses no bound variable: of a closure's environment, only the values at its
-    /// terms' variables count. Conversion's lazy delta step and the numeral reading of native arithmetic (`delta_step`,
-    /// `nat_from_whnf`) take it, as Lean's lazy delta tests a term's free variables: a closure that captures a variable
-    /// it never uses does not keep a closed computation from being one.
-    fn closed_used(&mut self, root: V) -> bool {
-        self.closedness(root, Closedness::Used)
-    }
-
-    /// The memo of closedness `notion`.
-    fn memo(&self, notion: Closedness) -> &Vec<Option<bool>> {
-        match notion {
-            Closedness::Whole => &self.s.closed,
-            Closedness::Used => &self.s.closed_used,
-        }
-    }
-
-    fn memo_mut(&mut self, notion: Closedness) -> &mut Vec<Option<bool>> {
-        match notion {
-            Closedness::Whole => &mut self.s.closed,
-            Closedness::Used => &mut self.s.closed_used,
-        }
-    }
-
-    /// `closed` or `closed_used`, memoized per value. Computes dependencies before committing a closed value; stored
-    /// values only reference earlier values.
-    fn closedness(&mut self, root: V, notion: Closedness) -> bool {
-        if let Some(&Some(closed)) = self.memo(notion).get(root.0 as usize) {
+        if let Some(&Some(closed)) = self.s.closed.get(root.0 as usize) {
             return closed;
         }
-        let n = self.s.vals.len();
-        self.memo_mut(notion).resize(n, None);
+        self.s.closed.resize(self.s.vals.len(), None);
+        self.closed_loop(root)
+    }
+
+    /// Computes dependencies before committing a closed value; stored values only reference earlier values.
+    fn closed_loop(&mut self, root: V) -> bool {
         let mut todo = vec![(root, false)];
         while let Some((v, done)) = todo.pop() {
-            if let Some(closed) = self.memo_mut(notion)[v.0 as usize] {
+            if let Some(closed) = self.s.closed[v.0 as usize] {
                 if !closed {
-                    self.memo_mut(notion)[root.0 as usize] = Some(false);
+                    self.s.closed[root.0 as usize] = Some(false);
                     return false;
                 }
                 continue;
             }
             if done {
-                self.memo_mut(notion)[v.0 as usize] = Some(true);
+                self.s.closed[v.0 as usize] = Some(true);
                 continue;
             }
             match self.view().val(v) {
                 Val::Neutral(Head::Var(..), _) => {
-                    self.memo_mut(notion)[v.0 as usize] = Some(false);
-                    self.memo_mut(notion)[root.0 as usize] = Some(false);
+                    self.s.closed[v.0 as usize] = Some(false);
+                    self.s.closed[root.0 as usize] = Some(false);
                     return false;
                 }
                 Val::Neutral(head, sp) => {
@@ -4278,62 +4207,24 @@ impl<'a> Engine<'a> {
                     }
                     self.view().push_spine_args(sp, &mut todo);
                 }
-                Val::Lam(domain, env, body) | Val::Pi(domain, env, body) => {
+                Val::Lam(_, env, _) | Val::Pi(_, env, _) | Val::LamType(_, env, _) => {
                     todo.push((v, true));
-                    match notion {
-                        Closedness::Whole => self.view().push_env_values(env, &mut todo),
-                        Closedness::Used => self.push_used_env_values(env, Some(domain), body, &mut todo),
+                    self.view().push_env_values(env, &mut todo);
+                    if let Val::LamType(domain, ..) = self.view().val(v) {
+                        todo.push((domain, false));
                     }
                 }
-                Val::LamType(domain, env, body) => {
-                    todo.push((v, true));
-                    match notion {
-                        Closedness::Whole => self.view().push_env_values(env, &mut todo),
-                        Closedness::Used => self.push_used_env_values(env, None, body, &mut todo),
-                    }
-                    todo.push((domain, false));
-                }
-                _ => self.memo_mut(notion)[v.0 as usize] = Some(true),
+                _ => self.s.closed[v.0 as usize] = Some(true),
             }
         }
         true
     }
 
-    /// Pushes the values of closure environment `env` at its terms' loose variables: `domain`'s, and `body`'s past its
-    /// binder, exactly at any depth (`exact_vars`). An index the environment does not hold pushes every value of `env`.
-    fn push_used_env_values(&mut self, env: EnvId, domain: Option<Expr>, body: Expr, todo: &mut Vec<(V, bool)>) {
-        let mut used = Vec::new();
-        for (e, shift) in domain.map(|d| (d, 0)).into_iter().chain([(body, 1)]) {
-            let mask = self.view().mask(e);
-            if mask != ALL_VARIABLES {
-                let mut bits = mask >> shift;
-                while bits != 0 {
-                    used.push(bits.trailing_zeros());
-                    bits &= bits - 1;
-                }
-            } else {
-                self.exact_vars(e);
-                used.extend(self.s.exact_vars[&e].iter().filter(|&&i| i >= shift).map(|&i| i - shift));
-            }
-        }
-        let start = todo.len();
-        for i in used {
-            match self.view().lookup(env, i) {
-                Ok(value) => todo.push((value, false)),
-                Err(_) => {
-                    todo.truncate(start);
-                    return self.view().push_env_values(env, todo);
-                }
-            }
-        }
-    }
-
     /// Binary Nat operations on numerals, computed with big integers when the
     /// store records that the operation's definition satisfies its equation
     /// schemas (`native::authorized`),
-    /// whenever both arguments reduce to numerals (as in Lean's weak head
-    /// normalization; conversion's lazy delta step restricts it, see
-    /// `delta_step`).
+    /// whenever both arguments reduce to numerals (`as_nat`), in weak head
+    /// normalization and conversion alike.
     fn native_arithmetic(&mut self, n: Name, sp: u32, whnf: bool) -> Result<Option<V>> {
         if self.native == Native::Off || self.view().spine_len(sp) != 2 {
             return Ok(None);
@@ -6264,16 +6155,16 @@ impl<'a> Engine<'a> {
             (true, true) => {
                 let (rx, ry) = (self.view().delta_rank(x), self.view().delta_rank(y));
                 let (sx, sy) = if self.same_head(x, y) || rx == ry {
-                    (self.delta_step(x)?, self.delta_step(y)?)
+                    (self.step(x, false)?, self.step(y, false)?)
                 } else if rx > ry {
-                    (self.delta_step(x)?, None)
+                    (self.step(x, false)?, None)
                 } else {
-                    (None, self.delta_step(y)?)
+                    (None, self.step(y, false)?)
                 };
                 match (sx, sy) {
                     (None, None) => {
                         // The preferred side did not unfold; try the other.
-                        let (sx, sy) = (self.delta_step(x)?, self.delta_step(y)?);
+                        let (sx, sy) = (self.step(x, false)?, self.step(y, false)?);
                         if sx.is_some() || sy.is_some() {
                             return Ok(Step::Next(sx.unwrap_or(x), sy.unwrap_or(y)));
                         }
@@ -6282,12 +6173,12 @@ impl<'a> Engine<'a> {
                 }
             }
             (true, false) => {
-                if let Some(r) = self.delta_step(x)? {
+                if let Some(r) = self.step(x, false)? {
                     return Ok(Step::Next(r, y));
                 }
             }
             (false, true) => {
-                if let Some(r) = self.delta_step(y)? {
+                if let Some(r) = self.step(y, false)? {
                     return Ok(Step::Next(x, r));
                 }
             }
@@ -7554,22 +7445,17 @@ mod tests {
         let variable = engine.fresh(0, numeral);
         let closed_env = engine.extend(ROOT, numeral);
         let open_env = engine.extend(ROOT, variable);
-        // A domain reads the environment's first value as `#0`, a body as `#1` (`#0` is its binder's own variable).
-        let (sort, own, captured) = (engine.t.node(Node::Sort(0)), engine.t.node(Node::Bound(0)), engine.t.node(Node::Bound(1)));
-        let closed_lambda = engine.push(Val::Lam(own, closed_env, captured));
-        let open_lambda = engine.push(Val::Lam(own, open_env, captured));
-        let unused_capture = engine.push(Val::Lam(sort, open_env, own));
-        let open_domain = engine.push(Val::LamType(variable, closed_env, own));
+        let closed_lambda = engine.push(Val::Lam(0, closed_env, 0));
+        let open_lambda = engine.push(Val::Lam(0, open_env, 0));
+        let open_domain = engine.push(Val::LamType(variable, closed_env, 0));
         let head = engine.push(Val::Neutral(Head::Local(0), 0));
         let open_app = engine.neutral_apply(head, variable);
-        let mixed = engine.push(Val::LamType(closed_lambda, open_env, captured));
+        let mixed = engine.push(Val::LamType(closed_lambda, open_env, 0));
         assert!(!engine.closed(mixed));
         assert_eq!(engine.s.closed[closed_lambda.0 as usize], Some(true));
         for _ in 0..2 {
             assert!(engine.closed(numeral));
             assert!(engine.closed(closed_lambda));
-            assert!(!engine.closed(unused_capture));
-            assert!(engine.closed_used(unused_capture));
             assert!(!engine.closed(variable));
             assert!(!engine.closed(open_lambda));
             assert!(!engine.closed(open_domain));
