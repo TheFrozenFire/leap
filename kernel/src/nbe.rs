@@ -144,6 +144,10 @@ const DEPTH_LIMIT: u32 = 500_000;
 /// heads are unfolded instead.
 const PROBE_BUDGET: u32 = 2048;
 
+/// How many native operations on arguments with variables may be reading their arguments as numerals at once: `x * 0 + k`
+/// in `Nat.ble (x * 0 + k) m` is read through two.
+const OPEN_READS: u32 = 2;
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default)]
 pub(crate) struct V(u32);
 const _: () = assert!(std::mem::size_of::<Result<V>>() == 8);
@@ -1343,8 +1347,8 @@ pub(crate) struct Engine<'a> {
     /// Conversion may compute Nat arithmetic on terms with variables
     /// (an `eagerReduce` argument is being checked).
     eager: bool,
-    /// An operation on arguments with variables is reading its arguments as numerals: a nested one does not compute.
-    reading_open: bool,
+    /// How many operations on arguments with variables are reading their arguments as numerals (`OPEN_READS`).
+    reading_open: u32,
     /// When binary Nat operations compute natively.
     native: Native,
     /// The operation whose missing verdict stopped this check ([`Native::OnDemand`]).
@@ -1940,7 +1944,7 @@ impl<'a> Engine<'a> {
             known,
             string_expansion_supported: None,
             eager: false,
-            reading_open: false,
+            reading_open: 0,
             native: Native::Recorded,
             wanted: None,
             d: 0,
@@ -4270,15 +4274,15 @@ impl<'a> Engine<'a> {
             let args = self.view().args(sp);
             (args[0], args[1])
         };
-        // An operation on arguments with variables reads them as numerals, but an operation it meets while reading them
-        // computes only on arguments without variables: reading `2 * (x + k)` unfolds it to `2 * (x + (k - 1)) + 2`, and
-        // reading the operations nested this way would descend once per successor of `k`.
+        // An operation on arguments with variables reads them as numerals, and so does such an operation met while
+        // reading them, down to `OPEN_READS` of them: reading `2 * (x + k)` unfolds it to `2 * (x + (k - 1)) + 2`, and
+        // reading every operation nested this way would descend once per successor of `k`.
         let open = !self.eager && !(self.closed(arg0) && self.closed(arg1));
-        if open && self.reading_open {
+        if open && self.reading_open >= OPEN_READS {
             return Ok(None);
         }
         let outer = self.reading_open;
-        self.reading_open = outer || open;
+        self.reading_open = outer + u32::from(open);
         let operands = self.native_operands(op, n, arg0, arg1, whnf);
         self.reading_open = outer;
         let Some((a, b)) = operands? else {
