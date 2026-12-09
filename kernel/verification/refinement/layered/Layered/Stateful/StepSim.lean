@@ -388,7 +388,12 @@ theorem meaningAt_frozen_after_drop {b : BuildIdentity} {pref : RustPrefix} {σ 
     (hnone : (endState (pref.take i)).inputs iid = none) :
     meaningAt (fun t => endState (pref.take t)) j iid =
       meaningAt (fun t => endState (pref.take t)) i iid := by
-  sorry
+  induction j, hij using Nat.le_induction with
+  | base => rfl
+  | succ c hc ih =>
+    have habs := input_absent_after_drop hconc (Nat.le_succ_of_le hc) hj hlt hnone
+    rw [← ih (by omega)]
+    simp only [meaningAt, habs]
 
 /-! ### 3. Per-step `StepGraph` simulation decomposed by arm group -/
 
