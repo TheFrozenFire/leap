@@ -699,7 +699,7 @@ fn carve(f: &mut Free, sz: usize) -> O {
 
 #[cold]
 fn big_alloc(sz: usize) -> O {
-    let layout = Layout::from_size_align(sz, 8).expect("valid Lean object layout");
+    let layout = Layout::from_size_align(align8(sz), 8).expect("valid Lean object layout");
     // SAFETY: `layout` has non-zero size (`sz > SMALL`) and 8-byte alignment.
     let p = unsafe { alloc(layout).cast::<Header>() };
     if p.is_null() {
@@ -723,7 +723,7 @@ unsafe fn raw_free(o: O, sz: usize) {
     }
     #[cfg(not(feature = "rc-check"))]
     if sz > SMALL {
-        let layout = Layout::from_size_align(sz, 8).expect("valid Lean object layout");
+        let layout = Layout::from_size_align(align8(sz), 8).expect("valid Lean object layout");
         // SAFETY: `o` was allocated by `big_alloc(sz)` with `layout` and has no remaining references.
         unsafe { dealloc(o as *mut u8, layout); }
     } else {
@@ -820,7 +820,7 @@ fn empty_array_literal() -> O {
         size: 0,
         capacity: 0,
     };
-    (&raw const EMPTY.header).cast_mut()
+    (&raw const EMPTY as *const Header).cast_mut()
 }
 
 /// Allocate an array object with `size` uninitialized slots and room for `cap` elements.
@@ -977,8 +977,8 @@ fn alloc_external(kind: usize, data: usize, other: u8) -> O {
 }
 
 const EXTERNAL_OWNED: u8 = 1;
-static EXTERNAL_FINALIZERS: [std::sync::atomic::AtomicUsize; 256] =
-    [const { std::sync::atomic::AtomicUsize::new(0) }; 256];
+static EXTERNAL_FINALIZERS: [std::sync::OnceLock<(std::any::TypeId, fn(usize))>; 256] =
+    [const { std::sync::OnceLock::new() }; 256];
 use crate::native::{EXTERNAL_FIELDS, EXTERNAL_FIELD_COUNT};
 
 /// An `EXTERNAL_FIELDS` external (`native::EXTERNAL_FIELDS`) of constructor tag `tag`, with no fields known yet.
@@ -1145,10 +1145,9 @@ impl Obj {
             // SAFETY: the boxed `T` that `external_owned` gave this object, released once on finalization.
             drop(unsafe { Box::from_raw(data as *mut T) });
         }
-        let f: fn(usize) = finalize::<T>;
-        let slot = &EXTERNAL_FINALIZERS[kind];
-        let old = slot.compare_exchange(0, f as usize, Ordering::Relaxed, Ordering::Relaxed).unwrap_or_else(|old| old);
-        assert!(old == 0 || old == f as usize, "external kind finalizer");
+        let tid = std::any::TypeId::of::<T>();
+        let &(registered, _) = EXTERNAL_FINALIZERS[kind].get_or_init(|| (tid, finalize::<T>));
+        assert_eq!(registered, tid, "external kind finalizer");
         let o = alloc_external(kind, Box::into_raw(Box::new(value)) as usize, EXTERNAL_OWNED);
         Obj(o, std::marker::PhantomData)
     }
@@ -3085,9 +3084,7 @@ pub(crate) unsafe fn free_cell(o: O) {
             if let Some(class) = crate::capi::c_class(kind) {
                 (class.finalize)(data as *mut std::ffi::c_void);
             } else if other == EXTERNAL_OWNED {
-                let finalize = EXTERNAL_FINALIZERS[kind].load(std::sync::atomic::Ordering::Relaxed);
-                assert_ne!(finalize, 0, "owned external finalizer");
-                let finalize: fn(usize) = std::mem::transmute(finalize);
+                let &(_, finalize) = EXTERNAL_FINALIZERS[kind].get().expect("owned external finalizer");
                 finalize(data);
             }
         }
