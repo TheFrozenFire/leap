@@ -99,7 +99,6 @@ private theorem filterMap_range {α : Type} (f : Nat → Option α) :
 
 theorem ArenaWF.of_inMemory {α : Type} [ArenaRecord α] {a : verified_arena.Arena α}
     (h : InMemoryArenaWF a) : ArenaWF a where
-  bounded := h.bounded
   cells i hi := by
     rw [arenaCell_eq_append h]
     have hlen : (a.base.values.val ++ a.tail.val).length = arenaLen a := by simp [arenaLen, h.baseLen]
@@ -200,7 +199,7 @@ theorem arena_push_wf {α : Type} [ArenaRecord α] {a a' : verified_arena.Arena 
     rwa [hv] at hc
   have hlen' : arenaLen { a with tail := v } = arenaLen a + 1 := by
     simp [arenaLen, hval]; omega
-  refine ⟨⟨by omega, fun i hi => ?_, fun i hi => ?_, hwf.base⟩, fun i x hx => ?_, hlen', hnew, hother⟩
+  refine ⟨⟨fun i hi => ?_, fun i hi => ?_, hwf.base⟩, fun i x hx => ?_, hlen', hnew, hother⟩
   · by_cases he : i = arenaLen a
     · exact ⟨_, he ▸ hnew⟩
     · rw [hother i he]; exact hwf.cells i (by omega)
