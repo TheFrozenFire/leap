@@ -97,6 +97,47 @@ private theorem filterMap_range {α : Type} (f : Nat → Option α) :
       rw [List.getElem?_append_right (by omega)]
       simp [hl, hx]
 
+/-- Past an arena's length nothing reads, in memory or from a mapped base whose flat tail ends at
+the base's length. -/
+theorem arenaCell_past {α : Type} [ArenaRecord α] {inst : storage.PageRecord α}
+    {a : verified_arena.Arena α} (hb : FlatBaseOK inst a.base) {i : Nat} (hi : arenaLen a ≤ i) :
+    arenaCell a i = none := by
+  by_cases hmax : i ≤ Usize.max
+  · have hlt : i < 2 ^ UScalarTy.Usize.numBits := by have := usize_max_lt; omega
+    have hv := Usize.ofNatCore_val_eq hlt
+    have hm : UScalar.size .Usize = Usize.max + 1 := by
+      simp only [UScalar.size_UScalarTyUsize, Usize.size, Usize.max]
+      have hpos : 0 < 2 ^ Usize.numBits := by positivity
+      omega
+    have hlenA : arenaLen a = a.base.len.val + a.tail.val.length := rfl
+    have hvl := hb.valuesLe
+    have hlen : a.base.len.val ≤ Usize.max := by scalar_tac
+    have hsub : ∀ n : Usize, n.val ≤ i →
+        (core.num.Usize.wrapping_sub (Usize.ofNatCore i hlt) n).val = i - n.val := by
+      intro n hn
+      have hn' : n.val ≤ Usize.max := by scalar_tac
+      rw [core.num.Usize.wrapping_sub_val_eq, hv, show i + (UScalar.size .Usize - n.val) =
+        (i - n.val) + UScalar.size .Usize by omega, Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)]
+    have hc := arenaCell_of_try_get (a := a) (i := Usize.ofNatCore i hlt) (o := none) (by
+      unfold verified_arena.Arena.try_get storage.Base.get_with_tail
+      simp only [alloc.sync.Arc.deref, lift, bind_ok, slice_get_usize_spec, alloc.vec.Vec.deref,
+        Slice.from_val, hv, List.getElem?_eq_none (show a.base.values.val.length ≤ i by omega),
+        hsub a.base.len (by omega), List.getElem?_eq_none (show a.tail.val.length ≤ i - a.base.len.val by omega)]
+      unfold storage.Base.get_packed
+      cases hf : a.base.flat with
+      | none => simp [core.option.Option.as_ref]
+      | some fl =>
+        obtain ⟨-, hsl, htl, -⟩ := hb.flatOK fl hf
+        have hge : fl.sealed_len ≤ Usize.ofNatCore i hlt := by
+          rw [UScalar.le_equiv, hv]; omega
+        simp only [core.option.Option.as_ref, bind_ok, ge_iff_le, hge, ↓reduceIte, lift,
+          alloc.vec.Vec.deref, Slice.from_val, slice_get_usize_spec]
+        have hw2 : (Usize.wrapping_sub (Usize.ofNatCore i hlt) fl.sealed_len).val =
+            i - fl.sealed_len.val := hsub fl.sealed_len (by omega)
+        rw [List.getElem?_eq_none (by omega)])
+    rwa [hv] at hc
+  · exact arenaCell_of_gt_max a hmax
+
 theorem ArenaWF.of_inMemory {α : Type} [ArenaRecord α] {a : verified_arena.Arena α}
     (h : InMemoryArenaWF a) : ArenaWF a where
   cells i hi := by
