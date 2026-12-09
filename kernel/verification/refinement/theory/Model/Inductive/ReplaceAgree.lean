@@ -59,10 +59,10 @@ theorem DExprHeadsIn.lift (k : Nat) :
     ∀ {e : DExpr Hd} (d : Nat), DExprHeadsIn Q e → DExprHeadsIn Q (DExpr.lift k d e)
   | .bound _, _, _ | .sort _, _, _ | .natLit _, _, _ | .strLit _, _, _ => trivial
   | .const _ _, _, h => h
-  | .app f a, d, ⟨hf, ha⟩ => ⟨DExprHeadsIn.lift k d hf, DExprHeadsIn.lift k d ha⟩
-  | .lam t b, d, ⟨ht, hb⟩ => ⟨DExprHeadsIn.lift k d ht, DExprHeadsIn.lift k (d + 1) hb⟩
-  | .pi t b, d, ⟨ht, hb⟩ => ⟨DExprHeadsIn.lift k d ht, DExprHeadsIn.lift k (d + 1) hb⟩
-  | .letE t v b, d, ⟨ht, hv, hb⟩ =>
+  | .app _ _, d, ⟨hf, ha⟩ => ⟨DExprHeadsIn.lift k d hf, DExprHeadsIn.lift k d ha⟩
+  | .lam _ _, d, ⟨ht, hb⟩ => ⟨DExprHeadsIn.lift k d ht, DExprHeadsIn.lift k (d + 1) hb⟩
+  | .pi _ _, d, ⟨ht, hb⟩ => ⟨DExprHeadsIn.lift k d ht, DExprHeadsIn.lift k (d + 1) hb⟩
+  | .letE _ _ _, d, ⟨ht, hv, hb⟩ =>
     ⟨DExprHeadsIn.lift k d ht, DExprHeadsIn.lift k d hv, DExprHeadsIn.lift k (d + 1) hb⟩
   | .proj _ _ s, d, h => DExprHeadsIn.lift k d (e := s) h
 
