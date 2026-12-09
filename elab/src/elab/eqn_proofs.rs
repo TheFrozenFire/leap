@@ -36,6 +36,19 @@ impl<C: Core> Elab<C> {
         self.enable_realization_context(c);
     }
 
+    /// [`Self::enable_realizations`] for Lean code's `enableRealizationsForConst`, whose environment has `c` at
+    /// `status`: a status the code set is the engine's only once the code returns.
+    pub(in crate::elab) fn enable_lean_realizations(&mut self, c: Name, status: crate::info::Red) {
+        let red = &self.m.info().red;
+        if red.get(&c).copied().unwrap_or(crate::info::Red::Semireducible) == status {
+            return self.enable_realizations(c);
+        }
+        let mut red = red.clone();
+        red.insert(c, status);
+        self.equation_views.enable(c, &red);
+        self.enable_realization_context(c);
+    }
+
     /// Record that `c` has a realization context from now on, after those given before.
     pub(in crate::elab) fn enable_realization_context(&mut self, c: Name) {
         let next = self.realizations_enabled.len();

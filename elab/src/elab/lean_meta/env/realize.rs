@@ -992,7 +992,10 @@ fn enable_after<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, name: Ref<'_>, result:
     context.set(0, saved);
     drop(out);
     let n = super::super::syntax::native_name_ref(&mut rt.host, name);
-    rt.elab().enable_realizations(n);
+    let status = super::super::boundary::reducibility_status_cached(rt, env, name.downcast::<lean::Name>().map_err(Trap)?)?;
+    use crate::info::Red;
+    let status = [Red::Reducible, Red::Semireducible, Red::Irreducible, Red::ImplicitReducible, Red::InstanceReducible][status as usize];
+    rt.elab().enable_lean_realizations(n, status);
     rt.host.exts.realizations.declared.insert(n.0, State::from(context.clone()));
     let f = rt.host.fns.realization_helpers[3];
     let map = helper_obj(rt, f, [after.to_owned(), name.to_owned(), context])?;
