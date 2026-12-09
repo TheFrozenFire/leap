@@ -8567,6 +8567,7 @@ impl<T0: Shape> Shape for DiscrTrie<T0> {
         match Ctor::of(o) {
             Ctor::Heap { tag: 0, objs: 2, size } if size >= 24 => { todo.push::<DiscrKey>(o, 0); todo.push::<DiscrTrie<T0>>(o, 1); Ok(()) }
             Ctor::Heap { tag: 1, objs: 2, size } if size >= 24 => { todo.push::<Array<T0>>(o, 0); todo.push::<Array<Prod<DiscrKey, DiscrTrie<T0>>>>(o, 1); Ok(()) }
+            Ctor::Other(crate::obj::EXTERNAL) => Ok(()),
             c => Err(format!("a Lean.Meta.DiscrTree.Trie: {c}")),
         }
     }
@@ -8600,10 +8601,10 @@ impl<'a, T0> DiscrTrieChain<'a, T0> {
     pub fn this(self) -> Ref<'a, DiscrTrie<T0>> { self.0 }
     /// `key : Lean.Meta.DiscrTree.Key`
     #[inline(always)]
-    pub fn key(self) -> Ref<'a, DiscrKey> { unsafe { self.0.obj_field(0, 2, 0) } }
+    pub fn key<H: Host>(self, rt: &mut Rt<H>) -> R<Ref<'a, DiscrKey>> { unsafe { self.0.hosted_field(rt, 0, 2, 0) } }
     /// `child : Lean.Meta.DiscrTree.Trie α`
     #[inline(always)]
-    pub fn child(self) -> Ref<'a, DiscrTrie<T0>> { unsafe { self.0.obj_field(0, 2, 1) } }
+    pub fn child<H: Host>(self, rt: &mut Rt<H>) -> R<Ref<'a, DiscrTrie<T0>>> { unsafe { self.0.hosted_field(rt, 0, 2, 1) } }
 }
 
 /// A `Lean.Meta.DiscrTree.Trie.node`.
@@ -8621,21 +8622,21 @@ impl<'a, T0> DiscrTrieNode<'a, T0> {
     pub fn this(self) -> Ref<'a, DiscrTrie<T0>> { self.0 }
     /// `vs : Array α`
     #[inline(always)]
-    pub fn vs(self) -> Ref<'a, Array<T0>> { unsafe { self.0.obj_field(1, 2, 0) } }
+    pub fn vs<H: Host>(self, rt: &mut Rt<H>) -> R<Ref<'a, Array<T0>>> { unsafe { self.0.hosted_field(rt, 1, 2, 0) } }
     /// `children : Array (Prod Lean.Meta.DiscrTree.Key (Lean.Meta.DiscrTree.Trie α))`
     #[inline(always)]
-    pub fn children(self) -> Ref<'a, Array<Prod<DiscrKey, DiscrTrie<T0>>>> { unsafe { self.0.obj_field(1, 2, 1) } }
+    pub fn children<H: Host>(self, rt: &mut Rt<H>) -> R<Ref<'a, Array<Prod<DiscrKey, DiscrTrie<T0>>>>> { unsafe { self.0.hosted_field(rt, 1, 2, 1) } }
 }
 
 impl<'a, T0> Ref<'a, DiscrTrie<T0>> {
     /// The value by its constructor.
     #[inline(always)]
-    pub fn view(self) -> DiscrTrieView<'a, T0> {
-        match self.obj_tag() {
+    pub fn view<H: Host>(self, rt: &mut Rt<H>) -> R<DiscrTrieView<'a, T0>> {
+        Ok(match self.hosted_tag(rt)? {
             0 => DiscrTrieView::Chain(DiscrTrieChain(self)),
             1 => DiscrTrieView::Node(DiscrTrieNode(self)),
-            t => unreachable!("a Lean.Meta.DiscrTree.Trie of constructor index {t}"),
-        }
+            t => return trap(format!("a Lean.Meta.DiscrTree.Trie of constructor index {t}")),
+        })
     }
 }
 

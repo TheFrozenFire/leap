@@ -117,6 +117,21 @@ def checkpoints(out, failures):
         failures.append(('checkpoints', '', first_line(r.get('detail')) or 'did not complete'))
 
 
+def unit(out, failures):
+    """The unit tests (unit-tests.sh's OUT/unit/result.jsonl): every test binary reached libtest's summary, and every
+    test in it passed."""
+    path = out / 'unit/result.jsonl'
+    rows = [json.loads(l) for l in path.read_text().splitlines()] if path.is_file() else []
+    if not rows:
+        failures.append(('unit', '', 'no test binary ran (see unit/unit.log)'))
+    for r in rows:
+        if not r['completed']:
+            failures.append(('unit', r['binary'], f"exited after {r['passed']} passing tests without its test summary: "
+                             f"{first_line(r['detail']) or 'no exit status'} (see unit/unit.log)"))
+        for t in r['failedTests']:
+            failures.append(('unit', t, f"failed in {r['binary']} (see unit/unit.log)"))
+
+
 def ignored(out, failures):
     """The elaborator's ignored tests (rerun.sh's OUT/ignored/ignored.jsonl, bench/ignored-tests.sh's): some ran, and each passed."""
     path = out / 'ignored/ignored.jsonl'
@@ -267,13 +282,14 @@ def rerun(out, part, items):
     elif part == 'core-tests':
         core(out, failures)
         tests(out, failures)
+        unit(out, failures)
     elif part == 'checks':
         for check in (stock_olean, checkpoints, lsp):
             check(out, failures)
     elif part == 'projects':
         projects(out, failures, items)
     else:
-        {'tests': tests, 'ignored': ignored, 'stock-olean': stock_olean, 'checkpoints': checkpoints, 'lsp': lsp}[part](out, failures)
+        {'tests': tests, 'unit': unit, 'ignored': ignored, 'stock-olean': stock_olean, 'checkpoints': checkpoints, 'lsp': lsp}[part](out, failures)
     print('\n'.join([f"rerun {'PASSES' if not failures else 'FAILS'}: {part} {' '.join(items)}"] +
                      [f'  {p} {i}: {f}' for p, i, f in failures]))
     sys.exit(0 if not failures else 1)
@@ -310,6 +326,8 @@ def main():
             milestone(out, name, failures)
     core(out, failures)
     tests(out, failures)
+    if any(name == 'core-tests' for name, *_ in shards):
+        unit(out, failures)
     if any(name == 'projects' for name, *_ in shards):
         projects(out, failures)
     if any(name == 'ignored' for name, *_ in shards):

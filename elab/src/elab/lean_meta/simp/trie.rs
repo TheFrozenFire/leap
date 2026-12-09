@@ -1,6 +1,5 @@
 //! Lean's discrimination-trie insertion on runtime objects. Child keys retain Lean's order and each
 //! value replaces the first equal value, as `DiscrTree.insertVal` does.
-#![deny(unsafe_code)]
 use super::H;
 use crate::core::Core;
 use lean_rt::interp::{R, Rt};
@@ -9,7 +8,6 @@ use lean_rt::name::quick_cmp as name_quick_cmp;
 use lean_rt::view::{Array, Nat, Opt, Prod};
 use lean_rt::views::{self as lean, DiscrKey, DiscrTrie};
 
-#[allow(unsafe_code)]
 pub(in crate::elab::lean_meta) mod lazy;
 pub(in crate::elab::lean_meta) mod map;
 
@@ -165,9 +163,9 @@ impl<T> Paths<T> {
             while root.is_exclusive() {
                 // Other folds may still own a suffix directly.
                 // Release this prefix before testing whether the suffix has another reader.
-                let child = match root.borrow().view() {
-                    lean::DiscrTrieView::Chain(c) => c.child().to_owned(),
-                    lean::DiscrTrieView::Node(_) => return false,
+                let child = match root.borrow().try_concrete().expect("a concrete trie node") {
+                    lean_rt::containers::ConcreteDiscrTrie::Chain { child, .. } => child.to_owned(),
+                    lean_rt::containers::ConcreteDiscrTrie::Node { .. } => return false,
                 };
                 *root = child;
                 *first += 1;
@@ -188,9 +186,9 @@ impl<T> Paths<T> {
         let mut child = root.borrow();
         for _ in *first..start {
             // A cached path is a chain of singleton nodes down to the leaf value.
-            child = match child.view() {
-                lean::DiscrTrieView::Chain(c) => c.child(),
-                lean::DiscrTrieView::Node(_) => panic!("a chain node"),
+            child = match child.try_concrete().expect("a concrete trie node") {
+                lean_rt::containers::ConcreteDiscrTrie::Chain { child, .. } => child,
+                lean_rt::containers::ConcreteDiscrTrie::Node { .. } => panic!("a chain node"),
             };
         }
         child.to_owned()
@@ -239,20 +237,19 @@ fn insert<C: Core, V: Value>(rt: &mut Rt<H<C>>, keys: Ref<Array<DiscrKey>>, valu
         lean::DiscrTrieMut::Chain(c) => {
             if i < keys.len() {
                 let key = keys.get(i).expect("a key");
-                let same = match c.get().view() {
-                    lean::DiscrTrieView::Chain(ch) => {
-                        let ck = ch.key();
+                let same = match c.get().try_concrete().expect("a concrete chain") {
+                    lean_rt::containers::ConcreteDiscrTrie::Chain { key: ck, .. } => {
                         !key_lt_typed(ck, key) && !key_lt_typed(key, ck)
                     }
-                    lean::DiscrTrieView::Node(_) => unreachable!(),
+                    lean_rt::containers::ConcreteDiscrTrie::Node { .. } => unreachable!(),
                 };
                 if same {
                     let c = c.try_update_child(|child| insert::<C, V>(rt, keys, value, i + 1, child))?;
                     return Ok(c.into_obj());
                 }
-                let (ck, cchild) = match c.get().view() {
-                    lean::DiscrTrieView::Chain(ch) => (ch.key().to_owned(), ch.child().to_owned()),
-                    lean::DiscrTrieView::Node(_) => unreachable!(),
+                let (ck, cchild) = match c.get().try_concrete().expect("a concrete chain") {
+                    lean_rt::containers::ConcreteDiscrTrie::Chain { key, child } => (key.to_owned(), child.to_owned()),
+                    lean_rt::containers::ConcreteDiscrTrie::Node { .. } => unreachable!(),
                 };
                 drop(c);
                 let before = key_lt_typed(key, ck.borrow());
@@ -261,9 +258,9 @@ fn insert<C: Core, V: Value>(rt: &mut Rt<H<C>>, keys: Ref<Array<DiscrKey>>, valu
                 let pair = if before { [added, existing] } else { [existing, added] };
                 Ok(Obj::<DiscrTrie<V::Lean>>::node(Obj::empty(), Obj::array_of(pair.into_iter())))
             } else {
-                let (ck, cchild) = match c.get().view() {
-                    lean::DiscrTrieView::Chain(ch) => (ch.key().to_owned(), ch.child().to_owned()),
-                    lean::DiscrTrieView::Node(_) => unreachable!(),
+                let (ck, cchild) = match c.get().try_concrete().expect("a concrete chain") {
+                    lean_rt::containers::ConcreteDiscrTrie::Chain { key, child } => (key.to_owned(), child.to_owned()),
+                    lean_rt::containers::ConcreteDiscrTrie::Node { .. } => unreachable!(),
                 };
                 drop(c);
                 let existing = Obj::<Prod<DiscrKey, DiscrTrie<V::Lean>>>::pair(ck, cchild);

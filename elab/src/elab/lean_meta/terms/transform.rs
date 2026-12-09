@@ -114,48 +114,49 @@ mod tests {
             layer::set_imports(&["Lean".into()]);
             let mut m = layer::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            m.rt.host.set_test_elab(&mut elab);
-            let rt = &mut m.rt;
-            let visitor: Fun<VisitArgs<'static>, Obj<IoResult<lean::Expr>>> = { let f = fun(rt, VISIT); rt.typed_fn(f) };
-            let callback = rt.fun_id_of(Obj::<lean::Name>::of_str("transformFixturePre").borrow());
-            let primitive = pre::<Native>();
-            rt.fns[callback as usize].kind = Kind::Prim(primitive.imp, Own::Typed(primitive.sig));
-            rt.fns[callback as usize].host = true;
-            let pre = Obj::closure(callback, 6);
-            let initial = Obj::<lean::HashMapRaw<lean::Expr, lean::Expr>>::new(Obj::small(0), Obj::array_of((0..16).map(|_| Obj::<lean::AssocList<lean::Expr, lean::Expr>>::nil())));
-            let ctx = core_context(rt, 64);
-            let env = layer::env::environment(rt, crate::name::Name::ANON).unwrap().into_obj();
-            let cs = core_state(rt, env);
-            let mctx = {
-                let f = fun(rt, "Lean.Meta.instInhabitedContext");
-                let f: Fun<(), Obj<lean::MetaContext>> = rt.typed_fn(f);
-                rt.call_fn(f, ()).unwrap()
-            };
-            let ms = {
-                let f = fun(rt, "Lean.Meta.instInhabitedState");
-                let f: Fun<(), Obj<lean::MetaState>> = rt.typed_fn(f);
-                let state = rt.call_fn(f, ()).unwrap();
-                rt.new_ref(state)
-            };
-            let terms: Vec<_> = (0..256).map(|i| mk_bvar(rt, (i * 23) % 79).unwrap()).collect();
-            let mut results = Vec::new();
-            for native in [false, true] {
-                let cache = rt.new_ref(initial.clone());
-                let mut answers = Vec::new();
-                for term in &terms {
-                    let args: VisitArgs = (pre.clone(), pre.clone(), false, false, false, term.clone(), cache.borrow(),
-                        mctx.borrow(), ms.borrow(), ctx.borrow(), cs.borrow(), Erased);
-                    let out = if native { rt.call_fn(visitor, args) } else { lean(rt, visitor, &[], args) }.unwrap();
-                    answers.push(out.borrow().ok().map(Ref::addr));
+            use crate::elab::lean_meta::lend::Lend as _;
+            m.rt.with_test_elab(&mut elab, |rt| {
+                let visitor: Fun<VisitArgs<'static>, Obj<IoResult<lean::Expr>>> = { let f = fun(rt, VISIT); rt.typed_fn(f) };
+                let callback = rt.fun_id_of(Obj::<lean::Name>::of_str("transformFixturePre").borrow());
+                let primitive = pre::<Native>();
+                rt.fns[callback as usize].kind = Kind::Prim(primitive.imp, Own::Typed(primitive.sig));
+                rt.fns[callback as usize].host = true;
+                let pre = Obj::closure(callback, 6);
+                let initial = Obj::<lean::HashMapRaw<lean::Expr, lean::Expr>>::new(Obj::small(0), Obj::array_of((0..16).map(|_| Obj::<lean::AssocList<lean::Expr, lean::Expr>>::nil())));
+                let ctx = core_context(rt, 64);
+                let env = layer::env::environment(rt, crate::name::Name::ANON).unwrap().into_obj();
+                let cs = core_state(rt, env);
+                let mctx = {
+                    let f = fun(rt, "Lean.Meta.instInhabitedContext");
+                    let f: Fun<(), Obj<lean::MetaContext>> = rt.typed_fn(f);
+                    rt.call_fn(f, ()).unwrap()
+                };
+                let ms = {
+                    let f = fun(rt, "Lean.Meta.instInhabitedState");
+                    let f: Fun<(), Obj<lean::MetaState>> = rt.typed_fn(f);
+                    let state = rt.call_fn(f, ()).unwrap();
+                    rt.new_ref(state)
+                };
+                let terms: Vec<_> = (0..256).map(|i| mk_bvar(rt, (i * 23) % 79).unwrap()).collect();
+                let mut results = Vec::new();
+                for native in [false, true] {
+                    let cache = rt.new_ref(initial.clone());
+                    let mut answers = Vec::new();
+                    for term in &terms {
+                        let args: VisitArgs = (pre.clone(), pre.clone(), false, false, false, term.clone(), cache.borrow(),
+                            mctx.borrow(), ms.borrow(), ctx.borrow(), cs.borrow(), Erased);
+                        let out = if native { rt.call_fn(visitor, args) } else { lean(rt, visitor, &[], args) }.unwrap();
+                        answers.push(out.borrow().ok().map(Ref::addr));
+                    }
+                    let steps = STEPS.with_borrow_mut(std::mem::take);
+                    assert!(steps.iter().all(|&(_, depth)| depth == 1));
+                    assert!(steps.len() < terms.len());
+                    assert!(answers.iter().any(Option::is_none));
+                    assert!(answers.iter().any(Option::is_some));
+                    results.push((answers, steps));
                 }
-                let steps = STEPS.with_borrow_mut(std::mem::take);
-                assert!(steps.iter().all(|&(_, depth)| depth == 1));
-                assert!(steps.len() < terms.len());
-                assert!(answers.iter().any(Option::is_none));
-                assert!(answers.iter().any(Option::is_some));
-                results.push((answers, steps));
-            }
-            assert_eq!(results[0], results[1]);
+                assert_eq!(results[0], results[1]);
+            });
         }).unwrap().join().unwrap();
     }
 }

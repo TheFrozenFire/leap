@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+use crate::elab::lean_meta::lend::Lend as _;
 use super::*;
 use super::super::test_util::{call_prim_scalar, force_ir};
 use crate::elab::Elab;
@@ -133,49 +134,48 @@ fn tag_attributes_match_lean_for_present_absent_and_local_names() {
         super::super::set_imports(&["Lean".into()]);
         let mut layer = super::super::Meta::<Native>::load().expect("meta image");
         let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
-        layer.rt.host.set_test_elab(&mut elab);
-        let rt = &mut layer.rt;
-        let env_root = environment(rt, Name::ANON).unwrap();
-        let f = super::super::fun(rt, "Lean.TagAttribute.hasTag");
-        force_ir(rt, f);
-        let srcs = imported(rt, Name::ANON).unwrap().srcs.clone();
-        let absent = Obj::<lean::Name>::of_str("TagAttributeTest.absent").erase();
-        let local = Obj::<lean::Name>::of_str("TagAttributeTest.local").erase();
-        let mut present = 0;
-        for attr_name in ["Lean.Compiler.nospecializeAttr", "Lean.Compiler.weakSpecializeAttr", "Lean.matchPatternAttr"] {
-            let init = super::super::fun(rt, attr_name);
-            let attr = rt.call_objs(init, Vec::new()).unwrap();
-            let ext = attr.borrow().field(1).field(0);
-            let ver = exts_version(crate::elab::lean_meta::env::Env::of(env_root.ref_handle()).unwrap().exts()).unwrap();
-            let s = state(rt, ext, ver).unwrap();
-            let entries = s.ref_handle().field(0);
-            let mut names = vec![local.clone()];
-            for (position, (src, _)) in srcs.iter().enumerate() {
-                let Src::Image(image) = src else { continue };
-                let module = entries.array_get(position);
-                for i in 0..module.array_size().min(2) {
-                    let name = module.array_get(i);
-                    rt.host.exts.extra_owners.insert(NameKey::from_any(name), *image as usize);
-                    names.push(name.to_owned());
-                    present += 1;
+        layer.rt.with_test_elab(&mut elab, |rt| {
+            let env_root = environment(rt, Name::ANON).unwrap();
+            let f = super::super::fun(rt, "Lean.TagAttribute.hasTag");
+            force_ir(rt, f);
+            let srcs = imported(rt, Name::ANON).unwrap().srcs.clone();
+            let absent = Obj::<lean::Name>::of_str("TagAttributeTest.absent").erase();
+            let local = Obj::<lean::Name>::of_str("TagAttributeTest.local").erase();
+            let mut present = 0;
+            for attr_name in ["Lean.Compiler.nospecializeAttr", "Lean.Compiler.weakSpecializeAttr", "Lean.matchPatternAttr"] {
+                let init = super::super::fun(rt, attr_name);
+                let attr = rt.call_objs(init, Vec::new()).unwrap();
+                let ext = attr.borrow().field(1).field(0);
+                let ver = exts_version(crate::elab::lean_meta::env::Env::of(env_root.ref_handle()).unwrap().exts()).unwrap();
+                let s = state(rt, ext, ver).unwrap();
+                let entries = s.ref_handle().field(0);
+                let mut names = vec![local.clone()];
+                for (position, (src, _)) in srcs.iter().enumerate() {
+                    let Src::Image(image) = src else { continue };
+                    let module = entries.array_get(position);
+                    for i in 0..module.array_size().min(2) {
+                        let name = module.array_get(i);
+                        rt.host.exts.extra_owners.insert(NameKey::from_any(name), *image as usize);
+                        names.push(name.to_owned());
+                        present += 1;
+                    }
+                }
+                rt.host.exts.extra_owners.insert(NameKey::from_any(absent.borrow()), 0);
+                names.push(absent.clone());
+                for name in names {
+                    let mk_args = || vec![
+                        Value::Obj(attr.clone()),
+                        Value::Obj(env_root.ref_handle().to_owned()),
+                        Value::Obj(name.clone()),
+                    ];
+                    let expected = rt.call_values_scalar(f, mk_args()).unwrap();
+                    let actual = call_prim_scalar(rt, f, attribute_has_tag::<Native>(), mk_args());
+                    assert_eq!(actual, expected, "{}", name_text(name.borrow()));
                 }
             }
-            rt.host.exts.extra_owners.insert(NameKey::from_any(absent.borrow()), 0);
-            names.push(absent.clone());
-            for name in names {
-                let mk_args = || vec![
-                    Value::Obj(attr.clone()),
-                    Value::Obj(env_root.ref_handle().to_owned()),
-                    Value::Obj(name.clone()),
-                ];
-                let expected = rt.call_values_scalar(f, mk_args()).unwrap();
-                let actual = call_prim_scalar(rt, f, attribute_has_tag::<Native>(), mk_args());
-                assert_eq!(actual, expected, "{}", name_text(name.borrow()));
-            }
-        }
-        assert!(present > 0);
-        drop((absent, local));
-        rt.host.set_test_elab(std::ptr::null_mut());
+            assert!(present > 0);
+            drop((absent, local));
+        });
     }).unwrap().join().unwrap();
 }
 
@@ -191,62 +191,61 @@ fn check_attribute_declarations() {
     let mut layer = super::super::Meta::<Native>::load().expect("LEAP_LEAN_PATH");
     let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
     elab.in_file = true;
-    layer.rt.host.set_test_elab(&mut elab);
-    let rt = &mut layer.rt;
-    let parent = elab.n("AttributeFixture.identity");
-    let theorem = elab.n("AttributeFixture.identity.congr_simp");
-    let prop = elab.m.st().prop();
-    let p = elab.n("p");
-    let h = elab.n("h");
-    let zero = elab.m.st().bvar(0);
-    let one = elab.m.st().bvar(1);
-    let arrow = elab.m.st().pi(h, BI::Default, zero, one);
-    let ty = elab.m.st().pi(p, BI::Default, prop, arrow);
-    let body = elab.m.st().lam(h, BI::Default, zero, zero);
-    let value = elab.m.st().lam(p, BI::Default, prop, body);
-    let ty = elab.m.st().persist(ty).unwrap();
-    let value = elab.m.st().persist(value).unwrap();
-    elab.m.add_const(Const { name: parent, lparams: vec![], ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: crate::env::Block::Alone, partial: false }, unsafe_: false }, Exported::AsIs);
-    // Its elaborator gives the definition a realization context, which its attribute's realizations need.
-    elab.enable_realizations(parent);
-    let cv = Obj::ctor(0, [super::super::syntax::lean_name_owned(&mut rt.host, theorem).erase(), Obj::scalar(0), expr(&mut rt.host, ty)], 0);
-    let val = Obj::ctor(0, [cv, expr(&mut rt.host, value), Obj::scalar(0)], 0);
-    let decl = Obj::ctor(2, [val], 0);
-    // A command's Core context and state, the state in the module's environment.
-    let spec = super::super::frame::spec(rt, super::super::frame::FrameIn {
-        lctx: crate::meta::Ctx(0), roots: &[], ref_stx: Obj::<lean_rt::views::Syntax>::missing(), command: true,
-    }).unwrap();
-    let out = lean_rt::calls::frame_spec_core_context(rt, spec.clone(), Erased).unwrap();
-    let core_ctx: Obj<lean::CoreContext> = est_value_obj(rt, out.erase(), "core context").unwrap().downcast().unwrap();
-    let mut core = lean_rt::calls::frame_spec_core_state(rt, spec.borrow(), Erased).unwrap().erase().unshared();
-    let env_root = environment(rt, Name(0)).unwrap();
-    core.set(0, env_root.ref_handle().to_owned());
-    let state: Obj<lean_rt::view::StRef<lean::CoreState>> = Obj::unattached(core.downcast().unwrap());
-    let args = AddDecl { decl: decl.borrow(), force_expose: false, ctx: core_ctx.borrow(), state: state.borrow() };
-    rt.host.adds_native = Some("grind".into());
-    rt.host.command = true;
-    // A realization for a declaration the current command hides is the native elaborator's.
-    for context in [vec![None], vec![Some(parent), None]] {
-        rt.host.realizing = context;
+    layer.rt.with_test_elab(&mut elab, |rt| {
+        let parent = rt.elab().n("AttributeFixture.identity");
+        let theorem = rt.elab().n("AttributeFixture.identity.congr_simp");
+        let prop = rt.elab().m.st().prop();
+        let p = rt.elab().n("p");
+        let h = rt.elab().n("h");
+        let zero = rt.elab().m.st().bvar(0);
+        let one = rt.elab().m.st().bvar(1);
+        let arrow = rt.elab().m.st().pi(h, BI::Default, zero, one);
+        let ty = rt.elab().m.st().pi(p, BI::Default, prop, arrow);
+        let body = rt.elab().m.st().lam(h, BI::Default, zero, zero);
+        let value = rt.elab().m.st().lam(p, BI::Default, prop, body);
+        let ty = rt.elab().m.st().persist(ty).unwrap();
+        let value = rt.elab().m.st().persist(value).unwrap();
+        rt.elab().m.add_const(Const { name: parent, lparams: vec![], ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: crate::env::Block::Alone, partial: false }, unsafe_: false }, Exported::AsIs);
+        // Its elaborator gives the definition a realization context, which its attribute's realizations need.
+        rt.elab().enable_realizations(parent);
+        let cv = Obj::ctor(0, [super::super::syntax::lean_name_owned(&mut rt.host, theorem).erase(), Obj::scalar(0), expr(&mut rt.host, ty)], 0);
+        let val = Obj::ctor(0, [cv, expr(&mut rt.host, value), Obj::scalar(0)], 0);
+        let decl = Obj::ctor(2, [val], 0);
+        // A command's Core context and state, the state in the module's environment.
+        let spec = super::super::frame::spec(rt, super::super::frame::FrameIn {
+            lctx: crate::meta::Ctx(0), roots: &[], ref_stx: Obj::<lean_rt::views::Syntax>::missing(), command: true,
+        }).unwrap();
+        let out = lean_rt::calls::frame_spec_core_context(rt, spec.clone(), Erased).unwrap();
+        let core_ctx: Obj<lean::CoreContext> = est_value_obj(rt, out.erase(), "core context").unwrap().downcast().unwrap();
+        let mut core = lean_rt::calls::frame_spec_core_state(rt, spec.borrow(), Erased).unwrap().erase().unshared();
+        let env_root = environment(rt, Name(0)).unwrap();
+        core.set(0, env_root.ref_handle().to_owned());
+        let state: Obj<lean_rt::view::StRef<lean::CoreState>> = Obj::unattached(core.downcast().unwrap());
+        let args = AddDecl { decl: decl.borrow(), force_expose: false, ctx: core_ctx.borrow(), state: state.borrow() };
+        rt.host.adds_native = Some("grind".into());
+        rt.host.command = true;
+        // A realization for a declaration the current command hides is the native elaborator's.
+        for context in [vec![None], vec![Some(parent), None]] {
+            rt.host.realizing = context;
+            let result = add_decl_in(rt, args).unwrap();
+            assert_eq!(result.borrow().tag(), 1);
+            assert!(rt.elab().m.find(theorem).is_none());
+            assert!(rt.elab().effects.consts.is_empty());
+            assert_eq!(rt.host.exts.newest_epoch(), 0);
+        }
+        rt.host.realizing = vec![Some(parent)];
         let result = add_decl_in(rt, args).unwrap();
-        assert_eq!(result.borrow().tag(), 1);
-        assert!(elab.m.find(theorem).is_none());
-        assert!(elab.effects.consts.is_empty());
-        assert_eq!(rt.host.exts.newest_epoch(), 0);
-    }
-    rt.host.realizing = vec![Some(parent)];
-    let result = add_decl_in(rt, args).unwrap();
-    assert_eq!(result.borrow().tag(), 0);
-    assert!(matches!(elab.m.find(theorem).unwrap().kind, Kind::Thm { value: ref v, .. } if v.get_ready() == Some(value)));
-    assert_eq!(elab.effects.consts.len(), 1);
-    assert_eq!(elab.effects.consts[0].name, theorem);
-    assert_eq!(rt.host.exts.added_at.get(&theorem.0).map(|b| b.epoch), Some(1));
-    let current = state.borrow().get_owned().borrow().env().to_owned();
-    let name = super::super::syntax::lean_name_ref(&mut rt.host, theorem);
-    assert_eq!(environment_contains(rt, crate::elab::lean_meta::env::Env::lean(current.borrow().erase()), name.erase(), false).unwrap(), 1);
-    drop((current, state, core_ctx, spec, decl));
-    rt.host.hs.end_declaration();
-    rt.host.set_test_elab(std::ptr::null_mut());
+        assert_eq!(result.borrow().tag(), 0);
+        assert!(matches!(rt.elab().m.find(theorem).unwrap().kind, Kind::Thm { value: ref v, .. } if v.get_ready() == Some(value)));
+        assert_eq!(rt.elab().effects.consts.len(), 1);
+        assert_eq!(rt.elab().effects.consts[0].name, theorem);
+        assert_eq!(rt.host.exts.added_at.get(&theorem.0).map(|b| b.epoch), Some(1));
+        let current = state.borrow().get_owned().borrow().env().to_owned();
+        let name = super::super::syntax::lean_name_ref(&mut rt.host, theorem);
+        assert_eq!(environment_contains(rt, crate::elab::lean_meta::env::Env::lean(current.borrow().erase()), name.erase(), false).unwrap(), 1);
+        drop((current, state, core_ctx, spec, decl));
+        rt.host.hs.end_declaration();
+    });
 }
 
 #[test]
@@ -326,68 +325,67 @@ fn parametric_attribute_queries_match_lean_for_both_export_orders() {
         super::super::set_imports(&["Lean".into()]);
         let mut layer = super::super::Meta::<Native>::load().expect("meta image");
         let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
-        layer.rt.host.set_test_elab(&mut elab);
-        let rt = &mut layer.rt;
-        let env_root = environment(rt, Name::ANON).unwrap();
-        let sources = imported(rt, Name::ANON).unwrap().srcs.clone();
-        let full = super::super::fun(rt, "Lean.ParametricAttribute.getParamFromExt?");
-        let reduced = super::super::fun(rt, "Lean.ParametricAttribute.getParamFromExt?._redArg");
-        let absent = Obj::<lean::Name>::of_str("ParametricAttributeTest.absent").erase();
-        let local = Obj::<lean::Name>::of_str("ParametricAttributeTest.local").erase();
-        let mut present = 0;
-        for attr_name in ["Lean.builtinInitAttr", "Lean.regularInitAttr"] {
-            let init = super::super::fun(rt, attr_name);
-            let attr = rt.call_objs(init, Vec::new()).unwrap();
-            let ext = attr.borrow().field(1).to_owned();
-            let ver = exts_version(crate::elab::lean_meta::env::Env::of(env_root.ref_handle()).unwrap().exts()).unwrap();
-            let st = state(rt, ext.borrow().field(0), ver).unwrap();
-            let modules = st.ref_handle().field(0);
-            let mut names = vec![local.clone(), absent.clone()];
-            rt.host.exts.extra_owners.insert(NameKey::from_any(absent.borrow()), 0);
-            for (position, (source, _)) in sources.iter().enumerate() {
-                let Src::Image(image) = source else { continue };
-                let entries = modules.array_get(position);
-                for i in 0..entries.array_size().min(2) {
-                    let name = entries.array_get(i).field(0);
-                    rt.host.exts.extra_owners.insert(NameKey::from_any(name), *image as usize);
-                    names.push(name.to_owned());
-                    present += 1;
+        layer.rt.with_test_elab(&mut elab, |rt| {
+            let env_root = environment(rt, Name::ANON).unwrap();
+            let sources = imported(rt, Name::ANON).unwrap().srcs.clone();
+            let full = super::super::fun(rt, "Lean.ParametricAttribute.getParamFromExt?");
+            let reduced = super::super::fun(rt, "Lean.ParametricAttribute.getParamFromExt?._redArg");
+            let absent = Obj::<lean::Name>::of_str("ParametricAttributeTest.absent").erase();
+            let local = Obj::<lean::Name>::of_str("ParametricAttributeTest.local").erase();
+            let mut present = 0;
+            for attr_name in ["Lean.builtinInitAttr", "Lean.regularInitAttr"] {
+                let init = super::super::fun(rt, attr_name);
+                let attr = rt.call_objs(init, Vec::new()).unwrap();
+                let ext = attr.borrow().field(1).to_owned();
+                let ver = exts_version(crate::elab::lean_meta::env::Env::of(env_root.ref_handle()).unwrap().exts()).unwrap();
+                let st = state(rt, ext.borrow().field(0), ver).unwrap();
+                let modules = st.ref_handle().field(0);
+                let mut names = vec![local.clone(), absent.clone()];
+                rt.host.exts.extra_owners.insert(NameKey::from_any(absent.borrow()), 0);
+                for (position, (source, _)) in sources.iter().enumerate() {
+                    let Src::Image(image) = source else { continue };
+                    let entries = modules.array_get(position);
+                    for i in 0..entries.array_size().min(2) {
+                        let name = entries.array_get(i).field(0);
+                        rt.host.exts.extra_owners.insert(NameKey::from_any(name), *image as usize);
+                        names.push(name.to_owned());
+                        present += 1;
+                    }
                 }
-            }
-            for f in [full, reduced] {
-                for preserve_order in [0u64, 1u64] {
-                    for name in &names {
-                        let mk_args = || {
-                            let mut args = vec![
-                                Value::Obj(Obj::scalar(0)),
-                                Value::Obj(ext.clone()),
-                                Value::Scalar(preserve_order),
-                                Value::Obj(env_root.ref_handle().to_owned()),
-                                Value::Obj(name.clone()),
-                            ];
-                            if f == full {
-                                args.insert(0, Value::Scalar(0));
+                for f in [full, reduced] {
+                    for preserve_order in [0u64, 1u64] {
+                        for name in &names {
+                            let mk_args = || {
+                                let mut args = vec![
+                                    Value::Obj(Obj::scalar(0)),
+                                    Value::Obj(ext.clone()),
+                                    Value::Scalar(preserve_order),
+                                    Value::Obj(env_root.ref_handle().to_owned()),
+                                    Value::Obj(name.clone()),
+                                ];
+                                if f == full {
+                                    args.insert(0, Value::Scalar(0));
+                                }
+                                args
+                            };
+                            for id in [full, reduced] {
+                                force_ir(rt, id);
                             }
-                            args
-                        };
-                        for id in [full, reduced] {
-                            force_ir(rt, id);
-                        }
-                        let expected = rt.call_values(f, mk_args()).unwrap();
-                        rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(parametric_attribute_get, Own::Borrow);
-                        rt.fns[f as usize].host = true;
-                        let actual = rt.call_values(f, mk_args()).unwrap();
-                        assert_eq!(actual.borrow().is_scalar(), expected.borrow().is_scalar(), "{attr_name}");
-                        if !actual.borrow().is_scalar() {
-                            assert!(lean_rt::name::eq(actual.borrow().field(0).downcast().unwrap(), expected.borrow().field(0).downcast().unwrap()));
+                            let expected = rt.call_values(f, mk_args()).unwrap();
+                            rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(parametric_attribute_get, Own::Borrow);
+                            rt.fns[f as usize].host = true;
+                            let actual = rt.call_values(f, mk_args()).unwrap();
+                            assert_eq!(actual.borrow().is_scalar(), expected.borrow().is_scalar(), "{attr_name}");
+                            if !actual.borrow().is_scalar() {
+                                assert!(lean_rt::name::eq(actual.borrow().field(0).downcast().unwrap(), expected.borrow().field(0).downcast().unwrap()));
+                            }
                         }
                     }
                 }
             }
-        }
-        assert!(present > 0);
-        drop((local, absent));
-        rt.host.set_test_elab(std::ptr::null_mut());
+            assert!(present > 0);
+            drop((local, absent));
+        });
     }).unwrap().join().unwrap();
 }
 
@@ -587,46 +585,45 @@ fn check_diagnostic_records(outside: bool) {
     let mut layer = super::super::Meta::<Native>::load().expect("LEAP_LEAN_PATH");
     let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
     elab.in_file = true;
-    layer.rt.host.set_test_elab(&mut elab);
-    let rt = &mut layer.rt;
-    let module = rt.elab().module;
-    let is_aux = super::super::fun(rt, "Lean.isAuxRecursor");
-    let recursor = |rt: &mut Rt<H<Native>>, name: &str| {
-        let name = rt.elab().m.st().names.of(name);
-        crate::record::Record::Tag(crate::record::Tag::AuxRecursor, name)
-    };
-    let log = |rt: &mut Rt<H<Native>>, r: &crate::record::Record| {
-        let name = rt.elab().m.st_ref().names.display(module).to_string();
-        super::super::log_record(|| name, r, crate::record::MODULE_LAYER);
-    };
-    let holds = |rt: &mut Rt<H<Native>>, env: Ref<'_>, name: &str| {
-        let name = Obj::<lean::Name>::of_str(name).erase();
-        rt.call_values_scalar(is_aux, vec![Value::Obj(env.to_owned()), Value::Obj(name)]).unwrap()
-    };
-    // The module's state of `auxRecExt`, built.
-    let env_root = environment(rt, module).unwrap();
-    let absent = holds(rt, env_root.ref_handle(), "DiagnosticRecords.absent");
-    let early = recursor(rt, "DiagnosticRecords.early");
-    let late = recursor(rt, "DiagnosticRecords.late");
-    if !outside { log(rt, &early); }
-    let pinned = capture_diagnostic_environment(rt, module).unwrap();
-    assert!(pinned.base.is_some());
-    let env = own_diagnostic_environment(rt, pinned, module, &[]).unwrap();
-    if outside {
-        let i = rt.host.exts.applied.keys().copied().find(|&i| {
-            name_text(rt.host.exts.applied[&i].0.ref_handle().field(1)) == "Lean.auxRecExt"
-        }).expect("the module's state of auxRecExt");
-        rt.host.exts.applied.remove(&i).unwrap();
-        rt.host.exts.base.remove(&i);
-        log(rt, &late);
-    }
-    let name = if outside { "DiagnosticRecords.late" } else { "DiagnosticRecords.early" };
-    let in_diagnostic = holds(rt, env.ref_handle(), name);
-    let module_env = environment(rt, module).unwrap();
-    let present = holds(rt, module_env.ref_handle(), name);
-    assert_ne!(present, absent);
-    assert_eq!(in_diagnostic, present, "{name} in the diagnostic's environment");
-    rt.host.set_test_elab(std::ptr::null_mut());
+    layer.rt.with_test_elab(&mut elab, |rt| {
+        let module = rt.elab().module;
+        let is_aux = super::super::fun(rt, "Lean.isAuxRecursor");
+        let recursor = |rt: &mut Rt<H<Native>>, name: &str| {
+            let name = rt.elab().m.st().names.of(name);
+            crate::record::Record::Tag(crate::record::Tag::AuxRecursor, name)
+        };
+        let log = |rt: &mut Rt<H<Native>>, r: &crate::record::Record| {
+            let name = rt.elab().m.st_ref().names.display(module).to_string();
+            super::super::log_record(|| name, r, crate::record::MODULE_LAYER);
+        };
+        let holds = |rt: &mut Rt<H<Native>>, env: Ref<'_>, name: &str| {
+            let name = Obj::<lean::Name>::of_str(name).erase();
+            rt.call_values_scalar(is_aux, vec![Value::Obj(env.to_owned()), Value::Obj(name)]).unwrap()
+        };
+        // The module's state of `auxRecExt`, built.
+        let env_root = environment(rt, module).unwrap();
+        let absent = holds(rt, env_root.ref_handle(), "DiagnosticRecords.absent");
+        let early = recursor(rt, "DiagnosticRecords.early");
+        let late = recursor(rt, "DiagnosticRecords.late");
+        if !outside { log(rt, &early); }
+        let pinned = capture_diagnostic_environment(rt, module).unwrap();
+        assert!(pinned.base.is_some());
+        let env = own_diagnostic_environment(rt, pinned, module, &[]).unwrap();
+        if outside {
+            let i = rt.host.exts.applied.keys().copied().find(|&i| {
+                name_text(rt.host.exts.applied[&i].0.ref_handle().field(1)) == "Lean.auxRecExt"
+            }).expect("the module's state of auxRecExt");
+            rt.host.exts.applied.remove(&i).unwrap();
+            rt.host.exts.base.remove(&i);
+            log(rt, &late);
+        }
+        let name = if outside { "DiagnosticRecords.late" } else { "DiagnosticRecords.early" };
+        let in_diagnostic = holds(rt, env.ref_handle(), name);
+        let module_env = environment(rt, module).unwrap();
+        let present = holds(rt, module_env.ref_handle(), name);
+        assert_ne!(present, absent);
+        assert_eq!(in_diagnostic, present, "{name} in the diagnostic's environment");
+    });
 }
 
 #[test]
@@ -643,56 +640,55 @@ fn check_replaced_descriptor() {
     let mut layer = super::super::Meta::<Native>::load().expect("LEAP_LEAN_PATH");
     let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
     elab.in_file = true;
-    layer.rt.host.set_test_elab(&mut elab);
-    let rt = &mut layer.rt;
-    let module = rt.elab().module;
-    let is_aux = super::super::fun(rt, "Lean.isAuxRecursor");
-    let log = |rt: &mut Rt<H<Native>>, name: &str| {
-        let name = rt.elab().m.st().names.of(name);
-        let r = crate::record::Record::Tag(crate::record::Tag::AuxRecursor, name);
-        let module = rt.elab().m.st_ref().names.display(module).to_string();
-        super::super::log_record(|| module, &r, crate::record::MODULE_LAYER);
-    };
-    let holds = |rt: &mut Rt<H<Native>>, env: Ref<'_>, name: &str| {
-        let name = Obj::<lean::Name>::of_str(name).erase();
-        rt.call_values_scalar(is_aux, vec![Value::Obj(env.to_owned()), Value::Obj(name)]).unwrap()
-    };
-    // The registry's descriptor of extension `i` replaced by a copy only the registry holds, and the registry's array
-    // before released.
-    let replace = |rt: &mut Rt<H<Native>>, i: usize| {
-        let r = rt.call_objs(rt.host.fns.pexts_ref, Vec::new()).unwrap();
-        let cell = r.borrow().as_any_ref().unwrap();
-        let registry: Obj<lean_rt::view::Array<Any>> = cell.get_owned().downcast().unwrap();
-        let k = (0..registry.borrow().erase().array_size())
-            .find(|&k| ext_idx(registry.borrow().erase().array_get(k).field(0)) == i)
-            .expect("the descriptor");
-        let copy = registry.borrow().erase().array_get(k).copy_ctor();
-        let copy_addr = copy.borrow().addr();
-        let next = registry.clone().set(k, copy);
-        assert_ne!(next.borrow().addr(), registry.borrow().addr());
-        drop(cell.swap(rt, next.erase()).unwrap());
-        drop(registry);
-        // The registry the extensions' descriptors are read from now, which releases the one before.
-        assert_eq!(persistent_ext(rt, i).unwrap().map(|p| p.ref_handle().addr()), Some(copy_addr));
-    };
-    let env_root = environment(rt, module).unwrap();
-    let absent = holds(rt, env_root.ref_handle(), "DescriptorRecords.absent");
-    let i = rt.host.exts.applied.keys().copied().find(|&i| {
-        name_text(rt.host.exts.applied[&i].0.ref_handle().field(1)) == "Lean.auxRecExt"
-    }).expect("the module's state of auxRecExt");
-    replace(rt, i);
-    let pinned = capture_diagnostic_environment(rt, module).unwrap();
-    let env = own_diagnostic_environment(rt, pinned, module, &[]).unwrap();
-    // The version's state, not the module's, takes the records.
-    rt.host.exts.applied.remove(&i).unwrap();
-    rt.host.exts.base.remove(&i);
-    log(rt, "DescriptorRecords.first");
-    let first = holds(rt, env.ref_handle(), "DescriptorRecords.first");
-    assert_ne!(first, absent);
-    replace(rt, i);
-    log(rt, "DescriptorRecords.second");
-    assert_eq!(holds(rt, env.ref_handle(), "DescriptorRecords.second"), first);
-    rt.host.set_test_elab(std::ptr::null_mut());
+    layer.rt.with_test_elab(&mut elab, |rt| {
+        let module = rt.elab().module;
+        let is_aux = super::super::fun(rt, "Lean.isAuxRecursor");
+        let log = |rt: &mut Rt<H<Native>>, name: &str| {
+            let name = rt.elab().m.st().names.of(name);
+            let r = crate::record::Record::Tag(crate::record::Tag::AuxRecursor, name);
+            let module = rt.elab().m.st_ref().names.display(module).to_string();
+            super::super::log_record(|| module, &r, crate::record::MODULE_LAYER);
+        };
+        let holds = |rt: &mut Rt<H<Native>>, env: Ref<'_>, name: &str| {
+            let name = Obj::<lean::Name>::of_str(name).erase();
+            rt.call_values_scalar(is_aux, vec![Value::Obj(env.to_owned()), Value::Obj(name)]).unwrap()
+        };
+        // The registry's descriptor of extension `i` replaced by a copy only the registry holds, and the registry's array
+        // before released.
+        let replace = |rt: &mut Rt<H<Native>>, i: usize| {
+            let r = rt.call_objs(rt.host.fns.pexts_ref, Vec::new()).unwrap();
+            let cell = r.borrow().as_any_ref().unwrap();
+            let registry: Obj<lean_rt::view::Array<Any>> = cell.get_owned().downcast().unwrap();
+            let k = (0..registry.borrow().erase().array_size())
+                .find(|&k| ext_idx(registry.borrow().erase().array_get(k).field(0)) == i)
+                .expect("the descriptor");
+            let copy = registry.borrow().erase().array_get(k).copy_ctor();
+            let copy_addr = copy.borrow().addr();
+            let next = registry.clone().set(k, copy);
+            assert_ne!(next.borrow().addr(), registry.borrow().addr());
+            drop(cell.swap(rt, next.erase()).unwrap());
+            drop(registry);
+            // The registry the extensions' descriptors are read from now, which releases the one before.
+            assert_eq!(persistent_ext(rt, i).unwrap().map(|p| p.ref_handle().addr()), Some(copy_addr));
+        };
+        let env_root = environment(rt, module).unwrap();
+        let absent = holds(rt, env_root.ref_handle(), "DescriptorRecords.absent");
+        let i = rt.host.exts.applied.keys().copied().find(|&i| {
+            name_text(rt.host.exts.applied[&i].0.ref_handle().field(1)) == "Lean.auxRecExt"
+        }).expect("the module's state of auxRecExt");
+        replace(rt, i);
+        let pinned = capture_diagnostic_environment(rt, module).unwrap();
+        let env = own_diagnostic_environment(rt, pinned, module, &[]).unwrap();
+        // The version's state, not the module's, takes the records.
+        rt.host.exts.applied.remove(&i).unwrap();
+        rt.host.exts.base.remove(&i);
+        log(rt, "DescriptorRecords.first");
+        let first = holds(rt, env.ref_handle(), "DescriptorRecords.first");
+        assert_ne!(first, absent);
+        replace(rt, i);
+        log(rt, "DescriptorRecords.second");
+        assert_eq!(holds(rt, env.ref_handle(), "DescriptorRecords.second"), first);
+    });
 }
 
 #[test]

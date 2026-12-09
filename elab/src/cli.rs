@@ -1171,11 +1171,8 @@ pub(crate) fn toolchain_set() -> PathBuf {
 /// Make the toolchain set `set` the one every build and program this process starts runs on (`LEAP_TOOLCHAIN`): its
 /// Lean core's and LeapMeta's images and code from its artifacts, and no stock file (`LEAP_LEAN_PATH`).
 pub(crate) fn use_toolchain(set: &Path) {
-    // SAFETY: the command line's process has one thread; what it starts inherits the environment.
-    unsafe {
-        std::env::set_var("LEAP_TOOLCHAIN", set);
-        std::env::remove_var("LEAP_LEAN_PATH");
-    }
+    leap_sys::process::set_env_var("LEAP_TOOLCHAIN", set);
+    leap_sys::process::remove_env_var("LEAP_LEAN_PATH");
 }
 
 /// The packages of the dependency modules `modules`, each with its number of them, the most first.
@@ -3278,48 +3275,16 @@ fn log_warn(cfg: BuildCfg, line: &str) {
     }
 }
 
-/// Process group of the currently running managed child (`build --plan` / `run_main`), so `SIGINT` and `SIGTERM`
-/// terminate the entire child process tree (supervisor, lanes, kernel workers) immediately.
-static ACTIVE_CHILD_PGID: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
-static RECEIVED_SIGNAL: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
-static SIGNALS_INSTALLED: std::sync::Once = std::sync::Once::new();
-
-#[cfg(unix)]
-extern "C" fn handle_termination_signal(sig: libc::c_int) {
-    let prev = RECEIVED_SIGNAL.swap(sig, std::sync::atomic::Ordering::AcqRel);
-    let pgid = ACTIVE_CHILD_PGID.load(std::sync::atomic::Ordering::Acquire);
-    if pgid > 0 {
-        let _ = leap_sys::process::kill(-pgid, true);
-    }
-    // On a second signal, or when no managed child wait loop is active to run cleanups, exit immediately.
-    if prev != 0 || pgid <= 0 {
-        // `_exit` is async-signal-safe; standard 128+sig exit status.
-        leap_sys::process::exit_now(128 + sig);
-    }
-}
-
 fn check_received_signal() {
-    let sig = RECEIVED_SIGNAL.load(std::sync::atomic::Ordering::Acquire);
+    let sig = leap_sys::process::received_signal();
     if sig != 0 {
         exit_clean(128 + sig);
     }
 }
 
-fn install_child_signal_handlers() {
-    #[cfg(unix)]
-    SIGNALS_INSTALLED.call_once(|| unsafe {
-        let mut sa: libc::sigaction = std::mem::zeroed();
-        sa.sa_sigaction = handle_termination_signal as *const () as usize;
-        libc::sigemptyset(&mut sa.sa_mask);
-        sa.sa_flags = 0;
-        libc::sigaction(libc::SIGINT, &sa, std::ptr::null_mut());
-        libc::sigaction(libc::SIGTERM, &sa, std::ptr::null_mut());
-    });
-}
-
 /// Configure `cmd` to run in its own process group and die immediately (`SIGKILL`) if `leap` dies (even on `SIGKILL`).
 fn prepare_managed_child(cmd: &mut Command) {
-    install_child_signal_handlers();
+    leap_sys::process::install_managed_child_signals();
     leap_sys::process::managed_child_cmd(cmd);
 }
 
@@ -3331,12 +3296,12 @@ struct ActiveChildGuard {
 impl ActiveChildGuard {
     fn arm(child_pid: u32) -> Self {
         let pgid = child_pid as i32;
-        ACTIVE_CHILD_PGID.store(pgid, std::sync::atomic::Ordering::Release);
-        let sig = RECEIVED_SIGNAL.load(std::sync::atomic::Ordering::Acquire);
+        leap_sys::process::set_active_child_pgid(pgid);
+        let sig = leap_sys::process::received_signal();
         if sig != 0 {
             #[cfg(unix)]
             let _ = leap_sys::process::kill(pgid, true);
-            ACTIVE_CHILD_PGID.store(0, std::sync::atomic::Ordering::Release);
+            leap_sys::process::set_active_child_pgid(0);
             exit_clean(128 + sig);
         }
         Self { pgid, disarmed: false }
@@ -3344,14 +3309,14 @@ impl ActiveChildGuard {
 
     fn disarm(&mut self) {
         self.disarmed = true;
-        ACTIVE_CHILD_PGID.store(0, std::sync::atomic::Ordering::Release);
+        leap_sys::process::set_active_child_pgid(0);
     }
 }
 
 impl Drop for ActiveChildGuard {
     fn drop(&mut self) {
         if !self.disarmed {
-            ACTIVE_CHILD_PGID.store(0, std::sync::atomic::Ordering::Release);
+            leap_sys::process::set_active_child_pgid(0);
             #[cfg(unix)]
             if self.pgid > 0 {
                 let _ = leap_sys::process::kill(self.pgid, true);
@@ -3584,7 +3549,7 @@ fn run_build_streaming(
         } else {
             drain_file(&status_path, &mut status_offset, &mut seen, &mut seen_modules, &mut failed);
         }
-        if RECEIVED_SIGNAL.load(std::sync::atomic::Ordering::Acquire) != 0 {
+        if leap_sys::process::received_signal() != 0 {
             #[cfg(unix)]
             if guard.pgid > 0 {
                 let _ = leap_sys::process::kill(guard.pgid, true);
@@ -4180,7 +4145,7 @@ fn quiet_build(build: &mut Command, out: &Path, log: &Path, mut follow: Option<F
         .expect("run the build");
     let mut guard = ActiveChildGuard::arm(child.id());
     let status = loop {
-        if RECEIVED_SIGNAL.load(std::sync::atomic::Ordering::Acquire) != 0 {
+        if leap_sys::process::received_signal() != 0 {
             #[cfg(unix)]
             if guard.pgid > 0 {
                 let _ = leap_sys::process::kill(guard.pgid, true);

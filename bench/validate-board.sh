@@ -84,13 +84,11 @@ if runs:
         if listed.exists() and listed.stat().st_size:
             have = set(listed.read_text().split())
             before = {x for x in before if not x.startswith('fixture ') or x[len('fixture '):] in have}
-            # A listed test without a result did not run (its binary did not start, the part ran out of time): it is
-            # not run, not lost.
-            ran_here = {r['test'] for r in tests(out)}
-            not_run = have - ran_here
-            before = {x for x in before if not x.startswith('fixture ') or x[len('fixture '):] not in not_run}
+            # A listed test without a result in a part that completed is lost: its test binary died before reaching it
+            # (a test that exits the process, a crash), or did not start.
+            not_run = have - {r['test'] for r in tests(out)}
             if not_run:
-                print(f'fixtures: {len(not_run)} listed tests did not run (not counted as failing)')
+                print(f'fixtures: {len(not_run)} listed tests have no result: their test binary did not finish (fixtures.log)')
     # The selfhost part's Lean-test sample follows the latest daily Lean-test run, and its core modules the guard set: a
     # sample test or core module this run did not run is not lost (when the toolchain did not build, none ran, and all
     # are).
@@ -104,7 +102,9 @@ if runs:
         kind, rest = item.split(' ', 1)
         if kind == 'fixture':
             r = next((r for r in (out / 'fixtures' / f'{rest}.report', out / 'fixtures' / 'build.report') if r.exists()), None)
-            return ''.join(f'    {l}\n' for l in r.read_text().splitlines()) if r else ''
+            if r:
+                return ''.join(f'    {l}\n' for l in r.read_text().splitlines())
+            return '    no result: its test binary did not finish (fixtures.log: "process didn\'t exit successfully")\n'
         r = out / kind / f'{rest}.report'
         return ''.join(f'    {l}\n' for l in r.read_text().splitlines()) if kind in ('rc-check', 'rc-check-interp', 'heap-check', 'interp', 'leap-build') and r.exists() else ''
     if missing:

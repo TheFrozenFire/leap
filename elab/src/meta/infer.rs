@@ -81,6 +81,88 @@ impl Meta {
         r
     }
 
+    /// `instantiate_beta_rev` and `instantiate_lparams` in one pass, avoiding intermediate `Expr`
+    /// allocation when `infer_app` peels raw `Pi` binders off a polymorphic constant type.
+    pub fn instantiate_beta_rev_lparams(&mut self, e: Expr, args: &[Expr], ps: &[Name], us: &[Level]) -> Expr {
+        if ps.is_empty() || !self.st.ex.has_lparam(e) {
+            return self.instantiate_beta_rev(e, args);
+        }
+        if args.is_empty() || self.st.ex.closed(e) {
+            return self.st.instantiate_lparams(e, ps, us);
+        }
+        if !args.iter().any(|&a| self.st.is_beta_fn(a)) {
+            return self.st.instantiate_rev_lparams(e, args, ps, us);
+        }
+        let mut cache = self.st.pool.take();
+        let r = self.ibr_lparams(e, 0, args, ps, us, &mut cache);
+        self.st.pool.give(cache);
+        r
+    }
+
+    fn ibr_lparams(&mut self, e: Expr, off: u32, args: &[Expr], ps: &[Name], us: &[Level], cache: &mut TCache) -> Expr {
+        let has_bvar = self.st.ex.lbr(e) > off;
+        let has_lp = self.st.ex.has_lparam(e);
+        if !has_bvar {
+            return if has_lp { self.st.instantiate_lparams(e, ps, us) } else { e };
+        }
+        if !has_lp {
+            return self.ibr(e, off, args, cache);
+        }
+        let n = args.len() as u32;
+        if let E::BVar(i) = self.st.get(e) {
+            return if i < off + n {
+                let v = args[(n - 1 - (i - off)) as usize];
+                self.st.lift_loose(v, 0, off)
+            } else {
+                self.st.bvar(i - n)
+            };
+        }
+        if let Some(r) = cache.get(e, off) {
+            return r;
+        }
+        let r = match self.st.get(e) {
+            E::App(af, aa) => {
+                if matches!(self.st.get(self.st.app_fn(e)), E::BVar(_)) {
+                    let (f, xs) = self.st.app_args(e);
+                    let f2 = self.ibr_lparams(f, off, args, ps, us, cache);
+                    let xs2: SmallVec<[Expr; 8]> = xs.iter().map(|&x| self.ibr_lparams(x, off, args, ps, us, cache)).collect();
+                    self.st.beta(f2, &xs2)
+                } else {
+                    let f2 = self.ibr_lparams(af, off, args, ps, us, cache);
+                    let a2 = self.ibr_lparams(aa, off, args, ps, us, cache);
+                    if f2 == af && a2 == aa { e } else { self.st.app(f2, a2) }
+                }
+            }
+            E::Lam(x, bi, t, b) => {
+                let t2 = self.ibr_lparams(t, off, args, ps, us, cache);
+                let b2 = self.ibr_lparams(b, off + 1, args, ps, us, cache);
+                if t2 == t && b2 == b { e } else { self.st.lam(x, bi, t2, b2) }
+            }
+            E::Pi(x, bi, t, b) => {
+                let t2 = self.ibr_lparams(t, off, args, ps, us, cache);
+                let b2 = self.ibr_lparams(b, off + 1, args, ps, us, cache);
+                if t2 == t && b2 == b { e } else { self.st.pi(x, bi, t2, b2) }
+            }
+            E::Let(x, t, v, b, nd) => {
+                let t2 = self.ibr_lparams(t, off, args, ps, us, cache);
+                let v2 = self.ibr_lparams(v, off, args, ps, us, cache);
+                let b2 = self.ibr_lparams(b, off + 1, args, ps, us, cache);
+                if t2 == t && v2 == v && b2 == b { e } else { self.st.mk(E::Let(x, t2, v2, b2, nd)) }
+            }
+            E::Proj(s, i, x) => {
+                let x2 = self.ibr_lparams(x, off, args, ps, us, cache);
+                if x2 == x { e } else { self.st.mk(E::Proj(s, i, x2)) }
+            }
+            E::MData(kv, x) => {
+                let x2 = self.ibr_lparams(x, off, args, ps, us, cache);
+                if x2 == x { e } else { self.st.mdata(kv, x2) }
+            }
+            _ => e,
+        };
+        cache.put(e, off, r);
+        r
+    }
+
     pub fn infer(&mut self, e: Expr) -> R<Expr> {
         // `inferType`'s `withIncRecDepth`.
         self.with_inc_rec_depth(|me| me.infer_go(e))
@@ -205,13 +287,46 @@ impl Meta {
     }
 
     pub fn infer_app(&mut self, f: Expr, args: &[Expr]) -> R<Expr> {
-        let mut ft = self.infer(f)?;
+        // When `f` is a polymorphic constant whose instantiated type is not cached, peel `Pi` binders
+        // directly off the raw `c.ty` so discarded binder domains never run `instantiate_lparams`.
+        let mut ps: SmallVec<[Name; 8]> = SmallVec::new();
+        let mut usv: SmallVec<[Level; 8]> = SmallVec::new();
+        let mut ft = if let E::Const(c, us) = self.st.get(f) {
+            if let Some(&cached) = self.syntactic.const_type.get(&(c, us)) {
+                cached
+            } else if let Some(ci) = self.find(c) {
+                let raw_ty = ci.ty;
+                if ci.lparams.is_empty() {
+                    raw_ty
+                } else {
+                    let lv_list = self.st.lv.list_get(us);
+                    if ci.lparams.len() == lv_list.len() {
+                        ps.extend_from_slice(&ci.lparams);
+                        usv.extend_from_slice(lv_list);
+                        raw_ty
+                    } else {
+                        self.infer(f)?
+                    }
+                }
+            } else {
+                self.infer(f)?
+            }
+        } else {
+            self.infer(f)?
+        };
         let mut j = 0;
         for i in 0..args.len() {
             match self.st.get(ft) {
                 E::Pi(_, _, _, b) => ft = b,
                 _ => {
-                    let t = self.instantiate_beta_rev(ft, &args[j..i]);
+                    let t = if ps.is_empty() {
+                        self.instantiate_beta_rev(ft, &args[j..i])
+                    } else {
+                        let t = self.instantiate_beta_rev_lparams(ft, &args[j..i], &ps, &usv);
+                        ps.clear();
+                        usv.clear();
+                        t
+                    };
                     let t = self.whnf(t)?;
                     match self.st.get(t) {
                         E::Pi(_, _, _, b) => {
@@ -228,7 +343,11 @@ impl Meta {
                 }
             }
         }
-        Ok(self.instantiate_beta_rev(ft, &args[j..]))
+        Ok(if ps.is_empty() {
+            self.instantiate_beta_rev(ft, &args[j..])
+        } else {
+            self.instantiate_beta_rev_lparams(ft, &args[j..], &ps, &usv)
+        })
     }
 
     pub(crate) fn infer_pi(&mut self, e: Expr) -> R<Expr> {
@@ -608,7 +727,8 @@ impl Meta {
 
     /// Lean's `isClassImp?`.
     fn is_class_imp(&mut self, ty: Expr) -> R<Option<Name>> {
-        if let Some(&(generation, r)) = self.caches.is_class.get(&ty) && generation == self.environment_generation {
+        let has_mvar = self.st.ex.has_mvar(ty);
+        if !has_mvar && let Some(&(generation, r)) = self.caches.is_class.get(&ty) && generation == self.environment_generation {
             return Ok(r);
         }
         // `isClassQuick?` can look under binders without introducing locals. Reduction, on the other
@@ -650,7 +770,7 @@ impl Meta {
                 _ => break None,
             }
         };
-        if !self.st.has_mvar(ty) {
+        if !has_mvar {
             self.caches.is_class.insert(ty, (self.environment_generation, r));
         }
         Ok(r)

@@ -96,10 +96,7 @@ fn cheap(pid: u32, parent: Option<u32>) -> io::Result<Result<Cheap, Process>> {
     // same mappings, even for PSS. A normal fork has a distinct mm and apportions shared pages.
     const PF_FORKNOEXEC: u64 = 0x40;
     if let Some(parent) = parent && flags & PF_FORKNOEXEC != 0 {
-        const KCMP_VM: libc::c_int = 1;
-        let cmp = unsafe { libc::syscall(libc::SYS_kcmp, pid, parent, KCMP_VM, 0usize, 0usize) };
-        if cmp < 0 { return Err(io::Error::last_os_error()); }
-        if cmp == 0 {
+        if leap_sys::process::shares_vm(pid, parent)? {
             row.shared_vm_with = Some(parent);
             row.pss = Some(0);
             row.private = Some(0);
@@ -385,7 +382,6 @@ pub(crate) fn measure_command(out: &Path, args: &[String]) -> io::Result<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::ffi::c_void;
 
     /// Process `pid`'s row, its `smaps_rollup` walked when `walk`.
     fn read(pid: u32, parent: Option<u32>, file_pss: &mut FilePss, walk: bool) -> io::Result<Process> {
@@ -428,28 +424,62 @@ mod tests {
         assert_eq!((peaks.peak_module.as_deref(), peaks.peak_pid, peaks.peak_sample), (Some("first"), 101, 7));
     }
 
-    // The child stays before exec while its parent reads /proc. Only async-signal-safe calls here.
-    extern "C" fn wait_for_parent(fd: *mut c_void) -> libc::c_int {
-        let mut byte = 0u8;
-        unsafe { libc::read(fd as libc::c_int, (&mut byte as *mut u8).cast(), 1); }
-        0
+    /// Serialize `clone()` tests so `CLONE_VM` never runs concurrently with a private-VM `clone()` child.
+    static CLONE_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    const CHILD_TIMEOUT: Duration = Duration::from_secs(30);
+
+    fn read_ack_or_fail(rx: &mut std::io::PipeReader, child: &mut leap_sys::process::ClonedChild, timeout: Duration) {
+        use std::io::Read;
+        use std::os::fd::AsRawFd;
+        let deadline = Instant::now() + timeout;
+        loop {
+            match leap_sys::process::poll_read(rx.as_raw_fd(), 50) {
+                Ok(true) => {
+                    let mut byte = [0u8; 1];
+                    let n = loop {
+                        match rx.read(&mut byte) {
+                            Ok(n) => break n,
+                            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                            Err(e) => panic!("read child ack: {e}"),
+                        }
+                    };
+                    assert_eq!(n, 1, "child closed ack pipe before writing (status: {:?})", child.try_wait());
+                    return;
+                }
+                Ok(false) => {}
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => panic!("poll child ack pipe: {e}"),
+            }
+            if let Some(status) = child.try_wait().expect("check child status") {
+                panic!("dirty writer child exited before acknowledging memory write (wait status {status:#x})");
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for dirty writer child ack");
+        }
+    }
+
+    fn wait_child_or_fail(child: &mut leap_sys::process::ClonedChild, timeout: Duration) {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Some(status) = child.try_wait().expect("check child status") {
+                assert_eq!(status, 0, "cloned child exited with non-zero wait status {status:#x}");
+                return;
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for cloned child {} to exit", child.pid());
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     #[test]
     fn a_shared_mm_is_counted_once_and_a_fork_has_its_own_pss() {
-        use std::io::Write;
-        use std::os::fd::AsRawFd;
+        let _guard = CLONE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let parent = std::process::id();
-        for (flags, shared) in [(libc::CLONE_VM, true), (0, false)] {
-            let (rx, mut tx) = std::io::pipe().unwrap();
-            let mut stack = vec![0u128; 4096];
-            let top = stack.as_mut_ptr_range().end;
-            let pid = unsafe { libc::clone(wait_for_parent, top.cast(), flags | libc::SIGCHLD, rx.as_raw_fd() as *mut c_void) };
-            assert!(pid > 0);
-            let row = read(pid as u32, Some(parent), &mut FilePss::default(), true);
-            tx.write_all(b"x").unwrap();
-            leap_sys::process::wait(pid).unwrap();
-            drop((rx, tx));
+        for shared in [true, false] {
+            let (mut child, mut tx) = leap_sys::process::clone_wait_child(shared).unwrap();
+            let row = read(child.pid(), Some(parent), &mut FilePss::default(), true);
+            let _ = tx.write_all(b"x");
+            drop(tx);
+            wait_child_or_fail(&mut child, CHILD_TIMEOUT);
             let row = row.unwrap();
             assert_eq!(row.shared_vm_with, shared.then_some(parent));
             assert_eq!(row.pss.unwrap() == 0, shared);
@@ -459,48 +489,22 @@ mod tests {
 
     const WRITTEN: usize = 64 << 20;
 
-    // A forked child that writes WRITTEN bytes of fresh anonymous memory on the parent's first byte, says so, and exits
-    // on its second: the memory it holds changes only when the test asks. Only async-signal-safe calls here.
-    extern "C" fn write_on_request(fds: *mut c_void) -> libc::c_int {
-        let [request, written] = unsafe { *(fds as *const [libc::c_int; 2]) };
-        let mut byte = 0u8;
-        unsafe {
-            libc::read(request, (&mut byte as *mut u8).cast(), 1);
-            let block = libc::mmap(std::ptr::null_mut(), WRITTEN, libc::PROT_READ | libc::PROT_WRITE,
-                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS, -1, 0);
-            if block == libc::MAP_FAILED { return 1; }
-            for page in (0..WRITTEN).step_by(4096) { *block.cast::<u8>().add(page) = 1; }
-            libc::write(written, b"x".as_ptr().cast(), 1);
-            libc::read(request, (&mut byte as *mut u8).cast(), 1);
-        }
-        0
-    }
-
     #[test]
     fn private_dirty_memory_grows_by_what_the_process_writes() {
-        use std::io::{Read, Write};
-        use std::os::fd::AsRawFd;
-        let (req_rx, mut req_tx) = std::io::pipe().unwrap();
-        let (mut written_rx, written_tx) = std::io::pipe().unwrap();
-        let mut fds = [req_rx.as_raw_fd(), written_tx.as_raw_fd()];
-        let mut stack = vec![0u128; 4096];
-        let top = stack.as_mut_ptr_range().end;
-        let pid = unsafe { libc::clone(write_on_request, top.cast(), libc::SIGCHLD, fds.as_mut_ptr().cast()) };
-        assert!(pid > 0);
-        drop(written_tx);
+        let _guard = CLONE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut child, mut req_tx, mut written_rx) = leap_sys::process::clone_dirty_writer_child(WRITTEN).unwrap();
         let mut file_pss = FilePss::default();
-        let mut private = |walk| read(pid as u32, None, &mut file_pss, walk).unwrap().private.unwrap();
+        let pid = child.pid();
+        let mut private = |walk| read(pid, None, &mut file_pss, walk).unwrap().private.unwrap();
         let before = private(true);
         req_tx.write_all(b"x").unwrap();
-        let mut byte = [0u8; 1];
-        let said = written_rx.read(&mut byte).unwrap();
-        assert_eq!(said, 1, "the child wrote its memory");
+        read_ack_or_fail(&mut written_rx, &mut child, CHILD_TIMEOUT);
         // Between walks, the anonymous memory resident since the last one counts as private dirty memory.
         let between = private(false);
         let after = private(true);
-        req_tx.write_all(b"x").unwrap();
-        leap_sys::process::wait(pid).unwrap();
-        drop((req_rx, req_tx, written_rx));
+        let _ = req_tx.write_all(b"x");
+        drop((req_tx, written_rx));
+        wait_child_or_fail(&mut child, CHILD_TIMEOUT);
         let grown = WRITTEN as u64 * 9 / 10;
         assert!(between >= before + grown, "{before} {between}");
         assert!(after >= before + grown, "{before} {after}");
@@ -508,38 +512,7 @@ mod tests {
 }
 
 /// Back each 2 MiB range of this process's heap (mimalloc's arenas, `[anon:mimalloc]`) that is nearly all resident with a
-/// huge page, before it forks: the fork copies one entry for it where it copies 512 for small pages, and the forked
-/// process clears one when it exits. A forked process writing into a huge page it shares splits only its own mapping
-/// and copies the 4 KiB page it writes, so it holds no more memory; ranges with absent pages stay as they are, so that
-/// collapsing them does not make their holes resident.
+/// huge page, before it forks.
 pub(crate) fn collapse_heap() {
-    use std::os::unix::fs::FileExt;
-    // Once, before the first fork: a range collapsed later is copied while the children forked before map its old pages.
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    if ONCE.is_completed() { return; }
-    ONCE.call_once(|| ());
-    const PAGE: usize = 4096;
-    const HUGE: usize = 2 << 20;
-    const PAGES: usize = HUGE / PAGE;
-    /// The resident pages of a range it takes to collapse it.
-    const FULL: usize = PAGES - PAGES / 16;
-    /// `MADV_COLLAPSE` (Linux 6.1).
-    const MADV_COLLAPSE: libc::c_int = 25;
-    let maps = std::fs::read_to_string("/proc/self/maps").expect("/proc/self/maps");
-    let pagemap = std::fs::File::open("/proc/self/pagemap").expect("/proc/self/pagemap");
-    let mut entries = vec![0u8; PAGES * 8];
-    for line in maps.lines() {
-        if !line.ends_with("[anon:mimalloc]") { continue; }
-        let range = line.split_whitespace().next().expect("a mapping's range");
-        let (a, b) = range.split_once('-').expect("a mapping's range");
-        let (a, b) = (usize::from_str_radix(a, 16).expect("a mapping's start"), usize::from_str_radix(b, 16).expect("a mapping's end"));
-        let mut at = a.next_multiple_of(HUGE);
-        while at + HUGE <= b {
-            if pagemap.read_exact_at(&mut entries, (at / PAGE * 8) as u64).is_err() { break; }
-            let resident = entries.chunks_exact(8).filter(|e| u64::from_le_bytes((*e).try_into().unwrap()) >> 63 == 1).count();
-            // A range the kernel cannot collapse now (its pages pinned, or no huge page free) stays as it is.
-            if resident >= FULL { unsafe { libc::madvise(at as *mut libc::c_void, HUGE, MADV_COLLAPSE) }; }
-            at += HUGE;
-        }
-    }
+    leap_sys::mmap::collapse_heap();
 }

@@ -5,7 +5,6 @@
 //! points, `LeapMeta`), found on `LEAP_LEAN_PATH` (Lean's `LEAN_PATH` layout); `LEAP_LEAN_IMPORTS` names a
 //! file listing the project's modules (`imports.txt` of a verification corpus). Without them the layer is off
 //! and every kind stays unsupported.
-#![deny(unsafe_code)]
 mod boundary;
 mod cbv;
 mod compiler_worker;
@@ -16,7 +15,6 @@ mod env;
 pub(crate) mod stock;
 pub(super) use env::State as PreliminaryConstant;
 mod frame;
-#[allow(unsafe_code)]
 mod image_index;
 mod externs;
 mod fun_ind;
@@ -33,7 +31,6 @@ mod kernel_exception;
 mod layers;
 mod lazy_value;
 mod library_search;
-#[allow(unsafe_code)]
 mod lend;
 use lend::Lend;
 mod lsp_server;
@@ -59,16 +56,14 @@ mod overlay;
 pub mod parser;
 mod phm;
 mod proof_runtime;
-#[allow(unsafe_code)]
 mod proof_graph;
 pub(super) use proof_runtime::ProofRuntime;
 mod postponed;
 pub mod precompiled;
 mod records;
 mod scopes;
-#[allow(unsafe_code)]
 mod simp;
-pub use simp::{LeanDisch, LeanEnv, LeanSimpOptions, LeanSimproc, LeanThms};
+pub use simp::{LeanDisch, LeanEnv, LeanFn, LeanMethod, LeanSimpOptions, LeanSimproc, LeanThms};
 pub(crate) use simp::CongrView;
 pub use env::ScopeOp;
 mod state;
@@ -213,11 +208,14 @@ pub struct MetaHost<C: Core> {
     exts: env::Exts,
     reducibility: boundary::Reducibility,
     smart_unfolding_cache: Option<(Obj<lean_rt::views::Options>, bool)>,
+    option_diff_cache: Option<(Obj<lean_rt::views::Options>, Obj<lean_rt::views::Options>, std::rc::Rc<[(String, String)]>)>,
+    simp_reducible_cfg_cache: Option<(Obj<lean_rt::views::MetaConfigWithKey>, Obj<lean_rt::views::MetaConfigWithKey>)>,
+    simp_method_const_cache: FxHashMap<u32, lean_rt::interp::SimpMethodConst>,
     postponed_cache: Option<(Obj, Vec<crate::meta::Postponed>)>,
-    simp_bases_cache: Option<(Obj, Obj, std::rc::Rc<Vec<(Obj<lean_rt::views::Name>, Obj<lean_rt::views::MetaSimpTheorems>)>>)>,
+    simp_bases_cache: Option<(Obj, Obj, env::BuiltStateStamp, Vec<(usize, Option<usize>)>, std::rc::Rc<Vec<(Obj<lean_rt::views::Name>, Obj<lean_rt::views::MetaSimpTheorems>)>>)>,
     /// Cached `simp::closest(&simp_bases, t)` answers for the current `simp_bases_cache`, keyed by `t.addr()`.
     simp_closest_cache: FxHashMap<usize, (Obj<lean_rt::views::MetaSimpTheorems>, Option<usize>)>,
-    simproc_bases_cache: Option<(Obj, Obj, std::rc::Rc<Vec<(Obj<lean_rt::views::Name>, Obj<lean_rt::views::MetaSimpSimprocs>)>>)>,
+    simproc_bases_cache: Option<(Obj, Obj, env::BuiltStateStamp, Vec<(usize, Option<usize>)>, std::rc::Rc<Vec<(Obj<lean_rt::views::Name>, Obj<lean_rt::views::MetaSimpSimprocs>)>>)>,
     /// Lean tactics run, numbering the prefixes of their fresh names.
     runs: usize,
     /// The engine's universe metavariable count when each Lean run started, for the order of the metavariables the
@@ -720,6 +718,7 @@ impl<C: Core> Host for MetaHost<C> {
 /// The meta layer of a thread: its runtime, which a pointer to the layer also points to (`Lend::lend` lends the runtime
 /// as the layer).
 #[repr(transparent)]
+#[derive(bytemuck::TransparentWrapper)]
 pub struct Meta<C: Core> {
     pub rt: Rt<MetaHost<C>>,
 }
@@ -1901,6 +1900,9 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         exts: env::Exts::bootstrapping(),
         reducibility: boundary::Reducibility::default(),
         smart_unfolding_cache: None,
+        option_diff_cache: None,
+        simp_reducible_cfg_cache: None,
+        simp_method_const_cache: FxHashMap::default(),
         postponed_cache: None,
         simp_bases_cache: None,
         simp_closest_cache: FxHashMap::default(),
@@ -2928,11 +2930,6 @@ pub fn partial_fixpoint_eqn_info<C: Core>(
 
 /// The planned target and scoped layer through which a zygote folds each hot scoped extension's imported state for its
 /// lanes ([`env::lifetimes::scoped_prefixes`]).
-pub fn plan_build_warm_layers(e: &Elab<crate::meta::Meta>, targets: &[u32]) {
-    let Some(mut meta) = Meta::<crate::meta::Meta>::enter_alone() else { return };
-    env::lifetimes::plan_build_warm_layers(&mut meta.rt, e, targets);
-}
-
 pub fn parser_decode_cover_targets(e: &Elab<crate::meta::Meta>, targets: &[u32]) -> Vec<u32> {
     let Some(mut meta) = Meta::<crate::meta::Meta>::enter_alone() else { return Vec::new() };
     env::lifetimes::parser_decode_cover_targets(&mut meta.rt, e, targets).unwrap_or_else(|Trap(t)| {
@@ -4564,6 +4561,8 @@ pub fn forget_terms<C: Core>() {
         m.rt.host.term_states.clear();
         m.rt.host.macro_stacks.clear();
         m.rt.host.smart_unfolding_cache = None;
+        m.rt.host.option_diff_cache = None;
+        m.rt.host.simp_reducible_cfg_cache = None;
         m.rt.host.postponed_cache = None;
         m.rt.host.simp_bases_cache = None;
         m.rt.host.simp_closest_cache.clear();
@@ -4632,6 +4631,16 @@ fn report_profile_of<C: Core>(m: &mut Meta<C>) {
     let sync = std::mem::take(&mut m.rt.host.sync_instr);
     let [terms, environment, building, overlay] = meters::take();
     if m.rt.profile.is_some() {
+        let sc = std::mem::take(&mut m.rt.host.simp_counts);
+        if sc.native.0 > 0 || !sc.fallback.is_empty() {
+            let mut fb: Vec<_> = sc.fallback.into_iter().collect();
+            fb.sort_unstable_by(|a, b| b.1.1.cmp(&a.1.1));
+            let fb_str: Vec<_> = fb.into_iter().take(6).map(|(k, (n, i))| format!("{k}: {n} ({:.1}M)", i as f64 / 1e6)).collect();
+            eprintln!("simp mainCore: native {} ({:.1}M, mapping {:.1}M, callbacks {} pre={:.1}M lean={:.1}M post={:.1}M); fallback: [{}]",
+                sc.native.0, sc.native.1 as f64 / 1e6, sc.mapping as f64 / 1e6,
+                sc.callbacks.0, sc.callbacks.1 as f64 / 1e6, sc.callbacks.2 as f64 / 1e6, sc.callbacks.3 as f64 / 1e6,
+                fb_str.join(", "));
+        }
         eprintln!("meta layer boundaries: term translation {:.3} M; environment/extension access {:.3} M; extension-state construction {:.3} M; calling-environment overlays {:.3} M instructions (exclusive)", terms as f64 / 1e6, environment as f64 / 1e6, building as f64 / 1e6, overlay as f64 / 1e6);
         let publications = meters::take_publications();
         if !publications.is_empty() {
@@ -5297,7 +5306,7 @@ impl<C: Core> Elab<C> {
     /// meet its error where stock does.
     pub(crate) fn lean_meta_warm_scoped_prefix(&mut self, ext_name: &str, layer: usize) {
         let Some(mut meta) = Meta::enter(self) else { return };
-        let r = env::lifetimes::warm_scoped_prefix(&mut meta.rt, ext_name, layer, true);
+        let r = env::lifetimes::warm_scoped_prefix(&mut meta.rt, ext_name, layer);
         drop(meta);
         if let Err(Trap(t)) = r { eprintln!("the lanes' {ext_name} prefix: {t}"); }
     }
@@ -5321,20 +5330,6 @@ impl<C: Core> Elab<C> {
     pub(crate) fn lean_meta_warm_source_map_base(&mut self) {
         let Some(mut meta) = Meta::enter(self) else { return };
         let _ = env::lifetimes::warm_source_map_base(&mut meta.rt);
-    }
-
-    /// Check whether claiming `module` in the zygote unlocks a shared build-module scoped layer to warm.
-    pub(crate) fn lean_meta_claim_warm_build_layer(&mut self, module: &str) -> Option<usize> {
-        let Some(mut meta) = Meta::enter(self) else { return None };
-        env::lifetimes::claim_warm_build_layer(&mut meta.rt, module)
-    }
-
-    /// Fold all hot build-module scoped extensions through shared layer `layer` in the zygote.
-    pub(crate) fn lean_meta_warm_build_scoped_layer(&mut self, layer: usize) {
-        let Some(mut meta) = Meta::enter(self) else { return };
-        for &ext_name in env::lifetimes::WARMED_BUILD_EXTENSIONS {
-            let _ = env::lifetimes::warm_scoped_prefix(&mut meta.rt, ext_name, layer, false);
-        }
     }
 
     /// Lean's parser extension takes up the parser entries a command registered (each global, scoped or local), as

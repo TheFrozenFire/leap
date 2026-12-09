@@ -350,6 +350,7 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
 
 #[cfg(test)]
 mod tests {
+    use crate::elab::lean_meta::lend::Lend as _;
     use super::*;
     use super::super::super::phm::{Keys, phm_insert};
     use lean_rt::typed::Value;
@@ -369,76 +370,75 @@ mod tests {
             super::super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.set_test_elab(&mut elab);
-            let rt = &mut layer.rt;
-            let initial = super::super::environment(rt, Name::ANON).unwrap().into_obj();
-            let extension = rt.find_str("Lean.classExtension").unwrap();
-            let p = rt.call_values(extension, Vec::new()).unwrap();
-            let ext = p.borrow().field(0);
-            let base = super::super::state(rt, ext, 0).unwrap();
-            let payload = base.ref_handle().field(1);
-            let add = super::super::super::fun(rt, "Lean.ClassState.addEntry");
-            let name = Obj::<lean::Name>::of_str("ClassTest.C").erase();
-            let mut branches = Vec::new();
-            for out_params in [vec![], vec![0usize, 2]] {
-                let entry = Obj::ctor(0, [
-                    name.clone(),
-                    Obj::array(out_params.into_iter().map(Obj::scalar)),
-                    Obj::array([Obj::scalar(1)].into_iter()),
-                ], 0);
-                let value = rt.call_values(add, vec![Value::Obj(payload.field(1).to_owned()), Value::Obj(entry)]).unwrap();
-                let updated = State::from(Obj::ctor(0, [
-                    base.ref_handle().field(0).to_owned(),
-                    Obj::ctor(0, [payload.field(0).to_owned(), value], 0),
-                ], 0));
-                let mut states = ExtensionStates::default();
-                states.insert(super::super::ext_idx(ext), updated);
-                let version = rt.host.exts.push_version(states, 0);
-                let mut kernel = initial.borrow().field(0).field(0).copy_ctor();
-                kernel.set(3, version);
-                let checked = Obj::completed_task(kernel.clone(), rt.tasks.owner_id());
-                let mut env = initial.borrow().copy_ctor();
-                env.set(0, Obj::ctor(0, [kernel.clone(), kernel], 0));
-                env.set(2, checked);
-                branches.push(env);
-            }
-            let names = [name, Obj::<lean::Name>::of_str("Inhabited").erase(), Obj::<lean::Name>::of_str("ClassTest.absent").erase()];
-            for (query, returns_obj) in [
-                ("Lean.isClass", false),
-                ("Lean.isClass._boxed", true),
-                ("Lean.getOutParamPositions?", true),
-                ("Lean.getOutLevelParamPositions?", true),
-                ("Lean.hasOutParams", false),
-                ("Lean.hasOutParams._boxed", true),
-            ] {
-                let f = super::super::super::fun(rt, query);
-                for source in [&initial, &branches[0], &branches[1], &branches[0], &initial] {
-                    for n in &names {
-                        let args = || vec![Value::Obj(source.clone()), Value::Obj(n.clone())];
-                        if returns_obj {
-                            let expected = rt.call_ir_values(f, args()).unwrap();
-                            let actual = rt.call_values(f, args()).unwrap();
-                            if query.ends_with('?') {
-                                assert_eq!(actual.borrow().is_scalar(), expected.borrow().is_scalar(), "{query}");
-                                if expected.borrow().is_scalar() {
-                                    assert!(actual.borrow().same(expected.borrow()));
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let initial = super::super::environment(rt, Name::ANON).unwrap().into_obj();
+                let extension = rt.find_str("Lean.classExtension").unwrap();
+                let p = rt.call_values(extension, Vec::new()).unwrap();
+                let ext = p.borrow().field(0);
+                let base = super::super::state(rt, ext, 0).unwrap();
+                let payload = base.ref_handle().field(1);
+                let add = super::super::super::fun(rt, "Lean.ClassState.addEntry");
+                let name = Obj::<lean::Name>::of_str("ClassTest.C").erase();
+                let mut branches = Vec::new();
+                for out_params in [vec![], vec![0usize, 2]] {
+                    let entry = Obj::ctor(0, [
+                        name.clone(),
+                        Obj::array(out_params.into_iter().map(Obj::scalar)),
+                        Obj::array([Obj::scalar(1)].into_iter()),
+                    ], 0);
+                    let value = rt.call_values(add, vec![Value::Obj(payload.field(1).to_owned()), Value::Obj(entry)]).unwrap();
+                    let updated = State::from(Obj::ctor(0, [
+                        base.ref_handle().field(0).to_owned(),
+                        Obj::ctor(0, [payload.field(0).to_owned(), value], 0),
+                    ], 0));
+                    let mut states = ExtensionStates::default();
+                    states.insert(super::super::ext_idx(ext), updated);
+                    let version = rt.host.exts.push_version(states, 0);
+                    let mut kernel = initial.borrow().field(0).field(0).copy_ctor();
+                    kernel.set(3, version);
+                    let checked = Obj::completed_task(kernel.clone(), rt.tasks.owner_id());
+                    let mut env = initial.borrow().copy_ctor();
+                    env.set(0, Obj::ctor(0, [kernel.clone(), kernel], 0));
+                    env.set(2, checked);
+                    branches.push(env);
+                }
+                let names = [name, Obj::<lean::Name>::of_str("Inhabited").erase(), Obj::<lean::Name>::of_str("ClassTest.absent").erase()];
+                for (query, returns_obj) in [
+                    ("Lean.isClass", false),
+                    ("Lean.isClass._boxed", true),
+                    ("Lean.getOutParamPositions?", true),
+                    ("Lean.getOutLevelParamPositions?", true),
+                    ("Lean.hasOutParams", false),
+                    ("Lean.hasOutParams._boxed", true),
+                ] {
+                    let f = super::super::super::fun(rt, query);
+                    for source in [&initial, &branches[0], &branches[1], &branches[0], &initial] {
+                        for n in &names {
+                            let args = || vec![Value::Obj(source.clone()), Value::Obj(n.clone())];
+                            if returns_obj {
+                                let expected = rt.call_ir_values(f, args()).unwrap();
+                                let actual = rt.call_values(f, args()).unwrap();
+                                if query.ends_with('?') {
+                                    assert_eq!(actual.borrow().is_scalar(), expected.borrow().is_scalar(), "{query}");
+                                    if expected.borrow().is_scalar() {
+                                        assert!(actual.borrow().same(expected.borrow()));
+                                    } else {
+                                        let (a, e) = (actual.borrow().field(0), expected.borrow().field(0));
+                                        assert_eq!(a.array_size(), e.array_size());
+                                        for i in 0..a.array_size() { assert!(a.array_get(i).same(e.array_get(i))); }
+                                    }
                                 } else {
-                                    let (a, e) = (actual.borrow().field(0), expected.borrow().field(0));
-                                    assert_eq!(a.array_size(), e.array_size());
-                                    for i in 0..a.array_size() { assert!(a.array_get(i).same(e.array_get(i))); }
+                                    assert!(actual.borrow().same(expected.borrow()), "{query}");
                                 }
                             } else {
-                                assert!(actual.borrow().same(expected.borrow()), "{query}");
+                                let expected = rt.call_ir_values_scalar(f, args()).unwrap();
+                                let actual = rt.call_values_scalar(f, args()).unwrap();
+                                assert_eq!(actual, expected, "{query}");
                             }
-                        } else {
-                            let expected = rt.call_ir_values_scalar(f, args()).unwrap();
-                            let actual = rt.call_values_scalar(f, args()).unwrap();
-                            assert_eq!(actual, expected, "{query}");
                         }
                     }
                 }
-            }
-            rt.host.set_test_elab(std::ptr::null_mut());
+            });
         }).unwrap().join().unwrap();
     }
 

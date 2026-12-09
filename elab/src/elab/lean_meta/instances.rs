@@ -94,6 +94,7 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
 
 #[cfg(test)]
 mod tests {
+    use crate::elab::lean_meta::lend::Lend as _;
     use super::*;
     use lean_rt::typed::Value;
 
@@ -122,55 +123,54 @@ mod tests {
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(),
                 crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.set_test_elab(&mut elab);
-            let rt = &mut layer.rt;
-            let env = super::super::env::environment(rt, crate::name::Name::ANON).unwrap().into_obj();
-            let extension = calls::instance_extension(rt).unwrap();
-            let set_state = super::super::fun(rt, "Lean.PersistentEnvExtension.setState._redArg");
-            let pure = super::super::fun(rt, "Leap.addedInstances");
-            let persistent = extension.borrow().erase().field(1);
-            let mode = persistent.field(0).field(2);
-            let persistent_ref = persistent.downcast::<lean::PersistentEnvExtension<Any, Any, Any>>().unwrap();
-            let state = calls::pext_get_state(rt, Obj::scalar(0), persistent_ref, env.clone(), mode,
-                Obj::<lean::Name>::anonymous_impl(), false).unwrap();
-            let instance = Obj::scalar(0);
-            let empty = calls::phm_empty(rt, Erased, Erased, instance.borrow(), instance.borrow()).unwrap()
-                .erase().downcast::<lean::PersistentHashMap<Any, Any>>().unwrap();
-            let mut below = empty.clone();
-            for i in 0..300 { below = insert(below, i, (i % 3) as u8); }
-            let mut top = below.clone();
-            for i in (100..500).step_by(3) { top = insert(top, i, (i % 3) as u8); }
-            let independent = insert(empty.clone(), 1, 1);
-            let with_stack = |rt: &mut Rt<H<Native>>, maps: &[&Obj<lean::PersistentHashMap<Any, Any>>]| {
-                let mut stack = Obj::scalar(0);
-                for &map in maps.iter().rev() {
-                    let instances = Obj::ctor(0, [Obj::scalar(0), map.clone().erase(), empty.clone().erase()], 0);
-                    let frame = Obj::ctor(0, [instances, empty.clone().erase()], 1);
-                    stack = Obj::ctor(1, [frame, stack], 0);
-                }
-                let mut payload = state.borrow().copy_ctor();
-                payload.set(0, stack);
-                rt.call_values(set_state, vec![Value::Obj(persistent.to_owned()), Value::Obj(env.clone()), Value::Obj(payload)]).unwrap()
-            };
-            for (top, top0) in [(&empty, &empty), (&below, &below), (&top, &below), (&below, &top), (&top, &independent)] {
-                for depth in 0..=3 {
-                    let maps: Vec<_> = (0..depth).map(|i| if i == 0 { top } else { &below }).collect();
-                    let env = with_stack(rt, &maps);
-                    for depth0 in 0..=1 {
-                        let env0 = with_stack(rt, &vec![top0; depth0]);
-                        let expected = rt.call_values(pure, vec![Value::Obj(env0.clone()), Value::Obj(env.clone())]).unwrap();
-                        let actual = added_instances_of(rt, env0.borrow(), env.borrow()).unwrap();
-                        let (e, a) = (expected.borrow(), actual.borrow().erase());
-                        assert_eq!(e.array_size(), a.array_size());
-                        for i in 0..e.array_size() {
-                            let (x, y) = (e.array_get(i), a.array_get(i));
-                            assert!(lean_rt::name::eq(x.field(0).downcast().expect("instance name"), y.field(0).downcast().expect("instance name")));
-                            assert!(x.field(1).same(y.field(1)));
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let env = super::super::env::environment(rt, crate::name::Name::ANON).unwrap().into_obj();
+                let extension = calls::instance_extension(rt).unwrap();
+                let set_state = super::super::fun(rt, "Lean.PersistentEnvExtension.setState._redArg");
+                let pure = super::super::fun(rt, "Leap.addedInstances");
+                let persistent = extension.borrow().erase().field(1);
+                let mode = persistent.field(0).field(2);
+                let persistent_ref = persistent.downcast::<lean::PersistentEnvExtension<Any, Any, Any>>().unwrap();
+                let state = calls::pext_get_state(rt, Obj::scalar(0), persistent_ref, env.clone(), mode,
+                    Obj::<lean::Name>::anonymous_impl(), false).unwrap();
+                let instance = Obj::scalar(0);
+                let empty = calls::phm_empty(rt, Erased, Erased, instance.borrow(), instance.borrow()).unwrap()
+                    .erase().downcast::<lean::PersistentHashMap<Any, Any>>().unwrap();
+                let mut below = empty.clone();
+                for i in 0..300 { below = insert(below, i, (i % 3) as u8); }
+                let mut top = below.clone();
+                for i in (100..500).step_by(3) { top = insert(top, i, (i % 3) as u8); }
+                let independent = insert(empty.clone(), 1, 1);
+                let with_stack = |rt: &mut Rt<H<Native>>, maps: &[&Obj<lean::PersistentHashMap<Any, Any>>]| {
+                    let mut stack = Obj::scalar(0);
+                    for &map in maps.iter().rev() {
+                        let instances = Obj::ctor(0, [Obj::scalar(0), map.clone().erase(), empty.clone().erase()], 0);
+                        let frame = Obj::ctor(0, [instances, empty.clone().erase()], 1);
+                        stack = Obj::ctor(1, [frame, stack], 0);
+                    }
+                    let mut payload = state.borrow().copy_ctor();
+                    payload.set(0, stack);
+                    rt.call_values(set_state, vec![Value::Obj(persistent.to_owned()), Value::Obj(env.clone()), Value::Obj(payload)]).unwrap()
+                };
+                for (top, top0) in [(&empty, &empty), (&below, &below), (&top, &below), (&below, &top), (&top, &independent)] {
+                    for depth in 0..=3 {
+                        let maps: Vec<_> = (0..depth).map(|i| if i == 0 { top } else { &below }).collect();
+                        let env = with_stack(rt, &maps);
+                        for depth0 in 0..=1 {
+                            let env0 = with_stack(rt, &vec![top0; depth0]);
+                            let expected = rt.call_values(pure, vec![Value::Obj(env0.clone()), Value::Obj(env.clone())]).unwrap();
+                            let actual = added_instances_of(rt, env0.borrow(), env.borrow()).unwrap();
+                            let (e, a) = (expected.borrow(), actual.borrow().erase());
+                            assert_eq!(e.array_size(), a.array_size());
+                            for i in 0..e.array_size() {
+                                let (x, y) = (e.array_get(i), a.array_get(i));
+                                assert!(lean_rt::name::eq(x.field(0).downcast().expect("instance name"), y.field(0).downcast().expect("instance name")));
+                                assert!(x.field(1).same(y.field(1)));
+                            }
                         }
                     }
                 }
-            }
-            rt.host.set_test_elab(std::ptr::null_mut());
+            });
         }).unwrap().join().unwrap();
     }
 }
