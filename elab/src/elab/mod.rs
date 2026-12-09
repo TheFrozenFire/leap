@@ -160,8 +160,8 @@ pub struct Scope {
 /// The file build's parser state while a command runs (`Elab::parser_frontend`). It is given the elaborator, whose
 /// parser view it refreshes.
 pub trait ParserFrontend<C: crate::core::Core> {
-    /// Apply `effects` to the parser state at once.
-    fn apply(&mut self, e: &mut Elab<C>, effects: Vec<command::ParserEffect>) -> Result<(), String>;
+    /// Apply `effects` to the parser state at once, returning every expanded `(entry, scope)` registered.
+    fn apply(&mut self, e: &mut Elab<C>, effects: Vec<command::ParserEffect>) -> Result<Vec<(crate::parse::state::Entry, crate::parse::module::Kind)>, String>;
     /// Apply the parser registrations and scopes of the selected environment.
     fn select_layers(&mut self, e: &mut Elab<C>, visibility: &dyn Fn(RecordLayer) -> Option<bool>) -> Result<(), String>;
     /// Recover the concrete frontend after the command finishes.
