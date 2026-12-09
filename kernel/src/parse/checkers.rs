@@ -65,37 +65,14 @@ pub struct Pool {
     name: Option<String>,
 }
 
-/// The checking threads of the process.
-static CHECKERS: Pool = Pool::new();
+/// The checking threads of the process: an input's, unless it is bound to a pool of its own
+/// (`Input::bind_checkers`).
+pub(super) static CHECKERS: Pool = Pool::new();
 
-thread_local! {
-    /// The pool this thread's checks run on, when not the process's ([`bind`]).
-    static BOUND: std::cell::Cell<Option<&'static Pool>> = const { std::cell::Cell::new(None) };
-}
-
-/// A pool of checking threads of its own, named `name`, which lives as long as the process. The checks of a thread bound
-/// to it ([`bind`]) run on it, and no others do.
+/// A pool of checking threads of its own, named `name`, which lives as long as the process. The checks of an input bound
+/// to it (`Input::bind_checkers`) run on it, and no others do.
 pub fn pool(name: String) -> &'static Pool {
     Box::leak(Box::new(Pool { idle: Mutex::new(Vec::new()), name: Some(name) }))
-}
-
-/// Run the calling thread's checks on `pool` from now on.
-pub fn bind(pool: &'static Pool) {
-    BOUND.set(Some(pool));
-}
-
-/// Run `work` on a checking thread of the calling thread's pool (`Pool::run`): the one it is bound to, or the
-/// process's.
-pub(super) fn run(work: super::Work) -> std::io::Result<Handle<super::Outcome>> {
-    BOUND.get().unwrap_or(&CHECKERS).run(work)
-}
-
-/// Run a test's `work` as `run` runs a checking worker's.
-#[cfg(test)]
-pub(super) fn run_test<T: Send + 'static>(
-    work: impl FnOnce() -> (T, bool) + Send + 'static,
-) -> std::io::Result<Handle<T>> {
-    BOUND.get().unwrap_or(&CHECKERS).run_test(work)
 }
 
 impl Pool {
@@ -116,7 +93,7 @@ impl Pool {
     /// value is sent or the sender drops, and when the work is never run, before the sender drops. An error to
     /// start a thread is returned only after the work, never run, has been dropped. A capture `work` returns in its
     /// value lives on in it: the kernel's workers return none of their forks (`worker_run`, `recheck_run`).
-    fn run(&'static self, work: super::Work) -> std::io::Result<Handle<super::Outcome>> {
+    pub(super) fn run(&'static self, work: super::Work) -> std::io::Result<Handle<super::Outcome>> {
         let (sender, receiver) = channel();
         self.start(Task::Check { work, sender })?;
         Ok(Handle(Mutex::new(receiver)))
@@ -124,7 +101,7 @@ impl Pool {
 
     /// Run a test's `work` as `run` runs a checking worker's.
     #[cfg(test)]
-    fn run_test<T: Send + 'static>(
+    pub(super) fn run_test<T: Send + 'static>(
         &'static self,
         work: impl FnOnce() -> (T, bool) + Send + 'static,
     ) -> std::io::Result<Handle<T>> {
@@ -156,13 +133,22 @@ impl Pool {
         // The queue is alive, so the send succeeds.
         let _ = thread.0.send(task);
         // A thread that does not start drops its closure, with the queue and the task in it, before the error returns.
-        spawn(self, move |pool| {
-            while let Ok(task) = queue.recv() {
+        spawn(self, move |pool| serve(queue, pool, thread))
+    }
+}
+
+/// Deliver the tasks `queue` receives on `thread` of `pool`, one after another, until one may not be followed or the
+/// queue's senders are gone.
+fn serve(queue: Receiver<Task>, pool: &'static Pool, thread: Thread) {
+    loop {
+        match queue.recv() {
+            Ok(task) => {
                 if !deliver(task, pool, &thread) {
-                    break;
+                    return;
                 }
             }
-        })
+            Err(_) => return,
+        }
     }
 }
 
@@ -249,11 +235,11 @@ pub(super) mod tests {
 
     #[test]
     fn work_runs_on_a_checking_thread_and_panics_disconnect() {
-        let name = super::run_test(|| (std::thread::current().name().map(str::to_owned), true)).unwrap();
+        let name = super::CHECKERS.run_test(|| (std::thread::current().name().map(str::to_owned), true)).unwrap();
         assert_eq!(name.wait().unwrap().as_deref(), Some("check"));
-        let panicked = super::run_test(|| -> (u32, bool) { panic!("checking thread test") }).unwrap();
+        let panicked = super::CHECKERS.run_test(|| -> (u32, bool) { panic!("checking thread test") }).unwrap();
         assert!(panicked.wait().is_err());
-        let value = super::run_test(|| (7, true)).unwrap();
+        let value = super::CHECKERS.run_test(|| (7, true)).unwrap();
         assert_eq!(value.wait().unwrap(), 7);
     }
 
@@ -354,17 +340,15 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_bound_thread_s_work_runs_on_its_pool_s_threads_only() {
+    fn a_pool_s_work_runs_on_its_own_named_threads() {
         let pool = super::pool("own-checker".into());
         let here = || (std::thread::current().name().map(str::to_owned), std::thread::current().id());
-        let bound = std::thread::spawn(move || {
-            super::bind(pool);
-            (0..3).map(|_| super::run_test(move || (here(), true)).unwrap().wait().unwrap()).collect::<Vec<_>>()
-        });
-        let served = bound.join().unwrap();
+        let served: Vec<_> = (0..3).map(|_| pool.run_test(move || (here(), true)).unwrap().wait().unwrap()).collect();
         assert!(served.iter().all(|(name, _)| name.as_deref() == Some("own-checker")));
         // The pool's thread served all three, one after another.
         assert!(served.iter().all(|&(_, id)| id == served[0].1));
-        assert_eq!(super::run_test(move || (here(), true)).unwrap().wait().unwrap().0.as_deref(), Some("check"));
+        let process = super::CHECKERS.run_test(move || (here(), true)).unwrap().wait().unwrap();
+        assert_eq!(process.0.as_deref(), Some("check"));
+        assert_ne!(process.1, served[0].1);
     }
 }

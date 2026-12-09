@@ -354,6 +354,8 @@ pub struct Input {
     exprs: IndexMap,
     pub(crate) count: usize,
     threads: NonZeroUsize,
+    /// The checking threads this input's batches run on (`Input::bind_checkers`): the process's unless bound.
+    checkers: &'static checkers::Pool,
     jobs: Vec<Job>,
     /// True only during monotonic one-shot whole-stream import (`read_inner` with `drop_ingest`,
     /// no transaction, no views, no root, and local-only declarations). Requires a monotonic
@@ -703,6 +705,10 @@ impl Input {
             Err(crate::snapshot::refused("snapshot requires a reader without pending or failed checks"))
         }
     }
+    /// Run this input's checking batches on `pool` from now on.
+    pub fn bind_checkers(&mut self, pool: &'static checkers::Pool) {
+        self.checkers = pool;
+    }
     pub fn new(threads: NonZeroUsize) -> Self {
         Self {
             t: Terms::new(),
@@ -712,6 +718,7 @@ impl Input {
             exprs: IndexMap::default(),
             count: 0,
             threads,
+            checkers: &checkers::CHECKERS,
             jobs: Vec::new(),
             recording_deps: false,
             import_hints: true,
@@ -2829,7 +2836,7 @@ impl Input {
             // A store refers only to frozen terms and its own universe levels,
             // so it keeps its values and caches from one batch to the next.
             let store = self.pooled_store();
-            match checkers::run(work(worker_id, terms, store)) {
+            match self.checkers.run(work(worker_id, terms, store)) {
                 Ok(handle) => dispatched.push(Dispatched { handle, lease }),
                 Err(e) => {
                     // The pool dropped the unstarted work, and its fork with it.
@@ -4411,7 +4418,7 @@ mod tests {
         let panicked = PANICKED.lock().unwrap().clone();
         assert!(!panicked.is_empty());
         for _ in 0..64 {
-            let id = checkers::run_test(|| (std::thread::current().id(), true)).unwrap().wait().unwrap();
+            let id = checkers::CHECKERS.run_test(|| (std::thread::current().id(), true)).unwrap().wait().unwrap();
             assert!(!panicked.contains(&id));
         }
     }
@@ -4572,7 +4579,7 @@ mod tests {
         input.t.freeze();
         let (fork, lease) = input.t.fork_leased();
         drop(fork);
-        let handle = checkers::run_test(move || match outcome {
+        let handle = input.checkers.run_test(move || match outcome {
             Some(outcome) => (outcome, true),
             None => panic!("a dead checking worker"),
         }).unwrap();
@@ -6118,7 +6125,7 @@ mod query;
 pub(crate) mod pages;
 #[path = "parse/checkers.rs"]
 mod checkers;
-pub use checkers::{bind as bind_checkers, pool as checker_pool, Pool as CheckerPool};
+pub use checkers::{pool as checker_pool, Pool as CheckerPool};
 pub use transaction::Checkpoint;
 pub(crate) use views::COPY;
 #[cfg(test)]

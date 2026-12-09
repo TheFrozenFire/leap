@@ -1908,6 +1908,8 @@ struct Slot {
     session: std::sync::Mutex<(u64, Option<String>)>,
     /// The sessions the slot's thread is to serve; none for the base's.
     queue: Option<std::sync::mpsc::Sender<Session>>,
+    /// The slot's own checking threads, which carry its name: the inputs it serves check on them.
+    checkers: &'static leap_kernel::parse::CheckerPool,
 }
 
 /// A session handed to its slot's thread: its client's socket, the input it starts from, and its address.
@@ -1935,20 +1937,21 @@ thread_local! {
 }
 
 fn new_slot(host: &mut Host, queue: Option<std::sync::mpsc::Sender<Session>>) -> &'static Slot {
+    let index = host.slots.len() as u32;
     let slot: &'static Slot = Box::leak(Box::new(Slot {
-        index: host.slots.len() as u32,
+        index,
         cancel: std::sync::atomic::AtomicBool::new(false),
         session: std::sync::Mutex::new((0, None)),
         queue,
+        checkers: leap_kernel::parse::checker_pool(endpoint_name(index)),
     }));
     host.slots.push(slot);
     slot
 }
 
-/// Make the calling thread `slot`'s: its checks run on checking threads of the slot's own, which carry its name.
+/// Make the calling thread `slot`'s.
 fn endpoint_thread(slot: &'static Slot) {
     SLOT.set(Some(slot));
-    leap_kernel::parse::bind_checkers(leap_kernel::parse::checker_pool(endpoint_name(slot.index)));
 }
 
 /// The flag that cancels the calling endpoint thread's running check.
@@ -2188,6 +2191,8 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
         };
         // A cancellation is its check's: one signalled after the check ended is the next request's to forget.
         cancel_flag().store(false, std::sync::atomic::Ordering::Relaxed);
+        // Whatever input an earlier request installed checks on the slot's own threads.
+        kernel.input.bind_checkers(SLOT.get().expect("a kernel endpoint's thread").checkers);
         if settles(&request) { tentative.settle(kernel)?; }
         if !matches!(request, Request::Fork(_)) { endpoint.changed = true; }
         let sample_cpu = matches!(
