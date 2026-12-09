@@ -1818,6 +1818,10 @@ pub struct Meta {
     /// The constants the current module added that the kernel has not declared yet (it checks them at the module's
     /// end, or before the module's next inductive block).
     pub kernel_pending: crate::shared::Shared<Vec<Name>>,
+    /// Sections queued to the zygote's current base kernel worker since its image was loaded (in replay order).
+    pub(crate) kernel_replayed: Vec<(crate::kernel::worker::NativeModule, crate::kernel::worker::SectionAt)>,
+    /// Delta kernel sections after the session's frozen snapshot that a forked lane replays on connect.
+    pub(crate) kernel_lane_extra: Vec<(crate::kernel::worker::NativeModule, crate::kernel::worker::SectionAt)>,
     /// The records `add_entry` added since each open overlay (`Core::enter_entries`) began, innermost last, each with
     /// its layer: what the native run itself added, which stays when the overlay's entries go.
     pub overlay_entries: Vec<Vec<(crate::record::RecordLayer, crate::record::Record)>>,
@@ -2086,6 +2090,8 @@ impl Meta {
             kernel: None,
             root_kernels: Default::default(),
             kernel_pending: Default::default(),
+            kernel_replayed: Vec::new(),
+            kernel_lane_extra: Vec::new(),
             overlay_entries: Vec::new(),
             simp_only_overlay: None,
             record_layer: crate::record::MODULE_LAYER,

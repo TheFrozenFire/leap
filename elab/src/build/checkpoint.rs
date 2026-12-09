@@ -235,14 +235,18 @@ pub(super) fn restore_artifact_from(
     let at = crate::kernel::worker::SectionAt { path: artifact.path.clone(), offset: offset as u64, len: len as u64, hash: kernel_hash };
     let modules = meta.modules.as_ref().expect("the build's modules");
     let native = cx.artifacts.native(k, modules);
+    let is_zygote = !super::recovery::in_lane();
     meta.with_live_kernel(|kernel| {
-        if !super::recovery::in_lane() {
+        if is_zygote {
             kernel.import_section_async(native.clone(), at.clone())
         } else {
             kernel.import_section(native.clone(), at.clone())
         }
     }).expect("checkpoint imports use the kernel")
         .unwrap_or_else(|e| panic!("{module}: installing its kernel section: {e}"));
+    if is_zygote {
+        meta.kernel_replayed.push((native.clone(), at.clone()));
+    }
     meta.root_kernels.sources.imported.push((crate::kernel::worker::NativeModule { partial_axioms: Vec::new(), ..native }, at));
     if meta.root_kernels.sources.partial_axioms.len() == prev_partial_axioms {
         meta.root_kernels.sources.partial_axioms.extend_from_slice(&cx.artifacts.partial_axioms()[prev_partial_axioms..]);
@@ -417,6 +421,45 @@ pub(super) struct Zygote<'a> {
     needs_verify: Vec<bool>,
     /// Whether `info` has received installs since the last `prepare_for_fork`.
     info_dirty: bool,
+    /// In-flight asynchronous kernel image write (`StartWriteImage` running on a worker thread).
+    pending_kernel_restage: Option<PendingKernelRestage>,
+    /// In-flight asynchronous `simp-restage` helper child.
+    pending_simp_restage: Option<PendingFileRestage>,
+    /// In-flight asynchronous `inst-restage` helper child.
+    pending_inst_restage: Option<PendingFileRestage>,
+}
+
+struct PendingKernelRestage {
+    number: usize,
+    image: std::path::PathBuf,
+    replayed_bytes: u64,
+    snapshot_sections: Vec<(u32, crate::artifact::Hash)>,
+    snapshot_replayed_len: usize,
+    start: (u64, u64),
+}
+
+struct PendingFileRestage {
+    number: usize,
+    path: std::path::PathBuf,
+    flushed: usize,
+    pid: libc::pid_t,
+    pidfd: std::os::fd::OwnedFd,
+    start: (u64, u64),
+}
+
+impl Drop for Zygote<'_> {
+    fn drop(&mut self) {
+        for helper in [self.pending_simp_restage.take(), self.pending_inst_restage.take()].into_iter().flatten() {
+            leap_sys::process::kill_and_reap(helper.pid);
+            let _ = fs::remove_file(helper.path.with_extension("tmp"));
+            let _ = fs::remove_file(&helper.path);
+        }
+        if let Some(k) = self.pending_kernel_restage.take() {
+            let _ = fs::remove_file(k.image.with_extension("tmp"));
+            let _ = fs::remove_file(k.image.with_extension("err"));
+            let _ = fs::remove_file(&k.image);
+        }
+    }
 }
 
 impl<'a> Zygote<'a> {
@@ -439,29 +482,34 @@ impl<'a> Zygote<'a> {
             simp_restages: 0, last_simp_file: None, inst_restages: 0, last_inst_file: None, installed_count: 0,
             learned: Default::default(), persisted_learned: Default::default(), prepared_since_ir_release: 0, cache,
             uncached: vec![false; n], published: vec![None; n], parser_reports: Default::default(), lane_module: vec![None; lanes.count],
-            ended: Vec::new(), absorbed_directory: false, uncached_count: 0, install_stamp: (u64::MAX, 0), progress, reported: vec![false; n], needs_verify, info_dirty: true };
-        zygote.restage_inst();
+            ended: Vec::new(), absorbed_directory: false, uncached_count: 0, install_stamp: (u64::MAX, 0), progress, reported: vec![false; n], needs_verify, info_dirty: true,
+            pending_kernel_restage: None, pending_simp_restage: None, pending_inst_restage: None };
+        zygote.restage_inst_sync();
         zygote
     }
 
     /// Close this zygote's file descriptors in a forked lane and leak its inherited heap collections so dropping
     /// them does not touch or CoW-dirty inherited zygote pages.
-    pub(super) fn forget_in_lane(self) {
-        let Zygote {
-            cx: _, layout: _, stripe, lane, held: _, settled, trace, kernels: _, root, restages: _,
-            simp_restages: _, last_simp_file, inst_restages: _, last_inst_file, installed_count: _, learned, persisted_learned, prepared_since_ir_release: _, parser_reports, cache: _,
-            lane_module, ended, absorbed_directory: _, uncached_count: _, install_stamp: _, uncached, published, progress, reported, needs_verify,
-            info_dirty: _,
-        } = self;
-        drop(trace);
-        drop(progress);
-        let Lane { selected, priority, importers, unpublished_imports, newly_published, newly_ready, changes: _, owned, local, queue, deps: _, imports,
-            published: lp, claimed, watch, gone, released: _, held: _, starved: _ } = lane;
-        drop(watch);
-        std::mem::forget((
-            stripe, selected, priority, importers, unpublished_imports, newly_published, newly_ready, owned, local, queue, imports, lp, claimed, gone,
-            settled, root, last_simp_file, last_inst_file, learned, persisted_learned, parser_reports, lane_module, ended, uncached, published, reported, needs_verify,
-        ));
+    pub(super) fn forget_in_lane(mut self) {
+        // Close this zygote's file descriptors in the forked lane without running `Drop` (which would kill helpers)
+        // and leak its inherited heap collections so dropping them does not CoW-dirty inherited zygote pages.
+        let _ = self.trace.take();
+        let _ = self.lane.watch.take();
+        if let Some(h) = self.pending_simp_restage.take() {
+            drop(h.pidfd);
+            std::mem::forget(h.path);
+        }
+        if let Some(h) = self.pending_inst_restage.take() {
+            drop(h.pidfd);
+            std::mem::forget(h.path);
+        }
+        if let Some(k) = self.pending_kernel_restage.take() {
+            std::mem::forget(k);
+        }
+        let mut this = std::mem::ManuallyDrop::new(self);
+        // Replace `progress` with `/dev/null`? Even simpler: leave `progress` closed via fd? No, ManuallyDrop leaks the
+        // struct cleanly; `progress` is append-only and never written by lanes.
+        let _ = &mut this;
     }
 
     /// How many selected modules remain unpublished (still needing elaboration or conversion).
@@ -626,7 +674,7 @@ impl<'a> Zygote<'a> {
             }
         }
         // The restored terms stay in the file the lanes map; their pages are the page cache's.
-        let mut restaged_heap = false;
+        let mut restaged_heap = self.poll_restages();
         if installed {
             self.cx.e.m.st.ex.release_file_pages();
             self.restage_kernel(remaining);
@@ -667,38 +715,108 @@ impl<'a> Zygote<'a> {
         paused
     }
 
-    /// Once the in-memory `simp_data` accumulated in the zygote passes [`simp_restage_threshold`], flush it merged
-    /// with the mapped `simp_sets` into a flat file in `root`, mmap it, and drop the in-memory tries/maps so the
-    /// zygote's anon heap stays compact and lanes share the simp tables via file-backed page cache.
-    fn restage_simp(&mut self) -> bool {
-        let added = self.cx.e.m.info.added_simp_thms();
-        if added < simp_restage_threshold() { return false; }
-        self.simp_restages += 1;
-        let path = self.root.join(format!("simp-{}.bin", self.simp_restages));
-        let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
-        match self.cx.e.m.info.restage_simp(&path) {
-            Ok(flushed) => {
+    /// Poll any in-flight asynchronous restages (`kernel`, `simp`, `inst`) and swap completed files into the zygote
+    /// without blocking lane dispatch. Returns `true` if `return_freed_memory()` was already called.
+    pub(super) fn poll_restages(&mut self) -> bool {
+        let mut reclaimed = false;
+        if let Some(kernel) = self.cx.e.m.kernel.as_mut() {
+            let _ = kernel.drain_ready();
+        }
+        if let Some(pending) = &self.pending_kernel_restage {
+            let err_path = pending.image.with_extension("err");
+            if err_path.exists() {
+                let pending = self.pending_kernel_restage.take().unwrap();
+                let msg = fs::read_to_string(&err_path).unwrap_or_else(|_| "unknown error".into());
+                let _ = fs::remove_file(&err_path);
+                let _ = fs::remove_file(pending.image.with_extension("tmp"));
+                eprintln!("kernel restage {} skipped: {msg}", pending.number);
+            } else if pending.image.exists() {
+                let pending = self.pending_kernel_restage.take().unwrap();
+                let tail: Vec<_> = self.cx.e.m.kernel_replayed[pending.snapshot_replayed_len..].to_vec();
+                let res = self.cx.e.m.kernel.as_mut()
+                    .expect("live kernel worker during restage")
+                    .finish_restage(&pending.image, pending.snapshot_sections, &tail);
+                match res {
+                    Ok(()) => {
+                        self.cx.e.m.kernel_replayed = tail;
+                        if let Some(trace) = &mut self.trace {
+                            let unit = serde_json::json!({"unit": format!("kernel-restage-{}", pending.number), "module": null, "stage": "restore",
+                                "instructions": crate::instr::count_with_workers() - pending.start.0, "cycles": crate::instr::cycles_with_workers() - pending.start.1,
+                                "after": [], "resource": "zygote"});
+                            std::io::Write::write_all(trace, format!("{unit}\n").as_bytes()).expect("write the zygote's trace");
+                        }
+                        eprintln!("kernel restage {}: {} MiB of sections replayed since the last image", pending.number, pending.replayed_bytes >> 20);
+                    }
+                    Err(e) => eprintln!("kernel restage {} skipped: {e}", pending.number),
+                }
+            }
+        }
+        if let Some(pending) = &self.pending_simp_restage
+            && let Ok(Some(status)) = leap_sys::process::try_wait(pending.pid)
+        {
+            let pending = self.pending_simp_restage.take().unwrap();
+            if libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0 && pending.path.exists() {
+                self.cx.e.m.info.finish_async_restage_simp(&pending.path);
                 crate::elab::return_freed_memory();
-                if let Some(old) = self.last_simp_file.replace(path) {
+                reclaimed = true;
+                if let Some(old) = self.last_simp_file.replace(pending.path) {
                     let _ = fs::remove_file(old);
                 }
                 if let Some(trace) = &mut self.trace {
-                    let unit = serde_json::json!({"unit": format!("simp-restage-{}", self.simp_restages), "module": null, "stage": "restore",
-                        "instructions": crate::instr::count_with_workers() - start.0, "cycles": crate::instr::cycles_with_workers() - start.1,
+                    let unit = serde_json::json!({"unit": format!("simp-restage-{}", pending.number), "module": null, "stage": "restore",
+                        "instructions": crate::instr::count_with_workers() - pending.start.0, "cycles": crate::instr::cycles_with_workers() - pending.start.1,
                         "after": [], "resource": "zygote"});
                     std::io::Write::write_all(trace, format!("{unit}\n").as_bytes()).expect("write the zygote's trace");
                 }
-                eprintln!("simp restage {}: flushed {} added simp theorems to flat file", self.simp_restages, flushed);
-                true
+                eprintln!("simp restage {}: flushed {} added simp theorems to flat file", pending.number, pending.flushed);
+            } else {
+                self.cx.e.m.info.abort_async_restage_simp();
+                let _ = fs::remove_file(pending.path.with_extension("tmp"));
+                let _ = fs::remove_file(&pending.path);
+                eprintln!("simp restage {} skipped: helper exited with status {status:#x}", pending.number);
             }
-            Err(e) => { eprintln!("simp restage {} skipped: {e}", self.simp_restages); false }
         }
+        if let Some(pending) = &self.pending_inst_restage
+            && let Ok(Some(status)) = leap_sys::process::try_wait(pending.pid)
+        {
+            let pending = self.pending_inst_restage.take().unwrap();
+            if libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0 && pending.path.exists() {
+                self.cx.e.m.info.finish_async_restage_inst(&pending.path);
+                self.cx.e.m.initialize_instance_view();
+                self.cx.e.reset();
+                crate::elab::return_freed_memory();
+                reclaimed = true;
+                if let Some(old) = self.last_inst_file.replace(pending.path) {
+                    let _ = fs::remove_file(old);
+                }
+                if let Some(trace) = &mut self.trace {
+                    let unit = serde_json::json!({"unit": format!("inst-restage-{}", pending.number), "module": null, "stage": "restore",
+                        "instructions": crate::instr::count_with_workers() - pending.start.0, "cycles": crate::instr::cycles_with_workers() - pending.start.1,
+                        "after": [], "resource": "zygote"});
+                    std::io::Write::write_all(trace, format!("{unit}\n").as_bytes()).expect("write the zygote's trace");
+                }
+                eprintln!("inst restage {}: flushed {} overlay instance-trie nodes to flat file", pending.number, pending.flushed);
+            } else {
+                self.cx.e.m.info.abort_async_restage_inst();
+                let _ = fs::remove_file(pending.path.with_extension("tmp"));
+                let _ = fs::remove_file(&pending.path);
+                eprintln!("inst restage {} skipped: helper exited with status {status:#x}", pending.number);
+            }
+        }
+        reclaimed
     }
 
-    /// Once the in-memory `inst_trie` overlay in the zygote passes [`inst_restage_threshold`], flush it merged with
-    /// its mapped base into a flat file in `root`, mmap it, and drop the in-memory nodes so the zygote's anon heap
-    /// stays compact and lanes share the instance trie via read-only file-backed page cache.
-    fn restage_inst(&mut self) -> bool {
+    /// File descriptors of running async restage helper children, so the supervisor's `poll()` wakes when one exits.
+    pub(super) fn restage_pidfds(&self) -> [Option<std::os::fd::RawFd>; 2] {
+        use std::os::fd::AsRawFd;
+        [
+            self.pending_simp_restage.as_ref().map(|h| h.pidfd.as_raw_fd()),
+            self.pending_inst_restage.as_ref().map(|h| h.pidfd.as_raw_fd()),
+        ]
+    }
+
+    /// Synchronous initial `inst_trie` restage before the first lane fork.
+    fn restage_inst_sync(&mut self) -> bool {
         let added = self.cx.e.m.info.added_inst_trie_nodes();
         if added < inst_restage_threshold() { return false; }
         self.inst_restages += 1;
@@ -706,7 +824,6 @@ impl<'a> Zygote<'a> {
         let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
         match self.cx.e.m.info.restage_inst(&path) {
             Ok(flushed) => {
-                // Drop any clones of the pre-restage overlay held by `Meta` / `LocalInsts` before reclaiming.
                 self.cx.e.m.initialize_instance_view();
                 self.cx.e.reset();
                 crate::elab::return_freed_memory();
@@ -726,28 +843,94 @@ impl<'a> Zygote<'a> {
         }
     }
 
-    /// Once the kernel sections its kernel worker replayed since its image pass [`restage_threshold`], replace the
-    /// worker by one that maps an image of all it installed ([`crate::kernel::worker::BuildKernel::restage`]): the
-    /// lanes forked after take their kernel workers from it. A restage that fails leaves the worker as it was.
+    /// Start an asynchronous helper child to merge `simp_sets` + `simp_data` into `simp-N.bin` off the dispatch path.
+    fn restage_simp(&mut self) -> bool {
+        if self.pending_simp_restage.is_some() { return false; }
+        let added = self.cx.e.m.info.added_simp_thms();
+        if added < simp_restage_threshold() { return false; }
+        self.simp_restages += 1;
+        let number = self.simp_restages;
+        let path = self.root.join(format!("simp-{number}.bin"));
+        let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
+        self.cx.e.m.info.begin_async_restage_simp();
+        match leap_sys::process::fork_child_pidfd("simp-restage") {
+            Ok(None) => {
+                crate::build::recovery::yield_to_zygote();
+                let code = match self.cx.e.m.info.write_restage_simp(&path) {
+                    Ok(_) => 0,
+                    Err(e) => { eprintln!("simp restage {number} helper failed: {e}"); 1 }
+                };
+                leap_sys::process::exit_now(code);
+            }
+            Ok(Some((pid, pidfd))) => {
+                self.pending_simp_restage = Some(PendingFileRestage { number, path, flushed: added, pid, pidfd, start });
+                false
+            }
+            Err(e) => {
+                self.cx.e.m.info.abort_async_restage_simp();
+                eprintln!("simp restage {number} skipped: fork helper: {e}");
+                false
+            }
+        }
+    }
+
+    /// Start an asynchronous helper child to merge `inst_trie` into `inst-N.bin` off the dispatch path.
+    fn restage_inst(&mut self) -> bool {
+        if self.pending_inst_restage.is_some() { return false; }
+        let added = self.cx.e.m.info.added_inst_trie_nodes();
+        if added < inst_restage_threshold() { return false; }
+        self.inst_restages += 1;
+        let number = self.inst_restages;
+        let path = self.root.join(format!("inst-{number}.bin"));
+        let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
+        self.cx.e.m.info.begin_async_restage_inst();
+        match leap_sys::process::fork_child_pidfd("inst-restage") {
+            Ok(None) => {
+                crate::build::recovery::yield_to_zygote();
+                let code = match self.cx.e.m.info.write_restage_inst(&path) {
+                    Ok(_) => 0,
+                    Err(e) => { eprintln!("inst restage {number} helper failed: {e}"); 1 }
+                };
+                leap_sys::process::exit_now(code);
+            }
+            Ok(Some((pid, pidfd))) => {
+                self.pending_inst_restage = Some(PendingFileRestage { number, path, flushed: added, pid, pidfd, start });
+                false
+            }
+            Err(e) => {
+                self.cx.e.m.info.abort_async_restage_inst();
+                eprintln!("inst restage {number} skipped: fork helper: {e}");
+                false
+            }
+        }
+    }
+
+    /// Kick off an asynchronous kernel image write inside the base kernel worker once `replayed >= threshold`
+    /// and no earlier retired kernel worker is still alive (keeping peak kernel memory bounded).
     fn restage_kernel(&mut self, remaining: usize) {
-        let Some(kernel) = self.cx.e.m.kernel.as_mut() else { return };
+        if self.pending_kernel_restage.is_some() { return; }
         let Some(threshold) = restage_threshold(remaining) else { return };
+        let Some(kernel) = self.cx.e.m.kernel.as_mut() else { return };
+        if kernel.has_retired_alive() { return; }
         let replayed = kernel.replayed_since_image();
         if replayed < threshold { return; }
         self.restages += 1;
-        let image = self.root.join(format!("kernel-{}.image", self.restages));
+        let number = self.restages;
+        let image = self.root.join(format!("kernel-{number}.image"));
         let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
-        match kernel.restage(&image) {
-            Ok(()) => {
-                if let Some(trace) = &mut self.trace {
-                    let unit = serde_json::json!({"unit": format!("kernel-restage-{}", self.restages), "module": null, "stage": "restore",
-                        "instructions": crate::instr::count_with_workers() - start.0, "cycles": crate::instr::cycles_with_workers() - start.1,
-                        "after": [], "resource": "zygote"});
-                    std::io::Write::write_all(trace, format!("{unit}\n").as_bytes()).expect("write the zygote's trace");
-                }
-                eprintln!("kernel restage {}: {} MiB of sections replayed since the last image", self.restages, replayed >> 20);
+        let snapshot_replayed_len = self.cx.e.m.kernel_replayed.len();
+        match kernel.start_restage(&image) {
+            Ok(snapshot_sections) => {
+                self.pending_kernel_restage = Some(PendingKernelRestage {
+                    number,
+                    image,
+                    replayed_bytes: replayed,
+                    snapshot_sections,
+                    snapshot_replayed_len,
+                    start,
+                });
             }
-            Err(e) => eprintln!("kernel restage {} skipped: {e}", self.restages),
+            Err(e) => eprintln!("kernel restage {number} skipped: {e}"),
         }
     }
 
@@ -984,22 +1167,30 @@ impl<'a> Zygote<'a> {
     /// `lane`'s next process: the abstract socket the session listens on and its endpoint; none when the build has no
     /// kernel.
     pub(super) fn fork_kernel(&mut self, lane: usize) -> Option<(String, crate::kernel::worker::EndpointId)> {
-        if self.cx.e.m.kernel.as_ref().is_some_and(|k| k.has_pending_imports()) {
-            let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
-            self.cx.e.m.with_live_kernel(|kernel| kernel.finish())?
-                .unwrap_or_else(|e| panic!("draining pipelined kernel imports before fork: {e}"));
-            if let Some(trace) = &mut self.trace {
-                let unit = serde_json::json!({"unit": format!("kernel-import-{}", self.kernels), "module": null, "stage": "restore",
-                    "instructions": crate::instr::count_with_workers() - start.0, "cycles": crate::instr::cycles_with_workers() - start.1,
-                    "after": [], "resource": "zygote"});
-                std::io::Write::write_all(trace, format!("{unit}\n").as_bytes()).expect("write the zygote's trace");
-            }
-        }
+        self.cx.e.m.kernel_lane_extra.clear();
         self.kernels += 1;
         let name = format!("leap-kernel-{}-{lane}-{}", std::process::id(), self.kernels);
-        let session = self.cx.e.m.with_live_kernel(|kernel| kernel.fork(&name))?
+        let (session, frozen_count) = self.cx.e.m.with_live_kernel(|kernel| kernel.fork_async(&name))?
             .unwrap_or_else(|e| panic!("open a kernel session for lane {lane}: {e}"));
+        if frozen_count < self.cx.e.m.kernel_replayed.len()
+            && let Some(module_k) = self.lane_module[lane]
+        {
+            let imports: rustc_hash::FxHashSet<u32> = self.cx.e.m.modules.as_ref()
+                .expect("the build's modules")
+                .import_indices(module_k as u32)
+                .into_iter()
+                .collect();
+            for (native, at) in &self.cx.e.m.kernel_replayed[frozen_count..] {
+                if imports.contains(&native.index) {
+                    self.cx.e.m.kernel_lane_extra.push((native.clone(), at.clone()));
+                }
+            }
+        }
         Some((name, session))
+    }
+
+    pub(super) fn clear_kernel_lane_extra(&mut self) {
+        self.cx.e.m.kernel_lane_extra.clear();
     }
 
     /// Whether every module of the build is published.

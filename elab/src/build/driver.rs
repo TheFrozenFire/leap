@@ -707,7 +707,15 @@ fn build_with(
             let kernel_start = crate::instr::count_with_workers();
             let name = std::env::var("LEAP_BUILD_KERNEL").expect("the lane's kernel worker");
             match crate::kernel::worker::BuildKernel::connect(&name) {
-                Ok(kernel) => cx.e.m.kernel = Some(kernel),
+                Ok(mut kernel) => {
+                    let extra = std::mem::take(&mut cx.e.m.kernel_lane_extra);
+                    for (native, at) in extra {
+                        kernel.import_section(native, at).unwrap_or_else(|reason| {
+                            panic!("{}: replaying pending kernel import: {reason}", crate::kernel::worker::LOST_IDLE);
+                        });
+                    }
+                    cx.e.m.kernel = Some(kernel);
+                }
                 Err(reason) => panic!("{}: {reason}", crate::kernel::worker::LOST_IDLE),
             }
             kernel_setup = crate::instr::count_with_workers() - kernel_start;

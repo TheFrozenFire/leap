@@ -204,6 +204,9 @@ enum Request {
     /// Write this kernel's input as a dependency image at the path, of the sections `(index, hash)` it installed, in
     /// order: outside any module ([`BuildKernel::restage`]).
     WriteImage(std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>),
+    /// Freeze this kernel's current input and write a dependency image asynchronously on a helper thread,
+    /// renaming atomically to `path` on completion (or writing `path.with_extension("err")` on failure).
+    StartWriteImage(std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>),
     /// Answer, then end once every session of this kernel has ended ([`BuildKernel::restage`]).
     Retire,
     Quit,
@@ -430,8 +433,9 @@ impl BuildKernel {
         if !crate::instr::enabled() {
             command.env("LEAP_NO_INSTR", "1");
         }
-        // The child stays in the caller's cgroup and cannot outlive the thread that owns its pipe.
-        leap_sys::process::die_with_parent_cmd(&mut command);
+        // Pass the parent PID via env instead of a `pre_exec` hook so `Command::spawn` uses `posix_spawn` (`vfork`)
+        // without copying the caller's page tables; `serve()` arms `PR_SET_PDEATHSIG` immediately on entry.
+        command.env("LEAP_KERNEL_PARENT_PID", std::process::id().to_string());
         let mut child = command.spawn().map_err(|e| format!("start kernel worker: {e}"))?;
         let (input, output) = (child.stdin.take().expect("piped stdin"), child.stdout.take().expect("piped stdout"));
         let fd = std::os::fd::AsRawFd::as_raw_fd(&output);
@@ -450,6 +454,52 @@ impl BuildKernel {
             #[cfg(test)]
             Self::Local(_) => unreachable!("file builds use the kernel process"),
         }
+    }
+
+    /// Open a session for another process on this worker's latest frozen snapshot without draining pipelined
+    /// `import_section_async` replies. Returns the session's endpoint and the count of sections replayed since
+    /// `load_bootstrap_image` that are already included in the session's frozen snapshot.
+    pub fn fork_async(&mut self, name: &str) -> Result<(EndpointId, usize), String> {
+        use std::os::linux::net::SocketAddrExt;
+        let Self::Background(w) = self else { unreachable!("file builds use the kernel process") };
+        w.drain_ready()?;
+        let addr = std::os::unix::net::SocketAddr::from_abstract_name(fork_socket(w.endpoint.pid))
+            .map_err(|e| e.to_string())?;
+        let mut stream = std::os::unix::net::UnixStream::connect_addr(&addr)
+            .map_err(|e| format!("connect to kernel fork socket: {e}"))?;
+        let name_bytes = name.as_bytes();
+        stream.write_all(&(name_bytes.len() as u32).to_le_bytes()).map_err(|e| format!("kernel fork write: {e}"))?;
+        stream.write_all(name_bytes).map_err(|e| format!("kernel fork write: {e}"))?;
+        stream.flush().map_err(|e| format!("kernel fork flush: {e}"))?;
+        let mut tag = [0u8; 1];
+        stream.read_exact(&mut tag).map_err(|e| format!("kernel fork read: {e}"))?;
+        if tag[0] == 0 {
+            let mut buf = [0u8; 24];
+            stream.read_exact(&mut buf).map_err(|e| format!("kernel fork read: {e}"))?;
+            let id = EndpointId::from_bytes(&buf[..16])?;
+            let frozen_count = u64::from_le_bytes(buf[16..24].try_into().unwrap()) as usize;
+            Ok((id, frozen_count))
+        } else {
+            let mut len_buf = [0u8; 4];
+            stream.read_exact(&mut len_buf).map_err(|e| format!("kernel fork err len: {e}"))?;
+            let len = u32::from_le_bytes(len_buf) as usize;
+            let mut err = vec![0u8; len];
+            stream.read_exact(&mut err).map_err(|e| format!("kernel fork err msg: {e}"))?;
+            Err(String::from_utf8_lossy(&err).into_owned())
+        }
+    }
+
+    /// Drain any already-completed pipelined `import_section_async` replies without blocking.
+    pub fn drain_ready(&mut self) -> Result<(), String> {
+        let Self::Background(w) = self else { return Ok(()) };
+        w.drain_ready()
+    }
+
+    /// Whether any retired kernel worker from an earlier restage is still alive.
+    pub fn has_retired_alive(&mut self) -> bool {
+        let Self::Background(w) = self else { return false };
+        w.retired.retain_mut(|child| matches!(child.try_wait(), Ok(None)));
+        !w.retired.is_empty()
     }
 
     /// The kernel session another process opened for this one at the abstract socket `name` ([`BuildKernel::fork`]).
@@ -906,6 +956,58 @@ impl BuildKernel {
         let Self::Background(mut new) = replacement? else { unreachable!("a started kernel worker") };
         old.request(&Request::Retire);
         old.answer()??;
+        old.ended = true;
+        new.registered = std::mem::take(&mut old.registered);
+        new.retired = std::mem::take(&mut old.retired);
+        new.earlier = old.earlier + old.reported;
+        new.charge();
+        new.retired.extend(old.child.take());
+        new.retired.retain_mut(|child| matches!(child.try_wait(), Ok(None)));
+        *self = Self::Background(new);
+        Ok(())
+    }
+
+    /// Kick off an asynchronous `WriteImage` on a helper thread inside the current worker without waiting for it.
+    /// Returns the `(module_index, section_hash)` snapshot list that the image will contain.
+    pub fn start_restage(&mut self, image: &std::path::Path) -> Result<Vec<(u32, crate::artifact::Hash)>, String> {
+        let Self::Background(old) = self else { unreachable!("file builds use the kernel process") };
+        old.drain_ready()?;
+        assert!(old.pending.is_none() && old.deferred_failure.is_none() && old.refused.is_empty() && old.refused_before.is_empty()
+            && old.branch.is_none() && old.revision.is_none(), "restaging a kernel worker that checks declarations");
+        let snapshot = old.installed.clone();
+        old.request(&Request::StartWriteImage(image.to_path_buf(), snapshot.clone()));
+        old.pending_imports += 1;
+        Ok(snapshot)
+    }
+
+    /// Complete an asynchronous restage once `image` has been atomically written: start a new worker mapping `image`,
+    /// queue any sections installed since `snapshot` asynchronously, and retire the old worker.
+    pub fn finish_restage(
+        &mut self,
+        image: &std::path::Path,
+        snapshot: Vec<(u32, crate::artifact::Hash)>,
+        tail: &[(NativeModule, SectionAt)],
+    ) -> Result<(), String> {
+        let Self::Background(old) = self else { unreachable!("file builds use the kernel process") };
+        let replacement = (|| -> Result<Self, String> {
+            let mut new = Self::start()?;
+            new.load_bootstrap_image(image, snapshot.clone())?;
+            let in_image: rustc_hash::FxHashSet<u32> = snapshot.iter().map(|&(k, _)| k).collect();
+            let pending: Vec<(u32, String)> = old.registered.iter()
+                .filter(|(index, _)| !in_image.contains(index))
+                .cloned()
+                .collect();
+            new.register_modules(&pending)?;
+            for (m, at) in tail {
+                new.import_section_async(m.clone(), at.clone())?;
+            }
+            Ok(new)
+        })();
+        let _ = std::fs::remove_file(image);
+        let Self::Background(mut new) = replacement? else { unreachable!("a started kernel worker") };
+        let _ = old.finish();
+        old.request(&Request::Retire);
+        let _ = old.answer();
         old.ended = true;
         new.registered = std::mem::take(&mut old.registered);
         new.retired = std::mem::take(&mut old.retired);
@@ -1377,6 +1479,18 @@ impl Worker {
         crate::instr::set_background_cycles(total.cycles);
         crate::instr::set_background_cpu_times(total.cpu);
     }
+    fn drain_ready(&mut self) -> Result<(), String> {
+        while self.pending_imports > 0 {
+            let ready = !self.output.buffer().is_empty()
+                || matches!(leap_sys::process::poll_read(self.fd, 0), Ok(true));
+            if !ready {
+                break;
+            }
+            self.pending_imports -= 1;
+            self.answer()??;
+        }
+        Ok(())
+    }
     fn drain_imports(&mut self) -> Result<(), String> {
         while self.pending_imports > 0 {
             self.pending_imports -= 1;
@@ -1684,6 +1798,7 @@ fn run(input: Box<dyn Read>, output: Box<dyn Write>) -> Result<(), String> {
     };
     endpoint_thread(base);
     listen_for_cancels()?;
+    listen_for_forks()?;
     let mut endpoint = Endpoint::begin(EndpointId { pid: std::process::id(), slot: base.index, serial: 0 });
     // Every module the build imports arrives as a section, its dependencies' as their bootstrap sections. The process
     // ends with the worker on `Quit`/`Closed`, so the kernel is forgotten there; on `Retire` it is dropped before
@@ -1695,18 +1810,25 @@ fn run(input: Box<dyn Read>, output: Box<dyn Write>) -> Result<(), String> {
     release_checking_memory(k)?;
     // The base's input as the sessions start from it, frozen again once a request changed it.
     let mut frozen: Option<std::sync::Arc<leap_kernel::snapshot::Frozen>> = None;
+    let _ = publish_frozen(kernel.as_mut().unwrap(), &mut frozen, &mut endpoint.changed, 0);
     send(&mut output, &endpoint.response(Ok(endpoint.id.bytes()), None, false))?;
     loop {
-        match requests(kernel.as_mut().unwrap(), &mut input, &mut output, &mut endpoint)? {
+        match requests(kernel.as_mut().unwrap(), &mut input, &mut output, &mut endpoint, &mut frozen)? {
             Stop::Fork(name) => {
                 let session = open_session(kernel.as_mut().unwrap(), &mut frozen, &mut endpoint.changed, &name);
                 send(&mut output, &endpoint.response(session.map(|id| id.bytes()), None, false))?;
             }
+            Stop::StartWriteImage(path, sections) => {
+                let res = start_write_image(kernel.as_mut().unwrap(), &mut frozen, &mut endpoint.changed, endpoint.replayed_count, endpoint.image.clone(), path, sections);
+                send(&mut output, &endpoint.response(res.map(|()| Vec::new()), None, false))?;
+            }
             Stop::Quit => {
+                *LATEST_FROZEN.lock().unwrap() = None;
                 std::mem::forget(kernel);
                 return send(&mut output, &endpoint.response(Ok(Vec::new()), None, true));
             }
             Stop::Retire => {
+                *LATEST_FROZEN.lock().unwrap() = None;
                 drop(frozen);
                 drop(kernel);
                 if let Some(map) = endpoint.image.take() {
@@ -1785,6 +1907,12 @@ fn endpoint_name(slot: u32) -> String { format!("kernel-{slot}") }
 
 /// The abstract datagram socket a kernel process takes cancellations at ([`EndpointId::cancel`]).
 fn cancel_socket(pid: u32) -> String { format!("leap-kernel-cancel-{pid}") }
+
+/// The abstract stream socket a kernel process takes non-blocking fork requests at ([`BuildKernel::fork_async`]).
+fn fork_socket(pid: u32) -> String { format!("leap-kernel-fork-{pid}") }
+
+/// The base kernel's latest frozen snapshot and how many `ImportSection`s since `LoadBootstrapImage` it includes.
+static LATEST_FROZEN: std::sync::Mutex<Option<(std::sync::Arc<leap_kernel::snapshot::Frozen>, usize)>> = std::sync::Mutex::new(None);
 
 /// A thread that serves one endpoint after another: the base's, or sessions'.
 struct Slot {
@@ -1882,25 +2010,31 @@ fn listen_for_cancels() -> Result<(), String> {
     }).map(drop).map_err(|e| format!("start the kernel's cancellation thread: {e}"))
 }
 
-/// Open a session for a client that connects at the abstract socket `name`, from the base's input as it is now: frozen
-/// again when a request changed it since the last freeze, the base going on with a thaw of it.
-fn open_session(kernel: &mut Kernel, frozen: &mut Option<std::sync::Arc<leap_kernel::snapshot::Frozen>>, changed: &mut bool, name: &str) -> Result<EndpointId, String> {
-    use std::os::linux::net::SocketAddrExt;
+fn publish_frozen(
+    kernel: &mut Kernel,
+    frozen: &mut Option<std::sync::Arc<leap_kernel::snapshot::Frozen>>,
+    changed: &mut bool,
+    replayed_count: usize,
+) -> Result<(), String> {
     let threads = std::num::NonZeroUsize::MIN;
-    if *changed || frozen.is_none() {
-        let input = std::mem::replace(&mut kernel.input, leap_kernel::parse::Input::new(threads));
-        match leap_kernel::snapshot::freeze(input) {
-            Ok(f) => {
-                kernel.input = leap_kernel::snapshot::thaw(&f, threads);
-                *frozen = Some(f);
-                *changed = false;
-            }
-            Err((error, input)) => {
-                kernel.input = input;
-                return Err(format!("freeze the kernel for a session: {error}"));
-            }
+    let input = std::mem::replace(&mut kernel.input, leap_kernel::parse::Input::new(threads));
+    match leap_kernel::snapshot::freeze(input) {
+        Ok(f) => {
+            kernel.input = leap_kernel::snapshot::thaw(&f, threads);
+            *LATEST_FROZEN.lock().unwrap() = Some((f.clone(), replayed_count));
+            *frozen = Some(f);
+            *changed = false;
+            Ok(())
+        }
+        Err((error, input)) => {
+            kernel.input = input;
+            Err(format!("freeze the kernel for a session: {error}"))
         }
     }
+}
+
+fn open_session_from_frozen(frozen: std::sync::Arc<leap_kernel::snapshot::Frozen>, name: &str) -> Result<EndpointId, String> {
+    use std::os::linux::net::SocketAddrExt;
     let address = std::os::unix::net::SocketAddr::from_abstract_name(name).map_err(|e| e.to_string())?;
     let listener = std::os::unix::net::UnixListener::bind_addr(&address).map_err(|e| format!("{name}: {e}"))?;
     let mut host = HOST.lock().unwrap();
@@ -1913,9 +2047,108 @@ fn open_session(kernel: &mut Kernel, frozen: &mut Option<std::sync::Arc<leap_ker
     *slot.session.lock().unwrap() = (id.serial, Some(name.to_owned()));
     slot.cancel.store(false, std::sync::atomic::Ordering::Relaxed);
     host.live += 1;
-    let session = Session { listener, frozen: frozen.clone().expect("the frozen base"), id };
+    let session = Session { listener, frozen, id };
     slot.queue.as_ref().expect("a session slot").send(session).map_err(|_| "a kernel session thread ended".to_string())?;
     Ok(id)
+}
+
+/// Serve non-blocking session fork requests off `LATEST_FROZEN` so `fork_async` never waits on queued imports.
+fn listen_for_forks() -> Result<(), String> {
+    use std::os::linux::net::SocketAddrExt;
+    let name = fork_socket(std::process::id());
+    let address = std::os::unix::net::SocketAddr::from_abstract_name(&name).map_err(|e| e.to_string())?;
+    let listener = std::os::unix::net::UnixListener::bind_addr(&address).map_err(|e| format!("{name}: {e}"))?;
+    std::thread::Builder::new().name("kernel-forker".into()).spawn(move || {
+        for conn in listener.incoming() {
+            let Ok(mut stream) = conn else { continue };
+            let mut len_buf = [0u8; 4];
+            if stream.read_exact(&mut len_buf).is_err() { continue; }
+            let len = u32::from_le_bytes(len_buf) as usize;
+            let mut name_buf = vec![0u8; len];
+            if stream.read_exact(&mut name_buf).is_err() { continue; }
+            let res = String::from_utf8(name_buf)
+                .map_err(|e| format!("kernel fork name: {e}"))
+                .and_then(|sock_name| {
+                    let snap = LATEST_FROZEN.lock().unwrap().clone()
+                        .ok_or_else(|| "kernel worker has no frozen snapshot".to_string())?;
+                    let id = open_session_from_frozen(snap.0, &sock_name)?;
+                    Ok((id, snap.1))
+                });
+            match res {
+                Ok((id, count)) => {
+                    let mut reply = [0u8; 25];
+                    reply[0] = 0;
+                    reply[1..17].copy_from_slice(&id.bytes());
+                    reply[17..25].copy_from_slice(&(count as u64).to_le_bytes());
+                    let _ = stream.write_all(&reply);
+                }
+                Err(msg) => {
+                    let b = msg.as_bytes();
+                    let _ = stream.write_all(&[1u8]);
+                    let _ = stream.write_all(&(b.len() as u32).to_le_bytes());
+                    let _ = stream.write_all(b);
+                }
+            }
+            let _ = stream.flush();
+        }
+    }).map(drop).map_err(|e| format!("start the kernel's fork listener thread: {e}"))
+}
+
+/// Write a bootstrap image from the current frozen base on an uncounted background thread, renaming atomically to `path`.
+fn start_write_image(
+    kernel: &mut Kernel,
+    frozen: &mut Option<std::sync::Arc<leap_kernel::snapshot::Frozen>>,
+    changed: &mut bool,
+    replayed_count: usize,
+    image: Option<std::sync::Arc<memmap2::Mmap>>,
+    path: std::path::PathBuf,
+    sections: Vec<(u32, crate::artifact::Hash)>,
+) -> Result<(), String> {
+    if *changed || frozen.is_none() {
+        publish_frozen(kernel, frozen, changed, replayed_count)?;
+    }
+    let f = frozen.clone().expect("the frozen base");
+    {
+        let mut host = HOST.lock().unwrap();
+        host.live += 1;
+    }
+    let started = start_uncounted("kernel-restage".into(), Box::new(move || {
+        let tmp = path.with_extension("tmp");
+        let input = leap_kernel::snapshot::thaw(&f, std::num::NonZeroUsize::MIN);
+        let res = leap_kernel::snapshot::write_bootstrap(&input, &tmp, &sections, crate::artifact::toolchain())
+            .map_err(|e| format!("{}: {e}", path.display()))
+            .and_then(|()| std::fs::rename(&tmp, &path).map_err(|e| format!("rename {}: {e}", path.display())));
+        drop(input);
+        drop(f);
+        if let Some(map) = image {
+            let _ = crate::expr::release_mmap_pages(&map);
+        }
+        if let Err(e) = res {
+            let _ = std::fs::remove_file(&tmp);
+            let _ = std::fs::write(path.with_extension("err"), e);
+        }
+        collect_pages();
+        let mut host = HOST.lock().unwrap();
+        host.live -= 1;
+        ENDED.notify_all();
+    }));
+    if let Err(e) = started {
+        let mut host = HOST.lock().unwrap();
+        host.live -= 1;
+        ENDED.notify_all();
+        return Err(format!("start kernel restage thread: {e}"));
+    }
+    Ok(())
+}
+
+/// Open a session for a client that connects at the abstract socket `name`, from the base's input as it is now: frozen
+/// again when a request changed it since the last freeze, the base going on with a thaw of it.
+fn open_session(kernel: &mut Kernel, frozen: &mut Option<std::sync::Arc<leap_kernel::snapshot::Frozen>>, changed: &mut bool, name: &str) -> Result<EndpointId, String> {
+    if *changed || frozen.is_none() {
+        let count = LATEST_FROZEN.lock().unwrap().as_ref().map_or(0, |(_, c)| *c);
+        publish_frozen(kernel, frozen, changed, count)?;
+    }
+    open_session_from_frozen(frozen.clone().expect("the frozen base"), name)
 }
 
 /// A new session slot and its thread, which serves the sessions it is handed one after another.
@@ -1980,10 +2213,11 @@ fn serve_session(slot: &'static Slot, session: Session) -> Result<(), String> {
     let mut output = BufWriter::new(stream);
     let mut endpoint = Endpoint::begin(id);
     send(&mut output, &endpoint.response(Ok(id.bytes()), None, false))?;
-    match requests(&mut kernel, &mut input, &mut output, &mut endpoint)? {
+    let mut no_frozen = None;
+    match requests(&mut kernel, &mut input, &mut output, &mut endpoint, &mut no_frozen)? {
         Stop::Closed => Ok(()),
         Stop::Quit => send(&mut output, &endpoint.response(Ok(Vec::new()), None, true)),
-        Stop::Fork(_) | Stop::Retire => Err("a session opens no sessions and is not retired".into()),
+        Stop::Fork(_) | Stop::StartWriteImage(_, _) | Stop::Retire => Err("a session opens no sessions and is not retired".into()),
     }
 }
 
@@ -2008,6 +2242,8 @@ struct Endpoint {
     image: Option<std::sync::Arc<memmap2::Mmap>>,
     /// Base worker imports since the last `MADV_DONTNEED` pass on `image`.
     imports_since_image_trim: u32,
+    /// Base worker `ImportSection` count since the last `LoadBootstrapImage`.
+    replayed_count: usize,
 }
 
 impl Endpoint {
@@ -2021,6 +2257,7 @@ impl Endpoint {
             changed: true,
             image: None,
             imports_since_image_trim: 0,
+            replayed_count: 0,
         }
     }
 
@@ -2050,6 +2287,7 @@ impl Endpoint {
 #[derive(Debug, PartialEq, Eq)]
 enum Stop {
     Fork(String),
+    StartWriteImage(std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>),
     Quit,
     Retire,
     Closed,
@@ -2061,7 +2299,7 @@ const IMAGE_TRIM_IMPORTS: u32 = 32;
 
 /// Serve requests until `Quit`, `Retire` (answered), clean EOF between requests (`Closed`), or a `Fork`, whose socket
 /// name it answers.
-fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write, endpoint: &mut Endpoint) -> Result<Stop, String> {
+fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write, endpoint: &mut Endpoint, frozen: &mut Option<std::sync::Arc<leap_kernel::snapshot::Frozen>>) -> Result<Stop, String> {
     let mut initial = Store::empty();
     // The decoder's zero level and empty level list survive request-local arena resets.
     initial.lv.checkpoint();
@@ -2092,7 +2330,12 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
                 | Request::Quit
         );
         let result = match request {
-            Request::RegisterModule { index, name } => kernel.input.name_native_module(index, &name).map(|()| Vec::new()).map_err(|e| e.to_string()),
+            Request::RegisterModule { index, name } => kernel.input.name_native_module(index, &name).map_err(|e| e.to_string()).and_then(|()| {
+                if !in_session() && module.0.is_none() {
+                    publish_frozen(kernel, frozen, &mut endpoint.changed, endpoint.replayed_count)?;
+                }
+                Ok(Vec::new())
+            }),
             Request::RegisterModules(mods) => {
                 let mut res = Ok(Vec::new());
                 for (index, name) in mods {
@@ -2101,11 +2344,15 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
                         break;
                     }
                 }
+                if res.is_ok() && !in_session() && module.0.is_none() {
+                    publish_frozen(kernel, frozen, &mut endpoint.changed, endpoint.replayed_count)?;
+                }
                 res
             }
             Request::ImportSection(m, at) => import_section(kernel, &m, &at).and_then(|()| {
                 imports_since_trim += 1;
                 if !in_session() && module.0.is_none() {
+                    endpoint.replayed_count += 1;
                     if imports_since_trim >= 32 {
                         imports_since_trim = 0;
                         release_checking_memory(kernel)?;
@@ -2117,18 +2364,23 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
                             let _ = crate::expr::release_mmap_pages(map);
                         }
                     }
+                    publish_frozen(kernel, frozen, &mut endpoint.changed, endpoint.replayed_count)?;
                 }
                 Ok(Vec::new())
             }),
             Request::WriteBootstrapImage(path, set, base) => write_bootstrap_image(&path, &set, base.as_ref().map(|(p, secs)| (p.as_path(), secs.as_slice()))).map(|()| Vec::new()),
             Request::LoadBootstrapImage(path, sections) => load_bootstrap_image(&path, &sections)
-                .map(|(input, map)| {
+                .and_then(|(input, map)| {
                     imports_since_trim = 0;
                     endpoint.imports_since_image_trim = 0;
+                    endpoint.replayed_count = 0;
                     let _ = crate::expr::release_mmap_pages(&map);
                     endpoint.image = Some(map);
                     *kernel = Kernel { input, to: super::ToKernel::new() };
-                    Vec::new()
+                    if !in_session() && module.0.is_none() {
+                        publish_frozen(kernel, frozen, &mut endpoint.changed, 0)?;
+                    }
+                    Ok(Vec::new())
                 }),
             Request::LoadRootImage(path, sections) => load_root_image(&path, &sections)
                 .map(|(input, map)| {
@@ -2230,6 +2482,10 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
                 }
                 res
             },
+            Request::StartWriteImage(path, sections) => {
+                if module.0.is_some() { return Err("restaging a kernel worker inside a module".into()); }
+                return Ok(Stop::StartWriteImage(path, sections));
+            }
             Request::Retire => { retiring = true; Ok(Vec::new()) }
             Request::Quit => return Ok(Stop::Quit),
         };
@@ -2735,6 +2991,11 @@ fn reset_request_terms(kernel: &mut Kernel, store: &mut Store) {
 }
 
 pub fn serve() {
+    if let Some(parent) = std::env::var("LEAP_KERNEL_PARENT_PID").ok().and_then(|v| v.parse::<i32>().ok())
+        && !leap_sys::process::set_pdeathsig_kill(parent)
+    {
+        leap_sys::process::exit_now(1);
+    }
     if std::env::var_os("LEAP_NO_INSTR").is_some() {
         crate::instr::disable();
     }
@@ -2931,7 +3192,7 @@ mod tests {
             std::fs::write(&path, bytes).unwrap();
             SectionAt { path, offset: 0, len: bytes.len() as u64, hash: *hash }
         };
-        let run = |stream: Vec<u8>| { let mut output = Vec::new(); requests(&mut new_kernel(), &mut stream.as_slice(), &mut output, &mut Endpoint::local()).unwrap(); output };
+        let run = |stream: Vec<u8>| { let mut output = Vec::new(); requests(&mut new_kernel(), &mut stream.as_slice(), &mut output, &mut Endpoint::local(), &mut None).unwrap(); output };
         // The dependency's section first: module 1 names its hash.
         send(&mut first, &Request::Quit).unwrap();
         let output = run(first);
@@ -2989,7 +3250,7 @@ mod tests {
         }
         let mut kernel = test_kernel();
         let mut output = Vec::new();
-        requests(&mut kernel, &mut input.as_slice(), &mut output, &mut Endpoint::local()).unwrap();
+        requests(&mut kernel, &mut input.as_slice(), &mut output, &mut Endpoint::local(), &mut None).unwrap();
         let mut output = output.as_slice();
         for _ in 0..9 {
             let Response { result, .. } = receive(&mut output).unwrap();
@@ -3030,7 +3291,7 @@ mod tests {
         }
         let mut kernel = test_kernel();
         let mut output = Vec::new();
-        requests(&mut kernel, &mut input.as_slice(), &mut output, &mut Endpoint::local()).unwrap();
+        requests(&mut kernel, &mut input.as_slice(), &mut output, &mut Endpoint::local(), &mut None).unwrap();
         let mut output = output.as_slice();
         for success in [true, true, true, true, false, true, true] {
             let Response { result, .. } = receive(&mut output).unwrap();
@@ -3228,7 +3489,7 @@ mod tests {
         }
         let mut kernel = test_kernel();
         let mut output = Vec::new();
-        requests(&mut kernel, &mut input.as_slice(), &mut output, &mut Endpoint::local()).unwrap();
+        requests(&mut kernel, &mut input.as_slice(), &mut output, &mut Endpoint::local(), &mut None).unwrap();
         let mut output = output.as_slice();
         // `None`: an accepted request whose answer is the module's section.
         let expected: [Option<Result<Vec<u8>, ()>>; 17] = [Some(Ok(vec![])), Some(Ok(vec![])), Some(Err(())), Some(Ok(vec![])), Some(Ok(vec![])),
@@ -3264,7 +3525,7 @@ mod tests {
         }
         let mut kernel = test_kernel();
         let mut output = Vec::new();
-        requests(&mut kernel, &mut input.as_slice(), &mut output, &mut Endpoint::local()).unwrap();
+        requests(&mut kernel, &mut input.as_slice(), &mut output, &mut Endpoint::local(), &mut None).unwrap();
         let mut output = output.as_slice();
         for i in 0..11 {
             let Response { result, .. } = receive(&mut output).unwrap();
@@ -3292,7 +3553,7 @@ mod tests {
         }
         let mut kernel = test_kernel();
         let mut output = Vec::new();
-        requests(&mut kernel, &mut first.as_slice(), &mut output, &mut Endpoint::local()).unwrap();
+        requests(&mut kernel, &mut first.as_slice(), &mut output, &mut Endpoint::local(), &mut None).unwrap();
         let mut output = output.as_slice();
         for i in 0..8 {
             let Response { result, .. } = receive(&mut output).unwrap();
@@ -3305,7 +3566,7 @@ mod tests {
             send(&mut second, &request).unwrap();
         }
         let mut output = Vec::new();
-        requests(&mut kernel, &mut second.as_slice(), &mut output, &mut Endpoint::local()).unwrap();
+        requests(&mut kernel, &mut second.as_slice(), &mut output, &mut Endpoint::local(), &mut None).unwrap();
         let mut output = output.as_slice();
         for i in 0..3 {
             let Response { result, .. } = receive(&mut output).unwrap();
@@ -3334,7 +3595,7 @@ mod tests {
         }
         let mut kernel = test_kernel();
         let mut output = Vec::new();
-        requests(&mut kernel, &mut input.as_slice(), &mut output, &mut Endpoint::local()).unwrap();
+        requests(&mut kernel, &mut input.as_slice(), &mut output, &mut Endpoint::local(), &mut None).unwrap();
         let mut output = output.as_slice();
         for _ in 0..2 {
             let Response { result, .. } = receive(&mut output).unwrap();
@@ -3368,7 +3629,7 @@ mod tests {
         }
         let mut kernel = test_kernel();
         let mut output = Vec::new();
-        requests(&mut kernel, &mut input.as_slice(), &mut output, &mut Endpoint::local()).unwrap();
+        requests(&mut kernel, &mut input.as_slice(), &mut output, &mut Endpoint::local(), &mut None).unwrap();
         let mut output = output.as_slice();
         for success in [true, true, true, true, true] {
             let Response { result, .. } = receive(&mut output).unwrap();
@@ -3406,7 +3667,7 @@ mod tests {
         }
         let mut kernel = test_kernel();
         let mut output = Vec::new();
-        requests(&mut kernel, &mut input.as_slice(), &mut output, &mut Endpoint::local()).unwrap();
+        requests(&mut kernel, &mut input.as_slice(), &mut output, &mut Endpoint::local(), &mut None).unwrap();
         let mut output = output.as_slice();
         for _ in 0..6 {
             let Response { result, .. } = receive(&mut output).unwrap();
@@ -3501,7 +3762,7 @@ mod tests {
         send(&mut input, &Request::Quit).unwrap();
         let mut kernel = test_kernel();
         let mut output = Vec::new();
-        requests(&mut kernel, &mut input.as_slice(), &mut output, &mut Endpoint::local()).unwrap();
+        requests(&mut kernel, &mut input.as_slice(), &mut output, &mut Endpoint::local(), &mut None).unwrap();
         let mut output = output.as_slice();
         // The refused theorem is replaced by an axiom at its type (`addAsAxiom`).
         for success in [true, true, true, true, true, false] {
@@ -3526,7 +3787,7 @@ mod tests {
         // Close the input stream at a request boundary without sending `Request::Quit`.
         let mut kernel = test_kernel();
         let mut output = Vec::new();
-        let stop = requests(&mut kernel, &mut input.as_slice(), &mut output, &mut Endpoint::local()).unwrap();
+        let stop = requests(&mut kernel, &mut input.as_slice(), &mut output, &mut Endpoint::local(), &mut None).unwrap();
         assert_eq!(stop, Stop::Closed);
         let mut out_slice = output.as_slice();
         let Response { result, .. } = receive(&mut out_slice).unwrap();
@@ -3544,7 +3805,7 @@ mod tests {
         input.truncate(2);
         let mut kernel = test_kernel();
         let mut output = Vec::new();
-        let err = requests(&mut kernel, &mut input.as_slice(), &mut output, &mut Endpoint::local()).unwrap_err();
+        let err = requests(&mut kernel, &mut input.as_slice(), &mut output, &mut Endpoint::local(), &mut None).unwrap_err();
         assert!(err.contains("kernel worker read"), "{err}");
     }
 
@@ -3603,7 +3864,7 @@ mod tests {
         }
         let mut kernel = test_kernel();
         let mut output = Vec::new();
-        requests(&mut kernel, &mut input.as_slice(), &mut output, &mut Endpoint::local()).unwrap();
+        requests(&mut kernel, &mut input.as_slice(), &mut output, &mut Endpoint::local(), &mut None).unwrap();
         let mut output = output.as_slice();
         for _ in 0..6 {
             let Response { result, .. } = receive(&mut output).unwrap();
@@ -3632,7 +3893,7 @@ mod tests {
         };
         let run = |stream: Vec<u8>| {
             let mut output = Vec::new();
-            requests(&mut test_kernel(), &mut stream.as_slice(), &mut output, &mut Endpoint::local()).unwrap();
+            requests(&mut test_kernel(), &mut stream.as_slice(), &mut output, &mut Endpoint::local(), &mut None).unwrap();
             output
         };
         let dir = std::env::temp_dir().join(format!("leap-bootstrap-prefix-{}", std::process::id()));

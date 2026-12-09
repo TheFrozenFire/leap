@@ -488,6 +488,14 @@ pub struct SimpThm {
 }
 
 /// The additions to one simp set before a local attribute in the given scope.
+/// One non-local simp mutation recorded in the zygote while an async `simp-restage` helper writes `simp-N.bin`.
+#[derive(Clone)]
+pub(crate) enum SimpDelta {
+    Thm(Name, SimpThm),
+    Unfold(Name, UnfoldEntry),
+    UnfoldThms(Name, Name, Vec<Name>, u32),
+}
+
 #[derive(Clone)]
 struct SavedSimpSet {
     depth: usize,
@@ -1747,6 +1755,12 @@ pub struct Info {
     /// left alone, which the change would copy.
     #[serde(skip)]
     simp_entries: std::rc::Rc<std::cell::RefCell<SimpEntries>>,
+    /// Simp entries added in the zygote while an asynchronous `simp-restage` helper child is writing `simp-N.bin`.
+    #[serde(skip)]
+    pub(crate) simp_restage_delta: Option<Vec<SimpDelta>>,
+    /// Unscoped instance entries added in the zygote while an asynchronous `inst-restage` helper child is writing `inst-N.bin`.
+    #[serde(skip)]
+    pub(crate) inst_restage_delta: Option<Vec<(Box<[crate::meta::discr::Key]>, u32)>>,
     pub simprocs: crate::shared::Shared<Vec<SimprocEntry>>,
     pub red: Reducibility,
     pub instances: crate::shared::AppendVec<InstEntry>,
@@ -2172,6 +2186,8 @@ impl Info {
     /// view caches read-only so the lane neither mutates nor retires zygote pages.
     pub fn layer_for_lane(&mut self) {
         self.in_lane = true;
+        self.simp_restage_delta = None;
+        self.inst_restage_delta = None;
         self.namespace_heads.freeze_for_lane();
         self.classes.freeze_for_lane();
         self.structures.freeze_for_lane();
@@ -2229,6 +2245,80 @@ impl Info {
     /// map it as the new base, and clear the overlay. Returns the number of flushed overlay nodes.
     pub fn restage_inst(&mut self, path: &std::path::Path) -> std::io::Result<usize> {
         self.inst_trie.restage(path)
+    }
+
+    /// Start recording simp mutations arriving while a forked helper writes `simp-N.bin`.
+    pub fn begin_async_restage_simp(&mut self) {
+        assert!(self.saved_simp.is_empty(), "restage_simp inside an open local simp scope");
+        self.forget_entered_simp();
+        self.simp_restage_delta = Some(Vec::new());
+    }
+
+    /// Write `simp_sets` merged with `simp_data` to a temp file and atomically rename to `path` (runs in helper child).
+    pub fn write_restage_simp(&self, path: &std::path::Path) -> std::io::Result<usize> {
+        let flushed = self.added_simp_thms();
+        if flushed == 0 {
+            return Ok(0);
+        }
+        let stamp = self.simp_sets.stamp;
+        let base = self.simp_sets.backing.is_some().then_some(&*self.simp_sets);
+        let tmp = path.with_extension("tmp");
+        SimpSets::save_merged(base, &self.simp_data, &tmp, stamp)?;
+        std::fs::rename(&tmp, path)?;
+        Ok(flushed)
+    }
+
+    /// Map the finished `simp-N.bin` as `simp_sets`, clear `simp_data`, and replay any mutations that arrived meanwhile.
+    pub fn finish_async_restage_simp(&mut self, path: &std::path::Path) {
+        assert!(self.saved_simp.is_empty(), "finish_async_restage_simp inside an open local simp scope");
+        self.forget_entered_simp();
+        let stamp = self.simp_sets.stamp;
+        self.simp_sets = SimpSets::default().into();
+        self.simp_data = Default::default();
+        self.simp_sets = SimpSets::map(path, stamp).into();
+        let delta = self.simp_restage_delta.take().unwrap_or_default();
+        for item in delta {
+            match item {
+                SimpDelta::Thm(set, thm) => {
+                    let simp_sets = self.simp_sets.clone();
+                    let flat = simp_sets.get(&set);
+                    self.simp_data.entry(set).or_default().add_thm(flat, thm);
+                }
+                SimpDelta::Unfold(set, entry) => {
+                    self.simp_data.entry(set).or_default().unfold.push_back(entry);
+                }
+                SimpDelta::UnfoldThms(set, unfold, thms, module) => {
+                    self.simp_data.entry(set).or_default().unfold_thms.entry(unfold).or_default().push((thms, module));
+                }
+            }
+        }
+    }
+
+    pub fn abort_async_restage_simp(&mut self) {
+        self.simp_restage_delta = None;
+    }
+
+    /// Start recording unscoped instance inserts arriving while a forked helper writes `inst-N.bin`.
+    pub fn begin_async_restage_inst(&mut self) {
+        self.inst_restage_delta = Some(Vec::new());
+    }
+
+    /// Write merged `inst_trie` to a temp file and atomically rename to `path` (runs in helper child).
+    pub fn write_restage_inst(&self, path: &std::path::Path) -> std::io::Result<usize> {
+        self.inst_trie.write_restage(path)
+    }
+
+    /// Map the finished `inst-N.bin`, clear the overlay, and replay any instance inserts that arrived meanwhile.
+    pub fn finish_async_restage_inst(&mut self, path: &std::path::Path) {
+        self.inst_trie.install_restaged(path);
+        let delta = self.inst_restage_delta.take().unwrap_or_default();
+        for (keys, idx) in delta {
+            self.inst_trie.insert(&keys, idx);
+        }
+    }
+
+    pub fn abort_async_restage_inst(&mut self) {
+        self.inst_restage_delta = None;
     }
 
     /// The structure census's entries modules added, and the bytes of one.
