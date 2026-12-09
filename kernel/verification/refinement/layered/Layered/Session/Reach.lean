@@ -317,7 +317,7 @@ structure InputReady (fullInd : Bool) (ij : InputJournal) (inp : parse.Input) (d
     (qv q).submittedSafe = true → BlockArm index fullInd (v (ij.H.appendSubmitted pre)) (qv q)
   pool : ∀ s ∈ inp.stores.val, StorePoolEntryOK inp d.rows s
   checks : (∀ W' ev', NativeOK W' ⟨inp.checks, ev'⟩ → StoreInv W' Ghost.init inp.checks ev') ∧
-    HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native
+    HolderOK inp.t inp.env inp.package_verdicts.1 inp.package_verdicts.2
   /-- The base verdicts a pool seed starts from are keyed receipts. Within the session calls only `Input::new`
   writes them, empty; a thawed input carries the verdicts recorded at its freeze. -/
   baseHolder : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2

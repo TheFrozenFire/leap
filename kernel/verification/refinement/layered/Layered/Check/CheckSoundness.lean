@@ -434,7 +434,7 @@ theorem quotient_declare_metalean_sound {inp inp' : parse.Input} {d : env.Decl} 
     (hroot : inp.root = false)
     (h : quotient.declare inp d kind = Result.ok (.Ok (), inp')) :
     ∃ (quot mk eq u v : U32) (eA eB e3 : env.Environment) (ck6 : check.Checker),
-      inp'.checks = inp.checks ∧ ck6.en.s.native.contents.entries = [] ∧
+      inp'.package_verdicts = inp.package_verdicts ∧ ck6.en.s.native.contents.entries = [] ∧
       ((kind = toStr "type" ∧ quot = d.name ∧ eA = inp.env) ∨
        (kind ≠ toStr "type" ∧ env.Environment.name inp.env (toStr "Quot") = Result.ok (quot, eA))) ∧
       env.Environment.name eA (toStr "Quot.mk") = Result.ok (mk, eB) ∧

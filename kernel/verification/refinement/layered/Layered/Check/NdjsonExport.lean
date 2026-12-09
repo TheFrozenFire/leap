@@ -44,7 +44,7 @@ theorem inductive_add_export_step
     (∃ rowsOut, EnvOK out.t out.env synthetic.Context.LIVE rowsOut) ∧
       StoreOK out.t.u.levels out.t.scope ∧ LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧ NameTablesOK out.env ∧
       (∀ W', NativeOK W' ⟨out.checks, out.env⟩ → StoreInv W' Ghost.init out.checks out.env) ∧
-      HolderOK out.t out.env out.checks.verdict_known out.checks.native ∧ DepClosed out ∧
+      HolderOK out.t out.env out.package_verdicts.1 out.package_verdicts.2 ∧ DepClosed out ∧
       (MarksBelow input (termLen input.t.scope) → MarksBelow out (termLen input.t.scope)) ∧
       TermArenasExtend input.t.scope out.t.scope ∧ ArenaExtends input.t.u.levels out.t.u.levels ∧
       InputOuterEq out input ∧

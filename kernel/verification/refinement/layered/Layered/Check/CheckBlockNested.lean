@@ -46,7 +46,7 @@ def NestedPrefixFrame : Prop :=
       U32.Insts.Leap_kernelStorageStableHash inp.views.local = Result.ok 0#usize →
     CachedContextOK inp → inp.context_reset = false →
     inp.context_source = (inp.env.synthetic_installs, inp.views.current, inp.views.generation) →
-    HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native →
+    HolderOK inp.t inp.env inp.package_verdicts.1 inp.package_verdicts.2 →
     HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2 →
     StoreInv (staticWorld inp.t inp.env inp.context inp.context.known) G inp.checks inp.env →
     NameTablesOK inp.env →
@@ -69,7 +69,7 @@ def NestedPrefixFrame : Prop :=
     NamesGrow inp.env inpR.env ∧ NamesKeep inp.env inpR.env ∧ ArenaExtends inp.env.name_keys inpR.env.name_keys ∧
     (∀ snaps, EnvJournaled inp.env snaps → EnvJournaled inpR.env snaps) ∧
     CachedContextOK inpR ∧
-    HolderOK inpR.t inpR.env inpR.checks.verdict_known inpR.checks.native ∧
+    HolderOK inpR.t inpR.env inpR.package_verdicts.1 inpR.package_verdicts.2 ∧
     HolderOK inpR.t inpR.env inpR.base_verdicts.1 inpR.base_verdicts.2 ∧
     (∃ G', StoreInv (staticWorld inpR.t inpR.env inp.context inp.context.known) G' inpR.checks inpR.env) ∧
     (∀ i ∈ nst2.inds.val, i.d.ty.val < termLen inpR.t.scope ∧ DeclFacts inpR.t inpR.env i.d ∧
@@ -160,7 +160,7 @@ theorem generate_nested_nested_ok (hauth : AuthorizedMono)
       U32.Insts.Leap_kernelStorageStableHash input.views.local = Result.ok 0#usize)
     (cached : CachedContextOK input) (hrst : input.context_reset = false)
     (hsrc : input.context_source = (input.env.synthetic_installs, input.views.current, input.views.generation))
-    (checks : HolderOK input.t input.env input.checks.verdict_known input.checks.native)
+    (checks : HolderOK input.t input.env input.package_verdicts.1 input.package_verdicts.2)
     (base : HolderOK input.t input.env input.base_verdicts.1 input.base_verdicts.2)
     (hst : StoreInv (staticWorld input.t input.env input.context input.context.known) G input.checks input.env)
     (hnt : NameTablesOK input.env)
@@ -180,7 +180,7 @@ theorem generate_nested_nested_ok (hauth : AuthorizedMono)
       inp0.env.decls = inputR.env.decls ∧ inp0.env.checking_cache = inputR.env.checking_cache ∧
       inp0.env.names = inputR.env.names ∧ inp0.env.name_map = inputR.env.name_map ∧
       inp0.env.name_keys = inputR.env.name_keys ∧ inp0.env.name_intern = inputR.env.name_intern ∧
-      inp0.t = inputR.t ∧ inp0.checks = inputR.checks ∧
+      inp0.t = inputR.t ∧ inp0.package_verdicts = inputR.package_verdicts ∧
       inductive.generate_inner inp0 (alloc.vec.Vec.deref nst2.inds) (alloc.vec.Vec.deref nst2.ctors)
         (alloc.vec.Vec.deref auxrecnames) = Result.ok (.Ok (generated, recursive, reflexive, res, ilsA), inpA) ∧
       t7.scope = ck5.en.t.scope ∧ ArenaExtends ck5.en.t.u.levels t7.u.levels ∧
@@ -223,7 +223,7 @@ theorem generate_nested_nested_ok (hauth : AuthorizedMono)
     CacheTrack.start hcache0 (hrst0.trans hrstR) (by rw [hsrc0, hsi0, hv0]; exact hsrcR)
       (SpellingRouteTotal.idle (by rw [hv0, hvwR]; exact idle) (by rw [hv0, hvwR]; exact localLen))
       (by rw [hm0]; exact hflatR) hE0.table hnt0
-  have hchecks0 : HolderOK inp0.t inp0.env inp0.checks.verdict_known inp0.checks.native := by
+  have hchecks0 : HolderOK inp0.t inp0.env inp0.package_verdicts.1 inp0.package_verdicts.2 := by
     rw [ht0, hch0]; exact holderOK_env_congr hchecksR hd0 hn0 hm0 hk0
   have hbase0 : HolderOK inp0.t inp0.env inp0.base_verdicts.1 inp0.base_verdicts.2 := by
     rw [ht0, hbv0]; exact holderOK_env_congr hbaseR hd0 hn0 hm0 hk0
@@ -291,7 +291,7 @@ theorem check_block_nested_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFr
     (unpacked : input.env.name_map.flat = none) (idle : input.views.current = none)
     (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
       U32.Insts.Leap_kernelStorageStableHash input.views.local = Result.ok 0#usize)
-    (checks : HolderOK input.t input.env input.checks.verdict_known input.checks.native)
+    (checks : HolderOK input.t input.env input.package_verdicts.1 input.package_verdicts.2)
     (base : HolderOK input.t input.env input.base_verdicts.1 input.base_verdicts.2)
     (guard : ∀ W' ev', NativeOK W' ⟨input.checks, ev'⟩ → StoreInv W' Ghost.init input.checks ev')
     (hntI : NameTablesOK input.env) (hnp : header.np.val < 2 ^ 32)
@@ -319,7 +319,7 @@ theorem check_block_nested_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFr
           inp0.env.decls = inputR.env.decls ∧ inp0.env.checking_cache = inputR.env.checking_cache ∧
           inp0.env.names = inputR.env.names ∧ inp0.env.name_map = inputR.env.name_map ∧
           inp0.env.name_keys = inputR.env.name_keys ∧ inp0.env.name_intern = inputR.env.name_intern ∧
-          inp0.t = inputR.t ∧ inp0.checks = inputR.checks ∧
+          inp0.t = inputR.t ∧ inp0.package_verdicts = inputR.package_verdicts ∧
           inductive.generate_inner inp0 (alloc.vec.Vec.deref nst2.inds) (alloc.vec.Vec.deref nst2.ctors)
             (alloc.vec.Vec.deref auxrecnames) = Result.ok (.Ok (generated, recursive, reflexive, res, ilsA), inpA) ∧
           t7.scope = ck5.en.t.scope ∧ ArenaExtends ck5.en.t.u.levels t7.u.levels ∧

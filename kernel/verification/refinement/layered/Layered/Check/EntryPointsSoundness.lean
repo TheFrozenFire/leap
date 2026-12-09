@@ -44,7 +44,7 @@ theorem inductive_declare_entry_sound
     (unpacked : inp.env.name_map.flat = none)
     (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
       U32.Insts.Leap_kernelStorageStableHash inp.views.local = Result.ok 0#usize)
-    (checks : HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native)
+    (checks : HolderOK inp.t inp.env inp.package_verdicts.1 inp.package_verdicts.2)
     (base : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
     (guard : ∀ W' ev', NativeOK W' ⟨inp.checks, ev'⟩ → StoreInv W' Ghost.init inp.checks ev')
     (hSafeBlock : (∀ tyb ∈ block.types.val, tyb.unsafe_ = false) ∧
@@ -72,7 +72,7 @@ theorem inductive_declare_entry_sound
       inp'.context = inp.context ∧
       inp'.generations = inp.generations ∧
       (∀ W' ev', NativeOK W' ⟨inp'.checks, ev'⟩ → StoreInv W' Ghost.init inp'.checks ev') ∧
-      HolderOK inp'.t inp'.env inp'.checks.verdict_known inp'.checks.native ∧
+      HolderOK inp'.t inp'.env inp'.package_verdicts.1 inp'.package_verdicts.2 ∧
       (∀ (rowsFinal : U32 → Option env.Decl),
         ArenaExtends inp.env.names inp'.env.names →
         EnvOK inp'.t inp'.env synthetic.Context.LIVE rowsFinal →
@@ -104,11 +104,11 @@ theorem inductive_declare_entry_sound
          recnames.val.length = header.names.val.length ∧
          (∀ rn ∈ recnames.val, env.Environment.taken input3.env rn = Result.ok false ∧
            rn ∉ header.names.val ∧ ∀ c ∈ ctors.val, c.d.name ≠ rn) ∧
-         input3.t = recorded.t ∧ input3.checks = recorded.checks ∧
+         input3.t = recorded.t ∧ input3.package_verdicts = recorded.package_verdicts ∧
          ArenaExtends input1.env.names input3.env.names ∧
          EnvOK recorded.t input3.env synthetic.Context.LIVE rows ∧
          nbe.Known.new input3.env synthetic.Context.LIVE = Result.ok kn ∧
-         (∃ input1' : parse.Input, input1'.t = recorded.t ∧ input1'.env = input1.env ∧ input1'.checks = recorded.checks ∧
+         (∃ input1' : parse.Input, input1'.t = recorded.t ∧ input1'.env = input1.env ∧ input1'.package_verdicts = recorded.package_verdicts ∧
            inductive.reserved_recursor_names input1' (alloc.vec.Vec.deref header.names) = Result.ok (recnames, input3)) ∧
          (∃ (nst : inductive.Nested) (inp1' inp2_0 : parse.Input),
            inductive.Nested.new input3 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) =
@@ -279,10 +279,10 @@ theorem inductive_declare_entry_sound
                        ArenaExtends inp.env.names inp1.env.names ∧
                        TermArenasExtend out4.t.scope inp1.t.scope ∧
                        ArenaExtends out4.t.u.levels inp1.t.u.levels ∧
-                       (inp1.checks = out4.checks ∧
+                       (inp1.package_verdicts = out4.package_verdicts ∧
                          nbe.Known.new inp1.env synthetic.Context.LIVE = nbe.Known.new inp.env synthetic.Context.LIVE) ∧
                        (∀ W', NativeOK W' ⟨inp1.checks, inp1.env⟩ → StoreInv W' Ghost.init inp1.checks inp1.env) ∧
-                       HolderOK inp1.t inp1.env inp1.checks.verdict_known inp1.checks.native ∧
+                       HolderOK inp1.t inp1.env inp1.package_verdicts.1 inp1.package_verdicts.2 ∧
                        EnvOK inp1.t inp1.env synthetic.Context.LIVE rowsFinal ∧
                        (∀ n, n ∈ blockNames inds.val ctors.val ([]) ∨ n ∈ decls.val.map (·.name) →
                          ∃ d, rowsFinal n = some d ∧
@@ -1182,8 +1182,8 @@ inductive M1EntryStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
               rn ∉ header.names.val ∧ ∀ c ∈ ctors.val, c.d.name ≠ rn) ∧
             EnvOK recorded.t input3.env synthetic.Context.LIVE rows ∧
             nbe.Known.new input3.env synthetic.Context.LIVE = Result.ok knLive0) →
-          input3.t = recorded.t → input3.checks = recorded.checks →
-          (∃ input1' : parse.Input, input1'.t = recorded.t ∧ input1'.env = input1.env ∧ input1'.checks = recorded.checks ∧
+          input3.t = recorded.t → input3.package_verdicts = recorded.package_verdicts →
+          (∃ input1' : parse.Input, input1'.t = recorded.t ∧ input1'.env = input1.env ∧ input1'.package_verdicts = recorded.package_verdicts ∧
             inductive.reserved_recursor_names input1' (alloc.vec.Vec.deref header.names) = Result.ok (recnames, input3)) →
           (∃ (nst : inductive.Nested) (inp1' inp2_0 : parse.Input),
             inductive.Nested.new input3 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) =
@@ -1758,7 +1758,7 @@ theorem quot_type_step {inp inp1 inp' : parse.Input} {decl : env.Decl} {s : Stri
       obtain ⟨-, -, -, hx3⟩ := stepK hEq hnwB hkwB hleB
       rw [hKeys3]
       exact fun i x h => hx3 i x (hxB i x (hxA i x h))
-    have hHold' : HolderOK inp'.t inp'.env inp'.checks.verdict_known inp'.checks.native := by
+    have hHold' : HolderOK inp'.t inp'.env inp'.package_verdicts.1 inp'.package_verdicts.2 := by
       rw [hMap, hVk]
       exact HolderOK.grow hChkInv.2 hxN' hxL' (IndexExtends.of_extends hxK) (IndexExtends.of_extends hxNm)
         (rowsKept_of_rows hE.table hE'ctx.table hSubRows)
@@ -2054,7 +2054,7 @@ theorem quot_member_step {inp inp1 inp' : parse.Input} {dName : U32} {dParams : 
       obtain ⟨-, -, -, hx3⟩ := stepK hEq hnwB hkwB hleB
       rw [hKeys3]
       exact fun i x h => hx3 i x (hxB i x (hxA i x h))
-    have hHold' : HolderOK inp'.t inp'.env inp'.checks.verdict_known inp'.checks.native := by
+    have hHold' : HolderOK inp'.t inp'.env inp'.package_verdicts.1 inp'.package_verdicts.2 := by
       rw [hMap, hVk]
       exact HolderOK.grow hChkInv.2 hxN' hxL' (IndexExtends.of_extends hxK) (IndexExtends.of_extends hxNm)
         (rowsKept_of_rows hE.table hE'ctx.table hSubRows)
@@ -2284,7 +2284,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
           (by rw [hinp']) (by rw [hinp']) (Or.inl ⟨hctxEq, fun h => by rw [hinp'] at h; exact h⟩)
           (fun j hj => Or.inl (by rw [hinp'] at hj; exact hj)) (by rw [hinp']; exact hNoPb)
           (fun s hs hg ctx hl hsg _ => hStoreAuth s hs hg ctx hl hsg) hStores
-        have hHold' : HolderOK inp'.t inp'.env inp'.checks.verdict_known inp'.checks.native := by
+        have hHold' : HolderOK inp'.t inp'.env inp'.package_verdicts.1 inp'.package_verdicts.2 := by
           rw [hinp']
           exact HolderOK.grow hChkInv.2 (ArenaExtends.refl _) (ArenaExtends.refl _) (IndexExtends.of_extends hxK)
             (IndexExtends.of_extends hxNm) (fun m d hd => ⟨d, by rw [hDK.1]; exact hd, RowKept.refl d⟩)
@@ -2390,7 +2390,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
           (by rw [hinp']) (by rw [hinp']) (Or.inl ⟨hctxEq, fun h => by rw [hinp'] at h; exact h⟩)
           (fun j hj => Or.inl (by rw [hinp'] at hj; exact hj)) (by rw [hinp']; exact hNoPb)
           (fun s hs hg ctx hl hsg _ => hStoreAuth s hs hg ctx hl hsg) hStores
-        have hHold' : HolderOK inp'.t inp'.env inp'.checks.verdict_known inp'.checks.native := by
+        have hHold' : HolderOK inp'.t inp'.env inp'.package_verdicts.1 inp'.package_verdicts.2 := by
           rw [hinp']
           exact HolderOK.grow hChkInv.2 (ArenaExtends.refl _) (ArenaExtends.refl _) (IndexExtends.of_extends hxK)
             (IndexExtends.of_extends hxNm) (fun m d hd => ⟨d, by rw [hDK.1]; exact hd, RowKept.refl d⟩)
@@ -2448,7 +2448,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
             rw [hevEq, nativeAuthorizedFrame inp.t inp'.t inp.env ctx rows m hok hlw hcE hxN hxL]; exact hm)
           hStores
       have hC₁ : M1InputCoupled inp' T := by
-        have hHold' : HolderOK inp'.t inp'.env inp'.checks.verdict_known inp'.checks.native := by
+        have hHold' : HolderOK inp'.t inp'.env inp'.package_verdicts.1 inp'.package_verdicts.2 := by
           rw [hinp']
           exact HolderOK.grow hChkInv.2 hxN hxL (IndexExtends.refl _) (IndexExtends.refl _) (rowsKept_refl _)
         refine ⟨rows, hok', hlw', hinst', by rw [hevEq]; exact hnt,
@@ -2501,7 +2501,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
             rw [hevEq, nativeAuthorizedFrame inp.t inp'.t inp.env ctx rows m hok hlw hcE hxN hxL]; exact hm)
           hStores
       have hC₁ : M1InputCoupled inp' T := by
-        have hHold' : HolderOK inp'.t inp'.env inp'.checks.verdict_known inp'.checks.native := by
+        have hHold' : HolderOK inp'.t inp'.env inp'.package_verdicts.1 inp'.package_verdicts.2 := by
           rw [hinp']
           exact HolderOK.grow hChkInv.2 hxN hxL (IndexExtends.refl _) (IndexExtends.refl _) (rowsKept_refl _)
         refine ⟨rows, hok', hlw', hinst', by rw [hevEq]; exact hnt,
@@ -2648,7 +2648,7 @@ theorem M1EntryStep.toDeclStep {p₀ p₁ : parse.Input × M1Target}
             · simp only [List.mem_singleton] at h1; exact Or.inr ⟨by rw [h1], hResetOld⟩)
           (by rw [hinp'Eq, hpbM]; exact hNoPb)
           (fun s hs hg ctx hl hsg _ => hStoreAuth s hs hg ctx hl hsg) hStores
-        have hHold' : HolderOK inpMid.t inpMid.env inp.checks.verdict_known inp.checks.native :=
+        have hHold' : HolderOK inpMid.t inpMid.env inp.package_verdicts.1 inp.package_verdicts.2 :=
           HolderOK.grow hChkInv.2 (by rw [htM]; exact ArenaExtends.refl _) (by rw [htM]; exact ArenaExtends.refl _)
             (by rw [henNK]; exact IndexExtends.refl _) (by rw [henN]; exact IndexExtends.refl _)
             (rowsKept_of_rows hE.table hEM.table hSubRows)
@@ -3022,7 +3022,7 @@ theorem M1EntryTrace.toDeclStream : {p₀ p₁ : parse.Input × M1Target} →
 private theorem input_new_native_empty
     {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
     {inp : parse.Input} (hnew : parse.Input.new threads = Result.ok inp) :
-    inp.checks.native.contents.entries = [] := by
+    inp.package_verdicts.2.contents.entries = [] := by
   unfold parse.Input.new at hnew
   obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
   obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew

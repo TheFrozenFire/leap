@@ -463,7 +463,7 @@ theorem generate_phase5 (hccr : ComputationRulesFrame) {rows2 : U32 → Option e
   rotate_left
   · intro m hm
     rw [hch5] at hm ⊢
-    have h3 : inp3.checks = inpD.checks ∧ inp3.base_verdicts = inpD.base_verdicts := by rw [hinp3]; exact ⟨rfl, rfl⟩
+    have h3 : inp3.package_verdicts = inpD.package_verdicts ∧ inp3.base_verdicts = inpD.base_verdicts := by rw [hinp3]; exact ⟨rfl, rfl⟩
     rw [← h3.1, ← h3.2]
     exact hprov4 m hm
   · rw [hinp5, hinp4, hinp3]
@@ -599,7 +599,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
     (hir : inductive.install_rules checked (alloc.vec.Vec.deref decls) = ok out)
     -- the entry: a fresh capture, its verdict holders and its store at the captured context
     (T : CacheTrack inp inp)
-    (checks : HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native)
+    (checks : HolderOK inp.t inp.env inp.package_verdicts.1 inp.package_verdicts.2)
     (base : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
     (hst : StoreInv (staticWorld inp.t inp.env inp.context inp.context.known) G inp.checks inp.env) :
     ∃ (G1 : Ghost) (Δ1 : Ctx) (ul : Lvl) (pqs : List (U32 × RawTerm)) (ds : List env.Decl)
@@ -747,7 +747,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
     rw [hctx1e]; exact worldOf_static _ _ _ _
   obtain ⟨hsc0, -, -, -, hxLt0⟩ := (terms_param_levels_steps hpl).ok hokI hlwI hinstI
   have hxNt0 : TermArenasExtend inp.t.scope t.scope := by rw [hsc0]; exact ArenaExtends.refl _
-  have checksT : HolderOK t inp.env inp.checks.verdict_known inp.checks.native :=
+  have checksT : HolderOK t inp.env inp.package_verdicts.1 inp.package_verdicts.2 :=
     HolderOK.grow checks hxNt0 hxLt0 (IndexExtends.refl _) (IndexExtends.refl _) (rowsKept_refl _)
   have baseT : HolderOK t inp.env inp.base_verdicts.1 inp.base_verdicts.2 :=
     HolderOK.grow base hxNt0 hxLt0 (IndexExtends.refl _) (IndexExtends.refl _) (rowsKept_refl _)
@@ -762,7 +762,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
   have native1S : NativeOK (staticWorld inp.t inp.env inp.context inp.context.known) ⟨p1.selected, inp.env⟩ := by
     have := VerdictsOK.nativeOK_static (kn := inp.context.known) (reader := inp.env) hval1i
     rw [hctx1e] at this; exact this
-  have nativeOld1S : synthetic.Context.impl.known p1.ctx = ok inp.checks.verdict_known →
+  have nativeOld1S : synthetic.Context.impl.known p1.ctx = ok inp.package_verdicts.1 →
       NativeOK (staticWorld inp.t inp.env inp.context inp.context.known) ⟨inp.checks, inp.env⟩ := by
     intro hk
     unfold synthetic.Context.impl.known at hk
@@ -818,7 +818,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
   have hKO2 := p2.knownOK cache2.1
   obtain ⟨htc2, hevc2, hctxc2, hknc2⟩ := checker_continuing_fields hc2
   have hctxB2 : before2.context = p1.ctx := by rw [hinp1]; exact p1.takenFields.1
-  have hold2 : HolderOK before2.t before2.env before2.checks.verdict_known before2.checks.native := by
+  have hold2 : HolderOK before2.t before2.env before2.package_verdicts.1 before2.package_verdicts.2 := by
     rw [hb2t, hb2c, hvk1, hnat1, hselS0.1, hselS0.2]
     exact HolderOK.grow hhold1 (by rw [hsc0]; exact hxN1) hxLt1 (by rw [hkeys1]; exact IndexExtends.refl _)
       (by rw [hn1]; exact IndexExtends.refl _) (rowsKept_of_rows hEI.table hE1.table hsub1)
@@ -898,7 +898,7 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
   have hKO3 := p3.knownOK cache3.1
   obtain ⟨htc4, hevc4, hctxc4, hknc4⟩ := checker_continuing_fields hc4
   have hctxB3 : before3.context = p2.ctx := by rw [hinp2]; exact p2.takenFields.1
-  have hold3 : HolderOK before3.t before3.env before3.checks.verdict_known before3.checks.native := by
+  have hold3 : HolderOK before3.t before3.env before3.package_verdicts.1 before3.package_verdicts.2 := by
     rw [hb3t, hb3c, hvk3, hnat3, hselS2.1, hselS2.2]
     exact HolderOK.grow hsel2h (by rw [hb2t]; exact hxN3) (by rw [hb2t]; exact hxL3)
       (by rw [hkeys2, hpe2]; exact IndexExtends.refl _) (by rw [hn2, hpe2]; exact IndexExtends.refl _)
@@ -1226,11 +1226,11 @@ theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame
       p4.takenFields.2.2.trans (p3.takenFields.2.2.trans hbase3)
     have f1 : VerdictsFrom p1.selected inp.checks inp.base_verdicts := (package_store_from hsel1).2
     have f2 := (package_store_from p2.selectStore).2
-    have h2c : p2.captured.checks = before2.checks := by rw [sh2]
+    have h2c : p2.captured.package_verdicts = before2.package_verdicts := by rw [sh2]
     have h2b : p2.captured.base_verdicts = before2.base_verdicts := by rw [sh2]
     rw [h2c, h2b, hbase2] at f2
     have f3 := (package_store_from p3.selectStore).2
-    have h3c : p3.captured.checks = before3.checks := by rw [sh3]
+    have h3c : p3.captured.package_verdicts = before3.package_verdicts := by rw [sh3]
     have h3b : p3.captured.base_verdicts = before3.base_verdicts := by rw [sh3]
     rw [h3c, h3b, hbase3] at f3
     have f4 := package_store_from p4.selectStore

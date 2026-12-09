@@ -9,7 +9,7 @@ namespace Layered.Check
 theorem mask_reset_fields {i out : parse.Input}
     (h : parse.transaction.Input.clear_checking_stores_for_mask i = ok out) :
     out = { i with checks := out.checks, context_reset := true } ∧
-    out.checks.native = i.checks.native ∧ out.checks.verdict_known = i.checks.verdict_known ∧
+    out.package_verdicts.2 = i.package_verdicts.2 ∧ out.package_verdicts.1 = i.package_verdicts.1 ∧
     (∀ W ev, NativeOK W ⟨out.checks, ev⟩ → StoreInv W Ghost.init out.checks ev) := by
   unfold parse.transaction.Input.clear_checking_stores_for_mask at h
   obtain ⟨s, hs, h⟩ := bind_eq_ok h

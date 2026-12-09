@@ -248,7 +248,7 @@ theorem views_context_ok {self self' : parse.Input} {ctx : alloc.sync.Arc synthe
     (hNoLoc : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
       U32.Insts.Leap_kernelStorageStableHash self.views.«local» = Result.ok 0#usize)
     (h : parse.views.Input.context self = Result.ok (ctx, self')) :
-    self'.t = self.t ∧ self'.env = self.env ∧ self'.checks = self.checks ∧
+    self'.t = self.t ∧ self'.env = self.env ∧ self'.package_verdicts = self.package_verdicts ∧
     self'.jobs = self.jobs ∧ self'.pending = self.pending ∧ self'.pending_batch = self.pending_batch ∧
     self'.stores = self.stores ∧ self'.views = self.views ∧ self'.transaction = self.transaction ∧
     self'.transaction_failed = self.transaction_failed ∧
@@ -797,7 +797,7 @@ theorem input_install_safe_ok
     ∃ (d1 : env.Decl) (inpMid : parse.Input) (lim : limits.Limits),
       d1.name = d.name ∧ d1.params = d.params ∧ d1.ty = d.ty ∧ d1.kind = d.kind ∧
       d1.unsafe_ = false ∧ d1.«partial» = false ∧
-      inpMid.t = inp.t ∧ inpMid.checks = inp.checks ∧
+      inpMid.t = inp.t ∧ inpMid.package_verdicts = inp.package_verdicts ∧
       inpMid.pending = inp.pending ∧ inpMid.pending_batch = inp.pending_batch ∧
       inpMid.stores = inp.stores ∧ inpMid.views = inp.views ∧
       inpMid.transaction = inp.transaction ∧ inpMid.transaction_failed = inp.transaction_failed ∧
@@ -2736,7 +2736,7 @@ theorem quotient_package_entry_sound {inp inp1 inp' : parse.Input} {decl : env.D
       inp'.stores = inp.stores ∧ inp'.views = inp.views ∧ inp'.transaction = inp.transaction ∧
       inp'.transaction_failed = false ∧ inp'.context = inp.context ∧
       inp'.generations = inp.generations ∧
-      inp1.checks = inp.checks ∧ inp'.checks.native = inp.checks.native ∧ inp'.checks.verdict_known = inp.checks.verdict_known ∧
+      inp1.package_verdicts = inp.package_verdicts ∧ inp'.package_verdicts.2 = inp.package_verdicts.2 ∧ inp'.package_verdicts.1 = inp.package_verdicts.1 ∧
       (∀ W' ev', NativeOK W' ⟨inp'.checks, ev'⟩ → StoreInv W' Ghost.init inp'.checks ev') ∧
       ∀ (g : GenContextC),
         let W := engineWorld ck6.en
@@ -2870,7 +2870,7 @@ theorem quotient_declare_entry_sound {inp inp' : parse.Input}
       inp'.stores = inp.stores ∧ inp'.views = inp.views ∧ inp'.transaction = inp.transaction ∧
       inp'.transaction_failed = false ∧ inp'.context = inp.context ∧
       inp'.generations = inp.generations ∧
-      inp1.checks = inp.checks ∧ inp'.checks.native = inp.checks.native ∧ inp'.checks.verdict_known = inp.checks.verdict_known ∧
+      inp1.package_verdicts = inp.package_verdicts ∧ inp'.package_verdicts.2 = inp.package_verdicts.2 ∧ inp'.package_verdicts.1 = inp.package_verdicts.1 ∧
       (∀ W' ev', NativeOK W' ⟨inp'.checks, ev'⟩ → StoreInv W' Ghost.init inp'.checks ev') ∧
       ∀ (g : GenContextC),
         let W := engineWorld ck6.en

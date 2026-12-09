@@ -63,7 +63,7 @@ theorem storeInv_of_meta_replace
     {ils : alloc.vec.Vec U32} {decls : alloc.vec.Vec env.Decl}
     {ds dsMeta : List env.Decl} {i0 : inductive.Ind} {names : alloc.vec.Vec U32}
     {recursive reflexive : Bool} {res : U32}
-    (hckOut : out.checks = out4.checks)
+    (hckOut : out.package_verdicts = out4.package_verdicts)
     (hst4 : ∀ W', NativeOK W' ⟨out4.checks, out4.env⟩ → StoreInv W' Ghost.init out4.checks out4.env)
     (hds : List.Forall₂ (IndRow i0.params recursive (alloc.vec.Vec.deref names) res) (inds.val.zip ils.val) ds)
     (hMetaRows : List.Forall₂ (MetaRow recursive reflexive 0#usize res) (inds.val.zip ils.val) dsMeta)
@@ -118,7 +118,7 @@ theorem storeInv_of_meta_replace
   have hCls4Eq : classOf ((rows4 n).map declInfo) = .Opaque := by
     let vw0 : nbe.View :=
       ⟨out4.t, out4.checks, alloc.vec.Vec.deref (alloc.vec.Vec.new _),
-        alloc.vec.Vec.deref (alloc.vec.Vec.new _), out4.env, synthetic.Context.LIVE, out4.checks.verdict_known⟩
+        alloc.vec.Vec.deref (alloc.vec.Vec.new _), out4.env, synthetic.Context.LIVE, out4.package_verdicts.1⟩
     exact (view_class_rows_env hE4.table (vw := vw0) rfl (hcls4 vw0 rfl)).symm
   have hNotMeta : ∀ dm ∈ dsMeta, dm.name ≠ n := by
     intro dm hdm heq

@@ -970,7 +970,7 @@ theorem finish_framing
     inp'.transaction_failed = inp.transaction_failed ∧
     inp'.context = inp.context ∧
     inp'.generations = inp.generations ∧
-    inp'.checks = inp.checks ∧
+    inp'.package_verdicts = inp.package_verdicts ∧
     StoreOK inp'.t.u.levels inp'.t.scope ∧
     LevelArenaWF inp'.t.u.levels ∧
     InstOK inp'.t ∧
@@ -1141,7 +1141,7 @@ theorem dispatch_loop_workers_ok {W T1 : Type}
       inp'.env = inp.env ∧ inp'.jobs = inp.jobs ∧ inp'.pending = inp.pending ∧
       inp'.pending_batch = inp.pending_batch ∧ inp'.views = inp.views ∧
       inp'.transaction = inp.transaction ∧ inp'.transaction_failed = inp.transaction_failed ∧
-      inp'.context = inp.context ∧ inp'.generations = inp.generations ∧ inp'.checks = inp.checks ∧
+      inp'.context = inp.context ∧ inp'.generations = inp.generations ∧ inp'.package_verdicts = inp.package_verdicts ∧
       StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
       (∀ k, termCell inp'.t.scope k = termCell tBase.scope k) ∧
       (∀ k, arenaCell inp'.t.scope.«meta» k = arenaCell tBase.scope.«meta» k) ∧
@@ -1267,7 +1267,7 @@ theorem submit_jobs_ok
       inp'.transaction_failed = inp.transaction_failed ∧
       inp'.context = inp.context ∧
       inp'.generations = inp.generations ∧
-      inp'.checks = inp.checks ∧
+      inp'.package_verdicts = inp.package_verdicts ∧
       StoreOK tBase.u.levels tBase.scope ∧ LevelArenaWF tBase.u.levels ∧ InstOK tBase ∧
       tBase.scope.tail.val = [] ∧ tBase.scope.«meta».tail.val = [] ∧ tBase.u.levels.tail.val = [] ∧
       (∀ k, termCell tBase.scope k = termCell inp.t.scope k) ∧
@@ -1346,7 +1346,7 @@ theorem submit_jobs_ok
     have hBranch :
         self1.env = eSnap ∧ self1.jobs = v3 ∧ self1.views = inp.views ∧
         self1.transaction = inp.transaction ∧ self1.transaction_failed = inp.transaction_failed ∧
-        self1.context = inp.context ∧ self1.generations = inp.generations ∧ self1.checks = inp.checks ∧
+        self1.context = inp.context ∧ self1.generations = inp.generations ∧ self1.package_verdicts = inp.package_verdicts ∧
         StoreOK self1.t.u.levels self1.t.scope ∧ LevelArenaWF self1.t.u.levels ∧ InstOK self1.t ∧
         (∀ k, termCell self1.t.scope k = termCell tFrz.scope k) ∧
         (∀ k, arenaCell self1.t.scope.«meta» k = arenaCell tFrz.scope.«meta» k) ∧

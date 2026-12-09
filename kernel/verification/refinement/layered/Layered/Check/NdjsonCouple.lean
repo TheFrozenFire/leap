@@ -27,7 +27,7 @@ namespace Layered.Check
 def CoupleFrame (inp inp' : parse.Input) : Prop :=
   inp'.context = inp.context ∧ inp'.generations = inp.generations ∧ inp'.views.current = inp.views.current ∧
     inp'.views.«local» = inp.views.«local» ∧ inp'.transaction_failed = inp.transaction_failed ∧
-    inp'.pending_batch = inp.pending_batch ∧ inp'.stores = inp.stores ∧ inp'.checks = inp.checks ∧
+    inp'.pending_batch = inp.pending_batch ∧ inp'.stores = inp.stores ∧ inp'.package_verdicts = inp.package_verdicts ∧
     inp'.jobs = inp.jobs
 
 /-- A builder step keeps the M1 coupling: the terms grow, the environment keeps its rows and grows its names,
@@ -328,7 +328,7 @@ theorem coupled_install_unsafe (hbv : BuiltinsValidateFrame) {inp inp' : parse.I
   have hpb : inp'.pending_batch = inp.pending_batch := by rw [heq]; exact hcore.2.2.2.2.2.2.1
   have htf' : inp'.transaction_failed = inp.transaction_failed := by
     rw [heq]; exact hcore.2.2.2.2.2.2.2.2.2.2.1
-  have hchk : inp'.checks = inp.checks := by rw [heq]; exact hcore.2.2.1
+  have hchk : inp'.package_verdicts = inp.package_verdicts := by rw [heq]; exact hcore.2.2.1
   have hxNm : ArenaExtends inp.env.names inp'.env.names := by rw [hnm]; exact ArenaExtends.refl _
   have hE' : EnvOK inp'.t inp'.env inp'.context (Function.update rows d.name (some d1)) := by
     rw [hctx]; exact hE1.grow hxN hlw.mem hlw'.mem hxL
@@ -441,7 +441,7 @@ theorem coupled_mutual_block {inp inp' : parse.Input} {T : M1Target} {hE₀ : En
   have hst : inp'.stores = inp.stores := by rw [hfr]
   have hpb : inp'.pending_batch = inp.pending_batch := by rw [hfr]
   have htf' : inp'.transaction_failed = inp.transaction_failed := by rw [hfr]
-  have hchk : inp'.checks = inp.checks := by rw [hfr]
+  have hchk : inp'.package_verdicts = inp.package_verdicts := by rw [hfr]
   have hxNm : ArenaExtends inp.env.names inp'.env.names := by rw [hnm]; exact ArenaExtends.refl _
   have hxN : TermArenasExtend inp.t.scope inp'.t.scope := by rw [ht]; exact ArenaExtends.refl _
   have hxL : ArenaExtends inp.t.u.levels inp'.t.u.levels := by rw [ht]; exact ArenaExtends.refl _

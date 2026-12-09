@@ -331,7 +331,7 @@ theorem inductive_add_export_metalean_sound
     (unpacked : input.env.name_map.flat = none) (idle : input.views.current = none)
     (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
       U32.Insts.Leap_kernelStorageStableHash input.views.local = Result.ok 0#usize)
-    (checks : HolderOK input.t input.env input.checks.verdict_known input.checks.native)
+    (checks : HolderOK input.t input.env input.package_verdicts.1 input.package_verdicts.2)
     (base : HolderOK input.t input.env input.base_verdicts.1 input.base_verdicts.2)
     (guard : ∀ W' ev', NativeOK W' ⟨input.checks, ev'⟩ → StoreInv W' Ghost.init input.checks ev')
     (hntI : NameTablesOK input.env) (hT : IngestTablesOK input) (hV : VisibleOK input) (hdcI : DepClosed input)
@@ -379,7 +379,7 @@ theorem inductive_add_export_metalean_sound
       recnames.val.length = header.names.val.length ∧
       (∀ rn ∈ recnames.val, env.Environment.taken input3.env rn = Result.ok false ∧ rn ∉ header.names.val ∧
         ∀ c ∈ ctors.val, c.d.name ≠ rn) ∧
-      input3.t = recorded.t ∧ input3.checks = recorded.checks ∧ ArenaExtends input1.env.names input3.env.names ∧
+      input3.t = recorded.t ∧ input3.package_verdicts = recorded.package_verdicts ∧ ArenaExtends input1.env.names input3.env.names ∧
       EnvOK recorded.t input3.env synthetic.Context.LIVE rows ∧
       nbe.Known.new input3.env synthetic.Context.LIVE = Result.ok kn ∧
       CachedContextOK input3 ∧ input3.context_reset = false ∧
@@ -387,12 +387,12 @@ theorem inductive_add_export_metalean_sound
       input3.env.name_map.flat = none ∧ input3.views.current = none ∧
       storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
         U32.Insts.Leap_kernelStorageStableHash input3.views.local = Result.ok 0#usize ∧
-      HolderOK input3.t input3.env input3.checks.verdict_known input3.checks.native ∧
+      HolderOK input3.t input3.env input3.package_verdicts.1 input3.package_verdicts.2 ∧
       HolderOK input3.t input3.env input3.base_verdicts.1 input3.base_verdicts.2 ∧
       NameTablesOK input3.env ∧ (∀ rn ∈ recnames.val, RecGood input3.env rn) ∧
       StoreOK input3.t.u.levels input3.t.scope ∧ LevelArenaWF input3.t.u.levels ∧ InstOK input3.t ∧
       TermArenasExtend input1.t.scope input3.t.scope ∧ ArenaExtends input1.t.u.levels input3.t.u.levels ∧
-      (∃ input1' : parse.Input, input1'.t = recorded.t ∧ input1'.env = input1.env ∧ input1'.checks = recorded.checks ∧
+      (∃ input1' : parse.Input, input1'.t = recorded.t ∧ input1'.env = input1.env ∧ input1'.package_verdicts = recorded.package_verdicts ∧
         inductive.reserved_recursor_names input1' (alloc.vec.Vec.deref header.names) = Result.ok (recnames, input3)) ∧
       inductive.generate_nested input3 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
         (alloc.vec.Vec.deref recnames) (.Export recs) = Result.ok (.Ok (decls, recursive, reflexive, nested, res, ils), out4) ∧
@@ -406,7 +406,7 @@ theorem inductive_add_export_metalean_sound
           inp2 = { input3 with t := inp2.t, checks := inp2.checks } ∧
           TermArenasExtend input3.t.scope inp2.t.scope ∧ ArenaExtends input3.t.u.levels inp2.t.u.levels ∧
           StoreOK inp2.t.u.levels inp2.t.scope ∧ LevelArenaWF inp2.t.u.levels ∧ InstOK inp2.t ∧
-          HolderOK inp2.t input3.env inp2.checks.verdict_known inp2.checks.native ∧
+          HolderOK inp2.t input3.env inp2.package_verdicts.1 inp2.package_verdicts.2 ∧
           ∃ G', StoreInv (staticWorld inp2.t input3.env input3.context input3.context.known) G' inp2.checks
             input3.env ∧
 
@@ -590,9 +590,9 @@ theorem inductive_add_export_metalean_sound
                       StoreOK out.t.u.levels out.t.scope ∧ LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧
                       NameTablesOK out.env ∧
                       TermArenasExtend out4.t.scope out.t.scope ∧ ArenaExtends out4.t.u.levels out.t.u.levels ∧
-                      out.env.names = out4.env.names ∧ out.checks = out4.checks ∧
+                      out.env.names = out4.env.names ∧ out.package_verdicts = out4.package_verdicts ∧
                       (∀ W', NativeOK W' ⟨out.checks, out.env⟩ → StoreInv W' Ghost.init out.checks out.env) ∧
-                      HolderOK out.t out.env out.checks.verdict_known out.checks.native ∧
+                      HolderOK out.t out.env out.package_verdicts.1 out.package_verdicts.2 ∧
                       EnvOK out.t out.env synthetic.Context.LIVE
                         (dsMeta.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
                           (fun n => if n ∈ omittedNames decls.val recs.val then none else
@@ -950,7 +950,7 @@ theorem inductive_add_export_metalean_sound
     simp only [hnom, ↓reduceIte]
     rw [foldl_update_eq_of_forall_ne (·.name) (fun x => x) dsSup _ n hfs']
     exact hkeepO n d hd
-  have hholdF : HolderOK out.t out.env out.checks.verdict_known out.checks.native :=
+  have hholdF : HolderOK out.t out.env out.package_verdicts.1 out.package_verdicts.2 :=
     HolderOK.of_provenance (ev := inp2.env) (s := inp2.checks) (base := inp2.base_verdicts)
       (by rw [he2]; exact hhold2)
       (by

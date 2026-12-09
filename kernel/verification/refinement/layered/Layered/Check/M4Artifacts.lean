@@ -1186,7 +1186,7 @@ theorem input_rollback_extra_fields {inp inp' : parse.Input} {cp : parse.transac
     obtain ⟨self3, hff, h⟩ := bind_eq_ok h
     have hffSpec : self3.root = self2.root ∧ self3.context = self2.context ∧
         self3.context_reset = self2.context_reset ∧ self3.generations = self2.generations ∧
-        self3.stores = self2.stores ∧ self3.checks = self2.checks ∧
+        self3.stores = self2.stores ∧ self3.package_verdicts = self2.package_verdicts ∧
         ∀ f0, self3.fingerprints = f0 → ∀ inp0 : parse.Input, FingerprintsValidFor inp0 f0 := by
       unfold declaration.identical.Input.forget_fingerprints at hff
       obtain ⟨f, hf, hff⟩ := bind_eq_ok hff
@@ -1779,7 +1779,7 @@ theorem m4_views_context_coupled {inp inp' : parse.Input} {ctxArc : alloc.sync.A
     inp'.views = inp.views ∧ inp'.transaction = inp.transaction ∧
     inp'.transaction_failed = inp.transaction_failed ∧
     inp'.pending = inp.pending ∧ inp'.pending_batch = inp.pending_batch ∧
-    inp'.jobs = inp.jobs ∧ inp'.stores = inp.stores ∧ inp'.checks = inp.checks ∧
+    inp'.jobs = inp.jobs ∧ inp'.stores = inp.stores ∧ inp'.package_verdicts = inp.package_verdicts ∧
     inp'.fingerprints = inp.fingerprints ∧
     inp'.context = ctxArc ∧
     inp'.context_reset = false ∧
@@ -1984,7 +1984,7 @@ private theorem finish_extra_fields_any {inp inp' : parse.Input}
     inp'.root = inp.root ∧ inp'.context = inp.context ∧ inp'.context_reset = inp.context_reset ∧
     inp'.generations = inp.generations ∧ inp'.views = inp.views ∧
     inp'.transaction = inp.transaction ∧ inp'.transaction_failed = inp.transaction_failed ∧
-    inp'.checks = inp.checks ∧ inp'.fingerprints = inp.fingerprints ∧
+    inp'.package_verdicts = inp.package_verdicts ∧ inp'.fingerprints = inp.fingerprints ∧
     inp'.jobs = inp.jobs ∧ inp'.pending.val = [] ∧ inp'.pending_batch = none ∧
     inp'.env.decls = inp.env.decls ∧ inp'.env.name_map = inp.env.name_map ∧
     inp'.env.name_intern = inp.env.name_intern ∧ inp'.env.checking_cache = inp.env.checking_cache := by
@@ -2006,7 +2006,7 @@ private theorem finish_extra_fields_any {inp inp' : parse.Input}
   have h1 : self1.root = inp.root ∧ self1.context = inp.context ∧ self1.context_reset = inp.context_reset ∧
       self1.generations = inp.generations ∧ self1.views = inp.views ∧
       self1.transaction = inp.transaction ∧ self1.transaction_failed = true ∧
-      self1.checks = inp.checks ∧ self1.fingerprints = inp.fingerprints ∧
+      self1.package_verdicts = inp.package_verdicts ∧ self1.fingerprints = inp.fingerprints ∧
       self1.jobs = inp.jobs ∧ self1.pending.val = [] ∧ self1.pending_batch = none ∧
       self1.env = inp.env := by
     split at hbr
@@ -2072,7 +2072,7 @@ private theorem submit_jobs_any_preserves (hArc : ArcGetMutLaw)
     inp'.root = inp.root ∧ inp'.context = inp.context ∧ inp'.context_reset = inp.context_reset ∧
     inp'.generations = inp.generations ∧ inp'.views = inp.views ∧
     inp'.transaction = inp.transaction ∧ inp'.transaction_failed = inp.transaction_failed ∧
-    inp'.checks = inp.checks ∧ inp'.fingerprints = inp.fingerprints ∧
+    inp'.package_verdicts = inp.package_verdicts ∧ inp'.fingerprints = inp.fingerprints ∧
     inp'.jobs.val = [] ∧
     StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
     arenaVals inp'.t.scope = arenaVals inp.t.scope ∧
@@ -2092,7 +2092,7 @@ private theorem submit_jobs_any_preserves (hArc : ArcGetMutLaw)
       s'.root = s.root ∧ s'.context = s.context ∧ s'.context_reset = s.context_reset ∧
       s'.generations = s.generations ∧ s'.views = s.views ∧
       s'.transaction = s.transaction ∧ s'.transaction_failed = s.transaction_failed ∧
-      s'.checks = s.checks ∧ s'.fingerprints = s.fingerprints ∧
+      s'.package_verdicts = s.package_verdicts ∧ s'.fingerprints = s.fingerprints ∧
       s'.jobs = s.jobs ∧ s'.pending = s.pending ∧ s'.pending_batch = s.pending_batch ∧
       s'.env = s.env ∧
       StoreOK s'.t.u.levels s'.t.scope ∧ LevelArenaWF s'.t.u.levels ∧ InstOK s'.t ∧
@@ -2107,7 +2107,7 @@ private theorem submit_jobs_any_preserves (hArc : ArcGetMutLaw)
         sb.root = sa.root ∧ sb.context = sa.context ∧ sb.context_reset = sa.context_reset ∧
         sb.generations = sa.generations ∧ sb.views = sa.views ∧
         sb.transaction = sa.transaction ∧ sb.transaction_failed = sa.transaction_failed ∧
-        sb.checks = sa.checks ∧ sb.fingerprints = sa.fingerprints ∧
+        sb.package_verdicts = sa.package_verdicts ∧ sb.fingerprints = sa.fingerprints ∧
         sb.jobs = sa.jobs ∧ sb.pending = sa.pending ∧ sb.pending_batch = sa.pending_batch ∧
         sb.env = sa.env ∧
         StoreOK sb.t.u.levels sb.t.scope ∧ LevelArenaWF sb.t.u.levels ∧ InstOK sb.t ∧
@@ -2148,7 +2148,7 @@ private theorem submit_jobs_any_preserves (hArc : ArcGetMutLaw)
         sOut.root = s0.root ∧ sOut.context = s0.context ∧ sOut.context_reset = s0.context_reset ∧
         sOut.generations = s0.generations ∧ sOut.views = s0.views ∧
         sOut.transaction = s0.transaction ∧ sOut.transaction_failed = s0.transaction_failed ∧
-        sOut.checks = s0.checks ∧ sOut.fingerprints = s0.fingerprints ∧
+        sOut.package_verdicts = s0.package_verdicts ∧ sOut.fingerprints = s0.fingerprints ∧
         sOut.jobs = s0.jobs ∧ sOut.pending = s0.pending ∧ sOut.pending_batch = s0.pending_batch ∧
         sOut.env = s0.env ∧
         StoreOK sOut.t.u.levels sOut.t.scope ∧ LevelArenaWF sOut.t.u.levels ∧ InstOK sOut.t ∧
@@ -2267,7 +2267,7 @@ private theorem submit_jobs_any_preserves (hArc : ArcGetMutLaw)
   have hSelf1 : self1.root = inp.root ∧ self1.context = inp.context ∧ self1.context_reset = inp.context_reset ∧
       self1.generations = inp.generations ∧ self1.views = inp.views ∧
       self1.transaction = inp.transaction ∧ self1.transaction_failed = inp.transaction_failed ∧
-      self1.checks = inp.checks ∧ self1.fingerprints = inp.fingerprints ∧
+      self1.package_verdicts = inp.package_verdicts ∧ self1.fingerprints = inp.fingerprints ∧
       self1.jobs.val = [] ∧ self1.pending = inp.pending ∧ self1.pending_batch = inp.pending_batch ∧
       self1.env = eSnap ∧
       StoreOK self1.t.u.levels self1.t.scope ∧ LevelArenaWF self1.t.u.levels ∧ InstOK self1.t ∧
@@ -2670,7 +2670,7 @@ private theorem submit_any_err_preserves (hArc : ArcGetMutLaw) (hMapErr : MapErr
     (hsub : parse.Input.submit inp sb = Result.ok (r1, self1)) :
     self1.root = inp.root ∧ self1.context = inp.context ∧ self1.context_reset = inp.context_reset ∧
     self1.generations = inp.generations ∧ self1.views = inp.views ∧
-    self1.transaction = inp.transaction ∧ self1.checks = inp.checks ∧
+    self1.transaction = inp.transaction ∧ self1.package_verdicts = inp.package_verdicts ∧
     self1.fingerprints = inp.fingerprints ∧
     StoreOK self1.t.u.levels self1.t.scope ∧ LevelArenaWF self1.t.u.levels ∧ InstOK self1.t ∧
     arenaVals inp.t.scope <+: arenaVals self1.t.scope ∧
@@ -2762,7 +2762,7 @@ theorem m4_flush_err_coupled (hArc : ArcGetMutLaw) (hMapErr : MapErrTermsExtends
       c.transaction_failed = true →
       c.root = inp.root → c.context = inp.context → c.context_reset = inp.context_reset →
       c.generations = inp.generations → c.views = inp.views → c.transaction = inp.transaction →
-      c.checks = inp.checks → c.fingerprints = inp.fingerprints →
+      c.package_verdicts = inp.package_verdicts → c.fingerprints = inp.fingerprints →
       StoreOK c.t.u.levels c.t.scope → LevelArenaWF c.t.u.levels → InstOK c.t →
       arenaVals inp.t.scope <+: arenaVals c.t.scope →
       arenaVals inp.t.scope.«meta» <+: arenaVals c.t.scope.«meta» →
@@ -2923,7 +2923,7 @@ theorem m4_flush_err_coupled (hArc : ArcGetMutLaw) (hMapErr : MapErrTermsExtends
     -- Unfold `and_then` (`r2`, `c`)
     have hCState : c.root = inp.root ∧ c.context = inp.context ∧ c.context_reset = inp.context_reset ∧
         c.generations = inp.generations ∧ c.views = inp.views ∧
-        c.transaction = inp.transaction ∧ c.checks = inp.checks ∧ c.fingerprints = inp.fingerprints ∧
+        c.transaction = inp.transaction ∧ c.package_verdicts = inp.package_verdicts ∧ c.fingerprints = inp.fingerprints ∧
         StoreOK c.t.u.levels c.t.scope ∧ LevelArenaWF c.t.u.levels ∧ InstOK c.t ∧
         arenaVals inp.t.scope <+: arenaVals c.t.scope ∧
         arenaVals inp.t.scope.«meta» <+: arenaVals c.t.scope.«meta» ∧
@@ -3017,7 +3017,7 @@ theorem m4_flush_idle_coupled (hMapErr : MapErrOkLaw)
   obtain ⟨ht, he, hjb', hp', hpb', hv, htx, htf'⟩ := flush_idle hMapErr hMapErrOk hj hp hpb h
   have hExtra : inp'.root = inp.root ∧ inp'.context = inp.context ∧
       inp'.context_reset = inp.context_reset ∧ inp'.generations = inp.generations ∧
-      inp'.stores = inp.stores ∧ inp'.checks = inp.checks ∧ inp'.fingerprints = inp.fingerprints := by
+      inp'.stores = inp.stores ∧ inp'.package_verdicts = inp.package_verdicts ∧ inp'.fingerprints = inp.fingerprints := by
     have hfl := h
     unfold parse.Input.flush at hfl
     obtain ⟨rdy, -, hfl⟩ := bind_eq_ok hfl
@@ -3029,7 +3029,7 @@ theorem m4_flush_idle_coupled (hMapErr : MapErrOkLaw)
       have hFinExtra : ∀ {a b : parse.Input} {r0},
           a.pending.val = [] → a.pending_batch = none → parse.Input.finish a = Result.ok (r0, b) →
           b.root = a.root ∧ b.context = a.context ∧ b.context_reset = a.context_reset ∧
-          b.generations = a.generations ∧ b.stores = a.stores ∧ b.checks = a.checks ∧
+          b.generations = a.generations ∧ b.stores = a.stores ∧ b.package_verdicts = a.package_verdicts ∧
           b.fingerprints = a.fingerprints := by
         intro a b r0 hap hapb hfa
         unfold parse.Input.finish at hfa
@@ -3059,7 +3059,7 @@ theorem m4_flush_idle_coupled (hMapErr : MapErrOkLaw)
         exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
       have hSubExtra : self1.root = inp.root ∧ self1.context = inp.context ∧
           self1.context_reset = inp.context_reset ∧ self1.generations = inp.generations ∧
-          self1.stores = inp.stores ∧ self1.checks = inp.checks ∧
+          self1.stores = inp.stores ∧ self1.package_verdicts = inp.package_verdicts ∧
           self1.fingerprints = inp.fingerprints ∧
           self1.pending.val = [] ∧ self1.pending_batch = none := by
         unfold parse.Input.submit at hsub
@@ -3082,7 +3082,7 @@ theorem m4_flush_idle_coupled (hMapErr : MapErrOkLaw)
       obtain ⟨⟨r2, c⟩, hand, hfl⟩ := bind_eq_ok hfl
       have hCExtra : c.root = self1.root ∧ c.context = self1.context ∧
           c.context_reset = self1.context_reset ∧ c.generations = self1.generations ∧
-          c.stores = self1.stores ∧ c.checks = self1.checks ∧ c.fingerprints = self1.fingerprints := by
+          c.stores = self1.stores ∧ c.package_verdicts = self1.package_verdicts ∧ c.fingerprints = self1.fingerprints := by
         unfold core.result.Result.and_thenTupleErrorDiagnosticTupleflushclosure at hand
         obtain ⟨⟨_, _, _⟩, hinner, hand⟩ := bind_eq_ok hand
         cases r1 with
@@ -4142,7 +4142,7 @@ theorem m4_install_safe_in_view_step (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLa
                 have hFp2Inp : FingerprintsValidFor inp self2.fingerprints := hFp2Self1.mono hFpa1Sym
                 have ht2 : self2.t = inp.t := by rw [hself2Eq]; exact ht1
                 have he2 : self2.env = inp.env := by rw [hself2Eq]; exact he1
-                have hchk2 : self2.checks = inp.checks := by rw [hself2Eq]; exact hchk1
+                have hchk2 : self2.package_verdicts = inp.package_verdicts := by rw [hself2Eq]; exact hchk1
                 have hdef2 : self2.defer_submit = inp.defer_submit := by rw [hself2Eq]; exact hdef1
                 have hjb2 : self2.jobs = inp.jobs := by rw [hself2Eq]; exact hjb1
                 have hpd2 : self2.pending = inp.pending := by rw [hself2Eq]; exact hpd1
@@ -5440,7 +5440,7 @@ theorem m4_checkpoint_coupled (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw)
     m4_flush_idle_coupled hMapErr hMapErrOk hj hp hpb hC hfl
   have hExtraCp : inp'.root = inp1.root ∧ inp'.context = inp1.context ∧
       inp'.context_reset = inp1.context_reset ∧ inp'.generations = inp1.generations ∧
-      inp'.stores = inp1.stores ∧ inp'.checks = inp1.checks ∧ inp'.fingerprints = inp1.fingerprints := by
+      inp'.stores = inp1.stores ∧ inp'.package_verdicts = inp1.package_verdicts ∧ inp'.fingerprints = inp1.fingerprints := by
     have h0 := h
     unfold parse.transaction.Input.checkpoint at h0
     obtain ⟨⟨r0, s1⟩, hfl0, h0⟩ := bind_eq_ok h0
@@ -5793,7 +5793,7 @@ private theorem m4_commit_after_flush_coupled (hArc : ArcGetMutLaw)
   obtain ⟨hC2, ht2, hrt2, hctx2, hgen2, hp2, hpb2, hjb2, htf2, hcur2, hArt2, hpd2, hJ2, hVJ2, hWA2⟩ := hStep2
   have hExtraCm : inp'.root = inp2.root ∧ inp'.context = inp2.context ∧
       inp'.context_reset = inp2.context_reset ∧ inp'.generations = inp2.generations ∧
-      inp'.stores = inp2.stores ∧ inp'.checks = inp2.checks ∧ inp'.fingerprints = inp2.fingerprints := by
+      inp'.stores = inp2.stores ∧ inp'.package_verdicts = inp2.package_verdicts ∧ inp'.fingerprints = inp2.fingerprints := by
     have h0 := h
     unfold parse.transaction.Input.commit_checkpoint at h0
     obtain ⟨r0, -, h0⟩ := bind_eq_ok h0
@@ -5851,7 +5851,7 @@ private theorem m4_commit_after_flush_coupled (hArc : ArcGetMutLaw)
           obtain ⟨s3, hs3, h0⟩ := bind_eq_ok h0
           have h3 : s3.root = s2.root ∧ s3.context = s2.context ∧
               s3.context_reset = s2.context_reset ∧ s3.generations = s2.generations ∧
-              s3.stores = s2.stores ∧ s3.checks = s2.checks ∧ s3.fingerprints = s2.fingerprints := by
+              s3.stores = s2.stores ∧ s3.package_verdicts = s2.package_verdicts ∧ s3.fingerprints = s2.fingerprints := by
             split at hs3
             · unfold parse.Input.clear_dependencies at hs3
               iterate 2 obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3

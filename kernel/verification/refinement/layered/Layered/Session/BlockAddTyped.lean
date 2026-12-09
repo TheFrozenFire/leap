@@ -123,7 +123,7 @@ interned levels separate from it. -/
 theorem check_block_at_header (hArc : ArcGetMutLaw) (vf : VerifierFrame) (hGen : GenerateNestedFrame)
     {inp : parse.Input} {rows R : U32 → Option env.Decl} {k : Nat} (hc : InputCore inp rows k)
     (live : EnvOK inp.t inp.env synthetic.Context.LIVE R) (cache : CachedContextOK inp)
-    (closed : DeclsClosed inp.t inp.env) (checks : HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native)
+    (closed : DeclsClosed inp.t inp.env) (checks : HolderOK inp.t inp.env inp.package_verdicts.1 inp.package_verdicts.2)
     (base : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2) (hrecd : inp.recording_deps = false)
     {s o : parse.Input} {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
     {header : inductive.BlockHeader} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -140,7 +140,7 @@ theorem check_block_at_header (hArc : ArcGetMutLaw) (vf : VerifierFrame) (hGen :
   · exact record_step hArc vf (by rw [he]; exact live.grow hxN hc.levels.mem hlw1.mem hxL) (by rw [hs]; exact cache)
       (by rw [he]; exact closed.of_cells (by rw [hsc]))
       (by
-        rw [he, show s.checks = inp.checks by rw [hs]]
+        rw [he, show s.package_verdicts = inp.package_verdicts by rw [hs]]
         exact HolderOK.grow checks hxN hxL (IndexExtends.refl _) (IndexExtends.refl _) (rowsKept_refl _))
       (by
         rw [he, show s.base_verdicts = inp.base_verdicts by rw [hs]]

@@ -26,7 +26,7 @@ def AddTypedPhys (input out : parse.Input) : Prop :=
     ArenaExtends input.env.names out.env.names ∧ NameTablesOK out.env ∧
     nbe.Known.new out.env synthetic.Context.LIVE = nbe.Known.new input.env synthetic.Context.LIVE ∧
     (∀ W', NativeOK W' ⟨out.checks, out.env⟩ → StoreInv W' Ghost.init out.checks out.env) ∧
-    HolderOK out.t out.env out.checks.verdict_known out.checks.native ∧
+    HolderOK out.t out.env out.package_verdicts.1 out.package_verdicts.2 ∧
     (DepClosed input → DepClosed out ∧ out.recording_deps = input.recording_deps ∧
       (input.recording_deps = false → out.dep_graph.owner = input.dep_graph.owner)) ∧
     ∃ R, EnvOK out.t out.env synthetic.Context.LIVE R
@@ -44,7 +44,7 @@ theorem add_typed_phys_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
     (unpacked : input.env.name_map.flat = none) (idle : input.views.current = none)
     (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
       U32.Insts.Leap_kernelStorageStableHash input.views.local = Result.ok 0#usize)
-    (checks : HolderOK input.t input.env input.checks.verdict_known input.checks.native)
+    (checks : HolderOK input.t input.env input.package_verdicts.1 input.package_verdicts.2)
     (base : HolderOK input.t input.env input.base_verdicts.1 input.base_verdicts.2)
     (guard : ∀ W' ev', NativeOK W' ⟨input.checks, ev'⟩ → StoreInv W' Ghost.init input.checks ev')
     (hntI : NameTablesOK input.env)

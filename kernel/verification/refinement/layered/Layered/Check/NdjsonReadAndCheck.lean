@@ -94,7 +94,7 @@ theorem release_frame {inp inp' : parse.Input} (h : parse.Input.release_ingest_t
       inp'.t = { inp.t with scope := { inp.t.scope with hints := th } } ∧
       inp'.env = { inp.env with name_intern := m } ∧ inp'.context = inp.context ∧
       inp'.generations = inp.generations ∧ inp'.views = inp.views ∧ inp'.transaction_failed = inp.transaction_failed ∧
-      inp'.pending_batch = inp.pending_batch ∧ inp'.stores = inp.stores ∧ inp'.checks = inp.checks ∧
+      inp'.pending_batch = inp.pending_batch ∧ inp'.stores = inp.stores ∧ inp'.package_verdicts = inp.package_verdicts ∧
       inp'.jobs = inp.jobs := by
   unfold parse.Input.release_ingest_tables at h
   simp only [node_memo.NodeMemo.Insts.CoreDefaultDefault.default, bind_ok] at h

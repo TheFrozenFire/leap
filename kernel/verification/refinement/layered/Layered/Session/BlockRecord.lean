@@ -31,7 +31,7 @@ theorem CacheTracked.of_capture {inp out : parse.Input} {ctx : synthetic.Context
 verdict holders the verifier frame reads, and starts a cache track at its capture. -/
 theorem record_step (hArc : ArcGetMutLaw) (vf : VerifierFrame) {U : U32 → Prop} {s o : parse.Input}
     {R : U32 → Option env.Decl} (live : EnvOK s.t s.env synthetic.Context.LIVE R) (cache : CachedContextOK s)
-    (closed : DeclsClosed s.t s.env) (checks : HolderOK s.t s.env s.checks.verdict_known s.checks.native)
+    (closed : DeclsClosed s.t s.env) (checks : HolderOK s.t s.env s.package_verdicts.1 s.package_verdicts.2)
     (base : HolderOK s.t s.env s.base_verdicts.1 s.base_verdicts.2)
     (h : parse.Input.record_package_verdicts s = Result.ok o) :
     StepFrame CachedContextOK CacheTracked U o s := fun rows k hc => by

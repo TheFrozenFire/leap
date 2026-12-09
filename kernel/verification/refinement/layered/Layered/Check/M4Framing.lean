@@ -1644,7 +1644,7 @@ def M4InputCoupled (inp : parse.Input) (T : M4Target) : Prop :=
     PendingBatchOK inp rows ∧
     (inp.transaction_failed = false → ∀ s ∈ inp.stores.val, StorePoolEntryOK inp rows s) ∧
     ((∀ W' ev', NativeOK W' ⟨inp.checks, ev'⟩ → StoreInv W' Ghost.init inp.checks ev') ∧
-      HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native) ∧
+      HolderOK inp.t inp.env inp.package_verdicts.1 inp.package_verdicts.2) ∧
     (∀ job ∈ inp.jobs.val, JobRowOK inp rows job) ∧
     (∀ j1 ∈ inp.jobs.val, ∀ j2 ∈ inp.jobs.val,
       j1.context.generation = j2.context.generation → j1.context = j2.context) ∧
@@ -1968,7 +1968,7 @@ theorem M4InputCoupled.poisoned_of_clean_extend {inp' : parse.Input} {T : M4Targ
     (hFp : FingerprintsValidFor inp' inp'.fingerprints)
     (hPb : PendingBatchOK inp' rows')
     (hChkInv : (∀ W' ev', NativeOK W' ⟨inp'.checks, ev'⟩ → StoreInv W' Ghost.init inp'.checks ev') ∧
-      HolderOK inp'.t inp'.env inp'.checks.verdict_known inp'.checks.native)
+      HolderOK inp'.t inp'.env inp'.package_verdicts.1 inp'.package_verdicts.2)
     (hJobsInv : ∀ job ∈ inp'.jobs.val, JobRowOK inp' rows' job)
     (hJobsUniq : ∀ j1 ∈ inp'.jobs.val, ∀ j2 ∈ inp'.jobs.val,
       j1.context.generation = j2.context.generation → j1.context = j2.context) :
@@ -2010,7 +2010,7 @@ theorem m4_coupled_reframe {inp inp' : parse.Input} {T : M4Target}
     (hfp : FingerprintsValidFor inp inp.fingerprints → FingerprintsValidFor inp' inp'.fingerprints)
     (hpend : inp'.pending = inp.pending)
     (hpb : inp'.pending_batch = inp.pending_batch)
-    (hst : inp'.stores = inp.stores) (hchk : inp'.checks = inp.checks)
+    (hst : inp'.stores = inp.stores) (hchk : inp'.package_verdicts = inp.package_verdicts)
     (hjb : inp'.jobs = inp.jobs) :
     M4InputCoupled inp' T := by
   obtain ⟨rows, ctx, hrt, hok, hlw, hinst, hnt, hEff, hlive, hgenLe, hE, hknOK, hPmc, hVrc, hFp0,
@@ -3102,7 +3102,7 @@ theorem release_checking_memory_coupled_mapped (hArc : ArcGetMutLaw) (hTrim : Pa
       inp.jobs.val = [] ∧
       inp.pending.val = [] ∧
       PoolReleased inp.stores inp'.stores ∧
-      inp'.checks = inp.checks ∧
+      inp'.package_verdicts = inp.package_verdicts ∧
       InputPagesAgree { inp with stores := inp'.stores } inp' ∧
       (FingerprintsValidFor inp inp.fingerprints → FingerprintsValidFor inp' inp'.fingerprints)) := by
   unfold parse.Input.release_checking_memory at h
@@ -3173,7 +3173,7 @@ theorem release_checking_memory_coupled (hArc : ArcGetMutLaw)
       inp.pending.val = [] ∧
       inp' = { inp with stores := inp'.stores } ∧
       PoolReleased inp.stores inp'.stores ∧
-      inp'.checks = inp.checks ∧
+      inp'.package_verdicts = inp.package_verdicts ∧
       (M4InputCoupled inp T → M4InputCoupled inp' T) ∧
       (M1InputCoupled inp T.base → M1InputCoupled inp' T.base) ∧
       (∀ {hE : EnvWF T.base.E},
@@ -3338,7 +3338,7 @@ theorem name_native_module_coupled {inp inp' : parse.Input} {module : U32} {nm :
     inp'.views.identities = inp.views.identities ∧
     inp'.transaction = inp.transaction ∧ inp'.transaction_failed = inp.transaction_failed ∧
     inp'.pending_batch = inp.pending_batch ∧ inp'.stores = inp.stores ∧
-    inp'.checks = inp.checks ∧ inp'.jobs = inp.jobs ∧ inp'.fingerprints = inp.fingerprints ∧
+    inp'.package_verdicts = inp.package_verdicts ∧ inp'.jobs = inp.jobs ∧ inp'.fingerprints = inp.fingerprints ∧
     (M4InputCoupled inp T → M4InputCoupled inp' T) ∧
     (M1InputCoupled inp T.base → M1InputCoupled inp' T.base) ∧
     (∀ {hE : EnvWF T.base.E},
@@ -3360,7 +3360,7 @@ theorem name_native_module_coupled {inp inp' : parse.Input} {module : U32} {nm :
       inp'.views.identities = inp.views.identities ∧
       inp'.transaction = inp.transaction ∧ inp'.transaction_failed = inp.transaction_failed ∧
       inp'.pending = inp.pending ∧ inp'.pending_batch = inp.pending_batch ∧
-      inp'.stores = inp.stores ∧ inp'.checks = inp.checks ∧ inp'.jobs = inp.jobs ∧
+      inp'.stores = inp.stores ∧ inp'.package_verdicts = inp.package_verdicts ∧ inp'.jobs = inp.jobs ∧
       inp'.fingerprints = inp.fingerprints := by
     unfold parse.views.Input.name_native_module at h
     unwind h
@@ -3737,7 +3737,7 @@ private theorem m4_coupled_of_name_intern {inp inp' : parse.Input} {T : M4Target
     (hid : inp'.views.identities = inp.views.identities)
     (hpend : inp'.pending = inp.pending)
     (hpb : inp'.pending_batch = inp.pending_batch)
-    (hst : inp'.stores = inp.stores) (hchk : inp'.checks = inp.checks)
+    (hst : inp'.stores = inp.stores) (hchk : inp'.package_verdicts = inp.package_verdicts)
     (hjb : inp'.jobs = inp.jobs) (hfp : inp'.fingerprints = inp.fingerprints) :
     M4InputCoupled inp' T ∧
     (∀ {hE₀ : EnvWF T.base.E},

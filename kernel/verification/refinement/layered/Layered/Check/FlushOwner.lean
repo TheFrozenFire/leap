@@ -18,7 +18,7 @@ structure FlushOwnerFrame (a b : parse.Input) (rows : U32 → Option env.Decl) (
   transaction : b.transaction = a.transaction
   context : b.context = a.context
   generations : b.generations = a.generations
-  checks : b.checks = a.checks
+  checks : b.package_verdicts = a.package_verdicts
   store : StoreOK b.t.u.levels b.t.scope
   levelsWF : LevelArenaWF b.t.u.levels
   inst : InstOK b.t

@@ -1414,7 +1414,7 @@ theorem install_rules_ok {t : term.Terms} {ctx : synthetic.Context} {inp inp' : 
     inp'.t = inp.t ∧ inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
       inp'.env.name_keys = inp.env.name_keys ∧ inp'.env.name_intern = inp.env.name_intern ∧
       (∃ fresh, nbe.Store.Insts.CoreDefaultDefault.default = ok fresh ∧
-        inp'.checks = { fresh with native := inp.checks.native, verdict_known := inp.checks.verdict_known }) ∧
+        inp'.checks = { fresh with native := inp.package_verdicts.2, verdict_known := inp.package_verdicts.1 }) ∧
       (∀ W ev, NativeOK W ⟨inp'.checks, ev⟩ → StoreInv W Ghost.init inp'.checks ev) ∧
       EnvOK t inp'.env ctx (recs.val.foldl (fun r d => Function.update r d.name (some d)) rows) ∧
       inp' = { inp with env := inp'.env, checks := inp'.checks } := by
@@ -1426,7 +1426,7 @@ theorem install_rules_ok {t : term.Terms} {ctx : synthetic.Context} {inp inp' : 
   obtain ⟨st, hst, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
   obtain ⟨hres, hn, hm, hk, hi, hE2⟩ := install_rules_loop_ok _ inp inp1 hloop rows hE (by simpa [sliceRest] using hrows)
-  have hchecks : inp1.checks = inp.checks := by rw [hres]
+  have hchecks : inp1.package_verdicts = inp.package_verdicts := by rw [hres]
   rw [hchecks] at hst
   obtain ⟨fields, guarded⟩ := reset_keeping_verdicts_spec hst
   exact ⟨by rw [hres], hn, hm, hk, hi, fields, guarded, by simpa [sliceRest] using hE2, by rw [hres]⟩

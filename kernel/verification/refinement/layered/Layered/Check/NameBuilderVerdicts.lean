@@ -11,7 +11,7 @@ open Layered.Nbe Layered.Nbe.Physical
 namespace Layered.Check
 
 theorem input_new_holders {threads inp} (run : parse.Input.new threads = Result.ok inp) :
-    HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native ∧
+    HolderOK inp.t inp.env inp.package_verdicts.1 inp.package_verdicts.2 ∧
     ∀ s ∈ inp.stores.val, HolderOK inp.t inp.env s.verdict_known s.native := by
   unfold parse.Input.new at run
   iterate 6 obtain ⟨_, _, run⟩ := bind_eq_ok run

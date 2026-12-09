@@ -20,7 +20,7 @@ structure PackageCapture (entry : parse.Input) where
 /-- The selected map is justified at this checker, including a generation change between stages. -/
 theorem PackageCapture.checker_native {entry : parse.Input} (p : PackageCapture entry) {ck : check.Checker}
     (cache : KnownResolutions entry.env entry.context entry.context.known)
-    (checks : HolderOK entry.t entry.env entry.checks.verdict_known entry.checks.native)
+    (checks : HolderOK entry.t entry.env entry.package_verdicts.1 entry.package_verdicts.2)
     (base : HolderOK entry.t entry.env entry.base_verdicts.1 entry.base_verdicts.2)
     (ht : ck.en.t = p.taken.t) (he : ck.en.env = p.taken.env) (hc : ck.en.context = p.ctx) :
     VerdictsOK ck.en.t ck.en.env ck.en.context p.selected.native ∧
@@ -28,7 +28,7 @@ theorem PackageCapture.checker_native {entry : parse.Input} (p : PackageCapture 
   obtain ⟨shape, _, known, _⟩ := input_context_fields cache p.capture
   have ht0 : p.captured.t = entry.t := by rw [shape]
   have he0 : p.captured.env = entry.env := by rw [shape]
-  have hs0 : p.captured.checks = entry.checks := by rw [shape]
+  have hs0 : p.captured.package_verdicts = entry.package_verdicts := by rw [shape]
   have hb0 : p.captured.base_verdicts = entry.base_verdicts := by rw [shape]
   obtain ⟨_, _, _, take, _, _, _, valid, _⟩ := package_store_frame known
     (by simpa only [ht0, he0, hs0] using checks) (by simpa only [ht0, he0, hb0] using base) p.selectStore
@@ -38,7 +38,7 @@ theorem PackageCapture.checker_native {entry : parse.Input} (p : PackageCapture 
 
 /-- The terms, environment and checks of a stage capture are those of its entry. -/
 theorem PackageCapture.fields {entry : parse.Input} (p : PackageCapture entry) :
-    p.taken.t = entry.t ∧ p.taken.env = entry.env ∧ p.captured.checks = entry.checks := by
+    p.taken.t = entry.t ∧ p.taken.env = entry.env ∧ p.captured.package_verdicts = entry.package_verdicts := by
   obtain ⟨shape, -⟩ := input_context_progress p.capture
   obtain ⟨_, _, _, htk, _⟩ := package_store_fields p.selectStore
   rw [htk, shape]

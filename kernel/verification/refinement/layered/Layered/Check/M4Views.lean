@@ -1669,7 +1669,7 @@ theorem enter_module_view_coupled (hArc : ArcGetMutLaw)
     inp'.fingerprints = inp.fingerprints ∧
     inp'.root_view = inp.root_view ∧
     (partial_axioms.val = [] →
-      inp'.env = inp.env ∧ inp'.stores = inp.stores ∧ inp'.checks = inp.checks ∧
+      inp'.env = inp.env ∧ inp'.stores = inp.stores ∧ inp'.package_verdicts = inp.package_verdicts ∧
       inp'.context_reset = inp.context_reset ∧
       inp'.views.partial_definitions.val = inp.views.partial_definitions.val) ∧
     (∀ e, r = .Err e → inp'.views.current = inp.views.current ∧ inp'.views.«local» = inp.views.«local») ∧

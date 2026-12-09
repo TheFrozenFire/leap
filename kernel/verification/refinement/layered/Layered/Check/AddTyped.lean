@@ -555,7 +555,7 @@ theorem add_typed_block_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option e
   obtain ⟨hsc, hok1, hlw1, hinst1, hxL⟩ := (terms_param_levels_steps hpl).ok hokI hlwI hinstI
   have hxN : TermArenasExtend input.t.scope input1.t.scope := by rw [hsc]; exact ArenaExtends.refl _
   have hev : input1.env = input.env := by rw [hinp1]
-  have hck : input1.checks = input.checks := by rw [hinp1]
+  have hck : input1.package_verdicts = input.package_verdicts := by rw [hinp1]
   have hE1 : EnvOK input1.t input.env synthetic.Context.LIVE rows := hEI.grow hxN hlwI.mem hlw1.mem hxL
   refine ⟨inds, ctorsO, header, input1, hcb, hindsB, hctorsB, by simpa [vec_deref_val] using hnames, ?_, hinp1, hxN, hxL, hok1,
     hlw1, hinst1, by rw [hev]; exact hE1, by rw [hev]; exact hKI,
