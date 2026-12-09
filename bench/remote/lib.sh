@@ -858,7 +858,7 @@ lease() {
       fi
       # A VM serving ROLE besides its own role (a validation xlarge serving worker-xl jobs) is kept for its own role's
       # priority leases while one waits.
-      if [ "$(awk -v id="$id" '$1 == id {print $2; exit}' "$R/pool.tsv")" != "$role" ] && [[ $id != host-* ]] &&
+      if [ "$(awk -v id="$id" '$1 == id {print $2; exit}' "$R/pool.tsv")" != "$role" ] &&
         priority_waiting "$(awk -v id="$id" '$1 == id {print $2; exit}' "$R/pool.tsv")"; then
         continue
       fi
