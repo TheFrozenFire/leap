@@ -813,4 +813,108 @@ theorem installed_run (hprov : P.Provenance) {ι : IndSig} {η : Head P.ζ (.ind
 
 end InstalledTemplate
 
+/-! ### 5. The family map of a nested group -/
+
+section FamilyMapSec
+
+open Leap.SessionTheory (univCopy)
+
+variable {P}
+
+theorem installed_dims {ι : IndSig} {η : Head P.ζ (.inductive ι)} (i : Installed P η) :
+    ι.nsorts = i.b.types.length ∧ ι.nnested = i.syn.registry.length := by
+  rcases i with ⟨P₀, b, syn, rs, bev, ext, rfl, layout, rows_sub, rfl, roles⟩
+  exact ⟨rfl, rfl⟩
+
+variable (P)
+
+/-- The sibling list of an entry's group carries the sort coordinates of the entry's container. -/
+theorem group_sib_coords (hprov : P.Provenance) (gp : GroupPartition P.rows syn.registry)
+    (a : Fin syn.registry.length) :
+    ∃ hlen : (gp.groupSibs (gp.groupOf a)).length = (bev.entry a).J.nsorts,
+      ∀ j : Fin (bev.entry a).J.nsorts,
+        P.ρ.coord ((gp.groupSibs (gp.groupOf a))[j.val]'(by rw [hlen]; exact j.isLt)) =
+          some (.ind (bev.entry a).η j) := by
+  obtain ⟨row, hrow, hnm, _, _, np, ni, cs, rec, refl, res, idx, hk, _, _⟩ := gp.entriesOK a
+  have hcoord : P.ρ.coord row.name = some (.ind (bev.entry a).η (bev.entry a).sort) := by
+    rw [hnm]; exact (bev.reads.2.2.2.2.2.1 a).1
+  obtain ⟨rc, _, _, _, hrc, _, _, _, _, _, hform, _, _, _⟩ := P.denotes.reads row hrow
+  obtain ⟨ι', η', s', dec, hrcEq, hdec, _⟩ := hform _ _ _ _ _ _ _ _ _ hk
+  rw [hcoord, hrcEq] at hrc
+  cases hrc
+  obtain ⟨i⟩ := Pred.installed_of_indDecor hprov hdec
+  exact i.sibling_coords hrow hk hcoord
+
+/-- What the zero check gives for the group of entry `a`, over the installing step `i` of its
+container. -/
+structure FamilyMap (gp : GroupPartition P.rows syn.registry) (pos : Fin gp.ngroups → Nat)
+    (a : Fin syn.registry.length) (i : Installed P (bev.entry a).η) where
+  famAux : Fin i.syn.registry.length → Fin syn.registry.length
+  key : ∀ τ : Fin i.syn.registry.length,
+    let tk := (i.syn.registry[τ]).key
+    let ek := (syn.registry[famAux τ]).key
+    let ka := (syn.registry[a]).key
+    ek.containerOcc = tk.containerOcc ∧ ek.containerSort = tk.containerSort ∧
+    (∃ ls', tk.rawLevels.mapM (fun u => (univCopy i.syn.universes ka.rawLevels u).map (·.1)) = some ls' ∧
+      ek.rawLevels = ls') ∧
+    (∃ ps', tk.abstractedParams.mapM (fun q =>
+        (DExpr.copyLevels i.syn.universes ka.rawLevels q).map (DExpr.instTerms ka.abstractedParams 0)) =
+          some ps' ∧
+      ek.abstractedParams = ps')
+  ordered : ∀ (mem : Fin (gp.groupSibs (gp.groupOf a)).length ⊕ Fin i.syn.registry.length)
+    (e : Fin syn.registry.length),
+    (match mem with
+     | .inl s => gp.groupOf e = gp.groupOf a ∧ (syn.registry[e]).key.containerSort = s.val
+     | .inr τ => e = famAux τ) →
+    let tIdx := match mem with
+      | .inl s => s.val | .inr τ => (gp.groupSibs (gp.groupOf a)).length + τ.val
+    ∀ (c : Nat) (tCt bCt : DExpr SessionHead),
+      (i.syn.outss[tIdx]?.bind (·[c]?)) = some tCt →
+      (syn.outss[b.types.length + e.val]?.bind (·[c]?)) = some bCt →
+      ∀ (k : Nat) (tDom bDom : DExpr SessionHead),
+        DExpr.piDomainAt tCt k = some tDom → DExpr.piDomainAt bCt k = some bDom →
+        ∀ a' : Fin syn.registry.length,
+          DExpr.MentionsOutsidePeeledHead (matchedHead P b syn gp (gp.groupOf a) famAux tDom bDom)
+            (.priv a'.val) bDom →
+          pos (gp.groupOf a') < pos (gp.groupOf a)
+
+/-- When the block's level can vanish and some container is nested, the zero check gives one
+partition, ranks, and a family map for every entry over the installing step of its container. -/
+theorem familyMap_of_layout (hprov : P.Provenance) {rs : List Row}
+    (hlay : BlockLayoutPos P.rows b syn rs)
+    (hzero : ∃ φ, syn.resultLevel.eval φ = 0)
+    (hnest : ∃ a : Fin syn.registry.length, 0 < (bev.entry a).J.nnested) :
+    ∃ (gp : GroupPartition P.rows syn.registry) (pos : Fin gp.ngroups → Nat),
+      ∀ (a : Fin syn.registry.length) (i : Installed P (bev.entry a).η),
+        Nonempty (FamilyMap P b syn bev gp pos a i) := by
+  obtain ⟨gp, pos, hz⟩ := hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+  obtain ⟨a₀, ha₀⟩ := hnest
+  have htrig : syn.registry ≠ [] ∧ (∃ φ, syn.resultLevel.eval φ = 0) ∧ ∃ g, gp.groupNested g > 0 := by
+    refine ⟨List.ne_nil_of_length_pos (Nat.lt_of_le_of_lt (Nat.zero_le _) a₀.isLt), hzero,
+      gp.groupOf a₀, ?_⟩
+    rw [(group_of_entry P b syn bev hprov gp a₀).2.1]; exact ha₀
+  refine ⟨gp, pos, fun a i => ?_⟩
+  obtain ⟨tC, tS, tO, tR, tP, tL, hlen, hpin, hcat, hrun, famAux, hkey, hord⟩ := hz htrig (gp.groupOf a)
+  obtain ⟨hslen, hsco⟩ := group_sib_coords P b syn bev hprov gp a
+  have hsibs := installed_sibs i hslen hsco
+  obtain ⟨rfl, rfl, rfl⟩ := installed_template i hsibs hlen hpin
+  have hnst : gp.groupNested (gp.groupOf a) = i.syn.registry.length := by
+    rw [(group_of_entry P b syn bev hprov gp a).2.1, (installed_dims i).2]
+  obtain ⟨rfl, rfl⟩ := installed_run hprov i hsibs hcat hnst hrun
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hlv, hpr⟩ := gp.entriesOK a
+  refine ⟨⟨famAux, fun τ => ?_, fun mem => ?_⟩⟩
+  · have hk := hkey τ
+    simp only at hk ⊢
+    rw [hlv, hpr]
+    exact hk
+  · rcases mem with s | τ
+    · intro e hm _ c tCt bCt h1 h2 k tDom bDom h3 h4 a' hment
+      exact hord (.inl s) e hm c tCt bCt h1 h2 k tDom bDom h3 h4 a'
+        (by unfold matchedHead at hment; exact hment)
+    · intro e hm _ c tCt bCt h1 h2 k tDom bDom h3 h4 a' hment
+      exact hord (.inr τ) e hm c tCt bCt h1 h2 k tDom bDom h3 h4 a'
+        (by unfold matchedHead at hment; exact hment)
+
+end FamilyMapSec
+
 end Model
