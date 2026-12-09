@@ -389,7 +389,7 @@ impl Meta {
                     }
                     out.push(m);
                 }
-                let t = self.mvars[m as usize].ty;
+                let t = self.mvar_ty(m);
                 let t = self.instantiate_mvars(t);
                 self.collect_mvars_go(t, out, seen);
             }

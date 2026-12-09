@@ -294,8 +294,9 @@ impl Meta {
                     self.ser_key(v, toks, vars, lvars, extra)?;
                 }
             } else {
+                let ty = self.mvar_ty(i);
                 let d = &self.mvars[i as usize];
-                let (ty, kind, depth) = (d.ty, d.kind, d.depth);
+                let (kind, depth) = (d.kind, d.depth);
                 let ty = self.instantiate_mvars(ty);
                 toks.push(kind as u32);
                 toks.push(self.depth.saturating_sub(depth));
