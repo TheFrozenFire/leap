@@ -435,8 +435,8 @@ theorem write_extra_ext_count (hs : SinkFollows wi si abs) {inp : parse.Input}
     rcases s2 with out2 | p
     · cases Result.ok_injective h
       cases u
-      have hslen := base_section_len hl (by rw [sec_EXTRA_val]; decide) (by rw [sec_EXTRA_val]; decide) hs1
-      have hst0 := base_records hl (by rw [sec_EXTRA_val]; decide) (by rw [sec_EXTRA_val]; decide) hstart
+      have hslen := base_section_len hl (by rw [sec_EXTRA_val] <;> decide) (by rw [sec_EXTRA_val] <;> decide) hs1
+      have hst0 := base_records hl (by rw [sec_EXTRA_val] <;> decide) (by rw [sec_EXTRA_val] <;> decide) hstart
       rw [sec_EXTRA_val] at hslen hst0
       unfold scope_backend.Storage.extra_len at hn
       have hnv := Leap.Refinement.Terms.arena_len_of_bounded hb hn
@@ -483,8 +483,8 @@ theorem write_level_args_ext_count (hs : SinkFollows wi si abs) {inp : parse.Inp
     rcases s2 with out2 | p
     · cases Result.ok_injective h
       cases u
-      have hslen := base_section_len hl (by rw [sec_LEVEL_ARGS_val]; decide) (by rw [sec_LEVEL_ARGS_val]; decide) hs1
-      have hst0 := base_records hl (by rw [sec_LEVEL_ARGS_val]; decide) (by rw [sec_LEVEL_ARGS_val]; decide) hstart
+      have hslen := base_section_len hl (by rw [sec_LEVEL_ARGS_val] <;> decide) (by rw [sec_LEVEL_ARGS_val] <;> decide) hs1
+      have hst0 := base_records hl (by rw [sec_LEVEL_ARGS_val] <;> decide) (by rw [sec_LEVEL_ARGS_val] <;> decide) hstart
       rw [sec_LEVEL_ARGS_val] at hslen hst0
       unfold scope_backend.Storage.level_args_len at hn
       have hnv := Leap.Refinement.Terms.arena_len_of_bounded hb hn
@@ -531,8 +531,8 @@ theorem write_wide_masks_ext_count (hs : SinkFollows wi si abs) {inp : parse.Inp
     rcases s2 with out2 | p
     · cases Result.ok_injective h
       cases u
-      have hslen := base_section_len hl (by rw [sec_WIDE_MASKS_val]; decide) (by rw [sec_WIDE_MASKS_val]; decide) hs1
-      have hst0 := base_records hl (by rw [sec_WIDE_MASKS_val]; decide) (by rw [sec_WIDE_MASKS_val]; decide) hstart
+      have hslen := base_section_len hl (by rw [sec_WIDE_MASKS_val] <;> decide) (by rw [sec_WIDE_MASKS_val] <;> decide) hs1
+      have hst0 := base_records hl (by rw [sec_WIDE_MASKS_val] <;> decide) (by rw [sec_WIDE_MASKS_val] <;> decide) hstart
       rw [sec_WIDE_MASKS_val] at hslen hst0
       unfold scope_backend.Storage.wide_masks_len at hn
       have hnv := Leap.Refinement.Terms.arena_len_of_bounded hb hn
@@ -579,8 +579,8 @@ theorem write_nats_ext_count (hs : SinkFollows wi si abs) {inp : parse.Input}
     rcases s2 with ⟨out2, pool2⟩ | p
     · cases Result.ok_injective h
       cases u
-      have hslen := base_section_len hl (by rw [sec_NATS_val]; decide) (by rw [sec_NATS_val]; decide) hs1
-      have hst0 := base_records hl (by rw [sec_NATS_val]; decide) (by rw [sec_NATS_val]; decide) hstart
+      have hslen := base_section_len hl (by rw [sec_NATS_val] <;> decide) (by rw [sec_NATS_val] <;> decide) hs1
+      have hst0 := base_records hl (by rw [sec_NATS_val] <;> decide) (by rw [sec_NATS_val] <;> decide) hstart
       rw [sec_NATS_val] at hslen hst0
       unfold scope_backend.Storage.nats_len at hn
       have hnv := Leap.Refinement.Terms.arena_len_of_bounded hb hn
@@ -627,8 +627,8 @@ theorem write_strs_ext_count (hs : SinkFollows wi si abs) {inp : parse.Input}
     rcases s2 with ⟨out2, pool2⟩ | p
     · cases Result.ok_injective h
       cases u
-      have hslen := base_section_len hl (by rw [sec_STRS_val]; decide) (by rw [sec_STRS_val]; decide) hs1
-      have hst0 := base_records hl (by rw [sec_STRS_val]; decide) (by rw [sec_STRS_val]; decide) hstart
+      have hslen := base_section_len hl (by rw [sec_STRS_val] <;> decide) (by rw [sec_STRS_val] <;> decide) hs1
+      have hst0 := base_records hl (by rw [sec_STRS_val] <;> decide) (by rw [sec_STRS_val] <;> decide) hstart
       rw [sec_STRS_val] at hslen hst0
       unfold scope_backend.Storage.strs_len at hn
       have hnv := Leap.Refinement.Terms.arena_len_of_bounded hb hn
@@ -642,5 +642,129 @@ theorem write_strs_ext_count (hs : SinkFollows wi si abs) {inp : parse.Input}
       omega
     · cases Result.ok_injective h
       exact absurd rfl (write_strs_loop_frame hs _ _ _ _ hs2)
+
+/-- The words `Image::u32s` returns of a loaded base image: `count × width / 4` of them. -/
+theorem base_u32s_len {all : Slice U8} {d : Directory} {img : alloc.sync.Arc flat.Image}
+    (hl : Loaded all d img) {id : Usize} (h1 : 1 ≤ id.val) (h20 : id.val ≤ sectionCount)
+    (hw4 : widths.getD (id.val - 1) 0 % 4 = 0) {ws : Slice U32}
+    (h : flat.Image.u32s img id = Result.ok ws) :
+    ws.val.length = d.countOf id.val * widths.getD (id.val - 1) 0 / 4 := by
+  obtain ⟨mapped, f, hobs, hd, himg⟩ := hl
+  have hsp := u32s_spec mapped all hobs hd himg id h1 h20 (section_aligned d id.val hw4)
+  rw [h, WP.spec_ok] at hsp
+  rw [hsp.1]
+  simp only [Directory.lo, Directory.hi, Directory.rangeOf, Nat.add_sub_cancel_left]
+
+/-- The base directory of a loaded image passes the loader's checks. -/
+theorem base_dirChecks {all : Slice U8} {d : Directory} {img : alloc.sync.Arc flat.Image}
+    (hl : Loaded all d img) : DirChecks d (bytesOf all) := by
+  obtain ⟨-, f, -, hd, -⟩ := hl
+  exact dirChecks_of_loadDirectory hd
+
+/-- `write_packed_nodes`' first loop, re-deriving the base's canonical free names, returns its input
+unchanged. -/
+theorem write_packed_nodes_loop0_input {inp : parse.Input} {out : flat.writer.Writer W}
+    {img : alloc.sync.Arc flat.Image} {fb : alloc.vec.Vec U32} {sl : Slice U32} {im : flat.Image}
+    {i1 i2 i3 : Usize} :
+    ∀ (iter : core.slice.iter.ChunksExact U32) (fn : alloc.vec.Vec U32)
+      (r : parse.Input × alloc.vec.Vec U32),
+      snapshot.encode.write_packed_nodes_loop0 iter out inp img fn fb sl im i1 i2 i3 = Result.ok r →
+      r.1 = inp := by
+  partial_induct snapshot.encode.write_packed_nodes_loop0
+  intro f ih iter fn r h
+  obtain ⟨⟨o, iter1⟩, -, h⟩ := bind_eq_ok h
+  cases o with
+  | none => cases Result.ok_injective h; rfl
+  | some pair =>
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨b, -, h⟩ := bind_eq_ok h
+    split at h
+    · obtain ⟨fn1, -, h⟩ := bind_eq_ok h
+      exact ih _ _ _ h
+    · exact ih _ _ _ h
+
+/-- `write_packed_nodes` extending a loaded base image: the base nodes, then sixteen bytes per node
+past them, so sixteen bytes per node in all; the free bounds are the base's and at most one pair per
+node past them, so at most one pair per node. -/
+theorem write_packed_nodes_ext_count (hs : SinkFollows wi si abs) {inp : parse.Input}
+    {img : alloc.sync.Arc flat.Image} {all : Slice U8} {d : Directory} (hl : Loaded all d img)
+    (hb : arenaLen inp.t.scope.packed ≤ Usize.max)
+    (hle : d.countOf PACKED_NODES ≤ arenaLen inp.t.scope.packed)
+    {out out' : flat.writer.Writer W} {free : alloc.vec.Vec U32 × alloc.vec.Vec U32}
+    {done : List (List U8)} {cur : List U8} (hx : WriterAt abs out done cur)
+    (h : snapshot.encode.write_packed_nodes wi si out inp (some img) = Result.ok (.Ok free, out')) :
+    ∃ st n done' cur' b, term.Terms.Insts.CoreOpsDerefDerefStorage.deref inp.t = Result.ok st ∧
+      scope_backend.Storage.node_len st = Result.ok n ∧ WriterAt abs out' done' cur' ∧
+      (∀ j, j ≠ flat.PACKED_NODES.val - 1 → secView done' cur' j = secView done cur j) ∧
+      (secView done' cur' (flat.PACKED_NODES.val - 1)).length =
+        (secView done cur (flat.PACKED_NODES.val - 1)).length + 16 * n.val ∧
+      free.2.val.length = 2 * b ∧ b ≤ n.val := by
+  have hFB : d.countOf FREE_BOUNDS ≤ d.countOf PACKED_NODES := by
+    have hc := (base_dirChecks hl).1
+    unfold countsOK at hc
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+    omega
+  unfold snapshot.encode.write_packed_nodes at h
+  obtain ⟨st0, hA, h⟩ := bind_eq_ok h
+  simp only [lift, Std.bind_ok] at hA
+  obtain ⟨s1, hs1, hB⟩ := bind_eq_ok hA
+  obtain ⟨⟨r, out1⟩, hput, hC⟩ := bind_eq_ok hB
+  cases r with
+  | Err e =>
+    cases Result.ok_injective hC
+    simp only at h
+    cases Result.ok_injective h
+  | Ok u =>
+    simp only [lift, Std.bind_ok, alloc.sync.Arc.deref] at hC
+    obtain ⟨s2, -, hD⟩ := bind_eq_ok hC
+    obtain ⟨iter, -, hE⟩ := bind_eq_ok hD
+    obtain ⟨⟨inp1, fn⟩, hl0, hF⟩ := bind_eq_ok hE
+    have hinp : inp1 = inp := write_packed_nodes_loop0_input _ _ _ hl0
+    obtain ⟨s3, hs3, hG⟩ := bind_eq_ok hF
+    obtain ⟨fb0, hfb0, hH⟩ := bind_eq_ok hG
+    obtain ⟨start, hstart, hI⟩ := bind_eq_ok hH
+    cases Result.ok_injective hI
+    rw [hinp] at h
+    simp only at h
+    obtain ⟨st, hst, h⟩ := bind_eq_ok h
+    obtain ⟨n, hn, h⟩ := bind_eq_ok h
+    obtain ⟨s4, hs4, h⟩ := bind_eq_ok h
+    rcases s4 with ⟨out2, fn2, fb2⟩ | p
+    · cases Result.ok_injective h
+      cases u
+      have hslen := base_section_len hl (by rw [sec_PACKED_NODES_val] <;> decide)
+        (by rw [sec_PACKED_NODES_val] <;> decide) hs1
+      have hst0' := base_records hl (by rw [sec_PACKED_NODES_val] <;> decide)
+        (by rw [sec_PACKED_NODES_val] <;> decide) hstart
+      have hs3l := base_u32s_len hl (by rw [sec_FREE_BOUNDS_val] <;> decide)
+        (by rw [sec_FREE_BOUNDS_val] <;> decide) (by rw [sec_FREE_BOUNDS_val] <;> decide) hs3
+      rw [sec_PACKED_NODES_val] at hslen hst0'
+      rw [sec_FREE_BOUNDS_val] at hs3l
+      have hfb0v : fb0.val.length = s3.val.length := by
+        rw [Leap.Refinement.Models.vec_extend_from_slice_val (fun _ => rfl) hfb0]
+        simp [alloc.vec.Vec.new]
+      unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hst
+      cases Result.ok_injective hst
+      unfold scope_backend.Storage.node_len at hn
+      have hnv := Leap.Refinement.Terms.arena_len_of_bounded hb hn
+      obtain ⟨d1, c1, hx1, -, -, hv1⟩ := put_view hs hx hput
+      obtain ⟨d2, c2, a2, b2, hx2, ho2, hn2, -, hk2, -, hb2⟩ :=
+        write_packed_nodes_loop1_count hs _ _ _ _ _ _ _ _ _ hx1 hs4
+      dsimp only at hn2 hb2
+      have hw1 : widths.getD (1 - 1) 0 = 16 := by decide
+      have hw19 : widths.getD (19 - 1) 0 = 8 := by decide
+      rw [hw1] at hslen
+      rw [hw19] at hs3l
+      have hle' : d.countOf 1 ≤ arenaLen inp.t.scope.packed := hle
+      have hFB' : d.countOf 19 ≤ d.countOf 1 := hFB
+      refine ⟨_, n, d2, c2, d.countOf 19 + b2, rfl, hn, hx2,
+        fun j hj => by rw [ho2 j hj, hv1 j, ite_eq_right hj], ?_, ?_, ?_⟩
+      · rw [hn2, hv1, ite_eq_left rfl, List.length_append, hslen]; omega
+      · rw [hk2, hfb0v, hs3l]; omega
+      · omega
+    · cases Result.ok_injective h
+      obtain ⟨e, he⟩ := write_packed_nodes_loop1_frame hs _ _ _ _ _ hs4
+      cases he
 
 end Layered.Check
