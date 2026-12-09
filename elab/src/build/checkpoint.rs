@@ -786,7 +786,7 @@ impl<'a> Zygote<'a> {
                 let tail: Vec<_> = self.cx.e.m.kernel_replayed[pending.snapshot_replayed_len..].to_vec();
                 let res = self.cx.e.m.kernel.as_mut()
                     .expect("live kernel worker during restage")
-                    .finish_restage(&pending.image, pending.snapshot_sections, &tail);
+                    .restage(&pending.image, pending.snapshot_sections, &tail);
                 match res {
                     Ok(()) => {
                         self.cx.e.m.kernel_replayed = tail;

@@ -996,44 +996,6 @@ impl BuildKernel {
         }
     }
 
-    /// Replace this kernel's worker by a new one that maps an image of everything the worker installed, written at
-    /// `image`: the worker a build would start with if its dependency set held the modules installed so far, so that
-    /// their replayed sections leave the heap. The new worker knows the same modules; the image is unlinked once it is
-    /// mapped; the old worker ends once its sessions have. Outside any module, with no check pending; a
-    /// failure keeps the old worker.
-    pub fn restage(&mut self, image: &std::path::Path) -> Result<(), String> {
-        let Self::Background(old) = self else { unreachable!("file builds use the kernel process") };
-        old.finish()?;
-        assert!(old.pending.is_none() && old.deferred_failure.is_none() && old.refused.is_empty() && old.refused_before.is_empty()
-            && old.branch.is_none() && old.revision.is_none(), "restaging a kernel worker that checks declarations");
-        old.request(&Request::WriteImage(image.to_path_buf(), old.installed.clone()));
-        let replacement = old.answer()?.and_then(|_| {
-            let mut new = Self::start_inheriting(old.endpoint.pid)?;
-            new.load_bootstrap_image(image, old.installed.clone())?;
-            let installed: rustc_hash::FxHashSet<u32> = old.installed.iter().map(|&(k, _)| k).collect();
-            let pending: Vec<(u32, String)> = old.registered.iter()
-                .filter(|(index, _)| !installed.contains(index))
-                .cloned()
-                .collect();
-            new.register_modules(&pending)?;
-            Ok(new)
-        });
-        // The workers map it, and the file goes once they end.
-        let _ = std::fs::remove_file(image);
-        let Self::Background(mut new) = replacement? else { unreachable!("a started kernel worker") };
-        old.request(&Request::Retire);
-        old.answer()??;
-        old.ended = true;
-        new.registered = std::mem::take(&mut old.registered);
-        new.retired = std::mem::take(&mut old.retired);
-        new.earlier = old.earlier + old.reported;
-        new.charge();
-        new.retired.extend(old.child.take());
-        new.retired.retain_mut(|child| matches!(child.try_wait(), Ok(None)));
-        *self = Self::Background(new);
-        Ok(())
-    }
-
     /// Kick off an asynchronous `WriteImage` on a helper thread inside the current worker without waiting for it.
     /// Returns the `(module_index, section_hash)` snapshot list that the image will contain.
     pub fn start_restage(&mut self, image: &std::path::Path) -> Result<Vec<(u32, crate::artifact::Hash)>, String> {
@@ -1049,7 +1011,7 @@ impl BuildKernel {
 
     /// Complete an asynchronous restage once `image` has been atomically written: start a new worker mapping `image`,
     /// queue any sections installed since `snapshot` asynchronously, and retire the old worker.
-    pub fn finish_restage(
+    pub fn restage(
         &mut self,
         image: &std::path::Path,
         snapshot: Vec<(u32, crate::artifact::Hash)>,
