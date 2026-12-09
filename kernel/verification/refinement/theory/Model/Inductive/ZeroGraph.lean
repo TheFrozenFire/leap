@@ -17,7 +17,7 @@ Facts about the registry and its groups (`group_of_entry`), the sibling map of a
 namespace Model
 
 open Metalean CategoryTheory Leap.EndStatement
-open Leap.SessionTheory (SessionHead DExpr)
+open Leap.SessionTheory (SessionHead DExpr ContainerAt)
 
 variable (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
 
@@ -723,6 +723,93 @@ theorem installed_template {ι : IndSig} {η : Head P.ζ (.inductive ι)} (i : I
   rw [← hcsig.2.2] at hseed
   rw [hseed] at hseedI
   exact Option.some.inj hseedI
+
+/-- The zero check's template run at an installed container is the installing step's run. -/
+theorem installed_run (hprov : P.Provenance) {ι : IndSig} {η : Head P.ζ (.inductive ι)}
+    (i : Installed P η) {sibs : List Name} (hsibs : sibs = i.b.types.map (·.sig.name))
+    {tContainers : List (Name × ContainerAt SessionHead Name)}
+    {tOutss : List (List (DExpr SessionHead))} {tReg : Registry} {nst : Nat}
+    (hcat : ContainerCatalogueT P.rows sibs tContainers i.syn.seeds)
+    (hnst : nst = i.syn.registry.length)
+    (hrun : if nst = 0 then tReg = [] ∧ tOutss = i.syn.seeds
+      else Leap.SessionTheory.ReplaceQueueAt
+        (fun | .name n => (tContainers.find? (·.1 == n)).map Prod.snd | .priv _ => none)
+        (sibs.map .name) SessionHead.priv Leap.SessionTheory.sessionLitSupport
+        i.b.params (i.syn.universes.map Leap.EndStatement.RawUniv.param) List.nil i.syn.seeds tOutss tReg) :
+    tOutss = i.syn.outss ∧ tReg = i.syn.registry := by
+  have hlay := i.layout
+  have hrq := hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+  have hcat₁ := hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+  have hsub : ∀ r ∈ i.P₀.rows, r ∈ P.rows := fun r hr => i.rows_sub r (List.mem_append_left _ hr)
+  by_cases h0 : nst = 0
+  · rw [if_pos h0] at hrun
+    obtain ⟨rfl, rfl⟩ := hrun
+    have hreg : i.syn.registry = [] := List.eq_nil_of_length_eq_zero (hnst ▸ h0)
+    rw [hreg] at hrq
+    exact ⟨(replaceQueueAt_noalloc hrq rfl rfl).symm, hreg.symm⟩
+  · rw [if_neg h0] at hrun
+    subst hsibs
+    let Q : SessionHead → Prop := fun hd => match hd with
+      | .name n => n ∈ catalogueQueried i.syn.containers i.syn.seeds ∧
+          n ∈ catalogueQueried tContainers i.syn.seeds
+      | .priv _ => True
+    have hallnd := fun r hr np ni cs rec refl nst all res idx hk =>
+      former_all_nodup (P := P) hprov (r := r) hr (np := np) (ni := ni) (cs := cs) (rec := rec)
+        (refl := refl) (nst := nst) (all := all) (res := res) (idx := idx) hk
+    have hA : ∀ hd, Q hd → i.syn.containerFn hd =
+        (fun | .name n => (tContainers.find? (·.1 == n)).map Prod.snd | .priv _ => none) hd := by
+      intro hd hq
+      cases hd with
+      | name n => exact catalogue_find_agree hsub P.denotes.nodup hallnd hcat₁ hcat hq.1 hq.2
+      | priv _ => rfl
+    have hmem₁ : ∀ hd ci, i.syn.containerFn hd = some ci → ∃ n, hd = .name n ∧ (n, ci) ∈ i.syn.containers := by
+      intro hd ci h
+      cases hd with
+      | name n => exact ⟨n, rfl, find?_fst_mem h⟩
+      | priv _ => cases h
+    have hq_of : ∀ ct (n : Name), (∀ m ∈ DExpr.constNames ct, m ∈ catalogueQueried i.syn.containers i.syn.seeds ∧
+        m ∈ catalogueQueried tContainers i.syn.seeds) → DExprHeadsIn Q ct := by
+      intro ct _ h
+      exact dexprHeadsIn_of_constNames ct h
+    have hcl : ∀ hd ci, Q hd → i.syn.containerFn hd = some ci →
+        ∀ cs ∈ ci.siblingCtors, ∀ ct ∈ cs, DExprHeadsIn Q ct := by
+      intro hd ci hq hc cs hcs ct hct
+      obtain ⟨n, rfl, hm₁⟩ := hmem₁ _ _ hc
+      have hc₂ := (hA _ hq).symm.trans hc
+      have hm₂ : (n, ci) ∈ tContainers := find?_fst_mem hc₂
+      apply dexprHeadsIn_of_constNames ct
+      intro m hm
+      refine ⟨?_, ?_⟩ <;>
+        simp only [catalogueQueried, List.mem_flatMap, List.mem_append, List.mem_flatten] <;>
+        exact ⟨ct, Or.inr ⟨(n, ci), by assumption, cs, hcs, hct⟩, hm⟩
+    have hself : ∀ hd ci, i.syn.containerFn hd = some ci → ci.siblingOccs[ci.sortIdx]? = some ci.occ := by
+      intro hd ci hc
+      obtain ⟨n, rfl, hm⟩ := hmem₁ _ _ hc
+      have h := hcat₁.2.2.1 _ hm
+      dsimp only at h
+      rw [h.2.2.2.2.2.1, h.1]
+    have huniq : ∀ hd₁ ci₁ hd₂ ci₂, i.syn.containerFn hd₁ = some ci₁ → i.syn.containerFn hd₂ = some ci₂ →
+        ∀ (j : Nat), (∃ h2, ci₁.siblingOccs[j]? = some (ci₂.siblingOccs[j]'h2)) →
+        ci₁.siblingOccs = ci₂.siblingOccs := by
+      intro hd₁ ci₁ hd₂ ci₂ hc₁ hc₂ j hj
+      obtain ⟨n₁, rfl, hm₁⟩ := hmem₁ _ _ hc₁
+      obtain ⟨n₂, rfl, hm₂⟩ := hmem₁ _ _ hc₂
+      have h₁ := hcat₁.2.2.1 _ hm₁
+      have h₂ := hcat₁.2.2.1 _ hm₂
+      dsimp only at h₁ h₂
+      obtain ⟨r₁, hr₁, _, _, _, _, _, _, _, _, _, _, _, hk₁⟩ := h₁.2.2.2.2.2.2.1
+      obtain ⟨r₂, hr₂, _, _, _, _, _, _, _, _, _, _, _, hk₂⟩ := h₂.2.2.2.2.2.2.1
+      exact former_all_unique hprov (hsub _ hr₁) (hsub _ hr₂) hk₁ hk₂ j hj
+    have hinv : RegAllocInv i.syn.containerFn ([] : Registry) := ⟨List.nodup_nil, fun _ h => by cases h⟩
+    have hq : ∀ item ∈ i.syn.seeds, ∀ ct ∈ item, DExprHeadsIn Q ct := by
+      intro item hitem ct hct
+      apply dexprHeadsIn_of_constNames ct
+      intro m hm
+      refine ⟨?_, ?_⟩ <;>
+        simp only [catalogueQueried, List.mem_flatMap, List.mem_append, List.mem_flatten] <;>
+        exact ⟨ct, Or.inl ⟨item, hitem, hct⟩, hm⟩
+    obtain ⟨h1, h2⟩ := replaceQueueAt_agree hA hcl hself huniq hrq hinv hq hrun
+    exact ⟨h1.symm, h2.symm⟩
 
 end InstalledTemplate
 
