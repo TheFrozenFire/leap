@@ -8,6 +8,7 @@ use crate::name::Name;
 use num_bigint::BigUint;
 use num_traits::ToPrimitive;
 use rustc_hash::FxHashSet;
+use smallvec::SmallVec;
 
 pub enum Matcher {
     Reduced(Expr),
@@ -80,7 +81,7 @@ impl Meta {
             Some(false) => return None,
             Some(true) => {}
             None => {
-                if !matches!(self.find(n)?.kind, Kind::Def { .. }) || !self.can_unfold_name(n) {
+                if self.const_kind_tag(n) != Some(Kind::DEFINITION) || !self.can_unfold_name(n) {
                     return None;
                 }
             }
@@ -112,8 +113,8 @@ impl Meta {
             self.syntactic.const_value.insert((n, us), r);
             return Some(r);
         }
-        let ps = c.lparams.clone();
-        let usv: Vec<Level> = self.st.lv.list_get(us).to_vec();
+        let ps: SmallVec<[Name; 8]> = SmallVec::from_slice(&c.lparams);
+        let usv: SmallVec<[Level; 8]> = SmallVec::from_slice(self.st.lv.list_get(us));
         if ps.len() != usv.len() {
             return None;
         }
@@ -136,8 +137,8 @@ impl Meta {
             self.syntactic.const_type.insert(key, r);
             return Some(r);
         }
-        let ps = c.lparams.clone();
-        let usv: Vec<Level> = self.st.lv.list_get(us).to_vec();
+        let ps: SmallVec<[Name; 8]> = SmallVec::from_slice(&c.lparams);
+        let usv: SmallVec<[Level; 8]> = SmallVec::from_slice(self.st.lv.list_get(us));
         if ps.len() != usv.len() {
             return None;
         }
@@ -156,8 +157,9 @@ impl Meta {
         let ci = self.find(n)?;
         let r = if self.st.lv.list_flags(us) & crate::level::HAS_MVAR != 0 {
             // Levels with metavariables are seldom unfolded twice: substitute them along with the arguments.
-            let (v, ps) = (self.env.value(&self.st, ci)?, ci.lparams.clone());
-            let usv: Vec<Level> = self.st.lv.list_get(us).to_vec();
+            let v = self.env.value(&self.st, ci)?;
+            let ps: SmallVec<[Name; 8]> = SmallVec::from_slice(&ci.lparams);
+            let usv: SmallVec<[Level; 8]> = SmallVec::from_slice(self.st.lv.list_get(us));
             if ps.len() != usv.len() {
                 return None;
             }
@@ -276,9 +278,9 @@ impl Meta {
         if let E::Const(c, _) = self.st.get(f)
             && !self.opts.diagnostics
             && !self.info.matchers.contains_key(&c)
-            && !self.find(c).is_some_and(|ci| match ci.kind {
-                Kind::Rec { .. } | Kind::Quot(_) => true,
-                Kind::Def { .. } => self.info.aux_recursors.contains(&c),
+            && !self.const_kind_tag(c).is_some_and(|tag| match tag {
+                Kind::RECURSOR | Kind::QUOT => true,
+                Kind::DEFINITION => self.info.aux_recursors.contains(&c),
                 _ => false,
             })
         {
@@ -477,8 +479,8 @@ impl Meta {
         let rhs = match self.syntactic.rec_rhs.get(&(rule_rhs, us)) {
             Some(&r) => r,
             None => {
-                let ps = ci.lparams.clone();
-                let usv: Vec<Level> = self.st.lv.list_get(us).to_vec();
+                let ps: SmallVec<[Name; 8]> = SmallVec::from_slice(&ci.lparams);
+                let usv: SmallVec<[Level; 8]> = SmallVec::from_slice(self.st.lv.list_get(us));
                 let r = self.st.instantiate_lparams(rule_rhs, &ps, &usv);
                 self.syntactic.rec_rhs.insert((rule_rhs, us), r);
                 r
@@ -1261,10 +1263,11 @@ impl Meta {
             return e;
         }
         let Some(c) = self.env.get(&self.st, dite) else { return e };
-        let (v, ps) = (self.env.value(&self.st, c).unwrap(), c.lparams.clone());
+        let v = self.env.value(&self.st, c).unwrap();
+        let ps: SmallVec<[Name; 8]> = SmallVec::from_slice(&c.lparams);
         self.st.replace(e, &mut |st, x, _| match st.get(x) {
             E::Const(n, us) if n == dite => {
-                let usv: Vec<Level> = st.lv.list_get(us).to_vec();
+                let usv: SmallVec<[Level; 8]> = SmallVec::from_slice(st.lv.list_get(us));
                 Some(st.instantiate_lparams(v, &ps, &usv))
             }
             _ => None,
@@ -1355,15 +1358,15 @@ impl Meta {
                 let E::Const(c, us) = self.st.get(f) else { return Ok(None) };
                 // `matchConstAux` uses `getUnfoldableConst?` for applications, which throws on a missing head.
                 // With `ignoreTransparency` it instead uses the optional environment lookup.
-                let unfoldable = match self.find(c).map(|decl| &decl.kind) {
+                let unfoldable = match self.const_kind_tag(c) {
                     None if !ignore_transparency => {
                         let text = format!("Unknown constant `{}`", self.st.names.display(c));
                         let msg = Msg::Throw { lean: LeanThrow::UnknownConstant(c), args: Vec::new() };
                         return Err(Ex::error(ErrMsg::deferred_throw(text, msg)));
                     }
-                    Some(Kind::Def { .. }) => ignore_transparency || self.can_unfold_name(c),
-                    Some(Kind::Thm { .. }) => ignore_transparency,
-                    Some(Kind::Axiom) if ignore_transparency => {
+                    Some(Kind::DEFINITION) => ignore_transparency || self.can_unfold_name(c),
+                    Some(Kind::THEOREM) => ignore_transparency,
+                    Some(Kind::AXIOM) if ignore_transparency => {
                         self.record_unfold_axiom(c);
                         false
                     }
@@ -1377,7 +1380,7 @@ impl Meta {
                 }
                 let (_, args) = self.st.app_args(e);
                 if let Some(sc) = self.smart_unfolding(c)
-                    && self.find(sc).is_some_and(|ci| matches!(ci.kind, Kind::Def { .. }))
+                    && self.const_kind_tag(sc) == Some(Kind::DEFINITION)
                 {
                     let mut checked_rec = false;
                     if let Some(&pos) = self.info.structural_rec.get(&c) {
@@ -1434,12 +1437,12 @@ impl Meta {
             }
             E::Const(c, us) => {
                 let unfoldable = if ignore_transparency {
-                    matches!(self.find(c).map(|decl| &decl.kind), Some(Kind::Def { .. } | Kind::Thm { .. }))
+                    matches!(self.const_kind_tag(c), Some(Kind::DEFINITION | Kind::THEOREM))
                 } else {
                     self.unfoldable_value(c).is_some()
                 };
                 if !unfoldable {
-                    if self.opts.diagnostics && matches!(self.const_kind(c), Some(Kind::Axiom)) {
+                    if self.opts.diagnostics && self.const_kind_tag(c) == Some(Kind::AXIOM) {
                         self.record_unfold_axiom(c);
                     }
                     return Ok(None);

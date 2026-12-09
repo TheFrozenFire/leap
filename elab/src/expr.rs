@@ -288,7 +288,7 @@ pub struct Info {
 }
 
 /// Flags and loose bound variable range used by expression traversals.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Properties(u32);
 
 impl Properties {

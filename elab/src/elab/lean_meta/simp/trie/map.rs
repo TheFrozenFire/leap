@@ -68,11 +68,25 @@ impl OriginKey {
 impl MapKey for OriginKey {
     type Key = lean::SimpOrigin;
     fn eq_key(a: Ref<Self::Key>, b: Ref<Self::Key>) -> bool {
-        let (a_decl, b_decl) = (matches!(a.view(), SimpOriginView::Decl(_)), matches!(b.view(), SimpOriginView::Decl(_)));
-        if a_decl != b_decl || !Self::name(a).eq(Self::name(b)) { return false; }
+        if a.same(b) { return true; }
         match (a.view(), b.view()) {
-            (SimpOriginView::Decl(a), SimpOriginView::Decl(b)) => a.inv() == b.inv(),
-            _ => true,
+            (SimpOriginView::Decl(a), SimpOriginView::Decl(b)) => a.inv() == b.inv() && a.decl_name().eq(b.decl_name()),
+            (SimpOriginView::Decl(_), _) | (_, SimpOriginView::Decl(_)) => false,
+            (va, vb) => {
+                let na = match va {
+                    SimpOriginView::Fvar(v) => v.fvar_id(),
+                    SimpOriginView::Stx(v) => v.id(),
+                    SimpOriginView::Other(v) => v.name(),
+                    SimpOriginView::Decl(_) => unreachable!(),
+                };
+                let nb = match vb {
+                    SimpOriginView::Fvar(v) => v.fvar_id(),
+                    SimpOriginView::Stx(v) => v.id(),
+                    SimpOriginView::Other(v) => v.name(),
+                    SimpOriginView::Decl(_) => unreachable!(),
+                };
+                na.eq(nb)
+            }
         }
     }
     fn hash_key(a: Ref<Self::Key>) -> u64 {
