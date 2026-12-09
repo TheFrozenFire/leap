@@ -58,7 +58,7 @@ fn format_digest() -> blake3::Hash {
 
 /// The format's digest ([`format_digest`], which a test checks): what tools without BLAKE3 read of a revision's format
 /// (`bench/remote/artifact-format.py`).
-pub const FORMAT_DIGEST: &str = "15da0b45a949e5f571237dadcec806a36c96ea82e41d2ee9adba8e0944b0ac9a";
+pub const FORMAT_DIGEST: &str = "34e7197d8c801c2e83198a5391156b018f702d6a33cf3ceb27c6a08115d1f9fc";
 
 /// The toolchain identity every kernel section of the build names and every dependency set records: its format's
 /// digest.
