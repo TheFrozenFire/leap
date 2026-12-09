@@ -125,22 +125,25 @@ end
 
 /-- The probe loop of a flat map lookup reads only the flat table, not the map it is threaded with. -/
 theorem get_base_loop_irrel {K V Q : Type} (H : core.hash.Hash K) (E : core.cmp.Eq Q)
-    (B : core.borrow.Borrow K Q) (key : Q) (val : alloc.sync.Arc (storage.FlatMap K V))
-    (slots : Slice U64) (hash : U32) :
+    (B : core.borrow.Borrow K Q) (P : storage.PageRecord (K × V)) (key : Q)
+    (val : alloc.sync.Arc (storage.FlatMap K V)) (slots : Slice U64) (hash : U32)
+    (bb : storage.Base (K × V)) (sl : storage.packed.HashSlots) :
     ∀ (n : Nat) (s remaining : Usize), remaining.val = n → ∀ m1 m2 : storage.Map K V,
-      storage.Map.get_base_loop H E B m1 key val slots hash s remaining =
-      storage.Map.get_base_loop H E B m2 key val slots hash s remaining := by
+      storage.Map.get_base_loop H E B P m1 key val slots hash s remaining bb sl =
+      storage.Map.get_base_loop H E B P m2 key val slots hash s remaining bb sl := by
   sorry
 
 /-- A flat map lookup reads only the map's flat table. -/
 theorem get_base_flat {K V Q : Type} (H : core.hash.Hash K) (E : core.cmp.Eq K) (S : storage.StableHash K)
     (H1 : core.hash.Hash Q) (E1 : core.cmp.Eq Q) (S1 : storage.StableHash Q) (B : core.borrow.Borrow K Q)
-    {m m' : storage.Map K V} (hf : m'.flat = m.flat) (q : Q) :
-    storage.Map.get_base H E S H1 E1 S1 B m' q = storage.Map.get_base H E S H1 E1 S1 B m q := by
+    (P : storage.PageRecord (K × V)) {m m' : storage.Map K V} (hf : m'.flat = m.flat) (q : Q) :
+    storage.Map.get_base H E S H1 E1 S1 B P m' q = storage.Map.get_base H E S H1 E1 S1 B P m q := by
   sorry
 
+section
 variable (H : core.hash.Hash K) (E : core.cmp.Eq K) (S : storage.StableHash K) (H1 : core.hash.Hash Q)
   (E1 : core.cmp.Eq Q) (S1 : storage.StableHash Q) {B : core.borrow.Borrow K Q} {f : K → Q}
+  (P : storage.PageRecord (K × V))
 
 theorem map_get_congr (hB : ∀ x, B.borrow x = ok (f x)) (hE1 : LawfulEq E1)
     {m m' : storage.Map K V} (q : Q)
@@ -149,22 +152,24 @@ theorem map_get_congr (hB : ∀ x, B.borrow x = ok (f x)) (hE1 : LawfulEq E1)
     (hr : m'.removed.map.contents.entries.find? (fun p => decide (f p.1 = q)) =
       m.removed.map.contents.entries.find? (fun p => decide (f p.1 = q)))
     (hf : m'.flat = m.flat) :
-    storage.Map.get H E S H1 E1 S1 B m' q = storage.Map.get H E S H1 E1 S1 B m q := by
+    storage.Map.get H E S H1 E1 S1 B P m' q = storage.Map.get H E S H1 E1 S1 B P m q := by
   sorry
 
 private theorem map_get_local (hB : ∀ x, B.borrow x = ok (f x)) (hE1 : LawfulEq E1)
     {m : storage.Map K V} {k : K} {v : V}
     (hl : m.«local».contents.entries.find? (fun p => decide (f p.1 = f k)) = some (k, v)) :
-    storage.Map.get H E S H1 E1 S1 B m (f k) = ok (some v) := by
-  sorry
+    storage.Map.get H E S H1 E1 S1 B P m (f k) = ok (some v) := by
+  unfold storage.Map.get
+  rw [hashmap_get _ E H hB H1 hE1, hl, bind_ok]
+  rfl
 
 /-- A lookup after `Map::insert` returns the inserted value at its key and the earlier lookup
 elsewhere. -/
 theorem map_get_insert [DecidableEq K] (C : core.clone.Clone K) (hE : LawfulEq E) (hB : ∀ x, B.borrow x = ok (f x))
     (hE1 : LawfulEq E1) {m m' : storage.Map K V} {k : K} {v : V}
-    (h : storage.Map.insert H E S C m k v = ok m') (q : Q) :
-    storage.Map.get H E S H1 E1 S1 B m' q =
-      if q = f k then ok (some v) else storage.Map.get H E S H1 E1 S1 B m q := by
+    (h : storage.Map.insert H E S C P m k v = ok m') (q : Q) :
+    storage.Map.get H E S H1 E1 S1 B P m' q =
+      if q = f k then ok (some v) else storage.Map.get H E S H1 E1 S1 B P m q := by
   sorry
 
 /-- `Map::entry` at a key it lacks, followed by `VacantEntry::with_key` and `VacantEntry::insert`
@@ -174,26 +179,26 @@ theorem map_get_entry_vacant [DecidableEq K] (C : core.clone.Clone K) (CV : core
     (hC : ∀ x, C.clone x = ok x) (hE : LawfulEq E) (hB : ∀ x, B.borrow x = ok (f x)) (hE1 : LawfulEq E1)
     {m : storage.Map K V} {k kk : K} {v : V} {ve ve1 ve2 : storage.VacantEntry K V}
     {back : storage.Entry K V → storage.Map K V} {wkb : storage.VacantEntry K V → storage.VacantEntry K V}
-    (he : storage.Map.entry H E S C CV m k = ok (.Vacant ve, back))
+    (he : storage.Map.entry H E S C CV P m k = ok (.Vacant ve, back))
     (hwk : storage.VacantEntry.with_key H E S C ve = ok ((kk, ve1), wkb))
-    (hins : storage.VacantEntry.insert H E S C ve1 v = ok ve2) :
-    kk = k ∧ ∀ q, storage.Map.get H E S H1 E1 S1 B (back (.Vacant (wkb ve2))) q =
-      if q = f k then ok (some v) else storage.Map.get H E S H1 E1 S1 B m q := by
+    (hins : storage.VacantEntry.insert H E S C P ve1 v = ok ve2) :
+    kk = k ∧ ∀ q, storage.Map.get H E S H1 E1 S1 B P (back (.Vacant (wkb ve2))) q =
+      if q = f k then ok (some v) else storage.Map.get H E S H1 E1 S1 B P m q := by
   sorry
 
 /-- `Map::entry` at a key it holds: committing the entry back leaves every lookup as it was. -/
 theorem map_get_entry_occupied [DecidableEq K] (C : core.clone.Clone K) (CV : core.clone.Clone V)
     (hE : LawfulEq E) (hB : ∀ x, B.borrow x = ok (f x)) (hE1 : LawfulEq E1)
     {m : storage.Map K V} {k : K} {t : V} {back : storage.Entry K V → storage.Map K V}
-    (he : storage.Map.entry H E S C CV m k = ok (.Occupied t, back)) (e : storage.Entry K V) (q : Q) :
-    storage.Map.get H E S H1 E1 S1 B (back e) q = storage.Map.get H E S H1 E1 S1 B m q := by
+    (he : storage.Map.entry H E S C CV P m k = ok (.Occupied t, back)) (e : storage.Entry K V) (q : Q) :
+    storage.Map.get H E S H1 E1 S1 B P (back e) q = storage.Map.get H E S H1 E1 S1 B P m q := by
   sorry
 
 /-- `Map::entry` reports a vacant entry only at a key the map does not hold. -/
 theorem map_get_entry_vacant_none [DecidableEq K] (C : core.clone.Clone K) (CV : core.clone.Clone V) (hE : LawfulEq E)
     {m : storage.Map K V} {k : K} {ve : storage.VacantEntry K V} {back : storage.Entry K V → storage.Map K V}
-    (he : storage.Map.entry H E S C CV m k = ok (.Vacant ve, back)) :
-    storage.Map.get H E S H E S (core.borrow.Borrow.Blanket K) m k = ok none := by
+    (he : storage.Map.entry H E S C CV P m k = ok (.Vacant ve, back)) :
+    storage.Map.get H E S H E S (core.borrow.Borrow.Blanket K) P m k = ok none := by
   sorry
 
 /-- `VacantEntry::with_key` on the entry `Map::entry` returns at a key reports that key. -/
@@ -201,7 +206,7 @@ theorem map_entry_with_key (C : core.clone.Clone K) (CV : core.clone.Clone V)
     (hC : ∀ x, C.clone x = ok x)
     {m : storage.Map K V} {k kk : K} {ve ve1 : storage.VacantEntry K V}
     {back : storage.Entry K V → storage.Map K V} {wkb : storage.VacantEntry K V → storage.VacantEntry K V}
-    (he : storage.Map.entry H E S C CV m k = ok (.Vacant ve, back))
+    (he : storage.Map.entry H E S C CV P m k = ok (.Vacant ve, back))
     (hwk : storage.VacantEntry.with_key H E S C ve = ok ((kk, ve1), wkb)) : kk = k := by
   sorry
 
@@ -209,9 +214,11 @@ theorem map_entry_with_key (C : core.clone.Clone K) (CV : core.clone.Clone V)
 theorem map_get_entry_occupied_val [DecidableEq K] (C : core.clone.Clone K) (CV : core.clone.Clone V)
     (hCV : ∀ x, CV.clone x = ok x) (hE : LawfulEq E)
     {m : storage.Map K V} {k : K} {t : V} {back : storage.Entry K V → storage.Map K V}
-    (he : storage.Map.entry H E S C CV m k = ok (.Occupied t, back)) :
-    storage.Map.get H E S H E S (core.borrow.Borrow.Blanket K) m k = ok (some t) := by
+    (he : storage.Map.entry H E S C CV P m k = ok (.Occupied t, back)) :
+    storage.Map.get H E S H E S (core.borrow.Borrow.Blanket K) P m k = ok (some t) := by
   sorry
+
+end
 
 #print axioms map_get_insert
 #print axioms map_get_entry_occupied_val
