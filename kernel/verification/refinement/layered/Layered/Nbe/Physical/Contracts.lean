@@ -2513,12 +2513,14 @@ def InferCompoundInnerPost (W : World) (G : Ghost) (Δ : Ctx) (en : nbe.Engine)
                 Δ'.params = info.params → Δ'.scope = Δ.scope →
                 Δ'.unsafe_ = info.unsafe_ → Δ'.partial_ = info.partial_ →
                 (evalOrigin W Δ G.handles env1 e).Allows Δ' →
-                Derives W Δ' (.infer .full σ eCur P0) →
+                ∀ T, Derives W Δ' (.whnf T P0) →
+                Derives W Δ' (.infer .full σ eCur T) →
                 Derives W Δ' (.infer .full σ e τ)
            else
             ∀ Δ', FrameCurrent Δ' G'.locals →
               (evalOrigin W Δ G.handles env1 e).Allows Δ' →
-              Derives W Δ' (.infer .io σ eCur P0) →
+              ∀ T, Derives W Δ' (.whnf T P0) →
+              Derives W Δ' (.infer .io σ eCur T) →
               Derives W Δ' (.infer .io σ e τ))) ∧
   (∀ en' t' idx', out = .inr (en', t', idx') →
     ∃ G' tc' eCur', EnginePost W G Δ en en' G' ∧
@@ -2537,12 +2539,14 @@ def InferCompoundInnerPost (W : World) (G : Ghost) (Δ : Ctx) (en : nbe.Engine)
               Δ'.params = info.params → Δ'.scope = Δ.scope →
               Δ'.unsafe_ = info.unsafe_ → Δ'.partial_ = info.partial_ →
               (evalOrigin W Δ G.handles env1 e).Allows Δ' →
-              Derives W Δ' (.infer .full σ eCur P0) →
+              ∀ T, Derives W Δ' (.whnf T P0) →
+              Derives W Δ' (.infer .full σ eCur T) →
               Derives W Δ' (.infer .full σ eCur' T1)
         else
           ∀ Δ', FrameCurrent Δ' L' →
             (evalOrigin W Δ G.handles env1 e).Allows Δ' →
-            Derives W Δ' (.infer .io σ eCur P0) →
+            ∀ T, Derives W Δ' (.whnf T P0) →
+            Derives W Δ' (.infer .io σ eCur T) →
             Derives W Δ' (.infer .io σ eCur' T1)))
 
 def InferCompoundLoop1Loop1Spec (W : World)
@@ -2587,7 +2591,8 @@ def InferCompoundLoop1Loop1Spec (W : World)
     (∀ k, σ.Below k → (pushArgs σ_pi preVals).Below k) →
     UsableBy (evalOrigin W Δ G.handles env1 e) (G.handles.env pe_env1) →
     (∀ u ∈ pushed.val.take n.val, UsableBy (evalOrigin W Δ G.handles env1 e) (G.handles.val u)) →
-    (HasFree W d1 → HasFree W e) → (HasFree W b1 → HasFree W e) →
+    (HasFree W d1 → ∃ c, evalOrigin W Δ G.handles env1 e = .dependent c) →
+    (HasFree W b1 → ∃ c, evalOrigin W Δ G.handles env1 e = .dependent c) →
     (∀ pe, cur_pi_expr = some pe → (W.node pe).isSome) →
     TyAt G Δ (EngineRd en) en.d t →
     fn en check1 env1 e p first_f first_a head hp args head_env args_len t idx
@@ -2633,7 +2638,8 @@ def InferCompoundLoop1Loop2Spec (W : World)
     (∀ k, σ.Below k → (pushArgs σ_pi preVals).Below k) →
     UsableBy (evalOrigin W Δ G.handles env1 e) (G.handles.env pi_env) →
     (∀ u ∈ pushed.val.take n.val, UsableBy (evalOrigin W Δ G.handles env1 e) (G.handles.val u)) →
-    (HasFree W dom → HasFree W e) → (HasFree W body → HasFree W e) →
+    (HasFree W dom → ∃ c, evalOrigin W Δ G.handles env1 e = .dependent c) →
+    (HasFree W body → ∃ c, evalOrigin W Δ G.handles env1 e = .dependent c) →
     (n = 0#usize → cur_pi_expr = none →
       ReadsVal (EngineRd en) p1 (.pi dom σ_pi body) ∧
       UsableBy (evalOrigin W Δ G.handles env1 e) (G.handles.val p1)) →
