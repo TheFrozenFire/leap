@@ -9,7 +9,7 @@ public import Metalean.Level.Quot.Order
 Single authoritative home for the reviewed low-level decoding definitions shared by both
 `LeapRefinement.EndStatement.*` and the proof libraries (`LeapRefinement.Terms.*`,
 `LeapRefinement.Levels.*`):
-- `ArenaRecord`, `arenaLen`, `arenaCell`, `termCell`
+- `ArenaRecord`, `MapRecord`, `arenaLen`, `arenaCell`, `termCell`
 - `strToUTF8?`, `NameKeyDenotes`
 - `UniverseArgs.toList`
 - `RawUnivDenotes`, `UnivDenotes`
@@ -41,6 +41,15 @@ noncomputable instance : ArenaRecord Kernel.env.NameKey := ⟨Kernel.env.NameKey
 noncomputable instance : ArenaRecord (alloc.vec.Vec U32) := ⟨Kernel.alloc.vec.VecU32.Insts.Leap_kernelStoragePageRecord⟩
 noncomputable instance : ArenaRecord (alloc.vec.Vec U64) := ⟨Kernel.alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord⟩
 noncomputable instance : ArenaRecord (Option (alloc.sync.Arc Str)) := ⟨Kernel.core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord⟩
+
+/-- The `PageRecord` dictionary Rust selects for the entry pair type of a `storage::Map`: map reads
+through `Map::get` decode a packed base through it. -/
+class MapRecord (α : Type) where
+  record : Kernel.storage.PageRecord α
+
+noncomputable instance : MapRecord (U32 × U32) := ⟨Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord⟩
+noncomputable instance : MapRecord (U32 × alloc.vec.Vec U32) :=
+  ⟨Kernel.PairU32VecU32.Insts.Leap_kernelStoragePageRecord⟩
 
 /-- Total number of entries in a `verified_arena.Arena` (frozen base plus private tail). -/
 def arenaLen {α : Type} (a : Kernel.verified_arena.Arena α) : Nat :=
