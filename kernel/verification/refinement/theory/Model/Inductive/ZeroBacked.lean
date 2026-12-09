@@ -1,6 +1,7 @@
 module
 
 public import Model.Inductive.ZeroIh
+public import Model.Inductive.ZeroIhChild
 public import SessionTheory.Inductive.StageInj
 
 /-!
@@ -288,5 +289,405 @@ theorem pi_ind_typeEqNoRec_inv {ℓ : Nat} (hE₀ : EnvWF E₀) (hI : InductiveB
         exact hind'
 
 end PiInv
+
+theorem ctx_substN_vars_zb {ζ : Sigs} {ℓ a b : Nat} (ρ : Ren a b)
+    {k : Nat} (Δ : Ctx ζ ℓ a (a + k)) :
+    Ctx.substN (fun v => Expr.var (ρ v)) k Δ = Ctx.renameN ρ Δ := by
+  induction Δ using Tele.addInduction with
+  | nil => rfl
+  | snoc k Δ A ih =>
+    change (Ctx.substN (fun v => Expr.var (ρ v)) k Δ).snoc
+        (A.subst (Subst.liftN (fun v => Expr.var (ρ v)) k)) =
+      (Ctx.renameN ρ Δ).snoc (A.rename (ρ.liftN k))
+    rw [ih, Subst.liftN_vars, Expr.subst_vars]
+
+/-! ### 3. States differing by convertible parameters -/
+
+/-- The next ordinary field type of two states that differ only by `DefeqNoRec`-convertible
+parameters is convertible over the first state's ordinary prefix. -/
+theorem ordField_params_congr {ζ₀ : Sigs} {E₀ : Env ζ₀} (hE₀ : EnvWF E₀)
+    {ι : IndSig} {I : Inductive ζ₀ ι} (stK : NestedState E₀ I)
+    (ps : Fin stK.sig.nparams → Expr (ζ₀.snoc (.inductive ι)) ι.nlevels ι.nparams)
+    (hps : ∀ q, DefeqNoRec E₀ I (I.params.map (.step .refl)) (ps q) (stK.params q)
+      (((E₀.snoc (.inductive I)).get (.there stK.head)).block.paramType stK.levels stK.params q))
+    (c : Fin (stK.sig.nctors stK.sort)) (k : Nat) (hk : k < (stK.sig.ctors stK.sort c).nfields) :
+    let st : NestedState E₀ I := ⟨stK.sig, stK.head, stK.sort, stK.levels, ps⟩
+    TypeEqNoRec E₀ I (st.ctorOrdCtx c k hk.le)
+      (st.substParams (((E₀.get stK.head).block.ctors stK.sort c).ordinary ⟨k, hk⟩).type)
+      (stK.substParams (((E₀.get stK.head).block.ctors stK.sort c).ordinary ⟨k, hk⟩).type) := by
+  intro st
+  have hQ := HeadRuleSet.noRec_quotRegular (ζ₀ := ζ₀) (ι := ι)
+  have hB' : InductiveWF (E₀.snoc (.inductive I)) (.there stK.head) .noRec :=
+    (hE₀.inductiveWF stK.head).map (.step .refl) (fun _ _ _ => trivial) HeadRuleSet.noRec_quotRegular
+  have hblk : ((E₀.snoc (.inductive I)).get (.there stK.head)).block =
+      (E₀.get stK.head).block.map (.step .refl) := Entry.block_map _ _
+  have hσ0 : SubstEqR (E₀.snoc (.inductive I)) .noRec
+      ((((E₀.snoc (.inductive I)).get (.there stK.head)).block.params){stK.levels})
+      (I.params.map (.step .refl)) ps stK.params :=
+    (Inductive.paramSubstEq (fun q => (hps q).symm)).symm hQ (hB'.paramClosedWF stK.levels)
+  have hT := (hB'.ordinaryTeleAux stK.sort c k hk.le).instLevel (Q := fun _ => True) stK.levels (fun _ => trivial)
+  have hσk := SubstEqR.liftN hT hσ0
+  have hty := (hB'.ordinary stK.sort c ⟨k, hk⟩).instLevel stK.levels
+  rw [Ctx.instL_append] at hty
+  have hΓ1 := hT.appendCtxWF (hB'.paramClosedWF stK.levels)
+  have h := DefeqR.substitution_congr hQ hΓ1 hσk hty
+  rw [hblk] at h
+  erw [← Ctor.ordinaryTeleAux_map] at h
+  exact .single ⟨_, h⟩
+
+/-- The ordinary prefixes of two states that differ only by convertible parameters are
+`CtxEquivNoRec`. -/
+theorem ctorOrd_params_congr {ζ₀ : Sigs} {E₀ : Env ζ₀} (hE₀ : EnvWF E₀)
+    {ι : IndSig} {I : Inductive ζ₀ ι} (stK : NestedState E₀ I)
+    (ps : Fin stK.sig.nparams → Expr (ζ₀.snoc (.inductive ι)) ι.nlevels ι.nparams)
+    (hps : ∀ q, DefeqNoRec E₀ I (I.params.map (.step .refl)) (ps q) (stK.params q)
+      (((E₀.snoc (.inductive I)).get (.there stK.head)).block.paramType stK.levels stK.params q))
+    (hIp : (E₀.snoc (.inductive I))[I.params.map (.step .refl)] ⊢[.noRec] ok)
+    (c : Fin (stK.sig.nctors stK.sort)) :
+    ∀ (k : Nat) (hk : k ≤ (stK.sig.ctors stK.sort c).nfields),
+      Layered.Check.CtxEquivNoRec E₀ I
+        ((⟨stK.sig, stK.head, stK.sort, stK.levels, ps⟩ : NestedState E₀ I).ctorOrdCtx c k hk)
+        (stK.ctorOrdCtx c k hk)
+  | 0, _ => Layered.Check.CtxEquivNoRec.of_teleWF hIp.teleWF
+  | k + 1, hk =>
+    .snoc (ctorOrd_params_congr hE₀ stK ps hps hIp c k (Nat.le_of_succ_le hk))
+      (ordField_params_congr hE₀ stK ps hps c k hk)
+
+/-! ### 3. `ordBacked_of_ihSlot` -/
+
+/-- Metalean core of `backed_of_matched`: an `(M8)` IH slot `f` of `st₀` at `(a₁, c₁)` sitting at the
+position of the ordinary child `fd`, with target `k' = fam (ihTarget f)`, backs the edge. The child's
+positive field converts to the container's ordinary field type (`pf.conv`), which the container's
+well-formedness (`auxCtor_ihConv_raw`) converts to the slot's IH type; `pi_ind_typeEqNoRec_inv` and
+`ind_idx_inj_at` split the conversion into telescope and index agreement. -/
+theorem ordBacked_of_ihSlot {ζ₀ : Sigs} {E₀ : Env ζ₀} (hE₀ : EnvWF E₀)
+    {ι : IndSig} {I : Inductive ζ₀ ι} (hI : InductiveBlockWF E₀ I)
+    {nStates : Nat} (S : Fin nStates → NestedState E₀ I)
+    (st₀ : NestedState E₀ I)
+    (hpt₀ : ∀ q, DefeqNoRec E₀ I (I.params.map (.step .refl))
+      (st₀.params q) (st₀.params q)
+      (((E₀.snoc (.inductive I)).get (.there st₀.head)).block.paramType st₀.levels st₀.params q))
+    (fam : st₀.sig.SortIdx → Fin nStates)
+    (a₁ : Fin st₀.sig.nnested) (c₁ : Fin (st₀.sig.auxNctors a₁))
+    {st : NestedState E₀ I} (hSk : StateEqNoRec E₀ I st (st₀.fam (.inr a₁)))
+    {isChild : Fin (st.sig.ctors st.sort
+        ((c₁.cast ((E₀.get st₀.head).block.auxSorts a₁).nctors_eq.symm).cast hSk.nctors_eq.symm)).nfields → Bool}
+    {fd : Fin (st.sig.ctors st.sort
+        ((c₁.cast ((E₀.get st₀.head).block.auxSorts a₁).nctors_eq.symm).cast hSk.nctors_eq.symm)).nfields}
+    (pf : NestedPosField (E₀ := E₀) (I := I) S st
+        ((c₁.cast ((E₀.get st₀.head).block.auxSorts a₁).nctors_eq.symm).cast hSk.nctors_eq.symm) isChild fd)
+    (k' : Fin nStates) (htgt : pf.target = .inr k')
+    (f : Fin (st₀.sig.auxCtors a₁ c₁).nIhs)
+    (hf_pos : ((st₀.sig.auxCtors a₁ c₁).ihFieldPos f).val = fd.val)
+    (hk' : k' = fam ((st₀.sig.auxCtors a₁ c₁).ihTarget f))
+    (hSk' : StateEqNoRec E₀ I (S k') (st₀.fam ((st₀.sig.auxCtors a₁ c₁).ihTarget f)))
+    (hIp : (E₀.snoc (.inductive I))[I.params.map (.step .refl)] ⊢[.noRec] ok) :
+    NestedOrdEdgeBacked S st₀ fam a₁ c₁ hSk pf k' htgt := by
+  let B := (E₀.get st₀.head).block
+  let aux₁ := B.auxSorts a₁
+  let ac₁ := aux₁.ctors c₁
+  let c' := c₁.cast aux₁.nctors_eq.symm
+  let nOrd₀ := (st₀.sig.auxCtors a₁ c₁).ctorNfields
+  let nRec₀ := (st₀.sig.auxCtors a₁ c₁).ctorNrecFields
+  let n₀ := st₀.sig.nparams + nOrd₀ + nRec₀
+  let Γ_F₀ : Ctx ζ₀ st₀.sig.nlevels 0 n₀ :=
+    B.params ++ E₀.allFieldTele st₀.head Level.param .var (.inr a₁) c₁
+  have hB₀ : InductiveWF E₀ st₀.head := hE₀.inductiveWF st₀.head
+  have hΓp : E₀[B.params] ⊢ ok := by simpa using hB₀.params.appendCtxWF .nil
+  have hvarp : ∀ p : Fin st₀.sig.nparams, E₀[B.params] ⊢ .var p : B.paramType Level.param .var p := by
+    intro p
+    have h := Inductive.paramType_var (k := 0) (I := B) (ls := Level.param) (Δ := .nil) p
+      (by simpa using hΓp)
+    simpa using h
+  have hAllF := hB₀.allFieldTele (.inr a₁) c₁ hΓp hvarp
+  have hΓ_F₀ : E₀[Γ_F₀] ⊢ ok := hAllF.appendCtxWF hΓp
+  -- 1. The slot's field is the ordinary field `fd`; its type converts to the IH type in `E₀[Γ_F₀]`:
+  have hfd_lt : fd.val < nOrd₀ := by
+    have h1 := fd.isLt
+    have h2 := hSk.nfields_eq ((c₁.cast aux₁.nctors_eq.symm).cast hSk.nctors_eq.symm)
+    have h3 := (aux₁.ctorArity_eq c₁).1
+    have hcast : (((c₁.cast aux₁.nctors_eq.symm).cast hSk.nctors_eq.symm).cast hSk.nctors_eq) =
+        c₁.cast aux₁.nctors_eq.symm := by ext; rfl
+    rw [hcast] at h2
+    dsimp only [NestedState.fam, aux₁, B, nOrd₀] at h1 h2 h3 ⊢
+    omega
+  let fd₀ : Fin nOrd₀ := ⟨fd.val, hfd_lt⟩
+  have hconv_ih := hB₀.auxCtor_ihConv_raw a₁ c₁ f
+  have hord := hB₀.auxFieldOrdinary a₁ c₁ fd₀ hvarp
+  have hvar_eq : ((st₀.sig.auxCtors a₁ c₁).fieldOrdinary fd₀ : Expr ζ₀ st₀.sig.nlevels n₀) =
+      Expr.var (⟨st₀.sig.nparams + ((st₀.sig.auxCtors a₁ c₁).ihFieldPos f).val,
+        by have h := ((st₀.sig.auxCtors a₁ c₁).ihFieldPos f).isLt; omega⟩ : Var n₀) := by
+    unfold AuxCtorSig.fieldOrdinary
+    rw [Expr.wkN_eq_rename]
+    simp only [Expr.rename]
+    congr 1; apply Fin.ext
+    simp only [Ren.wkN, Fin.val_castAdd, Fin.val_natAdd, fd₀]
+    omega
+  rw [hvar_eq] at hord
+  have hvar_ty := hΓ_F₀.var
+    (⟨st₀.sig.nparams + ((st₀.sig.auxCtors a₁ c₁).ihFieldPos f).val,
+      by have h := ((st₀.sig.auxCtors a₁ c₁).ihFieldPos f).isLt; omega⟩ : Var n₀)
+  have hord_eq_get := Defeq.uniqTy hE₀ hΓ_F₀ hord hvar_ty
+  have hpi_eq := hord_eq_get.trans hconv_ih
+  -- 2. Move to `E' := E₀.snoc (.inductive I)` at `.noRec`, instantiate `st₀`:
+  let stK := st₀.fam (.inr a₁)
+  let nF := ι.nparams + nOrd₀ + nRec₀
+  let Γ_F := st₀.auxFieldCtx a₁ c₁
+  let E' := E₀.snoc (.inductive I)
+  have hMaps : HeadRuleSet.MapsTo (Env.Prefix.step (E₁ := E₀) (entry := .inductive I) .refl).sigs
+      .all (HeadRuleSet.noRec (ζ₀ := ζ₀) (ι := ι)) := fun _ _ _ => trivial
+  have hσ₀ : E'[I.params.map (.step .refl)] ⊢[.noRec] st₀.params ⊣
+      ((B.params.map (Sigs.Prefix.step (sig := .inductive ι) .refl)){st₀.levels}) := by
+    intro q
+    have hq := hpt₀ q
+    have hblk : (E'.get (.there st₀.head)).block = B.map (.step .refl) :=
+      Entry.block_map (E₀.get st₀.head) (.step .refl)
+    rw [hblk] at hq
+    have hget : (((B.params.map (Sigs.Prefix.step (sig := .inductive ι) .refl)){st₀.levels}).get q).subst st₀.params =
+        (B.map (.step .refl)).paramType st₀.levels st₀.params q := by
+      rw [Ctx.get_subst _ _ q q.val q.isLt rfl, ← Ctx.entry_instL]
+      rfl
+    rw [hget]; exact hq
+  let Δ_all := ((E₀.allFieldTele st₀.head Level.param .var (.inr a₁) c₁).map
+    (Sigs.Prefix.step (sig := .inductive ι) .refl)){st₀.levels}
+  have hAllF_noRec : TeleWFR E' .noRec (fun _ => True)
+      ((B.params.map (Sigs.Prefix.step (sig := .inductive ι) .refl)){st₀.levels}) Δ_all :=
+    (TeleWFR.map (K₂ := .noRec) (Env.Prefix.step (entry := .inductive I) .refl) hMaps hAllF).instLevel
+      (Q := fun _ => True) st₀.levels fun _ => trivial
+  let σ_F : Subst (ζ₀.snoc (.inductive ι)) ι.nlevels n₀ nF :=
+    Subst.liftN (Subst.liftN st₀.params nOrd₀) nRec₀
+  have hσ_F : E'[Γ_F] ⊢[.noRec] σ_F ⊣ ((Γ_F₀.map (Sigs.Prefix.step (sig := .inductive ι) .refl)){st₀.levels}) := by
+    let sp := Tele.split (Nat.le_add_right st₀.sig.nparams nOrd₀) nRec₀ Δ_all
+    have hsp : sp.1 ++ sp.2 = Δ_all := Tele.append_split (Nat.le_add_right st₀.sig.nparams nOrd₀) Δ_all
+    have hAllF' : TeleWFR E' .noRec (fun _ => True)
+        ((B.params.map (Sigs.Prefix.step (sig := .inductive ι) .refl)){st₀.levels}) (sp.1 ++ sp.2) := by rwa [hsp]
+    obtain ⟨hΔ₁, hΔ₂⟩ := teleWFR_split_zi hAllF'
+    have hσ₁ := SubstWFR.liftN hΔ₁ hσ₀
+    have hσ₂ := SubstWFR.liftN hΔ₂ hσ₁
+    have hsrc : ((B.params.map (Sigs.Prefix.step (sig := .inductive ι) .refl)){st₀.levels} ++ sp.1) ++ sp.2 =
+        (Γ_F₀.map (Sigs.Prefix.step (sig := .inductive ι) .refl)){st₀.levels} := by
+      rw [Tele.append_assoc, hsp]; simp [Γ_F₀, Δ_all, Ctx.map_append, Ctx.instL_append]
+    have htgt : (I.params.map (Sigs.Prefix.step (sig := .inductive ι) .refl) ++ Ctx.substN st₀.params nOrd₀ sp.1) ++
+        Ctx.substN (Subst.liftN st₀.params nOrd₀) nRec₀ sp.2 = Γ_F := by
+      rw [Tele.append_assoc, ← Ctx.substN₂_append, hsp]; rfl
+    rwa [hsrc, htgt] at hσ₂
+  have hK := ((TypeEqR.map (Env.Prefix.step (E₁ := E₀) (entry := .inductive I) .refl) hMaps hpi_eq).instLevel
+    st₀.levels).substitution hσ_F
+  dsimp only at hK
+  -- 3. The field side of `hK` is the container's ordinary field type at `stK`, weakened:
+  have hσF_param : ∀ p : Fin st₀.sig.nparams,
+      σ_F (Fin.castAdd nRec₀ (Fin.castAdd nOrd₀ p)) =
+        (st₀.params p).rename (fun v => Fin.castAdd nRec₀ (Fin.castAdd nOrd₀ v)) := by
+    intro p
+    show Subst.liftN (Subst.liftN st₀.params nOrd₀) nRec₀ (Fin.castAdd nRec₀ (Fin.castAdd nOrd₀ p)) = _
+    rw [Subst.liftN_castAdd, Subst.liftN_castAdd, Expr.wkN_eq_rename, Expr.wkN_eq_rename, Expr.rename_rename]
+    rfl
+  have hbaseF : ι.nparams + fd.val ≤ nF := by
+    have : fd.val < nOrd₀ := hfd_lt
+    dsimp only [nF]; omega
+  let σ_ord : (k : Nat) → k ≤ nOrd₀ → Subst ζ₀ st₀.sig.nlevels (aux₁.containerSig.nparams + k) n₀ :=
+    fun k hk => Fin.append (B.auxParams st₀.head a₁ Level.param ((st₀.sig.auxCtors a₁ c₁).fieldParams .var))
+      fun previous : Fin k => (st₀.sig.auxCtors a₁ c₁).fieldOrdinary (previous.castLE hk)
+  have hσ_ord : ∀ (k : Nat) (hk : k ≤ nOrd₀) (hb : ι.nparams + k ≤ nF) (w : Fin (aux₁.containerSig.nparams + k)),
+      (((σ_ord k hk w).map (Sigs.Prefix.step (sig := .inductive ι) .refl)){st₀.levels}).subst σ_F =
+      ((Subst.liftN stK.params k) w).rename (Fin.castLE hb) := by
+    intro k hk hb w
+    refine Fin.addCases ?_ ?_ w
+    · intro q
+      simp only [σ_ord, Fin.append_left, Inductive.auxParams, AuxCtorSig.fieldParams,
+        Expr.instL_param, Expr.map_subst, Expr.instL_subst, Expr.subst_subst]
+      erw [Subst.liftN_castAdd, Expr.wkN_eq_rename, Expr.rename_rename]
+      show Expr.subst _ _ = Expr.rename _ (((((((B.auxSorts a₁).params q).instSelf st₀.head).map
+        (Sigs.Prefix.step (sig := .inductive ι) .refl)){st₀.levels}).subst st₀.params))
+      rw [Expr.subst_rename]
+      congr 1
+      funext p
+      change Expr.subst σ_F (((((Expr.var p : Expr ζ₀ st₀.sig.nlevels st₀.sig.nparams).wkN nOrd₀).wkN nRec₀).map
+        (Sigs.Prefix.step (sig := .inductive ι) .refl)){st₀.levels}) = (st₀.params p).rename _
+      rw [Expr.wkN_eq_rename, Expr.wkN_eq_rename]
+      change σ_F (Fin.castAdd nRec₀ (Fin.castAdd nOrd₀ p)) = _
+      rw [hσF_param p]
+      all_goals (congr 1 <;> (funext v; apply Fin.ext; rfl))
+    · intro g
+      simp only [σ_ord, Fin.append_right, AuxCtorSig.fieldOrdinary]
+      rw [Expr.wkN_eq_rename]
+      show Subst.liftN (Subst.liftN st₀.params nOrd₀) nRec₀
+          (Fin.castAdd nRec₀ (Fin.natAdd st₀.sig.nparams (g.castLE hk))) = _
+      rw [Subst.liftN_castAdd, Subst.liftN_var, Expr.wkN_eq_rename]
+      erw [Subst.liftN_var]
+      show Expr.var _ = Expr.var _
+      congr 1
+  have hauxL_inst : ∀ (l : Fin aux₁.containerSig.nlevels),
+      (B.auxLevels a₁ Level.param l){st₀.levels} = stK.levels l := by
+    intro l
+    change ((aux₁.levels l){Level.param}){st₀.levels} = (aux₁.levels l){st₀.levels}
+    rw [Level.inst_id]
+  have key : ∀ (k : Nat) (hk : k ≤ nOrd₀) (hb : ι.nparams + k ≤ nF)
+      (T : Expr ζ₀ aux₁.containerSig.nlevels (aux₁.containerSig.nparams + k)),
+      Expr.subst σ_F ((((T{B.auxLevels a₁ Level.param}).subst (σ_ord k hk)).map
+        (Env.Prefix.step (E₁ := E₀) (entry := .inductive I) .refl).sigs){st₀.levels}) =
+      (stK.substParams (k := k) T).rename (Fin.castLE hb) := by
+    intro k hk hb T
+    simp only [NestedState.substParams]
+    rw [Expr.map_subst, Expr.instL_subst, Expr.subst_subst, Expr.subst_rename]
+    let lsK : Fin aux₁.containerSig.nlevels → Level ι.nlevels := stK.levels
+    have hinstL : (((T{B.auxLevels a₁ Level.param}).map
+        (Env.Prefix.step (E₁ := E₀) (entry := .inductive I) .refl).sigs){st₀.levels}) =
+        ((T.map (Env.Prefix.step (E₁ := E₀) (entry := .inductive I) .refl).sigs){lsK}) := by
+      rw [← Expr.map_instL, Expr.instL_instL, ← Expr.map_instL]
+      congr 2
+      all_goals first | rfl | (funext l; exact hauxL_inst l)
+    erw [hinstL]
+    congr 1; funext w
+    exact hσ_ord k hk hb w
+  erw [key fd.val hfd_lt.le hbaseF, Ctx.map_pi, Ctx.pi_instL, Ctx.pi_subst] at hK
+  -- 4. The child's positive field, moved to `stK`'s ordinary prefix:
+  obtain ⟨ps, rfl, hps⟩ := hSk
+  revert htgt
+  rcases pf with ⟨arity, tele, teleAvoids, target, indices, conv, teleSmall⟩
+  intro htgt
+  cases htgt
+  have hCE := ctorOrd_params_congr hE₀ stK ps hps hIp _ fd.val fd.isLt.le
+  have hF := ordField_params_congr hE₀ stK ps hps _ fd.val fd.isLt
+  have hpf := Layered.Check.typeEqNoRec_ctxEquiv hCE
+    (Layered.Check.typeEqNoRec_trans (Layered.Check.typeEqNoRec_symm hF) conv)
+  -- 5. Weaken `stK`'s ordinary prefix into `Γ_F`:
+  have hΓF_ok : E'[Γ_F] ⊢[.noRec] ok := by
+    let sp := Tele.split (Nat.le_add_right st₀.sig.nparams nOrd₀) nRec₀ Δ_all
+    have hsp : sp.1 ++ sp.2 = Δ_all := Tele.append_split (Nat.le_add_right st₀.sig.nparams nOrd₀) Δ_all
+    have hAllF' : TeleWFR E' .noRec (fun _ => True)
+        ((B.params.map (Sigs.Prefix.step (sig := .inductive ι) .refl)){st₀.levels}) (sp.1 ++ sp.2) := by rwa [hsp]
+    obtain ⟨hΔ₁, hΔ₂⟩ := teleWFR_split_zi hAllF'
+    have hσ₁ := SubstWFR.liftN hΔ₁ hσ₀
+    have hok₁ := (TeleWFR.substitution hσ₀ hΔ₁).appendCtxWF hIp
+    have hok₂ := (TeleWFR.substitution hσ₁ hΔ₂).appendCtxWF hok₁
+    have htgt : (I.params.map (Sigs.Prefix.step (sig := .inductive ι) .refl) ++ Ctx.substN st₀.params nOrd₀ sp.1) ++
+        Ctx.substN (Subst.liftN st₀.params nOrd₀) nRec₀ sp.2 = Γ_F := by
+      rw [Tele.append_assoc, ← Ctx.substN₂_append, hsp]; rfl
+    rwa [htgt] at hok₂
+  have hord_j : ∀ (j : Nat) (hj : j < nOrd₀) (hbj : ι.nparams + j ≤ nF),
+      E'[Γ_F] ⊢[.noRec] .var (⟨ι.nparams + j, by dsimp only [nF]; omega⟩ : Var nF) :
+        (stK.substParams (k := j) (((E₀.get aux₁.head).block.ctors aux₁.sort c').ordinary
+          ((⟨j, hj⟩ : Fin nOrd₀).cast (aux₁.ctorArity_eq c₁).1.symm)).type).rename (Fin.castLE hbj) := by
+    intro j hj hbj
+    let v₀ : Var n₀ := ⟨st₀.sig.nparams + j, by dsimp only [n₀]; omega⟩
+    have hoj := hB₀.auxFieldOrdinary a₁ c₁ ⟨j, hj⟩ hvarp
+    have hvj_eq : ((st₀.sig.auxCtors a₁ c₁).fieldOrdinary (⟨j, hj⟩ : Fin nOrd₀) : Expr ζ₀ st₀.sig.nlevels n₀) =
+        Expr.var v₀ := by
+      unfold AuxCtorSig.fieldOrdinary
+      rw [Expr.wkN_eq_rename]
+      simp only [Expr.rename]
+      congr 1
+    rw [hvj_eq] at hoj
+    have heqj := Defeq.uniqTy hE₀ hΓ_F₀ (hΓ_F₀.var v₀) hoj
+    have heqj' := ((TypeEqR.map (Env.Prefix.step (E₁ := E₀) (entry := .inductive I) .refl) hMaps heqj).instLevel
+      st₀.levels).substitution hσ_F
+    dsimp only at heqj'
+    erw [key j hj.le hbj] at heqj'
+    have htyv := hσ_F v₀
+    have hσv : σ_F v₀ = .var (⟨ι.nparams + j, by dsimp only [nF]; omega⟩ : Var nF) := by
+      show Subst.liftN (Subst.liftN st₀.params nOrd₀) nRec₀ (Fin.castAdd nRec₀ (Fin.natAdd st₀.sig.nparams ⟨j, hj⟩)) = _
+      rw [Subst.liftN_castAdd, Subst.liftN_var, Expr.wkN_eq_rename]
+      simp only [Expr.rename]
+      congr 1
+    rw [hσv, ← Ctx.get_instL, Ctx.get_map] at htyv
+    exact heqj'.conv htyv
+  have hτ : E'[Γ_F] ⊢[.noRec] (fun v : Var (ι.nparams + fd.val) => .var (Fin.castLE hbaseF v)) ⊣
+      stK.ctorOrdCtx ((c₁.cast aux₁.nctors_eq.symm).cast (rfl : stK.sig.nctors stK.sort = _)) fd.val fd.isLt.le := by
+    intro v
+    refine Fin.addCases (fun q => ?_) (fun j => ?_) v
+    · have hw := substWF_castLE_append_zi (Γ₀ := I.params.map (Sigs.Prefix.step (sig := .inductive ι) .refl))
+        (Ctx.substN₂ st₀.params nOrd₀ nRec₀ Δ_all) hΓF_ok q
+      rw [Ctx.get_eq_entry_rename _ q q.val q.isLt rfl, Expr.subst_vars, Expr.rename_rename] at hw
+      dsimp only [NestedState.ctorOrdCtx]
+      rw [Ctx.get_eq_entry_rename _ (Fin.castAdd fd.val q) q.val (by omega) rfl,
+        Ctx.entry_append_left _ _ _ q.isLt, Expr.subst_vars, Expr.rename_rename]
+      convert hw using 2
+      all_goals first | rfl | (apply Fin.ext; rfl) | (funext x; apply Fin.ext; rfl)
+    · have hj : j.val < nOrd₀ := Nat.lt_trans j.isLt hfd_lt
+      have hbj : ι.nparams + j.val ≤ nF := by dsimp only [nF]; omega
+      have h1 := hord_j j.val hj hbj
+      dsimp only [NestedState.ctorOrdCtx]
+      rw [ctx_get_append_natAdd_zc, ctx_substN_proj_zc, ← ctx_proj_instL_zc, ← Ctx.map_proj,
+        Ctx.proj_eq_entry, Ctor.ordinaryTeleAux_entry, Expr.subst_vars, Expr.rename_rename]
+      convert h1 using 2
+      all_goals first | rfl | (apply Fin.ext; rfl) | (funext x; apply Fin.ext; rfl) | skip
+      done
+  -- 6. Chain the two conversions in `Γ_F`:
+  have hpfΓ := Layered.Check.typeEqNoRec_substitution hτ hpf
+  rw [Expr.subst_vars, Ctx.pi_subst, Subst.liftN_vars, Expr.subst_vars, ctx_substN_vars_zb] at hpfΓ
+  have hchain := Layered.Check.typeEqNoRec_trans (Layered.Check.typeEqNoRec_symm hpfΓ) hK
+  have hR_gen : ∀ (t : st₀.sig.SortIdx)
+      (is : Fin (st₀.sig.allNindices t) →
+        Expr ζ₀ st₀.sig.nlevels (n₀ + (st₀.sig.auxCtors a₁ c₁).ihArity f)),
+      (E₀.get st₀.head).block.sortType st₀.head t Level.param (fun p => .var ⟨p.val, by omega⟩) is =
+        .ind (st₀.fam t).head (st₀.fam t).sort
+          (match t with | .inl _ => Level.param | .inr a' => B.auxLevels a' Level.param)
+          (match t with
+            | .inl _ => fun p => .var ⟨p.val, by have := p.isLt; dsimp only [n₀, NestedState.fam] at *; omega⟩
+            | .inr a' => B.auxParams st₀.head a' Level.param (fun p => .var ⟨p.val, by omega⟩))
+          (fun j => is (j.cast (st₀.fam_nindices t))) := by
+    intro t is
+    cases t <;> rfl
+  rw [hR_gen] at hchain
+  obtain ⟨harity, htele, hok, hind⟩ := pi_ind_typeEqNoRec_inv hE₀ hI _ _ hΓF_ok hchain
+  -- 7. Assemble `NestedOrdEdgeBacked`:
+  unfold NestedOrdEdgeBacked
+  refine ⟨f, hf_pos, hk', ?_⟩
+  dsimp only
+  subst harity
+  refine ⟨rfl, ?_, ?_⟩
+  · have hgo : ∀ (h : nF + (st₀.sig.auxCtors a₁ c₁).ihArity f = nF + (st₀.sig.auxCtors a₁ c₁).ihArity f)
+        (D₁ D₂ : Ctx (ζ₀.snoc (.inductive ι)) ι.nlevels nF (nF + (st₀.sig.auxCtors a₁ c₁).ihArity f)),
+        TeleEqNoRec E₀ I Γ_F D₁ (D₂.castEnd h) → TeleEqNoRec E₀ I Γ_F (D₁.castEnd h) D₂ := by
+      intro h D₁ D₂ hD
+      rw [Tele.castEnd_rfl] at hD ⊢
+      exact hD
+    exact hgo _ _ _ htele
+  · refine ⟨hSk'.nindices_eq.trans (st₀.fam_nindices _), ?_⟩
+    rw [Tele.castEnd_rfl]
+    obtain ⟨l, hl⟩ := TypeEqR.sort_uniq_at hE₀ hI (Or.inl rfl) hok hind
+    obtain ⟨_, _, _, _, hlv⟩ := DefeqR.ind_inv hl.left
+    have hl' := (TypeEqR.sort_uniq_at hE₀ hI (Or.inl rfl) hok hlv)
+    dsimp only [NestedTarget.IdxEqNoRec]
+    rw [expr_rename_cast_rfl_zi] at hl
+    have hlB := DefeqR.defeqDF hl'.choose_spec hl
+    have hgen : ∀ {ι₁ ι₂ : IndSig} (hι : ι₁ = ι₂) {η₁ : Head ζ₀ (.inductive ι₁)} {η₂ : Head ζ₀ (.inductive ι₂)}
+        (hη : HEq η₁ η₂) {s₁ : Fin ι₁.nsorts} {s₂ : Fin ι₂.nsorts} (hs : HEq s₁ s₂)
+        {ls₁ : Fin ι₁.nlevels → Level ι.nlevels} {ls₂ : Fin ι₂.nlevels → Level ι.nlevels}
+        {ps₁ : Fin ι₁.nparams → Expr (ζ₀.snoc (.inductive ι)) ι.nlevels (nF + (st₀.sig.auxCtors a₁ c₁).ihArity f)}
+        {ps₂ : Fin ι₂.nparams → Expr (ζ₀.snoc (.inductive ι)) ι.nlevels (nF + (st₀.sig.auxCtors a₁ c₁).ihArity f)}
+        {is₁ : Fin (ι₁.nindices s₁) → Expr (ζ₀.snoc (.inductive ι)) ι.nlevels (nF + (st₀.sig.auxCtors a₁ c₁).ihArity f)}
+        {is₂ : Fin (ι₂.nindices s₂) → Expr (ζ₀.snoc (.inductive ι)) ι.nlevels (nF + (st₀.sig.auxCtors a₁ c₁).ihArity f)}
+        (hni : ι₂.nindices s₂ = ι₁.nindices s₁)
+        (h : E'[Γ_F ++ Ctx.renameN (Fin.castLE hbaseF) (Ctx.map (Sigs.Prefix.step (sig := .inductive ι) .refl) tele)]
+          ⊢[.noRec] .ind (.there η₁) s₁ ls₁ ps₁ is₁ ≡ .ind (.there η₂) s₂ ls₂ ps₂ is₂ :
+            .sort (((E₀.snoc (.inductive I)).get (.there η₁)).block.level{ls₁})),
+        ∀ j : Fin (ι₁.nindices s₁),
+          E'[Γ_F ++ Ctx.renameN (Fin.castLE hbaseF) (Ctx.map (Sigs.Prefix.step (sig := .inductive ι) .refl) tele)]
+            ⊢[.noRec] is₁ j ≡ is₂ (j.cast hni.symm) :
+              ((E₀.snoc (.inductive I)).get (.there η₁)).block.indexType ls₁ s₁ ps₁ is₁ j := by
+      intro _ _ hι; subst hι
+      intro η₁ η₂ hη; cases hη
+      intro s₁ s₂ hs; cases hs
+      intro ls₁ ls₂ ps₁ ps₂ is₁ is₂ hni h j
+      have hlev : ((E₀.snoc (.inductive I)).get (.there η₁)).block.level = (E₀.get η₁).block.level := by
+        rw [block_there]; rfl
+      rw [hlev] at h
+      exact ind_idx_inj_at hE₀ hI (Or.inl rfl) hok h j
+    have hidx := hgen hSk'.sig_eq hSk'.head_heq hSk'.sort_heq hSk'.nindices_eq.symm hlB
+    intro j
+    have h := hidx j
+    unfold Inductive.indexType at h
+    convert h using 3
+    all_goals first | rfl | skip
+    · funext q
+      simp only [Expr.wkN_eq_rename, Expr.rename_rename]
+      congr 1
+      funext x
+      apply Fin.ext
+      simp only [Ren.comp, Ren.wkN, ren_liftN_castAdd_zc, Fin.val_castAdd, Fin.val_castLE]
+    · rw [block_there]; rfl
+
 
 end Model

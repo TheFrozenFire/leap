@@ -245,7 +245,7 @@ private theorem pi_ind_typeEq_inv {ζ : Sigs} {E : Env ζ} {ℓ : Nat} (hE : Env
         rw [hrfl_ren] at hind'
         exact hind'
 
-private theorem teleWF_of_teleEqAll_zi {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inductive ζ₀ ι}
+theorem teleWF_of_teleEqAll_zi {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inductive ζ₀ ι}
     {ℓ₀ ℓ₁ n₀ m : Nat} {Γ₀ : Ctx ζ₀ ℓ₀ 0 n₀} (ls : Fin ℓ₀ → Level ℓ₁)
     {Δ₁ Δ₂ : Ctx ζ₀ ℓ₀ n₀ m} (h : TeleEqAll E₀ Γ₀ Δ₁ Δ₂) :
     TeleWFR (E₀.snoc (.inductive I)) .noRec (fun _ => True)
@@ -976,13 +976,13 @@ theorem matchedHead_gives_ihSlot_core
       rw [hrecTgt, htoSort]
       exact hk'_tgt
 
-private theorem subst_liftN_comp_zi {ζ : Sigs} {ℓ m₁ m₂ m₃ : Nat}
+theorem subst_liftN_comp_zi {ζ : Sigs} {ℓ m₁ m₂ m₃ : Nat}
     (σ₁ : Subst ζ ℓ m₁ m₂) (σ₂ : Subst ζ ℓ m₂ m₃) :
     ∀ (k : Nat) (v : Var (m₁ + k)),
       (σ₁.liftN k v).subst (σ₂.liftN k) = Subst.liftN (fun w => (σ₁ w).subst σ₂) k v :=
   fun k v => congrFun (Subst.liftN_comp σ₁ σ₂ k) v
 
-private theorem subst_liftN_rename_zi {ζ : Sigs} {ℓ m₁ m₂ m₃ : Nat}
+theorem subst_liftN_rename_zi {ζ : Sigs} {ℓ m₁ m₂ m₃ : Nat}
     (σ : Subst ζ ℓ m₁ m₂) (ρ : Ren m₂ m₃) :
     ∀ (k : Nat) (v : Var (m₁ + k)),
       (σ.liftN k v).rename (ρ.liftN k) = Subst.liftN (fun w => (σ w).rename ρ) k v := by
@@ -995,7 +995,7 @@ private theorem subst_liftN_rename_zi {ζ : Sigs} {ℓ m₁ m₂ m₃ : Nat}
       rw [Subst.rename_lift, ih]
   exact fun v => congrFun h v
 
-private theorem ctx_substN_substN_zi {ζ : Sigs} {ℓ m₁ m₂ m₃ : Nat}
+theorem ctx_substN_substN_zi {ζ : Sigs} {ℓ m₁ m₂ m₃ : Nat}
     (σ₁ : Subst ζ ℓ m₁ m₂) (σ₂ : Subst ζ ℓ m₂ m₃) :
     ∀ (k : Nat) (Δ : Ctx ζ ℓ m₁ (m₁ + k)),
       Ctx.substN σ₂ k (Ctx.substN σ₁ k Δ) = Ctx.substN (fun v => (σ₁ v).subst σ₂) k Δ
@@ -1007,7 +1007,7 @@ private theorem ctx_substN_substN_zi {ζ : Sigs} {ℓ m₁ m₂ m₃ : Nat}
         (A.subst (Subst.liftN (fun v => (σ₁ v).subst σ₂) k))
     rw [ctx_substN_substN_zi σ₁ σ₂ k Δ', Expr.subst_subst, Subst.liftN_comp]
 
-private theorem ctx_substN_rename_zi {ζ : Sigs} {ℓ m₁ m₂ m₃ : Nat}
+theorem ctx_substN_rename_zi {ζ : Sigs} {ℓ m₁ m₂ m₃ : Nat}
     (σ : Subst ζ ℓ m₁ m₂) (ρ : Ren m₂ m₃) :
     ∀ (k : Nat) (Δ : Ctx ζ ℓ m₁ (m₁ + k)),
       Ctx.renameN ρ (Ctx.substN σ k Δ) = Ctx.substN (fun v => (σ v).rename ρ) k Δ
@@ -1020,19 +1020,19 @@ private theorem ctx_substN_rename_zi {ζ : Sigs} {ℓ m₁ m₂ m₃ : Nat}
     funext v
     exact subst_liftN_rename_zi σ ρ k v
 
-private theorem subst_liftN_castAdd_zi {ζ : Sigs} {ℓ m n : Nat} (σ : Subst ζ ℓ m n) :
+theorem subst_liftN_castAdd_zi {ζ : Sigs} {ℓ m n : Nat} (σ : Subst ζ ℓ m n) :
     ∀ (k : Nat) (v : Var m),
       σ.liftN k (Fin.castAdd k v) = (σ v).rename (Fin.castAdd k) := by
   intro k v
   rw [Subst.liftN_castAdd, Expr.wkN_eq_rename]
   rfl
 
-private theorem subst_liftN_natAdd_zi {ζ : Sigs} {ℓ m n : Nat} (σ : Subst ζ ℓ m n) :
+theorem subst_liftN_natAdd_zi {ζ : Sigs} {ℓ m n : Nat} (σ : Subst ζ ℓ m n) :
     ∀ (k : Nat) (j : Fin k),
       σ.liftN k (Fin.natAdd m j) = .var (Fin.natAdd n j) :=
   fun _ j => Subst.liftN_var σ j
 
-private theorem teleWFR_split_zi {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
+theorem teleWFR_split_zi {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
     {ℓ a b c : Nat} {P : Level ℓ → Prop}
     {Γ : Ctx ζ ℓ 0 a} {Δ₁ : Ctx ζ ℓ a b} {Δ₂ : Ctx ζ ℓ b c}
     (h : TeleWFR E K P Γ (Δ₁ ++ Δ₂)) :
@@ -1048,7 +1048,7 @@ private theorem teleWFR_split_zi {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
       refine ⟨u, hPu, ?_⟩
       rw [Tele.append_assoc]; exact hu
 
-private theorem teleWFR_of_ctxWF_append_zi {ζ : Sigs} {E : Env ζ} {ℓ a b : Nat}
+theorem teleWFR_of_ctxWF_append_zi {ζ : Sigs} {E : Env ζ} {ℓ a b : Nat}
     {Γ : Ctx ζ ℓ 0 a} {Δ : Ctx ζ ℓ a b}
     (h : E[Γ ++ Δ] ⊢ ok) :
     TeleWF E (fun _ => True) Γ Δ := by
@@ -1060,19 +1060,19 @@ private theorem teleWFR_of_ctxWF_append_zi {ζ : Sigs} {E : Env ζ} {ℓ a b : N
       obtain ⟨u, hu⟩ := hA
       exact .snoc (ih h') ⟨u, trivial, hu⟩
 
-private theorem ctx_map_substN_zi {ζ₁ ζ₂ : Sigs} (pre : ζ₁ ⟶ ζ₂) {ℓ m n : Nat}
+theorem ctx_map_substN_zi {ζ₁ ζ₂ : Sigs} (pre : ζ₁ ⟶ ζ₂) {ℓ m n : Nat}
     (σ : Subst ζ₁ ℓ m n) :
     ∀ (k : Nat) (Δ : Ctx ζ₁ ℓ m (m + k)),
       (Ctx.substN σ k Δ).map pre = Ctx.substN (fun v => (σ v).map pre) k (Δ.map pre) :=
   fun k Δ => Ctx.map_substN pre σ k Δ
 
-private theorem ctx_instL_substN_zi {ζ : Sigs} {ℓ₁ ℓ₂ m n : Nat}
+theorem ctx_instL_substN_zi {ζ : Sigs} {ℓ₁ ℓ₂ m n : Nat}
     (ls : Fin ℓ₁ → Level ℓ₂) (σ : Subst ζ ℓ₁ m n) :
     ∀ (k : Nat) (Δ : Ctx ζ ℓ₁ m (m + k)),
       (Ctx.substN σ k Δ){ls} = Ctx.substN (fun v => (σ v){ls}) k (Δ{ls}) :=
   fun k Δ => Ctx.instL_substN ls σ Δ
 
-private theorem teleEqNoRec_castEnd_right_zi {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inductive ζ₀ ι}
+theorem teleEqNoRec_castEnd_right_zi {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inductive ζ₀ ι}
     {ℓ n d₁ d₂ : Nat} (hd : d₁ = d₂) {Γ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n}
     {Δ₁ : Ctx (ζ₀.snoc (.inductive ι)) ℓ n (n + d₁)}
     {Δ₂ : Ctx (ζ₀.snoc (.inductive ι)) ℓ n (n + d₂)}
@@ -1080,14 +1080,14 @@ private theorem teleEqNoRec_castEnd_right_zi {ζ₀ : Sigs} {E₀ : Env ζ₀} {
     TeleEqNoRec E₀ I Γ (Δ₁.castEnd (by omega)) Δ₂ := by
   subst hd; exact h
 
-private theorem ctx_substN_map_instL_castEnd_zi {ζ₁ ζ₂ : Sigs} (pre : ζ₁ ⟶ ζ₂)
+theorem ctx_substN_map_instL_castEnd_zi {ζ₁ ζ₂ : Sigs} (pre : ζ₁ ⟶ ζ₂)
     {ℓ₁ ℓ₂ m n d₁ d₂ : Nat} (hd : d₁ = d₂) (ls : Fin ℓ₁ → Level ℓ₂)
     (σ : Subst ζ₂ ℓ₂ m n) (Δ : Ctx ζ₁ ℓ₁ m (m + d₂)) :
     Ctx.substN σ d₁ ((Ctx.map pre (Δ.castEnd (show m + d₂ = m + d₁ by omega))){ls}) =
       (Ctx.substN σ d₂ ((Ctx.map pre Δ){ls})).castEnd (show n + d₂ = n + d₁ by omega) := by
   subst hd; rfl
 
-private theorem expr_map_instL_subst_rename_cast_zi {ζ₀ : Sigs} {ι : IndSig}
+theorem expr_map_instL_subst_rename_cast_zi {ζ₀ : Sigs} {ι : IndSig}
     {ℓ₀ n₀ nF d₁ d₂ : Nat} (hd : d₁ = d₂)
     (ls : Fin ℓ₀ → Level ι.nlevels)
     (σ : Subst (ζ₀.snoc (.inductive ι)) ι.nlevels n₀ nF)
@@ -1102,11 +1102,11 @@ private theorem expr_map_instL_subst_rename_cast_zi {ζ₀ : Sigs} {ι : IndSig}
   have hid0 : ∀ {n : Nat} (x : Expr ζ₀ ℓ₀ n), x.rename (Fin.cast rfl) = x := fun x => Expr.rename_id x
   rw [hid0, hid]
 
-private theorem tele_le_zi {T : Nat → Type _} {a : Nat} : ∀ {b : Nat}, Tele T a b → a ≤ b
+theorem tele_le_zi {T : Nat → Type _} {a : Nat} : ∀ {b : Nat}, Tele T a b → a ≤ b
   | _, .nil => Nat.le_refl _
   | _, .snoc Δ _ => Nat.le_succ_of_le (tele_le_zi Δ)
 
-private theorem substWF_castLE_append_zi {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ} {ℓ n : Nat}
+theorem substWF_castLE_append_zi {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ} {ℓ n : Nat}
     {Γ₀ : Ctx ζ ℓ 0 n} : ∀ {m : Nat} (Δ : Ctx ζ ℓ n m), E[Γ₀ ++ Δ] ⊢[K] ok →
       E[Γ₀ ++ Δ] ⊢[K] (fun p : Var n => .var (Fin.castLE (tele_le_zi Δ) p)) ⊣ Γ₀
   | _, .nil, hΓ => SubstWFR.id hΓ
@@ -1114,7 +1114,7 @@ private theorem substWF_castLE_append_zi {ζ : Sigs} {E : Env ζ} {K : HeadRuleS
     have .snoc hΓ' _ := hΓ
     exact SubstWFR.comp (substWF_castLE_append_zi Δ hΓ') (SubstWFR.wk t hΓ')
 
-private theorem teleIdxEqNoRec_castEnd_ctx_zi {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inductive ζ₀ ι}
+theorem teleIdxEqNoRec_castEnd_ctx_zi {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inductive ζ₀ ι}
     {nF d₁ d₂ ℓ₀ a m : Nat} (hd : d₁ = d₂)
     {Γ : Ctx (ζ₀.snoc (.inductive ι)) ι.nlevels 0 nF}
     {Δ₁ : Ctx (ζ₀.snoc (.inductive ι)) ι.nlevels nF (nF + d₁)}
