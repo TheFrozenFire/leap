@@ -48,8 +48,8 @@ The reviewers decide technical questions jointly: each derives independently, th
 ## Open items
 
 - **For Gregor:** the forward `Chars::next` model (flag 2a-11). The reviewers approve it as generic std trust mirroring `next_back`. 2a and W3 hold the patch until he answers.
-- **`refuse_in_cores` gate:** the reviewers converged on a zero-exemption rule: a syntactic transitive constant closure that skips only theorem values, plus three local restructurings. W3 implements it, and both reviewers sign it after re-checking.
-- **M3 Inductive, Declare and Flush statements (wave 1):** design-signed by both at `1a18329a35`. The Lean text is signed once the files elaborate. Next for wave 1: the cursor bridge to `declareReply` in `StepSim.lean`, plus its next piece from 2a's backlog.
+- **`refuse_in_cores` gate:** W3 implemented the zero-exemption rule at `328e59205e`. Astra signed; Fable's audit is pending.
+- **Stateful statements (wave 1):** Inductive, Declare and Flush are design-signed by both. In StepSim, S1, S2 and S5 are signed; S3 is a typo-level fix; S4 (host replay) is 2a's, below. DagSim/Module (`9e97874a21`) are blocked by Astra's D1–D5. D1 is critical: `StepGraphM6`'s begin-module step is unsatisfiable, which would make the module-DAG theorem vacuous. Fable's half of the audit is pending.
 - **Writer chain row 16:** `WriterDecodes` covers only the empty registry, while `write_bootstrap` always passes a non-empty one. The non-empty registry encoder and the extending branch need an owner.
 - **2b:** the push spec (`free_variable`, `same_packed` hint hits, `Storage::node`), then `Layered/Terms/*` onto the new store API.
 - **W3:** `Host/Generated` bodies via the call-stack machine (lemmas proved by the 1c prover), and the gate fix.
