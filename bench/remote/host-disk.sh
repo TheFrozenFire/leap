@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # host-disk.sh: the host's disk guard (watch-main.sh runs it every ten minutes). Below 350 GB free on /home, removes
 # the pool's rebuildable data on the host, least recently used first, until 400 GB are free: verification and
-# file-build caches, guard outputs, Cargo check targets, superseded dependency checkpoints, temporary validation
+# file-build caches, guard outputs, worktrees' Cargo targets, superseded dependency checkpoints, temporary validation
 # worktrees, CI runs' directories two days old, leap-elab caches (native objects last), and kernel base caches. Recent, open and locked entries stay.
 set -euo pipefail
 python3 - <<'PY'
@@ -27,14 +27,8 @@ def newest(p):
 cands = [p for d in (s/'env-cache', home/'.cache/leap/projects') if d.is_dir() for p in d.iterdir() if p.is_dir()]
 cands += [p for p in (s/'guards').glob('*') if p.is_dir()]
 cands += [p for p in Path('/tmp').glob('lane.*')] + [p for p in Path('/tmp').glob('bisect.*')]
-# Each check slot's targets, one per checkout (check-target/SLOT/KEY), each held while the slot is leased.
-# Worktree-local Cargo check outputs use either slot.
-slots = tuple(lease_dir/p for p in ('host-1', 'host-2'))
+# Worktrees' Cargo targets left on the host (nothing builds on it any more).
 locks = {}
-for slot in slots:
-    for target in (s/'check-target'/slot.name).glob('*'):
-        if target.is_dir() and not target.is_symlink():
-            locks[target] = (slot,)
 worktrees = subprocess.check_output(['git', '-C', str(repo), 'worktree', 'list', '--porcelain', '-z'])
 for item in worktrees.split(b'\0'):
     if item.startswith(b'worktree '):
@@ -42,7 +36,7 @@ for item in worktrees.split(b'\0'):
         target = worktree/'elab/target'
         debug = target/'debug'
         if 'heldout' not in str(worktree) and not target.is_symlink() and not debug.is_symlink() and (debug/'.cargo-lock').is_file():
-            locks[debug] = slots
+            cands.append(debug)
 # A superseded dependency run keeps its board and logs. A pending run keeps its checkpoints across service restarts.
 def pending_runs():
     return {f.read_text().strip() for f in (s/'remote/deps-pending').glob('*')}

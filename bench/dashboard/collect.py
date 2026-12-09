@@ -380,14 +380,19 @@ MILESTONE = SCRATCH / 'memory-milestone'
 def stock_milestone(result):
     """Stock's measurement for a leap result's Mathlib pin, toolchain and shape (root: Mathlib as the workspace; user: a
     fresh project's dependency) (memory-milestone/stock/PIN-LEAN[-user]/*/result.json, bench/memory-milestone/run.sh
-    stock's, made when the pin or toolchain changes): the median of its runs, each measure over the runs that have it."""
+    stock's, made by the nightly's milestone shards): the median of its runs, each measure over the runs that have it. The
+    wall time only over the runs on the result's chip (cpu-id.sh's CPU, which names its family: VMs of one type run on
+    chips up to 2x apart, all named "AMD EPYC")."""
     shape = result.get('shape', 'root')
     runs = [json.loads(text(f)) for f in sorted(MILESTONE.glob(f"stock/{result['mathlib'][:12]}-*/*/result.json"))]
     runs = [r for r in runs if r['exit'] == 0 and r.get('shape', 'root') == shape]
     if not runs:
         return None
-    median = lambda k: statistics.median(v) if (v := [r[k] for r in runs if k in r]) else None
-    return {'peakCgroup': median('peakCgroup'), 'peakPss': median('peakPss'), 'wallSeconds': median('wallSeconds'), 'runs': len(runs)}
+    median = lambda k, rs: statistics.median(v) if (v := [r[k] for r in rs if k in r]) else None
+    cpu = result.get('machine', {}).get('cpu') or ''
+    chip = [r for r in runs if ' family ' in cpu and r.get('machine', {}).get('cpu') == cpu]
+    return {'peakCgroup': median('peakCgroup', runs), 'peakPss': median('peakPss', runs), 'wallSeconds': median('wallSeconds', chip),
+            'runs': len(runs)}
 
 
 def milestone(d, run):

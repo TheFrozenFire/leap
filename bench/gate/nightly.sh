@@ -97,26 +97,36 @@ while read -r name workspace targets; do
   start "mathlib-$name" "mathlib:$workspace" release bench/gate/shard-mathlib.sh "$out/mathlib-$name" "bench/gate/nightly-$name.txt" "$workspace"
 done < bench/gate/nightly-lake.txt
 # The memory milestone: cold builds of all of Mathlib by this revision's measured build (bench/memory-milestone/run.sh,
-# on a whole xlarge), as the workspace (root) and as a fresh project's dependency (user), against stock's measured for
-# the same Mathlib pin, toolchain and shape (below).
-start memory-milestone milestone measure bench/memory-milestone/run.sh leap root "$out/memory-milestone"
-start memory-milestone-user milestone measure bench/memory-milestone/run.sh leap user "$out/memory-milestone-user"
+# on a whole xlarge), as the workspace (root) and as a fresh project's dependency (user), against stock's for the same
+# Mathlib pin, toolchain and shape, kept in memory-milestone/stock/PIN-LEAN for root and PIN-LEAN-user for user. Wall
+# times compare only on one chip (VMs of one type run on chips up to 2x apart), so a shard whose VM's CPU (cpu-id.sh)
+# has no stock build there yet builds stock's after leap's, into its stock/ (kept there below).
+pin=$(git -C "$S/ml-check" rev-parse HEAD)
+stock_dir() {
+  local suffix=
+  [ "$1" = root ] || suffix=-$1
+  echo "$S/memory-milestone/stock/${pin:0:12}-$(sed 's/.*:v//' "$S/ml-check/lean-toolchain")$suffix"
+}
+stock_cpus() { cat "$(stock_dir "$1")"/*/result.json 2>/dev/null | jq -r 'select(.exit == 0) | .machine.cpu' | sort -u; }
+milestone_shard() {
+  start "$1" milestone measure --env "STOCK_CPUS=$(stock_cpus "$2")" bash -c 'bench/memory-milestone/run.sh leap "$1" "$2"
+    status=$?
+    grep -qxF -- "$(bench/cpu-id.sh)" <<< "$STOCK_CPUS" || bench/memory-milestone/run.sh stock "$1" "$2/stock" || true
+    exit "$status"' _ "$2" "$out/$1"
+}
+milestone_shard memory-milestone root
+milestone_shard memory-milestone-user user
 # The heartbeat report's G3: duper's build again in one lane, whose rows must equal the default lanes'.
 start heartbeat-lanes mathlib:projects/Duper release --env LEAP_COLD_LANES=1 bench/gate/shard-mathlib.sh "$out/heartbeat-lanes" bench/gate/nightly-duper.txt projects/Duper
 for pid in "${pids[@]}"; do wait "$pid" || true; done
 cp bench/gate/tests.txt "$out/tests.txt"
 status=0
 python3 -B bench/gate/verdict.py "$out" || status=$?
-# Stock's side of the memory milestone, measured once per Mathlib pin, toolchain and shape on a pool xlarge (for the
-# dashboard; the next nightly's run compares with it): memory-milestone/stock/PIN-LEAN for root, PIN-LEAN-user for user.
-pin=$(git -C "$S/ml-check" rev-parse HEAD)
-for shape in root user; do
-  suffix=; [ "$shape" = root ] || suffix=-$shape
-  milestone=$S/memory-milestone/stock/${pin:0:12}-$(sed 's/.*:v//' "$S/ml-check/lean-toolchain")$suffix
-  if ! ls "$milestone"/*/result.json > /dev/null 2>&1 && ! systemctl --user is-active -q "memory-milestone-stock-$shape"; then
-    mkdir -p "$milestone"
-    systemd-run --user --unit="memory-milestone-stock-$shape" --collect -E PATH="$PATH" -E HOME="$HOME" --working-directory="$HOME/code/leap" \
-      bash -c 'env -u REMOTE_VM REMOTE_TYPE=xlarge REMOTE_COMMIT="$3" bench/remote/remote-run bench/memory-milestone/run.sh stock "$2" "$1/$(date -u +%m%d-%H%M)-stock" > "$1/job.log" 2>&1' _ "$milestone" "$shape" "$sha"
+# Stock's milestone builds the shards made join its runs for their pin, toolchain and shape.
+for shard in memory-milestone:root memory-milestone-user:user; do
+  if [ -f "$out/${shard%:*}/stock/result.json" ]; then
+    mkdir -p "$(stock_dir "${shard#*:}")"
+    cp -a "$out/${shard%:*}/stock" "$(stock_dir "${shard#*:}")/$(basename "$out")-stock"
   fi
 done
 # The heartbeat report (a report, not part of the verdict), and stock's rows for the projects that lack them for their
