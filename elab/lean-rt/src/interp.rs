@@ -2526,8 +2526,9 @@ impl<H: Host> Rt<H> {
                     return_value!(v);
                 }
                 Op::Fap { x, f: g, a, n } => {
+                    let ent = entry_of!(g);
                     #[cfg(not(feature = "rc-check"))]
-                    if let Entry::Ir(q) = entry_of!(g)
+                    if let Entry::Ir(q) = ent
                         && !self.trace
                     {
                         if let Some(pr) = &mut self.profile { pr.call(&self.frames); }
@@ -2549,7 +2550,7 @@ impl<H: Host> Rt<H> {
                         pc = ops;
                         continue;
                     }
-                    match entry_of!(g) {
+                    match ent {
                         Entry::Const(v) => { wr!(x, v); continue; }
                         Entry::ConstShared(v) => {
                             // SAFETY: `v` is a permanent shared constant object.

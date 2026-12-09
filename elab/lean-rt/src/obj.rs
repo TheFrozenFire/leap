@@ -2536,6 +2536,20 @@ pub fn mark_mt_task_action(o: O) { mark_mt_inner(o, false); }
 static IMMUTABLE_RANGES: std::sync::RwLock<Vec<(usize, usize)>> = std::sync::RwLock::new(Vec::new());
 static IMMUTABLE_MIN: AtomicUsize = AtomicUsize::new(usize::MAX);
 static IMMUTABLE_MAX: AtomicUsize = AtomicUsize::new(0);
+static IMMUTABLE_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+#[derive(Clone, Copy)]
+struct ImmutableSpanCache {
+    epoch: u64,
+    next: u8,
+    entries: [(usize, usize, bool); 4],
+}
+
+thread_local! {
+    static IMMUTABLE_SPAN_CACHE: std::cell::Cell<ImmutableSpanCache> = const {
+        std::cell::Cell::new(ImmutableSpanCache { epoch: 0, next: 0, entries: [(0, 0, false); 4] })
+    };
+}
 
 /// Register a mapped compacted region `[begin, begin + size)` as persistent/immutable.
 pub fn register_immutable_range(begin: usize, size: usize) {
@@ -2546,6 +2560,7 @@ pub fn register_immutable_range(begin: usize, size: usize) {
     ranges.insert(pos, (begin, end));
     let _ = IMMUTABLE_MIN.fetch_min(begin, Ordering::Release);
     let _ = IMMUTABLE_MAX.fetch_max(end, Ordering::Release);
+    IMMUTABLE_EPOCH.fetch_add(1, Ordering::Release);
 }
 
 /// Remove a previously registered compacted region range (used by tests that explicitly `munmap` regions).
@@ -2559,6 +2574,67 @@ pub fn unregister_immutable_range(begin: usize, size: usize) {
     if ranges.is_empty() {
         IMMUTABLE_MIN.store(usize::MAX, Ordering::Release);
         IMMUTABLE_MAX.store(0, Ordering::Release);
+    }
+    IMMUTABLE_EPOCH.fetch_add(1, Ordering::Release);
+}
+
+/// Per-traversal immutable-range membership checker backed by a 4-entry TLS span cache, avoiding
+/// `IMMUTABLE_RANGES` lock acquisition and binary search on consecutive heap/region lookups.
+struct SpanLookup<'a> {
+    min: usize,
+    max: usize,
+    epoch: u64,
+    lo: usize,
+    hi: usize,
+    imm: bool,
+    guard: Option<std::sync::RwLockReadGuard<'a, Vec<(usize, usize)>>>,
+}
+
+impl SpanLookup<'_> {
+    #[inline(always)]
+    fn new() -> Self {
+        let max = IMMUTABLE_MAX.load(Ordering::Acquire);
+        let min = if max != 0 { IMMUTABLE_MIN.load(Ordering::Acquire) } else { usize::MAX };
+        let epoch = if max != 0 { IMMUTABLE_EPOCH.load(Ordering::Acquire) } else { 0 };
+        Self { min, max, epoch, lo: 0, hi: 0, imm: false, guard: None }
+    }
+
+    #[inline(always)]
+    fn is_immutable(&mut self, addr: usize) -> bool {
+        if self.max == 0 || addr < self.min || addr >= self.max {
+            return false;
+        }
+        if addr >= self.lo && addr < self.hi {
+            return self.imm;
+        }
+        self.lookup_miss(addr)
+    }
+
+    #[cold]
+    fn lookup_miss(&mut self, addr: usize) -> bool {
+        let mut cache = IMMUTABLE_SPAN_CACHE.get();
+        if cache.epoch == self.epoch {
+            for &(lo, hi, imm) in &cache.entries {
+                if addr >= lo && addr < hi {
+                    self.lo = lo;
+                    self.hi = hi;
+                    self.imm = imm;
+                    return imm;
+                }
+            }
+        } else {
+            cache = ImmutableSpanCache { epoch: self.epoch, next: 0, entries: [(0, 0, false); 4] };
+        }
+        let guard = self.guard.get_or_insert_with(|| IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
+        let (lo, hi, imm) = range_span(guard, self.min, self.max, addr);
+        let slot = (cache.next as usize) & 3;
+        cache.entries[slot] = (lo, hi, imm);
+        cache.next = ((slot + 1) & 3) as u8;
+        IMMUTABLE_SPAN_CACHE.set(cache);
+        self.lo = lo;
+        self.hi = hi;
+        self.imm = imm;
+        imm
     }
 }
 
@@ -2596,17 +2672,8 @@ fn is_in_immutable_range(addr: usize) -> bool {
 
 fn mark_mt_inner(o: O, observe_tasks: bool) {
     if is_scalar(o) || o.is_null() { return; }
-    let max = IMMUTABLE_MAX.load(Ordering::Acquire);
-    let min = if max != 0 { IMMUTABLE_MIN.load(Ordering::Acquire) } else { usize::MAX };
-    let root_addr = o as usize;
-    let mut ranges = None;
-    let (mut span_lo, mut span_hi, mut span_imm) = (0usize, 0usize, false);
-    if max != 0 && root_addr >= min && root_addr < max {
-        let guard = IMMUTABLE_RANGES.read().expect("immutable ranges lock");
-        (span_lo, span_hi, span_imm) = range_span(&guard, min, max, root_addr);
-        if span_imm { return; }
-        ranges = Some(guard);
-    }
+    let mut imm = SpanLookup::new();
+    if imm.is_immutable(o as usize) { return; }
     let root_r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
     let root_h = root_r.header().expect("heap object");
     let root_count = root_h.rc.load(Ordering::Relaxed);
@@ -2632,19 +2699,10 @@ fn mark_mt_inner(o: O, observe_tasks: bool) {
     let mut cur = o;
     let mut cur_checked = true;
     loop {
-        if !cur_checked {
-            let addr = cur as usize;
-            if max != 0 && addr >= min && addr < max {
-                if addr < span_lo || addr >= span_hi {
-                    let guard = ranges.get_or_insert_with(|| IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
-                    (span_lo, span_hi, span_imm) = range_span(guard, min, max, addr);
-                }
-                if span_imm {
-                    let Some(p) = pop_heap(&mut todo) else { return; };
-                    cur = p;
-                    continue;
-                }
-            }
+        if !cur_checked && imm.is_immutable(cur as usize) {
+            let Some(p) = pop_heap(&mut todo) else { return; };
+            cur = p;
+            continue;
         }
         cur_checked = false;
         let r = Ref(cur, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
@@ -2673,14 +2731,7 @@ fn mark_mt_inner(o: O, observe_tasks: bool) {
                     for &c in fields {
                         let p = c.0;
                         if is_scalar(p) || p.is_null() { continue; }
-                        let addr = p as usize;
-                        if max != 0 && addr >= min && addr < max {
-                            if addr < span_lo || addr >= span_hi {
-                                let guard = ranges.get_or_insert_with(|| IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
-                                (span_lo, span_hi, span_imm) = range_span(guard, min, max, addr);
-                            }
-                            if span_imm { continue; }
-                        }
+                        if imm.is_immutable(p as usize) { continue; }
                         let ch = c.header().expect("heap object");
                         let cc = ch.rc.load(Ordering::Relaxed);
                         if cc <= 0 {
@@ -2719,14 +2770,7 @@ fn mark_mt_inner(o: O, observe_tasks: bool) {
                     for &c in fields {
                         let p = c.0;
                         if is_scalar(p) || p.is_null() { continue; }
-                        let addr = p as usize;
-                        if max != 0 && addr >= min && addr < max {
-                            if addr < span_lo || addr >= span_hi {
-                                let guard = ranges.get_or_insert_with(|| IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
-                                (span_lo, span_hi, span_imm) = range_span(guard, min, max, addr);
-                            }
-                            if span_imm { continue; }
-                        }
+                        if imm.is_immutable(p as usize) { continue; }
                         let ch = c.header().expect("heap object");
                         let cc = ch.rc.load(Ordering::Relaxed);
                         if cc <= 0 {
@@ -2773,17 +2817,8 @@ fn mark_task_result(r: Ref<'_>, todo: &mut smallvec::SmallVec<[O; 32]>, seen: &m
 /// atomic count, which other threads may be changing, and stays alive instead through one reference never released.
 pub fn mark_persistent(o: O) {
     if is_scalar(o) || o.is_null() { return; }
-    let max = IMMUTABLE_MAX.load(Ordering::Acquire);
-    let min = if max != 0 { IMMUTABLE_MIN.load(Ordering::Acquire) } else { usize::MAX };
-    let root_addr = o as usize;
-    let mut ranges = None;
-    let (mut span_lo, mut span_hi, mut span_imm) = (0usize, 0usize, false);
-    if max != 0 && root_addr >= min && root_addr < max {
-        let guard = IMMUTABLE_RANGES.read().expect("immutable ranges lock");
-        (span_lo, span_hi, span_imm) = range_span(&guard, min, max, root_addr);
-        if span_imm { return; }
-        ranges = Some(guard);
-    }
+    let mut imm = SpanLookup::new();
+    if imm.is_immutable(o as usize) { return; }
     let root_r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
     let root_h = root_r.header().expect("heap object");
     let root_count = root_h.rc.load(Ordering::Relaxed);
@@ -2801,21 +2836,12 @@ pub fn mark_persistent(o: O) {
     let mut cur = o;
     let mut cur_checked = true;
     loop {
-        if !cur_checked {
-            let addr = cur as usize;
-            if max != 0 && addr >= min && addr < max {
-                if addr < span_lo || addr >= span_hi {
-                    let guard = ranges.get_or_insert_with(|| IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
-                    (span_lo, span_hi, span_imm) = range_span(guard, min, max, addr);
-                }
-                if span_imm {
-                    loop {
-                        let Some(p) = todo.pop() else { return; };
-                        if !is_scalar(p) && !p.is_null() { cur = p; break; }
-                    }
-                    continue;
-                }
+        if !cur_checked && imm.is_immutable(cur as usize) {
+            loop {
+                let Some(p) = todo.pop() else { return; };
+                if !is_scalar(p) && !p.is_null() { cur = p; break; }
             }
+            continue;
         }
         cur_checked = false;
         let r = Ref(cur, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
@@ -2869,14 +2895,7 @@ pub fn mark_persistent(o: O) {
                 for &c in fields {
                     let p = c.0;
                     if is_scalar(p) || p.is_null() { continue; }
-                    let addr = p as usize;
-                    if max != 0 && addr >= min && addr < max {
-                        if addr < span_lo || addr >= span_hi {
-                            let guard = ranges.get_or_insert_with(|| IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
-                            (span_lo, span_hi, span_imm) = range_span(guard, min, max, addr);
-                        }
-                        if span_imm { continue; }
-                    }
+                    if imm.is_immutable(p as usize) { continue; }
                     let ch = c.header().expect("heap object");
                     let cc = ch.rc.load(Ordering::Relaxed);
                     if cc == 0 { continue; }
