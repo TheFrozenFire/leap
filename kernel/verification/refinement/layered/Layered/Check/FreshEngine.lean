@@ -249,7 +249,7 @@ theorem checker_with_safety_fields {t : term.Terms} {ev : env.Environment} {ctx 
     {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ : Bool} {ck : check.Checker}
     (h : check.Checker.with_safety t ev ctx s params unsafe_ = ok ck) :
     ck.en.t = t ∧ ck.en.env = ev ∧ ck.en.context = ctx ∧ nbe.Known.new ev ctx = ok ck.en.known ∧
-      ck.en.nodes.val = [] ∧ ck.en.locals.val = [] ∧ ck.gadgets = none := by
+      ck.en.packed.val = [] ∧ ck.en.extra.val = [] ∧ ck.en.locals.val = [] ∧ ck.gadgets = none := by
   sorry
 
 /-- `Checker::with_safety` after earlier work on an engine `M`: over terms and an environment that

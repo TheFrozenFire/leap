@@ -80,7 +80,7 @@ structure VerifierState (rows : U32 → Option env.Decl) (G : Ghost) (Δ : Ctx) 
   inst : InstOK en.t
   envOK : EnvOK en.t en.env en.context rows
   known : KnownOK en.env en.context en.known
-  noNodes : en.nodes.val = []
+  noNodes : en.packed.val = [] ∧ en.extra.val = []
   noLocals : en.locals.val = []
 
 /-- The checker used by the verifier starts over the recorded store, in a closed checking frame. -/
