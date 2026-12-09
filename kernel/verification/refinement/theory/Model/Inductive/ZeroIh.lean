@@ -38,7 +38,7 @@ section PiIndInjectivity
 
 open CoherentShape CodeAssignment
 
-private theorem typeEq_ind_forallE_absurd {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Δ : Ctx ζ ℓ 0 n}
+theorem typeEq_ind_forallE_absurd {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Δ : Ctx ζ ℓ 0 n}
     {ι : IndSig} {η : Head ζ (.inductive ι)} {s : Fin ι.nsorts}
     {ls : Fin ι.nlevels → Level ℓ} {ps : Fin ι.nparams → Expr ζ ℓ n}
     {is : Fin (ι.nindices s) → Expr ζ ℓ n}
