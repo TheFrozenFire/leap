@@ -23,8 +23,12 @@ namespace Leap.Image
 open Aeneas Aeneas.Std Leap.EndStatement Leap.SessionTheory
 
 /-- The cells of an arena in handle order. -/
-noncomputable def arenaList {α : Type} (a : Kernel.verified_arena.Arena α) : List (Option α) :=
+noncomputable def arenaList {α : Type} [ArenaRecord α] (a : Kernel.verified_arena.Arena α) : List (Option α) :=
   (List.range (arenaLen a)).map (arenaCell a)
+
+/-- The unpacked nodes of a term store in handle order. -/
+noncomputable def termList (sc : Kernel.scope_backend.Storage) : List (Option Kernel.expr_ast.Node) :=
+  (List.range (arenaLen sc.packed)).map (termCell sc)
 
 /-- A name key as its view: the text of a string component as UTF-8, a numeric component as its value. -/
 def keyView : Kernel.env.NameKey → Option (KeyView Nat)
@@ -68,7 +72,7 @@ structure WriterRows (input : Kernel.parse.Input) (r : ImageRows) : Prop where
   keys : (arenaList input.env.name_keys).map (·.bind keyView) = r.keys.toList.map some
   display : (arenaList input.env.names).map (·.bind displayView) = r.display.toList.map some
   levels : (arenaList input.t.u.levels).map (·.map levelView) = r.levels.toList.map some
-  nodes : (arenaList input.t.scope.nodes).map (·.bind nodeView) = r.nodes.toList.map some
+  nodes : (termList input.t.scope).map (·.bind nodeView) = r.nodes.toList.map some
   decls : ∀ k : U32, observe (lookupDeclInMap input.env.decls k) =
     match r.decls.find? (·.name = k.val) with
     | some row => match declK row with
