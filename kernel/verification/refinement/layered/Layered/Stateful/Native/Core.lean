@@ -107,12 +107,57 @@ theorem VExt.trans {u v w : native.Verifier} (h₁ : VExt u v) (h₂ : VExt v w)
    h₂.zeroEq.trans h₁.zeroEq, h₂.succEq.trans h₁.succEq, h₂.boolEq.trans h₁.boolEq,
    Nat.le_trans h₁.nextLe h₂.nextLe⟩
 
+private theorem cTermNames_mono {node node' : U32 → Option expr_ast.Node}
+    (hn : ∀ i x, node i = some x → node' i = some x) {e c : U32} (h : CTermNames node e c) :
+    CTermNames node' e c := by
+  induction h with
+  | const hc => exact .const (hn _ _ hc)
+  | projOwner hc => exact .projOwner (hn _ _ hc)
+  | projRecv hc _ ih => exact .projRecv (hn _ _ hc) ih
+  | appL hc _ ih => exact .appL (hn _ _ hc) ih
+  | appR hc _ ih => exact .appR (hn _ _ hc) ih
+  | lamDom hc _ ih => exact .lamDom (hn _ _ hc) ih
+  | lamBody hc _ ih => exact .lamBody (hn _ _ hc) ih
+  | piDom hc _ ih => exact .piDom (hn _ _ hc) ih
+  | piBody hc _ ih => exact .piBody (hn _ _ hc) ih
+  | letTy hc _ ih => exact .letTy (hn _ _ hc) ih
+  | letVal hc _ ih => exact .letVal (hn _ _ hc) ih
+  | letBody hc _ ih => exact .letBody (hn _ _ hc) ih
+
+private theorem natFreeWorld_decl_vext {v w : native.Verifier} (hext : VExt v w) :
+    (natFreeWorld w.en.t w.en.env w.en.known).decl = (natFreeWorld v.en.t v.en.env v.en.known).decl := by
+  unfold natFreeWorld
+  rw [hext.envEq]
+
+private theorem natFreeWorld_node_vext {v w : native.Verifier} (hext : VExt v w) :
+    ∀ i x, (natFreeWorld v.en.t v.en.env v.en.known).node i = some x →
+      (natFreeWorld w.en.t w.en.env w.en.known).node i = some x :=
+  fun i x h => hext.cells i.val x h
+
+private theorem cRowEdge_vext {v w : native.Verifier} (hext : VExt v w) {n m : U32}
+    (h : CRowEdge (natFreeWorld v.en.t v.en.env v.en.known) n m) :
+    CRowEdge (natFreeWorld w.en.t w.en.env w.en.known) n m := by
+  have hd := natFreeWorld_decl_vext hext
+  have hn := natFreeWorld_node_vext hext
+  cases h with
+  | ty hd' ht => exact .ty (hd ▸ hd') (cTermNames_mono hn ht)
+  | defVal hd' hs hk ht => exact .defVal (hd ▸ hd') hs hk (cTermNames_mono hn ht)
+  | recRuleCtor hd' hk hr => exact .recRuleCtor (hd ▸ hd') hk hr
+  | recRuleRhs hd' hk hr ht => exact .recRuleRhs (hd ▸ hd') hk hr (cTermNames_mono hn ht)
+  | ctorInduct hd' hk => exact .ctorInduct (hd ▸ hd') hk
+  | recInduct hd' hk => exact .recInduct (hd ▸ hd') hk
+  | indCtor hd' hk hc => exact .indCtor (hd ▸ hd') hk hc
+  | indAll hd' hk hm => exact .indAll (hd ▸ hd') hk hm
+
 /-- `CFootprint` is monotone under `VExt` (growing `t.scope` preserves every existing `CTermNames`
 and `CRowEdge`, while leaving `env` and `known` unchanged). -/
 theorem cfootprint_of_vext {v w : native.Verifier} {g : GenContextC} {K : U32 → Prop} {n : U32}
     (h : CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K n) (hext : VExt v w) :
     CFootprint (natFreeWorld w.en.t w.en.env w.en.known) g K n := by
-  sorry
+  induction h with
+  | ofKey hk => exact .ofKey hk
+  | ofSpelling hs => exact .ofSpelling hs
+  | step _ he ih => exact .step ih (cRowEdge_vext hext he)
 
 /-- `VExt` lifts a `WorldAgreesC` witness on `natFreeWorld` from `v` to `w` (provided `K` is
 invariant, e.g. names constants of existing rows / spellings). -/

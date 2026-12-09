@@ -235,9 +235,132 @@ theorem verifier_sub_sound {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe
     (hfoot : CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K₀ op)
     (hhead : DenotesHead L op 0 hOp)
     (hclos : ClosureInFootprint v g K₀ c)
+    (hPredHead : ∀ d, native.Closure.get c (toStr "Nat.pred") = Result.ok (some d) →
+      ∃ hD, DenotesHead L d 0 hD)
     (hcall : native.Verifier.sub v op c = Result.ok (some (), w)) :
     ∃ G' hPred, VState G' Δ w ∧ VExt v w ∧ SubSchC P hOp hPred := by
-  sorry
+  unfold native.Verifier.sub at hcall
+  obtain ⟨o, hget, hcall⟩ := bind_eq_ok hcall
+  cases o with
+  | none => cases (Prod.mk.inj (Result.ok_injective hcall)).1
+  | some pr =>
+  obtain ⟨hPred, hhP⟩ := hPredHead pr hget
+  have hfP := hclos _ _ hget
+  obtain ⟨⟨nat, v1⟩, hnat, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨hst1, hx1, hrN⟩ := v_nat (ps := List.nil) (Γ := .nil) hst hW ⟨List.nodup_nil, by simp⟩ hnat
+  have hW1 := hst.vworld_mono hW hx1
+  obtain ⟨⟨zero, v2⟩, hz, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨hst2, hx2, hrZ⟩ := v_zero (ps := List.nil) (Γ := .nil) hst1 hW1 ⟨List.nodup_nil, by simp⟩ hz
+  have hW2 := hst1.vworld_mono hW1 hx2
+  obtain ⟨⟨pp, v3⟩, hc, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨hst3, hx3, hrP⟩ := v_c (ps := List.nil) (Γ := .nil) hst2 hW2 ⟨List.nodup_nil, by simp⟩ (cfootprint_of_vext hfP (hx1.trans hx2)) hhP hc
+  have hW3 := hst2.vworld_mono hW2 hx3
+  simp only [lift, bind_ok] at hcall
+  obtain ⟨⟨lhs, v4⟩, happ, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨hst4, hx4, hrL⟩ := v_app hst3 hW3 hrP (by exact .cons (hrZ.mono hx3) .nil) happ
+  have hW4 := hst3.vworld_mono hW3 hx4
+  obtain ⟨⟨o1, v5⟩, hh1, hcall⟩ := bind_eq_ok hcall
+  cases o1 with
+  | none => cases (Prod.mk.inj (Result.ok_injective hcall)).1
+  | some _ =>
+  obtain ⟨G5, hst5, hx5, hPB⟩ := holds_closedCheck (Γ := tele0) (T := P.N) (lhsE := .app (Model.Native.w hPred) P.Z)
+    (rhsE := P.Z) hst4 hW4 (by exact VTeles.nil) (by exact hrN.mono ((hx2.trans hx3).trans hx4)) (by exact hrL)
+    (by exact hrZ.mono (hx3.trans hx4)) hh1
+  have hW5 := hst4.vworld_mono hW4 hx5
+  obtain ⟨⟨⟨py, y⟩, v6⟩, hh2, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨hst6, hx6, -, -, hplt, hrY⟩ :=
+    v_hole (ps := List.nil) (Γ := .nil) (D := P.N) hst5 hW5 ⟨List.nodup_nil, by simp⟩ hh2
+  have hW6 := hst5.vworld_mono hW5 hx6
+  obtain ⟨⟨sy, v7⟩, hsy, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨hst7, hx7, hrSY⟩ := v_succ hst6 hW6 hrY hsy
+  have hW7 := hst6.vworld_mono hW6 hx7
+  have hpy7 : py.val < v7.next.val := Nat.lt_of_lt_of_le hplt hx7.nextLe
+  obtain ⟨⟨lhs1, v8⟩, happ1, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨hst8, hx8, hrL1⟩ := v_app hst7 hW7 (VRead.wk (D := P.N) (hrP.mono (((hx4.trans hx5).trans hx6).trans hx7)) (by simp) hpy7)
+    (by exact .cons hrSY .nil) happ1
+  have hW8 := hst7.vworld_mono hW7 hx8
+  obtain ⟨⟨o2, v9⟩, hh3, hcall⟩ := bind_eq_ok hcall
+  cases o2 with
+  | none => cases (Prod.mk.inj (Result.ok_injective hcall)).1
+  | some _ =>
+  have hpy8 : py.val < v8.next.val := Nat.lt_of_lt_of_le hplt (hx7.trans hx8).nextLe
+  obtain ⟨G9, hst9, hx9, hPS⟩ := holds_closedCheck (Γ := tele1 P.N) (T := P.N)
+    (lhsE := .app (Model.Native.w hPred) (P.S (Model.Native.v (k := 1) 0))) (rhsE := Model.Native.v (k := 1) 0)
+    hst8 hW8 (by exact VTeles.snoc VTeles.nil (by simp) hpy8 (hrN.mono ((((((hx2.trans hx3).trans hx4).trans hx5).trans hx6).trans hx7).trans hx8)))
+    (by exact VRead.wk (hrN.mono ((((((hx2.trans hx3).trans hx4).trans hx5).trans hx6).trans hx7).trans hx8)) (by simp) hpy8) (by exact hrL1) (by exact hrY.mono (hx7.trans hx8)) hh3
+  have hW9 := hst8.vworld_mono hW8 hx9
+  obtain ⟨⟨⟨px, x⟩, v10⟩, hh4, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨hst10, hx10, -, -, hplt', hrX⟩ :=
+    v_hole (ps := List.nil) (Γ := .nil) (D := P.N) hst9 hW9 ⟨List.nodup_nil, by simp⟩ hh4
+  have hW10 := hst9.vworld_mono hW9 hx10
+  obtain ⟨⟨e1, v11⟩, happ2, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨hst11, hx11, hrE⟩ := v_app hst10 hW10 (VRead.wk (D := P.N) (hrP.mono ((((((hx4.trans hx5).trans hx6).trans hx7).trans hx8).trans hx9).trans hx10)) (by simp) hplt')
+    (by exact .cons hrX .nil) happ2
+  have hW11 := hst10.vworld_mono hW10 hx11
+  obtain ⟨⟨o3, v12⟩, htyped, hcall⟩ := bind_eq_ok hcall
+  cases o3 with
+  | none => cases (Prod.mk.inj (Result.ok_injective hcall)).1
+  | some _ =>
+  have hpx11 : px.val < v11.next.val := Nat.lt_of_lt_of_le hplt' hx11.nextLe
+  obtain ⟨G12, hst12, hx12, hPC⟩ := typed_closedCheck (Γ := tele1 P.N) (T := P.N)
+    (eE := .app (Model.Native.w hPred) (Model.Native.v (k := 1) 0)) hst11 hW11
+    (by exact VTeles.snoc VTeles.nil (by simp) hpx11 (hrN.mono (((((((((hx2.trans hx3).trans hx4).trans hx5).trans hx6).trans hx7).trans hx8).trans hx9).trans hx10).trans hx11)))
+    (by exact VRead.wk (hrN.mono (((((((((hx2.trans hx3).trans hx4).trans hx5).trans hx6).trans hx7).trans hx8).trans hx9).trans hx10).trans hx11)) (by simp) hpx11) (by exact hrE) htyped
+  have hW12 := hst11.vworld_mono hW11 hx12
+  obtain ⟨⟨o4, v13⟩, hbase, hcall⟩ := bind_eq_ok hcall
+  cases o4 with
+  | none => cases (Prod.mk.inj (Result.ok_injective hcall)).1
+  | some _ =>
+  obtain ⟨G13, hst13, hx13, hB⟩ := verifier_base_sound (rhs := none) hst12 hW12 (cfootprint_of_vext hfoot (((((((((((hx1.trans hx2).trans hx3).trans hx4).trans hx5).trans hx6).trans hx7).trans hx8).trans hx9).trans hx10).trans hx11).trans hx12)) hhead hbase
+  have hW13 := hst12.vworld_mono hW12 hx13
+  obtain ⟨⟨⟨qx, x1⟩, v14⟩, hh5, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨⟨⟨qy, y1⟩, v15⟩, hh6, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨⟨sy1, v16⟩, hsy1, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨hst14, hx14, -, -, hqlt, hrX1⟩ :=
+    v_hole (ps := List.nil) (Γ := .nil) (D := P.N) hst13 hW13 ⟨List.nodup_nil, by simp⟩ hh5
+  have hW14 := hst13.vworld_mono hW13 hx14
+  obtain ⟨hst15, hx15, -, hqy, hqlt2, hrY1⟩ :=
+    v_hole (ps := ([qx] : List U32)) (Γ := tele1 P.N) (D := P.N) hst14 hW14 ⟨by simp, by simpa using hqlt⟩ hh6
+  have hW15 := hst14.vworld_mono hW14 hx15
+  have hrX15 : VRead L v15 g K₀ ([qx, qy] : List U32) (tele2 P.N P.N) x1 (Model.Native.v (k := 2) 0) :=
+    VRead.wk (hrX1.mono hx15) hqy hqlt2
+  obtain ⟨hst16, hx16, hrSY1⟩ := v_succ hst15 hW15 hrY1 hsy1
+  have hW16 := hst15.vworld_mono hW15 hx16
+  obtain ⟨⟨lhs2, v17⟩, hl2, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨hst17, hx17, hrL2⟩ := v_app2 hst16 hW16 (cfootprint_of_vext hfoot (((((((((((((((hx1.trans hx2).trans hx3).trans hx4).trans hx5).trans hx6).trans hx7).trans hx8).trans hx9).trans hx10).trans hx11).trans hx12).trans hx13).trans hx14).trans hx15).trans hx16)) hhead (hrX15.mono hx16) hrSY1 hl2
+  have hW17 := hst16.vworld_mono hW16 hx17
+  obtain ⟨⟨xy, v18⟩, hxy, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨hst18, hx18, hrXY⟩ := v_app2 hst17 hW17 (cfootprint_of_vext hfoot ((((((((((((((((hx1.trans hx2).trans hx3).trans hx4).trans hx5).trans hx6).trans hx7).trans hx8).trans hx9).trans hx10).trans hx11).trans hx12).trans hx13).trans hx14).trans hx15).trans hx16).trans hx17)) hhead (hrX15.mono (hx16.trans hx17)) (hrY1.mono (hx16.trans hx17)) hxy
+  have hW18 := hst17.vworld_mono hW17 hx18
+  have hqx18 : qx.val < v18.next.val := Nat.lt_of_lt_of_le hqlt (((hx15.trans hx16).trans hx17).trans hx18).nextLe
+  have hqy18 : qy.val < v18.next.val := Nat.lt_of_lt_of_le hqlt2 ((hx16.trans hx17).trans hx18).nextLe
+  have hrP18 : VRead L v18 g K₀ ([qx, qy] : List U32) (tele2 P.N P.N) pp (Model.Native.w hPred) :=
+    VRead.wk (VRead.wk (hrP.mono ((((((((((((((hx4.trans hx5).trans hx6).trans hx7).trans hx8).trans hx9).trans hx10).trans hx11).trans hx12).trans hx13).trans hx14).trans hx15).trans hx16).trans hx17).trans hx18)) (by simp) hqx18) (by simpa using hqy) hqy18
+  obtain ⟨⟨rhs, v19⟩, hr, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨hst19, hx19, hrR⟩ := v_app hst18 hW18 hrP18 (by exact .cons hrXY .nil) hr
+  have hW19 := hst18.vworld_mono hW18 hx19
+  obtain ⟨⟨o5, v20⟩, hh7, hcall⟩ := bind_eq_ok hcall
+  cases o5 with
+  | none => cases (Prod.mk.inj (Result.ok_injective hcall)).1
+  | some _ =>
+  have hqx19 : qx.val < v19.next.val := Nat.lt_of_lt_of_le hqlt ((((hx15.trans hx16).trans hx17).trans hx18).trans hx19).nextLe
+  have hqy19 : qy.val < v19.next.val := Nat.lt_of_lt_of_le hqlt2 (((hx16.trans hx17).trans hx18).trans hx19).nextLe
+  have hrN19 := hrN.mono (((((((((((((((((hx2.trans hx3).trans hx4).trans hx5).trans hx6).trans hx7).trans hx8).trans hx9).trans hx10).trans hx11).trans hx12).trans hx13).trans hx14).trans hx15).trans hx16).trans hx17).trans hx18).trans hx19)
+  have htele19 : VTeles L v19 g K₀ ([(qx, nat), (qy, nat)] : List (U32 × U32)) (tele2 P.N P.N) :=
+    VTeles.snoc (VTeles.snoc VTeles.nil (by simp) hqx19 hrN19) (by simpa using hqy) hqy19
+      (VRead.wk hrN19 (by simp) hqx19)
+  have hty19 : VRead L v19 g K₀ ([qx, qy] : List U32) (tele2 P.N P.N) nat P.N :=
+    VRead.wk (VRead.wk hrN19 (by simp) hqx19) (by simpa using hqy) hqy19
+  obtain ⟨G20, hst20, hx20, hStep⟩ := holds_closedCheck (Γ := tele2 P.N P.N) (T := P.N)
+    (lhsE := ap₂ (Model.Native.w hOp) (Model.Native.v (k := 2) 0) (P.S (Model.Native.v (k := 2) 1)))
+    (rhsE := .app (Model.Native.w hPred) (ap₂ (Model.Native.w hOp) (Model.Native.v (k := 2) 0)
+      (Model.Native.v (k := 2) 1)))
+    hst19 hW19 (by exact htele19) (by exact hty19)
+    (by exact hrL2.mono (hx18.trans hx19)) (by exact hrR) hh7
+  have hW20 := hst19.vworld_mono hW19 hx20
+  obtain ⟨G21, hst21, hx21, hCong⟩ := congruence_closedCheck hst20 hW20 (cfootprint_of_vext hfoot (((((((((((((((((((hx1.trans hx2).trans hx3).trans hx4).trans hx5).trans hx6).trans hx7).trans hx8).trans hx9).trans hx10).trans hx11).trans hx12).trans hx13).trans hx14).trans hx15).trans hx16).trans hx17).trans hx18).trans hx19).trans hx20)) hhead
+    (hrN.mono ((((((((((((((((((hx2.trans hx3).trans hx4).trans hx5).trans hx6).trans hx7).trans hx8).trans hx9).trans hx10).trans hx11).trans hx12).trans hx13).trans hx14).trans hx15).trans hx16).trans hx17).trans hx18).trans hx19).trans hx20)) hcall
+  exact ⟨G21, hPred, hst21, ((((((((((((((((((((hx1.trans hx2).trans hx3).trans hx4).trans hx5).trans hx6).trans hx7).trans hx8).trans hx9).trans hx10).trans hx11).trans hx12).trans hx13).trans hx14).trans hx15).trans hx16).trans hx17).trans hx18).trans hx19).trans hx20).trans hx21), ⟨hPB, hPS, hPC, hB, hStep, hCong⟩⟩
 
 /-- `Verifier.beq` (`native.rs:671-689`) yields `∃ B, Bl = some B ∧ BeqSchC P B hOp`. -/
 theorem verifier_beq_sound {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
