@@ -2642,14 +2642,7 @@ impl Nested {
             let inst = copy_levels(&mut input.t, t_occ, &tmpl.ps, us)?;
             let closed = tmpl.bind(input, inst, false);
             let inst_occ = self.instantiate_params(input, closed, &p_args[..k_np])?;
-            let mut found_aux: Option<Name> = None;
-            for &(cand_aux, cand_occ) in &self.mapping {
-                if input.t.same_nested_key(cand_occ, inst_occ) {
-                    found_aux = Some(cand_aux);
-                    break;
-                }
-            }
-            let Some(b_aux) = found_aux else {
+            let Some(b_aux) = find_nested_key(&self.mapping, &input.t, inst_occ) else {
                 return Err("zero-capable nested inductive block is missing a template auxiliary instance".into());
             };
             target_map.insert(t_aux, b_aux);
@@ -3404,6 +3397,43 @@ fn zero_rank_scan_family(
     Ok(())
 }
 
+fn find_nested_key(mapping: &[(Name, Expr)], t: &crate::term::Terms, inst_occ: Expr) -> Option<Name> {
+    let mut i = 0;
+    while i < mapping.len() {
+        let (cand_aux, cand_occ) = mapping[i];
+        if t.same_nested_key(cand_occ, inst_occ) {
+            return Some(cand_aux);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn zero_rank_peel_domains(
+    t: &crate::term::Terms,
+    mut cur: Expr,
+    skip: usize,
+    fields: usize,
+    arity_msg: &'static str,
+    field_msg: &'static str,
+) -> Result<Vec<Expr>> {
+    for _ in 0..skip {
+        let crate::term::NodeView::Pi(_, b) = t.view_node(cur) else {
+            return Err(arity_msg.into());
+        };
+        cur = b;
+    }
+    let mut domains = Vec::with_capacity(fields);
+    for _ in 0..fields {
+        let crate::term::NodeView::Pi(dom, b) = t.view_node(cur) else {
+            return Err(field_msg.into());
+        };
+        domains.push(dom);
+        cur = b;
+    }
+    Ok(domains)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn zero_rank_scan_ctor(
     t: &crate::term::Terms,
@@ -3416,36 +3446,22 @@ fn zero_rank_scan_ctor(
     group_of: &FxHashMap<Name, usize>,
     edges: &mut FxHashSet<(usize, usize)>,
 ) -> Result<()> {
-    let mut cur_t = tmpl_ty;
-    for _ in 0..np_tmpl {
-        let crate::term::NodeView::Pi(_, b) = t.view_node(cur_t) else {
-            return Err("zero-capable nested inductive template constructor arity mismatch".into());
-        };
-        cur_t = b;
-    }
-    let mut t_domains = Vec::with_capacity(b_ctor.fields);
-    for _ in 0..b_ctor.fields {
-        let crate::term::NodeView::Pi(dom, b) = t.view_node(cur_t) else {
-            return Err("zero-capable nested inductive template field count mismatch".into());
-        };
-        t_domains.push(dom);
-        cur_t = b;
-    }
-    let mut cur_b = b_ctor.d.ty;
-    for _ in 0..block_np {
-        let crate::term::NodeView::Pi(_, b) = t.view_node(cur_b) else {
-            return Err("zero-capable nested inductive constructor arity mismatch".into());
-        };
-        cur_b = b;
-    }
-    let mut b_domains = Vec::with_capacity(b_ctor.fields);
-    for _ in 0..b_ctor.fields {
-        let crate::term::NodeView::Pi(dom, b) = t.view_node(cur_b) else {
-            return Err("zero-capable nested inductive constructor field count mismatch".into());
-        };
-        b_domains.push(dom);
-        cur_b = b;
-    }
+    let t_domains = zero_rank_peel_domains(
+        t,
+        tmpl_ty,
+        np_tmpl,
+        b_ctor.fields,
+        "zero-capable nested inductive template constructor arity mismatch",
+        "zero-capable nested inductive template field count mismatch",
+    )?;
+    let b_domains = zero_rank_peel_domains(
+        t,
+        b_ctor.d.ty,
+        block_np,
+        b_ctor.fields,
+        "zero-capable nested inductive constructor arity mismatch",
+        "zero-capable nested inductive constructor field count mismatch",
+    )?;
     for fidx in 0..t_domains.len() {
         zero_rank_scan_field(t, g, t_domains[fidx], b_domains[fidx], target_map, group_of, edges)?;
     }
