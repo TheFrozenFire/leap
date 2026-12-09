@@ -932,8 +932,8 @@ structure ExtractionAndHostPremises (b : BuildIdentity) : Prop where
 
 /-! ### Interim concurrent shell operational contract (`InHouseShellOps`) -/
 
-/-- Separate interim operational contract for the in-house concurrent shell and (only when
-`UsesTransactions A`) transaction driver (`ideas/kernel-end-statement.md` §5).
+/-- Separate interim operational contract for the in-house concurrent shell
+(`ideas/kernel-end-statement.md` §5): the pool and catch interfaces only.
 Contains no `EnvWF`, typed-batch, or accepted-prefix premise. -/
 structure InHouseShellOps (b : BuildIdentity) (A : Call → Prop) : Prop where
   /-- Assumes a worker handle created by `parse::checkers::run` and joined via `Handle::wait`
@@ -950,26 +950,6 @@ structure InHouseShellOps (b : BuildIdentity) (A : Call → Prop) : Prop where
       (s : S) (o o' : O) (f : F) (r : R),
       _root_.parse.catch_worker inst s o f = Result.ok (.Ok r, o') →
       inst.call_once f (s, o) = Result.ok (r, o')
-  /-- Operational laws for `checkpoint`, `commit_checkpoint`, and `rollback`, triggered **only**
-  when `UsesTransactions A` (never on query-only alphabets), covering both `.Ok` and `.Err`
-  returns (`parse/transaction.rs:460-557`). -/
-  transactionShellLaws :
-    UsesTransactions A →
-    (∀ inp inp' res,
-      Kernel.parse.transaction.Input.checkpoint inp = Result.ok (res, inp') →
-      match res with
-      | .Ok _ => drained inp' ∧ ∀ k, lookupDeclInMap inp'.env.decls k = lookupDeclInMap inp.env.decls k
-      | .Err _ => drained inp' ∨ inp'.transaction_failed = true) ∧
-    (∀ inp cp inp' res,
-      Kernel.parse.transaction.Input.commit_checkpoint inp cp = Result.ok (res, inp') →
-      match res with
-      | .Ok () => drained inp'
-      | .Err _ => inp'.transaction = inp.transaction) ∧
-    (∀ inp cp inp' res,
-      Kernel.parse.transaction.Input.rollback inp cp = Result.ok (res, inp') →
-      match res with
-      | .Ok () => drained inp' ∧ inp'.transaction_failed = false
-      | .Err _ => inp' = inp)
 
 /-! ### §7 Consistency corollary (`Support`, `Extend`, `ModeledPrefix`, `KernelConsistentStmt`) -/
 
