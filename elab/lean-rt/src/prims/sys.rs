@@ -281,6 +281,7 @@ crate::prim! {
 }
 crate::prim! {
     pub(crate) fn ptr_addr(rt, _t: Erased, a: Ref) -> usize {
+        crate::obj::note_addr_use();
         Ok(a.addr())
     }
 }

@@ -285,6 +285,8 @@ struct Free {
     end: *mut u8,
     /// Lean's heartbeats: the objects counted by kind ([`count_object`]), and what the host adds.
     beats: u64,
+    /// The objects whose address Lean code took (`ptrAddrUnsafe`), whatever path ran it ([`addr_uses`]).
+    addr_uses: u64,
     /// Bytes in the small-object arena and the unused tails of its completed chunks.
     reserved: usize,
     tails: usize,
@@ -297,7 +299,7 @@ struct Free {
 
 impl Free {
     const fn new() -> Self {
-        Self { heads: [ptr::null_mut(); SMALL / 8 + 1], next: ptr::null_mut(), end: ptr::null_mut(), beats: 0, reserved: 0, tails: 0,
+        Self { heads: [ptr::null_mut(); SMALL / 8 + 1], next: ptr::null_mut(), end: ptr::null_mut(), beats: 0, addr_uses: 0, reserved: 0, tails: 0,
             chunks: Vec::new(), chunk_size: 0, owner: 0, reclaim_at: 64 << 20, permanent: Permanent::new() }
     }
 }
@@ -520,6 +522,22 @@ pub const SMALL_BYTES: usize = SMALL;
 #[inline(always)]
 pub fn count_object() {
     add_heartbeats(1)
+}
+
+/// How many times this thread's Lean code took an object's address (`ptrAddrUnsafe`). What such code does can depend
+/// on where objects were allocated, so its heartbeats can differ between identical runs, as stock's do
+/// (ideas/heartbeats.md, G3).
+pub fn addr_uses() -> u64 {
+    with_free(|f| f.addr_uses)
+}
+/// An object's address taken: [`addr_uses`].
+#[inline(always)]
+pub fn note_addr_use() {
+    with_free(|f| f.addr_uses += 1)
+}
+/// [`addr_uses`]' cell, which native code increments.
+pub fn addr_uses_cell() -> *mut u64 {
+    with_free(|f| &mut f.addr_uses as *mut u64)
 }
 
 /// This thread's heartbeat count (`IO.getNumHeartbeats`).
