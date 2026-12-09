@@ -199,9 +199,9 @@ def endState (p : RustPrefix) : HostState :=
   | some ev => ev.post
 
 /-- Drained predicate on an `Input` (`ideas/kernel-end-statement.md` §1.2):
-neither poisoned nor holding queued jobs or pending worker handles. -/
+neither poisoned nor holding queued jobs. -/
 def drained (r : Kernel.parse.Input) : Prop :=
-  r.transaction_failed = false ∧ r.jobs.val.isEmpty = true ∧ r.pending.val.isEmpty = true
+  r.transaction_failed = false ∧ r.jobs.val.isEmpty = true
 
 /-- Encode a Lean `String` as an Aeneas UTF-8 byte slice `Str` (when its byte length fits in `Usize`). -/
 def stringToStr (s : String) (h : s.toUTF8.size ≤ Usize.max) : Str :=
@@ -225,6 +225,7 @@ noncomputable def lookupDeclInMap (m : Kernel.storage.Map U32 (alloc.sync.Arc Ke
     core.cmp.EqU32
     Kernel.U32.Insts.Leap_kernelStorageStableHash
     (Kernel.core.borrow.Borrow.Blanket U32)
+    Kernel.PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord
     m n
 
 /-- Total number of constructors across all primary families of an `InductiveBlock` (`C = Σ_s c_s`). -/
@@ -609,7 +610,7 @@ structure ArenaSizes where
 def inputArenaSizes (inp : Kernel.parse.Input) : ArenaSizes where
   nameCount := arenaLen inp.env.name_keys
   levelCount := arenaLen inp.t.u.levels
-  nodeCount := arenaLen inp.t.scope.nodes
+  nodeCount := arenaLen inp.t.scope.packed
 
 /-- Per-event argument liveness & borrow discipline (`ideas/kernel-end-statement.md` §1.1):
 own-arena live argument slots, ABI byte/vector length bounds, canonical `UniverseArgs`, and

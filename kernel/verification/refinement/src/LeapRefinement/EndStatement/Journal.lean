@@ -38,10 +38,10 @@ structure CapturedArenas where
 noncomputable def captureArenas (inp : Kernel.parse.Input) : CapturedArenas where
   nameCount := arenaLen inp.env.name_keys
   levelCount := arenaLen inp.t.u.levels
-  nodeCount := arenaLen inp.t.scope.nodes
+  nodeCount := arenaLen inp.t.scope.packed
   keys := arenaCell inp.env.name_keys
   levels := arenaCell inp.t.u.levels
-  nodes := arenaCell inp.t.scope.nodes
+  nodes := termCell inp.t.scope
 
 /-- Whether a submitted `Declaration` is a fresh safe declaration (as opposed to an unsafe/partial
 flagged declaration or a refused `MutualDefinitions _ .Safe`). Flags come from the submitted
@@ -232,7 +232,7 @@ def lookupEntries (ij : InputJournal) (names : List U32) : List InstalledEntry :
 
 /-- Whether an `Input` is physically drained (computable `Bool` companion to `drained`). -/
 def drainedBool (r : Kernel.parse.Input) : Bool :=
-  !r.transaction_failed && r.jobs.val.isEmpty && r.pending.val.isEmpty
+  !r.transaction_failed && r.jobs.val.isEmpty
 
 /-- M1–M3 journal transition of event `idx` on the journal `s` from which the caller's dropped
 inputs are already erased, implementing every M1–M3 row of the §1.3 table. Produces a

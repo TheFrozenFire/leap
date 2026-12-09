@@ -923,7 +923,7 @@ noncomputable def flat.mapped_bytes (backing : flat.Mapped) : Result (Slice Std.
   ok bytes
 
 /-- The ABI emitted by the stamped kernel's build script. -/
-def flat.fingerprint : Result Std.U64 := ok 0x79a6dcfe89d0b0f0#u64
+def flat.fingerprint : Result Std.U64 := ok 0x0cb08c696842afe6#u64
 
 axiom flat.invalidDataError : Str → core.io.error.Error
 
