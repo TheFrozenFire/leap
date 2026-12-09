@@ -7,7 +7,7 @@ public meta import LeapRefinement.Host.Refused
 /-!
 # Control of the arm-equation gate
 
-An arm equation that lifts a source calling a stand-in, or that pairs a derived core with a recovery proved outside the walked recovery modules, must fail `refuse_in_arms`.
+An arm equation that lifts a source calling a stand-in, that pairs a derived core with a recovery proved outside the walked recovery modules, or that a helper builds in place of `ArmEquation.mk`, must fail `refuse_in_arms`.
 -/
 
 noncomputable section
@@ -36,5 +36,13 @@ def restatedRecovery (threads : core.num.nonzero.NonZero Std.Usize core.num.nich
 
 fails_closed "is not Leap.Host.Generated.Body.Kernel.parse.Input.new's from a walked recovery module"
 refuse_in_arms [alloc.vec.Vec.capacity] at restatedRecovery
+
+/-- One arm built by `ArmEquation.mk`, the other by a helper the walk does not read. -/
+def viaHelper : Bool → alloc.vec.Vec Std.U32 → ArmEquation
+  | true, _ => ⟨Std.Usize, 0#usize, ok 0#usize, Implementation.lift (σ := signature) (call := sourceCall) (ok 0#usize)⟩
+  | false, v => liftedRead v
+
+fails_closed "liftedRead builds an arm equation of"
+refuse_in_arms [alloc.vec.Vec.capacity] at viaHelper
 
 end Leap.EndStatement.Controls
