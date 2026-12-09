@@ -65,3 +65,4 @@ Priority switch (Gregor, 11-29): once peak memory is reliably below stock (the t
 - Gregor (12-08): don't have workers chase sub-1% speed costs; toward 5× the effort goes to big levers.
 - CI and landing (Gregor, 12-08): CI works like a plain GitHub CI: submit a branch, a small CI runs on it merged with main, green auto-merges, red goes back to the author to fix. No merge-queue machinery. Scripts are simple tools; agents do the thinking. No new scripts, timers or watchers without a demonstrated need.
 - Gregor (12-09): give workers outcomes as end states (e.g. "unsafe forbidden crate-wide outside lean-rt/leap-sys"), never metric reductions ("fewer unsafe in interp.rs"). On every report, ask how far the end state is and why not all the way; a metric that improves while the end state stays far is a wrong metric.
+- Gregor (12-09): when Gregor talks with a worker directly, its replies reach me too. Don't answer or act on them; that conversation is his.
