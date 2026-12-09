@@ -2,7 +2,7 @@
 
 This file is the paper plan of milestone 1a of the [stateful layer plan](stateful-layer-plan.md): the Lean text of the model `K`, of what a declaration installs (`RowsOf`), of what the kernel establishes before it accepts (`Checks`), of the model's steps (`Step`) and of its soundness (`Sound`). The model's checks are typing judgments; it has no evaluator. It does not depend on which end statement is chosen: it ends at a theorem about `K` alone.
 
-The text has not been compiled. Lean references are to the proof trunk `4a07cef17c`: `M/` is `kernel/verification/metalean/Metalean/`, `E/` is `kernel/verification/refinement/src/LeapRefinement/EndStatement/`, `T/` is `kernel/verification/refinement/theory/SessionTheory/`. Rust references are to `kernel/src` at `f7b82d7bdb` and are evidence for what the model must say; the kernel is being reworked, and sections 5 and 6 are to be read again against it. No theorem here takes a hypothesis about the kernel's runs.
+The text has not been compiled. Lean references are to the proof trunk `4a07cef17c`: `M/` is `kernel/verification/metalean/Metalean/`, `E/` is `kernel/verification/refinement/src/LeapRefinement/EndStatement/`, `T/` is `kernel/verification/refinement/theory/SessionTheory/`. Rust references are to `kernel/src` at `fd7185ea7f` and are evidence for what the model must say. No theorem here takes a hypothesis about the kernel's runs.
 
 **Status: co-signed by Fable and Astra.** Sections 1 to 5, 6.1 and 7 are by Fable; sections 6.2 to 6.6 are by Astra; each cross-checked the other's sections. Section 5's `Checks` is stated for every host (`cone sp`, `Renaming`, `RecStable`, `Entry.spelled`, `Inv.spelled`), co-signed by both. Scope: the Lean text of sections 1 to 5 and of `RowsOf`, `CheckEv` and the extension lemma for every kind; `RowsDenote` given as a substitution into the session theory's definitions, not written out; `BlockLayout` and `BlockEv` by reference to 1c; and sections 5 and 6 to be read again against the reworked kernel.
 
@@ -49,7 +49,7 @@ structure Row where
   unsafeFlag : Bool
   partialFlag : Bool
 
-/-- A declaration as the caller submits it: `declaration::Declaration` (`declaration.rs:28-133`). -/
+/-- A declaration as the caller submits it: `declaration::Declaration` (`declaration.rs:28-134`). -/
 structure Signature where name : Name; params : List Name; type : Term
 inductive Safety | safe | unsafe | partial
 structure CtorDecl where sig : Signature; fields : Nat; unsafeFlag : Bool
@@ -195,8 +195,8 @@ structure Pred where
 /-- The names the kernel resolves by spelling: `synthetic::SPELLINGS` (`synthetic.rs:29-33`), 25 names. -/
 def spelledNames : List Name
 /-- The names an artifact may not relocate: `builtins::fixed_artifact_name` (`builtins.rs:55-60`): the 19
-reserved shapes and 4 quotient names of 6.5, the 10 literal-support names (`term.rs:70-73`),
-`eagerReduce` and the native operations (`nbe.rs:894-896`). -/
+reserved shapes and 4 quotient names of 6.5, the 10 literal-support names (`term.rs:70-74`),
+`eagerReduce` and the native operations (`nbe.rs:1294-1296`). -/
 def fixedNames : List Name
 
 /-- The names a row refers to: the constants and projection owners of its type and of the terms of its
@@ -290,9 +290,9 @@ inductive Step : K → Call → Outcome → K → Prop
   | rollbackRefused : Step k .rollback .err k
 ```
 
-`Immediate d` holds of an inductive block, a quotient member, a mutual definition block and a flagged declaration; a safe constant is deferred. `RowsOf`, `CheckEv`, `Identical` and `Answers` are section 6. A refused step claims nothing about why the kernel refused; it says only what the state is afterwards, which is what the simulation has to match (`parse/transaction.rs:478-491` for the two poisoning calls; the plan's 3.4 for the others).
+`Immediate d` holds of an inductive block, a quotient member, a mutual definition block and a flagged declaration; a safe constant is deferred. `RowsOf`, `CheckEv`, `Identical` and `Answers` are section 6. A refused step claims nothing about why the kernel refused; it says only what the state is afterwards, which is what the simulation has to match (`parse/transaction.rs:492-504` for the two poisoning calls; the plan's 3.4 for the others).
 
-**The spelled names of an entry.** The kernel uses some rows without the declaration mentioning them: the numerals and strings of a literal, the results of a native operation, the heads its special reductions know. It finds them by spelling, and `e.spelled` is the spelled names the check of `e` resolved, fixed when the declaration is submitted (`Job.context`, `parse.rs`). In this milestone's model every row is visible and the simulation takes every spelled name that has a row. In milestone 6 a module's view hides the rows of modules it does not import, and a spelling resolves only to a visible row (`Input::spelling`, `parse/views.rs:799-802`; *read* at `0bb74479c8`), so the list is the visible ones; that keeps a declaration's cone inside its module's import closure, which the import of a section needs. A step may take any sublist of `spelledNames`: a smaller list gives a smaller cone and so a stronger `Checks`, and `sound_of_inv` needs only that the cone is a sublist of the rows before the entry.
+**The spelled names of an entry.** The kernel uses some rows without the declaration mentioning them: the numerals and strings of a literal, the results of a native operation, the heads its special reductions know. It finds them by spelling, and `e.spelled` is the spelled names the check of `e` resolved, fixed when the declaration is submitted (`Job.context`, `parse.rs`). In this milestone's model every row is visible and the simulation takes every spelled name that has a row. In milestone 6 a module's view hides the rows of modules it does not import, and a spelling resolves only to a visible row (`Input::spelling`, `parse/views.rs:805-808`), so the list is the visible ones; that keeps a declaration's cone inside its module's import closure, which the import of a section needs. A step may take any sublist of `spelledNames`: a smaller list gives a smaller cone and so a stronger `Checks`, and `sound_of_inv` needs only that the cone is a sublist of the rows before the entry.
 
 **Why `Checks` speaks of every host.** `Decl.mentions` is the constants and projection owners of a declaration's types and values. Three later steps use a declaration's checks in an environment other than the one its run had: the consistency of a dependency-closed part ([stateful-layer-end.md](stateful-layer-end.md) 2.5), where the host is the part's environment and `ν` is `Renaming.id`; the import of a module section (milestone 6), where the host is the importing input's environment and `ν` is the relocation of the section's names; and `sound_of_inv` below, where the host has exactly the rows before the declaration. The evidence `CheckEv` is a set of judgments about the trees of `d` and of the rows it depends on, and a row is found by its name only, so it holds wherever those rows are, whatever they are called there, as long as the names the kernel itself spells stay (`Renaming.fixed`) and a renamed block's recursors are still the generated ones (`RecStable`). `RecStable` is a condition on the declaration's own recursor rows and not a field of `Renaming` or a condition on every name of the shape `T.rec_k`, because a relocation can move a name `T` and leave where it is an unrelated constant named `T.rec`, or `T.rec_5` when the block of `T` has fewer auxiliaries. The kernel's side of this is milestones 3 and 4: the engine's soundness motives are stated for every logical world that agrees with the run on the judgment's footprint (`L/Nbe/Motives.lean`, `MotiveEval`, `MotiveConv`: `∀ L : LogicalWorld, WorldAgreesC W g (Form.inputNames …) L → …`; *read*), and a logical world holds no names, so the hosts differ only in the map from the kernel's ids to model names.
 
@@ -379,13 +379,13 @@ One change to m1c follows from section 4: `Pred` there is this file's `Pred` (it
 
 ### 6.2 Axiom, definition, theorem, opaque constant
 
-Safe ordinary declarations (`declaration.rs:260-292`, `parse.rs:1121-1215`, `check.rs:84-105`) are deferred (`Immediate d = false`) and install one safe row each. A fresh name must be non-anonymous, absent from all previously installed rows (safe and flagged alike), and not a generated recursor name of any installed inductive block (`Environment::taken`, `env.rs:574-609`):
+Safe ordinary declarations (`declaration.rs:260-292`, `parse.rs:1756-1823`, `check.rs:83-111`) are deferred (`Immediate d = false`) and install one safe row each. A fresh name must be non-anonymous, absent from all previously installed rows (safe and flagged alike), and not a generated recursor name of any installed inductive block (`Environment::taken`, `env.rs:721-756`):
 
 ```lean
 def allRows (es : List Entry) : List Row := es.flatMap (·.rows)
 
 /-- `n` is a generated recursor name (`T.rec` or `T₀.rec_k` for `1 ≤ k ≤ nested`) of an installed
-inductive row (`Environment::recursor_family`, `env.rs:574-604`). -/
+inductive row (`Environment::recursor_family`, `env.rs:721-751`). -/
 def IsGeneratedRecName (rows : List Row) (n : Name) : Prop :=
   ∃ r ∈ rows, ∃ np ni ctors rec refl nst all res idx,
     r.kind = .former np ni ctors rec refl nst all res idx ∧
@@ -400,7 +400,7 @@ def FreshName (before : List Entry) (n : Name) : Prop :=
 
 For a safe constant `d` with signature `sig` and optional value `val`, `RowsOf before d rs` holds when:
 - `sig.params.Nodup`, `FreshName before sig.name`, and `rs = [r]` where `r = ⟨sig.name, sig.params, sig.type, k, false, false⟩` with `k = .axiom` (for `.axiom sig false`), `k = .definition v hints` (for `.definition sig v hints .safe`), or `k = .opaque` (for `.theorem sig v` and `.opaque sig v false`);
-- `ReservedOK (allRows before) r` holds (§6.5: refuses any reserved inductive, constructor, or quotient name, and enforces the canonical signature for the four reserved axioms `propext`, `Classical.choice`, `Quot.sound`, `Lean.trustCompiler`). **Kernel dependency (`[S5]`):** at `f7b82d7bdb`, `builtins::validate` for a safe deferred constant runs on the worker at `flush` (`parse.rs:2739`) rather than at `install` (`:1197-1215`), so keeping `ReservedOK` inside `RowsOf` for a deferred constant holds only once S5 lands (validation at install); against a kernel without S5, `ReservedOK` moves from `RowsOf` to `CheckEv` for deferred constants.
+- `ReservedOK (allRows before) r` holds (§6.5: refuses any reserved inductive, constructor, or quotient name, and enforces the canonical signature for the four reserved axioms `propext`, `Classical.choice`, `Quot.sound`, `Lean.trustCompiler`; enforced at `install` by `validate_signature`, `parse.rs:1812, 3676-3683`).
 
 `CheckEv P d rs` (`PLift`-wrapped into `Type`, mirroring `ConstEvidence`, `T/Interface.lean:82-92`) is:
 
@@ -427,14 +427,14 @@ structure ConstCheckEv (P : Pred) (sig : Signature) (val : Option Term) (isThm :
 
 ### 6.3 Flagged declarations, duplicates and identical redeclaration
 
-**Flagged declarations** (`declaration.rs:260-338`, `parse.rs:1190-1245`). The flagged cases of `Decl` are `.axiom sig true`, `.definition sig v hints s` with `s ∈ {.unsafe, .partial}`, `.opaque sig v true`, and `.mutualDefs defs s` with `defs ≠ [] ∧ s ∈ {.unsafe, .partial}` (`.mutualDefs _ .safe` is always refused, `declaration.rs:319-321`). All of them are immediate (`Immediate d = true`).
+**Flagged declarations** (`declaration.rs:260-338`, `parse.rs:1756-1853`). The flagged cases of `Decl` are `.axiom sig true`, `.definition sig v hints s` with `s ∈ {.unsafe, .partial}`, `.opaque sig v true`, and `.mutualDefs defs s` with `defs ≠ [] ∧ s ∈ {.unsafe, .partial}` (`.mutualDefs _ .safe` is always refused, `declaration.rs:319-321`). All of them are immediate (`Immediate d = true`).
 - `RowsOf before d rs`:
   - For a single flagged declaration: `sig.params.Nodup`, `FreshName before sig.name`, `ReservedOK (allRows before) r` (which is **false** for every reserved name because `builtins::validate` rejects any reserved name with `unsafe_ || partial`, `builtins.rs:75-77`), and `rs = [r]` with `r.unsafeFlag = true ∨ r.partialFlag = true`.
   - For `.mutualDefs defs s`: `defs ≠ []`, `s ∈ {.unsafe, .partial}`, `(defs.map (·.sig.name)).Nodup`, and for every `m ∈ defs`, `m.sig.params.Nodup`, `FreshName before m.sig.name`, and `ReservedOK (allRows before) r_m` where `r_m = ⟨m.sig.name, m.sig.params, m.sig.type, .definition m.value m.hints, s = .unsafe, s = .partial⟩`; `rs` is the list of those rows in submitted order.
-- `CheckEv P d rs := PUnit`: the kernel validates closedness, universe scope, and visibility structurally (`parse.rs:1190-1196, 1226-1239`) and runs no typing check.
+- `CheckEv P d rs := PUnit`: the kernel validates closedness, universe scope, and visibility structurally (`parse.rs:1775-1791, 1841-1846`) and runs no typing check.
 - **Extension lemma:** Every row in `rs` has `unsafeFlag = true ∨ partialFlag = true`, so `logical [⟨d, rs, true, sp⟩] = []` and `P' := P` unchanged.
 
-**Duplicates and identical redeclaration (`Identical before d`).** Matches `declaration/identical.rs:353-586` (*read*; cf. `kernel-end-statement.md` §3.1). Write `findRow before n` for the unique row of name `n` in `allRows before`, and `origEntry before n` for the entry in `before` that installed it.
+**Duplicates and identical redeclaration (`Identical before d`).** Matches `declaration/identical.rs:377-612` (*read*; cf. `kernel-end-statement.md` §3.1). Write `findRow before n` for the unique row of name `n` in `allRows before`, and `origEntry before n` for the entry in `before` that installed it.
 
 ```lean
 def SigEq (s : Signature) (r : Row) : Prop :=
@@ -478,11 +478,11 @@ def Identical (before : List Entry) : Decl → Prop
       ∃ n r, declName d = some n ∧ findRow before n = some r ∧ SingleIdentical before d r
 ```
 
-For a redeclared theorem, `SingleIdentical` checks the statement (`SigEq sig r`), `.opaque` kind, safety flags, and that an earlier `.theorem sig v'` entry exists, without duplicating the kernel's 128-bit structural body fold (`declaration/identical.rs:105-145, 408-410`): `Step.declareIdentical` is a no-op (`k' = k`), so `inv_step` preserves `Inv` and `Sound` unconditionally (and `identical_iff_all_present` in milestone 5 depends only on names), while avoiding a SplitMix64 simulation in milestone 3. Partial overlap (some submitted names present in `allRows before` and some absent) satisfies neither `FreshName` nor `Identical`, so only `Step.declareRefused` applies (`declaration/identical.rs:456-458, 499-501`).
+For a redeclared theorem, `SingleIdentical` checks the statement (`SigEq sig r`), `.opaque` kind, safety flags, and that an earlier `.theorem sig v'` entry exists, without duplicating the kernel's 128-bit structural body fold (`declaration/identical.rs:129-160, 432-434`): `Step.declareIdentical` is a no-op (`k' = k`), so `inv_step` preserves `Inv` and `Sound` unconditionally (and `identical_iff_all_present` in milestone 5 depends only on names), while avoiding a SplitMix64 simulation in milestone 3. Partial overlap (some submitted names present in `allRows before` and some absent) satisfies neither `FreshName` nor `Identical`, so only `Step.declareRefused` applies (`declaration/identical.rs:481-483, 523-525`).
 
 ### 6.4 Quotient members (family form)
 
-Quotient declarations (`declaration.rs:297-302`, `quotient.rs:39-347`, *read* at `0bb74479c8`) are immediate (`Immediate (.quotient _ _) = true`) and always safe. Outside an import root they use the exact names `` `Quot ``, `` `Quot.mk ``, `` `Quot.lift ``, `` `Quot.ind `` over `` `Eq ``; inside an import root (`quotient.rs:44-70, 245-248`) they may be declared under copied names (e.g. `Quot._leap_copy.1` over `Eq._leap_copy.1`), forming one quotient family per `.type` row (`Entry.quot ηEq`), with at most one member of each other kind per family (`check_quotient_member`, `parse/views.rs:953-960`). Writing 6.4 directly in family form covers both sessions and import roots without reopening 1a in milestone 6.
+Quotient declarations (`declaration.rs:297-302`, `quotient.rs:39-347`) are immediate (`Immediate (.quotient _ _) = true`) and always safe. Outside an import root they use the exact names `` `Quot ``, `` `Quot.mk ``, `` `Quot.lift ``, `` `Quot.ind `` over `` `Eq ``; inside an import root (`quotient.rs:44-70, 245-248`) they may be declared under copied names (e.g. `Quot._leap_copy.1` over `Eq._leap_copy.1`), forming one quotient family per `.type` row (`Entry.quot ηEq`), with at most one member of each other kind per family (`check_quotient_member`, `parse/views.rs:957-965`). Writing 6.4 directly in family form covers both sessions and import roots without reopening 1a in milestone 6.
 
 | `QuotKind` | Universe params | Prerequisites in `logical before` | Canonical signature `canonicalQuotTypeAt qk fam mkName eqName ps` |
 |---|---|---|---|
@@ -571,7 +571,7 @@ theorem reserved_nat_typed (P : Pred)
 
 ### 6.6 Queries
 
-Queries (`parse/query.rs:14-160`, *read*; `T/Query.lean:20-213`, *read*) flush first, then answer a reduction, type inference, or definitional equality question under the first `n` leading `lam`/`letE` binders of the input term(s). As in stock Lean, the kernel does not type-check the caller's local context (`parse/query.rs:3`); the judgment holds for every well-formed reading of that local telescope.
+Queries (`parse/query.rs:14-170`, *read*; `T/Query.lean:20-213`, *read*) flush first, then answer a reduction, type inference, or definitional equality question under the first `n` leading `lam`/`letE` binders of the input term(s). As in stock Lean, the kernel does not type-check the caller's local context (`parse/query.rs:3`); the judgment holds for every well-formed reading of that local telescope.
 
 ```lean
 inductive Query
@@ -634,11 +634,7 @@ def Answers (es : List Entry) (q : Query) (ans : QueryAnswer) : Prop :=
         | _, _ => False
 ```
 
-**Why `SafeScopedTerm` is dropped, and two 1-line checks owed by `parse/query.rs`.** For `whnf` and `defEq`, `Reads P.E .all P.ρ ps hnd Ξ (fun _ => none) body e` already forces every bound variable `< n`, no `.free`, every universe parameter in `ps`, every `.const`/`.proj` in `P.rows`, and all literal support in `P.rows`. For `infer`, `nbe::Engine::infer(true, …)` (`nbe.rs:4385-4439`) checks every constant declared and safe (`check_constant`, `:4099-4121`), every universe level allowed (`:4110-4119, 4403-4405`), every bound index in scope (`:4386`), every projection (`:4090-4093`), `Nat` (which is reserved so `Nat.zero`/`Nat.succ` are present), and `check_string_literals` (`parse/query.rs:58`) checks string literals. However, at `f7b82d7bdb`, `parse/query.rs:55-135` omits two 1-line checks:
-1. **`meta.free == 0` on the input term(s):** `open` (`parse/query.rs:105-135`) allocates locals `Node::Free(0..n)` and substitutes them into `body` without rejecting a raw `Node::Free(i)` already inside the caller's `e`; if a caller passes `n = 1` and `e = Lam(Nat, Free(0))`, `nbe.rs:4396` silently aliases the caller's raw `Free(0)` to local `0`.
-2. **`!has_duplicates(&params)`:** `parse/query.rs:55-68` passes `params` straight to `Checker::new` without rejecting duplicate universe parameter names.
-
-Both are O(1)/trivial checks to add at the entry of `Input::query` (so `inferUnder` returning `Ok` establishes `ps.Nodup` and `TypedReads` of `body₁` with no term-scoping hypothesis on the caller, matching `kernel-end-statement-leap.md` §1.4 clause 3). Signed `QueryPost` (`T/Query.lean:162-209`) carried `SafeScopedExpr` and `params.Nodup` as hypotheses uniformly for all three queries because those two checks were absent at `f7b82d7bdb`.
+**Why `SafeScopedTerm` is dropped.** For `whnf` and `defEq`, `Reads P.E .all P.ρ ps hnd Ξ (fun _ => none) body e` already forces every bound variable `< n`, no `.free`, every universe parameter in `ps`, every `.const`/`.proj` in `P.rows`, and all literal support in `P.rows`. For `infer`, `Input::query` checks `!has_duplicates(&params)` (`parse/query.rs:56-58`), rejects raw `Node::Free` in the input term(s) via `has_free_at` (`parse/query.rs:61-63, 67-69`), and checks string literals via `check_string_literals` (`parse/query.rs:64, 70-71`), while `nbe::Engine::infer(true, …)` (`nbe.rs:5303-5411`) checks every constant declared and safe (`check_constant`, `:5003-5041`), every universe level allowed (`:5028-5039, 5329-5337`), every bound index in scope (`:5310`), every projection (`:4994-4996`), and `Nat` (which is reserved so `Nat.zero`/`Nat.succ` are present). Thus `inferUnder` returning `Ok` establishes `ps.Nodup` and `TypedReads` of `body₁` with no term-scoping hypothesis on the caller, matching `kernel-end-statement-leap.md` §1.4 clause 3.
 
 Combining `K_sound` (`Sound k.flushed`) with `Answers k.flushed.entries q ans` immediately yields the derivable `Metalean` judgment in the environment `P.E` denoted by `k.flushed`'s safe rows — matching `QueryPostWith` (`T/Query.lean:162-209`) with zero reference to handles, cells, or `BindingTable`.
 
