@@ -70,6 +70,7 @@ theorem bodyEval_to_inner_replay {b : BuildIdentity} {pref : RustPrefix} {σ : C
     let owner : Activation σ.p := ⟨hs.lane₀, ⟨σ.now.nextTicket⟩⟩
     ∃ (inner : List (Label sessionABI σ.p)) (now' : Resources σ.code σ.p),
       (∀ l ∈ inner, l.isABI = false) ∧
+      (∀ l ∈ inner, l.activation.lane = owner.lane ∧ ∀ d, l.observation ≠ .dropPublic d) ∧
       cursorFor owner inner = q ∧
       now'.cells.heap = σ.now.cells.heap ∧
       BoundaryReplay (sessionPublicOps σ.p) σ.atom σ.log σ.now

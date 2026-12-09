@@ -922,7 +922,67 @@ Proof idea: construct `σ` with `log = []`, `now = base`, `BoundaryReplay.nil`, 
 theorem ExecToSerial.nil {b : BuildIdentity} (hb : b.kernel = extractedImage) :
     ∃ σ : ConcurrentRuntime,
       ExecToSerial b [] σ ∧ OpenPublic σ.log = [] ∧ σ.now.public = HostState.empty := by
-  sorry
+  let code : CodeTable sessionABI := fun e =>
+    match e with
+    | .abi c args => sessionEntryCode c args
+    | .site _ _ => ⟨Unit, ⟨Unit, (), fun _ => .diverge⟩, fun _ => ()⟩
+    | .work _ => ⟨Unit, ⟨Unit, (), fun _ => .diverge⟩, fun _ => ()⟩
+  let atom : AtomicExecution 0 :=
+    { event := fun _ => none, initial := fun _ => none, source := fun _ => .initial,
+      modificationBefore := fun _ _ _ => False }
+  let r : Resources code 0 :=
+    { «public» := HostState.empty, cells := ⟨Heap.empty, DrawState.initial 0⟩,
+      stack := fun _ => [], nextTicket := 0 }
+  have hnil : ∀ {α : Type} (pre : List α) (l : α), ¬ (pre ++ [l] <+: []) := by
+    intro α pre l h
+    have := h.length_le
+    simp at this
+  let σ : ConcurrentRuntime :=
+    { p := 0, code := code, atom := atom, base := r, now := r, log := [],
+      replay := .nil _ _, initAct := rfl, initPub := rfl, codeAbi := fun _ _ => rfl,
+      disjoint := ⟨fun pre l h => absurd h (hnil pre l), fun pre l h => absurd h (hnil pre l)⟩,
+      bracketed := ⟨fun pre l h => absurd h (hnil pre l), fun pre l h => absurd h (hnil pre l)⟩ }
+  exact ⟨σ, ⟨⟨hb, rfl, fun k hk => absurd hk (Nat.not_lt_zero _)⟩,
+    fun pre l h => absurd h (hnil pre l)⟩, rfl, rfl⟩
+
+/-- Splitting a one-step prefix of a concatenation. -/
+theorem prefix_snoc_append {α : Type} {pre A B : List α} {l : α} (h : pre ++ [l] <+: A ++ B) :
+    pre ++ [l] <+: A ∨ ∃ t, pre = A ++ t ∧ t ++ [l] <+: B := by
+  obtain ⟨u, hu⟩ := h
+  rw [List.append_assoc, List.append_eq_append_iff] at hu
+  rcases hu with ⟨a', rfl, h2⟩ | ⟨c', rfl, h2⟩
+  · cases a' with
+    | nil =>
+      right
+      exact ⟨[], by simp, ⟨u, by simpa using h2⟩⟩
+    | cons x a'' =>
+      simp only [List.cons_append, List.cons.injEq] at h2
+      obtain ⟨rfl, -⟩ := h2
+      left
+      exact ⟨a'', by simp⟩
+  · right
+    exact ⟨c', rfl, ⟨u, by simp [h2]⟩⟩
+
+/-- Non-ABI, non-drop labels leave the public state unchanged. -/
+theorem boundaryReplay_public_const {p : Nat} {code : CodeTable sessionABI}
+    {atom : AtomicExecution p} {history : List (Label sessionABI p)} {s t : Resources code p}
+    {ls : List (Label sessionABI p)}
+    (run : BoundaryReplay (sessionPublicOps p) atom history s ls t)
+    (hls : ∀ l ∈ ls, l.isABI = false ∧ ∀ d, l.observation ≠ .dropPublic d) :
+    t.public = s.public := by
+  induction run with
+  | nil => rfl
+  | @cons history state label mid labels final head tail ih =>
+    have hm : mid.public = state.public := by
+      have hp := head.publicEffect
+      obtain ⟨habi, hdrop⟩ := hls label (List.mem_cons_self ..)
+      unfold PublicStep at hp
+      cases hobs : label.observation with
+      | dropPublic d => exact absurd hobs (hdrop d)
+      | enterABI c a => simp [Label.isABI, hobs] at habi
+      | leaveABI c a r o => simp [Label.isABI, hobs] at habi
+      | _ => rw [hobs] at hp; exact hp
+    rw [ih fun l hl => hls l (List.mem_cons_of_mem _ hl), hm]
 
 /-- Appending one complete serial call segment (with fresh activation `owner`, no interior ABI
 labels, matching `BoundaryReplay`, `sessionLeaveState`, and `RetainedFrame`) extends an
@@ -942,6 +1002,8 @@ theorem ExecToSerial.snoc_segment {b : BuildIdentity} {pref : RustPrefix} {σ : 
     (hret : RetainedFrame ev (sessionArmWitness ev.call args ev.ret out))
     (hfresh : ∀ l ∈ σ.log, l.activation.ticket ≠ owner.ticket)
     (hinner : ∀ l ∈ inner, l.isABI = false)
+    (hnodrop : ∀ l ∈ inner, ∀ d, l.observation ≠ .dropPublic d)
+    (hlane : ∀ l ∈ inner, l.activation.ticket = owner.ticket → l.activation.lane = owner.lane)
     (hseg : BoundaryReplay (sessionPublicOps σ.p) σ.atom σ.log σ.now
       (⟨owner, .enterABI ev.call args⟩ :: (inner ++ [⟨owner, .leaveABI ev.call args ev.ret out⟩]))
       now') :
@@ -949,6 +1011,183 @@ theorem ExecToSerial.snoc_segment {b : BuildIdentity} {pref : RustPrefix} {σ : 
       ExecToSerial b (pref ++ [ev]) σ' ∧
       OpenPublic σ'.log = [] ∧
       σ'.now.public = endState (pref ++ [ev]) := by
-  sorry
+  have hpre := hser.1
+  obtain ⟨hb, hmap, hidx⟩ := hpre
+  let enterL : Label sessionABI σ.p := ⟨owner, .enterABI ev.call args⟩
+  let leaveL : Label sessionABI σ.p := ⟨owner, .leaveABI ev.call args ev.ret out⟩
+  have hfold : ∀ (xs : List (Label sessionABI σ.p)), (∀ l ∈ xs, l.isABI = false) →
+      ∀ acts, xs.foldl openPublicStep acts = acts := by
+    intro xs hxs
+    induction xs with
+    | nil => intro acts; rfl
+    | cons x xs ih =>
+      intro acts
+      have hx := hxs x (List.mem_cons_self ..)
+      have hstep : openPublicStep acts x = acts := by
+        unfold openPublicStep
+        cases hobs : x.observation <;> simp_all [Label.isABI]
+      rw [List.foldl_cons, hstep, ih fun l hl => hxs l (List.mem_cons_of_mem _ hl)]
+  have hopenT : ∀ t, t <+: inner →
+      OpenPublic (σ.log ++ enterL :: t) = [(owner, receiverAccess ev.call)] := by
+    intro t ht
+    rw [OpenPublic_append, List.foldl_cons, hopen,
+      hfold t (fun l hl => hinner l (ht.subset hl))]
+    simp [openPublicStep, enterL]
+  have hopenAll : OpenPublic (σ.log ++ (enterL :: (inner ++ [leaveL]))) = [] := by
+    rw [show enterL :: (inner ++ [leaveL]) = (enterL :: inner) ++ [leaveL] by simp,
+      ← List.append_assoc, OpenPublic_append, hopenT inner (List.prefix_refl _)]
+    simp [openPublicStep, leaveL]
+  -- positions inside the segment
+  have hsegPos : ∀ t (l : Label sessionABI σ.p), t ++ [l] <+: enterL :: (inner ++ [leaveL]) →
+      (t = [] ∧ l = enterL) ∨ (∃ t', t = enterL :: t' ∧ t' ++ [l] <+: inner) ∨
+        (t = enterL :: inner ∧ l = leaveL) := by
+    intro t l ht
+    cases t with
+    | nil =>
+      left
+      obtain ⟨u, hu⟩ := ht
+      simp only [List.nil_append, List.singleton_append, List.cons.injEq] at hu
+      exact ⟨rfl, hu.1⟩
+    | cons x t' =>
+      obtain ⟨u, hu⟩ := ht
+      simp only [List.cons_append, List.cons.injEq] at hu
+      obtain ⟨rfl, hu⟩ := hu
+      rcases prefix_snoc_append (A := inner) (B := [leaveL]) ⟨u, hu⟩ with h1 | ⟨t'', rfl, h2⟩
+      · exact Or.inr (Or.inl ⟨t', rfl, h1⟩)
+      · right; right
+        cases t'' with
+        | nil =>
+          obtain ⟨v, hv⟩ := h2
+          simp only [List.nil_append, List.singleton_append, List.cons.injEq] at hv
+          exact ⟨by simp, hv.1⟩
+        | cons y ys =>
+          obtain ⟨v, hv⟩ := h2
+          have := congrArg List.length hv
+          simp at this
+  have hsegMem : ∀ l ∈ inner, l.isABI = false ∧ ∀ d, l.observation ≠ .dropPublic d :=
+    fun l hl => ⟨hinner l hl, hnodrop l hl⟩
+  -- the public state at the end of the segment
+  have hpubEnd : now'.public = endState (pref ++ [ev]) := by
+    cases hseg with
+    | cons head tail =>
+      obtain ⟨mid, hfront, hback⟩ := tail.split
+      have hmid := boundaryReplay_public_const hfront hsegMem
+      cases hback with
+      | cons head2 tail2 =>
+        cases tail2 with
+        | nil _ _ =>
+          have hp1 := head.publicEffect
+          have hp2 := head2.publicEffect
+          simp only [PublicStep, sessionPublicOps] at hp1 hp2
+          obtain ⟨_, -, henter⟩ := hp1
+          split at henter
+          · simp only [Option.some.injEq] at henter
+            rw [hmid, ← henter, hpub, hleave] at hp2
+            exact (Option.some.inj hp2).symm
+          · cases henter
+  let σ' : ConcurrentRuntime :=
+    { σ with
+      now := now'
+      log := σ.log ++ (enterL :: (inner ++ [leaveL]))
+      replay := σ.replay.append (by simpa using hseg)
+      disjoint := by
+        refine ⟨fun pre l hl c a hobs => ?_, fun pre l hl id hobs => ?_⟩
+        · rcases prefix_snoc_append hl with h1 | ⟨t, rfl, h2⟩
+          · exact σ.disjoint.1 pre l h1 c a hobs
+          · rcases hsegPos t l h2 with ⟨rfl, rfl⟩ | ⟨t', rfl, h3⟩ | ⟨rfl, rfl⟩
+            · constructor
+              · intro t' a' h
+                simp [hopen] at h
+              · split <;> simp [hopen]
+            · have := hinner l (h3.subset (List.mem_append_right _ (List.mem_singleton_self _)))
+              simp [Label.isABI, hobs] at this
+            · simp [leaveL] at hobs
+        · rcases prefix_snoc_append hl with h1 | ⟨t, rfl, h2⟩
+          · exact σ.disjoint.2 pre l h1 id hobs
+          · rcases hsegPos t l h2 with ⟨rfl, rfl⟩ | ⟨t', rfl, h3⟩ | ⟨rfl, rfl⟩
+            · simp [enterL] at hobs
+            · exact absurd hobs (hnodrop l (h3.subset (List.mem_append_right _
+                (List.mem_singleton_self _))) _)
+            · simp [leaveL] at hobs
+      bracketed := by
+        refine ⟨fun pre l hl c a r o hobs => ?_, fun pre l hl habi pre' l' hl' hticket => ?_⟩
+        · rcases prefix_snoc_append hl with h1 | ⟨t, rfl, h2⟩
+          · exact σ.bracketed.1 pre l h1 c a r o hobs
+          · rcases hsegPos t l h2 with ⟨rfl, rfl⟩ | ⟨t', rfl, h3⟩ | ⟨rfl, rfl⟩
+            · simp [enterL] at hobs
+            · have := hinner l (h3.subset (List.mem_append_right _ (List.mem_singleton_self _)))
+              simp [Label.isABI, hobs] at this
+            · cases hobs
+              refine ⟨by rw [hopenT inner (List.prefix_refl _)]; simp [leaveL], σ.log, inner, rfl,
+                fun l' hl' _ => hinner l' hl'⟩
+        · rcases prefix_snoc_append hl with h1 | ⟨t, rfl, h2⟩
+          · exact σ.bracketed.2 pre l h1 habi pre' l' hl' hticket
+          · have hl'mem : l' ∈ σ.log ++ t := hl'.subset (List.mem_append_right _
+              (List.mem_singleton_self _))
+            have hlact : l.activation = owner := by
+              rcases hsegPos t l h2 with ⟨rfl, rfl⟩ | ⟨t', rfl, h3⟩ | ⟨rfl, rfl⟩
+              · rfl
+              · have := hinner l (h3.subset (List.mem_append_right _ (List.mem_singleton_self _)))
+                rw [this] at habi; cases habi
+              · rfl
+            rw [hlact] at hticket ⊢
+            rcases List.mem_append.mp hl'mem with h | h
+            · exact absurd hticket (hfresh l' h)
+            · rcases hsegPos t l h2 with ⟨rfl, -⟩ | ⟨t', rfl, h3⟩ | ⟨rfl, -⟩
+              · cases h
+              · rcases List.mem_cons.mp h with rfl | h
+                · rfl
+                · exact hlane l' (h3.subset (List.mem_append_left _ h)) hticket
+              · rcases List.mem_cons.mp h with rfl | h
+                · rfl
+                · exact hlane l' h hticket }
+  have hproj : projectLeaveReturns (enterL :: (inner ++ [leaveL])) = [⟨ev.call, ev.ret⟩] := by
+    have hinnerProj : projectLeaveReturns inner = [] := by
+      unfold projectLeaveReturns
+      rw [List.filterMap_eq_nil_iff]
+      intro l hl
+      have := hinner l hl
+      cases hobs : l.observation <;> simp_all [Label.isABI]
+    simp [projectLeaveReturns, List.filterMap_append, enterL, leaveL] at hinnerProj ⊢
+    exact hinnerProj
+  have hlen : (projectLeaveReturns σ.log).length = pref.length := by
+    have := congrArg List.length hmap; simpa using this.symm
+  refine ⟨σ', ⟨⟨hb, ?_, ?_⟩, ?_⟩, hopenAll, hpubEnd⟩
+  · change (pref ++ [ev]).map _ = projectLeaveReturns (σ.log ++ (enterL :: (inner ++ [leaveL])))
+    rw [List.map_append, hmap]
+    simp only [projectLeaveReturns, List.filterMap_append] at hproj ⊢
+    rw [hproj]; rfl
+  · intro k hk
+    by_cases hkp : k < pref.length
+    · dsimp only
+      rw [List.getElem_append_left hkp, List.take_append_of_le_length (Nat.le_of_lt hkp)]
+      obtain ⟨hfr, owner', prior, inner', later, args', out', hlog', hcnt', hret'⟩ := hidx k hkp
+      refine ⟨hfr, owner', prior, inner', later ++ (enterL :: (inner ++ [leaveL])), args', out',
+        ?_, hcnt', hret'⟩
+      change σ.log ++ _ = _
+      rw [hlog']
+      simp
+    · have hk' : k = pref.length := by simp at hk; omega
+      subst hk'
+      dsimp only
+      rw [List.getElem_concat_length rfl, List.take_left' rfl]
+      refine ⟨hframe, owner, σ.log, inner, [], args, out, ?_, ?_, hret⟩
+      · rfl
+      · simp only [projectLeaveReturns, List.filterMap_append, List.length_append] at hlen ⊢
+        have : projectLeaveReturns (enterL :: inner) = [] := by
+          have h1 := hproj
+          simp only [projectLeaveReturns, List.filterMap_cons, List.filterMap_append] at h1 ⊢
+          simp only [leaveL] at h1 ⊢
+          simpa using h1
+        simp only [projectLeaveReturns] at this
+        rw [this]; simpa using hlen
+  · intro pre l hl c a hobs
+    rcases prefix_snoc_append hl with h1 | ⟨t, rfl, h2⟩
+    · exact hser.2 pre l h1 c a hobs
+    · rcases hsegPos t l h2 with ⟨rfl, rfl⟩ | ⟨t', rfl, h3⟩ | ⟨rfl, rfl⟩
+      · simpa using hopen
+      · have := hinner l (h3.subset (List.mem_append_right _ (List.mem_singleton_self _)))
+        simp [Label.isABI, hobs] at this
+      · simp [leaveL] at hobs
 
 end Leap.EndStatement
