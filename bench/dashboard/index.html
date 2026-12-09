@@ -426,7 +426,8 @@ function series() {
   const wallOf = (r, k) => { const w = r.files[k] && r.files[k].wall; return w && w.ours && w.stock ? w.stock / w.ours : null; };
   const wallNote = (r, k) => (r.files[k] && r.files[k].wall && r.files[k].wall.machine) || '';
   const memOf = (r, k) => r.files[k] && r.files[k].peakAnon && r.files[k].stockPeakAnon && r.files[k].peakAnon / r.files[k].stockPeakAnon;
-  // The memory milestone (bench/memory-milestone/run.sh): leap's cold all-Mathlib build against stock's on the same VM type.
+  // The memory milestone (bench/memory-milestone/run.sh): leap's cold all-Mathlib build against stock's on the same VM type
+  // (the wall time against stock's on the same chip only).
   // Every cold all-Mathlib run of main on the timeline, each with its method and shape (root: Mathlib as the workspace;
   // user: as a fresh project's dependency, the way users build it). The headline is the user path's runs, the
   // milestone's own and the workers' (no probes).
@@ -435,7 +436,7 @@ function series() {
     anon: ratioOf(r.leap.peakCgroup, r.stock.peakCgroup), pss: ratioOf(r.leap.peakPss, r.stock.peakPss),
     wall: ratioOf(r.leap.wallSeconds, r.stock.wallSeconds) }));
   const ms = msAll.filter(p => p.shape === 'user' && p.method !== 'probe');
-  const mk = k => ms.map(p => ({ ...p, v: p[k] }));
+  const mk = k => ms.filter(p => p[k] != null).map(p => ({ ...p, v: p[k] }));
   // The heartbeat report (bench/heartbeats/report.py): leap's heartbeats over stock's, all joined commands of all projects.
   const hb = (DATA.heartbeats || []).map(r => {
     const ps = Object.values(r.projects || {});
@@ -476,7 +477,7 @@ function render() {
 
   // The memory milestone.
   const msg = document.getElementById('milestone-grid'); msg.replaceChildren();
-  let c = card(msg, 'Leap ÷ stock, cold build of all of Mathlib', 'The milestone (WORKER-RULES): the build cgroup\'s peak anonymous memory, leap\'s over stock\'s on the same VM type, with the process tree\'s total Pss at that peak and the wall time beside it; below 1 is leaner or faster, on a log scale. Every cold all-Mathlib run of main so far, at the Mathlib pin of the projects, against the median of stock\'s runs of the same shape: solid, Mathlib built as a fresh project\'s dependency, as users build it (the headline); dashed, Mathlib built as the workspace; dotted, the dependency lane\'s daily build of all of Mathlib\'s modules over a dependency set (peak RAM and Pss only), against stock\'s workspace runs. The marker shows how a run was made, the tooltip what set it apart.', true);
+  let c = card(msg, 'Leap ÷ stock, cold build of all of Mathlib', 'The milestone (WORKER-RULES): the build cgroup\'s peak anonymous memory, leap\'s over stock\'s on the same VM type, with the process tree\'s total Pss at that peak and the wall time beside it (against stock\'s on the same chip: VMs of one type run on chips up to 2x apart); below 1 is leaner or faster, on a log scale. Every cold all-Mathlib run of main so far, at the Mathlib pin of the projects, against the median of stock\'s runs of the same shape: solid, Mathlib built as a fresh project\'s dependency, as users build it (the headline); dashed, Mathlib built as the workspace; dotted, the dependency lane\'s daily build of all of Mathlib\'s modules over a dependency set (peak RAM and Pss only), against stock\'s workspace runs. The marker shows how a run was made, the tooltip what set it apart.', true);
   const MS = [{ key: 'uanon', name: 'peak RAM (cgroup anon)', color: '--s1' }, { key: 'upss', name: 'total Pss at the peak', color: '--s2' },
     { key: 'uwall', name: 'wall time', color: '--s3' },
     { key: 'anon', name: 'peak RAM, as the workspace', color: '--s1', dash: '5 4' }, { key: 'pss', name: 'Pss, as the workspace', color: '--s2', dash: '5 4' },
@@ -494,7 +495,7 @@ function render() {
     detail: [p.r.note || METHODS[p.method][1], p.r.revision !== p.r.main ? `built from ${p.r.revision.slice(0, 9)}` : ''].filter(Boolean).join('; '),
     note: Object.fromEntries(MS_KEYS[p.shape].map((k, i) => [k, [
       `${gibOf(p.r.leap.peakCgroup)} vs ${gibOf(p.r.stock.peakCgroup)}`, p.pss != null ? `${gibOf(p.r.leap.peakPss)} vs ${gibOf(p.r.stock.peakPss)}` : '',
-      `${fmt(p.r.leap.wallSeconds)} s vs ${fmt(p.r.stock.wallSeconds)} s`][i]])) })),
+      p.wall != null ? `${fmt(p.r.leap.wallSeconds)} s vs ${fmt(p.r.stock.wallSeconds)} s` : ''][i]])) })),
     MS, { value: times, log: true, height: 280, end: r => r.method === 'milestone' || r.shape === 'user', ref: { value: 1, label: 'stock' }, marks: Object.fromEntries(Object.entries(METHODS).map(([k, v]) => [k, v[0]])) });
   const msLegend = el('div', { class: 'legend' }, c);
   for (const [k, [shape, name]] of Object.entries(METHODS)) {
