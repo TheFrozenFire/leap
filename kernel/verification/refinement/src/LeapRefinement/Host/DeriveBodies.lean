@@ -42,6 +42,8 @@ structure Context where
   bodies : IO.Ref (Std.HashMap Expr Name)
   /-- The instances whose bodies are being derived. -/
   pending : IO.Ref (Std.HashSet Expr)
+  /-- The source function whose body is being derived: a site rule named for it wins over the others. -/
+  owner : IO.Ref Name
 
 /-- The source function a `∀ args, BodyImplementation (f …)` or `MBodyImpl` type implements. -/
 def implementedHead (type : Expr) : MetaM (Option Name) :=
@@ -74,7 +76,7 @@ def context : MetaM Context := do
     if kernelName n then
       if let some value := info.value? (allowOpaque := true) then
         for c in value.getUsedConstants do
-          if kernelName c then uses := uses.insert c ((uses.getD c #[]).push n)
+          uses := uses.insert c ((uses.getD c #[]).push n)
   let mut reaching : NameSet := {}
   let mut stack : Array Name := rules.toList.map (·.1) |>.toArray
   while h : stack.size > 0 do
@@ -83,7 +85,7 @@ def context : MetaM Context := do
     if reaching.contains n then continue
     reaching := reaching.insert n
     stack := stack ++ uses.getD n #[]
-  return { rules, reaching, bodies := ← IO.mkRef bodies, pending := ← IO.mkRef {} }
+  return { rules, reaching, bodies := ← IO.mkRef bodies, pending := ← IO.mkRef {}, owner := ← IO.mkRef .anonymous }
 
 /-- `f` is a `partial_fixpoint`: its value, or the auxiliary definition it is packed into, is a `Lean.Order.fix`. -/
 def isFixpoint (f : Name) : MetaM Bool := do
@@ -256,12 +258,17 @@ partial def derive (cx : Context) (loc : Option Local) (goal : MVarId) : TacticM
         for r in rules do
           for inst in ← instantiations r do
             let s ← saveState
-            if (← applyBody goal inst) then applying := applying.push inst
+            if (← applyBody goal inst) then applying := applying.push (r, inst)
             s.restore
+        -- Sites of one source function at several callers carry the caller's name.
+        if applying.size > 1 then
+          let owner := (← cx.owner.get).replacePrefix `Kernel .anonymous |>.toString.replace "." "_"
+          let named := applying.filter fun (r, _) => r.getString!.endsWith owner
+          if named.size == 1 then applying := named
         match applying with
-        | #[inst] => let _ ← applyBody goal inst; return
+        | #[(_, inst)] => let _ ← applyBody goal inst; return
         | #[] => throwError "no rule for {c} applies to {body}"
-        | _ => throwError "{applying.size} rules for {c} apply to {body}: {applying}"
+        | _ => throwError "{applying.size} rules for {c} apply to {body}: {applying.map (·.1)}"
       -- A concrete dictionary's method.
       if let some info ← getProjectionFnInfo? c then
         if h : info.numParams < args.size then
@@ -348,6 +355,8 @@ partial def ensureBody (cx : Context) (f : Name) (us : List Level) (static : Arr
   if (← cx.pending.get).contains key then throwError "{f} is mutually recursive with an instance in progress"
   cx.pending.modify (·.insert key)
   let module ← getMainModule
+  let outer ← cx.owner.get
+  cx.owner.set f
   let nm := if static.isEmpty then bodyNs ++ f
     else bodyNs ++ f ++ .mkSimple s!"i{hash key}" ++ module
   let info ← getConstInfo f
@@ -355,6 +364,7 @@ partial def ensureBody (cx : Context) (f : Name) (us : List Level) (static : Arr
     unless static.isEmpty do throwError "generic mutual block {info.all}"
     mutualBodies cx info.all.toArray
     let some n := (← cx.bodies.get)[key]? | throwError "mutual block {info.all} misses {f}"
+    cx.owner.set outer
     return n
   let value ← withLCtx {} {} do
     let type ← forallTelescope (← inferType key) fun xs _ => do
@@ -378,6 +388,7 @@ partial def ensureBody (cx : Context) (f : Name) (us : List Level) (static : Arr
     pure (type, value)
   declare nm value.1 value.2
   cx.bodies.modify (·.insert key nm)
+  cx.owner.set outer
   return nm
 
 /-- A single `partial_fixpoint` instance, through `BodyImplementation.fix` over its tupled arguments. -/
@@ -445,6 +456,8 @@ partial def mutualBodies (cx : Context) (fs : Array Name) : TacticM Unit := do
     let some eqn ← getUnfoldEqnFor? f (nonRec := true) | throwError "no unfolding equation for {f}"
     let memberType ← withLocalDeclD `p A fun p => do
       mkForallFVars #[p] (← mkAppOptM ``Leap.Host.Occurrence.MBodyImpl #[I, In, Out, target, out, (mkApp F p).headBeta])
+    let outer ← cx.owner.get
+    cx.owner.set f
     let member ← withLCtx {} {} do
       let member ← mkFreshExprMVar memberType
       let remaining ← Tactic.run member.mvarId! do
@@ -457,6 +470,7 @@ partial def mutualBodies (cx : Context) (fs : Array Name) : TacticM Unit := do
           derive cx loc m.mvarId!
       unless remaining.isEmpty do throwError "unsolved member goals for {f}"
       pure member
+    cx.owner.set outer
     declare (bodyNs ++ f ++ `member) memberType member
     members := members.push (mkConst (bodyNs ++ f ++ `member))
   let membersMotive ← withLocalDeclD `i I fun i => do

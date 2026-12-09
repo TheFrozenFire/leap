@@ -1,7 +1,7 @@
 module
 
 public import LeapRefinement.Host.Heap
-public import Kernel
+public import LeapRefinement.Host.PageRecordKind
 
 /-! Allocation identities and outstanding handles for the Arc payloads in an opening. -/
 
@@ -14,6 +14,7 @@ namespace Leap.Host
 inductive OpeningArc where
   | levelInterner | levelBase | nameBase | nameKeyBase | declMap | nameMap
   | packedBase | pairBase | levelArgsBase | wideMasksBase | natsBase | strsBase | hintMap
+  | pageCache (k : Generated.PageRecordKind)
 
 abbrev OpeningArc.Value : OpeningArc → Type
   | .levelInterner => storage.Map level_ast.Univ U32
@@ -29,6 +30,7 @@ abbrev OpeningArc.Value : OpeningArc → Type
   | .natsBase => storage.Base (alloc.sync.Arc num_bigint.biguint.BigUint)
   | .strsBase => storage.Base (alloc.sync.Arc String)
   | .hintMap => storage.Map U32 U32
+  | .pageCache k => storage.page_cache.Cache k.Elem
 
 inductive ArcRole where
   | strong | weak
