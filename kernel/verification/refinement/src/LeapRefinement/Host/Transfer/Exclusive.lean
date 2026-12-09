@@ -1,0 +1,166 @@
+module
+
+public import LeapRefinement.Host.Generated
+
+/-!
+# Proof-device `Arc.get_mut` and `expect`-guarded `.exclusive` transfers (`host-interface.md:211-215, 223`)
+
+Defines:
+1. The proof-device `arcGetMutModel` (for `generated/Kernel/FunsExternal.lean:357`), its
+   `ArcReplyOK` theorem, and cursor reply contracts (`CursorContractsOK`).
+2. `HasTransfer` (body → `Kernel.Funs` transfer under `CursorContractsOK`, without `Matches` or
+   `Factors.recover`), the base transfer for `verified_exclusive.arc_exclusive_mut`, the
+   `lift` / `bind` / `iterate` combinators, and transfers for the pure `.exclusive`-only callers
+   already wired in `Host/Generated.lean`.
+-/
+
+@[expose] public section
+noncomputable section
+
+open Aeneas Aeneas.Std Result Kernel Leap.Host Leap.Host.Occurrence Leap.Host.Generated
+  Leap.Refinement.Fixpoint
+
+namespace Leap.Host.Transfer
+
+/-- Proof-device definition of `alloc.sync.Arc.get_mut` to replace `axiom alloc.sync.Arc.get_mut`
+in `generated/Kernel/FunsExternal.lean:357`. Always returns `some a` with the `Option.getD`
+identity write-back.
+
+Generator guard (`kernel/verification/aeneas/gen-host-graph.py`): no trusted object depends on
+this definition because the generator refuses any generated `Core` or arm equation
+(`Host/Generated.lean`, `Host/Boundary.lean`) whose term still references `alloc.sync.Arc.get_mut`,
+forcing every runtime reach of `Arc::get_mut` through a wired `.exclusive` site. -/
+def arcGetMutModel {T : Type _} (_A : Type _) (a : alloc.sync.Arc T) :
+    Result ((Option T) × (Option T → alloc.sync.Arc T)) :=
+  ok (some a, fun o => o.getD a)
+
+/-- Per-site reply contract for `.exclusive k` (`host-interface.md:211`):
+`o = some x → x = a ∧ ∀ y, back (some y) = y`, and `o = none → back none = a`. -/
+def ArcReplyOK {T : Type _} (a : alloc.sync.Arc T)
+    (reply : (Option T) × (Option T → alloc.sync.Arc T)) : Prop :=
+  (∀ x, reply.1 = some x → x = a ∧ ∀ y, reply.2 (some y) = y) ∧
+  (reply.1 = none → reply.2 none = a)
+
+/-- `ArcReplyOK` is a theorem about the proof-device definition (not a field of
+`ExtractionAndHostPremises`). -/
+theorem arcGetMutModel_replyOK {T : Type _} (A : Type _) (a : alloc.sync.Arc T) :
+    ∃ r, arcGetMutModel A a = ok r ∧ ArcReplyOK a r := by
+  refine ⟨(some a, fun o => o.getD a), rfl, ?_, ?_⟩
+  · intro x hx
+    cases hx
+    exact ⟨rfl, fun _ => rfl⟩
+  · intro h
+    cases h
+
+/-- Bridge hypothesis while `generated/Kernel/FunsExternal.lean:357` keeps
+`alloc.sync.Arc.get_mut` as an `axiom` on `model-wave2`. Becomes `fun _ _ => rfl` once
+`FunsExternal.lean` installs `arcGetMutModel`. -/
+def ArcGetMutIsModel : Prop :=
+  ∀ {T : Type} (A : Type) (a : alloc.sync.Arc T),
+    alloc.sync.Arc.get_mut A a = arcGetMutModel A a
+
+/-- Per-site reply contract for one cursor entry (`host-interface.md:211`): `.exclusive` entries
+obey `ArcReplyOK`; `.tailCapacity` and `.baseCapacity` entries are unconstrained. Once W3
+regenerates `Host/Generated.lean` with the full 2b-8 site list and wildcard-free
+`ResourceReplay.heapEffect`, the remaining site constructors carry their `Replays` contracts. -/
+def ReplyContractOK (r : ReplyAt signature) : Prop :=
+  match r with
+  | ⟨.exclusive _, arg, val, _⟩ => ArcReplyOK arg val
+  | _ => True
+
+/-- Every reply in cursor `q` obeys its site contract (`host-interface.md:211`). -/
+def CursorContractsOK (q : Cursor signature) : Prop :=
+  ∀ r ∈ q, ReplyContractOK r
+
+theorem CursorContractsOK.of_suffix {q₁ q₂ : Cursor signature}
+    (h : CursorContractsOK (q₁ ++ q₂)) : CursorContractsOK q₂ := by
+  intro r hr
+  exact h r (List.mem_append_right q₁ hr)
+
+/-- A generated body core transfers to its extracted `Kernel.Funs` source when every returning
+execution under a contract-obeying cursor yields the exact `Kernel.Funs` return value (without
+`Matches sourceCall` or `Factors.recover`). -/
+def HasTransfer {α : Type} (core : Core signature α) (source : Result α) : Prop :=
+  ∀ q out rest, core q = ok (out, rest) → CursorContractsOK q → source = ok out
+
+/-- Base transfer for `verified_exclusive.arc_exclusive_mut` (`verified_exclusive.rs:4-6`,
+`Arc::get_mut` followed by `expect`): a `none` reply fails at `expect`, and a `some` reply obeys
+`ArcReplyOK`, matching `arcGetMutModel`. -/
+theorem exclusiveBody_transfer (harc : ArcGetMutIsModel) (k : OpeningArc)
+    (arc : alloc.sync.Arc k.Value) :
+    HasTransfer (exclusiveBody k arc).implementation.core
+      (verified_exclusive.arc_exclusive_mut arc) := by
+  sorry
+
+/-- Pure lifts transfer immediately. -/
+theorem hasTransfer_lift {α : Type} (source : Result α) :
+    HasTransfer (BodyImplementation.lift source).implementation.core source := by
+  sorry
+
+/-- Sequential composition of transfers (backs the generator's bind induction). -/
+theorem hasTransfer_bind {α β : Type} {first : Result α} {next : α → Result β}
+    (f : BodyImplementation first) (g : ∀ a, BodyImplementation (next a))
+    (hf : HasTransfer f.implementation.core first)
+    (hg : ∀ a, HasTransfer (g a).implementation.core (next a)) :
+    HasTransfer (f.bind g).implementation.core (first >>= next) := by
+  sorry
+
+/-- Loop induction for transfers (`BodyImplementation.iterate`). -/
+theorem hasTransfer_iterate {S R : Type} {step : S → Result (Sum R S)}
+    (round : ∀ s, BodyImplementation (step s)) (start : S) {original : Result R}
+    (returns : ∀ out, original = ok out ↔ repeatSource step start = ok out)
+    (hround : ∀ s, HasTransfer (round s).implementation.core (step s)) :
+    HasTransfer (BodyImplementation.iterate round start returns).implementation.core original := by
+  sorry
+
+/-- Pure `.exclusive`-only callers already wired in `Host/Generated.lean`
+(`verified_exclusive.arc_exclusive_mut` via `exclusiveBody .levelInterner`). -/
+theorem levelInsertBody_transfer (harc : ArcGetMutIsModel)
+    (self : verified_interner.Interner level_ast.Univ Std.U32) (key : level_ast.Univ)
+    (val : Std.U32) :
+    HasTransfer (levelInsertBody self key val).implementation.core
+      (verified_interner.Interner.insert level_ast.Univ.Insts.CoreHashHash
+        level_ast.Univ.Insts.CoreCmpEq level_ast.Univ.Insts.Leap_kernelStorageStableHash
+        level_ast.Univ.Insts.CoreCloneClone self key val) := by
+  sorry
+
+theorem levelInternBody_transfer (harc : ArcGetMutIsModel)
+    (levels : verified_arena.Arena level_ast.Univ)
+    (map : verified_interner.Interner level_ast.Univ Std.U32)
+    (u : level_ast.Univ) :
+    HasTransfer (levelInternBody levels map u).implementation.core
+      (verified_level_store.intern levels map u) := by
+  sorry
+
+theorem universeLevelBody_transfer (harc : ArcGetMutIsModel)
+    (self : term.Universes) (u : level_ast.Univ) :
+    HasTransfer (universeLevelBody self u).implementation.core
+      (term.Universes.level self u) := by
+  sorry
+
+theorem universeDefaultBody_transfer (harc : ArcGetMutIsModel) :
+    HasTransfer universeDefaultBody.implementation.core
+      term.Universes.Insts.CoreDefaultDefault.default := by
+  sorry
+
+theorem termsDefaultBody_transfer (harc : ArcGetMutIsModel) :
+    HasTransfer termsDefaultBody.implementation.core
+      term.Terms.Insts.CoreDefaultDefault.default := by
+  sorry
+
+theorem termsNewBody_transfer (harc : ArcGetMutIsModel) :
+    HasTransfer termsNewBody.implementation.core term.Terms.new := by
+  sorry
+
+theorem storeDefaultBody_transfer (harc : ArcGetMutIsModel) :
+    HasTransfer storeDefaultBody.implementation.core
+      nbe.Store.Insts.CoreDefaultDefault.default := by
+  sorry
+
+theorem inputNewBody_transfer (harc : ArcGetMutIsModel)
+    (threads : core.num.nonzero.NonZero Std.Usize core.num.niche_types.NonZeroUsizeInner) :
+    HasTransfer (inputNewBody threads).implementation.core
+      (parse.Input.new threads) := by
+  sorry
+
+end Leap.Host.Transfer
