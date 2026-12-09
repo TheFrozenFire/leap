@@ -653,4 +653,76 @@ theorem catalogue_find_agree {rows₁ rows₂ : List Row} (hsub : ∀ r ∈ rows
 
 end CatalogueAgree
 
+/-! ### A run that allocates nothing changes nothing -/
+
+section NoAlloc
+
+variable {Hd Pl : Type} {c : Hd → Option (ContainerAt Hd Pl)} {primary : List Hd} {privAt : Nat → Hd}
+  {litSupport : Bool → Hd → Prop} {np : Nat} {lsB : List RawUniv}
+
+theorem replaceBodyAt_reg_nil {cb : Nat} {e out : DExpr Hd} {σ τ : RunState Hd Pl}
+    (h : ReplaceBodyAt c primary privAt litSupport np lsB cb e σ out τ) (hτ : τ.1 = []) :
+    σ.1 = [] :=
+  List.eq_nil_of_length_eq_zero (by have := h.reg_le; rw [hτ, List.length_nil] at this; omega)
+
+theorem replaceCtorsAt_reg_nil {cs outs : List (DExpr Hd)} {σ τ : RunState Hd Pl}
+    (h : ReplaceCtorsAt c primary privAt litSupport np lsB cs σ outs τ) (hτ : τ.1 = []) :
+    σ.1 = [] :=
+  List.eq_nil_of_length_eq_zero (by have := h.reg_le; rw [hτ, List.length_nil] at this; omega)
+
+theorem replaceBodyAt_noalloc {cb : Nat} {e out : DExpr Hd} {σ τ : RunState Hd Pl}
+    (h : ReplaceBodyAt c primary privAt litSupport np lsB cb e σ out τ) (h0 : σ.1 = [])
+    (hτ : τ.1 = []) : out = e ∧ τ = σ := by
+  induction h with
+  | existing _ _ a _ => exact absurd a.isLt (by simp [h0])
+  | allocate _ _ _ _ hlt =>
+    rename_i entries
+    simp only [List.append_eq_nil_iff] at hτ
+    rw [hτ.2] at hlt; exact absurd hlt (Nat.not_lt_zero _)
+  | app _ hf ha ihf iha =>
+    have hf0 := ihf h0 (replaceBodyAt_reg_nil ha hτ)
+    obtain ⟨rfl, rfl⟩ := hf0
+    obtain ⟨rfl, rfl⟩ := iha h0 hτ
+    exact ⟨rfl, rfl⟩
+  | pi hA hB ihA ihB | lam hA hB ihA ihB =>
+    obtain ⟨rfl, rfl⟩ := ihA h0 (replaceBodyAt_reg_nil hB hτ)
+    obtain ⟨rfl, rfl⟩ := ihB h0 hτ
+    exact ⟨rfl, rfl⟩
+  | letE hA hv hB ihA ihv ihB =>
+    have hv0 := replaceBodyAt_reg_nil hB hτ
+    have hA0 := replaceBodyAt_reg_nil hv hv0
+    obtain ⟨rfl, rfl⟩ := ihA h0 hA0
+    obtain ⟨rfl, rfl⟩ := ihv h0 hv0
+    obtain ⟨rfl, rfl⟩ := ihB h0 hτ
+    exact ⟨rfl, rfl⟩
+  | proj _ ihx =>
+    obtain ⟨rfl, rfl⟩ := ihx h0 hτ
+    exact ⟨rfl, rfl⟩
+  | leaf => exact ⟨rfl, rfl⟩
+
+theorem replaceCtorsAt_noalloc {cs outs : List (DExpr Hd)} {σ τ : RunState Hd Pl}
+    (h : ReplaceCtorsAt c primary privAt litSupport np lsB cs σ outs τ) (h0 : σ.1 = [])
+    (hτ : τ.1 = []) : outs = cs ∧ τ = σ := by
+  induction h with
+  | nil => exact ⟨rfl, rfl⟩
+  | cons hb hr ih =>
+    have hm0 := replaceCtorsAt_reg_nil hr hτ
+    obtain ⟨rfl, rfl⟩ := replaceBodyAt_noalloc hb h0 hm0
+    obtain ⟨rfl, rfl⟩ := ih h0 hτ
+    exact ⟨rfl, rfl⟩
+
+theorem replaceQueueAt_noalloc {reg regF : List (AuxEntryAt Hd Pl)} {q outss : List (List (DExpr Hd))}
+    (h : ReplaceQueueAt c primary privAt litSupport np lsB reg q outss regF) (h0 : reg = [])
+    (hF : regF = []) : outss = q := by
+  induction h with
+  | done => rfl
+  | @step item rest outs outss reg₀ reg₁ q₁ regF hc hrest ih =>
+    have hm0 : reg₁ = [] := List.eq_nil_of_length_eq_zero (by
+      have := hrest.reg_le; rw [hF, List.length_nil] at this; omega)
+    obtain ⟨rfl, hst⟩ := replaceCtorsAt_noalloc hc h0 hm0
+    obtain ⟨_, rfl⟩ := Prod.mk.inj hst
+    rw [ih hm0 hF]
+
+end NoAlloc
+
 end Model
