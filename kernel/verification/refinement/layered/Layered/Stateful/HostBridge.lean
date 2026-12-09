@@ -138,11 +138,12 @@ theorem derives_infer_full_safe_names {W : Layered.Nbe.World} {Δ : Layered.Nbe.
         ∃ d, W.decl n = some d ∧ d.Safe) := by
   sorry
 
-/-- R3 safety extraction for safe `checkValue`: both `v` and `ty` mention only declared safe
-constants, and string literals require safe string builtins. -/
+/-- R3 safety extraction for safe `checkValue`: given that `ty` itself passes full safe inference,
+`v` mentions only declared safe constants, and string literals in `v` require safe string builtins. -/
 theorem derives_checkValue_full_safe_names {W : Layered.Nbe.World} {Δ : Layered.Nbe.Ctx}
     {allSame : Bool} {v ty : U32}
     (hsafe : Δ.unsafe_ = false) (hloc : NoLocals Δ)
+    (hinfTy : ∃ τ, Derives W Δ (.infer .full CEnv.empty ty τ))
     (hd : Derives W Δ (.checkValue allSame CEnv.empty v ty)) :
     (∀ c, CTermNames W.node v c → ∃ d, W.decl c = some d ∧ d.Safe) ∧
     (TermHasStr W.node v →
@@ -311,6 +312,62 @@ structure PhysRowCoupled (nodes : Nat → Option expr_ast.Node)
       (q = "type" ↔ qk = .type) ∧ (q = "ctor" ↔ qk = .ctor) ∧
       (q = "lift" ↔ qk = .lift) ∧ (q = "ind" ↔ qk = .ind)
 
+/-- Whether `t : Model.Term` contains any `.natLit` leaf. -/
+def TermHasNatTree : Model.Term → Prop
+  | .natLit _ => True
+  | .app f a | .lam f a | .pi f a => TermHasNatTree f ∨ TermHasNatTree a
+  | .letE t v b => TermHasNatTree t ∨ TermHasNatTree v ∨ TermHasNatTree b
+  | .proj _ _ s => TermHasNatTree s
+  | _ => False
+
+/-- Whether `t : Model.Term` contains any `.strLit` leaf. -/
+def TermHasStrTree : Model.Term → Prop
+  | .strLit _ => True
+  | .app f a | .lam f a | .pi f a => TermHasStrTree f ∨ TermHasStrTree a
+  | .letE t v b => TermHasStrTree t ∨ TermHasStrTree v ∨ TermHasStrTree b
+  | .proj _ _ s => TermHasStrTree s
+  | _ => False
+
+/-- Whether any term stored in `r : Model.Row` contains a `.natLit` leaf. -/
+def RowHasNatTree (r : Model.Row) : Prop :=
+  TermHasNatTree r.type ∨
+  match r.kind with
+  | .definition v _ => TermHasNatTree v
+  | .recursor _ _ _ _ rules _ _ => ∃ rl ∈ rules, TermHasNatTree rl.rhs
+  | _ => False
+
+/-- Whether any term stored in `r : Model.Row` contains a `.strLit` leaf. -/
+def RowHasStrTree (r : Model.Row) : Prop :=
+  TermHasStrTree r.type ∨
+  match r.kind with
+  | .definition v _ => TermHasStrTree v
+  | .recursor _ _ _ _ rules _ _ => ∃ rl ∈ rules, TermHasStrTree rl.rhs
+  | _ => False
+
+/-- Keep predicate selecting exactly the physical declaration handles belonging to cone `C`. -/
+noncomputable def keepOfCone (C : List Model.Row) (decodeName : U32 → Option Model.Name)
+    (n : U32) : Bool := by
+  classical exact decide (∃ r ∈ C, decodeName n = some r.name)
+
+theorem keepOfCone_eq_true_iff {C : List Model.Row} {decodeName : U32 → Option Model.Name} {n : U32} :
+    keepOfCone C decodeName n = true ↔ ∃ r ∈ C, decodeName n = some r.name := by
+  classical simp [keepOfCone]
+
+/-- Every `Nat` literal support spelling resolves in `g` to a safe declaration kept in `C`. -/
+def NatLitInCone (W : Layered.Nbe.World) (g : GenContextC) (C : List Model.Row)
+    (decodeName : U32 → Option Model.Name) : Prop :=
+  ∀ sp ∈ ([`Nat, `Nat.zero, `Nat.succ] : List Model.Name),
+    ∃ h d, g.resolve sp = some h ∧ W.decl h = some d ∧ d.Safe ∧
+      keepOfCone C decodeName h = true
+
+/-- Every `String` literal support spelling resolves in `g` to a safe declaration kept in `C`. -/
+def StrLitInCone (W : Layered.Nbe.World) (g : GenContextC) (C : List Model.Row)
+    (decodeName : U32 → Option Model.Name) : Prop :=
+  ∀ sp ∈ ([`String, `String.ofList, `Char, `Char.ofNat, `List, `List.nil, `List.cons,
+           `Nat, `Nat.zero, `Nat.succ] : List Model.Name),
+    ∃ h d, g.resolve sp = some h ∧ W.decl h = some d ∧ d.Safe ∧
+      keepOfCone C decodeName h = true
+
 /-- Static coupling between a physical world `W` (possibly holding extra post-`idx` or flagged rows),
 its spelling context `g`, its injective `decodeName`, and the logical cone `C ⊆ Model.logical before`. -/
 structure PhysWorldCoupled (W : Layered.Nbe.World) (g : GenContextC)
@@ -346,15 +403,11 @@ structure PhysWorldCoupled (W : Layered.Nbe.World) (g : GenContextC)
   boolCtorsResolved : ∀ n d, g.resolve `Bool = some n → W.decl n = some d → d.Safe →
     (∃ hT dT, g.resolve `Bool.true = some hT ∧ W.decl hT = some dT ∧ dT.Safe) ∧
     (∃ hF dF, g.resolve `Bool.false = some hF ∧ W.decl hF = some dF ∧ dF.Safe)
-
-/-- Keep predicate selecting exactly the physical declaration handles belonging to cone `C`. -/
-noncomputable def keepOfCone (C : List Model.Row) (decodeName : U32 → Option Model.Name)
-    (n : U32) : Bool := by
-  classical exact decide (∃ r ∈ C, decodeName n = some r.name)
-
-theorem keepOfCone_eq_true_iff {C : List Model.Row} {decodeName : U32 → Option Model.Name} {n : U32} :
-    keepOfCone C decodeName n = true ↔ ∃ r ∈ C, decodeName n = some r.name := by
-  classical simp [keepOfCone]
+  /-- Any `.natLit` (resp. `.strLit`) occurring in a row of `C` has its literal support safely
+  resolved in `g` and kept in `C` (discharged at install time by `literal_dependencies` and
+  `canonical_string_package`, with `sp` carrying the resolved safe `spelledNames`). -/
+  natLitInCone : (∃ r ∈ C, RowHasNatTree r) → NatLitInCone W g C decodeName
+  strLitInCone : (∃ r ∈ C, RowHasStrTree r) → StrLitInCone W g C decodeName
 
 /-- Any `CTermNames` of a physical term matching `t : Model.Term` decodes to a name in `t.mentions`. -/
 theorem ctermNames_in_mentions {nodes : Nat → Option expr_ast.Node}
@@ -556,9 +609,9 @@ theorem univDenotes_iff_lvlDenotes {srcLevels : Nat → Option level_ast.Univ}
       Model.LvlDenotes psN u (hps.length_eq ▸ lv) := by
   sorry
 
-/-- Term reading equivalence: under `Hosts P ν C` and `ConeRefsClosed C`, `ExprDenotes` in
-`predLogicalWorld` agrees with `Model.Reads P.E .all P.ρ` on the renamed tree `t.rename ν`. -/
-theorem exprDenotes_iff_reads {P : Model.Pred} {ν : Model.Renaming} {W : Layered.Nbe.World}
+/-- Forward term reading transfer (`ExprDenotes` → `Model.Reads`, requiring no extra literal
+support hypotheses). -/
+theorem exprDenotes_to_reads {P : Model.Pred} {ν : Model.Renaming} {W : Layered.Nbe.World}
     {g : GenContextC} {decodeName : U32 → Option Model.Name} {C : List Model.Row}
     (hc : PhysWorldCoupled W g decodeName C)
     (hHosts : Model.Hosts P ν C) (hClosed : ConeRefsClosed C)
@@ -567,12 +620,33 @@ theorem exprDenotes_iff_reads {P : Model.Pred} {ν : Model.Renaming} {W : Layere
     {n m : Nat} (Ξ : LocalTele P.ζ psH.length n m)
     {e : U32} {t : Model.Term} {e' : Expr P.ζ psH.length n}
     (ht : PhysTermTree (nodesOfWorld W) (srcLevelsOfWorld W) decodeName e t)
-    (hmentions : ∀ nm ∈ t.mentions, ∃ r ∈ C, r.name = nm) :
-    ExprDenotes P.E .all (predBindingTable P ν g decodeName C hc.decodeInj)
+    (hden : ExprDenotes P.E .all (predBindingTable P ν g decodeName C hc.decodeInj)
       (nodesOfWorld W) (srcLevelsOfWorld W)
-      psH hndH Ξ (fun _ => none) e e' ↔
+      psH hndH Ξ (fun _ => none) e e') :
     Model.Reads P.E .all P.ρ psN hndN (hps.length_eq ▸ Ξ) (fun _ => none) (t.rename ν)
       (hps.length_eq ▸ e') := by
+  sorry
+
+/-- Reverse term reading transfer (`Model.Reads` → `ExprDenotes`): requires every mentioned
+constant to lie in `C` and any `.natLit`/`.strLit` in `t` to have its literal support resolved
+in `g` and kept in `C`. -/
+theorem reads_to_exprDenotes {P : Model.Pred} {ν : Model.Renaming} {W : Layered.Nbe.World}
+    {g : GenContextC} {decodeName : U32 → Option Model.Name} {C : List Model.Row}
+    (hc : PhysWorldCoupled W g decodeName C)
+    (hHosts : Model.Hosts P ν C) (hClosed : ConeRefsClosed C)
+    {psH : List U32} {psN : List Model.Name} {hndH : psH.Nodup} {hndN : psN.Nodup}
+    (hps : List.Forall₂ (fun h nm => decodeName h = some nm) psH psN)
+    {n m : Nat} (Ξ : LocalTele P.ζ psH.length n m)
+    {e : U32} {t : Model.Term} {e' : Expr P.ζ psH.length n}
+    (ht : PhysTermTree (nodesOfWorld W) (srcLevelsOfWorld W) decodeName e t)
+    (hmentions : ∀ nm ∈ t.mentions, ∃ r ∈ C, r.name = nm)
+    (hnat : TermHasNatTree t → NatLitInCone W g C decodeName)
+    (hstr : TermHasStrTree t → StrLitInCone W g C decodeName)
+    (hreads : Model.Reads P.E .all P.ρ psN hndN (hps.length_eq ▸ Ξ) (fun _ => none) (t.rename ν)
+      (hps.length_eq ▸ e')) :
+    ExprDenotes P.E .all (predBindingTable P ν g decodeName C hc.decodeInj)
+      (nodesOfWorld W) (srcLevelsOfWorld W)
+      psH hndH Ξ (fun _ => none) e e' := by
   sorry
 
 /-- Projection-telescope reading equivalence (`ExprProjTeleOK` ↔ `Model.ProjTeleOK`). -/
