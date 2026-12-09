@@ -68,9 +68,9 @@ axiom core.cmp.Reverse.Insts.CoreCmpPartialEqReverse.eq
     Visibility: public -/
 @[rust_fun
   "core::cmp::{core::cmp::PartialOrd<core::cmp::Reverse<@T>, core::cmp::Reverse<@T>>}::ge"]
-axiom core.cmp.Reverse.Insts.CoreCmpPartialOrdReverse.ge
-  {T : Type _} (PartialOrdInst : core.cmp.PartialOrd T T) :
-  core.cmp.Reverse T → core.cmp.Reverse T → Result Bool
+def core.cmp.Reverse.Insts.CoreCmpPartialOrdReverse.ge
+  {T : Type _} (PartialOrdInst : core.cmp.PartialOrd T T)
+  (x y : core.cmp.Reverse T) : Result Bool := PartialOrdInst.ge y x
 
 /-- [core::cmp::{impl core::cmp::PartialOrd<core::cmp::Reverse<T>> for core::cmp::Reverse<T>}::gt]:
     Source: '/rustc/library/core/src/cmp.rs', lines 718:4-718:38
@@ -78,9 +78,9 @@ axiom core.cmp.Reverse.Insts.CoreCmpPartialOrdReverse.ge
     Visibility: public -/
 @[rust_fun
   "core::cmp::{core::cmp::PartialOrd<core::cmp::Reverse<@T>, core::cmp::Reverse<@T>>}::gt"]
-axiom core.cmp.Reverse.Insts.CoreCmpPartialOrdReverse.gt
-  {T : Type _} (PartialOrdInst : core.cmp.PartialOrd T T) :
-  core.cmp.Reverse T → core.cmp.Reverse T → Result Bool
+def core.cmp.Reverse.Insts.CoreCmpPartialOrdReverse.gt
+  {T : Type _} (PartialOrdInst : core.cmp.PartialOrd T T)
+  (x y : core.cmp.Reverse T) : Result Bool := PartialOrdInst.gt y x
 
 /-- [core::cmp::{impl core::cmp::PartialOrd<core::cmp::Reverse<T>> for core::cmp::Reverse<T>}::le]:
     Source: '/rustc/library/core/src/cmp.rs', lines 714:4-714:38
@@ -98,9 +98,9 @@ def core.cmp.Reverse.Insts.CoreCmpPartialOrdReverse.le
     Visibility: public -/
 @[rust_fun
   "core::cmp::{core::cmp::PartialOrd<core::cmp::Reverse<@T>, core::cmp::Reverse<@T>>}::lt"]
-axiom core.cmp.Reverse.Insts.CoreCmpPartialOrdReverse.lt
-  {T : Type _} (PartialOrdInst : core.cmp.PartialOrd T T) :
-  core.cmp.Reverse T → core.cmp.Reverse T → Result Bool
+def core.cmp.Reverse.Insts.CoreCmpPartialOrdReverse.lt
+  {T : Type _} (PartialOrdInst : core.cmp.PartialOrd T T)
+  (x y : core.cmp.Reverse T) : Result Bool := PartialOrdInst.lt y x
 
 /-- [core::cmp::{impl core::cmp::PartialOrd<core::cmp::Reverse<T>> for core::cmp::Reverse<T>}::partial_cmp]:
     Source: '/rustc/library/core/src/cmp.rs', lines 705:4-705:65
@@ -108,18 +108,18 @@ axiom core.cmp.Reverse.Insts.CoreCmpPartialOrdReverse.lt
     Visibility: public -/
 @[rust_fun
   "core::cmp::{core::cmp::PartialOrd<core::cmp::Reverse<@T>, core::cmp::Reverse<@T>>}::partial_cmp"]
-axiom core.cmp.Reverse.Insts.CoreCmpPartialOrdReverse.partial_cmp
-  {T : Type _} (PartialOrdInst : core.cmp.PartialOrd T T) :
-  core.cmp.Reverse T → core.cmp.Reverse T → Result (Option Ordering)
+def core.cmp.Reverse.Insts.CoreCmpPartialOrdReverse.partial_cmp
+  {T : Type _} (PartialOrdInst : core.cmp.PartialOrd T T)
+  (x y : core.cmp.Reverse T) : Result (Option Ordering) := PartialOrdInst.partial_cmp y x
 
 /-- [core::cmp::{impl core::cmp::Ord for core::cmp::Reverse<T>}::cmp]:
     Source: '/rustc/library/core/src/cmp.rs', lines 731:4-731:49
     Name pattern: [core::cmp::{core::cmp::Ord<core::cmp::Reverse<@T>>}::cmp]
     Visibility: public -/
 @[rust_fun "core::cmp::{core::cmp::Ord<core::cmp::Reverse<@T>>}::cmp"]
-axiom core.cmp.Reverse.Insts.CoreCmpOrd.cmp
-  {T : Type _} (OrdInst : core.cmp.Ord T) :
-  core.cmp.Reverse T → core.cmp.Reverse T → Result Ordering
+def core.cmp.Reverse.Insts.CoreCmpOrd.cmp
+  {T : Type _} (OrdInst : core.cmp.Ord T)
+  (x y : core.cmp.Reverse T) : Result Ordering := OrdInst.cmp y x
 
 /-- [core::fmt::{core::fmt::Formatter<'a>}::debug_tuple_field2_finish]:
     Source: '/rustc/library/core/src/fmt/mod.rs', lines 2627:4-2632:15
@@ -537,82 +537,6 @@ axiom core.slice.Slice.sort_unstable_by_key
   {T : Type _} {K : Type _} {F : Type _} (opsfunctionFnMutFTupleShared0TKInst :
   core.ops.function.FnMut F T K) (cmpOrdInst : core.cmp.Ord K) :
   Slice T → F → Result (Slice T)
-
-/-- [core::tuple::{impl core::cmp::Ord for (W, V, U, T)}::cmp]:
-    Source: '/rustc/library/core/src/tuple.rs', lines 114:16-114:60; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 238:0-238:37
-    Name pattern: [core::tuple::{core::cmp::Ord<(@W, @V, @U, @T)>}::cmp]
-    Visibility: public -/
-@[rust_fun "core::tuple::{core::cmp::Ord<(@W, @V, @U, @T)>}::cmp"]
-axiom TupleWVUT.Insts.CoreCmpOrd.cmp
-  {W : Type _} {V : Type _} {U : Type _} {T : Type _} (cmpOrdInst :
-  core.cmp.Ord W) (cmpOrdInst1 : core.cmp.Ord V) (cmpOrdInst2 : core.cmp.Ord U)
-  (cmpOrdInst3 : core.cmp.Ord T) :
-  (W × V × U × T) → (W × V × U × T) → Result Ordering
-
-/-- [core::tuple::{impl core::cmp::PartialOrd<(W, V, U, T)> for (W, V, U, T)}::ge]:
-    Source: '/rustc/library/core/src/tuple.rs', lines 81:16-81:55; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 238:0-238:37
-    Name pattern: [core::tuple::{core::cmp::PartialOrd<(@W, @V, @U, @T), (@W, @V, @U, @T)>}::ge]
-    Visibility: public -/
-@[rust_fun
-  "core::tuple::{core::cmp::PartialOrd<(@W, @V, @U, @T), (@W, @V, @U, @T)>}::ge"]
-axiom TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT.ge
-  {W : Type _} {V : Type _} {U : Type _} {T : Type _} (cmpPartialOrdInst :
-  core.cmp.PartialOrd W W) (cmpPartialOrdInst1 : core.cmp.PartialOrd V V)
-  (cmpPartialOrdInst2 : core.cmp.PartialOrd U U) (cmpPartialOrdInst3 :
-  core.cmp.PartialOrd T T) :
-  (W × V × U × T) → (W × V × U × T) → Result Bool
-
-/-- [core::tuple::{impl core::cmp::PartialOrd<(W, V, U, T)> for (W, V, U, T)}::gt]:
-    Source: '/rustc/library/core/src/tuple.rs', lines 85:16-85:55; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 238:0-238:37
-    Name pattern: [core::tuple::{core::cmp::PartialOrd<(@W, @V, @U, @T), (@W, @V, @U, @T)>}::gt]
-    Visibility: public -/
-@[rust_fun
-  "core::tuple::{core::cmp::PartialOrd<(@W, @V, @U, @T), (@W, @V, @U, @T)>}::gt"]
-axiom TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT.gt
-  {W : Type _} {V : Type _} {U : Type _} {T : Type _} (cmpPartialOrdInst :
-  core.cmp.PartialOrd W W) (cmpPartialOrdInst1 : core.cmp.PartialOrd V V)
-  (cmpPartialOrdInst2 : core.cmp.PartialOrd U U) (cmpPartialOrdInst3 :
-  core.cmp.PartialOrd T T) :
-  (W × V × U × T) → (W × V × U × T) → Result Bool
-
-/-- [core::tuple::{impl core::cmp::PartialOrd<(W, V, U, T)> for (W, V, U, T)}::le]:
-    Source: '/rustc/library/core/src/tuple.rs', lines 77:16-77:55; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 238:0-238:37
-    Name pattern: [core::tuple::{core::cmp::PartialOrd<(@W, @V, @U, @T), (@W, @V, @U, @T)>}::le]
-    Visibility: public -/
-@[rust_fun
-  "core::tuple::{core::cmp::PartialOrd<(@W, @V, @U, @T), (@W, @V, @U, @T)>}::le"]
-axiom TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT.le
-  {W : Type _} {V : Type _} {U : Type _} {T : Type _} (cmpPartialOrdInst :
-  core.cmp.PartialOrd W W) (cmpPartialOrdInst1 : core.cmp.PartialOrd V V)
-  (cmpPartialOrdInst2 : core.cmp.PartialOrd U U) (cmpPartialOrdInst3 :
-  core.cmp.PartialOrd T T) :
-  (W × V × U × T) → (W × V × U × T) → Result Bool
-
-/-- [core::tuple::{impl core::cmp::PartialOrd<(W, V, U, T)> for (W, V, U, T)}::lt]:
-    Source: '/rustc/library/core/src/tuple.rs', lines 73:16-73:55; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 238:0-238:37
-    Name pattern: [core::tuple::{core::cmp::PartialOrd<(@W, @V, @U, @T), (@W, @V, @U, @T)>}::lt]
-    Visibility: public -/
-@[rust_fun
-  "core::tuple::{core::cmp::PartialOrd<(@W, @V, @U, @T), (@W, @V, @U, @T)>}::lt"]
-axiom TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT.lt
-  {W : Type _} {V : Type _} {U : Type _} {T : Type _} (cmpPartialOrdInst :
-  core.cmp.PartialOrd W W) (cmpPartialOrdInst1 : core.cmp.PartialOrd V V)
-  (cmpPartialOrdInst2 : core.cmp.PartialOrd U U) (cmpPartialOrdInst3 :
-  core.cmp.PartialOrd T T) :
-  (W × V × U × T) → (W × V × U × T) → Result Bool
-
-/-- [core::tuple::{impl core::cmp::PartialOrd<(W, V, U, T)> for (W, V, U, T)}::partial_cmp]:
-    Source: '/rustc/library/core/src/tuple.rs', lines 69:16-69:76; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 238:0-238:37
-    Name pattern: [core::tuple::{core::cmp::PartialOrd<(@W, @V, @U, @T), (@W, @V, @U, @T)>}::partial_cmp]
-    Visibility: public -/
-@[rust_fun
-  "core::tuple::{core::cmp::PartialOrd<(@W, @V, @U, @T), (@W, @V, @U, @T)>}::partial_cmp"]
-axiom TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT.partial_cmp
-  {W : Type _} {V : Type _} {U : Type _} {T : Type _} (cmpPartialOrdInst :
-  core.cmp.PartialOrd W W) (cmpPartialOrdInst1 : core.cmp.PartialOrd V V)
-  (cmpPartialOrdInst2 : core.cmp.PartialOrd U U) (cmpPartialOrdInst3 :
-  core.cmp.PartialOrd T T) :
-  (W × V × U × T) → (W × V × U × T) → Result (Option Ordering)
 
 /-- [std::collections::hash::map::{impl core::iter::traits::iterator::Iterator<(&'a K, &'a V)> for std::collections::hash::map::Iter<'a, K, V>}::count]:
     Source: '/rustc/library/std/src/collections/hash/map.rs', lines 2113:4-2113:27

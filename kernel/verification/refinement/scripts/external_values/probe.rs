@@ -3322,6 +3322,37 @@ fn image_additions() {
             }
         }
     }
+    let quads = [(1u32, 2u32, 3u32, 4u32), (1, 2, 3, 5), (1, 2, 4, 0), (1, 3, 0, 0), (0, 9, 9, 9), (1, 2, 3, 4)];
+    for x in quads {
+        for y in quads {
+            let lx = format!("({}#u32, {}#u32, {}#u32, {}#u32)", x.0, x.1, x.2, x.3);
+            let ly = format!("({}#u32, {}#u32, {}#u32, {}#u32)", y.0, y.1, y.2, y.3);
+            let ord = "core.cmp.OrdU32 core.cmp.OrdU32 core.cmp.OrdU32 core.cmp.OrdU32";
+            let pord = "core.cmp.PartialOrdU32 core.cmp.PartialOrdU32 core.cmp.PartialOrdU32 core.cmp.PartialOrdU32";
+            let name = "TupleWVUT.Insts.CoreCmpOrd.cmp";
+            guard(name, format!("returns ({name} {ord} {lx} {ly}) (· == {})", ordering(x.cmp(&y))));
+            let name = "TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT.partial_cmp";
+            guard(name, format!("returns ({name} {pord} {lx} {ly}) (· == some {})", ordering(x.partial_cmp(&y).unwrap())));
+            for (member, v) in [("lt", x < y), ("le", x <= y), ("gt", x > y), ("ge", x >= y)] {
+                let name = format!("TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT.{member}");
+                guard(&name, format!("returns ({name} {pord} {lx} {ly}) (· == {v})"));
+            }
+        }
+    }
+    for x in [1u32, 2, 3] {
+        for y in [1u32, 2, 3] {
+            let (rx, ry) = (std::cmp::Reverse(x), std::cmp::Reverse(y));
+            let (lx, ly) = (format!("({x}#u32 : core.cmp.Reverse U32)"), format!("({y}#u32 : core.cmp.Reverse U32)"));
+            let name = "core.cmp.Reverse.Insts.CoreCmpOrd.cmp";
+            guard(name, format!("returns ({name} core.cmp.OrdU32 {lx} {ly}) (· == {})", ordering(rx.cmp(&ry))));
+            let name = "core.cmp.Reverse.Insts.CoreCmpPartialOrdReverse.partial_cmp";
+            guard(name, format!("returns ({name} core.cmp.PartialOrdU32 {lx} {ly}) (· == some {})", ordering(rx.partial_cmp(&ry).unwrap())));
+            for (member, v) in [("lt", rx < ry), ("le", rx <= ry), ("gt", rx > ry), ("ge", rx >= ry)] {
+                let name = format!("core.cmp.Reverse.Insts.CoreCmpPartialOrdReverse.{member}");
+                guard(&name, format!("returns ({name} core.cmp.PartialOrdU32 {lx} {ly}) (· == {v})"));
+            }
+        }
+    }
     for xs in [&[][..], &[3u32][..], &[1, 2, 3, 4, 5, 6][..]] {
         let v: SmallVec<[u32; 4]> = SmallVec::from_slice(xs);
         let name = "smallvec.SmallVec.as_slice";
