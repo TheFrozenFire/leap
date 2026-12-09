@@ -188,6 +188,41 @@ def unused_walk(output, names):
     return [] if proc.returncode == 0 else [f"classed-unused walk failed: {output / 'classed-unused.log'}"]
 
 
+
+REFUSAL_PRELUDE = """import LeapRefinement.Host.Refused
+import Kernel
+open Aeneas Aeneas.Std Result Kernel
+"""
+# Each control must be rejected: a lifted source function, a branch on a proposition naming a device, an opaque wrapper.
+REFUSAL_CONTROLS = {
+    "Lift": "def liftedSource {T : Type} (a : alloc.sync.Arc T) := verified_exclusive.arc_exclusive_mut a\n",
+    "Decide": "noncomputable def branch (a : alloc.sync.Arc U32) : Bool :=\n"
+              "  @decide (alloc.sync.Arc.get_mut Unit a = ok (some a, fun o => o.getD a)) (Classical.propDecidable _)\n",
+    "Opaque": "opaque hiddenGetMut : alloc.sync.Arc U32 → Result ((Option U32) × (Option U32 → alloc.sync.Arc U32)) :=\n"
+              "  fun a => alloc.sync.Arc.get_mut Unit a\n"
+              "def viaOpaque (a : alloc.sync.Arc U32) := hiddenGetMut a\n",
+}
+
+
+def refusal_premise(output):
+    """The proof-device premise: each generated host module ends with `refuse_in_cores` over every proof device, and
+    the check rejects a core that lifts a source function reaching one (the control)."""
+    errors = []
+    for module in ("Generated", "Boundary"):
+        text = (ROOT / "src/LeapRefinement/Host" / f"{module}.lean").read_text()
+        found = re.findall(r"^refuse_in_cores \[([^\]]*)\] with \[", text, re.M)
+        listed = {n.strip() for n in found[0].split(",")} if len(found) == 1 else set()
+        if missing := sorted(PROOF_DEVICES - listed):
+            errors.append(f"Host/{module}.lean does not refuse the proof devices {missing}")
+    for label, body in REFUSAL_CONTROLS.items():
+        control = output / f"RefusalControl{label}.lean"
+        control.write_text(REFUSAL_PRELUDE + body + "refuse_in_cores [alloc.sync.Arc.get_mut] with []\n")
+        proc = subprocess.run(["lake", "env", "lean", str(control)], cwd=ROOT, text=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if proc.returncode != 1 or "reaches the refused symbol alloc.sync.Arc.get_mut" not in proc.stdout:
+            errors.append(f"refusal control {label} was accepted: {proc.stdout[-500:]}")
+    return errors
+
 def missing_host_evidence(names, checked, plan_rows):
     return set(names) - (checked & plan_rows)
 
@@ -221,6 +256,7 @@ def check(output, inventory, direct, templates, fixtures, delegations, host, typ
             errors.append(f"{n}: its specification row {row} is not compared directly")
     if unrefused := sorted(PROOF_DEVICES - refused_symbols()):
         errors.append(f"proof devices the generator does not refuse: {unrefused}")
+    errors += refusal_premise(output)
     for n in UNUSED - templates:
         errors.append(f"{n}: classed unused but not a template name")
     for n in DERIVED & templates:

@@ -10,8 +10,8 @@ MODEL = "std.collections.hash.map.HashMap.reserve"
 MAX = 2**64 - 1
 CASES = {0, 8, 2**59, MAX}
 SITES = {
-    "name_intern": ("env.NameKey", "U32", 1, MAX // 54 // 64, 40),
-    "name_map": ("alloc.sync.Arc Str", "U32", 1, MAX // 54 // 64, 24),
+    "name_intern": ("env.NameKey", "U32", 1, MAX // 54 // 24, 40),
+    "name_map": ("alloc.sync.Arc Str", "U32", 1, MAX // 54 // 24, 24),
     "decls": ("U32", "alloc.sync.Arc env.Decl", 0, MAX // 54 // 128, 16),
 }
 CLASSES = {"Ok", "AllocError", "CapacityOverflow"}
