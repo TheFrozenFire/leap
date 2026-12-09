@@ -614,7 +614,9 @@ def VRead (L : LogicalWorld) (v : native.Verifier) (g : GenContextC) (K₀ : U32
   (∀ c, CTermNames (fun x => termCell v.en.t.scope x.val) e c →
     CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K₀ c) ∧
   ExprDenotes L.E .all L.B (termCell v.en.t.scope) L.srcLevels List.nil List.nodup_nil
-    (localTeleOfCtx Γ) (placeholderMap ps) e E_e
+    (localTeleOfCtx Γ) (placeholderMap ps) e E_e ∧
+  ExprProjTeleOK L.E L.B (termCell v.en.t.scope) e E_e ∧
+  ∃ T, L.E[(localTeleOfCtx Γ).toCtx] ⊢ E_e.subst (localTeleOfCtx Γ).letSubst : T
 
 /-- A telescope `ctx : List (U32 × U32)` matches `Γ : Ctx L.ζ 0 0 k` in `(L, v)`:
 distinct placeholders `< v.next`, and each domain `ctx[i].2` reads as `Γ`'s `i`-th binder domain
@@ -631,20 +633,34 @@ inductive VTeles (L : LogicalWorld) (v : native.Verifier) (g : GenContextC) (K�
       VTeles L v g K₀ (ctx ++ [(p, dom)]) (by simpa [List.length_append] using Γ.snoc D)
 
 
+/-- The empty telescope is well formed. -/
+theorem ctxOK_nil (L : LogicalWorld) :
+    L.E[(localTeleOfCtx (.nil : Metalean.Ctx L.ζ 0 0 0)).toCtx] ⊢ ok :=
+  .nil
+
+/-- The one-variable `Nat` telescope is well formed. -/
+theorem ctxOK_tele1 (L : LogicalWorld) (P : Peano L.E) :
+    L.E[(localTeleOfCtx (tele1 P.N : Metalean.Ctx L.ζ 0 0 1)).toCtx] ⊢ ok := by
+  have h : L.E[(.nil : Metalean.Ctx L.ζ 0 0 0)] ⊢ P.nat typ :=
+    Metalean.TypeEq.left (Metalean.Defeq.uniqTy L.hE .nil (P.lit_ty 0) (P.lit_ty 0))
+  have he : (Fin.elim0 : Subst L.ζ 0 0 0) = Subst.id := funext fun v => v.elim0
+  exact .snoc .nil (by simpa [localTeleOfCtx, LocalTele.toCtx, LocalTele.letSubst, he, Expr.subst_id] using h)
+
 theorem VRead.mono {L : LogicalWorld} {v w : native.Verifier} {g : GenContextC} {K₀ : U32 → Prop}
     {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length} {e : U32} {E_e : Expr L.ζ 0 ps.length}
     (h : VRead L v g K₀ ps Γ e E_e) (hext : VExt v w) :
     VRead L w g K₀ ps Γ e E_e := by
-  obtain ⟨hnd, hlt, hav, hct, hden⟩ := h
+  obtain ⟨hnd, hlt, hav, hct, hden, hpt, hty⟩ := h
   have hn : ∀ i x, termCell v.en.t.scope i = some x → termCell w.en.t.scope i = some x := hext.cells
   exact ⟨hnd, fun p hp => Nat.lt_of_lt_of_le (hlt p hp) hext.nextLe, fun i => avoids_vext hext (hav i),
     fun c hc => cfootprint_of_vext (hct c (cTermNames_of_denotes hn hc hden)) hext,
-    ExprDenotes.mono_nodes hn hden⟩
+    ExprDenotes.mono_nodes hn hden, ExprProjTeleOK.mono_nodes hn hpt, hty⟩
 
 theorem VRead.wk {L : LogicalWorld} {v : native.Verifier} {g : GenContextC} {K₀ : U32 → Prop}
     {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length} {p : U32}
     {D : Expr L.ζ 0 ps.length} {e : U32} {E_e : Expr L.ζ 0 ps.length}
-    (h : VRead L v g K₀ ps Γ e E_e) (hfresh : p ∉ ps) (hp : p.val < v.next.val) :
+    (h : VRead L v g K₀ ps Γ e E_e) (hfresh : p ∉ ps) (hp : p.val < v.next.val)
+    (hok : L.E[(localTeleOfCtx Γ).toCtx] ⊢ ok) :
     VRead L v g K₀ (ps ++ [p]) (by simpa [List.length_append] using Γ.snoc D) e
       (by simpa [List.length_append] using E_e.wk) := by
   sorry
