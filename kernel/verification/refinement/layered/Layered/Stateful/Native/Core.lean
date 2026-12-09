@@ -3,6 +3,8 @@ import LeapRefinement.Terms.Store
 import Layered.Terms.MetaCell
 import Layered.Nbe.Physical.InitEngine
 import Layered.Nbe.Sound.DerivesSound
+import Layered.Check.RowNodesCongr
+import Layered.Check.RenameCtx
 
 /-!
 # Native Arithmetic Verifier Bridge — Core State, Builders, and `holds → ClosedCheck`
@@ -159,6 +161,148 @@ theorem cfootprint_of_vext {v w : native.Verifier} {g : GenContextC} {K : U32 �
   | ofSpelling hs => exact .ofSpelling hs
   | step _ he ih => exact .step ih (cRowEdge_vext hext he)
 
+/-! ### Reading a row's declaration terms in a grown store -/
+
+section Grown
+
+/-- Some `ExprDenotes` over `nodes` reads the handle `e`. -/
+private def ReadAt {ζ : Sigs} (E : Env ζ) (K : HeadRuleSet ζ) {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as}
+    (B : BindingTable E pre) (nodes : Nat → Option expr_ast.Node) (levels : Nat → Option level_ast.Univ)
+    (ps : List U32) (hnd : ps.Nodup) (e : U32) : Prop :=
+  ∃ (n m : Nat) (Ξ : LocalTele ζ ps.length n m) (φ : U32 → Option (Var n)) (t : Expr ζ ps.length n),
+    ExprDenotes E K B nodes levels ps hnd Ξ φ e t
+
+variable {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ} {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as}
+  {B : BindingTable E pre} {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
+  {ps : List U32} {hnd : ps.Nodup}
+
+private theorem readAt_children {p : U32} {x : expr_ast.Node} (h : ReadAt E K B nodes levels ps hnd p)
+    (hc : nodes p.val = some x) :
+    match x with
+    | .App f a => ReadAt E K B nodes levels ps hnd f ∧ ReadAt E K B nodes levels ps hnd a
+    | .Lam d b => ReadAt E K B nodes levels ps hnd d ∧ ReadAt E K B nodes levels ps hnd b
+    | .Pi d b => ReadAt E K B nodes levels ps hnd d ∧ ReadAt E K B nodes levels ps hnd b
+    | .Let a v b => ReadAt E K B nodes levels ps hnd a ∧ ReadAt E K B nodes levels ps hnd v ∧
+        ReadAt E K B nodes levels ps hnd b
+    | .Proj _ _ s => ReadAt E K B nodes levels ps hnd s
+    | _ => True := by
+  obtain ⟨n, m, Ξ, φ, t, hd⟩ := h
+  cases hd with
+  | bound _ hcell => rw [hcell] at hc; cases hc; trivial
+  | free hcell _ => rw [hcell] at hc; cases hc; trivial
+  | sort hcell _ => rw [hcell] at hc; cases hc; trivial
+  | const hcell _ _ _ _ => rw [hcell] at hc; cases hc; trivial
+  | app hcell hf ha => rw [hcell] at hc; cases hc; exact ⟨⟨_, _, _, _, _, hf⟩, ⟨_, _, _, _, _, ha⟩⟩
+  | lam hcell ht hb => rw [hcell] at hc; cases hc; exact ⟨⟨_, _, _, _, _, ht⟩, ⟨_, _, _, _, _, hb⟩⟩
+  | pi hcell ht hb => rw [hcell] at hc; cases hc; exact ⟨⟨_, _, _, _, _, ht⟩, ⟨_, _, _, _, _, hb⟩⟩
+  | letE hcell ht hv hb =>
+    rw [hcell] at hc; cases hc
+    exact ⟨⟨_, _, _, _, _, ht⟩, ⟨_, _, _, _, _, hv⟩, ⟨_, _, _, _, _, hb⟩⟩
+  | natLit hcell _ => rw [hcell] at hc; cases hc; trivial
+  | strLit hcell _ => rw [hcell] at hc; cases hc; trivial
+  | proj hcell _ _ _ _ _ _ hs _ _ _ => rw [hcell] at hc; cases hc; exact ⟨_, _, _, _, _, hs⟩
+
+private theorem readAt_cell {p : U32} (h : ReadAt E K B nodes levels ps hnd p) : ∃ x, nodes p.val = some x := by
+  obtain ⟨n, m, Ξ, φ, t, hd⟩ := h
+  cases hd <;> exact ⟨_, ‹_›⟩
+
+private theorem nodesV_some {p : U32} {X : Leap.SessionTheory.NodeView U32}
+    (h : Layered.Session.nodesV nodes (Layered.Session.index p) = some X) :
+    ∃ Y, nodes p.val = some Y ∧ Layered.Session.nodeV Y = X :=
+  Option.map_eq_some_iff.mp h
+
+/-- Every slot the cell walks from a read handle reach is read. -/
+private theorem readAt_below {t : U32} (ht : ReadAt E K B nodes levels ps hnd t) :
+    ∀ {h : U32}, Layered.Check.SlotBelow Layered.Session.index (Layered.Session.nodesV nodes) t h →
+      ReadAt E K B nodes levels ps hnd h := by
+  intro h hb
+  induction hb with
+  | refl => exact ht
+  | appF _ hc ih =>
+    obtain ⟨Y, hY, hv⟩ := nodesV_some hc
+    cases Y <;> simp only [Layered.Session.nodeV, reduceCtorEq] at hv
+    obtain ⟨rfl, rfl⟩ := Leap.SessionTheory.NodeView.app.inj hv
+    exact (readAt_children ih hY).1
+  | appA _ hc ih =>
+    obtain ⟨Y, hY, hv⟩ := nodesV_some hc
+    cases Y <;> simp only [Layered.Session.nodeV, reduceCtorEq] at hv
+    obtain ⟨rfl, rfl⟩ := Leap.SessionTheory.NodeView.app.inj hv
+    exact (readAt_children ih hY).2
+  | lamD _ hc ih =>
+    obtain ⟨Y, hY, hv⟩ := nodesV_some hc
+    cases Y <;> simp only [Layered.Session.nodeV, reduceCtorEq] at hv
+    obtain ⟨rfl, rfl⟩ := Leap.SessionTheory.NodeView.lam.inj hv
+    exact (readAt_children ih hY).1
+  | lamB _ hc ih =>
+    obtain ⟨Y, hY, hv⟩ := nodesV_some hc
+    cases Y <;> simp only [Layered.Session.nodeV, reduceCtorEq] at hv
+    obtain ⟨rfl, rfl⟩ := Leap.SessionTheory.NodeView.lam.inj hv
+    exact (readAt_children ih hY).2
+  | piD _ hc ih =>
+    obtain ⟨Y, hY, hv⟩ := nodesV_some hc
+    cases Y <;> simp only [Layered.Session.nodeV, reduceCtorEq] at hv
+    obtain ⟨rfl, rfl⟩ := Leap.SessionTheory.NodeView.pi.inj hv
+    exact (readAt_children ih hY).1
+  | piB _ hc ih =>
+    obtain ⟨Y, hY, hv⟩ := nodesV_some hc
+    cases Y <;> simp only [Layered.Session.nodeV, reduceCtorEq] at hv
+    obtain ⟨rfl, rfl⟩ := Leap.SessionTheory.NodeView.pi.inj hv
+    exact (readAt_children ih hY).2
+  | letT _ hc ih =>
+    obtain ⟨Y, hY, hv⟩ := nodesV_some hc
+    cases Y <;> simp only [Layered.Session.nodeV, reduceCtorEq] at hv
+    obtain ⟨rfl, rfl, rfl⟩ := Leap.SessionTheory.NodeView.letE.inj hv
+    exact (readAt_children ih hY).1
+  | letV _ hc ih =>
+    obtain ⟨Y, hY, hv⟩ := nodesV_some hc
+    cases Y <;> simp only [Layered.Session.nodeV, reduceCtorEq] at hv
+    obtain ⟨rfl, rfl, rfl⟩ := Leap.SessionTheory.NodeView.letE.inj hv
+    exact (readAt_children ih hY).2.1
+  | letB _ hc ih =>
+    obtain ⟨Y, hY, hv⟩ := nodesV_some hc
+    cases Y <;> simp only [Layered.Session.nodeV, reduceCtorEq] at hv
+    obtain ⟨rfl, rfl, rfl⟩ := Leap.SessionTheory.NodeView.letE.inj hv
+    exact (readAt_children ih hY).2.2
+  | projS _ hc ih =>
+    obtain ⟨Y, hY, hv⟩ := nodesV_some hc
+    cases Y <;> simp only [Layered.Session.nodeV, reduceCtorEq] at hv
+    obtain ⟨rfl, -, rfl⟩ := Leap.SessionTheory.NodeView.proj.inj hv
+    exact readAt_children ih hY
+
+end Grown
+
+/-- A row a store reads keeps its reading in a grown store. -/
+private theorem rowReadsAsC_vext {v w : native.Verifier} (hext : VExt v w) {L : LogicalWorld}
+    {d : DeclInfo} {occ : Occurrence} (h : RowReadsAsC (withTerms L v.en.t) d occ) :
+    RowReadsAsC (withTerms L w.en.t) d occ := by
+  have hn : ∀ i x, termCell v.en.t.scope i = some x → termCell w.en.t.scope i = some x := hext.cells
+  obtain ⟨rc, hnd, ty₀, u, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩ := h
+  have hA : ∀ hh, Layered.Check.SlotBelow Layered.Session.index
+      (Layered.Session.nodesV (termCell v.en.t.scope)) d.ty hh →
+      Layered.Session.nodesV (termCell w.en.t.scope) (Layered.Session.index hh) =
+        Layered.Session.nodesV (termCell v.en.t.scope) (Layered.Session.index hh) := by
+    intro hh hb
+    obtain ⟨x, hx⟩ := readAt_cell (readAt_below ⟨_, _, _, _, _, h2⟩ hb)
+    have hx' : termCell v.en.t.scope hh.val = some x := hx
+    simp only [Layered.Session.nodesV, Layered.Session.index, hx', hn _ _ hx']
+  refine ⟨rc, hnd, ty₀, u, h1, ExprDenotes.mono_nodes hn h2, ExprProjTeleOK.mono_nodes hn h3, h4, h5, ?_, h7,
+    ?_, ?_, h10⟩
+  · intro val hints hk hs
+    obtain ⟨v₀, a, b, c, e⟩ := h6 val hints hk hs
+    exact ⟨v₀, ExprDenotes.mono_nodes hn a, ExprProjTeleOK.mono_nodes hn b, c, e⟩
+  · intro ind np nf hk
+    obtain ⟨ι, η, sSort, c, occInd, e1, e2, e3, e4, e5, f⟩ := h8 ind np nf hk
+    refine ⟨ι, η, sSort, c, occInd, e1, e2, e3, e4, e5, fun hz hc hi dec hdec => ?_⟩
+    obtain ⟨hEq, hw⟩ := f hz hc hi dec hdec
+    exact ⟨hEq, Layered.Check.writtenCtorTele_below hA hw⟩
+  · intro np ni nm nmin rules k ind hk
+    obtain ⟨ι, η, sSort, dec, occInd, hpsLen, e1, e2, e3, e4, e5, e6, e7, e8, e9, f⟩ :=
+      h9 np ni nm nmin rules k ind hk
+    refine ⟨ι, η, sSort, dec, occInd, hpsLen, e1, e2, e3, e4, e5, e6, e7, e8, e9, ?_⟩
+    intro _ _ r hr
+    obtain ⟨c, occC, rhs₀, a1, a2, a3, a4, a5, a6, a7⟩ := f r hr
+    exact ⟨c, occC, rhs₀, a1, a2, a3, ExprDenotes.mono_nodes hn a4, ExprProjTeleOK.mono_nodes hn a5, a6, a7⟩
+
 /-- `VExt` lifts a `WorldAgreesC` witness on `natFreeWorld` from `v` to `w` (provided `K` is
 invariant, e.g. names constants of existing rows / spellings). -/
 theorem worldAgreesC_of_vext {v w : native.Verifier} {g : GenContextC} {K : U32 → Prop}
@@ -168,7 +312,33 @@ theorem worldAgreesC_of_vext {v w : native.Verifier} {g : GenContextC} {K : U32 
     (hclosed : ∀ n m, CRowEdge (natFreeWorld w.en.t w.en.env w.en.known) n m →
       CRowEdge (natFreeWorld v.en.t v.en.env v.en.known) n m) :
     WorldAgreesC (natFreeWorld w.en.t w.en.env w.en.known) g K (withTerms L w.en.t) := by
-  sorry
+  have hW : natFreeWorld w.en.t w.en.env w.en.known =
+      { natFreeWorld v.en.t v.en.env v.en.known with node := fun e => termCell w.en.t.scope e.val } := by
+    unfold natFreeWorld
+    rw [hext.envEq, hext.knownEq, hext.uEq]
+  rw [hW] at hclosed ⊢
+  have back : ∀ {n : U32}, CFootprint { natFreeWorld v.en.t v.en.env v.en.known with
+      node := fun e => termCell w.en.t.scope e.val } g K n →
+      CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K n := by
+    intro n h
+    induction h with
+    | ofKey hk => exact .ofKey hk
+    | ofSpelling hs => exact .ofSpelling hs
+    | step _ he ih => exact .step ih (hclosed _ _ he)
+  exact
+    { declSound := fun n d occ hdn hocc => rowReadsAsC_vext hext (hL.declSound n d occ hdn hocc)
+      resolveSafe := hL.resolveSafe
+      resolvesSafeFoot := fun n d hfoot hdn hs => hL.resolvesSafeFoot n d (back hfoot) hdn hs
+      spellingsAgree := hL.spellingsAgree
+      knownMatch := by obtain ⟨⟩ := hL.knownMatch; constructor <;> assumption
+      nodesAgree := fun _ _ h => h
+      nodesAgreeInv := fun _ _ h => h
+      ctorCoordKind := hL.ctorCoordKind
+      srcLevelsAgree := hL.srcLevelsAgree
+      levelsAgree := hL.levelsAgree
+      reservedBuiltins := hL.reservedBuiltins
+      nativeSound := fun _ _ _ _ _ _ _ _ _ hauth => by simp [natFreeWorld] at hauth
+      propProjMotiveOK := hL.propProjMotiveOK }
 
 /-! ### 2. Closed head denotations, Peano/Bools coupling, and open placeholder readings -/
 
@@ -195,7 +365,10 @@ theorem denotesHead_of_safe_footprint {v : native.Verifier} {g : GenContextC} {K
     (hdecl : (natFreeWorld v.en.t v.en.env v.en.known).decl n = some d)
     (hsafe : d.Safe) (harity : d.params.length = k) :
     ∃ h : Expr L.ζ 0 0, DenotesHead L n k h := by
-  sorry
+  obtain ⟨occ, hocc⟩ := hL.resolvesSafeFoot n d hfoot hdecl hsafe
+  obtain ⟨rc, hnd, ty₀, u, hco, -, -, -, hden, -⟩ := hL.declSound n d occ hdecl hocc
+  obtain ⟨t, ht, -⟩ := hden (ℓ := 0) (List.replicate k (.succ .zero)) (by simp [harity])
+  exact ⟨t, occ, rc, hocc, hco, ht⟩
 
 /-- Coupling of `v`'s `Nat`/`Nat.zero`/`Nat.succ` handles to a `Model.Native.Peano L.E`
 matching `litN L.E L.B`, with all three handles in `CFootprint`. -/
@@ -256,13 +429,168 @@ theorem VWorld.mono {v w : native.Verifier} {g : GenContextC} {K₀ : U32 → Pr
     exact ⟨B, hB, ⟨cfootprint_of_vext hM.footBool hext, cfootprint_of_vext hM.footFf hext,
       cfootprint_of_vext hM.footTt hext, hM.bool, hM.ff, hM.tt⟩⟩
 
+private theorem avoids_vext {v w : native.Verifier} (hext : VExt v w) {e : U32} {i : Nat}
+    (h : Avoids (natFreeWorld v.en.t v.en.env v.en.known) e i) :
+    Avoids (natFreeWorld w.en.t w.en.env w.en.known) e i := by
+  have hn := natFreeWorld_node_vext hext
+  induction h with
+  | bound hc hj => exact .bound (hn _ _ hc) hj
+  | free hc => exact .free (hn _ _ hc)
+  | sort hc => exact .sort (hn _ _ hc)
+  | const hc => exact .const (hn _ _ hc)
+  | nat hc => exact .nat (hn _ _ hc)
+  | str hc => exact .str (hn _ _ hc)
+  | app hc _ _ ih1 ih2 => exact .app (hn _ _ hc) ih1 ih2
+  | lam hc _ _ ih1 ih2 => exact .lam (hn _ _ hc) ih1 ih2
+  | pi hc _ _ ih1 ih2 => exact .pi (hn _ _ hc) ih1 ih2
+  | letE hc _ _ _ ih1 ih2 ih3 => exact .letE (hn _ _ hc) ih1 ih2 ih3
+  | proj hc _ ih => exact .proj (hn _ _ hc) ih
+
+/-- A name `CTermNames` finds in an extension of a store, below a handle the store reads, it finds
+in the store itself. -/
+private theorem cTermNames_of_denotes {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
+    {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as} {B : BindingTable E pre}
+    {nodes nodes' : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
+    {ps : List U32} {hnodup : ps.Nodup}
+    (hn : ∀ i x, nodes i = some x → nodes' i = some x) {e c : U32}
+    (hc : CTermNames (fun x => nodes' x.val) e c) :
+    ∀ {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : U32 → Option (Var n)} {t : Expr ζ ps.length n},
+      ExprDenotes E K B nodes levels ps hnodup Ξ φ e t → CTermNames (fun x => nodes x.val) e c := by
+  induction hc with
+  | const hcell =>
+    intro n m Ξ φ t hd
+    cases hd <;> (have h2 := hn _ _ ‹nodes _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .const ‹_›
+  | projOwner hcell =>
+    intro n m Ξ φ t hd
+    cases hd <;> (have h2 := hn _ _ ‹nodes _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .projOwner ‹_›
+  | projRecv hcell _ ih =>
+    intro n m Ξ φ t hd
+    cases hd <;> (have h2 := hn _ _ ‹nodes _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .projRecv ‹_› (ih (by assumption))
+  | appL hcell _ ih =>
+    intro n m Ξ φ t hd
+    cases hd <;> (have h2 := hn _ _ ‹nodes _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .appL ‹_› (ih (by assumption))
+  | appR hcell _ ih =>
+    intro n m Ξ φ t hd
+    cases hd <;> (have h2 := hn _ _ ‹nodes _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .appR ‹_› (ih (by assumption))
+  | lamDom hcell _ ih =>
+    intro n m Ξ φ t hd
+    cases hd <;> (have h2 := hn _ _ ‹nodes _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .lamDom ‹_› (ih (by assumption))
+  | lamBody hcell _ ih =>
+    intro n m Ξ φ t hd
+    cases hd <;> (have h2 := hn _ _ ‹nodes _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .lamBody ‹_› (ih (by assumption))
+  | piDom hcell _ ih =>
+    intro n m Ξ φ t hd
+    cases hd <;> (have h2 := hn _ _ ‹nodes _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .piDom ‹_› (ih (by assumption))
+  | piBody hcell _ ih =>
+    intro n m Ξ φ t hd
+    cases hd <;> (have h2 := hn _ _ ‹nodes _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .piBody ‹_› (ih (by assumption))
+  | letTy hcell _ ih =>
+    intro n m Ξ φ t hd
+    cases hd <;> (have h2 := hn _ _ ‹nodes _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .letTy ‹_› (ih (by assumption))
+  | letVal hcell _ ih =>
+    intro n m Ξ φ t hd
+    cases hd <;> (have h2 := hn _ _ ‹nodes _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .letVal ‹_› (ih (by assumption))
+  | letBody hcell _ ih =>
+    intro n m Ξ φ t hd
+    cases hd <;> (have h2 := hn _ _ ‹nodes _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .letBody ‹_› (ih (by assumption))
+
+/-- A name `CTermNames` finds in an extension of a store, below a handle the store decodes, it
+finds in the store itself. -/
+private theorem cTermNames_of_raw {nodes nodes' : Nat → Option expr_ast.Node}
+    (hn : ∀ i x, nodes i = some x → nodes' i = some x) {e c : U32}
+    (hc : CTermNames (fun x => nodes' x.val) e c) :
+    ∀ {raw : RawTerm}, RawTermDenotes nodes e raw → CTermNames (fun x => nodes x.val) e c := by
+  induction hc with
+  | const hcell =>
+    intro raw hd
+    cases hd <;> (have h2 := hn _ _ ‹nodes _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .const ‹_›
+  | projOwner hcell =>
+    intro raw hd
+    cases hd <;> (have h2 := hn _ _ ‹nodes _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .projOwner ‹_›
+  | projRecv hcell _ ih =>
+    intro raw hd
+    cases hd <;> (have h2 := hn _ _ ‹nodes _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .projRecv ‹_› (ih (by assumption))
+  | appL hcell _ ih =>
+    intro raw hd
+    cases hd <;> (have h2 := hn _ _ ‹nodes _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .appL ‹_› (ih (by assumption))
+  | appR hcell _ ih =>
+    intro raw hd
+    cases hd <;> (have h2 := hn _ _ ‹nodes _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .appR ‹_› (ih (by assumption))
+  | lamDom hcell _ ih =>
+    intro raw hd
+    cases hd <;> (have h2 := hn _ _ ‹nodes _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .lamDom ‹_› (ih (by assumption))
+  | lamBody hcell _ ih =>
+    intro raw hd
+    cases hd <;> (have h2 := hn _ _ ‹nodes _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .lamBody ‹_› (ih (by assumption))
+  | piDom hcell _ ih =>
+    intro raw hd
+    cases hd <;> (have h2 := hn _ _ ‹nodes _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .piDom ‹_› (ih (by assumption))
+  | piBody hcell _ ih =>
+    intro raw hd
+    cases hd <;> (have h2 := hn _ _ ‹nodes _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .piBody ‹_› (ih (by assumption))
+  | letTy hcell _ ih =>
+    intro raw hd
+    cases hd <;> (have h2 := hn _ _ ‹nodes _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .letTy ‹_› (ih (by assumption))
+  | letVal hcell _ ih =>
+    intro raw hd
+    cases hd <;> (have h2 := hn _ _ ‹nodes _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .letVal ‹_› (ih (by assumption))
+  | letBody hcell _ ih =>
+    intro raw hd
+    cases hd <;> (have h2 := hn _ _ ‹nodes _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .letBody ‹_› (ih (by assumption))
+
 /-- Under `VState`, all declarations in `v.en.env` are closed in `v.en.t.scope`, so `VExt`
 preserves `VWorld` with no extra `CRowEdge` side condition. -/
 theorem VState.vworld_mono {G : Ghost} {Δ : Layered.Nbe.Ctx} {v w : native.Verifier}
     {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     (hst : VState G Δ v) (hW : VWorld v g K₀ L P Bl) (hext : VExt v w) :
     VWorld w g K₀ L P Bl := by
-  sorry
+  refine hW.mono hext fun n m he => ?_
+  have hd := natFreeWorld_decl_vext hext
+  have hn : ∀ i x, termCell v.en.t.scope i = some x → termCell w.en.t.scope i = some x := hext.cells
+  have back : ∀ {e c : U32}, e.val < termLen v.en.t.scope →
+      CTermNames (natFreeWorld w.en.t w.en.env w.en.known).node e c →
+      CTermNames (natFreeWorld v.en.t v.en.env v.en.known).node e c := fun hlt hc => by
+    obtain ⟨raw, hraw⟩ := hst.storeOK.decodes _ hlt
+    exact cTermNames_of_raw hn hc hraw
+  cases he with
+  | ty hd' ht =>
+    rw [hd] at hd'
+    exact .ty hd' (back (hst.declsIn _ _ hd').1 ht)
+  | defVal hd' hs hk ht =>
+    rw [hd] at hd'
+    exact .defVal hd' hs hk (back ((hst.declsIn _ _ hd').2.1 _ _ hk) ht)
+  | recRuleCtor hd' hk hr => exact .recRuleCtor (hd ▸ hd') hk hr
+  | recRuleRhs hd' hk hr ht =>
+    rw [hd] at hd'
+    exact .recRuleRhs hd' hk hr (back ((hst.declsIn _ _ hd').2.2 _ _ _ _ _ _ _ _ hk hr) ht)
+  | ctorInduct hd' hk => exact .ctorInduct (hd ▸ hd') hk
+  | recInduct hd' hk => exact .recInduct (hd ▸ hd') hk
+  | indCtor hd' hk hc => exact .indCtor (hd ▸ hd') hk hc
+  | indAll hd' hk hm => exact .indAll (hd ▸ hd') hk hm
 
 /-- Convert a `Metalean.Ctx` (no `let` bindings) into a `LocalTele`. -/
 def localTeleOfCtx {ζ : Sigs} {ℓ : Nat} : {k : Nat} → Metalean.Ctx ζ ℓ 0 k → LocalTele ζ ℓ k k
@@ -287,7 +615,9 @@ def VRead (L : LogicalWorld) (v : native.Verifier) (g : GenContextC) (K₀ : U32
   (∀ c, CTermNames (fun x => termCell v.en.t.scope x.val) e c →
     CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K₀ c) ∧
   ExprDenotes L.E .all L.B (termCell v.en.t.scope) L.srcLevels List.nil List.nodup_nil
-    (localTeleOfCtx Γ) (placeholderMap ps) e E_e
+    (localTeleOfCtx Γ) (placeholderMap ps) e E_e ∧
+  ExprProjTeleOK L.E L.B (termCell v.en.t.scope) e E_e ∧
+  ∃ T, L.E[(localTeleOfCtx Γ).toCtx] ⊢ E_e.subst (localTeleOfCtx Γ).letSubst : T
 
 /-- A telescope `ctx : List (U32 × U32)` matches `Γ : Ctx L.ζ 0 0 k` in `(L, v)`:
 distinct placeholders `< v.next`, and each domain `ctx[i].2` reads as `Γ`'s `i`-th binder domain
@@ -303,25 +633,220 @@ inductive VTeles (L : LogicalWorld) (v : native.Verifier) (g : GenContextC) (K�
       VRead L v g K₀ (ctx.map Prod.fst) (by simpa using Γ) dom (by simpa using D) →
       VTeles L v g K₀ (ctx ++ [(p, dom)]) (by simpa [List.length_append] using Γ.snoc D)
 
+
+/-- The empty telescope is well formed. -/
+theorem ctxOK_nil (L : LogicalWorld) :
+    L.E[(localTeleOfCtx (.nil : Metalean.Ctx L.ζ 0 0 0)).toCtx] ⊢ ok :=
+  .nil
+
+/-- The one-variable `Nat` telescope is well formed. -/
+theorem ctxOK_tele1 (L : LogicalWorld) (P : Peano L.E) :
+    L.E[(localTeleOfCtx (tele1 P.N : Metalean.Ctx L.ζ 0 0 1)).toCtx] ⊢ ok := by
+  have h : L.E[(.nil : Metalean.Ctx L.ζ 0 0 0)] ⊢ P.nat typ :=
+    Metalean.TypeEq.left (Metalean.Defeq.uniqTy L.hE .nil (P.lit_ty 0) (P.lit_ty 0))
+  have he : (Fin.elim0 : Subst L.ζ 0 0 0) = Subst.id := funext fun v => v.elim0
+  exact .snoc .nil (by simpa [localTeleOfCtx, LocalTele.toCtx, LocalTele.letSubst, he, Expr.subst_id] using h)
+
 theorem VRead.mono {L : LogicalWorld} {v w : native.Verifier} {g : GenContextC} {K₀ : U32 → Prop}
     {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length} {e : U32} {E_e : Expr L.ζ 0 ps.length}
     (h : VRead L v g K₀ ps Γ e E_e) (hext : VExt v w) :
     VRead L w g K₀ ps Γ e E_e := by
-  sorry
+  obtain ⟨hnd, hlt, hav, hct, hden, hpt, hty⟩ := h
+  have hn : ∀ i x, termCell v.en.t.scope i = some x → termCell w.en.t.scope i = some x := hext.cells
+  exact ⟨hnd, fun p hp => Nat.lt_of_lt_of_le (hlt p hp) hext.nextLe, fun i => avoids_vext hext (hav i),
+    fun c hc => cfootprint_of_vext (hct c (cTermNames_of_denotes hn hc hden)) hext,
+    ExprDenotes.mono_nodes hn hden, ExprProjTeleOK.mono_nodes hn hpt, hty⟩
+
+/-! ### Weakening a reading by one placeholder -/
+
+private theorem exprDenotes_raw {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
+    {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as} {B : BindingTable E pre}
+    {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
+    {ps : List U32} {hnd : ps.Nodup} {n m : Nat} {Ξ : LocalTele ζ ps.length n m}
+    {φ : U32 → Option (Var n)} {e : U32} {t : Expr ζ ps.length n}
+    (h : ExprDenotes E K B nodes levels ps hnd Ξ φ e t) : ∃ r, RawTermDenotes nodes e r := by
+  induction h with
+  | bound _ hc => exact ⟨_, .bound hc⟩
+  | free hc _ => exact ⟨_, .free hc⟩
+  | sort hc _ => exact ⟨_, .sort hc⟩
+  | const hc _ _ _ _ => exact ⟨_, .const hc⟩
+  | app hc _ _ ih1 ih2 =>
+    obtain ⟨r1, h1⟩ := ih1; obtain ⟨r2, h2⟩ := ih2; exact ⟨_, .app hc h1 h2⟩
+  | lam hc _ _ ih1 ih2 =>
+    obtain ⟨r1, h1⟩ := ih1; obtain ⟨r2, h2⟩ := ih2; exact ⟨_, .lam hc h1 h2⟩
+  | pi hc _ _ ih1 ih2 =>
+    obtain ⟨r1, h1⟩ := ih1; obtain ⟨r2, h2⟩ := ih2; exact ⟨_, .pi hc h1 h2⟩
+  | letE hc _ _ _ ih1 ih2 ih3 =>
+    obtain ⟨r1, h1⟩ := ih1; obtain ⟨r2, h2⟩ := ih2; obtain ⟨r3, h3⟩ := ih3
+    exact ⟨_, .letE hc h1 h2 h3⟩
+  | natLit hc _ => exact ⟨_, .natLit hc⟩
+  | strLit hc _ => exact ⟨_, .strLit hc⟩
+  | proj hc _ _ _ _ _ _ _ _ _ _ ih => obtain ⟨r, hr⟩ := ih; exact ⟨_, .proj hc hr⟩
+
+/-- A handle that avoids every bound index from `k` on decodes with loose indices below `k`. -/
+private theorem maxBound_le_of_avoids {W : Layered.Nbe.World} {nodes : Nat → Option expr_ast.Node}
+    (hW : ∀ e, W.node e = nodes e.val) {e : U32} {r : RawTerm} (hr : RawTermDenotes nodes e r) :
+    ∀ k, (∀ i, k ≤ i → Avoids W e i) → r.maxBound ≤ k := by
+  induction hr with
+  | @bound e idx hc =>
+    intro k hk
+    simp only [RawTerm.maxBound]
+    by_contra hlt
+    have h := hk idx.val (by omega)
+    cases h <;> simp_all
+  | free _ | sort _ | const _ | natLit _ | strLit _ => intro k _; simp [RawTerm.maxBound]
+  | @app e f a rf ra hc _ _ ih1 ih2 =>
+    intro k hk
+    have hav : ∀ i, k ≤ i → Avoids W f i ∧ Avoids W a i := fun i hi => by
+      have h := hk i hi; cases h <;> simp_all
+    simp only [RawTerm.maxBound]
+    exact Nat.max_le.mpr ⟨ih1 k (fun i hi => (hav i hi).1), ih2 k (fun i hi => (hav i hi).2)⟩
+  | @lam e t b rt rb hc _ _ ih1 ih2 =>
+    intro k hk
+    have hav : ∀ i, k ≤ i → Avoids W t i ∧ Avoids W b (i + 1) := fun i hi => by
+      have h := hk i hi; cases h <;> simp_all
+    have h2 := ih2 (k + 1) fun i hi => by
+      obtain ⟨j, rfl⟩ : ∃ j, i = j + 1 := ⟨i - 1, by omega⟩
+      exact (hav j (by omega)).2
+    simp only [RawTerm.maxBound]
+    exact Nat.max_le.mpr ⟨ih1 k (fun i hi => (hav i hi).1), by omega⟩
+  | @pi e t b rt rb hc _ _ ih1 ih2 =>
+    intro k hk
+    have hav : ∀ i, k ≤ i → Avoids W t i ∧ Avoids W b (i + 1) := fun i hi => by
+      have h := hk i hi; cases h <;> simp_all
+    have h2 := ih2 (k + 1) fun i hi => by
+      obtain ⟨j, rfl⟩ : ∃ j, i = j + 1 := ⟨i - 1, by omega⟩
+      exact (hav j (by omega)).2
+    simp only [RawTerm.maxBound]
+    exact Nat.max_le.mpr ⟨ih1 k (fun i hi => (hav i hi).1), by omega⟩
+  | @letE e t v b rt rv rb hc _ _ _ ih1 ih2 ih3 =>
+    intro k hk
+    have hav : ∀ i, k ≤ i → Avoids W t i ∧ Avoids W v i ∧ Avoids W b (i + 1) := fun i hi => by
+      have h := hk i hi; cases h <;> simp_all
+    have h3 := ih3 (k + 1) fun i hi => by
+      obtain ⟨j, rfl⟩ : ∃ j, i = j + 1 := ⟨i - 1, by omega⟩
+      exact (hav j (by omega)).2.2
+    simp only [RawTerm.maxBound]
+    exact Nat.max_le.mpr ⟨ih1 k (fun i hi => (hav i hi).1),
+      Nat.max_le.mpr ⟨ih2 k (fun i hi => (hav i hi).2.1), by omega⟩⟩
+  | @proj e nm idx s rs hc _ ih =>
+    intro k hk
+    have hav : ∀ i, k ≤ i → Avoids W s i := fun i hi => by
+      have h := hk i hi; cases h <;> simp_all
+    simp only [RawTerm.maxBound]
+    exact ih k hav
+
+private theorem localTeleOfCtx_letSubst {ζ : Sigs} {ℓ : Nat} :
+    ∀ {k : Nat} (Γ : Metalean.Ctx ζ ℓ 0 k), (localTeleOfCtx Γ).letSubst = Subst.id
+  | 0, .nil => funext fun v => v.elim0
+  | _ + 1, .snoc Γ _ => by
+    simp only [localTeleOfCtx, LocalTele.letSubst, localTeleOfCtx_letSubst Γ, Subst.lift_id]
+
+private theorem localTeleOfCtx_toCtx {ζ : Sigs} {ℓ : Nat} :
+    ∀ {k : Nat} (Γ : Metalean.Ctx ζ ℓ 0 k), (localTeleOfCtx Γ).toCtx = Γ
+  | 0, .nil => rfl
+  | _ + 1, .snoc Γ _ => by
+    simp only [localTeleOfCtx, LocalTele.toCtx, localTeleOfCtx_letSubst, Expr.subst_id, localTeleOfCtx_toCtx Γ]
+
+private theorem placeholderMap_append {p : U32} :
+    ∀ {ps : List U32} {q : U32} {v : Var ps.length}, placeholderMap ps q = some v →
+      placeholderMap (ps ++ [p]) q = some ⟨v.val, by simp⟩
+  | [], _, _, h => by simp [placeholderMap] at h
+  | a :: ps, q, v, h => by
+    change placeholderMap (a :: (ps ++ [p])) q = _
+    unfold placeholderMap at h ⊢
+    by_cases hq : q = a
+    · subst hq
+      simp only [↓reduceIte, Option.some.injEq] at h ⊢
+      subst h; rfl
+    · simp only [hq, ↓reduceIte] at h ⊢
+      obtain ⟨w, hw, rfl⟩ := Option.map_eq_some_iff.mp h
+      rw [placeholderMap_append hw]; rfl
+
+private theorem rename_succ_heq {ζ : Sigs} {ℓ n m : Nat} (hm : n + 1 = m) (e : Expr ζ ℓ n) :
+    HEq (e.rename (fun v : Fin n => (⟨v.val, by omega⟩ : Fin m))) e.wk := by
+  subst hm
+  apply heq_of_eq
+  simp only [Expr.wk, Expr.wkFrom]
+  congr 1
+  funext v
+  exact Fin.ext (by simp [Ren.wkFrom, Fin.castSucc])
+
+private theorem snoc_substWF_heq {ζ : Sigs} {ℓ n m : Nat} {E : Env ζ} (hm : n + 1 = m)
+    {Γ : Metalean.Ctx ζ ℓ 0 n} {D : Expr ζ ℓ n} {Γ' : Metalean.Ctx ζ ℓ 0 m}
+    (hΓ' : HEq Γ' (Γ.snoc D)) (hok : E[Γ] ⊢ ok) :
+    E[Γ'] ⊢ (fun v : Fin n => (Expr.var ⟨v.val, by omega⟩ : Expr ζ ℓ m)) ⊣ Γ := by
+  subst hm
+  obtain rfl := eq_of_heq hΓ'
+  convert SubstWF.wk D hok using 1
+  funext v
+  simp [Subst.wk]; rfl
+
+private theorem snoc_typing_heq {ζ : Sigs} {ℓ n m : Nat} {E : Env ζ} (hm : n + 1 = m)
+    {Γ : Metalean.Ctx ζ ℓ 0 n} {D e T : Expr ζ ℓ n} {Γ' : Metalean.Ctx ζ ℓ 0 m} {e' T' : Expr ζ ℓ m}
+    (hΓ' : HEq Γ' (Γ.snoc D)) (he' : HEq e' e.wk) (hT' : HEq T' T.wk) (h : E[Γ] ⊢ e : T) :
+    E[Γ'] ⊢ e' : T' := by
+  subst hm
+  obtain rfl := eq_of_heq hΓ'
+  obtain rfl := eq_of_heq he'
+  obtain rfl := eq_of_heq hT'
+  exact Defeq.wk D h
+
+private theorem VRead.wk_heq {L : LogicalWorld} {v : native.Verifier} {g : GenContextC} {K₀ : U32 → Prop}
+    {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length} {p : U32}
+    {D : Expr L.ζ 0 ps.length} {e : U32} {E_e : Expr L.ζ 0 ps.length}
+    (h : VRead L v g K₀ ps Γ e E_e) (hfresh : p ∉ ps) (hp : p.val < v.next.val)
+    (hok : L.E[(localTeleOfCtx Γ).toCtx] ⊢ ok)
+    {Γ' : Metalean.Ctx L.ζ 0 0 (ps ++ [p]).length} {E' : Expr L.ζ 0 (ps ++ [p]).length}
+    (hΓ' : HEq Γ' (Γ.snoc D)) (hE' : HEq E' E_e.wk) :
+    VRead L v g K₀ (ps ++ [p]) Γ' e E' := by
+  obtain ⟨hnd, hlt, hav, hct, hden, hpt, ⟨T, hty⟩⟩ := h
+  obtain ⟨r, hr⟩ := exprDenotes_raw hden
+  have hmb : r.maxBound ≤ 0 :=
+    maxBound_le_of_avoids (W := natFreeWorld v.en.t v.en.env v.en.known) (fun _ => rfl) hr 0 (fun i _ => hav i)
+  have hm : ps.length + 1 = (ps ++ [p]).length := by simp
+  rw [localTeleOfCtx_toCtx, localTeleOfCtx_letSubst, Expr.subst_id] at hty
+  rw [localTeleOfCtx_toCtx] at hok
+  obtain rfl : E' = E_e.rename (fun v => ⟨v.val, by omega⟩) :=
+    eq_of_heq (hE'.trans (rename_succ_heq hm E_e).symm)
+  refine ⟨?_, fun q hq => ?_, hav, hct, ?_⟩
+  · simp only [List.nodup_append, hnd, List.nodup_singleton, true_and]
+    simp only [List.mem_singleton]
+    exact fun a ha b hb => hb ▸ fun h => hfresh (h ▸ ha)
+  · simp only [List.mem_append, List.mem_singleton] at hq
+    rcases hq with hq | rfl
+    · exact hlt q hq
+    · exact hp
+  obtain ⟨hden', hpt'⟩ := Layered.Check.exprDenotes_rename_ctx hden hpt (localTeleOfCtx Γ')
+    (placeholderMap (ps ++ [p]))
+    (fun v => ⟨v.val, by omega⟩) (fun v => .var ⟨v.val, by omega⟩) 0 r hr hmb (Nat.zero_le _) (Nat.zero_le _)
+    (fun _ hi => absurd hi (Nat.not_lt_zero _)) (fun _ _ hv => placeholderMap_append hv)
+    (fun v => by simp [localTeleOfCtx_letSubst, Expr.subst, Subst.id])
+    (by rw [localTeleOfCtx_toCtx, localTeleOfCtx_toCtx]; exact snoc_substWF_heq hm hΓ' hok)
+    (by rw [localTeleOfCtx_toCtx]; exact hok)
+    ⟨T, by rw [localTeleOfCtx_toCtx, localTeleOfCtx_letSubst, Expr.subst_id]; exact hty⟩
+  refine ⟨hden', hpt', ⟨T.rename (fun v => ⟨v.val, by omega⟩), ?_⟩⟩
+  rw [localTeleOfCtx_toCtx, localTeleOfCtx_letSubst, Expr.subst_id]
+  exact snoc_typing_heq hm hΓ' (rename_succ_heq hm E_e) (rename_succ_heq hm T) hty
 
 theorem VRead.wk {L : LogicalWorld} {v : native.Verifier} {g : GenContextC} {K₀ : U32 → Prop}
     {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length} {p : U32}
     {D : Expr L.ζ 0 ps.length} {e : U32} {E_e : Expr L.ζ 0 ps.length}
-    (h : VRead L v g K₀ ps Γ e E_e) (hfresh : p ∉ ps) (hp : p.val < v.next.val) :
+    (h : VRead L v g K₀ ps Γ e E_e) (hfresh : p ∉ ps) (hp : p.val < v.next.val)
+    (hok : L.E[(localTeleOfCtx Γ).toCtx] ⊢ ok) :
     VRead L v g K₀ (ps ++ [p]) (by simpa [List.length_append] using Γ.snoc D) e
-      (by simpa [List.length_append] using E_e.wk) := by
-  sorry
+      (by simpa [List.length_append] using E_e.wk) :=
+  VRead.wk_heq h hfresh hp hok
+    (cast_heq _ _)
+    (cast_heq _ _)
 
 theorem VTeles.mono {L : LogicalWorld} {v w : native.Verifier} {g : GenContextC} {K₀ : U32 → Prop}
     {ctx : List (U32 × U32)} {Γ : Metalean.Ctx L.ζ 0 0 ctx.length}
     (h : VTeles L v g K₀ ctx Γ) (hext : VExt v w) :
     VTeles L w g K₀ ctx Γ := by
-  sorry
+  induction h with
+  | nil => exact .nil
+  | snoc _ hp hlt hd ih => exact .snoc ih hp (Nat.lt_of_lt_of_le hlt hext.nextLe) (hd.mono hext)
 
 /-! ### 3. Primitive `Verifier` builder lemmas -/
 

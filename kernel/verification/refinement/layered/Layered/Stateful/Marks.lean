@@ -340,12 +340,31 @@ theorem rep_phys_node {s s' : parse.Input} {rows : U32 → Option env.Decl}
 
 /-! ### Cache maintenance and non-poisoning refused-query frames -/
 
+private theorem poolEntry_of_same {s s' : parse.Input} {rows : U32 → Option env.Decl} {st : nbe.Store}
+    (ht : s'.t = s.t) (he : s'.env = s.env) (hc : s'.context = s.context) (hj : s'.jobs = s.jobs)
+    (hg : s'.generations = s.generations) (h : StorePoolEntryOK s rows st) : StorePoolEntryOK s' rows st := by
+  have hpe : ∀ reader ctx, PoolEligible s' reader ctx → PoolEligible s reader ctx := by
+    intro reader ctx hp
+    cases hp with
+    | captured => rw [he, hc]; exact .captured
+    | queued hjm => rw [he]; exact .queued (hj ▸ hjm)
+  unfold StorePoolEntryOK at h ⊢
+  rw [ht, he, hg]
+  rcases h with ⟨a, b, c⟩ | ⟨tag, a, b, c, d, e, f⟩
+  · exact .inl ⟨a, b, c⟩
+  · exact .inr ⟨tag, a, b, c, d, e, fun reader ctx hp hgen => f reader ctx (hpe _ _ hp) hgen⟩
+
 /-- `forget_fingerprints` clears `s.fingerprints`, trivially preserving `FingerprintsValidFor`. -/
 theorem rep_caches_forget_fingerprints {s s' : parse.Input} {g : RepGhost}
     (hc : RepCaches s g)
     (hcall : declaration.identical.Input.forget_fingerprints s = .ok s') :
     RepCaches s' g ∧ s'.t = s.t ∧ s'.env = s.env := by
-  sorry
+  unfold declaration.identical.Input.forget_fingerprints at hcall
+  obtain ⟨f, hf, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases Result.ok_injective hcall
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := hc
+  exact ⟨⟨h1, h2, h3, fun st hst => poolEntry_of_same (s := s) rfl rfl rfl rfl rfl (h4 st hst), h5, h6,
+    ⟨h7.cached, h7.memo⟩, FingerprintsValidFor.empty hf, h9⟩, rfl, rfl⟩
 
 /-- `clear_checking_stores` empties `s.stores` and resets `s.package_verdicts`, preserving
 `RepCaches` (and `RepCachesFailed`). -/
@@ -353,7 +372,20 @@ theorem rep_caches_clear_checking_stores {s s' : parse.Input} {g : RepGhost}
     (hc : RepCaches s g)
     (hcall : parse.transaction.Input.clear_checking_stores s = .ok s') :
     RepCaches s' g ∧ s'.stores.val = [] ∧ s'.t = s.t ∧ s'.env = s.env := by
-  sorry
+  unfold parse.transaction.Input.clear_checking_stores at hcall
+  obtain ⟨v, hv, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨hm, hhm, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases Result.ok_injective hcall
+  unfold alloc.vec.Vec.clear at hv
+  cases Result.ok_injective hv
+  unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at hhm
+  obtain ⟨_, -, hhm⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hhm
+  cases Result.ok_injective hhm
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := hc
+  refine ⟨⟨h1, fun _ _ m hmem => by simp [KernelModel.FiniteMap.empty] at hmem, h3,
+    fun st hst => by simp [alloc.vec.Vec.new] at hst, fun st hst => by simp [alloc.vec.Vec.new] at hst, h6,
+    ⟨h7.cached, h7.memo⟩, h8.mono ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩, h9⟩,
+    rfl, rfl, rfl⟩
 
 /-- `release_checking_memory` preserves `RepPhys`, `RepCaches`, and leaves `t`/`env` unchanged
 (under `InputUnpacked`, `trim_decoded_pages` is a no-op). -/

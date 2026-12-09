@@ -32,6 +32,11 @@ theorem view_eq {en : nbe.Engine} {vw : nbe.View} (h : nbe.Engine.view en = Resu
 def SameFork {α : Type} (a a' : verified_arena.Arena α) : Prop :=
   a.«private» = true → a'.«private» = true ∧ a'.base = a.base
 
+/-- Every term arena of `s'` is a fork sharing the base of `s`'s arena whenever that arena is private. -/
+def StorageSameFork (s s' : scope_backend.Storage) : Prop :=
+  SameFork s.packed s'.packed ∧ SameFork s.extra s'.extra ∧ SameFork s.level_args s'.level_args ∧
+    SameFork s.wide_masks s'.wide_masks ∧ SameFork s.nats s'.nats ∧ SameFork s.strs s'.strs
+
 /-- `t'` keeps the packing of `t`'s arena bases and, under the `Arc::get_mut` law, of its level map's base. -/
 structure PackingKeep (t t' : term.Terms) : Prop where
   packed : t'.scope.packed.base.flat = t.scope.packed.base.flat

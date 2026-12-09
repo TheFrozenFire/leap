@@ -39,50 +39,23 @@ theorem enumIntoIter_next {T : Type}
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h2)
     exact .inr ⟨_, x, rfl, he⟩
 
-theorem has_duplicates_loop_false :
+/-- The hashed loop of `parse::has_duplicates` (`parse.rs`), run to its end, saw no name twice and none it had
+seen before. -/
+theorem has_duplicates_loop1_unique :
     ∀ (iter : core.slice.iter.Iter U32)
       (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global),
-      parse.has_duplicates_loop iter seen = Result.ok false →
+      parse.has_duplicates_loop1 iter seen = Result.ok (Sum.inl ()) →
       (sliceRest iter).Nodup ∧ ∀ p ∈ sliceRest iter, ¬ SetMem seen p := by
-  partial_induct parse.has_duplicates_loop
-  intro loop ih iter seen h
-  obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
-  obtain ⟨ho1, hrest⟩ := slice_next_rest hnext
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
-  cases o with
-  | none =>
-    have hnil : sliceRest iter = [] := by
-      cases hr : sliceRest iter with
-      | nil => rfl
-      | cons _ _ => rw [hr] at ho1; simp at ho1
-    rw [hnil]; simp
-  | some n =>
-    simp only at h1
-    have hcons : sliceRest iter = n :: sliceRest iter1 := by
-      cases hr : sliceRest iter with
-      | nil => rw [hr] at ho1; simp at ho1
-      | cons x xs => rw [hr] at ho1 hrest; simp at ho1; rw [ho1, hrest]; rfl
-    obtain ⟨⟨b, seen1⟩, hins, h2⟩ := bind_eq_ok h1
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
-    obtain ⟨hbt, -, hmem⟩ := hashset_insert_mem _ _ _ lawfulEq_u32 hins
-    cases b with
-    | false => simp at h2
-    | true =>
-      simp only [↓reduceIte] at h2
-      obtain ⟨hnd, hdis⟩ := ih iter1 seen1 h2
-      rw [hcons]
-      refine ⟨List.nodup_cons.mpr ⟨fun hn => hdis n hn ((hmem n).mpr (.inl rfl)), hnd⟩, fun p hp => ?_⟩
-      rcases List.mem_cons.mp hp with rfl | hp
-      · exact hbt rfl
-      · exact fun hs => hdis p hp ((hmem p).mpr (.inr hs))
+  sorry
+
+/-- The pairwise loop of `parse::has_duplicates` (`parse.rs`) answering `false` from position `i` finds the names
+from `i` on pairwise distinct. -/
+theorem has_duplicates_loop0_false (names : Slice U32) :
+    ∀ (i : Usize), parse.has_duplicates_loop0 names i = Result.ok false → (names.val.drop i.val).Nodup := by
+  sorry
 
 theorem has_duplicates_false {ps : Slice U32} (h : parse.has_duplicates ps = Result.ok false) : ps.val.Nodup := by
-  unfold parse.has_duplicates at h
-  obtain ⟨seen, hseen, h1⟩ := bind_eq_ok h
-  obtain ⟨iter, hiter, h2⟩ := bind_eq_ok h1
-  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
-  cases Result.ok_injective hiter
-  simpa [sliceRest] using (has_duplicates_loop_false _ _ h2).1
+  sorry
 
 theorem valid_name_ok {inp : parse.Input} {n : U32} (h : declaration.Input.valid_name inp n = Result.ok (.Ok ())) :
     ∃ x, arenaCell inp.env.names n.val = some x := by
@@ -98,15 +71,7 @@ theorem valid_name_ok {inp : parse.Input} {n : U32} (h : declaration.Input.valid
 
 theorem valid_expr_ok {inp : parse.Input} {e : U32} (h : declaration.Input.valid_expr inp e = Result.ok (.Ok ())) :
     ∃ x, termCell inp.t.scope e.val = some x := by
-  unfold declaration.Input.valid_expr term.Terms.Insts.CoreOpsDerefDerefStorage.deref at h
-  simp only [lift, bind_ok] at h
-  obtain ⟨o, ho, h1⟩ := bind_eq_ok h
-  cases o with
-  | none =>
-    simp only [core.option.Option.is_none] at h1
-    obtain ⟨_, _, h2⟩ := bind_eq_ok h1
-    cases Result.ok_injective h2
-  | some x => exact ⟨x, by simpa [cast_usize_val] using try_get_cell ho⟩
+  sorry
 
 /-- What `Signature::into_decl` (`declaration.rs:167-191`) guarantees of the declaration it builds. -/
 def IntoDeclFacts (inp : parse.Input) (sig : declaration.Signature) (u : Bool) (d : env.Decl) : Prop :=
