@@ -143,13 +143,131 @@ theorem num_name_keys {ev ev' : env.Environment} {pre n : U32} {num : num_bigint
 
 /-! ### Appending a level or a node -/
 
+/-- Inserting into an interner keeps its leases and whether its base map is mapped. -/
+private theorem interner_insert_backing {K V : Type} {hH : core.hash.Hash K} {hE : core.cmp.Eq K}
+    {hS : storage.StableHash K} {hC : core.clone.Clone K} {P : storage.PageRecord (K × V)}
+    {m m' : verified_interner.Interner K V} {k : K} {v : V}
+    (h : verified_interner.Interner.insert hH hE hS hC P m k v = Result.ok m') :
+    m'.leases = m.leases ∧ m'.base.flat.isNone = m.base.flat.isNone := by
+  unfold verified_interner.Interner.insert at h
+  split at h
+  · obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases Result.ok_injective h
+    exact ⟨rfl, rfl⟩
+  · obtain ⟨b, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    split at h
+    · split at h
+      · obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        cases Result.ok_injective h
+        exact ⟨rfl, rfl⟩
+      · obtain ⟨⟨m0, back⟩, hex, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        obtain ⟨m1, hm1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        cases Result.ok_injective h
+        unfold verified_exclusive.arc_exclusive_mut at hex
+        obtain ⟨⟨o, gb⟩, hgm, hex1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hex
+        rcases arcGetMutLaw m.base o gb hgm with ⟨rfl, _⟩ | ⟨rfl, hback⟩
+        · obtain ⟨_, hexp, _⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hex1
+          simp [core.option.Option.expect0Mut1T0, core.option.Option.unwrapMut0T0] at hexp
+        · obtain ⟨⟨t0, eb⟩, hexp, hex2⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hex1
+          simp only [core.option.Option.expect0Mut1T0, core.option.Option.unwrapMut0T0] at hexp
+          rcases Prod.mk.inj (Result.ok_injective hexp) with ⟨rfl, rfl⟩
+          rcases Prod.mk.inj (Result.ok_injective hex2) with ⟨rfl, rfl⟩
+          refine ⟨rfl, ?_⟩
+          simp only [hback]
+          rw [map_insert_flat hm1]
+    · obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      cases Result.ok_injective h
+      exact ⟨rfl, rfl⟩
+
+/-- Interning a level keeps the level arena's leases and base, and the interner's leases and
+whether its base is mapped. -/
+private theorem level_intern_backing {a a' : verified_arena.Arena level_ast.Univ}
+    {m m' : verified_interner.Interner level_ast.Univ U32} {n : level_ast.Univ} {o : Option U32}
+    (h : verified_level_store.intern a m n = Result.ok (o, a', m')) :
+    a'.leases = a.leases ∧ a'.base = a.base ∧ m'.leases = m.leases ∧
+      m'.base.flat.isNone = m.base.flat.isNone := by
+  unfold verified_level_store.intern at h
+  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨b, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  split at h
+  · obtain ⟨o0, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨s, hs, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    have hsEq : ∀ p, s = Sum.inr p → p.2.1 = a ∧ p.2.2 = m := by
+      intro p hsp
+      cases o0 with
+      | none => rw [hsp] at hs; cases Result.ok_injective hs
+      | some idx =>
+        obtain ⟨_, _, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+        obtain ⟨o1, _, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+        obtain ⟨s1, hs1, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+        cases s1 with
+        | inl _ => rw [hsp] at hs; cases Result.ok_injective hs
+        | inr p1 =>
+          have hp1 : p1 = p := Sum.inr.inj ((Result.ok_injective hs).trans hsp)
+          subst hp1
+          cases o1 with
+          | none => cases Result.ok_injective hs1
+          | some old =>
+            obtain ⟨b1, _, hs1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs1
+            split at hs1
+            · cases Sum.inr.inj (Result.ok_injective hs1); exact ⟨rfl, rfl⟩
+            · cases Result.ok_injective hs1
+    cases s with
+    | inl _ =>
+      dsimp only at h
+      split at h
+      · cases Result.ok_injective h; exact ⟨rfl, rfl, rfl, rfl⟩
+      · obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        split at h
+        · cases Result.ok_injective h; exact ⟨rfl, rfl, rfl, rfl⟩
+        · obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+          obtain ⟨a1, ha1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+          obtain ⟨m1, hm1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+          cases Result.ok_injective h
+          unfold verified_arena.Arena.push at ha1
+          obtain ⟨_, _, ha1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok ha1
+          cases Result.ok_injective ha1
+          obtain ⟨hl, hf⟩ := interner_insert_backing hm1
+          exact ⟨rfl, rfl, hl, hf⟩
+    | inr p =>
+      obtain ⟨hp1, hp2⟩ := hsEq p rfl
+      cases Result.ok_injective h
+      simp only at hp1 hp2
+      subst hp1 hp2
+      exact ⟨rfl, rfl, rfl, rfl⟩
+  · cases Result.ok_injective h; exact ⟨rfl, rfl, rfl, rfl⟩
+
 /-- `Input::level` (`parse.rs:787-792`) changes only the term store's universes, keeping the
 representation. -/
 theorem input_level_frame {s s' : parse.Input} {u : level_ast.Univ} {l : U32}
     (h : parse.Input.level s u = Result.ok (l, s')) :
     ∃ t', term.Terms.level s.t u = Result.ok (l, t') ∧ s' = { s with t := t' } ∧
       t'.scope = s.t.scope ∧ TermsBackingKept s.t t' := by
-  sorry
+  have aux : ∀ t', term.Terms.level s.t u = Result.ok (l, t') →
+      t'.scope = s.t.scope ∧ TermsBackingKept s.t t' := by
+    intro t' ht
+    unfold term.Terms.level at ht
+    obtain ⟨⟨i, u'⟩, hu', ht⟩ := Leap.Refinement.Fixpoint.bind_eq_ok ht
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective ht)
+    unfold term.Universes.level at hu'
+    obtain ⟨⟨o, a', m'⟩, hint, hu'⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hu'
+    obtain ⟨_, _, hu'⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hu'
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hu')
+    obtain ⟨hl, hb, hml, hmf⟩ := level_intern_backing hint
+    refine ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+      hl, by simp only [hb], hml, hmf⟩
+  unfold parse.Input.level at h
+  split at h
+  · obtain ⟨⟨i, t⟩, ht, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨t, ht, rfl, aux t ht⟩
+  · iterate 3 obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨⟨i, t⟩, ht, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨t, ht, rfl, aux t ht⟩
+  · obtain ⟨⟨i, t⟩, ht, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨t, ht, rfl, aux t ht⟩
 
 /-- `Input::node` (`parse.rs:794-799`) changes only the term store's expression storage, keeping
 the representation. -/
