@@ -23,7 +23,7 @@ Every remaining `sorry` under `kernel/verification/refinement/{theory,src,layere
 | `layered/Layered/Stateful/DagSim.lean` | `dag_step_local` | M6d | other sorry (`Module.*`, `StepSim.*`) | M |
 | `layered/Layered/Stateful/DagSim.lean` | `dag_step_thaw` | M6d | other sorry (`Module.thaw_sim`) | S |
 | `layered/Layered/Stateful/DagSim.lean` | `dag_trace_sim` | M6d | other sorry (`dag_step_*`) | M |
-| `layered/Layered/Stateful/DagSim.lean` | `kernel_sound_dag_of_order` | M6d | other sorry (`dag_trace_sim`, `m6_depClosed_consistent`, `AnswerSim.kernel_sound_of_trace_sim`) | M |
+| `layered/Layered/Stateful/DagSim.lean` | `kernel_sound_dag` | M6d | other sorry (`dag_trace_sim`, `m6_depClosed_consistent`, `AnswerSim.kernel_sound_of_trace_sim`) | M |
 | `layered/Layered/Stateful/Declare.lean` | `DenotesDeclaration.mono` | M3 | `c34cd01426` re-extraction; other sorry (`Phys`) | S |
 | `layered/Layered/Stateful/Declare.lean` | `check_closed_sound` | M3 | `c34cd01426` re-extraction; other sorry (`Phys`) | S |
 | `layered/Layered/Stateful/Declare.lean` | `check_dependencies_rep_frame` | M3 | `c34cd01426` re-extraction; other sorry (`Phys`, `Marks`) | M |

@@ -631,23 +631,6 @@ structure DagSite where
   step : Nat
   deriving DecidableEq, Repr
 
-/-- Lexicographic order on `DagSite`: `(r₁, s₁) < (r₂, s₂)` iff `r₁ < r₂ ∨ (r₁ = r₂ ∧ s₁ < s₂)`. -/
-def DagSite.lt (a b : DagSite) : Prop :=
-  a.run < b.run ∨ (a.run = b.run ∧ a.step < b.step)
-
-/-- `DagSite.lt` is well-founded (enabling strong induction over acyclic families).
-Proof idea: inverse image of `Prod.Lex Nat.lt Nat.lt` under `fun s => (s.run, s.step)`. -/
-theorem DagSite.lt_wf : WellFounded DagSite.lt := by
-  refine Subrelation.wf
-    (r := InvImage (Prod.Lex (· < ·) (· < ·)) (fun s : DagSite => (s.run, s.step))) ?_
-    (InvImage.wf _ (WellFounded.prod_lex Nat.lt_wfRel.wf Nat.lt_wfRel.wf))
-  intro a b hab
-  exact Prod.lex_def.mpr hab
-
-/-- Each run's steps increase in `DagSite.lt`. -/
-theorem DagSite.lt_step (r s : Nat) : DagSite.lt ⟨r, s⟩ ⟨r, s + 1⟩ :=
-  Or.inr ⟨rfl, Nat.lt_succ_self s⟩
-
 /-- One transition in a multi-process `KM` DAG, with sites ordered by `lt`: either a local `KM.Step`
 (non-import), a certified module import referencing an earlier site's emitted bytes, a bootstrap
 load referencing an earlier site's quiescent snapshot, or a thaw referencing an earlier site's
@@ -749,7 +732,7 @@ theorem dag_transition_preserves {blake3 : List UInt8 → Digest} {emitted : Lis
 
 /-- Unconditional pure-model multi-process DAG soundness (`stateful-layer-m6.md` §4.2):
 for any family of `KM` traces starting from `KM.init` and evolving by `DagTransition` along a
-well-founded site order `lt` in which each run's steps increase (`DagSite.lt` is one), either
+well-founded site order `lt` in which each run's steps increase (such as `InvImage (· < ·) rank`), either
 `emitted` contains an explicit BLAKE3 collision, or every state at every site satisfies `KM.Inv`
 (and hence `Model.Sound (stateAt s).toK`) and `ArtifactsCertified (secOfHashFrom blake3 emitted)`.
 Proof idea: excluded middle on `NoHashCollision blake3 emitted`; in the collision-free branch,
