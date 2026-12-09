@@ -2294,6 +2294,46 @@ theorem predBindingTable_ref {P : Model.Pred} {ν : Model.Renaming} {g : GenCont
   refine ⟨by simp [predBindingTable, hk], ?_⟩
   rw [predBindingTable_coord_eq hrC hdr, hrn]
 
+theorem _root_.Model.Term.rawUses_rename (ν : Model.Renaming) (t : Model.Term) (np f : Nat) :
+    (t.rename ν).rawUses np f ↔ t.rawUses np f := by
+  unfold Model.Term.rawUses
+  rw [Model.Term.piBodyAt_rename]
+  constructor
+  · rintro ⟨b, hb, hav⟩
+    simp only [Option.map_eq_some_iff] at hb
+    obtain ⟨b0, hb0, rfl⟩ := hb
+    exact ⟨b0, hb0, by rwa [Model.Term.avoids_rename] at hav⟩
+  · rintro ⟨b, hb, hav⟩
+    exact ⟨b.rename ν, by simp [hb], by rw [Model.Term.avoids_rename]; exact hav⟩
+
+theorem _root_.Model.Term.rawSupport_rename (ν : Model.Renaming) (t : Model.Term) (np g j : Nat) :
+    (t.rename ν).RawSupport np g j ↔ t.RawSupport np g j := by
+  constructor
+  · intro h
+    induction h with
+    | direct hj hd hav =>
+      rw [Model.Term.piDomainAt_rename, Option.map_eq_some_iff] at hd
+      obtain ⟨d0, hd0, rfl⟩ := hd
+      exact .direct hj hd0 (by rwa [Model.Term.avoids_rename] at hav)
+    | trans _ hj hd hav ih =>
+      rw [Model.Term.piDomainAt_rename, Option.map_eq_some_iff] at hd
+      obtain ⟨d0, hd0, rfl⟩ := hd
+      exact .trans ih hj hd0 (by rwa [Model.Term.avoids_rename] at hav)
+  · intro h
+    induction h with
+    | direct hj hd hav =>
+      exact .direct hj (by rw [Model.Term.piDomainAt_rename, hd]; rfl)
+        (by rw [Model.Term.avoids_rename]; exact hav)
+    | trans _ hj hd hav ih =>
+      exact .trans ih hj (by rw [Model.Term.piDomainAt_rename, hd]; rfl)
+        (by rw [Model.Term.avoids_rename]; exact hav)
+
+theorem supportConvT_rename {ζ : Sigs} {E : Env ζ} (ν : Model.Renaming) (t : Model.Term) {nl np k : Nat}
+    (PW posCtx : Metalean.Ctx ζ nl 0 (np + k)) (p : Metalean.Checker.Value.Perm k) (nf : Nat) (g : Fin k) :
+    Model.SupportConvT E (t.rename ν) PW posCtx p nf g ↔ Model.SupportConvT E t PW posCtx p nf g := by
+  unfold Model.SupportConvT
+  simp only [Model.Term.rawSupport_rename, Model.Term.rawUses_rename]
+
 /-- The written constructor telescope of a cone row's type transfers from the host to the DAG
 reading (`supportConv_iff`, `rawUses_iff`, the rename lemmas, and `predBindingTable_denoteCoord_eq`
 for the former's head term). -/
@@ -2307,7 +2347,10 @@ theorem writtenCtorTele_of_tree {P : Model.Pred} {ν : Model.Renaming} {W : Laye
     Leap.SessionTheory.WrittenCtorTele Layered.Session.index P.E η
       (Layered.Session.tableT (predBindingTable P ν g decodeName C hc.decodeInj))
       (Layered.Session.nodesV (nodesOfWorld W)) e sSort c hi dec ty := by
-  sorry
+  obtain ⟨Pw, w, hty, hce, hok1, hok2, hconv, ⟨hd, hden, hw⟩, huses, hsupp⟩ := h
+  refine ⟨Pw, w, hty, hce, hok1, hok2, hconv, ⟨hd, hden, hw⟩, fun f hf => ?_, fun g => ?_⟩
+  · rw [rawUses_iff ht, ← Model.Term.rawUses_rename ν]; exact huses f hf
+  · rw [supportConv_iff ht, ← supportConvT_rename ν]; exact hsupp g
 
 /-- Row reading transport: `Model.RowReadsT P.E P.ρ (r.rename ν)` yields `RowReadsAsC` in
 `predLogicalWorld` for every row `r ∈ C`. -/
