@@ -3276,14 +3276,14 @@ def ConvLoop0Spec (W : World)
 
 /-! ### 5. Simultaneous `CoreContract` and Admissibility on `Proof.Core` -/
 
-/-- Contract for `scoped_eval` (called only from `eval_memo` on free-variable-free expressions). -/
+/-- Contract for `scoped_eval` and `eval_memo_keyed` (called only on free-variable-free expressions). -/
 def ScopedEvalSpec (W : World)
     (fn : nbe.Engine → nbe.EnvId → U32 → scope_backend.PackedNode →
       Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) : Prop :=
   ∀ {G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {e : U32} {p : scope_backend.PackedNode}
     {σ : CEnv} {r : core.result.Result nbe.V nbe.Fail},
     Inv W G Δ en → EnvRep (EngineRd en) env1 σ → σ.Below en.d.val →
-    (G.handles.env env1).Allows Δ → PackedAt en e p →
+    ¬ HasFree W e → (G.handles.env env1).Allows Δ → PackedAt en e p →
     fn en env1 e p = ok (r, en') →
     EvalResult W G Δ en en' env1 e σ r
 
@@ -3296,7 +3296,7 @@ structure CoreContract (W : World) (fs : Proof.Core.Functions) : Prop where
   eval_memo : EvalPackedSpec W (Proof.Core.eval_memo fs)
   eval_memo_c0 : EvalClosurePackedSpec W (Proof.Core.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once fs)
   eval_memo_c1 : EvalClosurePackedSpec W (Proof.Core.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once fs)
-  eval_memo_keyed : EvalPackedSpec W (Proof.Core.eval_memo_keyed fs)
+  eval_memo_keyed : ScopedEvalSpec W (Proof.Core.eval_memo_keyed fs)
   eval_memo_keyed_c : EvalClosurePackedSpec W (Proof.Core.eval_memo_keyed.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once fs)
   eval_under_args_mut : EvalUnderArgsMutSpec W (Proof.Core.eval_under_args_mut fs)
   eval_under_args : EvalUnderArgsSpec W (Proof.Core.eval_under_args fs)
@@ -3840,7 +3840,7 @@ private structure CoreContractPart1 (W : World) (fs : Proof.Core.Functions) : Pr
   eval_memo : EvalPackedSpec W (Proof.Core.eval_memo fs)
   eval_memo_c0 : EvalClosurePackedSpec W (Proof.Core.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once fs)
   eval_memo_c1 : EvalClosurePackedSpec W (Proof.Core.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once fs)
-  eval_memo_keyed : EvalPackedSpec W (Proof.Core.eval_memo_keyed fs)
+  eval_memo_keyed : ScopedEvalSpec W (Proof.Core.eval_memo_keyed fs)
   eval_memo_keyed_c : EvalClosurePackedSpec W (Proof.Core.eval_memo_keyed.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once fs)
   eval_under_args_mut : EvalUnderArgsMutSpec W (Proof.Core.eval_under_args_mut fs)
   eval_under_args : EvalUnderArgsSpec W (Proof.Core.eval_under_args fs)
@@ -4007,7 +4007,7 @@ private theorem CoreContractPart1_adm (W : World) {c : Proof.Core.Functions → 
     eval_memo := Proof.Core.eval_memo.admissible _ (EvalPackedSpec_adm W) c hch (fun _ h => (hmem _ h).eval_memo),
     eval_memo_c0 := Proof.Core.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once.admissible _ (EvalClosurePackedSpec_adm W) c hch (fun _ h => (hmem _ h).eval_memo_c0),
     eval_memo_c1 := Proof.Core.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once.admissible _ (EvalClosurePackedSpec_adm W) c hch (fun _ h => (hmem _ h).eval_memo_c1),
-    eval_memo_keyed := Proof.Core.eval_memo_keyed.admissible _ (EvalPackedSpec_adm W) c hch (fun _ h => (hmem _ h).eval_memo_keyed),
+    eval_memo_keyed := Proof.Core.eval_memo_keyed.admissible _ (ScopedEvalSpec_adm W) c hch (fun _ h => (hmem _ h).eval_memo_keyed),
     eval_memo_keyed_c := Proof.Core.eval_memo_keyed.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once.admissible _ (EvalClosurePackedSpec_adm W) c hch (fun _ h => (hmem _ h).eval_memo_keyed_c),
     eval_under_args_mut := Proof.Core.eval_under_args_mut.admissible _ (EvalUnderArgsMutSpec_adm W) c hch (fun _ h => (hmem _ h).eval_under_args_mut),
     eval_under_args := Proof.Core.eval_under_args.admissible _ (EvalUnderArgsSpec_adm W) c hch (fun _ h => (hmem _ h).eval_under_args),
