@@ -176,30 +176,7 @@ impl<T> Cache<T> {
     fn trim(&mut self, limit: usize) {
         let Self { residents, cache, .. } = self;
         let mut residents = residents.lock().unwrap();
-        while residents.bytes > limit {
-            if let Some((page, bytes)) = residents.probation.pop_front() {
-                residents.probation_bytes -= bytes;
-                if residents.parked.remove(&page).is_none() {
-                    residents.active.push_back((page, bytes));
-                    continue;
-                }
-                residents.bytes -= bytes;
-            } else {
-                let (page, bytes) = residents.active.pop_front().unwrap();
-                take_slot(cache, page);
-                residents.bytes -= bytes;
-            }
-        }
-        // Keep one quarter of the budget available for observing reuse between
-        // sweeps. Only exclusive access can move an initialized slot to probation.
-        let target = residents.bytes / 4;
-        while residents.probation_bytes < target {
-            let (page, bytes) = residents.active.pop_front().unwrap();
-            let values = take_slot(cache, page).unwrap();
-            residents.parked.insert(page, values);
-            residents.probation.push_back((page, bytes));
-            residents.probation_bytes += bytes;
-        }
+        trim_residents(&mut residents, cache, limit);
         drop(residents);
     }
 
@@ -209,6 +186,40 @@ impl<T> Cache<T> {
         let pages = residents.active.len() + residents.probation.len();
         drop(residents);
         pages
+    }
+}
+
+/// Evicts decoded pages until `residents` holds at most `limit` bytes, then
+/// moves the oldest active pages to probation until probation holds a quarter of
+/// the remaining bytes.
+fn trim_residents<T>(
+    residents: &mut Residents<T>,
+    cache: &mut [OnceLock<Box<[OnceLock<Box<[T]>>]>>],
+    limit: usize,
+) {
+    while residents.bytes > limit {
+        if let Some((page, bytes)) = residents.probation.pop_front() {
+            residents.probation_bytes -= bytes;
+            if residents.parked.remove(&page).is_none() {
+                residents.active.push_back((page, bytes));
+                continue;
+            }
+            residents.bytes -= bytes;
+        } else {
+            let (page, bytes) = residents.active.pop_front().unwrap();
+            take_slot(cache, page);
+            residents.bytes -= bytes;
+        }
+    }
+    // Keep one quarter of the budget available for observing reuse between
+    // sweeps. Only exclusive access can move an initialized slot to probation.
+    let target = residents.bytes / 4;
+    while residents.probation_bytes < target {
+        let (page, bytes) = residents.active.pop_front().unwrap();
+        let values = take_slot(cache, page).unwrap();
+        residents.parked.insert(page, values);
+        residents.probation.push_back((page, bytes));
+        residents.probation_bytes += bytes;
     }
 }
 
