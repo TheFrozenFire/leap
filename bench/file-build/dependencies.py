@@ -209,10 +209,11 @@ def main():
     inputs.mkdir()  # Refuse to mix an existing plan or partial build with a new build.
     env = dict(os.environ)
     env['PATH'] = str(LEAN.parent) + ':' + env['PATH']
-    env['LEAN_PATH'] = (SCRATCH / 'verif-elab/comppoly-env/lean-path.txt').read_text().strip()
+    is_core = args.project in ('toolchain', 'core') or args.project in CORE
+    if not is_core and args.project not in ('leapmeta', 'compstark-deps') and args.project not in PROJECTS:
+        env['LEAN_PATH'] = (SCRATCH / 'verif-elab/comppoly-env/lean-path.txt').read_text().strip()
     exporter = ROOT / 'bench/term-elab/export/.lake/build/bin/leapexport'
     run([LEAN.parent / 'lake', 'build', '-q'], env, ROOT / 'bench/term-elab/export')
-    is_core = args.project in ('toolchain', 'core') or args.project in CORE
     if (args.deps is None) != (args.project in ('toolchain', 'core', 'init', 'std')):
         raise ValueError('the toolchain and Lean core\'s Init and Std build without a dependency set; every other part takes one (--deps)')
     # The dependency set's modules are the build's dependencies, though their source is in a checkout here too.
