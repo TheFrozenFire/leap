@@ -806,7 +806,6 @@ theorem input_node_sound {inp inp' : parse.Input} {nd : expr_ast.Node} {idx : U3
     LevelArenaWF inp'.t.u.levels ∧
     InstOK inp'.t ∧
     TermArenasExtend inp.t.scope inp'.t.scope ∧
-    ArenaExtends inp.t.scope.«meta» inp'.t.scope.«meta» ∧
     RawTermDenotes (termCell inp'.t.scope) idx raw ∧
     EnvOK inp'.t inp'.env ctx rows := by
   have hStep : term.Terms.node inp.t nd = Result.ok (idx, inp'.t) ∧ inp' = { inp with t := inp'.t } := by
@@ -920,7 +919,6 @@ theorem terms_retire_ok {t t' : term.Terms} {lease : term.TermsLease}
     termLen t'.scope = termLen t.scope ∧
     arenaLen t'.u.levels = arenaLen t.u.levels ∧
     (∀ k, termCell t'.scope k = termCell t.scope k) ∧
-    (∀ k, arenaCell t'.scope.«meta» k = arenaCell t.scope.«meta» k) ∧
     (∀ k, arenaCell t'.u.levels k = arenaCell t.u.levels k) := by
   unfold term.Terms.retire at h
   obtain ⟨s', hs', h⟩ := bind_eq_ok h
@@ -1071,11 +1069,10 @@ theorem terms_freeze_ok {t t' : term.Terms}
     (h : term.Terms.freeze t = Result.ok t') :
     StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
     (∀ k, termCell t'.scope k = termCell t.scope k) ∧
-    (∀ k, arenaCell t'.scope.«meta» k = arenaCell t.scope.«meta» k) ∧
     (∀ k, arenaCell t'.u.levels k = arenaCell t.u.levels k) ∧
     termLen t'.scope = termLen t.scope ∧
     arenaLen t'.u.levels = arenaLen t.u.levels ∧
-    t'.scope.tail.val = [] ∧ t'.scope.«meta».tail.val = [] ∧ t'.u.levels.tail.val = [] := by
+    t'.scope.tail.val = [] ∧ t'.u.levels.tail.val = [] := by
   unfold term.Terms.freeze at h
   obtain ⟨⟨b, s⟩, hsf, h⟩ := bind_eq_ok h
   obtain ⟨uMb, hmb, h⟩ := bind_eq_ok h
@@ -1141,20 +1138,16 @@ theorem terms_fork_leased_ok {t child parent' : term.Terms} {lease : term.TermsL
     StoreOK child.u.levels child.scope ∧ LevelArenaWF child.u.levels ∧ InstOK child ∧
     StoreOK parent'.u.levels parent'.scope ∧ LevelArenaWF parent'.u.levels ∧ InstOK parent' ∧
     (∀ k, termCell child.scope k = termCell t.scope k) ∧
-    (∀ k, arenaCell child.scope.«meta» k = arenaCell t.scope.«meta» k) ∧
     (∀ k, arenaCell child.u.levels k = arenaCell t.u.levels k) ∧
     (∀ k, termCell parent'.scope k = termCell t.scope k) ∧
-    (∀ k, arenaCell parent'.scope.«meta» k = arenaCell t.scope.«meta» k) ∧
     (∀ k, arenaCell parent'.u.levels k = arenaCell t.u.levels k) ∧
-    child.scope.private = true ∧ child.scope.«meta».private = true ∧ child.u.levels.private = true ∧
-    child.scope.tail.val = [] ∧ child.scope.«meta».tail.val = [] ∧ child.u.levels.tail.val = [] ∧
+    child.scope.private = true ∧ child.u.levels.private = true ∧
+    child.scope.tail.val = [] ∧ child.u.levels.tail.val = [] ∧
     termLen child.scope = termLen t.scope ∧
     arenaLen child.u.levels = arenaLen t.u.levels ∧
     child.scope.base = t.scope.base ∧
-    child.scope.«meta».base = t.scope.«meta».base ∧
     child.u.levels.base = t.u.levels.base ∧
     parent'.scope.base = t.scope.base ∧
-    parent'.scope.«meta».base = t.scope.«meta».base ∧
     parent'.u.levels.base = t.u.levels.base := by
   unfold term.Terms.fork_leased at h
   obtain ⟨⟨⟨sc, sl⟩, s'⟩, hsf, h⟩ := bind_eq_ok h
@@ -1239,22 +1232,19 @@ initial `nodes`/`meta`/`levels` cells and preserves `StoreOK`, `LevelArenaWF`, `
 `private = true`, `tail = []`, and `meta.free = 0`. -/
 theorem terms_rewind_private_at_base {t0 tVal t' : term.Terms} {base : Usize × Usize}
     (hok0 : StoreOK t0.u.levels t0.scope) (hlw0 : LevelArenaWF t0.u.levels)
-    (htail0 : t0.scope.tail.val = [] ∧ t0.scope.«meta».tail.val = [] ∧ t0.u.levels.tail.val = [])
+    (htail0 : t0.scope.tail.val = [] ∧ t0.u.levels.tail.val = [])
     (hckpt : term.Terms.checkpoint t0 = Result.ok base)
     (hSameBase : tVal.scope.base = t0.scope.base ∧
-      tVal.scope.«meta».base = t0.scope.«meta».base ∧
       tVal.u.levels.base = t0.u.levels.base ∧
-      tVal.scope.private = true ∧ tVal.scope.«meta».private = true ∧ tVal.u.levels.private = true)
+      tVal.scope.private = true ∧ tVal.u.levels.private = true)
     (hokVal : StoreOK tVal.u.levels tVal.scope)
     (hrew : term.Terms.rewind tVal base = Result.ok t') :
     StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
     t'.scope.base = t0.scope.base ∧
-    t'.scope.«meta».base = t0.scope.«meta».base ∧
     t'.u.levels.base = t0.u.levels.base ∧
-    t'.scope.private = true ∧ t'.scope.«meta».private = true ∧ t'.u.levels.private = true ∧
-    t'.scope.tail.val = [] ∧ t'.scope.«meta».tail.val = [] ∧ t'.u.levels.tail.val = [] ∧
+    t'.scope.private = true ∧ t'.u.levels.private = true ∧
+    t'.scope.tail.val = [] ∧ t'.u.levels.tail.val = [] ∧
     (∀ k, termCell t'.scope k = termCell t0.scope k) ∧
-    (∀ k, arenaCell t'.scope.«meta» k = arenaCell t0.scope.«meta» k) ∧
     (∀ k, arenaCell t'.u.levels k = arenaCell t0.u.levels k) := by
   have hBaseEq : base.1.val = (alloc.sync.Arc.deref t0.scope.base).len.val ∧
       base.2.val = (alloc.sync.Arc.deref t0.u.levels.base).len.val := by
@@ -1317,7 +1307,6 @@ theorem terms_rewind_private_at_base {t0 tVal t' : term.Terms} {base : Usize × 
     -- Extract storage rewind (both branches preserve exact nodes/meta/caches):
     have hStoragePost :
         s'.nodes.base = t0.scope.base ∧ s'.nodes.tail.val = [] ∧ s'.nodes.private = true ∧
-        s'.«meta».base = t0.scope.«meta».base ∧ s'.«meta».tail.val = [] ∧ s'.«meta».private = true ∧
         s'.subst_cache.data.contents.entries = [] ∧
         s'.abstract_cache.data.contents.entries = [] ∧
         s'.block_cache.data.contents.entries = [] ∧

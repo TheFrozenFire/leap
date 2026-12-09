@@ -409,14 +409,12 @@ def queryOperands : parse.query.Query → List U32
 opened locals is a checker step. -/
 theorem retry_open_first (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {ck ck1 : check.Checker} {e : U32}
     {n : Usize} {ls bs : alloc.vec.Vec U32} {ta : RawTerm}
-    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
+    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     (hloc : ck.en.locals.val = []) (hta : RawTermDenotes (termCell ck.en.t.scope) e ta)
     (hrun : OpenRun n ck (alloc.vec.Vec.new U32) (alloc.vec.Vec.new U32) (e :: List.nil) 0#usize ck1 ls bs) :
-    ∃ r, bs.val = [r] ∧ QuotePost rows G Δ ck.en ck1.en G ∧ ck1.en.«meta».val = [] ∧
-      r.val < termLen ck1.en.t.scope ∧
+    ∃ r, bs.val = [r] ∧ QuotePost rows G Δ ck.en ck1.en G ∧ r.val < termLen ck1.en.t.scope ∧
       ∀ {G2 : Ghost} {ck2 ck3 : check.Checker} {w0 w : U32} {lam : Bool},
-        QuotePost rows G Δ ck1.en ck2.en G2 → ck2.en.locals = ck1.en.locals → ck2.en.«meta» = ck1.en.«meta» →
-        w0.val < termLen ck2.en.t.scope → ls.val ≠ [] →
+        QuotePost rows G Δ ck1.en ck2.en G2 → ck2.en.locals = ck1.en.locals → w0.val < termLen ck2.en.t.scope → ls.val ≠ [] →
         check.Checker.bind ck2 (alloc.vec.Vec.deref ls) w0 lam = Result.ok (w, ck3) →
         QuotePost rows G2 Δ ck2.en ck3.en G2 := by
   cases hrun with
@@ -475,8 +473,7 @@ theorem retry_open_first (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {ck
 it opened its operands, and every later step is a checker step on every verdict. -/
 theorem answer_retry_post (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker}
     {q : parse.query.Query} {n : Usize} {r : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic)}
-    {op : U32} (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
-    (hmeta : ck.en.«meta».val = []) (hloc : ck.en.locals.val = []) (hw : ck.en.wanted = none)
+    {op : U32} (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hloc : ck.en.locals.val = []) (hw : ck.en.wanted = none)
     (hops : ∀ x ∈ queryOperands q, x.val < termLen ck.en.t.scope)
     (h : parse.query.answer ck q n = Result.ok (r, ck')) (hw' : ck'.en.wanted = some op) :
     ∃ G', QuotePost rows G Δ ck.en ck'.en G' := by

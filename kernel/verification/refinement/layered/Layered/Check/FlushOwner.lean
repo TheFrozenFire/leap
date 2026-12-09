@@ -23,7 +23,6 @@ structure FlushOwnerFrame (a b : parse.Input) (rows : U32 → Option env.Decl) (
   levelsWF : LevelArenaWF b.t.u.levels
   inst : InstOK b.t
   nodes : ∀ k, termCell b.t.scope k = termCell a.t.scope k
-  metaCells : ∀ k, arenaCell b.t.scope.«meta» k = arenaCell a.t.scope.«meta» k
   levels : ∀ k, arenaCell b.t.u.levels k = arenaCell a.t.u.levels k
   decls : b.env.decls = a.env.decls
   nameMap : b.env.name_map = a.env.name_map

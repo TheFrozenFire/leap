@@ -284,7 +284,7 @@ private theorem node_tail_ok {L : verified_arena.Arena level_ast.Univ} {S2 s' : 
   · simp only [lift, bind_ok] at h
     obtain ⟨th, -, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    exact hS.congr rfl rfl rfl rfl rfl rfl rfl rfl rfl
+    exact hS.congr rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
   · cases Result.ok_injective h
     exact hS
 

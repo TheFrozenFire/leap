@@ -460,7 +460,7 @@ theorem slow_internOK {L : verified_arena.Arena level_ast.Univ} {s self : scope_
     (hslow : scope_backend.Storage.push_node_slow s node leaf = ok (some val, self))
     (th : scope_backend.TermHints) : InternOK L s (some val, { self with hints := th }) :=
   ⟨(push_node_slow_keeps hok.store hslow : KeepsCaches s self), fun _ _ =>
-    (push_node_slow_ok hok hleaf hin hcb hslow).congr rfl rfl rfl rfl rfl rfl rfl rfl rfl⟩
+    (push_node_slow_ok hok hleaf hin hcb hslow).congr rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl⟩
 
 /-- An inline `Bound` cell committed at the end of the packed arena keeps `TermStoreOK`. -/
 theorem bound_push_ok {L : verified_arena.Arena level_ast.Univ} {s S : scope_backend.Storage}
@@ -790,7 +790,7 @@ theorem intern_binary_loop0_ok {L : verified_arena.Arena level_ast.Univ} (s : sc
         cases Result.ok_injective hc3
         cases Result.ok_injective h
         obtain ⟨hkc, hst⟩ := key.1 _ _ rfl
-        exact ⟨hkc, fun _ _ => hst.congr rfl rfl rfl rfl rfl rfl rfl rfl rfl⟩
+        exact ⟨hkc, fun _ _ => hst.congr rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl⟩
       | inr q =>
         cases Result.ok_injective hs4
         cases Result.ok_injective hc3

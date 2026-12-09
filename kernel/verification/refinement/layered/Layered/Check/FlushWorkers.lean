@@ -27,8 +27,8 @@ private theorem worker_finish_success {t nextTerms outTerms s saved out pb job r
     (vf : VerifierFrame) (member : job ∈ pb.jobs.val) (entry : SavedStore t pb s)
     (res : KnownResolutions pb.env job.context job.context.known)
     (hs : StoreOK t.u.levels t.scope) (hl : LevelArenaWF t.u.levels) (hi : InstOK t)
-    (privateFork : t.scope.private = true ∧ t.scope.«meta».private = true ∧ t.u.levels.private = true)
-    (tails : t.scope.tail.val = [] ∧ t.scope.«meta».tail.val = [] ∧ t.u.levels.tail.val = [])
+    (privateFork : t.scope.private = true ∧ t.u.levels.private = true)
+    (tails : t.scope.tail.val = [] ∧ t.u.levels.tail.val = [])
     (env : EnvOK t pb.env job.context rows) (closed : DeclsClosed t pb.env)
     (nat : ∀ n, (staticWorld t pb.env job.context job.context.known).authorized n →
       NatReservedOK (staticWorld t pb.env job.context job.context.known))
@@ -40,11 +40,10 @@ private theorem worker_finish_success {t nextTerms outTerms s saved out pb job r
       (term.Terms.rewind nextTerms base = Result.ok outTerms ∧
         (nbe.Store.release_values saved = Result.ok out ∨ nbe.Store.clear saved = Result.ok out))) :
     StoreOK outTerms.u.levels outTerms.scope ∧ LevelArenaWF outTerms.u.levels ∧ InstOK outTerms ∧
-    outTerms.scope.private = true ∧ outTerms.scope.«meta».private = true ∧ outTerms.u.levels.private = true ∧
-    outTerms.scope.tail.val = [] ∧ outTerms.scope.«meta».tail.val = [] ∧ outTerms.u.levels.tail.val = [] ∧
+    outTerms.scope.private = true ∧ outTerms.u.levels.private = true ∧
+    outTerms.scope.tail.val = [] ∧ outTerms.u.levels.tail.val = [] ∧
     term.Terms.checkpoint outTerms = Result.ok base ∧
     (∀ k, termCell outTerms.scope k = termCell t.scope k) ∧
-    (∀ k, arenaCell outTerms.scope.«meta» k = arenaCell t.scope.«meta» k) ∧
     (∀ k, arenaCell outTerms.u.levels k = arenaCell t.u.levels k) ∧
     out.generation = some job.context.generation ∧ out.verdict_known = job.context.known ∧
     HolderOK t pb.env out.verdict_known out.native ∧
@@ -72,8 +71,8 @@ private theorem worker_entry_returns {R : Type} (ri : parse.Ranges R)
     {fork initial pb rows ranges res returned lr pan covered flag}
     (vf : VerifierFrame) (saved : SavedStore fork pb initial)
     (hs : StoreOK fork.u.levels fork.scope) (hl : LevelArenaWF fork.u.levels) (hi : InstOK fork)
-    (priv : fork.scope.private = true ∧ fork.scope.«meta».private = true ∧ fork.u.levels.private = true)
-    (tails : fork.scope.tail.val = [] ∧ fork.scope.«meta».tail.val = [] ∧ fork.u.levels.tail.val = [])
+    (priv : fork.scope.private = true ∧ fork.u.levels.private = true)
+    (tails : fork.scope.tail.val = [] ∧ fork.u.levels.tail.val = [])
     (closed : DeclsClosed fork pb.env)
     (jobFacts : ∀ j ∈ pb.jobs.val, EnvOK fork pb.env j.context rows ∧ KnownResolutions pb.env j.context j.context.known ∧
       j.decl.unsafe_ = false ∧ j.context.live = false ∧
@@ -88,11 +87,10 @@ private theorem worker_entry_returns {R : Type} (ri : parse.Ranges R)
           DeclDerivesCert (staticWorld fork pb.env job.context job.context.known) job.decl job.value job.theorem := by
   let I := fun (t : term.Terms) (s : nbe.Store) =>
     StoreOK t.u.levels t.scope ∧ LevelArenaWF t.u.levels ∧ InstOK t ∧
-    (t.scope.private = true ∧ t.scope.«meta».private = true ∧ t.u.levels.private = true) ∧
-    (t.scope.tail.val = [] ∧ t.scope.«meta».tail.val = [] ∧ t.u.levels.tail.val = []) ∧
+    (t.scope.private = true ∧ t.u.levels.private = true) ∧
+    (t.scope.tail.val = [] ∧ t.u.levels.tail.val = []) ∧
     term.Terms.checkpoint t = term.Terms.checkpoint fork ∧
     (∀ k, termCell t.scope k = termCell fork.scope k) ∧
-    (∀ k, arenaCell t.scope.«meta» k = arenaCell fork.scope.«meta» k) ∧
     (∀ k, arenaCell t.u.levels k = arenaCell fork.u.levels k) ∧
     SavedStore t pb s ∧ WorkerStoreAt fork pb initial s
   have start : I fork initial := ⟨hs, hl, hi, priv, tails, rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, saved, .inl rfl⟩

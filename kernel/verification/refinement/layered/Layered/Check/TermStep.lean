@@ -99,7 +99,6 @@ theorem _root_.Layered.Nbe.Physical.Inv.node_step (hF : NativeAuthorizedFrame) {
     Inv (engineWorld { en with t := t' }) G Δ { en with t := t' } ∧ OuterOK rows { en with t := t' } ∧
       WorldExtends (engineWorld en) (engineWorld { en with t := t' }) ∧
       TermArenasExtend en.t.scope t'.scope ∧ ArenaExtends en.t.u.levels t'.u.levels ∧
-      ArenaExtends en.t.scope.«meta» t'.scope.«meta» ∧
       RawTermDenotes (termCell t'.scope) i r := by
   sorry
 

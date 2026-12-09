@@ -655,7 +655,6 @@ def MapErrTermsExtendsLaw : Prop :=
     (StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → InstOK t →
       StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
       arenaVals t.scope <+: arenaVals t'.scope ∧
-      arenaVals t.scope.«meta» <+: arenaVals t'.scope.«meta» ∧
       arenaVals t.u.levels <+: arenaVals t'.u.levels)
 
 theorem MapErrTermsExtendsLaw.toMapErrOk (h : MapErrTermsExtendsLaw) : MapErrOkLaw :=
@@ -809,7 +808,6 @@ private theorem finish_any_result_preserves (hArc : ArcGetMutLaw) (hMapErr : Map
     inp'.pending.val = [] ∧ inp'.pending_batch = none ∧
     StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
     arenaVals inp.t.scope <+: arenaVals inp'.t.scope ∧
-    arenaVals inp.t.scope.«meta» <+: arenaVals inp'.t.scope.«meta» ∧
     arenaVals inp.t.u.levels <+: arenaVals inp'.t.u.levels ∧
     InMemoryArenaWF inp'.env.names ∧ InMemoryArenaWF inp'.env.name_keys ∧
     (∀ snaps, EnvJournaled inp.env snaps → EnvJournaled inp'.env snaps) := by
@@ -1241,7 +1239,6 @@ theorem m4_input_rollback_coupled (hArc : ArcGetMutLaw) (hMapErr : MapErrTermsEx
     (hgenLeInp : inp.context.generation.val ≤ inp.generations.val)
     (hgenGe : inpC.generations.val ≤ inp.generations.val)
     (hpN : arenaVals inpC.t.scope <+: arenaVals inp.t.scope)
-    (hpM : arenaVals inpC.t.scope.«meta» <+: arenaVals inp.t.scope.«meta»)
     (hpL : arenaVals inpC.t.u.levels <+: arenaVals inp.t.u.levels)
     (hcp : term.Terms.checkpoint inpC.t = Result.ok cp.terms)
     (hj : EnvJournaled inp.env (snaps ++ [e0])) (hag0 : EnvAgrees inpC.env e0)
@@ -1569,7 +1566,6 @@ theorem rollback_module_artifact_coupled (hArc : ArcGetMutLaw) (hMapErr : MapErr
     (hModRoot : inp.root = inpMod.root)
     (hModGen : inpMod.generations.val ≤ inp.generations.val)
     (hpNMod : arenaVals inpMod.t.scope <+: arenaVals inp.t.scope)
-    (hpMMod : arenaVals inpMod.t.scope.«meta» <+: arenaVals inp.t.scope.«meta»)
     (hpLMod : arenaVals inpMod.t.u.levels <+: arenaVals inp.t.u.levels)
     (hcpMod : term.Terms.checkpoint inpMod.t = Result.ok cp.module.terms)
     (hagMod : EnvAgrees inpMod.env eMod) (hnMod : cp.module.names.val = arenaLen inpMod.env.names)
@@ -1592,7 +1588,6 @@ theorem rollback_module_artifact_coupled (hArc : ArcGetMutLaw) (hMapErr : MapErr
     (hPubRoot : inpMod.root = inpPub.root)
     (hPubGen : inpPub.generations.val ≤ inpMod.generations.val)
     (hpNPub : arenaVals inpPub.t.scope <+: arenaVals inpMod.t.scope)
-    (hpMPub : arenaVals inpPub.t.scope.«meta» <+: arenaVals inpMod.t.scope.«meta»)
     (hpLPub : arenaVals inpPub.t.u.levels <+: arenaVals inpMod.t.u.levels)
     (hcpPub : term.Terms.checkpoint inpPub.t = Result.ok cp.publication.terms)
     (hagPub : EnvAgrees inpPub.env ePub) (hnPub : cp.publication.names.val = arenaLen inpPub.env.names)
@@ -2674,7 +2669,6 @@ private theorem submit_any_err_preserves (hArc : ArcGetMutLaw) (hMapErr : MapErr
     self1.fingerprints = inp.fingerprints ∧
     StoreOK self1.t.u.levels self1.t.scope ∧ LevelArenaWF self1.t.u.levels ∧ InstOK self1.t ∧
     arenaVals inp.t.scope <+: arenaVals self1.t.scope ∧
-    arenaVals inp.t.scope.«meta» <+: arenaVals self1.t.scope.«meta» ∧
     arenaVals inp.t.u.levels <+: arenaVals self1.t.u.levels ∧
     InMemoryArenaWF self1.env.names ∧ InMemoryArenaWF self1.env.name_keys ∧
     EnvAgrees self1.env inp.env ∧ self1.env.checking_cache = inp.env.checking_cache ∧
@@ -2751,7 +2745,6 @@ theorem m4_flush_err_coupled (hArc : ArcGetMutLaw) (hMapErr : MapErrTermsExtends
     inp'.context_reset = inp.context_reset ∧ inp'.generations = inp.generations ∧
     inp'.views = inp.views ∧ inp'.transaction = inp.transaction ∧
     arenaVals inp.t.scope <+: arenaVals inp'.t.scope ∧
-    arenaVals inp.t.scope.«meta» <+: arenaVals inp'.t.scope.«meta» ∧
     arenaVals inp.t.u.levels <+: arenaVals inp'.t.u.levels ∧
     EnvAgrees inp'.env inp.env ∧
     (∀ snaps, EnvJournaled inp.env snaps → EnvJournaled inp'.env snaps) ∧
@@ -2926,7 +2919,6 @@ theorem m4_flush_err_coupled (hArc : ArcGetMutLaw) (hMapErr : MapErrTermsExtends
         c.transaction = inp.transaction ∧ c.package_verdicts = inp.package_verdicts ∧ c.fingerprints = inp.fingerprints ∧
         StoreOK c.t.u.levels c.t.scope ∧ LevelArenaWF c.t.u.levels ∧ InstOK c.t ∧
         arenaVals inp.t.scope <+: arenaVals c.t.scope ∧
-        arenaVals inp.t.scope.«meta» <+: arenaVals c.t.scope.«meta» ∧
         arenaVals inp.t.u.levels <+: arenaVals c.t.u.levels ∧
         InMemoryArenaWF c.env.names ∧ InMemoryArenaWF c.env.name_keys ∧
         EnvAgrees c.env inp.env ∧ c.env.checking_cache = inp.env.checking_cache ∧

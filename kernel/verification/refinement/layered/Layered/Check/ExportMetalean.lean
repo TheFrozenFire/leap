@@ -524,7 +524,7 @@ theorem inductive_add_export_metalean_sound
         (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow i0.params c)))
         (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows))
         ck7.en) ∧
-      (ck7.en.«meta».val = [] ∧ ck7.en.t = t7 ∧
+      (ck7.en.t = t7 ∧
       ck7.en.env = e7 ∧ ck7.en.context = p4.ctx ∧
       (b = true → e7 = ck5.en.env ∧ t7 = ck5.en.t) ∧
       (b = false → ∃ n, inductive.fresh_universe ck5.en.env (alloc.vec.Vec.deref i0.d.params) = Result.ok (n, e7) ∧

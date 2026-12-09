@@ -122,7 +122,6 @@ theorem _root_.Layered.Nbe.Physical.Inv.node_stepIn (hF : NativeAuthorizedFrame)
     Inv (worldIn A { en with t := t' }) G Δ { en with t := t' } ∧ OuterOKIn A rows { en with t := t' } ∧
       WorldExtends (worldIn A en) (worldIn A { en with t := t' }) ∧
       TermArenasExtend en.t.scope t'.scope ∧ ArenaExtends en.t.u.levels t'.u.levels ∧
-      ArenaExtends en.t.scope.«meta» t'.scope.«meta» ∧
       RawTermDenotes (termCell t'.scope) i r := by
   obtain ⟨hok', hxN, hu, hraw⟩ := terms_node_store_ok ho.store hr h
   obtain ⟨-, -, -, -, hxM, -⟩ := terms_node_spec ho.store.terms.wf h

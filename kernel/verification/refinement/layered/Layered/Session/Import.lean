@@ -482,7 +482,7 @@ theorem signatures_import_ok (hArc : ArcGetMutLaw) :
 theorem import_diag_terms_ok (hArc : ArcGetMutLaw) {e e' : error_ast.Error error.Diagnostic} {t' : term.Terms}
     (hc : ImportTermsOK entry) (h : error.ErrorDiagnostic.import e entry = Result.ok (e', t')) :
     ImportTermsOK t' ∧ TermArenasExtend entry.scope t'.scope ∧ ArenaExtends entry.u.levels t'.u.levels ∧
-      t'.u.map.base.flat = entry.u.map.base.flat ∧ ArenaExtends entry.scope.meta t'.scope.meta := by
+      t'.u.map.base.flat = entry.u.map.base.flat := by
   unfold error.ErrorDiagnostic.import at h
   obtain ⟨⟨d, back⟩, _, h⟩ := bind_eq_ok h
   replace h : (match d.storage with

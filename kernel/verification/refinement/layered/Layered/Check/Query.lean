@@ -179,7 +179,7 @@ theorem query_checker_ok {rows : U32 → Option env.Decl} {ev : env.Environment}
       engineWorld ck.en = staticWorld t ev synthetic.Context.LIVE kn ∧
       StoreInv (staticWorld t ev synthetic.Context.LIVE kn) G' ck.en.s ev ∧ ck.en.t = t ∧ ck.en.env = ev ∧
       ck.en.context = synthetic.Context.LIVE ∧ ck.en.known = kn ∧ ck.en.locals.val = [] ∧
-      ck.en.«meta».val = [] ∧ Δ.params = params.val ∧ Δ.unsafe_ = false ∧ Δ.partial_ = false ∧
+      Δ.params = params.val ∧ Δ.unsafe_ = false ∧ Δ.partial_ = false ∧
       ck.gadgets = none := by
   obtain ⟨v, ck0, hv, hck, rfl⟩ := hq
   obtain ⟨G', Δ, hinv, ho, hw, hst, ht, he, hc, hk, hl, hm, hp, hu, hpa, hg⟩ :=
@@ -478,11 +478,10 @@ theorem openSteps_post (hF : NativeAuthorizedFrame) {rows : U32 → Option env.D
     {c c' : check.Checker} {ls ls' : alloc.vec.Vec U32} {e body : U32} {k : Nat}
     (hs : OpenSteps q c ls e k c' ls' body) :
     ∀ {te : RawTerm} {fs : List RawTerm},
-      Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → c.en.«meta».val = [] →
-      RawTermDenotes (termCell c.en.t.scope) e te →
+      Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → RawTermDenotes (termCell c.en.t.scope) e te →
       List.Forall₂ (RawTermDenotes (termCell c.en.t.scope)) ls.val fs →
       (ls.val ≠ [] → c.en.locals.val ≠ []) →
-      QuotePost rows G Δ c.en c'.en G ∧ c'.en.«meta».val = [] ∧ c'.gadgets = c.gadgets ∧
+      QuotePost rows G Δ c.en c'.en G ∧ c'.gadgets = c.gadgets ∧
         (ls'.val ≠ [] → c'.en.locals.val ≠ []) ∧
         ∃ tb fs', RawTermDenotes (termCell c'.en.t.scope) body tb ∧
           List.Forall₂ (RawTermDenotes (termCell c'.en.t.scope)) ls'.val fs' := by
@@ -549,12 +548,11 @@ theorem openRun_post (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Dec
     {n q : Usize} {c c' : check.Checker} {ls bs ls' bs' : alloc.vec.Vec U32} {es : List U32}
     (hr : OpenRun n c ls bs es q c' ls' bs') :
     ∀ {tes fs gs : List RawTerm},
-      Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → c.en.«meta».val = [] →
-      List.Forall₂ (RawTermDenotes (termCell c.en.t.scope)) es tes →
+      Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → List.Forall₂ (RawTermDenotes (termCell c.en.t.scope)) es tes →
       List.Forall₂ (RawTermDenotes (termCell c.en.t.scope)) ls.val fs →
       List.Forall₂ (RawTermDenotes (termCell c.en.t.scope)) bs.val gs →
       (ls.val ≠ [] → c.en.locals.val ≠ []) →
-      QuotePost rows G Δ c.en c'.en G ∧ c'.en.«meta».val = [] ∧ c'.gadgets = c.gadgets ∧
+      QuotePost rows G Δ c.en c'.en G ∧ c'.gadgets = c.gadgets ∧
         ∃ fs' gs', List.Forall₂ (RawTermDenotes (termCell c'.en.t.scope)) ls'.val fs' ∧
           List.Forall₂ (RawTermDenotes (termCell c'.en.t.scope)) bs'.val gs' := by
   induction hr with
@@ -667,8 +665,7 @@ theorem openSteps_first (hF : NativeAuthorizedFrame) {rows : U32 → Option env.
     {q : Usize} {c c' : check.Checker} {ls ls' : alloc.vec.Vec U32} {e body : U32} {k : Nat}
     (hs : OpenSteps q c ls e k c' ls' body) :
     ∀ {te : RawTerm} {fs : List RawTerm},
-      Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → c.en.«meta».val = [] →
-      RawTermDenotes (termCell c.en.t.scope) e te →
+      Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → RawTermDenotes (termCell c.en.t.scope) e te →
       List.Forall₂ (RawTermDenotes (termCell c.en.t.scope)) ls.val fs →
       (ls.val ≠ [] → c.en.locals.val ≠ []) → q = 0#usize →
       ∃ bs xs ids zs, peelWrittenBinders (termCell c'.en.t.scope) k e = some (bs, body) ∧

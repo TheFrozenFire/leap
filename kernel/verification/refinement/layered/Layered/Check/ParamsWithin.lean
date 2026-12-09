@@ -117,9 +117,9 @@ theorem levelClosedA_denotes {levels : Nat → Option level_ast.Univ} {ps : List
 def InScope (levels : Nat → Option level_ast.Univ) (ps : List U32) (hnd : ps.Nodup) (l : U32) : Prop :=
   ∃ u, UnivDenotes levels ps hnd l u
 
-/-- The term at `x` is monomorphic. -/
+/-- The term at `x` is monomorphic: its packed cell's polymorphic flag is clear. -/
 def NonPoly (t : term.Terms) (x : U32) : Prop :=
-  ∃ m, arenaCell t.scope.«meta» x.val = some m ∧ m.polymorphic = false
+  ∃ p, arenaCell t.scope.packed x.val = some p ∧ (p.flags &&& 1#u8) = 0#u8
 
 /-- The walk's invariant: every seen node's own levels satisfy `P`, and its children are seen, still to
 visit, or monomorphic. -/

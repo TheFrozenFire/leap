@@ -125,7 +125,7 @@ theorem rewind_loop_frame : ∀ (rem : alloc.vec.Vec expr_ast.Node) (st st' : sc
 /-- `Storage::rewind` to `n` keeps the first `n` node and metadata cells, restricts the free-name
 cache to them and empties the other caches. -/
 theorem storage_rewind_vals (hArc : ArcBaseGetMutLaw) {s s' : scope_backend.Storage} {n : Usize}
-    (hwn : InMemoryArenaWF s.nodes) (hwm : InMemoryArenaWF s.«meta»)
+    (hwn : InMemoryArenaWF s.nodes)
     (h : scope_backend.Storage.rewind s n = Result.ok (true, s')) :
     InMemoryArenaWF s'.nodes ∧ arenaVals s'.nodes = (arenaVals s.nodes).take n.val ∧
       InMemoryArenaWF s'.«meta» ∧ arenaVals s'.«meta» = (arenaVals s.«meta»).take n.val ∧
@@ -191,7 +191,6 @@ theorem terms_rewind_restores (hArc : ArcBaseGetMutLaw) {t0 t t' : term.Terms} {
     (hok0 : StoreOK t0.u.levels t0.scope) (hlw0 : LevelArenaWF t0.u.levels)
     (hok : StoreOK t.u.levels t.scope) (hlw : LevelArenaWF t.u.levels)
     (hpN : arenaVals t0.scope <+: arenaVals t.scope)
-    (hpM : arenaVals t0.scope.«meta» <+: arenaVals t.scope.«meta»)
     (hpL : arenaVals t0.u.levels <+: arenaVals t.u.levels)
     (hmN : mark.1.val = termLen t0.scope) (hmL : mark.2.val = arenaLen t0.u.levels)
     (h : term.Terms.rewind t mark = Result.ok t') :
@@ -424,7 +423,6 @@ theorem input_rollback_restores (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw) {i
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
     (hok0 : StoreOK t0.u.levels t0.scope) (hlw0 : LevelArenaWF t0.u.levels)
     (hpN : arenaVals t0.scope <+: arenaVals inp.t.scope)
-    (hpM : arenaVals t0.scope.«meta» <+: arenaVals inp.t.scope.«meta»)
     (hpL : arenaVals t0.u.levels <+: arenaVals inp.t.u.levels)
     (hmN : cp.terms.1.val = termLen t0.scope) (hmL : cp.terms.2.val = arenaLen t0.u.levels)
     (hj : EnvJournaled inp.env (snaps ++ [e0])) (hwfN : InMemoryArenaWF inp.env.names)
@@ -869,8 +867,7 @@ def AuthorizedAgrees : Prop :=
   ∀ (t t' : term.Terms) (ev ev' : env.Environment) (ctx : synthetic.Context) (n : U32),
     StoreOK t.u.levels t.scope → StoreOK t'.u.levels t'.scope →
     LevelArenaWF t.u.levels → LevelArenaWF t'.u.levels →
-    termCell t'.scope = termCell t.scope → arenaCell t'.scope.«meta» = arenaCell t.scope.«meta» →
-    arenaCell t'.u.levels = arenaCell t.u.levels → EnvAgrees ev' ev →
+    termCell t'.scope = termCell t.scope → arenaCell t'.u.levels = arenaCell t.u.levels → EnvAgrees ev' ev →
     ev'.checking_cache = none → ev.checking_cache = none →
     InMemoryArenaWF ev.names → InMemoryArenaWF ev'.names →
     InMemoryArenaWF ev.name_keys → InMemoryArenaWF ev'.name_keys →
@@ -939,7 +936,6 @@ theorem staticWorld_agree {t t' : term.Terms} {ev ev' : env.Environment}
     (hok : StoreOK t.u.levels t.scope) (hok' : StoreOK t'.u.levels t'.scope)
     (hlw : LevelArenaWF t.u.levels) (hlw' : LevelArenaWF t'.u.levels)
     (hcN : termCell t'.scope = termCell t.scope)
-    (hcM : arenaCell t'.scope.«meta» = arenaCell t.scope.«meta»)
     (hcL : arenaCell t'.u.levels = arenaCell t.u.levels) (hE : EnvAgrees ev' ev)
     (hc' : ev'.checking_cache = none) (hc : ev.checking_cache = none) (hrows : EnvRows ev rows)
     (hwN : InMemoryArenaWF ev.names) (hwN' : InMemoryArenaWF ev'.names)
@@ -1025,7 +1021,6 @@ theorem input_rollback_world (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw)
     (hEC : EnvOK inpC.t inpC.env ctx rows) (hNC : NameTablesOK inpC.env)
     (hCC : inpC.env.checking_cache = none)
     (hpN : arenaVals inpC.t.scope <+: arenaVals inp.t.scope)
-    (hpM : arenaVals inpC.t.scope.«meta» <+: arenaVals inp.t.scope.«meta»)
     (hpL : arenaVals inpC.t.u.levels <+: arenaVals inp.t.u.levels)
     (hcp : term.Terms.checkpoint inpC.t = Result.ok cp.terms)
     (hj : EnvJournaled inp.env (snaps ++ [e0])) (hag0 : EnvAgrees inpC.env e0)
@@ -1102,7 +1097,6 @@ theorem builderRun_inv {rows : U32 → Option env.Decl} {inp inp' : parse.Input}
     StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
       EnvOK inp'.t inp'.env synthetic.Context.LIVE rows ∧ NameTablesOK inp'.env ∧ EnvJournaled inp'.env snaps ∧
       arenaVals inp.t.scope <+: arenaVals inp'.t.scope ∧
-      arenaVals inp.t.scope.«meta» <+: arenaVals inp'.t.scope.«meta» ∧
       arenaVals inp.t.u.levels <+: arenaVals inp'.t.u.levels ∧
       inp' = { inp with t := inp'.t, env := inp'.env } := by
   induction hr with

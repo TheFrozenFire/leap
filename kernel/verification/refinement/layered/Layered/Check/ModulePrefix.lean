@@ -1311,7 +1311,7 @@ theorem ModuleInputAt.finish {before after : parse.Input} {event : Nat}
     ModuleInputAt after event ∧ EnvJournaled after.env snapshots ∧
       after.views = before.views ∧ after.transaction = before.transaction ∧
       TermArenasExtend before.t.scope after.t.scope ∧
-      ArenaExtends before.t.u.levels after.t.u.levels ∧ ArenaExtends before.t.scope.meta after.t.scope.meta := by
+      ArenaExtends before.t.u.levels after.t.u.levels := by
   obtain ⟨ready, views, rows, nodes, levels, metas⟩ := entry.ready.finish arc okFrame errFrame call
   obtain ⟨mid, _, frame, _, _, envAt, _⟩ :=
     finish_pre arc entry.ready.store entry.ready.levels entry.ready.inst entry.ready.names.tables.flush call
@@ -1352,7 +1352,6 @@ theorem ModuleInputAt.restore_checkpoint {before joined saved after : parse.Inpu
     (markCurrent : cp.views.current = saved.views.current)
     (markRow : cp.views.next_row = saved.views.next_row)
     (nodes : arenaVals saved.t.scope <+: arenaVals joined.t.scope)
-    (metas : arenaVals saved.t.scope.meta <+: arenaVals joined.t.scope.meta)
     (levels : arenaVals saved.t.u.levels <+: arenaVals joined.t.u.levels)
     (closures : BaseExtends saved.views.closures joined.views.closures)
     (identities : BaseExtends saved.views.identities joined.views.identities)
@@ -1422,7 +1421,6 @@ theorem ModuleInputAt.rollback_saved {before saved after : parse.Input}
     (markCurrent : cp.views.current = saved.views.current)
     (markRow : cp.views.next_row = saved.views.next_row)
     (nodes : TermArenasExtend saved.t.scope before.t.scope)
-    (metas : ArenaExtends saved.t.scope.meta before.t.scope.meta)
     (levels : ArenaExtends saved.t.u.levels before.t.u.levels)
     (closures : BaseExtends saved.views.closures before.views.closures)
     (identities : BaseExtends saved.views.identities before.views.identities)
@@ -1735,7 +1733,6 @@ theorem ModuleJournalsAt.rollback_checkpoint {before after : parse.Input}
     (moduleBacking : before.views.modules.flat = mark.input.views.modules.flat)
     (registryBacking : before.views.artifacts.flat = mark.input.views.artifacts.flat)
     (nodes : TermArenasExtend mark.input.t.scope before.t.scope)
-    (metas : ArenaExtends mark.input.t.scope.meta before.t.scope.meta)
     (levels : ArenaExtends mark.input.t.u.levels before.t.u.levels)
     (closures : BaseExtends mark.input.views.closures before.views.closures)
     (identities : BaseExtends mark.input.views.identities before.views.identities)

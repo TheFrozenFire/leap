@@ -104,8 +104,7 @@ theorem worker_retry_writeback (vf : VerifierFrame)
     StoreOK out.u.levels out.scope ∧ LevelArenaWF out.u.levels ∧ InstOK out ∧
     arenaVals out.scope = arenaVals t.scope ∧
     TermArenasEq out.scope t.scope ∧ arenaVals out.u.levels = arenaVals t.u.levels ∧
-    SameFork t.scope out.scope ∧ SameFork t.scope.«meta» out.scope.«meta» ∧
-    SameFork t.u.levels out.u.levels ∧ EnvOK out ev ctx rows ∧ DeclsClosed out ev ∧
+    SameFork t.scope out.scope ∧ SameFork t.u.levels out.u.levels ∧ EnvOK out ev ctx rows ∧ DeclsClosed out ev ∧
     staticWorld out ev ctx ctx.known = staticWorld t ev ctx ctx.known ∧
     resumed.generation = s.generation ∧ resumed.verdict_known = ctx.known ∧
     HolderOK out ev resumed.verdict_known resumed.native ∧

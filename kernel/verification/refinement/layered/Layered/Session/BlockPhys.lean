@@ -344,8 +344,7 @@ theorem StepFrame.ofTerms {C : parse.Input → Prop} {U : U32 → Prop} (hC : Ca
     (h : StoreOK inp.t.u.levels inp.t.scope → LevelArenaWF inp.t.u.levels → InstOK inp.t →
       inp.t.u.map.base.flat = none →
       StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
-        TermArenasExtend inp.t.scope t'.scope ∧ ArenaExtends inp.t.scope.«meta» t'.scope.«meta» ∧
-        ArenaExtends inp.t.u.levels t'.u.levels ∧ t'.u.map.base.flat = none) :
+        TermArenasExtend inp.t.scope t'.scope ∧ ArenaExtends inp.t.u.levels t'.u.levels ∧ t'.u.map.base.flat = none) :
     StepFrame C C U { inp with t := t' } inp := fun rows _ hc => by
   obtain ⟨hok, hlw, hinst, hxN, hxM, hxL, hmap⟩ := h hc.store hc.levels hc.inst hc.unpacked.2.2.2.1
   exact ⟨⟨rows, hc.ofTerms hok hlw hinst hxN hxL hmap⟩, InputOuterEq.refl inp, rfl, ContextProgress.refl inp,
@@ -359,8 +358,7 @@ theorem TypedFrame.ofTerms {inp : parse.Input} {t' : term.Terms}
     (h : StoreOK inp.t.u.levels inp.t.scope → LevelArenaWF inp.t.u.levels → InstOK inp.t →
       inp.t.u.map.base.flat = none →
       StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
-        TermArenasExtend inp.t.scope t'.scope ∧ ArenaExtends inp.t.scope.«meta» t'.scope.«meta» ∧
-        ArenaExtends inp.t.u.levels t'.u.levels ∧ t'.u.map.base.flat = none) :
+        TermArenasExtend inp.t.scope t'.scope ∧ ArenaExtends inp.t.u.levels t'.u.levels ∧ t'.u.map.base.flat = none) :
     TypedFrame { inp with t := t' } inp :=
   StepFrame.ofTerms cachedContextOK_congr h
 

@@ -31,7 +31,7 @@ theorem worldOf_static (t : term.Terms) (ev : env.Environment) (ctx : synthetic.
 theorem fresh_engine_outer {rows : U32 → Option env.Decl} {en : nbe.Engine} {t : term.Terms}
     {ev : env.Environment} {ctx : synthetic.Context} {kn : nbe.Known} {W : World}
     (ht : en.t = t) (hev : en.env = ev) (hctx : en.context = ctx) (hkn : en.known = kn)
-    (hn : en.nodes.val = []) (hm : en.«meta».val = [])
+    (hn : en.nodes.val = [])
     (hok : StoreOK t.u.levels t.scope) (hlw : LevelArenaWF t.u.levels) (hinst : InstOK t)
     (hE : EnvOK t ev ctx rows) (hKO : KnownOK ev ctx kn)
     (hW : WorldOf t ev ctx kn W) (hNat : ∀ n, W.authorized n → NatReservedOK W) :
@@ -53,7 +53,7 @@ theorem checker_with_safety_ok {rows : U32 → Option env.Decl} {t : term.Terms}
     (hstore : StoreInv W G s ev) :
     ∃ G' Δ, Inv (engineWorld ck.en) G' Δ ck.en ∧ OuterOK rows ck.en ∧ engineWorld ck.en = W ∧
       StoreInv W G' ck.en.s ev ∧ ck.en.t = t ∧ ck.en.env = ev ∧ ck.en.context = ctx ∧
-      ck.en.known = kn ∧ ck.en.locals.val = [] ∧ ck.en.«meta».val = [] ∧ Δ.params = params.val ∧
+      ck.en.known = kn ∧ ck.en.locals.val = [] ∧ Δ.params = params.val ∧
       Δ.unsafe_ = unsafe_ ∧ Δ.partial_ = false ∧ ck.gadgets = none := by
   have h0 := h
   unfold check.Checker.with_safety at h0
@@ -85,7 +85,7 @@ theorem checker_continuing_ok {rows : U32 → Option env.Decl} {t : term.Terms} 
     ∃ G' Δ, Inv (engineWorld ck.en) G' Δ ck.en ∧ OuterOK rows ck.en ∧ engineWorld ck.en = W ∧
       StoreInv W G' ck.en.s ev ∧ G'.locals = G.locals ∧ ck.en.s.context = s.context ∧
       Δ.context = s.context.val ∧ Δ.locals = G.locals s.context.val ∧ ck.en.locals = locals ∧
-      ck.en.local_binders = lbs ∧ ck.en.t = t ∧ ck.en.env = ev ∧ ck.en.«meta».val = [] ∧ ck.gadgets = none ∧
+      ck.en.local_binders = lbs ∧ ck.en.t = t ∧ ck.en.env = ev ∧ ck.gadgets = none ∧
       Δ.params = params.val ∧ Δ.unsafe_ = unsafe_ ∧ Δ.partial_ = false := by
   have h0 := h
   unfold check.Checker.continuing at h0
@@ -283,7 +283,7 @@ theorem phase_continuing {rows rows' : U32 → Option env.Decl} {ck ck2 : check.
     ∃ G'' Δ', Inv (engineWorld ck2.en) G'' Δ' ck2.en ∧ OuterOK rows' ck2.en ∧
       WorldExtends (engineWorld ck.en) (engineWorld ck2.en) ∧ G''.locals = G'.locals ∧
       ck2.en.locals = ck.en.locals ∧ ck2.en.local_binders = ck.en.local_binders ∧ ck2.en.t = ck.en.t ∧
-      ck2.en.env = ev' ∧ ck2.en.context = ctx' ∧ ck2.en.«meta».val = [] ∧ ck2.gadgets = none ∧
+      ck2.en.env = ev' ∧ ck2.en.context = ctx' ∧ ck2.gadgets = none ∧
       Δ'.params = params.val ∧ Δ'.unsafe_ = unsafe_ ∧ Δ'.partial_ = false := by
   obtain ⟨ht2, hev2, hctx2, hkn2⟩ := checker_continuing_fields h
   have hkn2' : ck2.en.known = ck.en.known := Result.ok_injective (hkn2.symm.trans hkn)
@@ -310,7 +310,7 @@ theorem checker_with_safety_fields {t : term.Terms} {ev : env.Environment} {ctx 
     {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ : Bool} {ck : check.Checker}
     (h : check.Checker.with_safety t ev ctx s params unsafe_ = ok ck) :
     ck.en.t = t ∧ ck.en.env = ev ∧ ck.en.context = ctx ∧ nbe.Known.new ev ctx = ok ck.en.known ∧
-      ck.en.nodes.val = [] ∧ ck.en.«meta».val = [] ∧ ck.en.locals.val = [] ∧ ck.gadgets = none := by
+      ck.en.nodes.val = [] ∧ ck.en.locals.val = [] ∧ ck.gadgets = none := by
   unfold check.Checker.with_safety at h
   obtain ⟨store1, -, h⟩ := bind_eq_ok h
   obtain ⟨en, hnew, h⟩ := bind_eq_ok h
@@ -336,7 +336,7 @@ theorem checker_with_safety_extends {rows rows' : U32 → Option env.Decl} {M : 
     ∃ G' Δ, Inv (engineWorld ck.en) G' Δ ck.en ∧ OuterOK rows' ck.en ∧
       WorldExtends (engineWorld M) (engineWorld ck.en) ∧ StoreInv (engineWorld ck.en) G' ck.en.s ev ∧
       ck.en.t = t ∧ ck.en.env = ev ∧ ck.en.context = ctx ∧ ck.en.known = M.known ∧
-      ck.en.locals.val = [] ∧ ck.en.«meta».val = [] ∧ Δ.params = params.val ∧ Δ.unsafe_ = unsafe_ ∧
+      ck.en.locals.val = [] ∧ Δ.params = params.val ∧ Δ.unsafe_ = unsafe_ ∧
       Δ.partial_ = false ∧ ck.gadgets = none := by
   obtain ⟨ht, hev, hctx, hknew, -, -, -, -⟩ := checker_with_safety_fields h
   have hkn' : ck.en.known = M.known := Result.ok_injective (hknew.symm.trans hkn)

@@ -113,8 +113,7 @@ theorem holds_refusal_frame {v w : native.Verifier} {ctx : Slice (U32 × U32)} {
     (hr : rhs.val < termLen v.en.t.scope)
     (domains : ∀ pair ∈ ctx.val, pair.2.val < termLen v.en.t.scope)
     (call : native.Verifier.holds v ctx ty lhs rhs = Result.ok (none, w)) :
-    TermsPrivExt v.en.t w.en.t ∧ ArenaExtends v.en.t.scope.«meta» w.en.t.scope.«meta» ∧
-      (ArcGetMutLaw → w.en.t.u.map.base.flat = v.en.t.u.map.base.flat) := by
+    TermsPrivExt v.en.t w.en.t ∧ (ArcGetMutLaw → w.en.t.u.map.base.flat = v.en.t.u.map.base.flat) := by
   unfold native.Verifier.holds at call
   obtain ⟨⟨built, pi, l, r⟩, wrap, call⟩ := bind_eq_ok call
   obtain ⟨same, ext, metaGrowth, sameU⟩ := holds_loop_frame ctx v ty lhs rhs _ (built, pi, l, r) wrap
@@ -133,8 +132,7 @@ theorem holds_refusal_frame {v w : native.Verifier} {ctx : Slice (U32 × U32)} {
       state.envOK.grow ext.nodesExt state.levels.mem ext.2.1.mem ext.levelsExt, state.known, trivial⟩
   have finish : ∀ {G' : Ghost} {e : nbe.Engine}, ReadbackPostIn false rows G Δ built.en e G' →
       w = { built with en := e } →
-      TermsPrivExt v.en.t w.en.t ∧ ArenaExtends v.en.t.scope.«meta» w.en.t.scope.«meta» ∧
-        (ArcGetMutLaw → w.en.t.u.map.base.flat = v.en.t.u.map.base.flat) := by
+      TermsPrivExt v.en.t w.en.t ∧ (ArcGetMutLaw → w.en.t.u.map.base.flat = v.en.t.u.map.base.flat) := by
     rintro G' e p rfl
     exact ⟨ext.trans p.grow.1, metaGrowth.trans p.grow.2,
       fun hArc => Eq.trans (p.map hArc) (congrArg (fun u : term.Universes => u.map.base.flat) sameU)⟩
