@@ -566,7 +566,7 @@ theorem install_base {inp : parse.Input} {d : env.Decl} {value : Option U32} {th
               cases (Prod.mk.inj (Result.ok_injective h)).2
               cases unint <;> (
                 simp only [↓reduceIte, Bool.false_eq_true] at hs1
-                unwind hs1 using [check_uninterpreted_expr_install_core, check_dependencies_for_install_core,
+                unwind hs1 using [check_uninterpreted_expr_install_core, check_dependencies_monotonic_install_core,
                   check_dependencies_install_core, check_universe_scope_install_core]
                 all_goals first
                   | contradiction
@@ -579,7 +579,7 @@ theorem install_base {inp : parse.Input} {d : env.Decl} {value : Option U32} {th
               have hCore1 : InputInstallCoreEq self1 inp := by
                 cases unint <;> (
                   simp only [↓reduceIte, Bool.false_eq_true] at hs1
-                  unwind hs1 using [check_uninterpreted_expr_install_core, check_dependencies_for_install_core,
+                  unwind hs1 using [check_uninterpreted_expr_install_core, check_dependencies_monotonic_install_core,
                     check_dependencies_install_core, check_universe_scope_install_core]
                   all_goals first
                     | (simp at hs1; done)
@@ -904,7 +904,7 @@ theorem install_nameMap {inp : parse.Input} {d : env.Decl} {value : Option U32} 
               cases (Prod.mk.inj (Result.ok_injective h)).2
               cases unint <;> (
                 simp only [↓reduceIte, Bool.false_eq_true] at hs1
-                unwind hs1 using [check_uninterpreted_expr_install_core, check_dependencies_for_install_core,
+                unwind hs1 using [check_uninterpreted_expr_install_core, check_dependencies_monotonic_install_core,
                   check_dependencies_install_core, check_universe_scope_install_core]
                 all_goals first
                   | contradiction
@@ -917,7 +917,7 @@ theorem install_nameMap {inp : parse.Input} {d : env.Decl} {value : Option U32} 
               have hCore1 : InputInstallCoreEq self1 inp := by
                 cases unint <;> (
                   simp only [↓reduceIte, Bool.false_eq_true] at hs1
-                  unwind hs1 using [check_uninterpreted_expr_install_core, check_dependencies_for_install_core,
+                  unwind hs1 using [check_uninterpreted_expr_install_core, check_dependencies_monotonic_install_core,
                     check_dependencies_install_core, check_universe_scope_install_core]
                   all_goals first
                     | (simp at hs1; done)

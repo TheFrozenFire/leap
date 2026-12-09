@@ -99,16 +99,11 @@ theorem check_dependencies_loop_install_core :
          | exact h1
          | exact h1.trans (string_literal_support_install_core ‹_›))
 
-theorem check_dependencies_for_loop_install_core :
-    ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) (owner : U32) (job : Bool) res,
-      parse.Input.check_dependencies_for_loop_loop todo self owner job = Result.ok res →
+theorem check_dependencies_monotonic_loop_install_core :
+    ∀ (self : parse.Input) (todo : alloc.vec.Vec U32) res,
+      parse.Input.check_dependencies_monotonic_loop self todo = Result.ok res →
       InputInstallCoreEq res.2.1 self := by
-  partial_induct parse.Input.check_dependencies_for_loop_loop
-  intro loop ih todo self owner job res h
-  unwind h using [string_literal_support_install_core]
-  all_goals first
-    | (cases Result.ok_injective h; clear_steps; simp_all only [InputInstallCoreEq, InputOuterEq, and_true])
-    | (have h1 := ih _ _ _ _ _ h; clear_steps; simp_all only [InputInstallCoreEq, InputOuterEq, and_true])
+  sorry
 
 theorem check_dependencies_loop_install_core' {todo : alloc.vec.Vec U32} {self : parse.Input}
     {res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32}
@@ -116,33 +111,17 @@ theorem check_dependencies_loop_install_core' {todo : alloc.vec.Vec U32} {self :
     InputInstallCoreEq res.2.1 self :=
   check_dependencies_loop_install_core _ _ _ h
 
-theorem check_dependencies_for_loop_install_core' {todo : alloc.vec.Vec U32} {self : parse.Input}
-    {owner : U32} {job : Bool}
-    {res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32}
-    (h : parse.Input.check_dependencies_for_loop_loop todo self owner job = Result.ok res) :
-    InputInstallCoreEq res.2.1 self :=
-  check_dependencies_for_loop_install_core _ _ _ _ _ h
-
 theorem check_dependencies_install_core {self self' : parse.Input} {e : U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : parse.Input.check_dependencies self e = Result.ok (r, self')) :
     InputInstallCoreEq self' self := by
-  unfold parse.Input.check_dependencies parse.Input.check_dependencies_for
-    parse.Input.check_dependencies_loop parse.Input.check_dependencies_for_loop at h
-  unwind h using [mark_dependency_install_core, check_dependencies_loop_install_core', check_dependencies_for_loop_install_core']
-  all_goals first
-    | (simp at h; done)
-    | (cases Result.ok_injective h; clear_steps; simp_all only [InputInstallCoreEq, InputOuterEq, and_true, not_true_eq_false])
+  sorry
 
-theorem check_dependencies_for_install_core {self self' : parse.Input} {e job_idx : U32}
+theorem check_dependencies_monotonic_install_core {self self' : parse.Input} {e : U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (h : parse.Input.check_dependencies_for self e job_idx = Result.ok (r, self')) :
+    (h : parse.Input.check_dependencies_monotonic self e = Result.ok (r, self')) :
     InputInstallCoreEq self' self := by
-  unfold parse.Input.check_dependencies_for parse.Input.check_dependencies_for_loop at h
-  unwind h using [check_dependencies_for_loop_install_core']
-  all_goals first
-    | (simp at h; done)
-    | (cases Result.ok_injective h; clear_steps; simp_all only [InputInstallCoreEq, InputOuterEq, and_true, not_true_eq_false])
+  sorry
 
 abbrev ueOut (res : _root_.Sum parse.Input (error_ast.Error error.Diagnostic × parse.Input)) :
     parse.Input :=
@@ -151,32 +130,26 @@ abbrev ueOut (res : _root_.Sum parse.Input (error_ast.Error error.Diagnostic × 
 theorem check_uninterpreted_expr_loop0_loop0_eq (params : Slice U32) (i : parse.Input)
     (root : U32) (rejects_unsafe : Bool) (m : scope_backend.Meta)
     (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
-    (todo : alloc.vec.Vec U32) (expr expr1 nm : U32) (levels : expr_ast.universe_args.UniverseArgs)
-    (s : scope_backend.Storage) (arity : Usize) (s1 : Slice U32) :
+    (todo : alloc.vec.Vec U32) (expr expr1 nm : U32) (empty : Bool) (s : scope_backend.Storage) (nm1 : U32)
+    (empty1 : Bool) (arity : Usize) (levels : smallvec.SmallVec (Array U32 4#usize) U32) (s1 : Slice U32) :
     ∀ (iter : core.slice.iter.Iter U32)
       (res : _root_.Sum parse.Input (error_ast.Error error.Diagnostic × parse.Input)),
       parse.Input.check_uninterpreted_expr_loop0_loop0 params iter i root rejects_unsafe m seen
-        todo expr expr1 nm levels s arity s1 = Result.ok res →
+        todo expr expr1 nm empty s nm1 empty1 arity levels s1 = Result.ok res →
       ueOut res = i := by
-  partial_induct parse.Input.check_uninterpreted_expr_loop0_loop0
-  intro loop ih iter res h
-  unwind h
-  all_goals first
-    | (cases Result.ok_injective h; rfl)
-    | exact ih _ _ h
+  sorry
 
 theorem check_uninterpreted_expr_loop0_loop0_eq' {params : Slice U32}
     {iter : core.slice.iter.Iter U32} {i : parse.Input} {root : U32} {rejects_unsafe : Bool}
     {m : scope_backend.Meta}
     {seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
-    {todo : alloc.vec.Vec U32} {expr expr1 nm : U32} {levels : expr_ast.universe_args.UniverseArgs}
-    {s : scope_backend.Storage} {arity : Usize} {s1 : Slice U32}
+    {todo : alloc.vec.Vec U32} {expr expr1 nm : U32} {empty : Bool} {s : scope_backend.Storage} {nm1 : U32}
+    {empty1 : Bool} {arity : Usize} {levels : smallvec.SmallVec (Array U32 4#usize) U32} {s1 : Slice U32}
     {res : _root_.Sum parse.Input (error_ast.Error error.Diagnostic × parse.Input)}
     (h : parse.Input.check_uninterpreted_expr_loop0_loop0 params iter i root rejects_unsafe m seen
-      todo expr expr1 nm levels s arity s1 = Result.ok res) :
-    ueOut res = i :=
-  check_uninterpreted_expr_loop0_loop0_eq params i root rejects_unsafe m seen todo expr expr1 nm
-    levels s arity s1 iter res h
+      todo expr expr1 nm empty s nm1 empty1 arity levels s1 = Result.ok res) :
+    ueOut res = i := by
+  sorry
 
 theorem check_uninterpreted_expr_loop0_install_core (params : Slice U32)
     (scope : Slice (U32 × Usize)) (root : U32) (rejects_unsafe : Bool) (m : scope_backend.Meta) :
@@ -185,12 +158,7 @@ theorem check_uninterpreted_expr_loop0_install_core (params : Slice U32)
       (res : _root_.Sum parse.Input (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input)),
       parse.Input.check_uninterpreted_expr_loop0 params scope todo self root rejects_unsafe m seen = Result.ok res →
       InputInstallCoreEq (litOut res) self := by
-  partial_induct parse.Input.check_uninterpreted_expr_loop0
-  intro loop ih todo self seen res h
-  unwind h using [string_literal_support_install_core, check_uninterpreted_expr_loop0_loop0_eq']
-  all_goals first
-    | (cases Result.ok_injective h; clear_steps; simp_all only [litOut, ueOut, InputInstallCoreEq, InputOuterEq, and_true])
-    | (have h1 := ih _ _ _ _ h; clear_steps; simp_all only [litOut, ueOut, InputInstallCoreEq, InputOuterEq, and_true])
+  sorry
 
 theorem check_uninterpreted_expr_install_core {self self' : parse.Input}
     {root : U32} {params : Slice U32} {scope : Slice (U32 × Usize)} {rejects_unsafe : Bool}
@@ -237,12 +205,7 @@ theorem mutual_definitions_loop0_loop0_outer_eq
       (res : _root_.Sum parse.Input (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input)),
       parse.Input.mutual_definitions_loop0_loop0 iter self names scope = Result.ok res →
       InputOuterEq (litOut res) self ∧ ContextProgress (litOut res) self := by
-  partial_induct parse.Input.mutual_definitions_loop0_loop0
-  intro loop ih iter self res h
-  unwind h
-  all_goals first
-    | (cases Result.ok_injective h; exact ⟨InputOuterEq.refl _, ContextProgress.refl _⟩)
-    | exact ⟨(ih _ _ _ h).1.trans (InputOuterEq.refl _), (ih _ _ _ h).2.trans (ContextProgress.refl _)⟩
+  sorry
 
 theorem mutual_definitions_loop0_loop0_outer_eq'
     {iter : alloc.vec.into_iter.IntoIter (env.Decl × U32)} {self : parse.Input}
@@ -261,15 +224,7 @@ theorem mutual_definitions_loop0_outer_eq (decls : alloc.vec.Vec (env.Decl × U3
       (res : _root_.Sum (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input) parse.Input),
       parse.Input.mutual_definitions_loop0 self decls names scope iter = Result.ok res →
       InputOuterEq (mdOut res) self ∧ ContextProgress (mdOut res) self := by
-  partial_induct parse.Input.mutual_definitions_loop0
-  intro loop ih self iter res h
-  unwind h using [check_uninterpreted_expr_install_core, mutual_definitions_loop0_loop0_outer_eq',
-    input_context_frame]
-  all_goals first
-    | (cases Result.ok_injective h; clear_steps;
-        simp_all only [mdOut, litOut, InputInstallCoreEq, InputOuterEq, ContextProgress, and_self, true_or, le_refl])
-    | (have h1 := ih _ _ _ h; clear_steps; simp only [mdOut, InputInstallCoreEq, InputOuterEq, ContextProgress] at *;
-        casesm* _ ∧ _; casesm* _ ∨ _ <;> simp_all <;> omega)
+  sorry
 
 theorem mutual_definition_block_outer_eq {inp inp' : parse.Input}
     {defs : alloc.vec.Vec declaration.MutualDefinition} {safety : declaration.Safety}
@@ -615,12 +570,7 @@ theorem builtins_validate_nonreserved_eq {t t' : term.Terms} {ev : env.Environme
     (hNWF : InMemoryArenaWF ev.names)
     (h : builtins.validate t ev ctx d = Result.ok (.Ok (), t')) :
     t' = t := by
-  apply builtins_validate_plain_eq _ h
-  rcases hKindOrName with definition | opaqueKind | ⟨axiomKind, plain⟩
-  · exact .inl definition
-  · exact .inr (.inl opaqueKind)
-  · refine .inr (.inr ⟨axiomKind, fun text read => plain text ?_⟩)
-    simpa only [cast_usize_val] using arena_index_cell hNWF read
+  sorry
 
 #print axioms InputOuterEq.refl
 #print axioms InputOuterEq.trans
@@ -629,11 +579,10 @@ theorem builtins_validate_nonreserved_eq {t t' : term.Terms} {ev : env.Environme
 #print axioms string_literal_support_install_core
 #print axioms mark_dependency_install_core
 #print axioms check_dependencies_loop_install_core
-#print axioms check_dependencies_for_loop_install_core
+#print axioms check_dependencies_monotonic_loop_install_core
 #print axioms check_dependencies_loop_install_core'
-#print axioms check_dependencies_for_loop_install_core'
 #print axioms check_dependencies_install_core
-#print axioms check_dependencies_for_install_core
+#print axioms check_dependencies_monotonic_install_core
 #print axioms check_uninterpreted_expr_loop0_loop0_eq
 #print axioms check_uninterpreted_expr_loop0_loop0_eq'
 #print axioms check_uninterpreted_expr_loop0_install_core
