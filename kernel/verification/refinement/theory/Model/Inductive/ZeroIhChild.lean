@@ -277,4 +277,64 @@ theorem recExit_reads_zc (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Bl
       exact ⟨tSyn, idxSyn, rfl, hExRead.1, hExRead.2.1, fun i hi => (hExRead.2.2.1 i hi).1,
         fun i hi => (hExRead.2.2.2 i hi).1⟩
 
+/-! ### 3. The two renamings of an ordinary prefix agree -/
+
+/-- On the collapsed ordinary prefix before the written position of an ordinary container field
+`fd`, the written-to-positional renaming after `toPubPrefix` is the ordinal renaming
+`ordToDefAuxRen` (weakened into the full field context). -/
+theorem toPubPrefix_auxToPos_zc {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}
+    (hlay : BlockLayoutPos P.rows b syn rs) (bev : BlockEv P b syn) (hprov : P.Provenance)
+    (a : Fin syn.registry.length) (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort))
+    (fd : Fin ((bev.entry a).J.ctors (bev.entry a).sort c).nfields)
+    (hbase : bev.fe.np + fd.val ≤ bev.fe.np + ((blockSig P b syn bev).auxCtors a c).ctorNfields +
+      ((blockSig P b syn bev).auxCtors a c).ctorNrecFields) :
+    let ev := bev.ctor (Fin.natAdd b.types.length a) (c.cast (bev.dims_aux_ctors a))
+    let g := evPos bev a c fd
+    let perm := (bev.entryDecor a).ctorPerm (.inl (bev.entry a).sort) c
+    let ρ_g : Ren (bev.fe.np + g.val)
+        (bev.fe.np + (blockSig P b syn bev).allCtorNfields (.inr a) c +
+          (blockSig P b syn bev).allCtorNrecFields (.inr a) c) :=
+      auxToPosRen (hg := Nat.le_of_lt (Nat.lt_of_lt_of_eq g.isLt (bev.dims_aux_nf a c)))
+        (Nat.add_assoc _ _ _).symm perm
+    ∀ v : Var (bev.fe.np + (ev.ordBefore g.val).length),
+      ((toPubPrefix ev g.val g.isLt.le v).subst
+          (fun w => (.var (ρ_g w) : Expr (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.universes.length _))) =
+        .var (Fin.castLE hbase (ordToDefAuxRen hlay bev hprov a c fd.val (Nat.le_of_lt fd.isLt)
+          (v.cast (congrArg (fun m => bev.fe.np + (ev.ordBefore m).length) (ordCut_eq_evPos_cv bev a c fd).symm)))) := by
+  intro ev g perm ρ_g v
+  have hcutEq : ev.ordBefore (ordCut bev a c fd.val (Nat.le_of_lt fd.isLt)) = ev.ordBefore g.val :=
+    congrArg ev.ordBefore (ordCut_eq_evPos_cv bev a c fd)
+  have hmap := ordBefore_ordCut hlay bev hprov a c fd.val (Nat.le_of_lt fd.isLt)
+  rw [hcutEq] at hmap
+  unfold toPubPrefix
+  by_cases hv : v.val < bev.fe.np
+  · simp only [hv, ↓reduceDIte, Expr.subst]
+    congr 1
+    apply Fin.ext
+    simp [ρ_g, auxToPosRen, Perm.invRen, ordToDefAuxRen, hv]
+  · simp only [hv, ↓reduceDIte, Expr.subst]
+    congr 1
+    apply Fin.ext
+    have hi : v.val - bev.fe.np < (ev.ordBefore g.val).length := by omega
+    have hiN : v.val - bev.fe.np < (nonChildBefore bev a c fd.val (Nat.le_of_lt fd.isLt)).length := by
+      have := congrArg List.length hmap; simp only [List.length_map] at this; omega
+    have hget : ((ev.ordBefore g.val)[v.val - bev.fe.np]'hi).val =
+        (wr bev a c (((nonChildBefore bev a c fd.val (Nat.le_of_lt fd.isLt))[v.val - bev.fe.np]'hiN).castLE
+          (Nat.le_of_lt fd.isLt))).val := by
+      have h1 := congrArg (fun l => l[v.val - bev.fe.np]?) hmap
+      simp only [List.getElem?_map, List.getElem?_eq_getElem hi, List.getElem?_eq_getElem hiN,
+        Option.map_some, Option.some.injEq] at h1
+      exact h1
+    simp only [ρ_g, auxToPosRen, Perm.invRen, ordToDefAuxRen, Fin.val_cast, Fin.coe_castLE]
+    have hge : ¬ (bev.fe.np + ((ev.ordBefore g.val)[v.val - bev.fe.np]'hi).val < bev.fe.np) := by omega
+    simp only [hge, ↓reduceDIte, hv, Nat.add_sub_cancel_left]
+    congr 1
+    have key : ∀ (x y : Fin ((bev.entry a).J.allCtorArity (.inl (bev.entry a).sort) c)),
+        x = perm.toLean y → (perm.toMeta x).val = y.val := by
+      intro x y h; rw [h, perm.right_inv]
+    exact key _ ⟨((nonChildBefore bev a c fd.val (Nat.le_of_lt fd.isLt))[v.val - bev.fe.np]'hiN).val, by
+        have := ((nonChildBefore bev a c fd.val (Nat.le_of_lt fd.isLt))[v.val - bev.fe.np]'hiN).isLt
+        dsimp [IndSig.allCtorArity, IndSig.allCtorNfields, IndSig.allCtorNrecFields]; omega⟩
+      (Fin.ext (by rw [hget]; rfl))
+
 end Model
