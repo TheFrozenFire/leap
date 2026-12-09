@@ -529,18 +529,106 @@ theorem str_dec {S : scope_backend.Storage} {v : alloc.sync.Arc String}
     ∃ old, packedTerm S ⟨a, b, u, .Str, flags, rng⟩ = some old ∧ NodeSame old (.Str v) :=
   ⟨_, by unfold packedTerm; dsimp only; rw [hx]; rfl, NodeSame.refl _⟩
 
+theorem const_empty_dec {S : scope_backend.Storage} {n u : U32} {flags : U8} {rng : U16}
+    {us : expr_ast.universe_args.UniverseArgs} {sl : Slice U32}
+    (hsl : expr_ast.universe_args.UniverseArgs.as_slice us = ok sl)
+    (he : core.slice.Slice.is_empty sl = ok true) :
+    ∃ old, packedTerm S ⟨n, 0#u32, u, .Const, flags, rng⟩ = some old ∧ NodeSame old (.Const n us) := by
+  have hslv := as_slice_val hsl
+  simp only [core.slice.Slice.is_empty] at he
+  have hz : sl.length = 0 := by simpa using Result.ok_injective he
+  have hnil : UniverseArgs.toList us = [] := by
+    rw [← hslv]; exact List.eq_nil_of_length_eq_zero (by simpa using hz)
+  exact ⟨_, by simp only [packedTerm, constLevels, universeArgsOfList, ↓reduceIte]; rfl,
+    by simp only [NodeSame, true_and]; rw [hnil]; rfl⟩
+
+theorem const_single_dec {S : scope_backend.Storage} {n u l1 l2 : U32} {flags : U8} {rng : U16}
+    {us : expr_ast.universe_args.UniverseArgs} {sl : Slice U32}
+    (hsl : expr_ast.universe_args.UniverseArgs.as_slice us = ok sl) (hone : sl.len = 1#usize)
+    (hlt : l1 < 2147483648#u32) (hl1 : Slice.index_usize sl 0#usize = ok l1)
+    (hl2 : Slice.index_usize sl 0#usize = ok l2) :
+    ∃ old, packedTerm S ⟨n, 2147483648#u32 ||| l2, u, .Const, flags, rng⟩ = some old ∧
+      NodeSame old (.Const n us) := by
+  have hslv := as_slice_val hsl
+  have h0 := slice_index_usize_val hl1
+  have h2 := slice_index_usize_val hl2
+  rw [h0] at h2
+  cases h2
+  have hsl1 : sl.val = [l1] := by
+    have hlen1 : sl.val.length = 1 := by
+      have := congrArg UScalar.val hone; simpa [Slice.len] using this
+    match hv : sl.val, hlen1 with
+    | [x], _ => rw [hv] at h0; simp at h0; rw [h0]
+  have hlt' : l1.val < 2 ^ 31 := by
+    have : l1 < 2147483648#u32 := hlt
+    scalar_tac
+  obtain ⟨hwide, hlow⟩ := wide_or_low hlt'
+  have h1 : [l1].length ≤ Usize.max := by simp only [List.length_singleton]; scalar_tac
+  refine ⟨.Const n (some ⟨Slice.from [l1] h1⟩), ?_, ?_⟩
+  · simp only [packedTerm, constLevels]
+    rw [if_neg (by intro h0; apply hwide; rw [h0]; rfl), if_pos hwide, hlow]
+    simp only [universeArgsOfList, Option.bind_eq_bind, Option.bind_some, List.cons_ne_nil,
+      ↓reduceIte, List.length_singleton]
+    rw [dif_pos (show 1 ≤ Usize.max from h1)]
+    rfl
+  · simp only [NodeSame, true_and]
+    rw [← hslv, hsl1]; rfl
+
 /-- The cell a side arena gained at its old end, read at a handle equal to that end. -/
 macro "side_cell " wf:term : tactic => `(tactic| (
   have hc := (arena_push_spec $wf (by omega) (by assumption)).2.2.2.1
-  rw [← hc]; congr 1; omega))
+  convert hc using 2
+  all_goals first | rfl | omega | (subst_vars; rfl) | simp_all [alloc.sync.Arc.clone]))
 
 /-- The decode facts of the cells `try_push_inline` writes with side payloads. -/
 macro "inline_dec " hwf:ident : tactic => `(tactic| first
   | exact ⟨_, rfl, NodeSame.refl _⟩
+  | (subst_vars; exact const_empty_dec (by assumption) (by assumption))
+  | (subst_vars; exact const_single_dec (by assumption) (by assumption) (by assumption) (by assumption) (by assumption))
   | (apply let_dec; side_cell ($hwf).extra)
   | (apply proj_dec; side_cell ($hwf).extra)
   | (apply nat_dec; side_cell ($hwf).nats)
   | (apply str_dec; side_cell ($hwf).strs))
+
+set_option maxHeartbeats 16000000 in
+-- `try_push_inline` has a hundred returning paths, each closed by the same commit argument
+/-- `try_push_inline` (`scope_backend.rs`): an inline write either declines (leaving the store
+alone) or commits a packed cell, with its payload in the side arenas, reading a node `NodeSame`
+to the requested one. -/
+theorem try_push_inline_spec {sc : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
+    {r : Option (Option U32) × scope_backend.Storage}
+    (hwf : TermStoreWF sc) (h : scope_backend.Storage.try_push_inline sc node leaf = ok r) :
+    PushResult sc node r := by
+  unfold scope_backend.Storage.try_push_inline at h
+  obtain ⟨st, hst, h⟩ := bind_eq_ok h
+  cases st with
+  | inl pn =>
+    cases node with
+    | App x y | Lam x y | Pi x y =>
+      obtain ⟨⟨o, s1⟩, hb, hst⟩ := bind_eq_ok hst
+      cases Result.ok_injective hst
+    | _ =>
+      wind hst
+      all_goals try (cases Result.ok_injective hst; done)
+      all_goals
+        have hpn := Sum.inl.inj (Result.ok_injective hst)
+        subst hpn
+        wind h
+        all_goals inline_close hwf h (inline_dec hwf)
+  | inr p =>
+    simp only at h
+    cases Result.ok_injective h
+    cases node with
+    | App x y | Lam x y | Pi x y =>
+      obtain ⟨⟨o, s1⟩, hb, hst⟩ := bind_eq_ok hst
+      cases Sum.inr.inj (Result.ok_injective hst)
+      exact push_binary_inline_spec hwf (fun _ _ _ _ => rfl) hb
+    | _ =>
+      wind hst
+      all_goals try (cases Result.ok_injective hst; done)
+      all_goals
+        have hst2 := congrArg Result.ok (Sum.inr.inj (Result.ok_injective hst))
+        inline_close hwf hst2 (inline_dec hwf)
 
 /-- `pack_and_push` (`scope_backend.rs`): the returned handle is the fresh last packed cell, it reads
 a node `NodeSame` to `node`, every arena only grows, and `TermStoreWF` is kept. -/
