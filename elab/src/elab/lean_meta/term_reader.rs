@@ -48,7 +48,7 @@ fn open_decls<C: Core>(host: &mut MetaHost<C>, list: Ref<'_, List<lean::OpenDecl
             simple.except().iter().map(|n| syntax::native_name_ref(host, n)).collect(),
         ),
         lean::OpenDeclView::Explicit(explicit) => OpenDecl::Explicit(
-            syntax::native_name_ref(host, explicit.id()),
+            syntax::native_name_ref(host, explicit.id_()),
             syntax::native_name_ref(host, explicit.decl_name()),
         ),
     }).collect::<Vec<_>>();

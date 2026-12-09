@@ -98,6 +98,9 @@ pub struct NativeCtx {
     /// The host's current cell context (`Host::cell_context`), set for each entry into native code: a cell of that
     /// context takes a value as it is (`ST.Prim.Ref.put`'s inline form), any other converts it.
     pub cell_context: std::cell::Cell<*const usize>,
+    /// The runtime thread's count of objects whose address Lean code took (`obj::addr_uses`), which native code's
+    /// inline `ptrAddrUnsafe` increments.
+    pub addr_uses: *mut u64,
 }
 
 /// A function's native code: the entry native code calls (`tailcc`, the context then the arguments as words) and the
