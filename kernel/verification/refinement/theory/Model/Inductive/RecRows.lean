@@ -951,7 +951,8 @@ theorem genSort_noPriv (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Bloc
     cases hb : b.types with
     | nil => exact absurd hb hbNe
     | cons _ _ => simp [memberCountT, hb]
-  obtain ⟨P', _, _, hP'eq, _, _⟩ := (hgenSorts ⟨0, hP0⟩).2.2.1
+  obtain ⟨P', _, _, _, hP'eq, _, _⟩ := (hgenSorts ⟨0, hP0⟩).2.2.1
+  have hP'eq := hP'eq rfl
   refine ⟨?_, ?_⟩
   · intro x hx
     obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hx
@@ -970,7 +971,7 @@ theorem genSort_noPriv (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Bloc
     exact genTermNoPriv_of_toTerm?_eq_some (openTerm_noPriv_of_reads_none hprevNone hrd')
   · intro j x hx
     obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hx
-    obtain ⟨_, idx', _, _, hidxEq, _⟩ := (hgenSorts j).2.2.1
+    obtain ⟨_, idx', _, _, _, hidxEq, _⟩ := (hgenSorts j).2.2.1
     have hiI' : i < idx'.length := by
       have h1 := congrArg List.length hidxEq; simp only [List.length_map] at h1; omega
     have hEq : ((syn.genSorts j).indices[i]'hi).2 = OpenTerm.toGen (idx'[i]'hiI').2 := by

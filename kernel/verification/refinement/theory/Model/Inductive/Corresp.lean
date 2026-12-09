@@ -1669,35 +1669,27 @@ private noncomputable def BlockEv.withCanonFormers {P : Pred} {b : BlockDecl} {s
 
 /-! #### Syntax inversion helpers for canonical blocks (`Eq`, `Iff`, `Nonempty`) -/
 
-private def OpenTermH.Simple {Hd : Type} : OpenTermH Hd → Prop
-  | .bound _ | .free _ | .sort _ => True
-  | .pi d b => d.Simple ∧ b.Simple
-  | _ => False
-
-private theorem OpenTermH.simple_mapVars {Hd : Type} (onB onF : Nat → Nat → OpenTermH Hd)
-    (hB : ∀ d i, (onB d i).Simple) (hF : ∀ d x, (onF d x).Simple) :
-    ∀ (d : Nat) {e : OpenTermH Hd}, e.Simple → (e.mapVars onB onF d).Simple
-  | d, .bound i, _ => hB d i
-  | d, .free x, _ => hF d x
-  | _, .sort _, _ => trivial
-  | d, .pi _ _, ⟨ha, hb⟩ => ⟨simple_mapVars onB onF hB hF d ha, simple_mapVars onB onF hB hF (d + 1) hb⟩
-
 private theorem exposeStepT_not_simple {rows₀ : List Row} {x y : OpenTerm}
     (hx : x.Simple) (hstep : ExposeStepT rows₀ x y) : False := by
   have hsp : x.spine = (x, []) := by cases x <;> first | rfl | cases hx
   rcases hstep with ⟨_, _, _, _, h, _⟩ | ⟨_, _, _, _, h, _⟩ | ⟨_, _, _, _, _, _, _, h, _⟩ <;>
     (rw [hsp] at h; cases x <;> cases hx <;> cases h)
 
-private theorem teleOpensT_simple_binders {rows₀ : List Row} {e : OpenTerm} {bs : List OpenBinderT}
-    {z : OpenTerm} (h : TeleOpensT rows₀ e bs z) (he : e.Simple) :
+private theorem openTerm_simple_isWhnfShape {Hd : Type} {x : OpenTermH Hd}
+    (hx : x.Simple) : x.isWhnfShape = true := by
+  cases x <;> first | rfl | cases hx
+
+private theorem formerOpensT_simple_binders {e : OpenTerm} {bs : List OpenBinderT}
+    {z : OpenTerm} (h : FormerOpensT e bs z) (he : e.Simple) :
     ∀ b ∈ bs, b.2.Simple := by
   induction h with
   | done => intro _ hm; cases hm
-  | expose hstep _ _ => exact False.elim (exposeStepT_not_simple he hstep)
-  | @peel A B i bs z hrest ih =>
+  | reduce hnw _ _ =>
+    rw [openTerm_simple_isWhnfShape he] at hnw; cases hnw
+  | @peel A A' B i bs z hA hrest ih =>
     intro b hb
     rcases List.mem_cons.mp hb with rfl | hmem
-    · exact he.1
+    · rw [hA he.1]; exact he.1
     · have hsub : (B.substOne (.free i) 0).Simple := by
         unfold OpenTermH.substOne
         refine OpenTermH.simple_mapVars
@@ -2351,7 +2343,8 @@ theorem eq_block_canon {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
       genP := fun i hi => by
         obtain ⟨_, _, hgsAll, _⟩ := hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
         have hgs := (hgsAll ⟨0, by omega⟩).2.2.1
-        obtain ⟨P', idx', l', hP'eq, _, hto⟩ := hgs
+        obtain ⟨P', idx', l', _, hP'eq, _, hto⟩ := hgs
+        have hP'eq := hP'eq rfl
         have hsimF : (syn.former ⟨0, by omega⟩).Simple := by
           have hf := (hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 ⟨0, by omega⟩).2
           have hcast : (⟨0, by omega⟩ : Fin (memberCountT b syn.registry)) =
@@ -2363,12 +2356,12 @@ theorem eq_block_canon {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
         obtain ⟨b0, hb0, hbe⟩ := List.mem_map.mp hmem
         rw [← hbe]
         exact openTerm_simple_toGen_close_projFree bev.priv
-          (teleOpensT_simple_binders hto hsimF b0 (List.mem_append_left _ hb0))
+          (formerOpensT_simple_binders hto hsimF b0 (List.mem_append_left _ hb0))
       genIdx := fun j i hi => by
         have := hj0 j; subst this
         obtain ⟨_, _, hgsAll, _⟩ := hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
         have hgs := (hgsAll ⟨0, by omega⟩).2.2.1
-        obtain ⟨P', idx', l', _, hI'eq, hto⟩ := hgs
+        obtain ⟨P', idx', l', _, _, hI'eq, hto⟩ := hgs
         have hsimF : (syn.former ⟨0, by omega⟩).Simple := by
           have hf := (hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 ⟨0, by omega⟩).2
           have hcast : (⟨0, by omega⟩ : Fin (memberCountT b syn.registry)) =
@@ -2381,7 +2374,7 @@ theorem eq_block_canon {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
         obtain ⟨b0, hb0, hbe⟩ := List.mem_map.mp hmem
         rw [← hbe]
         exact openTerm_simple_toGen_close_projFree bev.priv
-          (teleOpensT_simple_binders hto hsimF b0 (List.mem_append_right _ hb0))
+          (formerOpensT_simple_binders hto hsimF b0 (List.mem_append_right _ hb0))
       pubFields := fun s c g x dom hget => by
         have hs0 : s = ⟨0, by omega⟩ := Fin.ext (by have := s.isLt; omega)
         subst hs0
@@ -3160,7 +3153,8 @@ theorem iff_block_canon {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
       genP := fun i hi => by
         obtain ⟨_, _, hgsAll, _⟩ := hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
         have hgs := (hgsAll ⟨0, by omega⟩).2.2.1
-        obtain ⟨P', idx', l', hP'eq, _, hto⟩ := hgs
+        obtain ⟨P', idx', l', _, hP'eq, _, hto⟩ := hgs
+        have hP'eq := hP'eq rfl
         have hsimF : (syn.former ⟨0, by omega⟩).Simple := by
           have hf := (hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 ⟨0, by omega⟩).2
           have hcast : (⟨0, by omega⟩ : Fin (memberCountT b syn.registry)) =
@@ -3171,12 +3165,12 @@ theorem iff_block_canon {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
         obtain ⟨b0, hb0, hbe⟩ := List.mem_map.mp hmem
         rw [← hbe]
         exact openTerm_simple_toGen_close_projFree bev.priv
-          (teleOpensT_simple_binders hto hsimF b0 (List.mem_append_left _ hb0))
+          (formerOpensT_simple_binders hto hsimF b0 (List.mem_append_left _ hb0))
       genIdx := fun j i hi => by
         have := hj0 j; subst this
         obtain ⟨_, _, hgsAll, _⟩ := hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
         have hgs := (hgsAll ⟨0, by omega⟩).2.2.1
-        obtain ⟨P', idx', l', _, hI'eq, hto⟩ := hgs
+        obtain ⟨P', idx', l', _, _, hI'eq, hto⟩ := hgs
         have hsimF : (syn.former ⟨0, by omega⟩).Simple := by
           have hf := (hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 ⟨0, by omega⟩).2
           have hcast : (⟨0, by omega⟩ : Fin (memberCountT b syn.registry)) =
@@ -3188,7 +3182,7 @@ theorem iff_block_canon {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
         obtain ⟨b0, hb0, hbe⟩ := List.mem_map.mp hmem
         rw [← hbe]
         exact openTerm_simple_toGen_close_projFree bev.priv
-          (teleOpensT_simple_binders hto hsimF b0 (List.mem_append_right _ hb0))
+          (formerOpensT_simple_binders hto hsimF b0 (List.mem_append_right _ hb0))
       pubFields := fun s c g x dom hget => by
         have hs0 : s = ⟨0, by omega⟩ := Fin.ext (by have := s.isLt; omega)
         subst hs0
@@ -3671,7 +3665,8 @@ theorem nonempty_block_canon {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
       genP := fun i hi => by
         obtain ⟨_, _, hgsAll, _⟩ := hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
         have hgs := (hgsAll ⟨0, by omega⟩).2.2.1
-        obtain ⟨P', idx', l', hP'eq, _, hto⟩ := hgs
+        obtain ⟨P', idx', l', _, hP'eq, _, hto⟩ := hgs
+        have hP'eq := hP'eq rfl
         have hsimF : (syn.former ⟨0, by omega⟩).Simple := by
           have hf := (hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 ⟨0, by omega⟩).2
           have hcast : (⟨0, by omega⟩ : Fin (memberCountT b syn.registry)) =
@@ -3682,12 +3677,12 @@ theorem nonempty_block_canon {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
         obtain ⟨b0, hb0, hbe⟩ := List.mem_map.mp hmem
         rw [← hbe]
         exact openTerm_simple_toGen_close_projFree bev.priv
-          (teleOpensT_simple_binders hto hsimF b0 (List.mem_append_left _ hb0))
+          (formerOpensT_simple_binders hto hsimF b0 (List.mem_append_left _ hb0))
       genIdx := fun j i hi => by
         have := hj0 j; subst this
         obtain ⟨_, _, hgsAll, _⟩ := hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
         have hgs := (hgsAll ⟨0, by omega⟩).2.2.1
-        obtain ⟨P', idx', l', _, hI'eq, hto⟩ := hgs
+        obtain ⟨P', idx', l', _, _, hI'eq, hto⟩ := hgs
         have hsimF : (syn.former ⟨0, by omega⟩).Simple := by
           have hf := (hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 ⟨0, by omega⟩).2
           have hcast : (⟨0, by omega⟩ : Fin (memberCountT b syn.registry)) =
@@ -3699,7 +3694,7 @@ theorem nonempty_block_canon {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
         obtain ⟨b0, hb0, hbe⟩ := List.mem_map.mp hmem
         rw [← hbe]
         exact openTerm_simple_toGen_close_projFree bev.priv
-          (teleOpensT_simple_binders hto hsimF b0 (List.mem_append_right _ hb0))
+          (formerOpensT_simple_binders hto hsimF b0 (List.mem_append_right _ hb0))
       pubFields := fun s c g x dom hget => by
         have hs0 : s = ⟨0, by omega⟩ := Fin.ext (by have := s.isLt; omega)
         subst hs0
