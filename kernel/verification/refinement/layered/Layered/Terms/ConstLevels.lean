@@ -1,0 +1,154 @@
+import Layered.Terms.Push
+
+/-!
+# Universe Arguments of a Packed `Const` Cell
+
+`Storage::const_universe_args_from_packed` reads a `Const` cell's universe arguments, inline or from
+the pooled `level_args` arena, as the list `constLevels` decodes.
+-/
+
+set_option autoImplicit false
+
+open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Fixpoint
+open Leap.Refinement.Terms Layered.Terms
+
+namespace Layered.Check
+
+theorem mapM_option_forall₂ {α β : Type} (g : α → Option β) :
+    ∀ (xs : List α) (ys : List β), xs.mapM g = some ys → List.Forall₂ (fun x y => g x = some y) xs ys
+  | [], ys, h => by simp at h; subst h; exact .nil
+  | x :: xs, ys, h => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at h
+    obtain ⟨y, hy, ys', hys', rfl⟩ := h
+    exact .cons hy (mapM_option_forall₂ g xs ys' hys')
+
+theorem forall₂_getElem' {α β : Type} {R : α → β → Prop} :
+    ∀ {l1 : List α} {l2 : List β}, List.Forall₂ R l1 l2 →
+      ∀ (i : Nat) (h1 : i < l1.length) (h2 : i < l2.length), R l1[i] l2[i]
+  | _, _, .nil, _, h1, _ => absurd h1 (by simp)
+  | _, _, .cons hab _, 0, _, _ => hab
+  | _, _, .cons _ hrest, i + 1, h1, h2 =>
+    forall₂_getElem' hrest i (by simpa using h1) (by simpa using h2)
+
+theorem vec_push_val {α : Type} {v w : alloc.vec.Vec α} {x : α} (h : alloc.vec.Vec.push v x = Result.ok w) :
+    w.val = v.val ++ [x] := by
+  unfold alloc.vec.Vec.push at h
+  dsimp only at h
+  split at h
+  · cases Result.ok_injective h; simp [alloc.vec.Vec.from, alloc.vec.Vec.val, Slice.from_val]
+  · exact absurd h fail_not_ok
+
+theorem universeArgsOfList_toList {ls : List U32} {us : expr_ast.universe_args.UniverseArgs}
+    (h : universeArgsOfList ls = some us) : UniverseArgs.toList us = ls := by
+  unfold universeArgsOfList at h
+  split at h
+  · cases h; rename_i hl; subst hl; rfl
+  · split at h
+    · cases h; simp [UniverseArgs.toList, alloc.vec.Vec.val, Slice.from_val]
+    · cases h
+
+theorem smallvec_push_val {v w : smallvec.SmallVec (Array U32 4#usize) U32} {x : U32}
+    (h : smallvec.SmallVec.push (ArrayT4.Insts.SmallvecArray U32) v x = Result.ok w) :
+    w.data.val = v.data.val ++ [x] := by
+  unfold smallvec.SmallVec.push at h
+  obtain ⟨d, hd, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact vec_push_val hd
+
+theorem smallvec_with_capacity_val {n : Usize} {v : smallvec.SmallVec (Array U32 4#usize) U32}
+    (h : smallvec.SmallVec.with_capacity (ArrayT4.Insts.SmallvecArray U32) n = Result.ok v) : v.data.val = [] := by
+  unfold smallvec.SmallVec.with_capacity at h
+  obtain ⟨sz, -, h⟩ := bind_eq_ok h
+  dsimp only at h
+  split at h
+  · cases Result.ok_injective h; rfl
+  · exact absurd h fail_not_ok
+
+theorem level_args_loop_spec {s : scope_backend.Storage} {off len : Usize} {ls : List U32}
+    (hw : InMemoryArenaWF s.level_args) (hlb : arenaLen s.level_args < 2 ^ 31)
+    (hlen : ls.length = len.val)
+    (hcell : ∀ j (hj : j < ls.length), arenaCell s.level_args (off.val + 1 + j) = some ls[j]) :
+    ∀ (k : Nat) (out res : smallvec.SmallVec (Array U32 4#usize) U32) (i : Usize),
+      len.val - i.val = k → i.val ≤ len.val →
+      scope_backend.Storage.level_args_at_loop s off len out i = Result.ok res →
+      res.data.val = out.data.val ++ ls.drop i.val
+  | 0, out, res, i, hk, hi, h => by
+    unfold scope_backend.Storage.level_args_at_loop at h
+    have hn : ¬ i < len := fun hlt => by have : i.val < len.val := hlt; omega
+    rw [if_neg hn] at h
+    cases Result.ok_injective h
+    have : ls.drop i.val = [] := List.drop_eq_nil_of_le (by omega)
+    simp [this]
+  | k + 1, out, res, i, hk, hi, h => by
+    unfold scope_backend.Storage.level_args_at_loop at h
+    have hlt : i < len := by show i.val < len.val; omega
+    rw [if_pos hlt] at h
+    simp only [lift, bind_ok] at h
+    obtain ⟨x, hx, hB⟩ := bind_eq_ok h
+    obtain ⟨out1, hout1, hC⟩ := bind_eq_ok hB
+    have hiL : i.val < ls.length := by omega
+    have hc := hcell i.val hiL
+    have hlt2 : off.val + 1 + i.val < arenaLen s.level_args := arenaCell_some_lt hw hc
+    have hu := u32_max_le_usize_max
+    have hU : U32.max = 4294967295 := by simp [U32.max, U32.numBits]
+    have h1v : (1#usize : Usize).val = 1 := rfl
+    have h1 : (Usize.wrapping_add off 1#usize).val = off.val + 1 :=
+      Leap.Refinement.Models.usize_wrapping_add_val _ _ (by omega)
+    have h2 : (Usize.wrapping_add (Usize.wrapping_add off 1#usize) i).val = off.val + 1 + i.val := by
+      rw [Leap.Refinement.Models.usize_wrapping_add_val _ _ (by rw [h1]; omega), h1]
+    have hx' := arenaCell_of_index (a := s.level_args) hx
+    rw [h2, hc] at hx'
+    cases hx'
+    have hi4 : (Usize.wrapping_add i 1#usize).val = i.val + 1 :=
+      Leap.Refinement.Models.usize_wrapping_add_val _ _ (by omega)
+    have ih := level_args_loop_spec hw hlb hlen hcell k _ _ _ (by rw [hi4]; omega) (by rw [hi4]; omega) hC
+    rw [ih, hi4, smallvec_push_val hout1, List.drop_eq_getElem_cons hiL]
+    simp
+
+theorem const_universe_args_spec {s : scope_backend.Storage} {p : scope_backend.PackedNode}
+    {ls : List U32} {sv : smallvec.SmallVec (Array U32 4#usize) U32}
+    (hw : InMemoryArenaWF s.level_args) (hlb : arenaLen s.level_args < 2 ^ 31)
+    (hcl : constLevels s p = some ls)
+    (h : scope_backend.Storage.const_universe_args_from_packed s p = Result.ok sv) : sv.data.val = ls := by
+  unfold scope_backend.Storage.const_universe_args_from_packed at h
+  obtain ⟨clt, hclt, h⟩ := bind_eq_ok h
+  cases clt with
+  | Empty =>
+    have h0 := dcl_empty hclt
+    unfold smallvec.SmallVec.new at h
+    cases Result.ok_injective h
+    simp only [constLevels, h0, ↓reduceIte, Option.some.injEq] at hcl
+    subst hcl; rfl
+  | Single l =>
+    obtain ⟨h0, hwd, hl⟩ := dcl_single hclt
+    obtain ⟨out, hout, h⟩ := bind_eq_ok h
+    unfold smallvec.SmallVec.new at hout
+    cases Result.ok_injective hout
+    rw [smallvec_push_val h]
+    simp only [constLevels, h0, hwd, ↓reduceIte, ne_eq, not_false_eq_true, Option.some.injEq] at hcl
+    subst hcl; subst hl; rfl
+  | Pooled off =>
+    obtain ⟨h0, hz, hoff⟩ := dcl_pooled hclt
+    unfold scope_backend.Storage.level_args_at at h
+    obtain ⟨n0, hn0, h⟩ := bind_eq_ok h
+    simp only [lift, bind_ok] at h
+    obtain ⟨out, hout, h⟩ := bind_eq_ok h
+    have hc0 := arenaCell_of_index (a := s.level_args) hn0
+    simp only [constLevels, h0, hz, ↓reduceIte, ne_eq, not_true_eq_false, Option.bind_eq_bind,
+      Option.bind_eq_some_iff] at hcl
+    obtain ⟨len, hlenc, hmap⟩ := hcl
+    rw [← hoff, hc0] at hlenc
+    cases hlenc
+    have hf := mapM_option_forall₂ _ _ _ hmap
+    have hlen : ls.length = (UScalar.cast .Usize n0 : Usize).val := by
+      rw [← hf.length_eq, List.length_range, cast_usize_val]
+    have hcell : ∀ j (hj : j < ls.length), arenaCell s.level_args (off.val + 1 + j) = some ls[j] := by
+      intro j hj
+      have := forall₂_getElem' hf j (by rw [List.length_range]; rw [hlen, cast_usize_val] at hj; exact hj) hj
+      simpa [hoff] using this
+    have hres := level_args_loop_spec hw hlb hlen hcell _ out sv 0#usize rfl (by simp) h
+    rw [hres, smallvec_with_capacity_val hout]
+    simp
+
+end Layered.Check
