@@ -2,6 +2,7 @@ module
 
 public import Model.Inductive.CtorValid
 public import Model.Inductive.RecRules
+public import Model.Inductive.ReplaceAgree
 
 /-!
 # The zero graph and the assembly of nested support (milestone 1c §5, `zero-graph.md`)
@@ -536,5 +537,62 @@ theorem zero_capable_iff :
     change Level.eval (Level.eval ![] ∘ fun i : Param syn.universes.length => natLevel (φ syn.universes[i]))
       (blockOf P b syn bev).level = 0
     rw [hfun]; exact h.symm
+
+/-! ### Sibling lists of installed formers -/
+
+section Siblings
+
+variable {P}
+
+/-- A former row of `P` lists the sorts of its block in order. -/
+theorem former_coords (hprov : P.Provenance) {r : Row} (hr : r ∈ P.rows)
+    {np ni cs rec refl nst all res idx}
+    (hk : r.kind = .former np ni cs rec refl nst all res idx) :
+    ∃ (ι : IndSig) (η : Head P.ζ (.inductive ι)) (hlen : all.length = ι.nsorts),
+      ∀ j : Fin ι.nsorts, P.ρ.coord (all[j.val]'(by rw [hlen]; exact j.isLt)) = some (.ind η j) := by
+  obtain ⟨rc, _, _, _, hrc, _, _, _, _, _, hform, _, _, _⟩ := P.denotes.reads r hr
+  obtain ⟨ι, η, s, dec, hrcEq, hdec, _⟩ := hform np ni cs rec refl nst all res idx hk
+  rw [hrcEq] at hrc
+  obtain ⟨i⟩ := Pred.installed_of_indDecor hprov hdec
+  obtain ⟨hlen, hsib⟩ := i.sibling_coords hr hk hrc
+  exact ⟨ι, η, hlen, hsib⟩
+
+theorem former_all_nodup (hprov : P.Provenance) {r : Row} (hr : r ∈ P.rows)
+    {np ni cs rec refl nst all res idx}
+    (hk : r.kind = .former np ni cs rec refl nst all res idx) : all.Nodup := by
+  obtain ⟨ι, η, hlen, hco⟩ := former_coords hprov hr hk
+  rw [List.nodup_iff_injective_getElem]
+  intro i j hij
+  have h1 := hco ⟨i.val, hlen ▸ i.isLt⟩
+  have h2 := hco ⟨j.val, hlen ▸ j.isLt⟩
+  simp only at h1 h2 hij
+  rw [hij] at h1
+  rw [h1] at h2
+  simp only [Option.some.injEq, RoleCoord.ind.injEq, heq_eq_eq, true_and] at h2
+  exact Fin.ext (by simpa using congrArg Fin.val h2)
+
+/-- Two former rows whose sibling lists share an entry at one position have the same list. -/
+theorem former_all_unique (hprov : P.Provenance) {r₁ r₂ : Row} (hr₁ : r₁ ∈ P.rows) (hr₂ : r₂ ∈ P.rows)
+    {np₁ ni₁ cs₁ rec₁ refl₁ nst₁ all₁ res₁ idx₁ np₂ ni₂ cs₂ rec₂ refl₂ nst₂ all₂ res₂ idx₂}
+    (hk₁ : r₁.kind = .former np₁ ni₁ cs₁ rec₁ refl₁ nst₁ all₁ res₁ idx₁)
+    (hk₂ : r₂.kind = .former np₂ ni₂ cs₂ rec₂ refl₂ nst₂ all₂ res₂ idx₂)
+    (j : Nat) (h : ∃ h2, all₁[j]? = some (all₂[j]'h2)) : all₁ = all₂ := by
+  obtain ⟨ι₁, η₁, hlen₁, hco₁⟩ := former_coords hprov hr₁ hk₁
+  obtain ⟨ι₂, η₂, hlen₂, hco₂⟩ := former_coords hprov hr₂ hk₂
+  obtain ⟨hj₂, hj⟩ := h
+  obtain ⟨hj₁, hget⟩ := List.getElem?_eq_some_iff.mp hj
+  have c₁ := hco₁ ⟨j, hlen₁ ▸ hj₁⟩
+  have c₂ := hco₂ ⟨j, hlen₂ ▸ hj₂⟩
+  simp only at c₁ c₂
+  rw [hget, c₂] at c₁
+  simp only [Option.some.injEq] at c₁
+  cases c₁
+  apply List.ext_getElem (by rw [hlen₁, hlen₂])
+  intro i hi₁ hi₂
+  have d₁ := hco₁ ⟨i, hlen₁ ▸ hi₁⟩
+  have d₂ := hco₂ ⟨i, hlen₂ ▸ hi₂⟩
+  exact P.ρ.coordInj _ _ _ d₁ d₂
+
+end Siblings
 
 end Model
