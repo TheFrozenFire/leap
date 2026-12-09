@@ -1308,7 +1308,7 @@ theorem entry_installed_sig {ι : IndSig} {η : Head P.ζ (.inductive ι)} (i : 
 
 /-- An entry whose container is the installing step's auxiliary `τ` has the installing step's
 constructor domains at every written field position. -/
-theorem aux_template {rs : List Row} {ι : IndSig} {η : Head P.ζ (.inductive ι)}
+theorem aux_template {ι : IndSig} {η : Head P.ζ (.inductive ι)}
     (i : Installed P η) (τ : Fin i.syn.registry.length) {k : Fin syn.registry.length}
     (hocc : (syn.registry[k]).key.containerOcc = (i.syn.registry[τ]).key.containerOcc)
     (c : Fin ((bev.entry k).J.nctors (bev.entry k).sort)) (g : Nat)
@@ -1333,5 +1333,147 @@ theorem aux_template {rs : List Row} {ι : IndSig} {η : Head P.ζ (.inductive �
   exact ⟨body, dom, hbody, hdom⟩
 
 end TemplateAux
+
+/-! ### 12. The rank of a nested registry -/
+
+section RankNested
+
+theorem DExpr.mentions_spine {T : SessionHead → Prop} {L : Bool → SessionHead → Prop} :
+    ∀ (e : DExpr SessionHead), e.Mentions T L → e.spine.1.Mentions T L ∨ ∃ a ∈ e.spine.2, a.Mentions T L
+  | .app f a, h => by
+    simp only [DExpr.spine]
+    rcases h with h | h
+    · rcases DExpr.mentions_spine f h with h' | ⟨x, hx, h'⟩
+      · exact Or.inl h'
+      · exact Or.inr ⟨x, List.mem_append_left _ hx, h'⟩
+    · exact Or.inr ⟨a, List.mem_append_right _ (List.mem_singleton_self _), h⟩
+  | .bound _, h | .sort _, h | .const _ _, h | .lam _ _, h | .pi _ _, h | .letE _ _ _, h
+  | .proj _ _ _, h | .natLit _, h | .strLit _, h => Or.inl h
+
+theorem mentionsOutside_none {t : SessionHead} :
+    ∀ (e : DExpr SessionHead), e.Mentions (fun h => h = t) (fun _ _ => False) →
+      DExpr.MentionsOutsidePeeledHead none t e
+  | .pi d b, h => h.elim Or.inl (fun h => Or.inr (mentionsOutside_none b h))
+  | .app f a, h | .bound _, h | .sort _, h | .const _ _, h | .lam _ _, h | .letE _ _ _, h
+  | .proj _ _ _, h | .natLit _, h | .strLit _, h => by
+    unfold DExpr.MentionsOutsidePeeledHead
+    have hs := DExpr.mentions_spine _ h
+    generalize DExpr.spine _ = sp at hs ⊢
+    obtain ⟨hd, args⟩ := sp
+    rcases hs with hh | hh
+    · left
+      split
+      · rw [if_neg (by simp)]; exact hh
+      · exact hh
+    · exact Or.inr hh
+
+/-- The rank of a nested registry, given the backed edges of auxiliary members. -/
+theorem zero_rank_nested_of (hprov : P.Provenance) {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
+    (gp : GroupPartition P.rows syn.registry) (pos : Fin gp.ngroups → Nat)
+    (inst : ∀ k₀ : Fin syn.registry.length, Installed P (bev.entry k₀).η)
+    (Fam : ∀ k₀, FamilyMap P b syn bev gp pos k₀ (inst k₀))
+    (famIdx : (k₀ : Fin syn.registry.length) → (nestedStates P b syn bev k₀).sig.SortIdx →
+      Fin syn.registry.length)
+    (hfam : ∀ k₀ s, famIdx k₀ (.inl s) = sibEntry P b syn bev hprov gp k₀ s)
+    (hfam' : ∀ k₀ a₂, famIdx k₀ (.inr a₂) = (Fam k₀).famAux (a₂.cast (installed_dims (inst k₀)).2))
+    (hstate : ∀ k₀ t, StateEqNoRec P.E (blockOf P b syn bev) (nestedStates P b syn bev (famIdx k₀ t))
+      ((nestedStates P b syn bev k₀).fam t))
+    (hbacked : ∀ (k₀ : Fin syn.registry.length) (a₁ : Fin (nestedStates P b syn bev k₀).sig.nnested)
+      (c₁ : Fin ((nestedStates P b syn bev k₀).sig.auxNctors a₁)),
+      let c_k := (c₁.cast ((P.E.get (nestedStates P b syn bev k₀).head).block.auxSorts a₁).nctors_eq.symm).cast
+        (hstate k₀ (.inr a₁)).nctors_eq.symm
+      ∀ (fd) (his : (nestedCtorValid hlay bev hprov (famIdx k₀ (.inr a₁)) c_k).isChild fd = true)
+        (a' : Fin syn.registry.length)
+        (htgt : ((nestedCtorValid hlay bev hprov (famIdx k₀ (.inr a₁)) c_k).ordChild fd his).target = .inr a')
+        {tCt bCt tDom bDom : DExpr SessionHead},
+        (i_outss : (inst k₀).syn.outss[(inst k₀).b.types.length + a₁.val]?.bind (·[c₁.val]?) = some tCt) →
+        (syn.outss[b.types.length + (famIdx k₀ (.inr a₁)).val]?.bind (·[c₁.val]?)) = some bCt →
+        DExpr.piDomainAt tCt (wr bev (famIdx k₀ (.inr a₁)) c_k fd).val = some tDom →
+        DExpr.piDomainAt bCt (wr bev (famIdx k₀ (.inr a₁)) c_k fd).val = some bDom →
+        matchedHead P b syn gp (gp.groupOf k₀) (Fam k₀).famAux tDom bDom = some (.priv a'.val) →
+        NestedOrdEdgeBacked (nestedStates P b syn bev) (nestedStates P b syn bev k₀) (famIdx k₀) a₁ c₁
+          (hstate k₀ (.inr a₁)) ((nestedCtorValid hlay bev hprov (famIdx k₀ (.inr a₁)) c_k).ordChild fd his)
+          a' htgt)
+    (hrecBacked : ∀ (k₀ : Fin syn.registry.length) (a₁ : Fin (nestedStates P b syn bev k₀).sig.nnested)
+      (c₁ : Fin ((nestedStates P b syn bev k₀).sig.auxNctors a₁)),
+      let c_k := (c₁.cast ((P.E.get (nestedStates P b syn bev k₀).head).block.auxSorts a₁).nctors_eq.symm).cast
+        (hstate k₀ (.inr a₁)).nctors_eq.symm
+      ∀ (r_k : Fin ((nestedStates P b syn bev (famIdx k₀ (.inr a₁))).sig.ctors
+          (nestedStates P b syn bev (famIdx k₀ (.inr a₁))).sort c_k).nrecFields)
+        {tCt bCt tDom bDom : DExpr SessionHead},
+        (inst k₀).syn.outss[(inst k₀).b.types.length + a₁.val]?.bind (·[c₁.val]?) = some tCt →
+        (syn.outss[b.types.length + (famIdx k₀ (.inr a₁)).val]?.bind (·[c₁.val]?)) = some bCt →
+        DExpr.piDomainAt tCt (wrRec bev (famIdx k₀ (.inr a₁)) c_k r_k).val = some tDom →
+        DExpr.piDomainAt bCt (wrRec bev (famIdx k₀ (.inr a₁)) c_k r_k).val = some bDom →
+        matchedHead P b syn gp (gp.groupOf k₀) (Fam k₀).famAux tDom bDom =
+          some (.priv ((nestedCtorValid hlay bev hprov (famIdx k₀ (.inr a₁)) c_k).recTargetIdx r_k).val) →
+        NestedRecEdgeBacked (nestedStates P b syn bev) (nestedStates P b syn bev k₀) (famIdx k₀) a₁ c₁
+          (r_k.cast ((hstate k₀ (.inr a₁)).nrecFields_eq c_k))
+          ((nestedCtorValid hlay bev hprov (famIdx k₀ (.inr a₁)) c_k).recTargetIdx r_k)) :
+    ∀ k₀, NestedRankAt (nestedStates P b syn bev) (fun k => nestedStateValid₀ P b syn bev hlay hprov k)
+      famIdx (fun k => pos (gp.groupOf k)) hstate k₀ := by
+  intro k₀
+  obtain ⟨hslen, hsco⟩ := group_sib_coords P b syn bev hprov gp k₀
+  have hsibs : gp.groupSibs (gp.groupOf k₀) = (inst k₀).b.types.map (·.sig.name) :=
+    installed_sibs (inst k₀) hslen hsco
+  have hlenS : (gp.groupSibs (gp.groupOf k₀)).length = (inst k₀).b.types.length := by
+    rw [hsibs, List.length_map]
+  refine ⟨?_, ?_⟩
+  · intro s₁ c k hSk c_k hc
+    have hgk : gp.groupOf k = gp.groupOf k₀ := by
+      change gp.groupOf (famIdx k₀ (.inl s₁)) = _
+      rw [hfam]; exact (sibEntry_spec P b syn bev hprov gp k₀ s₁).1
+    refine ⟨fun r_k => ?_, fun fd his k' htgt => ?_⟩
+    · rcases hrt : ((nestedStates P b syn bev k₀).sig.ctors s₁ c).recursiveTarget
+          (r_k.cast (hSk.nrecFields_eq c_k)) with t | a₁
+      · rw [hfam]; exact recTarget_sib P b syn bev hprov hlay gp s₁ hSk hgk c_k r_k t hrt
+      · rw [hfam']
+        exact recTarget_aux P b syn bev hprov hlay gp pos (inst k₀) (Fam k₀) s₁ hSk hgk c_k r_k a₁ hrt
+    · obtain ⟨idx, hex⟩ := cert_child_exit hlay bev hprov k c_k fd his k' htgt
+      obtain ⟨bCt, bDom, hbC, hbD, hm⟩ := exit_mentions_priv hlay hex
+      obtain ⟨tCt, tDom, htC, htD, hnone⟩ :=
+        primary_template P b syn bev hprov hlay gp (inst k₀) s₁ hSk c_k fd
+      have hsk : (syn.registry[k]).key.containerSort < (gp.groupSibs (gp.groupOf k₀)).length := by
+        have hJ : (bev.entry k).J = (bev.entry k₀).J := hSk.sig_eq
+        rw [← (group_of_entry P b syn bev hprov gp k).2.2, hlenS, ← (installed_dims (inst k₀)).1, ← hJ]
+        exact (bev.entry k).sort.isLt
+      have h := (Fam k₀).ordered (.inl ⟨_, hsk⟩) k ⟨hgk, rfl⟩ c_k.val tCt bCt htC hbC _ tDom bDom htD hbD
+        k' (by rw [hnone]; exact mentionsOutside_none _ hm)
+      exact h
+  · intro a₁ c₁ k hSk aux₁ c' c_k hc
+    let τ : Fin (inst k₀).syn.registry.length := a₁.cast (installed_dims (inst k₀)).2
+    have hkτ : k = (Fam k₀).famAux τ := hfam' k₀ a₁
+    have hocc : (syn.registry[k]).key.containerOcc = ((inst k₀).syn.registry[τ]).key.containerOcc :=
+      (congrArg (fun x : Fin syn.registry.length => (syn.registry[x]).key.containerOcc) hkτ).trans
+        ((Fam k₀).key τ).1
+    refine ⟨fun fd his k' htgt => ?_, fun r_k => ?_⟩
+    · obtain ⟨idx, hex⟩ := cert_child_exit hlay bev hprov k c_k fd his k' htgt
+      obtain ⟨bCt, bDom, hbC, hbD, hm⟩ := exit_mentions_priv hlay hex
+      obtain ⟨tCt, tDom, htC, htD⟩ := aux_template P b syn bev (inst k₀) τ hocc c_k
+        (wr bev k c_k fd).val (wr bev k c_k fd).isLt
+      rcases matchedHead_of_recExit P b syn hlay hex gp (gp.groupOf k₀) (Fam k₀).famAux tDom hbC hbD with
+        hnone | hsome
+      · right
+        have htC' : (inst k₀).syn.outss[(gp.groupSibs (gp.groupOf k₀)).length + τ.val]?.bind (·[c_k.val]?) =
+            some tCt := by rw [hlenS]; exact htC
+        exact (Fam k₀).ordered (.inr τ) k hkτ c_k.val tCt bCt htC' hbC _ tDom bDom htD hbD k'
+          (by rw [hnone]; exact mentionsOutside_none _ hm)
+      · left
+        exact hbacked k₀ a₁ c₁ fd his k' htgt htC hbC htD hbD hsome
+    · obtain ⟨idx, hex⟩ := cert_rec_exit hlay bev hprov k c_k r_k
+      obtain ⟨bCt, bDom, hbC, hbD, hm⟩ := exit_mentions_priv hlay hex
+      obtain ⟨tCt, tDom, htC, htD⟩ := aux_template P b syn bev (inst k₀) τ hocc c_k
+        (wrRec bev k c_k r_k).val (wrRec bev k c_k r_k).isLt
+      rcases matchedHead_of_recExit P b syn hlay hex gp (gp.groupOf k₀) (Fam k₀).famAux tDom hbC hbD with
+        hnone | hsome
+      · right
+        have htC' : (inst k₀).syn.outss[(gp.groupSibs (gp.groupOf k₀)).length + τ.val]?.bind (·[c_k.val]?) =
+            some tCt := by rw [hlenS]; exact htC
+        exact (Fam k₀).ordered (.inr τ) k hkτ c_k.val tCt bCt htC' hbC _ tDom bDom htD hbD _
+          (by rw [hnone]; exact mentionsOutside_none _ hm)
+      · left
+        exact hrecBacked k₀ a₁ c₁ r_k htC hbC htD hbD hsome
+
+end RankNested
 
 end Model
