@@ -424,7 +424,7 @@ theorem realizes_snoc_general (P : Pred) {ds : List Decl} {d : Decl} {sig : Sign
       have hmem := List.getElem_mem hlt
       have hd' := List.mem_filter.mp hmem
       have hsn := hne _ hd'.1 (hsafeOf _ hd'.2) s hss
-      rw [hcoord, if_neg hsn] at hrc
+      rw [hcoord] at hrc; simp only [hsn, ↓reduceIte] at hrc
       obtain ⟨rc₀, hrc₀, rfl⟩ := Option.map_eq_some_iff.mp hrc
       rw [Layered.Check.roleCoord_entryIndex_map]
       exact hreal.position i hlt s hss rc₀ hrc₀
@@ -436,7 +436,7 @@ theorem realizes_snoc_general (P : Pred) {ds : List Decl} {d : Decl} {sig : Sign
       rw [hsigs] at hss
       simp only [List.mem_singleton] at hss
       subst hss
-      rw [hcoord, if_pos rfl] at hrc
+      rw [hcoord] at hrc; simp only [↓reduceIte] at hrc
       cases hrc
       have := hreal.count
       rw [hidx]
@@ -447,7 +447,7 @@ theorem realizes_snoc_general (P : Pred) {ds : List Decl} {d : Decl} {sig : Sign
     · subst hn
       exact Or.inl ⟨d, List.mem_append_right _ (List.mem_singleton_self _), hsafe,
         by rw [hsigs]; simp⟩
-    · rw [if_neg hn] at hrc
+    · simp only [hn, ↓reduceIte] at hrc
       obtain ⟨rc₀, hrc₀, rfl⟩ := Option.map_eq_some_iff.mp hrc
       rcases hreal.named n rc₀ hrc₀ with ⟨d', hd', hs, hmem⟩ | ⟨ι, η, s, rfl⟩
       · exact Or.inl ⟨d', List.mem_append_left _ hd', hs, hmem⟩
@@ -457,16 +457,16 @@ theorem realizes_snoc_general (P : Pred) {ds : List Decl} {d : Decl} {sig : Sign
     · obtain ⟨s, hs, hc⟩ := hreal.axioms η₀
       have hsn : s.name ≠ sig.name := hne _ hs rfl s (by simp [Decl.sigs])
       refine ⟨s, List.mem_append_left _ hs, ?_⟩
-      rw [hcoord, if_neg hsn]
+      rw [hcoord]; simp only [hsn, ↓reduceIte]
       change P.ρ.coord s.name = _ at hc
       rw [hc]
       rfl
     · subst hd
       refine ⟨sig, List.mem_append_right _ (List.mem_singleton_self _), ?_⟩
-      rw [hcoord, if_pos rfl, hrc]
+      rw [hcoord]; simp only [↓reduceIte, hrc]
   · intro d' hd' hs s hss
     rcases List.mem_append.mp hd' with h | h
-    · rw [hcoord, if_neg (hfreshAll d' h hs s hss)]
+    · rw [hcoord]; simp only [hfreshAll d' h hs s hss, ↓reduceIte]
       have := hreal.outside d' h hs s hss
       change P.ρ.coord s.name = none at this
       rw [this]; rfl
@@ -494,7 +494,7 @@ theorem realizes_snocConst_common (P : Pred) {ds : List Decl} {d : Decl} {ck : C
     (hdecl : Declared (P.E.snoc entry) (Roles.ofModel (P.ρ.snocConst entry sig.name hfresh))
       sig (Decl.value? d) (Decl.isTheorem d))
     (hkind : KindOK (P.E.snoc entry) (Roles.ofModel (P.ρ.snocConst entry sig.name hfresh)) d)
-    (hax : ∀ (hck : ck = .axiom), d = .axiom sig false) :
+    (hax : ck = .axiom → d = .axiom sig false) :
     Realizes (P.E.snoc entry) (Roles.ofModel (P.ρ.snocConst entry sig.name hfresh)) (ds ++ [d]) :=
   realizes_snoc_general P entry _ (.const ck sig.params.length .here) (fun _ => rfl)
     (EnvExtends.ofModel (Model.Roles.snocConst_extends P.ρ entry sig.name hfresh)) rfl hfresh
@@ -531,7 +531,7 @@ theorem declared_of_rowReadsT_no_val (P : Pred) {sig : Signature} {r : Row}
   · have hdeq : (Roles.ofModel P.ρ).denote rc (ownLevels r.params.length) =
         P.ρ.denote rc (ownLevels r.params.length) := by
       cases rc <;> rfl
-    simp only [Roles.head, Roles.ofModel, hc, Option.bind_some]
+    simp only [Roles.head, Roles.ofModel, hc]
     rw [← ht]
     exact hdeq
 
@@ -705,7 +705,7 @@ theorem realizes_addCoord_general (P : Pred) {ds : List Decl} {d : Decl} {sig : 
     intro hi s hss rc hrc
     have hd' := List.mem_filter.mp (List.getElem_mem hi)
     have hsn := hne _ hd'.1 (hsafeOf _ hd'.2) s hss
-    rw [hcoord, if_neg hsn] at hrc
+    rw [hcoord] at hrc; simp only [hsn, ↓reduceIte] at hrc
     exact hreal.position i hi s hss rc hrc
   · intro n rc hrc
     rw [hcoord] at hrc
@@ -713,7 +713,7 @@ theorem realizes_addCoord_general (P : Pred) {ds : List Decl} {d : Decl} {sig : 
     · subst hn
       exact Or.inl ⟨d, List.mem_append_right _ (List.mem_singleton_self _), hsafe,
         by rw [hsigs]; simp⟩
-    · rw [if_neg hn] at hrc
+    · simp only [hn, ↓reduceIte] at hrc
       rcases hreal.named n rc hrc with ⟨d', hd', hs, hmem⟩ | h
       · exact Or.inl ⟨d', List.mem_append_left _ hd', hs, hmem⟩
       · exact Or.inr h
@@ -721,11 +721,11 @@ theorem realizes_addCoord_general (P : Pred) {ds : List Decl} {d : Decl} {sig : 
     obtain ⟨s, hs, hc⟩ := hreal.axioms η
     have hsn : s.name ≠ sig.name := hne _ hs rfl s (by simp [Decl.sigs])
     refine ⟨s, List.mem_append_left _ hs, ?_⟩
-    rw [hcoord, if_neg hsn]
+    rw [hcoord]; simp only [hsn, ↓reduceIte]
     exact hc
   · intro d' hd' hs s hss
     rcases List.mem_append.mp hd' with h | h
-    · rw [hcoord, if_neg (hfreshAll d' h hs s hss)]
+    · rw [hcoord]; simp only [hfreshAll d' h hs s hss, ↓reduceIte]
       exact hreal.outside d' h hs s hss
     · simp only [List.mem_singleton] at h; subst h; rw [hsafe] at hs; cases hs
 
