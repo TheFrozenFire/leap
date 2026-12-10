@@ -308,7 +308,21 @@ theorem declare_checked_inductives_trackP {P : parse.Input → Prop} (hP : Track
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : inductive.declare_checked_inductives inp inds ctors names recursive result index_levels = Result.ok (r, out))
     (T : P inp) : P out := by
-  sorry
+  unfold inductive.declare_checked_inductives at h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨o, -, h⟩ := bind_eq_ok h
+  change (if core.option.Option.is_none o then _ else _) = _ at h
+  split at h
+  · obtain ⟨_, -, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact T
+  · obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨s, hs, h⟩ := bind_eq_ok h
+    have T' := declare_checked_inductives_loop_trackP hP _ _ _ _ _ _ _ _ hs T
+    cases s with
+    | inl i => cases Result.ok_injective h; exact T'
+    | inr p => cases Result.ok_injective h; exact T'
 
 theorem declare_checked_inductives_track {inp out : parse.Input} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {names : Slice U32} {recursive : Bool} {result : U32} {index_levels : Slice U32}
