@@ -133,8 +133,13 @@ theorem CacheTrack.refresh {cap inp out : parse.Input} {force : Bool} (T : Cache
 theorem CacheTrack.congr {cap inp inp' : parse.Input} (T : CacheTrack cap inp) (he : inp'.env = inp.env)
     (hc : inp'.context = inp.context) (hv : inp'.views = inp.views) (hg : inp'.generations = inp.generations) :
     CacheTrack cap inp' := by
-  sorry
-
+  obtain ⟨rows0, rows, hr0, hrw, S⟩ := T.track
+  refine ⟨T.cache, T.route, T.unpacked, ⟨rows0, rows, hr0, ?_, ?_⟩, ?_, ?_,
+    hc.trans T.context, hv.trans T.views, hg.trans T.generations⟩
+  · rw [he]; exact hrw
+  · rw [he]; exact S
+  · rw [he]; exact T.tables
+  · rw [he]; exact T.flat
 /-- Writing a row whose name is not a spelling keeps the track; a spelling row goes through `CacheTrack.refresh`. -/
 theorem CacheTrack.insert {cap inp : parse.Input} {d : env.Decl} {e : env.Environment} (T : CacheTrack cap inp)
     (hns : synthetic.is_spelling inp.env d.name = Result.ok false)
