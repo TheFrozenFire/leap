@@ -407,7 +407,9 @@ elab "check_host_rules " inst:ident " within " emb:term : command => liftTermEla
     let v := (stripLams d.value).headBeta
     unless v.isAppOf ``BodyImplementation.read do throwError "the rule {n} is not one read: {v}"
     let site := (← argNamed v `site).headBeta.getAppFn
-    unless site.isConstOf (siteType ++ .mkSimple n.getString!) do
+    -- A rule is named for its site, `Rule.<site>`, or for its site at a kind constructor, `Rule.<site>.<kind>`.
+    let some named := (n.components.drop (ruleNs inst).components.length).head? | throwError "the rule {n} has no name"
+    unless site.isConstOf (siteType ++ named) do
       throwError "the rule {n} reads the site {site}"
     unless covered.contains site.constName! do
       throwError "the rule {n} reads the site {site}, whose family the embedding of {inst} does not cover"
