@@ -1,4 +1,4 @@
-# watch-main.sh ten-minutes: the runner's duties 0/10:every ten minutes (see watch-main.sh). Started by leap-ten-minutes.timer; installed with it
+# watch-main.sh ten-minutes: the runner's duties every ten minutes (see watch-main.sh). Started by leap-ten-minutes.timer; installed with it
 # (symlinks in ~/.config/systemd/user).
 [Unit]
 Description=leap runner duties (ten-minutes)

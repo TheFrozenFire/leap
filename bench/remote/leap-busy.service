@@ -1,4 +1,4 @@
-# watch-main.sh busy: the runner's duties 0/5:every five minutes (see watch-main.sh). Started by leap-busy.timer; installed with it
+# watch-main.sh busy: the runner's duties every five minutes (see watch-main.sh). Started by leap-busy.timer; installed with it
 # (symlinks in ~/.config/systemd/user).
 [Unit]
 Description=leap runner duties (busy)
