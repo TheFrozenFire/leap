@@ -104,6 +104,64 @@ theorem MarksBelow.of_dep {self self' : parse.Input} {root : U32} {a : scope_bac
   · obtain ⟨y, hy⟩ := rawTermDenotes_cell hr
     exact termCell_some_lt hwa.packed hy
 
+private theorem InputFrame.stream_memo {a b : parse.Input} (h : InputFrame a b) : b.stream_memo = a.stream_memo :=
+  h.2.2.2.1.2.2.2
+
+/-- Outside recording mode the plain dependency walk only marks `dependencies` and `dep_todo`: the stream memo
+stays, and so does the rest of the input's frame at the string-literal step. -/
+private theorem check_dependencies_loop_memo :
+    ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) res,
+      parse.Input.check_dependencies_loop_loop todo self = Result.ok res →
+      res.2.1.stream_memo = self.stream_memo := by
+  partial_induct parse.Input.check_dependencies_loop_loop
+  intro loop ih todo self res h
+  unwind h
+  all_goals first
+    | (cases Result.ok_injective h
+       first
+         | rfl
+         | exact InputFrame.stream_memo (string_literal_support_input ‹_›))
+    | (have h1 := ih _ _ _ h
+       first
+         | exact h1
+         | exact h1.trans (InputFrame.stream_memo (string_literal_support_input ‹_›)))
+
+private theorem mark_dependency_memo {a b : parse.Input} {e : U32} {flag : Bool}
+    (call : parse.Input.mark_dependency a e = Result.ok (flag, b)) : b.stream_memo = a.stream_memo := by
+  unfold parse.Input.mark_dependency at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨⟨old, _⟩, _, call⟩ := bind_eq_ok call
+  cases old <;> dsimp only at call
+  · split at call
+    · iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call; rfl
+    · cases Result.ok_injective call; rfl
+  · cases Result.ok_injective call; rfl
+
+/-- Outside recording mode `check_dependencies` keeps the stream memo. -/
+private theorem check_dependencies_memo {a b : parse.Input} {root : U32}
+    (plain : a.recording_deps = false)
+    (call : parse.Input.check_dependencies a root = Result.ok (.Ok (), b)) :
+    b.stream_memo = a.stream_memo := by
+  unfold parse.Input.check_dependencies at call
+  simp only [plain, Bool.false_eq_true, ↓reduceIte, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨deps, cover, call⟩ := bind_eq_ok call
+  obtain ⟨⟨old, marked⟩, mark, call⟩ := bind_eq_ok call
+  have hm0 := mark_dependency_memo mark
+  have hm : marked.stream_memo = a.stream_memo := hm0
+  cases old with
+  | true =>
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+    exact hm
+  | false =>
+    obtain ⟨⟨_, v⟩, _, call⟩ := bind_eq_ok call
+    obtain ⟨cleared, _, call⟩ := bind_eq_ok call
+    obtain ⟨todo, _, call⟩ := bind_eq_ok call
+    obtain ⟨⟨r, visited, rest⟩, walk, call⟩ := bind_eq_ok call
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+    exact (check_dependencies_loop_memo todo _ _ walk).trans hm
+
 /-- `validate_all`'s walk over a recursor's rules (`inductive.rs:828-832`): every rule right-hand side
 names only declared constants, and the dependency table stays closed. -/
 theorem validate_rules_deps {n0 : U32} {iter1 : std.collections.hash.set.IntoIter U32 alloc.alloc.Global}
@@ -119,7 +177,41 @@ theorem validate_rules_deps {n0 : U32} {iter1 : std.collections.hash.set.IntoIte
         ∀ a : scope_backend.Storage, TermStoreWF a → TermArenasExtend a input.t.scope →
           (∀ r ∈ sliceRest iter, ∃ raw, RawTermDenotes (termCell a) r.rhs raw) →
           MarksBelow input (termLen a) → MarksBelow inp' (termLen a) := by
-  sorry
+  partial_induct inductive.validate_all_loop0_loop0
+  intro loop ih iter input res h inp' hres hwf hdc
+  obtain ⟨⟨o1, iter2⟩, hnext, h1⟩ := bind_eq_ok h
+  obtain ⟨ho, hrest⟩ := slice_next_rest hnext
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  cases o1 with
+  | none =>
+    cases Result.ok_injective h1
+    cases hres
+    have hnil : sliceRest iter = [] := List.head?_eq_none_iff.mp ho.symm
+    exact ⟨hdc, rfl, rfl, rfl, rfl, fun _ => rfl, (by rw [hnil]; intro r hr; cases hr), fun _ _ _ _ hm => hm⟩
+  | some rule =>
+    simp only at h1
+    have hcons : sliceRest iter = rule :: sliceRest iter2 := by
+      rw [hrest]; exact (List.cons_head?_tail ho.symm).symm
+    obtain ⟨⟨r, input1⟩, hcd, h2⟩ := bind_eq_ok h1
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    cases r with
+    | Err _ =>
+      cases Result.ok_injective h2
+      cases hres
+    | Ok u =>
+      cases u
+      obtain ⟨h1t, h1e, h1v, h1r, hdc1, hreach, -⟩ := dep_ok hwf hdc hcd
+      obtain ⟨hdc', ht', he', hv', hr', hdg', hall, hmk'⟩ :=
+        ih iter2 input1 res h2 inp' hres (by rw [h1t]; exact hwf) hdc1
+      refine ⟨hdc', ht'.trans h1t, he'.trans h1e, hv'.trans h1v, hr'.trans h1r,
+        fun h0 => (hdg' (h1r.trans h0)).trans (check_dependencies_memo h0 hcd), fun r hr c hc => ?_,
+        fun a hwa hxa hroots hm => hmk' a hwa (by rw [h1t]; exact hxa)
+          (fun r hr => hroots r (by rw [hcons]; exact List.mem_cons_of_mem _ hr))
+          (MarksBelow.of_dep hwf hwa hdc hxa (hroots rule (by rw [hcons]; exact List.mem_cons_self)) hm hcd)⟩
+      rw [hcons] at hr
+      rcases List.mem_cons.mp hr with rfl | hr
+      · exact hreach c hc
+      · exact (declared_congr h1v h1e).mp (hall r hr c (by rw [h1t]; exact hc))
 
 private theorem RawTermDenotes.child_raw' {nodes : Nat → Option expr_ast.Node} {e c : U32} {x : expr_ast.Node}
     {raw : RawTerm} (h : RawTermDenotes nodes e raw) (hx : nodes e.val = some x) (hc : c ∈ nodeChildren x) :
