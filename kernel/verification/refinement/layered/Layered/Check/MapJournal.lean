@@ -639,7 +639,15 @@ theorem map_get_snap (H1 : core.hash.Hash K) (E1 : core.cmp.Eq K) (S1 : storage.
     {B : core.borrow.Borrow K K} (hB : ∀ x, B.borrow x = Result.ok x) (hE1 : LawfulEq E1) {m m' : storage.Map K V}
     (ho : overlay m' = overlay m) (hf : m'.flat = m.flat) (q : K) :
     storage.Map.get H E SH H1 E1 S1 B P m' q = storage.Map.get H E SH H1 E1 S1 B P m q := by
-  sorry
+  have hl : fmLook m'.«local».contents = fmLook m.«local».contents := congrArg Prod.fst ho
+  have hs : setMem m'.removed = setMem m.removed := congrArg Prod.snd ho
+  refine map_get_congr H E SH H1 E1 S1 P (f := fun x => x) hB hE1 q ?_ ?_ hf
+  · rw [find_eq_fmLook, find_eq_fmLook, hl]
+  · rw [find_eq_fmLook, find_eq_fmLook]
+    have := congrFun hs q
+    simp only [setMem] at this
+    rcases h1 : fmLook m'.removed.map.contents q with _ | ⟨⟨⟩⟩ <;>
+      rcases h2 : fmLook m.removed.map.contents q with _ | ⟨⟨⟩⟩ <;> simp_all
 
 end
 
@@ -861,7 +869,109 @@ theorem map_get_remove (hK : LawfulKey E C) {m m' : storage.Map K V} {k : K} {b 
     (h : storage.Map.remove H E SH C P m k = Result.ok (b, m')) (q : K) :
     storage.Map.get H E SH H E SH (core.borrow.Borrow.Blanket K) P m' q =
       if q = k then Result.ok none else storage.Map.get H E SH H E SH (core.borrow.Borrow.Blanket K) P m q := by
-  sorry
+  have finish : ∀ (rm : K → Bool), fmLook m'.«local».contents = Function.update (fmLook m.«local».contents) k none →
+      setMem m'.removed = rm → (∀ q, q ≠ k → rm q = setMem m.removed q) → m'.flat = m.flat →
+      (m.flat.isNone = false → rm k = false →
+        storage.Map.get_base H E SH H E SH (core.borrow.Borrow.Blanket K) P m k = ok none) →
+      storage.Map.get H E SH H E SH (core.borrow.Borrow.Blanket K) P m' q =
+        if q = k then ok none else storage.Map.get H E SH H E SH (core.borrow.Borrow.Blanket K) P m q := by
+    intro rm hl hr hro hf hbase
+    rw [map_get_overlay H E SH hK.1, map_get_overlay H E SH hK.1, hl, hr, hf,
+      get_base_flat H E SH H E SH _ P hf]
+    by_cases hq : q = k
+    · subst hq
+      simp only [Function.update_self, ↓reduceIte]
+      cases hfl : m.flat.isNone
+      · cases hrk : rm q
+        · simp only [Bool.false_eq_true, ↓reduceIte]
+          exact hbase hfl hrk
+        · rfl
+      · rfl
+    · simp only [Function.update_of_ne hq, hq, ↓reduceIte, hro q hq]
+  unfold storage.Map.remove at h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  cases s with
+  | inr p =>
+    cases hf : m.flat with
+    | some _ =>
+      simp only [core.option.Option.is_none, hf, Option.isNone_some, Bool.false_eq_true, ↓reduceIte] at hs
+      cases Result.ok_injective hs
+    | none =>
+    cases hu : m.undo with
+    | some _ =>
+      simp only [core.option.Option.is_none, hf, hu, Option.isNone_some, Option.isNone_none, Bool.false_eq_true,
+        ↓reduceIte] at hs
+      cases Result.ok_injective hs
+    | none =>
+    simp only [core.option.Option.is_none, hf, hu, Option.isNone_none, ↓reduceIte] at hs
+    obtain ⟨⟨o, hm⟩, hrm, hs1⟩ := bind_eq_ok hs
+    cases Result.ok_injective hs1
+    cases Result.ok_injective h
+    exact finish (setMem m.removed) (hm_remove _ E H hK.1 hrm).1 rfl (fun _ _ => rfl) hf.symm
+      (fun hfl => by rw [hf] at hfl; cases hfl)
+  | inl _ =>
+    simp only at h
+    obtain ⟨b1, hb1, h1⟩ := bind_eq_ok h
+    unfold storage.Map.contains_key at hb1
+    obtain ⟨o0, ho0, hb1⟩ := bind_eq_ok hb1
+    cases b1 with
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h1
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h1)
+      have : o0 = none := by
+        cases o0
+        · rfl
+        · cases Result.ok_injective hb1
+      subst this
+      by_cases hq : q = k
+      · subst hq; simp only [↓reduceIte]; exact ho0
+      · simp only [hq, ↓reduceIte]
+    | true =>
+      simp only [↓reduceIte] at h1
+      obtain ⟨rem, hrem, h2⟩ := bind_eq_ok h1
+      obtain ⟨o, ho, h3⟩ := bind_eq_ok h2
+      obtain ⟨hs1, hhs1, h4⟩ := bind_eq_ok h3
+      have hset : setMem hs1 = if o.isSome then Function.update (setMem m.removed) k true else setMem m.removed := by
+        split at hhs1
+        · rename_i ho1
+          obtain ⟨t, ht, hh⟩ := bind_eq_ok hhs1
+          rw [hK.2] at ht
+          cases Result.ok_injective ht
+          obtain ⟨⟨_, hs2⟩, hins, hh2⟩ := bind_eq_ok hh
+          cases Result.ok_injective hh2
+          have : o.isSome = true := by simpa [core.option.Option.is_some] using ho1
+          rw [this]
+          exact hs_insert _ E H hK.1 hins
+        · rename_i ho1
+          cases Result.ok_injective hhs1
+          have : o.isSome = false := by simpa [core.option.Option.is_some] using ho1
+          rw [this]
+          rfl
+      obtain ⟨⟨old, hm1⟩, hrm, h5⟩ := bind_eq_ok h4
+      obtain ⟨i, -, h6⟩ := bind_eq_ok h5
+      have hm' : m'.«local» = hm1 ∧ m'.removed = hs1 ∧ m'.flat = m.flat := by
+        cases hu : m.undo with
+        | none =>
+          rw [hu] at h6
+          obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h6)
+          exact ⟨rfl, rfl, rfl⟩
+        | some u =>
+          rw [hu] at h6
+          obtain ⟨t, -, h7⟩ := bind_eq_ok h6
+          obtain ⟨v, -, h8⟩ := bind_eq_ok h7
+          obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h8)
+          exact ⟨rfl, rfl, rfl⟩
+      obtain ⟨hl', hr', hf'⟩ := hm'
+      refine finish (setMem hs1) (by rw [hl']; exact (hm_remove _ E H hK.1 hrm).1) (by rw [hr']) (fun q hq => ?_) hf'
+        (fun _ hrk => ?_)
+      · rw [hset]
+        split
+        · rw [Function.update_of_ne hq]
+        · rfl
+      · rw [ho]
+        cases o with
+        | none => rfl
+        | some _ => simp [hset] at hrk
 
 end
 
