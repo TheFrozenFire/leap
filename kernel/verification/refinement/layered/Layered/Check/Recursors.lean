@@ -170,8 +170,10 @@ theorem apps_post {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {f i : U32} {args : S
     (h : term.Terms.apps en.t f args = Result.ok (i, t')) :
     QuotePost rows G Δ en { en with t := t' } G ∧
       RawTermDenotes (termCell t'.scope) i (ras.foldl .app rf) := by
-  sorry
+  obtain ⟨hok', hx, -, hr⟩ := apps_store_ok ho.store hf hargs h
+  exact ⟨scope_write_post hF hinv ho (apps_scope h) hok' hx, hr⟩
 
+include hF in
 /-- `Terms::constant` on the engine's terms as a checker step. -/
 theorem constant_post {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {n i : U32} {us : Slice U32} {t' : term.Terms}
     (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en)
