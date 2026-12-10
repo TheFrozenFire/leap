@@ -86,7 +86,16 @@ theorem check_block_spelled {input recorded input1' input3 inp2 out4 input5 out 
     (rows : ∀ n d, lookupDeclInMap input3.env.decls n = Result.ok (some d) →
       ∃ d', lookupDeclInMap out.env.decls n = Result.ok (some d')) :
     ∀ nm ∈ strLitNames, Spelled input.env nm → Spelled out.env nm := by
-  sorry
+  intro nm hnm sp
+  have he1 : input1'.env = input.env := hfr.1.trans hre
+  have hnt1 : NameTablesOK input1'.env := by rw [he1]; exact hnt
+  have st := reserved_recursor_names_nameStep hnt1 hrrn
+  have sp3 : Spelled input3.env nm := st.spelled hnt1 hnm (by rw [he1]; exact sp)
+  have hP := cacheTrackedAt_trackPred inp2.env
+  have T4 := generate_inner_trackP hP hgi ⟨inp2, T, fun _ _ => rfl⟩
+  have T5 := install_inductive_metadata_trackP hP hmeta T4 hp
+  have T6 := validate_all_trackP hP hval T5
+  exact Spelled.of_spellings hnm (fun text hs => (T6.names text hs).trans (by rw [he2])) keys rows sp3
 
 /-- The digit loop of `Environment::recursor_family` run at the environment `e'`. -/
 def recursorFamilyLoopAt (e' : env.Environment) (n family : U32) (part : alloc.sync.Arc Str) (bytes : Slice U8)

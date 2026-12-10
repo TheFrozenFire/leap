@@ -711,7 +711,63 @@ theorem quote_call_step (fs : Proof.Quote.Functions) (hc : QuoteContractIn A row
 
 theorem quote_body_step (fs : Proof.Quote.Functions) (hc : QuoteContractIn A rows fs) :
     QuoteBodySpecIn A rows (Proof.Quote.quote_body (Proof.Quote.body fs)) := by
-  sorry
+  intro G Δ en en' v x a b r hinv ho hrv hshape hrx hbv hbx hav hax h
+  dsimp only [Proof.Quote.body, Proof.Quote.quote_body] at h
+  obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
+  obtain ⟨xv, hxv, h⟩ := bind_eq_ok h
+  obtain ⟨bb, hbb, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, _, hsv⟩ := view_val_spec hvw hxv
+  have hj := LocalOrigin.join_allows hav hax
+  split at h
+  · obtain ⟨⟨r0, en1⟩, hap, h⟩ := bind_eq_ok h
+    obtain ⟨G1, hp1e, hout⟩ := engine_apply_sound (worldIn A en) hinv hrv hrx hbv hbx hav hax hap
+    have hp1 := ReadbackPostIn.of_engine ho hp1e
+    cases r0 with
+    | Err _ =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨G1, hp1, (fun _ he => by cases he), QuoteCleanIn.err, QuoteLitIn.err, (fun _ hf => by
+        cases hf; exact FailureAt.of_engineIn ho hp1e hout)⟩
+    | Ok val =>
+      obtain ⟨vr, hvr, hsc, hus, hev⟩ := hout
+      obtain ⟨G2, hp2, hout2, hcl2, hli2, hfa2⟩ := hc.quote hp1.inv hp1.outer hvr (by rw [hp1.d]; exact hsc _ ⟨hbv, hbx⟩)
+        (hus Δ hj) h
+      refine ⟨G2, hp1.trans hp2, hout2, fun W T S F hX hT hW hP => ?_, fun W T F hX hT hW hL hP => ?_, hfa2⟩
+      · obtain ⟨hX1, hT1⟩ := hp2.later hX hT
+        exact hcl2 W T S F hX hT hW (clean_out_ev hev hj (hp1.later hX1 hT1).1 hT1 hW hP)
+      · obtain ⟨hX1, hT1⟩ := hp2.later hX hT
+        exact hli2 W T F hX hT hW hL (lit_out_ev hev hj (hp1.later hX1 hT1).1 hT1 hW hL hP)
+  · rename_i hnb
+    have hpi : IsPi a := by
+      rcases hshape with ⟨d, σ, bd, rfl⟩ | hpi
+      · exfalso
+        cases hrv with
+        | lam hv _ =>
+          rw [hsv] at hv
+          cases hv
+          simp only at hbb
+          cases Result.ok_injective hbb
+          exact hnb rfl
+      · exact hpi
+    obtain ⟨⟨r0, en1⟩, hin, h⟩ := bind_eq_ok h
+    obtain ⟨G1, hp1e, hout⟩ :=
+      engine_instantiate_sound (worldIn A en) hinv hrv hpi hrx hbv hbx hav hax hin
+    have hp1 := ReadbackPostIn.of_engine ho hp1e
+    cases r0 with
+    | Err _ =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨G1, hp1, (fun _ he => by cases he), QuoteCleanIn.err, QuoteLitIn.err, (fun _ hf => by
+        cases hf; exact FailureAt.of_engineIn ho hp1e hout)⟩
+    | Ok val =>
+      obtain ⟨τ, hτr, hsc, hus, hev⟩ := hout
+      obtain ⟨G2, hp2, hout2, hcl2, hli2, hfa2⟩ := hc.quote hp1.inv hp1.outer hτr (by rw [hp1.d]; exact hsc _ ⟨hbv, hbx⟩)
+        (hus Δ hj) h
+      refine ⟨G2, hp1.trans hp2, hout2, fun W T S F hX hT hW hP => ?_, fun W T F hX hT hW hL hP => ?_, hfa2⟩
+      · obtain ⟨hX1, hT1⟩ := hp2.later hX hT
+        exact hcl2 W T S F hX hT hW (clean_out_ev hev hj (hp1.later hX1 hT1).1 hT1 hW hP)
+      · obtain ⟨hX1, hT1⟩ := hp2.later hX hT
+        exact hli2 W T F hX hT hW hL (lit_out_ev hev hj (hp1.later hX1 hT1).1 hT1 hW hL hP)
+
+include hF in
 
 /-- The `quote` block satisfies its contract, under either mode. -/
 theorem quote_contractIn (A : Bool) : QuoteContractIn A rows Proof.Quote.functions := by
