@@ -383,8 +383,150 @@ theorem verify_rec_ok {input input' : parse.Input} {actual : inductive.Rec} {gen
          (inductive.params_within input.t actual.d.ty (alloc.vec.Vec.deref actual.d.params) = Result.ok true ∧
           ∀ r ∈ rules.val, inductive.params_within input.t r.rhs (alloc.vec.Vec.deref actual.d.params) =
             Result.ok true)) := by
-  sorry
-
+  unfold inductive.verify_rec at h
+  obtain ⟨bn, -, h1⟩ := bind_eq_ok h
+  cases bn
+  case true =>
+    simp only [↓reduceIte] at h1
+    unwind h1
+    all_goals simp at h1
+  simp only [Bool.false_eq_true, ↓reduceIte] at h1
+  obtain ⟨it, hit, h2⟩ := bind_eq_ok h1
+  obtain ⟨⟨o, it'⟩, hfind, h3⟩ := bind_eq_ok h2
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h3
+  obtain ⟨r, hr, h4⟩ := bind_eq_ok h3
+  unfold core.slice.Slice.iter at hit
+  cases Result.ok_injective hit
+  cases o with
+  | none =>
+    simp only [core.option.Option.ok_or] at hr
+    cases Result.ok_injective hr
+    unwind h4
+    all_goals simp at h4
+  | some val =>
+  simp only [core.option.Option.ok_or] at hr
+  cases Result.ok_injective hr
+  obtain ⟨hmem, hname⟩ := find_some_spec (Q := fun d : env.Decl => d.name = actual.d.name) (p0 := actual)
+    (fun x b p' hx => by
+      simp only [inductive.verify_rec.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0DeclBool.call_mut] at hx
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hx)
+      exact ⟨rfl, fun hb => of_decide_eq_true hb⟩) hfind
+  have hmem' : val ∈ generated.val := by simpa [sliceRest] using hmem
+  simp only at h4
+  split at h4
+  · unwind h4; all_goals simp at h4
+  rename_i hus
+  split at h4
+  · unwind h4; all_goals simp at h4
+  rename_i hlen
+  split at h4
+  case h_2 => simp at h4
+  rename_i ap ai am an rules ak i3 hkind
+  obtain ⟨b1, hb1, h5⟩ := bind_eq_ok h4
+  obtain ⟨s2, hs2, h6⟩ := bind_eq_ok h5
+  cases s2 with
+  | inr p =>
+    exfalso
+    split at hs2
+    · unwind hs2
+      all_goals first
+        | (simp at hs2; done)
+        | (have hp := Sum.inr.inj (Result.ok_injective hs2); subst hp; simp at h6)
+    · simp at hs2
+  | inl input1 =>
+  have hbr : b1 = false ∨
+      (inductive.params_within input.t actual.d.ty (alloc.vec.Vec.deref actual.d.params) = Result.ok true ∧
+        ∀ r ∈ rules.val, inductive.params_within input.t r.rhs (alloc.vec.Vec.deref actual.d.params) =
+          Result.ok true) := by
+    cases b1
+    · exact .inl rfl
+    · right
+      simp only [↓reduceIte] at hs2
+      obtain ⟨b2, hb2, hs2⟩ := bind_eq_ok hs2
+      cases b2
+      · simp only [Bool.false_eq_true, ↓reduceIte] at hs2
+        obtain ⟨_, -, hs2⟩ := bind_eq_ok hs2
+        cases Result.ok_injective hs2
+      · simp only [↓reduceIte] at hs2
+        obtain ⟨i4', hi4', hs2⟩ := bind_eq_ok hs2
+        obtain ⟨⟨b3, it3⟩, hany, hs2⟩ := bind_eq_ok hs2
+        cases b3
+        · exact ⟨hb2, rules_params_within hi4' hany⟩
+        · simp only [Aeneas.Std.uncurry_apply_pair, ↓reduceIte] at hs2
+          obtain ⟨_, -, hs2⟩ := bind_eq_ok hs2
+          cases Result.ok_injective hs2
+  have hi1 : input1 = input := by
+    split at hs2
+    · unwind hs2
+      all_goals first
+        | (simp at hs2; done)
+        | exact (Sum.inl.inj (Result.ok_injective hs2)).symm
+    · exact (Sum.inl.inj (Result.ok_injective hs2)).symm
+  subst hi1
+  simp only at h6
+  split at h6
+  case h_2 => simp at h6
+  rename_i ep ei em en er ek i4 hvk
+  obtain ⟨bm, hbm, h7⟩ := bind_eq_ok h6
+  cases bm
+  case true =>
+    simp only [↓reduceIte] at h7
+    unwind h7
+    all_goals simp at h7
+  simp only [Bool.false_eq_true, ↓reduceIte] at h7
+  split at h7
+  · unwind h7; all_goals simp at h7
+  rename_i hrl
+  obtain ⟨it2, hit2, h8⟩ := bind_eq_ok h7
+  obtain ⟨iter, hiter, h9⟩ := bind_eq_ok h8
+  obtain ⟨s3, hs3, h10⟩ := bind_eq_ok h9
+  cases s3 with
+  | inl p => unwind h10; all_goals simp at h10
+  | inr i8 =>
+  have hfin := Result.ok_injective h10
+  simp only [Prod.mk.injEq] at hfin
+  obtain ⟨-, rfl⟩ := hfin
+  unfold core.slice.Slice.iter at hit2
+  cases Result.ok_injective hit2
+  simp only [core.iter.traits.iterator.Iterator.zip.trait_default, core.iter.traits.iterator.Iterator.zip.default,
+    SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter, core.slice.Slice.iter, bind_ok]
+    at hiter
+  cases Result.ok_injective hiter
+  obtain ⟨hpairs, hi8, hxN, hxL, hok8, hlw8, hinst8, hty, hrules, hidm⟩ :=
+    verify_rec_main_ok _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hok hlw hinst _ _ hs3
+  have hsl : ∀ {α : Type} (sl : Slice α), sliceRest { slice := sl, i := 0 } = sl.val := fun sl => by
+    simp [sliceRest]
+  rw [hsl, hsl] at hpairs
+  simp only [TupleXWVUT.Insts.CoreCmpPartialEqTupleXWVUT.ne] at hbm
+  have hmd : ap = ep ∧ ai = ei ∧ am = em ∧ an = en ∧ ak = ek := by
+    simp [core.cmp.impls.PartialEqShared.ne] at hbm
+    split at hbm
+    · rename_i e1
+      split at hbm
+      · rename_i e2
+        split at hbm
+        · rename_i e3
+          split at hbm
+          · rename_i e4
+            refine ⟨UScalar.eq_of_val_eq e1, UScalar.eq_of_val_eq e2, UScalar.eq_of_val_eq e3,
+              UScalar.eq_of_val_eq e4, ?_⟩
+            simpa [core.cmp.impls.PartialEqBool.eq] using hbm
+          · simp at hbm
+        · simp at hbm
+      · simp at hbm
+    · simp at hbm
+  obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hmd
+  have hus' : actual.d.unsafe_ = val.unsafe_ := by simpa using hus
+  have hlen' : actual.d.params.val.length = val.params.val.length := by simpa using hlen
+  have hrl' : rules.val.length = er.val.length := by simpa using hrl
+  rw [vec_deref_val] at hpairs
+  refine ⟨val, hmem', hname, hus', hlen', ap, ai, am, an, rules, ak, i3, er, ak, i4, hkind, hvk, rfl, hrl', hpairs,
+    hi8, hxN, hxL, hok8, hlw8, hinst8, hty, hrules, ?_⟩
+  rcases hbr with hb0 | hpw
+  · subst hb0
+    have heq := vec_u32_ne_false hb1
+    exact .inl ⟨heq, (hidm heq).1, (hidm heq).2⟩
+  · exact .inr hpw
 #print axioms verify_rec_ok
 
 /-- What `verify_rec` certifies of the supplied recursor `actual`, whose terms are read in the node table
