@@ -286,7 +286,14 @@ theorem check_computation_rules_trackP {P : parse.Input → Prop} (hP : TrackPre
 theorem install_rules_trackP {P : parse.Input → Prop} (hP : TrackPred P) {inp out : parse.Input} {decls : Slice env.Decl}
     {checks checks' : nbe.Store} (h : inductive.install_rules inp checks decls = Result.ok (out, checks')) (T : P inp)
     (hp : ∀ d ∈ decls.val, ∃ x, lookupDeclInMap inp.env.decls d.name = Result.ok (some x)) : P out := by
-  sorry
+  unfold inductive.install_rules at h
+  obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
+  cases Result.ok_injective hiter
+  obtain ⟨inp1, hl, h⟩ := bind_eq_ok h
+  obtain ⟨s, -, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact hP.congr (install_rules_loop_trackP hP _ _ _ hl T (by simpa using hp)) rfl rfl rfl rfl
 
 theorem install_inductive_metadata_loop_trackP {P : parse.Input → Prop} (hP : TrackPred P) (recursive reflexive : Bool) (nested : Usize) (result : U32) :
     ∀ (iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter inductive.Ind) (core.slice.iter.Iter U32))
