@@ -686,6 +686,7 @@ theorem rec_field_tele_loop_ok (opened : alloc.vec.Vec U32) :
           (rbF.substBlock ((oqs.take n ++ qs').map fun q => RawTerm.free q.1) 0) := by
   sorry
 
+include hF in
 /-- `inductive.rs:ctor_fields`: the constructor type peels one Π binder per block parameter,
 instantiated at the parameters; the remaining Π binders open fresh checked field locals, and the
 returned type is the final body instantiated at the parameters and the fields. -/
@@ -703,8 +704,40 @@ theorem ctor_fields_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {c : indu
       (∀ q ∈ qs, ck.en.locals.val.length ≤ q.1.val) ∧
       FieldPeel ck'.gadgets (rbP.substBlock (pqs.map fun q => RawTerm.free q.1) 0) ([] : List _) qs rbF ∧ (∀ a b, rbF ≠ .pi a b) ∧
       RawTermDenotes (termCell ck'.en.t.scope) ret (rbF.substBlock (qs.map fun q => RawTerm.free q.1) 0) := by
-  sorry
-
+  unfold inductive.ctor_fields check.Checker.telescope at h
+  obtain ⟨⟨r, ck1⟩, h1, h⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases r with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok val =>
+    obtain ⟨ps, ty⟩ := val
+    change (if ps.len < params.len then _ else _) = _ at h
+    split at h
+    · obtain ⟨e, -, h⟩ := bind_eq_ok h
+      cases (Prod.mk.inj (Result.ok_injective h)).1
+    · rename_i hge
+      obtain ⟨G1, n, rbP, hq1, hg1, -, hn, hvs, hpeel, hr1⟩ :=
+        tele_params_loop_ok hF params _ _ _ _ _ h1 rfl ps ty ck1 rfl G Δ hinv ho rc hrc pqs hps 0
+          (Nat.zero_le _) (by simp [alloc.vec.Vec.new])
+      have hlen : ps.val.length = n := by
+        rw [hvs, List.length_take]; omega
+      have hge' : params.val.length ≤ ps.val.length := by
+        simp only [alloc.vec.Vec.len, Slice.len] at hge; scalar_tac
+      have hnl : n = params.val.length := by omega
+      subst hnl
+      have hpl : pqs.length = params.val.length := hps.length_eq.symm
+      rw [List.take_of_length_le (by omega)] at hr1
+      obtain ⟨G', qs, rbF, hq2, hgR, hstabR, hrun, hfr, hfp, hnp, hr2⟩ :=
+        tele_fields_loop_ok hF _ _ _ _ _ h fields ret ck' rfl G1 Δ hq1.inv hq1.outer _ hr1 ([] : List _)
+          ⟨.nil, .nil⟩
+      refine ⟨G', rbP, qs, rbF, hq1.trans hq2, fun hgI => hgR (hgI.of_eq hg1 hq1.xN hq1.xL), fun g hg => hstabR g (by rw [hg1]; exact hg),
+        by simpa using hpeel, ⟨_, hr1.mono hq2.xN.cells⟩, by simpa using hrun, fun q hq => ?_,
+        hfp, hnp, by simpa using hr2⟩
+      have := hfr q hq
+      have := hq1.locals
+      obtain ⟨added, hadd⟩ := this
+      have : ck.en.locals.val.length ≤ ck1.en.locals.val.length := by rw [hadd]; simp
+      omega
 #print axioms checker_pi_ok
 #print axioms binder_locals_loop_ok
 #print axioms scope_write_post
