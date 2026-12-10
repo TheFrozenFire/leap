@@ -404,7 +404,7 @@ theorem LevelWriteSteps.universe_store {before after : Encoder} (steps : LevelWr
       | zero _ | succ _ _ _ | max _ _ _ _ _ | imax _ _ _ _ _ => exact localOK
     have read := sourceAt
     simp only [levelNode, lift, bind_ok] at read
-    have cell := Leap.Refinement.Terms.arenaCell_of_index read
+    have cell := Leap.EndStatement.arenaCell_of_index read
     have address : (UScalar.cast .Usize source).val = source.val := by scalar_tac
     rw [address] at cell
     have writtenCell : arenaCell written.input.t.u.levels source.val = some node := by rwa [writtenInput]

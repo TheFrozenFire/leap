@@ -74,8 +74,8 @@ theorem bitwise_function_reading {op bitwise f : U32}
           ExprProjTeleOK L.E L.B L.nodes f A := by
   obtain ⟨d,v,hints,_,_,found,kind,body,arg⟩ := bitwise_function_terms envOK wf call
   refine ⟨d,v,hints,found,kind,fun _ den proj => ?_⟩
-  exact verifier_app_operand (nodes.symm ▸ RawTermDenotes.mono growth body)
-    (nodes.symm ▸ RawTermDenotes.mono growth arg) den proj
+  exact verifier_app_operand (nodes.symm ▸ RawTermDenotes.mono growth.cells body)
+    (nodes.symm ▸ RawTermDenotes.mono growth.cells arg) den proj
 
 theorem fix_functional_reading {op f : U32} (call : native.fix_functional t ev op false = Result.ok (some (none, f))) :
     ∃ d v hints, rows op = some d ∧ d.kind = .Definition v hints ∧
@@ -86,8 +86,8 @@ theorem fix_functional_reading {op f : U32} (call : native.fix_functional t ev o
   obtain ⟨d,v,hints,_,_,found,kind,arg,arm⟩ := fix_functional_terms envOK wf call
   rcases arm with ⟨_,_,body⟩ | ⟨impossible,_⟩
   · refine ⟨d,v,hints,found,kind,fun _ den proj => ?_⟩
-    exact verifier_app_operand (nodes.symm ▸ RawTermDenotes.mono growth body)
-      (nodes.symm ▸ RawTermDenotes.mono growth arg) den proj
+    exact verifier_app_operand (nodes.symm ▸ RawTermDenotes.mono growth.cells body)
+      (nodes.symm ▸ RawTermDenotes.mono growth.cells arg) den proj
   · contradiction
 
 theorem fix_functional_wrapped_reading {op dom f wrapped : U32}
@@ -104,9 +104,9 @@ theorem fix_functional_wrapped_reading {op dom f wrapped : U32}
   · contradiction
   · cases same
     refine ⟨d,v,hints,found,kind,fun _ den proj => ?_⟩
-    exact verifier_lam_operand (nodes.symm ▸ RawTermDenotes.mono growth body)
-      (nodes.symm ▸ RawTermDenotes.mono growth domain)
-      (nodes.symm ▸ RawTermDenotes.mono growth arg) built den proj
+    exact verifier_lam_operand (nodes.symm ▸ RawTermDenotes.mono growth.cells body)
+      (nodes.symm ▸ RawTermDenotes.mono growth.cells domain)
+      (nodes.symm ▸ RawTermDenotes.mono growth.cells arg) built den proj
 
 end
 end Layered.Check

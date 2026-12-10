@@ -134,7 +134,7 @@ theorem register_view_owner {before after : parse.views.ModuleViews} {environmen
         exact ⟨active.symm, rfl, succ, rfl, owner⟩
   · iterate 7 obtain ⟨_, _, registered⟩ := bind_eq_ok registered
     split at registered
-    · iterate 3 obtain ⟨_, _, registered⟩ := bind_eq_ok registered
+    · iterate 2 obtain ⟨_, _, registered⟩ := bind_eq_ok registered
       cases Result.ok_injective registered
       exact ⟨active.symm, rfl, succ, rfl, owner⟩
     · cases Result.ok_injective registered
