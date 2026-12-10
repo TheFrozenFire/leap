@@ -708,7 +708,20 @@ fn build_with(
             let kernel_start = crate::instr::count_with_workers();
             let name = std::env::var("LEAP_BUILD_KERNEL").expect("the lane's kernel worker");
             match crate::kernel::worker::BuildKernel::connect(&name) {
-                Ok(kernel) => cx.e.m.kernel = Some(kernel),
+                Ok(mut kernel) => {
+                    let extra = std::mem::take(&mut cx.e.m.kernel_lane_extra);
+                    for (native, at, from_cache) in extra {
+                        let res = if from_cache {
+                            kernel.import_cached_section(native, at)
+                        } else {
+                            kernel.import_section(native, at)
+                        };
+                        res.unwrap_or_else(|reason| {
+                            panic!("{}: replaying pending kernel import: {reason}", crate::kernel::worker::LOST_IDLE);
+                        });
+                    }
+                    cx.e.m.kernel = Some(kernel);
+                }
                 Err(reason) => panic!("{}: {reason}", crate::kernel::worker::LOST_IDLE),
             }
             kernel_setup = crate::instr::count_with_workers() - kernel_start;
@@ -806,10 +819,9 @@ fn build_with(
             Status::Failed { stage: "stand-in", command: None, line: None, kind: None, reason: "a probe's import without source: stock's".into() }
         } else {
             let settings = settings.remove(m);
-            // The module's key in the user's cache, and the cache's artifact of it.
-            let key = cache.as_ref().and_then(|_| {
-                cache_key(&layout, &base, &set_hashes, k, settings.as_deref().map_or("", |raw| raw.get()), |j| cx.artifacts.artifact(j))
-            });
+            // The module's module key and key in the user's cache, and the cache's artifact of it.
+            let module_key = cache.as_ref().map(|_| module_cache_key(&layout, &base, k, settings.as_deref().map_or("", |raw| raw.get())));
+            let key = module_key.as_ref().and_then(|module| cache_key(&layout, module, &set_hashes, k, |j| cx.artifacts.artifact(j)));
             let hit = cache.as_ref().zip(key.as_ref()).and_then(|(cache, key)| {
                 let entry = cache.lookup(key, &layout.files[k])?;
                 // `--no-olean`: neither a stand-in of stock's build nor a module built over one.
@@ -819,7 +831,7 @@ fn build_with(
             });
             let restored = hit.filter(|entry| {
                 recovery.enter(m, Phase::Restore);
-                let restored = super::checkpoint::restore_artifact(&mut cx, k, m, &entry.artifact, true).is_some();
+                let restored = super::checkpoint::restore_artifact_from_cache(&mut cx, cache.as_ref().expect("user cache").store(), k, m, &entry.artifact).is_some();
                 recovery.leave();
                 restored
             });
@@ -887,8 +899,8 @@ fn build_with(
                         let _ = std::fs::write(top_out.join(format!("{m}.messages")), &messages);
                     }
                 }
-                if let (Some(cache), Some(key)) = (&cache, &key) {
-                    cache.record(key, &cx.artifacts.hash(k), &messages, &[], &layout.files[k], &cx.artifacts.dir);
+                if let (Some(cache), Some(module), Some(key)) = (&cache, &module_key, &key) {
+                    cache.record(module, key, &cx.artifacts.hash(k), &messages, &[], &layout.files[k], &cx.artifacts.dir);
                 }
                 Status::Built { compared: None }
             } else if olean_only {
@@ -916,8 +928,8 @@ fn build_with(
                         let _ = std::fs::write(top_out.join(format!("{m}.messages")), &messages);
                     }
                 }
-                if let (Some(cache), Some(key), Status::Built { .. }) = (&cache, &key, &s) {
-                    cache.record(key, &cx.artifacts.hash(k), &messages, &reads, &layout.files[k], &cx.artifacts.dir);
+                if let (Some(cache), Some(module), Some(key), Status::Built { .. }) = (&cache, &module_key, &key, &s) {
+                    cache.record(module, key, &cx.artifacts.hash(k), &messages, &reads, &layout.files[k], &cx.artifacts.dir);
                 }
                 // `--run-main`: the elaborated module's `main`, before a stand-in replaces the module.
                 if let Some(args) = run_main && only.first().is_some_and(|t| t == m)
@@ -1764,15 +1776,21 @@ pub(super) struct Cx {
     pub(super) artifacts: super::artifacts::Artifacts,
 }
 
-/// Module `k`'s key in the user's cache over the toolchain's set of key `base`: its source, its Lake settings `settings`
-/// and its imports' artifacts, the set's (`set_hashes`) or the build's (`artifact`); none while an import of the build's has none.
-pub(super) fn cache_key(layout: &Layout, base: &crate::artifact::Hash, set_hashes: &[crate::artifact::Hash], k: usize,
-    settings: &str, mut artifact: impl FnMut(usize) -> Option<crate::artifact::Hash>) -> Option<crate::artifact::Hash>
-{
+/// Module `k`'s module key in the user's cache over the toolchain's set of key `base`: its source and its Lake settings
+/// `settings`.
+pub(super) fn module_cache_key(layout: &Layout, base: &crate::artifact::Hash, k: usize, settings: &str) -> crate::artifact::Hash {
     let source = std::fs::read(&layout.files[k]).unwrap_or_default();
+    super::user_cache::UserCache::module_key(base, &layout.names[k], &source, settings)
+}
+
+/// Module `k`'s key in the user's cache from its module key `module` and its imports' artifacts, the set's (`set_hashes`)
+/// or the build's (`artifact`); none while an import of the build's has none.
+pub(super) fn cache_key(layout: &Layout, module: &crate::artifact::Hash, set_hashes: &[crate::artifact::Hash], k: usize,
+    mut artifact: impl FnMut(usize) -> Option<crate::artifact::Hash>) -> Option<crate::artifact::Hash>
+{
     let imports: Vec<crate::artifact::Hash> = layout.imports[k].iter()
         .map(|&(j, _)| if j < layout.deps { Some(set_hashes[j]) } else { artifact(j) }).collect::<Option<_>>()?;
-    Some(super::user_cache::UserCache::key(base, &layout.names[k], &source, settings, &imports))
+    Some(super::user_cache::UserCache::key(module, &imports))
 }
 
 pub(super) fn enter_module(cx: &mut Cx, m: &str) -> crate::name::Name {
