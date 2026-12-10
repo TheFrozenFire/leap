@@ -213,6 +213,7 @@ import Layered.Check.ModuleTermReads
 import Layered.Check.ModuleUtf8
 import Layered.Check.ModuleWriterAssembly
 import Layered.Theorem
+import Layered.Stateful.DagSim
 /-!
 # Layered Verification Root Target
 
