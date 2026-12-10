@@ -116,8 +116,12 @@ theorem check_uninterpreted_expr_loop0_loop0_eq (params : Slice U32) (i : parse.
       parse.Input.check_uninterpreted_expr_loop0_loop0 params iter i root rejects_unsafe m seen
         todo expr expr1 nm empty s nm1 empty1 arity levels s1 = Result.ok res →
       ueOut res = i := by
-  sorry
-
+  partial_induct parse.Input.check_uninterpreted_expr_loop0_loop0
+  intro loop ih iter res h
+  unwind h
+  all_goals first
+    | (cases Result.ok_injective h; rfl)
+    | exact ih _ _ h
 theorem check_uninterpreted_expr_loop0_loop0_eq' {params : Slice U32}
     {iter : core.slice.iter.Iter U32} {i : parse.Input} {root : U32} {rejects_unsafe : Bool}
     {m : scope_backend.Meta}
@@ -127,8 +131,9 @@ theorem check_uninterpreted_expr_loop0_loop0_eq' {params : Slice U32}
     {res : _root_.Sum parse.Input (error_ast.Error error.Diagnostic × parse.Input)}
     (h : parse.Input.check_uninterpreted_expr_loop0_loop0 params iter i root rejects_unsafe m seen
       todo expr expr1 nm empty s nm1 empty1 arity levels s1 = Result.ok res) :
-    ueOut res = i := by
-  sorry
+    ueOut res = i :=
+  check_uninterpreted_expr_loop0_loop0_eq params i root rejects_unsafe m seen todo expr expr1 nm
+    empty s nm1 empty1 arity levels s1 iter res h
 
 theorem check_uninterpreted_expr_loop0_install_core (params : Slice U32)
     (scope : Slice (U32 × Usize)) (root : U32) (rejects_unsafe : Bool) (m : scope_backend.Meta) :
@@ -137,8 +142,12 @@ theorem check_uninterpreted_expr_loop0_install_core (params : Slice U32)
       (res : _root_.Sum parse.Input (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input)),
       parse.Input.check_uninterpreted_expr_loop0 params scope todo self root rejects_unsafe m seen = Result.ok res →
       InputInstallCoreEq (litOut res) self := by
-  sorry
-
+  partial_induct parse.Input.check_uninterpreted_expr_loop0
+  intro loop ih todo self seen res h
+  unwind h using [string_literal_support_install_core, check_uninterpreted_expr_loop0_loop0_eq']
+  all_goals first
+    | (cases Result.ok_injective h; clear_steps; simp_all only [litOut, ueOut, InputInstallCoreEq, InputOuterEq, and_true])
+    | (have h1 := ih _ _ _ _ h; clear_steps; simp_all only [litOut, ueOut, InputInstallCoreEq, InputOuterEq, and_true])
 theorem check_uninterpreted_expr_install_core {self self' : parse.Input}
     {root : U32} {params : Slice U32} {scope : Slice (U32 × Usize)} {rejects_unsafe : Bool}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -549,8 +558,12 @@ theorem builtins_validate_nonreserved_eq {t t' : term.Terms} {ev : env.Environme
     (hNWF : ArenaWF ev.names)
     (h : builtins.validate t ev ctx d = Result.ok (.Ok (), t')) :
     t' = t := by
-  sorry
-
+  apply builtins_validate_plain_eq _ h
+  rcases hKindOrName with definition | opaqueKind | ⟨axiomKind, plain⟩
+  · exact .inl definition
+  · exact .inr (.inl opaqueKind)
+  · refine .inr (.inr ⟨axiomKind, fun text read => plain text ?_⟩)
+    simpa only [cast_usize_val] using index_cell_iff.mp read
 #print axioms InputOuterEq.refl
 #print axioms InputOuterEq.trans
 #print axioms InputInstallCoreEq.refl

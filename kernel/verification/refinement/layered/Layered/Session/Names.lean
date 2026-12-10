@@ -1,4 +1,5 @@
 import Layered.Session.Spelling
+import Layered.Check.CallFacts
 
 /-!
 # The physical core across the name builders
@@ -155,14 +156,62 @@ theorem InputCore.envStrName {inp : parse.Input} {rows : U32 → Option env.Decl
     {part : Str} {ev' : env.Environment} (hc : InputCore inp rows k) (hpre : pre.val < arenaLen inp.env.name_keys)
     (hutf : ∃ str, strToUTF8? part = some str) (h : env.Environment.str_name inp.env pre part = Result.ok (n, ev')) :
     InputCore { inp with env := ev' } rows k := by
-  sorry
+  obtain ⟨_, _, _, _, _, _, _, hshape, hcache, hbk⟩ := str_name_frame hc.compactNone h
+  obtain ⟨hkeys, hcomp'⟩ := Layered.Session.NameKeysOK.strName hc.keys hc.compactNone hpre hutf h
+  obtain ⟨-, hxk, -, -⟩ := str_name_callFrame hc.keys.tables h
+  have hdecl : DeclsKept inp.env ev' := ⟨by rw [hshape], by rw [hshape]; exact hcache⟩
+  have hcells : InputCellsLe inp { inp with env := ev' } :=
+    ⟨fun _ _ hy => hy, fun _ _ hy => hy, hxk, fun n d hd => ⟨d, by rw [hdecl.1]; exact hd⟩⟩
+  have hun : InputUnpacked { inp with env := ev' } := by
+    have keep : ∀ {β : Type} {o o' : Option β}, o'.isNone = o.isNone → o = none → o' = none := by
+      intro β o o' he ho
+      subst ho
+      simpa using he
+    obtain ⟨-, -, -, -, e5, e6, e7, e8, e9, -, -, -⟩ := hbk
+    obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14⟩ := hc.unpacked
+    exact ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, keep e5 h10, keep e6 h11, keep e7 h12, keep e8 h13, keep e9 h14⟩
+  exact
+    { rows := hc.rows.of_declsKept hdecl
+      partialShape := fun n d hd hp => hc.partialShape n d (by rw [← hdecl.1]; exact hd) hp
+      keys := hkeys
+      compactNone := hcomp'
+      store := hc.store
+      levels := hc.levels
+      inst := hc.inst
+      unpacked := hun
+      views := hc.views.congr rfl rfl
+      fingerprints := hc.fingerprintsTo hcells rfl (hc.views.congr rfl rfl) hc.store hc.levels hkeys.tables.2.1 }
 
 /-- Interning a numeric component under a live parent keeps the physical core. -/
 theorem InputCore.envNumName {inp : parse.Input} {rows : U32 → Option env.Decl} {k : Nat} {pre n : U32}
     {num : num_bigint.biguint.BigUint} {ev' : env.Environment} (hc : InputCore inp rows k)
     (hpre : pre.val < arenaLen inp.env.name_keys) (h : env.Environment.num_name inp.env pre num = Result.ok (n, ev')) :
     InputCore { inp with env := ev' } rows k := by
-  sorry
+  obtain ⟨_, _, _, _, _, _, _, hshape, hcache, hbk⟩ := num_name_frame hc.compactNone h
+  obtain ⟨hkeys, hcomp'⟩ := Layered.Session.NameKeysOK.numName hc.keys hc.compactNone hpre h
+  obtain ⟨-, hxk, -, -⟩ := num_name_callFrame hc.keys.tables h
+  have hdecl : DeclsKept inp.env ev' := ⟨by rw [hshape], by rw [hshape]; exact hcache⟩
+  have hcells : InputCellsLe inp { inp with env := ev' } :=
+    ⟨fun _ _ hy => hy, fun _ _ hy => hy, hxk, fun n d hd => ⟨d, by rw [hdecl.1]; exact hd⟩⟩
+  have hun : InputUnpacked { inp with env := ev' } := by
+    have keep : ∀ {β : Type} {o o' : Option β}, o'.isNone = o.isNone → o = none → o' = none := by
+      intro β o o' he ho
+      subst ho
+      simpa using he
+    obtain ⟨-, -, -, -, e5, e6, e7, e8, e9, -, -, -⟩ := hbk
+    obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14⟩ := hc.unpacked
+    exact ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, keep e5 h10, keep e6 h11, keep e7 h12, keep e8 h13, keep e9 h14⟩
+  exact
+    { rows := hc.rows.of_declsKept hdecl
+      partialShape := fun n d hd hp => hc.partialShape n d (by rw [← hdecl.1]; exact hd) hp
+      keys := hkeys
+      compactNone := hcomp'
+      store := hc.store
+      levels := hc.levels
+      inst := hc.inst
+      unpacked := hun
+      views := hc.views.congr rfl rfl
+      fingerprints := hc.fingerprintsTo hcells rfl (hc.views.congr rfl rfl) hc.store hc.levels hkeys.tables.2.1 }
 
 theorem input_str_name_call {inp inp' : parse.Input} {pre n : U32} {part : Str}
     (h : parse.Input.str_name inp pre part = Result.ok (n, inp')) :
