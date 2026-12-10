@@ -223,7 +223,8 @@ vm_prune_worktrees() {
   checkouts=$(vm_ssh "$id" 'git -C /home/agent/code/leap worktree list --porcelain | sed -n "s/^worktree //p"
       ls -d /home/agent/kp-wt/*/ 2> /dev/null | sed "s|/\$||"') || { say "$id: could not list its checkouts"; return 1; }
   for p in $checkouts; do
-    case $p in /home/agent/code/leap | /home/agent/validate/tree | /home/agent/land) ;; /home/agent/?* | /tmp/?*) [ -e "$p" ] || gone+=("$p") ;; esac
+    # The lanes' trees (/home/agent/validate/: validation's, the probes' and their bases') exist on VMs alone.
+    case $p in /home/agent/code/leap | /home/agent/validate/* | /home/agent/land) ;; /home/agent/?* | /tmp/?*) [ -e "$p" ] || gone+=("$p") ;; esac
   done
   [ "${#gone[@]}" = 0 ] || vm_ssh "$id" "rm -rf -- $(printf '%q ' "${gone[@]}") && git -C /home/agent/code/leap worktree prune" ||
     { say "$id: could not remove its checkouts of deleted worktrees"; return 1; }
@@ -375,7 +376,7 @@ lease_up() {
 # pins the machine's host key under ~/.ssh/ascii_sandbox_known_hosts; the config uses the file holding the key the
 # machine presents.
 vm_ssh_config() {
-  local id=$1 info endpoint host port key file
+  local id=$1 info endpoint host port key file tmp
   local ok=
   for _ in $(seq 5); do timeout 60 boat ssh "$id" true && { ok=1; break; }; sleep 5; done
   [ -n "$ok" ] || { say "$id: boat ssh failed 5 times"; return 1; }
@@ -385,7 +386,9 @@ vm_ssh_config() {
   key=$(ssh-keyscan -T 10 -t ed25519 -p "$port" "$host" 2>/dev/null | awk '{print $2, $3}' | head -1)
   file=$(grep -lF "$key" "$HOME"/.ssh/ascii_sandbox_known_hosts/* | head -1)
   [ -n "$key" ] && [ -n "$file" ] || { say "no pinned host key for $id"; return 1; }
-  cat > "$R/ssh/$id.tmp" <<EOF
+  # A temporary file of its own: several callers (disk-watch, unit-watch, remote-run, land) write one VM's at once.
+  tmp=$(mktemp "$R/ssh/$id.tmp.XXXXXX")
+  cat > "$tmp" <<EOF
 Host $id
   HostName $host
   Port $port
@@ -402,7 +405,7 @@ Host $id
   ControlPath $R/ssh/%n.ctl
   ControlPersist 300
 EOF
-  mv "$R/ssh/$id.tmp" "$R/ssh/$id"
+  mv "$tmp" "$R/ssh/$id"
 }
 
 # host_key_changed STDERR_FILE: whether ssh failed because the VM's machine changed (a resume onto another machine).
@@ -683,6 +686,30 @@ writer_waiting() {
   return 1
 }
 
+# stateless_reap: delete each ephemeral VM of the CI and the nightlies (stateless-run.sh's, named leap-ci-…-PID and
+# leap-nightly-…-PID, and stateless-base.sh's leap-ci-base-build-PID) whose creator, process PID on this host running
+# that script, is gone, and tell infra.
+stateless_reap() {
+  local id name pid
+  bo list | jq -r '.sandboxes[] | select(.name | test("^leap-(ci|nightly)-.*-[0-9]+$")) | "\(.id) \(.name)"' |
+    while read -r id name; do
+      pid=${name##*-}
+      grep -qsE 'stateless-(run|base)\.sh' "/proc/$pid/cmdline" && continue
+      bo delete "$id" --yes > /dev/null || continue
+      thread_event "$(cat "$R/kernel-audit/infra")" "reaped-$id" "$(jq -nc --arg vm "$id" --arg name "$name" \
+        '{event: "reaped an ephemeral VM whose creator is gone", vm: $vm, name: $name}')"
+    done
+}
+
+# role_held ROLE: "UNTIL REASON" while ROLE is held ($R/held/ROLE, which the infra agent writes as "EPOCH REASON": the
+# role's leases wait, and the validation lane starts no run, until EPOCH); fails when it is not.
+role_held() {
+  local until reason
+  read -r until reason < "$R/held/$1" 2> /dev/null || return 1
+  [[ $until =~ ^[0-9]+$ ]] && [ "$(date +%s)" -lt "$until" ] || return 1
+  echo "$until ${reason:-no reason given}"
+}
+
 # lease_key_release: give up the VM's lock for the lease's checkout (lease's LEASE_KEY_FD), if it holds one.
 lease_key_release() {
   [ -z "${LEASE_KEY_FD:-}" ] || exec {LEASE_KEY_FD}>&-
@@ -807,12 +834,10 @@ lease() {
     waiter=$R/waiters/$role.$$
     echo "$(date +%s) ${REMOTE_JOB:-} $([ -z "${REMOTE_JOB:-}" ] || python3 -B "$REMOTE_DIR/expected-run.py" "$REMOTE_JOB")" > "$waiter"
   fi
-  local held_until
+  local held
   while :; do
-    # A role held to save spend ($R/held/ROLE: the epoch until which its leases wait; the infra agent writes it).
-    held_until=$(cat "$R/held/$role" 2>/dev/null || echo 0)
-    if [ "$(date +%s)" -lt "$held_until" ]; then
-      lease_wait "a $role VM" "the pool's $role VMs are held until $(date -u -d "@$held_until" '+%H:%M') UTC to save spend" $(pool "$role")
+    if held=$(role_held "$role"); then
+      lease_wait "a $role VM" "the pool's $role VMs are held until $(date -u -d "@${held%% *}" '+%H:%M') UTC: ${held#* }" $(pool "$role")
       sleep 60
       continue
     fi
@@ -970,7 +995,12 @@ vm_tree() {
   vm_ssh "$id" bash -s -- "$tree" "$ref" "$target" "$sha" <<'SH'
 set -euo pipefail
 tree=$1 ref=$2 target=$3 sha=$4
-[ -e "$tree/.git" ] || git -C /home/agent/code/leap worktree add -q --detach "$tree" "$ref"
+# A directory at TREE that is no worktree any more (its .git gone, a disk trim's or a lost VM's leftover) is made again.
+if [ ! -e "$tree/.git" ]; then
+  rm -rf "$tree"
+  git -C /home/agent/code/leap worktree prune
+  git -C /home/agent/code/leap worktree add -q --detach "$tree" "$ref"
+fi
 git -C "$tree" checkout -q --detach -f "$ref"
 git -C "$tree" clean -fdq
 head=$(git -C "$tree" rev-parse HEAD)
