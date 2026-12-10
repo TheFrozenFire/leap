@@ -1927,7 +1927,14 @@ theorem rollback_cached {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
 theorem rollback_packageHolder {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
     (hcall : parse.transaction.Input.rollback s cp = .ok (.Ok (), s')) :
     HolderOK s'.t s'.env s'.package_verdicts.1 s'.package_verdicts.2 := by
-  sorry
+  have hfc := rollback_fields hcall
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, ⟨hm, hhm, hpq⟩, -, -⟩ := hfc
+  unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at hhm
+  obtain ⟨_, -, hhm⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hhm
+  cases Result.ok_injective hhm
+  refine fun ctx _ m hmem => ?_
+  rw [hpq] at hmem
+  simp [KernelModel.FiniteMap.empty] at hmem
 
 /-- After `rollback` to the innermost mark `m`, the base verdicts hold over the restored terms and environment. Route:
 `MarkOK` (`hm.mark 0 m rfl`) gives `baseHolder` for `m.inpC`; `hm.constant` and `rollback_fields` give
