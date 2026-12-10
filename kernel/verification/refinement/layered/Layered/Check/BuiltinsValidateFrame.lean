@@ -811,7 +811,16 @@ private theorem node_down {L : verified_arena.Arena level_ast.Univ} {t₀ t₁ :
     {e : U32} {nd : expr_ast.Node} (he : e.val < termLen t₀.scope)
     (h1 : (staticWorld t₁ ev ctx kn).node e = some nd) :
     (staticWorld t₀ ev ctx kn).node e = some nd := by
-  sorry
+  obtain ⟨raw, hr⟩ := hok0.decodes e he
+  have hy : termCell t₀.scope e.val = some nd := by
+    change termCell t₁.scope e.val = some nd at h1
+    obtain ⟨y, hy0⟩ : ∃ y, termCell t₀.scope e.val = some y := by
+      cases hr <;> exact ⟨_, ‹termCell t₀.scope ↑e = some _›⟩
+    have hy1 := hxN.cells e.val y hy0
+    rw [hy1] at h1
+    rw [Option.some.inj h1] at hy0
+    exact hy0
+  exact hy
 
 private theorem srcLevel_down {t₀ t₁ : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {kn : nbe.Known}
