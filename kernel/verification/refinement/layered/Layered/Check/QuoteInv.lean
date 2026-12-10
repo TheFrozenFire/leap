@@ -121,7 +121,7 @@ theorem FailureIn.arena {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {f : nbe.Fail}
     (ho : OuterOK rows en) (h : FailureIn (engineWorld en) G Δ en f) : FailureAt G Δ en f := by
   sorry
 
-/-- An engine post-state that raises no new failure keeps the payload of every failure raised before it. -/
+/-- After an engine step that raises no new failure, any failure still recorded has a valid payload. -/
 theorem FailureAt.post {W : World} {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {f : nbe.Fail}
     (hp : EnginePost W G Δ en en' G') (hkeep : ∀ f', en'.failure = some f' → en.failure = some f')
     (h : FailureAt G Δ en f) : FailureAt G' Δ en' f := by
@@ -186,7 +186,7 @@ theorem QuotePost.lt {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} (h : QuoteP
     e.val < termLen en'.t.scope := by
   sorry
 
-/-- A quoting step that raises no new failure keeps the payload of every failure raised before it. -/
+/-- After a quoting step that raises no new failure, any failure still recorded has a valid payload. -/
 theorem FailureAt.quote {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
     {f : nbe.Fail} (hp : QuotePost rows G Δ en en' G') (ho : OuterOK rows en)
     (hkeep : ∀ f', en'.failure = some f' → en.failure = some f') (h : FailureAt G Δ en f) :
@@ -526,7 +526,7 @@ theorem FailureAt.of_engineIn {A : Bool} {G G' : Ghost} {Δ : Ctx} {en en' : nbe
     (h : FailureIn (worldIn A en) G' Δ en' f) : FailureAt G' Δ en' f := by
   sorry
 
-/-- A readback step that raises no new failure keeps the payload of every failure raised before it. -/
+/-- After a readback step that raises no new failure, any failure still recorded has a valid payload. -/
 theorem FailureAt.quoteIn {A : Bool} {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {f : nbe.Fail}
     (hp : ReadbackPostIn A rows G Δ en en' G') (ho : OuterOKIn A rows en)
     (hkeep : ∀ f', en'.failure = some f' → en.failure = some f') (h : FailureAt G Δ en f) :
