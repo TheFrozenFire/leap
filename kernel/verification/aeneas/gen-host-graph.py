@@ -1477,10 +1477,13 @@ def emit_pure():
 
 
 def refused_present_of(names):
-    """The symbols of `names` the stamped image defines."""
+    """The symbols of `names` the stamped image declares as axioms or sealed definitions: the ones `refuse_in_cores`
+    can hold out of a core. A plain definition among the pure sites' heads (`catch_worker`, over `catch_unwind`) is held
+    out by the refused leaves it calls."""
     text = "\n".join((p.read_text() for p in [GEN / "Funs.lean", GEN / "FunsExternal.lean", *(ROOT / "models").rglob("*.lean")]))
     return sorted(n for n in names
-                  if re.search(r"^(?:@\[[^\]]*\]\s*)*(?:noncomputable\s+)?(?:def|axiom)\s+" + re.escape(n) + r"\b", text, re.M))
+                  if re.search(r"^(?:@\[[^\]]*\]\s*)*axiom\s+" + re.escape(n) + r"\b", text, re.M)
+                  or re.search(r"^opaque\s+" + re.escape(n) + r"\.sealed\b", text, re.M))
 
 
 def pure_impl(call, mono):
