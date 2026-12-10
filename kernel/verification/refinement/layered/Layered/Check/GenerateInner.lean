@@ -117,7 +117,41 @@ theorem check_ctor_param_domains_loop_ok (params : Slice U32) (np : Usize) :
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld ck.en) G Δ ck.en → OuterOK rows ck.en → (∀ c ∈ sliceRest iter, c.d.ty.val < termLen ck.en.t.scope) →
       ∀ pqs, List.Forall₂ (VarOK ck.en.t.scope ck.en.locals) params.val pqs →
       ck'.gadgets = ck.gadgets ∧ ∃ G', QuotePost rows G Δ ck.en ck'.en G' := by
-  sorry
+
+  partial_induct inductive.check_ctor_param_domains_loop
+  intro loop ih iter ck out h ck' hout G Δ hinv ho htys pqs hps
+  subst hout
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  obtain ⟨ho1, hrest⟩ := slice_next_rest hnext
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases o with
+  | none =>
+    simp only at h
+    cases (Prod.mk.inj (Result.ok_injective h)).2
+    exact ⟨rfl, G, QuotePost.refl hinv ho⟩
+  | some c =>
+    simp only at h
+    obtain ⟨⟨r, ck1⟩, htel, h⟩ := bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    cases r with
+    | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+    | Ok val =>
+      obtain ⟨vs, rest⟩ := val
+      simp only at h
+      have hc : c ∈ sliceRest iter := by
+        cases hr : sliceRest iter with
+        | nil => rw [hr] at ho1; simp at ho1
+        | cons x xs => rw [hr] at ho1; simp at ho1; rw [ho1]; exact List.mem_cons_self
+      obtain ⟨rc, hrc⟩ := ho.decodes (htys c hc)
+      unfold check.Checker.telescope at htel
+      obtain ⟨hg1, G1, hq1⟩ := param_domains_tele_loop_ok nativeAuthorizedFrame np params c ck _ _ _ _ htel rfl vs rest ck1 rfl G Δ hinv ho
+        rc hrc pqs hps 0 (Nat.zero_le _) (by simp [alloc.vec.Vec.new])
+      obtain ⟨hg', G', hq'⟩ := ih iter1 ck1 _ h ck' rfl G1 Δ hq1.inv hq1.outer
+        (fun c' hc' => lt_of_lt_of_le (htys c' (by rw [hrest] at hc'; exact List.mem_of_mem_tail hc'))
+          (arenaLen_le_of_extends ho.store.terms.store.packed hq1.outer.store.terms.store.packed hq1.xN.packed))
+        pqs (hps.imp fun _ _ hv => hv.grow hq1.xN hq1.locals)
+      exact ⟨hg'.trans hg1, G', hq1.trans hq'⟩
+
 
 /-- `inductive::check_ctor_param_domains` (`inductive.rs:1131-1150`) keeps the checker invariant. -/
 theorem check_ctor_param_domains_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ctors : Slice inductive.Ctor}
