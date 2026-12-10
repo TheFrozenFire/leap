@@ -874,8 +874,46 @@ theorem declare_loop_frame :
           res.2.env.name_map = inp.env.name_map ∧ res.2.env.name_keys = inp.env.name_keys ∧
           res.2.env.name_intern = inp.env.name_intern ∧
           ∀ (n : U32) (d0 : env.Decl), rows n = some d0 → n ∉ (sliceRest iter).map (·.name) := by
-  sorry
-
+  partial_induct inductive.declare_loop
+  intro loop ih iter inp res h hok rows hrows
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  obtain ⟨hnx, hrest⟩ := slice_next_rest hnext
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases o with
+  | none =>
+    cases Result.ok_injective h
+    have hnil : sliceRest iter = [] := by
+      cases hr : sliceRest iter with
+      | nil => rfl
+      | cons _ _ => rw [hr] at hnx; simp at hnx
+    rw [hnil]
+    exact ⟨rfl, ContextProgress.refl _, rfl, rfl, rfl, rfl, fun _ _ _ h => by cases h⟩
+  | some d =>
+    simp only at h
+    obtain ⟨d1, hd1, hA⟩ := bind_eq_ok h
+    obtain ⟨⟨r, input1⟩, hins, hB⟩ := bind_eq_ok hA
+    try simp only [Aeneas.Std.uncurry_apply_pair] at hB
+    have := decl_clone_eq hd1
+    subst d1
+    cases r with
+    | Err _ => cases Result.ok_injective hB; cases hok
+    | Ok u =>
+      cases u
+      obtain ⟨hrec, hprog⟩ := insert_decl_frame hins
+      have hins' := insert_decl_env hins
+      obtain ⟨hnone, htab, hn, hm, hk, hint⟩ := env_insert_rows hrows hins'
+      obtain ⟨ihrec, ihprog, h3, h4, h5, h6, h7⟩ := ih iter1 input1 res hB hok _ htab
+      have hcons : sliceRest iter = d :: sliceRest iter1 := by
+        cases hr : sliceRest iter with
+        | nil => rw [hr] at hnx; simp at hnx
+        | cons x xs => rw [hr] at hnx hrest; simp at hnx; rw [hnx, hrest]; rfl
+      refine ⟨?_, ?_, by rw [h3]; exact hn, by rw [h4]; exact hm, by rw [h5]; exact hk, by rw [h6]; exact hint,
+        fun n d0 hn0 => ?_⟩
+      · rw [ihrec, hrec]
+      · exact ihprog.trans hprog
+      have hne : n ≠ d.name := fun he => by rw [he, hnone] at hn0; cases hn0
+      rw [hcons, List.map_cons, List.mem_cons, not_or]
+      exact ⟨hne, h7 n d0 ((Function.update_of_ne hne _ rows).trans hn0)⟩
 /-- `inductive::declare` (`inductive.rs:3014-3019`) at the input's own context: when an inserted name is a
 spelling, `insert_decl_arc` refreshes the context, and the invariant holds at the refreshed one, given that
 the name map's reserved lookups are sound (`EnvOK` at `LIVE`). Only `reservedNamed` reads the context.
