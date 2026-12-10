@@ -1120,6 +1120,7 @@ theorem dag_step_loadBootstrap {F : List TranscriptM6} {W : DagWiring F}
     (hsrc : W.snapshotSrc cur = some src)
     (hFsrc : F[src.run]? = some trJ)
     (hevSrc : trJ[src.step]? = some (⟨.writeBootstrap iidJ pathJ secsW tcW, .Ok bytes⟩ : EventM6))
+    (hrel : ReliedWrite W src.run src.step)
     (hstateSrc : stateAt src = kAt src.run src.step iidJ)
     (hback : BackingBytes backing bytes)
     (hload : LoadBootstrapStep isRoot backing secsL tcL threads (.Ok s')) :
