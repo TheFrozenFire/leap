@@ -145,3 +145,18 @@ run_meta do
     let .const _ _ #[.erased, .erased, .type type] := d.value
       | throwError "expected erased predicate arguments and a retained data type"
     unless type == nat do throwError "expected Nat as the data type"
+
+run_meta do
+  let nat := mkConst ``Nat
+  let arrow (name : Name) := Expr.forallE name nat nat .default
+  let fType := arrow `first
+  let gType := arrow `second
+  let body := mkApp (.bvar 0) (mkApp (.bvar 1) (mkNatLit 0))
+  let value := Expr.lam `f fType (.lam `g gType body .default) .default
+  let type ← Meta.inferType value
+  CompilerM.run do
+    let .fun fn _ ← toLCNF value type | throwError "expected a function"
+    let #[f, g] := fn.params | throwError "expected two parameters"
+    let .forallE first .. := f.type | throwError "expected a function for f"
+    let .forallE second .. := g.type | throwError "expected a function for g"
+    unless first == second do throwError "equivalent cached parameter types carried different binder names: {first}, {second}"

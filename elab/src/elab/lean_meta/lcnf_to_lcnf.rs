@@ -266,6 +266,22 @@ impl VisitKey {
     }
 }
 
+/// The lowering caches use Lean expression equality, which ignores binder names and binder info.
+#[derive(Default)]
+struct TypeCache<V> {
+    entries: hashbrown::HashTable<(u32, Expr, V)>,
+}
+
+impl<V: Copy> TypeCache<V> {
+    fn get(&self, store: &crate::env::Store, hash: u32, ty: Expr) -> Option<V> {
+        self.entries.find(u64::from(hash), |entry| store.expr_eqv(entry.1, ty)).map(|entry| entry.2)
+    }
+
+    fn insert(&mut self, hash: u32, ty: Expr, value: V) {
+        self.entries.insert_unique(u64::from(hash), (hash, ty, value), |entry| u64::from(entry.0));
+    }
+}
+
 struct ToLcnfRunner<'a> {
     c_ctx: Ref<'a, LcnfCompilerContext>,
     c_st: Ref<'a, StRef<CompilerMState>>,
@@ -286,8 +302,8 @@ struct ToLcnfRunner<'a> {
     visit_cache: hashbrown::HashTable<(VisitKey, NativeArg)>,
     infer_cache: FxHashMap<(Ctx, Expr), Expr>,
     is_prop_cache: FxHashMap<(Ctx, Expr), bool>,
-    type_cache: FxHashMap<Expr, Expr>,
-    is_type_former_cache: FxHashMap<Expr, bool>,
+    type_cache: TypeCache<Expr>,
+    is_type_former_cache: TypeCache<bool>,
     cases_info_cache: FxHashMap<NativeName, (CasesInfo, u64)>,
     /// Maps native FVar ID (`u32`) to its LCNF type (`Expr`), for `LetValue.inferType` / `isPredicateType` / `Code.inferType`.
     fvar_lcnf_types: FxHashMap<u32, Expr>,
@@ -420,7 +436,8 @@ impl<'a> ToLcnfRunner<'a> {
         if let Some(b) = quick {
             return Ok(b);
         }
-        if let Some(&b) = self.is_type_former_cache.get(&ty) {
+        let hash = handles::native_expr_hash(rt, ty)?;
+        if let Some(b) = self.is_type_former_cache.get(rt.elab().m.st_ref(), hash, ty) {
             return Ok(b);
         }
         let mut fresh = 0;
@@ -431,7 +448,7 @@ impl<'a> ToLcnfRunner<'a> {
             .ok_or(ToLcnfErr::BailToLean)?
             .is_some();
         self.overlay.advance_fvar_ids(fresh);
-        self.is_type_former_cache.insert(ty, b);
+        self.is_type_former_cache.insert(hash, ty, b);
         Ok(b)
     }
 
@@ -503,7 +520,8 @@ impl<'a> ToLcnfRunner<'a> {
     }
 
     fn to_lcnf_type<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, ty: Expr) -> ToR<Expr> {
-        if let Some(&r) = self.type_cache.get(&ty) {
+        let hash = handles::native_expr_hash(rt, ty)?;
+        if let Some(r) = self.type_cache.get(rt.elab().m.st_ref(), hash, ty) {
             return Ok(r);
         }
         let is_mod = self.is_module;
@@ -515,7 +533,7 @@ impl<'a> ToLcnfRunner<'a> {
             .ok_or(ToLcnfErr::BailToLean)?;
         self.overlay.advance_fvar_ids(fresh);
         let ty2 = self.apply_to_any(rt, ty1);
-        self.type_cache.insert(ty, ty2);
+        self.type_cache.insert(hash, ty, ty2);
         Ok(ty2)
     }
 
@@ -2645,8 +2663,8 @@ lean_rt::prim! {
             visit_cache: hashbrown::HashTable::new(),
             infer_cache: FxHashMap::default(),
             is_prop_cache: FxHashMap::default(),
-            type_cache: FxHashMap::default(),
-            is_type_former_cache: FxHashMap::default(),
+            type_cache: TypeCache::default(),
+            is_type_former_cache: TypeCache::default(),
             cases_info_cache: FxHashMap::default(),
             fvar_lcnf_types: FxHashMap::default(),
             lean_to_native_fv: FxHashMap::default(),
@@ -2865,8 +2883,8 @@ lean_rt::prim! {
             visit_cache: hashbrown::HashTable::new(),
             infer_cache: FxHashMap::default(),
             is_prop_cache: FxHashMap::default(),
-            type_cache: FxHashMap::default(),
-            is_type_former_cache: FxHashMap::default(),
+            type_cache: TypeCache::default(),
+            is_type_former_cache: TypeCache::default(),
             cases_info_cache: FxHashMap::default(),
             fvar_lcnf_types: FxHashMap::default(),
             lean_to_native_fv: FxHashMap::default(),
