@@ -1741,10 +1741,49 @@ theorem storage_rewind_backing {s s' : scope_backend.Storage} {cp : scope_backen
   unfold scope_backend.Storage.rewind at h
   unwind h using [arena_truncate_backing, termHints_clear_backing, interner_clear_local_leases,
     storage_rewind_loop_backing]
-  all_goals first
-    | (cases Result.ok_injective h <;> simp_all)
-    | (obtain ⟨h1, h2, h3⟩ := ‹∀ s', _ = Sum.inr s' → _› _ rfl; cases Result.ok_injective h; simp_all)
-    | simp_all
+  all_goals (try cases Result.ok_injective h)
+  all_goals (clear_steps; simp_all only [Sum.inr.injEq, forall_eq', forall_eq, and_self, implies_true, true_and,
+    and_true])
+
+/-- `Terms::rewind` keeps the term store's backing: every arena's leases and flat part, the packed hints and
+the base length, and unleased hint interners. -/
+theorem terms_rewind_backing {t t' : term.Terms} {cp : term.TermsCheckpoint}
+    (h : term.Terms.rewind t cp = Result.ok t') :
+    t'.scope.base_len = t.scope.base_len ∧ t'.scope.hints.packed = t.scope.hints.packed ∧
+      (t.scope.hints.heads.leases = 0#usize → t'.scope.hints.heads.leases = 0#usize) ∧
+      (t.scope.hints.previous.leases = 0#usize → t'.scope.hints.previous.leases = 0#usize) ∧
+      t'.scope.packed.leases = t.scope.packed.leases ∧ t'.scope.packed.base.flat.isNone = t.scope.packed.base.flat.isNone ∧
+      t'.scope.extra.leases = t.scope.extra.leases ∧ t'.scope.extra.base.flat.isNone = t.scope.extra.base.flat.isNone ∧
+      t'.scope.level_args.leases = t.scope.level_args.leases ∧
+        t'.scope.level_args.base.flat.isNone = t.scope.level_args.base.flat.isNone ∧
+      t'.scope.wide_masks.leases = t.scope.wide_masks.leases ∧
+        t'.scope.wide_masks.base.flat.isNone = t.scope.wide_masks.base.flat.isNone ∧
+      t'.scope.nats.leases = t.scope.nats.leases ∧ t'.scope.nats.base.flat.isNone = t.scope.nats.base.flat.isNone ∧
+      t'.scope.strs.leases = t.scope.strs.leases ∧ t'.scope.strs.base.flat.isNone = t.scope.strs.base.flat.isNone ∧
+      t'.scope.free_bounds.leases = t.scope.free_bounds.leases ∧
+        t'.scope.free_bounds.base.flat.isNone = t.scope.free_bounds.base.flat.isNone ∧
+      t'.u.levels.leases = t.u.levels.leases ∧ t'.u.levels.base.flat.isNone = t.u.levels.base.flat.isNone ∧
+      t'.u.map.leases = t.u.map.leases ∧ t'.u.map.base.flat.isNone = t.u.map.base.flat.isNone := by
+  unfold term.Terms.rewind at h
+  obtain ⟨t1, h1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨u, hu, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  cases Result.ok_injective h
+  unfold term.Terms.rewind_nodes at h1
+  iterate 3 obtain ⟨_, -, h1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h1
+  obtain ⟨⟨b, s⟩, hs, h1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h1
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  obtain ⟨_, hb, h1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h1
+  have hbt : b = true := massert_ok hb
+  subst hbt
+  cases Result.ok_injective h1
+  unfold term.Universes.rewind at hu
+  obtain ⟨⟨b2, a, i⟩, hl, hu⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hu
+  try simp only [Aeneas.Std.uncurry_apply_pair] at hu
+  obtain ⟨_, -, hu⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hu
+  cases Result.ok_injective hu
+  obtain ⟨s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15, s16, s17, s18⟩ := storage_rewind_backing hs
+  obtain ⟨l1, l2, l3, l4⟩ := level_store_rewind_backing hl
+  exact ⟨s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15, s16, s17, s18, l1, l2, l3, l4⟩
 
 /-- `ModuleViews::begin` (`parse/views.rs`) on idle views opens one more frame and records that no
 view is current. -/
