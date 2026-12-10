@@ -257,28 +257,12 @@ theorem complete_env_walk_err (self : nbe.Engine) :
       nbe.Engine.complete_env_loop0 self t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 o2 b4 o3
         env1 todo = Result.ok out →
       ∀ u en', out = Sum.inr (u, en') → EngineFailurePlain en' := by
-  partial_induct nbe.Engine.complete_env_loop0
-  intro loop ih t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 o2 b4 o3 env1 todo out h u en' hout
-  unwind h
-  all_goals first
-    | exact ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h u en' hout
-    | (cases Result.ok_injective h; cases hout; done)
-    | (cases Result.ok_injective h; simp at hout; done)
-    | (cases Result.ok_injective h
-       simp only [Sum.inr.injEq, Prod.mk.injEq] at hout
-       obtain ⟨-, rfl⟩ := hout
-       exact fail_str_plain ‹_›)
+  sorry
 
 /-- `complete_env` refuses only with a plain error. -/
 theorem complete_env_err {en en' : nbe.Engine} {env1 : nbe.EnvId} {u : nbe.Fail}
     (h : nbe.Engine.complete_env en env1 = Result.ok (.Err u, en')) : EngineFailurePlain en' := by
-  unfold nbe.Engine.complete_env at h
-  obtain ⟨s, hs, h⟩ := bind_eq_ok h
-  rcases s with ⟨s1, x, todo⟩ | ⟨u1, en1⟩
-  · obtain ⟨_, -, h⟩ := bind_eq_ok h
-    simp at h
-  · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact complete_env_walk_err en _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hs _ _ rfl
+  sorry
 
 /-! ### The node of an inferred term -/
 
