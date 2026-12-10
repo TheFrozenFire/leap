@@ -66,7 +66,26 @@ theorem known_slot_present {inp : parse.Input} {rows : U32 → Option env.Decl}
     ∀ (i : Nat) (text : Str) (m : U32), (knownTexts.map toStr)[i]? = some text →
       (knownOptions inp.context.known)[i]? = some (some m) →
       nameGet inp.env text = Result.ok (some m) ∧ (rows m).isSome := by
-  sorry
+  intro i text m htext hi
+  obtain ⟨K, hK, rfl⟩ : ∃ K, knownTexts[i]? = some K ∧ toStr K = text := by
+    simp only [List.getElem?_map, Option.map_eq_some_iff] at htext
+    exact htext
+  have hKm : K ∈ knownTexts := List.mem_of_getElem? hK
+  have hres := cache.1 i (toStr K) (some m) htext hi
+  obtain ⟨o, ho⟩ := nameGet_total unpacked (toStr K)
+  have hsp := spelling_idle_rows hr idle localLen ho
+  have hres' := cache.2.2.2 (toStr K) (known_spelling (List.mem_map_of_mem hKm)) _ hsp
+  rw [hres] at hres'
+  have hsome := Result.ok_injective hres'
+  cases o with
+  | none => simp at hsome
+  | some n =>
+    simp only [Option.bind_some] at hsome
+    by_cases hn : (rows n).isSome
+    · simp only [hn, ↓reduceIte, Option.some.injEq] at hsome
+      subst hsome
+      exact ⟨ho, hn⟩
+    · simp [hn] at hsome
 
 /-- A known constant that is empty at a clean entry names no spelled declaration of the environment the entry's
 rows extend. -/
