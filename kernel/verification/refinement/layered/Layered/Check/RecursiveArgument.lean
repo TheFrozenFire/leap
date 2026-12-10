@@ -154,8 +154,8 @@ theorem recursive_argument_ok (hF : NativeAuthorizedFrame) {rows : U32 → Optio
     (∃ G', QuotePost rows G Δ ck.en ck'.en G') ∧
       (GadgetsInv ck.en.t rows ck.gadgets → GadgetsInv ck'.en.t rows ck'.gadgets) ∧
       RecOutcome ck ck' (alloc.vec.Vec.new U32) o := by
-  sorry
-
+  unfold inductive.recursive_argument at h
+  exact recursive_argument_loop_ok hF rows inds params levels _ _ _ _ _ _ _ h o hro G Δ hinv ho he
 /-- A recursive field's residual, when its type has its frees among the opened locals `qs`, has its frees among `qs`
 and the peeled locals: what closes the field's recorded shape. -/
 def ShapeScope (cB : check.Checker) (qs : List (U32 × RawTerm)) (ra : RawTerm)
