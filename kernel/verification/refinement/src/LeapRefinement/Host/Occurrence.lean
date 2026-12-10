@@ -83,9 +83,8 @@ def Label.drawEvent {A p} (l : Label A p) : Option (DrawEvent p) :=
   match l.observation with
   | .draw ticket arg answer =>
     some (.linearize ⟨⟨l.activation.lane, l.activation.ticket, ticket, arg⟩, answer⟩)
-  | .returnSite ⟨.draw_parse_transaction_Input_checkpoint, arg, answer, ticket⟩ =>
-    some (.returned ⟨⟨l.activation.lane, l.activation.ticket, ⟨ticket⟩, arg⟩,
-      answer.map (fun x => ⟨x.bv⟩)⟩)
+  | .returnSite ⟨.atomicUpdate, arg, answer, ticket⟩ =>
+    some (.returned ⟨⟨l.activation.lane, l.activation.ticket, ⟨ticket⟩, arg⟩, replyDraw answer⟩)
   | _ => none
 
 

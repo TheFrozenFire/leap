@@ -12,7 +12,19 @@ open Aeneas.Std Kernel
 
 namespace Leap.Host
 
-abbrev DrawSite := Generated.Site.draw_parse_transaction_Input_checkpoint
+/-- The checkpoint counter's read-modify-write (`next_checkpoint`'s `fetch_update`). -/
+abbrev DrawSite := Generated.Site.atomicUpdate
+
+/-- The counter read an owner draw denotes: owner `n` was drawn by reading `n - 1` and writing `n`; at exhaustion the
+update fails on the full counter. -/
+def drawReply : Option UInt64 → Generated.Reply DrawSite
+  | some x => .Ok ⟨(x - 1).toBitVec⟩
+  | none => .Err ⟨(18446744073709551615 : UInt64).toBitVec⟩
+
+/-- The owner a counter update draws: one past the value it read, and none when it fails. -/
+def replyDraw : Generated.Reply DrawSite → Option UInt64
+  | .Ok v => some (⟨v.bv⟩ + 1)
+  | .Err _ => none
 
 structure DrawCall (p : Nat) where
   lane : ResourceId p .lane

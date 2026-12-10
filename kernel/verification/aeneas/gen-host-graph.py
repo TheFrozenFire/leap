@@ -1022,6 +1022,7 @@ public meta import LeapRefinement.Host.Refused
 # The code of every site
 
 `siteEntryCode k a` is what an activation entered at site `k` runs:
+* the checkpoint counter's update consumes its own draw (`drawEntryCode`);
 * `declaring`, a resource leaf, reads its own reply on return;
 * a `catch_worker` site runs its worker closure's core and returns its result as `Ok` (a caught panic returns without
   consulting the code);
@@ -1049,6 +1050,7 @@ def primitiveEntryCode {{A : ABI}} (k : Site) (a : Arg k) : EntryCode (Entry.sit
 
 /-- The code an activation entered at site `k` with argument `a` runs. -/
 def siteEntryCode {{A : ABI}} : (k : Site) → (a : Arg k) → EntryCode (Entry.site (A := A) k a)
+  | .atomicUpdate, a => drawEntryCode a
   | .declaring_parse_Input_install, a => leafEntryCode _ a
 {catch}
   | .catchWorker_parse_Input_recheck_0, (s, o, f) =>
@@ -1057,10 +1059,11 @@ def siteEntryCode {{A : ABI}} : (k : Site) → (a : Arg k) → EntryCode (Entry.
   | .onceLockGetOrInit k l, (_, f) => ⟨_, onceLockInitCode k l f, id⟩
   | k, a => primitiveEntryCode k a
 
-/-- The sites whose code runs a body: the `catch_worker` closures and the `OnceLock` initializers. -/
+/-- The sites whose code runs a body: the `catch_worker` closures, the `OnceLock` initializers and the checkpoint
+counter's update. -/
 def bodySite : Site → Bool
   | .catchWorker_parse_worker_entry_0 | .catchWorker_parse_worker_entry_1 | .catchWorker_parse_Input_recheck_0
-  | .onceLockGetOrInit .. => true
+  | .onceLockGetOrInit .. | .atomicUpdate => true
   | _ => false
 
 /-- Every other site's code finishes on its return's inputs with any reply. -/

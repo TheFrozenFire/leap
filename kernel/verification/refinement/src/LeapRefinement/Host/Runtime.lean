@@ -91,7 +91,7 @@ def Label.bracket {A p} (l : Label A p) : Option (Bracket A p) :=
 body interpreter's read and resume for one physical label. -/
 def drawInputs {p} (t : ResourceId p .invocation) (arg : Generated.Arg DrawSite) (answer : Option UInt64) :
     List BindEvent :=
-  [.enter t.serial DrawSite arg, .leave ⟨DrawSite, arg, answer.map (fun x => ⟨x.toBitVec⟩), t.serial⟩]
+  [.enter t.serial DrawSite arg, .leave ⟨DrawSite, arg, drawReply answer, t.serial⟩]
 
 def isResourceSite : Generated.Site → Bool
   | .draw_parse_transaction_Input_checkpoint | .declaring_parse_Input_install
