@@ -1578,7 +1578,7 @@ private theorem scopedEvidence_to_anyScope' {W : World} {G : Ghost} {Δ : Ctx} {
     cases Δ'; rfl
   rwa [hEq] at hres
 
-private theorem take_failure_ok {en en' : nbe.Engine} {f : nbe.Failure}
+theorem take_failure_ok {en en' : nbe.Engine} {f : nbe.Failure}
     (h : nbe.Engine.take_failure en = ok (f, en')) :
     en.failure = some f ∧ en' = { en with failure := none } := by
   unfold nbe.Engine.take_failure at h
