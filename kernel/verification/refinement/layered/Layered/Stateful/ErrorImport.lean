@@ -256,14 +256,149 @@ theorem importer_write_constant_ok {names : verified_arena.Arena (alloc.sync.Arc
   obtain ⟨ht, hn, hpre, -⟩ := terms_constant_phys_frame hi.target hi.targetNames hn h
   exact ⟨hi.source, ht, hn, hi.grows.trans hpre⟩
 
-/-- The expression import loop keeps `ImporterOK`. Route: `partial_induct error.Importer.expr_loop0`.
-A `ready` entry unpacks the source cell (`unpack_cellNames` with `hst.store` and
-`allCellNames_of_termNamesIn hsn`), then each node kind is one sub-step and one write. `Sort`:
-`importer_level_ok`, then `importer_write_node_ok`. `Const`: `importer_expr_loop0_loop0_ok`, then
-`importer_write_constant_ok` (the name is the unpacked cell's). App/Lam/Pi/Let/Proj and the leaf
-kinds: the children are map reads that leave the importer unchanged, then `importer_write_node_ok`
-(the written node has the unpacked cell's names). The other steps only push to the work list or
-read the map. -/
+/-- The importer's memo map. -/
+abbrev ImportMemo := std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global
+
+/-- The memo read `m[k]` of the importer's arms. -/
+noncomputable abbrev importerIndex (m : ImportMemo) (k : U32) : Result U32 :=
+  std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index core.cmp.EqU32 U32.Insts.CoreHashHash (core.borrow.Borrow.Blanket U32) core.cmp.EqU32 U32.Insts.CoreHashHash rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher m k
+
+/-- The memo write `m.insert k v` of the importer's arms. -/
+noncomputable abbrev importerInsert (m : ImportMemo) (k v : U32) : Result (Option U32 × ImportMemo) :=
+  std.collections.hash.map.HashMap.insert core.cmp.EqU32 U32.Insts.CoreHashHash rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher m k v
+
+/-- What a `ready` arm of the expression import loop hands on: a node to write with the importer it
+was read under, or (for a constant) an importer that already wrote it. -/
+def ImporterReadyOK (names : verified_arena.Arena (alloc.sync.Arc Str)) (src t₀ : term.Terms) :
+    (error.Importer × alloc.vec.Vec (U32 × Bool) × expr_ast.Node) ⊕
+      (error.Importer × alloc.vec.Vec (U32 × Bool)) → Prop
+  | .inl (self, _, nd) => ImporterOK names src t₀ self ∧ NodeNamesIn (arenaLen names) nd
+  | .inr (self, _) => ImporterOK names src t₀ self
+
+/-- The `Sort` arm. Route: `importer_level_ok`; `NodeNamesIn` of a `Sort` is `True`. -/
+theorem importer_ready_sort_ok {names : verified_arena.Arena (alloc.sync.Arc Str)} {src t₀ : term.Terms}
+    (hsn : TermNamesIn src names) {i : error.Importer} {ret1 : alloc.vec.Vec (U32 × Bool)} {l : U32}
+    {r : (error.Importer × alloc.vec.Vec (U32 × Bool) × expr_ast.Node) ⊕
+      (error.Importer × alloc.vec.Vec (U32 × Bool))}
+    (hi : ImporterOK names src t₀ i)
+    (h : (do
+      let (i1, self) ← error.Importer.level i l
+      Result.ok (Sum.inl (self, ret1, expr_ast.Node.Sort i1))) = .ok r) :
+    ImporterReadyOK names src t₀ r := by
+  sorry
+
+/-- The `Const` arm: its levels are imported, then the constant is written. Route: the two `deref`s
+and `Slice.iter` are pure; `importer_expr_loop0_loop0_ok`, then `importer_write_constant_ok` (the
+name `n` is the unpacked cell's, `hn`). -/
+theorem importer_ready_const_ok {names : verified_arena.Arena (alloc.sync.Arc Str)} {src t₀ : term.Terms}
+    (hsn : TermNamesIn src names) {i : error.Importer} {ret1 : alloc.vec.Vec (U32 × Bool)}
+    {root e n : U32} {ready : Bool} {us : expr_ast.universe_args.UniverseArgs} {t : term.Terms}
+    {r : (error.Importer × alloc.vec.Vec (U32 × Bool) × expr_ast.Node) ⊕
+      (error.Importer × alloc.vec.Vec (U32 × Bool))}
+    (hi : ImporterOK names src t₀ i) (hn : n.val < arenaLen names)
+    (h : (do
+      let s4 ← expr_ast.universe_args.UniverseArgs.Insts.CoreOpsDerefDerefSliceU32.deref us
+      let i1 := Slice.len s4
+      let imported := alloc.vec.Vec.with_capacity U32 i1
+      let s5 ← expr_ast.universe_args.UniverseArgs.Insts.CoreOpsDerefDerefSliceU32.deref us
+      let iter ← core.slice.Slice.iter s5
+      let (i2, us1) ← error.Importer.expr_loop0_loop0 iter i root ret1 e ready e ready n n us imported s5 t i.source
+      let s6 := alloc.vec.Vec.deref us1
+      let (out, t1) ← term.Terms.constant i2.target n s6
+      let (_, hm) ← importerInsert i2.exprs e out
+      Result.ok (Sum.inr ({ i2 with target := t1, exprs := hm }, ret1))) = .ok r) :
+    ImporterReadyOK names src t₀ r := by
+  sorry
+
+/-- The `App` arm: two memo reads, the importer unchanged. Route: peel the reads (`bind_eq_ok`),
+`hi`, `trivial`. -/
+theorem importer_ready_app_ok {names : verified_arena.Arena (alloc.sync.Arc Str)} {src t₀ : term.Terms}
+    {i : error.Importer} {ret1 : alloc.vec.Vec (U32 × Bool)} {a b1 : U32}
+    {r : (error.Importer × alloc.vec.Vec (U32 × Bool) × expr_ast.Node) ⊕
+      (error.Importer × alloc.vec.Vec (U32 × Bool))}
+    (hi : ImporterOK names src t₀ i)
+    (h : (do
+      let i1 ← importerIndex i.exprs a
+      let i2 ← importerIndex i.exprs b1
+      Result.ok (Sum.inl (i, ret1, expr_ast.Node.App i1 i2))) = .ok r) :
+    ImporterReadyOK names src t₀ r := by
+  sorry
+
+/-- The `Lam` arm. Route: as `importer_ready_app_ok`. -/
+theorem importer_ready_lam_ok {names : verified_arena.Arena (alloc.sync.Arc Str)} {src t₀ : term.Terms}
+    {i : error.Importer} {ret1 : alloc.vec.Vec (U32 × Bool)} {a b1 : U32}
+    {r : (error.Importer × alloc.vec.Vec (U32 × Bool) × expr_ast.Node) ⊕
+      (error.Importer × alloc.vec.Vec (U32 × Bool))}
+    (hi : ImporterOK names src t₀ i)
+    (h : (do
+      let i1 ← importerIndex i.exprs a
+      let i2 ← importerIndex i.exprs b1
+      Result.ok (Sum.inl (i, ret1, expr_ast.Node.Lam i1 i2))) = .ok r) :
+    ImporterReadyOK names src t₀ r := by
+  sorry
+
+/-- The `Pi` arm. Route: as `importer_ready_app_ok`. -/
+theorem importer_ready_pi_ok {names : verified_arena.Arena (alloc.sync.Arc Str)} {src t₀ : term.Terms}
+    {i : error.Importer} {ret1 : alloc.vec.Vec (U32 × Bool)} {a b1 : U32}
+    {r : (error.Importer × alloc.vec.Vec (U32 × Bool) × expr_ast.Node) ⊕
+      (error.Importer × alloc.vec.Vec (U32 × Bool))}
+    (hi : ImporterOK names src t₀ i)
+    (h : (do
+      let i1 ← importerIndex i.exprs a
+      let i2 ← importerIndex i.exprs b1
+      Result.ok (Sum.inl (i, ret1, expr_ast.Node.Pi i1 i2))) = .ok r) :
+    ImporterReadyOK names src t₀ r := by
+  sorry
+
+/-- The `Let` arm: three memo reads. Route: as `importer_ready_app_ok`. -/
+theorem importer_ready_let_ok {names : verified_arena.Arena (alloc.sync.Arc Str)} {src t₀ : term.Terms}
+    {i : error.Importer} {ret1 : alloc.vec.Vec (U32 × Bool)} {a b1 c : U32}
+    {r : (error.Importer × alloc.vec.Vec (U32 × Bool) × expr_ast.Node) ⊕
+      (error.Importer × alloc.vec.Vec (U32 × Bool))}
+    (hi : ImporterOK names src t₀ i)
+    (h : (do
+      let i1 ← importerIndex i.exprs a
+      let i2 ← importerIndex i.exprs b1
+      let i3 ← importerIndex i.exprs c
+      Result.ok (Sum.inl (i, ret1, expr_ast.Node.Let i1 i2 i3))) = .ok r) :
+    ImporterReadyOK names src t₀ r := by
+  sorry
+
+/-- The `Proj` arm: one memo read; the projection keeps the cell's name. Route: as
+`importer_ready_app_ok`, with `hn` for `NodeNamesIn`. -/
+theorem importer_ready_proj_ok {names : verified_arena.Arena (alloc.sync.Arc Str)} {src t₀ : term.Terms}
+    {i : error.Importer} {ret1 : alloc.vec.Vec (U32 × Bool)} {n i1 a : U32}
+    {r : (error.Importer × alloc.vec.Vec (U32 × Bool) × expr_ast.Node) ⊕
+      (error.Importer × alloc.vec.Vec (U32 × Bool))}
+    (hi : ImporterOK names src t₀ i) (hn : n.val < arenaLen names)
+    (h : (do
+      let i2 ← importerIndex i.exprs a
+      Result.ok (Sum.inl (i, ret1, expr_ast.Node.Proj n i1 i2))) = .ok r) :
+    ImporterReadyOK names src t₀ r := by
+  sorry
+
+/-- The write after an `inl` arm: the node is written and the importer hands on its target. Route:
+`importer_write_node_ok` (the memo insert is pure for `ImporterOK`). -/
+theorem importer_ready_write_ok {names : verified_arena.Arena (alloc.sync.Arc Str)} {src t₀ : term.Terms}
+    {self : error.Importer} {todo : alloc.vec.Vec (U32 × Bool)} {node1 : expr_ast.Node}
+    {root e : U32} {t : term.Terms}
+    {s : (error.Importer × alloc.vec.Vec (U32 × Bool)) ⊕
+      (error.Importer × U32 × alloc.vec.Vec (U32 × Bool) × term.Terms)}
+    (hr : ImporterReadyOK names src t₀ (.inl (self, todo, node1)))
+    (h : (do
+      let (out, t2) ← term.Terms.node self.target node1
+      let (_, hm) ← importerInsert self.exprs e out
+      Result.ok (Sum.inr ({ self with target := t2, exprs := hm }, root, todo, t))) = .ok s) :
+    ∃ i' root' todo' t', s = .inr (i', root', todo', t') ∧ ImporterOK names src t₀ i' := by
+  sorry
+
+/-- The expression import loop keeps `ImporterOK`. Route: `partial_induct error.Importer.expr_loop0`. A
+`ready` entry unpacks the source cell (`unpack_cellNames` with `hst.store` and
+`allCellNames_of_termNamesIn hsn`). Then split on the `Sum` the node match returns before splitting
+on the node kind, and do the kind analysis in its equation (`cases node` there): each kind is one
+`importer_ready_*_ok` (the default arm hands on the unpacked node itself, with the importer
+unchanged and the cell's names). An `inl` result is then written by `importer_ready_write_ok`; an
+`inr` (`Const`) needs no write. The other steps only push to the work list or read the map. -/
 theorem importer_expr_loop0_ok {names : verified_arena.Arena (alloc.sync.Arc Str)} {src t₀ : term.Terms}
     (hst : TermsPhysOK src) (hsn : TermNamesIn src names) :
     ∀ (ret : alloc.vec.Vec (U32 × Bool)) (i : error.Importer) (root : U32) (t : term.Terms)
