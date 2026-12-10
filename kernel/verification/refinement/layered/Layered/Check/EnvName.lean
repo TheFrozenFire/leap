@@ -64,7 +64,15 @@ private theorem name_map_mut_kept {ev : env.Environment} {m : storage.Map (alloc
 theorem intern_name_kept {ev ev' : env.Environment} {key : env.NameKey} {n : U32} {buf buf' : String}
     {track : Bool} (h : env.Environment.intern_name_in ev key buf track = Result.ok (n, ev', buf')) :
     DeclsKept ev ev' := by
-  sorry
+  unfold env.Environment.intern_name_in at h
+  simp only [lift, bind_ok] at h
+  unfold env.Environment.record_new_name at h
+  simp only [lift, bind_ok] at h
+  unwind h
+  all_goals (cases Result.ok_injective h; first
+    | exact ⟨rfl, .inr rfl⟩
+    | exact ⟨rfl, .inl rfl⟩
+    | (obtain ⟨hd, hc⟩ := name_map_mut_kept (by assumption) (by assumption); exact ⟨hd, .inr hc⟩))
 
 theorem name_loop_kept (s : Str) (bytes : Slice U8) :
     ∀ (ev : env.Environment) (n : U32) (start i : Usize) (res : U32 × env.Environment),
