@@ -36,7 +36,8 @@ theorem RecDecoded.mono {self : inductive.Recursors} {a b : scope_backend.Storag
     {elem : U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32}
     {dec : U32 × RawTerm × List RawTerm × List RawTerm × List (U32 × RawTerm)}
     (h : RecDecoded self a locals elem dec) : RecDecoded self b locals elem dec := by
-  sorry
+  exact ⟨h.1, h.2.1.mono hx.cells, h.2.2.1.imp (fun _ _ hr => hr.mono hx.cells),
+    h.2.2.2.1.imp (fun _ _ hr => hr.mono hx.cells), h.2.2.2.2.1.imp (fun _ _ hv => hv.mono hx), h.2.2.2.2.2⟩
 
 /-- The decoded induction hypothesis of a recursive field: its binders closed over the recursor
 applied to `pre` (parameters, motives, minor premises) and the field's indices, applied to the field

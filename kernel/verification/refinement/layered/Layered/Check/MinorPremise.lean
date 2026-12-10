@@ -91,7 +91,7 @@ def RecEntry (nodes : scope_backend.Storage) (locals : alloc.vec.Vec (U32 × Opt
 theorem RecEntry.grow {a b : scope_backend.Storage} {locals locals' : alloc.vec.Vec (U32 × Option U32)}
     {e : U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32} {r : RecRaw} (h : RecEntry a locals e r)
     (hx : TermArenasExtend a b) (hl : ∃ added, locals'.val = locals.val ++ added) : RecEntry b locals' e r := by
-  sorry
+  exact ⟨h.1.grow hx hl, h.2.1, h.2.2.1.imp (fun _ _ hr => hr.mono hx.cells), h.2.2.2.grow hx hl⟩
 
 /-- The locals a walk over recursive fields opens, in order: each recursive field's argument locals,
 then its induction hypothesis. -/
@@ -319,7 +319,7 @@ def CtorRaw (nodes : scope_backend.Storage) (x : inductive.Ctor × alloc.vec.Vec
 theorem CtorRaw.mono {a b : scope_backend.Storage} {x : inductive.Ctor × alloc.vec.Vec (Option (U32 × Usize))}
     {cr : inductive.Ctor × RawTerm × List (Option (RawTerm × Nat))} (h : CtorRaw a x cr) (hx : TermArenasExtend a b) :
     CtorRaw b x cr := by
-  sorry
+  exact ⟨h.1, h.2.1.mono hx.cells, h.2.2.imp (fun _ _ hs => hs.mono hx)⟩
 
 /-- `inductive.rs:minor_premises`' loop over the constructors and their shapes: each constructor's
 minor premise and arguments satisfy `MinorCert`. -/

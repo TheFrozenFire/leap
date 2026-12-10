@@ -115,7 +115,7 @@ def PiStep (W : World) (T : LocalTable) (Δ : Ctx) (nodes : Nat → Option expr_
 theorem PiStep.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {a b : scope_backend.Storage}
     {e w : U32} (h : PiStep W T Δ (termCell a) e w) (hX : WorldExtends W W') (hg : LocalTable.Grows T T')
     (hn : TermArenasExtend a b) : PiStep W' T' Δ (termCell b) e w := by
-  sorry
+  exact h.imp id fun h => ⟨h.1.mono hX hg, h.2.imp fun _ hn' => ⟨hn.cells _ _ hn'.1, hn'.2⟩⟩
 
 /-- A checker step reducing `e` to `w`, `e` itself on a Π node, is a `PiStep` once `e`'s node is known. -/
 theorem PiStep.of_cert {W : World} {T : LocalTable} {Δ : Ctx} {nodes : Nat → Option expr_ast.Node} {e w : U32}
