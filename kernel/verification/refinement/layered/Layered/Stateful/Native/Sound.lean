@@ -1,4 +1,5 @@
 import Layered.Stateful.Native.FixOps
+import Layered.Check.VerdictProvenance
 
 /-!
 # Native Arithmetic Verifier Bridge — End-to-End `NativeMatch → WorldAgreesC.nativeSound`
@@ -89,6 +90,7 @@ theorem verifier_op_sound {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.
     {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {op : native.Op} {n : U32} {c : native.Closure} {hOp : Expr L.ζ 0 0}
     (hst : VState G Δ v) (hW : VWorld v g K₀ L P Bl)
+    (hmap : DeclsMapAgree v.en.env)
     (hfoot : CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K₀ n)
     (hhead : DenotesHead L n 0 hOp)
     (hclos : ClosureInFootprint v g K₀ c)
@@ -183,7 +185,7 @@ theorem verifier_op_sound {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.
   | Gcd =>
     obtain ⟨G', B, Lh, Fh, Xh, modId, beqId, hMod, hPrf, hG, hB, hst', hext,
       hmodGet, hmodH, hbeqGet, hbeqH, hFuel, hFix, hDec, hDite, hDB, hUnf, hEuc⟩ :=
-      verifier_gcd_sound hst hW hfoot hhead hclos hcall
+      verifier_gcd_sound hst hW hmap hfoot hhead hclos hcall
     have hvMod := hdeps .Mod _ modId hMod (by simp [opToNatBinOp, NatBinOp.deps]) rfl hmodGet hmodH
     have hvBeq := hdeps .Beq _ beqId Xh.beq (by simp [opToNatBinOp, NatBinOp.deps]) rfl hbeqGet hbeqH
     exact ⟨G', hst', hext, .gcd hB hvMod hvBeq hFuel hFix hDec hDite hDB hUnf hEuc⟩
@@ -193,7 +195,7 @@ theorem verifier_op_sound {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.
     obtain ⟨G', B, Lh, Fh, Xh, Bh, beqId, modId, divId, addId, fnE, hG, hB, hst', hext,
       hbeqGet, hbeqH, hmodGet, hmodH, hdivGet, hdivH, haddGet, haddH,
       hFuel, hFix, hDec, hDite, hDB, hUnf, hBits⟩ :=
-      verifier_bitwise_sound hst hW hfoot hhead hclos hcall
+      verifier_bitwise_sound hst hW hmap hfoot hhead hclos hcall
     rw [tableFn_table_eq_bitsTable (.inl rfl) htab] at hBits
     exact ⟨G', hst', hext, .bits (.inl rfl) hB
       (hdeps .Beq _ beqId Xh.beq (by simp [opToNatBinOp, NatBinOp.deps]) rfl hbeqGet hbeqH)
@@ -207,7 +209,7 @@ theorem verifier_op_sound {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.
     obtain ⟨G', B, Lh, Fh, Xh, Bh, beqId, modId, divId, addId, fnE, hG, hB, hst', hext,
       hbeqGet, hbeqH, hmodGet, hmodH, hdivGet, hdivH, haddGet, haddH,
       hFuel, hFix, hDec, hDite, hDB, hUnf, hBits⟩ :=
-      verifier_bitwise_sound hst hW hfoot hhead hclos hcall
+      verifier_bitwise_sound hst hW hmap hfoot hhead hclos hcall
     rw [tableFn_table_eq_bitsTable (.inr (.inl rfl)) htab] at hBits
     exact ⟨G', hst', hext, .bits (.inr (.inl rfl)) hB
       (hdeps .Beq _ beqId Xh.beq (by simp [opToNatBinOp, NatBinOp.deps]) rfl hbeqGet hbeqH)
@@ -221,7 +223,7 @@ theorem verifier_op_sound {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.
     obtain ⟨G', B, Lh, Fh, Xh, Bh, beqId, modId, divId, addId, fnE, hG, hB, hst', hext,
       hbeqGet, hbeqH, hmodGet, hmodH, hdivGet, hdivH, haddGet, haddH,
       hFuel, hFix, hDec, hDite, hDB, hUnf, hBits⟩ :=
-      verifier_bitwise_sound hst hW hfoot hhead hclos hcall
+      verifier_bitwise_sound hst hW hmap hfoot hhead hclos hcall
     rw [tableFn_table_eq_bitsTable (.inr (.inr rfl)) htab] at hBits
     exact ⟨G', hst', hext, .bits (.inr (.inr rfl)) hB
       (hdeps .Beq _ beqId Xh.beq (by simp [opToNatBinOp, NatBinOp.deps]) rfl hbeqGet hbeqH)
@@ -259,51 +261,44 @@ theorem verifiedClosed_mono_bools {ζ : Sigs} {E : Env ζ} {P : Peano E}
   | bits hOp hB _ _ _ _ h1 h2 h3 h4 h5 h6 h7 ih1 ih2 ih3 ih4 =>
       exact .bits hOp (hBl _ hB) ih1 ih2 ih3 ih4 h1 h2 h3 h4 h5 h6 h7
 
-/-- Agreement between `env.Environment.impl.decls` (`storage.Map.get`, read by `Closure.of` and
-`native.verify`) and `env.Environment.get` (used in `natFreeWorld.decl`). -/
-def DeclsMapAgree (ev : env.Environment) : Prop :=
-  ∀ n d,
-    (do let m ← env.Environment.impl.decls ev
-        storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
-          U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
-          core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-          (core.borrow.Borrow.Blanket Std.U32)
-          PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord m n) = Result.ok (some d) ↔
-    env.Environment.get ev n = Result.ok (.Ok d)
-
 /-- Physical preconditions on `(t, ev, ctx, kn)` for `native.verify` and `Engine.without_native`:
-packed `TermStoreOK`, `LevelArenaWF` with slot `0 = .Zero`, `DeclsTermsIn`, `DeclsMapAgree`,
-and static `WorldMatches` for any `Engine.without_native` engine built on `(t, ev, ctx)`. -/
+the exact physical invariants already carried by `NativeMatch.run` (`StoreOK`, `LevelArenaWF`,
+`InstOK`, `EnvOK`, `KnownResolutions`, `DeclsClosed`), which internally establish `WorldMatches`
+and `Inv` for `Engine.without_native` via `Check.verifier_engine_inv` (no unproved
+`withoutNativeMatches` premise). -/
 structure VerifyPhysOK (t : term.Terms) (ev : env.Environment)
     (ctx : synthetic.Context) (kn : nbe.Known) : Prop where
   storeOK : Layered.Terms.TermStoreOK t.u.levels t.scope
   levelsWF : LevelArenaWF t.u.levels
-  levelZero : arenaCell t.u.levels 0 = some .Zero
-  declsIn : DeclsTermsIn t ev kn
+  instOK : Layered.Check.InstOK t
+  envOK : ∃ rows, Layered.Check.EnvOK t ev ctx rows
+  knownRes : Layered.Check.KnownResolutions ev ctx kn
+  declsClosed : Layered.Check.DeclsClosed t ev
   declsMap : DeclsMapAgree ev
-  withoutNativeMatches : ∀ hb en,
-    nbe.Engine.without_native t ev ctx hb native.DEPTH = Result.ok en →
-    WorldMatches (natFreeWorld en.t en.env en.known) en
 
 /-- Every handle returned by `native.Closure.get` on `native.Closure.of t ev root` lies in
-`CFootprint` of `root` (when every definition reachable from `root` is safe) AND has
-`native.spelling ev d` equal to the looked-up key (`native.rs:275-334`). -/
+`DefWalk` of `root` (hence in `CFootprint` whenever every `DefWalk`-reachable definition is safe,
+which `WorldAgreesC` + `hrootSafe` derives internally) AND has `native.spelling ev d` equal to
+the looked-up key (`native.rs:275-334`). -/
 theorem closure_of_in_footprint {t : term.Terms} {ev : env.Environment} {kn : nbe.Known}
     {g : GenContextC} {K₀ : U32 → Prop} {root : U32} {c : native.Closure}
     (hstore : Layered.Terms.TermStoreOK t.u.levels t.scope)
     (hmap : DeclsMapAgree ev)
     (hroot : CFootprint (natFreeWorld t ev kn) g K₀ root)
-    (hsafeWalk : ∀ n d, CFootprint (natFreeWorld t ev kn) g K₀ n →
-      (natFreeWorld t ev kn).decl n = some d →
+    (hsafeWalk : ∀ m d, DefWalk (natFreeWorld t ev kn) root m →
+      (natFreeWorld t ev kn).decl m = some d →
       (∃ val hints, d.kind = .Definition val hints) → d.Safe)
     (hcall : native.Closure.of t ev root = Result.ok (some c)) :
     ∀ text d, native.Closure.get c text = Result.ok (some d) →
+      DefWalk (natFreeWorld t ev kn) root d ∧
       CFootprint (natFreeWorld t ev kn) g K₀ d ∧
       ∃ s : String, native.spelling ev d = Result.ok s ∧ toStr s = text := by
   sorry
 
 /-- Starting a `native.Verifier` from `Engine.without_native` + `Terms.succ 0` + `native.boolean`
-establishes `VState` and `VWorld` for any `L` agreeing with `natFreeWorld`. -/
+from a pre-construction `LogicalWorld` `L` (`L.srcLevels = arenaCell t.u.levels`) establishes
+`VState` and `VWorld` at `withTermsLevels L built` (which carries the post-`succ 0` source levels
+while keeping `L.E` and `L.B` definitionally unchanged). -/
 theorem verifier_init_state_world {t built : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
@@ -316,22 +311,24 @@ theorem verifier_init_state_world {t built : term.Terms} {ev : env.Environment}
     (hone : term.Terms.succ en.t 0#u32 = Result.ok (one, built))
     (hbool : native.boolean ev kn = Result.ok boolean)
     (hLps : L.ps = List.nil) (hLsafe : L.unsafe_ = false)
-    (hLsrc : L.srcLevels = arenaCell built.u.levels)
-    (hLagrees : WorldAgreesC (natFreeWorld built ev kn) g K₀ (withTerms L built))
-    (hPeano : PeanoMatch ⟨{ en with t := built }, 0#u32, one, nat, zero, succ, boolean⟩ g K₀ L P)
+    (hLsrc : L.srcLevels = arenaCell t.u.levels)
+    (hLagrees : WorldAgreesC (natFreeWorld t ev kn) g K₀ (withTerms L t))
+    (hPeano : PeanoMatch ⟨{ en with t := built }, 0#u32, one, nat, zero, succ, boolean⟩ g K₀
+      (withTermsLevels L built) P)
     (hBools : ∀ b ff tt, boolean = some (b, ff, tt) →
       ∃ B, Bl = some B ∧
-        BoolsMatch ⟨{ en with t := built }, 0#u32, one, nat, zero, succ, boolean⟩ g K₀ L b ff tt B) :
+        BoolsMatch ⟨{ en with t := built }, 0#u32, one, nat, zero, succ, boolean⟩ g K₀
+          (withTermsLevels L built) b ff tt B) :
     ∃ G Δ,
       let v : native.Verifier := ⟨{ en with t := built }, 0#u32, one, nat, zero, succ, boolean⟩
-      VState G Δ v ∧ VWorld v g K₀ L P Bl := by
+      VState G Δ v ∧ VWorld v g K₀ (withTermsLevels L built) P Bl := by
   sorry
 
 /-- Single-call soundness of `native.verify` (`native.rs:165-225`): by strong induction on
 `(opToNatBinOp op).rank` (with cached verdicts already satisfying `VerifiedClosed`), any
-returning `native.verify t ev ctx vs n = Result.ok (true, t', vs')` establishes
-`Model.Native.VerifiedClosed P Bl (opToNatBinOp op) hOp`, preserves `hvs` on `vs'`, and
-preserves `VerifyPhysOK`, `termCell` equality (via `t.rewind`), and `ArenaExtends` on levels
+returning `native.verify t ev ctx vs n = Result.ok (true, t', vs')` on a safe root `n`
+establishes `Model.Native.VerifiedClosed P Bl (opToNatBinOp op) hOp`, preserves `hvs` on `vs'`,
+and preserves `VerifyPhysOK`, `termCell` equality (via `t.rewind`), and `ArenaExtends` on levels
 for the multi-dependency loop and `native.authorized`/`native.record` callers. -/
 theorem native_verify_verifiedClosed {t t' : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known} {g : GenContextC} {K₀ : U32 → Prop}
@@ -345,10 +342,8 @@ theorem native_verify_verifiedClosed {t t' : term.Terms} {ev : env.Environment}
     (hLagrees : WorldAgreesC (natFreeWorld t ev kn) g K₀ (withTerms L t))
     (hsp : opOfSpelling ev n op)
     (hfoot : CFootprint (natFreeWorld t ev kn) g K₀ n)
+    (hrootSafe : ∀ d, (natFreeWorld t ev kn).decl n = some d → d.Safe)
     (hhead : DenotesHead L n 0 hOp)
-    (hsafeWalk : ∀ m d, CFootprint (natFreeWorld t ev kn) g K₀ m →
-      (natFreeWorld t ev kn).decl m = some d →
-      (∃ val hints, d.kind = .Definition val hints) → d.Safe)
     (hPeano : ∀ nat zero succ, kn.nat = some nat → kn.nat_zero = some zero →
       kn.nat_succ = some succ →
       CFootprint (natFreeWorld t ev kn) g K₀ nat ∧
@@ -373,6 +368,42 @@ theorem native_verify_verifiedClosed {t t' : term.Terms} {ev : env.Environment}
     VerifyPhysOK t' ev ctx kn ∧
     (∀ i, termCell t'.scope i = termCell t.scope i) ∧
     ArenaExtends t.u.levels t'.u.levels := by
+  sorry
+
+/-- End-to-end induction over `Layered.Check.NativeMatch` (`.run`, `.grow`, `.shrink`):
+interprets any `NativeMatch t ev ctx n` receipt at the caller's current `LogicalWorld` `L`
+(`L.ps = []`, `L.unsafe_ = false`), yielding `Model.Native.VerifiedClosed P Bl (opToNatBinOp op) hOp`.
+In `.run` it invokes `native_verify_verifiedClosed`; in `.grow` it restricts `L.B` to origin safe
+rows (so `resolveSafe` holds at the origin environment); in `.shrink` it keeps the origin's
+term/level tables with the preserved binding coordinates. -/
+theorem nativeMatch_verifiedClosed {t : term.Terms} {ev : env.Environment}
+    {ctx : synthetic.Context} {kn : nbe.Known} {g : GenContextC} {K₀ : U32 → Prop}
+    {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {n : U32} {op : native.Op} {hOp : Expr L.ζ 0 0}
+    (hnm : Layered.Check.NativeMatch t ev ctx n)
+    (hphys : VerifyPhysOK t ev ctx kn)
+    (hkn : nbe.Known.new ev ctx = Result.ok kn)
+    (hLps : L.ps = List.nil) (hLsafe : L.unsafe_ = false)
+    (hLsrc : L.srcLevels = arenaCell t.u.levels)
+    (hLagrees : WorldAgreesC (natFreeWorld t ev kn) g K₀ (withTerms L t))
+    (hsp : opOfSpelling ev n op)
+    (hfoot : CFootprint (natFreeWorld t ev kn) g K₀ n)
+    (hrootSafe : ∀ d, (natFreeWorld t ev kn).decl n = some d → d.Safe)
+    (hhead : DenotesHead L n 0 hOp)
+    (hPeano : ∀ nat zero succ, kn.nat = some nat → kn.nat_zero = some zero →
+      kn.nat_succ = some succ →
+      CFootprint (natFreeWorld t ev kn) g K₀ nat ∧
+      CFootprint (natFreeWorld t ev kn) g K₀ zero ∧
+      CFootprint (natFreeWorld t ev kn) g K₀ succ ∧
+      DenotesHead L nat 0 P.nat ∧ DenotesHead L zero 0 P.zero ∧
+      DenotesHead L succ 0 P.succ ∧ ∀ k, litN L.E L.B k = some (P.lit k))
+    (hBools : ∀ b ff tt, native.boolean ev kn = Result.ok (some (b, ff, tt)) →
+      ∃ B, Bl = some B ∧
+        CFootprint (natFreeWorld t ev kn) g K₀ b ∧
+        CFootprint (natFreeWorld t ev kn) g K₀ ff ∧
+        CFootprint (natFreeWorld t ev kn) g K₀ tt ∧
+        DenotesHead L b 0 B.bool ∧ DenotesHead L ff 0 B.ff ∧ DenotesHead L tt 0 B.tt) :
+    VerifiedClosed P Bl (opToNatBinOp op) hOp := by
   sorry
 
 /-- **Headline `WorldAgreesC.nativeSound` discharge from `Model.Native.VerifiedClosed` (0 sorry!):**

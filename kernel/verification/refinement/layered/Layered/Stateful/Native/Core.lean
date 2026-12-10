@@ -62,6 +62,34 @@ noncomputable def natFreeWorld (t : term.Terms) (ev : env.Environment) (kn : nbe
 noncomputable def withTerms (L : LogicalWorld) (t : term.Terms) : LogicalWorld :=
   { L with nodes := termCell t.scope }
 
+/-- Update both `L.nodes` and `L.srcLevels` to a newer term store (e.g. after `Terms.succ` appends
+level `1`) while keeping `E`, `B`, `ps`, and flags fixed (`(withTermsLevels L t).E = L.E`,
+`(withTermsLevels L t).B = L.B`, so `Peano L.E`, `Bools L.E`, `DenotesHead`, and `ClosedCheck L.E`
+are definitionally unchanged). -/
+noncomputable def withTermsLevels (L : LogicalWorld) (t : term.Terms) : LogicalWorld :=
+  { L with nodes := termCell t.scope, srcLevels := arenaCell t.u.levels }
+
+/-- Agreement between `env.Environment.impl.decls` (`storage.Map.get`, read by `Closure.of`,
+`fix_functional`, `bitwise_function`, and `native.verify`) and `env.Environment.get` (used in
+`natFreeWorld.decl`). -/
+def DeclsMapAgree (ev : env.Environment) : Prop :=
+  ∀ n d,
+    (do let m ← env.Environment.impl.decls ev
+        storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
+          U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
+          core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+          (core.borrow.Borrow.Blanket Std.U32)
+          PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord m n) = Result.ok (some d) ↔
+    env.Environment.get ev n = Result.ok (.Ok d)
+
+/-- Reflexive-transitive closure of constants mentioned in `Definition` bodies reachable from
+`root` (the exact worklist walked by `native.Closure.of`). -/
+inductive DefWalk (W : Layered.Nbe.World) (root : U32) : U32 → Prop where
+  | root : DefWalk W root root
+  | step {m k : U32} {d : DeclInfo} {val : U32} {hints} :
+      DefWalk W root m → W.decl m = some d → d.kind = .Definition val hints →
+      CTermNames W.node val k → DefWalk W root k
+
 /-- Every declaration term handle (`d.ty`, `Definition.value`, `Recursor.rule.rhs`) in `ev`
 is already allocated below `termLen t.scope`, so extending `t.scope` adds no new `CRowEdge`. -/
 def DeclsTermsIn (t : term.Terms) (ev : env.Environment) (kn : nbe.Known) : Prop :=
@@ -604,9 +632,93 @@ def placeholderMap : (ps : List U32) → U32 → Option (Var ps.length)
       if q = p then some ⟨0, by simp⟩
       else (placeholderMap ps q).map fun v => ⟨v.val + 1, by simp⟩
 
-/-- Physical handle `e : U32` in `t.scope` reads as open expression `E_e : Expr L.ζ 0 ps.length`
-under placeholder list `ps` and telescope `Γ`, with no loose bound variables (`∀ i, Avoids ... e i`)
-and all its constants inside `CFootprint` of `K₀`. -/
+/-- Structural projection-safety for a verifier handle `e : U32` reading as `E_e : Expr L.ζ 0 k`:
+every `.Proj` node reachable below `e` in `nodes` sits inside a closed, well-typed subterm in
+`L.E[.nil]` (vacuously true for all projection-free syntax built by `Verifier`'s builders, with
+zero top-level typing assumptions on `E_e` or binder domains, and satisfied by closed safe
+definition subterms extracted by `fix_functional` / `bitwise_function`). -/
+inductive VClosedProj (L : LogicalWorld) (nodes : Nat → Option expr_ast.Node) :
+    {k : Nat} → U32 → Expr L.ζ 0 k → Prop where
+  | closedTyped {k : Nat} {e : U32} {E_e : Expr L.ζ 0 k} {E₀ T : Expr L.ζ 0 0} :
+      E_e = E₀.rename (Fin.elim0 : Ren 0 k) →
+      ExprDenotes L.E .all L.B nodes L.srcLevels List.nil List.nodup_nil .nil (fun _ => none) e E₀ →
+      ExprProjTeleOK L.E L.B nodes e E₀ →
+      (L.E[.nil] ⊢ E₀ : T) →
+      VClosedProj L nodes (k := k) e E_e
+  | bound {k : Nat} {e : U32} {i : U32} {v : Var k} :
+      nodes e.val = some (.Bound i) → VClosedProj L nodes e (.var v)
+  | free {k : Nat} {e : U32} {p : U32} {v : Var k} :
+      nodes e.val = some (.Free p) → VClosedProj L nodes e (.var v)
+  | sort {k : Nat} {e : U32} {l : U32} {lv : Level 0} :
+      nodes e.val = some (.Sort l) → VClosedProj L nodes (k := k) e (.sort lv)
+  | const {k : Nat} {e : U32} {n : U32} {us : expr_ast.universe_args.UniverseArgs} {t : Expr L.ζ 0 k} :
+      nodes e.val = some (.Const n us) → VClosedProj L nodes e t
+  | natLit {k : Nat} {e : U32} {n : BigUint} {t : Expr L.ζ 0 k} :
+      nodes e.val = some (.Nat n) → VClosedProj L nodes e t
+  | strLit {k : Nat} {e : U32} {s : String} {t : Expr L.ζ 0 k} :
+      nodes e.val = some (.Str s) → VClosedProj L nodes e t
+  | app {k : Nat} {e f a : U32} {fE aE : Expr L.ζ 0 k} :
+      nodes e.val = some (.App f a) →
+      VClosedProj L nodes f fE → VClosedProj L nodes a aE →
+      VClosedProj L nodes e (.app fE aE)
+  | lam {k : Nat} {e d b : U32} {dE : Expr L.ζ 0 k} {bE : Expr L.ζ 0 (k + 1)} :
+      nodes e.val = some (.Lam d b) →
+      VClosedProj L nodes d dE → VClosedProj L nodes b bE →
+      VClosedProj L nodes e (.lam dE bE)
+  | pi {k : Nat} {e d b : U32} {dE : Expr L.ζ 0 k} {bE : Expr L.ζ 0 (k + 1)} :
+      nodes e.val = some (.Pi d b) →
+      VClosedProj L nodes d dE → VClosedProj L nodes b bE →
+      VClosedProj L nodes e (.forallE dE bE)
+  | letE {k : Nat} {e t v b : U32} {tE vE : Expr L.ζ 0 k} {bE : Expr L.ζ 0 (k + 1)} :
+      nodes e.val = some (.Let t v b) →
+      VClosedProj L nodes t tE → VClosedProj L nodes v vE → VClosedProj L nodes b bE →
+      VClosedProj L nodes e (.letE tE vE bE)
+
+theorem VClosedProj.mono {L : LogicalWorld} {nodes nodes' : Nat → Option expr_ast.Node}
+    (hn : ∀ i x, nodes i = some x → nodes' i = some x)
+    {k : Nat} {e : U32} {E_e : Expr L.ζ 0 k} (h : VClosedProj L nodes e E_e) :
+    VClosedProj L nodes' e E_e := by
+  induction h with
+  | @closedTyped k e E_e E₀ T hEq hd hp ht =>
+    exact .closedTyped (k := k) hEq (ExprDenotes.mono_nodes hn hd) (ExprProjTeleOK.mono_nodes hn hp) ht
+  | bound hc => exact .bound (hn _ _ hc)
+  | free hc => exact .free (hn _ _ hc)
+  | sort hc => exact .sort (hn _ _ hc)
+  | const hc => exact .const (hn _ _ hc)
+  | natLit hc => exact .natLit (hn _ _ hc)
+  | strLit hc => exact .strLit (hn _ _ hc)
+  | app hc _ _ ih1 ih2 => exact .app (hn _ _ hc) ih1 ih2
+  | lam hc _ _ ih1 ih2 => exact .lam (hn _ _ hc) ih1 ih2
+  | pi hc _ _ ih1 ih2 => exact .pi (hn _ _ hc) ih1 ih2
+  | letE hc _ _ _ ih1 ih2 ih3 => exact .letE (hn _ _ hc) ih1 ih2 ih3
+
+theorem VClosedProj.rename {L : LogicalWorld} {nodes : Nat → Option expr_ast.Node}
+    {k : Nat} {e : U32} {E_e : Expr L.ζ 0 k} (h : VClosedProj L nodes e E_e) :
+    ∀ {k' : Nat} (ρ : Ren k k'), VClosedProj L nodes e (E_e.rename ρ) := by
+  induction h with
+  | @closedTyped k e E_e E₀ T hEq hd hp ht =>
+    intro k' ρ
+    have hEq' : E_e.rename ρ = E₀.rename (Fin.elim0 : Ren 0 k') := by
+      rw [hEq, Expr.rename_rename]
+      exact congrArg (fun r => E₀.rename r) (funext fun (v : Fin 0) => v.elim0)
+    exact .closedTyped (k := k') hEq' hd hp ht
+  | bound hc => intro k' ρ; exact .bound (k := k') hc
+  | free hc => intro k' ρ; exact .free (k := k') hc
+  | sort hc => intro k' ρ; exact .sort (k := k') hc
+  | const hc => intro k' ρ; exact .const (k := k') hc
+  | natLit hc => intro k' ρ; exact .natLit (k := k') hc
+  | strLit hc => intro k' ρ; exact .strLit (k := k') hc
+  | app hc _ _ ih1 ih2 => intro k' ρ; exact .app hc (ih1 ρ) (ih2 ρ)
+  | lam hc _ _ ih1 ih2 => intro k' ρ; exact .lam hc (ih1 ρ) (ih2 ρ.lift)
+  | pi hc _ _ ih1 ih2 => intro k' ρ; exact .pi hc (ih1 ρ) (ih2 ρ.lift)
+  | letE hc _ _ _ ih1 ih2 ih3 => intro k' ρ; exact .letE hc (ih1 ρ) (ih2 ρ) (ih3 ρ.lift)
+
+/-- Structural reading of physical handle `e : U32` in `t.scope` as open expression
+`E_e : Expr L.ζ 0 ps.length` under placeholder list `ps` and telescope `Γ`: no loose bound
+variables (`∀ i, Avoids ... e i`), all constants inside `CFootprint` of `K₀`, `ExprDenotes` +
+`ExprProjTeleOK`, and projection-safety `VClosedProj`. Does NOT assert top-level object-language
+typing on `E_e` (object typing is established at checked boundaries `holds_closedCheck`,
+`typed_closedCheck`, `congruence_closedCheck`). -/
 def VRead (L : LogicalWorld) (v : native.Verifier) (g : GenContextC) (K₀ : U32 → Prop)
     (ps : List U32) (Γ : Metalean.Ctx L.ζ 0 0 ps.length) (e : U32) (E_e : Expr L.ζ 0 ps.length) : Prop :=
   ps.Nodup ∧
@@ -617,7 +729,7 @@ def VRead (L : LogicalWorld) (v : native.Verifier) (g : GenContextC) (K₀ : U32
   ExprDenotes L.E .all L.B (termCell v.en.t.scope) L.srcLevels List.nil List.nodup_nil
     (localTeleOfCtx Γ) (placeholderMap ps) e E_e ∧
   ExprProjTeleOK L.E L.B (termCell v.en.t.scope) e E_e ∧
-  ∃ T, L.E[(localTeleOfCtx Γ).toCtx] ⊢ E_e.subst (localTeleOfCtx Γ).letSubst : T
+  VClosedProj L (termCell v.en.t.scope) e E_e
 
 /-- A telescope `ctx : List (U32 × U32)` matches `Γ : Ctx L.ζ 0 0 k` in `(L, v)`:
 distinct placeholders `< v.next`, and each domain `ctx[i].2` reads as `Γ`'s `i`-th binder domain
@@ -651,11 +763,11 @@ theorem VRead.mono {L : LogicalWorld} {v w : native.Verifier} {g : GenContextC} 
     {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length} {e : U32} {E_e : Expr L.ζ 0 ps.length}
     (h : VRead L v g K₀ ps Γ e E_e) (hext : VExt v w) :
     VRead L w g K₀ ps Γ e E_e := by
-  obtain ⟨hnd, hlt, hav, hct, hden, hpt, hty⟩ := h
+  obtain ⟨hnd, hlt, hav, hct, hden, hpt, hcp⟩ := h
   have hn : ∀ i x, termCell v.en.t.scope i = some x → termCell w.en.t.scope i = some x := hext.cells
   exact ⟨hnd, fun p hp => Nat.lt_of_lt_of_le (hlt p hp) hext.nextLe, fun i => avoids_vext hext (hav i),
     fun c hc => cfootprint_of_vext (hct c (cTermNames_of_denotes hn hc hden)) hext,
-    ExprDenotes.mono_nodes hn hden, ExprProjTeleOK.mono_nodes hn hpt, hty⟩
+    ExprDenotes.mono_nodes hn hden, ExprProjTeleOK.mono_nodes hn hpt, hcp.mono hn⟩
 
 /-! ### Weakening a reading by one placeholder -/
 
@@ -792,21 +904,244 @@ private theorem snoc_typing_heq {ζ : Sigs} {ℓ n m : Nat} {E : Env ζ} (hm : n
   obtain rfl := eq_of_heq hT'
   exact Defeq.wk D h
 
+private theorem rename_closedTyped_vclosedProj
+    {L : LogicalWorld} {nodes : Nat → Option expr_ast.Node}
+    {n₂ m₂ : Nat} {Ξ₂ : LocalTele L.ζ 0 n₂ m₂} {φ₂ : U32 → Option (Var n₂)}
+    {e : U32} {E₀ T : Expr L.ζ 0 0} {r : RawTerm}
+    (hd₀ : ExprDenotes L.E .all L.B nodes L.srcLevels List.nil List.nodup_nil .nil (fun _ => none) e E₀)
+    (hp₀ : ExprProjTeleOK L.E L.B nodes e E₀)
+    (ht₀ : L.E[.nil] ⊢ E₀ : T)
+    (hr : RawTermDenotes nodes e r) :
+    ExprDenotes L.E .all L.B nodes L.srcLevels List.nil List.nodup_nil Ξ₂ φ₂ e (E₀.rename (Fin.elim0 : Ren 0 n₂)) ∧
+    ExprProjTeleOK L.E L.B nodes e (E₀.rename (Fin.elim0 : Ren 0 n₂)) := by
+  have hmb₀ : r.maxBound ≤ 0 := Layered.Check.exprDenotes_maxBound_le hd₀ hr
+  have he : (Fin.elim0 : Subst L.ζ 0 0 0) = Subst.id := funext fun (v : Fin 0) => v.elim0
+  exact Layered.Check.exprDenotes_rename_ctx hd₀ hp₀ Ξ₂ φ₂ (Fin.elim0 : Ren 0 n₂) Fin.elim0 0 r hr hmb₀
+    (Nat.zero_le _) (Nat.zero_le _)
+    (fun _ hi => absurd hi (Nat.not_lt_zero _))
+    (fun _ _ hv => by cases hv)
+    (fun (v : Fin 0) => v.elim0)
+    (fun (v : Fin 0) => v.elim0)
+    .nil
+    ⟨T, by simpa [LocalTele.toCtx, LocalTele.letSubst, he, Expr.subst_id] using ht₀⟩
+
+private theorem exprDenotes_rename_vclosedProj
+    {L : LogicalWorld} {nodes : Nat → Option expr_ast.Node}
+    {psL : List U32} {hndL : psL.Nodup}
+    {n₁ m₁ : Nat} {Ξ₁ : LocalTele L.ζ psL.length n₁ m₁} {φ₁ : U32 → Option (Var n₁)}
+    {e : U32} {E_e : Expr L.ζ psL.length n₁}
+    (hden : ExprDenotes L.E .all L.B nodes L.srcLevels psL hndL Ξ₁ φ₁ e E_e) :
+    ∀ (hpsL : psL = List.nil) {n₂ m₂ : Nat} {Ξ₂ : LocalTele L.ζ 0 n₂ m₂} {φ₂ : U32 → Option (Var n₂)}
+      {ρ : Ren n₁ n₂} {d : Nat} {r : RawTerm},
+      ExprProjTeleOK L.E L.B nodes e E_e →
+      VClosedProj L nodes e (hpsL ▸ E_e) →
+      RawTermDenotes nodes e r → r.maxBound ≤ d → (hd₁ : d ≤ n₁) → (hd₂ : d ≤ n₂) →
+      (∀ i (hi : i < d), ρ ⟨n₁ - 1 - i, by omega⟩ = ⟨n₂ - 1 - i, by omega⟩) →
+      (∀ fv v, φ₁ fv = some v → φ₂ fv = some (ρ v)) →
+      ExprDenotes L.E .all L.B nodes L.srcLevels List.nil List.nodup_nil Ξ₂ φ₂ e ((hpsL ▸ E_e).rename ρ) ∧
+      ExprProjTeleOK L.E L.B nodes e ((hpsL ▸ E_e).rename ρ) := by
+  induction hden with
+  | bound hlt hc =>
+    intro hpsL; subst hpsL
+    intro n₂ m₂ Ξ₂ φ₂ ρ d r _ _ hr hmb hd₁ hd₂ hρb _
+    cases hr with
+    | bound hc' =>
+      rw [hc] at hc'; cases hc'
+      simp only [RawTerm.maxBound] at hmb
+      simp only [Expr.rename, hρb _ hmb]
+      exact ⟨.bound (by omega) hc, .bound hc⟩
+    | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
+  | free hc hv =>
+    intro hpsL; subst hpsL
+    intro n₂ m₂ Ξ₂ φ₂ ρ d r _ _ _ _ _ _ _ hφ
+    exact ⟨.free hc (hφ _ _ hv), .free hc⟩
+  | sort hc hl =>
+    intro hpsL; subst hpsL
+    intro n₂ m₂ Ξ₂ φ₂ ρ d r _ _ _ _ _ _ _ _
+    exact ⟨.sort hc hl, .sort hc⟩
+  | const hc hres hco hl hd =>
+    intro hpsL; subst hpsL
+    intro n₂ m₂ Ξ₂ φ₂ ρ d r _ _ _ _ _ _ _ _
+    rw [Expr.wkClosed_rename]
+    exact ⟨.const hc hres hco hl hd, .const hc⟩
+  | natLit hc hl =>
+    intro hpsL; subst hpsL
+    intro n₂ m₂ Ξ₂ φ₂ ρ d r _ _ _ _ _ _ _ _
+    rw [Expr.wkClosed_rename]
+    exact ⟨.natLit hc hl, .natLit hc⟩
+  | strLit hc hl =>
+    intro hpsL; subst hpsL
+    intro n₂ m₂ Ξ₂ φ₂ ρ d r _ _ _ _ _ _ _ _
+    rw [Expr.wkClosed_rename]
+    exact ⟨.strLit hc hl, .strLit hc⟩
+  | @app n₁ _ _ _ _ _ _ _ _ hc _ _ ih1 ih2 =>
+    intro hpsL; subst hpsL
+    intro n₂ m₂ Ξ₂ φ₂ ρ d r hpt hcp hr hmb hd₁ hd₂ hρb hφ
+    cases hcp with
+    | closedTyped hE hd₀ hp₀ ht₀ =>
+      rw [hE, Expr.rename_rename]
+      have hEq : ρ.comp (Fin.elim0 : Ren 0 n₁) = (Fin.elim0 : Ren 0 n₂) :=
+        funext fun (v : Fin 0) => v.elim0
+      rw [hEq]
+      exact rename_closedTyped_vclosedProj hd₀ hp₀ ht₀ hr
+    | app hc' hcf hca =>
+      rw [hc] at hc'; cases hc'
+      cases hpt with
+      | app hc3 pf pa =>
+        rw [hc] at hc3; cases hc3
+        cases hr with
+        | app hc'' rf ra =>
+          rw [hc] at hc''; cases hc''
+          simp only [RawTerm.maxBound, Nat.max_le] at hmb
+          obtain ⟨df, pf'⟩ := ih1 rfl pf hcf rf hmb.1 hd₁ hd₂ hρb hφ
+          obtain ⟨da, pa'⟩ := ih2 rfl pa hca ra hmb.2 hd₁ hd₂ hρb hφ
+          exact ⟨.app hc df da, .app hc pf' pa'⟩
+        | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
+      | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
+    | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
+  | @lam n₁ _ _ φ₁ _ _ _ _ _ hc _ _ ih1 ih2 =>
+    intro hpsL; subst hpsL
+    intro n₂ m₂ Ξ₂ φ₂ ρ d r hpt hcp hr hmb hd₁ hd₂ hρb hφ
+    cases hcp with
+    | closedTyped hE hd₀ hp₀ ht₀ =>
+      rw [hE, Expr.rename_rename]
+      have hEq : ρ.comp (Fin.elim0 : Ren 0 n₁) = (Fin.elim0 : Ren 0 n₂) :=
+        funext fun (v : Fin 0) => v.elim0
+      rw [hEq]
+      exact rename_closedTyped_vclosedProj hd₀ hp₀ ht₀ hr
+    | lam hc' hcd hcb =>
+      rw [hc] at hc'; cases hc'
+      cases hpt with
+      | lam hc3 pt pb =>
+        rw [hc] at hc3; cases hc3
+        cases hr with
+        | lam hc'' rt rb =>
+          rw [hc] at hc''; cases hc''
+          simp only [RawTerm.maxBound, Nat.max_le] at hmb
+          obtain ⟨dt, pt'⟩ := ih1 rfl pt hcd rt hmb.1 hd₁ hd₂ hρb hφ
+          have hρb' : ∀ i (hi : i < d + 1), ρ.lift ⟨n₁ + 1 - 1 - i, by omega⟩ = ⟨n₂ + 1 - 1 - i, by omega⟩ := by
+            intro i hi
+            cases i with
+            | zero => simp [Ren.lift, Fin.last]
+            | succ j =>
+              have h1 : (⟨n₁ + 1 - 1 - (j + 1), by omega⟩ : Var (n₁ + 1)) =
+                  Fin.castSucc ⟨n₁ - 1 - j, by omega⟩ := Fin.ext (by dsimp; omega)
+              rw [h1, Ren.lift_castSucc, hρb j (by omega)]
+              exact Fin.ext (by dsimp; omega)
+          have hφ' : ∀ fv u0, liftFree φ₁ fv = some u0 → liftFree φ₂ fv = some (ρ.lift u0) := by
+            intro fv u0 hu0
+            simp only [liftFree, Option.map_eq_some_iff] at hu0 ⊢
+            obtain ⟨v₀, hv₀, rfl⟩ := hu0
+            exact ⟨ρ v₀, hφ fv v₀ hv₀, (Ren.lift_castSucc ρ v₀).symm⟩
+          obtain ⟨db, pb'⟩ := ih2 rfl (Ξ₂ := Ξ₂.snocVar _) pb hcb rb (by omega) (by omega) (by omega) hρb' hφ'
+          exact ⟨.lam hc dt db, .lam hc pt' pb'⟩
+        | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
+      | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
+    | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
+  | @pi n₁ _ _ φ₁ _ _ _ _ _ hc _ _ ih1 ih2 =>
+    intro hpsL; subst hpsL
+    intro n₂ m₂ Ξ₂ φ₂ ρ d r hpt hcp hr hmb hd₁ hd₂ hρb hφ
+    cases hcp with
+    | closedTyped hE hd₀ hp₀ ht₀ =>
+      rw [hE, Expr.rename_rename]
+      have hEq : ρ.comp (Fin.elim0 : Ren 0 n₁) = (Fin.elim0 : Ren 0 n₂) :=
+        funext fun (v : Fin 0) => v.elim0
+      rw [hEq]
+      exact rename_closedTyped_vclosedProj hd₀ hp₀ ht₀ hr
+    | pi hc' hcd hcb =>
+      rw [hc] at hc'; cases hc'
+      cases hpt with
+      | pi hc3 pt pb =>
+        rw [hc] at hc3; cases hc3
+        cases hr with
+        | pi hc'' rt rb =>
+          rw [hc] at hc''; cases hc''
+          simp only [RawTerm.maxBound, Nat.max_le] at hmb
+          obtain ⟨dt, pt'⟩ := ih1 rfl pt hcd rt hmb.1 hd₁ hd₂ hρb hφ
+          have hρb' : ∀ i (hi : i < d + 1), ρ.lift ⟨n₁ + 1 - 1 - i, by omega⟩ = ⟨n₂ + 1 - 1 - i, by omega⟩ := by
+            intro i hi
+            cases i with
+            | zero => simp [Ren.lift, Fin.last]
+            | succ j =>
+              have h1 : (⟨n₁ + 1 - 1 - (j + 1), by omega⟩ : Var (n₁ + 1)) =
+                  Fin.castSucc ⟨n₁ - 1 - j, by omega⟩ := Fin.ext (by dsimp; omega)
+              rw [h1, Ren.lift_castSucc, hρb j (by omega)]
+              exact Fin.ext (by dsimp; omega)
+          have hφ' : ∀ fv u0, liftFree φ₁ fv = some u0 → liftFree φ₂ fv = some (ρ.lift u0) := by
+            intro fv u0 hu0
+            simp only [liftFree, Option.map_eq_some_iff] at hu0 ⊢
+            obtain ⟨v₀, hv₀, rfl⟩ := hu0
+            exact ⟨ρ v₀, hφ fv v₀ hv₀, (Ren.lift_castSucc ρ v₀).symm⟩
+          obtain ⟨db, pb'⟩ := ih2 rfl (Ξ₂ := Ξ₂.snocVar _) pb hcb rb (by omega) (by omega) (by omega) hρb' hφ'
+          exact ⟨.pi hc dt db, .pi hc pt' pb'⟩
+        | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
+      | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
+    | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
+  | @letE n₁ _ _ φ₁ _ _ _ _ _ _ _ hc _ _ _ ih1 ih2 ih3 =>
+    intro hpsL; subst hpsL
+    intro n₂ m₂ Ξ₂ φ₂ ρ d r hpt hcp hr hmb hd₁ hd₂ hρb hφ
+    cases hcp with
+    | closedTyped hE hd₀ hp₀ ht₀ =>
+      rw [hE, Expr.rename_rename]
+      have hEq : ρ.comp (Fin.elim0 : Ren 0 n₁) = (Fin.elim0 : Ren 0 n₂) :=
+        funext fun (v : Fin 0) => v.elim0
+      rw [hEq]
+      exact rename_closedTyped_vclosedProj hd₀ hp₀ ht₀ hr
+    | letE hc' hct hcv hcb =>
+      rw [hc] at hc'; cases hc'
+      cases hpt with
+      | letE hc3 pt pv pb =>
+        rw [hc] at hc3; cases hc3
+        cases hr with
+        | letE hc'' rt rv rb =>
+          rw [hc] at hc''; cases hc''
+          simp only [RawTerm.maxBound, Nat.max_le] at hmb
+          obtain ⟨dt, pt'⟩ := ih1 rfl pt hct rt hmb.1 hd₁ hd₂ hρb hφ
+          obtain ⟨dv, pv'⟩ := ih2 rfl pv hcv rv hmb.2.1 hd₁ hd₂ hρb hφ
+          have hρb' : ∀ i (hi : i < d + 1), ρ.lift ⟨n₁ + 1 - 1 - i, by omega⟩ = ⟨n₂ + 1 - 1 - i, by omega⟩ := by
+            intro i hi
+            cases i with
+            | zero => simp [Ren.lift, Fin.last]
+            | succ j =>
+              have h1 : (⟨n₁ + 1 - 1 - (j + 1), by omega⟩ : Var (n₁ + 1)) =
+                  Fin.castSucc ⟨n₁ - 1 - j, by omega⟩ := Fin.ext (by dsimp; omega)
+              rw [h1, Ren.lift_castSucc, hρb j (by omega)]
+              exact Fin.ext (by dsimp; omega)
+          have hφ' : ∀ fv u0, liftFree φ₁ fv = some u0 → liftFree φ₂ fv = some (ρ.lift u0) := by
+            intro fv u0 hu0
+            simp only [liftFree, Option.map_eq_some_iff] at hu0 ⊢
+            obtain ⟨v₀, hv₀, rfl⟩ := hu0
+            exact ⟨ρ v₀, hφ fv v₀ hv₀, (Ren.lift_castSucc ρ v₀).symm⟩
+          obtain ⟨db, pb'⟩ := ih3 rfl (Ξ₂ := Ξ₂.snocLet _ _) pb hcb rb (by omega) (by omega) (by omega) hρb' hφ'
+          exact ⟨.letE hc dt dv db, .letE hc pt' pv' pb'⟩
+        | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
+      | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
+    | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
+  | proj hc _ _ _ _ _ _ _ _ _ _ _ =>
+    intro hpsL; subst hpsL
+    intro n₂ m₂ Ξ₂ φ₂ ρ d r _ hcp hr _ _ _ _ _
+    cases hcp with
+    | closedTyped hE hd₀ hp₀ ht₀ =>
+      rw [hE, Expr.rename_rename]
+      have hEq : ρ.comp (Fin.elim0 : Ren 0 _) = (Fin.elim0 : Ren 0 n₂) :=
+        funext fun (v : Fin 0) => v.elim0
+      rw [hEq]
+      exact rename_closedTyped_vclosedProj hd₀ hp₀ ht₀ hr
+    | _ => simp only [hc, Option.some.injEq, reduceCtorEq] at *
+
 private theorem VRead.wk_heq {L : LogicalWorld} {v : native.Verifier} {g : GenContextC} {K₀ : U32 → Prop}
     {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length} {p : U32}
     {D : Expr L.ζ 0 ps.length} {e : U32} {E_e : Expr L.ζ 0 ps.length}
     (h : VRead L v g K₀ ps Γ e E_e) (hfresh : p ∉ ps) (hp : p.val < v.next.val)
-    (hok : L.E[(localTeleOfCtx Γ).toCtx] ⊢ ok)
+    (_hok : L.E[(localTeleOfCtx Γ).toCtx] ⊢ ok)
     {Γ' : Metalean.Ctx L.ζ 0 0 (ps ++ [p]).length} {E' : Expr L.ζ 0 (ps ++ [p]).length}
-    (hΓ' : HEq Γ' (Γ.snoc D)) (hE' : HEq E' E_e.wk) :
+    (_hΓ' : HEq Γ' (Γ.snoc D)) (hE' : HEq E' E_e.wk) :
     VRead L v g K₀ (ps ++ [p]) Γ' e E' := by
-  obtain ⟨hnd, hlt, hav, hct, hden, hpt, ⟨T, hty⟩⟩ := h
+  obtain ⟨hnd, hlt, hav, hct, hden, hpt, hcp⟩ := h
   obtain ⟨r, hr⟩ := exprDenotes_raw hden
   have hmb : r.maxBound ≤ 0 :=
     maxBound_le_of_avoids (W := natFreeWorld v.en.t v.en.env v.en.known) (fun _ => rfl) hr 0 (fun i _ => hav i)
   have hm : ps.length + 1 = (ps ++ [p]).length := by simp
-  rw [localTeleOfCtx_toCtx, localTeleOfCtx_letSubst, Expr.subst_id] at hty
-  rw [localTeleOfCtx_toCtx] at hok
   obtain rfl : E' = E_e.rename (fun v => ⟨v.val, by omega⟩) :=
     eq_of_heq (hE'.trans (rename_succ_heq hm E_e).symm)
   refine ⟨?_, fun q hq => ?_, hav, hct, ?_⟩
@@ -817,17 +1152,11 @@ private theorem VRead.wk_heq {L : LogicalWorld} {v : native.Verifier} {g : GenCo
     rcases hq with hq | rfl
     · exact hlt q hq
     · exact hp
-  obtain ⟨hden', hpt'⟩ := Layered.Check.exprDenotes_rename_ctx hden hpt (localTeleOfCtx Γ')
-    (placeholderMap (ps ++ [p]))
-    (fun v => ⟨v.val, by omega⟩) (fun v => .var ⟨v.val, by omega⟩) 0 r hr hmb (Nat.zero_le _) (Nat.zero_le _)
-    (fun _ hi => absurd hi (Nat.not_lt_zero _)) (fun _ _ hv => placeholderMap_append hv)
-    (fun v => by simp [localTeleOfCtx_letSubst, Expr.subst, Subst.id])
-    (by rw [localTeleOfCtx_toCtx, localTeleOfCtx_toCtx]; exact snoc_substWF_heq hm hΓ' hok)
-    (by rw [localTeleOfCtx_toCtx]; exact hok)
-    ⟨T, by rw [localTeleOfCtx_toCtx, localTeleOfCtx_letSubst, Expr.subst_id]; exact hty⟩
-  refine ⟨hden', hpt', ⟨T.rename (fun v => ⟨v.val, by omega⟩), ?_⟩⟩
-  rw [localTeleOfCtx_toCtx, localTeleOfCtx_letSubst, Expr.subst_id]
-  exact snoc_typing_heq hm hΓ' (rename_succ_heq hm E_e) (rename_succ_heq hm T) hty
+  obtain ⟨hden', hpt'⟩ := exprDenotes_rename_vclosedProj hden rfl hpt hcp hr hmb
+    (Nat.zero_le _) (Nat.zero_le _)
+    (fun _ hi => absurd hi (Nat.not_lt_zero _))
+    (fun _ _ hv => placeholderMap_append hv)
+  exact ⟨hden', hpt', hcp.rename _⟩
 
 theorem VRead.wk {L : LogicalWorld} {v : native.Verifier} {g : GenContextC} {K₀ : U32 → Prop}
     {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length} {p : U32}
