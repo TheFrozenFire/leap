@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The controls of check-opaque-sources.py: on a copy of the stamped kernel's sources, a change inside each pinned item,
-a second item under a pinned header and a block comment must each be refused, naming the item or the file.
+a change inside a string literal of one (an added space, a `//`, a brace), a second item under a pinned header and a
+block comment must each be refused, naming the item or the file.
 
 Usage: check-opaque-sources-control.py KERNEL_DIR
 """
@@ -41,8 +42,8 @@ def main(kernel):
             file.write_text(original)
 
         for name, path, header, _ in sources.ITEMS:
-            # The header as it is written in the file: its words with any whitespace between them.
-            written = re.compile(r"\s+".join(map(re.escape, header.split())))
+            # The header as it is written in the file: its lexemes with any whitespace between them.
+            written = re.compile(r"\s*".join(map(re.escape, header.split(" "))))
 
             def inside(text):
                 found = list(written.finditer(text))
@@ -51,11 +52,15 @@ def main(kernel):
                 return text[:found[0].end()] + " 0" + text[found[0].end():]
 
             mutated(path, inside, f"{name} differs from its reviewed source")
+        fingerprint = "leap_kernel::flat::fingerprint"
+        for literal in ('"kernel  ABI fingerprint"', '"kernel // ABI fingerprint"', '"kernel { ABI fingerprint"'):
+            mutated("flat.rs", lambda text: text.replace('"kernel ABI fingerprint"', literal),
+                    f"{fingerprint} differs from its reviewed source")
         name, path, header, expected = sources.ITEMS[0]
         mutated(path, lambda text: text + "\n" + expected + "\n", f"{name}: its header `{header}` occurs 2 times")
         mutated(path, lambda text: text + "\n/* a block comment */\n", f"{path} has a block comment")
-    print(f"check-opaque-sources-control: a change inside each of the {len(sources.ITEMS)} items, a second item and a "
-          f"block comment are refused")
+    print(f"check-opaque-sources-control: a change inside each of the {len(sources.ITEMS)} items, three changes inside a "
+          f"string literal, a second item and a block comment are refused")
 
 
 if __name__ == "__main__":

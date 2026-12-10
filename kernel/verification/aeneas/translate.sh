@@ -82,7 +82,6 @@ if [[ "$mode" == "whole" ]]; then
     leap_kernel::flat::mapped
     leap_kernel::flat::bad
     leap_kernel::flat::fingerprint
-    leap_kernel::flat::_::into_io
   )
 elif [[ "$mode" == "run3" ]]; then
   opaque=(

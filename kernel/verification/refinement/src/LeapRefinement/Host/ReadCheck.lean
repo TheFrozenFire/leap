@@ -471,6 +471,7 @@ a sealed stand-in, except the listed sites, whose functions are confined. A site
 elab "check_site_heads " inst:ident " except " "[" confined:ident,* "]" : command => liftTermElabM do
   let inst := inst.getId
   requireModule inst `Rules
+  if (← ruleSites inst).isEmpty then throwError "the module declares no rule of {inst}"
   let confined ← confined.getElems.mapM fun id => realizeGlobalConstNoOverload id
   let open_ ← transparentSites inst
   for (s, call) in open_ do

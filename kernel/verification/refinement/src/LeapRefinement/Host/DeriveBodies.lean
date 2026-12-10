@@ -884,6 +884,7 @@ elab "derive_host_bodies " inst:ident " [" refused:ident,* "]" fs:(ppSpace ident
   unless (`LeapRefinement.Host ++ inst.getId ++ `Bodies).isPrefixOf m do
     throwError "derive_host_bodies {inst.getId} runs in {m}, not in a Bodies module of {inst.getId}"
   let cx ← context inst.getId refused false
+  if fs.isEmpty then throwError "derive_host_bodies {inst.getId} names no function"
   for f in fs do
     let nm ← realizeGlobalConstNoOverloadWithInfo f
     let info ← getConstInfo nm
@@ -901,6 +902,7 @@ elab "derive_host_recovers " inst:ident " [" refused:ident,* "]" fs:(ppSpace ide
   unless (`LeapRefinement.Host ++ inst.getId ++ `Recovers).isPrefixOf m do
     throwError "derive_host_recovers {inst.getId} runs in {m}, not in a Recovers module of {inst.getId}"
   let cx ← context inst.getId refused true
+  if fs.isEmpty then throwError "derive_host_recovers {inst.getId} names no function"
   for f in fs do
     let nm ← realizeGlobalConstNoOverloadWithInfo f
     let info ← getConstInfo nm

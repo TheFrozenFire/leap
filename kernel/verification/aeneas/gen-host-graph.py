@@ -1529,18 +1529,36 @@ UNUSED = ["main", "ingest.blocks", "parse.Input.fast_lines_block", "parse.Input.
           "limits.with_limits", "limits.NEVER", "limits.DECLARING", "limits.CancelToken.Insts.CoreCloneClone.clone"]
 
 
+def session_sources():
+    """The kernel functions `sessionEntryCode` dispatches the session calls to: each arm's derived core or lifted
+    entry function."""
+    text = (ROOT / "src/LeapRefinement/Host/SessionProgram.lean").read_text()
+    code = text[text.index("noncomputable def sessionEntryCode"):text.index("theorem sessionEntry_eval_iff")]
+    cores = set(re.findall(r"Leap\.Host\.Generated\.Body\.Kernel\.([\w.]+?)(?:\.recovers)?\s", code))
+    lifted = set(re.findall(r"Body\.lift \((?:Kernel\.)?([\w.]+)", code))
+    if not cores or not lifted:
+        raise ValueError("sessionEntryCode dispatches to no derived core or no lifted entry function")
+    return cores | lifted
+
+
 def emit_unreached(header, bodies):
-    """`unreached` over the statement's roots (every `Kernel.*` name of `Calls.lean`, the pool's work and the module
-    entries), with a control root that reaches one of the items."""
-    calls = (ROOT / "src/LeapRefinement/EndStatement/Calls.lean").read_text()
-    roots = sorted(n for n in set(re.findall(r"Kernel\.([\w.]+)", calls)) | {"parse.Work.run"} | set(MODULE_ENTRIES)
-                   if n in bodies)
+    """`unreached` from the statement's entries: the session dispatch, the worker program and the module dispatch as
+    Lean constants, and the kernel functions they run (every function `sessionEntryCode` dispatches to, the pool's
+    work and the module entries), each of which must be a generated function. A control root reaches one item."""
+    roots = sorted(session_sources() | {"parse.Work.run"} | set(MODULE_ENTRIES))
+    missing = [n for n in roots if n not in bodies]
+    if missing:
+        raise ValueError(f"statement roots that are no generated function: {missing}")
+    dispatches = ["Leap.EndStatement.sessionEntryCode", "Leap.Host.Occurrence.workerEntryCode",
+                  "Leap.EndStatement.armEquation"]
     # The opaque items are FunsExternal's, which declares them at the root.
     unused = ", ".join(UNUSED)
     (ROOT / "src/LeapRefinement/Host/Unreached.lean").write_text("\n".join(header + [
-        "public import Kernel", "public meta import LeapRefinement.Host.Refused", "public meta import LeapRefinement.Host.ReadCheck", "",
-        "/-! The opaque in-house items the statement does not use: no constant the statement's roots reach names one. -/", "",
-        f"unreached [{unused}] from [{', '.join(f'Kernel.{n}' for n in roots)}]", "",
+        "public import LeapRefinement.Host.SessionProgram", "public import LeapRefinement.Host.WorkerProgram",
+        "public import LeapRefinement.Host.Boundary", "public meta import LeapRefinement.Host.Refused",
+        "public meta import LeapRefinement.Host.ReadCheck", "",
+        "/-! The opaque in-house items the statement does not use: no constant the statement's entries reach names one. -/",
+        "", f"unreached [{unused}] from [{', '.join(dispatches + [f'Kernel.{n}' for n in roots])}]", "",
         "-- A root that reaches one: the export-text reader's line loop calls the fast path.",
         "fails_closed \"reaches the unused\"",
         f"unreached [{unused}] from [Kernel.parse.Input.read_inner.closure.Insts.CoreOpsFunctionFnMutTupleShared6SliceU8ResultTupleErrorDiagnostic.call_mut_loop]"]) + "\n")
