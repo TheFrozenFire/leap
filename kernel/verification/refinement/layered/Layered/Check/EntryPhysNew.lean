@@ -40,9 +40,9 @@ theorem input_new_entryPhys {threads : core.num.nonzero.NonZero Usize core.num.n
   obtain ⟨im, him, hnew⟩ := bind_eq_ok hnew
   obtain ⟨levels, hlevels, hnew⟩ := bind_eq_ok hnew
   obtain ⟨im1, him1, hnew⟩ := bind_eq_ok hnew
-  obtain ⟨dg, hdg, hnew⟩ := bind_eq_ok hnew
-  simp only [node_memo.NodeMemo.Insts.CoreDefaultDefault.default, bind_ok] at hnew
-  iterate 9 obtain ⟨_, -, hnew⟩ := bind_eq_ok hnew
+  iterate 5 obtain ⟨_, -, hnew⟩ := bind_eq_ok hnew
+  obtain ⟨nm, hnm, hnew⟩ := bind_eq_ok hnew
+  iterate 7 obtain ⟨_, -, hnew⟩ := bind_eq_ok hnew
   cases Result.ok_injective hnew
   have hlv : arenaCell t.u.levels (0#u32).val = some .Zero := (terms_new_invariants ht).2.2.2.2 0
   have hsingle (im : parse.IndexMap) (him : parse.IndexMap.Insts.CoreIterTraitsCollectFromIteratorPairIndexU32.from_iter
@@ -67,12 +67,9 @@ theorem input_new_entryPhys {threads : core.num.nonzero.NonZero Usize core.num.n
     cases Result.ok_injective hn2
     cases Result.ok_injective him
     exact indexMap_insert_ok (indexMap_default_ok hm0) hP hm1
-  have hown : dg.owner.val = [] := by
-    unfold parse.DepGraph.Insts.CoreDefaultDefault.default at hdg
-    simp only [alloc.vec.Vec.Insts.CoreDefaultDefault.default, bind_ok] at hdg
-    cases Result.ok_injective hdg
-    rfl
-  refine ⟨⟨⟨hsingle im him ⟨_, hnt.2.2.2.1⟩, hsingle levels hlevels ⟨_, hlv⟩, indexMap_default_ok him1⟩, rfl, hown, ?_⟩, rfl⟩
+  simp only [node_memo.NodeMemo.Insts.CoreDefaultDefault.default] at hnm
+  cases Result.ok_injective hnm
+  refine ⟨⟨⟨hsingle im him ⟨_, hnt.2.2.2.1⟩, hsingle levels hlevels ⟨_, hlv⟩, indexMap_default_ok him1⟩, rfl, ?_⟩, rfl⟩
   unfold DepClosed
   simp only [Bool.false_eq_true, ↓reduceIte]
   exact ⟨fun u x hm => by simp [MarkedB, memoFlag, alloc.vec.Vec.new] at hm,

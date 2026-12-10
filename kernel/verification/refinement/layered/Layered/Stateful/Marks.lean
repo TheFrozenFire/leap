@@ -3,6 +3,7 @@ import Layered.Stateful.CallFrames
 import Layered.Stateful.Reframe
 import Layered.Session.CoreCalls
 import Layered.Check.PoolRelease
+import Layered.Check.EntryPhysNew
 
 /-!
 # Milestone 2 transaction, builder, and cache physical frames (`stateful-layer-rep.md`, `stateful-layer-frame.md`)
@@ -301,7 +302,54 @@ theorem owned_checkpoint_eq_head {σ : HostState} {s : parse.Input} {k : Model.K
 theorem rep_init {threads : NonZeroUsize} {s : parse.Input} {ctr : Nat}
     (hcall : parse.Input.new threads = .ok s) :
     Rep s Model.K.init ⟨fun _ => none, []⟩ ctr := by
-  sorry
+  obtain ⟨ht, he, htf, htr, hdu, hv0, hidN, hidL, hidE, hcache, hpk, hbase, hst, hjobs, hlit, hfp, hrec⟩ :=
+    input_new_rep hcall
+  obtain ⟨hkeys, hps, hcomp, hwr, hdl, hnl, hnlz, hkl, hsu, hnf, hkf⟩ := env_new_rep he
+  obtain ⟨tl1, tl2, tl3, tl4, tl5, tl6, tl7, tl8, tl9, tl10, tl11, tf1, tf2, tf3, tf4, tf5, tf6, tf7, tf8, tf9,
+    thp, tbl⟩ := terms_new_rep ht
+  obtain ⟨hok, hlw, hinst, hcellnone, hlev⟩ := terms_new_invariants ht
+  obtain ⟨hlive, -, -⟩ := env_new_invariants (t := s.t) he
+  obtain ⟨-, hdf, hmf, hif⟩ := env_new_shape he
+  have hpf : RepPhysFailed s (fun _ => none) :=
+    { envRows := hlive.table
+      keys := hkeys
+      terms := ⟨hok, hlw, hinst⟩
+      termNames := ⟨fun i u hu => (by
+          rw [hlev] at hu
+          simp only [inputNewSrcLevels] at hu
+          split at hu
+          · cases hu; trivial
+          · cases hu),
+        fun i n hn => (by rw [hcellnone] at hn; cases hn)⟩
+      envNames := fun _ _ h => by cases h
+      envHandles := fun _ _ h => by cases h
+      quotValid := fun _ _ _ h => by cases h
+      unpacked := ⟨tf1, tf2, tf3, tf4, tf5, tf6, tf7, tf8, tf9, hnf, hkf, hmf, hif, hdf⟩
+      freshBase := ⟨thp, tbl⟩
+      compactNone := hcomp
+      unleased := ⟨hdl, hnl, hnlz, hkl, tl1, tl2, tl3, tl4, tl5, tl6, tl7, tl8, tl9, tl10, tl11, hsu⟩ }
+  refine ⟨htf, rfl, ⟨hpf, hps, hlive⟩, ?_, ?_, ?_, ?_⟩
+  · exact ⟨hlive.table, fun r hr => (by simp [Model.K.init, Model.allRows] at hr), fun _ _ hh => (by cases hh),
+      fun _ _ hh => (by cases hh), fun _ _ hh => (by cases hh)⟩
+  · exact
+      { mark := fun i m h => by simp at h
+        views := hv0
+        readers := ⟨hidN, hidL, hidE⟩
+        transaction := by simp [htr]
+        parents := fun i m h => by simp at h
+        owners := ⟨List.nodup_nil, fun m h => by cases h⟩
+        journaled := env_new_journaled he
+        chain := by simp
+        nameChain := by simp
+        depUndo := fun m h => by cases h
+        outermost := fun _ => hdu
+        constant := fun m h => by cases h
+        model := ⟨rfl, fun c h => (by cases h), List.Pairwise.nil, fun i hi => absurd hi (by simp),
+          fun i hi => absurd hi (by simp)⟩ }
+  · exact ⟨hcache, hpk, hbase, fun st h => (by rw [hst] at h; cases h), fun st h => (by rw [hst] at h; cases h),
+      input_new_entryPhys hcall, hlit, hfp, ⟨hrec, hwr⟩⟩
+  · exact ⟨fun j h => (by rw [hjobs] at h; cases h),
+      ⟨by simp [hjobs, Model.K.init, deferredIndices], fun j hj => absurd hj (by simp [hjobs])⟩⟩
 
 private theorem nameKeyDenotes_mono {k k' : Nat → Option env.NameKey}
     (hx : ∀ i x, k i = some x → k' i = some x) {n : U32} {sp : Lean.Name} (h : NameKeyDenotes k n sp) :
