@@ -151,7 +151,61 @@ theorem checkpointAfterFlush_ok_owner {s s' : parse.Input} {drawAns : Option U64
     (hcore : (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint_after_flush s drawAns).run q =
       .ok ((.Ok cp, s'), rest)) :
     drawAns = some cp.owner := by
-  sorry
+  have bind_ok : ∀ {α β : Type} {f : Leap.Host.Core Leap.Host.Generated.signature α}
+      {g : α → Leap.Host.Core Leap.Host.Generated.signature β} {q rest : Leap.Host.Cursor Leap.Host.Generated.signature}
+      {v : β}, Leap.Host.bindCore f g q = .ok (v, rest) → ∃ x mid, f q = .ok (x, mid) ∧ g x mid = .ok (v, rest) := by
+    intro α β f g q rest v h
+    unfold Leap.Host.bindCore at h
+    obtain ⟨⟨x, mid⟩, h1, h2⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    exact ⟨x, mid, h1, h2⟩
+  have lift_ok : ∀ {α : Type} {v : Result α} {q rest : Leap.Host.Cursor Leap.Host.Generated.signature} {x : α},
+      (Leap.Host.Occurrence.Body.lift v).eval (Leap.Host.Occurrence.Body.lift v).entry q = .ok (x, rest) → v = .ok x :=
+    fun h => liftCore_ok (by rw [← Leap.Host.Occurrence.Body.lift_eval]; exact h)
+  unfold Leap.Host.Occurrence.Body.run at hcore
+  unfold Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint_after_flush at hcore
+  rw [Leap.Host.Occurrence.Body.bind_eval_ok_iff] at hcore
+  obtain ⟨a, mid, h1, h2⟩ := bind_ok hcore
+  have hor := lift_ok h1
+  cases a with
+  | Ok val =>
+    have hdraw : drawAns = some val := by
+      cases drawAns with
+      | none => simp [core.option.Option.ok_or] at hor
+      | some v => simp [core.option.Option.ok_or] at hor; rw [hor]
+    rw [hdraw]
+    dsimp only at h2
+    rw [Leap.Host.Occurrence.Body.bind_eval_ok_iff] at h2
+    obtain ⟨t, m2, -, h3⟩ := bind_ok h2
+    rw [Leap.Host.Occurrence.Body.bind_eval_ok_iff] at h3
+    obtain ⟨⟨r1, e⟩, m3, -, h4⟩ := bind_ok h3
+    have h5 := lift_ok h4
+    have owner_of : ∀ {x : core.result.Result parse.transaction.Checkpoint
+        (error_ast.Error error.Diagnostic) × parse.Input}, Result.ok x = Result.ok (.Ok cp, s') →
+        (match x.1 with | .Ok c => some c.owner | .Err _ => none) = some cp.owner :=
+      fun h => by rw [Result.ok_injective h]
+    cases r1 with
+    | Ok val1 =>
+      try dsimp only at h5
+      obtain ⟨_, -, h5⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h5
+      obtain ⟨_, -, h5⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h5
+      obtain ⟨_, -, h5⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h5
+      obtain ⟨⟨_, _⟩, -, h5⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h5
+      obtain ⟨⟨_, _⟩, -, h5⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h5
+      obtain ⟨_, -, h5⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h5
+      obtain ⟨_, -, h5⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h5
+      simpa using owner_of h5
+    | Err err =>
+      try dsimp only at h5
+      have h6 := owner_of h5
+      simp at h6
+  | Err err =>
+    dsimp only at h2
+    have h3 := lift_ok h2
+    obtain ⟨_, -, h4⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h3
+    have h6 := congrArg (fun x : core.result.Result parse.transaction.Checkpoint
+        (error_ast.Error error.Diagnostic) × parse.Input =>
+        match x.1 with | .Ok _ => true | .Err _ => false) (Result.ok_injective h4)
+    simp at h6
 
 theorem replyDraw_drawReply (o : Option UInt64) : Leap.Host.replyDraw (Leap.Host.drawReply o) = o := by
   cases o with
