@@ -934,7 +934,11 @@ theorem enter_module_view_sim {s s' : parse.Input} {k : Model.KM} {g : RepGhost}
       (∃ v, k'.view = some v ∧ v.module = UInt32.ofNat modIdx.val ∧
         (∀ o, o ∈ v.closure ↔ o = UInt32.ofNat modIdx.val ∨
           o ∈ Model.closureOf' k (imports.val.map fun x => UInt32.ofNat x.val)) ∧
-        v.root = k.isRoot) ∧
+        v.root = false) ∧
+      (∀ maskPairs : List (Model.ModIdx × Model.Name),
+        List.Forall₂ (fun p mp => UInt32.ofNat p.1.val = mp.1 ∧ DenotesName s p.2 mp.2)
+          partialAxioms.val maskPairs →
+        k'.masked = Model.maskOf k maskPairs) ∧
       RepM s' k' g' ctr) ∧
     (∀ err, r = .Err err → RepM s' k g ctr) := by
   sorry
@@ -1781,6 +1785,43 @@ structure RepMPrePublish (s : parse.Input) (k : Model.KM) (M : Model.ModuleArg)
   marks : RepMarksM s k g ctr
   caches : RepCaches s g
   jobs : RepJobs s k.toK g
+
+/-- Writer pre-encode transition (`artifact/mod.rs:276-280`): from a represented pre-commit state
+`RepM s k g ctr` with `Model.KM.Inv k`, active view `M`, and top `(modInner, modOuter)` marks
+matching `mcp`, taking `s.views.installed_blocks` and committing the inner `mcp.module`
+checkpoint via `commit_artifact_checkpoint` produces either:
+- on `.Ok ()`: `ArenasExtend s s'`, `PrePublishInv k' M`, `RepMPrePublish s' k' M g' ctr`,
+  the surviving outer `mcp.publication` mark, and exact block-handle alignment for
+  `s.views.installed_blocks`, directly supplying all premises of `artifact_encode_sim`;
+- on `.Err err`: `s'.transaction_failed = false`, ready for `rollback s' mcp.publication`. -/
+theorem commit_module_inner_for_encode_sim {s s' : parse.Input} {k : Model.KM} {g : RepGhost}
+    {ctr : Nat} {M : Model.ModuleArg} {mcp : parse.artifact.ModuleCheckpoint}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
+    (hwork : FlushWorkerContracts s k.toK g)
+    (hview : ∃ v, k.view = some v ∧ v.module = M.index ∧ v.root = false ∧
+      (∀ o, o ∈ v.closure ↔ o ∈ Model.closureOf k M))
+    (hmarks : ∃ mIn mOut ms smIn smOut srest,
+      k.marks = mIn :: mOut :: ms ∧ g.marks = smIn :: smOut :: srest ∧
+      mIn.kind = .modInner ∧ mOut.kind = .modOuter ∧
+      mIn.view = none ∧ mIn.masked = [] ∧
+      smIn.cp = mcp.module ∧ smOut.cp = mcp.publication)
+    (hcall : parse.artifact.Input.commit_artifact_checkpoint
+      { s with views := { s.views with installed_blocks := alloc.vec.Vec.new _ } }
+      mcp.module = .ok (r, s')) :
+    (r = .Ok () →
+      ∃ k' g',
+        ArenasExtend s s' ∧
+        PrePublishInv k' M ∧
+        RepMPrePublish s' k' M g' ctr ∧
+        (∃ mOut ms smOut srest,
+          k'.marks = mOut :: ms ∧ g'.marks = smOut :: srest ∧
+          mOut.kind = .modOuter ∧ smOut.cp = mcp.publication) ∧
+        List.Forall₂
+          (fun blk e => List.Forall₂ (fun h r => DenotesName s' h r.name) blk.val e.wireRows)
+          s.views.installed_blocks.val (k'.entries.filter (·.owner == some M.index))) ∧
+    (∀ err, r = .Err err → s'.transaction_failed = false) := by
+  sorry
 
 /-- Semantic invariant of an artifact `arena.Encoder` building a section for module `M` from the
 post-inner-commit, pre-publication state `k` (`RepMPrePublish`, after `commit_hashed_artifact` has

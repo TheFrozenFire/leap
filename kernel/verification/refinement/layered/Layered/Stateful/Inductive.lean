@@ -2779,13 +2779,18 @@ theorem inductive_dependencies_check_sound {s : parse.Input} {rows : U32 → Opt
         (raw.kind = .Axiom ∨ ∃ np nf, raw.kind = .Constructor c.induct np nf)))
     (hwf : BlockInputsWF s inds.val ctors.val)
     (hrecs : ∀ d ∈ recs.val, DeclHandlesIn s.t d ∧ DeclNamesIn (arenaLen s.env.names) d)
-    (hheads : (∀ ind ∈ inds.val, ∃ nm, DenotesName s ind.d.«name» nm ∧ nm ∈ blockHeads) ∧
-      (∀ c ∈ ctors.val, ∃ nm, DenotesName s c.d.«name» nm ∧ nm ∈ blockHeads) ∧
+    (hheads : (∀ ind ∈ inds.val,
+        (∃ nm, DenotesName s ind.d.«name» nm ∧ nm ∈ blockHeads) ∧
+        (∀ h ∈ ind.ctors.val, ∃ c ∈ ctors.val, c.d.«name» = h) ∧
+        (∀ h ∈ ind.all.val, ∃ ind' ∈ inds.val, ind'.d.«name» = h)) ∧
+      (∀ c ∈ ctors.val,
+        (∃ nm, DenotesName s c.d.«name» nm ∧ nm ∈ blockHeads) ∧
+        (∃ ind ∈ inds.val, ind.d.«name» = c.induct)) ∧
       (∀ rd ∈ recs.val, ∃ nm, DenotesName s rd.«name» nm ∧ nm ∈ blockHeads))
     (hknown : ∀ opt ∈ ([known.nat, known.nat_zero, known.nat_succ, known.bool_true,
         known.bool_false, known.string_of_list, known.list_nil, known.char_,
         known.list_cons, known.char_of_nat] : List (Option U32)),
-      ∀ h, opt = some h → ∃ nm, DenotesName s h nm ∧ nm ∈ sp)
+      ∀ h, opt = some h → ∃ nm, DenotesName s h nm ∧ (nm ∈ sp ∨ nm ∈ blockHeads))
     (hsp : ∀ n nm, DenotesName s n nm →
       (∃ r, rows n = some r ∧ nm ∈ Model.spelledNames) → nm ∈ sp ∨ nm ∈ blockHeads)
     (hquotPrereq : ∀ n qk raw, rows n = some raw → raw.kind = .Quot qk →
