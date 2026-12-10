@@ -441,7 +441,7 @@ private theorem checking_tables_envRows {ev : env.Environment} {rows : U32 → O
       | none => rfl
       | some _ => rw [hf] at hbEq; cases hbEq
     obtain ⟨n_names, hn_names, hpair⟩ := bind_eq_ok hpair
-    have hnLen : n_names.val = arenaLen ev.names := arena_len_of_bounded (sorry /-BOUND-/) hn_names
+    have hnLen : n_names.val = arenaLen ev.names := arena_len_of_bounded hNWF.bounded hn_names
     obtain ⟨dense0, hdense0, hpair⟩ := bind_eq_ok hpair
     obtain ⟨dm0, hdm0, hpair⟩ := bind_eq_ok hpair
     obtain ⟨meta0, hmeta0, hpair⟩ := bind_eq_ok hpair

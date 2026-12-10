@@ -174,29 +174,29 @@ section SafeTermBuild
 variable {W : Layered.Nbe.World} {ps : List U32} {e : U32}
 
 theorem safeTerm_bound {i : U32} (h : W.node e = some (.Bound i)) : SafeTerm W ps e :=
-  ⟨fun hc => by cases hc <;> exact absurd (nd_eq h ‹_›) (by simp), .bound h,
+  ⟨fun _ hc => by cases hc <;> exact absurd (nd_eq h ‹_›) (by simp), .bound h,
    fun hs => by cases hs <;> exact absurd (nd_eq h ‹_›) (by simp),
    fun hs => by cases hs <;> exact absurd (nd_eq h ‹_›) (by simp)⟩
 
 theorem safeTerm_free {i : U32} (h : W.node e = some (.Free i)) : SafeTerm W ps e :=
-  ⟨fun hc => by cases hc <;> exact absurd (nd_eq h ‹_›) (by simp), .free h,
+  ⟨fun _ hc => by cases hc <;> exact absurd (nd_eq h ‹_›) (by simp), .free h,
    fun hs => by cases hs <;> exact absurd (nd_eq h ‹_›) (by simp),
    fun hs => by cases hs <;> exact absurd (nd_eq h ‹_›) (by simp)⟩
 
 theorem safeTerm_nat {k : alloc.sync.Arc num_bigint.biguint.BigUint} (h : W.node e = some (.Nat k))
     (hns : NatSupportResolved W) : SafeTerm W ps e :=
-  ⟨fun hc => by cases hc <;> exact absurd (nd_eq h ‹_›) (by simp), .natLit h,
+  ⟨fun _ hc => by cases hc <;> exact absurd (nd_eq h ‹_›) (by simp), .natLit h,
    fun hs => by cases hs <;> exact absurd (nd_eq h ‹_›) (by simp),
    fun _ => hns⟩
 
 theorem safeTerm_str {s : alloc.sync.Arc String} (h : W.node e = some (.Str s))
     (hss : StringSupportResolved W) : SafeTerm W ps e :=
-  ⟨fun hc => by cases hc <;> exact absurd (nd_eq h ‹_›) (by simp), .strLit h, fun _ => hss,
+  ⟨fun _ hc => by cases hc <;> exact absurd (nd_eq h ‹_›) (by simp), .strLit h, fun _ => hss,
    fun hs => by cases hs <;> exact absurd (nd_eq h ‹_›) (by simp)⟩
 
 theorem safeTerm_sort {j : U32} (h : W.node e = some (.«Sort» j)) (hl : W.LevelUsesOnly j ps) :
     SafeTerm W ps e :=
-  ⟨fun hc => by cases hc <;> exact absurd (nd_eq h ‹_›) (by simp), .sort h hl,
+  ⟨fun _ hc => by cases hc <;> exact absurd (nd_eq h ‹_›) (by simp), .sort h hl,
    fun hs => by cases hs <;> exact absurd (nd_eq h ‹_›) (by simp),
    fun hs => by cases hs <;> exact absurd (nd_eq h ‹_›) (by simp)⟩
 

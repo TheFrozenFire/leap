@@ -219,6 +219,7 @@ theorem arena_freeze_wf {α : Type} [Leap.EndStatement.ArenaRecord α] (hArc : A
   rcases Prod.mk.inj (Result.ok_injective hex2) with ⟨rfl, rfl⟩
   obtain ⟨⟨b1, v1⟩, happ, hret⟩ := bind_eq_ok h2
   have hlenA : arenaLen a = a.base.len.val + a.tail.val.length := rfl
+  have hbd := hwf.bounded
   obtain ⟨hl1, hv1, hshape⟩ := base_append_gen (by omega) happ
   have ha' : a' = { base := b1, tail := v1, «private» := false, leases := a.leases } := by
     have := (Prod.mk.inj (Result.ok_injective hret)).2
@@ -293,14 +294,17 @@ theorem arena_freeze_wf {α : Type} [Leap.EndStatement.ArenaRecord α] (hArc : A
           rw [get_packed_ge_sealed _ hf (by omega), List.getElem?_eq_none (by omega)]
   have hcell : arenaCell { base := b1, tail := v1, «private» := false, leases := a.leases } = arenaCell a :=
     funext fun i => Leap.Refinement.Terms.arenaCell_congr fun idx _ => key idx
-  refine ⟨⟨fun i hi => ?_, fun i hi => ?_, ?_⟩, hlen', hcell⟩
+  refine ⟨⟨fun i hi => ?_, fun i hi => ?_, ?_, by omega⟩, hlen', hcell⟩
   · rw [hcell]; exact hwf.cells i (by omega)
   · rw [hcell]; exact hwf.past i (by omega)
   · rcases hshape with ⟨hf, hf1, hvals⟩ | ⟨fl, t', hf, hvals, hf1, ht'⟩
-    · refine ⟨?_, fun fl hfl => by simp [hf1] at hfl⟩
-      simp only [hvals, List.length_append, hl1]
-      have := hwf.base.valuesLe
-      omega
+    · refine ⟨?_, fun _ => ?_, fun fl hfl => by simp [hf1] at hfl⟩
+      · simp only [hvals, List.length_append, hl1]
+        have := hwf.base.valuesLe
+        omega
+      · simp only [hvals, List.length_append, hl1]
+        have := hwf.base.memLen hf
+        omega
     · obtain ⟨hps, hsl, hst, hv0, hpg, hpages, hchunks⟩ := hwf.base.flatOK fl hf
       have hget : ∀ i : Usize, i.val < fl.sealed_len.val →
           storage.Base.get ArenaRecord.record b1 i = storage.Base.get ArenaRecord.record a.base i := by
@@ -310,7 +314,7 @@ theorem arena_freeze_wf {α : Type} [Leap.EndStatement.ArenaRecord α] (hArc : A
           bind_ok, hf, hf1, core.option.Option.is_none, Option.isNone_some, Bool.false_eq_true, ↓reduceIte]
         rw [get_packed_lt_sealed _ hf hf1 hi]
       refine ⟨show b1.values.val.length ≤ b1.len.val by
-        rw [hvals, hl1]; have := hwf.base.valuesLe; omega, fun fl' hfl' => ?_⟩
+        rw [hvals, hl1]; have := hwf.base.valuesLe; omega, fun h => (by rw [hf1] at h; cases h), fun fl' hfl' => ?_⟩
       rw [hf1] at hfl'
       cases hfl'
       refine ⟨hps, show fl.sealed_len.val ≤ b1.len.val by rw [hl1]; omega,
@@ -324,13 +328,158 @@ theorem arena_freeze_wf {α : Type} [Leap.EndStatement.ArenaRecord α] (hArc : A
       · obtain ⟨v, hg⟩ := hchunks i hi1 hi2
         exact ⟨v, by rw [hget i hi2]; exact hg⟩
 
+theorem take_min_len {β : Type} (l : List β) (n m : Nat) (hm : m = min n l.length) :
+    l.take m = l.take n := by
+  subst hm
+  exact List.take_eq_take_min.symm
+
+/-- Cutting a base to its first `n` cells (`Base::truncate`, `Base::split_off` after
+`Base::can_rewind`), in memory or mapped above the sealed prefix. -/
+theorem base_cut_shape {α : Type} {b b' : storage.Base α} {n : Usize}
+    (hrw : storage.Base.can_rewind b n = Result.ok true)
+    (hn : n.val ≤ b.len.val)
+    (hcut : (b.flat = none → b'.values.val = b.values.val.take n.val ∧ b'.flat = none ∧
+        b'.len.val = min b.len.val n.val) ∧
+      ∀ fl, b.flat = some fl → ∀ i : Usize, Usize.checked_sub n fl.sealed_len = some i →
+        b'.values = b.values ∧ ∃ t', b'.flat = some { fl with tail := t' } ∧
+          t'.val = fl.tail.val.take i.val ∧ b'.len.val = min b.len.val n.val) :
+    b'.len.val = n.val ∧
+    ((b.flat = none ∧ b'.flat = none ∧ b'.values.val = b.values.val.take n.val) ∨
+      (∃ fl t', b.flat = some fl ∧ b'.values = b.values ∧ b'.flat = some { fl with tail := t' } ∧
+        fl.sealed_len.val ≤ n.val ∧ t'.val = fl.tail.val.take (n.val - fl.sealed_len.val))) := by
+  cases hf : b.flat with
+  | none =>
+    obtain ⟨hv, hf', hl⟩ := hcut.1 hf
+    exact ⟨by rw [hl]; omega, .inl ⟨rfl, hf', hv⟩⟩
+  | some fl =>
+    simp only [storage.Base.can_rewind, hf] at hrw
+    have hge : fl.sealed_len.val ≤ n.val := by
+      have := of_decide_eq_true (Result.ok_injective hrw)
+      simpa [GE.ge, UScalar.le_equiv] using this
+    have hcs := Usize.checked_sub_bv_spec n fl.sealed_len
+    cases hco : Usize.checked_sub n fl.sealed_len with
+    | none => simp only [hco] at hcs; omega
+    | some z =>
+      simp only [hco] at hcs
+      obtain ⟨-, hz, -⟩ := hcs
+      obtain ⟨hv, t', hf', ht', hl⟩ := hcut.2 fl hf z hco
+      exact ⟨by rw [hl]; omega, .inr ⟨fl, t', rfl, hv, hf', hge, by rw [ht', hz]⟩⟩
+
+/-- An arena no longer than a well-formed `a`, whose base is well formed and whose cells below its
+length are `a`'s, is well formed and holds a prefix of `a`'s cells. -/
+theorem arena_wf_of_cells {α : Type} [Leap.EndStatement.ArenaRecord α] {a a' : verified_arena.Arena α}
+    (hwf : Leap.Refinement.Terms.ArenaWF a)
+    (hb : Leap.Refinement.Terms.FlatBaseOK Leap.EndStatement.ArenaRecord.record a'.base)
+    (hle : arenaLen a' ≤ arenaLen a) (hc : ∀ i < arenaLen a', arenaCell a' i = arenaCell a i) :
+    Leap.Refinement.Terms.ArenaWF a' ∧ arenaVals a' = (arenaVals a).take (arenaLen a') := by
+  have hw' : Leap.Refinement.Terms.ArenaWF a' :=
+    ⟨fun i hi => by rw [hc i hi]; exact hwf.cells i (by omega),
+      fun i hi => Leap.Refinement.Terms.arenaCell_past hb hi, hb, by have := hwf.bounded; omega⟩
+  refine ⟨hw', List.ext_getElem? fun j => ?_⟩
+  rw [← Leap.Refinement.Terms.arenaCell_eq_vals hw', List.getElem?_take]
+  by_cases hj : j < arenaLen a'
+  · rw [if_pos hj, hc j hj, Leap.Refinement.Terms.arenaCell_eq_vals hwf]
+  · rw [if_neg hj, hw'.past j (by omega)]
+
+/-- Cutting an arena's tail to a prefix keeps the cells below the new length. -/
+theorem arena_tail_cut_cells {α : Type} [Leap.EndStatement.ArenaRecord α] {a a' : verified_arena.Arena α}
+    (hwf : Leap.Refinement.Terms.ArenaWF a) (hbase : a'.base = a.base) {k : Nat}
+    (ht : a'.tail.val = a.tail.val.take k) : ∀ i < arenaLen a', arenaCell a' i = arenaCell a i := by
+  intro i hi
+  have hbd := hwf.bounded
+  have hlenA : arenaLen a = a.base.len.val + a.tail.val.length := rfl
+  have hlenA' : arenaLen a' = a.base.len.val + (a.tail.val.take k).length := by
+    show a'.base.len.val + a'.tail.val.length = _
+    rw [hbase, ht]
+  rw [List.length_take] at hlenA'
+  refine Leap.Refinement.Terms.arenaCell_congr fun idx hidx => ?_
+  rw [try_get_eq, try_get_eq, hbase, ht]
+  cases a.base.values.val[idx.val]? with
+  | some x => rfl
+  | none =>
+    simp only
+    have hlen : a.base.len.val ≤ Usize.max := by scalar_tac
+    have hw := core.num.Usize.wrapping_sub_val_eq idx a.base.len
+    have hm := usize_size_eq
+    by_cases hge : a.base.len.val ≤ idx.val
+    · have hj : (core.num.Usize.wrapping_sub idx a.base.len).val = idx.val - a.base.len.val := by
+        rw [hw, show idx.val + (UScalar.size .Usize - a.base.len.val) =
+          (idx.val - a.base.len.val) + UScalar.size .Usize by omega, Nat.add_mod_right,
+          Nat.mod_eq_of_lt (by omega)]
+      rw [hj, List.getElem?_take, if_pos (by omega)]
+    · have hj : (core.num.Usize.wrapping_sub idx a.base.len).val =
+          idx.val + (UScalar.size .Usize - a.base.len.val) := by
+        rw [hw, Nat.mod_eq_of_lt (by omega)]
+      rw [hj, List.getElem?_eq_none (show (a.tail.val.take k).length ≤ _ by rw [List.length_take]; omega),
+        List.getElem?_eq_none (show a.tail.val.length ≤ _ by omega)]
+
+/-- Cutting the base of an arena with an empty tail to its first `n` cells, in memory or mapped
+above the sealed prefix, keeps the base well formed and the cells below `n`. -/
+theorem arena_base_cut_cells {α : Type} [Leap.EndStatement.ArenaRecord α] {a a' : verified_arena.Arena α}
+    (hwf : Leap.Refinement.Terms.ArenaWF a) (ht : a.tail.val = []) (ht' : a'.tail.val = []) {n : Nat}
+    (hn : n ≤ a.base.len.val) (hl' : a'.base.len.val = n)
+    (hshape : (a.base.flat = none ∧ a'.base.flat = none ∧ a'.base.values.val = a.base.values.val.take n) ∨
+      (∃ fl t', a.base.flat = some fl ∧ a'.base.values = a.base.values ∧
+        a'.base.flat = some { fl with tail := t' } ∧ fl.sealed_len.val ≤ n ∧
+        t'.val = fl.tail.val.take (n - fl.sealed_len.val))) :
+    Leap.Refinement.Terms.FlatBaseOK Leap.EndStatement.ArenaRecord.record a'.base ∧
+      ∀ i < arenaLen a', arenaCell a' i = arenaCell a i := by
+  have hlenA' : arenaLen a' = n := by
+    show a'.base.len.val + a'.tail.val.length = n
+    rw [hl', ht']; rfl
+  rcases hshape with ⟨hf, hf1, hvals⟩ | ⟨fl, t', hf, hvals, hf1, hsn, htv⟩
+  · have hml := hwf.base.memLen hf
+    refine ⟨⟨by rw [hvals, hl', List.length_take]; omega,
+      fun _ => by rw [hvals, hl', List.length_take]; omega,
+      fun fl hfl => by rw [hf1] at hfl; cases hfl⟩, fun i hi => ?_⟩
+    refine Leap.Refinement.Terms.arenaCell_congr fun idx hidx => ?_
+    rw [try_get_eq, try_get_eq, hvals, List.getElem?_take, if_pos (by omega), ht, ht']
+    cases a.base.values.val[idx.val]? with
+    | some x => rfl
+    | none => simp only [List.getElem?_nil, get_packed_none _ hf, get_packed_none _ hf1]
+  · obtain ⟨hps, hsl, hst, hv0, hpg, hpages, hchunks⟩ := hwf.base.flatOK fl hf
+    have hget : ∀ i : Usize, i.val < fl.sealed_len.val →
+        storage.Base.get Leap.EndStatement.ArenaRecord.record a'.base i =
+          storage.Base.get Leap.EndStatement.ArenaRecord.record a.base i := by
+      intro i hi
+      unfold storage.Base.get
+      simp only [hvals, alloc.vec.Vec.deref, Slice.from_val, Leap.Refinement.Models.slice_get_usize_spec,
+        bind_ok, hf, hf1, core.option.Option.is_none, Option.isNone_some, Bool.false_eq_true, ↓reduceIte]
+      rw [get_packed_lt_sealed _ hf hf1 hi]
+    refine ⟨⟨by rw [hvals, hv0]; simp, fun h => (by rw [hf1] at h; cases h), fun fl' hfl' => ?_⟩,
+      fun i hi => ?_⟩
+    · rw [hf1] at hfl'
+      cases hfl'
+      refine ⟨hps, by rw [hl']; exact hsn,
+        show fl.sealed_len.val + t'.val.length = a'.base.len.val by rw [hl', htv, List.length_take]; omega,
+        by rw [hvals]; exact hv0, hpg, fun pg hpg' => ?_, fun i hi1 hi2 => ?_⟩
+      · obtain ⟨hcl, hdec⟩ := hpages pg hpg'
+        exact ⟨hcl, fun i hi => by
+          have hi' : i.val < fl.prefix_len.val := hi
+          obtain ⟨v, hv, hg⟩ := hdec i hi'
+          exact ⟨v, hv, by rw [hget i (by omega)]; exact hg⟩⟩
+      · obtain ⟨v, hg⟩ := hchunks i hi1 hi2
+        exact ⟨v, by rw [hget i hi2]; exact hg⟩
+    · refine Leap.Refinement.Terms.arenaCell_congr fun idx hidx => ?_
+      rw [try_get_eq, try_get_eq, hvals, ht, ht']
+      cases a.base.values.val[idx.val]? with
+      | some x => rfl
+      | none =>
+        simp only [List.getElem?_nil]
+        by_cases hs : idx.val < fl.sealed_len.val
+        · exact get_packed_lt_sealed _ hf hf1 hs
+        · rw [get_packed_ge_sealed _ hf (by omega), get_packed_ge_sealed _ hf1 (show fl.sealed_len.val ≤ idx.val by omega)]
+          dsimp only
+          rw [htv, List.getElem?_take, if_pos (by omega)]
+
 /-- A successful `Arena::truncate` (`verified_arena.rs`) keeps the first `n` cells of an in-memory
 arena. -/
 theorem arena_truncate_vals {α : Type} [Leap.EndStatement.ArenaRecord α] (hArc : ArcBaseGetMutLaw) {a a' : verified_arena.Arena α} {n : Usize}
     (hwf : ArenaWF a) (h : verified_arena.Arena.truncate a n = Result.ok (true, a')) :
     ArenaWF a' ∧ arenaVals a' = (arenaVals a).take n.val := by
-  have hb := hwf.baseLen
   have hbd := hwf.bounded
+  have hlenA : arenaLen a = a.base.len.val + a.tail.val.length := rfl
+  have hvl := Leap.Refinement.Terms.arenaVals_length hwf
   unfold verified_arena.Arena.truncate at h
   simp only [lift, alloc.sync.Arc.deref, bind_ok, storage.Base.impl.len] at h
   split at h
@@ -339,12 +488,17 @@ theorem arena_truncate_vals {α : Type} [Leap.EndStatement.ArenaRecord α] (hArc
     have hsub : (n.wrapping_sub a.base.len).val = n.val - a.base.len.val :=
       Leap.Refinement.Models.uscalar_wrapping_sub_val n a.base.len hge'
     simp only [alloc.vec.Vec.truncate, bind_ok] at h
-    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    refine ⟨⟨hwf.unpacked, hb, ?_⟩, ?_⟩
-    · simp only [arenaLen, alloc.vec.Vec.from_val, List.length_take] at hbd ⊢
+    obtain ⟨-, ha'⟩ := Prod.mk.inj (Result.ok_injective h)
+    have hbase : a'.base = a.base := by rw [← ha']
+    have ht : a'.tail.val = a.tail.val.take (n.val - a.base.len.val) := by
+      rw [← ha']; simp [alloc.vec.Vec.from_val, hsub]
+    have hlen : arenaLen a' = min n.val (arenaLen a) := by
+      show a'.base.len.val + a'.tail.val.length = _
+      rw [hbase, ht, List.length_take]
       omega
-    · simp only [arenaVals, alloc.vec.Vec.from_val]
-      rw [List.take_append, List.take_of_length_le (l := a.base.values.val) (i := n.val) (by omega), hsub, hb]
+    obtain ⟨hw', hv'⟩ := arena_wf_of_cells hwf (by rw [hbase]; exact hwf.base) (by omega)
+      (arena_tail_cut_cells hwf hbase ht)
+    exact ⟨hw', by rw [hv', take_min_len _ _ _ (by rw [hvl]; exact hlen)]⟩
   · rename_i hlt
     have hlt' : n.val < a.base.len.val := by simpa [GE.ge, UScalar.le_equiv] using hlt
     split at h
@@ -360,27 +514,34 @@ theorem arena_truncate_vals {α : Type} [Leap.EndStatement.ArenaRecord α] (hArc
         · obtain ⟨⟨base, back⟩, hex, h⟩ := bind_eq_ok h
           obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok hArc hex
           obtain ⟨b2, hb2, h⟩ := bind_eq_ok h
-          simp only [storage.Base.can_rewind, hwf.unpacked] at hb2
-          cases Result.ok_injective hb2
-          simp only [↓reduceIte] at h
-          obtain ⟨base1, ht, h⟩ := bind_eq_ok h
-          simp only [storage.Base.truncate, hwf.unpacked, alloc.vec.Vec.truncate, bind_ok, lift,
-            core.cmp.impls.OrdUsize.min] at ht
-          cases Result.ok_injective ht
-          obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-          rw [hback]
-          have hmin : (if n < a.base.len then n else a.base.len) = n := by
-            simp only [show n < a.base.len from hlt', ↓reduceIte]
-          refine ⟨⟨rfl, ?_, ?_⟩, ?_⟩
-          · simp only [alloc.vec.Vec.from_val, List.length_take]
-            rw [hmin]
-            omega
-          · simp only [arenaLen, htail] at hbd ⊢
-            rw [hmin]
-            omega
-          · simp only [arenaVals, alloc.vec.Vec.from_val, htail, List.append_nil]
+          split at h
+          · rename_i hb2t
+            subst hb2t
+            obtain ⟨base1, htr, h⟩ := bind_eq_ok h
+            obtain ⟨-, ha'⟩ := Prod.mk.inj (Result.ok_injective h)
+            have hbase' : a'.base = base1 := by rw [← ha', hback]
+            have ht' : a'.tail.val = [] := by rw [← ha']; exact htail
+            obtain ⟨hl', hshape⟩ := base_cut_shape (b' := base1) hb2 (by omega) ⟨fun hf => by
+                simp only [storage.Base.truncate, hf, alloc.vec.Vec.truncate, bind_ok, lift,
+                  core.cmp.impls.OrdUsize.min] at htr
+                cases Result.ok_injective htr
+                refine ⟨by simp [alloc.vec.Vec.from_val], rfl, ?_⟩
+                split <;> simp_all [UScalar.lt_equiv] <;> omega,
+              fun fl hf i hi => by
+                simp only [storage.Base.truncate, hf, bind_ok, lift, hi, core.option.Option.expect,
+                  ofOption, alloc.vec.Vec.truncate, core.cmp.impls.OrdUsize.min] at htr
+                cases Result.ok_injective htr
+                refine ⟨rfl, _, rfl, by simp [alloc.vec.Vec.from_val], ?_⟩
+                split <;> simp_all [UScalar.lt_equiv] <;> omega⟩
+            rw [← hbase'] at hl' hshape
+            obtain ⟨hb', hc⟩ := arena_base_cut_cells hwf htail ht' (by omega) hl' hshape
+            have hlen : arenaLen a' = n.val := by
+              show a'.base.len.val + a'.tail.val.length = _
+              rw [hl', ht']; rfl
+            obtain ⟨hw', hv'⟩ := arena_wf_of_cells hwf hb' (by omega) hc
+            exact ⟨hw', by rw [hv', hlen]⟩
+          · cases (Prod.mk.inj (Result.ok_injective h)).1
       · cases Result.ok_injective h
-
 /-! ### Keys -/
 
 theorem lawfulKey_u32 : LawfulKey core.cmp.EqU32 core.clone.CloneU32 := ⟨lawfulEq_u32, fun _ => rfl⟩
@@ -561,13 +722,6 @@ theorem env_rollback_journaled (hArc : ArcGetMutLaw) {ev ev' e0 : env.Environmen
 #print axioms env_rollback_journaled
 
 /-! ### The environment's writers keep the checkpoints -/
-
-theorem arena_push_vals {α : Type} [Leap.EndStatement.ArenaRecord α] {a a' : verified_arena.Arena α} {v : α}
-    (h : verified_arena.Arena.push a v = Result.ok a') : arenaVals a' = arenaVals a ++ [v] := by
-  unfold verified_arena.Arena.push at h
-  obtain ⟨t, ht, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  simp only [arenaVals, Leap.Refinement.Models.vec_push_val ht, List.append_assoc]
 
 theorem pairwise_snoc_extend {l : List env.Environment} {x y : env.Environment}
     (h : (l ++ [x]).Pairwise NamesPrefix) (hxy : NamesPrefix x y) : (l ++ [y]).Pairwise NamesPrefix := by

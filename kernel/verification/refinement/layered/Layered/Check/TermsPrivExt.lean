@@ -230,7 +230,7 @@ theorem ArenaGrowth.cells {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : 
     show b.base.len.val + b.tail.val.length = _
     rw [h.base, ht]
   unfold verified_arena.Arena.try_get storage.Base.get_with_tail at ho ⊢
-  simp only [alloc.sync.Arc.deref, lift, bind_ok, slice_get_usize_spec, alloc.vec.Vec.deref,
+  simp only [alloc.sync.Arc.deref, lift, bind_ok, Leap.Refinement.Models.slice_get_usize_spec, alloc.vec.Vec.deref,
     Slice.from_val, h.base, ← ht] at ho ⊢
   revert ho
   cases hval : a.base.values.val[(Usize.ofNatCore i hlt).val]? with

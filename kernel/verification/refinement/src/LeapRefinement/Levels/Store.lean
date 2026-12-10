@@ -99,7 +99,7 @@ theorem intern_spec {source source' : Kernel.verified_arena.Arena Kernel.level_a
     arenaCell source' idx.val = some node := by
   unfold Kernel.verified_level_store.intern at h
   obtain ⟨len, hlen, h⟩ := bind_eq_ok h
-  have hlen' := arena_len_of_bounded (sorry /-BOUND-/) hlen
+  have hlen' := arena_len_of_bounded hw.mem.bounded hlen
   obtain ⟨bf, hbf, h⟩ := bind_eq_ok h
   cases bf with
   | false => simp at h

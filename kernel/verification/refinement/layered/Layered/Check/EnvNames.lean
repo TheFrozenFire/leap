@@ -167,7 +167,7 @@ private theorem names_push_keep {ev ev' : env.Environment} {i : Usize} {x : allo
     (hi : verified_arena.Arena.len ev.names = Result.ok i) (hroom : i.val < Usize.max)
     (ha2 : verified_arena.Arena.push ev.names x = Result.ok a2)
     (hn : ev'.names = a2) : NamesKeep ev ev' := fun hw => by
-  have hb : arenaLen ev.names < Usize.max := (arena_len_of_bounded (sorry /-BOUND-/) hi) ▸ hroom
+  have hb : arenaLen ev.names < Usize.max := (arena_len_of_bounded hw.bounded hi) ▸ hroom
   obtain ⟨hw', hx, -⟩ := arena_push_wf hw hb ha2
   rw [hn]
   exact ⟨hw', hx⟩

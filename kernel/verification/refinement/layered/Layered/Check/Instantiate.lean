@@ -1123,7 +1123,7 @@ theorem identity_loop_cells (params args : Slice U32) :
     cases Option.some.inj hget2
     simp only [hi2, lift, bind_ok] at h
     obtain ⟨i4, hi4, h⟩ := bind_eq_ok h
-    have hlen := arena_len_of_bounded (sorry /-BOUND-/) hi4
+    have hlen := arena_len_of_bounded hw.bounded hi4
     obtain ⟨sm, hsm, h⟩ := bind_eq_ok h
     have hsm' : ∃ i7 : Usize, sm = .inr (source, i7) ∧ i7.val = i.val + 1 := by
       split at hsm
