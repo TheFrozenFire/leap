@@ -1048,7 +1048,41 @@ theorem staticWorld_extends_of_priv_ext {t₀ t₁ : term.Terms}
     (hok0 : StoreOK t₀.u.levels t₀.scope) (hlw0 : LevelArenaWF t₀.u.levels)
     (hE0 : EnvOK t₀ ev ctx rows) :
     WorldExtends (staticWorld t₀ ev ctx kn) (staticWorld t₁ ev ctx kn) := by
-  sorry
+  have hxN : TermArenasExtend t₀.scope t₁.scope := hExt.2.2.2.2.2.1
+  have hxL : ArenaExtends t₀.u.levels t₁.u.levels := hExt.2.2.2.2.2.2.1
+  have hAuth : ∀ n, (staticWorld t₀ ev ctx kn).authorized n ↔ (staticWorld t₁ ev ctx kn).authorized n := by
+    intro n
+    unfold staticWorld; dsimp only
+    exact ⟨fun ⟨a, b⟩ => ⟨a, (nativeAuthorizedFrame t₀ t₁ ev ctx rows n hok0 hlw0 hE0 hxN hxL).mpr b⟩,
+           fun ⟨a, b⟩ => ⟨a, (nativeAuthorizedFrame t₀ t₁ ev ctx rows n hok0 hlw0 hE0 hxN hxL).mp b⟩⟩
+  have hNat : ∀ n op, (staticWorld t₀ ev ctx kn).natOp n = some op → (staticWorld t₁ ev ctx kn).natOp n = some op := by
+    intro n op h
+    have e : (staticWorld t₁ ev ctx kn).natOp n = (staticWorld t₀ ev ctx kn).natOp n := rfl
+    rw [e]; exact h
+  refine ⟨?node, ?src, ?level, fun _ _ h => h, rfl, hNat, fun n h => (hAuth n).mp h⟩
+  case node =>
+    intro e n h
+    unfold staticWorld at h ⊢
+    dsimp only at h ⊢
+    exact hxN.cells e.val n h
+  case src =>
+    intro l u h
+    unfold staticWorld at h ⊢
+    dsimp only at h ⊢
+    exact hxL l.val u h
+  case level =>
+    intro l u h
+    unfold staticWorld at h ⊢
+    dsimp only at h ⊢
+    by_cases hex0 : ∃ u', LvlEval (arenaCell t₀.u.levels) l u'
+    · rw [dif_pos hex0] at h
+      have hu0 : LvlEval (arenaCell t₀.u.levels) l u := by
+        rw [Option.some.injEq] at h; rw [← h]; exact hex0.choose_spec
+      have hex1 : ∃ u', LvlEval (arenaCell t₁.u.levels) l u' := ⟨u, hu0.mono hxL⟩
+      rw [dif_pos hex1]
+      congr 1
+      exact LvlEval.functional hex1.choose_spec (hu0.mono hxL)
+    · rw [dif_neg hex0] at h; exact absurd h (by simp)
 
 mutual
 def InBaseVal (N : Nat) : CVal → Prop
