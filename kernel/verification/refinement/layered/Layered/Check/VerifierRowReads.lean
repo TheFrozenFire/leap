@@ -28,7 +28,42 @@ theorem fix_functional_row {t : term.Terms} {ev : env.Environment} {rows : U32 �
       term.Terms.spine t body = Result.ok (head, args) ∧
       small_args.Arguments.Insts.CoreOpsDerefDerefSliceU32.deref args = Result.ok sl ∧
       sl.val.length = 4 ∧ sl.val[3]? = some f := by
-  sorry
+  unfold native.fix_functional at call
+  simp only [env.Environment.impl.decls, bind_ok] at call
+  obtain ⟨entry, found, call⟩ := bind_eq_ok call
+  have row : rows unary = entry := Result.ok_injective ((table.map unary).symm.trans found)
+  cases entry with
+  | none => cases Result.ok_injective call
+  | some d =>
+    simp only [lift, bind_ok, alloc.sync.Arc.deref] at call
+    cases kind : d.kind <;> simp only [kind] at call <;> try exact nomatch Result.ok_injective call
+    rename_i v hints
+    obtain ⟨route, routed, call⟩ := bind_eq_ok call
+    have routed' : (∃ dp body, route = Sum.inl (dp, body) ∧
+          ((over = false ∧ dp = none ∧ body = v) ∨
+           (over = true ∧ ∃ dom, dp = some dom ∧ termCell t.scope v.val = some (.Lam dom body)))) ∨
+        route = Sum.inr none := by
+      cases over with
+      | false =>
+        cases Result.ok_injective routed
+        exact .inl ⟨none, v, rfl, .inl ⟨rfl, rfl, rfl⟩⟩
+      | true =>
+        simp only [↓reduceIte, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at routed
+        obtain ⟨node, read, routed⟩ := bind_eq_ok routed
+        cases node <;> dsimp only at routed <;> cases Result.ok_injective routed <;> try exact .inr rfl
+        exact .inl ⟨_, _, rfl, .inr ⟨rfl, _, rfl, by simpa using view_node_spec read⟩⟩
+    rcases routed' with ⟨dp, body, rfl, arm⟩ | rfl
+    · obtain ⟨⟨head, args⟩, spine, call⟩ := bind_eq_ok call
+      obtain ⟨sl, sliced, call⟩ := bind_eq_ok call
+      simp only [sliced, bind_ok] at call
+      split at call <;> try (solve | cases Result.ok_injective call)
+      rename_i four
+      obtain ⟨x, idx, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+      have size : sl.val.length = 4 := by simpa using four
+      exact ⟨d, v, hints, body, head, args, sl, row, kind, arm, spine, sliced, size,
+        Leap.Refinement.Levels.slice_index_val idx⟩
+    · cases Result.ok_injective call
 
 private theorem fourth_spine_argument {t : term.Terms} {body f head : U32}
     {args : small_args.Arguments} {sl : Slice U32} {raw : RawTerm}
@@ -38,7 +73,22 @@ private theorem fourth_spine_argument {t : term.Terms} {body f head : U32}
     (sliced : small_args.Arguments.Insts.CoreOpsDerefDerefSliceU32.deref args = Result.ok sl)
     (four : sl.val.length = 4) (last : sl.val[3]? = some f) :
     ∃ left right, raw = .app left right ∧ RawTermDenotes (termCell t.scope) f right := by
-  sorry
+  obtain ⟨okArgs, headRead, all⟩ := terms_spine_spec value spine
+  clear headRead
+  rw [← args_deref okArgs sliced] at all
+  have length := all.length_eq
+  rw [four] at length
+  cases raw <;> simp only [RawTerm.spine, List.length_append, List.length_cons, List.length_nil] at length
+  all_goals try omega
+  rename_i fn arg
+  refine ⟨fn, arg, rfl, ?_⟩
+  have offset : (RawTerm.spine fn).2.length = 3 := by omega
+  obtain ⟨hi, atIdx⟩ := List.getElem?_eq_some_iff.mp last
+  have rhsLen : 3 < ((RawTerm.spine fn).2 ++ [arg]).length := by simp [offset]
+  have atArg := (List.forall₂_iff_get.mp all).2 3 hi rhsLen
+  change RawTermDenotes _ sl.val[3] ((RawTerm.spine fn).2 ++ [arg])[3] at atArg
+  rw [atIdx] at atArg
+  simpa [List.getElem_append_right, offset] using atArg
 
 /-- At the boolean-function parameter, the fourth argument is read under the row's lambda.
 The bitwise verifier wraps that domain and argument together before applying them. -/
