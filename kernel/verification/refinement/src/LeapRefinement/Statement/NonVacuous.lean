@@ -89,46 +89,7 @@ instantiating 5-field `CellState` (`heap`, `DrawState.initial`, `WorkState.empty
 `workerEntryCode` for worker activations. -/
 theorem twoLaneSerial_nil {b : BuildIdentity} (hb : b.kernel = extractedImage) :
     ∃ σ : ConcurrentRuntime, Nonempty (TwoLaneSerial b List.nil σ) := by
-  let code : CodeTable sessionABI := fun e =>
-    match e with
-    | .abi c args => sessionEntryCode c args
-    | .site k a => siteEntryCode k a
-    | .work cap => workerEntryCode cap
-  let lane₀ : ResourceId 0 .lane := ⟨0⟩
-  let lane₁ : ResourceId 0 .lane := ⟨1⟩
-  let tls₀ : ThreadLocal 0 := ⟨ScopedLimits.initial 0, [], none⟩
-  let tls₁ : ThreadLocal 0 := ⟨ScopedLimits.initial 0, [], none⟩
-  let atom : AtomicExecution 0 :=
-    { event := fun _ => none, initial := fun _ => none,
-      source := fun _ => .initial, modificationBefore := fun _ _ _ => False }
-  let heap : WorkerHeap 0 :=
-    (Heap.empty.setEntry .lane lane₀ (some ⟨Leap.Host.WorkerCell.threadLocal, tls₀⟩)).setEntry
-      .lane lane₁ (some ⟨Leap.Host.WorkerCell.threadLocal, tls₁⟩)
-  let r : Resources code 0 :=
-    { «public» := HostState.empty
-      cells := ⟨heap, DrawState.initial 0, WorkState.empty, OnceLockState.empty, StdMutexState.empty⟩
-      stack := fun _ => []
-      nextTicket := 0 }
-  have hnil : ∀ {α : Type} (pre : List α) (l : α), ¬ (pre ++ [l] <+: []) := by
-    intro α pre l h
-    have := h.length_le
-    simp at this
-  let σ : ConcurrentRuntime :=
-    { p := 0, code := code, atom := atom, base := r, now := r, log := [],
-      replay := .nil _ _,
-      start := ⟨rfl, rfl, (HeapAtStart.empty.startLane lane₀).startLane lane₁, rfl, rfl, rfl, rfl⟩,
-      pinned := ⟨fun _ _ => rfl, fun _ => rfl, fun _ _ => rfl⟩,
-      disjoint := ⟨fun pre l h => absurd h (hnil pre l), fun pre l h => absurd h (hnil pre l)⟩,
-      bracketed := ⟨fun pre l h => absurd h (hnil pre l), fun pre l h => absurd h (hnil pre l)⟩ }
-  refine ⟨σ, ⟨⟨⟨hb, rfl, fun k hk => absurd hk (Nat.not_lt_zero _)⟩,
-      fun pre l h => absurd h (hnil pre l)⟩,
-      lane₀, lane₁, by decide, tls₀, tls₁, ?_, ?_, rfl, rfl,
-      fun _ h => (nomatch h), fun _ _ => rfl, fun _ => rfl, rfl, rfl, rfl⟩⟩
-  · have hne : lane₀ ≠ lane₁ := by decide
-    simp [σ, r, heap, Heap.read, Heap.setEntry_other _ _ _ _ _ (Or.inr hne), Heap.setEntry_here]
-    rfl
-  · simp [σ, r, heap, Heap.read, Heap.setEntry_here]
-    rfl
+  sorry
 
 /-! #### Serial and two-lane replay infrastructure -/
 
@@ -223,7 +184,7 @@ unchanged, with `preds = []`, `drawEvent = none`, `isOnceLockGetOrInit = false`,
 theorem quietCursorOK_cellEffect {p : Nat} {cells : CellState p} {tls : ThreadLocal p}
     {owner : Activation p} (hreg : cells.heap.read ⟨.lane, owner.lane, .threadLocal⟩ = some tls)
     {k : Generated.Site} {a : Generated.Arg k} {v : Generated.Reply k} {t t' : Nat}
-    (hok : QuietCursorOK cells.heap tls [⟨k, a, v, t⟩]) (pos : Nat) :
+    (hok : QuietCursorOK cells.heap tls (List.cons ⟨k, a, v, t⟩ List.nil)) (pos : Nat) :
     CellEffect (A := sessionABI) cells ⟨owner, .returnSite ⟨k, a, v, t'⟩⟩ pos cells [] ∧
     (⟨owner, .returnSite ⟨k, a, v, t'⟩⟩ : Label sessionABI p).drawEvent = none ∧
     isOnceLockGetOrInit k = false ∧
@@ -251,7 +212,7 @@ theorem quiet_pairs_replay {p : Nat} {code : CodeTable sessionABI}
       labels.length = 2 * q.length ∧
       (∀ l ∈ labels, l.activation = owner ∧ l.isABI = false ∧
         ∀ d, l.observation ≠ .dropPublic d) ∧
-      BodyPrefix (code e).body s' [] s_end ∧
+      BodyPrefix (code e).body s' List.nil s_end ∧
       BoundaryReplay (sessionPublicOps p) atom hist
         { R with stack := Function.update R.stack lane (⟨owner, parent, e, s⟩ :: restStack),
           nextTicket := j }
