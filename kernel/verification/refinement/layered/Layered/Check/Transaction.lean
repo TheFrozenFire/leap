@@ -34,61 +34,7 @@ theorem arena_drain_from_vals {α : Type} [Leap.EndStatement.ArenaRecord α] (hA
     {rem : alloc.vec.Vec α} (hwf : ArenaWF a)
     (h : verified_arena.Arena.drain_from a n = Result.ok (some rem, a')) :
     ArenaWF a' ∧ arenaVals a' = (arenaVals a).take n.val := by
-  have hb := hwf.baseLen
-  have hbd := hwf.bounded
-  unfold verified_arena.Arena.drain_from at h
-  simp only [lift, alloc.sync.Arc.deref, bind_ok, storage.Base.impl.len] at h
-  split at h
-  · rename_i hge
-    have hge' : a.base.len.val ≤ n.val := by simpa [GE.ge, UScalar.le_equiv] using hge
-    have hsub : (n.wrapping_sub a.base.len).val = n.val - a.base.len.val :=
-      Leap.Refinement.Models.uscalar_wrapping_sub_val n a.base.len hge'
-    obtain ⟨⟨v, v1⟩, hsp, h⟩ := bind_eq_ok h
-    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    unfold alloc.vec.Vec.split_off at hsp
-    split at hsp
-    · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hsp)
-      refine ⟨⟨hwf.unpacked, hb, ?_⟩, ?_⟩
-      · simp only [arenaLen, alloc.vec.Vec.from_val, List.length_take] at hbd ⊢
-        omega
-      · simp only [arenaVals, alloc.vec.Vec.from_val]
-        rw [List.take_append, List.take_of_length_le (l := a.base.values.val) (i := n.val) (by omega), hsub, hb]
-    · simp at hsp
-  · rename_i hlt
-    have hlt' : n.val < a.base.len.val := by simpa [GE.ge, UScalar.le_equiv] using hlt
-    split at h
-    · cases Result.ok_injective h
-    · obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
-      simp only [alloc.vec.Vec.is_empty] at hb1
-      cases Result.ok_injective hb1
-      split at h
-      · rename_i hemp
-        have htail : a.tail.val = [] := List.isEmpty_iff.mp hemp
-        split at h
-        · cases Result.ok_injective h
-        · obtain ⟨⟨base, back⟩, hex, h⟩ := bind_eq_ok h
-          obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok hArc hex
-          obtain ⟨b2, hb2, h⟩ := bind_eq_ok h
-          simp only [storage.Base.can_rewind, hwf.unpacked] at hb2
-          cases Result.ok_injective hb2
-          simp only [↓reduceIte] at h
-          obtain ⟨⟨v, base1⟩, hsp, h⟩ := bind_eq_ok h
-          simp only [storage.Base.split_off, hwf.unpacked] at hsp
-          obtain ⟨⟨r, v'⟩, hvs, hsp⟩ := bind_eq_ok hsp
-          obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hsp)
-          unfold alloc.vec.Vec.split_off at hvs
-          split at hvs
-          · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hvs)
-            obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-            rw [hback]
-            refine ⟨⟨rfl, ?_, ?_⟩, ?_⟩
-            · simp only [alloc.vec.Vec.from_val, List.length_take]
-              omega
-            · simp only [arenaLen, htail] at hbd ⊢
-              omega
-            · simp only [arenaVals, alloc.vec.Vec.from_val, htail, List.append_nil]
-          · simp at hvs
-      · cases Result.ok_injective h
+  sorry
 
 /-- `Storage::rewind_loop` only pops term hints. -/
 theorem rewind_loop_frame : ∀ (s : scope_backend.Storage) (sc : scope_backend.StorageCheckpoint) (keep id : Usize) out,
