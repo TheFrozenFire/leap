@@ -288,7 +288,7 @@ struct ToLcnfRunner<'a> {
     is_prop_cache: FxHashMap<(Ctx, Expr), bool>,
     type_cache: FxHashMap<Expr, Expr>,
     is_type_former_cache: FxHashMap<Expr, bool>,
-    cases_info_cache: FxHashMap<NativeName, Option<CasesInfo>>,
+    cases_info_cache: FxHashMap<NativeName, (CasesInfo, u64)>,
     /// Maps native FVar ID (`u32`) to its LCNF type (`Expr`), for `LetValue.inferType` / `isPredicateType` / `Code.inferType`.
     fvar_lcnf_types: FxHashMap<u32, Expr>,
     /// Maps Lean `FVarId` (via `NameKey`) to native `u32` FVar ID for locally created LCNF decls.
@@ -1730,11 +1730,14 @@ impl<'a> ToLcnfRunner<'a> {
         if (flags & FLAG_CASES_ON_LIKE) == 0 {
             return Ok(None);
         }
-        if let Some(cached) = self.cases_info_cache.get(&decl_name) {
-            return Ok(cached.clone());
+        if let Some((cached, binders)) = self.cases_info_cache.get(&decl_name) {
+            // getCasesInfo? opens both the eliminator's telescope and each alternative's on every lookup.
+            self.overlay.advance_fvar_ids(*binders);
+            return Ok(Some(cached.clone()));
         }
         let info_ty = rt.elab().m.find(decl_name).ok_or(ToLcnfErr::BailToLean)?.ty;
         let saved_lctx = rt.elab().m.lctx();
+        let mut binders = 0;
         let computed = (|| -> ToR<CasesInfo> {
             rt.elab().m.set_lctx(Ctx(0));
             let mut cur = info_ty;
@@ -1742,7 +1745,7 @@ impl<'a> ToLcnfRunner<'a> {
             let mut xs_tys: SmallVec<[Expr; 16]> = SmallVec::new();
             while let E::Pi(bn, bi, d, b) = rt.elab().m.st_ref().get(cur) {
                 let d_inst = if xs.is_empty() { d } else { rt.elab().m.st().instantiate_rev(d, &xs) };
-                let fv = rt.elab().m.push_local_raw(bn, d_inst, None, bi);
+                let fv = rt.elab().m.push_local(bn, d_inst, None, bi, false);
                 xs.push(fv);
                 xs_tys.push(d_inst);
                 cur = b;
@@ -1772,17 +1775,20 @@ impl<'a> ToLcnfRunner<'a> {
             let alts_start = discr_pos + if has_side_cond { 2 } else { 1 };
             let alts_end = xs.len();
             let mut alt_infos: SmallVec<[CasesAltInfo; 4]> = SmallVec::with_capacity(alts_end - alts_start);
+            binders += xs.len() as u64;
+            let alt_lctx = rt.elab().m.lctx();
             for idx in alts_start..alts_end {
                 let mut at = xs_tys[idx];
                 let mut nys = 0usize;
                 let mut ys: SmallVec<[Expr; 8]> = SmallVec::new();
                 while let E::Pi(bn, bi, d, b) = rt.elab().m.st_ref().get(at) {
                     let d_inst = if ys.is_empty() { d } else { rt.elab().m.st().instantiate_rev(d, &ys) };
-                    let fv = rt.elab().m.push_local_raw(bn, d_inst, None, bi);
+                    let fv = rt.elab().m.push_local(bn, d_inst, None, bi, false);
                     ys.push(fv);
                     nys += 1;
                     at = b;
                 }
+                binders += ys.len() as u64;
                 let mr = if ys.is_empty() { at } else { rt.elab().m.st().instantiate_rev(at, &ys) };
                 let E::App(_, motive_arg) = rt.elab().m.st_ref().get(mr) else {
                     return Err(ToLcnfErr::BailToLean);
@@ -1800,6 +1806,7 @@ impl<'a> ToLcnfRunner<'a> {
                     };
                     alt_infos.push(CasesAltInfo::Ctor { ctor_name, num_fields });
                 }
+                rt.elab().m.set_lctx(alt_lctx);
             }
             Ok(CasesInfo {
                 ind_name,
@@ -1813,7 +1820,8 @@ impl<'a> ToLcnfRunner<'a> {
         })();
         rt.elab().m.set_lctx(saved_lctx);
         let ci = computed?;
-        self.cases_info_cache.insert(decl_name, Some(ci.clone()));
+        self.overlay.advance_fvar_ids(binders);
+        self.cases_info_cache.insert(decl_name, (ci.clone(), binders));
         Ok(Some(ci))
     }
 
@@ -2426,19 +2434,25 @@ impl<'a> ToLcnfRunner<'a> {
         if ci.alt_infos.is_empty() {
             return Ok(self.mk_unreachable(rt, result_ty));
         }
-        let is_ind_pred = {
-            let saved = rt.elab().m.lctx();
-            rt.elab().m.set_lctx(Ctx(0));
-            let mut fresh = 0;
-            let lv = rt
-                .elab()
-                .m
-                .with_transparency(Transparency::Default, |m| type_former_level(m, ind_ty, &mut fresh));
-            self.overlay.advance_fvar_ids(fresh);
-            rt.elab().m.set_lctx(saved);
-            matches!(lv, Some(Some(l)) if is_zero_level(&rt.elab().m, l))
-        };
-        if is_ind_pred {
+        let saved_lctx = rt.elab().m.lctx();
+        rt.elab().m.set_lctx(Ctx(0));
+        let is_ind_pred = (|| -> ToR<bool> {
+            let mut ty = ind_ty;
+            loop {
+                let w = rt.elab().m.with_transparency(Transparency::Default, |m| m.whnf(ty))
+                    .map_err(|_| ToLcnfErr::BailToLean)?;
+                match rt.elab().m.st_ref().get(w) {
+                    E::Pi(n, bi, d, b) => {
+                        let x = self.open_meta_local(rt, n, d, None, bi);
+                        ty = rt.elab().m.st().instantiate1(b, x);
+                    }
+                    E::Sort(l) => return Ok(is_zero_level(&rt.elab().m, l)),
+                    _ => return Ok(false),
+                }
+            }
+        })();
+        rt.elab().m.set_lctx(saved_lctx);
+        if is_ind_pred? {
             if ci.alt_infos.len() != 1 || ind_ctors.is_empty() {
                 return Err(ToLcnfErr::BailToLean);
             }
@@ -2454,7 +2468,7 @@ impl<'a> ToLcnfRunner<'a> {
                 let mut param_tys: SmallVec<[Expr; 8]> = SmallVec::new();
                 while let E::Pi(bn, bi, d, b) = rt.elab().m.st_ref().get(cur) {
                     let d_inst = if params.is_empty() { d } else { rt.elab().m.st().instantiate_rev(d, &params) };
-                    let fv = rt.elab().m.push_local_raw(bn, d_inst, None, bi);
+                    let fv = self.open_meta_local(rt, bn, d_inst, None, bi);
                     params.push(fv);
                     param_tys.push(d_inst);
                     cur = b;
