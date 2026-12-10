@@ -2439,6 +2439,7 @@ def EngineConeClosed (s : parse.Input) (rows : U32 → Option env.Decl)
     (before : List Model.Entry) (d : Model.Decl)
     (sp blockHeads privHeads : List Model.Name) (en : nbe.Engine) : Prop :=
   en.env = s.env ∧
+  en.context.live = false ∧
   (∀ loc ∈ en.locals.val, ∀ tm, DenotesTerm { s with t := en.t } loc.1 tm →
     ∀ nm ∈ tm.mentions, ConeReachable before d sp blockHeads privHeads nm) ∧
   (∀ loc ∈ en.locals.val, ∀ val, loc.2 = some val → ∀ tm, DenotesTerm { s with t := en.t } val tm →
@@ -2567,14 +2568,17 @@ theorem expose_head_cone_reachable {before : List Model.Entry} {d : Model.Decl}
   · exact ht n hm
   · exact nested_container_cone_reachable hdisj hclosed (ht r.name hrt) hrmem rfl n hrn
 
-/-- §2.9 item 3a (`inductive.expose_head` kernel footprint): unfolding a safe definition head
-introduces only names from that definition row's `refs`. -/
-theorem expose_head_footprint {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+/-- §2.9 item 3a (`inductive.expose_head` kernel footprint): unfolding a safe non-partial
+definition head introduces only names from that definition row's `refs` (valid inside
+`check_ctors` and `with_saved_decls`, requiring no `Rep`). -/
+theorem expose_head_footprint {s : parse.Input} {k : Model.K}
     {rows : U32 → Option env.Decl} {ck ck' : check.Checker}
     {e e' : U32} {t t' : Model.Term}
-    (hrep : Rep s k g ctr) (hp : EnginePhysOK rows ck.en)
+    (hp : EnginePhysOK rows ck.en)
     (henv : ck.en.env = s.env)
-    (hrows : ∀ n raw, rows n = some raw → ∃ r ∈ Model.logical k.entries, DenotesRow s raw r)
+    (hrows : ∀ n raw val hints, rows n = some raw → raw.kind = .Definition val hints →
+      raw.unsafe_ = false → raw.«partial» = false →
+      ∃ r ∈ Model.logical k.entries, DenotesRow s raw r)
     (hden : DenotesTerm { s with t := ck.en.t } e t)
     (hcall : inductive.expose_head ck e = .ok (some e', ck'))
     (hden' : DenotesTerm { s with t := ck'.en.t } e' t') :
@@ -2764,6 +2768,8 @@ theorem inductive_dependencies_check_sound {s : parse.Input} {rows : U32 → Opt
         known.bool_false, known.string_of_list, known.list_nil, known.char_,
         known.list_cons, known.char_of_nat] : List (Option U32)),
       ∀ h, opt = some h → ∃ nm, DenotesName s h nm ∧ nm ∈ sp)
+    (hsp : ∀ n nm, DenotesName s n nm →
+      (∃ r, rows n = some r ∧ nm ∈ Model.spelledNames) → nm ∈ sp)
     (hblockMentions : (∀ ind ∈ inds.val, ∀ tm, DenotesTerm s ind.d.ty tm →
         ∀ nm ∈ tm.mentions, nm ∈ (Model.Decl.inductive b.params b.types).mentions) ∧
       (∀ c ∈ ctors.val, ∀ tm, DenotesTerm s c.d.ty tm →
@@ -2803,6 +2809,8 @@ theorem add_typed_refs_in_cone {reply : env.Environment → DeclMapReply}
     (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
     (hrun : checkBlockReply reply s inds ctors header .Generated = .ok (.Ok (), s'))
     (hrows : Model.RowsOf k.entries (.inductive b.params b.types) rs)
+    (hsp : ∀ nm, nm ∈ Model.spelledNames →
+      (∃ r ∈ Model.logical k.entries, r.name = nm) → nm ∈ sp)
     (hchecks : Model.Checks sp k.entries (.inductive b.params b.types) rs) :
     Model.RefsInCone sp k.entries (.inductive b.params b.types) rs := by
   sorry

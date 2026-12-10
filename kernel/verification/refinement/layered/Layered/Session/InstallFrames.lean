@@ -168,9 +168,9 @@ theorem fingerprint_of_coreStep {self self' : parse.Input} {e : U32}
     unfold InputUnpacked at h7 ⊢
     rw [he, ht]
     exact h7
-  obtain ⟨h1, h2, h3, h4, h5, h6, -, hvi, -⟩ := hc
-  exact ⟨by rw [he]; exact h1, by rw [he]; exact h2, by rw [he]; exact h3, by rw [ht]; exact h4,
-    by rw [ht]; exact h5, by rw [ht]; exact h6, hu, hvi.congr hv hr, hfp⟩
+  obtain ⟨h1, h2, h3, h3c, h4, h5, h6, -, hvi, -⟩ := hc
+  exact ⟨by rw [he]; exact h1, by rw [he]; exact h2, by rw [he]; exact h3, by rw [he]; exact h3c,
+    by rw [ht]; exact h4, by rw [ht]; exact h5, by rw [ht]; exact h6, hu, hvi.congr hv hr, hfp⟩
 
 /-- Refreshing the context writes only the context and the generation counter. -/
 theorem refresh_context_coreStep {inp out : parse.Input} {force : Bool}
