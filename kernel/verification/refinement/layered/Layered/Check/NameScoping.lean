@@ -233,7 +233,75 @@ theorem NamesFresh.engine {en en' : nbe.Engine} {S : U32 → Bool} {ctx : synthe
     (h : NamesFresh (engineWorld en) S) (hE : EnvOK en.t en.env ctx rows) (henv : en'.env = en.env)
     (hkn : en'.known = en.known) (hx : TermArenasExtend en.t.scope en'.t.scope) :
     NamesFresh (engineWorld en') S := by
-  sorry
+
+  have hv : nbe.View.decl (engineView en') = nbe.View.decl (engineView en) := by
+    funext n
+    simp only [nbe.View.decl, engineView, henv]
+  have hdeclE : (engineWorld en').decl = (engineWorld en).decl := by
+    simp only [engineWorld]
+    rw [hv]
+  have hdecl : (maskWorld (engineWorld en') S).decl = (maskWorld (engineWorld en) S).decl := by
+    simp only [maskWorld, hdeclE]
+  have hun : ∀ n d, (maskWorld (engineWorld en) S).decl n = some d → (engineWorld en).decl n = some d := by
+    intro n d hd
+    simp only [maskWorld] at hd
+    split at hd
+    · cases hd
+    · exact hd
+  have hk : (engineWorld en').known = (engineWorld en).known := by simp only [engineWorld, hkn]
+  have hxn : ∀ e n, (engineWorld en).node e = some n → (engineWorld en').node e = some n :=
+    fun e n hc => hx.cells _ _ hc
+  obtain ⟨hW, ⟨k1, k2, k3, k4, k5⟩, ⟨s1, s2, s3, s4, s5, s6, s7⟩⟩ := h
+  have hcl : ∀ e raw, RawTermDenotes (termCell en.t.scope) e raw →
+      CleanTerm (engineWorld en) S (fun _ => False) e → CleanTerm (engineWorld en') S (fun _ => False) e :=
+    fun e raw hr hc => hc.mono_nodes hxn (fun _ => rfl) hr hk
+  have hrty : ∀ n d, (maskWorld (engineWorld en) S).decl n = some d →
+      ∃ raw, RawTermDenotes (termCell en.t.scope) d.ty raw :=
+    fun n d hd => by
+      obtain ⟨d', hr, rfl⟩ := engineWorld_decl_some hE.table (hun n d hd)
+      obtain ⟨raw, hraw, -⟩ := hE.tyClosed n d' hr
+      exact ⟨raw, hraw⟩
+  refine ⟨⟨rfl, rfl, rfl, rfl, rfl, fun _ _ => Iff.rfl, fun n hn => by simp [maskWorld, hn], fun n hn => by simp [maskWorld, hn],
+      fun n d m hd he => ?_, fun n d hd => ?_, fun n d val hints hd hs hk' => ?_,
+      fun n d np ni nm nmin rules k ind r hd hk' hm => ?_⟩, ?_, ?_⟩
+  · rw [hdecl] at hd
+    refine hW.row_closed n d m hd ?_
+    cases he with
+    | ty hd' hc =>
+      rw [hdecl] at hd'
+      obtain ⟨raw, hr⟩ := hrty _ _ hd'
+      exact .ty hd' (cTermNames_back hxn (fun _ => rfl) hc hr)
+    | defVal hd' hs hk'' hc =>
+      rw [hdecl] at hd'
+      obtain ⟨d', hr, rfl⟩ := engineWorld_decl_some hE.table (hun _ _ hd')
+      obtain ⟨raw, hraw, -⟩ := hE.valueClosed _ d' _ _ hr hk''
+      exact .defVal hd' hs hk'' (cTermNames_back hxn (fun _ => rfl) hc hraw)
+    | recRuleCtor hd' hk'' hm => rw [hdecl] at hd'; exact .recRuleCtor hd' hk'' hm
+    | recRuleRhs hd' hk'' hm hc =>
+      rw [hdecl] at hd'
+      obtain ⟨d', hr, rfl⟩ := engineWorld_decl_some hE.table (hun _ _ hd')
+      obtain ⟨raw, hraw, -⟩ := hE.rhsClosed _ d' _ _ _ _ _ _ _ _ hr hk'' hm
+      exact .recRuleRhs hd' hk'' hm (cTermNames_back hxn (fun _ => rfl) hc hraw)
+    | ctorInduct hd' hk'' => rw [hdecl] at hd'; exact .ctorInduct hd' hk''
+    | recInduct hd' hk'' => rw [hdecl] at hd'; exact .recInduct hd' hk''
+    | indCtor hd' hk'' hc => rw [hdecl] at hd'; exact .indCtor hd' hk'' hc
+    | indAll hd' hk'' hc => rw [hdecl] at hd'; exact .indAll hd' hk'' hc
+  · rw [hdecl] at hd
+    obtain ⟨raw, hr⟩ := hrty _ _ hd
+    exact hcl _ raw hr (hW.decl_ty_clean n d hd)
+  · rw [hdecl] at hd
+    have hc := hW.decl_def_clean n d val hints hd hs hk'
+    obtain ⟨d', hr, rfl⟩ := engineWorld_decl_some hE.table (hun _ _ hd)
+    obtain ⟨raw, hraw, -⟩ := hE.valueClosed _ d' _ _ hr hk'
+    exact hcl _ raw hraw hc
+  · rw [hdecl] at hd
+    have hc := hW.decl_rec_clean n d np ni nm nmin rules k ind r hd hk' hm
+    obtain ⟨d', hr, rfl⟩ := engineWorld_decl_some hE.table (hun _ _ hd)
+    obtain ⟨raw, hraw, -⟩ := hE.rhsClosed _ d' _ _ _ _ _ _ _ _ hr hk' hm
+    exact hcl _ raw hraw hc
+  · unfold KnownClean; rw [hk]; exact ⟨k1, k2, k3, k4, k5⟩
+  · unfold StringKnownClean; rw [hk]; exact ⟨s1, s2, s3, s4, s5, s6, s7⟩
+
 
 /-- A physical row edge survives a world with more rows and nodes. -/
 theorem _root_.Layered.Nbe.CRowEdge.transfer {W W' : World} {n m : U32} (hdecl : ∀ d, W.decl n = some d → W'.decl n = some d)

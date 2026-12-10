@@ -805,7 +805,7 @@ private theorem interner_insert_backing {K V : Type} {hH : core.hash.Hash K} {hE
 
 /-- Interning a level keeps the level arena's leases and base, and the interner's leases and
 whether its base is mapped. -/
-private theorem level_intern_backing {a a' : verified_arena.Arena level_ast.Univ}
+theorem level_intern_backing {a a' : verified_arena.Arena level_ast.Univ}
     {m m' : verified_interner.Interner level_ast.Univ U32} {n : level_ast.Univ} {o : Option U32}
     (h : verified_level_store.intern a m n = Result.ok (o, a', m')) :
     a'.leases = a.leases ∧ a'.base = a.base ∧ m'.leases = m.leases ∧
