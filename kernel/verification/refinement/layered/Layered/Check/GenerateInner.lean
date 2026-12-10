@@ -205,7 +205,41 @@ theorem check_formers_and_domains_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker}
               ∀ ty val, out.2.1.en.locals.val[xi.val]? = some (ty, val) → val = none) ∧
             ∀ k (hk : k < xs.length), BinderPolarity (engineWorld out.2.1.en) G'.locals Δ out.2.1.en out.2.1.gadgets
               (decide (s = 0)) np.val k (xs[k]'hk) := by
-  sorry
+
+  intro res ils hout
+  unfold inductive.check_formers_and_domains at h
+  obtain ⟨⟨r, ck1, params1⟩, htf, h⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases r with
+  | Err _ => cases Result.ok_injective h; cases hout
+  | Ok v =>
+    simp only at h
+    obtain ⟨⟨r1, ck2⟩, hpd, h⟩ := bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    cases r1 with
+    | Err _ => cases Result.ok_injective h; cases hout
+    | Ok _ =>
+      cases Result.ok_injective h
+      obtain ⟨G1, ul, hq1, hres, hall, ⟨pqs, hrun, hTP, hlitP, hvfP⟩, hgI1, hmono1, hlen, hils, hallC⟩ :=
+        check_type_formers_ok nativeAuthorizedFrame hinv ho htys hcls hparams hgI htf res ils hout
+      have hq01 := hq1
+      obtain ⟨hg2, G2, hq2⟩ := check_ctor_param_domains_ok hpd hq1.inv hq1.outer
+        (fun c hc => lt_of_lt_of_le (hctys c hc)
+          (arenaLen_le_of_extends ho.store.terms.store.packed hq1.outer.store.terms.store.packed hq1.xN.packed))
+        (by simpa [alloc.vec.Vec.deref] using hrun.1)
+      refine ⟨G2, ul, hq1.trans hq2, LvlEval.mono hq2.xL hres, fun ind hind => (hall ind hind).mono hq2.wx
+        hq2.ghost.locals hq2.xN hq2.xL hq2.locals (List.prefix_refl _) (fun g0 h0 => hg2.trans h0),
+        ⟨pqs, hrun.grow hq2.xN hq2.locals, hTP, hlitP, fun hne => (hvfP hne).grow hq2.locals fun q hq => by
+          obtain ⟨v, hv⟩ := forall₂_mem_right hrun.1 hq
+          exact hv.lt_len⟩, by rw [hg2]; exact hgI1.mono hq2.xN hq2.xL,
+        fun g0 h0 => hg2.trans (hmono1 g0 h0), hlen, hils, fun S hfr hN s hs => ?_⟩
+      obtain ⟨xs, hl, hc, hvf, hpol⟩ := hallC S hfr hN s hs
+      exact ⟨xs, hl, hc.mono hq2.wx hq2.ghost.locals hq2.xN hq2.xL hq2.locals (List.prefix_refl _)
+        (fun g0 h0 => hg2.trans h0) hq1.outer.store, binders_valueFree_grow hvf hc.binder_cells hq2.xN hq2.locals,
+        fun k hk => (hpol k hk).mono hq2.wx hq2.ghost.locals hq2.xN hq2.locals (fun g0 h0 => hg2.trans h0)⟩
+
+#print axioms check_formers_and_domains_ok
+
 
 #print axioms check_formers_and_domains_ok
 
