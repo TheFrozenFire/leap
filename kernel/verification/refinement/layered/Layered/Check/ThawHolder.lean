@@ -31,7 +31,28 @@ theorem freeze_tables_bases {ev ev' : env.Environment}
     (h : env.Environment.freeze_tables ev = Result.ok (some (names, keys, nm, ni, decls), ev')) :
     (∃ a, verified_arena.Arena.seal_shared ev.names = Result.ok (some names, a)) ∧
       ∃ a, verified_arena.Arena.seal_shared ev.name_keys = Result.ok (some keys, a) := by
-  sorry
+  unfold env.Environment.freeze_tables at h
+  try dsimp only at h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h0⟩ := bind_eq_ok h
+  split at h0
+  · simp at h0
+  obtain ⟨_, -, h1⟩ := bind_eq_ok h0
+  split at h1
+  · simp at h1
+  obtain ⟨⟨o, a⟩, ho, h2⟩ := bind_eq_ok h1
+  try simp only [uncurry_apply_pair] at h2
+  split at h2
+  · obtain ⟨⟨o1, a1⟩, ho1, h3⟩ := bind_eq_ok h2
+    try simp only [uncurry_apply_pair] at h3
+    split at h3
+    · iterate 5 obtain ⟨_, -, h3⟩ := bind_eq_ok h3
+      have h9 := Result.ok_injective h3
+      simp only [Prod.mk.injEq, Option.some.injEq] at h9
+      obtain ⟨⟨rfl, rfl, -⟩, -⟩ := h9
+      exact ⟨⟨a, ho⟩, a1, ho1⟩
+    · simp at h3
+  · simp at h2
 
 /-- `Frozen::renew_pages` renews each table's base. -/
 theorem frozen_renew_bases {x y : snapshot.thaw.Frozen} (h : snapshot.thaw.Frozen.renew_pages x = Result.ok y) :
@@ -39,7 +60,14 @@ theorem frozen_renew_bases {x y : snapshot.thaw.Frozen} (h : snapshot.thaw.Froze
       storage.Base.renew_pages x.levels = Result.ok y.levels ∧
       storage.Base.renew_pages x.names = Result.ok y.names ∧
       storage.Base.renew_pages x.name_keys = Result.ok y.name_keys ∧ y.verdicts = x.verdicts := by
-  sorry
+  unfold snapshot.thaw.Frozen.renew_pages at h
+  obtain ⟨fs, hfs, h⟩ := bind_eq_ok h
+  obtain ⟨b, hb, h⟩ := bind_eq_ok h
+  obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
+  obtain ⟨b2, hb2, h⟩ := bind_eq_ok h
+  iterate 4 obtain ⟨_, -, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact ⟨hfs, hb, hb1, hb2, rfl⟩
 
 /-- A refused branch of a freeze returns no frozen product. -/
 macro "refused_freeze" h:ident : tactic =>
@@ -65,7 +93,79 @@ theorem freeze_within_parts {input : parse.Input} {budget : Usize}
       (∃ a, verified_arena.Arena.seal_shared input.env.names = Result.ok (some fr0.names, a)) ∧
       (∃ a, verified_arena.Arena.seal_shared input.env.name_keys = Result.ok (some fr0.name_keys, a)) ∧
       fr0.verdicts = (known, verdicts1) := by
-  sorry
+  unfold snapshot.thaw.freeze_within at h
+  obtain ⟨r, -, h0⟩ := bind_eq_ok h
+  split at h0
+  swap
+  · simp at h0
+  obtain ⟨_, -, h1⟩ := bind_eq_ok h0
+  split at h1
+  · refused_freeze h1
+  obtain ⟨_, -, h2⟩ := bind_eq_ok h1
+  split at h2
+  · refused_freeze h2
+  obtain ⟨_, -, h3⟩ := bind_eq_ok h2
+  split at h3
+  · refused_freeze h3
+  obtain ⟨_, -, h4⟩ := bind_eq_ok h3
+  split at h4
+  · refused_freeze h4
+  obtain ⟨_, -, h5⟩ := bind_eq_ok h4
+  split at h5
+  · refused_freeze h5
+  obtain ⟨context, hctx, h7⟩ := bind_eq_ok h5
+  obtain ⟨c0, hc0, h8⟩ := bind_eq_ok h7
+  simp only [lift, alloc.sync.Arc.deref] at hc0
+  cases Result.ok_injective hc0
+  obtain ⟨known, hknown, h9⟩ := bind_eq_ok h8
+  obtain ⟨verdicts, hpool, h10⟩ := bind_eq_ok h9
+  obtain ⟨operations, -, h11⟩ := bind_eq_ok h10
+  obtain ⟨c1, hc1, h12⟩ := bind_eq_ok h11
+  simp only [lift, alloc.sync.Arc.deref] at hc1
+  cases Result.ok_injective hc1
+  try dsimp only at h12
+  obtain ⟨⟨t, verdicts1⟩, hrec, h13⟩ := bind_eq_ok h12
+  try simp only [uncurry_apply_pair] at h13
+  obtain ⟨⟨o, s1⟩, hno, h14⟩ := bind_eq_ok h13
+  try simp only [uncurry_apply_pair] at h14
+  split at h14
+  · refused_freeze h14
+  obtain ⟨⟨o1, a⟩, hlv, h15⟩ := bind_eq_ok h14
+  try simp only [uncurry_apply_pair] at h15
+  split at h15
+  · refused_freeze h15
+  obtain ⟨⟨o2, i⟩, -, h16⟩ := bind_eq_ok h15
+  try simp only [uncurry_apply_pair] at h16
+  split at h16
+  · refused_freeze h16
+  obtain ⟨⟨o3, e⟩, hft, h17⟩ := bind_eq_ok h16
+  try simp only [uncurry_apply_pair] at h17
+  split at h17
+  · refused_freeze h17
+  rename_i t1
+  obtain ⟨names, keys, nm, ni, decls⟩ := t1
+  obtain ⟨⟨an, hn⟩, ak, hk⟩ := freeze_tables_bases hft
+  try simp only [uncurry_apply_pair] at h17
+  obtain ⟨⟨views, input2⟩, -, h18⟩ := bind_eq_ok h17
+  try simp only [uncurry_apply_pair] at h18
+  obtain ⟨_, -, h19⟩ := bind_eq_ok h18
+  obtain ⟨_, -, h20⟩ := bind_eq_ok h19
+  split at h20
+  · obtain ⟨frozen, hren, h21⟩ := bind_eq_ok h20
+    obtain ⟨a3, ha3, h22⟩ := bind_eq_ok h21
+    have h23 := Result.ok_injective h22
+    simp only [core.result.Result.Ok.injEq] at h23
+    subst h23
+    cases Result.ok_injective ha3
+    exact ⟨context, known, verdicts, _, t, verdicts1, _, .inr hren, hctx, hknown, hpool, hrec,
+      ⟨s1, hno⟩, ⟨a, hlv⟩, ⟨an, hn⟩, ⟨ak, hk⟩, rfl⟩
+  · obtain ⟨a3, ha3, h21⟩ := bind_eq_ok h20
+    have h22 := Result.ok_injective h21
+    simp only [core.result.Result.Ok.injEq] at h22
+    subst h22
+    cases Result.ok_injective ha3
+    exact ⟨context, known, verdicts, _, t, verdicts1, _, .inl rfl, hctx, hknown, hpool, hrec,
+      ⟨s1, hno⟩, ⟨a, hlv⟩, ⟨an, hn⟩, ⟨ak, hk⟩, rfl⟩
 
 /-- A thaw rebuilds the input's term storage from the frozen one, shares the frozen bases of the level,
 name and name-key tables and builds the input's arenas over them, and installs the frozen verdicts. -/
@@ -78,7 +178,32 @@ theorem thaw_parts {fr : alloc.sync.Arc snapshot.thaw.Frozen}
     (∃ b, storage.Base.share fr.name_keys = Result.ok b ∧
       verified_arena.Arena.from_base b = Result.ok inp.env.name_keys) ∧
     inp.base_verdicts = fr.verdicts := by
-  sorry
+  unfold snapshot.thaw.thaw at h
+  simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  obtain ⟨b, hb, h⟩ := bind_eq_ok h
+  obtain ⟨a, ha, h⟩ := bind_eq_ok h
+  iterate 3 obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
+  obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
+  obtain ⟨b2, hb2, h⟩ := bind_eq_ok h
+  obtain ⟨a2, ha2, h⟩ := bind_eq_ok h
+  iterate 3 obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨e, he, h⟩ := bind_eq_ok h
+  obtain ⟨input1, hv, h⟩ := bind_eq_ok h
+  obtain ⟨p, hp, h⟩ := bind_eq_ok h
+  rw [(refresh_context_progress h).1]
+  unfold parse.Input.thaw_views at hv
+  obtain ⟨_, -, hv⟩ := bind_eq_ok hv
+  cases Result.ok_injective hv
+  unfold env.Environment.from_loaded at he
+  simp only [lift, alloc.sync.Arc.new, bind_ok] at he
+  obtain ⟨_, -, he⟩ := bind_eq_ok he
+  cases Result.ok_injective he
+  refine ⟨hs, ⟨b, hb, ha⟩, ⟨b1, hb1, ha1⟩, ⟨b2, hb2, ha2⟩, ?_⟩
+  simp only [BuiltinClone] at hp
+  exact (Result.ok_injective hp).symm
 
 theorem known_of_impl {c : synthetic.Context} {k : nbe.Known} (h : synthetic.Context.impl.known c = Result.ok k) :
     k = c.known := by
