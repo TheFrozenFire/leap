@@ -36,22 +36,6 @@ def siteReadsOnReturn : Generated.Site → Bool
   | .declaring_parse_Input_install | .pass_check_check_declaration_loop => true
   | _ => false
 
-/-- The code of every instruction-site leaf in a two-lane witness runtime: it finishes with `()`,
-after one read for the sites whose return consumes one. -/
-def witnessSiteCode (k : Generated.Site) (a : Generated.Arg k) :
-    EntryCode (A := sessionABI) (.site k a) :=
-  ⟨Unit, ⟨Bool, false, fun f =>
-      if f then .done () else if siteReadsOnReturn k then .read k a (fun _ => true) else .done ()⟩,
-    fun _ => ()⟩
-
-theorem witnessSiteCode_finished (k : Generated.Site) (a : Generated.Arg k)
-    (v : Generated.Reply k) (t : Nat) :
-    FinishedFrom (witnessSiteCode k a).body (.running (witnessSiteCode k a).body.entry)
-      (returnInputs ⟨k, a, v, t⟩) ((witnessSiteCode k a).pack v) := by
-  cases k <;> first
-    | exact ⟨false, .stop _, rfl⟩
-    | exact ⟨true, .enter rfl (.leave rfl (.stop _)), rfl⟩
-
 /-- A wildcard-free replayable cursor on a lane with registered `(h, tls)` that leaves all
 `CellState` tables unchanged (`t = s`), emits `preds = []`, is not a checkpoint draw, is not a
 `OnceLock::get_or_init`, and is not a caught-panic `.Err ()` return (matching `SiteEffect` in
@@ -77,7 +61,7 @@ def QuietCursorOK {p : Nat} (h : WorkerHeap p) (tls : ThreadLocal p)
 
 /-- A two-lane serial `ConcurrentRuntime` carries a caller lane `lane₀` and a distinct worker lane
 `lane₁` (both registered in `heap`), wires `code (.work cap) = workerEntryCode cap` and
-`code (.site k a) = witnessSiteCode k a`, keeps `OpenPublic σ.log = []`, `now.public = endState pref`,
+`code (.site k a) = siteEntryCode k a`, keeps `OpenPublic σ.log = []`, `now.public = endState pref`,
 every logged ticket below `now.nextTicket`, and both lanes idle. Because `atom` is not pinned to a
 single global lane beyond `σ.log.length`, appending either a quiet single-lane call or a two-lane
 dispatched-worker `flush` updates `atom` only at positions `≥ σ.log.length`. -/
@@ -93,7 +77,7 @@ structure TwoLaneSerial (b : BuildIdentity) (pref : RustPrefix) (σ : Concurrent
   openEmpty : OpenPublic σ.log = []
   pubEq : σ.now.public = endState pref
   ticketsBelow : ∀ l ∈ σ.log, l.activation.ticket.serial < σ.now.nextTicket
-  siteCode : ∀ k a, σ.code (.site k a) = witnessSiteCode k a
+  siteCode : ∀ k a, σ.code (.site k a) = siteEntryCode k a
   workCode : ∀ cap, σ.code (.work cap) = workerEntryCode cap
   lane₀Idle : σ.now.stack lane₀ = []
   lane₁Idle : σ.now.stack lane₁ = []
@@ -254,7 +238,7 @@ theorem quiet_pairs_replay {p : Nat} {code : CodeTable sessionABI}
     {atom : AtomicExecution p} {lane : ResourceId p .lane} {tls : ThreadLocal p}
     {owner : Activation p} (howner : owner.lane = lane)
     {e : Entry sessionABI} (hleaf : e.resourceLeaf = false)
-    (hsite : ∀ k a, code (.site k a) = witnessSiteCode k a)
+    (hsite : ∀ k a, code (.site k a) = siteEntryCode k a)
     {R : Resources code p}
     (hreg : R.cells.heap.read ⟨.lane, lane, .threadLocal⟩ = some tls)
     {parent : Option (Activation p)} {restStack : List (Saved code p)}
