@@ -231,8 +231,8 @@ theorem decls_lookup (w64 : System.Platform.numBits = 64) {all : Slice U8} {d : 
 
 /-- An image `from_mapped` returned over an observed backing is loaded with the reading's
 directory of that backing. -/
-theorem loaded_of_from_mapped (w64 : System.Platform.numBits = 64) {mapped : _root_.flat.Mapped}
-    {source : U64 × U64} {all : Slice U8} (hobs : _root_.flat.observe mapped = Result.ok (all, true))
+theorem loaded_of_from_mapped (w64 : System.Platform.numBits = 64) {mapped : _root_.flat.mapped.Mapped}
+    {source : U64 × U64} {all : Slice U8} (hobs : Kernel.flat.observe mapped = Result.ok (all, true))
     {fp : U64} (hfp : _root_.flat.fingerprint = Result.ok fp) {img : alloc.sync.Arc Kernel.flat.Image}
     (h : Kernel.flat.Image.from_mapped mapped source = Result.ok (.Ok img)) :
     ∃ d, loadDirectory (formatOf source fp) (bytesOf all) = .ok d ∧ Loaded all d img := by
@@ -246,8 +246,8 @@ theorem loaded_of_from_mapped (w64 : System.Platform.numBits = 64) {mapped : _ro
 
 /-- The catalogue of the input a load and thaw return: the loaded image's base with no local
 updates, under the page cache's premises for its declaration cache. -/
-theorem mapped_at_return (w64 : System.Platform.numBits = 64) {mapped : _root_.flat.Mapped}
-    {source : U64 × U64} {all : Slice U8} (hobs : _root_.flat.observe mapped = Result.ok (all, true))
+theorem mapped_at_return (w64 : System.Platform.numBits = 64) {mapped : _root_.flat.mapped.Mapped}
+    {source : U64 × U64} {all : Slice U8} (hobs : Kernel.flat.observe mapped = Result.ok (all, true))
     {fp : U64} (hfp : _root_.flat.fingerprint = Result.ok fp) {img : alloc.sync.Arc Kernel.flat.Image}
     (hload : Kernel.flat.Image.from_mapped mapped source = Result.ok (.Ok img))
     {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}

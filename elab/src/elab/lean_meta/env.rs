@@ -6412,6 +6412,40 @@ pub(super) fn same_built_state<C: Core>(rt: &Rt<H<C>>, env: Ref<'_>, stamp: &Bui
     Ok(realize::same_version_states(rt, v, &stamp.version))
 }
 
+/// `BuiltStateStamp` for an engine environment, or `None` for a pure Lean environment whose extension array is immutable.
+pub(super) fn try_built_state_stamp<C: Core>(rt: &Rt<H<C>>, env: Ref<'_>) -> Option<BuiltStateStamp> {
+    let checked = Env::resolve(rt, env).ok()?;
+    let v = checked.exts().external::<Version>()?.get().index;
+    let exts = &rt.host.exts;
+    Some(BuiltStateStamp {
+        base: exts.base.clone(),
+        version: realize::version_states(rt, v),
+        scope_log: Shared::identity(&exts.scope_log),
+        applied: Shared::identity(&exts.applied),
+        record_revision: super::record_revision(),
+        import_states_len: exts.import_states.len(),
+        active_realization: exts.realizations.active,
+    })
+}
+
+/// Whether `env` still has the same built extension state as `stamp` (`None` matches pure Lean environments).
+pub(super) fn same_built_state_opt<C: Core>(rt: &Rt<H<C>>, env: Ref<'_>, stamp: Option<&BuiltStateStamp>) -> bool {
+    let Some(stamp) = stamp else { return true };
+    let exts = &rt.host.exts;
+    if !exts.base.ptr_eq(&stamp.base)
+        || !stamp.scope_log.is(&exts.scope_log)
+        || !stamp.applied.is(&exts.applied)
+        || stamp.record_revision != super::record_revision()
+        || stamp.import_states_len != exts.import_states.len()
+        || exts.realizations.active != stamp.active_realization
+    {
+        return false;
+    }
+    let Ok(checked) = Env::resolve(rt, env) else { return false };
+    let Some(v) = checked.exts().external::<Version>().map(|v| v.get().index) else { return false };
+    realize::same_version_states(rt, v, &stamp.version)
+}
+
 /// The extension index of a `PersistentEnvExtension` (its embedded `EnvExtension` at field 0).
 pub(super) fn persistent_ext_idx(ext: Ref<'_>) -> usize {
     ext_idx(ext.field(0))
@@ -12144,7 +12178,12 @@ lean_rt::prim! {
     /// name generator starts again, so its metavariable names are its own (`state::isolated`), not those of the
     /// caller or of earlier runs.
     fn process_commands_incrementally[C: Core](rt: H<C>, input: Obj, parser_state: Obj, command_state: Obj, old: Obj,
-        w: Erased) -> Obj<lean_rt::view::IoResult<Any>> {
+        w: Erased) -> Obj {
+        if old.borrow().is_scalar() {
+            return realize::run_in_command_scope(rt, command_state, |rt, command_state| {
+                rt.fallback_fn((input, parser_state, command_state, old, w))
+            });
+        }
         super::state::isolated(rt, |rt| rt.fallback_fn((input, parser_state, command_state, old, w)))
     }
 }
@@ -12196,8 +12235,17 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realiz
     };
     // The realization logs in a state of its own, reported as a snapshot task of the caller's (`realizeAndReport`).
     let outer = core_state.get_owned();
+    let outer_async_ctx = outer.borrow().env().field(4).to_owned();
+    let prev_stack = if outer_async_ctx.borrow().is_scalar() {
+        Obj::scalar(0)
+    } else {
+        outer_async_ctx.borrow().field(0).field(1).to_owned()
+    };
+    let realizing_stack = Obj::ctor(1, [call.const_name.to_owned(), prev_stack], 0);
+    let realizing_async_ctx = Obj::ctor(1, [Obj::ctor(0, [Obj::scalar(0), realizing_stack], 0)], 0);
     let begun = lean_rt::calls::realization_state(rt, outer.clone())?;
     core_state.update_in_place(rt, |_, _| Ok((begun, ())))?;
+    update_state_environment(rt, core_state, |_, env| replace_field(env, 4, realizing_async_ctx))?;
     let prefix = super::syntax::lean_name_owned(&mut rt.host, prefix);
     let nil = Obj::<lean_rt::view::List<lean_rt::view::Nat>>::list_of(std::iter::empty());
     super::boundary::set_core_decl_ngen(rt, core_state, Obj::<lean_rt::views::DeclNameGenerator>::new(prefix, Obj::<lean_rt::view::Nat>::small(1), nil))?;
@@ -12212,6 +12260,7 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realiz
     let r = match ended {
         Ok(s) => {
             core_state.update_in_place(rt, |_, _| Ok((s.clone(), ())))?;
+            update_state_environment(rt, core_state, |_, env| replace_field(env, 4, outer_async_ctx))?;
             lean_rt::calls::realization_snapshot(rt, outer.borrow(), s.borrow()).and_then(|task| {
                 if let Some(t) = task.borrow().get() {
                     rt.host.realization_snapshots.insert(n, t.to_owned());

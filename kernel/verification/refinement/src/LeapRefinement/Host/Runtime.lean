@@ -26,12 +26,12 @@ from the public or worker activation to which its return is projected. -/
 inductive Entry (A : ABI) where
   | abi (call : A.Call) (args : A.Args call)
   | site (k : Generated.Site) (arg : Generated.Arg k)
-  | work (capture : Kernel.parse.Work)
+  | thread (start : ThreadStart)
 
 def Entry.Return {A} : Entry A → Type
   | .abi c args => (ret : A.Return c) × A.Writeback c args ret
   | .site k _ => Generated.Reply k
-  | .work _ => WorkerValue × Bool
+  | .thread _ => Unit
 
 /-- Per-entry code is fixed by the extraction and the ABI specialization. An
 observed ABI return is packed with its writeback into the generated result. -/
@@ -64,10 +64,8 @@ inductive Bracket (A : ABI) (p : Nat) where
   | beginSite (ticket : ResourceId p .invocation) (site : Generated.Site) (arg : Generated.Arg site)
   | returnSite (reply : ReplyAt Generated.signature)
   | draw (ticket : ResourceId p .invocation) (arg : Generated.Arg DrawSite) (answer : Option UInt64)
-  | registerWork (handle : Kernel.parse.checkers.Handle WorkerValue) (capture : Kernel.parse.Work)
-  | enterWork (handle : Kernel.parse.checkers.Handle WorkerValue) (capture : Kernel.parse.Work)
-  | leaveWork (handle : Kernel.parse.checkers.Handle WorkerValue) (capture : Kernel.parse.Work)
-      (val : WorkerValue) (keep : Bool)
+  | enterThread (start : ThreadStart)
+  | leaveThread (start : ThreadStart)
   | onceLockInit (ticket : ResourceId p .invocation)
       (k : Generated.PageRecordKind) (l : Generated.OnceLockLevel)
       (cell : std.sync.once_lock.OnceLock (l.Value k)) (val : l.Value k)
@@ -80,33 +78,30 @@ def Label.bracket {A p} (l : Label A p) : Option (Bracket A p) :=
   | .beginSite t k a => some (.beginSite t k a)
   | .returnSite r => some (.returnSite r)
   | .draw t a answer => some (.draw t a answer)
-  | .registerWork h cap => some (.registerWork h cap)
-  | .enterWork h cap => some (.enterWork h cap)
-  | .leaveWork h cap val keep => some (.leaveWork h cap val keep)
+  | .enterThread start => some (.enterThread start)
+  | .leaveThread start => some (.leaveThread start)
   | .onceLockInit t k lv cell val => some (.onceLockInit t k lv cell val)
   | .worker .. | .pushScope .. | .popScope .. | .flagWrite .. | .poll ..
-  | .disconnectWork .. | .unwindMutex .. => none
+  | .unwindMutex .. => none
 
 /-- The typed input consumed by the draw leaf at its atomic operation. These are the
 body interpreter's read and resume for one physical label. -/
 def drawInputs {p} (t : ResourceId p .invocation) (arg : Generated.Arg DrawSite) (answer : Option UInt64) :
     List BindEvent :=
-  [.enter t.serial DrawSite arg, .leave ⟨DrawSite, arg, answer.map (fun x => ⟨x.toBitVec⟩), t.serial⟩]
+  [.enter t.serial DrawSite arg, .leave ⟨DrawSite, arg, drawReply answer, t.serial⟩]
 
 def isResourceSite : Generated.Site → Bool
-  | .draw_parse_transaction_Input_checkpoint | .declaring_parse_Input_install
-  | .pass_check_check_declaration_loop => true
+  | .atomicUpdate | .declaring_parse_Input_install => true
   | _ => false
 
 def Entry.resourceLeaf {A} : Entry A → Bool
   | .site k _ => isResourceSite k
   | _ => false
 
-/-- At their return, declaring reads the lane's limits and pass selects the initial
-token for an attempt. A draw has already consumed its counter observation. -/
+/-- At its return, declaring reads its reply. A draw has already consumed its counter observation. -/
 def returnInputs (r : ReplyAt Generated.signature) : List BindEvent :=
   match r.site with
-  | .declaring_parse_Input_install | .pass_check_check_declaration_loop => [.enter r.ticket r.site r.arg, .leave r]
+  | .declaring_parse_Input_install => [.enter r.ticket r.site r.arg, .leave r]
   | _ => []
 
 def bracketInputs {A p} (leaf : Bool) (who emitter : Activation p) : Option (Bracket A p) → List BindEvent

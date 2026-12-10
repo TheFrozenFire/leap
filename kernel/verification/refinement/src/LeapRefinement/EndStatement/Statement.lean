@@ -783,7 +783,7 @@ def PositionalInductiveOnlySound (b : BuildIdentity) (A : Call → Prop) : Prop 
     (∀ o ∈ observations p, PhysicalAt p o) ∧
     ∀ (J : Selection p), ∃ D : WorldFamily p J, FamilyOKCore false D
 
-/-! ### §5 Premises by kind: `ExtractionAndHostPremises` and `InHouseShellOps` -/
+/-! ### §5 Premises: `ExtractionAndHostPremises` -/
 
 /-- Lawfulness of a Rust `PartialEq` instance against Lean's `DecidableEq`, scoping
 `hashMapLaws`, `hashSetLaws`, and `Option.eq` to structural comparators. -/
@@ -956,27 +956,6 @@ structure ExtractionAndHostPremises (b : BuildIdentity) : Prop where
   /-- Assumes `slice::sort_unstable_by` sorts into a permutation, non-descending by comparator. -/
   sortUnstableByLaw : SortUnstableByLaw
 
-/-! ### Interim concurrent shell operational contract (`InHouseShellOps`) -/
-
-/-- Separate interim operational contract for the in-house concurrent shell
-(`ideas/kernel-end-statement.md` §5): the pool and catch interfaces only.
-Contains no `EnvWF`, typed-batch, or accepted-prefix premise. -/
-structure InHouseShellOps (b : BuildIdentity) (A : Call → Prop) : Prop where
-  /-- Assumes a worker handle created by `Checkers::run` and joined via `Handle::wait` delivers an actual return
-  value of the submitted work's `Work::run` (never fabricating a completion). -/
-  poolRunAndWaitLaw :
-    ∀ (checkers : Kernel.parse.checkers.Checkers) (work : Kernel.parse.Work)
-      (h : Kernel.parse.checkers.Handle _) (res),
-      _root_.parse.checkers.Checkers.run checkers work = Result.ok (.Ok h) →
-      _root_.parse.checkers.Handle.wait h = Result.ok (.Ok res) →
-      ∃ b, Kernel.parse.Work.run work = Result.ok (res, b)
-  /-- Assumes a normal return from `parse::catch_worker` came from executing `f (s, o)`. -/
-  catchWorkerLaw :
-    ∀ {S O R F : Type} (inst : core.ops.function.FnOnce F (S × O) (R × O))
-      (s : S) (o o' : O) (f : F) (r : R),
-      _root_.parse.catch_worker inst s o f = Result.ok (.Ok r, o') →
-      inst.call_once f (s, o) = Result.ok (r, o')
-
 /-! ### §7 Consistency corollary (`Support`, `Extend`, `ModeledPrefix`, `KernelConsistentStmt`) -/
 
 /-- Entry-level model support predicate at declaring predecessor `E` (`ideas/kernel-end-statement.md` §7). -/
@@ -1008,7 +987,7 @@ inductive ModeledPrefix (S : Support) (ext : Extend S)
 
 /-- Exact statement type of `kernel_entry_points_sound_interim` for an M1–M3 alphabet `A` (§5). -/
 def KernelEntryPointsSoundInterimStmt (b : BuildIdentity) (A : Call → Prop) : Prop :=
-  (host : ExtractionAndHostPremises b) → (ops : InHouseShellOps b A) → KernelSound b A
+  (host : ExtractionAndHostPremises b) → KernelSound b A
 
 /-- Exact statement type of `kernel_entry_points_sound` (§4.2) over the consumer alphabet of `b`:
 every entry the two inventories name is modeled by a call, and the build is sound on them. -/

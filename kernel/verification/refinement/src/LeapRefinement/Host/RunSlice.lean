@@ -49,15 +49,14 @@ theorem RunSlice.ofCall {σ : ConcurrentRuntime} {owner : Activation σ.p} {c : 
       sl.prior = prior ++ [⟨owner, .enterABI c args⟩] ∧ sl.ls = inner := by
   sorry
 
-/-- A worker that finished in the log returned its value on the replies its activation received:
-the worker's code, run on the cursor of a slice of the worker's activation, returns the value it
-reported. -/
-theorem RunSlice.ofFinishedWork {σ : ConcurrentRuntime} {cap : Kernel.parse.Work} {worker : Activation σ.p}
-    {val : WorkerValue} {keep : Bool} {pre : List (Label sessionABI σ.p)} (hpre : pre <+: σ.log)
-    (hfin : FinishedAt σ.code worker (.work cap) (val, keep) pre) :
-    ∃ (q : Cursor signature), Nonempty (RunSlice σ worker q) ∧
-      (σ.code (.work cap)).body.eval (σ.code (.work cap)).body.entry q =
-        .ok ((σ.code (.work cap)).pack (val, keep), []) := by
+/-- A checking thread that finished in the log ran its code on the replies its activation received:
+the thread's code, run on the cursor of a slice of the thread's activation, returns. -/
+theorem RunSlice.ofFinishedThread {σ : ConcurrentRuntime} {start : ThreadStart} {thread : Activation σ.p}
+    {pre : List (Label sessionABI σ.p)} (hpre : pre <+: σ.log)
+    (hfin : FinishedAt σ.code thread (.thread start) () pre) :
+    ∃ (q : Cursor signature), Nonempty (RunSlice σ thread q) ∧
+      (σ.code (.thread start)).body.eval (σ.code (.thread start)).body.entry q =
+        .ok ((σ.code (.thread start)).pack (), []) := by
   sorry
 
 end Leap.EndStatement

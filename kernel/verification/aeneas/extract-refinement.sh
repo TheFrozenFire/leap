@@ -162,6 +162,7 @@ lean_tc=$(cat "$refinement/lean-toolchain")
   echo "patches $patches_desc"
   echo "mode $mode"
   echo "sources $src_digest"
+  echo "translate $(cd "$here" && sha256sum translate.sh | cut -d' ' -f1)"
   echo "generated $gen_digest"
   echo "charon $charon_ver"
   echo "aeneas $aeneas_rev"
