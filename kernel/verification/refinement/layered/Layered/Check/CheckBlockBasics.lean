@@ -521,8 +521,26 @@ theorem reserved_recursor_names_cached {inp inp' : parse.Input} {names : Slice U
     (h : inductive.reserved_recursor_names inp names = Result.ok (recnames, inp')) :
     CachedContextOK inp' ∧ inp' = { inp with env := inp'.env } ∧ inp'.env.name_map.flat = inp.env.name_map.flat ∧
       inp'.env.decls = inp.env.decls ∧ ArenaExtends inp.env.name_keys inp'.env.name_keys := by
-  sorry
-
+  unfold inductive.reserved_recursor_names at h
+  obtain ⟨iter, hiter, h1⟩ := bind_eq_ok h
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
+  cases Result.ok_injective hiter
+  obtain ⟨-, hout, hk, -, -, -⟩ := reserved_recursor_names_loop_ok _ inp _ (recnames, inp') h1
+  have hflat := reserved_recursor_names_loop_fixed _ inp _ (recnames, inp') h1 hnt
+  have hsp := reserved_recursor_names_loop_spellings _ inp _ (recnames, inp') h1 hnt hcn
+  obtain ⟨-, -, hxk, -⟩ := reserved_recursor_names_loop_tables _ inp _ (recnames, inp') h1 hnt hcn
+  simp only at hout hflat hsp hxk
+  obtain ⟨hres, hlive, hgen, hspell⟩ := hc
+  have hctx : inp'.context = inp.context := by rw [hout]
+  have hviews : inp'.views = inp.views := by rw [hout]
+  refine ⟨⟨?_, by rw [hctx]; exact hlive, by rw [hctx, show inp'.generations = inp.generations by rw [hout]]; exact hgen,
+    fun text hst o hso => ?_⟩, hout, hflat, hk.1, hxk⟩
+  · intro i text o ht hk'
+    rw [hctx, resolve_nonlive_env hlive]
+    exact hres i text o ht (by rw [← hctx]; exact hk')
+  · have hseq := spelling_eq_of_name_lookup (inp := inp) (inp' := inp') hviews hk.1 (hsp text hst)
+    rw [hctx, resolve_nonlive_env hlive]
+    exact hspell text hst o (by rw [← hseq]; exact hso)
 /-- The recursor names do not change any fixed raw spelling lookup or
 the view route those keys take. -/
 theorem reserved_recursor_names_route {inp inp' : parse.Input} {names : Slice U32}
