@@ -104,15 +104,15 @@ def RestoreAllSpec
 
 /-- `restore`'s loop instantiating a container template with the restored parameter arguments. -/
 def RestoreLoopSpec
-    (fn : inductive.Nested → parse.Input → U32 → U32 → small_args.Arguments → U32 → U32 →
-      expr_ast.universe_args.UniverseArgs → U32 → U32 → U32 → U32 → Slice U32 → Slice U32 →
+    (fn : inductive.Nested → parse.Input → U32 → U32 → small_args.Arguments → U32 → Bool → U32 → Bool →
+      U32 → U32 → U32 → U32 → Slice U32 → Slice U32 →
       core.slice.iter.Iter U32 →
       Result ((core.result.Result U32 (error_ast.Error error.Diagnostic)) × parse.Input)) : Prop :=
-  ∀ {n : inductive.Nested} {inp : parse.Input} {e f : U32} {args : small_args.Arguments} {n1 n2 : U32}
-    {us : expr_ast.universe_args.UniverseArgs} {aux nf template template1 : U32} {s s1 : Slice U32}
+  ∀ {n : inductive.Nested} {inp : parse.Input} {e f : U32} {args : small_args.Arguments} {n1 : U32} {empty : Bool} {n2 : U32}
+    {empty1 : Bool} {aux nf template template1 : U32} {s s1 : Slice U32}
     {iter : core.slice.iter.Iter U32}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)} {inp' : parse.Input} {pqs : List (U32 × RawTerm)},
-    fn n inp e f args n1 n2 us aux nf template template1 s s1 iter = Result.ok (r, inp') →
+    fn n inp e f args n1 empty n2 empty1 aux nf template template1 s s1 iter = Result.ok (r, inp') →
     StoreOK inp.t.u.levels inp.t.scope → NestedRestoreAt inp.t.scope n pqs →
     ArgsOK args → (∀ x ∈ argsVal args, RawScoped inp.t.scope x (paramsF pqs)) →
     (∀ x ∈ sliceRest iter, RawScoped inp.t.scope x (paramsF pqs)) →
