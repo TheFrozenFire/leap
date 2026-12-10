@@ -223,7 +223,8 @@ theorem OuterOK.decodes {en : nbe.Engine} (ho : OuterOK rows en) {e : U32}
 step of `RawTermDenotes` reads `termCell` at `e`. -/
 theorem OuterOK.cell {en : nbe.Engine} (ho : OuterOK rows en) {e : U32}
     (he : e.val < termLen en.t.scope) : ∃ n, termCell en.t.scope e.val = some n := by
-  sorry
+  obtain ⟨raw, hraw⟩ := ho.store.terms.decodes e he
+  exact rawTermDenotes_cell hraw
 
 /-- `Terms::node` as a quoting step. -/
 theorem QuotePost.node (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {en : nbe.Engine}
