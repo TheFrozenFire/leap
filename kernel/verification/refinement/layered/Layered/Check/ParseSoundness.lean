@@ -75,7 +75,8 @@ theorem check_one_budget {t t' : term.Terms} {env1 : env.Environment}
       ((t' = t1 ∧ store' = store1) ∨
         ((nbe.Store.release_values store1 = Result.ok store' ∨ nbe.Store.clear store1 = Result.ok store') ∧
           term.Terms.rewind t1 base = Result.ok t')) := by
-  sorry
+  obtain ⟨next, keep, jobRun, exit⟩ := check_one_checkpoint h
+  exact ⟨next, keep, jobRun, exit.imp (fun ⟨terms, storeEq, _⟩ => ⟨terms, storeEq⟩) And.symm⟩
 
 /-- `parse::check_one` (`parse.rs:2609-2636`) returns `.Ok ()` only when `parse::check_job`
 returns `.Ok ()` (the post-check memory-budget rewind/release cannot turn an `Err` into `Ok`). -/
@@ -85,7 +86,8 @@ theorem check_one_ok {t t' : term.Terms} {env1 : env.Environment}
     (h : parse.check_one t env1 store job base budget = Result.ok ((t', store', .Ok ()), budget')) :
     ∃ t1 store1,
       parse.check_job t env1 store job = Result.ok (t1, store1, .Ok ()) := by
-  sorry
+  obtain ⟨t1, store1, run, _⟩ := check_one_budget h
+  exact ⟨t1, store1, run⟩
 
 /-- A worker returns its threaded store on acceptance and the default store on refusal. -/
 def WorkerStorePost (accepted : Prop) (s : nbe.Store) {ε : Type} : core.result.Result Unit ε → Prop
@@ -241,7 +243,37 @@ theorem check_positions_loop_ok (jobs : Slice parse.Job) (order : Slice Usize)
           order.val[p]? = some orig_idx ∧
           jobs.val[orig_idx.val]? = some job ∧
           parse.check_one t0 env1 st0 job base bud0 = Result.ok ((t1, st1, .Ok ()), bud1)) := by
-  sorry
+  partial_induct parse.check_positions_loop
+  intro loop ih t store covered budget position t' store' res covered' budget' hI h
+  beta_reduce at h
+  split at h
+  · obtain ⟨orig_idx, horig, h⟩ := bind_eq_ok h
+    obtain ⟨job, hjob, h⟩ := bind_eq_ok h
+    obtain ⟨⟨⟨t1, st1, r1⟩, bud1⟩, hco, h⟩ := bind_eq_ok h
+    cases r1 with
+    | Err e =>
+      have hinj := Result.ok_injective h
+      simp only [Prod.mk.injEq] at hinj
+      obtain ⟨-, rfl, rfl, rfl, -⟩ := hinj
+      exact ⟨check_one_err_store hco, fun r p hr hlo hhi => .inl ⟨r, hr, hlo, hhi⟩⟩
+    | Ok u =>
+      cases u
+      obtain ⟨cov1, hcov1, h⟩ := bind_eq_ok h
+      obtain ⟨pos1, _, h⟩ := bind_eq_ok h
+      have hjobEq : jobs.val[orig_idx.val]? = some job := Layered.Nbe.slice_index_usize_eq hjob
+      have hI1 : I t1 st1 := hStep t t1 store st1 job budget bud1 hI (List.mem_of_getElem? hjobEq) hco
+      obtain ⟨hIend, hcovEnd⟩ := ih t1 st1 cov1 bud1 pos1 t' store' res covered' budget' hI1 h
+      refine ⟨hIend, fun r p hr hlo hhi => ?_⟩
+      rcases hcovEnd r p hr hlo hhi with ⟨r1, hr1, hlo1, hhi1⟩ | hchecked
+      · rcases cover_spec hcov1 r1 p hr1 hlo1 hhi1 with rfl | hold
+        · exact .inr ⟨orig_idx, job, t, t1, store, st1, budget, bud1, hI,
+            Layered.Nbe.slice_index_usize_eq horig, hjobEq, hco⟩
+        · exact .inl hold
+      · exact .inr hchecked
+  · have hinj := Result.ok_injective h
+    simp only [Prod.mk.injEq] at hinj
+    obtain ⟨rfl, rfl, rfl, rfl, -⟩ := hinj
+    exact ⟨hI, fun r p hr hlo hhi => .inl ⟨r, hr, hlo, hhi⟩⟩
 
 /-- `parse::check_positions` (`parse.rs:2582-2605`): threads step invariant `I` across all checked
 positions in `range` and certifies every newly covered position `p` in `covered'` passed
@@ -270,7 +302,15 @@ theorem check_positions_ok {t t' : term.Terms} {env1 : env.Environment}
         order.val[p]? = some orig_idx ∧
         jobs.val[orig_idx.val]? = some job ∧
         parse.check_one t0 env1 st0 job base bud0 = Result.ok ((t1, st1, .Ok ()), bud1)) := by
-  sorry
+  unfold parse.check_positions at h
+  rcases range with ⟨st, en⟩
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  obtain ⟨⟨t1, s1, r1, cov1, bud1⟩, hloop, h⟩ := bind_eq_ok h
+  have hinj := Result.ok_injective h
+  simp only [Prod.mk.injEq] at hinj
+  obtain ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩ := hinj
+  exact check_positions_loop_ok jobs order env1 base en I hStep t store covered budget st
+    t1 s1 r1 cov1 bud1 hI hloop
 
 /-- `parse::worker_loop` loop (`parse.rs:2503-2512`): threads step invariant `I` across all claimed
 ranges and certifies every newly covered position `p` in `covered'` passed `parse::check_one` with
@@ -301,7 +341,44 @@ theorem worker_loop_loop_ok {T0 : Type} (RangesInst : parse.Ranges T0)
           order.val[p]? = some orig_idx ∧
           jobs.val[orig_idx.val]? = some job ∧
           parse.check_one t0 env1 st0 job base bud0 = Result.ok ((t1, st1, .Ok ()), bud1)) := by
-  sorry
+  partial_induct parse.worker_loop_loop
+  intro loop ih ranges terms store progress covered terms' store' res ranges' progress' covered'
+    hI h
+  beta_reduce at h
+  obtain ⟨⟨o, ranges1⟩, _, h⟩ := bind_eq_ok h
+  cases o with
+  | none =>
+    have hinj := Result.ok_injective h
+    simp only [Prod.mk.injEq] at hinj
+    obtain ⟨rfl, rfl, rfl, -, -, rfl⟩ := hinj
+    exact ⟨hI, fun r p hr hlo hhi => .inl ⟨r, hr, hlo, hhi⟩⟩
+  | some range =>
+    rcases range with ⟨i, j⟩
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨i1, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨⟨t1, st1, r1⟩, cov1, cb⟩, hcp, h⟩ := bind_eq_ok h
+    obtain ⟨hI1_ok, hcov1⟩ := check_positions_ok I hStep hI hcp
+    obtain ⟨b, hb, h⟩ := bind_eq_ok h
+    cases b with
+    | true =>
+      simp only [↓reduceIte] at h
+      have hinj := Result.ok_injective h
+      simp only [Prod.mk.injEq] at hinj
+      obtain ⟨rfl, rfl, rfl, -, -, rfl⟩ := hinj
+      exact ⟨hI1_ok, hcov1⟩
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      have hr1Ok : r1 = .Ok () := by
+        cases r1 with
+        | Err _ => simp [core.result.Result.is_err] at hb
+        | Ok u => cases u; rfl
+      have hI1 : I t1 st1 := by simpa only [hr1Ok, WorkerStorePost] using hI1_ok
+      obtain ⟨hIend, hcovEnd⟩ := ih ranges1 t1 st1 { «at» := i1, budget := cb } cov1
+        terms' store' res ranges' progress' covered' hI1 h
+      refine ⟨hIend, fun r p hr hlo hhi => ?_⟩
+      rcases hcovEnd r p hr hlo hhi with ⟨r1, hr1, hlo1, hhi1⟩ | hchecked
+      · exact hcov1 r1 p hr1 hlo1 hhi1
+      · exact .inr hchecked
 
 /-- `parse::worker_loop` (`parse.rs:2492-2512`): threads step invariant `I` and certifies every
 newly covered position `p` in `covered'` passed `parse::check_one` with `.Ok ()` on
@@ -331,7 +408,13 @@ theorem worker_loop_ok {T0 : Type} (RangesInst : parse.Ranges T0)
         order.val[p]? = some orig_idx ∧
         jobs.val[orig_idx.val]? = some job ∧
         parse.check_one t0 env1 st0 job base bud0 = Result.ok ((t1, st1, .Ok ()), bud1)) := by
-  sorry
+  unfold parse.worker_loop at h
+  obtain ⟨⟨t1, s1, r1, rg1, p1, cov1⟩, hloop, h⟩ := bind_eq_ok h
+  have hinj := Result.ok_injective h
+  simp only [Prod.mk.injEq] at hinj
+  obtain ⟨⟨rfl, rfl, rfl⟩, rfl, rfl, rfl⟩ := hinj
+  exact worker_loop_loop_ok RangesInst jobs order env1 base I hStep ranges terms store progress
+    covered t1 s1 r1 rg1 p1 cov1 hI hloop
 
 /-- `parse::worker_run` (`parse.rs:2538-2555`): starts from an empty `covered` vector and threads
 step invariant `I` from `(state.terms, state.store)`, so EVERY position `p` inside any interval

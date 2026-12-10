@@ -2,6 +2,7 @@ import Layered.Stateful.Query
 import Layered.Check.AddTypedFlat
 import Layered.Check.IntoDecl
 import Layered.Stateful.RepStep
+import Layered.Stateful.EqualSound
 import Layered.Check.QuotientDeclareSound
 import Layered.Check.ModuleScope
 
@@ -32,7 +33,7 @@ end of `Layered/Stateful/Flush.lean` after `settle_batch_sound` and `clique_comp
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel KernelModel
-open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels
+open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels Leap.Refinement.Fixpoint
 open Layered.Terms Layered.Check Layered.Session Layered.Sim
 
 namespace Layered.Stateful
@@ -328,6 +329,202 @@ def IndFailCore (s₀ : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat)
 
 /-! ### Identical redeclaration (`declaration/identical.rs`) -/
 
+private theorem redeclRow {s : parse.Input} {k : Model.K} {g : RepGhost}
+    (hr : RepRows s k g) (keys : NameKeysOK s.env) {n : U32} {d : env.Decl}
+    (read : lookupDeclInMap s.env.decls n = .ok (some d)) :
+    g.rows n = some d ∧ ∃ r, Model.findRow k.entries r.name = some r ∧ DenotesRow s d r := by
+  have actual := hr.envRows.map n
+  rw [read] at actual
+  have row := (Result.ok_injective actual).symm
+  refine ⟨row, ?_⟩
+  obtain ⟨r, mem, den⟩ := hr.sound n d row
+  cases hit : Model.findRow k.entries r.name with
+  | none =>
+    unfold Model.findRow at hit
+    have no := List.find?_eq_none.mp hit r mem
+    simp at no
+  | some found =>
+    have foundHit := hit
+    unfold Model.findRow at foundHit
+    have equalNames : (found.name == r.name) = true := List.find?_some (p := fun row : Model.Row => row.name == r.name) foundHit
+    have eqName := beq_iff_eq.mp equalNames
+    obtain ⟨slot, raw, slotEq, dRaw⟩ := hr.complete found (List.mem_of_find?_eq_some foundHit)
+    have dName : DenotesName s raw.name r.name := eqName ▸ dRaw.name
+    have same := DenotesName.inj keys dName den.name
+    have slotSame := (hr.envRows.names slot raw slotEq).symm.trans (same.trans (hr.envRows.names n d row))
+    subst slot
+    rw [row] at slotEq
+    cases slotEq
+    exact ⟨found, by rw [eqName]; exact hit, dRaw⟩
+
+private theorem redeclSigFunctional {s : parse.Input} {d : env.Decl} {a b : Model.Signature}
+    (wa : DenotesSig s d a) (wb : DenotesSig s d b) : a = b := by
+  have params {xs : List U32} {as_ bs : List Model.Name}
+      (x : List.Forall₂ (DenotesName s) xs as_) (y : List.Forall₂ (DenotesName s) xs bs) : as_ = bs := by
+    induction x generalizing bs with
+    | nil => cases y; rfl
+    | cons h ht ih => cases y with | cons h' ht' => rw [DenotesName.functional h h', ih ht']
+  cases a; cases b
+  cases DenotesName.functional wa.1 wb.1
+  cases params wa.2.1 wb.2.1
+  cases DenotesTerm.functional wa.2.2 wb.2.2
+  rfl
+
+private theorem redeclSignature {s : parse.Input} {rows : U32 → Option env.Decl}
+    (hp : RepPhysFailed s rows) {raw : declaration.Signature} {d : env.Decl} {r : Model.Row}
+    {eq eq' : declaration.identical.Equal} (den : DenotesRow s d r)
+    (default : declaration.identical.Equal.Insts.CoreDefaultDefault.default = .ok eq)
+    (run : declaration.identical.Equal.signature eq s raw d = .ok (true, eq')) :
+    EqualInv s.t eq' ∧ DenotesDeclSig s raw ⟨r.name, r.params, r.type⟩ := by
+  obtain ⟨valid, _, _, transfer⟩ := equal_signature_sound hp (equal_default_inv default) run
+  exact ⟨valid, transfer _ ⟨den.name, den.params, den.type⟩⟩
+
+private theorem redeclBody {s : parse.Input} {rows : U32 → Option env.Decl}
+    (hp : RepPhysFailed s rows) {eq eq' : declaration.identical.Equal} {v old : U32} {tm : Model.Term}
+    (hi : EqualInv s.t eq) (den : DenotesTerm s old tm)
+    (run : declaration.identical.Equal.expr eq s.t v old = .ok (true, eq')) : DenotesTerm s v tm := by
+  obtain ⟨inv, _, _, pair⟩ := equal_expr_sound hp.terms.levels.mem hp.terms.store.terms.store hi run
+  exact inv.denotesTerm den _ pair
+
+private def redeclSig (r : Model.Row) : Model.Signature := ⟨r.name, r.params, r.type⟩
+
+private theorem redeclAxiom {s : parse.Input} {es : List Model.Entry} {old : env.Decl} {r : Model.Row}
+    {raw : declaration.Signature} {flag : Bool} (den : DenotesRow s old r)
+    (sig : DenotesDeclSig s raw (redeclSig r)) (found : Model.findRow es r.name = some r)
+    (shape : old.kind = .Axiom) (safety : old.unsafe_ = flag) (total : old.partial = false) :
+    ∃ d, DenotesDeclaration s (.Axiom raw flag) d ∧ Model.Identical es d := by
+  have kind := den.kind
+  rw [shape] at kind
+  have rowKind : r.kind = .axiom := by cases h : r.kind <;> simp_all only [DenotesKind]
+  exact ⟨.axiom (redeclSig r) flag, ⟨sig, rfl⟩, r.name, r, rfl, found,
+    ⟨rfl, rfl, rfl⟩, rowKind, den.unsafeEq.symm.trans safety, den.partialEq.symm.trans total⟩
+
+private theorem redeclDefinition {s : parse.Input} {es : List Model.Entry} {rows : U32 → Option env.Decl}
+    {old : env.Decl} {r : Model.Row} {raw : declaration.Signature} {v oldV : U32}
+    {hints oldHints : env.Hints} {sf : declaration.Safety} {eq eq' : declaration.identical.Equal}
+    (hp : RepPhysFailed s rows) (hi : EqualInv s.t eq) (den : DenotesRow s old r)
+    (sig : DenotesDeclSig s raw (redeclSig r)) (found : Model.findRow es r.name = some r)
+    (shape : old.kind = .Definition oldV oldHints)
+    (safety : old.unsafe_ = (safetyOfRaw sf == .unsafe)) (total : old.partial = (safetyOfRaw sf == .partial))
+    (hh : declaration.identical.hints_equal hints oldHints = .ok true)
+    (compared : declaration.identical.Equal.expr eq s.t v oldV = .ok (true, eq')) :
+    ∃ d, DenotesDeclaration s (.Definition raw v hints sf) d ∧ Model.Identical es d := by
+  have kind := den.kind
+  rw [shape] at kind
+  cases hr : r.kind <;> simp only [hr, DenotesKind] at kind
+  case definition val oldH =>
+    have read := redeclBody hp hi kind.1 compared
+    have hint := (hints_equal_sound hh).trans kind.2
+    exact ⟨.definition (redeclSig r) val oldH (safetyOfRaw sf), ⟨sig, read, hint, rfl⟩,
+      r.name, r, rfl, found, ⟨rfl, rfl, rfl⟩, hr, den.unsafeEq.symm.trans safety, den.partialEq.symm.trans total⟩
+
+private theorem redeclOpaqueKind {s : parse.Input} {old : env.Decl} {r : Model.Row}
+    (den : DenotesRow s old r) (shape : old.kind = .Opaque) : r.kind = .opaque := by
+  have kind := den.kind
+  rw [shape] at kind
+  cases h : r.kind <;> simp_all only [DenotesKind]
+
+private theorem redeclTheorem {s : parse.Input} {es : List Model.Entry} {old : env.Decl} {r : Model.Row}
+    {raw : declaration.Signature} {v : U32} {tm : Model.Term}
+    (den : DenotesRow s old r) (sig : DenotesDeclSig s raw (redeclSig r))
+    (found : Model.findRow es r.name = some r) (shape : old.kind = .Opaque)
+    (safety : old.unsafe_ = false) (total : old.partial = false) (body : DenotesTerm s v tm)
+    (member : ∃ e ∈ es, ∃ sig tm, e.decl = .theorem sig tm ∧ DenotesSig s old sig) :
+    ∃ d, DenotesDeclaration s (.Theorem raw v) d ∧ Model.Identical es d := by
+  obtain ⟨e, mem, sig0, tm0, ed, sigDen⟩ := member
+  have eq : sig0 = redeclSig r := redeclSigFunctional sigDen ⟨den.name, den.params, den.type⟩
+  exact ⟨.theorem (redeclSig r) tm, ⟨sig, body⟩, r.name, r, rfl, found,
+    ⟨rfl, rfl, rfl⟩, redeclOpaqueKind den shape, den.unsafeEq.symm.trans safety,
+    den.partialEq.symm.trans total, e, mem, tm0, eq ▸ ed⟩
+
+private theorem redeclOpaque {s : parse.Input} {es : List Model.Entry} {rows : U32 → Option env.Decl}
+    {old : env.Decl} {r : Model.Row} {raw : declaration.Signature} {v oldV : U32} {flag : Bool}
+    {eq eq' : declaration.identical.Equal} (hp : RepPhysFailed s rows) (hi : EqualInv s.t eq)
+    (den : DenotesRow s old r) (sig : DenotesDeclSig s raw (redeclSig r))
+    (found : Model.findRow es r.name = some r) (shape : old.kind = .Opaque)
+    (safety : old.unsafe_ = flag) (total : old.partial = false)
+    (member : ∃ e ∈ es, ∃ sig tm u, e.decl = .opaque sig tm u ∧
+      DenotesSig s old sig ∧ DenotesTerm s oldV tm ∧ old.unsafe_ = u)
+    (compared : declaration.identical.Equal.expr eq s.t v oldV = .ok (true, eq')) :
+    ∃ d, DenotesDeclaration s (.Opaque raw v flag) d ∧ Model.Identical es d := by
+  obtain ⟨e, mem, sig0, tm, u, ed, sigDen, body, uEq⟩ := member
+  have eq : sig0 = redeclSig r := redeclSigFunctional sigDen ⟨den.name, den.params, den.type⟩
+  have flagEq : u = flag := uEq.symm.trans safety
+  exact ⟨.opaque (redeclSig r) tm flag, ⟨sig, redeclBody hp hi body compared, rfl⟩, r.name, r, rfl, found,
+    ⟨rfl, rfl, rfl⟩, redeclOpaqueKind den shape, den.unsafeEq.symm.trans safety,
+    den.partialEq.symm.trans total, e, mem, eq ▸ flagEq ▸ ed⟩
+
+private theorem redeclQuotient {s : parse.Input} {es : List Model.Entry} {old : env.Decl} {r : Model.Row}
+    {raw : declaration.Signature} {k : declaration.QuotientKind} {stored : String} {text : Str}
+    (den : DenotesRow s old r) (sig : DenotesDeclSig s raw (redeclSig r))
+    (found : Model.findRow es r.name = some r) (shape : old.kind = .Quot stored)
+    (safety : old.unsafe_ = false) (total : old.partial = false)
+    (asStr : declaration.QuotientKind.as_str k = .ok text)
+    (same : alloc.string.String.Insts.CoreCmpPartialEqStr.eq stored text = .ok true) :
+    ∃ d, DenotesDeclaration s (.Quotient raw k) d ∧ Model.Identical es d := by
+  unfold alloc.string.String.Insts.CoreCmpPartialEqStr.eq at same
+  obtain ⟨encoded, storedBytes, verdict⟩ := bind_eq_ok same
+  have cmp : encoded = text := decide_eq_true_eq.mp (Result.ok_injective verdict)
+  have parsed : quotKindOfStr? stored = some (quotKindOfRaw k) := by
+    have parseSame {str : String} (bound : str.toByteArray.size ≤ U32.max)
+        (textEq : text = toStr str) : stored = str :=
+      strOfString_inj bound (by rwa [cmp, textEq] at storedBytes) (strOfString_toStr bound)
+    cases k <;> have textEq := (Result.ok_injective asStr).symm <;>
+      rw [parseSame (lit_fits _ (by decide)) textEq] <;> rfl
+  have kind := den.kind
+  rw [shape] at kind
+  cases hr : r.kind <;> simp only [hr, DenotesKind] at kind
+  case quotient qk fam eqName =>
+    have hk : qk = quotKindOfRaw k := Option.some.inj (kind.symm.trans parsed)
+    exact ⟨.quotient (redeclSig r) qk, ⟨sig, hk.symm⟩, r.name, r, rfl, found,
+      ⟨rfl, rfl, rfl⟩, ⟨fam, eqName, hr⟩, den.unsafeEq.symm.trans safety, den.partialEq.symm.trans total⟩
+
+private theorem fingerprints_accepted_value {T E F : Type} {fn : core.ops.function.FnOnce F T Bool}
+    {r : core.result.Result T E} {f : F} (h : core.result.Result.is_ok_and fn r f = .ok true) :
+    ∃ x, r = .Ok x := by
+  cases r with
+  | Ok x => exact ⟨x, rfl⟩
+  | Err _ => cases Result.ok_injective h
+
+private theorem redeclTheoremBody {s : parse.Input} {es : List Model.Entry} {rows : U32 → Option env.Decl}
+    {old : env.Decl} {r : Model.Row} {raw : declaration.Signature} {v oldV : U32}
+    {eq eq' : declaration.identical.Equal} (hp : RepPhysFailed s rows) (hi : EqualInv s.t eq)
+    (den : DenotesRow s old r) (sig : DenotesDeclSig s raw (redeclSig r))
+    (found : Model.findRow es r.name = some r) (shape : old.kind = .Opaque)
+    (safety : old.unsafe_ = false) (total : old.partial = false)
+    (member : ∃ e ∈ es, ∃ sig tm, e.decl = .theorem sig tm ∧ DenotesSig s old sig ∧ DenotesTerm s oldV tm)
+    (compared : declaration.identical.Equal.expr eq s.t v oldV = .ok (true, eq')) :
+    ∃ d, DenotesDeclaration s (.Theorem raw v) d ∧ Model.Identical es d := by
+  obtain ⟨entry, mem, named, tm, declared, valid, body⟩ := member
+  exact redeclTheorem den sig found shape safety total (redeclBody hp hi body compared)
+    ⟨entry, mem, named, tm, declared, valid⟩
+
+private theorem redeclTheoremFingerprint {s : parse.Input} {es : List Model.Entry} {rows : U32 → Option env.Decl}
+    {old : env.Decl} {r : Model.Row} {raw : declaration.Signature} {v : U32}
+    {fp fp' : declaration.identical.Fingerprints} {rFP : core.result.Result U128 (error_ast.Error error.Diagnostic)}
+    {functor : Type} {fn : core.ops.function.FnOnce functor U128 Bool} {arg : functor}
+    (hp : RepPhysFailed s rows) (den : DenotesRow s old r) (sig : DenotesDeclSig s raw (redeclSig r))
+    (found : Model.findRow es r.name = some r) (shape : old.kind = .Opaque)
+    (safety : old.unsafe_ = false) (total : old.partial = false)
+    (member : ∃ e ∈ es, ∃ sig tm, e.decl = .theorem sig tm ∧ DenotesSig s old sig)
+    (fresh : declaration.identical.Fingerprints.Insts.CoreDefaultDefault.default = .ok fp)
+    (read : declaration.identical.Fingerprints.expr fp s v = .ok (rFP, fp'))
+    (accept : core.result.Result.is_ok_and fn rFP arg = .ok true) :
+    ∃ d, DenotesDeclaration s (.Theorem raw v) d ∧ Model.Identical es d := by
+  obtain ⟨value, rfl⟩ := fingerprints_accepted_value accept
+  obtain ⟨tm, body⟩ := fingerprints_expr_denotes hp fresh read
+  exact redeclTheorem den sig found shape safety total body member
+
+private theorem redecl_unsafe_flag {sf : declaration.Safety} {flag : Bool}
+    (off : sf ≠ .Unsafe) (eq : flag = false) : flag = (safetyOfRaw sf == .unsafe) := by
+  cases sf <;> first | exact eq | exact (off rfl).elim
+
+private theorem redecl_partial_flag {sf : declaration.Safety} {flag : Bool}
+    (off : sf ≠ .Partial) (eq : flag = false) : flag = (safetyOfRaw sf == .partial) := by
+  cases sf <;> first | exact eq | exact (off rfl).elim
+
+set_option maxHeartbeats 1500000 in
+-- The dispatch normalizes the extracted guards for five single-row kinds.
 /-- `identical_redeclaration` reads `s` without mutating it; returning `.Ok true` establishes both
 that `raw` denotes a `Model.Decl` (every compared handle is verified in `s.t` / `s.env` by
 `Equal::expr` or `Fingerprints::expr`) and `Model.Identical k.entries d` via `RepRows` +
@@ -337,7 +534,83 @@ theorem identical_redeclaration_sound {s : parse.Input} {k : Model.K} {g : RepGh
     (hrep : Rep s k g ctr)
     (hcall : declaration.identical.Input.identical_redeclaration s raw = .ok (.Ok true)) :
     ∃ d, DenotesDeclaration s raw d ∧ Model.Identical k.entries d := by
-  sorry
+  have h := hcall
+  have rep := hrep
+  have ⟨_, _, hp, hr, _⟩ := rep
+  rw [declaration.identical.Input.identical_redeclaration.eq_def] at h
+  cases raw
+  case Inductive block =>
+    obtain ⟨types, den, identical⟩ := identical_block_sound rep h
+    refine ⟨.inductive block.params.val types, ⟨rfl, ?_⟩, identical⟩
+    apply den.imp
+    intro raw model den
+    refine ⟨⟨den.1, den.2.1, den.2.2.1⟩, den.2.2.2.1, ?_, den.2.2.2.2.2⟩
+    exact den.2.2.2.2.1.imp fun _ _ c => ⟨⟨c.1, c.2.1, c.2.2.1⟩, c.2.2.2⟩
+  case MutualDefinitions defs sf =>
+    obtain ⟨model, den, identical⟩ := identical_mutual_definitions_sound rep h
+    cases sf <;> refine ⟨.mutualDefs model (safetyOfRaw _), ⟨?_, rfl⟩, identical⟩
+    all_goals
+      simpa only [alloc.vec.Vec.deref, Slice.from_val] using
+        (den.imp (fun _ _ m => (show DenotesMutualDef s _ _ from ⟨⟨m.1, m.2.1, m.2.2.1⟩, m.2.2.2⟩)))
+  all_goals
+    simp only [env.Environment.impl.decls, lift, alloc.sync.Arc.deref, bind_ok] at h
+    peel h as ⟨entry, looked⟩
+    cases entry with
+    | none => cases Result.ok_injective h
+    | some old =>
+      have data_ := redeclRow hr hp.core.keys looked
+      obtain ⟨row, r, found, den⟩ := data_
+      peel h as ⟨eq, created⟩
+      peel h as ⟨pair, compared⟩
+      obtain ⟨sameSig, eq'⟩ := pair
+      have identity := hr.identityOK _ old row
+      have kind := den.kind
+      have flag : sameSig = true := by
+        by_contra off
+        simp only [Aeneas.Std.uncurry_apply_pair, off, ↓reduceIte, bind_ok, Bool.false_eq_true] at h
+        unwind h
+        cases Result.ok_injective h
+      subst sameSig
+      obtain ⟨inv, submitted⟩ := redeclSignature hp.core den created compared
+      simp only [Aeneas.Std.uncurry_apply_pair, ↓reduceIte, core.option.Option.as_deref,
+        core.ops.deref.DerefArc, core.option.Option.map, bind_ok] at h
+      obtain ⟨step, check, h⟩ := bind_eq_ok h
+      first
+      | have accepted : step = true := by
+          by_contra off
+          simp only [Aeneas.Std.uncurry_apply_pair, off, ↓reduceIte] at h
+          unwind h
+          cases Result.ok_injective h
+      | obtain ⟨_, same⟩ := step
+        have accepted : same = true := by
+          by_contra off
+          simp only [Aeneas.Std.uncurry_apply_pair, off, ↓reduceIte] at h
+          unwind h
+          cases Result.ok_injective h
+      rw [accepted] at check
+      clear h
+      unwind check
+      all_goals simp_all only [alloc.sync.Arc.deref, Result.ok.injEq, Prod.mk.injEq, Bool.false_eq_true, reduceCtorEq,
+        decide_eq_true_eq, not_false_eq_true, and_true, true_and, and_false]
+      all_goals try (obtain ⟨sigEq, verdict⟩ := check; cases sigEq; cases verdict)
+      all_goals try subst_vars
+      all_goals first
+      | exact redeclAxiom den submitted found (by assumption) (by first | rfl | assumption)
+          (Bool.eq_false_of_not_eq_true (by assumption))
+      | exact redeclDefinition hp.core inv den submitted found (by assumption)
+          (by first | assumption | exact redecl_unsafe_flag (by assumption) (by assumption))
+          (by first | assumption | exact redecl_partial_flag (by assumption) (by assumption))
+          (by assumption) (by assumption)
+      | exact redeclOpaque hp.core inv den submitted found (by assumption) (by first | rfl | assumption)
+          (Bool.eq_false_of_not_eq_true (by assumption)) identity (by assumption)
+      | exact redeclTheoremBody hp.core inv den submitted found (by assumption)
+          (Bool.eq_false_of_not_eq_true (by assumption)) (Bool.eq_false_of_not_eq_true (by assumption))
+          identity (by assumption)
+      | exact redeclTheoremFingerprint hp.core den submitted found (by assumption)
+          (Bool.eq_false_of_not_eq_true (by assumption)) (Bool.eq_false_of_not_eq_true (by assumption))
+          identity (by assumption) (by assumption) check
+      | exact redeclQuotient den submitted found (by assumption) (Bool.eq_false_of_not_eq_true (by assumption))
+          (Bool.eq_false_of_not_eq_true (by assumption)) (by assumption) (by assumption)
 
 /-! ### Constant, flagged, and mutual declarations (`parse.Input.install`, `mutual_definition_block`) -/
 
