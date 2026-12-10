@@ -6,9 +6,11 @@ public import LeapRefinement.Host.Instructions
 # Files: the general `std::fs` rows and `BufWriter`'s contract
 
 A process sees the filesystem as path bindings to inodes, the inodes' contents, its open handles and the pending
-buffers of its `BufWriter`s. A site's `Ok` reply moves this state as std documents the call. An `Err` reply may leave
-the handle, inode, path and buffer it was called on in any state and changes nothing else: no statement reads a file
-after an error. The rows hold for a file no other process writes, unlinks or rebinds while this process uses it.
+buffers of its `BufWriter`s. A site's `Ok` reply moves this state as std documents the call. A failed `open` changes
+nothing (POSIX `open`: on failure no file is created or modified; `create_new` is `O_CREAT | O_EXCL`, atomic). Another
+`Err` reply may leave the handle, inode, path and buffer it was called on in any state and changes nothing else, nor
+allocates an inode, handle or buffer. The rows hold for a file no other process writes, unlinks or rebinds while this
+process uses it.
 -/
 
 @[expose] public section
@@ -58,10 +60,12 @@ def flushPrefix (fs fs' : FileState) (b k : Nat) : Prop :=
 def flushAll (fs fs' : FileState) (b : Nat) : Prop :=
   ∃ h pending, fs.buffers b = some (h, pending) ∧ flushPrefix fs fs' b pending.length
 
-/-- `fs'` differs from `fs` at most at the listed paths, inodes, handles and buffers. -/
+/-- `fs'` differs from `fs` at most at the listed paths, inodes, handles and buffers, and allocates no inode, handle
+or buffer: an error row reuses no live number. -/
 def agreeExcept (fs fs' : FileState) (paths : List (List U8)) (inodes handles buffers : List Nat) : Prop :=
   (∀ p, p ∉ paths → fs'.paths p = fs.paths p) ∧ (∀ i, i ∉ inodes → fs'.inodes i = fs.inodes i) ∧
-  (∀ h, h ∉ handles → fs'.handles h = fs.handles h) ∧ (∀ b, b ∉ buffers → fs'.buffers b = fs.buffers b)
+  (∀ h, h ∉ handles → fs'.handles h = fs.handles h) ∧ (∀ b, b ∉ buffers → fs'.buffers b = fs.buffers b) ∧
+  fs'.nextInode = fs.nextInode ∧ fs'.nextHandle = fs.nextHandle ∧ fs'.nextBuffer = fs.nextBuffer
 
 /-- The inode a handle names, if it is open. -/
 def inodeOf (fs : FileState) (h : Nat) : List Nat := (fs.handles h).toList.map FileHandle.inode
@@ -92,7 +96,7 @@ def FileRow : (k : Site) → Arg k → Reply k → FileState → FileState → P
           handles := fun h => if h = fs.nextHandle then some ⟨inode, 0, o.appendFlag⟩ else fs.handles h
           nextInode := if bound then fs.nextInode + 1 else fs.nextInode
           nextHandle := fs.nextHandle + 1 }
-  | .fileOpen, (p, _), .Err _, fs, fs' => agreeExcept fs fs' [p.bytes] (fs.paths p.bytes).toList [] []
+  | .fileOpen, _, .Err _, fs, fs' => fs' = fs
   | .fileSyncAll, _, .Ok (), fs, fs' => fs' = fs
   | .fileSyncAll, f, .Err _, fs, fs' => agreeExcept fs fs' [] (fs.inodeOf f.handle) [f.handle] []
   | .fsRename, (a, b), .Ok (), fs, fs' =>

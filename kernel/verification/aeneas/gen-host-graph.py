@@ -1589,6 +1589,7 @@ def emit_unreached(header, bodies):
         "import Layered.Stateful.DagHost", "import LeapRefinement.Host.Refused", "",
         "/-! The opaque in-house items the multi-module dispatch `m6EntryCode` does not use, as `Host/Unreached` checks",
         "them for the session, worker and arm dispatches. -/", "",
+        "set_option maxHeartbeats 0 in", "-- The closure runs through the whole multi-module dispatch.",
         f"unreached [{unused}] from [Layered.Stateful.m6EntryCode]"]) + "\n")
 
 
