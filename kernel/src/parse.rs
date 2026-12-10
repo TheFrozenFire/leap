@@ -3415,26 +3415,31 @@ impl Ranges for Shared<'_> {
 
 /// The next range of schedule positions worker `worker_id` checks: a chunk from the front of its own queue, else the
 /// back half (at most `STEAL_MAX`) of the fullest other queue, the first of equals; `None` once every queue is empty.
+/// Each queue's guard is released through `page_cache::unlock` as soon as it is read or written back, so no two are held
+/// at once.
 fn claim_range(
     queues: &[std::sync::Mutex<(usize, usize)>],
     worker_id: usize,
 ) -> Option<(usize, usize)> {
-    {
-        let mut own = queues[worker_id].lock().unwrap();
-        if own.0 < own.1 {
-            let take = (own.1 - own.0).min(LOCAL_CHUNK);
-            let s = own.0;
-            own.0 += take;
-            return Some((s, s + take));
-        }
+    use crate::storage::page_cache::unlock;
+    use std::sync::PoisonError;
+    let mut own = queues[worker_id].lock().unwrap_or_else(PoisonError::into_inner);
+    if own.0 < own.1 {
+        let take = (own.1 - own.0).min(LOCAL_CHUNK);
+        let s = own.0;
+        own.0 += take;
+        unlock(own);
+        return Some((s, s + take));
     }
+    unlock(own);
     let mut best_idx = 0usize;
     let mut best_rem = 0usize;
     let mut idx = 0usize;
     while idx < queues.len() {
         if idx != worker_id {
-            let guard = queues[idx].lock().unwrap();
+            let guard = queues[idx].lock().unwrap_or_else(PoisonError::into_inner);
             let rem = guard.1 - guard.0;
+            unlock(guard);
             if rem > best_rem {
                 best_idx = idx;
                 best_rem = rem;
@@ -3445,14 +3450,16 @@ fn claim_range(
     if best_rem == 0 {
         return None;
     }
-    let mut q = queues[best_idx].lock().unwrap();
+    let mut q = queues[best_idx].lock().unwrap_or_else(PoisonError::into_inner);
     let rem = q.1 - q.0;
     if rem == 0 {
+        unlock(q);
         return None;
     }
     let steal = (rem / 2).clamp(1, STEAL_MAX).min(rem);
     let e = q.1;
     q.1 -= steal;
+    unlock(q);
     Some((e - steal, e))
 }
 
