@@ -40,9 +40,9 @@ theorem inductive_generate_inner_of_front
     (hrecLen : recnames.val.length = header.names.val.length)
     (ht3 : input3.t = recorded.t)
     (hxNm3 : ArenaExtends input.env.names input3.env.names)
-    (hE3 : EnvOK recorded.t input3.env synthetic.Context.LIVE rows)
+    (hE3 : EnvOK recorded.t input3.env input3.context rows)
     (cached3 : CachedContextOK input3)
-    (hflat3 : input3.env.name_map.flat = none) (hroute3 : SpellingRouteTotal input3)
+    (hnames3 : NameMapTotal input3.env) (hroute3 : SpellingRouteTotal input3)
     (base3 : HolderOK input3.t input3.env input3.base_verdicts.1 input3.base_verdicts.2)
     (hnt3 : NameTablesOK input3.env) (hrecR : ∀ rn ∈ recnames.val, RecGood input3.env rn)
     (hlw3 : LevelArenaWF input3.t.u.levels)
@@ -66,7 +66,7 @@ theorem inductive_generate_inner_of_front
       TermArenasExtend input.t.scope out4.t.scope → ArenaExtends input.t.u.levels out4.t.u.levels →
       TermArenasExtend ck5.en.t.scope out4.t.scope → ArenaExtends ck5.en.t.u.levels out4.t.u.levels →
       ArenaExtends input.env.names out4.env.names → NameTablesOK out4.env →
-      nbe.Known.new out4.env synthetic.Context.LIVE = nbe.Known.new input3.env synthetic.Context.LIVE →
+      HeadsKept input3.env input3.context out4.env out4.context →
       (∀ W', NativeOK W' ⟨checksOut, out4.env⟩ → StoreInv W' Ghost.init checksOut out4.env) →
       HolderOK out4.t out4.env checksOut.verdict_known checksOut.native →
       List.Forall₂ (IndRow i0.params recursive (alloc.vec.Vec.deref names) res) (inds.val.zip ils.val) ds →
@@ -78,7 +78,7 @@ theorem inductive_generate_inner_of_front
         d.kind = .Recursor np ni nm nmin rules k ind → ind ∈ inds.val.map (·.d.name) ∧
           ∀ r ∈ rules.val, r.ctor ∈ ctors.val.map (·.d.name)) →
       (∀ i ∈ inds.val, DeclFacts out4.t out4.env i.d) →
-      EnvOK out4.t out4.env synthetic.Context.LIVE
+      EnvOK out4.t out4.env out4.context
         (decls.val.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
             (ctors.val.foldl (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) =>
                 Function.update r c.d.name (some (ctorRow i0.params c)))
@@ -220,7 +220,7 @@ theorem inductive_generate_inner_of_front
       TermArenasExtend ck8.en.t.scope out4.t.scope ∧ ArenaExtends ck8.en.t.u.levels out4.t.u.levels ∧
       ArenaExtends ck7.en.t.u.levels ck8.en.t.u.levels ∧
       ArenaExtends inp2.env.names out4.env.names ∧ NameTablesOK out4.env ∧
-      nbe.Known.new out4.env synthetic.Context.LIVE = nbe.Known.new inp2.env synthetic.Context.LIVE ∧
+      HeadsKept inp2.env inp2.context out4.env out4.context ∧
       (∀ W', NativeOK W' ⟨checksOut, out4.env⟩ → StoreInv W' Ghost.init checksOut out4.env) ∧
       (∀ d ∈ decls.val, RowOK out4.t out4.env d) ∧
       (∀ (n : U32) (d0 : env.Decl), rows n = some d0 → (decls.val.foldl
@@ -230,7 +230,7 @@ theorem inductive_generate_inner_of_front
             Function.update r c.d.name (some (ctorRow i0.params c)))
           (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
             rows))) n = some d0) ∧
-      EnvOK out4.t out4.env synthetic.Context.LIVE (decls.val.foldl
+      EnvOK out4.t out4.env out4.context (decls.val.foldl
         (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
         (ctors.val.foldl
           (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) =>
