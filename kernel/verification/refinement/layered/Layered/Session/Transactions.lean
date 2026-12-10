@@ -158,13 +158,6 @@ def TermsBackingKept (t t' : term.Terms) : Prop :=
   t'.u.levels.leases = t.u.levels.leases ∧ t'.u.levels.base.flat.isNone = t.u.levels.base.flat.isNone ∧
   t'.u.map.leases = t.u.map.leases ∧ t'.u.map.base.flat.isNone = t.u.map.base.flat.isNone
 
-theorem arena_push_backing {α : Type} {a a' : verified_arena.Arena α} {x : α}
-    (h : verified_arena.Arena.push a x = Result.ok a') : a'.leases = a.leases ∧ a'.base = a.base := by
-  unfold verified_arena.Arena.push at h
-  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  cases Result.ok_injective h
-  exact ⟨rfl, rfl⟩
-
 theorem arc_exclusive_mut_eq {T : Type} {a : alloc.sync.Arc T} {t : T} {back : T → alloc.sync.Arc T}
     (h : verified_exclusive.arc_exclusive_mut a = Result.ok (t, back)) : t = a ∧ ∀ y, back y = y := by
   unfold verified_exclusive.arc_exclusive_mut at h
