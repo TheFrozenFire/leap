@@ -4,7 +4,7 @@ import Layered.Check.InductiveEndToEnd
 /-!
 # Per-call Entry Point for Inductive Declarations
 
-Composes `declaration.Input.declare` on an inductive block (`declare_ok_dispatch_with`,
+Composes `declaration.Input.declare` on an inductive block (`declare_ok_cases`,
 `inductive_add_typed_outer_eq`, `finish_package_ok`) with `inductive_add_typed_metalean_sound`.
 -/
 
@@ -21,16 +21,6 @@ open Layered.Check Layered.Builtins
 
 namespace Layered.Check
 
-/-- Inside a module (`parse.views.Input.in_module`), a fresh declaration's names are registered in
-the view (`parse/views.rs` `register_installed`); outside one the input is kept. -/
-def InstalledRegistered (block : declaration.InductiveBlock) (inp2 inp' : parse.Input) : Prop :=
-  (parse.views.Input.in_module inp2 = Result.ok false ∧ inp' = inp2) ∨
-  (parse.views.Input.in_module inp2 = Result.ok true ∧
-    ∃ (names types : alloc.vec.Vec U32),
-      declaration.Declaration.names (.Inductive block) = Result.ok (names, types) ∧
-      parse.views.Input.register_installed inp2 (alloc.vec.Vec.deref names) (alloc.vec.Vec.deref types) =
-        Result.ok inp')
-
 /-- Splitting `declaration.Input.declare` on a fresh inductive block into `inductive.add_typed`,
 `parse.Input.finish_package` and, inside a module, the registration of the installed names,
 exporting the outer frame and checking-store invariants. -/
@@ -41,7 +31,7 @@ theorem inductive_declare_entry_ok
     ∃ inp1 inp2 : parse.Input,
       inductive.add_typed inp block = Result.ok (.Ok (), inp1) ∧
       parse.Input.finish_package inp1 (.Ok ()) = Result.ok (.Ok (), inp2) ∧
-      InstalledRegistered block inp2 inp' ∧
+      DeclRegistered (.Inductive block) inp2 inp' ∧
       inp2.t = inp1.t ∧
       inp2.env = inp1.env ∧
       InputOuterEq inp2 inp ∧
@@ -84,7 +74,7 @@ theorem inductive_declare_entry_sound
     ∃ (inp1 inp2 : parse.Input) (knOut : nbe.Known),
       inductive.add_typed inp block = Result.ok (.Ok (), inp1) ∧
       parse.Input.finish_package inp1 (.Ok ()) = Result.ok (.Ok (), inp2) ∧
-      InstalledRegistered block inp2 inp' ∧
+      DeclRegistered (.Inductive block) inp2 inp' ∧
       inp2.t = inp1.t ∧
       inp2.env = inp1.env ∧
       InputOuterEq inp2 inp ∧

@@ -1308,23 +1308,26 @@ theorem declare_inner_arms {inp checked : parse.Input} {d : declaration.Declarat
           exact ⟨kindStr, s, decl, inp1, hks, hs, hr1, hqd, hfp⟩
       | MutualDefinitions defs safety => exact hdi
 
-theorem declare_ok_dispatch_with {inp inp' : parse.Input} {d : declaration.Declaration}
-    (hInnerFrame : ∀ inp1, declaration.Input.declare_inner inp d = Result.ok (.Ok (), inp1) →
-      inp1.views.current = none ∧ inp1.transaction_failed = inp.transaction_failed)
+/-- A fresh declaration's names are registered in the active module's view by the checked input
+(`parse/views.rs` `register_installed`); otherwise the checked input is the result. -/
+def DeclRegistered (d : declaration.Declaration) (checked inp' : parse.Input) : Prop :=
+  inp' = checked ∨ ∃ (names types : alloc.vec.Vec U32), d.names = Result.ok (names, types) ∧
+    parse.views.Input.in_module checked = Result.ok true ∧
+    parse.views.Input.register_installed checked names.deref types.deref = Result.ok inp'
+
+/-- `declaration.Input.declare` on acceptance (`declaration.rs:223-246`): the transaction is live, the inner
+checker accepts into `checked` by the Rust arm the redeclaration test selects, and the result registers
+the installed names when a module is active. -/
+theorem declare_ok_cases {inp inp' : parse.Input} {d : declaration.Declaration}
     (h : declaration.Input.declare inp d = Result.ok (.Ok (), inp')) :
-    inp.transaction_failed = false ∧
-    inp'.transaction_failed = false ∧
-    declaration.Input.declare_inner inp d = Result.ok (.Ok (), inp') ∧
-    ((declaration.identical.Input.identical_redeclaration inp d = Result.ok (.Ok true) ∧ inp' = inp) ∨
-     (declaration.identical.Input.identical_redeclaration inp d = Result.ok (.Ok false) ∧
-      DeclareArm inp inp' d)) := by
+    ∃ checked, inp.transaction_failed = false ∧
+      declaration.Input.declare_inner inp d = Result.ok (.Ok (), checked) ∧
+      ((declaration.identical.Input.identical_redeclaration inp d = Result.ok (.Ok true) ∧ checked = inp) ∨
+       (declaration.identical.Input.identical_redeclaration inp d = Result.ok (.Ok false) ∧
+        DeclareArm inp checked d)) ∧
+      DeclRegistered d checked inp' := by
   obtain ⟨checked, ready, inner, registration⟩ := declare_success_calls h
-  have ⟨idle, transaction⟩ := hInnerFrame checked inner
-  rcases registration with heq | ⟨_, _, _, active, _⟩
-  · subst inp'
-    exact ⟨ready, transaction.trans ready, inner, declare_inner_arms inner⟩
-  · unfold parse.views.Input.in_module at active
-    simp [idle, core.option.Option.is_some] at active
+  exact ⟨checked, ready, inner, declare_inner_arms inner, registration⟩
 
 /-- Proved `declare_inner` framing across ALL 7 arms (`Axiom`, `Definition`, `Theorem`, `Opaque`,
 `Inductive`, `Quotient`, `MutualDefinitions`) and identical redeclaration: preserves `views`,
@@ -1339,10 +1342,8 @@ theorem declare_inner_views_frame
     inp1.transaction_failed = inp.transaction_failed := by
   sorry
 
-/-- **Exact Rust-faithful case analysis of `declaration.Input.declare` (`R1` fixed — ZERO `hNoMod'`):**
-takes ONLY `(hNoMod : inp.views.current = none)` (plus `hMapErr1` for the auto-submit path in
-`install`) and proves `inp'.views.current = none`, `transaction_failed = false`, `declare_inner`,
-and the exact Rust declaration arm. -/
+/-- `declaration.Input.declare` on acceptance with no module active: `declare_ok_cases` without the
+registration, the views kept and the transaction live. -/
 theorem declare_ok_dispatch
     (hMapErr1 : ∀ r t t',
       core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
@@ -1357,13 +1358,12 @@ theorem declare_ok_dispatch
     ((declaration.identical.Input.identical_redeclaration inp d = Result.ok (.Ok true) ∧ inp' = inp) ∨
      (declaration.identical.Input.identical_redeclaration inp d = Result.ok (.Ok false) ∧
       DeclareArm inp inp' d)) := by
-  have hIF : ∀ inp1, declaration.Input.declare_inner inp d = Result.ok (.Ok (), inp1) →
-      inp1.views.current = none ∧ inp1.transaction_failed = inp.transaction_failed := by
-    intro inp1 hdi
-    obtain ⟨hvw, _, htf⟩ := declare_inner_views_frame hMapErr1 hdi
-    exact ⟨by rw [hvw]; exact hNoMod, htf⟩
-  obtain ⟨htf0, htf', hdi, hcases⟩ := declare_ok_dispatch_with hIF h
-  exact ⟨htf0, htf', (declare_inner_views_frame hMapErr1 hdi).1, hdi, hcases⟩
+  obtain ⟨checked, ready, inner, arms, registration⟩ := declare_ok_cases h
+  obtain ⟨hvw, _, htf⟩ := declare_inner_views_frame hMapErr1 inner
+  rcases registration with rfl | ⟨_, _, _, active, _⟩
+  · exact ⟨ready, htf.trans ready, hvw, inner, arms⟩
+  · unfold parse.views.Input.in_module at active
+    simp [hvw, hNoMod, core.option.Option.is_some] at active
 
 /-- `quotient::declare` of a quotient row followed by `finish_package` (`quotient.rs:17-63`,
 `parse.rs:1146-1151`), shared by the typed `declare` and the NDJSON `quot` record. The quotient checkers use private stores. Finishing the package preserves the entry verdict map and its key. -/
@@ -1446,8 +1446,8 @@ theorem quotient_package_entry_sound {inp inp1 inp' : parse.Input} {decl : env.D
               (L.E[.nil] ⊢ ty' ≡ ty₂ : .sort lv) := by
   sorry
 
-/-- **Entry-Point Quotient Declaration Metalean Soundness (`R1` + `B2` fixed):**
-eliminates `hNoMod'`, `hStrOk`, and `hDeclKind` completely, composes `declare_ok_dispatch_with` +
+/-- **Entry-Point Quotient Declaration Metalean Soundness:**
+composes `declare_ok_cases` +
 `quotient_declare_metalean_sound` + `finish_package_ok`, exports `decl.params.val.Nodup`,
 `NameTablesOK inp'.env`, `EnvOK` at both `LIVE` and `inp'.context`, ALL chaining fields (`jobs`,
 `stores`, `views`, `transaction`, `transaction_failed = false`, `context`), and `quotient_declare_metalean_sound`'s closed Metalean typing
@@ -1459,18 +1459,18 @@ theorem quotient_declare_entry_sound {inp inp' : parse.Input}
     (hinst : InstOK inp.t) (hnt : NameTablesOK inp.env)
     (hE : EnvOK inp.t inp.env inp.context rows)
     (hlive : inp.context.live = false)
-    (hNoMod : inp.views.current = none)
     (hroot : inp.root = false)
     (hFresh : declaration.identical.Input.identical_redeclaration inp (.Quotient sig kind) = Result.ok (.Ok false))
     (h : declaration.Input.declare inp (.Quotient sig kind) = Result.ok (.Ok (), inp')) :
-    ∃ (kindStr : Str) (s : String) (decl : env.Decl) (inp1 : parse.Input)
+    ∃ (kindStr : Str) (s : String) (decl : env.Decl) (inp1 inp2 : parse.Input)
       (quot mk eq u v : U32) (eA eB e3 : env.Environment) (ck6 : check.Checker),
       declaration.QuotientKind.as_str kind = Result.ok kindStr ∧
       StdModel.strOfString s = Result.ok kindStr ∧
       declaration.Signature.into_decl sig inp (.Quot s) false false = Result.ok (.Ok decl) ∧
       decl.kind = .Quot s ∧ decl.params.val.Nodup ∧
       quotient.declare inp decl kindStr = Result.ok (.Ok (), inp1) ∧
-      parse.Input.finish_package inp1 (.Ok ()) = Result.ok (.Ok (), inp') ∧
+      parse.Input.finish_package inp1 (.Ok ()) = Result.ok (.Ok (), inp2) ∧
+      DeclRegistered (.Quotient sig kind) inp2 inp' ∧
       ((kindStr = toStr "type" ∧ quot = decl.name ∧ eA = inp.env) ∨
        (kindStr ≠ toStr "type" ∧ env.Environment.name inp.env (toStr "Quot") = Result.ok (quot, eA))) ∧
       env.Environment.name eA (toStr "Quot.mk") = Result.ok (mk, eB) ∧
@@ -1499,10 +1499,10 @@ theorem quotient_declare_entry_sound {inp inp' : parse.Input}
           (eqReflRaw eq eu)) ∧
       decl.unsafe_ = false ∧ decl.«partial» = false ∧
       rows decl.name = none ∧
-      NameTablesOK inp'.env ∧
-      EnvOK inp.t inp'.env synthetic.Context.LIVE (Function.update rows decl.name (some decl)) ∧
-      EnvOK inp.t inp'.env inp'.context (Function.update rows decl.name (some decl)) ∧
-      inp'.env.names = e3.names ∧ inp'.env.name_map = e3.name_map ∧ inp'.env.name_keys = e3.name_keys ∧
+      NameTablesOK inp2.env ∧
+      EnvOK inp.t inp2.env synthetic.Context.LIVE (Function.update rows decl.name (some decl)) ∧
+      EnvOK inp.t inp2.env inp2.context (Function.update rows decl.name (some decl)) ∧
+      inp2.env.names = e3.names ∧ inp2.env.name_map = e3.name_map ∧ inp2.env.name_keys = e3.name_keys ∧
       DeclsKept inp.env e3 ∧ NamesGrow inp.env e3 ∧ NamesKeep inp.env e3 ∧
       EnvOK ck6.en.t e3 synthetic.Context.LIVE rows ∧ KnownOK e3 synthetic.Context.LIVE ck6.en.known ∧
       nbe.Known.new e3 synthetic.Context.LIVE = Result.ok ck6.en.known ∧
@@ -1510,23 +1510,23 @@ theorem quotient_declare_entry_sound {inp inp' : parse.Input}
       StoreOK ck6.en.t.u.levels ck6.en.t.scope ∧ LevelArenaWF ck6.en.t.u.levels ∧
       NodeOverlayOK ck6.en ∧ ck6.en.locals.val ≠ [] ∧
       TermArenasExtend inp.t.scope ck6.en.t.scope ∧ ArenaExtends inp.t.u.levels ck6.en.t.u.levels ∧
-      inp'.t = inp1.t ∧ inp'.env = inp1.env ∧
-      inp'.jobs = inp.jobs ∧
-      inp'.stores = inp.stores ∧ inp'.views = inp.views ∧ inp'.transaction = inp.transaction ∧
-      inp'.transaction_failed = false ∧ inp'.context = inp.context ∧
-      inp'.generations = inp.generations ∧
-      inp1.package_verdicts = inp.package_verdicts ∧ inp'.package_verdicts.2 = inp.package_verdicts.2 ∧ inp'.package_verdicts.1 = inp.package_verdicts.1 ∧
+      inp2.t = inp1.t ∧ inp2.env = inp1.env ∧
+      inp2.jobs = inp.jobs ∧
+      inp2.stores = inp.stores ∧ inp2.views = inp.views ∧ inp2.transaction = inp.transaction ∧
+      inp2.transaction_failed = false ∧ inp2.context = inp.context ∧
+      inp2.generations = inp.generations ∧
+      inp1.package_verdicts = inp.package_verdicts ∧ inp2.package_verdicts.2 = inp.package_verdicts.2 ∧ inp2.package_verdicts.1 = inp.package_verdicts.1 ∧
       ∀ (g : GenContextC),
         let W := engineWorld ck6.en
         GenKnownMatch W g →
         (∀ (n : U32), W.authorized n →
           (∀ z, W.known.nat_zero = some z → W.ReservedSafe W.known.nat_zero z) ∧
           (∀ s, W.known.nat_succ = some s → W.ReservedSafe W.known.nat_succ s)) →
-        (EnvOK inp'.t inp'.env synthetic.Context.LIVE (Function.update rows decl.name (some decl)) ∧
-          EnvOK inp'.t inp'.env inp'.context (Function.update rows decl.name (some decl)) ∧
-          StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
-          TermArenasExtend inp.t.scope inp'.t.scope ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels ∧
-          ArenaExtends ck6.en.t.u.levels inp'.t.u.levels) ∧
+        (EnvOK inp2.t inp2.env synthetic.Context.LIVE (Function.update rows decl.name (some decl)) ∧
+          EnvOK inp2.t inp2.env inp2.context (Function.update rows decl.name (some decl)) ∧
+          StoreOK inp2.t.u.levels inp2.t.scope ∧ LevelArenaWF inp2.t.u.levels ∧ InstOK inp2.t ∧
+          TermArenasExtend inp.t.scope inp2.t.scope ∧ ArenaExtends inp.t.u.levels inp2.t.u.levels ∧
+          ArenaExtends ck6.en.t.u.levels inp2.t.u.levels) ∧
         ∀ (L : LogicalWorld),
           WorldAgreesC W g (CTermNames W.node decl.ty) L →
           L.ps = decl.params.val → L.unsafe_ = false →
