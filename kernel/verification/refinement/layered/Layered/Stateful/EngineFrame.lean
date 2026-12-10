@@ -2067,7 +2067,7 @@ private theorem store_clear_fresh {s s' : nbe.Store} (h : nbe.Store.clear s = .o
     unfold alloc.vec.Vec.clear at hlocs
     cases Result.ok_injective hlocs
     rfl
-  refine ⟨?_, (universes_default_spec hu).2, hl0⟩
+  refine ⟨?_, (universes_default_spec hu).2.1, hl0⟩
   rw [vec_push_val_ef hv, hv0]
   rfl
 

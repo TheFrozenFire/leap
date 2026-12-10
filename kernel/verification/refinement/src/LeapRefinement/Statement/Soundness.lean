@@ -169,9 +169,10 @@ def Consistent {ζ : Sigs} (E : Env ζ) : Prop :=
 
 /-! ### Soundness and non-vacuity -/
 
-/-- What the kernel accepted on each input of `tr` is realized by a well-formed environment that answers every
-inspection since the last rollback and every query as the transcript says, extends along the transcript between
-rollbacks, and is consistent when restricted to any dependency-closed part with only the standard axioms. -/
+/-- At every prefix of `tr` and on every input, everything the kernel accepted is realized by a well-formed
+environment `E`, which answers every inspection since the last rollback and every query as the transcript says, and
+which extends along the transcript between rollbacks. Every dependency-closed part of what was accepted that uses only
+the standard axioms is realized by a well-formed, consistent environment `E'`, possibly different from `E`. -/
 def SoundTranscript (tr : Transcript) : Prop :=
       ∃ ms, Readable tr ms ∧
       ∃ (envAt : (i : Nat) → i ≤ tr.length → InputId → Σ ζ : Sigs, Σ E : Env ζ, Roles E),
