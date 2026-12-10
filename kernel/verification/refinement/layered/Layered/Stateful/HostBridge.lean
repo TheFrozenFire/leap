@@ -248,8 +248,9 @@ theorem stringSupportSafe_of_schema {W : Layered.Nbe.World} {e : U32} (h : W.Str
 
 /-- Every derivation satisfies `SafeCheckMotive` (induction on `Derives`). The non-congruence cases
 are `inferConst` (its `.full` premise gives `d.Safe` and the level scope), `inferSort` (level scope),
-`inferProj` (the owner's `d.Safe` from the `projType` premise), `inferStr` (`stringFullSchema`'s
-`StringTypeSchema`), and `checkValueLamSame` (the shared domain is safe as part of the type). -/
+`inferProj` (the owner's `d.Safe` from the `projType` premise), `inferNat` (`W.known.nat` reserved safe),
+`inferStr` (`stringFullSchema`'s `StringTypeSchema`), and `checkValueLamSame` (the shared domain is safe
+as part of the type). -/
 theorem derives_safeCheck {W : Layered.Nbe.World} {Δ : Layered.Nbe.Ctx} {f : Layered.Nbe.Form}
     (h : Derives W Δ f) : SafeCheckMotive W Δ f := by
   sorry
