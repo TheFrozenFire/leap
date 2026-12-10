@@ -1,7 +1,8 @@
 import Layered.Stateful.Module
 import Layered.Stateful.ModuleImport
 import Layered.Stateful.StepSim
-import LeapRefinement.Statement.Theorem
+import LeapRefinement.Statement.Runs
+import LeapRefinement.Statement.Soundness
 import LeapRefinement.Statement.ConsistencyBridge
 import LeapRefinement.Host.Concurrent
 

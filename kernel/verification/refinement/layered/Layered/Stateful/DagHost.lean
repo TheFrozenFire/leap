@@ -36,26 +36,27 @@ inductive DropM6 where
   | frozen (id : FrozenId)
 
 /-- The operands an M6 call resolves at entry, beyond those in its call tag. -/
-def ArgsM6 : CallM6 → Type
-  | .session c => SessionArgs c
-  | .newRoot _ => Unit
-  | .nameNativeModule _ _ nm => Subtype (fun _ : parse.Input => nm.toUTF8.size ≤ Usize.max)
-  | .enterRootView _ _ nm imports mask => Subtype (fun _ : parse.Input =>
-      nm.toUTF8.size ≤ Usize.max ∧ imports.length ≤ Usize.max ∧ mask.length ≤ Usize.max)
-  | .beginModuleArtifact _ arg => parse.Input × Subtype arg.AtABI
-  | .commitModuleArtifact _ _ arg _ => parse.Input × parse.artifact.ModuleCheckpoint × Subtype arg.AtABI
-  | .rollbackModuleArtifact .. => parse.Input × parse.artifact.ModuleCheckpoint
-  | .importModuleArtifact _ arg bytes _ => parse.Input × Subtype arg.AtABI × PLift (bytes.length ≤ Usize.max)
-  | .writeBootstrap _ _ secs _ => parse.Input × PLift (secs.length ≤ Usize.max)
+def ArgsM6 : CallM6 → Type 1
+  | .session c => ULift (SessionArgs c)
+  | .newRoot _ => PUnit
+  | .nameNativeModule _ _ nm => ULift (Subtype (fun _ : parse.Input => nm.toUTF8.size ≤ Usize.max))
+  | .enterRootView _ _ nm imports mask => ULift (Subtype (fun _ : parse.Input =>
+      nm.toUTF8.size ≤ Usize.max ∧ imports.length ≤ Usize.max ∧ mask.length ≤ Usize.max))
+  | .beginModuleArtifact _ arg => ULift (parse.Input × Subtype arg.AtABI)
+  | .commitModuleArtifact _ _ arg _ => ULift (parse.Input × parse.artifact.ModuleCheckpoint × Subtype arg.AtABI)
+  | .rollbackModuleArtifact .. => ULift (parse.Input × parse.artifact.ModuleCheckpoint)
+  | .importModuleArtifact _ arg bytes _ =>
+      ULift (parse.Input × Subtype arg.AtABI × PLift (bytes.length ≤ Usize.max))
+  | .writeBootstrap _ _ secs _ => ULift (parse.Input × PLift (secs.length ≤ Usize.max))
   | .loadBootstrapMapped bytes secs .. | .loadBootstrapMappedRoot bytes secs .. =>
       Subtype (fun backing : Backing => MappedBytes backing bytes) × PLift (secs.length ≤ Usize.max)
-  | .freeze _ => parse.Input
-  | .thaw .. => alloc.sync.Arc snapshot.thaw.Frozen
+  | .freeze _ => ULift parse.Input
+  | .thaw .. => ULift (alloc.sync.Arc snapshot.thaw.Frozen)
 
 /-- What an M6 call hands back besides its return: the receiver it mutated and the kernel's raw result where the
 return is derived from it. -/
 def WritebackM6 : (c : CallM6) → ArgsM6 c → CallReturnM6 c → Type
-  | .session c, args, ret => SessionWriteback c args ret
+  | .session c, args, ret => SessionWriteback c args.down ret
   | .beginModuleArtifact .., _, _ => parse.Input × core.result.Result parse.artifact.ModuleCheckpoint KernelError
   | .commitModuleArtifact .., _, _ => parse.Input × core.result.Result parse.artifact.Section KernelError
   | .importModuleArtifact .., _, _ =>
@@ -73,19 +74,19 @@ def m6ABI : ABI := ⟨HostStateM6, DropM6, CallM6, ArgsM6, CallReturnM6, Writeba
 /-- The code each M6 entry runs: the derived core of the kernel's entry function. -/
 noncomputable def m6EntryCode (c : CallM6) (args : ArgsM6 c) : EntryCode (Entry.abi (A := m6ABI) c args) := by
   cases c with
-  | session c => exact ⟨(sessionEntryCode c args).Output, (sessionEntryCode c args).body, (sessionEntryCode c args).pack⟩
+  | session c => exact ⟨(sessionEntryCode c args.down).Output, (sessionEntryCode c args.down).body, (sessionEntryCode c args.down).pack⟩
   | newRoot threads => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.Input.new_root threads) (Leap.Host.Generated.Body.Kernel.parse.Input.new_root.recovers threads)).body, fun p => p.2⟩
-  | nameNativeModule _ idx nm => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.views.Input.name_native_module args.val idx (stringToStr nm args.property)) (Leap.Host.Generated.Body.Kernel.parse.views.Input.name_native_module.recovers args.val idx (stringToStr nm args.property))).body, fun p => (p.1, p.2)⟩
-  | enterRootView _ idx nm imports mask => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.views.Input.enter_root_view args.val idx (stringToStr nm args.property.1) (abiSlice imports args.property.2.1) (abiSlice mask args.property.2.2)) (Leap.Host.Generated.Body.Kernel.parse.views.Input.enter_root_view.recovers args.val idx (stringToStr nm args.property.1) (abiSlice imports args.property.2.1) (abiSlice mask args.property.2.2))).body, fun p => (p.1, p.2)⟩
-  | beginModuleArtifact _ _ => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.artifact.Input.begin_module_artifact args.1 args.2.val) (Leap.Host.Generated.Body.Kernel.parse.artifact.Input.begin_module_artifact.recovers args.1 args.2.val)).body, fun p => (p.2.2, p.2.1)⟩
-  | commitModuleArtifact _ _ _ prov => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.artifact.io.Input.commit_module_artifact args.1 args.2.1 args.2.2.val (abiProvenance prov)) (Leap.Host.Generated.Body.Kernel.parse.artifact.io.Input.commit_module_artifact.recovers args.1 args.2.1 args.2.2.val (abiProvenance prov))).body, fun p => (p.2.2, p.2.1)⟩
-  | rollbackModuleArtifact _ _ => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.artifact.Input.rollback_module_artifact args.1 args.2) (Leap.Host.Generated.Body.Kernel.parse.artifact.Input.rollback_module_artifact.recovers args.1 args.2)).body, fun p => (p.1, p.2)⟩
-  | importModuleArtifact _ _ bytes hash => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.artifact.io.Input.import_module_artifact args.1 args.2.1.val (abiBytes bytes args.2.2.down) (abiDigest hash)) (Leap.Host.Generated.Body.Kernel.parse.artifact.io.Input.import_module_artifact.recovers args.1 args.2.1.val (abiBytes bytes args.2.2.down) (abiDigest hash))).body, fun p => (p.2.2, p.2.1)⟩
-  | writeBootstrap _ path secs tc => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.snapshot.write_bootstrap args.1 (pathOfString path) (abiSections secs args.2.down) (abiDigest tc)) (Leap.Host.Generated.Body.Kernel.snapshot.write_bootstrap.recovers args.1 (pathOfString path) (abiSections secs args.2.down) (abiDigest tc))).body, fun p => p.2⟩
+  | nameNativeModule _ idx nm => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.views.Input.name_native_module args.down.val idx (stringToStr nm args.down.property)) (Leap.Host.Generated.Body.Kernel.parse.views.Input.name_native_module.recovers args.down.val idx (stringToStr nm args.down.property))).body, fun p => (p.1, p.2)⟩
+  | enterRootView _ idx nm imports mask => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.views.Input.enter_root_view args.down.val idx (stringToStr nm args.down.property.1) (abiSlice imports args.down.property.2.1) (abiSlice mask args.down.property.2.2)) (Leap.Host.Generated.Body.Kernel.parse.views.Input.enter_root_view.recovers args.down.val idx (stringToStr nm args.down.property.1) (abiSlice imports args.down.property.2.1) (abiSlice mask args.down.property.2.2))).body, fun p => (p.1, p.2)⟩
+  | beginModuleArtifact _ _ => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.artifact.Input.begin_module_artifact args.down.1 args.down.2.val) (Leap.Host.Generated.Body.Kernel.parse.artifact.Input.begin_module_artifact.recovers args.down.1 args.down.2.val)).body, fun p => (p.2.2, p.2.1)⟩
+  | commitModuleArtifact _ _ _ prov => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.artifact.io.Input.commit_module_artifact args.down.1 args.down.2.1 args.down.2.2.val (abiProvenance prov)) (Leap.Host.Generated.Body.Kernel.parse.artifact.io.Input.commit_module_artifact.recovers args.down.1 args.down.2.1 args.down.2.2.val (abiProvenance prov))).body, fun p => (p.2.2, p.2.1)⟩
+  | rollbackModuleArtifact _ _ => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.artifact.Input.rollback_module_artifact args.down.1 args.down.2) (Leap.Host.Generated.Body.Kernel.parse.artifact.Input.rollback_module_artifact.recovers args.down.1 args.down.2)).body, fun p => (p.1, p.2)⟩
+  | importModuleArtifact _ _ bytes hash => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.artifact.io.Input.import_module_artifact args.down.1 args.down.2.1.val (abiBytes bytes args.down.2.2.down) (abiDigest hash)) (Leap.Host.Generated.Body.Kernel.parse.artifact.io.Input.import_module_artifact.recovers args.down.1 args.down.2.1.val (abiBytes bytes args.down.2.2.down) (abiDigest hash))).body, fun p => (p.2.2, p.2.1)⟩
+  | writeBootstrap _ path secs tc => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.snapshot.write_bootstrap args.down.1 (pathOfString path) (abiSections secs args.down.2.down) (abiDigest tc)) (Leap.Host.Generated.Body.Kernel.snapshot.write_bootstrap.recovers args.down.1 (pathOfString path) (abiSections secs args.down.2.down) (abiDigest tc))).body, fun p => p.2⟩
   | loadBootstrapMapped _ secs tc threads => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.snapshot.load_bootstrap_mapped args.1.val (abiSections secs args.2.down) (abiDigest tc) threads) (Leap.Host.Generated.Body.Kernel.snapshot.load_bootstrap_mapped.recovers args.1.val (abiSections secs args.2.down) (abiDigest tc) threads)).body, fun p => p.2⟩
   | loadBootstrapMappedRoot _ secs tc threads => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.snapshot.load_bootstrap_mapped_root args.1.val (abiSections secs args.2.down) (abiDigest tc) threads) (Leap.Host.Generated.Body.Kernel.snapshot.load_bootstrap_mapped_root.recovers args.1.val (abiSections secs args.2.down) (abiDigest tc) threads)).body, fun p => p.2⟩
-  | freeze _ => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.snapshot.thaw.freeze args) (Leap.Host.Generated.Body.Kernel.snapshot.thaw.freeze.recovers args)).body, fun p => p.2⟩
-  | thaw _ threads => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.snapshot.thaw.thaw args threads) (Leap.Host.Generated.Body.Kernel.snapshot.thaw.thaw.recovers args threads)).body, fun p => p.2⟩
+  | freeze _ => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.snapshot.thaw.freeze args.down) (Leap.Host.Generated.Body.Kernel.snapshot.thaw.freeze.recovers args.down)).body, fun p => p.2⟩
+  | thaw _ threads => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.snapshot.thaw.thaw args.down threads) (Leap.Host.Generated.Body.Kernel.snapshot.thaw.thaw.recovers args.down threads)).body, fun p => p.2⟩
 
 /-! ### Public handle-table operations -/
 
@@ -107,19 +108,19 @@ noncomputable def sessionArgsAtM6 (st : HostStateM6) : (c : Call) → Option (Se
 
 /-- `args` are the operands the handles of `c` name in `st`. -/
 def m6ArgsAt (st : HostStateM6) : (c : CallM6) → ArgsM6 c → Prop
-  | .session c, args => sessionArgsAtM6 st c = some args
+  | .session c, args => sessionArgsAtM6 st c = some args.down
   | .newRoot _, _ => True
-  | .nameNativeModule i .., args => st.inputs i = some args.val
-  | .enterRootView i .., args => st.inputs i = some args.val
-  | .beginModuleArtifact i _, args => st.inputs i = some args.1
-  | .importModuleArtifact i .., args => st.inputs i = some args.1
-  | .writeBootstrap i .., args => st.inputs i = some args.1
-  | .commitModuleArtifact i cp .., args => st.inputs i = some args.1 ∧ st.modTokens cp = some args.2.1
-  | .rollbackModuleArtifact i cp, args => st.inputs i = some args.1 ∧ st.modTokens cp = some args.2
+  | .nameNativeModule i .., args => st.inputs i = some args.down.val
+  | .enterRootView i .., args => st.inputs i = some args.down.val
+  | .beginModuleArtifact i _, args => st.inputs i = some args.down.1
+  | .importModuleArtifact i .., args => st.inputs i = some args.down.1
+  | .writeBootstrap i .., args => st.inputs i = some args.down.1
+  | .commitModuleArtifact i cp .., args => st.inputs i = some args.down.1 ∧ st.modTokens cp = some args.down.2.1
+  | .rollbackModuleArtifact i cp, args => st.inputs i = some args.down.1 ∧ st.modTokens cp = some args.down.2
   | .loadBootstrapMapped .., _ => True
   | .loadBootstrapMappedRoot .., _ => True
-  | .freeze i, args => st.inputs i = some args
-  | .thaw fid _, args => st.frozens fid = some args
+  | .freeze i, args => st.inputs i = some args.down
+  | .thaw fid _, args => st.frozens fid = some args.down
 
 /-- The session part of the leave state: the post state of a returning session call. -/
 noncomputable def m6SessionLeaveState (st : HostStateM6) (c : Call) (args : SessionArgs c) (ret : CallReturn c)
@@ -156,7 +157,7 @@ noncomputable def loadLeaveState (st : HostStateM6) (ret : core.result.Result In
 noncomputable def m6LeaveState (st : HostStateM6) (c : CallM6) (args : ArgsM6 c) (ret : CallReturnM6 c)
     (out : WritebackM6 c args ret) : Option HostStateM6 :=
   match c, args, ret, out with
-  | .session c, args, ret, out => m6SessionLeaveState st c args ret out
+  | .session c, args, ret, out => m6SessionLeaveState st c args.down ret out
   | .newRoot _, _, ret, inp' => if ret = st.nextInputId then some (st.allocInput inp') else none
   | .thaw .., _, ret, inp' => if ret = st.nextInputId then some (st.allocInput inp') else none
   | .nameNativeModule iid .., _, _, inp' => some (st.updateInput iid inp')

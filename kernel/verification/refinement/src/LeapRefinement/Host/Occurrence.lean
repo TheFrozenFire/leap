@@ -12,14 +12,16 @@ namespace Leap.Host.Occurrence
 
 universe u v
 
-/-- The public alphabet supplies the Rust argument and result types at each entry. -/
+/-- The public alphabet supplies the Rust argument and result types at each entry. Arguments live in any universe (a
+bootstrap load's `Arc<dyn …>` backing is in `Type 1`); returns and write-backs are what the extracted code produces,
+in `Type`. -/
 structure ABI where
   State : Type
   Drop : Type
   Call : Type u
   Args : Call → Type v
-  Return : Call → Type v
-  Writeback : (c : Call) → Args c → Return c → Type v
+  Return : Call → Type
+  Writeback : (c : Call) → Args c → Return c → Type
 
 /-- The lane and the activation whose body directly consumes the instruction reply. -/
 structure Activation (p : Nat) where
