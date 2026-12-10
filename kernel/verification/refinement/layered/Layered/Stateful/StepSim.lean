@@ -410,6 +410,7 @@ def StepSimStep (st : HostState) (ev : CallEvent)
     (tids' : InputId → List TokenId) (ownerOf' : Nat → U64) (ctr' : InputId → Nat) : Prop :=
   HostSim ev.post k' g' tids' ownerOf' ctr' ∧
   (∀ iid, ctr iid ≤ ctr' iid) ∧
+  (∀ iid', (∀ tid, (⟨ev.call, ev.ret⟩ : Event) ≠ ⟨.checkpoint iid', .Ok tid⟩) → ctr' iid' = ctr iid') ∧
   (∀ oid, oid < st.nextTokenEvent → ownerOf' oid = ownerOf oid) ∧
   (∀ (i : Nat) (iid : InputId),
     ModelEventSim (fun t => if t ≤ i then msPre else msPost) iid i ⟨ev.call, ev.ret⟩
@@ -523,6 +524,18 @@ theorem stepGraph_sim {st : HostState} {ev : CallEvent}
     (hsim : HostSim st k g tids ownerOf ctr) (hms : MeaningMatchesState st msPre)
     (hstep : StepGraph st ev) :
     StepSimPost st ev msPre (stepMeaningPost msPre ev.post) k g tids ownerOf ctr := by
-  sorry
+  cases hc : ev.call with
+  | strName .. | numName .. | level .. | node .. =>
+    exact stepGraph_sim_builders (by rw [hc]; trivial) hsim hms hstep
+  | inspect iid op =>
+    exact stepGraph_sim_inspect hc hsim hms hstep
+  | viewOp iid op =>
+    exact stepGraph_sim_viewOp hc hsim hms hstep
+  | releaseMem _ | takeRelease _ =>
+    exact stepGraph_sim_memory (by rw [hc]; trivial) hsim hms hstep
+  | newInput _ | declare _ _ | flush _ | checkpoint _ | commitCp _ _ | rollbackCp _ _
+  | whnfUnder .. | inferUnder .. | defEqUnder .. =>
+    rw [hc] at hpure
+    exact hpure.elim
 
 end Layered.Stateful

@@ -758,15 +758,15 @@ structure PhysWorldCoupled (W : Layered.Nbe.World) (g : GenContextC)
   spellingsInCone : ∀ sp ∈ fixedSpellings, ∀ h d, g.resolve sp = some h →
     W.decl h = some d → d.Safe → ∃ r ∈ C, r.name = sp
   levelsAgree : ∀ l u, W.level l = some u → RawUnivEval (srcLevelsOfWorld W) l u
-  /-- R2: `Nat`/`Bool` builtins resolved in `W.known` are safe (already in `C` via `spellingsInCone`,
-  because `builtins.rs:75-77` enforces reserved safety and `job.context.known` snapshots the
-  install-time context at `idx`). -/
+  /-- R2: `Nat`/`Bool` builtins that are both resolved in `W.known` and declared in `W.decl` are
+  safe (`builtins.rs:75-77`, matching `EnvOK.reservedSafe`; an input may intern `"Nat"` without
+  declaring it). -/
   knownReservedSafe :
-    (∀ n, W.known.nat = some n → ∃ d, W.decl n = some d ∧ d.Safe) ∧
-    (∀ n, W.known.nat_zero = some n → ∃ d, W.decl n = some d ∧ d.Safe) ∧
-    (∀ n, W.known.nat_succ = some n → ∃ d, W.decl n = some d ∧ d.Safe) ∧
-    (∀ n, W.known.bool_true = some n → ∃ d, W.decl n = some d ∧ d.Safe) ∧
-    (∀ n, W.known.bool_false = some n → ∃ d, W.decl n = some d ∧ d.Safe)
+    (∀ n d, W.known.nat = some n → W.decl n = some d → d.Safe) ∧
+    (∀ n d, W.known.nat_zero = some n → W.decl n = some d → d.Safe) ∧
+    (∀ n d, W.known.nat_succ = some n → W.decl n = some d → d.Safe) ∧
+    (∀ n d, W.known.bool_true = some n → W.decl n = some d → d.Safe) ∧
+    (∀ n d, W.known.bool_false = some n → W.decl n = some d → d.Safe)
   /-- Reserved package coherence: when `Nat` (resp. `Bool`) is safely resolved in `g`, its
   constructors `Nat.zero`/`Nat.succ` (resp. `Bool.true`/`Bool.false`) are safely resolved too. -/
   natCtorsResolved : ∀ n d, g.resolve `Nat = some n → W.decl n = some d → d.Safe →
@@ -849,23 +849,60 @@ theorem ctermNames_in_mentions {nodes : Nat → Option expr_ast.Node}
                         exact ⟨nm, hd, by simp [Model.Term.mentions, hm]⟩
     | _ => exact absurd (node_eq_of h ‹_›) (by simp)
 
-/-- `KnownKept W (keepOfCone C decodeName)` follows directly from `PhysWorldCoupled` (0 sorry!). -/
+/-- Augmenting a keep-mask with undeclared names does not change `restrictWorld`. -/
+theorem restrictWorld_keep_or_isNone (W : Layered.Nbe.World) (keep : U32 → Bool) :
+    restrictWorld W (fun n => keep n || (W.decl n).isNone) = restrictWorld W keep := by
+  unfold restrictWorld
+  congr 1
+  funext n
+  cases h : W.decl n <;> simp [h]
+
+/-- `KeepClosed` is preserved when undeclared names are added to `keep`. -/
+theorem KeepClosed.or_isNone {W : Layered.Nbe.World} {keep : U32 → Bool}
+    (h : KeepClosed W keep) :
+    KeepClosed W (fun n => keep n || (W.decl n).isNone) := by
+  have hk : ∀ n d, (keep n || (W.decl n).isNone) = true → W.decl n = some d → keep n = true := by
+    intro n d h' hd
+    rw [hd] at h'
+    simpa using h'
+  have hsk : ∀ hstr : StringKnownKept W keep,
+      StringKnownKept W (fun n => keep n || (W.decl n).isNone) := fun hs =>
+    ⟨fun n hn => by simp [hs.1 n hn], fun n hn => by simp [hs.2.1 n hn],
+     fun n hn => by simp [hs.2.2.1 n hn], fun n hn => by simp [hs.2.2.2.1 n hn],
+     fun n hn => by simp [hs.2.2.2.2.1 n hn], fun n hn => by simp [hs.2.2.2.2.2.1 n hn],
+     fun n hn => by simp [hs.2.2.2.2.2.2 n hn]⟩
+  refine ⟨fun n d m hkn hd hedge => by simp [h.rowClosed n d m (hk n d hkn hd) hd hedge],
+    fun n d hkn hd => h.declSafe n d (hk n d hkn hd) hd,
+    fun n d hkn hd => h.declNoFree n d (hk n d hkn hd) hd,
+    fun n d hkn hd =>
+      let hsc := h.declStrClean n d (hk n d hkn hd) hd
+      ⟨fun hs => hsk (hsc.1 hs),
+       fun val hints hkd hs => hsk (hsc.2.1 val hints hkd hs),
+       fun np ni nm nmin rules k ind r hkd hr hs => hsk (hsc.2.2 np ni nm nmin rules k ind r hkd hr hs)⟩⟩
+
+/-- `KnownKept W (fun n => keepOfCone C decodeName n || (W.decl n).isNone)` follows directly from
+`PhysWorldCoupled` (undeclared builtin slots stay `none` in `restrictWorld`, and declared ones are
+safe by `knownReservedSafe` hence in `C`). -/
 theorem knownKept_of_coupled {W : Layered.Nbe.World} {g : GenContextC}
     {decodeName : U32 → Option Model.Name} {C : List Model.Row}
     (hc : PhysWorldCoupled W g decodeName C) :
-    KnownKept W (keepOfCone C decodeName) := by
+    KnownKept W (fun n => keepOfCone C decodeName n || (W.decl n).isNone) := by
   have helper : ∀ sp ∈ fixedSpellings, ∀ n, g.resolve sp = some n →
-      (∃ d, W.decl n = some d ∧ d.Safe) → keepOfCone C decodeName n = true := by
-    intro sp hsp n hres ⟨d, hd, hsafe⟩
-    rw [keepOfCone_eq_true_iff]
-    obtain ⟨r, hrC, hrn⟩ := hc.spellingsInCone sp hsp n d hres hd hsafe
-    exact ⟨r, hrC, hrn ▸ hc.spellingsDecode sp hsp n hres⟩
+      (∀ d, W.decl n = some d → d.Safe) →
+      (keepOfCone C decodeName n || (W.decl n).isNone) = true := by
+    intro sp hsp n hres hsafe
+    cases hd : W.decl n with
+    | none => simp
+    | some d =>
+      simp only [Option.isNone_some, Bool.or_false, keepOfCone_eq_true_iff]
+      obtain ⟨r, hrC, hrn⟩ := hc.spellingsInCone sp hsp n d hres hd (hsafe d hd)
+      exact ⟨r, hrC, hrn ▸ hc.spellingsDecode sp hsp n hres⟩
   refine ⟨?_, ?_, ?_, ?_, ?_⟩
-  · intro n hn; exact helper `Nat (by decide) n (hc.knownMatch.nat ▸ hn) (hc.knownReservedSafe.1 n hn)
-  · intro n hn; exact helper `Nat.zero (by decide) n (hc.knownMatch.nat_zero ▸ hn) (hc.knownReservedSafe.2.1 n hn)
-  · intro n hn; exact helper `Nat.succ (by decide) n (hc.knownMatch.nat_succ ▸ hn) (hc.knownReservedSafe.2.2.1 n hn)
-  · intro n hn; exact helper `Bool.true (by decide) n (hc.knownMatch.bool_true ▸ hn) (hc.knownReservedSafe.2.2.2.1 n hn)
-  · intro n hn; exact helper `Bool.false (by decide) n (hc.knownMatch.bool_false ▸ hn) (hc.knownReservedSafe.2.2.2.2 n hn)
+  · intro n hn; exact helper `Nat (by decide) n (hc.knownMatch.nat ▸ hn) (fun d hd => hc.knownReservedSafe.1 n d hn hd)
+  · intro n hn; exact helper `Nat.zero (by decide) n (hc.knownMatch.nat_zero ▸ hn) (fun d hd => hc.knownReservedSafe.2.1 n d hn hd)
+  · intro n hn; exact helper `Nat.succ (by decide) n (hc.knownMatch.nat_succ ▸ hn) (fun d hd => hc.knownReservedSafe.2.2.1 n d hn hd)
+  · intro n hn; exact helper `Bool.true (by decide) n (hc.knownMatch.bool_true ▸ hn) (fun d hd => hc.knownReservedSafe.2.2.2.1 n d hn hd)
+  · intro n hn; exact helper `Bool.false (by decide) n (hc.knownMatch.bool_false ▸ hn) (fun d hd => hc.knownReservedSafe.2.2.2.2 n d hn hd)
 
 private theorem forall₂_mem_left {α β : Type} {R : α → β → Prop} :
     ∀ {l1 : List α} {l2 : List β}, List.Forall₂ R l1 l2 → ∀ {a}, a ∈ l1 → ∃ b ∈ l2, R a b
@@ -3152,11 +3189,20 @@ theorem constCheckEv_of_derives {P : Model.Pred} {ν : Model.Renaming} {W : Laye
     cases valH with
     | none => cases hvalMatch
     | some vh => exact ⟨vh, rfl⟩
-  have hcert' := declDerivesCert_restrict hKeepClosed (knownKept_of_coupled hc) hcert hnoFreeTy
-    (hkeepOf _ hsafeTy hmentionsTy) (fun hs => stringKnownKept_of_cone hc (hstrTy hs))
+  have hstrKeep : ∀ hstr : StringKnownKept W (keepOfCone C decodeName),
+      StringKnownKept W (fun n => keepOfCone C decodeName n || (W.decl n).isNone) := fun hs =>
+    ⟨fun n hn => by simp [hs.1 n hn], fun n hn => by simp [hs.2.1 n hn],
+     fun n hn => by simp [hs.2.2.1 n hn], fun n hn => by simp [hs.2.2.2.1 n hn],
+     fun n hn => by simp [hs.2.2.2.2.1 n hn], fun n hn => by simp [hs.2.2.2.2.2.1 n hn],
+     fun n hn => by simp [hs.2.2.2.2.2.2 n hn]⟩
+  have hcert' := declDerivesCert_restrict hKeepClosed.or_isNone (knownKept_of_coupled hc) hcert hnoFreeTy
+    (fun c hc' => by simp [hkeepOf _ hsafeTy hmentionsTy c hc'])
+    (fun hs => hstrKeep (stringKnownKept_of_cone hc (hstrTy hs)))
     (fun v hv => by
       obtain ⟨vt, -, -, hnf, hmn, -, hstr⟩ := hvalFacts v hv
-      exact ⟨hnf, hkeepOf v (hsafeV v hv) hmn, fun hs => stringKnownKept_of_cone hc (hstr hs)⟩)
+      exact ⟨hnf, fun c hc' => by simp [hkeepOf v (hsafeV v hv) hmn c hc'],
+        fun hs => hstrKeep (stringKnownKept_of_cone hc (hstr hs))⟩)
+  rw [restrictWorld_keep_or_isNone] at hcert'
   have hsound := Layered.Check.DeclDerivesCert.metalean_sound hcert' (g := g)
     (let k := hc.knownMatch; ⟨k.nat, k.nat_zero, k.nat_succ, k.string, k.string_of_list, k.char_, k.char_of_nat,
       k.list, k.list_nil, k.list_cons, k.bool_true, k.bool_false, k.eager_reduce, k.and_⟩)
