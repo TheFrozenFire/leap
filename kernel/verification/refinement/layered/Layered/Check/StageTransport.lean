@@ -232,9 +232,9 @@ theorem block_families_validated {inds : List inductive.Ind} {ils : List U32} {d
     refine ⟨ik.1, (List.of_mem_zip hik).1, hp, z, s, ?_, ?_, ?_⟩
     · rw [hc]
       simpa only [alloc.vec.Vec.deref, alloc.vec.Vec.val, Slice.from_val] using hzs
-    · have hc := Layered.Terms.arenaCell_of_index (α := alloc.sync.Arc Str) hz
+    · have hc := Leap.EndStatement.arenaCell_of_index (α := alloc.sync.Arc Str) hz
       simpa only [Layered.Terms.cast_usize_val] using hc
-    · have hc := Layered.Terms.arenaCell_of_index (α := alloc.sync.Arc Str) hs
+    · have hc := Leap.EndStatement.arenaCell_of_index (α := alloc.sync.Arc Str) hs
       simpa only [Layered.Terms.cast_usize_val] using hc
 
 theorem ascii_of {s : String} (h : s.toList.all (fun c => decide (c.toNat < 128)) = true) :
