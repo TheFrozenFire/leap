@@ -177,7 +177,24 @@ theorem budget_beat_ok_no_abort {b b' : limits.Budget}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hcall : limits.Budget.beat b = .ok (r, b')) :
     b'.reached = none → b.reached = none ∧ r = .Ok () := by
-  sorry
+  intro hnone
+  unfold limits.Budget.beat at hcall
+  obtain ⟨⟨c, ct⟩, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases c
+  · simp only [uncurry, Bool.false_eq_true, ↓reduceIte] at hcall
+    split at hcall
+    · obtain ⟨e, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+      cases Result.ok_injective hcall
+      simp at hnone
+    · cases Result.ok_injective hcall
+      exact ⟨hnone, rfl⟩
+    · obtain ⟨i, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+      cases Result.ok_injective hcall
+      exact ⟨hnone, rfl⟩
+  · simp only [uncurry, ↓reduceIte] at hcall
+    obtain ⟨e, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    cases Result.ok_injective hcall
+    simp at hnone
 
 /-- Seam B1 (`limits.Budget.finish`): accepting verdict `.Ok ()` forces `b.reached = none` and
 `r = .Ok ()` (since a reached limit overrides any `r` in `limits.rs:134`). -/
@@ -185,7 +202,11 @@ theorem budget_finish_ok {b : limits.Budget}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hfin : limits.Budget.finish b r = .ok (.Ok ())) :
     b.reached = none ∧ r = .Ok () := by
-  sorry
+  unfold limits.Budget.finish at hfin
+  split at hfin
+  · exact ⟨by assumption, Result.ok_injective hfin⟩
+  · obtain ⟨e, -, hfin⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hfin
+    cases Result.ok_injective hfin
 
 /-- Seam B2 (physical frame of the derived `check_declaration_loop` core): any completed checking loop on replies
 satisfying `CursorContractsOK`, whatever its cancellation and limit replies, preserves `TermsPhysOK`, `TermNamesIn`,
@@ -899,7 +920,9 @@ theorem modelEventSim_congr {ms₁ ms₂ : Nat → InputId → Meaning} {iid : I
     (h₀ : ms₁ i iid = ms₂ i iid) (h₁ : ms₁ (i + 1) iid = ms₂ (i + 1) iid)
     (hsim : ModelEventSim ms₁ iid i ev k k' tids tids') :
     ModelEventSim ms₂ iid i ev k k' tids tids' := by
-  sorry
+  unfold ModelEventSim at hsim ⊢
+  rw [← h₀, ← h₁]
+  exact hsim
 
 /-- `StepSimStep` preserves `MeaningMatchesState` from `st` / `msPre` to `ev.post` / `stepMeaningPost`. -/
 theorem meaningMatchesState_step {st : HostState} {ev : CallEvent}
