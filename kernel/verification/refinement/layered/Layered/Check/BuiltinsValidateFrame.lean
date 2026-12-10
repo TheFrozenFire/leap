@@ -1085,7 +1085,41 @@ theorem staticWorld_extends_of_priv_ext {t₀ t₁ : term.Terms}
     (hok0 : StoreOK t₀.u.levels t₀.scope) (hlw0 : LevelArenaWF t₀.u.levels)
     (hE0 : EnvOK t₀ ev ctx rows) :
     WorldExtends (staticWorld t₀ ev ctx kn) (staticWorld t₁ ev ctx kn) := by
-  sorry
+  have hxN : TermArenasExtend t₀.scope t₁.scope := hExt.2.2.2.2.2.1
+  have hxL : ArenaExtends t₀.u.levels t₁.u.levels := hExt.2.2.2.2.2.2.1
+  have hAuth : ∀ n, (staticWorld t₀ ev ctx kn).authorized n ↔ (staticWorld t₁ ev ctx kn).authorized n := by
+    intro n
+    unfold staticWorld; dsimp only
+    exact ⟨fun ⟨a, b⟩ => ⟨a, (nativeAuthorizedFrame t₀ t₁ ev ctx rows n hok0 hlw0 hE0 hxN hxL).mpr b⟩,
+           fun ⟨a, b⟩ => ⟨a, (nativeAuthorizedFrame t₀ t₁ ev ctx rows n hok0 hlw0 hE0 hxN hxL).mp b⟩⟩
+  have hNat : ∀ n op, (staticWorld t₀ ev ctx kn).natOp n = some op → (staticWorld t₁ ev ctx kn).natOp n = some op := by
+    intro n op h
+    have e : (staticWorld t₁ ev ctx kn).natOp n = (staticWorld t₀ ev ctx kn).natOp n := rfl
+    rw [e]; exact h
+  refine ⟨?node, ?src, ?level, fun _ _ h => h, rfl, hNat, fun n h => (hAuth n).mp h⟩
+  case node =>
+    intro e n h
+    unfold staticWorld at h ⊢
+    dsimp only at h ⊢
+    exact hxN.cells e.val n h
+  case src =>
+    intro l u h
+    unfold staticWorld at h ⊢
+    dsimp only at h ⊢
+    exact hxL l.val u h
+  case level =>
+    intro l u h
+    unfold staticWorld at h ⊢
+    dsimp only at h ⊢
+    by_cases hex0 : ∃ u', LvlEval (arenaCell t₀.u.levels) l u'
+    · rw [dif_pos hex0] at h
+      have hu0 : LvlEval (arenaCell t₀.u.levels) l u := by
+        rw [Option.some.injEq] at h; rw [← h]; exact hex0.choose_spec
+      have hex1 : ∃ u', LvlEval (arenaCell t₁.u.levels) l u' := ⟨u, hu0.mono hxL⟩
+      rw [dif_pos hex1]
+      congr 1
+      exact LvlEval.functional hex1.choose_spec (hu0.mono hxL)
+    · rw [dif_neg hex0] at h; exact absurd h (by simp)
 
 mutual
 def InBaseVal (N : Nat) : CVal → Prop
@@ -1553,7 +1587,15 @@ private theorem decl_to_rows {t : term.Terms} {ev : env.Environment} {ctx : synt
     (hE : EnvOK t ev ctx rows) {n : U32} {d : DeclInfo}
     (hd : (staticWorld t ev ctx kn).decl n = some d) :
     ∃ r : env.Decl, rows n = some r ∧ d = declInfo r := by
-  sorry
+  have hg := env_get_opt_rows hE.table n
+  unfold staticWorld at hd
+  dsimp only at hd
+  by_cases hex : ∃ d : env.Decl, env.Environment.get_opt ev n = Result.ok (some d)
+  · rw [dif_pos hex] at hd
+    have hc : rows n = some hex.choose := Result.ok_injective (hg.symm.trans hex.choose_spec)
+    exact ⟨hex.choose, hc, (Option.some.inj hd).symm⟩
+  · rw [dif_neg hex] at hd
+    cases hd
 
 /-- Downward arena restriction for `AbsentArg` when `t₁` extends `t₀` on `nodes`. -/
 theorem absentArg_restrict_arenas {t₀ t₁ : term.Terms} {ev : env.Environment}
@@ -2716,8 +2758,12 @@ theorem store_clear_restrict_arenas {t₀ t₁ : term.Terms} {ev : env.Environme
     (h : nbe.Store.clear s = Result.ok s') :
     StoreInv (staticWorld t₀ ev ctx kn) Ghost.init s' ev ∧ s'.context = 0#u32 ∧
       s'.signatures = s.signatures ∧ s'.native = s.native ∧ s'.generation = s.generation := by
-  sorry
-
+  obtain ⟨hinv1, hctx, hsig, hnat, hgen⟩ := store_clear_inv hinv h
+  obtain ⟨hpost, _, _, _⟩ := store_clear_spec hinv.clearable h
+  exact ⟨storeInv_of_post_init hpost (store_clear_pruned h) hinv1.levels
+      (nativeOK_restrict_arenas hok0 hlw0 hE0 hxN hxL hinv1.native)
+      (signaturesOK_init_restrict_arenas hok0 hlw0 hE0 hxN hxL hinv1.signatures),
+    hctx, hsig, hnat, hgen⟩
 /-- `Store::release_values` restricts `StoreInv` from an extended arena `t₁` back to the base
 arena `t₀` while keeping `signatures`, `native`, and `generation`. -/
 theorem store_release_values_restrict_arenas {t₀ t₁ : term.Terms} {ev : env.Environment}
@@ -2731,8 +2777,23 @@ theorem store_release_values_restrict_arenas {t₀ t₁ : term.Terms} {ev : env.
     (h : nbe.Store.release_values s = Result.ok s') :
     StoreInv (staticWorld t₀ ev ctx kn) Ghost.init s' ev ∧ s'.context = 0#u32 ∧
       s'.signatures = s.signatures ∧ s'.native = s.native ∧ s'.generation = s.generation := by
-  sorry
-
+  obtain ⟨hinv1, hctx, hsig, hnat, hgen⟩ := store_release_values_inv hinv h
+  unfold nbe.Store.release_values core.mem.take at h
+  obtain ⟨hm, _, h⟩ := bind_eq_ok h
+  obtain ⟨hm1, _, h⟩ := bind_eq_ok h
+  obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  obtain ⟨hpost, _, _, _⟩ := store_default_spec hs1
+  have hpost' : StorePostInit { s1 with native := hm.1, signatures := hm1.1, generation := s.generation, verdict_known := s.verdict_known } := by
+    cases hpost with
+    | mk hcl hemp hvals hspines hsa henvs hfv hlists hnats hsubsts hlocals hlids =>
+      exact ⟨by cases hcl; constructor <;> assumption,
+        by cases hemp; constructor <;> assumption,
+        hvals, hspines, hsa, henvs, hfv, hlists, hnats, hsubsts, hlocals, hlids⟩
+  exact ⟨storeInv_of_post_init hpost' (fun sl hsl => store_default_pruned_root hs1 sl hsl) hinv1.levels
+      (nativeOK_restrict_arenas hok0 hlw0 hE0 hxN hxL hinv1.native)
+      (signaturesOK_init_restrict_arenas hok0 hlw0 hE0 hxN hxL hinv1.signatures),
+    hctx, hsig, hnat, hgen⟩
 #print axioms builtins_validate_priv_ext
 #print axioms staticWorld_extends_of_priv_ext
 #print axioms derives_restrict_arenas
