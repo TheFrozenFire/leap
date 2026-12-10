@@ -270,7 +270,8 @@ theorem quiet_pairs_replay {p : Nat} {code : CodeTable sessionABI}
 
 /-- Appends one quiet serial call event `ev` (no worker dispatch, cursor `q` satisfying
 `QuietCursorOK`) to a `TwoLaneSerial` runtime, updating `atom` only at positions `≥ σ.log.length`
-and preserving `workEmpty` and both lanes idle. -/
+and preserving `workEmpty`, both lanes idle, the cell heap and both lanes' thread-local states (a quiet cursor
+changes no cell). -/
 theorem twoLaneSerial_snoc_quiet {b : BuildIdentity} {pref : RustPrefix} {σ : ConcurrentRuntime}
     (hs : TwoLaneSerial b pref σ) {ev : CallEvent}
     {args : SessionArgs ev.call} {out : SessionWriteback ev.call args ev.ret}
@@ -281,7 +282,8 @@ theorem twoLaneSerial_snoc_quiet {b : BuildIdentity} {pref : RustPrefix} {σ : C
     (hleave : sessionLeaveState (endState pref) ev.call args ev.ret out = some (endState (pref ++ [ev])))
     (hbody : BodyEq ev (sessionArmWitness ev.call args ev.ret out) q)
     (hcur : QuietCursorOK σ.now.cells.heap hs.tls₀ q) :
-    ∃ σ' : ConcurrentRuntime, Nonempty (TwoLaneSerial b (pref ++ [ev]) σ') := by
+    ∃ (σ' : ConcurrentRuntime) (hs' : TwoLaneSerial b (pref ++ [ev]) σ'),
+      σ'.now.cells.heap = σ.now.cells.heap ∧ hs'.tls₀ = hs.tls₀ ∧ hs'.tls₁ = hs.tls₁ := by
   sorry
 
 /-- Appends a single-worker (`workers = 1`, cursor closure) `flush` event `ev` to a
@@ -394,7 +396,7 @@ theorem step_strName_D {b : BuildIdentity} (host : ExtractionAndHostPremises b)
   sorry
 
 /-- Step 3 (`level (.Succ 0#u32)`): interns `l1 = Succ 0` on `inp₁` via `sessionEntryCode` with a
-`QuietCursorOK` cursor, preserving `env`, `jobs`, `nD`, and level `0`. -/
+`QuietCursorOK` cursor, preserving `env`, `jobs`, `nD`, level `0`, and every name key and declaration read. -/
 theorem step_level_one {b : BuildIdentity} (host : ExtractionAndHostPremises b)
     {p : Nat} {tls₀ : ThreadLocal p} {h : WorkerHeap p}
     {inp₁ : parse.Input} {nD : U32}
@@ -408,7 +410,9 @@ theorem step_level_one {b : BuildIdentity} (host : ExtractionAndHostPremises b)
       inp₂.env = inp₁.env ∧
       inp₂.jobs.val = [] ∧
       parse.Input.get_level inp₂ 0#u32 = Result.ok .Zero ∧
-      parse.Input.get_level inp₂ l1 = Result.ok (.Succ 0#u32) := by
+      parse.Input.get_level inp₂ l1 = Result.ok (.Succ 0#u32) ∧
+      (∀ n, parse.Input.name_key inp₂ n = parse.Input.name_key inp₁ n) ∧
+      (∀ n, parse.Input.get_decl inp₂ n = parse.Input.get_decl inp₁ n) := by
   sorry
 
 /-- Step 4 (`node (.Sort 0#u32)`): constructs `eProp = Sort 0` on a `QuietCursorOK` cursor
@@ -424,7 +428,10 @@ theorem step_node_prop {b : BuildIdentity} (host : ExtractionAndHostPremises b)
       inp'.env = inp.env ∧
       inp'.t.u = inp.t.u ∧
       inp'.jobs.val = [] ∧
-      parse.Input.get_node inp' eProp = Result.ok (.«Sort» 0#u32) := by
+      parse.Input.get_node inp' eProp = Result.ok (.«Sort» 0#u32) ∧
+      (∀ n, parse.Input.name_key inp' n = parse.Input.name_key inp n) ∧
+      (∀ n, parse.Input.get_decl inp' n = parse.Input.get_decl inp n) ∧
+      (∀ l, parse.Input.get_level inp' l = parse.Input.get_level inp l) := by
   sorry
 
 /-- Step 5 (`node (.Sort l1)`): constructs `eType = Sort l1` on a `QuietCursorOK` cursor (for the
@@ -442,7 +449,10 @@ theorem step_node_type {b : BuildIdentity} (host : ExtractionAndHostPremises b)
       inp₄.t.u = inp₃.t.u ∧
       inp₄.jobs.val = [] ∧
       parse.Input.get_node inp₄ eProp = Result.ok (.«Sort» 0#u32) ∧
-      parse.Input.get_node inp₄ eType = Result.ok (.«Sort» l1) := by
+      parse.Input.get_node inp₄ eType = Result.ok (.«Sort» l1) ∧
+      (∀ n, parse.Input.name_key inp₄ n = parse.Input.name_key inp₃ n) ∧
+      (∀ n, parse.Input.get_decl inp₄ n = parse.Input.get_decl inp₃ n) ∧
+      (∀ l, parse.Input.get_level inp₄ l = parse.Input.get_level inp₃ l) := by
   sorry
 
 /-- Concrete reachability chain for the good run up to `declare` (`newInput(1) → strName "D" →
@@ -587,6 +597,52 @@ theorem step_flush_bad {b : BuildIdentity} (host : ExtractionAndHostPremises b)
       QuietCursorOK h tls₀ qAfter ∧ QuietCursorOK h tls₁ qW := by
   sorry
 
+/-- The event of a serial call from state `st`: no caller drops between calls, and the limits are `st`'s. -/
+def serialEvent (st : HostState) (c : Call) (ret : CallReturn c) (post : HostState) : CallEvent :=
+  ⟨c, st, ret, post, ⟨[], [], st.limits, [], []⟩⟩
+
+/-- A quiet call evaluated by its entry code on the caller lane extends a two-lane serial runtime by its serial event,
+keeping the cell heap and both lanes' thread-local states.
+
+Route: `twoLaneSerial_snoc_quiet` at `serialEvent (endState pref) c ret post`. `HostFrameBetween` holds field by field
+(nothing dropped, limits taken from the state). `RetainedFrame` follows from `hargs`/`hleave` (the converse direction of
+`RetainedFrame.sessionArgsAt`, by `cases c`). `BodyEq` is `heval`'s evaluation through `sessionEntry_eval_iff`. -/
+theorem twoLaneSerial_snoc_entry {b : BuildIdentity} {pref : RustPrefix} {σ : ConcurrentRuntime}
+    (hs : TwoLaneSerial b pref σ) {c : Call} {args : SessionArgs c} {ret : CallReturn c}
+    {out : SessionWriteback c args ret} {post : HostState}
+    (hargs : sessionArgsAt (endState pref) c = some args)
+    (hleave : sessionLeaveState (endState pref) c args ret out = some post)
+    (heval : QuietEntryEval σ.now.cells.heap hs.tls₀ c args ret out) :
+    ∃ (σ' : ConcurrentRuntime) (hs' : TwoLaneSerial b (pref ++ [serialEvent (endState pref) c ret post]) σ'),
+      σ'.now.cells.heap = σ.now.cells.heap ∧ hs'.tls₀ = hs.tls₀ ∧ hs'.tls₁ = hs.tls₁ := by
+  sorry
+
+/-- A `flush` that dispatches one cursor worker, evaluated by its entry code, extends a two-lane serial runtime to a
+pinned concurrent execution.
+
+Route: `twoLaneSerial_snoc_oneCursorWorker` at `serialEvent (endState pref) (.flush iid) ret post`, with
+`HostFrameBetween`, `RetainedFrame` and `BodyEq` as in `twoLaneSerial_snoc_entry`. -/
+theorem twoLaneSerial_snoc_flush {b : BuildIdentity} {pref : RustPrefix} {σ : ConcurrentRuntime}
+    (hs : TwoLaneSerial b pref σ) {iid : InputId} {inp inp' : parse.Input} {ret : CallReturn (.flush iid)}
+    {post : HostState} {chk : Kernel.parse.checkers.Checkers} {cap : Kernel.parse.Work}
+    {hnd : Kernel.parse.checkers.Handle WorkerValue} {val : WorkerValue} {keep : Bool} {tRun tWait : Nat}
+    {qBefore qMid qAfter qW : Cursor Generated.signature}
+    (hargs : sessionArgsAt (endState pref) (.flush iid) = some inp)
+    (hleave : sessionLeaveState (endState pref) (.flush iid) inp ret inp' = some post)
+    (heval : let entry := sessionEntryCode (.flush iid) inp
+      entry.body.eval entry.body.entry
+        (qBefore ++ [⟨.run_parse_Input_dispatch_loop, (chk, cap), .Ok hnd, tRun⟩] ++
+          qMid ++ [⟨.wait, hnd, .Ok val, tWait⟩] ++ qAfter) =
+        Result.ok (entry.pack ⟨ret, inp'⟩, []))
+    (hW : let wEntry := workerEntryCode (A := sessionABI) cap
+      wEntry.body.eval wEntry.body.entry qW = Result.ok (wEntry.pack (val, keep), []))
+    (hqB : QuietCursorOK σ.now.cells.heap hs.tls₀ qBefore)
+    (hqM : QuietCursorOK σ.now.cells.heap hs.tls₀ qMid)
+    (hqA : QuietCursorOK σ.now.cells.heap hs.tls₀ qAfter)
+    (hqW : QuietCursorOK σ.now.cells.heap hs.tls₁ qW) :
+    ExecPinnedConcurrent b (pref ++ [serialEvent (endState pref) (.flush iid) ret post]) := by
+  sorry
+
 /-! ### Assembling `NonVacuous (Runs b)` -/
 
 /-- Left conjunct of `NonVacuous (Runs b)` (7-call accepting run `D : Type := Prop`), assembled via
@@ -605,7 +661,47 @@ theorem non_vacuous_good {b : BuildIdentity} (host : ExtractionAndHostPremises b
         ⟨.declare iid d, .Ok ()⟩,
         ⟨.flush iid, .Ok ()⟩
       ]) := by
-  sorry
+  obtain ⟨σ₀, ⟨hs₀⟩⟩ := twoLaneSerial_nil host.kernelImage
+  obtain ⟨threads, inp₀, hthr, e₀, c₀, j₀, r₀, z₀, d₀⟩ :=
+    step_newInput host (h := σ₀.now.cells.heap) (tls₀ := hs₀.tls₀)
+  obtain ⟨nD, inp₁, e₁, c₁, j₁, hnD, n₁, z₁, d₁⟩ :=
+    step_strName_D host (h := σ₀.now.cells.heap) (tls₀ := hs₀.tls₀) c₀ j₀ r₀ z₀ d₀
+  obtain ⟨l1, inp₂, e₂, c₂, -, j₂, z₂, l₂, nk₂, gd₂⟩ :=
+    step_level_one host (h := σ₀.now.cells.heap) (tls₀ := hs₀.tls₀) c₁ j₁ n₁ z₁ d₁
+  obtain ⟨eProp, inp₃, e₃, c₃, -, -, j₃, p₃, nk₃, gd₃, gl₃⟩ :=
+    step_node_prop host (h := σ₀.now.cells.heap) (tls₀ := hs₀.tls₀) c₂ j₂ z₂
+  obtain ⟨eType, inp₄, e₄, c₄, -, -, j₄, p₄, t₄, nk₄, gd₄, gl₄⟩ :=
+    step_node_type host (h := σ₀.now.cells.heap) (tls₀ := hs₀.tls₀) c₃ j₃ (by rw [gl₃]; exact l₂) p₃
+  have hl1 : l1 ≠ 0#u32 := by
+    rintro rfl
+    rw [z₂] at l₂
+    cases l₂
+  have reach : ReachedGoodPreDeclare σ₀.now.cells.heap hs₀.tls₀ inp₄ nD l1 eProp eType :=
+    ⟨threads, inp₀, inp₁, inp₂, inp₃, hthr, e₀, e₁, e₂, e₃, e₄⟩
+  obtain ⟨inp₅, job, e₅, c₅, j₅, jn, jp, jt, jk, ju, jpa, jv, jth, jc, jl, z₅, u₅, p₅, t₅⟩ :=
+    step_declare_def host hs₀.tls₀Init (.inl ⟨hl1, reach⟩) c₄ j₄ hnD
+      (by rw [nk₄, nk₃, nk₂]; exact n₁) (fun n => by rw [gd₄, gd₃, gd₂]; exact d₁ n)
+      (by rw [gl₄, gl₃]; exact z₂) (.inr (by rw [gl₄, gl₃]; exact l₂)) p₄ t₄
+  obtain ⟨inp₆, chk, cap, hnd, val, keep, tRun, tWait, qB, qM, qA, qW, hev, hW, hqB, hqM, hqA, hqW⟩ :=
+    step_flush_good host (tls₁ := hs₀.tls₁) hs₀.tls₀Init reach e₅ c₅ j₅
+      ⟨jn, jp, jt, jk, ju, jpa, jv, jth, jc, jl⟩ z₅ (u₅.resolve_left hl1) p₅ t₅
+  obtain ⟨σ₁, hs₁, h₁, t₁, w₁⟩ := twoLaneSerial_snoc_entry hs₀ (by simp [endState, serialEvent, sessionArgsAt, sessionLeaveState, setKey, HostState.empty]) (by simp [endState, serialEvent, sessionArgsAt, sessionLeaveState, setKey, HostState.empty]) e₀
+  obtain ⟨σ₂, hs₂, h₂, t₂, w₂⟩ := twoLaneSerial_snoc_entry hs₁ (by simp [endState, serialEvent, sessionArgsAt, sessionLeaveState, setKey, HostState.empty]) (by simp [endState, serialEvent, sessionArgsAt, sessionLeaveState, setKey, HostState.empty])
+    (by rw [h₁, t₁]; exact e₁)
+  obtain ⟨σ₃, hs₃, h₃, t₃, w₃⟩ := twoLaneSerial_snoc_entry hs₂ (by simp [endState, serialEvent, sessionArgsAt, sessionLeaveState, setKey, HostState.empty]) (by simp [endState, serialEvent, sessionArgsAt, sessionLeaveState, setKey, HostState.empty])
+    (by rw [h₂, t₂, h₁, t₁]; exact e₂)
+  obtain ⟨σ₄, hs₄, h₄, t₄', w₄⟩ := twoLaneSerial_snoc_entry hs₃ (by simp [endState, serialEvent, sessionArgsAt, sessionLeaveState, setKey, HostState.empty]) (by simp [endState, serialEvent, sessionArgsAt, sessionLeaveState, setKey, HostState.empty])
+    (by rw [h₃, t₃, h₂, t₂, h₁, t₁]; exact e₃)
+  obtain ⟨σ₅, hs₅, h₅, t₅', w₅⟩ := twoLaneSerial_snoc_entry hs₄ (by simp [endState, serialEvent, sessionArgsAt, sessionLeaveState, setKey, HostState.empty]) (by simp [endState, serialEvent, sessionArgsAt, sessionLeaveState, setKey, HostState.empty])
+    (by rw [h₄, t₄', h₃, t₃, h₂, t₂, h₁, t₁]; exact e₄)
+  obtain ⟨σ₆, hs₆, h₆, t₆, w₆⟩ := twoLaneSerial_snoc_entry hs₅ (by simp [endState, serialEvent, sessionArgsAt, sessionLeaveState, setKey, HostState.empty]) (by simp [endState, serialEvent, sessionArgsAt, sessionLeaveState, setKey, HostState.empty])
+    (by rw [h₅, t₅', h₄, t₄', h₃, t₃, h₂, t₂, h₁, t₁]; exact e₅)
+  have hexec := twoLaneSerial_snoc_flush hs₆ (by simp [endState, serialEvent, sessionArgsAt, sessionLeaveState, setKey, HostState.empty]) (by simp [endState, serialEvent, sessionArgsAt, sessionLeaveState, setKey, HostState.empty]) hev hW
+    (by rw [h₆, t₆, h₅, t₅', h₄, t₄', h₃, t₃, h₂, t₂, h₁, t₁]; exact hqB)
+    (by rw [h₆, t₆, h₅, t₅', h₄, t₄', h₃, t₃, h₂, t₂, h₁, t₁]; exact hqM)
+    (by rw [h₆, t₆, h₅, t₅', h₄, t₄', h₃, t₃, h₂, t₂, h₁, t₁]; exact hqA)
+    (by rw [h₆, w₆, h₅, w₅, h₄, w₄, h₃, w₃, h₂, w₂, h₁, w₁]; exact hqW)
+  exact ⟨threads, 0, nD, l1, eProp, eType, _, hexec, by simp [serialEvent]⟩
 
 /-- Right conjunct of `NonVacuous (Runs b)` (5-call rejecting run `D : Prop := Prop`), assembled via
 `twoLaneSerial_nil`, four `twoLaneSerial_snoc_quiet` steps, and `twoLaneSerial_snoc_oneCursorWorker`. -/
@@ -621,7 +717,35 @@ theorem non_vacuous_bad {b : BuildIdentity} (host : ExtractionAndHostPremises b)
         ⟨.declare iid d, .Ok ()⟩,
         ⟨.flush iid, .Err err⟩
       ]) := by
-  sorry
+  obtain ⟨σ₀, ⟨hs₀⟩⟩ := twoLaneSerial_nil host.kernelImage
+  obtain ⟨threads, inp₀, hthr, e₀, c₀, j₀, r₀, z₀, d₀⟩ :=
+    step_newInput host (h := σ₀.now.cells.heap) (tls₀ := hs₀.tls₀)
+  obtain ⟨nD, inp₁, e₁, c₁, j₁, hnD, n₁, z₁, d₁⟩ :=
+    step_strName_D host (h := σ₀.now.cells.heap) (tls₀ := hs₀.tls₀) c₀ j₀ r₀ z₀ d₀
+  obtain ⟨eProp, inp₂, e₂, c₂, -, -, j₂, p₂, nk₂, gd₂, gl₂⟩ :=
+    step_node_prop host (h := σ₀.now.cells.heap) (tls₀ := hs₀.tls₀) c₁ j₁ z₁
+  have reach : ReachedBadPreDeclare σ₀.now.cells.heap hs₀.tls₀ inp₂ nD eProp :=
+    ⟨threads, inp₀, inp₁, hthr, e₀, e₁, e₂⟩
+  obtain ⟨inp₃, job, e₃, c₃, j₃, jn, jp, jt, jk, ju, jpa, jv, jth, jc, jl, z₃, -, p₃, -⟩ :=
+    step_declare_def host hs₀.tls₀Init (.inr ⟨rfl, rfl, reach⟩) c₂ j₂ hnD
+      (by rw [nk₂]; exact n₁) (fun n => by rw [gd₂]; exact d₁ n)
+      (by rw [gl₂]; exact z₁) (.inl rfl) p₂ p₂
+  obtain ⟨err, inp₄, chk, cap, hnd, val, keep, tRun, tWait, qB, qM, qA, qW, hev, hW, hqB, hqM, hqA, hqW⟩ :=
+    step_flush_bad host (tls₁ := hs₀.tls₁) hs₀.tls₀Init reach e₃ c₃ j₃
+      ⟨jn, jp, jt, jk, ju, jpa, jv, jth, jc, jl⟩ z₃ p₃
+  obtain ⟨σ₁, hs₁, h₁, t₁, w₁⟩ := twoLaneSerial_snoc_entry hs₀ (by simp [endState, serialEvent, sessionArgsAt, sessionLeaveState, setKey, HostState.empty]) (by simp [endState, serialEvent, sessionArgsAt, sessionLeaveState, setKey, HostState.empty]) e₀
+  obtain ⟨σ₂, hs₂, h₂, t₂, w₂⟩ := twoLaneSerial_snoc_entry hs₁ (by simp [endState, serialEvent, sessionArgsAt, sessionLeaveState, setKey, HostState.empty]) (by simp [endState, serialEvent, sessionArgsAt, sessionLeaveState, setKey, HostState.empty])
+    (by rw [h₁, t₁]; exact e₁)
+  obtain ⟨σ₃, hs₃, h₃, t₃, w₃⟩ := twoLaneSerial_snoc_entry hs₂ (by simp [endState, serialEvent, sessionArgsAt, sessionLeaveState, setKey, HostState.empty]) (by simp [endState, serialEvent, sessionArgsAt, sessionLeaveState, setKey, HostState.empty])
+    (by rw [h₂, t₂, h₁, t₁]; exact e₂)
+  obtain ⟨σ₄, hs₄, h₄, t₄, w₄⟩ := twoLaneSerial_snoc_entry hs₃ (by simp [endState, serialEvent, sessionArgsAt, sessionLeaveState, setKey, HostState.empty]) (by simp [endState, serialEvent, sessionArgsAt, sessionLeaveState, setKey, HostState.empty])
+    (by rw [h₃, t₃, h₂, t₂, h₁, t₁]; exact e₃)
+  have hexec := twoLaneSerial_snoc_flush hs₄ (by simp [endState, serialEvent, sessionArgsAt, sessionLeaveState, setKey, HostState.empty]) (by simp [endState, serialEvent, sessionArgsAt, sessionLeaveState, setKey, HostState.empty]) hev hW
+    (by rw [h₄, t₄, h₃, t₃, h₂, t₂, h₁, t₁]; exact hqB)
+    (by rw [h₄, t₄, h₃, t₃, h₂, t₂, h₁, t₁]; exact hqM)
+    (by rw [h₄, t₄, h₃, t₃, h₂, t₂, h₁, t₁]; exact hqA)
+    (by rw [h₄, w₄, h₃, w₃, h₂, w₂, h₁, w₁]; exact hqW)
+  exact ⟨threads, 0, nD, eProp, err, _, hexec, by simp [serialEvent]⟩
 
 /-- Full `NonVacuous (Runs b)` assembly directly from `(host : ExtractionAndHostPremises b)`. -/
 theorem non_vacuous_of_host {b : BuildIdentity} (host : ExtractionAndHostPremises b) :
