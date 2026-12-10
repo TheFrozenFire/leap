@@ -417,8 +417,8 @@ theorem check_universe_scope_repStep {s s' : parse.Input}
 
 /-- `check_dependencies` in non-recording mode (`s.recording_deps = false`) leaves every `Rep`
 field except `dependencies`, `dependency_undo`, and `string_package` identically equal, preserves
-`MemoTailClear`, keeps `dependency_undo` empty outside a transaction, and preserves
-`DepUndoAt` for every open mark. -/
+`MemoTailClear`, and keeps `dependency_undo` empty outside a transaction. (`DepUndoAt` for open
+marks is supplied separately by `Marks.depUndoAt_check_dependencies` / `Session.check_dependencies_undo`.) -/
 theorem check_dependencies_rep_fields {s s' : parse.Input} {e : U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrec : s.recording_deps = false) (htail : MemoTailClear s.dependencies)
