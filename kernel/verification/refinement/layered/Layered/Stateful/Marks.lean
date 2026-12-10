@@ -4,6 +4,8 @@ import Layered.Stateful.Reframe
 import Layered.Session.CoreCalls
 import Layered.Check.PoolRelease
 import Layered.Check.EntryPhysNew
+import Layered.Check.HolderTransport
+import Layered.Check.RecordedStore
 import Layered.Session.Transactions
 
 /-!
@@ -661,7 +663,114 @@ theorem rep_phys_after_refused_query {s : parse.Input} {t' : term.Terms}
     (hunl : Unleased { s with t := t' }) :
     let s' := { s with t := t' }
     RepPhys s' g.rows ∧ RepMarks s' k g ctr ∧ RepCaches s' g ∧ RepJobs s' k g := by
-  sorry
+  intro s'
+  have hwS := hp.core.terms.store.terms
+  have hwT := ht'.store.terms
+  have hpf : RepPhysFailed s' g.rows :=
+    ⟨hp.core.envRows, hp.core.keys, ht', hn', hp.core.envNames,
+      envHandlesIn_mono_terms hwS.store hwT.store hwS.levelsWF hwT.levelsWF hp.core.envHandles hpre,
+      hp.core.quotValid, hunp, hfb, hp.core.compactNone, hunl⟩
+  have hext : ArenasExtend s s' := arenasExtend_of_prefix_wf hp.core hpf hpre ⟨List.prefix_refl _, List.prefix_refl _⟩
+  have hlen : termLen s.t.scope ≤ termLen t'.scope := termLen_le_of_prefix hwS.store hwT.store hpre
+  have hcells : ∀ i x, termCell s.t.scope i = some x → termCell t'.scope i = some x := hext.2.2.1.cells
+  have hFpa : FingerprintsAgree s s' :=
+    FingerprintsAgree.of_arenaExtends hext.2.2.1 hext.2.2.2.1 hext.2.2.2.2.2 hwS.store hwT.store hwS.levelsWF
+      hwT.levelsWF hp.core.keys.tables.2.1 hp.core.keys.tables.2.1
+      (fun n d hd => by rw [declaration_identity_congr (a := s') (b := s) n rfl rfl rfl rfl]; exact hd)
+  have hchain : ((g.marks.reverse.map (·.inpC.t)) ++ [t']).Pairwise TermsPrefix := by
+    have h := hm.chain
+    rw [List.pairwise_append] at h ⊢
+    exact ⟨h.1, List.pairwise_singleton _ _, fun x hx y hy => by
+      rw [List.mem_singleton] at hy
+      subst hy
+      exact (h.2.2 x hx s.t (List.mem_singleton_self _)).trans hpre⟩
+  have hcells' : ∀ i x, termCell s.t.scope i = some x → termCell s'.t.scope i = some x := hcells
+  have hlenL : arenaLen s.t.u.levels ≤ arenaLen t'.u.levels := by
+    rw [← arenaVals_length hwS.levelsWF, ← arenaVals_length hwT.levelsWF]; exact hpre.levels.length_le
+  have hLv : ∀ {r : Nat}, r < arenaLen s.t.u.levels → r < arenaLen s'.t.u.levels :=
+    fun h => Nat.lt_of_lt_of_le h hlenL
+  have hLt : ∀ {r : Nat}, r < termLen s.t.scope → r < termLen s'.t.scope :=
+    fun h => Nat.lt_of_lt_of_le h hlen
+  have hLc : ∀ i x, arenaCell s.t.u.levels i = some x → arenaCell s'.t.u.levels i = some x := hext.2.2.2.1
+  have hNM : ∀ {ctx : synthetic.Context} {m : U32}, NativeMatch s.t s.env ctx m → NativeMatch s'.t s'.env ctx m :=
+    fun h => NativeMatch.mono_ctx hext.2.2.1 hext.2.2.2.1 (IndexExtends.refl _) (IndexExtends.refl _)
+      (fun _ _ h => h) (fun _ _ h => h) h
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · reframe hp using [@Nat.lt_of_lt_of_le, @RawTermDenotes.mono, @hLv] with [hpf, hlen, hcells, hcells']
+  · reframe hm using [] with [hchain]
+  · have hpe : ∀ reader ctx, PoolEligible s' reader ctx → PoolEligible s reader ctx := by
+      intro reader ctx hpl
+      cases hpl with
+      | captured => exact .captured
+      | queued hjm => exact .queued hjm
+    have hgrow : ∀ {key : nbe.Known} {vs : NativeVerdicts}, HolderOK s.t s.env key vs → HolderOK s'.t s'.env key vs :=
+      fun h => HolderOK.grow h hext.2.2.1 hext.2.2.2.1 (IndexExtends.refl _) (IndexExtends.refl _)
+        (fun _ d h => ⟨d, h, RowKept.refl d⟩)
+    obtain ⟨cached, pkg, base, pool, pphys, entry, lit, fps, cst⟩ := hc
+    have hrec : s.recording_deps = false := entry.1.2.1
+    have hrec' : s'.recording_deps = false := hrec
+    have hcl : ClosedB (Declared s) (termCell s.t.scope) s.dependencies ([] : List U32) := by
+      have h := entry.1.2.2
+      unfold DepClosed at h
+      rw [hrec] at h
+      exact h
+    refine ⟨?_, hgrow pkg, hgrow base, fun st hst => ?_, ?_, ?_, ?_, ?_, ?_⟩
+    · reframe cached using [@RawTermDenotes.mono, @hNM, @hLv] with [hext, hFpa, hcells']
+    · rcases pool st hst with ⟨hgen, hhold, hvals⟩ | ⟨tag, hsgen, hdead, hle, hhold, hnamed, hreaders⟩
+      · exact .inl ⟨hgen, hgrow hhold, hvals⟩
+      · refine .inr ⟨tag, hsgen, hdead, hle, hgrow hhold, hnamed, fun reader ctx helig hg => ?_⟩
+        obtain ⟨heq, jobRows, G, hrows, hckn, hcE, hcinv, hcloc⟩ := hreaders reader ctx (hpe _ _ helig) hg
+        subst heq
+        have hcE' : EnvOK t' reader tag jobRows := hcE.grow hext.2.2.1 hwS.levelsWF hwT.levelsWF hext.2.2.2.1
+        have hX : Layered.Nbe.WorldExtends (staticWorld s.t reader tag tag.known)
+            (staticWorld t' reader tag tag.known) :=
+          staticWorld_extends_grow hdead hcE hcE' hext.2.2.1 hext.2.2.2.1 (fun _ _ h => h) (fun _ _ h => h)
+            (fun _ _ h => h)
+        exact ⟨rfl, jobRows, G, hrows, hckn, hcE', hcinv.mono_world hX (fun _ _ _ h => h), hcloc⟩
+    · intro st hst
+      reframe (pphys st hst) using [@RawTermDenotes.mono, @hLt, @hLc] with [hext, hcells']
+    · refine ⟨⟨?_, hrec', ?_⟩, entry.2⟩
+      · reframe entry.1.1 using [@RawTermDenotes.mono, @hNM, @hLv, @hLt, @hLc] with [hext, hFpa, hcells']
+      · unfold DepClosed
+        rw [hrec']
+        refine ⟨fun u x hmk hx => ?_, fun u hmk => ?_, hcl.tail⟩
+        · obtain ⟨y, hy⟩ := (hcl.present _ hmk).resolve_left (by simp)
+          rw [hcells' _ _ hy] at hx
+          cases hx
+          exact hcl.closed _ _ hmk hy
+        · obtain ⟨y, hy⟩ := (hcl.present _ hmk).resolve_left (by simp)
+          exact .inr ⟨y, hcells' _ _ hy⟩
+    · refine ⟨lit.cached, fun root nm hdep hlit => lit.memo root nm hdep ?_⟩
+      have hm0 : MarkedB s.dependencies root := by
+        have h := hdep
+        unfold DepMarked at h
+        rw [hrec'] at h
+        exact h
+      have key : ∀ e, NodeBelow (termCell s'.t.scope) root e →
+          MarkedB s.dependencies e ∧ NodeBelow (termCell s.t.scope) root e := by
+        intro e h
+        induction h with
+        | root => exact ⟨hm0, .root⟩
+        | child _ hx hc ih =>
+          obtain ⟨hmk, hbo⟩ := ih
+          obtain ⟨y, hy⟩ := (hcl.present _ hmk).resolve_left (by simp)
+          rw [hcells' _ _ hy] at hx
+          cases hx
+          rcases hcl.closed _ _ hmk hy with habs | ⟨-, hch⟩
+          · simp at habs
+          · exact ⟨hch _ hc, .child hbo hy hc⟩
+      obtain ⟨e, hbe, hlitE⟩ := hlit
+      obtain ⟨hmk, hbo⟩ := key e hbe
+      obtain ⟨y, hy⟩ := (hcl.present _ hmk).resolve_left (by simp)
+      refine ⟨e, hbo, ?_⟩
+      rw [hcells' _ _ hy] at hlitE
+      rw [hy]
+      exact hlitE
+    · exact fps.mono hFpa
+    · reframe cst using [@RawTermDenotes.mono, @hNM, @hLv] with [hext, hFpa, hcells']
+  · reframe hj using [@DenotesRow.mono, @DenotesSig.mono, @DenotesRule.mono, @DenotesKind.mono,
+      @DenotesTerm.mono, @DenotesLevel.mono, @DenotesName.mono, @ExprFp.mono, @List.Forall₂.imp,
+      @RawTermDenotes.mono, @hNM, @hLv] with [hext, hFpa, hcells']
 
 /-! ### `checkpoint`, `commit_checkpoint`, and `rollback` frames -/
 
