@@ -410,7 +410,7 @@ def ReachedGoodPreDeclare {p : Nat} (h : WorkerHeap p) (tls₀ : ThreadLocal p)
     IsOneThread threads ∧
     QuietEntryEval h tls₀ (.newInput threads) () 0 inp₀ ∧
     QuietEntryEval h tls₀ (.strName 0 0#u32 "D")
-      ⟨inp₀, by have : ("D" : String).toUTF8.size = 1 := by decide; rw [this]; scalar_tac⟩
+      ⟨inp₀, strD_fits⟩
       nD inp₁ ∧
     QuietEntryEval h tls₀ (.level 0 (.Succ 0#u32)) inp₁ l1 inp₂ ∧
     QuietEntryEval h tls₀ (.node 0 (.«Sort» 0#u32)) inp₂ eProp inp₃ ∧
@@ -425,7 +425,7 @@ def ReachedBadPreDeclare {p : Nat} (h : WorkerHeap p) (tls₀ : ThreadLocal p)
     IsOneThread threads ∧
     QuietEntryEval h tls₀ (.newInput threads) () 0 inp₀ ∧
     QuietEntryEval h tls₀ (.strName 0 0#u32 "D")
-      ⟨inp₀, by have : ("D" : String).toUTF8.size = 1 := by decide; rw [this]; scalar_tac⟩
+      ⟨inp₀, strD_fits⟩
       nD inp₁ ∧
     QuietEntryEval h tls₀ (.node 0 (.«Sort» 0#u32)) inp₁ eProp inp
 
