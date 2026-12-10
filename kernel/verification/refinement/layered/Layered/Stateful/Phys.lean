@@ -1,3 +1,4 @@
+import Layered.Check.NativeVerdicts
 import Layered.Sim.RepModel
 import Layered.Terms.Store
 import Layered.Check.InstantiationInvariant
@@ -1633,24 +1634,6 @@ theorem terms_rewind_store_frame {t₀ t t' : term.Terms} {cp : term.TermsCheckp
     (hcall : term.Terms.rewind t cp = .ok t') :
     TermsPhysOK t' ∧ TermArenasEq t'.scope t₀.scope ∧
     arenaVals t'.u.levels = arenaVals t₀.u.levels := by
-  sorry
-
-/-- `Terms.rewind` to checkpoint `cp` of an earlier prefix `t₀` restores `TermsPhysOK`,
-`TermNamesIn`, and exact `arenaVals` of `t₀` (preserving `EnvHandlesIn t₀ rows` for any row table
-valid at `t₀`, such as after `rollback` or `check_zero_rank`). The shared prefix `base_len` of `t` lies
-within `t₀`: an owner keeps it at `0`, and a worker's is fixed at its fork, before `t₀`. Each
-`Arena::truncate`/`drain_from` that cuts into a base reaches `Arc::get_mut` through
-`arc_exclusive_mut`, discharged by `Layered.Check.arcGetMutLaw`. -/
-theorem terms_rewind_phys_frame {t₀ t t' : term.Terms} {cp : term.TermsCheckpoint}
-    {names : verified_arena.Arena (alloc.sync.Arc Str)}
-    (ht₀ : TermsPhysOK t₀) (hn₀ : TermNamesIn t₀ names)
-    (ht : TermsPhysOK t) (hpre : TermsPrefix t₀ t)
-    (hbl : t.scope.base_len.val ≤ termLen t₀.scope)
-    (hcp : term.Terms.checkpoint t₀ = .ok cp)
-    (hcall : term.Terms.rewind t cp = .ok t') :
-    TermsPhysOK t' ∧ TermNamesIn t' names ∧
-    TermArenasEq t'.scope t₀.scope ∧
-    arenaVals t'.u.levels = arenaVals t₀.u.levels := by
   have hw₀ := ht₀.store.terms.store
   unfold term.Terms.checkpoint at hcp
   obtain ⟨sc, hsc, hcp⟩ := bind_eq_ok hcp
@@ -1700,13 +1683,34 @@ theorem terms_rewind_phys_frame {t₀ t t' : term.Terms} {cp : term.TermsCheckpo
     (arena_len_of_bounded hw₀.extra.bounded hi1) (arena_len_of_bounded hw₀.level_args.bounded hi2)
     (arena_len_of_bounded hw₀.wide_masks.bounded hi3) (arena_len_of_bounded hw₀.nats.bounded hi4)
     (arena_len_of_bounded hw₀.strs.bounded hi5) hbl hLr hs'
-  refine ⟨⟨hst', ht₀.levels.of_same hLr, [], ?_, fun e r hlk => ?_⟩,
-    ⟨fun i u hu => hn₀.levels i u (by rw [← hLr.cell]; exact hu),
-      fun i n hc => hn₀.nodes i n (by rw [← hcell']; exact hc)⟩, hEq, hLr.vals ht₀.levels.mem⟩
+  refine ⟨⟨hst', ht₀.levels.of_same hLr, [], ?_, fun e r hlk => ?_⟩, hEq, hLr.vals ht₀.levels.mem⟩
   · rw [← (Result.ok_injective hvl : alloc.vec.Vec.new U32 = vl)]
     exact .nil
   · rw [← (Result.ok_injective hhm)] at hlk
     simp [KernelModel.FiniteMap.lookup, KernelModel.FiniteMap.empty] at hlk
+
+/-- `Terms.rewind` to checkpoint `cp` of an earlier prefix `t₀` restores `TermsPhysOK`,
+`TermNamesIn`, and exact `arenaVals` of `t₀` (preserving `EnvHandlesIn t₀ rows` for any row table
+valid at `t₀`, such as after `rollback` or `check_zero_rank`). The shared prefix `base_len` of `t` lies
+within `t₀`: an owner keeps it at `0`, and a worker's is fixed at its fork, before `t₀`. Each
+`Arena::truncate`/`drain_from` that cuts into a base reaches `Arc::get_mut` through
+`arc_exclusive_mut`, discharged by `Layered.Check.arcGetMutLaw`. -/
+theorem terms_rewind_phys_frame {t₀ t t' : term.Terms} {cp : term.TermsCheckpoint}
+    {names : verified_arena.Arena (alloc.sync.Arc Str)}
+    (ht₀ : TermsPhysOK t₀) (hn₀ : TermNamesIn t₀ names)
+    (ht : TermsPhysOK t) (hpre : TermsPrefix t₀ t)
+    (hbl : t.scope.base_len.val ≤ termLen t₀.scope)
+    (hcp : term.Terms.checkpoint t₀ = .ok cp)
+    (hcall : term.Terms.rewind t cp = .ok t') :
+    TermsPhysOK t' ∧ TermNamesIn t' names ∧
+    TermArenasEq t'.scope t₀.scope ∧
+    arenaVals t'.u.levels = arenaVals t₀.u.levels := by
+  obtain ⟨hp, hEq, hvals⟩ := terms_rewind_store_frame ht₀ ht hpre hbl hcp hcall
+  have hcell : termCell t'.scope = termCell t₀.scope := hEq.cells_eq hp.store.terms.store ht₀.store.terms.store
+  have hlc : ∀ i, arenaCell t'.u.levels i = arenaCell t₀.u.levels i := fun i => by
+    rw [arenaCell_eq_vals hp.store.terms.levelsWF, arenaCell_eq_vals ht₀.store.terms.levelsWF, hvals]
+  exact ⟨hp, ⟨fun i u hu => hn₀.levels i u (by rw [← hlc]; exact hu),
+    fun i n hc => hn₀.nodes i n (by rw [← hcell]; exact hc)⟩, hEq, hvals⟩
 
 end Frames
 
