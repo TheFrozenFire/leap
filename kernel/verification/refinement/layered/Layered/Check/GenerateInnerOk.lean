@@ -253,6 +253,8 @@ theorem generate_phase5 {ctx : synthetic.Context} (hccr : ComputationRulesFrame)
     (htD : inpD.t = t9) (heD : inpD.env = e)
     (hdc : inductive.declare inpD (alloc.vec.Vec.deref v2) = Result.ok (.Ok (), inp3))
     {checks checks4 checks5 : nbe.Store}
+    (hEntry : GenerationCheckInput inp3 checks
+      ((decls.val.map clearRules).foldl (fun r d => Function.update r d.name (some d)) rows2))
     (hcr : inductive.check_computation_rules inp3 checks decls = Result.ok (.Ok (), inp4, checks4))
     (hir : inductive.install_rules inp4 checks4 decls = Result.ok (inp5, checks5)) :
     StoreOK inp5.t.u.levels inp5.t.scope ∧ LevelArenaWF inp5.t.u.levels ∧ InstOK inp5.t ∧
@@ -266,8 +268,53 @@ theorem generate_phase5 {ctx : synthetic.Context} (hccr : ComputationRulesFrame)
       EnvOK inp5.t inp5.env ctx
         (decls.val.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows2) ∧
       VerdictsFrom checks5 checks inpD.base_verdicts ∧
-      inp5 = { inpD with t := inp5.t, env := inp5.env } := by
-  sorry
+      inp5 = { inpD with t := inp5.t, env := inp5.env, context := inp5.context, generations := inp5.generations } ∧ ContextProgress inp5 inpD := by
+  have hv := without_rules_val hwr
+  have hslice : (alloc.vec.Vec.deref v2).val = decls.val.map clearRules :=
+    (vec_deref_val v2).trans hv
+  have hRowsWithout : ∀ d ∈ (alloc.vec.Vec.deref v2).val, RowOK t9 inpD.env d := by
+    rw [hslice]
+    intro d hd
+    obtain ⟨orig, hmem, rfl⟩ := List.mem_map.mp hd
+    rw [heD]
+    exact (hrows orig hmem).clear_rules
+  obtain ⟨h3, hp3, hn3, hm3, hk3, hi3, hFresh, hE3, _⟩ :=
+    declare_ok hdc (heD.symm ▸ hE9) hRowsWithout
+  rw [hslice] at hE3 hFresh
+  have ht3 : inp3.t = t9 := (congrArg parse.Input.t h3).trans htD
+  have hRows3 : ∀ d ∈ decls.val, RowOK inp3.t inp3.env d := by
+    rw [ht3, hn3, heD]
+    exact hrows
+  obtain ⟨h4, hs4, hl4, hi4, hN, hL, hprov, _⟩ :=
+    hccr _ _ _ _ _ _ hcr hEntry (fun d hd => (hRows3 d hd).computationHandles hEntry.storeOK.terms.store)
+  have he4 : inp4.env = inp3.env := congrArg parse.Input.env h4
+  have hE4 : EnvOK inp4.t inp4.env ctx
+      ((decls.val.map clearRules).foldl (fun r d => Function.update r d.name (some d)) rows2) := by
+    rw [he4]
+    exact (ht3.symm ▸ hE3).grow hN hEntry.levelWF.mem hl4.mem hL
+  have hRows4 : ∀ d ∈ decls.val, RowOK inp4.t inp4.env d :=
+    fun d hd => (hRows3 d hd).mono hN hEntry.levelWF.mem hl4.mem hL (congrArg env.Environment.names he4)
+  obtain ⟨ht5, hn5, hm5, hk5, hi5, ⟨fresh, _, h5store⟩, hReset, hE5, h5⟩ :=
+    install_rules_ok hir hE4 hRows4
+  have hp5 : ContextProgress inp5 inpD :=
+    (ContextProgress.of_eq (congrArg parse.Input.context h5) (congrArg parse.Input.generations h5)).trans
+      ((ContextProgress.of_eq (congrArg parse.Input.context h4) (congrArg parse.Input.generations h4)).trans hp3)
+  have hbase : inp3.base_verdicts = inpD.base_verdicts := congrArg parse.Input.base_verdicts h3
+  rw [hbase] at hprov
+  refine ⟨ht5.symm ▸ hs4, ht5.symm ▸ hl4, ht5.symm ▸ hi4, by rw [ht5, ← ht3]; exact hN,
+    by rw [ht5, ← ht3]; exact hL, by rw [hn5, he4, hn3, heD], by rw [hm5, he4, hm3, heD],
+    by rw [hk5, he4, hk3, heD], by rw [hi5, he4, hi3, heD], fun W => hReset W inp5.env,
+    ?_, ?_, (VerdictsFrom.of_eq _ (congrArg nbe.Store.native h5store)
+      (congrArg nbe.Store.verdict_known h5store)).trans hprov, ?_, hp5⟩
+  · intro n d hd
+    have hf : n ∉ decls.val.map (·.name) := by
+      simpa only [List.map_map, Function.comp_def, clearRules_name] using hFresh n d hd
+    exact (foldl_update_not_mem _ _ hf).trans hd
+  · rw [foldl_update_clearRules] at hE5
+    rw [ht5]
+    exact hE5
+  · rw [h5, h4, h3]
+
 
 #print axioms generate_phase5
 
