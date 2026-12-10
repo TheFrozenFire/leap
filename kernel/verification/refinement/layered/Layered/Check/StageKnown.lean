@@ -66,7 +66,26 @@ theorem known_slot_present {inp : parse.Input} {rows : U32 → Option env.Decl}
     ∀ (i : Nat) (text : Str) (m : U32), (knownTexts.map toStr)[i]? = some text →
       (knownOptions inp.context.known)[i]? = some (some m) →
       nameGet inp.env text = Result.ok (some m) ∧ (rows m).isSome := by
-  sorry
+  intro i text m htext hi
+  obtain ⟨K, hK, rfl⟩ : ∃ K, knownTexts[i]? = some K ∧ toStr K = text := by
+    simp only [List.getElem?_map, Option.map_eq_some_iff] at htext
+    exact htext
+  have hKm : K ∈ knownTexts := List.mem_of_getElem? hK
+  have hres := cache.1 i (toStr K) (some m) htext hi
+  obtain ⟨o, ho⟩ := nameGet_total unpacked (toStr K)
+  have hsp := spelling_idle_rows hr idle localLen ho
+  have hres' := cache.2.2.2 (toStr K) (known_spelling (List.mem_map_of_mem hKm)) _ hsp
+  rw [hres] at hres'
+  have hsome := Result.ok_injective hres'
+  cases o with
+  | none => simp at hsome
+  | some n =>
+    simp only [Option.bind_some] at hsome
+    by_cases hn : (rows n).isSome
+    · simp only [hn, ↓reduceIte, Option.some.injEq] at hsome
+      subst hsome
+      exact ⟨ho, hn⟩
+    · simp [hn] at hsome
 
 /-- A known constant that is empty at a clean entry names no spelled declaration of the environment the entry's
 rows extend. -/
@@ -97,14 +116,23 @@ theorem known_spellings {inp : parse.Input} {rows : U32 → Option env.Decl}
     (cache : CachedContextOK inp) (table : EnvRows inp.env rows) (unpacked : inp.env.name_map.flat = none) (route : SpellingRouteTotal inp) :
     ∀ (i : Nat) (text : Str) (o : Option U32), (knownTexts.map toStr)[i]? = some text →
       (knownOptions inp.context.known)[i]? = some o → parse.views.Input.spelling inp text = Result.ok o := by
-  sorry
+  intro i text o htext hi
+  have fixed := known_spelling (List.mem_of_getElem? htext)
+  obtain ⟨result, spelling⟩ := spelling_returns table (NameMapTotal.of_unpacked unpacked) route fixed
+  have resolved := cache.2.2.2 text fixed result spelling
+  rw [cache.1 i text o htext hi] at resolved
+  rw [← Result.ok_injective resolved] at spelling
+  exact spelling
 
 /-- The known constants a package capture records are the spellings of their texts at the input it hands on. -/
 theorem PackageCapture.spellings {entry : parse.Input} {checks : nbe.Store} (p : PackageCapture entry checks) (T : CacheTracked entry)
     {rows : U32 → Option env.Decl} (table : EnvRows entry.env rows) :
     ∀ (i : Nat) (text : Str) (o : Option U32), (knownTexts.map toStr)[i]? = some text →
       (knownOptions p.ctx.known)[i]? = some o → parse.views.Input.spelling entry text = Result.ok o := by
-  sorry
+  intro i text o ht hi
+  have scope := p.spelling_agrees T.cached (NameMapTotal.of_unpacked T.flat) T.route table
+  rw [← scope text (known_spelling (List.mem_of_getElem? ht))]
+  exact p.resolutions T.cached.1 i text o ht hi
 
 /-- A positive known slot has the raw spelling key of a present row. -/
 theorem slot_of_spelling {inp : parse.Input} {rows : U32 → Option env.Decl} {k : nbe.Known}

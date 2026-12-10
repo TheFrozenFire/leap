@@ -28,7 +28,9 @@ def BlockRows (rows R : U32 → Option env.Decl) (fresh : List U32) : Prop :=
 theorem TermClosed.lt {t t' : term.Terms} {e : U32} (h : TermClosed t e)
     (hx : TermArenasExtend t.scope t'.scope) (hw : TermStoreWF t'.scope) :
     e.val < termLen t'.scope := by
-  sorry
+  obtain ⟨raw, hr, -⟩ := h
+  obtain ⟨x, hx0, -⟩ := rawDenotes_children hr
+  exact termCell_some_lt hw.packed (hx.cells _ _ hx0)
 
 /-- A verdict map whose positive entries come from a store or from the base verdicts, each under its own key
 (`VerdictsFrom`), has receipts wherever both sources have them, over grown terms and an environment that keeps
@@ -47,7 +49,18 @@ theorem HolderOK.of_provenance {t t' : term.Terms} {ev ev' : env.Environment} {s
 /-- In well-formed arenas, index lookups that carry over carry every cell over. -/
 theorem ArenaExtends.of_index {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α} (ha : ArenaWF a)
     (hb : ArenaWF b) (h : IndexExtends a b) : ArenaExtends a b := by
-  sorry
+  intro i x hx
+  have hmax : Usize.max < 2 ^ UScalarTy.Usize.numBits := by
+    simp only [Usize.max, UScalarTy.numBits, Usize.numBits]
+    have : 0 < 2 ^ System.Platform.numBits := by positivity
+    omega
+  have hi : i < 2 ^ UScalarTy.Usize.numBits := by
+    have := (ha.some_lt hx).trans_le ha.bounded
+    omega
+  have hc : arenaCell a (UScalar.ofNatCore i hi : Usize).val = some x := by
+    rw [UScalar.ofNatCore_val_eq]; exact hx
+  have hb' := Leap.EndStatement.arenaCell_of_index (h _ _ (arena_index_of_cell ha hc))
+  rwa [UScalar.ofNatCore_val_eq] at hb'
 
 /-- Every type has a row among the inductive rows `generate_inner` folds. -/
 theorem indRows_present {np : Usize} {recursive : Bool} {names : Slice U32} {res : U32}

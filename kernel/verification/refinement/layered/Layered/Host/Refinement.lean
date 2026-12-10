@@ -51,7 +51,14 @@ theorem bodyEq_pure_to_sourceEq {ev : CallEvent} {w : ArmWitness ev.call}
       | _ => False)
     (hbody : BodyEq ev w q) :
     SourceEq ev w := by
-  sorry
+  obtain ⟨c, pre, ret, post, obs⟩ := ev
+  cases c with
+  | inspect iid op =>
+    cases op <;> first | exact (hpure : False).elim | exact liftCore_ok hbody
+  | takeRelease iid =>
+    obtain ⟨inp, inp'⟩ := w
+    exact liftCore_ok hbody
+  | _ => exact (hpure : False).elim
 
 /-! #### Seam A: Concurrent checkpoint draw tracking (`Host.CheckpointLog` / `Host.Checkpoint`) -/
 
@@ -150,7 +157,13 @@ theorem concurrent_owner_fresh {σ : ConcurrentRuntime} {idx : Nat} {st : HostSt
     (hans : r.answer = some (UInt64.ofNat owner.val))
     (hfresh : ∀ oid, oid < st.nextTokenEvent → drawPos oid ≠ dPos) :
     ∀ oid, oid < st.nextTokenEvent → ownerOf oid ≠ owner := by
-  sorry
+  intro oid hoid heq
+  obtain ⟨_, r', _, _, _, _, hr', -, hans', -⟩ := htrack.drawRecord oid hoid
+  have run := σ.replay.draws
+  rw [σ.start.draws] at run
+  rcases Nat.lt_or_gt_of_ne (hfresh oid hoid) with h | h
+  · exact Leap.Host.DrawReplay.ordered_return_owners_ne run h hr' hret hans' hans (by rw [heq])
+  · exact Leap.Host.DrawReplay.ordered_return_owners_ne run h hret hr' hans hans' (by rw [heq])
 
 /-- Seam A3: per-input strict owner monotonicity (`ctr iid < cp.owner.val`) from
 `DisjointLivePublic` (`Host/Concurrent.lean`) + `DrawHistory` (linearization inside call brackets)
