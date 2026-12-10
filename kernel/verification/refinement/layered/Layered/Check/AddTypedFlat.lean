@@ -120,7 +120,8 @@ theorem check_block_flat_ok (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsValida
       ∃ R, EnvOK out.t out.env out.context R ∧
         BlockRows rows R (blockNames inds.val ctors.val ([]) ++ recnames.val) ∧
         (DepClosed input → DepClosed out ∧ out.recording_deps = input.recording_deps ∧
-          (input.recording_deps = false → out.stream_memo = input.stream_memo))) := by
+          (input.recording_deps = false → out.stream_memo = input.stream_memo)) ∧
+        out.env.compact_name_intern = none) := by
   sorry
 
 /-- `inductive::add_typed` (`inductive.rs:678-718`) on a typed block that `may_have_nested` finds flat:
@@ -164,7 +165,8 @@ theorem add_typed_flat_ok (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsValidate
         ∃ R, EnvOK out.t out.env out.context R ∧
           BlockRows rows R (blockNames inds.val ctors.val ([]) ++ recnames.val) ∧
           (DepClosed input → DepClosed out ∧ out.recording_deps = input.recording_deps ∧
-            (input.recording_deps = false → out.stream_memo = input.stream_memo))) := by
+            (input.recording_deps = false → out.stream_memo = input.stream_memo)) ∧
+          out.env.compact_name_intern = none) := by
   sorry
 
 end Layered.Check
