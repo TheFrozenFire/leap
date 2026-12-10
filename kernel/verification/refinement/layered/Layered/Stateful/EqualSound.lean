@@ -1,5 +1,7 @@
 import Layered.Stateful.Rep
 import Layered.Check.SameTerm
+import Layered.Check.MapJournal
+import Layered.Check.Uniform
 
 /-!
 # Structural DAG equality (`declaration/identical.rs`) soundness layer
@@ -287,6 +289,120 @@ theorem equal_default_inv {t : term.Terms} {eq : declaration.identical.Equal}
   exact ⟨fun _ _ hm => by simp [SetMem, KernelModel.FiniteMap.empty] at hm,
     fun _ _ hm => by simp [SetMem, KernelModel.FiniteMap.empty] at hm⟩
 
+private abbrev EqualPairs := std.collections.hash.set.HashSet (U32 × U32)
+  rustc_hash.FxBuildHasher alloc.alloc.Global
+
+private structure PairWalk (todo : List (U32 × U32)) (before after : EqualPairs)
+    (certified : (U32 × U32) → Prop) : Prop where
+  mono : ∀ p, SetMem before p → SetMem after p
+  settled : ∀ p ∈ todo, p.1 = p.2 ∨ SetMem after p
+  checked : ∀ p, SetMem after p → SetMem before p ∨ certified p
+
+private theorem PairWalk.done (s : EqualPairs) (certified : (U32 × U32) → Prop) :
+    PairWalk [] s s certified :=
+  ⟨fun _ h => h, by simp, fun _ h => .inl h⟩
+
+private theorem PairWalk.skip {todo : List (U32 × U32)} {p : U32 × U32}
+    {before after : EqualPairs} {certified : (U32 × U32) → Prop}
+    (walk : PairWalk todo before after certified) (eq : p.1 = p.2) :
+    PairWalk (todo ++ [p]) before after certified := by
+  refine ⟨walk.mono, fun q hq => ?_, walk.checked⟩
+  rcases List.mem_append.mp hq with hq | hq
+  · exact walk.settled q hq
+  · rw [List.mem_singleton] at hq
+    subst q
+    exact .inl eq
+
+private theorem PairWalk.visit {rest work : List (U32 × U32)} {p : U32 × U32}
+    {before pending after : EqualPairs} {certified : (U32 × U32) → Prop}
+    (walk : PairWalk work pending after certified)
+    (inserted : ∀ q, SetMem pending q ↔ q = p ∨ SetMem before q)
+    (kept : ∀ q ∈ rest, q ∈ work)
+    (current : SetMem before p ∨ certified p) :
+    PairWalk (rest ++ [p]) before after certified := by
+  refine ⟨fun q hq => walk.mono q ((inserted q).mpr (.inr hq)), fun q hq => ?_, fun q hq => ?_⟩
+  · rcases List.mem_append.mp hq with hq | hq
+    · exact walk.settled q (kept q hq)
+    · rw [List.mem_singleton] at hq
+      subst q
+      exact .inr (walk.mono p ((inserted p).mpr (.inl rfl)))
+  · rcases walk.checked q hq with hold | hnew
+    · rcases (inserted q).mp hold with rfl | hold
+      · exact current
+      · exact .inl hold
+    · exact .inr hnew
+
+private theorem pop_none {α : Type} {v v' : alloc.vec.Vec α}
+    (h : alloc.vec.Vec.pop alloc.alloc.Global v = .ok (none, v')) : v.val = [] := by
+  simpa only [List.getLast?_eq_none_iff] using (vec_pop_last h).2.symm
+
+private theorem pop_some {α : Type} {v v' : alloc.vec.Vec α} {x : α}
+    (h : alloc.vec.Vec.pop alloc.alloc.Global v = .ok (some x, v')) : v.val = v'.val ++ [x] := by
+  obtain ⟨rest, hl⟩ := vec_pop_last h
+  rw [rest]
+  exact (List.dropLast_append_getLast? x (by rw [← hl]; simp)).symm
+
+private theorem pair_push {todo next : alloc.vec.Vec (U32 × U32)} {p : U32 × U32}
+    (h : alloc.vec.Vec.push todo p = .ok next) : next.val = todo.val ++ [p] :=
+  Leap.Refinement.Models.vec_push_val h
+
+private theorem level_read {a : verified_arena.Arena level_ast.Univ} {u : U32} {nd : level_ast.Univ}
+    (h : verified_arena.Arena.try_get level_ast.Univ.Insts.Leap_kernelStoragePageRecord
+      a (UScalar.cast .Usize u) = .ok (some nd)) : arenaCell a u.val = some nd := by
+  simpa only [U32.cast_Usize_val_eq] using arenaCell_of_try_get h
+
+private theorem equal_level_loop_checked :
+    ∀ todo eq (t : term.Terms) a b eq', declaration.identical.Equal.level_loop todo eq t a b = .ok (.inl eq') →
+      eq'.exprs = eq.exprs ∧ PairWalk todo.val eq.levels eq'.levels
+        (fun p => LevelPairOK t (fun x y => SetMem eq'.levels (x,y)) p.1 p.2) := by
+  partial_induct declaration.identical.Equal.level_loop
+  intro loop ih todo eq t src dst eq' h
+  peel h as ⟨product, hpop⟩
+  obtain ⟨next, rest⟩ := product
+  cases next with
+  | none =>
+    cases Result.ok_injective h
+    rw [pop_none hpop]
+    exact ⟨rfl, .done _ _⟩
+  | some p =>
+    obtain ⟨a, b⟩ := p
+    have hsplit := pop_some hpop
+    rw [hsplit]
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    by_cases same : a = b
+    · rw [ite_eq_left same] at h
+      obtain ⟨he, walk⟩ := ih rest eq t src dst _ h
+      exact ⟨he, walk.skip (p := (a,b)) same⟩
+    · rw [ite_eq_right same] at h
+      peel h as ⟨product, insert⟩
+      obtain ⟨fresh, seen⟩ := product
+      obtain ⟨_, repeated, inserted⟩ := hashset_insert_mem _ _ _ lawfulEq_pair_u32 insert
+      cases fresh with
+      | false =>
+        try dsimp only at h
+        try simp only [Aeneas.Std.uncurry_apply_pair, Bool.false_eq_true, ↓reduceIte] at h
+        obtain ⟨he, walk⟩ := ih _ _ _ _ _ _ h
+        exact ⟨he, walk.visit inserted (fun _ hq => hq) (.inl (repeated rfl))⟩
+      | true =>
+        try dsimp only at h
+        try simp only [Aeneas.Std.uncurry_apply_pair, ↓reduceIte, lift, bind_ok] at h
+        peel h as ⟨na, readA⟩
+        peel h as ⟨nb, readB⟩
+        cases na <;> cases nb <;> unwind h using [pair_push]
+        all_goals first
+          | (cases Result.ok_injective h)
+          | (obtain ⟨he, walk⟩ := ih _ _ _ _ _ _ h
+             refine ⟨he, walk.visit inserted ?_ (.inr ?_)⟩
+             · intro q hq
+               simp only [*, List.mem_append, List.mem_singleton, true_or]
+             · refine .inr ⟨_, _, level_read readA, level_read readB, ?_⟩
+               dsimp only <;> first
+               | exact True.intro
+               | assumption
+               | exact walk.settled (_, _) (by simp only [*, List.mem_append, List.mem_singleton, or_true, true_or])
+               | (refine And.intro ?_ ?_ <;>
+                  exact walk.settled (_, _) (by simp only [*, List.mem_append, List.mem_singleton, or_true, true_or])))
+
 /-- `Equal.level` returning `true` extends `EqualInv` (monotonically on `eq.levels` while keeping
 `eq.exprs` unchanged) and certifies `a = b ∨ SetMem eq'.levels (a, b)`. -/
 theorem equal_level_sound {t : term.Terms} {eq eq' : declaration.identical.Equal} {a b : U32}
@@ -295,7 +411,28 @@ theorem equal_level_sound {t : term.Terms} {eq eq' : declaration.identical.Equal
     EqualInv t eq' ∧ eq'.exprs = eq.exprs ∧
     (∀ x y, SetMem eq.levels (x, y) → SetMem eq'.levels (x, y)) ∧
     (a = b ∨ SetMem eq'.levels (a, b)) := by
-  sorry
+  unfold declaration.identical.Equal.level at hcall
+  by_cases same : a = b
+  · rw [ite_eq_left same] at hcall
+    cases Result.ok_injective hcall
+    exact ⟨hinv, rfl, fun _ _ h => h, .inl same⟩
+  · simp only [same, ↓reduceIte, lift, bind_ok] at hcall
+    peel hcall as ⟨out, hloop⟩
+    cases out with
+    | inr _ => cases (Prod.mk.inj (Result.ok_injective hcall)).1
+    | inl verified =>
+      cases Result.ok_injective hcall
+      obtain ⟨he, walked⟩ := equal_level_loop_checked _ _ t _ _ _ hloop
+      have mono : ∀ x y, SetMem eq.levels (x, y) → SetMem eq'.levels (x, y) :=
+        fun x y h => walked.mono (x,y) h
+      refine ⟨⟨?_, ?_⟩, he, mono, walked.settled (a,b) (by change (a,b) ∈ [(a,b)]; simp)⟩
+      · intro x y h
+        rcases walked.checked (x,y) h with old | valid
+        · exact (hinv.1 x y old).mono mono
+        · exact valid
+      · intro x y h
+        rw [he] at h ⊢
+        exact (hinv.2 x y h).mono mono (fun _ _ h => h)
 
 /-- `Equal.expr` returning `true` extends `EqualInv` monotonically and certifies
 `a = b ∨ SetMem eq'.exprs (a, b)`. -/
@@ -358,7 +495,42 @@ theorem fingerprints_expr_denotes {s : parse.Input} {rows : U32 → Option env.D
     (hdef : declaration.identical.Fingerprints.Insts.CoreDefaultDefault.default = .ok fp₀)
     (hcall : declaration.identical.Fingerprints.expr fp₀ s e = .ok (.Ok f, fp')) :
     ∃ tm, DenotesTerm s e tm := by
-  sorry
+  have miss : std.collections.hash.map.HashMap.contains_key core.cmp.EqU32
+      U32.Insts.CoreHashHash rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+      (core.borrow.Borrow.Blanket U32) U32.Insts.CoreHashHash core.cmp.EqU32 fp₀.exprs e = .ok false := by
+    erw [Leap.Refinement.Models.hashMap_contains_key_spec _ _ _ Leap.Refinement.Models.eqSpec_u32]
+    unfold declaration.identical.Fingerprints.Insts.CoreDefaultDefault.default at hdef
+    obtain ⟨tab, htab, hdef⟩ := bind_eq_ok hdef
+    iterate 3 obtain ⟨_, -, hdef⟩ := bind_eq_ok hdef
+    cases Result.ok_injective hdef
+    unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at htab
+    obtain ⟨_, -, htab⟩ := bind_eq_ok htab
+    cases Result.ok_injective htab
+    rfl
+  unfold declaration.identical.Fingerprints.expr at hcall
+  simp only [lift, bind_ok] at hcall
+  rw [declaration.identical.Fingerprints.expr_loop.eq_def] at hcall
+  peel hcall as ⟨product, hpop⟩
+  obtain ⟨next, work⟩ := product
+  have nextEq : next = some (e, false) := (vec_pop_last hpop).2
+  rw [nextEq] at hcall
+  simp only [Aeneas.Std.uncurry_apply_pair, miss, bind_ok, Bool.false_eq_true, ↓reduceIte,
+    term.Terms.Insts.CoreOpsDerefDerefStorage.deref] at hcall
+  peel hcall as ⟨v, hview⟩
+  cases v with
+  | none =>
+    peel hcall as ⟨err, _ignored⟩
+    cases (Prod.mk.inj (Result.ok_injective hcall)).1
+  | some view =>
+    unfold scope_backend.Storage.try_view_node at hview
+    simp only [lift, bind_ok] at hview
+    obtain ⟨packed, read, hview⟩ := bind_eq_ok hview
+    cases packed with
+    | none => cases Result.ok_injective hview
+    | some p =>
+      have cell := arenaCell_of_try_get read
+      rw [U32.cast_Usize_val_eq] at cell
+      exact denotesTerm_total_of_wf hp (hp.terms.store.terms.store.packed.some_lt cell)
 
 /-! ### 3. Per-declaration identical helpers (`identical_constructor`, `identical_type`,
 `identical_block`, `identical_mutual_definitions`) -/

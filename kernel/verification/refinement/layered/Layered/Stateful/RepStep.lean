@@ -415,6 +415,108 @@ theorem check_universe_scope_repStep {s s' : parse.Input}
        have h2 := check_uninterpreted_expr_repStep (by rw [h1.fields.env]; exact hnt) ‹_›
        exact h1.trans h2)
 
+private theorem string_literal_support_fields {s s' : parse.Input}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : parse.Input.string_literal_support s = .ok (r, s')) : RepFieldsEq s s' := by
+  unfold parse.Input.string_literal_support at h
+  unwind h
+  all_goals
+    cases Result.ok_injective h
+    exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+      rfl, rfl, rfl, rfl⟩
+
+private structure DependencyFields (s s' : parse.Input) : Prop where
+  fields : ∀ deps undo, RepFieldsEq { s with dependencies := deps, dependency_undo := undo }
+    { s' with dependencies := deps, dependency_undo := undo }
+  tail : MemoTailClear s.dependencies → MemoTailClear s'.dependencies
+  undo : s.transaction = none → s'.dependency_undo = s.dependency_undo
+
+private theorem DependencyFields.of_fields {s s' : parse.Input} (h : RepFieldsEq s s') :
+    DependencyFields s s' :=
+  ⟨fun _ _ => ⟨h.t, h.env, h.names, h.levels, h.exprs, h.threads, h.jobs, h.recording_deps,
+    h.stores, h.package_verdicts, h.base_verdicts, h.context, h.generations, rfl, h.transaction,
+    rfl, h.transaction_failed, h.clique, h.views, h.fingerprints, h.root⟩,
+    fun ht => h.dependencies.symm ▸ ht, fun _ => h.dependency_undo⟩
+
+private theorem DependencyFields.trans {s m s' : parse.Input}
+    (h₁ : DependencyFields s m) (h₂ : DependencyFields m s') : DependencyFields s s' :=
+  ⟨fun deps undo => (h₁.fields deps undo).trans (h₂.fields deps undo), h₂.tail ∘ h₁.tail,
+    fun ht => (h₂.undo ((h₁.fields _ _).transaction.trans ht)).trans (h₁.undo ht)⟩
+
+private theorem DependencyFields.update (s : parse.Input) (deps : node_memo.NodeMemo Bool)
+    (undo : alloc.vec.Vec Usize) (todo : alloc.vec.Vec U32)
+    (htail : MemoTailClear s.dependencies → MemoTailClear deps)
+    (hundo : s.transaction = none → undo = s.dependency_undo) :
+    DependencyFields s { s with dependencies := deps, dependency_undo := undo, dep_todo := todo } :=
+  ⟨fun _ _ => ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    rfl, rfl, rfl, rfl, rfl⟩, htail, hundo⟩
+
+private theorem dependency_transaction_present {s : parse.Input}
+    (flag : core.option.Option.is_some s.transaction = true) (h : s.transaction = none) : False := by
+  simp [h, core.option.Option.is_some] at flag
+
+private theorem dep_loop_fields : ∀ (todo : alloc.vec.Vec U32) (s : parse.Input) out,
+    parse.Input.check_dependencies_loop_loop todo s = .ok out → DependencyFields s out.2.1 := by
+  partial_induct parse.Input.check_dependencies_loop_loop
+  intro loop ih todo s out h
+  unwind h using [string_literal_support_fields]
+  all_goals first
+    | (cases Result.ok_injective h
+       first
+       | exact .of_fields ‹RepFieldsEq _ _›
+       | exact .of_fields (.refl _)
+       | (refine DependencyFields.update s _ _ _ (fun ht => ?_) (fun ht => ?_)
+          · repeat' first | exact ht | apply memo_replace_tail (by assumption)
+          · first | rfl | exact (dependency_transaction_present (s := s) (by assumption) ht).elim))
+    | exact ih _ _ _ h
+    | exact (DependencyFields.of_fields ‹RepFieldsEq _ _›).trans (ih _ _ _ h)
+    | (have rest := ih _ _ _ h
+       refine DependencyFields.trans ?_ rest
+       refine DependencyFields.update s _ _ _ (fun ht => ?_) (fun ht => ?_)
+       · repeat' first | exact ht | apply memo_replace_tail (by assumption)
+       · first | rfl | exact (dependency_transaction_present (s := s) (by assumption) ht).elim)
+
+private theorem mark_dependency_dep_fields {s s' : parse.Input} {e : U32} {old : Bool}
+    (h : parse.Input.mark_dependency s e = .ok (old, s')) : DependencyFields s s' := by
+  unfold parse.Input.mark_dependency at h
+  simp only [lift, bind_ok] at h
+  obtain ⟨⟨flag, deps⟩, replaced, h⟩ := bind_eq_ok h
+  unwind h
+  all_goals
+    cases Result.ok_injective h
+    exact DependencyFields.update s deps _ _ (memo_replace_tail replaced) (fun ht => by
+      first | rfl | exact (dependency_transaction_present (s := s) (by assumption) ht).elim)
+
+private theorem check_dependencies_fields {s s' : parse.Input} {e : U32}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrec : s.recording_deps = false)
+    (hcall : parse.Input.check_dependencies s e = .ok (r, s')) : DependencyFields s s' := by
+  unfold parse.Input.check_dependencies at hcall
+  rw [ite_eq_right (by rw [hrec]; decide)] at hcall
+  simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at hcall
+  peel hcall as ⟨unused, _ignored⟩
+  peel hcall as ⟨deps, hcover⟩
+  peel hcall as ⟨product, hmark⟩
+  obtain ⟨old, marked⟩ := product
+  have hf := (DependencyFields.update s deps s.dependency_undo s.dep_todo
+    (memo_cover_tail hcover) (fun _ => rfl)).trans (mark_dependency_dep_fields hmark)
+  try dsimp only at hcall
+  cases old with
+  | true =>
+    cases Result.ok_injective hcall
+    exact hf
+  | false =>
+    try simp only [Aeneas.Std.uncurry_apply_pair, Bool.false_eq_true, ↓reduceIte] at hcall
+    peel hcall as ⟨product, _ignored⟩
+    obtain ⟨todo, rest⟩ := product
+    peel hcall as ⟨cleared, _ignored⟩
+    peel hcall as ⟨todo', _ignored⟩
+    peel hcall as ⟨product, hwalk⟩
+    obtain ⟨verdict, visited, remaining⟩ := product
+    cases Result.ok_injective hcall
+    exact hf.trans ((DependencyFields.update marked _ _ rest id (fun _ => rfl)).trans
+      ((dep_loop_fields _ _ _ hwalk).trans (DependencyFields.update visited _ _ remaining id (fun _ => rfl))))
+
 /-- `check_dependencies` in non-recording mode (`s.recording_deps = false`) leaves every `Rep`
 field except `dependencies`, `dependency_undo`, and `string_package` identically equal, preserves
 `MemoTailClear`, and keeps `dependency_undo` empty outside a transaction. (`DepUndoAt` for open
@@ -433,7 +535,12 @@ theorem check_dependencies_rep_fields {s s' : parse.Input} {e : U32}
     s'.root = s.root ∧
     MemoTailClear s'.dependencies ∧
     (s.transaction = none → s'.dependency_undo = s.dependency_undo) := by
-  sorry
+  have step := check_dependencies_fields hrec hcall
+  have hf := step.fields s.dependencies s.dependency_undo
+  exact ⟨hf.t, hf.env, hf.names, hf.levels, hf.exprs, hf.threads, hf.jobs,
+    hf.recording_deps.trans hrec, hf.stores, hf.package_verdicts, hf.base_verdicts, hf.context,
+    hf.generations, hf.transaction, hf.transaction_failed, hf.clique, hf.views, hf.fingerprints,
+    hf.root, step.tail htail, step.undo⟩
 
 /-- `parse.validate_signature` (`parse.rs:3717-3724`): runs `builtins::validate` and rewinds `t`
 back to its pre-call checkpoint on every verdict (`Ok` or `Err`), keeping all arena values,
