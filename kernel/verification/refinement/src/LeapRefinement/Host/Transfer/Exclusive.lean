@@ -1,17 +1,16 @@
 module
 
-public import LeapRefinement.Host.Generated
+public import LeapRefinement.Host.BodyComposition
+public import LeapRefinement.Host.Repeat
+public import LeapRefinement.Models.Host
 
 /-!
-# Proof-device `Arc.get_mut` and `expect`-guarded `.exclusive` transfers (`host-interface.md:211-215, 223`)
+# Transfers: a body run under contract-obeying replies returns its source's value
 
-Defines:
-1. The proof-device `arcGetMutModel` (for `generated/Kernel/FunsExternal.lean:357`), its
-   `ArcReplyOK` theorem, and cursor reply contracts (`CursorContractsOK`).
-2. `HasTransfer` (body → `Kernel.Funs` transfer under `CursorContractsOK`, without `Matches` or
-   `Factors.recover`), the base transfer for `verified_exclusive.arc_exclusive_mut`, the
-   `lift` / `bind` / `iterate` combinators, and transfers for the pure `.exclusive`-only callers
-   already wired in `Host/Generated.lean`.
+`HasTransfer core source`: every returning run of `core` on a cursor whose replies obey their site contracts
+(`CursorContractsOK`) returns the value `source` returns, without `Matches sourceCall`. The combinators build
+transfers along a body's structure. `Arc::get_mut` is a sealed stand-in whose value is `arcGetMutModel`, and an
+`.exclusive` reply obeys `ArcReplyOK`.
 -/
 
 @[expose] public section
@@ -22,14 +21,9 @@ open Aeneas Aeneas.Std Result Kernel Leap.Host Leap.Host.Occurrence Leap.Host.Ge
 
 namespace Leap.Host.Transfer
 
-/-- Proof-device definition of `alloc.sync.Arc.get_mut` to replace `axiom alloc.sync.Arc.get_mut`
-in `generated/Kernel/FunsExternal.lean:357`. Always returns `some a` with the `Option.getD`
-identity write-back.
-
-Generator guard (`kernel/verification/aeneas/gen-host-graph.py`): no trusted object depends on
-this definition because the generator refuses any generated `Core` or arm equation
-(`Host/Generated.lean`, `Host/Boundary.lean`) whose term still references `alloc.sync.Arc.get_mut`,
-forcing every runtime reach of `Arc::get_mut` through a wired `.exclusive` site. -/
+/-- The value of the sealed stand-in `alloc.sync.Arc.get_mut`: always `some a`, with the `Option.getD` identity
+write-back. No core or arm equation names the stand-in (the refusal gates), so every runtime `Arc::get_mut` is an
+`.exclusive` site. -/
 def arcGetMutModel {T : Type _} (_A : Type _) (a : alloc.sync.Arc T) :
     Result ((Option T) × (Option T → alloc.sync.Arc T)) :=
   ok (some a, fun o => o.getD a)
@@ -52,17 +46,17 @@ theorem arcGetMutModel_replyOK {T : Type _} (A : Type _) (a : alloc.sync.Arc T) 
   · intro h
     cases h
 
-/-- Bridge hypothesis while `generated/Kernel/FunsExternal.lean:357` keeps
-`alloc.sync.Arc.get_mut` as an `axiom` on `model-wave2`. Becomes `fun _ _ => rfl` once
-`FunsExternal.lean` installs `arcGetMutModel`. -/
+/-- `Arc::get_mut` is `arcGetMutModel`. -/
 def ArcGetMutIsModel : Prop :=
   ∀ {T : Type} (A : Type) (a : alloc.sync.Arc T),
     alloc.sync.Arc.get_mut A a = arcGetMutModel A a
 
-/-- Per-site reply contract for one cursor entry (`host-interface.md:211`): `.exclusive` entries
-obey `ArcReplyOK`; `.vecCapacity` entries are unconstrained. Once W3
-regenerates `Host/Generated.lean` with the full 2b-8 site list and wildcard-free
-`ResourceReplay.heapEffect`, the remaining site constructors carry their `Replays` contracts. -/
+/-- The sealed stand-in's value is the model. -/
+theorem arcGetMutIsModel : ArcGetMutIsModel := fun A a => by
+  rw [alloc.sync.Arc.get_mut.eq_source]; rfl
+
+/-- Per-site reply contract for one cursor entry (`host-interface.md:211`): `.exclusive` entries obey `ArcReplyOK`;
+the other sites' replies are constrained by their cell rows (`ResourceReplay`). -/
 def ReplyContractOK (r : ReplyAt signature) : Prop :=
   match r with
   | ⟨.exclusive _, arg, val, _⟩ => ArcReplyOK arg val
@@ -82,44 +76,6 @@ execution under a contract-obeying cursor yields the exact `Kernel.Funs` return 
 `Matches sourceCall` or `Factors.recover`). -/
 def HasTransfer {α : Type} (core : Core signature α) (source : Result α) : Prop :=
   ∀ q out rest, core q = ok (out, rest) → CursorContractsOK q → source = ok out
-
-/-- Prefix-consuming contract recovery for `verified_exclusive.arc_exclusive_mut`
-(`verified_exclusive.rs:4-6`, `Arc::get_mut` followed by `expect`): a `none` reply fails at
-`expect`, and a `some` reply obeys `ArcReplyOK`, matching `arcGetMutModel`. Composes directly
-with `MBodyRecovers.ofBody` and `Body.mutual_recovers`. -/
-theorem exclusiveBody_recoversOn (harc : ArcGetMutIsModel) (k : OpeningArc)
-    (arc : alloc.sync.Arc k.Value) :
-    RecoversOn ReplyContractOK (verified_exclusive.arc_exclusive_mut arc)
-      (exclusiveBody k arc).implementation.core := by
-  intro q out rest h
-  obtain ⟨⟨r, mid⟩, h1, h2⟩ := bind_eq_ok h
-  obtain ⟨t, rfl⟩ := (takeReply_ok_iff ..).1 h1
-  obtain ⟨v, hv, heq⟩ := bind_eq_ok h2
-  cases Result.ok_injective heq
-  refine ⟨[⟨.exclusive k, arc, r, t⟩], rfl, fun hused => ?_⟩
-  have hc : ArcReplyOK arc r := hused _ (List.mem_singleton_self _)
-  obtain ⟨o, back⟩ := r
-  unfold verified_exclusive.arc_exclusive_mut
-  rw [harc]
-  cases o with
-  | none => simp [core.option.Option.expect0Mut1T0, core.option.Option.unwrapMut0T0] at hv
-  | some x =>
-    obtain ⟨rfl, hback⟩ := hc.1 x rfl
-    simp [core.option.Option.expect0Mut1T0, core.option.Option.unwrapMut0T0] at hv
-    simp [arcGetMutModel, core.option.Option.expect0Mut1T0, core.option.Option.unwrapMut0T0]
-    rw [← hv]
-    congr 1
-    funext y
-    exact (hback y).symm
-
-/-- Base transfer for `verified_exclusive.arc_exclusive_mut` under `CursorContractsOK`. -/
-theorem exclusiveBody_transfer (harc : ArcGetMutIsModel) (k : OpeningArc)
-    (arc : alloc.sync.Arc k.Value) :
-    HasTransfer (exclusiveBody k arc).implementation.core
-      (verified_exclusive.arc_exclusive_mut arc) := by
-  intro q out rest h hq
-  obtain ⟨used, rfl, hrec⟩ := exclusiveBody_recoversOn harc k arc q out rest h
-  exact hrec (fun r hr => hq r (List.mem_append_left rest hr))
 
 /-- Pure lifts transfer immediately. -/
 theorem hasTransfer_lift {α : Type} (source : Result α) :
@@ -205,10 +161,6 @@ theorem Transfers.bind {α β : Type} {first : Result α} {next : α → Result 
     (hf : Transfers f) (hg : ∀ a, Transfers (g a)) : Transfers (f.bind g) :=
   hasTransfer_bind f g hf hg
 
-theorem Transfers.exclusive (harc : ArcGetMutIsModel) (k : OpeningArc)
-    (arc : alloc.sync.Arc k.Value) : Transfers (exclusiveBody k arc) :=
-  exclusiveBody_transfer harc k arc
-
 /-- A `match` on a sum, as `derive_host_body` compiles it, transfers when each case does. -/
 theorem Transfers.sum_cases {A B α : Type} {o : Result α} (x : A ⊕ B)
     (l : ∀ val, x = .inl val → BodyImplementation o) (r : ∀ val, x = .inr val → BodyImplementation o)
@@ -218,15 +170,14 @@ theorem Transfers.sum_cases {A B α : Type} {o : Result α} (x : A ⊕ B)
   | inl val => exact hl val rfl
   | inr val => exact hr val rfl
 
-/-- One step of a transfer proof over a derived body: a lift, an `.exclusive` site, a known callee
+/-- One step of a transfer proof over a derived body: a lift, a known callee
 (`closing`), a bind, a split's cast (whose source equation `using` proves), a sum match, or a split. -/
-syntax "transfer_step " term (" using " tacticSeq)? (" closing " tacticSeq)? : tactic
+syntax "transfer_step" (" using " tacticSeq)? (" closing " tacticSeq)? : tactic
 
 macro_rules
-  | `(tactic| transfer_step $harc $[using $t]? $[closing $c]?) => do
+  | `(tactic| transfer_step $[using $t]? $[closing $c]?) => do
     let mut alts : Array (Lean.TSyntax `tactic) := #[]
     alts := alts.push (← `(tactic| exact Transfers.lift _))
-    alts := alts.push (← `(tactic| exact Transfers.exclusive $harc _ _))
     if let some c := c then alts := alts.push (← `(tactic| ($c)))
     alts := alts.push (← `(tactic| refine Transfers.bind ?_ (fun _ => ?_)))
     if let some t := t then alts := alts.push (← `(tactic| refine Transfers.mpr (by $t) _ ?_))
@@ -234,79 +185,5 @@ macro_rules
       (refine Transfers.sum_cases _ _ _ (fun _ h => ?_) (fun _ h => ?_) <;> subst h <;> dsimp only)))
     alts := alts.push (← `(tactic| split))
     `(tactic| first $[| $alts:tactic]*)
-
-/-- Pure `.exclusive`-only callers already wired in `Host/Generated.lean`
-(`verified_exclusive.arc_exclusive_mut` via `exclusiveBody .levelInterner`). -/
-theorem levelInsertBody_transfer (harc : ArcGetMutIsModel)
-    (self : verified_interner.Interner level_ast.Univ Std.U32) (key : level_ast.Univ)
-    (val : Std.U32) :
-    HasTransfer (levelInsertBody self key val).implementation.core
-      (verified_interner.Interner.insert level_ast.Univ.Insts.CoreHashHash
-        level_ast.Univ.Insts.CoreCmpEq level_ast.Univ.Insts.Leap_kernelStorageStableHash
-        level_ast.Univ.Insts.CoreCloneClone self key val) := by
-  change Transfers (levelInsertBody self key val)
-  unfold levelInsertBody
-  simp only [id]
-  repeat transfer_step harc using simp_all [verified_interner.Interner.insert]
-
-theorem levelInternBody_transfer (harc : ArcGetMutIsModel)
-    (levels : verified_arena.Arena level_ast.Univ)
-    (map : verified_interner.Interner level_ast.Univ Std.U32)
-    (u : level_ast.Univ) :
-    HasTransfer (levelInternBody levels map u).implementation.core
-      (verified_level_store.intern levels map u) := by
-  change Transfers (levelInternBody levels map u)
-  unfold levelInternBody
-  simp only [id]
-  repeat transfer_step harc using simp_all closing exact levelInsertBody_transfer harc _ _ _
-
-theorem universeLevelBody_transfer (harc : ArcGetMutIsModel)
-    (self : term.Universes) (u : level_ast.Univ) :
-    HasTransfer (universeLevelBody self u).implementation.core
-      (term.Universes.level self u) := by
-  change Transfers (universeLevelBody self u)
-  unfold universeLevelBody
-  simp only [id]
-  repeat transfer_step harc closing exact levelInternBody_transfer harc _ _ _
-
-theorem universeDefaultBody_transfer (harc : ArcGetMutIsModel) :
-    HasTransfer universeDefaultBody.implementation.core
-      term.Universes.Insts.CoreDefaultDefault.default := by
-  change Transfers (universeDefaultBody)
-  unfold universeDefaultBody
-  simp only [id]
-  repeat transfer_step harc closing exact universeLevelBody_transfer harc _ _
-
-theorem termsDefaultBody_transfer (harc : ArcGetMutIsModel) :
-    HasTransfer termsDefaultBody.implementation.core
-      term.Terms.Insts.CoreDefaultDefault.default := by
-  change Transfers (termsDefaultBody)
-  unfold termsDefaultBody
-  simp only [id]
-  repeat transfer_step harc closing exact universeDefaultBody_transfer harc
-
-theorem termsNewBody_transfer (harc : ArcGetMutIsModel) :
-    HasTransfer termsNewBody.implementation.core term.Terms.new := by
-  change Transfers (termsNewBody)
-  unfold termsNewBody
-  simp only [id]
-  repeat transfer_step harc closing exact termsDefaultBody_transfer harc
-
-theorem storeDefaultBody_transfer (harc : ArcGetMutIsModel) :
-    HasTransfer storeDefaultBody.implementation.core
-      nbe.Store.Insts.CoreDefaultDefault.default := by
-  change Transfers (storeDefaultBody)
-  unfold storeDefaultBody
-  simp only [id]
-  repeat transfer_step harc closing exact universeDefaultBody_transfer harc
-
-theorem inputNewBody_transfer (harc : ArcGetMutIsModel)
-    (threads : core.num.nonzero.NonZero Std.Usize core.num.niche_types.NonZeroUsizeInner) :
-    HasTransfer (inputNewBody threads).implementation.core
-      (parse.Input.new threads) := by
-  change Transfers (inputNewBody threads)
-  unfold inputNewBody
-  simp only [id]
-  repeat transfer_step harc closing first | exact termsNewBody_transfer harc | exact storeDefaultBody_transfer harc
 
 end Leap.Host.Transfer
