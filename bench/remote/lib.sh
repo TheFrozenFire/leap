@@ -684,6 +684,21 @@ writer_waiting() {
   return 1
 }
 
+# stateless_reap: delete each ephemeral VM of the CI and the nightlies (stateless-run.sh's, named leap-ci-…-PID and
+# leap-nightly-…-PID, and stateless-base.sh's leap-ci-base-build-PID) whose creator, process PID on this host running
+# that script, is gone, and tell infra.
+stateless_reap() {
+  local id name pid
+  bo list | jq -r '.sandboxes[] | select(.name | test("^leap-(ci|nightly)-.*-[0-9]+$")) | "\(.id) \(.name)"' |
+    while read -r id name; do
+      pid=${name##*-}
+      grep -qsE 'stateless-(run|base)\.sh' "/proc/$pid/cmdline" && continue
+      bo delete "$id" --yes > /dev/null || continue
+      thread_event "$(cat "$R/kernel-audit/infra")" "reaped-$id" "$(jq -nc --arg vm "$id" --arg name "$name" \
+        '{event: "reaped an ephemeral VM whose creator is gone", vm: $vm, name: $name}')"
+    done
+}
+
 # role_held ROLE: "UNTIL REASON" while ROLE is held ($R/held/ROLE, which the infra agent writes as "EPOCH REASON": the
 # role's leases wait, and the validation lane starts no run, until EPOCH); fails when it is not.
 role_held() {

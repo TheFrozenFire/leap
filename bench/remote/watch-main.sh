@@ -197,7 +197,7 @@ main() {
     # units of their own).
     [ "$(git -C "$repo" rev-parse HEAD:bench/remote)" = "$scripts" ] || exec "$repo/bench/remote/watch-main.sh"
     n=$((n + 1))
-    [ $((n % 10)) != 1 ] || { budget_warn; "$REMOTE_DIR/host-disk.sh" || true; python3 -B "$repo/bench/dashboard/collect.py" > /dev/null || true; stock_baselines; spend; "$REMOTE_DIR/remote-job" gc || true; python3 -B "$REMOTE_DIR/deps-prune.py" > /dev/null || true; leap_prune; stateless_refresh; wake_sweep; }
+    [ $((n % 10)) != 1 ] || { budget_warn; "$REMOTE_DIR/host-disk.sh" || true; python3 -B "$repo/bench/dashboard/collect.py" > /dev/null || true; stock_baselines; spend; "$REMOTE_DIR/remote-job" gc || true; python3 -B "$REMOTE_DIR/deps-prune.py" > /dev/null || true; leap_prune; stateless_refresh; stateless_reap; wake_sweep; }
     pool_keepalive
     stop_idle
     [ $((n % 5)) != 3 ] || busy_sample &
