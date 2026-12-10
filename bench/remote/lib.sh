@@ -683,6 +683,15 @@ writer_waiting() {
   return 1
 }
 
+# role_held ROLE: "UNTIL REASON" while ROLE is held ($R/held/ROLE, which the infra agent writes as "EPOCH REASON": the
+# role's leases wait, and the validation lane starts no run, until EPOCH); fails when it is not.
+role_held() {
+  local until reason
+  read -r until reason < "$R/held/$1" 2> /dev/null || return 1
+  [[ $until =~ ^[0-9]+$ ]] && [ "$(date +%s)" -lt "$until" ] || return 1
+  echo "$until ${reason:-no reason given}"
+}
+
 # lease_key_release: give up the VM's lock for the lease's checkout (lease's LEASE_KEY_FD), if it holds one.
 lease_key_release() {
   [ -z "${LEASE_KEY_FD:-}" ] || exec {LEASE_KEY_FD}>&-
@@ -807,12 +816,10 @@ lease() {
     waiter=$R/waiters/$role.$$
     echo "$(date +%s) ${REMOTE_JOB:-} $([ -z "${REMOTE_JOB:-}" ] || python3 -B "$REMOTE_DIR/expected-run.py" "$REMOTE_JOB")" > "$waiter"
   fi
-  local held_until
+  local held
   while :; do
-    # A role held to save spend ($R/held/ROLE: the epoch until which its leases wait; the infra agent writes it).
-    held_until=$(cat "$R/held/$role" 2>/dev/null || echo 0)
-    if [ "$(date +%s)" -lt "$held_until" ]; then
-      lease_wait "a $role VM" "the pool's $role VMs are held until $(date -u -d "@$held_until" '+%H:%M') UTC to save spend" $(pool "$role")
+    if held=$(role_held "$role"); then
+      lease_wait "a $role VM" "the pool's $role VMs are held until $(date -u -d "@${held%% *}" '+%H:%M') UTC: ${held#* }" $(pool "$role")
       sleep 60
       continue
     fi
