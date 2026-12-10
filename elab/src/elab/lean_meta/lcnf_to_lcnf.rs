@@ -335,13 +335,13 @@ impl<'a> ToLcnfRunner<'a> {
         ) -> ToR<T>,
     ) -> ToR<T> {
         self.overlay.flush(rt, self.c_st, self.core_st)?;
-        let out = f(rt, self.c_ctx, self.c_st, self.core_ctx, self.core_st)?;
+        let out = f(rt, self.c_ctx, self.c_st, self.core_ctx, self.core_st);
         if !self.overlay.reload(rt, self.c_st, self.core_st) {
             return Err(ToLcnfErr::BailToLean);
         }
         // Reload env in case Lean helper (e.g. CSimp.replaceConstant?) updated extraModUses.
         self.env = self.core_st.with_value(rt, |st| st.env().to_owned());
-        Ok(out)
+        out
     }
 
     fn bind_fvar<C: Core>(
@@ -817,9 +817,12 @@ impl<'a> ToLcnfRunner<'a> {
             NativeLetValue::Const(decl_name, us, args) => {
                 let name = syntax::lean_name_owned(&mut rt.host, *decl_name);
                 let levels = Obj::list_of(us.iter().map(|&u| handles::level(&mut rt.host, u)));
-                let ty = self.flush_and_reload(rt, |rt, cc, cs, ctx, state| {
-                    unwrap_est(lean_rt::calls::lcnf_infer_const_type(rt, name, levels, cc, cs, ctx, state, Erased)?)
+                let ty = self.overlay.with_core(rt, self.core_st, ToLcnfErr::BailToLean, |rt| {
+                    unwrap_est(lean_rt::calls::lcnf_infer_const_type(
+                        rt, name, levels, self.c_ctx, self.c_st, self.core_ctx, self.core_st, Erased,
+                    )?)
                 })?;
+                self.env = self.core_st.with_value(rt, |st| st.env().to_owned());
                 let fty = boundary::to_expr_here(rt, ty.borrow())?;
                 Ok(self.infer_app_type_core(rt, fty, args))
             }
@@ -827,12 +830,15 @@ impl<'a> ToLcnfRunner<'a> {
                 let Some(s_ty_lean) = self.overlay.get_type(s_lean.borrow()) else {
                     return Err(ToLcnfErr::BailToLean);
                 };
-                self.flush_and_reload(rt, |rt, _, _, ctx, state| {
-                    let env = state.with_value(rt, |s| s.env().to_owned());
+                let core = super::metam::CoreArgs { ctx: self.core_ctx, state: self.core_st };
+                let result = self.overlay.with_core(rt, self.core_st, ToLcnfErr::BailToLean, |rt| {
+                    let env = core.state.with_value(rt, |s| s.env().to_owned());
                     let checked_env = Env::resolve(rt, env.borrow())?;
-                    infer_proj_type_native(rt, checked_env, super::metam::CoreArgs { ctx, state }, s_ty_lean.borrow(), *idx, false)?
+                    infer_proj_type_native(rt, checked_env, core, s_ty_lean.borrow(), *idx, false)?
                         .ok_or(ToLcnfErr::BailToLean)
-                })
+                });
+                self.env = self.core_st.with_value(rt, |st| st.env().to_owned());
+                result
             }
         }
     }
