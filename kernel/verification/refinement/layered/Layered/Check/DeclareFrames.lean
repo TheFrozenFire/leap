@@ -3,6 +3,8 @@ import Layered.Check.FlushFrames
 import Layered.Check.IntoDecl
 import Layered.Check.QuotientPrimitiveFrame
 import Layered.Check.MaskStores
+import Layered.Check.ModuleRegistration
+import Layered.Check.VerifyRecs
 
 /-!
 # Declaration submission
@@ -16,7 +18,7 @@ open CategoryTheory
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Refinement.Terms Leap.Refinement.Levels Leap.Refinement.Models
 open Leap.EndStatement (Occurrence RoleCoord IndBlockDecor BindingTable arenaCell arenaLen
-  fixedSpellings litC litN denoteCoord ExprDenotes termCell)
+  fixedSpellings litC litN denoteCoord ExprDenotes termCell lookupDeclInMap)
 open Metalean.Checker.Value (GenericProjOK HeadSpec quotHeadSpec KQuotKind)
 open Metalean Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 open Layered.Check Layered.Builtins
@@ -2201,6 +2203,369 @@ def DeclRegistered (d : declaration.Declaration) (checked inp' : parse.Input) : 
     ∃ (names types : alloc.vec.Vec U32), d.names = Result.ok (names, types) ∧
       parse.views.Input.register_installed checked names.deref types.deref = Result.ok inp')
 
+private noncomputable def declTaken (i : parse.Input) (key : U32) : Bool :=
+  open Classical in decide (lookupDeclInMap i.env.decls key ≠ Result.ok none)
+
+private theorem decl_contains_taken {i : parse.Input} {key : U32} {b : Bool}
+    (h : storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+      U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+      (core.borrow.Borrow.Blanket U32) PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord i.env.decls key = Result.ok b) :
+    b = declTaken i key := by
+  unfold storage.Map.contains_key at h
+  obtain ⟨entry, read, h⟩ := bind_eq_ok h
+  change lookupDeclInMap i.env.decls key = Result.ok entry at read
+  cases Result.ok_injective h
+  unfold declTaken
+  rw [read]
+  cases entry <;> simp [core.option.Option.is_some]
+
+private abbrev OccupiedSet := std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global
+
+set_option maxHeartbeats 1300000 in
+private theorem identical_ctor_occupancy (i : parse.Input) (ib : declaration.InductiveBlock) :
+    ∀ (it : core.slice.iter.Iter declaration.Constructor) (used : OccupiedSet) (occupied missing : Bool)
+      (out : _root_.Sum (parse.Input × declaration.InductiveBlock × OccupiedSet × Bool × Bool)
+        (error_ast.Error error.Diagnostic)),
+      declaration.identical.Input.identical_block_loop0_loop1 it i ib used occupied missing = Result.ok out →
+      match out with
+      | .inl (j, ib', _, occupied', _) =>
+        j = i ∧ ib' = ib ∧ occupied' = (occupied || ((sliceRest it).map (·.signature.name)).any (declTaken i))
+      | .inr _ => True := by
+  partial_induct declaration.identical.Input.identical_block_loop0_loop1
+  intro loop ih it used occupied missing out h
+  obtain ⟨⟨o, it'⟩, pop, h⟩ := bind_eq_ok h
+  obtain ⟨head, tail⟩ := slice_next_rest pop
+  cases old : sliceRest it with
+  | nil =>
+    rw [old, List.head?_nil] at head
+    subst o
+    cases Result.ok_injective h
+    simp
+  | cons ctor rest =>
+    rw [old] at head tail
+    simp only [List.head?_cons] at head
+    subst o
+    obtain ⟨⟨_, used'⟩, _, h⟩ := bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    split at h
+    · simp only [env.Environment.impl.decls, alloc.sync.Arc.deref, bind_ok] at h
+      obtain ⟨b, found, h⟩ := bind_eq_ok h
+      have present := decl_contains_taken (i := i) found
+      split at h
+      · have result := ih _ used' true missing out h
+        have yes : declTaken i ctor.signature.name = true := present.symm.trans ‹b = true›
+        simpa [tail, yes] using result
+      · have result := ih _ used' occupied true out h
+        have no : declTaken i ctor.signature.name = false := by
+          apply present.symm.trans
+          cases b
+          · rfl
+          · exact (‹¬ true = true› rfl).elim
+        simpa [tail, no] using result
+    · obtain ⟨_, _, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      trivial
+
+private theorem identical_former_check_err (i : parse.Input) (ib : declaration.InductiveBlock)
+    (names : alloc.vec.Vec U32) :
+    ∀ it eq out, declaration.identical.Input.identical_block_loop0_loop0 it i ib names eq = Result.ok out →
+      ∀ b, out ≠ .inr (.Ok b) := by
+  partial_induct declaration.identical.Input.identical_block_loop0_loop0
+  intro loop ih it eq out h b bad
+  unwind h
+  all_goals first
+    | exact ih _ _ _ h b bad
+    | (cases Result.ok_injective h; cases bad)
+
+set_option maxHeartbeats 1300000 in
+private theorem identical_block_occupancy (i : parse.Input) (ib : declaration.InductiveBlock) :
+    ∀ it names used occupied missing answer,
+      declaration.identical.Input.identical_block_loop0 it i ib names used occupied missing =
+        Result.ok (.Ok answer) →
+      answer = (occupied ||
+        ((sliceRest it).flatMap (fun t => t.signature.name :: t.constructors.val.map (·.signature.name))).any (declTaken i)) := by
+  partial_induct declaration.identical.Input.identical_block_loop0
+  intro loop ih it names used occupied missing answer h
+  obtain ⟨⟨o, it'⟩, pop, h⟩ := bind_eq_ok h
+  obtain ⟨head, tail⟩ := slice_next_rest pop
+  cases old : sliceRest it with
+  | nil =>
+    rw [old, List.head?_nil] at head
+    subst o
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    split at h
+    · rename_i hOccupied
+      simp only [List.flatMap_nil, List.any_nil, Bool.or_false, hOccupied]
+      split at h
+      · obtain ⟨_, _, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+      · obtain ⟨_, _, h⟩ := bind_eq_ok h
+        obtain ⟨_, _, h⟩ := bind_eq_ok h
+        obtain ⟨out, checked, h⟩ := bind_eq_ok h
+        cases out with
+        | inl _ =>
+          cases Result.ok_injective h
+          rfl
+        | inr r =>
+          exact (identical_former_check_err i ib names _ _ _ checked answer
+            (congrArg Sum.inr (Result.ok_injective h))).elim
+    · cases Result.ok_injective h
+      cases occupied <;> simp_all
+  | cons former tailFormers =>
+    rw [old] at head tail
+    simp only [List.head?_cons] at head
+    subst o
+    obtain ⟨names', _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨_, used'⟩, _, h⟩ := bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    split at h
+    · simp only [env.Environment.impl.decls, alloc.sync.Arc.deref, bind_ok] at h
+      obtain ⟨present, found, h⟩ := bind_eq_ok h
+      have hasRow := decl_contains_taken (i := i) found
+      obtain ⟨⟨occ, miss⟩, set, h⟩ := bind_eq_ok h
+      have occEq : occ = (occupied || declTaken i former.signature.name) := by
+        rw [← hasRow]
+        cases present
+        · simp only [Bool.false_eq_true, ↓reduceIte] at set
+          exact (Prod.mk.inj (Result.ok_injective set)).1.symm.trans (Bool.or_false _).symm
+        · simp only [↓reduceIte] at set
+          exact (Prod.mk.inj (Result.ok_injective set)).1.symm.trans (Bool.or_true _).symm
+      obtain ⟨cs, start, h⟩ := bind_eq_ok h
+      have elems : sliceRest cs = former.constructors.val := by
+        unfold SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter at start
+        unfold core.slice.Slice.iter at start
+        cases Result.ok_injective start
+        rfl
+      obtain ⟨collect, ctor, remaining⟩ := bind_eq_ok h
+      have hf := identical_ctor_occupancy i ib cs used' occ miss collect ctor
+      cases collect with
+      | inr err => cases Result.ok_injective remaining
+      | inl state =>
+        obtain ⟨j, ib', used'', occ', miss'⟩ := state
+        obtain ⟨rfl, rfl, next⟩ := hf
+        try simp only [Aeneas.Std.uncurry_apply_pair] at remaining
+        rw [ih _ _ _ _ _ _ remaining, next, elems, occEq, tail]
+        simp only [List.tail_cons, List.flatMap_cons, List.any_append, List.any_cons, Bool.or_assoc]
+    · obtain ⟨_, _, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+
+private theorem count_remaining_occupancy {I T : Type} {it : core.iter.traits.iterator.Iterator I T}
+    {rest : I → List T} (pops : NextPops it.next rest) :
+    ∀ x acc n, StdModel.countLoop it x acc = .ok n →
+      acc.val + (rest x).length ≤ Usize.max → n.val = acc.val + (rest x).length := by
+  partial_induct StdModel.countLoop
+  intro loop ih x acc n h bound
+  peel h as ⟨step, call⟩
+  obtain ⟨item, x'⟩ := step
+  obtain ⟨head, tail⟩ := pops _ _ _ call
+  cases hs : rest x with
+  | nil =>
+    rw [hs] at head
+    cases head
+    cases Result.ok_injective h
+    simp
+  | cons y ys =>
+    rw [hs] at head tail bound
+    cases head
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    have noWrap : (acc.wrapping_add 1#usize).val = acc.val + 1 :=
+      Leap.Refinement.Models.usize_wrapping_add_val _ _ (by
+        have one : (1#usize).val = 1 := rfl
+        simp only [List.length_cons] at bound
+        omega)
+    have res := ih _ _ _ h (by rw [noWrap, tail]; simp only [List.tail_cons, List.length_cons] at *; omega)
+    rw [noWrap, tail] at res
+    simp only [List.tail_cons, List.length_cons] at *
+    omega
+
+private noncomputable abbrev MutualPredicate :=
+  declaration.identical.Input.identical_mutual_definitions.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0MutualDefinitionBool
+
+private theorem mutual_keep : ∀ (input : parse.Input) d b input',
+    MutualPredicate.call_mut input d = .ok (b, input') →
+    b = declTaken input d.signature.name ∧ input' = input := by
+  intro inp d b out h
+  change declaration.identical.Input.identical_mutual_definitions.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0MutualDefinitionBool.call_mut
+    inp d = .ok (b, out) at h
+  unfold declaration.identical.Input.identical_mutual_definitions.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0MutualDefinitionBool.call_mut at h
+  simp only [env.Environment.impl.decls, alloc.sync.Arc.deref, bind_ok] at h
+  obtain ⟨hit, check, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact ⟨decl_contains_taken check, rfl⟩
+
+private theorem mutual_count_occupancy {i : parse.Input} {it : core.slice.iter.Iter declaration.MutualDefinition} {out : Usize}
+    (h : core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.count
+      (core.iter.traits.iterator.IteratorSliceIter declaration.MutualDefinition) MutualPredicate
+      { iter := it, predicate := i } = .ok out) :
+    out.val = ((sliceRest it).filter (fun d => declTaken i d.signature.name)).length := by
+  have pops := filter_pops (it := core.iter.traits.iterator.IteratorSliceIter declaration.MutualDefinition)
+    (rest := sliceRest) (p := MutualPredicate) (q := fun inp d => declTaken inp d.signature.name) slice_pops mutual_keep
+  simpa only [show (0#usize).val = 0 from rfl, Nat.zero_add] using
+    count_remaining_occupancy pops _ 0#usize _ h (by
+      simp only [show (0#usize).val = 0 from rfl, Nat.zero_add]
+      refine (List.length_filter_le _ _).trans ?_
+      unfold sliceRest
+      rw [List.length_drop]
+      exact (Nat.sub_le _ _).trans it.slice.property)
+
+private theorem identical_mutual_check_err (i : parse.Input) (safety : declaration.Safety) :
+    ∀ it out, declaration.identical.Input.identical_mutual_definitions_loop it i safety = Result.ok out →
+      ∀ b, out ≠ .inr (.Ok b) := by
+  let P (f : core.slice.iter.Iter declaration.MutualDefinition → declaration.Safety →
+      Result (_root_.Sum Unit (core.result.Result Bool (error_ast.Error error.Diagnostic)))) : Prop :=
+    ∀ it safety out, f it safety = Result.ok out → ∀ b, out ≠ .inr (.Ok b)
+  have tail : P (fun it safety => declaration.identical.Input.identical_mutual_definitions_loop it i safety) := by
+    apply declaration.identical.Input.identical_mutual_definitions_loop.fixpoint_induct i (fun _ => True) (fun _ => True) P
+    · intro; intros; trivial
+    · intro; intros; trivial
+    · unfold P
+      admissible_ok_imp
+    · intros
+      trivial
+    · intros
+      trivial
+    · intro redeclare loop _ ih it safety out h b bad
+      unwind h
+      all_goals first
+        | exact ih _ _ _ h b bad
+        | (cases Result.ok_injective h; cases bad)
+  exact fun it out h => tail it safety out h
+
+set_option maxHeartbeats 1300000 in
+private theorem identical_mutual_occupancy {input : parse.Input} {defs : Slice declaration.MutualDefinition}
+    {safety : declaration.Safety} {ans : Bool}
+    (h : declaration.identical.Input.identical_mutual_definitions input defs safety = Result.ok (.Ok ans)) :
+    ans = (defs.val.map (·.signature.name)).any (declTaken input) := by
+  rw [declaration.identical.Input.identical_mutual_definitions.eq_def] at h
+  iterate 4 obtain ⟨_, _, h⟩ := bind_eq_ok h
+  split at h
+  · obtain ⟨_, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+  · obtain ⟨it, started, h⟩ := bind_eq_ok h
+    obtain ⟨filter, filtered, h⟩ := bind_eq_ok h
+    obtain ⟨occupied, count, finish⟩ := bind_eq_ok h
+    unfold core.iter.traits.iterator.Iterator.filter.default at filtered
+    cases Result.ok_injective filtered
+    have vals : sliceRest it = defs.val := by
+      unfold core.slice.Slice.iter at started
+      cases Result.ok_injective started
+      rfl
+    have card := mutual_count_occupancy count
+    rw [vals] at card
+    have nonempty : (defs.val.map (·.signature.name)).any (declTaken input) = true ↔ occupied ≠ 0#usize := by
+      rw [List.any_map]
+      constructor
+      · intro anyTaken zero
+        rw [zero] at card
+        obtain ⟨x, mem, yes⟩ := List.any_eq_true.mp anyTaken
+        exact (List.filter_eq_nil_iff.mp (List.length_eq_zero_iff.mp card.symm)) x mem yes
+      · intro pos
+        cases yes : defs.val.any (fun d => declTaken input d.signature.name)
+        · exfalso
+          apply pos
+          apply UScalar.eq_of_val_eq
+          simpa only [List.filter_eq_nil_iff.mpr (List.any_eq_false.mp yes), List.length_nil,
+            show (0#usize).val = 0 from rfl] using card
+        · exact yes
+    split at finish
+    · rename_i empty
+      cases Result.ok_injective finish
+      cases present : (defs.val.map (·.signature.name)).any (declTaken input)
+      · rfl
+      · exact ((nonempty.mp present) empty).elim
+    · rename_i nonzero
+      try dsimp only at finish
+      split at finish
+      · obtain ⟨_, _, finish⟩ := bind_eq_ok finish
+        cases Result.ok_injective finish
+      · obtain ⟨_, _, finish⟩ := bind_eq_ok finish
+        obtain ⟨out, checked, finish⟩ := bind_eq_ok finish
+        cases out with
+        | inl _ =>
+          cases Result.ok_injective finish
+          exact (nonempty.mpr nonzero).symm
+        | inr r =>
+          exact (identical_mutual_check_err input safety _ _ checked ans
+            (congrArg Sum.inr (Result.ok_injective finish))).elim
+
+private theorem mutual_names_list :
+    ∀ it names out,
+      declaration.Declaration.names_loop1 it names = Result.ok out →
+      out.val = names.val ++ (sliceRest it).map (·.signature.name) := by
+  partial_induct declaration.Declaration.names_loop1
+  intro loop ih it names out h
+  obtain ⟨⟨o, it'⟩, pop, h⟩ := bind_eq_ok h
+  obtain ⟨head, tail⟩ := slice_next_rest pop
+  cases hs : sliceRest it with
+  | nil =>
+    rw [hs, List.head?_nil] at head
+    subst o
+    cases Result.ok_injective h
+    simp
+  | cons defn defs =>
+    rw [hs] at head tail
+    simp only [List.head?_cons] at head
+    subst o
+    obtain ⟨n, pushed, h⟩ := bind_eq_ok h
+    rw [ih _ _ _ h, vec_push_val pushed, tail]
+    simp
+
+set_option maxHeartbeats 1300000 in
+private theorem redeclaration_occupancy {i : parse.Input} {d : declaration.Declaration} {ans : Bool}
+    {names types : alloc.vec.Vec U32}
+    (h : declaration.identical.Input.identical_redeclaration i d = Result.ok (.Ok ans))
+    (hn : d.names = Result.ok (names, types)) :
+    ans = names.val.any (declTaken i) := by
+  cases d
+  case Inductive block =>
+    rw [(declaration_inductive_names hn).1]
+    rw [declaration.identical.Input.identical_redeclaration.eq_def] at h
+    change declaration.identical.Input.identical_block i block = _ at h
+    unfold declaration.identical.Input.identical_block at h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨it, start, h⟩ := bind_eq_ok h
+    have taken := identical_block_occupancy i block _ _ _ _ _ _ h
+    unfold SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter at start
+    unfold core.slice.Slice.iter at start
+    cases Result.ok_injective start
+    simpa only [sliceRest, List.drop_zero, Bool.false_or, alloc.vec.Vec.val] using taken
+  case MutualDefinitions defs safety =>
+    rw [declaration.identical.Input.identical_redeclaration.eq_def] at h
+    change declaration.identical.Input.identical_mutual_definitions i defs.deref safety = _ at h
+    have taken := identical_mutual_occupancy h
+    unfold declaration.Declaration.names at hn
+    dsimp only at hn
+    obtain ⟨it, start, hn⟩ := bind_eq_ok hn
+    obtain ⟨ns, listed, final⟩ := bind_eq_ok hn
+    have keys := mutual_names_list it _ ns listed
+    unfold SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter at start
+    unfold core.slice.Slice.iter at start
+    cases Result.ok_injective start
+    have keysEq := congrArg (fun p : alloc.vec.Vec U32 × alloc.vec.Vec U32 => p.1.val) (Result.ok_injective final)
+    rw [← keysEq, keys]
+    simpa only [sliceRest, List.drop_zero, show (alloc.vec.Vec.new U32).slice.val = [] from rfl,
+      List.nil_append, vec_deref_val, alloc.vec.Vec.val] using taken
+  all_goals
+    rw [declaration.identical.Input.identical_redeclaration.eq_def] at h
+    dsimp only at h
+    simp only [env.Environment.impl.decls, alloc.sync.Arc.deref, bind_ok] at h
+    obtain ⟨value, read, h⟩ := bind_eq_ok h
+    unfold declaration.Declaration.names at hn
+    obtain ⟨ns, pushed, hn⟩ := bind_eq_ok hn
+    have keysEq := congrArg (fun p : alloc.vec.Vec U32 × alloc.vec.Vec U32 => p.1.val) (Result.ok_injective hn)
+    rw [← keysEq, vec_push_val pushed]
+    simp only [show (alloc.vec.Vec.new U32).val = [] from rfl,
+      List.nil_append, List.any_cons, List.any_nil, Bool.or_false, declTaken]
+    change lookupDeclInMap _ _ = Result.ok _ at read
+    rw [read]
+    cases value
+    next =>
+      cases Result.ok_injective h
+      simp
+    next =>
+      unwind h
+      all_goals (cases Result.ok_injective h <;> simp)
+
 /-- A declaration that is not an identical redeclaration is accepted by the inner checker only when none
 of its names is declared yet: each arm (`install` for axioms, definitions, theorems and opaques,
 `add_typed`, `quotient::declare`, the mutual block) refuses a name already in the declaration map. -/
@@ -2210,7 +2575,11 @@ theorem declare_inner_fresh_names {inp checked : parse.Input} {d : declaration.D
     (hdi : declaration.Input.declare_inner inp d = Result.ok (.Ok (), checked))
     (hn : d.names = Result.ok (names, types)) :
     ∀ key ∈ names.val, Leap.EndStatement.lookupDeclInMap inp.env.decls key = Result.ok none := by
-  sorry
+  clear hdi
+  have vacant := List.any_eq_false.mp (redeclaration_occupancy hid hn).symm
+  intro key mem
+  by_contra taken
+  exact vacant key mem (by simp [declTaken, taken])
 
 /-- An identical redeclaration answers `true` only after finding one of the declaration's names already
 declared (`declaration/identical.rs`, per arm). -/
@@ -2219,7 +2588,8 @@ theorem identical_redeclaration_taken {inp : parse.Input} {d : declaration.Decla
     (hid : declaration.identical.Input.identical_redeclaration inp d = Result.ok (.Ok true))
     (hn : d.names = Result.ok (names, types)) :
     ∃ key ∈ names.val, Leap.EndStatement.lookupDeclInMap inp.env.decls key ≠ Result.ok none := by
-  sorry
+  obtain ⟨key, mem, taken⟩ := List.any_eq_true.mp (redeclaration_occupancy hid hn).symm
+  exact ⟨key, mem, by simpa [declTaken] using taken⟩
 
 /-- `declaration.Input.declare` on acceptance (`declaration.rs:223-246`): the transaction is live and the inner
 checker accepts into `checked`; an identical redeclaration leaves the input as it was, and a fresh
