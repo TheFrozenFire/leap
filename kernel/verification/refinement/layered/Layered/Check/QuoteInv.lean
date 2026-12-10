@@ -54,17 +54,27 @@ structure QuotePost (rows : U32 → Option env.Decl) (G : Ghost) (Δ : Ctx) (en 
 
 theorem QuotePost.refl {G : Ghost} {Δ : Ctx} {en : nbe.Engine} (hinv : Inv (engineWorld en) G Δ en)
     (ho : OuterOK rows en) : QuotePost rows G Δ en en G := by
-  sorry
+  exact ⟨hinv, ho, .refl _, .refl _ _, .refl _, .refl _,
+    rfl, rfl, rfl, ⟨[], by simp⟩, rfl, .refl _, rfl, rfl, rfl⟩
 
 theorem QuotePost.trans {G G1 G2 : Ghost} {Δ : Ctx} {en en1 en2 : nbe.Engine}
     (h1 : QuotePost rows G Δ en en1 G1) (h2 : QuotePost rows G1 Δ en1 en2 G2) :
     QuotePost rows G Δ en en2 G2 := by
-  sorry
+  refine ⟨h2.inv, h2.outer, h1.ext.trans h2.ext, h1.ghost.trans h2.ghost h1.ext, h1.xN.trans h2.xN,
+    h1.xL.trans h2.xL, h2.env.trans h1.env, h2.context.trans h1.context,
+    h2.known.trans h1.known, ?_, h2.d.trans h1.d, h1.wx.trans h2.wx,
+    h2.generation.trans h1.generation, h2.native.trans h1.native, h2.verdictKnown.trans h1.verdictKnown⟩
+  obtain ⟨a1, h1l⟩ := h1.locals
+  obtain ⟨a2, h2l⟩ := h2.locals
+  exact ⟨a1 ++ a2, by rw [h2l, h1l, List.append_assoc]⟩
 
 /-- An engine call in the engine's world. -/
 theorem QuotePost.of_engine {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} (ho : OuterOK rows en)
     (hp : EnginePost (engineWorld en) G Δ en en' G') : QuotePost rows G Δ en en' G' := by
-  sorry
+  obtain ⟨ho', hW⟩ := ho.of_post hp
+  refine ⟨hW ▸ hp.inv, ho', hp.ext, hp.ghost, ?_, ?_, hp.sameEnv, hp.sameSynContext, hp.sameKnown,
+    ⟨[], by rw [hp.sameLocalsVec]; simp⟩, hp.sameD, by rw [hW]; exact .refl _,
+    hp.sameGeneration, hp.sameNative, hp.sameVerdictKnown⟩ <;> rw [hp.sameT] <;> exact .refl _
 
 /-- A term store write. -/
 theorem QuotePost.of_terms {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {t' : term.Terms}
@@ -73,23 +83,26 @@ theorem QuotePost.of_terms {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {t' : term.T
     (hxN : TermArenasExtend en.t.scope t'.scope) (hxL : ArenaExtends en.t.u.levels t'.u.levels)
     (hX : WorldExtends (engineWorld en) (engineWorld { en with t := t' })) :
     QuotePost rows G Δ en { en with t := t' } G := by
-  sorry
+  exact ⟨hinv, ho, .refl _, .refl _ _, hxN, hxL, rfl, rfl, rfl, ⟨[], by simp⟩,
+    rfl, hX, rfl, rfl, rfl⟩
 
 /-- A run on an engine whose binder and recursion depths were set, followed by setting them again. -/
 theorem QuotePost.redepth {G G' : Ghost} {Δ : Ctx} {en e0 en' : nbe.Engine} {x y z w : U32}
     (h : QuotePost rows G Δ e0 en' G') (h0 : e0 = { en with d := x, depth := y }) (hw : w = en.d) :
     QuotePost rows G Δ en { en' with d := w, depth := z } G' := by
-  sorry
+  subst h0 hw
+  exact ⟨h.inv.with_depths en.d z, h.outer.with_depths en.d z, h.ext, h.ghost, h.xN, h.xL, h.env,
+    h.context, h.known, h.locals, rfl, h.wx, h.generation, h.native, h.verdictKnown⟩
 
 /-- Term arenas that grow by private writes: the private arenas and their bases are kept, the node and level arenas
 extend, and so does the metadata arena. -/
 def PrivGrow (t t' : term.Terms) : Prop := TermsPrivExt t t'
 
 theorem PrivGrow.trans {a b c : term.Terms} (h1 : PrivGrow a b) (h2 : PrivGrow b c) : PrivGrow a c := by
-  sorry
+  exact TermsPrivExt.trans h1 h2
 
 theorem PrivGrow.of_outer {en : nbe.Engine} (ho : OuterOK rows en) : PrivGrow en.t en.t := by
-  sorry
+  exact TermsPrivExt.of_base ho.store ho.levels ho.inst
 
 theorem PrivGrow.of_eq {en : nbe.Engine} {t' : term.Terms} (ho : OuterOK rows en) (h : t' = en.t) :
     PrivGrow en.t t' := h ▸ PrivGrow.of_outer ho
@@ -98,7 +111,7 @@ theorem PrivGrow.of_eq {en : nbe.Engine} {t' : term.Terms} (ho : OuterOK rows en
 theorem node_privGrow {en : nbe.Engine} {n : expr_ast.Node} {i : U32} {t' : term.Terms} {r : RawTerm}
     (ho : OuterOK rows en) (hr : RawOfNode (termCell en.t.scope) n r)
     (h : term.Terms.node en.t n = Result.ok (i, t')) : PrivGrow en.t t' := by
-  sorry
+  exact (terms_node_priv_ext (PrivGrow.of_outer ho) h hr).1
 
 /-- Interning levels writes privately and keeps the metadata arena. -/
 theorem LevelSteps.privExt {t t' : term.Terms} (h : LevelSteps t t') (hok : StoreOK t.u.levels t.scope)
@@ -109,7 +122,7 @@ theorem LevelSteps.privExt {t t' : term.Terms} (h : LevelSteps t t') (hok : Stor
 
 theorem LevelSteps.privGrow {t t' : term.Terms} (h : LevelSteps t t') (hok : StoreOK t.u.levels t.scope)
     (hlw : LevelArenaWF t.u.levels) (hinst : InstOK t) : PrivGrow t t' := by
-  sorry
+  exact h.privExt hok hlw hinst
 
 /-- `FailureOK` against an engine's terms: source terms are cells of its node arena. -/
 abbrev FailureAt (G : Ghost) (Δ : Ctx) (en : nbe.Engine) (_f : nbe.Fail := ()) : Prop :=
@@ -119,7 +132,10 @@ abbrev FailureAt (G : Ghost) (Δ : Ctx) (en : nbe.Engine) (_f : nbe.Fail := ()) 
 cell of its node arena. -/
 theorem FailureIn.arena {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {f : nbe.Fail}
     (ho : OuterOK rows en) (h : FailureIn (engineWorld en) G Δ en f) : FailureAt G Δ en f := by
-  sorry
+  intro payload he
+  exact FailureOK.mono (.refl _) (.refl _ _) (fun e he => by
+    obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp he
+    exact termCell_some_lt ho.store.terms.store.packed hx) (h payload he)
 
 /-- An engine post-state keeps the payload of every failure raised before it. -/
 theorem FailureAt.post {W : World} {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {f : nbe.Fail}
@@ -130,7 +146,11 @@ theorem FailureAt.post {W : World} {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engin
 theorem FailureAt.of_engine {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {f : nbe.Fail}
     (ho : OuterOK rows en) (hp : EnginePost (engineWorld en) G Δ en en' G')
     (h : FailureIn (engineWorld en) G' Δ en' f) : FailureAt G' Δ en' f := by
-  sorry
+  intro payload he
+  exact FailureOK.mono (.refl _) (.refl _ _) (fun e he => by
+    obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp he
+    rw [hp.sameT]
+    exact termCell_some_lt ho.store.terms.store.packed hx) (h payload he)
 
 /-- A refusal made from a message records nothing. -/
 theorem into_failure_error {e : error_ast.Error error.Diagnostic} {f : nbe.Failure}
@@ -183,7 +203,8 @@ def QuoteSpec (rows : U32 → Option env.Decl)
 theorem QuotePost.lt {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} (h : QuotePost rows G Δ en en' G')
     (ho : OuterOK rows en) {e : U32} (he : e.val < termLen en.t.scope) :
     e.val < termLen en'.t.scope := by
-  sorry
+  exact Nat.lt_of_lt_of_le he
+    (arenaLen_le_of_extends ho.store.terms.store.packed h.outer.store.terms.store.packed h.xN.packed)
 
 /-- A quoting step keeps the payload of every failure raised before it. -/
 theorem FailureAt.quote {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
@@ -203,7 +224,10 @@ theorem QuotePost.node (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {en :
     (h : term.Terms.node en.t n = Result.ok (i, t')) :
     QuotePost rows G Δ en { en with t := t' } G ∧ i.val < termLen t'.scope ∧
       Found t'.scope n i := by
-  sorry
+  obtain ⟨hinv', ho', hX, hxN, hxL, hraw⟩ := hinv.node_step hF ho hr h
+  have hfd := (terms_node_spec ho.store.terms.store h).2.2.2.1
+  refine ⟨QuotePost.of_terms hinv' ho' hxN hxL hX, ?_, hfd⟩
+  exact rawTermDenotes_lt ho'.store.terms.store hraw
 
 theorem QuotePost.later {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} (h : QuotePost rows G Δ en en' G')
     {W : World} {T : LocalTable} (hX : WorldExtends (engineWorld en') W) (hT : LocalTable.Grows G'.locals T) :
@@ -311,7 +335,21 @@ theorem quote_loop0_frame (v : nbe.V) (h : nbe.Head) (sp n : U32) (l : nbe.List)
       nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop0
         iter v en h sp n l c sp1 n1 l1 levels e c1 = Result.ok out →
       ∃ t', out.1 = { en with t := t' } ∧ LevelSteps en.t t' := by
-  sorry
+  partial_induct
+    nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop0
+  intro loop ih iter en levels out hl
+  obtain ⟨⟨o, iter1⟩, _, hl⟩ := bind_eq_ok hl
+  cases o with
+  | none => cases Result.ok_injective hl; exact ⟨en.t, rfl, .refl⟩
+  | some i =>
+    obtain ⟨i1, _, hl⟩ := bind_eq_ok hl
+    obtain ⟨⟨i2, en1⟩, hex, hl⟩ := bind_eq_ok hl
+    obtain ⟨⟨_, back⟩, _, hl⟩ := bind_eq_ok hl
+    obtain ⟨t1, ht1, hs1⟩ := export_level_frame _ _ _ hex
+    obtain ⟨t2, ht2, hs2⟩ := ih _ _ _ _ hl
+    simp only at ht1
+    subst ht1
+    exact ⟨t2, ht2, hs1.trans hs2⟩
 
 /-- A value whose `Local` head is usable in the current frame belongs to the current context, whose
 locals all come from the checker's locals. -/
@@ -420,16 +458,30 @@ variable {A : Bool}
 
 theorem refl {G : Ghost} {Δ : Ctx} {en : nbe.Engine} (hinv : Inv (worldIn A en) G Δ en) (ho : OuterOKIn A rows en) :
     ReadbackPostIn A rows G Δ en en G := by
-  sorry
+  exact ⟨hinv, ho, .refl _, .refl _ _, TermArenasExtend.refl _, ArenaExtends.refl _, rfl, rfl, rfl, rfl, rfl,
+    WorldExtends.refl _, rfl, rfl, rfl, TermsPrivExt.of_base ho.store ho.levels ho.inst,
+    fun _ => Layered.Session.MapKeep.refl _⟩
 
 theorem trans {G G1 G2 : Ghost} {Δ : Ctx} {en en1 en2 : nbe.Engine} (h1 : ReadbackPostIn A rows G Δ en en1 G1)
     (h2 : ReadbackPostIn A rows G1 Δ en1 en2 G2) : ReadbackPostIn A rows G Δ en en2 G2 := by
-  sorry
+  exact ⟨h2.inv, h2.outer, h1.ext.trans h2.ext, h1.ghost.trans h2.ghost h1.ext, h1.xN.trans h2.xN, h1.xL.trans h2.xL,
+    h2.env.trans h1.env, h2.context.trans h1.context, h2.known.trans h1.known, h2.sameLocals.trans h1.sameLocals,
+    h2.d.trans h1.d, h1.wx.trans h2.wx, h2.generation.trans h1.generation,
+    h2.native.trans h1.native, h2.verdictKnown.trans h1.verdictKnown, h1.grow.trans h2.grow,
+    fun hA => (h1.map hA).trans (h2.map hA)⟩
 
 /-- An engine call in the engine's world under the mode. -/
 theorem of_engine {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} (ho : OuterOKIn A rows en)
     (hp : EnginePost (worldIn A en) G Δ en en' G') : ReadbackPostIn A rows G Δ en en' G' := by
-  sorry
+  obtain ⟨ho', hW⟩ := ho.of_post hp
+  have hg : PrivGrow en.t en'.t := by
+    rw [hp.sameT]; exact TermsPrivExt.of_base ho.store ho.levels ho.inst
+  refine ⟨hW ▸ hp.inv, ho', hp.ext, hp.ghost, ?_, ?_, hp.sameEnv, hp.sameSynContext, hp.sameKnown,
+    hp.sameLocalsVec, hp.sameD, by rw [hW]; exact WorldExtends.refl _, hp.sameGeneration,
+    hp.sameNative, hp.sameVerdictKnown, hg, fun _ => ?_⟩
+  · rw [hp.sameT]; exact .refl _
+  · rw [hp.sameT]; exact .refl _
+  · unfold Layered.Session.MapKeep; rw [hp.sameT]
 
 /-- A term store write that keeps the private arenas and grows the metadata arena. The metadata overlay reads in
 the grown arena as it did before. -/
@@ -437,7 +489,10 @@ theorem of_write (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {en : nbe.E
     (hinv : Inv (worldIn A en) G Δ en) (ho : OuterOKIn A rows en) (hg : PrivGrow en.t t')
     (hm : ArcGetMutLaw → Layered.Session.MapKeep en.t t') :
     ReadbackPostIn A rows G Δ en { en with t := t' } G := by
-  sorry
+  obtain ⟨hinv', ho', hX⟩ := hinv.term_stepIn (fun _ => hF) ho (lv := en.locals) (lb := en.local_binders)
+    (xs := []) (by simp) hg.1 hg.2.1 hg.2.2.1 (TermsPrivExt.nodesExt hg) (TermsPrivExt.levelsExt hg)
+  exact ⟨hinv', ho', .refl _, .refl _ _, TermsPrivExt.nodesExt hg, TermsPrivExt.levelsExt hg,
+    rfl, rfl, rfl, rfl, rfl, hX, rfl, rfl, rfl, hg, hm⟩
 
 /-- `Terms::node`. -/
 theorem node (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {n : expr_ast.Node} {i : U32}
@@ -446,7 +501,10 @@ theorem node (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {en : nbe.Engin
     (h : term.Terms.node en.t n = Result.ok (i, t')) :
     ReadbackPostIn A rows G Δ en { en with t := t' } G ∧ i.val < termLen t'.scope ∧
       Found t'.scope n i := by
-  sorry
+  have hfd := (terms_node_spec ho.store.terms.store h).2.2.2.1
+  have hg := (terms_node_priv_ext (TermsPrivExt.of_base ho.store ho.levels ho.inst) h hr).1
+  have hp := of_write hF hinv ho hg fun _ => Layered.Session.terms_node_mapKeep h
+  exact ⟨hp, termCell_some_lt hp.outer.store.terms.store.packed hfd.choose_spec.1, hfd⟩
 
 /-- Interning levels. -/
 theorem of_levels (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {t' : term.Terms}
@@ -458,12 +516,15 @@ theorem of_levels (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {en : nbe.
 theorem redepth {G G' : Ghost} {Δ : Ctx} {en e0 en' : nbe.Engine} {x y z w : U32}
     (h : ReadbackPostIn A rows G Δ e0 en' G') (h0 : e0 = { en with d := x, depth := y }) (hw : w = en.d) :
     ReadbackPostIn A rows G Δ en { en' with d := w, depth := z } G' := by
-  sorry
+  subst h0 hw
+  exact ⟨h.inv.with_depths en.d z, h.outer.with_depths en.d z, h.ext, h.ghost, h.xN, h.xL, h.env,
+    h.context, h.known, h.sameLocals, rfl, h.wx, h.generation, h.native, h.verdictKnown, h.grow, h.map⟩
 
 theorem lt {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} (h : ReadbackPostIn A rows G Δ en en' G')
     (ho : OuterOKIn A rows en) {e : U32} (he : e.val < termLen en.t.scope) :
     e.val < termLen en'.t.scope := by
-  sorry
+  exact Nat.lt_of_lt_of_le he
+    (arenaLen_le_of_extends ho.store.terms.store.packed h.outer.store.terms.store.packed h.xN.packed)
 
 theorem later {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} (h : ReadbackPostIn A rows G Δ en en' G')
     {W : World} {T : LocalTable} (hX : WorldExtends (worldIn A en') W) (hT : LocalTable.Grows G'.locals T) :
@@ -473,7 +534,8 @@ theorem later {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} (h : ReadbackPostI
 /-- With native authorization, a readback step is a quoting step. -/
 theorem toQuotePost {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} (h : ReadbackPostIn true rows G Δ en en' G') :
     QuotePost rows G Δ en en' G' := by
-  sorry
+  exact ⟨h.inv, h.outer.toOuter, h.ext, h.ghost, h.xN, h.xL, h.env, h.context, h.known,
+    ⟨[], by rw [h.sameLocals]; simp⟩, h.d, h.wx, h.generation, h.native, h.verdictKnown⟩
 
 end ReadbackPostIn
 
@@ -522,7 +584,12 @@ theorem lit_foundIn {A : Bool} {en : nbe.Engine} {n : expr_ast.Node} {i : U32} (
 theorem FailureAt.of_engineIn {A : Bool} {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {f : nbe.Fail}
     (ho : OuterOKIn A rows en) (hp : EnginePost (worldIn A en) G Δ en en' G')
     (h : FailureIn (worldIn A en) G' Δ en' f) : FailureAt G' Δ en' f := by
-  sorry
+  intro payload he
+  exact FailureOK.mono (.refl _) (.refl _ _) (fun e he => by
+    rw [worldIn_node] at he
+    obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp he
+    rw [hp.sameT]
+    exact termCell_some_lt ho.store.terms.store.packed hx) (h payload he)
 
 /-- A readback step keeps the payload of every failure raised before it. -/
 theorem FailureAt.quoteIn {A : Bool} {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {f : nbe.Fail}
