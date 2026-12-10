@@ -1,6 +1,6 @@
 # Stateful layer: the field table
 
-This is the table of milestone 2 of the [stateful layer plan](stateful-layer-plan.md): every field of the kernel's input state against every entry point in scope. It is the test that the simulation relation `Rep` is complete: a field without a row, or a cell without a source line, means the relation is not yet fixed. Rust references are to `kernel/src` at the frozen kernel `fd7185ea7f`. A cell was filled by finding every write to the field (assignments, mutating method calls, `&mut` borrows, `mem::take`) and reading the enclosing function.
+This is the table of milestone 2 of the [stateful layer plan](stateful-layer-plan.md): every field of the kernel's input state against every entry point in scope. It is the test that the simulation relation `Rep` is complete: a field without a row, or a cell without a source line, means the relation is not yet fixed. Line references are to `kernel/src` at `fd7185ea7f` unless a row names another revision. The field inventory includes the checker pool. A cell was filled by finding every write to the field (assignments, mutating method calls, `&mut` borrows, `mem::take`) and reading the enclosing function.
 
 **Status: co-signed by Fable and Astra** (against `kernel/src` at `fd7185ea7f`).
 - *Authorship & cross-check:* Fable wrote the header, the conventions and §§1, 7, 8 and cross-checks §§2–6; Astra wrote §§2–6 and cross-checks the rest.
@@ -31,7 +31,7 @@ The export reader (`read`, `read_and_check`, `parse.rs:853-880`) and the module 
 
 **Cells.** `–` the call does not write the field. `grows` an append that keeps every earlier element. `restored` set to the value at the mark. `cleared` emptied or invalidated. `set: …` any other write, with the clause of `Rep` it falls under. A trailing `r` means the call reads the field, which is what makes its clause necessary at entry. Where a refused call differs, the value after a slash is what `RepFailed` needs.
 
-## 1. `parse::Input` (`parse.rs:349-411`, 34 fields)
+## 1. `parse::Input` (35 fields)
 
 ### 1.1 Logical content
 
@@ -59,6 +59,7 @@ No entry point in scope reads these maps. Their clause in `Rep` is that they sta
 
 | Field | New | Bld | Ins | Dc | Df, Dq, Di, Id | Fl | Qu | Cp | Cm | Rb | Rl | Write sites |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `checkers` | set: `Process` | – | – | – | – | r | r (flush) | r (flush) | r (flush) | – | – | `Input::new`, `Input::bind_checkers`; `Input::dispatch_batch` calls `dispatch`, which passes each worker's job to `self.checkers.run` (`parse.rs`). |
 | `threads` | set | – | – | – | – | r | r | r | r | – | – | none after construction |
 | `jobs` | set: empty | – | – | grows: one job, carrying the context read before the row is inserted (`parse.rs:1811, 1820`) | – | cleared: taken by `dispatch_batch` (`:2754`) r | cleared (flush) | cleared (flush) | cleared (flush) | cleared | r (`:2629`) | `parse.rs:1820, 2754`; `parse/transaction.rs:581` |
 | `recording_deps` | set: false | – | – | r (`params_within_fast`, `:1896`; `check_dependencies`, `:2353`) | `Di`: r, at the final validation of the installed rows; others – | – | – | – | cleared when the commit closes a module (`:2485`) | cleared | – | reader only for `true`: `parse.rs:917, 962`; `:2485`; `parse/transaction.rs:602` |
@@ -66,6 +67,8 @@ No entry point in scope reads these maps. Their clause in `Rep` is that they sta
 | `stream_memo` | set: empty | – | – | – (read and written only under `recording_deps`, `:1896-1927, 2353-2383, 2389-2428`) | – | cleared: reset when a batch is dispatched (`:2755`) | same (flush) | same | same; and its dependency half when the commit closes a module (`:2486`) | cleared | – | reader for entries: `parse.rs:877, 920-921, 965, 1008-1009, 1084-1363`; `:2755`; `parse/transaction.rs:600-601` |
 | `large_checking_release` | set: false | – | – | – | – | set: or-ed with the workers' flag | same | same | same | – | cleared: taken (`take_large_checking_release`) | `parse.rs:2560, 2616, 2622, 2895` |
 | `stores` | set: empty | – | – | – | – | set: stores popped for the workers (`pooled_store`, `:2641-2646`) and pushed back at settle (`:2562`); clause `StorePoolEntryOK`, with both of its branches r | same (flush); then r: the verdicts of pooled stores under an equal key seed the query's own store, which is dropped at return (`pooled_verdicts`, `:2648-2663`; `parse/query.rs:75-81`) | same | same | cleared (`clear_checking_stores`, `parse/transaction.rs:617-620`) | set: values released, verdicts kept (`release_checking_memory`, `:2632-2636`) | `parse.rs:2562, 2609, 2642, 2897`; `parse/transaction.rs:618` |
+
+The checker pool outlives a batch. `bind_checkers` selects the process pool or a caller-owned pool for subsequent dispatches.
 
 A batch lives inside one flush: `check_queued_with_order` dispatches it and settles it under `guarded` (`parse.rs:2739-2747`), so no call returns with workers running, and `Dc` never dispatches.
 
@@ -213,6 +216,8 @@ Targets of `Input.jobs` (§1.3), intra-call flush batches/workers (`Fl`/`Qu`/`Cp
 | `parse::CheckingBudget` (`parse.rs:3296-3302`, 5 fields: `base`, `max`, `bytes`, `small_streak`, `large_release`) and `StoreAction` (`:3290-3294`, `Keep \| Clear \| Release`) | `worker_entry` (`parse.rs:3531`) and `recheck` (`:2604`) via `CheckingBudget::new(store_base, store_max)` (`:3305-3313`) | `check_one` (`:3571-3605`) calls `CheckingBudget::decide(live_before, live_size, cap_size)` (`:3320-3344`) and dispatches on `StoreAction`; `large_release` ORed into `Input.large_checking_release` (`:2560, 2616, 2895`) | Dropped at worker / `recheck` exit | Purely intra-call (total saturating arithmetic; carries no semantic proof obligation beyond totality) |
 | `synthetic::Context` (`synthetic.rs:74-79`, 4 fields: `generation`, `names`, `known`, `live`) | `New` (`generation = 1`, `names = [None; _]`, `live = false`, `parse.rs:723-724`); updated eagerly by `refresh_context` (`parse/views.rs:815`, including `rollback` `parse/transaction.rs:607`); `Context::LIVE` (`live = true`, `synthetic.rs:83`) used directly by `Dq` (`quotient.rs:68, 224, 235`) and `Qu` (`parse/query.rs:77, 84`) | `Dc`/`Df`/`Di` (`self.context()`, `parse/views.rs:810`, captured into `Job.context` or passed to `validate_signature` / `inductive` stages); `Fl` (workers read `Job.context` for `for_context`, spelling resolution, `known`) | Replaced in `Input.context` on next `refresh_context` that sees changed spellings or `force = true`; job-held `Arc`s dropped with `Job` | Cross-call in `Input.context` and `Job.context` |
 
+`Checkers::run` creates a result channel and starts a task carrying the submitted `Work` and its sender. On success the caller receives the matching handle. A successful `Handle::wait` supplies the outcome of that work. The simple host records the handle/work pair and consumes it on wait; the fine run establishes the association through the task and result channels. The settlement proof checks the indices in the returned outcomes against the batch.
+
 ## 7. The checkpoint token and the process counter (`parse/transaction.rs:8-27`)
 
 A `Checkpoint` is held by the caller, not by the input, and is consumed by rollback. It is state the simulation relation must cover: each open token corresponds to one mark of the model, innermost first.
@@ -230,5 +235,5 @@ A `Checkpoint` is held by the caller, not by the input, and is consumed by rollb
 
 ## 8. What the table counts, and what it treats as a leaf
 
-The table has a row or a row group for 34 fields of `Input` (section 1), 167 fields of the sixteen types sections 2 to 6 cover (`Environment` 12, `CheckingCache` 2, `MapLedger` 2, `Terms` 5, `Storage` 16, `TermHints` 5, `Universes` 2, `Store` 59, `Known` 14, `ModuleViews` 23, `OwnerMap` 4, `Job` 5, `Batch` 7, `Dispatched` 2, `CheckingBudget` 5, `synthetic::Context` 4), and 9 fields of the checkpoint token (section 7). Container types (`storage::Map`, `NodeMemo`, `IndexMap`, `StreamMemo`, `Fingerprints`, `CompactNameIntern`, `PrunedCache`, `TermsCheckpoint`, the verified arenas and interners) are leaves: a row speaks of their abstract content (a finite map, a sequence, a set of journal frames), and their own representation invariants are the existing lemmas about each container, not rows here.
+The table has a row or a row group for 35 fields of `Input` (section 1), 167 fields of the sixteen types sections 2 to 6 cover (`Environment` 12, `CheckingCache` 2, `MapLedger` 2, `Terms` 5, `Storage` 16, `TermHints` 5, `Universes` 2, `Store` 59, `Known` 14, `ModuleViews` 23, `OwnerMap` 4, `Job` 5, `Batch` 7, `Dispatched` 2, `CheckingBudget` 5, `synthetic::Context` 4), and 9 fields of the checkpoint token (section 7). Container types (`storage::Map`, `NodeMemo`, `IndexMap`, `StreamMemo`, `Fingerprints`, `CompactNameIntern`, `PrunedCache`, `TermsCheckpoint`, the verified arenas and interners) are leaves: a row speaks of their abstract content (a finite map, a sequence, a set of journal frames), and their own representation invariants are the existing lemmas about each container, not rows here.
 
