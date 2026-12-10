@@ -1947,7 +1947,20 @@ theorem rollback_baseHolder {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
     (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
     HolderOK s'.t s'.env s'.base_verdicts.1 s'.base_verdicts.2 := by
-  sorry
+  have hf := rollback_fields hcall
+  obtain ⟨htP, -, hEq, hLV⟩ := rollback_terms_frame hp hm hcall
+  obtain ⟨hA, -, hwN', hwK'⟩ := rollback_env_agrees hp hm hf.2.1
+  have hmk := hm.mark 0 m rfl
+  have hwS := hmk.phys.core.terms.store.terms.store
+  have hwT := htP.store.terms.store
+  have hfc := hf
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hbv, -, -, -, -, -, -, -, -, -⟩ := hfc
+  have hbase : s'.base_verdicts = m.inpC.base_verdicts :=
+    hbv.trans (hm.constant m (List.mem_cons_self ..)).1.symm
+  rw [hbase]
+  exact HolderOK.agree hmk.baseHolder (hEq.symm.extends hwS hwT)
+    (arenaExtends_of_vals hmk.phys.core.terms.levels.mem htP.levels.mem hLV.symm) hA
+    hmk.phys.core.keys.tables.1 hwN' hmk.phys.core.keys.tables.2.1 hwK'
 
 /-- After `rollback` to the innermost mark `m`, the ingest tables, dependency closure and clique are those of an entry
 point. Route: `clique = none` and `recording_deps = false` from `rollback_fields`. `IngestTablesOK`: `indexIdle_rollback`
