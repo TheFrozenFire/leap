@@ -1,21 +1,23 @@
 #!/usr/bin/env bash
-# watch-main.sh: the validation lane. Every minute, when origin/main's head has no validation with a board yet (a run
-# that was stopped is followed by another, at most three), none is running and the current generation of the shared
-# data matches the head's exporter and snapshot schema (otherwise the head waits for the matching generation and
-# the journal says so once), validates it with lane.sh (from a
-# temporary worktree at the head, as systemd user unit validate-lane-SHORT) into
-# ~/code/leap-scratch/validate/MMDD-HHMM-SHORT. Every five minutes it fast-forwards the shared checkout ~/code/leap,
-# whose bench/remote scripts the workers run, to origin/main. Every ten minutes it keeps the host's disk above 350 GB
-# free (host-disk.sh), warns when the plan's compute runs low (budget_warn), updates the progress dashboard
-# (dashboard/collect.py) and measures stock's baselines again when stale
-# (stock_baselines) and writes the day's Boat spend per VM and role (spend); every minute it keeps the pool's VMs'
-# lifetimes long (pool_keepalive) and stops the pool's and the kernel team's VMs that idled (stop_idle;
-# a lease or vm-wake resumes one); every five minutes it records whether each worker and kernel VM is busy
-# (busy_sample, for the spend table's idle hours); it keeps main's artifact toolchain set published (leap_set) and over
-# main's own Lean core (leap_core), and prunes the sets nothing reads any more (leap_prune); and it
-# queues each new tip of origin/kernel-metatheory for the kernel proof's release audit (kernel-audit.sh), and keeps
-# ~/code/leap's origin leap's (repo_guard). Runs as the
-# user service validate-watch.
+# watch-main.sh: the validation lane and the runner's periodic duties, each a unit of its own that runs the checkout's
+# current scripts.
+# watch-main.sh (validate-watch.service, a loop): every minute, when origin/main's head has no validation with a board
+# yet (a run that was stopped is followed by another, at most three), none is running, validation is not held
+# (held/validate) and the current generation of the shared data matches the head's exporter and snapshot schema, it
+# validates the head with lane.sh (from a temporary worktree at the head, as systemd user unit validate-lane-SHORT) into
+# ~/code/leap-scratch/validate/MMDD-HHMM-SHORT; it writes the lane's state (lane_state) and starts again on its own
+# scripts when they change.
+# watch-main.sh minute (leap-minute.timer, duty_minute): the pool's VMs' lifetimes (pool_keepalive) and idle stops
+# (stop_idle; a lease or vm-wake resumes one), main's artifact toolchain set published (leap_set) and over main's own
+# Lean core (leap_core), ~/code/leap's origin kept leap's (repo_guard), the fetch, the kernel proof's release audit
+# queue (kernel-audit.sh tick), and every five minutes the shared checkout fast-forwarded to origin/main.
+# watch-main.sh ten-minutes (leap-ten-minutes.timer, duty_ten_minutes): the host's disk guard (host-disk.sh), the plan's
+# compute warning (budget_warn), the progress dashboard (dashboard/collect.py), stock's stale baselines measured again
+# (stock_baselines), the day's Boat spend (spend), job and dependency-set pruning (remote-job gc, deps-prune.py,
+# leap_prune), the stateless base and archives (stateless_refresh), the ephemeral VMs whose creator is gone
+# (stateless_reap) and the job wake-ups (wake_sweep).
+# watch-main.sh busy (leap-busy.timer): whether each worker and kernel VM is busy (busy_sample, for the spend table's
+# idle hours), every five minutes.
 # stock_baselines: stock's baselines whose stored measurement is stale (its key differs: the guards, the project's pins,
 # the measuring scripts changed) measured again, each kind in a user unit of its own: stock's peak memory on each
 # project's guard closure (stock-guard-memory.py, on a whole xlarge VM as validation's file builds run, into ~/code/leap-scratch/baseline-run/guard-memory),
@@ -168,7 +170,7 @@ stateless_refresh() {
 # wake_sweep: remote-job's wake in the background, one at a time: its webhook tries take minutes when hooks fail, which
 # would hold up the idle stops and validations of this loop.
 wake_sweep() {
-  ( flock -n 9 || exit 0; "$REMOTE_DIR/remote-job" wake ) 9>> "$R/jobs/wake.lock" > /dev/null 2>&1 &
+  ( flock -n 9 || exit 0; "$REMOTE_DIR/remote-job" wake ) 9>> "$R/jobs/wake.lock" > /dev/null 2>&1
 }
 
 # lane_state STATE: the lane's state for main's head (validating, validated, held: …, waiting: …), one line per pass in
@@ -186,46 +188,71 @@ lane_state() {
   fi
 }
 
-main() {
-  local repo=$HOME/code/leap v=$HOME/code/leap-scratch/validate head short running out runs boards n=0 ff_said= err mismatch held
+# duty_minute: the pool's and the checkout's upkeep, each minute (leap-minute.timer): the pool's lifetimes, idle stops,
+# main's toolchain set over its own Lean core, the repository guard, the fetch (three failures in a row tell infra),
+# the kernel audit's queue, and every five minutes the fast-forward of the shared checkout ~/code/leap, which workers run
+# remote-run and land from: to origin/main when it is on main without changes to tracked files; when it cannot be, the
+# journal says why, once per head and reason. A detached HEAD without changes to tracked files (someone checked out
+# origin/main) goes back on main first, when it and main are both on origin/main's history.
+duty_minute() {
+  local repo=$HOME/code/leap why= err said
+  pool_keepalive || true
+  stop_idle || true
+  leap_set || true
+  leap_core || true
+  repo_guard || true
+  if git -C "$repo" fetch -q origin; then
+    rm -f "$R/fetch-failures"
+  else
+    echo x >> "$R/fetch-failures"
+    [ "$(wc -l < "$R/fetch-failures")" != 3 ] || thread_event "$(cat "$R/kernel-audit/infra")" "fetch-failing-$(date +%s)" \
+      '{"event": "~/code/leap could not fetch origin three minutes in a row"}'
+  fi
+  "$REMOTE_DIR/kernel-audit.sh" tick || true
+  [ $(( $(date +%s) / 60 % 5 )) = 0 ] || return 0
+  if ! git -C "$repo" symbolic-ref -q HEAD > /dev/null && [ -z "$(git -C "$repo" status --porcelain --untracked-files=no)" ] &&
+    git -C "$repo" merge-base --is-ancestor HEAD origin/main && git -C "$repo" merge-base --is-ancestor main origin/main; then
+    git -C "$repo" switch -q main && echo "put $repo back on main from a detached HEAD"
+  fi
+  if [ "$(git -C "$repo" symbolic-ref -q --short HEAD)" != main ]; then
+    why="it is not on main"
+  elif [ -n "$(git -C "$repo" status --porcelain --untracked-files=no)" ]; then
+    why="it has changes to tracked files"
+  elif ! err=$(git -C "$repo" merge -q --ff-only origin/main 2>&1); then
+    why="git merge --ff-only failed: ${err//$'\n'/ }"
+  fi
+  said=$(cat "$R/ff-said" 2> /dev/null)
+  [ -z "$why" ] || [ "$why $(git -C "$repo" rev-parse origin/main)" = "$said" ] ||
+    { echo "not fast-forwarding $repo to origin/main: $why"; echo "$why $(git -C "$repo" rev-parse origin/main)" > "$R/ff-said"; }
+}
+
+# duty_ten_minutes: the host's and the dashboard's upkeep, every ten minutes (leap-ten-minutes.timer).
+duty_ten_minutes() {
+  local repo=$HOME/code/leap
+  budget_warn || true
+  "$REMOTE_DIR/host-disk.sh" || true
+  python3 -B "$repo/bench/dashboard/collect.py" > /dev/null || true
+  stock_baselines || true
+  spend || true
+  "$REMOTE_DIR/remote-job" gc || true
+  python3 -B "$REMOTE_DIR/deps-prune.py" > /dev/null || true
+  leap_prune || true
+  stateless_refresh || true
+  stateless_reap || true
+  wake_sweep || true
+}
+
+# lane: the validation lane, a loop (validate-watch.service) that starts again on its own scripts when the fast-forward
+# changes them.
+lane() {
+  local repo=$HOME/code/leap v=$HOME/code/leap-scratch/validate head short running out runs boards mismatch held why
   local state_said= head_seen= head_since=0 head_told= scripts
-  source "$repo/bench/remote/lib.sh"
   scripts=$(git -C "$repo" rev-parse HEAD:bench/remote)
   echo "watch-main at $(git -C "$repo" rev-parse --short HEAD)"
   while :; do
     # A fast-forward that changed the runner's scripts takes effect at once: the loop starts again on them (its lanes are
     # units of their own).
     [ "$(git -C "$repo" rev-parse HEAD:bench/remote)" = "$scripts" ] || exec "$repo/bench/remote/watch-main.sh"
-    n=$((n + 1))
-    [ $((n % 10)) != 1 ] || { budget_warn; "$REMOTE_DIR/host-disk.sh" || true; python3 -B "$repo/bench/dashboard/collect.py" > /dev/null || true; stock_baselines; spend; "$REMOTE_DIR/remote-job" gc || true; python3 -B "$REMOTE_DIR/deps-prune.py" > /dev/null || true; leap_prune; stateless_refresh; stateless_reap; wake_sweep; }
-    pool_keepalive
-    stop_idle
-    [ $((n % 5)) != 3 ] || busy_sample &
-    leap_set
-    leap_core
-    repo_guard
-    git -C "$repo" fetch -q origin || true
-    "$REMOTE_DIR/kernel-audit.sh" tick || true
-    # Workers run remote-run and land from this checkout: every five minutes it is fast-forwarded to origin/main when it
-    # is on main without changes to tracked files; when it cannot be, the journal says why (once per head and reason).
-    # A detached HEAD without changes to tracked files (someone checked out origin/main) goes back on main first, when
-    # it and main are both on origin/main's history.
-    if [ $((n % 5)) = 1 ]; then
-      local why=
-      if ! git -C "$repo" symbolic-ref -q HEAD > /dev/null && [ -z "$(git -C "$repo" status --porcelain --untracked-files=no)" ] &&
-        git -C "$repo" merge-base --is-ancestor HEAD origin/main && git -C "$repo" merge-base --is-ancestor main origin/main; then
-        git -C "$repo" switch -q main && echo "put $repo back on main from a detached HEAD"
-      fi
-      if [ "$(git -C "$repo" symbolic-ref -q --short HEAD)" != main ]; then
-        why="it is not on main"
-      elif [ -n "$(git -C "$repo" status --porcelain --untracked-files=no)" ]; then
-        why="it has changes to tracked files"
-      elif ! err=$(git -C "$repo" merge -q --ff-only origin/main 2>&1); then
-        why="git merge --ff-only failed: ${err//$'\n'/ }"
-      fi
-      [ -z "$why" ] || [ "$why $(git -C "$repo" rev-parse origin/main)" = "${ff_said:-}" ] ||
-        { echo "not fast-forwarding $repo to origin/main: $why"; ff_said="$why $(git -C "$repo" rev-parse origin/main)"; }
-    fi
     head=$(git -C "$repo" rev-parse origin/main)
     short=${head:0:9}
     # Validations in flight: this lane's units and those of validations started by hand (validate-SHORT).
@@ -284,5 +311,12 @@ main() {
     sleep 60
   done
 }
-main "$@"
+source "$HOME/code/leap/bench/remote/lib.sh"
+case ${1:-} in
+  '') lane ;;
+  minute) duty_minute ;;
+  ten-minutes) duty_ten_minutes ;;
+  busy) busy_sample ;;
+  *) echo "watch-main.sh [minute|ten-minutes|busy]" >&2; exit 2 ;;
+esac
 exit
