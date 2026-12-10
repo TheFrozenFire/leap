@@ -105,8 +105,9 @@ theorem PackageCapture.knownNew {entry : parse.Input} {checks : nbe.Store} (p : 
 
 theorem PackageCapture.resolutions {entry : parse.Input} {checks : nbe.Store} (p : PackageCapture entry checks)
     (cache : KnownResolutions entry.env entry.context entry.context.known) :
-    KnownResolutions entry.env p.ctx p.ctx.known := by
-  sorry
+    KnownResolutions entry.env p.ctx p.ctx.known  := by
+  rw [input_context_eq p.capture]
+  exact cache
 
 theorem PackageCapture.knownOK {entry : parse.Input} {checks : nbe.Store} (p : PackageCapture entry checks)
     (cache : KnownResolutions entry.env entry.context entry.context.known) :
