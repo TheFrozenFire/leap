@@ -18,6 +18,7 @@ Your own stream (from the orchestrator) says which of these you're driving. Spee
 - Design for speed and memory up front: no copied environments or extension states, no eager work Lean does lazily, no per-command work Lean skips.
 - Shared scripts and tooling (`bench/remote`, `bench/gate`, the lanes) have no owner: when one slows or blocks your work, fix it yourself.
 - Write code into files with the edit tool or a quoted heredoc (`<<'EOF'`); code passed through an unquoted heredoc, an interpolated string or backticks is run by the shell, which drops text from the source and creates stray files (`->x` is a redirect).
+- No flaky tests: a test that fails and then passes unchanged is fixed or removed by its area's owner before their next item.
 - Decide implementation questions yourself. Work autonomously through your stream; while a long job runs, work on the next thing.
 - Don't do evidence work: no certificates, status narratives, run reports or bookkeeping files. Docs are evergreen: what the system is and how to run it, no history and no commit hashes.
 
