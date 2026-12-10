@@ -118,7 +118,65 @@ theorem prefix_below_loop_spec {s : scope_backend.Storage} (hw : ArenaWF s.free_
       ∃ k : Usize, scope_backend.Storage.free_bounds_prefix_below_loop s limit lo hi = .ok k ∧
         (∀ i a, i < k.val → arenaCell s.free_bounds i = some a → boundId a < limit.val) ∧
         (∀ i a, k.val ≤ i → arenaCell s.free_bounds i = some a → limit.val ≤ boundId a) := by
-  sorry
+  have hmaxlen := hw.bounded
+  intro n
+  induction n with
+  | zero =>
+    intro lo hi hn hlh hhi hlo hhi'
+    refine ⟨lo, ?_, hlo, fun i a hi2 ha => hhi' i a (by omega) ha⟩
+    rw [scope_backend.Storage.free_bounds_prefix_below_loop]
+    have hnlt : ¬ lo < hi := fun h => by have : lo.val < hi.val := h; omega
+    simp only [hnlt, ↓reduceIte]
+  | succ n ih =>
+    intro lo hi hn hlh hhi hlo hhi'
+    rw [scope_backend.Storage.free_bounds_prefix_below_loop]
+    by_cases hlt : lo < hi
+    · have hltv : lo.val < hi.val := hlt
+      simp only [hlt, ↓reduceIte, lift, bind_ok]
+      have hsub : (Usize.wrapping_sub hi lo).val = hi.val - lo.val :=
+        uscalar_wrapping_sub_val hi lo (by omega)
+      obtain ⟨q, hq, hqv, -⟩ := UScalar.div_bv_spec (Usize.wrapping_sub hi lo) (y := 2#usize) (by simp)
+      rw [hq, bind_ok]
+      have hq2 : q.val = (hi.val - lo.val) / 2 := by rw [hqv, hsub]; rfl
+      have hmid : (Usize.wrapping_add lo q).val = lo.val + (hi.val - lo.val) / 2 := by
+        rw [usize_wrapping_add_val _ _ (by have := hi.hBounds; scalar_tac), hq2]
+      obtain ⟨b, hb⟩ := cell_of_lt_rw hw (show lo.val + (hi.val - lo.val) / 2 < arenaLen s.free_bounds by omega)
+      erw [arena_index_of_cell hw (show arenaCell s.free_bounds (Usize.wrapping_add lo q).val = some b by
+        rw [hmid]; exact hb), bind_ok]
+      rw [pair_index_rw (show (0#usize : Usize).val < 2 by decide), bind_ok]
+      by_cases hc : UScalar.cast .Usize (b.val.getD (0#usize : Usize).val 0#u32) < limit
+      · rw [if_pos hc]
+        have hcv : boundId b < limit.val := by
+          have h1 : (UScalar.cast .Usize (b.val.getD 0 0#u32)).val < limit.val := (UScalar.lt_equiv _ _).mp hc
+          rw [cast_usize_val] at h1
+          exact h1
+        have hval1 : (Usize.wrapping_add (Usize.wrapping_add lo q) 1#usize).val =
+            lo.val + (hi.val - lo.val) / 2 + 1 := by
+          rw [usize_wrapping_add_val _ _ (by rw [hmid]; simp; omega), hmid]; rfl
+        exact ih _ _ (by rw [hval1]; omega) (by rw [hval1]; omega) hhi
+          (fun i a hi2 ha => by
+            rw [hval1] at hi2
+            rcases Nat.lt_or_ge i lo.val with h1 | h1
+            · exact hlo i a h1 ha
+            · rcases Nat.lt_or_eq_of_le (show i ≤ lo.val + (hi.val - lo.val) / 2 by omega) with h2 | h2
+              · have := hsorted _ _ _ _ h2 ha hb; omega
+              · subst h2; rw [hb] at ha; cases ha; exact hcv) hhi'
+      · rw [if_neg hc]
+        have hcv : limit.val ≤ boundId b := by
+          have h1 : ¬ (UScalar.cast .Usize (b.val.getD 0 0#u32)).val < limit.val :=
+            fun h => hc ((UScalar.lt_equiv _ _).mpr h)
+          rw [cast_usize_val] at h1
+          unfold boundId
+          omega
+        exact ih _ _ (by rw [hmid]; omega) (by rw [hmid]; omega) (by rw [hmid]; omega) hlo
+          (fun i a hi2 ha => by
+            rw [hmid] at hi2
+            rcases Nat.lt_or_eq_of_le hi2 with h2 | h2
+            · have := hsorted _ _ _ _ h2 hb ha; omega
+            · subst h2; rw [hb] at ha; cases ha; exact hcv)
+    · simp only [hlt, ↓reduceIte]
+      have : hi.val ≤ lo.val := Nat.le_of_not_lt (fun h => hlt h)
+      exact ⟨lo, rfl, hlo, fun i a hi2 ha => hhi' i a (by omega) ha⟩
 
 /-- `Storage::free_bounds_prefix_below` splits the sorted base table at `limit`. -/
 theorem prefix_below_spec {s : scope_backend.Storage} (hw : ArenaWF s.free_bounds)
