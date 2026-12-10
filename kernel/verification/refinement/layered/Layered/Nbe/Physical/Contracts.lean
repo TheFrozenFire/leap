@@ -2947,17 +2947,17 @@ abbrev ProbeSpinesErrRet :=
   (Slice (Array U32 2#usize)) × (Slice env.DeclMeta) × env.Environment × synthetic.Context × nbe.Store ×
   (alloc.vec.Vec U32) × (alloc.vec.Vec (U32 × (Option U32))) ×
   (alloc.vec.Vec (U32 × U32)) × (table.Table nbe.V) × (table.Table nbe.V) ×
-  (alloc.vec.Vec (Option nbe.V)) × U32 × Bool × nbe.Known × (Option Bool) × Bool × U32 ×
+  (alloc.vec.Vec (Option nbe.V)) × U32 × Bool × nbe.Known × (Option Bool) × Bool ×
   nbe.Native × Option U32 × U32 × U32 × U32 × limits.Budget × nbe.reduction.Admission × Bool × U32 ×
   (alloc.vec.Vec nbe.reduction.Evaluation) × Bool × (Option nbe.Failure) ×
   (core.ops.range.Range Usize) × (core.ops.range.Range Usize → core.ops.range.Range Usize)
 
 def probeSpinesErrEngine (t : ProbeSpinesErrRet) : nbe.Engine :=
-  let (_, t1, s4, s5, s5b, e, c, s6, v3, v4, v5, t2, t3, v6, i2, b1, k, o, b2, ro, mode, wanted, i3, i4, i5, b3, a, b4, i6, v7, b5, fail0, _, _) := t
+  let (_, t1, s4, s5, s5b, e, c, s6, v3, v4, v5, t2, t3, v6, i2, b1, k, o, b2, mode, wanted, i3, i4, i5, b3, a, b4, i6, v7, b5, fail0, _, _) := t
   { t := t1, packed := s4, extra := s5, decl_meta := s5b, env := e, context := c, s := s6,
     params := v3, locals := v4, local_binders := v5, local_infer := t2, local_eval := t3,
     local_values := v6, scope := i2, unsafe_ := b1, known := k,
-    string_expansion_supported := o, eager := b2, reading_open := ro, native := mode, wanted := wanted, d := i3, depth := i4, depth_limit := i5,
+    string_expansion_supported := o, eager := b2, native := mode, wanted := wanted, d := i3, depth := i4, depth_limit := i5,
     budget := b3, admission := a, in_whnf := b4, first_trial_env := i6, trial_evals := v7,
     probe := none, aborted := b5, failure := fail0 }
 

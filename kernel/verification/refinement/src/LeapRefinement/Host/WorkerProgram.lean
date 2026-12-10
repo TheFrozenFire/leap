@@ -3,7 +3,8 @@ module
 public import LeapRefinement.Host.Generated.Bodies
 public import LeapRefinement.Host.Runtime
 
-/-! Entry code for work submitted to the checking pool: the derived core of `Work::run`. -/
+/-! Entry code for a checking thread: the derived core of the start closure `spawn` moves to it, which serves the
+thread's task queue. -/
 
 @[expose] public section
 
@@ -11,7 +12,8 @@ namespace Leap.Host.Occurrence
 
 open Leap.Host.Generated
 
-noncomputable def workerEntryCode {A : ABI} (work : Kernel.parse.Work) : EntryCode (Entry.work (A := A) work) :=
-  ⟨_, Body.Kernel.parse.Work.run work, id⟩
+noncomputable def threadEntryCode {A : ABI} (start : ThreadStart) : EntryCode (Entry.thread (A := A) start) :=
+  ⟨_, Body.Kernel.parse.checkers.Checkers.start.closure.Insts.CoreOpsFunctionFnOnceTupleCheckersTuple.call_once
+    start.1 start.2, id⟩
 
 end Leap.Host.Occurrence

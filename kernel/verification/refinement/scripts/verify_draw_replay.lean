@@ -26,7 +26,7 @@ def parent (arg : Generated.Arg DrawSite) : Body (Readout × Readout) where
 
 def code (arg : Generated.Arg DrawSite) : CodeTable abi
   | .abi _ _ => ⟨_, parent arg, fun r => r.1⟩
-  | .site .draw_parse_transaction_Input_checkpoint a => drawEntryCode a
+  | .site .atomicUpdate a => drawEntryCode a
   | e => ⟨_, Body.lift (.fail .panic : Result e.Return), id⟩
 
 abbrev lane : ResourceId 0 .lane := ⟨0⟩

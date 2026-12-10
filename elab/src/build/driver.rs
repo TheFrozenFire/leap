@@ -346,7 +346,7 @@ fn build_with(
     let base = set.toolchain_key();
     let partial_axioms = bincode::deserialize(&std::fs::read(snap.join(SET_PARTIAL_AXIOMS)).expect("the set's partial axiom exports"))
         .expect("the set's partial axiom exports");
-    let artifacts = super::artifacts::Artifacts::new(stripe.as_ref().map_or_else(|| out.join("artifacts"), Stripe::artifacts), &set, &layout, partial_axioms);
+    let mut artifacts = super::artifacts::Artifacts::new(stripe.as_ref().map_or_else(|| out.join("artifacts"), Stripe::artifacts), &set, &layout, partial_axioms);
     startup_phase("artifact store", &mut phase);
     let set_data: Vec<super::deps::SetModuleData> = crate::json::from_slice_deep(&std::fs::read(snap.join(SET_DATA)).expect("the set's module data"))
         .expect("the set's module data");
@@ -387,6 +387,7 @@ fn build_with(
     let set_renamed = visible_renames(&set_renames, |_| true);
     let set_renamed_stock = renamed_stock(&set_renames);
     let mut modules = crate::modules::Modules::load_cached(&snap, &mut m.st.names, &m.env);
+    let kernel_prep = kernel_worker.is_ok().then(|| start_prepare_dependencies(&mut artifacts, &modules, &set, cache_source));
     // Load/save the dependency parser export BEFORE interning per-build module names into `m.st.names` so
     // `Inputs::Plan` builds (`leap build`, `leap lean`) and `lake serve` share the exact same `NameDelta` and
     // `parser-plan-*.bin` cache entry for a given dependency set.
@@ -565,7 +566,7 @@ fn build_with(
     let load = crate::instr::raw() - i0;
     eprintln!("dependencies loaded: {} constants, {:.2} G instructions", cx.e.m.env.len(), load as f64 / 1e9);
     // Held to the end of the build, as the dependency snapshot's lease is.
-    let bootstrap_lease = kernel_worker.is_ok().then(|| prepare_dependencies(&mut cx, &set, cache_source));
+    let bootstrap_lease = kernel_prep.map(|prep| prep.finish());
     startup_phase("dependencies' kernel image", &mut phase);
     cx.unloaded = match kernel_worker {
         Ok(kernel) => { cx.e.m.kernel = Some(kernel); None }
@@ -707,7 +708,20 @@ fn build_with(
             let kernel_start = crate::instr::count_with_workers();
             let name = std::env::var("LEAP_BUILD_KERNEL").expect("the lane's kernel worker");
             match crate::kernel::worker::BuildKernel::connect(&name) {
-                Ok(kernel) => cx.e.m.kernel = Some(kernel),
+                Ok(mut kernel) => {
+                    let extra = std::mem::take(&mut cx.e.m.kernel_lane_extra);
+                    for (native, at, from_cache) in extra {
+                        let res = if from_cache {
+                            kernel.import_cached_section(native, at)
+                        } else {
+                            kernel.import_section(native, at)
+                        };
+                        res.unwrap_or_else(|reason| {
+                            panic!("{}: replaying pending kernel import: {reason}", crate::kernel::worker::LOST_IDLE);
+                        });
+                    }
+                    cx.e.m.kernel = Some(kernel);
+                }
                 Err(reason) => panic!("{}: {reason}", crate::kernel::worker::LOST_IDLE),
             }
             kernel_setup = crate::instr::count_with_workers() - kernel_start;
@@ -805,10 +819,9 @@ fn build_with(
             Status::Failed { stage: "stand-in", command: None, line: None, kind: None, reason: "a probe's import without source: stock's".into() }
         } else {
             let settings = settings.remove(m);
-            // The module's key in the user's cache, and the cache's artifact of it.
-            let key = cache.as_ref().and_then(|_| {
-                cache_key(&layout, &base, &set_hashes, k, settings.as_deref().map_or("", |raw| raw.get()), |j| cx.artifacts.artifact(j))
-            });
+            // The module's module key and key in the user's cache, and the cache's artifact of it.
+            let module_key = cache.as_ref().map(|_| module_cache_key(&layout, &base, k, settings.as_deref().map_or("", |raw| raw.get())));
+            let key = module_key.as_ref().and_then(|module| cache_key(&layout, module, &set_hashes, k, |j| cx.artifacts.artifact(j)));
             let hit = cache.as_ref().zip(key.as_ref()).and_then(|(cache, key)| {
                 let entry = cache.lookup(key, &layout.files[k])?;
                 // `--no-olean`: neither a stand-in of stock's build nor a module built over one.
@@ -818,7 +831,7 @@ fn build_with(
             });
             let restored = hit.filter(|entry| {
                 recovery.enter(m, Phase::Restore);
-                let restored = super::checkpoint::restore_artifact(&mut cx, k, m, &entry.artifact, true).is_some();
+                let restored = super::checkpoint::restore_artifact_from_cache(&mut cx, cache.as_ref().expect("user cache").store(), k, m, &entry.artifact).is_some();
                 recovery.leave();
                 restored
             });
@@ -886,8 +899,8 @@ fn build_with(
                         let _ = std::fs::write(top_out.join(format!("{m}.messages")), &messages);
                     }
                 }
-                if let (Some(cache), Some(key)) = (&cache, &key) {
-                    cache.record(key, &cx.artifacts.hash(k), &messages, &[], &layout.files[k], &cx.artifacts.dir);
+                if let (Some(cache), Some(module), Some(key)) = (&cache, &module_key, &key) {
+                    cache.record(module, key, &cx.artifacts.hash(k), &messages, &[], &layout.files[k], &cx.artifacts.dir);
                 }
                 Status::Built { compared: None }
             } else if olean_only {
@@ -915,8 +928,8 @@ fn build_with(
                         let _ = std::fs::write(top_out.join(format!("{m}.messages")), &messages);
                     }
                 }
-                if let (Some(cache), Some(key), Status::Built { .. }) = (&cache, &key, &s) {
-                    cache.record(key, &cx.artifacts.hash(k), &messages, &reads, &layout.files[k], &cx.artifacts.dir);
+                if let (Some(cache), Some(module), Some(key), Status::Built { .. }) = (&cache, &module_key, &key, &s) {
+                    cache.record(module, key, &cx.artifacts.hash(k), &messages, &reads, &layout.files[k], &cx.artifacts.dir);
                 }
                 // `--run-main`: the elaborated module's `main`, before a stand-in replaces the module.
                 if let Some(args) = run_main && only.first().is_some_and(|t| t == m)
@@ -1536,6 +1549,83 @@ fn find_base_kernel_image(
 /// The dependencies' kernel image: the replay of their dependency set's kernel sections in order, which
 /// [`install_dependencies`] maps. The image is kept in the build cache for this kernel, keyed by the sections' hashes in
 /// order; when missing, a kernel worker of its own makes it. Lanes share it from the process they are forked from.
+/// In-flight (or cached) preparation of the dependencies' kernel image, started right after `Modules::load_cached`
+/// so cold `kernel.image` replay overlaps with parser/runtime loading on another core.
+struct KernelImagePrep {
+    source: std::path::PathBuf,
+    key: String,
+    placed: Vec<crate::kernel::worker::SectionAt>,
+    bg: Option<std::thread::JoinHandle<DependencyImage>>,
+}
+
+impl KernelImagePrep {
+    fn finish(self) -> DependencyImage {
+        if let Some(bg) = self.bg {
+            return bg.join().expect("prepare the dependencies' kernel image");
+        }
+        let mut lease = super::cache::Lease::acquire(&self.source, &self.key);
+        lease.published();
+        let sections = read_kernel_sections(&lease.path, &self.placed, self.placed.len())
+            .unwrap_or_else(|| self.placed.iter().enumerate().map(|(k, at)| (k as u32, at.hash)).collect());
+        DependencyImage { lease, sections }
+    }
+}
+
+fn start_prepare_dependencies(
+    artifacts: &mut super::artifacts::Artifacts,
+    modules: &crate::modules::Modules,
+    set: &super::deps::DependencySet,
+    source: &Path,
+) -> KernelImagePrep {
+    use crate::artifact::Section;
+    let abi = leap_kernel::snapshot::path(Path::new("")).to_string_lossy().trim_start_matches(".kernelbase-").to_string();
+    let mut placed = Vec::with_capacity(set.modules.len());
+    for (k, module) in set.modules.iter().enumerate() {
+        let (offset, len, hash) = module.directory.place(Section::Kernel).unwrap_or_else(|e| panic!("{}: {e}", module.header.module));
+        artifacts.set_kernel(k, hash);
+        placed.push(crate::kernel::worker::SectionAt { path: module.path.clone(), offset: offset as u64, len: len as u64, hash });
+    }
+    let key = format!("{}-image-{abi}", crate::artifact::hex(&set.key()));
+    let root = super::cache::cache_root(source);
+    if super::cache::snapshot_complete(&root.join(&key), &key) {
+        return KernelImagePrep { source: source.to_path_buf(), key, placed, bg: None };
+    }
+    let sections = artifacts.bootstrap_sections(&placed, modules);
+    let base = find_base_kernel_image(set, source, &abi, &placed);
+    let source_bg = source.to_path_buf();
+    let key_bg = key.clone();
+    let placed_bg = placed.clone();
+    let bg = std::thread::spawn(move || {
+        let mut lease = super::cache::Lease::acquire(&source_bg, &key_bg);
+        lease.prepare_snapshot(|staging| {
+            if std::env::var_os("LEAP_LOG_STARTUP").is_some() {
+                let prefix = base.as_ref().map_or(0, |(_, secs, _)| secs.len());
+                eprintln!("  kernel.image: replaying {}/{} modules (prefix {prefix})", placed_bg.len() - prefix, placed_bg.len());
+            }
+            let mut kernel = crate::kernel::worker::BuildKernel::start()
+                .unwrap_or_else(|e| panic!("a kernel worker for the dependencies' kernel image: {e}"));
+            let mut recorded_order: Vec<(u32, crate::artifact::Hash)> = placed_bg.iter().enumerate().map(|(k, at)| (k as u32, at.hash)).collect();
+            if let Some((_, ref base_secs, _)) = base {
+                recorded_order[..base_secs.len()].copy_from_slice(base_secs);
+            }
+            kernel.write_bootstrap_image(
+                &staging.join("kernel.image"),
+                sections,
+                base.as_ref().map(|(p, secs, _)| (p.clone(), secs.clone())),
+            ).unwrap_or_else(|e| panic!("writing the dependencies' kernel image: {e}"));
+            drop(base);
+            let section_bytes = encode_kernel_sections_pairs(&recorded_order);
+            std::fs::write(staging.join(KERNEL_SECTIONS_FILE), &section_bytes)
+                .unwrap_or_else(|e| panic!("writing the dependencies' kernel section index: {e}"));
+        }).expect("prepare the dependencies' kernel image");
+        lease.published();
+        let secs = read_kernel_sections(&lease.path, &placed_bg, placed_bg.len())
+            .unwrap_or_else(|| placed_bg.iter().enumerate().map(|(k, at)| (k as u32, at.hash)).collect());
+        DependencyImage { lease, sections: secs }
+    });
+    KernelImagePrep { source: source.to_path_buf(), key, placed, bg: Some(bg) }
+}
+
 pub(super) fn prepare_dependencies(cx: &mut Cx, set: &super::deps::DependencySet, source: &Path) -> DependencyImage {
     use crate::artifact::Section;
     // The kernel's ABI, as the name of its base for an export says it.
@@ -1594,6 +1684,7 @@ pub(super) fn install_dependencies(cx: &mut Cx, image: &DependencyImage) {
         .unwrap_or_else(|e| panic!("loading the dependencies' kernel image: {e}"));
     cx.e.m.root_kernels.sources.image = Some((path, image.sections.clone()));
     cx.e.m.root_kernels.sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
+    cx.e.m.root_kernels.sources.trust_log = cx.e.m.kernel.as_ref().and_then(|k| k.trust_log_path().map(std::path::Path::to_path_buf));
 }
 
 /// Load the bootstrap set's declarations into a separate expression store and environment sharing `names`,
@@ -1686,15 +1777,21 @@ pub(super) struct Cx {
     pub(super) artifacts: super::artifacts::Artifacts,
 }
 
-/// Module `k`'s key in the user's cache over the toolchain's set of key `base`: its source, its Lake settings `settings`
-/// and its imports' artifacts, the set's (`set_hashes`) or the build's (`artifact`); none while an import of the build's has none.
-pub(super) fn cache_key(layout: &Layout, base: &crate::artifact::Hash, set_hashes: &[crate::artifact::Hash], k: usize,
-    settings: &str, mut artifact: impl FnMut(usize) -> Option<crate::artifact::Hash>) -> Option<crate::artifact::Hash>
-{
+/// Module `k`'s module key in the user's cache over the toolchain's set of key `base`: its source and its Lake settings
+/// `settings`.
+pub(super) fn module_cache_key(layout: &Layout, base: &crate::artifact::Hash, k: usize, settings: &str) -> crate::artifact::Hash {
     let source = std::fs::read(&layout.files[k]).unwrap_or_default();
+    super::user_cache::UserCache::module_key(base, &layout.names[k], &source, settings)
+}
+
+/// Module `k`'s key in the user's cache from its module key `module` and its imports' artifacts, the set's (`set_hashes`)
+/// or the build's (`artifact`); none while an import of the build's has none.
+pub(super) fn cache_key(layout: &Layout, module: &crate::artifact::Hash, set_hashes: &[crate::artifact::Hash], k: usize,
+    mut artifact: impl FnMut(usize) -> Option<crate::artifact::Hash>) -> Option<crate::artifact::Hash>
+{
     let imports: Vec<crate::artifact::Hash> = layout.imports[k].iter()
         .map(|&(j, _)| if j < layout.deps { Some(set_hashes[j]) } else { artifact(j) }).collect::<Option<_>>()?;
-    Some(super::user_cache::UserCache::key(base, &layout.names[k], &source, settings, &imports))
+    Some(super::user_cache::UserCache::key(module, &imports))
 }
 
 pub(super) fn enter_module(cx: &mut Cx, m: &str) -> crate::name::Name {

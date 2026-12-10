@@ -120,10 +120,10 @@ private theorem current_history {A p} {code : CodeTable A} {history n stack op n
     (fresh : ∀ (a : Activation p) (e : Entry A), n ≤ a.ticket.serial → e.events a history = []) :
     StackHistory (history ++ [l]) l.activation.lane next after := by
   cases step with
-  | other | onceLockInit | registerWork =>
+  | other | onceLockInit =>
     exact frames.skip fun a e _ _ => by rw [singletonEvents, br]; simp [bracketInputs]
-  | callerDrop | leave | leaveWork => exact .nil
-  | enter h | enterWork h =>
+  | callerDrop | leave | leaveThread => exact .nil
+  | enter h | enterThread h =>
     refine .cons rfl (by simp [Saved.start, h]) (start_prefix _ _ _ _ ?_) .nil
     rw [Entry.events_append, fresh _ _ (by omega), singletonEvents, br]
     simp [bracketInputs]
@@ -264,19 +264,19 @@ theorem ActivationStep.finished_abi {A p} {code : CodeTable A}
     cases frames with
     | cons _ _ suspended _ => exact finish_saved suspended done_
 
-theorem ActivationStep.finished_work {A p} {code : CodeTable A}
-    {history} {s t : Activations code p} {owner : Activation p} {h cap val keep}
-    (step : ActivationStep s ⟨owner, .leaveWork h cap val keep⟩ t)
+theorem ActivationStep.finished_thread {A p} {code : CodeTable A}
+    {history} {s t : Activations code p} {owner : Activation p} {start}
+    (step : ActivationStep s ⟨owner, .leaveThread start⟩ t)
     (prev : ActivationHistory history s) :
-    FinishedAt code owner (.work cap) (val, keep) history := by
+    FinishedAt code owner (.thread start) () history := by
   have frames := prev.frames owner.lane
   have one := step.current
-  change BracketStep code owner _ _ (some (.leaveWork h cap val keep)) _ _ at one
+  change BracketStep code owner _ _ (some (.leaveThread start)) _ _ at one
   generalize s.stack owner.lane = stack at one frames
   generalize t.nextTicket = next at one
   generalize t.stack owner.lane = after at one
   cases one with
-  | leaveWork done_ =>
+  | leaveThread done_ =>
     cases frames with
     | cons _ _ suspended _ => exact finish_saved suspended done_
 
@@ -356,16 +356,16 @@ theorem BoundaryReplay.finished_abi {A p} {code : CodeTable A} {ops : PublicOps 
   have start : ActivationHistory [] s.activations := initial ▸ ActivationHistory.empty code
   exact step.stack.finished_abi (by simpa using front.activations.history start)
 
-/-- A worker completion in the replay recovers its completed worker body on this
-worker activation's projection of the preceding process log. -/
-theorem BoundaryReplay.finished_work {A p} {code : CodeTable A} {ops : PublicOps A p}
-    {atom s t before later} {owner : Activation p} {h cap val keep}
-    (run : BoundaryReplay ops atom [] s (before ++ ⟨owner, .leaveWork h cap val keep⟩ :: later) t)
+/-- A thread's completion in the replay recovers its completed body on the thread
+activation's projection of the preceding process log. -/
+theorem BoundaryReplay.finished_thread {A p} {code : CodeTable A} {ops : PublicOps A p}
+    {atom s t before later} {owner : Activation p} {start}
+    (run : BoundaryReplay ops atom [] s (before ++ ⟨owner, .leaveThread start⟩ :: later) t)
     (initial : s.activations = Activations.empty code) :
-    FinishedAt code owner (.work cap) (val, keep) before := by
+    FinishedAt code owner (.thread start) () before := by
   obtain ⟨_, _, front, step, _⟩ := run.stepAt
-  have start : ActivationHistory [] s.activations := initial ▸ ActivationHistory.empty code
-  exact step.stack.finished_work (by simpa using front.activations.history start)
+  have init : ActivationHistory [] s.activations := initial ▸ ActivationHistory.empty code
+  exact step.stack.finished_thread (by simpa using front.activations.history init)
 
 private theorem ActivationStep.enter_fresh {A p} {code : CodeTable A} {s t : Activations code p}
     {owner : Activation p} {c args}
@@ -378,16 +378,16 @@ private theorem ActivationStep.enter_fresh {A p} {code : CodeTable A} {s t : Act
   cases one with
   | enter fresh => exact fresh
 
-private theorem ActivationStep.enterWork_fresh {A p} {code : CodeTable A} {s t : Activations code p}
-    {owner : Activation p} {h cap}
-    (step : ActivationStep s ⟨owner, .enterWork h cap⟩ t) : owner.ticket.serial = s.nextTicket := by
+private theorem ActivationStep.enterThread_fresh {A p} {code : CodeTable A} {s t : Activations code p}
+    {owner : Activation p} {start}
+    (step : ActivationStep s ⟨owner, .enterThread start⟩ t) : owner.ticket.serial = s.nextTicket := by
   have one := step.current
-  change BracketStep code owner _ _ (some (.enterWork h cap)) _ _ at one
+  change BracketStep code owner _ _ (some (.enterThread start)) _ _ at one
   generalize s.stack owner.lane = stack at one
   generalize t.nextTicket = next at one
   generalize t.stack owner.lane = after at one
   cases one with
-  | enterWork fresh => exact fresh
+  | enterThread fresh => exact fresh
 
 /-- The matching public entry starts a fresh ticket. The only binds needed at its exit
 therefore come from the slice between the two labels. -/
@@ -409,48 +409,25 @@ theorem BoundaryReplay.finished_between {A p} {code : CodeTable A} {ops : Public
   rw [bindEvents_append, empty, List.nil_append] at done_
   simpa [bindEvents, List.filterMap_cons] using done_
 
-/-- The matching worker entry starts a fresh ticket; its completed body therefore reads only
-the binds in the slice between `enterWork` and `leaveWork`. -/
-theorem BoundaryReplay.finished_work_between {A p} {code : CodeTable A} {ops : PublicOps A p}
-    {atom s t prior inner later} {owner : Activation p} {h cap val keep}
+/-- The matching thread entry starts a fresh ticket; its completed body therefore reads only
+the binds in the slice between `enterThread` and `leaveThread`. -/
+theorem BoundaryReplay.finished_thread_between {A p} {code : CodeTable A} {ops : PublicOps A p}
+    {atom s t prior inner later} {owner : Activation p} {start}
     (run : BoundaryReplay ops atom [] s
-      (prior ++ ⟨owner, .enterWork h cap⟩ :: (inner ++ ⟨owner, .leaveWork h cap val keep⟩ :: later)) t)
+      (prior ++ ⟨owner, .enterThread start⟩ :: (inner ++ ⟨owner, .leaveThread start⟩ :: later)) t)
     (initial : s.activations = Activations.empty code) :
-    FinishedAt code owner (.work cap) (val, keep) inner := by
+    FinishedAt code owner (.thread start) () inner := by
   obtain ⟨_, _, front, enterStep, _⟩ := run.stepAt
-  have start : ActivationHistory [] s.activations := initial ▸ ActivationHistory.empty code
-  have entered := front.activations.history start
+  have init : ActivationHistory [] s.activations := initial ▸ ActivationHistory.empty code
+  have entered := front.activations.history init
   have empty : bindEvents owner prior = [] := by
     simpa [Entry.events, Entry.resourceLeaf] using
-      entered.fresh owner (.work cap) enterStep.stack.enterWork_fresh.ge
-  have done_ := BoundaryReplay.finished_work (before := prior ++ ⟨owner, .enterWork h cap⟩ :: inner)
+      entered.fresh owner (.thread start) enterStep.stack.enterThread_fresh.ge
+  have done_ := BoundaryReplay.finished_thread (before := prior ++ ⟨owner, .enterThread start⟩ :: inner)
     (by simpa only [List.append_assoc, List.cons_append] using run) initial
   unfold FinishedAt at done_ ⊢
   simp only [Entry.events, Entry.resourceLeaf, Bool.false_eq_true, ite_false] at done_ ⊢
   rw [bindEvents_append, empty, List.nil_append] at done_
   simpa [bindEvents, List.filterMap_cons] using done_
-
-
-/-- Any `wait` returning `.Ok val` on handle `h` in a replay
-starting from empty activations and empty `WorkState` is backed by a completed worker activation
-`.work cap` in the prefix. -/
-theorem BoundaryReplay.wait_ok_finished_work {A p} {code : CodeTable A} {ops : PublicOps A p}
-    {atom s t before later} {owner : Activation p}
-    {h : Kernel.parse.checkers.Handle WorkerValue} {val : WorkerValue} {ticket : Nat}
-    (run : BoundaryReplay ops atom [] s
-      (before ++ ⟨owner, .returnSite
-        ⟨.wait, h, .Ok val, ticket⟩⟩ :: later) t)
-    (initAct : s.activations = Activations.empty code)
-    (initWork : s.cells.work = WorkState.empty) :
-    ∃ (cap : Kernel.parse.Work) (worker : Activation p) (keep : Bool) (pre : List (Label A p)),
-      pre <+: before ∧ FinishedAt code worker (.work cap) (val, keep) pre := by
-  obtain ⟨_, _, front, step, _⟩ := run.stepAt
-  obtain ⟨cap, _, hwork⟩ := step.cells.wait_ok
-  obtain ⟨pre, post, worker, keep, hbef, _⟩ :=
-    front.cells.work_done_has_leave initWork hwork
-  have hfin := BoundaryReplay.finished_work (before := pre) (later := post)
-    (hbef ▸ front) initAct
-  exact ⟨cap, worker, keep, pre, ⟨⟨worker, .leaveWork h cap val keep⟩ :: post, hbef.symm⟩, hfin⟩
-
 
 end Leap.Host.Occurrence

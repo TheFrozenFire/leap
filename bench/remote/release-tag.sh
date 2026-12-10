@@ -6,13 +6,20 @@
 # then release/footprint.sh on a pool VM (the published release installed and a Mathlib project built from its cache)
 # into the web root's footprint.json, whose sizes release/site.sh writes into the site's README.
 # TAG is a commit with a clean nightly that passed the CI; trying the published release (dogfooding) informs the next one.
-# Its entry in this checkout's release/CHANGELOG.md (a `## TAG` section: one short list of what changed for users) comes
-# first: the release step writes it on main before the tag.
+# What changed for users since the last release is the `## Unreleased` section of release/CHANGELOG.md on main: this
+# step renames it to `## TAG` and pushes that to main before building (a rerun finds `## TAG` there already).
 set -euo pipefail
 tag=$1 vm=$2
 repo=$(cd "$(dirname "$0")/../.." && pwd)
-grep -qx "## $tag" "$repo/release/CHANGELOG.md" ||
-  { echo "release-tag.sh: release/CHANGELOG.md has no entry for $tag: write it (what changed for users) on main first" >&2; exit 1; }
+git -C "$repo" fetch -q origin main
+git -C "$repo" merge -q --ff-only origin/main
+if ! grep -qx "## $tag" "$repo/release/CHANGELOG.md"; then
+  grep -qx '## Unreleased' "$repo/release/CHANGELOG.md" ||
+    { echo "release-tag.sh: release/CHANGELOG.md has no ## Unreleased section: write what changed for users on main first" >&2; exit 1; }
+  sed -i "s/^## Unreleased\$/## $tag/" "$repo/release/CHANGELOG.md"
+  git -C "$repo" commit -q -m "release/CHANGELOG.md: $tag" release/CHANGELOG.md
+  git -C "$repo" push -q origin HEAD:main
+fi
 revision=$(git -C "$repo" rev-parse "$tag^{commit}")
 key=$(python3 -B "$repo/bench/remote/leapmeta-key.py" dir "$revision")
 source "$repo/bench/remote/lib.sh"

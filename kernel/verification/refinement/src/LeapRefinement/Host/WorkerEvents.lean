@@ -16,7 +16,7 @@ inductive WorkerOp (p : Nat) where
   | dropEnd (kind : MessageKind) (role : EndRole) (e : ResourceId p .endpoint)
 
 def WorkerOp.Reply {p : Nat} : WorkerOp p → Type
-  | .dropEnd kind .. => List (Sent (Message p kind))
+  | .dropEnd kind .. => List (Sent kind.Msg)
 
 structure WorkerEffect {p : Nat} (op : WorkerOp p) where
   reply : op.Reply

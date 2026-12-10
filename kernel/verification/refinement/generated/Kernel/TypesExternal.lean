@@ -3,7 +3,6 @@
 -- Raw Aeneas template is preserved separately in `TypesExternal_Template.lean`.
 module
 public import Aeneas
-public import KernelModel.PollToken
 public import KernelModel.BigUintTypes
 public import KernelModel.StdTypes
 public import KernelModel.CollectionsTypes
@@ -37,8 +36,9 @@ axiom core.mem.alignment.Alignment : Type
 axiom core.cell.Cell (T : Type _) : Type
 
 /-- [leap_kernel::limits::CancelToken]
-    Source: 'src/limits.rs', lines 36:0-36:51 -/
-abbrev limits.CancelToken := KernelModel.PollToken
+    Source: 'src/limits.rs', lines 36:0-36:51
+    A check's cancellation flag (`&'static AtomicBool`, opaque): only its polls are observed. -/
+axiom limits.CancelToken : Type
 
 /-- [std::sync::once_lock::OnceLock]
     Source: '/rustc/library/std/src/sync/once_lock.rs', lines 109:0-109:22
@@ -94,9 +94,14 @@ axiom core.sync.atomic.private.Align8 (T : Type _) : Type
 /-- [core::sync::atomic::Atomic]
     Source: '/rustc/library/core/src/sync/atomic.rs', lines 384:0-384:37
     Name pattern: [core::sync::atomic::Atomic]
-    Visibility: public -/
+    Visibility: public
+    An atomic is named by its host cell and remembers the value it was created with. -/
 @[rust_type "core::sync::atomic::Atomic"]
-axiom core.sync.atomic.Atomic (T : Type _) (Clause0_Storage : Type _) : Type
+structure core.sync.atomic.Atomic (T : Type) (Clause0_Storage : Type) : Type where
+  /-- The host cell the atomic is. -/
+  cell : Nat
+  /-- The value it was created with, which its cell holds until the first write. -/
+  init : T
 
 /-- [std::sync::mpsc::Sender]
     Source: '/rustc/library/std/src/sync/mpsc.rs', lines 340:0-340:20
@@ -130,8 +135,21 @@ axiom std.sync.mpsc.SyncSender (T : Type _) : Type
 @[rust_type "std::thread::local::LocalKey"]
 axiom std.thread.local.LocalKey (T : Type _) : Type
 
-/-- Identity of a shared image backing, retained with every loaded section. -/
-axiom flat.Mapped : Type
+/-- The handle of a caller's image backing (`flat::mapped::Mapped`, opaque): what the backing's `AsRef` gives, which
+does not change while the handle lives. -/
+structure flat.mapped.Mapped where
+  bytes : Result (Slice Std.U8)
+
+/-- [std::thread::builder::Builder]: a thread's name and stack size, if set. -/
+@[rust_type "std::thread::builder::Builder"]
+structure std.thread.builder.Builder where
+  threadName : Option String
+  stackSize : Option Std.Usize
+
+/-- [std::thread::join_handle::JoinHandle]: the started thread, named by its host lane. -/
+@[rust_type "std::thread::join_handle::JoinHandle"]
+structure std.thread.join_handle.JoinHandle (T : Type _) where
+  lane : Nat
 
 /-- A Unix path is its bytes. -/
 @[rust_type "std::path::Path"]
