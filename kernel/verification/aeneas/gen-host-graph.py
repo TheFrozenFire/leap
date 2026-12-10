@@ -1524,9 +1524,26 @@ def emit_bodies(out):
     emit_unreached(header, bodies)
 
 
-# The opaque in-house items the statement does not use (w3-opaque-inventory #1–#9).
-UNUSED = ["main", "ingest.blocks", "parse.Input.fast_lines_block", "parse.Input.fast_line_other", "snapshot.path",
-          "limits.with_limits", "limits.NEVER", "limits.DECLARING", "limits.CancelToken.Insts.CoreCloneClone.clone"]
+# The opaque in-house declarations no statement root reaches (`unused-opaque.tsv`, which check-opaque-sources.py also
+# reads), and the pinned ones that the statement does not use either: the cancellation flag's static, the declaring
+# limits' thread-local and the token's `Clone`, which only unused code reaches.
+UNUSED_TABLE = [line.split("\t") for line in (Path(__file__).resolve().parent / "unused-opaque.tsv")
+                .read_text().splitlines() if line and not line.startswith("#")]
+UNUSED = [lean for _, _, lean in UNUSED_TABLE] + [
+    "limits.NEVER", "limits.DECLARING", "limits.CancelToken.Insts.CoreCloneClone.clone"]
+
+
+def check_unused_table():
+    """Every declaration the extraction's external template translates under an unused path is in the table: an
+    unused item's monomorphised instances are separate declarations, and each needs its own unreached check."""
+    template = (GEN / "FunsExternal_Template.lean").read_text()
+    declared = re.findall(r"^/-- \[([^\]]+)\][^\n]*\n(?:[^\n]*\n)*?axiom\s+(\S+)", template, re.M)
+    listed = {lean for _, _, lean in UNUSED_TABLE}
+    for _, path, _ in UNUSED_TABLE:
+        stem = path.removesuffix("::{impl}")
+        for rust, lean in declared:
+            if (rust == stem or rust.startswith(stem + "::")) and lean not in listed:
+                raise ValueError(f"{lean} translates {rust}, under the unused {stem}, but unused-opaque.tsv lacks it")
 
 
 def session_sources():
@@ -1545,6 +1562,7 @@ def emit_unreached(header, bodies):
     """`unreached` from the statement's entries: the session dispatch, the worker program and the module dispatch as
     Lean constants, and the kernel functions they run (every function `sessionEntryCode` dispatches to, the pool's
     work and the module entries), each of which must be a generated function. A control root reaches one item."""
+    check_unused_table()
     roots = sorted(session_sources() | {"parse.Work.run"} | set(MODULE_ENTRIES))
     missing = [n for n in roots if n not in bodies]
     if missing:
@@ -1560,8 +1578,11 @@ def emit_unreached(header, bodies):
         "/-! The opaque in-house items the statement does not use: no constant the statement's entries reach names one. -/",
         "", f"unreached [{unused}] from [{', '.join(dispatches + [f'Kernel.{n}' for n in roots])}]", "",
         "-- A root that reaches one: the export-text reader's line loop calls the fast path.",
-        "fails_closed \"reaches the unused\"",
-        f"unreached [{unused}] from [Kernel.parse.Input.read_inner.closure.Insts.CoreOpsFunctionFnMutTupleShared6SliceU8ResultTupleErrorDiagnostic.call_mut_loop]"]) + "\n")
+        "fails_closed \"reaches the unused parse.Input.fast_lines_block\"",
+        f"unreached [{unused}] from [Kernel.parse.Input.read_inner.closure.Insts.CoreOpsFunctionFnMutTupleShared6SliceU8ResultTupleErrorDiagnostic.call_mut_loop]", "",
+        "-- The reader's own instance of the block reader, a separate declaration from `ingest.blocks`.",
+        "fails_closed \"reaches the unused ingest.blocksT0read_innerclosure\"",
+        "unreached [ingest.blocksT0read_innerclosure] from [Kernel.parse.Input.read_inner]"]) + "\n")
 
 
 # The closures a body-executing site runs: the two worker loops' `catch_worker` closures, at the ranges instance each

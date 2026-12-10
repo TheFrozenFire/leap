@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare the end statement's kernel identity with the extraction at one Git revision."""
+"""Compare the end statement's kernel identity, and the translate.sh that ran, with the extraction at one Git revision."""
 import hashlib
 import io
 import json
@@ -10,6 +10,7 @@ import tarfile
 
 ROOT = "kernel/verification/refinement"
 STAMP = ROOT + "/generated/Kernel/Generated.stamp"
+TRANSLATE = "kernel/verification/aeneas/translate.sh"
 CALLS = ROOT + "/src/LeapRefinement/EndStatement/Calls.lean"
 FIELDS = {"commit": "commit", "sourceDigest": "sources", "generatedDigest": "generated",
           "charon": "charon", "aeneas": "aeneas", "lean": "lean"}
@@ -64,7 +65,7 @@ def check_kernel_tree(revision, commit, top=None):
             )
 
 
-def check(stamp, source, digest):
+def check(stamp, source, digest, translate):
     entries = [line.split(" ", 1) for line in stamp.splitlines()]
     values = dict(entries)
     if len(values) != len(entries):
@@ -86,6 +87,8 @@ def check(stamp, source, digest):
         raise ValueError("unexpected extractedImage body")
     if values["generated"] != digest:
         raise ValueError("Generated.stamp differs from the committed Types.lean and Funs.lean")
+    if values["translate"] != hashlib.sha256(translate).hexdigest():
+        raise ValueError("Generated.stamp's translate.sh differs from the committed translate.sh")
     return values["commit"]
 
 
@@ -96,9 +99,10 @@ if __name__ == "__main__":
         return subprocess.check_output(["git", "show", f"{revision}:{path}"])
 
     try:
-        commit = check(read(STAMP).decode(), read(CALLS).decode(), generated_digest(read))
+        commit = check(read(STAMP).decode(), read(CALLS).decode(), generated_digest(read), read(TRANSLATE))
         check_fingerprint(commit, read(ROOT + "/generated/Kernel/FunsExternal.lean").decode())
         check_kernel_tree(revision, commit)
     except (KeyError, ValueError) as error:
         sys.exit(str(error))
-    print("End-statement identity, generated files, kernel tree and linked ABI fingerprint match the stamped kernel")
+    print("End-statement identity, generated files, translate.sh, kernel tree and linked ABI fingerprint match the "
+          "stamped kernel")

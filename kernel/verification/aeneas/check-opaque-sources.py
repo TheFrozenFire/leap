@@ -6,14 +6,16 @@ Usage: check-opaque-sources.py MAIN.llbc
 MAIN.llbc is the image Aeneas translates (translate.sh's main Charon run). Its in-house opaque declarations, the
 `leap_kernel::` functions whose body is `Opaque` and types whose kind is `Opaque`, are the items the translation takes
 from a row or a model instead of their code. They must be exactly the `PINNED` and the `UNUSED` ones, each as often as
-listed (`{impl}` stands for an impl's name). A pinned declaration's source is read at the span Charon records for the
+listed (`{impl}` stands for an impl or a monomorphised instance in a path). An in-house function whose body is neither
+code nor `Opaque`, or type of a kind outside `Opaque`, `Struct`, `Enum` and `Alias`, is an error. A pinned declaration's source is read at the span Charon records for the
 compiled item, from the file contents in the image, so dead or duplicated text elsewhere in the file plays no part. The
 span lies in a file of the kernel crate, comes from a macro expansion only where `PINNED` says so, and reads as exactly
 the reviewed lexemes: string and char literals byte for byte, identifiers and numbers whole, each run of adjacent
 punctuation whole, whitespace and `//` comments dropped (w3-opaque-inventory). The `UNUSED` declarations are the ones no
-statement root reaches, which `Host/Unreached.lean` checks; their code is not read.
+statement root reaches (`unused-opaque.tsv`), which `Host/Unreached.lean` checks; their code is not read.
 """
 import json
+import pathlib
 import re
 import sys
 
@@ -58,15 +60,9 @@ PINNED = [
      'pub ( crate ) struct Mapped ( super :: Backing );'),
 ]
 
-UNUSED = [
-    ('fun', 'leap_kernel::main'),
-    ('fun', 'leap_kernel::ingest::blocks'),
-    ('fun', 'leap_kernel::limits::with_limits'),
-    ('fun', 'leap_kernel::snapshot::path'),
-    ('fun', 'leap_kernel::parse::{impl}::fast_lines_block'),
-    ('fun', 'leap_kernel::parse::{impl}::fast_line_other'),
-    ('fun', 'leap_kernel::ingest::blocks::{impl}'),
-]
+# The unused ones: kind and path, from the table gen-host-graph.py checks them unreached by.
+UNUSED = [tuple(line.split("\t")[:2]) for line in (pathlib.Path(__file__).resolve().parent / "unused-opaque.tsv")
+          .read_text().splitlines() if line and not line.startswith("#")]
 
 
 RAW = re.compile(r'(?:b|c)?r(#*)"')
@@ -96,7 +92,7 @@ def lexemes(source, name):
             end = source.index('"' + m.group(1), m.end()) + 1 + len(m.group(1))
             out.append(source[i:end])
             i = end
-        elif not after_word and (m := PLAIN.match(source, i)):
+        elif (not after_word or c == '"') and (m := PLAIN.match(source, i)):
             j = m.end()
             while source[j] != '"':
                 j += 2 if source[j] == "\\" else 1
@@ -147,12 +143,24 @@ def compiled(llbc):
     translated = json.load(open(llbc))["translated"]
     files = {f["id"]: f for f in translated["files"]}
     out = []
-    for kind, decls, opaque in (("fun", translated["fun_decls"], lambda d: d.get("body") == "Opaque"),
-                                ("type", translated["type_decls"], lambda d: d.get("kind") == "Opaque")):
+    def fun_form(decl):
+        body = decl.get("body")
+        return "Opaque" if body == "Opaque" else next(iter(body)) if isinstance(body, dict) and len(body) == 1 else None
+
+    def type_form(decl):
+        kind = decl.get("kind")
+        return kind if isinstance(kind, str) else next(iter(kind)) if isinstance(kind, dict) and len(kind) == 1 else None
+
+    for kind, decls, form, known in (("fun", translated["fun_decls"], fun_form, {"Opaque", "Structured"}),
+                                     ("type", translated["type_decls"], type_form, {"Opaque", "Struct", "Enum", "Alias"})):
         for decl in decls:
-            if not decl or not path(decl["item_meta"]).startswith("leap_kernel::") or not opaque(decl):
+            if not decl or not path(decl["item_meta"]).startswith("leap_kernel::"):
                 continue
             name = path(decl["item_meta"])
+            if form(decl) not in known:
+                raise SystemExit(f"the in-house {kind} {name} is of an unknown form: {form(decl)}")
+            if form(decl) != "Opaque":
+                continue
             span = decl["item_meta"]["span"]
             if set(span) != {"Untagged"}:
                 raise SystemExit(f"{name}: a span of an unknown form: {json.dumps(span)[:200]}")
