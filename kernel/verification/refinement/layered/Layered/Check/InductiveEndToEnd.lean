@@ -1565,7 +1565,42 @@ theorem ctorWalk_lit_params {rowsF : U32 → Option env.Decl} {ck1 ck3 : check.C
     ∀ lid l, G3.locals Δ3.context lid = some l → (∃ q ∈ sF.1, q.1.val = l.index) →
       ∃ tyE, ck3.en.locals.val[l.index]? = some (tyE, l.value) ∧
         Replays (engineWorld { ck3.en with known := ck1.en.known }) G3.locals Δ3 (.eval CEnv.empty tyE l.ty) := by
-  sorry
+  have hqp : ∀ k (hkq : k < sF.1.length) (hkp : k < pqs.length), k < np.val → sF.1[k]'hkq = pqs[k]'hkp := by
+    intro k hkq hkp hknp
+    have hkx : k < xs.length := by rw [hOR.1.length_eq]; exact hkq
+    have hph := CtorTele.param_handles hct k hkx (by simpa using hknp)
+    have hpk : params.val[k]? = some (xs[k]'hkx) := by simpa [alloc.vec.Vec.deref] using hph
+    obtain ⟨hkpar, hxk⟩ := List.getElem?_eq_some_iff.mp hpk
+    obtain ⟨ty3, v3, hc3, hl3, hr3⟩ := hOR.1.get hkx hkq
+    obtain ⟨ty1, v1, hc1, hl1, hr1⟩ := hps.1.get hkpar hkp
+    simp only [List.get_eq_getElem] at hc3 hl3 hr3 hc1 hl1 hr1
+    have hc1' := hxN13.cells _ _ hc1
+    rw [hxk, hc3] at hc1'
+    have h1 : (sF.1[k]'hkq).1 = (pqs[k]'hkp).1 := expr_ast.Node.Free.inj (Option.some.inj hc1')
+    have hl1' : ck3.en.locals.val[(pqs[k]'hkp).1.val]? = some (ty1, v1) := by
+      rw [hloc3, List.getElem?_append_left (List.getElem?_eq_some_iff.mp hl1).1]
+      exact hl1
+    rw [h1, hl1'] at hl3
+    cases (Prod.mk.inj (Option.some.inj hl3)).1
+    exact Prod.ext h1 (RawTermDenotes.functional hr3 (hr1.mono hxN13.cells))
+  have hparamsLit : ∀ k (hk : k < sF.1.length), k < np.val → ¬ RawHasLit gL (sF.1[k]'hk).2 ∧
+      (∀ i, RawFree (sF.1[k]'hk).2 i → ∃ j, ∃ hj : j < k, (sF.1[j]'(by omega)).1.val = i) ∧
+      ∃ ty, ck3.en.locals.val[(sF.1[k]'hk).1.val]? = some (ty, none) := by
+    intro k hk hknp
+    have hkx : k < xs.length := by rw [hOR.1.length_eq]; exact hk
+    have hph := CtorTele.param_handles hct k hkx (by simpa using hknp)
+    have hpk : params.val[k]? = some (xs[k]'hkx) := by simpa [alloc.vec.Vec.deref] using hph
+    have hkp : k < pqs.length := by rw [← hps.1.length_eq]; exact (List.getElem?_eq_some_iff.mp hpk).1
+    rw [hqp k hk hkp hknp]
+    obtain ⟨h1, h2, ty, h3⟩ := hpqLit k hkp
+    refine ⟨h1, fun i hi => ?_, ty, ?_⟩
+    · obtain ⟨j, hj, hji⟩ := h2 i hi
+      refine ⟨j, hj, ?_⟩
+      rw [hqp j (by omega) (by omega) (by omega)]
+      exact hji
+    · rw [hloc3, List.getElem?_append_left (List.getElem?_eq_some_iff.mp h3).1]
+      exact h3
+  exact ⟨hqp, ctorWalk_lit (k' := ck1.en.known) hK31 hLW3 (fun _ => rfl) hOpen3 hct hOR hrcClosed hparamsLit⟩
 
 /-- **Phase-2 ordinary fields:** the constructor certificates of phase 2, read in the phase-2 world with the
 names outside the settled footprint masked, type every logical constructor's ordinary fields that

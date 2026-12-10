@@ -261,7 +261,17 @@ theorem SuppliedRecCert.mono {nodes₀ : Nat → Option expr_ast.Node} {t t' : t
     {actual : inductive.Rec} (h : SuppliedRecCert nodes₀ t generated actual)
     (hxN : TermArenasExtend t.scope t'.scope) (hxL : ArenaExtends t.u.levels t'.u.levels) :
     SuppliedRecCert nodes₀ t' generated actual := by
-  sorry
+  obtain ⟨val, hv, h1, h2, h3, ap, ai, am, an, rules, ak, i3, er, i4, hk, hvk, hrl, hpairs, hty, hrules, hbr⟩ := h
+  refine ⟨val, hv, h1, h2, h3, ap, ai, am, an, rules, ak, i3, er, i4, hk, hvk, hrl, hpairs,
+    fun raw hr => ?_, fun p hp raw hr => ?_,
+    hbr.imp (fun ⟨he, hty', hr'⟩ => ⟨he, fun raw h => (hty' raw h).mono hxN.cells,
+      fun p hp raw h => (hr' p hp raw h).mono hxN.cells⟩)
+      fun hl hnd => ⟨fun raw h => RawTerm.LevelsOK.mono (fun _ ⟨u, hu⟩ => ⟨u, hu.mono hxL⟩) raw ((hl hnd).1 raw h),
+        fun r hr raw h => RawTerm.LevelsOK.mono (fun _ ⟨u, hu⟩ => ⟨u, hu.mono hxL⟩) raw ((hl hnd).2 r hr raw h)⟩⟩
+  · obtain ⟨rawg, hg, hm⟩ := hty raw hr
+    exact ⟨rawg, hg.mono hxN.cells, hm.mono fun _ _ hl => hl.mono hxL⟩
+  · obtain ⟨rawg, hg, hm⟩ := hrules p hp raw hr
+    exact ⟨rawg, hg.mono hxN.cells, hm.mono fun _ _ hl => hl.mono hxL⟩
 
 theorem univDenotes_params_congr {c : Nat → Option level_ast.Univ} {ps ps' : List U32} (h : ps = ps')
     {hnd : ps.Nodup} {hnd' : ps'.Nodup} {l : U32} {u : Metalean.Level ps.length} (hu : UnivDenotes c ps hnd l u) :
