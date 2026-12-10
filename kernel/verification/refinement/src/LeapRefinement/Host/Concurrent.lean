@@ -235,6 +235,73 @@ theorem ConcurrentRuntime.disjoint (σ : ConcurrentRuntime) : DisjointLivePublic
 theorem ConcurrentRuntime.bracketed (σ : ConcurrentRuntime) : PublicWellBracketed σ.log :=
   (wellBehavedCaller_session σ.caller).2
 
+/-- Regression witness, at the level of the two predicates only: a caller drop of a token that no return issued is
+rejected by the caller discipline, and was accepted by the input discipline alone.
+
+Route: `Borrowing`'s drop clause needs `Live sessionDiscipline [] (.token t)`, and `Live` over `[]` has no witness
+(`List.nil_eq_append_iff`/`List.cons_ne_nil`). The old pair holds by `simp` on the one-label log: no entry, no return,
+and the drop clause asks only that no open call borrows input `id`, where the drop is of a token. -/
+theorem ghost_token_drop {p : Nat} (act : Activation p) (t : TokenId) :
+    ¬ Leap.Statement.WellBehavedCaller sessionDiscipline
+        [(⟨act, .dropPublic (SessionDrop.token t)⟩ : Label sessionABI p)] ∧
+      DisjointLivePublic [(⟨act, .dropPublic (SessionDrop.token t)⟩ : Label sessionABI p)] ∧
+      PublicWellBracketed [(⟨act, .dropPublic (SessionDrop.token t)⟩ : Label sessionABI p)] := by
+  sorry
+
+/-- Regression witness: on lane `a₀`, returning calls issue inputs `i` and `j` and token `t` (a checkpoint on `i`);
+then `commitCp i t` enters on `a₁`. That log is well behaved. A `rollbackCp j t` entering on another lane while the
+commit is open is rejected by the caller discipline, because the token would be borrowed shared and moved at once;
+the extended log was accepted by the input discipline alone.
+
+Route: the well-behaved prefix: every entry's handles are made live by an earlier return (`Live` with the issuing
+`leaveABI`), and the open calls are on other lanes or closed. The rejection applies `Borrowing`'s entry clause at the
+last label against the open `commitCp`: `(token t, .moved)` against `(token t, .shared)`, and `Use.moved ≠ .shared`.
+The old pair unfolds over the labels, using `i ≠ j`, the distinct lanes of the two open calls and the distinct
+tickets. -/
+theorem open_token_conflict {p : Nat} (a₀ a₁ a₂ : Activation p) (th : NonZeroUsize) {i j : InputId} (t : TokenId)
+    (outᵢ : SessionWriteback (Call.newInput th) () i) (outⱼ : SessionWriteback (Call.newInput th) () j)
+    (args₀ : SessionArgs (Call.checkpoint i))
+    (out₀ : SessionWriteback (Call.checkpoint i) args₀ (core.result.Result.Ok t))
+    (args₁ : SessionArgs (Call.commitCp i t)) (args₂ : SessionArgs (Call.rollbackCp j t))
+    (hij : i ≠ j) (hlane : a₁.lane ≠ a₂.lane) (h₀₁ : a₀.ticket ≠ a₁.ticket) (h₀₂ : a₀.ticket ≠ a₂.ticket)
+    (h₁₂ : a₁.ticket ≠ a₂.ticket) :
+    let pre : List (Label sessionABI p) :=
+      [⟨a₀, .enterABI (Call.newInput th) ()⟩, ⟨a₀, .leaveABI (Call.newInput th) () i outᵢ⟩,
+       ⟨a₀, .enterABI (Call.newInput th) ()⟩, ⟨a₀, .leaveABI (Call.newInput th) () j outⱼ⟩,
+       ⟨a₀, .enterABI (Call.checkpoint i) args₀⟩,
+       ⟨a₀, .leaveABI (Call.checkpoint i) args₀ (core.result.Result.Ok t) out₀⟩,
+       ⟨a₁, .enterABI (Call.commitCp i t) args₁⟩]
+    let log := pre ++ [⟨a₂, .enterABI (Call.rollbackCp j t) args₂⟩]
+    Leap.Statement.WellBehavedCaller sessionDiscipline pre ∧
+      ¬ Leap.Statement.WellBehavedCaller sessionDiscipline log ∧ DisjointLivePublic log ∧ PublicWellBracketed log := by
+  sorry
+
+/-- Positive control for `open_token_conflict`: with a second checkpoint on `j` issuing a token `t' ≠ t`, the
+`rollbackCp j t'` entering on another lane while `commitCp i t` is open is well behaved.
+
+Route: as the prefix of `open_token_conflict`; at the last entry, the open `commitCp` uses `(input i, .exclusive)` and
+`(token t, .shared)`, neither of which is a handle of `rollbackCp j t'` (`i ≠ j`, `t ≠ t'`). -/
+theorem distinct_token_rollback {p : Nat} (a₀ a₁ a₂ : Activation p) (th : NonZeroUsize) {i j : InputId}
+    {t t' : TokenId} (outᵢ : SessionWriteback (Call.newInput th) () i)
+    (outⱼ : SessionWriteback (Call.newInput th) () j)
+    (args₀ : SessionArgs (Call.checkpoint i))
+    (out₀ : SessionWriteback (Call.checkpoint i) args₀ (core.result.Result.Ok t))
+    (args₀' : SessionArgs (Call.checkpoint j))
+    (out₀' : SessionWriteback (Call.checkpoint j) args₀' (core.result.Result.Ok t'))
+    (args₁ : SessionArgs (Call.commitCp i t)) (args₂ : SessionArgs (Call.rollbackCp j t'))
+    (hij : i ≠ j) (htt : t ≠ t') (hlane : a₁.lane ≠ a₂.lane) (h₀₁ : a₀.ticket ≠ a₁.ticket)
+    (h₀₂ : a₀.ticket ≠ a₂.ticket) (h₁₂ : a₁.ticket ≠ a₂.ticket) :
+    Leap.Statement.WellBehavedCaller sessionDiscipline
+      ([⟨a₀, .enterABI (Call.newInput th) ()⟩, ⟨a₀, .leaveABI (Call.newInput th) () i outᵢ⟩,
+        ⟨a₀, .enterABI (Call.newInput th) ()⟩, ⟨a₀, .leaveABI (Call.newInput th) () j outⱼ⟩,
+        ⟨a₀, .enterABI (Call.checkpoint i) args₀⟩,
+        ⟨a₀, .leaveABI (Call.checkpoint i) args₀ (core.result.Result.Ok t) out₀⟩,
+        ⟨a₀, .enterABI (Call.checkpoint j) args₀'⟩,
+        ⟨a₀, .leaveABI (Call.checkpoint j) args₀' (core.result.Result.Ok t') out₀'⟩,
+        ⟨a₁, .enterABI (Call.commitCp i t) args₁⟩, ⟨a₂, .enterABI (Call.rollbackCp j t') args₂⟩] :
+        List (Label sessionABI p)) := by
+  sorry
+
 /-- Returned `(call, ret)` pairs extracted from `log` in chronological `leaveABI` order. -/
 def projectLeaveReturns {p : Nat} (log : List (Label sessionABI p)) :
     List ((c : Call) × CallReturn c) :=
