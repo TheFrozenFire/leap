@@ -411,7 +411,7 @@ theorem rep_phys_strName {s s' : parse.Input} {rows : U32 → Option env.Decl}
       compactNone := hcomp
       unleased := hul
       depsTail := hp.depsTail }
-  refine ⟨hpf, ⟨TermsPrefix.refl _, hpreN, TermArenasExtend.refl _, ArenaExtends.refl _, hxN, hxK⟩, hlt,
+  refine ⟨hpf, ⟨Layered.Check.TermsPrefix.refl _, hpreN, TermArenasExtend.refl _, ArenaExtends.refl _, hxN, hxK⟩, hlt,
     .str hcell hstr (nameKeyDenotes_mono hxK hpfx), fun hr => ⟨hpf, ?_, ?_⟩⟩
   · intro n d hd hpart
     rw [hdecl] at hd
@@ -461,7 +461,7 @@ theorem rep_phys_numName {s s' : parse.Input} {rows : U32 → Option env.Decl}
       compactNone := hcomp
       unleased := hul
       depsTail := hp.depsTail }
-  refine ⟨hpf, ⟨TermsPrefix.refl _, hpreN, TermArenasExtend.refl _, ArenaExtends.refl _, hxN, hxK⟩, hlt,
+  refine ⟨hpf, ⟨Layered.Check.TermsPrefix.refl _, hpreN, TermArenasExtend.refl _, ArenaExtends.refl _, hxN, hxK⟩, hlt,
     .num hcell (nameKeyDenotes_mono hxK hpfx), fun hr => ⟨hpf, ?_, ?_⟩⟩
   · intro n d hd hpart
     rw [hdecl] at hd
