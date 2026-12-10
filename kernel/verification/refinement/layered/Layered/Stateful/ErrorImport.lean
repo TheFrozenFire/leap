@@ -310,7 +310,18 @@ theorem importer_ready_const_ok {names : verified_arena.Arena (alloc.sync.Arc St
       let (_, hm) ← importerInsert i2.exprs e out
       Result.ok (Sum.inr ({ i2 with target := t1, exprs := hm }, ret1))) = .ok r) :
     ImporterReadyOK names src t₀ r := by
-  sorry
+  obtain ⟨s4, -, h⟩ := bind_eq_ok h
+  dsimp only at h
+  obtain ⟨s5, -, h⟩ := bind_eq_ok h
+  obtain ⟨iter0, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨i2', us1'⟩, hloop, h⟩ := bind_eq_ok h
+  dsimp only at h
+  obtain ⟨⟨wout, wt⟩, hconst, h⟩ := bind_eq_ok h
+  unfold importerInsert at h
+  obtain ⟨⟨_, whm⟩, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact importer_write_constant_ok (importer_expr_loop0_loop0_ok hsn _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hloop hi) hn hconst whm
+
 
 /-- The `App` arm: two memo reads, the importer unchanged. Route: peel the reads (`bind_eq_ok`),
 `hi`, `trivial`. -/
