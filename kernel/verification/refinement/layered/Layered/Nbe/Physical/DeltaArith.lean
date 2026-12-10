@@ -1095,6 +1095,9 @@ private theorem native_finish_bool {W G0 G2 Δ} {en en2 en' : nbe.Engine}
         (Evidence.mono_locals hp23.ghost.locals hEv1 Δ' hL hO)
         (hFalse rfl val1 _ hRes ⟨cB, hFitsB, rfl⟩)
 
+/-- The native arithmetic component's contract. Reopened by the re-pin that changed
+`native_arithmetic`'s open-read guard (old proof: `71a999b8cb:kernel/verification/refinement/layered/Layered/Nbe/Physical/DeltaArith.lean`);
+repair it from that body once the guard settles at the kpf2c re-pin. -/
 theorem native_arithmetic_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     NativeArithmeticSpec W (Proof.Core.native_arithmetic (Proof.Core.body fs)) := by
