@@ -1671,7 +1671,7 @@ fn prune_region_packs(dir: &std::path::Path, keep_stem: &str, max_packs: usize) 
 }
 
 /// Compute the region-pack key and write `<cache_dir>/region-packs/<stem>.{pack,idx}` if missing.
-fn write_startup_pack_if_missing(raw: Vec<([u8; 32], std::path::PathBuf, usize, usize)>) -> Option<([u8; 32], std::path::PathBuf, std::path::PathBuf)> {
+fn write_startup_pack_if_missing(raw: Vec<([u8; 32], std::path::PathBuf, usize, usize)>, max_threads: usize) -> Option<([u8; 32], std::path::PathBuf, std::path::PathBuf)> {
     use std::io::Write;
     use std::os::unix::fs::FileExt;
     let mut raw = raw;
@@ -1708,7 +1708,7 @@ fn write_startup_pack_if_missing(raw: Vec<([u8; 32], std::path::PathBuf, usize, 
     let zeros = [0u8; 4096];
     const CHUNK: usize = 256;
     for chunk in planned.chunks(CHUNK) {
-        let prepared = crate::build::par::map(chunk, |(hash, path, off, len, pack_off)| {
+        let prepared = crate::build::par::map_with_threads(chunk, max_threads, |(hash, path, off, len, pack_off)| {
             let file = std::fs::File::open(path).ok()?;
             let mut buf = vec![0u8; *len];
             file.read_exact_at(&mut buf, *off as u64).ok()?;
@@ -1775,7 +1775,7 @@ pub fn prewarm_startup_pack_from_set(set: &crate::build::deps::DependencySet) {
         }
     }
     if raw.is_empty() { return; }
-    let _ = write_startup_pack_if_missing(raw);
+    let _ = write_startup_pack_if_missing(raw, 4);
 }
 
 fn prepare_startup_pack(roots: &[String]) -> bool {
@@ -1787,24 +1787,17 @@ fn prepare_startup_pack(roots: &[String]) -> bool {
     let mut raw: Vec<([u8; 32], std::path::PathBuf, usize, usize)> = Vec::new();
     let mut seen_hashes = rustc_hash::FxHashSet::default();
     let mut mod_count = 0usize;
-    DEPENDENCY_IMAGES.with(|deps| {
-        let deps = deps.borrow();
-        let mut seen = rustc_hash::FxHashSet::default();
-        let mut stack: Vec<String> = roots.to_vec();
-        while let Some(name) = stack.pop() {
-            if !seen.insert(name.clone()) { continue; }
-            let d = deps.get(&name).or_else(|| toolchain.as_ref().and_then(|t| t.get(&name)));
-            let Some(d) = d else { continue };
-            mod_count += 1;
-            for imp in &d.header.direct {
-                if !seen.contains(&imp.module) { stack.push(imp.module.clone()); }
-            }
+    // When every root is in the complete toolchain set, pack the whole toolchain set so every project on this
+    // Lean version shares one pack and hits `prewarm_startup_pack_from_set` directly.
+    let use_full_toolchain = toolchain.as_ref().is_some_and(|t| {
+        complete && t.len() >= 32 && roots.iter().all(|r| t.contains_key(r))
+    });
+    if use_full_toolchain {
+        let t = toolchain.as_ref().expect("complete toolchain set");
+        mod_count = t.len();
+        for d in t.values() {
             for sec in [crate::artifact::Section::Entries, crate::artifact::Section::ColdEntries, crate::artifact::Section::Ir] {
-                if sec == crate::artifact::Section::ColdEntries && !d.directory.has_section(sec) { continue; }
-                if sec == crate::artifact::Section::Ir {
-                    let want_ir = complete || toolchain.as_ref().is_some_and(|t| t.contains_key(&name)) || !toolchain_module(&name);
-                    if !want_ir || !d.directory.has_section(sec) { continue; }
-                }
+                if !d.directory.has_section(sec) { continue; }
                 if let Ok((off, len, hash)) = d.directory.place(sec)
                     && len >= 96
                     && seen_hashes.insert(hash)
@@ -1813,7 +1806,35 @@ fn prepare_startup_pack(roots: &[String]) -> bool {
                 }
             }
         }
-    });
+    } else {
+        DEPENDENCY_IMAGES.with(|deps| {
+            let deps = deps.borrow();
+            let mut seen = rustc_hash::FxHashSet::default();
+            let mut stack: Vec<String> = roots.to_vec();
+            while let Some(name) = stack.pop() {
+                if !seen.insert(name.clone()) { continue; }
+                let d = deps.get(&name).or_else(|| toolchain.as_ref().and_then(|t| t.get(&name)));
+                let Some(d) = d else { continue };
+                mod_count += 1;
+                for imp in &d.header.direct {
+                    if !seen.contains(&imp.module) { stack.push(imp.module.clone()); }
+                }
+                for sec in [crate::artifact::Section::Entries, crate::artifact::Section::ColdEntries, crate::artifact::Section::Ir] {
+                    if sec == crate::artifact::Section::ColdEntries && !d.directory.has_section(sec) { continue; }
+                    if sec == crate::artifact::Section::Ir {
+                        let want_ir = complete || toolchain.as_ref().is_some_and(|t| t.contains_key(&name)) || !toolchain_module(&name);
+                        if !want_ir || !d.directory.has_section(sec) { continue; }
+                    }
+                    if let Ok((off, len, hash)) = d.directory.place(sec)
+                        && len >= 96
+                        && seen_hashes.insert(hash)
+                    {
+                        raw.push((hash, d.path.clone(), off, len));
+                    }
+                }
+            }
+        });
+    }
     if mod_count < 32 || raw.is_empty() { return false; }
     if STARTUP_PACK.with(|cell| cell.borrow().is_some()) {
         // Compute key only if needed to check match.
@@ -1829,7 +1850,7 @@ fn prepare_startup_pack(roots: &[String]) -> bool {
         let key = *h.finalize().as_bytes();
         return STARTUP_PACK.with(|cell| cell.borrow().as_ref().is_some_and(|p| p.key == key));
     }
-    let Some((key, pack_path, idx_path)) = write_startup_pack_if_missing(raw) else { return false; };
+    let Some((key, pack_path, idx_path)) = write_startup_pack_if_missing(raw, 16) else { return false; };
     let try_load = || -> Option<StartupPack> {
         let idx_bytes = std::fs::read(&idx_path).ok()?;
         let (stored_key, pack_len, entries): ([u8; 32], usize, Vec<([u8; 32], PackedSection)>) = bincode::deserialize(&idx_bytes).ok()?;
