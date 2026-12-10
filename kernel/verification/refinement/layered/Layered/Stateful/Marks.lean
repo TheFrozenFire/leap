@@ -1408,7 +1408,8 @@ identity above `ctr` pushes a `SavedMark` and restores `Rep` with `cp.owner` as 
 is `flush` followed by this step (`Flush.checkpoint_sim`).
 
 Route: `Rep`'s parts are `rep_phys_checkpoint`, `repRows_checkpoint`, `repMarks_checkpoint` and
-`rep_caches_checkpoint` (with `hrep`'s views idle); `RepJobs` holds with no jobs (`RepJobsModel.of_flushed`); the
+`rep_caches_checkpoint` (with `hrep`'s views idle); `RepJobs`: `RepJobsModel.all_checked_of_empty` on the incoming model
+with `hquiesc`, then `RepJobsModel.of_all_checked` on the output's empty jobs and unchanged entries; the
 `transaction_failed` and `failed` flags are unchanged; the two `ArenasExtend` come from `rep_phys_checkpoint`. -/
 theorem rep_checkpoint_ok {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {owner : Option U64} {cp : parse.transaction.Checkpoint} {tid : TokenId}
@@ -1426,8 +1427,9 @@ theorem rep_checkpoint_ok {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr
 `g.marks`, closes one journal frame on `env`, `names`, `levels`, `exprs`, and `views`, preserves
 `DepUndoAt` for all remaining outer marks, and restores `Rep`.
 
-Route: `Rep`'s parts are `rep_phys_commit`, `repRows_commit`, `repMarks_commit` and `rep_caches_commit`; `RepJobs`
-holds with no jobs; the flags are unchanged; `ArenasExtend` from `rep_phys_commit`. -/
+Route: `Rep`'s parts are `rep_phys_commit`, `repRows_commit`, `repMarks_commit` and `rep_caches_commit`; `RepJobs`:
+`RepJobsModel.all_checked_of_empty` on the incoming model with `hquiesc`, then `RepJobsModel.of_all_checked` on the
+output's empty jobs and unchanged entries; the flags are unchanged; `ArenasExtend` from `rep_phys_commit`. -/
 theorem rep_commit_checkpoint_ok {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr : Nat}
     {cut : Nat} {krest : List Nat}
