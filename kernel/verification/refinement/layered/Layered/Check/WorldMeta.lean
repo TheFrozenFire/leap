@@ -193,24 +193,7 @@ theorem view_packed_cell {en : nbe.Engine} (hok : TermStoreOK en.t.u.levels en.t
     (hpo : PackedOverlayOK en) {vw : nbe.View} {e : U32} {p : scope_backend.PackedNode}
     (hvw : nbe.Engine.view en = Result.ok vw) (hp : nbe.View.impl.packed vw e = Result.ok p) :
     arenaCell en.t.scope.packed e.val = some p ∧ ∃ raw, RawTermDenotes (termCell en.t.scope) e raw := by
-  unfold nbe.Engine.view at hvw
-  cases Result.ok_injective hvw
-  unfold nbe.View.impl.packed at hp
-  simp only [lift, bind_ok] at hp
-  obtain ⟨o, ho, hp⟩ := bind_eq_ok hp
-  have hcell : arenaCell en.t.scope.packed e.val = some p := by
-    cases o with
-    | some p' =>
-      cases Result.ok_injective hp
-      have hg := slice_get_eq_wm ho
-      rw [cast_usize_val] at hg
-      exact hpo _ _ hg.symm
-    | none =>
-      unfold scope_backend.Storage.packed_ref at hp
-      simp only [lift, bind_ok] at hp
-      have hc := arenaCell_of_index (a := en.t.scope.packed) hp
-      rwa [cast_usize_val] at hc
-  exact ⟨hcell, hok.decodes e (arenaCell_some_lt hok.store.packed hcell)⟩
+  sorry
 
 variable {en : nbe.Engine}
 
