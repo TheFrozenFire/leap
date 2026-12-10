@@ -256,6 +256,124 @@ theorem cache_has_of_empty {c : verified_cache.Cache} (he : c.data.contents.entr
   obtain ⟨k, _, hl⟩ := hc
   simp [KernelModel.FiniteMap.lookup, he] at hl
 
+/-- The default term storage is empty: no cells, no free tail, empty caches and values, and well-formed (empty)
+arenas. Route: unfold `scope_backend.Storage.Insts.CoreDefaultDefault.default` and peel the binds;
+`arena_default_wf_local` for the seven arenas, `cache_default_empty` for the four caches. -/
+theorem storage_default_empty {s : scope_backend.Storage}
+    (h : scope_backend.Storage.Insts.CoreDefaultDefault.default = Result.ok s) :
+    (∀ k, termCell s k = none) ∧ termLen s = 0 ∧ s.free_tail.val = [] ∧ s.values.val = [] ∧
+      s.free_names.data.contents.entries = [] ∧ s.subst_cache.data.contents.entries = [] ∧
+      s.abstract_cache.data.contents.entries = [] ∧ s.block_cache.data.contents.entries = [] ∧
+      arenaLen s.free_bounds = 0 ∧ s.base_len = 0#usize ∧ TermStoreWF s := by
+  unfold scope_backend.Storage.Insts.CoreDefaultDefault.default at h
+  obtain ⟨a, ha, h⟩ := bind_eq_ok h
+  obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
+  obtain ⟨a2, ha2, h⟩ := bind_eq_ok h
+  obtain ⟨a3, ha3, h⟩ := bind_eq_ok h
+  obtain ⟨a4, ha4, h⟩ := bind_eq_ok h
+  obtain ⟨a5, ha5, h⟩ := bind_eq_ok h
+  obtain ⟨a6, ha6, h⟩ := bind_eq_ok h
+  obtain ⟨th, -, h⟩ := bind_eq_ok h
+  obtain ⟨c, hc, h⟩ := bind_eq_ok h
+  obtain ⟨c1, hc1, h⟩ := bind_eq_ok h
+  obtain ⟨c2, hc2, h⟩ := bind_eq_ok h
+  obtain ⟨c3, hc3, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  obtain ⟨hwa, hla, hca⟩ := arena_default_wf_local ha
+  obtain ⟨hw1, hl1, hc1'⟩ := arena_default_wf_local ha1
+  obtain ⟨hw2, hl2, hc2'⟩ := arena_default_wf_local ha2
+  obtain ⟨hw3, hl3, hc3'⟩ := arena_default_wf_local ha3
+  obtain ⟨hw4, hl4, hc4'⟩ := arena_default_wf_local ha4
+  obtain ⟨hw5, hl5, hc5'⟩ := arena_default_wf_local ha5
+  obtain ⟨hw6, hl6, hc6'⟩ := arena_default_wf_local ha6
+  refine ⟨fun k => termCell_none_of_ge hwa (by rw [termLen, hla]; exact Nat.zero_le _),
+    by rw [termLen, hla], rfl, rfl, cache_default_empty hc, cache_default_empty hc1,
+    cache_default_empty hc2, cache_default_empty hc3, hl6, rfl, ?_⟩
+  exact ⟨hwa, hw1, hw2, hw3, hw4, hw5, hw6,
+    by rw [hla]; exact Nat.zero_le _, by rw [hl1, hla], by rw [hl4, hla], by rw [hl5, hla],
+    by rw [hl2]; decide, by rw [hl3]; decide⟩
+
+/-- The default term storage satisfies `StoreOK` over any well-formed level arena. Route, field by field, from
+`storage_default_empty`'s facts:
+- `terms.levelsWF`: `hL`; `terms.store`: its `TermStoreWF`;
+- `terms.decodes`: vacuous, `e.val < termLen s = 0`;
+- `terms.cells`: no packed cell (`termLen s = arenaLen s.packed = 0`, cells past the length are absent by
+  `TermStoreWF`'s `packed.past`);
+- `terms.levelsIn`: vacuous, every `termCell s e` is `none`;
+- `terms.tailBase`: vacuous, `s.free_tail.val = []`;
+- `terms.freeBounds` (`FreeBoundsOK`): `sorted`, `inStore`, `belowTail` are vacuous because `free_bounds` has no cell
+  (`arenaLen s.free_bounds = 0` and `TermStoreWF`'s `free_bounds.past`); `tailEnd`, `tailSat` and the remaining tail
+  clauses are vacuous because `s.free_tail.val = []`;
+- `freeNames`: `sound` by `cache_has_of_empty`, `complete` vacuous (no cells); `abstracts`, `substs`, `blocks`:
+  `cache_has_of_empty` with the empty caches;
+- `values` (`ValuesOK`): vacuous, `s.values.val = []`. -/
+theorem storeOK_of_storage_default {L : verified_arena.Arena level_ast.Univ} {s : scope_backend.Storage}
+    (hL : ArenaWF L) (h : scope_backend.Storage.Insts.CoreDefaultDefault.default = Result.ok s) :
+    StoreOK L s := by
+  obtain ⟨hcell, hlen, hft, hval, he1, he2, he3, he4, hlfb, hbl, hwf⟩ := storage_default_empty h
+  have hlen0 : arenaLen s.packed = 0 := by simpa [termLen] using hlen
+  have hpacked : ∀ k, arenaCell s.packed k = none :=
+    fun k => hwf.packed.past k (by rw [hlen0]; exact Nat.zero_le _)
+  have hfree : ∀ k, arenaCell s.free_bounds k = none :=
+    fun k => hwf.free_bounds.past k (by rw [hlfb]; exact Nat.zero_le _)
+  have hftv : s.free_tail.val = [] := hft
+  refine ⟨⟨hL, hwf, ?_, ?_, ?_, ?_, ?_⟩, ⟨?_, ?_⟩, ?_, ?_, ?_, ?_⟩
+  · intro e he
+    rw [hlen] at he
+    exact absurd he (by omega)
+  · intro e p raw hp _
+    rw [hpacked e.val] at hp
+    cases hp
+  · intro e n hn
+    rw [hcell e] at hn
+    cases hn
+  · intro h
+    exact (h hftv).elim
+  · refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    · intro i j a b _ h1 _
+      rw [hfree i] at h1
+      cases h1
+    · intro i a h1
+      rw [hfree i] at h1
+      cases h1
+    · intro h
+      exact (h hftv).elim
+    · intro h
+      exact (h hftv).elim
+    · intro h
+      exact (h hftv).elim
+    · simp [hlen, hbl]
+    · intro h
+      exact (h hftv).elim
+  · intro v idx hh
+    exact (cache_has_of_empty he1 hh).elim
+  · intro e v hh
+    rw [hcell e.val] at hh
+    cases hh
+  · intro e t d r hh
+    exact (cache_has_of_empty he3 hh).elim
+  · intro e v d r hh
+    exact (cache_has_of_empty he2 hh).elim
+  · intro e d r hh
+    exact (cache_has_of_empty he4 hh).elim
+  · intro h hh
+    rw [hval] at hh
+    cases hh
+
+/-- Fresh terms instantiate nothing. Route: unfold `term.Terms.new` at `ht` and take it apart with `peel` (from
+`Layered.Check.Unwind`) before any `cases Result.ok_injective ht`, which would leave the components opaque. The hash map
+default is two binds (the map and its `FxBuildHasher` default): `peel` each. Then unfold `InstOK` with `vals := []`:
+`instance_levels` needs `v1.val = []` from the `Vec.new` step first (then `List.Forall₂.nil`); `CacheInst` holds over
+the empty `instantiated` map, read through `KernelModel.FiniteMap.lookup` in `simp`. -/
+theorem instOK_terms_new {t : term.Terms} (ht : term.Terms.new = Result.ok t) : InstOK t := by
+  sorry
+
+/-- Fresh terms: a well-formed empty store over the initial level arena. Route: unfold `term.Terms.new` at `ht` and
+`peel` it into `hu : term.Universes.Insts.CoreDefaultDefault.default = ok u` and
+`hs : scope_backend.Storage.Insts.CoreDefaultDefault.default = ok s` with `t.u = u`, `t.scope = s`. Then the conjuncts
+are, in order: `storeOK_of_storage_default (universes_default_wf hu).mem hs`; `universes_default_wf hu`
+(`Nbe/Physical/InitEngine`); `instOK_terms_new ht`; the `termCell` conjunct of `storage_default_empty hs`;
+`universes_default_cells hu` (`Check/InputNewWorld`). -/
 theorem terms_new_invariants {t : term.Terms}
     (ht : term.Terms.new = Result.ok t) :
     StoreOK t.u.levels t.scope ∧ LevelArenaWF t.u.levels ∧ InstOK t ∧

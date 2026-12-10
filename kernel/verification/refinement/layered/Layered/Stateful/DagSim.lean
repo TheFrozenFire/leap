@@ -3,7 +3,9 @@ import Layered.Stateful.DagHost
 import Layered.Stateful.Module
 import Layered.Stateful.ModuleImport
 import Layered.Stateful.StepSim
-import LeapRefinement.Statement.Theorem
+import LeapRefinement.Statement.Runs
+import LeapRefinement.Statement.Soundness
+import LeapRefinement.EndStatement.Statement
 import LeapRefinement.Statement.ConsistencyBridge
 import LeapRefinement.Host.Concurrent
 
@@ -1468,7 +1470,7 @@ theorem m6_depClosed_consistent {k : Model.KM} (hinv : Model.KM.Inv k)
 /-- Conclusion of the unconditional multi-process DAG soundness theorem over rank-based
 `DagWiring` (`stateful-layer-m6.md` §4.1). -/
 def KernelSoundDagConclusion (b : BuildIdentity) : Prop :=
-  NonVacuous b ∧
+  NonVacuous (Runs b) ∧
   ∀ (F : List TranscriptM6) (W : DagWiring F),
     (∀ (k : Nat) tr, F[k]? = some tr → RunsM6 b tr) →
     HasBlake3CollisionM6 F ∨

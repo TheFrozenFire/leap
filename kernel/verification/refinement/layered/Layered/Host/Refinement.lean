@@ -533,13 +533,16 @@ theorem checkpointAfterFlush_body_rep_sim {s s' : parse.Input} {k : Model.K} {g 
     (∀ err, r = .Err err → Rep s' k g ctr ∧ ArenasExtend s' s) := by
   sorry
 
-/-- The `commit_checkpoint` core simulation after `owns_checkpoint` and the `flush` core: on a poisoned or
-unowned input, refuses without mutating `s`; on an owned innermost mark `m`, flushes via the `flush` core
-and closes the journal frame under `CursorContractsOK`, restoring `Rep` at `krest`. -/
+/-- The `commit_checkpoint` core simulation after `owns_checkpoint` and the `flush` core: on an unowned input it
+refuses at `owns_checkpoint`, and on a poisoned one inside `flush` at `transaction_ready`, both without mutating `s`;
+otherwise, on an owned innermost mark `m`, flushes via the
+`flush` core and closes the journal frame under `CursorContractsOK`, restoring `Rep` at `krest`. With no view open the
+module-closing check reads only `views.current` and does not refuse. -/
 theorem commit_body_decompose {inp inp' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {cp : parse.transaction.Checkpoint}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     {q rest : Leap.Host.Cursor Leap.Host.Generated.signature}
+    (hview : inp.views.current = none)
     (hcore : (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.commit_checkpoint inp cp).run q = .ok ((r, inp'), rest)) :
     ((inp.transaction_failed = true ∨ inp.transaction ≠ some cp.owner) ∧
       (∃ err, r = .Err err) ∧ inp' = inp ∧ rest = q) ∨
@@ -581,9 +584,9 @@ theorem rollback_body_wrong_owner_sim {s s' : parse.Input} {k : Model.K} {g : Re
     s' = s := by
   sorry
 
-/-- Body-level query core decomposition: splits the `whnf_under`, `infer_under` or `is_def_eq_under` core into
-`transaction_ready`, the `flush` core on a prefix of `q`, and the `query_loop0_loop0` core (discharged by
-Seam B4 `queryLoop_body_sim`). -/
+/-- Body-level query core decomposition: the query first validates its name and term handles (`query.rs:54-66`) and
+refuses an invalid one with the input and cursor unchanged; otherwise it splits into `transaction_ready`, the `flush`
+core on a prefix of `q`, and the `query_loop0_loop0` core (discharged by Seam B4 `queryLoop_body_sim`). -/
 theorem query_body_decompose {inp inp' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {params : alloc.vec.Vec U32} {query : parse.query.Query} {n : Usize}
     {r : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic)}
@@ -592,6 +595,7 @@ theorem query_body_decompose {inp inp' : parse.Input} {k : Model.K} {g : RepGhos
     (hq : Leap.Host.Transfer.CursorContractsOK q)
     (hcore : (Leap.Host.Generated.Body.Kernel.parse.query.Input.query inp params query n).run q =
       .ok ((r, inp'), rest)) :
+    (∃ err, r = .Err err ∧ inp' = inp ∧ rest = q) ∨
     ∃ rFlush inp₁ q₁,
       (Leap.Host.Generated.Body.Kernel.parse.Input.flush inp).run q = .ok ((rFlush, inp₁), q₁) ∧
       match rFlush with
