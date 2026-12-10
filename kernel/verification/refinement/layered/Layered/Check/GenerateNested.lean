@@ -1,6 +1,7 @@
 import Layered.Check.NestedRestore
 import Layered.Check.RecordedStore
 import Layered.Check.HolderTransport
+import Layered.Check.QueryRetry
 
 /-!
 # Generating a Nested Inductive Block
@@ -378,8 +379,86 @@ def OccurrencesFrame : Prop :=
       checks'.generation = some inp.context.generation ∧
       GenerationCheckInput inp' checks' rows ∧ VerdictsFrom checks' checks inp.base_verdicts
 
+private theorem occurrencesLoopPost {rows : U32 → Option env.Decl} :
+    ∀ n inp checks context (ck : check.Checker) iter c packed extra declMeta env ctx
+      packed' extra' meta' env' ctx' out,
+      inductive.Nested.check_occurrences_loop n inp checks context ck iter c packed extra declMeta env ctx
+        packed' extra' meta' env' ctx' = Result.ok out →
+      ∀ endInput endChecker, out = (endInput, endChecker, .Ok ()) →
+        ∀ G Δ, Inv (engineWorld ck.en) G Δ ck.en → OuterOK rows ck.en →
+          endInput = inp ∧ ∃ G', QuotePost rows G Δ ck.en endChecker.en G' := by
+  partial_induct inductive.Nested.check_occurrences_loop
+  intro loop ih n inp checks context ck iter c packed extra declMeta env ctx packed' extra' meta' env' ctx'
+    out h endInput endChecker hout G Δ inv outer
+  subst hout
+  obtain ⟨⟨next, iter'⟩, -, h⟩ := bind_eq_ok h
+  cases next with
+  | none =>
+    obtain ⟨step, hstep, h⟩ := bind_eq_ok h
+    cases Result.ok_injective hstep
+    obtain ⟨rfl, rest⟩ := Prod.mk.inj (Result.ok_injective h)
+    obtain ⟨rfl, _⟩ := Prod.mk.inj rest
+    exact ⟨rfl, G, .refl inv outer⟩
+  | some p =>
+    obtain ⟨_, occurrence⟩ := p
+    obtain ⟨step, hstep, h⟩ := bind_eq_ok h
+    obtain ⟨⟨r, ck'⟩, hinfer, hstep⟩ := bind_eq_ok hstep
+    cases r with
+    | Err _ =>
+      cases Result.ok_injective hstep
+      cases (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2).2
+    | Ok _ =>
+      cases Result.ok_injective hstep
+      obtain ⟨G1, step, -, -⟩ := infer_frameIn (A := true) inv (outer.toIn true) hinfer
+      obtain ⟨inputEq, G2, tail⟩ := ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h _ _ rfl G1 Δ
+        step.inv step.outer.toOuter
+      exact ⟨inputEq, G2, step.toQuotePost.trans tail⟩
+
 theorem occurrencesFrame : OccurrencesFrame := by
-  sorry
+  intro rows nst inp out checks checks' h entry
+  unfold inductive.Nested.check_occurrences at h
+  obtain ⟨ctx, hctx, h⟩ := bind_eq_ok h
+  cases input_context_eq hctx
+  simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
+  obtain ⟨⟨store, rest⟩, hstage, h⟩ := bind_eq_ok h
+  obtain ⟨⟨t, taken⟩, htake, h⟩ := bind_eq_ok h
+  cases take_terms htake
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨ck, hck, h⟩ := bind_eq_ok h
+  obtain ⟨locals, -, h⟩ := bind_eq_ok h
+  obtain ⟨en, hlocal, h⟩ := bind_eq_ok h
+  obtain ⟨binders, -, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨loopInput, ck', checked⟩, hloop, h⟩ := bind_eq_ok h
+  simp only [check.Checker.into_parts, nbe.Engine.into_parts, bind_ok] at h
+  obtain ⟨rfl, tail⟩ := Prod.mk.inj (Result.ok_injective h)
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj tail
+  unfold nbe.Engine.initialize_locals at hlocal
+  obtain ⟨_, -, hlocal⟩ := bind_eq_ok hlocal
+  obtain ⟨_, -, hlocal⟩ := bind_eq_ok hlocal
+  cases Result.ok_injective hlocal
+  obtain ⟨G, hstore, generation, provenance⟩ := entry.stage hstage
+  have hkey := (stage_store_from hstage).1
+  have hknown := known_new_nonlive (ev := inp.env) entry.captured
+  have hckStore := checker_with_safety_store hck (by rw [hkey]; exact hknown)
+  have hckGeneration := checker_with_safety_generation hck
+  obtain ⟨G0, Δ, inv0, outer0, -, -, ht, henv, hcontext, hknown0, hempty, -, -, -, -⟩ :=
+    checker_with_safety_ok hck entry.storeOK entry.levelWF entry.instOK entry.envOK hknown
+      entry.resolutions.knownOK (worldOf_static _ _ _ _) (fun n hn => entry.natReserved ⟨n, hn⟩) hstore
+  have appendLocals : locals.val = ck.en.locals.val ++ locals.val := by rw [hempty]; rfl
+  obtain ⟨inv1, outer1, -⟩ := inv0.term_step (lv := locals) (lb := binders) nativeAuthorizedFrame outer0
+    appendLocals outer0.store outer0.levels outer0.inst (TermArenasExtend.refl _) (.refl _)
+  obtain ⟨rfl, G2, post⟩ := occurrencesLoopPost _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hloop
+    _ _ rfl G0 Δ inv1 outer1
+  have hxN : TermArenasExtend inp.t.scope ck'.en.t.scope := ht ▸ post.xN
+  have hxL : ArenaExtends inp.t.u.levels ck'.en.t.u.levels := ht ▸ post.xL
+  have native := post.native.trans hckStore.1
+  have key := post.verdictKnown.trans hckStore.2
+  exact ⟨rfl, fun _ _ _ => ⟨post.outer.store, post.outer.levels, post.outer.inst, hxN, hxL⟩,
+    (post.generation.trans hckGeneration).trans generation,
+    entry.afterChecker post.inv post.outer (post.env.trans henv) (post.context.trans hcontext)
+      (post.known.trans hknown0) hxN hxL native key provenance,
+    (VerdictsFrom.of_eq _ native key).trans provenance⟩
 
 /-- `inductive::check_all_restored` (`inductive.rs:2845-2860`) checks the restored recursors' types and
 rule right-hand sides on fresh checkers: of the input only the terms
@@ -392,8 +471,129 @@ def RestoredFrame : Prop :=
     inp' = { inp with t := inp'.t } ∧ TermsGrow inp.t inp'.t ∧
       GenerationCheckInput inp' checks' rows ∧ VerdictsFrom checks' checks inp.base_verdicts
 
+private theorem restoredTypesLoopPost {rows : U32 → Option env.Decl} :
+    ∀ (iter : core.slice.iter.Iter env.Rule) (ck : check.Checker)
+      (out : Sum check.Checker (core.result.Result Unit (error_ast.Error error.Diagnostic) × check.Checker)),
+      inductive.restored_types_loop iter ck = Result.ok out →
+      ∀ ck', (out = .inl ck' ∨ out = .inr (.Ok (), ck')) →
+        ∀ G Δ, Inv (engineWorld ck.en) G Δ ck.en → OuterOK rows ck.en →
+          ∃ G', QuotePost rows G Δ ck.en ck'.en G' := by
+  partial_induct inductive.restored_types_loop
+  intro loop ih iter ck out h ck' he G Δ inv outer
+  obtain ⟨⟨next, iter'⟩, -, h⟩ := bind_eq_ok h
+  cases next with
+  | none =>
+    cases Result.ok_injective h
+    rcases he with he | he
+    · cases Sum.inl.inj he
+      exact ⟨G, .refl inv outer⟩
+    · cases he
+  | some rule =>
+    obtain ⟨⟨r, ck1⟩, hinfer, h⟩ := bind_eq_ok h
+    cases r with
+    | Err _ =>
+      cases Result.ok_injective h
+      rcases he with he | he
+      · cases he
+      · cases (Prod.mk.inj (Sum.inr.inj he)).1
+    | Ok val =>
+      obtain ⟨G1, step, -, -⟩ := infer_frameIn (A := true) inv (outer.toIn true) hinfer
+      obtain ⟨G2, tail⟩ := ih iter' ck1 _ h ck' he G1 Δ step.inv step.outer.toOuter
+      exact ⟨G2, step.toQuotePost.trans tail⟩
+
+private theorem restoredTypesPost {rows : U32 → Option env.Decl} {ck ck' : check.Checker}
+    {d : env.Decl} {G : Ghost} {Δ : Ctx}
+    (h : inductive.restored_types ck d = Result.ok (.Ok (), ck'))
+    (inv : Inv (engineWorld ck.en) G Δ ck.en) (outer : OuterOK rows ck.en) :
+    ∃ G', QuotePost rows G Δ ck.en ck'.en G' := by
+  unfold inductive.restored_types at h
+  obtain ⟨⟨r, ck1⟩, hsort, h⟩ := bind_eq_ok h
+  cases r with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok level =>
+    obtain ⟨G1, step, -, -⟩ := infer_sort_post nativeAuthorizedFrame inv outer hsort
+    cases hk : d.kind <;> simp only [hk] at h
+    all_goals first
+      | (cases Result.ok_injective h; exact ⟨G1, step⟩)
+      | (obtain ⟨_, -, h⟩ := bind_eq_ok h
+         obtain ⟨ret, hloop, h⟩ := bind_eq_ok h
+         have target : ret = .inl ck' ∨ ret = .inr (.Ok (), ck') := by
+           cases ret
+           · obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+             exact .inl rfl
+           · exact .inr (congrArg Sum.inr (Result.ok_injective h))
+         obtain ⟨G2, tail⟩ := restoredTypesLoopPost _ _ _ hloop _ target G1 Δ step.inv step.outer
+         exact ⟨G2, step.trans tail⟩)
+
+private theorem checkRestoredFrame {rows : U32 → Option env.Decl} {inp out : parse.Input}
+    {checks checks' : nbe.Store} {d : env.Decl}
+    (h : inductive.check_restored inp checks d = Result.ok (.Ok (), out, checks'))
+    (entry : GenerationCheckInput inp checks rows) :
+    out = { inp with t := out.t } ∧ TermsGrow inp.t out.t ∧
+      GenerationCheckInput out checks' rows ∧ VerdictsFrom checks' checks inp.base_verdicts := by
+  unfold inductive.check_restored at h
+  obtain ⟨ctx, hctx, h⟩ := bind_eq_ok h
+  cases input_context_eq hctx
+  simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
+  obtain ⟨⟨store, rest⟩, hstage, h⟩ := bind_eq_ok h
+  obtain ⟨⟨t, _⟩, htake, h⟩ := bind_eq_ok h
+  cases take_terms htake
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨ck, hck, h⟩ := bind_eq_ok h
+  obtain ⟨⟨checked, ck'⟩, hchecked, h⟩ := bind_eq_ok h
+  simp only [check.Checker.into_parts, nbe.Engine.into_parts, bind_ok] at h
+  obtain ⟨rfl, hOut⟩ := Prod.mk.inj (Result.ok_injective h)
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj hOut
+  obtain ⟨G, hstore, -, provenance⟩ := entry.stage hstage
+  have hkey := (stage_store_from hstage).1
+  have hknown := known_new_nonlive (ev := inp.env) entry.captured
+  have hckStore := checker_with_safety_store hck (by rw [hkey]; exact hknown)
+  obtain ⟨G0, Δ, inv0, outer0, -, -, ht, henv, hcontext, hknown0, -, -, -, -, -⟩ :=
+    checker_with_safety_ok hck entry.storeOK entry.levelWF entry.instOK entry.envOK hknown
+      entry.resolutions.knownOK (worldOf_static _ _ _ _) (fun n hn => entry.natReserved ⟨n, hn⟩) hstore
+  obtain ⟨G1, post⟩ := restoredTypesPost hchecked inv0 outer0
+  have hxN : TermArenasExtend inp.t.scope ck'.en.t.scope := ht ▸ post.xN
+  have hxL : ArenaExtends inp.t.u.levels ck'.en.t.u.levels := ht ▸ post.xL
+  have native := post.native.trans hckStore.1
+  have key := post.verdictKnown.trans hckStore.2
+  exact ⟨rfl, fun _ _ _ => ⟨post.outer.store, post.outer.levels, post.outer.inst, hxN, hxL⟩,
+    entry.afterChecker post.inv post.outer (post.env.trans henv) (post.context.trans hcontext)
+      (post.known.trans hknown0) hxN hxL native key provenance,
+    (VerdictsFrom.of_eq _ native key).trans provenance⟩
+
+private theorem checkAllRestoredLoopFrame {rows : U32 → Option env.Decl} :
+    ∀ (iter : core.slice.iter.Iter env.Decl) (inp : parse.Input) (checks : nbe.Store) out,
+      inductive.check_all_restored_loop iter inp checks = Result.ok out →
+      ∀ inp' checks', out = (.Ok (), inp', checks') → GenerationCheckInput inp checks rows →
+        inp' = { inp with t := inp'.t } ∧ TermsGrow inp.t inp'.t ∧
+          GenerationCheckInput inp' checks' rows ∧ VerdictsFrom checks' checks inp.base_verdicts := by
+  partial_induct inductive.check_all_restored_loop
+  intro loop ih iter inp checks out h inp' checks' ho entry
+  subst ho
+  obtain ⟨⟨next, iter'⟩, -, h⟩ := bind_eq_ok h
+  cases next with
+  | none =>
+    obtain ⟨_, hOut⟩ := Prod.mk.inj (Result.ok_injective h)
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj hOut
+    exact ⟨rfl, TermsGrow.refl _, entry, VerdictsFrom.refl _ _⟩
+  | some d =>
+    obtain ⟨⟨r, inp1, checks1⟩, hc, h⟩ := bind_eq_ok h
+    cases r with
+    | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+    | Ok x =>
+      cases x
+      obtain ⟨eq1, grow1, entry1, verdicts1⟩ := checkRestoredFrame hc entry
+      obtain ⟨eq2, grow2, entry2, verdicts2⟩ := ih iter' inp1 checks1 _ h inp' checks' rfl entry1
+      have base : inp1.base_verdicts = inp.base_verdicts := by rw [eq1]
+      rw [base] at verdicts2
+      have eq : inp' = { inp with t := inp'.t } := eq2.trans (by rw [eq1])
+      exact ⟨eq, grow1.trans grow2, entry2, verdicts2.trans verdicts1⟩
+
 theorem restoredFrame : RestoredFrame := by
-  sorry
+  intro rows inp inp' checks checks' restored h entry
+  unfold inductive.check_all_restored at h
+  obtain ⟨iter, -, h⟩ := bind_eq_ok h
+  exact checkAllRestoredLoopFrame iter inp checks _ h inp' checks' rfl entry
 
 private theorem generation_rows_kept {ev ev' : env.Environment} {rows rows' : U32 → Option env.Decl}
     (hE : EnvRows ev rows) (hE' : EnvRows ev' rows') (hSub : ∀ n d, rows n = some d → rows' n = some d) :
