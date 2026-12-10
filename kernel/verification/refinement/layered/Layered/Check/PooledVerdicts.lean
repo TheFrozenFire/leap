@@ -119,9 +119,14 @@ private theorem query_loop0_entry {inp : parse.Input} {params : alloc.vec.Vec U3
       parse.query.Input.query_loop0 iter inp params q n = Result.ok (.Ok answer, out) →
     ∃ flushed ready known hm store, inp.flush = Result.ok (.Ok (), flushed) ∧
       (match q with
-       | .Whnf e | .Infer e => flushed.check_string_literals e = Result.ok (.Ok (), ready)
-       | .DefEq a b => ∃ mid, flushed.check_string_literals a = Result.ok (.Ok (), mid) ∧
-           mid.check_string_literals b = Result.ok (.Ok (), ready)) ∧
+       | .Whnf e | .Infer e =>
+           scope_backend.Storage.has_free_at flushed.t.scope e = Result.ok false ∧
+           flushed.check_string_literals e = Result.ok (.Ok (), ready)
+       | .DefEq a b =>
+           scope_backend.Storage.has_free_at flushed.t.scope a = Result.ok false ∧
+           scope_backend.Storage.has_free_at flushed.t.scope b = Result.ok false ∧
+           ∃ mid, flushed.check_string_literals a = Result.ok (.Ok (), mid) ∧
+             mid.check_string_literals b = Result.ok (.Ok (), ready)) ∧
       ready.live_known = Result.ok known ∧ ready.pooled_verdicts known = Result.ok hm ∧
       nbe.Store.with_verdicts known hm = Result.ok store ∧
       parse.query.Input.query_loop0_loop0 ready params q n store = Result.ok (.Ok answer, out) ∧
@@ -193,13 +198,19 @@ private theorem query_loop0_entry {inp : parse.Input} {params : alloc.vec.Vec U3
         cases q with
         | Whnf e | Infer e =>
           cases Result.ok_injective hs1
-          obtain ⟨st, -, hs2⟩ := bind_eq_ok hs2
-          obtain ⟨b, -, hs2⟩ := bind_eq_ok hs2
-          split at hs2
-          · obtain ⟨err, -, hs2⟩ := bind_eq_ok hs2
+          obtain ⟨st, hstD, hs2⟩ := bind_eq_ok hs2
+          unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hstD
+          cases Result.ok_injective hstD
+          obtain ⟨b, hb, hs2⟩ := bind_eq_ok hs2
+          cases b with
+          | true =>
+            simp only [↓reduceIte] at hs2
+            obtain ⟨err, -, hs2⟩ := bind_eq_ok hs2
             cases Result.ok_injective hs2
             cases Result.ok_injective run
-          · obtain ⟨⟨r1, ready⟩, hguard, hs2⟩ := bind_eq_ok hs2
+          | false =>
+            simp only [Bool.false_eq_true, ↓reduceIte] at hs2
+            obtain ⟨⟨r1, ready⟩, hguard, hs2⟩ := bind_eq_ok hs2
             cases r1 with
             | Err err => cases Result.ok_injective hs2; cases Result.ok_injective run
             | Ok u =>
@@ -208,24 +219,36 @@ private theorem query_loop0_entry {inp : parse.Input} {params : alloc.vec.Vec U3
               obtain ⟨known, hk, run⟩ := bind_eq_ok run
               obtain ⟨hm, hp, run⟩ := bind_eq_ok run
               obtain ⟨store, hst, run⟩ := bind_eq_ok run
-              exact ⟨flushed, ready, known, hm, store, hf, hguard, hk, hp, hst, run,
+              exact ⟨flushed, ready, known, hm, store, hf, ⟨hb, hguard⟩, hk, hp, hst, run,
                 fun base pool => (query_store_verdicts base pool hk hp hst).2.1⟩
         | DefEq a b =>
-          obtain ⟨st, -, hs1⟩ := bind_eq_ok hs1
-          obtain ⟨b1, -, hs1⟩ := bind_eq_ok hs1
-          split at hs1
-          · obtain ⟨err, -, hs1⟩ := bind_eq_ok hs1
+          obtain ⟨st, hstD, hs1⟩ := bind_eq_ok hs1
+          unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hstD
+          cases Result.ok_injective hstD
+          obtain ⟨b1, hb1, hs1⟩ := bind_eq_ok hs1
+          cases b1 with
+          | true =>
+            simp only [↓reduceIte] at hs1
+            obtain ⟨err, -, hs1⟩ := bind_eq_ok hs1
             cases Result.ok_injective hs1
             cases Result.ok_injective hs2
             cases Result.ok_injective run
-          · obtain ⟨st', -, hs1⟩ := bind_eq_ok hs1
-            obtain ⟨b2, -, hs1⟩ := bind_eq_ok hs1
-            split at hs1
-            · obtain ⟨err, -, hs1⟩ := bind_eq_ok hs1
+          | false =>
+            simp only [Bool.false_eq_true, ↓reduceIte] at hs1
+            obtain ⟨st', hstD', hs1⟩ := bind_eq_ok hs1
+            unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hstD'
+            cases Result.ok_injective hstD'
+            obtain ⟨b2, hb2, hs1⟩ := bind_eq_ok hs1
+            cases b2 with
+            | true =>
+              simp only [↓reduceIte] at hs1
+              obtain ⟨err, -, hs1⟩ := bind_eq_ok hs1
               cases Result.ok_injective hs1
               cases Result.ok_injective hs2
               cases Result.ok_injective run
-            · obtain ⟨⟨ra, mid⟩, ha, hs1⟩ := bind_eq_ok hs1
+            | false =>
+              simp only [Bool.false_eq_true, ↓reduceIte] at hs1
+              obtain ⟨⟨ra, mid⟩, ha, hs1⟩ := bind_eq_ok hs1
               cases ra with
               | Err err =>
                 cases Result.ok_injective hs1
@@ -246,7 +269,7 @@ private theorem query_loop0_entry {inp : parse.Input} {params : alloc.vec.Vec U3
                   obtain ⟨known, hk, run⟩ := bind_eq_ok run
                   obtain ⟨hm, hp, run⟩ := bind_eq_ok run
                   obtain ⟨store, hst, run⟩ := bind_eq_ok run
-                  exact ⟨flushed, ready, known, hm, store, hf, ⟨mid, ha, hb⟩, hk, hp, hst, run,
+                  exact ⟨flushed, ready, known, hm, store, hf, ⟨hb1, hb2, mid, ha, hb⟩, hk, hp, hst, run,
                     fun base pool => (query_store_verdicts base pool hk hp hst).2.1⟩
     · dsimp only at run
       cases (Prod.mk.inj (Result.ok_injective run)).1
@@ -257,9 +280,14 @@ theorem query_loop_entry_verdicts {inp out : parse.Input} {params q n answer}
     (run : parse.query.Input.query inp params q n = Result.ok (.Ok answer, out)) :
     ∃ flushed ready known hm store, inp.flush = Result.ok (.Ok (), flushed) ∧
       (match q with
-       | .Whnf e | .Infer e => flushed.check_string_literals e = Result.ok (.Ok (), ready)
-       | .DefEq a b => ∃ mid, flushed.check_string_literals a = Result.ok (.Ok (), mid) ∧
-           mid.check_string_literals b = Result.ok (.Ok (), ready)) ∧
+       | .Whnf e | .Infer e =>
+           scope_backend.Storage.has_free_at flushed.t.scope e = Result.ok false ∧
+           flushed.check_string_literals e = Result.ok (.Ok (), ready)
+       | .DefEq a b =>
+           scope_backend.Storage.has_free_at flushed.t.scope a = Result.ok false ∧
+           scope_backend.Storage.has_free_at flushed.t.scope b = Result.ok false ∧
+           ∃ mid, flushed.check_string_literals a = Result.ok (.Ok (), mid) ∧
+             mid.check_string_literals b = Result.ok (.Ok (), ready)) ∧
       ready.live_known = Result.ok known ∧ ready.pooled_verdicts known = Result.ok hm ∧
       nbe.Store.with_verdicts known hm = Result.ok store ∧
       parse.query.Input.query_loop0_loop0 ready params q n store = Result.ok (.Ok answer, out) ∧

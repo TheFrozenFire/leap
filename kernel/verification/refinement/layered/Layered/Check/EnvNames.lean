@@ -143,8 +143,8 @@ theorem name_frame {ev ev' : env.Environment} {s : Str} {n : U32}
     exact name_loop_frame s bytes ev 0#u32 0#usize 0#usize (n, ev') h
 
 theorem intern_name_grow {ev ev' : env.Environment} {key : env.NameKey} {n : U32} {buf buf' : String} {track : Bool}
-    (h : env.Environment.intern_name_in ev key buf track = Result.ok (n, ev', buf')) : NamesGrow ev ev' := by
-  sorry
+    (h : env.Environment.intern_name_in ev key buf track = Result.ok (n, ev', buf')) : NamesGrow ev ev' :=
+  (intern_name_frame h).grow
 
 theorem name_grow {ev ev' : env.Environment} {s : Str} {n : U32}
     (h : env.Environment.name ev s = Result.ok (n, ev')) : NamesGrow ev ev' :=

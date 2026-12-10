@@ -177,13 +177,79 @@ theorem needs_escape_false {part : Str} (h : env.needs_escape part = Result.ok f
         · obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hy
           exact needs_escape_loop_nodot _ _ _ _ hs rfl j hj (Nat.zero_le _)
 
+/-- The escape scan over bytes that are neither a dot nor a guillemet's lead byte finds nothing. -/
+private theorem needs_escape_loop_plain :
+    ∀ (b : Slice U8) (i : Usize) (f : U8) (out : _root_.Sum Unit Unit), env.needs_escape_loop b i f = Result.ok out →
+      (∀ x ∈ b.val, x.val ≠ 46 ∧ x.val ≠ 194) → out = .inr () := by
+  partial_induct env.needs_escape_loop
+  intro loop ih b i f out h hb
+  dsimp only at h
+  split at h
+  · obtain ⟨x, hx, h⟩ := bind_eq_ok h
+    have hxm : x ∈ b.val := List.mem_of_getElem? (slice_index_usize_eq hx)
+    obtain ⟨h46, h194⟩ := hb x hxm
+    have hx46 : x ≠ 46#u8 := fun he => h46 (by rw [he]; rfl)
+    have hx194 : x ≠ 194#u8 := fun he => h194 (by rw [he]; rfl)
+    simp only [hx, hx46, hx194, ↓reduceIte, bind_ok] at h
+    obtain ⟨sv, hsv, h⟩ := bind_eq_ok h
+    simp only [lift, bind_ok] at hsv
+    cases Result.ok_injective hsv
+    exact ih _ _ _ _ h hb
+  · cases Result.ok_injective h
+    rfl
+
+/-- A nonempty text of bytes other than a dot or a guillemet's lead byte, not starting with `#`, needs
+no escaping. -/
+private theorem needs_escape_plain {part : Str} {e : Bool} (h : env.needs_escape part = Result.ok e) (hne : part.val ≠ [])
+    (hh : ∀ x, part.val.head? = some x → x.val ≠ 35) (hb : ∀ x ∈ part.val, x.val ≠ 46 ∧ x.val ≠ 194) :
+    e = false := by
+  unfold env.needs_escape at h
+  obtain ⟨b0, hb0, h⟩ := bind_eq_ok h
+  simp only [core.str.Str.as_bytes] at hb0
+  cases Result.ok_injective hb0
+  obtain ⟨be, hbe, h⟩ := bind_eq_ok h
+  simp only [core.slice.Slice.is_empty] at hbe
+  cases Result.ok_injective hbe
+  split at h
+  · rename_i hemp
+    exact absurd (List.isEmpty_iff.mp (by simpa using hemp)) hne
+  · obtain ⟨x, hx, h⟩ := bind_eq_ok h
+    have hx0 : part.val.head? = some x := by
+      rw [List.head?_eq_getElem?]
+      exact slice_index_usize_eq hx
+    have hx35 : x ≠ 35#u8 := fun he => hh x hx0 (by rw [he]; rfl)
+    simp only [hx35, ↓reduceIte] at h
+    obtain ⟨s, hs, h⟩ := bind_eq_ok h
+    rw [needs_escape_loop_plain _ _ _ _ hs hb] at h
+    cases Result.ok_injective h
+    rfl
+
 /-! ### Display texts -/
+
+private theorem str_display_scan {names : verified_arena.Arena (alloc.sync.Arc Str)} {pre : U32}
+    {part d : alloc.sync.Arc Str} {buf buf' : String}
+    (h : env.format_str_display names pre part buf = Result.ok (d, buf')) :
+    ∃ b, env.needs_escape part = Result.ok b := by
+  unfold env.format_str_display at h
+  simp only [lift, bind_ok, alloc.sync.Arc.deref, alloc.string.String.clear, alloc.string.String.push] at h
+  by_cases root : pre = 0#u32
+  · simp only [root, ↓reduceIte] at h
+    peel h as ⟨b, hb⟩
+    exact ⟨b, hb⟩
+  · simp only [root, ↓reduceIte] at h
+    peel h as ⟨p, hp⟩
+    peel h as ⟨text, htext⟩
+    peel h as ⟨b, hb⟩
+    exact ⟨b, hb⟩
 
 /-- At the root prefix a component that needs no escape is its own display text. -/
 theorem str_display_root_plain {names : verified_arena.Arena (alloc.sync.Arc Str)} {part d : alloc.sync.Arc Str}
     {buf buf' : String} (hesc : env.needs_escape part = Result.ok false)
     (h : env.format_str_display names 0#u32 part buf = Result.ok (d, buf')) : d = part := by
-  sorry
+  unfold env.format_str_display at h
+  simp only [↓reduceIte, lift, alloc.sync.Arc.deref, hesc, bind_ok, Bool.false_eq_true,
+    alloc.sync.Arc.clone] at h
+  exact (Prod.mk.inj (Result.ok_injective h)).1.symm
 
 /-- Under a nonroot prefix the display text of a component that needs no escape is the prefix's text, a dot and
 the component. -/
@@ -192,13 +258,53 @@ theorem str_display_bytes {names : verified_arena.Arena (alloc.sync.Arc Str)} {p
     (hesc : env.needs_escape part = Result.ok false)
     (h : env.format_str_display names pre part buf = Result.ok (d, buf')) :
     ∃ p, arenaCell names pre.val = some p ∧ bv d = bv p ++ 46 :: bv part := by
-  sorry
+  unfold env.format_str_display at h
+  simp only [hpre, ↓reduceIte, lift, bind_ok, alloc.sync.Arc.deref, hesc,
+    Bool.false_eq_true, alloc.string.String.clear, alloc.string.String.push,
+    alloc.string.String.as_str, alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from] at h
+  peel h as ⟨p, hp⟩
+  have hc := arenaCell_of_index (α := alloc.sync.Arc Str) hp
+  rw [Layered.Terms.cast_usize_val] at hc
+  refine ⟨p, hc, ?_⟩
+  simp only [alloc.string.String.push_str, Aeneas.Std.bind_assoc, bind_ok] at h
+  peel h as ⟨left, hleft⟩
+  peel h as ⟨right, hright⟩
+  peel h as ⟨out, hout⟩
+  obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective h)
+  rw [bv_strOfString hout, sbv_append, sbv_push, sbv_append, sbv_empty,
+    ← bv_stringOfStr hleft, ← bv_stringOfStr hright, sbv_singleton_ascii (by decide : ('.' : Char).toNat < 128)]
+  simp
 
 /-- The display text of a component that needs an escape has a guillemet lead byte. -/
 theorem str_display_escaped {names : verified_arena.Arena (alloc.sync.Arc Str)} {pre : U32}
     {part d : alloc.sync.Arc Str} {buf buf' : String} (hesc : env.needs_escape part = Result.ok true)
     (h : env.format_str_display names pre part buf = Result.ok (d, buf')) : 194 ∈ bv d := by
-  sorry
+  have tail {base mid : String} (push : alloc.string.String.push_str (base.push (Char.ofNat 171)) part = Result.ok mid)
+      (bytes : StdModel.strOfString (mid.push (Char.ofNat 187)) = Result.ok d) : 194 ∈ bv d := by
+    unfold alloc.string.String.push_str at push
+    obtain ⟨suffix, _, push⟩ := bind_eq_ok push
+    cases Result.ok_injective push
+    rw [bv_strOfString bytes, sbv_push, sbv_append, sbv_push]
+    have guillemet : sbv "«" = [194, 171] := by
+      rw [sbv_eq_encode]
+      decide
+    simp [guillemet]
+  unfold env.format_str_display at h
+  simp only [lift, bind_ok, alloc.sync.Arc.deref, hesc, ↓reduceIte, alloc.string.String.clear, alloc.string.String.push,
+    alloc.string.String.as_str, alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from] at h
+  by_cases root : pre = 0#u32
+  · simp only [root, ↓reduceIte] at h
+    peel h as ⟨mid, hmid⟩
+    peel h as ⟨out, hout⟩
+    obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact tail hmid hout
+  · simp only [root, ↓reduceIte] at h
+    peel h as ⟨p, hp⟩
+    peel h as ⟨start, hstart⟩
+    peel h as ⟨mid, hmid⟩
+    peel h as ⟨out, hout⟩
+    obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact tail hmid hout
 
 theorem push_digit_prefix {text out : String} {d : Usize} (h : env.push_digit text d = Result.ok out) :
     ∃ D, out = text ++ D := by
@@ -225,6 +331,21 @@ theorem push_reversed_digits_loop_prefix :
     obtain ⟨D2, rfl⟩ := ih _ _ _ h
     exact ⟨D1 ++ D2, by simp [String.append_assoc]⟩
 
+private theorem push_decimal_prefix (text : String) :
+    ∀ n out, env.push_decimal text n = Result.ok out → ∃ D, out = text ++ D := by
+  partial_induct env.push_decimal
+  intro loop ih n out h
+  dsimp only at h
+  split at h
+  · peel h as ⟨q, hq⟩
+    peel h as ⟨base, hBase⟩
+    peel h as ⟨digit, hdigit⟩
+    obtain ⟨D₁, rfl⟩ := ih _ _ hBase
+    obtain ⟨D₂, rfl⟩ := push_digit_prefix h
+    exact ⟨D₁ ++ D₂, by simp [String.append_assoc]⟩
+  · peel h as ⟨digit, hdigit⟩
+    exact push_digit_prefix h
+
 /-- The big-number decimal writer appends to its text. -/
 theorem push_big_decimal_prefix {text out : String} {n : num_bigint.biguint.BigUint}
     (h : env.push_big_decimal text n = Result.ok out) : ∃ D, out = text ++ D := by
@@ -245,9 +366,7 @@ theorem push_big_decimal_prefix {text out : String} {n : num_bigint.biguint.BigU
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     obtain ⟨D2, rfl⟩ := push_reversed_digits_loop_prefix _ _ _ h
     exact ⟨D1 ++ D2, by simp [String.append_assoc]⟩
-  | some small =>
-    obtain ⟨D, rfl, -⟩ := push_decimal_digits _ _ _ h
-    exact ⟨D, rfl⟩
+  | some _ => exact push_decimal_prefix _ _ _ h
 
 /-- A numeral's display text is its prefix's text and a dot, or nothing at the root, followed by a number sign. -/
 theorem num_display_bytes {names : verified_arena.Arena (alloc.sync.Arc Str)} {pre : U32}
@@ -255,7 +374,37 @@ theorem num_display_bytes {names : verified_arena.Arena (alloc.sync.Arc Str)} {p
     (h : env.format_num_display names pre i buf = Result.ok (d, buf')) :
     ∃ D, (pre = 0#u32 → bv d = 35 :: D) ∧
       (pre ≠ 0#u32 → ∃ p, arenaCell names pre.val = some p ∧ bv d = bv p ++ 46 :: 35 :: D) := by
-  sorry
+  unfold env.format_num_display at h
+  simp only [alloc.string.String.clear, lift, bind_ok, alloc.sync.Arc.deref,
+    alloc.string.String.push, alloc.string.String.as_str,
+    alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from] at h
+  by_cases root : pre = 0#u32
+  · simp only [root, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at h
+    peel h as ⟨text, htext⟩
+    peel h as ⟨out, hout⟩
+    obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective h)
+    obtain ⟨suffix, rfl⟩ := push_big_decimal_prefix htext
+    refine ⟨sbv suffix, fun _ => ?_, fun contr => (contr root).elim⟩
+    rw [bv_strOfString hout, sbv_append, sbv_push, sbv_empty,
+      sbv_singleton_ascii (by decide : ('#' : Char).toNat < 128)]
+    rfl
+  · have nz : (pre != 0#u32) = true := by simpa using root
+    simp only [nz, ↓reduceIte] at h
+    peel h as ⟨p, hp⟩
+    have hc := arenaCell_of_index (α := alloc.sync.Arc Str) hp
+    rw [Layered.Terms.cast_usize_val] at hc
+    unfold alloc.string.String.push_str at h
+    simp only [Aeneas.Std.bind_assoc, bind_ok] at h
+    peel h as ⟨left, hleft⟩
+    peel h as ⟨text, htext⟩
+    peel h as ⟨out, hout⟩
+    obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective h)
+    obtain ⟨suffix, rfl⟩ := push_big_decimal_prefix htext
+    refine ⟨sbv suffix, fun eq => (root eq).elim, fun _ => ⟨p, hc, ?_⟩⟩
+    rw [bv_strOfString hout, sbv_append, sbv_push, sbv_push, sbv_append, sbv_empty,
+      ← bv_stringOfStr hleft, sbv_singleton_ascii (by decide : ('.' : Char).toNat < 128),
+      sbv_singleton_ascii (by decide : ('#' : Char).toNat < 128)]
+    simp
 
 /-! ### Plain names and their display bytes -/
 
@@ -490,13 +639,114 @@ theorem denotes_inj {ev : env.Environment} (hnt : NameTablesOK ev) {m n : U32} {
 theorem denotes_display {ev : env.Environment} (hnt : NameTablesOK ev) {n : U32} {sp : Lean.Name}
     (hd : NameKeyDenotes (arenaCell ev.name_keys) n sp) (hp : PlainName sp) (hne : sp ≠ .anonymous) :
     ∃ q, arenaCell ev.names n.val = some q ∧ bv q = joinBytes sp := by
-  sorry
+  induction hd with
+  | root _ => exact absurd rfl hne
+  | @str n p s str m hk hu hpd ih =>
+    obtain ⟨hpm, hc⟩ := hp
+    have hn0 : 0 < n.val := by
+      rcases Nat.eq_zero_or_pos n.val with h0 | h0
+      · rw [h0, hnt.2.2.2.1] at hk; cases hk
+      · exact h0
+    obtain ⟨d, hkd, hcell⟩ := hnt.2.2.2.2.2.2.2.2 n.val _ hn0 hk
+    refine ⟨d, hcell, ?_⟩
+    have hsb : bv s = cb str := (strToUTF8_bytes hu).trans (cb_eq_sbv hc)
+    simp only [keyDisplay] at hkd
+    obtain ⟨⟨d', buf⟩, hd', hkd⟩ := bind_eq_ok hkd
+    cases Option.some.inj (Result.ok_injective hkd)
+    obtain ⟨e, he⟩ := str_display_scan hd'
+    have hef : e = false := by
+      refine needs_escape_plain he (fun h0 => cb_ne_nil hc (by rw [← hsb, bv, h0]; rfl)) (fun x hx => ?_)
+        (fun x hx => ?_)
+      · have hx' : x.val ∈ (bv s).head? := by simp [bv, hx]
+        rw [hsb] at hx'
+        exact fun h35 => cb_ne_hash hc (List.mem_of_head? (by rw [← h35]; simpa using hx'))
+      · have hxm : x.val ∈ cb str := hsb ▸ List.mem_map_of_mem hx
+        exact ⟨fun h46 => cb_ne_dot hc (h46 ▸ hxm), fun h194 => by have := cb_lt hc _ hxm; omega⟩
+    subst hef
+    by_cases hp0 : p = 0#u32
+    · subst hp0
+      have hm := denotes_zero hnt hpd
+      subst hm
+      rw [str_display_root_plain he hd', joinBytes_str_anon]
+      exact hsb
+    · have hma : m ≠ .anonymous := fun hm => by
+        subst hm
+        exact hp0 (UScalar.eq_of_val_eq (by simpa using denotes_anonymous hnt hpd))
+      obtain ⟨pp, hpp, hb⟩ := str_display_bytes hnt.1 hp0 he hd'
+      obtain ⟨q', hq', hbq'⟩ := ih hpm hma
+      rw [hpp] at hq'
+      cases Option.some.inj hq'
+      rw [hb, hbq', hsb, joinBytes_str hma]
+  | num _ _ _ => exact hp.elim
 
 /-- A slot whose text is a plain name's display denotes that name. -/
 theorem display_denotes {ev : env.Environment} (hnt : NameTablesOK ev) :
     ∀ {sp : Lean.Name}, PlainName sp → sp ≠ .anonymous → ∀ {m : U32} {q : alloc.sync.Arc Str},
-      arenaCell ev.names m.val = some q → bv q = joinBytes sp → NameKeyDenotes (arenaCell ev.name_keys) m sp := by
-  sorry
+      arenaCell ev.names m.val = some q → bv q = joinBytes sp → NameKeyDenotes (arenaCell ev.name_keys) m sp
+  | .anonymous, _, hne, _, _, _, _ => absurd rfl hne
+  | .num _ _, h, _, _, _, _, _ => h.elim
+  | .str p c, ⟨hpp, hc⟩, _, m, q, hq, hb => by
+    have hjne : joinBytes (.str p c) ≠ [] := by
+      by_cases hpa : p = .anonymous
+      · subst hpa; exact cb_ne_nil hc
+      · rw [joinBytes_str hpa]; simp
+    have hlt : m.val < arenaLen ev.name_keys := hnt.2.2.1 ▸ hnt.1.some_lt hq
+    obtain ⟨k, hk⟩ := arenaCell_of_lt hnt.2.1 hlt
+    rcases Nat.eq_zero_or_pos m.val with hm0 | hm0
+    · rw [hm0, hnt.2.2.2.2.1] at hq
+      cases Option.some.inj hq
+      have h0 : bv (toStr "") = [] := by
+        rw [bv, toStr_ascii (lit_fits _ (by decide)) (by simp)]
+        simp
+      exact absurd (hb.symm.trans h0) hjne
+    obtain ⟨d, hkd, hcell⟩ := hnt.2.2.2.2.2.2.2.2 m.val k hm0 hk
+    rw [hq] at hcell
+    cases Option.some.inj hcell
+    have hlt128 := joinBytes_lt (sp := .str p c) ⟨hpp, hc⟩
+    obtain ⟨hh1, hh2⟩ := joinBytes_hash (sp := .str p c) ⟨hpp, hc⟩ (by simp)
+    cases k with
+    | Root => exact absurd (root_slot hnt hk) (by omega)
+    | Num p' i1 =>
+      simp only [keyDisplay] at hkd
+      obtain ⟨⟨d', buf⟩, hd', hkd⟩ := bind_eq_ok hkd
+      cases Option.some.inj (Result.ok_injective hkd)
+      obtain ⟨D, atRoot, aboveRoot⟩ := num_display_bytes hnt.1 hd'
+      by_cases hp0 : p' = 0#u32
+      · exact absurd (show (joinBytes (.str p c)).head? = some 35 by rw [← hb, atRoot hp0]; rfl) hh1
+      · obtain ⟨pp, _, hbd⟩ := aboveRoot hp0
+        exact absurd (show (35 :: D).head? = some 35 from rfl) (hh2 _ _ (hb.symm.trans hbd))
+    | Str p' s =>
+      simp only [keyDisplay] at hkd
+      obtain ⟨⟨d', buf⟩, hd', hkd⟩ := bind_eq_ok hkd
+      cases Option.some.inj (Result.ok_injective hkd)
+      obtain ⟨e, he⟩ := str_display_scan hd'
+      cases e with
+      | true =>
+        have := hlt128 194 (hb ▸ str_display_escaped he hd')
+        omega
+      | false =>
+        obtain ⟨_, _, hdot⟩ := needs_escape_false he
+        have hsdot : 46 ∉ bv s := fun h46 => by
+          obtain ⟨x, hx, hxv⟩ := List.mem_map.mp h46
+          exact hdot x hx hxv
+        by_cases hpa : p = .anonymous
+        · subst hpa
+          rw [joinBytes_str_anon] at hb
+          by_cases hp0 : p' = 0#u32
+          · subst hp0
+            rw [str_display_root_plain he hd'] at hb
+            refine .str hk (strToUTF8_of_bytes (hb.trans (cb_eq_sbv hc).symm)) (.root hnt.2.2.2.1)
+          · obtain ⟨pp, _, hbd⟩ := str_display_bytes hnt.1 hp0 he hd'
+            exact absurd (hb ▸ hbd ▸ List.mem_append_right _ List.mem_cons_self) (cb_ne_dot hc)
+        · rw [joinBytes_str hpa] at hb
+          by_cases hp0 : p' = 0#u32
+          · subst hp0
+            rw [str_display_root_plain he hd'] at hb
+            exact absurd (hb ▸ List.mem_append_right _ List.mem_cons_self) hsdot
+          · obtain ⟨pp, hpp', hbd⟩ := str_display_bytes hnt.1 hp0 he hd'
+            obtain ⟨hX, hA⟩ := split_last_dot _ _ _ _ hsdot (cb_ne_dot hc) (hbd.symm.trans hb)
+            exact .str hk (strToUTF8_of_bytes (hA.trans (cb_eq_sbv hc).symm))
+              (display_denotes hnt hpp hpa hpp' hX)
 
 /-- A fixed spelling's slot is the slot its text maps to. -/
 theorem spelling_of_mapped {ev : env.Environment} (hnt : NameTablesOK ev) {sp : Lean.Name}
@@ -508,5 +758,6 @@ theorem spelling_of_mapped {ev : env.Environment} (hnt : NameTablesOK ev) {sp : 
   rw [hq] at hq'
   cases Option.some.inj hq'
   exact denotes_inj hnt (display_denotes hnt hpl hne (hnt.2.2.2.2.2.1 q m hm) hb) hd
+
 
 end Layered.Session

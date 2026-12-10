@@ -151,4 +151,80 @@ theorem const_universe_args_spec {s : scope_backend.Storage} {p : scope_backend.
     rw [hres, smallvec_with_capacity_val hout]
     simp
 
+private theorem level_args_loop_of_ok {s : scope_backend.Storage} {off len : Usize}
+    (hw : ArenaWF s.level_args) (bounded : arenaLen s.level_args < 2 ^ 31) :
+    ∀ (k : Nat) (i : Usize) (out res : smallvec.SmallVec (Array U32 4#usize) U32),
+      len.val - i.val = k → i.val ≤ len.val → off.val + 1 + i.val ≤ 2 ^ 31 →
+      scope_backend.Storage.level_args_at_loop s off len out i = .ok res →
+      ∃ tail, res.data.val = out.data.val ++ tail ∧
+        (List.range' i.val k).mapM (fun j => arenaCell s.level_args (off.val + 1 + j)) = some tail
+  | 0, i, out, res, rem, inRange, _, run => by
+    unfold scope_backend.Storage.level_args_at_loop at run
+    have done : ¬ i < len := fun h => by have : i.val < len.val := h; omega
+    rw [ite_eq_right done] at run
+    cases Result.ok_injective run
+    exact ⟨List.nil, by simp, by simp⟩
+  | k + 1, i, out, res, rem, inRange, address, run => by
+    unfold scope_backend.Storage.level_args_at_loop at run
+    have more : i < len := by show i.val < len.val; omega
+    simp only [more, ite_true, lift, bind_ok] at run
+    obtain ⟨x, read, run⟩ := bind_eq_ok run
+    obtain ⟨out1, push, run⟩ := bind_eq_ok run
+    have maxFits := u32_max_le_usize_max
+    have u32Max : U32.max = 4294967295 := by simp [U32.max, U32.numBits]
+    have one : (1#usize).val = 1 := rfl
+    have start : (Usize.wrapping_add off 1#usize).val = off.val + 1 :=
+      Leap.Refinement.Models.usize_wrapping_add_val _ _ (by omega)
+    have index : (Usize.wrapping_add (Usize.wrapping_add off 1#usize) i).val = off.val + 1 + i.val := by
+      rw [Leap.Refinement.Models.usize_wrapping_add_val _ _ (by rw [start]; omega), start]
+    have cell : arenaCell s.level_args (off.val + 1 + i.val) = some x :=
+      index ▸ arenaCell_of_index (α := U32) read
+    have hit := hw.some_lt cell
+    have next : (Usize.wrapping_add i 1#usize).val = i.val + 1 :=
+      Leap.Refinement.Models.usize_wrapping_add_val _ _ (by omega)
+    obtain ⟨tail, dataEq, cells⟩ := level_args_loop_of_ok hw bounded k _ out1 res
+      (by rw [next]; omega) (by rw [next]; omega) (by rw [next]; omega) run
+    refine ⟨x :: tail, by rw [dataEq, smallvec_push_val push]; simp, ?_⟩
+    rw [next] at cells
+    simp only [List.range'_succ, List.mapM_cons, cell, cells]
+    rfl
+
+/-- A successful constant-argument read decodes the pooled, inline, or empty arguments. -/
+theorem const_universe_args_of_ok {s : scope_backend.Storage} {p : scope_backend.PackedNode}
+    {sv : smallvec.SmallVec (Array U32 4#usize) U32}
+    (hw : ArenaWF s.level_args) (bounded : arenaLen s.level_args < 2 ^ 31)
+    (run : scope_backend.Storage.const_universe_args_from_packed s p = Result.ok sv) :
+    constLevels s p = some sv.data.val := by
+  unfold scope_backend.Storage.const_universe_args_from_packed at run
+  obtain ⟨format, decoded, run⟩ := bind_eq_ok run
+  cases format with
+  | Empty =>
+    have zero := dcl_empty decoded
+    unfold smallvec.SmallVec.new at run
+    cases Result.ok_injective run
+    simp [constLevels, zero]
+  | Single l =>
+    obtain ⟨nonzero, wide, lEq⟩ := dcl_single decoded
+    obtain ⟨out, empty, run⟩ := bind_eq_ok run
+    unfold smallvec.SmallVec.new at empty
+    cases Result.ok_injective empty
+    rw [smallvec_push_val run]
+    simp [constLevels, nonzero, wide, lEq]
+  | Pooled off =>
+    obtain ⟨nonzero, narrow, offEq⟩ := dcl_pooled decoded
+    unfold scope_backend.Storage.level_args_at at run
+    obtain ⟨len, lengthRead, run⟩ := bind_eq_ok run
+    simp only [lift, bind_ok] at run
+    obtain ⟨out, capacity, run⟩ := bind_eq_ok run
+    have read := arenaCell_of_index (a := s.level_args) lengthRead
+    have inRange := hw.some_lt read
+    obtain ⟨tail, dataEq, cells⟩ := level_args_loop_of_ok hw bounded
+      (len := UScalar.cast .Usize len) _ 0#usize out sv rfl (by simp)
+      (by have z : (0#usize).val = 0 := rfl; omega) run
+    have zero : (0#usize).val = 0 := rfl
+    rw [dataEq, smallvec_with_capacity_val capacity, List.nil_append]
+    simp only [constLevels, nonzero, narrow, ↓reduceIte, ne_eq, not_true_eq_false, Option.bind_eq_bind,
+      ← offEq, read, Option.bind_some]
+    simpa only [zero, cast_usize_val, Nat.sub_zero, List.range_eq_range'] using cells
+
 end Layered.Check

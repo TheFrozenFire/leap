@@ -149,8 +149,7 @@ theorem engine_new_fields {t : term.Terms} {ev : env.Environment} {ctx : synthet
       (s.verdict_known = en.known → en.s.native = s.native) ∧
       (s.verdict_known ≠ en.known → en.s.native.contents.entries = []) ∧
       en.decl_meta.val = ((ev.checking_cache.bind fun c => (alloc.sync.Arc.deref c).decl_meta).elim ([] : List _)
-        fun v => v.val) := by
-  sorry
+        fun v => v.val) := engine_new_overlay_fields h
 
 /-- `synthetic::position` (`synthetic.rs`) always answers. -/
 theorem position_ok (text : Str) : ∃ r, synthetic.position text = Result.ok r := by
