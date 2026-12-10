@@ -513,7 +513,6 @@ Every remaining `sorry` under `kernel/verification/refinement/{theory,src,layere
 | `layered/Layered/Check/InputNewWorld.lean` | `arena_default_wf'`, `input_new_worldAgreesC`, `universes_default_cells` | M2 | none (proof port to the packed store) | M |
 | `layered/Layered/Check/InputShape.lean` | `map_entry_occupied_flat`, `map_entry_vacant_flat`, `map_insert_flat` | M2 | none (proof port to the packed store) | M |
 | `layered/Layered/Check/Instantiate.lean` | `CacheInst.mono`, `InstGrow.refl`, `InstOK.level_grow`, `_root_.Layered.Terms.StoreOK.mono_levels`, `abstract_free_scope`, `abstract_range_go_scope`, `arenaLen_le_of_extends`, `inst_go_ok`, `instantiate_levels_identity`, `instantiate_levels_ok` | M2 | none (proof port to the packed store) | M |
-| `layered/Layered/Check/InternName.lean` | `keyDisplay_extend`, `keyDisplay_lit`, `str_name_tables` | M2 | none (proof port to the packed store) | M |
 | `layered/Layered/Check/LitScoping.lean` | `RawLit.mono` | M2 | none (proof port to the packed store) | M |
 | `layered/Layered/Check/Local.lean` | `checker_free_ok`, `checker_local_ok` | M2 | none (proof port to the packed store) | M |
 | `layered/Layered/Check/MapFlat.lean` | `interner_insert_flat`, `interner_remove_flat`, `map_remove_flat`, `terms_rewind_map_flat` | M2 | none (proof port to the packed store) | M |

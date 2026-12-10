@@ -220,110 +220,63 @@ theorem keyDisplay_lit {ev : env.Environment} {pre : U32} {p : String} {d : allo
     ∃ S : String, (S = p ∨ S = "«" ++ p ++ "»") ∧
       (StdModel.strOfString S = Result.ok d ∨ ∃ P : String, StdModel.strOfString (P.push '.' ++ S) = Result.ok d) := by
   have hp0 : p.toByteArray.size ≤ U32.max := by omega
-  have hesc : ∀ P : String, ((P.push '«') ++ p).push '»' = P ++ ("«" ++ p ++ "»") := fun P => by
-    simp only [String.push_eq_append, String.append_assoc]
-    rfl
+  have hesc : ∀ P : String, ((P.push (Char.ofNat 171)) ++ p).push (Char.ofNat 187) = P ++ ("«" ++ p ++ "»") :=
+    fun P => by
+      simp only [String.push_eq_append, String.append_assoc]
+      rfl
   simp only [keyDisplay] at h
   obtain ⟨⟨d', b'⟩, hd, h⟩ := bind_eq_ok h
   try simp only [Aeneas.Std.uncurry_apply_pair] at h
   obtain rfl : d' = d := Option.some.inj (Result.ok_injective h)
   unfold env.format_str_display at hd
+  simp only [lift, alloc.sync.Arc.deref, alloc.sync.Arc.clone, alloc.string.String.clear,
+    alloc.string.String.push, alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from, bind_ok] at hd
   split at hd
-  · obtain ⟨s, hs, hd⟩ := bind_eq_ok hd
-    simp only [lift, alloc.sync.Arc.deref, Result.ok.injEq] at hs
-    subst hs
-    obtain ⟨b, -, hd⟩ := bind_eq_ok hd
+  · obtain ⟨b, -, hd⟩ := bind_eq_ok hd
     split at hd
-    · obtain ⟨buf1, hb1, hd⟩ := bind_eq_ok hd
-      simp only [alloc.string.String.clear, Result.ok.injEq] at hb1
-      subst hb1
-      obtain ⟨buf2, hb2, hd⟩ := bind_eq_ok hd
-      simp only [alloc.string.String.push, Result.ok.injEq] at hb2
-      subst hb2
-      obtain ⟨s1, hs1, hd⟩ := bind_eq_ok hd
-      simp only [lift, alloc.sync.Arc.deref, Result.ok.injEq] at hs1
-      subst hs1
-      obtain ⟨buf3, hb3, hd⟩ := bind_eq_ok hd
+    · obtain ⟨buf3, hb3, hd⟩ := bind_eq_ok hd
       unfold alloc.string.String.push_str at hb3
       obtain ⟨R, hR, hb3⟩ := bind_eq_ok hb3
       simp only [Result.ok.injEq] at hb3
       subst hb3
-      obtain rfl : R = p := stringOfStr_toStr hp0 hR
-      obtain ⟨buf4, hb4, hd⟩ := bind_eq_ok hd
-      simp only [alloc.string.String.push, Result.ok.injEq] at hb4
-      subst hb4
+      rw [stringOfStr_toStr hp0 hR] at hd
       obtain ⟨s2, hs2, hd⟩ := bind_eq_ok hd
-      obtain ⟨a, ha, hd⟩ := bind_eq_ok hd
-      simp only [alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from, Result.ok.injEq] at ha
-      subst ha
       obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hd)
       unfold alloc.string.String.as_str at hs2
       rw [hesc, String.empty_append] at hs2
-      exact ⟨"«" ++ R ++ "»", .inr rfl, .inl hs2⟩
-    · obtain ⟨a, ha, hd⟩ := bind_eq_ok hd
-      simp only [lift, alloc.sync.Arc.clone, Result.ok.injEq] at ha
-      subst ha
-      obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hd)
+      exact ⟨"«" ++ p ++ "»", .inr rfl, .inl hs2⟩
+    · obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hd)
       exact ⟨p, .inl rfl, .inl (strOfString_toStr hp0)⟩
-  · obtain ⟨i, -, hd⟩ := bind_eq_ok hd
-    obtain ⟨pf, -, hd⟩ := bind_eq_ok hd
-    obtain ⟨buf1, hb1, hd⟩ := bind_eq_ok hd
-    simp only [alloc.string.String.clear, Result.ok.injEq] at hb1
-    subst hb1
-    obtain ⟨s, -, hd⟩ := bind_eq_ok hd
+  · obtain ⟨pf, -, hd⟩ := bind_eq_ok hd
     obtain ⟨buf2, hb2, hd⟩ := bind_eq_ok hd
     unfold alloc.string.String.push_str at hb2
     obtain ⟨P0, -, hb2⟩ := bind_eq_ok hb2
     simp only [Result.ok.injEq] at hb2
     subst hb2
-    obtain ⟨buf3, hb3, hd⟩ := bind_eq_ok hd
-    simp only [alloc.string.String.push, Result.ok.injEq] at hb3
-    subst hb3
-    obtain ⟨s1, hs1, hd⟩ := bind_eq_ok hd
-    simp only [lift, alloc.sync.Arc.deref, Result.ok.injEq] at hs1
-    subst hs1
     obtain ⟨b, -, hd⟩ := bind_eq_ok hd
     split at hd
-    · obtain ⟨buf4, hb4, hd⟩ := bind_eq_ok hd
-      simp only [alloc.string.String.push, Result.ok.injEq] at hb4
-      subst hb4
-      obtain ⟨s2, hs2, hd⟩ := bind_eq_ok hd
-      simp only [lift, alloc.sync.Arc.deref, Result.ok.injEq] at hs2
-      subst hs2
-      obtain ⟨buf5, hb5, hd⟩ := bind_eq_ok hd
+    · obtain ⟨buf5, hb5, hd⟩ := bind_eq_ok hd
       unfold alloc.string.String.push_str at hb5
       obtain ⟨R, hR, hb5⟩ := bind_eq_ok hb5
       simp only [Result.ok.injEq] at hb5
       subst hb5
-      obtain rfl : R = p := stringOfStr_toStr hp0 hR
-      obtain ⟨buf6, hb6, hd⟩ := bind_eq_ok hd
-      simp only [alloc.string.String.push, Result.ok.injEq] at hb6
-      subst hb6
+      rw [stringOfStr_toStr hp0 hR] at hd
       obtain ⟨s3, hs3, hd⟩ := bind_eq_ok hd
-      obtain ⟨a, ha, hd⟩ := bind_eq_ok hd
-      simp only [alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from, Result.ok.injEq] at ha
-      subst ha
       obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hd)
       unfold alloc.string.String.as_str at hs3
       rw [hesc, String.empty_append] at hs3
-      exact ⟨"«" ++ R ++ "»", .inr rfl, .inr ⟨P0, hs3⟩⟩
-    · obtain ⟨s2, hs2, hd⟩ := bind_eq_ok hd
-      simp only [lift, alloc.sync.Arc.deref, Result.ok.injEq] at hs2
-      subst hs2
-      obtain ⟨buf4, hb4, hd⟩ := bind_eq_ok hd
+      exact ⟨"«" ++ p ++ "»", .inr rfl, .inr ⟨P0, hs3⟩⟩
+    · obtain ⟨buf4, hb4, hd⟩ := bind_eq_ok hd
       unfold alloc.string.String.push_str at hb4
       obtain ⟨R, hR, hb4⟩ := bind_eq_ok hb4
       simp only [Result.ok.injEq] at hb4
       subst hb4
-      obtain rfl : R = p := stringOfStr_toStr hp0 hR
+      rw [stringOfStr_toStr hp0 hR] at hd
       obtain ⟨s3, hs3, hd⟩ := bind_eq_ok hd
-      obtain ⟨a, ha, hd⟩ := bind_eq_ok hd
-      simp only [alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from, Result.ok.injEq] at ha
-      subst ha
       obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hd)
       unfold alloc.string.String.as_str at hs3
       rw [String.empty_append] at hs3
-      exact ⟨R, .inl rfl, .inr ⟨P0, hs3⟩⟩
+      exact ⟨p, .inl rfl, .inr ⟨P0, hs3⟩⟩
 
 #print axioms keyDisplay_lit
 #print axioms known_new_of_texts
