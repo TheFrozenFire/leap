@@ -914,7 +914,11 @@ private theorem caches_checkpoint_fields {s s' : parse.Input} {g : RepGhost} {ow
     fun i slot h => by rw [hlenN]; exact hnm.valNames i slot h⟩⟩
 
 /-- A store invariant over the static world of one terms and environment carries to the static world of
-terms with the same cells and an agreeing environment whose cache is empty or the same. -/
+terms with the same cells and an agreeing environment whose cache is empty or the same.
+
+Route: `staticWorld_agree` (same premises) rewrites the world; `StoreInv.transport` with the same store (`s' = st`,
+every store premise from `h` itself, `hcl'` from `h.clearable`) moves the reader environment from `ev` to `ev'` across
+`hE`. -/
 theorem storeInv_staticWorld_agree {t t' : term.Terms} {ev ev' : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl} {G : Layered.Nbe.Physical.Ghost}
     {st : nbe.Store}
@@ -1401,7 +1405,11 @@ theorem rep_caches_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {re
 /-- `checkpoint_after_flush` on a flushed unpoisoned input (`s.jobs.val = []`) with a checkpoint
 identity above `ctr` pushes a `SavedMark` and restores `Rep` with `cp.owner` as the new counter
 (`k.entries` unchanged, `k.marks` extended by `k.entries.length`). `parse.transaction.Input.checkpoint`
-is `flush` followed by this step (`Flush.checkpoint_sim`). -/
+is `flush` followed by this step (`Flush.checkpoint_sim`).
+
+Route: `Rep`'s parts are `rep_phys_checkpoint`, `repRows_checkpoint`, `repMarks_checkpoint` and
+`rep_caches_checkpoint` (with `hrep`'s views idle); `RepJobs` holds with no jobs (`RepJobsModel.of_flushed`); the
+`transaction_failed` and `failed` flags are unchanged; the two `ArenasExtend` come from `rep_phys_checkpoint`. -/
 theorem rep_checkpoint_ok {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {owner : Option U64} {cp : parse.transaction.Checkpoint} {tid : TokenId}
     (hrep : Rep s k g ctr) (hquiesc : s.jobs.val = [])
@@ -1416,7 +1424,10 @@ theorem rep_checkpoint_ok {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr
 
 /-- `commit_checkpoint` on an owned innermost checkpoint `m` (after flush succeeds) pops `m` from
 `g.marks`, closes one journal frame on `env`, `names`, `levels`, `exprs`, and `views`, preserves
-`DepUndoAt` for all remaining outer marks, and restores `Rep`. -/
+`DepUndoAt` for all remaining outer marks, and restores `Rep`.
+
+Route: `Rep`'s parts are `rep_phys_commit`, `repRows_commit`, `repMarks_commit` and `rep_caches_commit`; `RepJobs`
+holds with no jobs; the flags are unchanged; `ArenasExtend` from `rep_phys_commit`. -/
 theorem rep_commit_checkpoint_ok {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr : Nat}
     {cut : Nat} {krest : List Nat}
@@ -1904,7 +1915,12 @@ theorem repMarks_rollback {s s' : parse.Input} {k : Model.K} {m : SavedMark}
 `owns_checkpoint_iff`, `rep_caches_clear_checking_stores`, `terms_freeze_phys_frame`,
 `terms_rewind_phys_frame`, `rep_caches_forget_fingerprints`, `rollback_env_restores_rows`,
 `indexIdle_rollback`, `rollback_deps_restores_undo`, and `rollback_views_idle` to restore full
-unpoisoned `Rep` at `k.entries.take cut` with exact `arenaVals` of `m.inpC`. -/
+unpoisoned `Rep` at `k.entries.take cut` with exact `arenaVals` of `m.inpC`.
+
+Route: `Rep`'s parts are `rep_phys_rollback`, `repRows_rollback`, `repMarks_rollback` and `rep_caches_rollback`;
+`RepJobs` from `RepMarksModel.rollback_jobs rfl rfl hm.model` with `rollback_fields`' empty jobs;
+`transaction_failed = false` from `rollback_fields`, and the model's `failed` is `false` by construction; the two
+`ArenasExtend` from `rep_phys_rollback`. -/
 theorem rep_rollback_owned {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr : Nat}
     {cut : Nat} {krest : List Nat}
