@@ -19,18 +19,33 @@ open Layered.Sim Layered.Check Layered.Session
 
 /-! ### Reader helpers R2–R8 (`manifest`, `arena`, `decls`) -/
 
+/-- Model-level open-import invariant for `openModuleArtifactDraw` → `replay` → `rollback_module_artifact`:
+`k` is obtained from a valid (`KM.Inv`) pre-open state `k₀` (which may be either a regular session
+input or an import root, since `open_module_artifact` does not call `ensure_publishes`) by flushing
+`k₀`, pushing the paired `(modInner, modOuter)` checkpoints, and entering `M`'s module view.
+Holding `KM.Inv` on `k₀` rather than `k` avoids `KM.Inv.rootNoModMarks` on root importers. -/
+def OpenImportInv (k₀ k : Model.KM) (M : Model.ModuleArg) : Prop :=
+  Model.KM.Inv k₀ ∧
+  k₀.failed = false ∧ k₀.view = none ∧ Model.NoUnowned k₀ ∧
+  k₀.nativeNameOf M.index = some M.name ∧ k₀.artifactOf M.index = none ∧
+  k₀.toK.FlushOK ∧
+  k = { k₀.flushed with
+    view := some ⟨M.index, Model.closureOf k₀ M, false⟩
+    masked := Model.maskOf k₀.flushed M.partialAxioms
+    marks :=
+      { len := k₀.entries.length, kind := .modInner, view := k₀.view, masked := k₀.masked } ::
+      { len := k₀.entries.length, kind := .modOuter, view := k₀.view, masked := k₀.masked } ::
+      k₀.marks }
+
 /-- Reader helper R2 (`manifest.read_references`, `artifact/manifest.rs:85-130`): consumes the sparse
 referenced-module vector (`ModuleWire.readVec 36 ModuleWire.readDependency`), verifying distinctness
 (`Nodup`), closure membership (`closureOf' k (M.imports.map Prod.fst)`), and matching installed
-name, toolchain, and hash (`RefsInstalled`). Requires `KM.Inv k` (for `nativesNodup`) and that
-`k.view` is open at `M` with `M`'s import closure (`manifest.rs:108` checks `artifact_imports`
-against `s.views`). -/
-theorem import_manifest_references_sim {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+name, toolchain, and hash (`RefsInstalled`). Takes `OpenImportInv k₀ k M` (valid on both session
+and root importers, supplying `KM.Inv k₀` and `M`'s open view/closure). -/
+theorem import_manifest_references_sim {s : parse.Input} {k₀ k : Model.KM} {g : RepGhost} {ctr : Nat}
     {rd rd' : parse.artifact.wire.Reader} {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
     {refs : alloc.vec.Vec (alloc.sync.Arc parse.artifact.Installed)}
-    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k) (hmod : DenotesModuleArg s rawMod M)
-    (hview : ∃ v, k.view = some v ∧ v.module = M.index ∧
-      (∀ o, o ∈ v.closure ↔ o ∈ Model.closureOf k M))
+    (hrep : RepM s k g ctr) (hinv : OpenImportInv k₀ k M) (hmod : DenotesModuleArg s rawMod M)
     (hcall : parse.artifact.manifest.read_references rd s rawMod = .ok (.Ok refs, rd')) :
     ∃ sparse,
       ModuleWire.readVec 36 ModuleWire.readDependency (bytesOfU8List rd.remaining.val) =
@@ -68,6 +83,7 @@ theorem import_read_tables_sim {s s' : parse.Input} {rows : U32 → Option env.D
     (hdecL : Model.decodeLevelTable decNames lRecs = some decLevels)
     (hcall : parse.artifact.arena.read_tables s rd imported arows = .ok (.Ok (), s', rd', arows')) :
     ArenasExtend s s' ∧ RepPacked s' rows ∧
+    s'.views = s.views ∧
     bytesOfU8List rd'.remaining.val = rest ∧
     List.Forall₂ (DenotesName s') arows'.names.val decNames.toList ∧
     List.Forall₂ (DenotesLevel s') arows'.levels.val decLevels.toList ∧
@@ -110,16 +126,17 @@ on empty `arows.declarations`, consumes `ModuleWire.readVec 37 (ModuleWire.readD
 duplicate-free, in-bounds declaration handles in `arows'.declarations` whose denoted names `ν`
 satisfy `FixedPreserving`, `RecSuffixPreserving`, and non-copy of `fixedNames` whenever all
 directory display references resolve in `decNames` (`SELF_SLOT`). -/
-theorem import_read_directory_sim {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+theorem import_read_directory_sim {s s' : parse.Input} {rows : U32 → Option env.Decl}
+    {k₀ k : Model.KM} {M : Model.ModuleArg}
     {rd rd' : parse.artifact.wire.Reader} {imported : Slice parse.artifact.InstalledRows}
     {arows arows' : parse.artifact.arena.Rows} {prov : parse.artifact.manifest.Provenance}
     {dir : parse.artifact.decls.Directory} {decNames : Array Model.Name}
-    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
+    (hp : RepPacked s rows) (hviews : RepViews s k rows) (hinv : OpenImportInv k₀ k M)
     (hempty : arows.declarations.val = [])
     (hnames : List.Forall₂ (DenotesName s) arows.names.val decNames.toList)
     (hcall : parse.artifact.decls.read_directory s rd imported arows prov =
       .ok (.Ok dir, s', rd', arows')) :
-    ArenasExtend s s' ∧ RepPacked s' g.rows ∧
+    ArenasExtend s s' ∧ RepPacked s' rows ∧
     ∃ dirBlocks : List ModuleWire.DirBlock,
       ModuleWire.readVec 37 (ModuleWire.readDirBlock (wireProvenanceOfRaw prov))
         (bytesOfU8List rd.remaining.val) =
@@ -130,7 +147,7 @@ theorem import_read_directory_sim {s s' : parse.Input} {k : Model.KM} {g : RepGh
       dir.addresses.val.length = arows'.declarations.val.length ∧
       arows'.declarations.val.length = (dirBlocks.map (·.members.length)).sum ∧
       arows'.declarations.val.Nodup ∧
-      (∀ h ∈ arows'.declarations.val, h.val < arenaLen s'.env.names ∧ g.rows h = none) ∧
+      (∀ h ∈ arows'.declarations.val, h.val < arenaLen s'.env.names ∧ rows h = none) ∧
       ∃ ν : Nat → Model.Name,
         (∀ i h, arows'.declarations.val[i]? = some h → DenotesName s' h (ν i)) ∧
         (∀ i j, i < arows'.declarations.val.length → j < arows'.declarations.val.length →
@@ -383,24 +400,6 @@ theorem import_read_blocks_sim {s s' : parse.Input} {rows : U32 → Option env.D
 
 /-! ### Top-level artifact import chain (R9, R9a, R9b, R, full `import_module_artifact_sim`) -/
 
-/-- Model-level open-import invariant for `openModuleArtifactDraw` → `replay` → `rollback_module_artifact`:
-`k` is obtained from a valid (`KM.Inv`) pre-open state `k₀` (which may be either a regular session
-input or an import root, since `open_module_artifact` does not call `ensure_publishes`) by flushing
-`k₀`, pushing the paired `(modInner, modOuter)` checkpoints, and entering `M`'s module view.
-Holding `KM.Inv` on `k₀` rather than `k` avoids `KM.Inv.rootNoModMarks` on root importers. -/
-def OpenImportInv (k₀ k : Model.KM) (M : Model.ModuleArg) : Prop :=
-  Model.KM.Inv k₀ ∧
-  k₀.failed = false ∧ k₀.view = none ∧ Model.NoUnowned k₀ ∧
-  k₀.nativeNameOf M.index = some M.name ∧ k₀.artifactOf M.index = none ∧
-  k₀.toK.FlushOK ∧
-  k = { k₀.flushed with
-    view := some ⟨M.index, Model.closureOf k₀ M, false⟩
-    masked := Model.maskOf k₀.flushed M.partialAxioms
-    marks :=
-      { len := k₀.entries.length, kind := .modInner, view := k₀.view, masked := k₀.masked } ::
-      { len := k₀.entries.length, kind := .modOuter, view := k₀.view, masked := k₀.masked } ::
-      k₀.marks }
-
 /-- Reader helper R9 (`parse.artifact.replay`, `artifact/mod.rs:503-537`): semantic decoder on `.Ok`
 for the post-manifest wire suffix of a writer-shaped section `σ` inside an open module view for `M`
 (taking `OpenImportInv k₀ k M` established by `import_open_module_artifact_sim`, valid on both
@@ -443,9 +442,10 @@ theorem import_replay_sim {s s' : parse.Input} {k₀ k : Model.KM} {g : RepGhost
   sorry
 
 /-- Wire-independent failure frame for `parse.artifact.replay` (arbitrary bytes, no `Encodes`
-premise): on `.Err`, preserves `ArenasExtend`, the open checkpoint transaction, physical
-`RepPacked`, saved checkpoint marks (`RepMarksM`), and `RepCachesFailed`, without requiring full
-`RepM` on uncertified partially installed rows. -/
+premise): on `.Err`, preserves `ArenasExtend`, the open checkpoint transaction, the untouched
+native-module registry (`native_modules`, `native_indices`), physical `RepPacked`, saved
+checkpoint marks (`RepMarksM`), and `RepCachesFailed`, without requiring full `RepM` on
+uncertified partially installed rows. -/
 theorem import_replay_err_frame {s s' : parse.Input} {k₀ k : Model.KM} {g : RepGhost} {ctr : Nat}
     {rd : parse.artifact.wire.Reader} {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
     {prov : parse.artifact.manifest.Provenance}
@@ -454,29 +454,52 @@ theorem import_replay_err_frame {s s' : parse.Input} {k₀ k : Model.KM} {g : Re
     (hcall : parse.artifact.replay s rd rawMod prov = .ok (.Err err, s')) :
     ArenasExtend s s' ∧
     s'.transaction = s.transaction ∧
+    s'.views.native_modules = s.views.native_modules ∧
+    s'.views.native_indices = s.views.native_indices ∧
     ∃ rows',
       RepPacked s' rows' ∧
       RepMarksM s' k { g with rows := rows' } ctr ∧
       RepCachesFailed s' := by
   sorry
 
-/-- Wire-independent rollback recovery for a failed `import_hashed_artifact` replay (arbitrary
-bytes, both session and root importers): rolling back the freshly opened `(mcp.module,
-mcp.publication)` checkpoints from the physical failure state produced by `import_replay_err_frame`
-succeeds and restores unpoisoned `RepM` at the pre-open flushed state `k₀.flushed`. -/
-theorem rollback_import_artifact_sim {s s' : parse.Input} {k₀ k : Model.KM}
-    {g₀ g : RepGhost} {ctr : Nat} {M : Model.ModuleArg}
+/-- Wire-independent open → failed replay → rollback recovery (`artifact/mod.rs:344-354`, arbitrary
+bytes, both session and root importers): anchored directly to a represented pre-open state
+`RepM s₀ k₀ g₀ ctr` with `Model.KM.Inv k₀`, opening the paired `(publication, module)` checkpoints
+via `openModuleArtifactDraw`, failing in `parse.artifact.replay` on arbitrary wire bytes, and
+invoking `rollback_module_artifact` always succeeds (`r = .Ok ()`), preserves all arenas of `s₀`
+(`ArenasExtend s₀ s'`), and restores unpoisoned `RepM s' k₀.flushed g₀ ctr'` (with `ctr ≤ ctr'`). -/
+theorem import_open_replay_err_rollback_sim {draw₁ draw₂ : Option U64}
+    {s₀ sOpen sErr s' : parse.Input} {k₀ : Model.KM} {g₀ : RepGhost} {ctr : Nat}
+    {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
+    {imports : parse.artifact.ResolvedImports}
     {mcp : parse.artifact.ModuleCheckpoint}
+    {rd : parse.artifact.wire.Reader} {prov : parse.artifact.manifest.Provenance}
+    {err : error_ast.Error error.Diagnostic}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hinv : OpenImportInv k₀ k M)
-    (hpacked : RepPacked s g.rows)
-    (hmarks : RepMarksM s k g ctr)
-    (hcaches : RepCachesFailed s)
-    (htop : ∃ smIn smOut, g.marks = smIn :: smOut :: g₀.marks ∧
-      smIn.cp = mcp.module ∧ smOut.cp = mcp.publication ∧
-      smOut.rowsC = g₀.rows)
-    (hcall : parse.artifact.Input.rollback_module_artifact s mcp = .ok (r, s')) :
-    r = .Ok () ∧ ArenasExtend s s' ∧ RepM s' k₀.flushed g₀ ctr := by
+    (hrep : RepM s₀ k₀ g₀ ctr) (hinv : Model.KM.Inv k₀)
+    (hwork : FlushWorkerContracts s₀ k₀.toK g₀)
+    (hmod : DenotesModuleArg s₀ rawMod M)
+    (himps : imports.direct.val.map (fun x => UInt32.ofNat x.val) = M.imports.map Prod.fst ∧
+      List.Forall₂
+        (fun (art : parse.artifact.Installed) (imp : Model.ModIdx × Model.Digest) =>
+          ∃ mArt, k₀.artifactOf imp.1 = some mArt ∧
+            strToUTF8? art.«name» = some mArt.name ∧
+            digestOfArray art.hash = mArt.hash ∧ mArt.hash = imp.2 ∧
+            digestOfArray art.toolchain = mArt.toolchain ∧ mArt.toolchain = M.toolchain)
+        imports.modules.val M.imports)
+    (hdraws : (∀ o₁, draw₁ = some o₁ → ctr < o₁.val) ∧
+      (∀ o₁ o₂, draw₁ = some o₁ → draw₂ = some o₂ → o₁.val < o₂.val))
+    (hopen : openModuleArtifactDraw draw₁ draw₂ s₀ rawMod imports = .ok (.Ok mcp, sOpen))
+    (hreplay : parse.artifact.replay sOpen rd rawMod prov = .ok (.Err err, sErr))
+    (hrb : parse.artifact.Input.rollback_module_artifact sErr mcp = .ok (r, s')) :
+    ∃ ctr',
+      ctr ≤ ctr' ∧
+      draw₁ = some mcp.publication.owner ∧ draw₂ = some mcp.module.owner ∧
+      ctr' = mcp.module.owner.val ∧
+      k₀.toK.FlushOK ∧
+      r = .Ok () ∧
+      ArenasExtend s₀ s' ∧
+      RepM s' k₀.flushed g₀ ctr' := by
   sorry
 
 /-- Reader helper R9a (`openModuleArtifactDraw`): flushes pending jobs (via `hwork`), verifies
@@ -511,7 +534,7 @@ theorem import_open_module_artifact_sim {draw₁ draw₂ : Option U64}
         OpenImportInv k k' M ∧
         (∃ smIn smOut, g'.marks = smIn :: smOut :: g.marks ∧
           smIn.cp = mcp.module ∧ smOut.cp = mcp.publication ∧
-          smOut.rowsC = g.rows) ∧
+          ArenasExtend s smOut.inpC ∧ smOut.rowsC = g.rows) ∧
         RepM s' k' g' ctr') ∧
       (∀ err, r = .Err err →
         ctr' = ctr ∧

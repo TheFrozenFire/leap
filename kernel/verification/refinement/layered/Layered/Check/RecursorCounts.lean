@@ -62,8 +62,41 @@ theorem recursor_declarations_counts {G : Ghost} {Δ : Ctx} {ck ck' : check.Chec
     (hcls : ∀ i ∈ inds.val, RawScoped ck.en.t.scope i.d.ty (fun _ => False))
     (hgI : GadgetsInv ck.en.t rows ck.gadgets) :
     ∀ d ∈ decls.val, CountsBelow d := by
-  sorry
-
+  obtain ⟨_, self, i0, pqs, infos, Is, qsM, _, ms, _, opens, Miv, _,
+    -, -, -, -, -, -, -, -, hPvLen, -, -, -, hMC, hII, -, hqsM, hminEq, hMivVar, -, hMivLt, -, -, -,
+    hpw, hDeclOut, -⟩ :=
+    recursor_declarations_ok hF h hinv ho htys hcr hlen hnames hcls hgI
+  intro d hd
+  unfold CountsBelow
+  intro p i m n rules kk ind hk
+  obtain ⟨ik, hik, iq, -, -, -, -, -, -, rules', hkind, -⟩ := forall₂_mem_left' hDeclOut hd
+  rw [hkind] at hk
+  injection hk with hp hi hm hn
+  subst hp hi hm hn
+  have hP : pqs.Pairwise (fun a b => a.1.val < b.1.val) :=
+    hpw.sublist ((List.sublist_append_left pqs qsM).trans (List.sublist_append_left _ _))
+  have hQ : qsM.Pairwise (fun a b => a.1.val < b.1.val) :=
+    hpw.sublist ((List.sublist_append_right pqs qsM).trans (List.sublist_append_left _ _))
+  have hikm : ik.1 ∈ inds.val := List.fst_mem_of_mem_zipIdx hik
+  obtain ⟨info, hinfo, n', hmc⟩ := forall₂_mem_left' hMC hikm
+  obtain ⟨_, _, _, _, _, hilen, -⟩ := hmc
+  obtain ⟨iq', -, hin⟩ := forall₂_mem_left' hII hinfo
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · have h1 := length_le_of_pairwise_handles hP
+    rw [hPvLen] at h1
+    exact h1
+  · have := hin.2.1
+    omega
+  · have h1 := hMC.length_eq
+    have h2 := hII.length_eq
+    have h3 : Is.length ≤ qsM.length := by rw [hqsM]; exact length_le_flatMap_info Is
+    have h4 := length_le_of_pairwise_handles hQ
+    have h5 := Slice.len_val inds
+    scalar_tac
+  · have h1 := hMivVar.length_eq
+    have h6 : self.minors.val.length = ms.length := by rw [hminEq]
+    have h5 := Slice.len_val self.minors
+    scalar_tac
 /-- `Nested::restore_recursor` keeps a recursor's four counts. -/
 theorem restore_recursor_counts {nst : inductive.Nested} {inp inp' : parse.Input} {d d' : env.Decl}
     {recmap : Slice (U32 × U32)} {pqs : List (U32 × RawTerm)}
