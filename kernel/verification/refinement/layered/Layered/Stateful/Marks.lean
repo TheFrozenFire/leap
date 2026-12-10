@@ -1469,6 +1469,18 @@ theorem rollback_env_restores_rows {s : parse.Input} {e' : env.Environment}
   exact ⟨hmk.phys.core.envRows.agree hA (Or.inl hcc), Layered.Session.NameKeysOK.agree hmk.phys.core.keys hA hwN hwK,
     hlen ▸ hmk.phys.core.envNames, hA.2.2.2.2.2.2.1, hA.2.2.2.2.2.2.2⟩
 
+/-- After `rollback_transaction` to the innermost mark `m`, the environment agrees with `m.inpC`'s, has no checking
+cache, and keeps well-formed name and name-key arenas. Route: the steps of `rollback_env_restores_rows` before its last
+line (`env_rollback_journaled` with `hm.journaled`, then `hag'.trans hag.symm`). -/
+theorem rollback_env_agrees {s : parse.Input} {e' : env.Environment}
+    {m : SavedMark} {rest : List SavedMark} {rows : U32 → Option env.Decl}
+    {k : Model.K} {ctr cut : Nat} {krest : List Nat}
+    (hp : RepPhysFailed s rows)
+    (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
+    (hcall : env.Environment.rollback_transaction s.env m.cp.names = .ok e') :
+    EnvAgrees e' m.inpC.env ∧ e'.checking_cache = none ∧ ArenaWF e'.names ∧ ArenaWF e'.name_keys := by
+  sorry
+
 private theorem vec_drain_from_spec {v v' : alloc.vec.Vec Usize} {n : Usize}
     {iter : alloc.vec.drain.Drain Usize alloc.alloc.Global}
     (h : alloc.vec.Vec.drain alloc.alloc.Global (core.ops.range.RangeFrom.Insts.CoreOpsRangeRangeBounds Usize)
@@ -1731,9 +1743,10 @@ theorem rollback_depsTail {s s' : parse.Input} {cp : parse.transaction.Checkpoin
 /-- After `rollback` to the innermost mark `m`, the environment keeps `m.inpC`'s partial shape and is live-checkable
 over `m`'s rows.
 
-Route: `MarkOK` (`hm.mark 0 m rfl`) gives `phys.partialShape` and `live` for `m.inpC`. `rollback_env_restores_rows` and
-`rollback_terms_frame` give the same name arenas, rows and term cells for `s'`, and `EnvOK.agree` moves `live`
-across them. -/
+Route: `MarkOK` (`hm.mark 0 m rfl`) gives `phys.partialShape` and `live` for `m.inpC`. `rollback_fields` gives
+`rollback_transaction s.env m.cp.names = ok s'.env`, and `rollback_env_agrees` the `EnvAgrees`, empty checking cache and
+`ArenaWF` premises of `EnvOK.agree`; `rollback_terms_frame` gives the equal term cells and level lengths. `PartialShape`
+moves by rewriting with `lookupDeclInMap_agree`. -/
 theorem rollback_env_live {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
     (hp : RepPhysFailed s rows)
