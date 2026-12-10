@@ -517,6 +517,7 @@ theorem reserved_recursor_names_loop_tables :
 views stay, and no spelling text changes its spelling. -/
 theorem reserved_recursor_names_cached {inp inp' : parse.Input} {names : Slice U32}
     {recnames : alloc.vec.Vec U32} (hc : CachedContextOK inp) (hnt : NameTablesOK inp.env)
+    (hcn : inp.env.compact_name_intern = none)
     (h : inductive.reserved_recursor_names inp names = Result.ok (recnames, inp')) :
     CachedContextOK inp' ∧ inp' = { inp with env := inp'.env } ∧ inp'.env.name_map.flat = inp.env.name_map.flat ∧
       inp'.env.decls = inp.env.decls ∧ ArenaExtends inp.env.name_keys inp'.env.name_keys := by
