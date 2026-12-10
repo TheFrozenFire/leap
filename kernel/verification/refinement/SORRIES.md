@@ -628,7 +628,7 @@ The end theorem's import closure (`Layered.Stateful.{KernelSound, DagSim, Module
 
 None of them is in the end theorem's import closure. Each joins its root when it builds.
 
-The pre-S1 flush frames `Check.FlushIdle`, `Check.PoolGrowth` and `Check.WorkerSignatureFrame` also fail, and `ReleaseAudit.Claims` reaches them through `Check.FootprintRustBridge` → `Check.FlushWorkers` (and `Check.WorkerAttempts`). `ReleaseAudit.Claims` marks `rust_input_footprint_sound_and_consistent` as not currently backed, so `lake build Layered` fails there until those frames are restated.
+The pre-S1 flush frames `Check.FlushIdle`, `Check.PoolGrowth` and `Check.WorkerSignatureFrame` also fail, and `ReleaseAudit.Claims` reaches them through `Check.FootprintRustBridge` → `Check.FlushWorkers` (and `Check.WorkerAttempts`). `ReleaseAudit.Claims` marks `rust_input_footprint_sound_and_consistent` as not currently backed, so `lake build Layered` fails there until those frames are restated. The `LeapRefinement` root fails at the old `Host.Generated` (`Site.tailCapacity`/`baseCapacity` no longer exist), which W3's host retirement removes.
 
 ## Premises discharged by theorems
 
