@@ -2918,7 +2918,8 @@ theorem worldAgreesC_of_hosts {P : Model.Pred} {ν : Model.Renaming} {W : Layere
 
 /-- End-to-end constant checking bridge (feeds `Flush.check_typed_sound` and `Declare.quotient_declare_sim`):
 a worker certificate for a safe declaration `d` in `W` gives `Model.ConstCheckEv` in any host
-`(P, ν)` of a `ConeRefsClosed` cone `C` that holds every safe name `d` mentions. The route is
+`(P, ν)` of a `ConeRefsClosed` cone `C` that holds every safe name `d` mentions and, when `d` has a
+`Nat` or `String` literal, the constants that literal reads through. The route is
 `declDerivesCert_restrict` → `DeclDerivesCert.metalean_sound` on `predLogicalWorld` (with
 `worldAgreesC_of_hosts`) → `exprDenotes_to_reads`; the uniqueness clause of `TypedReads` uses
 `reads_to_exprDenotes`, whose level, literal and mention side conditions come from
@@ -2938,13 +2939,17 @@ theorem constCheckEv_of_derives {P : Model.Pred} {ν : Model.Renaming} {W : Laye
     (hnoFreeTy : NoFree W.node d.ty)
     (hmentionsTy : ∀ c dc, CTermNames W.node d.ty c → W.decl c = some dc → dc.Safe →
       ∃ r ∈ C, decodeName c = some r.name)
+    (hnatTy : Layered.Check.CTermHasNat W.node d.ty → NatLitInCone W g C decodeName)
+    (hstrTy : TermHasStr W.node d.ty → StrLitInCone W g C decodeName)
     (hvalMatch : match valH, val with
       | none, none => True
       | some vh, some vt =>
           PhysTermTree (nodesOfWorld W) (srcLevelsOfWorld W) decodeName vh vt ∧
           NoFree W.node vh ∧
-          ∀ c dc, CTermNames W.node vh c → W.decl c = some dc → dc.Safe →
-            ∃ r ∈ C, decodeName c = some r.name
+          (∀ c dc, CTermNames W.node vh c → W.decl c = some dc → dc.Safe →
+            ∃ r ∈ C, decodeName c = some r.name) ∧
+          (Layered.Check.CTermHasNat W.node vh → NatLitInCone W g C decodeName) ∧
+          (TermHasStr W.node vh → StrLitInCone W g C decodeName)
       | _, _ => False) :
     Nonempty (Model.ConstCheckEv P (sig.rename ν) (val.map (·.rename ν)) isThm) := by
   sorry

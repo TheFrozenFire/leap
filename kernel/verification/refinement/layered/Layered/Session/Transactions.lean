@@ -35,11 +35,14 @@ theorem NameKeysOK.agree {before after : env.Environment} (keys : NameKeysOK bef
     exact keys.spelling sp fixed n q (by simpa only [sameKeys] using denoted)
       (by simpa only [sameNames] using named)
 
-/-- The core reads an environment only through what agreeing environments share. -/
+/-- The core reads an environment only through what agreeing environments share, and the name arenas'
+backing (in memory or mapped). -/
 theorem InputCore.envAgree {inp : parse.Input} {rows : U32 → Option env.Decl} {k : Nat} {ev' : env.Environment}
     (hc : InputCore inp rows k) (hE : EnvAgrees ev' inp.env)
     (hcc : ev'.checking_cache = none ∨ ev'.checking_cache = inp.env.checking_cache)
-    (hwN : ArenaWF ev'.names) (hwK : ArenaWF ev'.name_keys) :
+    (hwN : ArenaWF ev'.names) (hwK : ArenaWF ev'.name_keys)
+    (hflat : ev'.names.base.flat.isNone = inp.env.names.base.flat.isNone ∧
+      ev'.name_keys.base.flat.isNone = inp.env.name_keys.base.flat.isNone) :
     InputCore { inp with env := ev' } rows k := by
   sorry
 
