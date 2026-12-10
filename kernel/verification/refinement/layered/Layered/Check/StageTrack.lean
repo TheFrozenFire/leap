@@ -26,8 +26,8 @@ theorem CacheTracked.cached {inp : parse.Input} (T : CacheTracked inp) : CachedC
 theorem CacheTracked.congr {inp inp' : parse.Input} (T : CacheTracked inp) (he : inp'.env = inp.env)
     (hc : inp'.context = inp.context) (hv : inp'.views = inp.views)
     (hg : inp'.generations = inp.generations) :
-    CacheTracked inp' := by
-  sorry
+    CacheTracked inp' :=
+  T.elim fun cap T => ⟨cap, T.congr he hc hv hg⟩
 
 /-- A write of a row whose name is not a spelling, refused or not, keeps the track; a spelling row goes
 through `CacheTrack.refresh`. Route: `CacheTrack.insertAny` on the witness. -/
@@ -41,7 +41,23 @@ theorem CacheTracked.insertAny {inp : parse.Input} {d : env.Decl} {e : env.Envir
 theorem CacheTrack.replace {cap inp out : parse.Input} {d : env.Decl} (T : CacheTrack cap inp)
     (hp : ∃ x, lookupDeclInMap inp.env.decls d.name = Result.ok (some x)) (h : inductive.replace inp d = Result.ok out) :
     CacheTrack cap out := by
-  sorry
+  unfold inductive.replace at h
+  simp only [lift, alloc.sync.Arc.new, bind_ok] at h
+  obtain ⟨e, hpu, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  obtain ⟨rows0, rows, hr0, hrw, S⟩ := T.track
+  obtain ⟨hrw', hn, hm, hk, hint⟩ := env_put_rows hrw hpu rfl rfl rfl rfl rfl
+  obtain ⟨x, hx⟩ := hp
+  have hpres : ∀ n, (Function.update rows d.name (some d) n).isSome = (rows n).isSome := fun n => by
+    by_cases hn' : n = d.name
+    · rw [hn']
+      have := hrw.map d.name
+      rw [hx] at this
+      rw [Function.update_self, ← Result.ok_injective this]; rfl
+    · rw [Function.update_of_ne hn']
+  have S' := (S.keep (fun text _ => by unfold nameGet; rw [hm])).rowsPresent hpres
+  exact ⟨T.cache, T.route, T.unpacked, ⟨rows0, _, hr0, hrw', S'⟩,
+    T.tables.congr hn hm hk hint, by rw [hm]; exact T.flat, T.context, T.views, T.generations⟩
 
 /-- A tracking predicate: it follows every step that keeps the track from the same capture, and gives a track. The
 stages below hold for every tracking predicate. -/
@@ -49,8 +65,8 @@ structure TrackPred (P : parse.Input → Prop) : Prop where
   keep : ∀ {inp out : parse.Input}, P inp → (∀ cap, CacheTrack cap inp → CacheTrack cap out) → P out
   tracked : ∀ {inp : parse.Input}, P inp → CacheTracked inp
 
-theorem cacheTracked_trackPred : TrackPred CacheTracked := by
-  sorry
+theorem cacheTracked_trackPred : TrackPred CacheTracked :=
+  ⟨fun T f => T.elim fun cap Tc => ⟨cap, f cap Tc⟩, id⟩
 
 /-- The input's cached context is tracked from a fresh capture whose spellings are those of `e0`. -/
 def CacheTrackedAt (e0 : env.Environment) (inp : parse.Input) : Prop :=
@@ -59,14 +75,19 @@ def CacheTrackedAt (e0 : env.Environment) (inp : parse.Input) : Prop :=
 /-- An input tracked from `e0` has `e0`'s spellings. -/
 theorem CacheTrackedAt.names {e0 : env.Environment} {inp : parse.Input} (T : CacheTrackedAt e0 inp) :
     ∀ text, SpellingText text → nameGet inp.env text = nameGet e0 text := by
-  sorry
+  obtain ⟨cap, Tc, ha⟩ := T
+  obtain ⟨_rows0, _rows, _hr0, _hrw, S⟩ := Tc.track
+  exact fun text hs => (S.names text hs).trans (ha text hs)
 
 /-- A tracked input is tracked from its own spellings. -/
 theorem CacheTracked.at {inp : parse.Input} (T : CacheTracked inp) : CacheTrackedAt inp.env inp := by
-  sorry
+  obtain ⟨cap, Tc⟩ := T
+  obtain ⟨_rows0, _rows, _hr0, _hrw, S⟩ := Tc.track
+  exact ⟨cap, Tc, fun text hs => (S.names text hs).symm⟩
 
-theorem cacheTrackedAt_trackPred (e0 : env.Environment) : TrackPred (CacheTrackedAt e0) := by
-  sorry
+theorem cacheTrackedAt_trackPred (e0 : env.Environment) : TrackPred (CacheTrackedAt e0) where
+  keep T f := T.elim fun cap ⟨Tc, ha⟩ => ⟨cap, f cap Tc, ha⟩
+  tracked T := T.elim fun cap ⟨Tc, _⟩ => ⟨cap, Tc⟩
 
 namespace TrackPred
 
@@ -75,8 +96,8 @@ include hP
 
 theorem congr {inp inp' : parse.Input} (T : P inp) (he : inp'.env = inp.env)
     (hc : inp'.context = inp.context) (hv : inp'.views = inp.views)
-    (hg : inp'.generations = inp.generations) : P inp' := by
-  sorry
+    (hg : inp'.generations = inp.generations) : P inp' :=
+  hP.keep T fun _ Tc => Tc.congr he hc hv hg
 
 /-- A write of a row whose name is not a spelling keeps `P`. Route: `hP.keep` with `CacheTrack.insertAny`. -/
 theorem insertAny {inp : parse.Input} {d : env.Decl} {e : env.Environment}
@@ -104,12 +125,14 @@ theorem declare_loop_trackP {P : parse.Input → Prop} (hP : TrackPred P) : ∀ 
 theorem declare_trackP {P : parse.Input → Prop} (hP : TrackPred P) {inp out : parse.Input} {decls : Slice env.Decl}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : inductive.declare inp decls = Result.ok (r, out)) (T : P inp) : P out := by
-  sorry
+  unfold inductive.declare at h
+  obtain ⟨iter, -, h⟩ := bind_eq_ok h
+  exact declare_loop_trackP hP _ _ _ h T
 
 theorem declare_track {inp out : parse.Input} {decls : Slice env.Decl}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (h : inductive.declare inp decls = Result.ok (r, out)) (T : CacheTracked inp) : CacheTracked out := by
-  sorry
+    (h : inductive.declare inp decls = Result.ok (r, out)) (T : CacheTracked inp) : CacheTracked out :=
+  declare_trackP cacheTracked_trackPred h T
 
 theorem declare_constructors_loop_trackP {P : parse.Input → Prop} (hP : TrackPred P) (np : Usize) : ∀ (iter : core.slice.iter.Iter inductive.Ctor)
     (inp : parse.Input) (res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input),
@@ -119,12 +142,14 @@ theorem declare_constructors_loop_trackP {P : parse.Input → Prop} (hP : TrackP
 theorem declare_constructors_trackP {P : parse.Input → Prop} (hP : TrackPred P) {inp out : parse.Input} {ctors : Slice inductive.Ctor} {np : Usize}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : inductive.declare_constructors inp ctors np = Result.ok (r, out)) (T : P inp) : P out := by
-  sorry
+  unfold inductive.declare_constructors at h
+  obtain ⟨iter, -, h⟩ := bind_eq_ok h
+  exact declare_constructors_loop_trackP hP np _ _ _ h T
 
 theorem declare_constructors_track {inp out : parse.Input} {ctors : Slice inductive.Ctor} {np : Usize}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (h : inductive.declare_constructors inp ctors np = Result.ok (r, out)) (T : CacheTracked inp) : CacheTracked out := by
-  sorry
+    (h : inductive.declare_constructors inp ctors np = Result.ok (r, out)) (T : CacheTracked inp) : CacheTracked out :=
+  declare_constructors_trackP cacheTracked_trackPred h T
 
 theorem declare_checked_inductives_loop_track (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor)
     (names : Slice U32) (recursive : Bool) (result : U32) :
@@ -161,15 +186,15 @@ theorem declare_checked_inductives_trackP {P : parse.Input → Prop} (hP : Track
     {ctors : Slice inductive.Ctor} {names : Slice U32} {recursive : Bool} {result : U32} {index_levels : Slice U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : inductive.declare_checked_inductives inp inds ctors names recursive result index_levels = Result.ok (r, out))
-    (T : P inp) : P out := by
-  sorry
+    (T : P inp) : P out :=
+  hP.keep T fun _ Tc => declare_checked_inductives_trackAt h Tc
 
 theorem declare_checked_inductives_track {inp out : parse.Input} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {names : Slice U32} {recursive : Bool} {result : U32} {index_levels : Slice U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : inductive.declare_checked_inductives inp inds ctors names recursive result index_levels = Result.ok (r, out))
-    (T : CacheTracked inp) : CacheTracked out := by
-  sorry
+    (T : CacheTracked inp) : CacheTracked out :=
+  declare_checked_inductives_trackP cacheTracked_trackPred h T
 
 /-- A row write keeps every present row present. -/
 theorem env_put_present {ev ev' : env.Environment} {d : env.Decl} {rows : U32 → Option env.Decl}
@@ -204,12 +229,20 @@ theorem fresh_universe_spell {ev ev' : env.Environment} {ps : Slice U32} {n : U3
 theorem CacheTrack.fresh_universe {cap inp : parse.Input} {ev' : env.Environment} {ps : Slice U32} {n : U32}
     (T : CacheTrack cap inp) (h : inductive.fresh_universe inp.env ps = Result.ok (n, ev')) :
     CacheTrack cap { inp with env := ev' } := by
-  sorry
+  obtain ⟨hnt', hsp, hflat, -⟩ := fresh_universe_spell T.tables h
+  obtain ⟨hd, hcc⟩ := (fresh_universe_interns h).1
+  obtain ⟨rows0, rows, hr0, hrw, S⟩ := T.track
+  have hrw' : EnvRows ev' rows := hrw.kept ⟨hd, hcc⟩
+  have S' := S.keep (fun text hst => by
+    obtain ⟨K, hK, rfl⟩ := spellingText_mem hst
+    exact hsp K hK)
+  exact ⟨T.cache, T.route, T.unpacked, ⟨rows0, rows, hr0, hrw', S'⟩, hnt',
+    by change ev'.name_map.flat = none; rw [hflat]; exact T.flat, T.context, T.views, T.generations⟩
 
 theorem TrackPred.fresh_universe {P : parse.Input → Prop} (hP : TrackPred P) {inp : parse.Input}
     {ev' : env.Environment} {ps : Slice U32} {n : U32} (T : P inp)
     (h : inductive.fresh_universe inp.env ps = Result.ok (n, ev')) : P { inp with env := ev' } := by
-  sorry
+  exact hP.keep T fun cap Tc => Tc.fresh_universe h
 
 theorem CacheTracked.fresh_universe {inp : parse.Input} {ev' : env.Environment} {ps : Slice U32} {n : U32}
     (T : CacheTracked inp) (h : inductive.fresh_universe inp.env ps = Result.ok (n, ev')) :
@@ -219,7 +252,17 @@ theorem CacheTracked.fresh_universe {inp : parse.Input} {ev' : env.Environment} 
 theorem check_recursor_rules_trackP {P : parse.Input → Prop} (hP : TrackPred P) {inp out : parse.Input} {d : env.Decl}
     {checks checks' : nbe.Store} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : inductive.check_recursor_rules inp checks d = Result.ok (r, out, checks')) (T : P inp) : P out := by
-  sorry
+  unfold inductive.check_recursor_rules at h
+  obtain ⟨⟨ctx, i1⟩, _hc, h⟩ := bind_eq_ok h
+  simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
+  obtain ⟨⟨st, i2⟩, _hp, h⟩ := bind_eq_ok h
+  obtain ⟨⟨t, _⟩, -, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨r1, ck1⟩, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨t1, s⟩, -, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact hP.congr T rfl rfl rfl rfl
 
 theorem check_computation_rules_loop_trackP {P : parse.Input → Prop} (hP : TrackPred P) : ∀ (iter : core.slice.iter.Iter env.Decl) (inp : parse.Input)
     (checks : nbe.Store) (res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × nbe.Store),
@@ -249,14 +292,22 @@ theorem install_inductive_metadata_trackP {P : parse.Input → Prop} (hP : Track
     (h : inductive.install_inductive_metadata inp inds recursive reflexive nested result index_levels = Result.ok out)
     (T : P inp) (hp : ∀ i ∈ inds.val, ∃ x, lookupDeclInMap inp.env.decls i.d.name = Result.ok (some x)) :
     P out := by
-  sorry
+  unfold inductive.install_inductive_metadata at h
+  obtain ⟨i, hi, h1⟩ := bind_eq_ok h
+  unfold core.slice.Slice.iter at hi
+  cases Result.ok_injective hi
+  obtain ⟨iter, hiter, h2⟩ := bind_eq_ok h1
+  simp only [core.iter.traits.iterator.Iterator.zip.trait_default, core.iter.traits.iterator.Iterator.zip.default,
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter, bind_ok] at hiter
+  cases Result.ok_injective hiter
+  exact install_inductive_metadata_loop_trackP hP _ _ _ _ _ _ _ h2 T (by simpa [sliceRest] using hp)
 
 theorem install_inductive_metadata_track {inp out : parse.Input} {inds : Slice inductive.Ind}
     {recursive reflexive : Bool} {nested : Usize} {result : U32} {index_levels : Slice U32}
     (h : inductive.install_inductive_metadata inp inds recursive reflexive nested result index_levels = Result.ok out)
     (T : CacheTracked inp) (hp : ∀ i ∈ inds.val, ∃ x, lookupDeclInMap inp.env.decls i.d.name = Result.ok (some x)) :
-    CacheTracked out := by
-  sorry
+    CacheTracked out :=
+  install_inductive_metadata_trackP cacheTracked_trackPred h T hp
 
 theorem CacheTracked.rows {inp : parse.Input} (T : CacheTracked inp) : ∃ rows, EnvRows inp.env rows := by
   sorry
@@ -293,11 +344,13 @@ theorem generate_inner_track {inp out : parse.Input} {inds : Slice inductive.Ind
     {r : core.result.Result ((alloc.vec.Vec env.Decl) × Bool × Bool × U32 × (alloc.vec.Vec U32))
       (error_ast.Error error.Diagnostic)}
     {checks checks' : nbe.Store} (run : inductive.generate_inner inp checks inds ctors recnames = Result.ok (r, out, checks')) (T : CacheTracked inp) :
-    CacheTracked out := by
-  sorry
+    CacheTracked out :=
+  generate_inner_trackP cacheTracked_trackPred run T
 
 theorem CacheTracked.route {inp : parse.Input} (T : CacheTracked inp) : SpellingRouteTotal inp := by
-  sorry
+  obtain ⟨_, track⟩ := T
+  obtain ⟨_rows0, _rows, _hr0, _hrw, names⟩ := track.track
+  exact track.route.of_frame track.views names.names
 
 theorem CacheTracked.flat {inp : parse.Input} (T : CacheTracked inp) : inp.env.name_map.flat = none :=
   T.elim fun _ T => T.flat
