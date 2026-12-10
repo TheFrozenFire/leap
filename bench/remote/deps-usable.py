@@ -17,7 +17,7 @@ MAGIC = b'leapmod\0'
 ORIGIN_AT = 24
 ORIGINS = {0: 'built', 1: 'stand-in', 2: 'bootstrap'}
 CHECKOUTS = {'comppoly': SCRATCH / 'projects/CompPoly', 'compstark': SCRATCH / 'projects/CompStark',
-             'aeneas': SCRATCH / 'aeneas-lib/backends/lean'}
+             'aeneas': SCRATCH / 'aeneas-lib/backends/lean', 'strata': SCRATCH / 'projects/Strata', 'veil': SCRATCH / 'projects/veil'}
 
 
 def names(set_dir):
