@@ -141,7 +141,19 @@ theorem _root_.Layered.Nbe.Physical.Inv.term_stepIn {A : Bool} (hF : A = true �
         rw [← view_name_env (show (engineView { en with t := t', locals := lv, local_binders := lb }).env =
           (engineView en).env from rfl)]
         exact hn
-      exact NatReservedOK.mono_world hxw (hold n ⟨⟨op, s, hn', hop⟩,
+      have hxw' : WorldExtends (engineWorld en)
+          (engineWorld { en with t := t', locals := lv, local_binders := lb }) := hxw
+      have mono : NatReservedOK (engineWorld en) →
+          NatReservedOK (engineWorld { en with t := t', locals := lv, local_binders := lb }) := by
+        rintro ⟨hz, hs⟩
+        refine ⟨fun z hz' => ?_, fun s hs' => ?_⟩
+        · rw [hxw'.known] at hz' ⊢
+          obtain ⟨hk, d, hd, hsafe⟩ := hz z hz'
+          exact ⟨hk, d, hxw'.decl _ _ hd, hsafe⟩
+        · rw [hxw'.known] at hs' ⊢
+          obtain ⟨hk, d, hd, hsafe⟩ := hs s hs'
+          exact ⟨hk, d, hxw'.decl _ _ hd, hsafe⟩
+      exact mono (hold n ⟨⟨op, s, hn', hop⟩,
         ((hF rfl) en.t t' en.env en.context rows n ho.store ho.levels ho.env hxN hxL).mp hm⟩)
   have ho' : OuterOKIn A rows { en with t := t', locals := lv, local_binders := lb } :=
     ⟨hok, hlw, hinst, ho.nodes.extend hxN, ho.env.grow hxN ho.levels.mem hlw.mem hxL, ho.known, hnat⟩
