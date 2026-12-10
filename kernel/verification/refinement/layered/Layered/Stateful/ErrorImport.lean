@@ -560,7 +560,21 @@ theorem errorDiagnostic_import_loop_ok {names : verified_arena.Arena (alloc.sync
       (out : alloc.vec.Vec declaration.Signature × error.Importer),
       error.ErrorDiagnostic.import_loop v i index = .ok out →
       ImporterOK names src t₀ i → ImporterOK names src t₀ out.2 := by
-  sorry
+  partial_induct error.ErrorDiagnostic.import_loop
+  intro loop ih v importer index out h hi
+  by_cases hidx : index < alloc.vec.Vec.len v
+  · simp only [hidx, ↓reduceIte] at h
+    peel h as ⟨sx, hsx⟩
+    obtain ⟨s, _⟩ := sx
+    peel h as ⟨tyOut, hty⟩
+    obtain ⟨i1, imp1⟩ := tyOut
+    have hi1 : ImporterOK names src t₀ imp1 := importer_expr_ok hst hsn hty hi
+    peel h as ⟨s1x, hs1x⟩
+    obtain ⟨s1, _⟩ := s1x
+    exact ih _ _ _ _ h hi1
+  · simp only [hidx, ↓reduceIte] at h
+    cases Result.ok_injective h
+    exact hi
 
 /-- `Diagnostic::attach`'s loop over the provisional constants keeps `ImporterOK`. Route:
 `partial_induct error.Diagnostic.attach_loop0` with `importer_expr_ok`. -/
@@ -570,7 +584,20 @@ theorem diagnostic_attach_loop0_ok {names : verified_arena.Arena (alloc.sync.Arc
       (out : error.Importer × alloc.vec.Vec declaration.Signature × Usize),
       error.Diagnostic.attach_loop0 i pcs index = .ok out →
       ImporterOK names src t₀ i → ImporterOK names src t₀ out.1 := by
-  sorry
+  partial_induct error.Diagnostic.attach_loop0
+  intro loop ih importer pcs index out h hi
+  by_cases hidx : index < alloc.vec.Vec.len pcs
+  · simp only [hidx, ↓reduceIte] at h
+    peel h as ⟨sx, hsx⟩
+    obtain ⟨s, _⟩ := sx
+    peel h as ⟨tyOut, hty⟩
+    obtain ⟨i1, imp1⟩ := tyOut
+    have hi1 : ImporterOK names src t₀ imp1 := importer_expr_ok hst hsn hty hi
+    peel h as ⟨s1x, hs1x⟩
+    exact ih _ _ _ _ h hi1
+  · simp only [hidx, ↓reduceIte] at h
+    cases Result.ok_injective h
+    exact hi
 
 /-- A fresh `Terms` is sound and holds no name. Route: `Check.terms_new_invariants` (no cells, so
 `TermNamesIn` is vacuous; its level cells are `inputNewSrcLevels`, whose only cell is `Zero`). -/
