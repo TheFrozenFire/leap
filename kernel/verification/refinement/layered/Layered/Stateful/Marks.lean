@@ -1760,7 +1760,10 @@ theorem rollback_fields {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
     rw [(refresh_context_progress hrc).1]
     refine ⟨⟨t, hfz, hrw⟩, henv, ⟨iter, nm, hdr, hlp, htr⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
       rfl, rfl, him, him1, him2, hmv, ⟨pv, hpv, rfl⟩, ⟨fp, hfp, rfl⟩, ?_⟩
-    exact ⟨_, _, hrc, rfl⟩
+    refine ⟨_, self3, hrc, ?_⟩
+    rw [(refresh_context_progress hrc).1]
+
+#print axioms rollback_fields
 
 /-- A prefix of `b`'s arenas is a prefix of any store with `b`'s arena values. Each field rewrites with `he`'s or
 `hl`'s equation. -/
