@@ -117,7 +117,7 @@ end Matches
 /-- An image `from_mapped` returned on a backing observed as `all`, with the directory `d` the
 reading loads from it. -/
 def Loaded (all : Slice U8) (d : Directory) (img : alloc.sync.Arc Kernel.flat.Image) : Prop :=
-  ∃ (mapped : _root_.flat.Mapped) (f : ImageFormat), _root_.flat.observe mapped = Result.ok (all, true) ∧
+  ∃ (mapped : _root_.flat.mapped.Mapped) (f : ImageFormat), _root_.flat.observe mapped = Result.ok (all, true) ∧
     loadDirectory f (bytesOf all) = .ok d ∧ ImageOf mapped (.Ok img) (.ok d)
 
 theorem section_aligned (d : Directory) (id : Nat) (h : widths.getD (id - 1) 0 % 4 = 0) :

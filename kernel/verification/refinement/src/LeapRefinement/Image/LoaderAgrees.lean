@@ -1894,9 +1894,23 @@ theorem iterToList_of_runs {I T : Type _} {inst : core.iter.traits.iterator.Iter
     rw [alloc.vec.FromIteratorVec.iterToList, next]
     simp [ih]
 
+/-- An observation of a backing reads the backing's bytes. -/
+theorem observe_read {mapped : _root_.flat.mapped.Mapped} {all : Slice U8} {aligned : Bool}
+    (hobs : _root_.flat.observe mapped = ok (all, aligned)) : _root_.flat.mapped.Mapped.read mapped = ok all := by
+  unfold _root_.flat.observe at hobs
+  cases hr : _root_.flat.mapped.Mapped.read mapped with
+  | ok a =>
+    rw [hr, Std.bind_ok] at hobs
+    cases ha : _root_.flat.mapped.aligned a with
+    | ok b => rw [ha, Std.bind_ok] at hobs; cases hobs; rfl
+    | fail _ => rw [ha] at hobs; cases hobs
+    | div => rw [ha] at hobs; cases hobs
+  | fail _ => rw [hr] at hobs; cases hobs
+  | div => rw [hr] at hobs; cases hobs
+
 /-- The sections `from_mapped` collects run through the backing's range between each pair of
 bounds. -/
-theorem runs_sections (mapped : _root_.flat.Mapped) :
+theorem runs_sections (mapped : _root_.flat.mapped.Mapped) :
     ∀ (xs ys : List Usize), xs.length = ys.length →
       Runs (Kernel.core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator
           (Kernel.core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator
@@ -1917,7 +1931,7 @@ theorem runs_sections (mapped : _root_.flat.Mapped) :
         StdModel.arrayNext,
         Kernel.flat.Image.from_mapped.closure.Insts.CoreOpsFunctionFnMutTuplePairUsizeUsizeRangeUsize.call_mut,
         Kernel.flat.Image.from_mapped.closure_1.Insts.CoreOpsFunctionFnMutTupleRangeUsizeData.call_mut,
-        _root_.flat.Mapped.Insts.CoreCloneClone.clone]
+        _root_.flat.mapped.Mapped.Insts.CoreCloneClone.clone]
       rfl)
   | x :: xs, y :: ys, h => .more (by
       simp [Kernel.core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator,
@@ -1929,12 +1943,12 @@ theorem runs_sections (mapped : _root_.flat.Mapped) :
         StdModel.arrayNext,
         Kernel.flat.Image.from_mapped.closure.Insts.CoreOpsFunctionFnMutTuplePairUsizeUsizeRangeUsize.call_mut,
         Kernel.flat.Image.from_mapped.closure_1.Insts.CoreOpsFunctionFnMutTupleRangeUsizeData.call_mut,
-        _root_.flat.Mapped.Insts.CoreCloneClone.clone]) (runs_sections mapped xs ys (by simpa using h))
+        _root_.flat.mapped.Mapped.Insts.CoreCloneClone.clone]) (runs_sections mapped xs ys (by simpa using h))
   | [], _ :: _, h | _ :: _, [], h => by simp at h
 
 /-- A loaded image is a directory's: its declaration count, and each section the backing's byte
 range the directory gives it. -/
-def ImageOf (mapped : _root_.flat.Mapped) :
+def ImageOf (mapped : _root_.flat.mapped.Mapped) :
     core.result.Result (alloc.sync.Arc Kernel.flat.Image) core.io.error.Error →
       Except LoadError Directory → Prop
   | .Ok img, .ok d => img.count.val = d.count ∧ img.sections.val.length = sectionCount ∧
@@ -1945,7 +1959,7 @@ def ImageOf (mapped : _root_.flat.Mapped) :
   | _, _ => False
 
 /-- `Image::from_mapped` over a backing observed 8-byte aligned. -/
-theorem from_mapped_spec (mapped : _root_.flat.Mapped) (source : U64 × U64) (all : Slice U8)
+theorem from_mapped_spec (mapped : _root_.flat.mapped.Mapped) (source : U64 × U64) (all : Slice U8)
     (hobs : _root_.flat.observe mapped = ok (all, true)) {fp : U64}
     (hfp : _root_.flat.fingerprint = ok fp) (w64 : System.Platform.numBits = 64) :
     Kernel.flat.Image.from_mapped mapped source ⦃ r =>
@@ -1994,12 +2008,12 @@ theorem from_mapped_spec (mapped : _root_.flat.Mapped) (source : U64 × U64) (al
 /-- `Image::load`, the loader's entry point, over a backing observed 8-byte aligned. -/
 theorem load_spec (backing : alloc.sync.Arc (Dyn (fun t => core.convert.AsRef t (Slice U8))))
     (source : U64 × U64) (all : Slice U8)
-    (hobs : _root_.flat.observe (_root_.flat.packBacking backing) = ok (all, true)) {fp : U64}
+    (hobs : _root_.flat.observe (⟨(alloc.sync.Arc.deref backing).inst.as_ref (alloc.sync.Arc.deref backing).value⟩ : _root_.flat.mapped.Mapped) = ok (all, true)) {fp : U64}
     (hfp : _root_.flat.fingerprint = ok fp) (w64 : System.Platform.numBits = 64) :
     Kernel.flat.Image.load backing source ⦃ r =>
-      ImageOf (_root_.flat.packBacking backing) r (loadDirectory (formatOf source fp) (bytesOf all)) ⦄ := by
+      ImageOf (⟨(alloc.sync.Arc.deref backing).inst.as_ref (alloc.sync.Arc.deref backing).value⟩ : _root_.flat.mapped.Mapped) r (loadDirectory (formatOf source fp) (bytesOf all)) ⦄ := by
   unfold Kernel.flat.Image.load
-  simp only [_root_.flat.Mapped.new, Std.bind_ok]
+  simp only [_root_.flat.mapped.Mapped.new, Std.bind_ok]
   exact from_mapped_spec _ source all hobs hfp w64
 
 /-! ### The section accessors -/
@@ -2029,12 +2043,12 @@ theorem rangeOf_le {f : ImageFormat} {b : ByteArray} {d : Directory} (h : loadDi
   simpa [List.getElem!_eq_getElem?_getD] using this
 
 /-- The bytes of a section loaded from an observed backing: the backing's range. -/
-theorem data_bytes_loaded (mapped : _root_.flat.Mapped) (all : Slice U8)
+theorem data_bytes_loaded (mapped : _root_.flat.mapped.Mapped) (all : Slice U8)
     (hobs : _root_.flat.observe mapped = ok (all, true)) (r : core.ops.range.Range Usize)
     (h1 : r.start.val ≤ r.end.val) (h2 : r.end.val ≤ all.val.length) :
     Kernel.flat.Data.bytes (.Loaded mapped r) ⦃ s => s.val = all.val.slice r.start.val r.end.val ⦄ := by
   unfold Kernel.flat.Data.bytes
-  simp only [_root_.flat.mapped_bytes, hobs, Std.bind_ok, uncurry_apply_pair,
+  simp only [_root_.flat.mapped_bytes, observe_read hobs, Std.bind_ok, uncurry_apply_pair,
     core.ops.range.Range.Insts.CoreCloneClone.clone, core.clone.impls.CloneUsize.clone,
     core.slice.index.Slice.index]
   apply WP.spec_mono (core.slice.index.SliceIndexRangeUsizeSlice.index.step_spec _ _ ?_ ?_)
@@ -2052,7 +2066,7 @@ theorem wrapping_sub_one_val (id : Usize) (h1 : 1 ≤ id.val) :
 
 /-- `Image::section_bytes` of an image `from_mapped` returned: the file's bytes in the section's
 range. -/
-theorem section_bytes_spec (mapped : _root_.flat.Mapped) (all : Slice U8)
+theorem section_bytes_spec (mapped : _root_.flat.mapped.Mapped) (all : Slice U8)
     (hobs : _root_.flat.observe mapped = ok (all, true)) {f : ImageFormat} {d : Directory}
     (hd : loadDirectory f (bytesOf all) = .ok d) {img : alloc.sync.Arc Kernel.flat.Image}
     (himg : ImageOf mapped (.Ok img) (.ok d)) (id : Usize) (h1 : 1 ≤ id.val)
@@ -2187,7 +2201,7 @@ theorem cast_u32_spec (all : Slice U8) (d : Directory) (id : Nat) (hle : d.hi id
 
 /-- `Image::u32s` of an image `from_mapped` returned: the section's little-endian words, each the
 reading's `u32At`. -/
-theorem u32s_spec (mapped : _root_.flat.Mapped) (all : Slice U8)
+theorem u32s_spec (mapped : _root_.flat.mapped.Mapped) (all : Slice U8)
     (hobs : _root_.flat.observe mapped = ok (all, true)) {f : ImageFormat} {d : Directory}
     (hd : loadDirectory f (bytesOf all) = .ok d) {img : alloc.sync.Arc Kernel.flat.Image}
     (himg : ImageOf mapped (.Ok img) (.ok d)) (id : Usize) (h1 : 1 ≤ id.val)
@@ -2249,7 +2263,7 @@ theorem u64s_eq (img : alloc.sync.Arc Kernel.flat.Image) (id : Usize) :
 
 /-- `Image::u64s` of an image `from_mapped` returned: the section's little-endian words, each the
 reading's `u64At`. -/
-theorem u64s_spec (mapped : _root_.flat.Mapped) (all : Slice U8)
+theorem u64s_spec (mapped : _root_.flat.mapped.Mapped) (all : Slice U8)
     (hobs : _root_.flat.observe mapped = ok (all, true)) {f : ImageFormat} {d : Directory}
     (hd : loadDirectory f (bytesOf all) = .ok d) {img : alloc.sync.Arc Kernel.flat.Image}
     (himg : ImageOf mapped (.Ok img) (.ok d)) (id : Usize) (h1 : 1 ≤ id.val)
@@ -2291,7 +2305,7 @@ theorem records_eq (img : alloc.sync.Arc Kernel.flat.Image) (id : Usize) :
   rw [Std.bind_assoc]; congr 1; funext i; rw [Std.bind_assoc]
 
 /-- `Image::records` of an image `from_mapped` returned: the section's record count. -/
-theorem records_spec (mapped : _root_.flat.Mapped) (all : Slice U8)
+theorem records_spec (mapped : _root_.flat.mapped.Mapped) (all : Slice U8)
     (hobs : _root_.flat.observe mapped = ok (all, true)) {f : ImageFormat} {d : Directory}
     (hd : loadDirectory f (bytesOf all) = .ok d) {img : alloc.sync.Arc Kernel.flat.Image}
     (himg : ImageOf mapped (.Ok img) (.ok d)) (id : Usize) (h1 : 1 ≤ id.val)
@@ -2331,7 +2345,7 @@ theorem records_spec (mapped : _root_.flat.Mapped) (all : Slice U8)
 
 /-- The declaration index of an image `from_mapped` returned: its word view is the reading's
 `DECL_INDEX` words. -/
-theorem denseIndex_spec (mapped : _root_.flat.Mapped) (all : Slice U8)
+theorem denseIndex_spec (mapped : _root_.flat.mapped.Mapped) (all : Slice U8)
     (hobs : _root_.flat.observe mapped = ok (all, true)) {f : ImageFormat} {d : Directory}
     (hd : loadDirectory f (bytesOf all) = .ok d) {img : alloc.sync.Arc Kernel.flat.Image}
     (himg : ImageOf mapped (.Ok img) (.ok d)) :
@@ -2351,7 +2365,7 @@ theorem denseIndex_spec (mapped : _root_.flat.Mapped) (all : Slice U8)
   simp only [lift, Std.bind_ok, alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, hsub]
   have hget' : img.sections[DECL_INDEX - 1]? = some (Kernel.flat.Data.Loaded mapped range) := hget
   simp only [hget', Std.bind_ok, Kernel.flat.Data.Insts.CoreCloneClone.clone,
-    _root_.flat.Mapped.Insts.CoreCloneClone.clone, core.ops.range.Range.Insts.CoreCloneClone.clone,
+    _root_.flat.mapped.Mapped.Insts.CoreCloneClone.clone, core.ops.range.Range.Insts.CoreCloneClone.clone,
     core.clone.impls.CloneUsize.clone, WP.spec_ok]
   unfold Kernel.storage.packed.DenseIndex.as_slice
   have hr : (d.rangeOf DECL_INDEX).1 = range.start.val ∧ (d.rangeOf DECL_INDEX).2 = range.end.val := by
@@ -2364,7 +2378,7 @@ theorem denseIndex_spec (mapped : _root_.flat.Mapped) (all : Slice U8)
   simp [Directory.hi, Directory.lo, Directory.rangeOf, widths, DECL_INDEX]
 
 /-- `snapshot::decode::record` of an image `from_mapped` returned, in range: the reading's record. -/
-theorem record_spec (mapped : _root_.flat.Mapped) (all : Slice U8)
+theorem record_spec (mapped : _root_.flat.mapped.Mapped) (all : Slice U8)
     (hobs : _root_.flat.observe mapped = ok (all, true)) {f : ImageFormat} {d : Directory}
     (hd : loadDirectory f (bytesOf all) = .ok d) {img : alloc.sync.Arc Kernel.flat.Image}
     (himg : ImageOf mapped (.Ok img) (.ok d)) (id : Usize) (h1 : 1 ≤ id.val)

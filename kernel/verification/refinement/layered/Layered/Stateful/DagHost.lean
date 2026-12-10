@@ -24,7 +24,7 @@ def pathOfString (s : String) : std.path.Path := ⟨s.toUTF8.data.toList.map u8O
 
 /-- The bytes the kernel reads from a mapped `backing` are `bytes`. -/
 def MappedBytes (backing : Backing) (bytes : List UInt8) : Prop :=
-  ∃ s, _root_.flat.mapped_bytes (_root_.flat.packBacking backing) = .ok s ∧ bytesOfU8List s.val = bytes
+  ∃ s, _root_.flat.mapped_bytes (⟨(alloc.sync.Arc.deref backing).inst.as_ref (alloc.sync.Arc.deref backing).value⟩ : _root_.flat.mapped.Mapped) = .ok s ∧ bytesOfU8List s.val = bytes
 
 /-! ### The ABI -/
 
