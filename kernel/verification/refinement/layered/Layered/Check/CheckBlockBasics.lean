@@ -614,8 +614,18 @@ theorem StoreInvAt.recursor_names {ctx : synthetic.Context} (hRN : RecursorNames
     (hv : VerdictsOK inp.t inp.env ctx inp.package_verdicts.2) (hvs : VerdictsOK inp.t inp.env ctx s.native) :
     VerdictsOK inp.t inp'.env ctx inp.package_verdicts.2 ∧
     StoreInvAt ctx inp.t inp'.env kn s := by
-  sorry
-
+  obtain ⟨_, _, _, hE'⟩ := reserved_recursor_names_ok h hE
+  obtain ⟨_, _, _, ha⟩ := hRN _ _ _ _ _ hnt h
+  have hvs' : VerdictsOK inp.t inp'.env ctx s.native := fun n hn =>
+    ha _ _ _ _ n hok hlw hE hE' (TermArenasExtend.refl _) (ArenaExtends.refl _) (fun _ _ h => h) (hvs n hn)
+  have hv' : VerdictsOK inp.t inp'.env ctx inp.package_verdicts.2 := fun n hn =>
+    ha _ _ _ _ n hok hlw hE hE' (TermArenasExtend.refl _) (ArenaExtends.refl _) (fun _ _ h => h) (hv n hn)
+  refine ⟨hv', ?_⟩
+  intro en ht hev hctx hkn
+  obtain ⟨G, hG⟩ := hst { en with env := inp.env } ht rfl hctx hkn
+  exact ⟨G, (StoreInv.env_grow hG hE hE' (fun _ _ h => h)).mono_world_of_native
+    (recursor_names_world hRN hnt h hok hlw hE ht hev hctx)
+    (VerdictsOK.nativeOK_for (by rw [ht, hev, hctx]; exact hvs'))⟩
 /-- `builtins::validate` (`builtins.rs:68-137`) grows the term store, keeping its invariants: it checks a
 reserved declaration's signature on a fresh checker over the terms. -/
 def BuiltinsValidateFrame : Prop :=
