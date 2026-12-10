@@ -20,8 +20,8 @@ and `Model.K.FlushOK`:
   `batch.env.name_intern` empty;
 - Per-call worker-delivery contracts (`WorkerOutcomeOK`, `FlushWorkerContracts`) parameterizing
   the `catch_worker` (`worker_run` and `recheck_run`) / `checkers.run` / `Handle.wait` sites
-  without global std/host axioms (discharged on `σ.replay` by `StepSim` Seam C /
-  `Host/AttemptFinish.lean`): `worker_entry_phys_sound`, `join_abandoned_frame`,
+  without global std/host axioms (discharged on `σ.replay` by `StepSim` Seam C over the derived
+  worker cores' recoveries and the `catch_unwind` law of the pinned `catch_worker`): `worker_entry_phys_sound`, `join_abandoned_frame`,
   `recheck_phys_frame`, `dispatch_batch_phys_frame`, `settle_batch_loop_phys_and_coverage`,
   `settle_batch_phys_frame`, `settle_batch_coverage_ok`, `settle_batch_sound`;
 - Top-level M4 simulation theorems: `check_queued_with_order_sim`, `flush_with_order_sim`,
@@ -160,7 +160,7 @@ def CoveredJobsChecked (s₀ : parse.Input) (rows : U32 → Option env.Decl)
       JobCheckedOK s₀ rows ev job
 
 /-- What every worker outcome delivered by `Handle.wait` satisfies (established by
-`worker_entry_phys_sound` on `σ.replay` via `StepSim` Seam C / `Host/AttemptFinish.lean`). -/
+`worker_entry_phys_sound` on `σ.replay` via `StepSim` Seam C over the derived worker cores' recoveries). -/
 def WorkerOutcomeOK (s₀ : parse.Input) (rows : U32 → Option env.Decl) (batch : parse.Batch)
     (outcome : (core.result.Result Unit (Usize × error_ast.Error error.Diagnostic)) ×
       nbe.Store × Bool × Bool × alloc.vec.Vec (Usize × Usize)) : Prop :=
@@ -172,7 +172,8 @@ def WorkerOutcomeOK (s₀ : parse.Input) (rows : U32 → Option env.Decl) (batch
 
 /-- Per-call worker-delivery contracts for `dispatch_batch` / `settle_batch` / `worker_entry` /
 `recheck` on a single flush of `(s₀, k, g)` (no global axioms on `checkers.run`, `Handle.wait`, or
-`catch_worker`; discharged on `σ.replay` by `StepSim` Seam C / `Host/AttemptFinish.lean`):
+`catch_worker`; discharged on `σ.replay` by `StepSim` Seam C over the derived worker cores' recoveries and the
+`catch_unwind` law of the pinned `catch_worker`):
 1. Every handle `Checkers::run` produces during `dispatch_batch` for `batch` delivers only
    `WorkerOutcomeOK s₀ g.rows batch` outcomes when `Handle.wait` returns `.Ok`.
 2. Every `.Ok res` returned by `catch_worker` on `parse.worker_run` inside `parse.worker_entry`
@@ -411,8 +412,8 @@ theorem worker_run_phys_sound {R : Type} {inst : parse.Ranges R}
   sorry
 
 /-- `parse.worker_entry` (`parse.rs:3521-3540`): wraps `worker_run_phys_sound` in `catch_worker`
-under the per-call `catchOk` hypothesis (discharged by `FlushWorkerContracts.workerCatch` /
-`Host/AttemptFinish.lean` on `σ.replay`; a caught panic returns `Store::default()`, empty
+under the per-call `catchOk` hypothesis (discharged by `FlushWorkerContracts.workerCatch` on `σ.replay`
+through the `catch_unwind` law of the pinned `catch_worker`; a caught panic returns `Store::default()`, empty
 `covered`, and a storage-free error). -/
 theorem worker_entry_phys_sound {R : Type} {inst : parse.Ranges R}
     {s₀ : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}

@@ -48,6 +48,7 @@ public import LeapRefinement.Host.Transfer.Arms
 public import LeapRefinement.Host.SiteCode
 public import LeapRefinement.Host.Transfer.PageCache
 public import LeapRefinement.Host.Transfer.DecodedBytes
+public import LeapRefinement.EndStatement.ModulePinned
 public import LeapRefinement.Host.Unreached
 public import LeapRefinement.Host.ReadCheckControls
 public import LeapRefinement.Host.BoundaryControls

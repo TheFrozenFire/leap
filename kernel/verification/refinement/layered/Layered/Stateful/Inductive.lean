@@ -186,7 +186,7 @@ A single `reply` function of the environment is faithful to the real run because
 `check_block` chain calls `with_saved_decls` (and hence `save_decls`) at most once per call
 (`inductive.rs:3783`, on the nested branch only). Each `…Reply` unfolding below is pinned to the
 extracted `Kernel.Funs` source at `deviceReply` (catching any transcription drift immediately).
-Once the derived host cores for this chain are generated in `Host/Generated.lean`, a bridge lemma
+Over the derived host cores for this chain (`Host/Generated/Bodies`), a bridge lemma
 showing that each derived core under `CursorContractsOK` agrees with its `…Reply` unfolding at the
 cursor's `.exclusive` reply connects these frames directly to the kernel's run. -/
 

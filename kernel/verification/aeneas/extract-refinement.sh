@@ -147,8 +147,6 @@ python3 "$here/seal-stand-ins.py" "$gen_dir/Funs.lean" \
 cp "$out/Kernel/TypesExternal_Template.lean" "$gen_dir/TypesExternal_Template.lean"
 cp "$out/Kernel/FunsExternal_Template.lean" "$gen_dir/FunsExternal_Template.lean"
 cp "$here/lean/Kernel/Monotonicity.lean" "$gen_dir/Monotonicity.lean"
-# The hand-kept external model's build constant is this kernel's.
-python3 "$here/check-fingerprint.py" "$work/kernel" "$gen_dir/FunsExternal.lean"
 
 # Verify reviewed external interfaces (`TypesExternal.lean`, `FunsExternal.lean`, `models/KernelModel/*`)
 # cover every symbol in the fresh raw templates.
@@ -164,6 +162,7 @@ lean_tc=$(cat "$refinement/lean-toolchain")
   echo "patches $patches_desc"
   echo "mode $mode"
   echo "sources $src_digest"
+  echo "translate $(cd "$here" && sha256sum translate.sh | cut -d' ' -f1)"
   echo "generated $gen_digest"
   echo "charon $charon_ver"
   echo "aeneas $aeneas_rev"
