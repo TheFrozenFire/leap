@@ -68,9 +68,9 @@ axiom core.cell.Cell (T : Type _) : Type
 @[rust_type "core::io::error::Error"]
 axiom core.io.error.Error : Type
 
-/-- [leap_kernel::flat::Mapped]
-    Source: 'src/flat.rs', lines 42:0-42:34 -/
-axiom flat.Mapped : Type
+/-- [leap_kernel::flat::mapped::Mapped]
+    Source: 'src/flat.rs', lines 47:4-47:45 -/
+axiom flat.mapped.Mapped : Type
 
 /-- [alloc::collections::vec_deque::VecDeque]
     Source: '/rustc/library/alloc/src/collections/vec_deque/mod.rs', lines 104:0-107:1
@@ -339,6 +339,20 @@ axiom std.sync.mpsc.Receiver (T : Type _) : Type
     Visibility: public -/
 @[rust_type "std::sync::mpsc::SyncSender"]
 axiom std.sync.mpsc.SyncSender (T : Type _) : Type
+
+/-- [std::thread::builder::Builder]
+    Source: '/rustc/library/std/src/thread/builder.rs', lines 49:0-49:18
+    Name pattern: [std::thread::builder::Builder]
+    Visibility: public -/
+@[rust_type "std::thread::builder::Builder"]
+axiom std.thread.builder.Builder : Type
+
+/-- [std::thread::join_handle::JoinHandle]
+    Source: '/rustc/library/std/src/thread/join_handle.rs', lines 71:0-71:24
+    Name pattern: [std::thread::join_handle::JoinHandle]
+    Visibility: public -/
+@[rust_type "std::thread::join_handle::JoinHandle"]
+axiom std.thread.join_handle.JoinHandle (T : Type _) : Type
 
 /-- [std::thread::local::LocalKey]
     Source: '/rustc/library/std/src/thread/local.rs', lines 115:0-115:31

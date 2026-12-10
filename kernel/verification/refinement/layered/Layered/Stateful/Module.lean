@@ -98,6 +98,10 @@ def ByteBuf.writeBytes (buf : ByteBuf) (src : List UInt8) : ByteBuf :=
     let out := padded.take buf.pos ++ src ++ padded.drop (buf.pos + src.length)
     ⟨out, buf.pos + src.length⟩
 
+-- No bytes written past the end pad no zeros.
+example : ByteBuf.writeBytes { bytes := [], pos := 3 } ([] : List UInt8) = { bytes := [], pos := 3 } := by
+  simp [ByteBuf.writeBytes]
+
 /-- `core::io::Write` on `ByteBuf` (`Types.lean:85-90`), parameterized by an `IoError` for position
 overflow (never hit on the `.Ok` path). -/
 def ByteBuf.writeInst (ioErr : core.io.error.Error) : core.io.write.Write ByteBuf where
@@ -141,6 +145,19 @@ abbrev Backing :=
 def BackingBytes (backing : Backing) (bytes : List UInt8) : Prop :=
   ∃ s : Slice Std.U8, (alloc.sync.Arc.deref backing).inst.as_ref (alloc.sync.Arc.deref backing).value = .ok s ∧
     bytesOfU8List s.val = bytes
+
+/-- `backing` exposes `bytes` exactly when the handle on it (`Mapped::new`) reads them back (`Mapped::read`). -/
+theorem backingBytes_iff_mapped (backing : Backing) (bytes : List UInt8) :
+    BackingBytes backing bytes ↔
+      ∃ m s, _root_.flat.mapped.Mapped.new backing = .ok m ∧ _root_.flat.mapped.Mapped.read m = .ok s ∧
+        bytesOfU8List s.val = bytes := by
+  constructor
+  · rintro ⟨s, h, hb⟩
+    exact ⟨_, s, rfl, h, hb⟩
+  · rintro ⟨m, s, hn, hr, hb⟩
+    simp only [_root_.flat.mapped.Mapped.new] at hn
+    cases Result.ok_injective hn
+    exact ⟨s, hr, hb⟩
 
 /-- Convert an Aeneas `parse.artifact.manifest.Provenance` into `Model.Provenance`. -/
 def provenanceOfRaw : parse.artifact.manifest.Provenance → Model.Provenance

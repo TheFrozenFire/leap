@@ -280,12 +280,16 @@ def checkSites (inst : Name) (allowed : NameSet) (roots : Array Name) : MetaM Un
 recovery or rule of another host instance: the cores of the host instance `I` read only its sites. -/
 elab "check_core_sites " inst:ident " within " emb:term : command => do
   let inst := inst.getId
+  let m := (← getEnv).mainModule
+  unless (`LeapRefinement.Host ++ inst ++ `Bodies).isPrefixOf m do
+    throwError "this command checks the Bodies of {inst}, but runs in {m}"
   let roots := (← getEnv).constants.map₂.toList.map (·.1) |>.toArray
   let allowed ← liftTermElabM do
     let allowed ← siteImage (← instantiateMVars (← Term.elabTermAndSynthesize emb none))
     checkSites inst allowed roots
     return allowed
   let cores := roots.filter fun n => (`Leap.Host ++ inst ++ `Body).isPrefixOf n && !n.isInternal
+  if cores.isEmpty then throwError "this module declares no core of {inst}"
   logInfo m!"{cores.size} cores of {inst} read only the sites {allowed.toList}"
 
 /-- The named constants name only the sites in the image of `emb` and no constant of a host instance other than `I`
@@ -294,5 +298,17 @@ elab "check_sites_of " inst:ident " within " emb:term " at " "[" roots:ident,* "
   let roots ← roots.getElems.mapM fun id => realizeGlobalConstNoOverload id
   checkSites inst.getId (← siteImage (← instantiateMVars (← Term.elabTermAndSynthesize emb none))) roots
   logInfo m!"the constants read only sites of {inst.getId}"
+
+/-- Fail on the first root whose closure (types and values, as `refuse_in_cores` follows them) reaches a listed item:
+the statement, whose roots these are, uses none of them. -/
+elab "unreached " "[" names:ident,* "]" " from " "[" roots:ident,* "]" : command => do
+  let listed ← names.getElems.mapM fun id => liftCoreM (realizeGlobalConstNoOverload id)
+  let roots ← roots.getElems.mapM fun id => liftCoreM (realizeGlobalConstNoOverload id)
+  let unused := listed.foldl (·.insert ·) ({} : NameSet)
+  let safe ← IO.mkRef ({} : NameSet)
+  for n in roots do
+    if let some path ← liftTermElabM (reachesRefused edges unused.contains safe n) then
+      throwError "{n} reaches the unused {path.getLast!}: {path}"
+  logInfo m!"{roots.size} roots reach none of the {listed.size} unused items"
 
 end Leap.Host.Refused

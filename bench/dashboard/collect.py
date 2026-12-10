@@ -22,6 +22,8 @@ SITE = HOME / 'sites/leap'
 HISTORY = SITE / 'data/history.ndjson'
 WEBROOT = SITE / 'current'
 PROJECTS = ('aeneas', 'comppoly', 'compstark')
+# The verification suite, speed's second headline beside Mathlib: the projects' own modules, by wall time.
+SUITE = PROJECTS + ('strata', 'veil')
 STAGES = ('load', 'parse', 'elaborate', 'compile', 'check', 'write')
 RUN = re.compile(r'^\d{4}-\d{4}-[0-9a-f]{7,}$')
 # A dependency run whose board has not changed for longer than its service may run is over.
@@ -182,15 +184,16 @@ def guards(out, sha):
 def wall(out, files):
     """Each project's full build's wall time on 8 CPUs (files-P's wall.json, with its lanes and machine) into
     FILES[P]['wall'], with stock's wall time on the same CPU (cpu-id.sh) and VM type (stock-wall/MACHINE/P.json)."""
-    for p in PROJECTS:
+    for p in SUITE:
         w = text(out / 'files' / p / 'wall.json')
         if not w:
             continue
         w = json.loads(w)
-        r = {'ours': w['wall'], 'lanes': w['lanes'], 'machine': w.get('machine')}
+        r = {'ours': w['wall'], 'oursWarm': w.get('warm'), 'lanes': w['lanes'], 'machine': w.get('machine')}
         stock = text(SCRATCH / 'stock-wall' / str(w.get('machine')) / f'{p}.json')
         if stock:
             r['stock'] = json.loads(stock)['wall']
+            r['stockWarm'] = json.loads(stock).get('warm')
         files.setdefault(p, {})['wall'] = r
 
 

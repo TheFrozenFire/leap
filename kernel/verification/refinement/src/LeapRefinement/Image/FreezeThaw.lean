@@ -243,7 +243,7 @@ theorem base_get_packed {T : Type} (inst : Kernel.storage.PageRecord T) {b : Ker
 theorem data_clone_eq (x : Kernel.flat.Data) :
     Kernel.flat.Data.Insts.CoreCloneClone.clone x = Result.ok x := by
   cases x <;> simp [Kernel.flat.Data.Insts.CoreCloneClone.clone, lift, alloc.sync.Arc.clone,
-    _root_.flat.Mapped.Insts.CoreCloneClone.clone, core.ops.range.Range.Insts.CoreCloneClone.clone,
+    _root_.flat.mapped.Mapped.Insts.CoreCloneClone.clone, core.ops.range.Range.Insts.CoreCloneClone.clone,
     core.clone.impls.CloneUsize.clone]
 
 /-- `share` keeps a packed base, reading through the cache the `share` closure returns. -/

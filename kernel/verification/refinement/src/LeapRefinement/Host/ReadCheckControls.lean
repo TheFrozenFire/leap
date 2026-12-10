@@ -190,4 +190,26 @@ check_sites_of Generated within CapacitySite.toSite at [readsExclusive]
 fails_closed "which is neither a site of Generated nor its own"
 check_sites_of Generated within CapacitySite.toSite at [readsThroughHelper]
 
+-- A family covered by an embedding that keeps its parameters.
+check_family_covered CapacitySite.toSite at Site.vecCapacity
+
+/-- A host instance with one decoded-bytes site: a single member of the family. -/
+inductive OneKindSite where
+  | u32
+
+def OneKindSite.toSite : OneKindSite → Site
+  | .u32 => .decodedBytes .U32
+
+-- A family of which the embedding covers one member.
+fails_closed "does not cover the family"
+check_family_covered OneKindSite.toSite at Site.decodedBytes
+
+-- A rule check outside the instance's rules module.
+fails_closed "but runs in"
+check_host_rules Generated within @id Leap.Host.Generated.Site
+
+-- A recovery walk outside the instance's recovery modules.
+fails_closed "but runs in"
+check_host_reads Pure
+
 end Leap.Host.ReadCheck.Controls
