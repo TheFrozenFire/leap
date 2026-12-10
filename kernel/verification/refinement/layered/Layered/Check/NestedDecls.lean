@@ -245,8 +245,8 @@ theorem check_restored_env {inp out : parse.Input} {checks checks' : nbe.Store} 
     (h : inductive.check_restored inp checks d = Result.ok (r, out, checks')) : out.env = inp.env := by
   sorry
 
-theorem check_all_restored_env {inp out : parse.Input} {restored : Slice env.Decl} {r}
-    (h : inductive.check_all_restored inp restored = Result.ok (r, out)) : out.env = inp.env := by
+theorem check_all_restored_env {inp out : parse.Input} {checks checks' : nbe.Store} {restored : Slice env.Decl} {r}
+    (h : inductive.check_all_restored inp checks restored = Result.ok (r, out, checks')) : out.env = inp.env := by
   sorry
 
 end Layered.Check

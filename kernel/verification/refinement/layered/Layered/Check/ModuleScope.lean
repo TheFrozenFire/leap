@@ -2,6 +2,7 @@ import Layered.Check.EnvInsert
 import Layered.Check.NdjsonDeps
 import Layered.Check.PackageContext
 import Layered.Check.ViewRoutes
+import LeapRefinement.Decode
 
 /-! # Name resolution at a module checker capture -/
 
@@ -181,7 +182,9 @@ theorem literal_dependencies_in_imports {inp : parse.Input} {names : Slice Str} 
 
 noncomputable abbrev moduleMapGet {α : Type} [MapRecord (U32 × α)] (m : storage.Map U32 α) (key : U32) :
     Result (Option α) :=
-  lookupU32Key m key
+  storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+    U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+    (core.borrow.Borrow.Blanket U32) MapRecord.record m key
 
 /-- The section writer's dependency lookup uses the closure of the registered module, even
 after the active view has closed. -/

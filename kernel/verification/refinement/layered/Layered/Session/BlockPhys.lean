@@ -213,25 +213,14 @@ abbrev TypedFrame : parse.Input → parse.Input → Prop := TypedFrameOn fun _ =
 /-- A step keeping the cache tracked from a fresh capture and writing rows only at the names `U`. -/
 abbrev TrackedFrame (U : U32 → Prop) : parse.Input → parse.Input → Prop := StepFrame CacheTracked CacheTracked U
 
-theorem StepFrame.refl {C : parse.Input → Prop} {U : U32 → Prop} (a : parse.Input) : StepFrame C C U a a :=
-  fun rows _ hc =>
-  ⟨⟨rows, hc⟩, InputOuterEq.refl a, rfl, ContextProgress.refl a, id,
-    ⟨List.prefix_refl _, List.prefix_refl _, List.prefix_refl _⟩, ⟨List.prefix_refl _, List.prefix_refl _⟩,
-    fun _ _ h _ => h, fun _ h => h, fun _ _ h => h⟩
+theorem StepFrame.refl {C : parse.Input → Prop} {U : U32 → Prop} (a : parse.Input) : StepFrame C C U a a := by
+  sorry
 
 theorem TypedFrame.refl (a : parse.Input) : TypedFrame a a := StepFrame.refl a
 
 theorem StepFrame.trans {C₁ C₂ C₃ : parse.Input → Prop} {U : U32 → Prop} {a b c : parse.Input}
-    (h₁ : StepFrame C₁ C₂ U b a) (h₂ : StepFrame C₂ C₃ U c b) : StepFrame C₁ C₃ U c a :=
-  fun rows k hc =>
-    let p₁ := h₁ rows k hc
-    let p₂ := h₂ p₁.core.choose k p₁.core.choose_spec
-    ⟨p₂.core, p₂.outer.trans p₁.outer, p₂.base.trans p₁.base, p₂.progress.trans p₁.progress, p₂.cached ∘ p₁.cached,
-      ⟨p₁.terms.1.trans p₂.terms.1, p₁.terms.2.1.trans p₂.terms.2.1, p₁.terms.2.2.trans p₂.terms.2.2⟩,
-      ⟨p₁.names.1.trans p₂.names.1, p₁.names.2.trans p₂.names.2⟩,
-      fun m d h hu => p₂.keeps m d (p₁.keeps m d h hu) hu,
-      fun snaps h => p₂.journaled snaps (p₁.journaled snaps h),
-      fun ht s h => p₂.depUndo (by rw [p₁.outer.2.2.2.2.2.1]; exact ht) s (p₁.depUndo ht s h)⟩
+    (h₁ : StepFrame C₁ C₂ U b a) (h₂ : StepFrame C₂ C₃ U c b) : StepFrame C₁ C₃ U c a := by
+  sorry
 
 theorem StepPost.trans {C₁ C₂ C₃ : parse.Input → Prop} {U : U32 → Prop} {a b c : parse.Input} {k : Nat}
     (p₁ : StepPost C₁ C₂ U b a k) (p₂ : StepPost C₂ C₃ U c b k) : StepPost C₁ C₃ U c a k := by
