@@ -90,5 +90,8 @@ reject("indented declaration", {SOUNDNESS: replaced("def SoundTranscript (tr : T
 MANIFEST = "../audit/statement-files.tsv"
 reject("two blob rows", {MANIFEST: lambda t: t + THEOREM + "\tblob\t" + "0" * 40 + "\n"},
        "exactly one blob row for each statement file")
+reject("identical blob row twice", {MANIFEST: lambda t: t + next(
+    line for line in t.splitlines() if line.startswith(THEOREM + "\tblob\t")) + "\n"},
+       "exactly one blob row for each statement file")
 reject("line endings", {THEOREM: lambda t: t.replace("\n", "\r\n")}, "differs from the reviewed blob")
 print("all planted changes rejected")

@@ -177,7 +177,7 @@ def check(read):
         raise ValueError(f"missing reviewed declarations: {sorted(missing)}")
     if theorem is None or " ".join(theorem.split()) != " ".join(KERNEL_SOUND.split()):
         raise ValueError("kernel_sound differs from the reviewed statement and forwarding proof")
-    blob_rows = [(file, name) for file, kind, name in reviewed if kind == "blob"]
+    blob_rows = [(row[0], row[2]) for row in manifest_rows[1:] if row[1] == "blob"]
     reviewed_blobs = dict(blob_rows)
     if len(blob_rows) != len(reviewed_blobs) or set(reviewed_blobs) != set(FILES):
         raise ValueError("the manifest must hold exactly one blob row for each statement file")
