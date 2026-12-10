@@ -131,15 +131,54 @@ theorem get_base_loop_irrel {K V Q : Type} (H : core.hash.Hash K) (E : core.cmp.
     ∀ (n : Nat) (s remaining : Usize), remaining.val = n → ∀ m1 m2 : storage.Map K V,
       storage.Map.get_base_loop H E B P m1 key val slots hash s remaining bb sl =
       storage.Map.get_base_loop H E B P m2 key val slots hash s remaining bb sl := by
-  sorry
+  intro n
+  induction n using Nat.strong_induction_on with
+  | _ n ih =>
+    intro s remaining hn m1 m2
+    rw [storage.Map.get_base_loop]
+    conv_rhs => rw [storage.Map.get_base_loop]
+    by_cases hpos : remaining > 0#usize
+    · have hpos' : 0 < remaining.val := by simpa using hpos
+      let r1 := Usize.wrapping_sub remaining 1#usize
+      have hr1v : r1.val = remaining.val - 1 :=
+        Leap.Refinement.Models.usize_wrapping_pred_val remaining hpos'
+      have IH : ∀ s', storage.Map.get_base_loop H E B P m1 key val slots hash s' r1 bb sl =
+          storage.Map.get_base_loop H E B P m2 key val slots hash s' r1 bb sl :=
+        fun s' => ih r1.val (by omega) s' r1 rfl m1 m2
+      simp only [hpos, ↓reduceIte, lift, bind_ok]
+      congr 1; funext entry
+      by_cases he : entry = 0#u64
+      · simp [he]
+      · simp only [he, ↓reduceIte, Aeneas.Std.bind_assoc]
+        congr 1; funext s2
+        cases s2 with
+        | inl _ =>
+          simpa only [bind_ok, Aeneas.Std.uncurry_apply_pair] using
+            IH (s.wrapping_add 1#usize &&& (Slice.len slots).wrapping_sub 1#usize)
+        | inr o => simp
+    · simp only [hpos, ↓reduceIte]
 
 /-- A flat map lookup reads only the map's flat table. -/
 theorem get_base_flat {K V Q : Type} (H : core.hash.Hash K) (E : core.cmp.Eq K) (S : storage.StableHash K)
     (H1 : core.hash.Hash Q) (E1 : core.cmp.Eq Q) (S1 : storage.StableHash Q) (B : core.borrow.Borrow K Q)
     (P : storage.PageRecord (K × V)) {m m' : storage.Map K V} (hf : m'.flat = m.flat) (q : Q) :
     storage.Map.get_base H E S H1 E1 S1 B P m' q = storage.Map.get_base H E S H1 E1 S1 B P m q := by
-  sorry
-
+  unfold storage.Map.get_base
+  rw [hf]
+  congr 1; funext o
+  cases o with
+  | none => rfl
+  | some val =>
+    dsimp only
+    congr 1; funext fm
+    cases fm.lookup with
+    | MappedDense _ => rfl
+    | MappedHash packed =>
+      dsimp only
+      congr 1; funext slots
+      congr 1; funext hash
+      congr 1; funext s
+      rw [get_base_loop_irrel H E1 B P q val slots hash fm.entries packed _ s (Slice.len slots) rfl m' m]
 section
 variable (H : core.hash.Hash K) (E : core.cmp.Eq K) (S : storage.StableHash K) (H1 : core.hash.Hash Q)
   (E1 : core.cmp.Eq Q) (S1 : storage.StableHash Q) {B : core.borrow.Borrow K Q} {f : K → Q}
