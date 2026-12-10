@@ -1,5 +1,6 @@
 import Lean.Compiler.LCNF.StructProjCases
 import Lean.Compiler.LCNF.Simp
+import Lean.Compiler.LCNF.ToLCNF
 import Lean.Compiler.LCNF.ToImpure
 import Lean.Compiler.LCNF.Simp.ConstantFold
 import Lean.Elab.Command
@@ -101,3 +102,15 @@ run_meta withoutModifyingEnv do
     let some runtime ← findParam? (pu := .impure) p.fvarId | throwError "missing impure parameter"
     unless original.type == nat && runtime.type != nat do
       throwError "the pure and impure local contexts did not retain their own parameter types"
+
+run_meta do
+  let nat := mkConst ``Nat
+  let body := Expr.letE .anonymous nat (.bvar 0) (.bvar 0) false
+  let value := Expr.lam .anonymous nat body .default
+  CompilerM.run (phase := .base) do
+    let code ← toLCNF value (.forallE .anonymous nat nat .default)
+    let .fun f (.return _) := code | throwError "expected a local function"
+    let #[p] := f.params | throwError "expected one parameter"
+    let .let d (.return id) := f.value | throwError "expected a local let"
+    unless p.binderName.getPrefix == `_y && d.binderName.getPrefix == `_x && d.fvarId == id do
+      throwError "anonymous source binders need fresh compiler names"

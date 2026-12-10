@@ -706,16 +706,17 @@ impl<'a> ToLcnfRunner<'a> {
         let lean_bn = self.cleanup_binder_name(rt, bn);
         let lcnf_ty = self.to_lcnf_type(rt, ty)?;
         let lean_ty = boundary::lean_expr(&mut rt.host, lcnf_ty);
-        let lean_fv = self.overlay.mk_fresh_fvar_id();
-        let param_obj = Obj::<LcnfParam>::new(lean_fv.clone(), lean_bn, lean_ty, borrow);
-        self.overlay.add_param_fresh(param_obj.clone());
-        let fv_expr = rt.elab().m.push_local_raw(bn, ty, None, BI::Default);
+        let source_name = syntax::native_name_ref(&mut rt.host, lean_bn.borrow());
+        let param_obj = self.overlay.mk_param(lean_bn, lean_ty, borrow);
+        let lean_fv = param_obj.borrow().fvar_id().to_owned();
+        let binder_name = syntax::native_name_ref(&mut rt.host, param_obj.borrow().binder_name());
+        let fv_expr = rt.elab().m.push_local_raw(source_name, ty, None, BI::Default);
         let native_fv = rt.elab().m.fvar_id(fv_expr);
         self.bind_fvar(rt, native_fv, lean_fv.clone(), lcnf_ty);
         let np = NativeParam {
             native_fv,
             lean_fv,
-            bn_native: bn,
+            bn_native: binder_name,
             lcnf_ty,
             lean: param_obj,
         };
@@ -757,10 +758,10 @@ impl<'a> ToLcnfRunner<'a> {
             NativeArg::Erased | NativeArg::Type(_) => Obj::<LcnfLetValue>::erased(),
         };
         let lean_ty = boundary::lean_expr(&mut rt.host, lcnf_ty);
-        let lean_fv = self.overlay.mk_fresh_fvar_id();
-        let decl_obj = Obj::<LcnfLetDecl>::new(lean_fv.clone(), lean_bn, lean_ty, val_lean);
-        self.overlay.add_let_fresh(decl_obj.clone());
-        let fv_expr = rt.elab().m.push_local_raw(bn, ty, Some(val), BI::Default);
+        let source_name = syntax::native_name_ref(&mut rt.host, lean_bn.borrow());
+        let decl_obj = self.overlay.mk_let_decl(lean_bn, lean_ty, val_lean);
+        let lean_fv = decl_obj.borrow().fvar_id().to_owned();
+        let fv_expr = rt.elab().m.push_local_raw(source_name, ty, Some(val), BI::Default);
         let native_fv = rt.elab().m.fvar_id(fv_expr);
         self.bind_fvar(rt, native_fv, lean_fv, lcnf_ty);
         self.seq.push(Element::Let(decl_obj.clone()));
@@ -808,7 +809,7 @@ impl<'a> ToLcnfRunner<'a> {
     }
 
     fn infer_let_value_type<C: Core>(
-        &self,
+        &mut self,
         rt: &mut Rt<MetaHost<C>>,
         lv: &NativeLetValue,
     ) -> ToR<Expr> {
@@ -823,19 +824,22 @@ impl<'a> ToLcnfRunner<'a> {
             NativeLetValue::Const(decl_name, us, args) => {
                 let name = syntax::lean_name_owned(&mut rt.host, *decl_name);
                 let levels = Obj::list_of(us.iter().map(|&u| handles::level(&mut rt.host, u)));
-                let result = lean_rt::calls::lcnf_infer_const_type(
-                    rt, name, levels, self.c_ctx, self.c_st, self.core_ctx, self.core_st, Erased,
-                )?;
-                let fty = boundary::to_expr_here(rt, unwrap_est(result)?.borrow())?;
+                let ty = self.flush_and_reload(rt, |rt, cc, cs, ctx, state| {
+                    unwrap_est(lean_rt::calls::lcnf_infer_const_type(rt, name, levels, cc, cs, ctx, state, Erased)?)
+                })?;
+                let fty = boundary::to_expr_here(rt, ty.borrow())?;
                 Ok(self.infer_app_type_core(rt, fty, args))
             }
             NativeLetValue::Proj(_, idx, _, s_lean) => {
                 let Some(s_ty_lean) = self.overlay.get_type(s_lean.borrow()) else {
                     return Err(ToLcnfErr::BailToLean);
                 };
-                let checked_env = Env::resolve(rt, self.env.borrow())?;
-                infer_proj_type_native(rt, checked_env, super::metam::CoreArgs { ctx: self.core_ctx, state: self.core_st }, s_ty_lean.borrow(), *idx, false)?
-                    .ok_or(ToLcnfErr::BailToLean)
+                self.flush_and_reload(rt, |rt, _, _, ctx, state| {
+                    let env = state.with_value(rt, |s| s.env().to_owned());
+                    let checked_env = Env::resolve(rt, env.borrow())?;
+                    infer_proj_type_native(rt, checked_env, super::metam::CoreArgs { ctx, state }, s_ty_lean.borrow(), *idx, false)?
+                        .ok_or(ToLcnfErr::BailToLean)
+                })
             }
         }
     }
