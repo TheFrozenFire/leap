@@ -43,7 +43,8 @@ def CheckerPrivExt (t₀ : term.Terms) (ck : check.Checker) : Prop :=
 private theorem checkerPrivExt_set_t {t₀ : term.Terms} {ck : check.Checker} {t' : term.Terms}
     (hCk : CheckerPrivExt t₀ ck) (hExt : TermsPrivExt ck.en.t t') :
     CheckerPrivExt t₀ { ck with en := { ck.en with t := t' } } := by
-  sorry
+  have hle := arenaLen_le_of_extends hCk.1.1.terms.store.packed hExt.1.terms.store.packed hExt.2.2.2.2.2.1.packed
+  exact ⟨hCk.1.trans hExt, fun p hp => Nat.lt_of_lt_of_le (hCk.2 p hp) hle⟩
 
 private theorem vec_push_mem_iff {α : Type} {v v' : alloc.vec.Vec α} {x : α}
     (h : alloc.vec.Vec.push v x = Result.ok v') : ∀ y, y ∈ v'.val ↔ y ∈ v.val ∨ y = x := by
@@ -58,7 +59,36 @@ theorem checker_local_priv_ext {t₀ : term.Terms} {ck ck' : check.Checker} {ty 
     (hCk : CheckerPrivExt t₀ ck) (hty : ty.val < termLen ck.en.t.scope)
     (h : check.Checker.local ck ty val binder = Result.ok (r, ck')) :
     CheckerPrivExt t₀ ck' ∧ r.val < termLen ck'.en.t.scope := by
-  sorry
+  unfold check.Checker.local at h
+  obtain ⟨⟨i, e⟩, hpush, h⟩ := bind_eq_ok h
+  unfold nbe.Engine.push_local at hpush
+  obtain ⟨_, _, hpush⟩ := bind_eq_ok hpush
+  obtain ⟨idx, _, hpush⟩ := bind_eq_ok hpush
+  obtain ⟨v, hv, hpush⟩ := bind_eq_ok hpush
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hpush)
+  have hvMem := vec_push_mem_iff hv
+  cases binder with
+  | none =>
+    obtain ⟨⟨i1, t1⟩, hnd, h⟩ := bind_eq_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    obtain ⟨hExt1, hr1⟩ := terms_node_priv_ext (t₀ := ck.en.t) (TermsPrivExt.of_base hCk.1.1 hCk.1.2.1 hCk.1.2.2.1)
+      hnd (r := .free idx) rfl
+    have hle := arenaLen_le_of_extends hCk.1.1.terms.store.packed hExt1.1.terms.store.packed hExt1.2.2.2.2.2.1.packed
+    refine ⟨⟨hCk.1.trans hExt1, fun p hp => ?_⟩, hr1⟩
+    rcases (hvMem p).mp hp with hp0 | rfl
+    · exact Nat.lt_of_lt_of_le (hCk.2 p hp0) hle
+    · exact Nat.lt_of_lt_of_le hty hle
+  | some b =>
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨i1, t1⟩, hnd, h⟩ := bind_eq_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    obtain ⟨hExt1, hr1⟩ := terms_node_priv_ext (t₀ := ck.en.t) (TermsPrivExt.of_base hCk.1.1 hCk.1.2.1 hCk.1.2.2.1)
+      hnd (r := .free idx) rfl
+    have hle := arenaLen_le_of_extends hCk.1.1.terms.store.packed hExt1.1.terms.store.packed hExt1.2.2.2.2.2.1.packed
+    refine ⟨⟨hCk.1.trans hExt1, fun p hp => ?_⟩, hr1⟩
+    rcases (hvMem p).mp hp with hp0 | rfl
+    · exact Nat.lt_of_lt_of_le (hCk.2 p hp0) hle
+    · exact Nat.lt_of_lt_of_le hty hle
 
 theorem checker_named_const_priv_ext {t₀ : term.Terms} {ck ck' : check.Checker}
     {n : Str} {us : Slice U32} {res : U32}
@@ -126,7 +156,43 @@ private theorem bind_loop0_priv_ext {self : check.Checker}
       body.val < termLen t.scope →
       (∀ p ∈ v1.val, p.1.val < termLen t.scope) →
       TermsPrivExt t₀ res.1 ∧ res.2.val < termLen res.1.scope := by
-  sorry
+  partial_induct check.Checker.bind_loop0
+  intro loop ih iter t body res h hExt hbod hloc
+  obtain ⟨⟨o3, iter1⟩, _, h⟩ := bind_eq_ok h
+  cases o3 with
+  | none => cases Result.ok_injective h; exact ⟨hExt, hbod⟩
+  | some i5 =>
+    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+    unfold nbe.Engine.impl.locals at hs1
+    cases Result.ok_injective hs1
+    obtain ⟨i6, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨ty, _⟩, hidx, h⟩ := bind_eq_ok h
+    have htyLt : ty.val < termLen t.scope :=
+      hloc _ (by simpa [alloc.vec.Vec.deref] using slice_index_mem hidx)
+    obtain ⟨⟨t3, ty1⟩, htyStep, h⟩ := bind_eq_ok h
+    have ht3 : TermsPrivExt t t3 ∧ ty1.val < termLen t3.scope := by
+      split at htyStep
+      · obtain ⟨_, _, htyStep⟩ := bind_eq_ok htyStep
+        obtain ⟨⟨ty2, t4⟩, habs, htyStep⟩ := bind_eq_ok htyStep
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective htyStep)
+        exact terms_abstract_range_priv_ext (TermsPrivExt.of_base hExt.1 hExt.2.1 hExt.2.2.1) htyLt habs
+      · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective htyStep)
+        exact ⟨TermsPrivExt.of_base hExt.1 hExt.2.1 hExt.2.2.1, htyLt⟩
+    have hle3 := arenaLen_le_of_extends hExt.1.terms.store.packed ht3.1.1.terms.store.packed ht3.1.2.2.2.2.2.1.packed
+    have hbod3 : body.val < termLen t3.scope := Nat.lt_of_lt_of_le hbod hle3
+    obtain ⟨nd, hnd, h⟩ := bind_eq_ok h
+    obtain ⟨⟨body1, t4⟩, hnode, h⟩ := bind_eq_ok h
+    obtain ⟨rty, hrty⟩ := ht3.1.1.terms.decodes ty1 ht3.2
+    obtain ⟨rbod, hrbod⟩ := ht3.1.1.terms.decodes body hbod3
+    have hrawNd : ∃ rn, RawOfNode (termCell t3.scope) nd rn := by
+      split at hnd
+      · cases Result.ok_injective hnd; exact ⟨.lam rty rbod, rty, rbod, rfl, hrty, hrbod⟩
+      · cases Result.ok_injective hnd; exact ⟨.pi rty rbod, rty, rbod, rfl, hrty, hrbod⟩
+    obtain ⟨rn, hrn⟩ := hrawNd
+    obtain ⟨hExt4, hbod4⟩ := terms_node_priv_ext ht3.1 hnode hrn
+    have hle4 := arenaLen_le_of_extends hExt.1.terms.store.packed hExt4.1.terms.store.packed hExt4.2.2.2.2.2.1.packed
+    exact ih iter1 t4 body1 res h (hExt.trans hExt4) hbod4
+      (fun p hp => Nat.lt_of_lt_of_le (hloc p hp) hle4)
 
 private theorem bind_loop1_priv_ext {self : check.Checker}
     {e : env.Environment} {c : synthetic.Context} {s : nbe.Store} {v : alloc.vec.Vec U32}
