@@ -593,6 +593,125 @@ theorem declare_present {inp out : parse.Input} {decls : Slice env.Decl} {rows :
   obtain ⟨rows', h1, -, h3⟩ := declare_loop_present _ _ _ h rfl rows hr
   exact ⟨rows', h1, fun d hd => h3 d (by simpa [sliceRest] using hd)⟩
 
+private theorem env_put_compact {ev ev' : env.Environment} {d : alloc.sync.Arc env.Decl}
+    (h : env.Environment.put ev d = Result.ok ev') : ev'.compact_name_intern = ev.compact_name_intern := by
+  unfold env.Environment.put at h
+  split at h
+  · obtain ⟨⟨m, back⟩, hdm, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨m1, -, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact (decls_mut_back_fields hdm m1).2.2.2.1
+  · obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨written1, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨m, back⟩, hdm, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨m1, -, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact (decls_mut_back_fields hdm m1).2.2.2.1
+
+private theorem env_insert_arc_compact {ev ev' : env.Environment} {d : alloc.sync.Arc env.Decl}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : env.Environment.insert_arc ev d = Result.ok (r, ev')) :
+    ev'.compact_name_intern = ev.compact_name_intern := by
+  unfold env.Environment.insert_arc at h
+  unwind h using [env_put_compact]
+  all_goals first
+    | (cases Result.ok_injective h; rfl)
+    | (cases Result.ok_injective h; clear_steps; assumption)
+
+private theorem insert_decl_compact {inp out : parse.Input} {d : env.Decl}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : parse.Input.insert_decl inp d = Result.ok (r, out)) :
+    out.env.compact_name_intern = inp.env.compact_name_intern := by
+  unfold parse.Input.insert_decl at h
+  simp only [lift, bind_ok] at h
+  unfold parse.Input.insert_decl_arc at h
+  simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
+  obtain ⟨w, hins, h⟩ := bind_eq_ok h
+  have he := env_insert_arc_compact hins
+  obtain ⟨rr, e⟩ := w
+  cases rr with
+  | Err _ =>
+    cases Result.ok_injective h
+    exact he
+  | Ok _ =>
+    obtain ⟨b, _, h⟩ := bind_eq_ok h
+    cases b with
+    | false =>
+      cases Result.ok_injective h
+      exact he
+    | true =>
+      obtain ⟨self1, href, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      rw [(refresh_context_progress href).1]
+      exact he
+
+private theorem declare_constructors_loop_compact (np : Usize) :
+    ∀ (iter : core.slice.iter.Iter inductive.Ctor) (inp : parse.Input)
+      (res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input),
+      inductive.declare_constructors_loop iter inp np = Result.ok res →
+      res.2.env.compact_name_intern = inp.env.compact_name_intern := by
+  partial_induct inductive.declare_constructors_loop
+  intro loop ih iter inp res h
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  obtain ⟨-, -⟩ := slice_next_rest hnext
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases o with
+  | none => cases Result.ok_injective h; rfl
+  | some c =>
+    obtain ⟨d, hd, h⟩ := bind_eq_ok h
+    have hdd := decl_clone_eq hd
+    subst hdd
+    obtain ⟨⟨r, input1⟩, hins, h⟩ := bind_eq_ok h
+    have hstep := insert_decl_compact hins
+    cases r with
+    | Ok _ => exact (ih _ _ _ h).trans hstep
+    | Err _ => cases Result.ok_injective h; exact hstep
+
+private theorem declare_checked_inductives_loop_compact (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor)
+    (names : Slice U32) (recursive : Bool) (result : U32) :
+    ∀ (iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter inductive.Ind) (core.slice.iter.Iter U32))
+      (inp : parse.Input) (out : _root_.Sum parse.Input ((core.result.Result Unit (error_ast.Error
+        error.Diagnostic)) × parse.Input)),
+      inductive.declare_checked_inductives_loop inds ctors names iter inp recursive result = Result.ok out →
+      (∀ i, out = .inl i → i.env.compact_name_intern = inp.env.compact_name_intern) ∧
+      ∀ p, out = .inr p → p.2.env.compact_name_intern = inp.env.compact_name_intern := by
+  partial_induct inductive.declare_checked_inductives_loop
+  intro loop ih iter inp out h
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  rcases zip_slice_next hnext with ⟨rfl, -⟩ | ⟨i1, index, rfl, hfst, -⟩
+  · cases Result.ok_injective h
+    exact ⟨(fun i hi => by cases hi; rfl), (fun p hp => by cases hp)⟩
+  · obtain ⟨v, -, h⟩ := bind_eq_ok h
+    obtain ⟨b, -, h⟩ := bind_eq_ok h
+    obtain ⟨sres, hs, h⟩ := bind_eq_ok h
+    cases b with
+    | true =>
+      simp only [↓reduceIte] at hs
+      obtain ⟨e, -, hs⟩ := bind_eq_ok hs
+      cases Result.ok_injective hs
+      cases Result.ok_injective h
+      exact ⟨(fun i hi => by cases hi), (fun p hp => by cases hp; rfl)⟩
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at hs
+      obtain ⟨d, hd, hs⟩ := bind_eq_ok hs
+      have hdd := decl_clone_eq hd
+      subst hdd
+      iterate 6 obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+      obtain ⟨⟨r, input1⟩, hins, hs⟩ := bind_eq_ok hs
+      have hstep := insert_decl_compact hins
+      cases r with
+      | Ok _ =>
+        cases Result.ok_injective hs
+        obtain ⟨hin, hout⟩ := ih _ _ _ h
+        exact ⟨fun i hi => (hin i hi).trans hstep, fun p hp => (hout p hp).trans hstep⟩
+      | Err err =>
+        cases Result.ok_injective hs
+        cases Result.ok_injective h
+        exact ⟨(fun i hi => by cases hi), (fun p hp => by cases hp; exact hstep)⟩
+
 /-- `inductive::declare_checked_inductives` writes declarations only: the compact interning table stays. -/
 theorem declare_checked_inductives_compact {inp out : parse.Input} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {names : Slice U32} {recursive : Bool} {result : U32} {index_levels : Slice U32}
@@ -606,7 +725,11 @@ theorem declare_constructors_compact {inp out : parse.Input} {ctors : Slice indu
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : inductive.declare_constructors inp ctors np = Result.ok (r, out)) :
     out.env.compact_name_intern = inp.env.compact_name_intern := by
-  sorry
+  unfold inductive.declare_constructors at h
+  obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
+  cases Result.ok_injective hiter
+  exact declare_constructors_loop_compact np _ _ _ h
 
 /-- `inductive::generate_inner` (`inductive.rs`) keeps the cache tracked on every return. -/
 theorem generate_inner_trackP {P : parse.Input → Prop} (hP : TrackPred P) {inp out : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
