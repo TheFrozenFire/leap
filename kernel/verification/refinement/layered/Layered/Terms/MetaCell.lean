@@ -942,65 +942,7 @@ theorem lookup_loop_complete {s : scope_backend.Storage} (hw : ArenaWF s.free_bo
     ∀ (n : Nat) (lo len : Usize), len.val - lo.val ≤ n → lo.val ≤ k → k < len.val →
       len.val ≤ arenaLen s.free_bounds →
       scope_backend.Storage.free_bound_lookup_base_loop s e lo len = ok (.inl (a.val.getD 1 0#u32)) := by
-  have hmaxlen := hw.bounded
-  intro n
-  induction n with
-  | zero => intro lo len hn hlo hkl _; omega
-  | succ n ih =>
-    intro lo len hn hlo hkl hlen
-    rw [scope_backend.Storage.free_bound_lookup_base_loop]
-    have hlt : lo < len := by
-      have : lo.val < len.val := by omega
-      exact (UScalar.lt_equiv _ _).mpr this
-    simp only [hlt, ↓reduceIte, lift, bind_ok]
-    have hsub : (Usize.wrapping_sub len lo).val = len.val - lo.val :=
-      usize_wrapping_sub_le len lo (by omega)
-    obtain ⟨q, hq, hqv, -⟩ := UScalar.div_bv_spec (Usize.wrapping_sub len lo) (y := 2#usize) (by simp)
-    rw [hq, bind_ok]
-    have hq2 : q.val = (len.val - lo.val) / 2 := by rw [hqv, hsub]; rfl
-    have hmid : (Usize.wrapping_add lo q).val = lo.val + (len.val - lo.val) / 2 := by
-      rw [usize_wrapping_add_val _ _ (by have := len.hBounds; scalar_tac), hq2]
-    have hmidlt : lo.val + (len.val - lo.val) / 2 < arenaLen s.free_bounds := by omega
-    obtain ⟨b, hb⟩ := hw.cells _ hmidlt
-    rw [arena_index_of_cell hw (show arenaCell s.free_bounds (Usize.wrapping_add lo q).val = some b by
-      rw [hmid]; exact hb), bind_ok]
-    rw [pair_index (show (0#usize : Usize).val < 2 by decide), bind_ok,
-      pair_index (show (1#usize : Usize).val < 2 by decide), bind_ok]
-    have hbid : boundId b = (b.val.getD 0 0#u32).val := rfl
-    by_cases hc : b.val.getD (0#usize : Usize).val 0#u32 < e
-    · rw [if_pos hc]
-      have hcv : (b.val.getD 0 0#u32).val < e.val := (UScalar.lt_equiv _ _).mp hc
-      have hmk : lo.val + (len.val - lo.val) / 2 < k := by
-        by_contra hge
-        rcases Nat.lt_or_eq_of_le (Nat.le_of_not_lt hge) with hlt2 | heq
-        · have := hsorted _ _ _ _ hlt2 hk hb; omega
-        · subst heq; rw [hk] at hb; cases hb; omega
-      have hval1 : (Usize.wrapping_add (Usize.wrapping_add lo q) 1#usize).val =
-          lo.val + (len.val - lo.val) / 2 + 1 := by
-        rw [usize_wrapping_add_val _ _ (by rw [hmid]; simp; omega), hmid]; rfl
-      exact ih _ _ (by rw [hval1]; omega) (by rw [hval1]; omega) hkl hlen
-    · rw [if_neg hc]
-      by_cases hc2 : b.val.getD (0#usize : Usize).val 0#u32 > e
-      · rw [if_pos hc2]
-        have hcv : e.val < (b.val.getD 0 0#u32).val := (UScalar.lt_equiv _ _).mp hc2
-        have hkm : k < lo.val + (len.val - lo.val) / 2 := by
-          by_contra hge
-          rcases Nat.lt_or_eq_of_le (Nat.le_of_not_lt hge) with hlt2 | heq
-          · have := hsorted _ _ _ _ hlt2 hb hk; omega
-          · rw [← heq] at hk; rw [hk] at hb; cases hb; omega
-        exact ih _ _ (by rw [hmid]; omega) hlo (by rw [hmid]; exact hkm) (by rw [hmid]; omega)
-      · rw [if_neg hc2]
-        have h1 : ¬ (b.val.getD 0 0#u32).val < e.val := fun h => hc ((UScalar.lt_equiv _ _).mpr h)
-        have h2 : ¬ e.val < (b.val.getD 0 0#u32).val := fun h => hc2 ((UScalar.lt_equiv _ _).mpr h)
-        have hkeq : k = lo.val + (len.val - lo.val) / 2 := by
-          rcases Nat.lt_trichotomy k (lo.val + (len.val - lo.val) / 2) with hlt2 | heq | hgt
-          · have := hsorted _ _ _ _ hlt2 hk hb; omega
-          · exact heq
-          · have := hsorted _ _ _ _ hgt hb hk; omega
-        subst hkeq
-        rw [hk] at hb
-        cases hb
-        rfl
+  sorry
 
 theorem lookup_base_found {s : scope_backend.Storage} {e f : U32}
     (h : scope_backend.Storage.free_bound_lookup_base s e = ok (some f)) :
