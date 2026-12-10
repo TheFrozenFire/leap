@@ -75,7 +75,11 @@ theorem fx_hash_one {T : Type} (hash : core.hash.Hash T) (hasher : core.hash.Has
           hasher.finish h) := rfl
 
 theorem mapped_new (backing : alloc.sync.Arc (Dyn (fun t => core.convert.AsRef t (Slice U8)))) :
-    flat.Mapped.new backing = ok (flat.packBacking backing) := rfl
+    flat.mapped.Mapped.new backing = ok ⟨(alloc.sync.Arc.deref backing).inst.as_ref (alloc.sync.Arc.deref backing).value⟩ := rfl
+
+theorem catch_worker {S O R F : Type} (inst : core.ops.function.FnOnce F (S × O) (R × O)) (s : S) (o : O) (f : F) :
+    parse.catch_worker inst s o f =
+      std.panic.catch_unwind ⟨fun (c : F × S) o => inst.call_once c.1 (c.2, o)⟩ (f, s) o := rfl
 
 theorem path_as_ref (p : std.path.Path) : std.path.Path.Insts.CoreConvertAsRefPath.as_ref p = ok p := rfl
 

@@ -77,7 +77,7 @@ def compare_dense_range(fields):
     source = container_term("Slice", json.loads(raw), "U8")
     words = json.loads(observed)
     expected = "fail Error.panic" if words is None else f"ok {container_term('Slice', words, 'U32')}"
-    return (f"example (mapped : flat.Mapped) (h : flat.observe mapped = ok ({source}, true)) : "
+    return (f"example (mapped : flat.mapped.Mapped) (h : Kernel.flat.observe mapped = ok ({source}, true)) : "
             f"Kernel.storage.packed.DenseIndex.as_slice (.Loaded mapped ⟨{start}#usize, {end}#usize⟩) "
             f"= {expected} := by\n  dense_range")
 
@@ -121,11 +121,11 @@ def write_coverage(counts, contract_cases):
             if kind == "def":
                 writer.writerow((name, "cast model helper", "", "bytemuck.cast_slice",
                                  "separate coverage requires comparison through every caller"))
-        for name in ("flat.Mapped.Insts.CoreCloneClone.clone", "flat.mapped_bytes", "flat.Mapped.new"):
+        for name in ("flat.mapped.Mapped.Insts.CoreCloneClone.clone", "flat.mapped.Mapped.read", "flat.mapped.Mapped.new"):
             writer.writerow((name, "conditional on backing interpretation", "", name, ""))
         for name, count in sorted(contract_cases.items()):
             writer.writerow((name, "host error constructor cases", count, name, "Rust kind and display"))
-        for name in ("flat.bad", "flat.Rejection.into_io", "snapshot.thaw.refused"):
+        for name in ("flat.bad", "snapshot.thaw.refused"):
             writer.writerow((name, "opaque error constructor interpretation", "", name, ""))
     print(f"Loader coverage and host-refinement rows: {path}")
     return direct
@@ -201,13 +201,13 @@ def main():
                 if not re.fullmatch(r"[A-Z][a-zA-Z0-9]*", variant) or variant in rejections:
                     raise ValueError(f"invalid or repeated rejection: {variant}")
                 if (variant, kind) == ("Eof", "UnexpectedEof"):
-                    error = "flat.unexpectedEofError"
+                    error = "alloc.io.read.readExactEof"
                 elif variant != "Eof" and kind == "InvalidData":
                     error = f"(flat.invalidDataError (toStr {json.dumps(message, ensure_ascii=False)}))"
                 else:
                     raise ValueError(f"unexpected rejection kind: {row}")
                 add_checked_case(equations, contract_cases, "flat.Rejection.into_io",
-                                 f"example : flat.Rejection.into_io .{variant} = ok {error} := by rfl")
+                                 f"example : Kernel.flat.Rejection.into_io .{variant} = ok {error} := by simp [Kernel.flat.Rejection.into_io, flat.bad, Shared0SliceU8.Insts.AllocIoReadRead.read_exact, core.result.Result.unwrap_err, core.slice.index.Slice.index]")
                 rejections.add(variant)
                 continue
             fields = row.split("\t")
@@ -289,8 +289,8 @@ def main():
         references.add(rejection)
         # A perturbed Rust display must fail the same equation as the positive observation.
         control = temp / "RejectionMessageControl.lean"
-        control.write_text("import Kernel.FunsExternal\nopen Aeneas Aeneas.Std Result Kernel\n"
-                           'example : flat.Rejection.into_io .Format = ok (flat.invalidDataError (toStr "mutated message")) := by rfl\n')
+        control.write_text("import Kernel\nopen Aeneas Aeneas.Std Result Kernel\n"
+                           'example : Kernel.flat.Rejection.into_io .Format = ok (flat.invalidDataError (toStr "mutated message")) := by simp [Kernel.flat.Rejection.into_io, flat.bad]\n')
         proc = subprocess.run(["lake", "env", "lean", str(control)], cwd=ROOT, capture_output=True, text=True)
         if proc.returncode != 1 or re.findall(r"RejectionMessageControl.lean:(\d+):\d+: error", proc.stdout) != ["3"]:
             raise ValueError(f"changed rejection message control failed: {proc.stdout}")
