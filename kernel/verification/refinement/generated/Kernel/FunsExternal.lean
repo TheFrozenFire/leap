@@ -387,8 +387,10 @@ theorem alloc.vec.Vec.capacity.eq_source : @alloc.vec.Vec.capacity = @alloc.vec.
   funext T A v
   exact (@alloc.vec.Vec.capacity.sealed T A v).2
 
-/-- `std::panic::catch_unwind` on a closure given one mutably borrowed value: the closure's return, or a caught
-panic (`Err`, its payload, which no caller reads, as `()`); either way the value as the closure left it. -/
+/-- `std::panic::catch_unwind` on a closure given one mutably borrowed value: the closure's return, or a caught panic
+(`Err`, its payload, which no caller reads, as `()`). After a normal return the value is as the closure left it. After
+a caught panic Rust keeps the mutations the closure made before it panicked; the model leaves that value free, which
+admits every such state and more. -/
 axiom std.panic.catch_unwind {F : Type _} {A : Type _} {R : Type _}
   (inst : core.ops.function.FnOnce F A (R × A)) :
   F → A → Result ((core.result.Result R Unit) × A)

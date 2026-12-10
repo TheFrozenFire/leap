@@ -314,6 +314,15 @@ def main() -> int:
         decl_kind, rel = fun_impl[f]
         add_item("fun", f, decl_kind != "axiom", rel)
 
+    # The externals' own std primitives, which no template names (`catch_unwind`, `read_exact`'s end-of-input error).
+    externals = cet.strip_lean_comments((ROOT / "generated/Kernel/FunsExternal.lean").read_text())
+    for name in re.findall(r"^axiom\s+([A-Za-z0-9_.\u00ab\u00bb']+)", externals, re.M):
+        if name not in seen_names:
+            add_item("fun", name, False, "generated/Kernel/FunsExternal.lean")
+    for name in re.findall(r"^axiom_closure_mono\s+([A-Za-z0-9_.\u00ab\u00bb']+)", externals, re.M):
+        if name not in fun_monos:
+            add_item("closure_mono", f"{name}.closure_mono", False, "generated/Kernel/FunsExternal.lean")
+
     for m in fun_monos:
         add_item("closure_mono", f"{m}.closure_mono", False, "generated/Kernel/FunsExternal.lean")
 

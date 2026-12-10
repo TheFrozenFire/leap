@@ -841,12 +841,6 @@ def SortUnstableByLaw : Prop :=
     _root_.core.slice.Slice.sort_unstable_by fnInst s f = Result.ok out →
     out.val.Perm s.val ∧ out.val.Pairwise (fun a b => cmp a b ≠ .gt)
 
-/-- `std::panic::catch_unwind`, on a closure given one mutably borrowed value: a normal return is the closure's
-return, with the value as the closure left it. -/
-def CatchUnwindLaw : Prop :=
-  ∀ {F A R : Type} (inst : core.ops.function.FnOnce F A (R × A)) (f : F) (a a' : A) (r : R),
-    _root_.std.panic.catch_unwind inst f a = Result.ok (.Ok r, a') → inst.call_once f a = Result.ok (r, a')
-
 /-- Closed set of operational laws for the fixed Aeneas translation and Rust/host primitive
 implementations (`ideas/kernel-end-statement.md` §5).
 
@@ -961,8 +955,6 @@ structure ExtractionAndHostPremises (b : BuildIdentity) : Prop where
   sortUnstableByKeyLaw : SortUnstableByKeyLaw
   /-- Assumes `slice::sort_unstable_by` sorts into a permutation, non-descending by comparator. -/
   sortUnstableByLaw : SortUnstableByLaw
-  /-- Assumes `panic::catch_unwind` returns normally only with its closure's return. -/
-  catchUnwindLaw : CatchUnwindLaw
 
 /-! ### §7 Consistency corollary (`Support`, `Extend`, `ModeledPrefix`, `KernelConsistentStmt`) -/
 
