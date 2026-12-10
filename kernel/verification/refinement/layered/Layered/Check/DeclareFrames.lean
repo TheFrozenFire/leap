@@ -25,7 +25,7 @@ namespace Layered.Check
 
 theorem InputOuterEq.vtf {a b : parse.Input} (o : InputOuterEq a b) :
     a.views = b.views ∧ a.transaction = b.transaction ∧ a.transaction_failed = b.transaction_failed := by
-  sorry
+  exact ⟨o.2.2.1, o.2.2.2.1, o.2.2.2.2.1⟩
 
 /-- The outer fields and the cached context and generations agree. -/
 def InputOuterCtxEq (a b : parse.Input) : Prop :=
@@ -39,7 +39,7 @@ theorem InputOuterCtxEq.trans {a b c : parse.Input} (h1 : InputOuterCtxEq a b) (
 
 theorem InputInstallCoreEq.vtf {a b : parse.Input} (h : InputInstallCoreEq a b) :
     a.views = b.views ∧ a.transaction = b.transaction ∧ a.transaction_failed = b.transaction_failed := by
-  sorry
+  exact h.2.2.2.2.2.vtf
 
 /-! ### 4. Declaration Submission (`parse.Input.install`, `finish_package`, `declare_ok_dispatch`, Quotients & Inductives) -/
 
@@ -169,6 +169,7 @@ theorem input_install_views_frame
     inp'.transaction_failed = inp.transaction_failed := by
   sorry
 
+set_option maxHeartbeats 1300000 in
 /-- The successful safe installer validates the row's signature at the input's context, inserts the row and
 queues its job at that context. -/
 theorem input_install_safe_calls
@@ -188,7 +189,159 @@ theorem input_install_safe_calls
       limits.Limits.declaring = Result.ok lim ∧
       alloc.vec.Vec.push self3.jobs ⟨d1, value, thm, lim, ctx3⟩ = Result.ok vJobs ∧
       inp' = { self3 with count := inp'.count, jobs := vJobs } := by
-  sorry
+  unfold parse.Input.install at h
+  obtain ⟨r0, _, h⟩ := bind_eq_ok h
+  cases r0 with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok u0 =>
+    cases u0
+    obtain ⟨b0, _, h⟩ := bind_eq_ok h
+    cases b0 with
+    | true =>
+      simp only [↓reduceIte] at h
+      iterate 8 obtain ⟨_, _, h⟩ := bind_eq_ok h
+      cases (Prod.mk.inj (Result.ok_injective h)).1
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨b1, _, h⟩ := bind_eq_ok h
+      cases b1 with
+      | true =>
+        simp only [↓reduceIte] at h
+        iterate 8 obtain ⟨_, _, h⟩ := bind_eq_ok h
+        cases (Prod.mk.inj (Result.ok_injective h)).1
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at h
+        obtain ⟨r1, hr1, h⟩ := bind_eq_ok h
+        cases r1 with
+        | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+        | Ok u1 =>
+          cases u1
+          have hTyClosed : TermClosed inp.t d.ty := check_closed_ok hok hr1
+          obtain ⟨sVal, hsVal, hM⟩ := bind_eq_ok h
+          cases sVal with
+          | inr p =>
+            have hErr : ∃ e, p.1 = .Err e := by
+              cases value with
+              | none => cases Result.ok_injective hsVal
+              | some v =>
+                obtain ⟨r2, _, hsVal⟩ := bind_eq_ok hsVal
+                cases r2 with
+                | Ok _ => cases Result.ok_injective hsVal
+                | Err e => cases Sum.inr.inj (Result.ok_injective hsVal); exact ⟨e, rfl⟩
+            obtain ⟨_, hpe⟩ := hErr
+            have hp1 := (Prod.mk.inj (Result.ok_injective hM)).1
+            rw [hpe] at hp1; cases hp1
+          | inl value1 =>
+            have hValSpec : value = value1 ∧ ∀ v, value = some v → TermClosed inp.t v := by
+              cases value with
+              | none =>
+                cases Sum.inl.inj (Result.ok_injective hsVal)
+                exact ⟨rfl, fun _ h0 => by cases h0⟩
+              | some v =>
+                obtain ⟨r2, hr2, hsVal⟩ := bind_eq_ok hsVal
+                cases r2 with
+                | Err _ => cases Result.ok_injective hsVal
+                | Ok u2 =>
+                  cases u2
+                  cases Sum.inl.inj (Result.ok_injective hsVal)
+                  exact ⟨rfl, fun v' hv' => by cases Option.some.inj hv'; exact check_closed_ok hok hr2⟩
+            have hValClosed := hValSpec.2
+            have hveq1 : value1 = value := hValSpec.1.symm
+            subst value1
+            obtain ⟨unint, hunint, hM⟩ := bind_eq_ok hM
+            have hunintFalse : unint = false := by
+              rw [hSafe.1, hSafe.2] at hunint
+              simp only [Bool.false_eq_true, ↓reduceIte] at hunint
+              exact (Result.ok_injective hunint).symm
+            subst hunintFalse
+            obtain ⟨s1, hs1, hAfter1⟩ := bind_eq_ok hM
+            have hS1All : match s1 with
+                | Sum.inr p => ∃ e, p.1 = core.result.Result.Err e
+                | Sum.inl (self1, k1, value2) => InputInstallCoreEq self1 inp ∧ k1 = d.kind ∧ value2 = value := by
+              have hs := hs1
+              simp only [Bool.false_eq_true, ↓reduceIte] at hs
+              obtain ⟨⟨r2, self1'⟩, hd2, hs2⟩ := bind_eq_ok hs
+              change (match r2 with | core.result.Result.Ok _ => _ | core.result.Result.Err _ => _) = _ at hs2
+              have hC1' : InputInstallCoreEq self1' inp := check_dependencies_install_core hd2
+              cases r2 with
+              | Err e => dsimp only at hs2; cases Result.ok_injective hs2; exact ⟨e, rfl⟩
+              | Ok _ =>
+                dsimp only at hs2
+                obtain ⟨⟨r3, self2'⟩, hu3, hs2⟩ := bind_eq_ok hs2
+                have hC2' : InputInstallCoreEq self2' inp := (check_universe_scope_install_core hu3).trans hC1'
+                cases r3 with
+                | Err e => cases Result.ok_injective hs2; exact ⟨e, rfl⟩
+                | Ok _ =>
+                  cases value with
+                  | none => cases Result.ok_injective hs2; exact ⟨hC2', rfl, rfl⟩
+                  | some v2 =>
+                    obtain ⟨⟨r4, self3'⟩, hd4, hs2⟩ := bind_eq_ok hs2
+                    have hC3' : InputInstallCoreEq self3' inp := (check_dependencies_install_core hd4).trans hC2'
+                    cases r4 with
+                    | Err e => cases Result.ok_injective hs2; exact ⟨e, rfl⟩
+                    | Ok _ =>
+                      obtain ⟨⟨k, b2⟩, hkb, hs2⟩ := bind_eq_ok hs2
+                      have hkEq : k = d.kind := by
+                        rcases hKind with hk | ⟨_, _, hk, _⟩ | hk <;>
+                        · rw [hk] at hkb ⊢
+                          exact (Prod.mk.inj (Result.ok_injective hkb)).1.symm
+                      cases b2 with
+                      | false =>
+                        cases Result.ok_injective hs2; exact ⟨hC3', hkEq, rfl⟩
+                      | true =>
+                        obtain ⟨⟨r5, self4'⟩, hu5, hs2⟩ := bind_eq_ok hs2
+                        have hC4' : InputInstallCoreEq self4' inp := (check_universe_scope_install_core hu5).trans hC3'
+                        cases r5 with
+                        | Err e => cases Result.ok_injective hs2; exact ⟨e, rfl⟩
+                        | Ok _ => cases Result.ok_injective hs2; exact ⟨hC4', hkEq, rfl⟩
+            have hS1Res := hS1All
+            cases s1 with
+            | inr p =>
+              obtain ⟨_, hpe⟩ := hS1Res
+              have hp1 := (Prod.mk.inj (Result.ok_injective hAfter1)).1
+              rw [hpe] at hp1; cases hp1
+            | inl tup =>
+              rcases tup with ⟨self1, k1, value2⟩
+              obtain ⟨hCore1, rfl, rfl⟩ := hS1Res
+              obtain ⟨b2, _, hAfter1⟩ := bind_eq_ok hAfter1
+              obtain ⟨s2, hs2, hAfter1⟩ := bind_eq_ok hAfter1
+              cases s2 with
+              | inr p =>
+                exfalso
+                have hp1 := (Prod.mk.inj (Result.ok_injective hAfter1)).1
+                unwind hs2
+                all_goals first
+                  | (simp at hs2; done)
+                  | (cases Result.ok_injective hs2; cases hp1)
+              | inl tup2 =>
+                rcases tup2 with ⟨self2, idOpt⟩
+                have hCore2 : InputInstallCoreEq self2 self1 := by
+                  unwind hs2 using [fingerprint_of_install_core]
+                  all_goals first
+                    | (simp at hs2; done)
+                    | (cases Result.ok_injective hs2; exact InputInstallCoreEq.refl _)
+                    | (have h0 := Sum.inl.inj (Result.ok_injective hs2)
+                       obtain ⟨rfl, rfl⟩ := Prod.mk.inj h0
+                       clear_steps; simp_all only [InputInstallCoreEq, InputOuterEq, and_true])
+                have hCore20 : InputInstallCoreEq self2 inp := hCore2.trans hCore1
+                simp only [Bool.false_eq_true, ↓reduceIte, lift, bind_ok,
+                  alloc.sync.Arc.deref, alloc.sync.Arc.new, alloc.sync.Arc.clone] at hAfter1
+                obtain ⟨ctx3, hctx3, hAfter1⟩ := bind_eq_ok hAfter1
+                obtain ⟨⟨r2, t1⟩, hvalidate, hAfter1⟩ := bind_eq_ok hAfter1
+                cases r2 with
+                | Err _ => cases (Prod.mk.inj (Result.ok_injective hAfter1)).1
+                | Ok u2 =>
+                  cases u2
+                  obtain ⟨⟨r3, self3⟩, hins, hAfter1⟩ := bind_eq_ok hAfter1
+                  cases r3 with
+                  | Err _ => cases (Prod.mk.inj (Result.ok_injective hAfter1)).1
+                  | Ok u3 =>
+                    cases u3
+                    obtain ⟨lim, hlim, hAfter1⟩ := bind_eq_ok hAfter1
+                    obtain ⟨vJobs, hvJobs, hAfter1⟩ := bind_eq_ok hAfter1
+                    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hAfter1)
+                    exact ⟨hTyClosed, hValClosed, self2, ctx3, t1, self3, idOpt, lim, vJobs,
+                      hCore20, hctx3, hvalidate, hins, hlim, hvJobs, rfl⟩
 
 /-- **Full specification of `parse.Input.install` for safe constant declarations**
 (`Axiom`, `Definition`, `Theorem`/`Opaque` with `d.unsafe_ = false ∧ d.partial = false`):
@@ -287,7 +440,12 @@ private theorem check_string_literals_loop_outer_eq (i : parse.Input) :
     ∀ (ret : alloc.vec.Vec U32)
       (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global) s,
       parse.Input.check_string_literals_loop ret i seen = Result.ok s → InputOuterEq (litOut s) i := by
-  sorry
+  partial_induct parse.Input.check_string_literals_loop
+  intro loop ih ret seen s h
+  unwind h
+  all_goals first
+    | (cases Result.ok_injective h; first | exact InputOuterEq.refl _ | exact (string_literal_support_install_core ‹_›).2.2.2.2.2)
+    | exact ih _ _ _ h
 
 private theorem check_string_literals_outer_eq {inp inp' : parse.Input} {e : U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -658,11 +816,184 @@ private theorem install_rules_outer_eq {s s' : parse.Input} {ds : Slice env.Decl
     GenFrame s' s := by
   sorry
 
+set_option maxHeartbeats 1300000 in
 theorem generate_inner_outer_eq {s s' : parse.Input} {is0 : Slice inductive.Ind}
     {cs0 : Slice inductive.Ctor} {rn : Slice U32} {r0} {c c' : nbe.Store}
     (hg : inductive.generate_inner s c is0 cs0 rn = Result.ok (r0, s', c')) :
     GenFrame s' s := by
-  sorry
+  have insert {i i' : parse.Input} {d : env.Decl} {r}
+      (h : parse.Input.insert_decl i d = Result.ok (r, i')) : GenFrame i' i := by
+    rw [(insert_decl_frame h).1]
+    exact GenFrame.refl _
+  have declareLoop : ∀ (iter : core.slice.iter.Iter env.Decl) (i : parse.Input)
+      (res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input),
+      inductive.declare_loop iter i = Result.ok res → GenFrame res.2 i := by
+    partial_induct inductive.declare_loop
+    intro loop ih iter i res h
+    unwind h using [insert]
+    all_goals first
+      | (cases Result.ok_injective h; clear_steps; simp_all only [GenFrame, InputOuterEq, DepFields, and_self])
+      | exact (ih _ _ _ h).trans (insert ‹_›)
+  have declare {i i' : parse.Input} {ds : Slice env.Decl} {r}
+      (h : inductive.declare i ds = Result.ok (r, i')) : GenFrame i' i := by
+    unfold inductive.declare at h
+    obtain ⟨iter, _, h⟩ := bind_eq_ok h
+    exact declareLoop iter i (r, i') h
+  have ctorLoop (np : Usize) : ∀ (iter : core.slice.iter.Iter inductive.Ctor) (i : parse.Input)
+      (res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input),
+      inductive.declare_constructors_loop iter i np = Result.ok res → GenFrame res.2 i := by
+    partial_induct inductive.declare_constructors_loop
+    intro loop ih iter i res h
+    unwind h using [insert]
+    all_goals first
+      | (cases Result.ok_injective h; clear_steps; simp_all only [GenFrame, InputOuterEq, DepFields, and_self])
+      | exact (ih _ _ _ h).trans (insert ‹_›)
+  have ctors {i i' : parse.Input} {cs : Slice inductive.Ctor} {np : Usize} {r}
+      (h : inductive.declare_constructors i cs np = Result.ok (r, i')) : GenFrame i' i := by
+    unfold inductive.declare_constructors at h
+    obtain ⟨iter, _, h⟩ := bind_eq_ok h
+    exact ctorLoop np iter i (r, i') h
+  have checkedLoop (inds : Slice inductive.Ind) (cs : Slice inductive.Ctor) (names : Slice U32) :
+      ∀ (iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter inductive.Ind)
+        (core.slice.iter.Iter U32)) (i : parse.Input) (rec : Bool) (res : U32) out,
+      inductive.declare_checked_inductives_loop inds cs names iter i rec res = Result.ok out →
+        GenFrame (litOut out) i := by
+    partial_induct inductive.declare_checked_inductives_loop
+    intro loop ih iter i rec res out h
+    unwind h using [insert]
+    all_goals first
+      | (cases Result.ok_injective h; clear_steps; simp_all only [litOut, GenFrame, InputOuterEq, DepFields, and_self])
+      | exact (ih _ _ _ _ _ h).trans (insert ‹_›)
+  have checked {i i' : parse.Input} {inds : Slice inductive.Ind}
+      {cs : Slice inductive.Ctor} {names : Slice U32} {rec : Bool} {res : U32} {ls : Slice U32} {r}
+      (h : inductive.declare_checked_inductives i inds cs names rec res ls = Result.ok (r, i')) :
+      GenFrame i' i := by
+    unfold inductive.declare_checked_inductives at h
+    have checkedStep {iter sum}
+        (h : inductive.declare_checked_inductives_loop inds cs names iter i rec res = Result.ok sum) :
+        GenFrame (litOut sum) i := checkedLoop _ _ _ _ _ _ _ _ h
+    unwind h using [checkedStep]
+    all_goals (cases Result.ok_injective h; clear_steps; simp_all only [litOut, GenFrame, InputOuterEq, DepFields, and_self])
+  have checkRule {i i' : parse.Input} {d : env.Decl} {a b : nbe.Store} {r}
+      (h : inductive.check_recursor_rules i a d = Result.ok (r, i', b)) : GenFrame i' i := by
+    unfold inductive.check_recursor_rules at h
+    unwind h
+    cases Result.ok_injective h
+    exact GenFrame.refl _
+  have ruleLoop : ∀ (iter : core.slice.iter.Iter env.Decl) (i : parse.Input) (a : nbe.Store)
+      (r : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × nbe.Store),
+      inductive.check_computation_rules_loop iter i a = Result.ok r → GenFrame r.2.1 i := by
+    partial_induct inductive.check_computation_rules_loop
+    intro loop ih iter i a r h
+    unwind h using [checkRule]
+    all_goals first
+      | (cases Result.ok_injective h; clear_steps; simp_all only [GenFrame, InputOuterEq, DepFields, and_self])
+      | exact (ih _ _ _ _ h).trans (checkRule ‹_›)
+  have rules {i i' : parse.Input} {ds : Slice env.Decl} {a b : nbe.Store} {r}
+      (h : inductive.check_computation_rules i a ds = Result.ok (r, i', b)) : GenFrame i' i := by
+    unfold inductive.check_computation_rules at h
+    obtain ⟨iter, _, h⟩ := bind_eq_ok h
+    exact ruleLoop iter i a (r, i', b) h
+  have installLoop : ∀ (iter : core.slice.iter.Iter env.Decl) (i i' : parse.Input),
+      inductive.install_rules_loop iter i = Result.ok i' → GenFrame i' i := by
+    partial_induct inductive.install_rules_loop
+    intro loop ih iter i i' h
+    unwind h using [inductive_replace_outer_eq]
+    all_goals first
+      | (cases Result.ok_injective h; exact GenFrame.refl _)
+      | exact (ih _ _ _ h).trans (inductive_replace_outer_eq ‹_›)
+  have install {i i' : parse.Input} {ds : Slice env.Decl} {a b : nbe.Store}
+      (h : inductive.install_rules i a ds = Result.ok (i', b)) : GenFrame i' i := by
+    unfold inductive.install_rules at h
+    obtain ⟨iter, _, h⟩ := bind_eq_ok h
+    obtain ⟨next, hnext, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact installLoop iter i _ hnext
+  unfold inductive.generate_inner at hg
+  simp only [lift, alloc.sync.Arc.deref, bind_ok, core.slice.Slice.iter,
+    core.iter.traits.iterator.Iterator.map.default] at hg
+  obtain ⟨_, _, hg⟩ := bind_eq_ok hg
+  obtain ⟨_, at0, hg⟩ := bind_eq_ok hg
+  simp only [at0, bind_ok] at hg
+  iterate 7 obtain ⟨_, _, hg⟩ := bind_eq_ok hg
+  obtain ⟨⟨r1, _, _⟩, _, hg⟩ := bind_eq_ok hg
+  iterate 4 obtain ⟨_, _, hg⟩ := bind_eq_ok hg
+  cases r1 with
+  | Err _ =>
+    cases Result.ok_injective hg
+    exact GenFrame.refl _
+  | Ok v =>
+  rcases v with ⟨_, _⟩
+  obtain ⟨_, _, hg⟩ := bind_eq_ok hg
+  obtain ⟨⟨d2, input1⟩, hd2, hg⟩ := bind_eq_ok hg
+  have f1 := checked hd2
+  cases d2 with
+  | Err _ =>
+    cases Result.ok_injective hg
+    exact f1
+  | Ok _ =>
+  iterate 5 obtain ⟨_, _, hg⟩ := bind_eq_ok hg
+  obtain ⟨⟨r2, _⟩, _, hg⟩ := bind_eq_ok hg
+  iterate 4 obtain ⟨_, _, hg⟩ := bind_eq_ok hg
+  cases r2 with
+  | Err _ =>
+    cases Result.ok_injective hg
+    exact f1
+  | Ok v =>
+  rcases v with ⟨_, _⟩
+  obtain ⟨⟨d3, input2⟩, hd3, hg⟩ := bind_eq_ok hg
+  have step2 := ctors hd3
+  have f2 : GenFrame input2 s := (show GenFrame input2 input1 from step2).trans f1
+  cases d3 with
+  | Err _ =>
+    cases Result.ok_injective hg
+    exact f2
+  | Ok _ =>
+  iterate 5 obtain ⟨_, _, hg⟩ := bind_eq_ok hg
+  obtain ⟨⟨r3, _⟩, _, hg⟩ := bind_eq_ok hg
+  iterate 2 obtain ⟨_, _, hg⟩ := bind_eq_ok hg
+  cases r3 with
+  | Err _ =>
+    cases Result.ok_injective hg
+    exact f2
+  | Ok _ =>
+  obtain ⟨_, _, hg⟩ := bind_eq_ok hg
+  obtain ⟨⟨_, _, _, _⟩, _, hg⟩ := bind_eq_ok hg
+  iterate 5 obtain ⟨_, _, hg⟩ := bind_eq_ok hg
+  obtain ⟨⟨r4, _⟩, _, hg⟩ := bind_eq_ok hg
+  obtain ⟨_, _, hg⟩ := bind_eq_ok hg
+  cases r4 with
+  | Err _ =>
+    cases Result.ok_injective hg
+    exact f2
+  | Ok _ =>
+  iterate 2 obtain ⟨_, _, hg⟩ := bind_eq_ok hg
+  obtain ⟨dep, _, hg⟩ := bind_eq_ok hg
+  cases dep with
+  | Err _ =>
+    cases Result.ok_injective hg
+    exact f2
+  | Ok _ =>
+  obtain ⟨_, _, hg⟩ := bind_eq_ok hg
+  obtain ⟨⟨d4, input3⟩, hd4, hg⟩ := bind_eq_ok hg
+  have step3 := declare hd4
+  have f3 : GenFrame input3 s := (show GenFrame input3 input2 from step3).trans f2
+  cases d4 with
+  | Err _ =>
+    cases Result.ok_injective hg
+    exact f3
+  | Ok _ =>
+  obtain ⟨⟨cr, input4, _⟩, hcr, hg⟩ := bind_eq_ok hg
+  have f4 := (rules hcr).trans f3
+  cases cr with
+  | Err _ =>
+    cases Result.ok_injective hg
+    exact f4
+  | Ok _ =>
+    obtain ⟨⟨last, _⟩, hlast, hg⟩ := bind_eq_ok hg
+    cases Result.ok_injective hg
+    exact (install hlast).trans f4
 
 private theorem nested_check_original_ctors_outer_eq {ns : inductive.Nested} {s s' : parse.Input}
     {is0 : Slice inductive.Ind} {cs0 : Slice inductive.Ctor} {res0 : U32} {r0} {c c' : nbe.Store}
