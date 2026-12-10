@@ -1,5 +1,6 @@
 import Layered.Session.InstallFrames
 import Layered.Check.EnvInsert
+import Layered.Check.InputShape
 
 /-!
 # The physical core across declaring a row
@@ -70,17 +71,137 @@ theorem env_put_decls_flat {ev0 ev' : env.Environment} {d : alloc.sync.Arc env.D
     obtain ⟨hm1, hdecls, -⟩ := decls_mut_back hdm m2
     rw [hdecls, map_insert_flat hins, hm1]
 
+private theorem env_put_compact {ev0 ev' : env.Environment} {d : alloc.sync.Arc env.Decl}
+    (h : env.Environment.put ev0 d = Result.ok ev') :
+    ev'.compact_name_intern = ev0.compact_name_intern := by
+  unfold env.Environment.put at h
+  split at h
+  · obtain ⟨⟨m1, back⟩, hdm, h⟩ := bind_eq_ok h
+    simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
+    obtain ⟨m2, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact (decls_mut_back_fields hdm m2).2.2.2.1
+  · obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨m1, back⟩, hdm, h⟩ := bind_eq_ok h
+    simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
+    obtain ⟨m2, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact (decls_mut_back_fields hdm m2).2.2.2.1
+
+private theorem env_insert_flat_compact {ev ev' : env.Environment} {d : env.Decl}
+    (h : env.Environment.insert ev d = Result.ok (.Ok (), ev')) :
+    ev'.decls.flat = ev.decls.flat ∧ ev'.compact_name_intern = ev.compact_name_intern := by
+  unfold env.Environment.insert env.Environment.insert_arc at h
+  simp only [lift, alloc.sync.Arc.new, alloc.sync.Arc.deref, bind_ok] at h
+  by_cases anon : d.name = 0#u32
+  · simp only [anon, ↓reduceIte] at h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    cases (Prod.mk.inj (Result.ok_injective h)).1
+  simp only [anon, ↓reduceIte] at h
+  obtain ⟨held, _, h⟩ := bind_eq_ok h
+  obtain ⟨step, choose, h⟩ := bind_eq_ok h
+  have keep : match step with
+      | .inl out => out = ev
+      | .inr out => out.1 = .Ok () →
+          out.2.decls.flat = ev.decls.flat ∧
+          out.2.compact_name_intern = ev.compact_name_intern := by
+    cases held with
+    | true =>
+      simp only [↓reduceIte] at choose
+      cases Result.ok_injective choose
+      rfl
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at choose
+      obtain ⟨path, select, choose⟩ := bind_eq_ok choose
+      have keepPath : match path with
+          | .inl m => m = ev.decls
+          | .inr out => out.1 = .Ok () →
+              out.2.decls.flat = ev.decls.flat ∧
+              out.2.compact_name_intern = ev.compact_name_intern := by
+        by_cases noWrites : core.option.Option.is_none ev.written = true
+        · rw [ite_eq_left noWrites] at select
+          obtain ⟨⟨opened, back⟩, borrow, select⟩ := bind_eq_ok select
+          rcases arcGetMutLaw ev.decls opened back borrow with ⟨rfl, restore⟩ | ⟨rfl, restore⟩
+          · cases Result.ok_injective select
+            exact restore
+          · obtain ⟨⟨added, m⟩, insert, select⟩ := bind_eq_ok select
+            cases added with
+            | true =>
+              obtain ⟨⟨_, _⟩, _, select⟩ := bind_eq_ok select
+              have eq := Result.ok_injective select
+              subst path
+              intro _
+              refine ⟨?_, rfl⟩
+              show (back (some m)).flat = ev.decls.flat
+              rw [restore]
+              exact map_insert_if_absent_flat insert
+            | false =>
+              iterate 6 obtain ⟨_, _, select⟩ := bind_eq_ok select
+              have eq := Result.ok_injective select
+              subst path
+              intro impossible
+              change core.result.Result.Err _ = core.result.Result.Ok () at impossible
+              cases impossible
+        · rw [ite_eq_right noWrites] at select
+          cases Result.ok_injective select
+          rfl
+      cases path with
+      | inl m => cases Result.ok_injective choose; cases keepPath; rfl
+      | inr out => cases Result.ok_injective choose; exact keepPath
+  cases step with
+  | inl out =>
+    rw [show out = ev from keep] at h
+    peel h as ⟨present, hpres⟩
+    cases present with
+    | true =>
+      simp only [↓reduceIte] at h
+      unwind h
+      cases (Prod.mk.inj (Result.ok_injective h)).1
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      peel h as ⟨out, put⟩
+      cases Result.ok_injective h
+      exact ⟨env_put_decls_flat put, env_put_compact put⟩
+  | inr out =>
+    cases Result.ok_injective h
+    exact keep rfl
+
 /-- A successful insertion keeps the declaration map's base. -/
 theorem env_insert_decls_flat {ev ev' : env.Environment} {d : env.Decl}
-    (h : env.Environment.insert ev d = Result.ok (.Ok (), ev')) : ev'.decls.flat = ev.decls.flat := by
-  sorry
+    (h : env.Environment.insert ev d = Result.ok (.Ok (), ev')) : ev'.decls.flat = ev.decls.flat :=
+  (env_insert_flat_compact h).1
 
 /-- Inserting a row keeps the core with the row function updated at its name. -/
 theorem InputCore.envInsert {inp : parse.Input} {rows : U32 → Option env.Decl} {k : Nat} {d : env.Decl}
     {e : env.Environment} (hc : InputCore inp rows k) (hpart : d.«partial» = true → plainKind d.kind)
     (h : env.Environment.insert inp.env d = Result.ok (.Ok (), e)) :
     InputCore { inp with env := e } (Function.update rows d.name (some d)) k := by
-  sorry
+  obtain ⟨habs, hrows', hn, hm, hk, hi⟩ := env_insert_rows hc.rows h
+  obtain ⟨hflat, hcomp⟩ := env_insert_flat_compact h
+  have hps : PartialShape e := by
+    intro n d' hl hp
+    have hupd : Function.update rows d.name (some d) n = some d' :=
+      Result.ok_injective ((hrows'.map n).symm.trans hl)
+    by_cases hne : n = d.name
+    · subst hne
+      simp only [Function.update_self, Option.some.injEq] at hupd
+      subst hupd
+      exact hpart hp
+    · simp only [Function.update_of_ne hne] at hupd
+      exact hc.partialShape n d' ((hc.rows.map n).symm ▸ congrArg Result.ok hupd) hp
+  have hkeys' : NameKeysOK e := Layered.Session.NameKeysOK.congr_names hc.keys hn hm hk hi
+  have hunp : InputUnpacked { inp with env := e } := by
+    obtain ⟨u1, u2, u3, u4, u5, u6, u7, u8, u9, u10, u11, u12, u13, u14⟩ := hc.unpacked
+    exact ⟨u1, u2, u3, u4, u5, u6, u7, u8, u9, by rw [hn]; exact u10, by rw [hk]; exact u11,
+      by rw [hm]; exact u12, by rw [hi]; exact u13, by rw [hflat]; exact u14⟩
+  have hcl : InputCellsLe inp { inp with env := e } :=
+    ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => by rw [hk]; exact h, fun n d' hd' => by
+      have hr : rows n = some d' := Result.ok_injective ((hc.rows.map n).symm.trans hd')
+      have hne : n ≠ d.name := fun hEq => by rw [hEq, habs] at hr; cases hr
+      exact ⟨d', by rw [hrows'.map n, Function.update_of_ne hne, hr]⟩⟩
+  exact ⟨hrows', hps, hkeys', hcomp.trans hc.compactNone, hc.store, hc.levels, hc.inst, hunp,
+    hc.views.congr rfl rfl, hc.fingerprintsTo hcl rfl (hc.views.congr rfl rfl) hc.store hc.levels hkeys'.tables.2.1⟩
 
 /-! ### Validation of a flagged row -/
 

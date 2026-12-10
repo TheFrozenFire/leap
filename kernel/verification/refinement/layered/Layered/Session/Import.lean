@@ -239,7 +239,110 @@ theorem expr_loop_ok (hArc : ArcGetMutLaw) :
     ∀ (ret : alloc.vec.Vec (U32 × Bool)) (i : error.Importer) (root : U32) (t : term.Terms) (i' : error.Importer),
       ImporterOK entry i → error.Importer.expr_loop0 ret i root t = Result.ok i' →
       ImporterOK entry i' ∧ ImporterGrows i i' := by
-  sorry
+  partial_induct error.Importer.expr_loop0
+  intro loop ih ret i root t i' hi h
+  obtain ⟨⟨o, ret1⟩, _, h⟩ := bind_eq_ok h
+  cases o with
+  | none =>
+    cases Result.ok_injective h
+    exact ⟨hi, .refl _⟩
+  | some p =>
+    obtain ⟨e, ready⟩ := p
+    obtain ⟨b, _, h⟩ := bind_eq_ok h
+    obtain ⟨s, hs, h⟩ := bind_eq_ok h
+    have hS : (∃ i1 todo, s = .inl (i1, todo) ∧ ImporterOK entry i1 ∧ ImporterGrows i i1) ∨
+        (∃ i1 r2 v t2, s = .inr (i1, r2, v, t2) ∧ ImporterOK entry i1 ∧ ImporterGrows i i1) := by
+      split at hs
+      · cases Result.ok_injective hs
+        exact .inl ⟨i, ret1, rfl, hi, .refl _⟩
+      · obtain ⟨s1, hs1, hs⟩ := bind_eq_ok hs
+        obtain ⟨node, _, hs⟩ := bind_eq_ok hs
+        obtain ⟨s2, hs2, hs⟩ := bind_eq_ok hs
+        have hsEq : s2 = s := by split at hs <;> exact Result.ok_injective hs
+        subst hsEq
+        split at hs2
+        · obtain ⟨s3, hs3, hs2⟩ := bind_eq_ok hs2
+          have hS3 : (∃ self todo node1, s3 = .inl (self, todo, node1) ∧ ImporterOK entry self ∧
+                ImporterGrows i self ∧ ∃ nc, NodeHandlesLive nc (arenaLen self.target.u.levels)
+                  (termLen self.target.scope) node1) ∨
+              (∃ i3 todo, s3 = .inr (i3, todo) ∧ ImporterOK entry i3 ∧ ImporterGrows i i3) := by
+            cases node with
+            | «Sort» l =>
+              obtain ⟨⟨i2, self⟩, hl, hs3⟩ := bind_eq_ok hs3
+              cases Result.ok_injective hs3
+              obtain ⟨h1, g1, hx⟩ := importer_level_ok hArc hi hl
+              exact .inl ⟨_, _, _, rfl, h1, g1, 0, hx⟩
+            | Const n1 us =>
+              obtain ⟨s4, _, hs3⟩ := bind_eq_ok hs3
+              obtain ⟨s5, _, hs3⟩ := bind_eq_ok hs3
+              obtain ⟨iter, _, hs3⟩ := bind_eq_ok hs3
+              obtain ⟨⟨i3, us1⟩, hloop, hs3⟩ := bind_eq_ok hs3
+              obtain ⟨⟨out, t1⟩, hcst, hs3⟩ := bind_eq_ok hs3
+              obtain ⟨⟨_, hm⟩, hins, hs3⟩ := bind_eq_ok hs3
+              cases Result.ok_injective hs3
+              obtain ⟨h1, g1, him⟩ := const_levels_loop_ok hArc _ _ _ _ _ _ _ _ _ _ _ _ _ i _ _ _ hi
+                (fun x hx => by simp [alloc.vec.Vec.with_capacity] at hx) hloop
+              unfold term.Terms.constant at hcst
+              obtain ⟨ua, hua, hcst⟩ := bind_eq_ok hcst
+              have hlive : NodeHandlesLive (n1.val + 1) (arenaLen i3.target.u.levels)
+                  (termLen i3.target.scope) (.Const n1 ua) := by
+                refine ⟨Nat.lt_succ_self _, universe_args_canonical hua, ?_⟩
+                cases ua with
+                | none => trivial
+                | some v =>
+                  intro u hu
+                  have hl := universe_args_toList hua
+                  simp only [UniverseArgs.toList] at hl
+                  rw [hl] at hu
+                  exact him u (by simpa [alloc.vec.Vec.deref] using hu)
+              obtain ⟨h2, g2⟩ := h1.nodeStep hlive hcst hins
+              exact .inr ⟨_, _, rfl, h2, g1.trans g2⟩
+            | App a b1 =>
+              obtain ⟨i2, ha, hs3⟩ := bind_eq_ok hs3
+              obtain ⟨i3, hb, hs3⟩ := bind_eq_ok hs3
+              cases Result.ok_injective hs3
+              exact .inl ⟨_, _, _, rfl, hi, .refl _, 0, hi.exprs.index ha, hi.exprs.index hb⟩
+            | Lam a b1 =>
+              obtain ⟨i2, ha, hs3⟩ := bind_eq_ok hs3
+              obtain ⟨i3, hb, hs3⟩ := bind_eq_ok hs3
+              cases Result.ok_injective hs3
+              exact .inl ⟨_, _, _, rfl, hi, .refl _, 0, hi.exprs.index ha, hi.exprs.index hb⟩
+            | Pi a b1 =>
+              obtain ⟨i2, ha, hs3⟩ := bind_eq_ok hs3
+              obtain ⟨i3, hb, hs3⟩ := bind_eq_ok hs3
+              cases Result.ok_injective hs3
+              exact .inl ⟨_, _, _, rfl, hi, .refl _, 0, hi.exprs.index ha, hi.exprs.index hb⟩
+            | Let a b1 c =>
+              obtain ⟨i2, ha, hs3⟩ := bind_eq_ok hs3
+              obtain ⟨i3, hb, hs3⟩ := bind_eq_ok hs3
+              obtain ⟨i4, hc, hs3⟩ := bind_eq_ok hs3
+              cases Result.ok_injective hs3
+              exact .inl ⟨_, _, _, rfl, hi, .refl _, 0, hi.exprs.index ha, hi.exprs.index hb, hi.exprs.index hc⟩
+            | Proj n1 i2 a =>
+              obtain ⟨i3, ha, hs3⟩ := bind_eq_ok hs3
+              cases Result.ok_injective hs3
+              exact .inl ⟨_, _, _, rfl, hi, .refl _, n1.val + 1, Nat.lt_succ_self _, hi.exprs.index ha⟩
+            | Bound _ | Free _ | Nat _ | Str _ =>
+              cases Result.ok_injective hs3
+              exact .inl ⟨_, _, _, rfl, hi, .refl _, 0, trivial⟩
+          rcases hS3 with ⟨self, todo, node1, rfl, h1, g1, nc, hlive⟩ | ⟨i3, todo, rfl, h1, g1⟩
+          · obtain ⟨⟨out, t2⟩, hnode, hs2⟩ := bind_eq_ok hs2
+            obtain ⟨⟨_, hm⟩, hins, hs2⟩ := bind_eq_ok hs2
+            cases Result.ok_injective hs2
+            obtain ⟨h2, g2⟩ := h1.nodeStep hlive hnode hins
+            exact .inr ⟨_, _, _, _, rfl, h2, g1.trans g2⟩
+          · cases Result.ok_injective hs2
+            exact .inl ⟨i3, todo, rfl, h1, g1⟩
+        · obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
+          obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
+          obtain ⟨todo, _, hs2⟩ := bind_eq_ok hs2
+          cases Result.ok_injective hs2
+          exact .inl ⟨i, todo, rfl, hi, .refl _⟩
+    rcases hS with ⟨i1, todo, rfl, h1, g1⟩ | ⟨i1, r2, v, t2, rfl, h1, g1⟩
+    · obtain ⟨h2, g2⟩ := ih todo i1 root t i' h1 h
+      exact ⟨h2, g1.trans g2⟩
+    · obtain ⟨h2, g2⟩ := ih v i1 r2 t2 i' h1 h
+      exact ⟨h2, g1.trans g2⟩
 
 /-- Importing an expression keeps the importer invariant. -/
 theorem importer_expr_ok (hArc : ArcGetMutLaw) {i i' : error.Importer} {root out : U32}
@@ -373,13 +476,56 @@ theorem import_diag_terms_ok (hArc : ArcGetMutLaw) {e e' : error_ast.Error error
     (hc : ImportTermsOK entry) (h : error.ErrorDiagnostic.import e entry = Result.ok (e', t')) :
     ImportTermsOK t' ∧ TermArenasExtend entry.scope t'.scope ∧ ArenaExtends entry.u.levels t'.u.levels ∧
       TermArenaGrowth entry t' ∧ t'.u.map.base.flat = entry.u.map.base.flat := by
-  sorry
+  unfold error.ErrorDiagnostic.import at h
+  obtain ⟨⟨d, back⟩, _, h⟩ := bind_eq_ok h
+  change (match d.storage with
+    | none => Result.ok (back d, entry)
+    | some storage1 => _) = Result.ok (e', t') at h
+  cases hst : d.storage with
+  | none =>
+    rw [hst] at h
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨hc, TermArenasExtend.refl _, ArenaExtends.refl _, TermArenaGrowth.refl _, rfl⟩
+  | some st =>
+    rw [hst] at h
+    dsimp only at h
+    obtain ⟨⟨t, _⟩, htk, h⟩ := bind_eq_ok h
+    have htEq : t = entry := by
+      unfold core.mem.take at htk
+      obtain ⟨_, _, htk⟩ := bind_eq_ok htk
+      exact (Prod.mk.inj (Result.ok_injective htk)).1.symm
+    subst t
+    obtain ⟨hm, hhm, h⟩ := bind_eq_ok h
+    obtain ⟨hm1, hhm1, h⟩ := bind_eq_ok h
+    have hmEmpty : ∀ (m : std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global),
+        std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default U32 U32
+          rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault = Result.ok m →
+        ∀ n, MemoBelow m n := by
+      intro m hdef _ s d hmem
+      unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at hdef
+      obtain ⟨_, _, hdef⟩ := bind_eq_ok hdef
+      cases Result.ok_injective hdef
+      cases hmem
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨_, imp⟩, hke, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨_, i⟩, hsig, h⟩ := bind_eq_ok h
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    have h0 : ImporterOK entry { source := st.terms, target := entry, exprs := hm, levels := hm1 } :=
+      ⟨hc, TermArenasExtend.refl _, ArenaExtends.refl _, TermArenaGrowth.refl _, rfl,
+        hmEmpty hm hhm _, hmEmpty hm1 hhm1 _⟩
+    obtain ⟨h1, -⟩ := kernelException_import_ok hArc h0 hke
+    obtain ⟨h2, -⟩ := signatures_import_ok hArc _ imp _ _ i h1 hsig
+    exact ⟨h2.terms, h2.nodesKept, h2.levelsKept, h2.growth, h2.mapKept⟩
 
 theorem InputCore.importDiag (hArc : ArcGetMutLaw) {inp : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}
     {e e' : error_ast.Error error.Diagnostic} {t' : term.Terms}
     (hc : InputCore inp rows k) (h : error.ErrorDiagnostic.import e inp.t = Result.ok (e', t')) :
     InputCore { inp with t := t' } rows k ∧ TermArenasExtend inp.t.scope t'.scope ∧
       ArenaExtends inp.t.u.levels t'.u.levels := by
-  sorry
+  obtain ⟨terms, nodes, levels, growth, levelMap⟩ := import_diag_terms_ok hArc ⟨hc.store, hc.levels, hc.inst⟩ h
+  exact ⟨hc.ofTerms terms.store terms.levels terms.inst nodes.cells levels growth
+    (levelMap.trans hc.unpacked.2.2.2.2.2.2.2.2.1), nodes, levels⟩
 
 end Layered.Session
