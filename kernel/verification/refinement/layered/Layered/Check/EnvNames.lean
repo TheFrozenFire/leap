@@ -303,31 +303,9 @@ theorem intern_name_frame {ev ev' : env.Environment} {key : env.NameKey} {n : U3
       obtain ⟨hk', hxk, hlk, -⟩ := arena_push_wf hk (hl ▸ hroom) hkeys
       exact ⟨hn', hk', by rw [hlk, hln, hl], hxk⟩
 
-theorem name_loop_frame (s : Str) (bytes : Slice U8) :
-    ∀ (ev : env.Environment) (n : U32) (start i : Usize) (res : U32 × env.Environment),
-      env.Environment.name_loop s ev bytes n start i = Result.ok res → NameInternFrame ev res.2 := by
-  sorry
-
-theorem name_frame {ev ev' : env.Environment} {s : Str} {n : U32}
-    (h : env.Environment.name ev s = Result.ok (n, ev')) : NameInternFrame ev ev' := by
-  unfold env.Environment.name at h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨o, _, h⟩ := bind_eq_ok h
-  cases o with
-  | some n0 =>
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact NameInternFrame.refl _
-  | none =>
-    obtain ⟨bytes, _, h⟩ := bind_eq_ok h
-    exact name_loop_frame s bytes ev 0#u32 0#usize 0#usize (n, ev') h
-
 theorem intern_name_grow {ev ev' : env.Environment} {key : env.NameKey} {n : U32} {buf buf' : String} {track : Bool}
     (h : env.Environment.intern_name_in ev key buf track = Result.ok (n, ev', buf')) : NamesGrow ev ev' :=
   (intern_name_frame h).grow
-
-theorem name_grow {ev ev' : env.Environment} {s : Str} {n : U32}
-    (h : env.Environment.name ev s = Result.ok (n, ev')) : NamesGrow ev ev' :=
-  (name_frame h).grow
 
 /-- `ev'`'s name arena extends `ev`'s in-memory one. -/
 def NamesKeep (ev ev' : env.Environment) : Prop :=
@@ -356,24 +334,6 @@ theorem intern_name_keep {ev ev' : env.Environment} {key : env.NameKey} {n : U32
   rcases intern_name_in_cases h with ⟨m, rfl⟩ | ⟨i, display, key', hi, hidx, hroomN, -, hnames, -⟩
   · exact fun hw => ⟨hw, ArenaExtends.refl _⟩
   · exact names_push_keep hi (hidx ▸ hroomN) hnames rfl
-
-theorem name_loop_keep (s : Str) (bytes : Slice U8) :
-    ∀ (ev : env.Environment) (n : U32) (start i : Usize) (res : U32 × env.Environment),
-      env.Environment.name_loop s ev bytes n start i = Result.ok res → NamesKeep ev res.2 := by
-  sorry
-
-theorem name_keep {ev ev' : env.Environment} {s : Str} {n : U32}
-    (h : env.Environment.name ev s = Result.ok (n, ev')) : NamesKeep ev ev' := by
-  unfold env.Environment.name at h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨o, _, h⟩ := bind_eq_ok h
-  cases o with
-  | some n0 =>
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact NamesKeep.refl _
-  | none =>
-    obtain ⟨bytes, _, h⟩ := bind_eq_ok h
-    exact name_loop_keep s bytes ev 0#u32 0#usize 0#usize (n, ev') h
 
 /-- Every name-map answer `ev'` changes from `ev` names a cell of `ev'` holding the queried text. -/
 def NewCells (ev ev' : env.Environment) : Prop :=
@@ -405,10 +365,175 @@ theorem intern_name_cells {ev ev' : env.Environment} {key : env.NameKey} {n : U3
       rw [hidx, arena_len_of_bounded hw.bounded hi]
       exact hcell
 
+/-- Interning frames carry over between environments with the same names, name keys and name map. -/
+private theorem interning_of_tables {a b c : env.Environment}
+    (h : NameInternFrame b c ∧ NamesKeep b c ∧ NewCells b c)
+    (hN : b.names = a.names) (hK : b.name_keys = a.name_keys) (hM : b.name_map = a.name_map) :
+    NameInternFrame a c ∧ NamesKeep a c ∧ NewCells a c := by
+  obtain ⟨f, k, c'⟩ := h
+  have hg : ∀ q, nameGet b q = nameGet a q := fun q => by unfold nameGet; rw [hM]
+  refine ⟨⟨⟨by rw [← hN]; exact f.grow.1, fun hb q => ?_⟩, fun q m hq => f.bindings q m ((hg q).trans hq),
+    fun hn hk he => ?_⟩, fun hw => ?_, fun hw q m hq hne => ?_⟩
+  · rcases f.grow.2 hb q with e | ⟨m, e, hm⟩
+    · exact .inl (e.trans (hg q))
+    · exact .inr ⟨m, e, by rw [← hN]; exact hm⟩
+  · rw [← hN] at hn he
+    rw [← hK] at hk he
+    obtain ⟨h1, h2, h3, h4⟩ := f.keys hn hk he
+    rw [← hK]
+    exact ⟨h1, h2, h3, h4⟩
+  · rw [← hN] at hw ⊢
+    exact k hw
+  · rw [← hN] at hw
+    exact c' hw q m hq (by rw [hg q]; exact hne)
+
+/-- `record_new_name` at the next name, for which the bounded name arena has room, grows the name tables. -/
+private theorem record_new_name_all {E E' : env.Environment} {n n' : U32} {key : env.NameKey}
+    {display : alloc.sync.Arc Str} {track : Bool}
+    (h : env.Environment.record_new_name E n key display track = Result.ok (n', E'))
+    (hidx : arenaLen E.names ≤ Usize.max → n.val = arenaLen E.names) (hroom : n.val < Usize.max) :
+    NameInternFrame E E' ∧ NamesKeep E E' ∧ NewCells E E' := by
+  obtain ⟨-, hkeys, hnames, hget⟩ := record_new_name_spec h
+  have hlen := arena_push_len hnames
+  refine ⟨⟨⟨by omega, fun hb q => ?_⟩, fun q m hold => ?_, fun hn hk hl => ?_⟩, fun hw => ?_,
+    fun hw q m hq hne => ?_⟩
+  · rcases hget q with e | ⟨-, -, e⟩
+    · exact .inl e
+    · exact .inr ⟨n, e, (hidx (by omega)).symm.le⟩
+  · rcases hget q with e | ⟨-, e0, -⟩
+    · rw [e]; exact hold
+    · rw [e0] at hold
+      cases Result.ok_injective hold
+  · have hroom' : arenaLen E.names < Usize.max := by rw [← hidx hn.bounded]; exact hroom
+    obtain ⟨hn', -, hln, -⟩ := arena_push_wf hn hroom' hnames
+    obtain ⟨hk', hxk, hlk, -⟩ := arena_push_wf hk (hl ▸ hroom') hkeys
+    exact ⟨hn', hk', by rw [hlk, hln, hl], hxk⟩
+  · have hroom' : arenaLen E.names < Usize.max := by rw [← hidx hw.bounded]; exact hroom
+    obtain ⟨hw', hx, -⟩ := arena_push_wf hw hroom' hnames
+    exact ⟨hw', hx⟩
+  · rcases hget q with e | ⟨rfl, -, e⟩
+    · exact absurd (e.symm.trans hq) hne
+    · rw [e] at hq
+      cases Result.ok_injective hq
+      have hroom' : arenaLen E.names < Usize.max := by rw [← hidx hw.bounded]; exact hroom
+      obtain ⟨-, -, -, hcell, -⟩ := arena_push_wf hw hroom' hnames
+      rw [hidx hw.bounded]
+      exact hcell
+
+private theorem u32_lt_usize_max {n : U32} (h : n < core.num.U32.MAX) : n.val < Usize.max := by
+  have h1 : n.val < core.num.U32.MAX.val := h
+  have h2 : core.num.U32.MAX.val ≤ Usize.max := by
+    rcases System.Platform.numBits_eq with hb | hb <;>
+      simp [core.num.U32.MAX, U32.rMax, U32.max, Usize.max, U32.numBits, Usize.numBits, UScalarTy.numBits, hb]
+  omega
+
+/-- `str_name_in`'s probe of the compact interning table either finds the text's name, leaving the name tables,
+or records the text at the next name. -/
+private theorem compactStrNameLoopAll (part : Str)
+    (back : Option env.CompactNameIntern → Option env.CompactNameIntern) :
+    ∀ decls names nameMap keys nameIntern cache declsLedger namesLedger label undo written
+      pre buf track compact hash mask idx tail (out : U32 × env.Environment × String),
+      env.Environment.str_name_in_loop part back decls names nameMap keys nameIntern cache
+        declsLedger namesLedger label undo written pre buf track compact hash mask idx tail = Result.ok out →
+      ∀ E : env.Environment, E.names = names → E.name_keys = keys → E.name_map = nameMap →
+        NameInternFrame E out.2.1 ∧ NamesKeep E out.2.1 ∧ NewCells E out.2.1 := by
+  partial_induct env.Environment.str_name_in_loop
+  intro loop ih decls names nameMap keys nameIntern cache declsLedger namesLedger label undo written
+    pre buf track compact hash mask idx tail out h E hN hK hM
+  unwind h
+  all_goals
+    first
+    | exact ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h E hN hK hM
+    | (cases Result.ok_injective h
+       exact interning_of_tables ⟨NameInternFrame.refl _, NamesKeep.refl _, NewCells.refl _⟩
+         hN.symm hK.symm hM.symm)
+    | (cases Result.ok_injective h
+       exact interning_of_tables (record_new_name_all (by assumption)
+         (fun hb => (name_index_val (by assumption) (by assumption)).trans
+           (arena_len_of_bounded hb (by assumption)))
+         (u32_lt_usize_max (Layered.Terms.massert_ok (by assumption)))) hN.symm hK.symm hM.symm)
+
+/-- `Environment::str_name` grows the name tables in either interning mode. -/
+private theorem str_name_all {ev ev' : env.Environment} {pre n : U32} {part : Str}
+    (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) :
+    NameInternFrame ev ev' ∧ NamesKeep ev ev' ∧ NewCells ev ev' := by
+  unfold env.Environment.str_name at h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨_, _, _⟩, run, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  unfold env.Environment.str_name_in core.option.Option.as_mut at run
+  cases hc : ev.compact_name_intern with
+  | none =>
+    simp only [hc, bind_ok] at run
+    obtain ⟨_, -, run⟩ := bind_eq_ok run
+    exact interning_of_tables ⟨intern_name_frame run, intern_name_keep run, intern_name_cells run⟩ rfl rfl rfl
+  | some compact =>
+    simp only [hc, lift, bind_ok] at run
+    obtain ⟨_, -, run⟩ := bind_eq_ok run
+    obtain ⟨_, -, run⟩ := bind_eq_ok run
+    exact compactStrNameLoopAll _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ run ev rfl rfl rfl
+
+private theorem name_loop_all (s : Str) (bytes : Slice U8) :
+    ∀ (ev : env.Environment) (n : U32) (start i : Usize) (res : U32 × env.Environment),
+      env.Environment.name_loop s ev bytes n start i = Result.ok res →
+      NameInternFrame ev res.2 ∧ NamesKeep ev res.2 ∧ NewCells ev res.2 := by
+  partial_induct env.Environment.name_loop
+  intro loop ih ev n start i res h
+  unwind h
+  all_goals
+    first
+    | (cases Result.ok_injective h
+       exact ⟨NameInternFrame.refl _, NamesKeep.refl _, NewCells.refl _⟩)
+    | (obtain ⟨f2, k2, c2⟩ := ih _ _ _ _ _ h
+       first
+       | exact ⟨f2, k2, c2⟩
+       | (obtain ⟨f1, k1, c1⟩ := str_name_all (by assumption)
+          exact ⟨f1.trans f2, k1.trans k2, NewCells.trans k1 c1 c2 k2⟩))
+
+theorem name_loop_frame (s : Str) (bytes : Slice U8) :
+    ∀ (ev : env.Environment) (n : U32) (start i : Usize) (res : U32 × env.Environment),
+      env.Environment.name_loop s ev bytes n start i = Result.ok res → NameInternFrame ev res.2 :=
+  fun ev n start i res h => (name_loop_all s bytes ev n start i res h).1
+
+theorem name_frame {ev ev' : env.Environment} {s : Str} {n : U32}
+    (h : env.Environment.name ev s = Result.ok (n, ev')) : NameInternFrame ev ev' := by
+  unfold env.Environment.name at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨o, _, h⟩ := bind_eq_ok h
+  cases o with
+  | some n0 =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact NameInternFrame.refl _
+  | none =>
+    obtain ⟨bytes, _, h⟩ := bind_eq_ok h
+    exact name_loop_frame s bytes ev 0#u32 0#usize 0#usize (n, ev') h
+
+theorem name_grow {ev ev' : env.Environment} {s : Str} {n : U32}
+    (h : env.Environment.name ev s = Result.ok (n, ev')) : NamesGrow ev ev' :=
+  (name_frame h).grow
+
+theorem name_loop_keep (s : Str) (bytes : Slice U8) :
+    ∀ (ev : env.Environment) (n : U32) (start i : Usize) (res : U32 × env.Environment),
+      env.Environment.name_loop s ev bytes n start i = Result.ok res → NamesKeep ev res.2 :=
+  fun ev n start i res h => (name_loop_all s bytes ev n start i res h).2.1
+
+theorem name_keep {ev ev' : env.Environment} {s : Str} {n : U32}
+    (h : env.Environment.name ev s = Result.ok (n, ev')) : NamesKeep ev ev' := by
+  unfold env.Environment.name at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨o, _, h⟩ := bind_eq_ok h
+  cases o with
+  | some n0 =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact NamesKeep.refl _
+  | none =>
+    obtain ⟨bytes, _, h⟩ := bind_eq_ok h
+    exact name_loop_keep s bytes ev 0#u32 0#usize 0#usize (n, ev') h
+
 theorem name_loop_cells (s : Str) (bytes : Slice U8) :
     ∀ (ev : env.Environment) (n : U32) (start i : Usize) (res : U32 × env.Environment),
-      env.Environment.name_loop s ev bytes n start i = Result.ok res → NewCells ev res.2 ∧ NamesKeep ev res.2 := by
-  sorry
+      env.Environment.name_loop s ev bytes n start i = Result.ok res → NewCells ev res.2 ∧ NamesKeep ev res.2 :=
+  fun ev n start i res h => ⟨(name_loop_all s bytes ev n start i res h).2.2, (name_loop_all s bytes ev n start i res h).2.1⟩
 
 theorem name_cells {ev ev' : env.Environment} {s : Str} {n : U32}
     (h : env.Environment.name ev s = Result.ok (n, ev')) : NewCells ev ev' := by
