@@ -10,13 +10,13 @@ noncomputable section
 open Aeneas Aeneas.Std Result Kernel Leap.Host.Generated
 namespace SiteSource
 
-/-- The `catch_worker` closure of the worker loop over `parse.Shared` ranges. -/
-def catchWorkerShared (s : parse.WorkerState parse.Shared) (o : parse.Progress) (f : Unit) :=
-  (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Shared.Insts.Leap_kernelParseRanges).call_once f (s, o)
-
 /-- The `catch_worker` closure of the worker loop over `parse.Cursor` ranges. -/
 def catchWorkerCursor (s : parse.WorkerState parse.Cursor) (o : parse.Progress) (f : Unit) :=
   (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Cursor.Insts.Leap_kernelParseRanges).call_once f (s, o)
+
+/-- The `catch_worker` closure of the worker loop over `parse.Shared` ranges. -/
+def catchWorkerShared (s : parse.WorkerState parse.Shared) (o : parse.Progress) (f : Unit) :=
+  (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Shared.Insts.Leap_kernelParseRanges).call_once f (s, o)
 
 /-- The `super`-level initializer of a `ArrayU322` page cache. -/
 def onceLockInit_ArrayU322_super (f : OnceLockLevel.Closure .ArrayU322 .super) : Result (OnceLockLevel.Value .ArrayU322 .super) :=

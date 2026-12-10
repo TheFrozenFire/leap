@@ -80,9 +80,9 @@ def siteEntryCode {A : ABI} : (k : Site) → (a : Arg k) → EntryCode (Entry.si
   | .declaring_parse_Input_install, a => leafEntryCode _ a
   | .pass_check_check_declaration_loop, a => leafEntryCode _ a
   | .catchWorker_parse_worker_entry_0, (s, o, f) =>
-    ⟨_, Body.bind (Leap.Host.Generated.Body.SiteSource.catchWorkerShared s o f) (fun r => Body.lift (ok (.Ok r.1, r.2))), id⟩
-  | .catchWorker_parse_worker_entry_1, (s, o, f) =>
     ⟨_, Body.bind (Leap.Host.Generated.Body.SiteSource.catchWorkerCursor s o f) (fun r => Body.lift (ok (.Ok r.1, r.2))), id⟩
+  | .catchWorker_parse_worker_entry_1, (s, o, f) =>
+    ⟨_, Body.bind (Leap.Host.Generated.Body.SiteSource.catchWorkerShared s o f) (fun r => Body.lift (ok (.Ok r.1, r.2))), id⟩
   | .catchWorker_parse_Input_recheck_0, (s, o, f) =>
     ⟨_, Body.bind (Leap.Host.Generated.Body.Kernel.parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore.call_once f (s, o))
       (fun r => Body.lift (ok (.Ok r.1, r.2))), id⟩

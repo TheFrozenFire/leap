@@ -1454,7 +1454,6 @@ def emit_bodies(out):
 WORKER_RUN = ("parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTuple"
               "ResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize")
 RECHECK_RUN = "parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore"
-CATCH_WORKERS = {"catchWorker_parse_worker_entry_0": "Shared", "catchWorker_parse_worker_entry_1": "Cursor"}
 
 
 def emit_site_code(header, options, refused):
@@ -1463,6 +1462,12 @@ def emit_site_code(header, options, refused):
     kinds = re.findall(r"^  \| (\w+)$", (ROOT / "src/LeapRefinement/Host/PageRecordKind.lean").read_text()
                        .split("inductive PageRecordKind where\n", 1)[1].split("\n\n", 1)[0], re.M)
     levels = ("super", "page")
+    # Each worker loop's catch site, by the ranges its state is over.
+    instructions = (ROOT / "src/LeapRefinement/Host/Instructions.lean").read_text()
+    CATCH_WORKERS = dict(re.findall(r"^  \| \.(catchWorker_parse_worker_entry_\d+) => \(parse\.WorkerState parse\.(\w+)\) ×",
+                                    instructions, re.M))
+    if sorted(CATCH_WORKERS.values()) != ["Cursor", "Shared"]:
+        raise ValueError(f"unexpected worker catch sites: {CATCH_WORKERS}")
     wrappers = [f"catchWorker{ranges}" for ranges in CATCH_WORKERS.values()]
     wrappers += [f"onceLockInit_{k}_{l}" for k in kinds for l in levels]
     sources = header + ["public import LeapRefinement.Host.Instructions", "",
