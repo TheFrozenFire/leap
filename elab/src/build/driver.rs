@@ -708,7 +708,20 @@ fn build_with(
             let kernel_start = crate::instr::count_with_workers();
             let name = std::env::var("LEAP_BUILD_KERNEL").expect("the lane's kernel worker");
             match crate::kernel::worker::BuildKernel::connect(&name) {
-                Ok(kernel) => cx.e.m.kernel = Some(kernel),
+                Ok(mut kernel) => {
+                    let extra = std::mem::take(&mut cx.e.m.kernel_lane_extra);
+                    for (native, at, from_cache) in extra {
+                        let res = if from_cache {
+                            kernel.import_cached_section(native, at)
+                        } else {
+                            kernel.import_section(native, at)
+                        };
+                        res.unwrap_or_else(|reason| {
+                            panic!("{}: replaying pending kernel import: {reason}", crate::kernel::worker::LOST_IDLE);
+                        });
+                    }
+                    cx.e.m.kernel = Some(kernel);
+                }
                 Err(reason) => panic!("{}: {reason}", crate::kernel::worker::LOST_IDLE),
             }
             kernel_setup = crate::instr::count_with_workers() - kernel_start;
@@ -819,7 +832,7 @@ fn build_with(
             });
             let restored = hit.filter(|entry| {
                 recovery.enter(m, Phase::Restore);
-                let restored = super::checkpoint::restore_artifact(&mut cx, k, m, &entry.artifact, true).is_some();
+                let restored = super::checkpoint::restore_artifact_from_cache(&mut cx, cache.as_ref().expect("user cache").store(), k, m, &entry.artifact).is_some();
                 recovery.leave();
                 restored
             });
