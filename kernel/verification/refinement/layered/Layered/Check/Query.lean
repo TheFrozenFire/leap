@@ -165,6 +165,7 @@ theorem engine_new_declMetaClass {t : term.Terms} {frozen : Option term.Frozen} 
     DeclMetaClassAgrees en.decl_meta en.env := by
   sorry
 
+open Layered.Nbe Layered.Nbe.Physical Leap.Refinement.Levels in
 /-- The checker of a query pass starts with the invariants of a fresh checker over the pass's terms, under every store invariant of the store passed to it. -/
 theorem query_checker_ok {rows : U32 → Option env.Decl} {ev : env.Environment} {params : alloc.vec.Vec U32}
     {t : term.Terms} {s : nbe.Store} {ck : check.Checker} {kn : nbe.Known} {G : Ghost}
@@ -173,8 +174,7 @@ theorem query_checker_ok {rows : U32 → Option env.Decl} {ev : env.Environment}
     (hE : EnvOK t ev synthetic.Context.LIVE rows) (hK : nbe.Known.new ev synthetic.Context.LIVE = Result.ok kn)
     (hNat : ∀ m, (staticWorld t ev synthetic.Context.LIVE kn).authorized m →
       NatReservedOK (staticWorld t ev synthetic.Context.LIVE kn))
-    (hstore : StoreInv (staticWorld t ev synthetic.Context.LIVE kn) G s ev)
-    (hfresh : ∀ lid, G.locals s.context.val lid = none) :
+    (hstore : StoreInv (staticWorld t ev synthetic.Context.LIVE kn) G s ev) :
     ∃ G' Δ, Inv (engineWorld ck.en) G' Δ ck.en ∧ OuterOK rows ck.en ∧
       engineWorld ck.en = staticWorld t ev synthetic.Context.LIVE kn ∧
       StoreInv (staticWorld t ev synthetic.Context.LIVE kn) G' ck.en.s ev ∧ ck.en.t = t ∧ ck.en.env = ev ∧
@@ -197,7 +197,7 @@ theorem query_checker_ok {rows : U32 → Option env.Decl} {ev : env.Environment}
   have hWo : engineWorld { en with native := .OnDemand } = staticWorld t ev synthetic.Context.LIVE kn :=
     engineWorld_eq_staticWorld het heenv hectx hkn
   have hnb : ∀ e' : nbe.Engine, e'.packed = en.packed → e'.extra = en.extra → e'.t = en.t → NodeOverlayOK e' :=
-    fun e' hp hx _ => ⟨fun k x h => by rw [hp, hpk] at h; cases h, fun k x h => by rw [hx, hex] at h; cases h⟩
+    fun e' hp hx _ => ⟨fun k x h => (by rw [hp, hpk] at h; cases h), fun k x h => (by rw [hx, hex] at h; cases h)⟩
   have hKO : KnownOK ev synthetic.Context.LIVE kn :=
     knownOK_of_context (fun h => by simp [synthetic.Context.LIVE] at h) hK
   have hw : WorldMatches (engineWorld en) en :=
