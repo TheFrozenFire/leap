@@ -1462,7 +1462,20 @@ theorem rep_commit_checkpoint_ok {s s' : parse.Input} {k : Model.K} {m : SavedMa
     (hcall : parse.transaction.Input.commit_checkpoint s m.cp = .ok (.Ok (), s')) :
     Rep s' { k with marks := krest } ⟨rows, rest⟩ ctr ∧
     ArenasExtend s s' := by
-  sorry
+  obtain ⟨htf, hkf, hp, hr, hm, hc, hj⟩ := hrep
+  obtain ⟨s1, e, im, im1, im2, mv, undo, hown, hfl, hcom, hbn, hbl, hbx, hvc, hundo, hs'⟩ :=
+    commit_checkpoint_idle_steps (cp := m.cp) hm.views.current hcall
+  have hchk : ∀ e ∈ k.entries, e.checked = true :=
+    RepJobsModel.all_checked_of_empty (k := { k with marks := cut :: krest }) hj.model hquiesc
+  obtain rfl := flush_quiescent_eq hquiesc hfl
+  have hjobs' : s'.jobs.val = [] := by rw [hs']; exact hquiesc
+  subst hs'
+  obtain ⟨hphys, hext⟩ := rep_phys_commit hp hm hquiesc hcall
+  exact ⟨⟨rfl, hkf, hphys, repRows_commit hp hr hm hquiesc hcall,
+      repMarks_commit hp hm hquiesc hcall, rep_caches_commit hp hc hm hquiesc hcall,
+      ⟨fun job hjob => by rw [hjobs'] at hjob; simp at hjob,
+        RepJobsModel.of_all_checked hjobs' hchk⟩⟩,
+    hext⟩
 
 /-- `commit_checkpoint` on a non-owned (stale or wrong-input) checkpoint returns `.Err` and leaves
 `s` completely untouched (`s' = s`). -/
