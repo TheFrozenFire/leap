@@ -118,18 +118,29 @@ def checkpoints(out, failures):
 
 
 def unit(out, failures):
-    """The unit tests (unit-tests.sh's OUT/unit/result.jsonl): every test binary reached libtest's summary, and every
-    test in it passed."""
+    """The unit tests (unit-tests.sh's OUT/unit/result.jsonl): each crate's cargo ran test binaries and failed only
+    through failing tests, every test binary reached libtest's summary, and every test in it passed."""
     path = out / 'unit/result.jsonl'
     rows = [json.loads(l) for l in path.read_text().splitlines()] if path.is_file() else []
-    if not rows:
-        failures.append(('unit', '', 'no test binary ran (see unit/unit.log)'))
+    crates = [r for r in rows if 'exit' in r]
+    if not crates:
+        failures.append(('unit', '', 'no crate ran (see unit/)'))
+    for c in crates:
+        name = c['crate'].rsplit('/', 1)[-1]
+        failing = any(r['failedTests'] or not r['completed'] for r in rows if r.get('crate') == c['crate'] and 'binary' in r)
+        if c['binaries'] == 0:
+            failures.append(('unit', c['crate'], f"ran no test binary, cargo exited {c['exit']} (see unit/unit-{name}.log)"))
+        elif c['exit'] != 0 and not failing:
+            failures.append(('unit', c['crate'], f"cargo exited {c['exit']} with no failing test (see unit/unit-{name}.log)"))
     for r in rows:
+        if 'binary' not in r:
+            continue
+        log = f"unit/unit-{r['crate'].rsplit('/', 1)[-1]}.log"
         if not r['completed']:
             failures.append(('unit', r['binary'], f"exited after {r['passed']} passing tests without its test summary: "
-                             f"{first_line(r['detail']) or 'no exit status'} (see unit/unit.log)"))
+                             f"{first_line(r['detail']) or 'no exit status'} (see {log})"))
         for t in r['failedTests']:
-            failures.append(('unit', t, f"failed in {r['binary']} (see unit/unit.log)"))
+            failures.append(('unit', t, f"failed in {r['binary']} (see {log})"))
 
 
 def ignored(out, failures):
