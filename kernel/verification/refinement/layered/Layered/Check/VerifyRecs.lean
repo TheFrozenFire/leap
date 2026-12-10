@@ -161,8 +161,140 @@ theorem verify_rec_main_ok (input : parse.Input) (i : U32) (v : alloc.vec.Vec U3
           RawTermDenotes (termCell out.t.scope) i4 rawg → raw = rawg) ∧
         ∀ p ∈ rules.val.zip er.val, ∀ raw rawg, RawTermDenotes (termCell input.t.scope) p.1.rhs raw →
           RawTermDenotes (termCell out.t.scope) p.2.rhs rawg → raw = rawg) := by
-  sorry
-
+  partial_induct inductive.verify_rec_loop0
+  intro loop ih iter out h
+  obtain ⟨⟨o2, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  rcases zip_slice_next hnext with ⟨rfl, hemp⟩ | ⟨a, e, rfl, hfst, hsnd⟩
+  · simp only at h
+    have hz : (sliceRest iter.fst).zip (sliceRest iter.snd) = [] := by
+      rcases hemp with he | he <;> rw [he] <;> simp
+    rw [hz]
+    refine ⟨fun _ hp => (by simp at hp), ?_⟩
+    obtain ⟨⟨us, t⟩, hpl, h⟩ := bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨⟨actual_ty, t1⟩, hia, h⟩ := bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨iter2, hiter2, h⟩ := bind_eq_ok h
+    obtain ⟨⟨i7, rhss1⟩, hl0, h⟩ := bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨seen, hseen, h⟩ := bind_eq_ok h
+    obtain ⟨⟨b4, seen1⟩, hst, h⟩ := bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨s5, hs5, h⟩ := bind_eq_ok h
+    -- the parameter levels and the instantiated type
+    obtain ⟨hscT, hokT, hlwT, hinstT, hxLT⟩ := (terms_param_levels_steps hpl).ok hok hlw hinst
+    have hus := terms_param_levels_lvl hpl hlw
+    rw [vec_deref_val] at hus
+    obtain ⟨hxN1, hxL1, hok1, hlw1, hinst1, hraw1⟩ :=
+      instantiate_levels_ok hokT hlwT (by rw [vec_deref_val]; exact hus) hinstT hia
+    unfold SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter at hiter2
+    cases Result.ok_injective hiter2
+    have hcells := terms_param_levels_cells hpl hlw
+    rw [vec_deref_val] at hcells
+    obtain ⟨hi7, hxN7, hxL7, hok7, hlw7, hinst7, new, hnew, hF⟩ :=
+      verify_rec_rhss_ok v us (paramLevels v2.val) (v.val = v2.val) _ { input with t := t1 } _ (i7, rhss1) hl0
+        hok1 hlw1 hinst1 (hus.imp fun _ _ hl => hl.mono hxL1)
+        (fun hv => by rw [hv]; exact hcells.imp fun _ _ hc => hxL1 _ _ hc)
+    simp only at hi7 hxN7 hxL7 hok7 hlw7 hinst7 hnew hF
+    have hnone : ∀ k, ¬ SetMem seen k := by
+      simp only [std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default,
+        std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default] at hseen
+      unwind hseen
+      all_goals (cases Result.ok_injective hseen; simp [SetMem, KernelModel.FiniteMap.empty])
+    have hw7 := hok7.terms.store
+    obtain ⟨hS1, hsame⟩ := same_term_ok i7.t actual_ty i4 seen _ hst hw7 (fun k hk => absurd hk (hnone k))
+    cases b4 with
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at hs5
+      unwind hs5
+      all_goals (cases Result.ok_injective hs5; simp at h)
+    | true =>
+      simp only [↓reduceIte] at hs5
+      obtain ⟨i8, hi8, hs5⟩ := bind_eq_ok hs5
+      obtain ⟨iter3, hiter3, hs5⟩ := bind_eq_ok hs5
+      obtain ⟨s7, hs7, hs5⟩ := bind_eq_ok hs5
+      cases s7 with
+      | inr _ =>
+        cases Result.ok_injective hs5
+        simp at h
+      | inl i9 =>
+        cases Result.ok_injective hs5
+        have hout := Result.ok_injective h
+        simp only [Sum.inr.injEq] at hout
+        subst hout
+        unfold core.slice.Slice.iter at hi8
+        cases Result.ok_injective hi8
+        simp only [core.iter.traits.iterator.Iterator.zip.trait_default, core.iter.traits.iterator.Iterator.zip.default,
+          SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter, core.slice.Slice.iter,
+          bind_ok] at hiter3
+        cases Result.ok_injective hiter3
+        obtain ⟨hi9, hpairs⟩ := verify_rec_rules_same _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+          hs7 _ rfl hw7 hS1
+        subst i9
+        have hxNA : TermArenasExtend input.t.scope i7.t.scope := by
+          have : t.scope = input.t.scope := hscT
+          exact (show TermArenasExtend input.t.scope t.scope by rw [this]; exact TermArenasExtend.refl _).trans
+            (hxN1.trans hxN7)
+        refine ⟨hi7, hxNA, hxLT.trans (hxL1.trans hxL7), hok7, hlw7, hinst7, fun raw rawg hr hrg => ?_,
+          fun p hp raw rawg hr hrg => ?_, fun hv => ⟨fun raw rawg hr hrg => ?_, fun p hp raw rawg hr hrg => ?_⟩⟩
+        · have hrT : RawTermDenotes (termCell t.scope) i1 raw := by rw [hscT]; exact hr
+          obtain ⟨raw', hr', hmap⟩ := hraw1 raw hrT
+          rw [vec_deref_val] at hmap
+          rw [← hsame rfl raw' rawg (hr'.mono hxN7.cells) hrg]
+          exact hmap.mono fun l l' hl => (hl.mono hxL7).1
+        · have hsl : ∀ {α : Type} (sl : Slice α), sliceRest { slice := sl, i := 0 } = sl.val := fun sl => by
+            simp [sliceRest]
+          rw [hsl] at hF
+          rw [hsl, hsl] at hpairs
+          change List.Forall₂ _ rules.val new at hF
+          rw [vec_deref_val, hnew] at hpairs
+          simp only [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new] at hpairs
+          obtain ⟨y, hy, hS⟩ := forall₂_zip_comp hF hpairs p hp
+          have hr1 : RawTermDenotes (termCell t1.scope) p.1.rhs raw := hr.mono (by
+            have : t.scope = input.t.scope := hscT
+            exact (by rw [← hscT]; exact hxN1.cells))
+          obtain ⟨raw', hr', hmap, -⟩ := hy raw hr1
+          rw [← hS raw' rawg hr' hrg]
+          exact hmap
+        · obtain ⟨hae, hte⟩ := instantiate_levels_identity hlwT
+            (by rw [vec_deref_val, vec_deref_val, hv]; exact hcells) hia
+          have hrT : RawTermDenotes (termCell t.scope) i1 raw := by rw [hscT]; exact hr
+          obtain ⟨raw', hr', -⟩ := hraw1 raw hrT
+          rw [← hsame rfl raw' rawg (hr'.mono hxN7.cells) hrg]
+          rw [hae, hte] at hr'
+          exact (hr'.functional hrT).symm
+        · have hsl : ∀ {α : Type} (sl : Slice α), sliceRest { slice := sl, i := 0 } = sl.val := fun sl => by
+            simp [sliceRest]
+          rw [hsl] at hF
+          rw [hsl, hsl] at hpairs
+          change List.Forall₂ _ rules.val new at hF
+          rw [vec_deref_val, hnew] at hpairs
+          simp only [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new] at hpairs
+          obtain ⟨y, hy, hS⟩ := forall₂_zip_comp hF hpairs p hp
+          have hr1 : RawTermDenotes (termCell t1.scope) p.1.rhs raw := hr.mono (by
+            have : t.scope = input.t.scope := hscT
+            exact (by rw [← hscT]; exact hxN1.cells))
+          obtain ⟨raw', hr', -, hid'⟩ := hy raw hr1
+          rw [← hS raw' rawg hr' hrg]
+          exact (hid' hv).symm
+  · obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+    split at hs2
+    · cases Result.ok_injective hs2
+      unwind h
+      all_goals simp at h
+    · split at hs2
+      · cases Result.ok_injective hs2
+        unwind h
+        all_goals simp at h
+      · rename_i hc hnf
+        cases Result.ok_injective hs2
+        obtain ⟨hpairs, hrest⟩ := ih iter1 out h
+        refine ⟨fun p hp => ?_, hrest⟩
+        rw [hfst, hsnd, List.zip_cons_cons] at hp
+        rcases List.mem_cons.mp hp with rfl | hp
+        · exact ⟨UScalar.eq_of_val_eq (by simpa using hc), UScalar.eq_of_val_eq (by simpa using hnf)⟩
+        · exact hpairs p hp
 #print axioms verify_rec_main_ok
 
 /-- `find` with a predicate that keeps its state `p0` returns only an element satisfying `Q` when the
