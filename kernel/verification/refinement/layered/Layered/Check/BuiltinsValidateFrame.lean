@@ -791,8 +791,17 @@ private theorem children_lt_of_storeOK {t : term.Terms} (hok : StoreOK t.u.level
     | .Let ty v b => ty.val < termLen t.scope ∧ v.val < termLen t.scope ∧ b.val < termLen t.scope
     | .Proj _ _ s => s.val < termLen t.scope
     | _ => True := by
-  sorry
-
+  have hlt := termCell_some_lt hok.terms.store.packed hc
+  obtain ⟨raw, hraw⟩ := hok.terms.decodes e hlt
+  cases hraw with
+  | app hc' hf ha => rw [hc] at hc'; cases hc'; exact ⟨rawTermDenotes_lt hok.terms.store hf, rawTermDenotes_lt hok.terms.store ha⟩
+  | lam hc' hd hb => rw [hc] at hc'; cases hc'; exact ⟨rawTermDenotes_lt hok.terms.store hd, rawTermDenotes_lt hok.terms.store hb⟩
+  | pi hc' hd hb => rw [hc] at hc'; cases hc'; exact ⟨rawTermDenotes_lt hok.terms.store hd, rawTermDenotes_lt hok.terms.store hb⟩
+  | letE hc' ht hv hb =>
+    rw [hc] at hc'; cases hc'
+    exact ⟨rawTermDenotes_lt hok.terms.store ht, rawTermDenotes_lt hok.terms.store hv, rawTermDenotes_lt hok.terms.store hb⟩
+  | proj hc' hs => rw [hc] at hc'; cases hc'; exact rawTermDenotes_lt hok.terms.store hs
+  | bound hc' | free hc' | sort hc' | const hc' | natLit hc' | strLit hc' => rw [hc] at hc'; cases hc'; trivial
 private theorem node_down {t₀ t₁ : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {kn : nbe.Known}
     (hwf0 : TermStoreWF t₀.scope) (hxN : TermArenasExtend t₀.scope t₁.scope)
