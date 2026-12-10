@@ -229,7 +229,7 @@ theorem CacheTrack.fresh_universe {cap inp : parse.Input} {ev' : env.Environment
 theorem TrackPred.fresh_universe {P : parse.Input → Prop} (hP : TrackPred P) {inp : parse.Input}
     {ev' : env.Environment} {ps : Slice U32} {n : U32} (T : P inp)
     (h : inductive.fresh_universe inp.env ps = Result.ok (n, ev')) : P { inp with env := ev' } := by
-  sorry
+  exact hP.keep T fun cap Tc => Tc.fresh_universe h
 
 theorem CacheTracked.fresh_universe {inp : parse.Input} {ev' : env.Environment} {ps : Slice U32} {n : U32}
     (T : CacheTracked inp) (h : inductive.fresh_universe inp.env ps = Result.ok (n, ev')) :
