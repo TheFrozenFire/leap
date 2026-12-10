@@ -266,7 +266,39 @@ theorem declare_checked_inductives_loop_trackP {P : parse.Input → Prop} (hP : 
         error.Diagnostic)) × parse.Input)),
       inductive.declare_checked_inductives_loop inds ctors names iter inp recursive result = Result.ok out →
       P inp → P (match out with | .inl i => i | .inr p => p.2) := by
-  sorry
+  partial_induct inductive.declare_checked_inductives_loop
+  intro loop ih iter inp out h T
+  obtain ⟨⟨o, iter1⟩, -, h⟩ := bind_eq_ok h
+  cases o with
+  | none =>
+    cases Result.ok_injective h
+    exact T
+  | some p =>
+    obtain ⟨i1, index⟩ := p
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨v, -, h⟩ := bind_eq_ok h
+    obtain ⟨b, -, h⟩ := bind_eq_ok h
+    obtain ⟨sres, hs, h⟩ := bind_eq_ok h
+    cases b with
+    | true =>
+      simp only [↓reduceIte] at hs
+      obtain ⟨e, -, hs⟩ := bind_eq_ok hs
+      cases Result.ok_injective hs
+      cases Result.ok_injective h
+      exact T
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at hs
+      iterate 7 obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+      obtain ⟨⟨r, input1⟩, hins, hs⟩ := bind_eq_ok hs
+      have T' := hP.insert_decl T hins
+      cases r with
+      | Ok _ =>
+        cases Result.ok_injective hs
+        exact ih _ _ _ h T'
+      | Err _ =>
+        cases Result.ok_injective hs
+        cases Result.ok_injective h
+        exact T'
 
 /-- Reopened: it went through a fixed-capture loop lemma, which a spelling refresh breaks; old proof:
 a1d2d80717:kernel/verification/refinement/layered/Layered/Check/StageTrack.lean (`declare_checked_inductives_trackAt`). Route: the same unfolding, with
