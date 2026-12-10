@@ -131,29 +131,6 @@ theorem engineWorld_decl_some (h : EnvRows en.env rows) {n : U32} {di : DeclInfo
 
 private theorem u32_max_eq : U32.max = 2 ^ 32 - 1 := by simp [U32.max, U32.numBits]
 
-private theorem lift_fits : "lift".toByteArray.size ≤ U32.max := by
-  rw [String.size_toByteArray, u32_max_eq,
-    show "lift" = (((("".push 'l').push 'i').push 'f').push 't') from rfl]
-  simp only [String.utf8ByteSize_push, String.utf8ByteSize_empty]
-  have := Char.utf8Size_le_four 'l'; have := Char.utf8Size_le_four 'i'
-  have := Char.utf8Size_le_four 'f'; have := Char.utf8Size_le_four 't'
-  omega
-
-private theorem ind_fits : "ind".toByteArray.size ≤ U32.max := by
-  rw [String.size_toByteArray, u32_max_eq, show "ind" = ((("".push 'i').push 'n').push 'd') from rfl]
-  simp only [String.utf8ByteSize_push, String.utf8ByteSize_empty]
-  have := Char.utf8Size_le_four 'i'; have := Char.utf8Size_le_four 'n'
-  have := Char.utf8Size_le_four 'd'
-  omega
-
-theorem ctor_fits : "ctor".toByteArray.size ≤ U32.max := by
-  rw [String.size_toByteArray, u32_max_eq,
-    show "ctor" = (((("".push 'c').push 't').push 'o').push 'r') from rfl]
-  simp only [String.utf8ByteSize_push, String.utf8ByteSize_empty]
-  have := Char.utf8Size_le_four 'c'; have := Char.utf8Size_le_four 't'
-  have := Char.utf8Size_le_four 'o'; have := Char.utf8Size_le_four 'r'
-  omega
-
 theorem type_fits : "type".toByteArray.size ≤ U32.max := by
   rw [String.size_toByteArray, u32_max_eq,
     show "type" = (((("".push 't').push 'y').push 'p').push 'e') from rfl]
@@ -239,52 +216,6 @@ theorem strOfString_stringOfStr {x : Str} {text : String} (h : StdModel.stringOf
     · cases htx
   · simp at h
 
-private theorem str_eq_val {a b : Str} :
-    Str.Insts.CoreCmpPartialEqStr.eq a b = Result.ok (decide (a = b)) := by
-  unfold Str.Insts.CoreCmpPartialEqStr.eq; rfl
-
-private theorem kind_class (k : env.Kind) (c : nbe.Class)
-    (h : (match k with
-      | env.Kind.Definition _ _ => Result.ok nbe.Class.Definition
-      | env.Kind.Inductive _ _ _ _ _ _ _ _ _ => Result.ok nbe.Class.Inductive
-      | env.Kind.Constructor _ _ _ => Result.ok nbe.Class.Constructor
-      | env.Kind.Recursor _ _ _ _ _ _ _ => Result.ok nbe.Class.Recursor
-      | env.Kind.Quot kind => do
-        let s ← alloc.string.String.as_str kind
-        let b ← Str.Insts.CoreCmpPartialEqStr.eq s (toStr "lift")
-        if b then Result.ok nbe.Class.QuotLift
-        else
-          let b1 ← Str.Insts.CoreCmpPartialEqStr.eq s (toStr "ind")
-          if b1 then Result.ok nbe.Class.QuotInd
-          else
-            let b2 ← Str.Insts.CoreCmpPartialEqStr.eq s (toStr "ctor")
-            if b2 then Result.ok nbe.Class.QuotMk else Result.ok nbe.Class.Opaque
-      | _ => Result.ok nbe.Class.Opaque : Result nbe.Class) = Result.ok c) (d : env.Decl) (hk : d.kind = k) :
-    c = classOf (some (declInfo d)) := by
-  simp only [classOf, declInfo, hk]
-  cases k with
-  | Quot q =>
-    simp only [alloc.string.String.as_str] at h
-    obtain ⟨x, hx, h⟩ := bind_eq_ok h
-    simp only [str_eq_val, bind_ok] at h
-    have e1 := strOfString_eq_toStr hx (b := "lift") lift_fits
-    have e2 := strOfString_eq_toStr hx (b := "ind") ind_fits
-    have e3 := strOfString_eq_toStr hx (b := "ctor") ctor_fits
-    by_cases h1 : q = "lift"
-    · simp only [e1.mpr h1, decide_true, ↓reduceIte] at h; cases Result.ok_injective h; simp [h1]
-    · have n1 : ¬ x = toStr "lift" := fun h' => h1 (e1.mp h')
-      simp only [n1, decide_false, Bool.false_eq_true, ↓reduceIte] at h
-      by_cases h2 : q = "ind"
-      · simp only [e2.mpr h2, decide_true, ↓reduceIte] at h; cases Result.ok_injective h; simp [h2]
-      · have n2 : ¬ x = toStr "ind" := fun h' => h2 (e2.mp h')
-        simp only [n2, decide_false, Bool.false_eq_true, ↓reduceIte] at h
-        by_cases h3 : q = "ctor"
-        · simp only [e3.mpr h3, decide_true, ↓reduceIte] at h; cases Result.ok_injective h; simp [h3]
-        · have n3 : ¬ x = toStr "ctor" := fun h' => h3 (e3.mp h')
-          simp only [n3, decide_false, Bool.false_eq_true, ↓reduceIte] at h
-          cases Result.ok_injective h; simp [h1, h2, h3]
-  | _ => cases Result.ok_injective h; rfl
-
 /-- `View::class` on a view of an environment reads the class of the row. -/
 theorem view_class_rows_env (h : EnvRows ev rows) {vw : nbe.View} {n : U32} {c : nbe.Class}
     (hvw : vw.env = ev) (hc : nbe.View.class vw n = Result.ok c) :
@@ -296,35 +227,6 @@ theorem view_class_rows (h : EnvRows en.env rows) {vw : nbe.View} {n : U32} {c :
     (hvw : nbe.Engine.view en = Result.ok vw) (hc : nbe.View.class vw n = Result.ok c) :
     c = classOf ((rows n).map declInfo) :=
   view_class_rows_env h (by rw [view_eq hvw]; rfl) hc
-
-private theorem kind_class_total (k : env.Kind)
-    (hq : ∀ q, k = .Quot q → ∃ x, StdModel.strOfString q = Result.ok x) :
-    ∃ c, (match k with
-      | env.Kind.Definition _ _ => Result.ok nbe.Class.Definition
-      | env.Kind.Inductive _ _ _ _ _ _ _ _ _ => Result.ok nbe.Class.Inductive
-      | env.Kind.Constructor _ _ _ => Result.ok nbe.Class.Constructor
-      | env.Kind.Recursor _ _ _ _ _ _ _ => Result.ok nbe.Class.Recursor
-      | env.Kind.Quot kind => do
-        let s ← alloc.string.String.as_str kind
-        let b ← Str.Insts.CoreCmpPartialEqStr.eq s (toStr "lift")
-        if b then Result.ok nbe.Class.QuotLift
-        else
-          let b1 ← Str.Insts.CoreCmpPartialEqStr.eq s (toStr "ind")
-          if b1 then Result.ok nbe.Class.QuotInd
-          else
-            let b2 ← Str.Insts.CoreCmpPartialEqStr.eq s (toStr "ctor")
-            if b2 then Result.ok nbe.Class.QuotMk else Result.ok nbe.Class.Opaque
-      | _ => Result.ok nbe.Class.Opaque : Result nbe.Class) = Result.ok c := by
-  cases k with
-  | Quot q =>
-    obtain ⟨x, hx⟩ := hq q rfl
-    simp only [alloc.string.String.as_str, hx, bind_ok, str_eq_val]
-    split
-    · exact ⟨_, rfl⟩
-    · split
-      · exact ⟨_, rfl⟩
-      · split <;> exact ⟨_, rfl⟩
-  | _ => exact ⟨_, rfl⟩
 
 /-- `View::class` answers on every name of an environment with the invariant. -/
 theorem view_class_total {t : term.Terms} {ctx : synthetic.Context} (h : EnvOK t ev ctx rows) {vw : nbe.View}
@@ -415,15 +317,6 @@ theorem engineWorld_ctorFieldsFitU32 (h : EnvOK en.t en.env ctx rows) :
   intro c cd parent cparams fields hd hk
   obtain ⟨d', hr, rfl⟩ := engineWorld_decl_some h.table hd
   exact h.ctorFields c d' parent cparams fields hr hk
-
-/-- `Engine::known` of a slot holding what its name resolves to returns that slot's declared
-constant. -/
-theorem engine_known_rows (h : EnvRows en.env rows) {k : Option U32} {what : Str} {n : U32}
-    {en' : nbe.Engine}
-    (hres : synthetic.resolve en.env en.context what = Result.ok k)
-    (hkn : nbe.Engine.impl.known en k what = Result.ok (.Ok n, en')) :
-    k = some n ∧ ∃ d, rows n = some d := by
-  sorry
 
 theorem engineWorld_knownReserved (h : EnvOK en.t en.env en.context rows)
     (hK : KnownOK en.env en.context en.known) :
