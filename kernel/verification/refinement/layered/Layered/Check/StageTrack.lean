@@ -56,11 +56,15 @@ def CacheTrackedAt (e0 : env.Environment) (inp : parse.Input) : Prop :=
 /-- An input tracked from `e0` has `e0`'s spellings. -/
 theorem CacheTrackedAt.names {e0 : env.Environment} {inp : parse.Input} (T : CacheTrackedAt e0 inp) :
     ∀ text, SpellingText text → nameGet inp.env text = nameGet e0 text := by
-  sorry
+  obtain ⟨cap, Tc, ha⟩ := T
+  obtain ⟨_rows0, _rows, _hr0, _hrw, S⟩ := Tc.track
+  exact fun text hs => (S.names text hs).trans (ha text hs)
 
 /-- A tracked input is tracked from its own spellings. -/
 theorem CacheTracked.at {inp : parse.Input} (T : CacheTracked inp) : CacheTrackedAt inp.env inp := by
-  sorry
+  obtain ⟨cap, Tc⟩ := T
+  obtain ⟨_rows0, _rows, _hr0, _hrw, S⟩ := Tc.track
+  exact ⟨cap, Tc, fun text hs => (S.names text hs).symm⟩
 
 theorem cacheTrackedAt_trackPred (e0 : env.Environment) : TrackPred (CacheTrackedAt e0) := by
   sorry
@@ -304,7 +308,9 @@ theorem generate_inner_track {inp out : parse.Input} {inds : Slice inductive.Ind
   generate_inner_trackP cacheTracked_trackPred run T
 
 theorem CacheTracked.route {inp : parse.Input} (T : CacheTracked inp) : SpellingRouteTotal inp := by
-  sorry
+  obtain ⟨_, track⟩ := T
+  obtain ⟨_rows0, _rows, _hr0, _hrw, names⟩ := track.track
+  exact track.route.of_frame track.views names.names
 
 theorem CacheTracked.flat {inp : parse.Input} (T : CacheTracked inp) : inp.env.name_map.flat = none :=
   T.elim fun _ T => T.flat
