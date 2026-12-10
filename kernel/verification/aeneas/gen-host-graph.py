@@ -553,7 +553,7 @@ def emit_instructions(bodies, sites):
         ("channelNew (k : MessageKind)", ".channelNew _ => Unit",
          f".channelNew k => {mpsc}.Sender k.Msg × {mpsc}.Receiver k.Msg", f".channelNew k, () => {mpsc}.channel k.Msg"),
         ("send (k : MessageKind)", f".send k => {mpsc}.Sender k.Msg × k.Msg",
-         f".send k => core.result.Result Unit ({mpsc}.SendError k.Msg)", f".send _, (s, v) => {mpsc}.Sender.send s v"),
+         f".send k => core.result.Result Unit ({mpsc}.SendError k.Msg)", f".send k, (s, v) => {mpsc}.Sender.send (T := k.Msg) s v"),
         ("recv (k : MessageKind)", f".recv k => {mpsc}.Receiver k.Msg",
          f".recv k => core.result.Result k.Msg {mpsc}.RecvError", f".recv _, r => {mpsc}.Receiver.recv r"),
         ("senderClone (k : MessageKind)", f".senderClone k => {mpsc}.Sender k.Msg", f".senderClone k => {mpsc}.Sender k.Msg",

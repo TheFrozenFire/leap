@@ -1896,8 +1896,8 @@ theorem iterToList_of_runs {I T : Type _} {inst : core.iter.traits.iterator.Iter
 
 /-- An observation of a backing reads the backing's bytes. -/
 theorem observe_read {mapped : _root_.flat.mapped.Mapped} {all : Slice U8} {aligned : Bool}
-    (hobs : _root_.flat.observe mapped = ok (all, aligned)) : _root_.flat.mapped.Mapped.read mapped = ok all := by
-  unfold _root_.flat.observe at hobs
+    (hobs : Kernel.flat.observe mapped = ok (all, aligned)) : _root_.flat.mapped.Mapped.read mapped = ok all := by
+  unfold Kernel.flat.observe at hobs
   cases hr : _root_.flat.mapped.Mapped.read mapped with
   | ok a =>
     rw [hr, Std.bind_ok] at hobs
@@ -1960,7 +1960,7 @@ def ImageOf (mapped : _root_.flat.mapped.Mapped) :
 
 /-- `Image::from_mapped` over a backing observed 8-byte aligned. -/
 theorem from_mapped_spec (mapped : _root_.flat.mapped.Mapped) (source : U64 × U64) (all : Slice U8)
-    (hobs : _root_.flat.observe mapped = ok (all, true)) {fp : U64}
+    (hobs : Kernel.flat.observe mapped = ok (all, true)) {fp : U64}
     (hfp : _root_.flat.fingerprint = ok fp) (w64 : System.Platform.numBits = 64) :
     Kernel.flat.Image.from_mapped mapped source ⦃ r =>
       ImageOf mapped r (loadDirectory (formatOf source fp) (bytesOf all)) ⦄ := by
@@ -2008,7 +2008,7 @@ theorem from_mapped_spec (mapped : _root_.flat.mapped.Mapped) (source : U64 × U
 /-- `Image::load`, the loader's entry point, over a backing observed 8-byte aligned. -/
 theorem load_spec (backing : alloc.sync.Arc (Dyn (fun t => core.convert.AsRef t (Slice U8))))
     (source : U64 × U64) (all : Slice U8)
-    (hobs : _root_.flat.observe (⟨(alloc.sync.Arc.deref backing).inst.as_ref (alloc.sync.Arc.deref backing).value⟩ : _root_.flat.mapped.Mapped) = ok (all, true)) {fp : U64}
+    (hobs : Kernel.flat.observe (⟨(alloc.sync.Arc.deref backing).inst.as_ref (alloc.sync.Arc.deref backing).value⟩ : _root_.flat.mapped.Mapped) = ok (all, true)) {fp : U64}
     (hfp : _root_.flat.fingerprint = ok fp) (w64 : System.Platform.numBits = 64) :
     Kernel.flat.Image.load backing source ⦃ r =>
       ImageOf (⟨(alloc.sync.Arc.deref backing).inst.as_ref (alloc.sync.Arc.deref backing).value⟩ : _root_.flat.mapped.Mapped) r (loadDirectory (formatOf source fp) (bytesOf all)) ⦄ := by
@@ -2044,11 +2044,11 @@ theorem rangeOf_le {f : ImageFormat} {b : ByteArray} {d : Directory} (h : loadDi
 
 /-- The bytes of a section loaded from an observed backing: the backing's range. -/
 theorem data_bytes_loaded (mapped : _root_.flat.mapped.Mapped) (all : Slice U8)
-    (hobs : _root_.flat.observe mapped = ok (all, true)) (r : core.ops.range.Range Usize)
+    (hobs : Kernel.flat.observe mapped = ok (all, true)) (r : core.ops.range.Range Usize)
     (h1 : r.start.val ≤ r.end.val) (h2 : r.end.val ≤ all.val.length) :
     Kernel.flat.Data.bytes (.Loaded mapped r) ⦃ s => s.val = all.val.slice r.start.val r.end.val ⦄ := by
   unfold Kernel.flat.Data.bytes
-  simp only [_root_.flat.mapped_bytes, observe_read hobs, Std.bind_ok, uncurry_apply_pair,
+  simp only [Kernel.flat.mapped_bytes, observe_read hobs, Std.bind_ok, uncurry_apply_pair,
     core.ops.range.Range.Insts.CoreCloneClone.clone, core.clone.impls.CloneUsize.clone,
     core.slice.index.Slice.index]
   apply WP.spec_mono (core.slice.index.SliceIndexRangeUsizeSlice.index.step_spec _ _ ?_ ?_)
@@ -2067,7 +2067,7 @@ theorem wrapping_sub_one_val (id : Usize) (h1 : 1 ≤ id.val) :
 /-- `Image::section_bytes` of an image `from_mapped` returned: the file's bytes in the section's
 range. -/
 theorem section_bytes_spec (mapped : _root_.flat.mapped.Mapped) (all : Slice U8)
-    (hobs : _root_.flat.observe mapped = ok (all, true)) {f : ImageFormat} {d : Directory}
+    (hobs : Kernel.flat.observe mapped = ok (all, true)) {f : ImageFormat} {d : Directory}
     (hd : loadDirectory f (bytesOf all) = .ok d) {img : alloc.sync.Arc Kernel.flat.Image}
     (himg : ImageOf mapped (.Ok img) (.ok d)) (id : Usize) (h1 : 1 ≤ id.val)
     (h17 : id.val ≤ sectionCount) :
@@ -2202,7 +2202,7 @@ theorem cast_u32_spec (all : Slice U8) (d : Directory) (id : Nat) (hle : d.hi id
 /-- `Image::u32s` of an image `from_mapped` returned: the section's little-endian words, each the
 reading's `u32At`. -/
 theorem u32s_spec (mapped : _root_.flat.mapped.Mapped) (all : Slice U8)
-    (hobs : _root_.flat.observe mapped = ok (all, true)) {f : ImageFormat} {d : Directory}
+    (hobs : Kernel.flat.observe mapped = ok (all, true)) {f : ImageFormat} {d : Directory}
     (hd : loadDirectory f (bytesOf all) = .ok d) {img : alloc.sync.Arc Kernel.flat.Image}
     (himg : ImageOf mapped (.Ok img) (.ok d)) (id : Usize) (h1 : 1 ≤ id.val)
     (h17 : id.val ≤ sectionCount) (hw : (d.hi id.val - d.lo id.val) % 4 = 0) :
@@ -2264,7 +2264,7 @@ theorem u64s_eq (img : alloc.sync.Arc Kernel.flat.Image) (id : Usize) :
 /-- `Image::u64s` of an image `from_mapped` returned: the section's little-endian words, each the
 reading's `u64At`. -/
 theorem u64s_spec (mapped : _root_.flat.mapped.Mapped) (all : Slice U8)
-    (hobs : _root_.flat.observe mapped = ok (all, true)) {f : ImageFormat} {d : Directory}
+    (hobs : Kernel.flat.observe mapped = ok (all, true)) {f : ImageFormat} {d : Directory}
     (hd : loadDirectory f (bytesOf all) = .ok d) {img : alloc.sync.Arc Kernel.flat.Image}
     (himg : ImageOf mapped (.Ok img) (.ok d)) (id : Usize) (h1 : 1 ≤ id.val)
     (h17 : id.val ≤ sectionCount) (hw : (d.hi id.val - d.lo id.val) % 8 = 0) :
@@ -2306,7 +2306,7 @@ theorem records_eq (img : alloc.sync.Arc Kernel.flat.Image) (id : Usize) :
 
 /-- `Image::records` of an image `from_mapped` returned: the section's record count. -/
 theorem records_spec (mapped : _root_.flat.mapped.Mapped) (all : Slice U8)
-    (hobs : _root_.flat.observe mapped = ok (all, true)) {f : ImageFormat} {d : Directory}
+    (hobs : Kernel.flat.observe mapped = ok (all, true)) {f : ImageFormat} {d : Directory}
     (hd : loadDirectory f (bytesOf all) = .ok d) {img : alloc.sync.Arc Kernel.flat.Image}
     (himg : ImageOf mapped (.Ok img) (.ok d)) (id : Usize) (h1 : 1 ≤ id.val)
     (h17 : id.val ≤ sectionCount) :
@@ -2346,7 +2346,7 @@ theorem records_spec (mapped : _root_.flat.mapped.Mapped) (all : Slice U8)
 /-- The declaration index of an image `from_mapped` returned: its word view is the reading's
 `DECL_INDEX` words. -/
 theorem denseIndex_spec (mapped : _root_.flat.mapped.Mapped) (all : Slice U8)
-    (hobs : _root_.flat.observe mapped = ok (all, true)) {f : ImageFormat} {d : Directory}
+    (hobs : Kernel.flat.observe mapped = ok (all, true)) {f : ImageFormat} {d : Directory}
     (hd : loadDirectory f (bytesOf all) = .ok d) {img : alloc.sync.Arc Kernel.flat.Image}
     (himg : ImageOf mapped (.Ok img) (.ok d)) :
     Kernel.storage.packed.DenseIndex.new img Kernel.flat.DECL_INDEX ⦃ di =>
@@ -2379,7 +2379,7 @@ theorem denseIndex_spec (mapped : _root_.flat.mapped.Mapped) (all : Slice U8)
 
 /-- `snapshot::decode::record` of an image `from_mapped` returned, in range: the reading's record. -/
 theorem record_spec (mapped : _root_.flat.mapped.Mapped) (all : Slice U8)
-    (hobs : _root_.flat.observe mapped = ok (all, true)) {f : ImageFormat} {d : Directory}
+    (hobs : Kernel.flat.observe mapped = ok (all, true)) {f : ImageFormat} {d : Directory}
     (hd : loadDirectory f (bytesOf all) = .ok d) {img : alloc.sync.Arc Kernel.flat.Image}
     (himg : ImageOf mapped (.Ok img) (.ok d)) (id : Usize) (h1 : 1 ≤ id.val)
     (h17 : id.val ≤ sectionCount) (hw : (d.hi id.val - d.lo id.val) % 4 = 0) (width i : Usize)

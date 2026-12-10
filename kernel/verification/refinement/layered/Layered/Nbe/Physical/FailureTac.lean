@@ -261,7 +261,7 @@ theorem complete_env_walk_err (self : nbe.Engine) :
   intro loop ih t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 o2 b4 o3 env1 todo out h u en' hout
   unwind h
   all_goals first
-    | exact ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h u en' hout
+    | exact ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h u en' hout
     | (cases Result.ok_injective h; cases hout; done)
     | (cases Result.ok_injective h; simp at hout; done)
     | (cases Result.ok_injective h

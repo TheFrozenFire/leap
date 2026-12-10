@@ -85,7 +85,7 @@ def past : FileState :=
     fun h => if h = 0 then some ⟨0, 3, false⟩ else if h = 1 then some ⟨0, 0, true⟩ else none, fun _ => none, 1, 2, 0⟩
 
 -- No bytes written past the end: nothing changes.
-example : FileState.write past past 0 [] := ⟨_, _, rfl, rfl, if_pos rfl⟩
+example : FileState.write past past 0 [] := ⟨_, _, rfl, rfl, by simp⟩
 
 -- No bytes written past the end pads no zeros.
 example : ¬ FileState.write past { past with inodes := fun i => if i = 0 then some [0#u8, 0#u8, 0#u8] else none } 0 [] := by
@@ -95,6 +95,6 @@ example : ¬ FileState.write past { past with inodes := fun i => if i = 0 then s
   simp [past] at this
 
 -- No bytes written through the appending handle: its offset stays.
-example : FileState.write past past 1 [] := ⟨_, _, rfl, rfl, if_pos rfl⟩
+example : FileState.write past past 1 [] := ⟨_, _, rfl, rfl, by simp⟩
 
 end Leap.Host.FileRowsControls
