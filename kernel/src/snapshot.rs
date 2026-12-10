@@ -61,9 +61,9 @@ fn write_staged(destination: &Path, input: &Input, bootstrap: &[u8], source: (u6
     Ok(staged)
 }
 
-/// The temporary file of a base being written: renamed into place when the write succeeds, and removed by every
-/// error after its creation (`discard`). Dropping it unsettled, which only a panic inside the encoder does, removes
-/// it too.
+/// The temporary file of a base being written: renamed into place when the write succeeds, and on every error after
+/// its creation an attempt removes it (`discard`), its result ignored. Any unwinding with the stage unsettled drops it,
+/// which attempts the same removal.
 struct Staged {
     path: PathBuf,
     /// Renamed into place or discarded.
@@ -89,7 +89,7 @@ impl Staged {
         Ok(())
     }
 
-    /// Remove the temporary file after `error`, which is returned.
+    /// Attempt to remove the temporary file after `error`, which is returned whatever the removal gives.
     fn discard(mut self, error: io::Error) -> io::Error {
         let _ = fs::remove_file(&self.path);
         self.settled = true;
