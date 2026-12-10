@@ -44,6 +44,8 @@ open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels
 open Leap.Host Leap.Host.Transfer
 open Layered.Terms Layered.Check Layered.Session Layered.Sim
 
+noncomputable section
+
 namespace Layered.Stateful
 
 /-! ### Shared input/freshness well-formedness helpers -/
@@ -70,7 +72,7 @@ structure RecursorsWF (t : term.Terms) (nLen : Nat) (recs : inductive.Recursors)
 
 /-- Handle and name well-formedness of an `inductive.RecursorApp` against `(t, nLen)`. -/
 structure RecursorAppWF (t : term.Terms) (nLen : Nat) (app : inductive.RecursorApp) : Prop where
-  name : app.«name».val < nLen
+  «name» : app.«name».val < nLen
   induct : app.induct.val < nLen
   levels : ∀ l ∈ app.levels.val, l.val < arenaLen t.u.levels
   inductLevels : ∀ l ∈ app.induct_levels.val, l.val < arenaLen t.u.levels
