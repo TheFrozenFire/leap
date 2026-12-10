@@ -848,6 +848,15 @@ theorem engine_infer_term_terms_phys_frame {en en' : nbe.Engine} {ck : Bool} {e 
     EngineTermsPhysOK en' ∧ TermsPrefix en.t en'.t := by
   sorry
 
+/-- Name-blind `Engine.level_of_sort`: the sort's level, then the verdict. Route:
+`Kernel.nbe.Engine.sort_level.phys_kept` (terms fixed; `EngineTermsPhysOK.keeps`/`of_keeps`), then
+`diagnostic_verdict_terms_phys_frame`. -/
+theorem engine_level_of_sort_terms_phys_frame {en en' : nbe.Engine} {v : nbe.V}
+    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (hp : EngineTermsPhysOK en) (h : nbe.Engine.level_of_sort en v = .ok (r, en')) :
+    EngineTermsPhysOK en' ∧ TermsPrefix en.t en'.t := by
+  sorry
+
 /-- Name-blind `Checker.reduce`: a weak head normal form is returned as is, otherwise evaluated,
 reduced and read back. Route: `is_whnf` reads only (its `true` case returns `e`, bounded by `he`);
 `engine_eval_term_terms_phys_frame`, `engine_weak_head_terms_phys_frame`,
@@ -861,8 +870,7 @@ theorem checker_reduce_terms_phys_frame {ck ck' : check.Checker} {e : U32}
   sorry
 
 /-- Name-blind `Checker.infer_sort`: infer, read the sort's level, and export it. Route:
-`engine_infer_term_terms_phys_frame`; `Kernel.nbe.Engine.level_of_sort.phys_kept` (terms fixed;
-`EngineTermsPhysOK.keeps`/`of_keeps`); the `map_err` closure builds an error with no terms;
+`engine_infer_term_terms_phys_frame`; `engine_level_of_sort_terms_phys_frame`; the `map_err` closure builds an error with no terms;
 `export_level_terms_phys_frame`. -/
 theorem checker_infer_sort_terms_phys_frame {ck ck' : check.Checker} {e : U32} {check1 : Bool}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
