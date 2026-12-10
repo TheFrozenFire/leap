@@ -8,6 +8,10 @@ which it returns: it binds each opaque step, reduces binds of values and reassoc
 splits branches, and names the components of tuples bound by `let (a, b) := …`. `unwind h using
 [l₁, …]` also records, for each opaque step `f … = Result.ok x`, what the lemmas `lᵢ` about `f` conclude
 from it.
+
+`peel h as ⟨x, hx⟩` works one step at a time. It normalizes the binds and pure lets in `h`, introduces
+the result `x` of the first opaque call and its equation `hx`, and keeps the remaining equation as
+`h`. When a branch comes first, it splits `h` into cases and retains equations for its scrutinees.
 -/
 
 set_option autoImplicit false
@@ -135,5 +139,47 @@ syntax "unwind " ident (" using " "[" ident,* "]")? : tactic
 macro_rules
   | `(tactic| unwind $h:ident) => `(tactic| repeat' unwind_step $h:ident)
   | `(tactic| unwind $h:ident using [$ls,*]) => `(tactic| repeat' unwind_step $h:ident $(ls.getElems)*)
+
+syntax &"peel " ident &" as " "⟨" ident ", " ident "⟩" : tactic
+
+open Lean Elab Tactic Meta in
+private partial def peelAccepted (h x hx : Ident) : TacticM Unit := do
+  -- Simplify administrative binds without unfolding the extracted calls themselves.
+  evalTactic (← `(tactic| try simp only [Aeneas.Std.bind_assoc, bind_assoc_eq,
+    bind_ok, bind_tc_ok, lift] at $h:ident))
+  if (← getGoals).isEmpty then return
+  withMainContext do
+    let ty ← instantiateMVars (← getLocalDeclFromUserName h.getId).type
+    let some (_, lhs, rhs) := ty.eq? | throwErrorAt h "peel expects an equation"
+    unless rhs.consumeMData.isAppOf ``Result.ok do
+      throwErrorAt h "peel expects a successful result on the right of the equation"
+    let lhs := lhs.consumeMData
+    let isBind := lhs.isAppOf ``Bind.bind || lhs.isAppOf ``Aeneas.Std.bind
+    let first := if isBind then (lhs.getArg! (lhs.getAppNumArgs - 2)).consumeMData else lhs
+    if first.isAppOf ``Aeneas.Std.uncurry then
+      unwindUncurry h first
+      peelAccepted h x hx
+    else if first.isAppOf ``ite || first.isAppOf ``dite then
+      evalTactic (← `(tactic| split at $h:ident))
+    else if let some app ← matchMatcherApp? first then
+      -- Name applied scrutinees before eliminating them, keeping the equations in scope.
+      let mut discrs : Array (Ident × Ident × Term) := #[]
+      for discr in app.discrs do
+        unless discr.isFVar || (← isConstructorApp discr) do
+          let eq := mkIdent (← mkFreshUserName `scrutineeEq)
+          let var := mkIdent (← mkFreshUserName `scrutinee)
+          discrs := discrs.push (eq, var, ← Term.exprToSyntax discr)
+      for (eq, var, discr) in discrs do
+        evalTactic (← `(tactic| try generalize $eq:ident : $discr = $var:ident at $h:ident))
+      evalTactic (← `(tactic| split at $h:ident))
+    else if isBind then
+      evalTactic (← `(tactic|
+        obtain ⟨$x:ident, $hx:ident, $h:ident⟩ := bind_eq_ok $h:ident))
+    else
+      throwErrorAt h "peel found no bind or branch to expose"
+
+open Lean Elab Tactic in
+elab_rules : tactic
+  | `(tactic| peel $h:ident as ⟨$x:ident, $hx:ident⟩) => peelAccepted h x hx
 
 end Layered.Check
