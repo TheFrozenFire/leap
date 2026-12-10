@@ -141,8 +141,15 @@ theorem ParamsAhead.grow {a b : scope_backend.Storage} {L L' : alloc.vec.Vec (U3
 
 theorem ParamsAhead.mono {nodes : scope_backend.Storage} {locals : alloc.vec.Vec (U32 × Option U32)}
     {S : U32 → Bool} : ∀ {F F' : Nat → Prop} {hs : List U32}, (∀ i, F i → F' i) →
-      ParamsAhead nodes locals S F hs → ParamsAhead nodes locals S F' hs := by
-  sorry
+      ParamsAhead nodes locals S F hs → ParamsAhead nodes locals S F' hs
+  | _, _, [], _, _ => trivial
+  | _, _, _ :: _, hF, ⟨q, hv, hty, hrest⟩ =>
+    ⟨q, hv, fun ty val hk => by
+      obtain ⟨h1, h2, h3⟩ := hty ty val hk
+      have hm : ∀ i, (_ ∧ i < q.1.val) → _ ∧ i < q.1.val := fun i hi => ⟨hF i hi.1, hi.2⟩
+      exact ⟨h1.mono (TermArenasExtend.refl _) hm, h2, fun e he =>
+        ⟨(h3 e he).1.mono (TermArenasExtend.refl _) hm, (h3 e he).2⟩⟩,
+      ParamsAhead.mono (fun i hi => hi.imp (hF i) id) hrest⟩
 
 /-- Parameters opened in order, whose locals are scoped and avoid `S` as binders of a telescope, are
 bound in order. -/
@@ -152,8 +159,37 @@ theorem ParamsAhead.of_locals {nodes : scope_backend.Storage}
       List.Forall₂ (VarOK nodes locals) ps qs → (pre ++ qs ++ rest).Pairwise (fun a b => a.1.val < b.1.val) →
       LocalsScoped nodes locals.val (addQs (fun _ => False) (pre ++ qs ++ rest)) →
       LocalsNamed nodes locals.val S (addQs (fun _ => False) (pre ++ qs ++ rest)) →
-      ParamsAhead nodes locals S (addQs (fun _ => False) pre) ps := by
-  sorry
+      ParamsAhead nodes locals S (addQs (fun _ => False) pre) ps
+  | _, [], [], _, .nil, _, _, _ => trivial
+  | pre, _ :: _, q :: qs, rest, .cons hv hrest, hpw, hL, hN => by
+    have hpw' : (pre ++ (q :: (qs ++ rest))).Pairwise (fun a b => a.1.val < b.1.val) := by simpa using hpw
+    have hafter : ∀ r ∈ q :: (qs ++ rest), q.1.val ≤ r.1.val := fun r hr => by
+      rcases List.mem_cons.mp hr with rfl | hr
+      · exact Nat.le_refl _
+      · exact Nat.le_of_lt ((List.pairwise_cons.mp (List.pairwise_append.mp hpw').2.1).1 r hr)
+    have hin : addQs (fun _ => False) (pre ++ q :: qs ++ rest) q.1.val := .inr ⟨q, by simp, rfl⟩
+    refine ⟨q, hv, fun ty val hk => ?_, ?_⟩
+    · obtain ⟨h1, h2⟩ := hL q.1.val ty val hk hin
+      obtain ⟨n1, n2⟩ := hN q.1.val ty val hk hin
+      have hm : ∀ i, (addQs (fun _ => False) (pre ++ q :: qs ++ rest) i ∧ i < q.1.val) →
+          addQs (fun _ => False) pre i ∧ i < q.1.val := fun i ⟨hi, hlt⟩ => by
+        refine ⟨?_, hlt⟩
+        rcases hi with hi | ⟨r, hr, rfl⟩
+        · exact hi.elim
+        · have hr' : r ∈ pre ++ (q :: (qs ++ rest)) := by simpa using hr
+          rcases List.mem_append.mp hr' with hr' | hr'
+          · exact .inr ⟨r, hr', rfl⟩
+          · exact absurd (hafter r hr') (by omega)
+      exact ⟨h1.mono (TermArenasExtend.refl _) hm, n1, fun e he => ⟨(h2 e he).mono (TermArenasExtend.refl _) hm, n2 e he⟩⟩
+    · have heq : pre ++ [q] ++ qs ++ rest = pre ++ q :: qs ++ rest := by simp
+      refine ParamsAhead.mono (fun i hi => ?_)
+        (ParamsAhead.of_locals (pre ++ [q]) hrest (by rw [heq]; exact hpw) (by rw [heq]; exact hL)
+          (by rw [heq]; exact hN))
+      rcases hi with hi | ⟨r, hr, rfl⟩
+      · exact hi.elim
+      · rcases List.mem_append.mp hr with hr | hr
+        · exact .inl (.inr ⟨r, hr, rfl⟩)
+        · rw [List.mem_singleton.mp hr]; exact .inr rfl
 
 theorem OpenedRun.push {a : scope_backend.Storage} {locals : alloc.vec.Vec (U32 × Option U32)}
     {vs : List U32} {qs : List (U32 × RawTerm)} {v : U32} {q : U32 × RawTerm} (h : OpenedRun a locals vs qs)
@@ -1315,7 +1351,109 @@ theorem former_tele_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty : U32
           LocalsScoped ck'.en.t.scope ck'.en.locals.val (addQs (fun _ => False) qs) ∧
           LocalsNamed ck'.en.t.scope ck'.en.locals.val S (addQs (fun _ => False) qs) ∧
           (first = true → ParamsAhead ck'.en.t.scope ck'.en.locals S (fun _ => False) params'.val) := by
-  sorry
+  unfold inductive.type_former_telescope at h
+  obtain ⟨⟨r0, ck1⟩, hw, hA⟩ := bind_eq_ok h
+  cases r0 with
+  | Err _ =>
+    have := (Prod.mk.inj (Result.ok_injective hA)).1
+    cases this
+  | Ok w =>
+    obtain ⟨G1, hq1, hck1, hlt, hc, hclw, hlitw⟩ := checker_whnf_ok hinv ho hty hw
+    have hg1 : ck1.gadgets = ck.gadgets := (congrArg check.Checker.gadgets hck1).trans rfl
+    obtain ⟨s, hs, hB⟩ := bind_eq_ok hA
+    have hrec := former_tele_loop_ok nativeAuthorizedFrame ck1 ty np first params w 0#usize none s hs G1 Δ hq1.inv hq1.outer
+      hlt (Nat.zero_le _) pqs (hparams.grow hq1.xN hq1.locals)
+      (fun hf => (hnone0 hf).grow hq1.locals fun q hq => by
+        obtain ⟨v, hv⟩ := forall₂_mem_right hparams.1 hq
+        exact hv.lt_len)
+      (fun hf _ => by rw [hfst0 hf]; rfl) (fun _ hm => by cases hm) (by rw [hg1]; exact hgI.mono hq1.xN hq1.xL)
+    cases s with
+    | inr p =>
+      cases Result.ok_injective hB
+      obtain ⟨_, he⟩ := hrec
+      cases he
+    | inl t =>
+      obtain ⟨c0, t1, i0, c, p0⟩ := t
+      simp only at hB
+      obtain ⟨G2, xs, hq2, hts, hcnt, hlv, hpF, hkeep, hlen, hpre, hgIF, hmonoF, hbfs, hpols, qs, hqs, hpw, -, hvfq, hsc, hlitL⟩ := hrec
+      have hB' := Result.ok_injective hB
+      simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at hB'
+      obtain ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩ := hB'
+      obtain ⟨pqs', hp'⟩ := hpF
+      -- the first family's parameters are the first binders of its type's telescope
+      have hpq : first = true → p0.val = (xs.map (·.1)).take np.val ∧ pqs' = qs.take np.val := fun hf => by
+        have hlen' : p0.val.length = min np.val xs.length := by
+          have := hlen hf (Nat.zero_le _)
+          rw [hfst0 hf] at this
+          simpa using this
+        have hpe : p0.val = (xs.map (·.1)).take np.val := by
+          refine List.ext_getElem? fun k => ?_
+          by_cases hk : k < min np.val xs.length
+          · have hkx : k < xs.length := by omega
+            obtain ⟨q, -, hk2, -⟩ := hbfs k hkx
+            have hk3 : p0.val[k]? = some (xs[k]'hkx).1 := by simpa using hk2 (by simp; omega)
+            rw [hk3]
+            simp [show k < np.val by omega, hkx]
+          · rw [List.getElem?_eq_none (by omega), List.getElem?_eq_none (by simp; omega)]
+        exact ⟨hpe, forall₂_varOK_functional hp'.1 (by rw [hpe]; exact forall₂_take' np.val hqs)⟩
+      have hscP : first = true → RawScoped ck.en.t.scope ty (fun _ => False) →
+          TeleScoped (fun _ => False) pqs' := fun hf hR => by
+        have hRw : RawScoped ck1.en.t.scope w (fun _ => False) :=
+          hq1.scoped hclw hlt (fun _ h => h.elim) (fun _ _ _ _ h => h.elim) hR
+        obtain ⟨rw0, hrw0, -⟩ := id hRw
+        have hT := (hsc (fun _ => False) (fun _ => false) (fun _ h => h.elim) (fun _ _ _ _ h => h.elim) hRw
+          (fun h => by rw [hf] at h; cases h) (fun h => by rw [hf] at h; cases h) (NamesFresh.none hq1.outer.env)
+          (fun _ _ _ _ h => h.elim) (RawNamed.none hrw0)).1
+        rw [(hpq hf).2]
+        exact hT.take np.val
+      have hlitP : first = true → RawScoped ck.en.t.scope ty (fun _ => False) → RawLit ck.en.t.scope ty →
+          (∀ n d, rows n = some d → ∀ root ∈ declRoots d, RawLit ck.en.t.scope root) →
+          ∀ q ∈ pqs', ¬ RawHasLit strGate q.2 := fun hf hR hRL hrows => by
+        have hRw : RawScoped ck1.en.t.scope w (fun _ => False) :=
+          hq1.scoped hclw hlt (fun _ h => h.elim) (fun _ _ _ _ h => h.elim) hR
+        have hrows1 : ∀ n d, rows n = some d → ∀ root ∈ declRoots d, RawLit ck1.en.t.scope root :=
+          fun n d hd root hroot => (hrows n d hd root hroot).mono hq1.xN
+        have hW1 := litWorld_of_rows hq1.outer.env hrows1
+        have hT1 := litTable_of_locals (F := fun _ => False) hq1.inv hW1 (fun _ _ _ _ h => h.elim)
+          (fun _ _ _ _ h => h.elim)
+        have hwL := hlitw (engineWorld ck1.en) G1.locals _ (WorldExtends.refl _) (fun _ _ _ h => h)
+          (LitWorld.mono (fun _ h => h.elim) hW1) hT1 (RawLit.litTerm (hR.mono hq1.xN fun _ h => h) (hRL.mono hq1.xN))
+        obtain ⟨rw1, hrw1⟩ := hq1.outer.decodes hlt
+        obtain ⟨hqL, -, -⟩ := hlitL hf (fun _ => False) (fun _ h => h.elim) (fun _ _ _ _ h => h.elim)
+          (fun _ _ _ _ h => h.elim) hRw (RawLit.of_litTerm hrw1 hwL) hrows1
+        intro q hq
+        rw [(hpq hf).2] at hq
+        exact hqL q (List.mem_of_mem_take hq)
+      have hpwQ := former_pairwise hqs hp' (fun k hk => by simpa using hbfs k hk)
+          (fun k k' hk hk' hnk hkk => hpw k k' hk hk' (by simpa using hnk) hkk)
+      refine ⟨G2, w, xs, hq1.trans hq2, hc.imp id (·.mono hq2.wx hq2.ghost.locals), hts, by rw [hcnt]; simp, hlv,
+        ⟨pqs', hp', hscP, fun hf q hq => hvfq q (by rw [(hpq hf).2] at hq; exact List.mem_of_mem_take hq), hlitP⟩,
+        fun h => hkeep (.inl h), fun h => by simpa using hlen h (Nat.zero_le _), hpre,
+        hgIF, fun g0 h0 => hmonoF g0 (by rw [hg1]; exact h0), fun k hk => by simpa using hbfs k hk, fun k hk => by simpa using hpols k hk, qs, hqs,
+        hpwQ, hvfq, fun S hfr hRty hNty hPl hPA => ?_⟩
+      -- the reduct of a closed former type avoiding `S`, and its clean telescope walk
+      have hRw : RawScoped ck1.en.t.scope w (fun _ => False) :=
+        hq1.scoped hclw hlt (fun _ h => h.elim) (fun _ _ _ _ h => h.elim) hRty
+      have hNw : RawNamed ck1.en.t.scope w S :=
+        hq1.named hclw hlt ho hfr (fun _ h => h.elim) (fun _ _ _ _ h => h.elim) (fun _ _ _ _ h => h.elim) hRty hNty
+      obtain ⟨-, hLF, hLNF, hRF, hNF, hTSC⟩ := hsc (fun _ => False) S (fun _ h => h.elim)
+        (fun _ _ _ _ h => h.elim) hRw hPl (fun hf => by simpa using (hPA hf).grow hq1.xN hq1.locals)
+        (hfr.engine ho.env hq1.env hq1.known hq1.xN) (fun _ _ _ _ h => h.elim) hNw
+      refine ⟨hc.imp id fun h => ⟨h.mono hq2.wx hq2.ghost.locals, fun i hi => ?_, fun c hc' => ?_⟩, hTSC, hRF, hNF,
+        hLF, hLNF, fun hf => ?_⟩
+      rotate_left 2
+      · have hpair : qs.Pairwise (fun a b => a.1.val < b.1.val) :=
+          List.pairwise_iff_getElem.mpr fun i j hi hj hij => hpwQ i j hi hj hij
+        obtain ⟨hpe, hpq'⟩ := hpq hf
+        have h0 := ParamsAhead.of_locals (S := S) ([] : List _) (qs := qs.take np.val) (rest := qs.drop np.val)
+          (by rw [← hpq']; exact hp'.1)
+          (by simp only [List.nil_append, List.take_append_drop]; exact hpair) (by simpa using hLF) (by simpa using hLNF)
+        exact ParamsAhead.mono (fun i hi => by simp [addQs] at hi) h0
+      · obtain ⟨raw, hr, hf⟩ := hRw
+        obtain ⟨v, rfl, hv⟩ := freeIn_of_cTermFrees (fun _ => rfl) hi (hr.mono hq2.xN.cells)
+        exact hf v hv
+      · obtain ⟨raw, hr, hn⟩ := hNw
+        exact hn c (constIn_of_cTermNames (fun _ => rfl) hc' (hr.mono hq2.xN.cells))
 
 /-- What `check_type_formers` certifies for one type former `ty` of arity `n` whose sort is `ul`: the
 type infers to a type whose weak head is a sort; its reduct's telescope walk binds `n` locals and ends

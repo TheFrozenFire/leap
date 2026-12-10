@@ -73,8 +73,11 @@ def ShapeDen (nodes : scope_backend.Storage) : Option (U32 × Usize) → Option 
   | _, _ => False
 
 theorem ShapeDen.mono {a b : scope_backend.Storage} (hx : TermArenasExtend a b) :
-    ∀ {s : Option (U32 × Usize)} {r : Option (RawTerm × Nat)}, ShapeDen a s r → ShapeDen b s r := by
-  sorry
+    ∀ {s : Option (U32 × Usize)} {r : Option (RawTerm × Nat)}, ShapeDen a s r → ShapeDen b s r
+  | none, none, _ => trivial
+  | some (_, _), some (_, _), h => ⟨h.1.mono hx.cells, h.2⟩
+  | none, some _, h => h.elim
+  | some _, none, h => h.elim
 
 theorem forall₂_rtd_functional {N : Nat → Option expr_ast.Node} :
     ∀ {l : List U32} {r1 r2 : List RawTerm}, List.Forall₂ (RawTermDenotes N) l r1 →
@@ -208,8 +211,28 @@ theorem minor_premise_loop_err (inds : Slice inductive.Ind) (params levels motiv
       inductive.minor_premise_loop inds params levels motives c c1 fields ret idx is cf cv cv1 mt mt1 ihs
         recursive opened s iter i s1 s2 s3 s4 e c2 s5 s6 s7 e1 c3 = Result.ok out →
       ∀ r ck', out = .inl (r, ck') → ∃ err, r = .Err err := by
-  sorry
+  partial_induct inductive.minor_premise_loop
+  intro loop ih c c1 fields ret idx is cf cv cv1 mt mt1 ihs recursive opened s iter i s1 s2 s3 s4 e c2 s5 sq6 sq7 e1 c3
+    out h0 r ck' hout
+  obtain ⟨⟨o, iter1⟩, hnext, hA⟩ := bind_eq_ok h0
+  try simp only [Aeneas.Std.uncurry_apply_pair] at hA
+  obtain ⟨s6, hs6, hB⟩ := bind_eq_ok hA
+  cases s6 with
+  | inl r0 =>
+    cases Result.ok_injective hB
+    cases hout
+    unwind hs6
+    all_goals
+      cases Result.ok_injective hs6
+      try exact ⟨_, rfl⟩
+  | inr s7 =>
+    cases s7 with
+    | inl t => exact ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hB r ck' hout
+    | inr p =>
+      cases Result.ok_injective hB
+      cases hout
 
+include hF in
 /-- `inductive.rs:minor_premise`: the constructor's fields are opened after its parameters, its return
 type is the block type `inds[idx]` at the levels, and the minor premise is a fresh checked local whose
 type binds the fields, then the induction hypotheses of `MinorWalk`, over the motive `motives[idx]` at
@@ -380,7 +403,7 @@ theorem minor_premises_loop_ok (inds : Slice inductive.Ind) (params levels motiv
     obtain ⟨minors1, hm1v, h⟩ := bind_eq_ok h
     obtain ⟨args1, ha1v, h⟩ := bind_eq_ok h
     obtain ⟨G1, rbP, fqs, rbF, w, zq, idx, ind, mq, hq1, hgI1, hst1, hpeel, hhP, hrun, hfresh, hfp, hind, hmqi, hhead, hlenS, htk,
-      hw, hrecs, hz, hzq, hhs, hhr, hhb, hord, hfr⟩ := minor_premise_ok hmp hinv ho hne hrc hps hmq (by simpa [alloc.vec.Vec.deref] using hsh) hgI
+      hw, hrecs, hz, hzq, hhs, hhr, hhb, hord, hfr⟩ := minor_premise_ok nativeAuthorizedFrame hmp hinv ho hne hrc hps hmq (by simpa [alloc.vec.Vec.deref] using hsh) hgI
     have hne1 : ck1.en.locals.val ≠ [] := by obtain ⟨ad, had⟩ := hq1.locals; rw [had]; simp [hne]
     obtain ⟨G', newM, newA, hq', hgR, hstR, hms, has, hlMA, opens, hlo, hcerts, hopw, hopf, Mq, hMq, hMqo, hMqf⟩ :=
       ih iter1 ck1 minors1 args1 _ h ms cas ck' rfl G1 Δ hq1.inv hq1.outer hne1 hgI1 pqs
