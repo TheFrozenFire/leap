@@ -4080,8 +4080,26 @@ private theorem CoreContractPart3_adm (W : World) {c : Proof.Core.Functions → 
 
 private theorem CoreContractPart4_adm (W : World) {c : Proof.Core.Functions → Prop}
     (hch : Lean.Order.chain c) (hmem : ∀ fs, c fs → CoreContract W fs) :
-    CoreContractPart4 W (Lean.Order.CCPO.csup hch) := by
-  sorry
+    CoreContractPart4 W (Lean.Order.CCPO.csup hch) :=
+  {
+    sort_level := Proof.Core.sort_level.admissible _ (SortLevelSpec_adm W) c hch (fun _ h => (hmem _ h).sort_level),
+    type_level := Proof.Core.type_level.admissible _ (TypeLevelSpec_adm W) c hch (fun _ h => (hmem _ h).type_level),
+    type_level_c := Proof.Core.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once.admissible _ (TypeLevelClosureSpec_adm W) c hch (fun _ h => (hmem _ h).type_level_c),
+    type_level_cc := Proof.Core.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.admissible _ (TypeLevelInnerClosureSpec_adm W) c hch (fun _ h => (hmem _ h).type_level_cc),
+    is_prop_type := Proof.Core.is_prop_type.admissible _ (IsPropTypeSpec_adm W) c hch (fun _ h => (hmem _ h).is_prop_type),
+    is_prop_type_c := Proof.Core.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once.admissible _ (IsPropTypeClosureSpec_adm W) c hch (fun _ h => (hmem _ h).is_prop_type_c),
+    is_prop_type_cc := Proof.Core.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.admissible _ (IsPropTypeInnerClosureSpec_adm W) c hch (fun _ h => (hmem _ h).is_prop_type_cc),
+    make_local := Proof.Core.make_local.admissible _ (LocalSpec_adm W) c hch (fun _ h => (hmem _ h).make_local),
+    string_list_loop := Proof.Core.string_list_loop.admissible _ (StringListLoopSpec_adm W) c hch (fun _ h => (hmem _ h).string_list_loop),
+    string_list := Proof.Core.string_list.admissible _ (StringListSpec_adm W) c hch (fun _ h => (hmem _ h).string_list),
+    as_nat := Proof.Core.as_nat.admissible _ (AsNatSpec_adm W) c hch (fun _ h => (hmem _ h).as_nat),
+    nat_from_whnf_loop := Proof.Core.nat_from_whnf_loop.admissible _ (NatFromWhnfLoopSpec_adm W) c hch (fun _ h => (hmem _ h).nat_from_whnf_loop),
+    nat_from_whnf := Proof.Core.nat_from_whnf.admissible _ (AsNatSpec_adm W) c hch (fun _ h => (hmem _ h).nat_from_whnf),
+    definition := Proof.Core.definition.admissible _ (DefinitionSpec_adm W) c hch (fun _ h => (hmem _ h).definition),
+    unfold_body := Proof.Core.unfold_body.admissible _ (UnfoldBodySpec_adm W) c hch (fun _ h => (hmem _ h).unfold_body),
+    native_arithmetic := Proof.Core.native_arithmetic.admissible _ (NativeArithmeticSpec_adm W) c hch (fun _ h => (hmem _ h).native_arithmetic),
+    increment_operand_loop := Proof.Core.increment_operand_loop.admissible _ (IncrementOperandLoopSpec_adm W) c hch (fun _ h => (hmem _ h).increment_operand_loop),
+    increment_operand := Proof.Core.increment_operand.admissible _ (IncrementOperandSpec_adm W) c hch (fun _ h => (hmem _ h).increment_operand) }
 
 private theorem CoreContractPart5_adm (W : World) {c : Proof.Core.Functions → Prop}
     (hch : Lean.Order.chain c) (hmem : ∀ fs, c fs → CoreContract W fs) :
