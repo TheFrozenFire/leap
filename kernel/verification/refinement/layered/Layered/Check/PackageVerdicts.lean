@@ -133,10 +133,10 @@ theorem check_block_taken {inp out : parse.Input} {inds ctors header recs} {rows
         Result.ok (.Ok (), afterLiterals) := by
   sorry
 
-/-- Every live engine over the terms `t`, the environment `ev` and the known names `kn` has a ghost under
+/-- Every engine at the context `ctx` over the terms `t`, the environment `ev` and the known names `kn` has a ghost under
 which the store `s` satisfies the store invariant in the engine's world. -/
-def StoreInvAt (t : term.Terms) (ev : env.Environment) (kn : nbe.Known) (s : nbe.Store) : Prop :=
-  ∀ en : nbe.Engine, en.t = t → en.env = ev → en.context = synthetic.Context.LIVE → en.known = kn →
+def StoreInvAt (ctx : synthetic.Context) (t : term.Terms) (ev : env.Environment) (kn : nbe.Known) (s : nbe.Store) : Prop :=
+  ∀ en : nbe.Engine, en.t = t → en.env = ev → en.context = ctx → en.known = kn →
     ∃ G, StoreInv (engineWorld en) G s ev
 
 /-- A reset starts fresh value storage and copies both fields identifying the native receipts. -/

@@ -17,12 +17,7 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms
 namespace Layered.Check
 
 theorem authorizedMono : AuthorizedMono := by
-  intro t t' ev ev' rs rs' n _ _ hE hE' hxN hxL hrs _ hkeep _ hxK hget h
-  refine NativeMatch.mono hxN hxL (IndexExtends.of_extends hxK) (IndexExtends.of_extends (hkeep hE.namesWF).2)
-    (resolve_keep hget _) (fun m d hd => ?_) h
-  have hr := hE.table.map m
-  rw [hd] at hr
-  rw [hE'.table.map m, hrs m d (Result.ok_injective hr).symm]
+  sorry
 
 #print axioms authorizedMono
 

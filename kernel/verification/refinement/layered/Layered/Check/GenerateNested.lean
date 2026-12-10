@@ -147,14 +147,14 @@ generation and the zero-rank check leave, the original types are declared with t
 generated metadata, their constructors are checked and declared, and the restored recursors are
 declared without rules, checked, and given their rules. The output's environment holds exactly the
 input's rows, the metadata rows, the constructors' rows and the restored recursors. -/
-theorem generate_nested_tail_ok (hOC : OriginalCtorsFrame) (hOcc : OccurrencesFrame) (hRS : RestoredFrame)
+theorem generate_nested_tail_ok {ctx : synthetic.Context} (hOC : OriginalCtorsFrame) (hOcc : OccurrencesFrame) (hRS : RestoredFrame)
     (hccr : ComputationRulesFrame) {rows : U32 → Option env.Decl} {input4 input5 input6 input7 input8
       input9 input10 input11 input12 : parse.Input} {nst : inductive.Nested} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {recursive : Bool} {result : U32} {ils : alloc.vec.Vec U32}
     {restored v : alloc.vec.Vec env.Decl} {checks4 checks5 checks6 checks7 checks8 checksOut : nbe.Store}
     {i0 : inductive.Ind}
     (hok4 : StoreOK input4.t.u.levels input4.t.scope) (hlw4 : LevelArenaWF input4.t.u.levels)
-    (hinst4 : InstOK input4.t) (hE4 : EnvOK input4.t input4.env synthetic.Context.LIVE rows)
+    (hinst4 : InstOK input4.t) (hE4 : EnvOK input4.t input4.env ctx rows)
     (hres : result.val < arenaLen input4.t.u.levels) (hi0 : inds.val[0]? = some i0)
     (hfs : ∀ i ∈ inds.val, DeclFacts input4.t input4.env i.d)
     (hcfs : ∀ c ∈ ctors.val, DeclFacts input4.t input4.env c.d ∧ c.fields.val ≤ 2 ^ 32)
@@ -183,7 +183,7 @@ theorem generate_nested_tail_ok (hOC : OriginalCtorsFrame) (hOcc : OccurrencesFr
           (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow i0.params c)))
           (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows))) n
           = some d0) ∧
-      EnvOK input12.t input12.env synthetic.Context.LIVE (restored.val.foldl
+      EnvOK input12.t input12.env ctx (restored.val.foldl
         (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
         (ctors.val.foldl
           (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow i0.params c)))
@@ -329,14 +329,14 @@ the auxiliary run grows the terms and the consistent name tables and restores re
 admissible; with the saved declarations back, the original types, their constructors and the restored
 recursors are declared. The output's environment holds exactly the input's rows, the metadata rows, the
 constructors' rows and the restored recursors, over grown terms and the auxiliary run's name tables. -/
-theorem generate_nested_restored_ok (hOC : OriginalCtorsFrame) (hOcc : OccurrencesFrame) (hRS : RestoredFrame)
+theorem generate_nested_restored_ok {ctx : synthetic.Context} (hOC : OriginalCtorsFrame) (hOcc : OccurrencesFrame) (hRS : RestoredFrame)
     (hccr : ComputationRulesFrame) {rows : U32 → Option env.Decl} {input3 inpC input4 input4z input5 input6 input7
       input8 input9 input10 input11 out : parse.Input} {nst : inductive.Nested} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {recursive : Bool} {res : U32} {ils : alloc.vec.Vec U32}
     {decls v : alloc.vec.Vec env.Decl} {checks4 checks5 checks6 checks7 checks8 checksOut : nbe.Store}
     {i0 : inductive.Ind}
     (hok3 : StoreOK input3.t.u.levels input3.t.scope) (hlw3 : LevelArenaWF input3.t.u.levels)
-    (hinst3 : InstOK input3.t) (hE3 : EnvOK input3.t input3.env synthetic.Context.LIVE rows)
+    (hinst3 : InstOK input3.t) (hE3 : EnvOK input3.t input3.env ctx rows)
     (hi0 : inds.val[0]? = some i0) (hfs : ∀ i ∈ inds.val, DeclFacts input3.t input3.env i.d)
     (hcfs : ∀ c ∈ ctors.val, DeclFacts input3.t input3.env c.d ∧ c.fields.val ≤ 2 ^ 32)
     (hgC : TermsGrow input3.t inpC.t) (hxC : ArenaExtends input3.env.names inpC.env.names)
@@ -372,7 +372,7 @@ theorem generate_nested_restored_ok (hOC : OriginalCtorsFrame) (hOcc : Occurrenc
           (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow i0.params c)))
           (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows))) n
           = some d0) ∧
-      EnvOK out.t out.env synthetic.Context.LIVE (decls.val.foldl
+      EnvOK out.t out.env ctx (decls.val.foldl
         (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
         (ctors.val.foldl
           (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow i0.params c)))

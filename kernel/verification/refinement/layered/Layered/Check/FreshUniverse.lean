@@ -22,15 +22,16 @@ namespace Layered.Check
 gains rows and names: the names and keys only grow, every lookup is the earlier one or a new name, each
 new answer names its own cell, and every earlier answer is kept. -/
 def AuthorizedMono : Prop :=
+  ∀ (ctx : synthetic.Context),
   ∀ (t t' : term.Terms) (ev ev' : env.Environment) (rs rs' : U32 → Option env.Decl) (n : U32),
-    StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → EnvOK t ev synthetic.Context.LIVE rs →
-    EnvOK t' ev' synthetic.Context.LIVE rs' →
+    StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → EnvOK t ev ctx rs →
+    EnvOK t' ev' ctx rs' →
     TermArenasExtend t.scope t'.scope → ArenaExtends t.u.levels t'.u.levels →
     (∀ m d, rs m = some d → rs' m = some d) →
     NamesGrow ev ev' → NamesKeep ev ev' → NewCells ev ev' → ArenaExtends ev.name_keys ev'.name_keys →
     (∀ q a, nameGet ev q = Result.ok (some a) → nameGet ev' q = Result.ok (some a)) →
-    NativeMatch t ev synthetic.Context.LIVE n →
-    NativeMatch t' ev' synthetic.Context.LIVE n
+    NativeMatch t ev ctx n →
+    NativeMatch t' ev' ctx n
 
 /-- Equal name tables grow trivially. -/
 theorem names_eq_steps {ev ev' : env.Environment} (hn : ev'.names = ev.names) (hm : ev'.name_map = ev.name_map)
@@ -311,16 +312,16 @@ theorem knownTexts_head {K : String} (hK : K ∈ knownTexts) : ((toStr K).val.ma
 
 /-- `inductive::fresh_universe` (`inductive.rs:1393-1402`) interns a name that is none of the parameters:
 the known constants are unchanged, the name tables stay well formed and native authorization persists. -/
-theorem fresh_universe_ok (hauth : AuthorizedMono) {ev ev' : env.Environment} {ps : Slice U32} {n : U32}
+theorem fresh_universe_ok {ctx : synthetic.Context} (hauth : AuthorizedMono) {ev ev' : env.Environment} {ps : Slice U32} {n : U32}
     (hnt : NameTablesOK ev) (h : inductive.fresh_universe ev ps = Result.ok (n, ev')) :
-    nbe.Known.new ev' synthetic.Context.LIVE = nbe.Known.new ev synthetic.Context.LIVE ∧ n ∉ ps.val ∧
+    nbe.Known.new ev' ctx = nbe.Known.new ev ctx ∧ n ∉ ps.val ∧
     NameTablesOK ev' ∧ ∀ (t t' : term.Terms) (rs rs' : U32 → Option env.Decl) (m : U32),
-      StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → EnvOK t ev synthetic.Context.LIVE rs →
-      EnvOK t' ev' synthetic.Context.LIVE rs' →
+      StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → EnvOK t ev ctx rs →
+      EnvOK t' ev' ctx rs' →
       TermArenasExtend t.scope t'.scope → ArenaExtends t.u.levels t'.u.levels →
       (∀ m d, rs m = some d → rs' m = some d) →
-      NativeMatch t ev synthetic.Context.LIVE m →
-      NativeMatch t' ev' synthetic.Context.LIVE m := by
+      NativeMatch t ev ctx m →
+      NativeMatch t' ev' ctx m := by
   sorry
 
 #print axioms fresh_universe_ok
