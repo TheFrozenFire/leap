@@ -132,8 +132,26 @@ theorem validate_shape_safe {t t' : term.Terms} {ev : env.Environment} {ctx : sy
     (hs : builtins.reserved_shape nm = Result.ok (some p))
     (h : builtins.validate t ev ctx d = Result.ok (.Ok (), t')) :
     d.unsafe_ = false ∧ d.«partial» = false := by
-  sorry
-
+  unfold builtins.validate at h
+  have hname' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+      alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord ev.names
+      (UScalar.cast .Usize d.name) = Result.ok nm := hname
+  simp only [env.Environment.impl.names, lift, bind_ok, hname', alloc.sync.Arc.as_ref, hs] at h
+  obtain ⟨q, _, h⟩ := bind_eq_ok h
+  obtain ⟨sh, hsh, h⟩ := bind_eq_ok h
+  have : sh = Sum.inl (some p) := by
+    cases q
+    · simp only [Bool.false_eq_true, ↓reduceIte] at hsh
+      exact (Result.ok_injective hsh).symm
+    · simp only [↓reduceIte] at hsh
+      exact (Result.ok_injective hsh).symm
+  subst this
+  cases hu : d.unsafe_ <;> cases hp : d.«partial»
+  · exact ⟨rfl, rfl⟩
+  all_goals
+    simp only [hu, hp, ↓reduceIte, Bool.false_eq_true] at h
+    iterate 5 obtain ⟨_, _, h⟩ := bind_eq_ok h
+    cases (Prod.mk.inj (Result.ok_injective h)).1
 theorem validate_rules_frame {n0 : U32} {iter1 : std.collections.hash.set.IntoIter U32 alloc.alloc.Global}
     {n1 : U32} {decl : alloc.sync.Arc env.Decl} {i i1 i2 i3 : Usize} {rules : alloc.vec.Vec env.Rule} {b : Bool}
     {i4 i5 : U32} {v : alloc.vec.Vec U32} {i6 : U32} {b1 b2 : Bool} {o : Option (alloc.sync.Arc env.Identity)} :
