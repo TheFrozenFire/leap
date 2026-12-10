@@ -25,12 +25,60 @@ def checkOut {R : Type} : _root_.Sum (R × parse.Input) parse.Input → parse.In
   | .inl p => p.2
   | .inr s => s
 
+/-- A refused `Input::insert_decl` is a refused `Environment::insert` of the same row: both wrap the row in an `Arc`
+and call `insert_arc`, and the refused branch stores the environment back unchanged. -/
+theorem insert_decl_env_err {inp out : parse.Input} {d : env.Decl} {e : error_ast.Error error.Diagnostic}
+    (h : parse.Input.insert_decl inp d = Result.ok (.Err e, out)) :
+    env.Environment.insert inp.env d = Result.ok (.Err e, out.env) := by
+  unfold parse.Input.insert_decl at h
+  unfold env.Environment.insert
+  simp only [lift, bind_ok] at h ⊢
+  unfold parse.Input.insert_decl_arc at h
+  simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
+  obtain ⟨⟨r, ev⟩, hins, h⟩ := bind_eq_ok h
+  rw [hins]
+  cases r with
+  | Ok _ =>
+    obtain ⟨b, -, h⟩ := bind_eq_ok h
+    split at h
+    · obtain ⟨self1, -, h⟩ := bind_eq_ok h
+      cases (Prod.mk.inj (Result.ok_injective h)).1
+    · cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Err _ =>
+    cases Result.ok_injective h
+    rfl
+
 /-- The insert loop keeps the core when every remaining member has a plain kind. -/
 theorem mutual_insert_reach (names : alloc.vec.Vec U32) (scope : alloc.vec.Vec (U32 × Usize)) :
     ∀ (iter : alloc.vec.into_iter.IntoIter (env.Decl × U32)) (self : parse.Input) out,
       parse.Input.mutual_definitions_loop0_loop0 iter self names scope = Result.ok out →
       (∀ p ∈ iter.val, plainKind p.1.kind) → CoreReach (insertOut out) self := by
-  sorry
+  partial_induct parse.Input.mutual_definitions_loop0_loop0
+  intro loop ih iter self out h hk rows k hc
+  obtain ⟨⟨o, iter1⟩, hn, h⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  rcases intoIter_next hn with ⟨rfl, -⟩ | ⟨⟨d, v⟩, rfl, he⟩
+  · cases Result.ok_injective h
+    exact ⟨rows, hc⟩
+  · simp only at h
+    obtain ⟨⟨r, e⟩, hins, h⟩ := bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨hframe, -⟩ := insert_decl_frame hins
+    cases r with
+    | Err x =>
+      have henv : e.env = self.env := env_insert_err (insert_decl_env_err hins)
+      cases Result.ok_injective h
+      simp only [insertOut]
+      exact ⟨rows, hc.congr henv (by rw [hframe]) (by rw [hframe]) (by rw [hframe]) (by rw [hframe])⟩
+    | Ok u =>
+      cases u
+      simp only at h
+      obtain ⟨i, -, h⟩ := bind_eq_ok h
+      have hd : plainKind d.kind := hk (d, v) (by rw [he]; exact .head _)
+      have h1 := (hc.envInsert (fun _ => hd) (insert_decl_env hins)).congr
+        (inp' := { e with count := i }) rfl (by rw [hframe]) (by rw [hframe]) (by rw [hframe])
+        (by rw [hframe])
+      exact ih _ _ _ h (fun p hp => hk p (by rw [he]; exact .tail _ hp)) _ k h1
 
 set_option maxHeartbeats 1000000 in
 -- Unwinding a pass of the check loop takes more than the default budget: the extracted body has many nested binds.
@@ -41,7 +89,36 @@ theorem mutual_check_reach :
       parse.Input.mutual_definitions_loop0 self decls names scope iter = Result.ok out →
       (∀ p ∈ sliceRest iter, p.1.unsafe_ = true ∨ p.1.«partial» = true) →
       (∀ p ∈ decls.val, plainKind p.1.kind) → CoreReach (checkOut out) self := by
-  sorry
+  partial_induct parse.Input.mutual_definitions_loop0
+  intro loop ih self decls names scope iter out h hfl hk rows k hc
+  obtain ⟨⟨o, iter1⟩, hn, h⟩ := bind_eq_ok h
+  obtain ⟨ho, hrest⟩ := slice_next_rest hn
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases o with
+  | none =>
+    unwind h
+    all_goals
+      obtain rfl := Result.ok_injective h
+      have hiv : ∀ {it : alloc.vec.into_iter.IntoIter (env.Decl × U32)},
+          alloc.vec.IntoIteratorVec.into_iter decls = Result.ok it → it.val = decls.val := fun hi => by
+        unfold alloc.vec.IntoIteratorVec.into_iter at hi
+        cases Result.ok_injective hi
+        rfl
+      exact mutual_insert_reach names scope _ _ _ ‹_› (fun p hp => hk p (by rw [← hiv ‹_›]; exact hp)) rows k hc
+  | some p =>
+    obtain ⟨d, value⟩ := p
+    have hfl0 : d.unsafe_ = true ∨ d.«partial» = true := hfl (d, value) (List.mem_of_head? ho.symm)
+    have hfl1 : ∀ p ∈ sliceRest iter1, p.1.unsafe_ = true ∨ p.1.«partial» = true :=
+      fun p hp => hfl p (List.mem_of_mem_tail (hrest ▸ hp))
+    unwind h using [check_uninterpreted_expr_coreStep, validate_flaggedTerms]
+    all_goals first
+      | (obtain rfl := Result.ok_injective h
+         simp only [checkOut]
+         core_chain
+         core_finish)
+      | (refine CoreReach.apply (ih _ _ _ _ _ _ h hfl1 hk) ?_
+         core_chain
+         core_finish)
 
 /-- `mutual_definitions` keeps the core when every member is flagged and has a plain kind. -/
 theorem InputCore.mutual_definitions {inp out : parse.Input} {decls : alloc.vec.Vec (env.Decl × U32)}
