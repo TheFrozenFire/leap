@@ -1624,6 +1624,17 @@ theorem storeOK_rewind {L₀ L L' : verified_arena.Arena level_ast.Univ} {s₀ s
     rw [hfn, hlu k, hl]
     simp [show e.val < cp.packed.val by omega]
 
+/-- Rewinding terms that extend a checkpointed store to that checkpoint gives a well-formed store with
+the checkpointed store's cells and level values. -/
+theorem terms_rewind_store_frame {t₀ t t' : term.Terms} {cp : term.TermsCheckpoint}
+    (ht₀ : TermsPhysOK t₀) (ht : TermsPhysOK t) (hpre : TermsPrefix t₀ t)
+    (hbl : t.scope.base_len.val ≤ termLen t₀.scope)
+    (hcp : term.Terms.checkpoint t₀ = .ok cp)
+    (hcall : term.Terms.rewind t cp = .ok t') :
+    TermsPhysOK t' ∧ TermArenasEq t'.scope t₀.scope ∧
+    arenaVals t'.u.levels = arenaVals t₀.u.levels := by
+  sorry
+
 /-- `Terms.rewind` to checkpoint `cp` of an earlier prefix `t₀` restores `TermsPhysOK`,
 `TermNamesIn`, and exact `arenaVals` of `t₀` (preserving `EnvHandlesIn t₀ rows` for any row table
 valid at `t₀`, such as after `rollback` or `check_zero_rank`). The shared prefix `base_len` of `t` lies
