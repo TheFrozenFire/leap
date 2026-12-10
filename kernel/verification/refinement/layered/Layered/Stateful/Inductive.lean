@@ -119,6 +119,52 @@ theorem identical_inductive_sim {s : parse.Input} {k : Model.K} {g : RepGhost} {
 
 /-! ### §1.4 Package store and verdict lifecycle -/
 
+/-- Term-side physical well-formedness of an unpacked input (`TermsPhysOK`, `TermNamesIn`,
+`freshBase`, zero term leases, and unpacked term arenas/maps). Shared between `RepPhysFailed`
+and `RepPhysFailedDuringSave` so `env`-preserving helpers (`native.record` rewind, nested
+container-level checks, and nested recursor restoration) work identically inside and outside
+`with_saved_decls` (including the shared-`Arc` save branch where `Unleased` is false). -/
+structure TermsOnlyPhys (s : parse.Input) : Prop where
+  terms : TermsPhysOK s.t
+  termNames : TermNamesIn s.t s.env.names
+  freshBase : s.t.scope.hints.packed = none ∧ s.t.scope.base_len = 0#usize
+  termsUnleased :
+    s.t.scope.packed.leases = 0#usize ∧
+    s.t.scope.extra.leases = 0#usize ∧
+    s.t.scope.level_args.leases = 0#usize ∧
+    s.t.scope.wide_masks.leases = 0#usize ∧
+    s.t.scope.nats.leases = 0#usize ∧
+    s.t.scope.strs.leases = 0#usize ∧
+    s.t.scope.free_bounds.leases = 0#usize ∧
+    s.t.scope.hints.heads.leases = 0#usize ∧
+    s.t.scope.hints.previous.leases = 0#usize ∧
+    s.t.u.levels.leases = 0#usize ∧
+    s.t.u.map.leases = 0#usize
+  termsUnpacked :
+    s.t.scope.packed.base.flat = none ∧
+    s.t.scope.extra.base.flat = none ∧
+    s.t.scope.level_args.base.flat = none ∧
+    s.t.scope.wide_masks.base.flat = none ∧
+    s.t.scope.nats.base.flat = none ∧
+    s.t.scope.strs.base.flat = none ∧
+    s.t.scope.free_bounds.base.flat = none ∧
+    s.t.u.levels.base.flat = none ∧
+    s.t.u.map.base.flat = none
+
+theorem RepPhysFailed.termsOnly {s : parse.Input} {rows : U32 → Option env.Decl}
+    (h : RepPhysFailed s rows) : TermsOnlyPhys s where
+  terms := h.terms
+  termNames := h.termNames
+  freshBase := h.freshBase
+  termsUnleased := ⟨h.unleased.2.2.2.2.1, h.unleased.2.2.2.2.2.1, h.unleased.2.2.2.2.2.2.1,
+    h.unleased.2.2.2.2.2.2.2.1, h.unleased.2.2.2.2.2.2.2.2.1, h.unleased.2.2.2.2.2.2.2.2.2.1,
+    h.unleased.2.2.2.2.2.2.2.2.2.2.1, h.unleased.2.2.2.2.2.2.2.2.2.2.2.1,
+    h.unleased.2.2.2.2.2.2.2.2.2.2.2.2.1, h.unleased.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
+    h.unleased.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1⟩
+  termsUnpacked := ⟨h.unpacked.1, h.unpacked.2.1, h.unpacked.2.2.1, h.unpacked.2.2.2.1,
+    h.unpacked.2.2.2.2.1, h.unpacked.2.2.2.2.2.1, h.unpacked.2.2.2.2.2.2.1,
+    h.unpacked.2.2.2.2.2.2.2.1, h.unpacked.2.2.2.2.2.2.2.2.1⟩
+
 /-- `parse.Input.stage_store` (`stateful-layer-m3-inductive.md` §1.4): preserves `StorePhysOK`
 and `HolderOK` across every intra-block checker stage, resetting values/verdicts whenever
 `context.known()` changes and merging `base_verdicts` when `known` matches. -/
@@ -132,9 +178,24 @@ theorem stage_store_spec {s : parse.Input} {st st' stRem : nbe.Store} {ctx : syn
     st'.verdict_known = ctx.known := by
   sorry
 
+/-- Physical rewind lemma for `native.record` (`native.rs:28-50`), usable from `IndFailCore`
+without `EnvOK` or `HolderOK`: `native.record` checkpoints and rewinds `s.t` around every
+operation, preserving `TermsOnlyPhys` and bidirectional `ArenasExtend`. -/
+theorem native_record_phys_rewind {s : parse.Input} {t' : term.Terms} {ctx : synthetic.Context}
+    {verdicts verdicts' : std.collections.hash.map.HashMap U32 Bool
+      rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {ops : Slice U32}
+    (ht : TermsOnlyPhys s)
+    (hcall : native.record s.t s.env ctx verdicts ops = .ok (t', verdicts')) :
+    ArenasExtend s { s with t := t' } ∧
+    ArenasExtend { s with t := t' } s ∧
+    TermsOnlyPhys { s with t := t' } := by
+  sorry
+
 /-- `parse.Input.take_package_store` physical/error frame: moves `s.package_verdicts` into a
-fresh `nbe.Store` staged for the current context and runs `native::record` (which rewinds `s.t`),
-preserving `ArenasExtend` bidirectionally, `s'.env = s.env`, `IndFailCore`, and `StorePhysOK`. -/
+fresh `nbe.Store` staged for the current context and runs `native::record` (via
+`native_record_phys_rewind`, which rewinds `s.t`), preserving `ArenasExtend` bidirectionally,
+`s'.env = s.env`, `IndFailCore`, and `StorePhysOK`. -/
 theorem take_package_store_frame {s₀ s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {checks : nbe.Store}
     (hcore : IndFailCore s₀ k g ctr s)
@@ -311,10 +372,11 @@ def EnvJournaledDuringSave (s : parse.Input) (saved : env.SavedDecls) (g : RepGh
   | some _ =>
       EnvJournaled ev snaps
 
-/-- Outer transaction, reader-index, view, job, and save-state fields that the callback inside
-`with_saved_decls` leaves untouched. -/
+/-- Outer transaction, dependency-memo, reader-index, view, job, and save-state fields that the
+callback inside `with_saved_decls` leaves untouched. -/
 def OuterMarksUntouched (s₁ s₂ : parse.Input) : Prop :=
   s₂.transaction = s₁.transaction ∧
+  s₂.dependencies = s₁.dependencies ∧
   s₂.dependency_undo = s₁.dependency_undo ∧
   s₂.views = s₁.views ∧
   s₂.names = s₁.names ∧
@@ -330,6 +392,33 @@ def OuterMarksUntouched (s₁ s₂ : parse.Input) : Prop :=
   s₂.env.decls_ledger.holders = s₁.env.decls_ledger.holders ∧
   s₂.env.names_ledger = s₁.env.names_ledger
 
+/-- Non-spelling half of `CachedContextOK` (independent of `env` since `live = false`): holds from
+`CachedContextOK` and from `ContextBuilt`, is preserved by every `refresh_context`, and suffices
+for the post-restore `refresh_context _ false` of `with_saved_decls` to restore `CachedContextOK`. -/
+def ContextWellFormed (inp : parse.Input) : Prop :=
+  (∀ ev, KnownResolutions ev inp.context inp.context.known) ∧
+  inp.context.live = false ∧
+  inp.context.generation.val ≤ inp.generations.val
+
+theorem ContextWellFormed.of_cached {inp : parse.Input} (hc : CachedContextOK inp) :
+    ContextWellFormed inp := by
+  obtain ⟨hkr, hlive, hgen, -⟩ := hc
+  refine ⟨fun ev => ?_, hlive, hgen⟩
+  intro i text o ht ho
+  have h1 := hkr i text o ht ho
+  have hres : synthetic.resolve ev inp.context text = synthetic.resolve inp.env inp.context text := by
+    unfold synthetic.resolve
+    simp only [hlive, Bool.false_eq_true, ↓reduceIte]
+  exact hres.trans h1
+
+theorem ContextWellFormed.of_built {inp : parse.Input} (hb : ContextBuilt inp) :
+    ContextWellFormed inp := by
+  obtain ⟨hnew, hgen⟩ := hb
+  refine ⟨fun _ => knownResolutions_of_context_new hnew, ?_, hgen⟩
+  unfold synthetic.Context.new at hnew
+  obtain ⟨_, _, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  exact (congrArg synthetic.Context.live (Result.ok_injective hnew)).symm
+
 /-- Active local-save predicate passed into the callback by `withSavedDeclsReply` (covering both
 the exclusive undo path and the shared-`Arc` path). -/
 def SavedDeclsActive (s : parse.Input) (saved : env.SavedDecls) (s₁ : parse.Input) : Prop :=
@@ -341,7 +430,8 @@ def SavedDeclsActive (s : parse.Input) (saved : env.SavedDecls) (s₁ : parse.In
   OuterMarksUntouched { s with env := s₁.env, transaction_failed := true } s₁
 
 /-- Physical failed-state core while `with_saved_decls` holds a save (`Unleased` replaced by
-`SavedDeclsMode` plus zero arena leases). -/
+`SavedDeclsMode` plus zero arena leases; preserves `compactNone` and `depsTail` for post-save
+`RepPhysFailed` reconstruction). -/
 structure RepPhysFailedDuringSave (s : parse.Input) (saved : env.SavedDecls)
     (s₂ : parse.Input) (rows₂ : U32 → Option env.Decl) : Prop where
   envRows : EnvRows s₂.env rows₂
@@ -353,6 +443,8 @@ structure RepPhysFailedDuringSave (s : parse.Input) (saved : env.SavedDecls)
   quotValid : QuotKindValid rows₂
   unpacked : InputUnpacked s₂
   freshBase : s₂.t.scope.hints.packed = none ∧ s₂.t.scope.base_len = 0#usize
+  compactNone : s₂.env.compact_name_intern = none
+  depsTail : MemoTailClear s₂.dependencies
   saveMode : SavedDeclsMode s saved s₂.env
   namesUnleased : s₂.env.names_ledger.holders.val = [] ∧
     s₂.env.names.leases = 0#usize ∧ s₂.env.name_keys.leases = 0#usize
@@ -368,6 +460,17 @@ structure RepPhysFailedDuringSave (s : parse.Input) (saved : env.SavedDecls)
     s₂.t.scope.hints.previous.leases = 0#usize ∧
     s₂.t.u.levels.leases = 0#usize ∧
     s₂.t.u.map.leases = 0#usize
+
+theorem RepPhysFailedDuringSave.termsOnly {s s₂ : parse.Input} {saved : env.SavedDecls}
+    {rows₂ : U32 → Option env.Decl} (h : RepPhysFailedDuringSave s saved s₂ rows₂) :
+    TermsOnlyPhys s₂ where
+  terms := h.terms
+  termNames := h.termNames
+  freshBase := h.freshBase
+  termsUnleased := h.termsUnleased
+  termsUnpacked := ⟨h.unpacked.1, h.unpacked.2.1, h.unpacked.2.2.1, h.unpacked.2.2.2.1,
+    h.unpacked.2.2.2.2.1, h.unpacked.2.2.2.2.2.1, h.unpacked.2.2.2.2.2.2.1,
+    h.unpacked.2.2.2.2.2.2.2.1, h.unpacked.2.2.2.2.2.2.2.2.1⟩
 
 /-- Failed core preserved by the callback inside `with_saved_decls` on `Err`, ready for
 `env.Environment.discard_decls`. -/
@@ -398,17 +501,20 @@ theorem save_decls_reply_spec {s : parse.Input} {g : RepGhost} {reply : DeclMapR
     EnvJournaledDuringSave s saved g ev' ∧
     EnvRows ev' g.rows ∧
     ev'.names = s.env.names ∧ ev'.name_keys = s.env.name_keys ∧
-    ev'.written = s.env.written ∧ ev'.names_ledger = s.env.names_ledger := by
+    ev'.written = s.env.written ∧ ev'.names_ledger = s.env.names_ledger ∧
+    ev'.compact_name_intern = s.env.compact_name_intern := by
   sorry
 
 /-- Pure source lemma for `env.Environment.restore_decls` (`Funs.lean:74262-74292`, no
 `Arc.get_mut` site): handles both `saved.map = none` (`Map.rollback`) and `saved.map = some map`
-(`MapLedger.release` + swap back), restoring `EnvRows e' g.rows`, `EnvJournaled`, and empty
-`decls_ledger.holders` / `saved_decls_undo`. -/
+(`MapLedger.release` + swap back), restoring `EnvRows e' g.rows`, `EnvJournaled` (using the
+original `hjour0` on the shared-`Arc` swap-back branch), and empty `decls_ledger.holders` /
+`saved_decls_undo`. -/
 theorem restore_decls_ok {s s₁ s₂ : parse.Input} {saved : env.SavedDecls}
     {g : RepGhost} {rows₂ : U32 → Option env.Decl} {e' : env.Environment}
     (hhold : s.env.decls_ledger.holders.val = [])
     (hrows0 : EnvRows s.env g.rows)
+    (hjour0 : EnvJournaled s.env (g.marks.reverse.map (·.e0)))
     (hact : SavedDeclsActive s saved s₁)
     (hp₂ : RepPhysFailedDuringSave s saved s₂ rows₂)
     (hjour₂ : EnvJournaledDuringSave s saved g s₂.env)
@@ -418,7 +524,8 @@ theorem restore_decls_ok {s s₁ s₂ : parse.Input} {saved : env.SavedDecls}
     e'.saved_decls_undo = s.env.saved_decls_undo ∧
     e'.decls_ledger.holders.val = [] ∧
     e'.names = s₂.env.names ∧ e'.name_keys = s₂.env.name_keys ∧
-    e'.written = s₂.env.written ∧ e'.names_ledger = s₂.env.names_ledger := by
+    e'.written = s₂.env.written ∧ e'.names_ledger = s₂.env.names_ledger ∧
+    e'.compact_name_intern = s₂.env.compact_name_intern := by
   sorry
 
 /-- Pure source lemma for `env.Environment.discard_decls` (`Funs.lean:74150-74171`, no
@@ -462,30 +569,6 @@ theorem with_saved_decls_eq_deviceReply {α F : Type}
     (s : parse.Input) (f : F) :
     withSavedDeclsReply (deviceReply s.env) (inst.call_once f) s =
       parse.Input.with_saved_decls inst s f := by
-  sorry
-
-/-- Body-level `with_saved_decls` on `.Ok val` (both `Arc::get_mut` branches under `ArcReplyOK`):
-restores exact `env.decls` (`EnvRows s'.env g.rows`), releases the local save (`Unleased`), keeps
-outer transaction marks (`RepMarks`) and `CachedContextOK` intact, and extends arenas. -/
-theorem with_saved_decls_reply_ok {α : Type} {reply : DeclMapReply}
-    {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat} {val : α}
-    {f : parse.Input → Result ((core.result.Result α (error_ast.Error error.Diagnostic)) ×
-      parse.Input)}
-    (hp : RepPhysFailed s g.rows) (hm : RepMarks s k g ctr)
-    (hc : Layered.Check.CachedContextOK s)
-    (hreply : ArcReplyOK s.env.decls reply)
-    (hf : ∀ saved s₁, SavedDeclsActive s saved s₁ →
-      ∀ s₂, f s₁ = .ok (.Ok val, s₂) →
-        ArenasExtend s₁ s₂ ∧
-        OuterMarksUntouched s₁ s₂ ∧
-        EnvJournaledDuringSave s saved g s₂.env ∧
-        ∃ rows₂, RepPhysFailedDuringSave s saved s₂ rows₂)
-    (hcall : withSavedDeclsReply reply f s = .ok (.Ok val, s')) :
-    ArenasExtend s s' ∧
-    s'.transaction_failed = s.transaction_failed ∧
-    RepPhysFailed s' g.rows ∧
-    RepMarks s' k g ctr ∧
-    Layered.Check.CachedContextOK s' := by
   sorry
 
 /-- Body-level `with_saved_decls` on `.Err err` (both `Arc::get_mut` branches under `ArcReplyOK`):
@@ -1063,7 +1146,7 @@ theorem recursor_declarations_sim {ck ck' : check.Checker}
   sorry
 
 /-- S6.7 `without_rules`: strips `rules` from each recursor declaration without altering `name`,
-`params`, `ty`, `induct`, `k`, or counts. -/
+`params`, `ty`, `unsafe_`, or `partial`. -/
 theorem without_rules_spec {recs : Slice env.Decl} {out : alloc.vec.Vec env.Decl}
     (hcall : inductive.without_rules recs = .ok out) :
     out.val.length = recs.val.length ∧
@@ -1397,86 +1480,95 @@ theorem nested_recursor_names_sim {nst : inductive.Nested} {s s' : parse.Input}
   sorry
 
 /-- N3.1 `Nested.check_container_levels`: checks container universe-level constraints (allocating
-substituted level terms in `s.t`), preserving `RepPhysFailed`, `ArenasExtend`, and `s'.env = s.env`. -/
+substituted level terms in `s.t`), leaving all non-`t` fields unchanged and preserving
+`TermsOnlyPhys` and `ArenasExtend` (works identically inside and outside `with_saved_decls`). -/
 theorem nested_check_container_levels_sim {nst : inductive.Nested} {s s' : parse.Input}
     {rows : U32 → Option env.Decl} {result : U32} {indexLevels : Slice U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hp : RepPhysFailed s rows) (hnst : NestedWF nst s)
+    (ht : TermsOnlyPhys s) (hrows : EnvRows s.env rows)
+    (henvH : EnvHandlesIn s.t rows) (henvN : EnvNamesIn rows (arenaLen s.env.names))
+    (hnst : NestedWF nst s)
     (hres : result.val < arenaLen s.t.u.levels)
     (hidx : ∀ l ∈ indexLevels.val, l.val < arenaLen s.t.u.levels)
     (hcall : inductive.Nested.check_container_levels nst s result indexLevels = .ok (r, s')) :
-    ArenasExtend s s' ∧ s'.env = s.env ∧ RepPhysFailed s' rows := by
+    s' = { s with t := s'.t } ∧ ArenasExtend s s' ∧ TermsOnlyPhys s' := by
   sorry
 
 /-- N3.2a `Nested.restore_all`: maps `nested_restore_term_sim` across a slice of expressions,
-preserving `ArenasExtend`, `s'.env = s.env`, and `RepPhysFailed`. -/
+leaving all non-`t` fields unchanged and preserving `ArenasExtend` and `TermsOnlyPhys` (usable
+both inside and outside `with_saved_decls`). -/
 theorem nested_restore_all_sim {nst : inductive.Nested} {s s' : parse.Input}
-    {rows : U32 → Option env.Decl} {es : Slice U32} {recmap : Slice (U32 × U32)}
+    {es : Slice U32} {recmap : Slice (U32 × U32)}
     {r : core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic)}
-    (hp : RepPhysFailed s rows) (hnst : NestedWF nst s)
+    (ht : TermsOnlyPhys s) (hnst : NestedWF nst s)
     (hrm : ∀ p ∈ recmap.val, p.1.val < arenaLen s.env.names ∧ p.2.val < arenaLen s.env.names)
     (hes : ∀ e ∈ es.val, e.val < termLen s.t.scope)
     (hcall : inductive.Nested.restore_all nst s es recmap = .ok (r, s')) :
-    ArenasExtend s s' ∧ s'.env = s.env ∧ RepPhysFailed s' rows ∧
+    s' = { s with t := s'.t } ∧ ArenasExtend s s' ∧ TermsOnlyPhys s' ∧
     ∀ out, r = .Ok out → out.val.length = es.val.length ∧
       ∀ e ∈ out.val, e.val < termLen s'.t.scope := by
   sorry
 
 /-- N3.2 `Nested.restore`: replaces auxiliary type, constructor, and recursor heads by their
-nested occurrences via `Nested.bind` + `Terms::subst`, preserving `RepPhysFailed` and `ArenasExtend`. -/
+nested occurrences via `Nested.bind` + `Terms::subst`, leaving all non-`t` fields unchanged and
+preserving `TermsOnlyPhys` and `ArenasExtend` (usable both inside and outside `with_saved_decls`). -/
 theorem nested_restore_term_sim {nst : inductive.Nested} {s s' : parse.Input}
-    {rows : U32 → Option env.Decl} {e : U32} {recmap : Slice (U32 × U32)}
+    {e : U32} {recmap : Slice (U32 × U32)}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
-    (hp : RepPhysFailed s rows) (hnst : NestedWF nst s)
+    (ht : TermsOnlyPhys s) (hnst : NestedWF nst s)
     (hrm : ∀ p ∈ recmap.val, p.1.val < arenaLen s.env.names ∧ p.2.val < arenaLen s.env.names)
     (he : e.val < termLen s.t.scope)
     (hcall : inductive.Nested.restore nst s e recmap = .ok (r, s')) :
-    ArenasExtend s s' ∧ s'.env = s.env ∧ RepPhysFailed s' rows ∧
+    s' = { s with t := s'.t } ∧ ArenasExtend s s' ∧ TermsOnlyPhys s' ∧
     ∀ e', r = .Ok e' → e'.val < termLen s'.t.scope := by
   sorry
 
-/-- N3.3 `Nested.restore_binders`: restores binder domains and body of a recursor type or rule RHS. -/
+/-- N3.3 `Nested.restore_binders`: restores binder domains and body of a recursor type or rule RHS,
+leaving all non-`t` fields unchanged and preserving `TermsOnlyPhys` and `ArenasExtend`. -/
 theorem nested_restore_binders_sim {nst : inductive.Nested} {s s' : parse.Input}
-    {rows : U32 → Option env.Decl} {e : U32} {recmap : Slice (U32 × U32)}
+    {e : U32} {recmap : Slice (U32 × U32)}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
-    (hp : RepPhysFailed s rows) (hnst : NestedWF nst s)
+    (ht : TermsOnlyPhys s) (hnst : NestedWF nst s)
     (hrm : ∀ p ∈ recmap.val, p.1.val < arenaLen s.env.names ∧ p.2.val < arenaLen s.env.names)
     (he : e.val < termLen s.t.scope)
     (hcall : inductive.Nested.restore_binders nst s e recmap = .ok (r, s')) :
-    ArenasExtend s s' ∧ s'.env = s.env ∧ RepPhysFailed s' rows ∧
+    s' = { s with t := s'.t } ∧ ArenasExtend s s' ∧ TermsOnlyPhys s' ∧
     ∀ e', r = .Ok e' → e'.val < termLen s'.t.scope := by
   sorry
 
 /-- N3.4 `Nested.restore_recursor`: restores one generated recursor (`name`, `ty`, each `Rule.ctor`
-via `ctor_mapping`, each `Rule.rhs` via `restore_binders`, and `induct` head). -/
+via `ctor_mapping`, each `Rule.rhs` via `restore_binders`, and `induct` head), leaving all non-`t`
+fields unchanged and preserving `TermsOnlyPhys` and `ArenasExtend`. -/
 theorem nested_restore_recursor_sim {nst : inductive.Nested} {s s' : parse.Input}
-    {rows : U32 → Option env.Decl} {d : env.Decl} {recmap : Slice (U32 × U32)}
+    {d : env.Decl} {recmap : Slice (U32 × U32)}
     {r : core.result.Result env.Decl (error_ast.Error error.Diagnostic)}
-    (hp : RepPhysFailed s rows) (hnst : NestedWF nst s)
+    (ht : TermsOnlyPhys s) (hnst : NestedWF nst s)
     (hrm : ∀ p ∈ recmap.val, p.1.val < arenaLen s.env.names ∧ p.2.val < arenaLen s.env.names)
     (hd : DeclHandlesIn s.t d ∧ DeclNamesIn (arenaLen s.env.names) d)
     (hcall : inductive.Nested.restore_recursor nst s d recmap = .ok (r, s')) :
-    ArenasExtend s s' ∧ s'.env = s.env ∧ RepPhysFailed s' rows ∧
+    s' = { s with t := s'.t } ∧ ArenasExtend s s' ∧ TermsOnlyPhys s' ∧
     ∀ d', r = .Ok d' → DeclHandlesIn s'.t d' ∧ DeclNamesIn (arenaLen s'.env.names) d' := by
   sorry
 
-/-- N3.5 `Nested.restore_recursors`: restores the full generated recursor package (`RestoreViewsT`). -/
+/-- N3.5 `Nested.restore_recursors`: restores the full generated recursor package (`RestoreViewsT`),
+leaving all non-`t` fields unchanged and preserving `TermsOnlyPhys` and `ArenasExtend`. -/
 theorem nested_restore_recursors_sim {nst : inductive.Nested} {s s' : parse.Input}
-    {rows : U32 → Option env.Decl} {generated : alloc.vec.Vec env.Decl}
+    {generated : alloc.vec.Vec env.Decl}
     {recmap : Slice (U32 × U32)}
     {r : core.result.Result (alloc.vec.Vec env.Decl) (error_ast.Error error.Diagnostic)}
-    (hp : RepPhysFailed s rows) (hnst : NestedWF nst s)
+    (ht : TermsOnlyPhys s) (hnst : NestedWF nst s)
     (hrm : ∀ p ∈ recmap.val, p.1.val < arenaLen s.env.names ∧ p.2.val < arenaLen s.env.names)
     (hgen : ∀ d ∈ generated.val, DeclHandlesIn s.t d ∧ DeclNamesIn (arenaLen s.env.names) d)
     (hcall : inductive.Nested.restore_recursors nst s generated recmap = .ok (r, s')) :
-    ArenasExtend s s' ∧ s'.env = s.env ∧ RepPhysFailed s' rows ∧
+    s' = { s with t := s'.t } ∧ ArenasExtend s s' ∧ TermsOnlyPhys s' ∧
     ∀ rest, r = .Ok rest → rest.val.length = generated.val.length ∧
       ∀ d ∈ rest.val, DeclHandlesIn s'.t d ∧ DeclNamesIn (arenaLen s'.env.names) d := by
   sorry
 
 /-- N3.6 `generate_auxiliary` (run inside `with_saved_decls` under `SavedDeclsActive`, pure source
 via `HasTransfer`): executes S2–S6 on the expanded block, checks container levels, and restores all
-recursors while preserving `IndFailCoreDuringSave` and `StorePhysOK` on both `save_decls` paths. -/
+recursors while preserving `IndFailCoreDuringSave`, `ContextWellFormed`, and `StorePhysOK` on both
+`save_decls` paths. -/
 theorem generate_auxiliary_sim {s₀ s s₁ s₂ : parse.Input} {saved : env.SavedDecls}
     {checks checks' : nbe.Store} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {nst : inductive.Nested} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
@@ -1485,6 +1577,7 @@ theorem generate_auxiliary_sim {s₀ s s₁ s₂ : parse.Input} {saved : env.Sav
       (error_ast.Error error.Diagnostic)}
     (hact : SavedDeclsActive s saved s₁)
     (hcore : IndFailCoreDuringSave s₀ s saved k g ctr s₁ s₁)
+    (hctx : ContextWellFormed s₁)
     (hstore : StorePhysOK checks s₁.t.scope s₁.env.names)
     (hnst : NestedWF nst s₁) (hwf : BlockInputsWF s₁ inds.val ctors.val)
     (haux : ∀ n ∈ auxrecnames.val, n.val < arenaLen s₁.env.names)
@@ -1495,6 +1588,7 @@ theorem generate_auxiliary_sim {s₀ s s₁ s₂ : parse.Input} {saved : env.Sav
     (hcall : inductive.generate_auxiliary s₁ checks nst inds ctors auxrecnames recmap =
       .ok (r, s₂, checks')) :
     IndFailCoreDuringSave s₀ s saved k g ctr s₁ s₂ ∧
+    ContextWellFormed s₂ ∧
     StorePhysOK checks' s₂.t.scope s₂.env.names ∧
     ∀ rec refl res idx rest, r = .Ok (rec, refl, res, idx, rest) →
       res.val < arenaLen s₂.t.u.levels ∧
@@ -1734,12 +1828,15 @@ theorem generate_inner_during_save_phys_frame {s₀ s s₁ s₂ : parse.Input} {
       (error_ast.Error error.Diagnostic)}
     (hact : SavedDeclsActive s saved s₁)
     (hcore : IndFailCoreDuringSave s₀ s saved k g ctr s₁ s₁)
+    (hctx : ContextWellFormed s₁)
     (hstore : StorePhysOK checks s₁.t.scope s₁.env.names)
     (hwf : BlockInputsWF s₁ inds.val ctors.val)
     (hrecn : ∀ n ∈ recnames.val, n.val < arenaLen s₁.env.names)
     (hfresh : ∀ ind ∈ inds.val, FreshOfAccepted k s₁ ind.d.«name»)
     (hcall : inductive.generate_inner s₁ checks inds ctors recnames = .ok (r, s₂, checks')) :
-    IndFailCoreDuringSave s₀ s saved k g ctr s₁ s₂ ∧ StorePhysOK checks' s₂.t.scope s₂.env.names ∧
+    IndFailCoreDuringSave s₀ s saved k g ctr s₁ s₂ ∧
+    ContextWellFormed s₂ ∧
+    StorePhysOK checks' s₂.t.scope s₂.env.names ∧
     ∀ recs rec refl res idx, r = .Ok (recs, rec, refl, res, idx) →
       (∀ d ∈ recs.val, DeclNamesIn (arenaLen s₂.env.names) d ∧ DeclHandlesIn s₂.t d) ∧
       res.val < arenaLen s₂.t.u.levels ∧
@@ -1755,6 +1852,7 @@ theorem inductive_generate_during_save_phys_frame {s₀ s s₁ s₂ : parse.Inpu
       (error_ast.Error error.Diagnostic)}
     (hact : SavedDeclsActive s saved s₁)
     (hcore : IndFailCoreDuringSave s₀ s saved k g ctr s₁ s₁)
+    (hctx : ContextWellFormed s₁)
     (hstore : StorePhysOK checks s₁.t.scope s₁.env.names)
     (hwf : BlockInputsWF s₁ inds.val ctors.val)
     (hrecn : ∀ n ∈ recnames.val, n.val < arenaLen s₁.env.names)
@@ -1762,7 +1860,9 @@ theorem inductive_generate_during_save_phys_frame {s₀ s s₁ s₂ : parse.Inpu
       (∀ c ∈ ctors.val, FreshOfAccepted k s₁ c.d.«name») ∧
       (∀ n ∈ recnames.val, FreshOfAccepted k s₁ n))
     (hcall : inductive.generate s₁ checks inds ctors recnames = .ok (r, s₂, checks')) :
-    IndFailCoreDuringSave s₀ s saved k g ctr s₁ s₂ ∧ StorePhysOK checks' s₂.t.scope s₂.env.names ∧
+    IndFailCoreDuringSave s₀ s saved k g ctr s₁ s₂ ∧
+    ContextWellFormed s₂ ∧
+    StorePhysOK checks' s₂.t.scope s₂.env.names ∧
     (∀ recs rec refl res idx, r = .Ok (recs, rec, refl, res, idx) →
       (∀ d ∈ recs.val, DeclNamesIn (arenaLen s₂.env.names) d ∧ DeclHandlesIn s₂.t d) ∧
       res.val < arenaLen s₂.t.u.levels ∧
