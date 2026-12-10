@@ -44,7 +44,8 @@ theorem inductive_generate_inner_of_front
     (cached3 : CachedContextOK input3)
     (hnames3 : NameMapTotal input3.env) (hroute3 : SpellingRouteTotal input3)
     (base3 : HolderOK input3.t input3.env input3.base_verdicts.1 input3.base_verdicts.2)
-    (hnt3 : NameTablesOK input3.env) (hrecR : ∀ rn ∈ recnames.val, RecGood input3.env rn)
+    (hnt3 : NameTablesOK input3.env) (hc3 : input3.env.compact_name_intern = none)
+    (hrecR : ∀ rn ∈ recnames.val, RecGood input3.env rn)
     (hlw3 : LevelArenaWF input3.t.u.levels)
     (hxN3 : TermArenasExtend input.t.scope input3.t.scope)
     (hxL3 : ArenaExtends input.t.u.levels input3.t.u.levels)
@@ -241,7 +242,7 @@ theorem inductive_generate_inner_of_front
       (∀ (j : Nat) (hj : j < decls.val.length), recnames.val[j]? = some (decls.val[j]'hj).name) ∧
       VerdictsFrom checksOut checks2 inp2.base_verdicts ∧
       IndexExtends inp2.env.name_keys out4.env.name_keys ∧
-      out4 = { before3 with t := out4.t, env := out4.env } ∧
+      out4 = { before3 with t := out4.t, env := out4.env, context := out4.context, generations := out4.generations } ∧
       (∃ (selfRec : inductive.Recursors) (Pv Mv Miv : List (U32 × RawTerm))
           (Rs : List (inductive.Ctor × List RawTerm × List (U32 × RawTerm) × List RecDec))
           (Is : List (List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm))),
@@ -272,7 +273,8 @@ theorem inductive_generate_inner_of_front
       TermArenasExtend inp2.t.scope ck1.en.t.scope ∧
       TeleScoped (fun _ => False) pqs ∧ ValueFree ck1.en.locals pqs ∧
       SpellingAgrees { inp2 with t } p1.ctx ∧ SpellingAgrees before2 p2.ctx ∧
-      SpellingAgrees before3 p3.ctx ∧ SpellingAgrees { before3 with t := t7, env := e7 } p4.ctx := by
+      SpellingAgrees before3 p3.ctx ∧ SpellingAgrees { before3 with t := t7, env := e7 } p4.ctx ∧
+      ContextProgress out4 before3 := by
   sorry
 
 end Layered.Check
