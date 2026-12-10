@@ -430,13 +430,6 @@ def num_traits.cast.ToPrimitive.to_u32.default
       else
         ok none
 
-/-- [leap_kernel::parse::checkers::{leap_kernel::parse::checkers::Handle<T>}::wait]:
-    Source: 'src/parse/checkers.rs', lines 14:4-16:5 -/
-axiom parse.checkers.Handle.wait
-  {T : Type _} :
-  parse.checkers.Handle T → Result (core.result.Result T
-    std.sync.mpsc.RecvError)
-
 /-- [alloc::fmt::format]:
     Source: '/rustc/library/alloc/src/fmt.rs', lines 651:0-651:52
     Name pattern: [alloc::fmt::format]
@@ -540,74 +533,6 @@ axiom alloc.vec.drain.Drain.Insts.CoreIterTraitsIteratorIterator.min
 @[rust_fun "alloc::string::{alloc::string::ToString<@T>}::to_string"]
 axiom alloc.string.ToString.Blanket.to_string
   {T : Type _} (corefmtDisplayInst : core.fmt.Display T) : T → Result String
-
-/-- [leap_kernel::parse::checkers::{leap_kernel::parse::checkers::Checkers}::run]:
-    Source: 'src/parse/checkers.rs', lines 113:4-117:5 -/
-axiom parse.checkers.Checkers.run
-  :
-  parse.checkers.Checkers → parse.Work → Result (core.result.Result
-    (parse.checkers.Handle ((core.result.Result Unit (Std.Usize ×
-    (error_ast.Error error.Diagnostic))) × nbe.Store × Bool × Bool ×
-    (alloc.vec.Vec (Std.Usize × Std.Usize)))) core.io.error.Error)
-
-/-- [leap_kernel::parse::checkers::{leap_kernel::parse::checkers::Checkers}::start]:
-    Source: 'src/parse/checkers.rs', lines 132:4-154:5 -/
-axiom parse.checkers.Checkers.start
-  :
-  parse.checkers.Checkers → parse.checkers.Task → Result (core.result.Result
-    Unit core.io.error.Error)
-
-/-- [leap_kernel::parse::checkers::{leap_kernel::parse::checkers::Checkers}::pool]:
-    Source: 'src/parse/checkers.rs', lines 97:4-102:5 -/
-axiom parse.checkers.Checkers.pool
-  : parse.checkers.Checkers → Result parse.checkers.Pool
-
-/-- [leap_kernel::parse::checkers::deliver]:
-    Source: 'src/parse/checkers.rs', lines 35:0-41:1 -/
-axiom parse.checkers.deliver
-  :
-  parse.checkers.Task → parse.checkers.Checkers → parse.checkers.Thread →
-    Result Bool
-
-/-- [leap_kernel::parse::checkers::send]:
-    Source: 'src/parse/checkers.rs', lines 46:0-54:1 -/
-axiom parse.checkers.send
-  {T : Type _} :
-  (T × Bool) → std.sync.mpsc.Sender T → parse.checkers.Pool →
-    parse.checkers.Thread → Result Bool
-
-/-- [leap_kernel::parse::checkers::serve]:
-    Source: 'src/parse/checkers.rs', lines 159:0-170:1 -/
-axiom parse.checkers.serve
-  :
-  std.sync.mpsc.Receiver parse.checkers.Task → parse.checkers.Checkers →
-    parse.checkers.Thread → Result Unit
-
-/-- [leap_kernel::parse::checkers::spawn]:
-    Source: 'src/parse/checkers.rs', lines 173:0-181:1 -/
-axiom parse.checkers.spawn
-  {T0 : Type _} (coreopsfunctionFnOnceT0TupleCheckersTupleInst :
-  core.ops.function.FnOnce T0 parse.checkers.Checkers Unit) :
-  parse.checkers.Checkers → T0 → Result (core.result.Result Unit
-    core.io.error.Error)
-
-/-- [leap_kernel::parse::checkers::pool]:
-    Source: 'src/parse/checkers.rs', lines 82:0-84:1
-    Visibility: public -/
-axiom parse.checkers.pool : String → Result parse.checkers.Checkers
-
-/-- [leap_kernel::parse::checkers::CHECKERS]
-    Source: 'src/parse/checkers.rs', lines 69:0-69:36 -/
-axiom parse.checkers.CHECKERS : Result parse.checkers.Pool
-
-/-- [leap_kernel::parse::checkers::{leap_kernel::parse::checkers::Pool}::new]:
-    Source: 'src/parse/checkers.rs', lines 87:4-89:5 -/
-axiom parse.checkers.Pool.new : Result parse.checkers.Pool
-
-/-- [leap_kernel::parse::checkers::{leap_kernel::parse::checkers::Pool}::idle]:
-    Source: 'src/parse/checkers.rs', lines 91:4-93:5 -/
-axiom parse.checkers.Pool.impl.idle
-  : parse.checkers.Pool → parse.checkers.Thread → Result Unit
 
 /-- [std::sync::mpsc::{impl core::clone::Clone for std::sync::mpsc::Sender<T>}::clone]:
     Source: '/rustc/library/std/src/sync/mpsc.rs', lines 652:4-652:32
@@ -889,20 +814,6 @@ axiom mimalloc.MiMalloc.Insts.CoreAllocGlobalGlobalAlloc.realloc
   mimalloc.MiMalloc → MutRawPtr Std.U8 → core.alloc.layout.Layout → Std.Usize →
     Result (MutRawPtr Std.U8)
 
-/-- [leap_kernel::parse::transaction::next_checkpoint]:
-    Source: 'src/parse/transaction.rs', lines 11:0-14:1 -/
-axiom parse.transaction.next_checkpoint
-  :
-  core.sync.atomic.Atomic Std.U64 (core.sync.atomic.private.Align8 Std.U64) →
-    Result (Option Std.U64)
-
-/-- [leap_kernel::parse::transaction::CHECKPOINTS]
-    Source: 'src/parse/transaction.rs', lines 8:0-8:88 -/
-axiom parse.transaction.CHECKPOINTS
-  :
-  Result (core.sync.atomic.Atomic Std.U64 (core.sync.atomic.private.Align8
-    Std.U64))
-
 /-- [leap_kernel::limits::NEVER]
     Source: 'src/limits.rs', lines 11:0-11:50 -/
 axiom limits.NEVER
@@ -936,42 +847,13 @@ axiom main : Result Unit
 axiom alloc.sync.Arc.strong_count
   {T : Type _} (A : Type _) : alloc.sync.Arc T → Result Std.Usize
 
-/-- One recorded observation of the backing's bytes and eight-byte start alignment. -/
-axiom flat.observe : flat.Mapped → Result ((Slice Std.U8) × Bool)
-
-def flat.Mapped.Insts.CoreCloneClone.clone (backing : flat.Mapped) : Result flat.Mapped :=
-  ok backing
-
-/-- Stable backing supplies the bytes of the same recorded slice through every clone. -/
-noncomputable def flat.mapped_bytes (backing : flat.Mapped) : Result (Slice Std.U8) := do
-  let (bytes, _) ← flat.observe backing
-  ok bytes
-
 /-- The ABI emitted by the stamped kernel's build script. -/
-def flat.fingerprint : Result Std.U64 := ok 0x4da252d04c1d192b#u64
+def flat.fingerprint : Result Std.U64 := ok 0x5f3cafb697a12543#u64
 
 axiom flat.invalidDataError : Str → core.io.error.Error
 
 noncomputable def flat.bad (message : Str) : Result core.io.error.Error :=
   ok (flat.invalidDataError message)
-
-axiom flat.unexpectedEofError : core.io.error.Error
-
-noncomputable def flat.Rejection.into_io : Kernel.flat.Rejection → Result core.io.error.Error
-  | .Eof => ok flat.unexpectedEofError
-  | .Format => flat.bad (toStr "unsupported kernel base format")
-  | .HashOrAbi => flat.bad (toStr "kernel base hash or ABI mismatch")
-  | .Identity => flat.bad (toStr "kernel base export identity mismatch")
-  | .DeclarationCount => flat.bad (toStr "declaration count too large")
-  | .Size => flat.bad (toStr "kernel base size mismatch")
-  | .SectionSize => flat.bad (toStr "section size overflow")
-  | .Directory => flat.bad (toStr "invalid section directory")
-  | .SectionOffset => flat.bad (toStr "section offset overflow")
-  | .SectionBounds => flat.bad (toStr "section exceeds file bounds")
-  | .SectionCount => flat.bad (toStr "section count too large")
-  | .Counts => flat.bad (toStr "inconsistent kernel base counts")
-  | .HintIndex => flat.bad (toStr "inconsistent kernel base hint index")
-  | .TableCapacity => flat.bad (toStr "invalid base table capacity")
 
 noncomputable def bytemuck.cast_slice {A B : Type _} (_ : bytemuck.no_uninit.NoUninit A)
     (_ : bytemuck.anybitpattern.AnyBitPattern B) (s : Slice A) : Result (Slice B) :=
@@ -1109,17 +991,6 @@ axiom core.slice.Slice.sort_unstable_by
   {T : Type _} {F : Type _} (opsfunctionFnMutFPairShared0TSharedTOrderingInst :
   core.ops.function.FnMut F (T × T) Ordering) :
   Slice T → F → Result (Slice T)
-
-/-- Moving the Arc into the backing wrapper preserves its identity without reading it. -/
-axiom flat.packBacking (backing : alloc.sync.Arc (Dyn (fun t => core.convert.AsRef t (Slice Std.U8)))) :
-    flat.Mapped
-
-/-- [leap_kernel::flat::{leap_kernel::flat::Mapped}::new]:
-    Source: 'src/flat.rs', lines 46:4-48:5 -/
-noncomputable def flat.Mapped.new
-    (backing : alloc.sync.Arc (Dyn (fun _dyn => core.convert.AsRef _dyn (Slice Std.U8)))) :
-    Result flat.Mapped :=
-  ok (flat.packBacking backing)
 
 /-- [leap_kernel::ingest::blocks]:
     Source: 'src/ingest.rs', lines 393:0-418:1 -/
@@ -1584,3 +1455,98 @@ theorem alloc.string.String.capacity.eq_source : @alloc.string.String.capacity =
   funext s
   exact (@alloc.string.String.capacity.sealed s).2
 
+/-- `mem::drop` as a `FnOnce`: the value goes and nothing is returned. -/
+def core.mem.drop.Insts.CoreOpsFunctionFnOnceTupleTTuple.call_once {T : Type _} (_ : Unit) (_ : T) : Result Unit :=
+  ok ()
+
+/-- `Result::unwrap_err`: an `Err`'s error; an `Ok` panics. -/
+def core.result.Result.unwrap_err {T : Type _} {E : Type _} (_ : core.fmt.Debug T) :
+    core.result.Result T E → Result E
+  | .Ok _ => fail panic
+  | .Err e => ok e
+
+/-- `PoisonError::into_inner`: the value the error carries. -/
+def std.sync.poison.PoisonError.into_inner {T : Type} (e : std.sync.poison.PoisonError T) : Result T :=
+  ok e.inner
+
+/-- `PoisonError::into_inner` as a `FnOnce`. -/
+def std.sync.poison.PoisonError.into_inner.Insts.CoreOpsFunctionFnOnceTuplePoisonErrorT.call_once {T : Type}
+    (_ : Unit) (e : std.sync.poison.PoisonError T) : Result T :=
+  ok e.inner
+
+/-- `Mutex::into_inner`: the host's site that consumes a mutex for its value. -/
+axiom std.sync.poison.mutex.Mutex.into_inner {T : Type} :
+  std.sync.poison.mutex.Mutex T → Result (core.result.Result T (std.sync.poison.PoisonError T))
+
+/-- `mpsc::channel`: the host's site that creates a channel and its two ends. -/
+axiom std.sync.mpsc.channel (T : Type _) : Result ((std.sync.mpsc.Sender T) × (std.sync.mpsc.Receiver T))
+
+/-- `Sender::send`: the host's site that queues a value on a channel. -/
+axiom std.sync.mpsc.Sender.send {T : Type _} :
+  std.sync.mpsc.Sender T → T → Result (core.result.Result Unit (std.sync.mpsc.SendError T))
+
+/-- `Receiver::recv`: the host's site that takes a channel's oldest value. -/
+axiom std.sync.mpsc.Receiver.recv {T : Type _} :
+  std.sync.mpsc.Receiver T → Result (core.result.Result T std.sync.mpsc.RecvError)
+
+/-- `thread::Builder::new`: no name and the default stack size. -/
+def std.thread.builder.Builder.new : Result std.thread.builder.Builder := ok ⟨none, none⟩
+
+/-- `Builder::name`. -/
+def std.thread.builder.Builder.name (b : std.thread.builder.Builder) (n : String) :
+    Result std.thread.builder.Builder :=
+  ok { b with name := some n }
+
+/-- `Builder::stack_size`. -/
+def std.thread.builder.Builder.stack_size (b : std.thread.builder.Builder) (n : Std.Usize) :
+    Result std.thread.builder.Builder :=
+  ok { b with stackSize := some n }
+
+/-- `Builder::spawn`: the host's site that starts a thread running the closure. -/
+axiom std.thread.builder.Builder.spawn {F : Type _} {T : Type _}
+  (coreopsfunctionFnOnceFTupleTInst : core.ops.function.FnOnce F Unit T) :
+  std.thread.builder.Builder → F →
+    Result (core.result.Result (std.thread.join_handle.JoinHandle T) core.io.error.Error)
+
+/-- `AtomicU64::new`, which only the checkpoint counter's static (`CHECKPOINTS`) calls: that static's host cell, which
+starts at the value. -/
+def core.sync.atomic.AtomicU64Align8U64.new (v : Std.U64) :
+    Result (core.sync.atomic.Atomic Std.U64 (core.sync.atomic.private.Align8 Std.U64)) :=
+  ok ⟨0, v⟩
+
+/-- `AtomicU64::fetch_update`: the host's atomic read-modify-write site. -/
+axiom core.sync.atomic.AtomicU64Align8U64.fetch_update {F : Type _}
+  (opsfunctionFnMutFTupleU64OptionU64Inst : core.ops.function.FnMut F Std.U64 (Option Std.U64)) :
+  core.sync.atomic.Atomic Std.U64 (core.sync.atomic.private.Align8 Std.U64) →
+    core.sync.atomic.Ordering → core.sync.atomic.Ordering → F → Result (core.result.Result Std.U64 Std.U64)
+
+/-- The error `read_exact` returns when its input ends first. -/
+axiom alloc.io.read.readExactEof : core.io.error.Error
+
+/-- `Read::read_exact` on a byte slice (`impl Read for &[u8]`): the slice's first `buf.len()` bytes are copied into
+`buf` and the slice moves past them; a slice shorter than `buf` is consumed whole, `buf` is left, and the call fails. -/
+def Shared0SliceU8.Insts.AllocIoReadRead.read_exact (s buf : Slice Std.U8) :
+    Result ((core.result.Result Unit core.io.error.Error) × (Slice Std.U8) × (Slice Std.U8)) :=
+  if buf.val.length ≤ s.val.length then
+    ok (.Ok (), ⟨s.val.drop buf.val.length, Nat.le_trans (by simp) s.property⟩,
+      ⟨s.val.take buf.val.length, Nat.le_trans (by simp) s.property⟩)
+  else ok (.Err alloc.io.read.readExactEof, ⟨[], by simp⟩, buf)
+
+/-- The generic `Read::read_exact`, which no reader the kernel uses takes: the byte slice's own `read_exact` overrides
+it. -/
+axiom alloc.io.read.Read.read_exact.default {Self : Type _} (ReadInst : alloc.io.read.Read Self) :
+  Self → Slice Std.U8 → Result ((core.result.Result Unit core.io.error.Error) × Self × (Slice Std.U8))
+
+/-- `Mapped::new`: a handle on the caller's backing, with nothing assumed. -/
+axiom flat.mapped.Mapped.new :
+  alloc.sync.Arc (Dyn (fun _dyn => core.convert.AsRef _dyn (Slice Std.U8))) → Result flat.mapped.Mapped
+
+/-- `Mapped`'s `Clone`: the same handle (the std `Arc` clone). -/
+def flat.mapped.Mapped.Insts.CoreCloneClone.clone (m : flat.mapped.Mapped) : Result flat.mapped.Mapped := ok m
+
+/-- `Mapped::read`: the backing's bytes, which the end statement's premise on the caller's backing (`BackingBytes`)
+fixes. -/
+axiom flat.mapped.Mapped.read : flat.mapped.Mapped → Result (Slice Std.U8)
+
+/-- `mapped::aligned`: any answer; an unaligned image is only refused. -/
+axiom flat.mapped.aligned : Slice Std.U8 → Result Bool

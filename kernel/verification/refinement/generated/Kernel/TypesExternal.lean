@@ -94,9 +94,14 @@ axiom core.sync.atomic.private.Align8 (T : Type _) : Type
 /-- [core::sync::atomic::Atomic]
     Source: '/rustc/library/core/src/sync/atomic.rs', lines 384:0-384:37
     Name pattern: [core::sync::atomic::Atomic]
-    Visibility: public -/
+    Visibility: public
+    An atomic is named by its host cell and remembers the value it was created with. -/
 @[rust_type "core::sync::atomic::Atomic"]
-axiom core.sync.atomic.Atomic (T : Type _) (Clause0_Storage : Type _) : Type
+structure core.sync.atomic.Atomic (T : Type) (Clause0_Storage : Type) : Type where
+  /-- The host cell the atomic is. -/
+  cell : Nat
+  /-- The value it was created with, which its cell holds until the first write. -/
+  init : T
 
 /-- [std::sync::mpsc::Sender]
     Source: '/rustc/library/std/src/sync/mpsc.rs', lines 340:0-340:20
@@ -130,8 +135,19 @@ axiom std.sync.mpsc.SyncSender (T : Type _) : Type
 @[rust_type "std::thread::local::LocalKey"]
 axiom std.thread.local.LocalKey (T : Type _) : Type
 
-/-- Identity of a shared image backing, retained with every loaded section. -/
-axiom flat.Mapped : Type
+/-- The handle of a caller's image backing (`flat::mapped::Mapped`, opaque). -/
+axiom flat.mapped.Mapped : Type
+
+/-- [std::thread::builder::Builder]: a thread's name and stack size, if set. -/
+@[rust_type "std::thread::builder::Builder"]
+structure std.thread.builder.Builder where
+  name : Option String
+  stackSize : Option Std.Usize
+
+/-- [std::thread::join_handle::JoinHandle]: the started thread, named by its host lane. -/
+@[rust_type "std::thread::join_handle::JoinHandle"]
+structure std.thread.join_handle.JoinHandle (T : Type _) where
+  lane : Nat
 
 /-- A Unix path is its bytes. -/
 @[rust_type "std::path::Path"]
