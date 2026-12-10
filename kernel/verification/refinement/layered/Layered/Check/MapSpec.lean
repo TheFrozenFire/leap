@@ -210,13 +210,15 @@ theorem map_entry_with_key (C : core.clone.Clone K) (CV : core.clone.Clone V)
     (hwk : storage.VacantEntry.with_key H E S C ve = Result.ok ((kk, ve1), wkb)) : kk = k := by
   sorry
 
-/-- `Map::insert_if_absent` (`storage.rs`): when it inserts, a lookup returns the inserted value at the key
-and the earlier lookup elsewhere; when it does not, the map is unchanged and already holds the key. -/
+/-- `Map::insert_if_absent` (`storage.rs`): when it inserts, the key was absent and a lookup returns the
+inserted value at the key and the earlier lookup elsewhere; when it does not, the map is unchanged and
+already holds the key. -/
 theorem map_get_insert_if_absent [DecidableEq K] (C : core.clone.Clone K) (hE : LawfulEq E)
     (hB : ∀ x, B.borrow x = Result.ok (f x)) (hE1 : LawfulEq E1) {m m' : storage.Map K V} {k : K} {v : V}
     {b : Bool} (h : storage.Map.insert_if_absent H E S C P m k v = Result.ok (b, m')) :
-    (b = true → ∀ q : Q, storage.Map.get H E S H1 E1 S1 B P m' q =
-      if q = f k then Result.ok (some v) else storage.Map.get H E S H1 E1 S1 B P m q) ∧
+    (b = true → storage.Map.get H E S H E S (core.borrow.Borrow.Blanket K) P m k = Result.ok none ∧
+      ∀ q : Q, storage.Map.get H E S H1 E1 S1 B P m' q =
+        if q = f k then Result.ok (some v) else storage.Map.get H E S H1 E1 S1 B P m q) ∧
     (b = false → m' = m ∧
       ∃ w, storage.Map.get H E S H E S (core.borrow.Borrow.Blanket K) P m k = Result.ok (some w)) := by
   sorry
