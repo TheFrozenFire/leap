@@ -922,7 +922,7 @@ theorem check_ctors_loop_ok (inds : Slice inductive.Ind)
       obtain ⟨sh1, hsh1, h⟩ := bind_eq_ok h
       obtain ⟨hs1, rty, hrty⟩ := hall c1 (by rw [hcons]; exact List.mem_cons_self)
       obtain ⟨n, hc⟩ := rtd_cell hrty
-      obtain ⟨G1, hq1, hgI1, hcert⟩ := check_ctor_ok hF hcc hs1 hinv ho
+      obtain ⟨G1, hq1, hgI1, hcert⟩ := check_ctor_ok hcc hs1 hinv ho
         (termCell_some_lt ho.store.terms.store.packed hc) hrl hps hvfp hgI
       obtain ⟨G', shs, hq, hgIF, hshv, hfor⟩ := ih _ _ _ _ _ h _ _ _ rfl G1 Δ
         (fun x hx => by
