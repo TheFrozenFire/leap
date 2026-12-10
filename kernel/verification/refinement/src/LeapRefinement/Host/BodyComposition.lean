@@ -10,7 +10,7 @@ open Aeneas Aeneas.Std Result Leap.Refinement.Fixpoint
 
 namespace Leap.Host.Occurrence
 
-variable {σ : Signature} {call : (k : σ.Site) → σ.Arg k → Result (σ.Reply k)}
+variable {σ : Signature} {source : (k : σ.Site) → σ.Arg k → Result (σ.Reply k)}
 
 abbrev Body.lift {α : Type} (value : Result α) : Body σ α where
   Frame := Unit
@@ -283,7 +283,7 @@ def Body.MatchesCore {α : Type} (b : Body σ α) (core : Core σ α) : Prop :=
   ∀ q value rest, b.eval b.entry q = ok (value, rest) ↔ core q = ok (value, rest)
 
 theorem Body.MatchesCore.lift {α : Type} (value : Result α) :
-    (Body.lift value).MatchesCore (liftCore value) := by
+    (Body.lift (σ := σ) value).MatchesCore (liftCore value) := by
   intro q out rest
   rw [Body.lift_eval]
 
@@ -427,44 +427,44 @@ theorem RecoversOn.of_matches {P : ReplyAt σ → Prop} {α : Type} {original : 
 
 /-- A typed program that retains its suspended frames, whose execution recovers the compiled source expression.
 Its consuming equation is the program's own execution. -/
-structure BodyImplementation (call : (k : σ.Site) → σ.Arg k → Result (σ.Reply k)) {α : Type}
+structure BodyImplementation (source : (k : σ.Site) → σ.Arg k → Result (σ.Reply k)) {α : Type}
     (original : Result α) where
   body : Body σ α
-  recovers : Recovers (σ := σ) call original (body.eval body.entry)
+  recovers : Recovers (σ := σ) source original (body.eval body.entry)
 
 /-- The consuming equation of a body: its execution. -/
-noncomputable def BodyImplementation.implementation {α : Type} {original : Result α} (b : BodyImplementation call original) :
-    Implementation (σ := σ) call original :=
+noncomputable def BodyImplementation.implementation {α : Type} {original : Result α} (b : BodyImplementation source original) :
+    Implementation (σ := σ) source original :=
   ⟨b.body.eval b.body.entry, b.recovers⟩
 
-theorem BodyImplementation.agrees {α : Type} {original : Result α} (b : BodyImplementation call original) :
+theorem BodyImplementation.agrees {α : Type} {original : Result α} (b : BodyImplementation source original) :
     b.body.MatchesCore b.implementation.core :=
   fun _ _ _ => Iff.rfl
 
-noncomputable def BodyImplementation.lift {α : Type} (original : Result α) : BodyImplementation call original :=
+noncomputable def BodyImplementation.lift {α : Type} (original : Result α) : BodyImplementation source original :=
   ⟨Body.lift original, RecoversOn.of_matches (.lift original) (Recovers.liftCore original)⟩
 
 noncomputable def BodyImplementation.read (site : σ.Site) (arg : σ.Arg site) :
-    BodyImplementation call (call site arg) :=
+    BodyImplementation source (source site arg) :=
   ⟨Body.read site arg, RecoversOn.of_matches (.read site arg)
-    (Implementation.read (σ := σ) (call := call) site arg).recovers⟩
+    (Implementation.read (σ := σ) (call := source) site arg).recovers⟩
 
 noncomputable def BodyImplementation.bind {α β : Type} {first : Result α} {next : α → Result β}
-    (f : BodyImplementation call first) (g : ∀ a, BodyImplementation call (next a)) :
-    BodyImplementation call (first >>= next) :=
+    (f : BodyImplementation source first) (g : ∀ a, BodyImplementation source (next a)) :
+    BodyImplementation source (first >>= next) :=
   ⟨f.body.bind (fun a => (g a).body),
     RecoversOn.of_matches (f.agrees.bind (fun a => (g a).agrees))
       (Recovers.bind f.recovers (fun a => (g a).recovers))⟩
 
 noncomputable def BodyImplementation.of_eq {α : Type} {o₁ o₂ : Result α} (h : o₁ = o₂)
-    (b : BodyImplementation call o₂) : BodyImplementation call o₁ :=
+    (b : BodyImplementation source o₂) : BodyImplementation source o₁ :=
   ⟨b.body, h ▸ b.recovers⟩
 
 /-- Compile repeated rounds when the extracted loop and the rounds have the same returns. -/
 noncomputable def BodyImplementation.iterate {S R : Type} {step : S → Result (Sum R S)}
-    (round : ∀ s, BodyImplementation call (step s)) (start : S) {original : Result R}
+    (round : ∀ s, BodyImplementation source (step s)) (start : S) {original : Result R}
     (returns : ∀ out, original = ok out ↔ repeatSource step start = ok out) :
-    BodyImplementation call original := by
+    BodyImplementation source original := by
   let body := Body.iterate (fun s => (round s).body) start
   have hrec := repeat_recovers (fun s => (round s).recovers) start
   have agrees := Body.MatchesCore.iterate (fun s => (round s).agrees) start
@@ -484,7 +484,7 @@ theorem Body.dite_recovers {P : ReplyAt σ → Prop} {c : Prop} (inst : Decidabl
 
 /-- A conditional whose branches implement the same source: its body is the conditional of their bodies. -/
 noncomputable def BodyImplementation.dite {α : Type} {original : Result α} (c : Prop) (inst : Decidable c)
-    (t : c → BodyImplementation call original) (e : ¬c → BodyImplementation call original) : BodyImplementation call original :=
+    (t : c → BodyImplementation source original) (e : ¬c → BodyImplementation source original) : BodyImplementation source original :=
   ⟨@_root_.dite _ c inst (fun h => (t h).body) (fun h => (e h).body),
     Body.dite_recovers inst (fun h => (t h).recovers) (fun h => (e h).recovers)⟩
 
@@ -621,7 +621,7 @@ noncomputable def MBody.evalWith {I : Type} {In Out : I → Type} {α : Type}
 
 /-- Local recovery of `m : MBody σ I In Out α` for `original : Result α` under per-reply predicate
 `P`, parametric in any oracle `callCore` that recovers `target` under `P`.
-Specializes to `Recovers` at `P := fun r => call r.site r.arg = ok r.val`, and
+Specializes to `Recovers` at `P := fun r => source r.site r.arg = ok r.val`, and
 to contract-indexed body transfer at `P := SiteContractOK`. -/
 def MBodyRecovers {I : Type} {In Out : I → Type}
     (P : ReplyAt σ → Prop)
@@ -1211,41 +1211,41 @@ theorem Body.mutual_recovers {I : Type} {In Out : I → Type}
   exact main n i₀ x₀ q out rest steps
 
 /-- A local `MBody` paired with its `sourceCall`-recovery proof against `target`. -/
-structure MBodyImpl {I : Type} {In Out : I → Type} (call : (k : σ.Site) → σ.Arg k → Result (σ.Reply k))
+structure MBodyImpl {I : Type} {In Out : I → Type} (source : (k : σ.Site) → σ.Arg k → Result (σ.Reply k))
     (target : ∀ i, In i → Result (Out i)) {α : Type} (original : Result α) where
   body : MBody σ I In Out α
-  recovers : MBodyRecovers (fun r => call r.site r.arg = ok r.val) target original body
+  recovers : MBodyRecovers (fun r => source r.site r.arg = ok r.val) target original body
 
 def MBodyImpl.of_eq {I : Type} {In Out : I → Type}
     {target : ∀ i, In i → Result (Out i)} {α : Type} {o₁ o₂ : Result α}
-    (h : o₁ = o₂) (m : MBodyImpl call target o₂) : MBodyImpl call target o₁ :=
+    (h : o₁ = o₂) (m : MBodyImpl source target o₂) : MBodyImpl source target o₁ :=
   ⟨m.body, m.recovers.of_eq h⟩
 
 def MBodyImpl.ofBody {I : Type} {In Out : I → Type}
     {target : ∀ i, In i → Result (Out i)} {α : Type} {original : Result α}
-    (b : BodyImplementation call original) : MBodyImpl call target original :=
+    (b : BodyImplementation source original) : MBodyImpl source target original :=
   ⟨MBody.ofBody b.body, MBodyRecovers.ofBody b.agrees b.recovers⟩
 
 def MBodyImpl.lift {I : Type} {In Out : I → Type}
     {target : ∀ i, In i → Result (Out i)} {α : Type} (original : Result α) :
-    MBodyImpl call target original :=
+    MBodyImpl source target original :=
   ⟨MBody.lift original, MBodyRecovers.lift original⟩
 
 noncomputable def MBodyImpl.read {I : Type} {In Out : I → Type}
     {target : ∀ i, In i → Result (Out i)}
     (site : σ.Site) (arg : σ.Arg site) :
-    MBodyImpl call target (call site arg) :=
+    MBodyImpl source target (source site arg) :=
   ⟨MBody.read site arg, MBodyRecovers.read site arg (fun _ _ h => h)⟩
 
 def MBodyImpl.call {I : Type} {In Out : I → Type}
     {target : ∀ i, In i → Result (Out i)} (j : I) (arg : In j) :
-    MBodyImpl call target (target j arg) :=
+    MBodyImpl source target (target j arg) :=
   ⟨MBody.call j arg, MBodyRecovers.call j arg⟩
 
 def MBodyImpl.bind {I : Type} {In Out : I → Type}
     {target : ∀ i, In i → Result (Out i)} {α β : Type} {first : Result α} {next : α → Result β}
-    (f : MBodyImpl call target first) (g : ∀ a, MBodyImpl call target (next a)) :
-    MBodyImpl call target (first >>= next) :=
+    (f : MBodyImpl source target first) (g : ∀ a, MBodyImpl source target (next a)) :
+    MBodyImpl source target (first >>= next) :=
   ⟨f.body.bind (fun a => (g a).body), MBodyRecovers.bind f.recovers (fun a => (g a).recovers)⟩
 
 theorem MBody.dite_recovers {I : Type} {In Out : I → Type} {P : ReplyAt σ → Prop}
@@ -1259,26 +1259,26 @@ theorem MBody.dite_recovers {I : Type} {In Out : I → Type} {P : ReplyAt σ →
 
 /-- A conditional of local members implementing the same source. -/
 noncomputable def MBodyImpl.dite {I : Type} {In Out : I → Type} {target : ∀ i, In i → Result (Out i)} {α : Type}
-    {original : Result α} (c : Prop) (inst : Decidable c) (t : c → MBodyImpl call target original)
-    (e : ¬c → MBodyImpl call target original) : MBodyImpl call target original :=
+    {original : Result α} (c : Prop) (inst : Decidable c) (t : c → MBodyImpl source target original)
+    (e : ¬c → MBodyImpl source target original) : MBodyImpl source target original :=
   ⟨@_root_.dite _ c inst (fun h => (t h).body) (fun h => (e h).body),
     MBody.dite_recovers inst (fun h => (t h).recovers) (fun h => (e h).recovers)⟩
 
 /-- Compile a recursive or mutually recursive group of local `MBodyImpl`s into a
-`BodyImplementation call (target i₀ x₀)`. Needs only each member's unfolding equation (via
+`BodyImplementation source (target i₀ x₀)`. Needs only each member's unfolding equation (via
 `MBodyImpl.of_eq` inside each member). -/
 noncomputable def BodyImplementation.mutual {I : Type} {In Out : I → Type}
     {target : ∀ i, In i → Result (Out i)}
-    (members : ∀ i (x : In i), MBodyImpl call target (target i x))
-    (i₀ : I) (x₀ : In i₀) : BodyImplementation call (target i₀ x₀) :=
+    (members : ∀ i (x : In i), MBodyImpl source target (target i x))
+    (i₀ : I) (x₀ : In i₀) : BodyImplementation source (target i₀ x₀) :=
   let bodies := fun i x => (members i x).body
   ⟨Body.mutual bodies i₀ x₀, Body.mutual_recovers bodies (fun i x => (members i x).recovers) i₀ x₀⟩
 
 /-- Convenience specialization of `BodyImplementation.mutual` for a single recursive function
 (`I := Unit`, covering both tail loops and non-tail single recursion). -/
 noncomputable def BodyImplementation.fix {A B : Type} {f : A → Result B}
-    (member : ∀ x : A, MBodyImpl (I := Unit) (In := fun _ => A) (Out := fun _ => B) call (fun _ => f) (f x))
-    (x₀ : A) : BodyImplementation call (f x₀) :=
+    (member : ∀ x : A, MBodyImpl (I := Unit) (In := fun _ => A) (Out := fun _ => B) source (fun _ => f) (f x))
+    (x₀ : A) : BodyImplementation source (f x₀) :=
   BodyImplementation.mutual (fun _ x => member x) () x₀
 
 /-- A cast along an equation whose motive ignores the index is the cast value. A match on literals compiles to such
