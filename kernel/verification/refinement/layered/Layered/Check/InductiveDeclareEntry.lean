@@ -312,7 +312,8 @@ theorem inductive_declare_entry_sound
             (∀ (j : Nat) (hj : j < decls.val.length), recnames.val[j]? = some (decls.val[j]'hj).name) ∧
             VerdictsFrom checks1 store input3.base_verdicts ∧
             IndexExtends input3.env.name_keys out4.env.name_keys ∧
-            out4 = { before3 with t := out4.t, env := out4.env }) ∧
+            out4 = { before3 with t := out4.t, env := out4.env, context := out4.context, generations := out4.generations } ∧
+            ContextProgress out4 before3) ∧
             (∃ (selfRec : inductive.Recursors) (Pv Mv Miv : List (U32 × RawTerm))
                 (Rs : List (inductive.Ctor × List RawTerm × List (U32 × RawTerm) × List RecDec))
                 (Is : List (List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm))),
