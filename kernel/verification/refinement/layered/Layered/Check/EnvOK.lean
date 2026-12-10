@@ -347,7 +347,24 @@ theorem HeadsTableOK.env_grow {s : nbe.Store} {ev ev' : env.Environment} {t t' :
     {ctx ctx' : synthetic.Context} {rows' : U32 → Option env.Decl}
     (h : HeadsTableOK ⟨s, ev⟩) (hE : EnvOK t ev ctx rows) (hE' : EnvOK t' ev' ctx' rows')
     (hsub : ∀ n d, rows n = some d → rows' n = some d) : HeadsTableOK ⟨s, ev'⟩ := by
-  sorry
+  intro k v n ls hp hk
+  obtain ⟨c, hv, hc, hd⟩ := h k v n ls hp hk
+  obtain ⟨d, hdn⟩ := Option.isSome_iff_exists.mp ((contains_decl_rows hE.table hd).mp rfl)
+  have hd' := hsub n d hdn
+  refine ⟨c, hv, fun vw hvw empty => ?_, ?_⟩
+  · have before := hE.table.map n
+    have after := hE'.table.map n
+    unfold lookupDeclInMap at before after
+    have same : nbe.View.class vw n = nbe.View.class { vw with env := ev } n := by
+      unfold nbe.View.class
+      simp only [core.slice.Slice.is_empty, Slice.length, List.length_eq_zero_iff, bind_ok,
+        decide_eq_true_eq, empty, ↓reduceIte, env.Environment.impl.decls, hvw,
+        alloc.sync.Arc.deref, before, after, hdn, hd']
+    rw [same]
+    exact hc _ rfl empty
+  · obtain ⟨b, hb⟩ := contains_decl_total hE'.table n
+    have hbt := (contains_decl_rows hE'.table hb).mpr (by rw [hd']; rfl)
+    rw [hb, hbt]
 
 /-- `View::nonrec_structure` answers for the row. -/
 theorem view_nonrec_rows (h : EnvRows en.env rows) {vw : nbe.View} {n : U32}
@@ -423,7 +440,24 @@ theorem engine_known_rows (h : EnvRows en.env rows) {k : Option U32} {what : Str
     (hres : synthetic.resolve en.env en.context what = Result.ok k)
     (hkn : nbe.Engine.impl.known en k what = Result.ok (.Ok n, en')) :
     k = some n ∧ ∃ d, rows n = some d := by
-  sorry
+  cases k with
+  | none =>
+    unfold nbe.Engine.impl.known at hkn
+    simp only [synthetic.require, hres, bind_ok, core.option.Option.ok_or_else] at hkn
+    unwind hkn
+    all_goals cases (Prod.mk.inj (Result.ok_injective hkn)).1
+  | some m =>
+    unfold nbe.Engine.impl.known nbe.Engine.decl at hkn
+    simp only [env_get_opt_rows h m, bind_ok] at hkn
+    cases row : rows m with
+    | none =>
+      rw [row] at hkn
+      unwind hkn
+      all_goals cases (Prod.mk.inj (Result.ok_injective hkn)).1
+    | some d =>
+      simp only [row, bind_ok] at hkn
+      cases Result.ok_injective hkn
+      exact ⟨rfl, d, row⟩
 
 theorem engineWorld_knownReserved (h : EnvOK en.t en.env en.context rows)
     (hK : KnownOK en.env en.context en.known) :
@@ -435,7 +469,14 @@ theorem engineWorld_knownReserved (h : EnvOK en.t en.env en.context rows)
        k = en.known.bool_false ∧ what = toStr "Bool.false") →
       nbe.Engine.impl.known en k what = Result.ok (.Ok n, en') →
       (engineWorld en).ReservedSafe k n := by
-  sorry
+  intro k what n en' hpair hkn
+  have hmem : (k, what) ∈ knownSlots en.known ∧ what ∈ reservedTexts := by
+    rcases hpair with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+      simp [knownSlots, reservedTexts]
+  have hres := hK k what hmem.1
+  obtain ⟨rfl, d, hr⟩ := engine_known_rows h.table hres hkn
+  exact ⟨rfl, declInfo d, by rw [engineWorld_decl_rows h.table, hr]; rfl,
+    h.reservedResolved hmem.2 hres hr⟩
 
 theorem engineWorld_knownDecl (h : EnvRows en.env rows) (hK : KnownOK en.env en.context en.known) :
     ∀ (k : Option U32) (what : Str) (n : U32) (en' : nbe.Engine),
@@ -448,6 +489,11 @@ theorem engineWorld_knownDecl (h : EnvRows en.env rows) (hK : KnownOK en.env en.
        k = en.known.list_cons ∧ what = toStr "List.cons") →
       nbe.Engine.impl.known en k what = Result.ok (.Ok n, en') →
       (engineWorld en).Known k n := by
-  sorry
+  intro k what n en' hpair hkn
+  have hmem : (k, what) ∈ knownSlots en.known := by
+    rcases hpair with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ |
+      ⟨rfl, rfl⟩ <;> simp [knownSlots]
+  obtain ⟨rfl, d, hr⟩ := engine_known_rows h (hK k what hmem) hkn
+  exact ⟨rfl, by rw [engineWorld_decl_rows h, hr]; rfl⟩
 
 end Layered.Check
