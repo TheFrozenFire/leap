@@ -265,7 +265,33 @@ theorem storage_default_empty {s : scope_backend.Storage}
       s.free_names.data.contents.entries = [] ∧ s.subst_cache.data.contents.entries = [] ∧
       s.abstract_cache.data.contents.entries = [] ∧ s.block_cache.data.contents.entries = [] ∧
       arenaLen s.free_bounds = 0 ∧ s.base_len = 0#usize ∧ TermStoreWF s := by
-  sorry
+  unfold scope_backend.Storage.Insts.CoreDefaultDefault.default at h
+  obtain ⟨a, ha, h⟩ := bind_eq_ok h
+  obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
+  obtain ⟨a2, ha2, h⟩ := bind_eq_ok h
+  obtain ⟨a3, ha3, h⟩ := bind_eq_ok h
+  obtain ⟨a4, ha4, h⟩ := bind_eq_ok h
+  obtain ⟨a5, ha5, h⟩ := bind_eq_ok h
+  obtain ⟨a6, ha6, h⟩ := bind_eq_ok h
+  obtain ⟨th, -, h⟩ := bind_eq_ok h
+  obtain ⟨c, hc, h⟩ := bind_eq_ok h
+  obtain ⟨c1, hc1, h⟩ := bind_eq_ok h
+  obtain ⟨c2, hc2, h⟩ := bind_eq_ok h
+  obtain ⟨c3, hc3, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  obtain ⟨hwa, hla, hca⟩ := arena_default_wf_local ha
+  obtain ⟨hw1, hl1, hc1'⟩ := arena_default_wf_local ha1
+  obtain ⟨hw2, hl2, hc2'⟩ := arena_default_wf_local ha2
+  obtain ⟨hw3, hl3, hc3'⟩ := arena_default_wf_local ha3
+  obtain ⟨hw4, hl4, hc4'⟩ := arena_default_wf_local ha4
+  obtain ⟨hw5, hl5, hc5'⟩ := arena_default_wf_local ha5
+  obtain ⟨hw6, hl6, hc6'⟩ := arena_default_wf_local ha6
+  refine ⟨fun k => termCell_none_of_ge hwa (by rw [termLen, hla]; exact Nat.zero_le _),
+    by rw [termLen, hla], rfl, rfl, cache_default_empty hc, cache_default_empty hc1,
+    cache_default_empty hc2, cache_default_empty hc3, hl6, rfl, ?_⟩
+  exact ⟨hwa, hw1, hw2, hw3, hw4, hw5, hw6,
+    by rw [hla]; exact Nat.zero_le _, by rw [hl1, hla], by rw [hl4, hla], by rw [hl5, hla],
+    by rw [hl2]; decide, by rw [hl3]; decide⟩
 
 /-- The default term storage satisfies `StoreOK` over any well-formed level arena. Route: `storage_default_empty`;
 `decodes`, `cells` and `levelsIn` hold vacuously (no cells, length 0), `tailBase` vacuously (empty tail), the four
