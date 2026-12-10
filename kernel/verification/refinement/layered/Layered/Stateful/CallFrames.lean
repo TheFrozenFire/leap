@@ -1662,29 +1662,50 @@ theorem terms_freeze_backing {t t' : term.Terms} (h : term.Terms.freeze t = Resu
   case isFalse => cases (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj
     (Prod.mk.inj (Result.ok_injective hrest)).2).2).2).2).2).2).2
   obtain ⟨⟨c1, x1⟩, h1, hrest⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hrest
-  split at hrest
-  case isFalse => simp at hrest
+  cases c1
+  case false =>
+    try simp only [Bool.false_eq_true, ↓reduceIte] at hrest
+    exact absurd (congrArg (fun x => x.2.2.2.2.2.2.2) (Result.ok_injective hrest)) Bool.false_ne_true
+  try simp only [↓reduceIte] at hrest
   obtain ⟨⟨c2, x2⟩, h2, hrest⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hrest
-  split at hrest
-  case isFalse => simp at hrest
+  cases c2
+  case false =>
+    try simp only [Bool.false_eq_true, ↓reduceIte] at hrest
+    exact absurd (congrArg (fun x => x.2.2.2.2.2.2.2) (Result.ok_injective hrest)) Bool.false_ne_true
+  try simp only [↓reduceIte] at hrest
   obtain ⟨⟨c3, x3⟩, h3, hrest⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hrest
-  split at hrest
-  case isFalse => simp at hrest
+  cases c3
+  case false =>
+    try simp only [Bool.false_eq_true, ↓reduceIte] at hrest
+    exact absurd (congrArg (fun x => x.2.2.2.2.2.2.2) (Result.ok_injective hrest)) Bool.false_ne_true
+  try simp only [↓reduceIte] at hrest
   obtain ⟨⟨c4, x4⟩, h4, hrest⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hrest
-  split at hrest
-  case isFalse => simp at hrest
+  cases c4
+  case false =>
+    try simp only [Bool.false_eq_true, ↓reduceIte] at hrest
+    exact absurd (congrArg (fun x => x.2.2.2.2.2.2.2) (Result.ok_injective hrest)) Bool.false_ne_true
+  try simp only [↓reduceIte] at hrest
   obtain ⟨⟨c5, x5⟩, h5, hrest⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hrest
-  split at hrest
-  case isFalse => simp at hrest
+  cases c5
+  case false =>
+    try simp only [Bool.false_eq_true, ↓reduceIte] at hrest
+    exact absurd (congrArg (fun x => x.2.2.2.2.2.2.2) (Result.ok_injective hrest)) Bool.false_ne_true
+  try simp only [↓reduceIte] at hrest
   obtain ⟨⟨c6, x6⟩, h6, hrest⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hrest
-  split at hrest
-  case isFalse => simp at hrest
+  cases c6
+  case false =>
+    try simp only [Bool.false_eq_true, ↓reduceIte] at hrest
+    exact absurd (congrArg (fun x => x.2.2.2.2.2.2.2) (Result.ok_injective hrest)) Bool.false_ne_true
+  try simp only [↓reduceIte] at hrest
   obtain ⟨⟨c7, x7⟩, h7, hrest⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hrest
-  split at hrest
-  case isFalse => simp at hrest
+  cases c7
+  case false =>
+    try simp only [Bool.false_eq_true, ↓reduceIte] at hrest
+    exact absurd (congrArg (fun x => x.2.2.2.2.2.2.2) (Result.ok_injective hrest)) Bool.false_ne_true
+  try simp only [↓reduceIte] at hrest
   obtain ⟨⟨c8, x8⟩, h8, hrest⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hrest
-  simp only [Result.ok.injEq, Prod.mk.injEq] at hrest
-  obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, -⟩ := hrest
+  try dsimp only at hrest
+  obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, -⟩ := by simpa only [Prod.mk.injEq] using Result.ok_injective hrest
   obtain ⟨e1, e1'⟩ := arena_freeze_backing h1
   obtain ⟨e2, e2'⟩ := arena_freeze_backing h2
   obtain ⟨e3, e3'⟩ := arena_freeze_backing h3
