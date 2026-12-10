@@ -34,7 +34,8 @@ theorem arena_default_wf_empty {α : Type} [Leap.EndStatement.ArenaRecord α] {a
   simp [alloc.vec.Vec.new]
 
 /-- Exact cell characterization of `term.Universes.default`: slot `0` holds `Univ::Zero` and all
-other slots are `none`. -/
+other slots are `none`. Route: `universes_default_spec h` gives `LevelArenaWF` (its `zeroAt0` is slot `0`) and
+`arenaLen u.levels = 1`; cells at `k ≥ 1` are `none` by `ArenaWF.past` of `.mem`; unfold `inputNewSrcLevels`. -/
 theorem universes_default_cells {u : term.Universes}
     (h : term.Universes.Insts.CoreDefaultDefault.default = Result.ok u) :
     ∀ k : Nat, Leap.EndStatement.arenaCell u.levels k = inputNewSrcLevels k := by
