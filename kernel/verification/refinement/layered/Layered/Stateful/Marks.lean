@@ -303,6 +303,14 @@ theorem rep_init {threads : NonZeroUsize} {s : parse.Input} {ctr : Nat}
     Rep s Model.K.init ⟨fun _ => none, []⟩ ctr := by
   sorry
 
+private theorem nameKeyDenotes_mono {k k' : Nat → Option env.NameKey}
+    (hx : ∀ i x, k i = some x → k' i = some x) {n : U32} {sp : Lean.Name} (h : NameKeyDenotes k n sp) :
+    NameKeyDenotes k' n sp := by
+  induction h with
+  | root hk => exact .root (hx _ _ hk)
+  | str hk hu _ ih => exact .str (hx _ _ hk) hu ih
+  | num hk _ ih => exact .num (hx _ _ hk) ih
+
 /-- `str_name` preserves `RepPhysFailed`, `RepPhys`, `RepMarks`, `RepCaches`, `RepCachesFailed`,
 `RepJobs`, `ArenasExtend`, and establishes `DenotesName` for the returned handle. -/
 theorem rep_phys_strName {s s' : parse.Input} {rows : U32 → Option env.Decl}
@@ -314,7 +322,45 @@ theorem rep_phys_strName {s s' : parse.Input} {rows : U32 → Option env.Decl}
     res.val < arenaLen s'.env.names ∧
     DenotesName s' res (.str nmPfx partStr) ∧
     (RepPhys s rows → RepPhys s' rows) := by
-  sorry
+  have hcall' := hcall
+  unfold parse.Input.str_name at hcall
+  obtain ⟨⟨i, e'⟩, hs, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+  have hpre : pfx.val < arenaLen s.env.names := by
+    obtain ⟨k, hk⟩ : ∃ k, arenaCell s.env.name_keys pfx.val = some k := by
+      cases hpfx <;> exact ⟨_, ‹_›⟩
+    rw [hp.keys.tables.2.2.1]
+    exact hp.keys.tables.2.1.some_lt hk
+  obtain ⟨hk', hxN, hxK, hcell, hlt, -⟩ := str_name_keys hp.keys hp.compactNone hpre ⟨_, hstr⟩ hs
+  obtain ⟨nms, nks, nmap, nint, ncache, nled, nlab, he', hcache, hbk⟩ := str_name_frame hp.compactNone hs
+  have hdecl : e'.decls = s.env.decls := by rw [he']
+  have hcache' : e'.checking_cache = s.env.checking_cache ∨ e'.checking_cache = none := by rw [he']; exact hcache
+  have hcomp : e'.compact_name_intern = none := by rw [he']; exact hp.compactNone
+  have hpreN : NamesPrefix s.env e' :=
+    ⟨arenaVals_prefix_of_extends hp.keys.tables.1 hk'.tables.1 hxN,
+      arenaVals_prefix_of_extends hp.keys.tables.2.1 hk'.tables.2.1 hxK⟩
+  have hun : InputUnpacked { s with env := e' } :=
+    InputUnpacked.of_backing hp.unpacked hbk (by unfold TermsBackingKept; repeat' constructor)
+  have hul : Unleased { s with env := e' } :=
+    Unleased.of_backing hp.unleased hbk (by unfold TermsBackingKept; repeat' constructor)
+  have hpf : RepPhysFailed { s with env := e' } rows :=
+    { envRows := hp.envRows.of_declsKept ⟨hdecl, hcache'⟩
+      keys := hk'
+      terms := hp.terms
+      termNames := termNamesIn_mono_names hp.keys.tables.1 hk'.tables.1 hp.termNames hpreN
+      envNames := envNamesIn_mono_names hp.keys.tables.1 hk'.tables.1 hp.envNames hpreN
+      envHandles := hp.envHandles
+      quotValid := hp.quotValid
+      unpacked := hun
+      freshBase := hp.freshBase
+      compactNone := hcomp
+      unleased := hul }
+  refine ⟨hpf, ⟨TermsPrefix.refl _, hpreN, TermArenasExtend.refl _, ArenaExtends.refl _, hxN, hxK⟩, hlt,
+    .str hcell hstr (nameKeyDenotes_mono hxK hpfx), fun hr => ⟨hpf, ?_, ?_⟩⟩
+  · intro n d hd hpart
+    rw [hdecl] at hd
+    exact hr.partialShape n d hd hpart
+  · exact (input_str_name_sound hp.keys.tables hr.live hcall').2.2.2.2.2.2.2.1
 
 /-- `num_name` preserves `RepPhysFailed`/`RepPhys` and establishes `DenotesName` for `.num`. -/
 theorem rep_phys_numName {s s' : parse.Input} {rows : U32 → Option env.Decl}
@@ -325,7 +371,45 @@ theorem rep_phys_numName {s s' : parse.Input} {rows : U32 → Option env.Decl}
     res.val < arenaLen s'.env.names ∧
     DenotesName s' res (.num nmPfx num.val) ∧
     (RepPhys s rows → RepPhys s' rows) := by
-  sorry
+  have hcall' := hcall
+  unfold parse.Input.num_name at hcall
+  obtain ⟨⟨i, e'⟩, hs, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+  have hpre : pfx.val < arenaLen s.env.names := by
+    obtain ⟨k, hk⟩ : ∃ k, arenaCell s.env.name_keys pfx.val = some k := by
+      cases hpfx <;> exact ⟨_, ‹_›⟩
+    rw [hp.keys.tables.2.2.1]
+    exact hp.keys.tables.2.1.some_lt hk
+  obtain ⟨hk', hxN, hxK, hcell, hlt, -⟩ := num_name_keys hp.keys hp.compactNone hpre hs
+  obtain ⟨nms, nks, nmap, nint, ncache, nled, nlab, he', hcache, hbk⟩ := num_name_frame hp.compactNone hs
+  have hdecl : e'.decls = s.env.decls := by rw [he']
+  have hcache' : e'.checking_cache = s.env.checking_cache ∨ e'.checking_cache = none := by rw [he']; exact hcache
+  have hcomp : e'.compact_name_intern = none := by rw [he']; exact hp.compactNone
+  have hpreN : NamesPrefix s.env e' :=
+    ⟨arenaVals_prefix_of_extends hp.keys.tables.1 hk'.tables.1 hxN,
+      arenaVals_prefix_of_extends hp.keys.tables.2.1 hk'.tables.2.1 hxK⟩
+  have hun : InputUnpacked { s with env := e' } :=
+    InputUnpacked.of_backing hp.unpacked hbk (by unfold TermsBackingKept; repeat' constructor)
+  have hul : Unleased { s with env := e' } :=
+    Unleased.of_backing hp.unleased hbk (by unfold TermsBackingKept; repeat' constructor)
+  have hpf : RepPhysFailed { s with env := e' } rows :=
+    { envRows := hp.envRows.of_declsKept ⟨hdecl, hcache'⟩
+      keys := hk'
+      terms := hp.terms
+      termNames := termNamesIn_mono_names hp.keys.tables.1 hk'.tables.1 hp.termNames hpreN
+      envNames := envNamesIn_mono_names hp.keys.tables.1 hk'.tables.1 hp.envNames hpreN
+      envHandles := hp.envHandles
+      quotValid := hp.quotValid
+      unpacked := hun
+      freshBase := hp.freshBase
+      compactNone := hcomp
+      unleased := hul }
+  refine ⟨hpf, ⟨TermsPrefix.refl _, hpreN, TermArenasExtend.refl _, ArenaExtends.refl _, hxN, hxK⟩, hlt,
+    .num hcell (nameKeyDenotes_mono hxK hpfx), fun hr => ⟨hpf, ?_, ?_⟩⟩
+  · intro n d hd hpart
+    rw [hdecl] at hd
+    exact hr.partialShape n d hd hpart
+  · exact (input_num_name_sound hp.keys.tables hr.live hcall').2.2.2.2.2.2.2.1
 
 /-- `level` preserves `RepPhysFailed`/`RepPhys` and grows `s.t` monotonically. -/
 theorem rep_phys_level {s s' : parse.Input} {rows : U32 → Option env.Decl}
