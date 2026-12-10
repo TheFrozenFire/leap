@@ -86,8 +86,8 @@ def TermsLeasesEq (t : term.Terms) (n : Nat) : Prop :=
 def EnvSnapshotLeased (ev : env.Environment) (snap : env.SnapshotLease) : Prop :=
   ev.names.leases = 1#usize ∧
   ev.name_keys.leases = 1#usize ∧
-  ev.decls_ledger.holders.val = [snap.decls] ∧
-  ev.names_ledger.holders.val = [snap.name_map] ∧
+  ev.decls_ledger.holders.val = [(snap.decls, 1#usize)] ∧
+  ev.names_ledger.holders.val = [(snap.name_map, 1#usize)] ∧
   ev.saved_decls_undo = 0#usize
 
 /-- Mid-batch invariant between `dispatch_batch` and `release_batch` inside `guarded`:
@@ -112,6 +112,7 @@ structure BatchActive (s₀ : parse.Input) (k : Model.K) (g : RepGhost) (ctr : N
   termLeases : TermsLeasesEq s.t nTermLeases
   envLeased : EnvSnapshotLeased s.env batch.snapshot
   freshBase : s.t.scope.hints.packed = none ∧ s.t.scope.base_len = 0#usize
+  freeTailEmpty : s.t.scope.free_tail.val = []
   pool : ∀ st ∈ s.stores.val, StorePoolEntryOK s₀ g.rows st ∧ StorePhysOK st s₀.t.scope s₀.env.names
   baseHolder : HolderOK s₀.t s₀.env s.base_verdicts.1 s.base_verdicts.2
   baseSame : s.base_verdicts = s₀.base_verdicts
@@ -172,24 +173,21 @@ def WorkerOutcomeOK (s₀ : parse.Input) (rows : U32 → Option env.Decl) (batch
 /-- Per-call worker-delivery contracts for `dispatch_batch` / `settle_batch` / `worker_entry` /
 `recheck` on a single flush of `(s₀, k, g)` (no global axioms on `checkers.run`, `Handle.wait`, or
 `catch_worker`; discharged on `σ.replay` by `StepSim` Seam C / `Host/AttemptFinish.lean`):
-1. Every handle produced by `checkers.run` during `dispatch_batch` for `batch` delivers only
+1. Every handle `Checkers::run` produces during `dispatch_batch` for `batch` delivers only
    `WorkerOutcomeOK s₀ g.rows batch` outcomes when `Handle.wait` returns `.Ok`.
 2. Every `.Ok res` returned by `catch_worker` on `parse.worker_run` inside `parse.worker_entry`
    comes from an actual `parse.worker_run` execution.
 3. Every `.Ok (found, st)` returned by `catch_worker` during `recheck` on `(state, prog)` comes
    from an actual `parse.recheck_run state prog` execution. -/
 structure FlushWorkerContracts (s₀ : parse.Input) (k : Model.K) (g : RepGhost) : Prop where
-  dispatchedWait : ∀ {W : Type} (inst : core.ops.function.FnOnce W Unit
-      (((core.result.Result Unit (Usize × error_ast.Error error.Diagnostic)) ×
-        nbe.Store × Bool × Bool × alloc.vec.Vec (Usize × Usize)) × Bool))
-      (work : W) (h : parse.checkers.Handle ((core.result.Result Unit
+  dispatchedWait : ∀ (checkers : parse.checkers.Checkers) (work : parse.Work) (h : parse.checkers.Handle ((core.result.Result Unit
         (Usize × error_ast.Error error.Diagnostic)) × nbe.Store × Bool × Bool ×
         alloc.vec.Vec (Usize × Usize)))
       (batch : parse.Batch) (outcome : (core.result.Result Unit
         (Usize × error_ast.Error error.Diagnostic)) × nbe.Store × Bool × Bool ×
         alloc.vec.Vec (Usize × Usize)),
-      parse.checkers.run inst work = .ok (.Ok h) →
-      (∀ res clean, inst.call_once work () = .ok (res, clean) →
+      parse.checkers.Checkers.run checkers work = .ok (.Ok h) →
+      (∀ res clean, parse.Work.run work = .ok (res, clean) →
         WorkerOutcomeOK s₀ g.rows batch res) →
       parse.checkers.Handle.wait h = .ok (.Ok outcome) →
       WorkerOutcomeOK s₀ g.rows batch outcome
@@ -235,7 +233,8 @@ initial `Engine::new` invariant `Inv` (`InitEngine.lean:1282-1295`, which carrie
 `en.unsafe_`, `en.known`, `en.locals = []`, `en.d = 0`, `en.decl_meta`, and `en.s.verdict_known`),
 `EnvOK`, `KnownOK`, `HolderOK`, and `Inv.refsInCone`, bridges from the flush-time environment
 `en.env` to any host `P` denoting `logical (k.entries.take idx)` and derives `Model.Checks` via
-`Layered/Nbe` soundness. -/
+`Layered/Nbe` soundness. Proof route: `Check.check_typed_metalean_sound` (`Check/CheckSoundness`) and
+`HostBridge.constCheckEv_of_derives`. -/
 theorem check_typed_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {en en' : nbe.Engine} {G : Ghost} {j idx : Nat} {job : parse.Job} {e : Model.Entry}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
@@ -833,6 +832,74 @@ theorem commit_checkpoint_owned_sim {s s' : parse.Input} {k : Model.K} {m : Save
       (∀ err, r = .Err err →
         Model.Step { k with marks := cut :: krest } .commit .err k' ∧
         k'.failed = true ∧ RepFailed s' k' g' ctr) := by
+  sorry
+
+/-! ### Top-level query entry points (`whnf_under`, `infer_under`, `is_def_eq_under`) -/
+
+/-- Uniform 3.4 simulation theorem for `whnf_under`, under the worker contracts of its internal
+`flush`: `flush` failure poisons (`RepFailed`);
+post-flush refusal leaves `Rep` intact (`k.flushed`); `.Ok res` denotes a term satisfying
+`Model.Answers k.flushed.entries (.whnf ps tm n.val) (.term resTm)`. -/
+theorem whnf_under_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {params : alloc.vec.Vec U32} {e : U32} {n : Usize}
+    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hworkers : FlushWorkerContracts s k g)
+    (hcall : parse.query.Input.whnf_under s params e n = .ok (r, s')) :
+    ∃ k' g',
+      ArenasExtend s s' ∧
+      (∀ res, r = .Ok res →
+        ∃ ps tm resTm,
+          List.Forall₂ (DenotesName s') params.val ps ∧ ps.Nodup ∧
+          DenotesTerm s' e tm ∧ DenotesTerm s' res resTm ∧
+          Model.Step k (.query (.whnf ps tm n.val)) (.answer (.term resTm)) k' ∧
+          Rep s' k' g' ctr) ∧
+      (∀ err, r = .Err err →
+        (∃ q, Model.Step k (.query q) .err k') ∧
+        (k'.failed = false → Rep s' k' g' ctr) ∧
+        (k'.failed = true → RepFailed s' k' g' ctr)) := by
+  sorry
+
+/-- Uniform 3.4 simulation theorem for `infer_under`. -/
+theorem infer_under_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {params : alloc.vec.Vec U32} {e : U32} {n : Usize}
+    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hworkers : FlushWorkerContracts s k g)
+    (hcall : parse.query.Input.infer_under s params e n = .ok (r, s')) :
+    ∃ k' g',
+      ArenasExtend s s' ∧
+      (∀ res, r = .Ok res →
+        ∃ ps tm resTm,
+          List.Forall₂ (DenotesName s') params.val ps ∧ ps.Nodup ∧
+          DenotesTerm s' e tm ∧ DenotesTerm s' res resTm ∧
+          Model.Step k (.query (.infer ps tm n.val)) (.answer (.term resTm)) k' ∧
+          Rep s' k' g' ctr) ∧
+      (∀ err, r = .Err err →
+        (∃ q, Model.Step k (.query q) .err k') ∧
+        (k'.failed = false → Rep s' k' g' ctr) ∧
+        (k'.failed = true → RepFailed s' k' g' ctr)) := by
+  sorry
+
+/-- Uniform 3.4 simulation theorem for `is_def_eq_under`. -/
+theorem is_def_eq_under_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {params : alloc.vec.Vec U32} {a b : U32} {n : Usize}
+    {r : core.result.Result Bool (error_ast.Error error.Diagnostic)}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hworkers : FlushWorkerContracts s k g)
+    (hcall : parse.query.Input.is_def_eq_under s params a b n = .ok (r, s')) :
+    ∃ k' g',
+      ArenasExtend s s' ∧
+      (∀ eq, r = .Ok eq →
+        ∃ ps ta tb,
+          List.Forall₂ (DenotesName s') params.val ps ∧ ps.Nodup ∧
+          DenotesTerm s' a ta ∧ DenotesTerm s' b tb ∧
+          Model.Step k (.query (.defEq ps ta tb n.val)) (.answer (.flag eq)) k' ∧
+          Rep s' k' g' ctr) ∧
+      (∀ err, r = .Err err →
+        (∃ q, Model.Step k (.query q) .err k') ∧
+        (k'.failed = false → Rep s' k' g' ctr) ∧
+        (k'.failed = true → RepFailed s' k' g' ctr)) := by
   sorry
 
 end Layered.Stateful

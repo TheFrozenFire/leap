@@ -110,7 +110,7 @@ theorem find_nested_key_spec {mapping : Slice (U32 × U32)} {t : term.Terms}
     (hmap : ∀ p ∈ mapping.val, p.2.val < termLen t.scope)
     (hcall : inductive.find_nested_key mapping t inst_occ = .ok res) :
     (∀ aux, res = some aux →
-      ∃ i cand_occ, mapping.val[i]? = some (aux, cand_occ) ∧
+      ∃ (i : Nat), ∃ cand_occ, mapping.val[i]? = some (aux, cand_occ) ∧
         term.Terms.same_nested_key t cand_occ inst_occ = .ok true) ∧
     (res = none →
       ∀ p ∈ mapping.val, term.Terms.same_nested_key t p.2 inst_occ = .ok false) := by
@@ -126,7 +126,7 @@ inductive PeelsPis (sc : scope_backend.Storage) : Nat → U32 → U32 → Prop w
 
 /-- Syntactic peeling of leading `Pi` domains `doms` starting at `cur` in `sc`. -/
 inductive PeelsPiDomains (sc : scope_backend.Storage) : List U32 → U32 → Prop where
-  | nil {cur} : PeelsPiDomains sc [] cur
+  | nil {cur} : PeelsPiDomains sc ([] : List _) cur
   | cons {dom doms cur body} :
       termCell sc cur.val = some (.Pi dom body) →
       PeelsPiDomains sc doms body →
@@ -176,13 +176,13 @@ def ZeroRankMentionsConst (sc : scope_backend.Storage) (roots : List U32) (n : U
 
 /-- Syntactic spine decomposition `App (... (App hd a₁) ...) aₖ` in `sc` where `hd` is not an `App`. -/
 inductive SpineOf (sc : scope_backend.Storage) : U32 → U32 → List U32 → Prop where
-  | head {e} : (∀ a b, termCell sc e.val ≠ some (.App a b)) → SpineOf sc e e []
+  | head {e} : (∀ a b, termCell sc e.val ≠ some (.App a b)) → SpineOf sc e e ([] : List _)
   | app {e a b hd args} : termCell sc e.val = some (.App a b) →
       SpineOf sc a hd args → SpineOf sc e hd (args ++ [b])
 
 /-- Syntactic maximal `Pi` peeling of `e` into `(doms, tail)` where `tail` is not a `Pi`. -/
 inductive PeelAllPis (sc : scope_backend.Storage) : U32 → List U32 → U32 → Prop where
-  | done {e} : (∀ d b, termCell sc e.val ≠ some (.Pi d b)) → PeelAllPis sc e [] e
+  | done {e} : (∀ d b, termCell sc e.val ≠ some (.Pi d b)) → PeelAllPis sc e ([] : List _) e
   | step {e d b doms tail} : termCell sc e.val = some (.Pi d b) →
       PeelAllPis sc b doms tail → PeelAllPis sc e (d :: doms) tail
 
@@ -378,17 +378,17 @@ theorem zero_rank_param_locals_terms_frame {ck ck' : check.Checker}
   sorry
 
 /-- `Nested.new_template`: opens container parameter locals under name-blind `TermsPhysOK` +
-`StoreStrIn` with `local_names = some U32.MAX`, mutating only `s.t` and `checks`. -/
+`StoreTermsIn` with `local_names = some U32.MAX`, mutating only `s.t` and `checks`. -/
 theorem nested_new_template_terms_frame {s s' : parse.Input} {checks checks' : nbe.Store}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {skip : alloc.vec.Vec U32}
     {r : core.result.Result inductive.Nested (error_ast.Error error.Diagnostic)}
-    (ht : TermsPhysOK s.t) (hstr : StoreStrIn checks s.t.scope)
+    (ht : TermsPhysOK s.t) (hstr : StoreTermsIn checks s.t.scope)
     (hinds : ∀ ind ∈ inds.val, IndHandlesIn s.t ind)
     (hctors : ∀ c ∈ ctors.val, CtorHandlesIn s.t c)
     (hcall : inductive.Nested.new_template s checks inds ctors skip = .ok (r, s', checks')) :
     s' = { s with t := s'.t } ∧
-    TermsPhysOK s'.t ∧ TermsPrefix s.t s'.t ∧ StoreStrIn checks' s'.t.scope ∧
+    TermsPhysOK s'.t ∧ TermsPrefix s.t s'.t ∧ StoreTermsIn checks' s'.t.scope ∧
     ∀ tmpl, r = .Ok tmpl →
       NestedTermsWF tmpl s'.t ∧
       tmpl.local_names = some core.num.U32.MAX ∧
@@ -552,7 +552,7 @@ structure ZeroRankTemplateWitness (nst : inductive.Nested) (s : parse.Input)
     tmpl.mapping.val[i]? = some (t_aux, t_occ) →
     foundPairs[i]? = some (t_aux, b_aux) →
     tmap t_aux = some b_aux ∧
-    ∃ inst closed inst_occ t0 t1 s1 s2 (pPrefix : Slice U32),
+    ∃ inst closed inst_occ t0 t1 s1 s2, ∃ (pPrefix : Slice U32),
       pPrefix.val = p_args.val.take k_np.val ∧
       TermsPhysOK t0 ∧ TermsPrefix s.t t0 ∧ TermsPrefix t0 t' ∧ TermsPrefix s2.t t' ∧
       inductive.copy_levels t0 t_occ (alloc.vec.Vec.deref tmpl.ps) us = .ok (.Ok inst, t1) ∧
@@ -681,7 +681,7 @@ positive and at least one group's container row has `nested > 0`. -/
 def ZeroRankTriggered (nst : inductive.Nested) (s : parse.Input) (rows : U32 → Option env.Decl)
     (result : U32) : Prop :=
   term.Terms.positive s.t result = .ok false ∧
-  ∃ (g : Fin nst.groups.val.length) aux occ head args container ls cd
+  ∃ (g : Fin nst.groups.val.length), ∃ aux occ head args container ls cd
       p ix cs rec refl nstC all res lv,
     nst.mapping.val[(nst.groups.val[g.val]'g.isLt).val]? = some (aux, occ) ∧
     SpineOf s.t.scope occ head args ∧

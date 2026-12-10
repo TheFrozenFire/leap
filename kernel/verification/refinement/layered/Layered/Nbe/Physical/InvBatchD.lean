@@ -319,7 +319,7 @@ private theorem slice_contains_u32_true {s : Slice U32} {x : U32}
 
 theorem verified_level_scope_allowed_sound {W : World}
     {source : verified_arena.Arena level_ast.Univ} {params : Slice U32}
-    (hw : InMemoryArenaWF source) :
+    (hw : ArenaWF source) :
     ∀ {idx : U32},
       verified_level_scope.allowed source idx params = ok true →
       (∀ u, LvlEval (arenaCell source) idx u → Lvl.AllowedIn params.val u) ∧
@@ -330,7 +330,7 @@ theorem verified_level_scope_allowed_sound {W : World}
   simp only [lift, bind_ok] at h
   obtain ⟨o, ho, h⟩ := bind_eq_ok h
   have hoEq : o = arenaCell source idx.val := by
-    have h1 := arena_try_get ho hw
+    have h1 := (arenaCell_of_try_get ho).symm
     rw [cast_u32_usize_val] at h1
     exact h1
   subst hoEq

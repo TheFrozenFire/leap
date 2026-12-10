@@ -13,22 +13,23 @@ namespace Layered.Check
 theorem VerifierState.terms {rows G Δ en t} (state : VerifierState rows G Δ en)
     (growth : TermsPrivExt en.t t) :
     VerifierState rows G Δ {en with t} ∧ WorldExtends (natFree (engineWorld en)) (natFree (engineWorld {en with t})) := by
-  obtain ⟨inv, ext⟩ := verifier_term_step state.inv state.store state.levels state.envOK state.known
-    (fun k x h => by simp [state.noNodes] at h) (fun k x h => by simp [state.noMeta] at h)
-    growth.1 growth.2.1 growth.nodesExt growth.levelsExt (fun k x h => by simp [state.noMeta] at h)
+  have nodes : NodeOverlayOK en :=
+    ⟨fun k x h => (by rw [state.noNodes.1] at h; cases h), fun k x h => (by rw [state.noNodes.2] at h; cases h)⟩
+  obtain ⟨inv, ext⟩ := verifier_term_step state.inv state.store state.levels state.envOK state.known nodes
+    growth.1 growth.2.1 growth.nodesExt growth.levelsExt
   exact ⟨⟨inv, growth.1, growth.2.1, growth.2.2.1,
-    state.envOK.grow growth.nodesExt state.levels.mem growth.2.1.mem growth.levelsExt, state.known,
-    state.noNodes, state.noMeta, state.noLocals⟩, ext⟩
+    state.envOK.grow growth.nodesExt state.levels.mem growth.2.1.mem growth.levelsExt, state.known, state.noNodes,
+    state.noLocals⟩, ext⟩
 
 theorem verifier_one {rows G Δ en t one} (state : VerifierState rows G Δ en)
-    (call : term.Terms.succ en.t 0#u32 = ok (one, t)) :
+    (call : term.Terms.succ en.t 0#u32 = Result.ok (one, t)) :
     VerifierState rows G Δ {en with t} ∧ TermsPrivExt en.t t ∧ t.scope = en.t.scope ∧
     arenaCell t.u.levels 0 = some .Zero ∧ arenaCell t.u.levels one.val = some (.Succ 0#u32) ∧
     WorldExtends (natFree (engineWorld en)) (natFree (engineWorld {en with t})) := by
   have growth := terms_succ_priv_ext (TermsPrivExt.of_base state.store state.levels state.inst) call
   obtain ⟨st, ext⟩ := state.terms growth
   obtain ⟨frame, _, _, _, _, h⟩ := terms_level_ok state.store state.levels state.inst
-    (show term.Terms.level en.t (.Succ 0#u32) = ok (one, t) from call)
+    (show term.Terms.level en.t (.Succ 0#u32) = Result.ok (one, t) from call)
   exact ⟨st, growth, by rw [frame], st.levels.zeroAt0, h, ext⟩
 
 private abbrev Verdicts := std.collections.hash.map.HashMap U32 Bool rustc_hash.FxBuildHasher alloc.alloc.Global
@@ -36,14 +37,14 @@ private abbrev Verdicts := std.collections.hash.map.HashMap U32 Bool rustc_hash.
 theorem verify_loop_op_calls {t out : term.Terms} {env : env.Environment} {ctx : synthetic.Context}
     {before after : Verdicts} {declName i op closure deps answer}
     (done_ : ¬ i < Slice.len deps)
-    (call : native.verify_loop t env ctx before declName op closure deps i = ok (Sum.inr (answer, out, after))) :
+    (call : native.verify_loop t env ctx before declName op closure deps i = Result.ok (Sum.inr (answer, out, after))) :
     ∃ kn nat zero succ mark hb en one built boolean r v,
-      nbe.Known.new env ctx = ok kn ∧ kn.nat = some nat ∧ kn.nat_zero = some zero ∧ kn.nat_succ = some succ ∧
-      term.Terms.checkpoint t = ok mark ∧ native.HEARTBEATS = ok hb ∧
-      nbe.Engine.without_native t env ctx hb native.DEPTH = ok en ∧ term.Terms.succ en.t 0#u32 = ok (one, built) ∧
-      native.boolean env kn = ok boolean ∧
-      native.Verifier.op ⟨{en with t := built}, 0#u32, one, nat, zero, succ, boolean⟩ op declName env closure = ok (r, v) ∧
-      answer = r.isSome ∧ term.Terms.rewind v.en.t mark = ok out ∧ after = before := by
+      nbe.Known.new env ctx = Result.ok kn ∧ kn.nat = some nat ∧ kn.nat_zero = some zero ∧ kn.nat_succ = some succ ∧
+      term.Terms.checkpoint t = Result.ok mark ∧ native.HEARTBEATS = Result.ok hb ∧
+      nbe.Engine.without_native t env ctx hb native.DEPTH = Result.ok en ∧ term.Terms.succ en.t 0#u32 = Result.ok (one, built) ∧
+      native.boolean env kn = Result.ok boolean ∧
+      native.Verifier.op ⟨{en with t := built}, 0#u32, one, nat, zero, succ, boolean⟩ op declName env closure = Result.ok (r, v) ∧
+      answer = r.isSome ∧ term.Terms.rewind v.en.t mark = Result.ok out ∧ after = before := by
   rw [native.verify_loop.eq_def] at call
   simp only [done_, ↓reduceIte] at call
   obtain ⟨kn, known, call⟩ := bind_eq_ok call

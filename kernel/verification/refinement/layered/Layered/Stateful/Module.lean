@@ -1,5 +1,7 @@
 import Layered.Stateful.Inductive
+import LeapRefinement.Terms.ArenaWF
 import Layered.Stateful.Flush
+import Layered.Check.WriterDecodes
 import Model.Module.Dag
 
 /-!
@@ -47,6 +49,7 @@ in `Kernel.Funs`:
 namespace Layered.Stateful
 
 open Aeneas Aeneas.Std Kernel Leap.EndStatement Layered.Sim Layered.Check
+open Leap.Refinement.Terms (FlatBaseOK)
   Layered.Session
 
 /-! ### 1. M6 ABI decoding helpers -/
@@ -222,23 +225,9 @@ structure DenotesModuleArg (s : parse.Input) (raw : parse.artifact.Module)
 
 /-! ### 2. Relation extensions (`RepPacked`, `RepViews`, `RepM`, `RepMFailed`, `RepFrozen`) -/
 
-/-- Flat-backed `storage.Base T` well-formedness (`storage.rs`, `storage/page_cache.rs`):
-materialized values fit within `b.len`, any flat prefix/sealed bounds are ordered, and every
-paged prefix index decodes cleanly via `inst.decode` and agrees with `storage.Base.get`. -/
-structure FlatBaseOK {T : Type} (inst : storage.PageRecord T) (b : storage.Base T) : Prop where
-  valuesLe : b.values.val.length ≤ b.len.val
-  flatOK : ∀ fl, b.flat = some fl →
-    fl.prefix_len.val ≤ fl.sealed_len.val ∧
-    fl.sealed_len.val ≤ b.len.val ∧
-    ∀ pg, fl.pages = some pg →
-      pg.cache.len.val = fl.prefix_len.val ∧
-      ∀ i : Usize, i.val < fl.prefix_len.val →
-        ∃ v, inst.decode pg.cache.image i = .ok v ∧
-          storage.Base.get inst b i = .ok (some v)
-
 /-- Flat-backed `storage.Map K V` well-formedness (`storage.rs`, `storage/producer.rs`):
 when a flat backing `fa` is present, its entry base satisfies `FlatBaseOK`, its keys are distinct,
-and unshadowed lookups agree with `fa.entries`. -/
+unshadowed lookups agree with `fa.entries`, and every lookup returns. -/
 structure FlatMapOK {K V : Type} (inst : storage.PageRecord (K × V))
     (lookup : storage.Map K V → K → Result (Option V)) (m : storage.Map K V) : Prop where
   flatOK : ∀ fa, m.flat = some fa →
@@ -252,6 +241,7 @@ structure FlatMapOK {K V : Type} (inst : storage.PageRecord (K × V))
         KernelModel.FiniteMap.lookup m.«local».contents k = none →
         KernelModel.FiniteMap.lookup m.removed.contents k = none →
         lookup m k = .ok (some v))
+  total : ∀ k, ∃ o, lookup m k = .ok o
 
 /-- Mapped `OwnerMap` well-formedness (`storage/packed.rs`): lookups through any mapped base
 succeed cleanly for every name handle. -/
@@ -269,8 +259,7 @@ def HintIndexOK (h : scope_backend.TermHints) (sc : scope_backend.Storage)
     hi.names.val ≤ arenaLen names ∧
     hi.image.sections.val.length = 20
 
-/-- Flat-aware name-table invariant replacing `NameKeysOK` (which requires `InMemoryArenaWF` /
-`base.flat = none`) inside `RepPacked`: `names` and `name_keys` have equal length with root `0`,
+/-- Flat-aware name-table invariant of `RepPacked`: `names` and `name_keys` have equal length with root `0`,
 all display strings are valid UTF-8, and `name_map` / `name_intern` invert `names` / `name_keys`
 through `arenaCell` (valid for both `flat = none` and `flat = some _`). -/
 structure PackedNameKeysOK (ev : env.Environment) : Prop where
@@ -289,8 +278,7 @@ structure PackedNameKeysOK (ev : env.Environment) : Prop where
     lookupStrU32 ev.name_map nm = .ok (some idx) →
     idx.val < arenaLen ev.names ∧ arenaCell ev.names idx.val = some nm
 
-/-- Flat-aware terms/levels invariant replacing `TermsPhysOK` (which requires `InMemoryArenaWF` /
-`base.flat = none`) inside `RepPacked`: `u.levels` has root `.Zero` and valid level references,
+/-- Flat-aware terms/levels invariant of `RepPacked`: `u.levels` has root `.Zero` and valid level references,
 every packed term cell `< termLen t.scope` decodes cleanly, and every string literal in
 `t.scope.strs` is valid UTF-8 (`snapshot/decode.rs:132`). -/
 structure PackedTermsPhysOK (t : term.Terms) : Prop where
@@ -367,9 +355,9 @@ structure BaseImageOK (img : flat.Image) (s : parse.Input) : Prop where
       ∀ id₁ id₂, fb.val[2 * p]? = some id₁ → fb.val[2 * q]? = some id₂ → id₁.val < id₂.val) ∧
     (∀ p id bnd, fb.val[2 * p]? = some id → fb.val[2 * p + 1]? = some bnd →
       id.val < nP.val ∧
-      scope_backend.Storage.free_bound_lookup s.t.scope id = .ok bnd) ∧
+      scope_backend.Storage.free_bound_lookup s.t.scope id = .ok (some bnd)) ∧
     (∀ id : U32, id.val < nP.val →
-      ∀ bnd, scope_backend.Storage.free_bound_lookup s.t.scope id = .ok bnd →
+      ∀ bnd, scope_backend.Storage.free_bound_lookup s.t.scope id = .ok (some bnd) →
       bnd.val ≥ scope_backend.FREE_SAT.val →
       ∃ p, fb.val[2 * p]? = some id ∧ fb.val[2 * p + 1]? = some bnd)
   hintsOK : ∃ hi, hint_index.HintIndex.new img = .ok hi ∧
@@ -409,14 +397,28 @@ structure BaseImageOK (img : flat.Image) (s : parse.Input) : Prop where
             hashes.val[i]? = some h) ∧
     (∃ di, storage.packed.DenseIndex.new img flat.DECL_INDEX = .ok di)
 
+/-- The arenas of a packed input have representable lengths: a loaded image's counts fit, and every
+push checks its room. -/
+structure ArenasBounded (s : parse.Input) : Prop where
+  packed : arenaLen s.t.scope.packed ≤ Usize.max
+  extra : arenaLen s.t.scope.extra ≤ Usize.max
+  levelArgs : arenaLen s.t.scope.level_args ≤ Usize.max
+  wideMasks : arenaLen s.t.scope.wide_masks ≤ Usize.max
+  nats : arenaLen s.t.scope.nats ≤ Usize.max
+  strs : arenaLen s.t.scope.strs ≤ Usize.max
+  freeBounds : arenaLen s.t.scope.free_bounds ≤ Usize.max
+  levels : arenaLen s.t.u.levels ≤ Usize.max
+  names : arenaLen s.env.names ≤ Usize.max
+  nameKeys : arenaLen s.env.name_keys ≤ Usize.max
+
 /-- Packed / flat-backed physical invariant generalizing `InputUnpacked` (`stateful-layer-m6.md`
-§5.1): uses flat-aware `PackedNameKeysOK` and `PackedTermsPhysOK` (no `InMemoryArenaWF` /
-`base.flat = none` restriction), covers flat-backed `storage::Base` across all 10 storage arenas,
+§5.1): uses flat-aware `PackedNameKeysOK` and `PackedTermsPhysOK`, bounds the arenas' lengths, covers flat-backed `storage::Base` across all 10 storage arenas,
 flat-backed `storage::Map` across `u.map`, `name_map`, `name_intern`, and `decls`, single-base-
 image coherence (`SingleBaseImage` + `BaseImageOK`), `OwnerMapOK`, and `HintIndexOK`. -/
 structure RepPacked (s : parse.Input) (rows : U32 → Option env.Decl) : Prop where
   envRows : EnvRows s.env rows
   keys : PackedNameKeysOK s.env
+  bounded : ArenasBounded s
   terms : PackedTermsPhysOK s.t
   termNames : TermNamesIn s.t s.env.names
   envNames : EnvNamesIn rows (arenaLen s.env.names)
@@ -629,7 +631,6 @@ structure RepMFailed (s : parse.Input) (k : Model.KM) (g : RepGhost) (ctr : Nat)
   effectiveForward : ∀ r ∈ k.effectiveRows, ∃ h raw, g.rows h = some raw ∧ DenotesRow s raw r
   marks : RepMarksM s k g ctr
   caches : RepCachesFailed s
-  jobs : RepJobsFailed s
 
 /-- `Eq`, or a copy of it (`parse/views.rs:28, 744-747`). -/
 def IsEqName (n : Model.Name) : Prop :=
@@ -683,7 +684,7 @@ theorem QuotEqNameM6.of_thaw {kF : Model.FrozenK} (hq : kF.Quiescent)
 
 /-- Structural base-arena equality between a sealed `storage.Base T` and an active
 `verified_arena.Arena T` (`snapshot/thaw.rs`). -/
-def BaseMatchesArena {T : Type} [ArenaRecord T] (inst : storage.PageRecord T)
+def BaseMatchesArena {T : Type} [Leap.EndStatement.ArenaRecord T] (inst : storage.PageRecord T)
     (b : storage.Base T) (a : verified_arena.Arena T) : Prop :=
   FlatBaseOK inst b ∧
   b.len.val = arenaLen a ∧
@@ -711,8 +712,8 @@ structure RepFrozen (fr : snapshot.thaw.Frozen) (k : Model.FrozenK) (s₀ : pars
     fr.storage.nats s₀.t.scope.nats
   strs : BaseMatchesArena alloc.sync.ArcString.Insts.Leap_kernelStoragePageRecord
     fr.storage.strs s₀.t.scope.strs
-  freeBounds : BaseMatchesArena ArrayU322.Insts.Leap_kernelStoragePageRecord
-    fr.storage.free_bounds s₀.t.scope.free_bounds
+  freeBounds : ∃ s₁, scope_backend.Storage.flush_free_tail s₀.t.scope = .ok s₁ ∧
+    BaseMatchesArena ArrayU322.Insts.Leap_kernelStoragePageRecord fr.storage.free_bounds s₁.free_bounds
   hintsMatch : fr.storage.hints = s₀.t.scope.hints.packed ∧
     HintIndexOK s₀.t.scope.hints s₀.t.scope s₀.env.names
   levels : BaseMatchesArena level_ast.Univ.Insts.Leap_kernelStoragePageRecord
@@ -1010,7 +1011,7 @@ def checkpointWithDraw (drawAns : Option U64) (self : parse.Input) :
   match r with
   | core.result.Result.Ok _ =>
     parse.transaction.Input.checkpoint_after_flush self1 drawAns
-  | core.result.Result.Err e => ok (core.result.Result.Err e, self1)
+  | core.result.Result.Err e => Result.ok (core.result.Result.Err e, self1)
 
 /-- Exact source pin for `checkpointWithDraw`: when the extracted `CHECKPOINTS`/`next_checkpoint`
 draw returns `o`, `parse.transaction.Input.checkpoint` is identically `checkpointWithDraw o`. -/
@@ -1249,7 +1250,7 @@ def openModuleArtifactDraw (draw₁ draw₂ : Option U64) (self : parse.Input)
         core.convert.IntoFrom.into
           error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
           "kernel artifact entry requires no active module")
-      ok (core.result.Result.Err e, self)
+      Result.ok (core.result.Result.Err e, self)
     else
       let o ← parse.views.Input.native_module_name self module.index
       let b1 ←
@@ -1263,7 +1264,7 @@ def openModuleArtifactDraw (draw₁ draw₂ : Option U64) (self : parse.Input)
           core.convert.IntoFrom.into
             error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
             "kernel artifact entry requires its registered module name")
-        ok (core.result.Result.Err e, self)
+        Result.ok (core.result.Result.Err e, self)
       else
         let b2 ← parse.views.Input.has_unowned_declarations self
         if b2
@@ -1272,7 +1273,7 @@ def openModuleArtifactDraw (draw₁ draw₂ : Option U64) (self : parse.Input)
             core.convert.IntoFrom.into
               error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
               "kernel artifact input contains unowned declarations; import a bootstrap section first")
-          ok (core.result.Result.Err e, self)
+          Result.ok (core.result.Result.Err e, self)
         else
           let (r1, self1) ← checkpointWithDraw draw₁ self
           match r1 with
@@ -1286,7 +1287,7 @@ def openModuleArtifactDraw (draw₁ draw₂ : Option U64) (self : parse.Input)
                   module.name s module.partial_axioms
               match r3 with
               | core.result.Result.Ok _ =>
-                ok (core.result.Result.Ok
+                Result.ok (core.result.Result.Ok
                   {
                     module := checkpoint,
                     publication := val,
@@ -1302,18 +1303,18 @@ def openModuleArtifactDraw (draw₁ draw₂ : Option U64) (self : parse.Input)
                     }
                 match r4 with
                 | core.result.Result.Ok _ =>
-                  ok (core.result.Result.Err error1, self4)
+                  Result.ok (core.result.Result.Err error1, self4)
                 | core.result.Result.Err e =>
-                  ok (core.result.Result.Err e, self4)
+                  Result.ok (core.result.Result.Err e, self4)
             | core.result.Result.Err error1 =>
               let (r3, self3) ← parse.transaction.Input.rollback self2 val
               match r3 with
               | core.result.Result.Ok _ =>
-                ok (core.result.Result.Err error1, self3)
+                Result.ok (core.result.Result.Err error1, self3)
               | core.result.Result.Err e =>
-                ok (core.result.Result.Err e, self3)
-          | core.result.Result.Err e => ok (core.result.Result.Err e, self1)
-  | core.result.Result.Err e => ok (core.result.Result.Err e, self)
+                Result.ok (core.result.Result.Err e, self3)
+          | core.result.Result.Err e => Result.ok (core.result.Result.Err e, self1)
+  | core.result.Result.Err e => Result.ok (core.result.Result.Err e, self)
 
 /-- Draw-explicit verbatim extraction of `parse.artifact.Input.begin_module_artifact`
 (`Funs.lean:106424-106437`) with only `open_module_artifact` replaced by
@@ -1329,8 +1330,8 @@ def beginModuleArtifactDraw (draw₁ draw₂ : Option U64) (self : parse.Input)
     match r1 with
     | core.result.Result.Ok val =>
       openModuleArtifactDraw draw₁ draw₂ self module val
-    | core.result.Result.Err e => ok (core.result.Result.Err e, self)
-  | core.result.Result.Err e => ok (core.result.Result.Err e, self)
+    | core.result.Result.Err e => Result.ok (core.result.Result.Err e, self)
+  | core.result.Result.Err e => Result.ok (core.result.Result.Err e, self)
 
 /-- Draw-explicit verbatim extraction of `parse.artifact.Input.import_hashed_artifact`
 (`Funs.lean:106245-106329`) with only `open_module_artifact` replaced by
@@ -1349,7 +1350,7 @@ def importHashedArtifactDraw {H : Type _} (SectionHasherInst : parse.artifact.Se
       core.convert.IntoFrom.into
         error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
         "kernel artifact section hash mismatch")
-    ok (core.result.Result.Err e, self)
+    Result.ok (core.result.Result.Err e, self)
   else
     let r ← parse.artifact.Module.resolve_imports module self
     match r with
@@ -1397,27 +1398,27 @@ def importHashedArtifactDraw {H : Type _} (SectionHasherInst : parse.artifact.Se
                   { self3 with views := { self3.views with artifacts := m } }
                   val2.publication
               match r4 with
-              | core.result.Result.Ok _ => ok (r1, self4)
+              | core.result.Result.Ok _ => Result.ok (r1, self4)
               | core.result.Result.Err e =>
-                ok (core.result.Result.Err e, self4)
+                Result.ok (core.result.Result.Err e, self4)
             | core.result.Result.Err error1 =>
               let (r4, self4) ←
                 parse.transaction.Input.rollback self3 val2.publication
               match r4 with
               | core.result.Result.Ok _ =>
-                ok (core.result.Result.Err error1, self4)
+                Result.ok (core.result.Result.Err error1, self4)
               | core.result.Result.Err e =>
-                ok (core.result.Result.Err e, self4)
+                Result.ok (core.result.Result.Err e, self4)
           | core.result.Result.Err error1 =>
             let (r3, self3) ←
               parse.artifact.Input.rollback_module_artifact self2 val2
             match r3 with
             | core.result.Result.Ok _ =>
-              ok (core.result.Result.Err error1, self3)
-            | core.result.Result.Err e => ok (core.result.Result.Err e, self3)
-        | core.result.Result.Err e => ok (core.result.Result.Err e, self1)
-      | core.result.Result.Err _ => ok (r1, self)
-    | core.result.Result.Err e => ok (core.result.Result.Err e, self)
+              Result.ok (core.result.Result.Err error1, self3)
+            | core.result.Result.Err e => Result.ok (core.result.Result.Err e, self3)
+        | core.result.Result.Err e => Result.ok (core.result.Result.Err e, self1)
+      | core.result.Result.Err _ => Result.ok (r1, self)
+    | core.result.Result.Err e => Result.ok (core.result.Result.Err e, self)
 
 /-- Draw-explicit verbatim extraction of `parse.artifact.io.Input.import_module_artifact`
 (`Funs.lean:106334-106342`). -/
@@ -2185,9 +2186,9 @@ structure ImageEncodesInput (img : flat.Image) (s₀ : parse.Input) (bootstrap :
       ∀ id₁ id₂, fb.val[2 * p]? = some id₁ → fb.val[2 * q]? = some id₂ → id₁.val < id₂.val) ∧
     (∀ p id bnd, fb.val[2 * p]? = some id → fb.val[2 * p + 1]? = some bnd →
       id.val < arenaLen s₀.t.scope.packed ∧
-      scope_backend.Storage.free_bound_lookup s₀.t.scope id = .ok bnd) ∧
+      scope_backend.Storage.free_bound_lookup s₀.t.scope id = .ok (some bnd)) ∧
     (∀ id : U32, id.val < arenaLen s₀.t.scope.packed →
-      ∀ bnd, scope_backend.Storage.free_bound_lookup s₀.t.scope id = .ok bnd →
+      ∀ bnd, scope_backend.Storage.free_bound_lookup s₀.t.scope id = .ok (some bnd) →
       bnd.val ≥ scope_backend.FREE_SAT.val →
       ∃ p, fb.val[2 * p]? = some id ∧ fb.val[2 * p + 1]? = some bnd)
   freeNamesEq : ∃ fn, flat.Image.u32s img flat.FREE_NAMES = .ok fn
@@ -2245,19 +2246,94 @@ theorem encode_bootstrap_registry_sim {s : parse.Input} {k : Model.KM} {g : RepG
       (digestOfArray rawTc) := by
   sorry
 
-/-- Snapshot writer (`snapshot.encode.encode` on `ByteBuf`, `stateful-layer-m6.md` §5.2 I):
-encodes a quiescent `RepM` input (via either the fresh 20-section or `shared_base_image` extending
-path, with zero `Arc::ptr_eq` axiom via `RepPacked.baseCoherence`) so that any `flat.Image.load`
-over a `Backing` exposing `buf.bytes` satisfies `ImageEncodesInput img s (bytesOfU8List bootstrap.val)`. -/
+/-- Snapshot writer (`Layered.Check.encodeReply r` on `ByteBuf`, `stateful-layer-m6.md` §5.2 I), on the one
+call the kernel makes (`snapshot::write_bootstrap`): universally quantified over every 10-bit `PtrEqReplies`
+record `r`, the registry `encode_bootstrap_registry` returns, encoded at `BOOTSTRAP_SOURCE` from a quiescent
+`RepM` input by either the fresh or the extending path, is such that any `flat.Image.load` over a `Backing`
+exposing `buf.bytes` satisfies `ImageEncodesInput img s (bytesOfU8List reg.val)`. -/
 theorem snapshot_encode_sim {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    {bootstrap : Slice Std.U8} {src : U64 × U64} {ioErr : core.io.error.Error} {buf : ByteBuf}
+    {rawSecs : Slice (U32 × Array Std.U8 32#usize)} {rawTc : Array Std.U8 32#usize}
+    {reg : alloc.vec.Vec Std.U8}
+    {r : Layered.Check.PtrEqReplies} {ioErr : core.io.error.Error} {buf : ByteBuf}
     (hrep : RepM s k g ctr) (hq : k.Quiescent)
-    (hcall : snapshot.encode.encode (ByteBuf.writeInst ioErr) (ByteBuf.seekInst ioErr)
-      s bootstrap src ByteBuf.empty = .ok (.Ok buf)) :
+    (hreg : parse.artifact.io.bootstrap.encode_bootstrap_registry s rawSecs rawTc = .ok (.Ok reg))
+    (hcall : Layered.Check.encodeReply r (ByteBuf.writeInst ioErr) (ByteBuf.seekInst ioErr)
+      s (alloc.vec.Vec.deref reg) snapshot.BOOTSTRAP_SOURCE ByteBuf.empty = .ok (.Ok buf)) :
     ∀ (backing : Backing) (img : flat.Image),
       BackingBytes backing buf.bytes →
-      flat.Image.load backing src = .ok (.Ok img) →
-      ImageEncodesInput img s (bytesOfU8List bootstrap.val) := by
+      flat.Image.load backing snapshot.BOOTSTRAP_SOURCE = .ok (.Ok img) →
+      ImageEncodesInput img s (bytesOfU8List reg.val) := by
+  sorry
+
+/-- Source corollary of `snapshot_encode_sim` for `snapshot.encode.encode` via
+`Layered.Check.encode_eq_some_reply`. -/
+theorem snapshot_encode_sim_source {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {rawSecs : Slice (U32 × Array Std.U8 32#usize)} {rawTc : Array Std.U8 32#usize}
+    {reg : alloc.vec.Vec Std.U8} {ioErr : core.io.error.Error} {buf : ByteBuf}
+    (hrep : RepM s k g ctr) (hq : k.Quiescent)
+    (hreg : parse.artifact.io.bootstrap.encode_bootstrap_registry s rawSecs rawTc = .ok (.Ok reg))
+    (hcall : snapshot.encode.encode (ByteBuf.writeInst ioErr) (ByteBuf.seekInst ioErr)
+      s (alloc.vec.Vec.deref reg) snapshot.BOOTSTRAP_SOURCE ByteBuf.empty = .ok (.Ok buf)) :
+    ∀ (backing : Backing) (img : flat.Image),
+      BackingBytes backing buf.bytes →
+      flat.Image.load backing snapshot.BOOTSTRAP_SOURCE = .ok (.Ok img) →
+      ImageEncodesInput img s (bytesOfU8List reg.val) := by
+  obtain ⟨r, hr⟩ := Layered.Check.encode_eq_some_reply _ _ _ _ _ _ _ hcall
+  exact snapshot_encode_sim hrep hq hreg hr
+
+/-- The bytes a `ByteBuf` holds, as the file-sink model of `Image/Writer.lean` sees them. -/
+def ByteBuf.sink (b : ByteBuf) : FileSink := ⟨b.bytes.map u8OfUInt8, b.pos⟩
+
+/-- `ByteBuf`'s writer and seeker follow the file-sink model. -/
+theorem byteBuf_sinkFollows (ioErr : core.io.error.Error) :
+    SinkFollows (ByteBuf.writeInst ioErr) (ByteBuf.seekInst ioErr) ByteBuf.sink := by
+  sorry
+
+/-- O1: an image `flat.Image.load` accepts from a backing exposing `bytes` passes the directory reading on
+those bytes, at either bootstrap flag (`loadDirectory` does not read it; `LoaderAgrees.load_spec`). -/
+theorem loadDirectory_of_load {backing : Backing} {bytes : List UInt8} {src : U64 × U64}
+    {img : alloc.sync.Arc flat.Image} {fp : U64} (boot : Bool) (w64 : System.Platform.numBits = 64)
+    (hb : BackingBytes backing bytes) (hfp : _root_.flat.fingerprint = Result.ok fp)
+    (h : flat.Image.load backing src = .ok (.Ok img)) :
+    ∃ d, Leap.Image.loadDirectory (Leap.Image.formatOfWith boot src fp) ⟨bytes.toArray⟩ = .ok d := by
+  sorry
+
+/-- A quiescent `RepM` input meets the writer's input invariants and the single-base-image premise. -/
+theorem repM_writer_inputs {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    (hrep : RepM s k g ctr) (hq : k.Quiescent) :
+    Layered.Check.WriterStoreOK s ∧
+      ∃ baseOpt, Layered.Check.SingleBaseImageCoherent s baseOpt ∧
+        ∀ img, baseOpt = some img → Layered.Check.ExtendingBaseOK s img := by
+  sorry
+
+/-- A quiescent `RepM` input whose bootstrap registry encodes meets the registry writer's view invariants for
+the encoded sections. -/
+theorem repM_bootstrap_views {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {rawSecs : Slice (U32 × Array Std.U8 32#usize)} {rawTc : Array Std.U8 32#usize}
+    {reg : alloc.vec.Vec Std.U8}
+    (hrep : RepM s k g ctr) (hq : k.Quiescent)
+    (hreg : parse.artifact.io.bootstrap.encode_bootstrap_registry s rawSecs rawTc = .ok (.Ok reg)) :
+    Layered.Check.BootstrapViewsOK s rawSecs := by
+  sorry
+
+/-- Row 16's consumer, the proof route of `snapshot_encode_sim`: `WriteBootstrapDecodes` over
+`repM_writer_inputs`, `repM_bootstrap_views` and `byteBuf_sinkFollows`, with the directory checks from the
+loader's acceptance (`dirChecks_of_loadDirectory`), gives `ImageEncodesInput` with the registry as its
+bootstrap payload. -/
+theorem bootstrap_encode_sim_of_decodes (hkey : SortUnstableByKeyLaw) (hsort : SortUnstableByLaw)
+    (hboot : Layered.Check.WriteBootstrapDecodes)
+    {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {rawSecs : Slice (U32 × Array Std.U8 32#usize)} {rawTc : Array Std.U8 32#usize}
+    {reg : alloc.vec.Vec Std.U8}
+    {r : Layered.Check.PtrEqReplies} {ioErr : core.io.error.Error} {buf : ByteBuf}
+    (hrep : RepM s k g ctr) (hq : k.Quiescent)
+    (hreg : parse.artifact.io.bootstrap.encode_bootstrap_registry s rawSecs rawTc = .ok (.Ok reg))
+    (hcall : Layered.Check.encodeReply r (ByteBuf.writeInst ioErr) (ByteBuf.seekInst ioErr)
+      s (alloc.vec.Vec.deref reg) snapshot.BOOTSTRAP_SOURCE ByteBuf.empty = .ok (.Ok buf)) :
+    ∀ (backing : Backing) (img : flat.Image),
+      BackingBytes backing buf.bytes →
+      flat.Image.load backing snapshot.BOOTSTRAP_SOURCE = .ok (.Ok img) →
+      ImageEncodesInput img s (bytesOfU8List reg.val) := by
   sorry
 
 /-- Bootstrap image helper (`snapshot.thaw.from_image`): decodes a flat image satisfying
@@ -2276,20 +2352,21 @@ theorem from_image_sim {img : alloc.sync.Arc flat.Image} {s₀ s' : parse.Input}
 
 /-- Bootstrap registry decoder (`parse.artifact.io.bootstrap.decode_bootstrap_registry`) paired
 with `check_quotient_members` inside `load_bootstrap_mapped{,_root}`: takes separate writer
-`(rawSecsW, rawTcW)` and loader `(rawSecsL, rawTcL)` arguments, proves that a successful load
-verifies the loader's sections and toolchain against the encoded bootstrap registry, and restores
+`(rawSecsW, rawTcW)` and loader `(rawSecsL, rawTcL)` arguments, quantifies over any `PtrEqReplies`
+record `r` on `Layered.Check.encodeReply r`, proves that a successful load verifies the loader's
+sections and toolchain against the encoded bootstrap registry, and restores
 `RepM s' (k₀.loadBootstrap isRoot) g' 0`. -/
 theorem load_bootstrap_mapped_sim {s₀ s' : parse.Input} {k₀ : Model.KM} {g₀ : RepGhost}
     {ctr₀ : Nat} {backing : Backing}
     {rawSecsW rawSecsL : Slice (U32 × Array Std.U8 32#usize)}
     {rawTcW rawTcL : Array Std.U8 32#usize}
-    {reg : alloc.vec.Vec Std.U8} {hreg : reg.val.length ≤ Usize.max}
-    {ioErr : core.io.error.Error} {buf : ByteBuf}
+    {reg : alloc.vec.Vec Std.U8}
+    {r : Layered.Check.PtrEqReplies} {ioErr : core.io.error.Error} {buf : ByteBuf}
     {threads : NonZeroUsize} (isRoot : Bool)
     (hrep₀ : RepM s₀ k₀ g₀ ctr₀) (hq₀ : k₀.Quiescent)
     (hregEnc : parse.artifact.io.bootstrap.encode_bootstrap_registry s₀ rawSecsW rawTcW = .ok (.Ok reg))
-    (himgEnc : snapshot.encode.encode (ByteBuf.writeInst ioErr) (ByteBuf.seekInst ioErr)
-      s₀ (Slice.from reg.val hreg) (0#u64, 0#u64) ByteBuf.empty = .ok (.Ok buf))
+    (himgEnc : Layered.Check.encodeReply r (ByteBuf.writeInst ioErr) (ByteBuf.seekInst ioErr)
+      s₀ (alloc.vec.Vec.deref reg) snapshot.BOOTSTRAP_SOURCE ByteBuf.empty = .ok (.Ok buf))
     (hback : BackingBytes backing buf.bytes)
     (hload : (if isRoot then snapshot.load_bootstrap_mapped_root else snapshot.load_bootstrap_mapped)
       backing rawSecsL rawTcL threads = .ok (.Ok s')) :

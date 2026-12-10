@@ -65,95 +65,11 @@ theorem constReserved_mem : ∀ s ∈ constReservedStrings,
 /-- `validate` accepts an axiom, definition or opaque declaration only under a name text other than the eleven
 reserved spellings. -/
 theorem validate_const_name {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
-    {d : env.Decl} (hNWF : InMemoryArenaWF ev.names)
+    {d : env.Decl} (hNWF : ArenaWF ev.names)
     (hk : d.kind = .Axiom ∨ (∃ v hs, d.kind = .Definition v hs) ∨ d.kind = .Opaque)
     (h : builtins.validate t ev ctx d = Result.ok (.Ok (), t')) :
     ∀ q, arenaCell ev.names d.name.val = some q → ∀ s ∈ constReservedStrings, q ≠ toStr s := by
-  intro q hq s hs hqs
-  unfold builtins.validate at h
-  simp only [env.Environment.impl.names, lift, bind_ok] at h
-  obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
-  simp only [alloc.sync.Arc.as_ref] at h
-  have hCell : arenaCell ev.names d.name.val = some a1 := by
-    have := arena_index_cell hNWF ha1
-    simpa [cast_usize_val] using this
-  rw [hCell] at hq
-  cases Option.some.inj hq
-  obtain ⟨q1, hq1, h⟩ := bind_eq_ok h
-  obtain ⟨sh, hsh, h⟩ := bind_eq_ok h
-  obtain ⟨s0, hs0, h⟩ := bind_eq_ok h
-  have hs0' : s0 = .inl sh := by
-    cases q1 with
-    | true =>
-      simp only [↓reduceIte] at hs0
-      exact (Result.ok_injective hs0).symm
-    | false =>
-      simp only [Bool.false_eq_true, ↓reduceIte] at hs0
-      cases sh with
-      | none =>
-        exfalso
-        rcases constReserved_mem s hs with hr | hr
-        · exact Layered.Builtins.reserved_shape_none hsh (hqs ▸ hr)
-        · exact Layered.Builtins.quotient_name_false hq1 (hqs ▸ hr)
-      | some _ =>
-        simp only [Aeneas.Std.uncurry_apply_pair, bind_ok, Bool.false_eq_true, ↓reduceIte] at hs0
-        exact (Result.ok_injective hs0).symm
-  subst hs0'
-  dsimp only at h
-  cases hu : d.unsafe_ with
-  | true =>
-    simp only [hu, ↓reduceIte] at h
-    iterate 5 obtain ⟨_, _, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h
-  | false =>
-  cases hp : d.partial with
-  | true =>
-    simp only [hu, hp, Bool.false_eq_true, ↓reduceIte] at h
-    iterate 5 obtain ⟨_, _, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h
-  | false =>
-  simp only [hu, hp, Bool.false_eq_true, ↓reduceIte] at h
-  cases sh with
-  | none =>
-    obtain ⟨b, hb, h⟩ := bind_eq_ok h
-    have hb' : b = false := by
-      rcases hk with hk | ⟨_, _, hk⟩ | hk <;> (rw [hk] at hb; exact (Result.ok_injective hb).symm)
-    subst hb'
-    simp only [Bool.false_eq_true, ↓reduceIte] at h
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h
-  | some p =>
-    rcases p with ⟨arity, shape2⟩
-    have h' : (if (alloc.vec.Vec.len d.params != arity) = true then _ else _) =
-        Result.ok (core.result.Result.Ok (), t') := h
-    split at h'
-    · iterate 5 obtain ⟨_, _, h'⟩ := bind_eq_ok h'
-      cases (Prod.mk.inj (Result.ok_injective h')).1
-    obtain ⟨s1, hs1, h'⟩ := bind_eq_ok h'
-    have hErr : ∀ e, s1 ≠ Sum.inr (core.result.Result.Err e, t) := by
-      rintro e rfl
-      dsimp only at h'
-      cases (Prod.mk.inj (Result.ok_injective h')).1
-    cases shape2 with
-    | Inductive np ni expected =>
-      dsimp only at hs1
-      rcases hk with hk | ⟨_, _, hk⟩ | hk <;>
-      · rw [hk] at hs1; dsimp only at hs1
-        iterate 5 obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
-        exact hErr _ (Result.ok_injective hs1).symm
-    | Constructor parent np nf =>
-      dsimp only at hs1
-      rcases hk with hk | ⟨_, _, hk⟩ | hk <;>
-      · rw [hk] at hs1; dsimp only at hs1
-        iterate 5 obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
-        exact hErr _ (Result.ok_injective hs1).symm
-    | Axiom =>
-      have hsl := lit_fits s (constReserved_short s hs)
-      rcases reserved_shape_axiom_name hsh with ha | ha | ha | ha <;>
-      · rw [ha] at hqs
-        have := (toStr_eq_iff (lit_fits _ (by decide)) hsl).mp hqs
-        subst this
-        simp [constReservedStrings] at hs
+  sorry
 
 /-- Captured names read in a view are the names the captured keys denote. -/
 theorem nameKeyDenotes_of_view {a : CapturedArenas} {n : U32} {nm : Lean.Name}

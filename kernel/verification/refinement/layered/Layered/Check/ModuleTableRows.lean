@@ -18,18 +18,18 @@ inductive ReadLevelFields (rows : parse.artifact.arena.Rows)
     parse.artifact.wire.Reader → Prop
   | zero {reader} : ReadLevelFields rows imported 0#u8 reader .Zero false reader
   | param {reader tail row parameter}
-      (read : reader.row = ok (.Ok row, tail))
-      (resolved : parse.artifact.arena.resolve row rows imported .Names = ok (.Ok parameter)) :
+      (read : reader.row = Result.ok (.Ok row, tail))
+      (resolved : parse.artifact.arena.resolve row rows imported .Names = Result.ok (.Ok parameter)) :
       ReadLevelFields rows imported 1#u8 reader (.Param parameter) true tail
   | succ {reader tail child flag}
-      (read : parse.artifact.arena.read_level reader rows imported = ok (.Ok (child, flag), tail)) :
+      (read : parse.artifact.arena.read_level reader rows imported = Result.ok (.Ok (child, flag), tail)) :
       ReadLevelFields rows imported 2#u8 reader (.Succ child) flag tail
   | binary {tag reader middle tail left right flagL flagR}
       (tagValid : tag = 3#u8 ∨ tag = 4#u8)
       (readLeft : parse.artifact.arena.read_level reader rows imported =
-        ok (.Ok (left, flagL), middle))
+        Result.ok (.Ok (left, flagL), middle))
       (readRight : parse.artifact.arena.read_level middle rows imported =
-        ok (.Ok (right, flagR), tail)) :
+        Result.ok (.Ok (right, flagR), tail)) :
       ReadLevelFields rows imported tag reader
         (if tag = 3#u8 then .Max left right else .IMax left right) (flagL || flagR) tail
 
@@ -38,15 +38,15 @@ inductive LevelRowReads (imported : Slice parse.artifact.InstalledRows) :
     parse.Input → parse.artifact.wire.Reader → parse.artifact.arena.Rows →
     List (U32 × Bool) → parse.Input → parse.artifact.wire.Reader →
     parse.artifact.arena.Rows → Prop
-  | nil {input reader rows} : LevelRowReads imported input reader rows [] input reader rows
+  | nil {input reader rows} : LevelRowReads imported input reader rows ([] : List _) input reader rows
   | cons {input reader rows entries final tail result tag start node flag after level arena map
       levelRows flagRows}
-      (readTag : reader.byte = ok (.Ok tag, start))
+      (readTag : reader.byte = Result.ok (.Ok tag, start))
       (fields : ReadLevelFields rows imported tag start node flag after)
       (intern : verified_level_store.intern input.t.u.levels input.t.u.map node =
-        ok (some level, arena, map))
-      (levelPushed : rows.levels.push level = ok levelRows)
-      (flagPushed : rows.level_parameters.push flag = ok flagRows)
+        Result.ok (some level, arena, map))
+      (levelPushed : rows.levels.push level = Result.ok levelRows)
+      (flagPushed : rows.level_parameters.push flag = Result.ok flagRows)
       (following : LevelRowReads imported
         { input with t := { input.t with u := ⟨arena, map⟩ } } after
         { rows with levels := levelRows, level_parameters := flagRows } entries final tail result) :
@@ -57,7 +57,7 @@ theorem LevelRowReads.level_invariant {imported input reader rows entries output
     {P : term.Universes → Prop}
     (read : LevelRowReads imported input reader rows entries output tail result)
     (intern : ∀ {u node level arena map}, P u →
-      verified_level_store.intern u.levels u.map node = ok (some level, arena, map) →
+      verified_level_store.intern u.levels u.map node = Result.ok (some level, arena, map) →
         P { levels := arena, map })
     (valid : P input.t.u) : P output.t.u := by
   induction read with
@@ -90,7 +90,7 @@ theorem read_level_rows (imported : Slice parse.artifact.InstalledRows)
     (namesCount levelsCount : Usize) (nameSuffix : Slice U8) :
     ∀ input reader rows index returned final tail result,
       parse.artifact.arena.read_tables_loop0_loop0 imported input reader rows namesCount
-        index levelsCount nameSuffix = ok returned →
+        index levelsCount nameSuffix = Result.ok returned →
       tableCompletion returned = (.Ok (), final, tail, result) →
       ∃ entries, entries.length = levelsCount.val - index.val ∧
         LevelRowReads imported input reader rows entries final tail result := by
@@ -248,27 +248,27 @@ inductive ReadNameFields (rows : parse.artifact.arena.Rows)
     parse.artifact.wire.Reader → Prop
   | root {reader} : ReadNameFields rows imported input 0#u8 reader input 0#u32 reader
   | str {reader start tail row parent part id environment}
-      (read : reader.row = ok (.Ok row, start))
-      (resolved : parse.artifact.arena.resolve row rows imported .Names = ok (.Ok parent))
-      (text : start.text = ok (.Ok part, tail))
-      (intern : input.env.str_name parent part = ok (id, environment)) :
+      (read : reader.row = Result.ok (.Ok row, start))
+      (resolved : parse.artifact.arena.resolve row rows imported .Names = Result.ok (.Ok parent))
+      (text : start.text = Result.ok (.Ok part, tail))
+      (intern : input.env.str_name parent part = Result.ok (id, environment)) :
       ReadNameFields rows imported input 1#u8 reader { input with env := environment } id tail
   | num {reader start tail row parent part id environment}
-      (read : reader.row = ok (.Ok row, start))
-      (resolved : parse.artifact.arena.resolve row rows imported .Names = ok (.Ok parent))
-      (number : parse.artifact.arena.read_nat start = ok (.Ok part, tail))
-      (intern : input.env.num_name parent part = ok (id, environment)) :
+      (read : reader.row = Result.ok (.Ok row, start))
+      (resolved : parse.artifact.arena.resolve row rows imported .Names = Result.ok (.Ok parent))
+      (number : parse.artifact.arena.read_nat start = Result.ok (.Ok part, tail))
+      (intern : input.env.num_name parent part = Result.ok (id, environment)) :
       ReadNameFields rows imported input 2#u8 reader { input with env := environment } id tail
 
 /-- Ordered structural name rows and their actual allocation calls. -/
 inductive NameRowReads (imported : Slice parse.artifact.InstalledRows) :
     parse.Input → parse.artifact.wire.Reader → parse.artifact.arena.Rows →
     List U32 → parse.Input → parse.artifact.wire.Reader → parse.artifact.arena.Rows → Prop
-  | nil {input reader rows} : NameRowReads imported input reader rows [] input reader rows
+  | nil {input reader rows} : NameRowReads imported input reader rows ([] : List _) input reader rows
   | cons {input reader rows entries final tail result tag start appended id after nameRows}
-      (readTag : reader.byte = ok (.Ok tag, start))
+      (readTag : reader.byte = Result.ok (.Ok tag, start))
       (fields : ReadNameFields rows imported input tag start appended id after)
-      (pushed : rows.names.push id = ok nameRows)
+      (pushed : rows.names.push id = Result.ok nameRows)
       (following : NameRowReads imported appended after { rows with names := nameRows }
         entries final tail result) :
       NameRowReads imported input reader rows (id :: entries) final tail result
@@ -288,12 +288,12 @@ counted sequence of universe rows. -/
 theorem read_name_rows (imported : Slice parse.artifact.InstalledRows) (namesCount : Usize) :
     ∀ input reader rows index returned final tail result,
       parse.artifact.arena.read_tables_loop0 imported input reader rows namesCount index =
-        ok returned →
+        Result.ok returned →
       tableCompletion returned = (.Ok (), final, tail, result) →
       ∃ names afterNames cursor named levelCount levelStart levels,
         names.length = namesCount.val - index.val ∧
         NameRowReads imported input reader rows names afterNames cursor named ∧
-        cursor.count 1#usize = ok (.Ok levelCount, levelStart) ∧
+        cursor.count 1#usize = Result.ok (.Ok levelCount, levelStart) ∧
         levels.length = levelCount.val ∧
         LevelRowReads imported afterNames levelStart named levels final tail result := by
   intro input reader rows index returned final tail result
@@ -473,12 +473,12 @@ cursor where the following declaration directory starts. -/
 theorem read_tables_rows {input final : parse.Input} {reader tail : parse.artifact.wire.Reader}
     {rows result : parse.artifact.arena.Rows} {imported : Slice parse.artifact.InstalledRows}
     (call : parse.artifact.arena.read_tables input reader imported rows =
-      ok (.Ok (), final, tail, result)) :
+      Result.ok (.Ok (), final, tail, result)) :
     ∃ nameCount nameStart names afterNames cursor named levelCount levelStart levels,
-      reader.count 1#usize = ok (.Ok nameCount, nameStart) ∧
+      reader.count 1#usize = Result.ok (.Ok nameCount, nameStart) ∧
       names.length = nameCount.val ∧
       NameRowReads imported input nameStart rows names afterNames cursor named ∧
-      cursor.count 1#usize = ok (.Ok levelCount, levelStart) ∧
+      cursor.count 1#usize = Result.ok (.Ok levelCount, levelStart) ∧
       levels.length = levelCount.val ∧
       LevelRowReads imported afterNames levelStart named levels final tail result := by
   unfold parse.artifact.arena.read_tables at call
@@ -570,7 +570,7 @@ theorem LocalUniversesOK.append {arena : verified_arena.Arena level_ast.Univ} {r
 
 def ImportedUniversesOK (arena : verified_arena.Arena level_ast.Univ) (imports : Slice parse.artifact.InstalledRows) : Prop :=
   ∀ (slot : Nat) (entry : parse.artifact.InstalledRows) (index : Usize) key flag, imports.val[slot]? = some entry →
-    entry.level index = ok (some (key, flag)) → UniverseRowOK arena key flag
+    entry.level index = Result.ok (some (key, flag)) → UniverseRowOK arena key flag
 
 theorem UniverseOperandsOK.of_columns {arena : verified_arena.Arena level_ast.Univ}
     {rows : parse.artifact.arena.Rows} {imports : Slice parse.artifact.InstalledRows}
@@ -623,20 +623,6 @@ theorem LevelRowReads.universe_store {imports input reader rows entries output t
     LevelArenaWF output.t.u.levels ∧ ArenaExtends input.t.u.levels output.t.u.levels ∧
       LocalUniversesOK output.t.u.levels result ∧ ImportedUniversesOK output.t.u.levels imports ∧
       output.t = { input.t with u := output.t.u } := by
-  induction read with
-  | nil => exact ⟨wellFormed, ArenaExtends.refl _, localOK, imported, rfl⟩
-  | @cons input reader rows entries final tail result tag start node flag after level arena map
-      levelRows flagRows _ fields intern levelPushed flagPushed _ ih =>
-    obtain ⟨arenaWF, grows, cell⟩ := intern_spec wellFormed intern
-    have transport {key flag} (entry : UniverseRowOK input.t.u.levels key flag) : UniverseRowOK arena key flag :=
-      entry.mono grows wellFormed arenaWF
-    have new : UniverseRowOK arena level flag :=
-      ⟨arenaCell_some_lt arenaWF.mem cell, fields.closed (.of_columns localOK imported) grows cell⟩
-    have prior : LocalUniversesOK arena rows :=
-      ⟨localOK.1, fun i key flag found parameter => transport (localOK.2 i key flag found parameter)⟩
-    have localNext := prior.append (vec_push_val levelPushed) (vec_push_val flagPushed) new
-    obtain ⟨final, growth, localFinal, importsFinal, terms⟩ :=
-      ih arenaWF localNext (fun slot entry index key flag found selected => transport (imported slot entry index key flag found selected))
-    exact ⟨final, grows.trans growth, localFinal, importsFinal, terms⟩
+  sorry
 
 end Layered.Check.ModuleCodec

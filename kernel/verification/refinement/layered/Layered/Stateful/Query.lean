@@ -1,4 +1,7 @@
 import Layered.Stateful.Marks
+import Layered.Stateful.HostBridge
+import Layered.Check.QueryRead
+import Layered.Check.QueryRetry
 
 /-!
 # Milestone 3 simulation blueprint: queries and inspections (`parse/query.rs`, `parse.rs`)
@@ -12,22 +15,21 @@ read-only inspections (`get_decl`, `get_level`, `get_node`) into routine lemmas 
 - `parse.query.open` opening `n` λ/let binders and preserving `EnginePhysOK` + `TermsPrefix`;
 - `parse.query.check_levels` guaranteeing universe-parameter membership;
 - `parse.query.answer` physical frame (on `Ok` and `Err`) and soundness (`Model.Answers` on `Ok`);
-- `parse.query.Input.query_loop` on-demand native-verdict loop (combining `answer` with
+- `parse.query.Input.query_loop0_loop0` on-demand native-verdict loop (combining `answer` with
   `native_authorized_phys_frame` and `rep_phys_after_refused_query`);
-- top-level simulation theorems for `whnf_under`, `infer_under`, `is_def_eq_under`, `get_decl`,
-  `get_level`, and `get_node`.
+- `get_decl`, `get_level`, and `get_node`.
 
-Re-pin note (`kernel/src` at `c34cd01426`): `parse/query.rs:56-73` adds explicit duplicate-param
-(`has_duplicates(&params)`) and free-local (`has_free_at`) checks before `check_string_literals`,
-discharging `ps.Nodup` and closedness directly on the `Ok` path without needing external
-preconditions.
+The entry points `whnf_under`, `infer_under` and `is_def_eq_under` run `flush` first; their
+simulation theorems are in `Layered.Stateful.Flush`. `query` refuses invalid or duplicate parameters
+and free locals (`parse/query.rs`) before `check_string_literals`, which gives `ps.Nodup`, the
+parameter denotations and closedness on the `Ok` path.
 -/
 
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel KernelModel
 open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels
-open Layered.Terms Layered.Check Layered.Session Layered.Sim
+open Layered.Terms Layered.Check Layered.Sim
 
 namespace Layered.Stateful
 
@@ -39,7 +41,7 @@ unchanged on both `Ok` and `Err`. -/
 theorem check_string_literals_rep_frame {s s' : parse.Input} {k : Model.K} {g : RepGhost}
     {ctr : Nat} {e : U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hrep : Rep s k g ctr) (he : e.val < arenaLen s.t.scope.nodes)
+    (hrep : Rep s k g ctr) (he : e.val < termLen s.t.scope)
     (hcall : parse.Input.check_string_literals s e = .ok (r, s')) :
     Rep s' k g ctr ∧ s'.t = s.t ∧ s'.env = s.env := by
   sorry
@@ -54,12 +56,12 @@ theorem query_store_setup {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : 
     (hknown : parse.Input.live_known s = .ok known)
     (hpool : parse.Input.pooled_verdicts s known = .ok vs)
     (hst : nbe.Store.with_verdicts known vs = .ok st) :
-    StorePhysOK st s.t.scope.nodes s.env.names ∧
+    StorePhysOK st s.t.scope s.env.names ∧
     HolderOK s.t s.env st.verdict_known st.native ∧
     KnownNamesIn known s.env.names := by
   sorry
 
-/-! ### `open`, `check_levels`, `answer`, and `query_loop` -/
+/-! ### `open`, `check_levels`, `answer`, and the query retry loop (`query_loop0_loop0`) -/
 
 /-- `parse.query.open` opens `n` λ/let binders from `es` into `ck`, preserving `EnginePhysOK` and
 `TermsPrefix` on both `Ok` and `Err`, with all returned locals and bodies in range of `ck'.en.t`. -/
@@ -68,23 +70,14 @@ theorem query_open_phys_frame {rows : U32 → Option env.Decl} {ck ck' : check.C
     {r : core.result.Result ((alloc.vec.Vec U32) × (alloc.vec.Vec U32))
       (error_ast.Error error.Diagnostic)}
     (hp : EnginePhysOK rows ck.en)
-    (hes : ∀ e ∈ es.val, e.val < arenaLen ck.en.t.scope.nodes)
+    (hes : ∀ e ∈ es.val, e.val < termLen ck.en.t.scope)
     (hcall : parse.query.open ck es n = .ok (r, ck')) :
     EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧
     (∀ locals bodies, r = .Ok (locals, bodies) →
       locals.val.length = n.val ∧ bodies.val.length = es.val.length ∧
-      (∀ v ∈ locals.val, v.val < arenaLen ck'.en.t.scope.nodes) ∧
-      (∀ b ∈ bodies.val, b.val < arenaLen ck'.en.t.scope.nodes)) := by
+      (∀ v ∈ locals.val, v.val < termLen ck'.en.t.scope) ∧
+      (∀ b ∈ bodies.val, b.val < termLen ck'.en.t.scope)) := by
   sorry
-
-/-- Every universe level occurring in a `Model.Term` denotes under `ps`. -/
-def TermLevelsIn (ps : List Model.Name) : Model.Term → Prop
-  | .bound _ | .free _ | .natLit _ | .strLit _ => True
-  | .sort u => ∃ lv, Model.ULevel.Denotes ps u lv
-  | .const _ us => ∀ u ∈ us, ∃ lv, Model.ULevel.Denotes ps u lv
-  | .app f a | .lam f a | .pi f a => TermLevelsIn ps f ∧ TermLevelsIn ps a
-  | .letE t v b => TermLevelsIn ps t ∧ TermLevelsIn ps v ∧ TermLevelsIn ps b
-  | .proj _ _ a => TermLevelsIn ps a
 
 /-- `parse.query.check_levels` succeeds only when every universe parameter occurring in the denoted
 term `tm` of `root` belongs to the query's parameter list `ps`. -/
@@ -94,7 +87,7 @@ theorem query_check_levels_sound {s : parse.Input} {ck : check.Checker} {root : 
     (hps : List.Forall₂ (DenotesName s) ck.en.params.val ps)
     (hroot : DenotesTerm s root tm)
     (hcall : parse.query.check_levels ck root = .ok (.Ok ())) :
-    TermLevelsIn ps tm := by
+    tm.LevelsIn ps := by
   sorry
 
 /-- `parse.query.answer` preserves `EnginePhysOK` and `TermsPrefix` on both `Ok` and `Err`, and
@@ -104,15 +97,16 @@ theorem query_answer_phys_frame {rows : U32 → Option env.Decl} {ck ck' : check
     {r : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic)}
     (hp : EnginePhysOK rows ck.en)
     (hq : match q with
-      | .Whnf e | .Infer e => e.val < arenaLen ck.en.t.scope.nodes
-      | .DefEq a b => a.val < arenaLen ck.en.t.scope.nodes ∧ b.val < arenaLen ck.en.t.scope.nodes)
+      | .Whnf e | .Infer e => e.val < termLen ck.en.t.scope
+      | .DefEq a b => a.val < termLen ck.en.t.scope ∧ b.val < termLen ck.en.t.scope)
     (hcall : parse.query.answer ck q n = .ok (r, ck')) :
     EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧
-    (∀ res, r = .Ok (.Term res) → res.val < arenaLen ck'.en.t.scope.nodes) := by
+    (∀ res, r = .Ok (.Term res) → res.val < termLen ck'.en.t.scope) := by
   sorry
 
 /-- Per-arm soundness of `parse.query.answer` on `.Whnf e`: `open` + `Checker.reduce` + `bind`
-establishes `Model.Answers k.entries (.whnf ps eTm n) (.term ansTm)`. -/
+establishes `Model.Answers k.entries (.whnf ps eTm n) (.term ansTm)`. Proof route: `Check.whnf_under_sound`
+(`Check/QueryRead`) in the world `HostBridge.query_worldAgreesC_of_pred` gives. -/
 theorem query_answer_whnf_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {ck ck' : check.Checker} {e ansE : U32} {n : Usize}
     {ps : List Model.Name} {eTm ansTm : Model.Term}
@@ -127,7 +121,8 @@ theorem query_answer_whnf_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {
   sorry
 
 /-- Per-arm soundness of `parse.query.answer` on `.Infer e`: `open` + `Checker.infer` + `bind`
-establishes `Model.Answers k.entries (.infer ps eTm n) (.term ansTm)`. -/
+establishes `Model.Answers k.entries (.infer ps eTm n) (.term ansTm)`. Proof route: `Check.infer_under_sound`
+(`Check/QueryRead`) in the world `HostBridge.query_worldAgreesC_of_pred` gives. -/
 theorem query_answer_infer_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {ck ck' : check.Checker} {e ansE : U32} {n : Usize}
     {ps : List Model.Name} {eTm ansTm : Model.Term}
@@ -142,7 +137,8 @@ theorem query_answer_infer_sound {s : parse.Input} {k : Model.K} {g : RepGhost} 
   sorry
 
 /-- Per-arm soundness of `parse.query.answer` on `.DefEq a b`: `open` + `Checker.defeq`
-establishes `Model.Answers k.entries (.defEq ps aTm bTm n) (.flag b)`. -/
+establishes `Model.Answers k.entries (.defEq ps aTm bTm n) (.flag b)`. Proof route: `Check.is_def_eq_under_sound`
+(`Check/Query`) in the world `HostBridge.query_worldAgreesC_of_pred` gives. -/
 theorem query_answer_defeq_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {ck ck' : check.Checker} {a b : U32} {n : Usize} {res : Bool}
     {ps : List Model.Name} {aTm bTm : Model.Term}
@@ -176,10 +172,11 @@ theorem query_answer_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr :
     Model.Answers k.entries mq mans := by
   sorry
 
-/-- `parse.query.Input.query_loop` preserves full `Rep` (never poisoning, even on `Err`, via
+/-- `parse.query.Input.query_loop0_loop0` preserves full `Rep` (never poisoning, even on `Err`, via
 `EngineFrame` + `native_authorized_phys_frame` + `rep_phys_after_refused_query`), grows `s.t`
 monotonically (`TermsPrefix`), leaves `s.env` unchanged, and on `.Ok ans` establishes
-`Model.Answers k.entries`. -/
+`Model.Answers k.entries`. Proof route: the authorization rounds by `Check.query_last_pass_state`
+(`Check/QueryRetry`), the answer by the three `query_answer_*_sound`. -/
 theorem query_loop_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {params : alloc.vec.Vec U32} {q : parse.query.Query} {n : Usize} {st : nbe.Store}
     {r : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic)}
@@ -187,78 +184,26 @@ theorem query_loop_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : 
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
     (hquiesc : s.jobs.val = [])
     (hps : List.Forall₂ (DenotesName s) params.val ps) (hnd : ps.Nodup)
-    (hst : StorePhysOK st s.t.scope.nodes s.env.names)
+    (hst : StorePhysOK st s.t.scope s.env.names)
     (hhold : HolderOK s.t s.env st.verdict_known st.native)
     (hq : match q with
-      | .Whnf e | .Infer e => e.val < arenaLen s.t.scope.nodes
-      | .DefEq a b => a.val < arenaLen s.t.scope.nodes ∧ b.val < arenaLen s.t.scope.nodes)
-    (hcall : parse.query.Input.query_loop s params q n st = .ok (r, s')) :
+      | .Whnf e | .Infer e => e.val < termLen s.t.scope
+      | .DefEq a b => a.val < termLen s.t.scope ∧ b.val < termLen s.t.scope)
+    (hcall : parse.query.Input.query_loop0_loop0 s params q n st = .ok (r, s')) :
     Rep s' k g ctr ∧ ArenasExtend s s' ∧ s'.env = s.env ∧
-    (∀ res, r = .Ok (.Term res) → res.val < arenaLen s'.t.scope.nodes) := by
-  sorry
-
-/-! ### Top-level query entry points (`whnf_under`, `infer_under`, `is_def_eq_under`) -/
-
-/-- Uniform 3.4 simulation theorem for `whnf_under`: internal `flush` failure poisons (`RepFailed`);
-post-flush refusal leaves `Rep` intact (`k.flushed`); `.Ok res` denotes a term satisfying
-`Model.Answers k.flushed.entries (.whnf ps tm n.val) (.term resTm)`. -/
-theorem whnf_under_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {params : alloc.vec.Vec U32} {e : U32} {n : Usize}
-    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
-    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hcall : parse.query.Input.whnf_under s params e n = .ok (r, s')) :
-    ∃ k' g',
-      ArenasExtend s s' ∧
-      (∀ res, r = .Ok res →
-        ∃ ps tm resTm,
-          List.Forall₂ (DenotesName s') params.val ps ∧ ps.Nodup ∧
-          DenotesTerm s' e tm ∧ DenotesTerm s' res resTm ∧
-          Model.Step k (.query (.whnf ps tm n.val)) (.answer (.term resTm)) k' ∧
-          Rep s' k' g' ctr) ∧
-      (∀ err, r = .Err err →
-        (∃ q, Model.Step k (.query q) .err k') ∧
-        (k'.failed = false → Rep s' k' g' ctr) ∧
-        (k'.failed = true → RepFailed s' k' g' ctr)) := by
-  sorry
-
-/-- Uniform 3.4 simulation theorem for `infer_under`. -/
-theorem infer_under_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {params : alloc.vec.Vec U32} {e : U32} {n : Usize}
-    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
-    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hcall : parse.query.Input.infer_under s params e n = .ok (r, s')) :
-    ∃ k' g',
-      ArenasExtend s s' ∧
-      (∀ res, r = .Ok res →
-        ∃ ps tm resTm,
-          List.Forall₂ (DenotesName s') params.val ps ∧ ps.Nodup ∧
-          DenotesTerm s' e tm ∧ DenotesTerm s' res resTm ∧
-          Model.Step k (.query (.infer ps tm n.val)) (.answer (.term resTm)) k' ∧
-          Rep s' k' g' ctr) ∧
-      (∀ err, r = .Err err →
-        (∃ q, Model.Step k (.query q) .err k') ∧
-        (k'.failed = false → Rep s' k' g' ctr) ∧
-        (k'.failed = true → RepFailed s' k' g' ctr)) := by
-  sorry
-
-/-- Uniform 3.4 simulation theorem for `is_def_eq_under`. -/
-theorem is_def_eq_under_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {params : alloc.vec.Vec U32} {a b : U32} {n : Usize}
-    {r : core.result.Result Bool (error_ast.Error error.Diagnostic)}
-    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hcall : parse.query.Input.is_def_eq_under s params a b n = .ok (r, s')) :
-    ∃ k' g',
-      ArenasExtend s s' ∧
-      (∀ eq, r = .Ok eq →
-        ∃ ps ta tb,
-          List.Forall₂ (DenotesName s') params.val ps ∧ ps.Nodup ∧
-          DenotesTerm s' a ta ∧ DenotesTerm s' b tb ∧
-          Model.Step k (.query (.defEq ps ta tb n.val)) (.answer (.flag eq)) k' ∧
-          Rep s' k' g' ctr) ∧
-      (∀ err, r = .Err err →
-        (∃ q, Model.Step k (.query q) .err k') ∧
-        (k'.failed = false → Rep s' k' g' ctr) ∧
-        (k'.failed = true → RepFailed s' k' g' ctr)) := by
+    (∀ res, r = .Ok (.Term res) → res.val < termLen s'.t.scope) ∧
+    (∀ ans, r = .Ok ans → ∀ (mq : Model.Query) (mans : Model.QueryAnswer),
+      (match q, mq with
+        | .Whnf e, .whnf ps' tm m => ps' = ps ∧ DenotesTerm s e tm ∧ m = n.val
+        | .Infer e, .infer ps' tm m => ps' = ps ∧ DenotesTerm s e tm ∧ m = n.val
+        | .DefEq a b, .defEq ps' ta tb m =>
+            ps' = ps ∧ DenotesTerm s a ta ∧ DenotesTerm s b tb ∧ m = n.val
+        | _, _ => False) →
+      (match ans, mans with
+        | .Term e, .term tm => DenotesTerm s' e tm
+        | .DefEq b, .flag b' => b = b'
+        | _, _ => False) →
+      Model.Answers k.entries mq mans) := by
   sorry
 
 /-! ### Read-only inspections (`get_decl`, `name_key`, `get_level`, `get_node`) -/
@@ -300,12 +245,12 @@ theorem get_level_phys_sim {s : parse.Input} {rows : U32 → Option env.Decl}
     arenaCell s.t.u.levels l.val = some u ∧ UnivNamesIn (arenaLen s.env.names) u := by
   sorry
 
-/-- `get_node` returns the exact cell in `s.t.scope.nodes` at `e`. -/
+/-- `get_node` returns the node `s.t.scope` decodes at `e`. -/
 theorem get_node_phys_sim {s : parse.Input} {rows : U32 → Option env.Decl}
     {e : U32} {nd : expr_ast.Node}
     (hp : RepPhysFailed s rows)
     (hcall : parse.Input.get_node s e = .ok nd) :
-    arenaCell s.t.scope.nodes e.val = some nd ∧ NodeNamesIn (arenaLen s.env.names) nd := by
+    termCell s.t.scope e.val = some nd ∧ NodeNamesIn (arenaLen s.env.names) nd := by
   sorry
 
 end Layered.Stateful

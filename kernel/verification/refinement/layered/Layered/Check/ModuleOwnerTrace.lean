@@ -90,7 +90,7 @@ current ordinal and consumes its current row index. -/
 theorem register_view_owner {before after : parse.views.ModuleViews} {environment : env.Environment}
     {n display current : U32}
     {identity : alloc.sync.Arc Str} (active : before.current = some current)
-    (native : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index before.identities
+    (native : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord before.identities
       (UScalar.cast .Usize current) = Result.ok (some identity))
     (call : before.register n display environment = Result.ok after) :
     after.current = before.current ∧ after.identities = before.identities ∧
@@ -144,7 +144,7 @@ theorem register_view_owner {before after : parse.views.ModuleViews} {environmen
 /-- The order of actual registrations, including the display supplied
 to the owner map at each call. -/
 inductive OwnerRegistrations : List U32 → parse.views.ModuleViews → parse.views.ModuleViews → Prop where
-  | nil {views} : OwnerRegistrations [] views views
+  | nil {views} : OwnerRegistrations ([] : List _) views views
   | cons {key display rest before middle after environment}
       (write : before.register key display environment = Result.ok middle)
       (remaining : OwnerRegistrations rest middle after) :
@@ -199,7 +199,7 @@ Every key outside the registered vector keeps its previous owner. -/
 theorem OwnerRegistrations.native_rows {keys : List U32} {before after : parse.views.ModuleViews}
     (trace : OwnerRegistrations keys before after) (distinct : keys.Nodup)
     {current : U32} {identity : alloc.sync.Arc Str} (active : before.current = some current)
-    (native : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index before.identities
+    (native : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord before.identities
       (UScalar.cast .Usize current) = Result.ok (some identity)) :
     after.current = before.current ∧ after.identities = before.identities ∧
     after.next_row.val = before.next_row.val + keys.length ∧ after.installed_blocks = before.installed_blocks ∧
@@ -327,7 +327,7 @@ private theorem RegisterBlockRows.registrationFrame {keys : List U32} {before af
 /-- The writing vector is exactly the vector registered in the active native view. -/
 theorem register_installed_native {before after : parse.Input} {names types : Slice U32}
     {current : U32} {identity : alloc.sync.Arc Str} (active : before.views.current = some current)
-    (native : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index before.views.identities
+    (native : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord before.views.identities
       (UScalar.cast .Usize current) = Result.ok (some identity))
     (call : parse.views.Input.register_installed before names types = Result.ok after) :
     ∃ (installed : alloc.vec.Vec U32) (registered : parse.views.ModuleViews),
@@ -381,9 +381,9 @@ theorem register_installed_native {before after : parse.Input} {names types : Sl
   have physical := preparedAt.2.trans (RegisterBlockRows.registrationFrame writes)
   have nativeAt : ∀ {keys : List U32} {a b : parse.views.ModuleViews}, OwnerRegistrations keys a b →
       a.current = some current →
-      storage.Base.Insts.CoreOpsIndexIndexUsizeT.index a.identities
+      storage.Base.Insts.CoreOpsIndexIndexUsizeT.index core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord a.identities
         (UScalar.cast .Usize current) = Result.ok (some identity) →
-      b.current = some current ∧ storage.Base.Insts.CoreOpsIndexIndexUsizeT.index b.identities
+      b.current = some current ∧ storage.Base.Insts.CoreOpsIndexIndexUsizeT.index core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord b.identities
         (UScalar.cast .Usize current) = Result.ok (some identity) := by
     intro keys a b trace
     induction trace with
@@ -425,7 +425,7 @@ theorem PendingOwnerRows.append_installed {before after : parse.views.ModuleView
     (output : after = { registered with installed_blocks := after.installed_blocks })
     (vector : after.installed_blocks.val = registered.installed_blocks.val ++ [installed])
     {ordinal : U32} {identity : alloc.sync.Arc Str} (active : before.current = some ordinal)
-    (native : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index before.identities
+    (native : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord before.identities
       (UScalar.cast .Usize ordinal) = Result.ok (some identity))
     (distinct : installed.val.Nodup)
     (fresh : ∀ key ∈ before.installed_blocks.val.flatMap (·.val), key ∉ installed.val) : PendingOwnerRows after := by

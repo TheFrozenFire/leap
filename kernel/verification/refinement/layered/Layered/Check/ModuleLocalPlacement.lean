@@ -34,7 +34,7 @@ theorem ReaderBinds.local_placement {H : Type} {inst : parse.artifact.SectionHas
     {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
     (call : ReaderBinds inst hasher before after arg bytes expected tag)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {prior : U32 → Option env.Decl} (table : EnvRows before.env prior)
     (unmasked : before.views.partial_definitions.val = []) :
@@ -80,7 +80,7 @@ theorem ReaderBinds.local_keys_fresh {H : Type} {inst : parse.artifact.SectionHa
     {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
     (call : ReaderBinds inst hasher before after arg bytes expected tag)
     (arc : ArcGetMutLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {prior : U32 → Option env.Decl} (table : EnvRows before.env prior)
     (unmasked : before.views.partial_definitions.val = []) :
@@ -97,7 +97,7 @@ theorem ReaderBinds.dependency_member_predecessor {H : Type} {inst : parse.artif
     {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
     (call : ReaderBinds inst hasher before after arg bytes expected tag)
     (arc : ArcGetMutLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {prior : U32 → Option env.Decl} (table : EnvRows before.env prior)
     (unmasked : before.views.partial_definitions.val = []) (order : ClosureOrder before.views)

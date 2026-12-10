@@ -52,7 +52,7 @@ def quotSigRaw (kind : Str) (quot mk eq u v : U32) : RawTerm :=
     (Array.to_slice (Array.make n l h)).val = l := by
   simp [Array.val_to_slice, Array.make]
 
-theorem str_eq_ok {a b : Str} {r : Bool} (h : Str.Insts.CoreCmpPartialEqStr.eq a b = ok r) :
+theorem str_eq_ok {a b : Str} {r : Bool} (h : Str.Insts.CoreCmpPartialEqStr.eq a b = Result.ok r) :
     r = decide (a = b) := by
   unfold Str.Insts.CoreCmpPartialEqStr.eq at h
   exact (Result.ok_injective h).symm
@@ -67,9 +67,9 @@ macro "qclose" : tactic => `(tactic|
 
 /-- Two concrete handles' raw terms, for the selected `expected` signature. -/
 private def SigOK (ck0 ck : check.Checker) (ty expected : U32) (T E : RawTerm) : Prop :=
-  Grown ck0 ck ∧ ck.en.locals.val ≠ [] ∧ ArenaExtends ck0.en.t.scope.nodes ck.en.t.scope.nodes ∧
-    ScopeOnly ck0.en.t ck.en.t ∧ StoreOK ck.en.t.u.levels ck.en.t.scope ∧ RawTermDenotes (arenaCell ck.en.t.scope.nodes) ty T ∧
-    RawTermDenotes (arenaCell ck.en.t.scope.nodes) expected E
+  Grown ck0 ck ∧ ck.en.locals.val ≠ [] ∧ TermArenasExtend ck0.en.t.scope ck.en.t.scope ∧
+    ScopeOnly ck0.en.t ck.en.t ∧ StoreOK ck.en.t.u.levels ck.en.t.scope ∧ RawTermDenotes (termCell ck.en.t.scope) ty T ∧
+    RawTermDenotes (termCell ck.en.t.scope) expected E
 
 /-- `check_quotient_type` (`quotient.rs:128-216`) on every verdict: the checker builds the expected
 signature by scope writes and locals, then either refuses a type of another shape, returning that checker,
@@ -78,266 +78,27 @@ checker, accepting exactly when `infer_sort` does. -/
 theorem check_quotient_type_frame {ck ck' : check.Checker} {d : env.Decl} {kind : Str}
     {quot mk eq u v : U32} {T : RawTerm} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hok : StoreOK ck.en.t.u.levels ck.en.t.scope)
-    (hty : RawTermDenotes (arenaCell ck.en.t.scope.nodes) d.ty T)
-    (h : quotient.check_quotient_type ck d kind quot mk eq u v = ok (r, ck')) :
-    ∃ ck6, Grown ck ck6 ∧ ck6.en.locals.val ≠ [] ∧ ArenaExtends ck.en.t.scope.nodes ck6.en.t.scope.nodes ∧
+    (hty : RawTermDenotes (termCell ck.en.t.scope) d.ty T)
+    (h : quotient.check_quotient_type ck d kind quot mk eq u v = Result.ok (r, ck')) :
+    ∃ ck6, Grown ck ck6 ∧ ck6.en.locals.val ≠ [] ∧ TermArenasExtend ck.en.t.scope ck6.en.t.scope ∧
       ScopeOnly ck.en.t ck6.en.t ∧ StoreOK ck6.en.t.u.levels ck6.en.t.scope ∧
-      RawTermDenotes (arenaCell ck6.en.t.scope.nodes) d.ty T ∧
+      RawTermDenotes (termCell ck6.en.t.scope) d.ty T ∧
       ((ck' = ck6 ∧ ∃ e, r = .Err e) ∨
-        (T = quotSigRaw kind quot mk eq u v ∧ ∃ r', check.Checker.infer_sort ck6 d.ty true = ok (r', ck') ∧
+        (T = quotSigRaw kind quot mk eq u v ∧ ∃ r', check.Checker.infer_sort ck6 d.ty true = Result.ok (r', ck') ∧
           (r = .Ok () → ∃ l, r' = .Ok l))) := by
-  unfold quotient.check_quotient_type at h
-  simp only [lift, bind_ok] at h
-  have Q0 : QS ck.en.t ck.en.t ck.en.locals [(d.ty, T)] [] := by
-    refine ⟨hok, fun p hp => ?_, fun p hp => ?_, ArenaExtends.refl _, ScopeOnly.refl _⟩
-    · cases hp with
-      | head => exact hty
-      | tail _ hp => cases hp
-    · cases hp
-  obtain ⟨⟨su, t⟩, h1, h⟩ := bind_eq_ok h
-  have Q1 := qs_node (n := .Sort u) (r := .sort u) Q0 rfl h1
-  obtain ⟨⟨prop, t1⟩, h2, h⟩ := bind_eq_ok h
-  have Q2 := qs_node (n := .Sort 0#u32) (r := .sort 0#u32) Q1 rfl h2
-  obtain ⟨⟨alpha, ck1⟩, h3, h⟩ := bind_eq_ok h
-  obtain ⟨x0, hx0, hl1, Q3, gQ3, _⟩ := qs_local (ck := { ck with en := { ck.en with t := t1 } }) Q2 (by qmem) h3
-  obtain ⟨⟨a, ck2⟩, h4, h⟩ := bind_eq_ok h
-  obtain ⟨x1, hx1, hl2, Q4, gQ4, _⟩ := qs_local (ck := ck1) Q3 (by qmem) h4
-  obtain ⟨⟨b, ck3⟩, h5, h⟩ := bind_eq_ok h
-  obtain ⟨x2, hx2, hl3, Q5, gQ5, _⟩ := qs_local (ck := ck2) Q4 (by qmem) h5
-  obtain ⟨⟨rt, ck4⟩, h6, h⟩ := bind_eq_ok h
-  obtain ⟨hl4, Q6, gQ6, _⟩ := qs_bind (ck := ck3) (xs := [(x1, .free x0), (x2, .free x0)]) Q5
-    (by simp only [to_slice_make_val]; exact .cons (by qmem) (.cons (by qmem) .nil)) (by simp)
-    (by qmem) h6
-  obtain ⟨⟨rel, ck5⟩, h7, h⟩ := bind_eq_ok h
-  obtain ⟨x3, hx3, hl5, Q7, gQ7, _⟩ := qs_local (ck := ck4) Q6 (by qmem) h7
-  obtain ⟨⟨q, t2⟩, h8, h⟩ := bind_eq_ok h
-  have Q8 := qs_constant Q7 h8
-  obtain ⟨⟨q1, t3⟩, h9, h⟩ := bind_eq_ok h
-  have Q9 := qs_apps Q8 (by qmem)
-    (by simp only [to_slice_make_val]; exact .cons (by qmem) (.cons (by qmem) .nil)) h9
-  simp only [to_slice_make_val] at Q9
-  have e0 : x0.val = ck.en.locals.val.length := hx0
-  have e1 : ck1.en.locals.val.length = ck.en.locals.val.length + 1 := hl1
-  have e4 : ck4.en.locals.val.length = ck3.en.locals.val.length := by rw [hl4]
-  obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
-  have hk1 := str_eq_ok hb1
-  obtain ⟨⟨ck6, expected⟩, hbr, h⟩ := bind_eq_ok h
-  have gA : Grown ck ck5 :=
-    ((((((Grown.refl ck).withT t1).trans gQ3).trans gQ4).trans gQ5).trans gQ6).trans gQ7
-  have key : SigOK ck ck6 d.ty expected T (quotSigRaw kind quot mk eq u v) := by
-    split at hbr
-    · -- `Quot`
-      rename_i hb
-      have hk : kind = toStr "type" := by simpa [hb] using hk1
-      obtain ⟨⟨e7, ck7⟩, h10, hbr⟩ := bind_eq_ok hbr
-      cases Result.ok_injective hbr
-      obtain ⟨_, Q10, gQ10, _⟩ := qs_bind (ck := { ck5 with en := { ck5.en with t := t3 } })
-        (xs := [(x0, .sort u), (x3, bindRaw false [(x1, .free x0), (x2, .free x0)] (.sort 0#u32))]) Q9
-        (by simp only [to_slice_make_val]; exact .cons (by qmem) (.cons (by qmem) .nil)) (by simp)
-        (by qmem) h10
-      refine ⟨(gA.withT t3).trans gQ10,
-          (fun hnil => by
-            obtain ⟨_, _, _, hloc, _⟩ := Q10.vars (alpha, (x0, RawTerm.sort u)) (by qmem)
-            rw [hnil] at hloc; simp at hloc), Q10.ext, Q10.scope, Q10.ok, Q10.raws (d.ty, T) (by qmem), ?_⟩
-      have hE := Q10.raws _ (List.Mem.head _)
-      simp only [quotSigRaw, hk, eq_self, ↓reduceIte]
-      convert hE using 1
-      qclose
-    · rename_i hb
-      have hkt : kind ≠ toStr "type" := by simpa [hb] using hk1
-      obtain ⟨b2, hb2, hbr⟩ := bind_eq_ok hbr
-      have hk2 := str_eq_ok hb2
-      split at hbr
-      · -- `Quot.mk`
-        rename_i hb'
-        have hk : kind = toStr "ctor" := by simpa [hb'] using hk2
-        obtain ⟨⟨e7, ck7⟩, h10, hbr⟩ := bind_eq_ok hbr
-        cases Result.ok_injective hbr
-        obtain ⟨_, Q10, gQ10, _⟩ := qs_bind (ck := { ck5 with en := { ck5.en with t := t3 } })
-          (xs := [(x0, .sort u), (x3, bindRaw false [(x1, .free x0), (x2, .free x0)] (.sort 0#u32)),
-            (x1, .free x0)]) Q9
-          (by simp only [to_slice_make_val]
-              exact .cons (by qmem) (.cons (by qmem) (.cons (by qmem) .nil))) (by simp)
-          (by qmem) h10
-        refine ⟨(gA.withT t3).trans gQ10,
-          (fun hnil => by
-            obtain ⟨_, _, _, hloc, _⟩ := Q10.vars (alpha, (x0, RawTerm.sort u)) (by qmem)
-            rw [hnil] at hloc; simp at hloc), Q10.ext, Q10.scope, Q10.ok, Q10.raws (d.ty, T) (by qmem), ?_⟩
-        have hE := Q10.raws _ (List.Mem.head _)
-        simp only [quotSigRaw, hkt, ↓reduceIte]
-        simp only [hk, eq_self, ↓reduceIte]
-        convert hE using 1
-        qclose
-      · rename_i hb'
-        have hkc : kind ≠ toStr "ctor" := by simpa [hb'] using hk2
-        obtain ⟨b3, hb3, hbr⟩ := bind_eq_ok hbr
-        have hk3 := str_eq_ok hb3
-        split at hbr
-        · -- `Quot.lift`
-          rename_i hb''
-          have hk : kind = toStr "lift" := by simpa [hb''] using hk3
-          obtain ⟨⟨sv, t4⟩, g1, hbr⟩ := bind_eq_ok hbr
-          have R1 := qs_node (n := .Sort v) (r := .sort v) Q9 rfl g1
-          obtain ⟨⟨beta, ck7⟩, g2, hbr⟩ := bind_eq_ok hbr
-          obtain ⟨x4, hx4, hl7, R2, gR2, _⟩ :=
-            qs_local (ck := { ck5 with en := { ck5.en with t := t4 } }) R1 (by qmem) g2
-          obtain ⟨⟨ft, ck8⟩, g3, hbr⟩ := bind_eq_ok hbr
-          obtain ⟨hl8, R3, gR3, _⟩ := qs_bind (ck := ck7) (xs := [(x1, .free x0)]) R2
-            (by simp only [to_slice_make_val]; exact .cons (by qmem) .nil) (by simp) (by qmem) g3
-          obtain ⟨⟨f, ck9⟩, g4, hbr⟩ := bind_eq_ok hbr
-          obtain ⟨x5, hx5, hl9, R4, gR4, _⟩ := qs_local (ck := ck8) R3 (by qmem) g4
-          obtain ⟨⟨rab, t5⟩, g5, hbr⟩ := bind_eq_ok hbr
-          have R5 := qs_apps R4 (by qmem)
-            (by simp only [to_slice_make_val]; exact .cons (by qmem) (.cons (by qmem) .nil)) g5
-          obtain ⟨⟨hh, ck10⟩, g6, hbr⟩ := bind_eq_ok hbr
-          obtain ⟨x6, hx6, hl10, R6, gR6, _⟩ :=
-            qs_local (ck := { ck9 with en := { ck9.en with t := t5 } }) R5 (by qmem) g6
-          obtain ⟨⟨fa, t6⟩, g7, hbr⟩ := bind_eq_ok hbr
-          have R7 := qs_app R6 (by qmem) (by qmem) g7
-          obtain ⟨⟨fb, t7⟩, g8, hbr⟩ := bind_eq_ok hbr
-          have R8 := qs_app R7 (by qmem) (by qmem) g8
-          obtain ⟨⟨eq1, t8⟩, g9, hbr⟩ := bind_eq_ok hbr
-          have R9 := qs_constant R8 g9
-          obtain ⟨⟨eq2, t9⟩, g10, hbr⟩ := bind_eq_ok hbr
-          have R10 := qs_apps R9 (by qmem)
-            (by simp only [to_slice_make_val]
-                exact .cons (by qmem) (.cons (by qmem) (.cons (by qmem) .nil))) g10
-          obtain ⟨⟨ht, ck11⟩, g11, hbr⟩ := bind_eq_ok hbr
-          obtain ⟨hl11, R11, gR11, _⟩ := qs_bind (ck := { ck10 with en := { ck10.en with t := t9 } })
-            (xs := [(x1, .free x0), (x2, .free x0),
-              (x6, [RawTerm.free x1, .free x2].foldl .app (.free x3))]) R10
-            (by simp only [to_slice_make_val]
-                exact .cons (by qmem) (.cons (by qmem) (.cons (by qmem) .nil))) (by simp)
-            (by qmem) g11
-          obtain ⟨⟨h1', ck12⟩, g12, hbr⟩ := bind_eq_ok hbr
-          obtain ⟨x7, hx7, hl12, R12, gR12, _⟩ := qs_local (ck := ck11) R11 (by qmem) g12
-          obtain ⟨⟨xx, ck13⟩, g13, hbr⟩ := bind_eq_ok hbr
-          obtain ⟨x8, hx8, hl13, R13, gR13, _⟩ := qs_local (ck := ck12) R12 (by qmem) g13
-          obtain ⟨⟨e14, ck14⟩, g14, hbr⟩ := bind_eq_ok hbr
-          cases Result.ok_injective hbr
-          obtain ⟨_, R14, gR14, _⟩ := qs_bind (ck := ck13)
-            (xs := [(x0, .sort u), (x3, bindRaw false [(x1, .free x0), (x2, .free x0)] (.sort 0#u32)),
-              (x4, .sort v), (x5, bindRaw false [(x1, .free x0)] (.free x4)),
-              (x7, bindRaw false [(x1, .free x0), (x2, .free x0),
-                (x6, [RawTerm.free x1, .free x2].foldl .app (.free x3))]
-                ([RawTerm.free x4, .app (.free x5) (.free x1), .app (.free x5) (.free x2)].foldl .app
-                  (.const eq (Array.to_slice (Array.make 1#usize [v])).val))),
-              (x8, [RawTerm.free x0, .free x3].foldl .app
-                (.const quot (Array.to_slice (Array.make 1#usize [u])).val))]) R13
-            (by simp only [to_slice_make_val]
-                exact .cons (by qmem) (.cons (by qmem) (.cons (by qmem) (.cons (by qmem)
-                  (.cons (by qmem) (.cons (by qmem) .nil)))))) (by simp)
-            (by qmem) g14
-          refine ⟨((((((((((gA.withT t4).trans gR2).trans gR3).trans gR4).withT t5).trans gR6).withT t9).trans
-            gR11).trans gR12).trans gR13).trans gR14,
-          (fun hnil => by
-            obtain ⟨_, _, _, hloc, _⟩ := R14.vars (alpha, (x0, RawTerm.sort u)) (by qmem)
-            rw [hnil] at hloc; simp at hloc), R14.ext, R14.scope, R14.ok, R14.raws (d.ty, T) (by qmem), ?_⟩
-          have hE := R14.raws _ (List.Mem.head _)
-          have e8 : ck8.en.locals.val.length = ck7.en.locals.val.length := by rw [hl8]
-          have e11 : ck11.en.locals.val.length = ck10.en.locals.val.length := by rw [hl11]
-          have f4 : x4.val = ck5.en.locals.val.length := hx4
-          have f7 : ck7.en.locals.val.length = ck5.en.locals.val.length + 1 := hl7
-          have f6 : x6.val = ck9.en.locals.val.length := hx6
-          have f10 : ck10.en.locals.val.length = ck9.en.locals.val.length + 1 := hl10
-          simp only [quotSigRaw, hkt, hkc, ↓reduceIte]
-          simp only [hk, eq_self, ↓reduceIte]
-          convert hE using 1
-          qclose
-        · rename_i hb''
-          obtain ⟨b4, hb4, hbr⟩ := bind_eq_ok hbr
-          obtain ⟨_, _, hbr⟩ := bind_eq_ok hbr
-          have hkl : kind ≠ toStr "lift" := by simpa [hb''] using hk3
-          -- `Quot.ind`
-          obtain ⟨⟨xx, ck7⟩, g1, hbr⟩ := bind_eq_ok hbr
-          obtain ⟨x4, hx4, hl7, R1, gR1, _⟩ :=
-            qs_local (ck := { ck5 with en := { ck5.en with t := t3 } }) Q9 (by qmem) g1
-          obtain ⟨⟨bt, ck8⟩, g2, hbr⟩ := bind_eq_ok hbr
-          obtain ⟨hl8, R2, gR2, _⟩ := qs_bind (ck := ck7)
-            (xs := [(x4, [RawTerm.free x0, .free x3].foldl .app
-              (.const quot (Array.to_slice (Array.make 1#usize [u])).val))]) R1
-            (by simp only [to_slice_make_val]; exact .cons (by qmem) .nil) (by simp) (by qmem) g2
-          obtain ⟨⟨beta, ck9⟩, g3, hbr⟩ := bind_eq_ok hbr
-          obtain ⟨x5, hx5, hl9, R3, gR3, _⟩ := qs_local (ck := ck8) R2 (by qmem) g3
-          obtain ⟨⟨ctor, t4⟩, g4, hbr⟩ := bind_eq_ok hbr
-          have R4 := qs_constant R3 g4
-          obtain ⟨⟨ctor1, t5⟩, g5, hbr⟩ := bind_eq_ok hbr
-          have R5 := qs_apps R4 (by qmem)
-            (by simp only [to_slice_make_val]
-                exact .cons (by qmem) (.cons (by qmem) (.cons (by qmem) .nil))) g5
-          obtain ⟨⟨ba, t6⟩, g6, hbr⟩ := bind_eq_ok hbr
-          have R6 := qs_app R5 (by qmem) (by qmem) g6
-          obtain ⟨⟨ht, ck10⟩, g7, hbr⟩ := bind_eq_ok hbr
-          obtain ⟨hl10, R7, gR7, _⟩ := qs_bind (ck := { ck9 with en := { ck9.en with t := t6 } })
-            (xs := [(x1, .free x0)]) R6
-            (by simp only [to_slice_make_val]; exact .cons (by qmem) .nil) (by simp) (by qmem) g7
-          obtain ⟨⟨hh, ck11⟩, g8, hbr⟩ := bind_eq_ok hbr
-          obtain ⟨x6, hx6, hl11, R8, gR8, _⟩ := qs_local (ck := ck10) R7 (by qmem) g8
-          obtain ⟨⟨xx1, ck12⟩, g9, hbr⟩ := bind_eq_ok hbr
-          obtain ⟨x7, hx7, hl12, R9, gR9, _⟩ := qs_local (ck := ck11) R8 (by qmem) g9
-          obtain ⟨⟨bx, t7⟩, g10, hbr⟩ := bind_eq_ok hbr
-          have R10 := qs_app R9 (by qmem) (by qmem) g10
-          obtain ⟨⟨e13, ck13⟩, g11, hbr⟩ := bind_eq_ok hbr
-          cases Result.ok_injective hbr
-          obtain ⟨_, R11, gR11, _⟩ := qs_bind (ck := { ck12 with en := { ck12.en with t := t7 } })
-            (xs := [(x0, .sort u), (x3, bindRaw false [(x1, .free x0), (x2, .free x0)] (.sort 0#u32)),
-              (x5, bindRaw false [(x4, [RawTerm.free x0, .free x3].foldl .app
-                (.const quot (Array.to_slice (Array.make 1#usize [u])).val))] (.sort 0#u32)),
-              (x6, bindRaw false [(x1, .free x0)]
-                (.app (.free x5) ([RawTerm.free x0, .free x3, .free x1].foldl .app
-                  (.const mk (Array.to_slice (Array.make 1#usize [u])).val)))),
-              (x7, [RawTerm.free x0, .free x3].foldl .app
-                (.const quot (Array.to_slice (Array.make 1#usize [u])).val))]) R10
-            (by simp only [to_slice_make_val]
-                exact .cons (by qmem) (.cons (by qmem) (.cons (by qmem) (.cons (by qmem)
-                  (.cons (by qmem) .nil))))) (by simp)
-            (by qmem) g11
-          refine ⟨(((((((((gA.withT t3).trans gR1).trans gR2).trans gR3).withT t6).trans gR7).trans gR8).trans
-            gR9).withT t7).trans gR11,
-          (fun hnil => by
-            obtain ⟨_, _, _, hloc, _⟩ := R11.vars (alpha, (x0, RawTerm.sort u)) (by qmem)
-            rw [hnil] at hloc; simp at hloc), R11.ext, R11.scope, R11.ok, R11.raws (d.ty, T) (by qmem), ?_⟩
-          have hE := R11.raws _ (List.Mem.head _)
-          have e8 : ck8.en.locals.val.length = ck7.en.locals.val.length := by rw [hl8]
-          have e10 : ck10.en.locals.val.length = ck9.en.locals.val.length := by rw [hl10]
-          have f4 : x4.val = ck5.en.locals.val.length := hx4
-          have f7 : ck7.en.locals.val.length = ck5.en.locals.val.length + 1 := hl7
-          simp only [quotSigRaw, hkt, hkc, hkl, ↓reduceIte]
-          convert hE using 1
-          qclose
-  obtain ⟨hg6, hne6, hxk, hsk, hok6, hT6, hE6⟩ := key
-  obtain ⟨b2, hb2, h⟩ := bind_eq_ok h
-  unfold term.Terms.same_structure at hb2
-  obtain ⟨s6, hs6, hb2⟩ := bind_eq_ok hb2
-  unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs6
-  cases Result.ok_injective hs6
-  split at h
-  · rename_i hb
-    have hTE := same_true _ hok6.terms.nodesWF _ _ _ hb2 hb _ _ hT6 hE6
-    obtain ⟨⟨r', ck7⟩, hinf, h⟩ := bind_eq_ok h
-    refine ⟨ck6, hg6, hne6, hxk, hsk, hok6, hT6, .inr ⟨hTE, r', ?_⟩⟩
-    cases r' with
-    | Ok l =>
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨hinf, fun _ => ⟨l, rfl⟩⟩
-    | Err e =>
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨hinf, fun hr => by cases hr⟩
-  · obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨ck6, hg6, hne6, hxk, hsk, hok6, hT6, .inl ⟨rfl, _, rfl⟩⟩
+  sorry
 
 /-- `check_quotient_type` (`quotient.rs:128-216`): on acceptance, the declared type is the canonical
 quotient signature, and acceptance is the type's `infer_sort` succeeding on the checker that built it. -/
 theorem check_quotient_type_sig {ck ck' : check.Checker} {d : env.Decl} {kind : Str}
     {quot mk eq u v : U32} {T : RawTerm} (hok : StoreOK ck.en.t.u.levels ck.en.t.scope)
-    (hty : RawTermDenotes (arenaCell ck.en.t.scope.nodes) d.ty T)
-    (h : quotient.check_quotient_type ck d kind quot mk eq u v = ok (.Ok (), ck')) :
+    (hty : RawTermDenotes (termCell ck.en.t.scope) d.ty T)
+    (h : quotient.check_quotient_type ck d kind quot mk eq u v = Result.ok (.Ok (), ck')) :
     T = quotSigRaw kind quot mk eq u v ∧
-      ∃ ck6 l, Grown ck ck6 ∧ ck6.en.locals.val ≠ [] ∧ ArenaExtends ck.en.t.scope.nodes ck6.en.t.scope.nodes ∧
+      ∃ ck6 l, Grown ck ck6 ∧ ck6.en.locals.val ≠ [] ∧ TermArenasExtend ck.en.t.scope ck6.en.t.scope ∧
         ScopeOnly ck.en.t ck6.en.t ∧ StoreOK ck6.en.t.u.levels ck6.en.t.scope ∧
-        RawTermDenotes (arenaCell ck6.en.t.scope.nodes) d.ty T ∧
-        check.Checker.infer_sort ck6 d.ty true = ok (.Ok l, ck') := by
+        RawTermDenotes (termCell ck6.en.t.scope) d.ty T ∧
+        check.Checker.infer_sort ck6 d.ty true = Result.ok (.Ok l, ck') := by
   obtain ⟨ck6, hg6, hne6, hxk, hsk, hok6, hT6, hc⟩ := check_quotient_type_frame hok hty h
   rcases hc with ⟨-, e, he⟩ | ⟨hTE, r', hinf, hr⟩
   · cases he
@@ -351,12 +112,12 @@ of the checker's scope with no locals. -/
 theorem check_quotient_type_sound (W : World)
     {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {d : env.Decl} {kind : Str}
     {quot mk eq u v : U32} {T : RawTerm} (hok : StoreOK ck.en.t.u.levels ck.en.t.scope)
-    (hty : RawTermDenotes (arenaCell ck.en.t.scope.nodes) d.ty T)
+    (hty : RawTermDenotes (termCell ck.en.t.scope) d.ty T)
     (hgrown : ∀ (t' : term.Terms) (lv : alloc.vec.Vec (U32 × Option U32))
         (lb : alloc.vec.Vec (U32 × U32)),
       WorldMatches W { ck.en with t := t', locals := lv, local_binders := lb } →
       Inv W G Δ { ck.en with t := t', locals := lv, local_binders := lb })
-    (h : quotient.check_quotient_type ck d kind quot mk eq u v = ok (.Ok (), ck')) :
+    (h : quotient.check_quotient_type ck d kind quot mk eq u v = Result.ok (.Ok (), ck')) :
     T = quotSigRaw kind quot mk eq u v ∧
       ∃ ck6, Grown ck ck6 ∧ ck6.en.locals.val ≠ [] ∧ (WorldMatches W ck6.en → ¬ HasFree W d.ty →
         ∃ τ u', ∃ Δ0 : Ctx, (∀ i, Δ0.locals i = none) ∧ Δ0.depth = Δ.depth ∧

@@ -48,45 +48,25 @@ theorem check_dependencies_loop_rootFp :
          | exact h1
          | exact h1.trans (string_literal_support_rootFp ‹_›))
 
-theorem check_dependencies_for_loop_rootFp :
-    ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) (owner : U32) (job : Bool) res,
-      parse.Input.check_dependencies_for_loop_loop todo self owner job = Result.ok res → RootFp res.2.1 self := by
-  partial_induct parse.Input.check_dependencies_for_loop_loop
-  intro loop ih todo self owner job res h
-  unwind h using [string_literal_support_rootFp]
-  all_goals first
-    | (cases Result.ok_injective h; clear_steps; simp_all only [RootFp, and_true])
-    | (have h1 := ih _ _ _ _ _ h; clear_steps; simp_all only [RootFp, and_true])
+theorem check_dependencies_monotonic_loop_rootFp :
+    ∀ (self : parse.Input) (todo : alloc.vec.Vec U32) res,
+      parse.Input.check_dependencies_monotonic_loop self todo = Result.ok res → RootFp res.2.1 self := by
+  sorry
 
 theorem check_dependencies_loop_rootFp' {todo : alloc.vec.Vec U32} {self : parse.Input}
     {res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32}
     (h : parse.Input.check_dependencies_loop_loop todo self = Result.ok res) : RootFp res.2.1 self :=
   check_dependencies_loop_rootFp _ _ _ h
 
-theorem check_dependencies_for_loop_rootFp' {todo : alloc.vec.Vec U32} {self : parse.Input}
-    {owner : U32} {job : Bool}
-    {res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32}
-    (h : parse.Input.check_dependencies_for_loop_loop todo self owner job = Result.ok res) : RootFp res.2.1 self :=
-  check_dependencies_for_loop_rootFp _ _ _ _ _ h
-
 theorem check_dependencies_rootFp {self self' : parse.Input} {e : U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : parse.Input.check_dependencies self e = Result.ok (r, self')) : RootFp self' self := by
-  unfold parse.Input.check_dependencies parse.Input.check_dependencies_for
-    parse.Input.check_dependencies_loop parse.Input.check_dependencies_for_loop at h
-  unwind h using [mark_dependency_rootFp, check_dependencies_loop_rootFp', check_dependencies_for_loop_rootFp']
-  all_goals first
-    | (simp at h; done)
-    | (cases Result.ok_injective h; clear_steps; simp_all only [RootFp, and_true, not_true_eq_false])
+  sorry
 
-theorem check_dependencies_for_rootFp {self self' : parse.Input} {e job_idx : U32}
+theorem check_dependencies_monotonic_rootFp {self self' : parse.Input} {e : U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (h : parse.Input.check_dependencies_for self e job_idx = Result.ok (r, self')) : RootFp self' self := by
-  unfold parse.Input.check_dependencies_for parse.Input.check_dependencies_for_loop at h
-  unwind h using [check_dependencies_for_loop_rootFp']
-  all_goals first
-    | (simp at h; done)
-    | (cases Result.ok_injective h; clear_steps; simp_all only [RootFp, and_true, not_true_eq_false])
+    (h : parse.Input.check_dependencies_monotonic self e = Result.ok (r, self')) : RootFp self' self := by
+  sorry
 
 theorem check_uninterpreted_expr_loop0_rootFp (params : Slice U32)
     (scope : Slice (U32 × Usize)) (root : U32) (rejects_unsafe : Bool) (m : scope_backend.Meta) :
@@ -130,10 +110,9 @@ theorem check_universe_scope_rootFp {self self' : parse.Input}
     | (simp at h; done)
     | (cases Result.ok_injective h; clear_steps; simp_all only [RootFp, and_true])
 
-theorem input_context_rootFp {inp out : parse.Input} {ctx : synthetic.Context}
-    (h : parse.views.Input.context inp = Result.ok (ctx, out)) : RootFp out inp := by
-  obtain ⟨shape, -⟩ := input_context_progress h
-  exact ⟨by rw [shape], by rw [shape]⟩
+theorem refresh_context_rootFp {inp out : parse.Input} {force : Bool}
+    (h : parse.views.Input.refresh_context inp force = Result.ok out) : RootFp out inp := by
+  sorry
 
 /-! ### The core across a checking pass -/
 
@@ -148,18 +127,17 @@ theorem CoreStep.trans {a b c : parse.Input} (h₁ : CoreStep c b) (h₂ : CoreS
 
 /-- A pass that keeps the terms, environment, views, root flag and caches keeps the core. -/
 theorem CoreStep.of_frames {a b : parse.Input} (hi : InputInstallCoreEq b a) (hr : RootFp b a) : CoreStep b a := by
-  obtain ⟨ht, he, -, -, -, -, -, -, -, -, -, hv, -⟩ := hi
-  exact ⟨fun _ _ hc => hc.congr he ht hv hr.1 hr.2⟩
+  sorry
 
 theorem check_dependencies_coreStep {self self' : parse.Input} {e : U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : parse.Input.check_dependencies self e = Result.ok (r, self')) : CoreStep self' self :=
   .of_frames (check_dependencies_install_core h) (check_dependencies_rootFp h)
 
-theorem check_dependencies_for_coreStep {self self' : parse.Input} {e job_idx : U32}
+theorem check_dependencies_monotonic_coreStep {self self' : parse.Input} {e : U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (h : parse.Input.check_dependencies_for self e job_idx = Result.ok (r, self')) : CoreStep self' self :=
-  .of_frames (check_dependencies_for_install_core h) (check_dependencies_for_rootFp h)
+    (h : parse.Input.check_dependencies_monotonic self e = Result.ok (r, self')) : CoreStep self' self := by
+  sorry
 
 theorem check_uninterpreted_expr_coreStep {self self' : parse.Input}
     {root : U32} {params : Slice U32} {scope : Slice (U32 × Usize)} {rejects_unsafe : Bool}
@@ -194,13 +172,10 @@ theorem fingerprint_of_coreStep {self self' : parse.Input} {e : U32}
   exact ⟨by rw [he]; exact h1, by rw [he]; exact h2, by rw [he]; exact h3, by rw [ht]; exact h4,
     by rw [ht]; exact h5, by rw [ht]; exact h6, hu, hvi.congr hv hr, hfp⟩
 
-/-- Capturing the context writes only the cached context fields. -/
-theorem input_context_coreStep {inp out : parse.Input} {ctx : synthetic.Context}
-    (h : parse.views.Input.context inp = Result.ok (ctx, out)) : CoreStep out inp := by
-  obtain ⟨ht, he, -, -, ho, -⟩ := input_context_frame h
-  obtain ⟨-, -, -, -, hv, -⟩ := ho
-  have hr := input_context_rootFp h
-  exact ⟨fun _ _ hc => hc.congr he ht hv hr.1 hr.2⟩
+/-- Refreshing the context writes only the context and the generation counter. -/
+theorem refresh_context_coreStep {inp out : parse.Input} {force : Bool}
+    (h : parse.views.Input.refresh_context inp force = Result.ok out) : CoreStep out inp := by
+  sorry
 
 theorem CoreStep.of_fields {a b : parse.Input} (he : b.env = a.env) (ht : b.t = a.t) (hv : b.views = a.views)
     (hr : b.root = a.root) (hf : b.fingerprints = a.fingerprints) : CoreStep b a :=

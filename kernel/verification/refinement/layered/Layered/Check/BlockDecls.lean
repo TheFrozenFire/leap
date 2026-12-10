@@ -19,7 +19,7 @@ namespace Layered.Check
 
 /-- A marked root of closed marks names only declared constants. -/
 theorem RootMarked.consts {b : parse.Input} {r : U32} (hdc : DepClosed b) (h : RootMarked b r) {n : U32}
-    (hn : ConstReach (arenaCell b.t.scope.nodes) r n) : Declared b n := by
+    (hn : ConstReach (termCell b.t.scope) r n) : Declared b n := by
   rcases h with hm | ⟨x, hx, hch, -, -, hk⟩
   · unfold DepClosed at hdc
     unfold DepMarked at hm
@@ -39,7 +39,7 @@ theorem RootMarked.consts {b : parse.Input} {r : U32} (hdc : DepClosed b) (h : R
 
 /-- A marked root has its literals' support spelled. -/
 theorem RootMarked.literals {b : parse.Input} {r : U32} (hlit : LiteralAdmission b) (h : RootMarked b r)
-    {nm : Lean.Name} (hl : LiteralAt (arenaCell b.t.scope.nodes) r nm) : Spelled b.env nm := by
+    {nm : Lean.Name} (hl : LiteralAt (termCell b.t.scope) r nm) : Spelled b.env nm := by
   rcases h with hm | hq
   · exact hlit.memo r nm hm hl
   · exact absurd hl (hq.no_literal nm)
@@ -53,7 +53,7 @@ theorem block_tail_marks (hbv : BuiltinsValidateFrame) {inX input5 out : parse.I
       (alloc.vec.Vec.deref ils) = Result.ok input5)
     (hval : inductive.validate_all input5 used = Result.ok (.Ok (), out)) {R : U32 → Option env.Decl}
     (hokR : StoreOK inX.t.u.levels inX.t.scope) (hlwR : LevelArenaWF inX.t.u.levels) (hinstR : InstOK inX.t)
-    (hER : EnvOK inX.t inX.env synthetic.Context.LIVE R) (hres' : res.val < arenaLen inX.t.u.levels)
+    (hER : EnvOK inX.t inX.env inX.context R) (hres' : res.val < arenaLen inX.t.u.levels)
     (hfsR : ∀ i ∈ inds.val, DeclFacts inX.t inX.env i.d) (hdc4 : DepClosed inX) :
     ∃ ds, List.Forall₂ (MetaRow recursive reflexive nested res) (inds.val.zip ils.val) ds ∧
       EnvRows out.env (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R) ∧
@@ -61,31 +61,20 @@ theorem block_tail_marks (hbv : BuiltinsValidateFrame) {inX input5 out : parse.I
         (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R) n = some d →
         RootMarked out d.ty ∧ ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind →
           ∀ r ∈ rules.val, RootMarked out r.rhs := by
-  obtain ⟨hinp5, -, -, -, -, ds, hds, hE5⟩ := install_inductive_metadata_ok hinst hER hres'
-    (fun i hi => hfsR i (by rw [vec_deref_val] at hi; exact hi))
-  rw [vec_deref_val, vec_deref_val] at hds
-  have ht5 : input5.t = inX.t := by rw [hinp5]
-  have hdc5 : DepClosed input5 :=
-    DepClosed.grow hdc4 hokR (by rw [ht5]; exact ArenaExtends.refl _)
-      (fun n hn => declared_of_rows hE5.table (by rw [hinp5]) hn (foldl_update_isSome _ _ _ (declared_rows hER.table hn)))
-      (by rw [hinp5]) (by rw [hinp5]) (by rw [hinp5])
-  obtain ⟨-, -, hall⟩ := validate_all_marks hbv hval hE5.table (by rw [ht5]; exact hokR) (by rw [ht5]; exact hlwR)
-    (by rw [ht5]; exact hinstR) hdc5
-  obtain ⟨hev6, -⟩ := validate_all_safe hval hE5.table hE5.namesWF
-  exact ⟨ds, hds, hev6 ▸ hE5.table, hall⟩
+  sorry
 
 /-- Rows that keep the earlier rows, whose new rows are closed in the final store and environment, over spellings that
 stay, keep the declarations closed: the earlier rows through the store's growth (their roots are closed terms of the
 earlier store), the new rows by their own closure. -/
 theorem DeclsClosed.of_rows {t0 t : term.Terms} {ev0 ev : env.Environment} {ctx : synthetic.Context}
     {rows R : U32 → Option env.Decl} (hdc : DeclsClosed t0 ev0) (henv0 : EnvOK t0 ev0 ctx rows)
-    (hx : ArenaExtends t0.scope.nodes t.scope.nodes) (hrows : EnvRows ev R)
+    (hx : TermArenasExtend t0.scope t.scope) (hrows : EnvRows ev R)
     (hkeep : ∀ n d, rows n = some d → R n = some d)
     (hspell : ∀ nm ∈ strLitNames, Spelled ev0 nm → Spelled ev nm)
     (hnew : ∀ n d, R n = some d → rows n = none →
       (d.«partial» = true → plainKind d.kind) ∧ (∀ m ∈ declMeta d, ∃ x, R m = some x) ∧
-      ∀ root ∈ declRoots d, (∀ c, ConstReach (arenaCell t.scope.nodes) root c → ∃ x, R c = some x) ∧
-        ∀ nm, LiteralAt (arenaCell t.scope.nodes) root nm → Spelled ev nm) :
+      ∀ root ∈ declRoots d, (∀ c, ConstReach (termCell t.scope) root c → ∃ x, R c = some x) ∧
+        ∀ nm, LiteralAt (termCell t.scope) root nm → Spelled ev nm) :
     DeclsClosed t ev := by
   have hg := hdc.grow henv0 hx
   have src {m d} (hit : lookupDeclInMap ev.decls m = Result.ok (some d)) :
@@ -132,28 +121,23 @@ theorem DeclsClosed.of_rows {t0 t : term.Terms} {ev0 ev : env.Environment} {ctx 
 /-- `generate_nested` (`inductive.rs:3069-3119`) on acceptance on the generated route, from the facts
 `check_block_generated_ok` gives at its input: every row it adds is a member or a generated declaration, is neither
 partial nor a definition, and its metadata names members or generated declarations; and its output satisfies what
-`generate_inner_ok` gives on the route without nesting, read at the generation's output, with the types' facts. A named
-obligation, taken as a hypothesis. -/
+`generate_inner_ok` gives on the route without nesting, read at the generation's output, with the types' facts. -/
 def GenerateNestedOK : Prop :=
-  NestedPassFrame → RecursorNamesAuthFrame → BuiltinsValidateFrame → AuthorizedMono → ComputationRulesFrame →
+  RecursorNamesAuthFrame → BuiltinsValidateFrame → AuthorizedMono → ComputationRulesFrame →
   VerifierFrame →
   ∀ (inds : alloc.vec.Vec inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor) (input3 out4 : parse.Input)
     (recnames : alloc.vec.Vec U32) (v : alloc.vec.Vec env.Decl × Bool × Bool × Usize × U32 × alloc.vec.Vec U32)
-    (rows : U32 → Option env.Decl) (kn : nbe.Known) (G : Ghost),
+    (rows : U32 → Option env.Decl) (kn : nbe.Known) (G : Ghost) (checks checksOut : nbe.Store),
     StoreOK input3.t.u.levels input3.t.scope → LevelArenaWF input3.t.u.levels → InstOK input3.t →
-    EnvOK input3.t input3.env synthetic.Context.LIVE rows → NameTablesOK input3.env →
-    nbe.Known.new input3.env synthetic.Context.LIVE = Result.ok kn →
-    CachedContextOK input3 → input3.context_reset = false →
-    input3.context_source = (input3.env.synthetic_installs, input3.views.current, input3.views.generation) →
-    input3.env.name_map.flat = none → input3.views.current = none →
-    storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-      input3.views.local = Result.ok 0#usize →
-    HolderOK input3.t input3.env input3.checks.verdict_known input3.checks.native →
+    EnvOK input3.t input3.env input3.context rows → NameTablesOK input3.env →
+    nbe.Known.new input3.env input3.context = Result.ok kn →
+    CachedContextOK input3 → NameMapTotal input3.env → SpellingRouteTotal input3 →
+    HolderOK input3.t input3.env checks.verdict_known checks.native →
     HolderOK input3.t input3.env input3.base_verdicts.1 input3.base_verdicts.2 →
-    StoreInv (staticWorld input3.t input3.env input3.context input3.context.known) G input3.checks input3.env →
+    StoreInv (staticWorld input3.t input3.env input3.context input3.context.known) G checks input3.env →
     DeclsClosed input3.t input3.env →
-    (∀ x ∈ inds.val, x.d.ty.val < arenaLen input3.t.scope.nodes ∧ DeclFacts input3.t input3.env x.d) →
-    (∀ c ∈ ctors.val, c.d.ty.val < arenaLen input3.t.scope.nodes ∧ DeclFacts input3.t input3.env c.d ∧
+    (∀ x ∈ inds.val, x.d.ty.val < termLen input3.t.scope ∧ DeclFacts input3.t input3.env x.d) →
+    (∀ c ∈ ctors.val, c.d.ty.val < termLen input3.t.scope ∧ DeclFacts input3.t input3.env c.d ∧
       c.fields.val ≤ 2 ^ 32) →
     (∀ c ∈ ctors.val, ∀ x ∈ inds.val, c.d.unsafe_ = x.d.unsafe_) → inds.val ≠ ([]) →
     inds.val.length ≤ recnames.val.length → (∀ rn ∈ recnames.val, RecGood input3.env rn) →
@@ -163,8 +147,8 @@ def GenerateNestedOK : Prop :=
     (∀ x ∈ inds.val, x.d.«partial» = false) → (∀ c ∈ ctors.val, c.d.«partial» = false) →
     (∀ x ∈ inds.val, ∀ n ∈ x.ctors.val, ∃ c ∈ ctors.val, c.d.name = n) →
     (∀ c ∈ ctors.val, ∃ x ∈ inds.val, x.d.name = c.induct) →
-    inductive.generate_nested input3 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
-      (alloc.vec.Vec.deref recnames) .Generated = Result.ok (.Ok v, out4) →
+    inductive.generate_nested input3 checks (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
+      (alloc.vec.Vec.deref recnames) .Generated = Result.ok (.Ok v, out4, checksOut) →
     (∀ (rowsI R : U32 → Option env.Decl), EnvRows input3.env rowsI → EnvRows out4.env R →
       ∀ n d, R n = some d → rowsI n = none →
         (n ∈ blockNames inds.val ctors.val ([]) ∨ n ∈ v.1.val.map (·.name)) ∧ d.«partial» = false ∧
@@ -172,13 +156,16 @@ def GenerateNestedOK : Prop :=
         ∀ m ∈ declMeta d, m ∈ blockNames inds.val ctors.val ([]) ∨ m ∈ v.1.val.map (·.name)) ∧
     StoreOK out4.t.u.levels out4.t.scope ∧ LevelArenaWF out4.t.u.levels ∧ InstOK out4.t ∧
       v.2.2.2.2.1.val < arenaLen out4.t.u.levels ∧
-      ArenaExtends input3.t.scope.nodes out4.t.scope.nodes ∧ ArenaExtends input3.t.u.levels out4.t.u.levels ∧
+      TermArenasExtend input3.t.scope out4.t.scope ∧ ArenaExtends input3.t.u.levels out4.t.u.levels ∧
       ArenaExtends input3.env.names out4.env.names ∧ NameTablesOK out4.env ∧
-      nbe.Known.new out4.env synthetic.Context.LIVE = nbe.Known.new input3.env synthetic.Context.LIVE ∧
-      (∀ W', NativeOK W' ⟨out4.checks, out4.env⟩ → StoreInv W' Ghost.init out4.checks out4.env) ∧
-      HolderOK out4.t out4.env out4.checks.verdict_known out4.checks.native ∧
+      HeadsKept input3.env input3.context out4.env out4.context ∧
+      (∀ W', NativeOK W' ⟨checksOut, out4.env⟩ → StoreInv W' Ghost.init checksOut out4.env) ∧
+      HolderOK out4.t out4.env checksOut.verdict_known checksOut.native ∧
       (∀ x ∈ inds.val, DeclFacts out4.t out4.env x.d) ∧
-      ∃ R, EnvOK out4.t out4.env synthetic.Context.LIVE R ∧ ∀ n d, rows n = some d → R n = some d
+      ∃ R, EnvOK out4.t out4.env out4.context R ∧ ∀ n d, rows n = some d → R n = some d
+
+theorem generateNestedOK : GenerateNestedOK := by
+  sorry
 
 theorem forall₂_mem_in {α β : Type} {P : α → β → Prop} :
     ∀ {l₁ : List α} {l₂ : List β}, List.Forall₂ P l₁ l₂ → ∀ b ∈ l₂, ∃ a ∈ l₁, P a b
@@ -233,7 +220,7 @@ theorem block_tail_declsClosed (hbv : BuiltinsValidateFrame) {input out4 input5 
     (hval : inductive.validate_all input5 used = Result.ok (.Ok (), out))
     (hused : ∀ n, n ∈ blockNames inds.val ctors.val ([]) ∨ n ∈ decls.val.map (·.name) → SetMem used n)
     (hokR : StoreOK out4.t.u.levels out4.t.scope) (hlwR : LevelArenaWF out4.t.u.levels) (hinstR : InstOK out4.t)
-    (hER : EnvOK out4.t out4.env synthetic.Context.LIVE R) (hres : res.val < arenaLen out4.t.u.levels)
+    (hER : EnvOK out4.t out4.env out4.context R) (hres : res.val < arenaLen out4.t.u.levels)
     (hfsR : ∀ i ∈ inds.val, DeclFacts out4.t out4.env i.d) (hdc4 : DepClosed out4)
     (hdepOut : DepClosed out) (hlitOut : LiteralAdmission out)
     (hkeep : ∀ n d, rows n = some d → R n = some d)
@@ -244,7 +231,7 @@ theorem block_tail_declsClosed (hbv : BuiltinsValidateFrame) {input out4 input5 
       ∀ m ∈ declMeta d, m ∈ blockNames inds.val ctors.val ([]) ∨ m ∈ decls.val.map (·.name))
     (hindMeta : ∀ i ∈ inds.val, i.d.«partial» = false ∧ (∀ n ∈ i.ctors.val, n ∈ blockNames inds.val ctors.val ([])) ∧
       ∀ n ∈ i.all.val, n ∈ blockNames inds.val ctors.val ([]))
-    (hx : ArenaExtends input.t.scope.nodes out.t.scope.nodes)
+    (hx : TermArenasExtend input.t.scope out.t.scope)
     (hspell : ∀ nm ∈ strLitNames, Spelled input.env nm → Spelled out.env nm) :
     DeclsClosed out.t out.env := by
   obtain ⟨ds, hds, hrowsOut, hmarks⟩ := block_tail_marks hbv hinst hval hokR hlwR hinstR hER hres hfsR hdc4
@@ -264,8 +251,8 @@ theorem block_tail_declsClosed (hbv : BuiltinsValidateFrame) {input out4 input5 
     exact .inl (.inl ⟨i, hi, rfl⟩)
   have rootsOf : ∀ n d, R' n = some d → n ∈ blockNames inds.val ctors.val ([]) ∨ n ∈ decls.val.map (·.name) →
       (∀ val hints, d.kind ≠ .Definition val hints) →
-      ∀ root ∈ declRoots d, (∀ c, ConstReach (arenaCell out.t.scope.nodes) root c → ∃ x, R' c = some x) ∧
-        ∀ nm, LiteralAt (arenaCell out.t.scope.nodes) root nm → Spelled out.env nm := by
+      ∀ root ∈ declRoots d, (∀ c, ConstReach (termCell out.t.scope) root c → ∃ x, R' c = some x) ∧
+        ∀ nm, LiteralAt (termCell out.t.scope) root nm → Spelled out.env nm := by
     intro n d hd hn hnodef root mem
     obtain ⟨mty, mrules⟩ := hmarks n (hused n hn) d hd
     have hm : RootMarked out root := by

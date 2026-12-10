@@ -1,4 +1,5 @@
 import Layered.Stateful.Query
+import Layered.Check.QuotientDeclareSound
 
 /-!
 # Milestone 3 declaration building blocks (`declaration.rs`, `quotient.rs`, `parse.rs`)
@@ -17,7 +18,7 @@ lemmas for non-inductive declarations matching `stateful-layer-plan.md` §3.4 an
 - `quotient.{check_eq, check_quotient_type, check_primitive, declare}` (`quotient_declare_sim`).
 
 The top-level body-level `save_decls` chain (`addTypedReply` → `declareInnerReply` → `declareReply`,
-`inductive_add_typed_body_{ok,err}`, `declare_body_sim`, and their source corollaries at
+`inductive_add_typed_body_{Result.ok,err}`, `declare_body_sim`, and their source corollaries at
 `deviceReply`) lives at the end of `Layered/Stateful/Inductive.lean` after `checkBlockReply`.
 The top-level flush/checkpoint/commit simulation theorems (`check_queued_with_order_sim`,
 `flush_with_order_sim`, `flush_sim`, `checkpoint_sim`, `commit_checkpoint_owned_sim`) live at the
@@ -170,8 +171,7 @@ def IndFailCore (s₀ : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat)
     RepPhysFailed s rows' ∧
     RepRowsForward s k { g with rows := rows' } ∧
     RepMarks s k { g with rows := rows' } ctr ∧
-    RepCachesFailed s ∧
-    RepJobsFailed s
+    RepCachesFailed s
 
 /-! ### Identical redeclaration (`declaration/identical.rs`) -/
 
@@ -215,7 +215,7 @@ theorem check_dependencies_rep_frame {s s' : parse.Input} {k : Model.K} {g : Rep
 
 /-- `parse.Input.check_universe_scope` updates only universe-scope memo tables while keeping
 `s'.t = s.t` and `s'.env = s.env`, preserving `Rep` on both `Ok` and `Err`, and establishing
-`TermLevelsIn ps tm` on `.Ok ()`. -/
+`tm.LevelsIn ps` on `.Ok ()`. -/
 theorem check_universe_scope_rep_frame {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {root nm : U32} {params : Slice U32} {ps : List Model.Name} {tm : Model.Term}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -224,7 +224,7 @@ theorem check_universe_scope_rep_frame {s s' : parse.Input} {k : Model.K} {g : R
     (hps : List.Forall₂ (DenotesName s) params.val ps)
     (hcall : parse.Input.check_universe_scope s root params nm = .ok (r, s')) :
     s'.t = s.t ∧ s'.env = s.env ∧ Rep s' k g ctr ∧
-    (r = .Ok () → TermLevelsIn ps tm) := by
+    (r = .Ok () → tm.LevelsIn ps) := by
   sorry
 
 /-- Deferred installation (`parse.Input.install`) for a safe constant (`Axiom false`,
@@ -331,13 +331,13 @@ theorem quotient_check_eq_sim {s : parse.Input} {rows : U32 → Option env.Decl}
     (hinfoTy : DenotesTerm { s with t := ck.en.t } eqInfo.ty eqTy)
     (hctorTy : DenotesTerm { s with t := ck.en.t } eqCtor.ty eqCtorTy)
     (hctorPs : List.Forall₂ (DenotesName s) eqCtor.params.val eqCtorPs)
-    (hctorLevels : TermLevelsIn eqCtorPs eqCtorTy)
+    (hctorLevels : eqCtorTy.LevelsIn eqCtorPs)
     (hcall : quotient.check_eq ck eq eu eqInfo eqCtor = .ok (r, ck')) :
     EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
     (r = .Ok () →
-      eqTy = Model.expectedEqType eqNm [uNm] ∧
+      eqTy = Model.expectedEqType eqNm ([uNm]) ∧
       ∀ ctorU, eqCtorPs = [ctorU] →
-        eqCtorTy = Model.expectedEqReflType eqNm [ctorU]) := by
+        eqCtorTy = Model.expectedEqReflType eqNm ([ctorU])) := by
   sorry
 
 /-- Quotient helper 2 (`quotient.check_quotient_type`, `quotient.rs:287-340`): builds the canonical
@@ -394,7 +394,8 @@ theorem quotient_check_primitive_sim {s s' : parse.Input} {k : Model.K} {g : Rep
 /-- Immediate quotient declaration (`quotient.declare`, all four kinds `.type`, `.ctor`, `.lift`,
 `.ind`): chains `check_closed`, `primitive_name`, `prerequisite`, `quotient_check_primitive_sim`,
 `check_quotient_member`, `builtins::validate`, and `insert_decl` to establish `Model.RowsOf` and
-`Model.Checks` (`Model.Step.declareNow`) on `Ok`, and `IndFailCore` on `Err`. -/
+`Model.Checks` (`Model.Step.declareNow`) on `Ok`, and `IndFailCore` on `Err`. Proof route:
+`Check.quotient_declare_sound` (`Check/QuotientDeclareSound`) and `HostBridge.constCheckEv_of_derives`. -/
 theorem quotient_declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {rawRow : env.Decl} {kindStr : Str} {sig : Model.Signature} {qk : Model.QuotKind}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}

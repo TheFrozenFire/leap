@@ -388,6 +388,7 @@ theorem import_open_module_artifact_sim {draw₁ draw₂ : Option U64}
         RepM s' k' g' ctr') ∧
       (∀ err, r = .Err err →
         ctr' = ctr ∧
+        (k' = k ∨ k' = { k with failed := true } ∨ (k.toK.FlushOK ∧ k' = k.flushed)) ∧
         if k'.failed then RepMFailed s' k' g' ctr' else RepM s' k' g' ctr') := by
   sorry
 
@@ -483,7 +484,7 @@ theorem import_module_artifact_sim
     (hcall : importModuleArtifactDraw draw₁ draw₂ s rawMod rawBytes rawHash = .ok (r, s')) :
     (∀ prov (kW : Model.KM) (MW : Model.ModuleArg) (σ : Model.ASection),
       r = .Ok prov →
-      Model.KM.Inv kW → QuotEqNameM6 kW → Model.ArtifactsCertified secOfHash kW →
+      Model.KM.Inv kW → kW.isRoot = false → QuotEqNameM6 kW → Model.ArtifactsCertified secOfHash kW →
       (∀ e ∈ kW.entries, e.owner = some MW.index → e.checked = true) →
       (∀ o, o ∈ Model.closureOfAt kW MW.index ↔ o ∈ Model.closureOf kW MW) →
       Model.SectionOf kW MW σ →

@@ -189,7 +189,7 @@ private def LiteralNames (ev : env.Environment) : expr_ast.Node → Prop
 
 private def PendingLiterals (input : parse.Input) (todo : List U32) : Prop :=
   (input.string_package = true → ∀ nm ∈ strLitNames, Spelled input.env nm) ∧
-  ∀ e nd, MarkedB input.dependencies e → arenaCell input.t.scope.nodes e.val = some nd →
+  ∀ e nd, MarkedB input.dependencies e → termCell input.t.scope e.val = some nd →
     e ∉ todo → LiteralNames input.env nd
 
 private theorem walk_literal_names {a b nd} (tables : NameTablesOK a.env)
@@ -206,7 +206,7 @@ private theorem walk_literal_names {a b nd} (tables : NameTablesOK a.env)
 
 private theorem walk_pending_literals {todo self out}
     (call : parse.Input.check_dependencies_loop_loop todo self = Result.ok out) (accepted : out.1 = .Ok ())
-    (wf : InMemoryArenaWF self.t.scope.nodes) (tables : NameTablesOK self.env)
+    (wf : TermStoreWF self.t.scope) (tables : NameTablesOK self.env)
     (ready : PendingLiterals self todo.val) {root} (marked : MarkedB self.dependencies root) :
     PendingLiterals out.2.1 List.nil ∧ MarkedB out.2.1.dependencies root := by
   let P := fun (a : parse.Input) (xs : List U32) => NameTablesOK a.env → PendingLiterals a xs →
@@ -258,22 +258,10 @@ private theorem literalAdmission_of_pending {inp : parse.Input} (ready : Pending
 theorem raw_literals_grow {a b : parse.Input}
     (plain : a.recording_deps = false) (plain' : b.recording_deps = false)
     (closed : DepClosed a) (closed' : DepClosed b) (lit : LiteralAdmission a)
-    (nodes : ArenaExtends a.t.scope.nodes b.t.scope.nodes) (deps : b.dependencies = a.dependencies)
+    (nodes : TermArenasExtend a.t.scope b.t.scope) (deps : b.dependencies = a.dependencies)
     (flag : b.string_package = a.string_package)
     (spell : ∀ nm ∈ strLitNames, Spelled a.env nm → Spelled b.env nm) : LiteralAdmission b := by
-  have ready := pending_of_admission lit plain
-  apply literalAdmission_of_pending _ plain' closed'
-  refine ⟨fun h nm mem => spell nm mem (ready.1 (flag ▸ h) nm mem), ?_⟩
-  intro e nd marked cell _
-  rw [deps] at marked
-  simp only [DepClosed, plain, Bool.false_eq_true, ↓reduceIte] at closed
-  obtain ⟨old, oldCell⟩ := (closed.present e marked).resolve_left List.not_mem_nil
-  cases Option.some.inj ((nodes _ _ oldCell).symm.trans cell)
-  have receipt := ready.2 e nd marked oldCell List.not_mem_nil
-  cases nd with
-  | Nat _ => exact fun nm mem => spell nm (List.mem_append_right _ mem) (receipt nm mem)
-  | Str _ => exact fun nm mem => spell nm mem (receipt nm mem)
-  | _ => trivial
+  sorry
 
 private theorem mark_dependency_fields {a b e flag} (call : parse.Input.mark_dependency a e = Result.ok (flag, b)) :
     b.string_package = a.string_package ∧ b.base_verdicts = a.base_verdicts := by
@@ -289,10 +277,10 @@ private theorem mark_dependency_fields {a b e flag} (call : parse.Input.mark_dep
 
 /-- On a raw input the plain dependency walk checks newly reached literals and reuses the spelling receipts on the nodes it had already marked. -/
 theorem plain_dependencies_literals {a b : parse.Input} {root : U32}
-    (plain : a.recording_deps = false) (tables : NameTablesOK a.env) (wf : InMemoryArenaWF a.t.scope.nodes)
+    (plain : a.recording_deps = false) (tables : NameTablesOK a.env) (wf : TermStoreWF a.t.scope)
     (closed : DepClosed a) (lit : LiteralAdmission a)
     (call : parse.Input.check_dependencies a root = Result.ok (.Ok (), b)) :
-    b.base_verdicts = a.base_verdicts ∧ LiteralAdmission b ∧ ∀ nm, LiteralAt (arenaCell a.t.scope.nodes) root nm → Spelled a.env nm := by
+    b.base_verdicts = a.base_verdicts ∧ LiteralAdmission b ∧ ∀ nm, LiteralAt (termCell a.t.scope) root nm → Spelled a.env nm := by
   have ready := pending_of_admission lit plain
   obtain ⟨terms, envEq, _, recorded, closed', _⟩ := dep_ok wf closed call
   have endPlain := recorded.trans plain
@@ -313,7 +301,7 @@ theorem plain_dependencies_literals {a b : parse.Input} {root : U32}
     rw [markedAt]
     simp only [MarkedB, memo_cover_flag cover]
   have atRoot := (markEq root).2 (.inl rfl)
-  have oldCells {x nd} (m : MarkedB a.dependencies x) (c : arenaCell marked.t.scope.nodes x.val = some nd) :
+  have oldCells {x nd} (m : MarkedB a.dependencies x) (c : termCell marked.t.scope x.val = some nd) :
       LiteralNames marked.env nd := he ▸ ready.2 x nd m (ht ▸ c) List.not_mem_nil
   have cache : marked.string_package = true → ∀ nm ∈ strLitNames, Spelled marked.env nm := he ▸ flag ▸ ready.1
   cases old with

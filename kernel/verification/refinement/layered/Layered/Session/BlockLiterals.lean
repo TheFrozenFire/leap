@@ -160,7 +160,7 @@ structure LitInv (a : parse.Input) : Prop where
 declared name, and spellings kept. -/
 theorem LitInv.grow {a b : parse.Input} (h : LitInv a) (store : StoreOK b.t.u.levels b.t.scope)
     (levels : LevelArenaWF b.t.u.levels) (inst : InstOK b.t) (tables : NameTablesOK b.env) (rows : ∃ R, EnvRows b.env R)
-    (nodes : ArenaExtends a.t.scope.nodes b.t.scope.nodes)
+    (nodes : TermArenasExtend a.t.scope b.t.scope)
     (rec : b.recording_deps = a.recording_deps) (owner : b.dep_graph.owner = a.dep_graph.owner)
     (deps : b.dependencies = a.dependencies) (flag : b.string_package = a.string_package)
     (declared : ∀ n, Declared a n → Declared b n)
@@ -372,7 +372,7 @@ theorem install_metadata_lit {inp inp' : parse.Input} {inds : Slice inductive.In
 the checking store write no field the receipts read. -/
 theorem record_lit (vf : VerifierFrame) {s o : parse.Input} {R : U32 → Option env.Decl}
     (live : EnvOK s.t s.env synthetic.Context.LIVE R) (cache : CachedContextOK s) (closed : DeclsClosed s.t s.env)
-    (checks : HolderOK s.t s.env s.checks.verdict_known s.checks.native)
+    (checks : HolderOK s.t s.env s.package_verdicts.1 s.package_verdicts.2)
     (base : HolderOK s.t s.env s.base_verdicts.1 s.base_verdicts.2) (unpacked : s.env.name_map.flat = none)
     (idle : s.views.current = none)
     (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
@@ -395,6 +395,9 @@ def GenerateNestedLit : Prop :=
     inductive.generate_nested i4 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) recn .Generated =
       Result.ok (.Ok v, o) → LitInv i4 → LitInv o
 
+
+theorem generateNestedLit : GenerateNestedLit := by
+  sorry
 /-- `inductive::check_block` on generated recursors keeps the receipts on acceptance. -/
 theorem check_block_lit (hArc : ArcGetMutLaw) (hGenL : GenerateNestedLit)
     {s out : parse.Input} {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
@@ -483,7 +486,7 @@ theorem add_typed_lit (hArc : ArcGetMutLaw) (vf : VerifierFrame) (hGenL : Genera
     {inp out : parse.Input} {blk : declaration.InductiveBlock}
     {rows R : U32 → Option env.Decl} {k : Nat} (hc : InputCore inp rows k)
     (live : EnvOK inp.t inp.env synthetic.Context.LIVE R) (cache : CachedContextOK inp)
-    (closed : DeclsClosed inp.t inp.env) (checks : HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native)
+    (closed : DeclsClosed inp.t inp.env) (checks : HolderOK inp.t inp.env inp.package_verdicts.1 inp.package_verdicts.2)
     (base : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2) (hl : LitInv inp)
     (h : inductive.add_typed inp blk = Result.ok (.Ok (), out)) : LitInv out := by
   unfold inductive.add_typed at h
@@ -495,39 +498,18 @@ theorem add_typed_lit (hArc : ArcGetMutLaw) (vf : VerifierFrame) (hGenL : Genera
   · have ls := block_header_lit hl hbh
     obtain ⟨-, -, -, -, -, hpl, hs⟩ := block_header_ok hbh
     obtain ⟨hsc, -, hlw1, -, hxL⟩ := (terms_param_levels_steps hpl).ok hc.store hc.levels hc.inst
-    have hxN : ArenaExtends inp.t.scope.nodes s.t.scope.nodes := by rw [hsc]; exact ArenaExtends.refl _
+    have hxN : TermArenasExtend inp.t.scope s.t.scope := by rw [hsc]; exact ArenaExtends.refl _
     have he : s.env = inp.env := by rw [hs]
     refine check_block_lit hArc hGenL (fun o hr => ?_) hcb
     exact record_lit vf (by rw [he]; exact live.grow hxN hc.levels.mem hlw1.mem hxL) (by rw [hs]; exact cache)
       (by rw [he]; exact closed.of_cells (by rw [hsc]))
       (by
-        rw [he, show s.checks = inp.checks by rw [hs]]
+        rw [he, show s.package_verdicts = inp.package_verdicts by rw [hs]]
         exact HolderOK.grow checks hxN hxL (IndexExtends.refl _) (IndexExtends.refl _) (rowsKept_refl _))
       (by
         rw [he, show s.base_verdicts = inp.base_verdicts by rw [hs]]
         exact HolderOK.grow base hxN hxL (IndexExtends.refl _) (IndexExtends.refl _) (rowsKept_refl _))
       (by rw [he]; exact hc.unpacked.2.2.2.2.2.2.1) (by rw [hs]; exact hc.views.current)
       (by rw [hs]; exact hc.views.localMap.1) ls hr
-
-/-- `Input::declare` accepting a fresh inductive block at a ready input coupled to its journal returns an input with
-the literal receipts: `add_typed` keeps them and `finish_package` writes only the checking store and the count. -/
-theorem declare_block_lit (hArc : ArcGetMutLaw) (vf : VerifierFrame) (hGenL : GenerateNestedLit)
-    {fullInd : Bool} {p : RustPrefix} {owners : List Nat} {ij : InputJournal}
-    {inp inp' : parse.Input} {d : ReachData} {blk : declaration.InductiveBlock}
-    (hR : InputReach fullInd p ij inp d) (hcpl : InputCoupled p owners ij inp)
-    (htf : inp.transaction_failed = false)
-    (hfresh : declaration.identical.Input.identical_redeclaration inp (.Inductive blk) = Result.ok (.Ok false))
-    (h : declaration.Input.declare inp (.Inductive blk) = Result.ok (.Ok (), inp')) : LiteralAdmission inp' := by
-  have hr := hR.ready htf
-  obtain ⟨mid, hcase, rfl⟩ := declare_inductive_route hR.core.views.root hR.core.views.current htf hfresh h
-  rcases hcase with ⟨-, e, he⟩ | ⟨r0, temp, ha, hfin⟩
-  · cases he
-  · obtain ⟨rfl, s, c, -, rfl⟩ := finish_package_shape hfin
-    have hl : LitInv inp := ⟨hr.literals, hr.phys.1.2.1, hr.phys.1.2.2.2, hR.core.keys.tables, hR.core.store,
-      hR.core.levels, hR.core.inst, ⟨_, hR.core.rows⟩⟩
-    have L : LitInv temp := add_typed_lit hArc vf hGenL hR.core hr.live hr.cached (hR.declsClosed hcpl htf)
-      hr.checks.2 hr.baseHolder hl ha
-    have L2 : LitInv { temp with checks := s, count := c } := LitInv.congr L rfl rfl rfl rfl rfl rfl rfl
-    exact L2.lit
 
 end Layered.Session

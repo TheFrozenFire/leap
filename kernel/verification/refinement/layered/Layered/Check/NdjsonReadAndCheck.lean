@@ -34,7 +34,7 @@ inductive M1FlushStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
         alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
         (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
       (hMapErrOk : ∀ r t t',
-        core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+        core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
           Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
       (hEmpty : inp.jobs.val = [])
       (hRust : parse.Input.flush inp = Result.ok (.Ok (), inp')) :
@@ -54,7 +54,7 @@ inductive M1FlushStep : (parse.Input × M1Target) → (parse.Input × M1Target) 
         alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
         (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
       (hMapErrOk : ∀ r t t',
-        core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+        core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
           Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
       (gOf : synthetic.Context → GenContextC)
       (hJobsWorld : ∀ job ∈ inp.jobs.val,
@@ -94,7 +94,7 @@ theorem release_frame {inp inp' : parse.Input} (h : parse.Input.release_ingest_t
       inp'.t = { inp.t with scope := { inp.t.scope with hints := th } } ∧
       inp'.env = { inp.env with name_intern := m } ∧ inp'.context = inp.context ∧
       inp'.generations = inp.generations ∧ inp'.views = inp.views ∧ inp'.transaction_failed = inp.transaction_failed ∧
-      inp'.pending_batch = inp.pending_batch ∧ inp'.stores = inp.stores ∧ inp'.checks = inp.checks ∧
+      inp'.pending_batch = inp.pending_batch ∧ inp'.stores = inp.stores ∧ inp'.package_verdicts = inp.package_verdicts ∧
       inp'.jobs = inp.jobs := by
   unfold parse.Input.release_ingest_tables at h
   simp only [node_memo.NodeMemo.Insts.CoreDefaultDefault.default, bind_ok] at h

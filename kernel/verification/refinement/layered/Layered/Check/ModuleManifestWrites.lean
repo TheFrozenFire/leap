@@ -16,7 +16,7 @@ private abbrev Import := alloc.sync.Arc parse.artifact.Installed
 
 private theorem digest_output {before after : Writer} {raw : Array U8 32#usize}
     (call : alloc.vec.Vec.extend_from_slice core.clone.CloneU8 before.bytes (Array.to_slice raw) =
-      ok after.bytes) :
+      Result.ok after.bytes) :
     ∃ (digest : Digest) (bytes : WireBytes),
       digest.toArray = (raw.val.map (fun b => UInt8.ofNat b.val)).toArray ∧
       bytes.length = 32 ∧ writerBytes after = writerBytes before ++ bytes ∧
@@ -38,7 +38,7 @@ private theorem text_output_width {before after : Writer} {moduleText : String}
   obtain ⟨bytes, appended, read⟩ := field
   refine ⟨bytes, appended, ?_, read⟩
   by_contra short
-  have empty := read []
+  have empty := read ([] : List _)
   simp [reads, readText, readCount, readU32, takeBytes, Bind.bind, StateT.bind, short] at empty
 
 private abbrev ImportsResult :=
@@ -58,7 +58,7 @@ private theorem write_imports_loop_fields (imports : Slice Import)
     (names : ∀ entry ∈ imports.val, ∃ moduleText,
       Leap.EndStatement.strToUTF8? (alloc.sync.Arc.as_ref (alloc.sync.Arc.as_ref entry).name) = some moduleText) :
     ∀ start index result,
-      parse.artifact.manifest.write_imports_loop imports start index = ok result →
+      parse.artifact.manifest.write_imports_loop imports start index = Result.ok result →
       ImportsOutputs start (imports.val.drop index.val) result := by
   partial_induct parse.artifact.manifest.write_imports_loop
   intro loop ih start index result call
@@ -124,7 +124,7 @@ private theorem write_imports_loop_fields (imports : Slice Import)
 theorem write_imports_decoded {imports : Slice Import} {start finish : Writer}
     (names : ∀ entry ∈ imports.val, ∃ moduleText,
       Leap.EndStatement.strToUTF8? (alloc.sync.Arc.as_ref (alloc.sync.Arc.as_ref entry).name) = some moduleText)
-    (call : parse.artifact.manifest.write_imports start imports = ok (.Ok (), finish)) :
+    (call : parse.artifact.manifest.write_imports start imports = Result.ok (.Ok (), finish)) :
     ∃ refs, List.Forall₂ DirectRefAt imports.val refs ∧
       FieldOutput start finish (readVec 36 readDependency) refs := by
   unfold parse.artifact.manifest.write_imports at call
@@ -149,7 +149,7 @@ theorem write_imports_decoded {imports : Slice Import} {start finish : Writer}
 
 private theorem magic_output {start finish : Writer}
     (call : alloc.vec.Vec.extend_from_slice core.clone.CloneU8 start.bytes parse.artifact.wire.MAGIC =
-      ok finish.bytes) :
+      Result.ok finish.bytes) :
     FieldOutput start finish (takeBytes 19) "leap-kernel-section".toUTF8.data.toList := by
   have width : parse.artifact.wire.MAGIC.val.length = 19 := by
     rw [parse.artifact.wire.MAGIC]
@@ -167,7 +167,7 @@ private def manifestTagByte : parse.artifact.manifest.Provenance → U8
 
 private theorem manifest_tag_output {start finish : Writer}
     {tag : parse.artifact.manifest.Provenance}
-    (written : start.byte (manifestTagByte tag) = ok finish) :
+    (written : start.byte (manifestTagByte tag) = Result.ok finish) :
     FieldOutput start finish readProvenance (provenanceView tag) := by
   obtain ⟨byte, appended, read⟩ := byte_output written
   exact ⟨byte, appended, fun tail => by
@@ -184,7 +184,7 @@ theorem write_manifest_decoded {start finish : Writer} {source : Str}
     (sourceAt : Leap.EndStatement.strToUTF8? source = some moduleText)
     (names : ∀ entry ∈ direct.val ++ sparse.val, ∃ text,
       Leap.EndStatement.strToUTF8? (alloc.sync.Arc.as_ref (alloc.sync.Arc.as_ref entry).name) = some text)
-    (call : parse.artifact.manifest.write start source toolchain tag direct sparse = ok (.Ok (), finish)) :
+    (call : parse.artifact.manifest.write start source toolchain tag direct sparse = Result.ok (.Ok (), finish)) :
     ∃ middle header references, header.name = moduleText ∧ header.tag = provenanceView tag ∧
       header.toolchain.toArray = (toolchain.val.map (fun b => UInt8.ofNat b.val)).toArray ∧
       List.Forall₂ DirectRefAt direct.val header.direct ∧

@@ -110,7 +110,7 @@ private theorem whnf_in_whnf_toggle {W G Δ} {en en' : nbe.Engine} {v : nbe.V} {
     (hbody : WhnfResult W G Δ { en with in_whnf := true } en' v a r) :
     WhnfResult W G Δ en { en' with in_whnf := false } v a r := by
   have hpA : EnginePost W G Δ en { en with in_whnf := true } G :=
-    hinv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hinv.trialEvals
+    hinv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hinv.trialEvals
   obtain ⟨G', hpB, hres⟩ := hbody
   have hpC : EnginePost W G' Δ en' { en' with in_whnf := false } G' :=
     hpB.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hpB.inv.trialEvals
@@ -331,7 +331,7 @@ theorem scoped_whnf_step {W : World} {fs : Proof.Core.Functions}
     · exact hinv.trialEvals entry hold hne
     · subst hfill; exact absurd rfl hne
   have hpPrep : EnginePost W G Δ en { en with first_trial_env := i1, trial_evals := v1 } G :=
-    hinv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl htrial1
+    hinv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl htrial1
   obtain ⟨⟨result, self1⟩, hwalk, h5⟩ := bind_eq_ok h4
   obtain ⟨G1, hpWalk, hwalkOut⟩ := hc.whnf_walk
     hpPrep.inv hget hneu hread hbel hallow hwalk
@@ -359,12 +359,12 @@ theorem scoped_whnf_step {W : World} {fs : Proof.Core.Functions}
       scoped_whnf_loop_spec hpWalk.inv (hrem ▸ hpWalk.inv.trialEvals) hloop
     have hpTail : EnginePost W G1 Δ { self1 with s := s2 }
         { self1 with s := s2, admission := adm, first_trial_env := nbe.NONE, trial_evals := v2 } G1 :=
-      hpLoop.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+      hpLoop.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
         (fun _ hmem => by rw [hv2Empty] at hmem; cases hmem)
     have hpAll := hp01.trans (hpLoop.trans hpTail)
     refine ⟨G1, hpAll, ?_⟩
     cases result with
-    | Err _ => receipt
+    | Err _ => exact FailureIn.post (hpLoop.trans hpTail) rfl hwalkOut
     | Ok out =>
       obtain ⟨bOut, hbOut, hsc, hu, hev⟩ := hwalkOut
       exact ⟨bOut, hbOut.mono (hpLoop.trans hpTail).ext, hsc, hu, hev⟩
@@ -411,7 +411,7 @@ theorem scoped_whnf_step {W : World} {fs : Proof.Core.Functions}
           obtain ⟨hpRest, hbOut2⟩ := checkpoint_restore_spec
             (en1' := { self1 with admission := adm, first_trial_env := nbe.NONE, trial_evals := v2 })
             hinv hcp hp01
-            ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hv2Empty⟩
+            ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hv2Empty⟩
             hget hneu hread houtLt hlocLen hbOut hsc (hvOrig1.symm ▸ hu) (hvOrig1.symm ▸ hev) hrest
           exact ⟨G1, hpRest, bOut, hbOut2, hsc, hu, hev⟩
         · cases Result.ok_injective hs1
@@ -522,7 +522,7 @@ theorem whnf_step {W : World} {fs : Proof.Core.Functions}
       · simp only [hin, Bool.false_eq_true, ↓reduceIte] at h4
         have hinvT : Inv W G Δ { en with in_whnf := true } :=
           (hinv.of_control (en' := { en with in_whnf := true })
-            rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hinv.trialEvals).inv
+            rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hinv.trialEvals).inv
         have hwalkTail : ∀ (hcall : (do
             let (result, self1) ← Proof.Core.whnf_walk fs { en with in_whnf := true } v
             ok (result, { self1 with in_whnf := false })) = ok (r, en')),

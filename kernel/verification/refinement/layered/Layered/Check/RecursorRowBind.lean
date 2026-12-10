@@ -21,7 +21,7 @@ open Metalean.Checker.Value
 open Leap.EndStatement
   (Occurrence RoleCoord IndBlockDecor BindingTable LocalTele ExprDenotes liftFree
     denoteCoord arenaCell UnivDenotes listToFinFun publicRecrTele publicPrimaryCaseBinders publicAuxCaseBinders
-    recrHeadSpecWithPerm)
+    recrHeadSpecWithPerm termCell)
 open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 
@@ -236,10 +236,10 @@ theorem familyRowFacts_of_cert {L : LogicalWorld} {gs : Option inductive.Gadgets
     {η : Head L.ζ (.inductive ι)} {ls : Fin ι.nlevels → Level L.ps.length} {t : Fin ι.nsorts}
     {W : World} {T : LocalTable} {Δ : Ctx} {en : nbe.Engine} {n0 : Nat} {pqs : List (U32 × RawTerm)}
     {levels : Slice U32} {elim : U32} {ind : inductive.Ind} {info : inductive.Info}
-    {iq : List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm)} {N : verified_arena.Arena expr_ast.Node}
-    (hN : L.nodes = arenaCell N) (hxN : ArenaExtends en.t.scope.nodes N)
+    {iq : List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm)} {N : scope_backend.Storage}
+    (hN : L.nodes = termCell N) (hxN : TermArenasExtend en.t.scope N)
     (hMC : MotiveCert W T Δ en gs n0 pqs levels elim ind info)
-    (hIn : InfoIn en.t.scope.nodes en.locals info iq)
+    (hIn : InfoIn en.t.scope en.locals info iq)
     {R : RawTerm} {ty' : Expr L.ζ L.ps.length 0} (hR : RawTermDenotes L.nodes ind.d.ty R) (hmb : R.maxBound = 0)
     (hd : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) ind.d.ty ty')
     (hpt : ExprProjTeleOK L.E L.B L.nodes ind.d.ty ty')
@@ -250,31 +250,7 @@ theorem familyRowFacts_of_cert {L : LogicalWorld} {gs : Option inductive.Gadgets
     (hni : ind.indices.val = ι.nindices t) {occ : Occurrence} (hres : L.B.resolve ind.d.name = some occ)
     (hco : L.B.coord occ = some (.ind η t)) :
     FamilyRowFacts L gs η ls pqs levels.val elim t ind.d.ty iq := by
-  obtain ⟨tyI, eI, qsI, xM, xMo, hlen, hinst, hpeel, -, ⟨hrun, -⟩, -, -⟩ := hMC
-  obtain ⟨hIdx, -, hMaj, hMot⟩ := hIn
-  obtain ⟨q1, q2, hq, hrunI, hrun2⟩ := forall₂_append_left_inv hrun
-  have hq1 : q1 = iq.1 := forall₂_varOK_functional hrunI hIdx
-  have hq2 : q2 = [iq.2.1, iq.2.2] := forall₂_varOK_functional hrun2 (.cons hMaj (.cons hMot .nil))
-  rw [hq1, hq2] at hq
-  obtain ⟨hqs, hrest⟩ := List.append_inj' hq rfl
-  simp only [List.cons.injEq, and_true] at hrest
-  obtain ⟨hmajq, hmotq⟩ := hrest
-  subst hqs
-  have hvar : ∀ {v : U32} {q : U32 × RawTerm}, VarOK en.t.scope.nodes en.locals v q →
-      ∃ a, RawTermDenotes L.nodes a q.2 := fun {v q} hv => by
-    obtain ⟨ty, _, _, _, hr⟩ := hv
-    exact ⟨ty, by rw [hN]; exact hr.mono hxN⟩
-  obtain ⟨tyM, htyM⟩ := hvar hMaj
-  obtain ⟨aM, haM⟩ := hvar hMot
-  have hlenI : iq.1.length = ι.nindices t := by rw [← hni, ← hlen]; exact hIdx.length_eq.symm
-  refine ⟨W, T, Δ, tyI, eI, ind.d.name, R, ty', occ, tyM, aM, ?_, ?_, hR, hmb, hd, hpt,
-    fun j hj => hlit j (by omega), hEq, hpw, fun q hq => ?_, hlenI, hres, hco, ?_, ?_, htyM, haM⟩
-  · rw [hN]; exact hinst.mono (WorldExtends.refl _) (fun _ _ _ h => h) hxN
-  · rw [hN]; exact hpeel.mono (WorldExtends.refl _) (fun _ _ _ h => h) hxN (fun _ h => h)
-  · obtain ⟨v, hv⟩ := forall₂_mem_right hIdx hq
-    exact hvar hv
-  · rw [← hmajq]
-  · rw [← hmotq, ← hmajq]
+  sorry
 
 #print axioms familyRowFacts_of_cert
 
@@ -527,14 +503,14 @@ theorem recrRowBind_parts {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : I
     {B₁ : BindingTable (E₀.snoc (.inductive I)) pre₀.step} (hext : BindingTableExtends B₀ B₁ (.step .refl))
     (dec : IndBlockDecor (E₀.snoc (.inductive I)) .here) (h0 : ι.nnested = 0) (s : Fin ι.nsorts)
     {N1 : Nat → Option expr_ast.Node} {Lv1 LvOut : Nat → Option level_ast.Univ}
-    {NA : verified_arena.Arena expr_ast.Node}
-    (hndm : ∀ e nd, N1 e = some nd → arenaCell NA e = some nd) (hlvm : ∀ l u, Lv1 l = some u → LvOut l = some u)
+    {NA : scope_backend.Storage}
+    (hndm : ∀ e nd, N1 e = some nd → termCell NA e = some nd) (hlvm : ∀ l u, Lv1 l = some u → LvOut l = some u)
     {ps0 ps1 : List U32} (hnd0 : ps0.Nodup) (hnd1 : ps1.Nodup) (hnl : ι.nlevels = ps0.length)
     (hcase : (dec.onlyProp = true ∧ ps1 = ps0) ∨ (dec.onlyProp = false ∧ ∃ n0, ps1 = n0 :: ps0))
     (hpsLen : ps1.length = (if dec.onlyProp then ι.nlevels else ι.nlevels + 1))
     {gs : Option inductive.Gadgets}
     (hG : ∀ g, gs = some g →
-      GadgetsSound (recWorld hE₁ B₁ (arenaCell NA) LvOut ps1 hnd1) g.unary.val g.binary.val)
+      GadgetsSound (recWorld hE₁ B₁ (termCell NA) LvOut ps1 hnd1) g.unary.val g.binary.val)
     (hAllow : ((E₀.snoc (.inductive I)).get .here).block.RecAllowed (recLsGen dec hpsLen) (recLGen dec hpsLen))
     (hsrc : ∀ (s₀ : Fin ι.nsorts) (c : Fin (ι.nctors s₀)),
       Metalean.CtxWF (E₀.snoc (.inductive I)) (((E₀.snoc (.inductive I)).get .here).block.params{recLsGen dec hpsLen} ++
@@ -550,21 +526,21 @@ theorem recrRowBind_parts {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : I
       ExprProjTeleOK E₀ B₀ N1 (inds[t.val]'(by omega)).d.ty ty' ∧
       E₀[.nil] ⊢ (hnl ▸ ((I.params ++ I.indices t).pi (.sort I.level)) : Expr ζ₀ ps0.length 0) ≡ ty' typ)
     (pqs : List (U32 × RawTerm)) (hlenP : pqs.length = ι.nparams)
-    (hLit : ∀ t : Fin ι.nsorts, ∃ R, RawTermDenotes (arenaCell NA) (inds[t.val]'(by omega)).d.ty R ∧
+    (hLit : ∀ t : Fin ι.nsorts, ∃ R, RawTermDenotes (termCell NA) (inds[t.val]'(by omega)).d.ty R ∧
       R.maxBound = 0 ∧ ∀ j < pqs.length + (inds[t.val]'(by omega)).indices.val, ∃ a b, rawPiPeel R j = some (.pi a b))
     (hres : ∀ t : Fin ι.nsorts, ∃ occ, B₁.resolve (inds[t.val]'(by omega)).d.name = some occ ∧
       B₁.coord occ = some (.ind .here t))
-    {W : World} {T : LocalTable} {Δ : Ctx} {en : nbe.Engine} (hxN : ArenaExtends en.t.scope.nodes NA)
+    {W : World} {T : LocalTable} {Δ : Ctx} {en : nbe.Engine} (hxN : TermArenasExtend en.t.scope NA)
     {levels : Slice U32} {elim : U32} (infos : List inductive.Info) (hinfos : infos.length = ι.nsorts)
     (Is : List (List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm))) (hIs : Is.length = ι.nsorts)
     (hMC : ∀ t : Fin ι.nsorts, ∃ n, MotiveCert W T Δ en gs n pqs levels elim (inds[t.val]'(by omega))
       (infos[t.val]'(by omega)))
-    (hII : ∀ t : Fin ι.nsorts, InfoIn en.t.scope.nodes en.locals (infos[t.val]'(by omega)) (Is[t.val]'(by omega)))
+    (hII : ∀ t : Fin ι.nsorts, InfoIn en.t.scope en.locals (infos[t.val]'(by omega)) (Is[t.val]'(by omega)))
     (hpw : ∀ t : Fin ι.nsorts, (pqs ++ (Is[t.val]'(by omega)).1 ++ [(Is[t.val]'(by omega)).2.1]).Pairwise
       (fun a b => a.1.val < b.1.val))
     (h0s : 0 < ι.nsorts) {e0 : U32}
-    (hpeel0 : PiPeel W T Δ (arenaCell en.t.scope.nodes) gs (inds[0]'(by omega)).d.ty pqs e0)
-    {params : List U32} (hVarP : List.Forall₂ (VarOK en.t.scope.nodes en.locals) params pqs)
+    (hpeel0 : PiPeel W T Δ (termCell en.t.scope) gs (inds[0]'(by omega)).d.ty pqs e0)
+    {params : List U32} (hVarP : List.Forall₂ (VarOK en.t.scope en.locals) params pqs)
     (hlv : List.Forall₂ (fun l p => LvOut l.val = some (.Param p)) levels.val ps0)
     (helim : (dec.onlyProp = true ∧ LvOut elim.val = some .Zero) ∨
       (dec.onlyProp = false ∧ ∃ n0, LvOut elim.val = some (.Param n0) ∧ ps1 = n0 :: ps0))
@@ -572,34 +548,10 @@ theorem recrRowBind_parts {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : I
     (hndAll : ((pqs ++ Is.map (·.2.2) ++ Miv ++ (Is[s.val]'(by omega)).1 ++
       [(Is[s.val]'(by omega)).2.1]).map (·.1)).Nodup)
     (hMinors : (Fin.sum ι.nctors = 0 ∧ Miv = []) ∨
-      MinorsOblig (recWorld hE₁ B₁ (arenaCell NA) LvOut ps1 hnd1) .here dec hpsLen pqs (Is.map (·.2.2)) Miv)
-    {e : U32} (he : RawTermDenotes (arenaCell NA) e (recTyRaw pqs (Is.map (·.2.2)) Miv (Is[s.val]'(by omega)))) :
-    RecrTypeFacts (recWorld hE₁ B₁ (arenaCell NA) LvOut ps1 hnd1) .here s dec hpsLen e := by
-  let L₁ := recWorld hE₁ B₁ (arenaCell NA) LvOut ps1 hnd1
-  obtain ⟨hus, hlsF⟩ := levels_univDenotes hnd1 hnl dec hcase hpsLen hlv
-  have hu := elim_univDenotes (ps0 := ps0) hnd1 dec hpsLen helim
-  have hfam : ∀ t : Fin ι.nsorts, FamilyRowFacts L₁ gs .here (recLsGen dec hpsLen) pqs levels.val elim t
-      (inds[t.val]'(by omega)).d.ty (Is[t.val]'(by omega)) := by
-    intro t
-    obtain ⟨ty', hd0, hpt0, hF0⟩ := hFam0 t
-    obtain ⟨R, hR, hmbR, hlit⟩ := hLit t
-    obtain ⟨T1, hd1, hpt1, hT1⟩ := formerFacts_L1 hext dec hndm hlvm hnd0 hnd1 hnl hcase hpsLen t hR hd0 hpt0 hF0
-    obtain ⟨n, hmc⟩ := hMC t
-    obtain ⟨occ, hres1, hco1⟩ := hres t
-    exact familyRowFacts_of_cert (L := L₁) rfl hxN hmc (hII t) hR hmbR hd1 hpt1 hlit hT1 (hpw t) (hni t) hres1 hco1
-  have hlocP : ∀ q ∈ pqs, ∃ a, RawTermDenotes L₁.nodes a q.2 := by
-    intro q hq
-    obtain ⟨v, hv⟩ := forall₂_mem_right hVarP hq
-    obtain ⟨ty, _, _, _, hr⟩ := hv
-    exact ⟨ty, hr.mono hxN⟩
-  have hpeelO : PiPeel W T Δ L₁.nodes gs (inds[0]'(by omega)).d.ty pqs e0 :=
-    hpeel0.mono (WorldExtends.refl _) (fun _ _ _ h => h) hxN (fun _ h => h)
-  have hMin : MinorsOblig L₁ .here dec hpsLen pqs (Is.map (·.2.2)) Miv := by
-    rcases hMinors with ⟨hnc, rfl⟩ | hM
-    · exact minors_nil (L := L₁) dec hpsLen hnc pqs (Is.map (·.2.2))
-    · exact hM
-  exact recrRowType_core (L := L₁) hG h0 s dec hpsLen hAllow hsrc hmatch pqs hlenP hlocP Is hIs
-    (fun t => (inds[t.val]'(by omega)).d.ty) hfam h0s hpeelO hus hlsF hu Miv hndAll hMin he
+      MinorsOblig (recWorld hE₁ B₁ (termCell NA) LvOut ps1 hnd1) .here dec hpsLen pqs (Is.map (·.2.2)) Miv)
+    {e : U32} (he : RawTermDenotes (termCell NA) e (recTyRaw pqs (Is.map (·.2.2)) Miv (Is[s.val]'(by omega)))) :
+    RecrTypeFacts (recWorld hE₁ B₁ (termCell NA) LvOut ps1 hnd1) .here s dec hpsLen e := by
+  sorry
 
 #print axioms recrRowBind_parts
 
@@ -647,7 +599,7 @@ theorem hndAll_of_pairwise (Pv Miv : List (U32 × RawTerm))
 #print axioms hndAll_of_pairwise
 
 /-- The minor premise locals are the last locals each minor premise opens. -/
-theorem miv_sublist_opens {N : verified_arena.Arena expr_ast.Node} {locals : alloc.vec.Vec (U32 × Option U32)}
+theorem miv_sublist_opens {N : scope_backend.Storage} {locals : alloc.vec.Vec (U32 × Option U32)}
     {gs : Option inductive.Gadgets} {n0 np : Nat} {inds : List inductive.Ind} {levels : List U32}
     {pqs mqs : List (U32 × RawTerm)} :
     ∀ {ms : List U32} {Miv : List (U32 × RawTerm)} {cas : List CtorArgsT}

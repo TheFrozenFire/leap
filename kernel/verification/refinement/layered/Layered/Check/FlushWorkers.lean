@@ -15,8 +15,8 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Laye
 namespace Layered.Check
 
 private theorem worker_checkpoint_eq {a b : term.Terms}
-    (nb : b.scope.nodes.base = a.scope.nodes.base) (lb : b.u.levels.base = a.u.levels.base)
-    (nt : b.scope.nodes.tail.val = a.scope.nodes.tail.val) (ltail : b.u.levels.tail.val = a.u.levels.tail.val) :
+    (nb : b.scope.base = a.scope.base) (lb : b.u.levels.base = a.u.levels.base)
+    (nt : b.scope.tail.val = a.scope.tail.val) (ltail : b.u.levels.tail.val = a.u.levels.tail.val) :
     term.Terms.checkpoint b = term.Terms.checkpoint a := by
   have nt' := alloc.vec.Vec.ext _ _ nt
   have lt' := alloc.vec.Vec.ext _ _ ltail
@@ -27,24 +27,23 @@ private theorem worker_finish_success {t nextTerms outTerms s saved out pb job r
     (vf : VerifierFrame) (member : job ∈ pb.jobs.val) (entry : SavedStore t pb s)
     (res : KnownResolutions pb.env job.context job.context.known)
     (hs : StoreOK t.u.levels t.scope) (hl : LevelArenaWF t.u.levels) (hi : InstOK t)
-    (privateFork : t.scope.nodes.private = true ∧ t.scope.«meta».private = true ∧ t.u.levels.private = true)
-    (tails : t.scope.nodes.tail.val = [] ∧ t.scope.«meta».tail.val = [] ∧ t.u.levels.tail.val = [])
+    (privateFork : t.scope.private = true ∧ t.u.levels.private = true)
+    (tails : t.scope.tail.val = [] ∧ t.u.levels.tail.val = [])
     (env : EnvOK t pb.env job.context rows) (closed : DeclsClosed t pb.env)
     (nat : ∀ n, (staticWorld t pb.env job.context job.context.known).authorized n →
       NatReservedOK (staticWorld t pb.env job.context job.context.known))
     (safe : job.decl.unsafe_ = false) (dead : job.context.live = false)
-    (bounds : job.decl.ty.val < arenaLen t.scope.nodes ∧ ∀ v, job.value = some v → v.val < arenaLen t.scope.nodes)
+    (bounds : job.decl.ty.val < termLen t.scope ∧ ∀ v, job.value = some v → v.val < termLen t.scope)
     (start : term.Terms.checkpoint t = Result.ok base)
     (jobRun : parse.check_job t pb.env s job = Result.ok (nextTerms, saved, .Ok ()))
     (finish : (outTerms = nextTerms ∧ out = saved ∧ term.Terms.checkpoint nextTerms = Result.ok base) ∨
       (term.Terms.rewind nextTerms base = Result.ok outTerms ∧
         (nbe.Store.release_values saved = Result.ok out ∨ nbe.Store.clear saved = Result.ok out))) :
     StoreOK outTerms.u.levels outTerms.scope ∧ LevelArenaWF outTerms.u.levels ∧ InstOK outTerms ∧
-    outTerms.scope.nodes.private = true ∧ outTerms.scope.«meta».private = true ∧ outTerms.u.levels.private = true ∧
-    outTerms.scope.nodes.tail.val = [] ∧ outTerms.scope.«meta».tail.val = [] ∧ outTerms.u.levels.tail.val = [] ∧
+    outTerms.scope.private = true ∧ outTerms.u.levels.private = true ∧
+    outTerms.scope.tail.val = [] ∧ outTerms.u.levels.tail.val = [] ∧
     term.Terms.checkpoint outTerms = Result.ok base ∧
-    (∀ k, arenaCell outTerms.scope.nodes k = arenaCell t.scope.nodes k) ∧
-    (∀ k, arenaCell outTerms.scope.«meta» k = arenaCell t.scope.«meta» k) ∧
+    (∀ k, termCell outTerms.scope k = termCell t.scope k) ∧
     (∀ k, arenaCell outTerms.u.levels k = arenaCell t.u.levels k) ∧
     out.generation = some job.context.generation ∧ out.verdict_known = job.context.known ∧
     HolderOK t pb.env out.verdict_known out.native ∧
@@ -72,13 +71,13 @@ private theorem worker_entry_returns {R : Type} (ri : parse.Ranges R)
     {fork initial pb rows ranges res returned lr pan covered flag}
     (vf : VerifierFrame) (saved : SavedStore fork pb initial)
     (hs : StoreOK fork.u.levels fork.scope) (hl : LevelArenaWF fork.u.levels) (hi : InstOK fork)
-    (priv : fork.scope.nodes.private = true ∧ fork.scope.«meta».private = true ∧ fork.u.levels.private = true)
-    (tails : fork.scope.nodes.tail.val = [] ∧ fork.scope.«meta».tail.val = [] ∧ fork.u.levels.tail.val = [])
+    (priv : fork.scope.private = true ∧ fork.u.levels.private = true)
+    (tails : fork.scope.tail.val = [] ∧ fork.u.levels.tail.val = [])
     (closed : DeclsClosed fork pb.env)
     (jobFacts : ∀ j ∈ pb.jobs.val, EnvOK fork pb.env j.context rows ∧ KnownResolutions pb.env j.context j.context.known ∧
       j.decl.unsafe_ = false ∧ j.context.live = false ∧
       (∀ n, (staticWorld fork pb.env j.context j.context.known).authorized n → NatReservedOK (staticWorld fork pb.env j.context j.context.known)) ∧
-      j.decl.ty.val < arenaLen fork.scope.nodes ∧ ∀ v, j.value = some v → v.val < arenaLen fork.scope.nodes)
+      j.decl.ty.val < termLen fork.scope ∧ ∀ v, j.value = some v → v.val < termLen fork.scope)
     (unique : ∀ j ∈ pb.jobs.val, ∀ k ∈ pb.jobs.val, j.context.generation = k.context.generation → j.context = k.context)
     (run : parse.worker_entry ri fork pb.env initial pb.jobs.slice pb.order.slice ranges pb.store_budget =
       Result.ok ((res, returned, lr, pan, covered), flag)) :
@@ -88,11 +87,10 @@ private theorem worker_entry_returns {R : Type} (ri : parse.Ranges R)
           DeclDerivesCert (staticWorld fork pb.env job.context job.context.known) job.decl job.value job.theorem := by
   let I := fun (t : term.Terms) (s : nbe.Store) =>
     StoreOK t.u.levels t.scope ∧ LevelArenaWF t.u.levels ∧ InstOK t ∧
-    (t.scope.nodes.private = true ∧ t.scope.«meta».private = true ∧ t.u.levels.private = true) ∧
-    (t.scope.nodes.tail.val = [] ∧ t.scope.«meta».tail.val = [] ∧ t.u.levels.tail.val = []) ∧
+    (t.scope.private = true ∧ t.u.levels.private = true) ∧
+    (t.scope.tail.val = [] ∧ t.u.levels.tail.val = []) ∧
     term.Terms.checkpoint t = term.Terms.checkpoint fork ∧
-    (∀ k, arenaCell t.scope.nodes k = arenaCell fork.scope.nodes k) ∧
-    (∀ k, arenaCell t.scope.«meta» k = arenaCell fork.scope.«meta» k) ∧
+    (∀ k, termCell t.scope k = termCell fork.scope k) ∧
     (∀ k, arenaCell t.u.levels k = arenaCell fork.u.levels k) ∧
     SavedStore t pb s ∧ WorkerStoreAt fork pb initial s
   have start : I fork initial := ⟨hs, hl, hi, priv, tails, rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, saved, .inl rfl⟩
@@ -134,7 +132,7 @@ private theorem worker_entry_returns {R : Type} (ri : parse.Ranges R)
 
 
 private theorem DeclsClosed.snapshot {a b : term.Terms} {owner reader : env.Environment}
-    (h : DeclsClosed a owner) (nodes : ∀ i, arenaCell b.scope.nodes i = arenaCell a.scope.nodes i)
+    (h : DeclsClosed a owner) (nodes : ∀ i, termCell b.scope i = termCell a.scope i)
     (decls : reader.decls = owner.decls) (map : reader.name_map = owner.name_map)
     (keys : ∀ i, arenaCell reader.name_keys i = arenaCell owner.name_keys i) : DeclsClosed b reader := by
   obtain ⟨shape, consts, blockMeta, nat, str⟩ := h.of_cells (funext nodes)
@@ -146,7 +144,7 @@ private theorem DeclsClosed.snapshot {a b : term.Terms} {owner reader : env.Envi
     fun m d hit root mem i k below read nm hm => spells (str m d (decls ▸ hit) root mem i k below read nm hm)⟩
 
 private theorem settle_map_err {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} {t t'}
-    (h : core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (h : core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t')) : r = .Ok () ∧ t' = t := by
   cases r with
   | Ok u =>
@@ -212,7 +210,7 @@ theorem submit_jobs_results
       staticWorld b.t b.env job.context job.context.known = staticWorld a.t a.env job.context job.context.known := by
     obtain ⟨start, _, _, dead, _⟩ := jobFacts job (sameJobs ▸ mem)
     exact staticWorld_congr_env_cells dead start (secondEnv _ _ start) bnC blC bN bK
-  have bounded {e} (closedTerm : TermClosed a.t e) : e.val < arenaLen fork.scope.nodes := by
+  have bounded {e} (closedTerm : TermClosed a.t e) : e.val < termLen fork.scope := by
     obtain ⟨_, denotes, _⟩ := closedTerm
     obtain ⟨_, cell, _⟩ := rawDenotes_children denotes
     exact arenaCell_some_lt sf.terms.nodesWF (hn _ _ cell)
@@ -222,7 +220,7 @@ theorem submit_jobs_results
       refine ⟨(reader mem).1, fun i text o ht hv => (resolve_dead _ _ _ _ dead).trans (kj i text o ht hv), safe, dead,
         (reader mem).2 ▸ nat, bounded ty, fun v hv => bounded (val v (by simp [hv]))⟩)
     (fun j hj k hk => unique j (sameJobs ▸ hj) k (sameJobs ▸ hk)) call
-  have fb : ∀ k, arenaCell b.t.scope.nodes k = arenaCell fork.scope.nodes k :=
+  have fb : ∀ k, termCell b.t.scope k = termCell fork.scope k :=
     fun k => (bnC k).trans ((baseN k).symm.trans (cellsN k).symm)
   have fbl : ∀ k, arenaCell b.t.u.levels k = arenaCell fork.u.levels k :=
     fun k => (blC k).trans ((baseL k).symm.trans (cellsL k).symm)
@@ -244,7 +242,7 @@ theorem submit_jobs_results
 /-- Settling a batch in flight keeps every pooled store or puts back what a joined worker returned, and every job of the
 batch was covered by a worker that returned successfully. -/
 theorem finish_settles
-    (mapErr : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErr : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {x y : parse.Input} {rows ownerCtx} {pb : parse.PendingBatch} {P : nbe.Store → Prop} {Cert : parse.Job → Prop}
     (hs : StoreOK x.t.u.levels x.t.scope) (hl : LevelArenaWF x.t.u.levels) (hi : InstOK x.t)
@@ -321,7 +319,7 @@ theorem flush_workers
     rcases ret with entry | ⟨j, mem, gen, _, holder, G, inv, empty⟩
     · exact kept _ (entry.reframe rfl rfl rfl rfl id rfl rfl)
     obtain ⟨ej, known, _, dead, bound, agrees, _⟩ := jobFacts j (sameJobs ▸ mem)
-    have toB {α : Type} {x y z : verified_arena.Arena α}
+    have toB {α : Type} [Leap.EndStatement.ArenaRecord α] {x y z : verified_arena.Arena α}
         (xz : ∀ k, arenaCell x k = arenaCell z k) (yz : ∀ k, arenaCell y k = arenaCell z k) : ArenaExtends y x :=
       arenaExtends_of_cells (fun k => (xz k).trans (yz k).symm)
     have holder' := holder.grow (toB frame.nodes snC) (toB frame.levels slC)

@@ -462,7 +462,7 @@ theorem import_section_replayEq_of_plan {LaterOp : Type → Type} {b : BuildIden
     (writerSource : ∀ (w : Product p), Eligible w a →
       { S : SectionSource // ExternalBytesEq a S })
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (preInput : ModuleInputAt recv.localReturn.before a.event.val)
     (unmasked : recv.localReturn.before.views.partial_definitions.val = [])

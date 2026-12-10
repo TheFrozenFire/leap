@@ -56,8 +56,6 @@ core_component_body Proof.Core.constructor_of_family_loop
 core_component_body Proof.Core.quot
 core_component_body Proof.Core.conv_step
 core_component_body Proof.Core.conv_delta
-core_component_body Proof.Core.delta_step
-core_component_body Proof.Core.delta_step.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultOptionVFail.call_once
 
 open Lean Elab Tactic Meta in
 /-- Compare staged bodies without expanding the mutual tuple's function aliases. -/

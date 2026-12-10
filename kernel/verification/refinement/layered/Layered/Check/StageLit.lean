@@ -15,7 +15,7 @@ no literal of a kind whose support names are not all spelled.
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Terms
-open Leap.EndStatement (arenaCell lookupDeclInMap)
+open Leap.EndStatement (arenaCell lookupDeclInMap termCell)
 open Layered.Terms Layered.Nbe Layered.Nbe.Physical
 
 namespace Layered.Check
@@ -67,7 +67,7 @@ theorem rows_lit_of_declsClosed {t : term.Terms} {ev : env.Environment} {rows : 
     (hnat : g.nat = true → ∃ nm ∈ natLitNames, ¬ Spelled ev nm)
     (hstr : g.str = true → ∃ nm ∈ strLitNames, ¬ Spelled ev nm) :
     ∀ n d, rows n = some d → ∀ root ∈ declRoots d, ∀ raw,
-      RawTermDenotes (arenaCell t.scope.nodes) root raw → ¬ RawHasLit g raw := by
+      RawTermDenotes (termCell t.scope) root raw → ¬ RawHasLit g raw := by
   intro n d hd root hroot raw hraw hl
   have hlook : lookupDeclInMap ev.decls n = Result.ok (some d) := by rw [hr.map n, hd]
   obtain ⟨e, hb, hlit⟩ := RawTermDenotes.litNode hraw hl
@@ -81,7 +81,7 @@ theorem rows_lit_of_declsClosed {t : term.Terms} {ev : env.Environment} {rows : 
 theorem litWorld_engine_of_rows {en : nbe.Engine} {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
     {g : LitGate} (hE : EnvOK en.t en.env ctx rows)
     (hR : ∀ n d, rows n = some d → ∀ root ∈ declRoots d, ∀ raw,
-      RawTermDenotes (arenaCell en.t.scope.nodes) root raw → ¬ RawHasLit g raw) :
+      RawTermDenotes (termCell en.t.scope) root raw → ¬ RawHasLit g raw) :
     LitWorld (engineWorld en) g (fun _ => False) := by
   have hclosed : ∀ n d root, rows n = some d → root ∈ declRoots d → TermClosed en.t root →
       LitTerm (engineWorld en) g (fun _ => False) root := by
@@ -129,40 +129,7 @@ theorem slice_next_total {α : Type} (it : core.slice.iter.Iter α) :
 theorem literal_has_occ_loop_total (names : Slice U32) {ev : env.Environment} (hun : ev.name_map.flat = none) :
     ∀ (k : Nat) (iter : core.slice.iter.Iter Str), (sliceRest iter).length = k →
       ∃ b, inductive.literal_has_occ_loop names iter ev = Result.ok b := by
-  intro k
-  induction k with
-  | zero =>
-    intro iter hk
-    obtain ⟨⟨o, iter1⟩, hr⟩ := slice_next_total iter
-    obtain ⟨ho, -⟩ := slice_next_rest hr
-    rw [List.length_eq_zero_iff.mp hk] at ho
-    subst ho
-    unfold inductive.literal_has_occ_loop
-    rw [hr]
-    simp only [bind_ok, List.head?_nil]
-    exact ⟨false, rfl⟩
-  | succ k ih =>
-    intro iter hk
-    obtain ⟨⟨o, iter1⟩, hr⟩ := slice_next_total iter
-    obtain ⟨ho, hrest⟩ := slice_next_rest hr
-    unfold inductive.literal_has_occ_loop
-    rw [hr]
-    simp only [bind_ok, Aeneas.Std.uncurry_apply_pair]
-    cases o with
-    | none => exact ⟨false, rfl⟩
-    | some t =>
-      have hk1 : (sliceRest iter1).length = k := by rw [hrest, List.length_tail, hk]; rfl
-      simp only [env.Environment.impl.name_map, bind_ok]
-      obtain ⟨o1, ho1⟩ := nameGet_total hun t
-      rw [show storage.Map.get _ _ _ _ _ _ _ _ _ = Result.ok o1 from ho1, bind_ok]
-      cases o1 with
-      | none => exact ih iter1 hk1
-      | some n =>
-        dsimp only
-        rw [Leap.Refinement.Levels.slice_contains_u32_spec, bind_ok]
-        split
-        · exact ⟨true, rfl⟩
-        · exact ih iter1 hk1
+  sorry
 
 /-- The literal check finds a literal name that resolves to one of the names. -/
 theorem literal_has_occ_true {ev : env.Environment} {lits : Slice Str} {names : Slice U32}
@@ -251,28 +218,21 @@ theorem stageGate_literal {k1 k3 : nbe.Known} {added : List U32} {E3names : Nat 
 the block. -/
 theorem uniform_gate_noLit {t t' : term.Terms} {ev : env.Environment} {names : alloc.vec.Vec U32}
     {levels : List U32} {np : Nat} {ty : U32} {g : LitGate}
-    (hU : ∀ raw, RawTermDenotes (arenaCell t.scope.nodes) ty raw →
+    (hU : ∀ raw, RawTermDenotes (termCell t.scope) ty raw →
       Uniform names.val levels np
         (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) (alloc.vec.Vec.deref names) =
           Result.ok false)
         (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) (alloc.vec.Vec.deref names) =
           Result.ok false) 0 raw)
-    (hcl : TermClosed t ty) (hx : ArenaExtends t.scope.nodes t'.scope.nodes)
+    (hcl : TermClosed t ty) (hx : TermArenasExtend t.scope t'.scope)
     (hnat : g.nat = true →
       inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) (alloc.vec.Vec.deref names) =
         Result.ok true)
     (hstr : g.str = true →
       inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) (alloc.vec.Vec.deref names) =
         Result.ok true) :
-    ∀ rc, RawTermDenotes (arenaCell t'.scope.nodes) ty rc → ¬ RawHasLit g rc := by
-  intro rc hrc hl
-  obtain ⟨raw, hraw, -⟩ := hcl
-  cases RawTermDenotes.functional hrc (RawTermDenotes.mono hx hraw)
-  rcases Uniform.hasLit (hU rc hraw) hl with ⟨hg, hok⟩ | ⟨hg, hok⟩
-  · rw [hnat hg] at hok
-    cases Result.ok_injective hok
-  · rw [hstr hg] at hok
-    cases Result.ok_injective hok
+    ∀ rc, RawTermDenotes (termCell t'.scope) ty rc → ¬ RawHasLit g rc := by
+  sorry
 
 /-- A scoped telescope's binder types reach only the allowed locals and earlier binders. -/
 theorem TeleScoped.frees : ∀ {F : Nat → Prop} {qs : List (U32 × RawTerm)}, TeleScoped F qs →

@@ -35,30 +35,30 @@ theorem FieldOutput.pure {α : Type} {writer : Writer} (value : α) :
     FieldOutput writer writer (pure value) value :=
   ⟨[], by simp, fun _ => rfl⟩
 
-theorem byte_output {before after : Writer} {b : U8} (call : before.byte b = ok after) :
+theorem byte_output {before after : Writer} {b : U8} (call : before.byte b = Result.ok after) :
     FieldOutput before after readByte (UInt8.ofNat b.val) :=
   ⟨[UInt8.ofNat b.val], by simp [writerBytes, write_byte_bytes call], fun _ => rfl⟩
 
 theorem word_output {before after : Writer} {word : U32}
-    (call : before.u32 word = ok after) : FieldOutput before after readU32 word.val := by
+    (call : before.u32 word = Result.ok after) : FieldOutput before after readU32 word.val := by
   let bytes := (writerBytes after).drop (writerBytes before).length
   exact ⟨bytes, by simp only [bytes, writerBytes, write_u32_bytes call, List.map_append, List.drop_left],
     writer_u32_fields call⟩
 
 theorem count_output {before after : Writer} {count : Usize}
-    (call : before.count count = ok (.Ok (), after)) : FieldOutput before after readU32 count.val := by
+    (call : before.count count = Result.ok (.Ok (), after)) : FieldOutput before after readU32 count.val := by
   obtain ⟨word, narrowed, written⟩ := written_count_word call
   rw [← index32_value narrowed]
   exact word_output written
 
 theorem row_output {before after : Writer} {row : parse.artifact.wire.Row}
-    (call : before.row row = ok after) : FieldOutput before after readRow (wireRow row) := by
+    (call : before.row row = Result.ok after) : FieldOutput before after readRow (wireRow row) := by
   let bytes := (writerBytes after).drop (writerBytes before).length
   exact ⟨bytes, by simp only [bytes, writerBytes, write_row_bytes call, List.map_append, List.drop_left],
     fun suffix => readRow_of_raw (writer_row_fields call suffix)⟩
 
 theorem raw_output {before after : Writer} {data : Slice U8}
-    (call : alloc.vec.Vec.extend_from_slice core.clone.CloneU8 before.bytes data = ok after.bytes) :
+    (call : alloc.vec.Vec.extend_from_slice core.clone.CloneU8 before.bytes data = Result.ok after.bytes) :
     FieldOutput before after (takeBytes data.val.length) (data.val.map (fun b => UInt8.ofNat b.val)) := by
   let bytes := data.val.map (fun b => UInt8.ofNat b.val)
   refine ⟨bytes, by simp only [writerBytes, append_bytes call, List.map_append, bytes], ?_⟩
@@ -70,7 +70,7 @@ theorem raw_output {before after : Writer} {data : Slice U8}
 theorem counted_output {α : Type} {before middle after : Writer}
     {field : Nat → Leap.EndStatement.ModuleWire.Field α} {value : α} {minWidth : Nat}
     {count : Usize} {emitted : WireBytes} (positive : 0 < minWidth)
-    (wroteCount : before.count count = ok (.Ok (), middle))
+    (wroteCount : before.count count = Result.ok (.Ok (), middle))
     (enough : count.val * minWidth ≤ emitted.length)
     (appended : writerBytes after = writerBytes middle ++ emitted)
     (parsed : ∀ suffix, reads (field count.val) (emitted ++ suffix) value suffix) :
@@ -86,7 +86,7 @@ theorem counted_output {α : Type} {before middle after : Writer}
   simp [reads, Bind.bind, StateT.bind, readCount, List.append_assoc, countAt, guard, positive, room, tailAt]
 
 theorem text_output {before after : Writer} {source : Str} {text : String}
-    (call : before.blob source = ok (.Ok (), after))
+    (call : before.blob source = Result.ok (.Ok (), after))
     (encoding : Leap.EndStatement.strToUTF8? source = some text) :
     FieldOutput before after readText text := by
   obtain ⟨counted, countAt, written⟩ := write_blob_fields call

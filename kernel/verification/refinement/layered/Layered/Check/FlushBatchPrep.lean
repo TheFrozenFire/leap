@@ -21,18 +21,17 @@ open Metalean Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 namespace Layered.Check
 
 theorem flush_batch_prep {inp inp' : parse.Input} {T₀ T₁ : M1Target}
-    (hPool : ∀ {T0 F : Type} (inst : core.ops.function.FnOnce F Unit (T0 × Bool))
-      (f : F) (h : parse.checkers.Handle T0) (res : T0),
-      parse.checkers.run inst f = Result.ok (.Ok h) →
+    (hPool : ∀ (checkers : parse.checkers.Checkers) (work : parse.Work) (h : parse.checkers.Handle _) res,
+      parse.checkers.Checkers.run checkers work = Result.ok (.Ok h) →
       parse.checkers.Handle.wait h = Result.ok (.Ok res) →
-      ∃ b, inst.call_once f () = Result.ok (res, b))
+      ∃ b, parse.Work.run work = Result.ok (res, b))
     (hCatch : ∀ {S O R F : Type} (inst : core.ops.function.FnOnce F (S × O) (R × O))
       (s : S) (o o' : O) (f : F) (r : R),
       parse.catch_worker inst s o f = Result.ok (.Ok r, o') →
       inst.call_once f (s, o) = Result.ok (r, o'))
     (hArcGetMut : ArcBaseGetMutLaw)
     (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     (gOf : synthetic.Context → GenContextC)
     (hJobsWorld : ∀ job ∈ inp.jobs.val,

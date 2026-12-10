@@ -17,9 +17,9 @@ def SparseRefAt (input : parse.Input) (importer : U32) (toolchain : Array U8 32#
     (ref : SparseRef) : Prop :=
   ∃ spelling,
     Leap.EndStatement.strToUTF8? spelling = some ref.1.1 ∧
-    parse.views.Input.native_module_index input spelling = ok (some ref.2.1) ∧
-    parse.views.Input.artifact_imports input importer ref.2.1 = ok true ∧
-    moduleMapGet input.views.artifacts ref.2.1 = ok (some ref.2.2) ∧
+    parse.views.Input.native_module_index input spelling = Result.ok (some ref.2.1) ∧
+    parse.views.Input.artifact_imports input importer ref.2.1 = Result.ok true ∧
+    moduleMapGet input.views.artifacts ref.2.1 = Result.ok (some ref.2.2) ∧
     (alloc.sync.Arc.deref ref.2.2).toolchain = toolchain ∧
     ref.1.2.toArray = ((alloc.sync.Arc.deref ref.2.2).hash.val.map (fun b => UInt8.ofNat b.val)).toArray
 
@@ -30,10 +30,10 @@ private abbrev SparseReadResult :=
 private def sparseReadReturn :
     SparseReadResult ⊕ (alloc.vec.Vec (alloc.sync.Arc parse.artifact.Installed) ×
       parse.artifact.wire.Reader) → Result SparseReadResult
-  | .inl stopped => ok stopped
+  | .inl stopped => Result.ok stopped
   | .inr pair =>
     let (refs, tail) := pair
-    ok (.Ok refs, tail)
+    Result.ok (.Ok refs, tail)
 
 /-- A successful sparse lookup reads its records in wire order and appends exactly their
 registered dependencies. Each appended module index is fresh among those already seen. -/
@@ -45,7 +45,7 @@ private theorem sparse_read_loop_fields :
       (i : Usize) (out : alloc.vec.Vec (alloc.sync.Arc parse.artifact.Installed))
       (tail : parse.artifact.wire.Reader) result,
       parse.artifact.manifest.read_references_loop r input importer toolchain count prior seen i =
-        ok result → sparseReadReturn result = ok (.Ok out, tail) →
+        Result.ok result → sparseReadReturn result = Result.ok (.Ok out, tail) →
       ∃ refs : List SparseRef,
         reads (readMany (count.val - i.val) readDependency) (remainingBytes r)
           (refs.map Prod.fst) (remainingBytes tail) ∧
@@ -61,7 +61,7 @@ private theorem sparse_read_loop_fields :
     cases text with
     | Err err =>
       obtain ⟨step, hStep, h⟩ := bind_eq_ok h
-      change ok (Sum.inl (core.result.Result.Err err, r₁)) = ok step at hStep
+      change Result.ok (Sum.inl (core.result.Result.Err err, r₁)) = Result.ok step at hStep
       cases Result.ok_injective hStep
       cases Result.ok_injective h
       cases Result.ok_injective verdict
@@ -71,7 +71,7 @@ private theorem sparse_read_loop_fields :
       cases digest with
       | Err err =>
         obtain ⟨next, nextRun, hStep⟩ := bind_eq_ok hStep
-        change ok (Sum.inl (core.result.Result.Err err, r₂)) = ok next at nextRun
+        change Result.ok (Sum.inl (core.result.Result.Err err, r₂)) = Result.ok next at nextRun
         cases Result.ok_injective nextRun
         cases Result.ok_injective hStep
         cases Result.ok_injective h
@@ -189,7 +189,7 @@ private theorem sparse_read_loop_fields :
 
 theorem read_references_fields {r tail : parse.artifact.wire.Reader} {input : parse.Input}
     {arg : parse.artifact.Module} {out : alloc.vec.Vec (alloc.sync.Arc parse.artifact.Installed)}
-    (h : parse.artifact.manifest.read_references r input arg = ok (.Ok out, tail)) :
+    (h : parse.artifact.manifest.read_references r input arg = Result.ok (.Ok out, tail)) :
     ∃ refs : List SparseRef,
       reads (readVec 36 readDependency) (remainingBytes r) (refs.map Prod.fst) (remainingBytes tail) ∧
       out.val = refs.map (·.2.2) ∧ (refs.map (·.2.1)).Nodup ∧
@@ -201,7 +201,7 @@ theorem read_references_fields {r tail : parse.artifact.wire.Reader} {input : pa
   | Ok count =>
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     obtain ⟨result, hLoop, hReturn⟩ := bind_eq_ok h
-    have returned : sparseReadReturn result = ok (.Ok out, tail) := by
+    have returned : sparseReadReturn result = Result.ok (.Ok out, tail) := by
       cases result <;> exact hReturn
     obtain ⟨refs, hRefs, hOut, hDistinct, hProperties⟩ :=
       sparse_read_loop_fields _ _ _ _ _ _ _ _ _ _ _ hLoop returned
@@ -227,18 +227,18 @@ private abbrev ManifestReadResult :=
 private def manifestReadReturn :
     ManifestReadResult ⊕ (parse.artifact.manifest.Provenance × parse.artifact.wire.Reader) →
       Result ManifestReadResult
-  | .inl stopped => ok stopped
+  | .inl stopped => Result.ok stopped
   | .inr pair =>
     let (tag, tail) := pair
-    ok (.Ok tag, tail)
+    Result.ok (.Ok tag, tail)
 
 private theorem read_direct_loop_fields (direct : Slice (alloc.sync.Arc parse.artifact.Installed)) :
     ∀ (r : parse.artifact.wire.Reader) (importer : U32) (toolchain : Array U8 32#usize)
       (tag : parse.artifact.manifest.Provenance) (i : Usize)
       (a b : Slice U8) (v : U32) (c d e f g : Slice U8)
       (retTag : parse.artifact.manifest.Provenance) (tail : parse.artifact.wire.Reader) result,
-      parse.artifact.manifest.read_loop direct r importer toolchain tag i a b v c d e f g = ok result →
-      manifestReadReturn result = ok (.Ok retTag, tail) →
+      parse.artifact.manifest.read_loop direct r importer toolchain tag i a b v c d e f g = Result.ok result →
+      manifestReadReturn result = Result.ok (.Ok retTag, tail) →
       retTag = tag ∧ ∃ fields : List (String × Digest),
         reads (readMany (direct.val.length - i.val) readDependency) (remainingBytes r)
           fields (remainingBytes tail) ∧ List.Forall₂ DirectRefAt (direct.val.drop i.val) fields := by
@@ -337,7 +337,7 @@ private def provenanceByte : parse.artifact.manifest.Provenance → U8
 
 private theorem reader_provenance_fields {r tail : parse.artifact.wire.Reader}
     {tag : parse.artifact.manifest.Provenance}
-    (h : parse.artifact.wire.Reader.byte r = ok (.Ok (provenanceByte tag), tail)) :
+    (h : parse.artifact.wire.Reader.byte r = Result.ok (.Ok (provenanceByte tag), tail)) :
     reads readProvenance (remainingBytes r) (provenanceView tag) (remainingBytes tail) := by
   have read := reader_byte_fields h
   change readByte (remainingBytes r) =
@@ -347,7 +347,7 @@ private theorem reader_provenance_fields {r tail : parse.artifact.wire.Reader}
 
 private theorem take_magic_fields {r tail : parse.artifact.wire.Reader} {bytes : Slice U8}
     (h : parse.artifact.wire.Reader.bytes r (Slice.len parse.artifact.wire.MAGIC) =
-      ok (.Ok bytes, tail)) (magic : bytes = parse.artifact.wire.MAGIC) :
+      Result.ok (.Ok bytes, tail)) (magic : bytes = parse.artifact.wire.MAGIC) :
     takeBytes 19 (remainingBytes r) = some ("leap-kernel-section".toUTF8.data.toList, remainingBytes tail) := by
   subst bytes
   have fields := reader_bytes_fields h
@@ -382,7 +382,7 @@ direct dependencies in their original order. -/
 theorem read_manifest_fields {r tail : parse.artifact.wire.Reader} {arg : parse.artifact.Module}
     {direct : Slice (alloc.sync.Arc parse.artifact.Installed)}
     {tag : parse.artifact.manifest.Provenance}
-    (h : parse.artifact.manifest.read r arg direct = ok (.Ok tag, tail)) :
+    (h : parse.artifact.manifest.read r arg direct = Result.ok (.Ok tag, tail)) :
     ∃ records : Manifest, reads readManifestPrefix (remainingBytes r) records (remainingBytes tail) ∧
       Leap.EndStatement.strToUTF8? arg.name = some records.name ∧
       records.toolchain.toArray = (arg.toolchain.val.map (fun b => UInt8.ofNat b.val)).toArray ∧
@@ -427,7 +427,7 @@ theorem read_manifest_fields {r tail : parse.artifact.wire.Reader} {arg : parse.
               | Ok byte =>
                 obtain ⟨selected, hSelect, h⟩ := bind_eq_ok h
                 have selection : ∃ t, selected = .inl (r₄, t) ∧
-                    parse.artifact.wire.Reader.byte r₃ = ok (.Ok (provenanceByte t), r₄) := by
+                    parse.artifact.wire.Reader.byte r₃ = Result.ok (.Ok (provenanceByte t), r₄) := by
                   split at hSelect
                   · cases Result.ok_injective hSelect
                     exact ⟨.Source, rfl, hByte⟩
@@ -461,7 +461,7 @@ theorem read_manifest_fields {r tail : parse.artifact.wire.Reader} {arg : parse.
                         have countEq : count = Slice.len direct :=
                           UScalar.eq_of_val_eq (by simpa using hCountEq)
                         obtain ⟨result, hLoop, hReturn⟩ := bind_eq_ok h
-                        have returned : manifestReadReturn result = ok (.Ok tag, tail) := by
+                        have returned : manifestReadReturn result = Result.ok (.Ok tag, tail) := by
                           cases result <;> exact hReturn
                         obtain ⟨rfl, parents, hDirect, hParents⟩ :=
                           read_direct_loop_fields direct _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hLoop returned

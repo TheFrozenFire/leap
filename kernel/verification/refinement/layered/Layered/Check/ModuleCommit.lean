@@ -127,10 +127,10 @@ theorem begin_env_rows (arc : ArcGetMutLaw)
 /-- The checkpoint begins journals and freezes arenas without changing any
 environment lookup. -/
 theorem begin_env_agrees (arc : ArcGetMutLaw) {before after : env.Environment} {nameMark : Usize}
-    (displays : Leap.Refinement.Terms.InMemoryArenaWF before.names) (keys : Leap.Refinement.Terms.InMemoryArenaWF before.name_keys)
+    (displays : Leap.Refinement.Terms.ArenaWF before.names) (keys : Leap.Refinement.Terms.ArenaWF before.name_keys)
     (call : env.Environment.begin_transaction before = Result.ok (.Ok nameMark, after)) :
-    EnvAgrees after before ∧ Leap.Refinement.Terms.InMemoryArenaWF after.names ∧
-      Leap.Refinement.Terms.InMemoryArenaWF after.name_keys := by
+    EnvAgrees after before ∧ Leap.Refinement.Terms.ArenaWF after.names ∧
+      Leap.Refinement.Terms.ArenaWF after.name_keys := by
   obtain ⟨decls, nameMap, intern, _, freezeDisplays, freezeKeys⟩ := begin_env_fields arc call
   obtain ⟨displaysWF, displayVals⟩ := arena_freeze_vals arc displays freezeDisplays
   obtain ⟨keysWF, keyVals⟩ := arena_freeze_vals arc keys freezeKeys
@@ -408,7 +408,7 @@ theorem rollback_artifact_views {before after saved : parse.views.ModuleViews}
     (journal : Journaled before.artifacts (snapshots ++ [mapSnap saved.artifacts]))
     (backing : before.artifacts.flat = saved.artifacts.flat) :
     (∀ key, moduleMapGet after.artifacts key = moduleMapGet saved.artifacts key) ∧
-      after.partial_definitions.val = (if mark.current = none then [] else before.partial_definitions.val) ∧
+      after.partial_definitions.val = (if mark.current = none then ([] : List _) else before.partial_definitions.val) ∧
       after.installed_blocks.val = before.installed_blocks.val.take mark.blocks.val ∧
       Journaled after.artifacts snapshots := by
   unfold parse.views.ModuleViews.rollback at call
@@ -418,7 +418,7 @@ theorem rollback_artifact_views {before after saved : parse.views.ModuleViews}
   obtain ⟨blocks, truncated, call⟩ := bind_eq_ok call
   obtain ⟨⟨direct, mask⟩, maskAt, call⟩ := bind_eq_ok call
   obtain ⟨cleared, clearedAt, call⟩ := bind_eq_ok call
-  have maskContents : mask.val = (if mark.current = none then [] else before.partial_definitions.val) := by
+  have maskContents : mask.val = (if mark.current = none then ([] : List _) else before.partial_definitions.val) := by
     cases current : mark.current with
     | none =>
       simp only [current, core.option.Option.is_none, Option.isNone, ↓reduceIte] at maskAt ⊢
@@ -477,7 +477,7 @@ theorem artifact_commit_success {before after : parse.Input}
     cases rolled <;> cases Result.ok_injective call
 
 theorem flush_rows_views
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {before after : parse.Input} (call : parse.Input.flush before = Result.ok (.Ok (), after)) :
     DeclsKept before.env after.env ∧ after.views = before.views ∧
@@ -570,7 +570,7 @@ theorem checkpoint_views_begin_frame {before after : parse.views.ModuleViews} {m
 /-- Opening a checkpoint retains all owner lookups and saves the next native row. -/
 theorem checkpoint_owner_registry {before after : parse.Input} {cp : parse.transaction.Checkpoint}
     (call : parse.transaction.Input.checkpoint before = Result.ok (.Ok cp, after))
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ()) :
     OwnerRegistryFrame before.views after.views ∧ after.views.next_row = before.views.next_row ∧
       cp.views.next_row = before.views.next_row ∧ before.views.owners.begin = Result.ok after.views.owners ∧
@@ -594,7 +594,7 @@ theorem checkpoint_views_mark_extents {before after : parse.views.ModuleViews} {
 actual view after flush. Flush keeps those fields. -/
 theorem checkpoint_view_extents {before after : parse.Input} {cp : parse.transaction.Checkpoint}
     (call : parse.transaction.Input.checkpoint before = Result.ok (.Ok cp, after))
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ()) :
     cp.views.closures = before.views.closures.len ∧ cp.views.current = before.views.current ∧
       cp.views.next_row = before.views.next_row ∧
@@ -628,7 +628,7 @@ theorem checkpoint_directory_journals {before after : parse.Input} {cp : parse.t
     {modules : List (MapSnap U32 U32)}
     {artifacts : List (MapSnap U32 (alloc.sync.Arc parse.artifact.Installed))}
     (call : parse.transaction.Input.checkpoint before = Result.ok (.Ok cp, after))
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (moduleJournal : Journaled before.views.modules modules)
     (artifactJournal : Journaled before.views.artifacts artifacts) :
@@ -642,7 +642,7 @@ theorem checkpoint_directory_journals {before after : parse.Input} {cp : parse.t
 theorem checkpoint_owner_journal {before after : parse.Input} {cp : parse.transaction.Checkpoint}
     {snapshots : List OwnerSnapshot}
     (call : parse.transaction.Input.checkpoint before = Result.ok (.Ok cp, after))
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (prior : OwnerJournaled before.views.owners snapshots) :
     OwnerJournaled after.views.owners (snapshots ++ [ownerSnapshot after.views.owners]) ∧
@@ -653,7 +653,7 @@ theorem checkpoint_owner_journal {before after : parse.Input} {cp : parse.transa
 
 theorem checkpoint_rows
     (arc : ArcGetMutLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {before after : parse.Input} {cp : parse.transaction.Checkpoint} {rows : U32 → Option env.Decl}
     (table : EnvRows before.env rows)
@@ -731,7 +731,7 @@ theorem finish_keeps_journal_maps {before after : parse.Input}
 /-- Successful settlement keeps the environment journal and live transaction. -/
 theorem flush_environment_keeps_journal {before flushed : parse.Input}
     {snaps : List env.Environment} (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (store : Layered.Terms.StoreOK before.t.u.levels before.t.scope)
     (levels : Leap.Refinement.Levels.LevelArenaWF before.t.u.levels) (inst : InstOK before.t)
@@ -739,7 +739,7 @@ theorem flush_environment_keeps_journal {before flushed : parse.Input}
     (flush : parse.Input.flush before = Result.ok (.Ok (), flushed)) :
     EnvJournaled flushed.env snaps ∧ FlushNameTablesOK flushed.env ∧
       flushed.transaction = before.transaction := by
-  have mapLaw r t t' (returned : core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+  have mapLaw r t t' (returned : core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t')) : r = .Ok () ∧ t' = t := by
     have same := okSource r t t' returned
     subst r
@@ -768,7 +768,7 @@ post-flush state. Dispatch and settlement preserve the three journaled maps
 and the name cells, so the older snapshots still agree. -/
 theorem checkpoint_environment_saved {before after : parse.Input} {cp : parse.transaction.Checkpoint}
     {snaps : List env.Environment} (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (store : Layered.Terms.StoreOK before.t.u.levels before.t.scope)
     (levels : Leap.Refinement.Levels.LevelArenaWF before.t.u.levels) (inst : InstOK before.t)
@@ -791,7 +791,7 @@ writing-vector extent at which rollback must resume. -/
 theorem checkpoint_artifact_views {before after : parse.Input} {cp : parse.transaction.Checkpoint}
     {snapshots : List (MapSnap U32 (alloc.sync.Arc parse.artifact.Installed))}
     (call : parse.transaction.Input.checkpoint before = Result.ok (.Ok cp, after))
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (journal : Journaled before.views.artifacts snapshots) :
     Journaled after.views.artifacts (snapshots ++ [mapSnap before.views.artifacts]) ∧
@@ -831,7 +831,7 @@ theorem ReaderBinds.opened_rows_registry {H : Type} {inst : parse.artifact.Secti
     {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
     (call : ReaderBinds inst hasher before after arg bytes expected tag)
     (arc : ArcGetMutLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {prior : U32 → Option env.Decl} (table : EnvRows before.env prior)
     (unmasked : before.views.partial_definitions.val = []) :
@@ -909,7 +909,7 @@ theorem ReaderBinds.dependency_registry {H : Type} {inst : parse.artifact.Sectio
     {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
     (call : ReaderBinds inst hasher before after arg bytes expected tag)
     (arc : ArcGetMutLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {prior : U32 → Option env.Decl} (table : EnvRows before.env prior)
     (unmasked : before.views.partial_definitions.val = []) (order : ClosureOrder before.views) :
@@ -925,7 +925,7 @@ theorem ReaderBinds.dependency_registry {H : Type} {inst : parse.artifact.Sectio
     have transfer {keys : List U32} {entries : List (U32 × alloc.vec.Vec U64)}
         (ordered : List.Forall₂ (fun key entry =>
           moduleMapGet marked.modules key = Result.ok (some entry.1) ∧
-          storage.Base.Insts.CoreOpsIndexIndexUsizeT.index marked.closures
+          storage.Base.Insts.CoreOpsIndexIndexUsizeT.index alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord marked.closures
             (UScalar.cast .Usize entry.1) = Result.ok entry.2) keys entries) :
         List.Forall₂ (fun key parent => moduleMapGet before.views.modules key = Result.ok (some parent))
           keys (entries.map Prod.fst) := by
@@ -1157,7 +1157,7 @@ private theorem views_commit_next_row {before after : parse.views.ModuleViews} {
 
 theorem artifact_commit_next_row {before after : parse.Input} {cp : parse.transaction.Checkpoint}
     (call : parse.artifact.Input.commit_artifact_checkpoint before cp = Result.ok (.Ok (), after))
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ()) :
     after.views.next_row =
       if cp.views.current.isNone && before.views.current.isSome then 0#u32 else before.views.next_row := by
@@ -1213,7 +1213,7 @@ private theorem views_commit_owner_registry {before after : parse.views.ModuleVi
 
 private theorem checkpoint_commit_registry {before after : parse.Input} {cp : parse.transaction.Checkpoint}
     (call : parse.transaction.Input.commit_checkpoint before cp = Result.ok (.Ok (), after))
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ()) :
     OwnerRegistryFrame before.views after.views ∧ before.views.owners.commit = Result.ok after.views.owners ∧
       storage.Map.commit U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
@@ -1320,7 +1320,7 @@ private theorem checkpoint_commit_stays_open {before : parse.Input}
 theorem checkpoint_commit_retains_view {before after : parse.Input} {cp : parse.transaction.Checkpoint}
     (arc : ArcGetMutLaw)
     (call : parse.transaction.Input.commit_checkpoint before cp = Result.ok (.Ok (), after))
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (keepView : cp.views.current.isSome ∨ before.views.current = none) :
     ∃ flushed,
@@ -1362,7 +1362,7 @@ saved row at a masked key, so preservation is stated about occupancy. -/
 theorem artifact_commit_keeps_live {before after : parse.Input} {cp : parse.transaction.Checkpoint}
     (call : parse.artifact.Input.commit_artifact_checkpoint before cp = Result.ok (.Ok (), after))
     (arc : ArcGetMutLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {rows : U32 → Option env.Decl} (table : EnvRows before.env rows)
     {key : U32} (occupied : rows key ≠ none) :
@@ -1391,14 +1391,14 @@ theorem artifact_commit_keeps_live {before after : parse.Input} {cp : parse.tran
 /-- The actual flush, mask restoration and commit preserve the owner and module tables. -/
 theorem artifact_commit_owner_registry {before after : parse.Input} {cp : parse.transaction.Checkpoint}
     (call : parse.artifact.Input.commit_artifact_checkpoint before cp = Result.ok (.Ok (), after))
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ()) : OwnerRegistryFrame before.views after.views :=
   (checkpoint_commit_registry (artifact_commit_success call) mapErrOk).1
 
 /-- Closing a checkpoint drops the saved entries from the two actual journals. -/
 theorem checkpoint_commit_journals {before after : parse.Input} {cp : parse.transaction.Checkpoint}
     (call : parse.transaction.Input.commit_checkpoint before cp = Result.ok (.Ok (), after))
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {owners : List OwnerSnapshot} {savedOwner : OwnerSnapshot}
     {registries : List (MapSnap U32 (alloc.sync.Arc parse.artifact.Installed))}
@@ -1421,7 +1421,7 @@ theorem checkpoint_commit_saved_journals {before after : parse.Input} {cp : pars
     {registries : List (MapSnap U32 (alloc.sync.Arc parse.artifact.Installed))}
     {registrySaved : MapSnap U32 (alloc.sync.Arc parse.artifact.Installed)}
     (arc : ArcGetMutLaw)
-    (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (okSource : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (flushJournal : ∀ settled, parse.Input.flush before = Result.ok (.Ok (), settled) →
       EnvJournaled settled.env (environments ++ [envSaved]))
@@ -1449,7 +1449,7 @@ theorem checkpoint_commit_saved_journals {before after : parse.Input} {cp : pars
 an already inactive input, the close retains the empty mask. -/
 theorem artifact_commit_mask_empty {before after : parse.Input} {cp : parse.transaction.Checkpoint}
     (call : parse.artifact.Input.commit_artifact_checkpoint before cp = Result.ok (.Ok (), after))
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (mark : cp.views.current = none)
     (inactiveEmpty : before.views.current = none → before.views.partial_definitions.val = []) :
@@ -1488,7 +1488,7 @@ theorem artifact_commit_mask_empty {before after : parse.Input} {cp : parse.tran
 /-- The close of an active module consumes its pending writing vector. -/
 theorem artifact_commit_blocks_empty {before after : parse.Input} {cp : parse.transaction.Checkpoint}
     (call : parse.artifact.Input.commit_artifact_checkpoint before cp = Result.ok (.Ok (), after))
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (mark : cp.views.current = none) (active : before.views.current.isSome = true) :
     after.views.installed_blocks.val = [] := by
@@ -1503,7 +1503,7 @@ theorem artifact_commit_blocks_empty {before after : parse.Input} {cp : parse.tr
 /-- A close performed outside a module retains the mask and writing vector. -/
 theorem artifact_commit_inactive_views {before after : parse.Input} {cp : parse.transaction.Checkpoint}
     (call : parse.artifact.Input.commit_artifact_checkpoint before cp = Result.ok (.Ok (), after))
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (inactive : before.views.current = none) :
     after.views.partial_definitions = before.views.partial_definitions ∧
@@ -1528,7 +1528,7 @@ theorem ReaderBinds.close_payload_rows {H : Type} {inst : parse.artifact.Section
     {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
     (call : ReaderBinds inst hasher before after arg bytes expected tag)
     (arc : ArcGetMutLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {prior effective : U32 → Option env.Decl}
     (openedRows : EnvRows call.opened.env effective)
@@ -1588,7 +1588,7 @@ theorem ReaderBinds.replay_idle {H : Type} {inst : parse.artifact.SectionHasher 
     {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
     (call : ReaderBinds inst hasher before after arg bytes expected tag)
     (arc : ArcGetMutLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {prior : U32 → Option env.Decl} (table : EnvRows before.env prior)
     (unmasked : before.views.partial_definitions.val = []) :
@@ -1622,7 +1622,7 @@ theorem RegistryBinds.committed {before after : parse.Input} {cp : parse.transac
     {addresses : alloc.vec.Vec (Array U8 32#usize × U32)}
     (call : RegistryBinds before after cp arg tag hash imports rows addresses)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (idleJobs : before.jobs.val = []) (idlePending : before.pending.val = []) (idleBatch : before.pending_batch = none)
     (inactive : before.views.current = none) :
@@ -1673,7 +1673,7 @@ theorem ReaderBinds.published_owners {H : Type} {inst : parse.artifact.SectionHa
     {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
     (call : ReaderBinds inst hasher before after arg bytes expected tag)
     (arc : ArcGetMutLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {prior : U32 → Option env.Decl} (table : EnvRows before.env prior)
     (unmasked : before.views.partial_definitions.val = []) (zero : before.views.next_row.val = 0)
@@ -1707,7 +1707,7 @@ theorem ReaderBinds.published_owners {H : Type} {inst : parse.artifact.SectionHa
       apply UScalar.eq_of_val_eq
       have converted : (UScalar.cast .Usize ordinal).val = ordinal.val := by scalar_tac
       rw [converted, registration.ordinalAtEnd, markedFrame.2.1, markedClosures, identityLength]
-    have native : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index call.opened.views.identities
+    have native : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord call.opened.views.identities
       (UScalar.cast .Usize ordinal) = Result.ok (some identity) := by
       rw [identities, index, ← nativeAt]
       exact base.2
@@ -1766,7 +1766,7 @@ theorem RegistryBinds.tables_at {before after : parse.Input} {cp : parse.transac
     {addresses : alloc.vec.Vec (Array U8 32#usize × U32)}
     (call : RegistryBinds before after cp arg tag hash imports rows addresses)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (idleJobs : before.jobs.val = []) (idlePending : before.pending.val = []) (idleBatch : before.pending_batch = none)
     (inactive : before.views.current = none) :
@@ -1785,7 +1785,7 @@ theorem ReaderBinds.commit_payload_rows {H : Type} {inst : parse.artifact.Sectio
     {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
     (call : ReaderBinds inst hasher before after arg bytes expected tag)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {prior : U32 → Option env.Decl} (table : EnvRows before.env prior)
     (unmasked : before.views.partial_definitions.val = [])
@@ -1872,7 +1872,7 @@ theorem WriterBinds.owner_registry {H : Type} {inst : parse.artifact.SectionHash
     {hasher : H} {before after : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
     {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
     {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ()) : OwnerRegistryFrame before.views after.views := by
   obtain ⟨innerClosures, innerIdentity, innerNames, innerKeys, innerModules, innerOwners⟩ :=
     artifact_commit_owner_registry call.closeModule mapErrOk
@@ -1889,7 +1889,7 @@ theorem WriterBinds.inner_rows {H : Type} {inst : parse.artifact.SectionHasher H
     {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
     {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
     (arc : ArcGetMutLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {rows : U32 → Option env.Decl} (table : EnvRows before.env rows) :
     ∃ (input : parse.Input),
@@ -1940,7 +1940,7 @@ theorem WriterBinds.inner_registry {H : Type} {inst : parse.artifact.SectionHash
     {hasher : H} {before after : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
     {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
     {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ()) (key : U32) :
     moduleMapGet call.closed.views.artifacts key = moduleMapGet before.views.artifacts key := by
   obtain ⟨flushed, restored, closes, flush, _, restore, remains, _, viewsCommit, _⟩ :=
@@ -1959,7 +1959,7 @@ theorem WriterBinds.inner_idle {H : Type} {inst : parse.artifact.SectionHasher H
     {hasher : H} {before after : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
     {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
     {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (mark : cp.module.views.current = none) :
     call.closed.jobs.val = [] ∧ call.closed.pending.val = [] ∧ call.closed.pending_batch = none ∧
@@ -1985,7 +1985,7 @@ theorem WriterBinds.tables_at {H : Type} {inst : parse.artifact.SectionHasher H}
     {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
     {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (mark : cp.module.views.current = none) :
     InstalledTablesAt after arg.index call.rows call.addresses := by
@@ -1997,7 +1997,7 @@ theorem WriterBinds.registry_lookup {H : Type} {inst : parse.artifact.SectionHas
     {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
     {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (mark : cp.module.views.current = none) (key : U32) :
     moduleMapGet after.views.artifacts key = if key = arg.index then
@@ -2017,7 +2017,7 @@ theorem ReaderBinds.committed_rows {H : Type} {inst : parse.artifact.SectionHash
     {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
     (call : ReaderBinds inst hasher before after arg bytes expected tag)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {prior : U32 → Option env.Decl} (table : EnvRows before.env prior)
     (unmasked : before.views.partial_definitions.val = []) :

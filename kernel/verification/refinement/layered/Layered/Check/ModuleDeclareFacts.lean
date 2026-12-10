@@ -199,7 +199,7 @@ and `sparseSids` matches the encoded sparse dependency slice entry by entry (`In
 theorem WriterAt.depAddresses_of_input {LaterOp : Type → Type} {b : BuildIdentity}
     {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} {prod : Product p}
     (w : WriterAt I prod)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (own : RegistryOwnership w.before) (tc : ArtifactToolchainOK w.before) :
     ∃ directSids sparseSids,
@@ -266,7 +266,7 @@ private theorem enter_module_direct_imports_of_identity {before after : parse.In
     {owner : U32} {idVal : alloc.sync.Arc Str}
     (call : parse.views.Input.enter_module_view before module text imports axioms = Result.ok (.Ok (), after))
     (hOwnerEnd : owner.val = before.views.closures.len.val)
-    (hId : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index after.views.identities
+    (hId : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord after.views.identities
       (UScalar.cast .Usize owner) = Result.ok (some idVal)) :
     ∀ p ∈ imports.val, p ∈ after.views.direct_imports.val := by
   unfold parse.views.Input.enter_module_view at call
@@ -427,7 +427,7 @@ theorem ArtifactToolchainOK.after_enter_module {before after : parse.Input}
         apply UScalar.eq_of_val_eq
         have hc : (UScalar.cast .Usize owner).val = owner.val := by scalar_tac
         rw [hc, registration.ordinalAtEnd, identityLength]
-      have hIdAt : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index after.views.identities
+      have hIdAt : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord after.views.identities
           (UScalar.cast .Usize owner) = Result.ok (some idName) := by
         rw [hIdEq, hIdxEq, ← hNatReg]; exact hBaseId.2
       have hDirSub := enter_module_direct_imports_of_identity call registration.ordinalAtEnd hIdAt
@@ -484,7 +484,7 @@ theorem ArtifactToolchainOK.after_writer {H : Type} {inst : parse.artifact.Secti
     {product : parse.artifact.Section}
     (call : WriterBinds inst hasher before after cp arg tag product)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (mark : cp.module.views.current = none)
     (own : RegistryOwnership before) (order : ClosureOrder before.views)
@@ -582,7 +582,7 @@ theorem ArtifactToolchainOK.after_import {H : Type} {inst : parse.artifact.Secti
     {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
     (call : ReaderBinds inst hasher before after arg bytes expected tag)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {prior : U32 → Option env.Decl} (table : EnvRows before.env prior)
     (unmasked : before.views.partial_definitions.val = [])
@@ -632,7 +632,7 @@ theorem ArtifactToolchainOK.after_import {H : Type} {inst : parse.artifact.Secti
       apply UScalar.eq_of_val_eq
       have converted : (UScalar.cast .Usize ordinal).val = ordinal.val := by scalar_tac
       rw [converted, registration.ordinalAtEnd, markedFrame.2.1, markedClosures, identityLength]
-    have native : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index call.opened.views.identities
+    have native : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord call.opened.views.identities
         (UScalar.cast .Usize ordinal) = Result.ok (some identity) := by
       rw [identities, idxEq, ← nativeAt]; exact base.2
     obtain ⟨replayModule, _, _, _, _⟩ := call.replay_native_owners openedRows active native
@@ -743,7 +743,7 @@ theorem ArtifactToolchainOK.after_import {H : Type} {inst : parse.artifact.Secti
         unfold parse.views.ModuleViews.includes at hSelf hIncReg ⊢
         simp only [lift, bind_ok] at hSelf hIncReg ⊢
         obtain ⟨bits, hBits, _⟩ := bind_eq_ok hSelf
-        have hBitsM : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index marked.closures
+        have hBitsM : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord marked.closures
             (UScalar.cast .Usize om) = Result.ok bits := by rwa [markedClosures]
         have hBitsR := hClosExt.index hBitsM
         rw [hBitsR, bind_ok] at hIncReg
@@ -796,7 +796,7 @@ imports (`InstalledSectionIdAt`) and `sparseSids` matches the event-resolved spa
 theorem ReceiverLocalAt.depAddresses_of_input {LaterOp : Type → Type} {b : BuildIdentity}
     {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} {a : Acq p} {epoch : Nat}
     (l : ReceiverLocalAt I a epoch) (arc : ArcGetMutLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (unmasked : l.before.views.partial_definitions.val = [])
     (own : RegistryOwnership l.before) :
@@ -1414,8 +1414,8 @@ private theorem check_primitive_sig_and_prereqs {input output : parse.Input} {d 
     (store : StoreOK input.t.u.levels input.t.scope) (levels : LevelArenaWF input.t.u.levels)
     (inst : InstOK input.t)
     (rows : ∀ key row, env.Environment.get input.env key = Result.ok (.Ok row) →
-      ∃ T, RawTermDenotes (arenaCell input.t.scope.nodes) row.ty T)
-    {T : RawTerm} (hT : RawTermDenotes (arenaCell input.t.scope.nodes) d.ty T)
+      ∃ T, RawTermDenotes (termCell input.t.scope) row.ty T)
+    {T : RawTerm} (hT : RawTermDenotes (termCell input.t.scope) d.ty T)
     (run : quotient.check_primitive input d kind quot mk (some eq) = Result.ok (.Ok (), output)) :
     (∃ u v, T = quotSigRaw kind quot mk eq u v) ∧
     (kind ≠ toStr "type" → ∃ dq, env.Environment.get input.env quot = Result.ok (.Ok dq)) ∧
@@ -1500,7 +1500,7 @@ private theorem check_primitive_sig_and_prereqs {input output : parse.Input} {d 
   | Ok former =>
   have hEqRow : ∃ eqi, env.Environment.get input.env eq = Result.ok (.Ok eqi) := ⟨former, familyEq⟩
   have hStage : ∃ t2, third = .inl (t2, some eq) ∧
-      StoreOK t2.u.levels t2.scope ∧ ArenaExtends input.t.scope.nodes t2.scope.nodes := by
+      StoreOK t2.u.levels t2.scope ∧ TermArenasExtend input.t.scope t2.scope := by
     cases tag : former.kind <;> simp only [tag] at guardEq
     all_goals try (obtain ⟨_, _, rejected⟩ := bind_eq_ok guardEq; exact (noError _ _ (Result.ok_injective rejected).symm).elim)
     rename_i np ni ctors recursive reflexive nested all result index
@@ -1577,11 +1577,11 @@ private theorem check_primitive_sig_and_prereqs {input output : parse.Input} {d 
     cases done
     cases Result.ok_injective guardEq
     have inRows key row (found : env.Environment.get input.env key = Result.ok (.Ok row)) :
-        ∃ T', RawTermDenotes (arenaCell t1.scope.nodes) row.ty T' := by
+        ∃ T', RawTermDenotes (termCell t1.scope) row.ty T' := by
       rw [scope1]
       exact rows key row found
     have hEqRes : StoreOK t2.u.levels t2.scope ∧ LevelArenaWF t2.u.levels ∧ InstOK t2 ∧
-        ArenaExtends t1.scope.nodes t2.scope.nodes := by
+        TermArenasExtend t1.scope t2.scope := by
       obtain ⟨shape, store', levels', inst', _, levelCell⟩ := terms_level_ok store1 levels1 inst1 level
       have scope : startEq.scope = t1.scope := by rw [shape]
       have terms := checker_new_terms fresh
@@ -1608,7 +1608,7 @@ private theorem check_primitive_sig_and_prereqs {input output : parse.Input} {d 
   | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
   | Ok _ =>
   have hckt : base.en.t = t2 := checker_new_terms baseAt
-  have hTck : RawTermDenotes (arenaCell base.en.t.scope.nodes) d.ty T := by
+  have hTck : RawTermDenotes (termCell base.en.t.scope) d.ty T := by
     rw [hckt]
     exact hT.mono nodes2
   obtain ⟨hTsig, _⟩ := check_quotient_type_sig (hckt ▸ store2) hTck checkedAt
@@ -1680,7 +1680,7 @@ theorem quotient_declsClosed_anyRoot {inp out : parse.Input} {d : env.Decl} {kin
     (hAtEqT.symm ▸ hT)
   obtain ⟨-, -, -, xV, -⟩ := builtinsValidateFrame _ _ _ _ _ _ validate okP lwP instP
   subst returned
-  have hx : ArenaExtends inp.t.scope.nodes t.scope.nodes := (hAtEqT ▸ xP).trans xV
+  have hx : TermArenasExtend inp.t.scope t.scope := (hAtEqT ▸ xP).trans xV
   have hcP := quotient_primitive_frame primitive
   have hvw : checked.views = inp.views := by rw [hcP, hAtEqViews]
   have hflag : checked.string_package = inp.string_package := by rw [hcP, hAtEqFlag]
@@ -1858,7 +1858,7 @@ theorem install_tables_store_rows (hArc : ArcBaseGetMutLaw) {inp inp' : parse.In
               have hCore1 : InputInstallCoreEq self1 inp := by
                 cases unint <;> (
                   simp only [↓reduceIte, Bool.false_eq_true] at hs1
-                  unwind hs1 using [check_uninterpreted_expr_install_core, check_dependencies_for_install_core,
+                  unwind hs1 using [check_uninterpreted_expr_install_core, check_dependencies_monotonic_install_core,
                     check_dependencies_install_core, check_universe_scope_install_core]
                   all_goals first
                     | (simp at hs1; done)

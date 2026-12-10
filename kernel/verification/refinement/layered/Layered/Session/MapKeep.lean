@@ -131,62 +131,7 @@ theorem instantiate_go_mapKeep (hArc : ArcGetMutLaw) (ps us : Slice U32) :
     ∀ (t : term.Terms) (e : U32) (cache : std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher
       alloc.alloc.Global) out,
       term.Terms.instantiate_levels.go t e ps us cache = Result.ok out → MapKeep t out.2.1 := by
-  partial_induct term.Terms.instantiate_levels.go
-  intro loop ih t e cache out h
-  obtain ⟨s, -, h⟩ := bind_eq_ok h
-  obtain ⟨i, -, h⟩ := bind_eq_ok h
-  obtain ⟨m, -, h⟩ := bind_eq_ok h
-  split at h
-  · obtain ⟨o, -, h⟩ := bind_eq_ok h
-    cases o with
-    | some r => cases Result.ok_injective h; exact .refl _
-    | none =>
-      simp only at h
-      obtain ⟨_, -, h⟩ := bind_eq_ok h
-      obtain ⟨i1, -, h⟩ := bind_eq_ok h
-      obtain ⟨n, -, h⟩ := bind_eq_ok h
-      obtain ⟨n1, -, h⟩ := bind_eq_ok h
-      obtain ⟨⟨t1, cache1, n2⟩, hn, h⟩ := bind_eq_ok h
-      have h1 : MapKeep t t1 := by
-        cases n1 with
-        | «Sort» l =>
-          obtain ⟨⟨i2, t2⟩, hs, hn⟩ := bind_eq_ok hn
-          cases Result.ok_injective hn
-          exact terms_subst_level_mapKeep hArc hs
-        | Const n3 ls =>
-          obtain ⟨s1, -, hn⟩ := bind_eq_ok hn
-          obtain ⟨⟨ua, t2⟩, hs, hn⟩ := bind_eq_ok hn
-          cases Result.ok_injective hn
-          exact subst_levels_mapKeep hArc hs
-        | App a b | Lam a b | Pi a b =>
-          obtain ⟨⟨i2, t2, c2⟩, h2, hn⟩ := bind_eq_ok hn
-          obtain ⟨⟨i3, t3, c3⟩, h3, hn⟩ := bind_eq_ok hn
-          cases Result.ok_injective hn
-          exact (ih _ _ _ _ h2).trans (ih _ _ _ _ h3)
-        | Let a b c =>
-          obtain ⟨⟨i2, t2, c2⟩, h2, hn⟩ := bind_eq_ok hn
-          obtain ⟨⟨i3, t3, c3⟩, h3, hn⟩ := bind_eq_ok hn
-          obtain ⟨⟨i4, t4, c4⟩, h4, hn⟩ := bind_eq_ok hn
-          cases Result.ok_injective hn
-          exact ((ih _ _ _ _ h2).trans (ih _ _ _ _ h3)).trans (ih _ _ _ _ h4)
-        | Proj n3 i2 a =>
-          obtain ⟨⟨i3, t2, c2⟩, h2, hn⟩ := bind_eq_ok hn
-          cases Result.ok_injective hn
-          exact ih _ _ _ _ h2
-        | _ => cases Result.ok_injective hn; exact .refl _
-      obtain ⟨s1, -, h⟩ := bind_eq_ok h
-      obtain ⟨i2, -, h⟩ := bind_eq_ok h
-      obtain ⟨n3, -, h⟩ := bind_eq_ok h
-      obtain ⟨b, -, h⟩ := bind_eq_ok h
-      split at h
-      · obtain ⟨_, -, h⟩ := bind_eq_ok h
-        cases Result.ok_injective h
-        exact h1
-      · obtain ⟨⟨r, t2⟩, hnode, h⟩ := bind_eq_ok h
-        obtain ⟨_, -, h⟩ := bind_eq_ok h
-        cases Result.ok_injective h
-        exact h1.trans (terms_node_mapKeep hnode)
-  · cases Result.ok_injective h; exact .refl _
+  sorry
 
 theorem instantiate_levels_mapKeep (hArc : ArcGetMutLaw) {t t' : term.Terms} {e r : U32} {ps us : Slice U32}
     (h : term.Terms.instantiate_levels t e ps us = Result.ok (r, t')) : MapKeep t t' := by

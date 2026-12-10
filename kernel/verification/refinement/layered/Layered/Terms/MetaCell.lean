@@ -138,11 +138,33 @@ theorem polymorphic_eq (p : scope_backend.PackedNode) :
   simp only [flag_poly_eq, lift, bind_ok]
 
 theorem tryGet_of_arenaCell {α : Type} [ArenaRecord α] {a : verified_arena.Arena α} {i : Usize}
-    {v : α} (hw : InMemoryArenaWF a) (h : arenaCell a i.val = some v) :
+    {v : α} (hw : ArenaWF a) (h : arenaCell a i.val = some v) :
     verified_arena.Arena.try_get ArenaRecord.record a i = ok (some v) := by
-  rw [arena_try_get_eq_append _ i hw, ← arenaCell_eq_append hw, h]
+  by_cases hex : ∃ o, verified_arena.Arena.try_get ArenaRecord.record a i = ok o
+  · obtain ⟨o, ho⟩ := hex
+    rw [ho, ← h, arenaCell_of_try_get ho]
+  · unfold arenaCell at h
+    have hi : i.val ≤ Usize.max := by scalar_tac
+    simp only [hi, ↓reduceDIte] at h
+    generalize_proofs p at h
+    have hidx : Usize.ofNatCore i.val p = i := UScalar.eq_of_val_eq (Usize.ofNatCore_val_eq p)
+    simp [hidx, hex] at h
 
 /-! ### Exact packed metadata -/
+
+/-- The mask field `u` of a cell with a short loose bound: `U_ALL`, an exact inline mask below
+`WIDE_BIT`, or a reference to a wide-mask slot holding an exact mask other than
+`ALL_VARIABLES`. -/
+def MaskEnc (s : scope_backend.Storage) (u : U32) (raw : RawTerm) : Prop :=
+  u = scope_backend.U_ALL ∨
+    ((u &&& 2147483648#u32) = 0#u32 ∧ MaskP (core.convert.num.FromU64U32.from u) raw.Occurs) ∨
+    ((u &&& 2147483648#u32) ≠ 0#u32 ∧ u ≠ scope_backend.U_ALL ∧
+      ∃ w : U64, arenaCell s.wide_masks (u &&& 2147483647#u32).val = some w ∧
+        w ≠ scope_backend.ALL_VARIABLES ∧ MaskP w raw.Occurs)
+
+theorem MaskEnc.mono {s s' : scope_backend.Storage} {u : U32} {raw : RawTerm} (h : MaskEnc s u raw)
+    (hw : ArenaExtends s.wide_masks s'.wide_masks) : MaskEnc s' u raw :=
+  h.imp id (Or.imp id fun ⟨a, b, w, c, d, e⟩ => ⟨a, b, w, hw _ _ c, d, e⟩)
 
 /-- The metadata fields of cell `e`, holding `p`, encode exact metadata for `raw`, and a cell not
 marked polymorphic mentions only levels closed in `L`. -/
@@ -154,16 +176,12 @@ structure CellMetaOK (L : verified_arena.Arena level_ast.Univ) (s : scope_backen
   short : p.rng ≠ core.num.U16.MAX → p.rng.val = raw.looseBound
   wideBound : p.rng = core.num.U16.MAX → (p.u &&& 2147483648#u32) ≠ 0#u32 ∧
     ∃ w : U64, arenaCell s.wide_masks (p.u &&& 2147483647#u32).val = some w ∧ w.val = raw.looseBound
-  mask : p.rng ≠ core.num.U16.MAX →
-    p.u = scope_backend.U_ALL ∨
-    ((p.u &&& 2147483648#u32) = 0#u32 ∧ MaskP (core.convert.num.FromU64U32.from p.u) raw.Occurs) ∨
-    ((p.u &&& 2147483648#u32) ≠ 0#u32 ∧ p.u ≠ scope_backend.U_ALL ∧
-      ∃ w : U64, arenaCell s.wide_masks (p.u &&& 2147483647#u32).val = some w ∧ MaskP w raw.Occurs)
+  mask : p.rng ≠ core.num.U16.MAX → MaskEnc s p.u raw
   poly : (p.flags &&& 1#u8) = 0#u8 → raw.LevelsOK (LevelClosedA (arenaCell L))
 
 /-- The saturated free-bound read of `Storage::meta_slow` is `Storage::free_slow`. -/
 theorem free_bound_lookup_expect {s : scope_backend.Storage} {e : U32} {p : scope_backend.PackedNode}
-    (hw : InMemoryArenaWF s.packed) (hc : arenaCell s.packed e.val = some p)
+    (hw : ArenaWF s.packed) (hc : arenaCell s.packed e.val = some p)
     (hsat : ¬ inlineFree p < scope_backend.FREE_SAT) :
     (do
       let o ← scope_backend.Storage.free_bound_lookup s e
@@ -189,7 +207,7 @@ theorem free_bound_lookup_expect {s : scope_backend.Storage} {e : U32} {p : scop
 /-- `Storage::meta_slow` reads exact metadata from a cell whose fields encode it. -/
 theorem meta_slow_exact {L : verified_arena.Arena level_ast.Univ} {s : scope_backend.Storage}
     {e : U32} {p : scope_backend.PackedNode} {raw : RawTerm} {m : scope_backend.Meta}
-    (hw : InMemoryArenaWF s.packed) (hc : arenaCell s.packed e.val = some p)
+    (hw : ArenaWF s.packed) (hc : arenaCell s.packed e.val = some p)
     (hm : CellMetaOK L s e p raw) (h : scope_backend.Storage.meta_slow s e p = ok m) :
     MetaExact m raw ∧ (m.polymorphic = false → raw.LevelsOK (LevelClosedA (arenaCell L))) := by
   unfold scope_backend.Storage.meta_slow at h
@@ -252,7 +270,7 @@ theorem meta_slow_exact {L : verified_arena.Arena level_ast.Univ} {s : scope_bac
         rw [cast_usize_val] at hcw
         refine ⟨meta_new_exact h ?_ ?_ hfv, hpoly true m (meta_new_poly h)⟩
         · rw [u16_to_u64_val]; exact hm.short hmax
-        · rcases hm.mask hmax with hu | ⟨hz', -⟩ | ⟨-, -, w0, hw0, hmk⟩
+        · rcases hm.mask hmax with hu | ⟨hz', -⟩ | ⟨-, -, w0, hw0, -, hmk⟩
           · exact absurd hu hall
           · exact absurd hz' hz
           · rw [hw0] at hcw; cases hcw; exact hmk
@@ -260,7 +278,7 @@ theorem meta_slow_exact {L : verified_arena.Arena level_ast.Univ} {s : scope_bac
 /-- `Storage::meta_at` reads exact metadata from a cell whose fields encode it. -/
 theorem CellMetaOK.meta_at {L : verified_arena.Arena level_ast.Univ} {s : scope_backend.Storage}
     {e : U32} {p : scope_backend.PackedNode} {raw : RawTerm} {m : scope_backend.Meta}
-    (hm : CellMetaOK L s e p raw) (hw : InMemoryArenaWF s.packed)
+    (hm : CellMetaOK L s e p raw) (hw : ArenaWF s.packed)
     (hc : arenaCell s.packed e.val = some p) (h : scope_backend.Storage.meta_at s e = ok m) :
     MetaExact m raw ∧ (m.polymorphic = false → raw.LevelsOK (LevelClosedA (arenaCell L))) := by
   unfold scope_backend.Storage.meta_at at h
@@ -448,7 +466,9 @@ theorem record_free_bound_spec {s s' : scope_backend.Storage} {index free : U32}
     (hmax : index.val < U32.max) :
     (∃ t b, s' = { s with free_tail := t, free_tail_base := b }) ∧
       (∀ e, e < index.val → tailBound s' e = tailBound s e) ∧
-      tailBound s' index.val = some free ∧ s'.free_tail_base.val ≤ index.val := by
+      tailBound s' index.val = some free ∧ s'.free_tail_base.val ≤ index.val ∧
+      (s'.free_tail.val ≠ [] → (s.free_tail.val ≠ [] ∧ s'.free_tail_base = s.free_tail_base) ∨ s'.free_tail_base.val = index.val) ∧
+      ((s.free_tail.val ≠ [] → s.free_tail_base.val + s.free_tail.val.length ≤ index.val) → s'.free_tail.val ≠ [] → s'.free_tail_base.val + s'.free_tail.val.length ≤ index.val + 1) := by
   have hu := u32_max_le_usize_max
   have hU32 : U32.max = 4294967295 := by simp [U32.max, U32.numBits]
   unfold scope_backend.Storage.record_free_bound at h
@@ -459,7 +479,9 @@ theorem record_free_bound_spec {s s' : scope_backend.Storage} {index free : U32}
       scope_backend.Storage.record_free_bound_grow s1 (UScalar.cast .Usize index) free = ok s' →
       (∃ t b, s' = { s with free_tail := t, free_tail_base := b }) ∧
         (∀ e, e < index.val → tailBound s' e = tailBound s e) ∧
-        tailBound s' index.val = some free ∧ s'.free_tail_base.val ≤ index.val := by
+        tailBound s' index.val = some free ∧ s'.free_tail_base.val ≤ index.val ∧
+        (s'.free_tail.val ≠ [] → (s.free_tail.val ≠ [] ∧ s'.free_tail_base = s.free_tail_base) ∨ s'.free_tail_base.val = index.val) ∧
+        ((s.free_tail.val ≠ [] → s.free_tail_base.val + s.free_tail.val.length ≤ index.val) → s'.free_tail.val ≠ [] → s'.free_tail_base.val + s'.free_tail.val.length ≤ index.val + 1) := by
     intro s1 hs1 hemp hg
     subst hs1
     unfold scope_backend.Storage.record_free_bound_grow at hg
@@ -468,7 +490,8 @@ theorem record_free_bound_spec {s s' : scope_backend.Storage} {index free : U32}
     cases Result.ok_injective hg
     have hvv := tail_push_val hv
     rw [hemp, List.nil_append] at hvv
-    refine ⟨⟨_, _, rfl⟩, fun e he => ?_, ?_, by simp [cast_usize_val]⟩
+    refine ⟨⟨_, _, rfl⟩, fun e he => ?_, ?_, by simp [cast_usize_val],
+      fun _ => .inr (by simp [cast_usize_val]), fun _ _ => by simp [hvv, cast_usize_val]⟩
     · unfold tailBound
       simp only [cast_usize_val, show ¬ index.val ≤ e by omega, ↓reduceIte, hemp]
       split <;> simp
@@ -494,7 +517,17 @@ theorem record_free_bound_spec {s s' : scope_backend.Storage} {index free : U32}
       have hvv := tail_push_val hv
       have hlv : off.val = s.free_tail.val.length := by
         have := congrArg UScalar.val hlen; simpa using this
-      refine ⟨⟨_, _, rfl⟩, fun e he => ?_, ?_, hle⟩
+      refine ⟨⟨_, _, rfl⟩, fun e he => ?_, ?_, hle, fun _ => ?_, fun _ _ => ?_⟩
+      rotate_left 2
+      · by_cases hne : s.free_tail.val = []
+        · right
+          simp only
+          rw [hne] at hlv
+          simp at hlv
+          omega
+        · exact .inl ⟨hne, rfl⟩
+      · simp only [hvv, List.length_append, List.length_singleton]
+        omega
       · unfold tailBound
         simp only
         split
@@ -511,7 +544,12 @@ theorem record_free_bound_spec {s s' : scope_backend.Storage} {index free : U32}
         obtain ⟨r, hr, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
         obtain ⟨hoffl, hset⟩ := tail_set_val (x := free) hr
-        refine ⟨⟨_, _, rfl⟩, fun e he => ?_, ?_, hle⟩
+        refine ⟨⟨_, _, rfl⟩, fun e he => ?_, ?_, hle,
+          fun _ => .inl ⟨fun h0 => by simp [h0] at hoffl, rfl⟩, fun hpre _ => ?_⟩
+        rotate_left 2
+        · have := hpre (fun h0 => by simp [h0] at hoffl)
+          simp only [hset, List.length_set]
+          omega
         · unfold tailBound
           simp only
           split
@@ -560,7 +598,13 @@ theorem record_free_bound_spec {s s' : scope_backend.Storage} {index free : U32}
             · rw [List.getElem?_append_left (by omega)]
             · rw [List.getElem?_append_right (by omega), List.getElem?_replicate]
               split <;> split <;> first | rfl | omega
-          refine ⟨⟨_, _, rfl⟩, fun e he => ?_, ?_, hle⟩
+          have hlen' : (s.free_tail.val.resize (off.val + 1) 0#u32).length = off.val + 1 := by
+            simp only [List.resize, ge_iff_le, Nat.zero_le, ↓reduceIte,
+              List.take_of_length_le (show s.free_tail.val.length ≤ off.val + 1 by omega),
+              List.length_append, List.length_replicate]
+            omega
+          refine ⟨⟨_, _, rfl⟩, fun e he => ?_, ?_, hle, fun _ => .inl ⟨hemp, rfl⟩,
+            fun _ _ => by simp only [hset, List.length_set, hvv, hlen']; omega⟩
           · unfold tailBound
             simp only
             by_cases hbe : s.free_tail_base.val ≤ e
@@ -589,15 +633,48 @@ theorem CellMetaOK.mono {L : verified_arena.Arena level_ast.Univ} {s s' : scope_
   freeSat hs := let ⟨f, hf1, hf2, hf3⟩ := h.freeSat hs; ⟨f, hf _ hf1, hf2, hf3⟩
   short := h.short
   wideBound hm := let ⟨hz, w, hw1, hw2⟩ := h.wideBound hm; ⟨hz, w, hw _ _ hw1, hw2⟩
-  mask hm := (h.mask hm).imp id (Or.imp id fun ⟨a, b, w, c, d⟩ => ⟨a, b, w, hw _ _ c, d⟩)
+  mask hm := (h.mask hm).mono hw
   poly := h.poly
 
 private theorem u8_ext {x y : U8} (h : x.bv = y.bv) : x = y := by
   cases x; cases y; cases h; rfl
 
+/-- A flags byte packs a free bound below 128 above a one-bit flag. -/
+theorem pack_toNat (x c : BitVec 8) (hx : x.toNat < 128) (hc : c.toNat < 2) :
+    ((x.shiftLeft 1) ||| c).toNat = 2 * x.toNat + c.toNat := by
+  change ((x <<< 1) ||| c).toNat = _
+  rw [BitVec.toNat_or, BitVec.toNat_shiftLeft,
+    Nat.mod_eq_of_lt (show x.toNat <<< 1 < 2 ^ 8 by rw [Nat.shiftLeft_eq]; omega),
+    ← Nat.shiftLeft_add_eq_or_of_lt (i := 1) (show c.toNat < 2 ^ 1 by omega), Nat.shiftLeft_eq]
+  omega
+
+theorem pack_shr (x c : BitVec 8) (hx : x.toNat < 128) (hc : c.toNat < 2) :
+    ((x.shiftLeft 1) ||| c).ushiftRight 1 = x := by
+  apply BitVec.eq_of_toNat_eq
+  change (((x.shiftLeft 1) ||| c) >>> 1).toNat = _
+  rw [BitVec.toNat_ushiftRight, pack_toNat x c hx hc, Nat.shiftRight_eq_div_pow]
+  omega
+
+theorem pack_low (x c : BitVec 8) (hx : x.toNat < 128) (hc : c.toNat < 2) :
+    (((x.shiftLeft 1) ||| c) &&& 1#8 = 0#8) ↔ c = 0#8 := by
+  have h1 : (1#8 : BitVec 8).toNat = 1 := rfl
+  have h0 : (0#8 : BitVec 8).toNat = 0 := rfl
+  constructor
+  · intro h
+    have := congrArg BitVec.toNat h
+    rw [BitVec.toNat_and, pack_toNat x c hx hc, h1, h0, Nat.and_one_is_mod] at this
+    exact BitVec.eq_of_toNat_eq (by rw [h0]; omega)
+  · intro h
+    subst h
+    apply BitVec.eq_of_toNat_eq
+    rw [BitVec.toNat_and, pack_toNat x 0#8 hx (by rw [h0]; omega), h1, h0, Nat.and_one_is_mod]
+    omega
+
 private theorem flag_bits (x c : BitVec 8) (hx : x < 127) (hc : c = 0#8 ∨ c = 1#8) :
     ((x.shiftLeft 1) ||| c).ushiftRight 1 = x ∧ ((((x.shiftLeft 1) ||| c) &&& 1#8 = 0#8) ↔ c = 0#8) := by
-  bv_decide
+  have hx' : x.toNat < 128 := by rw [BitVec.lt_def] at hx; simp at hx; omega
+  have hc' : c.toNat < 2 := by rcases hc with rfl | rfl <;> decide
+  exact ⟨pack_shr x c hx' hc', pack_low x c hx' hc'⟩
 
 /-- `PackedNode::pack_flags`: the inline free bound is the free bound below `FREE_SAT` and
 saturates at or above it; the low bit is the polymorphism flag. -/
@@ -682,11 +759,32 @@ theorem wide_ref_spec {v : U32} (h : v.val < 2 ^ 31 - 1) :
 
 /-! ### The term store invariant -/
 
+/-- The handle a free-bound table entry `[handle, bound]` is for. -/
+def boundId (a : Array U32 2#usize) : Nat := (a.val.getD 0 0#u32).val
+
+/-- The free-bound tables `Storage` keeps for saturated cells: the base table `free_bounds` is sorted
+strictly by handle and holds handles of the store, all below the dense tail's base while the tail is
+in use; the dense tail `free_tail` ends within the store and has a nonzero entry for every saturated
+cell at or above its base; and the shared prefix `base_len` lies within the store and below the tail. -/
+structure FreeBoundsOK (s : scope_backend.Storage) : Prop where
+  sorted : ∀ (i j : Nat) (a b : Array U32 2#usize), i < j → arenaCell s.free_bounds i = some a →
+    arenaCell s.free_bounds j = some b → boundId a < boundId b
+  inStore : ∀ (i : Nat) (a : Array U32 2#usize), arenaCell s.free_bounds i = some a → boundId a < termLen s
+  belowTail : s.free_tail.val ≠ [] → ∀ (i : Nat) (a : Array U32 2#usize), arenaCell s.free_bounds i = some a →
+    boundId a < s.free_tail_base.val
+  tailEnd : s.free_tail.val ≠ [] → s.free_tail_base.val + s.free_tail.val.length ≤ termLen s
+  tailSat : s.free_tail.val ≠ [] → ∀ (e : U32) (p : scope_backend.PackedNode),
+    arenaCell s.packed e.val = some p → ¬ inlineFree p < scope_backend.FREE_SAT →
+    s.free_tail_base.val ≤ e.val → ∃ b, tailBound s e.val = some b
+  baseLen : s.base_len.val ≤ termLen s
+  baseBelowTail : s.free_tail.val ≠ [] → s.base_len.val ≤ s.free_tail_base.val
+
 /-- The term store over the level arena `L`: every handle below `termLen` decodes, every cell's
 packed fields encode exact metadata for its decoding (`CellMetaOK`), every node mentions only levels
-of `L`, and the free-bound tail starts at a handle of the store. -/
+of `L`, the free-bound tail starts at a handle of the store, and the free-bound tables are well formed
+(`FreeBoundsOK`). -/
 structure TermStoreOK (L : verified_arena.Arena level_ast.Univ) (s : scope_backend.Storage) : Prop where
-  levelsWF : InMemoryArenaWF L
+  levelsWF : ArenaWF L
   store : TermStoreWF s
   decodes : ∀ e : U32, e.val < termLen s → ∃ raw, RawTermDenotes (termCell s) e raw
   cells : ∀ (e : U32) (p : scope_backend.PackedNode) (raw : RawTerm), arenaCell s.packed e.val = some p →
@@ -694,6 +792,7 @@ structure TermStoreOK (L : verified_arena.Arena level_ast.Univ) (s : scope_backe
   levelsIn : ∀ (e : Nat) (n : expr_ast.Node), termCell s e = some n →
     NodeLevelsOK (fun l => l.val < arenaLen L) n
   tailBase : s.free_tail.val ≠ [] → s.free_tail_base.val ≤ termLen s
+  freeBounds : FreeBoundsOK s
 
 theorem termCell_packed {s : scope_backend.Storage} {e : Nat} {x : expr_ast.Node}
     (h : termCell s e = some x) : ∃ p, arenaCell s.packed e = some p := by
@@ -783,6 +882,143 @@ theorem rawOfNode_back {f g : Nat → Option expr_ast.Node} {node : expr_ast.Nod
     | (obtain ⟨ra, rfl, ha⟩ := h
        exact ⟨ra, rfl, back _ _ hcb ha⟩)
 
+/-- A base free-bound lookup that answers names a table entry for the cell. -/
+theorem lookup_loop_found {s : scope_backend.Storage} (e : U32) :
+    ∀ (lo len : Usize) (r : _root_.Sum U32 Unit),
+      scope_backend.Storage.free_bound_lookup_base_loop s e lo len = ok r →
+        ∀ b, r = .inl b → ∃ i a, arenaCell s.free_bounds i = some a ∧ boundId a = e.val := by
+  partial_induct scope_backend.Storage.free_bound_lookup_base_loop
+  intro loop ih lo len r h b hb
+  dsimp only at h
+  split at h
+  · simp only [lift, bind_ok] at h
+    obtain ⟨i1, _, h⟩ := bind_eq_ok h
+    obtain ⟨a, ha, h⟩ := bind_eq_ok h
+    obtain ⟨id, hid, h⟩ := bind_eq_ok h
+    obtain ⟨bd, _, h⟩ := bind_eq_ok h
+    split at h
+    · exact ih _ _ _ h b hb
+    · split at h
+      · exact ih _ _ _ h b hb
+      · rename_i hlt hgt
+        cases Result.ok_injective h
+        refine ⟨_, a, arenaCell_of_index ha, ?_⟩
+        have hv := array_index_usize_getElem? hid
+        have hv' : a.val[0]? = some id := by simpa using hv
+        have h0 : a.val.getD 0 0#u32 = id := by
+          rw [List.getD_eq_getElem?_getD, hv']; rfl
+        unfold boundId
+        rw [h0]
+        have h1 : ¬ id.val < e.val := fun hl => hlt ((UScalar.lt_equiv _ _).mpr hl)
+        have h2 : ¬ e.val < id.val := fun hl => hgt ((UScalar.lt_equiv _ _).mpr hl)
+        omega
+  · cases Result.ok_injective h
+    cases hb
+
+/-- Reading a cell through `Index::index` answers the cell's value. -/
+theorem arena_index_of_cell {α : Type} [ArenaRecord α]
+    {a : verified_arena.Arena α} {i : Usize} {x : α} (hw : ArenaWF a)
+    (h : arenaCell a i.val = some x) :
+    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ArenaRecord.record a i = ok x := by
+  have ht := tryGet_of_arenaCell hw h
+  unfold verified_arena.Arena.try_get at ht
+  unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index verified_arena.Arena.get
+  simp only [lift, bind_ok, alloc.sync.Arc.deref] at ht ⊢
+  rw [ht]
+  simp [core.option.Option.expect]
+
+private theorem pair_index {a : Std.Array U32 2#usize} {i : Usize} (hi : i.val < 2) :
+    Std.Array.index_usize a i = ok (a.val.getD i.val 0#u32) := by
+  have hl : a.val.length = 2 := a.property
+  unfold Std.Array.index_usize
+  have hx : a[i]? = some (a.val[i.val]'(by omega)) := by
+    show a.val[i.val]? = _
+    exact List.getElem?_eq_getElem (by omega)
+  rw [hx]
+  simp [List.getD, List.getElem?_eq_getElem (show i.val < a.val.length by omega)]
+
+/-- With the base table sorted by handle, the base lookup for a handle the table holds answers
+that entry's bound. -/
+theorem lookup_loop_complete {s : scope_backend.Storage} (hw : ArenaWF s.free_bounds)
+    (hsorted : ∀ (i j : Nat) (a b : Array U32 2#usize), i < j → arenaCell s.free_bounds i = some a →
+      arenaCell s.free_bounds j = some b → boundId a < boundId b)
+    {e : U32} {k : Nat} {a : Array U32 2#usize} (hk : arenaCell s.free_bounds k = some a)
+    (hid : boundId a = e.val) :
+    ∀ (n : Nat) (lo len : Usize), len.val - lo.val ≤ n → lo.val ≤ k → k < len.val →
+      len.val ≤ arenaLen s.free_bounds →
+      scope_backend.Storage.free_bound_lookup_base_loop s e lo len = ok (.inl (a.val.getD 1 0#u32)) := by
+  have hmaxlen := hw.bounded
+  intro n
+  induction n with
+  | zero => intro lo len hn hlo hkl _; omega
+  | succ n ih =>
+    intro lo len hn hlo hkl hlen
+    rw [scope_backend.Storage.free_bound_lookup_base_loop]
+    have hlt : lo < len := by
+      have : lo.val < len.val := by omega
+      exact (UScalar.lt_equiv _ _).mpr this
+    simp only [hlt, ↓reduceIte, lift, bind_ok]
+    have hsub : (Usize.wrapping_sub len lo).val = len.val - lo.val :=
+      usize_wrapping_sub_le len lo (by omega)
+    obtain ⟨q, hq, hqv, -⟩ := UScalar.div_bv_spec (Usize.wrapping_sub len lo) (y := 2#usize) (by simp)
+    rw [hq, bind_ok]
+    have hq2 : q.val = (len.val - lo.val) / 2 := by rw [hqv, hsub]; rfl
+    have hmid : (Usize.wrapping_add lo q).val = lo.val + (len.val - lo.val) / 2 := by
+      rw [usize_wrapping_add_val _ _ (by have := len.hBounds; scalar_tac), hq2]
+    have hmidlt : lo.val + (len.val - lo.val) / 2 < arenaLen s.free_bounds := by omega
+    obtain ⟨b, hb⟩ := hw.cells _ hmidlt
+    erw [arena_index_of_cell hw (show arenaCell s.free_bounds (Usize.wrapping_add lo q).val = some b by
+      rw [hmid]; exact hb), bind_ok]
+    rw [pair_index (show (0#usize : Usize).val < 2 by decide), bind_ok,
+      pair_index (show (1#usize : Usize).val < 2 by decide), bind_ok]
+    have hbid : boundId b = (b.val.getD 0 0#u32).val := rfl
+    by_cases hc : b.val.getD (0#usize : Usize).val 0#u32 < e
+    · rw [if_pos hc]
+      have hcv : (b.val.getD 0 0#u32).val < e.val := (UScalar.lt_equiv _ _).mp hc
+      have hmk : lo.val + (len.val - lo.val) / 2 < k := by
+        by_contra hge
+        rcases Nat.lt_or_eq_of_le (Nat.le_of_not_lt hge) with hlt2 | heq
+        · have := hsorted _ _ _ _ hlt2 hk hb; omega
+        · subst heq; rw [hk] at hb; cases hb; omega
+      have hval1 : (Usize.wrapping_add (Usize.wrapping_add lo q) 1#usize).val =
+          lo.val + (len.val - lo.val) / 2 + 1 := by
+        rw [usize_wrapping_add_val _ _ (by rw [hmid]; simp; omega), hmid]; rfl
+      exact ih _ _ (by rw [hval1]; omega) (by rw [hval1]; omega) hkl hlen
+    · rw [if_neg hc]
+      by_cases hc2 : b.val.getD (0#usize : Usize).val 0#u32 > e
+      · rw [if_pos hc2]
+        have hcv : e.val < (b.val.getD 0 0#u32).val := (UScalar.lt_equiv _ _).mp hc2
+        have hkm : k < lo.val + (len.val - lo.val) / 2 := by
+          by_contra hge
+          rcases Nat.lt_or_eq_of_le (Nat.le_of_not_lt hge) with hlt2 | heq
+          · have := hsorted _ _ _ _ hlt2 hb hk; omega
+          · rw [← heq] at hk; rw [hk] at hb; cases hb; omega
+        exact ih _ _ (by rw [hmid]; omega) hlo (by rw [hmid]; exact hkm) (by rw [hmid]; omega)
+      · rw [if_neg hc2]
+        have h1 : ¬ (b.val.getD 0 0#u32).val < e.val := fun h => hc ((UScalar.lt_equiv _ _).mpr h)
+        have h2 : ¬ e.val < (b.val.getD 0 0#u32).val := fun h => hc2 ((UScalar.lt_equiv _ _).mpr h)
+        have hkeq : k = lo.val + (len.val - lo.val) / 2 := by
+          rcases Nat.lt_trichotomy k (lo.val + (len.val - lo.val) / 2) with hlt2 | heq | hgt
+          · have := hsorted _ _ _ _ hlt2 hk hb; omega
+          · exact heq
+          · have := hsorted _ _ _ _ hgt hb hk; omega
+        subst hkeq
+        rw [hk] at hb
+        cases hb
+        rfl
+
+theorem lookup_base_found {s : scope_backend.Storage} {e f : U32}
+    (h : scope_backend.Storage.free_bound_lookup_base s e = ok (some f)) :
+    ∃ i a, arenaCell s.free_bounds i = some a ∧ boundId a = e.val := by
+  unfold scope_backend.Storage.free_bound_lookup_base at h
+  obtain ⟨len, -, h⟩ := bind_eq_ok h
+  split at h
+  · cases Result.ok_injective h
+  · obtain ⟨r, hr, h⟩ := bind_eq_ok h
+    cases r with
+    | inl b => exact lookup_loop_found e _ _ _ hr b rfl
+    | inr _ => cases Result.ok_injective h
+
 /-- Writing one fresh cell for `node`, whose children precede it, keeps `TermStoreOK` once the new
 cell's fields encode exact metadata for the term the node decodes to. -/
 theorem TermStoreOK.push_cell {L : verified_arena.Arena level_ast.Univ} {s s' : scope_backend.Storage}
@@ -793,6 +1029,10 @@ theorem TermStoreOK.push_cell {L : verified_arena.Arena level_ast.Univ} {s s' : 
     (hfb : s'.free_bounds = s.free_bounds)
     (htail : ∀ e, e < termLen s → tailBound s' e = tailBound s e)
     (hbase : s'.free_tail.val ≠ [] → s'.free_tail_base.val ≤ termLen s')
+    (hshape : s'.free_tail.val ≠ [] →
+      (s.free_tail.val ≠ [] ∧ s'.free_tail_base = s.free_tail_base) ∨ s'.free_tail_base.val = termLen s)
+    (hend : s'.free_tail.val ≠ [] → s'.free_tail_base.val + s'.free_tail.val.length ≤ termLen s + 1)
+    (hbl : s'.base_len = s.base_len)
     (hnew : ∀ p raw, arenaCell s'.packed i.val = some p → RawOfNode (termCell s) node raw →
       CellMetaOK L s' i p raw) :
     TermStoreOK L s' := by
@@ -801,7 +1041,7 @@ theorem TermStoreOK.push_cell {L : verified_arena.Arena level_ast.Univ} {s s' : 
   have hdec0 := hok.decodes
   have hi_eq : ∀ e : U32, e.val = termLen s → e = i := fun e he =>
     UScalar.eq_of_val_eq (by rw [he, hi])
-  refine ⟨hok.levelsWF, hwf', fun e he => ?_, fun e p raw hc hraw => ?_, fun e n hn => ?_, hbase⟩
+  refine ⟨hok.levelsWF, hwf', fun e he => ?_, fun e p raw hc hraw => ?_, fun e n hn => ?_, hbase, ?_⟩
   · by_cases heq : e.val = termLen s
     · obtain ⟨raw, hraw⟩ := rawOfNode_exists hcb hdec0
       have := hi_eq e heq
@@ -815,7 +1055,7 @@ theorem TermStoreOK.push_cell {L : verified_arena.Arena level_ast.Univ} {s s' : 
       have hr := raw_inv hold hraw
       exact hnew p raw hc (rawOfNode_back hcx hcb hdec0 (RawOfNode.of_nodeSame hsame hr))
     · have hlt : e.val < termLen s := by
-        have := arenaCell_some_lt hwf'.packed hc
+        have := ArenaWF.some_lt hwf'.packed hc
         simp only [termLen] at hlen heq ⊢
         omega
       obtain ⟨r0, h0⟩ := hdec0 e hlt
@@ -847,13 +1087,55 @@ theorem TermStoreOK.push_cell {L : verified_arena.Arena level_ast.Univ} {s s' : 
       rw [hn] at this
       cases this
       exact hok.levelsIn e _ hx0
+  · obtain ⟨hsorted, hin, hbelow, -, hsat, hbl0, hbbt⟩ := hok.freeBounds
+    refine ⟨fun i j a b hij ha hb => hsorted i j a b hij (hfb ▸ ha) (hfb ▸ hb),
+      fun i a ha => by have := hin i a (hfb ▸ ha); omega,
+      fun hne i a ha => ?_, fun hne => by have := hend hne; omega, fun hne e p hp hns hle => ?_,
+      by rw [hbl]; omega, fun hne => ?_⟩
+    · rcases hshape hne with ⟨h1, h2⟩ | h2
+      · rw [h2]; exact hbelow h1 i a (hfb ▸ ha)
+      · rw [h2]; exact hin i a (hfb ▸ ha)
+    · by_cases heq : e.val = termLen s
+      · have hie := hi_eq e heq
+        subst hie
+        obtain ⟨raw, hraw⟩ := rawOfNode_exists hcb hdec0
+        obtain ⟨f, hf, -, -⟩ := (hnew p raw hp hraw).freeSat hns
+        rw [free_slow_eq] at hf
+        cases htb : tailBound s' e.val with
+        | some b => exact ⟨b, rfl⟩
+        | none =>
+          rw [htb] at hf
+          obtain ⟨o, ho, hf⟩ := bind_eq_ok hf
+          cases o with
+          | none => simp [core.option.Option.expect] at hf
+          | some f' =>
+            obtain ⟨i', a, ha, hid⟩ := lookup_base_found ho
+            have := hin i' a (hfb ▸ ha)
+            omega
+      · have hlt : e.val < termLen s := by
+          have := ArenaWF.some_lt hwf'.packed hp
+          simp only [termLen] at hlen heq ⊢
+          omega
+        obtain ⟨r0, h0⟩ := hdec0 e hlt
+        obtain ⟨x, hx0⟩ := rawTermDenotes_cell h0
+        obtain ⟨p0, hp0⟩ := termCell_packed hx0
+        have hpp := hx.packed _ _ hp0
+        rw [hp] at hpp
+        cases hpp
+        rw [htail e.val hlt]
+        rcases hshape hne with ⟨h1, h2⟩ | h2
+        · exact hsat h1 e _ hp0 hns (by rw [← h2]; exact hle)
+        · rw [h2] at hle; omega
+    · rcases hshape hne with ⟨h1, h2⟩ | h2
+      · rw [hbl, h2]; exact hbbt h1
+      · rw [hbl, h2]; exact hbl0
 
-/-- The term store invariant reads only the term arenas and the free-bound tail. -/
+/-- The term store invariant reads only the term arenas, the free-bound tables and the shared prefix length. -/
 theorem TermStoreOK.congr {L : verified_arena.Arena level_ast.Univ} {s s' : scope_backend.Storage}
     (hok : TermStoreOK L s) (hp : s'.packed = s.packed) (he : s'.extra = s.extra)
     (hl : s'.level_args = s.level_args) (hw : s'.wide_masks = s.wide_masks) (hn : s'.nats = s.nats)
     (hs : s'.strs = s.strs) (hfb : s'.free_bounds = s.free_bounds) (ht : s'.free_tail = s.free_tail)
-    (hb : s'.free_tail_base = s.free_tail_base) : TermStoreOK L s' := by
+    (hb : s'.free_tail_base = s.free_tail_base) (hbl : s'.base_len = s.base_len) : TermStoreOK L s' := by
   have hpt : packedTerm s' = packedTerm s := by
     funext q
     unfold packedTerm constLevels
@@ -869,7 +1151,7 @@ theorem TermStoreOK.congr {L : verified_arena.Arena level_ast.Univ} {s s' : scop
   have htail : ∀ e, tailBound s' e = tailBound s e := fun e => by
     simp only [tailBound, ht, hb]
   refine ⟨hok.levelsWF, hwf, fun e he' => ?_, fun e p raw hc hraw => ?_, fun e n hn' => ?_,
-    fun hne => ?_⟩
+    fun hne => ?_, ?_⟩
   · rw [hcell]; exact hok.decodes e (hlen ▸ he')
   · rw [hcell] at hraw
     rw [hp] at hc
@@ -877,5 +1159,12 @@ theorem TermStoreOK.congr {L : verified_arena.Arena level_ast.Univ} {s s' : scop
       (fun f hf => free_slow_mono hfb (htail _) hf)
   · rw [hcell] at hn'; exact hok.levelsIn e n hn'
   · rw [hb, hlen]; exact hok.tailBase (ht ▸ hne)
+  · obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := hok.freeBounds
+    refine ⟨fun i j a b hij ha hb' => h1 i j a b hij (hfb ▸ ha) (hfb ▸ hb'),
+      fun i a ha => hlen ▸ h2 i a (hfb ▸ ha), fun hne i a ha => hb ▸ h3 (ht ▸ hne) i a (hfb ▸ ha),
+      fun hne => ?_, fun hne e p hp' hsat hge => ?_, by rw [hbl, hlen]; exact h6,
+      fun hne => by rw [hbl, hb]; exact h7 (ht ▸ hne)⟩
+    · rw [hb, ht, hlen]; exact h4 (ht ▸ hne)
+    · rw [htail]; exact h5 (ht ▸ hne) e p (hp ▸ hp') hsat (hb ▸ hge)
 
 end Layered.Terms

@@ -16,8 +16,8 @@ private theorem physical_ruleSpinesPlaced
     {L L' : verified_arena.Arena level_ast.Univ}
     {s s' : scope_backend.Storage} (store : StoreOK L s) (targetStore : StoreOK L' s')
     {a b : Cells Nat} {ρ : Reloc} {rhs : Nat}
-    (source : ∀ i, a.node i = (arenaCell s.nodes i).map physicalNodeV)
-    (target : ∀ i, b.node i = (arenaCell s'.nodes i).map physicalNodeV)
+    (source : ∀ i, a.node i = (termCell s i).map physicalNodeV)
+    (target : ∀ i, b.node i = (termCell s' i).map physicalNodeV)
     (sourceCount : a.nodeCount = arenaLen s.nodes)
     (targetCount : b.nodeCount = arenaLen s'.nodes)
     (root : (a.node rhs).isSome) (tree : TreePlaced a b ρ rhs) :
@@ -62,7 +62,7 @@ theorem _root_.Layered.Check.PackageCapture.module_scope {entry : parse.Input}
     (route : SpellingRouteTotal entry) :
     ScopedContextAt capture.taken rows capture.ctx := by
   have scope := context_scoped table cache
-    (fun _ fixed => spelling_returns table nameMap route fixed) capture.capture
+    (fun _ fixed => spelling_returns table (NameMapTotal.of_unpacked nameMap) route fixed) capture.capture
   have envAt := capture.fields.2.1
   have viewAt := capture.module_view.2
   simpa only [ScopedContextAt, ViewSpellingAt, envAt, viewAt, show
@@ -363,7 +363,7 @@ theorem generate_inner_former_scope {input output : parse.Input}
 /-- At each row, the rule checker takes its own package before reading the
 recursor. Its result supplies the next row's input. -/
 inductive ComputationRuleCalls : List env.Decl → parse.Input → parse.Input → Prop
-  | nil (input : parse.Input) : ComputationRuleCalls [] input input
+  | nil (input : parse.Input) : ComputationRuleCalls ([] : List _) input input
   | cons {row : env.Decl} {rows : List env.Decl} {input next output : parse.Input}
       (call : inductive.check_recursor_rules input row = Result.ok (.Ok (), next))
       (rest : ComputationRuleCalls rows next output) :
@@ -623,10 +623,10 @@ theorem artifact_ruleSpinesPlaced {before after : parse.Input}
     (source : StoreOK before.t.u.levels before.t.scope)
     (target : StoreOK after.t.u.levels after.t.scope)
     {ρ : Reloc} {rhs : U32} {raw : Leap.Refinement.Terms.RawTerm}
-    (read : Leap.Refinement.Terms.RawTermDenotes (arenaCell before.t.scope.nodes) rhs raw)
+    (read : Leap.Refinement.Terms.RawTermDenotes (termCell before.t.scope) rhs raw)
     (tree : TreePlaced (artifactCells before) (artifactCells after) ρ rhs.val) :
     RuleSpinesPlaced (artifactCells before) (artifactCells after) ρ
-      (ruleRank before.t.scope.nodes) (ruleRank after.t.scope.nodes) rhs.val := by
+      (ruleRank before.t.scope) (ruleRank after.t.scope) rhs.val := by
   apply physical_ruleSpinesPlaced source target (fun _ => rfl) (fun _ => rfl) rfl rfl ?_ tree
   cases read <;> simp [artifactCells, *]
 
@@ -635,7 +635,7 @@ arena. Its accepted metadata access bounds the slot in the parallel node arena. 
 theorem RuleReadAt.rhs_denotes {block : parse.artifact.decls.BlockReader} {input : parse.Input}
     {wire : ModuleWire.RuleRec} {rule : env.Rule}
     (read : RuleReadAt block input wire rule) (store : StoreOK input.t.u.levels input.t.scope) :
-    ∃ raw, Leap.Refinement.Terms.RawTermDenotes (arenaCell input.t.scope.nodes) rule.rhs raw := by
+    ∃ raw, Leap.Refinement.Terms.RawTermDenotes (termCell input.t.scope) rule.rhs raw := by
   obtain ⟨_, _, _, _, _, _, rhs⟩ := read
   obtain ⟨_, _, metadata, derefAt, indexed, _, _⟩ := block_term_fields rhs
   unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at derefAt
@@ -656,7 +656,7 @@ theorem RuleReadAt.spines_placed {block : parse.artifact.decls.BlockReader} {bef
     (target : StoreOK after.t.u.levels after.t.scope) {ρ : Reloc}
     (tree : TreePlaced (artifactCells before) (artifactCells after) ρ rule.rhs.val) :
     RuleSpinesPlaced (artifactCells before) (artifactCells after) ρ
-      (ruleRank before.t.scope.nodes) (ruleRank after.t.scope.nodes) rule.rhs.val := by
+      (ruleRank before.t.scope) (ruleRank after.t.scope) rule.rhs.val := by
   obtain ⟨_, decoded⟩ := read.rhs_denotes source
   exact artifact_ruleSpinesPlaced source target decoded tree
 

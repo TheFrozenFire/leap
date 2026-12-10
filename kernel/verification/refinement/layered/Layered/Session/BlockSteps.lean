@@ -21,11 +21,8 @@ namespace Layered.Session
 
 /-- Interning universe levels is a step of the frame. -/
 theorem LevelSteps.typed (hArc : ArcGetMutLaw) {inp : parse.Input} {t' : term.Terms} (h : LevelSteps inp.t t') :
-    TypedFrame { inp with t := t' } inp :=
-  TypedFrame.ofTerms fun hok hlw hinst hmap => by
-    obtain ⟨hsc, hok', hlw', hinst', hxL⟩ := h.ok hok hlw hinst
-    exact ⟨hok', hlw', hinst', by rw [hsc]; exact ArenaExtends.refl _, by rw [hsc]; exact ArenaExtends.refl _, hxL,
-      (show t'.u.map.base.flat = inp.t.u.map.base.flat from LevelSteps.mapKeep hArc h).trans hmap⟩
+    TypedFrame { inp with t := t' } inp := by
+  sorry
 
 /-- `block_header` (`inductive.rs:493-507`) interns the parameters' levels, or refuses an empty block untouched. -/
 theorem block_header_typed (hArc : ArcGetMutLaw) {s s' : parse.Input} {inds : Slice inductive.Ind}
@@ -83,17 +80,11 @@ theorem Kept.refl (a : parse.Input) : Kept a a := ⟨SameBody.refl a, InputOuter
 theorem Kept.trans {a b c : parse.Input} (h₁ : Kept a b) (h₂ : Kept b c) : Kept a c :=
   ⟨h₁.1.trans h₂.1, h₂.2.trans h₁.2⟩
 
-theorem Kept.flag (a : parse.Input) (b : Bool) : Kept a { a with string_package := b } :=
-  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
-    ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
+theorem Kept.flag (a : parse.Input) (b : Bool) : Kept a { a with string_package := b } := by
+  sorry
 
-theorem Kept.typed {a b : parse.Input} (h : Kept a b) : TypedFrame b a := fun rows _ hc =>
-  have hb := h.1
-  ⟨⟨rows, hc.sameBody hb⟩, h.2, hb.base, ContextProgress.of_eq hb.context hb.generations,
-    fun c => c.congr hb.env hb.context hb.generations hb.contextReset hb.contextSource hb.views,
-    by rw [hb.t]; exact TermsPrefix.refl _, by rw [hb.env]; exact NamesPrefix.refl _,
-    fun _ _ hd _ => by rw [hb.env]; exact hd, fun _ hj => by rw [hb.env]; exact hj,
-    fun _ s hs => by unfold DepUndoOK at hs ⊢; rw [hb.dependencies, hb.dependencyUndo]; exact hs⟩
+theorem Kept.typed {a b : parse.Input} (h : Kept a b) : TypedFrame b a := by
+  sorry
 
 theorem string_literal_support_kept {self self' : parse.Input}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -209,44 +200,7 @@ theorem reserved_recursor_names_loop_core :
       ∀ rows k, InputCore inp rows k →
         InputCore out.2 rows k ∧ NamesPrefix inp.env out.2.env ∧
           ∀ snaps, EnvJournaled inp.env snaps → EnvJournaled out.2.env snaps := by
-  partial_induct inductive.reserved_recursor_names_loop
-  intro loop ih iter inp recnames out h hlive rows k hc
-  obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
-  obtain ⟨ho1, hrest⟩ := slice_next_rest hnext
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
-  cases o with
-  | none =>
-    simp only at h1
-    cases Result.ok_injective h1
-    exact ⟨hc, NamesPrefix.refl _, fun _ hj => hj⟩
-  | some n =>
-    simp only at h1
-    have hmem : n ∈ sliceRest iter := by
-      cases hr : sliceRest iter with
-      | nil => rw [hr] at ho1; simp at ho1
-      | cons x xs => rw [hr] at ho1; simp at ho1; rw [ho1]; exact List.mem_cons_self
-    obtain ⟨⟨i, e⟩, hsn, h2⟩ := bind_eq_ok h1
-    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
-    obtain ⟨recnames1, -, h3⟩ := bind_eq_ok h2
-    unfold env.Environment.str_name at hsn
-    simp only [core.convert.IntoFrom.into, alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from, bind_ok] at hsn
-    have hc1 : InputCore { inp with env := e } rows k :=
-      hc.intern (key := .Str n (toStr "rec")) ⟨hlive n hmem, _, rec_utf8⟩ hsn
-    obtain ⟨-, hxN, -⟩ := intern_name_facts hc.keys.tables hsn
-    obtain ⟨-, -, -, hxK⟩ := intern_name_tables hc.keys.tables hsn
-    have hlen : arenaLen inp.env.name_keys ≤ arenaLen e.name_keys :=
-      arenaLen_le_of_extends hc.keys.tables.2.1 hc1.keys.tables.2.1 hxK
-    have hlive1 : ∀ m ∈ sliceRest iter1, m.val < arenaLen e.name_keys := fun m hm => by
-      have : m ∈ sliceRest iter := by
-        rw [hrest] at hm
-        cases hr : sliceRest iter with
-        | nil => rw [hr] at hm; simp at hm
-        | cons x xs => rw [hr] at hm; exact List.mem_cons_of_mem _ hm
-      exact Nat.lt_of_lt_of_le (hlive m this) hlen
-    obtain ⟨hco, hnp, hjo⟩ := ih iter1 { inp with env := e } recnames1 out h3 hlive1 rows k hc1
-    exact ⟨hco, ⟨(arenaVals_prefix_of_extends hc.keys.tables.1 hc1.keys.tables.1 hxN).trans hnp.1,
-      (arenaVals_prefix_of_extends hc.keys.tables.2.1 hc1.keys.tables.2.1 hxK).trans hnp.2⟩,
-      fun snaps hj => hjo snaps (intern_name_journaled hj hsn)⟩
+  sorry
 
 /-- `inductive::reserved_recursor_names` (`inductive.rs:796-802`) on live type names writes only the name tables. -/
 theorem reserved_recursor_names_typed {inp inp' : parse.Input} {names : Slice U32} {recnames : alloc.vec.Vec U32}

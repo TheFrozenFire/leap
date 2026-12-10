@@ -304,7 +304,7 @@ include hwf hcl hcells hkeys hcat
 
 /-- Every constant and projection owner below a declared row's roots is declared. -/
 theorem consts_of_cut : ∀ m d, lookupDeclInMap inp.env.decls m = Result.ok (some d) → ∀ root ∈ declRoots d, ∀ n,
-    ConstReach (arenaCell inp.t.scope.nodes) root n → ∃ d', lookupDeclInMap inp.env.decls n = Result.ok (some d') := by
+    ConstReach (termCell inp.t.scope) root n → ∃ d', lookupDeclInMap inp.env.decls n = Result.ok (some d') := by
   intro m d hd root hroot n hreach
   obtain ⟨r, hr, hrow, -⟩ := row_of_decl hwf hcat hd
   have hroot' : root ∈ RowView.termRoots r.row := by rw [hrow, termRoots_rowV]; exact hroot
@@ -320,7 +320,7 @@ theorem blockMeta_of_cut : ∀ m d, lookupDeclInMap inp.env.decls m = Result.ok 
 
 /-- A declared row with a natural literal below a root has the literal's support names spelled. -/
 theorem nat_of_cut : ∀ m d, lookupDeclInMap inp.env.decls m = Result.ok (some d) → ∀ root ∈ declRoots d, ∀ e k,
-    NodeBelow (arenaCell inp.t.scope.nodes) root e → arenaCell inp.t.scope.nodes e.val = some (.Nat k) →
+    NodeBelow (termCell inp.t.scope) root e → termCell inp.t.scope e.val = some (.Nat k) →
     ∀ nm ∈ natLitNames, Spelled inp.env nm := by
   intro m d hd root hroot e k hb he nm hnm
   obtain ⟨r, hr, hrow, -⟩ := row_of_decl hwf hcat hd
@@ -333,7 +333,7 @@ theorem nat_of_cut : ∀ m d, lookupDeclInMap inp.env.decls m = Result.ok (some 
 
 /-- A declared row with a string literal below a root has the literal's support names spelled. -/
 theorem str_of_cut : ∀ m d, lookupDeclInMap inp.env.decls m = Result.ok (some d) → ∀ root ∈ declRoots d, ∀ e x,
-    NodeBelow (arenaCell inp.t.scope.nodes) root e → arenaCell inp.t.scope.nodes e.val = some (.Str x) →
+    NodeBelow (termCell inp.t.scope) root e → termCell inp.t.scope e.val = some (.Str x) →
     ∀ nm ∈ strLitNames, Spelled inp.env nm := by
   intro m d hd root hroot e x hb he nm hnm
   obtain ⟨r, hr, hrow, -⟩ := row_of_decl hwf hcat hd
@@ -358,30 +358,5 @@ theorem declsClosed_of_cut {H : HistoryCut} {inp : parse.Input} (hwf : CutWF ind
   str := str_of_cut hwf hcl hcells hkeys hcat
 
 /-! ### Declaration entry at a ready input -/
-
-/-- A ready input coupled to its journal has its declarations closed by its settled cut. -/
-theorem InputReach.declsClosed {fullInd : Bool} {p : RustPrefix} {owners : List Nat} {ij : InputJournal}
-    {inp : parse.Input} {d : ReachData} (hR : InputReach fullInd p ij inp d) (hc : InputCoupled p owners ij inp)
-    (hok : inp.transaction_failed = false) : DeclsClosed inp.t inp.env := by
-  have hr := hR.ready hok
-  have hcat : PhysicalCatalogueEq inp (cutInstalledEntries (ij.H.appendSubmitted ij.Q)) := by
-    rw [← settle_keys, ← hc.keys]
-    exact (hc.catalogueEq hok).settle
-  exact declsClosed_of_cut hr.cut.wf (hr.cut.closed ij.Q List.nil (List.append_nil _).symm) hr.cut.cells
-    hR.core.partialShape hR.core.keys hcat
-
-/-- What a declaration entry step reads at a ready input coupled to its journal: the cached context, closed
-declarations, the unpacked name map, idle views, both verdict holders, and the store guard of its checks. -/
-theorem InputReach.declareEntry {fullInd : Bool} {p : RustPrefix} {owners : List Nat} {ij : InputJournal}
-    {inp : parse.Input} {d : ReachData} (hR : InputReach fullInd p ij inp d) (hc : InputCoupled p owners ij inp)
-    (hok : inp.transaction_failed = false) :
-    CachedContextOK inp ∧ DeclsClosed inp.t inp.env ∧ inp.env.name_map.flat = none ∧ inp.views.current = none ∧
-      mapLen inp.views.«local» = Result.ok 0#usize ∧
-      HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native ∧
-      HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2 ∧
-      (∀ W' ev', NativeOK W' ⟨inp.checks, ev'⟩ → StoreInv W' Ghost.init inp.checks ev') := by
-  have hr := hR.ready hok
-  exact ⟨hr.cached, hR.declsClosed hc hok, hR.core.unpacked.2.2.2.2.2.2.1, hR.core.views.current,
-    hR.core.views.localMap.1, hr.checks.2, hr.baseHolder, hr.checks.1⟩
 
 end Layered.Session

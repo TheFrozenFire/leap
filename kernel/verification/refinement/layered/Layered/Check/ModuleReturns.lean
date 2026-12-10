@@ -74,7 +74,7 @@ theorem WriterBinds.decoderInputs_of_registry {H : Type} {inst : parse.artifact.
     {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
     {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
     (names : Layered.Session.NameKeysOK call.closed.env) (registry : RegistryNamesDecode before)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (quotients : CanonicalQuotPayloads call.closed)
     (directory : ∀ members ∈ call.blocks.val, ∀ digest e e' d p d' p',
@@ -88,7 +88,7 @@ theorem WriterBinds.decoderInputs_of_registry {H : Type} {inst : parse.artifact.
 
 private theorem finish_success_frame {before after : parse.Input}
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (store : StoreOK before.t.u.levels before.t.scope) (levels : LevelArenaWF before.t.u.levels)
     (inst : InstOK before.t) (names : FlushNameTablesOK before.env)
@@ -116,7 +116,7 @@ private theorem finish_success_frame {before after : parse.Input}
 
 theorem flush_success_frame {before after : parse.Input}
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (store : StoreOK before.t.u.levels before.t.scope) (levels : LevelArenaWF before.t.u.levels)
     (inst : InstOK before.t) (names : FlushNameTablesOK before.env)
@@ -140,13 +140,13 @@ inactive module. Freezing preserves the cells used by earlier registry entries. 
 theorem checkpoint_physical {before after : parse.Input} {cp : parse.transaction.Checkpoint}
     (call : parse.transaction.Input.checkpoint before = Result.ok (.Ok cp, after))
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (store : StoreOK before.t.u.levels before.t.scope) (levels : LevelArenaWF before.t.u.levels)
     (memo : InstOK before.t) (names : Layered.Session.NameKeysOK before.env) :
     StoreOK after.t.u.levels after.t.scope ∧ LevelArenaWF after.t.u.levels ∧ InstOK after.t ∧
       NameKeysOK after.env ∧ ArenaExtends before.t.u.levels after.t.u.levels ∧
-      ArenaExtends before.t.scope.nodes after.t.scope.nodes := by
+      TermArenasExtend before.t.scope after.t.scope := by
   obtain ⟨_, flush, freeze, began, _⟩ := Layered.Check.input_checkpoint_frame call
   have frame := flush_success_frame arc mapErr mapErrOk store levels memo names.tables.flush flush
   obtain ⟨storeAt, wf, instAt, nodeCells, _, levelCells, _⟩ :=
@@ -166,7 +166,7 @@ theorem WriterBinds.decoderInputs_of_ready {H : Type} {inst : parse.artifact.Sec
     {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
     {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {rows : U32 → Option env.Decl} (table : EnvRows before.env rows)
     (names : NameKeysOK before.env) (ready : ArtifactsReady before)
@@ -240,7 +240,7 @@ theorem WriterBinds.closed_universes {H : Type} {inst : parse.artifact.SectionHa
     {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
     {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (store : StoreOK before.t.u.levels before.t.scope) (levels : LevelArenaWF before.t.u.levels)
     (memo : InstOK before.t) (names : Layered.Session.NameKeysOK before.env) (inputs : call.DecoderInputs) :
@@ -518,7 +518,7 @@ belongs to the product's module and uses its recorded block order. -/
 theorem writer_tables_at_return {LaterOp : Type → Type} {b : BuildIdentity}
     {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} (run : ModuleExec I p) (w : Product p)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ()) :
     ∃ before after pair module sec,
       w.before = some before ∧ w.after = some after ∧
@@ -568,7 +568,7 @@ registry witnesses at the same returned call. -/
 theorem writer_fields_at_return {LaterOp : Type → Type} {b : BuildIdentity}
     {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} (run : ModuleExec I p) (w : Product p)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (inputs : ∀ {before after pair module sec},
       w.before = some before → w.after = some after →
@@ -638,7 +638,7 @@ checkpoint retain the same name-map backing. -/
 theorem checkpoint_name_backing {before after : parse.Input} {cp : parse.transaction.Checkpoint}
     (call : parse.transaction.Input.checkpoint before = Result.ok (.Ok cp, after))
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (ready : WriterEntryReady before) :
     after.env.name_map.flat = before.env.name_map.flat := by
@@ -658,15 +658,14 @@ theorem restored_checkpoint_physical {joined saved after : parse.Input}
     (journal : EnvJournaled joined.env (snapshots ++ [snapshot]))
     (mark : term.Terms.checkpoint saved.t = Result.ok cp.terms)
     (nameExtent : cp.names.val = arenaLen saved.env.names)
-    (nodes : arenaVals saved.t.scope.nodes <+: arenaVals joined.t.scope.nodes)
-    (metas : arenaVals saved.t.scope.meta <+: arenaVals joined.t.scope.meta)
+    (nodes : arenaVals saved.t.scope <+: arenaVals joined.t.scope)
     (levels : arenaVals saved.t.u.levels <+: arenaVals joined.t.u.levels)
     (freeze : term.Terms.freeze joined.t = Result.ok frozen)
     (rewind : term.Terms.rewind frozen cp.terms = Result.ok after.t)
     (undo : env.Environment.rollback_transaction joined.env cp.names = Result.ok after.env) :
     EnvRows after.env rows ∧ NameKeysOK after.env ∧ EnvJournaled after.env snapshots ∧
       StoreOK after.t.u.levels after.t.scope ∧ LevelArenaWF after.t.u.levels ∧ InstOK after.t ∧
-      arenaCell after.t.scope.nodes = arenaCell saved.t.scope.nodes ∧
+      termCell after.t.scope = termCell saved.t.scope ∧
       arenaCell after.t.u.levels = arenaCell saved.t.u.levels := by
   obtain ⟨store, univs, _, nodesAt, metasAt, levelsAt, _⟩ :=
     terms_freeze_ok current.store current.levels current.inst (fun _ _ _ h => arc _ _ _ h) freeze
@@ -730,7 +729,7 @@ theorem WriterEntryReady.level {before after : parse.Input} {level : level_ast.U
 
 theorem WriterEntryReady.node {before after : parse.Input} {node : expr_ast.Node} {key : U32}
     (ready : WriterEntryReady before) (live : NodeHandlesLive (arenaLen before.env.name_keys)
-      (arenaLen before.t.u.levels) (arenaLen before.t.scope.nodes) node)
+      (arenaLen before.t.u.levels) (termLen before.t.scope) node)
     (call : parse.Input.node before node = Result.ok (key, after)) :
     WriterEntryReady after ∧ after.views = before.views := by
   obtain ⟨step, returned⟩ := input_node_call call
@@ -755,23 +754,23 @@ theorem WriterEntryReady.finish {before after : parse.Input}
     {verdict : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (ready : WriterEntryReady before) (arc : ArcGetMutLaw) (okFrame : MapErrOkLaw)
     (errFrame : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (T0 := Unit) (.Err e) t = (do
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 (T0 := Unit) (.Err e) t = (do
         let (e', t') ← error.ErrorDiagnostic.import e t
         Result.ok (.Err e', t')))
     (call : parse.Input.finish before = Result.ok (verdict, after)) :
     WriterEntryReady after ∧ after.views = before.views ∧
       (∀ key row, env.Environment.get after.env key = Result.ok (.Ok row) ↔
         env.Environment.get before.env key = Result.ok (.Ok row)) ∧
-      ArenaExtends before.t.scope.nodes after.t.scope.nodes ∧
-      ArenaExtends before.t.u.levels after.t.u.levels ∧ ArenaExtends before.t.scope.meta after.t.scope.meta := by
+      TermArenasExtend before.t.scope after.t.scope ∧
+      ArenaExtends before.t.u.levels after.t.u.levels := by
   obtain ⟨mid, pending, frame, _, mapped, envAt, viewAt, _, _⟩ :=
     finish_pre arc ready.store ready.levels ready.inst ready.names.tables.flush call
   have middle := ready.settle frame
   obtain ⟨rows, entryRows⟩ := ready.rows
   have table := entryRows.agree frame.env (.inr frame.cache)
   have afterRows : EnvRows after.env rows := by rw [envAt]; exact table
-  have step : ImportTermsOK after.t ∧ ArenaExtends mid.t.scope.nodes after.t.scope.nodes ∧
-      ArenaExtends mid.t.u.levels after.t.u.levels ∧ ArenaExtends mid.t.scope.meta after.t.scope.meta := by
+  have step : ImportTermsOK after.t ∧ TermArenasExtend mid.t.scope after.t.scope ∧
+      ArenaExtends mid.t.u.levels after.t.u.levels := by
     cases pending with
     | Ok value =>
       cases value
@@ -786,7 +785,7 @@ theorem WriterEntryReady.finish {before after : parse.Input}
       rw [← (Prod.mk.inj (Result.ok_injective mapped)).2]
       exact ⟨importedTerms, nodes, levels, metas⟩
   obtain ⟨terms, nodes, levels, metas⟩ := step
-  have keepsNodes : ArenaExtends before.t.scope.nodes mid.t.scope.nodes := fun k _ read => (frame.nodes k).trans read
+  have keepsNodes : TermArenasExtend before.t.scope mid.t.scope := fun k _ read => (frame.nodes k).trans read
   have keepsLevels : ArenaExtends before.t.u.levels mid.t.u.levels := fun k _ read => (frame.levelCells k).trans read
   exact ⟨⟨⟨rows, afterRows⟩, envAt.symm ▸ middle.names, middle.artifacts.rows_frame table afterRows (congrArg moduleViewFields viewAt),
     terms.store, terms.levels, terms.inst⟩, viewAt.trans frame.views,
@@ -796,11 +795,11 @@ theorem WriterEntryReady.finish {before after : parse.Input}
 private abbrev WriterBatchFrame (before input : parse.Input) : Prop := WriterEntryReady input ∧ input.views = before.views ∧
     (∀ key row, env.Environment.get input.env key = Result.ok (.Ok row) ↔
       env.Environment.get before.env key = Result.ok (.Ok row)) ∧
-    ArenaExtends before.t.scope.nodes input.t.scope.nodes ∧ ArenaExtends before.t.u.levels input.t.u.levels
+    TermArenasExtend before.t.scope input.t.scope ∧ ArenaExtends before.t.u.levels input.t.u.levels
 private theorem writer_batch_methods {before : parse.Input}
     (arc : ArcGetMutLaw) (okFrame : MapErrOkLaw)
     (errFrame : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (T0 := Unit) (.Err e) t = (do
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 (T0 := Unit) (.Err e) t = (do
         let (e', t') ← error.ErrorDiagnostic.import e t
         Result.ok (.Err e', t'))) :
     let P := WriterBatchFrame before
@@ -838,14 +837,14 @@ theorem WriterEntryReady.submit {before after : parse.Input} {budget : Usize}
     {verdict : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (ready : WriterEntryReady before) (arc : ArcGetMutLaw) (okFrame : MapErrOkLaw)
     (errFrame : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (T0 := Unit) (.Err e) t = (do
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 (T0 := Unit) (.Err e) t = (do
         let (e', t') ← error.ErrorDiagnostic.import e t
         Result.ok (.Err e', t')))
     (call : parse.Input.submit before budget = Result.ok (verdict, after)) :
     WriterEntryReady after ∧ after.views = before.views ∧
       (∀ key row, env.Environment.get after.env key = Result.ok (.Ok row) ↔
         env.Environment.get before.env key = Result.ok (.Ok row)) ∧
-      ArenaExtends before.t.scope.nodes after.t.scope.nodes ∧
+      TermArenasExtend before.t.scope after.t.scope ∧
       ArenaExtends before.t.u.levels after.t.u.levels := by
   obtain ⟨_, submit, _⟩ := writer_batch_methods (before := before) arc okFrame errFrame
   exact submit ⟨ready, rfl, fun _ _ => Iff.rfl, .refl _, .refl _⟩ call
@@ -856,14 +855,14 @@ theorem WriterEntryReady.flush {before after : parse.Input}
     {verdict : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (ready : WriterEntryReady before) (arc : ArcGetMutLaw) (okFrame : MapErrOkLaw)
     (errFrame : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure (T0 := Unit) (.Err e) t = (do
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 (T0 := Unit) (.Err e) t = (do
         let (e', t') ← error.ErrorDiagnostic.import e t
         Result.ok (.Err e', t')))
     (call : parse.Input.flush before = Result.ok (verdict, after)) :
     WriterEntryReady after ∧ after.views = before.views ∧
       (∀ key row, env.Environment.get after.env key = Result.ok (.Ok row) ↔
         env.Environment.get before.env key = Result.ok (.Ok row)) ∧
-      ArenaExtends before.t.scope.nodes after.t.scope.nodes ∧
+      TermArenasExtend before.t.scope after.t.scope ∧
       ArenaExtends before.t.u.levels after.t.u.levels := by
   obtain ⟨finish, submit, poison⟩ := writer_batch_methods (before := before) arc okFrame errFrame
   exact input_flush_preserves (WriterBatchFrame before) finish submit poison
@@ -872,7 +871,7 @@ theorem WriterEntryReady.flush {before after : parse.Input}
 theorem writer_at_return_of_ready {LaterOp : Type → Type} {b : BuildIdentity}
     {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} (run : ModuleExec I p) (w : Product p)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (reachable : ∀ before, w.before = some before → WriterEntryReady before) : Nonempty (WriterAt I w) := by
   apply writer_fields_at_return run w arc mapErr mapErrOk
@@ -885,7 +884,7 @@ and the registry tables at its returned receiver. -/
 theorem receiver_rows_at_return {LaterOp : Type → Type} {b : BuildIdentity}
     {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} (run : ModuleExec I p) (a : Acq p)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {prior : U32 → Option env.Decl} (table : ∀ before, a.before = some before → EnvRows before.env prior)
     (unmasked : ∀ before, a.before = some before → before.views.partial_definitions.val = []) :

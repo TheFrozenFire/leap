@@ -109,7 +109,7 @@ theorem base_push_extends_and_index {T : Type} {r : storage.PageRecord T} {b b' 
 
 private theorem vecGet {T : Type} (v : alloc.vec.Vec T) (i : Usize) :
     core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice T) v.deref i =
-      ok v.val[i.val]? := by
+      Result.ok v.val[i.val]? := by
   unfold core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
     alloc.vec.Vec.deref
   simp
@@ -123,8 +123,8 @@ private theorem prefix_get_some {T : Type} {xs ys : List T} {i : Nat} {x : T}
 /-- Extending an owned vector or packed tail keeps every existing successful lookup. -/
 theorem BaseExtends.get_some {T : Type} {r : storage.PageRecord T} {before after : storage.Base T}
     (growth : BaseExtends before after) {i : Usize} {x : T}
-    (found : storage.Base.get r before i = ok (some x)) :
-    storage.Base.get r after i = ok (some x) := by
+    (found : storage.Base.get r before i = Result.ok (some x)) :
+    storage.Base.get r after i = Result.ok (some x) := by
   obtain ⟨beforeWF, afterWF, _, extension⟩ := growth
   unfold storage.Base.get at found ⊢
   simp only [vecGet, bind_ok] at found ⊢
@@ -154,8 +154,8 @@ theorem BaseExtends.get_some {T : Type} {r : storage.PageRecord T} {before after
 
 theorem BaseExtends.index {T : Type} {r : storage.PageRecord T} {before after : storage.Base T}
     (growth : BaseExtends before after) {i : Usize} {x : T}
-    (found : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index r before i = ok x) :
-    storage.Base.Insts.CoreOpsIndexIndexUsizeT.index r after i = ok x := by
+    (found : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index r before i = Result.ok x) :
+    storage.Base.Insts.CoreOpsIndexIndexUsizeT.index r after i = Result.ok x := by
   unfold storage.Base.Insts.CoreOpsIndexIndexUsizeT.index at found ⊢
   obtain ⟨entry, get, found⟩ := bind_eq_ok found
   cases entry with
@@ -163,7 +163,7 @@ theorem BaseExtends.index {T : Type} {r : storage.PageRecord T} {before after : 
   | some entry => rw [growth.get_some get, bind_ok, found]
 
 theorem base_push_len_succ {T : Type} {before after : storage.Base T} {x : T}
-    (pushed : storage.Base.push before x = ok after) :
+    (pushed : storage.Base.push before x = Result.ok after) :
     after.len.val = before.len.val + 1 := by
   unfold storage.Base.push at pushed
   simp only [lift, bind_ok] at pushed
@@ -174,7 +174,7 @@ theorem base_push_len_succ {T : Type} {before after : storage.Base T} {x : T}
     exact uscalar_checked_add_expect_val added
 
 theorem base_index_lt {T : Type} {r : storage.PageRecord T} {b : storage.Base T} {i : Usize} {x : T}
-    (wf : BaseLenWF b) (found : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index r b i = ok x) :
+    (wf : BaseLenWF b) (found : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index r b i = Result.ok x) :
     i.val < b.len.val := by
   unfold storage.Base.Insts.CoreOpsIndexIndexUsizeT.index at found
   obtain ⟨entry, get, found⟩ := bind_eq_ok found

@@ -14,13 +14,13 @@ def NameRecordAt (rows : parse.artifact.arena.Rows) (imported : Slice parse.arti
     (input output : parse.Input) (id : U32) : NameRec → Prop
   | .root => id = 0#u32 ∧ output = input
   | .str parent text => ∃ ref key part environment,
-      wireRow ref = parent ∧ parse.artifact.arena.resolve ref rows imported .Names = ok (.Ok key) ∧
-      Leap.EndStatement.strToUTF8? part = some text ∧ input.env.str_name key part = ok (id, environment) ∧
+      wireRow ref = parent ∧ parse.artifact.arena.resolve ref rows imported .Names = Result.ok (.Ok key) ∧
+      Leap.EndStatement.strToUTF8? part = some text ∧ input.env.str_name key part = Result.ok (id, environment) ∧
       output = { input with env := environment }
   | .num parent words => ∃ ref key limbs part environment,
-      wireRow ref = parent ∧ parse.artifact.arena.resolve ref rows imported .Names = ok (.Ok key) ∧
-      words = limbs.val.map UScalar.val ∧ num_bigint.biguint.BigUint.new limbs = ok part ∧
-      input.env.num_name key part = ok (id, environment) ∧ output = { input with env := environment }
+      wireRow ref = parent ∧ parse.artifact.arena.resolve ref rows imported .Names = Result.ok (.Ok key) ∧
+      words = limbs.val.map UScalar.val ∧ num_bigint.biguint.BigUint.new limbs = Result.ok part ∧
+      input.env.num_name key part = Result.ok (id, environment) ∧ output = { input with env := environment }
 
 /-- The resolved operands of a universe record include the parameter bit
 read together with each child. -/
@@ -28,7 +28,7 @@ def LevelRecordAt (rows : parse.artifact.arena.Rows) (imported : Slice parse.art
     (flag : Bool) : LevelRec → level_ast.Univ → Prop
   | .zero, .Zero => flag = false
   | .param parent, .Param p => flag = true ∧ ∃ ref,
-      wireRow ref = parent ∧ parse.artifact.arena.resolve ref rows imported .Names = ok (.Ok p)
+      wireRow ref = parent ∧ parse.artifact.arena.resolve ref rows imported .Names = Result.ok (.Ok p)
   | .succ child, .Succ u => ∃ ref, wireRow ref = child ∧ LevelRowAt rows imported ref u flag
   | .max left right, .Max u v | .imax left right, .IMax u v =>
     ∃ l r a b, wireRow l = left ∧ wireRow r = right ∧ flag = (a || b) ∧
@@ -37,7 +37,7 @@ def LevelRecordAt (rows : parse.artifact.arena.Rows) (imported : Slice parse.art
 
 private theorem ReadNameFields.decoded {rows imported input tag start appended id tail}
     {reader : parse.artifact.wire.Reader}
-    (tagRead : reader.byte = ok (.Ok tag, start))
+    (tagRead : reader.byte = Result.ok (.Ok tag, start))
     (fields : ReadNameFields rows imported input tag start appended id tail) :
     ∃ record, NameRecordAt rows imported input appended id record ∧
       reads readName (remainingBytes reader) record (remainingBytes tail) := by
@@ -60,7 +60,7 @@ private theorem ReadNameFields.decoded {rows imported input tag start appended i
 
 theorem ReadLevelFields.decoded {rows imported tag start node flag tail}
     {reader : parse.artifact.wire.Reader}
-    (tagRead : reader.byte = ok (.Ok tag, start))
+    (tagRead : reader.byte = Result.ok (.Ok tag, start))
     (fields : ReadLevelFields rows imported tag start node flag tail) :
     ∃ record, LevelRecordAt rows imported flag record node ∧
       reads readLevel (remainingBytes reader) record (remainingBytes tail) := by
@@ -133,7 +133,7 @@ def LevelOperandsAt (rows : parse.artifact.arena.Rows) (imported : Slice parse.a
       atRows.levels.val = rows.levels.val ++ (entries.take i).map Prod.fst ∧
       atRows.level_parameters.val = rows.level_parameters.val ++ (entries.take i).map Prod.snd ∧
       LevelRecordAt atRows imported param record node ∧
-      verified_level_store.intern before.t.u.levels before.t.u.map node = ok (some key, out.levels, out.map)
+      verified_level_store.intern before.t.u.levels before.t.u.map node = Result.ok (some key, out.levels, out.map)
 
 theorem LevelRowReads.decoded {imported input reader rows entries final tail result}
     (trace : LevelRowReads imported input reader rows entries final tail result) :
@@ -195,7 +195,7 @@ theorem read_tables_decoded {input final : parse.Input}
     {reader tail : parse.artifact.wire.Reader} {rows result : parse.artifact.arena.Rows}
     {imported : Slice parse.artifact.InstalledRows}
     (call : parse.artifact.arena.read_tables input reader imported rows =
-      ok (.Ok (), final, tail, result)) :
+      Result.ok (.Ok (), final, tail, result)) :
     ∃ names levels middle,
       reads (readVec 1 readName) (remainingBytes reader) names (remainingBytes middle) ∧
       reads (readVec 1 readLevel) (remainingBytes middle) levels (remainingBytes tail) ∧

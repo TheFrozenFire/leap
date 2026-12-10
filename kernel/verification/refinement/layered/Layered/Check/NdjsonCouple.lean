@@ -17,7 +17,7 @@ open CategoryTheory
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Refinement.Terms Leap.Refinement.Levels Leap.Refinement.Models
 open Leap.EndStatement (Occurrence RoleCoord IndBlockDecor BindingTable arenaCell arenaLen
-  fixedSpellings litC litN denoteCoord ExprDenotes)
+  fixedSpellings litC litN denoteCoord ExprDenotes termCell)
 open Metalean Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 open Layered.Check Layered.Builtins
 
@@ -27,7 +27,7 @@ namespace Layered.Check
 def CoupleFrame (inp inp' : parse.Input) : Prop :=
   inp'.context = inp.context ∧ inp'.generations = inp.generations ∧ inp'.views.current = inp.views.current ∧
     inp'.views.«local» = inp.views.«local» ∧ inp'.transaction_failed = inp.transaction_failed ∧
-    inp'.pending_batch = inp.pending_batch ∧ inp'.stores = inp.stores ∧ inp'.checks = inp.checks ∧
+    inp'.pending_batch = inp.pending_batch ∧ inp'.stores = inp.stores ∧ inp'.package_verdicts = inp.package_verdicts ∧
     inp'.jobs = inp.jobs
 
 /-- A builder step keeps the M1 coupling: the terms grow, the environment keeps its rows and grows its names,
@@ -41,7 +41,7 @@ theorem coupled_builder {inp inp' : parse.Input} {T : M1Target} {hE₀ : EnvWF T
     (hok' : StoreOK inp'.t.u.levels inp'.t.scope) (hlw' : LevelArenaWF inp'.t.u.levels) (hinst' : InstOK inp'.t)
     (hnt' : NameTablesOK inp'.env)
     (hE' : ∀ rows, EnvOK inp.t inp.env inp.context rows → EnvOK inp'.t inp'.env inp.context rows)
-    (hxN : ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes) (hxL : ArenaExtends inp.t.u.levels inp'.t.u.levels)
+    (hxN : TermArenasExtend inp.t.scope inp'.t.scope) (hxL : ArenaExtends inp.t.u.levels inp'.t.u.levels)
     (hxNm : ArenaExtends inp.env.names inp'.env.names)
     (hAuthEq : ∀ m, (staticWorld inp'.t inp'.env inp'.context inp'.context.known).authorized m =
       (staticWorld inp.t inp.env inp.context inp.context.known).authorized m)
@@ -199,7 +199,7 @@ theorem coupled_install_safe {inp inp' : parse.Input} {T : M1Target} {hE₀ : En
       rw [staticWorld_decl_eq_rows hE', hSubRows n dr hr]; rfl
   have hWA1 : WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known)
       g₁ T.K (M1Target.toLogicalWorld { T with g := g₁ } inp' hE₀) :=
-    worldAgreesC_retarget hWA (arenaCell inp'.t.scope.nodes) (arenaCell inp'.t.u.levels)
+    worldAgreesC_retarget hWA (termCell inp'.t.scope) (arenaCell inp'.t.u.levels)
       T.ps T.hnodup T.unsafe_ T.partial_
       (fun _ _ h => by rw [ht']; exact h) (fun _ _ h => by rw [ht']; exact h)
       hDeclOld hResolveSafe' hResolvesFoot hSpellings hKnown
@@ -212,7 +212,7 @@ theorem coupled_install_safe {inp inp' : parse.Input} {T : M1Target} {hE₀ : En
     rcases hgenStepM with ⟨hce, hge⟩ | ⟨hlt, hcg, _, _, _⟩
     · exact ⟨by rw [hge], by rw [hce, hge]; exact hgenLe, Or.inl hce⟩
     · exact ⟨Nat.le_of_lt hlt, by rw [hcg], Or.inr (by rw [hcg]; exact hlt)⟩
-  have hxN : ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes := by rw [ht']; exact ArenaExtends.refl _
+  have hxN : TermArenasExtend inp.t.scope inp'.t.scope := by rw [ht']; exact ArenaExtends.refl _
   have hxL : ArenaExtends inp.t.u.levels inp'.t.u.levels := by rw [ht']; exact ArenaExtends.refl _
   have hxNm : ArenaExtends inp.env.names inp'.env.names := by
     rw [henv', henN]; exact ArenaExtends.refl _
@@ -328,7 +328,7 @@ theorem coupled_install_unsafe (hbv : BuiltinsValidateFrame) {inp inp' : parse.I
   have hpb : inp'.pending_batch = inp.pending_batch := by rw [heq]; exact hcore.2.2.2.2.2.2.1
   have htf' : inp'.transaction_failed = inp.transaction_failed := by
     rw [heq]; exact hcore.2.2.2.2.2.2.2.2.2.2.1
-  have hchk : inp'.checks = inp.checks := by rw [heq]; exact hcore.2.2.1
+  have hchk : inp'.package_verdicts = inp.package_verdicts := by rw [heq]; exact hcore.2.2.1
   have hxNm : ArenaExtends inp.env.names inp'.env.names := by rw [hnm]; exact ArenaExtends.refl _
   have hE' : EnvOK inp'.t inp'.env inp'.context (Function.update rows d.name (some d1)) := by
     rw [hctx]; exact hE1.grow hxN hlw.mem hlw'.mem hxL
@@ -361,7 +361,7 @@ theorem coupled_install_unsafe (hbv : BuiltinsValidateFrame) {inp inp' : parse.I
       rw [staticWorld_decl_eq_rows hE', hSubRows n dr hr]; rfl
   have hWA1 : WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known)
       g₁ T.K (M1Target.toLogicalWorld { T with g := g₁ } inp' hE₀) :=
-    worldAgreesC_retarget hWA (arenaCell inp'.t.scope.nodes) (arenaCell inp'.t.u.levels)
+    worldAgreesC_retarget hWA (termCell inp'.t.scope) (arenaCell inp'.t.u.levels)
       T.ps T.hnodup T.unsafe_ T.partial_
       (fun e nd h => hxN e nd h) (fun l v h => hxL l v h)
       hDeclOld hResolveSafe' hResolvesFoot hSpellings hKnown
@@ -441,9 +441,9 @@ theorem coupled_mutual_block {inp inp' : parse.Input} {T : M1Target} {hE₀ : En
   have hst : inp'.stores = inp.stores := by rw [hfr]
   have hpb : inp'.pending_batch = inp.pending_batch := by rw [hfr]
   have htf' : inp'.transaction_failed = inp.transaction_failed := by rw [hfr]
-  have hchk : inp'.checks = inp.checks := by rw [hfr]
+  have hchk : inp'.package_verdicts = inp.package_verdicts := by rw [hfr]
   have hxNm : ArenaExtends inp.env.names inp'.env.names := by rw [hnm]; exact ArenaExtends.refl _
-  have hxN : ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes := by rw [ht]; exact ArenaExtends.refl _
+  have hxN : TermArenasExtend inp.t.scope inp'.t.scope := by rw [ht]; exact ArenaExtends.refl _
   have hxL : ArenaExtends inp.t.u.levels inp'.t.u.levels := by rw [ht]; exact ArenaExtends.refl _
   set rows' := decls.val.foldl (fun (r : U32 → Option env.Decl) q => Function.update r q.1.name (some q.1)) rows
     with hrows'
@@ -473,7 +473,7 @@ theorem coupled_mutual_block {inp inp' : parse.Input} {T : M1Target} {hE₀ : En
       rw [staticWorld_decl_eq_rows hE', hSubRows n dr hr]; rfl
   have hWA1 : WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known)
       g₁ T.K (M1Target.toLogicalWorld { T with g := g₁ } inp' hE₀) :=
-    worldAgreesC_retarget hWA (arenaCell inp'.t.scope.nodes) (arenaCell inp'.t.u.levels)
+    worldAgreesC_retarget hWA (termCell inp'.t.scope) (arenaCell inp'.t.u.levels)
       T.ps T.hnodup T.unsafe_ T.partial_
       (fun e nd h => hxN e nd h) (fun l v h => hxL l v h)
       hDeclOld hResolveSafe' hResolvesFoot hSpellings hKnown
@@ -521,10 +521,10 @@ theorem coupled_rewind {pre mid : parse.Input} {t : term.Terms} {T₀ T : M1Targ
     (hWA : WorldAgreesC (staticWorld mid.t mid.env mid.context mid.context.known) T.g T.K
       (T.toLogicalWorld mid hE₀))
     (hokT : StoreOK t.u.levels t.scope) (hinstT : InstOK t) (hu : t.u = mid.t.u)
-    (hcells : ∀ k, arenaCell t.scope.nodes k = arenaCell pre.t.scope.nodes k)
-    (hxN : ArenaExtends pre.t.scope.nodes mid.t.scope.nodes) (hxL : ArenaExtends pre.t.u.levels mid.t.u.levels)
+    (hcells : ∀ k, termCell t.scope k = termCell pre.t.scope k)
+    (hxN : TermArenasExtend pre.t.scope mid.t.scope) (hxL : ArenaExtends pre.t.u.levels mid.t.u.levels)
     (hxNm : ArenaExtends pre.env.names mid.env.names)
-    (hR : ∀ rows, EnvOK mid.t mid.env mid.context rows → RowsIn pre.t.scope.nodes rows)
+    (hR : ∀ rows, EnvOK mid.t mid.env mid.context rows → RowsIn pre.t.scope rows)
     (hSub : ∀ n d, env.Environment.get pre.env n = Result.ok (.Ok d) →
       env.Environment.get mid.env n = Result.ok (.Ok d))
     (hst : mid.stores = pre.stores) (hGenLe : pre.generations.val ≤ mid.generations.val)
@@ -539,11 +539,11 @@ theorem coupled_rewind {pre mid : parse.Input} {t : term.Terms} {T₀ T : M1Targ
   obtain ⟨rows, hok, hlw, hinst, hnt, hE, hlive, hgenLe, hknOK, hvwCur, hvwLoc,
     htf, hNoPb, hStores, hChkInv, hJobsInv, hJobsGenUniq, hCov⟩ := hCmid
   obtain ⟨rows0, -, -, -, -, hE0, -, -, -, -, -, -, -, hStores0, -⟩ := hCpre
-  have hcellsF : arenaCell t.scope.nodes = arenaCell pre.t.scope.nodes := funext hcells
-  have hxT : ArenaExtends t.scope.nodes mid.t.scope.nodes := fun i x h => hxN i x (by rw [← hcells]; exact h)
+  have hcellsF : termCell t.scope = termCell pre.t.scope := funext hcells
+  have hxT : TermArenasExtend t.scope mid.t.scope := fun i x h => hxN i x (by rw [← hcells]; exact h)
   have hlwT : LevelArenaWF t.u.levels := by rw [hu]; exact hlw
   have hxLT : ArenaExtends t.u.levels mid.t.u.levels := by rw [hu]; exact ArenaExtends.refl _
-  have hRt : RowsIn t.scope.nodes rows := (hR rows hE).congr hcellsF
+  have hRt : RowsIn t.scope rows := (hR rows hE).congr hcellsF
   have hEe : ∀ {ctx : synthetic.Context}, EnvOK mid.t mid.env ctx rows →
       EnvOK t { mid.env with written := none } ctx rows := fun h =>
     (h.env_congr (ev' := { mid.env with written := none }) rfl rfl rfl rfl).shrink hxT hu hRt
@@ -569,7 +569,7 @@ theorem coupled_rewind {pre mid : parse.Input} {t : term.Terms} {T₀ T : M1Targ
   have hdecl : (staticWorld t { mid.env with written := none } mid.context mid.context.known).decl =
       (staticWorld mid.t mid.env mid.context mid.context.known).decl := funext fun n => by
     rw [staticWorld_decl_eq_rows hE', staticWorld_decl_eq_rows hE]
-  have hWA' := worldAgreesC_rewind hWA (arenaCell t.scope.nodes) (fun _ => rfl) (fun i x h => hxT i x h)
+  have hWA' := worldAgreesC_rewind hWA (termCell t.scope) (fun _ => rfl) (fun i x h => hxT i x h)
     (fun n d hd => by
       rw [staticWorld_decl_eq_rows hE] at hd
       cases hr : rows n with

@@ -1,4 +1,5 @@
 import Layered.Check.InputShape
+import LeapRefinement.Image.Install
 import Layered.Check.EnvTransaction
 import Layered.Check.Instantiate
 
@@ -16,30 +17,27 @@ namespace Layered.Session
 
 /-- Interning never packs the interner's base map. -/
 theorem interner_insert_flat (hArc : ArcGetMutLaw) {K V : Type} {hH : core.hash.Hash K}
-    {hE : core.cmp.Eq K} {hS : storage.StableHash K} {hC : core.clone.Clone K}
+    {hE : core.cmp.Eq K} {hS : storage.StableHash K} {hC : core.clone.Clone K} {P : storage.PageRecord (K × V)}
     {m m' : verified_interner.Interner K V} {k : K} {v : V}
-    (h : verified_interner.Interner.insert hH hE hS hC m k v = Result.ok m') : m'.base.flat = m.base.flat := by
+    (h : verified_interner.Interner.insert hH hE hS hC P m k v = Result.ok m') : m'.base.flat = m.base.flat := by
   unfold verified_interner.Interner.insert at h
   split at h
-  · obtain ⟨_, _, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h
-    rfl
-  · obtain ⟨_, _, h⟩ := bind_eq_ok h
-    split at h
-    · split at h
-      · obtain ⟨_, _, h⟩ := bind_eq_ok h
-        cases Result.ok_injective h
-        rfl
-      · obtain ⟨⟨m0, back⟩, hx, h⟩ := bind_eq_ok h
-        obtain ⟨m1, hm1, h⟩ := bind_eq_ok h
-        cases Result.ok_injective h
-        obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok hArc hx
-        change (back m1).flat = _
-        rw [hback]
-        exact map_insert_flat hm1
-    · obtain ⟨_, _, h⟩ := bind_eq_ok h
+  · obtain ⟨_, -, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h; rfl
+  obtain ⟨b, -, h⟩ := bind_eq_ok h
+  split at h
+  · split at h
+    · obtain ⟨_, -, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h; rfl
+    · obtain ⟨⟨base, back⟩, hex, h⟩ := bind_eq_ok h
+      obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok (fun x o gb hg => hArc x o gb hg) hex
+      obtain ⟨m1, hm1, h⟩ := bind_eq_ok h
       cases Result.ok_injective h
-      rfl
+      show (back m1).flat = _
+      rw [hback]
+      exact Leap.Image.map_insert_flat hm1
+  · obtain ⟨_, -, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h; rfl
 
 theorem level_store_intern_flat (hArc : ArcGetMutLaw) {a a' : verified_arena.Arena level_ast.Univ}
     {m m' : verified_interner.Interner level_ast.Univ U32} {n : level_ast.Univ} {o : Option U32}
@@ -105,81 +103,30 @@ theorem terms_succ_map_flat (hArc : ArcGetMutLaw) {t t' : term.Terms} {a r : U32
   exact universes_level_flat hArc hu
 
 theorem map_remove_flat {K V : Type} {H : core.hash.Hash K} {E : core.cmp.Eq K} {S : storage.StableHash K}
-    {C : core.clone.Clone K} {m m' : storage.Map K V} {k : K} {b : Bool}
-    (h : storage.Map.remove H E S C m k = Result.ok (b, m')) : m'.flat = m.flat := by
-  unfold storage.Map.remove at h
-  obtain ⟨s, hs, h⟩ := bind_eq_ok h
-  cases s with
-  | inr p =>
-    by_cases hf : m.flat = none
-    · by_cases hu : m.undo = none
-      · simp only [core.option.Option.is_none, hf, hu, Option.isNone_none, ↓reduceIte] at hs
-        obtain ⟨⟨o, hm⟩, -, hs1⟩ := bind_eq_ok hs
-        cases Result.ok_injective hs1
-        cases Result.ok_injective h
-        exact hf.symm
-      · have hu' : m.undo.isNone = false := by
-          cases hx : m.undo with
-          | none => exact absurd hx hu
-          | some _ => rfl
-        simp only [core.option.Option.is_none, hf, hu', Option.isNone_none, Bool.false_eq_true, ↓reduceIte] at hs
-        cases Result.ok_injective hs
-    · have hf' : m.flat.isNone = false := by
-        cases hx : m.flat with
-        | none => exact absurd hx hf
-        | some _ => rfl
-      simp only [core.option.Option.is_none, hf', Bool.false_eq_true, ↓reduceIte] at hs
-      cases Result.ok_injective hs
-  | inl _ =>
-    simp only at h
-    obtain ⟨b1, -, h1⟩ := bind_eq_ok h
-    cases b1 with
-    | false =>
-      simp only [Bool.false_eq_true, ↓reduceIte] at h1
-      cases Result.ok_injective h1
-      rfl
-    | true =>
-      simp only [↓reduceIte] at h1
-      obtain ⟨_, -, h2⟩ := bind_eq_ok h1
-      obtain ⟨_, -, h3⟩ := bind_eq_ok h2
-      obtain ⟨_, -, h4⟩ := bind_eq_ok h3
-      obtain ⟨⟨_, _⟩, -, h5⟩ := bind_eq_ok h4
-      obtain ⟨_, -, h6⟩ := bind_eq_ok h5
-      cases hu : m.undo with
-      | none =>
-        rw [hu] at h6
-        cases Result.ok_injective h6
-        rfl
-      | some u =>
-        rw [hu] at h6
-        obtain ⟨_, -, h7⟩ := bind_eq_ok h6
-        obtain ⟨_, -, h8⟩ := bind_eq_ok h7
-        cases Result.ok_injective h8
-        rfl
+    {C : core.clone.Clone K} {P : storage.PageRecord (K × V)} {m m' : storage.Map K V} {k : K} {b : Bool}
+    (h : storage.Map.remove H E S C P m k = Result.ok (b, m')) : m'.flat = m.flat :=
+  Leap.Image.map_remove_flat h
 
 theorem interner_remove_flat (hArc : ArcGetMutLaw) {K V : Type} {H : core.hash.Hash K} {E : core.cmp.Eq K}
-    {S : storage.StableHash K} {C : core.clone.Clone K} {m m' : verified_interner.Interner K V} {key : K} {b : Bool}
-    (h : verified_interner.Interner.remove H E S C m key = Result.ok (b, m')) : m'.base.flat = m.base.flat := by
+    {S : storage.StableHash K} {C : core.clone.Clone K} {P : storage.PageRecord (K × V)}
+    {m m' : verified_interner.Interner K V} {key : K} {b : Bool}
+    (h : verified_interner.Interner.remove H E S C P m key = Result.ok (b, m')) : m'.base.flat = m.base.flat := by
   unfold verified_interner.Interner.remove at h
-  obtain ⟨⟨o, hm⟩, _, h⟩ := bind_eq_ok h
-  cases o with
-  | some x =>
-    simp only [Aeneas.Std.uncurry_apply_pair, core.option.Option.is_some, Option.isSome_some, ↓reduceIte] at h
-    cases (Prod.mk.inj (Result.ok_injective h)).2; rfl
-  | none =>
-    simp only [Aeneas.Std.uncurry_apply_pair, core.option.Option.is_some, Option.isSome_none, Bool.false_eq_true,
-      ↓reduceIte] at h
-    split at h
-    · cases (Prod.mk.inj (Result.ok_injective h)).2; rfl
-    · split at h
-      · cases (Prod.mk.inj (Result.ok_injective h)).2; rfl
-      · obtain ⟨⟨m0, back⟩, hx, h⟩ := bind_eq_ok h
-        obtain ⟨⟨_, m1⟩, hm1, h⟩ := bind_eq_ok h
-        cases (Prod.mk.inj (Result.ok_injective h)).2
-        obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok hArc hx
-        change (back m1).flat = _
-        rw [hback]
-        exact map_remove_flat hm1
+  obtain ⟨⟨o, hm⟩, -, h⟩ := bind_eq_ok h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  split at h
+  · cases Result.ok_injective h; rfl
+  split at h
+  · cases Result.ok_injective h; rfl
+  split at h
+  · cases Result.ok_injective h; rfl
+  obtain ⟨⟨base, back⟩, hex, h⟩ := bind_eq_ok h
+  obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok (fun x o gb hg => hArc x o gb hg) hex
+  obtain ⟨⟨_, m1⟩, hm1, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  show (back m1).flat = _
+  rw [hback]
+  exact map_remove_flat hm1
 
 theorem level_rewind_loop_flat (hArc : ArcGetMutLaw) :
     ∀ (hints : verified_interner.Interner level_ast.Univ U32) (removed : alloc.vec.Vec level_ast.Univ)
@@ -196,29 +143,27 @@ theorem level_rewind_loop_flat (hArc : ArcGetMutLaw) :
     obtain ⟨⟨_, hints1⟩, hr, h⟩ := bind_eq_ok h
     rw [ih _ _ _ h, interner_remove_flat hArc hr]
 
-theorem terms_rewind_map_flat (hArc : ArcGetMutLaw) {t t' : term.Terms} {mark : Usize × Usize}
+theorem terms_rewind_map_flat (hArc : ArcGetMutLaw) {t t' : term.Terms} {mark : term.TermsCheckpoint}
     (h : term.Terms.rewind t mark = Result.ok t') : t'.u.map.base.flat = t.u.map.base.flat := by
-  obtain ⟨n1, n2⟩ := mark
   unfold term.Terms.rewind at h
-  obtain ⟨self1, hrewN, h⟩ := bind_eq_ok h
-  obtain ⟨u', hur, h⟩ := bind_eq_ok h
+  obtain ⟨t1, ht1, h⟩ := bind_eq_ok h
+  obtain ⟨u, hu, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  have hu1 : self1.u = t.u := by
-    unfold term.Terms.rewind_nodes at hrewN
-    obtain ⟨_, _, hrewN⟩ := bind_eq_ok hrewN
-    obtain ⟨_, _, hrewN⟩ := bind_eq_ok hrewN
-    obtain ⟨_, _, hrewN⟩ := bind_eq_ok hrewN
-    obtain ⟨_, _, hrewN⟩ := bind_eq_ok hrewN
-    obtain ⟨_, _, hrewN⟩ := bind_eq_ok hrewN
-    cases Result.ok_injective hrewN
-    rfl
-  unfold term.Universes.rewind at hur
-  obtain ⟨⟨b, a, i⟩, hr, hur⟩ := bind_eq_ok hur
-  obtain ⟨_, _, hur⟩ := bind_eq_ok hur
-  cases Result.ok_injective hur
+  have hu1 : t1.u = t.u := by
+    unfold term.Terms.rewind_nodes at ht1
+    iterate 3 obtain ⟨_, -, ht1⟩ := bind_eq_ok ht1
+    obtain ⟨⟨_, _⟩, -, ht1⟩ := bind_eq_ok ht1
+    simp only [Aeneas.Std.uncurry_apply_pair] at ht1
+    obtain ⟨_, -, ht1⟩ := bind_eq_ok ht1
+    cases Result.ok_injective ht1; rfl
+  unfold term.Universes.rewind at hu
+  obtain ⟨⟨b, a, i⟩, hr, hu⟩ := bind_eq_ok hu
+  obtain ⟨_, -, hu⟩ := bind_eq_ok hu
+  cases Result.ok_injective hu
+  show i.base.flat = _
   rw [← hu1]
   unfold verified_level_store.rewind at hr
-  obtain ⟨⟨o, source1⟩, _, hr⟩ := bind_eq_ok hr
+  obtain ⟨⟨o, s1⟩, -, hr⟩ := bind_eq_ok hr
   cases o with
   | none => cases Result.ok_injective hr; rfl
   | some removed =>

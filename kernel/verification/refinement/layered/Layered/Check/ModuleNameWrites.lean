@@ -31,20 +31,20 @@ def ownRow (index : U32) : parse.artifact.wire.Row :=
 /-- The emitted structural fields of one name, with its parent selected from
 the previously written names. -/
 inductive NameFieldWrites (encoder : Encoder) : env.NameKey → Writer → Prop
-  | root {output} (tag : encoder.names.byte 0#u8 = ok output) :
+  | root {output} (tag : encoder.names.byte 0#u8 = Result.ok output) :
       NameFieldWrites encoder .Root output
   | str {parent part id tag ref bytes output}
-      (tagAt : encoder.names.byte 1#u8 = ok tag)
-      (parentAt : nameRowIndex encoder parent = ok id)
-      (refAt : tag.row (ownRow id) = ok ref)
-      (partAt : core.str.Str.as_bytes (alloc.sync.Arc.deref part) = ok bytes)
-      (written : ref.blob bytes = ok (.Ok (), output)) :
+      (tagAt : encoder.names.byte 1#u8 = Result.ok tag)
+      (parentAt : nameRowIndex encoder parent = Result.ok id)
+      (refAt : tag.row (ownRow id) = Result.ok ref)
+      (partAt : core.str.Str.as_bytes (alloc.sync.Arc.deref part) = Result.ok bytes)
+      (written : ref.blob bytes = Result.ok (.Ok (), output)) :
       NameFieldWrites encoder (.Str parent part) output
   | num {parent value id tag ref output}
-      (tagAt : encoder.names.byte 2#u8 = ok tag)
-      (parentAt : nameRowIndex encoder parent = ok id)
-      (refAt : tag.row (ownRow id) = ok ref)
-      (written : parse.artifact.arena.write_nat ref value = ok (.Ok (), output)) :
+      (tagAt : encoder.names.byte 2#u8 = Result.ok tag)
+      (parentAt : nameRowIndex encoder parent = Result.ok id)
+      (refAt : tag.row (ownRow id) = Result.ok ref)
+      (written : parse.artifact.arena.write_nat ref value = Result.ok (.Ok (), output)) :
       NameFieldWrites encoder (.Num parent value) output
 
 /-- The name encoder records source components in parent-first order, pairing
@@ -52,11 +52,11 @@ each actual write with the row allocated in its source memo. -/
 inductive NameWriteSteps : Encoder → Encoder → Prop
   | nil {encoder} : NameWriteSteps encoder encoder
   | cons {before final source key names id handles previous memo}
-      (sourceAt : before.input.env.name_key source = ok key)
+      (sourceAt : before.input.env.name_key source = Result.ok key)
       (fields : NameFieldWrites before key names)
       (index : id.val = before.rows.names.val.length)
       (appended : handles.val = before.rows.names.val ++ [source])
-      (memoized : rememberName before source id = ok (previous, memo))
+      (memoized : rememberName before source id = Result.ok (previous, memo))
       (following : NameWriteSteps
         { before with rows := { before.rows with names := handles }, name_ids := memo, names }
         final) :
@@ -64,7 +64,7 @@ inductive NameWriteSteps : Encoder → Encoder → Prop
 
 private theorem name_loop0_frame :
     ∀ encoder root current stack final names,
-      parse.artifact.arena.Encoder.name_loop0 encoder root current stack = ok (final, names) →
+      parse.artifact.arena.Encoder.name_loop0 encoder root current stack = Result.ok (final, names) →
       final = encoder := by
   partial_induct parse.artifact.arena.Encoder.name_loop0
   intro rec ih encoder root current stack final names call
@@ -103,9 +103,9 @@ local macro "normalize_name_write " h:ident : tactic => do
 
 private theorem name_loop1_steps (root : U32) :
     ∀ stack encoder row final,
-      parse.artifact.arena.Encoder.name_loop1 stack encoder root = ok (.Ok row, final) →
+      parse.artifact.arena.Encoder.name_loop1 stack encoder root = Result.ok (.Ok row, final) →
       NameWriteSteps encoder final ∧ row.slot = parse.artifact.wire.SELF_SLOT ∧
-        nameRowIndex final root = ok row.index := by
+        nameRowIndex final root = Result.ok row.index := by
   partial_induct parse.artifact.arena.Encoder.name_loop1
   intro rec ih stack encoder row final written
   dsimp only at written
@@ -185,9 +185,9 @@ private theorem name_loop1_steps (root : U32) :
 /-- Encoding a name returns the exact local index assigned to its source
 handle, together with the executed component writes. -/
 theorem name_write_steps {before final : Encoder} {root : U32} {row}
-    (written : before.name root = ok (.Ok row, final)) :
+    (written : before.name root = Result.ok (.Ok row, final)) :
     NameWriteSteps before final ∧ row.slot = parse.artifact.wire.SELF_SLOT ∧
-      nameRowIndex final root = ok row.index := by
+      nameRowIndex final root = Result.ok row.index := by
   unfold parse.artifact.arena.Encoder.name at written
   obtain ⟨⟨encoder, stack⟩, collected, written⟩ := bind_eq_ok written
   have same := name_loop0_frame _ _ _ _ _ _ collected
@@ -220,7 +220,7 @@ def NameMemoSound (encoder : Encoder) : Prop :=
     encoder.rows.names.val[index.val]? = some source
 
 theorem NameMemoSound.selected {encoder : Encoder} {source index : U32}
-    (sound : NameMemoSound encoder) (call : nameRowIndex encoder source = ok index) :
+    (sound : NameMemoSound encoder) (call : nameRowIndex encoder source = Result.ok index) :
     encoder.rows.names.val[index.val]? = some source := by
   unfold nameRowIndex std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index at call
   obtain ⟨entry, lookedUp, call⟩ := bind_eq_ok call
@@ -236,7 +236,7 @@ private theorem NameMemoSound.append {before : Encoder} {source index : U32}
     {handles : alloc.vec.Vec U32} {names : Writer} {previous memo}
     (sound : NameMemoSound before) (allocated : index.val = before.rows.names.val.length)
     (appended : handles.val = before.rows.names.val ++ [source])
-    (inserted : rememberName before source index = ok (previous, memo)) :
+    (inserted : rememberName before source index = Result.ok (previous, memo)) :
     NameMemoSound { before with rows := { before.rows with names := handles }, name_ids := memo, names } := by
   obtain ⟨updated, _⟩ := hm_insert _ core.cmp.EqU32 U32.Insts.CoreHashHash lawfulEq_u32 inserted
   intro key row lookup

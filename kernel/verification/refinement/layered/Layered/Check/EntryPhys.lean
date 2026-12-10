@@ -62,7 +62,7 @@ noncomputable def readReserve (inp : parse.Input) (size : Option U64) : Result p
 /-- `Environment::reserve_for_export` (`env.rs:335-347`) only reserves capacity: it keeps the declarations and the
 name tables, and clears the checking cache of a fresh environment. -/
 theorem reserve_for_export_frame (hArc : ArcGetMutLaw) {ev ev' : env.Environment} {nodes : Usize}
-    (h : env.Environment.reserve_for_export ev nodes = Result.ok ev') :
+    {track : Bool} (h : env.Environment.reserve_for_export ev nodes track = Result.ok ev') :
     ev'.decls = ev.decls ∧ ev'.name_map = ev.name_map ∧ ev'.name_intern = ev.name_intern ∧ ev'.names = ev.names ∧
       ev'.name_keys = ev.name_keys ∧ (ev'.checking_cache = ev.checking_cache ∨ ev'.checking_cache = none) := by
   unfold env.Environment.reserve_for_export at h
@@ -178,7 +178,7 @@ theorem physCore_flushInput {s : parse.Input} (hT : IngestTablesOK s) (hdc : Dep
 theorem IngestTablesOK.transferNames {a b : parse.Input} (hT : IngestTablesOK a)
     (hm : b.names = a.names ∧ b.levels = a.levels ∧ b.exprs = a.exprs)
     (hnta : NameTablesOK a.env) (hntb : NameTablesOK b.env) (hxNm : ArenaExtends a.env.names b.env.names)
-    (hxN : ArenaExtends a.t.scope.nodes b.t.scope.nodes) (hxL : ArenaExtends a.t.u.levels b.t.u.levels) :
+    (hxN : TermArenasExtend a.t.scope b.t.scope) (hxL : ArenaExtends a.t.u.levels b.t.u.levels) :
     IngestTablesOK b := by
   obtain ⟨hn, hl, hx⟩ := hm
   refine ⟨?_, ?_, ?_⟩
@@ -189,7 +189,7 @@ theorem IngestTablesOK.transferNames {a b : parse.Input} (hT : IngestTablesOK a)
 /-- The tables of an entry point carry over to an input whose arenas extend, with the same index maps and a closed
 dependency table in the same mode and with the same owner table. -/
 theorem PhysCore.frame' {a b : parse.Input} (h : PhysCore a) (hnta : NameTablesOK a.env) (hntb : NameTablesOK b.env)
-    (hxN : ArenaExtends a.t.scope.nodes b.t.scope.nodes) (hxL : ArenaExtends a.t.u.levels b.t.u.levels)
+    (hxN : TermArenasExtend a.t.scope b.t.scope) (hxL : ArenaExtends a.t.u.levels b.t.u.levels)
     (hxNm : ArenaExtends a.env.names b.env.names) (hmaps : b.names = a.names ∧ b.levels = a.levels ∧ b.exprs = a.exprs)
     (hdc : DepClosed b) (hrec : b.recording_deps = a.recording_deps) (hown : b.dep_graph.owner = a.dep_graph.owner) :
     PhysCore b :=
@@ -200,7 +200,7 @@ with the same index maps and dependency tables. -/
 theorem PhysCore.frame {a b : parse.Input} (h : PhysCore a) (hok : StoreOK a.t.u.levels a.t.scope)
     (hca : a.views.current = none) (hcb : b.views.current = none)
     (hnta : NameTablesOK a.env) (hntb : NameTablesOK b.env)
-    (hxN : ArenaExtends a.t.scope.nodes b.t.scope.nodes) (hxL : ArenaExtends a.t.u.levels b.t.u.levels)
+    (hxN : TermArenasExtend a.t.scope b.t.scope) (hxL : ArenaExtends a.t.u.levels b.t.u.levels)
     (hxNm : ArenaExtends a.env.names b.env.names)
     (hget : ∀ n d, env.Environment.get a.env n = Result.ok (.Ok d) → env.Environment.get b.env n = Result.ok (.Ok d))
     (hmaps : b.names = a.names ∧ b.levels = a.levels ∧ b.exprs = a.exprs) (hdk : DepKeep b a) : PhysCore b :=
@@ -423,7 +423,7 @@ theorem M1EntryStep.physCore (hbv : BuiltinsValidateFrame) {p₀ p₁ : parse.In
       (get_update_mono hE.table hEctx.table hnone) ⟨hmk.1, hmk.2.1, hmk.2.2.1⟩ (hDK2.trans hDK),
       fun h => hmk.2.2.2.1.trans h⟩
   | @declareInductive inp inp' block T₀ knLive0 knLive1
-      hNP hRA hbv' hccr hNR hKI hKOut hSafeBlock hFresh hRust
+      hRA hbv' hccr hNR hKI hKOut hSafeBlock hFresh hRust
       hStoreAuth gLive0 gLive1 g₁ KLive0 KLive1 K₁ ι I ps₁ hnodup₁ u₁ p₁ B₁ hext
       hLiveBridge0 hLiveBridge1 hIndAdmit =>
     dsimp only at hE₀ hC₀ hWA₀ hC₁ hP ⊢
@@ -432,7 +432,7 @@ theorem M1EntryStep.physCore (hbv : BuiltinsValidateFrame) {p₀ p₁ : parse.In
     obtain ⟨-, -, -, -, hnt', -⟩ := hC₁
     have hWALive0 : WorldAgreesC (staticWorld inp.t inp.env synthetic.Context.LIVE knLive0)
         gLive0 KLive0 (T₀.toLogicalWorld inp hE₀) :=
-      worldAgreesC_retarget hWA₀ (arenaCell inp.t.scope.nodes) (arenaCell inp.t.u.levels)
+      worldAgreesC_retarget hWA₀ (termCell inp.t.scope) (arenaCell inp.t.u.levels)
         T₀.ps T₀.hnodup T₀.unsafe_ T₀.partial_ (fun _ _ h => h) (fun _ _ h => h)
         (fun n _ _ hd _ => hd) (fun n occ hres => hWA₀.resolveSafe n occ hres)
         hLiveBridge0.1 hLiveBridge0.2.1 hLiveBridge0.2.2.1
@@ -442,7 +442,7 @@ theorem M1EntryStep.physCore (hbv : BuiltinsValidateFrame) {p₀ p₁ : parse.In
       _, _, _, inds, ctors, header, input1, input3, recnames, nst1, i0,
       hcb, hIndsB, hCtorsB, hHdrNames, _, hInp1Eq, hxN01, hxL01, hi0At, _, _, hNodupB, hTakenB, _, _, _, hRecTakenB,
       ht3Eq, hchk3Eq, _, hE3, hK3, hrrn, hNstProv, hGenInner⟩ :=
-      inductive_declare_entry_sound hNP hRA hbv' hccr hNR
+      inductive_declare_entry_sound hRA hbv' hccr hNR
         hok hlw hinst hnt hE hlive hKI
         (fun en _ henv _ _ => ⟨Ghost.init, by rw [← henv]; exact hChkInv _ _⟩)
         hSafeBlock hvwCur hFresh hRust hKOut hWALive0 rfl rfl

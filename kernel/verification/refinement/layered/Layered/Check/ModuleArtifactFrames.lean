@@ -20,7 +20,7 @@ theorem RegistryBinds.names_decode {before after : parse.Input} {cp : parse.tran
     {addresses : alloc.vec.Vec (Array U8 32#usize × U32)}
     (call : RegistryBinds before after cp arg tag hash imports rows addresses)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (idleJobs : before.jobs.val = []) (idlePending : before.pending.val = []) (idleBatch : before.pending_batch = none)
     (inactive : before.views.current = none) (old : RegistryNamesDecode before)
@@ -61,7 +61,7 @@ theorem WriterBinds.after_ready {H : Type} {inst : parse.artifact.SectionHasher 
     {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
     {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (mark : cp.module.views.current = none) {rows : U32 → Option env.Decl} (table : EnvRows before.env rows)
     (ready : ArtifactsReady before) {text : String} (utf8 : strToUTF8? arg.name = some text) :
@@ -287,7 +287,7 @@ theorem ReaderBinds.after_ready {H : Type} {inst : parse.artifact.SectionHasher 
     {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
     (call : ReaderBinds inst hasher before after arg bytes expected tag)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {prior : U32 → Option env.Decl} (table : EnvRows before.env prior)
     (unmasked : before.views.partial_definitions.val = []) (ready : ArtifactsReady before)
@@ -328,7 +328,7 @@ theorem ReaderBinds.after_partial_definitions {H : Type} {inst : parse.artifact.
     {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
     (call : ReaderBinds inst hasher before after arg bytes expected tag)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     {prior : U32 → Option env.Decl} (table : EnvRows before.env prior)
     (unmasked : before.views.partial_definitions.val = []) (definitions : SourcePartialDefinitions before) :
@@ -351,7 +351,7 @@ theorem WriterBinds.after_partial_definitions {H : Type} {inst : parse.artifact.
     {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
     {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (mark : cp.module.views.current = none) {rows : U32 → Option env.Decl} (table : EnvRows before.env rows)
     (ready : ArtifactsReady before) (definitions : SourcePartialDefinitions before) : SourcePartialDefinitions after := by

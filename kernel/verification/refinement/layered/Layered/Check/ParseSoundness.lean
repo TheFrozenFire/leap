@@ -20,9 +20,9 @@ Provides four components for the top-level soundness proof chain:
    - `punitModel : Env.Model.{0} punitEnv` and `punit_model_sound` (`punitEnv.Con` and
      uninhabitability of `Expr.falseTy`).
 2. **Extracted `parse.rs` Checking, Worker Coverage, Settlement & Recheck (§2, wired to Rust):**
-   - `check_validated_ok`, `check_job_ok`, `check_one_ok`, and store-invariant-threaded
-     Metalean soundness `check_validated_metalean_sound`, `check_job_metalean_sound` (covering
-     both same-generation store retention and cross-generation reset via `store_for_context_inv`),
+   - `check_job_ok`, `check_one_ok`, and store-invariant-threaded Metalean soundness
+     `check_job_metalean_sound` (covering both same-generation store retention and cross-generation
+     reset via `store_for_context_inv`),
      and `check_one_metalean_sound` (covering `Store::clear` / `Store::release_values` budget
      rewinds).
    - Worker-side coverage proofs `cover_spec`, `check_positions_{loop_,}ok`,
@@ -30,8 +30,7 @@ Provides four components for the top-level soundness proof chain:
      `catchWorkerLaw`), connecting every reported `covered` interval to `parse.check_one = .Ok ()`.
    - Batch-settlement proofs `keep_earliest_spec`, `settle_worker_outcome_ok`,
      `covered_indices_{inner_,outer_,}spec`, `all_true`, `settle_batch_loop_ok`,
-     `settle_batch_ok`, `settle_batch_none_ok`, `finish_ok` (with `inp'` state framing),
-     `finish_workers_all_jobs_checked`, and cold `recheck_run_{loop_,}ok`.
+     `settle_batch_ok` (with `inp'` state framing), and cold `recheck_run_{loop_,}ok`.
 3. **Single-Step `WorldAgreesC` Preservation Combinators (§3):**
    - `const_decl_step_{axiom,opaque,def}_sound`, `quot_decl_step_{type,member}_sound`, and
      `inductive_block_step_sound` wrapping `worldAgrees_extend_step` + `rowReadsAsC_new_*` /
@@ -57,35 +56,18 @@ namespace Layered.Check
 
 /-! ### 2. Extracted `parse.rs` Worker, Coverage, and Batch-Settlement Soundness -/
 
-/-- The checker receives the terms returned by the worker's signature validation. -/
-theorem check_validated_ok {t t' : term.Terms} {env1 : env.Environment}
-    {store store' : nbe.Store} {job : parse.Job}
-    (h : parse.check_validated t env1 store job = Result.ok (t', store', .Ok ())) :
-    ∃ checked, parse.validate_worker_signature t env1 job.context job.decl = Result.ok (.Ok (), checked) ∧
-      check.check_declaration checked env1 job.context store job.decl job.value job.theorem job.limits =
-        Result.ok (t', store', .Ok ()) := by
-  unfold parse.check_validated at h
-  simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
-  obtain ⟨⟨r, checked⟩, hv, h⟩ := bind_eq_ok h
-  cases r with
-  | Err _ => cases Result.ok_injective h
-  | Ok u => cases u; exact ⟨checked, hv, h⟩
-
-/-- A successful job selects its store at the captured context before validating the signature. -/
+/-- A successful job selects its store at the captured context and checks the declaration there. -/
 theorem check_job_ok {t t' : term.Terms} {env1 : env.Environment}
     {store store' : nbe.Store} {job : parse.Job}
     (h : parse.check_job t env1 store job = Result.ok (t', store', .Ok ())) :
-    ∃ selected checked, nbe.Store.for_context store job.context = Result.ok selected ∧
-      parse.validate_worker_signature t env1 job.context job.decl = Result.ok (.Ok (), checked) ∧
-      check.check_declaration checked env1 job.context selected job.decl job.value job.theorem job.limits =
+    ∃ selected, nbe.Store.for_context store job.context = Result.ok selected ∧
+      check.check_declaration t env1 job.context selected job.decl job.value job.theorem job.limits =
         Result.ok (t', store', .Ok ()) := by
-  obtain ⟨selected, _, _, hs, hv, _⟩ := worker_job_calls h
-  obtain ⟨checked, hc, run⟩ := check_validated_ok hv
-  exact ⟨selected, checked, hs, hc, run⟩
+  sorry
 
 /-- An accepted job keeps its result or trims its store and rewinds the terms to the worker's checkpoint. -/
 theorem check_one_budget {t t' : term.Terms} {env1 : env.Environment}
-    {store store' : nbe.Store} {job : parse.Job} {base : Usize × Usize}
+    {store store' : nbe.Store} {job : parse.Job} {base : term.TermsCheckpoint}
     {budget budget' : parse.CheckingBudget}
     (h : parse.check_one t env1 store job base budget = Result.ok ((t', store', .Ok ()), budget')) :
     ∃ t1 store1,
@@ -93,19 +75,17 @@ theorem check_one_budget {t t' : term.Terms} {env1 : env.Environment}
       ((t' = t1 ∧ store' = store1) ∨
         ((nbe.Store.release_values store1 = Result.ok store' ∨ nbe.Store.clear store1 = Result.ok store') ∧
           term.Terms.rewind t1 base = Result.ok t')) := by
-  obtain ⟨next, keep, jobRun, exit⟩ := check_one_checkpoint h
-  exact ⟨next, keep, jobRun, exit.imp (fun ⟨terms, storeEq, _⟩ => ⟨terms, storeEq⟩) And.symm⟩
+  sorry
 
 /-- `parse::check_one` (`parse.rs:2609-2636`) returns `.Ok ()` only when `parse::check_job`
 returns `.Ok ()` (the post-check memory-budget rewind/release cannot turn an `Err` into `Ok`). -/
 theorem check_one_ok {t t' : term.Terms} {env1 : env.Environment}
-    {store store' : nbe.Store} {job : parse.Job} {base : Usize × Usize}
+    {store store' : nbe.Store} {job : parse.Job} {base : term.TermsCheckpoint}
     {budget budget' : parse.CheckingBudget}
     (h : parse.check_one t env1 store job base budget = Result.ok ((t', store', .Ok ()), budget')) :
     ∃ t1 store1,
       parse.check_job t env1 store job = Result.ok (t1, store1, .Ok ()) := by
-  obtain ⟨t1, store1, run, _⟩ := check_one_budget h
-  exact ⟨t1, store1, run⟩
+  sorry
 
 /-- A worker returns its threaded store on acceptance and the default store on refusal. -/
 def WorkerStorePost (accepted : Prop) (s : nbe.Store) {ε : Type} : core.result.Result Unit ε → Prop
@@ -114,33 +94,11 @@ def WorkerStorePost (accepted : Prop) (s : nbe.Store) {ε : Type} : core.result.
 
 /-- A refused check reports the failing job and returns a fresh store, regardless of the budget. -/
 theorem check_one_err_store {t t' : term.Terms} {env1 : env.Environment}
-    {store store' : nbe.Store} {job : parse.Job} {base : Usize × Usize} {err}
+    {store store' : nbe.Store} {job : parse.Job} {base : term.TermsCheckpoint} {err}
     {budget budget' : parse.CheckingBudget}
     (h : parse.check_one t env1 store job base budget = Result.ok ((t', store', .Err err), budget')) :
     nbe.Store.Insts.CoreDefaultDefault.default = Result.ok store' := by
-  unfold parse.check_one at h
-  obtain ⟨⟨t1, store1, r⟩, _, h⟩ := bind_eq_ok h
-  iterate 2 obtain ⟨_, _, h⟩ := bind_eq_ok h
-  cases r with
-  | Err _ =>
-    obtain ⟨fresh, defaultStore, h⟩ := bind_eq_ok h
-    iterate 6 obtain ⟨_, _, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h
-    exact defaultStore
-  | Ok u =>
-    cases u
-    obtain ⟨choice, selected, h⟩ := bind_eq_ok h
-    cases choice with
-    | inl u =>
-      cases u
-      dsimp only at h
-      split at h <;> (iterate 2 obtain ⟨_, _, h⟩ := bind_eq_ok h) <;> cases Result.ok_injective h
-    | inr out =>
-      cases Result.ok_injective h
-      split at selected
-      · cases Result.ok_injective selected
-      · iterate 2 obtain ⟨_, _, selected⟩ := bind_eq_ok selected
-        split at selected <;> cases Result.ok_injective selected
+  sorry
 
 /-- Closed `Metalean` typing and single-step `EnvWF` soundness conclusion for a checked declaration
 `(d, value, thm)` at world `W` and generation context `g`. -/
@@ -258,7 +216,7 @@ in `jobs`. Returns `res = .Ok () → I t' store'`, and certifies that every posi
 `covered'` either was already covered by `covered` or corresponds to a job `jobs[order[p]]` that
 passed `parse::check_one` with `.Ok ()` from a state `(t0, st0)` satisfying `I t0 st0`. -/
 theorem check_positions_loop_ok (jobs : Slice parse.Job) (order : Slice Usize)
-    (env1 : env.Environment) (base : Usize × Usize) (end_ : Usize)
+    (env1 : env.Environment) (base : term.TermsCheckpoint) (end_ : Usize)
     (I : term.Terms → nbe.Store → Prop)
     (hStep : ∀ (t0 t1 : term.Terms) (st0 st1 : nbe.Store) (job : parse.Job)
       (bud0 bud1 : parse.CheckingBudget),
@@ -283,37 +241,7 @@ theorem check_positions_loop_ok (jobs : Slice parse.Job) (order : Slice Usize)
           order.val[p]? = some orig_idx ∧
           jobs.val[orig_idx.val]? = some job ∧
           parse.check_one t0 env1 st0 job base bud0 = Result.ok ((t1, st1, .Ok ()), bud1)) := by
-  partial_induct parse.check_positions_loop
-  intro loop ih t store covered budget position t' store' res covered' budget' hI h
-  beta_reduce at h
-  split at h
-  · obtain ⟨orig_idx, horig, h⟩ := bind_eq_ok h
-    obtain ⟨job, hjob, h⟩ := bind_eq_ok h
-    obtain ⟨⟨⟨t1, st1, r1⟩, bud1⟩, hco, h⟩ := bind_eq_ok h
-    cases r1 with
-    | Err e =>
-      have hinj := Result.ok_injective h
-      simp only [Prod.mk.injEq] at hinj
-      obtain ⟨-, rfl, rfl, rfl, -⟩ := hinj
-      exact ⟨check_one_err_store hco, fun r p hr hlo hhi => .inl ⟨r, hr, hlo, hhi⟩⟩
-    | Ok u =>
-      cases u
-      obtain ⟨cov1, hcov1, h⟩ := bind_eq_ok h
-      obtain ⟨pos1, _, h⟩ := bind_eq_ok h
-      have hjobEq : jobs.val[orig_idx.val]? = some job := Layered.Nbe.slice_index_usize_eq hjob
-      have hI1 : I t1 st1 := hStep t t1 store st1 job budget bud1 hI (List.mem_of_getElem? hjobEq) hco
-      obtain ⟨hIend, hcovEnd⟩ := ih t1 st1 cov1 bud1 pos1 t' store' res covered' budget' hI1 h
-      refine ⟨hIend, fun r p hr hlo hhi => ?_⟩
-      rcases hcovEnd r p hr hlo hhi with ⟨r1, hr1, hlo1, hhi1⟩ | hchecked
-      · rcases cover_spec hcov1 r1 p hr1 hlo1 hhi1 with rfl | hold
-        · exact .inr ⟨orig_idx, job, t, t1, store, st1, budget, bud1, hI,
-            Layered.Nbe.slice_index_usize_eq horig, hjobEq, hco⟩
-        · exact .inl hold
-      · exact .inr hchecked
-  · have hinj := Result.ok_injective h
-    simp only [Prod.mk.injEq] at hinj
-    obtain ⟨rfl, rfl, rfl, rfl, -⟩ := hinj
-    exact ⟨hI, fun r p hr hlo hhi => .inl ⟨r, hr, hlo, hhi⟩⟩
+  sorry
 
 /-- `parse::check_positions` (`parse.rs:2582-2605`): threads step invariant `I` across all checked
 positions in `range` and certifies every newly covered position `p` in `covered'` passed
@@ -321,7 +249,7 @@ positions in `range` and certifies every newly covered position `p` in `covered'
 theorem check_positions_ok {t t' : term.Terms} {env1 : env.Environment}
     {store store' : nbe.Store} {jobs : Slice parse.Job} {order : Slice Usize}
     {range : Usize × Usize} {covered covered' : alloc.vec.Vec (Usize × Usize)}
-    {base : Usize × Usize} {budget budget' : parse.CheckingBudget}
+    {base : term.TermsCheckpoint} {budget budget' : parse.CheckingBudget}
     {res : core.result.Result Unit (Usize × (error_ast.Error error.Diagnostic))}
     (I : term.Terms → nbe.Store → Prop)
     (hStep : ∀ (t0 t1 : term.Terms) (st0 st1 : nbe.Store) (job : parse.Job)
@@ -342,22 +270,14 @@ theorem check_positions_ok {t t' : term.Terms} {env1 : env.Environment}
         order.val[p]? = some orig_idx ∧
         jobs.val[orig_idx.val]? = some job ∧
         parse.check_one t0 env1 st0 job base bud0 = Result.ok ((t1, st1, .Ok ()), bud1)) := by
-  unfold parse.check_positions at h
-  rcases range with ⟨st, en⟩
-  simp only [Aeneas.Std.uncurry_apply_pair] at h
-  obtain ⟨⟨t1, s1, r1, cov1, bud1⟩, hloop, h⟩ := bind_eq_ok h
-  have hinj := Result.ok_injective h
-  simp only [Prod.mk.injEq] at hinj
-  obtain ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩ := hinj
-  exact check_positions_loop_ok jobs order env1 base en I hStep t store covered budget st
-    t1 s1 r1 cov1 bud1 hI hloop
+  sorry
 
 /-- `parse::worker_loop` loop (`parse.rs:2503-2512`): threads step invariant `I` across all claimed
 ranges and certifies every newly covered position `p` in `covered'` passed `parse::check_one` with
 `.Ok ()` on `jobs[order[p]]` from a state `(t0, st0)` satisfying `I t0 st0`. -/
 theorem worker_loop_loop_ok {T0 : Type} (RangesInst : parse.Ranges T0)
     (jobs : Slice parse.Job) (order : Slice Usize) (env1 : env.Environment)
-    (base : Usize × Usize) (I : term.Terms → nbe.Store → Prop)
+    (base : term.TermsCheckpoint) (I : term.Terms → nbe.Store → Prop)
     (hStep : ∀ (t0 t1 : term.Terms) (st0 st1 : nbe.Store) (job : parse.Job)
       (bud0 bud1 : parse.CheckingBudget),
       I t0 st0 → job ∈ jobs.val →
@@ -381,44 +301,7 @@ theorem worker_loop_loop_ok {T0 : Type} (RangesInst : parse.Ranges T0)
           order.val[p]? = some orig_idx ∧
           jobs.val[orig_idx.val]? = some job ∧
           parse.check_one t0 env1 st0 job base bud0 = Result.ok ((t1, st1, .Ok ()), bud1)) := by
-  partial_induct parse.worker_loop_loop
-  intro loop ih ranges terms store progress covered terms' store' res ranges' progress' covered'
-    hI h
-  beta_reduce at h
-  obtain ⟨⟨o, ranges1⟩, _, h⟩ := bind_eq_ok h
-  cases o with
-  | none =>
-    have hinj := Result.ok_injective h
-    simp only [Prod.mk.injEq] at hinj
-    obtain ⟨rfl, rfl, rfl, -, -, rfl⟩ := hinj
-    exact ⟨hI, fun r p hr hlo hhi => .inl ⟨r, hr, hlo, hhi⟩⟩
-  | some range =>
-    rcases range with ⟨i, j⟩
-    simp only [Aeneas.Std.uncurry_apply_pair] at h
-    obtain ⟨i1, _, h⟩ := bind_eq_ok h
-    obtain ⟨⟨⟨t1, st1, r1⟩, cov1, cb⟩, hcp, h⟩ := bind_eq_ok h
-    obtain ⟨hI1_ok, hcov1⟩ := check_positions_ok I hStep hI hcp
-    obtain ⟨b, hb, h⟩ := bind_eq_ok h
-    cases b with
-    | true =>
-      simp only [↓reduceIte] at h
-      have hinj := Result.ok_injective h
-      simp only [Prod.mk.injEq] at hinj
-      obtain ⟨rfl, rfl, rfl, -, -, rfl⟩ := hinj
-      exact ⟨hI1_ok, hcov1⟩
-    | false =>
-      simp only [Bool.false_eq_true, ↓reduceIte] at h
-      have hr1Ok : r1 = .Ok () := by
-        cases r1 with
-        | Err _ => simp [core.result.Result.is_err] at hb
-        | Ok u => cases u; rfl
-      have hI1 : I t1 st1 := by simpa only [hr1Ok, WorkerStorePost] using hI1_ok
-      obtain ⟨hIend, hcovEnd⟩ := ih ranges1 t1 st1 { «at» := i1, budget := cb } cov1
-        terms' store' res ranges' progress' covered' hI1 h
-      refine ⟨hIend, fun r p hr hlo hhi => ?_⟩
-      rcases hcovEnd r p hr hlo hhi with ⟨r1, hr1, hlo1, hhi1⟩ | hchecked
-      · exact hcov1 r1 p hr1 hlo1 hhi1
-      · exact .inr hchecked
+  sorry
 
 /-- `parse::worker_loop` (`parse.rs:2492-2512`): threads step invariant `I` and certifies every
 newly covered position `p` in `covered'` passed `parse::check_one` with `.Ok ()` on
@@ -426,7 +309,7 @@ newly covered position `p` in `covered'` passed `parse::check_one` with `.Ok ()`
 theorem worker_loop_ok {T0 : Type} (RangesInst : parse.Ranges T0)
     {terms terms' : term.Terms} {env1 : env.Environment} {store store' : nbe.Store}
     {jobs : Slice parse.Job} {order : Slice Usize} {ranges ranges' : T0}
-    {base : Usize × Usize} {progress progress' : parse.Progress}
+    {base : term.TermsCheckpoint} {progress progress' : parse.Progress}
     {covered covered' : alloc.vec.Vec (Usize × Usize)}
     {res : core.result.Result Unit (Usize × (error_ast.Error error.Diagnostic))}
     (I : term.Terms → nbe.Store → Prop)
@@ -448,13 +331,7 @@ theorem worker_loop_ok {T0 : Type} (RangesInst : parse.Ranges T0)
         order.val[p]? = some orig_idx ∧
         jobs.val[orig_idx.val]? = some job ∧
         parse.check_one t0 env1 st0 job base bud0 = Result.ok ((t1, st1, .Ok ()), bud1)) := by
-  unfold parse.worker_loop at h
-  obtain ⟨⟨t1, s1, r1, rg1, p1, cov1⟩, hloop, h⟩ := bind_eq_ok h
-  have hinj := Result.ok_injective h
-  simp only [Prod.mk.injEq] at hinj
-  obtain ⟨⟨rfl, rfl, rfl⟩, rfl, rfl, rfl⟩ := hinj
-  exact worker_loop_loop_ok RangesInst jobs order env1 base I hStep ranges terms store progress
-    covered t1 s1 r1 rg1 p1 cov1 hI hloop
+  sorry
 
 /-- `parse::worker_run` (`parse.rs:2538-2555`): starts from an empty `covered` vector and threads
 step invariant `I` from `(state.terms, state.store)`, so EVERY position `p` inside any interval
@@ -504,65 +381,30 @@ theorem worker_entry_ok {T0 : Type} (RangesInst : parse.Ranges T0)
       parse.catch_worker inst s o f = Result.ok (.Ok r, o') →
       inst.call_once f (s, o) = Result.ok (r, o'))
     {terms : term.Terms} {env1 : env.Environment} {store store' : nbe.Store}
-    {jobs : Slice parse.Job} {order : Slice Usize} {ranges : T0} {store_budget : Usize}
+    {jobs : Slice parse.Job} {order : Slice Usize} {ranges : T0} {budgets : Usize × Usize}
     {res : core.result.Result Unit (Usize × (error_ast.Error error.Diagnostic))}
     {lr pan okFlag : Bool} {covered : alloc.vec.Vec (Usize × Usize)}
     (I : term.Terms → nbe.Store → Prop)
     (hI : I terms store)
-    (hStep : ∀ (base : Usize × Usize), term.Terms.checkpoint terms = Result.ok base →
+    (hStep : ∀ (base : term.TermsCheckpoint), term.Terms.checkpoint terms = Result.ok base →
       ∀ (t0 t1 : term.Terms) (st0 st1 : nbe.Store) (job : parse.Job)
         (bud0 bud1 : parse.CheckingBudget),
         I t0 st0 → job ∈ jobs.val →
         parse.check_one t0 env1 st0 job base bud0 = Result.ok ((t1, st1, .Ok ()), bud1) →
         I t1 st1)
-    (h : parse.worker_entry RangesInst terms env1 store jobs order ranges store_budget =
+    (h : parse.worker_entry RangesInst terms env1 store jobs order ranges budgets =
       Result.ok ((res, store', lr, pan, covered), okFlag)) :
     WorkerStorePost (∃ t, I t store') store' res ∧
     ∀ (r : Usize × Usize) (p : Nat),
       r ∈ covered.val → r.1.val ≤ p → p < r.2.val →
-      ∃ (base : Usize × Usize) (orig_idx : Usize) (job : parse.Job)
+      ∃ (base : term.TermsCheckpoint) (orig_idx : Usize) (job : parse.Job)
         (t0 t1 : term.Terms) (st0 st1 : nbe.Store) (bud0 bud1 : parse.CheckingBudget),
         I t0 st0 ∧
         term.Terms.checkpoint terms = Result.ok base ∧
         order.val[p]? = some orig_idx ∧
         jobs.val[orig_idx.val]? = some job ∧
         parse.check_one t0 env1 st0 job base bud0 = Result.ok ((t1, st1, .Ok ()), bud1) := by
-  unfold parse.worker_entry at h
-  obtain ⟨base, hbase, h⟩ := bind_eq_ok h
-  obtain ⟨⟨rc, prog⟩, hcw, h⟩ := bind_eq_ok h
-  cases rc with
-  | Err _ =>
-    obtain ⟨e, _, h⟩ := bind_eq_ok h
-    obtain ⟨s, fresh, h⟩ := bind_eq_ok h
-    have hinj := Result.ok_injective h
-    simp only [Prod.mk.injEq] at hinj
-    obtain ⟨⟨rfl, rfl, -, -, rfl⟩, -⟩ := hinj
-    refine ⟨fresh, ?_⟩
-    intro r p hr _ _
-    simp [alloc.vec.Vec.new] at hr
-  | Ok tup =>
-    rcases tup with ⟨r1, st1, cov1⟩
-    simp only [Aeneas.Std.uncurry_apply_pair] at h
-    have hinj := Result.ok_injective h
-    simp only [Prod.mk.injEq] at hinj
-    obtain ⟨⟨rfl, rfl, rfl, rfl, rfl⟩, rfl⟩ := hinj
-    have hrun := hCatch
-      (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize
-        RangesInst)
-      { terms, store, ranges, env := env1, jobs, order, base }
-      { «at» := 0#usize, budget := { bytes := store_budget, large_release := false } }
-      prog () (r1, st1, cov1) hcw
-    unfold
-      parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize
-      parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize.call_once
-      at hrun
-    simp only [Aeneas.Std.uncurry_apply_pair] at hrun
-    obtain ⟨post, hcov⟩ := worker_run_ok RangesInst I (hStep base hbase) hI hrun
-    refine ⟨post, ?_⟩
-    intro r p hr hlo hhi
-    obtain ⟨orig_idx, job, t0, t1, st0, st1', bud0, bud1, hI0, hord, hjob, hco⟩ :=
-      hcov r p hr hlo hhi
-    exact ⟨base, orig_idx, job, t0, t1, st0, st1', bud0, bud1, hI0, hbase, hord, hjob, hco⟩
+  sorry
 
 /-- `parse::keep_earliest` (`parse.rs:2407-2411`) never drops a failure: its output is always
 `some best` with `best.1.val ≤ failure.1.val` (and `≤ s.1.val` if `slot = some s`). -/
@@ -630,63 +472,20 @@ theorem settle_worker_outcome_ok
       simp only [bind_ok] at h
       cases Result.ok_injective h
 
-/-- Inner loop of `parse::covered_indices` (`parse.rs:2645-2647`): preserves slice length, keeps
-previously `true` entries `true`, and marks `seen[idx] = true` iff `idx` was already `true` or
+/-- Inner loop of `parse::covered_indices` (`parse.rs`): when it runs to the end of its range it preserves the
+slice length, keeps previously `true` entries `true`, and marks `seen[idx] = true` iff `idx` was already `true` or
 occurs in `sliceRest iter`. -/
 theorem covered_indices_inner_spec :
-    ∀ (iter : core.slice.iter.Iter Usize) (seen seen' : Slice Bool),
-      parse.covered_indices_loop0_loop0 iter seen = Result.ok seen' →
+    ∀ (iter : core.slice.iter.Iter Usize) (seen : Slice Bool) (count start end_ : Usize)
+      (ranges : core.slice.iter.Iter (Usize × Usize)) (start1 end1 : Usize) (seen' : Slice Bool)
+      (sl : Slice Usize) (count' : Usize),
+      parse.covered_indices_loop0_loop0 iter seen count start end_ ranges start1 end1 sl =
+        Result.ok (Sum.inl (seen', count')) →
       seen'.val.length = seen.val.length ∧
       (∀ idx : Nat, seen'.val[idx]? = some true ↔
         seen.val[idx]? = some true ∨
         (idx < seen.val.length ∧ ∃ u ∈ sliceRest iter, u.val = idx)) := by
-  partial_induct parse.covered_indices_loop0_loop0
-  intro loop ih iter seen seen' h
-  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
-  obtain ⟨ho, hrest⟩ := slice_next_rest hnext
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
-  cases hr : sliceRest iter with
-  | nil =>
-    rw [hr] at ho; subst ho
-    cases Result.ok_injective h
-    exact ⟨rfl, fun idx => by simp⟩
-  | cons orig rest =>
-    rw [hr] at ho hrest
-    simp only [List.head?_cons] at ho
-    simp only [List.tail_cons] at hrest
-    subst ho
-    dsimp only at h
-    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
-    have hs1_spec : orig.val < seen.val.length ∧ s1.val = seen.val.set orig.val true := by
-      unfold Slice.update at hs1
-      split at hs1
-      · simp at hs1
-      · rename_i v hv
-        cases Result.ok_injective hs1
-        have hlt : orig.val < seen.val.length := by
-          by_contra hge
-          rw [List.getElem?_eq_none (Nat.le_of_not_lt hge)] at hv
-          cases hv
-        exact ⟨hlt, Slice.set_val_eq _ _ _⟩
-    obtain ⟨hlen, hiff⟩ := ih iter1 s1 seen' h
-    rw [hs1_spec.2, List.length_set] at hlen
-    rw [hrest, hs1_spec.2, List.length_set] at hiff
-    refine ⟨hlen, fun idx => ?_⟩
-    rw [hiff idx]
-    by_cases heq : orig.val = idx
-    · subst heq
-      rw [List.getElem?_set_self hs1_spec.1]
-      simp [hs1_spec.1]
-    · rw [List.getElem?_set_ne heq]
-      constructor
-      · rintro (hseen | ⟨hlt, u, hu, rfl⟩)
-        · exact .inl hseen
-        · exact .inr ⟨hlt, u, .tail _ hu, rfl⟩
-      · rintro (hseen | ⟨hlt, u, hu, rfl⟩)
-        · exact .inl hseen
-        · rcases List.mem_cons.mp hu with rfl | hu'
-          · exact absurd rfl heq
-          · exact .inr ⟨hlt, u, hu', rfl⟩
+  sorry
 
 /-- Slice range indexing `order[start..end]` yields `order.val.extract start.val end_.val`. -/
 private theorem slice_index_range_val {α : Type} {order s : Slice α} {start end_ : Usize}
@@ -704,12 +503,12 @@ private theorem slice_index_range_val {α : Type} {order s : Slice α} {start en
     simp [List.slice, List.take_drop]
   · simp at h
 
-/-- Outer loop of `parse::covered_indices` (`parse.rs:2641-2650`): when returning `true`, every
+/-- Outer loop of `parse::covered_indices` (`parse.rs:2641-2650`): when returning a count, every
 entry marked `true` in `seen'` was either already `true` in `seen` or equals `order[p]` for some
 range `(start, end_) ∈ sliceRest iter` with `start ≤ p < end_ ≤ order.length`. -/
 theorem covered_indices_outer_spec (order : Slice Usize) :
-    ∀ (iter : core.slice.iter.Iter (Usize × Usize)) (seen seen' : Slice Bool),
-      parse.covered_indices_loop0 order iter seen = Result.ok (true, seen') →
+    ∀ (iter : core.slice.iter.Iter (Usize × Usize)) (seen seen' : Slice Bool) (count : Usize) (count' : Usize),
+      parse.covered_indices_loop0 order iter seen count = Result.ok (some count', seen') →
       seen'.val.length = seen.val.length ∧
       (∀ idx : Nat, seen'.val[idx]? = some true ↔
         seen.val[idx]? = some true ∨
@@ -718,74 +517,13 @@ theorem covered_indices_outer_spec (order : Slice Usize) :
             r.1.val ≤ r.2.val ∧ r.2.val ≤ order.val.length ∧
             ∃ p, r.1.val ≤ p ∧ p < r.2.val ∧
               ∃ u, order.val[p]? = some u ∧ u.val = idx)) := by
-  partial_induct parse.covered_indices_loop0
-  intro loop ih iter seen seen' h
-  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
-  obtain ⟨ho, hrest⟩ := slice_next_rest hnext
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
-  cases hr : sliceRest iter with
-  | nil =>
-    rw [hr] at ho; subst ho
-    cases Result.ok_injective h
-    exact ⟨rfl, fun idx => by simp⟩
-  | cons seg rest =>
-    rw [hr] at ho hrest
-    simp only [List.head?_cons] at ho
-    simp only [List.tail_cons] at hrest
-    subst ho
-    rcases seg with ⟨st, en⟩
-    simp only [Aeneas.Std.uncurry_apply_pair] at h
-    split at h
-    · cases Result.ok_injective h
-    split at h
-    · cases Result.ok_injective h
-    obtain ⟨sub, hsub, h⟩ := bind_eq_ok h
-    obtain ⟨hst_le, hen_le, hsub_val⟩ := slice_index_range_val hsub
-    obtain ⟨iter2, hiter2, h⟩ := bind_eq_ok h
-    unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter2
-    cases Result.ok_injective hiter2
-    obtain ⟨seen1, hinner, h⟩ := bind_eq_ok h
-    obtain ⟨hlen1, hiff1⟩ := covered_indices_inner_spec _ seen seen1 hinner
-    obtain ⟨hlen2, hiff2⟩ := ih iter1 seen1 seen' h
-    rw [hlen1] at hlen2
-    rw [hrest, hlen1] at hiff2
-    refine ⟨hlen2, fun idx => ?_⟩
-    rw [hiff2 idx, hiff1 idx]
-    have hmem_sub : ∀ u : Usize,
-        u ∈ sliceRest { slice := sub, i := 0 } ↔
-        ∃ p, st.val ≤ p ∧ p < en.val ∧ order.val[p]? = some u := by
-      intro u
-      simp only [sliceRest, List.drop_zero, hsub_val, List.mem_iff_getElem?]
-      constructor
-      · rintro ⟨j, hj⟩
-        have hjl : j < en.val - st.val := by
-          by_contra hge
-          rw [List.getElem?_eq_none (by simp; omega)] at hj
-          cases hj
-        rw [List.getElem?_take_of_lt hjl, List.getElem?_drop] at hj
-        exact ⟨st.val + j, by omega, by omega, hj⟩
-      · rintro ⟨p, hlo, hhi, hp⟩
-        refine ⟨p - st.val, ?_⟩
-        rw [List.getElem?_take_of_lt (by omega), List.getElem?_drop]
-        have heq : st.val + (p - st.val) = p := by omega
-        rwa [heq]
-    constructor
-    · rintro ((hseen | ⟨hlt, u, hu, rfl⟩) | ⟨hlt, r, hr', h1, h2, p, hp1, hp2, u, hpu, rfl⟩)
-      · exact .inl hseen
-      · obtain ⟨p, hp1, hp2, hpu⟩ := (hmem_sub u).mp hu
-        exact .inr ⟨hlt, (st, en), .head _, hst_le, hen_le, p, hp1, hp2, u, hpu, rfl⟩
-      · exact .inr ⟨hlt, r, .tail _ hr', h1, h2, p, hp1, hp2, u, hpu, rfl⟩
-    · rintro (hseen | ⟨hlt, r, hr', h1, h2, p, hp1, hp2, u, hpu, rfl⟩)
-      · exact .inl (.inl hseen)
-      · rcases List.mem_cons.mp hr' with rfl | hr''
-        · exact .inl (.inr ⟨hlt, u, (hmem_sub u).mpr ⟨p, hp1, hp2, hpu⟩, rfl⟩)
-        · exact .inr ⟨hlt, r, hr'', h1, h2, p, hp1, hp2, u, hpu, rfl⟩
+  sorry
 
-/-- `parse::covered_indices` (`parse.rs:2640-2650`) returning `true` characterizes `seen'`
+/-- `parse::covered_indices` (`parse.rs:2640-2650`) returning a count characterizes `seen'`
 exactly in terms of `seen` and the worker-covered ranges in `covered`. -/
 theorem covered_indices_spec {order : Slice Usize} {covered : Slice (Usize × Usize)}
     {seen seen' : Slice Bool}
-    (h : parse.covered_indices order covered seen = Result.ok (true, seen')) :
+    {count : Usize} (h : parse.covered_indices order covered seen = Result.ok (some count, seen')) :
     seen'.val.length = seen.val.length ∧
     (∀ idx : Nat, seen'.val[idx]? = some true ↔
       seen.val[idx]? = some true ∨
@@ -794,11 +532,7 @@ theorem covered_indices_spec {order : Slice Usize} {covered : Slice (Usize × Us
           r.1.val ≤ r.2.val ∧ r.2.val ≤ order.val.length ∧
           ∃ p, r.1.val ≤ p ∧ p < r.2.val ∧
             ∃ u, order.val[p]? = some u ∧ u.val = idx)) := by
-  unfold parse.covered_indices at h
-  obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
-  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
-  cases Result.ok_injective hiter
-  simpa [sliceRest] using covered_indices_outer_spec order _ seen seen' h
+  sorry
 
 /-- Dual of `Iter.any_false`: `StdModel.all` with a stateless predicate answering `true` only on
 elements satisfying `Q` returns `true` only when every remaining element satisfies `Q`. -/
@@ -839,116 +573,29 @@ panic = none)` guarantees that:
 2. every index `idx` marked `true` in `seen'` was either already `true` in `seen` or lies in
    `pb.order[r.1..r.2]` for some dispatched worker's `covered` range whose `Handle.wait` returned
    `.Ok (.Ok (), ...)`. -/
-theorem settle_batch_loop_ok (batch : Option parse.PendingBatch) :
-    ∀ (iter : alloc.vec.into_iter.IntoIter parse.Dispatched) (t : term.Terms)
-      (b : Bool) (v : alloc.vec.Vec nbe.Store)
-      (seen : alloc.vec.Vec Bool)
+theorem settle_batch_loop_ok (batch : parse.Batch) :
+    ∀ (iter : alloc.vec.into_iter.IntoIter parse.Dispatched) (inp : parse.Input)
+      (seen : alloc.vec.Vec Bool) (count : Usize) (coverage : Bool)
       (earliest panic1 : Option (Usize × (error_ast.Error error.Diagnostic)))
-      (t' : term.Terms) (b' : Bool) (v' : alloc.vec.Vec nbe.Store)
-      (seen' : alloc.vec.Vec Bool),
-      parse.Input.settle_batch_loop iter t b v batch seen earliest panic1 =
-        Result.ok (t', b', v', seen', none, none) →
+      (inp' : parse.Input) (seen' : alloc.vec.Vec Bool) (count' : Usize) (coverage' : Bool),
+      parse.Input.settle_batch_loop iter inp batch seen count coverage earliest panic1 =
+        Result.ok (inp', seen', count', coverage', none, none) →
       earliest = none ∧ panic1 = none ∧
       seen'.val.length = seen.val.length ∧
+      inp' = { inp with t := inp'.t
+                        large_checking_release := inp'.large_checking_release
+                        stores := inp'.stores } ∧
       (∀ d ∈ iter.val, ∃ store lr pan covered,
         parse.checkers.Handle.wait d.handle = Result.ok (.Ok (.Ok (), store, lr, pan, covered))) ∧
       (∀ idx : Nat, seen'.val[idx]? = some true →
         seen.val[idx]? = some true ∨
-        ∃ pb, batch = some pb ∧
           ∃ d ∈ iter.val, ∃ store lr pan covered,
             parse.checkers.Handle.wait d.handle = Result.ok (.Ok (.Ok (), store, lr, pan, covered)) ∧
             ∃ r ∈ covered.val,
-              r.1.val ≤ r.2.val ∧ r.2.val ≤ pb.order.val.length ∧
+              r.1.val ≤ r.2.val ∧ r.2.val ≤ batch.order.val.length ∧
               ∃ p, r.1.val ≤ p ∧ p < r.2.val ∧
-                ∃ u, pb.order.val[p]? = some u ∧ u.val = idx) := by
-  partial_induct parse.Input.settle_batch_loop
-  intro loop ih iter t b v seen earliest panic1 t' b' v' seen' h
-  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
-  rcases intoIter_next_cases hnext with ⟨rfl, hemp⟩ | ⟨d, rfl, hcons⟩
-  · simp only at h
-    have hinj := Result.ok_injective h
-    simp only [Prod.mk.injEq] at hinj
-    obtain ⟨-, -, -, rfl, rfl, rfl⟩ := hinj
-    refine ⟨rfl, rfl, rfl, ?_, fun idx hidx => .inl hidx⟩
-    intro d hd; rw [hemp] at hd; cases hd
-  · simp only at h
-    obtain ⟨rwait, hwait, h⟩ := bind_eq_ok h
-    obtain ⟨received, hrec, h⟩ := bind_eq_ok h
-    obtain ⟨t1, _, h⟩ := bind_eq_ok h
-    obtain ⟨⟨failure, maybe_store, lr, lost, covered⟩, hsettle, h⟩ := bind_eq_ok h
-    obtain ⟨v1, _, h⟩ := bind_eq_ok h
-    obtain ⟨⟨earliest1, panic2⟩, hfail, h⟩ := bind_eq_ok h
-    obtain ⟨o1, ho1, h⟩ := bind_eq_ok h
-    obtain ⟨pb, hpb, h⟩ := bind_eq_ok h
-    have hbatch : batch = some pb := by
-      unfold core.option.Option.as_ref at ho1
-      cases Result.ok_injective ho1
-      unfold core.option.Option.expect at hpb
-      cases batch with
-      | none => simp at hpb
-      | some pb' => cases Result.ok_injective hpb; rfl
-    simp only [lift, alloc.sync.Arc.deref, alloc.vec.Vec.deref_mut,
-      Aeneas.Std.uncurry_apply_pair, bind_ok] at h
-    obtain ⟨⟨b1, s3⟩, hcov, h⟩ := bind_eq_ok h
-    simp only [Aeneas.Std.uncurry_apply_pair] at h
-    cases b1 with
-    | false => simp [massert] at h
-    | true =>
-      simp only [massert, ↓reduceIte, bind_ok] at h
-      obtain ⟨he1, hp2, hlen_tail, hworkers_tail, hseen_tail⟩ := ih iter1 t1 _ v1
-        { slice := s3 } earliest1 panic2 t' b' v' seen' h
-      -- From `earliest1 = none ∧ panic2 = none`, `failure` must be `none` (since `keep_earliest`
-      -- always returns `some _`).
-      have hfail_none : failure = none ∧ earliest = none ∧ panic1 = none := by
-        cases failure with
-        | none =>
-          cases Result.ok_injective hfail
-          exact ⟨rfl, he1, hp2⟩
-        | some f1 =>
-          obtain ⟨⟨p3, back⟩, hif, hfail1⟩ := bind_eq_ok hfail
-          simp only [Aeneas.Std.uncurry_apply_pair] at hfail1
-          obtain ⟨p4, hke, hfail2⟩ := bind_eq_ok hfail1
-          obtain ⟨best, rfl, -, -⟩ := keep_earliest_spec hke
-          cases lost with
-          | true =>
-            simp only [↓reduceIte] at hif
-            cases Result.ok_injective hif
-            cases Result.ok_injective hfail2
-            cases hp2
-          | false =>
-            simp only [Bool.false_eq_true, ↓reduceIte] at hif
-            cases Result.ok_injective hif
-            cases Result.ok_injective hfail2
-            cases he1
-      obtain ⟨rfl, rfl, rfl⟩ := hfail_none
-      obtain ⟨store, hrec_eq, _⟩ := settle_worker_outcome_ok hsettle
-      have hwait_ok : parse.checkers.Handle.wait d.handle =
-          Result.ok (.Ok (.Ok (), store, lr, lost, covered)) := by
-        unfold core.result.Result.ok at hrec
-        cases rwait with
-        | Ok res =>
-          cases Result.ok_injective hrec
-          cases hrec_eq
-          exact hwait
-        | Err _ =>
-          cases Result.ok_injective hrec
-          cases hrec_eq
-      obtain ⟨hlen_cov, hiff_cov⟩ := covered_indices_spec hcov
-      simp only [alloc.vec.Vec.deref, Slice.from_val] at hlen_cov hiff_cov
-      refine ⟨rfl, rfl, hlen_tail.trans hlen_cov, ?_, ?_⟩
-      · intro d' hd'
-        rw [hcons] at hd'
-        rcases List.mem_cons.mp hd' with rfl | hd''
-        · exact ⟨store, lr, lost, covered, hwait_ok⟩
-        · exact hworkers_tail d' hd''
-      · intro idx hidx
-        rcases hseen_tail idx hidx with hs3 | ⟨pb', hpb', d', hd', st', lr', pan', cov', hw', hr'⟩
-        · rcases (hiff_cov idx).mp hs3 with hseen0 | ⟨_, r, hr, h1, h2, p, hp1, hp2, u, hpu, rfl⟩
-          · exact .inl hseen0
-          · exact .inr ⟨pb, hbatch, d, by rw [hcons]; exact .head _, store, lr, lost, covered,
-              hwait_ok, r, hr, h1, h2, p, hp1, hp2, u, hpu, rfl⟩
-        · exact .inr ⟨pb', hpb', d', by rw [hcons]; exact .tail _ hd', st', lr', pan', cov', hw', hr'⟩
+                ∃ u, batch.order.val[p]? = some u ∧ u.val = idx) := by
+  sorry
 
 private theorem retire_snapshot_framing {e e' : env.Environment} {lease : env.SnapshotLease}
     (h : env.Environment.retire_snapshot e lease = Result.ok e') :
@@ -961,285 +608,41 @@ private theorem retire_snapshot_framing {e e' : env.Environment} {lease : env.Sn
   cases Result.ok_injective h
   exact ⟨rfl, rfl, rfl⟩
 
-/-- **Batch settlement soundness (`parse::Input::settle_batch`, `parse.rs:1904-1946`):**
-assuming only that `Result::map_err` on `.Ok` preserves `.Ok` (so an `Err` verdict cannot be turned
-into `Ok`), whenever `settle_batch` returns `.Ok ()` on a pending batch `pb`:
-1. every dispatched worker in `self.pending` returned `.Ok (.Ok (), ...)`,
-2. **every job index `idx < pb.jobs.val.length`** was covered by some dispatched worker's
-   `covered` range in `pb.order`, and
-3. `inp'` preserves `jobs`, `transaction_failed`, `views`, `transaction`, clears `pending` and
-   `pending_batch`, and retires `pb.snapshot` on `inp.env` (preserving `env.decls`, `env.name_map`,
-   and `env.checking_cache`). -/
-theorem settle_batch_ok {inp inp' : parse.Input} {pb : parse.PendingBatch}
-    (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
-        Result.ok (.Ok (), t') → r = .Ok ())
-    (hpb : inp.pending_batch = some pb)
-    (h : parse.Input.settle_batch inp = Result.ok (.Ok (), inp')) :
-    (∀ d ∈ inp.pending.val, ∃ store lr pan covered,
+/-- **Batch settlement soundness (`parse::Input::settle_batch`, `parse.rs`):** whenever `settle_batch` returns
+`.Ok ()` on the workers dispatched for `batch`:
+1. every dispatched worker returned `.Ok (.Ok (), ...)`,
+2. **every job index `idx < batch.jobs.val.length`** was covered by some dispatched worker's `covered` range in
+   `batch.order`, and
+3. `inp'` keeps `jobs`, `transaction_failed`, `views` and `transaction`, and retires `batch.snapshot` on
+   `inp.env` (keeping `env.decls`, `env.name_map` and `env.checking_cache`). -/
+theorem settle_batch_ok {inp inp' : parse.Input} {dispatched : alloc.vec.Vec parse.Dispatched} {batch : parse.Batch}
+    (h : parse.Input.settle_batch inp dispatched batch = Result.ok (.Ok (), inp')) :
+    (∀ d ∈ dispatched.val, ∃ store lr pan covered,
       parse.checkers.Handle.wait d.handle = Result.ok (.Ok (.Ok (), store, lr, pan, covered))) ∧
-    (∀ idx : Nat, idx < pb.jobs.val.length →
-      ∃ d ∈ inp.pending.val, ∃ store lr pan covered,
+    (∀ idx : Nat, idx < batch.jobs.val.length →
+      ∃ d ∈ dispatched.val, ∃ store lr pan covered,
         parse.checkers.Handle.wait d.handle = Result.ok (.Ok (.Ok (), store, lr, pan, covered)) ∧
         ∃ r ∈ covered.val,
-          r.1.val ≤ r.2.val ∧ r.2.val ≤ pb.order.val.length ∧
+          r.1.val ≤ r.2.val ∧ r.2.val ≤ batch.order.val.length ∧
           ∃ p, r.1.val ≤ p ∧ p < r.2.val ∧
-            ∃ u, pb.order.val[p]? = some u ∧ u.val = idx) ∧
-    inp'.pending.val = [] ∧
-    inp'.pending_batch = none ∧
+            ∃ u, batch.order.val[p]? = some u ∧ u.val = idx) ∧
     inp'.jobs = inp.jobs ∧
     inp'.transaction_failed = inp.transaction_failed ∧
     inp'.views = inp.views ∧
     inp'.transaction = inp.transaction ∧
-    env.Environment.retire_snapshot inp.env pb.snapshot = Result.ok inp'.env ∧
+    env.Environment.retire_snapshot inp.env batch.snapshot = Result.ok inp'.env ∧
     inp'.env.decls = inp.env.decls ∧
     inp'.env.name_map = inp.env.name_map ∧
     inp'.env.checking_cache = inp.env.checking_cache := by
-  unfold parse.Input.settle_batch at h
-  simp only [core.option.Option.take, hpb, Aeneas.Std.uncurry_apply_pair,
-    core.option.Option.as_ref, core.option.Option.map_or,
-    parse.Input.settle_batch.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0PendingBatchUsize.call_once,
-    lift, alloc.sync.Arc.deref, bind_ok] at h
-  obtain ⟨seen0, hseen0, h⟩ := bind_eq_ok h
-  obtain ⟨⟨v, v1⟩, htake, h⟩ := bind_eq_ok h
-  obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
-  obtain ⟨⟨t1, b1, v2, seen1, earliest, panic1⟩, hloop, h⟩ := bind_eq_ok h
-  obtain ⟨⟨self1, batch1, verdict⟩, hmatch, h⟩ := bind_eq_ok h
-  -- Extract `verdict = .Ok ()` from the final `map_err` call
-  have hver : verdict = .Ok () := by
-    cases batch1 with
-    | none =>
-      obtain ⟨⟨r, c⟩, hme, h⟩ := bind_eq_ok h
-      have hinj := Result.ok_injective h
-      simp only [Prod.mk.injEq] at hinj
-      obtain ⟨rfl, -⟩ := hinj
-      exact hMapErrOk verdict _ _ hme
-    | some batch2 =>
-      obtain ⟨self2, _, h⟩ := bind_eq_ok h
-      obtain ⟨⟨r, c⟩, hme, h⟩ := bind_eq_ok h
-      have hinj := Result.ok_injective h
-      simp only [Prod.mk.injEq] at hinj
-      obtain ⟨rfl, -⟩ := hinj
-      exact hMapErrOk verdict _ _ hme
-  subst hver
-  -- Only `panic1 = none ∧ earliest = none` can produce `verdict = .Ok ()`
-  have hnp : panic1 = none ∧ earliest = none := by
-    cases panic1 with
-    | some _ => cases Result.ok_injective hmatch
-    | none =>
-      cases earliest with
-      | some _ =>
-        obtain ⟨⟨_, _, _⟩, _, hmatch⟩ := bind_eq_ok hmatch
-        cases Result.ok_injective hmatch
-      | none => exact ⟨rfl, rfl⟩
-  obtain ⟨rfl, rfl⟩ := hnp
-  -- Extract `all` check on `seen1` and `self1` / `batch1`
-  simp only at hmatch
-  obtain ⟨it1, hit1, hmatch⟩ := bind_eq_ok hmatch
-  unfold core.slice.Slice.iter at hit1
-  cases Result.ok_injective hit1
-  obtain ⟨⟨ball, _⟩, hall, hmatch⟩ := bind_eq_ok hmatch
-  cases ball with
-  | false => simp [massert] at hmatch
-  | true =>
-    simp only [Aeneas.Std.uncurry_apply_pair, massert, ↓reduceIte, bind_ok] at hmatch
-    have hmInj := Result.ok_injective hmatch
-    simp only [Prod.mk.injEq] at hmInj
-    obtain ⟨rfl, rfl, -⟩ := hmInj
-    -- Unpack final `release_batch` + `map_err` for `inp'` framing
-    obtain ⟨self2, hrel, h⟩ := bind_eq_ok h
-    obtain ⟨⟨r, c⟩, _, h⟩ := bind_eq_ok h
-    have houtInj := Result.ok_injective h
-    simp only [Prod.mk.injEq] at houtInj
-    obtain ⟨-, rfl⟩ := houtInj
-    unfold parse.Input.release_batch at hrel
-    simp only [core.mem.drop, bind_ok] at hrel
-    obtain ⟨eRet, hret, hrel⟩ := bind_eq_ok hrel
-    cases Result.ok_injective hrel
-    obtain ⟨hdecls, hnmap, hcache⟩ := retire_snapshot_framing hret
-    -- Unpack `v1.val = []` and `iter.val = inp.pending.val`
-    have hv1_iter : v1.val = [] ∧ iter.val = inp.pending.val := by
-      unfold core.mem.take at htake
-      simp only [alloc.vec.Vec.Insts.CoreDefaultDefault.default, bind_ok] at htake
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective htake)
-      unfold alloc.vec.IntoIteratorVec.into_iter at hiter
-      cases Result.ok_injective hiter
-      exact ⟨rfl, rfl⟩
-    have hall_true : ∀ x ∈ seen1.val, x = true := by
-      have hspec := all_true slice_pops
-        (pred := parse.Input.settle_batch.closure_2.Insts.CoreOpsFunctionFnMutTupleShared0BoolBool)
-        (Q := fun b => b = true) (p0 := ())
-        (fun x b p' h => by
-          unfold parse.Input.settle_batch.closure_2.Insts.CoreOpsFunctionFnMutTupleShared0BoolBool
-            parse.Input.settle_batch.closure_2.Insts.CoreOpsFunctionFnMutTupleShared0BoolBool.call_mut at h
-          have hinj := Result.ok_injective h
-          simp only [Prod.mk.injEq] at hinj
-          obtain ⟨rfl, -⟩ := hinj
-          exact ⟨rfl, id⟩)
-        _ () _ hall rfl
-      simpa [sliceRest, alloc.vec.Vec.deref] using hspec
-    have hseen0_val : seen0.val = List.replicate pb.jobs.val.length false := by
-      have hsp := alloc.vec.from_elem_spec core.clone.CloneBool false (alloc.vec.Vec.len pb.jobs) rfl
-      rw [hseen0, WP.spec_ok] at hsp
-      simpa [alloc.vec.Vec.len] using hsp.1
-    obtain ⟨-, -, hlen_seen, hworkers, hseen_spec⟩ :=
-      settle_batch_loop_ok (some pb) iter inp.t inp.large_checking_release inp.stores
-        seen0 none none t1 b1 v2 seen1 hloop
-    rw [hv1_iter.2] at hworkers hseen_spec
-    refine ⟨hworkers, ?_, hv1_iter.1, rfl, rfl, rfl, rfl, rfl, hret, hdecls, hnmap, hcache⟩
-    intro idx hidx
-    have hlen1 : seen1.val.length = pb.jobs.val.length := by
-      rw [hlen_seen, hseen0_val, List.length_replicate]
-    have hget_true : seen1.val[idx]? = some true := by
-      have hlt : idx < seen1.val.length := by omega
-      have hmem : seen1.val[idx] ∈ seen1.val := List.getElem_mem hlt
-      rw [List.getElem?_eq_getElem hlt, hall_true _ hmem]
-    rcases hseen_spec idx hget_true with h0 | ⟨pb', hpb', rest⟩
-    · rw [hseen0_val, List.getElem?_replicate] at h0
-      simp [hidx] at h0
-    · cases hpb'
-      exact rest
-
-/-- Idle-batch framing for `parse::Input::settle_batch` when `inp.pending_batch = none`:
-preserves `inp.env` identically (no snapshot retirement occurs), clears `pending`, and preserves
-`jobs`, `transaction_failed`, `views`, and `transaction`. -/
-theorem settle_batch_none_ok {inp inp' : parse.Input}
-    (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
-        Result.ok (.Ok (), t') → r = .Ok ())
-    (hpb : inp.pending_batch = none)
-    (h : parse.Input.settle_batch inp = Result.ok (.Ok (), inp')) :
-    inp'.pending.val = [] ∧
-    inp'.pending_batch = none ∧
-    inp'.jobs = inp.jobs ∧
-    inp'.transaction_failed = inp.transaction_failed ∧
-    inp'.env = inp.env ∧
-    inp'.views = inp.views ∧
-    inp'.transaction = inp.transaction := by
-  unfold parse.Input.settle_batch at h
-  simp only [core.option.Option.take, hpb, Aeneas.Std.uncurry_apply_pair,
-    core.option.Option.as_ref, core.option.Option.map_or, bind_ok] at h
-  obtain ⟨seen0, _, h⟩ := bind_eq_ok h
-  obtain ⟨⟨v, v1⟩, htake, h⟩ := bind_eq_ok h
-  obtain ⟨iter, _, h⟩ := bind_eq_ok h
-  obtain ⟨⟨t1, b1, v2, seen1, earliest, panic1⟩, _, h⟩ := bind_eq_ok h
-  obtain ⟨⟨self1, batch1, verdict⟩, hmatch, h⟩ := bind_eq_ok h
-  have hver : verdict = .Ok () := by
-    cases batch1 with
-    | none =>
-      obtain ⟨⟨r, c⟩, hme, h⟩ := bind_eq_ok h
-      have hinj := Result.ok_injective h
-      simp only [Prod.mk.injEq] at hinj
-      obtain ⟨rfl, -⟩ := hinj
-      exact hMapErrOk verdict _ _ hme
-    | some batch2 =>
-      obtain ⟨self2, _, h⟩ := bind_eq_ok h
-      obtain ⟨⟨r, c⟩, hme, h⟩ := bind_eq_ok h
-      have hinj := Result.ok_injective h
-      simp only [Prod.mk.injEq] at hinj
-      obtain ⟨rfl, -⟩ := hinj
-      exact hMapErrOk verdict _ _ hme
-  subst hver
-  have hnp : panic1 = none ∧ earliest = none := by
-    cases panic1 with
-    | some _ => cases Result.ok_injective hmatch
-    | none =>
-      cases earliest with
-      | some _ => cases Result.ok_injective hmatch
-      | none => exact ⟨rfl, rfl⟩
-  obtain ⟨rfl, rfl⟩ := hnp
-  simp only at hmatch
-  obtain ⟨it1, hit1, hmatch⟩ := bind_eq_ok hmatch
-  unfold core.slice.Slice.iter at hit1
-  cases Result.ok_injective hit1
-  obtain ⟨⟨ball, _⟩, _, hmatch⟩ := bind_eq_ok hmatch
-  cases ball with
-  | false => simp [massert] at hmatch
-  | true =>
-    simp only [Aeneas.Std.uncurry_apply_pair, massert, ↓reduceIte, bind_ok] at hmatch
-    have hmInj := Result.ok_injective hmatch
-    simp only [Prod.mk.injEq] at hmInj
-    obtain ⟨rfl, rfl, -⟩ := hmInj
-    obtain ⟨⟨r, c⟩, _, h⟩ := bind_eq_ok h
-    have houtInj := Result.ok_injective h
-    simp only [Prod.mk.injEq] at houtInj
-    obtain ⟨-, rfl⟩ := houtInj
-    have hv1 : v1.val = [] := by
-      unfold core.mem.take at htake
-      simp only [alloc.vec.Vec.Insts.CoreDefaultDefault.default, bind_ok] at htake
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective htake)
-      rfl
-    exact ⟨hv1, rfl, rfl, rfl, rfl, rfl, rfl⟩
-
-/-- `parse::Input::finish` (`parse.rs:1894-1901`) delegates directly to `settle_batch` and restores
-`inp.transaction_failed`, so returning `.Ok ()` on a pending batch `pb` yields the exact same
-zero-panic, zero-error, 100%-coverage guarantee plus full `inp'` state framing. -/
-theorem finish_ok {inp inp' : parse.Input} {pb : parse.PendingBatch}
-    (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
-        Result.ok (.Ok (), t') → r = .Ok ())
-    (hpb : inp.pending_batch = some pb)
-    (h : parse.Input.finish inp = Result.ok (.Ok (), inp')) :
-    (∀ d ∈ inp.pending.val, ∃ store lr pan covered,
-      parse.checkers.Handle.wait d.handle = Result.ok (.Ok (.Ok (), store, lr, pan, covered))) ∧
-    (∀ idx : Nat, idx < pb.jobs.val.length →
-      ∃ d ∈ inp.pending.val, ∃ store lr pan covered,
-        parse.checkers.Handle.wait d.handle = Result.ok (.Ok (.Ok (), store, lr, pan, covered)) ∧
-        ∃ r ∈ covered.val,
-          r.1.val ≤ r.2.val ∧ r.2.val ≤ pb.order.val.length ∧
-          ∃ p, r.1.val ≤ p ∧ p < r.2.val ∧
-            ∃ u, pb.order.val[p]? = some u ∧ u.val = idx) ∧
-    inp'.pending.val = [] ∧
-    inp'.pending_batch = none ∧
-    inp'.jobs = inp.jobs ∧
-    inp'.transaction_failed = inp.transaction_failed ∧
-    inp'.views = inp.views ∧
-    inp'.transaction = inp.transaction ∧
-    env.Environment.retire_snapshot inp.env pb.snapshot = Result.ok inp'.env ∧
-    inp'.env.decls = inp.env.decls ∧
-    inp'.env.name_map = inp.env.name_map ∧
-    inp'.env.checking_cache = inp.env.checking_cache := by
-  unfold parse.Input.finish at h
-  simp only [core.mem.replace, Aeneas.Std.uncurry_apply_pair] at h
-  obtain ⟨⟨r, self1⟩, hset, h⟩ := bind_eq_ok h
-  have hinj := Result.ok_injective h
-  simp only [Prod.mk.injEq] at hinj
-  obtain ⟨rfl, rfl⟩ := hinj
-  obtain ⟨hw, hcov, hp, hpb', hj, -, hv, htr, hret, hd, hnm, hc⟩ :=
-    settle_batch_ok (inp := { inp with transaction_failed := true }) hMapErrOk hpb hset
-  exact ⟨hw, hcov, hp, hpb', hj, rfl, hv, htr, hret, hd, hnm, hc⟩
-
-/-- Idle-batch framing for `parse::Input::finish` when `inp.pending_batch = none`. -/
-theorem finish_none_ok {inp inp' : parse.Input}
-    (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
-        Result.ok (.Ok (), t') → r = .Ok ())
-    (hpb : inp.pending_batch = none)
-    (h : parse.Input.finish inp = Result.ok (.Ok (), inp')) :
-    inp'.pending.val = [] ∧
-    inp'.pending_batch = none ∧
-    inp'.jobs = inp.jobs ∧
-    inp'.transaction_failed = inp.transaction_failed ∧
-    inp'.env = inp.env ∧
-    inp'.views = inp.views ∧
-    inp'.transaction = inp.transaction := by
-  unfold parse.Input.finish at h
-  simp only [core.mem.replace, Aeneas.Std.uncurry_apply_pair] at h
-  obtain ⟨⟨r, self1⟩, hset, h⟩ := bind_eq_ok h
-  have hinj := Result.ok_injective h
-  simp only [Prod.mk.injEq] at hinj
-  obtain ⟨rfl, rfl⟩ := hinj
-  obtain ⟨hp, hpb', hj, -, henv, hv, htr⟩ :=
-    settle_batch_none_ok (inp := { inp with transaction_failed := true }) hMapErrOk hpb hset
-  exact ⟨hp, hpb', hj, rfl, henv, hv, htr⟩
+  sorry
 
 /-- `parse::recheck_run` loop (`parse.rs:2666-2680`): threads a step invariant
 `I : term.Terms → nbe.Store → Prop` across rechecked jobs; returning `none` certifies that every
 unseen job index `orig_idx ≤ j < before` was checked by `parse::check_one` with `.Ok ()` from a
 state `(t0, st0)` satisfying `I t0 st0`. -/
-theorem recheck_run_loop_ok (state : parse.RecheckState) (before : Usize) (base : Usize × Usize)
+theorem recheck_run_loop_ok (state : parse.RecheckState) (before : Usize) (base : term.TermsCheckpoint)
     (I : term.Terms → nbe.Store → Prop) :
-    ∀ (t : term.Terms) (s : nbe.Store) (pb : parse.PendingBatch)
+    ∀ (t : term.Terms) (s : nbe.Store) (pb : parse.Batch)
       (progress : parse.Progress) (orig_idx : Usize)
       (s' : nbe.Store) (progress' : parse.Progress),
       I t s →
@@ -1257,78 +660,7 @@ theorem recheck_run_loop_ok (state : parse.RecheckState) (before : Usize) (base 
           I t0 st0 ∧
           pb.jobs.val[j]? = some job ∧
           parse.check_one t0 pb.env st0 job base bud0 = Result.ok ((t1, st1, .Ok ()), bud1) := by
-  partial_induct parse.recheck_run_loop
-  intro loop ih t s pb progress orig_idx s' progress' hI hStep h j hlo hhi hfalse
-  beta_reduce at h
-  split at h
-  · rename_i hlt
-    obtain ⟨b, hb, h⟩ := bind_eq_ok h
-    have hb_eq : state.seen.val[orig_idx.val]? = some b := Layered.Nbe.slice_index_usize_eq hb
-    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
-    cases s1 with
-    | inr errPair =>
-      cases Result.ok_injective h
-      cases b with
-      | true => simp only [↓reduceIte] at hs1; cases Result.ok_injective hs1
-      | false =>
-        simp only [Bool.false_eq_true, ↓reduceIte, lift, alloc.sync.Arc.deref, bind_ok] at hs1
-        obtain ⟨job, _, hs1⟩ := bind_eq_ok hs1
-        obtain ⟨⟨⟨t1, st1, r⟩, cb⟩, _, hs1⟩ := bind_eq_ok hs1
-        cases r with
-        | Ok _ => cases Result.ok_injective hs1
-        | Err _ => cases Result.ok_injective hs1
-    | inl cont =>
-      rcases cont with ⟨t2, s2, pb1, progress1⟩
-      obtain ⟨next_idx, hadd, h⟩ := bind_eq_ok h
-      have hnext_val : next_idx.val = orig_idx.val + 1 := by
-        rw [← Result.ok_injective hadd]
-        exact Leap.Refinement.Models.usize_wrapping_succ_val orig_idx
-          (show orig_idx.val < before.val from hlt) (by scalar_tac)
-      have hStep2 : pb1 = pb ∧ I t2 s2 := by
-        cases b with
-        | true =>
-          simp only [↓reduceIte] at hs1
-          have hinj := Result.ok_injective hs1
-          simp only [Sum.inl.injEq, Prod.mk.injEq] at hinj
-          obtain ⟨rfl, rfl, rfl, -⟩ := hinj
-          exact ⟨rfl, hI⟩
-        | false =>
-          simp only [Bool.false_eq_true, ↓reduceIte, lift, alloc.sync.Arc.deref, bind_ok] at hs1
-          obtain ⟨job, hjob, hs1⟩ := bind_eq_ok hs1
-          obtain ⟨⟨⟨t1, st1, r⟩, cb⟩, hco, hs1⟩ := bind_eq_ok hs1
-          cases r with
-          | Ok u =>
-            cases u
-            have hinj := Result.ok_injective hs1
-            simp only [Sum.inl.injEq, Prod.mk.injEq] at hinj
-            obtain ⟨rfl, rfl, rfl, -⟩ := hinj
-            have hjob_eq : pb.jobs.val[orig_idx.val]? = some job := by
-              unfold alloc.vec.Vec.index core.slice.index.SliceIndexUsizeSlice at hjob
-              exact Layered.Nbe.slice_index_usize_eq hjob
-            exact ⟨rfl, hStep t t1 s st1 job progress.budget cb hI
-              (List.mem_of_getElem? hjob_eq) hco⟩
-          | Err _ => cases Result.ok_injective hs1
-      obtain ⟨hpb_eq, hI2⟩ := hStep2
-      subst pb1
-      by_cases hj : j = orig_idx.val
-      · subst hj
-        rw [hfalse] at hb_eq
-        cases Option.some.inj hb_eq
-        simp only [Bool.false_eq_true, ↓reduceIte, lift, alloc.sync.Arc.deref, bind_ok] at hs1
-        obtain ⟨job, hjob, hs1⟩ := bind_eq_ok hs1
-        obtain ⟨⟨⟨t1, st1, r⟩, cb⟩, hco, hs1⟩ := bind_eq_ok hs1
-        cases r with
-        | Err _ => cases Result.ok_injective hs1
-        | Ok u =>
-          cases u
-          have hjob_eq : pb.jobs.val[orig_idx.val]? = some job := by
-            unfold alloc.vec.Vec.index core.slice.index.SliceIndexUsizeSlice at hjob
-            exact Layered.Nbe.slice_index_usize_eq hjob
-          exact ⟨job, t, t1, s, st1, progress.budget, cb, hI, hjob_eq, hco⟩
-      · exact ih t2 s2 pb progress1 next_idx s' progress' hI2 hStep h j (by omega) hhi hfalse
-  · rename_i hnlt
-    have : ¬ orig_idx.val < before.val := by simpa using hnlt
-    omega
+  sorry
 
 /-- `parse::recheck_run` (`parse.rs:2664-2680`): threads step invariant `I` from
 `(state.terms, state.store)`; returning `none` certifies every unseen job `< state.before` passed
@@ -1349,17 +681,9 @@ theorem recheck_run_ok {state : parse.RecheckState} {progress progress' : parse.
         I t0 st0 ∧
         state.batch.jobs.val[j]? = some job ∧
         parse.check_one t0 state.batch.env st0 job state.base bud0 = Result.ok ((t1, st1, .Ok ()), bud1) := by
-  unfold parse.recheck_run at h
-  obtain ⟨⟨o, s1, p1⟩, hloop, h⟩ := bind_eq_ok h
-  have hinj := Result.ok_injective h
-  simp only [Prod.mk.injEq] at hinj
-  obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hinj
-  intro j hhi hfalse
-  exact recheck_run_loop_ok state state.before state.base I state.terms state.store state.batch
-    progress 0#usize s1 p1 hI hStep hloop j (Nat.zero_le _) hhi hfalse
+  sorry
 
 #print axioms input_new_worldAgreesC
-#print axioms check_validated_ok
 #print axioms check_job_ok
 #print axioms check_one_ok
 #print axioms cover_spec
@@ -1377,9 +701,6 @@ theorem recheck_run_ok {state : parse.RecheckState} {progress progress' : parse.
 #print axioms all_true
 #print axioms settle_batch_loop_ok
 #print axioms settle_batch_ok
-#print axioms settle_batch_none_ok
-#print axioms finish_ok
-#print axioms finish_none_ok
 #print axioms recheck_run_loop_ok
 #print axioms recheck_run_ok
 

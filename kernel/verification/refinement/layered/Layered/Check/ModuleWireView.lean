@@ -785,7 +785,7 @@ theorem ReaderBinds.after_cells_eq_wireViews {H : Type} {inst : parse.artifact.S
     {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
     (call : ReaderBinds inst hasher before after arg bytes expected tag)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (ready : WriterEntryReady before) (unmasked : before.views.partial_definitions.val = [])
     (registry : RegistryUniversesOK before) {prior : U32 → Option env.Decl} (table : EnvRows before.env prior)
@@ -884,7 +884,7 @@ theorem ReaderBinds.after_cells_eq_wireViews {H : Type} {inst : parse.artifact.S
     call.opened_rows_registry arc mapErrOk table unmasked
   obtain ⟨prepared, distinct⟩ := call.replay.payload_prefix_fresh
   obtain ⟨declarations, payTrace, payNames, replayRows, _⟩ := call.replayed_rows openedRows
-  have hNodeGrowToAfterTerms : ArenaExtends before.t.scope.nodes call.replay.afterTerms.t.scope.nodes :=
+  have hNodeGrowToAfterTerms : TermArenasExtend before.t.scope call.replay.afterTerms.t.scope :=
     (call.syntax_store_of_ready arc mapErr mapErrOk ready unmasked registry).2.2.2.2.1
   have hEffTypes : ∀ key row, effective key = some row → TermClosed call.replay.afterTerms.t row.ty := by
     intro key row found
@@ -913,7 +913,7 @@ theorem ReaderBinds.after_cells_eq_wireViews {H : Type} {inst : parse.artifact.S
   have hTablesToAfterLevels : ArenaExtends call.replay.afterTables.t.u.levels after.t.u.levels := by
     rw [finalTerms, ← dirTerms, ← afterTermsLevelsEq]
     exact payLevelGrow
-  have hTermsToAfterNodes : ArenaExtends call.replay.afterTerms.t.scope.nodes after.t.scope.nodes := by
+  have hTermsToAfterNodes : TermArenasExtend call.replay.afterTerms.t.scope after.t.scope := by
     rw [finalTerms]
     exact payNodeGrow
   -- 3. Tie decoded SectionRecords to levelRun and termTrace.
@@ -1095,7 +1095,7 @@ theorem external_source_levels_placed {LaterOp : Type → Type} {b : BuildIdenti
     {srcCells : Cells Nat} {ρ : Reloc}
     (l : ReceiverLocalAt I a epoch)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (ready : WriterEntryReady l.before) (unmasked : l.before.views.partial_definitions.val = [])
     (registry : RegistryUniversesOK l.before)
@@ -1174,7 +1174,7 @@ theorem external_source_trees_placed {LaterOp : Type → Type} {b : BuildIdentit
     {srcCells : Cells Nat} {ρ : Reloc}
     (l : ReceiverLocalAt I a epoch)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (ready : WriterEntryReady l.before) (unmasked : l.before.views.partial_definitions.val = [])
     (registry : RegistryUniversesOK l.before)
@@ -1281,7 +1281,7 @@ theorem external_source_section_row_placed {LaterOp : Type → Type} {b : BuildI
     {srcCells : Cells Nat} {srcRow : RowView Nat} {ρ : Reloc}
     (l : ReceiverLocalAt I a epoch)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (ready : WriterEntryReady l.before) (unmasked : l.before.views.partial_definitions.val = [])
     (registry : RegistryUniversesOK l.before)

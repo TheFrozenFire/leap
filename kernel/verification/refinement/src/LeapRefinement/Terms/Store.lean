@@ -1,5 +1,6 @@
 module
 
+public import LeapRefinement.Terms.ArenaWF
 public import LeapRefinement.Terms.Arena
 public import LeapRefinement.Terms.Unpack
 
@@ -29,13 +30,13 @@ def termLen (sc : scope_backend.Storage) : Nat := arenaLen sc.packed
 when it writes: a handle fits in `u32`, the `Let`/`Proj` payloads and literals grow only with a
 packed cell, and pooled universe arguments and wide masks stay below `WIDE_BIT`. -/
 structure TermStoreWF (sc : scope_backend.Storage) : Prop where
-  packed : InMemoryArenaWF sc.packed
-  extra : InMemoryArenaWF sc.extra
-  level_args : InMemoryArenaWF sc.level_args
-  wide_masks : InMemoryArenaWF sc.wide_masks
-  nats : InMemoryArenaWF sc.nats
-  strs : InMemoryArenaWF sc.strs
-  free_bounds : InMemoryArenaWF sc.free_bounds
+  packed : ArenaWF sc.packed
+  extra : ArenaWF sc.extra
+  level_args : ArenaWF sc.level_args
+  wide_masks : ArenaWF sc.wide_masks
+  nats : ArenaWF sc.nats
+  strs : ArenaWF sc.strs
+  free_bounds : ArenaWF sc.free_bounds
   packedBound : arenaLen sc.packed ≤ U32.max
   extraLe : arenaLen sc.extra ≤ arenaLen sc.packed
   natsLe : arenaLen sc.nats ≤ arenaLen sc.packed
@@ -43,18 +44,18 @@ structure TermStoreWF (sc : scope_backend.Storage) : Prop where
   levelArgsBound : arenaLen sc.level_args < 2 ^ 31
   wideMasksBound : arenaLen sc.wide_masks < 2 ^ 31
 
-theorem termCell_none_of_ge {sc : scope_backend.Storage} (hwf : InMemoryArenaWF sc.packed) {i : Nat}
+theorem termCell_none_of_ge {sc : scope_backend.Storage} (hwf : ArenaWF sc.packed) {i : Nat}
     (hge : termLen sc ≤ i) : termCell sc i = none := by
   unfold termCell
-  rw [arenaCell_none_of_ge hwf hge]
+  rw [hwf.past i hge]
   rfl
 
-theorem termCell_some_lt {sc : scope_backend.Storage} (hwf : InMemoryArenaWF sc.packed) {i : Nat}
+theorem termCell_some_lt {sc : scope_backend.Storage} (hwf : ArenaWF sc.packed) {i : Nat}
     {x : expr_ast.Node} (h : termCell sc i = some x) : i < termLen sc := by
   unfold termCell at h
   simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
   obtain ⟨p, hp, -⟩ := h
-  exact arenaCell_some_lt hwf hp
+  exact hwf.some_lt hp
 
 /-- Every node `s` reads at a handle, `t` reads at the same handle. -/
 def TermCellsExtend (s t : scope_backend.Storage) : Prop :=
@@ -75,16 +76,14 @@ structure TermArenasExtend (s t : scope_backend.Storage) : Prop where
   wide_masks : ArenaExtends s.wide_masks t.wide_masks
   nats : ArenaExtends s.nats t.nats
   strs : ArenaExtends s.strs t.strs
-  free_bounds : ArenaExtends s.free_bounds t.free_bounds
 
 theorem TermArenasExtend.refl (s : scope_backend.Storage) : TermArenasExtend s s :=
-  ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩
+  ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩
 
 theorem TermArenasExtend.trans {a b c : scope_backend.Storage}
     (h₁ : TermArenasExtend a b) (h₂ : TermArenasExtend b c) : TermArenasExtend a c :=
   ⟨h₁.packed.trans h₂.packed, h₁.extra.trans h₂.extra, h₁.level_args.trans h₂.level_args,
-    h₁.wide_masks.trans h₂.wide_masks, h₁.nats.trans h₂.nats, h₁.strs.trans h₂.strs,
-    h₁.free_bounds.trans h₂.free_bounds⟩
+    h₁.wide_masks.trans h₂.wide_masks, h₁.nats.trans h₂.nats, h₁.strs.trans h₂.strs⟩
 
 private theorem list_mapM_option_mono {α β : Type} {f g : α → Option β}
     (hfg : ∀ a b, f a = some b → g a = some b) :

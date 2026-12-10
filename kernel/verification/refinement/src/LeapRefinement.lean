@@ -7,6 +7,7 @@ public import LeapRefinement.Session.Semantic
 public import LeapRefinement.Fixpoint
 public import LeapRefinement.Models.Host
 public import LeapRefinement.Terms.Arena
+public import LeapRefinement.Terms.ArenaWF
 public import LeapRefinement.Terms.Subst
 public import LeapRefinement.Terms.NodeEq
 public import LeapRefinement.Terms.CalculusBridge

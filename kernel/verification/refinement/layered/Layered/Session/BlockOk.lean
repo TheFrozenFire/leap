@@ -22,18 +22,18 @@ namespace Layered.Session
 /-- The physical facts at a successful `add_typed`'s output `out` from its input `input`. -/
 def AddTypedPhys (input out : parse.Input) : Prop :=
   StoreOK out.t.u.levels out.t.scope ∧ LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧
-    ArenaExtends input.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends input.t.u.levels out.t.u.levels ∧
+    TermArenasExtend input.t.scope out.t.scope ∧ ArenaExtends input.t.u.levels out.t.u.levels ∧
     ArenaExtends input.env.names out.env.names ∧ NameTablesOK out.env ∧
     nbe.Known.new out.env synthetic.Context.LIVE = nbe.Known.new input.env synthetic.Context.LIVE ∧
     (∀ W', NativeOK W' ⟨out.checks, out.env⟩ → StoreInv W' Ghost.init out.checks out.env) ∧
-    HolderOK out.t out.env out.checks.verdict_known out.checks.native ∧
+    HolderOK out.t out.env out.package_verdicts.1 out.package_verdicts.2 ∧
     (DepClosed input → DepClosed out ∧ out.recording_deps = input.recording_deps ∧
       (input.recording_deps = false → out.dep_graph.owner = input.dep_graph.owner)) ∧
     ∃ R, EnvOK out.t out.env synthetic.Context.LIVE R
 
 /-- `inductive::add_typed` (`inductive.rs:518-557`) on a block of either safety returns the physical facts on success, from
 `add_typed_flat_ok` when the nested pass finds no nesting and from `hNested` on the nested arm of the same run. -/
-theorem add_typed_phys_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsValidateFrame)
+theorem add_typed_phys_ok (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsValidateFrame)
     (hauth : AuthorizedMono) (hccr : ComputationRulesFrame)
     {rows : U32 → Option env.Decl} {input out : parse.Input} {block : declaration.InductiveBlock} {kn : nbe.Known}
     (vf : VerifierFrame)
@@ -44,7 +44,7 @@ theorem add_typed_phys_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
     (unpacked : input.env.name_map.flat = none) (idle : input.views.current = none)
     (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
       U32.Insts.Leap_kernelStorageStableHash input.views.local = Result.ok 0#usize)
-    (checks : HolderOK input.t input.env input.checks.verdict_known input.checks.native)
+    (checks : HolderOK input.t input.env input.package_verdicts.1 input.package_verdicts.2)
     (base : HolderOK input.t input.env input.base_verdicts.1 input.base_verdicts.2)
     (guard : ∀ W' ev', NativeOK W' ⟨input.checks, ev'⟩ → StoreInv W' Ghost.init input.checks ev')
     (hntI : NameTablesOK input.env)
@@ -62,7 +62,7 @@ theorem add_typed_phys_ok (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
     (h : inductive.add_typed input block = Result.ok (.Ok (), out)) : AddTypedPhys input out := by
   obtain ⟨inds, ctors, header, input1, recorded, input3, recnames, nst1, inp2, -, -, hbh, hcb, hrec, hres,
     ⟨nst, inp1', hnew, hrep⟩, hflat⟩ :=
-    add_typed_flat_ok hNP hRA hbv hauth hccr vf hokI hlwI hinstI hEI hKI cached hclosed unpacked idle localLen checks
+    add_typed_flat_ok hRA hbv hauth hccr vf hokI hlwI hinstI hEI hKI cached hclosed unpacked idle localLen checks
       base guard hntI h
   by_cases hm : nst1.mapping.val = []
   · obtain ⟨a, b, c, d, e, f, g, k, st, hold, -, R, hE, -, dep⟩ := hflat hm

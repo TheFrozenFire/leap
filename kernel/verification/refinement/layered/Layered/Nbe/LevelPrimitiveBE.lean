@@ -38,7 +38,7 @@ private theorem pack_inj_u32 {a1 b1 a2 b2 : U32}
 
 theorem definitely_positive_lvlEval {source : verified_arena.Arena level_ast.Univ}
     {a : U32} {u : Lvl}
-    (hw : InMemoryArenaWF source)
+    (hw : ArenaWF source)
     (hu : LvlEval (arenaCell source) a u)
     (h : verified_universe.definitely_positive source a = ok true) :
     u.Positive := by
@@ -47,7 +47,7 @@ theorem definitely_positive_lvlEval {source : verified_arena.Arena level_ast.Uni
     rw [verified_universe.definitely_positive.eq_def] at h
     simp only [lift, bind_ok] at h
     obtain ⟨o, ho, h⟩ := bind_eq_ok h
-    have hn := arena_try_get ho hw
+    have hn := (arenaCell_of_try_get ho).symm
     simp only [U32.cast_Usize_val_eq, hi] at hn
     rw [hn] at h
     simp at h
@@ -55,7 +55,7 @@ theorem definitely_positive_lvlEval {source : verified_arena.Arena level_ast.Uni
     rw [verified_universe.definitely_positive.eq_def] at h
     simp only [lift, bind_ok] at h
     obtain ⟨o, ho, h⟩ := bind_eq_ok h
-    have hn := arena_try_get ho hw
+    have hn := (arenaCell_of_try_get ho).symm
     simp only [U32.cast_Usize_val_eq, hi] at hn
     rw [hn] at h
     simp at h
@@ -66,7 +66,7 @@ theorem definitely_positive_lvlEval {source : verified_arena.Arena level_ast.Uni
     rw [verified_universe.definitely_positive.eq_def] at h
     simp only [lift, bind_ok] at h
     obtain ⟨o, ho, h⟩ := bind_eq_ok h
-    have hn := arena_try_get ho hw
+    have hn := (arenaCell_of_try_get ho).symm
     simp only [U32.cast_Usize_val_eq, hi] at hn
     rw [hn] at h
     dsimp only at h
@@ -88,7 +88,7 @@ theorem definitely_positive_lvlEval {source : verified_arena.Arena level_ast.Uni
     rw [verified_universe.definitely_positive.eq_def] at h
     simp only [lift, bind_ok] at h
     obtain ⟨o, ho, h⟩ := bind_eq_ok h
-    have hn := arena_try_get ho hw
+    have hn := (arenaCell_of_try_get ho).symm
     simp only [U32.cast_Usize_val_eq, hi] at hn
     rw [hn] at h
     dsimp only at h
@@ -260,7 +260,7 @@ private theorem substitute_lvlEval_aux {params args : Slice U32} {vals : List Lv
     rw [verified_level_subst.substitute.eq_def] at h
     simp only [lift, bind_ok] at h
     obtain ⟨node, hget, h⟩ := bind_eq_ok h
-    have hcell := arena_get hget hw.mem
+    have hcell := arenaCell_of_get hget
     simp only [U32.cast_Usize_val_eq, hi'] at hcell
     cases Option.some.inj hcell
     simp only [bind_ok] at h
@@ -272,7 +272,7 @@ private theorem substitute_lvlEval_aux {params args : Slice U32} {vals : List Lv
     rw [verified_level_subst.substitute.eq_def] at h
     simp only [lift, bind_ok] at h
     obtain ⟨node, hget, h⟩ := bind_eq_ok h
-    have hcell := arena_get hget hw.mem
+    have hcell := arenaCell_of_get hget
     simp only [U32.cast_Usize_val_eq, hi'] at hcell
     cases Option.some.inj hcell
     simp only [Aeneas.Std.bind_assoc] at h
@@ -297,7 +297,7 @@ private theorem substitute_lvlEval_aux {params args : Slice U32} {vals : List Lv
     rw [verified_level_subst.substitute.eq_def] at h
     simp only [lift, bind_ok] at h
     obtain ⟨node, hget, h⟩ := bind_eq_ok h
-    have hcell := arena_get hget hw.mem
+    have hcell := arenaCell_of_get hget
     simp only [U32.cast_Usize_val_eq, hi'] at hcell
     cases Option.some.inj hcell
     simp only [Aeneas.Std.bind_assoc] at h
@@ -318,7 +318,7 @@ private theorem substitute_lvlEval_aux {params args : Slice U32} {vals : List Lv
     rw [verified_level_subst.substitute.eq_def] at h
     simp only [lift, bind_ok] at h
     obtain ⟨node, hget, h⟩ := bind_eq_ok h
-    have hcell := arena_get hget hw.mem
+    have hcell := arenaCell_of_get hget
     simp only [U32.cast_Usize_val_eq, hi'] at hcell
     cases Option.some.inj hcell
     simp only [bind_ok] at h
@@ -353,7 +353,7 @@ private theorem substitute_lvlEval_aux {params args : Slice U32} {vals : List Lv
     rw [verified_level_subst.substitute.eq_def] at h
     simp only [lift, bind_ok] at h
     obtain ⟨node, hget, h⟩ := bind_eq_ok h
-    have hcell := arena_get hget hw.mem
+    have hcell := arenaCell_of_get hget
     simp only [U32.cast_Usize_val_eq, hi'] at hcell
     cases Option.some.inj hcell
     simp only [bind_ok] at h
@@ -512,7 +512,7 @@ theorem StoreExtends.of_universes {s s' : nbe.Store} {env : env.Environment}
 
 /-- Source-arena level agreement with `W.level`. -/
 def SourceLevelsMatch (W : World) (t : term.Terms) : Prop :=
-  InMemoryArenaWF t.u.levels ∧
+  ArenaWF t.u.levels ∧
   (∀ l u, LvlEval (arenaCell t.u.levels) l u → W.level l = some u) ∧
   ∀ l u, l.val < arenaLen t.u.levels → W.level l = some u → LvlEval (arenaCell t.u.levels) l u
 
@@ -602,7 +602,7 @@ private theorem import_level_spec_aux {W : World} {t : term.Terms}
       exact ⟨hw, .refl _, hcl, himp, hread, hm, rfl⟩
     | none =>
       obtain ⟨un, hun, h⟩ := bind_eq_ok h
-      have hcell := arena_get hun (ht ▸ hsrc.1)
+      have hcell := arenaCell_of_get hun
       rw [cast_u32_usize_val, ht, hi] at hcell
       cases Option.some.inj hcell
       obtain ⟨⟨e1, node⟩, hpair, h⟩ := bind_eq_ok h
@@ -625,7 +625,7 @@ private theorem import_level_spec_aux {W : World} {t : term.Terms}
       exact ⟨hw, .refl _, hcl, himp, hread, hm, rfl⟩
     | none =>
       obtain ⟨un, hun, h⟩ := bind_eq_ok h
-      have hcell := arena_get hun (ht ▸ hsrc.1)
+      have hcell := arenaCell_of_get hun
       rw [cast_u32_usize_val, ht, hi] at hcell
       cases Option.some.inj hcell
       obtain ⟨⟨e1, node⟩, hpair, h⟩ := bind_eq_ok h
@@ -648,7 +648,7 @@ private theorem import_level_spec_aux {W : World} {t : term.Terms}
       exact ⟨hw, .refl _, hcl, himp, hread, hm, rfl⟩
     | none =>
       obtain ⟨un, hun, h⟩ := bind_eq_ok h
-      have hcell := arena_get hun (ht ▸ hsrc.1)
+      have hcell := arenaCell_of_get hun
       rw [cast_u32_usize_val, ht, hi] at hcell
       cases Option.some.inj hcell
       obtain ⟨⟨e1, node⟩, hpair, h⟩ := bind_eq_ok h
@@ -674,7 +674,7 @@ private theorem import_level_spec_aux {W : World} {t : term.Terms}
       exact ⟨hw, .refl _, hcl, himp, hread, hm, rfl⟩
     | none =>
       obtain ⟨un, hun, h⟩ := bind_eq_ok h
-      have hcell := arena_get hun (ht ▸ hsrc.1)
+      have hcell := arenaCell_of_get hun
       rw [cast_u32_usize_val, ht, hi] at hcell
       cases Option.some.inj hcell
       obtain ⟨⟨e2, node⟩, hpair, h⟩ := bind_eq_ok h
@@ -706,7 +706,7 @@ private theorem import_level_spec_aux {W : World} {t : term.Terms}
       exact ⟨hw, .refl _, hcl, himp, hread, hm, rfl⟩
     | none =>
       obtain ⟨un, hun, h⟩ := bind_eq_ok h
-      have hcell := arena_get hun (ht ▸ hsrc.1)
+      have hcell := arenaCell_of_get hun
       rw [cast_u32_usize_val, ht, hi] at hcell
       cases Option.some.inj hcell
       obtain ⟨⟨e2, node⟩, hpair, h⟩ := bind_eq_ok h
@@ -756,9 +756,9 @@ theorem import_level_spec {W : World} {e e' : nbe.Engine} {l r : U32} {u : Lvl}
     exact ⟨hw, .refl _, hcl, himp, hread, hm, rfl⟩
   | none =>
     obtain ⟨un, hun, _⟩ := bind_eq_ok h
-    have hcell := arena_get hun hsrc.1
+    have hcell := arenaCell_of_get hun
     rw [cast_u32_usize_val] at hcell
-    exact absurd (arenaCell_some_lt hsrc.1 hcell) hlt
+    exact absurd (hsrc.1.some_lt hcell) hlt
 
 private theorem smallvec_push_data {A T : Type} (inst : smallvec.Array A T)
     {v v' : smallvec.SmallVec A T} {x : T}

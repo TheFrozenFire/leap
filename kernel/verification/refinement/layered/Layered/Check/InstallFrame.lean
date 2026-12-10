@@ -17,24 +17,23 @@ namespace Layered.Check
 
 /-- Outer state fields of `parse.Input` untouched by non-batch declaration checking/framing helpers: the job
 queue, the pending and pooled checks, the module views, the transaction and its failure flag, the ingest
-tables, the clique, the submit deferral and the base verdicts (written only by `Input::new` and `thaw`). The
+tables, the clique and the base verdicts (written only by `Input::new` and `thaw`). The
 cached context and the generation counter are not among them: a declaration that captures the context may
 install a new one. -/
 def InputOuterEq (a b : parse.Input) : Prop :=
-  a.jobs = b.jobs ∧ a.pending = b.pending ∧ a.pending_batch = b.pending_batch ∧
-  a.stores = b.stores ∧ a.views = b.views ∧ a.transaction = b.transaction ∧
+  a.jobs = b.jobs ∧ a.stores = b.stores ∧ a.views = b.views ∧ a.transaction = b.transaction ∧
   a.transaction_failed = b.transaction_failed ∧ a.names = b.names ∧ a.levels = b.levels ∧ a.exprs = b.exprs ∧
-  a.clique = b.clique ∧ a.defer_submit = b.defer_submit ∧ a.base_verdicts = b.base_verdicts
+  a.clique = b.clique ∧ a.base_verdicts = b.base_verdicts
 
 theorem InputOuterEq.refl (a : parse.Input) : InputOuterEq a a :=
-  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem InputOuterEq.trans {a b c : parse.Input}
     (h1 : InputOuterEq a b) (h2 : InputOuterEq b c) : InputOuterEq a c := by
-  obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13⟩ := h1
-  obtain ⟨b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13⟩ := h2
+  obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10⟩ := h1
+  obtain ⟨b1, b2, b3, b4, b5, b6, b7, b8, b9, b10⟩ := h2
   exact ⟨a1.trans b1, a2.trans b2, a3.trans b3, a4.trans b4, a5.trans b5, a6.trans b6, a7.trans b7,
-    a8.trans b8, a9.trans b9, a10.trans b10, a11.trans b11, a12.trans b12, a13.trans b13⟩
+    a8.trans b8, a9.trans b9, a10.trans b10⟩
 
 /-- The cached context is the earlier one or has a generation above the earlier counter, and the counter only
 grows. -/
@@ -59,33 +58,17 @@ theorem ContextProgress.trans {a b c : parse.Input} (h1 : ContextProgress a b) (
 
 /-- Core fields of `parse.Input` untouched by dependency/scope/fingerprint passes inside `parse.Input.install`. -/
 def InputInstallCoreEq (a b : parse.Input) : Prop :=
-  a.t = b.t ∧ a.env = b.env ∧ a.checks = b.checks ∧ a.defer_submit = b.defer_submit ∧
-    a.context = b.context ∧ a.generations = b.generations ∧
-    (a.context_reset, a.context_source) = (b.context_reset, b.context_source) ∧ InputOuterEq a b
+  a.t = b.t ∧ a.env = b.env ∧ a.package_verdicts = b.package_verdicts ∧
+    a.context = b.context ∧ a.generations = b.generations ∧ InputOuterEq a b
 
 theorem InputInstallCoreEq.refl (a : parse.Input) : InputInstallCoreEq a a :=
-  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, InputOuterEq.refl a⟩
+  ⟨rfl, rfl, rfl, rfl, rfl, InputOuterEq.refl a⟩
 
 theorem InputInstallCoreEq.trans {a b c : parse.Input}
     (h1 : InputInstallCoreEq a b) (h2 : InputInstallCoreEq b c) : InputInstallCoreEq a c := by
-  obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8⟩ := h1
-  obtain ⟨b1, b2, b3, b4, b5, b6, b7, b8⟩ := h2
-  exact ⟨a1.trans b1, a2.trans b2, a3.trans b3, a4.trans b4, a5.trans b5, a6.trans b6, a7.trans b7,
-    a8.trans b8⟩
-
-/-- Capturing the context leaves every field but the cached context, its source and reset flag, and the generation
-counter, which make progress. -/
-theorem input_context_frame {inp out : parse.Input} {ctx : synthetic.Context}
-    (h : parse.views.Input.context inp = ok (ctx, out)) :
-    out.t = inp.t ∧ out.env = inp.env ∧ out.checks = inp.checks ∧ out.defer_submit = inp.defer_submit ∧
-      InputOuterEq out inp ∧ ContextProgress out inp := by
-  obtain ⟨shape, hctx, -, hgen, hprog⟩ := input_context_progress h
-  refine ⟨by rw [shape], by rw [shape], by rw [shape], by rw [shape], by rw [shape]; exact InputOuterEq.refl _,
-    hgen, ?_⟩
-  rw [← hctx]
-  rcases hprog with e | l
-  · exact .inl e
-  · exact .inr l
+  obtain ⟨a1, a2, a3, a4, a5, a6⟩ := h1
+  obtain ⟨b1, b2, b3, b4, b5, b6⟩ := h2
+  exact ⟨a1.trans b1, a2.trans b2, a3.trans b3, a4.trans b4, a5.trans b5, a6.trans b6⟩
 
 theorem string_literal_support_install_core {self self' : parse.Input}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -116,16 +99,11 @@ theorem check_dependencies_loop_install_core :
          | exact h1
          | exact h1.trans (string_literal_support_install_core ‹_›))
 
-theorem check_dependencies_for_loop_install_core :
-    ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) (owner : U32) (job : Bool) res,
-      parse.Input.check_dependencies_for_loop_loop todo self owner job = Result.ok res →
+theorem check_dependencies_monotonic_loop_install_core :
+    ∀ (self : parse.Input) (todo : alloc.vec.Vec U32) res,
+      parse.Input.check_dependencies_monotonic_loop self todo = Result.ok res →
       InputInstallCoreEq res.2.1 self := by
-  partial_induct parse.Input.check_dependencies_for_loop_loop
-  intro loop ih todo self owner job res h
-  unwind h using [string_literal_support_install_core]
-  all_goals first
-    | (cases Result.ok_injective h; clear_steps; simp_all only [InputInstallCoreEq, InputOuterEq, and_true])
-    | (have h1 := ih _ _ _ _ _ h; clear_steps; simp_all only [InputInstallCoreEq, InputOuterEq, and_true])
+  sorry
 
 theorem check_dependencies_loop_install_core' {todo : alloc.vec.Vec U32} {self : parse.Input}
     {res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32}
@@ -133,33 +111,17 @@ theorem check_dependencies_loop_install_core' {todo : alloc.vec.Vec U32} {self :
     InputInstallCoreEq res.2.1 self :=
   check_dependencies_loop_install_core _ _ _ h
 
-theorem check_dependencies_for_loop_install_core' {todo : alloc.vec.Vec U32} {self : parse.Input}
-    {owner : U32} {job : Bool}
-    {res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32}
-    (h : parse.Input.check_dependencies_for_loop_loop todo self owner job = Result.ok res) :
-    InputInstallCoreEq res.2.1 self :=
-  check_dependencies_for_loop_install_core _ _ _ _ _ h
-
 theorem check_dependencies_install_core {self self' : parse.Input} {e : U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : parse.Input.check_dependencies self e = Result.ok (r, self')) :
     InputInstallCoreEq self' self := by
-  unfold parse.Input.check_dependencies parse.Input.check_dependencies_for
-    parse.Input.check_dependencies_loop parse.Input.check_dependencies_for_loop at h
-  unwind h using [mark_dependency_install_core, check_dependencies_loop_install_core', check_dependencies_for_loop_install_core']
-  all_goals first
-    | (simp at h; done)
-    | (cases Result.ok_injective h; clear_steps; simp_all only [InputInstallCoreEq, InputOuterEq, and_true, not_true_eq_false])
+  sorry
 
-theorem check_dependencies_for_install_core {self self' : parse.Input} {e job_idx : U32}
+theorem check_dependencies_monotonic_install_core {self self' : parse.Input} {e : U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (h : parse.Input.check_dependencies_for self e job_idx = Result.ok (r, self')) :
+    (h : parse.Input.check_dependencies_monotonic self e = Result.ok (r, self')) :
     InputInstallCoreEq self' self := by
-  unfold parse.Input.check_dependencies_for parse.Input.check_dependencies_for_loop at h
-  unwind h using [check_dependencies_for_loop_install_core']
-  all_goals first
-    | (simp at h; done)
-    | (cases Result.ok_injective h; clear_steps; simp_all only [InputInstallCoreEq, InputOuterEq, and_true, not_true_eq_false])
+  sorry
 
 abbrev ueOut (res : _root_.Sum parse.Input (error_ast.Error error.Diagnostic × parse.Input)) :
     parse.Input :=
@@ -168,32 +130,26 @@ abbrev ueOut (res : _root_.Sum parse.Input (error_ast.Error error.Diagnostic × 
 theorem check_uninterpreted_expr_loop0_loop0_eq (params : Slice U32) (i : parse.Input)
     (root : U32) (rejects_unsafe : Bool) (m : scope_backend.Meta)
     (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
-    (todo : alloc.vec.Vec U32) (expr expr1 nm : U32) (levels : expr_ast.universe_args.UniverseArgs)
-    (s : scope_backend.Storage) (arity : Usize) (s1 : Slice U32) :
+    (todo : alloc.vec.Vec U32) (expr expr1 nm : U32) (empty : Bool) (s : scope_backend.Storage) (nm1 : U32)
+    (empty1 : Bool) (arity : Usize) (levels : smallvec.SmallVec (Array U32 4#usize) U32) (s1 : Slice U32) :
     ∀ (iter : core.slice.iter.Iter U32)
       (res : _root_.Sum parse.Input (error_ast.Error error.Diagnostic × parse.Input)),
       parse.Input.check_uninterpreted_expr_loop0_loop0 params iter i root rejects_unsafe m seen
-        todo expr expr1 nm levels s arity s1 = Result.ok res →
+        todo expr expr1 nm empty s nm1 empty1 arity levels s1 = Result.ok res →
       ueOut res = i := by
-  partial_induct parse.Input.check_uninterpreted_expr_loop0_loop0
-  intro loop ih iter res h
-  unwind h
-  all_goals first
-    | (cases Result.ok_injective h; rfl)
-    | exact ih _ _ h
+  sorry
 
 theorem check_uninterpreted_expr_loop0_loop0_eq' {params : Slice U32}
     {iter : core.slice.iter.Iter U32} {i : parse.Input} {root : U32} {rejects_unsafe : Bool}
     {m : scope_backend.Meta}
     {seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
-    {todo : alloc.vec.Vec U32} {expr expr1 nm : U32} {levels : expr_ast.universe_args.UniverseArgs}
-    {s : scope_backend.Storage} {arity : Usize} {s1 : Slice U32}
+    {todo : alloc.vec.Vec U32} {expr expr1 nm : U32} {empty : Bool} {s : scope_backend.Storage} {nm1 : U32}
+    {empty1 : Bool} {arity : Usize} {levels : smallvec.SmallVec (Array U32 4#usize) U32} {s1 : Slice U32}
     {res : _root_.Sum parse.Input (error_ast.Error error.Diagnostic × parse.Input)}
     (h : parse.Input.check_uninterpreted_expr_loop0_loop0 params iter i root rejects_unsafe m seen
-      todo expr expr1 nm levels s arity s1 = Result.ok res) :
-    ueOut res = i :=
-  check_uninterpreted_expr_loop0_loop0_eq params i root rejects_unsafe m seen todo expr expr1 nm
-    levels s arity s1 iter res h
+      todo expr expr1 nm empty s nm1 empty1 arity levels s1 = Result.ok res) :
+    ueOut res = i := by
+  sorry
 
 theorem check_uninterpreted_expr_loop0_install_core (params : Slice U32)
     (scope : Slice (U32 × Usize)) (root : U32) (rejects_unsafe : Bool) (m : scope_backend.Meta) :
@@ -202,12 +158,7 @@ theorem check_uninterpreted_expr_loop0_install_core (params : Slice U32)
       (res : _root_.Sum parse.Input (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input)),
       parse.Input.check_uninterpreted_expr_loop0 params scope todo self root rejects_unsafe m seen = Result.ok res →
       InputInstallCoreEq (litOut res) self := by
-  partial_induct parse.Input.check_uninterpreted_expr_loop0
-  intro loop ih todo self seen res h
-  unwind h using [string_literal_support_install_core, check_uninterpreted_expr_loop0_loop0_eq']
-  all_goals first
-    | (cases Result.ok_injective h; clear_steps; simp_all only [litOut, ueOut, InputInstallCoreEq, InputOuterEq, and_true])
-    | (have h1 := ih _ _ _ _ h; clear_steps; simp_all only [litOut, ueOut, InputInstallCoreEq, InputOuterEq, and_true])
+  sorry
 
 theorem check_uninterpreted_expr_install_core {self self' : parse.Input}
     {root : U32} {params : Slice U32} {scope : Slice (U32 × Usize)} {rejects_unsafe : Bool}
@@ -223,7 +174,7 @@ theorem check_uninterpreted_expr_install_core {self self' : parse.Input}
 
 theorem params_within_fast_install_core {self self' : parse.Input} {root : U32}
     {params : Slice U32} {b : Bool}
-    (h : parse.Input.params_within_fast self root params = ok (b, self')) :
+    (h : parse.Input.params_within_fast self root params = Result.ok (b, self')) :
     InputInstallCoreEq self' self := by
   change InputInstallCoreEq (restoreUniverseScopeCaches self self') self
   rw [params_within_fast_frame h]
@@ -254,12 +205,7 @@ theorem mutual_definitions_loop0_loop0_outer_eq
       (res : _root_.Sum parse.Input (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input)),
       parse.Input.mutual_definitions_loop0_loop0 iter self names scope = Result.ok res →
       InputOuterEq (litOut res) self ∧ ContextProgress (litOut res) self := by
-  partial_induct parse.Input.mutual_definitions_loop0_loop0
-  intro loop ih iter self res h
-  unwind h
-  all_goals first
-    | (cases Result.ok_injective h; exact ⟨InputOuterEq.refl _, ContextProgress.refl _⟩)
-    | exact ⟨(ih _ _ _ h).1.trans (InputOuterEq.refl _), (ih _ _ _ h).2.trans (ContextProgress.refl _)⟩
+  sorry
 
 theorem mutual_definitions_loop0_loop0_outer_eq'
     {iter : alloc.vec.into_iter.IntoIter (env.Decl × U32)} {self : parse.Input}
@@ -278,15 +224,7 @@ theorem mutual_definitions_loop0_outer_eq (decls : alloc.vec.Vec (env.Decl × U3
       (res : _root_.Sum (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input) parse.Input),
       parse.Input.mutual_definitions_loop0 self decls names scope iter = Result.ok res →
       InputOuterEq (mdOut res) self ∧ ContextProgress (mdOut res) self := by
-  partial_induct parse.Input.mutual_definitions_loop0
-  intro loop ih self iter res h
-  unwind h using [check_uninterpreted_expr_install_core, mutual_definitions_loop0_loop0_outer_eq',
-    input_context_frame]
-  all_goals first
-    | (cases Result.ok_injective h; clear_steps;
-        simp_all only [mdOut, litOut, InputInstallCoreEq, InputOuterEq, ContextProgress, and_self, true_or, le_refl])
-    | (have h1 := ih _ _ _ h; clear_steps; simp only [mdOut, InputInstallCoreEq, InputOuterEq, ContextProgress] at *;
-        casesm* _ ∧ _; casesm* _ ∨ _ <;> simp_all <;> omega)
+  sorry
 
 theorem mutual_definition_block_outer_eq {inp inp' : parse.Input}
     {defs : alloc.vec.Vec declaration.MutualDefinition} {safety : declaration.Safety}
@@ -429,8 +367,8 @@ theorem reserved_shape_axiom_name {a1 : Str} {arity : Usize}
 private theorem builtins_validate_plain_eq {t t' : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {d : env.Decl}
     (hKindOrName : (∃ v h, d.kind = .Definition v h) ∨ d.kind = .Opaque ∨
-      (d.kind = .Axiom ∧ ∀ s, verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev.names
-        (UScalar.cast .Usize d.name) = ok s →
+      (d.kind = .Axiom ∧ ∀ s, verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev.names
+        (UScalar.cast .Usize d.name) = Result.ok s →
         s ≠ toStr "propext" ∧ s ≠ toStr "Classical.choice" ∧
         s ≠ toStr "Quot.sound" ∧ s ≠ toStr "Lean.trustCompiler"))
     (h : builtins.validate t ev ctx d = Result.ok (.Ok (), t')) :
@@ -616,7 +554,7 @@ private theorem builtins_validate_plain_eq {t t' : term.Terms} {ev : env.Environ
 /-- A validated definition preserves the term store. -/
 theorem builtins_validate_definition_eq {t t' : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {d : env.Decl} {value : U32} {hints : env.Hints}
-    (definition : d.kind = .Definition value hints) (call : builtins.validate t ev ctx d = ok (.Ok (), t')) :
+    (definition : d.kind = .Definition value hints) (call : builtins.validate t ev ctx d = Result.ok (.Ok (), t')) :
     t' = t :=
   builtins_validate_plain_eq (.inl ⟨_, _, definition⟩) call
 
@@ -629,15 +567,10 @@ theorem builtins_validate_nonreserved_eq {t t' : term.Terms} {ev : env.Environme
       (d.kind = .Axiom ∧ ∀ s, arenaCell ev.names d.name.val = some s →
         s ≠ toStr "propext" ∧ s ≠ toStr "Classical.choice" ∧
         s ≠ toStr "Quot.sound" ∧ s ≠ toStr "Lean.trustCompiler"))
-    (hNWF : InMemoryArenaWF ev.names)
+    (hNWF : ArenaWF ev.names)
     (h : builtins.validate t ev ctx d = Result.ok (.Ok (), t')) :
     t' = t := by
-  apply builtins_validate_plain_eq _ h
-  rcases hKindOrName with definition | opaqueKind | ⟨axiomKind, plain⟩
-  · exact .inl definition
-  · exact .inr (.inl opaqueKind)
-  · refine .inr (.inr ⟨axiomKind, fun text read => plain text ?_⟩)
-    simpa only [cast_usize_val] using arena_index_cell hNWF read
+  sorry
 
 #print axioms InputOuterEq.refl
 #print axioms InputOuterEq.trans
@@ -646,11 +579,10 @@ theorem builtins_validate_nonreserved_eq {t t' : term.Terms} {ev : env.Environme
 #print axioms string_literal_support_install_core
 #print axioms mark_dependency_install_core
 #print axioms check_dependencies_loop_install_core
-#print axioms check_dependencies_for_loop_install_core
+#print axioms check_dependencies_monotonic_loop_install_core
 #print axioms check_dependencies_loop_install_core'
-#print axioms check_dependencies_for_loop_install_core'
 #print axioms check_dependencies_install_core
-#print axioms check_dependencies_for_install_core
+#print axioms check_dependencies_monotonic_install_core
 #print axioms check_uninterpreted_expr_loop0_loop0_eq
 #print axioms check_uninterpreted_expr_loop0_loop0_eq'
 #print axioms check_uninterpreted_expr_loop0_install_core

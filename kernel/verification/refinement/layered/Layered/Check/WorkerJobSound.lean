@@ -18,14 +18,14 @@ in a private worker extension therefore restrict to the original batch reader. -
 theorem DeclDerivesCert.restrict {parent child : term.Terms} {reader ctx known rows} {decl : env.Decl} {value : Option U32} {thm : Bool}
     (store : StoreOK parent.u.levels parent.scope) (levels : LevelArenaWF parent.u.levels)
     (envOK : EnvOK parent reader ctx rows)
-    (nodes : ArenaExtends parent.scope.nodes child.scope.nodes)
+    (nodes : TermArenasExtend parent.scope child.scope)
     (univs : ArenaExtends parent.u.levels child.u.levels)
-    (typeBound : decl.ty.val < arenaLen parent.scope.nodes)
-    (valueBound : ∀ v, value = some v → v.val < arenaLen parent.scope.nodes)
+    (typeBound : decl.ty.val < termLen parent.scope)
+    (valueBound : ∀ v, value = some v → v.val < termLen parent.scope)
     (cert : DeclDerivesCert (staticWorld child reader ctx known) decl value thm) :
     DeclDerivesCert (staticWorld parent reader ctx known) decl value thm := by
   obtain ⟨Δ, τ, u, empty, safe, params, inferred, sort, prop, checked⟩ := cert
-  have locals : LocalsInBase (arenaLen parent.scope.nodes) Δ := fun lid l hl => by
+  have locals : LocalsInBase (termLen parent.scope) Δ := fun lid l hl => by
     rw [empty lid] at hl
     cases hl
   obtain ⟨inferred', bounded⟩ := derives_restrict_arenas store levels envOK nodes univs inferred locals

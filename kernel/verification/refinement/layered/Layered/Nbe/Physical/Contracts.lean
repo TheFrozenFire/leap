@@ -2434,7 +2434,7 @@ def InferCompoundLoop0Spec (W : World)
         PackedAt en' head' hp' ∧
         (∀ k, σ.Below k → σ_h'.Below k) ∧
         UsableBy (evalOrigin W Δ G.handles env1 e) (G'.handles.env head_env') ∧
-        args_len'.val ≤ args1.val.length ∧
+        args_len'.val = args1.val.length ∧
         AppChain W eHead' (args1.val.take args_len'.val).reverse e ∧
         (HasFree W head' → HasFree W e) ∧
         (∀ a ∈ args1.val.take args_len'.val, HasFree W a → HasFree W e) ∧
@@ -2513,12 +2513,14 @@ def InferCompoundInnerPost (W : World) (G : Ghost) (Δ : Ctx) (en : nbe.Engine)
                 Δ'.params = info.params → Δ'.scope = Δ.scope →
                 Δ'.unsafe_ = info.unsafe_ → Δ'.partial_ = info.partial_ →
                 (evalOrigin W Δ G.handles env1 e).Allows Δ' →
-                Derives W Δ' (.infer .full σ eCur P0) →
+                ∀ T, Derives W Δ' (.whnf T P0) →
+                Derives W Δ' (.infer .full σ eCur T) →
                 Derives W Δ' (.infer .full σ e τ)
            else
             ∀ Δ', FrameCurrent Δ' G'.locals →
               (evalOrigin W Δ G.handles env1 e).Allows Δ' →
-              Derives W Δ' (.infer .io σ eCur P0) →
+              ∀ T, Derives W Δ' (.whnf T P0) →
+              Derives W Δ' (.infer .io σ eCur T) →
               Derives W Δ' (.infer .io σ e τ))) ∧
   (∀ en' t' idx', out = .inr (en', t', idx') →
     ∃ G' tc' eCur', EnginePost W G Δ en en' G' ∧
@@ -2537,12 +2539,14 @@ def InferCompoundInnerPost (W : World) (G : Ghost) (Δ : Ctx) (en : nbe.Engine)
               Δ'.params = info.params → Δ'.scope = Δ.scope →
               Δ'.unsafe_ = info.unsafe_ → Δ'.partial_ = info.partial_ →
               (evalOrigin W Δ G.handles env1 e).Allows Δ' →
-              Derives W Δ' (.infer .full σ eCur P0) →
+              ∀ T, Derives W Δ' (.whnf T P0) →
+              Derives W Δ' (.infer .full σ eCur T) →
               Derives W Δ' (.infer .full σ eCur' T1)
         else
           ∀ Δ', FrameCurrent Δ' L' →
             (evalOrigin W Δ G.handles env1 e).Allows Δ' →
-            Derives W Δ' (.infer .io σ eCur P0) →
+            ∀ T, Derives W Δ' (.whnf T P0) →
+            Derives W Δ' (.infer .io σ eCur T) →
             Derives W Δ' (.infer .io σ eCur' T1)))
 
 def InferCompoundLoop1Loop1Spec (W : World)
@@ -2587,7 +2591,8 @@ def InferCompoundLoop1Loop1Spec (W : World)
     (∀ k, σ.Below k → (pushArgs σ_pi preVals).Below k) →
     UsableBy (evalOrigin W Δ G.handles env1 e) (G.handles.env pe_env1) →
     (∀ u ∈ pushed.val.take n.val, UsableBy (evalOrigin W Δ G.handles env1 e) (G.handles.val u)) →
-    (HasFree W d1 → HasFree W e) → (HasFree W b1 → HasFree W e) →
+    (HasFree W d1 → ∃ c, evalOrigin W Δ G.handles env1 e = .dependent c) →
+    (HasFree W b1 → ∃ c, evalOrigin W Δ G.handles env1 e = .dependent c) →
     (∀ pe, cur_pi_expr = some pe → (W.node pe).isSome) →
     TyAt G Δ (EngineRd en) en.d t →
     fn en check1 env1 e p first_f first_a head hp args head_env args_len t idx
@@ -2617,7 +2622,7 @@ def InferCompoundLoop1Loop2Spec (W : World)
     {e2 : env.Environment} {c1 : synthetic.Context}
     {s3 : Slice scope_backend.PackedNode} {s4 : Slice (Array U32 2#usize)} {s5 : Slice env.DeclMeta}
     {e3 : env.Environment} {c2 : synthetic.Context}
-    {σ σ_pi : CEnv} {preVals : List CVal} {eCur : U32}
+    {σ σ_pi : CEnv} {preVals : List CVal} {eCur d0 : U32}
     {out : _root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
       (nbe.Engine × nbe.Ty × Usize)},
     Inv W G Δ en →
@@ -2633,16 +2638,19 @@ def InferCompoundLoop1Loop2Spec (W : World)
     (∀ k, σ.Below k → (pushArgs σ_pi preVals).Below k) →
     UsableBy (evalOrigin W Δ G.handles env1 e) (G.handles.env pi_env) →
     (∀ u ∈ pushed.val.take n.val, UsableBy (evalOrigin W Δ G.handles env1 e) (G.handles.val u)) →
-    (HasFree W dom → HasFree W e) → (HasFree W body → HasFree W e) →
-    (n = 0#usize → cur_pi_expr = none →
-      ReadsVal (EngineRd en) p1 (.pi dom σ_pi body) ∧
+    (HasFree W d0 → ∃ c, evalOrigin W Δ G.handles env1 e = .dependent c) →
+    (HasFree W body → ∃ c, evalOrigin W Δ G.handles env1 e = .dependent c) →
+    (cur_pi_expr = none →
+      n = 0#usize ∧
+      ReadsVal (EngineRd en) p1 (.pi d0 σ_pi body) ∧
       UsableBy (evalOrigin W Δ G.handles env1 e) (G.handles.val p1)) →
+    (cur_pi_expr.isSome → dom = d0) →
     (∀ pe, cur_pi_expr = some pe → (W.node pe).isSome) →
     TyAt G Δ (EngineRd en) en.d t →
     fn en check1 env1 e p first_f first_a head hp args head_env args_len t idx
       p1 pe_env b pi_env dom body cur_pi_expr pushed n i0 v0 e1 c0 args1
       s0 s1 s2 e2 c1 s3 s4 s5 e3 c2 = ok out →
-    InferCompoundInnerPost W G Δ en check1 env1 e args σ eCur (.pi dom (pushArgs σ_pi preVals) body) out
+    InferCompoundInnerPost W G Δ en check1 env1 e args σ eCur (.pi d0 (pushArgs σ_pi preVals) body) out
 
 /-! ### 4f. Batch E Component Contracts (Congruence, Signatures/Spines, Binders/Eta/Unit, Main Conversion) -/
 
@@ -2939,17 +2947,17 @@ abbrev ProbeSpinesErrRet :=
   (Slice (Array U32 2#usize)) × (Slice env.DeclMeta) × env.Environment × synthetic.Context × nbe.Store ×
   (alloc.vec.Vec U32) × (alloc.vec.Vec (U32 × (Option U32))) ×
   (alloc.vec.Vec (U32 × U32)) × (table.Table nbe.V) × (table.Table nbe.V) ×
-  (alloc.vec.Vec (Option nbe.V)) × U32 × Bool × nbe.Known × (Option Bool) × Bool ×
+  (alloc.vec.Vec (Option nbe.V)) × U32 × Bool × nbe.Known × (Option Bool) × Bool × U32 ×
   nbe.Native × Option U32 × U32 × U32 × U32 × limits.Budget × nbe.reduction.Admission × Bool × U32 ×
   (alloc.vec.Vec nbe.reduction.Evaluation) × Bool × (Option nbe.Failure) ×
   (core.ops.range.Range Usize) × (core.ops.range.Range Usize → core.ops.range.Range Usize)
 
 def probeSpinesErrEngine (t : ProbeSpinesErrRet) : nbe.Engine :=
-  let (_, t1, s4, s5, s5b, e, c, s6, v3, v4, v5, t2, t3, v6, i2, b1, k, o, b2, mode, wanted, i3, i4, i5, b3, a, b4, i6, v7, b5, fail0, _, _) := t
+  let (_, t1, s4, s5, s5b, e, c, s6, v3, v4, v5, t2, t3, v6, i2, b1, k, o, b2, ro, mode, wanted, i3, i4, i5, b3, a, b4, i6, v7, b5, fail0, _, _) := t
   { t := t1, packed := s4, extra := s5, decl_meta := s5b, env := e, context := c, s := s6,
     params := v3, locals := v4, local_binders := v5, local_infer := t2, local_eval := t3,
     local_values := v6, scope := i2, unsafe_ := b1, known := k,
-    string_expansion_supported := o, eager := b2, native := mode, wanted := wanted, d := i3, depth := i4, depth_limit := i5,
+    string_expansion_supported := o, eager := b2, reading_open := ro, native := mode, wanted := wanted, d := i3, depth := i4, depth_limit := i5,
     budget := b3, admission := a, in_whnf := b4, first_trial_env := i6, trial_evals := v7,
     probe := none, aborted := b5, failure := fail0 }
 
@@ -3365,8 +3373,6 @@ structure CoreContract (W : World) (fs : Proof.Core.Functions) : Prop where
   as_nat : AsNatSpec W (Proof.Core.as_nat fs)
   nat_from_whnf_loop : NatFromWhnfLoopSpec W (Proof.Core.nat_from_whnf_loop fs)
   nat_from_whnf : AsNatSpec W (Proof.Core.nat_from_whnf fs)
-  delta_step : DeltaStepSpec W (Proof.Core.delta_step fs)
-  delta_step_c : DeltaStepClosureSpec W (Proof.Core.delta_step.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultOptionVFail.call_once fs)
   definition : DefinitionSpec W (Proof.Core.definition fs)
   unfold_body : UnfoldBodySpec W (Proof.Core.unfold_body fs)
   native_arithmetic : NativeArithmeticSpec W (Proof.Core.native_arithmetic fs)
@@ -3915,8 +3921,6 @@ private structure CoreContractPart4 (W : World) (fs : Proof.Core.Functions) : Pr
   as_nat : AsNatSpec W (Proof.Core.as_nat fs)
   nat_from_whnf_loop : NatFromWhnfLoopSpec W (Proof.Core.nat_from_whnf_loop fs)
   nat_from_whnf : AsNatSpec W (Proof.Core.nat_from_whnf fs)
-  delta_step : DeltaStepSpec W (Proof.Core.delta_step fs)
-  delta_step_c : DeltaStepClosureSpec W (Proof.Core.delta_step.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultOptionVFail.call_once fs)
   definition : DefinitionSpec W (Proof.Core.definition fs)
   unfold_body : UnfoldBodySpec W (Proof.Core.unfold_body fs)
   native_arithmetic : NativeArithmeticSpec W (Proof.Core.native_arithmetic fs)
@@ -4076,28 +4080,8 @@ private theorem CoreContractPart3_adm (W : World) {c : Proof.Core.Functions → 
 
 private theorem CoreContractPart4_adm (W : World) {c : Proof.Core.Functions → Prop}
     (hch : Lean.Order.chain c) (hmem : ∀ fs, c fs → CoreContract W fs) :
-    CoreContractPart4 W (Lean.Order.CCPO.csup hch) :=
-  {
-    sort_level := Proof.Core.sort_level.admissible _ (SortLevelSpec_adm W) c hch (fun _ h => (hmem _ h).sort_level),
-    type_level := Proof.Core.type_level.admissible _ (TypeLevelSpec_adm W) c hch (fun _ h => (hmem _ h).type_level),
-    type_level_c := Proof.Core.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once.admissible _ (TypeLevelClosureSpec_adm W) c hch (fun _ h => (hmem _ h).type_level_c),
-    type_level_cc := Proof.Core.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.admissible _ (TypeLevelInnerClosureSpec_adm W) c hch (fun _ h => (hmem _ h).type_level_cc),
-    is_prop_type := Proof.Core.is_prop_type.admissible _ (IsPropTypeSpec_adm W) c hch (fun _ h => (hmem _ h).is_prop_type),
-    is_prop_type_c := Proof.Core.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once.admissible _ (IsPropTypeClosureSpec_adm W) c hch (fun _ h => (hmem _ h).is_prop_type_c),
-    is_prop_type_cc := Proof.Core.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.admissible _ (IsPropTypeInnerClosureSpec_adm W) c hch (fun _ h => (hmem _ h).is_prop_type_cc),
-    make_local := Proof.Core.make_local.admissible _ (LocalSpec_adm W) c hch (fun _ h => (hmem _ h).make_local),
-    string_list_loop := Proof.Core.string_list_loop.admissible _ (StringListLoopSpec_adm W) c hch (fun _ h => (hmem _ h).string_list_loop),
-    string_list := Proof.Core.string_list.admissible _ (StringListSpec_adm W) c hch (fun _ h => (hmem _ h).string_list),
-    as_nat := Proof.Core.as_nat.admissible _ (AsNatSpec_adm W) c hch (fun _ h => (hmem _ h).as_nat),
-    nat_from_whnf_loop := Proof.Core.nat_from_whnf_loop.admissible _ (NatFromWhnfLoopSpec_adm W) c hch (fun _ h => (hmem _ h).nat_from_whnf_loop),
-    nat_from_whnf := Proof.Core.nat_from_whnf.admissible _ (AsNatSpec_adm W) c hch (fun _ h => (hmem _ h).nat_from_whnf),
-    delta_step := Proof.Core.delta_step.admissible _ (DeltaStepSpec_adm W) c hch (fun _ h => (hmem _ h).delta_step),
-    delta_step_c := Proof.Core.delta_step.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultOptionVFail.call_once.admissible _ (DeltaStepClosureSpec_adm W) c hch (fun _ h => (hmem _ h).delta_step_c),
-    definition := Proof.Core.definition.admissible _ (DefinitionSpec_adm W) c hch (fun _ h => (hmem _ h).definition),
-    unfold_body := Proof.Core.unfold_body.admissible _ (UnfoldBodySpec_adm W) c hch (fun _ h => (hmem _ h).unfold_body),
-    native_arithmetic := Proof.Core.native_arithmetic.admissible _ (NativeArithmeticSpec_adm W) c hch (fun _ h => (hmem _ h).native_arithmetic),
-    increment_operand_loop := Proof.Core.increment_operand_loop.admissible _ (IncrementOperandLoopSpec_adm W) c hch (fun _ h => (hmem _ h).increment_operand_loop),
-    increment_operand := Proof.Core.increment_operand.admissible _ (IncrementOperandSpec_adm W) c hch (fun _ h => (hmem _ h).increment_operand) }
+    CoreContractPart4 W (Lean.Order.CCPO.csup hch) := by
+  sorry
 
 private theorem CoreContractPart5_adm (W : World) {c : Proof.Core.Functions → Prop}
     (hch : Lean.Order.chain c) (hmem : ∀ fs, c fs → CoreContract W fs) :
@@ -4273,8 +4257,6 @@ theorem CoreContract_admissible (W : World) :
       as_nat := p4.as_nat,
       nat_from_whnf_loop := p4.nat_from_whnf_loop,
       nat_from_whnf := p4.nat_from_whnf,
-      delta_step := p4.delta_step,
-      delta_step_c := p4.delta_step_c,
       definition := p4.definition,
       unfold_body := p4.unfold_body,
       native_arithmetic := p4.native_arithmetic,

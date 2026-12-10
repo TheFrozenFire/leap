@@ -15,7 +15,7 @@ open CategoryTheory
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Refinement.Terms Leap.Refinement.Levels Leap.Refinement.Models
 open Leap.EndStatement (Occurrence RoleCoord IndBlockDecor BindingTable arenaCell arenaLen
-  fixedSpellings litC litN denoteCoord ExprDenotes)
+  fixedSpellings litC litN denoteCoord ExprDenotes termCell)
 open Metalean.Checker.Value (GenericProjOK HeadSpec quotHeadSpec KQuotKind)
 open Metalean Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 open Layered.Check Layered.Builtins
@@ -39,16 +39,16 @@ theorem declared_mono {pre post : parse.Input} {ctx ctx' : synthetic.Context} {r
   exact ⟨d, (env_get_rows hE'.table n d).mpr (hsub n d ((env_get_rows hE.table n d).mp hd))⟩
 
 theorem TermClosed.of_cells {t t' : term.Terms} {e : U32} (h : TermClosed t e)
-    (hc : arenaCell t'.scope.nodes = arenaCell t.scope.nodes) : TermClosed t' e := by
+    (hc : termCell t'.scope = termCell t.scope) : TermClosed t' e := by
   unfold TermClosed at h ⊢; rw [hc]; exact h
 
 theorem CliqueOK.grow {a b : parse.Input} (h : CliqueOK a) (hcl : b.clique = a.clique)
-    (hx : ArenaExtends a.t.scope.nodes b.t.scope.nodes) : CliqueOK b := fun m hm => by
+    (hx : TermArenasExtend a.t.scope b.t.scope) : CliqueOK b := fun m hm => by
   rw [hcl] at hm
   exact ⟨termClosed_mono (h m hm).1 hx, termClosed_mono (h m hm).2 hx⟩
 
 theorem CliqueOK.of_cells {a b : parse.Input} (h : CliqueOK a) (hcl : b.clique = a.clique)
-    (hc : arenaCell b.t.scope.nodes = arenaCell a.t.scope.nodes) : CliqueOK b := fun m hm => by
+    (hc : termCell b.t.scope = termCell a.t.scope) : CliqueOK b := fun m hm => by
   rw [hcl] at hm
   exact ⟨(h m hm).1.of_cells hc, (h m hm).2.of_cells hc⟩
 
@@ -74,7 +74,7 @@ theorem readInv_builder {pre post : parse.Input} {T : M1Target} {hE₀ : EnvWF T
     (hok' : StoreOK post.t.u.levels post.t.scope) (hlw' : LevelArenaWF post.t.u.levels) (hinst' : InstOK post.t)
     (hnt' : NameTablesOK post.env)
     (hE' : ∀ rows, EnvOK pre.t pre.env pre.context rows → EnvOK post.t post.env pre.context rows)
-    (hxN : ArenaExtends pre.t.scope.nodes post.t.scope.nodes) (hxL : ArenaExtends pre.t.u.levels post.t.u.levels)
+    (hxN : TermArenasExtend pre.t.scope post.t.scope) (hxL : ArenaExtends pre.t.u.levels post.t.u.levels)
     (hxNm : ArenaExtends pre.env.names post.env.names) (hT' : IngestTablesOK post) (hdk : DepKeep post pre)
     (hdef : post.defer_submit = pre.defer_submit) (hcl : post.clique = pre.clique) (hA : AuthPremises pre post) :
     ReadInv post T hE₀ := by
@@ -239,7 +239,7 @@ theorem readInv_const_record (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutLaw)
   have hphys := ReadPhys.commit_rewind hArc ⟨hok, hlw, hinst, hnt, hE, hT⟩ hok2 hlw2 hnt2 hE2 hm2 hxN hxL hxK hR hdc2
     hmb2 hn htw hrw hkh
   subst he1
-  have hrows2 : ∀ rows', EnvOK mid.t mid.env mid.context rows' → RowsIn pre.t.scope.nodes rows' := by
+  have hrows2 : ∀ rows', EnvOK mid.t mid.env mid.context rows' → RowsIn pre.t.scope rows' := by
     intro rows' hE'
     have : rows' = rows2 := funext fun n => by
       cases h1 : rows' n with
@@ -287,7 +287,7 @@ theorem readStep_quot (hArc : ArcGetMutLaw) {pre post mid m1 : parse.Input} {e :
       WorldAgreesC (staticWorld pre.t e pre.context pre.context.known) T₀.g T₀.K
         (T₀.toLogicalWorld { pre with env := e } hE₀) →
       ∃ hE₁ : EnvWF T₁.E,
-        (ArenaExtends pre.t.scope.nodes mid.t.scope.nodes ∧ ArenaExtends pre.t.u.levels mid.t.u.levels) ∧
+        (TermArenasExtend pre.t.scope mid.t.scope ∧ ArenaExtends pre.t.u.levels mid.t.u.levels) ∧
         Nonempty (Σ' st : DeclStreamStep (T₀.toCheckedWorld { pre with env := e } hE₀) (T₁.toCheckedWorld mid hE₁),
           M1InputCoupled mid T₁ ∧ Env.Prefix.ForallEnv (Metalean.StepOK Entry.SetSupported) st.stepPre)) :
     ∃ hE₁ : EnvWF T₁.E, ReadInv post T₁ hE₁ ∧
@@ -343,7 +343,7 @@ theorem readStep_quot (hArc : ArcGetMutLaw) {pre post mid m1 : parse.Input} {e :
   obtain ⟨hokT, hinstT, hu, hcells, he1, hdc', -, -⟩ := commit_rewind_ok hArc hok hok2 hxN hn hdc2 hmb2 htw hrw hkh
   subst he1
   have hRd := hEd.rowsIn
-  have hrows2 : ∀ rows', EnvOK mid.t mid.env mid.context rows' → RowsIn pre.t.scope.nodes rows' := by
+  have hrows2 : ∀ rows', EnvOK mid.t mid.env mid.context rows' → RowsIn pre.t.scope rows' := by
     intro rows' hE'
     have : rows' = Function.update rows d.name (some d) := funext fun n => by
       cases h1 : rows' n with
@@ -376,7 +376,7 @@ theorem readStep_quot (hArc : ArcGetMutLaw) {pre post mid m1 : parse.Input} {e :
   have hW : ∀ ctx kn, staticWorld pre.t { pre.env with written := wl } ctx kn = staticWorld pre.t pre.env ctx kn :=
     fun _ _ => staticWorld_env_congr authorizedEnvCongr rfl rfl rfl rfl rfl rfl
   obtain ⟨hCp, hWAp⟩ := hrw' (st.preserves hWAw)
-  have hcellsF : arenaCell t.scope.nodes = arenaCell pre.t.scope.nodes := funext hcells
+  have hcellsF : termCell t.scope = termCell pre.t.scope := funext hcells
   have hTp : IngestTablesOK { mid with t := t, env := { mid.env with written := none } } :=
     ⟨hT2.1, by rw [hu]; exact hT2.2.1, by
       rw [hOm.maps.2.2.1]
@@ -456,7 +456,7 @@ theorem readInv_clique_collect (hArc : ArcGetMutLaw) {pre post mid : parse.Input
   have hV := (show NoLocalViews _ from hloc).visible
   obtain ⟨hty, -⟩ := BaseDeclOf.basics (inp := { pre with env := { pre.env with written := wl } }) hT hV hnt hbd
   have hxc := expr_ok (inp := { pre with env := { pre.env with written := wl } }) hT hx
-  have hcellsF : arenaCell t.scope.nodes = arenaCell pre.t.scope.nodes := funext hcells
+  have hcellsF : termCell t.scope = termCell pre.t.scope := funext hcells
   refine ⟨hCp, hWAp, ⟨hT.1, by rw [hu]; exact hT.2.1, hT.2.2.mono fun _ ⟨raw, hraw, h0⟩ =>
     ⟨raw, by rw [hcellsF]; exact hraw, h0⟩⟩, hdc', hdefer, fun m hm => ?_⟩
   simp only [cliqueDefs, hcl, hdefs, List.mem_append, List.mem_singleton] at hm
@@ -514,7 +514,7 @@ theorem readInv_clique_complete (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutL
   have hphys := ReadPhys.commit_rewind hArc ⟨hok, hlw, hinst, hnt, hE, hT⟩ hok2 hlw2 hnt2 hE2 hm2 hxN hxL hxK hR hdc2
     hmb2 hn htw hrw hkh
   subst he1
-  have hrows2 : ∀ rows', EnvOK mid.t mid.env mid.context rows' → RowsIn pre.t.scope.nodes rows' := by
+  have hrows2 : ∀ rows', EnvOK mid.t mid.env mid.context rows' → RowsIn pre.t.scope rows' := by
     intro rows' hE'
     have : rows' = rows2 := funext fun n => by
       cases h1 : rows' n with

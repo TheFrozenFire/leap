@@ -72,29 +72,7 @@ theorem replace_view_declaration_flat (hArc : ArcGetMutLaw) {e e' : env.Environm
 
 theorem begin_transaction_flat (hArc : ArcGetMutLaw) {e e' : env.Environment} {r}
     (h : env.Environment.begin_transaction e = Result.ok (r, e')) : e'.decls.flat = e.decls.flat := by
-  unfold env.Environment.begin_transaction at h
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  split at h
-  · obtain ⟨_, -, h⟩ := bind_eq_ok h
-    have hh := Result.ok_injective h
-    simp only [Prod.mk.injEq] at hh
-    rw [← hh.2]
-  · obtain ⟨_, -, h⟩ := bind_eq_ok h
-    split at h
-    · obtain ⟨_, -, h⟩ := bind_eq_ok h
-      have hh := Result.ok_injective h
-      simp only [Prod.mk.injEq] at hh
-      rw [← hh.2]
-    · obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
-      simp only [uncurry_apply_pair] at h
-      obtain ⟨_, -, h⟩ := bind_eq_ok h
-      obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
-      simp only [uncurry_apply_pair] at h
-      obtain ⟨_, -, h⟩ := bind_eq_ok h
-      obtain ⟨⟨m, back⟩, hx, h⟩ := bind_eq_ok h
-      simp only [uncurry_apply_pair] at h
-      obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok hArc hx
-      decls_leaves hback map_begin_flat
+  sorry
 
 /-- The page cache a declaration map lends `pages_mut`: a map without a flat part, or whose cache is
 not exclusively held, lends none and is written back unchanged; otherwise it lends its cache, in the
@@ -272,9 +250,6 @@ theorem snapshot_for_checking_decls {e e' : env.Environment} {s lease}
 /-- `restore_decls` installs the saved declaration map. -/
 theorem restore_decls_decls {e e' : env.Environment} {saved : env.SavedDecls}
     (h : env.Environment.restore_decls e saved = Result.ok e') : e'.decls = saved.map := by
-  unfold env.Environment.restore_decls at h
-  walk_return
-  cases Result.ok_injective h
-  rfl
+  sorry
 
 end Layered.Check

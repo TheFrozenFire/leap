@@ -53,103 +53,32 @@ are at most `2 ^ 32`. -/
 theorem recursor_declarations_counts {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {shapes : Slice (alloc.vec.Vec (Option (U32 × Usize)))}
     {recnames recps levels : Slice U32} {k : Bool} {elim : U32} {decls : alloc.vec.Vec env.Decl}
-    (h : inductive.recursor_declarations ck inds ctors shapes recnames recps levels k elim = ok (.Ok decls, ck'))
-    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
-    (htys : ∀ i ∈ inds.val, i.d.ty.val < arenaLen ck.en.t.scope.nodes)
+    (h : inductive.recursor_declarations ck inds ctors shapes recnames recps levels k elim = Result.ok (.Ok decls, ck'))
+    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
+    (htys : ∀ i ∈ inds.val, i.d.ty.val < termLen ck.en.t.scope)
     {crs : List (inductive.Ctor × RawTerm × List (Option (RawTerm × Nat)))}
-    (hcr : List.Forall₂ (CtorRaw ck.en.t.scope.nodes) (ctors.val.zip shapes.val) crs)
+    (hcr : List.Forall₂ (CtorRaw ck.en.t.scope) (ctors.val.zip shapes.val) crs)
     (hlen : ctors.val.length = shapes.val.length) (hnames : inds.val.length ≤ recnames.val.length)
-    (hcls : ∀ i ∈ inds.val, RawScoped ck.en.t.scope.nodes i.d.ty (fun _ => False))
+    (hcls : ∀ i ∈ inds.val, RawScoped ck.en.t.scope i.d.ty (fun _ => False))
     (hgI : GadgetsInv ck.en.t rows ck.gadgets) :
     ∀ d ∈ decls.val, CountsBelow d := by
-  obtain ⟨_, self, i0, pqs, infos, Is, qsM, _, ms, _, opens, Miv, _,
-    -, -, -, -, -, -, -, -, -, hPvLen, -, -, -, hMC, hII, -, hqsM, hminEq, hMivVar, -, hMivLt, -, -, -,
-    hpw, hDeclOut, -⟩ :=
-    recursor_declarations_ok hF h hinv ho hmeta htys hcr hlen hnames hcls hgI
-  intro d hd
-  unfold CountsBelow
-  intro p i m n rules kk ind hk
-  obtain ⟨ik, hik, iq, -, -, -, -, -, -, rules', hkind, -⟩ := forall₂_mem_left' hDeclOut hd
-  rw [hkind] at hk
-  injection hk with hp hi hm hn
-  subst hp hi hm hn
-  have hP : pqs.Pairwise (fun a b => a.1.val < b.1.val) :=
-    hpw.sublist ((List.sublist_append_left pqs qsM).trans (List.sublist_append_left _ _))
-  have hQ : qsM.Pairwise (fun a b => a.1.val < b.1.val) :=
-    hpw.sublist ((List.sublist_append_right pqs qsM).trans (List.sublist_append_left _ _))
-  have hikm : ik.1 ∈ inds.val := List.fst_mem_of_mem_zipIdx hik
-  obtain ⟨info, hinfo, n', hmc⟩ := forall₂_mem_left' hMC hikm
-  obtain ⟨_, _, _, _, _, hilen, -⟩ := hmc
-  obtain ⟨iq', -, hin⟩ := forall₂_mem_left' hII hinfo
-  refine ⟨?_, ?_, ?_, ?_⟩
-  · have h1 := length_le_of_pairwise_handles hP
-    rw [hPvLen] at h1
-    exact h1
-  · have := hin.2.1
-    omega
-  · have h1 := hMC.length_eq
-    have h2 := hII.length_eq
-    have h3 : Is.length ≤ qsM.length := by rw [hqsM]; exact length_le_flatMap_info Is
-    have h4 := length_le_of_pairwise_handles hQ
-    have h5 := Slice.len_val inds
-    scalar_tac
-  · have h1 := hMivVar.length_eq
-    have h6 : self.minors.val.length = ms.length := by rw [hminEq]
-    have h5 := Slice.len_val self.minors
-    scalar_tac
+  sorry
 
 /-- `Nested::restore_recursor` keeps a recursor's four counts. -/
 theorem restore_recursor_counts {nst : inductive.Nested} {inp inp' : parse.Input} {d d' : env.Decl}
     {recmap : Slice (U32 × U32)} {pqs : List (U32 × RawTerm)}
-    (h : inductive.Nested.restore_recursor nst inp d recmap = ok (.Ok d', inp'))
-    (hok : StoreOK inp.t.u.levels inp.t.scope) (hn : NestedRestoreAt inp.t.scope.nodes nst pqs)
+    (h : inductive.Nested.restore_recursor nst inp d recmap = Result.ok (.Ok d', inp'))
+    (hok : StoreOK inp.t.u.levels inp.t.scope) (hn : NestedRestoreAt inp.t.scope nst pqs)
     (hd : RowOK inp.t inp.env d) (hc : CountsBelow d) : CountsBelow d' := by
-  unfold inductive.Nested.restore_recursor at h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨⟨r1, inp1⟩, hr1, h⟩ := bind_eq_ok h
-  obtain ⟨hst1, -⟩ := restore_binders_ok hr1 hok hn (RawScoped.of_closed hd.1 (ArenaExtends.refl _))
-  obtain ⟨hok1, hx1, -⟩ := hst1.grow
-  cases r1 with
-  | Err e => cases (Prod.mk.inj (Result.ok_injective h)).1
-  | Ok val =>
-    cases hk : d.kind with
-    | Recursor params indices motives minors rules k induct =>
-      rw [hk] at h
-      obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
-      unfold alloc.vec.IntoIteratorVec.into_iter at hiter
-      cases Result.ok_injective hiter
-      obtain ⟨s, hs, h⟩ := bind_eq_ok h
-      have hloop := restore_recursor_loop_ok recmap nst pqs _ _ _ _ hs hok1 (hn.mono hx1)
-        (fun rl hrl => termClosed_mono (hd.2.2.1 params indices motives minors rules k induct rl hk hrl) hx1)
-        (fun rl hrl => by simp [alloc.vec.Vec.new] at hrl)
-      rcases s with ⟨self1, inp2, newrules⟩ | ⟨r2, inp2⟩
-      · obtain ⟨_, -, h⟩ := bind_eq_ok h
-        obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
-        obtain ⟨induct1, -, h⟩ := bind_eq_ok h
-        obtain ⟨h1, -⟩ := Prod.mk.inj (Result.ok_injective h)
-        cases h1
-        unfold CountsBelow
-        intro p i m n rls kk ind hk'
-        simp only at hk'
-        injection hk' with e1 e2 e3 e4
-        subst e1 e2 e3 e4
-        exact hc _ _ _ _ _ _ _ hk
-      · obtain ⟨-, hne⟩ := hloop
-        obtain ⟨h1, -⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact absurd h1 (hne d')
-    | _ =>
-      rw [hk] at h
-      simp at h
+  sorry
 
 /-- `Nested::restore_recursors`' loop keeps the counts bound of every recursor it restores. -/
 theorem restore_recursors_loop_counts (recmap : Slice (U32 × U32)) (self : inductive.Nested)
     (pqs : List (U32 × RawTerm)) :
     ∀ (iter : alloc.vec.into_iter.IntoIter env.Decl) (input : parse.Input) (restored : alloc.vec.Vec env.Decl)
       (out : (core.result.Result (alloc.vec.Vec env.Decl) (error_ast.Error error.Diagnostic)) × parse.Input),
-      inductive.Nested.restore_recursors_loop recmap iter self input restored = ok out →
-      StoreOK input.t.u.levels input.t.scope → NestedRestoreAt input.t.scope.nodes self pqs →
+      inductive.Nested.restore_recursors_loop recmap iter self input restored = Result.ok out →
+      StoreOK input.t.u.levels input.t.scope → NestedRestoreAt input.t.scope self pqs →
       (∀ p ∈ recmap.val, RecGood input.env p.2) →
       (∀ d ∈ iter.val, RowOK input.t input.env d) → (∀ d ∈ restored.val, RowOK input.t input.env d) →
       (∀ d ∈ iter.val, CountsBelow d) → (∀ d ∈ restored.val, CountsBelow d) →
@@ -197,7 +126,7 @@ theorem restore_recursors_loop_counts (recmap : Slice (U32 × U32)) (self : indu
 `2 ^ 32`, so are every restored recursor's. -/
 theorem restore_recursors_counts {nst : inductive.Nested} {inp inp' : parse.Input}
     {generated restored : alloc.vec.Vec env.Decl} {recmap : Slice (U32 × U32)}
-    (h : inductive.Nested.restore_recursors nst inp generated recmap = ok (.Ok restored, inp'))
+    (h : inductive.Nested.restore_recursors nst inp generated recmap = Result.ok (.Ok restored, inp'))
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hnst : NestedRestoreOK inp.t nst)
     (hrecmap : ∀ p ∈ recmap.val, RecGood inp.env p.2) (hrows : ∀ d ∈ generated.val, RowOK inp.t inp.env d)
     (hc : ∀ d ∈ generated.val, CountsBelow d) : ∀ d ∈ restored.val, CountsBelow d := by

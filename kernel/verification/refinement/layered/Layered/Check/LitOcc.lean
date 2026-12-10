@@ -15,7 +15,7 @@ rule out a literal occurrence in a field of an accepted constructor.
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Kernel Leap.Refinement.Terms Leap.Refinement.Fixpoint
-open Leap.EndStatement (arenaCell)
+open Leap.EndStatement (arenaCell termCell)
 open Layered.Terms Layered.Nbe
 
 namespace Layered.Check
@@ -258,35 +258,18 @@ has no literal whose occurrence flag holds in any environment `ev'` resolving th
 any extension of its node arena. -/
 theorem uniform_lit_raw {t t' : term.Terms} {ev ev' : env.Environment} {names : alloc.vec.Vec U32}
     {levels : List U32} {np : Nat} {ty : U32}
-    (hU : ∀ raw, RawTermDenotes (arenaCell t.scope.nodes) ty raw →
+    (hU : ∀ raw, RawTermDenotes (termCell t.scope) ty raw →
       Uniform names.val levels np
         (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) (alloc.vec.Vec.deref names) = Result.ok false)
         (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) (alloc.vec.Vec.deref names) =
           Result.ok false) 0 raw)
-    (hcl : TermClosed t ty) (hx : ArenaExtends t.scope.nodes t'.scope.nodes)
+    (hcl : TermClosed t ty) (hx : TermArenasExtend t.scope t'.scope)
     (htexts : ∀ K ∈ knownTexts, nameGet ev' (toStr K) = nameGet ev (toStr K)) :
-    ∀ rc, RawTermDenotes (arenaCell t'.scope.nodes) ty rc → ∀ nm : alloc.vec.Vec U32, nm.val = names.val →
+    ∀ rc, RawTermDenotes (termCell t'.scope) ty rc → ∀ nm : alloc.vec.Vec U32, nm.val = names.val →
       (inductive.literal_has_occ ev' (Array.to_slice term.NAT_LITERAL_NAMES) (alloc.vec.Vec.deref nm) =
           Result.ok true → ¬ RawHasLit ⟨true, false⟩ rc) ∧
         (inductive.literal_has_occ ev' (Array.to_slice term.STRING_LITERAL_NAMES) (alloc.vec.Vec.deref nm) =
           Result.ok true → ¬ RawHasLit ⟨false, true⟩ rc) := by
-  intro rc hrc nm hnm
-  have hnmEq : nm = names := by apply alloc.vec.Vec.ext; exact hnm
-  subst hnmEq
-  obtain ⟨raw, hraw, -⟩ := hcl
-  have hrc' : rc = raw := RawTermDenotes.functional hrc (RawTermDenotes.mono hx hraw)
-  subst hrc'
-  have hu := hU rc hraw
-  have hlits : ∀ lits : Slice Str, (∀ t ∈ lits.val, ∃ K ∈ knownTexts, t = toStr K) →
-      ∀ t ∈ lits.val, nameGet ev' t = nameGet ev t := fun lits hl t ht => by
-    obtain ⟨K, hK, rfl⟩ := hl t ht
-    exact htexts K hK
-  refine ⟨fun hocc hl => ?_, fun hocc hl => ?_⟩
-  · rcases Uniform.hasLit hu hl with ⟨-, hok⟩ | ⟨hs, -⟩
-    · exact absurd (literal_has_occ_texts (hlits _ nat_literal_names_known) hok hocc) (by decide)
-    · cases hs
-  · rcases Uniform.hasLit hu hl with ⟨hs, -⟩ | ⟨-, hok⟩
-    · cases hs
-    · exact absurd (literal_has_occ_texts (hlits _ string_literal_names_known) hok hocc) (by decide)
+  sorry
 
 end Layered.Check

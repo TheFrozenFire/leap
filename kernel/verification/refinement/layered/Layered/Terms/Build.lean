@@ -142,7 +142,7 @@ theorem packedKind_ne_false {k k' : scope_backend.PackedKind}
 `level_args[ob + 1 + j]` for each remaining `j`; each read lands below `WIDE_BIT`, so the `usize`
 offsets never wrap. -/
 theorem nodes_equal_loop_spec {s : scope_backend.Storage} {oa ob la : Usize}
-    (hwf : InMemoryArenaWF s.level_args) (hbound : arenaLen s.level_args < 2 ^ 31) :
+    (hwf : ArenaWF s.level_args) (hbound : arenaLen s.level_args < 2 ^ 31) :
     ∀ (k : Nat) (i : Usize), la.val - i.val = k → oa.val + 1 + i.val ≤ arenaLen s.level_args →
       ob.val + 1 + i.val ≤ arenaLen s.level_args →
       scope_backend.Storage.nodes_equal_loop s oa ob la i = ok (.inr ()) →
@@ -169,8 +169,8 @@ theorem nodes_equal_loop_spec {s : scope_backend.Storage} {oa ob la : Usize}
     have hcy := arenaCell_of_index (a := s.level_args) hy
     rw [ha2] at hcx
     rw [hb2] at hcy
-    have hltx := arenaCell_some_lt hwf hcx
-    have hlty := arenaCell_some_lt hwf hcy
+    have hltx := ArenaWF.some_lt hwf hcx
+    have hlty := ArenaWF.some_lt hwf hcy
     split at h
     · cases Result.ok_injective h
     · rename_i hne
@@ -316,8 +316,8 @@ theorem nodes_equal_true {sc : scope_backend.Storage} (hwf : TermStoreWF sc) {a 
         simp only at h01 hw1 hoa h02 hw2 hob
         have hca := arenaCell_of_index (a := sc.level_args) hi2
         have hcb := arenaCell_of_index (a := sc.level_args) hi3
-        have hoalt := arenaCell_some_lt hwf.level_args hca
-        have hoblt := arenaCell_some_lt hwf.level_args hcb
+        have hoalt := ArenaWF.some_lt hwf.level_args hca
+        have hoblt := ArenaWF.some_lt hwf.level_args hcb
         have cells := nodes_equal_loop_spec hwf.level_args hwf.levelArgsBound _ 0#usize rfl
           (by simp; omega) (by simp; omega) hs
         rw [cast_usize_val] at cells

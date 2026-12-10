@@ -40,6 +40,8 @@ open Metalean Metalean.Checker.Value
 open Leap.EndStatement hiding World
 open Layered.Nbe
 
+-- Not currently backed: this claim's closure holds audit-claims frames over the pre-S1 flush, which do not
+-- build against the current kernel (`SORRIES.md`, "Audit-claims frames over the pre-S1 flush").
 #audit_export rust_input_footprint_sound_and_consistent :
     ∀ (hPool : ∀ {T F : Type} (inst : core.ops.function.FnOnce F Unit (T × Bool))
       (f : F) (h : parse.checkers.Handle T) (res : T),

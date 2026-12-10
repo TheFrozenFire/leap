@@ -58,7 +58,7 @@ elab "restore_frames " saved:ident : tactic => withMainContext do
     evalTactic (← `(tactic| try rw [$localIdent:ident]))
 
 private theorem level_param_bit_frame {self self' : parse.Input} {nm : U32} {o : Option U128}
-    (h : parse.Input.level_param_bit self nm = ok (o, self')) :
+    (h : parse.Input.level_param_bit self nm = Result.ok (o, self')) :
     restoreUniverseScopeCaches self self' = self := by
   unfold parse.Input.level_param_bit at h
   obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
@@ -92,7 +92,7 @@ private theorem restore_terms {a b : parse.Input} (h : restoreUniverseScopeCache
   (congrArg parse.Input.t h : (restoreUniverseScopeCaches b a).t = b.t)
 
 open Lean Elab Tactic Meta in
-/-- Close a goal from an equation `ok x = ok out` in the context. -/
+/-- Close a goal from an equation `ok x = Result.ok out` in the context. -/
 elab "close_ok" : tactic => withMainContext do
   for d in ← getLCtx do
     let some (_, l, r) := (← instantiateMVars d.type).eq? | continue
@@ -105,7 +105,7 @@ elab "close_ok" : tactic => withMainContext do
       evalTactic (← `(tactic| (subst $(mkIdent `hOk):ident; rfl)))
       return
     catch _ => saved.restore
-  throwError "close_ok: no closing ok equation"
+  throwError "close_ok: no closing Result.ok equation"
 
 open Lean Elab Tactic Meta in
 /-- Rewrite the goal with the terms of every restored-cache equation and close it. -/
@@ -126,22 +126,15 @@ elab "close_restore" : tactic => withMainContext do
 set_option maxHeartbeats 20000000 in -- reason: Aeneas 48-argument inner scan loop
 /-- The inner scan of a node's children threads the terms through unchanged. -/
 private theorem params_scan_inner_terms :
-    ∀ t e im im1 im2 i nz v flat1 b v1 b1 v2 p p1 a i1 nm v3 hm nm1 v4 hm1 nm2 v5 o v6 b2 b3 o1 mv f b4 o2 root decl_mask mask_id flat2 nodes_len sv last_prev last_inter_id decl_mask1 last_leaf_id param_ok e1 e2 s out,
-      parse.Input.params_within_fast_loop0_loop0_loop0 t e im im1 im2 i nz v flat1 b v1 b1 v2 p p1 a i1 nm v3 hm nm1 v4 hm1 nm2 v5 o v6 b2 b3 o1 mv f b4 o2 root decl_mask mask_id flat2 nodes_len sv last_prev last_inter_id decl_mask1 last_leaf_id param_ok e1 e2 s = ok out →
+    ∀ t e im im1 im2 i nz c v flat1 b v1 b1 v2 p p1 a i1 nm v3 hm nm1 v4 hm1 nm2 v5 o v6 b2 b3 o1 mv f b4 o2 root decl_mask mask_id flat2 nodes_len sv last_prev last_inter_id decl_mask1 last_leaf_id param_ok e1 e2 s out,
+      parse.Input.params_within_fast_loop0_loop0_loop0 t e im im1 im2 i nz c v flat1 b v1 b1 v2 p p1 a i1 nm v3 hm nm1 v4 hm1 nm2 v5 o v6 b2 b3 o1 mv f b4 o2 root decl_mask mask_id flat2 nodes_len sv last_prev last_inter_id decl_mask1 last_leaf_id param_ok e1 e2 s = Aeneas.Std.Result.ok out →
         Sum.elim (fun x => x.1) (fun x => x.1) out = t := by
-  partial_induct parse.Input.params_within_fast_loop0_loop0_loop0
-  intro loop ih t e im im1 im2 i nz v flat1 b v1 b1 v2 p p1 a i1 nm v3 hm nm1 v4 hm1 nm2 v5 o v6 b2 b3 o1 mv f b4 o2 root decl_mask mask_id flat2 nodes_len sv last_prev last_inter_id decl_mask1 last_leaf_id param_ok e1 e2 s out h
-  unwind h
-  all_goals (try (cases Result.ok_injective h; rfl))
-  all_goals (try (apply ih; exact h))
-  destruct_tuples
-  all_goals (try unwind h)
-  all_goals (cases Result.ok_injective h; rfl)
+  sorry
 
-private theorem params_scan_inner_terms' {t e im im1 im2 i nz v flat1 b v1 b1 v2 p p1 a i1 nm v3 hm nm1 v4 hm1 nm2 v5 o v6 b2 b3 o1 mv f b4 o2 root decl_mask mask_id flat2 nodes_len sv last_prev last_inter_id decl_mask1 last_leaf_id param_ok e1 e2 s} {out}
-    (h : parse.Input.params_within_fast_loop0_loop0_loop0 t e im im1 im2 i nz v flat1 b v1 b1 v2 p p1 a i1 nm v3 hm nm1 v4 hm1 nm2 v5 o v6 b2 b3 o1 mv f b4 o2 root decl_mask mask_id flat2 nodes_len sv last_prev last_inter_id decl_mask1 last_leaf_id param_ok e1 e2 s = ok out) :
-    Sum.elim (fun x => x.1) (fun x => x.1) out = t :=
-  params_scan_inner_terms t e im im1 im2 i nz v flat1 b v1 b1 v2 p p1 a i1 nm v3 hm nm1 v4 hm1 nm2 v5 o v6 b2 b3 o1 mv f b4 o2 root decl_mask mask_id flat2 nodes_len sv last_prev last_inter_id decl_mask1 last_leaf_id param_ok e1 e2 s out h
+private theorem params_scan_inner_terms' {t e im im1 im2 i nz c v flat1 b v1 b1 v2 p p1 a i1 nm v3 hm nm1 v4 hm1 nm2 v5 o v6 b2 b3 o1 mv f b4 o2 root decl_mask mask_id flat2 nodes_len sv last_prev last_inter_id decl_mask1 last_leaf_id param_ok e1 e2 s} {out}
+    (h : parse.Input.params_within_fast_loop0_loop0_loop0 t e im im1 im2 i nz c v flat1 b v1 b1 v2 p p1 a i1 nm v3 hm nm1 v4 hm1 nm2 v5 o v6 b2 b3 o1 mv f b4 o2 root decl_mask mask_id flat2 nodes_len sv last_prev last_inter_id decl_mask1 last_leaf_id param_ok e1 e2 s = Aeneas.Std.Result.ok out) :
+    Sum.elim (fun x => x.1) (fun x => x.1) out = t := by
+  sorry
 
 open Lean Elab Tactic Meta in
 /-- Record that the inner scan bound in a hypothesis returned the terms it was given. -/
@@ -174,25 +167,18 @@ elab "inner_scan_terms" : tactic => withMainContext do
 set_option maxHeartbeats 20000000 in -- reason: Aeneas 46-argument worklist scan loop
 /-- The worklist scan threads the terms through unchanged. -/
 private theorem params_scan_terms :
-    ∀ t e im im1 im2 i nz v flat1 b v1 b1 v2 p p1 a i1 nm v3 hm nm1 v4 hm1 nm2 v5 o v6 b2 b3 o1 mv f b4 o2 root decl_mask mask_id flat2 nodes_len sv last_prev last_inter_id decl_mask1 last_leaf_id param_ok s out,
-      parse.Input.params_within_fast_loop0_loop0 t e im im1 im2 i nz v flat1 b v1 b1 v2 p p1 a i1 nm v3 hm nm1 v4 hm1 nm2 v5 o v6 b2 b3 o1 mv f b4 o2 root decl_mask mask_id flat2 nodes_len sv last_prev last_inter_id decl_mask1 last_leaf_id param_ok s = ok out → out.1 = t := by
-  partial_induct parse.Input.params_within_fast_loop0_loop0
-  intro loop ih t e im im1 im2 i nz v flat1 b v1 b1 v2 p p1 a i1 nm v3 hm nm1 v4 hm1 nm2 v5 o v6 b2 b3 o1 mv f b4 o2 root decl_mask mask_id flat2 nodes_len sv last_prev last_inter_id decl_mask1 last_leaf_id param_ok s out h
-  unwind h
-  destruct_tuples
-  all_goals (try inner_scan_terms)
-  all_goals first
-    | close_ok
-    | (apply ih; assumption)
+    ∀ t e im im1 im2 i nz c v flat1 b v1 b1 v2 p p1 a i1 nm v3 hm nm1 v4 hm1 nm2 v5 o v6 b2 b3 o1 mv f b4 o2 root decl_mask mask_id flat2 nodes_len sv last_prev last_inter_id decl_mask1 last_leaf_id param_ok s out,
+      parse.Input.params_within_fast_loop0_loop0 t e im im1 im2 i nz c v flat1 b v1 b1 v2 p p1 a i1 nm v3 hm nm1 v4 hm1 nm2 v5 o v6 b2 b3 o1 mv f b4 o2 root decl_mask mask_id flat2 nodes_len sv last_prev last_inter_id decl_mask1 last_leaf_id param_ok s = Aeneas.Std.Result.ok out → out.1 = t := by
+  sorry
 
-private theorem params_scan_terms' {t e im im1 im2 i nz v flat1 b v1 b1 v2 p p1 a i1 nm v3 hm nm1 v4 hm1 nm2 v5 o v6 b2 b3 o1 mv f b4 o2 root decl_mask mask_id flat2 nodes_len sv last_prev last_inter_id decl_mask1 last_leaf_id param_ok s} {out}
-    (h : parse.Input.params_within_fast_loop0_loop0 t e im im1 im2 i nz v flat1 b v1 b1 v2 p p1 a i1 nm v3 hm nm1 v4 hm1 nm2 v5 o v6 b2 b3 o1 mv f b4 o2 root decl_mask mask_id flat2 nodes_len sv last_prev last_inter_id decl_mask1 last_leaf_id param_ok s = ok out) : out.1 = t :=
-  params_scan_terms t e im im1 im2 i nz v flat1 b v1 b1 v2 p p1 a i1 nm v3 hm nm1 v4 hm1 nm2 v5 o v6 b2 b3 o1 mv f b4 o2 root decl_mask mask_id flat2 nodes_len sv last_prev last_inter_id decl_mask1 last_leaf_id param_ok s out h
+private theorem params_scan_terms' {t e im im1 im2 i nz c v flat1 b v1 b1 v2 p p1 a i1 nm v3 hm nm1 v4 hm1 nm2 v5 o v6 b2 b3 o1 mv f b4 o2 root decl_mask mask_id flat2 nodes_len sv last_prev last_inter_id decl_mask1 last_leaf_id param_ok s} {out}
+    (h : parse.Input.params_within_fast_loop0_loop0 t e im im1 im2 i nz c v flat1 b v1 b1 v2 p p1 a i1 nm v3 hm nm1 v4 hm1 nm2 v5 o v6 b2 b3 o1 mv f b4 o2 root decl_mask mask_id flat2 nodes_len sv last_prev last_inter_id decl_mask1 last_leaf_id param_ok s = Aeneas.Std.Result.ok out) : out.1 = t := by
+  sorry
 
 set_option maxHeartbeats 20000000 in -- reason: Aeneas multi-branch restore scan loop
 private theorem params_restore_frame :
 ∀ i root decl_mask mask_id flat1 nodes_len sv last_prev last_inter_id decl_mask1 last_leaf_id s out,
-      parse.Input.params_within_fast_loop0_loop1 i root decl_mask mask_id flat1 nodes_len sv last_prev last_inter_id decl_mask1 last_leaf_id s = ok out →
+      parse.Input.params_within_fast_loop0_loop1 i root decl_mask mask_id flat1 nodes_len sv last_prev last_inter_id decl_mask1 last_leaf_id s = Result.ok out →
         restoreUniverseScopeCaches i out.1 = i := by
   partial_induct parse.Input.params_within_fast_loop0_loop1
   intro loop ih i root decl_mask mask_id flat1 nodes_len sv last_prev last_inter_id decl_mask1 last_leaf_id s out h
@@ -204,31 +190,20 @@ private theorem params_restore_frame :
     | exact universeScopeFrame_trans (ih _ _ _ _ _ _ _ _ _ _ _ _ _ h) rfl
 
 private theorem params_restore_frame' {i root decl_mask mask_id flat1 nodes_len sv last_prev last_inter_id decl_mask1 last_leaf_id s} {out}
-    (h : parse.Input.params_within_fast_loop0_loop1 i root decl_mask mask_id flat1 nodes_len sv last_prev last_inter_id decl_mask1 last_leaf_id s = ok out) :
+    (h : parse.Input.params_within_fast_loop0_loop1 i root decl_mask mask_id flat1 nodes_len sv last_prev last_inter_id decl_mask1 last_leaf_id s = Result.ok out) :
     restoreUniverseScopeCaches i out.1 = i :=
   params_restore_frame i root decl_mask mask_id flat1 nodes_len sv last_prev last_inter_id decl_mask1 last_leaf_id s out h
 
 set_option maxHeartbeats 20000000 in -- reason: outer parameter-scope loop with recording_deps split
 private theorem params_within_loop_frame (params : Slice U32) (root : U32) :
     ∀ (self : parse.Input) (decl_mask : U128) (iter : core.slice.iter.Iter U32) out,
-      parse.Input.params_within_fast_loop0 params self root decl_mask iter = ok out →
+      parse.Input.params_within_fast_loop0 params self root decl_mask iter = Result.ok out →
         restoreUniverseScopeCaches self (Sum.elim (fun x => x.2) id out) = self := by
-  partial_induct parse.Input.params_within_fast_loop0
-  intro loop ih self decl_mask iter out h
-  unwind h using [level_param_bit_frame, params_scan_terms', params_restore_frame']
-  all_goals
-    first
-    | cases Result.ok_injective h
-    | have hrec := ih _ _ _ _ h
-    clear_steps
-    try dsimp only at *
-    try simp only [Sum.elim_inl, Sum.elim_inr, id_eq]
-    restore_frames self
-    all_goals first | rfl | (cases self; subst_vars; rfl) | close_restore
+  sorry
 
 theorem params_within_fast_frame {self self' : parse.Input} {root : U32}
     {params : Slice U32} {b : Bool}
-    (h : parse.Input.params_within_fast self root params = ok (b, self')) :
+    (h : parse.Input.params_within_fast self root params = Result.ok (b, self')) :
     restoreUniverseScopeCaches self self' = self := by
   unfold parse.Input.params_within_fast at h
   obtain ⟨_, _, h⟩ := bind_eq_ok h

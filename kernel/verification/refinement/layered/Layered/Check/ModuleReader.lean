@@ -12,7 +12,7 @@ namespace Layered.Check.ModuleCodec
 
 theorem imported_rows_index {ref : parse.artifact.wire.Row} {imports : Slice parse.artifact.InstalledRows}
     {found : parse.artifact.InstalledRows}
-    (h : parse.artifact.arena.imported_rows ref imports = ok (.Ok found)) :
+    (h : parse.artifact.arena.imported_rows ref imports = Result.ok (.Ok found)) :
     imports.val[ref.slot.val]? = some found := by
   unfold parse.artifact.arena.imported_rows at h
   simp only [lift, bind_ok] at h
@@ -35,12 +35,12 @@ theorem imported_rows_index {ref : parse.artifact.wire.Row} {imports : Slice par
 at the exact sparse slot and row encoded by the operand. -/
 theorem resolve_fields {ref : parse.artifact.wire.Row} {rows : parse.artifact.arena.Rows}
     {imports : Slice parse.artifact.InstalledRows} {table : parse.artifact.arena.Table} {key : U32}
-    (h : parse.artifact.arena.resolve ref rows imports table = ok (.Ok key)) :
+    (h : parse.artifact.arena.resolve ref rows imports table = Result.ok (.Ok key)) :
     (ref.slot = parse.artifact.wire.SELF_SLOT ∧ ∃ localRows,
-      rows.table table = ok localRows ∧ localRows.val[ref.index.val]? = some key) ∨
+      rows.table table = Result.ok localRows ∧ localRows.val[ref.index.val]? = some key) ∨
     (ref.slot ≠ parse.artifact.wire.SELF_SLOT ∧ ∃ installed,
       imports.val[ref.slot.val]? = some installed ∧
-        installed.get table (UScalar.cast .Usize ref.index) = ok (some key)) := by
+        installed.get table (UScalar.cast .Usize ref.index) = Result.ok (some key)) := by
   unfold parse.artifact.arena.resolve at h
   simp only [lift, bind_ok] at h
   split at h
@@ -80,11 +80,11 @@ theorem resolve_fields {ref : parse.artifact.wire.Row} {rows : parse.artifact.ar
 theorem reader_child_fields {r r' : parse.artifact.wire.Reader} {rows : parse.artifact.arena.Rows}
     {imports : Slice parse.artifact.InstalledRows} {needs : Slice parse.artifact.arena.Needs}
     {before after : parse.artifact.arena.Needs} {key : U32}
-    (h : parse.artifact.arena.read_child r rows imports needs before = ok (.Ok key, r', after)) :
+    (h : parse.artifact.arena.read_child r rows imports needs before = Result.ok (.Ok key, r', after)) :
     ∃ ref, reads readRawRow (remainingBytes r) (ref.slot.val, ref.index.val) (remainingBytes r') ∧
-      parse.artifact.arena.resolve ref rows imports .Terms = ok (.Ok key) ∧
+      parse.artifact.arena.resolve ref rows imports .Terms = Result.ok (.Ok key) ∧
       (if ref.slot = parse.artifact.wire.SELF_SLOT then
-        ∃ n, needs.val[ref.index.val]? = some n ∧ before.merge n = ok after
+        ∃ n, needs.val[ref.index.val]? = some n ∧ before.merge n = Result.ok after
       else after = before) := by
   unfold parse.artifact.arena.read_child at h
   obtain ⟨⟨field, tail⟩, hRow, h⟩ := bind_eq_ok h
@@ -128,14 +128,14 @@ theorem readRow_of_raw {bytes tail : Leap.EndStatement.ModuleWire.WireBytes}
 def LevelRowAt (rows : parse.artifact.arena.Rows) (imports : Slice parse.artifact.InstalledRows)
     (ref : parse.artifact.wire.Row) (level : U32) (params : Bool) : Prop :=
   if ref.slot = parse.artifact.wire.SELF_SLOT then
-    rows.level (UScalar.cast .Usize ref.index) = ok (some (level, params))
+    rows.level (UScalar.cast .Usize ref.index) = Result.ok (some (level, params))
   else ∃ installed : parse.artifact.InstalledRows, imports.val[ref.slot.val]? = some installed ∧
-    installed.level (UScalar.cast .Usize ref.index) = ok (some (level, params))
+    installed.level (UScalar.cast .Usize ref.index) = Result.ok (some (level, params))
 
 /-- Universe operands carry the parameter bit from the same qualified table lookup. -/
 theorem reader_level_fields {r r' : parse.artifact.wire.Reader} {rows : parse.artifact.arena.Rows}
     {imports : Slice parse.artifact.InstalledRows} {level : U32} {params : Bool}
-    (h : parse.artifact.arena.read_level r rows imports = ok (.Ok (level, params), r')) :
+    (h : parse.artifact.arena.read_level r rows imports = Result.ok (.Ok (level, params), r')) :
     ∃ ref : parse.artifact.wire.Row, reads readRawRow (remainingBytes r) (ref.slot.val, ref.index.val) (remainingBytes r') ∧
       LevelRowAt rows imports ref level params := by
   unfold parse.artifact.arena.read_level at h
@@ -184,7 +184,7 @@ abbrev LevelOperand := parse.artifact.wire.Row × U32 × Bool
 private theorem read_arguments_loop_fields (imports : Slice parse.artifact.InstalledRows)
     (rows : parse.artifact.arena.Rows) (arity : Usize) :
     ∀ reader levels poly i output,
-      parse.artifact.arena.read_arguments_loop imports reader rows arity levels poly i = ok output →
+      parse.artifact.arena.read_arguments_loop imports reader rows arity levels poly i = Result.ok output →
       match output with
       | .inl (.Ok _, _) => False
       | .inl (.Err _, _) => True
@@ -244,7 +244,7 @@ the reader. Every decoded row resolves to the corresponding level handle. -/
 theorem read_arguments_fields {imports : Slice parse.artifact.InstalledRows}
     {rows : parse.artifact.arena.Rows} {arity : Usize} {reader tail : parse.artifact.wire.Reader}
     {levels : alloc.vec.Vec U32} {poly : Bool}
-    (call : parse.artifact.arena.read_arguments reader rows imports arity = ok (.Ok (levels, poly), tail)) :
+    (call : parse.artifact.arena.read_arguments reader rows imports arity = Result.ok (.Ok (levels, poly), tail)) :
     ∃ operands : List LevelOperand, operands.length = arity.val ∧
       reads (readVec 8 readRow) (remainingBytes reader) (operands.map (wireRow ∘ Prod.fst))
         (remainingBytes tail) ∧
@@ -284,8 +284,8 @@ theorem read_arguments_fields {imports : Slice parse.artifact.InstalledRows}
 guard constrains local operands, including the predecessor-only case. -/
 theorem block_decl_fields {block : parse.artifact.decls.BlockReader}
     {ref : parse.artifact.wire.Row} {localBlock : Bool} {key : U32}
-    (call : block.decl ref localBlock = ok (.Ok key)) :
-    parse.artifact.arena.resolve ref block.rows block.imported .Declarations = ok (.Ok key) ∧
+    (call : block.decl ref localBlock = Result.ok (.Ok key)) :
+    parse.artifact.arena.resolve ref block.rows block.imported .Declarations = Result.ok (.Ok key) ∧
     (ref.slot = parse.artifact.wire.SELF_SLOT → ∃ memberBlock,
       block.directory.blocks.val[ref.index.val]? = some memberBlock ∧
       memberBlock ≤ block.block.wrapping_sub (if localBlock then 0#u32 else 1#u32)) := by
@@ -318,12 +318,12 @@ theorem block_decl_fields {block : parse.artifact.decls.BlockReader}
 made after the local dependency and literal guards have succeeded. -/
 theorem block_term_fields {block : parse.artifact.decls.BlockReader} {input : parse.Input}
     {ref : parse.artifact.wire.Row} {localBlock : Bool} {key : U32}
-    (call : block.term input ref localBlock = ok (.Ok key)) :
-    parse.artifact.arena.resolve ref block.rows block.imported .Terms = ok (.Ok key) ∧
+    (call : block.term input ref localBlock = Result.ok (.Ok key)) :
+    parse.artifact.arena.resolve ref block.rows block.imported .Terms = Result.ok (.Ok key) ∧
     ∃ store metadata,
-      term.Terms.Insts.CoreOpsDerefDerefStorage.deref input.t = ok store ∧
+      term.Terms.Insts.CoreOpsDerefDerefStorage.deref input.t = Result.ok store ∧
       scope_backend.Storage.meta_at store key =
-        ok metadata ∧ metadata.free = 0#u32 ∧ scope_backend.Meta.loose metadata = ok 0#u64 := by
+        Result.ok metadata ∧ metadata.free = 0#u32 ∧ scope_backend.Meta.loose metadata = Result.ok 0#u64 := by
   unfold parse.artifact.decls.BlockReader.term at call
   obtain ⟨r, resolved, call⟩ := bind_eq_ok call
   cases r with
@@ -379,15 +379,15 @@ theorem block_term_fields {block : parse.artifact.decls.BlockReader} {input : pa
 /-- A payload list reads either structural names or the declared owners of those slots. -/
 def PayloadNameAt (block : parse.artifact.decls.BlockReader) (declarations : Bool)
     (ref : parse.artifact.wire.Row) (key : U32) : Prop :=
-  if declarations then block.decl ref true = ok (.Ok key)
-  else parse.artifact.arena.resolve ref block.rows block.imported .Names = ok (.Ok key)
+  if declarations then block.decl ref true = Result.ok (.Ok key)
+  else parse.artifact.arena.resolve ref block.rows block.imported .Names = Result.ok (.Ok key)
 
 set_option maxHeartbeats 600000 in
 -- The extracted loop uses nested sums for rejected rows and recursive continuations.
 private theorem names_loop_fields (block : parse.artifact.decls.BlockReader)
     (declarations : Bool) (count : Usize) :
     ∀ reader names i output,
-      block.names_loop block.block reader declarations count names i = ok output →
+      block.names_loop block.block reader declarations count names i = Result.ok output →
       match output with
       | .inl (.Err _, _) => True
       | .inl (.Ok _, _) => False
@@ -417,10 +417,10 @@ private theorem names_loop_fields (block : parse.artifact.decls.BlockReader)
         dsimp! only at call
         have resolved : ∃ read,
             (if declarations then block.decl ref true
-              else parse.artifact.arena.resolve ref block.rows block.imported .Names) = ok read ∧
+              else parse.artifact.arena.resolve ref block.rows block.imported .Names) = Result.ok read ∧
             (match read with
-             | .Ok n => ∃ moreNames, names.push n = ok moreNames ∧
-                block.names_loop block.block tail declarations count moreNames (i.wrapping_add 1#usize) = ok output
+             | .Ok n => ∃ moreNames, names.push n = Result.ok moreNames ∧
+                block.names_loop block.block tail declarations count moreNames (i.wrapping_add 1#usize) = Result.ok output
              | .Err e => output = .inl (.Err e, tail)) := by
           cases declarations <;> simp only [Bool.false_eq_true, ↓reduceIte, lift, bind_ok,
             Aeneas.Std.bind_assoc] at call
@@ -478,7 +478,7 @@ private theorem names_loop_fields (block : parse.artifact.decls.BlockReader)
 from the row reference at that position, in order. -/
 theorem read_payload_names {block : parse.artifact.decls.BlockReader} {declarations : Bool}
     {reader tail : parse.artifact.wire.Reader} {names : alloc.vec.Vec U32}
-    (call : block.names reader declarations = ok (.Ok names, tail)) :
+    (call : block.names reader declarations = Result.ok (.Ok names, tail)) :
     ∃ operands : List (parse.artifact.wire.Row × U32),
       reads (readVec 8 readRow) (remainingBytes reader) (operands.map (wireRow ∘ Prod.fst)) (remainingBytes tail) ∧
       (∀ op ∈ operands, PayloadNameAt block declarations op.1 op.2) ∧ names.val = operands.map Prod.snd := by

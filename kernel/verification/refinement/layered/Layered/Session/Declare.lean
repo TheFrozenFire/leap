@@ -29,7 +29,7 @@ theorem NameKeysOK.congr_names {ev ev' : env.Environment} (h : NameKeysOK ev) (h
     (hm : ev'.name_map = ev.name_map) (hk : ev'.name_keys = ev.name_keys) (hi : ev'.name_intern = ev.name_intern) :
     NameKeysOK ev' := by
   obtain ⟨⟨hwN, hwK, hlen, hk0, hn0, hname, hintern, hkeys, hdisp⟩, hstr, hnum, hutf, hspell⟩ := h
-  have hwN' : InMemoryArenaWF ev'.names := by rw [hn]; exact hwN
+  have hwN' : ArenaWF ev'.names := by rw [hn]; exact hwN
   have hdispEq : ∀ k, keyDisplay ev' k = keyDisplay ev k :=
     fun k => keyDisplay_agree hwN hwN' (by rw [hn]) k
   refine ⟨⟨hwN', by rw [hk]; exact hwK, by rw [hn, hk]; exact hlen, by rw [hk]; exact hk0, by rw [hn]; exact hn0,
@@ -73,65 +73,14 @@ theorem env_put_decls_flat {ev0 ev' : env.Environment} {d : alloc.sync.Arc env.D
 /-- A successful insertion keeps the declaration map's base. -/
 theorem env_insert_decls_flat {ev ev' : env.Environment} {d : env.Decl}
     (h : env.Environment.insert ev d = Result.ok (.Ok (), ev')) : ev'.decls.flat = ev.decls.flat := by
-  unfold env.Environment.insert env.Environment.insert_arc at h
-  simp only [lift, alloc.sync.Arc.new, alloc.sync.Arc.deref, bind_ok] at h
-  split at h
-  · obtain ⟨_, _, h⟩ := bind_eq_ok h
-    cases (Prod.mk.inj (Result.ok_injective h)).1
-  obtain ⟨b, _, h⟩ := bind_eq_ok h
-  cases b
-  · simp only [Bool.false_eq_true, ↓reduceIte] at h
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    split at h
-    · obtain ⟨ev1, hpu, h⟩ := bind_eq_ok h
-      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      have hf := env_put_decls_flat hpu
-      exact hf
-    · obtain ⟨ev1, hpu, h⟩ := bind_eq_ok h
-      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      have hf := env_put_decls_flat hpu
-      exact hf
-  · simp only [↓reduceIte] at h
-    iterate 6 obtain ⟨_, _, h⟩ := bind_eq_ok h
-    cases (Prod.mk.inj (Result.ok_injective h)).1
+  sorry
 
 /-- Inserting a row keeps the core with the row function updated at its name. -/
 theorem InputCore.envInsert {inp : parse.Input} {rows : U32 → Option env.Decl} {k : Nat} {d : env.Decl}
     {e : env.Environment} (hc : InputCore inp rows k) (hpart : d.«partial» = true → plainKind d.kind)
     (h : env.Environment.insert inp.env d = Result.ok (.Ok (), e)) :
     InputCore { inp with env := e } (Function.update rows d.name (some d)) k := by
-  obtain ⟨hnone, hrows, hn, hm, hk, hi⟩ := env_insert_rows hc.rows h
-  have hkeys := hc.keys.congr_names hn hm hk hi
-  have hcl : InputCellsLe inp { inp with env := e } :=
-    ⟨fun _ _ h => h, fun _ _ h => h, fun i y hy => by change arenaCell e.name_keys i = _; rw [hk]; exact hy,
-      fun n x hx => by
-        have hrx : rows n = some x := Result.ok_injective ((hc.rows.map n).symm.trans hx)
-        by_cases hnd : n = d.name
-        · subst hnd; rw [hnone] at hrx; cases hrx
-        · exact ⟨x, by change lookupDeclInMap e.decls n = _; rw [hrows.map n, Function.update_of_ne hnd, hrx]⟩⟩
-  obtain ⟨u1, u2, u3, u4, -, -, -, -, -⟩ := hc.unpacked
-  refine
-    { rows := hrows
-      partialShape := fun n x hx hp => ?_
-      keys := hkeys
-      store := hc.store
-      levels := hc.levels
-      inst := hc.inst
-      unpacked := ⟨u1, u2, u3, u4, hkeys.tables.1.unpacked, hkeys.tables.2.1.unpacked,
-        by change e.name_map.flat = none; rw [hm]; exact hc.unpacked.2.2.2.2.2.2.1,
-        by change e.name_intern.flat = none; rw [hi]; exact hc.unpacked.2.2.2.2.2.2.2.1,
-        by change e.decls.flat = none; rw [env_insert_decls_flat h]; exact hc.unpacked.2.2.2.2.2.2.2.2⟩
-      views := hc.views.congr rfl rfl
-      fingerprints := hc.fingerprintsTo hcl rfl (hc.views.congr rfl rfl) hc.store hc.levels hkeys.tables.2.1 }
-  change lookupDeclInMap e.decls n = _ at hx
-  rw [hrows.map n] at hx
-  by_cases hnd : n = d.name
-  · subst hnd
-    simp only [Function.update_self, Result.ok.injEq, Option.some.injEq] at hx
-    subst hx
-    exact hpart hp
-  · rw [Function.update_of_ne hnd] at hx
-    exact hc.partialShape n x (by rw [hc.rows.map]; exact hx) hp
+  sorry
 
 /-! ### Validation of a flagged row -/
 

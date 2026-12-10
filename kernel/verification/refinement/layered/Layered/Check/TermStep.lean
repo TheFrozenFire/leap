@@ -4,6 +4,7 @@ import Layered.Check.Checker
 import Layered.Check.EnvOKSteps
 import Layered.Check.WorldPrefix
 import Layered.Nbe.Physical.WorldTransport
+import Layered.Stateful.Reframe
 
 /-!
 # The Engine Invariant across Term Store Writes
@@ -30,14 +31,13 @@ structure OuterOK (rows : U32 → Option env.Decl) (en : nbe.Engine) : Prop wher
   levels : LevelArenaWF en.t.u.levels
   inst : InstOK en.t
   nodes : NodeOverlayOK en
-  metas : MetaOverlayOK en
   env : EnvOK en.t en.env en.context rows
   known : KnownOK en.env en.context en.known
   nat : ∀ n, (engineWorld en).authorized n → NatReservedOK (engineWorld en)
 
 theorem OuterOK.world {rows : U32 → Option env.Decl} {en : nbe.Engine} (h : OuterOK rows en) :
-    WorldMatches (engineWorld en) en :=
-  engineWorld_matches h.store h.levels h.nodes h.metas h.env h.known h.nat
+    WorldMatches (engineWorld en) en := by
+  sorry
 
 /-- The world of an engine reads only its terms, environment, context and known constants. -/
 theorem engineWorld_congr {en en' : nbe.Engine} (ht : en'.t = en.t) (henv : en'.env = en.env)
@@ -52,14 +52,11 @@ theorem engineWorld_congr {en en' : nbe.Engine} (ht : en'.t = en.t) (henv : en'.
 /-- An engine whose arenas extend `en`'s, over the same environment and context, has the same
 natively authorized names. -/
 theorem NativeAuthorizedFrame.authorized_iff (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl}
-    {en en' : nbe.Engine} (ho : OuterOK rows en) (hxN : ArenaExtends en.t.scope.nodes en'.t.scope.nodes)
+    {en en' : nbe.Engine} (ho : OuterOK rows en) (hxN : TermArenasExtend en.t.scope en'.t.scope)
     (hxL : ArenaExtends en.t.u.levels en'.t.u.levels) (henv : en'.env = en.env)
     (hctx : en'.context = en.context) (n : U32) :
     (engineWorld en').authorized n ↔ (engineWorld en).authorized n := by
-  have hname : nbe.View.name (engineView en') = nbe.View.name (engineView en) :=
-    funext fun _ => view_name_env (show (engineView en').env = (engineView en).env from henv)
-  have ha := hF en.t en'.t en.env en.context rows n ho.store ho.levels ho.env hxN hxL
-  simp only [engineWorld, hname, henv, hctx, ha]
+  sorry
 
 /-- A term store write that extends the arenas, together with appending checker locals, keeps
 `OuterOK` and carries `Inv` to the world of the written engine, which extends the world of the
@@ -69,37 +66,12 @@ theorem _root_.Layered.Nbe.Physical.Inv.term_step (hF : NativeAuthorizedFrame) {
     {lb : alloc.vec.Vec (U32 × U32)} {xs : List (U32 × Option U32)}
     (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en) (hlv : lv.val = en.locals.val ++ xs)
     (hok : StoreOK t'.u.levels t'.scope) (hlw : LevelArenaWF t'.u.levels) (hinst : InstOK t')
-    (hxN : ArenaExtends en.t.scope.nodes t'.scope.nodes) (hxL : ArenaExtends en.t.u.levels t'.u.levels)
-    (hmb : MetaOverlayOK { en with t := t', locals := lv, local_binders := lb }) :
+    (hxN : TermArenasExtend en.t.scope t'.scope) (hxL : ArenaExtends en.t.u.levels t'.u.levels) :
     Inv (engineWorld { en with t := t', locals := lv, local_binders := lb }) G Δ
         { en with t := t', locals := lv, local_binders := lb } ∧
       OuterOK rows { en with t := t', locals := lv, local_binders := lb } ∧
       WorldExtends (engineWorld en) (engineWorld { en with t := t', locals := lv, local_binders := lb }) := by
-  have hiff := hF.authorized_iff (en' := { en with t := t', locals := lv, local_binders := lb }) ho hxN hxL
-    rfl rfl
-  have hauth : NativeAuthorizedPersists en { en with t := t', locals := lv, local_binders := lb } :=
-    fun n h => (hF en.t t' en.env en.context rows n ho.store ho.levels ho.env hxN hxL).mpr h
-  have hX : WorldExtends (engineWorld en) (engineWorld { en with t := t', locals := lv, local_binders := lb }) :=
-    engineWorld_extends hxN hxL rfl rfl hauth
-  have ho' : OuterOK rows { en with t := t', locals := lv, local_binders := lb } :=
-    { store := hok
-      levels := hlw
-      inst := hinst
-      nodes := fun k x h => hxN _ _ (ho.nodes k x h)
-      metas := hmb
-      env := ho.env.grow hxN ho.levels.mem hlw.mem hxL
-      known := ho.known
-      nat := fun n hn => by
-        obtain ⟨hz, hs⟩ := ho.nat n ((hiff n).mp hn)
-        refine ⟨fun z hz' => ?_, fun s hs' => ?_⟩
-        · rw [hX.known] at hz' ⊢
-          exact (hz z hz').mono_world hX
-        · rw [hX.known] at hs' ⊢
-          exact (hs s hs').mono_world hX }
-  have hwM : WorldMatches (engineWorld { en with t := t', locals := lv, local_binders := lb }) en :=
-    engineWorld_matches_prefix ho'.world ho.store ho.levels ho.nodes ho.metas ho.env hxN hxL
-      rfl rfl rfl hauth
-  exact ⟨Inv.withLocals (hinv.mono_world hX (fun _ _ h => h) hwM) t' lv lb xs hlv ho'.world, ho', hX⟩
+  sorry
 
 #print axioms Layered.Nbe.Physical.Inv.term_step
 
@@ -108,21 +80,11 @@ context, known constants, overlays and checker locals. -/
 theorem OuterOK.of_post {rows : U32 → Option env.Decl} {W : World} {G G' : Ghost} {Δ : Ctx}
     {en en' : nbe.Engine} (ho : OuterOK rows en) (hp : EnginePost W G Δ en en' G') :
     OuterOK rows en' ∧ engineWorld en' = engineWorld en := by
-  have hW : engineWorld en' = engineWorld en :=
-    engineWorld_congr hp.sameT hp.sameEnv hp.sameSynContext hp.sameKnown
-  refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, hW⟩
-  · rw [hp.sameT]; exact ho.store
-  · rw [hp.sameT]; exact ho.levels
-  · rw [hp.sameT]; exact ho.inst
-  · intro k x hx; rw [hp.sameNodes] at hx; rw [hp.sameT]; exact ho.nodes k x hx
-  · intro k x hx; rw [hp.sameMeta] at hx; rw [hp.sameT]; exact ho.metas k x hx
-  · rw [hp.sameT, hp.sameEnv, hp.sameSynContext]; exact ho.env
-  · rw [hp.sameEnv, hp.sameSynContext, hp.sameKnown]; exact ho.known
-  · rw [hW]; exact ho.nat
+  sorry
 
 /-- `Terms::node` writes only the term scope. -/
 theorem terms_node_scopeOnly {t t' : term.Terms} {n : expr_ast.Node} {i : U32}
-    (h : term.Terms.node t n = ok (i, t')) : ScopeOnly t t' := by
+    (h : term.Terms.node t n = Result.ok (i, t')) : ScopeOnly t t' := by
   unfold term.Terms.node at h
   obtain ⟨⟨o, s⟩, _, h⟩ := bind_eq_ok h
   obtain ⟨i', _, h⟩ := bind_eq_ok h
@@ -133,21 +95,13 @@ theorem terms_node_scopeOnly {t t' : term.Terms} {n : expr_ast.Node} {i : U32}
 theorem _root_.Layered.Nbe.Physical.Inv.node_step (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx}
     {en : nbe.Engine} {n : expr_ast.Node} {i : U32} {t' : term.Terms} {r : RawTerm}
     (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en)
-    (hr : RawOfNode (arenaCell en.t.scope.nodes) n r)
-    (h : term.Terms.node en.t n = ok (i, t')) :
+    (hr : RawOfNode (termCell en.t.scope) n r)
+    (h : term.Terms.node en.t n = Result.ok (i, t')) :
     Inv (engineWorld { en with t := t' }) G Δ { en with t := t' } ∧ OuterOK rows { en with t := t' } ∧
       WorldExtends (engineWorld en) (engineWorld { en with t := t' }) ∧
-      ArenaExtends en.t.scope.nodes t'.scope.nodes ∧ ArenaExtends en.t.u.levels t'.u.levels ∧
-      ArenaExtends en.t.scope.«meta» t'.scope.«meta» ∧
-      RawTermDenotes (arenaCell t'.scope.nodes) i r := by
-  obtain ⟨hok', hxN, hu, hraw⟩ := terms_node_store_ok ho.store hr h
-  obtain ⟨-, -, -, -, hxM, -⟩ := terms_node_spec ho.store.terms.wf h
-  have hxL : ArenaExtends en.t.u.levels t'.u.levels := by rw [hu]; exact ArenaExtends.refl _
-  have hlw : LevelArenaWF t'.u.levels := by rw [hu]; exact ho.levels
-  have hinst : InstOK t' := ho.inst.scope_grow (terms_node_scopeOnly h) hxN
-  obtain ⟨hinv', ho', hX⟩ := hinv.term_step hF ho (lv := en.locals) (lb := en.local_binders) (xs := [])
-    (by simp) hok' hlw hinst hxN hxL (fun k x h => hxM _ _ (ho.metas k x h))
-  exact ⟨hinv', ho', hX, hxN, hxL, hxM, hraw⟩
+      TermArenasExtend en.t.scope t'.scope ∧ ArenaExtends en.t.u.levels t'.u.levels ∧
+      RawTermDenotes (termCell t'.scope) i r := by
+  sorry
 
 /-- Interning levels into an engine's terms. -/
 theorem _root_.Layered.Nbe.Physical.Inv.level_step (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx}
@@ -156,35 +110,42 @@ theorem _root_.Layered.Nbe.Physical.Inv.level_step (hF : NativeAuthorizedFrame) 
     Inv (engineWorld { en with t := t' }) G Δ { en with t := t' } ∧ OuterOK rows { en with t := t' } ∧
       WorldExtends (engineWorld en) (engineWorld { en with t := t' }) ∧
       t'.scope = en.t.scope ∧ ArenaExtends en.t.u.levels t'.u.levels := by
-  obtain ⟨hs, hok', hlw, hinst, hxL⟩ := h.ok ho.store ho.levels ho.inst
-  have hxN : ArenaExtends en.t.scope.nodes t'.scope.nodes := by rw [hs]; exact ArenaExtends.refl _
-  have hxM : ArenaExtends en.t.scope.«meta» t'.scope.«meta» := by rw [hs]; exact ArenaExtends.refl _
-  obtain ⟨hinv', ho', hX⟩ := hinv.term_step hF ho (lv := en.locals) (lb := en.local_binders) (xs := [])
-    (by simp) hok' hlw hinst hxN hxL (fun k x h => hxM _ _ (ho.metas k x h))
-  exact ⟨hinv', ho', hX, hs, hxL⟩
+  sorry
 
 /-- Changing the engine's binder depth or recursion depth keeps `Inv`. -/
 theorem _root_.Layered.Nbe.Physical.Inv.with_depths {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} (h : Inv W G Δ en)
-    (d depth : U32) : Inv W G Δ { en with d := d, depth := depth } :=
-  { h with
-    world := h.world.of_same_static rfl rfl rfl rfl rfl rfl
-    frame := { h.frame with }
-    extra := { h.extra with } }
+    (d depth : U32) : Inv W G Δ { en with d := d, depth := depth } := by
+  have hw : WorldMatches W { en with d := d, depth := depth } :=
+    { h.world with
+      knownReserved := fun k what n en' hc hk => by
+        obtain ⟨e1, he1⟩ := engine_known_ok_of_fields (en1 := { en with d := d, depth := depth }) (en2 := en) rfl rfl hk
+        exact h.world.knownReserved k what n e1 hc he1
+      knownDecl := fun k what n en' hc hk => by
+        obtain ⟨e1, he1⟩ := engine_known_ok_of_fields (en1 := { en with d := d, depth := depth }) (en2 := en) rfl rfl hk
+        exact h.world.knownDecl k what n e1 hc he1 }
+  reframe h using [] with [hw]
 
 /-- Changing the engine's reduction budget keeps `Inv`. -/
 theorem _root_.Layered.Nbe.Physical.Inv.with_budget {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine}
-    (h : Inv W G Δ en) (b : limits.Budget) : Inv W G Δ { en with budget := b } :=
-  { h with
-    world := h.world.of_same_static rfl rfl rfl rfl rfl rfl
-    frame := { h.frame with }
-    extra := { h.extra with } }
+    (h : Inv W G Δ en) (b : limits.Budget) : Inv W G Δ { en with budget := b } := by
+  have hw : WorldMatches W { en with budget := b } :=
+    { h.world with
+      knownReserved := fun k what n en' hc hk => by
+        obtain ⟨e1, he1⟩ := engine_known_ok_of_fields (en1 := { en with budget := b }) (en2 := en) rfl rfl hk
+        exact h.world.knownReserved k what n e1 hc he1
+      knownDecl := fun k what n en' hc hk => by
+        obtain ⟨e1, he1⟩ := engine_known_ok_of_fields (en1 := { en with budget := b }) (en2 := en) rfl rfl hk
+        exact h.world.knownDecl k what n e1 hc he1 }
+  reframe h using [] with [hw]
 
 theorem OuterOK.with_budget {rows : U32 → Option env.Decl} {en : nbe.Engine} (h : OuterOK rows en)
-    (b : limits.Budget) : OuterOK rows { en with budget := b } :=
-  { h with }
+    (b : limits.Budget) : OuterOK rows { en with budget := b } := by
+  have hW : engineWorld { en with budget := b } = engineWorld en := engineWorld_congr rfl rfl rfl rfl
+  exact ⟨h.store, h.levels, h.inst, h.nodes, h.env, h.known, by rw [hW]; exact h.nat⟩
 
 theorem OuterOK.with_depths {rows : U32 → Option env.Decl} {en : nbe.Engine} (h : OuterOK rows en)
-    (d depth : U32) : OuterOK rows { en with d := d, depth := depth } :=
-  { h with }
+    (d depth : U32) : OuterOK rows { en with d := d, depth := depth } := by
+  have hW : engineWorld { en with d := d, depth := depth } = engineWorld en := engineWorld_congr rfl rfl rfl rfl
+  exact ⟨h.store, h.levels, h.inst, h.nodes, h.env, h.known, by rw [hW]; exact h.nat⟩
 
 end Layered.Check

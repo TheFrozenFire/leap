@@ -27,7 +27,7 @@ theorem declaration_type_closed {block : parse.artifact.decls.BlockReader} {inpu
   cases Result.ok_injective derefAt
   have cell := arena_index_cell store.terms.metasWF indexed
   rw [cast_usize_val] at cell
-  have inBounds : ty.val < arenaLen input.t.scope.nodes := by
+  have inBounds : ty.val < termLen input.t.scope := by
     rw [← store.terms.len]
     exact arenaCell_some_lt store.terms.metasWF cell
   obtain ⟨raw, decoded⟩ := store.terms.decodes ty inBounds
@@ -49,7 +49,7 @@ private theorem DeclarationReads.types_closed {block input group start index rea
     · exact ih row earlier
 
 theorem closed_at_growing_nodes {entry exit : term.Terms} {ty : U32}
-    (closed : TermClosed entry ty) (grows : ArenaExtends entry.scope.nodes exit.scope.nodes) :
+    (closed : TermClosed entry ty) (grows : TermArenasExtend entry.scope exit.scope) :
     TermClosed exit ty := by
   obtain ⟨T, read, bound⟩ := closed
   exact ⟨T, read.mono grows, bound⟩
@@ -59,7 +59,7 @@ inference. The trailing universe writes preserve the store and old cells. -/
 private theorem quotient_sort_preserves_store {stage checked : check.Checker} {ty l : U32}
     (entry : ImportTermsOK stage.en.t)
     (call : check.Checker.infer_sort stage ty true = Result.ok (.Ok l, checked)) :
-    ImportTermsOK checked.en.t ∧ ArenaExtends stage.en.t.scope.nodes checked.en.t.scope.nodes ∧
+    ImportTermsOK checked.en.t ∧ TermArenasExtend stage.en.t.scope checked.en.t.scope ∧
       ArenaExtends stage.en.t.u.levels checked.en.t.u.levels := by
   obtain ⟨mid, normalized, v, w, inferred, head, writes⟩ := infer_sort_level_steps call
   have kept := (engine_whnf_terms_frame head).trans (engine_infer_terms_frame inferred)
@@ -77,7 +77,7 @@ theorem PayloadBlocksRead.preserves_store {imports needs rows directory index bl
     (table : EnvRows input.env prior) (entry : ImportTermsOK input.t)
     (types : ∀ key row, prior key = some row → TermClosed input.t row.ty)
     (distinct : (declarations.flatten.map env.Decl.name).Nodup) :
-    ImportTermsOK output.t ∧ ArenaExtends input.t.scope.nodes output.t.scope.nodes ∧
+    ImportTermsOK output.t ∧ TermArenasExtend input.t.scope output.t.scope ∧
       ArenaExtends input.t.u.levels output.t.u.levels ∧
       ∀ key row, installedByKey declarations.flatten prior key = some row → TermClosed output.t row.ty := by
   induction trace generalizing prior with
@@ -91,7 +91,7 @@ theorem PayloadBlocksRead.preserves_store {imports needs rows directory index bl
     obtain ⟨nextRows, _, _⟩ := published.rows_frame table (by simpa only [decodedAt] using headKeys)
     rw [decodedAt] at nextRows
     obtain ⟨nextStore, nextNodes, nextLevels⟩ := published.preserves_terms table
-      (P := fun t => ImportTermsOK t ∧ ArenaExtends input.t.scope.nodes t.scope.nodes ∧
+      (P := fun t => ImportTermsOK t ∧ TermArenasExtend input.t.scope t.scope ∧
         ArenaExtends input.t.u.levels t.u.levels) ⟨entry, .refl _, .refl _⟩ (by
         intro row display checked selected replayed
         rw [decodedAt] at selected
@@ -138,12 +138,12 @@ theorem ReaderBinds.replayed_store {H : Type} {inst : parse.artifact.SectionHash
     {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
     (call : ReaderBinds inst hasher before after arg bytes expected tag)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (ready : WriterEntryReady before) (unmasked : before.views.partial_definitions.val = [])
     (registry : RegistryUniversesOK before) {prior : U32 → Option env.Decl} (table : EnvRows before.env prior)
     (types : ∀ key row, prior key = some row → TermClosed before.t row.ty) :
-    ImportTermsOK call.replayed.t ∧ ArenaExtends before.t.scope.nodes call.replayed.t.scope.nodes ∧
+    ImportTermsOK call.replayed.t ∧ TermArenasExtend before.t.scope call.replayed.t.scope ∧
       ArenaExtends before.t.u.levels call.replayed.t.u.levels ∧
       LocalUniversesOK call.replayed.t.u.levels call.rows ∧
       ∀ key row, env.Environment.get call.replayed.env key = Result.ok (.Ok row) →
@@ -179,12 +179,12 @@ theorem ReaderBinds.after_store {H : Type} {inst : parse.artifact.SectionHasher 
     {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
     (call : ReaderBinds inst hasher before after arg bytes expected tag)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (ready : WriterEntryReady before) (unmasked : before.views.partial_definitions.val = [])
     (registry : RegistryUniversesOK before) {prior : U32 → Option env.Decl} (table : EnvRows before.env prior)
     (types : ∀ key row, prior key = some row → TermClosed before.t row.ty) :
-    ImportTermsOK after.t ∧ ArenaExtends before.t.scope.nodes after.t.scope.nodes ∧
+    ImportTermsOK after.t ∧ TermArenasExtend before.t.scope after.t.scope ∧
       ArenaExtends before.t.u.levels after.t.u.levels ∧ RegistryUniversesOK after ∧
       ∀ key row, env.Environment.get after.env key = Result.ok (.Ok row) → TermClosed after.t row.ty := by
   obtain ⟨physical, nodes, univs, localRows, closed⟩ :=
@@ -230,7 +230,7 @@ theorem ReaderBinds.after_entry_ready {H : Type} {inst : parse.artifact.SectionH
     {bytes : Slice U8} {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
     (call : ReaderBinds inst hasher before after arg bytes expected tag)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (ready : WriterEntryReady before) (unmasked : before.views.partial_definitions.val = [])
     (registry : RegistryUniversesOK before) {prior : U32 → Option env.Decl} (table : EnvRows before.env prior)
@@ -270,10 +270,10 @@ theorem WriterBinds.after_store {H : Type} {inst : parse.artifact.SectionHasher 
     {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
     {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (mark : cp.module.views.current = none) (ready : WriterEntryReady before) :
-    ImportTermsOK after.t ∧ ArenaExtends before.t.scope.nodes after.t.scope.nodes ∧
+    ImportTermsOK after.t ∧ TermArenasExtend before.t.scope after.t.scope ∧
       ArenaExtends before.t.u.levels after.t.u.levels := by
   obtain ⟨settled, flush, closedTerms⟩ := artifact_commit_terms call.closeModule
   let moved := {before with views := {before.views with installed_blocks := call.emptied}}
@@ -299,7 +299,7 @@ theorem WriterBinds.after_entry_ready {H : Type} {inst : parse.artifact.SectionH
     {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
     {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (mark : cp.module.views.current = none) (ready : WriterEntryReady before)
     {text : String} (utf8 : strToUTF8? arg.name = some text) : WriterEntryReady after := by
@@ -330,7 +330,7 @@ artifact operation, using the compound handle obtained from that event. -/
 theorem writer_ready_at_return {LaterOp : Type → Type} {b : BuildIdentity}
     {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} (run : ModuleExec I p) (w : Product p)
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (ready : ∀ before, w.before = some before → WriterEntryReady before) :
     ∃ after, w.after = some after ∧ WriterEntryReady after := by

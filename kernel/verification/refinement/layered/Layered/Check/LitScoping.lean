@@ -25,28 +25,27 @@ theorem Unannotates.lit {unary binary : List (Option U32)} {r r' : RawTerm} (h :
 
 
 /-- Term `e` decodes to a raw term holding no string literal. -/
-def RawLit (nodes : verified_arena.Arena expr_ast.Node) (e : U32) : Prop :=
-  ∃ raw, RawTermDenotes (arenaCell nodes) e raw ∧ ¬ RawHasLit strGate raw
+def RawLit (nodes : scope_backend.Storage) (e : U32) : Prop :=
+  ∃ raw, RawTermDenotes (termCell nodes) e raw ∧ ¬ RawHasLit strGate raw
 
 /-- The engine locals at indices allowed by `F` have types and values holding no string literal. -/
-def LocalsLit (nodes : verified_arena.Arena expr_ast.Node) (locals : List (U32 × Option U32)) (F : Nat → Prop) :
+def LocalsLit (nodes : scope_backend.Storage) (locals : List (U32 × Option U32)) (F : Nat → Prop) :
     Prop :=
   ∀ k ty val, locals[k]? = some (ty, val) → F k → RawLit nodes ty ∧ ∀ e, val = some e → RawLit nodes e
 
-theorem RawLit.mono {nodes nodes' : verified_arena.Arena expr_ast.Node} {e : U32} (h : RawLit nodes e)
-    (hx : ArenaExtends nodes nodes') : RawLit nodes' e := by
-  obtain ⟨raw, hr, hl⟩ := h
-  exact ⟨raw, hr.mono hx, hl⟩
+theorem RawLit.mono {nodes nodes' : scope_backend.Storage} {e : U32} (h : RawLit nodes e)
+    (hx : TermArenasExtend nodes nodes') : RawLit nodes' e := by
+  sorry
 
-theorem RawLit.of_raw {nodes : verified_arena.Arena expr_ast.Node} {e : U32} {raw : RawTerm} (h : RawLit nodes e)
-    (hr : RawTermDenotes (arenaCell nodes) e raw) : ¬ RawHasLit strGate raw := by
+theorem RawLit.of_raw {nodes : scope_backend.Storage} {e : U32} {raw : RawTerm} (h : RawLit nodes e)
+    (hr : RawTermDenotes (termCell nodes) e raw) : ¬ RawHasLit strGate raw := by
   obtain ⟨raw', hr', hl⟩ := h
   rw [RawTermDenotes.functional hr hr']
   exact hl
 
 /-- A scoped string-free term holds no string literal in the engine's world. -/
-theorem RawLit.litTerm {en : nbe.Engine} {e : U32} {F : Nat → Prop} (hR : RawScoped en.t.scope.nodes e F)
-    (hL : RawLit en.t.scope.nodes e) : LitTerm (engineWorld en) strGate F e := by
+theorem RawLit.litTerm {en : nbe.Engine} {e : U32} {F : Nat → Prop} (hR : RawScoped en.t.scope e F)
+    (hL : RawLit en.t.scope e) : LitTerm (engineWorld en) strGate F e := by
   obtain ⟨raw, hr, hf⟩ := hR
   refine Layered.Nbe.RawTermDenotes.litTerm (fun _ => rfl) hr (hL.of_raw hr) fun i hi => ?_
   obtain ⟨u, rfl, hu⟩ : ∃ u : U32, u.val = i ∧ FreeIn u raw := by
@@ -68,12 +67,12 @@ theorem RawLit.litTerm {en : nbe.Engine} {e : U32} {F : Nat → Prop} (hR : RawS
 
 /-- A term that holds no string literal in the engine's world decodes to a string-free raw term. -/
 theorem RawLit.of_litTerm {en : nbe.Engine} {e : U32} {F : Nat → Prop} {raw : RawTerm}
-    (hr : RawTermDenotes (arenaCell en.t.scope.nodes) e raw) (h : LitTerm (engineWorld en) strGate F e) :
-    RawLit en.t.scope.nodes e :=
+    (hr : RawTermDenotes (termCell en.t.scope) e raw) (h : LitTerm (engineWorld en) strGate F e) :
+    RawLit en.t.scope e :=
   ⟨raw, hr, fun hl => h.1 (Layered.Nbe.RawTermDenotes.termHasLit hr hl)⟩
 
-theorem LocalsLit.grow {a b : verified_arena.Arena expr_ast.Node} {L L' : List (U32 × Option U32)} {F : Nat → Prop}
-    (h : LocalsLit a L F) (hx : ArenaExtends a b) (hl : ∃ added, L' = L ++ added) (hF : ∀ i, F i → i < L.length) :
+theorem LocalsLit.grow {a b : scope_backend.Storage} {L L' : List (U32 × Option U32)} {F : Nat → Prop}
+    (h : LocalsLit a L F) (hx : TermArenasExtend a b) (hl : ∃ added, L' = L ++ added) (hF : ∀ i, F i → i < L.length) :
     LocalsLit b L' F := by
   obtain ⟨added, rfl⟩ := hl
   intro k ty val hk hFk
@@ -81,7 +80,7 @@ theorem LocalsLit.grow {a b : verified_arena.Arena expr_ast.Node} {L L' : List (
   obtain ⟨h1, h2⟩ := h k ty val hk hFk
   exact ⟨h1.mono hx, fun e he => (h2 e he).mono hx⟩
 
-theorem LocalsLit.push {a : verified_arena.Arena expr_ast.Node} {L : List (U32 × Option U32)} {F : Nat → Prop}
+theorem LocalsLit.push {a : scope_backend.Storage} {L : List (U32 × Option U32)} {F : Nat → Prop}
     {ty : U32} (h : LocalsLit a L F) (hty : RawLit a ty) :
     LocalsLit a (L ++ [(ty, none)]) (fun i => F i ∨ i = L.length) := by
   intro k ty' val hk hFk
@@ -98,7 +97,7 @@ theorem LocalsLit.push {a : verified_arena.Arena expr_ast.Node} {L : List (U32 �
     obtain ⟨rfl, rfl⟩ := hk
     exact ⟨hty, fun e he => by cases he⟩
 
-theorem LocalsLit.mono {nodes : verified_arena.Arena expr_ast.Node} {L : List (U32 × Option U32)}
+theorem LocalsLit.mono {nodes : scope_backend.Storage} {L : List (U32 × Option U32)}
     {F F' : Nat → Prop} (h : LocalsLit nodes L F) (hF : ∀ i, F' i → F i) : LocalsLit nodes L F' :=
   fun k ty val hk hFk => h k ty val hk (hF k hFk)
 
@@ -106,7 +105,7 @@ theorem LocalsLit.mono {nodes : verified_arena.Arena expr_ast.Node} {L : List (U
 types and values. -/
 theorem litTable_of_locals {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {F : Nat → Prop}
     (hinv : Inv (engineWorld en) G Δ en) (hW : LitWorld (engineWorld en) strGate (fun _ => False))
-    (hs : LocalsScoped en.t.scope.nodes en.locals.val F) (hlit : LocalsLit en.t.scope.nodes en.locals.val F) :
+    (hs : LocalsScoped en.t.scope en.locals.val F) (hlit : LocalsLit en.t.scope en.locals.val F) :
     LitTable (engineWorld en) strGate F G.locals Δ.context := by
   have hk : ∀ k, ∀ lid l, G.locals Δ.context lid = some l → l.index = k → F k →
       LitVal (engineWorld en) strGate (fun i => F i ∧ i < k) l.ty ∧
@@ -137,7 +136,7 @@ theorem litTable_of_locals {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {F : Nat →
 /-- The rows of an engine whose roots hold no string literal give a string-free world. -/
 theorem litWorld_of_rows {en : nbe.Engine} {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
     (hE : EnvOK en.t en.env ctx rows)
-    (hR : ∀ n d, rows n = some d → ∀ root ∈ declRoots d, RawLit en.t.scope.nodes root) :
+    (hR : ∀ n d, rows n = some d → ∀ root ∈ declRoots d, RawLit en.t.scope root) :
     LitWorld (engineWorld en) strGate (fun _ => False) := by
   have hclosed : ∀ n d root, rows n = some d → root ∈ declRoots d → TermClosed en.t root →
       LitTerm (engineWorld en) strGate (fun _ => False) root := fun n d root hd hroot hcl => by

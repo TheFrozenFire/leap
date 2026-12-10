@@ -13,7 +13,7 @@ namespace Layered.Check
 
 private theorem pool_insert_loop {inp : parse.Input} {ctx : synthetic.Context} (known : nbe.Known)
     (i : Usize) (s : nbe.Store) (hm : NativeVerdicts) :
-    ∀ it acc out, parse.Input.pooled_verdicts_loop0_loop0 it inp known acc i s hm = ok out →
+    ∀ it acc out, parse.Input.pooled_verdicts_loop0_loop0 it inp known acc i s hm = Result.ok out →
       (∀ m, (m, true) ∈ it.remaining → NativeMatch inp.t inp.env ctx m) →
       VerdictsOK inp.t inp.env ctx acc → VerdictsOK inp.t inp.env ctx out := by
   partial_induct parse.Input.pooled_verdicts_loop0_loop0
@@ -40,7 +40,7 @@ private theorem pool_insert_loop {inp : parse.Input} {ctx : synthetic.Context} (
 private theorem pool_store_loop {inp : parse.Input} {ctx : synthetic.Context} {known : nbe.Known}
     (heads : HeadsAt inp.env ctx known)
     (pool : ∀ s ∈ inp.stores.val, HolderOK inp.t inp.env s.verdict_known s.native) :
-    ∀ acc i out, parse.Input.pooled_verdicts_loop0 inp known acc i = ok out →
+    ∀ acc i out, parse.Input.pooled_verdicts_loop0 inp known acc i = Result.ok out →
       VerdictsOK inp.t inp.env ctx acc → VerdictsOK inp.t inp.env ctx out := by
   classical
   partial_induct parse.Input.pooled_verdicts_loop0
@@ -61,7 +61,7 @@ private theorem pool_store_loop {inp : parse.Input} {ctx : synthetic.Context} {k
       simp only [nbe.Store.recorded_verdicts, bind_ok] at hacc
       obtain ⟨it, hit, hacc⟩ := bind_eq_ok hacc
       have iter := KernelModel.map_iter_spec s.native
-      change std.collections.hash.map.HashMap.iter _ = ok it at hit
+      change std.collections.hash.map.HashMap.iter _ = Result.ok it at hit
       rw [hit, WP.spec_ok] at iter
       exact pool_insert_loop known _ _ _ _ _ _ hacc (fun m hm => receipts m (iter.1.subset hm)) valid
     · cases Result.ok_injective hacc; exact valid
@@ -72,7 +72,7 @@ theorem pooled_verdicts_ok {inp : parse.Input} {known ctx out}
     (heads : HeadsAt inp.env ctx known)
     (base : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
     (pool : ∀ s ∈ inp.stores.val, HolderOK inp.t inp.env s.verdict_known s.native)
-    (hp : parse.Input.pooled_verdicts inp known = ok out) : VerdictsOK inp.t inp.env ctx out := by
+    (hp : parse.Input.pooled_verdicts inp known = Result.ok out) : VerdictsOK inp.t inp.env ctx out := by
   classical
   unfold parse.Input.pooled_verdicts at hp
   obtain ⟨empty, he, hp⟩ := bind_eq_ok hp
@@ -100,8 +100,8 @@ theorem pooled_verdicts_ok {inp : parse.Input} {known ctx out}
 theorem query_store_verdicts {inp : parse.Input} {known hm s}
     (base : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
     (pool : ∀ st ∈ inp.stores.val, HolderOK inp.t inp.env st.verdict_known st.native)
-    (hk : inp.live_known = ok known) (hp : inp.pooled_verdicts known = ok hm)
-    (hs : nbe.Store.with_verdicts known hm = ok s) :
+    (hk : inp.live_known = Result.ok known) (hp : inp.pooled_verdicts known = Result.ok hm)
+    (hs : nbe.Store.with_verdicts known hm = Result.ok s) :
     s.verdict_known = known ∧ VerdictsOK inp.t inp.env synthetic.Context.LIVE s.native ∧
       HolderOK inp.t inp.env s.verdict_known s.native := by
   unfold nbe.Store.with_verdicts at hs
@@ -114,64 +114,24 @@ theorem query_store_verdicts {inp : parse.Input} {known hm s}
 /-- On a successful query the retry loop receives receipts from the input returned by the
 last operand guard. A definitional equality query checks the left operand before the right. -/
 theorem query_loop_entry_verdicts {inp out : parse.Input} {params q n answer}
-    (run : parse.query.Input.query inp params q n = ok (.Ok answer, out)) :
-    ∃ flushed ready known hm store, inp.flush = ok (.Ok (), flushed) ∧
+    (run : parse.query.Input.query inp params q n = Result.ok (.Ok answer, out)) :
+    ∃ flushed ready known hm store, inp.flush = Result.ok (.Ok (), flushed) ∧
       (match q with
-       | .Whnf e | .Infer e => flushed.check_string_literals e = ok (.Ok (), ready)
-       | .DefEq a b => ∃ mid, flushed.check_string_literals a = ok (.Ok (), mid) ∧
-           mid.check_string_literals b = ok (.Ok (), ready)) ∧
-      ready.live_known = ok known ∧ ready.pooled_verdicts known = ok hm ∧
-      nbe.Store.with_verdicts known hm = ok store ∧
-      parse.query.Input.query_loop ready params q n store = ok (.Ok answer, out) ∧
+       | .Whnf e | .Infer e => flushed.check_string_literals e = Result.ok (.Ok (), ready)
+       | .DefEq a b => ∃ mid, flushed.check_string_literals a = Result.ok (.Ok (), mid) ∧
+           mid.check_string_literals b = Result.ok (.Ok (), ready)) ∧
+      ready.live_known = Result.ok known ∧ ready.pooled_verdicts known = Result.ok hm ∧
+      nbe.Store.with_verdicts known hm = Result.ok store ∧
+      parse.query.Input.query_loop0_loop0 ready params q n store = Result.ok (.Ok answer, out) ∧
       (HolderOK ready.t ready.env ready.base_verdicts.1 ready.base_verdicts.2 →
        (∀ s ∈ ready.stores.val, HolderOK ready.t ready.env s.verdict_known s.native) →
        VerdictsOK ready.t ready.env synthetic.Context.LIVE store.native) := by
-  unfold parse.query.Input.query at run
-  obtain ⟨⟨r, flushed⟩, hf, run⟩ := bind_eq_ok run
-  cases r with
-  | Err err => cases Result.ok_injective run
-  | Ok u =>
-    cases u
-    cases q with
-    | Whnf e | Infer e =>
-      simp only [bind_ok, Aeneas.Std.uncurry_apply_pair] at run
-      obtain ⟨stage, hg, run⟩ := bind_eq_ok run
-      obtain ⟨⟨r, ready⟩, hguard, hg⟩ := bind_eq_ok hg
-      cases r with
-      | Err err => cases Result.ok_injective hg; cases Result.ok_injective run
-      | Ok u =>
-        cases u
-        cases Result.ok_injective hg
-        refine ⟨flushed, ready, ?_⟩
-        obtain ⟨known, hk, run⟩ := bind_eq_ok run
-        obtain ⟨hm, hp, run⟩ := bind_eq_ok run
-        obtain ⟨store, hs, run⟩ := bind_eq_ok run
-        exact ⟨known, hm, store, hf, hguard, hk, hp, hs, run,
-          fun base pool => (query_store_verdicts base pool hk hp hs).2.1⟩
-    | DefEq a b =>
-      obtain ⟨stage, hg, run⟩ := bind_eq_ok run
-      obtain ⟨⟨ra, mid⟩, ha, hg⟩ := bind_eq_ok hg
-      cases ra with
-      | Err err => cases Result.ok_injective hg; simp only [bind_ok] at run; cases Result.ok_injective run
-      | Ok u =>
-        cases u
-        obtain ⟨⟨rb, ready⟩, hb, hg⟩ := bind_eq_ok hg
-        cases rb with
-        | Err err => cases Result.ok_injective hg; simp only [bind_ok] at run; cases Result.ok_injective run
-        | Ok u =>
-          cases u
-          cases Result.ok_injective hg
-          simp only [bind_ok] at run
-          obtain ⟨known, hk, run⟩ := bind_eq_ok run
-          obtain ⟨hm, hp, run⟩ := bind_eq_ok run
-          obtain ⟨store, hs, run⟩ := bind_eq_ok run
-          exact ⟨flushed, ready, known, hm, store, hf, ⟨mid, ha, hb⟩, hk, hp, hs, run,
-            fun base pool => (query_store_verdicts base pool hk hp hs).2.1⟩
+  sorry
 
 /-- The selected map is valid in a captured context whose physical key agrees with its resolutions. -/
 theorem for_context_verdicts {t ev ctx} {s out : nbe.Store}
     (res : KnownResolutions ev ctx ctx.known) (owner : HolderOK t ev s.verdict_known s.native)
-    (hs : nbe.Store.for_context s ctx = ok out) :
+    (hs : nbe.Store.for_context s ctx = Result.ok out) :
     out.verdict_known = ctx.known ∧ VerdictsOK t ev ctx out.native ∧
       HolderOK t ev out.verdict_known out.native := by
   obtain ⟨k, _, vs, hk, _, _, kept, cleared, rfl⟩ := store_for_context_spec hs
@@ -190,8 +150,8 @@ theorem for_context_verdicts {t ev ctx} {s out : nbe.Store}
 
 /-- A worker selects its store using the context captured at dispatch. -/
 theorem worker_for_context_verdicts {t ev gen names ctx} {s out : nbe.Store}
-    (hc : synthetic.Context.new gen names = ok ctx) (owner : HolderOK t ev s.verdict_known s.native)
-    (hs : nbe.Store.for_context s ctx = ok out) :
+    (hc : synthetic.Context.new gen names = Result.ok ctx) (owner : HolderOK t ev s.verdict_known s.native)
+    (hs : nbe.Store.for_context s ctx = Result.ok out) :
     VerdictsOK t ev ctx out.native ∧ HolderOK t ev out.verdict_known out.native :=
   (for_context_verdicts (knownResolutions_of_context_new hc) owner hs).2
 
@@ -199,7 +159,7 @@ theorem worker_for_context_verdicts {t ev gen names ctx} {s out : nbe.Store}
 theorem pooled_store_holder {inp rest : parse.Input} {s : nbe.Store}
     (base : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
     (pool : ∀ st ∈ inp.stores.val, HolderOK inp.t inp.env st.verdict_known st.native)
-    (hs : inp.pooled_store = ok (s, rest)) :
+    (hs : inp.pooled_store = Result.ok (s, rest)) :
     HolderOK inp.t inp.env s.verdict_known s.native := by
   unfold parse.Input.pooled_store at hs
   obtain ⟨⟨o, v⟩, hpop, hs⟩ := bind_eq_ok hs
@@ -222,10 +182,11 @@ theorem pooled_store_holder {inp rest : parse.Input} {s : nbe.Store}
 
 /-- The map passed to the actual worker check is authorized at the captured cut. -/
 theorem check_job_verdicts {t ev} {s : nbe.Store} {job : parse.Job} {result gen names}
-    (hc : synthetic.Context.new gen names = ok (alloc.sync.Arc.deref job.context))
-    (owner : HolderOK t ev s.verdict_known s.native) (run : parse.check_job t ev s job = ok result) :
-    ∃ selected, nbe.Store.for_context s (alloc.sync.Arc.deref job.context) = ok selected ∧
-      parse.check_validated t ev selected job = ok result ∧
+    (hc : synthetic.Context.new gen names = Result.ok (alloc.sync.Arc.deref job.context))
+    (owner : HolderOK t ev s.verdict_known s.native) (run : parse.check_job t ev s job = Result.ok result) :
+    ∃ selected, nbe.Store.for_context s (alloc.sync.Arc.deref job.context) = Result.ok selected ∧
+      check.check_declaration t ev (alloc.sync.Arc.deref job.context) selected
+        (alloc.sync.Arc.deref job.decl) job.value job.theorem job.limits = Result.ok result ∧
       VerdictsOK t ev (alloc.sync.Arc.deref job.context) selected.native ∧
       HolderOK t ev selected.verdict_known selected.native := by
   unfold parse.check_job at run

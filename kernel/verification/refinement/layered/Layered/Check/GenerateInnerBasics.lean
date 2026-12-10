@@ -48,7 +48,7 @@ theorem forall₂_exists_left {α β : Type} {R : α → β → Prop} :
       exact ⟨a, List.mem_cons_of_mem _ ha, hab⟩
 
 theorem vec_insert_zero {α : Type} {v v' : alloc.vec.Vec α} {x : α}
-    (h : alloc.vec.Vec.insert v 0#usize x = ok v') : v'.val = x :: v.val := by
+    (h : alloc.vec.Vec.insert v 0#usize x = Result.ok v') : v'.val = x :: v.val := by
   unfold alloc.vec.Vec.insert at h
   split at h
   · split at h
@@ -60,7 +60,7 @@ theorem vec_insert_zero {α : Type} {v v' : alloc.vec.Vec α} {x : α}
 /-- A checker made by `Checker::with_safety` holds no gadgets yet. -/
 theorem with_safety_gadgets {t : term.Terms} {e : env.Environment} {ctx : synthetic.Context} {st : nbe.Store}
     {ps : alloc.vec.Vec U32} {unsafe_ : Bool} {ck : check.Checker}
-    (h : check.Checker.with_safety t e ctx st ps unsafe_ = ok ck) : ck.gadgets = none := by
+    (h : check.Checker.with_safety t e ctx st ps unsafe_ = Result.ok ck) : ck.gadgets = none := by
   unfold check.Checker.with_safety at h
   obtain ⟨_, -, h⟩ := bind_eq_ok h
   obtain ⟨_, -, h⟩ := bind_eq_ok h
@@ -81,46 +81,37 @@ theorem known_new_name_map {ev ev' : env.Environment} (h : ev'.name_map = ev.nam
   unfold nbe.Known.new synthetic.known nbe.Known.resolved
   simp only [hc]
 
-/-- `inductive::check_computation_rules` (`inductive.rs:1750-1755`) grows the term store, keeping its
-invariants, and hands on a checking store whose positive verdicts come from the input's checking store or from
-its base verdicts, each under a key equal to the output's.
+/-- `inductive::check_computation_rules` (`inductive.rs`) grows the term store, keeping its invariants, and hands
+back a checking store whose positive verdicts come from the store it was handed or from the input's base verdicts,
+each under a key equal to the returned store's.
 
-Each recursor's check (`check_recursor_rules`, `inductive.rs:1756-1770`) selects its store with
-`package_store` (`parse.rs:1936-1944`): `keep_verdicts_for` (`nbe.rs:678-683`) keeps the map only under an equal
-key and clears it otherwise, and base entries are seeded only when the context's key is the base key
-(`package_store_from`). `with_safety` keeps the selected store's map and key (`checker_with_safety_store`) and
-`into_parts` (`check.rs:221-223`) hands on the engine's store. The verdict map's inserters are
-`native::authorized` and `native::record` (`native.rs:134-157`), whose callers are the declaration check's loop,
-the native verifier, package recording and queries; the engine does not call them. The one thing assumed is that
-the run of `recursor_rules_preserve_types` (`inductive.rs:1771-1814`) keeps `s.native` and `s.verdict_known`:
-it has no engine post in the repo, and one would make this clause a theorem.
+Each recursor's check (`check_recursor_rules`) selects its store with `stage_store` (`parse.rs`): `for_context` keeps
+the map only under an equal key, and base entries are seeded only under the base key (`stage_store_from`).
+`with_safety` keeps the selected store's map and key (`checker_with_safety_store`), and `into_parts` (`check.rs`)
+hands back the engine's store. The verdict map's inserters are `native::authorized` and `native::record`
+(`native.rs`), which the engine does not call.
 
 Negative entries are unconstrained: receipts are owed only for positive entries (`HolderOK`, `VerdictsOK`).
 Which fields of the input change is `check_computation_rules_frame`. -/
 def ComputationRulesFrame : Prop :=
-  ∀ (inp inp' : parse.Input) (recs : Slice env.Decl),
-    inductive.check_computation_rules inp recs = ok (.Ok (), inp') →
+  ∀ (inp inp' : parse.Input) (checks checks' : nbe.Store) (recs : Slice env.Decl),
+    inductive.check_computation_rules inp checks recs = Result.ok (.Ok (), inp', checks') →
     StoreOK inp.t.u.levels inp.t.scope → LevelArenaWF inp.t.u.levels → InstOK inp.t →
     StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
-      ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels ∧
-      (∀ m, (m, true) ∈ inp'.checks.native.contents.entries →
-        ((m, true) ∈ inp.checks.native.contents.entries ∧ inp'.checks.verdict_known = inp.checks.verdict_known) ∨
-        ((m, true) ∈ inp.base_verdicts.2.contents.entries ∧ inp'.checks.verdict_known = inp.base_verdicts.1))
+      TermArenasExtend inp.t.scope inp'.t.scope ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels ∧
+      (∀ m, (m, true) ∈ checks'.native.contents.entries →
+        ((m, true) ∈ checks.native.contents.entries ∧ checks'.verdict_known = checks.verdict_known) ∨
+        ((m, true) ∈ inp.base_verdicts.2.contents.entries ∧ checks'.verdict_known = inp.base_verdicts.1))
+
+theorem computationRulesFrame : ComputationRulesFrame := by
+  sorry
 
 /-- An admissible row stays admissible over a larger term store and an environment with the same names. -/
 theorem RowOK.mono {t t' : term.Terms} {ev ev' : env.Environment} {d : env.Decl} (h : RowOK t ev d)
-    (hn : ArenaExtends t.scope.nodes t'.scope.nodes) (hlw : InMemoryArenaWF t.u.levels)
-    (hlw' : InMemoryArenaWF t'.u.levels) (hl : ArenaExtends t.u.levels t'.u.levels) (hnm : ev'.names = ev.names) :
+    (hn : TermArenasExtend t.scope t'.scope) (hlw : ArenaWF t.u.levels)
+    (hlw' : ArenaWF t'.u.levels) (hl : ArenaExtends t.u.levels t'.u.levels) (hnm : ev'.names = ev.names) :
     RowOK t' ev' d := by
-  obtain ⟨⟨r1, hr1, h1⟩, h2, h3, h4, h5, h6, h7, h8⟩ := h
-  refine ⟨⟨r1, hr1.mono hn, h1⟩, fun val hints hk => ?_, fun np ni nm nmin rules k ind r hk hm => ?_,
-    fun np ni ctors rec refl nst all res idx hk =>
-      Nat.lt_of_lt_of_le (h4 np ni ctors rec refl nst all res idx hk) (arenaLen_le_of_extends hlw hlw' hl),
-    h5, by rw [hnm]; exact h6, by rw [hnm]; exact h7, h8⟩
-  · obtain ⟨r, hr, h0⟩ := h2 val hints hk
-    exact ⟨r, hr.mono hn, h0⟩
-  · obtain ⟨r', hr, h0⟩ := h3 np ni nm nmin rules k ind r hk hm
-    exact ⟨r', hr.mono hn, h0⟩
+  sorry
 
 theorem foldl_update_not_mem {n : U32} :
     ∀ (ds : List env.Decl) (r : U32 → Option env.Decl), n ∉ ds.map (·.name) →

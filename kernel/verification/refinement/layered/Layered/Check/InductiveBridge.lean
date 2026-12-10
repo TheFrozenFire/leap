@@ -1,4 +1,5 @@
 import Layered.Check.InductiveSoundness
+import Layered.Check.RenameCtx
 import Layered.Check.Ctors
 import Layered.Check.RecursorRule
 import Layered.Check.EnvGrow
@@ -57,7 +58,7 @@ open Aeneas Aeneas.Std Result Kernel Metalean CategoryTheory
 open Metalean.Checker.Value
 open Leap.EndStatement
   (Occurrence RoleCoord IndBlockDecor BindingTable LocalTele ExprDenotes liftFree
-    denoteCoord litC litN litL litS fixedSpellings arenaCell UnivDenotes
+    denoteCoord litC litN litL litS fixedSpellings arenaCell termCell UnivDenotes
     publicRuleRedexCtx publicRuleRedexRet publicRuleRedexPiType publicRuleSaturatedRedex
     recrHeadSpecWithPerm)
 open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels
@@ -372,41 +373,6 @@ theorem rtd_natLit_inv {nodes : Nat → Option expr_ast.Node} {e : U32} {k : Nat
   cases h with
   | natLit hc => cases hr; exact ⟨_, hc, rfl⟩
   | _ => cases hr
-
-theorem exprProjTeleOK_proj_inv {ζ : Sigs} {E : Env ζ}
-    {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
-    {nodes : Nat → Option expr_ast.Node}
-    {ι : IndSig} {η : Head ζ (.inductive ι)} {ℓ n : Nat}
-    {e owner idx s : U32} {s' : Expr ζ ℓ n}
-    {occ : Occurrence} {sSort : Fin ι.nsorts} {c : Fin (ι.nctors sSort)}
-    {hi : IsEmpty (Fin (ι.nindices sSort))}
-    {ls : Fin ι.nlevels → Level ℓ} {v : Level ℓ}
-    {ps_raw : Fin ι.nparams → Expr ζ ℓ n}
-    {fieldIdx : Fin (ι.ctors sSort c).nfields ⊕ Fin (ι.ctors sSort c).nrecFields}
-    {dec : IndBlockDecor E η}
-    (hc : nodes e.val = some (.Proj owner idx s))
-    (hres : B.resolve owner = some occ) (hco : B.coord occ = some (.ind η sSort))
-    (hdec : B.indDecor η = some dec)
-    (hpt : ExprProjTeleOK E B nodes e
-      (Metalean.Checker.Value.canonicalProjTerm E η (Head.here.map pre.sigs)
-        sSort c hi ls v ps_raw fieldIdx s')) :
-    ExprProjTeleOK E B nodes s s' ∧
-    PropProjTelescopeOK E (pre := pre) η sSort c hi ls dec idx.val := by
-  generalize hX : Metalean.Checker.Value.canonicalProjTerm E η (Head.here.map pre.sigs)
-    sSort c hi ls v ps_raw fieldIdx s' = X at hpt
-  cases hpt with
-  | proj hcp hres2 hco2 hdec2 huniq2 _ _ hps hptok =>
-    rw [hc] at hcp; cases hcp
-    rw [hres] at hres2; cases hres2
-    rw [hco] at hco2; cases hco2
-    rw [hdec] at hdec2; cases hdec2
-    have hcEq := huniq2 c; subst hcEq
-    have hhiEq := Subsingleton.elim ‹IsEmpty (Fin (ι.nindices sSort))› hi; subst hhiEq
-    unfold Metalean.Checker.Value.canonicalProjTerm Metalean.Checker.Value.derivedProjTerm at hX
-    injection hX with _ _ _ _ hls _ _ _ _ _ hsEq
-    subst hls; subst hsEq
-    exact ⟨hps, hptok⟩
-  | _ => rw [hc] at *; simp_all
 
 /-- Two handles denoting the exact same `RawTerm` share the exact same `ExprDenotes` and
 `ExprProjTeleOK` derivations. -/
@@ -3322,7 +3288,7 @@ to the active-prefix table `filterMaskLocalTable W S (fun idx => (ρ.loc idx).is
 via `Stage1Bridge.whnfCert_strengthen_stage1`, and exports the per-prefix `(φ_p, ρ_p)` and
 `ExprDenotes` correspondence (`TelePrefixesMatch`) for mutual parameters and `CtorCert`. -/
 theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ : Ctx}
-    {nodes : verified_arena.Arena expr_ast.Node}
+    {nodes : scope_backend.Storage}
     (S : U32 → Bool) (hSubW : WorldSubClosed (maskWorld W S) W S) (hKn : KnownClean W S)
     (hStr : StringKnownClean W S)
     (hkm : GenKnownMatch W g)
@@ -3330,12 +3296,12 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
     (L : LogicalWorld)
     (hL : WorldAgreesC (maskWorld W S) g (fun c => S c = false) L)
     (hRes : ∀ c occ, L.B.resolve c = some occ → S c = false)
-    (hnd : ∀ u : U32, W.node u = arenaCell nodes u.val)
-    (hLnd : L.nodes = arenaCell nodes)
+    (hnd : ∀ u : U32, W.node u = termCell nodes u.val)
+    (hLnd : L.nodes = termCell nodes)
     (hLps : L.ps = Δ.params) (hLu : L.unsafe_ = false)
     (P_ctx : ∀ {m : Nat}, Metalean.Ctx L.ζ L.ps.length 0 m → (U32 → Option (Var m)) → Prop)
     {F0 : Nat → Prop} {w tyF : U32} {xs : List (U32 × U32)}
-    (hts : TeleStepsClean W T Δ (arenaCell nodes) (fun c => S c = false) F0 w xs tyF) :
+    (hts : TeleStepsClean W T Δ (termCell nodes) (fun c => S c = false) F0 w xs tyF) :
     ∀ {n d : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
       (φ : U32 → Option (Var n)) (w' : Expr L.ζ L.ps.length n) (uw : Level L.ps.length),
       L.E[Γ] ⊢ ok →
@@ -3353,12 +3319,12 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
       ExprProjTeleOK L.E L.B L.nodes w w' →
       (L.E[Γ] ⊢ w' : .sort uw) →
       (∀ (k : Nat) (hk : k < xs.length),
-        ∃ xi : U32, arenaCell nodes (xs[k]'hk).1.val = some (.Free xi) ∧
+        ∃ xi : U32, termCell nodes (xs[k]'hk).1.val = some (.Free xi) ∧
           φ xi = none ∧
           (∀ (j : Nat) (hj : j < k),
-            ∀ xj, arenaCell nodes (xs[j]'(Nat.lt_trans hj hk)).1.val = some (.Free xj) → xj ≠ xi)) →
+            ∀ xj, termCell nodes (xs[j]'(Nat.lt_trans hj hk)).1.val = some (.Free xj) → xj ≠ xi)) →
       (∀ (k : Nat) (hk : k < xs.length) (xi : U32),
-        arenaCell nodes (xs[k]'hk).1.val = some (.Free xi) →
+        termCell nodes (xs[k]'hk).1.val = some (.Free xi) →
         ∀ {m : Nat} (_hm : m = n + k) (Γk : Metalean.Ctx L.ζ L.ps.length 0 m) (ρk : VarMap L.ζ L.ps.length m)
           (φk : U32 → Option (Var m)) (Ak : Expr L.ζ L.ps.length m) (uk : Level L.ps.length),
           L.E[Γk] ⊢ ok →
@@ -3372,7 +3338,7 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
               CleanTerm W S (fun idx => (ρk.loc idx).isSome) eVal)) →
           (∀ idx, (ρ.loc idx).isSome → (ρk.loc idx).isSome) →
           (∀ (j : Nat) (hj : j < k) (xj : U32),
-            arenaCell nodes (xs[j]'(Nat.lt_trans hj hk)).1.val = some (.Free xj) →
+            termCell nodes (xs[j]'(Nat.lt_trans hj hk)).1.val = some (.Free xj) →
             (ρk.loc xj.val).isSome) →
           ρk.loc xi.val = none →
           (∀ i, Avoids W (xs[k]'hk).2 i) →
@@ -3398,12 +3364,12 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
           (∀ eVal, l.value = some eVal →
             CleanTerm W S (fun idx => (ρF.loc idx).isSome) eVal)) ∧
         (∀ (k : Nat) (hk : k < xs.length) (xi : U32),
-          arenaCell nodes (xs[k]'hk).1.val = some (.Free xi) →
+          termCell nodes (xs[k]'hk).1.val = some (.Free xi) →
           φF xi = some ⟨n + k, by omega⟩ ∧ ρF.loc xi.val = some (.var ⟨n + k, by omega⟩)) ∧
         (∀ (fv : U32),
-          (∀ (k : Nat) (hk : k < xs.length), arenaCell nodes (xs[k]'hk).1.val ≠ some (.Free fv)) →
+          (∀ (k : Nat) (hk : k < xs.length), termCell nodes (xs[k]'hk).1.val ≠ some (.Free fv)) →
           φF fv = liftFreeN xs.length φ fv) ∧
-        TelePrefixesMatch (W := W) (T := T) (Δ := Δ) S L (arenaCell nodes) d Γ φ xs Δ_out ∧
+        TelePrefixesMatch (W := W) (T := T) (Δ := Δ) S L (termCell nodes) d Γ φ xs Δ_out ∧
         (∀ i, Avoids W tyF i) ∧
         ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele (Γ ++ Δ_out)) φF tyF tyF' ∧
         ExprProjTeleOK L.E L.B L.nodes tyF tyF' ∧
@@ -3506,7 +3472,7 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
             exact ⟨cleanVal_mono_free hF_sub_F1 hcTy, fun _ hv => by rw [hvalNone] at hv; cases hv⟩
         -- 6. Step `e2 ↦ e3` via active-prefix strengthening (`whnfCert_strengthen_stage1` + `whnfCert_sound`).
         have hF1sub : ∀ idx : Nat,
-            (F_cur idx ∨ ∃ xi' : U32, arenaCell nodes x.val = some (.Free xi') ∧ idx = xi'.val) →
+            (F_cur idx ∨ ∃ xi' : U32, termCell nodes x.val = some (.Free xi') ∧ idx = xi'.val) →
             (ρ1.loc idx).isSome = true := by
           rintro idx (h0 | ⟨xi', hc', rfl⟩)
           · exact (hF1_iff idx).mpr (.inl (hF0sub idx h0))
@@ -3570,17 +3536,17 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
         obtain ⟨e3', u3, havE3, hE3D, hE3P, hE3ty, hBe3⟩ := hE3
         -- 7. Recurse on `hrest` in `Γ.snoc A`.
         have hfreshRest : ∀ (k : Nat) (hk : k < xs'.length),
-            ∃ xk : U32, arenaCell nodes (xs'[k]'hk).1.val = some (.Free xk) ∧
+            ∃ xk : U32, termCell nodes (xs'[k]'hk).1.val = some (.Free xk) ∧
               φ1 xk = none ∧
               (∀ (j : Nat) (hj : j < k),
-                ∀ xj, arenaCell nodes (xs'[j]'(Nat.lt_trans hj hk)).1.val = some (.Free xj) → xj ≠ xk) := by
+                ∀ xj, termCell nodes (xs'[j]'(Nat.lt_trans hj hk)).1.val = some (.Free xj) → xj ≠ xk) := by
           intro k hk
           obtain ⟨xk, hcellk, hφk, hdisjk⟩ := hfreshList (k + 1) (Nat.succ_lt_succ hk)
           have hne0 : xi ≠ xk := hdisjk 0 (Nat.zero_lt_succ k) xi hxiCell
           refine ⟨xk, hcellk, ?_, fun j hj xj hxj => hdisjk (j + 1) (Nat.succ_lt_succ hj) xj hxj⟩
           simp [φ1, extendFree, Ne.symm hne0, liftFree, hφk]
         have hBinderRest : ∀ (k : Nat) (hk : k < xs'.length) (xk : U32),
-            arenaCell nodes (xs'[k]'hk).1.val = some (.Free xk) →
+            termCell nodes (xs'[k]'hk).1.val = some (.Free xk) →
             ∀ {m : Nat} (hm : m = (n + 1) + k) (Γk : Metalean.Ctx L.ζ L.ps.length 0 m) (ρk : VarMap L.ζ L.ps.length m)
               (φk : U32 → Option (Var m)) (Ak : Expr L.ζ L.ps.length m) (uk : Level L.ps.length),
               L.E[Γk] ⊢ ok → P_ctx Γk φk → RigidDomBelow ρk.rigid d → LocalsPartialOK W L Γk ρk (T Δ.context) →
@@ -3591,7 +3557,7 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
                   CleanTerm W S (fun idx => (ρk.loc idx).isSome) eVal)) →
               (∀ idx, (ρ1.loc idx).isSome → (ρk.loc idx).isSome) →
               (∀ (j : Nat) (hj : j < k) (xj : U32),
-                arenaCell nodes (xs'[j]'(Nat.lt_trans hj hk)).1.val = some (.Free xj) →
+                termCell nodes (xs'[j]'(Nat.lt_trans hj hk)).1.val = some (.Free xj) →
                 (ρk.loc xj.val).isSome) →
               ρk.loc xk.val = none →
               (∀ i, Avoids W (xs'[k]'hk).2 i) →
@@ -3629,7 +3595,7 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
           dsimp only [Δ_pre]; rw [← Tele.append_assoc]; rfl
         -- 8a. Compute `φF` and `ρF` on `(x, a)` and on `xs'`.
         have hxiNotInRest : ∀ (k : Nat) (hk : k < xs'.length),
-            arenaCell nodes (xs'[k]'hk).1.val ≠ some (.Free xi) := by
+            termCell nodes (xs'[k]'hk).1.val ≠ some (.Free xi) := by
           intro k hk hcell
           obtain ⟨xk, hck, _, hdisj⟩ := hfreshList (k + 1) (Nat.succ_lt_succ hk)
           have hne : xi ≠ xk := hdisj 0 (Nat.zero_lt_succ k) xi hxiCell
@@ -3637,7 +3603,7 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
           rw [hcell] at hck; cases hck
           exact hne rfl
         have hMapPre : ∀ (k : Nat) (hk : k < ((x, a) :: xs').length) (xk : U32),
-            arenaCell nodes (((x, a) :: xs')[k]'hk).1.val = some (.Free xk) →
+            termCell nodes (((x, a) :: xs')[k]'hk).1.val = some (.Free xk) →
             φF xk = some ⟨n + k, by simp at hk; omega⟩ ∧
             ρF.loc xk.val = some (.var ⟨n + k, by simp at hk; omega⟩) := by
           intro k hk xk hck
@@ -3661,13 +3627,13 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
             · rw [h2]; exact congrArg (fun v => some (Expr.var v)) (Fin.ext (by dsimp; omega))
         have hOutPre : ∀ (fv : U32),
             (∀ (k : Nat) (hk : k < ((x, a) :: xs').length),
-              arenaCell nodes (((x, a) :: xs')[k]'hk).1.val ≠ some (.Free fv)) →
+              termCell nodes (((x, a) :: xs')[k]'hk).1.val ≠ some (.Free fv)) →
             φF fv = (liftFreeN (((x, a) :: xs').length) φ fv).map (fun v => v.cast (by simp; omega)) := by
           intro fv hnot
           have hne : fv ≠ xi := by
             intro heq; subst heq
             exact hnot 0 (Nat.zero_lt_succ _) hxiCell
-          have hnot' : ∀ k (hk : k < xs'.length), arenaCell nodes (xs'[k]'hk).1.val ≠ some (.Free fv) :=
+          have hnot' : ∀ k (hk : k < xs'.length), termCell nodes (xs'[k]'hk).1.val ≠ some (.Free fv) :=
             fun k hk => hnot (k + 1) (Nat.succ_lt_succ hk)
           rw [hOutF fv hnot', liftFreeN_extendFree_ne hne]
           rfl
@@ -3683,11 +3649,11 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
                 (∀ eVal, l.value = some eVal → CleanTerm W S (fun idx => (ρ_p.loc idx).isSome) eVal)) ∧
               FreeMapAgrees ρ_p.loc φ_p Subst.id ∧
               (∀ (j : Nat) (hj : j < p - n) (xj : U32),
-                arenaCell nodes (((x, a) :: xs')[j]'(by simp; omega)).1.val = some (.Free xj) →
+                termCell nodes (((x, a) :: xs')[j]'(by simp; omega)).1.val = some (.Free xj) →
                 φ_p xj = some ⟨n + j, by omega⟩ ∧ ρ_p.loc xj.val = some (.var ⟨n + j, by omega⟩)) ∧
               (∀ (fv : U32),
                 (∀ (j : Nat) (hj : j < p - n),
-                  arenaCell nodes (((x, a) :: xs')[j]'(by simp; omega)).1.val ≠ some (.Free fv)) →
+                  termCell nodes (((x, a) :: xs')[j]'(by simp; omega)).1.val ≠ some (.Free fv)) →
                 φ_p fv = (φ fv).map (fun v => ⟨v.val, by omega⟩)) ∧
               (∀ (hlt : p < n + 1 + xs'.length),
                 (∀ i, Avoids W (((x, a) :: xs')[p - n]'(by simp; omega)).2 i) ∧
@@ -3725,7 +3691,7 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
                 simp only [List.getElem_cons_zero] at hcj
                 rw [hxiCell] at hcj; cases hcj
                 have hnotR : ∀ j' (hj' : j' < p - (n + 1)),
-                    arenaCell nodes (xs'[j']'(by omega)).1.val ≠ some (.Free xi) :=
+                    termCell nodes (xs'[j']'(by omega)).1.val ≠ some (.Free xi) :=
                   fun j' _ => hxiNotInRest j' (by omega)
                 have hφxi : φ_p xi = some ⟨n + 0, by omega⟩ := by
                   rw [hO_p xi hnotR]
@@ -3742,7 +3708,7 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
             · intro fv hnot
               have hne : fv ≠ xi := fun heq => hnot 0 (by omega) (heq ▸ hxiCell)
               have hnotR : ∀ j' (hj' : j' < p - (n + 1)),
-                  arenaCell nodes (xs'[j']'(by omega)).1.val ≠ some (.Free fv) :=
+                  termCell nodes (xs'[j']'(by omega)).1.val ≠ some (.Free fv) :=
                 fun j' hj' => hnot (j' + 1) (by omega)
               rw [hO_p fv hnotR]
               simp only [φ1, extendFree, hne, ↓reduceIte, liftFree]
@@ -3775,11 +3741,11 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
                 (∀ eVal, l.value = some eVal →
                   CleanTerm W S (fun idx => (ρF.loc idx).isSome) eVal)) ∧
               (∀ (k : Nat) (hk : k < ((x, a) :: xs').length) (xk : U32),
-                arenaCell nodes (((x, a) :: xs')[k]'hk).1.val = some (.Free xk) →
+                termCell nodes (((x, a) :: xs')[k]'hk).1.val = some (.Free xk) →
                 φF xk = some ⟨n + k, by omega⟩ ∧ ρF.loc xk.val = some (.var ⟨n + k, by omega⟩)) ∧
               (∀ (fv : U32),
                 (∀ (k : Nat) (hk : k < ((x, a) :: xs').length),
-                  arenaCell nodes (((x, a) :: xs')[k]'hk).1.val ≠ some (.Free fv)) →
+                  termCell nodes (((x, a) :: xs')[k]'hk).1.val ≠ some (.Free fv)) →
                 φF fv = (liftFreeN (((x, a) :: xs').length) φ fv).map (fun v => v.cast hmlen.symm)) ∧
               (∀ (p : Nat) (hn : n ≤ p) (hp : p ≤ m),
                 let Δ_p : Metalean.Ctx L.ζ L.ps.length 0 p :=
@@ -3792,11 +3758,11 @@ theorem teleSteps_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ :
                     (∀ eVal, l.value = some eVal → CleanTerm W S (fun idx => (ρ_p.loc idx).isSome) eVal)) ∧
                   FreeMapAgrees ρ_p.loc φ_p Subst.id ∧
                   (∀ (j : Nat) (hj : j < p - n) (xj : U32),
-                    arenaCell nodes (((x, a) :: xs')[j]'(by omega)).1.val = some (.Free xj) →
+                    termCell nodes (((x, a) :: xs')[j]'(by omega)).1.val = some (.Free xj) →
                     φ_p xj = some ⟨n + j, by omega⟩ ∧ ρ_p.loc xj.val = some (.var ⟨n + j, by omega⟩)) ∧
                   (∀ (fv : U32),
                     (∀ (j : Nat) (hj : j < p - n),
-                      arenaCell nodes (((x, a) :: xs')[j]'(by omega)).1.val ≠ some (.Free fv)) →
+                      termCell nodes (((x, a) :: xs')[j]'(by omega)).1.val ≠ some (.Free fv)) →
                     φ_p fv = (φ fv).map (fun v => ⟨v.val, by omega⟩)) ∧
                   (∀ (hlt : p < m),
                     (∀ i, Avoids W (((x, a) :: xs')[p - n]'(by omega)).2 i) ∧
@@ -3839,8 +3805,8 @@ theorem formerCert_to_teleWF_inv {W : World} {g : GenContextC} {T : LocalTable} 
     (L : LogicalWorld)
     (hL : WorldAgreesC (maskWorld W S) g (fun c => S c = false) L)
     (hRes : ∀ c occ, L.B.resolve c = some occ → S c = false)
-    (hnd : ∀ u : U32, W.node u = arenaCell en.t.scope.nodes u.val)
-    (hLnd : L.nodes = arenaCell en.t.scope.nodes)
+    (hnd : ∀ u : U32, W.node u = termCell en.t.scope u.val)
+    (hLnd : L.nodes = termCell en.t.scope)
     (hLps : L.ps = Δ.params) (hLu : L.unsafe_ = false)
     (hLsrc : ∀ u : U32, L.srcLevels u.val = arenaCell en.t.u.levels u.val)
     (P_ctx : ∀ {m : Nat}, Metalean.Ctx L.ζ L.ps.length 0 m → (U32 → Option (Var m)) → Prop)
@@ -3851,7 +3817,7 @@ theorem formerCert_to_teleWF_inv {W : World} {g : GenContextC} {T : LocalTable} 
     (hTyNoFree : ∀ i, ¬ CTermFrees W.node ty i)
     (hKTy : ∀ c, CTermNames W.node ty c → S c = false)
     (hBinderLoc : ∀ (k : Nat) (hk : k < xs.length) (xi : U32),
-      arenaCell en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) →
+      termCell en.t.scope (xs[k]'hk).1.val = some (.Free xi) →
       ∀ {m : Nat} (_hm : m = k) (Γk : Metalean.Ctx L.ζ L.ps.length 0 m) (ρk : VarMap L.ζ L.ps.length m)
         (φk : U32 → Option (Var m)) (Ak : Expr L.ζ L.ps.length m) (uk : Level L.ps.length),
         L.E[Γk] ⊢ ok →
@@ -3864,7 +3830,7 @@ theorem formerCert_to_teleWF_inv {W : World} {g : GenContextC} {T : LocalTable} 
           (∀ eVal, l.value = some eVal →
             CleanTerm W S (fun idx => (ρk.loc idx).isSome) eVal)) →
         (∀ (j : Nat) (hj : j < k) (xj : U32),
-          arenaCell en.t.scope.nodes (xs[j]'(Nat.lt_trans hj hk)).1.val = some (.Free xj) →
+          termCell en.t.scope (xs[j]'(Nat.lt_trans hj hk)).1.val = some (.Free xj) →
           (ρk.loc xj.val).isSome) →
         ρk.loc xi.val = none →
         (∀ i, Avoids W (xs[k]'hk).2 i) →
@@ -3888,9 +3854,9 @@ theorem formerCert_to_teleWF_inv {W : World} {g : GenContextC} {T : LocalTable} 
       LocalsPartialOK W L Δ_params ρ_params (T Δ.context) ∧
       FreeMapAgrees ρ_params.loc φ_params Subst.id ∧
       (∀ k (hk : k < np) (xi : U32),
-        arenaCell en.t.scope.nodes (xs[k]'(by omega)).1.val = some (.Free xi) →
+        termCell en.t.scope (xs[k]'(by omega)).1.val = some (.Free xi) →
         φ_params xi = some ⟨k, hk⟩ ∧ ρ_params.loc xi.val = some (.var ⟨k, hk⟩)) ∧
-      (∀ fv, (∀ k (hk : k < np), arenaCell en.t.scope.nodes (xs[k]'(by omega)).1.val ≠ some (.Free fv)) →
+      (∀ fv, (∀ k (hk : k < np), termCell en.t.scope (xs[k]'(by omega)).1.val ≠ some (.Free fv)) →
         φ_params fv = none) ∧
       (∀ lid l, T Δ.context lid = some l → (ρ_params.loc l.index).isSome →
         CleanVal W S (fun idx => (ρ_params.loc idx).isSome) l.ty ∧
@@ -3904,9 +3870,9 @@ theorem formerCert_to_teleWF_inv {W : World} {g : GenContextC} {T : LocalTable} 
           LocalsPartialOK W L Δ_pre ρ_k (T Δ.context) ∧
           FreeMapAgrees ρ_k.loc φ_k Subst.id ∧
           (∀ j (hj : j < k) (xj : U32),
-            arenaCell en.t.scope.nodes (xs[j]'(by omega)).1.val = some (.Free xj) →
+            termCell en.t.scope (xs[j]'(by omega)).1.val = some (.Free xj) →
             φ_k xj = some ⟨j, hj⟩ ∧ ρ_k.loc xj.val = some (.var ⟨j, hj⟩)) ∧
-          (∀ fv, (∀ j (hj : j < k), arenaCell en.t.scope.nodes (xs[j]'(by omega)).1.val ≠ some (.Free fv)) →
+          (∀ fv, (∀ j (hj : j < k), termCell en.t.scope (xs[j]'(by omega)).1.val ≠ some (.Free fv)) →
             φ_k fv = none) ∧
           (∀ i, Avoids W (xs[k]'(by omega)).2 i) ∧
           ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Δ_pre) φ_k
@@ -3993,10 +3959,10 @@ theorem formerCert_to_teleWF_inv {W : World} {g : GenContextC} {T : LocalTable} 
   obtain ⟨ty', w', uw, havW, hTyD, hTyP, hWD, hWP, hWty, hTyW⟩ := hW_step
   -- 2. Walk `TeleStepsClean` from `.nil` to `Δ_out` of length `xs.length = np + ni`.
   have hfresh0 : ∀ (k : Nat) (hk : k < xs.length),
-      ∃ xi : U32, arenaCell en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) ∧
+      ∃ xi : U32, termCell en.t.scope (xs[k]'hk).1.val = some (.Free xi) ∧
         (fun _ => (none : Option (Var 0))) xi = none ∧
         (∀ (j : Nat) (hj : j < k),
-          ∀ xj, arenaCell en.t.scope.nodes (xs[j]'(Nat.lt_trans hj hk)).1.val = some (.Free xj) →
+          ∀ xj, termCell en.t.scope (xs[j]'(Nat.lt_trans hj hk)).1.val = some (.Free xj) →
             xj ≠ xi) := by
     intro k hk
     obtain ⟨xi, hcell, hdisj⟩ := hxsFresh k hk
@@ -4128,9 +4094,9 @@ theorem formerCert_to_teleWF_inv {W : World} {g : GenContextC} {T : LocalTable} 
         LocalsPartialOK W L Δ_pre ρ_k (T Δ.context) ∧
         FreeMapAgrees ρ_k.loc φ_k Subst.id ∧
         (∀ j (hj : j < k) (xj : U32),
-          arenaCell en.t.scope.nodes (xs[j]'(by omega)).1.val = some (.Free xj) →
+          termCell en.t.scope (xs[j]'(by omega)).1.val = some (.Free xj) →
           φ_k xj = some ⟨j, hj⟩ ∧ ρ_k.loc xj.val = some (.var ⟨j, hj⟩)) ∧
-        (∀ fv, (∀ j (hj : j < k), arenaCell en.t.scope.nodes (xs[j]'(by omega)).1.val ≠ some (.Free fv)) →
+        (∀ fv, (∀ j (hj : j < k), termCell en.t.scope (xs[j]'(by omega)).1.val ≠ some (.Free fv)) →
           φ_k fv = none) ∧
         (∀ i, Avoids W (xs[k]'(by omega)).2 i) ∧
         ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Δ_pre) φ_k
@@ -4200,8 +4166,8 @@ theorem formerCert_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ 
     (L : LogicalWorld)
     (hL : WorldAgreesC (maskWorld W S) g (fun c => S c = false) L)
     (hRes : ∀ c occ, L.B.resolve c = some occ → S c = false)
-    (hnd : ∀ u : U32, W.node u = arenaCell en.t.scope.nodes u.val)
-    (hLnd : L.nodes = arenaCell en.t.scope.nodes)
+    (hnd : ∀ u : U32, W.node u = termCell en.t.scope u.val)
+    (hLnd : L.nodes = termCell en.t.scope)
     (hLps : L.ps = Δ.params) (hLu : L.unsafe_ = false)
     (hLsrc : ∀ u : U32, L.srcLevels u.val = arenaCell en.t.u.levels u.val)
     (hLen : xs.length = np + ni)
@@ -4210,7 +4176,7 @@ theorem formerCert_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ 
     (hTyNoFree : ∀ i, ¬ CTermFrees W.node ty i)
     (hKTy : ∀ c, CTermNames W.node ty c → S c = false)
     (hBinderLoc : ∀ (k : Nat) (hk : k < xs.length) (xi : U32),
-      arenaCell en.t.scope.nodes (xs[k]'hk).1.val = some (.Free xi) →
+      termCell en.t.scope (xs[k]'hk).1.val = some (.Free xi) →
       ∀ {m : Nat} (_hm : m = k) (Γk : Metalean.Ctx L.ζ L.ps.length 0 m) (ρk : VarMap L.ζ L.ps.length m)
         (φk : U32 → Option (Var m)) (Ak : Expr L.ζ L.ps.length m) (uk : Level L.ps.length),
         L.E[Γk] ⊢ ok →
@@ -4222,7 +4188,7 @@ theorem formerCert_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ 
           (∀ eVal, l.value = some eVal →
             CleanTerm W S (fun idx => (ρk.loc idx).isSome) eVal)) →
         (∀ (j : Nat) (hj : j < k) (xj : U32),
-          arenaCell en.t.scope.nodes (xs[j]'(Nat.lt_trans hj hk)).1.val = some (.Free xj) →
+          termCell en.t.scope (xs[j]'(Nat.lt_trans hj hk)).1.val = some (.Free xj) →
           (ρk.loc xj.val).isSome) →
         ρk.loc xi.val = none →
         (∀ i, Avoids W (xs[k]'hk).2 i) →
@@ -4244,9 +4210,9 @@ theorem formerCert_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ 
       LocalsPartialOK W L Δ_params ρ_params (T Δ.context) ∧
       FreeMapAgrees ρ_params.loc φ_params Subst.id ∧
       (∀ k (hk : k < np) (xi : U32),
-        arenaCell en.t.scope.nodes (xs[k]'(by omega)).1.val = some (.Free xi) →
+        termCell en.t.scope (xs[k]'(by omega)).1.val = some (.Free xi) →
         φ_params xi = some ⟨k, hk⟩ ∧ ρ_params.loc xi.val = some (.var ⟨k, hk⟩)) ∧
-      (∀ fv, (∀ k (hk : k < np), arenaCell en.t.scope.nodes (xs[k]'(by omega)).1.val ≠ some (.Free fv)) →
+      (∀ fv, (∀ k (hk : k < np), termCell en.t.scope (xs[k]'(by omega)).1.val ≠ some (.Free fv)) →
         φ_params fv = none) ∧
       (∀ lid l, T Δ.context lid = some l → (ρ_params.loc l.index).isSome →
         CleanVal W S (fun idx => (ρ_params.loc idx).isSome) l.ty ∧
@@ -4260,7 +4226,7 @@ theorem formerCert_to_teleWF {W : World} {g : GenContextC} {T : LocalTable} {Δ 
           LocalsPartialOK W L Δ_pre ρ_k (T Δ.context) ∧
           FreeMapAgrees ρ_k.loc φ_k Subst.id ∧
           (∀ j (hj : j < k) (xj : U32),
-            arenaCell en.t.scope.nodes (xs[j]'(by omega)).1.val = some (.Free xj) →
+            termCell en.t.scope (xs[j]'(by omega)).1.val = some (.Free xj) →
             φ_k xj = some ⟨j, hj⟩ ∧ ρ_k.loc xj.val = some (.var ⟨j, hj⟩)) ∧
           ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (varTele Δ_pre) φ_k
             (xs[k]'(by omega)).2 (Metalean.Ctx.entry Δ_params (Nat.zero_le k) hk) ∧
@@ -5405,7 +5371,7 @@ theorem paramCert_to_typeEq {W : World} {g : GenContextC} {T : LocalTable} {Δ :
     (htyA : L.E[Γ] ⊢ a'.subst sub : .sort lva)
     (T_x : Expr L.ζ L.ps.length n)
     (hLocTy : ∀ (idx pt : U32) (o : Option U32),
-      arenaCell en.t.scope.nodes x.val = some (.Free idx) →
+      termCell en.t.scope x.val = some (.Free idx) →
       en.locals.val[idx.val]? = some (pt, o) →
       ∃ (lt' : Expr L.ζ L.ps.length k) (lvx : Level L.ps.length),
         (∀ i, i < k → Avoids W pt i) ∧
@@ -5603,75 +5569,6 @@ theorem teleWF_entry_typed {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {P : Level ℓ �
         exact teleWF_entry_typed hpre k hk'
 
 /-! ### 3a'. `RawTerm.maxBound`, Spine Decomposition, and `ExposeStep` Defeq -/
-
-/-- Every denoted raw term has `maxBound` bounded by the telescope width `n`. -/
-theorem exprDenotes_maxBound_le {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
-    {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
-    {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
-    {ps : List U32} {hnodup : ps.Nodup}
-    {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : U32 → Option (Var n)}
-    {e : U32} {e' : Expr ζ ps.length n}
-    (hd : ExprDenotes E K B nodes levels ps hnodup Ξ φ e e') :
-    ∀ {r : RawTerm}, RawTermDenotes nodes e r → r.maxBound ≤ n := by
-  induction hd with
-  | bound hlt hc =>
-    intro r hr; cases hr with
-    | bound hc' => rw [hc] at hc'; cases hc'; simpa [RawTerm.maxBound] using hlt
-    | _ => simp_all
-  | free hc _ =>
-    intro r hr; cases hr with
-    | free hc' => rw [hc] at hc'; cases hc'; simp [RawTerm.maxBound]
-    | _ => simp_all
-  | sort hc _ =>
-    intro r hr; cases hr with
-    | sort hc' => rw [hc] at hc'; cases hc'; simp [RawTerm.maxBound]
-    | _ => simp_all
-  | const hc _ _ _ _ =>
-    intro r hr; cases hr with
-    | const hc' => rw [hc] at hc'; cases hc'; simp [RawTerm.maxBound]
-    | _ => simp_all
-  | natLit hc _ =>
-    intro r hr; cases hr with
-    | natLit hc' => rw [hc] at hc'; cases hc'; simp [RawTerm.maxBound]
-    | _ => simp_all
-  | strLit hc _ =>
-    intro r hr; cases hr with
-    | strLit hc' => rw [hc] at hc'; cases hc'; simp [RawTerm.maxBound]
-    | _ => simp_all
-  | app hc _ _ ihf iha =>
-    intro r hr; cases hr with
-    | app hc' hrf hra =>
-      rw [hc] at hc'; cases hc'
-      simp only [RawTerm.maxBound, Nat.max_le]
-      exact ⟨ihf hrf, iha hra⟩
-    | _ => simp_all
-  | lam hc _ _ iht ihb =>
-    intro r hr; cases hr with
-    | lam hc' hrt hrb =>
-      rw [hc] at hc'; cases hc'
-      simp only [RawTerm.maxBound, Nat.max_le]
-      exact ⟨iht hrt, Nat.sub_le_of_le_add (ihb hrb)⟩
-    | _ => simp_all
-  | pi hc _ _ iht ihb =>
-    intro r hr; cases hr with
-    | pi hc' hrt hrb =>
-      rw [hc] at hc'; cases hc'
-      simp only [RawTerm.maxBound, Nat.max_le]
-      exact ⟨iht hrt, Nat.sub_le_of_le_add (ihb hrb)⟩
-    | _ => simp_all
-  | letE hc _ _ _ iht ihv ihb =>
-    intro r hr; cases hr with
-    | letE hc' hrt hrv hrb =>
-      rw [hc] at hc'; cases hc'
-      simp only [RawTerm.maxBound, Nat.max_le]
-      exact ⟨iht hrt, ihv hrv, Nat.sub_le_of_le_add (ihb hrb)⟩
-    | _ => simp_all
-  | proj hc _ _ _ _ _ _ _ _ _ _ ihs =>
-    intro r hr; cases hr with
-    | proj hc' hrs =>
-      rw [hc] at hc'; cases hc'
-      simpa [RawTerm.maxBound] using ihs hrs
-    | _ => simp_all
 
 theorem rawTerm_substBlock_maxBound {args : List RawTerm} (hargs : ∀ a ∈ args, a.maxBound = 0) :
     ∀ (r : RawTerm) (depth : Nat), r.maxBound ≤ depth + args.length →
@@ -5949,264 +5846,6 @@ theorem foldl_app_defeq {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ n : Nat}
     have hAppEq : E[Γ] ⊢ .app h1 a ≡ .app h2 a : B.inst a :=
       Defeq.appDF hDSort hBSort hPiTy ha hBInst
     exact foldl_app_defeq hE hΓ rest hAppEq hTy
-
-/-- General one-step or multi-step weakening of `ExprDenotes` + `ExprProjTeleOK` for terms with
-no loose bound variables (`r.maxBound = 0`), transported along any `SubstWF` witnessing `letSubst`
-commutation with `Ren.wkN` / `wk`. -/
-theorem exprDenotes_rename_ctx {ζ : Sigs} {E : Env ζ}
-    {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
-    {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
-    {ps : List U32} {hnodup : ps.Nodup} :
-    ∀ {n₁ m₁ : Nat} {Ξ₁ : LocalTele ζ ps.length n₁ m₁} {φ₁ : U32 → Option (Var n₁)}
-      {e : U32} {e' : Expr ζ ps.length n₁},
-      ExprDenotes E .all B nodes levels ps hnodup Ξ₁ φ₁ e e' →
-      ExprProjTeleOK E B nodes e e' →
-      ∀ {n₂ m₂ : Nat} (Ξ₂ : LocalTele ζ ps.length n₂ m₂) (φ₂ : U32 → Option (Var n₂))
-        (ρ : Ren n₁ n₂) (σ_ctx : Subst ζ ps.length m₁ m₂) (d : Nat) (r : RawTerm),
-        RawTermDenotes nodes e r →
-        r.maxBound ≤ d →
-        ∀ (hd₁ : d ≤ n₁) (hd₂ : d ≤ n₂),
-        (∀ i (hi : i < d), ρ ⟨n₁ - 1 - i, by omega⟩ = ⟨n₂ - 1 - i, by omega⟩) →
-        (∀ fv v, φ₁ fv = some v → φ₂ fv = some (ρ v)) →
-        (∀ v : Var n₁, (Expr.var (ρ v)).subst Ξ₂.letSubst = (Ξ₁.letSubst v).subst σ_ctx) →
-        (E[Ξ₂.toCtx] ⊢ σ_ctx ⊣ Ξ₁.toCtx) →
-        (E[Ξ₁.toCtx] ⊢ ok) →
-        (∃ T, E[Ξ₁.toCtx] ⊢ e'.subst Ξ₁.letSubst : T) →
-        ExprDenotes E .all B nodes levels ps hnodup Ξ₂ φ₂ e (e'.rename ρ) ∧
-        ExprProjTeleOK E B nodes e (e'.rename ρ) := by
-  intro n₁ m₁ Ξ₁ φ₁ e e' hden
-  induction hden with
-  | @bound n₁ m₁ Ξ₁ φ₁ e idx hlt hc =>
-    intro _ n₂ m₂ Ξ₂ φ₂ ρ _ d r hr hmb hd₁ hd₂ hρb _ _ _ _ _
-    cases hr with
-    | bound hc' =>
-      rw [hc] at hc'; cases hc'
-      simp only [RawTerm.maxBound] at hmb
-      have hidxD : idx.val < d := by omega
-      simp only [Expr.rename, hρb idx.val hidxD]
-      exact ⟨.bound (by omega) hc, .bound hc⟩
-    | _ => simp_all
-  | @free n₁ m₁ Ξ₁ φ₁ e fv v hc hfv =>
-    intro _ n₂ m₂ Ξ₂ φ₂ ρ _ _ _ _ _ _ _ _ hφ _ _ _ _
-    exact ⟨.free hc (hφ fv v hfv), .free hc⟩
-  | @sort n₁ m₁ Ξ₁ φ₁ e l u hc hu =>
-    intro _ n₂ m₂ Ξ₂ φ₂ _ _ _ _ _ _ _ _ _ _ _ _ _ _
-    exact ⟨.sort hc hu, .sort hc⟩
-  | @const n₁ m₁ Ξ₁ φ₁ e cname us ls occ rc t hc hres hco hls hdt =>
-    intro _ n₂ m₂ Ξ₂ φ₂ ρ _ _ _ _ _ _ _ _ _ _ _ _ _
-    rw [Expr.wkClosed_rename]
-    exact ⟨.const hc hres hco hls hdt, .const hc⟩
-  | @natLit n₁ m₁ Ξ₁ φ₁ e k t hc hlit =>
-    intro _ n₂ m₂ Ξ₂ φ₂ ρ _ _ _ _ _ _ _ _ _ _ _ _ _
-    rw [Expr.wkClosed_rename]
-    exact ⟨.natLit hc hlit, .natLit hc⟩
-  | @strLit n₁ m₁ Ξ₁ φ₁ e s t hc hlit =>
-    intro _ n₂ m₂ Ξ₂ φ₂ ρ _ _ _ _ _ _ _ _ _ _ _ _ _
-    rw [Expr.wkClosed_rename]
-    exact ⟨.strLit hc hlit, .strLit hc⟩
-  | @app n₁ m₁ Ξ₁ φ₁ e f a f' a' hc _ _ ihf iha =>
-    intro hpt n₂ m₂ Ξ₂ φ₂ ρ σ_ctx d r hr hmb hd₁ hd₂ hρb hφ hComm hσWF hok₁ ⟨T, hTy⟩
-    cases hr with
-    | app hc' hrf hra =>
-      rw [hc] at hc'; cases hc'
-      cases hpt with
-      | app hcp hpf hpa =>
-        rw [hc] at hcp; cases hcp
-        simp only [RawTerm.maxBound, Nat.max_le] at hmb
-        simp only [Expr.subst] at hTy
-        obtain ⟨D, B₀, hfTy, haTy, _⟩ := Defeq.app_inv hTy
-        obtain ⟨df, pf⟩ := ihf hpf Ξ₂ φ₂ ρ σ_ctx d _ hrf hmb.1 hd₁ hd₂ hρb hφ hComm hσWF hok₁ ⟨_, hfTy⟩
-        obtain ⟨da, pa⟩ := iha hpa Ξ₂ φ₂ ρ σ_ctx d _ hra hmb.2 hd₁ hd₂ hρb hφ hComm hσWF hok₁ ⟨_, haTy⟩
-        exact ⟨.app hc df da, .app hc pf pa⟩
-      | _ => simp_all
-    | _ => simp_all
-  | @lam n₁ m₁ Ξ₁ φ₁ e t b t' b' hc _ _ iht ihb =>
-    intro hpt n₂ m₂ Ξ₂ φ₂ ρ σ_ctx d r hr hmb hd₁ hd₂ hρb hφ hComm hσWF hok₁ ⟨T, hTy⟩
-    cases hr with
-    | lam hc' hrt hrb =>
-      rw [hc] at hc'; cases hc'
-      cases hpt with
-      | lam hcp hpt' hpb =>
-        rw [hc] at hcp; cases hcp
-        simp only [RawTerm.maxBound, Nat.max_le] at hmb
-        simp only [Expr.subst] at hTy
-        obtain ⟨B₀, hbTy, hPiEq⟩ := Defeq.lam_inv hTy hok₁
-        obtain ⟨uPi, hPiSort⟩ := hPiEq.right
-        obtain ⟨⟨uT, hTSort⟩, _⟩ := Defeq.forallE_inv hPiSort
-        have hokSnoc : E[(Ξ₁.snocVar t').toCtx] ⊢ ok := hok₁.snoc ⟨uT, hTSort⟩
-        obtain ⟨dt, pt⟩ := iht hpt' Ξ₂ φ₂ ρ σ_ctx d _ hrt hmb.1 hd₁ hd₂ hρb hφ hComm hσWF hok₁ ⟨_, hTSort⟩
-        have hCommExpr : ∀ (x : Expr ζ ps.length n₁),
-            (x.rename ρ).subst Ξ₂.letSubst = (x.subst Ξ₁.letSubst).subst σ_ctx := fun x => by
-          rw [Expr.rename_subst, Expr.subst_subst]
-          exact congrArg (fun s => x.subst s) (funext fun v => by simpa [Subst.precomp, Subst.comp] using hComm v)
-        have hσLift : E[(Ξ₂.snocVar (t'.rename ρ)).toCtx] ⊢ σ_ctx.lift ⊣ (Ξ₁.snocVar t').toCtx := by
-          simp only [LocalTele.toCtx, hCommExpr t']
-          exact SubstWF.lift ⟨uT, hTSort⟩ hσWF
-        have hCommLift : ∀ v : Var (n₁ + 1),
-            (Expr.var (ρ.lift v)).subst (Ξ₂.snocVar (t'.rename ρ)).letSubst =
-            ((Ξ₁.snocVar t').letSubst v).subst σ_ctx.lift := fun v => by
-          cases v using Fin.lastCases with
-          | last => simp [Ren.lift, LocalTele.letSubst, Subst.lift]
-          | cast j =>
-            rw [Ren.lift_castSucc]
-            simp only [LocalTele.letSubst, Expr.subst, Subst.lift_castSucc, Expr.wk_subst_lift]
-            exact congrArg Expr.wk (hComm j)
-        have hρb' : ∀ i (hi : i < d + 1), ρ.lift ⟨n₁ + 1 - 1 - i, by omega⟩ = ⟨n₂ + 1 - 1 - i, by omega⟩ := by
-          intro i hi
-          cases i with
-          | zero => simp [Ren.lift, Fin.last]
-          | succ j =>
-            have h1 : (⟨n₁ + 1 - 1 - (j + 1), by omega⟩ : Var (n₁ + 1)) =
-                Fin.castSucc ⟨n₁ - 1 - j, by omega⟩ := Fin.ext (by dsimp; omega)
-            rw [h1, Ren.lift_castSucc, hρb j (by omega)]
-            exact Fin.ext (by dsimp; omega)
-        have hφ' : ∀ fv v, liftFree φ₁ fv = some v → liftFree φ₂ fv = some (ρ.lift v) := by
-          intro fv v hv
-          simp only [liftFree, Option.map_eq_some_iff] at hv ⊢
-          obtain ⟨v₀, hv₀, rfl⟩ := hv
-          exact ⟨ρ v₀, hφ fv v₀ hv₀, (Ren.lift_castSucc ρ v₀).symm⟩
-        obtain ⟨db, pb⟩ := ihb hpb (Ξ₂.snocVar (t'.rename ρ)) (liftFree φ₂) ρ.lift σ_ctx.lift
-          (d + 1) _ hrb (by omega) (by omega) (by omega) hρb' hφ' hCommLift hσLift hokSnoc ⟨B₀, hbTy⟩
-        exact ⟨.lam hc dt db, .lam hc pt pb⟩
-      | _ => simp_all
-    | _ => simp_all
-  | @pi n₁ m₁ Ξ₁ φ₁ e t b t' b' hc _ _ iht ihb =>
-    intro hpt n₂ m₂ Ξ₂ φ₂ ρ σ_ctx d r hr hmb hd₁ hd₂ hρb hφ hComm hσWF hok₁ ⟨T, hTy⟩
-    cases hr with
-    | pi hc' hrt hrb =>
-      rw [hc] at hc'; cases hc'
-      cases hpt with
-      | pi hcp hpt' hpb =>
-        rw [hc] at hcp; cases hcp
-        simp only [RawTerm.maxBound, Nat.max_le] at hmb
-        simp only [Expr.subst] at hTy
-        obtain ⟨⟨uT, hTSort⟩, ⟨uB, hBSort⟩⟩ := Defeq.forallE_inv hTy
-        have hokSnoc : E[(Ξ₁.snocVar t').toCtx] ⊢ ok := hok₁.snoc ⟨uT, hTSort⟩
-        obtain ⟨dt, pt⟩ := iht hpt' Ξ₂ φ₂ ρ σ_ctx d _ hrt hmb.1 hd₁ hd₂ hρb hφ hComm hσWF hok₁ ⟨_, hTSort⟩
-        have hCommExpr : ∀ (x : Expr ζ ps.length n₁),
-            (x.rename ρ).subst Ξ₂.letSubst = (x.subst Ξ₁.letSubst).subst σ_ctx := fun x => by
-          rw [Expr.rename_subst, Expr.subst_subst]
-          exact congrArg (fun s => x.subst s) (funext fun v => by simpa [Subst.precomp, Subst.comp] using hComm v)
-        have hσLift : E[(Ξ₂.snocVar (t'.rename ρ)).toCtx] ⊢ σ_ctx.lift ⊣ (Ξ₁.snocVar t').toCtx := by
-          simp only [LocalTele.toCtx, hCommExpr t']
-          exact SubstWF.lift ⟨uT, hTSort⟩ hσWF
-        have hCommLift : ∀ v : Var (n₁ + 1),
-            (Expr.var (ρ.lift v)).subst (Ξ₂.snocVar (t'.rename ρ)).letSubst =
-            ((Ξ₁.snocVar t').letSubst v).subst σ_ctx.lift := fun v => by
-          cases v using Fin.lastCases with
-          | last => simp [Ren.lift, LocalTele.letSubst, Subst.lift]
-          | cast j =>
-            rw [Ren.lift_castSucc]
-            simp only [LocalTele.letSubst, Expr.subst, Subst.lift_castSucc, Expr.wk_subst_lift]
-            exact congrArg Expr.wk (hComm j)
-        have hρb' : ∀ i (hi : i < d + 1), ρ.lift ⟨n₁ + 1 - 1 - i, by omega⟩ = ⟨n₂ + 1 - 1 - i, by omega⟩ := by
-          intro i hi
-          cases i with
-          | zero => simp [Ren.lift, Fin.last]
-          | succ j =>
-            have h1 : (⟨n₁ + 1 - 1 - (j + 1), by omega⟩ : Var (n₁ + 1)) =
-                Fin.castSucc ⟨n₁ - 1 - j, by omega⟩ := Fin.ext (by dsimp; omega)
-            rw [h1, Ren.lift_castSucc, hρb j (by omega)]
-            exact Fin.ext (by dsimp; omega)
-        have hφ' : ∀ fv v, liftFree φ₁ fv = some v → liftFree φ₂ fv = some (ρ.lift v) := by
-          intro fv v hv
-          simp only [liftFree, Option.map_eq_some_iff] at hv ⊢
-          obtain ⟨v₀, hv₀, rfl⟩ := hv
-          exact ⟨ρ v₀, hφ fv v₀ hv₀, (Ren.lift_castSucc ρ v₀).symm⟩
-        obtain ⟨db, pb⟩ := ihb hpb (Ξ₂.snocVar (t'.rename ρ)) (liftFree φ₂) ρ.lift σ_ctx.lift
-          (d + 1) _ hrb (by omega) (by omega) (by omega) hρb' hφ' hCommLift hσLift hokSnoc ⟨_, hBSort⟩
-        exact ⟨.pi hc dt db, .pi hc pt pb⟩
-      | _ => simp_all
-    | _ => simp_all
-  | @letE n₁ m₁ Ξ₁ φ₁ e t v b t' v' b' hc _ _ _ iht ihv ihb =>
-    intro hpt n₂ m₂ Ξ₂ φ₂ ρ σ_ctx d r hr hmb hd₁ hd₂ hρb hφ hComm hσWF hok₁ ⟨T, hTy⟩
-    cases hr with
-    | letE hc' hrt hrv hrb =>
-      rw [hc] at hc'; cases hc'
-      cases hpt with
-      | letE hcp hpt' hpv hpb =>
-        rw [hc] at hcp; cases hcp
-        simp only [RawTerm.maxBound, Nat.max_le] at hmb
-        simp only [Expr.subst] at hTy
-        obtain ⟨r0, ⟨uT, hTSort⟩, hvTy, hbInst, _⟩ := Defeq.letE_inv hTy hok₁
-        obtain ⟨dt, pt⟩ := iht hpt' Ξ₂ φ₂ ρ σ_ctx d _ hrt hmb.1 hd₁ hd₂ hρb hφ hComm hσWF hok₁ ⟨_, hTSort⟩
-        obtain ⟨dv, pv⟩ := ihv hpv Ξ₂ φ₂ ρ σ_ctx d _ hrv hmb.2.1 hd₁ hd₂ hρb hφ hComm hσWF hok₁ ⟨_, hvTy⟩
-        have hCommExpr : ∀ (x : Expr ζ ps.length n₁),
-            (x.rename ρ).subst Ξ₂.letSubst = (x.subst Ξ₁.letSubst).subst σ_ctx := fun x => by
-          rw [Expr.rename_subst, Expr.subst_subst]
-          exact congrArg (fun s => x.subst s) (funext fun u0 => by simpa [Subst.precomp, Subst.comp] using hComm u0)
-        have hCommLet : ∀ x : Var (n₁ + 1),
-            (Expr.var (ρ.lift x)).subst (Ξ₂.snocLet (t'.rename ρ) (v'.rename ρ)).letSubst =
-            ((Ξ₁.snocLet t' v').letSubst x).subst σ_ctx := fun x => by
-          cases x using Fin.lastCases with
-          | last =>
-            simp only [Ren.lift_last, LocalTele.letSubst, Expr.subst, Subst.extend_last]
-            exact hCommExpr v'
-          | cast j =>
-            simp only [Ren.lift_castSucc, LocalTele.letSubst, Expr.subst, Subst.extend_castSucc]
-            exact hComm j
-        have hρb' : ∀ i (hi : i < d + 1), ρ.lift ⟨n₁ + 1 - 1 - i, by omega⟩ = ⟨n₂ + 1 - 1 - i, by omega⟩ := by
-          intro i hi
-          cases i with
-          | zero => simp [Ren.lift, Fin.last]
-          | succ j =>
-            have h1 : (⟨n₁ + 1 - 1 - (j + 1), by omega⟩ : Var (n₁ + 1)) =
-                Fin.castSucc ⟨n₁ - 1 - j, by omega⟩ := Fin.ext (by dsimp; omega)
-            rw [h1, Ren.lift_castSucc, hρb j (by omega)]
-            exact Fin.ext (by dsimp; omega)
-        have hφ' : ∀ fv u0, liftFree φ₁ fv = some u0 → liftFree φ₂ fv = some (ρ.lift u0) := by
-          intro fv u0 hu0
-          simp only [liftFree, Option.map_eq_some_iff] at hu0 ⊢
-          obtain ⟨v₀, hv₀, rfl⟩ := hu0
-          exact ⟨ρ v₀, hφ fv v₀ hv₀, (Ren.lift_castSucc ρ v₀).symm⟩
-        have hSubLetEq : (b'.subst Ξ₁.letSubst.lift).inst (v'.subst Ξ₁.letSubst) =
-            b'.subst (Ξ₁.snocLet t' v').letSubst := by
-          rw [Expr.inst, Expr.subst_subst]
-          refine congrArg (fun s => b'.subst s) (funext fun x => ?_)
-          cases x using Fin.lastCases with
-          | last => simp [Subst.comp, Subst.lift, LocalTele.letSubst, Subst.extend_last]
-          | cast j =>
-            simp [Subst.comp, Subst.lift_castSucc, LocalTele.letSubst, Subst.extend_castSucc,
-              Expr.wk, Expr.wkFrom_subst, Expr.subst_id]
-        have hbLetTy : E[(Ξ₁.snocLet t' v').toCtx] ⊢ b'.subst (Ξ₁.snocLet t' v').letSubst : r0 := by
-          rw [← hSubLetEq]; exact hbInst
-        obtain ⟨db, pb⟩ := ihb hpb (Ξ₂.snocLet (t'.rename ρ) (v'.rename ρ)) (liftFree φ₂) ρ.lift σ_ctx
-          (d + 1) _ hrb (by omega) (by omega) (by omega) hρb' hφ' hCommLet hσWF hok₁ ⟨r0, hbLetTy⟩
-        exact ⟨.letE hc dt dv db, .letE hc pt pv pb⟩
-      | _ => simp_all
-    | _ => simp_all
-  | @proj ι η n₁ m₁ Ξ₁ φ₁ e owner idx s s' occ sSort c hi ls v ps_raw fieldIdx dec
-      hc hres hco hdec huniq hlt hfi _ hsty hok hgp ihs =>
-    intro hpt n₂ m₂ Ξ₂ φ₂ ρ σ_ctx d r hr hmb hd₁ hd₂ hρb hφ hComm hσWF hok₁ ⟨_, _⟩
-    cases hr with
-    | proj hc' hrs =>
-      rw [hc] at hc'; cases hc'
-      obtain ⟨hps, hptok⟩ := exprProjTeleOK_proj_inv hc hres hco hdec hpt
-      simp only [RawTerm.maxBound] at hmb
-      obtain ⟨ds, ps'⟩ := ihs hps Ξ₂ φ₂ ρ σ_ctx d _ hrs hmb hd₁ hd₂ hρb hφ hComm hσWF hok₁ ⟨_, hsty⟩
-      have hCommExpr : ∀ (x : Expr ζ ps.length n₁),
-          (x.rename ρ).subst Ξ₂.letSubst = (x.subst Ξ₁.letSubst).subst σ_ctx := fun x => by
-        rw [Expr.rename_subst, Expr.subst_subst]
-        exact congrArg (fun s => x.subst s) (funext fun u0 => by simpa [Subst.precomp, Subst.comp] using hComm u0)
-      have hsty2 : E[Ξ₂.toCtx] ⊢ (s'.rename ρ).subst Ξ₂.letSubst :
-          .ind η sSort ls (fun p => ((ps_raw p).rename ρ).subst Ξ₂.letSubst) hi.elim := by
-        rw [hCommExpr s']
-        have hsub := hsty.substitution hσWF
-        simp only [Expr.subst] at hsub
-        convert hsub using 2
-        funext p; exact hCommExpr (ps_raw p)
-      have hRenEqSub : ∀ (x : Expr ζ ps.length n₁), x.rename ρ = x.subst (fun u => .var (ρ u)) := fun x => by
-        have h1 : x.rename ρ = (x.rename ρ).subst Subst.id := (Expr.subst_id _).symm
-        rw [h1, Expr.rename_subst]; rfl
-      have hRenProj : (canonicalProjTerm E η (Head.here.map pre.sigs) sSort c hi ls v ps_raw fieldIdx s').rename ρ =
-          canonicalProjTerm E η (Head.here.map pre.sigs) sSort c hi ls v (fun p => (ps_raw p).rename ρ)
-            fieldIdx (s'.rename ρ) := by
-        rw [hRenEqSub, Metalean.Checker.Value.canonicalProjTerm_subst, ← hRenEqSub s']
-        congr 1; funext p; exact (hRenEqSub (ps_raw p)).symm
-      rw [hRenProj]
-      exact ⟨.proj hc hres hco hdec huniq hlt hfi ds hsty2 hok hgp,
-        .proj hc hres hco hdec huniq hlt hfi ps' hptok⟩
-    | _ => simp_all
 
 /-- Weakening a closed denoted expression (`Ξ = .nil`, `φ = fun _ => none`) to any valid
 `varTele Γ` context (`wkClosed`). -/
@@ -7150,17 +6789,17 @@ theorem posWalk_to_recField {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pre : punit
     {ps : List U32} {hnodup : ps.Nodup}
     (hDefSound : ∀ n d value hints occ, rows n = some d → d.kind = .Definition value hints →
       d.unsafe_ = false → d.«partial» = false → B.resolve n = some occ →
-      RowReadsAsC (LogicalWorld.mk ζ E hE pre B (arenaCell t.scope.nodes) (arenaCell t.u.levels)
+      RowReadsAsC (LogicalWorld.mk ζ E hE pre B (termCell t.scope) (arenaCell t.u.levels)
         ps hnodup false false) (declInfo d) occ)
-    (hGS : ∀ g, GadgetsOK t rows g → GadgetsSound (LogicalWorld.mk ζ E hE pre B (arenaCell t.scope.nodes) (arenaCell t.u.levels) ps hnodup false false) g.unary.val g.binary.val)
+    (hGS : ∀ g, GadgetsOK t rows g → GadgetsSound (LogicalWorld.mk ζ E hE pre B (termCell t.scope) (arenaCell t.u.levels) ps hnodup false false) g.unary.val g.binary.val)
     {e ef : U32} {raw raw' : RawTerm} {qs : List (U32 × RawTerm)}
     (hps : PosWalk t rows Avoid Indep e raw qs ef raw') :
     ∀ {n : Nat} (Γ : Metalean.Ctx ζ ps.length 0 n) (φ : U32 → Option (Var n))
       (e' : Expr ζ ps.length n) (u : Level ps.length),
       raw.maxBound = 0 →
       (E[Γ] ⊢ ok) →
-      ExprDenotes E .all B (arenaCell t.scope.nodes) (arenaCell t.u.levels) ps hnodup (varTele Γ) φ e e' →
-      ExprProjTeleOK E B (arenaCell t.scope.nodes) e e' →
+      ExprDenotes E .all B (termCell t.scope) (arenaCell t.u.levels) ps hnodup (varTele Γ) φ e e' →
+      ExprProjTeleOK E B (termCell t.scope) e e' →
       (E[Γ] ⊢ e' : .sort u) →
       (∀ (k : Nat) (hk : k < qs.length),
         φ (qs[k]'hk).1 = none ∧
@@ -7179,7 +6818,7 @@ theorem posWalk_to_recField {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pre : punit
         (∀ (k : Nat) (hk : k < qs.length),
           let Δ_pre : Metalean.Ctx ζ ps.length 0 (n + k) :=
             (splitTele0 (p := n + k) (q := qs.length - k) ((Γ ++ Δ_rec).castEnd (by omega))).1
-          RawTermDenotes (arenaCell t.scope.nodes) (doms[k]'(by omega)) (rAs[k]'(by omega)) ∧
+          RawTermDenotes (termCell t.scope) (doms[k]'(by omega)) (rAs[k]'(by omega)) ∧
           Avoid (rAs[k]'(by omega)) ∧
           Indep (rAs[k]'(by omega)) ∧
           (∃ g, GadgetsOK t rows g ∧ Unannotates g.unary.val g.binary.val (rAs[k]'(by omega)) (qs[k]'hk).2) ∧
@@ -7188,16 +6827,16 @@ theorem posWalk_to_recField {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pre : punit
             (∀ (fv : U32),
               (∀ (j : Nat) (hj : j < k), (qs[j]'(Nat.lt_trans hj hk)).1 ≠ fv) →
               φ_k fv = liftFreeN k φ fv) ∧
-            ExprDenotes E .all B (arenaCell t.scope.nodes) (arenaCell t.u.levels) ps hnodup (varTele Δ_pre) φ_k
+            ExprDenotes E .all B (termCell t.scope) (arenaCell t.u.levels) ps hnodup (varTele Δ_pre) φ_k
               (doms[k]'(by omega)) (Metalean.Ctx.entry (Γ ++ Δ_rec) (Nat.zero_le (n + k)) (by omega)) ∧
-            ExprProjTeleOK E B (arenaCell t.scope.nodes) (doms[k]'(by omega))
+            ExprProjTeleOK E B (termCell t.scope) (doms[k]'(by omega))
               (Metalean.Ctx.entry (Γ ++ Δ_rec) (Nat.zero_le (n + k)) (by omega))) ∧
-        RawTermDenotes (arenaCell t.scope.nodes) ef raw' ∧
-        ExprDenotes E .all B (arenaCell t.scope.nodes) (arenaCell t.u.levels) ps hnodup (varTele (Γ ++ Δ_rec)) φF ef ef' ∧
-        ExprProjTeleOK E B (arenaCell t.scope.nodes) ef ef' ∧
+        RawTermDenotes (termCell t.scope) ef raw' ∧
+        ExprDenotes E .all B (termCell t.scope) (arenaCell t.u.levels) ps hnodup (varTele (Γ ++ Δ_rec)) φF ef ef' ∧
+        ExprProjTeleOK E B (termCell t.scope) ef ef' ∧
         (E[Γ ++ Δ_rec] ⊢ ef' : .sort uf) ∧
         (E[Γ] ⊢ e' ≡ Δ_rec.pi ef' typ) ∧
-        LocalsRead (LogicalWorld.mk ζ E hE pre B (arenaCell t.scope.nodes) (arenaCell t.u.levels) ps hnodup false false) φ Γ qs Δ_rec := by
+        LocalsRead (LogicalWorld.mk ζ E hE pre B (termCell t.scope) (arenaCell t.u.levels) ps hnodup false false) φ Γ qs Δ_rec := by
   induction hps with
   | refl hR =>
     intro n Γ φ e' u _ _ hD hP hTy _
@@ -7254,12 +6893,12 @@ theorem posWalk_to_recField {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pre : punit
             hRf, hDf, hPf, hTyf, hEqRest, hLRrest⟩ :=
           ih (Γ.snoc A) (extendFree φ xi) B' uB hmbOpen hΓA
             (by simpa [varTele] using hOpenD) hOpenP hB hfreshRest
-        have hHead : ∃ (h : U32) (A' : Expr ζ ps.length n), RawTermDenotes (arenaCell t.scope.nodes) h rA1 ∧
-            ExprDenotes E .all B (arenaCell t.scope.nodes) (arenaCell t.u.levels) ps hnodup (varTele Γ) φ h A' ∧
-            ExprProjTeleOK E B (arenaCell t.scope.nodes) h A' ∧ E[Γ] ⊢ A' ≡ A typ := by
+        have hHead : ∃ (h : U32) (A' : Expr ζ ps.length n), RawTermDenotes (termCell t.scope) h rA1 ∧
+            ExprDenotes E .all B (termCell t.scope) (arenaCell t.u.levels) ps hnodup (varTele Γ) φ h A' ∧
+            ExprProjTeleOK E B (termCell t.scope) h A' ∧ E[Γ] ⊢ A' ≡ A typ := by
           obtain ⟨g, hOK, hU⟩ := hUn
           obtain ⟨h', hh'⟩ := unannotates_handle hU hRA
-          obtain ⟨A', hA'D, hA'P, hAA'⟩ := unannotates_defeq (L := (LogicalWorld.mk ζ E hE pre B (arenaCell t.scope.nodes) (arenaCell t.u.levels) ps hnodup false false)) (hGS g hOK) hΓ
+          obtain ⟨A', hA'D, hA'P, hAA'⟩ := unannotates_defeq (L := (LogicalWorld.mk ζ E hE pre B (termCell t.scope) (arenaCell t.u.levels) ps hnodup false false)) (hGS g hOK) hΓ
             (Ξ := varTele Γ) (φ := φ) (sub := Subst.id) hU hRA hh' hAD hAP (by rw [Expr.subst_id]; exact hA)
           rw [Expr.subst_id, Expr.subst_id] at hAA'
           exact ⟨h', A', hh', hA'D, hA'P, (TypeEq.ofDefEq hAA').symm⟩
@@ -7298,7 +6937,7 @@ theorem posWalk_to_recField {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pre : punit
             let Δ_k : Metalean.Ctx ζ ps.length 0 (n + k) :=
               (splitTele0 (p := n + k) (q := ((xi, rA1) :: qs').length - k)
                 ((Γ ++ Δ_pre).castEnd (by simp at hk ⊢; omega))).1
-            RawTermDenotes (arenaCell t.scope.nodes) ((a :: doms')[k]'(by simp at hk ⊢; omega))
+            RawTermDenotes (termCell t.scope) ((a :: doms')[k]'(by simp at hk ⊢; omega))
               ((rA :: rAs')[k]'(by simp at hk ⊢; omega)) ∧
             Avoid ((rA :: rAs')[k]'(by simp at hk ⊢; omega)) ∧
             Indep ((rA :: rAs')[k]'(by simp at hk ⊢; omega)) ∧
@@ -7310,10 +6949,10 @@ theorem posWalk_to_recField {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pre : punit
               (∀ (fv : U32),
                 (∀ (j : Nat) (hj : j < k), (((xi, rA1) :: qs')[j]'(Nat.lt_trans hj hk)).1 ≠ fv) →
                 φ_k fv = liftFreeN k φ fv) ∧
-              ExprDenotes E .all B (arenaCell t.scope.nodes) (arenaCell t.u.levels) ps hnodup (varTele Δ_k) φ_k
+              ExprDenotes E .all B (termCell t.scope) (arenaCell t.u.levels) ps hnodup (varTele Δ_k) φ_k
                 ((a :: doms')[k]'(by simp at hk ⊢; omega))
                 (Metalean.Ctx.entry (Γ ++ Δ_pre) (Nat.zero_le (n + k)) (by simp at hk; omega)) ∧
-              ExprProjTeleOK E B (arenaCell t.scope.nodes) ((a :: doms')[k]'(by simp at hk ⊢; omega))
+              ExprProjTeleOK E B (termCell t.scope) ((a :: doms')[k]'(by simp at hk ⊢; omega))
                 (Metalean.Ctx.entry (Γ ++ Δ_pre) (Nat.zero_le (n + k)) (by simp at hk; omega)) := by
           intro k hk
           cases k with
@@ -7344,10 +6983,10 @@ theorem posWalk_to_recField {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pre : punit
                   (∀ (fv : U32),
                     (∀ (j : Nat) (hj : j < k' + 1), (((xi, rA1) :: qs')[j]'(Nat.lt_trans hj hk)).1 ≠ fv) →
                     φ_k fv = (liftFreeN (k' + 1) φ fv).map (fun v => v.cast (by omega))) ∧
-                  ExprDenotes E .all B (arenaCell t.scope.nodes) (arenaCell t.u.levels) ps hnodup (varTele Δ_p) φ_k
+                  ExprDenotes E .all B (termCell t.scope) (arenaCell t.u.levels) ps hnodup (varTele Δ_p) φ_k
                     (doms'[k']'(by omega))
                     (Metalean.Ctx.entry (Γ ++ Δ_pre) (Nat.zero_le p) hlt1) ∧
-                  ExprProjTeleOK E B (arenaCell t.scope.nodes) (doms'[k']'(by omega))
+                  ExprProjTeleOK E B (termCell t.scope) (doms'[k']'(by omega))
                     (Metalean.Ctx.entry (Γ ++ Δ_pre) (Nat.zero_le p) hlt1) := by
               intro p hp hlt1; subst hp
               have hΔeq : (splitTele0 (p := n + 1 + k') (q := ((xi, rA1) :: qs').length - (k' + 1))
@@ -7406,7 +7045,7 @@ theorem posWalk_to_recField {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pre : punit
                 let Δ_k : Metalean.Ctx ζ ps.length 0 (n + k) :=
                   (splitTele0 (p := n + k) (q := ((xi, rA1) :: qs').length - k)
                     ((Γ ++ Δ_rec).castEnd (by omega))).1
-                RawTermDenotes (arenaCell t.scope.nodes) (doms[k]'(by omega)) (rAs[k]'(by omega)) ∧
+                RawTermDenotes (termCell t.scope) (doms[k]'(by omega)) (rAs[k]'(by omega)) ∧
                 Avoid (rAs[k]'(by omega)) ∧
                 Indep (rAs[k]'(by omega)) ∧
                 (∃ g, GadgetsOK t rows g ∧ Unannotates g.unary.val g.binary.val (rAs[k]'(by omega)) (((xi, rA1) :: qs')[k]'hk).2) ∧
@@ -7416,16 +7055,16 @@ theorem posWalk_to_recField {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pre : punit
                   (∀ (fv : U32),
                     (∀ (j : Nat) (hj : j < k), (((xi, rA1) :: qs')[j]'(Nat.lt_trans hj hk)).1 ≠ fv) →
                     φ_k fv = liftFreeN k φ fv) ∧
-                  ExprDenotes E .all B (arenaCell t.scope.nodes) (arenaCell t.u.levels) ps hnodup (varTele Δ_k) φ_k
+                  ExprDenotes E .all B (termCell t.scope) (arenaCell t.u.levels) ps hnodup (varTele Δ_k) φ_k
                     (doms[k]'(by omega)) (Metalean.Ctx.entry (Γ ++ Δ_rec) (Nat.zero_le (n + k)) (by omega)) ∧
-                  ExprProjTeleOK E B (arenaCell t.scope.nodes) (doms[k]'(by omega))
+                  ExprProjTeleOK E B (termCell t.scope) (doms[k]'(by omega))
                     (Metalean.Ctx.entry (Γ ++ Δ_rec) (Nat.zero_le (n + k)) (by omega))) ∧
-              RawTermDenotes (arenaCell t.scope.nodes) ef rEnd ∧
-              ExprDenotes E .all B (arenaCell t.scope.nodes) (arenaCell t.u.levels) ps hnodup (varTele (Γ ++ Δ_rec)) φF ef ef' ∧
-              ExprProjTeleOK E B (arenaCell t.scope.nodes) ef ef' ∧
+              RawTermDenotes (termCell t.scope) ef rEnd ∧
+              ExprDenotes E .all B (termCell t.scope) (arenaCell t.u.levels) ps hnodup (varTele (Γ ++ Δ_rec)) φF ef ef' ∧
+              ExprProjTeleOK E B (termCell t.scope) ef ef' ∧
               (E[Γ ++ Δ_rec] ⊢ ef' : .sort uf) ∧
               (E[Γ] ⊢ .forallE A B' ≡ Δ_rec.pi ef' typ) ∧
-              LocalsRead (LogicalWorld.mk ζ E hE pre B (arenaCell t.scope.nodes) (arenaCell t.u.levels) ps hnodup false false) φ Γ ((xi, rA1) :: qs') Δ_rec := by
+              LocalsRead (LogicalWorld.mk ζ E hE pre B (termCell t.scope) (arenaCell t.u.levels) ps hnodup false false) φ Γ ((xi, rA1) :: qs') Δ_rec := by
           intro m hm hmlen; subst hm
           exact ⟨a :: doms', by simp [hdoms'], rA :: rAs', by simp [hrAs'], Δ_pre, φF, ef', uf,
             hWFpre, hMapPre, hOutPre, hBindPre, hRf, hAppPre ▸ hDf, hPf, hAppPre ▸ hTyf, hPiPre,

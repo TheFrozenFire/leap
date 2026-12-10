@@ -88,7 +88,7 @@ theorem export_validate_avoid (hbv : BuiltinsValidateFrame) {input input5 input6
     {ils : alloc.vec.Vec U32} {used : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
     {R0 R5 : U32 → Option env.Decl} {omitted : List U32}
     (hdc : DepClosed input) (hokI : StoreOK input.t.u.levels input.t.scope) (hrowsI : EnvRows input.env R0)
-    (hd5 : DepFields input5 input) (hxN5 : ArenaExtends input.t.scope.nodes input5.t.scope.nodes)
+    (hd5 : DepFields input5 input) (hxN5 : TermArenasExtend input.t.scope input5.t.scope)
     (hok5 : StoreOK input5.t.u.levels input5.t.scope) (hlw5 : LevelArenaWF input5.t.u.levels)
     (hinst5 : InstOK input5.t) (hE5 : EnvOK input5.t input5.env synthetic.Context.LIVE R5)
     (hres5 : res.val < arenaLen input5.t.u.levels) (hfs5 : ∀ i ∈ inds.val, DeclFacts input5.t input5.env i.d)
@@ -98,9 +98,9 @@ theorem export_validate_avoid (hbv : BuiltinsValidateFrame) {input input5 input6
       (alloc.vec.Vec.deref ils) = Result.ok input6)
     (hval : inductive.validate_all input6 used = Result.ok (.Ok (), out)) :
     ∀ n, SetMem used n → ∀ d, env.Environment.get out.env n = Result.ok (.Ok d) →
-      (∀ raw, RawTermDenotes (arenaCell out.t.scope.nodes) d.ty raw → ∀ c, ConstIn c raw → c ∉ omitted) ∧
+      (∀ raw, RawTermDenotes (termCell out.t.scope) d.ty raw → ∀ c, ConstIn c raw → c ∉ omitted) ∧
       ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val, ∀ raw,
-        RawTermDenotes (arenaCell out.t.scope.nodes) r.rhs raw → ∀ c, ConstIn c raw → c ∉ omitted := by
+        RawTermDenotes (termCell out.t.scope) r.rhs raw → ∀ c, ConstIn c raw → c ∉ omitted := by
   obtain ⟨hinp6, -, -, -, -, dsm, hdsm, hE6⟩ := install_inductive_metadata_ok hmeta hE5 hres5
     (fun i hi => hfs5 i (by rw [vec_deref_val] at hi; exact hi))
   rw [vec_deref_val, vec_deref_val] at hdsm
@@ -131,11 +131,11 @@ theorem export_validate_avoid (hbv : BuiltinsValidateFrame) {input input5 input6
   obtain ⟨hty, hrules⟩ := hdeps n hn d hRm
   refine ⟨fun raw hr c hc => ?_, fun np ni nm nmin rules k ind hk r hr raw hraw c hc => ?_⟩
   · obtain ⟨raw6, hr6, -⟩ := hE6.tyClosed n d hRm
-    have hx6 : ArenaExtends input5.t.scope.nodes out.t.scope.nodes := by rw [← ht6]; exact hxNv
+    have hx6 : TermArenasExtend input5.t.scope out.t.scope := by rw [← ht6]; exact hxNv
     cases RawTermDenotes.functional (hr6.mono hx6) hr
     exact hnotom c (hty c (by rw [ht6]; exact constReach_of_constIn hr6 hc))
   · obtain ⟨raw6, hr6, -⟩ := hE6.rhsClosed n d np ni nm nmin rules k ind r hRm hk hr
-    have hx6 : ArenaExtends input5.t.scope.nodes out.t.scope.nodes := by rw [← ht6]; exact hxNv
+    have hx6 : TermArenasExtend input5.t.scope out.t.scope := by rw [← ht6]; exact hxNv
     cases RawTermDenotes.functional (hr6.mono hx6) hraw
     exact hnotom c (hrules np ni nm nmin rules k ind hk r hr c (by rw [ht6]; exact constReach_of_constIn hr6 hc))
 
@@ -168,7 +168,7 @@ theorem export_tail_ok (hbv : BuiltinsValidateFrame) {rows : U32 → Option env.
     (hrfs : ∀ r ∈ recs.val, DeclFacts input.t input.env r.d)
     (hok4 : StoreOK out4.t.u.levels out4.t.scope) (hlw4 : LevelArenaWF out4.t.u.levels) (hinst4 : InstOK out4.t)
     (hresLt : res.val < arenaLen out4.t.u.levels)
-    (hxN4 : ArenaExtends input.t.scope.nodes out4.t.scope.nodes)
+    (hxN4 : TermArenasExtend input.t.scope out4.t.scope)
     (hxNm4 : ArenaExtends input.env.names out4.env.names) (hnt4 : NameTablesOK out4.env)
     (hst4 : ∀ W', NativeOK W' ⟨out4.checks, out4.env⟩ → StoreInv W' Ghost.init out4.checks out4.env)
     (hds : List.Forall₂ (IndRow i0.params recursive (alloc.vec.Vec.deref names) res) (inds.val.zip ils.val) ds)
@@ -194,8 +194,8 @@ theorem export_tail_ok (hbv : BuiltinsValidateFrame) {rows : U32 → Option env.
       List.Forall₂ (SuppliedRow decls.val) recs.val dsSup ∧
       List.Forall₂ (MetaRow recursive reflexive nested res) (inds.val.zip ils.val) dsMeta ∧
       StoreOK out.t.u.levels out.t.scope ∧ LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧ NameTablesOK out.env ∧
-      ArenaExtends out4.t.scope.nodes out.t.scope.nodes ∧ ArenaExtends out4.t.u.levels out.t.u.levels ∧
-      out.env.names = out4.env.names ∧ out.env.name_keys = out4.env.name_keys ∧ out.checks = out4.checks ∧
+      TermArenasExtend out4.t.scope out.t.scope ∧ ArenaExtends out4.t.u.levels out.t.u.levels ∧
+      out.env.names = out4.env.names ∧ out.env.name_keys = out4.env.name_keys ∧ out.package_verdicts = out4.package_verdicts ∧
       (∀ W', NativeOK W' ⟨out.checks, out.env⟩ → StoreInv W' Ghost.init out.checks out.env) ∧
       EnvOK out.t out.env synthetic.Context.LIVE
         (dsMeta.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
@@ -206,17 +206,17 @@ theorem export_tail_ok (hbv : BuiltinsValidateFrame) {rows : U32 → Option env.
                     Function.update r c.d.name (some (ctorRow i0.params c)))
                   (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
                     rows))) n)) ∧
-      (∀ actual ∈ recs.val, SuppliedRecCert (arenaCell out4.t.scope.nodes) out.t decls.val actual) ∧
+      (∀ actual ∈ recs.val, SuppliedRecCert (termCell out4.t.scope) out.t decls.val actual) ∧
       (∀ actual ∈ recs.val, ∀ np ni nm nmin rules k ind, actual.d.kind = .Recursor np ni nm nmin rules k ind →
-        ∀ r ∈ rules.val, ∀ raw, RawTermDenotes (arenaCell out4.t.scope.nodes) r.rhs raw → ∀ c, ConstIn c raw →
+        ∀ r ∈ rules.val, ∀ raw, RawTermDenotes (termCell out4.t.scope) r.rhs raw → ∀ c, ConstIn c raw →
           c ∉ omittedNames decls.val recs.val) ∧
       (∀ n, SetMem used n → ∀ d, env.Environment.get out.env n = Result.ok (.Ok d) →
-        (∀ raw, RawTermDenotes (arenaCell out.t.scope.nodes) d.ty raw → ∀ c, ConstIn c raw →
+        (∀ raw, RawTermDenotes (termCell out.t.scope) d.ty raw → ∀ c, ConstIn c raw →
           c ∉ omittedNames decls.val recs.val) ∧
         ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val, ∀ raw,
-          RawTermDenotes (arenaCell out.t.scope.nodes) r.rhs raw → ∀ c, ConstIn c raw →
+          RawTermDenotes (termCell out.t.scope) r.rhs raw → ∀ c, ConstIn c raw →
             c ∉ omittedNames decls.val recs.val) ∧
-      DepClosed out ∧ (MarksBelow input (arenaLen input.t.scope.nodes) → MarksBelow out (arenaLen input.t.scope.nodes)) ∧
+      DepClosed out ∧ (MarksBelow input (termLen input.t.scope) → MarksBelow out (termLen input.t.scope)) ∧
       (∀ n d, env.Environment.get out.env n = Result.ok (.Ok d) →
         TermClosed input.t d.ty ∧ (∀ val hints, d.kind = .Definition val hints → TermClosed input.t val) ∧
         ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val,
@@ -233,7 +233,7 @@ theorem export_tail_ok (hbv : BuiltinsValidateFrame) {rows : U32 → Option env.
           (∀ text, arenaCell out.env.names n.val = some text → text ∈ reservedTexts →
             d.unsafe_ = false ∧ d.«partial» = false) ∧
           ∃ (t t' : term.Terms) (ctx : synthetic.Context), builtins.validate t out.env ctx d = Result.ok (.Ok (), t') := by
-  have hgen : GeneratedReads (arenaCell out4.t.scope.nodes) (alloc.vec.Vec.deref decls).val := by
+  have hgen : GeneratedReads (termCell out4.t.scope) (alloc.vec.Vec.deref decls).val := by
     rw [vec_deref_val]
     intro d hd
     obtain ⟨⟨raw, hr, -⟩, -, hrhs, -⟩ := hRow4 d hd
@@ -246,7 +246,7 @@ theorem export_tail_ok (hbv : BuiltinsValidateFrame) {rows : U32 → Option env.
   simp only [vec_deref_val] at htab5
   have ht5 : ∀ {x : env.Decl}, x ∈ dsSup → ∃ a ∈ recs.val, SuppliedRow decls.val a x := fun hx =>
     forall₂_left_exists hdsSup.flip _ hx
-  have hck5 : input5.checks = out4.checks := by rw [hinp5]
+  have hck5 : input5.package_verdicts = out4.package_verdicts := by rw [hinp5]
   have hdf5 : ∀ a ∈ recs.val, DeclFacts input5.t out4.env a.d := fun a ha =>
     (hrfs a ha).grow (hxN4.trans hxN5) hntI.1 hE4.namesWF hxNm4
   have hrow5 : ∀ x ∈ dsSup, RowOK input5.t out4.env x := by
@@ -330,7 +330,7 @@ theorem export_tail_ok (hbv : BuiltinsValidateFrame) {rows : U32 → Option env.
   rw [vec_deref_val, vec_deref_val] at hdsm
   have ht6 : input6.t = input5.t := by rw [hinp6]
   have hd6 : DepFields input6 input := by rw [hinp6, hinp5]; exact hd4
-  have hxN6 : ArenaExtends input.t.scope.nodes input6.t.scope.nodes := by rw [ht6]; exact hxN4.trans hxN5
+  have hxN6 : TermArenasExtend input.t.scope input6.t.scope := by rw [ht6]; exact hxN4.trans hxN5
   have hdc6 : DepClosed input6 :=
     DepClosed.grow hdcI hokI hxN6
       (fun n hn => declared_of_rows hE6.table hd6.1 hn (foldl_update_isSome (·.name) (fun x => x) dsm (by
@@ -397,7 +397,7 @@ theorem export_tail_ok (hbv : BuiltinsValidateFrame) {rows : U32 → Option env.
   refine ⟨dsSup, dsMeta, hdsSup, hdsMeta, hokOut, hlwOut, hinstOut, hntOut (hnt4.congr hn5 hm5 hk5 hi5),
     hxN5.trans hxNOut, hxL5.trans hxLOut, hnmOut.trans hn5, hkOut.trans hk5, hckOut, by rw [hckOut]; exact hstOut, hEOut,
     fun a ha => (hcert a ha).mono hxNOut hxLOut, havoid, hav, hdcOut,
-    fun hm => hmkOut input.t.scope.nodes hokI.terms.nodesWF hxN6 (fun n _ d hd => ?_) (hd6.marksBelow hm),
+    fun hm => hmkOut input.t.scope hokI.terms.nodesWF hxN6 (fun n _ d hd => ?_) (hd6.marksBelow hm),
     fun n d hget => hclAll n d (by rw [← hevOut]; exact hget), hvalF⟩
   obtain ⟨⟨raw, hraw, -⟩, -, hrules⟩ := hclAll n d ((env_get_rows hE6.table n d).mpr hd)
   exact ⟨⟨raw, hraw⟩, fun np ni nm nmin rules k ind hk r hr =>
@@ -471,7 +471,7 @@ the records of a supplied-recursor block, its header, the front of `check_block`
 `generate_inner`'s run on the nested pass's input with the invariants `generate_inner_ok` reads, and the verification
 tail's run. -/
 theorem inductive_add_export_generate_inner
-    (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame)
+    (hRA : RecursorNamesAuthFrame)
     {rows : U32 → Option env.Decl} {input out : parse.Input} {v : json.Value}
     {kn : nbe.Known}
     (vf : VerifierFrame)
@@ -482,7 +482,7 @@ theorem inductive_add_export_generate_inner
     (unpacked : input.env.name_map.flat = none) (idle : input.views.current = none)
     (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
       U32.Insts.Leap_kernelStorageStableHash input.views.local = Result.ok 0#usize)
-    (checks : HolderOK input.t input.env input.checks.verdict_known input.checks.native)
+    (checks : HolderOK input.t input.env input.package_verdicts.1 input.package_verdicts.2)
     (base : HolderOK input.t input.env input.base_verdicts.1 input.base_verdicts.2)
     (guard : ∀ W' ev', NativeOK W' ⟨input.checks, ev'⟩ → StoreInv W' Ghost.init input.checks ev')
     (hntI : NameTablesOK input.env) (hT : IngestTablesOK input) (hV : VisibleOK input)
@@ -500,10 +500,10 @@ theorem inductive_add_export_generate_inner
       header.names.val = inds.val.map (·.d.name) ∧
       header.np.val < 2 ^ 32 ∧
       input1 = { input with t := input1.t } ∧ input1.t.scope = input.t.scope ∧
-      ArenaExtends input.t.scope.nodes input1.t.scope.nodes ∧
+      TermArenasExtend input.t.scope input1.t.scope ∧
       ArenaExtends input.t.u.levels input1.t.u.levels ∧
       parse.Input.record_package_verdicts input1 = Result.ok recorded ∧ recorded.env = input1.env ∧
-      arenaCell recorded.t.scope.nodes = arenaCell input1.t.scope.nodes ∧
+      termCell recorded.t.scope = termCell input1.t.scope ∧
       arenaCell recorded.t.u.levels = arenaCell input1.t.u.levels ∧
       inds.val[0]? = some i0 ∧
       (∀ i ∈ inds.val, TermClosed input1.t i.d.ty) ∧ (∀ c ∈ ctors.val, TermClosed input1.t c.d.ty) ∧
@@ -515,7 +515,7 @@ theorem inductive_add_export_generate_inner
       (∀ i ∈ inds.val, i.d.unsafe_ = i0.d.unsafe_ ∧ i.params = header.np ∧ i.d.params.val = header.ps.val ∧
         i.all.val = header.names.val) ∧
       (∀ c ∈ ctors.val, c.d.unsafe_ = i0.d.unsafe_ ∧ c.d.params.val = header.ps.val ∧ c.params = header.np ∧
-        ∀ raw, RawTermDenotes (arenaCell input1.t.scope.nodes) c.d.ty raw →
+        ∀ raw, RawTermDenotes (termCell input1.t.scope) c.d.ty raw →
           Uniform header.names.val header.levels.val header.np.val
             (inductive.literal_has_occ input1.env (Array.to_slice term.NAT_LITERAL_NAMES)
               (alloc.vec.Vec.deref header.names) = Result.ok false)
@@ -524,7 +524,7 @@ theorem inductive_add_export_generate_inner
       recnames.val.length = header.names.val.length ∧
       (∀ rn ∈ recnames.val, env.Environment.taken input3.env rn = Result.ok false ∧ rn ∉ header.names.val ∧
         ∀ c ∈ ctors.val, c.d.name ≠ rn) ∧
-      input3.t = recorded.t ∧ input3.checks = recorded.checks ∧ ArenaExtends input1.env.names input3.env.names ∧
+      input3.t = recorded.t ∧ input3.package_verdicts = recorded.package_verdicts ∧ ArenaExtends input1.env.names input3.env.names ∧
       EnvOK recorded.t input3.env synthetic.Context.LIVE rows ∧
       nbe.Known.new input3.env synthetic.Context.LIVE = Result.ok kn ∧
       CachedContextOK input3 ∧ input3.context_reset = false ∧
@@ -532,12 +532,12 @@ theorem inductive_add_export_generate_inner
       input3.env.name_map.flat = none ∧ input3.views.current = none ∧
       storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
         U32.Insts.Leap_kernelStorageStableHash input3.views.local = Result.ok 0#usize ∧
-      HolderOK input3.t input3.env input3.checks.verdict_known input3.checks.native ∧
+      HolderOK input3.t input3.env input3.package_verdicts.1 input3.package_verdicts.2 ∧
       HolderOK input3.t input3.env input3.base_verdicts.1 input3.base_verdicts.2 ∧
       NameTablesOK input3.env ∧ (∀ rn ∈ recnames.val, RecGood input3.env rn) ∧ DepFields input3 input1 ∧
       StoreOK input3.t.u.levels input3.t.scope ∧ LevelArenaWF input3.t.u.levels ∧ InstOK input3.t ∧
-      ArenaExtends input1.t.scope.nodes input3.t.scope.nodes ∧ ArenaExtends input1.t.u.levels input3.t.u.levels ∧
-      (∃ input1' : parse.Input, input1'.t = recorded.t ∧ input1'.env = input1.env ∧ input1'.checks = recorded.checks ∧
+      TermArenasExtend input1.t.scope input3.t.scope ∧ ArenaExtends input1.t.u.levels input3.t.u.levels ∧
+      (∃ input1' : parse.Input, input1'.t = recorded.t ∧ input1'.env = input1.env ∧ input1'.package_verdicts = recorded.package_verdicts ∧
         inductive.reserved_recursor_names input1' (alloc.vec.Vec.deref header.names) = Result.ok (recnames, input3)) ∧
       inductive.generate_nested input3 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
         (alloc.vec.Vec.deref recnames) (.Export recs) = Result.ok (.Ok (decls, recursive, reflexive, nested, res, ils), out4) ∧
@@ -548,9 +548,9 @@ theorem inductive_add_export_generate_inner
         inductive.generate_inner inp2 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
           (alloc.vec.Vec.deref recnames) = Result.ok (.Ok (decls, recursive, reflexive, res, ils), out4) ∧
           inp2 = { input3 with t := inp2.t, checks := inp2.checks } ∧
-          ArenaExtends input3.t.scope.nodes inp2.t.scope.nodes ∧ ArenaExtends input3.t.u.levels inp2.t.u.levels ∧
+          TermArenasExtend input3.t.scope inp2.t.scope ∧ ArenaExtends input3.t.u.levels inp2.t.u.levels ∧
           StoreOK inp2.t.u.levels inp2.t.scope ∧ LevelArenaWF inp2.t.u.levels ∧ InstOK inp2.t ∧
-          HolderOK inp2.t input3.env inp2.checks.verdict_known inp2.checks.native ∧
+          HolderOK inp2.t input3.env inp2.package_verdicts.1 inp2.package_verdicts.2 ∧
           ∃ G', StoreInv (staticWorld inp2.t input3.env input3.context input3.context.known) G' inp2.checks
             input3.env) ∧
       (∀ i ∈ inds.val, i.recursive = recursive ∧ i.reflexive = reflexive) ∧
@@ -565,9 +565,9 @@ theorem inductive_add_export_generate_inner
   obtain ⟨inds, -, ctors, header, recs, input1, hI, hC, hR, hbh, -, hcb⟩ := add_export_ok h
   obtain ⟨hnames, i0, hi0, hnp, -, hpl, hinp1⟩ := block_header_ok hbh
   obtain ⟨hsc, hok1, hlw1, hinst1, hxL⟩ := (terms_param_levels_steps hpl).ok hokI hlwI hinstI
-  have hxN : ArenaExtends input.t.scope.nodes input1.t.scope.nodes := by rw [hsc]; exact ArenaExtends.refl _
+  have hxN : TermArenasExtend input.t.scope input1.t.scope := by rw [hsc]; exact ArenaExtends.refl _
   have he1 : input1.env = input.env := by rw [hinp1]
-  have hck1 : input1.checks = input.checks := by rw [hinp1]
+  have hck1 : input1.package_verdicts = input.package_verdicts := by rw [hinp1]
   have hT1 : IngestTablesOK input1 := by rw [hinp1]; exact hT.with_t hxN hxL
   have hV1 : VisibleOK input1 := by rw [hinp1]; exact hV.with_t
   have hnt1 : NameTablesOK input1.env := by rw [he1]; exact hntI
@@ -578,7 +578,7 @@ theorem inductive_add_export_generate_inner
     nested, res, ils, i0', hi0', hcI, hcC, hcR, hnd, htk, hmeta, hcp, hlenR, hcrn, ht3, hc3, hnx3, hE3, hK3, cached3,
     hrst3, hsrc3, hflat3, hcur3, hloc3, hhold3, hbase3, hnt3, hrecR, hd3, hok3, hlw3, hinst3, hxN3, hxL3,
     ⟨input1', ⟨hie, hit, hic, -⟩, hrrn⟩, hgn, hnest, hflat, hrr, htail⟩ :=
-    check_block_export_ok (input := input1) hNP hRA vf hok1 hlw1 hinst1
+    check_block_export_ok (input := input1) hRA vf hok1 hlw1 hinst1
       (by rw [he1]; exact hEI.grow hxN hlwI.mem hlw1.mem hxL) (by rw [he1]; exact hKI)
       (by rw [hinp1]; exact cached) (by rw [he1]; exact hclosed.of_cells (by rw [hsc]))
       (by rw [he1]; exact unpacked) (by rw [hinp1]; exact idle) (by rw [hinp1]; exact localLen)

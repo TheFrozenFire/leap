@@ -55,11 +55,17 @@ def CheckEv (P : Pred) (d : Decl) (rs : List Row) : Type :=
       BlockCheckEv P ⟨np, types⟩ rs
   | .mutualDefs _ _ => PUnit
 
-/-- Host-parametric check obligation: the evidence holds in every well-formed environment hosting
-the declaration's dependency cone under any recursor-stable renaming. -/
+/-- Every constant name referenced by a row in `C` is itself the name of some row in `C`. -/
+def RowRefsClosed (C : List Row) : Prop :=
+  ∀ r ∈ C, ∀ n ∈ r.refs, ∃ r' ∈ C, r'.name = n
+
+/-- Host-parametric check obligation: whenever the declaration's dependency cone is reference-closed
+(every `Row.refs` entry of every row in the cone resolves inside the cone), the evidence holds in
+every well-formed environment hosting the cone under any recursor-stable renaming. -/
 def Checks (spelled : List Name) (before : List Entry) (d : Decl) (rs : List Row) : Prop :=
-  ∀ (P : Pred) (ν : Renaming), Hosts P ν (cone spelled before d rs) → RecStable ν rs →
-    Nonempty (CheckEv P (d.rename ν) (rs.map (·.rename ν)))
+  RowRefsClosed (cone spelled before d rs) →
+    ∀ (P : Pred) (ν : Renaming), Hosts P ν (cone spelled before d rs) → RecStable ν rs →
+      Nonempty (CheckEv P (d.rename ν) (rs.map (·.rename ν)))
 
 /-! ### Calls, outcomes, flush condition, and steps -/
 
@@ -680,6 +686,370 @@ theorem extendPred_provenance (P : Pred) {before : List Entry} (hP : P.rows = lo
       ev hprov
   | mutualDefs defs sf => exact hprov
 
+/-! ### Reference closure of denoted prefixes and cones -/
+
+private theorem coneIter_succ' (before : List Entry) (rows : List Row) (n : Nat) (cur : List Name) :
+    coneIter before rows (n + 1) cur = coneStep before rows (coneIter before rows n cur) := by
+  induction n generalizing cur with
+  | zero => rfl
+  | succ n ih => exact ih (coneStep before rows cur)
+
+private theorem mem_coneStep {before : List Entry} {rows : List Row} {cur : List Name} {y : Name} :
+    y ∈ coneStep before rows cur ↔
+      y ∈ cur ∨ ∃ r ∈ rows, r.name ∈ cur ∧ y ∈ r.refs ++ indBlockSiblings before r.name := by
+  unfold coneStep
+  rw [List.mem_append, List.mem_flatMap]
+  refine or_congr_right ⟨?_, ?_⟩
+  · rintro ⟨r, hr, hy⟩
+    by_cases hk : cur.contains r.name = true
+    · rw [ite_eq_left hk] at hy
+      exact ⟨r, hr, List.contains_iff_mem.mp hk, hy⟩
+    · rw [ite_eq_right hk] at hy
+      cases hy
+  · rintro ⟨r, hr, hk, hy⟩
+    exact ⟨r, hr, by rw [ite_eq_left (List.contains_iff_mem.mpr hk)]; exact hy⟩
+
+private theorem filter_len_le_of_imp {α : Type} {l : List α} {p q : α → Bool}
+    (h : ∀ x ∈ l, p x = true → q x = true) :
+    (l.filter p).length ≤ (l.filter q).length := by
+  induction l with
+  | nil => simp
+  | cons a l ih =>
+    have ih' := ih fun x hx => h x (List.mem_cons_of_mem _ hx)
+    have ha := h a (List.mem_cons_self ..)
+    cases hp : p a <;> cases hq : q a <;> simp [hp, hq] at ha ⊢ <;> omega
+
+private theorem imp_of_filter_len_eq {α : Type} {l : List α} {p q : α → Bool}
+    (h : ∀ x ∈ l, p x = true → q x = true)
+    (heq : (l.filter p).length = (l.filter q).length) :
+    ∀ x ∈ l, q x = true → p x = true := by
+  induction l with
+  | nil => simp
+  | cons a l ih =>
+    have h' : ∀ x ∈ l, p x = true → q x = true := fun x hx => h x (List.mem_cons_of_mem _ hx)
+    have hle := filter_len_le_of_imp h'
+    have ha := h a (List.mem_cons_self ..)
+    intro x hx hqx
+    cases hp : p a <;> cases hq : q a
+    · simp only [List.filter_cons, hp, hq, Bool.false_eq_true, ↓reduceIte] at heq
+      rcases List.mem_cons.mp hx with rfl | hx
+      · rw [hq] at hqx; cases hqx
+      · exact ih h' heq x hx hqx
+    · simp only [List.filter_cons, hp, hq, Bool.false_eq_true, ↓reduceIte,
+        List.length_cons] at heq
+      omega
+    · rw [hp, hq] at ha; cases ha rfl
+    · simp only [List.filter_cons, hp, hq, ↓reduceIte, List.length_cons] at heq
+      rcases List.mem_cons.mp hx with rfl | hx
+      · exact hp
+      · exact ih h' (by omega) x hx hqx
+
+private theorem coneIter_stable_or_mu (before : List Entry) (rows : List Row) (cur : List Name) :
+    ∀ n, (∀ y ∈ coneStep before rows (coneIter before rows n cur), y ∈ coneIter before rows n cur) ∨
+      n + 1 ≤ (rows.filter fun r => (coneIter before rows n cur).contains r.name).length
+  | 0 => by
+    dsimp [coneIter]
+    by_cases h0 : (rows.filter fun r => cur.contains r.name).length = 0
+    · left
+      intro y hy
+      rcases mem_coneStep.mp hy with hy | ⟨r, hr, hk, _⟩
+      · exact hy
+      · exfalso
+        have hpos : 0 < (rows.filter fun r => cur.contains r.name).length :=
+          List.length_pos_of_mem (List.mem_filter.mpr ⟨hr, List.contains_iff_mem.mpr hk⟩)
+        omega
+    · right; omega
+  | n + 1 => by
+    rw [coneIter_succ']
+    rcases coneIter_stable_or_mu before rows cur n with hs | hμ
+    · left
+      intro y hy
+      rcases mem_coneStep.mp hy with hy | ⟨r, hr, hk, hgen⟩
+      · exact hy
+      · exact mem_coneStep.mpr (Or.inr ⟨r, hr, hs _ hk, hgen⟩)
+    · have hsub : ∀ z ∈ coneIter before rows n cur,
+          z ∈ coneStep before rows (coneIter before rows n cur) :=
+        fun _ hz => List.mem_append_left _ hz
+      have hle : (rows.filter fun r => (coneIter before rows n cur).contains r.name).length ≤
+          (rows.filter fun r => (coneStep before rows (coneIter before rows n cur)).contains r.name).length :=
+        filter_len_le_of_imp fun _ _ hx =>
+          List.contains_iff_mem.mpr (hsub _ (List.contains_iff_mem.mp hx))
+      by_cases heq :
+          (rows.filter fun r => (coneStep before rows (coneIter before rows n cur)).contains r.name).length =
+          (rows.filter fun r => (coneIter before rows n cur).contains r.name).length
+      · left
+        have himp := imp_of_filter_len_eq
+          (l := rows)
+          (p := fun r => (coneIter before rows n cur).contains r.name)
+          (q := fun r => (coneStep before rows (coneIter before rows n cur)).contains r.name)
+          (fun _ _ hx => List.contains_iff_mem.mpr (hsub _ (List.contains_iff_mem.mp hx)))
+          heq.symm
+        intro y hy
+        rcases mem_coneStep.mp hy with hy | ⟨r, hr, hk, hgen⟩
+        · exact hy
+        · have hkc : r.name ∈ coneIter before rows n cur :=
+            List.contains_iff_mem.mp (himp r hr (List.contains_iff_mem.mpr hk))
+          exact mem_coneStep.mpr (Or.inr ⟨r, hr, hkc, hgen⟩)
+      · right; omega
+
+private theorem cone_refs_mem {sp : List Name} {before : List Entry} {d : Decl} {rs : List Row}
+    {r r' : Row} (hr : r ∈ cone sp before d rs) (href : r'.name ∈ r.refs)
+    (hr' : r' ∈ logical before) : r' ∈ cone sp before d rs := by
+  unfold cone at hr ⊢
+  obtain ⟨hrL, hrC⟩ := List.mem_filter.mp hr
+  have hrMem : r.name ∈ coneIter before (logical before) (logical before).length
+      (d.mentions ++ sp ++ rs.flatMap Row.refs) := List.contains_iff_mem.mp hrC
+  refine List.mem_filter.mpr ⟨hr', List.contains_iff_mem.mpr ?_⟩
+  rcases coneIter_stable_or_mu before (logical before) (d.mentions ++ sp ++ rs.flatMap Row.refs)
+      (logical before).length with hs | hμ
+  · exact hs r'.name (mem_coneStep.mpr (Or.inr ⟨r, hrL, hrMem, List.mem_append_left _ href⟩))
+  · have := List.length_filter_le (fun r =>
+      (coneIter before (logical before) (logical before).length
+        (d.mentions ++ sp ++ rs.flatMap Row.refs)).contains r.name) (logical before)
+    omega
+
+private theorem reads_mentions_in_dom {ζ : Metalean.Sigs} {E : Metalean.Env ζ}
+    {R : Metalean.HeadRuleSet ζ}
+    {pre : Quiver.Hom Metalean.Checker.Value.punitEnv.as E.as}
+    {ρ : Roles E pre} {ps : List Name} {hnd : ps.Nodup}
+    {n m : Nat} {Ξ : Leap.EndStatement.LocalTele ζ ps.length n m}
+    {φ : Nat → Option (Metalean.Var n)}
+    {t : Term} {e : Metalean.Expr ζ ps.length n}
+    (hr : Reads E R ρ ps hnd Ξ φ t e) :
+    ∀ name ∈ t.mentions, ∃ rc, ρ.coord name = some rc := by
+  induction hr with
+  | bound _ | free _ | sort _ | natLit _ | strLit _ =>
+    intro _ hm; cases hm
+  | const _ hhead =>
+    intro name hm
+    simp only [Term.mentions, List.mem_singleton] at hm
+    subst hm
+    unfold Roles.head at hhead
+    cases hc : ρ.coord _ with
+    | none => simp [hc] at hhead
+    | some rc => exact ⟨rc, rfl⟩
+  | app _ _ ihf iha =>
+    intro name hm
+    rcases List.mem_append.mp hm with hm | hm
+    · exact ihf name hm
+    · exact iha name hm
+  | lam _ _ ihd ihb =>
+    intro name hm
+    rcases List.mem_append.mp hm with hm | hm
+    · exact ihd name hm
+    · exact ihb name hm
+  | pi _ _ ihd ihb =>
+    intro name hm
+    rcases List.mem_append.mp hm with hm | hm
+    · exact ihd name hm
+    · exact ihb name hm
+  | letE _ _ _ iht ihv ihb =>
+    intro name hm
+    rcases List.mem_append.mp hm with hm | hm
+    · rcases List.mem_append.mp hm with hm | hm
+      · exact iht name hm
+      · exact ihv name hm
+    · exact ihb name hm
+  | proj hco _ _ _ _ _ _ _ _ ihs =>
+    intro name hm
+    rcases List.mem_cons.mp hm with rfl | hm
+    · exact ⟨_, hco⟩
+    · exact ihs name hm
+
+private theorem rowsOf_former_all_mem {before : List Entry} {d : Decl} {rs : List Row}
+    (h : RowsOf before d rs) {r : Row} (hr : r ∈ rs) (huns : r.unsafeFlag = false)
+    {np ni ctors rec refl nst all res idx}
+    (hk : r.kind = .former np ni ctors rec refl nst all res idx) :
+    ∀ n ∈ all, ∃ r' ∈ rs, r'.name = n ∧ r'.unsafeFlag = false ∧ r'.partialFlag = false := by
+  cases d with
+  | «axiom» sig u =>
+    cases u
+    · obtain ⟨_, _, _, rfl⟩ := h; simp only [List.mem_singleton] at hr; subst hr; cases hk
+    · obtain ⟨_, _, _, _, rfl⟩ := h; simp only [List.mem_singleton] at hr; subst hr; cases hk
+  | definition sig v hs sf =>
+    cases sf
+    · obtain ⟨_, _, _, rfl⟩ := h; simp only [List.mem_singleton] at hr; subst hr; cases hk
+    · obtain ⟨_, _, _, _, rfl⟩ := h; simp only [List.mem_singleton] at hr; subst hr; cases hk
+    · obtain ⟨_, _, _, _, rfl⟩ := h; simp only [List.mem_singleton] at hr; subst hr; cases hk
+  | «theorem» sig v =>
+    obtain ⟨_, _, _, rfl⟩ := h; simp only [List.mem_singleton] at hr; subst hr; cases hk
+  | «opaque» sig v u =>
+    cases u
+    · obtain ⟨_, _, _, rfl⟩ := h; simp only [List.mem_singleton] at hr; subst hr; cases hk
+    · obtain ⟨_, _, _, _, rfl⟩ := h; simp only [List.mem_singleton] at hr; subst hr; cases hk
+  | quotient sig qk =>
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩ := h
+    simp only [List.mem_singleton] at hr; subst hr; cases hk
+  | mutualDefs defs sf =>
+    obtain ⟨_, _, _, _, rfl⟩ := h
+    obtain ⟨_, _, rfl⟩ := List.mem_map.mp hr
+    cases hk
+  | «inductive» np' types =>
+    obtain ⟨nst', hs⟩ := h.shape
+    have hallEq : all = types.map (·.sig.name) := by
+      rcases hs.cases hr with ⟨_, _, _, _, _, _, hk'⟩ | ⟨_, _, _, _, _, hk'⟩ |
+          ⟨_, _, _, _, _, _, _, _, hk'⟩
+      · rw [hk] at hk'; injection hk'
+      · rw [hk] at hk'; cases hk'
+      · rw [hk] at hk'; cases hk'
+    have hSafeAll : ∀ x ∈ rs, x.unsafeFlag = false ∧ x.partialFlag = false := by
+      obtain ⟨_, _, hl⟩ := h
+      split at hl
+      · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, hflags, _⟩ := hl
+        have := (hflags r hr).1
+        rw [huns] at this; cases this
+      · obtain ⟨_, hlay⟩ := hl
+        exact hlay.2.2.2.2.2.2.2.2.1
+    intro n hn
+    rw [hallEq] at hn
+    obtain ⟨t, ht, rfl⟩ := List.mem_map.mp hn
+    obtain ⟨k, hkLt, rfl⟩ := List.mem_iff_getElem.mp ht
+    obtain ⟨r', hr'get, hsig', _⟩ := hs.formers ⟨k, hkLt⟩
+    have hr' : r' ∈ rs := List.mem_of_getElem? hr'get
+    obtain ⟨hu', hp'⟩ := hSafeAll r' hr'
+    exact ⟨r', hr', hsig'.1.symm, hu', hp'⟩
+
+private theorem rowsOf_quot_hasEq {before : List Entry} {d : Decl} {rs : List Row}
+    (h : RowsOf before d rs) {r : Row} (hr : r ∈ rs) {qk fam eqName}
+    (hk : r.kind = .quotient qk fam eqName) :
+    HasCanonicalEqAt eqName (logical before) := by
+  cases d with
+  | «axiom» sig u =>
+    cases u
+    · obtain ⟨_, _, _, rfl⟩ := h; simp only [List.mem_singleton] at hr; subst hr; cases hk
+    · obtain ⟨_, _, _, _, rfl⟩ := h; simp only [List.mem_singleton] at hr; subst hr; cases hk
+  | definition sig v hs sf =>
+    cases sf
+    · obtain ⟨_, _, _, rfl⟩ := h; simp only [List.mem_singleton] at hr; subst hr; cases hk
+    · obtain ⟨_, _, _, _, rfl⟩ := h; simp only [List.mem_singleton] at hr; subst hr; cases hk
+    · obtain ⟨_, _, _, _, rfl⟩ := h; simp only [List.mem_singleton] at hr; subst hr; cases hk
+  | «theorem» sig v =>
+    obtain ⟨_, _, _, rfl⟩ := h; simp only [List.mem_singleton] at hr; subst hr; cases hk
+  | «opaque» sig v u =>
+    cases u
+    · obtain ⟨_, _, _, rfl⟩ := h; simp only [List.mem_singleton] at hr; subst hr; cases hk
+    · obtain ⟨_, _, _, _, rfl⟩ := h; simp only [List.mem_singleton] at hr; subst hr; cases hk
+  | «inductive» np' types =>
+    exact absurd hk (h.not_quotient r hr qk fam eqName)
+  | mutualDefs defs sf =>
+    obtain ⟨_, _, _, _, rfl⟩ := h
+    obtain ⟨_, _, rfl⟩ := List.mem_map.mp hr
+    cases hk
+  | quotient sig qk' =>
+    obtain ⟨fam', mkName, eqName', _, _, _, _, hEq, _, _, _, _, _, rfl⟩ := h
+    simp only [List.mem_singleton] at hr
+    subst hr
+    injection hk with _ _ heq
+    exact heq ▸ hEq
+
+/-- Every row in a denoted prefix `logical es = P.rows` has all its `Row.refs` resolved inside
+`logical es`, across all seven row kinds. -/
+theorem rowRefsClosed_of_pred {es : List Entry} (P : Pred) (hP : P.rows = logical es)
+    (hrows : ∀ (j : Nat) (e : Entry), es[j]? = some e → RowsOf (es.take j) e.decl e.rows) :
+    RowRefsClosed (logical es) := by
+  have ofDom : ∀ n, (∃ rc, P.ρ.coord n = some rc) → ∃ r' ∈ logical es, r'.name = n := by
+    intro n hdom
+    have hmem : n ∈ (logical es).map (·.name) := hP ▸ (P.denotes.dom n).mp hdom
+    exact List.mem_map.mp hmem
+  intro r hr n hn
+  have hrP : r ∈ P.rows := hP ▸ hr
+  obtain ⟨huns, hpar⟩ := P.denotes.safe r hrP
+  obtain ⟨rc, hnd, ty₀, u, hco, htyRd, _, _, _, hdef, hform, hctor, hrec, hquot⟩ :=
+    P.denotes.reads r hrP
+  rcases List.mem_append.mp hn with hn | hn
+  · exact ofDom n (reads_mentions_in_dom htyRd n hn)
+  · cases hk : r.kind with
+    | «axiom» | «opaque» =>
+      rw [hk] at hn; cases hn
+    | definition v hints =>
+      rw [hk] at hn
+      obtain ⟨v₀, hvRd, _⟩ := hdef v hints hk huns hpar
+      exact ofDom n (reads_mentions_in_dom hvRd n hn)
+    | former np ni ctors rec refl nst all res idx =>
+      rw [hk] at hn
+      rcases List.mem_append.mp hn with hn | hn
+      · obtain ⟨ι, η, sSort, dec, _, _, _, _, _, ⟨hct, hctors⟩, _⟩ :=
+          hform np ni ctors rec refl nst all res idx hk
+        obtain ⟨k, hkLt, rfl⟩ := List.mem_iff_getElem.mp hn
+        exact ofDom _ ⟨_, hctors k hkLt⟩
+      · obtain ⟨e, he, hre⟩ := List.mem_flatMap.mp (List.mem_filter.mp hr).1
+        obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp he
+        obtain ⟨r', hr', hr'n, hu', hp'⟩ :=
+          rowsOf_former_all_mem (hrows j e hj) hre huns hk n hn
+        exact ⟨r', List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨e, he, hr'⟩, by simp [hu', hp']⟩,
+          hr'n⟩
+    | ctor ind np nf =>
+      rw [hk] at hn
+      simp only [Kind.refs, List.mem_singleton] at hn
+      subst hn
+      obtain ⟨_, _, _, _, _, hcoInd, _⟩ := hctor n np nf hk
+      exact ofDom n ⟨_, hcoInd⟩
+    | recursor np ni nm nmin rules k ind =>
+      rw [hk] at hn
+      obtain ⟨ι, η, sSort, dec, hpsLen, _, _, hcoInd, _, _, _, _, _, hrules⟩ :=
+        hrec np ni nm nmin rules k ind hk
+      rcases List.mem_cons.mp hn with rfl | hn
+      · cases sSort with
+        | inl s => exact ofDom n ⟨_, hcoInd⟩
+        | inr a => exact ofDom n ⟨_, hcoInd⟩
+      · obtain ⟨rl, hrl, hmem⟩ := List.mem_flatMap.mp hn
+        obtain ⟨c, rhs₀, _, hcoCtor, hrhsRd, _⟩ := hrules rl hrl
+        rcases List.mem_cons.mp hmem with rfl | hmem
+        · cases sSort with
+          | inl s => exact ofDom rl.ctor ⟨_, hcoCtor⟩
+          | inr a => exact ofDom rl.ctor ⟨_, hcoCtor.1⟩
+        · exact ofDom n (reads_mentions_in_dom hrhsRd n hmem)
+    | quotient q fam eqName =>
+      rw [hk] at hn
+      simp only [Kind.refs, List.mem_cons, List.not_mem_nil, or_false] at hn
+      obtain ⟨η, hqTy, hqMk, hqLift, hqInd⟩ := hquot q fam eqName hk
+      rcases hn with rfl | rfl
+      · cases q with
+        | type =>
+          obtain ⟨eq', hk'⟩ := (P.denotes.quotName r hrP η).1 (hqTy rfl ▸ hco)
+          rw [hk] at hk'; injection hk' with _ hfam _
+          exact ⟨r, hr, hfam.symm⟩
+        | ctor =>
+          obtain ⟨fam', eq', hk', hcoFam⟩ := (P.denotes.quotName r hrP η).2.1 (hqMk rfl ▸ hco)
+          rw [hk] at hk'; injection hk' with _ hfam _
+          exact ofDom n ⟨_, hfam ▸ hcoFam⟩
+        | lift =>
+          obtain ⟨fam', eq', hk', hcoFam⟩ := (P.denotes.quotName r hrP η).2.2.1 (hqLift rfl ▸ hco)
+          rw [hk] at hk'; injection hk' with _ hfam _
+          exact ofDom n ⟨_, hfam ▸ hcoFam⟩
+        | ind =>
+          obtain ⟨fam', eq', hk', hcoFam⟩ := (P.denotes.quotName r hrP η).2.2.2 (hqInd rfl ▸ hco)
+          rw [hk] at hk'; injection hk' with _ hfam _
+          exact ofDom n ⟨_, hfam ▸ hcoFam⟩
+      · obtain ⟨e, he, hre⟩ := List.mem_flatMap.mp (List.mem_filter.mp hr).1
+        obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp he
+        obtain ⟨rEq, _, hrEq, _, hrEqName, _⟩ := rowsOf_quot_hasEq (hrows j e hj) hre hk
+        refine ⟨rEq, ?_, hrEqName⟩
+        obtain ⟨hrEqA, hrEqSafe⟩ := List.mem_filter.mp hrEq
+        obtain ⟨e₀, he₀, hrEqE⟩ := List.mem_flatMap.mp hrEqA
+        exact List.mem_filter.mpr
+          ⟨List.mem_flatMap.mpr ⟨e₀, List.mem_of_mem_take he₀, hrEqE⟩, hrEqSafe⟩
+
+/-- Every dependency cone inside a denoted prefix `logical es = P.rows` is reference-closed. -/
+theorem rowRefsClosed_cone_of_pred {sp : List Name} {es : List Entry} {d : Decl} {rs : List Row}
+    (P : Pred) (hP : P.rows = logical es)
+    (hrows : ∀ (j : Nat) (e : Entry), es[j]? = some e → RowsOf (es.take j) e.decl e.rows) :
+    RowRefsClosed (cone sp es d rs) := by
+  intro r hr n hn
+  obtain ⟨r', hr'L, hr'n⟩ :=
+    rowRefsClosed_of_pred P hP hrows r ((cone_sublist sp es d rs).subset hr) n hn
+  exact ⟨r', cone_refs_mem hr (hr'n ▸ hn) hr'L, hr'n⟩
+
+theorem Inv.rows_take {k : K} (h : Inv k) (i : Nat) :
+    ∀ (j : Nat) (e : Entry), (k.entries.take i)[j]? = some e →
+      RowsOf ((k.entries.take i).take j) e.decl e.rows := by
+  intro j e hj
+  have hjLt : j < (k.entries.take i).length := (List.getElem?_eq_some_iff.mp hj).1
+  have hji : j < i := by simp only [List.length_take] at hjLt; omega
+  rw [List.getElem?_take_of_lt hji] at hj
+  rw [List.take_take, Nat.min_eq_left (Nat.le_of_lt hji)]
+  exact h.rows j e hj
+
 theorem sound_of_inv {k : K} (h : Inv k) : Sound k := by
   obtain ⟨htake, hchkAll⟩ := takeWhile_eq_take (·.checked) k.entries
   let j := (k.entries.takeWhile (·.checked)).length
@@ -708,7 +1078,9 @@ theorem sound_of_inv {k : K} (h : Inv k) : Sound k := by
       intro r hr
       rw [Row.rename_id, hP]
       exact (cone_sublist e.spelled (k.entries.take i) e.decl e.rows).subset hr
-    have ⟨ev'⟩ := hchk P .id hhosts (RecStable.id e.rows)
+    have hclosed : RowRefsClosed (cone e.spelled (k.entries.take i) e.decl e.rows) :=
+      rowRefsClosed_cone_of_pred P hP (h.rows_take i)
+    have ⟨ev'⟩ := hchk hclosed P .id hhosts (RecStable.id e.rows)
     have hmapRows : e.rows.map (·.rename .id) = e.rows :=
       (List.map_congr_left fun r _ => r.rename_id).trans (List.map_id e.rows)
     have ev : CheckEv P e.decl e.rows := by

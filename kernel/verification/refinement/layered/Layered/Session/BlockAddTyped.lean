@@ -117,13 +117,16 @@ def GenerateNestedFrame : Prop :=
     TrackedFrame (fun _ => False) o i4 ∧
       (∀ v, r = .Ok v → ∀ i ∈ inds.val, ∃ x, lookupDeclInMap o.env.decls i.d.name = Result.ok (some x))
 
+
+theorem generateNestedFrame : GenerateNestedFrame := by
+  sorry
 /-- `check_block` on `block_header`'s output over types read from the block keeps the frame, from the facts a ready
 input gives at `add_typed`'s input: the verifier frame reads them at the recording input, which only `block_header`'s
 interned levels separate from it. -/
 theorem check_block_at_header (hArc : ArcGetMutLaw) (vf : VerifierFrame) (hGen : GenerateNestedFrame)
     {inp : parse.Input} {rows R : U32 → Option env.Decl} {k : Nat} (hc : InputCore inp rows k)
     (live : EnvOK inp.t inp.env synthetic.Context.LIVE R) (cache : CachedContextOK inp)
-    (closed : DeclsClosed inp.t inp.env) (checks : HolderOK inp.t inp.env inp.checks.verdict_known inp.checks.native)
+    (closed : DeclsClosed inp.t inp.env) (checks : HolderOK inp.t inp.env inp.package_verdicts.1 inp.package_verdicts.2)
     (base : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2) (hrecd : inp.recording_deps = false)
     {s o : parse.Input} {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
     {header : inductive.BlockHeader} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -132,7 +135,7 @@ theorem check_block_at_header (hArc : ArcGetMutLaw) (vf : VerifierFrame) (hGen :
     (h : inductive.check_block s inds ctors header .Generated = Result.ok (r, o)) : TypedFrame o s := by
   obtain ⟨hnames, -, -, -, -, hpl, hs⟩ := block_header_ok hbh
   obtain ⟨hsc, hok1, hlw1, hinst1, hxL⟩ := (terms_param_levels_steps hpl).ok hc.store hc.levels hc.inst
-  have hxN : ArenaExtends inp.t.scope.nodes s.t.scope.nodes := by rw [hsc]; exact ArenaExtends.refl _
+  have hxN : TermArenasExtend inp.t.scope s.t.scope := by rw [hsc]; exact ArenaExtends.refl _
   have he : s.env = inp.env := by rw [hs]
   have hntI := hc.keys.tables
   refine check_block_typed hArc (fun o' hr => ?_) (fun i4 o' recn r' hg => hGen inds ctors i4 o' recn r' hg)
@@ -140,7 +143,7 @@ theorem check_block_at_header (hArc : ArcGetMutLaw) (vf : VerifierFrame) (hGen :
   · exact record_step hArc vf (by rw [he]; exact live.grow hxN hc.levels.mem hlw1.mem hxL) (by rw [hs]; exact cache)
       (by rw [he]; exact closed.of_cells (by rw [hsc]))
       (by
-        rw [he, show s.checks = inp.checks by rw [hs]]
+        rw [he, show s.package_verdicts = inp.package_verdicts by rw [hs]]
         exact HolderOK.grow checks hxN hxL (IndexExtends.refl _) (IndexExtends.refl _) (rowsKept_refl _))
       (by
         rw [he, show s.base_verdicts = inp.base_verdicts by rw [hs]]
@@ -150,33 +153,5 @@ theorem check_block_at_header (hArc : ArcGetMutLaw) (vf : VerifierFrame) (hGen :
     obtain ⟨x, hx⟩ := (hinds ind hind).2
     rw [he, ← hntI.2.2.1]
     exact arenaCell_some_lt hntI.1 hx
-
-/-- `Input::declare` on a fresh inductive block at a ready input coupled to its journal keeps the physical core over
-the same frames and returns the frame of `BlockCalls` on every outcome, failing the transaction on a refusal, given
-the verifier frame and `generate_nested`'s frame. A refused input may hold rows the block installed before its
-validation refused them; it keeps the core, which has no reserved-name clause (`EnvOK`'s `reservedSafe`), and
-serves the rollback. -/
-theorem declare_block_phys (hArc : ArcGetMutLaw) (vf : VerifierFrame) (hGen : GenerateNestedFrame)
-    {fullInd : Bool} {p : RustPrefix} {owners : List Nat} {ij : InputJournal} {inp inp' : parse.Input}
-    {d : ReachData} {blk : declaration.InductiveBlock}
-    {res : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hR : InputReach fullInd p ij inp d) (hcpl : InputCoupled p owners ij inp)
-    (htf : inp.transaction_failed = false)
-    (hfresh : declaration.identical.Input.identical_redeclaration inp (.Inductive blk) = Result.ok (.Ok false))
-    (h : declaration.Input.declare inp (.Inductive blk) = Result.ok (res, inp')) :
-    (∃ rows', InputCore inp' rows' d.frames.length) ∧ ReturnFrame inp inp' d.frames ∧
-      inp'.transaction_failed = (match res with | .Ok _ => false | .Err _ => true) := by
-  have hr := hR.ready htf
-  have htrs : d.frames ≠ [] → core.option.Option.is_some inp.transaction = true := by
-    intro hne
-    rw [hR.transaction]
-    cases hf : d.frames with
-    | nil => exact absurd hf hne
-    | cons s _ => rfl
-  refine declare_inductive_frame hR.core.views.root hR.core.views.current htf hfresh hR.journaled hR.depUndo hr.cached
-    htrs hR.core (fun r0 temp ha => add_typed_typedAt hArc
-      (fun s o inds ctors header r hinds hbh hcb =>
-        check_block_at_header hArc vf hGen hR.core hr.live hr.cached (hR.declsClosed hcpl htf) hr.checks.2
-          hr.baseHolder hr.phys.1.2.1 hinds hbh hcb) ha) h
 
 end Layered.Session

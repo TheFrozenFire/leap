@@ -30,7 +30,6 @@ structure Step (v w : native.Verifier) : Prop where
   src : StoreOK v.en.t.u.levels v.en.t.scope
   levels : LevelArenaWF v.en.t.u.levels
   ext : TermsPrivExt v.en.t w.en.t
-  metas : ArenaExtends v.en.t.scope.«meta» w.en.t.scope.«meta»
   map : ArcGetMutLaw → w.en.t.u.map.base.flat = v.en.t.u.map.base.flat
 
 theorem VS.store {rows Δ} {v : native.Verifier} (h : VS rows Δ v) :
@@ -44,10 +43,10 @@ theorem VS.levels {rows Δ} {v : native.Verifier} (h : VS rows Δ v) : LevelAren
   obtain ⟨_, s⟩ := h; exact s.levels
 
 theorem Step.refl {rows Δ} {v : native.Verifier} (h : VS rows Δ v) : Step v v :=
-  ⟨h.store, h.levels, h.base, ArenaExtends.refl _, fun _ => rfl⟩
+  ⟨h.store, h.levels, h.base, fun _ => rfl⟩
 
 theorem Step.trans {u v w : native.Verifier} (a : Step u v) (b : Step v w) : Step u w :=
-  ⟨a.src, a.levels, a.ext.trans b.ext, a.metas.trans b.metas, fun h => (b.map h).trans (a.map h)⟩
+  ⟨a.src, a.levels, a.ext.trans b.ext, fun hArc => (b.map hArc).trans (a.map hArc)⟩
 
 /-- The frame of a verifier loop's result: a verdict the loop returns, as a check's frame, or the
 verifier the loop finishes with, which keeps the state. -/
@@ -61,13 +60,14 @@ theorem LoopPost.pre {rows Δ} {u v : native.Verifier} {res} (g : Step u v) (h :
   ⟨fun p hp => ⟨g.trans (h.1 p hp).1, (h.1 p hp).2⟩, fun w hw => ⟨g.trans (h.2 w hw).1, (h.2 w hw).2⟩⟩
 
 /-- A handle of the verifier's term store. -/
-def Live (v : native.Verifier) (x : U32) : Prop := x.val < arenaLen v.en.t.scope.nodes
+def Live (v : native.Verifier) (x : U32) : Prop := x.val < termLen v.en.t.scope
 
-theorem Live.lift {v w : native.Verifier} {x : U32} (h : Live v x) (g : Step v w) : Live w x :=
-  Nat.lt_of_lt_of_le h (arenaLen_le_of_extends g.src.terms.nodesWF g.ext.1.terms.nodesWF g.ext.nodesExt)
+theorem Live.lift {v w : native.Verifier} {x : U32} (h : Live v x) (g : Step v w) : Live w x := by
+  obtain ⟨raw, hr⟩ := g.src.terms.decodes x h
+  exact rawTermDenotes_lt g.ext.1.terms.store (hr.mono g.ext.nodesExt.cells)
 
 theorem Live.raw {v : native.Verifier} {x : U32} (base : TermsPrivExt v.en.t v.en.t) (h : Live v x) :
-    ∃ raw, RawTermDenotes (arenaCell v.en.t.scope.nodes) x raw :=
+    ∃ raw, RawTermDenotes (termCell v.en.t.scope) x raw :=
   base.1.terms.decodes x h
 
 /-- An environment whose rows the verifier's term store closes, as `EnvOK` for some context. -/
@@ -84,13 +84,12 @@ theorem VS.envAt {rows Δ} {v : native.Verifier} (h : VS rows Δ v) : EnvAt rows
 
 /-- The step and state of a builder whose result keeps the verifier's other engine fields. -/
 theorem built_frame {rows Δ} {v w : native.Verifier} (hv : VS rows Δ v)
-    (hen : w.en = { v.en with t := w.en.t }) (growth : TermsPrivExt v.en.t w.en.t)
-    (metas : ArenaExtends v.en.t.scope.«meta» w.en.t.scope.«meta») (u : w.en.t.u = v.en.t.u) :
+    (hen : w.en = { v.en with t := w.en.t }) (growth : TermsPrivExt v.en.t w.en.t) (u : w.en.t.u = v.en.t.u) :
     Step v w ∧ VS rows Δ w := by
-  obtain ⟨G, s⟩ := hv
-  refine ⟨⟨s.store, s.levels, growth, metas, fun _ => by rw [u]⟩, G, ?_⟩
+  obtain ⟨G, st⟩ := hv
+  refine ⟨⟨st.store, st.levels, growth, fun _ => by rw [u]⟩, G, ?_⟩
   rw [hen]
-  exact (s.terms growth).1
+  exact (st.terms growth).1
 
 /-- A refusal of a schema check privately extends the term store and the metadata arena, and under the
 `Arc::get_mut` law keeps the level map's base unpacked. It is
@@ -99,10 +98,9 @@ and covers both kinds of refusal: a false verdict, and a failure read back by `d
 def HoldsRefusalFrame (rows : U32 → Option env.Decl) : Prop :=
   ∀ {G Δ} {v w : native.Verifier} {ctx : Slice (U32 × U32)} {ty lhs rhs : U32},
     VerifierState rows G Δ v.en →
-    ty.val < arenaLen v.en.t.scope.nodes → lhs.val < arenaLen v.en.t.scope.nodes →
-    rhs.val < arenaLen v.en.t.scope.nodes → (∀ p ∈ ctx.val, p.2.val < arenaLen v.en.t.scope.nodes) →
-    native.Verifier.holds v ctx ty lhs rhs = ok (none, w) →
-    TermsPrivExt v.en.t w.en.t ∧ ArenaExtends v.en.t.scope.«meta» w.en.t.scope.«meta» ∧
-      (ArcGetMutLaw → w.en.t.u.map.base.flat = v.en.t.u.map.base.flat)
+    ty.val < termLen v.en.t.scope → lhs.val < termLen v.en.t.scope →
+    rhs.val < termLen v.en.t.scope → (∀ p ∈ ctx.val, p.2.val < termLen v.en.t.scope) →
+    native.Verifier.holds v ctx ty lhs rhs = Result.ok (none, w) →
+    TermsPrivExt v.en.t w.en.t ∧ (ArcGetMutLaw → w.en.t.u.map.base.flat = v.en.t.u.map.base.flat)
 
 end Layered.Check

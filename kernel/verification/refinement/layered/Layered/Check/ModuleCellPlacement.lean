@@ -86,7 +86,7 @@ theorem construct_artifact_cell {s s' : scope_backend.Storage} {node : expr_ast.
     {poly : Bool} {key : U32} (hwf : StorageWF s)
     (call : scope_backend.Storage.construct_artifact s node poly = Result.ok (some key, s')) :
     StorageWF s' ∧ ArenaExtends s.nodes s'.nodes ∧
-      ∃ stored, arenaCell s'.nodes key.val = some stored ∧ physicalNodeV stored = physicalNodeV node := by
+      ∃ stored, termCell s' key.val = some stored ∧ physicalNodeV stored = physicalNodeV node := by
   obtain ⟨wf', grows, ⟨stored, hCell, hSame⟩, _, _⟩ := storage_node_spec hwf call
   exact ⟨wf', grows, stored, hCell, nodeSame_physicalNodeV hSame⟩
 
@@ -94,7 +94,7 @@ theorem TermRowsRead.nodes_extends {imports input reader rows needs literals rec
     out tail outRows outNeeds outLiterals}
     (trace : TermRowsRead imports input reader rows needs literals records out tail outRows outNeeds outLiterals)
     (hwf : StorageWF input.t.scope) :
-    ArenaExtends input.t.scope.nodes out.t.scope.nodes := by
+    TermArenasExtend input.t.scope out.t.scope := by
   induction trace with
   | nil => exact .refl _
   | cons _ _ _ intern _ _ _ ih =>
@@ -122,7 +122,7 @@ theorem TermRowsRead.cell_at {imports input reader rows needs literals records
     cases i with
     | zero =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj selected)
-      have restGrows : ArenaExtends scope.nodes out.t.scope.nodes :=
+      have restGrows : TermArenasExtend scope.nodes out.t.scope :=
         restRead.nodes_extends wf'
       refine ⟨rows, node, rfl, by simp, operands, ?_⟩
       simp only [artifactCells, restGrows _ _ hStored, Option.map_some, hSame]
@@ -178,7 +178,7 @@ theorem artifactCells_level_mono {a b : parse.Input} (hGrow : ArenaExtends a.t.u
   rw [hGrow i u hu, Option.map_some]
 
 theorem artifactCells_node_mono {a b : parse.Input}
-    (hGrow : ArenaExtends a.t.scope.nodes b.t.scope.nodes)
+    (hGrow : TermArenasExtend a.t.scope b.t.scope)
     {i : Nat} {cell : NodeView Nat} (h : (artifactCells a).node i = some cell) :
     (artifactCells b).node i = some cell := by
   simp only [artifactCells] at h ⊢

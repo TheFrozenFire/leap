@@ -1,4 +1,16 @@
 import Layered.Stateful.Rep
+import Layered.Stateful.CallFrames
+import Layered.Stateful.Reframe
+import Layered.Session.CoreCalls
+import Layered.Check.PoolRelease
+import Layered.Check.EntryPhysNew
+import Layered.Check.HolderTransport
+import Layered.Check.RecordedStore
+import Layered.Session.Transactions
+import Layered.Session.ReachLocal
+import Layered.Session.Rollback
+import Layered.Session.BlockDeps
+import Layered.Session.ReadyRows
 
 /-!
 # Milestone 2 transaction, builder, and cache physical frames (`stateful-layer-rep.md`, `stateful-layer-frame.md`)
@@ -19,30 +31,188 @@ set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel KernelModel
 open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels
-open Layered.Terms Layered.Check Layered.Session Layered.Sim
+open Layered.Terms Layered.Check Layered.Sim Layered.Session
 
 namespace Layered.Stateful
+
+/-- `reframe` with the `Denotes*`, `ExprFp`, and `List.Forall₂` transfer lemmas. -/
+macro "reframe_rep " h:term " with " "[" fs:term,* "]" : tactic =>
+  `(tactic| reframe $h using [@DenotesRow.mono, @DenotesSig.mono, @DenotesRule.mono, @DenotesKind.mono,
+    @DenotesTerm.mono, @DenotesLevel.mono, @DenotesName.mono, @ExprFp.mono, @List.Forall₂.imp] with [$fs,*])
 
 /-! ### `IndexIdle` across `IndexMap.{begin, commit, rollback}` -/
 
 /-- `IndexMap.begin` pushes one empty checkpoint frame, stepping `IndexIdle m init k` to `k + 1`. -/
 theorem indexIdle_begin {m m' : parse.IndexMap} {init : List U32} {k : Nat}
-    (hi : IndexIdle m init k) (hcall : parse.IndexMap.begin m = .ok m') :
+    (hinit : init.length ≤ 1) (hi : IndexIdle m init k) (hcall : parse.IndexMap.begin m = .ok m') :
     IndexIdle m' init (k + 1) := by
-  sorry
+  obtain ⟨h1, h2, h3, h4, hu⟩ := hi
+  have hlen : (Usize.wrapping_add m.identity (alloc.vec.Vec.len m.dense)).val = init.length := by
+    have hd : (alloc.vec.Vec.len m.dense).val = init.length - m.identity.val := by
+      simp [alloc.vec.Vec.len, h3]
+    have hmax : (1 : Nat) ≤ Usize.max := by scalar_tac
+    rw [Leap.Refinement.Models.usize_wrapping_add_val _ _ (by rw [hd]; omega), hd]
+    omega
+  unfold parse.IndexMap.begin parse.IndexMap.len at hcall
+  simp only [bind_ok] at hcall
+  cases hmu : m.undo with
+  | none =>
+    rw [hmu] at hu hcall
+    simp only at hcall
+    obtain ⟨iu, hiu, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    cases Result.ok_injective hcall
+    unfold parse.IndexUndo.Insts.CoreDefaultDefault.default at hiu
+    simp only [alloc.vec.Vec.Insts.CoreDefaultDefault.default, bind_ok] at hiu
+    cases Result.ok_injective hiu
+    exact ⟨h1, h2, h3, h4, Nat.succ_pos _, hlen, rfl, rfl, by simp [hu]⟩
+  | some u =>
+    rw [hmu] at hu hcall
+    simp only at hcall
+    obtain ⟨hk, hd, hr, hs, hc⟩ := hu
+    obtain ⟨v, hv, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    cases Result.ok_injective hcall
+    have hr0 : alloc.vec.Vec.len u.replacements = 0#usize := UScalar.eq_of_val_eq (by simp [alloc.vec.Vec.len, hr])
+    have hs0 : alloc.vec.Vec.len u.sparse = 0#usize := UScalar.eq_of_val_eq (by simp [alloc.vec.Vec.len, hs])
+    have hdl : u.dense = Usize.wrapping_add m.identity (alloc.vec.Vec.len m.dense) :=
+      UScalar.eq_of_val_eq (by rw [hd, hlen])
+    refine ⟨h1, h2, h3, h4, Nat.succ_pos _, hlen, hr, hs, ?_⟩
+    rw [Leap.Refinement.Models.vec_push_val hv, hc, hr0, hs0, ← hdl]
+    simp only [Nat.add_sub_cancel]
+    obtain ⟨j, rfl⟩ : ∃ j, k = j + 1 := ⟨k - 1, by omega⟩
+    simp [List.replicate_succ']
 
 /-- `IndexMap.commit` pops one empty checkpoint frame, stepping `IndexIdle m init (k + 1)` to `k`. -/
 theorem indexIdle_commit {m m' : parse.IndexMap} {init : List U32} {k : Nat}
     (hi : IndexIdle m init (k + 1)) (hcall : parse.IndexMap.commit m = .ok m') :
     IndexIdle m' init k := by
-  sorry
+  obtain ⟨h1, h2, h3, h4, hu⟩ := hi
+  unfold parse.IndexMap.commit at hcall
+  cases hmu : m.undo with
+  | none => rw [hmu] at hu; simp at hu
+  | some u =>
+    rw [hmu] at hu
+    obtain ⟨-, hd, hr, hs, hc⟩ := hu
+    simp only [hmu, core.option.Option.as_mut, core.option.Option.expect0Mut1T0,
+      core.option.Option.unwrapMut0T0, alloc.vec.Vec.pop] at hcall
+    unwind hcall
+    · cases Result.ok_injective hcall
+      have hk := ‹(↑u.checkpoints : List (Usize × Usize × Usize)).getLast? = none›
+      rw [hc] at hk
+      exact ⟨h1, h2, h3, h4, by simpa using hk⟩
+    · cases Result.ok_injective hcall
+      have hk := ‹(↑u.checkpoints : List (Usize × Usize × Usize)).getLast? = some _›
+      rw [hc, List.getLast?_replicate] at hk
+      split at hk
+      · cases hk
+      · rename_i hne
+        obtain ⟨rfl⟩ := Option.some.inj hk
+        cases ‹((u.dense, 0#usize, 0#usize) : Usize × Usize × Usize) = (_, _, _)›
+        refine ⟨h1, h2, h3, h4, by omega, hd, hr, hs, ?_⟩
+        simp [hc, List.take_replicate]
+
+private theorem rollback_loop0_empty {i : Usize} {v : alloc.vec.Vec U32} {iu : parse.IndexUndo} {r : Usize}
+    {out : alloc.vec.Vec U32 × parse.IndexUndo} (h : parse.IndexMap.rollback_loop0 i v iu r = .ok out)
+    (hr : iu.replacements.val = []) : out = (v, iu) := by
+  unfold parse.IndexMap.rollback_loop0 at h
+  have hn : ¬ alloc.vec.Vec.len iu.replacements > r := by
+    simp only [alloc.vec.Vec.len, hr, List.length_nil, gt_iff_lt, not_lt]
+    exact Nat.zero_le _
+  simp only [hn, ↓reduceIte] at h
+  exact (Result.ok_injective h).symm
+
+private theorem rollback_loop1_empty {hm : std.collections.hash.map.HashMap ingest.Index U32
+      rustc_hash.FxBuildHasher alloc.alloc.Global} {iu : parse.IndexUndo} {r : Usize}
+    {out : std.collections.hash.map.HashMap ingest.Index U32 rustc_hash.FxBuildHasher alloc.alloc.Global ×
+      parse.IndexUndo}
+    (h : parse.IndexMap.rollback_loop1 hm iu r = .ok out) (hs : iu.sparse.val = []) : out = (hm, iu) := by
+  unfold parse.IndexMap.rollback_loop1 at h
+  have hn : ¬ alloc.vec.Vec.len iu.sparse > r := by
+    simp only [alloc.vec.Vec.len, hs, List.length_nil, gt_iff_lt, not_lt]
+    exact Nat.zero_le _
+  simp only [hn, ↓reduceIte] at h
+  exact (Result.ok_injective h).symm
 
 /-- `IndexMap.rollback` pops one empty checkpoint frame and keeps `dense`/`sparse` unchanged,
 stepping `IndexIdle m init (k + 1)` to `k`. -/
 theorem indexIdle_rollback {m m' : parse.IndexMap} {init : List U32} {k : Nat}
     (hi : IndexIdle m init (k + 1)) (hcall : parse.IndexMap.rollback m = .ok m') :
     IndexIdle m' init k := by
-  sorry
+  obtain ⟨h1, h2, h3, h4, hu⟩ := hi
+  cases hmu : m.undo with
+  | none => rw [hmu] at hu; simp at hu
+  | some u =>
+    rw [hmu] at hu
+    obtain ⟨-, hd, hr, hs, hc⟩ := hu
+    unfold parse.IndexMap.rollback at hcall
+    simp only [hmu, core.option.Option.as_mut, core.option.Option.expect0Mut1T0,
+      core.option.Option.unwrapMut0T0, alloc.vec.Vec.pop] at hcall
+    rcases k with _ | j
+    · have hget : (↑u.checkpoints : List (Usize × Usize × Usize)).getLast? = none := by
+        rw [hc]; rfl
+      unwind hcall
+      all_goals
+        cases rollback_loop0_empty ‹parse.IndexMap.rollback_loop0 _ _ _ _ = .ok _› (by exact hr)
+        cases rollback_loop1_empty ‹parse.IndexMap.rollback_loop1 _ _ _ = .ok _› (by exact hs)
+        cases Result.ok_injective hcall
+        simp only [hget, core.option.Option.is_some, core.option.Option.unwrap_or, lift, Option.isSome_none,
+          Bool.false_eq_true, Result.ok.injEq, Prod.mk.injEq] at *
+      · have hv := ‹alloc.vec.Vec.clear alloc.alloc.Global m.dense = Result.ok _›
+        unfold alloc.vec.Vec.clear at hv
+        cases Result.ok_injective hv
+        obtain ⟨_, _, _⟩ := ‹(_ : Usize) = _ ∧ (_ : Usize) = _ ∧ (_ : Usize) = _›
+        subst_vars
+        have hle : u.dense.val ≤ m.identity.val := ‹u.dense ≤ m.identity›
+        dsimp only [IndexIdle, Option.getD_some]
+        refine ⟨le_of_eq hd, fun i hi => h2 i (by omega), ?_, h4, rfl⟩
+        rw [hd, List.drop_length]; rfl
+      · have hv := ‹alloc.vec.Vec.truncate alloc.alloc.Global m.dense _ = Result.ok _›
+        unfold alloc.vec.Vec.truncate at hv
+        cases Result.ok_injective hv
+        have hlt : m.identity.val < u.dense.val := by
+          have := ‹¬ u.dense ≤ m.identity›
+          simp only [not_le] at this
+          exact this
+        obtain ⟨_, _, _⟩ := ‹(_ : Usize) = _ ∧ (_ : Usize) = _ ∧ (_ : Usize) = _›
+        subst_vars
+        dsimp only [IndexIdle, Option.getD_some]
+        refine ⟨h1, h2, ?_, h4, rfl⟩
+        have hw : (u.dense.wrapping_sub m.identity).val = u.dense.val - m.identity.val :=
+          Leap.Refinement.Models.uscalar_wrapping_sub_val u.dense m.identity (by omega)
+        rw [alloc.vec.Vec.from_val, hw, h3, hd]
+        exact List.take_of_length_le (by simp)
+    · have hget : (↑u.checkpoints : List (Usize × Usize × Usize)).getLast? = some (u.dense, 0#usize, 0#usize) := by
+        rw [hc, List.getLast?_replicate]; simp
+      unwind hcall
+      all_goals
+        cases rollback_loop0_empty ‹parse.IndexMap.rollback_loop0 _ _ _ _ = .ok _› (by exact hr)
+        cases rollback_loop1_empty ‹parse.IndexMap.rollback_loop1 _ _ _ = .ok _› (by exact hs)
+        cases Result.ok_injective hcall
+        simp only [hget, core.option.Option.is_some, core.option.Option.unwrap_or, lift, Option.isSome_some,
+          Result.ok.injEq, Prod.mk.injEq, not_true_eq_false] at *
+      · have hv := ‹alloc.vec.Vec.clear alloc.alloc.Global m.dense = Result.ok _›
+        unfold alloc.vec.Vec.clear at hv
+        cases Result.ok_injective hv
+        obtain ⟨_, _, _⟩ := ‹(_ : Usize) = _ ∧ (_ : Usize) = _ ∧ (_ : Usize) = _›
+        subst_vars
+        have hle : u.dense.val ≤ m.identity.val := ‹u.dense ≤ m.identity›
+        dsimp only [IndexIdle, Option.getD_some]
+        refine ⟨le_of_eq hd, fun i hi => h2 i (by omega), ?_, h4, by omega, hd, hr, hs, by simp [hc, List.take_replicate]⟩
+        rw [hd, List.drop_length]; rfl
+      · have hv := ‹alloc.vec.Vec.truncate alloc.alloc.Global m.dense _ = Result.ok _›
+        unfold alloc.vec.Vec.truncate at hv
+        cases Result.ok_injective hv
+        have hlt : m.identity.val < u.dense.val := by
+          have := ‹¬ u.dense ≤ m.identity›
+          simp only [not_le] at this
+          exact this
+        obtain ⟨_, _, _⟩ := ‹(_ : Usize) = _ ∧ (_ : Usize) = _ ∧ (_ : Usize) = _›
+        subst_vars
+        dsimp only [IndexIdle, Option.getD_some]
+        refine ⟨h1, h2, ?_, h4, by omega, hd, hr, hs, by simp [hc, List.take_replicate]⟩
+        have hw : (u.dense.wrapping_sub m.identity).val = u.dense.val - m.identity.val :=
+          Leap.Refinement.Models.uscalar_wrapping_sub_val u.dense m.identity (by omega)
+        rw [alloc.vec.Vec.from_val, hw, h3, hd]
+        exact List.take_of_length_le (by simp)
 
 /-! ### `DepUndoAt` across dependency memo updates -/
 
@@ -50,7 +220,10 @@ theorem indexIdle_rollback {m m' : parse.IndexMap} {init : List U32} {k : Nat}
 theorem depUndoAt_self {s : parse.Input} {m : SavedMark}
     (hinp : m.inpC = s) (hundo : m.cp.dependency_undo.val = s.dependency_undo.val.length) :
     DepUndoAt s m := by
-  sorry
+  subst hinp
+  refine ⟨le_of_eq hundo, fun j => ?_⟩
+  rw [hundo, List.drop_length]
+  simp
 
 /-- `check_dependencies` only sets newly true flags in `dependencies` and logs each flipped index
 into `dependency_undo` (when `transaction.isSome`), preserving `DepUndoAt s m` for every open mark. -/
@@ -59,8 +232,8 @@ theorem depUndoAt_check_dependencies {s s' : parse.Input} {m : SavedMark} {e : U
     (hrec : s.recording_deps = false) (htx : s.transaction.isSome = true)
     (hdep : DepUndoAt s m)
     (hcall : parse.Input.check_dependencies s e = .ok (r, s')) :
-    DepUndoAt s' m := by
-  sorry
+    DepUndoAt s' m :=
+  (Layered.Session.check_dependencies_undo hrec hcall).undo htx ⟨⟨0, .fresh 0, (0, 0), 0, captureArenas m.inpC, []⟩, m.inpC, m.cp, m.e0, m.rowsC⟩ hdep
 
 /-- `clear_dependencies` leaves `dependencies` empty and `DepUndoAt` holds whenever `m.inpC` also
 had empty `dependencies` (used when closing a module view at `commit_checkpoint`). -/
@@ -68,7 +241,14 @@ theorem depUndoAt_clear_dependencies {s s' : parse.Input}
     (hcall : parse.Input.clear_dependencies s = .ok s') :
     s'.recording_deps = false ∧ s'.string_package = false ∧
     ∀ j, memoFlag s'.dependencies j = false := by
-  sorry
+  unfold parse.Input.clear_dependencies at hcall
+  obtain ⟨nm, hnm, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨v, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases Result.ok_injective hcall
+  unfold node_memo.NodeMemo.clear at hnm
+  cases Result.ok_injective hnm
+  refine ⟨rfl, rfl, fun j => ?_⟩
+  simp [memoFlag, alloc.vec.Vec.new]
 
 /-! ### Owner identification (`owns_checkpoint` and `RepTokens`) -/
 
@@ -81,18 +261,47 @@ theorem owns_checkpoint_iff {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr 
     (hcall : parse.transaction.Input.owns_checkpoint s cp = .ok r) :
     (r = .Ok () ↔ ∃ m rest, g.marks = m :: rest ∧ m.cp.owner = cp.owner) ∧
     (∀ err, r = .Err err → ∀ m rest, g.marks = m :: rest → m.cp.owner ≠ cp.owner) := by
-  sorry
+  unfold parse.transaction.Input.owns_checkpoint at hcall
+  obtain ⟨b, hb, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  have hbv : b = true ↔ s.transaction = some cp.owner := by
+    cases ht : s.transaction with
+    | none =>
+      rw [ht] at hb
+      simp only [core.option.Option.Insts.CoreCmpPartialEqOption.eq] at hb
+      cases Result.ok_injective hb
+      simp
+    | some o =>
+      rw [ht] at hb
+      simp only [core.option.Option.Insts.CoreCmpPartialEqOption.eq, liftFun2,
+        core.cmp.impls.PartialEqU64.eq] at hb
+      cases Result.ok_injective hb
+      simp
+  have hmark : s.transaction = some cp.owner ↔ ∃ m rest, g.marks = m :: rest ∧ m.cp.owner = cp.owner := by
+    rw [hm.transaction]
+    cases g.marks <;> simp
+  split at hcall
+  · rename_i hbt
+    cases Result.ok_injective hcall
+    refine ⟨iff_of_true rfl (hmark.mp (hbv.mp hbt)), fun err herr => ?_⟩
+    cases herr
+  · rename_i hbf
+    obtain ⟨e, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    cases Result.ok_injective hcall
+    refine ⟨iff_of_false (by simp) (fun hex => hbf (hbv.mpr (hmark.mpr hex))), fun err _ m rest hmr ho => ?_⟩
+    exact hbf (hbv.mpr (hmark.mpr ⟨m, rest, hmr, ho⟩))
 
 /-- A token whose `tokenId` is registered in `σ.tokens` under `RepTokens` and passes
 `owns_checkpoint` is necessarily the innermost `SavedMark.cp` (`g.marks.head? = some m`). -/
 theorem owned_checkpoint_eq_head {σ : HostState} {s : parse.Input} {k : Model.K} {g : RepGhost}
     {ctr : Nat} {tid : TokenId} {cp : parse.transaction.Checkpoint}
     (hm : RepMarks s k g ctr) (htok : RepTokens σ g)
-    (hget : σ.tokens tid = some cp)
+    (_hget : σ.tokens tid = some cp)
     (hown : parse.transaction.Input.owns_checkpoint s cp = .ok (.Ok ()))
     (huniq : ∀ tid' cp', σ.tokens tid' = some cp' → cp'.owner = cp.owner → cp' = cp) :
     ∃ m rest, g.marks = m :: rest ∧ m.cp = cp := by
-  sorry
+  obtain ⟨hiff, -⟩ := owns_checkpoint_iff hm hown
+  obtain ⟨m, rest, hmr, ho⟩ := hiff.mp rfl
+  exact ⟨m, rest, hmr, huniq m.tokenId m.cp (htok m (by simp [hmr])) ho⟩
 
 /-! ### `Input::new` initialization and builder frames -/
 
@@ -100,10 +309,66 @@ theorem owned_checkpoint_eq_head {σ : HostState} {s : parse.Input} {k : Model.K
 theorem rep_init {threads : NonZeroUsize} {s : parse.Input} {ctr : Nat}
     (hcall : parse.Input.new threads = .ok s) :
     Rep s Model.K.init ⟨fun _ => none, []⟩ ctr := by
-  sorry
+  obtain ⟨ht, he, htf, htr, hdu, hv0, hidN, hidL, hidE, hcache, hpk, hbase, hst, hjobs, hlit, hfp, hrec⟩ :=
+    input_new_rep hcall
+  obtain ⟨hkeys, hps, hcomp, hwr, hdl, hnl, hnlz, hkl, hsu, hnf, hkf⟩ := env_new_rep he
+  obtain ⟨tl1, tl2, tl3, tl4, tl5, tl6, tl7, tl8, tl9, tl10, tl11, tf1, tf2, tf3, tf4, tf5, tf6, tf7, tf8, tf9,
+    thp, tbl⟩ := terms_new_rep ht
+  obtain ⟨hok, hlw, hinst, hcellnone, hlev⟩ := terms_new_invariants ht
+  obtain ⟨hlive, -, -⟩ := env_new_invariants (t := s.t) he
+  obtain ⟨-, hdf, hmf, hif⟩ := env_new_shape he
+  have hpf : RepPhysFailed s (fun _ => none) :=
+    { envRows := hlive.table
+      keys := hkeys
+      terms := ⟨hok, hlw, hinst⟩
+      termNames := ⟨fun i u hu => (by
+          rw [hlev] at hu
+          simp only [inputNewSrcLevels] at hu
+          split at hu
+          · cases hu; trivial
+          · cases hu),
+        fun i n hn => (by rw [hcellnone] at hn; cases hn)⟩
+      envNames := fun _ _ h => by cases h
+      envHandles := fun _ _ h => by cases h
+      quotValid := fun _ _ _ h => by cases h
+      unpacked := ⟨tf1, tf2, tf3, tf4, tf5, tf6, tf7, tf8, tf9, hnf, hkf, hmf, hif, hdf⟩
+      freshBase := ⟨thp, tbl⟩
+      compactNone := hcomp
+      unleased := ⟨hdl, hnl, hnlz, hkl, tl1, tl2, tl3, tl4, tl5, tl6, tl7, tl8, tl9, tl10, tl11, hsu⟩
+      depsTail := input_new_depsTail hcall }
+  refine ⟨htf, rfl, ⟨hpf, hps, hlive⟩, ?_, ?_, ?_, ?_⟩
+  · exact ⟨hlive.table, fun r hr => (by simp [Model.K.init, Model.allRows] at hr), fun _ _ hh => (by cases hh),
+      fun _ _ hh => (by cases hh), fun _ _ hh => (by cases hh)⟩
+  · exact
+      { mark := fun i m h => by simp at h
+        views := hv0
+        readers := ⟨hidN, hidL, hidE⟩
+        transaction := by simp [htr]
+        parents := fun i m h => by simp at h
+        owners := ⟨List.nodup_nil, fun m h => by cases h⟩
+        journaled := env_new_journaled he
+        chain := by simp
+        nameChain := by simp
+        depUndo := fun m h => by cases h
+        outermost := fun _ => hdu
+        constant := fun m h => by cases h
+        model := ⟨rfl, fun c h => (by cases h), List.Pairwise.nil, fun i hi => absurd hi (by simp),
+          fun i hi => absurd hi (by simp)⟩ }
+  · exact ⟨hcache, hpk, hbase, fun st h => (by rw [hst] at h; cases h), fun st h => (by rw [hst] at h; cases h),
+      input_new_entryPhys hcall, hlit, hfp, ⟨hrec, hwr⟩⟩
+  · exact ⟨fun j h => (by rw [hjobs] at h; cases h),
+      ⟨by simp [hjobs, Model.K.init, deferredIndices], fun j hj => absurd hj (by simp [hjobs])⟩⟩
+
+private theorem nameKeyDenotes_mono {k k' : Nat → Option env.NameKey}
+    (hx : ∀ i x, k i = some x → k' i = some x) {n : U32} {sp : Lean.Name} (h : NameKeyDenotes k n sp) :
+    NameKeyDenotes k' n sp := by
+  induction h with
+  | root hk => exact .root (hx _ _ hk)
+  | str hk hu _ ih => exact .str (hx _ _ hk) hu ih
+  | num hk _ ih => exact .num (hx _ _ hk) ih
 
 /-- `str_name` preserves `RepPhysFailed`, `RepPhys`, `RepMarks`, `RepCaches`, `RepCachesFailed`,
-`RepJobs`, `RepJobsFailed`, `ArenasExtend`, and establishes `DenotesName` for the returned handle. -/
+`RepJobs`, `ArenasExtend`, and establishes `DenotesName` for the returned handle. -/
 theorem rep_phys_strName {s s' : parse.Input} {rows : U32 → Option env.Decl}
     {pfx res : U32} {part : Str} {nmPfx : Model.Name} {partStr : String}
     (hp : RepPhysFailed s rows) (hstr : strToUTF8? part = some partStr)
@@ -113,7 +378,46 @@ theorem rep_phys_strName {s s' : parse.Input} {rows : U32 → Option env.Decl}
     res.val < arenaLen s'.env.names ∧
     DenotesName s' res (.str nmPfx partStr) ∧
     (RepPhys s rows → RepPhys s' rows) := by
-  sorry
+  have hcall' := hcall
+  unfold parse.Input.str_name at hcall
+  obtain ⟨⟨i, e'⟩, hs, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+  have hpre : pfx.val < arenaLen s.env.names := by
+    obtain ⟨k, hk⟩ : ∃ k, arenaCell s.env.name_keys pfx.val = some k := by
+      cases hpfx <;> exact ⟨_, ‹_›⟩
+    rw [hp.keys.tables.2.2.1]
+    exact hp.keys.tables.2.1.some_lt hk
+  obtain ⟨hk', hxN, hxK, hcell, hlt, -⟩ := str_name_keys hp.keys hp.compactNone hpre ⟨_, hstr⟩ hs
+  obtain ⟨nms, nks, nmap, nint, ncache, nled, nlab, he', hcache, hbk⟩ := str_name_frame hp.compactNone hs
+  have hdecl : e'.decls = s.env.decls := by rw [he']
+  have hcache' : e'.checking_cache = s.env.checking_cache ∨ e'.checking_cache = none := by rw [he']; exact hcache
+  have hcomp : e'.compact_name_intern = none := by rw [he']; exact hp.compactNone
+  have hpreN : NamesPrefix s.env e' :=
+    ⟨arenaVals_prefix_of_extends hp.keys.tables.1 hk'.tables.1 hxN,
+      arenaVals_prefix_of_extends hp.keys.tables.2.1 hk'.tables.2.1 hxK⟩
+  have hun : InputUnpacked { s with env := e' } :=
+    InputUnpacked.of_backing hp.unpacked hbk (by unfold TermsBackingKept; repeat' constructor)
+  have hul : Unleased { s with env := e' } :=
+    Unleased.of_backing hp.unleased hbk (by unfold TermsBackingKept; repeat' constructor)
+  have hpf : RepPhysFailed { s with env := e' } rows :=
+    { envRows := hp.envRows.of_declsKept ⟨hdecl, hcache'⟩
+      keys := hk'
+      terms := hp.terms
+      termNames := termNamesIn_mono_names hp.keys.tables.1 hk'.tables.1 hp.termNames hpreN
+      envNames := envNamesIn_mono_names hp.keys.tables.1 hk'.tables.1 hp.envNames hpreN
+      envHandles := hp.envHandles
+      quotValid := hp.quotValid
+      unpacked := hun
+      freshBase := hp.freshBase
+      compactNone := hcomp
+      unleased := hul
+      depsTail := hp.depsTail }
+  refine ⟨hpf, ⟨Layered.Check.TermsPrefix.refl _, hpreN, TermArenasExtend.refl _, ArenaExtends.refl _, hxN, hxK⟩, hlt,
+    .str hcell hstr (nameKeyDenotes_mono hxK hpfx), fun hr => ⟨hpf, ?_, ?_⟩⟩
+  · intro n d hd hpart
+    rw [hdecl] at hd
+    exact hr.partialShape n d hd hpart
+  · exact (input_str_name_sound hp.keys.tables hr.live hcall').2.2.2.2.2.2.2.1
 
 /-- `num_name` preserves `RepPhysFailed`/`RepPhys` and establishes `DenotesName` for `.num`. -/
 theorem rep_phys_numName {s s' : parse.Input} {rows : U32 → Option env.Decl}
@@ -124,7 +428,46 @@ theorem rep_phys_numName {s s' : parse.Input} {rows : U32 → Option env.Decl}
     res.val < arenaLen s'.env.names ∧
     DenotesName s' res (.num nmPfx num.val) ∧
     (RepPhys s rows → RepPhys s' rows) := by
-  sorry
+  have hcall' := hcall
+  unfold parse.Input.num_name at hcall
+  obtain ⟨⟨i, e'⟩, hs, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+  have hpre : pfx.val < arenaLen s.env.names := by
+    obtain ⟨k, hk⟩ : ∃ k, arenaCell s.env.name_keys pfx.val = some k := by
+      cases hpfx <;> exact ⟨_, ‹_›⟩
+    rw [hp.keys.tables.2.2.1]
+    exact hp.keys.tables.2.1.some_lt hk
+  obtain ⟨hk', hxN, hxK, hcell, hlt, -⟩ := num_name_keys hp.keys hp.compactNone hpre hs
+  obtain ⟨nms, nks, nmap, nint, ncache, nled, nlab, he', hcache, hbk⟩ := num_name_frame hp.compactNone hs
+  have hdecl : e'.decls = s.env.decls := by rw [he']
+  have hcache' : e'.checking_cache = s.env.checking_cache ∨ e'.checking_cache = none := by rw [he']; exact hcache
+  have hcomp : e'.compact_name_intern = none := by rw [he']; exact hp.compactNone
+  have hpreN : NamesPrefix s.env e' :=
+    ⟨arenaVals_prefix_of_extends hp.keys.tables.1 hk'.tables.1 hxN,
+      arenaVals_prefix_of_extends hp.keys.tables.2.1 hk'.tables.2.1 hxK⟩
+  have hun : InputUnpacked { s with env := e' } :=
+    InputUnpacked.of_backing hp.unpacked hbk (by unfold TermsBackingKept; repeat' constructor)
+  have hul : Unleased { s with env := e' } :=
+    Unleased.of_backing hp.unleased hbk (by unfold TermsBackingKept; repeat' constructor)
+  have hpf : RepPhysFailed { s with env := e' } rows :=
+    { envRows := hp.envRows.of_declsKept ⟨hdecl, hcache'⟩
+      keys := hk'
+      terms := hp.terms
+      termNames := termNamesIn_mono_names hp.keys.tables.1 hk'.tables.1 hp.termNames hpreN
+      envNames := envNamesIn_mono_names hp.keys.tables.1 hk'.tables.1 hp.envNames hpreN
+      envHandles := hp.envHandles
+      quotValid := hp.quotValid
+      unpacked := hun
+      freshBase := hp.freshBase
+      compactNone := hcomp
+      unleased := hul
+      depsTail := hp.depsTail }
+  refine ⟨hpf, ⟨Layered.Check.TermsPrefix.refl _, hpreN, TermArenasExtend.refl _, ArenaExtends.refl _, hxN, hxK⟩, hlt,
+    .num hcell (nameKeyDenotes_mono hxK hpfx), fun hr => ⟨hpf, ?_, ?_⟩⟩
+  · intro n d hd hpart
+    rw [hdecl] at hd
+    exact hr.partialShape n d hd hpart
+  · exact (input_num_name_sound hp.keys.tables hr.live hcall').2.2.2.2.2.2.2.1
 
 /-- `level` preserves `RepPhysFailed`/`RepPhys` and grows `s.t` monotonically. -/
 theorem rep_phys_level {s s' : parse.Input} {rows : U32 → Option env.Decl}
@@ -134,7 +477,25 @@ theorem rep_phys_level {s s' : parse.Input} {rows : U32 → Option env.Decl}
     RepPhysFailed s' rows ∧ ArenasExtend s s' ∧ s'.env = s.env ∧
     res.val < arenaLen s'.t.u.levels ∧
     (RepPhys s rows → RepPhys s' rows) := by
-  sorry
+  obtain ⟨t', ht, rfl, hsc, hbk⟩ := input_level_frame hcall
+  obtain ⟨hpo, hnm, hpre, hlt⟩ := terms_level_phys_frame hp.terms hp.termNames hu ht
+  obtain ⟨u', rfl⟩ : ∃ u', t' = { s.t with u := u' } := by
+    unfold term.Terms.level at ht
+    obtain ⟨⟨i, u'⟩, -, ht⟩ := Leap.Refinement.Fixpoint.bind_eq_ok ht
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective ht)
+    exact ⟨u', rfl⟩
+  have hlen : arenaLen s.t.u.levels ≤ arenaLen u'.levels := by
+    rw [← arenaVals_length hp.terms.levels.mem, ← arenaVals_length hpo.levels.mem]
+    exact hpre.levels.length_le
+  have hun : InputUnpacked { s with t := { s.t with u := u' } } :=
+    InputUnpacked.of_backing hp.unpacked ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ hbk
+  have hul : Unleased { s with t := { s.t with u := u' } } :=
+    Unleased.of_backing hp.unleased ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ hbk
+  have hpf : RepPhysFailed { s with t := { s.t with u := u' } } rows := by
+    reframe hp using [@Nat.lt_of_lt_of_le] with [hpo, hnm, hun, hul, hlen]
+  have hext := arenasExtend_of_prefix_wf hp hpf hpre ⟨List.prefix_refl _, List.prefix_refl _⟩
+  refine ⟨hpf, hext, rfl, hlt, fun hr => ?_⟩
+  reframe hr using [@Nat.lt_of_lt_of_le] with [hpf, hlen]
 
 /-- `node` preserves `RepPhysFailed`/`RepPhys` and grows `s.t` monotonically. -/
 theorem rep_phys_node {s s' : parse.Input} {rows : U32 → Option env.Decl}
@@ -142,26 +503,81 @@ theorem rep_phys_node {s s' : parse.Input} {rows : U32 → Option env.Decl}
     (hp : RepPhysFailed s rows) (hnd : NodeNamesIn (arenaLen s.env.names) nd)
     (hcall : parse.Input.node s nd = .ok (res, s')) :
     RepPhysFailed s' rows ∧ ArenasExtend s s' ∧ s'.env = s.env ∧
-    res.val < arenaLen s'.t.scope.nodes ∧
+    res.val < termLen s'.t.scope ∧
     (RepPhys s rows → RepPhys s' rows) := by
-  sorry
+  obtain ⟨t', ht, rfl, hu', hbk⟩ := input_node_frame hcall
+  obtain ⟨hpo, hnm, hpre, hlt⟩ := terms_node_phys_frame hp.terms hp.termNames hnd ht
+  obtain ⟨-, hx, -, -⟩ := terms_node_store_ok hp.terms.store ht
+  obtain ⟨sc, rfl⟩ : ∃ sc, t' = { s.t with scope := sc } := by
+    unfold term.Terms.node at ht
+    obtain ⟨⟨o, sc⟩, -, ht⟩ := Leap.Refinement.Fixpoint.bind_eq_ok ht
+    obtain ⟨_, _, ht⟩ := Leap.Refinement.Fixpoint.bind_eq_ok ht
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective ht)
+    exact ⟨sc, rfl⟩
+  have hlen : termLen s.t.scope ≤ termLen sc :=
+    termLen_le_of_prefix hp.terms.store.terms.store hpo.store.terms.store hpre
+  have hcells : ∀ i x, termCell s.t.scope i = some x → termCell sc i = some x := hx.cells
+  have hun : InputUnpacked { s with t := { s.t with scope := sc } } :=
+    InputUnpacked.of_backing hp.unpacked ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ hbk
+  have hul : Unleased { s with t := { s.t with scope := sc } } :=
+    Unleased.of_backing hp.unleased ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ hbk
+  have hfb : sc.hints.packed = none ∧ sc.base_len = 0#usize := by
+    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hpk, hbl, -⟩ := hbk
+    exact ⟨hpk.trans hp.freshBase.1, hbl.trans hp.freshBase.2⟩
+  have hpf : RepPhysFailed { s with t := { s.t with scope := sc } } rows := by
+    reframe hp using [@Nat.lt_of_lt_of_le, @RawTermDenotes.mono] with [hpo, hnm, hun, hul, hlen, hcells, hfb]
+  have hext := arenasExtend_of_prefix_wf hp hpf hpre ⟨List.prefix_refl _, List.prefix_refl _⟩
+  refine ⟨hpf, hext, rfl, hlt, fun hr => ?_⟩
+  reframe hr using [@Nat.lt_of_lt_of_le, @RawTermDenotes.mono] with [hpf, hlen, hcells]
 
 /-! ### Cache maintenance and non-poisoning refused-query frames -/
+
+private theorem poolEntry_of_same {s s' : parse.Input} {rows : U32 → Option env.Decl} {st : nbe.Store}
+    (ht : s'.t = s.t) (he : s'.env = s.env) (hc : s'.context = s.context) (hj : s'.jobs = s.jobs)
+    (hg : s'.generations = s.generations) (h : StorePoolEntryOK s rows st) : StorePoolEntryOK s' rows st := by
+  have hpe : ∀ reader ctx, PoolEligible s' reader ctx → PoolEligible s reader ctx := by
+    intro reader ctx hp
+    cases hp with
+    | captured => rw [he, hc]; exact .captured
+    | queued hjm => rw [he]; exact .queued (hj ▸ hjm)
+  unfold StorePoolEntryOK at h ⊢
+  rw [ht, he, hg]
+  rcases h with ⟨a, b, c⟩ | ⟨tag, a, b, c, d, e, f⟩
+  · exact .inl ⟨a, b, c⟩
+  · exact .inr ⟨tag, a, b, c, d, e, fun reader ctx hp hgen => f reader ctx (hpe _ _ hp) hgen⟩
 
 /-- `forget_fingerprints` clears `s.fingerprints`, trivially preserving `FingerprintsValidFor`. -/
 theorem rep_caches_forget_fingerprints {s s' : parse.Input} {g : RepGhost}
     (hc : RepCaches s g)
     (hcall : declaration.identical.Input.forget_fingerprints s = .ok s') :
     RepCaches s' g ∧ s'.t = s.t ∧ s'.env = s.env := by
-  sorry
+  unfold declaration.identical.Input.forget_fingerprints at hcall
+  obtain ⟨f, hf, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases Result.ok_injective hcall
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := hc
+  exact ⟨⟨h1, h2, h3, fun st hst => poolEntry_of_same (s := s) rfl rfl rfl rfl rfl (h4 st hst), h5, h6,
+    ⟨h7.cached, h7.memo⟩, FingerprintsValidFor.empty hf, h9⟩, rfl, rfl⟩
 
-/-- `clear_checking_stores` empties `s.stores` and resets `s.checks` to default, preserving
+/-- `clear_checking_stores` empties `s.stores` and resets `s.package_verdicts`, preserving
 `RepCaches` (and `RepCachesFailed`). -/
 theorem rep_caches_clear_checking_stores {s s' : parse.Input} {g : RepGhost}
     (hc : RepCaches s g)
     (hcall : parse.transaction.Input.clear_checking_stores s = .ok s') :
     RepCaches s' g ∧ s'.stores.val = [] ∧ s'.t = s.t ∧ s'.env = s.env := by
-  sorry
+  unfold parse.transaction.Input.clear_checking_stores at hcall
+  obtain ⟨v, hv, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨hm, hhm, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases Result.ok_injective hcall
+  unfold alloc.vec.Vec.clear at hv
+  cases Result.ok_injective hv
+  unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at hhm
+  obtain ⟨_, -, hhm⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hhm
+  cases Result.ok_injective hhm
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := hc
+  refine ⟨⟨h1, fun _ _ m hmem => by simp [KernelModel.FiniteMap.empty] at hmem, h3,
+    fun st hst => by simp [alloc.vec.Vec.new] at hst, fun st hst => by simp [alloc.vec.Vec.new] at hst, h6,
+    ⟨h7.cached, h7.memo⟩, h8.mono ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩, h9⟩,
+    rfl, rfl, rfl⟩
 
 /-- `release_checking_memory` preserves `RepPhys`, `RepCaches`, and leaves `t`/`env` unchanged
 (under `InputUnpacked`, `trim_decoded_pages` is a no-op). -/
@@ -169,14 +585,74 @@ theorem rep_phys_releaseMem {s s' : parse.Input} {g : RepGhost}
     (hp : RepPhys s g.rows) (hc : RepCaches s g)
     (hcall : parse.Input.release_checking_memory s = .ok (.Ok (), s')) :
     RepPhys s' g.rows ∧ RepCaches s' g ∧ ArenasExtend s s' := by
-  sorry
+  unfold parse.Input.release_checking_memory at hcall
+  obtain ⟨r, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases r with
+  | Err e => cases (Prod.mk.inj (Result.ok_injective hcall)).1
+  | Ok u =>
+    simp only at hcall
+    obtain ⟨b, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    split at hcall
+    · obtain ⟨i, hi, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+      obtain ⟨s1, hs1, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      have hfr := Layered.Session.release_loop_frame s 0#usize i hi
+      have hu : InputUnpacked i := by
+        have h0 : InputUnpacked { i with stores := s.stores } := by rw [hfr]; exact hp.core.unpacked
+        exact h0
+      obtain rfl : i = s1 := (trim_decoded_pages_unpacked arcGetMutLaw hu hs1).symm
+      have hp0 : RepPhys { i with stores := s.stores } g.rows := by rw [hfr]; exact hp
+      have hc0 : RepCaches { i with stores := s.stores } g := by rw [hfr]; exact hc
+      have hFpa : FingerprintsAgree { i with stores := s.stores } i :=
+        ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
+         fun n d hd => by rw [declaration_identity_congr n rfl rfl rfl rfl]; exact hd⟩
+      have hrel := release_loop_pool hi
+      obtain ⟨cached, pkg, base, pool, -, entry, lit, fps, cst⟩ := hc0
+      refine ⟨?_, ⟨?_, ?_, ?_, fun st hst => ?_, fun st hst => ?_, ?_, ?_, ?_, ?_⟩, ?_⟩
+      · reframe_rep hp0 with [ArenasExtend.refl i, hFpa]
+      · reframe_rep cached with [ArenasExtend.refl i, hFpa]
+      · reframe_rep pkg with [ArenasExtend.refl i, hFpa]
+      · reframe_rep base with [ArenasExtend.refl i, hFpa]
+      · have h0 := PoolReleased.entries hrel pool st hst
+        reframe_rep h0 with [ArenasExtend.refl i, hFpa]
+      · obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hst
+        obtain ⟨old, -, run⟩ := hrel.2 k _ (List.getElem?_eq_getElem hk)
+        exact storePhysOK_release_values run
+      · reframe_rep entry with [ArenasExtend.refl i, hFpa]
+      · reframe_rep lit with [ArenasExtend.refl i, hFpa]
+      · reframe_rep fps with [ArenasExtend.refl i, hFpa]
+      · reframe_rep cst with [ArenasExtend.refl i, hFpa]
+      · have h0 : ArenasExtend { i with stores := s.stores } i := ArenasExtend.refl i
+        rw [hfr] at h0
+        exact h0
+    · obtain ⟨_, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+      cases (Prod.mk.inj (Result.ok_injective hcall)).1
 
 /-- `take_large_checking_release` only resets `large_checking_release`, preserving `Rep` and `RepFailed`. -/
 theorem rep_take_large_checking_release {s s' : parse.Input} {k : Model.K} {g : RepGhost}
     {ctr : Nat} {b : Bool}
     (hcall : parse.Input.take_large_checking_release s = .ok (b, s')) :
     (Rep s k g ctr → Rep s' k g ctr) ∧ (RepFailed s k g ctr → RepFailed s' k g ctr) := by
-  sorry
+  unfold parse.Input.take_large_checking_release core.mem.take Bool.Insts.CoreDefaultDefault at hcall
+  simp only [core.default.DefaultBool.default, bind_ok] at hcall
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+  have hFpa : FingerprintsAgree s { s with large_checking_release := false } :=
+    ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
+     fun n d hd => by rw [declaration_identity_congr n rfl rfl rfl rfl]; exact hd⟩
+  constructor
+  · rintro ⟨h1, h2, h3, h4, h5, h6, h7⟩
+    refine ⟨h1, h2, ?_, ?_, ?_, ?_, ?_⟩
+    · reframe_rep h3 with [ArenasExtend.refl s, hFpa]
+    · reframe_rep h4 with [ArenasExtend.refl s, hFpa]
+    · reframe_rep h5 with [ArenasExtend.refl s, hFpa]
+    · reframe_rep h6 with [ArenasExtend.refl s, hFpa]
+    · reframe_rep h7 with [ArenasExtend.refl s, hFpa]
+  · rintro ⟨h1, h2, h3, h4, h5, h6⟩
+    refine ⟨h1, h2, ?_, ?_, ?_, ?_⟩
+    · reframe_rep h3 with [ArenasExtend.refl s, hFpa]
+    · reframe_rep h4 with [ArenasExtend.refl s, hFpa]
+    · reframe_rep h5 with [ArenasExtend.refl s, hFpa]
+    · reframe_rep h6 with [ArenasExtend.refl s, hFpa]
 
 /-- Non-poisoning refused query physical frame (`stateful-layer-frame.md` §3.2 payoff 1):
 updating `s.t` to `t'` satisfying `TermsPhysOK t' ∧ TermNamesIn t' s.env.names ∧ TermsPrefix s.t t'`
@@ -186,29 +662,407 @@ theorem rep_phys_after_refused_query {s : parse.Input} {t' : term.Terms}
     {k : Model.K} {g : RepGhost} {ctr : Nat}
     (hp : RepPhys s g.rows) (hm : RepMarks s k g ctr) (hc : RepCaches s g) (hj : RepJobs s k g)
     (ht' : TermsPhysOK t') (hn' : TermNamesIn t' s.env.names) (hpre : TermsPrefix s.t t')
-    (hunp : t'.scope.nodes.base.flat = none ∧ t'.scope.«meta».base.flat = none ∧
-      t'.u.levels.base.flat = none ∧ t'.u.map.base.flat = none)
+    (hunp : InputUnpacked { s with t := t' })
     (hfb : t'.scope.hints.packed = none ∧ t'.scope.base_len = 0#usize)
-    (hunl : t'.scope.nodes.leases = 0#usize ∧ t'.scope.«meta».leases = 0#usize ∧
-      t'.scope.hints.heads.leases = 0#usize ∧ t'.scope.hints.previous.leases = 0#usize ∧
-      t'.u.levels.leases = 0#usize ∧ t'.u.map.leases = 0#usize) :
+    (hunl : Unleased { s with t := t' }) :
     let s' := { s with t := t' }
     RepPhys s' g.rows ∧ RepMarks s' k g ctr ∧ RepCaches s' g ∧ RepJobs s' k g := by
+  intro s'
+  have hwS := hp.core.terms.store.terms
+  have hwT := ht'.store.terms
+  have hpf : RepPhysFailed s' g.rows :=
+    ⟨hp.core.envRows, hp.core.keys, ht', hn', hp.core.envNames,
+      envHandlesIn_mono_terms hwS.store hwT.store hwS.levelsWF hwT.levelsWF hp.core.envHandles hpre,
+      hp.core.quotValid, hunp, hfb, hp.core.compactNone, hunl, hp.core.depsTail⟩
+  have hext : ArenasExtend s s' := arenasExtend_of_prefix_wf hp.core hpf hpre ⟨List.prefix_refl _, List.prefix_refl _⟩
+  have hlen : termLen s.t.scope ≤ termLen t'.scope := termLen_le_of_prefix hwS.store hwT.store hpre
+  have hcells : ∀ i x, termCell s.t.scope i = some x → termCell t'.scope i = some x := hext.2.2.1.cells
+  have hFpa : FingerprintsAgree s s' :=
+    FingerprintsAgree.of_arenaExtends hext.2.2.1 hext.2.2.2.1 hext.2.2.2.2.2 hwS.store hwT.store hwS.levelsWF
+      hwT.levelsWF hp.core.keys.tables.2.1 hp.core.keys.tables.2.1
+      (fun n d hd => by rw [declaration_identity_congr (a := s') (b := s) n rfl rfl rfl rfl]; exact hd)
+  have hchain : ((g.marks.reverse.map (·.inpC.t)) ++ [t']).Pairwise TermsPrefix := by
+    have h := hm.chain
+    rw [List.pairwise_append] at h ⊢
+    exact ⟨h.1, List.pairwise_singleton _ _, fun x hx y hy => by
+      rw [List.mem_singleton] at hy
+      subst hy
+      exact (h.2.2 x hx s.t (List.mem_singleton_self _)).trans hpre⟩
+  have hcells' : ∀ i x, termCell s.t.scope i = some x → termCell s'.t.scope i = some x := hcells
+  have hlenL : arenaLen s.t.u.levels ≤ arenaLen t'.u.levels := by
+    rw [← arenaVals_length hwS.levelsWF, ← arenaVals_length hwT.levelsWF]; exact hpre.levels.length_le
+  have hLv : ∀ {r : Nat}, r < arenaLen s.t.u.levels → r < arenaLen s'.t.u.levels :=
+    fun h => Nat.lt_of_lt_of_le h hlenL
+  have hLt : ∀ {r : Nat}, r < termLen s.t.scope → r < termLen s'.t.scope :=
+    fun h => Nat.lt_of_lt_of_le h hlen
+  have hLc : ∀ i x, arenaCell s.t.u.levels i = some x → arenaCell s'.t.u.levels i = some x := hext.2.2.2.1
+  have hNM : ∀ {ctx : synthetic.Context} {m : U32}, NativeMatch s.t s.env ctx m → NativeMatch s'.t s'.env ctx m :=
+    fun h => NativeMatch.mono_ctx hext.2.2.1 hext.2.2.2.1 (IndexExtends.refl _) (IndexExtends.refl _)
+      (fun _ _ h => h) (fun _ _ h => h) h
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · reframe hp using [@Nat.lt_of_lt_of_le, @RawTermDenotes.mono, @hLv] with [hpf, hlen, hcells, hcells']
+  · reframe hm using [] with [hchain]
+  · have hpe : ∀ reader ctx, PoolEligible s' reader ctx → PoolEligible s reader ctx := by
+      intro reader ctx hpl
+      cases hpl with
+      | captured => exact .captured
+      | queued hjm => exact .queued hjm
+    have hgrow : ∀ {key : nbe.Known} {vs : NativeVerdicts}, HolderOK s.t s.env key vs → HolderOK s'.t s'.env key vs :=
+      fun h => HolderOK.grow h hext.2.2.1 hext.2.2.2.1 (IndexExtends.refl _) (IndexExtends.refl _)
+        (fun _ d h => ⟨d, h, RowKept.refl d⟩)
+    obtain ⟨cached, pkg, base, pool, pphys, entry, lit, fps, cst⟩ := hc
+    have hrec : s.recording_deps = false := entry.1.2.1
+    have hrec' : s'.recording_deps = false := hrec
+    have hcl : ClosedB (Declared s) (termCell s.t.scope) s.dependencies ([] : List U32) := by
+      have h := entry.1.2.2
+      unfold DepClosed at h
+      rw [hrec] at h
+      exact h
+    refine ⟨?_, hgrow pkg, hgrow base, fun st hst => ?_, ?_, ?_, ?_, ?_, ?_⟩
+    · reframe cached using [@RawTermDenotes.mono, @hNM, @hLv] with [hext, hFpa, hcells']
+    · rcases pool st hst with ⟨hgen, hhold, hvals⟩ | ⟨tag, hsgen, hdead, hle, hhold, hnamed, hreaders⟩
+      · exact .inl ⟨hgen, hgrow hhold, hvals⟩
+      · refine .inr ⟨tag, hsgen, hdead, hle, hgrow hhold, hnamed, fun reader ctx helig hg => ?_⟩
+        obtain ⟨heq, jobRows, G, hrows, hckn, hcE, hcinv, hcloc⟩ := hreaders reader ctx (hpe _ _ helig) hg
+        subst heq
+        have hcE' : EnvOK t' reader tag jobRows := hcE.grow hext.2.2.1 hwS.levelsWF hwT.levelsWF hext.2.2.2.1
+        have hX : Layered.Nbe.WorldExtends (staticWorld s.t reader tag tag.known)
+            (staticWorld t' reader tag tag.known) :=
+          staticWorld_extends_grow hdead hcE hcE' hext.2.2.1 hext.2.2.2.1 (fun _ _ h => h) (fun _ _ h => h)
+            (fun _ _ h => h)
+        exact ⟨rfl, jobRows, G, hrows, hckn, hcE', hcinv.mono_world hX (fun _ _ _ h => h), hcloc⟩
+    · intro st hst
+      reframe (pphys st hst) using [@RawTermDenotes.mono, @hLt, @hLc] with [hext, hcells']
+    · refine ⟨⟨?_, hrec', ?_⟩, entry.2⟩
+      · reframe entry.1.1 using [@RawTermDenotes.mono, @hNM, @hLv, @hLt, @hLc] with [hext, hFpa, hcells']
+      · unfold DepClosed
+        rw [hrec']
+        refine ⟨fun u x hmk hx => ?_, fun u hmk => ?_, hcl.tail⟩
+        · obtain ⟨y, hy⟩ := (hcl.present _ hmk).resolve_left (by simp)
+          rw [hcells' _ _ hy] at hx
+          cases hx
+          exact hcl.closed _ _ hmk hy
+        · obtain ⟨y, hy⟩ := (hcl.present _ hmk).resolve_left (by simp)
+          exact .inr ⟨y, hcells' _ _ hy⟩
+    · refine ⟨lit.cached, fun root nm hdep hlit => lit.memo root nm hdep ?_⟩
+      have hm0 : MarkedB s.dependencies root := by
+        have h := hdep
+        unfold DepMarked at h
+        rw [hrec'] at h
+        exact h
+      have key : ∀ e, NodeBelow (termCell s'.t.scope) root e →
+          MarkedB s.dependencies e ∧ NodeBelow (termCell s.t.scope) root e := by
+        intro e h
+        induction h with
+        | root => exact ⟨hm0, .root⟩
+        | child _ hx hc ih =>
+          obtain ⟨hmk, hbo⟩ := ih
+          obtain ⟨y, hy⟩ := (hcl.present _ hmk).resolve_left (by simp)
+          rw [hcells' _ _ hy] at hx
+          cases hx
+          rcases hcl.closed _ _ hmk hy with habs | ⟨-, hch⟩
+          · simp at habs
+          · exact ⟨hch _ hc, .child hbo hy hc⟩
+      obtain ⟨e, hbe, hlitE⟩ := hlit
+      obtain ⟨hmk, hbo⟩ := key e hbe
+      obtain ⟨y, hy⟩ := (hcl.present _ hmk).resolve_left (by simp)
+      refine ⟨e, hbo, ?_⟩
+      rw [hcells' _ _ hy] at hlitE
+      rw [hy]
+      exact hlitE
+    · exact fps.mono hFpa
+    · reframe cst using [@RawTermDenotes.mono, @hNM, @hLv] with [hext, hFpa, hcells']
+  · reframe hj using [@DenotesRow.mono, @DenotesSig.mono, @DenotesRule.mono, @DenotesKind.mono,
+      @DenotesTerm.mono, @DenotesLevel.mono, @DenotesName.mono, @ExprFp.mono, @List.Forall₂.imp,
+      @RawTermDenotes.mono, @hNM, @hLv] with [hext, hFpa, hcells']
+
+/-! ### What each component of `Rep` becomes across a checkpoint, a commit and a rollback -/
+
+private theorem mentionsName_mono {t t' : term.Terms}
+    (hc : ∀ i x, termCell t.scope i = some x → termCell t'.scope i = some x) {e m : U32}
+    (h : MentionsName t e m) : MentionsName t' e m := by
+  induction h with
+  | const h => exact .const (hc _ _ h)
+  | appL h _ ih => exact .appL (hc _ _ h) ih
+  | appR h _ ih => exact .appR (hc _ _ h) ih
+  | lamT h _ ih => exact .lamT (hc _ _ h) ih
+  | lamB h _ ih => exact .lamB (hc _ _ h) ih
+  | piT h _ ih => exact .piT (hc _ _ h) ih
+  | piB h _ ih => exact .piB (hc _ _ h) ih
+  | letT h _ ih => exact .letT (hc _ _ h) ih
+  | letV h _ ih => exact .letV (hc _ _ h) ih
+  | letB h _ ih => exact .letB (hc _ _ h) ih
+  | projOwner h => exact .projOwner (hc _ _ h)
+  | projArg h _ ih => exact .projArg (hc _ _ h) ih
+
+/-- `checkpoint_after_flush` keeps the physical representation, over arenas holding the same values. -/
+private theorem rep_phys_checkpoint {s s' : parse.Input} {rows : U32 → Option env.Decl} {owner : Option U64}
+    {cp : parse.transaction.Checkpoint} (hp : RepPhys s rows)
+    (hcall : parse.transaction.Input.checkpoint_after_flush s owner = .ok (.Ok cp, s')) :
+    RepPhys s' rows ∧ ArenasExtend s s' ∧ ArenasExtend s' s := by
+  obtain ⟨o, t, e, n, im, im1, im2, mark, mv, tc, deps, rfl, hfz, hbeg, -, -, -, -, -, -, rfl, rfl⟩ :=
+    checkpoint_after_flush_steps hcall
+  obtain ⟨htP, htN, hTE, hLV, -⟩ := terms_freeze_phys_frame hp.core.terms hp.core.termNames hfz
+  obtain ⟨hbk, -, hkF, hrF, hpsF, heF⟩ := env_begin_frame (rows := rows) hbeg
+  obtain ⟨hag, hwN, hwK, -, -, -⟩ := env_begin_agrees hbeg hp.core.keys.tables.1 hp.core.keys.tables.2.1
+  have hTB := terms_freeze_backing hfz
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hhp, hbl, -, -, -, -⟩ := hTB
+  have hwS := hp.core.terms.store.terms
+  have hwT := htP.store.terms
+  have hlenN : arenaLen e.names = arenaLen s.env.names := by
+    rw [← arenaVals_length hwN, ← arenaVals_length hp.core.keys.tables.1, hag.2.2.2.2.2.2.1]
+  have hpreT : TermsPrefix s.t t :=
+    ⟨by simp only [hTE.packed, List.prefix_refl], by simp only [hTE.extra, List.prefix_refl],
+      by simp only [hTE.level_args, List.prefix_refl], by simp only [hTE.wide_masks, List.prefix_refl],
+      by simp only [hTE.nats, List.prefix_refl], by simp only [hTE.strs, List.prefix_refl],
+      by simp only [hLV, List.prefix_refl]⟩
+  have hpreT' : TermsPrefix t s.t :=
+    ⟨by simp only [hTE.packed, List.prefix_refl], by simp only [hTE.extra, List.prefix_refl],
+      by simp only [hTE.level_args, List.prefix_refl], by simp only [hTE.wide_masks, List.prefix_refl],
+      by simp only [hTE.nats, List.prefix_refl], by simp only [hTE.strs, List.prefix_refl],
+      by simp only [hLV, List.prefix_refl]⟩
+  have hpreN : NamesPrefix s.env e :=
+    ⟨by simp only [hag.2.2.2.2.2.2.1, List.prefix_refl], by simp only [hag.2.2.2.2.2.2.2, List.prefix_refl]⟩
+  have hpreN' : NamesPrefix e s.env :=
+    ⟨by simp only [hag.2.2.2.2.2.2.1, List.prefix_refl], by simp only [hag.2.2.2.2.2.2.2, List.prefix_refl]⟩
+  have hpf : RepPhysFailed { s with t := t, env := e, names := im, levels := im1, exprs := im2, transaction := some o, views := mv } rows :=
+    ⟨hrF hp.core.envRows, hkF hp.core.keys, htP,
+      ⟨fun i u hu => by rw [hlenN]; exact htN.levels i u hu, fun i nd hc => by rw [hlenN]; exact htN.nodes i nd hc⟩,
+      by show EnvNamesIn rows (arenaLen e.names); rw [hlenN]; exact hp.core.envNames,
+      envHandlesIn_mono_terms hwS.store hwT.store hwS.levelsWF hwT.levelsWF hp.core.envHandles hpreT,
+      hp.core.quotValid, InputUnpacked.of_backing hp.core.unpacked hbk (terms_freeze_backing hfz),
+      ⟨hhp.trans hp.core.freshBase.1, hbl.trans hp.core.freshBase.2⟩, hbk.2.2.2.2.2.2.2.2.2.1.trans hp.core.compactNone,
+      Unleased.of_backing hp.core.unleased hbk (terms_freeze_backing hfz), hp.core.depsTail⟩
+  have hlive : EnvOK t e synthetic.Context.LIVE rows :=
+    heF t _ (hp.live.grow (hTE.symm.extends hwS.store hwT.store) hwS.levelsWF hwT.levelsWF
+      (fun i x hx => (by rw [arenaCell_eq_vals hwT.levelsWF, hLV, ← arenaCell_eq_vals hwS.levelsWF]; exact hx)))
+  exact ⟨⟨hpf, hpsF hp.partialShape, hlive⟩, arenasExtend_of_prefix_wf hp.core hpf hpreT hpreN,
+    arenasExtend_of_prefix_wf hpf hp.core hpreT' hpreN'⟩
+
+/-- `ModuleViews::begin` keeps the local views, the current view, the closures and every owner. -/
+private theorem views_begin_fields {v mv : parse.views.ModuleViews} {mark : parse.views.ViewsMark}
+    (h : parse.views.ModuleViews.begin v = Result.ok (mark, mv)) :
+    mv.local = v.local ∧ mv.current = v.current ∧ mv.closures = v.closures ∧
+      ∀ n, storage.packed.OwnerMap.owner mv.owners n = storage.packed.OwnerMap.owner v.owners n := by
+  unfold parse.views.ModuleViews.begin at h
+  obtain ⟨m, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨m1, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨m2, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨om, hom, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨m3, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨m4, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  obtain ⟨hfr, -⟩ := owner_begin_frame hom
+  refine ⟨rfl, rfl, rfl, fun n => ?_⟩
+  show storage.packed.OwnerMap.owner om n = _
+  rw [hfr]
+  rfl
+
+/-- Spelling reads the environment's name map and declarations through lookups, and the views'
+local map, current view, closures and owners. -/
+private theorem spelling_agree {a b : parse.Input} (hE : EnvAgrees b.env a.env)
+    (hloc : b.views.local = a.views.local) (hcur : b.views.current = a.views.current)
+    (hcl : b.views.closures = a.views.closures)
+    (how : ∀ n, storage.packed.OwnerMap.owner b.views.owners n = storage.packed.OwnerMap.owner a.views.owners n)
+    (text : Str) : parse.views.Input.spelling b text = parse.views.Input.spelling a text := by
+  have h1 := nameGet_agree hE text
+  have h2 : ∀ n, storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+      U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32)
+      PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref b.env.decls) n =
+    storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+      U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32)
+      PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref a.env.decls) n :=
+    fun n => lookupDeclInMap_agree hE n
+  unfold nameGet at h1
+  unfold parse.views.Input.spelling parse.views.Input.visible_constant env.Environment.impl.name_map
+    env.Environment.impl.decls parse.views.ModuleViews.visible parse.views.ModuleViews.includes
+    storage.Map.contains_key
+  simp only [bind_ok, h1, h2, hloc, hcur, hcl, how]
+
+/-- `IndexMap::begin` only opens a journal frame. -/
+private theorem indexMap_begin_ok {P : U32 → Prop} {m m' : parse.IndexMap}
+    (h : parse.IndexMap.begin m = Result.ok m') (hm : IndexMapOK P m) : IndexMapOK P m' := by
+  unfold parse.IndexMap.begin at h
+  obtain ⟨len, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  split at h
+  · obtain ⟨iu, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases Result.ok_injective h; exact hm
+  · try dsimp only at h
+    obtain ⟨v, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases Result.ok_injective h; exact hm
+
+/-- The caches `checkpoint_after_flush` keeps without reading the pool's readers or the fingerprints: the cached
+context, the verdict holders, the pooled stores' handles, literal admission and the constant flags. -/
+private theorem caches_checkpoint_fields {s s' : parse.Input} {g : RepGhost} {owner : Option U64}
+    {cp : parse.transaction.Checkpoint} (hp : RepPhys s g.rows) (hc : RepCaches s g)
+    (hcall : parse.transaction.Input.checkpoint_after_flush s owner = .ok (.Ok cp, s')) :
+    Layered.Check.CachedContextOK s' ∧ HolderOK s'.t s'.env s'.package_verdicts.1 s'.package_verdicts.2 ∧
+      HolderOK s'.t s'.env s'.base_verdicts.1 s'.base_verdicts.2 ∧
+      (∀ st ∈ s'.stores.val, StorePhysOK st s'.t.scope s'.env.names) ∧ LiteralAdmission s' ∧
+      (s'.recording_deps = false ∧ s'.env.written = none) := by
+  obtain ⟨o, t, e, n, im, im1, im2, mark, mv, tc, deps, rfl, hfz, hbeg, -, -, -, hvb, -, -, rfl, -⟩ :=
+    checkpoint_after_flush_steps hcall
+  obtain ⟨htP, -, hTE, hLV, -⟩ := terms_freeze_phys_frame hp.core.terms hp.core.termNames hfz
+  obtain ⟨hbk, -⟩ := env_begin_frame (rows := g.rows) hbeg
+  obtain ⟨hag, hwN, hwK, -, -, -⟩ := env_begin_agrees hbeg hp.core.keys.tables.1 hp.core.keys.tables.2.1
+  obtain ⟨hloc, hcur, hcl, how⟩ := views_begin_fields hvb
+  have hwS := hp.core.terms.store.terms
+  have hwT := htP.store.terms
+  have hxN : TermArenasExtend s.t.scope t.scope := hTE.symm.extends hwS.store hwT.store
+  have hxL : ArenaExtends s.t.u.levels t.u.levels := fun i x hx => by
+    rw [arenaCell_eq_vals hwT.levelsWF, hLV, ← arenaCell_eq_vals hwS.levelsWF]; exact hx
+  have hcells : termCell t.scope = termCell s.t.scope := hTE.cells_eq hwT.store hwS.store
+  have hkeys : arenaCell e.name_keys = arenaCell s.env.name_keys := by
+    funext i
+    rw [arenaCell_eq_vals hwK, hag.2.2.2.2.2.2.2, ← arenaCell_eq_vals hp.core.keys.tables.2.1]
+  have hlenN : arenaLen e.names = arenaLen s.env.names := by
+    rw [← arenaVals_length hwN, ← arenaVals_length hp.core.keys.tables.1, hag.2.2.2.2.2.2.1]
+  have hpreT : TermsPrefix s.t t :=
+    ⟨by simp only [hTE.packed, List.prefix_refl], by simp only [hTE.extra, List.prefix_refl],
+      by simp only [hTE.level_args, List.prefix_refl], by simp only [hTE.wide_masks, List.prefix_refl],
+      by simp only [hTE.nats, List.prefix_refl], by simp only [hTE.strs, List.prefix_refl],
+      by simp only [hLV, List.prefix_refl]⟩
+  have hlen : termLen s.t.scope ≤ termLen t.scope := termLen_le_of_prefix hwS.store hwT.store hpreT
+  have hspelled : ∀ nm, Spelled s.env nm → Spelled e nm := fun nm ⟨k, d, h1, h2, h3⟩ =>
+    ⟨k, d, by rw [nameGet_agree hag]; exact h1, by rw [hkeys]; exact h2,
+      by rw [lookupDeclInMap_agree hag]; exact h3⟩
+  obtain ⟨hk, hlive, hgen, hsp⟩ := hc.cached
+  refine ⟨⟨fun i text o h1 h2 => by rw [resolve_agree hag]; exact hk i text o h1 h2, hlive, hgen,
+      fun text ht o hs => by
+        rw [spelling_agree (a := s) hag hloc hcur hcl how] at hs
+        rw [resolve_agree hag]; exact hsp text ht o hs⟩,
+    Layered.Session.HolderOK.agree hc.packageHolder hxN hxL hag hp.core.keys.tables.1 hwN hp.core.keys.tables.2.1 hwK,
+    Layered.Session.HolderOK.agree hc.baseHolder hxN hxL hag hp.core.keys.tables.1 hwN hp.core.keys.tables.2.1 hwK,
+    fun st hst => ?_, ⟨fun hpk nm hm => hspelled nm (hc.literals.cached hpk nm hm),
+      fun root nm hd hl => hspelled nm (hc.literals.memo root nm hd (by rw [← hcells]; exact hl))⟩,
+    hc.constant.1, hbk.2.2.2.2.2.2.2.2.2.2.2.trans hc.constant.2⟩
+  obtain ⟨hin, hnm⟩ := hc.poolPhys st hst
+  exact ⟨hin.mono hlen, ⟨fun i u h => by rw [hlenN]; exact hnm.lvlNames i u h,
+    fun i slot h => by rw [hlenN]; exact hnm.valNames i slot h⟩⟩
+
+/-- `checkpoint_after_flush` on a quiescent input keeps the caches: the terms are a frozen copy with
+the same cells, the environment opens a journal frame on an agreeing copy, and the index maps and
+module views begin a frame. -/
+theorem rep_caches_checkpoint {s s' : parse.Input} {g : RepGhost} {owner : Option U64}
+    {cp : parse.transaction.Checkpoint}
+    (hp : RepPhys s g.rows) (hc : RepCaches s g) (hquiesc : s.jobs.val = [])
+    (hcall : parse.transaction.Input.checkpoint_after_flush s owner = .ok (.Ok cp, s')) :
+    RepCaches s' g := by
+  sorry
+
+/-- The input `checkpoint_after_flush` returns, with the checkpoint it records and the environment
+before the call, is a well-formed mark `n` frames deep. -/
+theorem markOK_checkpoint {s s' : parse.Input} {g : RepGhost} {n : Nat} {owner : Option U64}
+    {cp : parse.transaction.Checkpoint} {tid : TokenId}
+    (hp : RepPhys s g.rows) (hc : RepCaches s g) (hv : ViewsIdle s n) (hquiesc : s.jobs.val = [])
+    (htf : s.transaction_failed = false)
+    (hcall : parse.transaction.Input.checkpoint_after_flush s owner = .ok (.Ok cp, s')) :
+    MarkOK n ⟨s', cp, tid, s.env, g.rows⟩ := by
+  sorry
+
+/-- `checkpoint_after_flush` keeps the rows and what they denote. -/
+theorem repRows_checkpoint {s s' : parse.Input} {k : Model.K} {g : RepGhost} {owner : Option U64}
+    {cp : parse.transaction.Checkpoint}
+    (hp : RepPhys s g.rows) (hr : RepRows s k g)
+    (hcall : parse.transaction.Input.checkpoint_after_flush s owner = .ok (.Ok cp, s')) :
+    RepRows s' k g := by
+  obtain ⟨hp', hx, hx'⟩ := rep_phys_checkpoint hp hcall
+  have hmn : ∀ {e m : U32}, MentionsName s'.t e m → MentionsName s.t e m :=
+    fun h => mentionsName_mono (fun i x hc => hx'.2.2.1.node hc) h
+  reframe hr using [@DenotesRow.mono, @DenotesSig.mono, @DenotesRule.mono, @DenotesKind.mono,
+    @DenotesTerm.mono, @DenotesLevel.mono, @DenotesName.mono, @ExprFp.mono, @List.Forall₂.imp, @hmn]
+    with [hx, hp'.core.envRows]
+
+/-- `flush` with no queued jobs that returns `Ok` returns its input: the queued check returns before
+`guarded`, and `transaction_result` writes only on `Err`. -/
+private theorem flush_quiescent_eq {s s' : parse.Input} (hq : s.jobs.val = [])
+    (hcall : parse.Input.flush s = .ok (.Ok (), s')) : s' = s := by
+  unfold parse.Input.flush parse.Input.flush_with_order at hcall
+  obtain ⟨r, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases r with
+  | Err e => cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok u =>
+    dsimp only at h
+    obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨⟨r1, s1⟩, hq1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    try dsimp only at h
+    unfold parse.Input.check_queued_with_order alloc.vec.Vec.is_empty at hq1
+    simp only [hq, List.isEmpty_nil, bind_ok, ↓reduceIte] at hq1
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hq1)
+    obtain ⟨result, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    unfold parse.transaction.Input.transaction_result core.result.Result.is_err at h
+    cases result with
+    | Ok _ =>
+      simp only [bind_ok, Bool.false_eq_true, ↓reduceIte] at h
+      exact (Prod.mk.inj (Result.ok_injective h)).2.symm
+    | Err _ =>
+      simp only [bind_ok, ↓reduceIte] at h
+      cases (Prod.mk.inj (Result.ok_injective h)).1
+
+/-- `flush` on a quiescent input that returns `Ok` keeps `Rep`, both arenas ways, and an empty queue. -/
+theorem rep_flush_quiescent {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    (hrep : Rep s k g ctr) (hquiesc : s.jobs.val = [])
+    (hcall : parse.Input.flush s = .ok (.Ok (), s')) :
+    Rep s' k g ctr ∧ ArenasExtend s s' ∧ ArenasExtend s' s ∧ s'.jobs.val = [] := by
+  sorry
+
+/-- `commit_checkpoint` of the innermost mark on a quiescent input closes one frame of the
+environment journal, the index maps and the module views, and pops that mark. -/
+theorem repMarks_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {rest : List SavedMark}
+    {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
+    (hp : RepPhys s rows)
+    (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
+    (hquiesc : s.jobs.val = [])
+    (hcall : parse.transaction.Input.commit_checkpoint s m.cp = .ok (.Ok (), s')) :
+    RepMarks s' { k with marks := krest } ⟨rows, rest⟩ ctr := by
+  sorry
+
+/-- `rollback` to the innermost mark `m` restores the caches from `m`'s: the rewound terms read
+`m.inpC`'s cells, the environment agrees with `m.inpC`'s, the dependency marks are `m.inpC`'s, the
+queue and pooled stores are cleared, and `refresh_context` rebuilds the context. -/
+theorem rep_caches_rollback {s s' : parse.Input} {k : Model.K} {m : SavedMark}
+    {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
+    (hp : RepPhysFailed s rows)
+    (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
+    (hc : RepCachesFailed s)
+    (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
+    RepCaches s' ⟨m.rowsC, rest⟩ := by
+  sorry
+
+/-- `rollback` to the innermost mark `m` gives `m.inpC`'s rows over the entries before its cut. -/
+theorem repRows_rollback {s s' : parse.Input} {k : Model.K} {m : SavedMark}
+    {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
+    (hp : RepPhysFailed s rows)
+    (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
+    (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
+    RepRows s' ⟨k.entries.take cut, krest, false⟩ ⟨m.rowsC, rest⟩ := by
+  sorry
+
+/-- `rollback` to the innermost mark `m` pops it: the outer marks stay well-formed over the
+restored input, and its journal, index maps and views have one frame fewer. -/
+theorem repMarks_rollback {s s' : parse.Input} {k : Model.K} {m : SavedMark}
+    {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
+    (hp : RepPhysFailed s rows)
+    (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
+    (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
+    RepMarks s' ⟨k.entries.take cut, krest, false⟩ ⟨m.rowsC, rest⟩ ctr := by
   sorry
 
 /-! ### `checkpoint`, `commit_checkpoint`, and `rollback` frames -/
 
-/-- `checkpoint` on an already-flushed unpoisoned input (`s.jobs.val = []`) pushes a `SavedMark`
-satisfying `MarkOK g.marks.length`, advances `ctr` strictly (`owner.val = ctr + 1`), and preserves
-`RepPhys`, `RepCaches`, `RepMarks`, and `RepJobs` (with `k.entries` unchanged and `k.marks`
-extended by `k.entries.length`).
-Note: full `parse.transaction.Input.checkpoint` first runs `flush` (M4) and then invokes
-`checkpoint_after_flush`; this lemma captures the transaction-opening step after flush succeeds. -/
+/-- `checkpoint_after_flush` on a flushed unpoisoned input (`s.jobs.val = []`) with a checkpoint
+identity above `ctr` pushes a `SavedMark` and restores `Rep` with `cp.owner` as the new counter
+(`k.entries` unchanged, `k.marks` extended by `k.entries.length`). `parse.transaction.Input.checkpoint`
+is `flush` followed by this step (`Flush.checkpoint_sim`). -/
 theorem rep_checkpoint_ok {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {cp : parse.transaction.Checkpoint} {tid : TokenId}
+    {owner : Option U64} {cp : parse.transaction.Checkpoint} {tid : TokenId}
     (hrep : Rep s k g ctr) (hquiesc : s.jobs.val = [])
     (hown : ctr < cp.owner.val)
-    (hcall : parse.transaction.Input.checkpoint s = .ok (.Ok cp, s')) :
+    (hcall : parse.transaction.Input.checkpoint_after_flush s owner = .ok (.Ok cp, s')) :
     ∃ (e0 : env.Environment),
       let m : SavedMark := ⟨s', cp, tid, e0, g.rows⟩
       let k' : Model.K := { k with marks := k.entries.length :: k.marks }
@@ -237,7 +1091,16 @@ theorem rep_commit_checkpoint_wrong_owner {s s' : parse.Input} {k : Model.K} {g 
     (hnot : ∀ m rest, g.marks = m :: rest → m.cp.owner ≠ cp.owner)
     (hcall : parse.transaction.Input.commit_checkpoint s cp = .ok (.Err err, s')) :
     s' = s := by
-  sorry
+  unfold parse.transaction.Input.commit_checkpoint at hcall
+  obtain ⟨r, hr, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨hiff, -⟩ := owns_checkpoint_iff hm hr
+  cases r with
+  | Ok u =>
+    obtain ⟨m, rest, hmr, ho⟩ := hiff.mp (by cases u; rfl)
+    exact absurd ho (hnot m rest hmr)
+  | Err e =>
+    simp only at hcall
+    exact (Prod.mk.inj (Result.ok_injective hcall)).2.symm
 
 /-- Rollback helper 1 (`env.Environment.rollback_transaction`): rolls back `decls`, `names`,
 `name_keys`, `name_map`, and `name_intern` to the exact rows and name arenas of `m.inpC.env`,
@@ -251,16 +1114,153 @@ theorem rollback_env_restores_rows {s : parse.Input} {e' : env.Environment}
     EnvRows e' m.rowsC ∧ NameKeysOK e' ∧ EnvNamesIn m.rowsC (arenaLen e'.names) ∧
     arenaVals e'.names = arenaVals m.inpC.env.names ∧
     arenaVals e'.name_keys = arenaVals m.inpC.env.name_keys := by
-  sorry
+  have hmk := hm.mark 0 m rfl
+  have hj : EnvJournaled s.env ((rest.reverse.map (·.e0)) ++ [m.e0]) := by
+    simpa only [List.reverse_cons, List.map_append, List.map_cons, List.map_nil] using hm.journaled
+  have hT := hmk.phys.core.keys.tables
+  have hTs := hp.keys.tables
+  have hag := hmk.agrees
+  have hlenN : m.cp.names.val = (arenaVals m.e0.names).length := by
+    rw [hmk.names, ← hag.2.2.2.2.2.2.1, arenaVals_length hT.1]
+  have hlenK : m.cp.names.val = (arenaVals m.e0.name_keys).length := by
+    rw [hmk.names, hT.2.2.1, ← hag.2.2.2.2.2.2.2, arenaVals_length hT.2.1]
+  obtain ⟨-, hag', hwN, hwK, hcc⟩ := env_rollback_journaled arcGetMutLaw hj hTs.1 hTs.2.1 hlenN hlenK hcall
+  have hA : EnvAgrees e' m.inpC.env := hag'.trans hag.symm
+  have hlen : arenaLen e'.names = arenaLen m.inpC.env.names := by
+    rw [← arenaVals_length hwN, ← arenaVals_length hT.1, hA.2.2.2.2.2.2.1]
+  exact ⟨hmk.phys.core.envRows.agree hA (Or.inl hcc), Layered.Session.NameKeysOK.agree hmk.phys.core.keys hA hwN hwK,
+    hlen ▸ hmk.phys.core.envNames, hA.2.2.2.2.2.2.1, hA.2.2.2.2.2.2.2⟩
+
+private theorem vec_drain_from_spec {v v' : alloc.vec.Vec Usize} {n : Usize}
+    {iter : alloc.vec.drain.Drain Usize alloc.alloc.Global}
+    (h : alloc.vec.Vec.drain alloc.alloc.Global (core.ops.range.RangeFrom.Insts.CoreOpsRangeRangeBounds Usize)
+      v { start := n } = .ok (iter, v')) :
+    iter.remaining = v.val.drop n.val ∧ v'.val = v.val.take n.val := by
+  unfold alloc.vec.Vec.drain core.ops.range.RangeFrom.Insts.CoreOpsRangeRangeBounds
+    core.ops.range.RangeFrom.Insts.CoreOpsRangeRangeBounds.start_bound
+    core.ops.range.RangeFrom.Insts.CoreOpsRangeRangeBounds.end_bound at h
+  simp only [bind_ok] at h
+  split at h
+  · rename_i hle
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    refine ⟨by simp [alloc.vec.Vec.len], ?_⟩
+    simp [alloc.vec.Vec.from_val, alloc.vec.Vec.len]
+  · exact absurd h (by simp)
+
+private theorem rollback_loop_nil (nm : node_memo.NodeMemo Bool) (c : parse.transaction.Checkpoint) :
+    parse.transaction.Input.rollback_loop ⟨[]⟩ nm c = .ok nm := by
+  rw [parse.transaction.Input.rollback_loop.eq_def]
+  simp only [alloc.vec.drain.Drain.Insts.CoreIterTraitsIteratorIterator.next, StdModel.drainIterator,
+    StdModel.drainNext, bind_ok]
+  rfl
+
+private theorem rollback_loop_cons (x : Usize) (xs : List Usize) (nm : node_memo.NodeMemo Bool)
+    (c : parse.transaction.Checkpoint) :
+    parse.transaction.Input.rollback_loop ⟨x :: xs⟩ nm c =
+      (if x < c.dependencies then do
+        let i1 ← node_memo.NodeMemo.impl.len core.marker.CopyBool Bool.Insts.CoreDefaultDefault nm
+        if x < i1 then do
+            let b ← node_memo.NodeMemo.get core.marker.CopyBool Bool.Insts.CoreDefaultDefault nm x
+            if b = true then do
+                let (_, nm1) ← node_memo.NodeMemo.replace core.marker.CopyBool Bool.Insts.CoreDefaultDefault nm x false
+                parse.transaction.Input.rollback_loop ⟨xs⟩ nm1 c
+              else parse.transaction.Input.rollback_loop ⟨xs⟩ nm c
+          else parse.transaction.Input.rollback_loop ⟨xs⟩ nm c
+      else parse.transaction.Input.rollback_loop ⟨xs⟩ nm c) := by
+  rw [parse.transaction.Input.rollback_loop.eq_def]
+  simp only [alloc.vec.drain.Drain.Insts.CoreIterTraitsIteratorIterator.next, StdModel.drainIterator,
+    StdModel.drainNext, bind_ok]
+  rfl
+
+private theorem rollback_loop_flags (c : parse.transaction.Checkpoint) :
+    ∀ (rem : List Usize) (nm nm' : node_memo.NodeMemo Bool),
+      parse.transaction.Input.rollback_loop ⟨rem⟩ nm c = .ok nm' →
+      nm'.len = nm.len ∧ ∀ j, (memoFlag nm' j = true ↔
+        memoFlag nm j = true ∧ ¬ (j < c.dependencies.val ∧ j < nm.len.val ∧ ∃ e ∈ rem, e.val = j)) := by
+  intro rem
+  induction rem with
+  | nil =>
+    intro nm nm' h
+    rw [rollback_loop_nil] at h
+    cases Result.ok_injective h
+    exact ⟨rfl, fun j => by simp⟩
+  | cons x xs ih =>
+    intro nm nm' h
+    rw [rollback_loop_cons] at h
+    have hmem : ∀ j, (∃ e ∈ x :: xs, e.val = j) ↔ x.val = j ∨ ∃ e ∈ xs, e.val = j := by
+      intro j; simp
+    split at h
+    · rename_i hxc
+      have hxcv : x.val < c.dependencies.val := by scalar_tac
+      obtain ⟨l, hl, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      simp only [node_memo.NodeMemo.impl.len] at hl
+      cases Result.ok_injective hl
+      split at h
+      · rename_i hxl
+        have hxlv : x.val < nm.len.val := by scalar_tac
+        obtain ⟨b, hb, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        have hbv := memo_get_flag hb
+        split at h
+        · rename_i hbt
+          obtain ⟨⟨old, nm1⟩, hrep, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+          obtain ⟨-, hlen1, hflag1⟩ := memo_replace_flag hrep
+          obtain ⟨hlenF, hF⟩ := ih _ _ h
+          refine ⟨hlenF.trans hlen1, fun j => ?_⟩
+          rw [hF j, hflag1 j, hmem, hlen1]
+          by_cases hj : j = x.val
+          · subst hj
+            simp [hxcv, hxlv]
+          · have hxj : x.val ≠ j := fun h => hj h.symm
+            simp [hj, hxj]
+        · rename_i hbf
+          obtain ⟨hlenF, hF⟩ := ih _ _ h
+          refine ⟨hlenF, fun j => ?_⟩
+          rw [hF j, hmem]
+          by_cases hj : j = x.val
+          · subst hj
+            have hf : memoFlag nm x.val = false := by rw [← hbv]; simpa using hbf
+            simp [hf]
+          · have hxj : x.val ≠ j := fun h => hj h.symm
+            simp [hxj]
+      · rename_i hxl
+        have hxlv : nm.len.val ≤ x.val := by scalar_tac
+        obtain ⟨hlenF, hF⟩ := ih _ _ h
+        refine ⟨hlenF, fun j => ?_⟩
+        rw [hF j, hmem]
+        by_cases hj : j = x.val
+        · subst hj
+          constructor
+          · rintro ⟨h1, h2⟩
+            exact ⟨h1, fun ⟨_, h4, _⟩ => absurd h4 (by omega)⟩
+          · rintro ⟨h1, h2⟩
+            exact ⟨h1, fun ⟨h3, h4, h5⟩ => h2 ⟨h3, h4, .inr h5⟩⟩
+        · have hxj : x.val ≠ j := fun h => hj h.symm
+          simp [hxj]
+    · rename_i hxc
+      have hxcv : c.dependencies.val ≤ x.val := by scalar_tac
+      obtain ⟨hlenF, hF⟩ := ih _ _ h
+      refine ⟨hlenF, fun j => ?_⟩
+      rw [hF j, hmem]
+      by_cases hj : j = x.val
+      · subst hj
+        constructor
+        · rintro ⟨h1, h2⟩
+          exact ⟨h1, fun ⟨h3, _, _⟩ => absurd h3 (by omega)⟩
+        · rintro ⟨h1, h2⟩
+          exact ⟨h1, fun ⟨h3, h4, h5⟩ => h2 ⟨h3, h4, .inr h5⟩⟩
+      · have hxj : x.val ≠ j := fun h => hj h.symm
+        simp [hxj]
 
 /-- Rollback helper 2 (`rollback_loop` + `dependencies.truncate`): undoes every dependency mark
-recorded after `m.cp.dependency_undo`, restoring `DepUndoAt` for `m.inpC` and all outer marks. -/
+recorded after `m.cp.dependency_undo`, restoring `DepUndoAt` for `m.inpC` and all outer marks.
+The live memo's cells past its length read `false` (`RepPhysFailed.depsTail`). -/
 theorem rollback_deps_restores_undo {s : parse.Input} {deps' : node_memo.NodeMemo Bool}
     {m : SavedMark} {rest : List SavedMark} {rows : U32 → Option env.Decl}
     {k : Model.K} {ctr cut : Nat} {krest : List Nat}
     {iter : alloc.vec.drain.Drain Usize alloc.alloc.Global}
     {undo' : alloc.vec.Vec Usize} {nm : node_memo.NodeMemo Bool}
     (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
+    (htail : MemoTailClear s.dependencies)
     (hdrain : alloc.vec.Vec.drain alloc.alloc.Global
       (core.ops.range.RangeFrom.Insts.CoreOpsRangeRangeBounds Usize)
       s.dependency_undo { start := m.cp.dependency_undo } = .ok (iter, undo'))
@@ -268,16 +1268,58 @@ theorem rollback_deps_restores_undo {s : parse.Input} {deps' : node_memo.NodeMem
     (htrunc : node_memo.NodeMemo.truncate core.marker.CopyBool Bool.Insts.CoreDefaultDefault
       nm m.cp.dependencies = .ok deps') :
     DepUndoAt { s with dependencies := deps', dependency_undo := undo' } m := by
-  sorry
+  have hmk := hm.mark 0 m rfl
+  obtain ⟨hle, hflag⟩ := hm.depUndo m (List.mem_cons_self ..)
+  obtain ⟨hrem, hundo⟩ := vec_drain_from_spec hdrain
+  obtain ⟨hlenN, hN⟩ := rollback_loop_flags m.cp iter.remaining s.dependencies nm hloop
+  obtain ⟨hT1, hT2⟩ := memo_truncate_flag htrunc
+  have hmTail : MemoTailClear m.inpC.dependencies := hmk.phys.core.depsTail
+  have hmLen := hmk.memoLen
+  have hlv : nm.len.val = s.dependencies.len.val := by rw [hlenN]
+  refine ⟨by simp only [hundo, List.length_take]; omega, fun j => ?_⟩
+  simp only [hundo, List.drop_take_self, List.any_nil, Bool.not_false, Bool.and_true]
+  have hdeps' : j < m.cp.dependencies.val → memoFlag deps' j = memoFlag nm j := by
+    intro hj
+    by_cases hlt : m.cp.dependencies.val < nm.len.val
+    · rw [hT2 hlt j, if_pos hj]
+    · rw [hT1 (by omega)]
+  rw [hflag j]
+  by_cases hj : j < m.cp.dependencies.val
+  · rw [hdeps' hj]
+    apply Bool.eq_iff_iff.mpr
+    rw [hN j, hrem]
+    simp only [Bool.and_eq_true, Bool.not_eq_true', List.any_eq_false, beq_iff_eq]
+    constructor
+    · rintro ⟨h1, h2⟩
+      exact ⟨h1, fun ⟨_, _, e, he, hev⟩ => h2 e he hev⟩
+    · rintro ⟨h1, h2⟩
+      refine ⟨h1, fun e he hev => ?_⟩
+      by_cases hjl : j < s.dependencies.len.val
+      · exact h2 ⟨hj, hjl, e, he, hev⟩
+      · rw [htail j (by omega)] at h1
+        cases h1
+  · have hm0 : memoFlag m.inpC.dependencies j = false := hmTail j (by omega)
+    rw [hflag j] at hm0
+    have hd0 : memoFlag deps' j = false := by
+      by_cases hlt : m.cp.dependencies.val < nm.len.val
+      · rw [hT2 hlt j, if_neg hj]
+      · rw [hT1 (by omega)]
+        apply Bool.eq_false_iff.mpr
+        intro hnm
+        rw [hN j] at hnm
+        rw [htail j (by omega)] at hnm
+        exact Bool.false_ne_true hnm.1
+    rw [hd0, hm0]
 
 /-- Rollback helper 3 (`parse.views.ModuleViews.rollback`): under `ViewsIdle` at depth
-`rest.length + 1`, rolling back to `m.cp.views` restores `ViewsIdle` at depth `rest.length`. -/
+`rest.length + 1`, rolling back to a mark saved with no view current restores `ViewsIdle` at depth
+`rest.length`. -/
 theorem rollback_views_idle {s : parse.Input} {t' : term.Terms} {e' : env.Environment}
     {mv' : parse.views.ModuleViews} {m : SavedMark} {n : Nat}
-    (hv : ViewsIdle s (n + 1))
+    (hv : ViewsIdle s (n + 1)) (hcur : m.cp.views.current = none)
     (hcall : parse.views.ModuleViews.rollback s.views t' e' m.cp.views = .ok mv') :
-    ViewsIdle { s with views := mv' } n := by
-  sorry
+    ViewsIdle { s with views := mv' } n :=
+  Layered.Session.ViewsIdle.rollback hv hcur hcall
 
 /-- `rollback` on an owned innermost checkpoint `m` (from either `Rep` or `RepFailed`) composes
 `owns_checkpoint_iff`, `rep_caches_clear_checking_stores`, `terms_freeze_phys_frame`,
@@ -290,7 +1332,6 @@ theorem rep_rollback_owned {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     (hp : RepPhysFailed s rows)
     (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
     (hc : RepCachesFailed s)
-    (hj : RepJobsFailed s)
     (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
     Rep s' ⟨k.entries.take cut, krest, false⟩ ⟨m.rowsC, rest⟩ ctr ∧
     ArenasExtend m.inpC s' ∧ ArenasExtend s' m.inpC := by
@@ -304,19 +1345,50 @@ theorem rep_rollback_wrong_owner {s s' : parse.Input} {k : Model.K} {g : RepGhos
     (hnot : ∀ m rest, g.marks = m :: rest → m.cp.owner ≠ cp.owner)
     (hcall : parse.transaction.Input.rollback s cp = .ok (.Err err, s')) :
     s' = s := by
-  sorry
+  unfold parse.transaction.Input.rollback at hcall
+  obtain ⟨r, hr, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨hiff, -⟩ := owns_checkpoint_iff hm hr
+  cases r with
+  | Ok u =>
+    obtain ⟨m, rest, hmr, ho⟩ := hiff.mp (by cases u; rfl)
+    exact absurd ho (hnot m rest hmr)
+  | Err e =>
+    simp only at hcall
+    exact (Prod.mk.inj (Result.ok_injective hcall)).2.symm
 
 
 /-- Idle view naming calls (`declaration_name` and `display_name`) under `ViewsIdle` leave the
 entire `parse.Input` untouched (`s' = s`). -/
 theorem rep_view_op_idle {s s' : parse.Input} {n : Nat} {op : ViewCallOp} {ret : U32}
     (hv : ViewsIdle s n) (hcall : op.run s = .ok (ret, s')) :
-    s' = s := by
+    s' = s :=
+  Layered.Session.ViewCallOp.run_idle hv hcall
+
+private theorem transaction_ready_failed {s : parse.Input} (hfail : s.transaction_failed = true)
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : parse.transaction.Input.transaction_ready s = .ok r) : ∃ e, r = .Err e := by
+  unfold parse.transaction.Input.transaction_ready at h
+  rw [hfail] at h
+  simp only [↓reduceIte] at h
+  obtain ⟨e, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  exact ⟨e, (Result.ok_injective h).symm⟩
+
+private theorem flush_failed {s s' : parse.Input} (hfail : s.transaction_failed = true)
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : parse.Input.flush s = .ok (r, s')) : (∃ e, r = .Err e) ∧ s' = s := by
+  unfold parse.Input.flush parse.Input.flush_with_order at h
+  obtain ⟨r0, hr0, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨e, rfl⟩ := transaction_ready_failed hfail hr0
+  have hk' : (Result.ok (core.result.Result.Err _, _) : Result _) = Result.ok (_, _) := h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hk')
+  exact ⟨⟨_, rfl⟩, rfl⟩
+
+private theorem query_failed {s s' : parse.Input} (hfail : s.transaction_failed = true)
+    {ps : alloc.vec.Vec U32} {q : parse.query.Query} {n : Usize}
+    {r : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic)}
+    (h : parse.query.Input.query s ps q n = .ok (r, s')) : (∃ e, r = .Err e) ∧ s' = s := by
   sorry
 
-/-- On a poisoned input (`s.transaction_failed = true`), every call gated by `transaction_ready`
-(`declare`, `flush`, `checkpoint`, `commit_checkpoint`, `whnf_under`, `infer_under`,
-`is_def_eq_under`) returns `.Err` without mutating `s`. -/
 theorem rep_failed_refuses_mutators {s s' : parse.Input} (hfail : s.transaction_failed = true) :
     (∀ d r, declaration.Input.declare s d = .ok (r, s') → (∃ e, r = .Err e) ∧ s' = s) ∧
     (∀ r, parse.Input.flush s = .ok (r, s') → (∃ e, r = .Err e) ∧ s' = s) ∧
@@ -329,6 +1401,74 @@ theorem rep_failed_refuses_mutators {s s' : parse.Input} (hfail : s.transaction_
       (∃ err, r = .Err err) ∧ s' = s) ∧
     (∀ ps a b n r, parse.query.Input.is_def_eq_under s ps a b n = .ok (r, s') →
       (∃ err, r = .Err err) ∧ s' = s) := by
-  sorry
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · intro d r h
+    unfold declaration.Input.declare at h
+    obtain ⟨r0, hr0, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨e, rfl⟩ := transaction_ready_failed hfail hr0
+    have hk' : (Result.ok (core.result.Result.Err _, _) : Result _) = Result.ok (_, _) := h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hk')
+    exact ⟨⟨_, rfl⟩, rfl⟩
+  · intro r h
+    exact flush_failed hfail h
+  · intro r h
+    unfold parse.transaction.Input.checkpoint at h
+    obtain ⟨⟨r1, s1⟩, hfl, hk⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨⟨e, rfl⟩, rfl⟩ := flush_failed hfail hfl
+    have hk' : (Result.ok (core.result.Result.Err _, _) : Result _) = Result.ok (_, _) := hk
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hk')
+    exact ⟨⟨_, rfl⟩, rfl⟩
+  · intro cp r h
+    unfold parse.transaction.Input.commit_checkpoint at h
+    obtain ⟨o, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases o with
+    | Err e =>
+      try simp only at h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨⟨e, rfl⟩, rfl⟩
+    | Ok _ =>
+      try simp only at h
+      obtain ⟨cm, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨sm, hsm, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      cases sm with
+      | inr p =>
+        try simp only at h
+        cases Result.ok_injective h
+        split at hsm
+        · obtain ⟨b1, -, hsm⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsm
+          split at hsm
+          · obtain ⟨e, -, hsm⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsm
+            cases Result.ok_injective hsm
+            exact ⟨⟨e, rfl⟩, rfl⟩
+          · cases Result.ok_injective hsm
+        · cases Result.ok_injective hsm
+      | inl _ =>
+        try simp only at h
+        obtain ⟨⟨r1, s1⟩, hfl, hk⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        obtain ⟨⟨e, rfl⟩, rfl⟩ := flush_failed hfail hfl
+        have hk' : (Result.ok (core.result.Result.Err _, _) : Result _) = Result.ok (_, _) := hk
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hk')
+        exact ⟨⟨_, rfl⟩, rfl⟩
+  · intro ps e n r h
+    unfold parse.query.Input.whnf_under at h
+    obtain ⟨⟨r1, s1⟩, hq, hk⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨⟨e1, rfl⟩, rfl⟩ := query_failed hfail hq
+    have hk' : (Result.ok (core.result.Result.Err _, _) : Result _) = Result.ok (_, _) := hk
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hk')
+    exact ⟨⟨_, rfl⟩, rfl⟩
+  · intro ps e n r h
+    unfold parse.query.Input.infer_under at h
+    obtain ⟨⟨r1, s1⟩, hq, hk⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨⟨e1, rfl⟩, rfl⟩ := query_failed hfail hq
+    have hk' : (Result.ok (core.result.Result.Err _, _) : Result _) = Result.ok (_, _) := hk
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hk')
+    exact ⟨⟨_, rfl⟩, rfl⟩
+  · intro ps a b n r h
+    unfold parse.query.Input.is_def_eq_under at h
+    obtain ⟨⟨r1, s1⟩, hq, hk⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨⟨e1, rfl⟩, rfl⟩ := query_failed hfail hq
+    have hk' : (Result.ok (core.result.Result.Err _, _) : Result _) = Result.ok (_, _) := hk
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hk')
+    exact ⟨⟨_, rfl⟩, rfl⟩
 
 end Layered.Stateful

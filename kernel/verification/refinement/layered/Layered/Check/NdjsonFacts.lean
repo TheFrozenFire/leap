@@ -22,7 +22,7 @@ closed declarations and the literal support. -/
 theorem builder_facts {a b : parse.Input} {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
     (hnt : NameTablesOK a.env) (hok : StoreOK a.t.u.levels a.t.scope) (henv : EnvOK a.t a.env ctx rows)
     (hdc : DeclsClosed a.t a.env) (hdep : DepClosed a) (hlit : LiteralAdmission a)
-    (hs : NameStep a.env b.env) (hx : ArenaExtends a.t.scope.nodes b.t.scope.nodes)
+    (hs : NameStep a.env b.env) (hx : TermArenasExtend a.t.scope b.t.scope)
     (hr : b.recording_deps = a.recording_deps) (ho : b.dep_graph.owner = a.dep_graph.owner)
     (hd : b.dependencies = a.dependencies) (hf : b.string_package = a.string_package) :
     DeclsClosed b.t b.env ∧ LiteralAdmission b := by
@@ -37,7 +37,7 @@ theorem builder_m1Facts {a b : parse.Input} {ctx : synthetic.Context} {rows : U3
     (hnt : NameTablesOK a.env) (hok : StoreOK a.t.u.levels a.t.scope) (henv : EnvOK a.t a.env ctx rows)
     (hdead : ∀ j ∈ a.jobs.val, j.context.live = false) (hF : M1InputFacts a)
     (hcache : CachedContextOK b) (hdepOut : DepClosed b)
-    (hs : NameStep a.env b.env) (hx : ArenaExtends a.t.scope.nodes b.t.scope.nodes)
+    (hs : NameStep a.env b.env) (hx : TermArenasExtend a.t.scope b.t.scope)
     (hflat : b.env.name_map.flat = a.env.name_map.flat) (hbase : b.base_verdicts = a.base_verdicts)
     (hjobs : b.jobs = a.jobs)
     (hr : b.recording_deps = a.recording_deps) (ho : b.dep_graph.owner = a.dep_graph.owner)
@@ -247,8 +247,8 @@ theorem const_record_m1Facts (hArcB : ArcBaseGetMutLaw) (hArc : ArcGetMutLaw) {p
   have hn := checkpoint_nodes hok.terms.nodesWF hck
   obtain ⟨-, -, -, hcells⟩ := terms_rewind_nodes_ok hArc hok (by rw [hmidT]; exact hok)
     (by rw [hmidT]; exact ArenaExtends.refl _) hn hrw
-  have hcM : ∀ k, arenaCell t.scope.nodes k = arenaCell mid.t.scope.nodes k := fun k => by rw [hcells, hmidT]
-  have hxP : ArenaExtends mid.t.scope.nodes t.scope.nodes := fun i x h => by rw [hcM]; exact h
+  have hcM : ∀ k, termCell t.scope k = termCell mid.t.scope k := fun k => by rw [hcells, hmidT]
+  have hxP : TermArenasExtend mid.t.scope t.scope := fun i x h => by rw [hcM]; exact h
   have hokM : StoreOK mid.t.u.levels mid.t.scope := by rw [hmidT]; exact hok
   refine ⟨hcache, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · have h1 : DeclsClosed t mid.env := hdcM.of_cells (funext hcM)
@@ -263,8 +263,8 @@ theorem const_record_m1Facts (hArcB : ArcBaseGetMutLaw) (hArc : ArcGetMutLaw) {p
   · exact LiteralAdmission.grow_cells hokM hdepM hlitM hxP (fun u h => h) rfl (fun nm _ sp => sp)
   · exact hjM.transport rfl hxP hdeadM
 
-theorem NodeBelow.mono {a b : verified_arena.Arena expr_ast.Node} (hx : ArenaExtends a b) {root e : U32}
-    (h : NodeBelow (arenaCell a) root e) : NodeBelow (arenaCell b) root e := by
+theorem NodeBelow.mono {a b : scope_backend.Storage} (hx : TermArenasExtend a b) {root e : U32}
+    (h : NodeBelow (termCell a) root e) : NodeBelow (termCell b) root e := by
   induction h with
   | root => exact .root
   | child _ hxa hc ih => exact .child ih (hx _ _ hxa) hc
@@ -272,7 +272,7 @@ theorem NodeBelow.mono {a b : verified_arena.Arena expr_ast.Node} (hx : ArenaExt
 /-- The declarations stay closed over fewer cells: every walk through the smaller arena is a walk through the
 larger one. -/
 theorem DeclsClosed.shrink {t t' : term.Terms} {ev : env.Environment} (h : DeclsClosed t' ev)
-    (hx : ArenaExtends t.scope.nodes t'.scope.nodes) : DeclsClosed t ev where
+    (hx : TermArenasExtend t.scope t'.scope) : DeclsClosed t ev where
   partialShape := h.partialShape
   consts m d hd root mem n hr := h.consts m d hd root mem n (hr.mono hx)
   blockMeta := h.blockMeta
@@ -281,7 +281,7 @@ theorem DeclsClosed.shrink {t t' : term.Terms} {ev : env.Environment} (h : Decls
 
 /-- The literal support stays admitted over fewer cells and fewer marks. -/
 theorem LiteralAdmission.shrink {a b : parse.Input} (h : LiteralAdmission a)
-    (hx : ArenaExtends b.t.scope.nodes a.t.scope.nodes) (hmark : ∀ u, DepMarked b u → DepMarked a u)
+    (hx : TermArenasExtend b.t.scope a.t.scope) (hmark : ∀ u, DepMarked b u → DepMarked a u)
     (hflag : b.string_package = a.string_package) (hsp : ∀ nm, Spelled a.env nm → Spelled b.env nm) :
     LiteralAdmission b := by
   refine ⟨fun hf nm mem => hsp nm (h.cached (hflag.symm.trans hf) nm mem), fun root nm hm hl => ?_⟩
@@ -341,11 +341,11 @@ theorem quot_record_m1Facts (hArc : ArcGetMutLaw) {pre post m1 mid : parse.Input
   -- the rewind restores the input's cells
   have hn := checkpoint_nodes hok.terms.nodesWF hck
   obtain ⟨-, -, -, hcells⟩ := terms_rewind_nodes_ok hArc hok (by rw [htF]; exact hokQ) (by rw [htF]; exact hxQ) hn hrw
-  have hxS : ArenaExtends t.scope.nodes mid.t.scope.nodes := fun i x h => by
+  have hxS : TermArenasExtend t.scope mid.t.scope := fun i x h => by
     rw [hcells] at h
     rw [htF]
     exact hxQ i x h
-  have hxP : ArenaExtends pre.t.scope.nodes t.scope.nodes := fun i x h => by rw [hcells]; exact h
+  have hxP : TermArenasExtend pre.t.scope t.scope := fun i x h => by rw [hcells]; exact h
   refine ⟨hcache, ?_, ?_, ?_, hdepOut, ?_, ?_⟩
   · have h1 : DeclsClosed t mid.env := hdcM.shrink hxS
     exact ⟨h1.partialShape, h1.consts, h1.blockMeta, h1.nat, h1.str⟩

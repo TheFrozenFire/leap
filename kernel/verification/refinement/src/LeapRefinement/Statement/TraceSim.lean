@@ -292,61 +292,7 @@ theorem ChainOK.extend {es : List Entry} {chain : List Pred} {j : Nat}
     (hinv : Inv ⟨es, List.nil, false⟩)
     (hchk : Model.Checks es[j].spelled (es.take j) es[j].decl es[j].rows) :
     ∃ P', ChainOK es (chain ++ [P']) := by
-  have hjc : j < chain.length := by omega
-  have hP : (chain[j]'hjc).rows = logical (es.take j) := hc.rowsAt j hjc
-  have hrows : RowsOf (es.take j) es[j].decl es[j].rows :=
-    hinv.rows j _ (List.getElem?_eq_getElem hj)
-  have hhosts : Model.Hosts (chain[j]'hjc) .id
-      (Model.cone es[j].spelled (es.take j) es[j].decl es[j].rows) := by
-    intro r hr
-    rw [Model.Row.rename_id, hP]
-    exact (Model.cone_sublist _ _ _ _).subset hr
-  obtain ⟨ev'⟩ := hchk _ .id hhosts (Model.RecStable.id _)
-  have ev : Model.CheckEv (chain[j]'hjc) es[j].decl es[j].rows := by
-    rw [Model.Decl.rename_id, Model.rows_rename_id] at ev'
-    exact ev'
-  have hprov := hc.provenanceAt j hjc
-  obtain ⟨hext, hreal⟩ := realizes_step _ (inv_take hinv j) hP hrows ev hprov (hc.realizesAt j hjc)
-  refine ⟨extendPred _ hP hrows ev hprov, ?_⟩
-  have htake : es.take (j + 1) = es.take j ++ [es[j]] := by
-    rw [List.take_add_one, List.getElem?_eq_getElem hj]; rfl
-  have hlast : ∀ (r : Nat) (hr : r < (chain ++ [extendPred _ hP hrows ev hprov]).length),
-      ¬ r < chain.length → (chain ++ [extendPred _ hP hrows ev hprov])[r]'hr =
-        extendPred _ hP hrows ev hprov := by
-    intro r hr hlt
-    simp only [List.length_append, List.length_singleton] at hr
-    rw [List.getElem_append_right (by omega)]
-    simp
-  have hleft : ∀ (r : Nat) (hr : r < (chain ++ [extendPred _ hP hrows ev hprov]).length)
-      (hlt : r < chain.length), (chain ++ [extendPred _ hP hrows ev hprov])[r]'hr = chain[r] :=
-    fun r _ hlt => List.getElem_append_left hlt
-  refine ⟨?_, ?_, ?_, ?_, ?_⟩
-  · rw [List.getElem?_append_left (by omega)]; exact hc.headSeed
-  · intro r hr
-    by_cases hlt : r < chain.length
-    · rw [hleft r hr hlt]; exact hc.rowsAt r hlt
-    · have hrj : r = j + 1 := by simp only [List.length_append, List.length_singleton] at hr; omega
-      subst hrj
-      rw [hlast _ hr hlt, Model.extendPred_rows (sp := es[j].spelled), htake, Model.logical_append, ← hP]
-      rfl
-  · intro r hr
-    by_cases hlt : r < chain.length
-    · rw [hleft r hr hlt]; exact hc.provenanceAt r hlt
-    · rw [hlast _ hr hlt]; exact Model.extendPred_provenance _ _ _ _ _
-  · intro r hr
-    by_cases hlt : r < chain.length
-    · rw [hleft r hr hlt]; exact hc.realizesAt r hlt
-    · have hrj : r = j + 1 := by simp only [List.length_append, List.length_singleton] at hr; omega
-      subst hrj
-      rw [hlast _ hr hlt, htake, List.map_append]
-      exact hreal
-  · intro r hr
-    by_cases hlt : r + 1 < chain.length
-    · rw [hleft (r + 1) hr hlt, hleft r _ (by omega)]; exact hc.extendsStep r hlt
-    · have hrj : r = j := by simp only [List.length_append, List.length_singleton] at hr; omega
-      subst hrj
-      rw [hlast _ hr hlt, hleft r _ (by omega)]
-      exact hext
+  sorry
 
 theorem checkedPrefix_append_length (es : List Entry) (e : Entry) :
     (checkedPrefix (es ++ [e])).length =

@@ -14,7 +14,7 @@ on the slots the derivation rules read outside the gated literals.
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Kernel Leap.Refinement.Terms
-open Leap.EndStatement (arenaCell)
+open Leap.EndStatement (arenaCell termCell)
 open Layered.Terms Layered.Nbe Layered.Nbe.Physical
 
 namespace Layered.Check
@@ -46,7 +46,7 @@ theorem ConvReplays.lit (hL : LitFrame W g F k' T Δ) {a b : CVal} (h : ConvRepl
 
 theorem ParamCert.lit (hL : LitFrame W g F k' T Δ) {en : nbe.Engine} {d p : U32} (h : ParamCert W T Δ en d p)
     (hd : LitTerm W g F d)
-    (hpt : ∀ i pt o, arenaCell en.t.scope.nodes p.val = some (.Free i) → en.locals.val[i.val]? = some (pt, o) →
+    (hpt : ∀ i pt o, termCell en.t.scope p.val = some (.Free i) → en.locals.val[i.val]? = some (pt, o) →
       LitTerm W g F pt) :
     ParamCert { W with known := k' } T Δ en d p := by
   obtain ⟨i, pt, o, va, vb, hc, hl, hRa, hRb, hcv⟩ := h
@@ -66,7 +66,7 @@ theorem CtorArg.lit (hL : LitFrame W g F k' T Δ) {ck ck' : check.Checker} {np :
     {sh sh' : alloc.vec.Vec (Option (U32 × Usize))}
     (h : CtorArg rows W T Δ ck ck' np ps ul f inds lvls count ra a x q qs rf rf' sh sh')
     (ha : LitTerm W g F a)
-    (hpt : count < np.val → ∀ i pt o, arenaCell ck'.en.t.scope.nodes x.val = some (.Free i) →
+    (hpt : count < np.val → ∀ i pt o, termCell ck'.en.t.scope x.val = some (.Free i) →
       ck'.en.locals.val[i.val]? = some (pt, o) → LitTerm W g F pt) :
     CtorArg rows { W with known := k' } T Δ ck ck' np ps ul f inds lvls count ra a x q qs rf rf' sh sh' := by
   refine ⟨fun hlt => ?_, fun hge => ?_⟩
@@ -78,11 +78,11 @@ theorem CtorArg.lit (hL : LitFrame W g F k' T Δ) {ck ck' : check.Checker} {np :
 theorem CtorStep.lit (hL : LitFrame W g F k' T Δ) {ckF : check.Checker} {np : Usize} {ps : Slice U32} {ul : Lvl}
     {f : inductive.Fields} {inds : Slice inductive.Ind} {lvls : Slice U32}
     {s s' : List (U32 × RawTerm) × alloc.vec.Vec U32 × alloc.vec.Vec (Option (U32 × Usize))} {a x : U32}
-    (hn : ∀ y, W.node y = arenaCell ckF.en.t.scope.nodes y.val)
+    (hn : ∀ y, W.node y = termCell ckF.en.t.scope y.val)
     (h : CtorStep rows W T Δ ckF np ps ul f inds lvls s a x s')
-    (ha : ∀ ra, RawTermDenotes (arenaCell ckF.en.t.scope.nodes) a ra → ¬ RawHasLit g ra ∧ ∀ i, ¬ RawFree ra i)
+    (ha : ∀ ra, RawTermDenotes (termCell ckF.en.t.scope) a ra → ¬ RawHasLit g ra ∧ ∀ i, ¬ RawFree ra i)
     (hF : ∀ q ∈ s.1, F q.1.val)
-    (hpt : s.1.length < np.val → ∀ i pt o, arenaCell ckF.en.t.scope.nodes x.val = some (.Free i) →
+    (hpt : s.1.length < np.val → ∀ i pt o, termCell ckF.en.t.scope x.val = some (.Free i) →
       ckF.en.locals.val[i.val]? = some (pt, o) → LitTerm W g F pt) :
     CtorStep rows { W with known := k' } T Δ ckF np ps ul f inds lvls s a x s' := by
   obtain ⟨ck0, q, ra, d, h1, h2, h3, h4, h5, hra, hd, harg⟩ := h
@@ -109,16 +109,16 @@ theorem CtorStep.prefix {W' : World} {ckF : check.Checker} {np : Usize} {ps : Sl
 
 theorem CtorTele.lit (hL : LitFrame W g F k' T Δ) {ckF : check.Checker} {np : Usize} {ps : Slice U32} {ul : Lvl}
     {f : inductive.Fields} {inds : Slice inductive.Ind} {lvls : Slice U32}
-    (hn : ∀ y, W.node y = arenaCell ckF.en.t.scope.nodes y.val)
+    (hn : ∀ y, W.node y = termCell ckF.en.t.scope y.val)
     {s s'' : List (U32 × RawTerm) × alloc.vec.Vec U32 × alloc.vec.Vec (Option (U32 × Usize))} {e ef : U32}
     {xs : List U32}
-    (h : CtorTele (arenaCell ckF.en.t.scope.nodes) (CtorStep rows W T Δ ckF np ps ul f inds lvls) s e xs s'' ef) :
-    (∃ r, RawTermDenotes (arenaCell ckF.en.t.scope.nodes) e r ∧ ¬ RawHasLit g r ∧ ∀ i, ¬ RawFree r i) →
+    (h : CtorTele (termCell ckF.en.t.scope) (CtorStep rows W T Δ ckF np ps ul f inds lvls) s e xs s'' ef) :
+    (∃ r, RawTermDenotes (termCell ckF.en.t.scope) e r ∧ ¬ RawHasLit g r ∧ ∀ i, ¬ RawFree r i) →
     (∀ q ∈ s''.1, F q.1.val) →
-    List.Forall₂ (VarOK ckF.en.t.scope.nodes ckF.en.locals) xs (s''.1.drop s.1.length) →
+    List.Forall₂ (VarOK ckF.en.t.scope ckF.en.locals) xs (s''.1.drop s.1.length) →
     (∀ k (hk : k < s''.1.length), k < np.val → ∀ ty v, ckF.en.locals.val[(s''.1[k]'hk).1.val]? = some (ty, v) →
       LitTerm W g F ty) →
-    CtorTele (arenaCell ckF.en.t.scope.nodes) (CtorStep rows { W with known := k' } T Δ ckF np ps ul f inds lvls)
+    CtorTele (termCell ckF.en.t.scope) (CtorStep rows { W with known := k' } T Δ ckF np ps ul f inds lvls)
       s e xs s'' ef ∧ ∃ t, s''.1 = s.1 ++ t := by
   induction h with
   | stop hc hnp => exact fun _ _ _ _ => ⟨.stop hc hnp, [], by simp⟩
@@ -136,13 +136,13 @@ theorem CtorTele.lit (hL : LitFrame W g F k' T Δ) {ckF : check.Checker} {np : U
     rw [hdrop] at hVar
     obtain ⟨hVx, hVrest⟩ := List.forall₂_cons.mp hVar
     obtain ⟨hT', t, ht⟩ := ih ⟨rb, hrb, fun h' => hl (.inr h'), fun i hi => hfr i (.inr hi)⟩ hF hVrest hpt
-    have ha : ∀ ra', RawTermDenotes (arenaCell ckF.en.t.scope.nodes) a ra' →
+    have ha : ∀ ra', RawTermDenotes (termCell ckF.en.t.scope) a ra' →
         ¬ RawHasLit g ra' ∧ ∀ i, ¬ RawFree ra' i := by
       intro ra' hra'
       cases RawTermDenotes.functional hra' hra
       exact ⟨fun h' => hl (.inl h'), fun i hi => hfr i (.inl hi)⟩
     have hF0 : ∀ q ∈ s0.1, F q.1.val := fun q' hq' => hF q' (by rw [ht, hq]; simp [hq'])
-    have hpt0 : s0.1.length < np.val → ∀ i pt o, arenaCell ckF.en.t.scope.nodes x.val = some (.Free i) →
+    have hpt0 : s0.1.length < np.val → ∀ i pt o, termCell ckF.en.t.scope x.val = some (.Free i) →
         ckF.en.locals.val[i.val]? = some (pt, o) → LitTerm W g F pt := by
       intro hlt i pt o hcx hloc
       obtain ⟨ty, val, hcx', hloc', -⟩ := hVx
@@ -159,11 +159,11 @@ gated literal in the table, as the evaluations of their type terms. -/
 theorem litTable_of_run {W : World} {g : LitGate} {k' : nbe.Known} {T : LocalTable} {Δ : Ctx}
     {en : nbe.Engine} {qs : List (U32 × RawTerm)}
     (hK : KnownAgrees W.known k' g) (hW : LitWorld W g (fun _ => False))
-    (hn : ∀ x, W.node x = arenaCell en.t.scope.nodes x.val)
+    (hn : ∀ x, W.node x = termCell en.t.scope x.val)
     (hopen : ∀ lid l, T Δ.context lid = some l →
       ∃ tyE, en.locals.val[l.index]? = some (tyE, l.value) ∧ Replays W T Δ (.eval CEnv.empty tyE l.ty))
     (hloc : ∀ q ∈ qs, ∃ ty, en.locals.val[q.1.val]? = some (ty, none) ∧
-      RawTermDenotes (arenaCell en.t.scope.nodes) ty q.2)
+      RawTermDenotes (termCell en.t.scope) ty q.2)
     (hraw : ∀ k (hk : k < qs.length), ¬ RawHasLit g (qs[k]'hk).2 ∧
       ∀ i, RawFree (qs[k]'hk).2 i → ∃ j, ∃ hj : j < k, (qs[j]'(by omega)).1.val = i) :
     LitTable W g (fun i => ∃ q ∈ qs, q.1.val = i) T Δ.context := by
@@ -212,8 +212,8 @@ theorem CtorTele.fieldRaws {rows : U32 → Option env.Decl} {W : World} {T : Loc
     {inds : Slice inductive.Ind} {lvls : Slice U32} {g : LitGate}
     {s s'' : List (U32 × RawTerm) × alloc.vec.Vec U32 × alloc.vec.Vec (Option (U32 × Usize))} {e ef : U32}
     {xs : List U32}
-    (h : CtorTele (arenaCell ckF.en.t.scope.nodes) (CtorStep rows W T Δ ckF np ps ul f inds lvls) s e xs s'' ef) :
-    (∃ r, RawTermDenotes (arenaCell ckF.en.t.scope.nodes) e r ∧ ¬ RawHasLit g r ∧ ∀ i, ¬ RawFree r i) →
+    (h : CtorTele (termCell ckF.en.t.scope) (CtorStep rows W T Δ ckF np ps ul f inds lvls) s e xs s'' ef) :
+    (∃ r, RawTermDenotes (termCell ckF.en.t.scope) e r ∧ ¬ RawHasLit g r ∧ ∀ i, ¬ RawFree r i) →
     ∀ k (hk : k < s''.1.length), s.1.length ≤ k → np.val ≤ k →
       ¬ RawHasLit g (s''.1[k]'hk).2 ∧
         (∀ i, RawFree (s''.1[k]'hk).2 i → ∃ j, ∃ hj : j < k, (s''.1[j]'(by omega)).1.val = i) ∧
@@ -258,18 +258,18 @@ theorem ctorWalk_lit {rows : U32 → Option env.Decl} {W : World} {g : LitGate} 
     {Δ : Ctx} {ckF : check.Checker} {np : Usize} {ps : Slice U32} {ul : Lvl} {f : inductive.Fields}
     {inds : Slice inductive.Ind} {lvls : Slice U32} {e ef : U32} {xs : List U32} {sF : CtorWalkState}
     (hK : KnownAgrees W.known k' g) (hW : LitWorld W g (fun _ => False))
-    (hn : ∀ y, W.node y = arenaCell ckF.en.t.scope.nodes y.val)
+    (hn : ∀ y, W.node y = termCell ckF.en.t.scope y.val)
     (hopen : ∀ lid l, T Δ.context lid = some l →
       ∃ tyE, ckF.en.locals.val[l.index]? = some (tyE, l.value) ∧ Replays W T Δ (.eval CEnv.empty tyE l.ty))
-    (hct : CtorTele (arenaCell ckF.en.t.scope.nodes) (CtorStep rows W T Δ ckF np ps ul f inds lvls)
+    (hct : CtorTele (termCell ckF.en.t.scope) (CtorStep rows W T Δ ckF np ps ul f inds lvls)
       ([], alloc.vec.Vec.new U32, alloc.vec.Vec.new (Option (U32 × Usize))) e xs sF ef)
-    (hOR : OpenedRun ckF.en.t.scope.nodes ckF.en.locals xs sF.1)
-    (hrc : ∃ r, RawTermDenotes (arenaCell ckF.en.t.scope.nodes) e r ∧ ¬ RawHasLit g r ∧ ∀ i, ¬ RawFree r i)
+    (hOR : OpenedRun ckF.en.t.scope ckF.en.locals xs sF.1)
+    (hrc : ∃ r, RawTermDenotes (termCell ckF.en.t.scope) e r ∧ ¬ RawHasLit g r ∧ ∀ i, ¬ RawFree r i)
     (hparams : ∀ k (hk : k < sF.1.length), k < np.val → ¬ RawHasLit g (sF.1[k]'hk).2 ∧
       (∀ i, RawFree (sF.1[k]'hk).2 i → ∃ j, ∃ hj : j < k, (sF.1[j]'(by omega)).1.val = i) ∧
       ∃ ty, ckF.en.locals.val[(sF.1[k]'hk).1.val]? = some (ty, none)) :
     LitFrame W g (fun i => ∃ q ∈ sF.1, q.1.val = i) k' T Δ ∧
-    CtorTele (arenaCell ckF.en.t.scope.nodes) (CtorStep rows { W with known := k' } T Δ ckF np ps ul f inds lvls)
+    CtorTele (termCell ckF.en.t.scope) (CtorStep rows { W with known := k' } T Δ ckF np ps ul f inds lvls)
       ([], alloc.vec.Vec.new U32, alloc.vec.Vec.new (Option (U32 × Usize))) e xs sF ef ∧
     ∀ lid l, T Δ.context lid = some l → (∃ q ∈ sF.1, q.1.val = l.index) →
       ∃ tyE, ckF.en.locals.val[l.index]? = some (tyE, l.value) ∧
@@ -284,7 +284,7 @@ theorem ctorWalk_lit {rows : U32 → Option env.Decl} {W : World} {g : LitGate} 
     · obtain ⟨h1, h2, a1, h3⟩ := CtorTele.fieldRaws hct hrc k hk (Nat.zero_le _) (by omega)
       exact ⟨h1, h2, a1, h3⟩
   have hloc : ∀ q ∈ sF.1, ∃ ty, ckF.en.locals.val[q.1.val]? = some (ty, none) ∧
-      RawTermDenotes (arenaCell ckF.en.t.scope.nodes) ty q.2 := by
+      RawTermDenotes (termCell ckF.en.t.scope) ty q.2 := by
     intro q hq
     obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hq
     obtain ⟨-, -, ty, hty⟩ := hraw k hk
@@ -354,7 +354,7 @@ theorem CtorTele.param_handles {rows : U32 → Option env.Decl} {W : World} {T :
     {inds : Slice inductive.Ind} {lvls : Slice U32}
     {s s'' : List (U32 × RawTerm) × alloc.vec.Vec U32 × alloc.vec.Vec (Option (U32 × Usize))} {e ef : U32}
     {xs : List U32}
-    (h : CtorTele (arenaCell ckF.en.t.scope.nodes) (CtorStep rows W T Δ ckF np ps ul f inds lvls) s e xs s'' ef) :
+    (h : CtorTele (termCell ckF.en.t.scope) (CtorStep rows W T Δ ckF np ps ul f inds lvls) s e xs s'' ef) :
     ∀ k (hk : k < xs.length), s.1.length + k < np.val → ps.val[s.1.length + k]? = some (xs[k]'hk) := by
   induction h with
   | stop _ _ => intro k hk; simp at hk

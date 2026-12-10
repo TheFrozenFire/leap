@@ -1,5 +1,6 @@
 module
 
+public import LeapRefinement.Terms.ArenaWF
 public import LeapRefinement.Levels.Compare
 import all Init.Data.List.Control
 
@@ -110,7 +111,7 @@ private theorem compare_split {source a b cs p}
 
 /-- Returning `true` from `verified_universe.compare` is sound at every natural branch valuation. -/
 theorem compare_sound (source : Kernel.verified_arena.Arena Kernel.level_ast.Univ) (a b : U32)
-    (hw : InMemoryArenaWF source) :
+    (hw : ArenaWF source) :
     ∀ cs, Kernel.verified_universe.compare source a b cs = ok true →
       CompareValid source a b cs.val := by
   partial_induct Kernel.verified_universe.compare
@@ -152,7 +153,7 @@ theorem compare_sound (source : Kernel.verified_arena.Arena Kernel.level_ast.Uni
 /-- `verified_universe.less_or_equal` returning `true` implies `u ≤ v` in `Metalean.Level`. -/
 theorem less_or_equal_sound {source : Kernel.verified_arena.Arena Kernel.level_ast.Univ}
     {ps : List U32} {hnodup : ps.Nodup} {a b : U32} {u v : Level ps.length}
-    (hw : InMemoryArenaWF source)
+    (hw : ArenaWF source)
     (hu : UnivDenotes (arenaCell source) ps hnodup a u)
     (hv : UnivDenotes (arenaCell source) ps hnodup b v)
     (h : Kernel.verified_universe.less_or_equal source a b = ok true) :
@@ -167,7 +168,7 @@ theorem less_or_equal_sound {source : Kernel.verified_arena.Arena Kernel.level_a
 /-- `verified_universe.equivalent` returning `true` implies exact equality `u = v` in `Metalean.Level`. -/
 theorem equivalent_sound {source : Kernel.verified_arena.Arena Kernel.level_ast.Univ}
     {ps : List U32} {hnodup : ps.Nodup} {a b : U32} {u v : Level ps.length}
-    (hw : InMemoryArenaWF source)
+    (hw : ArenaWF source)
     (hu : UnivDenotes (arenaCell source) ps hnodup a u)
     (hv : UnivDenotes (arenaCell source) ps hnodup b v)
     (h : Kernel.verified_universe.equivalent source a b = ok true) :
@@ -182,7 +183,7 @@ theorem equivalent_sound {source : Kernel.verified_arena.Arena Kernel.level_ast.
 /-- `universe.Terms.level_eq` returning `true` implies `u = v` in `Metalean.Level`. -/
 theorem terms_level_eq_sound {t : Kernel.term.Terms}
     {ps : List U32} {hnodup : ps.Nodup} {a b : U32} {u v : Level ps.length}
-    (hw : InMemoryArenaWF t.u.levels)
+    (hw : ArenaWF t.u.levels)
     (hu : UnivDenotes (arenaCell t.u.levels) ps hnodup a u)
     (hv : UnivDenotes (arenaCell t.u.levels) ps hnodup b v)
     (h : Kernel.universe.Terms.level_eq t a b = ok true) :
@@ -205,7 +206,7 @@ def LevelArenaEarlier (source : Kernel.verified_arena.Arena Kernel.level_ast.Uni
 /-- `verified_universe.definitely_positive` returning `true` implies `0 < u.eval ν` at every valuation. -/
 theorem definitely_positive_sound {source : Kernel.verified_arena.Arena Kernel.level_ast.Univ}
     {ps : List U32} {hnodup : ps.Nodup} {a : U32} {u : Level ps.length}
-    (hw : InMemoryArenaWF source)
+    (hw : ArenaWF source)
     (hu : UnivDenotes (arenaCell source) ps hnodup a u)
     (h : Kernel.verified_universe.definitely_positive source a = ok true) :
     ∀ ν, 0 < u.eval ν := by
@@ -215,7 +216,7 @@ theorem definitely_positive_sound {source : Kernel.verified_arena.Arena Kernel.l
     rw [Kernel.verified_universe.definitely_positive.eq_def] at h
     simp only [lift, bind_ok] at h
     obtain ⟨o, ho, h⟩ := bind_eq_ok h
-    have hn := arena_try_get ho hw
+    have hn := (arenaCell_of_try_get ho).symm
     simp only [U32.cast_Usize_val_eq, hi] at hn
     rw [hn] at h
     simp at h
@@ -223,7 +224,7 @@ theorem definitely_positive_sound {source : Kernel.verified_arena.Arena Kernel.l
     rw [Kernel.verified_universe.definitely_positive.eq_def] at h
     simp only [lift, bind_ok] at h
     obtain ⟨o, ho, h⟩ := bind_eq_ok h
-    have hn := arena_try_get ho hw
+    have hn := (arenaCell_of_try_get ho).symm
     simp only [U32.cast_Usize_val_eq, hi] at hn
     rw [hn] at h
     simp at h
@@ -234,7 +235,7 @@ theorem definitely_positive_sound {source : Kernel.verified_arena.Arena Kernel.l
     rw [Kernel.verified_universe.definitely_positive.eq_def] at h
     simp only [lift, bind_ok] at h
     obtain ⟨o, ho, h⟩ := bind_eq_ok h
-    have hn := arena_try_get ho hw
+    have hn := (arenaCell_of_try_get ho).symm
     simp only [U32.cast_Usize_val_eq, hi] at hn
     rw [hn] at h
     dsimp only at h
@@ -258,7 +259,7 @@ theorem definitely_positive_sound {source : Kernel.verified_arena.Arena Kernel.l
     rw [Kernel.verified_universe.definitely_positive.eq_def] at h
     simp only [lift, bind_ok] at h
     obtain ⟨o, ho, h⟩ := bind_eq_ok h
-    have hn := arena_try_get ho hw
+    have hn := (arenaCell_of_try_get ho).symm
     simp only [U32.cast_Usize_val_eq, hi] at hn
     rw [hn] at h
     dsimp only at h
@@ -276,7 +277,7 @@ theorem definitely_positive_sound {source : Kernel.verified_arena.Arena Kernel.l
 at the all-zero valuation, refuting universal positivity. -/
 theorem definitely_not_positive_zero {source : Kernel.verified_arena.Arena Kernel.level_ast.Univ}
     {ps : List U32} {hnodup : ps.Nodup} {a : U32} {u : Level ps.length}
-    (hw : InMemoryArenaWF source) (hearl : LevelArenaEarlier source)
+    (hw : ArenaWF source) (hearl : LevelArenaEarlier source)
     (hu : UnivDenotes (arenaCell source) ps hnodup a u)
     (h : Kernel.verified_universe.definitely_positive source a = ok false) :
     u.eval (fun _ => 0) = 0 := by
@@ -291,7 +292,7 @@ theorem definitely_not_positive_zero {source : Kernel.verified_arena.Arena Kerne
     rw [Kernel.verified_universe.definitely_positive.eq_def] at h
     simp only [lift, bind_ok] at h
     obtain ⟨o, ho, h⟩ := bind_eq_ok h
-    have hn := arena_try_get ho hw
+    have hn := (arenaCell_of_try_get ho).symm
     simp only [U32.cast_Usize_val_eq, hi] at hn
     rw [hn] at h
     simp [hfwd] at h
@@ -301,7 +302,7 @@ theorem definitely_not_positive_zero {source : Kernel.verified_arena.Arena Kerne
     rw [Kernel.verified_universe.definitely_positive.eq_def] at h
     simp only [lift, bind_ok] at h
     obtain ⟨o, ho, h⟩ := bind_eq_ok h
-    have hn := arena_try_get ho hw
+    have hn := (arenaCell_of_try_get ho).symm
     simp only [U32.cast_Usize_val_eq, hi] at hn
     rw [hn] at h
     dsimp only at h
@@ -326,7 +327,7 @@ theorem definitely_not_positive_zero {source : Kernel.verified_arena.Arena Kerne
     rw [Kernel.verified_universe.definitely_positive.eq_def] at h
     simp only [lift, bind_ok] at h
     obtain ⟨o, ho, h⟩ := bind_eq_ok h
-    have hn := arena_try_get ho hw
+    have hn := (arenaCell_of_try_get ho).symm
     simp only [U32.cast_Usize_val_eq, hi] at hn
     rw [hn] at h
     dsimp only at h
@@ -388,7 +389,7 @@ private theorem contains_list_u32 (xs : List U32) (p : U32) :
 /-- `verified_level_scope.allowed` returning `true` certifies `SafeScopedUniv` directly
 (no preexisting reading hypothesis required). -/
 theorem allowed_safe_scoped (source : Kernel.verified_arena.Arena Kernel.level_ast.Univ)
-    (ps : Slice U32) (hw : InMemoryArenaWF source) :
+    (ps : Slice U32) (hw : ArenaWF source) :
     ∀ index, Kernel.verified_level_scope.allowed source index ps = ok true →
       SafeScopedUniv (arenaCell source) ps.val index := by
   partial_induct Kernel.verified_level_scope.allowed
@@ -396,7 +397,7 @@ theorem allowed_safe_scoped (source : Kernel.verified_arena.Arena Kernel.level_a
   dsimp only at h
   simp only [lift, bind_ok] at h
   obtain ⟨o, ho, h⟩ := bind_eq_ok h
-  have he := arena_try_get ho hw
+  have he := (arenaCell_of_try_get ho).symm
   simp only [U32.cast_Usize_val_eq] at he
   cases o with
   | none => simp at h
@@ -460,7 +461,7 @@ theorem SafeScopedUniv.toRawUnivDenotes {levels : Nat → Option Kernel.level_as
 
 /-- `verified_level_scope.allowed` returning `true` under `ps.val.Nodup` yields `UnivDenotes`. -/
 theorem allowed_univ_denotes {source : Kernel.verified_arena.Arena Kernel.level_ast.Univ}
-    {ps : Slice U32} (hw : InMemoryArenaWF source) (hnodup : ps.val.Nodup) {index : U32}
+    {ps : Slice U32} (hw : ArenaWF source) (hnodup : ps.val.Nodup) {index : U32}
     (h : Kernel.verified_level_scope.allowed source index ps = ok true) :
     ∃ u : Level ps.val.length, UnivDenotes (arenaCell source) ps.val hnodup index u := by
   obtain ⟨r, hr⟩ := SafeScopedUniv.toRawUnivDenotes hnodup (allowed_safe_scoped source ps hw index h)
@@ -534,7 +535,7 @@ theorem lookup_spec {ps args n out}
 argument slot decodes to `.Param params[k]` in `source`. -/
 theorem identity_loop_spec (params args : Slice U32)
     (source : Kernel.verified_arena.Arena Kernel.level_ast.Univ)
-    (hw : InMemoryArenaWF source) (hlen : params.val.length = args.val.length) :
+    (hw : ArenaWF source) (hlen : params.val.length = args.val.length) :
     ∀ i, Kernel.verified_level_subst.identity_loop params args source i = ok (Sum.inr ()) →
       ∀ (k : Nat) (hk : k < params.val.length), i.val ≤ k →
         arenaCell source (args.val[k]'(by omega)).val = some (.Param (params.val[k]'hk)) := by
@@ -554,7 +555,7 @@ theorem identity_loop_spec (params args : Slice U32)
       split at hs
       · simp at hs
       · obtain ⟨u, hu, hs⟩ := bind_eq_ok hs
-        have hu' := arena_get hu hw
+        have hu' := arenaCell_of_get hu
         simp only [U32.cast_Usize_val_eq] at hu'
         cases u with
         | Param nm =>
@@ -590,7 +591,7 @@ theorem identity_loop_spec (params args : Slice U32)
 /-- `verified_level_subst.identity` returning `true` certifies exact length match and that every
 argument handle `args[i]` reads as `RawLevel.param i` (and `Level.param i`). -/
 theorem identity_sound {source : Kernel.verified_arena.Arena Kernel.level_ast.Univ}
-    {params args : Slice U32} (hw : InMemoryArenaWF source)
+    {params args : Slice U32} (hw : ArenaWF source)
     (h : Kernel.verified_level_subst.identity source params args = ok true) :
     ∃ (hlen : params.val.length = args.val.length),
       ∀ (i : Fin params.val.length),

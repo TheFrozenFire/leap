@@ -164,7 +164,7 @@ evaluating a free-variable-free term `e` in a context-independent environment `e
 to the denoted source expression `(e'{ls}).subst sub`. -/
 theorem nbe_eval_sound {W : World} {g : GenContextC} {G : Ghost} {Δ : Ctx}
     {en en' : nbe.Engine} {env1 : nbe.EnvId} {e : U32} {σ : CEnv}
-    {r : core.result.Result nbe.V nbe.Failure}
+    {r : core.result.Result nbe.V nbe.Fail}
     (hkm : GenKnownMatch W g)
     (hinv : Inv W G Δ en)
     (henv : EnvRep (EngineRd en) env1 σ)
@@ -231,7 +231,7 @@ weak-head normalizing a context-independent value `v` preserves `Inv` and produc
 whose logical meaning `r'` is definitionally equal in `Metalean` to `v`'s meaning `e`. -/
 theorem nbe_whnf_sound {W : World} {g : GenContextC} {G : Ghost} {Δ : Ctx}
     {en en' : nbe.Engine} {v : nbe.V} {a : CVal}
-    {r : core.result.Result nbe.V nbe.Failure}
+    {r : core.result.Result nbe.V nbe.Fail}
     (hkm : GenKnownMatch W g)
     (hinv : Inv W G Δ en)
     (hread : ReadsVal (EngineRd en) v a)
@@ -290,7 +290,7 @@ produces a denoted Metalean term `e'` and inferred type `T'` with `L.E[Γ] ⊢ e
 and uniqueness across alternate readings `e₂`, with **no** prior typing assumption on `e`. -/
 theorem nbe_infer_full_sound {W : World} {g : GenContextC} {G : Ghost} {Δ : Ctx}
     {en en' : nbe.Engine} {env1 : nbe.EnvId} {e : U32} {σ : CEnv}
-    {r : core.result.Result nbe.V nbe.Failure}
+    {r : core.result.Result nbe.V nbe.Fail}
     (hkm : GenKnownMatch W g)
     (hinv : Inv W G Δ en)
     (hsafe : Δ.unsafe_ = false)
@@ -364,7 +364,7 @@ inference-only mode on a typed term `(e'{ls}).subst sub` returns a type `τ` who
 `T'` types `(e'{ls}).subst sub` in `Metalean`. -/
 theorem nbe_infer_io_sound {W : World} {g : GenContextC} {G : Ghost} {Δ : Ctx}
     {en en' : nbe.Engine} {env1 : nbe.EnvId} {e : U32} {σ : CEnv}
-    {r : core.result.Result nbe.V nbe.Failure}
+    {r : core.result.Result nbe.V nbe.Fail}
     (hkm : GenKnownMatch W g)
     (hinv : Inv W G Δ en)
     (henv : EnvRep (EngineRd en) env1 σ)
@@ -428,8 +428,8 @@ theorem nbe_infer_io_sound {W : World} {g : GenContextC} {G : Ghost} {Δ : Ctx}
 
 private theorem convSpec_metalean_sound {W : World} {g : GenContextC} {G : Ghost} {Δ : Ctx}
     {en en' : nbe.Engine} {x y : nbe.V} {ax ay : CVal}
-    {r : core.result.Result Bool nbe.Failure}
-    {fn : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool nbe.Failure) × nbe.Engine)}
+    {r : core.result.Result Bool nbe.Fail}
+    {fn : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)}
     (hspec : ConvTypesSpec W fn)
     (hkm : GenKnownMatch W g)
     (hinv : Inv W G Δ en)
@@ -484,7 +484,7 @@ when `Engine::conv` returns `Ok true` on two context-independent values `x, y`, 
 expressions `e₁ : T₁`, `e₂ : T₂` they represent are definitionally equal (`L.E[Γ] ⊢ e₁ ≡ e₂ : T₁`). -/
 theorem nbe_conv_sound {W : World} {g : GenContextC} {G : Ghost} {Δ : Ctx}
     {en en' : nbe.Engine} {x y : nbe.V} {ax ay : CVal}
-    {r : core.result.Result Bool nbe.Failure}
+    {r : core.result.Result Bool nbe.Fail}
     (hkm : GenKnownMatch W g)
     (hinv : Inv W G Δ en)
     (hx : ReadsVal (EngineRd en) x ax)
@@ -515,7 +515,7 @@ Metalean expressions `e₁ : T₁`, `e₂ : T₂` they represent are definitiona
 and in particular `L.E[Γ] ⊢ e₁ ≡ e₂ typ` whenever both are well-typed types. -/
 theorem nbe_conv_types_sound {W : World} {g : GenContextC} {G : Ghost} {Δ : Ctx}
     {en en' : nbe.Engine} {x y : nbe.V} {ax ay : CVal}
-    {r : core.result.Result Bool nbe.Failure}
+    {r : core.result.Result Bool nbe.Fail}
     (hkm : GenKnownMatch W g)
     (hinv : Inv W G Δ en)
     (hx : ReadsVal (EngineRd en) x ax)
@@ -546,7 +546,7 @@ in a safe scope (`Δ.unsafe_ = false`), `ty` denotes a closed Metalean type `e'`
 `L.E[Γ] ⊢ e'.wkClosed : .sort lv` at the exact universe level `lv` denoted by `l`. -/
 theorem nbe_check_telescope_sound {W : World} {g : GenContextC} {G : Ghost} {Δ : Ctx}
     {en en' : nbe.Engine} {ty : U32}
-    {r : core.result.Result U32 nbe.Failure}
+    {r : core.result.Result U32 nbe.Fail}
     (hkm : GenKnownMatch W g)
     (hinv : Inv W G Δ en)
     (hsafe : Δ.unsafe_ = false)
@@ -618,7 +618,7 @@ composes `OuterNbe.check_value_sound` with `derives_sound`, yielding `MotiveChec
 frame (including open checker locals) matching `G'.locals` at `Δ.context` and `Δ.scope`. -/
 theorem nbe_check_value_sound {W : World} {g : GenContextC} {G : Ghost} {Δ : Ctx}
     {en en' : nbe.Engine} {value ty : U32}
-    {r : core.result.Result Bool nbe.Failure}
+    {r : core.result.Result Bool nbe.Fail}
     (hkm : GenKnownMatch W g)
     (hinv : Inv W G Δ en)
     (hcv : nbe.Engine.check_value en value ty = Result.ok (r, en')) :
@@ -650,14 +650,13 @@ on a freshly initialized safe engine, `Engine::infer en true nbe.ROOT e = Result
 free-variable-free term `e` implies that `e` denotes a closed Metalean term `e'` well-typed at `T'`
 in the empty context `L.E[.nil] ⊢ e' : T'`. -/
 theorem engine_new_infer_full_sound {W : World} {g : GenContextC}
-    {t : term.Terms} {nodes : Option (storage.Base expr_ast.Node)}
-    {meta_ : Option (storage.Base scope_backend.Meta)}
+    {t : term.Terms} {frozen : Option term.Frozen}
     {env : env.Environment} {context : synthetic.Context}
     {s : nbe.Store} {params : alloc.vec.Vec U32} {partial_ : Bool}
-    {en en' : nbe.Engine} {e : U32} {r : core.result.Result nbe.V nbe.Failure}
+    {en en' : nbe.Engine} {e : U32} {r : core.result.Result nbe.V nbe.Fail}
     (hkm : GenKnownMatch W g)
     (hdef : nbe.Store.Insts.CoreDefaultDefault.default = Result.ok s)
-    (hnew : nbe.Engine.new t nodes meta_ env context s params false partial_ = Result.ok en)
+    (hnew : nbe.Engine.new t frozen env context s params false partial_ = Result.ok en)
     (hw : WorldMatches W en)
     (hnf : ¬ HasFree W e)
     (hinfer : nbe.Engine.infer en true nbe.ROOT e = Result.ok (r, en')) :
@@ -700,14 +699,13 @@ on a freshly initialized safe engine, `Engine::check_telescope en ty = Result.ok
 free-variable-free telescope `ty` implies `L.E[.nil] ⊢ e' : .sort lv` at the universe level `lv`
 denoted by `l`. -/
 theorem engine_new_check_telescope_sound {W : World} {g : GenContextC}
-    {t : term.Terms} {nodes : Option (storage.Base expr_ast.Node)}
-    {meta_ : Option (storage.Base scope_backend.Meta)}
+    {t : term.Terms} {frozen : Option term.Frozen}
     {env : env.Environment} {context : synthetic.Context}
     {s : nbe.Store} {params : alloc.vec.Vec U32} {partial_ : Bool}
-    {en en' : nbe.Engine} {ty : U32} {r : core.result.Result U32 nbe.Failure}
+    {en en' : nbe.Engine} {ty : U32} {r : core.result.Result U32 nbe.Fail}
     (hkm : GenKnownMatch W g)
     (hdef : nbe.Store.Insts.CoreDefaultDefault.default = Result.ok s)
-    (hnew : nbe.Engine.new t nodes meta_ env context s params false partial_ = Result.ok en)
+    (hnew : nbe.Engine.new t frozen env context s params false partial_ = Result.ok en)
     (hw : WorldMatches W en)
     (hnf : ¬ HasFree W ty)
     (hct : nbe.Engine.check_telescope en ty = Result.ok (r, en')) :
@@ -740,19 +738,18 @@ theorem engine_new_check_telescope_sound {W : World} {g : GenContextC}
 → `Engine::infer`):** matches the real `Checker::with_safety` declaration-checking pipeline,
 using the generation for value storage and the recorded head key for native verdicts. -/
 theorem engine_new_for_context_infer_full_sound {W : World} {g : GenContextC} {G0 : Ghost}
-    {t : term.Terms} {nodes : Option (storage.Base expr_ast.Node)}
-    {meta_ : Option (storage.Base scope_backend.Meta)}
+    {t : term.Terms} {frozen : Option term.Frozen}
     {env : env.Environment} {context : synthetic.Context}
     {s0 s1 s2 : nbe.Store}
     {params : alloc.vec.Vec U32} {partial_ : Bool}
-    {en en' : nbe.Engine} {e : U32} {r : core.result.Result nbe.V nbe.Failure}
+    {en en' : nbe.Engine} {e : U32} {r : core.result.Result nbe.V nbe.Fail}
     (hkm : GenKnownMatch W g)
     (hinv0 : (s0.generation = none ∨ s0.generation = some context.generation) →
       ∃ vs, StoreInv W G0 { s0 with native := vs } env)
     (hnat : synthetic.Context.impl.known context = Result.ok s0.verdict_known → NativeOK W ⟨s0, env⟩)
     (hfc : nbe.Store.for_context s0 context = Result.ok s1)
     (hnlc : nbe.Store.new_local_context s1 = Result.ok s2)
-    (hnew : nbe.Engine.new t nodes meta_ env context s2 params false partial_ = Result.ok en)
+    (hnew : nbe.Engine.new t frozen env context s2 params false partial_ = Result.ok en)
     (hw : WorldMatches W en)
     (hnf : ¬ HasFree W e)
     (hinfer : nbe.Engine.infer en true nbe.ROOT e = Result.ok (r, en')) :
@@ -794,19 +791,18 @@ theorem engine_new_for_context_infer_full_sound {W : World} {g : GenContextC} {G
 /-- **Reused-store headline theorem (`Store::for_context` → `Store::new_local_context` → `Engine::new`
 → `Engine::check_telescope`):** matches `Checker::with_safety` on declaration types. -/
 theorem engine_new_for_context_check_telescope_sound {W : World} {g : GenContextC} {G0 : Ghost}
-    {t : term.Terms} {nodes : Option (storage.Base expr_ast.Node)}
-    {meta_ : Option (storage.Base scope_backend.Meta)}
+    {t : term.Terms} {frozen : Option term.Frozen}
     {env : env.Environment} {context : synthetic.Context}
     {s0 s1 s2 : nbe.Store}
     {params : alloc.vec.Vec U32} {partial_ : Bool}
-    {en en' : nbe.Engine} {ty : U32} {r : core.result.Result U32 nbe.Failure}
+    {en en' : nbe.Engine} {ty : U32} {r : core.result.Result U32 nbe.Fail}
     (hkm : GenKnownMatch W g)
     (hinv0 : (s0.generation = none ∨ s0.generation = some context.generation) →
       ∃ vs, StoreInv W G0 { s0 with native := vs } env)
     (hnat : synthetic.Context.impl.known context = Result.ok s0.verdict_known → NativeOK W ⟨s0, env⟩)
     (hfc : nbe.Store.for_context s0 context = Result.ok s1)
     (hnlc : nbe.Store.new_local_context s1 = Result.ok s2)
-    (hnew : nbe.Engine.new t nodes meta_ env context s2 params false partial_ = Result.ok en)
+    (hnew : nbe.Engine.new t frozen env context s2 params false partial_ = Result.ok en)
     (hw : WorldMatches W en)
     (hnf : ¬ HasFree W ty)
     (hct : nbe.Engine.check_telescope en ty = Result.ok (r, en')) :
@@ -869,7 +865,7 @@ environment `env1` preserves `Inv` and produces a value `a` whose Metalean readi
 definitionally equal to `(e'{ls}).subst sub` under any `LocalsPartialOK` / `FreeMapSound`. -/
 theorem nbe_eval_locals_sound {W : World} {g : GenContextC} {G : Ghost} {Δ : Ctx}
     {en en' : nbe.Engine} {env1 : nbe.EnvId} {e : U32} {σ : CEnv}
-    {r : core.result.Result nbe.V nbe.Failure}
+    {r : core.result.Result nbe.V nbe.Fail}
     (hkm : GenKnownMatch W g)
     (hinv : Inv W G Δ en)
     (henv : EnvRep (EngineRd en) env1 σ)
@@ -925,7 +921,7 @@ produces a value `b` whose Metalean reading `r'` is definitionally equal to `v`'
 under any `LocalsPartialOK`. -/
 theorem nbe_whnf_locals_sound {W : World} {g : GenContextC} {G : Ghost} {Δ : Ctx}
     {en en' : nbe.Engine} {v : nbe.V} {a : CVal}
-    {r : core.result.Result nbe.V nbe.Failure}
+    {r : core.result.Result nbe.V nbe.Fail}
     (hkm : GenKnownMatch W g)
     (hinv : Inv W G Δ en)
     (hread : ReadsVal (EngineRd en) v a)
@@ -972,7 +968,7 @@ with `L.E[Γ] ⊢ e'.subst sub : T'` and alternate-reading agreement under any `
 `FreeMapAgrees`, with **no** prior typing assumption on `e`. -/
 theorem nbe_infer_full_locals_sound {W : World} {g : GenContextC} {G : Ghost} {Δ : Ctx}
     {en en' : nbe.Engine} {env1 : nbe.EnvId} {e : U32} {σ : CEnv}
-    {r : core.result.Result nbe.V nbe.Failure}
+    {r : core.result.Result nbe.V nbe.Fail}
     (hkm : GenKnownMatch W g)
     (hinv : Inv W G Δ en)
     (hsafe : Δ.unsafe_ = false)
@@ -1034,7 +1030,7 @@ inference-only mode on a typed term `(e'{ls}).subst sub` with open locals return
 Metalean reading `T'` types `(e'{ls}).subst sub`. -/
 theorem nbe_infer_io_locals_sound {W : World} {g : GenContextC} {G : Ghost} {Δ : Ctx}
     {en en' : nbe.Engine} {env1 : nbe.EnvId} {e : U32} {σ : CEnv}
-    {r : core.result.Result nbe.V nbe.Failure}
+    {r : core.result.Result nbe.V nbe.Fail}
     (hkm : GenKnownMatch W g)
     (hinv : Inv W G Δ en)
     (henv : EnvRep (EngineRd en) env1 σ)
@@ -1084,8 +1080,8 @@ theorem nbe_infer_io_locals_sound {W : World} {g : GenContextC} {G : Ghost} {Δ 
 
 private theorem convSpec_locals_metalean_sound {W : World} {g : GenContextC} {G : Ghost} {Δ : Ctx}
     {en en' : nbe.Engine} {x y : nbe.V} {ax ay : CVal}
-    {r : core.result.Result Bool nbe.Failure}
-    {fn : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool nbe.Failure) × nbe.Engine)}
+    {r : core.result.Result Bool nbe.Fail}
+    {fn : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)}
     (hspec : ConvTypesSpec W fn)
     (hkm : GenKnownMatch W g)
     (hinv : Inv W G Δ en)
@@ -1132,7 +1128,7 @@ when `Engine::conv` returns `Ok true` on two values usable in the current local 
 Metalean expressions they represent are definitionally equal under any `LocalsPartialOK`. -/
 theorem nbe_conv_locals_sound {W : World} {g : GenContextC} {G : Ghost} {Δ : Ctx}
     {en en' : nbe.Engine} {x y : nbe.V} {ax ay : CVal}
-    {r : core.result.Result Bool nbe.Failure}
+    {r : core.result.Result Bool nbe.Fail}
     (hkm : GenKnownMatch W g)
     (hinv : Inv W G Δ en)
     (hx : ReadsVal (EngineRd en) x ax)
@@ -1164,7 +1160,7 @@ when `Engine::conv_types` returns `Ok true` on two values usable in the current 
 typed Metalean expressions they represent are definitionally equal under any `LocalsPartialOK`. -/
 theorem nbe_conv_types_locals_sound {W : World} {g : GenContextC} {G : Ghost} {Δ : Ctx}
     {en en' : nbe.Engine} {x y : nbe.V} {ax ay : CVal}
-    {r : core.result.Result Bool nbe.Failure}
+    {r : core.result.Result Bool nbe.Fail}
     (hkm : GenKnownMatch W g)
     (hinv : Inv W G Δ en)
     (hx : ReadsVal (EngineRd en) x ax)

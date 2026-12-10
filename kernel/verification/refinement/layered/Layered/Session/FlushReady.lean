@@ -152,32 +152,4 @@ theorem InputCoupled.settledCatalogue {p : RustPrefix} {owners : List Nat} {ij :
   rw [← settle_keys, ← hc.keys]
   exact (hc.catalogueEq hok).settle
 
-/-- What a flush reads of each waiting job of a ready input coupled to its journal. -/
-theorem InputReach.waitingJobs {fullInd : Bool} {p : RustPrefix} {owners : List Nat} {ij : InputJournal}
-    {d : ReachData} (hR : InputReach fullInd p ij inp d) (hc : InputCoupled p owners ij inp)
-    (hok : inp.transaction_failed = false) :
-    (∀ j ∈ inp.jobs.val, EnvOK inp.t inp.env j.context d.rows ∧ KnownResolutions inp.env j.context j.context.known ∧
-      j.decl.unsafe_ = false ∧ j.context.live = false ∧ j.context.generation.val ≤ inp.generations.val ∧
-      (j.context.generation = inp.context.generation → j.context = inp.context) ∧
-      (∀ n, (staticWorld inp.t inp.env j.context j.context.known).authorized n →
-        NatReservedOK (staticWorld inp.t inp.env j.context j.context.known)) ∧
-      TermClosed inp.t j.decl.ty ∧ ∀ e ∈ j.value.toList, TermClosed inp.t e) ∧
-    ∀ j ∈ inp.jobs.val, ∀ k ∈ inp.jobs.val, j.context.generation = k.context.generation → j.context = k.context := by
-  have hr := hR.ready hok
-  have hcat := InputCoupled.settledCatalogue hc hok
-  have slot : ∀ j ∈ inp.jobs.val, ∃ s ∈ d.last, s.job = j := by
-    intro j hj
-    rw [hr.waiting] at hj
-    obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hj
-    exact ⟨s, hs, rfl⟩
-  refine ⟨fun j hj => ?_, fun j hj k hk hg => ?_⟩
-  · obtain ⟨s, hs, rfl⟩ := slot j hj
-    have hjo : JobOf ij.H ij.Q inp d.rows s := hr.jobOf s (List.mem_append_right _ hs)
-    exact ⟨hjo.env, hjo.known, hjo.safe.1, hjo.dead.1, hjo.dead.2,
-      hr.gensCached s (List.mem_append_right _ hs), hjo.natReserved hr.cut hcat hR.core.keys, hjo.closed.1,
-      hjo.closed.2⟩
-  · obtain ⟨s, hs, rfl⟩ := slot j hj
-    obtain ⟨s', hs', rfl⟩ := slot k hk
-    exact hr.gens s (List.mem_append_right _ hs) s' (List.mem_append_right _ hs') hg
-
 end Layered.Session

@@ -10,16 +10,16 @@ open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 namespace Layered.Check
 
 theorem holds_calls {v out : native.Verifier} {ctx : Slice (U32 × U32)} {ty lhs rhs : U32}
-    (call : native.Verifier.holds v ctx ty lhs rhs = ok (some (), out)) :
+    (call : native.Verifier.holds v ctx ty lhs rhs = Result.ok (some (), out)) :
     ∃ built pi l r u e e1,
-      native.Verifier.holds_loop ctx v ty lhs rhs (Slice.len ctx) = ok (built, pi, l, r) ∧
-      nbe.Engine.check_decl_type built.en pi = ok (.Ok u, e) ∧
-      nbe.Engine.check_decl_value e l pi = ok (.Ok true, e1) ∧
+      native.Verifier.holds_loop ctx v ty lhs rhs (Slice.len ctx) = Result.ok (built, pi, l, r) ∧
+      nbe.Engine.check_decl_type built.en pi = Result.ok (.Ok u, e) ∧
+      nbe.Engine.check_decl_value e l pi = Result.ok (.Ok true, e1) ∧
       ((r = l ∧ out = {built with en := e1}) ∨
         (r ≠ l ∧ ∃ e2 a e3 b e4 e5,
-          nbe.Engine.check_decl_value e1 r pi = ok (.Ok true, e2) ∧
-          nbe.Engine.eval_term e2 l = ok (.Ok a, e3) ∧ nbe.Engine.eval_term e3 r = ok (.Ok b, e4) ∧
-          nbe.Engine.types_agree e4 a b = ok (.Ok true, e5) ∧ out = {built with en := e5})) := by
+          nbe.Engine.check_decl_value e1 r pi = Result.ok (.Ok true, e2) ∧
+          nbe.Engine.eval_term e2 l = Result.ok (.Ok a, e3) ∧ nbe.Engine.eval_term e3 r = Result.ok (.Ok b, e4) ∧
+          nbe.Engine.types_agree e4 a b = Result.ok (.Ok true, e5) ∧ out = {built with en := e5})) := by
   unfold native.Verifier.holds at call
   obtain ⟨⟨built, pi, l, r⟩, wrapped, call⟩ := bind_eq_ok call
   obtain ⟨⟨rty, e⟩, checkedType, call⟩ := bind_eq_ok call

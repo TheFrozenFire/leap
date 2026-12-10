@@ -25,13 +25,13 @@ private theorem telescope_step {ctx : List (U32 × U32)} {j : Nat} {p dom : U32}
 
 theorem holds_loop_terms (ctx : Slice (U32 × U32)) (domain : U32 → RawTerm) :
     ∀ v pi l r i (out : native.Verifier × U32 × U32 × U32),
-    native.Verifier.holds_loop ctx v pi l r i = ok out →
+    native.Verifier.holds_loop ctx v pi l r i = Result.ok out →
     ∀ rp rl rr, TermsPrivExt v.en.t v.en.t →
-    RawTermDenotes (arenaCell v.en.t.scope.nodes) pi rp →
-    RawTermDenotes (arenaCell v.en.t.scope.nodes) l rl →
-    RawTermDenotes (arenaCell v.en.t.scope.nodes) r rr →
-    (∀ pair ∈ ctx.val, RawTermDenotes (arenaCell v.en.t.scope.nodes) pair.2 (domain pair.2)) →
-    let nodes := arenaCell out.1.en.t.scope.nodes
+    RawTermDenotes (termCell v.en.t.scope) pi rp →
+    RawTermDenotes (termCell v.en.t.scope) l rl →
+    RawTermDenotes (termCell v.en.t.scope) r rr →
+    (∀ pair ∈ ctx.val, RawTermDenotes (termCell v.en.t.scope) pair.2 (domain pair.2)) →
+    let nodes := termCell out.1.en.t.scope
     let fields := ctx.val.take i.val
     RawTermDenotes nodes out.2.1 (verifierTelescope .pi domain fields rp) ∧
     RawTermDenotes nodes out.2.2.1 (verifierTelescope .lam domain fields rl) ∧
@@ -76,18 +76,17 @@ theorem holds_loop_terms (ctx : Slice (U32 × U32)) (domain : U32 → RawTerm) :
 theorem holds_telescope_certificate {v out : native.Verifier} {ctx : Slice (U32 × U32)}
     {ty lhs rhs : U32} {rp rl rr : RawTerm} {rows G Δ} (state : VerifierState rows G Δ v.en)
     (domain : U32 → RawTerm)
-    (tp : RawTermDenotes (arenaCell v.en.t.scope.nodes) ty rp)
-    (tl : RawTermDenotes (arenaCell v.en.t.scope.nodes) lhs rl)
-    (tr : RawTermDenotes (arenaCell v.en.t.scope.nodes) rhs rr)
-    (domains : ∀ pair ∈ ctx.val, RawTermDenotes (arenaCell v.en.t.scope.nodes) pair.2 (domain pair.2))
-    (call : native.Verifier.holds v ctx ty lhs rhs = ok (some (), out)) :
+    (tp : RawTermDenotes (termCell v.en.t.scope) ty rp)
+    (tl : RawTermDenotes (termCell v.en.t.scope) lhs rl)
+    (tr : RawTermDenotes (termCell v.en.t.scope) rhs rr)
+    (domains : ∀ pair ∈ ctx.val, RawTermDenotes (termCell v.en.t.scope) pair.2 (domain pair.2))
+    (call : native.Verifier.holds v ctx ty lhs rhs = Result.ok (some (), out)) :
     ∃ G' pi l r, VerifierState rows G' Δ out.en ∧
       WorldExtends (natFree (engineWorld v.en)) (natFree (engineWorld out.en)) ∧
-      TermsPrivExt v.en.t out.en.t ∧ ArenaExtends v.en.t.scope.«meta» out.en.t.scope.«meta» ∧
-      SchemaCert (natFree (engineWorld out.en)) G'.locals Δ pi l r ∧
-      RawTermDenotes (arenaCell out.en.t.scope.nodes) pi (verifierTelescope .pi domain ctx.val rp) ∧
-      RawTermDenotes (arenaCell out.en.t.scope.nodes) l (verifierTelescope .lam domain ctx.val rl) ∧
-      RawTermDenotes (arenaCell out.en.t.scope.nodes) r (verifierTelescope .lam domain ctx.val rr) := by
+      TermsPrivExt v.en.t out.en.t ∧ SchemaCert (natFree (engineWorld out.en)) G'.locals Δ pi l r ∧
+      RawTermDenotes (termCell out.en.t.scope) pi (verifierTelescope .pi domain ctx.val rp) ∧
+      RawTermDenotes (termCell out.en.t.scope) l (verifierTelescope .lam domain ctx.val rl) ∧
+      RawTermDenotes (termCell out.en.t.scope) r (verifierTelescope .lam domain ctx.val rr) := by
   have wf := state.store.terms.nodesWF
   obtain ⟨built, pi, l, r, G', loop, sameT, terms, metas, -, next, ext, cert⟩ := holds_verifier_state state
     (rawTermDenotes_lt wf tp) (rawTermDenotes_lt wf tl) (rawTermDenotes_lt wf tr)

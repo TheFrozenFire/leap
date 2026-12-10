@@ -33,7 +33,7 @@ theorem LiveCtx.lift {n : Usize} {v w : native.Verifier} {a : Array (U32 × U32)
     (g : Step v w) : LiveCtx w a := fun p hp => (h p hp).lift g
 
 theorem array_index_mem {α : Type} {n : Usize} {a : Array α n} {i : Usize} {x : α}
-    (h : Array.index_usize a i = ok x) : x ∈ a.val := by
+    (h : Array.index_usize a i = Result.ok x) : x ∈ a.val := by
   unfold Array.index_usize at h
   split at h
   · simp at h
@@ -43,10 +43,10 @@ theorem array_index_mem {α : Type} {n : Usize} {a : Array α n} {i : Usize} {x 
     exact List.mem_of_getElem? hy
 
 theorem LiveArr.index {n : Usize} {v : native.Verifier} {a : Array U32 n} {i : Usize} {x : U32}
-    (h : LiveArr v a) (call : Array.index_usize a i = ok x) : Live v x := h x (array_index_mem call)
+    (h : LiveArr v a) (call : Array.index_usize a i = Result.ok x) : Live v x := h x (array_index_mem call)
 
 theorem LiveCtx.index {n : Usize} {v : native.Verifier} {a : Array (U32 × U32) n} {i : Usize}
-    {x : U32 × U32} (h : LiveCtx v a) (call : Array.index_usize a i = ok x) : Live v x.2 :=
+    {x : U32 × U32} (h : LiveCtx v a) (call : Array.index_usize a i = Result.ok x) : Live v x.2 :=
   h x (array_index_mem call)
 
 /-! ### Tactics for live handles
@@ -388,37 +388,68 @@ private theorem en_of {v w : native.Verifier} {t : term.Terms}
     (h : w = { v with en := { v.en with t := t } }) : w.en = { v.en with t := w.en.t } := by
   subst h; rfl
 
+private theorem built_finish {rows Δ} {v w : native.Verifier} {t : term.Terms} {i : U32} (hv : VS rows Δ v)
+    (hw : w.en = { v.en with t := t }) (ext : TermsPrivExt v.en.t t) (hi : i.val < termLen t.scope)
+    (u : t.u = v.en.t.u) : Step v w ∧ VS rows Δ w ∧ Live w i := by
+  have ht : w.en.t = t := by rw [hw]
+  obtain ⟨st, vs⟩ := built_frame hv (by rw [ht]; exact hw) (by rw [ht]; exact ext) (by rw [ht]; exact u)
+  exact ⟨st, vs, by unfold Live; rw [ht]; exact hi⟩
+
+private theorem constant_u {t t' : term.Terms} {n r : U32} {us : Slice U32} (hok : StoreOK t.u.levels t.scope)
+    (h : term.Terms.constant t n us = Result.ok (r, t')) : t'.u = t.u := by
+  unfold term.Terms.constant at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  exact (terms_node_store_ok hok h).2.2.1
+
 theorem c {rows Δ} {v w : native.Verifier} {n r : U32} (hv : VS rows Δ v)
-    (call : native.Verifier.c v n = ok (r, w)) : Step v w ∧ VS rows Δ w ∧ Live w r := by
-  obtain ⟨hen, b⟩ := verifier_c_term hv.base call
-  obtain ⟨g, s⟩ := built_frame hv (en_of hen) b.growth b.metas b.u
-  exact ⟨g, s, b.bound⟩
+    (call : native.Verifier.c v n = Result.ok (r, w)) : Step v w ∧ VS rows Δ w ∧ Live w r := by
+  unfold native.Verifier.c at call
+  obtain ⟨_, -, call⟩ := bind_eq_ok call
+  obtain ⟨⟨i, t⟩, hc, call⟩ := bind_eq_ok call
+  simp only [Aeneas.Std.uncurry_apply_pair] at call
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+  obtain ⟨ext, hi⟩ := terms_constant_priv_ext hv.base hc
+  exact built_finish hv rfl ext hi (constant_u hv.store hc)
 
 theorem lit {rows Δ} {v w : native.Verifier} {k r : U32} (hv : VS rows Δ v)
-    (call : native.Verifier.lit v k = ok (r, w)) : Step v w ∧ VS rows Δ w ∧ Live w r := by
-  obtain ⟨hen, b⟩ := verifier_lit_term hv.base call
-  obtain ⟨g, s⟩ := built_frame hv (en_of hen) b.growth b.metas b.u
-  exact ⟨g, s, b.bound⟩
+    (call : native.Verifier.lit v k = Result.ok (r, w)) : Step v w ∧ VS rows Δ w ∧ Live w r := by
+  unfold native.Verifier.lit at call
+  obtain ⟨bu, -, call⟩ := bind_eq_ok call
+  obtain ⟨a, -, call⟩ := bind_eq_ok call
+  obtain ⟨⟨i, t⟩, hn, call⟩ := bind_eq_ok call
+  simp only [Aeneas.Std.uncurry_apply_pair] at call
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+  obtain ⟨ext, hi⟩ := terms_node_priv_ext hv.base hn (r := .natLit a.val) rfl
+  exact built_finish hv rfl ext hi (terms_node_store_ok hv.store hn).2.2.1
 
 theorem prop {rows Δ} {v w : native.Verifier} {r : U32} (hv : VS rows Δ v)
-    (call : native.Verifier.prop v = ok (r, w)) : Step v w ∧ VS rows Δ w ∧ Live w r := by
-  obtain ⟨hen, b⟩ := verifier_prop_term hv.base call
-  obtain ⟨g, s⟩ := built_frame hv (en_of hen) b.growth b.metas b.u
-  exact ⟨g, s, b.bound⟩
+    (call : native.Verifier.prop v = Result.ok (r, w)) : Step v w ∧ VS rows Δ w ∧ Live w r := by
+  unfold native.Verifier.prop at call
+  obtain ⟨⟨i, t⟩, hn, call⟩ := bind_eq_ok call
+  simp only [Aeneas.Std.uncurry_apply_pair] at call
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+  obtain ⟨ext, hi⟩ := terms_node_priv_ext hv.base hn (r := .sort 0#u32) rfl
+  exact built_finish hv rfl ext hi (terms_node_store_ok hv.store hn).2.2.1
 
 theorem c1 {rows Δ} {v w : native.Verifier} {n r : U32} {k : Usize} (hv : VS rows Δ v)
-    (call : native.Verifier.c1 v n k = ok (r, w)) : Step v w ∧ VS rows Δ w ∧ Live w r := by
-  obtain ⟨hen, b⟩ := verifier_c1_term hv.base call
-  obtain ⟨g, s⟩ := built_frame hv (en_of hen) b.growth b.metas b.u
-  exact ⟨g, s, b.bound⟩
+    (call : native.Verifier.c1 v n k = Result.ok (r, w)) : Step v w ∧ VS rows Δ w ∧ Live w r := by
+  unfold native.Verifier.c1 at call
+  obtain ⟨_, -, call⟩ := bind_eq_ok call
+  obtain ⟨⟨i, t⟩, hc, call⟩ := bind_eq_ok call
+  simp only [Aeneas.Std.uncurry_apply_pair] at call
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+  obtain ⟨ext, hi⟩ := terms_constant_priv_ext hv.base hc
+  exact built_finish hv rfl ext hi (constant_u hv.store hc)
 
 theorem hole {rows Δ} {v w : native.Verifier} {r : U32 × U32} (hv : VS rows Δ v)
-    (call : native.Verifier.hole v = ok (r, w)) : Step v w ∧ VS rows Δ w ∧ Live w r.2 := by
-  obtain ⟨p, i⟩ := r
-  obtain ⟨-, hen, b⟩ := verifier_hole_term hv.base call
-  have hen' : w.en = { v.en with t := w.en.t } := congrArg native.Verifier.en hen
-  obtain ⟨g, s⟩ := built_frame hv hen' b.growth b.metas b.u
-  exact ⟨g, s, b.bound⟩
+    (call : native.Verifier.hole v = Result.ok (r, w)) : Step v w ∧ VS rows Δ w ∧ Live w r.2 := by
+  unfold native.Verifier.hole at call
+  obtain ⟨_, -, call⟩ := bind_eq_ok call
+  obtain ⟨⟨i, t⟩, hn, call⟩ := bind_eq_ok call
+  simp only [Aeneas.Std.uncurry_apply_pair] at call
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+  obtain ⟨ext, hi⟩ := terms_node_priv_ext hv.base hn (r := .free v.next) rfl
+  exact built_finish hv rfl ext hi (terms_node_store_ok hv.store hn).2.2.1
 
 theorem forall2_of_raws {R : U32 → RawTerm → Prop} :
     ∀ l : List U32, (∀ a ∈ l, ∃ raw, R a raw) → ∃ rs, List.Forall₂ R l rs
@@ -428,130 +459,205 @@ theorem forall2_of_raws {R : U32 → RawTerm → Prop} :
     obtain ⟨rl, hrl⟩ := forall2_of_raws l (fun x hx => h x (by simp [hx]))
     exact ⟨ra :: rl, .cons hra hrl⟩
 
+private theorem apps_loop_u :
+    ∀ (iter : core.slice.iter.Iter U32) (t : term.Terms) (f : U32) (res : U32 × term.Terms),
+      term.Terms.apps_loop iter t f = Result.ok res → res.2.u = t.u := by
+  partial_induct term.Terms.apps_loop
+  intro loop ih iter t f res h
+  obtain ⟨⟨o, iter1⟩, -, h⟩ := bind_eq_ok h
+  cases o with
+  | none =>
+    cases Result.ok_injective h
+    rfl
+  | some a =>
+    obtain ⟨⟨f1, t2⟩, happ, h⟩ := bind_eq_ok h
+    unfold term.Terms.app at happ
+    have hs := terms_node_scopeOnly happ
+    rw [ih _ _ _ _ h, hs]
+
 theorem app {rows Δ} {v w : native.Verifier} {f r : U32} {args : Slice U32} (hv : VS rows Δ v)
-    (call : native.Verifier.app v f args = ok (r, w)) (hf : Live v f := by vlive)
+    (call : native.Verifier.app v f args = Result.ok (r, w)) (hf : Live v f := by vlive)
     (hargs : ∀ a ∈ args.val, Live v a := by vlive_slice) : Step v w ∧ VS rows Δ w ∧ Live w r := by
-  obtain ⟨rf, hrf⟩ := hf.raw hv.base
-  have hraws : ∀ a ∈ args.val, ∃ raw, RawTermDenotes (arenaCell v.en.t.scope.nodes) a raw :=
-    fun a ha => (hargs a ha).raw hv.base
-  obtain ⟨rs, hrs⟩ := forall2_of_raws args.val hraws
-  obtain ⟨hen, b⟩ := verifier_app_term hv.base hrf hrs call
-  obtain ⟨g, s⟩ := built_frame hv (en_of hen) b.growth b.metas b.u
-  exact ⟨g, s, b.bound⟩
+  unfold native.Verifier.app at call
+  obtain ⟨⟨i, t⟩, ha, call⟩ := bind_eq_ok call
+  simp only [Aeneas.Std.uncurry_apply_pair] at call
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+  obtain ⟨ext, hi⟩ := terms_apps_priv_ext hv.base hf hargs ha
+  have hu : t.u = v.en.t.u := by
+    unfold term.Terms.apps at ha
+    obtain ⟨iter, -, ha⟩ := bind_eq_ok ha
+    exact apps_loop_u _ _ _ _ ha
+  exact built_finish hv rfl ext hi hu
 
 theorem arrow {rows Δ} {v w : native.Verifier} {dom body r : U32} (hv : VS rows Δ v)
-    (call : native.Verifier.arrow v dom body = ok (r, w)) (hd : Live v dom := by vlive)
+    (call : native.Verifier.arrow v dom body = Result.ok (r, w)) (hd : Live v dom := by vlive)
     (hb : Live v body := by vlive) : Step v w ∧ VS rows Δ w ∧ Live w r := by
-  obtain ⟨rd, hrd⟩ := hd.raw hv.base
-  obtain ⟨rb, hrb⟩ := hb.raw hv.base
-  obtain ⟨hen, b⟩ := verifier_arrow_term hv.base hrd hrb call
-  obtain ⟨g, s⟩ := built_frame hv (en_of hen) b.growth b.metas b.u
-  exact ⟨g, s, b.bound⟩
+  unfold native.Verifier.arrow at call
+  obtain ⟨⟨i, t⟩, hn, call⟩ := bind_eq_ok call
+  simp only [Aeneas.Std.uncurry_apply_pair] at call
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+  obtain ⟨rd, hrd⟩ := hv.store.terms.decodes dom hd
+  obtain ⟨rb, hrb⟩ := hv.store.terms.decodes body hb
+  obtain ⟨ext, hi⟩ := terms_node_priv_ext hv.base hn ⟨rd, rb, rfl, hrd, hrb⟩
+  exact built_finish hv rfl ext hi (terms_node_store_ok hv.store hn).2.2.1
 
 theorem konst {rows Δ} {v w : native.Verifier} {dom body r : U32} (hv : VS rows Δ v)
-    (call : native.Verifier.konst v dom body = ok (r, w)) (hd : Live v dom := by vlive)
+    (call : native.Verifier.konst v dom body = Result.ok (r, w)) (hd : Live v dom := by vlive)
     (hb : Live v body := by vlive) : Step v w ∧ VS rows Δ w ∧ Live w r := by
-  obtain ⟨rd, hrd⟩ := hd.raw hv.base
-  obtain ⟨rb, hrb⟩ := hb.raw hv.base
-  obtain ⟨hen, b⟩ := verifier_konst_term hv.base hrd hrb call
-  obtain ⟨g, s⟩ := built_frame hv (en_of hen) b.growth b.metas b.u
-  exact ⟨g, s, b.bound⟩
+  unfold native.Verifier.konst at call
+  obtain ⟨⟨i, t⟩, hn, call⟩ := bind_eq_ok call
+  simp only [Aeneas.Std.uncurry_apply_pair] at call
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+  obtain ⟨rd, hrd⟩ := hv.store.terms.decodes dom hd
+  obtain ⟨rb, hrb⟩ := hv.store.terms.decodes body hb
+  obtain ⟨ext, hi⟩ := terms_node_priv_ext hv.base hn ⟨rd, rb, rfl, hrd, hrb⟩
+  exact built_finish hv rfl ext hi (terms_node_store_ok hv.store hn).2.2.1
 
 theorem pi {rows Δ} {v w : native.Verifier} {p dom body r : U32} (hv : VS rows Δ v)
-    (call : native.Verifier.pi v p dom body = ok (r, w)) (hd : Live v dom := by vlive)
+    (call : native.Verifier.pi v p dom body = Result.ok (r, w)) (hd : Live v dom := by vlive)
     (hb : Live v body := by vlive) : Step v w ∧ VS rows Δ w ∧ Live w r := by
-  obtain ⟨rd, hrd⟩ := hd.raw hv.base
-  obtain ⟨rb, hrb⟩ := hb.raw hv.base
-  obtain ⟨hen, b⟩ := verifier_pi_term hv.base hrd hrb call
-  obtain ⟨g, s⟩ := built_frame hv (en_of hen) b.growth b.metas b.u
-  exact ⟨g, s, b.bound⟩
+  unfold native.Verifier.pi at call
+  obtain ⟨⟨body1, t⟩, hab, call⟩ := bind_eq_ok call
+  simp only [Aeneas.Std.uncurry_apply_pair] at call
+  obtain ⟨⟨i, t1⟩, hn, call⟩ := bind_eq_ok call
+  simp only [Aeneas.Std.uncurry_apply_pair] at call
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+  obtain ⟨e1, hb1⟩ := terms_abstract_free_priv_ext hv.base hb hab
+  obtain ⟨-, -, hu1, -⟩ := abstract_free_ok hv.store hab
+  obtain ⟨rd, hrd⟩ := e1.1.terms.decodes dom (nodes_mono hv.store e1 hd)
+  obtain ⟨rb, hrb⟩ := e1.1.terms.decodes body1 hb1
+  obtain ⟨e2, hi⟩ := terms_node_priv_ext e1 hn ⟨rd, rb, rfl, hrd, hrb⟩
+  exact built_finish hv rfl e2 hi ((terms_node_store_ok e1.1 hn).2.2.1.trans hu1)
 
 theorem lam {rows Δ} {v w : native.Verifier} {p dom body r : U32} (hv : VS rows Δ v)
-    (call : native.Verifier.lam v p dom body = ok (r, w)) (hd : Live v dom := by vlive)
+    (call : native.Verifier.lam v p dom body = Result.ok (r, w)) (hd : Live v dom := by vlive)
     (hb : Live v body := by vlive) : Step v w ∧ VS rows Δ w ∧ Live w r := by
-  obtain ⟨rd, hrd⟩ := hd.raw hv.base
-  obtain ⟨rb, hrb⟩ := hb.raw hv.base
-  obtain ⟨hen, b⟩ := verifier_lam_term hv.base hrd hrb call
-  obtain ⟨g, s⟩ := built_frame hv (en_of hen) b.growth b.metas b.u
-  exact ⟨g, s, b.bound⟩
+  unfold native.Verifier.lam at call
+  obtain ⟨⟨body1, t⟩, hab, call⟩ := bind_eq_ok call
+  simp only [Aeneas.Std.uncurry_apply_pair] at call
+  obtain ⟨⟨i, t1⟩, hn, call⟩ := bind_eq_ok call
+  simp only [Aeneas.Std.uncurry_apply_pair] at call
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+  obtain ⟨e1, hb1⟩ := terms_abstract_free_priv_ext hv.base hb hab
+  obtain ⟨-, -, hu1, -⟩ := abstract_free_ok hv.store hab
+  obtain ⟨rd, hrd⟩ := e1.1.terms.decodes dom (nodes_mono hv.store e1 hd)
+  obtain ⟨rb, hrb⟩ := e1.1.terms.decodes body1 hb1
+  obtain ⟨e2, hi⟩ := terms_node_priv_ext e1 hn ⟨rd, rb, rfl, hrd, hrb⟩
+  exact built_finish hv rfl e2 hi ((terms_node_store_ok e1.1 hn).2.2.1.trans hu1)
 
 theorem bool_lit {rows Δ} {v w : native.Verifier} {bit : Bool} {r : Option U32} (hv : VS rows Δ v)
-    (call : native.Verifier.bool_lit v bit = ok (r, w)) :
+    (call : native.Verifier.bool_lit v bit = Result.ok (r, w)) :
     Step v w ∧ VS rows Δ w ∧ ∀ i, r = some i → Live w i := by
-  cases r with
-  | none =>
-    unfold native.Verifier.bool_lit at call
-    cases hb : v.boolean with
-    | none =>
-      simp only [hb] at call
-      cases (Prod.mk.inj (Result.ok_injective call)).2
-      exact ⟨Step.refl hv, hv, fun _ hc => by cases hc⟩
-    | some t =>
-      obtain ⟨b, no, yes⟩ := t
-      simp only [hb] at call
-      cases bit <;> simp only [Bool.false_eq_true, ↓reduceIte] at call <;>
-      · obtain ⟨_, _, call⟩ := bind_eq_ok call
-        cases (Prod.mk.inj (Result.ok_injective call)).1
-  | some i =>
-    obtain ⟨_, _, _, _, hen, b⟩ := verifier_bool_lit_term hv.base call
-    obtain ⟨g, s⟩ := built_frame hv (en_of hen) b.growth b.metas b.u
-    exact ⟨g, s, fun j hj => by cases hj; exact b.bound⟩
+  unfold native.Verifier.bool_lit at call
+  split at call
+  · rename_i val _
+    obtain ⟨_, no, yes⟩ := val
+    simp only [Aeneas.Std.uncurry_apply_pair] at call
+    split at call
+    · obtain ⟨⟨i, w1⟩, hc, call⟩ := bind_eq_ok call
+      simp only [Aeneas.Std.uncurry_apply_pair] at call
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+      obtain ⟨st, vs, li⟩ := c hv hc
+      exact ⟨st, vs, fun j hj => by cases hj; exact li⟩
+    · obtain ⟨⟨i, w1⟩, hc, call⟩ := bind_eq_ok call
+      simp only [Aeneas.Std.uncurry_apply_pair] at call
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+      obtain ⟨st, vs, li⟩ := c hv hc
+      exact ⟨st, vs, fun j hj => by cases hj; exact li⟩
+  · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+    exact ⟨Step.refl hv, hv, fun j hj => by cases hj⟩
 
 /-! ### Schema checks -/
 
 theorem holds {rows Δ} {v w : native.Verifier} {ctx : Slice (U32 × U32)} {ty lhs rhs : U32}
-    {r : Option Unit} (hv : VS rows Δ v) (call : native.Verifier.holds v ctx ty lhs rhs = ok (r, w))
+    {r : Option Unit} (hv : VS rows Δ v) (call : native.Verifier.holds v ctx ty lhs rhs = Result.ok (r, w))
     (hF : HoldsRefusalFrame rows := by assumption) (ht : Live v ty := by vlive)
     (hl : Live v lhs := by vlive) (hr : Live v rhs := by vlive)
     (hctx : ∀ p ∈ ctx.val, Live v p.2 := by vlive_slice) :
     Step v w ∧ (r = some () → VS rows Δ w) := by
-  obtain ⟨G, s⟩ := hv
+  obtain ⟨G, st⟩ := hv
   cases r with
   | none =>
-    obtain ⟨ext, metas, map⟩ := hF s ht hl hr hctx call
-    exact ⟨⟨s.store, s.levels, ext, metas, map⟩, fun hc => by cases hc⟩
+    obtain ⟨ext, hm⟩ := hF st ht hl hr hctx call
+    exact ⟨⟨st.store, st.levels, ext, hm⟩, fun h => by cases h⟩
   | some u =>
     cases u
-    obtain ⟨_, _, _, _, G', _, _, ext, metas, u, s', _⟩ := holds_verifier_state s ht hl hr hctx call
-    exact ⟨⟨s.store, s.levels, ext, metas, fun _ => by rw [u]⟩, fun _ => ⟨G', s'⟩⟩
-
+    obtain ⟨-, -, -, -, G', -, -, ext, hu, st2, -, -⟩ := holds_verifier_state st ht hl hr hctx call
+    exact ⟨⟨st.store, st.levels, ext, fun _ => by rw [hu]⟩, fun _ => ⟨G', st2⟩⟩
 
 /-- A lambda node built over live handles, at the verifier holding the new store. -/
 theorem lam_node {rows Δ} {v : native.Verifier} {d b i : U32} {t : term.Terms} (hv : VS rows Δ v)
-    (call : term.Terms.node v.en.t (expr_ast.Node.Lam d b) = ok (i, t))
+    (call : term.Terms.node v.en.t (expr_ast.Node.Lam d b) = Result.ok (i, t))
     (hd : Live v d := by vlive) (hb : Live v b := by vlive) :
     Step v {v with en := { v.en with t }} ∧ VS rows Δ {v with en := { v.en with t }} ∧
       Live {v with en := { v.en with t }} i := by
-  obtain ⟨rd, hrd⟩ := hd.raw hv.base
-  obtain ⟨rb, hrb⟩ := hb.raw hv.base
-  have bt := built_node hv.base call ⟨rd, rb, rfl, hrd, hrb⟩
-  obtain ⟨g, s⟩ := built_frame (w := {v with en := { v.en with t }}) hv rfl bt.growth bt.metas bt.u
-  exact ⟨g, s, bt.bound⟩
+  obtain ⟨rd, hrd⟩ := hv.store.terms.decodes d hd
+  obtain ⟨rb, hrb⟩ := hv.store.terms.decodes b hb
+  obtain ⟨ext, hi⟩ := terms_node_priv_ext hv.base call ⟨rd, rb, rfl, hrd, hrb⟩
+  exact built_finish hv rfl ext hi (terms_node_store_ok hv.store call).2.2.1
 
 /-- The handles `fix_functional` reads from a declaration's value are live. -/
 theorem fix_functional_live {rows Δ ev} {v : native.Verifier} {u : U32} {over : Bool}
     {o : Option (Option U32 × U32)} (hv : VS rows Δ v) (he : EnvAt rows ev v)
-    (call : native.fix_functional v.en.t ev u over = ok o) :
+    (call : native.fix_functional v.en.t ev u over = Result.ok o) :
     ∀ x, o = some x → Live v x.2 ∧ ∀ y, x.1 = some y → Live v y := by
-  rintro ⟨d, f⟩ rfl
-  obtain ⟨ctx, he⟩ := he
-  have wf := hv.store.terms.nodesWF
-  obtain ⟨_, _, _, _, _, _, _, hf, arm⟩ := fix_functional_terms he wf call
-  refine ⟨rawTermDenotes_lt wf hf, ?_⟩
-  rintro y rfl
-  rcases arm with ⟨_, hc, _⟩ | ⟨_, dom, rd, hdom, hd, _⟩
-  · cases hc
-  · cases hdom
-    exact rawTermDenotes_lt wf hd
+  intro x hx
+  subst hx
+  obtain ⟨dm, f⟩ := x
+  obtain ⟨ctx, hE⟩ := he
+  obtain ⟨d, val, hints, left, right, -, -, hf, arm⟩ := fix_functional_terms hE hv.store.terms.store call
+  refine ⟨rawTermDenotes_lt hv.store.terms.store hf, fun y hy => ?_⟩
+  rcases arm with ⟨-, hn, -⟩ | ⟨-, dom, rd, hd, hrd, -⟩
+  · rw [hn] at hy; cases hy
+  · rw [hd] at hy
+    cases hy
+    exact rawTermDenotes_lt hv.store.terms.store hrd
 
 /-- The handle `bitwise_function` reads from a declaration's value is live. -/
 theorem bitwise_function_live {rows Δ ev} {v : native.Verifier} {op b : U32} {o : Option U32}
-    (hv : VS rows Δ v) (he : EnvAt rows ev v) (call : native.bitwise_function v.en.t ev op b = ok o) :
+    (hv : VS rows Δ v) (he : EnvAt rows ev v) (call : native.bitwise_function v.en.t ev op b = Result.ok o) :
     ∀ i, o = some i → Live v i := by
-  rintro i rfl
-  obtain ⟨ctx, he⟩ := he
-  obtain ⟨_, _, _, _, _, _, _, _, hf⟩ := bitwise_function_terms he hv.store.terms.nodesWF call
-  exact rawTermDenotes_lt hv.store.terms.nodesWF hf
+  intro i hi
+  obtain ⟨ctx, hE⟩ := he
+  unfold native.bitwise_function at call
+  obtain ⟨m, hm, call⟩ := bind_eq_ok call
+  obtain ⟨o0, ho, call⟩ := bind_eq_ok call
+  simp only [env.Environment.impl.decls] at hm
+  cases Result.ok_injective hm
+  have hrow : o0 = rows op := Result.ok_injective (ho.symm.trans (hE.table.map op))
+  cases o0 with
+  | none => cases Result.ok_injective call; cases hi
+  | some val =>
+    simp only at call
+    obtain ⟨d, hd, call⟩ := bind_eq_ok call
+    simp only [lift, alloc.sync.Arc.deref] at hd
+    cases Result.ok_injective hd
+    split at call
+    · rename_i value hints hk
+      obtain ⟨s0, hs0, call⟩ := bind_eq_ok call
+      simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref] at hs0
+      cases Result.ok_injective hs0
+      obtain ⟨nv, hnv, call⟩ := bind_eq_ok call
+      obtain ⟨raw, hraw, -⟩ := hE.valueClosed op val value hints hrow.symm hk
+      obtain ⟨x, hx⟩ := rawTermDenotes_cell hraw
+      have hc := view_node_cell hnv hx
+      split at call
+      · rename_i head f
+        simp only at hc
+        subst hc
+        obtain ⟨rx, ry, -, -, hry⟩ := raw_inv hx hraw
+        obtain ⟨_, -, call⟩ := bind_eq_ok call
+        obtain ⟨_, -, call⟩ := bind_eq_ok call
+        have key : f = i := by
+          split at call
+          · split at call
+            · cases Result.ok_injective call; exact Option.some.inj hi
+            · cases Result.ok_injective call; cases hi
+          · cases Result.ok_injective call; cases hi
+        subst key
+        exact rawTermDenotes_lt hv.store.terms.store hry
+      · cases Result.ok_injective call; cases hi
+    · cases Result.ok_injective call; cases hi
 
 end VF
 

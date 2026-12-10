@@ -4,12 +4,9 @@ import Layered.Check.PoolGrowth
 import Layered.Check.FlushBatchPrep
 
 /-!
-# M2 `EnvJournaled` Preservation across `with_saved_decls`, `flush`, `install`, and `declare`
+# M2 `EnvJournaled` Preservation across `flush`, `install`, and `declare`
 
-Wires M2's environment undo-journal invariant `EnvJournaled` into the M1 declaration/flush pipeline
-and `with_saved_decls` (`restore_decls`):
-- `with_saved_decls_journaled`: `save_decls` + `restore_decls` preserves `EnvJournaled` while
-  keeping names interned by the inner pass,
+Wires M2's environment undo-journal invariant `EnvJournaled` into the M1 declaration/flush pipeline:
 - `env_name_journaled`: `env.Environment.name` preserves `EnvJournaled`,
 - `finish_journaled`, `submit_jobs_journaled`, `submit_journaled`, `flush_journaled`: batch
   submission and settlement preserve `EnvJournaled`, `NameTablesOK`, `EnvOK`, and term-store
@@ -29,7 +26,7 @@ open Layered.Terms Layered.Nbe Layered.Nbe.Physical
 
 namespace Layered.Check
 
-/-! ### 1. General `EnvJournaled` Congruence and `with_saved_decls` (`restore_decls`) -/
+/-! ### 1. General `EnvJournaled` Congruence -/
 
 /-- `EnvJournaled` depends on `names` and `name_keys` only through `arenaVals`. -/
 theorem EnvJournaled.congr_vals {ev ev' : env.Environment} {snaps : List env.Environment}
@@ -42,32 +39,6 @@ theorem EnvJournaled.congr_vals {ev ev' : env.Environment} {snaps : List env.Env
   unfold EnvJournaled
   rw [hd, hm, hi]
   exact ⟨hjd, hfd, hjn, hfn, hji, hfi, pairwise_snoc_replace hpw hn hk⟩
-
-/-- `parse.Input.with_saved_decls` (`save_decls` + `restore_decls`) preserves `EnvJournaled`:
-`restore_decls` reinstates the saved `decls` map (with its intact undo journal) while keeping the
-inner step's journaled `name_map`, `name_intern`, `names`, and `name_keys`. -/
-theorem with_saved_decls_journaled {T T1 : Type}
-    {inst : core.ops.function.FnOnce T1 parse.Input
-      (core.result.Result T (error_ast.Error error.Diagnostic) × parse.Input)}
-    {inp inp' : parse.Input} {f : T1} {x : T} {snaps : List env.Environment}
-    (hj : EnvJournaled inp.env snaps)
-    (h : parse.Input.with_saved_decls inst inp f = Result.ok (.Ok x, inp'))
-    (hInner : ∀ inp0 inp1,
-      inp0.env.decls = inp.env.decls → inp0.env.checking_cache = inp.env.checking_cache →
-      inp0.env.names = inp.env.names → inp0.env.name_map = inp.env.name_map →
-      inp0.env.name_keys = inp.env.name_keys → inp0.env.name_intern = inp.env.name_intern →
-      EnvJournaled inp0.env snaps →
-      inst.call_once f inp0 = Result.ok (.Ok x, inp1) → EnvJournaled inp1.env snaps) :
-    EnvJournaled inp'.env snaps := by
-  obtain ⟨inp0, inp1, hd0, hc0, hn0, hm0, hk0, hi0, -, -, hcall, hd', -, hn', hm', hk', hi', -, -⟩ :=
-    with_saved_decls_ok h
-  have hj0 : EnvJournaled inp0.env snaps := hj.congr hd0 hm0 hi0 hn0 hk0
-  have hj1 : EnvJournaled inp1.env snaps := hInner inp0 inp1 hd0 hc0 hn0 hm0 hk0 hi0 hj0 hcall
-  obtain ⟨hjd, hfd, -, -, -, -, -⟩ := hj
-  obtain ⟨-, -, hjn, hfn, hji, hfi, hpw⟩ := hj1
-  unfold EnvJournaled
-  rw [hd', hm', hi']
-  exact ⟨hjd, hfd, hjn, hfn, hji, hfi, pairwise_snoc_replace hpw (by rw [hn']) (by rw [hk'])⟩
 
 /-! ### 2. `env.Environment.name` Journal Preservation -/
 
@@ -128,7 +99,7 @@ theorem env_name_journaled {ev ev' : env.Environment} {s : Str} {n : U32}
 /-- `parse.Input.finish` preserves `EnvJournaled`, `NameTablesOK`, `EnvOK`, and term invariants. -/
 theorem finish_journaled
     (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {inp inp' : parse.Input} {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
     {snaps : List env.Environment}
@@ -146,12 +117,11 @@ theorem finish_journaled
 
 /-- `parse.Input.submit_jobs` preserves `EnvJournaled`, `NameTablesOK`, `EnvOK`, and term invariants. -/
 theorem submit_jobs_journaled
-    (hPool : ∀ {T F : Type} (inst : core.ops.function.FnOnce F Unit (T × Bool))
-      (f : F) (h : parse.checkers.Handle T) (res : T),
-      parse.checkers.run inst f = Result.ok (.Ok h) →
+    (hPool : ∀ (checkers : parse.checkers.Checkers) (work : parse.Work) (h : parse.checkers.Handle _) res,
+      parse.checkers.Checkers.run checkers work = Result.ok (.Ok h) →
       parse.checkers.Handle.wait h = Result.ok (.Ok res) →
-      ∃ b, inst.call_once f () = Result.ok (res, b))
-    (hArcGetMut : ∀ {α : Type} (x : storage.Base α) (o : Option (storage.Base α))
+      ∃ b, parse.Work.run work = Result.ok (res, b))
+    (hArcGetMut : ∀ {α : Type} [Leap.EndStatement.ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
       (back : Option (storage.Base α) → storage.Base α),
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
@@ -175,17 +145,16 @@ theorem submit_jobs_journaled
 
 /-- `parse.Input.submit` preserves `EnvJournaled`, `NameTablesOK`, `EnvOK`, and term invariants. -/
 theorem submit_journaled
-    (hPool : ∀ {T F : Type} (inst : core.ops.function.FnOnce F Unit (T × Bool))
-      (f : F) (h : parse.checkers.Handle T) (res : T),
-      parse.checkers.run inst f = Result.ok (.Ok h) →
+    (hPool : ∀ (checkers : parse.checkers.Checkers) (work : parse.Work) (h : parse.checkers.Handle _) res,
+      parse.checkers.Checkers.run checkers work = Result.ok (.Ok h) →
       parse.checkers.Handle.wait h = Result.ok (.Ok res) →
-      ∃ b, inst.call_once f () = Result.ok (res, b))
-    (hArcGetMut : ∀ {α : Type} (x : storage.Base α) (o : Option (storage.Base α))
+      ∃ b, parse.Work.run work = Result.ok (res, b))
+    (hArcGetMut : ∀ {α : Type} [Leap.EndStatement.ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
       (back : Option (storage.Base α) → storage.Base α),
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
     (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {inp inp' : parse.Input} {store_budget : Usize} {ctx : synthetic.Context}
     {rows : U32 → Option env.Decl} {snaps : List env.Environment}
@@ -196,7 +165,7 @@ theorem submit_journaled
     EnvJournaled inp'.env snaps ∧ NameTablesOK inp'.env ∧ EnvOK inp'.t inp'.env ctx rows ∧
     StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t := by
   have hMapErr1 : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () := fun r t t' h0 => (hMapErrOk r t t' h0).1
   obtain ⟨inp1, hfin, -, -, -, hcase⟩ := submit_ok hMapErr1 h
   obtain ⟨hj1, hnt1, hE1, hok1, hlw1, hinst1⟩ :=
@@ -209,17 +178,16 @@ theorem submit_journaled
 
 /-- `parse.Input.flush` preserves `EnvJournaled`, `NameTablesOK`, `EnvOK`, and term invariants. -/
 theorem flush_journaled
-    (hPool : ∀ {T F : Type} (inst : core.ops.function.FnOnce F Unit (T × Bool))
-      (f : F) (h : parse.checkers.Handle T) (res : T),
-      parse.checkers.run inst f = Result.ok (.Ok h) →
+    (hPool : ∀ (checkers : parse.checkers.Checkers) (work : parse.Work) (h : parse.checkers.Handle _) res,
+      parse.checkers.Checkers.run checkers work = Result.ok (.Ok h) →
       parse.checkers.Handle.wait h = Result.ok (.Ok res) →
-      ∃ b, inst.call_once f () = Result.ok (res, b))
-    (hArcGetMut : ∀ {α : Type} (x : storage.Base α) (o : Option (storage.Base α))
+      ∃ b, parse.Work.run work = Result.ok (res, b))
+    (hArcGetMut : ∀ {α : Type} [Leap.EndStatement.ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
       (back : Option (storage.Base α) → storage.Base α),
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
     (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {inp inp' : parse.Input} {ctx : synthetic.Context}
     {rows : U32 → Option env.Decl} {snaps : List env.Environment}
@@ -230,7 +198,7 @@ theorem flush_journaled
     EnvJournaled inp'.env snaps ∧ NameTablesOK inp'.env ∧ EnvOK inp'.t inp'.env ctx rows ∧
     StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t := by
   have hMapErr1 : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () := fun r t t' h0 => (hMapErrOk r t t' h0).1
   obtain ⟨-, -, -, -, -, -, -, -, inp1, inp2, hfin1, hmid, hfin2⟩ := flush_ok hMapErr1 h
   obtain ⟨hj1, hnt1, hE1, hok1, hlw1, hinst1⟩ :=
@@ -267,17 +235,16 @@ private theorem env_insert_arc_nameTables {ev ev' : env.Environment} {d : env.De
 /-- `parse.Input.install` on a safe declaration preserves `EnvJournaled`, including when
 auto-submit triggers. -/
 theorem input_install_safe_journaled
-    (hPool : ∀ {T F : Type} (inst : core.ops.function.FnOnce F Unit (T × Bool))
-      (f : F) (h : parse.checkers.Handle T) (res : T),
-      parse.checkers.run inst f = Result.ok (.Ok h) →
+    (hPool : ∀ (checkers : parse.checkers.Checkers) (work : parse.Work) (h : parse.checkers.Handle _) res,
+      parse.checkers.Checkers.run checkers work = Result.ok (.Ok h) →
       parse.checkers.Handle.wait h = Result.ok (.Ok res) →
-      ∃ b, inst.call_once f () = Result.ok (res, b))
-    (hArcGetMut : ∀ {α : Type} (x : storage.Base α) (o : Option (storage.Base α))
+      ∃ b, parse.Work.run work = Result.ok (res, b))
+    (hArcGetMut : ∀ {α : Type} [Leap.EndStatement.ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
       (back : Option (storage.Base α) → storage.Base α),
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
     (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {inp inp' : parse.Input} {d : env.Decl} {value : Option U32} {thm fp : Bool}
     {rows : U32 → Option env.Decl} {snaps : List env.Environment}
@@ -366,7 +333,7 @@ theorem input_install_safe_journaled
                 obtain ⟨⟨r2, self1'⟩, hd2, hs2⟩ := bind_eq_ok hs2
                 change (match r2 with | core.result.Result.Ok _ => _ | core.result.Result.Err _ => _) = _ at hs2
                 have hC1' : InputInstallCoreEq self1' inp :=
-                  (check_dependencies_for_install_core hd2).trans ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, InputOuterEq.refl _⟩
+                  (check_dependencies_monotonic_install_core hd2).trans ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, InputOuterEq.refl _⟩
                 cases r2 with
                 | Err e => dsimp only at hs2; cases Result.ok_injective hs2; exact ⟨e, rfl⟩
                 | Ok _ =>
@@ -383,7 +350,7 @@ theorem input_install_safe_journaled
                     | none => cases Result.ok_injective hs4; exact ⟨hC2', rfl, rfl⟩
                     | some v2 =>
                       obtain ⟨⟨r4, self3'⟩, hd4, hs4⟩ := bind_eq_ok hs4
-                      have hC3' : InputInstallCoreEq self3' inp := (check_dependencies_for_install_core hd4).trans hC2'
+                      have hC3' : InputInstallCoreEq self3' inp := (check_dependencies_monotonic_install_core hd4).trans hC2'
                       cases r4 with
                       | Err e => cases Result.ok_injective hs4; exact ⟨e, rfl⟩
                       | Ok _ =>
@@ -652,17 +619,16 @@ theorem quotient_declare_journaled {inp inp' : parse.Input} {d : env.Decl} {kind
 /-- `declaration.Input.declare` preserves `EnvJournaled` on identical redeclarations,
 safe `Axiom`/`Definition`/`Theorem`/`Opaque` declarations, and `Quotient` declarations. -/
 theorem declare_safe_ordinary_or_quot_journaled
-    (hPool : ∀ {T F : Type} (inst : core.ops.function.FnOnce F Unit (T × Bool))
-      (f : F) (h : parse.checkers.Handle T) (res : T),
-      parse.checkers.run inst f = Result.ok (.Ok h) →
+    (hPool : ∀ (checkers : parse.checkers.Checkers) (work : parse.Work) (h : parse.checkers.Handle _) res,
+      parse.checkers.Checkers.run checkers work = Result.ok (.Ok h) →
       parse.checkers.Handle.wait h = Result.ok (.Ok res) →
-      ∃ b, inst.call_once f () = Result.ok (res, b))
-    (hArcGetMut : ∀ {α : Type} (x : storage.Base α) (o : Option (storage.Base α))
+      ∃ b, parse.Work.run work = Result.ok (res, b))
+    (hArcGetMut : ∀ {α : Type} [Leap.EndStatement.ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
       (back : Option (storage.Base α) → storage.Base α),
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
     (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {inp inp' : parse.Input} {d : declaration.Declaration}
     {rows : U32 → Option env.Decl} {snaps : List env.Environment}
@@ -683,7 +649,7 @@ theorem declare_safe_ordinary_or_quot_journaled
     (h : declaration.Input.declare inp d = Result.ok (.Ok (), inp')) :
     EnvJournaled inp'.env snaps := by
   have hMapErr1 : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
+      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
         Result.ok (.Ok (), t') → r = .Ok () := fun r t t' h0 => (hMapErrOk r t t' h0).1
   obtain ⟨-, -, -, -, hcases⟩ := declare_ok_dispatch hMapErr1 hNoMod h
   rcases hcases with ⟨-, rfl⟩ | ⟨-, harm⟩
@@ -711,7 +677,6 @@ theorem declare_safe_ordinary_or_quot_journaled
       rw [hEnvEq]
       exact quotient_declare_journaled hj hq
 
-#print axioms with_saved_decls_journaled
 #print axioms env_name_journaled
 #print axioms finish_journaled
 #print axioms submit_jobs_journaled

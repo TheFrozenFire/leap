@@ -24,7 +24,7 @@ abbrev FastLinePost (inp inp' : parse.Input) (ctx : synthetic.Context) (rows : U
     inp' = { inp with t := tt, env := ev, exprs := xm, names := nm, views := { inp.views with read_copy_component := b } }) ∧
   StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
   NameTablesOK inp'.env ∧ EnvOK inp'.t inp'.env ctx rows ∧ IngestTablesOK inp' ∧
-  ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels ∧
+  TermArenasExtend inp.t.scope inp'.t.scope ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels ∧
   DeclsKept inp.env inp'.env ∧ NamesKeep inp.env inp'.env ∧ NamesGrow inp.env inp'.env ∧
   ArenaExtends inp.env.name_keys inp'.env.name_keys ∧ inp'.env.name_map.flat = inp.env.name_map.flat
 
@@ -41,13 +41,12 @@ theorem fastLinePost_refl : FastLinePost inp inp ctx rows :=
 
 /-- A node imported over handles of the expression map, pushed onto its dense part. -/
 theorem fast_node_leaf {n : expr_ast.Node} {r : RawTerm} {e : U32} {t' : term.Terms} {d : alloc.vec.Vec U32}
-    (hr : RawOfNode (arenaCell inp.t.scope.nodes) n r) (hf : r.freeBound = 0)
-    (himp : term.Terms.import_node inp.t n = ok (e, t') ∨ term.Terms.import_compound inp.t n = ok (e, t'))
-    (hp : alloc.vec.Vec.push inp.exprs.dense e = ok d) :
+    (hr : RawOfNode (termCell inp.t.scope) n r) (hf : r.freeBound = 0)
+    (himp : ∃ hints, term.Terms.import_node_with_hints inp.t n hints = Result.ok (e, t'))
+    (hp : alloc.vec.Vec.push inp.exprs.dense e = Result.ok d) :
     FastLinePost inp { inp with t := t', exprs := { inp.exprs with dense := d } } ctx rows := by
   obtain ⟨hsc, hok', hxN, hxM, hden⟩ : t' = { inp.t with scope := t'.scope } ∧ StoreOK t'.u.levels t'.scope ∧
-      ArenaExtends inp.t.scope.nodes t'.scope.nodes ∧ ArenaExtends inp.t.scope.«meta» t'.scope.«meta» ∧
-      RawTermDenotes (arenaCell t'.scope.nodes) e r := by
+      TermArenasExtend inp.t.scope t'.scope ∧ RawTermDenotes (termCell t'.scope) e r := by
     rcases himp with himp | himp
     · exact terms_import_node_store_ok hok hr himp
     · exact terms_import_compound_store_ok hok hr hf himp
@@ -67,9 +66,9 @@ theorem fast_node_leaf {n : expr_ast.Node} {r : RawTerm} {e : U32} {t' : term.Te
 /-- A string name interned under a prefix, pushed onto the dense part of the name map. -/
 theorem fast_str_name_leaf {self1 : parse.Input} {pre n : U32} {part : Str} {e : env.Environment}
     {d : alloc.vec.Vec U32}
-    (hs1 : parse.views.Input.read_name_part inp part = ok self1)
-    (hs : env.Environment.str_name self1.env pre part = ok (n, e))
-    (hp : alloc.vec.Vec.push self1.names.dense n = ok d) :
+    (hs1 : parse.views.Input.read_name_part inp part = Result.ok self1)
+    (hs : env.Environment.str_name self1.env pre part = Result.ok (n, e))
+    (hp : alloc.vec.Vec.push self1.names.dense n = Result.ok d) :
     FastLinePost inp { self1 with env := e, names := { self1.names with dense := d } } ctx rows := by
   have hself1 : ∃ b, (inp.views.read_copy_component = true → b = true) ∧
       self1 = { inp with views := { inp.views with read_copy_component := b } } := by
@@ -97,8 +96,8 @@ theorem fast_str_name_leaf {self1 : parse.Input} {pre n : U32} {part : Str} {e :
 /-- A numeric name interned under a prefix, pushed onto the dense part of the name map. -/
 theorem fast_num_name_leaf {pre n : U32} {i : num_bigint.biguint.BigUint} {e : env.Environment}
     {d : alloc.vec.Vec U32}
-    (hs : env.Environment.num_name inp.env pre i = ok (n, e))
-    (hp : alloc.vec.Vec.push inp.names.dense n = ok d) :
+    (hs : env.Environment.num_name inp.env pre i = Result.ok (n, e))
+    (hp : alloc.vec.Vec.push inp.names.dense n = Result.ok d) :
     FastLinePost inp { inp with env := e, names := { inp.names with dense := d } } ctx rows := by
   unfold env.Environment.num_name at hs
   obtain ⟨hnt', _, hcell, hxk⟩ := intern_name_tables hnt hs
@@ -124,8 +123,8 @@ local macro "fl_absurd" : tactic => `(tactic| cases (Prod.mk.inj (Result.ok_inje
 
 /-- `binder_fields` reads a binder's type and body as dense expression indices. -/
 theorem binder_fields_ok {self : parse.Input} {c c' : ingest.Exact} {d b : U32}
-    (h : parse.Input.binder_fields self c = ok (some (d, b), c')) :
-    (∃ x, parse.IndexMap.next self.exprs x = ok (some d)) ∧ ∃ y, parse.IndexMap.next self.exprs y = ok (some b) := by
+    (h : parse.Input.binder_fields self c = Result.ok (some (d, b), c')) :
+    (∃ x, parse.IndexMap.next self.exprs x = Result.ok (some d)) ∧ ∃ y, parse.IndexMap.next self.exprs y = Result.ok (some b) := by
   unfold parse.Input.binder_fields at h
   obtain ⟨_, -, h⟩ := bind_eq_ok h
   obtain ⟨⟨o, c1⟩, -, h⟩ := bind_eq_ok h
@@ -173,7 +172,7 @@ the input back. -/
 theorem fast_line_loop_input :
     ∀ (i : parse.Input) (c : ingest.Exact) (val : U8) (val1 : U32) (us : alloc.vec.Vec U32)
       (a : Array U8 17#usize) (a1 : Array U8 7#usize) (a2 : Array U8 1#usize) (s s1 s2 s3 : Slice U8) out,
-      parse.Input.fast_line_loop i c val val1 us a a1 a2 s s1 s2 s3 = ok out → ∀ p, out = .inl p → p.2 = i := by
+      parse.Input.fast_line_loop i c val val1 us a a1 a2 s s1 s2 s3 = Result.ok out → ∀ p, out = .inl p → p.2 = i := by
   partial_induct parse.Input.fast_line_loop
   intro loop ih i c val val1 us a a1 a2 s s1 s2 s3 out h p hp
   obtain ⟨⟨o, c1⟩, -, h⟩ := bind_eq_ok h
@@ -189,7 +188,7 @@ theorem fast_line_loop_input :
     obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
     obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
     obtain ⟨⟨o2, c2⟩, -, hs4⟩ := bind_eq_ok hs4
-    change (if core.option.Option.is_some o2 = true then _ else _) = ok _ at hs4
+    change (if core.option.Option.is_some o2 = true then _ else _) = Result.ok _ at hs4
     split at hs4
     · cases Result.ok_injective hs4
     · obtain ⟨_, -, hs4⟩ := bind_eq_ok hs4
@@ -223,12 +222,12 @@ theorem fast_line_sound {inp inp' : parse.Input} {rest : Slice U8} {o : Option U
     {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
     (hnt : NameTablesOK inp.env) (hE : EnvOK inp.t inp.env ctx rows) (hT : IngestTablesOK inp)
-    (h : parse.Input.fast_line inp rest = ok (o, inp')) : FastLinePost inp inp' ctx rows := by
-  have hex : ∀ {x v : U32}, parse.IndexMap.next inp.exprs (UScalar.cast .U64 x) = ok (some v) →
-      ∃ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) v raw ∧ raw.freeBound = 0 := fun hn =>
+    (h : parse.Input.fast_line inp rest = Result.ok (o, inp')) : FastLinePost inp inp' ctx rows := by
+  have hex : ∀ {x v : U32}, parse.IndexMap.next inp.exprs (UScalar.cast .U64 x) = Result.ok (some v) →
+      ∃ raw, RawTermDenotes (termCell inp.t.scope) v raw ∧ raw.freeBound = 0 := fun hn =>
     indexMap_next_ok hT.2.2 hn
-  have hex' : ∀ {x : U64} {v : U32}, parse.IndexMap.next inp.exprs x = ok (some v) →
-      ∃ raw, RawTermDenotes (arenaCell inp.t.scope.nodes) v raw ∧ raw.freeBound = 0 := fun hn =>
+  have hex' : ∀ {x : U64} {v : U32}, parse.IndexMap.next inp.exprs x = Result.ok (some v) →
+      ∃ raw, RawTermDenotes (termCell inp.t.scope) v raw ∧ raw.freeBound = 0 := fun hn =>
     indexMap_next_ok hT.2.2 hn
   clear hex
   unfold parse.Input.fast_line at h
@@ -370,7 +369,7 @@ theorem fast_line_sound {inp inp' : parse.Input} {rest : Slice U8} {o : Option U
         · fl_none
         obtain ⟨_, -, h⟩ := bind_eq_ok h
         obtain ⟨⟨o4, c3⟩, -, h⟩ := bind_eq_ok h
-        change (if core.option.Option.is_some o4 = true then _ else _) = ok _ at h
+        change (if core.option.Option.is_some o4 = true then _ else _) = Result.ok _ at h
         split at h
         · obtain ⟨⟨o5, c4⟩, -, h⟩ := bind_eq_ok h
           rcases o5 with _ | val2

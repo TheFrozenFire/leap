@@ -277,15 +277,19 @@ theorem checkpointCore_to_checkpoint_after_flush {inp inp' : parse.Input}
             parse.transaction.Input.checkpoint_after_flush inp1 drawAns = .ok (r, inp') := by
   sorry
 
-/-- What an `Ok bytes` return of `snapshot::write_bootstrap` produces (`snapshot.rs:49-58, 102-114`). -/
+/-- What an `Ok bytes` return of `snapshot::write_bootstrap` produces (`snapshot.rs:49-58, 102-114`),
+parameterized over an arbitrary 10-bit `PtrEqReplies` record `r` via `Layered.Check.encodeReply r`
+(covering runs that answer two `Arc::ptr_eq` calls on equal images differently; the extracted
+`snapshot.encode.encode` call is included by `Layered.Check.encode_eq_some_reply`). -/
 def WriteBootstrapBytes (inp : parse.Input) (secs : List (U32 × Model.Digest))
     (tc : Model.Digest) (bytes : List UInt8) : Prop :=
   ∃ (hsecs : secs.length ≤ Usize.max) (reg : alloc.vec.Vec Std.U8)
-    (hreg : reg.val.length ≤ Usize.max) (ioErr : IoError) (buf : ByteBuf),
+    (hreg : reg.val.length ≤ Usize.max) (r : Layered.Check.PtrEqReplies)
+    (ioErr : IoError) (buf : ByteBuf),
     parse.Input.ensure_quiescent inp = .ok (.Ok ()) ∧
     parse.artifact.io.bootstrap.encode_bootstrap_registry
       inp (abiSections secs hsecs) (abiDigest tc) = .ok (.Ok reg) ∧
-    snapshot.encode.encode (ByteBuf.writeInst ioErr) (ByteBuf.seekInst ioErr)
+    Layered.Check.encodeReply r (ByteBuf.writeInst ioErr) (ByteBuf.seekInst ioErr)
       inp (Slice.from reg.val hreg) (0#u64, 0#u64) ByteBuf.empty = .ok (.Ok buf) ∧
     bytes = buf.bytes
 
@@ -514,7 +518,7 @@ def endStateM6 (p : List CallEventM6) : HostStateM6 :=
 
 /-- Serial step-graph prefix pinned to build `b` (`stateful-layer-m6.md` §4.1). -/
 inductive ExecPinnedM6 (b : BuildIdentity) : List CallEventM6 → Prop where
-  | nil : b.kernel = extractedImage → ExecPinnedM6 b []
+  | nil : b.kernel = extractedImage → ExecPinnedM6 b ([] : List _)
   | snoc : ExecPinnedM6 b p → StepGraphM6 (endStateM6 p) ev → ExecPinnedM6 b (p ++ [ev])
 
 /-- Rust aliasing discipline for concurrent overlapping M6 spans (`stateful-layer-m6.md` §4.1). -/
@@ -623,7 +627,7 @@ def cpStep (iid : InputId) (ev : EventM6) (s : List OpenCp) : List OpenCp :=
   | _, _ => s
 
 def cpStackAt (tr : TranscriptM6) (i : Nat) (iid : InputId) : List OpenCp :=
-  (tr.take i).foldl (fun s ev => cpStep iid ev s) []
+  (tr.take i).foldl (fun s ev => cpStep iid ev s) ([] : List _)
 
 /-- Before event `i`, `cp` is the innermost open checkpoint of `iid`. -/
 def OwnsModule (tr : TranscriptM6) (i : Nat) (iid : InputId) (cp : ModuleTokenId) : Prop :=
@@ -820,7 +824,7 @@ def stepOwn (m : Meaning) (ev : EventM6) (st : AcceptedStateM6) : AcceptedStateM
 def moduleDecls (stBefore : AcceptedStateM6) (cp : ModuleTokenId) : List Model.Decl :=
   match stBefore.saved with
   | (.modInner a, _) :: (.modOuter b, snap) :: _ =>
-      if a = cp ∧ b = cp then (stBefore.decls.drop snap.length).map (·.1) else []
+      if a = cp ∧ b = cp then (stBefore.decls.drop snap.length).map (·.1) else ([] : List _)
   | _ => []
 
 /-- The `freeze` of `tr` before event `i` that returned `fid`: its index `< i` and its input. -/
@@ -975,6 +979,7 @@ structure CertSection (emitted : List (List UInt8)) (kW : Model.KM) (stW : Accep
   hashEq : blake3M6 bytes = h
   flushOK : kW.toK.FlushOK
   invW : Model.KM.Inv kW
+  notRootW : kW.isRoot = false
   quotW : QuotEqNameM6 kW
   certW : Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 emitted) kW
   witness : ∃ (MW : Model.ModuleArg) (σ : Model.ASection),

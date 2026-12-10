@@ -31,17 +31,7 @@ namespace Layered.Nbe.Physical
 
 /-! ### 1. Initial Ghost State & Universe Arena Well-Formedness -/
 
-/-- Canonical initial ghost state for an empty post-`init` store: no locals, no scopes,
-every handle independent. -/
-def Ghost.init : Ghost where
-  locals _ _ := none
-  scopes _ := none
-  handles :=
-    { val := fun _ => .independent
-      env := fun _ => .independent
-      spine := fun _ => .independent }
-
-private theorem arena_default_wf {α : Type} [ArenaRecord α] {a : verified_arena.Arena α}
+private theorem arena_default_mem {α : Type} [ArenaRecord α] {a : verified_arena.Arena α}
     (h : verified_arena.Arena.Insts.CoreDefaultDefault.default α = ok a) :
     InMemoryArenaWF a ∧ arenaLen a = 0 ∧ ∀ i, arenaCell a i = none := by
   unfold verified_arena.Arena.Insts.CoreDefaultDefault.default storage.Base.new at h
@@ -63,16 +53,33 @@ private theorem arena_default_wf {α : Type} [ArenaRecord α] {a : verified_aren
   rw [arenaCell_eq_append hwf]
   simp [alloc.sync.Arc.new, alloc.vec.Vec.new]
 
-/-- `term.Universes.default` produces a well-formed universe arena with `.Zero` at slot `0`. -/
-theorem universes_default_wf {u : term.Universes}
+/-- Canonical initial ghost state for an empty post-`init` store: no locals, no scopes,
+every handle independent. -/
+def Ghost.init : Ghost where
+  locals _ _ := none
+  scopes _ := none
+  handles :=
+    { val := fun _ => .independent
+      env := fun _ => .independent
+      spine := fun _ => .independent }
+
+private theorem arena_default_wf {α : Type} [ArenaRecord α] {a : verified_arena.Arena α}
+    (h : verified_arena.Arena.Insts.CoreDefaultDefault.default α = ok a) :
+    ArenaWF a ∧ arenaLen a = 0 ∧ ∀ i, arenaCell a i = none := by
+  obtain ⟨hw, hlen, hcell⟩ := arena_default_mem h
+  exact ⟨ArenaWF.of_inMemory hw, hlen, hcell⟩
+
+/-- `term.Universes.default` produces a well-formed universe arena holding only `.Zero`. -/
+theorem universes_default_spec {u : term.Universes}
     (h : term.Universes.Insts.CoreDefaultDefault.default = ok u) :
-    LevelArenaWF u.levels := by
+    LevelArenaWF u.levels ∧ ∀ i nd, arenaCell u.levels i = some nd → nd = .Zero := by
   unfold term.Universes.Insts.CoreDefaultDefault.default at h
   obtain ⟨a, ha, h⟩ := bind_eq_ok h
   obtain ⟨m, _, h⟩ := bind_eq_ok h
   obtain ⟨⟨_, u'⟩, hlv, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
   obtain ⟨hwA, hlenA, hcellA⟩ := arena_default_wf ha
+  have hmA := (arena_default_mem ha).1
   unfold term.Universes.level at hlv
   obtain ⟨⟨o, a1, m1⟩, hint, hlv⟩ := bind_eq_ok hlv
   obtain ⟨i1, hi1, hlv⟩ := bind_eq_ok hlv
@@ -85,7 +92,7 @@ theorem universes_default_wf {u : term.Universes}
     unfold verified_level_store.intern at hint
     obtain ⟨length, hlen, hint⟩ := bind_eq_ok hint
     have hlenVal : length.val = 0 := by
-      have hsp := arena_len_spec hwA hlen
+      have hsp := arena_len_spec hmA hlen
       omega
     obtain ⟨b, hb, hint⟩ := bind_eq_ok hint
     cases b with
@@ -109,7 +116,7 @@ theorem universes_default_wf {u : term.Universes}
             simp only [bind_ok] at hs
             cases Result.ok_injective hs; rfl
           | some old =>
-            have hcell := arena_try_get ho1 hwA
+            have hcell := arena_try_get ho1 hmA
             rw [hcellA] at hcell
             cases hcell
       subst hsInl
@@ -126,15 +133,24 @@ theorem universes_default_wf {u : term.Universes}
           obtain ⟨_, rfl, _⟩ := Prod.mk.inj (Result.ok_injective hint)
           have hbound : arenaLen a < Usize.max := by rw [hlenA]; scalar_tac
           obtain ⟨hw2, _, hzero, hother⟩ := level_arena_push_spec hwA hbound hpush
-          refine ⟨hw2, ?_, by simpa [hlenA] using hzero⟩
-          intro i nd hnd
-          rcases hother i nd hnd with ⟨_, rfl⟩ | hprev
-          · trivial
-          · rw [hcellA] at hprev; cases hprev
+          refine ⟨⟨hw2, ?_, by simpa [hlenA] using hzero⟩, fun i nd hnd => ?_⟩
+          · intro i nd hnd
+            rcases hother i nd hnd with ⟨_, rfl⟩ | hprev
+            · trivial
+            · rw [hcellA] at hprev; cases hprev
+          · rcases hother i nd hnd with ⟨_, rfl⟩ | hprev
+            · rfl
+            · rw [hcellA] at hprev; cases hprev
 
-theorem store_default_levels {s : nbe.Store}
+/-- `term.Universes.default` produces a well-formed universe arena with `.Zero` at slot `0`. -/
+theorem universes_default_wf {u : term.Universes}
+    (h : term.Universes.Insts.CoreDefaultDefault.default = ok u) :
+    LevelArenaWF u.levels :=
+  (universes_default_spec h).1
+
+theorem store_default_levels_spec {s : nbe.Store}
     (h : nbe.Store.Insts.CoreDefaultDefault.default = ok s) :
-    LevelArenaWF s.u.levels := by
+    LevelArenaWF s.u.levels ∧ ∀ i nd, arenaCell s.u.levels i = some nd → nd = .Zero := by
   unfold nbe.Store.Insts.CoreDefaultDefault.default at h
   obtain ⟨u, hu, h⟩ := bind_eq_ok h
   iterate 51 obtain ⟨_, _, h⟩ := bind_eq_ok h
@@ -143,7 +159,12 @@ theorem store_default_levels {s : nbe.Store}
   iterate 4 obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  exact universes_default_wf hu
+  exact universes_default_spec hu
+
+theorem store_default_levels {s : nbe.Store}
+    (h : nbe.Store.Insts.CoreDefaultDefault.default = ok s) :
+    LevelArenaWF s.u.levels :=
+  (store_default_levels_spec h).1
 
 /-! ### 2. Reusable Store Invariant (`StoreInv`) and Transport -/
 
@@ -456,7 +477,8 @@ private theorem none_val_max : nbe.NONE.val = 4294967295 := by
 /-- Any `StorePostInit` store with `LevelArenaWF`, `NativeOK`, and `SignaturesOK`
 satisfies `StoreInv W Ghost.init s env`. -/
 theorem storeInv_of_post_init {W : World} {s : nbe.Store} {env : env.Environment}
-    (hpost : StorePostInit s) (hpc : s.pruned_cache.slots.val = [])
+    (hpost : StorePostInit s)
+    (hpc : ∀ sl ∈ s.pruned_cache.slots.val, sl.pruned = nbe.ROOT ∧ sl.env = nbe.ROOT)
     (hlvl : LevelArenaWF s.u.levels)
     (hnat : NativeOK W ⟨s, env⟩)
     (hsig : SignaturesOK W Ghost.init ⟨s, env⟩) :
@@ -563,7 +585,7 @@ theorem storeInv_of_post_init {W : World} {s : nbe.Store} {env : env.Environment
       pruned := ⟨fun env1 nd hget hne => by
           obtain ⟨_, rfl⟩ := henvOnly env1 nd hget
           exact absurd rfl hne,
-        fun sl hsl => by rw [hpc] at hsl; cases hsl⟩
+        fun sl hsl => ⟨fun _ => (hpc sl hsl).2, fun hne => absurd (hpc sl hsl).1 hne⟩⟩
       sparseEnvs := fun sub vs c hm => by rw [hpost.empty.sparse_envs] at hm; cases hm
       sparseKeys := fun k e ht => absurd ht (hpost.empty.sparse_keys k e)
       sparseFrameParent := fun e nd he hfs => by
@@ -641,13 +663,19 @@ private theorem store_default_pruned_cache {s : nbe.Store}
   simp [alloc.vec.Vec.Insts.CoreDefaultDefault.default, alloc.vec.Vec.new] at hv ⊢
   cases hv; rfl
 
+/-- The pruned cache of a default store has no slots pointing away from the root. -/
+theorem store_default_pruned_root {s : nbe.Store}
+    (h : nbe.Store.Insts.CoreDefaultDefault.default = ok s) :
+    ∀ sl ∈ s.pruned_cache.slots.val, sl.pruned = nbe.ROOT ∧ sl.env = nbe.ROOT := fun sl hsl => by
+  rw [store_default_pruned_cache h] at hsl; cases hsl
+
 /-- `nbe.Store.default` establishes `StoreInv W Ghost.init s env`. -/
 theorem store_default_inv {W : World} {s : nbe.Store} {env : env.Environment}
     (h : nbe.Store.Insts.CoreDefaultDefault.default = ok s) :
     StoreInv W Ghost.init s env ∧ s.context = 0#u32 ∧
       s.signatures.contents.entries = [] ∧ s.native.contents.entries = [] := by
   obtain ⟨hpost, hsig, hnat, _⟩ := store_default_spec h
-  refine ⟨storeInv_of_post_init hpost (store_default_pruned_cache h) (store_default_levels h)
+  refine ⟨storeInv_of_post_init hpost (store_default_pruned_root h) (store_default_levels h)
     (fun n yes hm => by rw [hnat] at hm; cases hm)
     (fun n sig hm => by rw [hsig] at hm; cases hm),
     hpost.empty.context, hsig, hnat⟩

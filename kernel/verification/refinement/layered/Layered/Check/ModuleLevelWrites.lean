@@ -33,7 +33,7 @@ abbrev rememberLevel (encoder : Encoder) (source localId : U32) :=
 
 abbrev levelNode (encoder : Encoder) (source : U32) : Result Universe := do
   let index ← lift (UScalar.cast .Usize source)
-  verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index encoder.input.t.u.levels index
+  verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record encoder.input.t.u.levels index
 
 /-- The parameter flag is read from the same existing universe row as the
 child reference. -/
@@ -44,49 +44,49 @@ def levelChildFlag (encoder : Encoder) (child : U32) : Result Bool := do
     encoder.rows.level_parameters index
 
 def levelFlagBranch (encoder : Encoder) : Universe → Result ((U32 × U32) ⊕ Bool)
-  | .Zero => ok (.inr false)
-  | .Param _ => ok (.inr true)
+  | .Zero => Result.ok (.inr false)
+  | .Param _ => Result.ok (.inr true)
   | .Succ child => do
     let flag ← levelChildFlag encoder child
-    ok (.inr flag)
-  | .Max left right | .IMax left right => ok (.inl (left, right))
+    Result.ok (.inr flag)
+  | .Max left right | .IMax left right => Result.ok (.inl (left, right))
 
 def levelFlag (encoder : Encoder) (node : Universe) : Result Bool := do
   let branch ← levelFlagBranch encoder node
   match branch with
-  | .inr flag => ok flag
+  | .inr flag => Result.ok flag
   | .inl (left, right) =>
     let flag ← levelChildFlag encoder left
-    if flag then ok true else levelChildFlag encoder right
+    if flag then Result.ok true else levelChildFlag encoder right
 
 /-- A universe key writes references to its structural name or earlier
 universe rows in child order. -/
 inductive LevelFieldWrites (before : Encoder) : Universe → Encoder → Prop
-  | zero {out} (tag : before.levels.byte 0#u8 = ok out) :
+  | zero {out} (tag : before.levels.byte 0#u8 = Result.ok out) :
       LevelFieldWrites before .Zero { before with levels := out }
   | param {parameter row named tag out}
-      (nameAt : before.name parameter = ok (.Ok row, named))
-      (tagAt : named.levels.byte 1#u8 = ok tag)
-      (refAt : tag.row row = ok out) :
+      (nameAt : before.name parameter = Result.ok (.Ok row, named))
+      (tagAt : named.levels.byte 1#u8 = Result.ok tag)
+      (refAt : tag.row row = Result.ok out) :
       LevelFieldWrites before (.Param parameter) { named with levels := out }
   | succ {child id tag out}
-      (tagAt : before.levels.byte 2#u8 = ok tag)
-      (childAt : levelRowIndex before child = ok id)
-      (refAt : tag.row (ownRow id) = ok out) :
+      (tagAt : before.levels.byte 2#u8 = Result.ok tag)
+      (childAt : levelRowIndex before child = Result.ok id)
+      (refAt : tag.row (ownRow id) = Result.ok out) :
       LevelFieldWrites before (.Succ child) { before with levels := out }
   | max {left right idLeft idRight tag middle out}
-      (tagAt : before.levels.byte 3#u8 = ok tag)
-      (leftAt : levelRowIndex before left = ok idLeft)
-      (leftRef : tag.row (ownRow idLeft) = ok middle)
-      (rightAt : levelRowIndex before right = ok idRight)
-      (rightRef : middle.row (ownRow idRight) = ok out) :
+      (tagAt : before.levels.byte 3#u8 = Result.ok tag)
+      (leftAt : levelRowIndex before left = Result.ok idLeft)
+      (leftRef : tag.row (ownRow idLeft) = Result.ok middle)
+      (rightAt : levelRowIndex before right = Result.ok idRight)
+      (rightRef : middle.row (ownRow idRight) = Result.ok out) :
       LevelFieldWrites before (.Max left right) { before with levels := out }
   | imax {left right idLeft idRight tag middle out}
-      (tagAt : before.levels.byte 4#u8 = ok tag)
-      (leftAt : levelRowIndex before left = ok idLeft)
-      (leftRef : tag.row (ownRow idLeft) = ok middle)
-      (rightAt : levelRowIndex before right = ok idRight)
-      (rightRef : middle.row (ownRow idRight) = ok out) :
+      (tagAt : before.levels.byte 4#u8 = Result.ok tag)
+      (leftAt : levelRowIndex before left = Result.ok idLeft)
+      (leftRef : tag.row (ownRow idLeft) = Result.ok middle)
+      (rightAt : levelRowIndex before right = Result.ok idRight)
+      (rightRef : middle.row (ownRow idRight) = Result.ok out) :
       LevelFieldWrites before (.IMax left right) { before with levels := out }
 
 /-- Each written universe row records the source node and its actual local
@@ -94,14 +94,14 @@ index. The flag table grows in step with the level table. -/
 inductive LevelWriteSteps : Encoder → Encoder → Prop
   | nil {encoder} : LevelWriteSteps encoder encoder
   | cons {before written final source node id flag levels parameters previous memo}
-      (fresh : levelIdPresent before source = ok false)
-      (reads : levelNode before source = ok node)
+      (fresh : levelIdPresent before source = Result.ok false)
+      (reads : levelNode before source = Result.ok node)
       (fields : LevelFieldWrites before node written)
       (index : id.val = written.rows.levels.val.length)
       (appended : levels.val = written.rows.levels.val ++ [source])
-      (parameter : levelFlag written node = ok flag)
+      (parameter : levelFlag written node = Result.ok flag)
       (flags : parameters.val = written.rows.level_parameters.val ++ [flag])
-      (remember : rememberLevel written source id = ok (previous, memo))
+      (remember : rememberLevel written source id = Result.ok (previous, memo))
       (following : LevelWriteSteps
         { written with
           rows := { written.rows with levels := levels, level_parameters := parameters }
@@ -130,9 +130,9 @@ local macro "normalize_level_write " h:ident : tactic => do
 
 private theorem level_loop_steps (root : U32) :
     ∀ pending encoder row final,
-      parse.artifact.arena.Encoder.level_loop pending encoder root = ok (.Ok row, final) →
+      parse.artifact.arena.Encoder.level_loop pending encoder root = Result.ok (.Ok row, final) →
       LevelWriteSteps encoder final ∧ row.slot = parse.artifact.wire.SELF_SLOT ∧
-        levelRowIndex final root = ok row.index := by
+        levelRowIndex final root = Result.ok row.index := by
   partial_induct parse.artifact.arena.Encoder.level_loop
   intro rec ih pending encoder row final call
   dsimp only at call
@@ -232,8 +232,8 @@ private theorem level_loop_steps (root : U32) :
             try dsimp! only at call
             obtain ⟨branch, hBranch, call⟩ := bind_eq_ok call
             obtain ⟨flag, hFlag, call⟩ := bind_eq_ok call
-            have hParameter : levelFlag written node = ok flag := by
-              have selected : levelFlagBranch written node = ok branch := by
+            have hParameter : levelFlag written node = Result.ok flag := by
+              have selected : levelFlagBranch written node = Result.ok branch := by
                 cases node <;> simpa [levelFlagBranch, levelChildFlag, levelRowIndex, lift,
                   bind_ok, Aeneas.Std.bind_assoc] using hBranch
               unfold levelFlag
@@ -246,7 +246,7 @@ private theorem level_loop_steps (root : U32) :
             obtain ⟨⟨previous, memo⟩, remember, call⟩ := bind_eq_ok call
             normalize_level_write call
             obtain ⟨following, slot, rootAt⟩ := ih _ _ _ _ call
-            have reads : levelNode encoder source = ok node := by
+            have reads : levelNode encoder source = Result.ok node := by
               simp only [levelNode, cast, bind_ok, read]
             exact ⟨.cons presentAt reads fields (by simpa using index32_value counted) (vec_push_val appended)
               hParameter (vec_push_val flags) remember following, slot, rootAt⟩
@@ -259,9 +259,9 @@ private theorem level_loop_steps (root : U32) :
 /-- Successful level encoding returns the local index of its source level and
 retains the exact component writes. -/
 theorem level_write_steps {before final : Encoder} {root : U32} {row : Row}
-    (call : before.level root = ok (.Ok row, final)) :
+    (call : before.level root = Result.ok (.Ok row, final)) :
     LevelWriteSteps before final ∧ row.slot = parse.artifact.wire.SELF_SLOT ∧
-      levelRowIndex final root = ok row.index := by
+      levelRowIndex final root = Result.ok row.index := by
   unfold parse.artifact.arena.Encoder.level at call
   obtain ⟨_, _, call⟩ := bind_eq_ok call
   exact level_loop_steps _ _ _ _ _ call
@@ -290,7 +290,7 @@ def LevelMemoSound (encoder : Encoder) : Prop :=
       encoder.rows.levels.val[index.val]? = some source
 
 theorem LevelMemoSound.selected {encoder : Encoder} {source index : U32}
-    (sound : LevelMemoSound encoder) (call : levelRowIndex encoder source = ok index) :
+    (sound : LevelMemoSound encoder) (call : levelRowIndex encoder source = Result.ok index) :
     encoder.rows.levels.val[index.val]? = some source := by
   unfold levelRowIndex std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index at call
   obtain ⟨entry, lookedUp, call⟩ := bind_eq_ok call
@@ -318,7 +318,7 @@ private theorem LevelMemoSound.append {before : Encoder} {source index : U32}
     (sound : LevelMemoSound before) (allocated : index.val = before.rows.levels.val.length)
     (appended : levels.val = before.rows.levels.val ++ [source])
     (flags : parameters.val = before.rows.level_parameters.val ++ [flag])
-    (inserted : rememberLevel before source index = ok (previous, memo)) :
+    (inserted : rememberLevel before source index = Result.ok (previous, memo)) :
     LevelMemoSound { before with
       rows := { before.rows with levels, level_parameters := parameters }
       level_ids := memo } := by
@@ -346,7 +346,7 @@ theorem LevelWriteSteps.memo_sound {before final : Encoder}
 
 private theorem levelChildFlag.closed {encoder : Encoder} {child : U32}
     (memo : LevelMemoSound encoder) (localOK : LocalUniversesOK encoder.input.t.u.levels encoder.rows)
-    (call : levelChildFlag encoder child = ok false) : LevelClosedA (arenaCell encoder.input.t.u.levels) child := by
+    (call : levelChildFlag encoder child = Result.ok false) : LevelClosedA (arenaCell encoder.input.t.u.levels) child := by
   unfold levelChildFlag at call
   obtain ⟨row, rowAt, call⟩ := bind_eq_ok call
   simp only [lift, bind_ok] at call
@@ -360,7 +360,7 @@ private theorem levelChildFlag.closed {encoder : Encoder} {child : U32}
 private theorem levelFlag.closed {encoder : Encoder} {node : Universe} {key : U32}
     (memo : LevelMemoSound encoder) (localOK : LocalUniversesOK encoder.input.t.u.levels encoder.rows)
     (cell : arenaCell encoder.input.t.u.levels key.val = some node)
-    (call : levelFlag encoder node = ok false) : LevelClosedA (arenaCell encoder.input.t.u.levels) key := by
+    (call : levelFlag encoder node = Result.ok false) : LevelClosedA (arenaCell encoder.input.t.u.levels) key := by
   cases node with
   | Zero => exact .zero cell
   | Param _ => simp [levelFlag, levelFlagBranch, bind_ok] at call

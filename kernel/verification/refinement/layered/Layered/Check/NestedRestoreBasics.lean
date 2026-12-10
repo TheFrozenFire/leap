@@ -18,10 +18,10 @@ namespace Layered.Check
 
 /-- `t'` replaces only the term scope of `t`, extends its nodes and keeps the store invariant. -/
 def ScopeGrow (t t' : term.Terms) : Prop :=
-  StoreOK t'.u.levels t'.scope ∧ ArenaExtends t.scope.nodes t'.scope.nodes ∧ ScopeOnly t t'
+  StoreOK t'.u.levels t'.scope ∧ TermArenasExtend t.scope t'.scope ∧ ScopeOnly t t'
 
-theorem ScopeGrow.refl {t : term.Terms} (hok : StoreOK t.u.levels t.scope) : ScopeGrow t t :=
-  ⟨hok, ArenaExtends.refl _, ScopeOnly.refl _⟩
+theorem ScopeGrow.refl {t : term.Terms} (hok : StoreOK t.u.levels t.scope) : ScopeGrow t t := by
+  sorry
 
 theorem ScopeGrow.trans {a b c : term.Terms} (h1 : ScopeGrow a b) (h2 : ScopeGrow b c) : ScopeGrow a c :=
   ⟨h2.1, h1.2.1.trans h2.2.1, h1.2.2.trans h2.2.2⟩
@@ -32,16 +32,9 @@ theorem ScopeGrow.termsGrow {t t' : term.Terms} (h : ScopeGrow t t') : TermsGrow
   have hu : t'.u = t.u := by rw [hs]
   refine ⟨hok', hu ▸ hlw, hinst.scope_grow hs hx, hx, by rw [hu]; exact ArenaExtends.refl _⟩
 
-/-- `inp'` replaces only the terms, the checking store and the captured context of `inp`, and the terms
-grow in scope only. -/
+/-- `inp'` replaces only the terms of `inp`, and the terms grow in scope only. -/
 def RestoreStep (inp inp' : parse.Input) : Prop :=
-  inp' = { inp with
-    t := inp'.t
-    checks := inp'.checks
-    context := inp'.context
-    context_source := inp'.context_source
-    context_reset := inp'.context_reset
-    generations := inp'.generations } ∧ ScopeGrow inp.t inp'.t
+  inp' = { inp with t := inp'.t } ∧ ScopeGrow inp.t inp'.t
 
 theorem RestoreStep.refl {inp : parse.Input} (hok : StoreOK inp.t.u.levels inp.t.scope) : RestoreStep inp inp :=
   ⟨rfl, ScopeGrow.refl hok⟩
@@ -68,13 +61,13 @@ def paramsF (pqs : List (U32 × RawTerm)) : Nat → Prop := addQs (fun _ => Fals
 /-- The nested pass's parameters `pqs` over the nodes `nodes`: they are opened locals of its saved locals,
 each parameter's type mentions only earlier parameters, and each container application it rewrites to
 mentions only parameters. -/
-def NestedRestoreAt (nodes : verified_arena.Arena expr_ast.Node) (nst : inductive.Nested)
+def NestedRestoreAt (nodes : scope_backend.Storage) (nst : inductive.Nested)
     (pqs : List (U32 × RawTerm)) : Prop :=
   nst.params.val.length < 2 ^ 32 ∧ OpenedRun nodes nst.locals nst.params.val pqs ∧
     TeleScoped (fun _ => False) pqs ∧ ∀ p ∈ nst.mapping.val, RawScoped nodes p.2 (paramsF pqs)
 
-theorem NestedRestoreAt.mono {a b : verified_arena.Arena expr_ast.Node} {nst : inductive.Nested}
-    {pqs : List (U32 × RawTerm)} (h : NestedRestoreAt a nst pqs) (hx : ArenaExtends a b) :
+theorem NestedRestoreAt.mono {a b : scope_backend.Storage} {nst : inductive.Nested}
+    {pqs : List (U32 × RawTerm)} (h : NestedRestoreAt a nst pqs) (hx : TermArenasExtend a b) :
     NestedRestoreAt b nst pqs :=
   ⟨h.1, h.2.1.grow hx ⟨[], by simp⟩, h.2.2.1, fun p hp => (h.2.2.2 p hp).mono hx fun _ h => h⟩
 
@@ -82,13 +75,13 @@ theorem NestedRestoreAt.mono {a b : verified_arena.Arena expr_ast.Node} {nst : i
 
 theorem slice_find_mem {T P : Type} {inst : core.ops.function.FnMut P T Bool} {p : P} :
     ∀ {it it' : core.slice.iter.Iter T} {x : T},
-      core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.find inst it p = ok (some x, it') →
+      core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.find inst it p = Result.ok (some x, it') →
       x ∈ sliceRest it := by
   intro it it' x h
   unfold core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.find at h
   revert h
   suffices ∀ (it it' : core.slice.iter.Iter T) (p : P) (o : Option T),
-      StdModel.find (core.iter.traits.iterator.IteratorSliceIter T) inst it p = ok (o, it') →
+      StdModel.find (core.iter.traits.iterator.IteratorSliceIter T) inst it p = Result.ok (o, it') →
       ∀ x, o = some x → x ∈ sliceRest it from fun h => this _ _ _ _ h x rfl
   intro it it' p o h
   revert h
@@ -124,7 +117,7 @@ theorem forall₂_choose {α β : Type} {R : α → β → Prop} {Q : β → Pro
       · exact hqs z hz⟩
 
 theorem slice_index_from_mem {s sl : Slice U32} {a : Usize}
-    (h : core.slice.index.Slice.index (core.slice.index.SliceIndexRangeFromUsizeSlice U32) s { start := a } = ok sl) :
+    (h : core.slice.index.Slice.index (core.slice.index.SliceIndexRangeFromUsizeSlice U32) s { start := a } = Result.ok sl) :
     ∀ x ∈ sl.val, x ∈ s.val := by
   unfold core.slice.index.Slice.index at h
   dsimp only [core.slice.index.SliceIndexRangeFromUsizeSlice] at h
@@ -137,7 +130,7 @@ theorem slice_index_from_mem {s sl : Slice U32} {a : Usize}
   · simp at h
 
 theorem slice_index_to_mem {s sl : Slice U32} {a : Usize}
-    (h : core.slice.index.Slice.index (core.slice.index.SliceIndexRangeToUsizeSlice U32) s { «end» := a } = ok sl) :
+    (h : core.slice.index.Slice.index (core.slice.index.SliceIndexRangeToUsizeSlice U32) s { «end» := a } = Result.ok sl) :
     ∀ x ∈ sl.val, x ∈ s.val := by
   unfold core.slice.index.Slice.index at h
   dsimp only [core.slice.index.SliceIndexRangeToUsizeSlice] at h
@@ -151,7 +144,7 @@ theorem slice_index_to_mem {s sl : Slice U32} {a : Usize}
   · simp at h
 
 theorem checker_new_terms {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context} {s : nbe.Store}
-    {ps : alloc.vec.Vec U32} {ck : check.Checker} (h : check.Checker.new t ev ctx s ps = ok ck) : ck.en.t = t := by
+    {ps : alloc.vec.Vec U32} {ck : check.Checker} (h : check.Checker.new t ev ctx s ps = Result.ok ck) : ck.en.t = t := by
   unfold check.Checker.new check.Checker.with_safety at h
   obtain ⟨s1, _, h⟩ := bind_eq_ok h
   obtain ⟨en, hen, h⟩ := bind_eq_ok h

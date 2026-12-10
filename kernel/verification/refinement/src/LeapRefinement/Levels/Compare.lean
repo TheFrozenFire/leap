@@ -1,5 +1,6 @@
 module
 
+public import LeapRefinement.Terms.ArenaWF
 public import LeapRefinement.Fixpoint
 public import LeapRefinement.Terms.Arena
 import all Aeneas.Std.Scalar.CheckedOps.Add
@@ -15,6 +16,28 @@ Pin-independent and `EndStatement`-independent proofs for `Kernel.verified_unive
 @[expose] public section
 
 open Aeneas Aeneas.Std Result Leap.EndStatement Leap.Refinement.Fixpoint Leap.Refinement.Terms
+
+namespace Leap.Refinement.Terms
+
+open Kernel in
+/-- A successful `verified_arena.Arena.get` at `i` reads the arena's cell at `i`. -/
+theorem arenaCell_of_get {α : Type} [ArenaRecord α] {a : Kernel.verified_arena.Arena α}
+    {i : Usize} {x : α} (h : Kernel.verified_arena.Arena.get ArenaRecord.record a i = ok x) :
+    arenaCell a i.val = some x := by
+  unfold Kernel.verified_arena.Arena.get at h
+  simp only [alloc.sync.Arc.deref, lift, bind_ok] at h
+  obtain ⟨o, ho, h⟩ := bind_eq_ok h
+  have ho' : arenaCell a i.val = o := arenaCell_of_try_get (by
+    unfold Kernel.verified_arena.Arena.try_get
+    simpa [alloc.sync.Arc.deref, lift] using ho)
+  cases o with
+  | none => simp [core.option.Option.expect] at h
+  | some v =>
+    simp [core.option.Option.expect] at h
+    cases h
+    exact ho'
+
+end Leap.Refinement.Terms
 
 namespace Leap.Refinement.Levels
 
@@ -771,7 +794,7 @@ private theorem merge_choices {cs lhs rhs out}
 
 /-- The generated normalizer is sound under every zero/positive branch assignment. -/
 theorem normalize_spec (source : Kernel.verified_arena.Arena Kernel.level_ast.Univ)
-    (cs : Slice (U32 × Bool)) (hw : InMemoryArenaWF source) :
+    (cs : Slice (U32 × Bool)) (hw : ArenaWF source) :
     ∀ id out, Kernel.verified_universe.normalize source id cs = ok out →
       NormalizePost source id cs.val out := by
   partial_induct Kernel.verified_universe.normalize
@@ -779,7 +802,7 @@ theorem normalize_spec (source : Kernel.verified_arena.Arena Kernel.level_ast.Un
   dsimp only at h
   simp only [lift, bind_ok] at h
   obtain ⟨node, hn, h⟩ := bind_eq_ok h
-  have hn' := arena_try_get hn hw
+  have hn' := (arenaCell_of_try_get hn).symm
   simp only [U32.cast_Usize_val_eq] at hn'
   cases node with
   | none => cases Result.ok_injective h; trivial

@@ -14,14 +14,14 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Check
 namespace Layered.Session
 
 /-- Installing any declaration keeps the core, given the partial-row side condition for its kind. -/
-theorem InputCore.install (hL : SubmitLaws) {inp out : parse.Input} {d : env.Decl} {value : Option U32}
+theorem InputCore.install {inp out : parse.Input} {d : env.Decl} {value : Option U32}
     {thm fp : Bool} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     {rows : U32 → Option env.Decl} {k : Nat}
     (hc : InputCore inp rows k) (hpart : d.«partial» = true → plainKind d.kind)
     (h : parse.Input.install inp d value thm fp = Result.ok (r, out)) : ∃ rows', InputCore out rows' k := by
   cases hU : d.unsafe_
   · cases hP : d.«partial»
-    · exact InputCore.install_safe hL hc hU hP h
+    · exact InputCore.install_safe hc hU hP h
     · exact InputCore.install_partial hc hpart hU hP h
   · exact InputCore.install_unsafe hc hpart hU h
 
@@ -31,13 +31,13 @@ set_option hygiene false in
 macro "constant_arm_close" : tactic => `(tactic| first
   | (obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact ⟨_, hc⟩)
   | (first | unfold parse.Input.declaration at h | unfold parse.Input.typed_theorem at h
-     refine InputCore.install hL hc (fun _ => ?_) h
+     refine InputCore.install hc (fun _ => ?_) h
      rw [(signature_into_decl_ok (by assumption)).2.2.2.1]
      exact trivial))
 
 /-- `declare_inner` keeps the core on every returned outcome, given that the inductive and quotient entry points
 do. -/
-theorem InputCore.declare_inner (hL : SubmitLaws)
+theorem InputCore.declare_inner
     (hInd : ∀ {a s1 b : parse.Input} {block : declaration.InductiveBlock}
       {res r : core.result.Result Unit (error_ast.Error error.Diagnostic)},
       inductive.add_typed a block = Result.ok (res, s1) → parse.Input.finish_package s1 res = Result.ok (r, b) →

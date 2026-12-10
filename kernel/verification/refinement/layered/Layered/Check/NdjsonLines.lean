@@ -13,7 +13,7 @@ open CategoryTheory
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Refinement.Terms Leap.Refinement.Levels Leap.Refinement.Models
 open Leap.EndStatement (Occurrence RoleCoord IndBlockDecor BindingTable arenaCell arenaLen
-  fixedSpellings litC litN denoteCoord ExprDenotes)
+  fixedSpellings litC litN denoteCoord ExprDenotes termCell)
 open Metalean.Checker.Value (GenericProjOK HeadSpec quotHeadSpec KQuotKind)
 open Metalean Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 open Layered.Check Layered.Builtins
@@ -97,9 +97,9 @@ inductive ReadStep {T0 : Type} (inst : alloc.io.read.Read T0) (k : Nat) (s : Rea
       (hndNew : decl.params.val.Nodup)
       (occNew : Occurrence)
       (ty₀ : Expr T.ζ decl.params.val.length 0)
-      (htyD : ExprDenotes T.E .all T.B (arenaCell inp.t.scope.nodes) (arenaCell inp.t.u.levels)
+      (htyD : ExprDenotes T.E .all T.B (termCell inp.t.scope) (arenaCell inp.t.u.levels)
         decl.params.val hndNew .nil (fun _ => none) decl.ty ty₀)
-      (htyP : ExprProjTeleOK T.E T.B (arenaCell inp.t.scope.nodes) decl.ty ty₀)
+      (htyP : ExprProjTeleOK T.E T.B (termCell inp.t.scope) decl.ty ty₀)
       (gCk : GenContextC)
       (hCkBridge : ∀ (ck6 : check.Checker) (e3 : env.Environment),
         ck6.en.env = e3 → ck6.en.context = synthetic.Context.LIVE →
@@ -107,7 +107,7 @@ inductive ReadStep {T0 : Type} (inst : alloc.io.read.Read T0) (k : Nat) (s : Rea
         nbe.Known.new e3 synthetic.Context.LIVE = Result.ok ck6.en.known →
         StoreOK ck6.en.t.u.levels ck6.en.t.scope →
         LevelArenaWF ck6.en.t.u.levels →
-        NodeOverlayOK ck6.en → MetaOverlayOK ck6.en →
+        NodeOverlayOK ck6.en →
         ck6.en.locals.val ≠ [] →
         (∃ quot mk eq eA eB,
           ((kindStr = toStr "type" ∧ quot = decl.name ∧ eA = inp.env) ∨
@@ -116,7 +116,7 @@ inductive ReadStep {T0 : Type} (inst : alloc.io.read.Read T0) (k : Nat) (s : Rea
           env.Environment.name eB (toStr "Eq") = Result.ok (eq, e3)) →
         (∀ n, (engineWorld ck6.en).decl n = (staticWorld inp.t inp.env inp.context inp.context.known).decl n) →
         DeclsKept inp.env e3 → NamesGrow inp.env e3 → NamesKeep inp.env e3 →
-        ArenaExtends inp.t.scope.nodes ck6.en.t.scope.nodes →
+        TermArenasExtend inp.t.scope ck6.en.t.scope →
         ArenaExtends inp.t.u.levels ck6.en.t.u.levels →
         let W := engineWorld ck6.en
         GenKnownMatch W gCk ∧
@@ -215,7 +215,7 @@ inductive ReadStep {T0 : Type} (inst : alloc.io.read.Read T0) (k : Nat) (s : Rea
             (ty₀.map (.step .refl)){fun i : Param decl.params.val.length => ls[i.val]'(by have := i.isLt; omega)} typ))
       (hPropProj : ∀ hE₁ : EnvWF (T.E.snoc (.quot ηeq)),
         PropProjMotiveOK (LogicalWorld.mk _ (T.E.snoc (.quot ηeq)) hE₁ T.pre.step B₁
-          (arenaCell inp'.t.scope.nodes) (arenaCell inp'.t.u.levels) ps₁ hnodup₁ u₁ p₁)) :
+          (termCell inp'.t.scope) (arenaCell inp'.t.u.levels) ps₁ hnodup₁ u₁ p₁)) :
       ReadStep inst k s T line s' ⟨g₁, K₁, _, T.E.snoc (.quot ηeq), T.pre.step, B₁, ps₁, hnodup₁, u₁, p₁⟩
   /-- A member of the quotient package, with the premises of the typed `declareQuotMember`. -/
   | quotMember {n : U64} {len : Usize} {b0 b1 b2 : ReadState → ReadState} {i2 inp inp' m1 : parse.Input}
@@ -249,9 +249,9 @@ inductive ReadStep {T0 : Type} (inst : alloc.io.read.Read T0) (k : Nat) (s : Rea
       (hndNew : dParams.val.Nodup)
       (occNew : Occurrence)
       (ty₀ : Expr T.ζ dParams.val.length 0)
-      (htyD : ExprDenotes T.E .all T.B (arenaCell inp.t.scope.nodes) (arenaCell inp.t.u.levels)
+      (htyD : ExprDenotes T.E .all T.B (termCell inp.t.scope) (arenaCell inp.t.u.levels)
         dParams.val hndNew .nil (fun _ => none) dTy ty₀)
-      (htyP : ExprProjTeleOK T.E T.B (arenaCell inp.t.scope.nodes) dTy ty₀)
+      (htyP : ExprProjTeleOK T.E T.B (termCell inp.t.scope) dTy ty₀)
       (gCk : GenContextC)
       (hCkBridge : ∀ (ck6 : check.Checker) (e3 : env.Environment),
         ck6.en.env = e3 → ck6.en.context = synthetic.Context.LIVE →
@@ -259,7 +259,7 @@ inductive ReadStep {T0 : Type} (inst : alloc.io.read.Read T0) (k : Nat) (s : Rea
         nbe.Known.new e3 synthetic.Context.LIVE = Result.ok ck6.en.known →
         StoreOK ck6.en.t.u.levels ck6.en.t.scope →
         LevelArenaWF ck6.en.t.u.levels →
-        NodeOverlayOK ck6.en → MetaOverlayOK ck6.en →
+        NodeOverlayOK ck6.en →
         ck6.en.locals.val ≠ [] →
         (∃ quot mk eq eA eB,
           ((kindStr = toStr "type" ∧ quot = dName ∧ eA = inp.env) ∨
@@ -268,7 +268,7 @@ inductive ReadStep {T0 : Type} (inst : alloc.io.read.Read T0) (k : Nat) (s : Rea
           env.Environment.name eB (toStr "Eq") = Result.ok (eq, e3)) →
         (∀ n, (engineWorld ck6.en).decl n = (staticWorld inp.t inp.env inp.context inp.context.known).decl n) →
         DeclsKept inp.env e3 → NamesGrow inp.env e3 → NamesKeep inp.env e3 →
-        ArenaExtends inp.t.scope.nodes ck6.en.t.scope.nodes →
+        TermArenasExtend inp.t.scope ck6.en.t.scope →
         ArenaExtends inp.t.u.levels ck6.en.t.u.levels →
         let W := engineWorld ck6.en
         GenKnownMatch W gCk ∧
@@ -409,7 +409,7 @@ inductive ReadStep {T0 : Type} (inst : alloc.io.read.Read T0) (k : Nat) (s : Rea
   `ExportIndAdmit`; the binding table after the record, `B₂`, is `B₁` without the recursors the record omits. -/
   | exportInd {n : U64} {len : Usize} {b0 b1 b2 : ReadState → ReadState} {i2 inp inp' m1 : parse.Input}
       {v w : json.Value} {e : env.Environment} {knLive0 knLive1 : nbe.Known}
-      (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (hccr : ComputationRulesFrame)
+      (hRA : RecursorNamesAuthFrame) (hccr : ComputationRulesFrame)
       (hNR : AuthorizedNatReserved)
       (hn : n.val = k + 1)
       (hcall : parse.Input.read_inner.closure.Insts.CoreOpsFunctionFnMutPairU64Shared3SliceU8ResultUsizeErrorDiagnostic.call_mut
@@ -641,12 +641,12 @@ theorem ReadStep.sound (hbv : BuiltinsValidateFrame) (hArc : ArcGetMutLaw) {T0 :
       obtain ⟨-, hci⟩ := commit_accepted hc
       exact readStep_inert (readInv_clique_complete hbv hArc hI2 hci hlog hrec hbd hk hx hcm hmid hP)
 
-    | exportInd hNP hRA hccr hNR _ _ hfl hA hc hlog hinp hrec hadd hfp hKI hKOut hStoreAuth gLive0 gLive1 g₁ KLive0
+    | exportInd hRA hccr hNR _ _ hfl hA hc hlog hinp hrec hadd hfp hKI hKOut hStoreAuth gLive0 gLive1 g₁ KLive0
         KLive1 K₁ I ps₁ hnodup₁ u₁ p₁ B₁ B₂ hext hLiveBridge0 hLiveBridge1 hMono hCovNew hAdmit =>
       subst hinp
       have hI2 := readInv_fast_line hI hfl hA
       obtain ⟨-, hci⟩ := commit_accepted hc
-      obtain ⟨hE₁, hI₁, ⟨⟨st, hst⟩⟩⟩ := readStep_export hNP hRA hbv hccr hNR hArc hI2 hci hlog rfl hrec hadd hfp hKI
+      obtain ⟨hE₁, hI₁, ⟨⟨st, hst⟩⟩⟩ := readStep_export hRA hbv hccr hNR hArc hI2 hci hlog rfl hrec hadd hfp hKI
         hKOut hStoreAuth gLive0 gLive1 g₁ KLive0 KLive1 K₁ I ps₁ hnodup₁ u₁ p₁ B₁ B₂ hext hLiveBridge0 hLiveBridge1 hMono
         hCovNew (hAdmit hE)
       exact ⟨hE₁, hI₁, ⟨⟨⟨st.stepPre, st.preEq, fun _ => st.preserves hI2.2.1⟩, hst⟩⟩⟩

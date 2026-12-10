@@ -16,13 +16,13 @@ open CategoryTheory
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Refinement.Terms Leap.Refinement.Levels Leap.Refinement.Models
 open Leap.EndStatement (Occurrence RoleCoord IndBlockDecor BindingTable arenaCell arenaLen
-  fixedSpellings litC litN denoteCoord ExprDenotes)
+  fixedSpellings litC litN denoteCoord ExprDenotes termCell)
 open Metalean Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 open Layered.Check Layered.Builtins
 
 namespace Layered.Check
 
-theorem readStep_export (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsValidateFrame)
+theorem readStep_export (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsValidateFrame)
     (hccr : ComputationRulesFrame) (hNR : AuthorizedNatReserved) (hArc : ArcGetMutLaw)
     {pre post inp inp' m1 : parse.Input} {e : env.Environment} {v w : json.Value} {T₀ : M1Target}
     {hE₀ : EnvWF T₀.E} {knLive0 knLive1 : nbe.Known}
@@ -148,7 +148,7 @@ theorem readStep_export (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (
   have hEL := envOK_live_of_nameTablesOK hE hnt
   have hWALive0 : WorldAgreesC (staticWorld pre.t { pre.env with written := wl } synthetic.Context.LIVE knLive0)
       gLive0 KLive0 (T₀.toLogicalWorld { pre with env := { pre.env with written := wl } } hE₀) :=
-    worldAgreesC_retarget hWAw (arenaCell pre.t.scope.nodes) (arenaCell pre.t.u.levels)
+    worldAgreesC_retarget hWAw (termCell pre.t.scope) (arenaCell pre.t.u.levels)
       T₀.ps T₀.hnodup T₀.unsafe_ T₀.partial_ (fun _ _ h => h) (fun _ _ h => h)
       (fun n _ _ hd _ => hd) (fun n occ hres => hWAw.resolveSafe n occ hres)
       hLiveBridge0.1 hLiveBridge0.2.1 hLiveBridge0.2.2.1
@@ -156,7 +156,7 @@ theorem readStep_export (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (
       hLiveBridge0.2.2.2.1 hLiveBridge0.2.2.2.2
   obtain ⟨⟨rowsOut, hEOutL⟩, hokO, hlwO, hinstO, hntO, -, -, hdcO, hmkO, hxNO, hxLO, hOuter, hclO, hxNmO, -, -, hOld, hE₁,
     hWALive1, st₀, hst₀⟩ :=
-    inductive_add_export_step hNP hRA hbv hccr hNR hok hlw hinst hEL hKI
+    inductive_add_export_step hRA hbv hccr hNR hok hlw hinst hEL hKI
       (fun en _ henv _ _ => ⟨Ghost.init, by rw [← henv]; exact hChkInv _ _⟩) hnt hT
       (show NoLocalViews _ from hvwLoc).visible hdc hadd hKOut hWALive0 rfl rfl I gLive1 KLive1 ps₁ hnodup₁ u₁ p₁ B₁ B₂
       (hAdmit rows hE)
@@ -180,7 +180,7 @@ theorem readStep_export (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (
     exact hWALive1
   have hWAm : WorldAgreesC (staticWorld inp'.t inp'.env inp'.context inp'.context.known) g₁ K₁
       (M1Target.toLogicalWorld ⟨g₁, K₁, _, T₀.E.snoc (.inductive I), T₀.pre.step, B₂, ps₁, hnodup₁, u₁, p₁⟩ inp' hE₁) :=
-    worldAgreesC_retarget hWALive1' (arenaCell inp'.t.scope.nodes) (arenaCell inp'.t.u.levels)
+    worldAgreesC_retarget hWALive1' (termCell inp'.t.scope) (arenaCell inp'.t.u.levels)
       ps₁ hnodup₁ u₁ p₁ (fun _ _ h => h) (fun _ _ h => h)
       (fun _ _ _ hd _ => hd) (fun n occ hres => hWALive1'.resolveSafe n occ hres)
       hLiveBridge1.1 hLiveBridge1.2.1 hLiveBridge1.2.2.1
@@ -188,7 +188,7 @@ theorem readStep_export (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (
       hLiveBridge1.2.2.2.1 hLiveBridge1.2.2.2.2
   -- the coupling at the record's output
   have hxNm' : ArenaExtends pre.env.names inp'.env.names := by rw [he']; exact hxNmO
-  have hxN' : ArenaExtends pre.t.scope.nodes inp'.t.scope.nodes := by rw [ht']; exact hxNO
+  have hxN' : TermArenasExtend pre.t.scope inp'.t.scope := by rw [ht']; exact hxNO
   have hxL' : ArenaExtends pre.t.u.levels inp'.t.u.levels := by rw [ht']; exact hxLO
   have hEOutD : ∀ {ctx : synthetic.Context}, ctx.live = false → EnvOK pre.t pre.env ctx rows →
       EnvOK inp'.t inp'.env ctx rowsOut := fun {ctx} hl hc =>
@@ -232,14 +232,14 @@ theorem readStep_export (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (
   -- the rewind
   have hdc2 : DepClosed inp' := by rw [hfr]; exact hdcO
   have hn := checkpoint_nodes hok.terms.nodesWF hck
-  have hmb2 : MarksBelow inp' (arenaLen pre.t.scope.nodes) := by
+  have hmb2 : MarksBelow inp' (termLen pre.t.scope) := by
     rw [hfr]; exact hmkO (DepClosed.marksBelow hok.terms.nodesWF hdc)
   have hok2 : StoreOK inp'.t.u.levels inp'.t.scope := by rw [ht']; exact hokO
   obtain ⟨hokT, hinstT, hu, hcells, he1, hdc', -, -⟩ :=
     commit_rewind_ok (self1 := { pre with env := { pre.env with written := wl } }) hArc hok hok2 hxN' hn hdc2 hmb2
       htw hrw hkh
   subst he1
-  have hrows2 : ∀ rows', EnvOK inp'.t inp'.env inp'.context rows' → RowsIn pre.t.scope.nodes rows' := by
+  have hrows2 : ∀ rows', EnvOK inp'.t inp'.env inp'.context rows' → RowsIn pre.t.scope rows' := by
     intro rows' hE' n d hd
     have hg : env.Environment.get m1.env n = Result.ok (.Ok d) := by
       rw [← he']; exact (env_get_rows hE'.table n d).mpr hd
@@ -258,7 +258,7 @@ theorem readStep_export (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (
       (by rw [hOm.2.2.2.2.2.2.2.2.1]) (Or.inl hctx') (fun j hj => Or.inl (by rw [hOm.1] at hj; exact hj))
       hStoreAuth'
   obtain ⟨hCp, hWAp⟩ := hrw' hWAm
-  have hcellsF : arenaCell t.scope.nodes = arenaCell pre.t.scope.nodes := funext hcells
+  have hcellsF : termCell t.scope = termCell pre.t.scope := funext hcells
   have hTp : IngestTablesOK { inp' with t := t, env := { inp'.env with written := none } } := by
     unfold IngestTablesOK
     rw [hOm.maps.1, hOm.maps.2.1, hOm.maps.2.2.1]
@@ -269,7 +269,7 @@ theorem readStep_export (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (
     hclq.of_cells hOm.2.2.2.2.2.2.2.2.2.2.2.2.1 hcellsF⟩,
     ⟨⟨⟨st₀.stepPre, st₀.preEq, fun h => (hrw' ?_).2⟩, hst₀⟩⟩⟩
   have hWw := (coupled_written (hE₀ := hE₀) wl hC h).2
-  have h1 := st₀.preserves (worldAgreesC_retarget hWw (arenaCell pre.t.scope.nodes) (arenaCell pre.t.u.levels)
+  have h1 := st₀.preserves (worldAgreesC_retarget hWw (termCell pre.t.scope) (arenaCell pre.t.u.levels)
       T₀.ps T₀.hnodup T₀.unsafe_ T₀.partial_ (fun _ _ h => h) (fun _ _ h => h)
       (fun n _ _ hd _ => hd) (fun n occ hres => hWw.resolveSafe n occ hres)
       hLiveBridge0.1 hLiveBridge0.2.1 hLiveBridge0.2.2.1
@@ -280,7 +280,7 @@ theorem readStep_export (hNP : NestedPassFrame) (hRA : RecursorNamesAuthFrame) (
     dsimp only [M1Target.toLogicalWorld]
     rw [ht', he']
     exact h1
-  exact worldAgreesC_retarget h2 (arenaCell inp'.t.scope.nodes) (arenaCell inp'.t.u.levels)
+  exact worldAgreesC_retarget h2 (termCell inp'.t.scope) (arenaCell inp'.t.u.levels)
     ps₁ hnodup₁ u₁ p₁ (fun _ _ h => h) (fun _ _ h => h)
     (fun _ _ _ hd _ => hd) (fun n occ hres => h2.resolveSafe n occ hres)
     hLiveBridge1.1 hLiveBridge1.2.1 hLiveBridge1.2.2.1

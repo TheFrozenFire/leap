@@ -801,6 +801,46 @@ def LawfulTotalHasher {K S H : Type} (hashI : core.hash.Hash K)
   (∀ s : S, ∃ h : H, bhI.build_hasher s = Result.ok h) ∧
   (∀ (k : K) (h : H), ∃ h' : H, hashI.hash bhI.HasherInst k h = Result.ok h')
 
+/-- Total preorder predicate on an `Ordering`-valued comparator. -/
+def TotalPreorder {K : Type} (cmp : K → K → Ordering) : Prop :=
+  (∀ a, cmp a a = .eq) ∧
+  (∀ a b, cmp a b = .lt ↔ cmp b a = .gt) ∧
+  (∀ a b c, cmp a b ≠ .gt → cmp b c ≠ .gt → cmp a c ≠ .gt)
+
+/-- Lawfulness of a Rust `Ord` instance against a total preorder `cmp`: every comparison method
+on the `Ord` dictionary and its `PartialOrd` parent (`cmp`, `partial_cmp`, `lt`, `le`, `gt`, `ge`)
+returns the matching result of `cmp`. -/
+def LawfulRustOrd {K : Type} (ord : core.cmp.Ord K) (cmp : K → K → Ordering) : Prop :=
+  TotalPreorder cmp ∧
+  ∀ a b : K,
+    ord.cmp a b = Result.ok (cmp a b) ∧
+    ord.partialOrdInst.partial_cmp a b = Result.ok (some (cmp a b)) ∧
+    ord.partialOrdInst.lt a b = Result.ok (cmp a b == .lt) ∧
+    ord.partialOrdInst.le a b = Result.ok (cmp a b != .gt) ∧
+    ord.partialOrdInst.gt a b = Result.ok (cmp a b == .gt) ∧
+    ord.partialOrdInst.ge a b = Result.ok (cmp a b != .lt)
+
+/-- `core::slice::sort_unstable_by_key`: for any pure total key closure and lawful `Ord K` instance
+over a total preorder `cmp`, a returning sort produces a permutation of the input slice pairwise
+non-descending under `cmp ∘ key` (no stability assumed). -/
+def SortUnstableByKeyLaw : Prop :=
+  ∀ {T K F : Type} (fnInst : core.ops.function.FnMut F T K) (ordInst : core.cmp.Ord K)
+    (cmp : K → K → Ordering) (key : T → K) (f : F) (s out : Slice T),
+    LawfulRustOrd ordInst cmp →
+    (∀ x : T, fnInst.call_mut f x = Result.ok (key x, f)) →
+    _root_.core.slice.Slice.sort_unstable_by_key fnInst ordInst s f = Result.ok out →
+    out.val.Perm s.val ∧ out.val.Pairwise (fun a b => cmp (key a) (key b) ≠ .gt)
+
+/-- `core::slice::sort_unstable_by`: for any pure total-preorder comparator closure `f`, a returning
+sort produces a permutation of the input slice pairwise non-descending under `cmp`. -/
+def SortUnstableByLaw : Prop :=
+  ∀ {T F : Type} (fnInst : core.ops.function.FnMut F (T × T) Ordering)
+    (cmp : T → T → Ordering) (f : F) (s out : Slice T),
+    TotalPreorder cmp →
+    (∀ a b : T, fnInst.call_mut f (a, b) = Result.ok (cmp a b, f)) →
+    _root_.core.slice.Slice.sort_unstable_by fnInst s f = Result.ok out →
+    out.val.Perm s.val ∧ out.val.Pairwise (fun a b => cmp a b ≠ .gt)
+
 /-- Closed set of operational laws for the fixed Aeneas translation and Rust/host primitive
 implementations (`ideas/kernel-end-statement.md` §5).
 
@@ -905,36 +945,16 @@ structure ExtractionAndHostPremises (b : BuildIdentity) : Prop where
         match v.val.reverse with
         | [] => o = none ∧ v'.val = []
         | last :: initRev => o = some last ∧ v'.val = initRev.reverse)
-  /-- Assumes `num_bigint::BigUint` external arithmetic and predicate operations compute the exact
-  mathematical operations on `BigUint.val`. -/
-  bigUintArithLaws :
-    ∀ (a b : BigUint),
-      _root_.num_bigint.biguint.BigUint.Insts.CoreOpsArithAddBigUintBigUint.add a b = Result.ok ⟨a.val + b.val⟩ ∧
-      (b.val ≤ a.val →
-        _root_.num_bigint.biguint.BigUint.Insts.CoreOpsArithSubBigUintBigUint.sub a b = Result.ok ⟨a.val - b.val⟩) ∧
-      _root_.num_bigint.biguint.BigUint.Insts.CoreOpsArithMulBigUintBigUint.mul a b = Result.ok ⟨a.val * b.val⟩ ∧
-      (b.val > 0 →
-        _root_.num_bigint.biguint.BigUint.Insts.CoreOpsArithDivBigUintBigUint.div a b = Result.ok ⟨a.val / b.val⟩ ∧
-        _root_.num_bigint.biguint.BigUint.Insts.CoreOpsArithRemBigUintBigUint.rem a b = Result.ok ⟨a.val % b.val⟩) ∧
-      _root_.num_bigint.biguint.BigUint.Insts.CoreOpsBitBitAndBigUintBigUint.bitand a b = Result.ok ⟨a.val &&& b.val⟩ ∧
-      _root_.num_bigint.biguint.BigUint.Insts.CoreOpsBitBitOrBigUintBigUint.bitor a b = Result.ok ⟨a.val ||| b.val⟩ ∧
-      _root_.num_bigint.biguint.BigUint.Insts.CoreOpsBitBitXorBigUintBigUint.bitxor a b = Result.ok ⟨a.val ^^^ b.val⟩ ∧
-      _root_.num_bigint.biguint.BigUint.Insts.Num_traitsIdentitiesZero.is_zero a = Result.ok (a.val == 0) ∧
-      _root_.num_bigint.biguint.BigUint.Insts.Num_traitsIdentitiesOne.is_one a = Result.ok (a.val == 1)
-  /-- Assumes `Arc::get_mut` preserves content-equivalent copy-on-write writeback (non-pruning:
-  both `some` and `none` branches remain possible). -/
-  arcCowLaw :
-    ∀ {T : Type} (a : alloc.sync.Arc T),
-      ∀ o back, _root_.alloc.sync.Arc.get_mut alloc.alloc.Global a = Result.ok (o, back) →
-        match o with
-        | some x => x = a ∧ ∀ y, back (some y) = y
-        | none => back none = a
   /-- Assumes the build targets a 64-bit platform. -/
   platform64 : System.Platform.numBits = 64
   /-- Assumes `core::mem::size_of::<T>()` returns, for every `T`: in Rust it is a compile-time constant. -/
   sizeOfTotal : ∀ T : Type, ∃ n, _root_.core.mem.size_of T = Result.ok n
   /-- Assumes `core::mem::size_of::<usize>()` is `8`, the 64-bit target. -/
   sizeOfUsize : _root_.core.mem.size_of Usize = Result.ok 8#usize
+  /-- Assumes `slice::sort_unstable_by_key` sorts into a permutation, non-descending by key. -/
+  sortUnstableByKeyLaw : SortUnstableByKeyLaw
+  /-- Assumes `slice::sort_unstable_by` sorts into a permutation, non-descending by comparator. -/
+  sortUnstableByLaw : SortUnstableByLaw
 
 /-! ### Interim concurrent shell operational contract (`InHouseShellOps`) -/
 

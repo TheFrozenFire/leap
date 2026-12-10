@@ -17,13 +17,13 @@ structure RegistryBinds (before after : parse.Input) (cp : parse.transaction.Che
   packed : parse.artifact.InstalledRows
   moduleName : alloc.sync.Arc Str
   registry : storage.Map U32 (alloc.sync.Arc parse.artifact.Installed)
-  pack : parse.artifact.InstalledRows.from_owned before rows addresses.deref = ok packed
-  ownName : alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from arg.name = ok moduleName
+  pack : parse.artifact.InstalledRows.from_owned before rows addresses.deref = Result.ok packed
+  ownName : alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from arg.name = Result.ok moduleName
   insert : storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32
     U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 before.views.artifacts arg.index
-    (alloc.sync.Arc.new ⟨moduleName, hash, arg.toolchain, tag, imports.direct, packed⟩) = ok registry
+    (alloc.sync.Arc.new ⟨moduleName, hash, arg.toolchain, tag, imports.direct, packed⟩) = Result.ok registry
   close : parse.artifact.Input.commit_artifact_checkpoint
-    { before with views := { before.views with artifacts := registry } } cp = ok (.Ok (), after)
+    { before with views := { before.views with artifacts := registry } } cp = Result.ok (.Ok (), after)
 
 structure WriterBinds {H : Type} (inst : parse.artifact.SectionHasher H) (hasher : H)
     (before after : parse.Input) (cp : parse.artifact.ModuleCheckpoint)
@@ -35,15 +35,15 @@ structure WriterBinds {H : Type} (inst : parse.artifact.SectionHasher H) (hasher
   closed : parse.Input
   rows : parse.artifact.arena.Rows
   addresses : alloc.vec.Vec (Array U8 32#usize × U32)
-  owns : parse.transaction.Input.owns_checkpoint before cp.module = ok (.Ok ())
+  owns : parse.transaction.Input.owns_checkpoint before cp.module = Result.ok (.Ok ())
   toolchain : arg.toolchain = cp.toolchain
-  resolve : parse.artifact.Input.artifact_commit_imports before arg = ok (.Ok imports)
+  resolve : parse.artifact.Input.artifact_commit_imports before arg = Result.ok (.Ok imports)
   take : core.mem.take (alloc.vec.Vec.Insts.CoreDefaultDefault (alloc.vec.Vec U32))
-    before.views.installed_blocks = ok (blocks, emptied)
+    before.views.installed_blocks = Result.ok (blocks, emptied)
   closeModule : parse.artifact.Input.commit_artifact_checkpoint
-    { before with views := { before.views with installed_blocks := emptied } } cp.module = ok (.Ok (), closed)
+    { before with views := { before.views with installed_blocks := emptied } } cp.module = Result.ok (.Ok (), closed)
   encode : parse.artifact.encode inst closed arg tag imports blocks.deref hasher =
-    ok (.Ok (product, rows, addresses))
+    Result.ok (.Ok (product, rows, addresses))
   publish : RegistryBinds closed after cp.publication arg tag product.hash imports rows addresses
 
 /-- The publication outputs are observed at their successful extracted binds. -/
@@ -52,7 +52,7 @@ theorem writer_binds {H : Type} {inst : parse.artifact.SectionHasher H} {hasher 
     {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
     {product : parse.artifact.Section}
     (h : parse.artifact.Input.commit_hashed_artifact inst before cp arg tag hasher =
-      ok (.Ok product, after)) :
+      Result.ok (.Ok product, after)) :
     Nonempty (WriterBinds inst hasher before after cp arg tag product) := by
   unfold parse.artifact.Input.commit_hashed_artifact at h
   obtain ⟨owns, hOwns, h⟩ := bind_eq_ok h
@@ -170,29 +170,29 @@ structure ReplayBinds (before after : parse.Input) (reader : parse.artifact.wire
   afterTables : parse.Input
   afterDir : parse.Input
   afterTerms : parse.Input
-  readRefs : parse.artifact.manifest.read_references reader before arg = ok (.Ok refs, refsTail)
+  readRefs : parse.artifact.manifest.read_references reader before arg = Result.ok (.Ok refs, refsTail)
   importedRows : imported.val = refs.val.map (fun entry => (alloc.sync.Arc.deref entry).rows)
-  init : parse.artifact.arena.Rows.Insts.CoreDefaultDefault.default = ok initialRows
+  init : parse.artifact.arena.Rows.Insts.CoreDefaultDefault.default = Result.ok initialRows
   readTables : parse.artifact.arena.read_tables before refsTail imported.deref initialRows =
-    ok (.Ok (), afterTables, tablesTail, tables)
+    Result.ok (.Ok (), afterTables, tablesTail, tables)
   readDirectory : parse.artifact.decls.read_directory afterTables tablesTail imported.deref tables tag =
-    ok (.Ok directory, afterDir, dirTail, dirRows)
+    Result.ok (.Ok directory, afterDir, dirTail, dirRows)
   readTerms : parse.artifact.arena.read_terms afterDir dirTail imported.deref dirRows
-    directory.blocks.deref directory.arities.deref = ok (.Ok (needs, literals), afterTerms, termsTail, rows)
+    directory.blocks.deref directory.arities.deref = Result.ok (.Ok (needs, literals), afterTerms, termsTail, rows)
   readBlocks : parse.artifact.decls.read_blocks afterTerms termsTail imported.deref rows directory
-    needs.deref = ok (.Ok (), after, finalTail)
-  endReader : parse.artifact.wire.Reader.end finalTail = ok (.Ok ())
+    needs.deref = Result.ok (.Ok (), after, finalTail)
+  endReader : parse.artifact.wire.Reader.end finalTail = Result.ok (.Ok ())
   stringSupport : literals.string = true →
-    parse.Input.literal_dependencies after (Array.to_slice term.STRING_LITERAL_NAMES) = ok (.Ok ())
+    parse.Input.literal_dependencies after (Array.to_slice term.STRING_LITERAL_NAMES) = Result.ok (.Ok ())
   natSupport : literals.string = false → literals.nat = true →
-    parse.Input.literal_dependencies after (Array.to_slice term.NAT_LITERAL_NAMES) = ok (.Ok ())
+    parse.Input.literal_dependencies after (Array.to_slice term.NAT_LITERAL_NAMES) = Result.ok (.Ok ())
   memberAddresses : addresses = directory.addresses
 
 /-- A successful replay reads each grammar phase at the cursor returned by the preceding phase. -/
 theorem replay_binds {before after : parse.Input} {reader : parse.artifact.wire.Reader}
     {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
     {rows : parse.artifact.arena.Rows} {addresses : alloc.vec.Vec (Array U8 32#usize × U32)}
-    (h : parse.artifact.replay before reader arg tag = ok (.Ok (rows, addresses), after)) :
+    (h : parse.artifact.replay before reader arg tag = Result.ok (.Ok (rows, addresses), after)) :
     Nonempty (ReplayBinds before after reader arg tag rows addresses) := by
   unfold parse.artifact.replay at h
   obtain ⟨⟨refsResult, refsTail⟩, hRefs, h⟩ := bind_eq_ok h
@@ -227,9 +227,9 @@ theorem replay_binds {before after : parse.Input} {reader : parse.artifact.wire.
             | Ok _ =>
               suffices
                 (literals.string = true → parse.Input.literal_dependencies afterBlocks
-                  (Array.to_slice term.STRING_LITERAL_NAMES) = ok (.Ok ())) ∧
+                  (Array.to_slice term.STRING_LITERAL_NAMES) = Result.ok (.Ok ())) ∧
                 (literals.string = false → literals.nat = true → parse.Input.literal_dependencies afterBlocks
-                  (Array.to_slice term.NAT_LITERAL_NAMES) = ok (.Ok ())) ∧
+                  (Array.to_slice term.NAT_LITERAL_NAMES) = Result.ok (.Ok ())) ∧
                 (out, dir.addresses) = (rows, addresses) ∧ afterBlocks = after by
                 obtain ⟨hString, hNat, hRows, rfl⟩ := this
                 obtain ⟨rfl, rfl⟩ := Prod.mk.inj hRows
@@ -269,13 +269,13 @@ structure ReaderBinds {H : Type} (inst : parse.artifact.SectionHasher H) (hasher
   closed : parse.Input
   rows : parse.artifact.arena.Rows
   addresses : alloc.vec.Vec (Array U8 32#usize × U32)
-  hash : inst.hash hasher bytes = ok expected
-  resolve : parse.artifact.Module.resolve_imports arg before = ok (.Ok imports)
-  initReader : parse.artifact.wire.Reader.new bytes = ok start
-  manifest : parse.artifact.manifest.read start arg imports.modules.deref = ok (.Ok tag, payload)
-  openModule : parse.artifact.Input.open_module_artifact before arg imports = ok (.Ok pair, opened)
+  hash : inst.hash hasher bytes = Result.ok expected
+  resolve : parse.artifact.Module.resolve_imports arg before = Result.ok (.Ok imports)
+  initReader : parse.artifact.wire.Reader.new bytes = Result.ok start
+  manifest : parse.artifact.manifest.read start arg imports.modules.deref = Result.ok (.Ok tag, payload)
+  openModule : parse.artifact.Input.open_module_artifact before arg imports = Result.ok (.Ok pair, opened)
   replay : ReplayBinds opened replayed payload arg tag rows addresses
-  closeModule : parse.artifact.Input.commit_artifact_checkpoint replayed pair.module = ok (.Ok (), closed)
+  closeModule : parse.artifact.Input.commit_artifact_checkpoint replayed pair.module = Result.ok (.Ok (), closed)
   publish : RegistryBinds closed after pair.publication arg tag expected imports rows addresses
 
 /-- A successful acquisition uses the actual bytes, opened module and final registry insertion. -/
@@ -283,7 +283,7 @@ theorem reader_binds {H : Type} {inst : parse.artifact.SectionHasher H} {hasher 
     {before after : parse.Input} {arg : parse.artifact.Module} {bytes : Slice U8}
     {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
     (h : parse.artifact.Input.import_hashed_artifact inst before arg bytes expected hasher =
-      ok (.Ok tag, after)) :
+      Result.ok (.Ok tag, after)) :
     Nonempty (ReaderBinds inst hasher before after arg bytes expected tag) := by
   unfold parse.artifact.Input.import_hashed_artifact at h
   obtain ⟨hash, hHash, h⟩ := bind_eq_ok h
@@ -356,7 +356,7 @@ theorem ReaderBinds.manifest_fields {H : Type}
   obtain ⟨manifest, prefixRead, nameRead, toolchain, provenance, _, direct⟩ := read_manifest_fields call.manifest
   obtain ⟨refs, sparse, installed, distinct, lookup⟩ := read_references_fields call.replay.readRefs
   have initialized := call.initReader
-  change ok {remaining := bytes} = ok call.start at initialized
+  change Result.ok {remaining := bytes} = Result.ok call.start at initialized
   have startBytes := congrArg remainingBytes (Result.ok_injective initialized)
   change bytes.val.map (fun b => UInt8.ofNat b.val) = remainingBytes call.start at startBytes
   have imported : call.replay.imported.val = refs.map (fun ref => (alloc.sync.Arc.deref ref.2.2).rows) := by

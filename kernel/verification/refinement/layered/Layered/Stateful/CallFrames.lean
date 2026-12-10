@@ -1,0 +1,1546 @@
+import Layered.Stateful.Rep
+import Layered.Session.Transactions
+import Layered.Stateful.Reframe
+import Layered.Check.EntryPhysNew
+
+/-!
+# Per-call frames of the session builders and transaction steps
+
+What each builder and transaction step changes of an input, as an equation between structures,
+together with what it keeps of the representation (ledgers, leases, backings) and the facts on the new
+state that `Rep`'s parts read: interning a name component (`str_name`, `num_name`), appending a level
+or a node, building a new input, and the steps of `checkpoint_after_flush`, `commit_checkpoint` and
+`rollback` on idle views.
+-/
+
+set_option autoImplicit false
+
+open Aeneas Aeneas.Std Result Kernel KernelModel
+open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels
+open Layered.Terms Layered.Check Layered.Session Layered.Sim
+
+namespace Layered.Stateful
+
+/-! ### What the steps keep of the representation -/
+
+/-- What interning and the transaction steps keep of an environment's representation: the ledgers'
+holders, the name arenas' leases, whether the arenas and maps are mapped, the compact interning
+table, the saved-declarations undo depth and the written set. -/
+def EnvBackingKept (ev ev' : env.Environment) : Prop :=
+  ev'.decls_ledger.holders = ev.decls_ledger.holders ∧
+  ev'.names_ledger.holders = ev.names_ledger.holders ∧
+  ev'.names.leases = ev.names.leases ∧ ev'.name_keys.leases = ev.name_keys.leases ∧
+  ev'.names.base.flat.isNone = ev.names.base.flat.isNone ∧
+  ev'.name_keys.base.flat.isNone = ev.name_keys.base.flat.isNone ∧
+  ev'.name_map.flat.isNone = ev.name_map.flat.isNone ∧
+  ev'.name_intern.flat.isNone = ev.name_intern.flat.isNone ∧
+  ev'.decls.flat.isNone = ev.decls.flat.isNone ∧
+  ev'.compact_name_intern = ev.compact_name_intern ∧
+  ev'.saved_decls_undo = ev.saved_decls_undo ∧ ev'.written = ev.written
+
+theorem Unleased.of_backing {s s' : parse.Input} (h : Unleased s) (he : EnvBackingKept s.env s'.env)
+    (ht : TermsBackingKept s.t s'.t) : Unleased s' := by
+  obtain ⟨e1, e2, e3, e4, -, -, -, -, -, -, e11, -⟩ := he
+  obtain ⟨t1, t2, t3, t4, t5, t6, t7, -, -, -, -, -, -, -, t15, t16, -, -, t19, -, t21, -⟩ := ht
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16⟩ := h
+  exact ⟨by rw [e1]; exact h1, by rw [e2]; exact h2, by rw [e3]; exact h3, by rw [e4]; exact h4,
+    by rw [t1]; exact h5, by rw [t2]; exact h6, by rw [t3]; exact h7, by rw [t4]; exact h8,
+    by rw [t5]; exact h9, by rw [t6]; exact h10, by rw [t7]; exact h11, by rw [t15]; exact h12,
+    by rw [t16]; exact h13, by rw [t19]; exact h14, by rw [t21]; exact h15, by rw [e11]; exact h16⟩
+
+theorem InputUnpacked.of_backing {s s' : parse.Input} (h : InputUnpacked s)
+    (he : EnvBackingKept s.env s'.env) (ht : TermsBackingKept s.t s'.t) : InputUnpacked s' := by
+  have keep : ∀ {β : Type} {o o' : Option β}, o'.isNone = o.isNone → o = none → o' = none := by
+    intro β o o' he ho
+    subst ho
+    simpa using he
+  obtain ⟨-, -, -, -, e5, e6, e7, e8, e9, -, -, -⟩ := he
+  obtain ⟨-, -, -, -, -, -, -, t8, t9, t10, t11, t12, t13, t14, -, -, -, -, -, t20, -, t22⟩ := ht
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14⟩ := h
+  exact ⟨keep t8 h1, keep t9 h2, keep t10 h3, keep t11 h4, keep t12 h5, keep t13 h6, keep t14 h7,
+    keep t20 h8, keep t22 h9, keep e5 h10, keep e6 h11, keep e7 h12, keep e8 h13, keep e9 h14⟩
+
+
+/-! ### Interning a name component -/
+
+private theorem map_insert_if_absent_flat {K V : Type} {hH : core.hash.Hash K} {hE : core.cmp.Eq K}
+    {hS : storage.StableHash K} {hC : core.clone.Clone K} {P : storage.PageRecord (K × V)}
+    {m m' : storage.Map K V} {k : K} {v : V} {b : Bool}
+    (h : storage.Map.insert_if_absent hH hE hS hC P m k v = Result.ok (b, m')) : m'.flat = m.flat := by
+  unfold storage.Map.insert_if_absent at h
+  obtain ⟨s, hs, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  cases s with
+  | inl _ =>
+    simp only at h
+    obtain ⟨b1, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    split at h
+    · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); rfl
+    · obtain ⟨m1, hm1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact map_insert_flat hm1
+  | inr p =>
+    simp only at h
+    cases Result.ok_injective h
+    split at hs
+    · dsimp only at hs
+      split at hs
+      · obtain ⟨⟨e, eb⟩, -, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+        simp only [Aeneas.Std.uncurry_apply_pair] at hs
+        split at hs
+        · cases Result.ok_injective hs; rfl
+        · obtain ⟨_, -, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+          cases Result.ok_injective hs; rfl
+      · cases Result.ok_injective hs
+    · cases Result.ok_injective hs
+
+/-- `record_new_name` with every display tracked pushes the key and the display and may rewrite the
+name map (keeping whether it is mapped), its ledger's label and the label counter; the checking
+cache is dropped. -/
+private theorem record_new_name_frame {ev ev' : env.Environment} {n n' : U32} {key : env.NameKey}
+    {display : alloc.sync.Arc Str}
+    (h : env.Environment.record_new_name ev n key display true = Result.ok (n', ev')) :
+    ∃ (names : verified_arena.Arena (alloc.sync.Arc Str)) (keys : verified_arena.Arena env.NameKey)
+      (map : alloc.sync.Arc (storage.Map (alloc.sync.Arc Str) U32)) (ledger : env.MapLedger) (label : U64),
+      ev' = { ev with
+        names := names
+        name_keys := keys
+        name_map := map
+        checking_cache := none
+        names_ledger := ledger
+        last_label := label } ∧
+      names.leases = ev.names.leases ∧ names.base = ev.names.base ∧
+      keys.leases = ev.name_keys.leases ∧ keys.base = ev.name_keys.base ∧
+      map.flat = ev.name_map.flat ∧ ledger.holders = ev.names_ledger.holders := by
+  sorry
+
+/-- `intern_name_in` with every display tracked, at a non-root key: an existing key only rewrites the
+interning map; a fresh one also records the name (`record_new_name_frame`). -/
+private theorem intern_name_in_frame {ev ev' : env.Environment} {key : env.NameKey} {n : U32}
+    {buf buf' : String} (hk : key ≠ .Root)
+    (h : env.Environment.intern_name_in ev key buf true = Result.ok (n, ev', buf')) :
+    ∃ (names : verified_arena.Arena (alloc.sync.Arc Str)) (keys : verified_arena.Arena env.NameKey)
+      (map : alloc.sync.Arc (storage.Map (alloc.sync.Arc Str) U32)) (intern : storage.Map env.NameKey U32)
+      (cache : Option (alloc.sync.Arc env.CheckingCache)) (ledger : env.MapLedger) (label : U64),
+      ev' = { ev with
+        names := names
+        name_keys := keys
+        name_map := map
+        name_intern := intern
+        checking_cache := cache
+        names_ledger := ledger
+        last_label := label } ∧
+      (cache = ev.checking_cache ∨ cache = none) ∧
+      names.leases = ev.names.leases ∧ names.base = ev.names.base ∧
+      keys.leases = ev.name_keys.leases ∧ keys.base = ev.name_keys.base ∧
+      map.flat = ev.name_map.flat ∧ intern.flat = ev.name_intern.flat ∧
+      ledger.holders = ev.names_ledger.holders := by
+  unfold env.Environment.intern_name_in at h
+  obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨nn, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨⟨e, eb⟩, he, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  split at h
+  · rename_i found
+    obtain ⟨-, rfl, -⟩ := (by simpa using (Result.ok_injective h).symm :
+      n = found ∧ ev' = _ ∧ buf' = buf)
+    exact ⟨ev.names, ev.name_keys, ev.name_map, eb (.Occupied found), ev.checking_cache, ev.names_ledger,
+      ev.last_label, rfl, .inl rfl, rfl, rfl, rfl, rfl, rfl, map_entry_occupied_flat he, rfl⟩
+  · rename_i entry
+    obtain ⟨⟨⟨key1, entry1⟩, wkb⟩, hwk, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    have hkey : key1 = key := by
+      apply map_entry_with_key (hC := nameKey_clone) (he := he) (hwk := hwk)
+    obtain ⟨(s : Sum (String × env.NameKey × alloc.sync.Arc Str) (U32 × env.Environment × String)), hs, h⟩ :=
+      Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases s with
+    | inr t =>
+      cases key1 with
+      | Root => exact absurd hkey.symm hk
+      | Str pre part =>
+        obtain ⟨_, -, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+        cases Result.ok_injective hs
+      | Num pre i1 =>
+        obtain ⟨_, -, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+        cases Result.ok_injective hs
+    | inl t =>
+      obtain ⟨buf1, key2, display⟩ := t
+      simp only at h
+      obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨entry2, hins, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨⟨found, self1⟩, hrec, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨-, rfl, -⟩ := (by simpa using (Result.ok_injective h).symm :
+        n = found ∧ ev' = self1 ∧ buf' = buf1)
+      obtain ⟨names, keys, map, ledger, label, rfl, h1, h2, h3, h4, h5, h6⟩ := record_new_name_frame hrec
+      exact ⟨names, keys, map, _, none, ledger, label, rfl, .inr rfl, h1, h2, h3, h4, h5,
+        map_entry_vacant_flat he hwk hins, h6⟩
+
+/-- `Environment::str_name` (`env.rs:539-542`) without a compact interning table changes only the
+name tables, the checking cache (kept or dropped), the name map's ledger and the label counter. -/
+theorem str_name_frame {ev ev' : env.Environment} {pre n : U32} {part : Str}
+    (hc : ev.compact_name_intern = none) (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) :
+    ∃ (names : verified_arena.Arena (alloc.sync.Arc Str)) (keys : verified_arena.Arena env.NameKey)
+      (map : alloc.sync.Arc (storage.Map (alloc.sync.Arc Str) U32)) (intern : storage.Map env.NameKey U32)
+      (cache : Option (alloc.sync.Arc env.CheckingCache)) (ledger : env.MapLedger) (label : U64),
+      ev' = { ev with
+        names := names
+        name_keys := keys
+        name_map := map
+        name_intern := intern
+        checking_cache := cache
+        names_ledger := ledger
+        last_label := label } ∧
+      (cache = ev.checking_cache ∨ cache = none) ∧ EnvBackingKept ev ev' := by
+  have hev : ({ ev with compact_name_intern := none } : env.Environment) = ev := by
+    cases ev
+    cases hc
+    rfl
+  unfold env.Environment.str_name at h
+  obtain ⟨buf, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨⟨i, ev1, buf'⟩, hin, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  unfold env.Environment.str_name_in at hin
+  rw [hc] at hin
+  simp only [core.option.Option.as_mut, bind_ok, Aeneas.Std.uncurry_apply_pair] at hin
+  obtain ⟨a, -, hin⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hin
+  rw [hev] at hin
+  obtain ⟨names, keys, map, intern, cache, ledger, label, rfl, hcache, h1, h2, h3, h4, h5, h6, h7⟩ :=
+    intern_name_in_frame (fun hr => by cases hr) hin
+  refine ⟨names, keys, map, intern, cache, ledger, label, rfl, hcache, rfl, h7, h1, h3,
+    by rw [h2], by rw [h4], by rw [h5], by rw [h6], rfl, rfl, rfl, rfl⟩
+
+/-- `Environment::num_name` (`env.rs`) without a compact interning table changes only the name
+tables, the checking cache (kept or dropped), the name map's ledger and the label counter. -/
+theorem num_name_frame {ev ev' : env.Environment} {pre n : U32} {num : num_bigint.biguint.BigUint}
+    (hc : ev.compact_name_intern = none) (h : env.Environment.num_name ev pre num = Result.ok (n, ev')) :
+    ∃ (names : verified_arena.Arena (alloc.sync.Arc Str)) (keys : verified_arena.Arena env.NameKey)
+      (map : alloc.sync.Arc (storage.Map (alloc.sync.Arc Str) U32)) (intern : storage.Map env.NameKey U32)
+      (cache : Option (alloc.sync.Arc env.CheckingCache)) (ledger : env.MapLedger) (label : U64),
+      ev' = { ev with
+        names := names
+        name_keys := keys
+        name_map := map
+        name_intern := intern
+        checking_cache := cache
+        names_ledger := ledger
+        last_label := label } ∧
+      (cache = ev.checking_cache ∨ cache = none) ∧ EnvBackingKept ev ev' := by
+  have hev : ({ ev with compact_name_intern := none } : env.Environment) = ev := by
+    cases ev
+    cases hc
+    rfl
+  unfold env.Environment.num_name at h
+  obtain ⟨buf, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨⟨i, ev1, buf'⟩, hin, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  unfold env.Environment.num_name_in at hin
+  rw [hc] at hin
+  simp only [core.option.Option.as_mut, bind_ok, Aeneas.Std.uncurry_apply_pair] at hin
+  rw [hev] at hin
+  obtain ⟨names, keys, map, intern, cache, ledger, label, rfl, hcache, h1, h2, h3, h4, h5, h6, h7⟩ :=
+    intern_name_in_frame (fun hr => by cases hr) hin
+  refine ⟨names, keys, map, intern, cache, ledger, label, rfl, hcache, rfl, h7, h1, h3,
+    by rw [h2], by rw [h4], by rw [h5], by rw [h6], rfl, rfl, rfl, rfl⟩
+
+/-- A `contains_key` hit on the name map is a name `nameGet` finds. -/
+private theorem nameGet_of_contains {ev : env.Environment} {q : alloc.sync.Arc Str}
+    (h : storage.Map.contains_key (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+      (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+      alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash
+      (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+      (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+      alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash
+      (core.borrow.Borrow.Blanket (alloc.sync.Arc Str))
+      PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref ev.name_map) q = Result.ok true) :
+    ∃ m, nameGet ev q = Result.ok (some m) := by
+  obtain ⟨o, ho, hbo⟩ := name_map_contains_key h
+  cases o with
+  | none => cases hbo
+  | some m => exact ⟨m, ho⟩
+
+/-- `record_new_name` with every display tracked pushes the display as the next name and leaves it
+resolvable in the name map. -/
+private theorem record_new_name_display {ev ev' : env.Environment} {n n' : U32} {key : env.NameKey}
+    {display : alloc.sync.Arc Str}
+    (h : env.Environment.record_new_name ev n key display true = Result.ok (n', ev'))
+    (hw : ArenaWF ev.names) (hb : arenaLen ev.names < Usize.max) :
+    n' = n ∧ arenaCell ev'.names (arenaLen ev.names) = some display ∧
+      ∃ m, nameGet ev' display = Result.ok (some m) := by
+  sorry
+
+private theorem try_from_u32_val {i : Usize} {r : core.result.Result U32 core.num.error.TryFromIntError} {n : U32}
+    {msg : Str} (hr : core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from i = Result.ok r)
+    (hn : core.result.Result.expect core.num.error.TryFromIntError.Insts.CoreFmtDebug r msg = Result.ok n) :
+    n.val = i.val := by
+  have hsp := core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from.step_spec i
+  rw [hr, WP.spec_ok] at hsp
+  cases r with
+  | Err _ => simp [core.result.Result.expect] at hn
+  | Ok x =>
+    simp only [core.result.Result.expect] at hn
+    cases Result.ok_injective hn
+    by_cases hle : i.val ≤ U32.max
+    · obtain ⟨x', hx', hval⟩ := hsp.1 hle
+      cases hx'
+      exact hval
+    · cases hsp.2 (by omega)
+
+/-- `intern_name_in` with every display tracked, returning the next name slot at a non-root key:
+the key was fresh, and the slot holds a display the new name map resolves. -/
+private theorem intern_name_in_fresh {ev ev' : env.Environment} {key : env.NameKey} {n : U32}
+    {buf buf' : String} (hk : key ≠ .Root) (hnt : NameTablesOK ev) (hfresh : n.val = arenaLen ev.names)
+    (h : env.Environment.intern_name_in ev key buf true = Result.ok (n, ev', buf')) :
+    ∃ d, arenaCell ev'.names n.val = some d ∧ ∃ m, nameGet ev' d = Result.ok (some m) := by
+  obtain ⟨hwN, hwK, hlen, -, -, -, hint, -, -⟩ := hnt
+  unfold env.Environment.intern_name_in at h
+  obtain ⟨i, hi, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  have hi' := arena_len_of_bounded hwN.bounded hi
+  obtain ⟨r, hr, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨n0, hn0, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  have hn0v : n0.val = arenaLen ev.names := by rw [try_from_u32_val hr hn0, hi']
+  obtain ⟨⟨e, eb⟩, he, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  split at h
+  · rename_i found
+    obtain ⟨rfl, -, -⟩ := (by simpa using (Result.ok_injective h).symm :
+      n = found ∧ ev' = _ ∧ buf' = buf)
+    have hg := map_get_entry_occupied_val _ _ _ _ env.NameKey.Insts.CoreCloneClone core.clone.CloneU32
+      (fun _ => rfl) lawfulEq_nameKey he
+    have := hwK.some_lt (hint key n hg)
+    omega
+  · rename_i entry
+    obtain ⟨⟨⟨key1, entry1⟩, wkb⟩, hwk, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    have hkey : key1 = key := by
+      apply map_entry_with_key (hC := nameKey_clone) (he := he) (hwk := hwk)
+    obtain ⟨(s : Sum (String × env.NameKey × alloc.sync.Arc Str) (U32 × env.Environment × String)), hs, h⟩ :=
+      Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases s with
+    | inr t =>
+      cases key1 with
+      | Root => exact absurd hkey.symm hk
+      | Str pre part =>
+        obtain ⟨_, -, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+        cases Result.ok_injective hs
+      | Num pre i1 =>
+        obtain ⟨_, -, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+        cases Result.ok_injective hs
+    | inl t =>
+      obtain ⟨buf1, key2, display⟩ := t
+      simp only at h
+      obtain ⟨i1, hi1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨_, hma, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨entry2, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨⟨found, self1⟩, hrec, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨rfl, rfl, -⟩ := (by simpa using (Result.ok_injective h).symm :
+        n = found ∧ ev' = self1 ∧ buf' = buf1)
+      simp only [lift] at hi1
+      cases Result.ok_injective hi1
+      have hne : (UScalar.cast .Usize n0 != core.num.Usize.MAX) = true := by
+        unfold massert at hma
+        split at hma
+        · assumption
+        · simp at hma
+      have hb : arenaLen ev.names < Usize.max := by
+        rw [← hn0v]
+        exact name_index_room hne
+      obtain ⟨-, hcell, m, hm⟩ := record_new_name_display hrec hwN hb
+      exact ⟨display, by rw [hfresh]; exact hcell, m, hm⟩
+
+/-- `Environment::str_name` tracks every display it creates (`record_new_name` with
+`track_all_displays`): a fresh slot's display resolves in the new name map, to the fresh slot or to an
+older slot that already had that display. -/
+theorem str_name_fresh_display {ev ev' : env.Environment} {pre n : U32} {part : Str}
+    (hnt : NameTablesOK ev) (hc : ev.compact_name_intern = none)
+    (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) (hfresh : n.val = arenaLen ev.names) :
+    ∀ q, arenaCell ev'.names n.val = some q → ∃ m, nameGet ev' q = Result.ok (some m) := by
+  intro q hq
+  have hev : ({ ev with compact_name_intern := none } : env.Environment) = ev := by
+    cases ev
+    cases hc
+    rfl
+  unfold env.Environment.str_name at h
+  obtain ⟨buf, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨⟨i, ev1, buf'⟩, hin, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  unfold env.Environment.str_name_in at hin
+  rw [hc] at hin
+  simp only [core.option.Option.as_mut, bind_ok, Aeneas.Std.uncurry_apply_pair] at hin
+  obtain ⟨a, -, hin⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hin
+  rw [hev] at hin
+  obtain ⟨d, hd, m, hm⟩ := intern_name_in_fresh (fun hr => by cases hr) hnt hfresh hin
+  rw [hd] at hq
+  cases hq
+  exact ⟨m, hm⟩
+
+/-- `Environment::num_name` tracks every display it creates: a fresh slot's display resolves in the new
+name map. -/
+theorem num_name_fresh_display {ev ev' : env.Environment} {pre n : U32} {num : num_bigint.biguint.BigUint}
+    (hnt : NameTablesOK ev) (hc : ev.compact_name_intern = none)
+    (h : env.Environment.num_name ev pre num = Result.ok (n, ev')) (hfresh : n.val = arenaLen ev.names) :
+    ∀ q, arenaCell ev'.names n.val = some q → ∃ m, nameGet ev' q = Result.ok (some m) := by
+  intro q hq
+  have hev : ({ ev with compact_name_intern := none } : env.Environment) = ev := by
+    cases ev
+    cases hc
+    rfl
+  unfold env.Environment.num_name at h
+  obtain ⟨buf, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨⟨i, ev1, buf'⟩, hin, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  unfold env.Environment.num_name_in at hin
+  rw [hc] at hin
+  simp only [core.option.Option.as_mut, bind_ok, Aeneas.Std.uncurry_apply_pair] at hin
+  rw [hev] at hin
+  obtain ⟨d, hd, m, hm⟩ := intern_name_in_fresh (fun hr => by cases hr) hnt hfresh hin
+  rw [hd] at hq
+  cases hq
+  exact ⟨m, hm⟩
+
+/-- `record_new_name` with every display tracked keeps every name the name map resolved. -/
+private theorem record_new_name_keep {ev ev' : env.Environment} {n n' : U32} {key : env.NameKey}
+    {display : alloc.sync.Arc Str}
+    (h : env.Environment.record_new_name ev n key display true = Result.ok (n', ev')) :
+    ∀ q m, nameGet ev q = Result.ok (some m) → nameGet ev' q = Result.ok (some m) := by
+  sorry
+
+/-- `intern_name_in` with every display tracked keeps every name the name map resolved. -/
+private theorem intern_name_in_keep {ev ev' : env.Environment} {key : env.NameKey} {n : U32}
+    {buf buf' : String} (h : env.Environment.intern_name_in ev key buf true = Result.ok (n, ev', buf')) :
+    ∀ q m, nameGet ev q = Result.ok (some m) → nameGet ev' q = Result.ok (some m) := by
+  intro q m hq
+  unfold env.Environment.intern_name_in at h
+  obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨nn, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨⟨e, eb⟩, he, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  split at h
+  · rename_i found
+    obtain ⟨-, rfl, -⟩ := (by simpa using (Result.ok_injective h).symm :
+      n = found ∧ ev' = _ ∧ buf' = buf)
+    exact hq
+  · rename_i entry
+    obtain ⟨⟨⟨key1, entry1⟩, wkb⟩, hwk, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨(s : Sum (String × env.NameKey × alloc.sync.Arc Str) (U32 × env.Environment × String)), hs, h⟩ :=
+      Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases s with
+    | inr t =>
+      cases key1 with
+      | Root =>
+        cases Result.ok_injective hs
+        obtain ⟨-, rfl, -⟩ := (by simpa using (Result.ok_injective h).symm :
+          n = 0#u32 ∧ ev' = _ ∧ buf' = buf)
+        exact hq
+      | Str pre part =>
+        obtain ⟨_, -, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+        cases Result.ok_injective hs
+      | Num pre i1 =>
+        obtain ⟨_, -, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+        cases Result.ok_injective hs
+    | inl t =>
+      obtain ⟨buf1, key2, display⟩ := t
+      simp only at h
+      obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨entry2, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨⟨found, self1⟩, hrec, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨-, rfl, -⟩ := (by simpa using (Result.ok_injective h).symm :
+        n = found ∧ ev' = self1 ∧ buf' = buf1)
+      exact record_new_name_keep hrec q m hq
+
+/-- `str_name` without a compact interning table is `intern_name_in` at the structural key. -/
+private theorem str_name_intern {ev ev' : env.Environment} {pre n : U32} {part : Str}
+    (hc : ev.compact_name_intern = none) (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) :
+    ∃ buf buf', env.Environment.intern_name_in ev (.Str pre part) buf true = Result.ok (n, ev', buf') := by
+  have hev : ({ ev with compact_name_intern := none } : env.Environment) = ev := by
+    cases ev
+    cases hc
+    rfl
+  unfold env.Environment.str_name at h
+  obtain ⟨buf, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨⟨i, ev1, buf'⟩, hin, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  unfold env.Environment.str_name_in at hin
+  rw [hc] at hin
+  simp only [core.option.Option.as_mut, bind_ok, Aeneas.Std.uncurry_apply_pair] at hin
+  obtain ⟨a, ha, hin⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hin
+  simp only [core.convert.IntoFrom.into, alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str,
+    alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from] at ha
+  cases Result.ok_injective ha
+  rw [hev] at hin
+  exact ⟨buf, buf', hin⟩
+
+/-- `num_name` without a compact interning table is `intern_name_in` at the structural key. -/
+private theorem num_name_intern {ev ev' : env.Environment} {pre n : U32} {num : num_bigint.biguint.BigUint}
+    (hc : ev.compact_name_intern = none) (h : env.Environment.num_name ev pre num = Result.ok (n, ev')) :
+    ∃ buf buf', env.Environment.intern_name_in ev (.Num pre num) buf true = Result.ok (n, ev', buf') := by
+  have hev : ({ ev with compact_name_intern := none } : env.Environment) = ev := by
+    cases ev
+    cases hc
+    rfl
+  unfold env.Environment.num_name at h
+  obtain ⟨buf, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨⟨i, ev1, buf'⟩, hin, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  unfold env.Environment.num_name_in at hin
+  rw [hc] at hin
+  simp only [core.option.Option.as_mut, bind_ok, Aeneas.Std.uncurry_apply_pair] at hin
+  rw [hev] at hin
+  exact ⟨buf, buf', hin⟩
+
+/-- `intern_name_in` at a fresh-or-existing structural key under a live parent keeps the name keys
+consistent, extends both arenas, and keeps every resolved name. -/
+private theorem intern_name_in_keys {ev ev' : env.Environment} {key : env.NameKey} {n : U32}
+    {buf buf' : String} (hk : NameKeysOK ev)
+    (hkey : ∀ p s, key = .Str p s → p.val < arenaLen ev.names ∧ ∃ str, strToUTF8? s = some str)
+    (hkeyN : ∀ p k, key = .Num p k → p.val < arenaLen ev.names)
+    (h : env.Environment.intern_name_in ev key buf true = Result.ok (n, ev', buf')) :
+    NameKeysOK ev' ∧ ArenaExtends ev.names ev'.names ∧ ArenaExtends ev.name_keys ev'.name_keys ∧
+    arenaCell ev'.name_keys n.val = some key ∧ n.val < arenaLen ev'.names ∧
+    ∀ q m, nameGet ev q = Result.ok (some m) → nameGet ev' q = Result.ok (some m) := by
+  have hnt := hk.tables
+  obtain ⟨hnt', -, hcell, hxK⟩ := intern_name_tables hnt h
+  obtain ⟨hshape, -, -⟩ := intern_name_shape hnt h
+  obtain ⟨-, hxN, -⟩ := intern_name_facts hnt h
+  have hkeep := intern_name_in_keep h
+  have hlenK : arenaLen ev.names = arenaLen ev.name_keys := hnt.2.2.1
+  have hlt : n.val < arenaLen ev'.names := by rw [hnt'.2.2.1]; exact hnt'.2.1.some_lt hcell
+  have hsP : ∀ i p s, arenaCell ev'.name_keys i = some (.Str p s) → p.val < i := by
+    intro i p s hi
+    rcases hshape i _ hi with ho | ⟨rfl, -, hk', -⟩
+    · exact hk.strParent i p s ho
+    · rw [← hlenK]; exact (hkey p s hk'.symm).1
+  have hnP : ∀ i p k, arenaCell ev'.name_keys i = some (.Num p k) → p.val < i := by
+    intro i p k hi
+    rcases hshape i _ hi with ho | ⟨rfl, -, hk', -⟩
+    · exact hk.numParent i p k ho
+    · rw [← hlenK]; exact hkeyN p k hk'.symm
+  refine ⟨⟨hnt', hsP, hnP, fun i p s hi => ?_, fun sp hsp n' q hd hq => ?_⟩, hxN, hxK, hcell, hlt, hkeep⟩
+  · rcases hshape i _ hi with ho | ⟨-, -, hk', -⟩
+    · exact hk.utf8 i p s ho
+    · exact (hkey p s hk'.symm).2
+  · by_cases hold : n'.val < arenaLen ev.name_keys
+    · have hd0 := denotes_restrict (keys := arenaCell ev.name_keys)
+        (fun i hi => by
+          obtain ⟨x, hx⟩ := hnt.2.1.cells i hi
+          rw [hx]
+          exact hxK _ _ hx) hsP hnP hd hold
+      have hq0 : arenaCell ev.names n'.val = some q := by
+        obtain ⟨x, hx⟩ := hnt.1.cells n'.val (by rw [hlenK]; exact hold)
+        have := hxN _ _ hx
+        rw [hq] at this
+        cases this
+        exact hx
+      exact hkeep q n' (hk.spelling sp hsp n' q hd0 hq0)
+    · have hk' : ∃ k, arenaCell ev'.name_keys n'.val = some k := by
+        cases hd with
+        | root hc => exact ⟨_, hc⟩
+        | str hc _ _ => exact ⟨_, hc⟩
+        | num hc _ => exact ⟨_, hc⟩
+      obtain ⟨k, hk'⟩ := hk'
+      rcases hshape _ _ hk' with ho | ⟨-, -, -, d, m, hd', hm⟩
+      · exact absurd (hnt.2.1.some_lt ho) hold
+      · rw [hd'] at hq
+        cases hq
+        have hmn := spelling_of_mapped hnt' hsp hd hd' hm
+        subst hmn
+        exact hm
+
+/-- `Environment::str_name` on consistent name tables returns the slot of the key `.Str pre part`,
+an existing one or a fresh one at the end of both arenas: the tables stay consistent, both arenas
+are extended, and every name the map resolved resolves as before (a fresh key's display enters the
+name map only when no name has it yet). -/
+theorem str_name_keys {ev ev' : env.Environment} {pre n : U32} {part : Str}
+    (hk : NameKeysOK ev) (hc : ev.compact_name_intern = none) (hpre : pre.val < arenaLen ev.names)
+    (hutf : ∃ str, strToUTF8? part = some str)
+    (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) :
+    NameKeysOK ev' ∧ ArenaExtends ev.names ev'.names ∧ ArenaExtends ev.name_keys ev'.name_keys ∧
+    arenaCell ev'.name_keys n.val = some (.Str pre part) ∧ n.val < arenaLen ev'.names ∧
+    ∀ q m, nameGet ev q = Result.ok (some m) → nameGet ev' q = Result.ok (some m) := by
+  obtain ⟨buf, buf', hin⟩ := str_name_intern hc h
+  exact intern_name_in_keys hk (fun p s he => by cases he; exact ⟨hpre, hutf⟩) (fun _ _ he => by cases he) hin
+
+/-- `Environment::num_name` on consistent name tables returns the slot of the key `.Num pre num`,
+an existing one or a fresh one at the end of both arenas. -/
+theorem num_name_keys {ev ev' : env.Environment} {pre n : U32} {num : num_bigint.biguint.BigUint}
+    (hk : NameKeysOK ev) (hc : ev.compact_name_intern = none) (hpre : pre.val < arenaLen ev.names)
+    (h : env.Environment.num_name ev pre num = Result.ok (n, ev')) :
+    NameKeysOK ev' ∧ ArenaExtends ev.names ev'.names ∧ ArenaExtends ev.name_keys ev'.name_keys ∧
+    arenaCell ev'.name_keys n.val = some (.Num pre num) ∧ n.val < arenaLen ev'.names ∧
+    ∀ q m, nameGet ev q = Result.ok (some m) → nameGet ev' q = Result.ok (some m) := by
+  obtain ⟨buf, buf', hin⟩ := num_name_intern hc h
+  exact intern_name_in_keys hk (fun _ _ he => by cases he) (fun p k he => by cases he; exact hpre) hin
+
+/-! ### Appending a level or a node -/
+
+/-- Inserting into an interner keeps its leases and whether its base map is mapped. -/
+private theorem interner_insert_backing {K V : Type} {hH : core.hash.Hash K} {hE : core.cmp.Eq K}
+    {hS : storage.StableHash K} {hC : core.clone.Clone K} {P : storage.PageRecord (K × V)}
+    {m m' : verified_interner.Interner K V} {k : K} {v : V}
+    (h : verified_interner.Interner.insert hH hE hS hC P m k v = Result.ok m') :
+    m'.leases = m.leases ∧ m'.base.flat.isNone = m.base.flat.isNone := by
+  unfold verified_interner.Interner.insert at h
+  split at h
+  · obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases Result.ok_injective h
+    exact ⟨rfl, rfl⟩
+  · obtain ⟨b, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    split at h
+    · split at h
+      · obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        cases Result.ok_injective h
+        exact ⟨rfl, rfl⟩
+      · obtain ⟨⟨m0, back⟩, hex, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        obtain ⟨m1, hm1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        cases Result.ok_injective h
+        unfold verified_exclusive.arc_exclusive_mut at hex
+        obtain ⟨⟨o, gb⟩, hgm, hex1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hex
+        rcases arcGetMutLaw m.base o gb hgm with ⟨rfl, _⟩ | ⟨rfl, hback⟩
+        · obtain ⟨_, hexp, _⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hex1
+          simp [core.option.Option.expect0Mut1T0, core.option.Option.unwrapMut0T0] at hexp
+        · obtain ⟨⟨t0, eb⟩, hexp, hex2⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hex1
+          simp only [core.option.Option.expect0Mut1T0, core.option.Option.unwrapMut0T0] at hexp
+          rcases Prod.mk.inj (Result.ok_injective hexp) with ⟨rfl, rfl⟩
+          rcases Prod.mk.inj (Result.ok_injective hex2) with ⟨rfl, rfl⟩
+          refine ⟨rfl, ?_⟩
+          simp only [hback]
+          rw [map_insert_flat hm1]
+    · obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      cases Result.ok_injective h
+      exact ⟨rfl, rfl⟩
+
+/-- Interning a level keeps the level arena's leases and base, and the interner's leases and
+whether its base is mapped. -/
+private theorem level_intern_backing {a a' : verified_arena.Arena level_ast.Univ}
+    {m m' : verified_interner.Interner level_ast.Univ U32} {n : level_ast.Univ} {o : Option U32}
+    (h : verified_level_store.intern a m n = Result.ok (o, a', m')) :
+    a'.leases = a.leases ∧ a'.base = a.base ∧ m'.leases = m.leases ∧
+      m'.base.flat.isNone = m.base.flat.isNone := by
+  unfold verified_level_store.intern at h
+  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨b, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  split at h
+  · obtain ⟨o0, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨s, hs, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    have hsEq : ∀ p, s = Sum.inr p → p.2.1 = a ∧ p.2.2 = m := by
+      intro p hsp
+      cases o0 with
+      | none => rw [hsp] at hs; cases Result.ok_injective hs
+      | some idx =>
+        obtain ⟨_, _, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+        obtain ⟨o1, _, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+        obtain ⟨s1, hs1, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+        cases s1 with
+        | inl _ => rw [hsp] at hs; cases Result.ok_injective hs
+        | inr p1 =>
+          have hp1 : p1 = p := Sum.inr.inj ((Result.ok_injective hs).trans hsp)
+          subst hp1
+          cases o1 with
+          | none => cases Result.ok_injective hs1
+          | some old =>
+            obtain ⟨b1, _, hs1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs1
+            split at hs1
+            · cases Sum.inr.inj (Result.ok_injective hs1); exact ⟨rfl, rfl⟩
+            · cases Result.ok_injective hs1
+    cases s with
+    | inl _ =>
+      dsimp only at h
+      split at h
+      · cases Result.ok_injective h; exact ⟨rfl, rfl, rfl, rfl⟩
+      · obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        split at h
+        · cases Result.ok_injective h; exact ⟨rfl, rfl, rfl, rfl⟩
+        · obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+          obtain ⟨a1, ha1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+          obtain ⟨m1, hm1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+          cases Result.ok_injective h
+          unfold verified_arena.Arena.push at ha1
+          obtain ⟨_, _, ha1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok ha1
+          cases Result.ok_injective ha1
+          obtain ⟨hl, hf⟩ := interner_insert_backing hm1
+          exact ⟨rfl, rfl, hl, hf⟩
+    | inr p =>
+      obtain ⟨hp1, hp2⟩ := hsEq p rfl
+      cases Result.ok_injective h
+      simp only at hp1 hp2
+      subst hp1 hp2
+      exact ⟨rfl, rfl, rfl, rfl⟩
+  · cases Result.ok_injective h; exact ⟨rfl, rfl, rfl, rfl⟩
+
+/-- `Input::level` (`parse.rs:787-792`) changes only the term store's universes, keeping the
+representation. -/
+theorem input_level_frame {s s' : parse.Input} {u : level_ast.Univ} {l : U32}
+    (h : parse.Input.level s u = Result.ok (l, s')) :
+    ∃ t', term.Terms.level s.t u = Result.ok (l, t') ∧ s' = { s with t := t' } ∧
+      t'.scope = s.t.scope ∧ TermsBackingKept s.t t' := by
+  have aux : ∀ t', term.Terms.level s.t u = Result.ok (l, t') →
+      t'.scope = s.t.scope ∧ TermsBackingKept s.t t' := by
+    intro t' ht
+    unfold term.Terms.level at ht
+    obtain ⟨⟨i, u'⟩, hu', ht⟩ := Leap.Refinement.Fixpoint.bind_eq_ok ht
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective ht)
+    unfold term.Universes.level at hu'
+    obtain ⟨⟨o, a', m'⟩, hint, hu'⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hu'
+    obtain ⟨_, _, hu'⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hu'
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hu')
+    obtain ⟨hl, hb, hml, hmf⟩ := level_intern_backing hint
+    refine ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+      hl, by simp only [hb], hml, hmf⟩
+  unfold parse.Input.level at h
+  split at h
+  · obtain ⟨⟨i, t⟩, ht, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨t, ht, rfl, aux t ht⟩
+  · iterate 3 obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨⟨i, t⟩, ht, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨t, ht, rfl, aux t ht⟩
+  · obtain ⟨⟨i, t⟩, ht, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨t, ht, rfl, aux t ht⟩
+
+/-! ### Appending a node keeps the storage's representation -/
+
+/-- The parts of an expression storage that appending a node keeps: each arena's leases and base, the
+hint index's leases and packed index, and the base length. -/
+private def scopeKey (s : scope_backend.Storage) :=
+  ((s.packed.leases, s.packed.base), (s.extra.leases, s.extra.base),
+    (s.level_args.leases, s.level_args.base), (s.wide_masks.leases, s.wide_masks.base),
+    (s.nats.leases, s.nats.base), (s.strs.leases, s.strs.base),
+    (s.free_bounds.leases, s.free_bounds.base),
+    s.hints.heads.leases, s.hints.previous.leases, s.hints.packed, s.base_len)
+
+/-- Close `scopeKey r = scopeKey s` for each return `h : Result.ok x = Result.ok r` of an unwound
+call, from the recorded facts of its sub-calls. -/
+macro "key_close " h:ident : tactic => `(tactic| (
+  subst_pairs
+  cases Result.ok_injective $h:ident
+  (simp only [scopeKey, Prod.mk.injEq] at *) <;> simp only [*, and_self]))
+
+private theorem termHints_insert_key {th th' : scope_backend.TermHints} {tag id : U32}
+    (h : scope_backend.TermHints.insert th tag id = Result.ok th') :
+    th'.heads.leases = th.heads.leases ∧ th'.previous.leases = th.previous.leases ∧
+      th'.packed = th.packed := by
+  unfold scope_backend.TermHints.insert at h
+  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨o, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  split at h
+  · obtain ⟨i1, hi1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases Result.ok_injective h
+    exact ⟨(interner_insert_backing hi1).1, rfl, rfl⟩
+  · obtain ⟨i1, hi1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨i2, hi2, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases Result.ok_injective h
+    exact ⟨(interner_insert_backing hi2).1, (interner_insert_backing hi1).1, rfl⟩
+
+private theorem record_free_bound_key {s s' : scope_backend.Storage} {index free : U32}
+    (h : scope_backend.Storage.record_free_bound s index free = Result.ok s') : scopeKey s' = scopeKey s := by
+  unfold scope_backend.Storage.record_free_bound at h
+  unwind h
+  all_goals first
+    | (cases Result.ok_injective h; rfl)
+    | (unfold scope_backend.Storage.record_free_bound_grow at h
+       unwind h
+       all_goals (cases Result.ok_injective h; rfl))
+
+private theorem storage_free_variable_key {s s' : scope_backend.Storage} {var : U32}
+    {o : Option U32} (h : scope_backend.Storage.free_variable s var = Result.ok (o, s')) :
+    scopeKey s' = scopeKey s := by
+  unfold scope_backend.Storage.free_variable at h
+  unwind h using [arena_push_backing, record_free_bound_key]
+  all_goals key_close h
+
+private theorem pack_and_push_loop_key {mt : scope_backend.Meta} {index : U32}
+    {kind : scope_backend.PackedKind} {a b : U32} {pe : Option (Array U32 2#usize)}
+    {pnat : Option (alloc.sync.Arc num_bigint.biguint.BigUint)} {pstr : Option (alloc.sync.Arc String)}
+    {rng : U16} {u : U32} {pw : Option U64} {us : expr_ast.universe_args.UniverseArgs}
+    {sl : Slice U32} {i1 : U16} :
+    ∀ (k : Nat) (s s' : scope_backend.Storage) (i : Usize), sl.val.length - i.val = k →
+      scope_backend.Storage.pack_and_push_loop s mt index kind a b pe pnat pstr rng u pw us sl i i1 =
+        Result.ok s' → scopeKey s' = scopeKey s
+  | 0, s, s', i, hk, h => by
+    unfold scope_backend.Storage.pack_and_push_loop at h
+    have hn : ¬ i < Slice.len sl := by simp [Slice.len]; scalar_tac
+    simp only [hn, ↓reduceIte] at h
+    cases Result.ok_injective h
+    rfl
+  | k + 1, s, s', i, hk, h => by
+    unfold scope_backend.Storage.pack_and_push_loop at h
+    have hlt : i < Slice.len sl := by simp [Slice.len]; scalar_tac
+    simp only [hlt, ↓reduceIte, lift, bind_ok] at h
+    obtain ⟨x, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨a1, ha1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    have hi1 : (Usize.wrapping_add i 1#usize).val = i.val + 1 := by
+      have : i.val + 1 ≤ Usize.max := by have := sl.property; simp [Slice.len] at hlt; scalar_tac
+      exact Leap.Refinement.Models.usize_wrapping_add_val i 1#usize (by simpa using this)
+    have g := pack_and_push_loop_key k { s with level_args := a1 } s' _ (by rw [hi1]; omega) h
+    obtain ⟨hl, hb⟩ := arena_push_backing ha1
+    rw [g]
+    simp only [scopeKey, hl, hb]
+
+private theorem pack_and_push_loop_key' {s : scope_backend.Storage} {mt : scope_backend.Meta}
+    {index : U32} {kind : scope_backend.PackedKind} {a b : U32} {pe : Option (Array U32 2#usize)}
+    {pnat : Option (alloc.sync.Arc num_bigint.biguint.BigUint)} {pstr : Option (alloc.sync.Arc String)}
+    {rng : U16} {u : U32} {pw : Option U64} {us : expr_ast.universe_args.UniverseArgs}
+    {sl : Slice U32} {i : Usize} {i1 : U16} {s' : scope_backend.Storage}
+    (h : scope_backend.Storage.pack_and_push_loop s mt index kind a b pe pnat pstr rng u pw us sl i i1 =
+      Result.ok s') : scopeKey s' = scopeKey s :=
+  pack_and_push_loop_key _ s s' i rfl h
+
+set_option maxHeartbeats 4000000 in
+private theorem push_binary_inline_key {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
+    {binder : Bool} {a b : U32} {r : Option (Option U32) × scope_backend.Storage}
+    (h : scope_backend.Storage.push_binary_inline s kind binder a b = Result.ok r) :
+    scopeKey r.2 = scopeKey s := by
+  unfold scope_backend.Storage.push_binary_inline at h
+  wind_using h [arena_push_backing, record_free_bound_key]
+  all_goals key_close h
+
+set_option maxHeartbeats 4000000 in
+private theorem try_push_inline_key {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
+    {r : Option (Option U32) × scope_backend.Storage}
+    (h : scope_backend.Storage.try_push_inline s node leaf = Result.ok r) : scopeKey r.2 = scopeKey s := by
+  unfold scope_backend.Storage.try_push_inline at h
+  wind_using h [arena_push_backing, record_free_bound_key, push_binary_inline_key]
+  all_goals key_close h
+
+set_option maxHeartbeats 4000000 in
+private theorem pack_and_push_key {s : scope_backend.Storage} {node : expr_ast.Node}
+    {mt : scope_backend.Meta} {r : Option U32 × scope_backend.Storage}
+    (h : scope_backend.Storage.pack_and_push s node mt = Result.ok r) : scopeKey r.2 = scopeKey s := by
+  unfold scope_backend.Storage.pack_and_push at h
+  wind_using h [arena_push_backing, record_free_bound_key, pack_and_push_loop_key', termHints_insert_key]
+  all_goals key_close h
+
+private theorem push_node_slow_key {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
+    {r : Option U32 × scope_backend.Storage}
+    (h : scope_backend.Storage.push_node_slow s node leaf = Result.ok r) : scopeKey r.2 = scopeKey s := by
+  unfold scope_backend.Storage.push_node_slow at h
+  wind_using h [pack_and_push_key]
+  all_goals first | exact pack_and_push_key h | key_close h
+
+set_option maxHeartbeats 4000000 in
+private theorem storage_node_key {s s' : scope_backend.Storage} {nd : expr_ast.Node}
+    {leaf useHints : Bool} {o : Option U32}
+    (h : scope_backend.Storage.node s nd leaf useHints = Result.ok (o, s')) :
+    scopeKey s' = scopeKey s := by
+  unfold scope_backend.Storage.node at h
+  wind_using h [try_push_inline_key, push_node_slow_key, termHints_insert_key]
+  all_goals first | exact storage_free_variable_key h | key_close h
+
+private theorem construct_key {s s' : scope_backend.Storage} {nd : expr_ast.Node}
+    {levels : verified_arena.Arena level_ast.Univ} {o : Option U32}
+    (h : scope_backend.Storage.construct s nd levels = Result.ok (o, s')) : scopeKey s' = scopeKey s := by
+  unfold scope_backend.Storage.construct at h
+  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  split at h
+  · obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    exact storage_node_key h
+  · cases Result.ok_injective h; rfl
+
+private theorem terms_node_backing {t t' : term.Terms} {nd : expr_ast.Node} {e : U32}
+    (h : term.Terms.node t nd = Result.ok (e, t')) : t'.u = t.u ∧ TermsBackingKept t t' := by
+  unfold term.Terms.node at h
+  obtain ⟨⟨o, sc⟩, hc, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  have hk := construct_key hc
+  simp only [scopeKey, Prod.mk.injEq] at hk
+  obtain ⟨⟨l0, b0⟩, ⟨l1, b1⟩, ⟨l2, b2⟩, ⟨l3, b3⟩, ⟨l4, b4⟩, ⟨l5, b5⟩, ⟨l6, b6⟩, hh, hp, hpk, hbl⟩ := hk
+  exact ⟨rfl, l0, l1, l2, l3, l4, l5, l6, by rw [b0], by rw [b1], by rw [b2], by rw [b3], by rw [b4],
+    by rw [b5], by rw [b6], hh, hp, hpk, hbl, rfl, rfl, rfl, rfl⟩
+
+/-- `Input::node` (`parse.rs:794-799`) changes only the term store's expression storage, keeping
+the representation. -/
+theorem input_node_frame {s s' : parse.Input} {nd : expr_ast.Node} {e : U32}
+    (h : parse.Input.node s nd = Result.ok (e, s')) :
+    ∃ t', term.Terms.node s.t nd = Result.ok (e, t') ∧ s' = { s with t := t' } ∧
+      t'.u = s.t.u ∧ TermsBackingKept s.t t' := by
+  unfold parse.Input.node at h
+  obtain ⟨sm, hsm, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  split at hsm
+  · cases Result.ok_injective hsm
+    simp only at h
+    iterate 3 obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨⟨i2, t⟩, ht, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨t, ht, rfl, terms_node_backing ht⟩
+  · cases Result.ok_injective hsm
+    simp only at h
+    iterate 3 obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨⟨i2, t⟩, ht, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨t, ht, rfl, terms_node_backing ht⟩
+  · obtain ⟨⟨i, t⟩, ht, hsm⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsm
+    cases Result.ok_injective hsm
+    simp only at h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨t, ht, rfl, terms_node_backing ht⟩
+
+private theorem arena_default_rep {α : Type} {a : verified_arena.Arena α}
+    (h : verified_arena.Arena.Insts.CoreDefaultDefault.default α = Result.ok a) :
+    a.leases = 0#usize ∧ a.base.flat = none := by
+  unfold verified_arena.Arena.Insts.CoreDefaultDefault.default storage.Base.new at h
+  simp only [lift, bind_ok, alloc.sync.Arc.new] at h
+  cases Result.ok_injective h
+  exact ⟨rfl, rfl⟩
+
+private theorem interner_default_rep {K V : Type} {i : verified_interner.Interner K V}
+    (h : verified_interner.Interner.Insts.CoreDefaultDefault.default K V = Result.ok i) :
+    i.leases = 0#usize ∧ i.base.flat = none := by
+  unfold verified_interner.Interner.Insts.CoreDefaultDefault.default at h
+  obtain ⟨m, hm, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, ha, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  simp only [lift, alloc.sync.Arc.new] at ha
+  cases Result.ok_injective ha
+  cases Result.ok_injective h
+  unfold storage.Map.Insts.CoreDefaultDefault.default at hm
+  obtain ⟨_, _, hm⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hm
+  obtain ⟨_, _, hm⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hm
+  cases Result.ok_injective hm
+  exact ⟨rfl, rfl⟩
+
+/-! ### A new input -/
+
+private theorem decls_default_get {m : storage.Map U32 (alloc.sync.Arc env.Decl)}
+    (h : storage.Map.Insts.CoreDefaultDefault.default U32 (alloc.sync.Arc env.Decl) = Result.ok m) (n : U32) :
+    lookupDeclInMap m n = Result.ok none := by
+  unfold storage.Map.Insts.CoreDefaultDefault.default at h
+  obtain ⟨hm, hhm, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  cases Result.ok_injective h
+  unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at hhm
+  obtain ⟨_, -, hhm⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hhm
+  cases Result.ok_injective hhm
+  unfold lookupDeclInMap storage.Map.get
+  rw [hashmap_get _ _ _ (f := id) (fun _ => rfl) _ lawfulEq_u32]
+  simp [KernelModel.FiniteMap.empty, core.option.Option.is_none]
+
+/-- `Environment::new` (`env.rs`): consistent name tables holding only the root, no partial
+declaration, no compact interning table, no written set, unheld ledgers, unleased name arenas, no
+saved-declarations undo, and nothing packed. -/
+theorem env_new_rep {e : env.Environment} (he : env.Environment.new = Result.ok e) :
+    NameKeysOK e ∧ PartialShape e ∧ e.compact_name_intern = none ∧ e.written = none ∧
+    e.decls_ledger.holders.val = [] ∧ e.names_ledger.holders.val = [] ∧
+    e.names.leases = 0#usize ∧ e.name_keys.leases = 0#usize ∧ e.saved_decls_undo = 0#usize ∧
+    e.names.base.flat = none ∧ e.name_keys.base.flat = none := by
+  obtain ⟨hnt, -⟩ := env_new_tables he
+  unfold env.Environment.new at he
+  obtain ⟨e0, he0, he⟩ := Leap.Refinement.Fixpoint.bind_eq_ok he
+  simp only [alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from, bind_ok] at he
+  obtain ⟨a1, ha1, he⟩ := Leap.Refinement.Fixpoint.bind_eq_ok he
+  obtain ⟨a2, ha2, he⟩ := Leap.Refinement.Fixpoint.bind_eq_ok he
+  obtain ⟨m, hm, he⟩ := Leap.Refinement.Fixpoint.bind_eq_ok he
+  obtain ⟨⟨m1, back⟩, hmut, he⟩ := Leap.Refinement.Fixpoint.bind_eq_ok he
+  obtain ⟨m2, hm2, he⟩ := Leap.Refinement.Fixpoint.bind_eq_ok he
+  have hev := Result.ok_injective he
+  unfold env.Environment.Insts.CoreDefaultDefault.default at he0
+  obtain ⟨dec, hdec, he0⟩ := Leap.Refinement.Fixpoint.bind_eq_ok he0
+  obtain ⟨nms, hnms, he0⟩ := Leap.Refinement.Fixpoint.bind_eq_ok he0
+  obtain ⟨nmap, hnmap, he0⟩ := Leap.Refinement.Fixpoint.bind_eq_ok he0
+  obtain ⟨nks, hnks, he0⟩ := Leap.Refinement.Fixpoint.bind_eq_ok he0
+  obtain ⟨nint, hnint, he0⟩ := Leap.Refinement.Fixpoint.bind_eq_ok he0
+  obtain ⟨o, ho, he0⟩ := Leap.Refinement.Fixpoint.bind_eq_ok he0
+  obtain ⟨o1, ho1, he0⟩ := Leap.Refinement.Fixpoint.bind_eq_ok he0
+  obtain ⟨ml, hml, he0⟩ := Leap.Refinement.Fixpoint.bind_eq_ok he0
+  obtain ⟨ml1, hml1, he0⟩ := Leap.Refinement.Fixpoint.bind_eq_ok he0
+  obtain ⟨o2, ho2, he0⟩ := Leap.Refinement.Fixpoint.bind_eq_ok he0
+  have he0' := Result.ok_injective he0
+  unfold env.Environment.name_map_mut alloc.sync.Arc.make_mut at hmut
+  obtain ⟨⟨i, i1⟩, -, hmut⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hmut
+  simp only [bind_ok] at hmut
+  obtain ⟨-, hback⟩ := Prod.mk.inj (Result.ok_injective hmut)
+  subst hback
+  subst hev
+  subst he0'
+  simp only [core.option.Option.Insts.CoreDefaultDefault.default] at ho ho2
+  cases Result.ok_injective ho
+  cases Result.ok_injective ho2
+  unfold env.MapLedger.Insts.CoreDefaultDefault.default at hml hml1
+  obtain ⟨v, hv, hml⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hml
+  obtain ⟨v1, hv1, hml1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hml1
+  cases Result.ok_injective hml
+  cases Result.ok_injective hml1
+  simp only [alloc.vec.Vec.Insts.CoreDefaultDefault.default] at hv hv1
+  cases Result.ok_injective hv
+  cases Result.ok_injective hv1
+  unfold alloc.sync.Arc.default at hdec
+  obtain ⟨hl1, hb1⟩ := arena_push_backing ha1
+  obtain ⟨hl2, hb2⟩ := arena_push_backing ha2
+  obtain ⟨hnl, hnf⟩ := arena_default_rep hnms
+  obtain ⟨hkl, hkf⟩ := arena_default_rep hnks
+  have hcK : ∀ i k, arenaCell a2 i = some k → i = 0 ∧ k = .Root := by
+    obtain ⟨wK, lK, cK⟩ := arena_default_empty hnks
+    obtain ⟨-, -, lK', cK0, oK⟩ := arena_push_wf wK (by rw [lK]; scalar_tac) ha2
+    rw [lK] at cK0
+    intro i k hk
+    by_cases hi : i = 0
+    · subst hi; rw [cK0] at hk; cases hk; exact ⟨rfl, rfl⟩
+    · rw [oK i (by rw [lK]; exact hi), cK] at hk; cases hk
+  refine ⟨⟨hnt, fun i p s hi => ?_, fun i p k hi => ?_, fun i p s hi => ?_, fun sp hsp n q hd _ => ?_⟩,
+    fun n d hd => ?_, rfl, rfl, by simp [alloc.vec.Vec.new], by simp [alloc.vec.Vec.new],
+    by rw [hl1, hnl], by rw [hl2, hkl], rfl, by rw [hb1, hnf], by rw [hb2, hkf]⟩
+  · cases (hcK _ _ hi).2
+  · cases (hcK _ _ hi).2
+  · cases (hcK _ _ hi).2
+  · exfalso
+    cases hd with
+    | root hc => exact anonymous_not_fixed hsp
+    | str hc _ _ => cases (hcK _ _ hc).2
+    | num hc _ => cases (hcK _ _ hc).2
+  · exfalso
+    rw [decls_default_get hdec n] at hd
+    cases Result.ok_injective hd
+
+/-- `Terms::new` (`term.rs`): unleased, unpacked arenas, no packed hint index and no base. -/
+theorem terms_new_rep {t : term.Terms} (ht : term.Terms.new = Result.ok t) :
+    t.scope.packed.leases = 0#usize ∧ t.scope.extra.leases = 0#usize ∧
+    t.scope.level_args.leases = 0#usize ∧ t.scope.wide_masks.leases = 0#usize ∧
+    t.scope.nats.leases = 0#usize ∧ t.scope.strs.leases = 0#usize ∧
+    t.scope.free_bounds.leases = 0#usize ∧ t.scope.hints.heads.leases = 0#usize ∧
+    t.scope.hints.previous.leases = 0#usize ∧ t.u.levels.leases = 0#usize ∧ t.u.map.leases = 0#usize ∧
+    t.scope.packed.base.flat = none ∧ t.scope.extra.base.flat = none ∧
+    t.scope.level_args.base.flat = none ∧ t.scope.wide_masks.base.flat = none ∧
+    t.scope.nats.base.flat = none ∧ t.scope.strs.base.flat = none ∧
+    t.scope.free_bounds.base.flat = none ∧ t.u.levels.base.flat = none ∧ t.u.map.base.flat = none ∧
+    t.scope.hints.packed = none ∧ t.scope.base_len = 0#usize := by
+  unfold term.Terms.new term.Terms.Insts.CoreDefaultDefault.default at ht
+  obtain ⟨sc, hs, ht⟩ := Leap.Refinement.Fixpoint.bind_eq_ok ht
+  obtain ⟨u, hu, ht⟩ := Leap.Refinement.Fixpoint.bind_eq_ok ht
+  iterate 3 obtain ⟨_, _, ht⟩ := Leap.Refinement.Fixpoint.bind_eq_ok ht
+  cases Result.ok_injective ht
+  unfold scope_backend.Storage.Insts.CoreDefaultDefault.default at hs
+  obtain ⟨a0, h0, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+  obtain ⟨a1, h1, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+  obtain ⟨a2, h2, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+  obtain ⟨a3, h3, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+  obtain ⟨a4, h4, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+  obtain ⟨a5, h5, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+  obtain ⟨a6, h6, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+  obtain ⟨th, hth, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+  iterate 4 obtain ⟨_, _, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+  cases Result.ok_injective hs
+  unfold scope_backend.TermHints.Insts.CoreDefaultDefault.default at hth
+  obtain ⟨i0, hi0, hth⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hth
+  obtain ⟨i1, hi1, hth⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hth
+  cases Result.ok_injective hth
+  unfold term.Universes.Insts.CoreDefaultDefault.default at hu
+  obtain ⟨la, hla, hu⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hu
+  obtain ⟨li, hli, hu⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hu
+  obtain ⟨⟨_, u'⟩, hlv, hu⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hu
+  cases Result.ok_injective hu
+  unfold term.Universes.level at hlv
+  obtain ⟨⟨o, a', m'⟩, hint, hlv⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hlv
+  obtain ⟨_, _, hlv⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hlv
+  obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hlv)
+  obtain ⟨hl, hb, hml, hmf⟩ := level_intern_backing hint
+  obtain ⟨l0, f0⟩ := arena_default_rep h0
+  obtain ⟨l1, f1⟩ := arena_default_rep h1
+  obtain ⟨l2, f2⟩ := arena_default_rep h2
+  obtain ⟨l3, f3⟩ := arena_default_rep h3
+  obtain ⟨l4, f4⟩ := arena_default_rep h4
+  obtain ⟨l5, f5⟩ := arena_default_rep h5
+  obtain ⟨l6, f6⟩ := arena_default_rep h6
+  obtain ⟨lla, fla⟩ := arena_default_rep hla
+  obtain ⟨hl0, -⟩ := interner_default_rep hi0
+  obtain ⟨hl1', -⟩ := interner_default_rep hi1
+  obtain ⟨lli, fli⟩ := interner_default_rep hli
+  refine ⟨l0, l1, l2, l3, l4, l5, l6, hl0, hl1', by rw [hl, lla], by rw [hml, lli], f0, f1, f2, f3, f4, f5, f6,
+    by rw [hb, fla], ?_, rfl, rfl⟩
+  have : m'.base.flat.isNone = true := by rw [hmf, fli]; rfl
+  simpa using this
+
+private theorem indexMap_default_fields {m : parse.IndexMap}
+    (h : parse.IndexMap.Insts.CoreDefaultDefault.default = Result.ok m) :
+    m.identity = 0#usize ∧ m.dense.val = [] ∧ m.sparse.contents.entries = [] ∧ m.undo = none := by
+  unfold parse.IndexMap.Insts.CoreDefaultDefault.default at h
+  obtain ⟨v, hv, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨hm, hhm, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨o, ho, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  cases Result.ok_injective h
+  unfold alloc.vec.Vec.Insts.CoreDefaultDefault.default at hv
+  cases Result.ok_injective hv
+  unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at hhm
+  obtain ⟨_, -, hhm⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hhm
+  cases Result.ok_injective hhm
+  simp only [core.option.Option.Insts.CoreDefaultDefault.default] at ho
+  cases Result.ok_injective ho
+  exact ⟨rfl, rfl, rfl, rfl⟩
+
+private theorem indexMap_insert_first {m m' : parse.IndexMap} (hid : m.identity = 0#usize)
+    (hd : m.dense.val = []) (hs : m.sparse.contents.entries = []) (hu : m.undo = none)
+    (h : parse.IndexMap.insert m (ingest.Index.Small 0#u64) 0#u32 = Result.ok m') :
+    m'.identity.val = 1 ∧ m'.dense.val = [] ∧ m'.sparse.contents.entries = [] ∧ m'.undo = none := by
+  have hlen : m.dense.len = 0#usize := UScalar.eq_of_val_eq (by simp [alloc.vec.Vec.len, hd])
+  have hw : Usize.wrapping_add 0#usize 0#usize = 0#usize := by first | rfl | decide
+  have hc : UScalar.cast UScalarTy.Usize 0#u64 = 0#usize := by
+    first | rfl | decide | (apply UScalar.eq_of_val_eq; simp)
+  have hc32 : UScalar.cast UScalarTy.Usize 0#u32 = 0#usize := by
+    first | rfl | decide | (apply UScalar.eq_of_val_eq; simp)
+  have hle : ((0#u64 : U64) : Nat) ≤ UScalar.max UScalarTy.Usize := by simp
+  unfold parse.IndexMap.insert at h
+  simp only [Usize.Insts.CoreConvertTryFromU64TryFromIntError.try_from, core.num.tryFromUScalar,
+    parse.IndexMap.len, hid, bind_ok, hle, ↓reduceIte, hc, hlen, hw, lt_self_iff_false,
+    std.collections.hash.map.HashMap.remove, hs, KernelModel.FiniteMap.search, hu] at h
+  unfold parse.IndexMap.push_fresh at h
+  simp only [alloc.vec.Vec.is_empty, hd, List.isEmpty_nil, lift, hc32, bind_ok, ↓reduceIte] at h
+  simp only [Aeneas.Std.uncurry_apply_pair, bind_ok] at h
+  cases Result.ok_injective h
+  refine ⟨?_, hd, hs, rfl⟩
+  have := Leap.Refinement.Models.usize_wrapping_add_val 0#usize 1#usize (by scalar_tac)
+  rw [this]
+  rfl
+
+private theorem indexMap_single_idle {im : parse.IndexMap}
+    (h : parse.IndexMap.Insts.CoreIterTraitsCollectFromIteratorPairIndexU32.from_iter
+      (Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter (ingest.Index × U32) 1#usize)
+      (Array.make 1#usize ([(ingest.Index.Small 0#u64, 0#u32)])) = Result.ok im) :
+    IndexIdle im ([0#u32]) 0 := by
+  unfold parse.IndexMap.Insts.CoreIterTraitsCollectFromIteratorPairIndexU32.from_iter at h
+  obtain ⟨m0, hm0, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨it, hit, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  unfold parse.IndexMap.Insts.CoreIterTraitsCollectFromIteratorPairIndexU32.from_iter_loop at h
+  obtain ⟨⟨o, it1⟩, hn, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  simp only [Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter] at hit
+  cases Result.ok_injective hit
+  simp only [core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.next, StdModel.arrayIterator,
+    StdModel.arrayNext] at hn
+  cases Result.ok_injective hn
+  obtain ⟨m1, hm1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  unfold parse.IndexMap.Insts.CoreIterTraitsCollectFromIteratorPairIndexU32.from_iter_loop at h
+  obtain ⟨⟨o2, it2⟩, hn2, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  simp only [core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.next, StdModel.arrayIterator,
+    StdModel.arrayNext] at hn2
+  cases Result.ok_injective hn2
+  cases Result.ok_injective h
+  obtain ⟨a, b, c, d⟩ := indexMap_default_fields hm0
+  obtain ⟨hid, hd, hs, hu⟩ := indexMap_insert_first a b c d hm1
+  refine ⟨by simp [hid], fun i hi => ?_, by simp [hd, hid], fun i => by simp [KernelModel.FiniteMap.lookup, hs], ?_⟩
+  · obtain rfl : i = 0 := by omega
+    rfl
+  · rw [hu]
+
+private theorem indexMap_default_idle {im : parse.IndexMap}
+    (h : parse.IndexMap.Insts.CoreDefaultDefault.default = Result.ok im) : IndexIdle im ([]) 0 := by
+  obtain ⟨hid, hd, hs, hu⟩ := indexMap_default_fields h
+  refine ⟨by simp [hid], fun i hi => by simp [hid] at hi, by simp [hd, hid],
+    fun i => by simp [KernelModel.FiniteMap.lookup, hs], ?_⟩
+  rw [hu]
+
+private theorem env_new_decls_none {e : env.Environment} (he : env.Environment.new = Result.ok e) (n : U32) :
+    lookupDeclInMap e.decls n = Result.ok none := by
+  unfold env.Environment.new at he
+  obtain ⟨e0, he0, he⟩ := Leap.Refinement.Fixpoint.bind_eq_ok he
+  simp only [alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from, bind_ok] at he
+  obtain ⟨a1, -, he⟩ := Leap.Refinement.Fixpoint.bind_eq_ok he
+  obtain ⟨a2, -, he⟩ := Leap.Refinement.Fixpoint.bind_eq_ok he
+  obtain ⟨m, -, he⟩ := Leap.Refinement.Fixpoint.bind_eq_ok he
+  obtain ⟨⟨m1, back⟩, hmut, he⟩ := Leap.Refinement.Fixpoint.bind_eq_ok he
+  obtain ⟨m2, -, he⟩ := Leap.Refinement.Fixpoint.bind_eq_ok he
+  have hev := Result.ok_injective he
+  unfold env.Environment.name_map_mut alloc.sync.Arc.make_mut at hmut
+  obtain ⟨⟨i, i1⟩, -, hmut⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hmut
+  simp only [bind_ok] at hmut
+  obtain ⟨-, hback⟩ := Prod.mk.inj (Result.ok_injective hmut)
+  subst hback
+  subst hev
+  unfold env.Environment.Insts.CoreDefaultDefault.default at he0
+  obtain ⟨dec, hdec, he0⟩ := Leap.Refinement.Fixpoint.bind_eq_ok he0
+  iterate 9 obtain ⟨_, -, he0⟩ := Leap.Refinement.Fixpoint.bind_eq_ok he0
+  have he0' := Result.ok_injective he0
+  subst he0'
+  unfold alloc.sync.Arc.default at hdec
+  exact decls_default_get hdec n
+
+/-- `Input::new` (`parse.rs`) starts with a dependency memo whose cells past its length read `false`. -/
+theorem input_new_depsTail {threads : NonZeroUsize} {s : parse.Input}
+    (hnew : parse.Input.new threads = Result.ok s) : MemoTailClear s.dependencies := by
+  obtain ⟨⟨-, hrec, hdc⟩, -⟩ := input_new_entryPhys hnew
+  unfold DepClosed at hdc
+  rw [hrec] at hdc
+  exact hdc.tail
+
+/-- `Input::new` (`parse.rs`): built from `Terms::new` and `Environment::new`, with idle views and
+index maps, no transaction, a clean spelling context, empty package and base verdicts, no pooled
+store, no job, admitted literals and valid fingerprints. -/
+theorem input_new_rep {threads : NonZeroUsize} {s : parse.Input}
+    (hnew : parse.Input.new threads = Result.ok s) :
+    term.Terms.new = Result.ok s.t ∧ env.Environment.new = Result.ok s.env ∧
+    s.transaction_failed = false ∧ s.transaction = none ∧ s.dependency_undo.val = [] ∧
+    ViewsIdle s 0 ∧ IndexIdle s.names ([0#u32]) 0 ∧ IndexIdle s.levels ([0#u32]) 0 ∧
+    IndexIdle s.exprs ([]) 0 ∧ CachedContextOK s ∧
+    HolderOK s.t s.env s.package_verdicts.1 s.package_verdicts.2 ∧
+    HolderOK s.t s.env s.base_verdicts.1 s.base_verdicts.2 ∧
+    s.stores.val = [] ∧ s.jobs.val = [] ∧ LiteralAdmission s ∧ FingerprintsValidFor s s.fingerprints ∧
+    s.recording_deps = false := by
+  unfold parse.Input.new at hnew
+  obtain ⟨t, ht, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  obtain ⟨e, he, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  obtain ⟨im, him, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  obtain ⟨im1, him1, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  obtain ⟨im2, him2, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  obtain ⟨sm, -, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  obtain ⟨hm, hhm, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  obtain ⟨hm1, hhm1, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  obtain ⟨c, hc, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  obtain ⟨a1, ha1, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  obtain ⟨nm, hnm, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  obtain ⟨hm2, -, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  obtain ⟨nm1, -, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  obtain ⟨y, -, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  obtain ⟨hm3, -, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  obtain ⟨nm2, -, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  obtain ⟨mv, hmv, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  obtain ⟨f, hf, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  cases Result.ok_injective hnew
+  simp only [lift, alloc.sync.Arc.new] at ha1
+  cases Result.ok_injective ha1
+  have hcf : c.live = false ∧ c.generation = 1#u64 ∧ c.names = Array.repeat 25#usize none := by
+    unfold synthetic.Context.new at hc
+    obtain ⟨_, _, hc⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hc
+    cases Result.ok_injective hc
+    exact ⟨rfl, rfl, rfl⟩
+  have hempty : ∀ {V : Type} {m : std.collections.hash.map.HashMap U32 V rustc_hash.FxBuildHasher alloc.alloc.Global},
+      std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default U32 V
+        rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault = Result.ok m → m.contents.entries = [] := by
+    intro V m hd
+    unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at hd
+    obtain ⟨_, -, hd⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hd
+    cases Result.ok_injective hd
+    rfl
+  obtain ⟨hcur, hloc, hmin, hcop, hcopu, hcof, hcofu, hob, hoe, hol, hou⟩ := views_default_idle hmv
+  refine ⟨ht, he, rfl, rfl, rfl, ⟨rfl, hcur, ⟨hloc.len, hloc.get⟩, ⟨hmin.len, hmin.get⟩,
+    ⟨hcop.len, hcop.get, (journaled_none hcopu).mpr rfl⟩, ⟨hcof.len, hcof.get, (journaled_none hcofu).mpr rfl⟩,
+    hob, hoe, hol, owner_idle_len hob hoe, owner_idle_get hob hoe, views_default_partial hmv, by rw [hou]⟩,
+    indexMap_single_idle him, indexMap_single_idle him1, indexMap_default_idle him2,
+    ⟨knownResolutions_of_context_new hc, hcf.1, by simp [hcf.2.1], fun text htext o hsp => ?_⟩,
+    fun _ _ m hmem => ?_, fun _ _ m hmem => ?_, rfl, rfl, ⟨fun hs => (by cases hs), fun root nm' hdep _ => ?_⟩,
+    FingerprintsValidFor.empty hf, rfl⟩
+  · have ho : o = none := by
+      unfold parse.views.Input.spelling at hsp
+      obtain ⟨mm, -, hsp⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsp
+      obtain ⟨og, -, hsp⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsp
+      cases og with
+      | none => exact (Result.ok_injective hsp).symm
+      | some val =>
+        dsimp only at hsp
+        obtain ⟨i, -, hsp⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsp
+        split at hsp
+        · obtain ⟨m1, hm1, hsp⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsp
+          obtain ⟨b, hb, hsp⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsp
+          simp only [env.Environment.impl.decls, alloc.sync.Arc.deref] at hm1
+          cases Result.ok_injective hm1
+          unfold storage.Map.contains_key at hb
+          obtain ⟨row, hrow, hb⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hb
+          have hr := (env_new_decls_none he val).symm.trans hrow
+          cases Result.ok_injective hr
+          cases Result.ok_injective hb
+          simp [core.option.Option.is_some, core.bool.Bool.then_some] at hsp
+          exact hsp.symm
+        · simp [core.bool.Bool.then_some] at hsp
+          exact hsp.symm
+    subst ho
+    obtain ⟨i, hpos, hat⟩ := spelling_position htext
+    have hi : i.val < 25 := by
+      have := (List.getElem?_eq_some_iff.mp hat).1
+      simpa [synthetic.SPELLINGS.property] using this
+    have hread : (Array.repeat 25#usize (none : Option U32))[i]? = some none := by
+      change (Array.repeat 25#usize (none : Option U32)).val[i.val]? = some none
+      rw [Array.repeat_val, List.getElem?_replicate_of_lt (by simpa using hi)]
+    unfold synthetic.resolve
+    rw [hpos, bind_ok, hcf.1]
+    simp only [Bool.false_eq_true, ↓reduceIte, core.option.Option.and_then,
+      synthetic.resolve.closure.Insts.CoreOpsFunctionFnOnceTupleUsizeOptionU32.call_once]
+    rw [hcf.2.2]
+    unfold Array.index_usize
+    rw [hread]
+  · rw [hempty hhm] at hmem
+    cases hmem
+  · rw [hempty hhm1] at hmem
+    cases hmem
+  · simp only [node_memo.NodeMemo.Insts.CoreDefaultDefault.default] at hnm
+    cases Result.ok_injective hnm
+    simp [DepMarked, MarkedB, memoFlag, alloc.vec.Vec.new] at hdep
+
+/-! ### Helpers for the transaction steps -/
+
+private theorem map_begin_undo {K V : Type} {H : core.hash.Hash K} {E : core.cmp.Eq K} {SH : storage.StableHash K}
+    {m m' : storage.Map K V} (h : storage.Map.begin H E SH m = Result.ok m') : m' = { m with undo := m'.undo } := by
+  unfold storage.Map.begin at h
+  split at h
+  · cases Result.ok_injective h; rfl
+  · obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases Result.ok_injective h; rfl
+
+private theorem map_commit_undo {K V : Type} {H : core.hash.Hash K} {E : core.cmp.Eq K} {SH : storage.StableHash K}
+    {m m' : storage.Map K V} (h : storage.Map.commit H E SH m = Result.ok m') : m' = { m with undo := m'.undo } := by
+  unfold storage.Map.commit at h
+  obtain ⟨⟨o, back⟩, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨⟨un, eb⟩, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨⟨o1, v⟩, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  split at h <;> (cases Result.ok_injective h; rfl)
+
+/-! ### Transaction steps on idle views -/
+
+/-- `Environment::begin_transaction` (`env.rs`) on an accepted begin keeps the representation, the
+name tables and the rows, and drops the checking cache. -/
+theorem env_begin_frame {ev ev' : env.Environment} {n : Usize} {rows : U32 → Option env.Decl}
+    (h : env.Environment.begin_transaction ev = Result.ok (.Ok n, ev')) :
+    EnvBackingKept ev ev' ∧ ev'.checking_cache = none ∧
+    (NameKeysOK ev → NameKeysOK ev') ∧ (EnvRows ev rows → EnvRows ev' rows) ∧
+    (PartialShape ev → PartialShape ev') ∧
+    ∀ (t : term.Terms) (ctx : synthetic.Context), EnvOK t ev ctx rows → EnvOK t ev' ctx rows := by
+  unfold env.Environment.begin_transaction at h
+  dsimp only at h
+  obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨b1, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  split at h
+  · obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases (Prod.mk.inj (Result.ok_injective h)).1
+  obtain ⟨b2, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  split at h
+  · obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases (Prod.mk.inj (Result.ok_injective h)).1
+  obtain ⟨⟨b3, a⟩, ha, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, hb3, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  have hb3t : b3 = true := massert_ok hb3
+  rw [hb3t] at ha
+  obtain ⟨⟨b4, a1⟩, ha1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, hb4, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  have hb4t : b4 = true := massert_ok hb4
+  rw [hb4t] at ha1
+  obtain ⟨⟨m, back⟩, hex, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨rfl, hb⟩ := arc_exclusive_mut_eq hex
+  obtain ⟨m1, hm1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨⟨m2, back1⟩, hex1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨rfl, hb1⟩ := arc_exclusive_mut_eq hex1
+  obtain ⟨m3, hm3, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨m4, hm4, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  rw [hb m1, hb1 m3, map_begin_frame hm1, map_begin_frame hm3, map_begin_frame hm4]
+  obtain ⟨hlN, hfN⟩ := arena_freeze_backing ha
+  obtain ⟨hlK, hfK⟩ := arena_freeze_backing ha1
+  let ev'' : env.Environment :=
+    { ev with
+      decls := { ev.decls with undo := m1.undo }
+      name_map := { ev.name_map with undo := m3.undo }
+      name_intern := { ev.name_intern with undo := m4.undo }
+      checking_cache := none }
+  have hE'' : EnvAgrees ev'' ev := ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨⟨rfl, rfl, hlN, hlK, hfN, hfK, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, fun hk => ?_, fun hr => ?_,
+    fun hps n d hd => hps n d ((lookupDeclInMap_agree hE'' n).symm.trans hd), fun t ctx he => ?_⟩
+  · obtain ⟨wfN', valsN⟩ := arena_freeze_vals Layered.Check.arcGetMutLaw hk.tables.1 ha
+    obtain ⟨wfK', valsK⟩ := arena_freeze_vals Layered.Check.arcGetMutLaw hk.tables.2.1 ha1
+    exact Layered.Session.NameKeysOK.agree hk ⟨rfl, rfl, rfl, rfl, rfl, rfl, valsN, valsK⟩ wfN' wfK'
+  · have hr'' : EnvRows ev'' rows := EnvRows.agree hr hE'' (.inl rfl)
+    exact ⟨hr''.1, hr''.2, hr''.3, hr''.4, hr''.5, hr''.6, hr''.7⟩
+  · have he'' : EnvOK t ev'' ctx rows := EnvOK.agree he rfl rfl hE'' (.inl rfl) he.namesWF
+    obtain ⟨wfN', lenN, cellN⟩ := arena_freeze_wf Layered.Check.arcGetMutLaw he.namesWF ha
+    refine ⟨⟨he''.table.1, he''.table.2, he''.table.3, he''.table.4, he''.table.5, he''.table.6, he''.table.7⟩,
+      he''.tyClosed, he''.valueClosed, he''.rhsClosed, he''.resLevel, he''.ctorFields,
+      fun n d text hd hc ht => he''.reservedSafe n d text hd ?_ ht, fun text n ht hres => ?_,
+      fun n d hd => ?_, wfN', he''.quotKind⟩
+    · have hc' : arenaCell a n.val = some text := hc
+      rw [cellN] at hc'
+      exact hc'
+    · have h1 := he''.reservedNamed text n ht hres
+      show arenaCell a n.val = some text
+      rw [cellN]
+      exact h1
+    · show n.val < arenaLen a
+      rw [lenN]
+      exact he''.rowsNamed n d hd
+
+/-- `Environment::commit_transaction` (`env.rs`) keeps the representation, the name tables, the rows
+and the checking cache. -/
+theorem env_commit_frame {ev ev' : env.Environment} {rows : U32 → Option env.Decl}
+    (h : env.Environment.commit_transaction ev = Result.ok ev') :
+    EnvBackingKept ev ev' ∧ ev'.checking_cache = ev.checking_cache ∧
+    (NameKeysOK ev → NameKeysOK ev') ∧ (EnvRows ev rows → EnvRows ev' rows) ∧
+    (PartialShape ev → PartialShape ev') ∧
+    ∀ (t : term.Terms) (ctx : synthetic.Context), EnvOK t ev ctx rows → EnvOK t ev' ctx rows := by
+  unfold env.Environment.commit_transaction at h
+  obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨⟨m, back⟩, hex, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨rfl, hb⟩ := arc_exclusive_mut_eq hex
+  obtain ⟨m1, hm1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨⟨m2, back1⟩, hex1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨rfl, hb1⟩ := arc_exclusive_mut_eq hex1
+  obtain ⟨m3, hm3, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨m4, hm4, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  cases Result.ok_injective h
+  rw [hb m1, hb1 m3, map_commit_undo hm1, map_commit_undo hm3, map_commit_undo hm4]
+  have hE : EnvAgrees
+      { ev with
+        decls := { ev.decls with undo := m1.undo }
+        name_map := { ev.name_map with undo := m3.undo }
+        name_intern := { ev.name_intern with undo := m4.undo } } ev :=
+    ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, fun hk => ?_,
+    fun hr => EnvRows.agree hr hE (.inr rfl), fun hps n d hd => hps n d (by rw [← lookupDeclInMap_agree hE]; exact hd),
+    fun t ctx he => EnvOK.agree he rfl rfl hE (.inr rfl) he.namesWF⟩
+  exact ⟨NameTablesOK.agree hk.tables hE hk.tables.1 hk.tables.2.1, hk.strParent, hk.numParent, hk.utf8,
+    fun sp hsp n q hd hq => by rw [nameGet_agree hE]; exact hk.spelling sp hsp n q hd hq⟩
+
+/-- `ModuleViews::begin` (`parse/views.rs`) on idle views opens one more frame and records that no
+view is current. -/
+theorem viewsIdle_begin {s : parse.Input} {k : Nat} {mark : parse.views.ViewsMark}
+    {mv : parse.views.ModuleViews} (hv : ViewsIdle s k)
+    (h : parse.views.ModuleViews.begin s.views = Result.ok (mark, mv)) :
+    ViewsIdle { s with views := mv } (k + 1) ∧ mark.current = none := by
+  refine ⟨ViewsIdle.begin hv h, ?_⟩
+  unfold parse.views.ModuleViews.begin at h
+  iterate 8 obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  simp only at h
+  obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective h)
+  exact hv.current
+
+/-- `ModuleViews::commit` (`parse/views.rs`) on idle views, to a mark saved with no view current,
+closes one frame. -/
+theorem viewsIdle_commit {s : parse.Input} {k : Nat} {mark : parse.views.ViewsMark}
+    {mv : parse.views.ModuleViews} (hv : ViewsIdle s (k + 1)) (hm : mark.current = none)
+    (h : parse.views.ModuleViews.commit s.views mark = Result.ok mv) :
+    ViewsIdle { s with views := mv } k := by
+  exact ViewsIdle.commit hv hm h
+
+/-- `checkpoint_after_flush` (`parse/transaction.rs`) with a drawn owner: the term store is frozen,
+the environment opens a transaction, the three index maps and the views open a frame, and the
+checkpoint records the frozen store's checkpoint, the environment's name count, the dependency
+counts, the parent transaction and the views' mark. -/
+theorem checkpoint_after_flush_steps {s s' : parse.Input} {owner : Option U64}
+    {cp : parse.transaction.Checkpoint}
+    (h : parse.transaction.Input.checkpoint_after_flush s owner = Result.ok (.Ok cp, s')) :
+    ∃ (o : U64) (t : term.Terms) (e : env.Environment) (n : Usize) (im im1 im2 : parse.IndexMap)
+      (mark : parse.views.ViewsMark) (mv : parse.views.ModuleViews) (tc : term.TermsCheckpoint)
+      (deps : Usize),
+      owner = some o ∧ term.Terms.freeze s.t = Result.ok t ∧
+      env.Environment.begin_transaction s.env = Result.ok (.Ok n, e) ∧
+      parse.IndexMap.begin s.names = Result.ok im ∧ parse.IndexMap.begin s.levels = Result.ok im1 ∧
+      parse.IndexMap.begin s.exprs = Result.ok im2 ∧
+      parse.views.ModuleViews.begin s.views = Result.ok (mark, mv) ∧
+      term.Terms.checkpoint t = Result.ok tc ∧
+      node_memo.NodeMemo.impl.len core.marker.CopyBool Bool.Insts.CoreDefaultDefault s.dependencies =
+        Result.ok deps ∧
+      s' = { s with
+        t := t
+        env := e
+        names := im
+        levels := im1
+        exprs := im2
+        transaction := some o
+        views := mv } ∧
+      cp = { owner := o
+             parent := s.transaction
+             terms := tc
+             names := n
+             dependencies := deps
+             dependency_undo := alloc.vec.Vec.len s.dependency_undo
+             count := s.count
+             string_package := s.string_package
+             views := mark } := by
+  unfold parse.transaction.Input.checkpoint_after_flush at h
+  obtain ⟨r, hr, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  cases r with
+  | Err e =>
+    obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok o =>
+    have ho : owner = some o := by
+      cases owner with
+      | none => simp [core.option.Option.ok_or] at hr
+      | some o' => simp [core.option.Option.ok_or] at hr; rw [hr]
+    try simp only at h
+    obtain ⟨t, ht, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨⟨r1, e⟩, he, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases r1 with
+    | Err e1 => cases (Prod.mk.inj (Result.ok_injective h)).1
+    | Ok n =>
+      try simp only at h
+      obtain ⟨im, him, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨im1, him1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨im2, him2, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨⟨mark, mv⟩, hmv, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨⟨parent, o'⟩, hrep, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      simp only [core.option.Option.replace] at hrep
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hrep)
+      obtain ⟨tc, htc, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨deps, hdeps, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨hcp, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      cases hcp
+      exact ⟨o, t, e, n, im, im1, im2, mark, mv, tc, deps, ho, ht, he, him, him1, him2, hmv, htc, hdeps,
+        rfl, rfl⟩
+
+/-- `commit_checkpoint` (`parse/transaction.rs`) on an owned checkpoint with no view current: after
+the flush, the environment, the three index maps and the views close their frame, and the input's
+transaction becomes the checkpoint's parent (the dependency undo log is cleared at the outermost
+one). -/
+theorem commit_checkpoint_idle_steps {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
+    (hcur : s.views.current = none)
+    (h : parse.transaction.Input.commit_checkpoint s cp = Result.ok (.Ok (), s')) :
+    ∃ (s1 : parse.Input) (e : env.Environment) (im im1 im2 : parse.IndexMap)
+      (mv : parse.views.ModuleViews) (undo : alloc.vec.Vec Usize),
+      parse.transaction.Input.owns_checkpoint s cp = Result.ok (.Ok ()) ∧
+      parse.Input.flush s = Result.ok (.Ok (), s1) ∧
+      env.Environment.commit_transaction s1.env = Result.ok e ∧
+      parse.IndexMap.commit s1.names = Result.ok im ∧ parse.IndexMap.commit s1.levels = Result.ok im1 ∧
+      parse.IndexMap.commit s1.exprs = Result.ok im2 ∧
+      parse.views.ModuleViews.commit s1.views cp.views = Result.ok mv ∧
+      (if cp.parent = none then undo.val = [] else undo = s1.dependency_undo) ∧
+      s' = { s1 with
+        env := e
+        names := im
+        levels := im1
+        exprs := im2
+        views := mv
+        transaction := cp.parent
+        dependency_undo := undo
+        transaction_failed := false } := by
+  unfold parse.transaction.Input.commit_checkpoint at h
+  obtain ⟨r, hr, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  cases r with
+  | Err e => cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok u =>
+    try simp only at h
+    have hcm : ∀ b : Bool, (if b = true then parse.views.Input.in_module s else Result.ok false) =
+        Result.ok false := by
+      intro b
+      split
+      · simp [parse.views.Input.in_module, hcur]
+      · rfl
+    obtain ⟨cm, hcm', h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    rw [hcm] at hcm'
+    cases Result.ok_injective hcm'
+    simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at h
+    obtain ⟨⟨r1, s1⟩, hfl, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases r1 with
+    | Err e => cases (Prod.mk.inj (Result.ok_injective h)).1
+    | Ok u1 =>
+      try simp only [bind_ok] at h
+      obtain ⟨e, he, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨im, him, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨im1, him1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨im2, him2, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨mv, hmv, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      split at h
+      · rename_i hp
+        obtain ⟨v, hv, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        unfold alloc.vec.Vec.clear at hv
+        cases Result.ok_injective hv
+        refine ⟨s1, e, im, im1, im2, mv, _, hr, hfl, he, him, him1, him2, hmv, ?_, rfl⟩
+        have hp' : cp.parent = none := by simpa using hp
+        simp [hp', alloc.vec.Vec.new]
+      · rename_i hp
+        obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        refine ⟨s1, e, im, im1, im2, mv, s1.dependency_undo, hr, hfl, he, him, him1, him2, hmv, ?_, rfl⟩
+        have hp' : cp.parent ≠ none := by simpa using hp
+        simp [hp']
+
+end Layered.Stateful
