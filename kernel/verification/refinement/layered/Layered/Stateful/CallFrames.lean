@@ -1732,7 +1732,67 @@ theorem env_begin_frame {ev ev' : env.Environment} {n : Usize} {rows : U32 → O
     (NameKeysOK ev → NameKeysOK ev') ∧ (EnvRows ev rows → EnvRows ev' rows) ∧
     (PartialShape ev → PartialShape ev') ∧
     ∀ (t : term.Terms) (ctx : synthetic.Context), EnvOK t ev ctx rows → EnvOK t ev' ctx rows := by
-  sorry
+  unfold env.Environment.begin_transaction at h
+  dsimp only at h
+  obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨b1, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  split at h
+  · obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases (Prod.mk.inj (Result.ok_injective h)).1
+  obtain ⟨b2, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  split at h
+  · obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases (Prod.mk.inj (Result.ok_injective h)).1
+  obtain ⟨⟨b3, a⟩, ha, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, hb3, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  have hb3t : b3 = true := massert_ok hb3
+  rw [hb3t] at ha
+  obtain ⟨⟨b4, a1⟩, ha1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, hb4, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  have hb4t : b4 = true := massert_ok hb4
+  rw [hb4t] at ha1
+  obtain ⟨⟨m, back⟩, hex, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨rfl, hb⟩ := arc_exclusive_mut_eq hex
+  obtain ⟨m1, hm1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨⟨m2, back1⟩, hex1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨rfl, hb1⟩ := arc_exclusive_mut_eq hex1
+  obtain ⟨m3, hm3, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨m4, hm4, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  rw [hb m1, hb1 m3, map_begin_frame hm1, map_begin_frame hm3, map_begin_frame hm4]
+  obtain ⟨hlN, hfN⟩ := arena_freeze_backing ha
+  obtain ⟨hlK, hfK⟩ := arena_freeze_backing ha1
+  let ev'' : env.Environment :=
+    { ev with
+      decls := { ev.decls with undo := m1.undo }
+      name_map := { ev.name_map with undo := m3.undo }
+      name_intern := { ev.name_intern with undo := m4.undo }
+      checking_cache := none }
+  have hE'' : EnvAgrees ev'' ev := ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨⟨rfl, rfl, hlN, hlK, hfN, hfK, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, fun hk => ?_, fun hr => ?_,
+    fun hps n d hd => hps n d ((lookupDeclInMap_agree hE'' n).symm.trans hd), fun t ctx he => ?_⟩
+  · obtain ⟨wfN', valsN⟩ := arena_freeze_vals Layered.Check.arcGetMutLaw hk.tables.1 ha
+    obtain ⟨wfK', valsK⟩ := arena_freeze_vals Layered.Check.arcGetMutLaw hk.tables.2.1 ha1
+    exact Layered.Session.NameKeysOK.agree hk ⟨rfl, rfl, rfl, rfl, rfl, rfl, valsN, valsK⟩ wfN' wfK'
+  · have hr'' : EnvRows ev'' rows := EnvRows.agree hr hE'' (.inl rfl)
+    exact ⟨hr''.1, hr''.2, hr''.3, hr''.4, hr''.5, hr''.6, hr''.7⟩
+  · have he'' : EnvOK t ev'' ctx rows := EnvOK.agree he rfl rfl hE'' (.inl rfl) he.namesWF
+    obtain ⟨wfN', lenN, cellN⟩ := arena_freeze_wf Layered.Check.arcGetMutLaw he.namesWF ha
+    refine ⟨⟨he''.table.1, he''.table.2, he''.table.3, he''.table.4, he''.table.5, he''.table.6, he''.table.7⟩,
+      he''.tyClosed, he''.valueClosed, he''.rhsClosed, he''.resLevel, he''.ctorFields,
+      fun n d text hd hc ht => he''.reservedSafe n d text hd ?_ ht, fun text n ht hres => ?_,
+      fun n d hd => ?_, wfN', he''.quotKind⟩
+    · have hc' : arenaCell a n.val = some text := hc
+      rw [cellN] at hc'
+      exact hc'
+    · have h1 := he''.reservedNamed text n ht hres
+      show arenaCell a n.val = some text
+      rw [cellN]
+      exact h1
+    · show n.val < arenaLen a
+      rw [lenN]
+      exact he''.rowsNamed n d hd
 
 /-- `Environment::commit_transaction` (`env.rs`) keeps the representation, the name tables, the rows
 and the checking cache. -/
