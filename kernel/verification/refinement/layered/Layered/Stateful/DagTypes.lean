@@ -224,7 +224,8 @@ theorem checkpoint_body_to_checkpoint_after_flush {inp inp' : parse.Input}
       | .Err e => r = .Err e ∧ inp' = inp1 ∧ q₁ = rest
       | .Ok () =>
           ∃ (a : core.sync.atomic.Atomic Std.U64 (core.sync.atomic.private.Align8 Std.U64))
-            (set fetch : core.sync.atomic.Ordering) (f : parse.transaction.next_checkpoint.closure) drawAns ticket q₂,
+            (set fetch : core.sync.atomic.Ordering) (f : parse.transaction.next_checkpoint.closure)
+            (drawAns : Option UInt64) (ticket : Nat) (q₂ : Leap.Host.Cursor Leap.Host.Generated.signature),
             parse.transaction.CHECKPOINTS = .ok a ∧
             q₁ = ⟨.atomicUpdate, (a, set, fetch, f), Leap.Host.drawReply drawAns, ticket⟩ :: q₂ ∧
             (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint_after_flush inp1
