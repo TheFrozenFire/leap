@@ -728,8 +728,9 @@ partial def ensureCore (cx : Context) (f : Name) (us : List Level) (static : Arr
         let (_, goal) ← goal.intros
         goal.withContext do
           let ty ← whnf (← goal.getType)
-          let some next ← unfoldDefinition? ty.appArg! | throwError "cannot unfold {f}"
-          derive cx none (← goal.change (mkApp ty.appFn! next))
+          -- A static (`@[irreducible]` in the extraction, like the pool's `CHECKERS`) unfolds too.
+          let some next ← withTransparency .all (unfoldDefinition? ty.appArg!) | throwError "cannot unfold {f}"
+          derive cx none (← withTransparency .all (goal.change (mkApp ty.appFn! next)))
       unless remaining.isEmpty do throwError "unsolved body goals for {f}"
     instantiateMVars mvar
   withLCtx {} {} do

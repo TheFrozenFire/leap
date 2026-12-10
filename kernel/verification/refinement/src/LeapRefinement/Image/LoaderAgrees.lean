@@ -1898,15 +1898,10 @@ theorem iterToList_of_runs {I T : Type _} {inst : core.iter.traits.iterator.Iter
 theorem observe_read {mapped : _root_.flat.mapped.Mapped} {all : Slice U8} {aligned : Bool}
     (hobs : Kernel.flat.observe mapped = ok (all, aligned)) : _root_.flat.mapped.Mapped.read mapped = ok all := by
   unfold Kernel.flat.observe at hobs
-  cases hr : _root_.flat.mapped.Mapped.read mapped with
-  | ok a =>
-    rw [hr, Std.bind_ok] at hobs
-    cases ha : _root_.flat.mapped.aligned a with
-    | ok b => rw [ha, Std.bind_ok] at hobs; cases hobs; rfl
-    | fail _ => rw [ha] at hobs; cases hobs
-    | div => rw [ha] at hobs; cases hobs
-  | fail _ => rw [hr] at hobs; cases hobs
-  | div => rw [hr] at hobs; cases hobs
+  obtain ⟨a, ha, hobs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hobs
+  obtain ⟨_, -, hobs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hobs
+  obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hobs)
+  exact ha
 
 /-- The sections `from_mapped` collects run through the backing's range between each pair of
 bounds. -/
@@ -1974,7 +1969,7 @@ theorem from_mapped_spec (mapped : _root_.flat.mapped.Mapped) (source : U64 × U
     simp only [core.result.Result.map_err_err,
       Kernel.flat.Rejection.into_io.Insts.CoreOpsFunctionFnOnceTupleRejectionError,
       Kernel.flat.Rejection.into_io.Insts.CoreOpsFunctionFnOnceTupleRejectionError.call_once]
-    cases e <;> simp [_root_.flat.Rejection.into_io, _root_.flat.bad, WP.spec_ok, ImageOf]
+    cases e <;> simp [Kernel.flat.Rejection.into_io, _root_.flat.bad, WP.spec_ok, ImageOf]
   · -- an acceptance
     obtain ⟨hcount, hcl, hol, hrange⟩ := hr
     have hs : l.starts.val.length = l.ends.val.length := by

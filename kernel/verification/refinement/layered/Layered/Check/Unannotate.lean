@@ -50,11 +50,11 @@ theorem unannotated_loop_ok :
       (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec (Std.U32 × (Option Std.U32)))
       (v2 : alloc.vec.Vec (Std.U32 × Std.U32)) (t1 : table.Table nbe.V) (t2 : table.Table nbe.V)
       (v3 : alloc.vec.Vec (Option nbe.V)) (i : Std.U32) (b : Bool) (k : nbe.Known) (o : Option Bool)
-      (b1 : Bool) (nx : U32) (nativeMode : nbe.Native) (wanted : Option Std.U32) (i1 : Std.U32) (i2 : Std.U32) (i3 : Std.U32) (b2 : limits.Budget)
+      (b1 : Bool) (nativeMode : nbe.Native) (wanted : Option Std.U32) (i1 : Std.U32) (i2 : Std.U32) (i3 : Std.U32) (b2 : limits.Budget)
       (a : nbe.reduction.Admission) (b3 : Bool) (i4 : Std.U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation)
       (o1 : Option Std.U32) (b4 : Bool) (fl : Option nbe.Failure) (g : inductive.Gadgets) (ty : Std.U32) (gadgets : inductive.Gadgets)
       (e1 : Std.U32) (r : U32),
-      inductive.unannotated_loop t e c s v v1 v2 t1 t2 v3 i b k o b1 nx nativeMode wanted i1 i2 i3 b2 a b3 i4 v4 o1 b4 fl g ty
+      inductive.unannotated_loop t e c s v v1 v2 t1 t2 v3 i b k o b1 nativeMode wanted i1 i2 i3 b2 a b3 i4 v4 o1 b4 fl g ty
         gadgets e1 = Result.ok r →
       TermStoreWF t.scope → ∀ raw, RawTermDenotes (termCell t.scope) e1 raw →
         ∃ raw', RawTermDenotes (termCell t.scope) r raw' ∧
