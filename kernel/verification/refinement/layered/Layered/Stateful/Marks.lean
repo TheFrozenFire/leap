@@ -1919,7 +1919,11 @@ only fields `CachedContextOK` does not read. -/
 theorem rollback_cached {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
     (hcall : parse.transaction.Input.rollback s cp = .ok (.Ok (), s')) :
     Layered.Check.CachedContextOK s' := by
-  sorry
+  have hfc := rollback_fields hcall
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, ⟨pre, post, hrc, hs'⟩⟩ := hfc
+  obtain ⟨hk, hl, hg, hs⟩ := refresh_context_forced_cached hrc
+  rw [hs']
+  exact ⟨hk, hl, hg, hs⟩
 
 /-- After `rollback`, the package verdicts are the empty map, which every holder condition accepts. Route:
 `rollback_fields` gives `s'.package_verdicts = (Known.NONE, hm)` with `hm` the default map; unfold the default as in
