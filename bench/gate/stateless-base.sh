@@ -66,6 +66,7 @@ cleanup() {
   fi
 }
 trap cleanup EXIT
+trap 'exit 143' TERM INT HUP
 
 echo "stateless-base: creating builder VM for $SNAP (key=$want, lean=$LEAN_TOOLCHAIN, sha=${HEAD_SHA:0:12})"
 vm=$(boat new --type xlarge --name "leap-ci-base-build-$$" --json | jq -r 'select(.event == "created") | .id' | head -1)

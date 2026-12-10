@@ -123,7 +123,9 @@ bo_retry() {
 
 run_once() {
   # Subshell-scoped (not `local`) so trap cleanup_vm EXIT can always read them after run_once returns or aborts.
-  vm= ssh_cfg= t_created= vm_sec=0 dollars=0.0000 cleaned=0
+  # phase: the step the shard is in, recorded in its meta file, which tells the verdict a runner failure (vm, sync,
+  # data, native, copy-back; and an ssh drop in the command) from the candidate's (build, command).
+  vm= vm_name= ssh_cfg= t_created= vm_sec=0 dollars=0.0000 cleaned=0 phase=vm
   t_start=$(now_ms)
   ssh_cfg=$(mktemp "$STATE/ssh-$name.XXXXXX")
 
@@ -142,24 +144,30 @@ run_once() {
         vm_sec=$(awk -v a="$t_created" -v b="$now" 'BEGIN {printf "%d", (b - a) / 1000}')
         dollars=$(awk -v s="$vm_sec" 'BEGIN {printf "%.5f", s / 3600 * 0.20}')
       fi
-      timeout 60 boat delete "$vm" --yes --json >/dev/null 2>&1 || true
+      bo_retry delete "$vm" --yes > /dev/null || echo "stateless-run: deleting $vm failed; the reaper (lib.sh's stateless_reap) deletes it" >&2
       echo "TIMING $name vm_deleted id=$vm billed_sec=$vm_sec dollars=$dollars"
+      # Its final usage, read once here: spend.py reads deleted VMs from this file, not from Boat.
+      printf '%s\t%s\t%s\t%s\t%s\n' "$(date -u +%F)" "$vm" "$vm_name" "$vm_sec" "$dollars" >> "$STATE/usage.tsv"
       if [ -n "$meta" ]; then
         jq -nc --arg vm "$vm" --arg name "$name" --argjson vmSeconds "$vm_sec" --argjson dollars "$dollars" \
-          --argjson wallSeconds "$(awk -v a="$t_start" -v b="$(now_ms)" 'BEGIN {printf "%d", (b - a) / 1000}')" \
-          '{vm: $vm, name: $name, vmSeconds: $vmSeconds, dollars: $dollars, wallSeconds: $wallSeconds}' > "$meta"
+          --argjson wallSeconds "$(awk -v a="$t_start" -v b="$(now_ms)" 'BEGIN {printf "%d", (b - a) / 1000}')" --arg phase "$phase" \
+          '{vm: $vm, name: $name, vmSeconds: $vmSeconds, dollars: $dollars, wallSeconds: $wallSeconds, phase: $phase}' > "$meta"
       fi
     fi
   }
   trap cleanup_vm EXIT
+  # A stop (a cancelled landing, a unit's runtime limit) deletes the VM too: bash runs no EXIT trap on a signal it
+  # does not trap.
+  trap 'exit 143' TERM INT HUP
 
-  # 1. Create fresh ephemeral xlarge VM from leap-ci-base with --no-snapshots, alive for 6 hours (Boat's default is one,
-  # which a nightly's Mathlib shards and a milestone shard that also builds stock's run past); the shard deletes it when
-  # it ends.
-  local t0=$(now_ms)
-  local vm_name="leap-ci-${name}-$$"
-  [[ $name != nightly-* ]] || vm_name="leap-${name}-$$"
-  vm=$(bo_retry new --from "$SNAP" --type xlarge --no-snapshots --ttl 21600 --name "$vm_name" \
+  # 1. Create fresh ephemeral xlarge VM from leap-ci-base with --no-snapshots, alive for an hour for the CI and 6 hours
+  # for a nightly (its Mathlib shards, and a milestone shard that also builds stock's, run past one); the shard deletes
+  # it when it ends, and a VM whose creator is gone is reaped (lib.sh's stateless_reap). The name ends in the creator's
+  # PID.
+  local t0=$(now_ms) ttl=3600
+  vm_name="leap-ci-${name}-$$"
+  [[ $name != nightly-* ]] || { vm_name="leap-${name}-$$"; ttl=21600; }
+  vm=$(bo_retry new --from "$SNAP" --type xlarge --no-snapshots --ttl "$ttl" --name "$vm_name" \
     | jq -r 'select(.event == "created") | .id' | head -1)
   [ -n "$vm" ] || { echo "stateless-run: boat new failed for $name" >&2; return 254; }
   t_created=$(now_ms)
@@ -230,6 +238,7 @@ EOF
   " || return 254
   echo "TIMING $name disk_and_sysctl $(sec "$t0" "$(now_ms)")s"
 
+  phase=sync
   # 4. Sync candidate SHA onto pre-built /home/agent/land (preserving mtimes of unchanged files!)
   t0=$(now_ms)
   if ! GIT_SSH_COMMAND="ssh -F $ssh_cfg" git -C "$REPO" push -q -f "$vm:/home/agent/land" "$sha:refs/ci/head" 2>/dev/null; then
@@ -393,7 +402,9 @@ EOF
   local build_ok=0 pull_ok=0
   wait "$pid_build" || build_ok=$?
   wait "$pid_pull" || pull_ok=$?
-  [ "$build_ok" = 0 ] && [ "$pull_ok" = 0 ] || { echo "stateless-run: $name build=$build_ok pull=$pull_ok" >&2; return 1; }
+  [ "$pull_ok" = 0 ] || { phase=data; echo "stateless-run: $name build=$build_ok pull=$pull_ok" >&2; return 1; }
+  [ "$build_ok" = 0 ] || { phase=build; echo "stateless-run: $name build=$build_ok pull=$pull_ok" >&2; return 1; }
+  phase=native
   echo "TIMING $name overlapped_build_and_pull $(sec "$t_par" "$(now_ms)")s"
 
   # 6. Link native library from cached .o objects (touch marker first to feed back any newly compiled .o files)
@@ -429,6 +440,7 @@ EOF
   echo "TIMING $name native_sh $(sec "$t0" "$(now_ms)")s"
 
   # 7. Run the shard command
+  phase=command
   t0=$(now_ms)
   local env_lines="export REMOTE_SHARED_GENERATION=$gen CARGO_INCREMENTAL=0"$'\n'
   local kv
@@ -444,8 +456,12 @@ EOF
     printf 'exec'; printf ' %q' "${cmd[@]}"; echo
   } | ssh -F "$ssh_cfg" "$vm" 'cat > /tmp/run-shard.sh && bash /tmp/run-shard.sh' || shard_status=$?
   echo "TIMING $name shard_run $(sec "$t0" "$(now_ms)")s exit=$shard_status"
+  # ssh's own 255: the connection dropped under the command.
+  [ "$shard_status" != 255 ] || phase=command-connection
+  [ "$shard_status" = 0 ] || [ "$phase" = command-connection ] || phase=command-failed
 
   # 8. Copy outputs back (zstd-compressed for large outputs like snap-rebuild) + feed back native .o / parser cache
+  [ "$shard_status" != 0 ] || phase=copy-back
   t0=$(now_ms)
   mkdir -p "$out"
   ssh -F "$ssh_cfg" -o ControlMaster=no -o ControlPath=none "$vm" "tar -C $(printf '%q' "$out") -cf - . | zstd -T4 -1 -q" | zstd -d -T4 | tar -C "$out" -xf -
@@ -476,6 +492,7 @@ EOF
       ;;
   esac
 
+  [ "$shard_status" != 0 ] || phase=done
   return "$shard_status"
 }
 
