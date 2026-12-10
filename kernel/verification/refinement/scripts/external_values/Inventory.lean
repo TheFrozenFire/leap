@@ -6,7 +6,6 @@ import all KernelModel.CollectionsTypes
 import all KernelModel.FlatCast
 import all KernelModel.FxHash
 import all KernelModel.HashExternal
-import all KernelModel.PollToken
 import all KernelModel.Std
 import all KernelModel.StdExtra
 import all KernelModel.StdTypes

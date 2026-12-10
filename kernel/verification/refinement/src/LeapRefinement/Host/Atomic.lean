@@ -1,6 +1,5 @@
 module
 
-public import KernelModel.PollToken
 
 /-! Relaxed cancellation reads in a common process history. Synchronization predecessors
 are projected from the resource transitions for locks, channels and spawned lanes. -/
@@ -120,16 +119,6 @@ def PollsAt (a : AtomicExecution p) (lane : ResourceId p .lane)
     ∀ (i : Fin positions.length), ∃ e, a.event positions[i] = some e ∧
       e.lane = lane ∧ e.action = .read loc (bits.get (Fin.cast h i))
 
-def TokenAt (loc : Flag p) (token : KernelModel.PollToken) : Prop :=
-  match loc, token with
-  | .never, .never => True
-  | .allocated id, .atLoc l _ offset => id.serial = l ∧ offset = 0
-  | _, _ => False
-
-def PassReads (a : AtomicExecution p) (lane : ResourceId p .lane) (loc : Flag p)
-    (start finish : KernelModel.PollToken) (positions : List Nat) : Prop :=
-  TokenAt loc start ∧ ∃ bits, a.PollsAt lane loc positions bits ∧ start.Reads bits finish
-
 theorem Consistent.never_read_false {a : AtomicExecution p} (h : a.Consistent)
     {i bit} (read : a.IsRead i .never bit) : bit = false := by
   have hw := h.readValue _ _ _ read
@@ -140,55 +129,6 @@ theorem Consistent.never_read_false {a : AtomicExecution p} (h : a.Consistent)
   | event w =>
     rw [hs] at hw
     exact False.elim (h.neverImmutable w bit hw)
-
-theorem PassReads.offset {a : AtomicExecution p} {lane : ResourceId p .lane} {loc : ResourceId p .flag}
-    {answers : Nat → Bool} {finish : KernelModel.PollToken} {positions : List Nat}
-    (h : a.PassReads lane (.allocated loc) (.atLoc loc.serial answers 0) finish positions) :
-    finish = .atLoc loc.serial answers positions.length := by
-  obtain ⟨_, bits, ⟨_, len, _⟩, reads⟩ := h
-  have eq := ((KernelModel.PollToken.reads_atLoc ..).mp reads).2
-  simpa [len] using eq
-
-/-- A finite attempt fixes its consumed answers and leaves the rest of the stream arbitrary. -/
-def answerStream (bits : List Bool) (later : Nat → Bool) (i : Nat) : Bool :=
-  if h : i < bits.length then bits[i] else later (i - bits.length)
-
-theorem reads_answerStream (l : Nat) (bits : List Bool) (later : Nat → Bool) :
-    KernelModel.PollToken.Reads (.atLoc l (answerStream bits later) 0) bits (.atLoc l (answerStream bits later) bits.length) := by
-  apply (KernelModel.PollToken.reads_atLoc ..).2
-  constructor
-  · apply List.ext_getElem
-    · simp
-    · intro i hi _
-      simp [answerStream]
-  · simp
-
-/-- Allocate a pass stream from the finite observations of its lane. The captured token designates the flag. -/
-theorem pass_of_polls {a : AtomicExecution p} (valid : a.Consistent) {lane : ResourceId p .lane}
-    {loc : Flag p} {captured : KernelModel.PollToken} (atCapture : TokenAt loc captured)
-    {positions : List Nat} {bits : List Bool} (observed : a.PollsAt lane loc positions bits)
-    (later : Nat → Bool) : ∃ start finish,
-      captured.StartsAt start ∧ a.PassReads lane loc start finish positions := by
-  cases loc with
-  | never =>
-    cases captured with
-    | atLoc => contradiction
-    | never =>
-      refine ⟨.never, .never, trivial, trivial, bits, observed, KernelModel.PollToken.reads_never.mpr ⟨rfl, ?_⟩⟩
-      intro bit member
-      obtain ⟨j, hj⟩ := List.get_of_mem member
-      obtain ⟨_, length, atPosition⟩ := observed
-      obtain ⟨event, found, _, action⟩ := atPosition (Fin.cast length.symm j)
-      apply valid.never_read_false
-      exact ⟨event, found, action.trans (congrArg (AtomicAction.read .never) hj)⟩
-  | allocated id =>
-    cases captured with
-    | never => contradiction
-    | atLoc l answers i =>
-      obtain ⟨rfl, rfl⟩ := atCapture
-      let stream := answerStream bits later
-      exact ⟨.atLoc id.serial stream 0, .atLoc id.serial stream bits.length, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩,
-        bits, observed, reads_answerStream ..⟩
 
 /-- The witness for a run with no writes reads initialized flags directly, including across worker lanes. -/
 def fromInitial (events : Nat → Option (AtomicEvent p)) (flags : Flag p → Option Bool) : AtomicExecution p :=

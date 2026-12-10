@@ -64,22 +64,8 @@ if [[ "$mode" == "whole" ]]; then
   opaque=(
     leap_kernel::main
     leap_kernel::ingest::blocks
-    leap_kernel::parse::checkers::CHECKERS
-    leap_kernel::parse::checkers::deliver
-    leap_kernel::parse::checkers::send
-    leap_kernel::parse::checkers::serve
-    leap_kernel::parse::checkers::spawn
-    leap_kernel::parse::checkers::pool
-    leap_kernel::parse::checkers::_::new
-    leap_kernel::parse::checkers::_::idle
-    leap_kernel::parse::checkers::_::pool
-    leap_kernel::parse::checkers::_::run
-    leap_kernel::parse::checkers::_::start
-    leap_kernel::parse::checkers::_::wait
     leap_kernel::parse::catch_worker
     leap_kernel::parse::claim_range
-    leap_kernel::parse::transaction::CHECKPOINTS
-    leap_kernel::parse::transaction::next_checkpoint
     leap_kernel::limits::CancelToken
     leap_kernel::limits::NEVER
     leap_kernel::limits::DECLARING
@@ -93,14 +79,9 @@ if [[ "$mode" == "whole" ]]; then
     leap_kernel::parse::_::fast_line_other
     leap_kernel::snapshot::path
     leap_kernel::snapshot::thaw::refused
-    leap_kernel::flat::Mapped
-    leap_kernel::flat::_::new
-    "leap_kernel::flat::{core::clone::Clone<leap_kernel::flat::Mapped>}::_"
-    leap_kernel::flat::observe
-    leap_kernel::flat::mapped_bytes
+    leap_kernel::flat::mapped
     leap_kernel::flat::bad
     leap_kernel::flat::fingerprint
-    leap_kernel::flat::_::into_io
   )
 elif [[ "$mode" == "run3" ]]; then
   opaque=(
@@ -166,7 +147,14 @@ if [[ "$mode" == "whole" ]]; then
   # Every returning path hands its MutexGuard to page_cache::unlock: checked on the drop-elaborated MIR.
   "${CHARON:?}" cargo --mir elaborated --rustc-arg=-Cdebug-assertions=no --rustc-arg=-Coverflow-checks=no \
     --dest-file "$llbc.elaborated"
-  python3 "$here/check-guard-drops.py" "$llbc.elaborated" "$here/translate.sh"
+  python3 "$here/check-guard-drops-identity.py"
+  "$here/check-guard-drops-control.sh"
+  python3 "$here/check-guard-drops.py" "$llbc.elaborated" "$llbc"
+  python3 "$here/check-staged-drops-control.py"
+  python3 "$here/check-staged-drops.py" "$llbc.elaborated"
+  "$here/check-opaque-mapped-control.sh" "$kernel"
+  python3 "$here/check-opaque-sources-control.py"
+  python3 "$here/check-opaque-sources.py" "$llbc"
 fi
 
 # Aeneas translates function bodies sequentially: in parallel the translation takes several times longer

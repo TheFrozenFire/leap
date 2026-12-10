@@ -306,6 +306,101 @@ theorem owned_checkpoint_eq_head {σ : HostState} {s : parse.Input} {k : Model.K
 
 /-! ### `Input::new` initialization and builder frames -/
 
+/-- `Interner.insert` only replaces its `tail` (and possibly the base map), keeping `leases`. -/
+private theorem interner_insert_leases {K V : Type} {hoh : core.hash.Hash K} {hec : core.cmp.Eq K}
+    {hs : storage.StableHash K} {hc : core.clone.Clone K} {hp : storage.PageRecord (K × V)}
+    {self : verified_interner.Interner K V} {k : K} {v : V} {I' : verified_interner.Interner K V}
+    (h : verified_interner.Interner.insert hoh hec hs hc hp self k v = .ok I') :
+    I'.leases = self.leases := by
+  unfold verified_interner.Interner.insert at h
+  unwind h
+  all_goals (cases Result.ok_injective h <;> rfl)
+
+/-- `Arena.push` only replaces the `tail` vector, keeping `leases`. -/
+private theorem arena_push_leases {T : Type} {self : verified_arena.Arena T} {value : T}
+    {a : verified_arena.Arena T} (h : verified_arena.Arena.push self value = .ok a) :
+    a.leases = self.leases := by
+  unfold verified_arena.Arena.push at h
+  obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  cases Result.ok_injective h
+  rfl
+
+/-- `verified_level_store.intern` keeps the leases of the arena and the interner it is given: every
+branch returns them unchanged or after an `Arena.push` / `Interner.insert`, which only replace `tail`
+(and the base map). -/
+private theorem intern_leases {src : verified_arena.Arena level_ast.Univ}
+    {hints : verified_interner.Interner level_ast.Univ Std.U32} {node : level_ast.Univ}
+    {o : Option Std.U32} {a : verified_arena.Arena level_ast.Univ}
+    {i : verified_interner.Interner level_ast.Univ Std.U32}
+    (h : verified_level_store.intern src hints node = .ok (o, a, i)) :
+    a.leases = src.leases ∧ i.leases = hints.leases := by
+  unfold verified_level_store.intern at h
+  unwind h
+  all_goals (cases Result.ok_injective h)
+  all_goals first
+    | exact ⟨rfl, rfl⟩
+    | exact ⟨rfl, interner_insert_leases (by assumption)⟩
+    | exact ⟨arena_push_leases (by assumption), interner_insert_leases (by assumption)⟩
+
+/-- A default arena has nothing leased. -/
+private theorem arena_default_leases {T : Type} {a : verified_arena.Arena T}
+    (h : verified_arena.Arena.Insts.CoreDefaultDefault.default T = .ok a) : a.leases = 0#usize := by
+  unfold verified_arena.Arena.Insts.CoreDefaultDefault.default at h
+  obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  cases Result.ok_injective h
+  rfl
+
+/-- The default term hints keep two unleased interners. -/
+private theorem termhints_default_leases {th : scope_backend.TermHints}
+    (h : scope_backend.TermHints.Insts.CoreDefaultDefault.default = .ok th) :
+    th.heads.leases = 0#usize ∧ th.previous.leases = 0#usize := by
+  unfold scope_backend.TermHints.Insts.CoreDefaultDefault.default at h
+  obtain ⟨i, hi, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨i1, hi1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  cases Result.ok_injective h
+  exact ⟨interner_default_leases hi, interner_default_leases hi1⟩
+
+/-- The default term storage has no leased arena. -/
+private theorem storage_default_leases {s : scope_backend.Storage}
+    (h : scope_backend.Storage.Insts.CoreDefaultDefault.default = .ok s) :
+    s.packed.leases = 0#usize ∧ s.extra.leases = 0#usize ∧ s.level_args.leases = 0#usize ∧
+    s.wide_masks.leases = 0#usize ∧ s.nats.leases = 0#usize ∧ s.strs.leases = 0#usize ∧
+    s.free_bounds.leases = 0#usize ∧ s.hints.heads.leases = 0#usize ∧
+    s.hints.previous.leases = 0#usize := by
+  unfold scope_backend.Storage.Insts.CoreDefaultDefault.default at h
+  obtain ⟨a, ha, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨a1, ha1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨a2, ha2, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨a3, ha3, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨a4, ha4, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨a5, ha5, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨a6, ha6, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨th, hth, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  iterate 4 obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  cases Result.ok_injective h
+  obtain ⟨hh, hp⟩ := termhints_default_leases hth
+  exact ⟨arena_default_leases ha, arena_default_leases ha1, arena_default_leases ha2,
+    arena_default_leases ha3, arena_default_leases ha4, arena_default_leases ha5,
+    arena_default_leases ha6, hh, hp⟩
+
+/-- The default universes lease nothing: their level arena and interner are defaults, and interning
+`Zero` keeps both. -/
+private theorem universes_default_leases {u : term.Universes}
+    (h : term.Universes.Insts.CoreDefaultDefault.default = .ok u) :
+    u.levels.leases = 0#usize ∧ u.map.leases = 0#usize := by
+  unfold term.Universes.Insts.CoreDefaultDefault.default at h
+  obtain ⟨a, ha, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨i, hi, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨⟨_, u0⟩, hu, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  cases Result.ok_injective h
+  unfold term.Universes.level at hu
+  obtain ⟨⟨o, a1, i1⟩, hi1, hu⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hu
+  obtain ⟨_, -, hu⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hu
+  cases Result.ok_injective hu
+  obtain ⟨h1, h2⟩ := intern_leases hi1
+  exact ⟨by rw [h1, arena_default_leases ha], by rw [h2, interner_default_leases hi]⟩
+
 /-- `Input::new` establishes full `Rep` at `K.init` with empty ghost rows and marks. -/
 theorem rep_init {threads : NonZeroUsize} {s : parse.Input} {ctr : Nat}
     (hcall : parse.Input.new threads = .ok s) :

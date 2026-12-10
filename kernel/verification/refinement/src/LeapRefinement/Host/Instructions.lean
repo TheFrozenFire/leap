@@ -28,27 +28,28 @@ def OnceLockLevel.init (k : PageRecordKind) :
   | .super => storage.page_cache.Cache.get.closure.Insts.CoreOpsFunctionFnOnceTupleBoxSliceOnceLockBoxSlice k.record
   | .page => storage.page_cache.Cache.get.closure_1.Insts.CoreOpsFunctionFnOnceTupleBoxSlice k.record
 
-/-- A page cache's resident ledger, or a claim queue of the worker dispatch. -/
+/-- The mutexes the kernel creates: a page cache's residents, a claim queue, the pool's idle list (the `CHECKERS`
+static's, which Aeneas evaluates at every use), and a work's result handle. -/
 inductive MutexKind where
   | residents (k : PageRecordKind)
   | claimQueue
+  | idle
+  | handle
 
 abbrev MutexKind.Value : MutexKind → Type
   | .residents k => storage.page_cache.Residents k.Elem
   | .claimQueue => Std.Usize × Std.Usize
+  | .idle => alloc.vec.Vec parse.checkers.Thread
+  | .handle => std.sync.mpsc.Receiver (MessageKind.result.Msg)
 
 inductive Site where
-  | wait
   | declaring_parse_Input_install
   | claim_parse_Shared_Insts_Leap_kernelParseRanges_next_range
-  | draw_parse_transaction_Input_checkpoint
-  | run_parse_Input_dispatch_loop
-  | catchWorker_parse_Input_recheck_0
   | catchWorker_parse_worker_entry_0
   | catchWorker_parse_worker_entry_1
+  | catchWorker_parse_Input_recheck_0
   | exclusive (k : OpeningArc)
   | vecCapacity (k : ArenaVector)
-  | pass_check_check_declaration_loop
   | hintTailCapacity
   | cacheCapacity
   | storeSize
@@ -60,7 +61,7 @@ inductive Site where
   | onceLockTake (k : PageRecordKind)
   | mutexNew (m : MutexKind)
   | mutexLock (m : MutexKind)
-  | mutexUnlock (k : PageRecordKind)
+  | mutexUnlock (m : MutexKind)
   | processId
   | fileOpen
   | fileSyncAll
@@ -71,19 +72,25 @@ inductive Site where
   | bufSeek
   | bufStreamPosition
   | bufIntoInner
+  | removeFile
+  | mappedAligned
+  | channelNew (k : MessageKind)
+  | send (k : MessageKind)
+  | recv (k : MessageKind)
+  | senderClone (k : MessageKind)
+  | mutexIntoInner
+  | spawn
+  | atomicUpdate
+  | cancelPoll
 
 def Arg : Site → Type
-  | .wait => parse.checkers.Handle ((core.result.Result Unit (Std.Usize × (error_ast.Error error.Diagnostic))) × nbe.Store × Bool × Bool × (alloc.vec.Vec (Std.Usize × Std.Usize)))
   | .declaring_parse_Input_install => Unit
   | .claim_parse_Shared_Insts_Leap_kernelParseRanges_next_range => Slice (std.sync.poison.mutex.Mutex (Std.Usize × Std.Usize)) × Std.Usize
-  | .draw_parse_transaction_Input_checkpoint => core.sync.atomic.Atomic Std.U64 (core.sync.atomic.private.Align8 Std.U64)
-  | .run_parse_Input_dispatch_loop => parse.checkers.Checkers × parse.Work
-  | .catchWorker_parse_Input_recheck_0 => parse.RecheckState × parse.Progress × Unit
   | .catchWorker_parse_worker_entry_0 => (parse.WorkerState parse.Cursor) × parse.Progress × Unit
   | .catchWorker_parse_worker_entry_1 => (parse.WorkerState parse.Shared) × parse.Progress × Unit
+  | .catchWorker_parse_Input_recheck_0 => parse.RecheckState × parse.Progress × Unit
   | .exclusive k => alloc.sync.Arc k.Value
   | .vecCapacity k => alloc.vec.Vec k.Element
-  | .pass_check_check_declaration_loop => limits.CancelToken
   | .hintTailCapacity => std.collections.hash.map.HashMap Std.U32 Std.U32 rustc_hash.FxBuildHasher alloc.alloc.Global
   | .cacheCapacity => std.collections.hash.map.HashMap Std.U128 Std.U32 rustc_hash.FxBuildHasher alloc.alloc.Global
   | .storeSize => nbe.Store
@@ -95,7 +102,7 @@ def Arg : Site → Type
   | .onceLockTake k => std.sync.once_lock.OnceLock (OnceLockLevel.page.Value k)
   | .mutexNew m => m.Value
   | .mutexLock m => std.sync.poison.mutex.Mutex m.Value
-  | .mutexUnlock k => std.sync.poison.mutex.MutexGuard (storage.page_cache.Residents k.Elem)
+  | .mutexUnlock m => std.sync.poison.mutex.MutexGuard m.Value
   | .processId => Unit
   | .fileOpen => std.path.PathBuf × std.fs.OpenOptions
   | .fileSyncAll => std.fs.File
@@ -106,19 +113,25 @@ def Arg : Site → Type
   | .bufSeek => (alloc.io.buffered.bufwriter.BufWriter std.fs.File) × core.io.seek.SeekFrom
   | .bufStreamPosition => (alloc.io.buffered.bufwriter.BufWriter std.fs.File)
   | .bufIntoInner => (alloc.io.buffered.bufwriter.BufWriter std.fs.File)
+  | .removeFile => std.path.PathBuf
+  | .mappedAligned => Slice Std.U8
+  | .channelNew _ => Unit
+  | .send k => std.sync.mpsc.Sender k.Msg × k.Msg
+  | .recv k => std.sync.mpsc.Receiver k.Msg
+  | .senderClone k => std.sync.mpsc.Sender k.Msg
+  | .mutexIntoInner => std.sync.poison.mutex.Mutex MutexKind.handle.Value
+  | .spawn => std.thread.builder.Builder × parse.checkers.Checkers.start.closure × parse.checkers.Checkers
+  | .atomicUpdate => core.sync.atomic.Atomic Std.U64 (core.sync.atomic.private.Align8 Std.U64) × core.sync.atomic.Ordering × core.sync.atomic.Ordering × parse.transaction.next_checkpoint.closure
+  | .cancelPoll => limits.CancelToken
 
 def Reply : Site → Type
-  | .wait => (core.result.Result ((core.result.Result Unit (Std.Usize × (error_ast.Error error.Diagnostic))) × nbe.Store × Bool × Bool × (alloc.vec.Vec (Std.Usize × Std.Usize))) std.sync.mpsc.RecvError)
   | .declaring_parse_Input_install => limits.Limits
   | .claim_parse_Shared_Insts_Leap_kernelParseRanges_next_range => (Option (Std.Usize × Std.Usize))
-  | .draw_parse_transaction_Input_checkpoint => (Option Std.U64)
-  | .run_parse_Input_dispatch_loop => (core.result.Result (parse.checkers.Handle ((core.result.Result Unit (Std.Usize × (error_ast.Error error.Diagnostic))) × nbe.Store × Bool × Bool × (alloc.vec.Vec (Std.Usize × Std.Usize)))) core.io.error.Error)
-  | .catchWorker_parse_Input_recheck_0 => core.result.Result ((Option (Std.Usize × (error_ast.Error error.Diagnostic))) × nbe.Store) Unit × parse.Progress
   | .catchWorker_parse_worker_entry_0 => core.result.Result ((core.result.Result Unit (Std.Usize × (error_ast.Error error.Diagnostic))) × nbe.Store × (alloc.vec.Vec (Std.Usize × Std.Usize))) Unit × parse.Progress
   | .catchWorker_parse_worker_entry_1 => core.result.Result ((core.result.Result Unit (Std.Usize × (error_ast.Error error.Diagnostic))) × nbe.Store × (alloc.vec.Vec (Std.Usize × Std.Usize))) Unit × parse.Progress
+  | .catchWorker_parse_Input_recheck_0 => core.result.Result ((Option (Std.Usize × (error_ast.Error error.Diagnostic))) × nbe.Store) Unit × parse.Progress
   | .exclusive k => Option k.Value × (Option k.Value → alloc.sync.Arc k.Value)
   | .vecCapacity _ => Std.Usize
-  | .pass_check_check_declaration_loop => limits.CancelToken
   | .hintTailCapacity => Std.Usize
   | .cacheCapacity => Std.Usize
   | .storeSize => Std.Usize
@@ -141,21 +154,27 @@ def Reply : Site → Type
   | .bufSeek => (core.result.Result Std.U64 core.io.error.Error) × (alloc.io.buffered.bufwriter.BufWriter std.fs.File)
   | .bufStreamPosition => (core.result.Result Std.U64 core.io.error.Error) × (alloc.io.buffered.bufwriter.BufWriter std.fs.File)
   | .bufIntoInner => core.result.Result std.fs.File (alloc.io.buffered.IntoInnerError (alloc.io.buffered.bufwriter.BufWriter std.fs.File))
+  | .removeFile => core.result.Result Unit core.io.error.Error
+  | .mappedAligned => Bool
+  | .channelNew k => std.sync.mpsc.Sender k.Msg × std.sync.mpsc.Receiver k.Msg
+  | .send k => core.result.Result Unit (std.sync.mpsc.SendError k.Msg)
+  | .recv k => core.result.Result k.Msg std.sync.mpsc.RecvError
+  | .senderClone k => std.sync.mpsc.Sender k.Msg
+  | .mutexIntoInner => core.result.Result MutexKind.handle.Value (std.sync.poison.PoisonError MutexKind.handle.Value)
+  | .spawn => core.result.Result (std.thread.join_handle.JoinHandle Unit) core.io.error.Error
+  | .atomicUpdate => core.result.Result Std.U64 Std.U64
+  | .cancelPoll => Bool × limits.CancelToken
 
 abbrev signature : Signature := ⟨Site, Arg, Reply⟩
 
 def sourceCall : (k : Site) → Arg k → Result (Reply k)
-  | .wait, a0 => parse.checkers.Handle.wait a0
   | .declaring_parse_Input_install, () => limits.Limits.declaring
   | .claim_parse_Shared_Insts_Leap_kernelParseRanges_next_range, (a0, a1) => parse.claim_range a0 a1
-  | .draw_parse_transaction_Input_checkpoint, a0 => parse.transaction.next_checkpoint a0
-  | .run_parse_Input_dispatch_loop, (a0, a1) => parse.checkers.Checkers.run a0 a1
-  | .catchWorker_parse_Input_recheck_0, (s, o, f) => parse.catch_worker parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore s o f
   | .catchWorker_parse_worker_entry_0, (s, o, f) => parse.catch_worker (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Cursor.Insts.Leap_kernelParseRanges) s o f
   | .catchWorker_parse_worker_entry_1, (s, o, f) => parse.catch_worker (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Shared.Insts.Leap_kernelParseRanges) s o f
+  | .catchWorker_parse_Input_recheck_0, (s, o, f) => parse.catch_worker parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore s o f
   | .exclusive _, arc => alloc.sync.Arc.get_mut alloc.alloc.Global arc
   | .vecCapacity _, v => alloc.vec.Vec.capacity alloc.alloc.Global v
-  | .pass_check_check_declaration_loop, token => ok token
   | .hintTailCapacity, m => std.collections.hash.map.HashMap.capacity m
   | .cacheCapacity, m => std.collections.hash.map.HashMap.capacity m
   | .storeSize, s => nbe.Store.size s
@@ -178,5 +197,15 @@ def sourceCall : (k : Site) → Arg k → Result (Reply k)
   | .bufSeek, (w, s) => alloc.io.buffered.bufwriter.BufWriter.Insts.CoreIoSeekSeek.seek std.fs.File.Insts.CoreIoWriteWrite std.fs.File.Insts.CoreIoSeekSeek w s
   | .bufStreamPosition, w => alloc.io.buffered.bufwriter.BufWriter.Insts.CoreIoSeekSeek.stream_position std.fs.File.Insts.CoreIoWriteWrite std.fs.File.Insts.CoreIoSeekSeek w
   | .bufIntoInner, w => alloc.io.buffered.bufwriter.BufWriter.into_inner std.fs.File.Insts.CoreIoWriteWrite w
+  | .removeFile, p => std.fs.remove_file (Shared0T.Insts.CoreConvertAsRef std.path.PathBuf.Insts.CoreConvertAsRefPath) p
+  | .mappedAligned, s => flat.mapped.aligned s
+  | .channelNew k, () => std.sync.mpsc.channel k.Msg
+  | .send k, (s, v) => std.sync.mpsc.Sender.send (T := k.Msg) s v
+  | .recv _, r => std.sync.mpsc.Receiver.recv r
+  | .senderClone _, s => std.sync.mpsc.Sender.Insts.CoreCloneClone.clone s
+  | .mutexIntoInner, m => std.sync.poison.mutex.Mutex.into_inner m
+  | .spawn, (b, f) => std.thread.builder.Builder.spawn (parse.checkers.spawn.closure_1.Insts.CoreOpsFunctionFnOnceTupleTuple parse.checkers.Checkers.start.closure.Insts.CoreOpsFunctionFnOnceTupleCheckersTuple) b f
+  | .atomicUpdate, (a, set, fetch, f) => core.sync.atomic.AtomicU64Align8U64.fetch_update parse.transaction.next_checkpoint.closure.Insts.CoreOpsFunctionFnMutTupleU64OptionU64 a set fetch f
+  | .cancelPoll, t => limits.CancelToken.poll t
 
 end Leap.Host.Generated

@@ -212,6 +212,7 @@ import Layered.Check.ModuleUtf8
 import Layered.Check.ModuleWriterAssembly
 import Layered.Theorem
 import Layered.Stateful.DagSim
+import Layered.Stateful.M6Unreached
 import Layered.Check.DeclareDecls
 import Layered.Check.JobsReady
 import Layered.Check.ModuleDirectImports

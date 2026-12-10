@@ -26,8 +26,8 @@ Provides four components for the top-level soundness proof chain:
      and `check_one_metalean_sound` (covering `Store::clear` / `Store::release_values` budget
      rewinds).
    - Worker-side coverage proofs `cover_spec`, `check_positions_{loop_,}ok`,
-     `worker_loop_{loop_,}ok`, `worker_run_ok`, and `worker_entry_ok` (parameterized by
-     `catchWorkerLaw`), connecting every reported `covered` interval to `parse.check_one = .Ok ()`.
+     `worker_loop_{loop_,}ok`, `worker_run_ok`, and `worker_entry_ok` (parameterized by a normal
+     return of `catch_worker`, over `std::panic::catch_unwind`, being its closure's return), connecting every reported `covered` interval to `parse.check_one = .Ok ()`.
    - Batch-settlement proofs `keep_earliest_spec`, `settle_worker_outcome_ok`,
      `covered_indices_{inner_,outer_,}spec`, `all_true`, `settle_batch_loop_ok`,
      `settle_batch_ok` (with `inp'` state framing), and cold `recheck_run_{loop_,}ok`.
@@ -371,7 +371,7 @@ theorem worker_run_ok {R : Type} (RangesInst : parse.Ranges R)
   · exact hchecked
 
 /-- `parse::worker_entry` (`parse.rs:2559-2578`): parameterized by `catch_worker` attribution
-(`InHouseShellOps.catchWorkerLaw`) and a step invariant `I : term.Terms → nbe.Store → Prop` holding
+(a normal return of `catch_worker`, over `std::panic::catch_unwind`, is its closure's return) and a step invariant `I : term.Terms → nbe.Store → Prop` holding
 at the worker's initial `(terms, store)`. Every position `p` inside any interval `r ∈ covered`
 returned by `worker_entry` passed `parse::check_one` with `.Ok ()` on `jobs[order[p]]` from a state
 `(t0, st0)` satisfying `I t0 st0` (with `term.Terms.checkpoint terms = Result.ok base`). -/
