@@ -166,7 +166,8 @@ theorem FailureExprPhysOK.mono {f : nbe.Failure} {sc sc' : scope_backend.Storage
   cases f with
   | Error _ => exact h
   | Diagnostic pd =>
-    simp only [FailureExprPhysOK] at h ⊢
+    obtain ⟨h, binders⟩ := h
+    refine ⟨?_, fun b hb e he => Nat.lt_of_lt_of_le (binders b hb e he) hle⟩
     revert h
     cases pd.kind with
     | Mismatch m => exact fun h => ⟨by have := h.1; omega, by have := h.2; omega⟩
