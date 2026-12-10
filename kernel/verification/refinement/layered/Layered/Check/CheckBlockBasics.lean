@@ -372,8 +372,22 @@ theorem generate_nested_flat {input out : parse.Input} {checks checksOut : nbe.S
     inductive.may_have_nested input inds ctors records = Result.ok false ∧
       inductive.generate input checks inds ctors recnames =
         Result.ok (.Ok (decls, recursive, reflexive, res, ils), out, checksOut) := by
-  sorry
-
+  unfold inductive.generate_nested at h
+  obtain ⟨b, hb, h⟩ := bind_eq_ok h
+  cases b with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    obtain ⟨⟨r, inp1, ck1⟩, hg, h1⟩ := bind_eq_ok h
+    cases r with
+    | Err _ => cases (Prod.mk.inj (Result.ok_injective h1)).1
+    | Ok val =>
+      obtain ⟨g1, g2, g3, g4, g5⟩ := val
+      have h2 := Result.ok_injective h1
+      simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h2
+      obtain ⟨⟨rfl, rfl, rfl, -, rfl, rfl⟩, rfl, rfl⟩ := h2
+      exact ⟨hb, hg⟩
+  | true =>
+    sorry
 #print axioms generate_nested_flat
 
 /-- `inductive::reserved_recursor_names` interns the structural names `X.rec` over environments whose
