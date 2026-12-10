@@ -931,7 +931,60 @@ theorem storeInv_staticWorld_agree {t t' : term.Terms} {ev ev' : env.Environment
     (hwK : ArenaWF ev.name_keys) (hwK' : ArenaWF ev'.name_keys)
     (h : Layered.Nbe.Physical.StoreInv (staticWorld t ev ctx kn) G st ev) :
     Layered.Nbe.Physical.StoreInv (staticWorld t' ev' ctx kn) G st ev' := by
-  sorry
+  -- `ev'` has the same rows as `ev`: the checking cache makes the other fields vacuous or equal
+  have hrows' : EnvRows ev' rows := by
+    refine ⟨fun n => ?_, hrows.names, ?_, ?_, ?_, ?_, ?_⟩
+    · rw [lookupDeclInMap_agree hE]; exact hrows.map n
+    · intro c ds hc' hds
+      rcases hc with hcn | hce
+      · rw [hcn] at hc'; cases hc'
+      · rw [hce] at hc'; exact hrows.dense c ds hc' hds
+    · intro c ms hc' hms
+      rcases hc with hcn | hce
+      · rw [hcn] at hc'; cases hc'
+      · rw [hce] at hc'; exact hrows.metaAbsent c ms hc' hms
+    · intro c ms hc' hms n m hm
+      rcases hc with hcn | hce
+      · rw [hcn] at hc'; cases hc'
+      · rw [hce] at hc'; exact hrows.metaClass c ms hc' hms n m hm
+    · intro c ms hc' hms n m hm
+      rcases hc with hcn | hce
+      · rw [hcn] at hc'; cases hc'
+      · rw [hce] at hc'; exact hrows.metaNonrec c ms hc' hms n m hm
+    · intro c ms hc' hms n m hm
+      rcases hc with hcn | hce
+      · rw [hcn] at hc'; cases hc'
+      · rw [hce] at hc'; exact hrows.metaPresent c ms hc' hms n m hm
+  -- `View::class` and `Environment::contains_decl` read the same declarations in both environments
+  have hvc : ∀ (vw : nbe.View) (n : U32), vw.env = ev' → vw.decl_meta.val = [] →
+      nbe.View.class vw n = nbe.View.class { vw with env := ev } n := by
+    intro vw n hvw hdm
+    have hmap := lookupDeclInMap_agree hE n
+    simp only [lookupDeclInMap, alloc.sync.Arc.deref] at hmap
+    have hempty : core.slice.Slice.is_empty vw.decl_meta = Result.ok true := by
+      simp [core.slice.Slice.is_empty, hdm]
+    simp only [nbe.View.class]
+    rw [hempty]
+    simp only [bind_ok, ↓reduceIte, env.Environment.impl.decls, alloc.sync.Arc.deref]
+    rw [hvw, hmap]
+  have hcd : ∀ n, env.Environment.contains_decl ev' n = env.Environment.contains_decl ev n := by
+    intro n
+    obtain ⟨b', hb'⟩ := contains_decl_total hrows' n
+    obtain ⟨b, hb⟩ := contains_decl_total hrows n
+    rw [hb', hb]
+    have h1 := contains_decl_rows hrows' hb'
+    have h2 := contains_decl_rows hrows hb
+    cases b <;> cases b' <;> simp_all
+  rw [staticWorld_agree hok hok' hlw hlw' hcN hcL hE hc hrows hwN hwN' hwK hwK']
+  refine Layered.Nbe.Physical.StoreInv.transport (W := staticWorld t ev ctx kn) (G := G) (G' := G)
+    (s := st) (s' := st) (env := ev) (env' := ev') h h.clearable (fun _ _ hh => hh) rfl rfl
+    (fun _ _ hh => hh) h.cache.scopes h.scopesValid h.scopesBound h.lastScopeValid
+    (hnat := h.native) (hheadsEnv := by
+      intro hh k v n ls hk hv
+      obtain ⟨c, hsl, hcls, hcdcl⟩ := hh k v n ls hk hv
+      refine ⟨c, hsl, fun vw hvw hdm => ?_, by rw [hcd n]; exact hcdcl⟩
+      rw [hvc vw n hvw hdm]
+      exact hcls { vw with env := ev } rfl hdm)
 
 /-- `checkpoint_after_flush` on a quiescent input keeps the caches: the terms are a frozen copy with
 the same cells, the environment opens a journal frame on an agreeing copy, and the index maps and
