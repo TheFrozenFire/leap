@@ -4,6 +4,7 @@
 //! resolves workspace plans & dependency sets, spawns and supervises one isolated
 //! `leap-elab lsp-worker` child process per open file, handles header-change worker restarts,
 //! routes notifications/requests/cancellations, and enforces clean LSP `shutdown`/`exit`.
+#![forbid(unsafe_code)]
 use crate::lsp::file_map::FileMap;
 use crate::lsp::jsonrpc::{self, ErrorCode, Message, RequestId};
 use crate::lsp::protocol::*;
@@ -18,40 +19,69 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Value, json};
 use std::fs::File;
 use std::io::{self, BufReader, BufWriter};
+use std::io::Write as _;
+use std::os::unix::net::UnixStream;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 
 enum Event {
     Client(io::Result<Option<Message>>),
-    WorkerMsg { uri: String, generation: u64, msg: Message },
-    WorkerEof { uri: String, generation: u64 },
+    WorkerMsg { uri: String, generation: u64, reader_id: u64, msg: Message },
+    WorkerEof { uri: String, generation: u64, reader_id: u64 },
+    WorkerStream { uri: String, generation: u64, reader_id: u64, stream: UnixStream },
+    TemplateFailed { uri: String, generation: u64, reader_id: u64, module_name: String, version: i64, message: String },
+    /// The whole workspace's modules, resolved in the background after the first worker's setup.
+    WorkspaceModules(Vec<crate::lsp::refs::WorkspaceModuleInfo>),
+}
+
+enum WorkerSink {
+    Pipe(BufWriter<ChildStdin>),
+    Pending(Vec<Message>),
+    Stream(BufWriter<UnixStream>),
+    Closed,
 }
 
 struct WorkerHandle {
     generation: u64,
-    child: Child,
-    stdin: BufWriter<ChildStdin>,
+    reader_id: u64,
+    child: Option<Child>,
+    sink: WorkerSink,
+    pending_handoff: Option<super::worker::HandoffReady>,
     latest_version: i64,
     dependency_build_mode: DependencyBuildMode,
+    /// The document as the client last sent it, from which a crashed worker restarts.
+    doc: FileMap,
+    /// The process exited without being asked (`WorkerState.crashed`): only the next `didChange` restarts it.
+    crashed: bool,
 }
 
 impl WorkerHandle {
     fn send(&mut self, msg: &Message) -> io::Result<()> {
-        jsonrpc::write_message(&mut self.stdin, msg)
+        match &mut self.sink {
+            WorkerSink::Pipe(w) => jsonrpc::write_message(w, msg),
+            WorkerSink::Stream(s) => jsonrpc::write_message(s, msg),
+            WorkerSink::Pending(q) => {
+                q.push(msg.clone());
+                Ok(())
+            }
+            WorkerSink::Closed => Ok(()),
+        }
     }
 
     fn terminate(mut self) {
         let _ = self.send(&Message::notification("exit", Value::Null));
-        drop(self.stdin);
-        for _ in 0..20 {
-            if let Ok(Some(_)) = self.child.try_wait() {
-                return;
+        self.sink = WorkerSink::Closed;
+        if let Some(mut child) = self.child.take() {
+            for _ in 0..20 {
+                if let Ok(Some(_)) = child.try_wait() {
+                    return;
+                }
+                thread::sleep(std::time::Duration::from_millis(10));
             }
-            thread::sleep(std::time::Duration::from_millis(10));
+            let _ = child.kill();
+            let _ = child.wait();
         }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
     }
 
     /// Terminate the worker process in the background so `didClose` / Restart File never stalls
@@ -129,6 +159,8 @@ struct Watchdog {
     init_params_json: String,
     workspace_dir: String,
     lake_mode: bool,
+    /// Whether the whole workspace's modules are being, or were, resolved for the reference index.
+    workspace_modules_requested: bool,
 }
 
 impl Watchdog {
@@ -160,7 +192,8 @@ impl Watchdog {
         // Immediately advertise processing progress for the entire file (matching stock
         // `Watchdog.lean:startFileWorker`), so the editor shows activity at once while the worker
         // resolves workspace setup, rebuilds stale dependencies, or prepares a startup snapshot.
-        let end_pos = FileMap::new(&text).end_position();
+        let doc = FileMap::new(&text);
+        let end_pos = doc.end_position();
         let init_progress = LeanFileProgressParams {
             text_document: VersionedTextDocumentIdentifier {
                 uri: uri.clone(),
@@ -177,44 +210,34 @@ impl Watchdog {
         ));
 
         let exe = std::env::current_exe()?;
-        let parent = unsafe { libc::getpid() };
         let mut cmd = Command::new(exe);
         cmd.arg("lsp-worker")
+            .env(super::template::WATCHDOG, std::process::id().to_string())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
-        #[cfg(target_os = "linux")]
-        {
-            use std::os::unix::process::CommandExt;
-            unsafe {
-                cmd.pre_exec(move || {
-                    if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
-                        return Err(io::Error::last_os_error());
-                    }
-                    if libc::getppid() != parent {
-                        libc::_exit(1);
-                    }
-                    Ok(())
-                });
-            }
+        if crate::cli::is_verbose() {
+            cmd.env("LEAP_VERBOSE", "1");
         }
+        leap_sys::process::die_with_parent_cmd(&mut cmd);
         let mut child = cmd.spawn()?;
 
         let child_stdin = child.stdin.take().expect("piped worker stdin");
         let child_stdout = child.stdout.take().expect("piped worker stdout");
         let tx = self.tx.clone();
         let reader_uri = uri.clone();
+        let reader_id = 0u64;
         thread::spawn(move || {
             let mut reader = BufReader::new(child_stdout);
             loop {
                 match jsonrpc::read_message(&mut reader) {
                     Ok(Some(msg)) => {
-                        if tx.send(Event::WorkerMsg { uri: reader_uri.clone(), generation, msg }).is_err() {
+                        if tx.send(Event::WorkerMsg { uri: reader_uri.clone(), generation, reader_id, msg }).is_err() {
                             break;
                         }
                     }
                     Ok(None) | Err(_) => {
-                        let _ = tx.send(Event::WorkerEof { uri: reader_uri, generation });
+                        let _ = tx.send(Event::WorkerEof { uri: reader_uri, generation, reader_id });
                         break;
                     }
                 }
@@ -227,10 +250,14 @@ impl Watchdog {
         };
         let mut handle = WorkerHandle {
             generation,
-            child,
-            stdin: BufWriter::new(child_stdin),
+            reader_id,
+            child: Some(child),
+            sink: WorkerSink::Pipe(BufWriter::new(child_stdin)),
+            pending_handoff: None,
             latest_version: version,
             dependency_build_mode: updated_build_mode,
+            doc,
+            crashed: false,
         };
         let init_params = WorkerInitParams {
             uri: uri.clone(),
@@ -360,11 +387,21 @@ impl Watchdog {
             "textDocument/didChange" => {
                 if let Ok(change) = serde_json::from_value::<DidChangeTextDocumentParams>(params.clone()) {
                     let uri = change.text_document.uri.clone();
+                    let mut restart = None;
                     if let Some(worker) = self.workers.get_mut(&uri) {
-                        if let Some(v) = change.text_document.version {
-                            worker.latest_version = v;
+                        worker.doc.apply_changes(&change.content_changes);
+                        worker.latest_version = change.text_document.version.unwrap_or(worker.latest_version + 1);
+                        if worker.crashed {
+                            // Stock restarts a crashed worker on `didChange` only, on the document as it is now.
+                            restart = Some((worker.latest_version, worker.doc.text().to_owned(), worker.dependency_build_mode));
+                        } else {
+                            let _ = worker.send(&Message::notification(method, params));
                         }
-                        let _ = worker.send(&Message::notification(method, params));
+                    }
+                    if let Some((version, text, build_mode)) = restart
+                        && let Err(e) = self.spawn_worker(uri.clone(), version, text, build_mode, false)
+                    {
+                        eprintln!("leap-lsp: failed to restart crashed worker for {uri}: {e}");
                     }
                 }
             }
@@ -632,10 +669,15 @@ impl Watchdog {
             ))?;
             return Ok(false);
         };
+        let crashed = worker.crashed;
         self.pending_requests.insert(
             id.clone(),
             PendingRequest { uri, method: method.clone(), params: params.clone() },
         );
+        // A crashed worker's requests wait for the restart its next `didChange` makes, as stock queues them.
+        if crashed {
+            return Ok(false);
+        }
         if let Err(e) = worker.send(&Message::request(id.clone(), method, params)) {
             self.pending_requests.remove(&id);
             self.write_client(&Message::error(
@@ -788,6 +830,7 @@ pub fn run(_args: &[String], lake_mode: bool) -> i32 {
         init_params_json,
         workspace_dir,
         lake_mode,
+        workspace_modules_requested: false,
     };
 
     let mut shutdown_requested = false;
@@ -843,9 +886,104 @@ pub fn run(_args: &[String], lake_mode: bool) -> i32 {
                 wd.close_all_workers();
                 return 1;
             }
-            Event::WorkerMsg { uri, generation, msg } => {
-                let is_current = wd.workers.get(&uri).is_some_and(|w| w.generation == generation);
+            Event::WorkerMsg { uri, generation, reader_id, msg } => {
+                let is_current = wd.workers.get(&uri).is_some_and(|w| w.generation == generation && w.reader_id == reader_id);
                 if !is_current {
+                    continue;
+                }
+                if let Message::Notification { ref method, ref params } = msg
+                    && method == "$/leap/handoffReady"
+                {
+                    if let Ok(ready) = serde_json::from_value::<super::worker::HandoffReady>(params.clone())
+                        && let Some(w) = wd.workers.get_mut(&uri)
+                    {
+                        w.pending_handoff = Some(ready);
+                        // Closing ChildStdin tells `lsp-worker` to drain any in-flight messages and exit.
+                        w.sink = WorkerSink::Pending(Vec::new());
+                    }
+                    continue;
+                }
+                if let Message::Notification { ref method, ref params } = msg
+                    && method == "$/leap/handoffDrain"
+                {
+                    if let Ok(drain) = serde_json::from_value::<super::worker::HandoffDrain>(params.clone())
+                        && let Some(w) = wd.workers.get_mut(&uri)
+                        && let Some(ready) = w.pending_handoff.take()
+                    {
+                        if let Some(mut child) = w.child.take() {
+                            thread::spawn(move || { let _ = child.wait(); });
+                        }
+                        w.reader_id += 1;
+                        let new_reader_id = w.reader_id;
+                        let tx = wd.tx.clone();
+                        let reader_uri = uri.clone();
+                        let socket = ready.socket;
+                        let module_name = ready.module_name.clone();
+                        let version = ready.init.version;
+                        let handoff = super::worker::Handoff {
+                            init: ready.init,
+                            config: ready.config,
+                            module_name: ready.module_name,
+                            latest_version: drain.latest_version,
+                            pending: drain.pending,
+                            emitted_setup_progress: ready.emitted_setup_progress,
+                        };
+                        thread::spawn(move || {
+                            let fail_ev = |message: String| {
+                                let _ = tx.send(Event::TemplateFailed {
+                                    uri: reader_uri.clone(),
+                                    generation,
+                                    reader_id: new_reader_id,
+                                    module_name: module_name.clone(),
+                                    version,
+                                    message,
+                                });
+                            };
+                            let mut stream = match UnixStream::connect_addr(&super::template::address(&socket)) {
+                                Ok(s) => s,
+                                Err(e) => { fail_ev(format!("connect to the language server's template: {e}")); return; }
+                            };
+                            if stream.write_all(&[super::template::CMD_FORK]).is_err() {
+                                fail_ev("the language server's template ended".into());
+                                return;
+                            }
+                            let mut reader = BufReader::new(match stream.try_clone() {
+                                Ok(s) => s,
+                                Err(e) => { fail_ev(e.to_string()); return; }
+                            });
+                            match jsonrpc::read_message(&mut reader) {
+                                Ok(Some(Message::Notification { method, .. })) if method == "$/leap/forked" => {}
+                                Ok(Some(Message::Notification { method, params })) if method == "$/leap/templateFailed" => {
+                                    let err = params.get("message").and_then(Value::as_str)
+                                        .unwrap_or("the language server's template failed").to_owned();
+                                    fail_ev(err);
+                                    return;
+                                }
+                                _ => { fail_ev("the language server's template ended".into()); return; }
+                            }
+                            let msg = Message::notification("$/leap/handoff", serde_json::to_value(handoff).expect("serialize Handoff"));
+                            if jsonrpc::write_message(&mut stream, &msg).is_err() {
+                                fail_ev("the language server's template ended".into());
+                                return;
+                            }
+                            if tx.send(Event::WorkerStream { uri: reader_uri.clone(), generation, reader_id: new_reader_id, stream }).is_err() {
+                                return;
+                            }
+                            loop {
+                                match jsonrpc::read_message(&mut reader) {
+                                    Ok(Some(msg)) => {
+                                        if tx.send(Event::WorkerMsg { uri: reader_uri.clone(), generation, reader_id: new_reader_id, msg }).is_err() {
+                                            break;
+                                        }
+                                    }
+                                    Ok(None) | Err(_) => {
+                                        let _ = tx.send(Event::WorkerEof { uri: reader_uri, generation, reader_id: new_reader_id });
+                                        break;
+                                    }
+                                }
+                            }
+                        });
+                    }
                     continue;
                 }
                 if let Message::Notification { ref method, ref params } = msg
@@ -859,6 +997,21 @@ pub fn run(_args: &[String], lake_mode: bool) -> i32 {
                             &setup.workspace_modules,
                         );
                         wd.import_data.update(&setup.uri, setup.import_closure);
+                        // A worker resolves only its file's closure; the reference index learns the rest of the
+                        // workspace once, off the open's path.
+                        if !wd.workspace_modules_requested
+                            && let Some(file) = crate::lsp::protocol::uri_to_path(&setup.uri)
+                        {
+                            wd.workspace_modules_requested = true;
+                            let (tx, dir, lake_mode) = (wd.tx.clone(), std::path::PathBuf::from(&wd.workspace_dir), wd.lake_mode);
+                            thread::spawn(move || {
+                                let modules = crate::cli::lsp_workspace_modules(&file, &dir, lake_mode);
+                                // The workspace's plan was parsed whole to list its modules; the watchdog then mostly
+                                // waits, so its freed pages go back now.
+                                crate::elab::return_freed_memory();
+                                let _ = tx.send(Event::WorkspaceModules(modules));
+                            });
+                        }
                     }
                     continue;
                 }
@@ -900,13 +1053,88 @@ pub fn run(_args: &[String], lake_mode: bool) -> i32 {
                     return 1;
                 }
             }
-            Event::WorkerEof { uri, generation } => {
-                if wd.workers.get(&uri).is_some_and(|w| w.generation == generation) {
-                    wd.refs.remove_worker(&uri);
-                    if let Some(mut w) = wd.workers.remove(&uri) {
-                        let _ = w.child.wait();
+            Event::WorkspaceModules(modules) => {
+                wd.refs.add_workspace_modules(&modules);
+            }
+            Event::WorkerStream { uri, generation, reader_id, mut stream } => {
+                if let Some(w) = wd.workers.get_mut(&uri).filter(|w| w.generation == generation && w.reader_id == reader_id) {
+                    let queued = match std::mem::replace(&mut w.sink, WorkerSink::Stream(BufWriter::new(stream))) {
+                        WorkerSink::Pending(q) => q,
+                        _ => Vec::new(),
+                    };
+                    for m in queued {
+                        let _ = w.send(&m);
                     }
-                    wd.fail_pending_for_uri(&uri, ErrorCode::WorkerCrashed, "File worker crashed.");
+                } else {
+                    let _ = jsonrpc::write_message(&mut stream, &Message::notification("exit", Value::Null));
+                }
+            }
+            Event::TemplateFailed { uri, generation, reader_id, module_name, version, message } => {
+                if let Some(w) = wd.workers.get_mut(&uri).filter(|w| w.generation == generation && w.reader_id == reader_id) {
+                    w.sink = WorkerSink::Closed;
+                    w.crashed = true;
+                    let diag = crate::build::lsp_env::fatal_header_diagnostic(&w.doc, 0, message);
+                    let diag_params = PublishDiagnosticsParams {
+                        uri: uri.clone(),
+                        version: Some(version),
+                        is_incremental: wd.incremental_diagnostic_support.then_some(false),
+                        diagnostics: vec![diag],
+                    };
+                    let progress = LeanFileProgressParams {
+                        text_document: VersionedTextDocumentIdentifier { uri: uri.clone(), version: Some(version) },
+                        processing: vec![LeanFileProgressProcessingInfo {
+                            range: Range { start: Position { line: 0, character: 0 }, end: w.doc.end_position() },
+                            kind: LeanFileProgressKind::FatalError as u8,
+                        }],
+                    };
+                    wd.refs.update_worker_refs(&uri, ModuleRefsNotification {
+                        module: module_name,
+                        version,
+                        is_setup_failure: true,
+                        direct_imports: Vec::new(),
+                        references: Default::default(),
+                        decls: Default::default(),
+                    });
+                    let _ = wd.flush_wait_for_ileans(&uri, version);
+                    if wd.write_client(&Message::notification(
+                        "textDocument/publishDiagnostics",
+                        serde_json::to_value(diag_params).expect("serialize PublishDiagnosticsParams"),
+                    )).is_err() || wd.write_client(&Message::notification(
+                        "$/lean/fileProgress",
+                        serde_json::to_value(progress).expect("serialize LeanFileProgressParams"),
+                    )).is_err() {
+                        wd.close_all_workers();
+                        return 1;
+                    }
+                }
+            }
+            Event::WorkerEof { uri, generation, reader_id } => {
+                if let Some(w) = wd.workers.get_mut(&uri).filter(|w| w.generation == generation && w.reader_id == reader_id && !w.crashed) {
+                    // Stock's `WorkerEvent.crashed`: the pending requests fail, the file reports a fatal error from its
+                    // start, and the worker restarts on the next edit.
+                    let exit = w.child.as_mut().and_then(|c| c.wait().ok()).and_then(|s| s.code());
+                    w.crashed = true;
+                    let progress = LeanFileProgressParams {
+                        text_document: VersionedTextDocumentIdentifier { uri: uri.clone(), version: Some(w.latest_version) },
+                        processing: vec![LeanFileProgressProcessingInfo {
+                            range: Range { start: Position { line: 0, character: 0 }, end: w.doc.end_position() },
+                            kind: LeanFileProgressKind::FatalError as u8,
+                        }],
+                    };
+                    wd.refs.remove_worker(&uri);
+                    let (code, cause) = if exit == Some(1) {
+                        (ErrorCode::WorkerExited, "see stderr for exception")
+                    } else {
+                        (ErrorCode::WorkerCrashed, "likely due to a stack overflow or a bug")
+                    };
+                    wd.fail_pending_for_uri(&uri, code, &format!("Server process for {uri} crashed, {cause}."));
+                    if wd.write_client(&Message::notification(
+                        "$/lean/fileProgress",
+                        serde_json::to_value(progress).expect("serialize LeanFileProgressParams"),
+                    )).is_err() {
+                        wd.close_all_workers();
+                        return 1;
+                    }
                 }
             }
         }

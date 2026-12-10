@@ -5,7 +5,7 @@
 use super::eval::V;
 use super::lex::{Kind, LexError, Lexer, Tok};
 use super::stx::{Info, Stx};
-use super::tokens::TokenTable;
+use super::tokens::{TokenStr, TokenTable};
 use crate::name::{Name, Names, Part};
 use crate::shared::Shared;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -68,11 +68,11 @@ pub enum P {
     SepByNoAntiquot { p: Pid, sep: Pid, trailing: bool, one: bool },
     SymbolNoAntiquot(Rc<str>),
     NonReservedSymbolNoAntiquot(Rc<str>, bool),
-    UnicodeSymbolNoAntiquot(Rc<str>, Rc<str>),
+    UnicodeSymbolNoAntiquot(Box<(Rc<str>, Rc<str>)>),
     TokenWithAntiquot(Pid),
     /// A literal token of the kind (`numLitNoAntiquot`, `strLitNoAntiquot`, ...), with its first-token key and
     /// the description its errors expect.
-    Lit { kind: Name, key: Rc<str>, desc: Rc<str> },
+    Lit(Box<LitInfo>),
     HexnumNoAntiquot,
     IdentNoAntiquot,
     RawIdentNoAntiquot,
@@ -144,6 +144,13 @@ pub enum P {
     ParserOfStack(u32, u32),
 }
 
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct LitInfo {
+    pub kind: Name,
+    pub key: Rc<str>,
+    pub desc: Rc<str>,
+}
+
 /// What runs the Lean functions parsers take as arguments: predicates on characters and on syntax.
 /// A symbol parser's arguments as written: the symbol, the ASCII one of a unicode symbol, and whether the
 /// pretty printer keeps the one the syntax has (`preserveForPP`).
@@ -201,8 +208,8 @@ pub enum Arg<'s> {
 pub enum First {
     Epsilon,
     Unknown,
-    Tokens(Vec<Rc<str>>),
-    Opt(Vec<Rc<str>>),
+    Tokens(Vec<TokenStr>),
+    Opt(Vec<TokenStr>),
 }
 
 impl First {
@@ -243,12 +250,12 @@ fn cat<T>(mut a: Vec<T>, b: Vec<T>) -> Vec<T> {
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct PInfo {
     pub first: First,
-    pub tokens: Vec<Rc<str>>,
+    pub tokens: Vec<TokenStr>,
     pub kinds: Vec<Name>,
 }
 
 impl PInfo {
-    pub fn new(first: First, tokens: Vec<Rc<str>>) -> PInfo {
+    pub fn new(first: First, tokens: Vec<TokenStr>) -> PInfo {
         PInfo { first, tokens, kinds: Vec::new() }
     }
     fn eps() -> PInfo {
@@ -334,7 +341,7 @@ impl Kinds {
 pub struct Graph {
     pub(super) nodes: Vec<P>,
     #[serde(with = "info_cache")]
-    infos: Vec<Option<Rc<PInfo>>>,
+    infos: FxHashMap<Pid, Rc<PInfo>>,
     /// The Lean functions parsers take as arguments.
     #[serde(skip)]
     pub(super) closures: Vec<V>,
@@ -383,17 +390,13 @@ impl Graph {
     #[inline]
     pub fn node(&self, id: Pid) -> &P {
         let idx = id as usize;
-        if self.lane_mode {
-            if idx < self.nodes.len() {
-                if let Some(p) = self.lane_overrides.get(&id) {
-                    return p;
-                }
-                &self.nodes[idx]
-            } else {
-                &self.lane_nodes[idx - self.nodes.len()]
+        if idx < self.nodes.len() {
+            if !self.lane_overrides.is_empty() && let Some(p) = self.lane_overrides.get(&id) {
+                return p;
             }
-        } else {
             &self.nodes[idx]
+        } else {
+            &self.lane_nodes[idx - self.nodes.len()]
         }
     }
     #[inline]
@@ -406,7 +409,7 @@ impl Graph {
         }
     }
     pub fn decl_get(&self, d: &Name) -> Option<Pid> {
-        if self.lane_mode
+        if !self.lane_decls.is_empty()
             && let Some(&entry) = self.lane_decls.get(d)
         {
             return entry;
@@ -432,7 +435,7 @@ impl Graph {
         }
     }
     pub fn alias_get(&self, n: &Name) -> Option<Option<Pid>> {
-        if self.lane_mode
+        if !self.lane_aliases.is_empty()
             && let Some(&entry) = self.lane_aliases.get(n)
         {
             return Some(entry);
@@ -447,7 +450,7 @@ impl Graph {
         }
     }
     pub fn lean_app_get(&self, key: &(LeanParser, Vec<Pid>)) -> Option<Pid> {
-        if self.lane_mode
+        if !self.lane_lean_apps.is_empty()
             && let Some(&p) = self.lane_lean_apps.get(key)
         {
             return Some(p);
@@ -462,7 +465,7 @@ impl Graph {
         }
     }
     pub fn symbol_get(&self, id: Pid) -> Option<&Written> {
-        if self.lane_mode
+        if !self.lane_symbols.is_empty()
             && let Some(w) = self.lane_symbols.get(&id)
         {
             return Some(w);
@@ -477,7 +480,7 @@ impl Graph {
         }
     }
     pub fn decl_node_get(&self, id: Pid) -> Option<Name> {
-        if self.lane_mode
+        if !self.lane_decl_nodes.is_empty()
             && let Some(&n) = self.lane_decl_nodes.get(&id)
         {
             return Some(n);
@@ -502,7 +505,7 @@ impl Graph {
             .any(|(&p, &n)| n == d && matches!(self.node(p), P::Unsupported(_)))
     }
     pub fn is_lean_unreadable(&self, d: &Name) -> bool {
-        self.lean_unreadable.contains(d) || (self.lane_mode && self.lane_lean_unreadable.contains(d))
+        self.lean_unreadable.contains(d) || (!self.lane_lean_unreadable.is_empty() && self.lane_lean_unreadable.contains(d))
     }
     pub fn mark_lean_unreadable(&mut self, d: Name) {
         if self.lane_mode {
@@ -518,7 +521,6 @@ impl Graph {
             id
         } else {
             self.nodes.push(p);
-            self.infos.push(None);
             (self.nodes.len() - 1) as Pid
         }
     }
@@ -544,51 +546,53 @@ impl Graph {
             }
         } else {
             self.nodes[idx] = p;
-            self.infos[idx] = None;
+            self.infos.remove(&id);
         }
     }
     /// A parser named by `parserOfStack` reads its declaration's cached info. Intermediate
     /// combinators can compute theirs again from the graph if a later parser uses them.
     pub(super) fn retain_decl_infos(&mut self) {
-        let mut keep = vec![false; self.infos.len()];
-        for &id in self.decls.values() {
-            keep[id as usize] = true;
-        }
-        for (slot, keep) in self.infos.iter_mut().zip(keep) {
-            if !keep { *slot = None; }
-        }
+        let keep: FxHashSet<Pid> = self.decls.values().copied().collect();
+        self.infos.retain(|id, _| keep.contains(id));
+        self.shrink_to_fit();
+    }
+    pub(super) fn shrink_to_fit(&mut self) {
+        self.nodes.shrink_to_fit();
+        self.infos.shrink_to_fit();
     }
     /// The info of a parser whose info was computed.
     pub fn info_cached(&self, id: Pid) -> Rc<PInfo> {
-        if self.lane_mode {
-            if let Some(slot) = self.lane_infos.get(&id) {
-                return slot.clone().expect("parser info computed");
-            }
-            return self.infos.get(id as usize).and_then(|s| s.clone()).expect("parser info computed");
+        if !self.lane_infos.is_empty() && let Some(slot) = self.lane_infos.get(&id) {
+            return slot.clone().expect("parser info computed");
         }
-        self.infos[id as usize].clone().expect("parser info computed")
+        self.infos.get(&id).cloned().expect("parser info computed")
     }
     /// The parser's info, as Lean's combinators compute it.
     pub fn info(&mut self, id: Pid) -> Rc<PInfo> {
         if self.lane_mode {
-            match self.lane_infos.get(&id) {
-                Some(Some(i)) => return i.clone(),
-                Some(None) => {}
-                None => {
-                    if let Some(Some(i)) = self.infos.get(id as usize) {
-                        return i.clone();
+            if !self.lane_infos.is_empty() {
+                match self.lane_infos.get(&id) {
+                    Some(Some(i)) => return i.clone(),
+                    Some(None) => {
+                        let i = self.compute_info(id);
+                        self.lane_infos.insert(id, Some(i.clone()));
+                        return i;
                     }
+                    None => {}
                 }
+            }
+            if let Some(i) = self.infos.get(&id) {
+                return i.clone();
             }
             let i = self.compute_info(id);
             self.lane_infos.insert(id, Some(i.clone()));
             return i;
         }
-        if let Some(i) = &self.infos[id as usize] {
+        if let Some(i) = self.infos.get(&id) {
             return i.clone();
         }
         let i = self.compute_info(id);
-        self.infos[id as usize] = Some(i.clone());
+        self.infos.insert(id, i.clone());
         i
     }
     fn compute_info(&mut self, id: Pid) -> Rc<PInfo> {
@@ -621,12 +625,17 @@ impl Graph {
             P::Error(_) | P::CheckPrec(_) | P::CheckLhsPrec(_) | P::SetLhsPrec(_) | P::CheckWsBefore(_) | P::CheckNoWsBefore(_) | P::CheckLinebreakBefore(_) | P::CheckColGe(_) | P::Skip => PInfo::eps(),
             // `nodeInfo hygieneInfoKind epsilonInfo`.
             P::HygieneInfoNoAntiquot(k) => PInfo::eps().node(k),
-            P::SymbolNoAntiquot(s) => PInfo::new(First::Tokens(vec![s.clone()]), vec![s]),
+            P::SymbolNoAntiquot(s) => PInfo::new(First::Tokens(vec![TokenStr::new(&s)]), vec![TokenStr::new(&s)]),
             P::NonReservedSymbolNoAntiquot(s, include_ident) => {
+                let s = TokenStr::new(&s);
                 PInfo::new(First::Tokens(if include_ident { vec![s, "ident".into()] } else { vec![s] }), Vec::new())
             }
-            P::UnicodeSymbolNoAntiquot(s, a) => PInfo::new(First::Tokens(vec![s.clone(), a.clone()]), vec![s, a]),
-            P::Lit { key, .. } => PInfo::atomic(&key),
+            P::UnicodeSymbolNoAntiquot(pair) => {
+                let (s, a) = *pair;
+                let (s, a) = (TokenStr::new(&s), TokenStr::new(&a));
+                PInfo::new(First::Tokens(vec![s, a]), vec![s, a])
+            }
+            P::Lit(lit) => PInfo::atomic(&lit.key),
             P::HexnumNoAntiquot => PInfo::atomic("hexnum"),
             P::IdentNoAntiquot | P::IdentEq(_) => PInfo::atomic("ident"),
             P::FieldIdxFn => PInfo::atomic("fieldIdx"),
@@ -641,28 +650,40 @@ mod info_cache {
     use super::*;
     use serde::{Deserialize, Serialize};
 
-    pub fn serialize<S: serde::Serializer>(infos: &[Option<Rc<PInfo>>], serializer: S) -> Result<S::Ok, S::Error> {
+    pub fn serialize<S: serde::Serializer>(infos: &FxHashMap<Pid, Rc<PInfo>>, serializer: S) -> Result<S::Ok, S::Error> {
         let mut ids = FxHashMap::default();
         let mut values = Vec::new();
-        let slots: Vec<_> = infos.iter().map(|info| info.as_ref().map(|info| {
-            *ids.entry(Rc::as_ptr(info)).or_insert_with(|| {
+        let mut entries: Vec<(Pid, u32)> = infos.iter().map(|(&pid, info)| {
+            let id = *ids.entry(Rc::as_ptr(info)).or_insert_with(|| {
                 let id = u32::try_from(values.len()).expect("parser info index");
                 values.push(&**info);
                 id
-            })
-        })).collect();
-        (values, slots).serialize(serializer)
+            });
+            (pid, id)
+        }).collect();
+        entries.sort_unstable_by_key(|&(pid, _)| pid);
+        (values, entries).serialize(serializer)
     }
 
-    pub fn deserialize<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<Option<Rc<PInfo>>>, D::Error> {
-        let (values, slots): (Vec<Rc<PInfo>>, Vec<Option<u32>>) = Deserialize::deserialize(deserializer)?;
-        slots.into_iter().map(|slot| slot.map(|id| values.get(id as usize).cloned()
-            .ok_or_else(|| serde::de::Error::custom("parser info index out of bounds"))).transpose()).collect()
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<FxHashMap<Pid, Rc<PInfo>>, D::Error> {
+        let (values, entries): (Vec<Rc<PInfo>>, Vec<(Pid, u32)>) = Deserialize::deserialize(deserializer)?;
+        let mut out = FxHashMap::with_capacity_and_hasher(entries.len(), Default::default());
+        for (pid, id) in entries {
+            let info = values.get(id as usize).cloned()
+                .ok_or_else(|| serde::de::Error::custom("parser info index out of bounds"))?;
+            out.insert(pid, info);
+        }
+        Ok(out)
     }
 
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn parser_node_stays_compact() {
+            assert!(std::mem::size_of::<P>() <= 24, "P grew to {} bytes", std::mem::size_of::<P>());
+        }
 
         #[test]
         fn dependency_cache_retains_named_parser_info_and_recomputes_its_children() {
@@ -675,7 +696,7 @@ mod info_cache {
             graph.retain_decl_infos();
             let bytes = bincode::serialize(&graph).unwrap();
             let mut restored: Graph = bincode::deserialize(&bytes).unwrap();
-            assert!(restored.infos[node as usize].is_none());
+            assert!(!restored.infos.contains_key(&node));
             for info in [restored.info_cached(parser), restored.info(node)] {
                 assert_eq!(info.first, expected.first);
                 assert_eq!(info.tokens, expected.tokens);
@@ -696,7 +717,7 @@ mod info_cache {
             let unread = graph.add(P::Alias(wrapped));
             let info = graph.info(node);
             assert!(Rc::ptr_eq(&info, &graph.info(wrapped)));
-            assert_eq!(info.tokens.as_slice(), &[Rc::<str>::from("token")]);
+            assert_eq!(info.tokens.as_slice(), &[TokenStr::new("token")]);
             assert_eq!(info.kinds, vec![Name(7)]);
             let inner = graph.info(token);
             assert!(!Rc::ptr_eq(&inner, &info));
@@ -728,7 +749,7 @@ mod info_cache {
             graph.symbol_insert(lane_tok, Written { sym: "lane".into(), ascii: None, preserve: false });
             assert_eq!(graph.nodes.len(), base_nodes_len);
             assert_eq!(graph.infos.len(), base_infos_len);
-            assert_eq!(graph.info(lane_tok).tokens.as_slice(), &[Rc::<str>::from("lane")]);
+            assert_eq!(graph.info(lane_tok).tokens.as_slice(), &[TokenStr::new("lane")]);
             assert_eq!(graph.symbol_get(base_tok).unwrap().sym.as_ref(), "base");
             assert_eq!(graph.symbol_get(lane_tok).unwrap().sym.as_ref(), "lane");
 
@@ -736,7 +757,7 @@ mod info_cache {
             assert_eq!(graph.unsupported_decl_holes(Name(42)), vec![base_hole]);
             graph.set(base_hole, P::Alias(lane_tok));
             assert!(graph.unsupported_decl_holes(Name(42)).is_empty());
-            assert_eq!(graph.info(base_hole).tokens.as_slice(), &[Rc::<str>::from("lane")]);
+            assert_eq!(graph.info(base_hole).tokens.as_slice(), &[TokenStr::new("lane")]);
             assert!(matches!(graph.nodes[base_hole as usize], P::Unsupported(Name(42))));
             assert_eq!(graph.symbols.len(), 1);
             assert_eq!(graph.decl_nodes.len(), 1);
@@ -757,9 +778,9 @@ pub enum Behavior {
 #[derive(Clone, Default)]
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Tables {
-    pub leading_table: im::HashMap<Rc<str>, Rc<[(Pid, u32)]>>,
+    pub leading_table: im::HashMap<TokenStr, Rc<[(Pid, u32)]>>,
     pub leading_parsers: Vec<(Pid, u32)>,
-    pub trailing_table: im::HashMap<Rc<str>, Rc<[(Pid, u32)]>>,
+    pub trailing_table: im::HashMap<TokenStr, Rc<[(Pid, u32)]>>,
     pub trailing_parsers: Vec<(Pid, u32)>,
 }
 
@@ -792,7 +813,7 @@ pub struct Scope {
 #[derive(Clone)]
 #[derive(serde::Serialize, serde::Deserialize)]
 pub enum Scoped {
-    Token(Rc<str>),
+    Token(TokenStr),
     Kind(Name),
     Category(Name, Shared<Category>),
     Parser { cat: Name, decl: Name, leading: bool, p: Pid, prio: u32, first: First },
@@ -839,7 +860,7 @@ impl Category {
         let (table, list) = if leading { (&mut t.leading_table, &mut t.leading_parsers) } else { (&mut t.trailing_table, &mut t.trailing_parsers) };
         match first {
             First::Tokens(tks) | First::Opt(tks) => {
-                let mut seen: Vec<&Rc<str>> = Vec::new();
+                let mut seen: Vec<&TokenStr> = Vec::new();
                 for tk in tks {
                     if !seen.contains(&tk) {
                         seen.push(tk);
@@ -1260,8 +1281,8 @@ impl<'a> Engine<'a> {
                 let ex: Rc<str> = format!("'{sym}'").into();
                 self.satisfy_symbol(|v| **v == *sym, vec![ex], c, s);
             }
-            P::UnicodeSymbolNoAntiquot(sym, ascii) => {
-                let (sym, ascii) = (sym.clone(), ascii.clone());
+            P::UnicodeSymbolNoAntiquot(pair) => {
+                let (sym, ascii) = (pair.0.clone(), pair.1.clone());
                 let ex: Rc<str> = format!("'{sym}', '{ascii}'").into();
                 self.satisfy_symbol(|v| **v == *sym || **v == *ascii, vec![ex], c, s);
             }
@@ -1286,7 +1307,7 @@ impl<'a> Engine<'a> {
                     self.token_antiquot(c, s);
                 }
             }
-            P::Lit { kind, desc, .. } => self.expect_token(*kind, desc, c, s),
+            P::Lit(lit) => self.expect_token(lit.kind, &lit.desc, c, s),
             P::HexnumNoAntiquot => {
                 let start = s.pos;
                 let lx = Lexer::new(self.src, &c.scope.tokens);
@@ -2121,7 +2142,7 @@ impl<'a> Engine<'a> {
     }
 
     /// `indexed`: the parsers for the next token, or `None` with the error state when there is no token.
-    fn indexed(&mut self, map: &im::HashMap<Rc<str>, Rc<[(Pid, u32)]>>, b: Behavior, c: &Ctx, s: &mut St) -> Option<Vec<(Pid, u32)>> {
+    fn indexed(&mut self, map: &im::HashMap<TokenStr, Rc<[(Pid, u32)]>>, b: Behavior, c: &Ctx, s: &mut St) -> Option<Vec<(Pid, u32)>> {
         let tk = if s.tk_cache.start == s.pos {
             s.tk_cache.token.clone()
         } else {

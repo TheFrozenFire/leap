@@ -288,6 +288,7 @@ dependencies = [
  "bincode",
  "blake3",
  "hashbrown 0.17.1",
+ "leap-sys",
  "libc",
  "num-bigint",
  "num-integer",
@@ -304,14 +305,13 @@ dependencies = [
  "bincode",
  "blake3",
  "bytemuck",
- "cc",
  "hashbrown 0.15.5",
  "im",
  "lean-native",
  "lean-rt",
  "leap-kernel",
+ "leap-sys",
  "libc",
- "libmimalloc-sys",
  "memmap2",
  "mimalloc",
  "num-bigint",
@@ -339,6 +339,17 @@ dependencies = [
  "num-traits",
  "rustc-hash",
  "smallvec",
+]
+
+[[package]]
+name = "leap-sys"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "cc",
+ "libc",
+ "libmimalloc-sys",
+ "memmap2",
 ]
 
 [[package]]

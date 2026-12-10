@@ -64,7 +64,18 @@ if [[ "$mode" == "whole" ]]; then
   opaque=(
     leap_kernel::main
     leap_kernel::ingest::blocks
-    leap_kernel::parse::checkers
+    leap_kernel::parse::checkers::CHECKERS
+    leap_kernel::parse::checkers::deliver
+    leap_kernel::parse::checkers::send
+    leap_kernel::parse::checkers::serve
+    leap_kernel::parse::checkers::spawn
+    leap_kernel::parse::checkers::pool
+    leap_kernel::parse::checkers::_::new
+    leap_kernel::parse::checkers::_::idle
+    leap_kernel::parse::checkers::_::pool
+    leap_kernel::parse::checkers::_::run
+    leap_kernel::parse::checkers::_::start
+    leap_kernel::parse::checkers::_::wait
     leap_kernel::parse::catch_worker
     leap_kernel::parse::claim_range
     leap_kernel::parse::transaction::CHECKPOINTS

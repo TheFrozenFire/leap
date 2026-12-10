@@ -32,7 +32,7 @@ pub(super) struct BranchRealizationMemo {
 impl BranchRealizationMemo {
     pub(super) fn capture(e: &Elab<crate::meta::Meta>) -> Result<Self, String> {
         if !e.held_realizations.is_empty() || !e.realized_for.is_empty() || !e.realizations_of.is_empty()
-            || !e.realized_undo.is_empty() || e.realization_depth != 0 {
+            || !e.realized_undo.is_empty() || !e.realizing.is_empty() {
             return Err("proof signature has native realization state outside the memo packet".into());
         }
         let mut roots = TermRoots { names: Vec::new(), levels: Vec::new(), exprs: Vec::new() };

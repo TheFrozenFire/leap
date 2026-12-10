@@ -15,7 +15,7 @@ impl<C: Core> Elab<C> {
     /// `ind`'s `casesOn` levels split as `v :: us`, and `casesOn`.
     fn same_ctor_levels(&mut self, ind: &Induct) -> R<(Vec<Name>, Level, Vec<Level>, Const)> {
         let cases_on = self.m.st().names.str(ind.name, "casesOn");
-        let co = self.m.find(cases_on).cloned().ok_or_else(|| crate::meta::Ex::Error("no casesOn".into()))?;
+        let co = self.m.find(cases_on).cloned().ok_or_else(|| crate::meta::Ex::error("no casesOn"))?;
         let lv: Vec<Level> = co.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         let Some((&v, us)) = lv.split_first() else { return err("unexpected universe levels on `casesOn`") };
         Ok((co.lparams.clone(), v, us.to_vec(), co))
@@ -148,8 +148,9 @@ impl<C: Core> Elab<C> {
         let ty = self.m.instantiate_mvars(ty);
         let c = Const { name: decl, lparams, ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: co.unsafe_ };
         let exported = self.same_ctor_export(decl);
-        // `markMatcherLike`, `markAuxRecursor`, `addProtected`, `elabAsElim`, `setReducibleAttribute`.
-        self.add_derived(c, exported, &["matcherLike", "auxRecursor", "protected", "elabAsElim", "reducible"])
+        // `markMatcherLike`, `markAuxRecursor`, `addToCompletionBlackList`, `addProtected`, `elabAsElim`,
+        // `setReducibleAttribute`.
+        self.add_derived(c, exported, &["matcherLike", "auxRecursor", "completionBlackList", "protected", "elabAsElim", "reducible"])
     }
 
     /// How a construction named `decl` is exported (`withExporting (isExporting := !isPrivateName decl)`).

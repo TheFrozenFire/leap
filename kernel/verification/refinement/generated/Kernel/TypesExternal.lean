@@ -40,13 +40,6 @@ axiom core.cell.Cell (T : Type _) : Type
     Source: 'src/limits.rs', lines 36:0-36:51 -/
 abbrev limits.CancelToken := KernelModel.PollToken
 
-/-- [leap_kernel::parse::checkers::Handle]
-    Source: 'src/parse/checkers.rs', lines 10:0-10:41
-    Visibility: public
-    A worker handle is named by the host's worker; the outcome it delivers is not part of the value. -/
-structure parse.checkers.Handle (T : Type _) : Type where
-  id : Nat
-
 /-- [std::sync::once_lock::OnceLock]
     Source: '/rustc/library/std/src/sync/once_lock.rs', lines 109:0-109:22
     Name pattern: [std::sync::once_lock::OnceLock]
@@ -105,6 +98,13 @@ axiom core.sync.atomic.private.Align8 (T : Type _) : Type
 @[rust_type "core::sync::atomic::Atomic"]
 axiom core.sync.atomic.Atomic (T : Type _) (Clause0_Storage : Type _) : Type
 
+/-- [std::sync::mpsc::Sender]
+    Source: '/rustc/library/std/src/sync/mpsc.rs', lines 340:0-340:20
+    Name pattern: [std::sync::mpsc::Sender]
+    Visibility: public -/
+@[rust_type "std::sync::mpsc::Sender"]
+axiom std.sync.mpsc.Sender (T : Type _) : Type
+
 /-- [std::sync::mpsc::Receiver]
     Source: '/rustc/library/std/src/sync/mpsc.rs', lines 181:0-181:22
     Name pattern: [std::sync::mpsc::Receiver]
@@ -129,16 +129,37 @@ axiom std.thread.local.LocalKey (T : Type _) : Type
 /-- Identity of a shared image backing, retained with every loaded section. -/
 axiom flat.Mapped : Type
 
-axiom std.path.Path : Type
+/-- A Unix path is its bytes. -/
+@[rust_type "std::path::Path"]
+structure std.path.Path where
+  bytes : List Std.U8
 
-axiom std.fs.File : Type
+@[rust_type "std::path::PathBuf"]
+structure std.path.PathBuf where
+  bytes : List Std.U8
 
-axiom std.path.PathBuf : Type
+/-- An open file, named by the host's handle (`CellState.files`). -/
+@[rust_type "std::fs::File"]
+structure std.fs.File where
+  handle : Nat
 
-axiom alloc.io.buffered.bufwriter.BufWriter (W : Type _) : Type
+/-- A buffered writer over `inner`, whose pending bytes the host keeps under `buffer` (`CellState.files`). -/
+@[rust_type "alloc::io::buffered::bufwriter::BufWriter"]
+structure alloc.io.buffered.bufwriter.BufWriter (W : Type _) where
+  inner : W
+  buffer : Nat
 
 @[rust_type "alloc::io::buffered::IntoInnerError"]
-axiom alloc.io.buffered.IntoInnerError (W : Type _) : Type
+structure alloc.io.buffered.IntoInnerError (W : Type _) where
+  writer : W
+  error : core.io.error.Error
 
+/-- The flags of `std::fs::OpenOptions`. -/
 @[rust_type "std::fs::OpenOptions"]
-axiom std.fs.OpenOptions : Type
+structure std.fs.OpenOptions where
+  readFlag : Bool
+  writeFlag : Bool
+  appendFlag : Bool
+  truncateFlag : Bool
+  createFlag : Bool
+  createNewFlag : Bool

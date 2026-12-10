@@ -34,23 +34,36 @@ impl EquationViews {
 
 impl<C: Core> Elab<C> {
     /// Equation proofs and attributes use the reducibility saved by `enableRealizationsForConst`.
-    /// Nested realizations publish into the current environment. The caches track the reducibility version.
+    /// Nested realizations publish into the current environment: the reducibility of the auxiliary declarations they
+    /// made (a splitter's sparse `casesOn`), still registered when `f` ends, carries over to the outer view. The caches
+    /// track the reducibility version.
     fn in_equation_view<T>(&mut self, owner: Name, f: impl FnOnce(&mut Self) -> T) -> T {
         let view = self.equation_views.definitions.get(&owner).copied().or_else(|| {
             self.m.module_of(owner).filter(|&m| m != self.module).map(|_| 0)
         }).and_then(|i| self.equation_views.views.get(i));
         if let Some(red) = view.filter(|red| !red.same_view(&self.m.info().red)) {
+            let mark = self.aux_restore.len();
             let outer = std::mem::replace(&mut self.m.info_mut().red, red.clone());
             let result = f(self);
+            let made: Vec<(Name, crate::info::Red)> = self.aux_restore.get(mark..).unwrap_or_default().iter()
+                .filter(|r| r.suspended.is_none())
+                .filter_map(|r| match r.restore {
+                    crate::elab::decl::AuxRestore::Red(n, _) => self.m.info().red.get(&n).map(|&v| (n, v)),
+                    _ => None,
+                })
+                .collect();
             self.m.info_mut().red = outer;
+            for (n, v) in made {
+                self.m.info_mut().red.insert(n, v);
+            }
             result
         } else {
             f(self)
         }
     }
 
-    fn infer_eqn_defeq_attr(&mut self, owner: Name, name: Name, ty: Expr, value: Expr) -> R<()> {
-        self.in_equation_view(owner, |me| me.infer_defeq_attr(name, ty, value))
+    fn infer_eqn_defeq_attr(&mut self, owner: Name, name: Name, ty: Expr, value: Expr, validated_rfl: bool) -> R<()> {
+        self.in_equation_view(owner, |me| me.infer_defeq_attr_ext(name, ty, value, validated_rfl))
     }
 
     /// Equation statement and proof construction run in their own realization branch. Nested reserved helpers use that
@@ -176,7 +189,7 @@ impl<C: Core> Elab<C> {
                     Ok((ty, value))
                 }))?;
                 me.add_realized_const(c, Const { name, lparams: info.lparams, ty, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false })?;
-                me.infer_eqn_defeq_attr(c, name, ty, value)?;
+                me.infer_eqn_defeq_attr(c, name, ty, value, false)?;
                 Ok(())
             }))?;
         }
@@ -206,7 +219,12 @@ impl<C: Core> Elab<C> {
     fn unfold_eqn_for_core(&mut self, c: Name, non_rec: bool) -> R<Option<Name>> {
         let name = self.eq_like_name(c, "eq_def");
         if self.m.find(name).is_some() {
-            return Ok(Some(name));
+            // `env.contains` sees this branch's constants: the `eq_def` of a non-recursive definition that an earlier
+            // declaration's asynchronous proof realized is made again here only when asked to (`nonRec`).
+            if self.contains_on_branch(name) || non_rec || self.is_recursive_definition(c) {
+                return Ok(Some(name));
+            }
+            return Ok(None);
         }
         if !self.should_generate_eqn_thms(c)? {
             return Ok(None);
@@ -248,13 +266,14 @@ impl<C: Core> Elab<C> {
         match f(self) {
             // Lean's `tryCatch` lets runtime exceptions (heartbeats, `maxRecDepth`) through.
             Err(e) if e.is_runtime() => Err(e),
-            Err(crate::meta::Ex::Error(e)) => {
+            Err(ex) if ex.is_error() => {
+                let Ok(e) = ex.into_error() else { unreachable!("an error") };
                 let reference = e.reference().cloned();
                 let mut m = self.msg(MsgData::Compose(vec![prefix, MsgData::indent_d(MsgData::Captured(e))]));
                 if let Some(r) = reference {
                     m.set_ref(&r);
                 }
-                Err(crate::meta::Ex::Error(m))
+                Err(crate::meta::Ex::error(m))
             }
             r => r,
         }
@@ -263,6 +282,8 @@ impl<C: Core> Elab<C> {
     fn structural_unfold_eqn(&mut self, c: Name, name: Name) -> R<Option<Name>> {
         // Structural `mkUnfoldEq` uses the registered pre-definition, including unused lets.
         let Some(info) = self.m.structural_info(c).cloned() else { return Ok(None) };
+        // `mkUnfoldEq` realizes it for the block's first declaration.
+        let owner = info.decl_names.first().copied().unwrap_or(c);
         let lparams = info.lparams;
         let v = self.m.st().strip_mdata(info.value);
         let (ty, rfl) = self.unfold_eq_type(c, &lparams, v, false)?;
@@ -271,7 +292,7 @@ impl<C: Core> Elab<C> {
             let prefix = crate::md!["failed to generate equational theorem for `", MsgData::ConstName(c), "`"];
             self.prepend_error(prefix, |me| {
                 let proof = me.with_aux_name_base(name, |me| {
-                    me.eqn_realization_value(|me| me.structural_unfold_proof(c, ty))
+                    me.eqn_realization_value(|me| me.as_realization_of(owner, |me| me.structural_unfold_proof(c, ty)))
                 })?;
                 match proof {
                     Some(proof) => Ok(Some(proof)),
@@ -283,9 +304,9 @@ impl<C: Core> Elab<C> {
         };
         let ty = self.m.let_to_have(ty)?;
         if let Some(value) = proof {
-            self.add_realized_const(c, Const { name, lparams, ty, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false })?;
+            self.add_realized_const(owner, Const { name, lparams, ty, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false })?;
         } else {
-            self.realize_unfold_eqn(c, name, lparams, ty, rfl)?;
+            self.realize_unfold_eqn(owner, name, lparams, ty, rfl)?;
         }
         Ok(Some(name))
     }
@@ -403,9 +424,13 @@ impl<C: Core> Elab<C> {
 
     /// Publish the equation with the safety inferred by Lean's `mkThmOrUnsafeDef`.
     fn publish_equation(&mut self, owner: Name, name: Name, lparams: Vec<Name>, ty: Expr, value: Expr) -> R<()> {
+        self.publish_equation_ext(owner, name, lparams, ty, value, false)
+    }
+
+    fn publish_equation_ext(&mut self, owner: Name, name: Name, lparams: Vec<Name>, ty: Expr, value: Expr, validated_rfl: bool) -> R<()> {
         let c = self.thm_or_unsafe_def(name, lparams, ty, value);
         self.add_realized_const(owner, c)?;
-        self.infer_eqn_defeq_attr(owner, name, ty, value)
+        self.infer_eqn_defeq_attr(owner, name, ty, value, validated_rfl)
     }
 
     /// `mkEqnProof` introduces accessible binder names. `removeUnusedEqnHypotheses` keeps the original
@@ -419,12 +444,17 @@ impl<C: Core> Elab<C> {
             let mut proof = value;
             while let E::Lam(n, bi, d, b) = self.m.st_ref().get(proof) {
                 let E::Pi(_, _, _, tb) = self.m.st_ref().get(body) else { return err("equation proof has too many binders") };
+                let d = self.m.st().instantiate_rev(d, &xs);
                 let n = self.unused_name(n, &names);
                 names.push(n);
                 let x = self.m.push_local(n, d, None, bi, false);
                 xs.push(x);
-                body = self.m.st().instantiate1(tb, x);
-                proof = self.m.st().instantiate1(b, x);
+                body = tb;
+                proof = b;
+            }
+            if !xs.is_empty() {
+                body = self.m.st().instantiate_rev(body, &xs);
+                proof = self.m.st().instantiate_rev(proof, &xs);
             }
             let mut used = self.fvars_of(body);
             used.extend(self.fvars_of(proof));
@@ -585,18 +615,20 @@ impl<C: Core> Elab<C> {
             let n = self.eq_like_name(c, &format!("eq_{}", i + 1));
             let exporting = self.realization_exporting(c, n);
             self.with_equation_options(c, |me| me.with_exporting(exporting, |me| me.without_tactic_hygiene(|me| {
-                let value = me.eqn_realization_value(|me| {
+                let (value, direct_rfl) = me.eqn_realization_value(|me| {
                     me.with_aux_name_base(n, |me| {
                         me.in_equation_view(c, |me| {
                             let view = me.m.enter_view(exporting);
-                            let value = me.with_new_mctx_depth(|me| me.mk_eqn_proof(c, ty));
+                            let value = me.as_realization_of(c, |me| me.with_new_mctx_depth(|me| me.mk_eqn_proof(c, ty)));
                             me.m.leave_view(view);
                             value
                         })
                     })
                 })?;
                 let (ty, value) = me.finish_eqn_proof(ty, value)?;
-                me.publish_equation(c, n, lparams.clone(), ty, value)
+                let validated_rfl = direct_rfl && (exporting || me.m.st_ref().names.is_private(n));
+                let r = me.publish_equation_ext(c, n, lparams.clone(), ty, value, validated_rfl);
+                r
             })))?;
             names.push(n);
         }
@@ -605,12 +637,13 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `mkEqnProof`: introduce the binders and try reflexivity, then unfold the
     /// left side with its unfolding theorem or by delta reduction and prove the new goal.
-    fn mk_eqn_proof(&mut self, owner: Name, ty: Expr) -> R<Expr> {
+    fn mk_eqn_proof(&mut self, owner: Name, ty: Expr) -> R<(Expr, bool)> {
         let lctx = self.m.lctx();
         let result = (|| {
             let main = self.m.new_mvar(ty, crate::meta::MKind::SyntheticOpaque);
             let g = self.intros(self.mvar_id(main))?;
-            if !self.eqn_goal_refl(g)? {
+            let direct_rfl = self.eqn_goal_refl(g)?;
+            if !direct_rfl {
                 let target = self.goal_type(g);
                 let Some((_, lhs, rhs)) = self.match_eq(target)? else { return err("unfoldLHS: expected an equality") };
                 let (head, args) = self.m.st_ref().app_args(lhs);
@@ -637,7 +670,7 @@ impl<C: Core> Elab<C> {
                     ]);
                 }
             }
-            Ok(self.m.instantiate_mvars(main))
+            Ok((self.m.instantiate_mvars(main), direct_rfl))
         })();
         self.m.set_lctx(lctx);
         result
@@ -679,15 +712,21 @@ impl<C: Core> Elab<C> {
         let mut pending = vec![root];
         while let Some(g) = pending.pop() {
             if !self.m.tick() { return Err(self.m.limit_error("mkEqnProof")); }
-            if self.eqn_goal_refl(g)? || self.contradiction_with_gen_diseq(g, true)? { continue; }
+            if self.eqn_goal_refl(g)? { continue; }
+            if self.contradiction_with_gen_diseq(g, true)? { continue; }
             if structural.is_some() && let Some(next) = self.whnf_equation_goal(g)? {
                 pending.push(next);
                 continue;
             }
             let next = self.simp_match_target(g)?;
             if next != g { pending.push(next); continue; }
-            let next = self.simp_if_goal(g, None, true, true)?;
-            if next != g { pending.push(next); continue; }
+            let ite = self.m.k().ite;
+            let dite = self.m.k().dite;
+            let gt = self.goal_type(g);
+            if self.mentions_any(gt, &[ite, dite]) {
+                let next = self.simp_if_goal(g, None, true, true)?;
+                if next != g { pending.push(next); continue; }
+            }
             if structural.is_none() && let Some(next) = self.whnf_equation_goal(g)? {
                 pending.push(next);
                 continue;

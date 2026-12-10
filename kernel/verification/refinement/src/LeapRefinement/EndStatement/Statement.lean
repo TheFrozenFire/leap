@@ -962,14 +962,14 @@ structure ExtractionAndHostPremises (b : BuildIdentity) : Prop where
 (`ideas/kernel-end-statement.md` §5): the pool and catch interfaces only.
 Contains no `EnvWF`, typed-batch, or accepted-prefix premise. -/
 structure InHouseShellOps (b : BuildIdentity) (A : Call → Prop) : Prop where
-  /-- Assumes a worker handle created by `parse::checkers::run` and joined via `Handle::wait`
-  delivers an actual return value of the spawned closure `f ()` (never fabricating a completion). -/
+  /-- Assumes a worker handle created by `Checkers::run` and joined via `Handle::wait` delivers an actual return
+  value of the submitted work's `Work::run` (never fabricating a completion). -/
   poolRunAndWaitLaw :
-    ∀ {T F : Type} (inst : core.ops.function.FnOnce F Unit (T × Bool))
-      (f : F) (h : _root_.parse.checkers.Handle T) (res : T),
-      _root_.parse.checkers.run inst f = Result.ok (.Ok h) →
+    ∀ (checkers : Kernel.parse.checkers.Checkers) (work : Kernel.parse.Work)
+      (h : Kernel.parse.checkers.Handle _) (res),
+      _root_.parse.checkers.Checkers.run checkers work = Result.ok (.Ok h) →
       _root_.parse.checkers.Handle.wait h = Result.ok (.Ok res) →
-      ∃ b, inst.call_once f () = Result.ok (res, b)
+      ∃ b, Kernel.parse.Work.run work = Result.ok (res, b)
   /-- Assumes a normal return from `parse::catch_worker` came from executing `f (s, o)`. -/
   catchWorkerLaw :
     ∀ {S O R F : Type} (inst : core.ops.function.FnOnce F (S × O) (R × O))

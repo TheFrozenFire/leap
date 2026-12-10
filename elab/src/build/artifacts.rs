@@ -3,17 +3,21 @@
 //! of every module the kernel has installed, which the kernel's sections of its importers name.
 use super::layout::Layout;
 use crate::artifact::{DirectImport, Hash, Header, Import, Manifest, Origin};
-use crate::kernel::worker::{NativeModule, WireName, wire_name};
+use crate::kernel::worker::{BootstrapSections, NativeModule, SectionAt, WireName, wire_name};
 use std::path::PathBuf;
 
 pub(super) struct Artifacts {
     /// The store the build's artifacts are named by hash in.
     pub(super) dir: PathBuf,
-    /// The identity of the dependencies' environment.
+    /// The identity of the toolchain's set the build lies over (`DependencySet::toolchain_key`).
     base: Hash,
     names: Vec<String>,
     /// The number of dependencies, which come first in the build's order.
     deps: usize,
+    /// The number of the toolchain's modules among them, which come first.
+    toolchain: usize,
+    /// The artifact of each dependency, and whether it is a stand-in.
+    dep_artifacts: Vec<(Hash, bool)>,
     /// Each module's direct imports in source order, repeats included.
     direct: Vec<Vec<(usize, DirectImport)>>,
     /// Each module's place in the canonical order of all modules.
@@ -27,7 +31,7 @@ pub(super) struct Artifacts {
 }
 
 impl Artifacts {
-    pub(super) fn new(dir: PathBuf, base: Hash, layout: &Layout, partial_axioms: Vec<(u32, WireName)>) -> Self {
+    pub(super) fn new(dir: PathBuf, set: &super::deps::DependencySet, layout: &Layout, partial_axioms: Vec<(u32, WireName)>) -> Self {
         let direct: Vec<Vec<(usize, DirectImport)>> = layout.imports.iter().map(|is| is.iter().map(|(j, flags)| (*j, DirectImport {
             module: layout.names[*j].clone(),
             public: flags.contains('p'), all: flags.contains('a'), meta: flags.contains('m'),
@@ -37,7 +41,29 @@ impl Artifacts {
         let mut rank = vec![0; layout.names.len()];
         for (i, k) in order.into_iter().enumerate() { rank[k] = i; }
         let n = layout.names.len();
-        Artifacts { dir, base, names: layout.names.clone(), deps: layout.deps, direct, rank, present: vec![None; n], kernel: vec![None; n], partial_axioms }
+        let dep_artifacts = set.modules[..layout.deps].iter().map(|m| (m.hash, m.header.origin == Origin::StandIn)).collect();
+        Artifacts { dir, base: set.toolchain_key(), names: layout.names.clone(), deps: layout.deps, toolchain: set.toolchain_len(),
+            dep_artifacts, direct, rank, present: vec![None; n], kernel: vec![None; n], partial_axioms }
+    }
+
+    /// Drop the per-module graph tables (`names`, `direct`, `rank`, `dep_artifacts`) in a template before forking:
+    /// every forked worker rebuilds them from its extended layout in [`Artifacts::extended`], so keeping them in the
+    /// template only holds dead memory and causes workers to free inherited pages on replace.
+    pub(super) fn trim_for_template(&mut self) {
+        self.names = Vec::new();
+        self.direct = Vec::new();
+        self.rank = Vec::new();
+        self.dep_artifacts = Vec::new();
+    }
+
+    /// The artifacts over `layout`, which extends the layout these are over by modules after the same dependencies,
+    /// with the dependencies' environment and kernel entries these hold.
+    pub(super) fn extended(&self, set: &super::deps::DependencySet, layout: &Layout) -> Self {
+        assert_eq!(layout.deps, self.deps, "an extended layout has the same dependencies");
+        let mut a = Artifacts::new(self.dir.clone(), set, layout, self.partial_axioms.clone());
+        a.present[..self.deps].clone_from_slice(&self.present[..self.deps]);
+        a.kernel[..self.deps].clone_from_slice(&self.kernel[..self.deps]);
+        a
     }
 
     /// Module `k` is in the environment, from the artifact `hash` of origin `origin`.
@@ -48,6 +74,10 @@ impl Artifacts {
     /// Module `k`'s kernel section, of hash `hash`, is installed in the kernel.
     pub(super) fn set_kernel(&mut self, k: usize, hash: Hash) {
         self.kernel[k] = Some(hash);
+    }
+
+    pub(super) fn kernel_hash(&self, k: usize) -> Option<Hash> {
+        self.kernel[k]
     }
 
     pub(super) fn record_partial_axioms<'a>(&mut self, k: usize, st: &crate::env::Store,
@@ -122,17 +152,29 @@ impl Artifacts {
         Header { module: self.names[k].clone(), origin, base: self.base, direct: self.direct[k].iter().map(|(_, d)| d.clone()).collect() }
     }
 
-    /// The manifest of module `k`'s artifact: its import closure among the build's modules, in canonical order. Every
-    /// module of the closure is in the environment.
+    /// The manifest of module `k`'s artifact: its import closure outside the toolchain's set, the dependencies' and the
+    /// build's, in canonical order, so that a module's artifact is the same however a build splits the modules over the
+    /// toolchain between its dependencies and itself. Every module of the closure is in the environment.
     pub(super) fn manifest(&self, k: usize) -> Manifest {
         self.manifest_of(k, |j| self.present[j]).unwrap_or_else(|j| panic!("{} imports {}, which is not in the environment", self.names[k], self.names[j]))
+    }
+
+    pub(super) fn manifest_refs(&self, k: usize) -> Vec<crate::artifact::ImportRef<'_>> {
+        self.closure(k).into_iter().filter(|&j| j >= self.toolchain).map(|j| {
+            let (hash, stand_in) = if j < self.deps {
+                self.dep_artifacts[j]
+            } else {
+                self.present[j].unwrap_or_else(|| panic!("{} imports {}, which is not in the environment", self.names[k], self.names[j]))
+            };
+            crate::artifact::ImportRef { module: &self.names[j], hash, stand_in }
+        }).collect()
     }
 
     /// The manifest of module `k`'s artifact when each module `j` of its closure has the artifact `artifact(j)` (its
     /// hash, and whether it is a stand-in's): the first module of the closure without one when there is one.
     pub(super) fn manifest_of(&self, k: usize, artifact: impl Fn(usize) -> Option<(Hash, bool)>) -> Result<Manifest, usize> {
-        self.closure(k).into_iter().filter(|&j| j >= self.deps).map(|j| {
-            let (hash, stand_in) = artifact(j).ok_or(j)?;
+        self.closure(k).into_iter().filter(|&j| j >= self.toolchain).map(|j| {
+            let (hash, stand_in) = if j < self.deps { self.dep_artifacts[j] } else { artifact(j).ok_or(j)? };
             Ok(Import { module: self.names[j].clone(), hash, stand_in })
         }).collect()
     }
@@ -140,26 +182,54 @@ impl Artifacts {
     /// Module `k` as the kernel's sections name it: the kernel section of each direct import, in source order, repeats
     /// included. Every direct import is installed in the kernel.
     pub(super) fn native(&self, k: usize, modules: &crate::modules::Modules) -> NativeModule {
+        self.native_with(k, module_partial_axioms(&self.partial_axioms, modules, k as u32))
+    }
+
+    /// The dependency set's modules, whose kernel sections are `placed`, as the kernel's bootstrap replay takes them.
+    pub(super) fn bootstrap_sections(&self, placed: &[SectionAt], modules: &crate::modules::Modules) -> BootstrapSections {
+        let sections = placed.iter().enumerate().map(|(k, at)| {
+            let seen = seen_by_module(&self.partial_axioms, modules, k as u32).into_iter().map(|i| i as u32).collect();
+            (self.native_with(k, seen), at.clone())
+        }).collect();
+        BootstrapSections { partial_axioms: self.partial_axioms.clone(), sections }
+    }
+
+    fn native_with<A>(&self, k: usize, partial_axioms: Vec<A>) -> NativeModule<A> {
         let imports = self.direct[k].iter().map(|&(j, _)| {
             (j as u32, self.kernel[j].unwrap_or_else(|| panic!("{} imports {}, which the kernel does not have", self.names[k], self.names[j])))
         }).collect();
-        let partial_axioms = module_partial_axioms(&self.partial_axioms, modules, k as u32);
         NativeModule { index: k as u32, name: self.names[k].clone(), imports, partial_axioms }
     }
 }
 
 /// The exported partial axioms `all` the build's module `k` sees as axioms.
 pub(crate) fn module_partial_axioms(all: &[(u32, WireName)], modules: &crate::modules::Modules, k: u32) -> Vec<(u32, WireName)> {
+    seen_by_module(all, modules, k).into_iter().map(|i| all[i].clone()).collect()
+}
+
+/// The indices in `all` of the exported partial axioms the build's module `k` sees as axioms.
+fn seen_by_module(all: &[(u32, WireName)], modules: &crate::modules::Modules, k: u32) -> Vec<usize> {
     if all.is_empty() { return Vec::new(); }
     let current = modules.index(modules.name(k)).expect("known module");
-    seen_as_axioms(all, modules, &modules.visible(current))
+    seen(all, modules, &modules.visible(current)).collect()
 }
 
 /// The exported partial axioms `all` a module of view `view` sees as axioms: those of the modules it sees, but not
 /// those of a module whose private part it sees, as it sees their definitions.
 pub(crate) fn seen_as_axioms(all: &[(u32, WireName)], modules: &crate::modules::Modules, view: &crate::modules::ModuleSet) -> Vec<(u32, WireName)> {
-    all.iter().filter(|&&(owner, _)| {
+    seen(all, modules, view).map(|i| all[i].clone()).collect()
+}
+
+/// The indices in `all` of the exported partial axioms a module of view `view` sees as axioms ([`seen_as_axioms`]).
+fn seen<'a>(all: &'a [(u32, WireName)], modules: &'a crate::modules::Modules, view: &'a crate::modules::ModuleSet) -> impl Iterator<Item = usize> + 'a {
+    let mut last: Option<(u32, bool)> = None;
+    all.iter().enumerate().filter(move |&(_, &(owner, _))| {
+        if let Some((prev, vis)) = last && prev == owner {
+            return vis;
+        }
         let m = modules.index(modules.name(owner)).expect("known partial axiom owner");
-        view.contains(m) && !view.private(m)
-    }).cloned().collect()
+        let vis = view.contains(m) && !view.private(m);
+        last = Some((owner, vis));
+        vis
+    }).map(|(i, _)| i)
 }

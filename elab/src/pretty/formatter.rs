@@ -296,14 +296,15 @@ impl<'a, 'b> Formatter<'a, 'b> {
                 let written = self.g().symbol_get(p).map_or_else(|| sym.to_string(), |w| w.sym.to_string());
                 self.symbol(&sym, &written)
             }
-            P::UnicodeSymbolNoAntiquot(sym, ascii) => {
+            P::UnicodeSymbolNoAntiquot(pair) => {
+                let (sym, ascii) = &*pair;
                 let w = self.g().symbol_get(p).cloned().unwrap_or(Written { sym: sym.clone(), ascii: Some(ascii.clone()), preserve: false });
-                self.unicode_symbol(&sym, &ascii, &w)
+                self.unicode_symbol(sym, ascii, &w)
             }
             P::TokenWithAntiquot(q) => {
                 if self.cur_kind() == "token_antiquot" { self.visit_args(|f| f.run(q)) } else { self.run(q) }
             }
-            P::Lit { kind, .. } => self.visit_atom(Some(kind)),
+            P::Lit(lit) => self.visit_atom(Some(lit.kind)),
             P::HexnumNoAntiquot => {
                 let k = self.n("hexnum");
                 self.visit_atom(Some(k))

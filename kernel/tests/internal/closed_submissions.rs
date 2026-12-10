@@ -124,7 +124,7 @@ fn canonical_blocks_are_accepted() {
         input.flush().unwrap();
         let rec = input.env.name("A.rec");
         let rec = input.env.get(rec).unwrap().ty;
-        assert_eq!(input.t.meta[rec as usize].free, 0);
+        assert_eq!(input.t.free_at(rec), 0);
     }
 }
 

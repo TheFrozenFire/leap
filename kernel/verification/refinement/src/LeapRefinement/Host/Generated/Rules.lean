@@ -2,11 +2,15 @@
 module
 
 public import LeapRefinement.Host.BodyComposition
+public meta import LeapRefinement.Host.ReadCheck
 
 @[expose] public section
 noncomputable section
 open Aeneas Aeneas.Std Result Kernel Leap.Host.Generated Leap.Host.Occurrence
 namespace Leap.Host.Generated.Rule
+
+def wait  (a0 : Arg .wait) : BodyImplementation (parse.checkers.Handle.wait a0) :=
+  BodyImplementation.read .wait a0
 
 def declaring_parse_Input_install  : BodyImplementation (limits.Limits.declaring) :=
   BodyImplementation.read .declaring_parse_Input_install ()
@@ -17,35 +21,23 @@ def claim_parse_Shared_Insts_Leap_kernelParseRanges_next_range  : ∀ a0 a1, Bod
 def draw_parse_transaction_Input_checkpoint  (a0 : Arg .draw_parse_transaction_Input_checkpoint) : BodyImplementation (parse.transaction.next_checkpoint a0) :=
   BodyImplementation.read .draw_parse_transaction_Input_checkpoint a0
 
-def wait_parse_Input_join_abandoned_loop  (a0 : Arg .wait_parse_Input_join_abandoned_loop) : BodyImplementation (parse.checkers.Handle.wait a0) :=
-  BodyImplementation.read .wait_parse_Input_join_abandoned_loop a0
-
-def wait_parse_Input_settle_batch_loop  (a0 : Arg .wait_parse_Input_settle_batch_loop) : BodyImplementation (parse.checkers.Handle.wait a0) :=
-  BodyImplementation.read .wait_parse_Input_settle_batch_loop a0
-
-def run_parse_Input_dispatch_loop_0  (f : Arg .run_parse_Input_dispatch_loop_0) : BodyImplementation (parse.checkers.run parse.Input.dispatch_batch.closure_1.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool f) :=
-  BodyImplementation.read .run_parse_Input_dispatch_loop_0 f
-
-def run_parse_Input_dispatch_loop_1  (f : Arg .run_parse_Input_dispatch_loop_1) : BodyImplementation (parse.checkers.run parse.Input.dispatch_batch.closure_3.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool f) :=
-  BodyImplementation.read .run_parse_Input_dispatch_loop_1 f
-
-def catchWorker_parse_worker_entry_0  : ∀ s o f, BodyImplementation (parse.catch_worker (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Shared.Insts.Leap_kernelParseRanges) s o f) :=
-  fun s o f => BodyImplementation.read .catchWorker_parse_worker_entry_0 (s, o, f)
-
-def catchWorker_parse_worker_entry_1  : ∀ s o f, BodyImplementation (parse.catch_worker (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Cursor.Insts.Leap_kernelParseRanges) s o f) :=
-  fun s o f => BodyImplementation.read .catchWorker_parse_worker_entry_1 (s, o, f)
+def run_parse_Input_dispatch_loop  : ∀ a0 a1, BodyImplementation (parse.checkers.Checkers.run a0 a1) :=
+  fun a0 a1 => BodyImplementation.read .run_parse_Input_dispatch_loop (a0, a1)
 
 def catchWorker_parse_Input_recheck_0  : ∀ s o f, BodyImplementation (parse.catch_worker parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore s o f) :=
   fun s o f => BodyImplementation.read .catchWorker_parse_Input_recheck_0 (s, o, f)
 
+def catchWorker_parse_worker_entry_0  : ∀ s o f, BodyImplementation (parse.catch_worker (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Cursor.Insts.Leap_kernelParseRanges) s o f) :=
+  fun s o f => BodyImplementation.read .catchWorker_parse_worker_entry_0 (s, o, f)
+
+def catchWorker_parse_worker_entry_1  : ∀ s o f, BodyImplementation (parse.catch_worker (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Shared.Insts.Leap_kernelParseRanges) s o f) :=
+  fun s o f => BodyImplementation.read .catchWorker_parse_worker_entry_1 (s, o, f)
+
 def exclusive (k : OpeningArc) (arc : Arg (.exclusive k)) : BodyImplementation (alloc.sync.Arc.get_mut alloc.alloc.Global arc) :=
   BodyImplementation.read (.exclusive k) arc
 
-def tailCapacity (k : ArenaVector) (tail : Arg (.tailCapacity k)) : BodyImplementation (alloc.vec.Vec.capacity alloc.alloc.Global tail) :=
-  BodyImplementation.read (.tailCapacity k) tail
-
-def baseCapacity (k : ArenaVector) (values : Arg (.baseCapacity k)) : BodyImplementation (alloc.vec.Vec.capacity alloc.alloc.Global values) :=
-  BodyImplementation.read (.baseCapacity k) values
+def vecCapacity (k : ArenaVector) (v : Arg (.vecCapacity k)) : BodyImplementation (alloc.vec.Vec.capacity alloc.alloc.Global v) :=
+  BodyImplementation.read (.vecCapacity k) v
 
 def hintTailCapacity  (m : Arg .hintTailCapacity) : BodyImplementation (std.collections.hash.map.HashMap.capacity m) :=
   BodyImplementation.read .hintTailCapacity m
@@ -84,4 +76,38 @@ def mutexLock (m : MutexKind) (x : Arg (.mutexLock m)) : BodyImplementation (std
 def mutexUnlock (k : PageRecordKind) (g : Arg (.mutexUnlock k)) : BodyImplementation (storage.page_cache.unlock g) :=
   BodyImplementation.read (.mutexUnlock k) g
 
+def processId  : BodyImplementation (std.process.id) :=
+  BodyImplementation.read .processId ()
+
+def fileOpen  : ∀ p o, BodyImplementation (std.fs.OpenOptions.open (Shared0T.Insts.CoreConvertAsRef std.path.PathBuf.Insts.CoreConvertAsRefPath) o p) :=
+  fun p o => BodyImplementation.read .fileOpen (p, o)
+
+def fileSyncAll  (f : Arg .fileSyncAll) : BodyImplementation (std.fs.File.sync_all f) :=
+  BodyImplementation.read .fileSyncAll f
+
+def fsRename  : ∀ a b, BodyImplementation (std.fs.rename (Shared0T.Insts.CoreConvertAsRef std.path.PathBuf.Insts.CoreConvertAsRefPath) (Shared0T.Insts.CoreConvertAsRef std.path.Path.Insts.CoreConvertAsRefPath) a b) :=
+  fun a b => BodyImplementation.read .fsRename (a, b)
+
+def bufNew  : ∀ n f, BodyImplementation (alloc.io.buffered.bufwriter.BufWriter.with_capacity std.fs.File.Insts.CoreIoWriteWrite n f) :=
+  fun n f => BodyImplementation.read .bufNew (n, f)
+
+def bufWriteAll  : ∀ w b, BodyImplementation (alloc.io.buffered.bufwriter.BufWriter.Insts.CoreIoWriteWrite.write_all std.fs.File.Insts.CoreIoWriteWrite w b) :=
+  fun w b => BodyImplementation.read .bufWriteAll (w, b)
+
+def bufFlush  (w : Arg .bufFlush) : BodyImplementation (alloc.io.buffered.bufwriter.BufWriter.Insts.CoreIoWriteWrite.flush std.fs.File.Insts.CoreIoWriteWrite w) :=
+  BodyImplementation.read .bufFlush w
+
+def bufSeek  : ∀ w s, BodyImplementation (alloc.io.buffered.bufwriter.BufWriter.Insts.CoreIoSeekSeek.seek std.fs.File.Insts.CoreIoWriteWrite std.fs.File.Insts.CoreIoSeekSeek w s) :=
+  fun w s => BodyImplementation.read .bufSeek (w, s)
+
+def bufStreamPosition  (w : Arg .bufStreamPosition) : BodyImplementation (alloc.io.buffered.bufwriter.BufWriter.Insts.CoreIoSeekSeek.stream_position std.fs.File.Insts.CoreIoWriteWrite std.fs.File.Insts.CoreIoSeekSeek w) :=
+  BodyImplementation.read .bufStreamPosition w
+
+def bufIntoInner  (w : Arg .bufIntoInner) : BodyImplementation (alloc.io.buffered.bufwriter.BufWriter.into_inner std.fs.File.Insts.CoreIoWriteWrite w) :=
+  BodyImplementation.read .bufIntoInner w
+
 end Leap.Host.Generated.Rule
+
+check_host_rules
+
+check_site_heads except [Leap.Host.Generated.Site.onceLockGetMutBack]

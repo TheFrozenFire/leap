@@ -1,5 +1,6 @@
 //! The discrimination tree of global instances (Lean's `DiscrTree`), with
 //! instance keys from the export and query keys computed as Lean does.
+#![forbid(unsafe_code)]
 use super::{Ex, MKind, Meta, R, Transparency as T};
 use crate::expr::{E, Expr};
 use crate::name::{Name, Names};
@@ -683,68 +684,80 @@ impl Trie {
 const INST_TRIE_MAGIC: &[u8; 8] = b"LEAPINST";
 
 /// A file-backed flat discrimination tree mapped read-only from disk.
-/// Slice fields are declared before `backing` so they drop before the `Mmap`.
 #[derive(Clone)]
 struct MappedFlatTrie {
-    nodes: &'static [FlatNode],
-    vals: &'static [u32],
-    kids: &'static [Kid],
-    table: &'static [u32],
+    nodes: std::ops::Range<usize>,
+    vals: std::ops::Range<usize>,
+    kids: std::ops::Range<usize>,
+    table: std::ops::Range<usize>,
+    node_count: usize,
     backing: std::sync::Arc<memmap2::Mmap>,
 }
 
 impl MappedFlatTrie {
     #[inline]
     fn flat(&self) -> FlatTrie<'_> {
-        FlatTrie { nodes: self.nodes, vals: self.vals, kids: self.kids, table: self.table }
+        let data: &[u8] = &self.backing;
+        FlatTrie {
+            nodes: bytemuck::cast_slice(&data[self.nodes.clone()]),
+            vals: bytemuck::cast_slice(&data[self.vals.clone()]),
+            kids: bytemuck::cast_slice(&data[self.kids.clone()]),
+            table: bytemuck::cast_slice(&data[self.table.clone()]),
+        }
     }
 
-    fn save(base: Option<FlatTrie<'_>>, added: &Trie, path: &std::path::Path) -> std::io::Result<()> {
-        let mut arrays = FlatArrays::default();
-        let (start, len) = flatten_merged(base, Some(added), 0, &mut arrays);
-        debug_assert_eq!(start, 0);
-        debug_assert_eq!(len as usize, arrays.nodes.len());
-        let slices: [&[u8]; 4] = [
-            bytemuck::cast_slice(&arrays.nodes),
-            bytemuck::cast_slice(&arrays.vals),
-            bytemuck::cast_slice(&arrays.kids),
-            bytemuck::cast_slice(&arrays.table),
-        ];
-        let header_len = 8 + 8 * slices.len();
-        let total_len: usize = header_len + slices.iter().map(|s| s.len()).sum::<usize>();
-        let mut out = Vec::with_capacity(total_len);
-        out.extend_from_slice(INST_TRIE_MAGIC);
-        let mut at = u32::try_from(header_len).expect("header fits in u32");
-        for s in slices {
-            let slen = u32::try_from(s.len()).expect("inst trie section fits in u32");
-            out.extend_from_slice(&at.to_le_bytes());
-            out.extend_from_slice(&slen.to_le_bytes());
-            at = at.checked_add(slen).expect("inst trie file fits in u32");
-        }
-        for s in slices {
-            out.extend_from_slice(s);
-        }
-        crate::env::replace(path, &out)
+    fn save(base: Option<FlatTrie<'_>>, added: &Trie, path: &std::path::Path, stamp: u64, schema: u64) -> std::io::Result<()> {
+        use std::io::{Seek, SeekFrom, Write};
+        let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| std::path::Path::new("."));
+        crate::env::replace_with(path, |file| {
+            let mut w = std::io::BufWriter::with_capacity(1 << 16, file);
+            let mut header = [0u8; 56];
+            header[..8].copy_from_slice(INST_TRIE_MAGIC);
+            header[8..16].copy_from_slice(&stamp.to_le_bytes());
+            header[16..24].copy_from_slice(&schema.to_le_bytes());
+            w.write_all(&header)?;
+            let mut stream = FlatStream::new(parent, u32::try_from(header.len()).expect("header fits in u32"))?;
+            let mut scratch = FlattenScratch::default();
+            let (start, len) = flatten_merged_stream(base, Some(added), 0, &mut w, &mut stream, &mut scratch)?;
+            debug_assert_eq!(start, 0);
+            debug_assert_eq!(len, stream.nodes_len);
+            let ranges = stream.finish_into(&mut w)?;
+            for (i, (off, slen)) in ranges.into_iter().enumerate() {
+                header[24 + 8 * i..28 + 8 * i].copy_from_slice(&off.to_le_bytes());
+                header[28 + 8 * i..32 + 8 * i].copy_from_slice(&slen.to_le_bytes());
+            }
+            w.flush()?;
+            w.get_mut().seek(SeekFrom::Start(0))?;
+            w.write_all(&header)?;
+            w.flush()
+        })
     }
 
-    fn map(path: &std::path::Path) -> Self {
+    fn map(path: &std::path::Path, stamp: u64, schema: u64) -> Self {
         let file = std::fs::File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        // SAFETY: restaged instance trie files are written via atomic rename and never mutated in place.
-        let mmap = std::sync::Arc::new(unsafe { memmap2::Mmap::map(&file) }.unwrap_or_else(|e| panic!("{}: {e}", path.display())));
-        // SAFETY: `mmap` lives in `self.backing` and `flat()` ties returned references to `&self`.
-        let data: &'static [u8] = unsafe { std::slice::from_raw_parts(mmap.as_ptr(), mmap.len()) };
-        assert!(data.len() >= 40 && &data[..8] == INST_TRIE_MAGIC, "{}: invalid inst trie file", path.display());
-        let array = |i: usize| -> &'static [u8] {
-            let off = u32::from_le_bytes(data[8 + 8 * i..12 + 8 * i].try_into().unwrap()) as usize;
-            let len = u32::from_le_bytes(data[12 + 8 * i..16 + 8 * i].try_into().unwrap()) as usize;
-            &data[off..off + len]
+        let mmap = crate::artifact::map_immutable(&file).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        mmap.advise(memmap2::Advice::Random).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let mmap = std::sync::Arc::new(mmap);
+        let data: &[u8] = &mmap;
+        assert!(data.len() >= 56 && &data[..8] == INST_TRIE_MAGIC, "{}: invalid inst trie file", path.display());
+        let saved_stamp = u64::from_le_bytes(data[8..16].try_into().unwrap());
+        let saved_schema = u64::from_le_bytes(data[16..24].try_into().unwrap());
+        assert_eq!(saved_stamp, stamp, "{} was built against another name table; rebuild the snapshot with build-env", path.display());
+        assert_eq!(saved_schema, schema, "{} was written by an elaborator with other data types; rebuild it with build-meta", path.display());
+        let array = |i: usize| -> std::ops::Range<usize> {
+            let off = u32::from_le_bytes(data[24 + 8 * i..28 + 8 * i].try_into().unwrap()) as usize;
+            let len = u32::from_le_bytes(data[28 + 8 * i..32 + 8 * i].try_into().unwrap()) as usize;
+            off..off + len
         };
-        let nodes = bytemuck::cast_slice(array(0));
-        let vals = bytemuck::cast_slice(array(1));
-        let kids = bytemuck::cast_slice(array(2));
-        let table = bytemuck::cast_slice(array(3));
-        let _ = &mmap;
-        Self { nodes, vals, kids, table, backing: mmap }
+        let nodes = array(0);
+        let vals = array(1);
+        let kids = array(2);
+        let table = array(3);
+        let node_count = bytemuck::cast_slice::<u8, FlatNode>(&data[nodes.clone()]).len();
+        let _: &[u32] = bytemuck::cast_slice(&data[vals.clone()]);
+        let _: &[Kid] = bytemuck::cast_slice(&data[kids.clone()]);
+        let _: &[u32] = bytemuck::cast_slice(&data[table.clone()]);
+        Self { nodes, vals, kids, table, node_count, backing: mmap }
     }
 }
 
@@ -770,7 +783,7 @@ impl InstTrie {
     }
 
     pub fn node_count(&self) -> usize {
-        self.base.as_ref().map_or(0, |b| b.nodes.len()) + self.added.node_count()
+        self.base.as_ref().map_or(0, |b| b.node_count) + self.added.node_count()
     }
 
     pub fn added_node_count(&self) -> usize {
@@ -788,8 +801,8 @@ impl InstTrie {
         for &k in keys {
             node = if k == Key::Star { flat.star(node)? } else { flat.child(node, k)? };
         }
-        let x = &base.nodes[node as usize];
-        Some(&base.vals[x.vals_start as usize..(x.vals_start + x.vals_len) as usize])
+        let x = &flat.nodes[node as usize];
+        Some(&flat.vals[x.vals_start as usize..(x.vals_start + x.vals_len) as usize])
     }
 
     pub(crate) fn edit_leaf<V>(&mut self, keys: &[Key], edit: impl FnOnce(&mut Vec<u32>) -> V) -> V {
@@ -824,6 +837,21 @@ impl InstTrie {
         }
     }
 
+    /// Save `base` merged with `added` as a flat file at `path`, tagged with `stamp` and `schema`.
+    pub fn save(&self, path: &std::path::Path, stamp: u64, schema: u64) -> std::io::Result<()> {
+        assert!(self.overridden.is_empty(), "saving InstTrie with local overrides");
+        MappedFlatTrie::save(self.base.as_ref().map(MappedFlatTrie::flat), &self.added, path, stamp, schema)
+    }
+
+    /// Map a flat instance trie previously written by [`InstTrie::save`].
+    pub fn map(path: &std::path::Path, stamp: u64, schema: u64) -> Self {
+        Self {
+            base: Some(MappedFlatTrie::map(path, stamp, schema)),
+            added: Trie::new(),
+            overridden: Default::default(),
+        }
+    }
+
     /// Flush `base` merged with `added` into a flat file at `path`, map it as `base`, and clear `added`.
     pub fn restage(&mut self, path: &std::path::Path) -> std::io::Result<usize> {
         assert!(self.overridden.is_empty(), "restage_inst inside a lane with local overrides");
@@ -831,9 +859,10 @@ impl InstTrie {
             return Ok(0);
         }
         let flushed = self.added.node_count();
-        MappedFlatTrie::save(self.base.as_ref().map(MappedFlatTrie::flat), &self.added, path)?;
-        self.base = Some(MappedFlatTrie::map(path));
+        MappedFlatTrie::save(self.base.as_ref().map(MappedFlatTrie::flat), &self.added, path, 0, 0)?;
+        self.base = None;
         self.added = Trie::new();
+        self.base = Some(MappedFlatTrie::map(path, 0, 0));
         Ok(flushed)
     }
 
@@ -951,6 +980,314 @@ pub fn flatten_merged(flat: Option<FlatTrie<'_>>, added: Option<&Trie>, added_fr
     }
 }
 
+/// Create a read-write temporary file in `dir` and unlink it immediately so it leaves no directory entry and
+/// releases its page cache as soon as the `File` drops, without using anonymous memory or `shmem`.
+fn unlinked_temp(dir: &std::path::Path, tag: &str) -> std::io::Result<std::fs::File> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let pid = std::process::id();
+    for _ in 0..64 {
+        let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+        let p = dir.join(format!(".{tag}.{pid}.{seq}.tmp"));
+        match std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&p) {
+            Ok(f) => {
+                let _ = std::fs::remove_file(&p);
+                return Ok(f);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "could not create temporary stream file"))
+}
+
+/// Reusable scratch buffers for [`flatten_merged_stream`], keeping BFS frontier memory bounded across sets.
+#[derive(Default)]
+pub(crate) struct FlattenScratch {
+    queue: std::collections::VecDeque<(u32, u32)>,
+    merged_kids: Vec<(KeyRec, u32)>,
+    table: Vec<u32>,
+}
+
+/// Streams a [`FlatTrie`]'s four arrays (`nodes`, `vals`, `kids`, `table`) straight to disk with bounded heap:
+/// `nodes` is written directly into the caller's output file while `vals`, `kids` and `table` stream to three
+/// unlinked temporary files in the same directory and are concatenated into the output at [`FlatStream::finish_into`].
+pub(crate) struct FlatStream {
+    nodes_off: u32,
+    pub(crate) nodes_len: u32,
+    vals_len: u32,
+    kids_len: u32,
+    table_len: u32,
+    vals: std::io::BufWriter<std::fs::File>,
+    kids: std::io::BufWriter<std::fs::File>,
+    table: std::io::BufWriter<std::fs::File>,
+}
+
+impl FlatStream {
+    pub(crate) fn new(dir: &std::path::Path, nodes_off: u32) -> std::io::Result<Self> {
+        Ok(Self {
+            nodes_off,
+            nodes_len: 0,
+            vals_len: 0,
+            kids_len: 0,
+            table_len: 0,
+            vals: std::io::BufWriter::with_capacity(1 << 16, unlinked_temp(dir, "trie-vals")?),
+            kids: std::io::BufWriter::with_capacity(1 << 16, unlinked_temp(dir, "trie-kids")?),
+            table: std::io::BufWriter::with_capacity(1 << 16, unlinked_temp(dir, "trie-table")?),
+        })
+    }
+
+    #[inline]
+    fn push_node<W: std::io::Write>(&mut self, out: &mut W, n: FlatNode) -> std::io::Result<()> {
+        out.write_all(bytemuck::bytes_of(&n))?;
+        self.nodes_len = self.nodes_len.checked_add(1).expect("flat trie nodes fit in u32");
+        Ok(())
+    }
+
+    #[inline]
+    fn extend_vals(&mut self, xs: &[u32]) -> std::io::Result<()> {
+        use std::io::Write;
+        if !xs.is_empty() {
+            self.vals.write_all(bytemuck::cast_slice(xs))?;
+            self.vals_len = self.vals_len.checked_add(xs.len() as u32).expect("flat trie vals fit in u32");
+        }
+        Ok(())
+    }
+
+    #[inline]
+    fn push_val(&mut self, x: u32) -> std::io::Result<()> {
+        use std::io::Write;
+        self.vals.write_all(&x.to_le_bytes())?;
+        self.vals_len = self.vals_len.checked_add(1).expect("flat trie vals fit in u32");
+        Ok(())
+    }
+
+    #[inline]
+    fn extend_kids(&mut self, xs: &[Kid]) -> std::io::Result<()> {
+        use std::io::Write;
+        if !xs.is_empty() {
+            self.kids.write_all(bytemuck::cast_slice(xs))?;
+            self.kids_len = self.kids_len.checked_add(xs.len() as u32).expect("flat trie kids fit in u32");
+        }
+        Ok(())
+    }
+
+    #[inline]
+    fn push_kid(&mut self, k: Kid) -> std::io::Result<()> {
+        use std::io::Write;
+        self.kids.write_all(bytemuck::bytes_of(&k))?;
+        self.kids_len = self.kids_len.checked_add(1).expect("flat trie kids fit in u32");
+        Ok(())
+    }
+
+    #[inline]
+    fn extend_table(&mut self, xs: &[u32]) -> std::io::Result<()> {
+        use std::io::Write;
+        if !xs.is_empty() {
+            self.table.write_all(bytemuck::cast_slice(xs))?;
+            self.table_len = self.table_len.checked_add(xs.len() as u32).expect("flat trie table fits in u32");
+        }
+        Ok(())
+    }
+
+    /// Append `vals`, `kids`, and `table` immediately after `nodes` in `out`, returning `(offset, byte_len)` for
+    /// `[nodes, vals, kids, table]`.
+    pub(crate) fn finish_into<W: std::io::Write>(self, out: &mut W) -> std::io::Result<[(u32, u32); 4]> {
+        use std::io::{Seek, SeekFrom};
+        let nodes_bytes = u32::try_from(self.nodes_len as usize * std::mem::size_of::<FlatNode>()).expect("nodes bytes fit in u32");
+        let vals_bytes = u32::try_from(self.vals_len as usize * std::mem::size_of::<u32>()).expect("vals bytes fit in u32");
+        let kids_bytes = u32::try_from(self.kids_len as usize * std::mem::size_of::<Kid>()).expect("kids bytes fit in u32");
+        let table_bytes = u32::try_from(self.table_len as usize * std::mem::size_of::<u32>()).expect("table bytes fit in u32");
+
+        let mut at = self.nodes_off.checked_add(nodes_bytes).expect("flat trie offset fits in u32");
+        let vals_off = at;
+        let mut vf = self.vals.into_inner().map_err(|e| e.into_error())?;
+        vf.seek(SeekFrom::Start(0))?;
+        let copied = std::io::copy(&mut vf, out)?;
+        debug_assert_eq!(copied, vals_bytes as u64);
+        drop(vf);
+        at = at.checked_add(vals_bytes).expect("flat trie offset fits in u32");
+
+        let kids_off = at;
+        let mut kf = self.kids.into_inner().map_err(|e| e.into_error())?;
+        kf.seek(SeekFrom::Start(0))?;
+        let copied = std::io::copy(&mut kf, out)?;
+        debug_assert_eq!(copied, kids_bytes as u64);
+        drop(kf);
+        at = at.checked_add(kids_bytes).expect("flat trie offset fits in u32");
+
+        let table_off = at;
+        let mut tf = self.table.into_inner().map_err(|e| e.into_error())?;
+        tf.seek(SeekFrom::Start(0))?;
+        let copied = std::io::copy(&mut tf, out)?;
+        debug_assert_eq!(copied, table_bytes as u64);
+        drop(tf);
+
+        Ok([(self.nodes_off, nodes_bytes), (vals_off, vals_bytes), (kids_off, kids_bytes), (table_off, table_bytes)])
+    }
+}
+
+/// Streaming version of [`flatten_merged`]: produces identical bytes directly into `out` and `stream` without
+/// materializing full-file arrays in heap memory.
+pub(crate) fn flatten_merged_stream<W: std::io::Write>(
+    flat: Option<FlatTrie<'_>>,
+    added: Option<&Trie>,
+    added_from: u32,
+    out: &mut W,
+    stream: &mut FlatStream,
+    scratch: &mut FlattenScratch,
+) -> std::io::Result<(u32, u32)> {
+    let added = added.filter(|a| !a.is_empty());
+    match (flat, added) {
+        (None, None) => {
+            let start = stream.nodes_len;
+            stream.push_node(out, FlatNode {
+                vals_start: stream.vals_len,
+                vals_len: 0,
+                star: u32::MAX,
+                kids_start: stream.kids_len,
+                kids_len: 0,
+                table_start: stream.table_len,
+                table_len: 0,
+            })?;
+            Ok((start, 1))
+        }
+        (None, Some(a)) => {
+            assert_eq!(added_from, 0, "added_from without a mapped base");
+            let start = stream.nodes_len;
+            for node in &a.nodes {
+                let kids_start = stream.kids_len;
+                for &(k, c) in node.children.iter() {
+                    stream.push_kid(Kid { key: k.rec(), node: c })?;
+                }
+                let table_start = stream.table_len;
+                let table_len = if node.children.len() >= INDEX_MIN { (2 * node.children.len()).next_power_of_two() as u32 } else { 0 };
+                if table_len > 0 {
+                    scratch.table.clear();
+                    scratch.table.resize(table_len as usize, 0);
+                    for (j, &(k, _)) in node.children.iter().enumerate() {
+                        let mut i = k.rec().slot(table_len);
+                        while scratch.table[i] != 0 {
+                            i = (i + 1) & (table_len as usize - 1);
+                        }
+                        scratch.table[i] = kids_start + j as u32 + 1;
+                    }
+                    stream.extend_table(&scratch.table)?;
+                }
+                let vals_start = stream.vals_len;
+                stream.extend_vals(&node.vals)?;
+                stream.push_node(out, FlatNode {
+                    vals_start,
+                    vals_len: node.vals.len() as u32,
+                    star: node.star.unwrap_or(u32::MAX),
+                    kids_start,
+                    kids_len: node.children.len() as u32,
+                    table_start,
+                    table_len,
+                })?;
+            }
+            Ok((start, a.nodes.len() as u32))
+        }
+        (Some(f), None) => {
+            let start = stream.nodes_len;
+            for n in f.nodes {
+                let vals_start = stream.vals_len;
+                stream.extend_vals(&f.vals[n.vals_start as usize..(n.vals_start + n.vals_len) as usize])?;
+                let kids_start = stream.kids_len;
+                stream.extend_kids(&f.kids[n.kids_start as usize..(n.kids_start + n.kids_len) as usize])?;
+                let table_start = stream.table_len;
+                if n.table_len > 0 {
+                    scratch.table.clear();
+                    scratch.table.extend(
+                        f.table[n.table_start as usize..(n.table_start + n.table_len) as usize].iter().map(|&s| {
+                            if s == 0 { 0 } else { (s - 1 - n.kids_start) + kids_start + 1 }
+                        }),
+                    );
+                    stream.extend_table(&scratch.table)?;
+                }
+                stream.push_node(out, FlatNode {
+                    vals_start, vals_len: n.vals_len, star: n.star, kids_start, kids_len: n.kids_len, table_start, table_len: n.table_len,
+                })?;
+            }
+            Ok((start, f.nodes.len() as u32))
+        }
+        (Some(f), Some(a)) => {
+            const NONE: u32 = u32::MAX;
+            let start = stream.nodes_len;
+            scratch.queue.clear();
+            scratch.queue.push_back((0, 0));
+            let mut next_id = 1u32;
+            while let Some((fn_raw, an_raw)) = scratch.queue.pop_front() {
+                let fn_opt = (fn_raw != NONE).then_some(fn_raw);
+                let an_opt = (an_raw != NONE).then_some(an_raw);
+                let vals_start = stream.vals_len;
+                if let Some(fn_id) = fn_opt {
+                    stream.extend_vals(f.vals(fn_id))?;
+                }
+                if let Some(an_id) = an_opt {
+                    for &v in a.vals(an_id) {
+                        stream.push_val(added_from + v)?;
+                    }
+                }
+                let vals_len = stream.vals_len - vals_start;
+                let f_star = fn_opt.and_then(|n| f.star(n));
+                let a_star = an_opt.and_then(|n| a.star(n));
+                let star = if f_star.is_some() || a_star.is_some() {
+                    let id = next_id;
+                    next_id += 1;
+                    scratch.queue.push_back((f_star.unwrap_or(NONE), a_star.unwrap_or(NONE)));
+                    id
+                } else {
+                    NONE
+                };
+                scratch.merged_kids.clear();
+                if let Some(fn_id) = fn_opt {
+                    let fx = &f.nodes[fn_id as usize];
+                    for kd in &f.kids[fx.kids_start as usize..(fx.kids_start + fx.kids_len) as usize] {
+                        let a_child = an_opt.and_then(|an_id| a.child(an_id, Key::of_rec(kd.key)));
+                        let id = next_id;
+                        next_id += 1;
+                        scratch.queue.push_back((kd.node, a_child.unwrap_or(NONE)));
+                        scratch.merged_kids.push((kd.key, id));
+                    }
+                }
+                if let Some(an_id) = an_opt {
+                    for (k, a_child) in a.children(an_id) {
+                        if fn_opt.is_some_and(|fn_id| f.child(fn_id, k).is_some()) {
+                            continue;
+                        }
+                        let id = next_id;
+                        next_id += 1;
+                        scratch.queue.push_back((NONE, a_child));
+                        scratch.merged_kids.push((k.rec(), id));
+                    }
+                }
+                let kids_start = stream.kids_len;
+                for &(key, node) in &scratch.merged_kids {
+                    stream.push_kid(Kid { key, node })?;
+                }
+                let kids_len = scratch.merged_kids.len() as u32;
+                let table_start = stream.table_len;
+                let table_len = if scratch.merged_kids.len() >= INDEX_MIN { (2 * scratch.merged_kids.len()).next_power_of_two() as u32 } else { 0 };
+                if table_len > 0 {
+                    scratch.table.clear();
+                    scratch.table.resize(table_len as usize, 0);
+                    for (j, &(k, _)) in scratch.merged_kids.iter().enumerate() {
+                        let mut i = k.slot(table_len);
+                        while scratch.table[i] != 0 {
+                            i = (i + 1) & (table_len as usize - 1);
+                        }
+                        scratch.table[i] = kids_start + j as u32 + 1;
+                    }
+                    stream.extend_table(&scratch.table)?;
+                }
+                stream.push_node(out, FlatNode { vals_start, vals_len, star, kids_start, kids_len, table_start, table_len })?;
+            }
+            Ok((start, next_id))
+        }
+    }
+}
+
 impl Meta {
     /// Lean's `DiscrTree.reduceDT`.
     pub(crate) fn dt_reduce(&mut self, e: Expr, root: bool) -> R<Expr> {
@@ -1059,6 +1396,7 @@ impl Meta {
         Ok(r)
     }
     fn dt_key_args_mode_go(&mut self, e: Expr, root: bool, is_match: bool) -> R<(Key, Vec<Expr>)> {
+        crate::units::unit(crate::units::Path::Discr);
         let e = self.dt_reduce(e, root)?;
         if !root && let Some(k) = self.numeral_key(e) {
             return Ok((k, Vec::new()));
@@ -1072,21 +1410,21 @@ impl Meta {
             E::Const(c, _) => {
                 if self.cfg.stuck_ex && self.st.has_mvar(e) {
                     if self.info.red(c) == crate::info::Red::Reducible {
-                        return Err(Ex::Stuck);
+                        return Err(Ex::stuck());
                     }
                     if let Some(mi) = self.info.matchers.get(&c) {
                         let first = (mi.num_params + 1) as usize;
                         let n = mi.num_discrs as usize;
                         if args.iter().skip(first).take(n).any(|&a| self.st.has_mvar(a)) {
-                            return Err(Ex::Stuck);
+                            return Err(Ex::stuck());
                         }
-                    } else if matches!(self.const_kind(c), Some(crate::env::Kind::Rec { .. })) {
-                        return Err(Ex::Stuck);
+                    } else if self.const_kind_tag(c) == Some(crate::env::Kind::RECURSOR) {
+                        return Err(Ex::stuck());
                     }
                 }
                 Ok((Key::Const(c, args.len() as u32), rev))
             }
-            E::FVar(x) => Ok((Key::FVar(x, args.len() as u32), rev)),
+            E::FVar(x) => Ok((Key::FVar(self.st.fvar_root(x), args.len() as u32), rev)),
             E::MVar(m) => {
                 if is_match {
                     return Ok((Key::Other, Vec::new()));
@@ -1112,6 +1450,27 @@ impl Meta {
 
     /// Candidates of the instance trie (mapped base + overlay) that may unify with `e`, in Lean's traversal order.
     pub fn dt_get_unify_inst(&mut self, trie: &InstTrie, e: Expr) -> R<Vec<u32>> {
+        let found = self.uncounted_match(|m| m.dt_get_unify_inst_go(trie, e))?;
+        // The candidates are the visible instances.
+        for _ in &found {
+            crate::units::unit(crate::units::Path::Discr);
+        }
+        Ok(found)
+    }
+
+    /// A match in a trie counts one unit, and what it does inside counts nothing: a lane process's tries hold the
+    /// entries of every module it loaded, filtered by visibility only at the leaves, so the probes, the keys computed
+    /// on the way down and their reductions depend on the modules the process ran before (ideas/heartbeats.md,
+    /// rule 6). The callers that filter by visibility count a unit per visible candidate.
+    fn uncounted_match<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let saved = crate::units::by_path();
+        let r = f(self);
+        crate::units::restore(saved);
+        crate::units::unit(crate::units::Path::Discr);
+        r
+    }
+
+    fn dt_get_unify_inst_go(&mut self, trie: &InstTrie, e: Expr) -> R<Vec<u32>> {
         let Some(base) = &trie.base else {
             return self.dt_get_unify(&trie.added, e);
         };
@@ -1371,11 +1730,15 @@ impl Meta {
     /// Lean's `getMatch`: the values of patterns that `e` is an instance of, at reducible
     /// transparency.
     pub fn dt_get_match<Tr: TrieRead + ?Sized>(&mut self, trie: &Tr, e: Expr) -> R<Vec<u32>> {
-        Ok(self.dt_get_match_core(trie, e)?.1)
+        self.uncounted_match(|m| Ok(m.dt_get_match_core(trie, e)?.1))
     }
 
     /// Lean's `getMatchLiberal` visits the star root and then every leaf beneath the matching root.
     pub fn dt_get_match_liberal<Tr: MatchTree + ?Sized>(&mut self, trie: &Tr, e: Expr) -> R<Vec<(Tr::Value, u32)>> {
+        self.uncounted_match(|m| m.dt_get_match_liberal_go(trie, e))
+    }
+
+    fn dt_get_match_liberal_go<Tr: MatchTree + ?Sized>(&mut self, trie: &Tr, e: Expr) -> R<Vec<(Tr::Value, u32)>> {
         self.with_transparency(T::Reducible, |m| {
             let reduced = m.dt_reduce(e, true)?;
             let (_, args) = m.st.app_args(reduced);
@@ -1442,6 +1805,10 @@ impl Meta {
     /// Lean's `getMatchWithExtra`: matches of `e` and of its application prefixes, with the number of
     /// arguments left out.
     pub(crate) fn dt_get_match_with_extra<Tr: MatchTree + ?Sized>(&mut self, trie: &Tr, e: Expr) -> R<Vec<(Tr::Value, u32)>> {
+        self.uncounted_match(|m| m.dt_get_match_with_extra_go(trie, e))
+    }
+
+    fn dt_get_match_with_extra_go<Tr: MatchTree + ?Sized>(&mut self, trie: &Tr, e: Expr) -> R<Vec<(Tr::Value, u32)>> {
         let (k, found) = self.dt_get_match_core(trie, e)?;
         let mut out: Vec<_> = found.into_iter().map(|v| (v, 0)).collect();
         if !matches!(self.st.get(e), E::App(..)) || !trie.may_match_prefix(k) {
@@ -1715,6 +2082,145 @@ mod tests {
         assert!(lane.added.vals(parent_n).is_empty());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn inst_trie_save_and_map_round_trip() {
+        let dir = std::env::temp_dir().join(format!("leap-inst-save-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let p_empty = dir.join("inst-empty.bin");
+        let p_full = dir.join("inst-full.bin");
+
+        let empty = InstTrie::new();
+        empty.save(&p_empty, 11, 22).unwrap();
+        let mapped_empty = InstTrie::map(&p_empty, 11, 22);
+        assert_eq!(mapped_empty.added_node_count(), 1);
+        assert!(mapped_empty.child_vals(Key::Const(Name(1), 0)).is_empty());
+
+        let mut trie = InstTrie::new();
+        trie.insert(&[Key::Const(Name(7), 0)], 10);
+        trie.insert(&[Key::Const(Name(7), 0)], 20);
+        trie.insert(&[Key::Star, Key::Lit(3)], 30);
+        trie.save(&p_full, 99, 1234).unwrap();
+
+        let mut loaded = InstTrie::map(&p_full, 99, 1234);
+        assert_eq!(loaded.added_node_count(), 1);
+        assert_eq!(loaded.child_vals(Key::Const(Name(7), 0)), vec![10, 20]);
+        loaded.insert(&[Key::Const(Name(7), 0)], 30);
+        assert_eq!(loaded.child_vals(Key::Const(Name(7), 0)), vec![10, 20, 30]);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn flatten_merged_stream_matches_in_memory_byte_for_byte() {
+        let dir = std::env::temp_dir().join(format!("leap-stream-discr-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+
+        let mut base = Trie::new();
+        for i in 0..40 {
+            base.insert(&[Key::Const(Name(i), 1), Key::Star], i);
+        }
+        base.insert(&[Key::Star, Key::Lit(7)], 99);
+        base.insert(&[Key::Const(Name(5), 1), Key::Const(Name(200), 0)], 500);
+        let mut a1 = FlatArrays::default();
+        let (s1, l1) = base.flatten(&mut a1);
+        let flat1 = FlatTrie { nodes: &a1.nodes[s1 as usize..(s1 + l1) as usize], vals: &a1.vals, kids: &a1.kids, table: &a1.table };
+
+        let mut added = Trie::new();
+        added.insert(&[Key::Const(Name(0), 1), Key::Star], 0);
+        added.insert(&[Key::Const(Name(5), 1), Key::Const(Name(201), 0)], 1);
+        for i in 40..65 {
+            added.insert(&[Key::Const(Name(i), 1), Key::Star], i - 35);
+        }
+        added.insert(&[Key::Star, Key::Lit(7)], 30);
+
+        let mut expected = FlatArrays::default();
+        let e0 = flatten_merged(None, None, 0, &mut expected);
+        let e1 = flatten_merged(None, Some(&added), 0, &mut expected);
+        let e2 = flatten_merged(Some(flat1), None, 0, &mut expected);
+        let e3 = flatten_merged(Some(flat1), Some(&added), 100, &mut expected);
+
+        let out_path = dir.join("stream-out.bin");
+        let ranges = {
+            let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(&out_path).unwrap();
+            let mut w = std::io::BufWriter::with_capacity(1 << 16, file);
+            let mut stream = FlatStream::new(&dir, 0).unwrap();
+            let mut scratch = FlattenScratch::default();
+            let r0 = flatten_merged_stream(None, None, 0, &mut w, &mut stream, &mut scratch).unwrap();
+            let r1 = flatten_merged_stream(None, Some(&added), 0, &mut w, &mut stream, &mut scratch).unwrap();
+            let r2 = flatten_merged_stream(Some(flat1), None, 0, &mut w, &mut stream, &mut scratch).unwrap();
+            let r3 = flatten_merged_stream(Some(flat1), Some(&added), 100, &mut w, &mut stream, &mut scratch).unwrap();
+            assert_eq!((r0, r1, r2, r3), (e0, e1, e2, e3));
+            let ranges = stream.finish_into(&mut w).unwrap();
+            std::io::Write::flush(&mut w).unwrap();
+            ranges
+        };
+        let bytes = std::fs::read(&out_path).unwrap();
+        let slice = |(off, len): (u32, u32)| &bytes[off as usize..(off + len) as usize];
+        assert_eq!(slice(ranges[0]), bytemuck::cast_slice::<FlatNode, u8>(&expected.nodes));
+        assert_eq!(slice(ranges[1]), bytemuck::cast_slice::<u32, u8>(&expected.vals));
+        assert_eq!(slice(ranges[2]), bytemuck::cast_slice::<Kid, u8>(&expected.kids));
+        assert_eq!(slice(ranges[3]), bytemuck::cast_slice::<u32, u8>(&expected.table));
+
+        // Also check MappedFlatTrie::save file matches the exact in-memory header + arrays layout.
+        let p_save = dir.join("inst-merged.bin");
+        MappedFlatTrie::save(Some(flat1), &added, &p_save, 42, 99).unwrap();
+        let mut ref_arrays = FlatArrays::default();
+        flatten_merged(Some(flat1), Some(&added), 0, &mut ref_arrays);
+        let parts: [&[u8]; 4] = [
+            bytemuck::cast_slice(&ref_arrays.nodes),
+            bytemuck::cast_slice(&ref_arrays.vals),
+            bytemuck::cast_slice(&ref_arrays.kids),
+            bytemuck::cast_slice(&ref_arrays.table),
+        ];
+        let mut expected_file = Vec::new();
+        expected_file.extend_from_slice(INST_TRIE_MAGIC);
+        expected_file.extend_from_slice(&42u64.to_le_bytes());
+        expected_file.extend_from_slice(&99u64.to_le_bytes());
+        let mut at = 56u32;
+        for p in parts {
+            expected_file.extend_from_slice(&at.to_le_bytes());
+            expected_file.extend_from_slice(&(p.len() as u32).to_le_bytes());
+            at += p.len() as u32;
+        }
+        for p in parts {
+            expected_file.extend_from_slice(p);
+        }
+        assert_eq!(std::fs::read(&p_save).unwrap(), expected_file);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn fvar_key_uses_canonical_fvar_root_for_aliased_locals() {
+        let st = crate::env::Store::empty();
+        let mut m = Meta::new(st, crate::env::Env::new(Vec::new()), crate::info::Info::default());
+        let u1 = m.st.lv.succ(crate::level::LevelStore::ZERO);
+        let type0 = m.st.sort(u1);
+        let a_name = m.st.names.of("A");
+        let a_ty = m.push_local(a_name, type0, None, crate::expr::BI::Default, false);
+        let x_name = m.st.names.of("x");
+        let root_e = m.push_local(x_name, a_ty, None, crate::expr::BI::Default, false);
+        let root_id = m.fvar_id(root_e);
+        let alias_e = m.push_local(x_name, a_ty, None, crate::expr::BI::Default, false);
+        let alias_id = m.fvar_id(alias_e);
+        m.st.fvar_alias.insert(alias_id, root_id);
+
+        let f_name = m.st.names.of("f");
+        let f_ty = m.st.pi(x_name, crate::expr::BI::Default, a_ty, a_ty);
+        let f_e = m.push_local(f_name, f_ty, None, crate::expr::BI::Default, false);
+        let root_app = m.st.app(f_e, root_e);
+        let alias_app = m.st.app(f_e, alias_e);
+
+        let mut trie = Trie::new();
+        let root_keys = m.dt_path(root_app).unwrap();
+        let alias_keys = m.dt_path(alias_app).unwrap();
+        assert_eq!(root_keys, alias_keys);
+        assert!(root_keys.contains(&Key::FVar(root_id, 0)));
+
+        trie.insert(&root_keys, 7);
+        assert_eq!(m.dt_get_match(&trie, alias_app).unwrap(), vec![7]);
+        assert_eq!(m.dt_get_match(&trie, root_app).unwrap(), vec![7]);
     }
 }
 

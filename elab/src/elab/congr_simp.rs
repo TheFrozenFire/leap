@@ -260,13 +260,26 @@ impl<C: Core> Elab<C> {
                 }
                 Ok(())
             }
-            E::Lam(x, bi, d, b) => {
-                let xv = self.m.push_local(x, d, None, bi, false);
-                let b = self.m.st().instantiate1(b, xv);
-                self.realize_simp_congrs_go(b, stop, seen)
-            }
-            E::Let(_, _, v, b, _) => {
-                let b = self.m.st().instantiate1(b, v);
+            E::Lam(..) | E::Let(..) => {
+                let mut subst: smallvec::SmallVec<[Expr; 8]> = smallvec::SmallVec::new();
+                let mut cur = e;
+                loop {
+                    match self.m.st_ref().get(cur) {
+                        E::Lam(x, bi, d, b) => {
+                            let d = self.m.st().instantiate_rev(d, &subst);
+                            let xv = self.m.push_local(x, d, None, bi, false);
+                            subst.push(xv);
+                            cur = b;
+                        }
+                        E::Let(_, _, v, b, _) => {
+                            let v = self.m.st().instantiate_rev(v, &subst);
+                            subst.push(v);
+                            cur = b;
+                        }
+                        _ => break,
+                    }
+                }
+                let b = self.m.st().instantiate_rev(cur, &subst);
                 self.realize_simp_congrs_go(b, stop, seen)
             }
             E::MData(_, x) | E::Proj(_, _, x) => self.realize_simp_congrs_go(x, stop, seen),

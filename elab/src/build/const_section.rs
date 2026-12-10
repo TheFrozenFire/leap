@@ -13,6 +13,9 @@ use bytemuck::{Pod, Zeroable};
 use num_bigint::{BigInt, BigUint, Sign};
 use rustc_hash::FxHashMap;
 
+/// The type, or value, of a constant [`ConstSection::decode_const_shell`] decoded: no term.
+pub(crate) const UNDECODED_TYPE: Expr = Expr(u32::MAX);
+
 pub(crate) const MAGIC: &[u8; 8] = b"leapcst\0";
 const VERSION: u32 = 1;
 const HEADER_LEN: usize = 128;
@@ -42,13 +45,61 @@ struct LocalLevel {
 /// constants decoded from one artifact share common names, levels and subterms without scanning the whole module.
 #[derive(Default)]
 pub(crate) struct DecodeMemo {
-    pub(crate) names: FxHashMap<u32, Name>,
-    pub(crate) levels: FxHashMap<u32, Level>,
-    pub(crate) level_lists: FxHashMap<u32, Levels>,
-    pub(crate) bignats: FxHashMap<u32, u32>,
-    pub(crate) strs: FxHashMap<u32, u32>,
-    pub(crate) kvs: FxHashMap<u32, KV>,
-    pub(crate) exprs: FxHashMap<u32, Expr>,
+    pub(crate) names: MemoMap<Name>,
+    pub(crate) levels: MemoMap<Level>,
+    pub(crate) level_lists: MemoMap<Levels>,
+    pub(crate) bignats: MemoMap<u32>,
+    pub(crate) strs: MemoMap<u32>,
+    pub(crate) kvs: MemoMap<KV>,
+    pub(crate) exprs: MemoMap<Expr>,
+}
+
+impl DecodeMemo {
+    /// In a forked lane: what the memo holds becomes a base the lane only reads (its pages stay the zygote's), and the
+    /// lane's own entries go into tables of its own.
+    pub(crate) fn freeze_for_lane(&mut self) {
+        self.names.freeze();
+        self.levels.freeze();
+        self.level_lists.freeze();
+        self.bignats.freeze();
+        self.strs.freeze();
+        self.kvs.freeze();
+        self.exprs.freeze();
+    }
+}
+
+/// A memo table by section-local ID: a read-only base a lane inherited, and the entries made since.
+pub(crate) struct MemoMap<V> {
+    base: Option<std::rc::Rc<FxHashMap<u32, V>>>,
+    own: FxHashMap<u32, V>,
+}
+
+impl<V> Default for MemoMap<V> {
+    fn default() -> Self { Self { base: None, own: FxHashMap::default() } }
+}
+
+impl<V> MemoMap<V> {
+    pub(crate) fn get(&self, id: &u32) -> Option<&V> {
+        self.own.get(id).or_else(|| self.base.as_ref()?.get(id))
+    }
+    pub(crate) fn contains_key(&self, id: &u32) -> bool {
+        self.get(id).is_some()
+    }
+    pub(crate) fn insert(&mut self, id: u32, v: V) {
+        self.own.insert(id, v);
+    }
+    /// The entries so far become the base, read and never written again. A memo is frozen once, in its lane.
+    fn freeze(&mut self) {
+        assert!(self.base.is_none(), "a decode memo frozen twice");
+        self.base = Some(std::rc::Rc::new(std::mem::take(&mut self.own)));
+    }
+}
+
+impl<V> std::ops::Index<&u32> for MemoMap<V> {
+    type Output = V;
+    fn index(&self, id: &u32) -> &V {
+        self.get(id).expect("a memoized section ID")
+    }
 }
 
 /// Callbacks for interning decoded values into a `Store` (either `&mut Store` for eager full-module decode or `&Store`
@@ -93,17 +144,22 @@ struct Writer<'a> {
 
     expr_map: FxHashMap<Expr, u32>,
     nodes: Vec<Node>,
+    name_chain: Vec<Name>,
+    level_stack: Vec<(Level, bool)>,
+    expr_stack: Vec<(Expr, bool)>,
 }
 
 impl<'a> Writer<'a> {
-    fn new(st: &'a Store) -> Self {
+    fn new(st: &'a Store, const_hint: usize) -> Self {
+        let name_cap = const_hint.saturating_mul(4).max(32);
+        let expr_cap = const_hint.saturating_mul(16).max(64);
         let mut w = Self {
             st,
-            name_map: FxHashMap::default(),
-            names: vec![LocalName { pre: 0, num: 0, val: 0 }],
-            sym_map: FxHashMap::default(),
-            sym_ends: Vec::new(),
-            sym_bytes: Vec::new(),
+            name_map: FxHashMap::with_capacity_and_hasher(name_cap, Default::default()),
+            names: { let mut v = Vec::with_capacity(name_cap); v.push(LocalName { pre: 0, num: 0, val: 0 }); v },
+            sym_map: FxHashMap::with_capacity_and_hasher(name_cap, Default::default()),
+            sym_ends: Vec::with_capacity(name_cap),
+            sym_bytes: Vec::with_capacity(name_cap * 8),
             level_map: FxHashMap::default(),
             levels: vec![LocalLevel { tag: 0, a: 0, b: 0 }],
             level_list_map: FxHashMap::default(),
@@ -118,8 +174,11 @@ impl<'a> Writer<'a> {
             kv_map: FxHashMap::default(),
             kv_offsets: Vec::new(),
             kv_bytes: Vec::new(),
-            expr_map: FxHashMap::default(),
-            nodes: Vec::new(),
+            expr_map: FxHashMap::with_capacity_and_hasher(expr_cap, Default::default()),
+            nodes: Vec::with_capacity(expr_cap),
+            name_chain: Vec::with_capacity(16),
+            level_stack: Vec::with_capacity(16),
+            expr_stack: Vec::with_capacity(256),
         };
         w.name_map.insert(Name::ANON, 0);
         w.level_map.insert(LevelStore::ZERO, 0);
@@ -143,14 +202,17 @@ impl<'a> Writer<'a> {
         if let Some(&local) = self.name_map.get(&n) {
             return local;
         }
-        let mut chain = Vec::new();
+        let base = self.name_chain.len();
         let mut cur = n;
-        while !self.name_map.contains_key(&cur) {
-            chain.push(cur);
+        let mut pre = loop {
+            if let Some(&p) = self.name_map.get(&cur) {
+                break p;
+            }
+            self.name_chain.push(cur);
             cur = self.st.names.prefix(cur);
-        }
-        let mut pre = self.name_map[&cur];
-        for cur in chain.into_iter().rev() {
+        };
+        while self.name_chain.len() > base {
+            let cur = self.name_chain.pop().unwrap();
             let entry = match self.st.names.part(cur) {
                 Part::Str(s) => LocalName { pre, num: 0, val: u64::from(self.sym(s)) },
                 Part::Num(k) => LocalName { pre, num: 1, val: k },
@@ -167,24 +229,30 @@ impl<'a> Writer<'a> {
         if let Some(&local) = self.level_map.get(&l) {
             return local;
         }
-        let mut stack = vec![(l, false)];
-        while let Some((x, ready)) = stack.pop() {
+        let base = self.level_stack.len();
+        self.level_stack.push((l, false));
+        while self.level_stack.len() > base {
+            let (x, ready) = self.level_stack.pop().unwrap();
             if self.level_map.contains_key(&x) {
                 continue;
             }
             let node = self.st.lv.get(x);
             if !ready {
-                stack.push((x, true));
                 match node {
-                    LNode::Succ(a) => stack.push((a, false)),
+                    LNode::Succ(a) => {
+                        self.level_stack.push((x, true));
+                        self.level_stack.push((a, false));
+                        continue;
+                    }
                     LNode::Max(a, b) | LNode::IMax(a, b) => {
-                        stack.push((b, false));
-                        stack.push((a, false));
+                        self.level_stack.push((x, true));
+                        self.level_stack.push((b, false));
+                        self.level_stack.push((a, false));
+                        continue;
                     }
                     LNode::Zero | LNode::Param(_) => {}
                     LNode::MVar(_) => panic!("a module's output mentions a universe metavariable"),
                 }
-                continue;
             }
             let entry = match node {
                 LNode::Zero => unreachable!("zero is level 0"),
@@ -301,22 +369,41 @@ impl<'a> Writer<'a> {
         if let Some(&local) = self.expr_map.get(&e) {
             return local;
         }
-        let mut stack = vec![(e, false)];
-        while let Some((x, ready)) = stack.pop() {
+        self.expr_stack.clear();
+        self.expr_stack.push((e, false));
+        while let Some((x, ready)) = self.expr_stack.pop() {
             if self.expr_map.contains_key(&x) {
                 continue;
             }
             let node = self.st.ex.get(x);
             if !ready {
-                stack.push((x, true));
                 match node {
-                    E::App(f, a) => { stack.push((a, false)); stack.push((f, false)); }
-                    E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => { stack.push((b, false)); stack.push((t, false)); }
-                    E::Let(_, t, v, b, _) => { stack.push((b, false)); stack.push((v, false)); stack.push((t, false)); }
-                    E::Proj(_, _, y) | E::MData(_, y) => stack.push((y, false)),
+                    E::App(f, a) => {
+                        self.expr_stack.push((x, true));
+                        self.expr_stack.push((a, false));
+                        self.expr_stack.push((f, false));
+                        continue;
+                    }
+                    E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => {
+                        self.expr_stack.push((x, true));
+                        self.expr_stack.push((b, false));
+                        self.expr_stack.push((t, false));
+                        continue;
+                    }
+                    E::Let(_, t, v, b, _) => {
+                        self.expr_stack.push((x, true));
+                        self.expr_stack.push((b, false));
+                        self.expr_stack.push((v, false));
+                        self.expr_stack.push((t, false));
+                        continue;
+                    }
+                    E::Proj(_, _, y) | E::MData(_, y) => {
+                        self.expr_stack.push((x, true));
+                        self.expr_stack.push((y, false));
+                        continue;
+                    }
                     _ => {}
                 }
-                continue;
             }
             let local_e = match node {
                 E::BVar(i) => E::BVar(i),
@@ -386,7 +473,7 @@ fn pad(out: &mut Vec<u8>, align: usize) {
 
 /// Encode a module's constants, `wf`, and `structural` equation sources into the random-access binary layout.
 pub(crate) fn write(st: &Store, cs: &[&Const], env: &Env) -> Vec<u8> {
-    let mut w = Writer::new(st);
+    let mut w = Writer::new(st, cs.len());
 
     // Pass 0: intern declaration, wf, and structural names first so `Zygote::install` touches only the name prefix.
     let const_meta: Vec<[u32; 2]> = cs.iter().map(|c| [w.name(c.name), c.lparams.len() as u32]).collect();
@@ -653,10 +740,9 @@ pub(crate) fn write(st: &Store, cs: &[&Const], env: &Env) -> Vec<u8> {
     out
 }
 
-/// Zero-copy view over a mapped `Section::Constants` payload.
+/// Validated header offsets of a mapped `Section::Constants` payload, cached once per mapped module.
 #[derive(Clone, Copy)]
-pub(crate) struct ConstSection<'a> {
-    bytes: &'a [u8],
+pub(crate) struct ConstSectionLayout {
     num_consts: usize,
     num_wf: usize,
     num_structural: usize,
@@ -688,40 +774,8 @@ pub(crate) struct ConstSection<'a> {
     off_nodes: usize,
 }
 
-struct Cursor<'a>(&'a [u8], usize);
-
-impl<'a> Cursor<'a> {
-    #[inline]
-    fn u32(&mut self) -> u32 {
-        let x = u32::from_le_bytes(self.0[self.1..self.1 + 4].try_into().unwrap());
-        self.1 += 4;
-        x
-    }
-    #[inline]
-    fn byte(&mut self) -> u8 {
-        let x = self.0[self.1];
-        self.1 += 1;
-        x
-    }
-    #[inline]
-    fn take(&mut self, n: usize) -> &'a [u8] {
-        let s = &self.0[self.1..self.1 + n];
-        self.1 += n;
-        s
-    }
-    fn u32s(&mut self) -> Vec<u32> {
-        let n = self.u32() as usize;
-        (0..n).map(|_| self.u32()).collect()
-    }
-    fn fixed_params(&mut self) -> (Vec<Vec<Option<u32>>>, Vec<Vec<Vec<u32>>>) {
-        let perms = (0..self.u32()).map(|_| (0..self.u32()).map(|_| self.u32().checked_sub(1)).collect()).collect();
-        let rev_deps = (0..self.u32()).map(|_| (0..self.u32()).map(|_| (0..self.u32()).map(|_| self.u32()).collect()).collect()).collect();
-        (perms, rev_deps)
-    }
-}
-
-impl<'a> ConstSection<'a> {
-    pub(crate) fn parse(bytes: &'a [u8]) -> Result<Self, String> {
+impl ConstSectionLayout {
+    pub(crate) fn parse(bytes: &[u8]) -> Result<Self, String> {
         if bytes.len() < HEADER_LEN || &bytes[..8] != MAGIC {
             return Err("not a random-access constants section".into());
         }
@@ -734,7 +788,6 @@ impl<'a> ConstSection<'a> {
             return Err(format!("constants section version {}, expected {VERSION}", w[0]));
         }
         let s = Self {
-            bytes,
             num_consts: w[1] as usize,
             num_wf: w[2] as usize,
             num_structural: w[3] as usize,
@@ -788,12 +841,106 @@ impl<'a> ConstSection<'a> {
         }
         Ok(s)
     }
+}
+
+/// Zero-copy view over a mapped `Section::Constants` payload.
+#[derive(Clone, Copy)]
+pub(crate) struct ConstSection<'a> {
+    bytes: &'a [u8],
+    layout: ConstSectionLayout,
+}
+
+impl std::ops::Deref for ConstSection<'_> {
+    type Target = ConstSectionLayout;
+    #[inline]
+    fn deref(&self) -> &ConstSectionLayout {
+        &self.layout
+    }
+}
+
+struct Cursor<'a>(&'a [u8], usize);
+
+/// A constant record's head ([`ConstSection::record_head`]).
+struct RecordHead<'a> {
+    name: u32,
+    lparams: Cursor<'a>,
+    ty: u32,
+    flags: u32,
+    rest: Cursor<'a>,
+}
+
+impl<'a> Cursor<'a> {
+    #[inline]
+    fn u32(&mut self) -> u32 {
+        let x = u32::from_le_bytes(self.0[self.1..self.1 + 4].try_into().unwrap());
+        self.1 += 4;
+        x
+    }
+    #[inline]
+    fn byte(&mut self) -> u8 {
+        let x = self.0[self.1];
+        self.1 += 1;
+        x
+    }
+    #[inline]
+    fn take(&mut self, n: usize) -> &'a [u8] {
+        let s = &self.0[self.1..self.1 + n];
+        self.1 += n;
+        s
+    }
+    fn u32s(&mut self) -> Vec<u32> {
+        let n = self.u32() as usize;
+        (0..n).map(|_| self.u32()).collect()
+    }
+    fn fixed_params(&mut self) -> (Vec<Vec<Option<u32>>>, Vec<Vec<Vec<u32>>>) {
+        let perms = (0..self.u32()).map(|_| (0..self.u32()).map(|_| self.u32().checked_sub(1)).collect()).collect();
+        let rev_deps = (0..self.u32()).map(|_| (0..self.u32()).map(|_| (0..self.u32()).map(|_| self.u32()).collect()).collect()).collect();
+        (perms, rev_deps)
+    }
+}
+
+impl<'a> ConstSection<'a> {
+    pub(crate) fn parse(bytes: &'a [u8]) -> Result<Self, String> {
+        Ok(Self { bytes, layout: ConstSectionLayout::parse(bytes)? })
+    }
+
+    #[inline]
+    pub(crate) fn from_layout(bytes: &'a [u8], layout: ConstSectionLayout) -> Self {
+        Self { bytes, layout }
+    }
 
     pub(crate) fn const_count(&self) -> usize { self.num_consts }
     pub(crate) fn wf_count(&self) -> usize { self.num_wf }
     pub(crate) fn structural_count(&self) -> usize { self.num_structural }
     pub(crate) fn non_proof_node_count(&self) -> usize { self.num_non_proof_nodes }
     pub(crate) fn total_node_count(&self) -> usize { self.num_total_nodes }
+
+    /// Prefault only the name-table and declaration-name prefix pages of this section without touching constant bodies
+    /// or expression nodes (for parallel cold-disk indexing in `deps_snapshot`).
+    pub(crate) fn prefault_index(&self) {
+        let touch = |start: usize, len: usize| {
+            let end = start.saturating_add(len).min(self.bytes.len());
+            let mut p = start;
+            let mut acc = 0u8;
+            while p < end {
+                acc ^= self.bytes[p];
+                p += 4096;
+            }
+            if end > start {
+                acc ^= self.bytes[end - 1];
+            }
+            std::hint::black_box(acc);
+        };
+        touch(self.off_const_names, self.num_consts * 8);
+        touch(self.off_wf_names, self.num_wf * 4);
+        touch(self.off_structural_names, self.num_structural * 4);
+        touch(self.off_name_nodes, self.num_names * size_of::<LocalName>());
+        touch(self.off_sym_ends, self.num_syms * 4);
+        if self.num_syms > 0 {
+            let sym_bytes_len = self.u32_at(self.off_sym_ends, self.num_syms - 1) as usize;
+            touch(self.off_sym_bytes, sym_bytes_len);
+        }
+    }
 
     #[inline]
     fn u32_at(&self, off: usize, i: usize) -> u32 {
@@ -835,7 +982,7 @@ impl<'a> ConstSection<'a> {
     pub(crate) fn decode_name(&self, id: u32, sink: &mut impl InternSink, memo: &mut DecodeMemo) -> Name {
         if id == 0 { return Name::ANON; }
         if let Some(&n) = memo.names.get(&id) { return n; }
-        let mut chain = Vec::new();
+        let mut chain = smallvec::SmallVec::<[u32; 8]>::new();
         let mut cur = id;
         while cur != 0 && !memo.names.contains_key(&cur) {
             chain.push(cur);
@@ -1010,15 +1157,116 @@ impl<'a> ConstSection<'a> {
         memo.exprs[&id]
     }
 
+    /// Constant `idx`'s kind as [`ConstSection::decode_const`] reads it ([`Kind::tag`]), without decoding its names or
+    /// terms.
+    pub(crate) fn kind_tag(&self, idx: usize) -> u8 {
+        (self.record_head(idx).flags & 0xff) as u8
+    }
+
+    /// Constant `idx`'s undecoded type node id and flags word, without decoding its names or terms.
+    pub(crate) fn const_type_and_flags(&self, idx: usize) -> (u32, u32) {
+        let head = self.record_head(idx);
+        (head.ty, head.flags)
+    }
+
+    /// View expression node `id` in place without decoding into a [`Store`].
+    #[inline]
+    pub(crate) fn expr_view(&self, id: u32) -> E {
+        self.expr_node(id).view()
+    }
+
+    /// Whether level node `id` might evaluate to `Level.zero` (`0`, `Max`, or `IMax`).
+    #[inline]
+    pub(crate) fn level_maybe_zero(&self, id: u32) -> bool {
+        id == 0 || matches!(self.level_node(id).tag, 2 | 3)
+    }
+
+    /// Look up already-interned name node `id` in `names` without mutating `names`.
+    pub(crate) fn find_name(&self, id: u32, names: &crate::name::Names) -> Option<Name> {
+        if id == 0 { return Some(Name::ANON); }
+        let mut chain = [0u32; 32];
+        let mut len = 0usize;
+        let mut cur = id;
+        while cur != 0 {
+            if len == chain.len() {
+                let mut vec = chain.to_vec();
+                while cur != 0 {
+                    vec.push(cur);
+                    cur = self.name_node(cur).pre;
+                }
+                let mut pre = Name::ANON;
+                for c in vec.into_iter().rev() {
+                    let ln = self.name_node(c);
+                    pre = if ln.num == 0 {
+                        names.find_str(pre, self.sym_str(ln.val as u32))?
+                    } else {
+                        names.find(pre, crate::name::Part::Num(ln.val))?
+                    };
+                }
+                return Some(pre);
+            }
+            chain[len] = cur;
+            len += 1;
+            cur = self.name_node(cur).pre;
+        }
+        let mut pre = Name::ANON;
+        for &c in chain[..len].iter().rev() {
+            let ln = self.name_node(c);
+            pre = if ln.num == 0 {
+                names.find_str(pre, self.sym_str(ln.val as u32))?
+            } else {
+                names.find(pre, crate::name::Part::Num(ln.val))?
+            };
+        }
+        Some(pre)
+    }
+
+    /// Constant `idx`'s record up to its kind's fields: its name's id, a cursor at its universe parameters' ids (a
+    /// count, then the ids), its type's node and its flags word (kind in the low byte), and a cursor after them.
+    fn record_head(&self, idx: usize) -> RecordHead<'_> {
+        let off = self.u32_at(self.off_const_offsets, idx) as usize;
+        let mut c = Cursor(self.bytes, self.off_const_records + off);
+        let name = c.u32();
+        let lparams = Cursor(self.bytes, c.1);
+        let n = c.u32() as usize;
+        c.1 += 4 * n;
+        let ty = c.u32();
+        let flags = c.u32();
+        RecordHead { name, lparams, ty, flags, rest: c }
+    }
+
     /// Decode constant `idx`. When `lazy_module` is `Some(mod_idx)`, a theorem's proof value is NOT decoded and is
     /// returned as `LazyExpr::lazy(mod_idx, proof_node_id)`.
     pub(crate) fn decode_const(&self, idx: usize, lazy_module: Option<u32>, sink: &mut impl InternSink, memo: &mut DecodeMemo) -> Const {
-        let off = self.u32_at(self.off_const_offsets, idx) as usize;
-        let mut c = Cursor(self.bytes, self.off_const_records + off);
-        let name = self.decode_decl_name(c.u32(), sink, memo);
-        let lparams: Vec<Name> = c.u32s().into_iter().map(|id| self.decode_name(id, sink, memo)).collect();
-        let ty = self.decode_expr(c.u32(), sink, memo);
-        let flags = c.u32();
+        self.decode_const_with(idx, lazy_module, true, None, None, sink, memo)
+    }
+
+    /// [`ConstSection::decode_const`] with a definition's or opaque's value left to its node, which it gives, and, unless
+    /// `typed`, the type not decoded either: such a type or value is [`UNDECODED_TYPE`], which no reader may use (a
+    /// lazy value root stands for the value).
+    pub(crate) fn decode_const_shell(&self, idx: usize, lazy_module: Option<u32>, typed: bool, sink: &mut impl InternSink, memo: &mut DecodeMemo) -> (Const, Option<u32>) {
+        let mut value = None;
+        let c = self.decode_const_with(idx, lazy_module, typed, None, Some(&mut value), sink, memo);
+        (c, value)
+    }
+
+    /// [`ConstSection::decode_const_shell`] with `typed = false`, also returning the constant type's artifact node id so
+    /// the caller can wrap it in a lazy root without decoding the type expression.
+    pub(crate) fn decode_lazy_shell(&self, idx: usize, lazy_module: Option<u32>, sink: &mut impl InternSink, memo: &mut DecodeMemo) -> (Const, u32, Option<u32>) {
+        let mut ty_node = 0;
+        let mut value = None;
+        let c = self.decode_const_with(idx, lazy_module, false, Some(&mut ty_node), Some(&mut value), sink, memo);
+        (c, ty_node, value)
+    }
+
+    /// `typed`: the type is decoded; `value_node`: a definition's or opaque's value is not decoded, its node given there.
+    fn decode_const_with(&self, idx: usize, lazy_module: Option<u32>, typed: bool, mut type_node: Option<&mut u32>, mut value_node: Option<&mut Option<u32>>,
+                         sink: &mut impl InternSink, memo: &mut DecodeMemo) -> Const {
+        let RecordHead { name, mut lparams, ty, flags, rest: mut c } = self.record_head(idx);
+        if let Some(slot) = type_node.as_deref_mut() { *slot = ty; }
+        let name = self.decode_decl_name(name, sink, memo);
+        let lparams: Vec<Name> = lparams.u32s().into_iter().map(|id| self.decode_name(id, sink, memo)).collect();
+        let ty = if typed { self.decode_expr(ty, sink, memo) } else { UNDECODED_TYPE };
         let kind_tag = flags & 0xff;
         let unsafe_ = (flags & (1 << 8)) != 0;
         let read_block = |ids: Vec<u32>, sink: &mut dyn FnMut(u32) -> Name| -> Block {
@@ -1029,7 +1277,11 @@ impl<'a> ConstSection<'a> {
             1 => {
                 let partial = (flags & (1 << 9)) != 0;
                 let hkind = (flags >> 10) & 3;
-                let value = self.decode_expr(c.u32(), sink, memo);
+                let node = c.u32();
+                let value = match value_node.as_deref_mut() {
+                    Some(slot) => { *slot = Some(node); UNDECODED_TYPE }
+                    None => self.decode_expr(node, sink, memo),
+                };
                 let hints = match hkind {
                     0 => Hints::Opaque,
                     1 => Hints::Abbrev,
@@ -1050,7 +1302,11 @@ impl<'a> ConstSection<'a> {
                 Kind::Thm { value, all }
             }
             3 => {
-                let value = self.decode_expr(c.u32(), sink, memo);
+                let node = c.u32();
+                let value = match value_node.as_deref_mut() {
+                    Some(slot) => { *slot = Some(node); UNDECODED_TYPE }
+                    None => self.decode_expr(node, sink, memo),
+                };
                 let all_ids = c.u32s();
                 let all = read_block(all_ids, &mut |id| self.decode_name(id, sink, memo));
                 Kind::Opaque { value, all }
@@ -1271,5 +1527,104 @@ mod tests {
             st2.app(a, expected_999)
         };
         assert_eq!(st2.ex.get(resolved), st2.ex.get(expected));
+    }
+
+    #[test]
+    fn kind_tag_is_the_decoded_kind_of_every_record() {
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let u = st.names.of("u");
+        let n = |st: &mut Store, s: &str| st.names.of(s);
+        let t = n(&mut st, "M.T");
+        let t_e = st.cnst(t, &[]);
+        let mk = n(&mut st, "M.T.mk");
+        let consts = [
+            Const { name: n(&mut st, "M.a"), lparams: vec![u], ty: prop, kind: Kind::Axiom, unsafe_: false },
+            Const { name: n(&mut st, "M.d"), lparams: vec![u], ty: prop,
+                kind: Kind::Def { value: prop, hints: Hints::Regular(1), all: Block::Alone, partial: true }, unsafe_: false },
+            Const { name: n(&mut st, "M.t"), lparams: vec![], ty: prop,
+                kind: Kind::Thm { value: LazyExpr::ready(prop), all: Block::Alone }, unsafe_: false },
+            Const { name: n(&mut st, "M.o"), lparams: vec![], ty: prop, kind: Kind::Opaque { value: prop, all: Block::Alone }, unsafe_: true },
+            Const { name: n(&mut st, "Quot"), lparams: vec![u], ty: prop, kind: Kind::Quot(0), unsafe_: false },
+            Const { name: t, lparams: vec![], ty: prop, kind: Kind::Induct { nparams: 0, nindices: 0, all: vec![t], ctors: vec![mk],
+                is_rec: false, reflexive: false, nnested: 0 }, unsafe_: false },
+            Const { name: mk, lparams: vec![], ty: t_e, kind: Kind::Ctor { induct: t, cidx: 0, nparams: 0, nfields: 0 }, unsafe_: false },
+            Const { name: n(&mut st, "M.T.rec"), lparams: vec![u], ty: prop, kind: Kind::Rec { all: vec![t], nparams: 0, nindices: 0,
+                nmotives: 1, nminors: 1, rules: vec![RecRule { ctor: mk, nfields: 0, rhs: prop }], k: false }, unsafe_: false },
+        ];
+        let bytes = write(&st, &consts.iter().collect::<Vec<_>>(), &Env::new(Vec::new()));
+        let sec = ConstSection::parse(&bytes).unwrap();
+        let st2 = Store::empty();
+        let mut memo = DecodeMemo::default();
+        let mut sink = SharedStoreSink { st: &st2 };
+        for i in 0..sec.const_count() {
+            assert_eq!(sec.kind_tag(i), sec.decode_const(i, Some(0), &mut sink, &mut memo).kind.tag(), "record {i}");
+        }
+        assert_eq!(sec.const_count(), consts.len());
+    }
+
+    /// A constant's record decoded with its type and its definition's or opaque's value left to its node (the shell an
+    /// imported `ConstantInfo` is built from without a mapped signature) is the record the full decode gives: the same
+    /// name (a private one included), universe parameters and type, through the same sink and memo, and the value's
+    /// node decodes to the full decode's value.
+    #[test]
+    fn a_typed_shell_is_the_full_decode_with_the_value_deferred() {
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let u = st.names.of("u");
+        let nat = st.names.of("Nat");
+        let nat_e = st.cnst(nat, &[]);
+        let succ = st.names.of("Nat.succ");
+        let succ_e = st.cnst(succ, &[]);
+        let value = st.app(succ_e, nat_e);
+        let private = {
+            let p = st.names.of("_private.M");
+            let p = st.names.num(p, 0);
+            st.names.str(p, "d")
+        };
+        let t = st.names.of("M.T");
+        let mk = st.names.of("M.T.mk");
+        let t_e = st.cnst(t, &[]);
+        let n = |st: &mut Store, s: &str| st.names.of(s);
+        let consts = [
+            Const { name: n(&mut st, "M.a"), lparams: vec![u], ty: prop, kind: Kind::Axiom, unsafe_: false },
+            Const { name: n(&mut st, "M.d"), lparams: vec![u], ty: nat_e,
+                kind: Kind::Def { value, hints: Hints::Regular(3), all: Block::Alone, partial: false }, unsafe_: false },
+            Const { name: private, lparams: vec![], ty: nat_e,
+                kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: true }, unsafe_: false },
+            Const { name: n(&mut st, "M.t"), lparams: vec![], ty: prop,
+                kind: Kind::Thm { value: LazyExpr::ready(value), all: Block::Alone }, unsafe_: false },
+            Const { name: n(&mut st, "M.o"), lparams: vec![], ty: nat_e, kind: Kind::Opaque { value, all: Block::Alone }, unsafe_: true },
+            Const { name: t, lparams: vec![], ty: prop, kind: Kind::Induct { nparams: 0, nindices: 0, all: vec![t], ctors: vec![mk],
+                is_rec: false, reflexive: false, nnested: 0 }, unsafe_: false },
+            Const { name: mk, lparams: vec![], ty: t_e, kind: Kind::Ctor { induct: t, cidx: 0, nparams: 0, nfields: 0 }, unsafe_: false },
+            Const { name: n(&mut st, "M.T.rec"), lparams: vec![u], ty: prop, kind: Kind::Rec { all: vec![t], nparams: 0, nindices: 0,
+                nmotives: 1, nminors: 1, rules: vec![RecRule { ctor: mk, nfields: 0, rhs: value }], k: false }, unsafe_: false },
+        ];
+        let bytes = write(&st, &consts.iter().collect::<Vec<_>>(), &Env::new(Vec::new()));
+        let sec = ConstSection::parse(&bytes).unwrap();
+        let st2 = Store::empty();
+        let mut memo = DecodeMemo::default();
+        for i in 0..sec.const_count() {
+            let mut sink = SharedStoreSink { st: &st2 };
+            let full = sec.decode_const(i, Some(0), &mut sink, &mut memo);
+            let (shell, node) = sec.decode_const_shell(i, Some(0), true, &mut sink, &mut memo);
+            assert_eq!((shell.name, &shell.lparams, shell.ty, shell.unsafe_), (full.name, &full.lparams, full.ty, full.unsafe_), "record {i}");
+            match (&full.kind, &shell.kind) {
+                (Kind::Def { value, hints, partial, .. }, Kind::Def { value: deferred, hints: h, partial: p, .. }) => {
+                    assert_eq!((*deferred, format!("{h:?}"), p), (UNDECODED_TYPE, format!("{hints:?}"), partial), "record {i}");
+                    assert_eq!(sec.decode_expr(node.expect("a value node"), &mut sink, &mut memo), *value, "record {i}");
+                }
+                (Kind::Opaque { value, .. }, Kind::Opaque { value: deferred, .. }) => {
+                    assert_eq!(*deferred, UNDECODED_TYPE, "record {i}");
+                    assert_eq!(sec.decode_expr(node.expect("a value node"), &mut sink, &mut memo), *value, "record {i}");
+                }
+                (full_kind, shell_kind) => {
+                    assert_eq!(node, None, "record {i}");
+                    assert_eq!(format!("{shell_kind:?}"), format!("{full_kind:?}"), "record {i}");
+                }
+            }
+        }
+        assert_eq!(st2.names.display(sec.decode_const(2, Some(0), &mut SharedStoreSink { st: &st2 }, &mut memo).name), "_private.M.0.d");
     }
 }

@@ -162,6 +162,8 @@ pub trait ParserFrontend<C: crate::core::Core> {
     fn apply(&mut self, e: &mut Elab<C>, effects: Vec<command::ParserEffect>) -> Result<(), String>;
     /// Apply the parser registrations and scopes of the selected environment.
     fn select_layers(&mut self, e: &mut Elab<C>, visibility: &dyn Fn(RecordLayer) -> Option<bool>) -> Result<(), String>;
+    /// Recover the concrete frontend after the command finishes.
+    fn into_any(self: Box<Self>) -> Box<dyn std::any::Any>;
 }
 
 /// The local attribute entries of a scope (Lean's local entries of scoped environment extensions).
@@ -300,9 +302,11 @@ pub enum SynthKind {
     /// `.coe header? expectedType e f? mkErrorMsg?`: the error header (empty for none), the application whose argument
     /// `e` is (for "Application type mismatch"), and `calc`'s message for its endpoints.
     Coe { e: Expr, expected: Expr, header: String, f: Option<Expr>, calc: Option<calc::Endpoints> },
-    Postponed { stx: Syntax, lctx: Ctx, context: std::rc::Rc<SavedTermContext> },
-    /// A tactic's saved term reader and the conditions under which it is ready to run.
-    Tactic { stx: Syntax, lctx: Ctx, context: std::rc::Rc<SavedTermContext>, kind: tactic::TacticKind, delay_on_mvars: bool },
+    /// A postponed term, resumed in its metavariable's local context (`resumePostponed`'s `mvarId.withContext`).
+    Postponed { stx: Syntax, context: std::rc::Rc<SavedTermContext> },
+    /// A tactic's saved term reader and the conditions under which it is ready to run, in its metavariable's local
+    /// context (`runTactic`'s `mvarId.withContext`).
+    Tactic { stx: Syntax, context: std::rc::Rc<SavedTermContext>, kind: tactic::TacticKind, delay_on_mvars: bool },
 }
 
 /// The lexical context of a term or tactic resumed by synthetic metavariable synthesis.
@@ -590,6 +594,12 @@ pub struct Elab<C: Core> {
     after_compile: Vec<AfterCompilation>,
     /// Definition ranges to publish after the declaration's compilation and attributes.
     after_compile_ranges: smallvec::SmallVec<[(Name, Syntax); 1]>,
+    /// The quotation context of the command's last declaration as it ended (`withInitQuotContext`'s), in which its
+    /// compilation and `afterCompilation` attributes run.
+    decl_quotation: Option<hygiene::HandlerQuotation>,
+    /// The scopes the declaring command's quotations took when its syntax was made, which the declaration's quotation
+    /// context takes on entry (`with_declaration_syntax`).
+    quotation_scopes: usize,
     /// Declarations whose class reducibility is checked after compilation-time attributes.
     class_def_checks: Vec<(Name, Syntax)>,
     /// The options each of the module's declarations was made under, native and Lean's: its realizations run under
@@ -691,10 +701,11 @@ pub struct Elab<C: Core> {
     pub(in crate::elab) realized_undo: Vec<(Name, bool, bool)>,
     /// What each realization key made: `realizeConst`'s memoized result.
     pub(in crate::elab) realized_by: rustc_hash::FxHashMap<Name, Realization>,
-    /// The realizations running (`realizeConst`'s action), native and Lean code's: their `extraModUses` and
-    /// `indirectModUseExt` entries stay in the realization's environment, which `realizeConst` replays into its caller
-    /// without them (`extraModUses`' `replay?` keeps only the entries the caller has, `indirectModUseExt` has none).
-    pub(in crate::elab) realization_depth: usize,
+    /// The owners of the realizations running (`realizeConst`'s action), native and Lean code's, innermost last. A
+    /// realization runs in the environment its owner's context holds ([`Elab::can_realize_for`]); its `extraModUses`
+    /// and `indirectModUseExt` entries stay there, as `realizeConst` replays it into its caller without them
+    /// (`extraModUses`' `replay?` keeps only the entries the caller has, `indirectModUseExt` has none).
+    pub(in crate::elab) realizing: Vec<Name>,
     /// Where the module's published constants stood when the proof of each theorem being elaborated on a branch of its
     /// own (`elabAsync`) began.
     pub(in crate::elab) proof_branch_starts: rustc_hash::FxHashMap<Name, usize>,
@@ -705,8 +716,9 @@ pub struct Elab<C: Core> {
     /// memoizes a realization for every branch.
     pub(in crate::elab) realized_consts: rustc_hash::FxHashSet<Name>,
     /// The module's constants with a realization context (`enableRealizationsForConst`), from where Lean's elaborators
-    /// and Lean code give them one: only these, and imported constants, have constants realized for them.
-    pub(in crate::elab) realizations_enabled: rustc_hash::FxHashSet<Name>,
+    /// and Lean code give them one, each with its place in the order they got one: only these, and imported constants,
+    /// have constants realized for them.
+    pub(in crate::elab) realizations_enabled: rustc_hash::FxHashMap<Name, usize>,
     /// The module's entries of the realizations its environment does not hold: made on a branch Lean code left, they
     /// stay memoized and return to the module when a request replays them into its environment.
     pub(in crate::elab) held_realizations: rustc_hash::FxHashMap<Name, HeldRealization>,
@@ -951,6 +963,8 @@ impl<C: Core> Elab<C> {
             compile_queue: Vec::new(),
             after_compile: Vec::new(),
             after_compile_ranges: Default::default(),
+            decl_quotation: None,
+            quotation_scopes: 0,
             class_def_checks: Vec::new(),
             declaration_options: Default::default(),
             inline_marks: Vec::new(),
@@ -992,7 +1006,7 @@ impl<C: Core> Elab<C> {
             refused_consts: Vec::new(),
             realized_undo: Vec::new(),
             realized_by: Default::default(),
-            realization_depth: 0,
+            realizing: Vec::new(),
             proof_branch_starts: Default::default(),
             proof_branches: Default::default(),
             realized_consts: Default::default(),
@@ -1164,6 +1178,8 @@ impl<C: Core> Elab<C> {
         self.do_action_base += self.do_actions.len();
         self.do_actions.clear();
         self.term_reader = Default::default();
+        self.section_fvars.clear();
+        self.let_recs_to_lift.clear();
         self.auto_bound = None;
         self.auto_bound_forbidden.clear();
         self.aux_decls.clear();
@@ -1173,11 +1189,13 @@ impl<C: Core> Elab<C> {
         self.omega_heads.clear();
         self.simp_param_deps.clear();
         let released_objects = self.in_file && lean_rt::obj::release_unused_small_objects() != 0;
+        if large_scratch {
+            self.m.st().ex.release_unused_pages();
+        }
         if large_scratch || released_objects {
             // Large native declarations also free reduction caches and expression indexes. Return their
             // allocator pages while the kernel checks the exported terms in its own process.
-            unsafe extern "C" { fn mi_collect(force: bool); }
-            unsafe { mi_collect(true); }
+            return_freed_memory();
         }
     }
 
@@ -1274,7 +1292,7 @@ impl<C: Core> Elab<C> {
             text.push_str(s);
         }
         let msg = crate::meta::Msg::Instance { kind, args, note: note.cloned() };
-        Ex::Error(self.structured_message(text, msg))
+        Ex::error(self.structured_message(text, msg))
     }
 
     fn synth_inst_core_with_note(&mut self, id: u32, note: Option<&crate::meta::InstanceNote>) -> R<bool> {
@@ -1303,7 +1321,7 @@ impl<C: Core> Elab<C> {
                 }
                 Ok(true)
             }
-            Err(Ex::Stuck) => Ok(false),
+            Err(ex) if ex.is_stuck() => Ok(false),
             Ok(None) if self.ignore_tc_failures => Ok(false),
             Ok(None) => Err(self.inst_error(InstanceFailure::Missing, vec![ty], note)),
             Err(e) => Err(e),
@@ -1387,8 +1405,8 @@ impl<C: Core> Elab<C> {
                     result
                 });
                 match result {
-                    Err(ex @ Ex::Error(_)) => {
-                        self.log_exception(&ex)?;
+                    Err(ex) if ex.is_error() => {
+                        self.log_exception(ex)?;
                         Ok(true)
                     }
                     r => r,
@@ -1398,7 +1416,7 @@ impl<C: Core> Elab<C> {
                 let lctx = self.m.mdecl(id).lctx;
                 let saved = self.m.lctx();
                 self.m.set_lctx(lctx);
-                let r = (|| {
+                let r: R<bool> = (|| {
                     let et = self.m.infer(e)?;
                     if self.m.with_transparency(T::Default, |m| m.is_def_eq(et, expected))? {
                         return Ok(self.assign_checked(id, e));
@@ -1411,11 +1429,11 @@ impl<C: Core> Elab<C> {
                 })();
                 self.m.set_lctx(saved);
                 match r {
-                    Err(Ex::Stuck) => Ok(false),
+                    Err(ex) if ex.is_stuck() => Ok(false),
                     r => r,
                 }
             }
-            SynthKind::Tactic { stx, lctx, context, kind, delay_on_mvars } => {
+            SynthKind::Tactic { stx, context, kind, delay_on_mvars } => {
                 if self.m.is_assigned(id) {
                     return Ok(true);
                 }
@@ -1429,12 +1447,12 @@ impl<C: Core> Elab<C> {
                         return Ok(false);
                     }
                 }
-                self.run_saved_tactic(id, &stx, lctx, &context, kind)?;
+                self.run_saved_tactic(id, &stx, &context, kind)?;
                 Ok(true)
             }
-            SynthKind::Postponed { stx, lctx, context } => {
+            SynthKind::Postponed { stx, context } => {
                 let s = self.save_elab();
-                let r = self.with_saved_term_context(&context, lctx, |me| me.with_ref(&stx, |me| {
+                let r = self.with_saved_term_context(&context, id, |me| me.with_ref(&stx, |me| {
                     let expected = me.m.mdecl(id).ty;
                     let expected = me.m.instantiate_mvars(expected);
                     me.with_info_hole(id, |me| {
@@ -1451,18 +1469,18 @@ impl<C: Core> Elab<C> {
                 }));
                 match r {
                     Ok(b) => Ok(b),
-                    Err(Ex::Postpone) => {
+                    Err(ex) if ex.is_postpone() => {
                         self.restore_elab(&s);
                         Ok(false)
                     }
-                    Err(e @ (Ex::Internal(_) | Ex::AutoBound(_) | Ex::Abort | Ex::AbortTerm | Ex::AbortTactic)) => Err(e),
+                    Err(e) if e.is_internal() || e.is_auto_bound() || e.is_abort() || e.is_abort_term() || e.is_abort_tactic() => Err(e),
                     Err(e) if postpone_on_error && !e.is_runtime() => {
                         self.restore_elab(&s);
                         Ok(false)
                     }
                     // An error resuming for good is logged; the term counts as done.
-                    Err(e @ Ex::Error(_)) if !e.is_runtime() => {
-                        self.log_exception(&e)?;
+                    Err(e) if e.is_error() => {
+                        self.log_exception(e)?;
                         Ok(true)
                     }
                     Err(e) => Err(e),
@@ -1568,8 +1586,8 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    fn run_saved_tactic(&mut self, id: u32, stx: &Syntax, lctx: Ctx, context: &SavedTermContext, kind: tactic::TacticKind) -> R<()> {
-        self.with_saved_term_context(context, lctx, |me| {
+    fn run_saved_tactic(&mut self, id: u32, stx: &Syntax, context: &SavedTermContext, kind: tactic::TacticKind) -> R<()> {
+        self.with_saved_term_context(context, id, |me| {
             let auto_bound = me.auto_bound.take();
             let r = me.with_ref(stx, |me| me.with_info_hole(id, |me| me.run_tactic(id, stx, kind)));
             me.auto_bound = auto_bound;
@@ -1581,9 +1599,9 @@ impl<C: Core> Elab<C> {
     fn run_pending_tactics_at(&mut self, e: Expr) -> R<()> {
         for mut id in self.m.collect_mvars(e) {
             while let Some(delayed) = self.m.delayed(id) { id = delayed.pending; }
-            if let Some(SynthKind::Tactic { stx, lctx, context, kind, .. }) = self.synth.get(&id).cloned() {
+            if let Some(SynthKind::Tactic { stx, context, kind, .. }) = self.synth.get(&id).cloned() {
                 if !self.m.is_assigned(id) {
-                    self.run_saved_tactic(id, &stx, lctx, &context, kind)?;
+                    self.run_saved_tactic(id, &stx, &context, kind)?;
                 }
                 self.synth.remove(&id);
             }
@@ -1830,7 +1848,7 @@ impl<C: Core> Elab<C> {
             }
         };
         let (_, msg) = self.universe_constraint_error(entry, stuck)?;
-        Err(Ex::Error(msg))
+        Err(Ex::error(msg))
     }
 
     fn universe_constraint_error(
@@ -1867,7 +1885,7 @@ impl<C: Core> Elab<C> {
         if self.may_postpone {
             let e = self.m.whnf_r(e)?;
             if matches!(self.m.st_ref().get(self.m.st_ref().app_fn(e)), E::MVar(_)) {
-                return Err(Ex::Postpone);
+                return Err(Ex::postpone());
             }
         }
         Ok(())
@@ -1876,7 +1894,7 @@ impl<C: Core> Elab<C> {
         match e {
             None => {
                 if self.may_postpone {
-                    return Err(Ex::Postpone);
+                    return Err(Ex::postpone());
                 }
                 Ok(())
             }
@@ -1884,7 +1902,7 @@ impl<C: Core> Elab<C> {
         }
     }
     pub fn try_postpone(&mut self) -> R<()> {
-        if self.may_postpone { Err(Ex::Postpone) } else { Ok(()) }
+        if self.may_postpone { Err(Ex::postpone()) } else { Ok(()) }
     }
 
     pub fn elab(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
@@ -1914,7 +1932,7 @@ impl<C: Core> Elab<C> {
         }
         let e = self.m.instantiate_mvars(e);
         if self.has_synthetic_sorry(e) {
-            return Err(Ex::AbortTerm);
+            return Err(Ex::abort_term());
         }
         let t = self.m.instantiate_mvars(t);
         self.throw_msg(crate::md!["type expected, got\n  (", e, " : ", t, ")"])
@@ -2023,7 +2041,7 @@ impl<C: Core> Elab<C> {
                 ImplicitLambda::Done(r) => return Ok(r),
                 // A local variable whose type is still a metavariable: wait for its type.
                 ImplicitLambda::Postpone if self.may_postpone => {
-                    return if catch_postpone { self.postpone_elab_pub(stx, expected) } else { Err(Ex::Postpone) };
+                    return if catch_postpone { self.postpone_elab_pub(stx, expected) } else { Err(Ex::postpone()) };
                 }
                 _ => {}
             }
@@ -2046,7 +2064,7 @@ impl<C: Core> Elab<C> {
         let kind = if stx.is_ident() { self.m.st().names.of("ident") } else { stx.kind() };
         let r = self.with_term_info_context(info_tree::Elaborator::TermKind(kind), stx, expected, |me| {
             match (me.elab_dispatch(stx, expected), &s) {
-                (Err(Ex::Postpone), Some(s)) if me.may_postpone => {
+                (Err(ex), Some(s)) if ex.is_postpone() && me.may_postpone => {
                     me.restore_elab(s);
                     me.postpone_elab(stx, expected)
                 }
@@ -2054,7 +2072,7 @@ impl<C: Core> Elab<C> {
             }
         });
         let r = match r {
-            Err(Ex::UnsupportedSyntax) => self.elab_term_without_builtin(stx, expected, s.as_ref(), catch_postpone, implicit_lambda),
+            Err(ex) if ex.is_unsupported_syntax() => self.elab_term_without_builtin(stx, expected, s.as_ref(), catch_postpone, implicit_lambda),
             r => r,
         };
         self.depth -= 1;
@@ -2077,12 +2095,12 @@ impl<C: Core> Elab<C> {
         };
         let mv = self.m.new_mvar(ty, MKind::SyntheticOpaque);
         let id = self.mvar_id(mv);
-        self.register(id, self.postponed_term(stx.clone(), self.m.lctx()));
+        self.register(id, self.postponed_term(stx.clone()));
         Ok(mv)
     }
 
-    fn postponed_term(&self, stx: Syntax, lctx: Ctx) -> SynthKind {
-        SynthKind::Postponed { stx, lctx, context: std::rc::Rc::new(self.save_term_context()) }
+    fn postponed_term(&self, stx: Syntax) -> SynthKind {
+        SynthKind::Postponed { stx, context: std::rc::Rc::new(self.save_term_context()) }
     }
 
     fn save_term_context(&self) -> SavedTermContext {
@@ -2098,8 +2116,10 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    fn with_saved_term_context<T>(&mut self, context: &SavedTermContext, lctx: Ctx, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+    /// `f` resuming synthetic metavariable `id`: in its local context and the saved term context.
+    fn with_saved_term_context<T>(&mut self, context: &SavedTermContext, id: u32, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         let outer = self.m.lctx();
+        let lctx = self.m.mdecl(id).lctx;
         self.m.set_lctx(lctx);
         let opens = std::mem::replace(&mut self.scope.opens, context.opens.clone());
         let scope_options = std::mem::replace(&mut self.scope.options, context.scope_options.clone());
@@ -2228,8 +2248,9 @@ impl<C: Core> Elab<C> {
             let body = self.elab_term_scoped(stx, Some(t), catch_postpone, false)?;
             // `elabImplicitLambdaAux`: `decorateErrorMessageWithLambdaImplicitVars` on what fails after the body.
             match self.ensure_has_type(Some(t), body).and_then(|body| self.m.mk_lambda(&xs, body)) {
-                Err(Ex::Error(m)) if !xs.is_empty() => {
+                Err(ex) if ex.is_error() && !xs.is_empty() => {
                     use crate::meta::msg_data::MsgData;
+                    let Ok(m) = ex.into_error() else { unreachable!("an error") };
                     let mut parts = vec![MsgData::Captured(m), "\nthe following variables have been introduced by the implicit lambda feature".into()];
                     for &x in &xs {
                         let ty = self.m.infer(x)?;
@@ -2281,7 +2302,7 @@ impl<C: Core> Elab<C> {
         let (ex, et, e) = (self.m.instantiate_mvars(expected), self.m.instantiate_mvars(et), self.m.instantiate_mvars(e));
         let header = if header.is_empty() { Name::ANON } else { self.m.st().names.str(Name::ANON, header) };
         let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::TypeMismatch(header), args: vec![ex, et, e] };
-        Err(Ex::Error(self.structured_message("Type mismatch".into(), msg)))
+        Err(Ex::error(self.structured_message("Type mismatch".into(), msg)))
     }
 
     /// Lean's `throwTypeMismatchError header? expectedType eType e f?`: for an argument of the application `f`,
@@ -2291,7 +2312,7 @@ impl<C: Core> Elab<C> {
         let e = self.m.instantiate_mvars(e);
         let args = vec![self.m.instantiate_mvars(f), e];
         let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::AppTypeMismatch, args };
-        Err(Ex::Error(self.structured_message("Application type mismatch".into(), msg)))
+        Err(Ex::error(self.structured_message("Application type mismatch".into(), msg)))
     }
 
     /// Lean's `mkCoe`: the coercion, else postponed while it cannot be decided; when there is none or it fails (any
@@ -2299,14 +2320,14 @@ impl<C: Core> Elab<C> {
     fn mk_coe(&mut self, expected: Expr, e: Expr, f: Option<Expr>, header: &str) -> R<Expr> {
         match self.coerce_with_info(e, expected) {
             Ok(Some(c)) => Ok(c),
-            Err(Ex::Stuck) => {
+            Err(ex) if ex.is_stuck() => {
                 // `.undef`: delay the coercion until the types are known.
                 let mv = self.m.new_mvar(expected, MKind::SyntheticOpaque);
                 let id = self.mvar_id(mv);
                 self.register(id, SynthKind::Coe { e, expected, header: header.to_string(), f, calc: None });
                 Ok(mv)
             }
-            Err(ex) if ex.is_runtime() || matches!(ex, Ex::Internal(_)) => Err(ex),
+            Err(ex) if ex.is_runtime() || ex.is_internal() => Err(ex),
             Ok(None) | Err(_) => {
                 let et = self.m.infer(e)?;
                 self.throw_type_mismatch_error(header, expected, et, e, f)
@@ -2529,7 +2550,8 @@ impl<C: Core> Elab<C> {
         let ty = self.m.st().apps(c, &[a, g]);
         let inst = match self.m.synth_instance(ty) {
             Ok(Some(i)) => i,
-            Ok(None) | Err(Ex::Stuck) => return Ok(None),
+            Ok(None) => return Ok(None),
+            Err(ex) if ex.is_stuck() => return Ok(None),
             Err(x) => return Err(x),
         };
         let f = self.n("CoeFun.coe");
@@ -2558,7 +2580,8 @@ impl<C: Core> Elab<C> {
         let ty = self.m.st().apps(c, &[a, b]);
         let inst = match self.m.synth_instance(ty) {
             Ok(Some(i)) => i,
-            Ok(None) | Err(Ex::Stuck) => return Ok(None),
+            Ok(None) => return Ok(None),
+            Err(ex) if ex.is_stuck() => return Ok(None),
             Err(x) => return Err(x),
         };
         let f = self.n("CoeSort.coe");
@@ -2645,7 +2668,7 @@ impl<C: Core> Elab<C> {
         if k == kk.level_max || k == kk.level_imax {
             // Right to left, as Lean's `foldrM` from the last argument: auto-bound universes are bound in that order.
             let args = stx.arg(1).args().to_vec();
-            let (last, rest) = args.split_last().ok_or(Ex::Error("max".into()))?;
+            let (last, rest) = args.split_last().ok_or(Ex::error("max"))?;
             let mut r = self.elab_level(last)?;
             for a in rest.iter().rev() {
                 let l = self.elab_level(a)?;
@@ -3190,3 +3213,19 @@ pub struct AuxLemma {
     pub private: bool,
     pub defeq: bool,
 }
+
+impl<C: Core> Elab<C> {
+    /// `f` with the simp sets' scope here: the namespaces whose scoped entries are active and the module being
+    /// elaborated.
+    pub(crate) fn with_simp_scope<T>(&self, f: impl FnOnce(&crate::info::SimpScope) -> T) -> T {
+        let active = |ns: Name| self.scope.active.contains(&ns);
+        f(&crate::info::SimpScope { active: &active, current: self.m.current_module() })
+    }
+}
+
+/// Return the pages of memory this process has freed to the system (mimalloc's `mi_collect(true)`), those of the
+/// segments threads that ended left behind included: freed memory otherwise stays committed until the allocator next
+/// works on its pages, which a process that then mostly waits does not.
+pub(crate) fn return_freed_memory() { crate::kernel::worker::collect_pages(); }
+
+pub(crate) fn allocator_after_fork() { crate::kernel::worker::allocator_after_fork(); }

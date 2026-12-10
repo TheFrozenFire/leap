@@ -2,7 +2,7 @@
 
 use super::super::{Digest, Input, Installed, InstalledRows, Provenance, Reader, Writer, index32};
 use crate::check::Result;
-use crate::flat::{BOOTSTRAP, DECL_INDEX, DECLS, Image, LEVELS, NAMES, NODES};
+use crate::flat::{BOOTSTRAP, DECL_INDEX, DECLS, Image, LEVELS, NAMES, PACKED_NODES};
 use crate::storage::packed::{DenseIndex, MappedArtifactRows, OwnerMap};
 use std::ops::Range;
 use std::sync::Arc;
@@ -254,7 +254,7 @@ fn read_module(
             declarations: start..length - reader.remaining_len(),
             name_bound,
             level_bound: image.records(LEVELS),
-            term_bound: image.records(NODES),
+            term_bound: image.records(PACKED_NODES),
         }),
     })
 }

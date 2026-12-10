@@ -13,6 +13,10 @@ type parameters `T0`, `T1`, …, which fields of a parameter's type have.
 which `CALLS` names, one per line as `NAME [as STUB]` (by default the last component, in snake case). A stub takes the
 parameters of the function's IR declaration, each borrowed, owned or a scalar as the IR passes it, at the marker of its
 LCNF type (the views `VIEWS` names, the containers, else `Any`), and gives its result likewise.
+
+`leap-views overrides VIEWS OVERRIDES`: lean-rt's signatures of the Lean functions the host replaces
+(`elab/lean-rt/src/overrides.rs`), which `OVERRIDES` names as `NAME [as SIGNATURE]`: each one's parameters and result,
+typed as a call stub's, which a primitive replacing it takes and gives.
 -/
 
 open Lean Meta Compiler.LCNF
@@ -32,11 +36,11 @@ def rustKeywords : List String :=
 def handleMethods : List String :=
   ["raw", "to_owned", "erase", "cast", "same", "is_scalar", "unbox", "index", "tag", "obj_tag", "is_external",
    "is_shared", "addr", "obj_field", "usize_field", "scalar_at", "hosted_tag", "hosted_field", "hosted_scalar", "view",
-   "this", "clone", "new"]
+   "this", "clone", "new", "id"]
 
-/-- Constructors of untyped `Obj` that a generated builder must not shadow. -/
+/-- Builders of untyped `Obj` and of the containers that a generated builder must not shadow. -/
 def objConstructors : List String :=
-  ["ctor", "ctor_of", "scalar", "array", "list", "from_raw"]
+  ["ctor", "ctor_of", "scalar", "array", "list", "from_raw", "none", "some", "num", "str"]
 
 def isIdent (s : String) : Bool :=
   !s.isEmpty && !(s.front.isDigit) && s.all fun c => c.isAlphanum || c == '_'
@@ -115,6 +119,7 @@ partial def tyMarker (known : Known) (params : Std.HashMap FVarId String) (ty : 
     | ``Prod, #[a, b] => return s!"Prod<{← tyMarker known params a}, {← tyMarker known params b}>"
     | ``Nat, _ => return "Nat"
     | ``String, _ => return "Str"
+    | ``ByteArray, _ => return "crate::containers::ByteArray"
     | _, _ =>
       if let some t ← hasTrivialImpureStructure? n then
         let .ctorInfo ci ← getConstInfo t.ctorName | return "Any"
@@ -148,6 +153,9 @@ structure VCtor where
   /-- The constructor the runtime builds: `name` or its implementation. -/
   runtime : Name
   variant : String
+  /-- The name of the constructor's view and mutator structs after the type's: the variant's, unless that is the view
+  enum's or the mutator enum's (`View`, `Mut`). -/
+  strukt : String
   layout : CtorLayout
   fields : Array VField
 
@@ -180,7 +188,8 @@ def ctorOf (known : Known) (tps : Array Nat) (ctor : Name) : MetaM VCtor := do
     let variant := match ctor with
       | .str _ s => camel (snake s)
       | _ => "Ctor"
-    return { name := ctor, runtime, variant, layout, fields }
+    let strukt := if variant == "View" || variant == "Mut" then variant ++ "Ctor" else variant
+    return { name := ctor, runtime, variant, strukt, layout, fields }
 
 def docField : VField → String
   | .obj n l _ _ | .usize n l _ | .scalar n l _ _ => s!"    /// `{n} : {l}`\n"
@@ -198,11 +207,11 @@ def accessors (c : VCtor) (hosted : Bool) (this : String) : String := Id.run do
       | .obj name _ m i, true =>
         s!"    pub fn {name}<H: Host>(self, rt: &mut Rt<H>) -> R<Ref<'a, {m}>> \{ unsafe \{ {this}.hosted_field(rt, {cidx}, {size}, {i}) } }\n"
       | .usize name _ i, _ =>
-        s!"    pub fn {name}(self) -> usize \{ unsafe \{ {this}.usize_field({cidx}, {size}, {i}) } }\n"
+        s!"    pub fn {name}(self) -> usize \{ {this}.usize_field({cidx}, {size}, {i}) }\n"
       | .scalar name _ t off, false =>
-        s!"    pub fn {name}(self) -> {t} \{ unsafe \{ {this}.scalar_at({cidx}, {size}, {n}, {off}) } }\n"
+        s!"    pub fn {name}(self) -> {t} \{ {this}.scalar_at({cidx}, {size}, {n}, {off}) }\n"
       | .scalar name _ t off, true =>
-        s!"    pub fn {name}<H: Host>(self, rt: &mut Rt<H>) -> R<{t}> \{ unsafe \{ {this}.hosted_scalar(rt, {cidx}, {size}, {n}, {off}) } }\n"
+        s!"    pub fn {name}<H: Host>(self, rt: &mut Rt<H>) -> R<{t}> \{ {this}.hosted_scalar(rt, {cidx}, {size}, {n}, {off}) }\n"
   return out
 
 /-- A builder of `c`'s values from their relevant fields, named `fnName`. -/
@@ -250,11 +259,11 @@ def mutator (c : VCtor) (ty : String) (mt : String) (tps : String) : String := I
         s!"    /// `{name} : {l}`, replaced by `v`: the old value.\n    #[inline(always)]\n    pub fn replace_{unescape name}(&mut self, v: Obj<{m}>) -> Obj<{m}> \{ unsafe \{ self.0.replace_field({i}, v.erase()).cast() } }\n" ++
         s!"    /// `{name} : {l}`, given to `f`, which gives the new value.\n    #[inline(always)]\n    pub fn update_{unescape name}(&mut self, f: impl FnOnce(Obj<{m}>) -> Obj<{m}>) \{ unsafe \{ self.0.update_field({i}, |old| f(old.cast()).erase()) } }\n" ++
         s!"    /// `{name} : {l}`, given to `f`, which gives the new value or an error, which drops the whole value.\n    #[inline(always)]\n    pub fn try_update_{unescape name}<E>(mut self, f: impl FnOnce(Obj<{m}>) -> Result<Obj<{m}>, E>) -> Result<Self, E> \{ unsafe \{ self.0.try_update_field({i}, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }\n" ++
-        s!"    #[inline(always)]\n    pub fn set_{unescape name}(&mut self, v: Obj<{m}>) \{ unsafe \{ self.0.set_field({i}, v.erase()) } }\n"
+        s!"    #[inline(always)]\n    pub fn set_{unescape name}(&mut self, v: Obj<{m}>) \{ self.0.set_field({i}, v.erase()) }\n"
       | .usize name _ i =>
-        s!"    #[inline(always)]\n    pub fn set_{unescape name}(&mut self, v: usize) \{ unsafe \{ self.0.set_usize_at({i}, v) } }\n"
+        s!"    #[inline(always)]\n    pub fn set_{unescape name}(&mut self, v: usize) \{ self.0.set_usize_at({i}, v) }\n"
       | .scalar name _ t off =>
-        s!"    #[inline(always)]\n    pub fn set_{unescape name}(&mut self, v: {t}) \{ unsafe \{ self.0.set_scalar_at({n}, {off}, v) } }\n"
+        s!"    #[inline(always)]\n    pub fn set_{unescape name}(&mut self, v: {t}) \{ self.0.set_scalar_at({n}, {off}, v) }\n"
   return out ++ "}\n\n"
 
 /-- `Clone` and `Copy` for a view type that holds a `Ref` (deriving them would require them of the parameters). -/
@@ -262,8 +271,9 @@ def copyImpls (ty : String) (generics : String) : String :=
   s!"impl<{generics}> Clone for {ty} \{\n    #[inline(always)]\n    fn clone(&self) -> Self \{ *self }\n}\n\nimpl<{generics}> Copy for {ty} \{}\n\n"
 
 /-- `Shape` for the type `mt` (its parameters `ts`, named `name`) of constructors `ctors`: an object built by one of
-them, the constructor's own fields of a size the layout gives, each object field queued for its own type's check. -/
-def shapeImpl (name : Name) (mt : String) (ts : List String) (ctors : Array VCtor) : String := Id.run do
+them, the constructor's own fields of a size the layout gives, each object field queued for its own type's check; for
+a `hosted` type also a host object, whose views read it through the host. -/
+def shapeImpl (name : Name) (mt : String) (ts : List String) (ctors : Array VCtor) (hosted : Bool) : String := Id.run do
   let generics := if ts.isEmpty then "" else s!"<{", ".intercalate (ts.map (· ++ ": Shape"))}>"
   let mut arms := ""
   for c in ctors do
@@ -275,7 +285,10 @@ def shapeImpl (name : Name) (mt : String) (ts : List String) (ctors : Array VCto
         | .obj _ _ m j => some s!" todo.push::<{m}>(o, {j});"
         | _ => none
       arms := arms ++ s!"            Ctor::Heap \{ tag: {i.cidx}, objs: {i.size}, size } if size >= {8 + 8 * (i.size + i.usize) + i.ssize} => \{{pushes} Ok(()) }\n"
-  return s!"impl{generics} Shape for {mt} \{\n    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> \{\n        match Ctor::of(o) \{\n{arms}            c => Err(format!(\"a {name}: \{c}\")),\n        }\n    }\n}\n\n"
+  if hosted then
+    arms := arms ++ "            Ctor::Other(crate::obj::EXTERNAL) => Ok(()),\n"
+  let todoParam := if ctors.any (·.fields.any fun | .obj .. => true | _ => false) then "todo" else "_todo"
+  return s!"impl{generics} Shape for {mt} \{\n    #[inline]\n    fn shape<'a>(o: Ref<'a>, {todoParam}: &mut Shapes<'a>) -> Result<(), String> \{\n        match Ctor::of(o) \{\n{arms}            c => Err(crate::verified::bad_shape(\"a {name}\", c)),\n        }\n    }\n}\n\n"
 
 def emitType (known : Known) (e : VEntry) : MetaM (String × Array VCtor) := do
   let m := e.marker
@@ -295,13 +308,14 @@ def emitType (known : Known) (e : VEntry) : MetaM (String × Array VCtor) := do
   let ctors ← iv.ctors.toArray.mapM (ctorOf known typeIdx)
   let mut out := if ts.isEmpty then s!"/// `{e.name}`\npub enum {m} \{}\n\n"
     else s!"/// `{e.name}`\npub struct {mt}(PhantomData<fn() -> ({String.join (ts.map (· ++ ", "))})>);\n\n"
-  out := out ++ shapeImpl e.name mt ts ctors
+  out := out ++ shapeImpl e.name mt ts ctors e.hosted
   if h : ctors.size = 1 then
     let c := ctors[0]
     out := out ++ s!"impl<'a{tps}> Ref<'a, {mt}> \{\n{accessors c e.hosted "self"}}\n\n"
     out := out ++ s!"impl{tparams} Obj<{mt}> \{\n{builder c (builderName c "new")}}\n\n"
     -- A constructor with computed fields keeps them only as its builder computes them: no field changes in place.
-    unless e.hosted || c.fields.isEmpty || c.runtime != c.name do
+    -- Single-constructor hosted types keep `into_mut` because `unshared_obj` checks `is_ctor` before mutating.
+    unless c.fields.isEmpty || c.runtime != c.name do
       let ty := s!"{m}Mut{tparams}"
       out := out ++ mutator c ty mt (String.intercalate ", " ts)
       out := out ++ s!"impl{tparams} Obj<{mt}> \{\n    /// The value, exclusive: itself when it is, else a copy sharing its fields.\n    pub fn into_mut(self) -> {ty} \{ {m}Mut(self.unshared_obj()) }\n}\n\n"
@@ -316,18 +330,18 @@ def emitType (known : Known) (e : VEntry) : MetaM (String × Array VCtor) := do
     out := out ++ s!"/// A `{e.name}` by its constructor.\npub enum {vt} \{\n"
   for c in ctors do
     if c.fields.isEmpty then out := out ++ s!"    {c.variant},\n"
-    else out := out ++ s!"    {c.variant}({m}{c.variant}<'a{tps}>),\n"
+    else out := out ++ s!"    {c.variant}({m}{c.strukt}<'a{tps}>),\n"
   out := out ++ "}\n\n"
   unless enumeration do out := out ++ copyImpls vt s!"'a{tps}"
   for c in ctors do
     unless c.fields.isEmpty do
-      let st := s!"{m}{c.variant}<'a{tps}>"
+      let st := s!"{m}{c.strukt}<'a{tps}>"
       out := out ++ s!"/// A `{c.name}`.\npub struct {st}(Ref<'a, {mt}>);\n\n" ++ copyImpls st s!"'a{tps}"
       out := out ++ s!"impl<'a{tps}> {st} \{\n    #[inline(always)]\n    pub fn this(self) -> Ref<'a, {mt}> \{ self.0 }\n"
       out := out ++ accessors c e.hosted "self.0" ++ "}\n\n"
   let arms := ctors.toList.map fun c =>
     if c.fields.isEmpty then s!"            {c.layout.ctorInfo.cidx} => {viewTy}::{c.variant},\n"
-    else s!"            {c.layout.ctorInfo.cidx} => {viewTy}::{c.variant}({m}{c.variant}(self)),\n"
+    else s!"            {c.layout.ctorInfo.cidx} => {viewTy}::{c.variant}({m}{c.strukt}(self)),\n"
   let arms := String.join arms
   out := out ++ s!"impl<'a{tps}> Ref<'a, {mt}> \{\n    /// The value by its constructor.\n    #[inline(always)]\n"
   if e.hosted then
@@ -344,13 +358,13 @@ def emitType (known : Known) (e : VEntry) : MetaM (String × Array VCtor) := do
     out := out ++ s!"/// A `{e.name}`, owned and exclusive, by its constructor.\npub enum {m}Mut{tparams} \{\n"
     for c in ctors do
       if c.fields.isEmpty then out := out ++ s!"    {c.variant},\n"
-      else out := out ++ s!"    {c.variant}({m}{c.variant}Mut{tparams}),\n"
+      else out := out ++ s!"    {c.variant}({m}{c.strukt}Mut{tparams}),\n"
     out := out ++ "}\n\n"
     for c in ctors do
-      unless c.fields.isEmpty do out := out ++ mutator c s!"{m}{c.variant}Mut{tparams}" mt tl
+      unless c.fields.isEmpty do out := out ++ mutator c s!"{m}{c.strukt}Mut{tparams}" mt tl
     let arms := String.join <| ctors.toList.map fun c =>
       if c.fields.isEmpty then s!"            {c.layout.ctorInfo.cidx} => \{ drop(self); {m}Mut::{c.variant} }\n"
-      else s!"            {c.layout.ctorInfo.cidx} => {m}Mut::{c.variant}({m}{c.variant}Mut(self.unshared_obj())),\n"
+      else s!"            {c.layout.ctorInfo.cidx} => {m}Mut::{c.variant}({m}{c.strukt}Mut(self.unshared_obj())),\n"
     out := out ++ s!"impl{tparams} Obj<{mt}> \{\n    /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.\n    pub fn into_mut(self) -> {m}Mut{tparams} \{\n        match self.borrow().obj_tag() \{\n{arms}            t => unreachable!(\"a {e.name} of constructor index \{t}\"),\n        }\n    }\n}\n\n"
   return (out, ctors)
 
@@ -427,15 +441,65 @@ def dropArrows : Nat → Expr → Expr
   | n + 1, .forallE _ _ b _ => dropArrows n b
   | _, ty => ty
 
-/-- The stub of `e` (index `i` in the runtime's table): a function taking the declaration's parameters as the IR passes
-them, at their LCNF types' markers, and giving its result likewise; and the row of its signature. -/
-def emitCall (known : Known) (i : Nat) (e : CEntry) : MetaM (String × String) := do
+/-- `name` if it is a constant, else the nearest of its prefixes that is one. -/
+def sourceOf (env : Environment) : Name → Option Name
+  | .anonymous => none
+  | n@(.str p _) | n@(.num p _) => if env.contains n then some n else sourceOf env p
+
+/-- Of a reduced-arity form `w._redArg` that the IR declaration of `w` applies: `w`, and for each of its parameters the
+position of `w`'s parameter it receives (`none` for an irrelevant argument). -/
+partial def redArgOf (env : Environment) (name : Name) : Option (Name × Array (Option Nat)) := do
+  let .str w "_redArg" := name | none
+  let .fdecl (xs := xs) (body := b) .. ← IR.findEnvDecl env w | none
+  let ys ← reduced b
+  return (w, ys.map fun | .var x => xs.findIdx? (·.x == x) | .erased => none)
+where
+  reduced : IR.FnBody → Option (Array IR.Arg)
+    | .vdecl _ _ (.fap c ys) b => if c == name then some ys else reduced b
+    | .jdecl _ _ v b => reduced v <|> reduced b
+    | .case _ _ _ alts => alts.findSome? (reduced ·.body)
+    | b => if b.isTerminal then none else reduced b.body
+
+/-- The parameters (name and Rust type) and result type of `name`'s IR declaration, each at its LCNF type's marker,
+and the doc line naming its Lean type. -/
+def declTypes (known : Known) (name : Name) : MetaM (Array (String × String) × String × String) := do
   let env ← getEnv
-  let some ir := IR.findEnvDecl env e.name | throwError "{e.name} has no IR declaration"
-  let some mono := getDeclCore? env monoExt e.name | throwError "{e.name} has no LCNF declaration"
+  let some ir := IR.findEnvDecl env name | throwError "{name} has no IR declaration"
+  -- A boxed variant (`f._boxed`) has no LCNF declaration: it takes its function's parameters, boxed.
+  let boxed := name.isStr && name.getString! == "_boxed" && (getDeclCore? env monoExt name.getPrefix).isSome
+  let some mono := getDeclCore? env monoExt (if boxed then name.getPrefix else name) | throwError "{name} has no LCNF declaration"
   let (ps, ret) := (ir.params, ir.resultType)
   unless mono.params.size == ps.size do
-    throwError "{e.name}: {mono.params.size} LCNF parameters, {ps.size} in its IR"
+    throwError "{name}: {mono.params.size} LCNF parameters, {ps.size} in its IR"
+  -- A compiler variant (`f._redArg`, `f._override`, a specialization `f._at_.g.spec_0`) has no constant: the doc
+  -- shows the type of the function it comes from, the nearest prefix of its name that is a constant (the components
+  -- of a specialization after `_at_` name none).
+  let some source := sourceOf env name | throwError "{name} comes from no constant"
+  -- The parameters' Lean types, the monads unfolded, when they are the IR's: where the LCNF type erases a parameter's
+  -- (an `ST.Ref` is an opaque pointer there), its Lean type gives the marker.
+  let typed := source == name || (boxed && source == name.getPrefix)
+  -- A reduced-arity form's parameters are those of its wrapper's that it receives.
+  let leanTys : Array String ← if typed then
+      forallTelescopeReducing (← getConstInfo source).type fun xs _ => do
+        if xs.size != ps.size then return #[]
+        (List.range xs.size).toArray.mapM fun j => do callType known ps[j]!.ty ps[j]!.borrow (← xs[j]!.fvarId!.getType)
+    else match redArgOf env name with
+      | some (w, at_) =>
+        if !env.contains w || at_.size != ps.size then pure #[] else
+        forallTelescopeReducing (← getConstInfo w).type fun xs _ => do
+          let some wir := IR.findEnvDecl env w | return #[]
+          if xs.size != wir.params.size then return #[]
+          (List.range ps.size).toArray.mapM fun j => do
+            let some k := at_[j]! | return ""
+            callType known ps[j]!.ty ps[j]!.borrow (← xs[k]!.fvarId!.getType)
+      -- Another variant's (a specialization's) parameters at their base-phase LCNF types, which keep what the mono
+      -- phase erases.
+      | none => match getDeclCore? env baseExt name with
+        | some base =>
+          if base.params.size != ps.size then pure #[] else
+          (List.range ps.size).toArray.mapM fun j => do
+            try callType known ps[j]!.ty ps[j]!.borrow base.params[j]!.type catch _ => pure ""
+        | none => pure #[]
   let mut args := #[]
   let mut names : Std.HashSet String := {}
   for h : j in [0:ps.size] do
@@ -443,18 +507,50 @@ def emitCall (known : Known) (i : Nat) (e : CEntry) : MetaM (String × String) :
     let n := fieldName p.binderName j
     let n := if names.contains n || n == "rt" then s!"{n}{j}" else n
     names := names.insert n
-    args := args.push (n, ← callType known ps[j].ty ps[j].borrow p.type)
+    let t ← callType known ps[j].ty ps[j].borrow p.type
+    let lean := leanTys[j]?.filter fun l => l.startsWith "Obj<" || l.startsWith "Ref<"
+    let t := if t == "Obj<Any>" || t == "Ref<'_, Any>" then lean.getD t else t
+    args := args.push (n, t)
   let result ← callType known ret false (dropArrows ps.size mono.type)
-  -- A compiler variant (`f._redArg`) has no constant: the doc shows the type of the function it reduces.
-  let source := if env.contains e.name then e.name else e.name.getPrefix
+  -- A result the LCNF type erases (an `ST.Ref`, an opaque pointer there, as an `IO.Ref` constant is): its Lean type
+  -- gives the marker.
+  let result ← if result == "Obj<Any>" && source == name then
+      forallBoundedTelescope (← getConstInfo name).type ps.size fun xs r => do
+        if xs.size != ps.size then return result
+        let t ← callType known ret false r
+        return if t.startsWith "Obj<StRef<" then t else result
+    else pure result
   let lean := oneLine (toString (← ppExpr (← getConstInfo source).type))
+  let doc := if source == name then s!"`{name} : {lean}`" else s!"`{name}`, of `{source} : {lean}`"
+  return (args, result, doc)
+
+/-- The stub of `e` (index `i` in the runtime's table): a function taking the declaration's parameters as the IR passes
+them, at their LCNF types' markers, and giving its result likewise; and the row of its signature. -/
+def emitCall (known : Known) (i : Nat) (e : CEntry) : MetaM (String × String) := do
+  let (args, result, doc) ← declTypes known e.name
   let params := String.join (args.toList.map fun (n, t) => s!", {n}: {t}")
   let tuple := String.join (args.toList.map fun (n, _) => s!"{n}, ")
-  let doc := if source == e.name then s!"`{e.name} : {lean}`" else s!"`{e.name}`, of `{source} : {lean}`"
   let stub := s!"/// {doc}\n#[inline(always)]\npub fn {e.rust}<H: Host>(rt: &mut Rt<H>{params}) -> R<{result}> \{\n    rt.call_stub({i}, ({tuple}))\n}\n\n"
   let passes := ", ".intercalate (args.toList.map fun (_, t) => s!"<{t.replace "'_" "'static"} as Param>::PASS")
   let row := s!"    (\"{e.name}\", Sig \{ params: &[{passes}], result: <{result.replace "'_" "'static"} as Param>::PASS }),\n"
   return (stub, row)
+
+/-- The signature of `e`, a function the host replaces: its parameters' and result's types, and how it reads them
+from a call's arguments. -/
+def emitSig (known : Known) (e : CEntry) : MetaM String := do
+  let (args, result, doc) ← declTypes known e.name
+  let ty := camel e.rust
+  let params := String.join (args.toList.map fun (_, t) => s!"{t.replace "'_" "'a"}, ")
+  let gets := String.join ((List.range args.size).map fun i => s!"args.get({i}), ")
+  let passes := ", ".intercalate (args.toList.map fun (_, t) => s!"<{t.replace "'_" "'static"} as Param>::PASS")
+  -- Each object parameter's marker, for reading a closure's held argument at its declared type.
+  let marker (t : String) : Option String :=
+    let inner (n : Nat) := String.ofList ((t.toList.drop n).dropLast)
+    if t.startsWith "Obj<" then some (inner 4)
+    else if t.startsWith "Ref<'_, " then some (inner 8) else none
+  let params_at := String.join ((List.range args.size).filterMap fun j =>
+    (marker args[j]!.2).map fun m => s!"impl ParamAt<{j}> for {ty} \{ type T = {m}; }\n")
+  return s!"/// {doc}\npub enum {ty} \{}\n\n{params_at}impl Signature for {ty} \{\n    const NAME: &'static str = \"{e.name}\";\n    const SIG: &'static Sig = &Sig \{ params: &[{passes}], result: <{result} as Give>::PASS };\n    type Params<'a> = ({params});\n    type Result = {result};\n    #[inline(always)]\n    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> \{ ({gets}) }\n}\n\n"
 
 def runCalls (views : Array VEntry) (calls : Array CEntry) : MetaM String := do
   let mut known : Known := {}
@@ -473,6 +569,20 @@ def runCalls (views : Array VEntry) (calls : Array CEntry) : MetaM String := do
     rows := rows ++ row
   let header := "//! Generated by `lake exe leap-views calls ../lean-rt/src/views.list ../lean-rt/src/calls.list` in `elab/lean-meta`\n//! (`Views.lean`); the test `views_are_current` checks that it is current. The Lean functions the host calls, which\n//! `calls.list` names: each a function taking the declaration's parameters as its IR passes them, at the typed views\n//! of their Lean types, which [`Rt::resolve_calls`] checks against the loaded declaration.\n#![allow(clippy::all, unused_imports)]\nuse crate::interp::{Host, R, Rt};\nuse crate::obj::{Any, Obj, Ref};\nuse crate::typed::{Erased, Param, Sig};\nuse crate::view::{Array, List, Nat, Opt, Prod, StRef, Str};\nuse crate::views::*;\n\n"
   return header ++ stubs ++ s!"/// Each function's name and signature, by its index.\npub const CALLS: &[(&str, Sig)] = &[\n{rows}];\n"
+
+def runOverrides (views : Array VEntry) (overrides : Array CEntry) : MetaM String := do
+  let mut known : Known := {}
+  for e in views do
+    let .inductInfo iv ← getConstInfo e.name | throwError "{e.name} is not an inductive type"
+    known := known.insert e.name (e.marker, ← typeParams iv)
+  let mut seen : Std.HashMap String Name := {}
+  let mut out := ""
+  for e in overrides do
+    if let some other := seen[camel e.rust]? then throwError "{e.name} and {other} have the same signature name {camel e.rust}"
+    seen := seen.insert (camel e.rust) e.name
+    out := out ++ (← emitSig known e)
+  let header := "//! Generated by `lake exe leap-views overrides ../lean-rt/src/views.list ../lean-rt/src/overrides.list` in\n//! `elab/lean-meta` (`Views.lean`); the test `views_are_current` checks that it is current. The signatures of the Lean\n//! functions the host replaces, which `overrides.list` names, from their declarations: what a primitive replacing one\n//! takes and gives (`prim! { fn name(rt) for overrides::F => (…) -> … }`, registered by `Rt::over_sig`).\n#![allow(clippy::all, unused_imports)]\nuse crate::obj::{Any, Obj, Ref};\nuse crate::typed::{Erased, Give, Param, ParamAt, PrimArgs, Sig, Signature};\nuse crate::view::{Array, List, Nat, Opt, Prod, StRef, Str};\nuse crate::views::*;\n\n"
+  return header ++ out
 
 def readList {α} (list : String) (parse : String → Option α) (form : String) : IO (Array α) := do
   let mut out := #[]
@@ -497,4 +607,10 @@ unsafe def main (args : List String) : IO Unit := do
     let env ← importModules #[{ module := `Lean }, { module := `LeapMeta }] {}
     let (out, _) ← (runCalls entries calls).run' {} |>.toIO ctx { env }
     IO.print out
-  | _ => throw <| IO.userError "usage: leap-views LIST | leap-views calls VIEWS CALLS"
+  | ["overrides", views, overrides] =>
+    let entries ← readList views parseEntry "NAME [as MARKER] [hosted]"
+    let overrides ← readList overrides parseCall "NAME [as SIGNATURE]"
+    let env ← importModules #[{ module := `Lean }, { module := `LeapMeta }] {}
+    let (out, _) ← (runOverrides entries overrides).run' {} |>.toIO ctx { env }
+    IO.print out
+  | _ => throw <| IO.userError "usage: leap-views LIST | leap-views calls VIEWS CALLS | leap-views overrides VIEWS OVERRIDES"

@@ -126,22 +126,81 @@ pub(crate) struct SnapshotLease {
     name_map: u64,
 }
 
+/// Compact open-addressed `(hash32, name + 1)` interning table used in one-shot CLI mode
+/// instead of `Map<NameKey, Name>`, indexing directly into `Environment::name_keys`.
+#[derive(Clone)]
+struct CompactNameIntern {
+    slots: Vec<(u32, u32)>,
+    len: usize,
+}
+impl CompactNameIntern {
+    fn with_capacity(est: usize) -> Self {
+        let cap = est.saturating_mul(2).next_power_of_two().max(256);
+        let mut table = Self { slots: vec![(0, 0); cap], len: 0 };
+        table.insert_raw(0, 0);
+        table
+    }
+    #[inline(always)]
+    fn hash_str(pre: Name, s: &str) -> u32 {
+        use std::hash::BuildHasher;
+        let h = rustc_hash::FxBuildHasher.hash_one((1u8, pre, s));
+        ((h >> 32) ^ h) as u32
+    }
+    #[inline(always)]
+    fn hash_num(pre: Name, n: &BigUint) -> u32 {
+        use std::hash::BuildHasher;
+        let h = rustc_hash::FxBuildHasher.hash_one((2u8, pre, n));
+        ((h >> 32) ^ h) as u32
+    }
+    #[inline(always)]
+    fn insert_raw(&mut self, h: u32, name: Name) {
+        if (self.len + 1) * 4 >= self.slots.len() * 3 {
+            self.grow();
+        }
+        let mask = self.slots.len() - 1;
+        let mut i = (h as usize) & mask;
+        while self.slots[i].1 != 0 {
+            i = (i + 1) & mask;
+        }
+        self.slots[i] = (h, name + 1);
+        self.len += 1;
+    }
+    #[cold]
+    #[inline(never)]
+    fn grow(&mut self) {
+        let new_cap = (self.slots.len() * 2).max(256);
+        let mut new_slots = vec![(0u32, 0u32); new_cap];
+        let mask = new_cap - 1;
+        for &(h, np1) in &self.slots {
+            if np1 != 0 {
+                let mut i = (h as usize) & mask;
+                while new_slots[i].1 != 0 {
+                    i = (i + 1) & mask;
+                }
+                new_slots[i] = (h, np1);
+            }
+        }
+        self.slots = new_slots;
+    }
+}
+
 /// The declarations as a nested generation found them, held under their label until restored or discarded.
 #[must_use]
 pub(crate) struct SavedDecls {
-    map: Arc<Map<Name, Arc<Decl>>>,
+    /// `Some` when another holder already shared `decls` at save time; `None` when the owner's map was
+    /// exclusive and records nested writes in its undo log (`Map::begin`/`rollback`/`commit`).
+    map: Option<Arc<Map<Name, Arc<Decl>>>>,
     label: u64,
 }
 
 #[derive(Default)]
 pub(crate) struct Environment {
-    /// The number of installations of a declaration a spelling can resolve to (`synthetic::is_spelling`).
-    pub(crate) synthetic_installs: u64,
     decls: Arc<Map<Name, Arc<Decl>>>,
     names: crate::arena::Arena<Arc<str>>,
     name_map: Arc<Map<Arc<str>, Name>>,
     name_keys: crate::arena::Arena<NameKey>,
     pub(crate) name_intern: Map<NameKey, Name>,
+    compact_name_intern: Option<CompactNameIntern>,
     pub(crate) checking_cache: Option<Arc<CheckingCache>>,
     /// The holders of `decls`' allocations and its current label.
     decls_ledger: MapLedger,
@@ -149,6 +208,8 @@ pub(crate) struct Environment {
     names_ledger: MapLedger,
     /// The last label given to a map of this environment.
     last_label: u64,
+    /// Open undo-backed [`SavedDecls`] frames on `decls`.
+    saved_decls_undo: usize,
     /// The names of the rows written while a record is read ([`Environment::log_writes`]), none otherwise.
     written: Option<Vec<Name>>,
 }
@@ -228,9 +289,14 @@ impl Environment {
     pub(crate) fn checking_cache(&self) -> Option<&CheckingCache> {
         self.checking_cache.as_deref()
     }
+    /// Whether `decls` has a live holder or an open undo-backed [`SavedDecls`] frame.
+    fn decls_held(&self) -> bool {
+        self.decls_ledger.held() || self.saved_decls_undo > 0
+    }
     pub(crate) fn begin_transaction(&mut self) -> crate::check::Result<usize> {
+        assert!(self.compact_name_intern.is_none(), "compact name interner is one-shot CLI only");
         self.checking_cache = None;
-        if self.decls_ledger.held() || self.names_ledger.held() {
+        if self.decls_held() || self.names_ledger.held() {
             return Err("checkpoint requires exclusive environment maps".into());
         }
         assert!(
@@ -243,7 +309,7 @@ impl Environment {
         Ok(self.names.len())
     }
     pub(crate) fn commit_transaction(&mut self) {
-        assert!(!self.decls_ledger.held(), "shared transaction environment");
+        assert!(!self.decls_held(), "shared transaction environment");
         arc_exclusive_mut(&mut self.decls).commit();
         assert!(!self.names_ledger.held(), "shared transaction names");
         arc_exclusive_mut(&mut self.name_map).commit();
@@ -251,7 +317,7 @@ impl Environment {
     }
     pub(crate) fn rollback_transaction(&mut self, names: usize) {
         self.checking_cache = None;
-        assert!(!self.decls_ledger.held(), "shared transaction environment");
+        assert!(!self.decls_held(), "shared transaction environment");
         self.decls_ledger.label = fresh_label(&mut self.last_label);
         arc_exclusive_mut(&mut self.decls).rollback();
         assert!(!self.names_ledger.held(), "shared transaction names");
@@ -297,17 +363,18 @@ impl Environment {
         budget.visit(&mut self.name_intern);
         budget.visit(&mut self.decls);
     }
-    /// Whether `freeze_tables` would refuse: a family holds a map or the name arenas are forked.
+    /// Whether `freeze_tables` would refuse: a family holds a map, an undo-backed save is open, or the name arenas are forked.
     pub(crate) fn held(&self) -> bool {
-        self.decls_ledger.held() || self.names_ledger.held() || self.names.leased() || self.name_keys.leased()
+        self.decls_held() || self.names_ledger.held() || self.names.leased() || self.name_keys.leased()
     }
     /// The tables a frozen base keeps (`snapshot::freeze`): the name arenas sealed and shared, the maps as they are.
-    /// `None` when an arena is forked or a family holds a map: the environment is not quiescent.
+    /// `None` when an arena is forked, an undo-backed save is open, or a family holds a map: the environment is not quiescent.
     #[allow(clippy::type_complexity)]
     pub(crate) fn freeze_tables(
         &mut self,
     ) -> Option<(Base<Arc<str>>, Base<NameKey>, Map<Arc<str>, Name>, Map<NameKey, Name>, Map<Name, Arc<Decl>>)> {
-        if self.decls_ledger.held() || self.names_ledger.held() {
+        assert!(self.compact_name_intern.is_none(), "compact name interner is one-shot CLI only");
+        if self.decls_held() || self.names_ledger.held() {
             return None;
         }
         let names = self.names.seal_shared()?;
@@ -332,17 +399,29 @@ impl Environment {
         e.name_map_mut().insert(Arc::from(""), 0);
         e
     }
+    /// Switch a fresh one-shot CLI environment to the compact `(hash32, Name + 1)` interner.
+    pub(crate) fn enable_compact_name_intern(&mut self, names_est: usize) {
+        if self.names.len() == 1 && self.decls.len() == 0 && self.compact_name_intern.is_none() {
+            self.name_intern = Map::default();
+            self.compact_name_intern = Some(CompactNameIntern::with_capacity(names_est));
+        }
+    }
     /// Pre-size name and declaration tables for a fresh export of `nodes` expressions.
-    pub(crate) fn reserve_for_export(&mut self, nodes: usize) {
+    pub(crate) fn reserve_for_export(&mut self, nodes: usize, track_all_displays: bool) {
         if self.names.len() > 1 || self.decls.len() > 0 {
             return;
         }
-        let names_est = (nodes / 64).max(64);
+        // Mathlib has ~1 name per 25 expressions and ~1 declaration per 148 expressions.
+        let names_est = (nodes / 24).max(64);
         let decls_est = (nodes / 128).max(64);
         self.names.reserve(names_est);
         self.name_keys.reserve(names_est);
-        self.name_intern.reserve(names_est);
-        self.name_map_mut().reserve(names_est);
+        if track_all_displays {
+            self.name_intern.reserve(names_est);
+            self.name_map_mut().reserve(names_est);
+        } else {
+            self.enable_compact_name_intern(names_est);
+        }
         self.decls_mut().reserve(decls_est);
     }
 
@@ -360,16 +439,17 @@ impl Environment {
         let (names, names_lease) = self.names.fork_leased();
         let (name_keys, name_keys_lease) = self.name_keys.fork_leased();
         let snapshot = Self {
-            synthetic_installs: self.synthetic_installs,
             decls,
             names,
             name_map,
             name_keys,
             name_intern: Map::default(),
+            compact_name_intern: None,
             checking_cache,
             decls_ledger: MapLedger { label: self.decls_ledger.label, holders: Vec::new() },
             names_ledger: MapLedger { label: self.names_ledger.label, holders: Vec::new() },
             last_label: self.last_label,
+            saved_decls_undo: 0,
             written: None,
         };
         let lease = SnapshotLease {
@@ -420,7 +500,6 @@ impl Environment {
         }
         assert!(names.freeze() && name_keys.freeze());
         let mut copy = Self {
-            synthetic_installs: self.synthetic_installs,
             decls: Arc::new((*self.decls).clone()),
             names,
             name_map: Arc::new((*self.name_map).clone()),
@@ -458,63 +537,131 @@ impl Environment {
         n
     }
     pub(crate) fn str_name(&mut self, pre: Name, part: &str) -> Name {
-        self.intern_name(NameKey::Str(pre, part.into()))
+        let mut buf = String::new();
+        self.str_name_in(pre, part, &mut buf, true)
+    }
+    pub(crate) fn str_name_in(&mut self, pre: Name, part: &str, buf: &mut String, track_all_displays: bool) -> Name {
+        if let Some(compact) = self.compact_name_intern.as_mut() {
+            let h = CompactNameIntern::hash_str(pre, part);
+            let mask = compact.slots.len() - 1;
+            let mut i = (h as usize) & mask;
+            let tail = self.name_keys.unfrozen_tail();
+            loop {
+                let (sh, np1) = compact.slots[i];
+                if np1 == 0 {
+                    break;
+                }
+                if sh == h {
+                    let idx = (np1 - 1) as usize;
+                    let k = if idx < tail.len() { &tail[idx] } else { &self.name_keys[idx] };
+                    if let NameKey::Str(kpre, kstr) = k
+                        && *kpre == pre
+                        && kstr.as_ref() == part
+                    {
+                        return np1 - 1;
+                    }
+                }
+                i = (i + 1) & mask;
+            }
+            let n = Name::try_from(self.names.len()).expect("name arena exhausted its index type");
+            assert!(n < u32::MAX, "name arena length overflow");
+            if (compact.len + 1) * 4 >= compact.slots.len() * 3 {
+                compact.insert_raw(h, n);
+            } else {
+                compact.slots[i] = (h, n + 1);
+                compact.len += 1;
+            }
+            let part_arc: Arc<str> = Arc::from(part);
+            let display = format_str_display(&self.names, pre, &part_arc, buf);
+            return self.record_new_name(n, NameKey::Str(pre, part_arc), display, track_all_displays);
+        }
+        self.intern_name_in(NameKey::Str(pre, part.into()), buf, track_all_displays)
     }
     pub(crate) fn num_name(&mut self, pre: Name, num: BigUint) -> Name {
-        self.intern_name(NameKey::Num(pre, num))
+        let mut buf = String::new();
+        self.num_name_in(pre, num, &mut buf, true)
+    }
+    pub(crate) fn num_name_in(&mut self, pre: Name, num: BigUint, buf: &mut String, track_all_displays: bool) -> Name {
+        if let Some(compact) = self.compact_name_intern.as_mut() {
+            let h = CompactNameIntern::hash_num(pre, &num);
+            let mask = compact.slots.len() - 1;
+            let mut i = (h as usize) & mask;
+            let tail = self.name_keys.unfrozen_tail();
+            loop {
+                let (sh, np1) = compact.slots[i];
+                if np1 == 0 {
+                    break;
+                }
+                if sh == h {
+                    let idx = (np1 - 1) as usize;
+                    let k = if idx < tail.len() { &tail[idx] } else { &self.name_keys[idx] };
+                    if let NameKey::Num(kpre, knum) = k
+                        && *kpre == pre
+                        && knum == &num
+                    {
+                        return np1 - 1;
+                    }
+                }
+                i = (i + 1) & mask;
+            }
+            let n = Name::try_from(self.names.len()).expect("name arena exhausted its index type");
+            assert!(n < u32::MAX, "name arena length overflow");
+            if (compact.len + 1) * 4 >= compact.slots.len() * 3 {
+                compact.insert_raw(h, n);
+            } else {
+                compact.slots[i] = (h, n + 1);
+                compact.len += 1;
+            }
+            let display = format_num_display(&self.names, pre, &num, buf);
+            return self.record_new_name(n, NameKey::Num(pre, num), display, track_all_displays);
+        }
+        self.intern_name_in(NameKey::Num(pre, num), buf, track_all_displays)
     }
     /// The structural form of `n`: its prefix and last component.
     pub(crate) fn name_key(&self, n: Name) -> &NameKey {
         &self.name_keys[n as usize]
     }
-    fn intern_name(&mut self, key: NameKey) -> Name {
+    #[inline]
+    fn record_new_name(&mut self, n: Name, key: NameKey, display: Arc<str>, track_all_displays: bool) -> Name {
+        self.name_keys.push(key);
+        self.checking_cache = None;
+        // A display string names the first structural name interned with it: `«»` quoting does not escape `«` and `»`
+        // inside a part, so two names can share a display, and a later one never takes over a spelling.
+        // In one-shot CLI mode (`!track_all_displays`), only strings the kernel resolves by spelling are tracked in
+        // `name_map`; `self.names` still holds every display string for diagnostics and metadata checks.
+        if track_all_displays || crate::synthetic::is_tracked_display(display.as_ref()) {
+            self.names.push(Arc::clone(&display));
+            if !self.names_ledger.held() {
+                if let Some(map) = Arc::get_mut(&mut self.name_map) {
+                    if map.insert_if_absent(display, n) {
+                        self.names_ledger.label = fresh_label(&mut self.last_label);
+                    }
+                } else if !self.name_map.contains_key(&display) {
+                    self.name_map_mut().insert(display, n);
+                }
+            } else if !self.name_map.contains_key(&display) {
+                self.name_map_mut().insert(display, n);
+            }
+        } else {
+            self.names.push(display);
+        }
+        n
+    }
+    fn intern_name_in(&mut self, key: NameKey, buf: &mut String, track_all_displays: bool) -> Name {
         let n = Name::try_from(self.names.len()).expect("name arena exhausted its index type");
         let entry = match self.name_intern.entry(key) {
             crate::storage::Entry::Occupied(found) => return found,
             crate::storage::Entry::Vacant(entry) => entry,
         };
         let (key, entry) = entry.with_key();
-        let (pre, part) = match &key {
+        let display: Arc<str> = match &key {
             NameKey::Root => return 0,
-            NameKey::Str(pre, part) => (
-                *pre,
-                if needs_escape(part) {
-                    let mut text = String::new();
-                    text.push_str("«");
-                    text.push_str(part);
-                    text.push_str("»");
-                    Arc::<str>::from(text)
-                } else {
-                    part.clone()
-                },
-            ),
-            NameKey::Num(pre, i) => {
-                let mut text = String::from("#");
-                push_big_decimal(&mut text, i);
-                (*pre, Arc::<str>::from(text))
-            }
-        };
-        let display: Arc<str> = if pre == 0 {
-            part
-        } else {
-            let prefix = &self.names[pre as usize];
-            let mut text = String::with_capacity(prefix.len() + 1 + part.len());
-            text.push_str(prefix);
-            text.push('.');
-            text.push_str(&part);
-            text.into()
+            NameKey::Str(pre, part) => format_str_display(&self.names, *pre, part, buf),
+            NameKey::Num(pre, i) => format_num_display(&self.names, *pre, i, buf),
         };
         assert!(n as usize != usize::MAX, "name arena length overflow");
         entry.insert(n);
-        self.name_keys.push(key);
-        self.names.push(display.clone());
-        self.checking_cache = None;
-        // A display string names the first structural name interned with it: `«»` quoting does not escape `«` and `»`
-        // inside a part, so two names can share a display, and a later one never takes over a spelling.
-        if !self.name_map.contains_key(&display) {
-            self.name_map_mut().insert(display, n);
-        }
-        n
+        self.record_new_name(n, key, display, track_all_displays)
     }
     pub(crate) fn replace_prefix(&mut self, n: Name, old: Name, new: Name) -> Option<Name> {
         if n == old {
@@ -626,17 +773,15 @@ impl Environment {
         }
     }
     #[inline(always)]
-    pub(crate) fn get(&self, n: Name) -> crate::check::Result<&Decl> {
+    pub(crate) fn get_opt(&self, n: Name) -> Option<&Decl> {
         if let Some(dense) = self.checking_cache().and_then(|c| c.dense_decls.as_deref()) {
-            return dense
-                .get(n as usize)
-                .and_then(|d| d.as_deref())
-                .ok_or_else(|| self.unknown_constant(n));
+            return dense.get(n as usize).and_then(|d| d.as_deref());
         }
-        self.decls
-            .get(&n)
-            .map(Arc::as_ref)
-            .ok_or_else(|| self.unknown_constant(n))
+        self.decls.get(&n).map(Arc::as_ref)
+    }
+    #[inline(always)]
+    pub(crate) fn get(&self, n: Name) -> crate::check::Result<&Decl> {
+        self.get_opt(n).ok_or_else(|| self.unknown_constant(n))
     }
     #[inline(always)]
     pub(crate) fn contains_decl(&self, n: Name) -> bool {
@@ -659,13 +804,24 @@ impl Environment {
         if d.name == 0 {
             return Err("a declaration cannot have the anonymous name".into());
         }
+        if !self.decls_held() && self.written.is_none() {
+            let name = d.name;
+            if let Some(decls) = Arc::get_mut(&mut self.decls) {
+                if !decls.insert_if_absent(name, d) {
+                    return Err(crate::error::Error::structured(
+                        crate::error::KernelException::AlreadyDeclared { name },
+                        format!("duplicate declaration {}", self.names[name as usize]),
+                    ));
+                }
+                self.checking_cache = None;
+                self.decls_ledger.label = fresh_label(&mut self.last_label);
+                return Ok(());
+            }
+        }
         if self.decls.contains_key(&d.name) {
             return Err(crate::error::Error::structured(crate::error::KernelException::AlreadyDeclared { name: d.name }, format!("duplicate declaration {}", self.names[d.name as usize])));
         }
         self.checking_cache = None;
-        if crate::synthetic::is_spelling(self, d.name) {
-            self.synthetic_installs += 1;
-        }
         self.put(d);
         Ok(())
     }
@@ -688,10 +844,11 @@ impl Environment {
     /// interned into this environment (used by one-shot CLI checking before workers start).
     pub(crate) fn drop_intern_for_checking(&mut self) {
         self.name_intern = Map::default();
+        self.compact_name_intern = None;
     }
     pub(crate) fn replace_view_declaration(&mut self, d: Arc<Decl>) {
         self.checking_cache = None;
-        assert!(!self.decls_ledger.held(), "shared module environment");
+        assert!(!self.decls_held(), "shared module environment");
         self.decls_ledger.label = fresh_label(&mut self.last_label);
         arc_exclusive_mut(&mut self.decls).insert(d.name, d);
     }
@@ -710,25 +867,90 @@ impl Environment {
     }
     /// The declarations as they are, kept while a nested generation writes its own (`restore_decls`, `discard_decls`).
     pub(crate) fn save_decls(&mut self) -> SavedDecls {
-        let label = self.decls_ledger.hold();
-        SavedDecls { map: Arc::clone(&self.decls), label }
+        if let Some(decls) = Arc::get_mut(&mut self.decls) {
+            decls.begin();
+            self.saved_decls_undo += 1;
+            SavedDecls { map: None, label: self.decls_ledger.label }
+        } else {
+            let label = self.decls_ledger.hold();
+            SavedDecls { map: Some(Arc::clone(&self.decls)), label }
+        }
     }
     /// Make the saved declarations current again, under their own label, and release the save.
     pub(crate) fn restore_decls(&mut self, saved: SavedDecls) {
         let SavedDecls { map, label } = saved;
         self.checking_cache = None;
-        // The restored map may lack a declaration a spelling resolved to: the spellings resolve anew.
-        self.synthetic_installs += 1;
-        self.decls = map;
-        self.decls_ledger.label = label;
-        self.decls_ledger.release(label);
+        match map {
+            Some(map) => {
+                self.decls = map;
+                self.decls_ledger.label = label;
+                self.decls_ledger.release(label);
+            }
+            None => {
+                assert!(self.saved_decls_undo > 0, "unmatched restore_decls");
+                self.saved_decls_undo -= 1;
+                Arc::make_mut(&mut self.decls).rollback();
+                self.decls_ledger.label = label;
+            }
+        }
     }
     /// Release a save, keeping the declarations as they are now.
     pub(crate) fn discard_decls(&mut self, saved: SavedDecls) {
         let SavedDecls { map, label } = saved;
-        drop(map);
-        self.decls_ledger.release(label);
+        match map {
+            Some(map) => {
+                drop(map);
+                self.decls_ledger.release(label);
+            }
+            None => {
+                assert!(self.saved_decls_undo > 0, "unmatched discard_decls");
+                self.saved_decls_undo -= 1;
+                Arc::make_mut(&mut self.decls).commit();
+            }
+        }
     }
+}
+
+/// Format the display text of a string-component name.
+#[inline]
+fn format_str_display(names: &crate::arena::Arena<Arc<str>>, pre: Name, part: &Arc<str>, buf: &mut String) -> Arc<str> {
+    if pre == 0 {
+        if needs_escape(part) {
+            buf.clear();
+            buf.push('«');
+            buf.push_str(part);
+            buf.push('»');
+            Arc::from(buf.as_str())
+        } else {
+            Arc::clone(part)
+        }
+    } else {
+        let prefix = &names[pre as usize];
+        buf.clear();
+        buf.push_str(prefix);
+        buf.push('.');
+        if needs_escape(part) {
+            buf.push('«');
+            buf.push_str(part);
+            buf.push('»');
+        } else {
+            buf.push_str(part);
+        }
+        Arc::from(buf.as_str())
+    }
+}
+
+/// Format the display text of a numeric-component name.
+#[inline]
+fn format_num_display(names: &crate::arena::Arena<Arc<str>>, pre: Name, i: &BigUint, buf: &mut String) -> Arc<str> {
+    buf.clear();
+    if pre != 0 {
+        buf.push_str(&names[pre as usize]);
+        buf.push('.');
+    }
+    buf.push('#');
+    push_big_decimal(buf, i);
+    Arc::from(buf.as_str())
 }
 
 /// Append the canonical decimal digits of a 64-bit unsigned integer.
@@ -1052,6 +1274,127 @@ mod tests {
         assert_ne!(first, second);
         assert_eq!(env.names()[first as usize], env.names()[second as usize]);
         assert_eq!(env.name_map()[&env.names()[second as usize]], first);
+    }
+    #[test]
+    fn compact_name_intern_matches_map_intern_across_str_num_duplicates_and_rehash() {
+        let mut reference = Environment::new();
+        let mut compact = Environment::new();
+        compact.enable_compact_name_intern(8);
+        let mut buf_r = String::new();
+        let mut buf_c = String::new();
+
+        // Exercise >256 names to force multiple table doublings, plus duplicates, escaping, tracked builtins, and BigUint nums.
+        let mut prefixes = vec![0u32];
+        for i in 0..320u32 {
+            let pre = prefixes[i as usize % prefixes.len()];
+            let part = if i % 17 == 0 { format!("a.b {i}") } else { format!("p_{i}") };
+            let nr = reference.str_name_in(pre, &part, &mut buf_r, false);
+            let nc = compact.str_name_in(pre, &part, &mut buf_c, false);
+            assert_eq!(nr, nc);
+            // Duplicate lookup must return the exact same handle without growing `names`.
+            assert_eq!(compact.str_name_in(pre, &part, &mut buf_c, false), nc);
+            prefixes.push(nr);
+            if i % 7 == 0 {
+                let big = BigUint::from(u128::from(u64::MAX) + u128::from(i));
+                let mr = reference.num_name_in(pre, big.clone(), &mut buf_r, false);
+                let mc = compact.num_name_in(pre, big.clone(), &mut buf_c, false);
+                assert_eq!(mr, mc);
+                assert_eq!(compact.num_name_in(pre, big, &mut buf_c, false), mc);
+            }
+        }
+        // Tracked display strings and dotted `env.name(...)` resolution match identically.
+        for s in ["Nat", "Nat.succ", "String.ofList", "Foo.Bar.baz"] {
+            assert_eq!(reference.name(s), compact.name(s));
+        }
+        assert_eq!(reference.names().len(), compact.names().len());
+        for i in 0..reference.names().len() {
+            assert_eq!(reference.names()[i], compact.names()[i]);
+            assert_eq!(reference.name_keys()[i], compact.name_keys()[i]);
+        }
+        assert_eq!(reference.name_map().get("Nat"), compact.name_map().get("Nat"));
+        assert_eq!(reference.name_map().get("Nat.succ"), compact.name_map().get("Nat.succ"));
+
+        // Freeze `name_keys` part-way via `snapshot_for_checking`, exercising the non-empty-base
+        // (`self.name_keys[idx]`) lookup path for both existing frozen names and newly interned tail names.
+        let (snap, lease) = compact.snapshot_for_checking();
+        assert!(compact.name_keys().unfrozen_tail().is_empty());
+        assert_eq!(reference.str_name_in(0, "a.b 0", &mut buf_r, false), compact.str_name_in(0, "a.b 0", &mut buf_c, false));
+        assert_eq!(reference.num_name_in(0, BigUint::from(u64::MAX), &mut buf_r, false), compact.num_name_in(0, BigUint::from(u64::MAX), &mut buf_c, false));
+        for i in 0u32..200 {
+            let pre = prefixes[i as usize % prefixes.len()];
+            let part = format!("post_freeze_{i}");
+            let r = reference.str_name_in(pre, &part, &mut buf_r, false);
+            let c = compact.str_name_in(pre, &part, &mut buf_c, false);
+            assert_eq!(r, c);
+            assert_eq!(compact.str_name_in(pre, &part, &mut buf_c, false), c);
+            prefixes.push(r);
+            let nr = reference.num_name_in(pre, BigUint::from(i), &mut buf_r, false);
+            let nc = compact.num_name_in(pre, BigUint::from(i), &mut buf_c, false);
+            assert_eq!(nr, nc);
+            assert_eq!(compact.num_name_in(pre, BigUint::from(i), &mut buf_c, false), nc);
+        }
+        drop(snap);
+        compact.retire_snapshot(lease);
+        assert_eq!(reference.names().len(), compact.names().len());
+        for i in 0..reference.names().len() {
+            assert_eq!(reference.names()[i], compact.names()[i]);
+            assert_eq!(reference.name_keys()[i], compact.name_keys()[i]);
+        }
+
+        compact.drop_intern_for_checking();
+        assert!(compact.compact_name_intern.is_none());
+    }
+    #[test]
+    fn save_decls_undo_path_handles_restore_discard_transactions_and_shared_fallback() {
+        let mut env = Environment::new();
+        let (a, b, c, d) = (env.name("A"), env.name("B"), env.name("C"), env.name("D"));
+        let axiom = |name| Decl { name, params: vec![], ty: 0, kind: Kind::Axiom, unsafe_: false, partial: false, identity: None };
+        env.insert(axiom(a)).unwrap();
+
+        // Exclusive undo path: restore reverts writes and restores the label without cloning the map,
+        // and the environment remains held even after writes advance `decls_ledger.label`.
+        let label_before = env.decls_label();
+        let saved = env.save_decls();
+        assert!(saved.map.is_none());
+        assert!(env.held());
+        assert!(env.begin_transaction().is_err());
+        assert!(env.freeze_tables().is_none());
+        env.insert(axiom(b)).unwrap();
+        assert!(env.contains_decl(b));
+        assert!(env.held());
+        assert!(env.begin_transaction().is_err());
+        assert!(env.freeze_tables().is_none());
+        env.restore_decls(saved);
+        assert!(!env.held());
+        assert_eq!(env.decls_label(), label_before);
+        assert!(env.contains_decl(a) && !env.contains_decl(b));
+
+        // Exclusive undo path nested inside an active transaction: restore and discard preserve the outer tx.
+        let cp = env.begin_transaction().unwrap();
+        env.insert(axiom(b)).unwrap();
+        let s1 = env.save_decls();
+        assert!(s1.map.is_none());
+        env.insert(axiom(c)).unwrap();
+        env.restore_decls(s1);
+        assert!(env.contains_decl(b) && !env.contains_decl(c));
+        let s2 = env.save_decls();
+        assert!(s2.map.is_none());
+        env.insert(axiom(c)).unwrap();
+        env.discard_decls(s2);
+        assert!(env.contains_decl(b) && env.contains_decl(c));
+        env.rollback_transaction(cp);
+        assert!(env.contains_decl(a) && !env.contains_decl(b) && !env.contains_decl(c));
+
+        // Shared fallback path: when a snapshot already holds `decls`, `save_decls` keeps the Arc clone.
+        let (snap, lease) = env.snapshot_for_checking();
+        let s3 = env.save_decls();
+        assert!(s3.map.is_some());
+        env.insert(axiom(d)).unwrap();
+        assert!(env.contains_decl(d) && !snap.contains_decl(d));
+        env.restore_decls(s3);
+        assert!(!env.contains_decl(d));
+        drop(snap);
+        env.retire_snapshot(lease);
     }
 }
 

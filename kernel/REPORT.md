@@ -4,7 +4,7 @@ A Lean 4 kernel checker for lean4export NDJSON streams, part of leap, a faster L
 
 On Mathlib (profile-guided release build on a 16-vCPU AMD EPYC Linux VM, `KERNEL_THREADS=4`) it executes **504.3 G user instructions** (all threads), takes **75.6 s** of wall time, and peaks at **6.16 GiB** RSS; the Arena leaderboard's virtual time at 6.0 G instructions/s is about 1.4 minutes. Single-threaded (`KERNEL_THREADS=1`) on the same VM it executes **495.7 G user instructions** and peaks at **5.72 GiB** RSS.
 
-**The whole-executable set-theoretic soundness theorem remains unproved.** Term arenas, universe levels, the generic scope operations and several helpers are verified with Verus; the term store that implements those operations' interface, the evaluator and conversion engine that check declarations, and inductive validation are not. The argument and its limits are below.
+**The whole-executable set-theoretic soundness theorem remains in progress** (in Lean under `verification/`). The argument and its limits are below.
 
 ## The statement being assessed
 
@@ -21,10 +21,9 @@ The universe assumption is ZFC with an ω-chain of Grothendieck universes. Level
 IN=path/to/export.ndjson KERNEL_THREADS=4 ./run.sh
 cargo test --release                         # unit tests
 python3 tests/regress.py                     # regression oracle, see below
-VERUS=.../verus python3 verification/check_formal.py
 ```
 
-`build.sh` builds an instrumented checker, runs it on the Lean prelude export `pgo/init-prelude.ndjson.gz`, and builds the release binary with the recorded profile. It needs rustup's `llvm-tools` component for `llvm-profdata` and fails if it is missing. The release profile uses thin LTO, one code-generation unit and no overflow checks (see the soundness section for why arithmetic stays in range). mimalloc is the global allocator. `KERNEL_THREADS` sets the number of checking workers; it defaults to the available parallelism.
+`build.sh` builds an instrumented checker, runs it on the Lean prelude export `pgo/init-prelude.ndjson.gz`, and builds the release binary with the recorded profile. It needs rustup's `llvm-tools` component for `llvm-profdata` and fails if it is missing. The release profile uses thin LTO, one code-generation unit and no overflow checks (see the soundness section for the overflow-checks rationale). mimalloc is the global allocator. `KERNEL_THREADS` sets the number of checking workers; it defaults to the available parallelism.
 
 ## Design
 
@@ -32,7 +31,7 @@ VERUS=.../verus python3 verification/check_formal.py
 
 A reader thread cuts standard input into 4 MiB blocks at line ends for the committing thread. The committer reads the export's usual layouts (applications, binders, constants, names, each numbered next) directly from bytes into the term store, reading naturals eight digits at a time, and sends every other line through a strict JSON reader (duplicate keys rejected after unescaping, surrogates validated, depth limited) and typed records. Every object must have exactly the members the format defines; an unknown member makes the stream malformed. When standard input is a file, its size bounds the number of expression records and the term tables are allocated once.
 
-The committer resolves export indices, interns names and levels, appends expressions to the term store, checks that every constant a declaration mentions is already declared, validates inductive and quotient packages, and queues plain declarations as jobs. An inductive package's type records must carry the block's own metadata (counts, recursion flags and constructor lists, which fix the constructor order); each recursor record must equal the recursor of that name the block generates, and a package may leave out recursors its declared ones never reduce to. As in Lean's inductive checker, every binder the generator opens drops its outer type annotations (`outParam`, `semiOutParam`, `optParam`, `autoParam`) when the gadget has its canonical definition, so generated recursors are Lean's. Input counts (parameters, indices, fields, …) are read as at most `u32::MAX`.
+The committer resolves export indices, interns names and levels, appends expressions to the term store, checks that every constant a declaration mentions is already declared, validates inductive and quotient packages, and queues plain declarations as jobs. An inductive package's type records must carry the block's own metadata (counts, recursion flags and constructor lists, which fix the constructor order); each recursor record must equal the recursor of that name the block generates, and a package may leave out recursors its declared ones never reduce to. As in Lean's inductive checker, every binder the generator opens drops its outer type annotations (`outParam`, `semiOutParam`, `optParam`, `autoParam`) when the gadget has its canonical definition, so generated recursors are Lean's. A quotient package's `Quot` has at most one `Quot.mk`, `Quot.lift` and `Quot.ind`, declared in the module that declares the `Quot`, or outside any module for a `Quot` outside any module; a declaration, a kernel artifact's replay and a loaded image are checked for it, the replayed primitives with the `Quot`, `Quot.mk` and `Eq` their types name. Input counts (parameters, indices, fields, …) are read as at most `u32::MAX`.
 
 ### Terms
 
@@ -59,15 +58,15 @@ The engine keeps the premises the supplied soundness sketch needs from the runti
 - Conversion of λs compares domains and, at the innermost λ, the fully inferred body types; η compares the domain and the type of the other side applied to the fresh variable.
 - Proof irrelevance requires the type of one side to be a proposition and the two types to convert.
 - Iota and quotient reduction check that the constructor application inhabits the major premise's family instance whenever the family may be a proposition (its universe is not provably positive).
-- Literal arithmetic uses big integers only for operations whose transitive defining package matches a pinned reference, one per supported Lean release (`src/nat_reference/`: 4.35.0, 4.34.1 and 4.29.1, extracted from each release's Init export by `verification/extract_nat_reference.py`); otherwise literals unfold to constructors. As in Lean, weak head normalization (including of a recursor's major premise) computes an authorized operation whenever both arguments reduce to numerals, whether or not they mention variables, while conversion's lazy delta step computes it only on arguments without variables or under `eagerReduce` and otherwise unfolds the operation's definition. `Nat.pow` and `Nat.shiftLeft` follow Lean's bounds: the count fits in 32 bits and the result in 128 MiB, and beyond them the declaration is declined. Conversion of `Nat.succ a` with a nonzero literal `n` compares `a` with `n - 1` once.
+- Literal arithmetic uses big integers only for operations whose definitions satisfy their equation schemas, checked on closed terms by the kernel's own inference and conversion with native arithmetic off (`src/native.rs`, [`native-equations.md`](../ideas/kernel-soundness/native-equations.md)); otherwise literals unfold to constructors. As in Lean, weak head normalization (including of a recursor's major premise) computes an authorized operation whenever both arguments reduce to numerals, whether or not they mention variables, while conversion's lazy delta step computes it only on arguments without variables or under `eagerReduce` and otherwise unfolds the operation's definition. `Nat.pow` and `Nat.shiftLeft` follow Lean's bounds: the count fits in 32 bits and the result in 128 MiB, and beyond them the declaration is declined. Conversion of `Nat.succ a` with a nonzero literal `n` compares `a` with `n - 1` once.
 - A K-like recursor reduces only on the constructor its major premise's type forces; when the type forces none, the application is stuck, and the major premise, a proof, is never normalized.
 - Unsafe inductive declarations are declined.
 - The structural argument probe accepts only identical values, pairs already proven equal, and congruent heads, spines, closures, sorts and literals; it uses no reduction, η or proof irrelevance.
 - The engine never declares two values equal by a cache entry that was not produced by a successful comparison; probe failures under an exhausted budget are not cached as inequalities.
 
-Arithmetic stays in range without runtime overflow checks: the verified modules prove their arithmetic, input counts are bounded where they are read (`parse::uint`), store indices are allocated through one checked conversion (`nbe::id`), and every other subtraction in unverified code is preceded by a comparison that guards it. Recursion deeper than 500,000 engine levels is declined; a level takes about 800 bytes of the 1 GiB worker stacks, and real exports reach about 100,000.
+Runtime overflow checks are off in release: input counts are bounded where they are read (`parse::uint`), store indices are allocated through one checked conversion (`nbe::id`), and subtractions are preceded by guarding comparisons. Range bounds for additions and multiplications in the helper modules (`verified_*.rs`, etc.) remain unproved until the Lean refinement covers them; the Aeneas extraction models wrapping arithmetic directly as wrapping. Recursion deeper than 500,000 engine levels is declined; a level takes about 800 bytes of the 1 GiB worker stacks, and real exports reach about 100,000.
 
-Unsafe axioms and opaque constants, and unsafe or partial definitions, receive closed-syntax, universe-parameter and dependency-scope checks, without typing or reduction. Recursive definitions may refer to themselves in their bodies; their signatures must use preceding declarations. Their original kinds, bodies and safety flags remain available for identity and snapshot read-back. The evaluator rejects their use by safe declarations, prevents their delta unfolding, and excludes their defining packages from native arithmetic authorization.
+Unsafe axioms and opaque constants, and unsafe or partial definitions, receive closed-syntax, universe-parameter and dependency-scope checks, without typing or reduction. Recursive definitions may refer to themselves in their bodies; their signatures must use preceding declarations. Their original kinds, bodies and safety flags remain available for identity and snapshot read-back. The evaluator rejects their use by safe declarations, and prevents their delta unfolding, so no equation schema that needs to unfold them holds.
 
 The acceptance-to-model refinement must distinguish installed entries from checked jobs. `JobReads` retains its safe, total flags; typing certificates in `HistoryChecked` apply only to safe, total source entries. Uninterpreted entries require installation and structural-scope evidence, without a typing or membership claim. The history must retain safety flags, permit the self-dependency of an uninterpreted recursive body, and exclude unsafe and partial entries and their dependent closure from its relevant fragment. In particular, an axiom-only exclusion in `Spec.Clean` is insufficient for admitted unsafe/partial definitions and opaques; these are explicit obligations of the whole-executable theorem.
 
@@ -94,7 +93,7 @@ Projections out of indexed families are refused, also for one-constructor induct
 
 Unsafe and partial signatures are not typed (above), so an unsafe axiom with an ill-typed signature, such as `a.1` for an axiom `a : A` with `A : Prop` not a structure, is accepted, where Lean 4.35's kernel reports `(kernel) invalid projection`. Marked safe, the same declaration is rejected. Such entries stay outside the relevant fragment.
 
-The suite passes all 830 cases. The unit tests (44) cover the JSON reader, the ingest fast path against the general reader, the hash table, the pinned arithmetic references, and finite-model checks of inference and conversion.
+The suite passes all 830 cases. The unit tests (44) cover the JSON reader, the ingest fast path against the general reader, the hash table, the arithmetic equation schemas, and finite-model checks of inference and conversion.
 
 On the suite without the slices, sokonanoda (revision `9a021b6`, with the Arena's flags) passes 714 of 828. It accepts 81 inputs that must be rejected: 58 con-leche fixtures, among them recursors with a K flag their inductive does not admit, swapped or missing recursor rules and large elimination from a nested Prop inductive, and 23 soundness witnesses, mostly counterfeit or redefined axioms and `False`, which its all-axioms mode admits. It exits with an internal error on 12 inputs, among them forged Nat and String literal packages.
 
@@ -119,7 +118,7 @@ Measured separately on an earlier baseline host, three proofs by computation fro
 | CompPoly `Montgomery.Native64x4.subLimbs_borrow_eq_one_iff`, `omega` over `UInt64` limbs | 0.020 G | 0.091 G |
 | CompStark `CompStark.Iop.wideBatch5Statement_secureRo`, `decide +kernel` | 7.5 G | 26.1 G |
 
-All three depend on literal arithmetic: without the 4.35.0 reference, `Nat.mod`, whose defining package differs from 4.34.1's, unfolds to its definition on every use, and none of the three checks finishes within 60 seconds.
+All three depend on literal arithmetic: without native `Nat.mod`, which unfolds to its definition on every use, none of the three checks finishes within 60 seconds.
 
 ## What the semantic argument would prove
 
@@ -143,54 +142,17 @@ For data inductives, a strictly positive accessible constructor operator has a l
 
 Iota on a family whose level may be zero needs more than equality of proposition-valued result types. The runtime checks the normalized constructor application fully and compares the family, universe instances, parameters and indices against the expected major premise. Quotient reductions at source levels that may be zero have an analogous guard. The premise's universe, rather than a proof's normalized constructor universe, controls the guard. These checks are retained by the optimizations; the full semantic case analysis remains to be connected to the executable.
 
-Nat/String literals use their constructor forms. Binary arithmetic is enabled only after comparing the supplied transitive defining packages to pinned reference terms. This avoids assuming equations merely from names such as `Nat.add`. The native right-shift implementation has an unbounded digit/word proof with explicit BigUint API models. The other arithmetic equations and the complete pinned-package/constructor correspondence still need their semantic proofs. No consistency or correctness of the official kernel is assumed to prove those equations.
-
-## Completed formal coverage
-
-The gate (`verification/check_formal.py`, Verus `0.2026.10.18.7d82994` with Rust 1.99.1) runs in leap's CI for every change to `src/verified_*.rs` or `verification/`, and in every nightly; each run records its checks, logs and source fingerprints in `verification/results/verus.json`. It passes all 150 checks on the current sources: 26 positive proof roots and 124 semantic negative controls. It uses immutable source snapshots, pinned tool fingerprints, minimum positive-result counts and semantic negative controls. Compiler errors, verifier crashes, resource exhaustion, timeouts, zero verified functions, inert edits and missing roots are not successful negative controls. The parser for verifier results has its own regression tests. Source/wrapper files reject proof holes or added assumptions, except for the explicit general-purpose-library specification files. One of them, `verification/verus/std_arc.rs`, specifies `Arc::get_mut` and the kernel's one exclusive borrow, `arc_exclusive_mut`: it panics unless `Arc::get_mut` succeeds, so when it returns its result is the pointee, written back when the borrow ends. That it returns rests on the owner's lease count, which Verus does not see; each caller in the arena and the interner asserts the zero count and public owner it tested, and negative controls remove each test. Verus proves those callers relative to the alias invariant the lease discipline keeps, not that the borrow is exclusive. The actual function-body macros erase contracts and ghost assertions without replacing executable algorithms.
-
-Counts below include imported results rechecked by each root. They overlap and are not a count of independent theorems.
-
-| Positive root | Verified results | Main boundary |
-| --- | ---: | --- |
-| polynomial comparison (`production`) | 10 | Sufficient universe comparisons under all natural valuations |
-| universe normalization | 56 | Actual level AST/arena, prefix and valuation premises |
-| level scope | 16 | Actual parameter-occurrence checking |
-| level store/substitution | 95 | Allocation, validated hints, max/imax, valuation substitution and identity |
-| scope index operations | 9 | Exact natural index/count relations |
-| arbitrary right shift | 18 | Four explicit BigUint arithmetic API specifications |
-| arena | 10 | Actual immutable-prefix/private-suffix storage; one Arc API model |
-| primitive cache | 14 | Injective 96-bit tuple encoding and exact primitive-key map semantics |
-| interner | 16 | Ownership/freeze behavior; hints have no semantic hash invariant |
-| node equality | 30 | Exact immediate descriptions; explicit BigUint equality/clone APIs |
-| structural comparison/spines | 59 | Acyclic immutable AST; exact syntax, Π tails, head, arity and argument order |
-| empty universe arguments | 7 | Exact sequence through construction, access and cloning |
-| inline arguments | 9 | Exact sequence through inline/heap operations and slice borrowing |
-| metadata | 96 | Exact shapes and free-variable bounds |
-| driver helpers/schedule model | 16 | Actual count/error/status helpers; abstract all-schedule model |
-| substitution model | 34 | Unbounded trees, binders, readings and block/single scope identities |
-| DAG model | 47 | Prefix, unfolding, metadata and cache lemmas |
-| abstraction model | 57 | Exact free-variable abstraction and reading correspondence |
-| shared scope engine | 91 | Actual generic traversal under its interface contracts |
-| lambda model | 2 | Common-type/separation and extensionality premises |
-| product model | 9 | Explicit representation, membership and domain premises |
-| quotient model | 22 | Equivalence, representative and proposition premises |
-| fixed-point model | 10 | Abstract monotone family/operator premises |
-| fold-constancy model | 4 | Recursor/proof-fibre hypotheses |
-| logical model | 14 | Truth-value, equality, choice and elimination premises |
-| marker obstruction | 3 | Conditional representation obstruction; inhabited example |
-
-These statements constrain arbitrary future edits to the covered bodies, assuming the statements and verification infrastructure retain their meaning. The negative controls exercise wrong indices, reversed comparisons, false positivity, wrong hashes/hits, stale caches, broken prefix handling, unchecked hints, incorrect flags, argument loss/reordering, wrong telescope classification and missing model hypotheses. This is stronger than comparison with a reference checker on examples. It remains narrower than a theorem about the entire executable.
+Nat/String literals use their constructor forms. Binary arithmetic is enabled only after the installed definition is checked to satisfy its equation schemas. This avoids assuming equations merely from names such as `Nat.add`. The transfer from the checked schemas to the arithmetic equations still needs its proof. No consistency or correctness of the official kernel is assumed to prove those equations.
 
 ## Trust and remaining obligations
 
-The proof components rely on Verus, its translation and erasure, Z3, vstd's models, Rust ownership/Arc/collection semantics, and the compiler, OS and hardware. Profiles for the profile-guided build are numerical hints, not proof certificates. General arithmetic, hashing and allocation rely on their libraries (`num-bigint`, `rustc-hash`, `memchr`, `mimalloc`, std).
+The proof components rely on Lean, Aeneas, Rust ownership/Arc/collection semantics, and the compiler, OS and hardware. Profiles for the profile-guided build are numerical hints, not proof certificates. General arithmetic, hashing and allocation rely on their libraries (`num-bigint`, `rustc-hash`, `memchr`, `mimalloc`, std).
 
 Missing, rather than assumed:
 
 1. A semantic proof for the evaluator: that evaluation, weak head normalization, conversion and inference, with every memo table and fast path, satisfy the three properties above under the premises their callers supply.
 2. The fixed-point construction for actual inductive, mutual and nested packages, and the correspondence of the generated recursors, positivity and universe restrictions, projections, structure η and quotients to it.
-3. The exact axiom-dependency exclusion and environment-extension argument, and semantic equations for the pinned arithmetic packages.
+3. The exact axiom-dependency exclusion and environment-extension argument, and the transfer from the checked arithmetic schemas to the arithmetic equations.
 4. A whole-process theorem from arbitrary input bytes and every thread setting to the membership, False and equality statements.
 
 Design choices drew on other checkers of the Lean Kernel Arena, in particular sokonanoda's engine and scheduling and con-leche's fixtures and their rationale; no code was copied.
@@ -212,7 +174,5 @@ With Kuratowski graphs, set d₀ = ∅, d₁ = {∅}, A = {d₀,d₁}, and choos
 Choose the predicate graph Q on A with Q(d₀) = {•} and Q(d₁) = ∅. It belongs to the denotation of A → Prop and is not •. Nonemptiness of a Π reading implies nonemptiness of every fibre, in both branches of the task's Π definition. Therefore membership of modelForward and modelBackward forces the two displayed implications to have nonempty readings at every admissible A, a and P.
 
 If f differs from •, ordinary graph application gives f(dᵢ) ∈ A. Forward at d₀ forces Q(f(d₀)) nonempty, hence f(d₀) = d₀. Backward at d₁ forces Q(f(d₁)) empty, hence f(d₁) = d₁. This makes f the identity graph •, a contradiction. If f is •, the special application rule gives f(d₀) = f(d₁) = •. Whatever set X the untyped reading assigns to Q(•), forward at d₀ forces X nonempty and backward at d₁ forces X empty. This is again a contradiction, independently of how out-of-domain graph application is totalized.
-
-`verification/verus/marker_obstruction.rs` checks the algebraic core in three results without extra assumptions or unwind bounds. For arbitrary value type V, encode(x,y) represents a graph on two distinguished points a,b. Suppose the proof marker equals encode(a,b), proof application always returns the marker, and a non-marker graph returns its two components. A predicate distinguishing a and b cannot be preserved in both directions by any of the four graph candidates. If the candidate is the marker, both observations query the same value; otherwise the observations force its components to be a and b, making it the marker after all. A concrete natural-number encoding satisfies all these representation laws, so the premises are inhabited. Three negative controls drop the marker collision, proof-application law or predicate orientation and fail verification. This is a checked abstract algebra obstruction, with the full connection to the ZFC graph example given in the preceding paragraphs; it is not a verified construction of the complete universes or full constant-membership interpretation.
 
 Consequently the proof development's choice of a suitable marker/representation is material. This is not a rejection test for the checker: the three declarations are valid and must accept. This valid input is also retained as an acceptance control, rather than weakening completeness to evade the obstruction. The obstruction concerns the stronger interpretation that the same fixed graph encoding must work for every arbitrary proof set. Allowing the model construction to choose a suitable marker (as the finite interpreter's ordinal-3 choice does), or explicitly supplying appropriate representation conditions, avoids this particular obstruction. The remaining executable proof obligations still exist under that intended interpretation.

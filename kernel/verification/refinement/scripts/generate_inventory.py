@@ -131,6 +131,20 @@ def classify_axiom(kind: str, name: str, defined_in: str, reachable_m3: bool) ->
     if not reachable_m3:
         return ("U", "unreachable-from-roots")
 
+    # A sealed host-site stand-in (`aeneas/seal-stand-ins.py`): the opaque carries its definition's value, which the
+    # theorem `<stand-in>.eq_source` states.
+    if name.endswith(".sealed"):
+        base = name.removesuffix(".sealed").removeprefix("Kernel.")
+        path = ROOT / defined_in
+        if defined_in.startswith("<module:"):
+            module = defined_in.removeprefix("<module:").removesuffix(">")
+            src_dir = {"Kernel": "generated", "KernelModel": "models"}.get(module.split(".")[0])
+            path = ROOT / src_dir / (module.replace(".", "/") + ".lean") if src_dir else None
+        text = path.read_text() if path else ""
+        if (re.search(rf"^opaque {re.escape(base)}\.sealed\b", text, re.M)
+                and re.search(rf"^theorem {re.escape(base)}\.eq_source\b", text, re.M)):
+            return ("D", "sealed-stand-in")
+
     if kind in ("model_axiom", "model_opaque"):
         if name.startswith("KernelModel."):
             return ("H", "model-collection-order-cap")
@@ -164,8 +178,8 @@ def classify_axiom(kind: str, name: str, defined_in: str, reachable_m3: bool) ->
     if name.startswith("flat."):
         return ("O", "unproved-flat-m4-only")
 
-    # In-house concurrent shell boundary: ONLY pool delivery and catch.
-    if name.startswith("parse.checkers."):
+    # In-house concurrent shell boundary: ONLY pool delivery (with the channels its handles and tasks hold) and catch.
+    if name.startswith("parse.checkers.") or name.startswith("std.sync.mpsc."):
         return ("I", "in-house-pool-delivery")
     if name in ("parse.claim_range", "parse.catch_worker"):
         return ("I", "in-house-pool-catch")

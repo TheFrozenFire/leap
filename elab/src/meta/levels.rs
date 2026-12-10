@@ -255,7 +255,7 @@ impl Meta {
                 self.trace_leaf(super::trace::Class::LevelDefEqStuck, |_| {
                     crate::md![super::msg_data::MsgData::Level(lhs), " =?= ", super::msg_data::MsgData::Level(rhs)]
                 });
-                return Err(crate::meta::Ex::Stuck);
+                return Err(crate::meta::Ex::stuck());
             }
             return Ok(false);
         }
@@ -287,8 +287,10 @@ impl Meta {
                 if !self.is_level_defeq(p.lhs, p.rhs)? {
                     return Ok(Err(PostponedFailure::Constraint(p)));
                 }
-                for entry in &mut self.postponed[start..] {
-                    entry.origin = p.origin.clone();
+                if self.postponed.len() > start {
+                    for entry in &mut self.postponed.as_mut_slice()[start..] {
+                        entry.origin = p.origin.clone();
+                    }
                 }
             }
             if self.postponed.len() >= n {
@@ -338,7 +340,7 @@ mod tests {
         let u = m.st.lv.mk(LNode::Param(u_name));
         let v = m.st.lv.mk(LNode::Param(v_name));
         let promoted = m.st.lv.persist(u).unwrap();
-        assert_ne!(u, promoted);
+        assert_eq!(u, promoted, "a level without metavariables is made persisted");
         assert!(m.is_level_defeq(u, promoted).unwrap());
         let next = m.st.lv.succ(promoted);
         assert!(!m.is_level_defeq(u, next).unwrap());
@@ -372,7 +374,7 @@ mod tests {
         let hole = m.new_lmvar();
         let LNode::MVar(id) = m.st.lv.get(hole) else { unreachable!() };
         m.lassign_set(id, promoted);
-        assert_ne!(u, promoted);
+        assert_eq!(u, promoted, "a level without metavariables is made persisted");
         for term in [m.st.lv.max_raw(u, hole), m.st.lv.imax_raw(u, hole)] {
             let result = m.instantiate_level(term);
             assert_eq!(m.st.lv.get(result), LNode::Param(name));
