@@ -1275,6 +1275,12 @@ private theorem views_commit_fields {v mv : parse.views.ModuleViews} {mark : par
   cases Result.ok_injective h
   exact ⟨rfl, hcur.symm, rfl⟩
 
+/-- `IndexMap::rollback` keeps the reader map's predicate: it only drops the entries added since the checkpoint.
+Route: as `indexMap_commit_ok`, unfolding `parse.IndexMap.rollback`. -/
+theorem indexMap_rollback_ok {P : U32 → Prop} {m m' : parse.IndexMap}
+    (h : parse.IndexMap.rollback m = Result.ok m') (hm : IndexMapOK P m) : IndexMapOK P m' := by
+  sorry
+
 /-- `IndexMap::commit` only closes a journal frame. -/
 private theorem indexMap_commit_ok {P : U32 → Prop} {m m' : parse.IndexMap}
     (h : parse.IndexMap.commit m = Result.ok m') (hm : IndexMapOK P m) : IndexMapOK P m' := by
@@ -1673,7 +1679,8 @@ theorem rollback_views_idle {s : parse.Input} {t' : term.Terms} {e' : env.Enviro
 
 /-- What a returning `rollback` on an owned checkpoint leaves: the terms rewound from the frozen terms, the
 environment rolled back, the dependency memo restored by draining the undo log, the queue and pooled stores
-cleared, and the checkpoint's parent as the open transaction.
+cleared, the reader maps and views rolled back, the counters and flags of the checkpoint, and the context rebuilt by a
+forced refresh before the final transaction fields.
 
 Route: unfold `parse.transaction.Input.rollback` and peel the binds with `bind_eq_ok`. `clear_checking_stores` and
 `forget_fingerprints` keep `t`, `env`, `dependencies` and `dependency_undo` (unfold them as in
@@ -1689,7 +1696,17 @@ theorem rollback_fields {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
       parse.transaction.Input.rollback_loop iter s.dependencies cp = .ok nm ∧
       node_memo.NodeMemo.truncate core.marker.CopyBool Bool.Insts.CoreDefaultDefault nm cp.dependencies =
         .ok s'.dependencies) ∧
-    s'.jobs.val = [] ∧ s'.stores.val = [] ∧ s'.transaction = cp.parent ∧ s'.transaction_failed = false := by
+    s'.jobs.val = [] ∧ s'.stores.val = [] ∧ s'.transaction = cp.parent ∧ s'.transaction_failed = false ∧
+    s'.clique = none ∧ s'.recording_deps = false ∧ s'.string_package = cp.string_package ∧ s'.count = cp.count ∧
+    s'.base_verdicts = s.base_verdicts ∧
+    parse.IndexMap.rollback s.names = .ok s'.names ∧ parse.IndexMap.rollback s.levels = .ok s'.levels ∧
+    parse.IndexMap.rollback s.exprs = .ok s'.exprs ∧
+    parse.views.ModuleViews.rollback s.views s'.t s'.env cp.views = .ok s'.views ∧
+    (∃ hm, std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default U32 Bool
+        rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault = .ok hm ∧ s'.package_verdicts = (nbe.Known.NONE, hm)) ∧
+    (∃ f, declaration.identical.Fingerprints.Insts.CoreDefaultDefault.default = .ok f ∧ s'.fingerprints = f) ∧
+    (∃ pre post, parse.views.Input.refresh_context pre true = .ok post ∧ pre.env = s'.env ∧
+      s' = { post with transaction := cp.parent, transaction_failed := false, clique := none }) := by
   sorry
 
 /-- A prefix of `b`'s arenas is a prefix of any store with `b`'s arena values. Each field rewrites with `he`'s or
@@ -1755,6 +1772,68 @@ theorem rollback_env_live {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     PartialShape s'.env ∧ EnvOK s'.t s'.env synthetic.Context.LIVE m.rowsC := by
   sorry
 
+/-- After `rollback`, the cached context is the one the forced refresh built. Route: `rollback_fields` gives the
+refresh and the final record; `refresh_context_forced_cached` gives `CachedContextOK post`, and the final record changes
+only fields `CachedContextOK` does not read. -/
+theorem rollback_cached {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
+    (hcall : parse.transaction.Input.rollback s cp = .ok (.Ok (), s')) :
+    Layered.Check.CachedContextOK s' := by
+  sorry
+
+/-- After `rollback`, the package verdicts are the empty map, which every holder condition accepts. Route:
+`rollback_fields` gives `s'.package_verdicts = (Known.NONE, hm)` with `hm` the default map; unfold the default as in
+`rep_caches_clear_checking_stores`: it has no entries, so `VerdictsOK` holds vacuously. -/
+theorem rollback_packageHolder {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
+    (hcall : parse.transaction.Input.rollback s cp = .ok (.Ok (), s')) :
+    HolderOK s'.t s'.env s'.package_verdicts.1 s'.package_verdicts.2 := by
+  sorry
+
+/-- After `rollback` to the innermost mark `m`, the base verdicts hold over the restored terms and environment. Route:
+`MarkOK` (`hm.mark 0 m rfl`) gives `baseHolder` for `m.inpC`; `hm.constant` and `rollback_fields` give
+`s'.base_verdicts = m.inpC.base_verdicts`; `Layered.Session.HolderOK.agree` moves it, with `TermArenasEq.extends` on
+`rollback_terms_frame`'s `TermArenasEq` (and the equal level values), `rollback_env_agrees`, and the `ArenaWF` of
+`MarkOK`'s `keys.tables`. -/
+theorem rollback_baseHolder {s s' : parse.Input} {k : Model.K} {m : SavedMark}
+    {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
+    (hp : RepPhysFailed s rows)
+    (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
+    (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
+    HolderOK s'.t s'.env s'.base_verdicts.1 s'.base_verdicts.2 := by
+  sorry
+
+/-- After `rollback` to the innermost mark `m`, the ingest tables, dependency closure and clique are those of an entry
+point. Route: `clique = none` and `recording_deps = false` from `rollback_fields`; `IngestTablesOK` from
+`indexMap_rollback_ok` on the three reader maps of `hp`'s ingest tables (moved to `s'`'s names, levels and terms by
+`rollback_env_restores_rows` and `rollback_terms_frame`); `DepClosed` from `MarkOK`'s `entry` with
+`rollback_deps_restores_undo` (the dependency marks are `m.inpC`'s) and the equal term cells. -/
+theorem rollback_entry {s s' : parse.Input} {k : Model.K} {m : SavedMark}
+    {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
+    (hp : RepPhysFailed s rows)
+    (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
+    (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) (hc : RepCachesFailed s) :
+    EntryPhys s' := by
+  sorry
+
+/-- After `rollback` to the innermost mark `m`, string literals are admitted as at `m`. Route: `MarkOK`'s `literals`
+for `m.inpC`; `rollback_fields` gives `s'.string_package = m.cp.string_package` (`MarkOK.stringFlag`); `Spelled`
+moves with `rollback_env_agrees` (`nameGet_agree`, `lookupDeclInMap_agree`, the equal name keys); `DepMarked` and
+`LiteralAt` read `m.inpC`'s dependency marks and term cells (`rollback_deps_restores_undo`, `rollback_terms_frame`). -/
+theorem rollback_literals {s s' : parse.Input} {k : Model.K} {m : SavedMark}
+    {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
+    (hp : RepPhysFailed s rows)
+    (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
+    (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
+    Layered.Session.LiteralAdmission s' := by
+  sorry
+
+/-- After `rollback`, no dependency recording is on and the environment records no write. Route:
+`rollback_fields` gives `recording_deps = false`; `rollback_transaction` does not set `written` (unfold it), so
+`s'.env.written = s.env.written = none` by `hc.constant.2`. -/
+theorem rollback_constant {s s' : parse.Input} {cp : parse.transaction.Checkpoint} (hc : RepCachesFailed s)
+    (hcall : parse.transaction.Input.rollback s cp = .ok (.Ok (), s')) :
+    s'.recording_deps = false ∧ s'.env.written = none := by
+  sorry
+
 /-- `rollback` to the innermost mark `m` gives `m.inpC`'s physical half over `m`'s rows, and the
 restored input reads `m.inpC`'s cells both ways.
 
@@ -1772,7 +1851,11 @@ theorem rep_phys_rollback {s s' : parse.Input} {k : Model.K} {m : SavedMark}
 
 /-- `rollback` to the innermost mark `m` restores the caches from `m`'s: the rewound terms read
 `m.inpC`'s cells, the environment agrees with `m.inpC`'s, the dependency marks are `m.inpC`'s, the
-queue and pooled stores are cleared, and `refresh_context` rebuilds the context. -/
+queue and pooled stores are cleared, and `refresh_context` rebuilds the context.
+
+Route: `RepCaches`' fields are `rollback_cached`, `rollback_packageHolder`, `rollback_baseHolder`; `pool` and
+`poolPhys` hold vacuously (`s'.stores.val = []` from `rollback_fields`); `rollback_entry`, `rollback_literals`;
+`fingerprints` is `FingerprintsValidFor.empty` on `rollback_fields`' default fingerprints; `rollback_constant`. -/
 theorem rep_caches_rollback {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
     (hp : RepPhysFailed s rows)

@@ -113,6 +113,12 @@ theorem refresh_context_cached {inp out : parse.Input} {force : Bool} (built : C
       inp.generations.val ≤ out.generations.val ∧ ContextBuilt out ∧ CachedContextOK out := by
   sorry
 
+/-- A forced refresh (`refresh_context(true)`) always builds a fresh context, which resolves the current spellings.
+Route: as the fresh branch of `refresh_context_cached`; with `force = true` the reuse branch is not taken. -/
+theorem refresh_context_forced_cached {inp out : parse.Input}
+    (h : parse.views.Input.refresh_context inp true = Result.ok out) : CachedContextOK out := by
+  sorry
+
 private theorem reserved_spelling {text : Str} (member : text ∈ reservedTexts) : SpellingText text := by
   simp only [reservedTexts, List.mem_cons, List.not_mem_nil, or_false] at member
   rcases member with rfl | rfl | rfl | rfl | rfl
