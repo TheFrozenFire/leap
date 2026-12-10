@@ -132,12 +132,28 @@ theorem check_recursor_rules_frame {entry out : parse.Input} {checks checks' : n
 private theorem check_computation_rules_loop_frame :
     ∀ it inp checks res, inductive.check_computation_rules_loop it inp checks = Result.ok res →
       res.2.1 = { inp with t := res.2.1.t } := by
-  sorry
+  partial_induct inductive.check_computation_rules_loop
+  intro loop ih it inp checks res h
+  obtain ⟨⟨item, it'⟩, _, h⟩ := bind_eq_ok h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases item with
+  | none => cases Result.ok_injective h; rfl
+  | some d =>
+    obtain ⟨⟨answer, inp1, checks1⟩, hcheck, h⟩ := bind_eq_ok h
+    have hf := check_recursor_rules_frame hcheck
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    cases answer with
+    | Err err => cases Result.ok_injective h; exact hf
+    | Ok u =>
+      have hout := ih _ _ _ _ h
+      rw [hout, hf]
 
 theorem check_computation_rules_frame {inp out : parse.Input} {checks checks' : nbe.Store} {recs r}
     (run : inductive.check_computation_rules inp checks recs = Result.ok (r, out, checks')) :
     out = { inp with t := out.t } := by
-  sorry
+  unfold inductive.check_computation_rules at run
+  obtain ⟨it, _, run⟩ := bind_eq_ok run
+  exact check_computation_rules_loop_frame it inp checks _ run
 
 #print axioms check_computation_rules_frame
 
