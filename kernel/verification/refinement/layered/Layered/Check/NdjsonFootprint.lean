@@ -40,7 +40,12 @@ theorem params_within_fast_tables {self self' : parse.Input} {root : U32}
 theorem universe_scope_tables {self self' : parse.Input} {root : U32} {params : Slice U32} {nm : U32}
     (h : parse.Input.check_universe_scope self root params nm = Result.ok (.Ok (), self')) :
     DepTablesEq self' self := by
-  sorry
+  unfold parse.Input.check_universe_scope at h
+  unwind h using [params_within_fast_tables]
+  all_goals first
+    | (simp at h; done)
+    | (cases (Prod.mk.inj (Result.ok_injective h)).1; done)
+    | (cases Result.ok_injective h; clear_steps; simp_all only [DepTablesEq, and_true])
 
 /-- `install` (`parse.rs:1188-1290`) of a safe declaration: every constant named at or below its type,
 and at or below its value, is declared in the input it started from. -/

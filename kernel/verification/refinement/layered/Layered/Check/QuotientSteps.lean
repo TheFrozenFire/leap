@@ -29,7 +29,26 @@ theorem bind_loop1_scope (self : check.Checker) (e : env.Environment) (c : synth
       (out : term.Terms × U32),
       check.Checker.bind_loop1 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 nx mode wanted i1 i2 i3 b2 a b3 i4
         v4 o1 b4 fl body lambda = Result.ok out → ScopeOnly t out.1 := by
-  sorry
+  partial_induct check.Checker.bind_loop1
+  intro loop ih iter t body out h
+  obtain ⟨⟨o2, iter1⟩, _, h⟩ := bind_eq_ok h
+  cases o2 with
+  | none => cases Result.ok_injective h; exact ScopeOnly.refl t
+  | some v5 =>
+    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+    unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs1
+    cases Result.ok_injective hs1
+    simp only [lift, bind_ok] at h
+    obtain ⟨n, _, h⟩ := bind_eq_ok h
+    cases n with
+    | Free i6 =>
+      obtain ⟨⟨body1, t3⟩, haf, h⟩ := bind_eq_ok h
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨n1, _, h⟩ := bind_eq_ok h
+      obtain ⟨⟨body2, t4⟩, hnode, h⟩ := bind_eq_ok h
+      exact ((abstract_free_scope haf).trans (terms_node_scope hnode)).trans (ih _ _ _ _ h)
+    | _ => simp at h
 
 theorem bind_loop0_scope (self : check.Checker) (e : env.Environment) (c : synthetic.Context)
     (s : nbe.Store) (v : alloc.vec.Vec U32) (v1 : alloc.vec.Vec (U32 × Option U32))
@@ -42,7 +61,25 @@ theorem bind_loop0_scope (self : check.Checker) (e : env.Environment) (c : synth
       (out : term.Terms × U32),
       check.Checker.bind_loop0 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 nx mode wanted i1 i2 i3 b2 a b3 i4
         v4 o1 b4 fl o2 body lambda first last first1 last1 lo = Result.ok out → ScopeOnly t out.1 := by
-  sorry
+  partial_induct check.Checker.bind_loop0
+  intro loop ih iter t body out h
+  obtain ⟨⟨o3, iter1⟩, _, h⟩ := bind_eq_ok h
+  cases o3 with
+  | none => cases Result.ok_injective h; exact ScopeOnly.refl t
+  | some i5 =>
+    obtain ⟨s1, _, h⟩ := bind_eq_ok h
+    simp only [lift, bind_ok] at h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨t3, ty1⟩, hty1, h⟩ := bind_eq_ok h
+    have h3 : ScopeOnly t t3 := by
+      split at hty1
+      · obtain ⟨⟨ty2, t4⟩, har, hty1⟩ := bind_eq_ok hty1
+        cases Result.ok_injective hty1
+        exact abstract_range_scope har
+      · cases Result.ok_injective hty1; exact ScopeOnly.refl t
+    obtain ⟨n1, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨body1, t4⟩, hnode, h⟩ := bind_eq_ok h
+    exact (h3.trans (terms_node_scope hnode)).trans (ih _ _ _ _ h)
 
 /-- `Checker::bind` replaces only the checker's term storage. -/
 theorem checker_bind_scope {ck ck' : check.Checker} {vars : Slice U32} {body r : U32} {lambda : Bool}

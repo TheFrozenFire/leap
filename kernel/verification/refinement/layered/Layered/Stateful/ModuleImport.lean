@@ -86,6 +86,7 @@ theorem import_directory_read_block_sim {dir dir' : parse.artifact.decls.Directo
     {res res' : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
     {blkIdx : U32} {prov : parse.artifact.manifest.Provenance}
     (hp : RepPacked s rows)
+    (hlocal : ∀ n h, lookupModU32 s.views.local n = .ok (some h) → h.val < arenaLen s.env.names)
     (hcall : parse.artifact.decls.Directory.read_block dir s rd imported arows res blkIdx prov =
       .ok (.Ok (), dir', s', rd', arows', res')) :
     ArenasExtend s s' ∧ RepPacked s' rows ∧
@@ -241,7 +242,16 @@ theorem import_block_reader_declaration_sim {br : parse.artifact.decls.BlockRead
       (∀ (slot : Nat) (ir : parse.artifact.InstalledRows) (i : Nat) (h : U32), br.imported.val[slot]? = some ir →
         storage.packed.MappedArtifactRows.declaration ir
           ⟨BitVec.ofNat System.Platform.numBits i⟩ = .ok (some h) →
-        h.val < arenaLen s.env.names))
+        h.val < arenaLen s.env.names) ∧
+      (∀ (slot : Nat) (ir : parse.artifact.InstalledRows) (i : Nat) (h : U32), br.imported.val[slot]? = some ir →
+        storage.packed.MappedArtifactRows.name ir
+          ⟨BitVec.ofNat System.Platform.numBits i⟩ = .ok (some h) →
+        h.val < arenaLen s.env.names) ∧
+      (∀ (slot : Nat) (ir : parse.artifact.InstalledRows) (i : Nat) (h : U32) (poly : Bool),
+        br.imported.val[slot]? = some ir →
+        storage.packed.MappedArtifactRows.level ir
+          ⟨BitVec.ofNat System.Platform.numBits i⟩ = .ok (some (h, poly)) →
+        h.val < arenaLen s.t.u.levels))
     (hwire : ModuleWire.readPayload (bytesOfU8List rd.remaining.val) = some (pl, rest))
     (hdec : Model.decodeRow decNames decLevels decTerms dm pl = some sr)
     (hcall : parse.artifact.decls.BlockReader.declaration br s rd grp idx = .ok (.Ok d, rd')) :
@@ -268,7 +278,16 @@ theorem import_read_block_sim {br : parse.artifact.decls.BlockReader}
       (∀ (slot : Nat) (ir : parse.artifact.InstalledRows) (i : Nat) (h : U32), br.imported.val[slot]? = some ir →
         storage.packed.MappedArtifactRows.declaration ir
           ⟨BitVec.ofNat System.Platform.numBits i⟩ = .ok (some h) →
-        h.val < arenaLen s.env.names))
+        h.val < arenaLen s.env.names) ∧
+      (∀ (slot : Nat) (ir : parse.artifact.InstalledRows) (i : Nat) (h : U32), br.imported.val[slot]? = some ir →
+        storage.packed.MappedArtifactRows.name ir
+          ⟨BitVec.ofNat System.Platform.numBits i⟩ = .ok (some h) →
+        h.val < arenaLen s.env.names) ∧
+      (∀ (slot : Nat) (ir : parse.artifact.InstalledRows) (i : Nat) (h : U32) (poly : Bool),
+        br.imported.val[slot]? = some ir →
+        storage.packed.MappedArtifactRows.level ir
+          ⟨BitVec.ofNat System.Platform.numBits i⟩ = .ok (some (h, poly)) →
+        h.val < arenaLen s.t.u.levels))
     (hcall : parse.artifact.decls.BlockReader.read_block br s rd grp size start =
       .ok (.Ok (), s', rd')) :
     ∃ rows' pls,
@@ -297,7 +316,16 @@ theorem import_read_blocks_sim {s s' : parse.Input} {rows : U32 → Option env.D
       (∀ (slot : Nat) (ir : parse.artifact.InstalledRows) (i : Nat) (h : U32), imported.val[slot]? = some ir →
         storage.packed.MappedArtifactRows.declaration ir
           ⟨BitVec.ofNat System.Platform.numBits i⟩ = .ok (some h) →
-        h.val < arenaLen s.env.names))
+        h.val < arenaLen s.env.names) ∧
+      (∀ (slot : Nat) (ir : parse.artifact.InstalledRows) (i : Nat) (h : U32), imported.val[slot]? = some ir →
+        storage.packed.MappedArtifactRows.name ir
+          ⟨BitVec.ofNat System.Platform.numBits i⟩ = .ok (some h) →
+        h.val < arenaLen s.env.names) ∧
+      (∀ (slot : Nat) (ir : parse.artifact.InstalledRows) (i : Nat) (h : U32) (poly : Bool),
+        imported.val[slot]? = some ir →
+        storage.packed.MappedArtifactRows.level ir
+          ⟨BitVec.ofNat System.Platform.numBits i⟩ = .ok (some (h, poly)) →
+        h.val < arenaLen s.t.u.levels))
     (hdirLen : dir.groups.val.length = dir.sizes.val.length ∧
       (dir.sizes.val.map (·.val)).sum = arows.declarations.val.length)
     (hcall : parse.artifact.decls.read_blocks s rd imported arows dir needs =

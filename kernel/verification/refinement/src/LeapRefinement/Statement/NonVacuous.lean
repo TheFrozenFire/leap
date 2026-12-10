@@ -39,10 +39,11 @@ def siteReadsOnReturn : Generated.Site → Bool
   | .declaring_parse_Input_install | .pass_check_check_declaration_loop => true
   | _ => false
 
-/-- A wildcard-free replayable cursor on a lane with registered `(h, tls)` that leaves all
-`CellState` tables unchanged (`t = s`), emits `preds = []`, is not a checkpoint draw, is not a
-`OnceLock::get_or_init`, and is not a caught-panic `.Err ()` return (matching `SiteEffect` in
-`Host/ResourceReplay.lean:132-240`). -/
+/-- A wildcard-free replayable cursor of immediate sites (`bodySite k = false`) on a lane with
+registered `(h, tls)` that leaves all `CellState` tables unchanged (`t = s`), emits `preds = []`,
+is not a checkpoint draw, is not a `OnceLock::get_or_init`, and is not a `catch_worker` site
+(matching `SiteEffect` in `Host/ResourceReplay.lean:132-240` and `siteEntryCode_finished` in
+`Host/SiteCode.lean:100`). -/
 def QuietCursorOK {p : Nat} (h : WorkerHeap p) (tls : ThreadLocal p)
     (q : Cursor Generated.signature) : Prop :=
   ∀ r ∈ q,
@@ -57,10 +58,45 @@ def QuietCursorOK {p : Nat} (h : WorkerHeap p) (tls : ThreadLocal p)
     | ⟨.storeSize, _, _, _⟩ => True
     | ⟨.decodedBytes _, _, _, _⟩ => True
     | ⟨.claim_parse_Shared_Insts_Leap_kernelParseRanges_next_range, _, _, _⟩ => True
-    | ⟨.catchWorker_parse_worker_entry_0, _, (.Ok _, _), _⟩ => True
-    | ⟨.catchWorker_parse_worker_entry_1, _, (.Ok _, _), _⟩ => True
-    | ⟨.catchWorker_parse_Input_recheck_0, _, (.Ok _, _), _⟩ => True
     | _ => False
+
+/-- A cursor `q` on a lane with registered `(h, tls)` whose every reply is either an immediate
+quiet site (`QuietCursorOK`) or a non-panicking `catch_worker` site whose pinned `siteEntryCode`
+evaluates to the exact returned value on an inner immediate `QuietCursorOK` cursor. -/
+def QuietCatchCursorOK {p : Nat} (h : WorkerHeap p) (tls : ThreadLocal p)
+    (q : Cursor Generated.signature) : Prop :=
+  ∀ r ∈ q,
+    QuietCursorOK h tls (List.cons r List.nil) ∨
+    ∃ (k : Generated.Site) (a : Generated.Arg k) (v : Generated.Reply k) (t : Nat)
+      (qIn : Cursor Generated.signature),
+      r = ⟨k, a, v, t⟩ ∧
+      (k = .catchWorker_parse_worker_entry_0 ∨
+       k = .catchWorker_parse_worker_entry_1 ∨
+       k = .catchWorker_parse_Input_recheck_0) ∧
+      isCatchErr r = false ∧
+      (siteEntryCode (A := sessionABI) k a).body.eval
+        (siteEntryCode (A := sessionABI) k a).body.entry qIn =
+        Result.ok ((siteEntryCode (A := sessionABI) k a).pack v, []) ∧
+      QuietCursorOK h tls qIn
+
+/-- Every immediate quiet cursor is also a quiet catch-bearing cursor. -/
+theorem QuietCursorOK.toCatch {p : Nat} {h : WorkerHeap p} {tls : ThreadLocal p}
+    {q : Cursor Generated.signature} (hq : QuietCursorOK h tls q) :
+    QuietCatchCursorOK h tls q :=
+  fun r hr => .inl fun r' hr' => by
+    simp only [List.mem_singleton] at hr'
+    subst hr'
+    exact hq r' hr
+
+/-- Any implication preserving `QuietCursorOK` preserves `QuietCatchCursorOK`. -/
+theorem QuietCatchCursorOK.mono {p p' : Nat} {h : WorkerHeap p} {tls : ThreadLocal p}
+    {h' : WorkerHeap p'} {tls' : ThreadLocal p'} {q : Cursor Generated.signature}
+    (f : ∀ q', QuietCursorOK h tls q' → QuietCursorOK h' tls' q')
+    (hq : QuietCatchCursorOK h tls q) : QuietCatchCursorOK h' tls' q := by
+  intro r hr
+  rcases hq r hr with h1 | ⟨k, a, v, t, qIn, hrEq, hk, hne, heval, hqIn⟩
+  · exact .inl (f (List.cons r List.nil) h1)
+  · exact .inr ⟨k, a, v, t, qIn, hrEq, hk, hne, heval, f qIn hqIn⟩
 
 /-- A two-lane serial `ConcurrentRuntime` carries a caller lane `lane₀` and a distinct worker lane
 `lane₁` (both registered in `heap`), wires `code (.work cap) = workerEntryCode cap` and
@@ -315,10 +351,10 @@ theorem twoLaneSerial_snoc_oneCursorWorker {b : BuildIdentity} {pref : RustPrefi
         qMid ++ [⟨.wait, hnd, .Ok val, tWait⟩] ++ qAfter))
     (hW : let wEntry := workerEntryCode (A := sessionABI) cap
       wEntry.body.eval wEntry.body.entry qW = Result.ok (wEntry.pack (val, keep), []))
-    (hqB : QuietCursorOK σ.now.cells.heap hs.tls₀ qBefore)
-    (hqM : QuietCursorOK σ.now.cells.heap hs.tls₀ qMid)
-    (hqA : QuietCursorOK σ.now.cells.heap hs.tls₀ qAfter)
-    (hqW : QuietCursorOK σ.now.cells.heap hs.tls₁ qW) :
+    (hqB : QuietCatchCursorOK σ.now.cells.heap hs.tls₀ qBefore)
+    (hqM : QuietCatchCursorOK σ.now.cells.heap hs.tls₀ qMid)
+    (hqA : QuietCatchCursorOK σ.now.cells.heap hs.tls₀ qAfter)
+    (hqW : QuietCatchCursorOK σ.now.cells.heap hs.tls₁ qW) :
     ExecPinnedConcurrent b (pref ++ [ev]) := by
   sorry
 
@@ -391,11 +427,40 @@ theorem step_newInput {b : BuildIdentity} (host : ExtractionAndHostPremises b)
       (∀ n, ∃ err, parse.Input.get_decl inp₀ n = Result.ok (.Err err)) := by
   sorry
 
+/-- Reachability after `newInput(1)`. -/
+def ReachedNewInput {p : Nat} (h : WorkerHeap p) (tls₀ : ThreadLocal p) (inp₀ : parse.Input) : Prop :=
+  ∃ threads, IsOneThread threads ∧ QuietEntryEval h tls₀ (.newInput threads) () 0 inp₀
+
+/-- Reachability after `newInput(1) → strName "D"`. -/
+def ReachedStrNameD {p : Nat} (h : WorkerHeap p) (tls₀ : ThreadLocal p)
+    (inp₁ : parse.Input) (nD : U32) : Prop :=
+  ∃ threads inp₀,
+    IsOneThread threads ∧
+    QuietEntryEval h tls₀ (.newInput threads) () 0 inp₀ ∧
+    QuietEntryEval h tls₀ (.strName 0 0#u32 "D") ⟨inp₀, strD_fits⟩ nD inp₁
+
+/-- Reachability before `node (Sort 0)`: either directly after `strName "D"` (bad run) or after
+`level (Succ 0)` (good run). -/
+def ReachedPreNodeProp {p : Nat} (h : WorkerHeap p) (tls₀ : ThreadLocal p) (inp : parse.Input) : Prop :=
+  (∃ nD, ReachedStrNameD h tls₀ inp nD) ∨
+  (∃ nD inp₁ l1, ReachedStrNameD h tls₀ inp₁ nD ∧
+    QuietEntryEval h tls₀ (.level 0 (.Succ 0#u32)) inp₁ l1 inp)
+
+/-- Reachability after `newInput(1) → strName "D" → level (Succ 0) → node (Sort 0)`. -/
+def ReachedPreNodeType {p : Nat} (h : WorkerHeap p) (tls₀ : ThreadLocal p)
+    (inp₃ : parse.Input) (nD l1 eProp : U32) : Prop :=
+  ∃ inp₁ inp₂,
+    ReachedStrNameD h tls₀ inp₁ nD ∧
+    QuietEntryEval h tls₀ (.level 0 (.Succ 0#u32)) inp₁ l1 inp₂ ∧
+    QuietEntryEval h tls₀ (.node 0 (.«Sort» 0#u32)) inp₂ eProp inp₃
+
 /-- Step 2 (`strName 0 "D"`): evaluates `sessionEntryCode (.strName 0 0#u32 "D")` on a
-`QuietCursorOK` cursor from `WitnessCore inp₀`, returning fresh `nD` (`name_key nD = .Str 0 "D"`). -/
+`QuietCursorOK` cursor from a `newInput(1)`-reached `WitnessCore inp₀`, returning fresh `nD`
+(`name_key nD = .Str 0 "D"`). -/
 theorem step_strName_D {b : BuildIdentity} (host : ExtractionAndHostPremises b)
     {p : Nat} {tls₀ : ThreadLocal p} {h : WorkerHeap p}
     {inp₀ : parse.Input}
+    (hreach : ReachedNewInput h tls₀ inp₀)
     (hcore : WitnessCore inp₀) (hjobs : inp₀.jobs.val = [])
     (hroot : parse.Input.name_key inp₀ 0#u32 = Result.ok .Root)
     (hzero : parse.Input.get_level inp₀ 0#u32 = Result.ok .Zero)
@@ -412,11 +477,13 @@ theorem step_strName_D {b : BuildIdentity} (host : ExtractionAndHostPremises b)
       (∀ n, ∃ err, parse.Input.get_decl inp₁ n = Result.ok (.Err err)) := by
   sorry
 
-/-- Step 3 (`level (.Succ 0#u32)`): interns `l1 = Succ 0` on `inp₁` via `sessionEntryCode` with a
-`QuietCursorOK` cursor, preserving `env`, `jobs`, `nD`, level `0`, and every name key and declaration read. -/
+/-- Step 3 (`level (.Succ 0#u32)`): interns `l1 = Succ 0` on a `strName "D"`-reached `inp₁` via
+`sessionEntryCode` with a `QuietCursorOK` cursor, preserving `env`, `jobs`, `nD`, level `0`, and
+every name key and declaration read. -/
 theorem step_level_one {b : BuildIdentity} (host : ExtractionAndHostPremises b)
     {p : Nat} {tls₀ : ThreadLocal p} {h : WorkerHeap p}
     {inp₁ : parse.Input} {nD : U32}
+    (hreach : ReachedStrNameD h tls₀ inp₁ nD)
     (hcore : WitnessCore inp₁) (hjobs : inp₁.jobs.val = [])
     (hname : parse.Input.name_key inp₁ nD = Result.ok (.Str 0#u32 strD))
     (hzero : parse.Input.get_level inp₁ 0#u32 = Result.ok .Zero)
@@ -433,10 +500,11 @@ theorem step_level_one {b : BuildIdentity} (host : ExtractionAndHostPremises b)
   sorry
 
 /-- Step 4 (`node (.Sort 0#u32)`): constructs `eProp = Sort 0` on a `QuietCursorOK` cursor
-(shared by both the good run after `step_level_one` and the bad run after `step_strName_D`),
-preserving `env`, `jobs`, and all existing levels. -/
+from a reached pre-node state (shared by both the good run after `step_level_one` and the bad run
+after `step_strName_D`), preserving `env`, `jobs`, and all existing levels. -/
 theorem step_node_prop {b : BuildIdentity} (host : ExtractionAndHostPremises b)
     {p : Nat} {tls₀ : ThreadLocal p} {h : WorkerHeap p} {inp : parse.Input}
+    (hreach : ReachedPreNodeProp h tls₀ inp)
     (hcore : WitnessCore inp) (hjobs : inp.jobs.val = [])
     (hzero : parse.Input.get_level inp 0#u32 = Result.ok .Zero) :
     ∃ (eProp : U32) (inp' : parse.Input),
@@ -451,11 +519,12 @@ theorem step_node_prop {b : BuildIdentity} (host : ExtractionAndHostPremises b)
       (∀ l, parse.Input.get_level inp' l = parse.Input.get_level inp l) := by
   sorry
 
-/-- Step 5 (`node (.Sort l1)`): constructs `eType = Sort l1` on a `QuietCursorOK` cursor (for the
-good run), preserving `env`, `t.u`, `jobs`, and `eProp`. -/
+/-- Step 5 (`node (.Sort l1)`): constructs `eType = Sort l1` on a `QuietCursorOK` cursor from a
+reached pre-`Sort l1` state (for the good run), preserving `env`, `t.u`, `jobs`, and `eProp`. -/
 theorem step_node_type {b : BuildIdentity} (host : ExtractionAndHostPremises b)
     {p : Nat} {tls₀ : ThreadLocal p} {h : WorkerHeap p}
-    {inp₃ : parse.Input} {l1 eProp : U32}
+    {inp₃ : parse.Input} {nD l1 eProp : U32}
+    (hreach : ReachedPreNodeType h tls₀ inp₃ nD l1 eProp)
     (hcore : WitnessCore inp₃) (hjobs : inp₃.jobs.val = [])
     (hl1 : parse.Input.get_level inp₃ l1 = Result.ok (.Succ 0#u32))
     (hprop : parse.Input.get_node inp₃ eProp = Result.ok (.«Sort» 0#u32)) :
@@ -538,7 +607,10 @@ theorem step_declare_def {b : BuildIdentity} (host : ExtractionAndHostPremises b
       parse.Input.get_level inp' 0#u32 = Result.ok .Zero ∧
       (u = 0#u32 ∨ parse.Input.get_level inp' u = Result.ok (.Succ 0#u32)) ∧
       parse.Input.get_node inp' eProp = Result.ok (.«Sort» 0#u32) ∧
-      parse.Input.get_node inp' ty = Result.ok (.«Sort» u) := by
+      parse.Input.get_node inp' ty = Result.ok (.«Sort» u) ∧
+      MapDeltaMatches inp.env.decls inp'.env.decls (List.cons (nD, job.decl) List.nil) List.nil ∧
+      CanonicalDeltaOrder (arenaCell inp.env.name_keys) (arenaCell inp'.env.name_keys) d
+        (List.cons (nD, job.decl) List.nil) := by
   sorry
 
 /-- Step 7a (`flush` on `def D : Type := Prop`): returns `.Ok ()` via `sessionEntryCode (.flush 0)`,
@@ -574,8 +646,8 @@ theorem step_flush_good {b : BuildIdentity} (host : ExtractionAndHostPremises b)
           qMid ++ [⟨.wait, hnd, .Ok val, tWait⟩] ++ qAfter) =
         Result.ok (entry.pack ⟨.Ok (), inp₆⟩, []) ∧
       wEntry.body.eval wEntry.body.entry qW = Result.ok (wEntry.pack (val, keep), []) ∧
-      QuietCursorOK h tls₀ qBefore ∧ QuietCursorOK h tls₀ qMid ∧
-      QuietCursorOK h tls₀ qAfter ∧ QuietCursorOK h tls₁ qW := by
+      QuietCatchCursorOK h tls₀ qBefore ∧ QuietCatchCursorOK h tls₀ qMid ∧
+      QuietCatchCursorOK h tls₀ qAfter ∧ QuietCatchCursorOK h tls₁ qW := by
   sorry
 
 /-- Step 7b (`flush` on `def D : Prop := Prop`): returns `.Err err` via
@@ -610,36 +682,47 @@ theorem step_flush_bad {b : BuildIdentity} (host : ExtractionAndHostPremises b)
           qMid ++ [⟨.wait, hnd, .Ok val, tWait⟩] ++ qAfter) =
         Result.ok (entry.pack ⟨.Err err, inp₄⟩, []) ∧
       wEntry.body.eval wEntry.body.entry qW = Result.ok (wEntry.pack (val, keep), []) ∧
-      QuietCursorOK h tls₀ qBefore ∧ QuietCursorOK h tls₀ qMid ∧
-      QuietCursorOK h tls₀ qAfter ∧ QuietCursorOK h tls₁ qW := by
+      QuietCatchCursorOK h tls₀ qBefore ∧ QuietCatchCursorOK h tls₀ qMid ∧
+      QuietCatchCursorOK h tls₀ qAfter ∧ QuietCatchCursorOK h tls₁ qW := by
   sorry
 
-/-- The event of a serial call from state `st`: no caller drops between calls, and the limits are `st`'s. -/
-def serialEvent (st : HostState) (c : Call) (ret : CallReturn c) (post : HostState) : CallEvent :=
-  ⟨c, st, ret, post, ⟨[], [], st.limits, [], []⟩⟩
+/-- The event of a serial call from state `st`: no caller drops between calls, limits are `st`'s,
+and `installedDelta` carries the declarations installed by the call (empty for non-declare calls). -/
+def serialEvent (st : HostState) (c : Call) (ret : CallReturn c) (post : HostState)
+    (installedDelta : List (U32 × Kernel.env.Decl) := []) : CallEvent :=
+  ⟨c, st, ret, post, ⟨[], [], st.limits, installedDelta, []⟩⟩
 
-/-- A quiet call evaluated by its entry code on the caller lane extends a two-lane serial runtime by its serial event,
-keeping every cursor that was quiet on either lane quiet.
+private theorem hostFrameBetween_serialEvent (st : HostState) (c : Call)
+    (delta : List (U32 × Kernel.env.Decl)) :
+    @HostFrameBetween c st (@HostObs.mk c List.nil List.nil st.limits delta List.nil) st :=
+  ⟨fun _ => rfl, rfl, fun _ => rfl, rfl, fun _ => rfl, fun _ => rfl, rfl⟩
 
-Route: `twoLaneSerial_snoc_quiet` at `serialEvent (endState pref) c ret post`. `HostFrameBetween` holds field by field
-(nothing dropped, limits taken from the state). `RetainedFrame` follows from `hargs`/`hleave` (the converse direction of
-`RetainedFrame.sessionArgsAt`, by `cases c`). `BodyEq` is `heval`'s evaluation through `sessionEntry_eval_iff`. -/
+/-- A quiet call evaluated by its entry code on the caller lane extends a two-lane serial runtime by
+its serial event, keeping every cursor that was quiet on either lane quiet. -/
 theorem twoLaneSerial_snoc_entry {b : BuildIdentity} {pref : RustPrefix} {σ : ConcurrentRuntime}
     (hs : TwoLaneSerial b pref σ) {c : Call} {args : SessionArgs c} {ret : CallReturn c}
     {out : SessionWriteback c args ret} {post : HostState}
+    {delta : List (U32 × Kernel.env.Decl)}
     (hargs : sessionArgsAt (endState pref) c = some args)
     (hleave : sessionLeaveState (endState pref) c args ret out = some post)
+    (hret : RetainedFrame (serialEvent (endState pref) c ret post delta)
+      (sessionArmWitness c args ret out))
     (heval : QuietEntryEval σ.now.cells.heap hs.tls₀ c args ret out) :
-    ∃ (σ' : ConcurrentRuntime) (hs' : TwoLaneSerial b (pref ++ [serialEvent (endState pref) c ret post]) σ'),
+    ∃ (σ' : ConcurrentRuntime) (hs' : TwoLaneSerial b (pref ++ [serialEvent (endState pref) c ret post delta]) σ'),
       (∀ q, QuietCursorOK σ.now.cells.heap hs.tls₀ q → QuietCursorOK σ'.now.cells.heap hs'.tls₀ q) ∧
       (∀ q, QuietCursorOK σ.now.cells.heap hs.tls₁ q → QuietCursorOK σ'.now.cells.heap hs'.tls₁ q) := by
-  sorry
+  obtain ⟨q, hqEval, hqCur⟩ := heval
+  have hbody : BodyEq (serialEvent (endState pref) c ret post delta)
+      (sessionArmWitness c args ret out) q :=
+    (sessionEntry_eval_iff (serialEvent (endState pref) c ret post delta) args out q List.nil).mp hqEval
+  have hleave' : sessionLeaveState (endState pref) c args ret out =
+      some (endState (pref ++ [serialEvent (endState pref) c ret post delta])) := by
+    simpa [endState, serialEvent] using hleave
+  exact twoLaneSerial_snoc_quiet hs (hostFrameBetween_serialEvent (endState pref) c delta)
+    hret hargs hleave' hbody hqCur
 
 /-- A `flush` that dispatches one cursor worker, evaluated by its entry code, extends a two-lane serial runtime to a
-pinned concurrent execution.
-
-Route: `twoLaneSerial_snoc_oneCursorWorker` at `serialEvent (endState pref) (.flush iid) ret post`, with
-`HostFrameBetween`, `RetainedFrame` and `BodyEq` as in `twoLaneSerial_snoc_entry`. -/
+pinned concurrent execution. -/
 theorem twoLaneSerial_snoc_flush {b : BuildIdentity} {pref : RustPrefix} {σ : ConcurrentRuntime}
     (hs : TwoLaneSerial b pref σ) {iid : InputId} {inp inp' : parse.Input} {ret : CallReturn (.flush iid)}
     {post : HostState} {chk : Kernel.parse.checkers.Checkers} {cap : Kernel.parse.Work}
@@ -647,6 +730,8 @@ theorem twoLaneSerial_snoc_flush {b : BuildIdentity} {pref : RustPrefix} {σ : C
     {qBefore qMid qAfter qW : Cursor Generated.signature}
     (hargs : sessionArgsAt (endState pref) (.flush iid) = some inp)
     (hleave : sessionLeaveState (endState pref) (.flush iid) inp ret inp' = some post)
+    (hret : RetainedFrame (serialEvent (endState pref) (.flush iid) ret post)
+      (sessionArmWitness (.flush iid) inp ret inp'))
     (heval : let entry := sessionEntryCode (.flush iid) inp
       entry.body.eval entry.body.entry
         (qBefore ++ [⟨.run_parse_Input_dispatch_loop, (chk, cap), .Ok hnd, tRun⟩] ++
@@ -654,17 +739,30 @@ theorem twoLaneSerial_snoc_flush {b : BuildIdentity} {pref : RustPrefix} {σ : C
         Result.ok (entry.pack ⟨ret, inp'⟩, []))
     (hW : let wEntry := workerEntryCode (A := sessionABI) cap
       wEntry.body.eval wEntry.body.entry qW = Result.ok (wEntry.pack (val, keep), []))
-    (hqB : QuietCursorOK σ.now.cells.heap hs.tls₀ qBefore)
-    (hqM : QuietCursorOK σ.now.cells.heap hs.tls₀ qMid)
-    (hqA : QuietCursorOK σ.now.cells.heap hs.tls₀ qAfter)
-    (hqW : QuietCursorOK σ.now.cells.heap hs.tls₁ qW) :
+    (hqB : QuietCatchCursorOK σ.now.cells.heap hs.tls₀ qBefore)
+    (hqM : QuietCatchCursorOK σ.now.cells.heap hs.tls₀ qMid)
+    (hqA : QuietCatchCursorOK σ.now.cells.heap hs.tls₀ qAfter)
+    (hqW : QuietCatchCursorOK σ.now.cells.heap hs.tls₁ qW) :
     ExecPinnedConcurrent b (pref ++ [serialEvent (endState pref) (.flush iid) ret post]) := by
-  sorry
+  have hbody : BodyEq (serialEvent (endState pref) (.flush iid) ret post)
+      (sessionArmWitness (.flush iid) inp ret inp')
+      (qBefore ++ [⟨.run_parse_Input_dispatch_loop, (chk, cap), .Ok hnd, tRun⟩] ++
+        qMid ++ [⟨.wait, hnd, .Ok val, tWait⟩] ++ qAfter) :=
+    (sessionEntry_eval_iff (serialEvent (endState pref) (.flush iid) ret post) inp inp' _ List.nil).mp heval
+  have hleave' : sessionLeaveState (endState pref) (.flush iid) inp ret inp' =
+      some (endState (pref ++ [serialEvent (endState pref) (.flush iid) ret post])) := by
+    simpa [endState, serialEvent] using hleave
+  exact twoLaneSerial_snoc_oneCursorWorker hs (hostFrameBetween_serialEvent (endState pref) (.flush iid) List.nil)
+    hret hargs hleave' hbody hW hqB hqM hqA hqW
+
+private theorem frameUpdateInput_setKey (st : HostState) (iid : InputId) (inp' : parse.Input) :
+    FrameUpdateInput st { st with inputs := setKey st.inputs iid (some inp') } iid inp' :=
+  ⟨fun j => by simp [setKey], rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-! ### Assembling `NonVacuous (Runs b)` -/
 
 /-- Left conjunct of `NonVacuous (Runs b)` (7-call accepting run `D : Type := Prop`), assembled via
-`twoLaneSerial_nil`, six `twoLaneSerial_snoc_quiet` steps, and `twoLaneSerial_snoc_oneCursorWorker`. -/
+`twoLaneSerial_nil`, six `twoLaneSerial_snoc_entry` steps, and `twoLaneSerial_snoc_flush`. -/
 theorem non_vacuous_good {b : BuildIdentity} (host : ExtractionAndHostPremises b) :
     ∃ (threads : NonZeroUsize) (iid : InputId) (nD l1 eProp eType : U32),
       let sig : Kernel.declaration.Signature :=
@@ -682,21 +780,25 @@ theorem non_vacuous_good {b : BuildIdentity} (host : ExtractionAndHostPremises b
   obtain ⟨σ₀, ⟨hs₀⟩⟩ := twoLaneSerial_nil host.kernelImage
   obtain ⟨threads, inp₀, hthr, e₀, c₀, j₀, r₀, z₀, d₀⟩ :=
     step_newInput host (h := σ₀.now.cells.heap) (tls₀ := hs₀.tls₀)
+  have hr₀ : ReachedNewInput σ₀.now.cells.heap hs₀.tls₀ inp₀ := ⟨threads, hthr, e₀⟩
   obtain ⟨nD, inp₁, e₁, c₁, j₁, hnD, n₁, z₁, d₁⟩ :=
-    step_strName_D host (h := σ₀.now.cells.heap) (tls₀ := hs₀.tls₀) c₀ j₀ r₀ z₀ d₀
+    step_strName_D host (h := σ₀.now.cells.heap) (tls₀ := hs₀.tls₀) hr₀ c₀ j₀ r₀ z₀ d₀
+  have hr₁ : ReachedStrNameD σ₀.now.cells.heap hs₀.tls₀ inp₁ nD := ⟨threads, inp₀, hthr, e₀, e₁⟩
   obtain ⟨l1, inp₂, e₂, c₂, -, j₂, z₂, l₂, nk₂, gd₂⟩ :=
-    step_level_one host (h := σ₀.now.cells.heap) (tls₀ := hs₀.tls₀) c₁ j₁ n₁ z₁ d₁
+    step_level_one host (h := σ₀.now.cells.heap) (tls₀ := hs₀.tls₀) hr₁ c₁ j₁ n₁ z₁ d₁
+  have hr₂ : ReachedPreNodeProp σ₀.now.cells.heap hs₀.tls₀ inp₂ := .inr ⟨nD, inp₁, l1, hr₁, e₂⟩
   obtain ⟨eProp, inp₃, e₃, c₃, -, -, j₃, p₃, nk₃, gd₃, gl₃⟩ :=
-    step_node_prop host (h := σ₀.now.cells.heap) (tls₀ := hs₀.tls₀) c₂ j₂ z₂
+    step_node_prop host (h := σ₀.now.cells.heap) (tls₀ := hs₀.tls₀) hr₂ c₂ j₂ z₂
+  have hr₃ : ReachedPreNodeType σ₀.now.cells.heap hs₀.tls₀ inp₃ nD l1 eProp := ⟨inp₁, inp₂, hr₁, e₂, e₃⟩
   obtain ⟨eType, inp₄, e₄, c₄, -, -, j₄, p₄, t₄, nk₄, gd₄, gl₄⟩ :=
-    step_node_type host (h := σ₀.now.cells.heap) (tls₀ := hs₀.tls₀) c₃ j₃ (by rw [gl₃]; exact l₂) p₃
+    step_node_type host (h := σ₀.now.cells.heap) (tls₀ := hs₀.tls₀) hr₃ c₃ j₃ (by rw [gl₃]; exact l₂) p₃
   have hl1 : l1 ≠ 0#u32 := by
     rintro rfl
     have := Result.ok_injective (z₂.symm.trans l₂)
     cases this
   have reach : ReachedGoodPreDeclare σ₀.now.cells.heap hs₀.tls₀ inp₄ nD l1 eProp eType :=
     ⟨threads, inp₀, inp₁, inp₂, inp₃, hthr, e₀, e₁, e₂, e₃, e₄⟩
-  obtain ⟨inp₅, job, e₅, c₅, j₅, jn, jp, jt, jk, ju, jpa, jv, jth, jc, jl, z₅, u₅, p₅, t₅⟩ :=
+  obtain ⟨inp₅, job, e₅, c₅, j₅, jn, jp, jt, jk, ju, jpa, jv, jth, jc, jl, z₅, u₅, p₅, t₅, hdelta, hcanon⟩ :=
     step_declare_def host hs₀.tls₀Init (.inl ⟨hl1, reach⟩) c₄ j₄ hnD
       (by rw [nk₄, nk₃, nk₂]; exact n₁) (fun n => by rw [gd₄, gd₃, gd₂]; exact d₁ n)
       (by rw [gl₄, gl₃]; exact z₂) (.inr (by rw [gl₄, gl₃]; exact l₂)) p₄ t₄
@@ -704,26 +806,35 @@ theorem non_vacuous_good {b : BuildIdentity} (host : ExtractionAndHostPremises b
     step_flush_good host (tls₁ := hs₀.tls₁) hs₀.tls₀Init reach e₅ c₅ j₅
       ⟨jn, jp, jt, jk, ju, jpa, jv, jth, jc, jl⟩ z₅ (u₅.resolve_left hl1) p₅ t₅
   obtain ⟨σ₁, hs₁, f₁, g₁⟩ := twoLaneSerial_snoc_entry hs₀ (c := .newInput threads) (args := ()) (ret := 0)
-    (out := inp₀) rfl rfl e₀
+    (out := inp₀) (delta := []) rfl rfl
+    ⟨rfl, fun j => by by_cases hj : j = 0 <;> (simp [endState, HostState.empty, setKey, sessionArmWitness, hj]; try rfl), rfl, rfl, rfl, rfl, rfl, rfl⟩ e₀
   obtain ⟨σ₂, hs₂, f₂, g₂⟩ := twoLaneSerial_snoc_entry hs₁ (c := .strName 0 0#u32 "D") (args := ⟨inp₀, strD_fits⟩)
-    (ret := nD) (out := inp₁) (sessionArgsAt_strName rfl strD_fits) rfl (e₁.mono f₁)
+    (ret := nD) (out := inp₁) (delta := []) (sessionArgsAt_strName rfl strD_fits) rfl
+    ⟨rfl, frameUpdateInput_setKey _ 0 inp₁⟩ (e₁.mono f₁)
   obtain ⟨σ₃, hs₃, f₃, g₃⟩ := twoLaneSerial_snoc_entry hs₂ (c := .level 0 (.Succ 0#u32)) (args := inp₁) (ret := l1)
-    (out := inp₂) rfl rfl (e₂.mono fun q h => f₂ q (f₁ q h))
+    (out := inp₂) (delta := []) rfl rfl ⟨rfl, frameUpdateInput_setKey _ 0 inp₂⟩
+    (e₂.mono fun q h => f₂ q (f₁ q h))
   obtain ⟨σ₄, hs₄, f₄, g₄⟩ := twoLaneSerial_snoc_entry hs₃ (c := .node 0 (.«Sort» 0#u32)) (args := inp₂)
-    (ret := eProp) (out := inp₃) rfl rfl (e₃.mono fun q h => f₃ q (f₂ q (f₁ q h)))
+    (ret := eProp) (out := inp₃) (delta := []) rfl rfl ⟨rfl, frameUpdateInput_setKey _ 0 inp₃⟩
+    (e₃.mono fun q h => f₃ q (f₂ q (f₁ q h)))
   obtain ⟨σ₅, hs₅, f₅, g₅⟩ := twoLaneSerial_snoc_entry hs₄ (c := .node 0 (.«Sort» l1)) (args := inp₃)
-    (ret := eType) (out := inp₄) rfl rfl (e₄.mono fun q h => f₄ q (f₃ q (f₂ q (f₁ q h))))
+    (ret := eType) (out := inp₄) (delta := []) rfl rfl ⟨rfl, frameUpdateInput_setKey _ 0 inp₄⟩
+    (e₄.mono fun q h => f₄ q (f₃ q (f₂ q (f₁ q h))))
   obtain ⟨σ₆, hs₆, f₆, g₆⟩ := twoLaneSerial_snoc_entry hs₅
     (c := .declare 0 (.Definition ⟨nD, alloc.vec.Vec.from List.nil (by simp [Usize.max]), eType⟩ eProp .Abbrev .Safe))
-    (args := inp₄) (ret := .Ok ()) (out := inp₅) rfl rfl (e₅.mono fun q h => f₅ q (f₄ q (f₃ q (f₂ q (f₁ q h)))))
+    (args := inp₄) (ret := .Ok ()) (out := inp₅) (delta := [(nD, job.decl)]) rfl rfl
+    ⟨rfl, hdelta, hcanon, frameUpdateInput_setKey _ 0 inp₅⟩
+    (e₅.mono fun q h => f₅ q (f₄ q (f₃ q (f₂ q (f₁ q h)))))
   have T : ∀ q, QuietCursorOK σ₀.now.cells.heap hs₀.tls₀ q → QuietCursorOK σ₆.now.cells.heap hs₆.tls₀ q :=
     fun q h => f₆ q (f₅ q (f₄ q (f₃ q (f₂ q (f₁ q h)))))
-  have hexec := twoLaneSerial_snoc_flush hs₆ (iid := 0) (inp := inp₅) (inp' := inp₆) (ret := .Ok ()) rfl rfl hev hW
-    (T _ hqB) (T _ hqM) (T _ hqA) (g₆ _ (g₅ _ (g₄ _ (g₃ _ (g₂ _ (g₁ _ hqW))))))
+  have W : ∀ q, QuietCursorOK σ₀.now.cells.heap hs₀.tls₁ q → QuietCursorOK σ₆.now.cells.heap hs₆.tls₁ q :=
+    fun q h => g₆ q (g₅ q (g₄ q (g₃ q (g₂ q (g₁ q h)))))
+  have hexec := twoLaneSerial_snoc_flush hs₆ (iid := 0) (inp := inp₅) (inp' := inp₆) (ret := .Ok ()) rfl rfl
+    ⟨rfl, frameUpdateInput_setKey _ 0 inp₆⟩ hev hW (hqB.mono T) (hqM.mono T) (hqA.mono T) (hqW.mono W)
   exact ⟨threads, 0, nD, l1, eProp, eType, _, hexec, by simp [serialEvent]⟩
 
 /-- Right conjunct of `NonVacuous (Runs b)` (5-call rejecting run `D : Prop := Prop`), assembled via
-`twoLaneSerial_nil`, four `twoLaneSerial_snoc_quiet` steps, and `twoLaneSerial_snoc_oneCursorWorker`. -/
+`twoLaneSerial_nil`, four `twoLaneSerial_snoc_entry` steps, and `twoLaneSerial_snoc_flush`. -/
 theorem non_vacuous_bad {b : BuildIdentity} (host : ExtractionAndHostPremises b) :
     ∃ (threads : NonZeroUsize) (iid : InputId) (nD eProp : U32) (err : KernelError),
       let sig : Kernel.declaration.Signature :=
@@ -739,13 +850,15 @@ theorem non_vacuous_bad {b : BuildIdentity} (host : ExtractionAndHostPremises b)
   obtain ⟨σ₀, ⟨hs₀⟩⟩ := twoLaneSerial_nil host.kernelImage
   obtain ⟨threads, inp₀, hthr, e₀, c₀, j₀, r₀, z₀, d₀⟩ :=
     step_newInput host (h := σ₀.now.cells.heap) (tls₀ := hs₀.tls₀)
+  have hr₀ : ReachedNewInput σ₀.now.cells.heap hs₀.tls₀ inp₀ := ⟨threads, hthr, e₀⟩
   obtain ⟨nD, inp₁, e₁, c₁, j₁, hnD, n₁, z₁, d₁⟩ :=
-    step_strName_D host (h := σ₀.now.cells.heap) (tls₀ := hs₀.tls₀) c₀ j₀ r₀ z₀ d₀
+    step_strName_D host (h := σ₀.now.cells.heap) (tls₀ := hs₀.tls₀) hr₀ c₀ j₀ r₀ z₀ d₀
+  have hr₁ : ReachedPreNodeProp σ₀.now.cells.heap hs₀.tls₀ inp₁ := .inl ⟨nD, threads, inp₀, hthr, e₀, e₁⟩
   obtain ⟨eProp, inp₂, e₂, c₂, -, -, j₂, p₂, nk₂, gd₂, gl₂⟩ :=
-    step_node_prop host (h := σ₀.now.cells.heap) (tls₀ := hs₀.tls₀) c₁ j₁ z₁
+    step_node_prop host (h := σ₀.now.cells.heap) (tls₀ := hs₀.tls₀) hr₁ c₁ j₁ z₁
   have reach : ReachedBadPreDeclare σ₀.now.cells.heap hs₀.tls₀ inp₂ nD eProp :=
     ⟨threads, inp₀, inp₁, hthr, e₀, e₁, e₂⟩
-  obtain ⟨inp₃, job, e₃, c₃, j₃, jn, jp, jt, jk, ju, jpa, jv, jth, jc, jl, z₃, -, p₃, -⟩ :=
+  obtain ⟨inp₃, job, e₃, c₃, j₃, jn, jp, jt, jk, ju, jpa, jv, jth, jc, jl, z₃, -, p₃, -, hdelta, hcanon⟩ :=
     step_declare_def host hs₀.tls₀Init (.inr ⟨rfl, rfl, reach⟩) c₂ j₂ hnD
       (by rw [nk₂]; exact n₁) (fun n => by rw [gd₂]; exact d₁ n)
       (by rw [gl₂]; exact z₁) (.inl rfl) p₂ p₂
@@ -753,18 +866,25 @@ theorem non_vacuous_bad {b : BuildIdentity} (host : ExtractionAndHostPremises b)
     step_flush_bad host (tls₁ := hs₀.tls₁) hs₀.tls₀Init reach e₃ c₃ j₃
       ⟨jn, jp, jt, jk, ju, jpa, jv, jth, jc, jl⟩ z₃ p₃
   obtain ⟨σ₁, hs₁, f₁, g₁⟩ := twoLaneSerial_snoc_entry hs₀ (c := .newInput threads) (args := ()) (ret := 0)
-    (out := inp₀) rfl rfl e₀
+    (out := inp₀) (delta := []) rfl rfl
+    ⟨rfl, fun j => by by_cases hj : j = 0 <;> (simp [endState, HostState.empty, setKey, sessionArmWitness, hj]; try rfl), rfl, rfl, rfl, rfl, rfl, rfl⟩ e₀
   obtain ⟨σ₂, hs₂, f₂, g₂⟩ := twoLaneSerial_snoc_entry hs₁ (c := .strName 0 0#u32 "D") (args := ⟨inp₀, strD_fits⟩)
-    (ret := nD) (out := inp₁) (sessionArgsAt_strName rfl strD_fits) rfl (e₁.mono f₁)
+    (ret := nD) (out := inp₁) (delta := []) (sessionArgsAt_strName rfl strD_fits) rfl
+    ⟨rfl, frameUpdateInput_setKey _ 0 inp₁⟩ (e₁.mono f₁)
   obtain ⟨σ₃, hs₃, f₃, g₃⟩ := twoLaneSerial_snoc_entry hs₂ (c := .node 0 (.«Sort» 0#u32)) (args := inp₁)
-    (ret := eProp) (out := inp₂) rfl rfl (e₂.mono fun q h => f₂ q (f₁ q h))
+    (ret := eProp) (out := inp₂) (delta := []) rfl rfl ⟨rfl, frameUpdateInput_setKey _ 0 inp₂⟩
+    (e₂.mono fun q h => f₂ q (f₁ q h))
   obtain ⟨σ₄, hs₄, f₄, g₄⟩ := twoLaneSerial_snoc_entry hs₃
     (c := .declare 0 (.Definition ⟨nD, alloc.vec.Vec.from List.nil (by simp [Usize.max]), eProp⟩ eProp .Abbrev .Safe))
-    (args := inp₂) (ret := .Ok ()) (out := inp₃) rfl rfl (e₃.mono fun q h => f₃ q (f₂ q (f₁ q h)))
+    (args := inp₂) (ret := .Ok ()) (out := inp₃) (delta := [(nD, job.decl)]) rfl rfl
+    ⟨rfl, hdelta, hcanon, frameUpdateInput_setKey _ 0 inp₃⟩
+    (e₃.mono fun q h => f₃ q (f₂ q (f₁ q h)))
   have T : ∀ q, QuietCursorOK σ₀.now.cells.heap hs₀.tls₀ q → QuietCursorOK σ₄.now.cells.heap hs₄.tls₀ q :=
     fun q h => f₄ q (f₃ q (f₂ q (f₁ q h)))
-  have hexec := twoLaneSerial_snoc_flush hs₄ (iid := 0) (inp := inp₃) (inp' := inp₄) (ret := .Err err) rfl rfl hev hW
-    (T _ hqB) (T _ hqM) (T _ hqA) (g₄ _ (g₃ _ (g₂ _ (g₁ _ hqW))))
+  have W : ∀ q, QuietCursorOK σ₀.now.cells.heap hs₀.tls₁ q → QuietCursorOK σ₄.now.cells.heap hs₄.tls₁ q :=
+    fun q h => g₄ q (g₃ q (g₂ q (g₁ q h)))
+  have hexec := twoLaneSerial_snoc_flush hs₄ (iid := 0) (inp := inp₃) (inp' := inp₄) (ret := .Err err) rfl rfl
+    ⟨rfl, frameUpdateInput_setKey _ 0 inp₄⟩ hev hW (hqB.mono T) (hqM.mono T) (hqA.mono T) (hqW.mono W)
   exact ⟨threads, 0, nD, eProp, err, _, hexec, by simp [serialEvent]⟩
 
 /-- Full `NonVacuous (Runs b)` assembly directly from `(host : ExtractionAndHostPremises b)`. -/
