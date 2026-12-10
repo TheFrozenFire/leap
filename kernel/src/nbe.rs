@@ -4268,9 +4268,9 @@ impl<'a> Engine<'a> {
             (args[0], args[1])
         };
         let open = !self.eager && !(self.closed(arg0) && self.closed(arg1));
-        // Conversion reads an open operation's arguments under a probe's budget, as lazy delta reduction would rather
-        // unfold the operation than normalize its arguments: an argument whose reading exhausts it is no numeral here.
-        let probed = open && !whnf && self.probe.is_none();
+        // An open operation's arguments are read under a probe's budget, as unfolding the operation is rather done than
+        // normalizing its arguments: an argument whose reading exhausts it is no numeral here.
+        let probed = open && self.probe.is_none();
         if probed {
             self.probe = Some(PROBE_BUDGET);
         }
