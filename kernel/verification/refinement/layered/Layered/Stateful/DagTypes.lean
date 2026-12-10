@@ -233,34 +233,6 @@ theorem drawOwner_pair_strict {c mid c' : U64} {draw₁ draw₂ : Option U64} {c
           exact Nat.mod_eq_of_lt (by omega)
         omega
 
-/-- A completed run of the derived `checkpoint` core runs the `flush` core on a prefix of the cursor; on a returning
-flush, the next reply is the checkpoint draw `drawAns`, and the rest of the run is the `checkpoint_after_flush` core
-on `drawAns` (under `CursorContractsOK q`). The module-artifact cores that draw decompose the same way, with two
-draws. -/
-theorem checkpoint_body_to_checkpoint_after_flush {inp inp' : parse.Input}
-    {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    {r : core.result.Result parse.transaction.Checkpoint (error_ast.Error error.Diagnostic)}
-    {q rest : Leap.Host.Cursor Leap.Host.Generated.signature}
-    (hrep : RepM inp k g ctr)
-    (hq : Leap.Host.Transfer.CursorContractsOK q)
-    (hcore : (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint inp).eval
-      (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint inp).entry q = .ok ((r, inp'), rest)) :
-    ∃ flushRet inp1 q₁,
-      (Leap.Host.Generated.Body.Kernel.parse.Input.flush inp).eval
-        (Leap.Host.Generated.Body.Kernel.parse.Input.flush inp).entry q = .ok ((flushRet, inp1), q₁) ∧
-      match flushRet with
-      | .Err e => r = .Err e ∧ inp' = inp1 ∧ q₁ = rest
-      | .Ok () =>
-          ∃ (a : core.sync.atomic.Atomic Std.U64 (core.sync.atomic.private.Align8 Std.U64))
-            (set fetch : core.sync.atomic.Ordering) (f : parse.transaction.next_checkpoint.closure)
-            (drawAns : Option Std.U64) (ticket : Nat) (q₂ : Leap.Host.Cursor Leap.Host.Generated.signature),
-            parse.transaction.CHECKPOINTS = .ok a ∧
-            q₁ = ⟨.atomicUpdate, (a, set, fetch, f), Leap.Host.drawReply (drawAns.map fun v => ⟨v.bv⟩), ticket⟩ :: q₂ ∧
-            (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint_after_flush inp1 drawAns).eval
-              (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint_after_flush inp1 drawAns).entry q₂ =
-              .ok ((r, inp'), rest) := by
-  sorry
-
 /-- What an `Ok bytes` return of `snapshot::write_bootstrap` produces (`snapshot.rs:49-58, 102-114`),
 parameterized over an arbitrary 10-bit `PtrEqReplies` record `r` via `Layered.Check.encodeReply r`
 (covering runs that answer two `Arc::ptr_eq` calls on equal images differently; the extracted

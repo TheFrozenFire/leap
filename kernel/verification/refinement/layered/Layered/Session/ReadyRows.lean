@@ -50,17 +50,6 @@ theorem baseHolder_grow {inp inp' : parse.Input}
   rw [hb]
   exact HolderOK.grow h hxN hxL hxK hxNm hRows
 
-/-- A checkpoint keeps the base verdicts' holder: it refreezes the terms with their cells and opens a transaction on an
-environment that agrees with the one it was given. The frame it opens records this holder. -/
-theorem baseHolder_checkpoint (hArc : ArcGetMutLaw) {inp inp' : parse.Input} {rows : U32 → Option env.Decl}
-    {k : Nat} {snaps : List env.Environment} {owner : Option U64}
-    {r : core.result.Result parse.transaction.Checkpoint (error_ast.Error error.Diagnostic)}
-    (hc : InputCore inp rows k) (hj : EnvJournaled inp.env snaps)
-    (hb : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
-    (h : parse.transaction.Input.checkpoint_after_flush inp owner = Result.ok (r, inp')) :
-    HolderOK inp'.t inp'.env inp'.base_verdicts.1 inp'.base_verdicts.2 := by
-  sorry
-
 /-! ### Closed jobs -/
 
 /-- The job an install queues, with the installed row's type and the submitted value, is closed in the terms the

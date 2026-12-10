@@ -19,8 +19,40 @@ namespace Layered.Session
 /-- `Environment::put` keeps the environment's journal. -/
 theorem env_put_journaled {ev ev' : env.Environment} {d : alloc.sync.Arc env.Decl} {snaps : List env.Environment}
     (hj : EnvJournaled ev snaps) (hpu : env.Environment.put ev d = Result.ok ev') : EnvJournaled ev' snaps := by
-  sorry
-
+  have hmut : ∀ (m1 m2 : storage.Map U32 (alloc.sync.Arc env.Decl))
+      (back : storage.Map U32 (alloc.sync.Arc env.Decl) → env.Environment) (ev0 : env.Environment),
+      env.Environment.decls_mut ev0 = Result.ok (m1, back) → ev0.decls = ev.decls → ev0.names = ev.names →
+      ev0.name_map = ev.name_map → ev0.name_keys = ev.name_keys → ev0.name_intern = ev.name_intern →
+      storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+        core.clone.CloneU32 PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord m1
+        (alloc.sync.Arc.deref d).name d = Result.ok m2 → EnvJournaled (back m2) snaps := by
+    intro m1 m2 back ev0 hdm hd hn hm hk hint hins
+    obtain ⟨hm1, hdecls, -, hnames, hmap, hkeys, hint'⟩ := decls_mut_back hdm m2
+    rw [hd] at hm1
+    subst hm1
+    obtain ⟨hjd, hfd, hjn, hfn, hji, hfi, hpw⟩ := hj
+    obtain ⟨hjd', hfd'⟩ := journaled_insert _ _ _ _ lawfulKey_u32 hjd hins
+    unfold EnvJournaled
+    rw [hdecls, hmap.trans hm, hint'.trans hint]
+    exact ⟨hjd', fun e he => (hfd e he).trans hfd'.symm, hjn, hfn, hji, hfi,
+      pairwise_snoc_replace hpw (by rw [hnames, hn]) (by rw [hkeys, hk])⟩
+  unfold env.Environment.put at hpu
+  cases hw : ev.written with
+  | none =>
+    rw [hw] at hpu; dsimp only at hpu
+    obtain ⟨⟨m1, back⟩, hdm, hpu⟩ := bind_eq_ok hpu
+    simp only [lift, bind_ok] at hpu
+    obtain ⟨m2, hins, hpu⟩ := bind_eq_ok hpu
+    cases Result.ok_injective hpu
+    exact hmut m1 m2 back ev hdm rfl rfl rfl rfl rfl hins
+  | some w =>
+    rw [hw] at hpu; dsimp only at hpu
+    simp only [lift, bind_ok] at hpu
+    obtain ⟨w1, _, hpu⟩ := bind_eq_ok hpu
+    obtain ⟨⟨m1, back⟩, hdm, hpu⟩ := bind_eq_ok hpu
+    obtain ⟨m2, hins, hpu⟩ := bind_eq_ok hpu
+    cases Result.ok_injective hpu
+    exact hmut m1 m2 back _ hdm rfl rfl rfl rfl rfl hins
 /-- Replacing a present row keeps the core with the row function updated at its name. -/
 theorem InputCore.replace {inp out : parse.Input} {rows : U32 → Option env.Decl} {k : Nat} {d : env.Decl}
     (hc : InputCore inp rows k) (h : inductive.replace inp d = Result.ok out)
