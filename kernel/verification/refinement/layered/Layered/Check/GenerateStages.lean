@@ -141,7 +141,22 @@ theorem stage_store_inv {W W' : World} {G : Ghost} {s s' : nbe.Store} {ev : env.
     (hsel : parse.Input.stage_store inp s ctx = Result.ok (s', rest)) (native : NativeOK W' ⟨s', ev⟩)
     (nativeOld : synthetic.Context.impl.known ctx = Result.ok s.verdict_known → NativeOK W' ⟨s, ev⟩) :
     ∃ G', StoreInv W' G' s' ev ∧ ((G' = G ∧ s'.context = s.context) ∨ (G' = Ghost.init ∧ s'.context = 0#u32)) := by
-  sorry
+  obtain ⟨selected, _, hc, hfields⟩ := stage_store_fields hsel
+  have oldInv := hs.mono_world_with_native hX (vs := s'.native) (by exact native)
+  obtain ⟨G', hinv, _, hkeep, hreset⟩ := store_for_context_inv (fun _ => ⟨_, oldInv⟩) nativeOld hc
+  have finalInv : StoreInv W' G' s' ev := by
+    rw [hfields]
+    exact hinv.mono_world_with_native (.refl W') (by exact native)
+  have hsctx : s'.context = selected.context := by rw [hfields]
+  refine ⟨G', finalInv, ?_⟩
+  rw [hsctx]
+  by_cases kept : s.generation = none ∨ s.generation = some ctx.generation
+  · exact .inl (hkeep kept)
+  · cases hg : s.generation with
+    | none => exact (kept (.inl hg)).elim
+    | some g =>
+      have hne : g ≠ ctx.generation := fun h => kept (.inr (h ▸ hg))
+      exact .inr ⟨(hreset g hg hne).1, (hreset g hg hne).2.1⟩
 
 /-- Select a generation-check store. Its value-storage ghost follows the generation guard, and its
 actual native map is justified by the receipts for the selected key. -/
@@ -237,7 +252,19 @@ theorem stage_store_inv_reset {W' : World} {s s' : nbe.Store} {ev : env.Environm
     (hsel : parse.Input.stage_store inp s ctx = Result.ok (s', rest)) (native : NativeOK W' ⟨s', ev⟩)
     (nativeOld : synthetic.Context.impl.known ctx = Result.ok s.verdict_known → NativeOK W' ⟨s, ev⟩) :
     StoreInv W' Ghost.init s' ev ∧ s'.context = 0#u32 := by
-  sorry
+  obtain ⟨selected, _, hc, hfields⟩ := stage_store_fields hsel
+  have noKeep : ¬ (s.generation = none ∨ s.generation = some ctx.generation) := by
+    rw [hg]
+    rintro (h | h)
+    · cases h
+    · exact hne (Option.some.inj h)
+  obtain ⟨G', hinv, _, _, hreset⟩ := store_for_context_inv (G := Ghost.init)
+    (fun h => (noKeep h).elim) nativeOld hc
+  obtain ⟨rfl, hzero, _⟩ := hreset g hg hne
+  have finalInv : StoreInv W' Ghost.init s' ev := by
+    rw [hfields]
+    exact hinv.mono_world_with_native (.refl W') (by exact native)
+  exact ⟨finalInv, by rw [hfields]; exact hzero⟩
 
 /-- A stage's continuing checker over the store `stage_store` selected at a context of a new generation:
 its engine satisfies `Inv` and `OuterOK` in its own world, at the context's known record, under the initial

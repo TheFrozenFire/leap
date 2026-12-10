@@ -77,7 +77,8 @@ theorem generate_phase2 {ctxW : synthetic.Context} {rows1 : U32 → Option env.D
       List.Forall₂ (fun x sh => ∃ ck0 : check.Checker, ck0.en.env = inp.env ∧ ck0.en.context = ctx ∧
         CtorCert rows1 (engineWorld ck3.en) G3.locals Δ2 ck0 ck3 x inds params levels ul .Positive sh)
         ctors.val shapes.val ∧
-      inp2 = { inp with t := ck3.en.t, env := inp2.env } ∧ inp2.env.names = inp.env.names ∧
+      inp2 = { inp with t := ck3.en.t, env := inp2.env, context := inp2.context, generations := inp2.generations } ∧
+      ContextProgress inp2 inp ∧ inp2.env.names = inp.env.names ∧
       inp2.env.name_map = inp.env.name_map ∧ inp2.env.name_keys = inp.env.name_keys ∧
       inp2.env.name_intern = inp.env.name_intern ∧
       (∀ (n : U32) (d : env.Decl), rows1 n = some d → (ctors.val.foldl
@@ -88,7 +89,12 @@ theorem generate_phase2 {ctxW : synthetic.Context} {rows1 : U32 → Option env.D
           rows1) ∧
       EnvOK ck3.en.t inp2.env ctxW (ctors.val.foldl
         (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow np c)))
-          rows1) ∧ ck3.en.s.generation = s.generation ∧ ck3.en.s.native = ck2.en.s.native ∧
+          rows1) ∧
+      (EnvOK ck3.en.t inp.env inp.context rows1 → EnvOK ck3.en.t inp.env synthetic.Context.LIVE rows1 →
+        EnvOK ck3.en.t inp2.env inp2.context (ctors.val.foldl
+          (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow np c)))
+            rows1)) ∧
+      ck3.en.s.generation = s.generation ∧ ck3.en.s.native = ck2.en.s.native ∧
       ck3.en.s.verdict_known = ck2.en.s.verdict_known := by
   sorry
 
@@ -644,7 +650,8 @@ theorem generate_inner_ok {ctx : synthetic.Context} (hauth : AuthorizedMono) (hc
       (∀ (j : Nat) (hj : j < decls.val.length), recnames.val[j]? = some (decls.val[j]'hj).name) ∧
       VerdictsFrom checksOut checksIn inp.base_verdicts ∧
       IndexExtends inp.env.name_keys out.env.name_keys ∧
-      out = { before3 with t := out.t, env := out.env } ∧
+      out = { before3 with t := out.t, env := out.env, context := out.context, generations := out.generations } ∧
+      ContextProgress out before3 ∧
       (∀ d ∈ decls.val, CountsBelow d) ∧
       SpellingAgrees { inp with t } p1.ctx ∧ SpellingAgrees before2 p2.ctx ∧
       SpellingAgrees before3 p3.ctx ∧ SpellingAgrees { before3 with t := t7, env := e7 } p4.ctx := by
