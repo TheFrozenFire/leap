@@ -1,3 +1,4 @@
+import Layered.Check.InputBuilders
 import Layered.Stateful.Phys
 
 /-!
@@ -501,6 +502,16 @@ theorem diagnostic_attach_loop0_ok {names : verified_arena.Arena (alloc.sync.Arc
 `TermNamesIn` is vacuous; its level cells are `inputNewSrcLevels`, whose only cell is `Zero`). -/
 theorem terms_new_phys_ok {names : verified_arena.Arena (alloc.sync.Arc Str)} {t : term.Terms}
     (h : term.Terms.new = .ok t) : TermsPhysOK t ∧ TermNamesIn t names := by
-  sorry
+  obtain ⟨hst, hw, hinst, hnodes, hlevels⟩ := Layered.Check.terms_new_invariants h
+  refine ⟨⟨hst, hw, hinst⟩, ⟨?_, ?_⟩⟩
+  · intro i u hi
+    rw [hlevels] at hi
+    simp only [inputNewSrcLevels] at hi
+    split at hi
+    · cases hi; trivial
+    · simp at hi
+  · intro i nd hi
+    rw [hnodes i] at hi
+    simp at hi
 
 end Layered.Stateful
