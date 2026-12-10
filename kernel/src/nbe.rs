@@ -4268,7 +4268,7 @@ impl<'a> Engine<'a> {
             (args[0], args[1])
         };
         let open = !self.eager && !(self.closed(arg0) && self.closed(arg1));
-        // An open operation's arguments are read under a probe's budget, as unfolding the operation is rather done than
+        // An open operation's arguments are read under a probe's budget, as unfolding the operation is preferred to
         // normalizing its arguments: an argument whose reading exhausts it is no numeral here.
         let probed = open && self.probe.is_none();
         if probed {
