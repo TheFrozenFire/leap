@@ -190,4 +190,42 @@ theorem _root_.Layered.Nbe.Physical.Inv.level_stepIn {A : Bool} (hF : A = true �
     hF hinv ho (List.append_nil _).symm hok' hlw' hinst' hxN hxL
   exact ⟨hinv', ho', hxw, hsc, hxL⟩
 
+/-- A term store write that extends the arenas, together with appending checker locals, keeps
+`OuterOK` and carries `Inv` to the world of the written engine, which extends the world of the
+original one. -/
+theorem _root_.Layered.Nbe.Physical.Inv.term_step (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl}
+    {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {t' : term.Terms} {lv : alloc.vec.Vec (U32 × Option U32)}
+    {lb : alloc.vec.Vec (U32 × U32)} {xs : List (U32 × Option U32)}
+    (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en) (hlv : lv.val = en.locals.val ++ xs)
+    (hok : StoreOK t'.u.levels t'.scope) (hlw : LevelArenaWF t'.u.levels) (hinst : InstOK t')
+    (hxN : TermArenasExtend en.t.scope t'.scope) (hxL : ArenaExtends en.t.u.levels t'.u.levels) :
+    Inv (engineWorld { en with t := t', locals := lv, local_binders := lb }) G Δ
+        { en with t := t', locals := lv, local_binders := lb } ∧
+      OuterOK rows { en with t := t', locals := lv, local_binders := lb } ∧
+      WorldExtends (engineWorld en) (engineWorld { en with t := t', locals := lv, local_binders := lb }) := by
+  sorry
+
+#print axioms Layered.Nbe.Physical.Inv.term_step
+
+/-- `Terms::node` on an engine's terms. -/
+theorem _root_.Layered.Nbe.Physical.Inv.node_step (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx}
+    {en : nbe.Engine} {n : expr_ast.Node} {i : U32} {t' : term.Terms} {r : RawTerm}
+    (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en)
+    (hr : RawOfNode (termCell en.t.scope) n r)
+    (h : term.Terms.node en.t n = Result.ok (i, t')) :
+    Inv (engineWorld { en with t := t' }) G Δ { en with t := t' } ∧ OuterOK rows { en with t := t' } ∧
+      WorldExtends (engineWorld en) (engineWorld { en with t := t' }) ∧
+      TermArenasExtend en.t.scope t'.scope ∧ ArenaExtends en.t.u.levels t'.u.levels ∧
+      RawTermDenotes (termCell t'.scope) i r := by
+  sorry
+
+/-- Interning levels into an engine's terms. -/
+theorem _root_.Layered.Nbe.Physical.Inv.level_step (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx}
+    {en : nbe.Engine} {t' : term.Terms} (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en)
+    (h : LevelSteps en.t t') :
+    Inv (engineWorld { en with t := t' }) G Δ { en with t := t' } ∧ OuterOK rows { en with t := t' } ∧
+      WorldExtends (engineWorld en) (engineWorld { en with t := t' }) ∧
+      t'.scope = en.t.scope ∧ ArenaExtends en.t.u.levels t'.u.levels := by
+  sorry
+
 end Layered.Check
