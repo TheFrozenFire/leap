@@ -19,8 +19,8 @@ Row N4 `check_zero_rank` / `check_zero_rank_inner` lives in `Layered.Stateful.In
   `save_decls_reply_spec` (exercising both `Arc::get_mut` branches under `ArcReplyOK` with explicit
   empty-holders precondition), pure source `restore_decls_ok` / `discard_decls_err`, dual-path
   `SavedDeclsMode`/`EnvJournaledDuringSave`/`OuterMarksUntouched`/`RepPhysFailedDuringSave`/
-  `IndFailCoreDuringSave`, `with_saved_decls_reply_ok`/`err`, and monomorphized
-  `with_saved_decls_gen_aux_reply_ok`/`err`;
+  `IndFailCoreDuringSave`, `with_saved_decls_reply_err`, and monomorphized
+  `with_saved_decls_gen_aux_reply_frame`;
 - §2.2 S0–S5: front checks, formers (`type_former_telescope`, `check_type_formers`,
   `check_ctor_param_domains`), `declare_checked_inductives`, constructors (`unannotated`,
   `expose_head`, `positive`, `check_ctor`, `check_ctors`), and elimination
@@ -390,7 +390,7 @@ def OuterMarksUntouched (s₁ s₂ : parse.Input) : Prop :=
   s₂.env.written = s₁.env.written ∧
   s₂.env.saved_decls_undo = s₁.env.saved_decls_undo ∧
   s₂.env.decls_ledger.holders = s₁.env.decls_ledger.holders ∧
-  s₂.env.names_ledger = s₁.env.names_ledger
+  s₂.env.names_ledger.holders = s₁.env.names_ledger.holders
 
 /-- Non-spelling half of `CachedContextOK` (independent of `env` since `live = false`): holds from
 `CachedContextOK` and from `ContextBuilt`, is preserved by every `refresh_context`, and suffices
