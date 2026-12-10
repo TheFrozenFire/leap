@@ -439,11 +439,13 @@ axiom alloc.fmt.format : core.fmt.Arguments → Result String
 
 /-- [leap_kernel::limits::{leap_kernel::limits::CancelToken}::poll]:
     Source: 'src/limits.rs', lines 44:4-46:5 -/
-def limits.CancelToken.poll (t : limits.CancelToken) : Result (Bool × limits.CancelToken) := ok (KernelModel.PollToken.poll t)
+/-- `CancelToken::poll`: the host's read of the flag, which a signal handler may set between any two reads. -/
+axiom limits.CancelToken.poll : limits.CancelToken → Result (Bool × limits.CancelToken)
 
 /-- [leap_kernel::limits::{leap_kernel::limits::CancelToken}::never]:
     Source: 'src/limits.rs', lines 40:4-42:5 -/
-def limits.CancelToken.never : Result limits.CancelToken := ok KernelModel.PollToken.never
+/-- `CancelToken::never`: the token on the flag no one sets, with nothing assumed of its polls. -/
+axiom limits.CancelToken.never : Result limits.CancelToken
 
 /-- [core::str::traits::{impl core::slice::index::SliceIndex<str, str> for core::ops::range::RangeFrom<usize>}::get_unchecked_mut]:
     Source: '/rustc/library/core/src/str/traits.rs', lines 518:4-518:75

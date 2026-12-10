@@ -3,7 +3,6 @@
 -- Raw Aeneas template is preserved separately in `TypesExternal_Template.lean`.
 module
 public import Aeneas
-public import KernelModel.PollToken
 public import KernelModel.BigUintTypes
 public import KernelModel.StdTypes
 public import KernelModel.CollectionsTypes
@@ -38,7 +37,8 @@ axiom core.cell.Cell (T : Type _) : Type
 
 /-- [leap_kernel::limits::CancelToken]
     Source: 'src/limits.rs', lines 36:0-36:51 -/
-abbrev limits.CancelToken := KernelModel.PollToken
+/-- A check's cancellation flag (`&'static AtomicBool`, opaque): only its polls are observed. -/
+axiom limits.CancelToken : Type
 
 /-- [std::sync::once_lock::OnceLock]
     Source: '/rustc/library/std/src/sync/once_lock.rs', lines 109:0-109:22
