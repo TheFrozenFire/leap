@@ -581,6 +581,120 @@ theorem check_block_closed_sound {s : parse.Input} {rows : U32 → Option env.De
     (∀ ct ∈ ctors.val, TermClosed s.t ct.d.ty) := by
   sorry
 
+/-! ### S0 literal check keeps the input up to its string-package flag
+
+`check_block_literals` runs `check_string_literals` over the formers' and constructors' types and the
+recursors' rules; each of those returns its input with only `string_package` possibly flipped
+(`string_literal_support_sp`). `SPKept` is `SPOnly` in the argument order of the `Kept` frame, so these
+proofs transpose the `*_kept` loop inductions of `Layered.Session.BlockSteps`. -/
+
+/-- `b` differs from `a` only in its string-package flag. Definitionally `SPOnly b a`. -/
+def SPKept (a b : parse.Input) : Prop := SPOnly b a
+
+theorem SPKept.refl (a : parse.Input) : SPKept a a := SPOnly.refl a
+
+theorem SPKept.trans {a b c : parse.Input} (h₁ : SPKept a b) (h₂ : SPKept b c) : SPKept a c :=
+  SPOnly.trans h₂ h₁
+
+theorem string_literal_support_spk {self self' : parse.Input}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : parse.Input.string_literal_support self = Result.ok (r, self')) : SPKept self self' :=
+  string_literal_support_sp h
+
+theorem check_string_literals_loop_spk (i : parse.Input) :
+    ∀ (ret : alloc.vec.Vec U32)
+      (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global) s,
+      parse.Input.check_string_literals_loop ret i seen = Result.ok s → SPKept i (litOut s) := by
+  partial_induct parse.Input.check_string_literals_loop
+  intro loop ih ret seen s h
+  unwind h
+  all_goals first
+    | (cases Result.ok_injective h; first | exact SPKept.refl _ | exact string_literal_support_spk ‹_›)
+    | exact ih _ _ _ h
+
+theorem check_string_literals_spk {self self' : parse.Input} {root : U32}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : parse.Input.check_string_literals self root = Result.ok (r, self')) : SPKept self self' := by
+  unfold parse.Input.check_string_literals at h
+  split at h
+  · cases Result.ok_injective h; exact SPKept.refl _
+  · obtain ⟨_, -, h1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨_, -, h2⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h1
+    obtain ⟨s, hs, h3⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h2
+    have hf := check_string_literals_loop_spk _ _ _ s hs
+    cases s with
+    | inl i => cases Result.ok_injective h3; exact hf
+    | inr p => cases Result.ok_injective h3; exact hf
+
+theorem check_block_literals_loop0_spk :
+    ∀ iter (input : parse.Input) s, inductive.check_block_literals_loop0 iter input = Result.ok s →
+      SPKept input (litOut s) := by
+  partial_induct inductive.check_block_literals_loop0
+  intro loop ih iter input s h
+  obtain ⟨⟨o, iter1⟩, -, h1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  cases o with
+  | none => cases Result.ok_injective h1; exact SPKept.refl _
+  | some d =>
+    simp only at h1
+    obtain ⟨⟨r, input1⟩, hcs, h2⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h1
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    have hf := check_string_literals_spk hcs
+    cases r with
+    | Ok _ => exact hf.trans (ih iter1 input1 s h2)
+    | Err _ => cases Result.ok_injective h2; exact hf
+
+theorem check_block_literals_rules_spk (recs : alloc.vec.Vec inductive.Rec) (n : U32)
+    (ps : alloc.vec.Vec U32) (ty : U32) (i i1 i2 i3 : Usize) (rules : alloc.vec.Vec env.Rule)
+    (b : Bool) (i4 : U32) (u pa : Bool) (id : Option (alloc.sync.Arc env.Identity))
+    (all : alloc.vec.Vec U32) (iter1 : core.slice.iter.Iter inductive.Rec) :
+    ∀ iter2 (input : parse.Input) s,
+      inductive.check_block_literals_loop1_loop0 iter2 input recs n ps ty i i1 i2 i3 rules b i4 u pa id all iter1
+        = Result.ok s → SPKept input (litOut s) := by
+  partial_induct inductive.check_block_literals_loop1_loop0
+  intro loop ih iter2 input s h
+  unwind h
+  all_goals first
+    | (cases Result.ok_injective h; exact SPKept.refl _)
+    | exact (check_string_literals_spk ‹_›).trans (ih _ _ _ h)
+    | (cases Result.ok_injective h; exact check_string_literals_spk ‹_›)
+
+theorem check_block_literals_loop1_spk :
+    ∀ iter (input : parse.Input) recs s,
+      inductive.check_block_literals_loop1 iter input recs = Result.ok s →
+      SPKept input (litOut s) := by
+  partial_induct inductive.check_block_literals_loop1
+  intro loop ih iter input recs s h
+  unwind h
+  all_goals first
+    | (cases Result.ok_injective h; exact SPKept.refl _)
+    | (cases Result.ok_injective h; exact check_string_literals_spk ‹_›)
+    | exact (check_string_literals_spk ‹_›).trans (ih _ _ _ _ h)
+    | (cases Result.ok_injective h; exact (check_string_literals_spk ‹_›).trans
+        (check_block_literals_rules_spk _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ‹_›))
+    | exact (check_string_literals_spk ‹_›).trans
+        ((check_block_literals_rules_spk _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ‹_›).trans
+          (ih _ _ _ _ h))
+
+theorem check_block_literals_spk {input input' : parse.Input} {inds : Slice inductive.Ind}
+    {ctors : Slice inductive.Ctor} {recursors : inductive.BlockRecords}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : inductive.check_block_literals input inds ctors recursors = Result.ok (r, input')) :
+    SPKept input input' := by
+  unfold inductive.check_block_literals at h
+  unwind h
+  all_goals first
+    | (cases Result.ok_injective h; exact check_block_literals_loop0_spk _ _ _ ‹_›)
+    | (cases Result.ok_injective h; exact (check_block_literals_loop0_spk _ _ _ ‹_›).trans
+        (check_block_literals_loop1_spk _ _ _ _ ‹_›))
+
+/-- `RepPhysFailed` reads no field but the projections of `t`, `env` and `dependencies`, so flipping
+`string_package` keeps it. -/
+theorem RepPhysFailed.of_stringPackage {s : parse.Input} {rows : U32 → Option env.Decl} {b : Bool}
+    (h : RepPhysFailed s rows) : RepPhysFailed { s with string_package := b } rows :=
+  ⟨h.envRows, h.keys, h.terms, h.termNames, h.envNames, h.envHandles, h.quotValid, h.unpacked,
+   h.freshBase, h.compactNone, h.unleased, h.depsTail⟩
+
 /-- S0 literal check (`inductive.check_block_literals`, `.Generated`): mutates only
 `s.string_package` (leaving `t`, `env`, `marks`, `checks`, and `jobs` unchanged). -/
 theorem check_block_literals_frame {s s' : parse.Input} {rows : U32 → Option env.Decl}
@@ -589,7 +703,8 @@ theorem check_block_literals_frame {s s' : parse.Input} {rows : U32 → Option e
     (hp : RepPhysFailed s rows) (hwf : BlockInputsWF s inds.val ctors.val)
     (hcall : inductive.check_block_literals s inds ctors .Generated = .ok (r, s')) :
     s' = { s with string_package := s'.string_package } ∧ RepPhysFailed s' rows := by
-  sorry
+  obtain ⟨sp, rfl⟩ := check_block_literals_spk hcall
+  exact ⟨rfl, RepPhysFailed.of_stringPackage hp⟩
 
 /-- S2 former telescope (`inductive.type_former_telescope`): opens a former into parameter and
 index locals via `Checker::whnf` + `unannotated` (`FormerOpensT`, §2.7), preserving
