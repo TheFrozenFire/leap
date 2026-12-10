@@ -310,7 +310,55 @@ theorem storage_default_empty {s : scope_backend.Storage}
 theorem storeOK_of_storage_default {L : verified_arena.Arena level_ast.Univ} {s : scope_backend.Storage}
     (hL : ArenaWF L) (h : scope_backend.Storage.Insts.CoreDefaultDefault.default = Result.ok s) :
     StoreOK L s := by
-  sorry
+  obtain ⟨hcell, hlen, hft, hval, he1, he2, he3, he4, hlfb, hbl, hwf⟩ := storage_default_empty h
+  have hlen0 : arenaLen s.packed = 0 := by simpa [termLen] using hlen
+  have hpacked : ∀ k, arenaCell s.packed k = none :=
+    fun k => hwf.packed.past k (by rw [hlen0]; exact Nat.zero_le _)
+  have hfree : ∀ k, arenaCell s.free_bounds k = none :=
+    fun k => hwf.free_bounds.past k (by rw [hlfb]; exact Nat.zero_le _)
+  have hftv : s.free_tail.val = [] := hft
+  refine ⟨⟨hL, hwf, ?_, ?_, ?_, ?_, ?_⟩, ⟨?_, ?_⟩, ?_, ?_, ?_, ?_⟩
+  · intro e he
+    rw [hlen] at he
+    exact absurd he (by omega)
+  · intro e p raw hp _
+    rw [hpacked e.val] at hp
+    cases hp
+  · intro e n hn
+    rw [hcell e] at hn
+    cases hn
+  · intro h
+    exact (h hftv).elim
+  · refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    · intro i j a b _ h1 _
+      rw [hfree i] at h1
+      cases h1
+    · intro i a h1
+      rw [hfree i] at h1
+      cases h1
+    · intro h
+      exact (h hftv).elim
+    · intro h
+      exact (h hftv).elim
+    · intro h
+      exact (h hftv).elim
+    · simp [hlen, hbl]
+    · intro h
+      exact (h hftv).elim
+  · intro v idx hh
+    exact (cache_has_of_empty he1 hh).elim
+  · intro e v hh
+    rw [hcell e.val] at hh
+    cases hh
+  · intro e t d r hh
+    exact (cache_has_of_empty he3 hh).elim
+  · intro e v d r hh
+    exact (cache_has_of_empty he2 hh).elim
+  · intro e d r hh
+    exact (cache_has_of_empty he4 hh).elim
+  · intro h hh
+    rw [hval] at hh
+    cases hh
 
 /-- Fresh terms instantiate nothing. Route: unfold `InstOK` with `vals := []`; `instance_levels` is the empty default
 vector, and `CacheInst` holds over the empty default `instantiated` map (unfold the default as in
