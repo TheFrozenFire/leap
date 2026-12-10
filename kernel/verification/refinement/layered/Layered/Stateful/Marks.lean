@@ -1865,7 +1865,10 @@ theorem rep_caches_rollback {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     RepCaches s' ⟨m.rowsC, rest⟩ := by
   sorry
 
-/-- `rollback` to the innermost mark `m` gives `m.inpC`'s rows over the entries before its cut. -/
+/-- `rollback` to the innermost mark `m` gives `m.inpC`'s rows over the entries before its cut.
+
+Route: `RepMarksModel.rollback_rows rfl rfl hm.model`, with `ArenasExtend m.inpC s'` from `rep_phys_rollback` and
+`EnvRows s'.env m.rowsC` from `rollback_env_restores_rows` on `rollback_fields`' environment equation. -/
 theorem repRows_rollback {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
     (hp : RepPhysFailed s rows)
@@ -1875,7 +1878,18 @@ theorem repRows_rollback {s s' : parse.Input} {k : Model.K} {m : SavedMark}
   sorry
 
 /-- `rollback` to the innermost mark `m` pops it: the outer marks stay well-formed over the
-restored input, and its journal, index maps and views have one frame fewer. -/
+restored input, and its journal, index maps and views have one frame fewer.
+
+Route: field by field, as `repMarks_commit` with the rollback steps of `rollback_fields`:
+- `mark`, `parents`, `owners`, `constant`: the tail of `hm`'s (`hm.mark (i + 1)`, `hm.parents (i + 1)`,
+  `List.nodup_cons`); `constant` also uses `rollback_fields`' `base_verdicts`;
+- `views`: `rollback_views_idle` with `hm.views` and `hm.savedIdle`;
+- `readers`: `indexIdle_rollback` on each of `hm.readers`;
+- `transaction`: `rollback_fields` gives `s'.transaction = m.cp.parent`, which is `hm.parents 0 m rfl`;
+- `journaled`, `nameChain`: `env_rollback_journaled` drops `m.e0`; `chain`: drop `m.inpC.t`, then the last element is
+  `s'.t`, whose arena values are `m.inpC.t`'s (`rollback_terms_frame`);
+- `depUndo`, `outermost`, `depUndoDesc`, `outermostUndo`: `rollback_deps_restores_undo` and the tail of `hm`'s;
+- `model`: `RepMarksModel.rollback_marks rfl rfl hm.model`. -/
 theorem repMarks_rollback {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
     (hp : RepPhysFailed s rows)
