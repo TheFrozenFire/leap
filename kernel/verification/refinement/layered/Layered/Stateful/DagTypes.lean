@@ -223,9 +223,10 @@ theorem checkpoint_body_to_checkpoint_after_flush {inp inp' : parse.Input}
       match flushRet with
       | .Err e => r = .Err e ∧ inp' = inp1 ∧ q₁ = rest
       | .Ok () =>
-          ∃ a drawAns ticket q₂,
-            parse.transaction.CHECKPOINTS = .ok a.1 ∧
-            q₁ = ⟨.atomicUpdate, a, Leap.Host.drawReply drawAns, ticket⟩ :: q₂ ∧
+          ∃ (a : core.sync.atomic.Atomic Std.U64 (core.sync.atomic.private.Align8 Std.U64))
+            (set fetch : core.sync.atomic.Ordering) (f : parse.transaction.next_checkpoint.closure) drawAns ticket q₂,
+            parse.transaction.CHECKPOINTS = .ok a ∧
+            q₁ = ⟨.atomicUpdate, (a, set, fetch, f), Leap.Host.drawReply drawAns, ticket⟩ :: q₂ ∧
             (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint_after_flush inp1
               (drawAns.map (fun v => ⟨v.toBitVec⟩))).eval
               (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint_after_flush inp1
