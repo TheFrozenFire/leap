@@ -26,7 +26,10 @@ def SpellingAgrees (inp : parse.Input) (ctx : synthetic.Context) : Prop :=
 theorem PackageCapture.spelling_agrees {entry : parse.Input} {checks : nbe.Store} (p : PackageCapture entry checks)
     (cache : CachedContextOK entry) (names : NameMapTotal entry.env) (route : SpellingRouteTotal entry)
     {rows : U32 → Option env.Decl} (table : EnvRows entry.env rows) : SpellingAgrees entry p.ctx := by
-  sorry
+  intro text fixed
+  rw [input_context_eq p.capture]
+  obtain ⟨o, ho⟩ := spelling_returns table names route fixed
+  exact (cache.2.2.2 text fixed o ho).trans ho.symm
 
 /-- A captured spelling can drop a raw LIVE slot. A positive result
 still names the same raw key. -/
@@ -48,7 +51,13 @@ theorem PackageCapture.resolve_present {entry : parse.Input} {checks : nbe.Store
     (cache : CachedContextOK entry) (names : NameMapTotal entry.env) (route : SpellingRouteTotal entry)
     {rows : U32 → Option env.Decl} (table : EnvRows entry.env rows) :
     ∀ text, SpellingText text → ∀ n, synthetic.resolve entry.env p.ctx text = Result.ok (some n) → (rows n).isSome := by
-  sorry
+  intro text hst n hr
+  rw [input_context_eq p.capture] at hr
+  obtain ⟨o, ho⟩ := spelling_returns table names route hst
+  have hr' := cache.2.2.2 text hst o ho
+  have hone : o = some n := Result.ok_injective (hr'.symm.trans hr)
+  cases hone
+  exact (spelling_positive table ho).2.1
 
 theorem spellings_val : synthetic.SPELLINGS.val = spellingStrings.map toStr := by
   unfold synthetic.SPELLINGS spellingStrings
