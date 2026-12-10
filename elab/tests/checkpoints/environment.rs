@@ -314,6 +314,15 @@ fn module_sees_only_its_imports_notations() {
     assert_eq!(messages, include_str!("../fixtures/lean_only_notation.messages"));
 }
 
+/// A scoped syntax declared through nested Lean elaborators' `elabCommand` is registered once: its notation is not
+/// ambiguous in its namespace or where that is opened.
+#[test]
+fn scoped_syntax_from_nested_lean_commands_is_registered_once() {
+    let project = check_project(&[("CompPoly", include_str!("../fixtures/scoped_syntax_nested_lean_commands.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out/CompPoly.messages")).unwrap();
+    assert_eq!(messages, include_str!("../fixtures/scoped_syntax_nested_lean_commands.messages"));
+}
+
 /// An import's initializer supplies the aliases used by native syntax elaboration and parsing.
 #[test]
 fn parser_aliases_registered_by_import_initializers() {

@@ -614,8 +614,6 @@ impl<H: Host> std::ops::IndexMut<usize> for Functions<H> {
 
 /// What the interpreter asks of its host: the meaning of external objects (store handles).
 pub trait Host: Sized {
-    /// Whether this runtime is building the toolchain from its bootstrap parsers.
-    fn is_stage0(&self) -> bool { false }
     /// Whether values returned by host primitives can contain handles local to the current elaboration.
     fn can_hold_local_handles(&self) -> bool;
     /// Native context in which newly allocated mutable cells may retain external handles: where the host keeps it, so
@@ -1468,12 +1466,7 @@ impl<H: Host> Rt<H> {
     /// The address of the C function an `extern` declaration `f` names, when a loaded native library defines it.
     fn foreign_address(&self, f: u32) -> Option<usize> {
         let ext = self.fns[f as usize].head.as_ref()?.ext.clone()?;
-        ext.iter().find_map(|sym| {
-            let sym = std::ffi::CString::new(sym.as_str()).ok()?;
-            // SAFETY: `sym` is a valid NUL-terminated C string passed to `dlsym(RTLD_DEFAULT, ...)`.
-            let p = unsafe { libc::dlsym(libc::RTLD_DEFAULT, sym.as_ptr()) };
-            (!p.is_null()).then_some(p as usize)
-        })
+        ext.iter().find_map(|sym| crate::capi::symbol_address(sym))
     }
 
     /// Call the C function at `p` that `extern` declaration `f` names, as stock's `emitSimpleExternalCall` does: with

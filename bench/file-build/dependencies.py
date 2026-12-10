@@ -22,10 +22,9 @@ CORE = {'init': 'Init', 'std': 'Std', 'lean': 'Lean', 'lake': 'Lake'}
 # uses), and Lake's its executable's root module `LakeMain`.
 CORE_ROOTS = {'init': {'Init'}, 'std': {'Std'}, 'lean': {'Lean', 'LeanExport'}, 'lake': {'Lake', 'LakeMain'}}
 CORE_MODULE_ROOTS = set().union(*CORE_ROOTS.values())
-CORE_ROOT = SCRATCH / 'projects/lean4-core'
-# Lean's and Lake's own sources are the toolchain's, the same version as the pinned Init and Std.
-CORE_PACKAGES = {'init': CORE_ROOT, 'std': CORE_ROOT, 'lean': LEAN.parent.parent / 'src/lean',
-                 'lake': LEAN.parent.parent / 'src/lean/lake'}
+# Init, Std, Lean and Lake sources come from the toolchain itself.
+CORE_PACKAGES = {'init': LEAN.parent.parent / 'src/lean', 'std': LEAN.parent.parent / 'src/lean',
+                 'lean': LEAN.parent.parent / 'src/lean', 'lake': LEAN.parent.parent / 'src/lean/lake'}
 LIBRARIES = {'batteries': 'Batteries', 'Qq': 'Qq', 'aesop': 'Aesop', 'plausible': 'Plausible',
              'Cli': 'Cli', 'importGraph': 'ImportGraph', 'LeanSearchClient': 'LeanSearchClient',
              'proofwidgets': 'ProofWidgets', 'mathlib': 'Mathlib'}
@@ -214,10 +213,11 @@ def main():
     inputs.mkdir()  # Refuse to mix an existing plan or partial build with a new build.
     env = dict(os.environ)
     env['PATH'] = str(LEAN.parent) + ':' + env['PATH']
-    env['LEAN_PATH'] = (SCRATCH / 'verif-elab/comppoly-env/lean-path.txt').read_text().strip()
+    is_core = args.project in ('toolchain', 'core') or args.project in CORE
+    if not is_core and args.project not in ('leapmeta', 'compstark-deps') and args.project not in PROJECTS:
+        env['LEAN_PATH'] = (SCRATCH / 'verif-elab/comppoly-env/lean-path.txt').read_text().strip()
     exporter = ROOT / 'bench/term-elab/export/.lake/build/bin/leapexport'
     run([LEAN.parent / 'lake', 'build', '-q'], env, ROOT / 'bench/term-elab/export')
-    is_core = args.project in ('toolchain', 'core') or args.project in CORE
     if (args.deps is None) != (args.project in ('toolchain', 'core', 'init', 'std')):
         raise ValueError('the toolchain and Lean core\'s Init and Std build without a dependency set; every other part takes one (--deps)')
     # The dependency set's modules are the build's dependencies, though their source is in a checkout here too.
