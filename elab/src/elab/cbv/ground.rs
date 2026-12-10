@@ -1148,6 +1148,57 @@ impl<C: Core> Elab<C> {
         })
     }
 
+    /// One ground operation on a finite index. A bound supplied as an argument is read
+    /// at the same position as in the declaration, including erased proof arguments.
+    fn ground_fin_operation(&mut self, cx: &mut SimpCx<'_, C>, name: &str, args: &[Expr]) -> Option<Val> {
+        let nat = |me: &mut Self, e| me.sym_nat_value(cx.sym, e);
+        let fin = |me: &mut Self, e| me.sym_fin_value(cx.sym, e);
+        let (bound, value) = match (name, args) {
+            ("Fin.mk", [n, v, _]) | ("Fin.ofNat", [n, _, v]) => {
+                let n = nat(self, *n)?;
+                if n.is_zero() { return None; }
+                let v = nat(self, *v)? % &n;
+                (n, v)
+            }
+            ("Fin.last", [n]) => { let n = nat(self, *n)?; (&n + 1u32, n) }
+            ("Fin.val", [_, a]) => return Some(Val::Nat(fin(self, *a)?.1)),
+            ("Fin.succ", [_, a]) => { let (n, v) = fin(self, *a)?; (n + 1u32, v + 1u32) }
+            ("Fin.castSucc", [_, a]) => { let (n, v) = fin(self, *a)?; (n + 1u32, v) }
+            ("Fin.rev", [_, a]) => { let (n, v) = fin(self, *a)?; let rev = &n - 1u32 - v; (n, rev) }
+            ("Fin.pred", [_, a, _]) => {
+                let (n, v) = fin(self, *a)?;
+                if v.is_zero() { return None; }
+                (n - 1u32, v - 1u32)
+            }
+            ("Fin.castAdd", [_, m, a]) => { let (n, v) = fin(self, *a)?; (n + nat(self, *m)?, v) }
+            ("Fin.addNat", [_, a, m]) | ("Fin.natAdd", [_, m, a]) => {
+                let (n, v) = fin(self, *a)?;
+                let m = nat(self, *m)?;
+                (n + &m, v + m)
+            }
+            ("Fin.castLT", [n, _, a, _]) => {
+                let (_, v) = fin(self, *a)?;
+                let n = nat(self, *n)?;
+                if v >= n { return None; }
+                (n, v)
+            }
+            ("Fin.castLE", [_, m, _, a]) => {
+                let (n, v) = fin(self, *a)?;
+                let m = nat(self, *m)?;
+                if n > m { return None; }
+                (m, v)
+            }
+            ("Fin.subNat", [_, m, a, _]) => {
+                let (n, v) = fin(self, *a)?;
+                let m = nat(self, *m)?;
+                if m > v { return None; }
+                (n - &m, v - m)
+            }
+            _ => return None,
+        };
+        Some(Val::Fin(bound, value))
+    }
+
     /// Lean's `evalGround`.
     pub(super) fn cbv_eval_ground(&mut self, cx: &mut SimpCx<'_, C>, e: Expr) -> R<SymRes> {
         let e0 = self.sym_cleanup_annotations(e);
@@ -1158,6 +1209,23 @@ impl<C: Core> Elab<C> {
         let name = self.m.st_ref().names.display(c);
         let n = args.len();
         match (name.as_str(), n) {
+            ("OfNat.ofNat", 3) => {
+                let Some(ty) = self.match_app(args[0], cx.sym.ns.fin, 1) else { return Ok(SymRes::RFL) };
+                let raw = self.sym_raw_nat(args[1]);
+                let canonical = raw.is_some() && self.sym_nat_value(cx.sym, ty[0]).is_some();
+                let Some(v) = raw.or_else(|| self.sym_nat_value(cx.sym, args[1])) else { return Ok(SymRes::RFL) };
+                let Some(n) = self.m.eval_nat(ty[0]) else { return Ok(SymRes::RFL) };
+                if n.is_zero() || (canonical && v < n) { return Ok(SymRes::RFL); }
+                let v = v % &n;
+                let r = self.ground_val(cx, None, &Val::Fin(n, v))?;
+                Ok(match r { SymRes::Step { e: result, .. } if result == e => SymRes::RFL, _ => r })
+            }
+            ("Fin.last" | "Fin.val" | "Fin.succ" | "Fin.castSucc" | "Fin.rev" | "Fin.pred"
+                | "Fin.castAdd" | "Fin.addNat" | "Fin.natAdd" | "Fin.castLT" | "Fin.castLE"
+                | "Fin.subNat" | "Fin.mk" | "Fin.ofNat", _) => {
+                let Some(v) = self.ground_fin_operation(cx, &name, &args) else { return Ok(SymRes::RFL) };
+                self.ground_val(cx, None, &v)
+            }
             ("Char.ofNat", 1) => {
                 let Some(n) = self.sym_nat_value(cx.sym, args[0]) else { return Ok(SymRes::RFL) };
                 let c = n.to_u32().and_then(char::from_u32).unwrap_or('\0');
