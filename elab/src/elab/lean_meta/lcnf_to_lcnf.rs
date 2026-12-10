@@ -9,7 +9,7 @@
 use super::boundary;
 use super::env::{self, Env};
 use super::handles;
-use super::lcnf_simp::{smap_contains_name, SimpOverlay};
+use super::lcnf_simp::{get_arrow_arity, smap_contains_name, SimpOverlay};
 use super::lcnf_types::{
     head_beta, infer_proj_type_native, is_lc_erased,
     is_runtime_builtin_native, is_zero_level, to_lcnf_type_full, type_former_level, LcnfTypeNames,
@@ -2748,21 +2748,6 @@ fn eta_expand_decl_value<C: Core>(m: &mut C, value: Expr, fresh: &mut u64) -> To
     }
 }
 
-fn get_arrow_arity_native<C: Core>(m: &mut C, mut ty: Expr) -> usize {
-    let mut n = 0usize;
-    loop {
-        ty = head_beta(m, ty);
-        match m.st_ref().get(ty) {
-            E::Pi(_, _, b, _) => {
-                n += 1;
-                ty = b;
-            }
-            E::MData(_, inner) => ty = inner,
-            _ => return n,
-        }
-    }
-}
-
 lean_rt::prim! {
     /// Whole-pass native implementation of `Lean.Compiler.LCNF.toDecl`.
     /// Eliminates the `Meta.MetaM.run'` round-trip (`toLCNFType` + `Meta.etaExpand`) and
@@ -2917,7 +2902,6 @@ lean_rt::prim! {
             Ok(code)
         })();
 
-        let type_arity = get_arrow_arity_native(&mut rt.elab().m, lcnf_ty);
         rt.elab().m.set_lctx(old_lctx);
         rt.elab().m.set_exporting(old_exp);
 
@@ -2933,10 +2917,10 @@ lean_rt::prim! {
                     }
                     _ => (Obj::array_of(std::iter::empty()), code),
                 };
-                let need_eta = type_arity > params.borrow().len();
                 runner.overlay.flush(rt, c_st, core_st)?;
                 let lparams_lean = Obj::list_of(lparams.iter().map(|&n| syntax::lean_name_owned(&mut rt.host, n)));
                 let lean_ty = boundary::lean_expr(&mut rt.host, lcnf_ty);
+                let need_eta = get_arrow_arity(rt, lean_ty.clone())? > params.borrow().len();
                 let sig = Obj::<LcnfSignature>::new(decl_name, lparams_lean, lean_ty, params, safe);
                 let decl = Obj::<LcnfDecl>::new(sig, Obj::<LcnfDeclValue>::code(val_code), false, inline_attr);
                 if need_eta {

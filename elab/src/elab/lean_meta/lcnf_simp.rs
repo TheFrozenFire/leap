@@ -974,16 +974,15 @@ fn code_is_return_of(code: Ref<'_, LcnfCode>, fv: Ref<'_, FVarId>) -> bool {
     }
 }
 
-fn get_arrow_arity<C: Core>(rt: &mut Rt<MetaHost<C>>, mut e: Ref<'_, Expr>) -> R<usize> {
-    let mut n = 0usize;
+pub(super) fn get_arrow_arity<C: Core>(rt: &mut Rt<MetaHost<C>>, mut ty: Obj<Expr>) -> R<usize> {
+    let mut arity = 0;
     loop {
-        match e.view(rt)? {
-            ExprView::ForallE(f) => {
-                n += 1;
-                e = f.body(rt)?;
-            }
-            _ => return Ok(n),
+        if matches!(ty.borrow().view(rt)?, ExprView::App(_)) {
+            ty = lean_rt::calls::head_beta(rt, ty)?;
         }
+        let ExprView::ForallE(binder) = ty.borrow().view(rt)? else { return Ok(arity) };
+        ty = binder.body(rt)?.to_owned();
+        arity += 1;
     }
 }
 
@@ -4166,7 +4165,7 @@ impl<'a> SimpRunner<'a> {
                 if to_be_inlined {
                     decl = self.norm_fun_decl(rt, decl.borrow())?;
                 } else {
-                    if is_fun && get_arrow_arity(rt, decl.borrow().type_())? > decl.borrow().params().len() {
+                    if is_fun && get_arrow_arity(rt, decl.borrow().type_().to_owned())? > decl.borrow().params().len() {
                         decl = self.norm_fun_decl(rt, decl.borrow())?;
                         decl = self.fun_decl_eta_expand_lean(rt, decl)?;
                         self.mark_simplified();
