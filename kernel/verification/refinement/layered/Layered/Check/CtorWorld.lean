@@ -51,7 +51,31 @@ theorem cRowEdge_back_engine {e₀ e₁ : nbe.Engine} {ctx : synthetic.Context} 
     (hE₀ : EnvOK e₀.t e₀.env ctx rows) (hxN : TermArenasExtend e₀.t.scope e₁.t.scope)
     {n m : U32} (hdecl : (engineWorld e₁).decl n = (engineWorld e₀).decl n)
     (he : CRowEdge (engineWorld e₁) n m) : CRowEdge (engineWorld e₀) n m := by
-  sorry
+  have hxNode.cells : ∀ e nd, (engineWorld e₀).node e = some nd → (engineWorld e₁).node e = some nd :=
+    fun e nd h => hxN.cells e.val nd h
+  have hRowOf : ∀ d, (engineWorld e₀).decl n = some d → ∃ dRaw, rows n = some dRaw ∧ d = declInfo dRaw :=
+    fun d hd => engineWorld_decl_some hE₀.table hd
+  cases he with
+  | ty hd htm =>
+    have hd₀ := hdecl.symm.trans hd
+    obtain ⟨dRaw, hr, rfl⟩ := hRowOf _ hd₀
+    obtain ⟨raw, hraw, _⟩ := hE₀.tyClosed n dRaw hr
+    exact .ty hd₀ (cTermNames_back hxNode.cells (fun _ => rfl) htm hraw)
+  | defVal hd hs hk htm =>
+    have hd₀ := hdecl.symm.trans hd
+    obtain ⟨dRaw, hr, rfl⟩ := hRowOf _ hd₀
+    obtain ⟨raw, hraw, _⟩ := hE₀.valueClosed n dRaw _ _ hr hk
+    exact .defVal hd₀ hs hk (cTermNames_back hxNode.cells (fun _ => rfl) htm hraw)
+  | recRuleCtor hd hk hmem => exact .recRuleCtor (hdecl.symm.trans hd) hk hmem
+  | recRuleRhs hd hk hmem htm =>
+    have hd₀ := hdecl.symm.trans hd
+    obtain ⟨dRaw, hr, rfl⟩ := hRowOf _ hd₀
+    obtain ⟨raw, hraw, _⟩ := hE₀.rhsClosed n dRaw _ _ _ _ _ _ _ _ hr hk hmem
+    exact .recRuleRhs hd₀ hk hmem (cTermNames_back hxNode.cells (fun _ => rfl) htm hraw)
+  | ctorInduct hd hk => exact .ctorInduct (hdecl.symm.trans hd) hk
+  | recInduct hd hk => exact .recInduct (hdecl.symm.trans hd) hk
+  | indCtor hd hk hmem => exact .indCtor (hdecl.symm.trans hd) hk hmem
+  | indAll hd hk hmem => exact .indAll (hdecl.symm.trans hd) hk hmem
 
 theorem engineWorld_natOp_of_names {e₀ e₁ : nbe.Engine} (h : e₁.env.names = e₀.env.names) :
     (engineWorld e₁).natOp = (engineWorld e₀).natOp := by
