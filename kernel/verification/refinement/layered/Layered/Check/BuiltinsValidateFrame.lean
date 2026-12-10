@@ -291,9 +291,8 @@ private theorem lt_of_priv_ext {t₀ t₁ : term.Terms} (hExt : TermsPrivExt t�
 private theorem checker_lt_trans {t₀ t₁ : term.Terms} {ck₁ ck₂ : check.Checker}
     (h1 : TermsPrivExt t₀ t₁) (h2 : TermsPrivExt t₁ ck₂.en.t) (h12 : ck₁.en.t = t₁)
     {x : U32} (hx : x.val < termLen ck₁.en.t.scope) :
-    x.val < termLen ck₂.en.t.scope := by
-  sorry
-
+    x.val < termLen ck₂.en.t.scope :=
+  lt_of_priv_ext h2 (h12 ▸ hx) h1.1.terms.store
 /-- `builtins.expected_type` preserves `CheckerPrivExt` on every return. A refusal comes from a failed `named_const`
 lookup, which returns its input checker. -/
 theorem builtins_expected_type_priv_ext {t₀ : term.Terms} {ck ck' : check.Checker}

@@ -1,0 +1,28 @@
+level all: 0 kept, 15 put back, final build exit 0 after 2 rounds
+
+kept:
+
+
+put back (first error):
+Layered.Check.BuiltinsValidateFrame.bind_loop1_priv_ext  220: Application type mismatch: The argument
+Layered.Check.BuiltinsValidateFrame.lt_of_priv_ext  324: Application type mismatch: The argument
+Layered.Check.BuiltinsValidateFrame.checker_lt_trans  330: Application type mismatch: The argument
+Layered.Check.BuiltinsValidateFrame.builtins_expected_type_priv_ext  353: omega could not prove the goal:
+Layered.Check.BuiltinsValidateFrame.children_lt_of_storeOK  1374: Application type mismatch: The argument
+Layered.Check.BuiltinsValidateFrame.node_down  1392: Application type mismatch: The argument
+Layered.Check.BuiltinsValidateFrame.avoids_iff_of_lt  1468: Function expected at
+Layered.Check.BuiltinsValidateFrame.lamsTo_down  1527: Application type mismatch: The argument
+Layered.Check.BuiltinsValidateFrame.pisTo_down  1541: Application type mismatch: The argument
+Layered.Check.BuiltinsValidateFrame.decl_to_rows  1558: Invalid alternative name `Ok`: Expected `none` or `some`
+Layered.Check.BuiltinsValidateFrame.absentArg_restrict_arenas  1577: Application type mismatch: The argument
+Layered.Check.BuiltinsValidateFrame.stringTypeSchema_restrict_arenas  2514: Application type mismatch: The argument
+Layered.Check.BuiltinsValidateFrame.derives_restrict_arenas  2611: Application type mismatch: The argument
+Layered.Check.BuiltinsValidateFrame.store_clear_restrict_arenas  2728: Application type mismatch: The argument
+Layered.Check.BuiltinsValidateFrame.store_release_values_restrict_arenas  2763: Application type mismatch: The argument
+
+skipped:
+skip Layered.Check.BuiltinsValidateFrame.checkerPrivExt_set_t: current proof is not a bare sorry
+skip Layered.Check.BuiltinsValidateFrame.checker_local_priv_ext: current proof is not a bare sorry
+skip Layered.Check.BuiltinsValidateFrame.bind_loop0_priv_ext: current proof is not a bare sorry
+skip Layered.Check.BuiltinsValidateFrame.checker_bind_priv_ext: current proof is not a bare sorry
+skip Layered.Check.BuiltinsValidateFrame.staticWorld_extends_of_priv_ext: old proof is a sorry
