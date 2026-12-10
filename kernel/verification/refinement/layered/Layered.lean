@@ -193,6 +193,7 @@ import Layered.Check.ModuleDirectoryWrites
 import Layered.Check.ModuleEncoder
 import Layered.Check.ModuleFootprint
 import Layered.Check.ModuleLevelWrites
+import Layered.Check.ModuleTableWrites
 import Layered.Check.ModuleLiteralGuard
 import Layered.Check.ModuleManifest
 import Layered.Check.ModuleNameWrites
