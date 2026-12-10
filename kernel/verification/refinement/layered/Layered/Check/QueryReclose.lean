@@ -542,7 +542,8 @@ theorem returnedDomainsMatch_of_domainsRead {L : LogicalWorld} {ds : List U32} {
 
 end
 
-open Layered.Nbe.Physical Leap.Refinement.Levels in
+open Metalean Metalean.Checker.Value CategoryTheory Layered.Nbe Layered.Nbe.Sound Layered.Nbe.Physical
+  Leap.Refinement.Levels in
 /-- `Input::is_def_eq_under` answering `true` (`parse/query.rs:46-51`): at the last pass of its query, over
 terms satisfying the term-store and environment invariants and any store invariant of the pass's store, for
 every well-formed telescope read from the first operand's peeled binders, any two readings of the peeled
@@ -568,6 +569,7 @@ theorem is_def_eq_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {ro
         (∀ m, (staticWorld t ready.env synthetic.Context.LIVE kn).authorized m →
           NatReservedOK (staticWorld t ready.env synthetic.Context.LIVE kn)) →
         StoreInv (staticWorld t ready.env synthetic.Context.LIVE kn) G s ready.env →
+        GenKnownMatch (staticWorld t ready.env synthetic.Context.LIVE kn) g →
         a.val < termLen t.scope → b.val < termLen t.scope →
         ck1.en.env = ready.env ∧ ck1.en.context = synthetic.Context.LIVE ∧ ck1.en.known = kn ∧
         TermArenasExtend t.scope ck1.en.t.scope ∧ ArenaExtends t.u.levels ck1.en.t.u.levels ∧
