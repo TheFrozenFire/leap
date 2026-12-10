@@ -69,11 +69,9 @@ if ! boat snapshots --json 2>/dev/null | jq -e --arg n "$SNAP" '.named[] | selec
   "$HERE/stateless-base.sh"
 fi
 
-# Ensure pre-packed archives exist for CI profiles (and native-objects.tar.zst for profiles that run native.sh).
+# Ensure pre-packed archives exist for CI profiles.
 case $profile in
   core-tests|projects) "$HERE/stateless-archives.sh" "$sha" "$gen" ;;
-  snap-rebuild) ;;
-  *) "$HERE/stateless-archives.sh" native ;;
 esac
 
 now_ms() { date +%s%3N; }
@@ -390,8 +388,14 @@ EOF
     esac
     local td1=$(now_ms)
     echo "TIMING $name data_pull $(sec "$td0" "$td1")s"
-    if [ "$profile" != snap-rebuild ] && [ -s "$STATE/native-objects.tar.zst" ]; then
-      "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /' < "$STATE/native-objects.tar.zst"
+    # The native objects: leap-ci-base holds those of its build (/home/agent/leap-native, hard-linked into the cache;
+    # stateless-base.sh), and the host's newer ones follow, compressed on the fly.
+    if [ "$profile" != snap-rebuild ]; then
+      "${ssh_data[@]}" '[ ! -d /home/agent/leap-native ] || cp -al /home/agent/leap-native/. /home/agent/.cache/leap/native/objects/'
+      if [ -e "$STATE/base.native" ]; then
+        (cd "$NATIVE_OBJECTS" && find . -maxdepth 1 -name '*.o' -cnewer "$STATE/base.native" -printf '%f\n' | tar -cf - -T - | zstd -T2 -1 -q) |
+          "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /home/agent/.cache/leap/native/objects'
+      fi
     fi
     echo "TIMING $name native_cache_pull $(sec "$td1" "$(now_ms)")s"
   ) &
@@ -478,10 +482,6 @@ EOF
   ssh -F "$ssh_cfg" "$vm" 'cd /home/agent/.cache/leap/native/objects 2>/dev/null && find . -maxdepth 1 -name "*.o" -newer /tmp/native-marker -printf "%f\n" || true' > "$new_objs" 2>/dev/null || true
   if [ -s "$new_objs" ]; then
     rsync -a --ignore-existing --files-from="$new_objs" -e "ssh -F $ssh_cfg" "$vm:/home/agent/.cache/leap/native/objects/" "$NATIVE_OBJECTS/" 2>/dev/null || true
-    # Refresh native-objects.tar.zst, as a unit of its own (one at a time; a packer in this shard's background died with
-    # it), so that the next CI run gets the new objects.
-    systemd-run --user --unit=stateless-native --collect -q -E PATH="$PATH" -E HOME="$HOME" "$HERE/stateless-archives.sh" native \
-      > /dev/null 2>&1 || true
   fi
   rm -f "$new_objs"
 
