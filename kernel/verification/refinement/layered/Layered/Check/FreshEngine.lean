@@ -54,7 +54,19 @@ theorem checker_with_safety_ok {rows : U32 → Option env.Decl} {t : term.Terms}
       StoreInv W G' ck.en.s ev ∧ ck.en.t = t ∧ ck.en.env = ev ∧ ck.en.context = ctx ∧
       ck.en.known = kn ∧ ck.en.locals.val = [] ∧ Δ.params = params.val ∧
       Δ.unsafe_ = unsafe_ ∧ Δ.partial_ = false ∧ ck.gadgets = none := by
-  sorry
+  have run := h
+  unfold check.Checker.with_safety at run
+  obtain ⟨_, _, run⟩ := bind_eq_ok run
+  obtain ⟨en, new, run⟩ := bind_eq_ok run
+  cases Result.ok_injective run
+  obtain ⟨ht, hev, hctx, hk, hp, hx, hl, _⟩ := engine_new_fields new
+  have hkn := Result.ok_injective (hk.symm.trans hK)
+  have agrees := engine_new_declMetaClass hE.table new
+  obtain ⟨outer, world⟩ := fresh_engine_outer ht hev hctx hkn hp hx (hev ▸ agrees) hok hlw hinst hE hKO hW hNat
+  have worldMatches : WorldMatches W en := world ▸ outer.world
+  obtain ⟨G', Δ, inv, store, _, _, hparams, hsafety, hpartial, _, gadgets⟩ :=
+    checker_with_safety_inv hstore h worldMatches
+  exact ⟨G', Δ, world ▸ inv, outer, world, store, ht, hev, hctx, hkn, hl, hparams, hsafety, hpartial, gadgets⟩
 
 /-- `Checker::continuing` (`check.rs`) over an input: the checker's engine with the saved locals
 satisfies `Inv` and `OuterOK`, its world is the input's, and its store keeps `StoreInv`. -/
