@@ -33,6 +33,10 @@ python3 -I ../audit/fixtures/image.py >"$out/build/image-controls.log" 2>&1 ||
   fail "End-statement identity control failed; see build/image-controls.log" 1
 python3 -I ../audit/check-image.py HEAD >"$out/build/image.log" 2>&1 ||
   fail "End-statement kernel identity failed; see build/image.log" 1
+python3 -I ../audit/fixtures/statement-files.py >"$out/build/statement-controls.log" 2>&1 ||
+  fail "Statement-file control failed; see build/statement-controls.log" 1
+python3 -I ../audit/check-statement-files.py HEAD >"$out/build/statement-files.log" 2>&1 ||
+  fail "Statement files differ from the reviewed declarations; see build/statement-files.log" 1
 bash ../aeneas/extract-refinement.sh --setup-only >"$out/build/setup.log" 2>&1 ||
   fail "Could not prepare the pinned Aeneas backend" 2
 lake build >"$log" 2>&1
