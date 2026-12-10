@@ -36,13 +36,18 @@ inductive QueryPasses (ev : env.Environment) (params : alloc.vec.Vec U32) (q : p
       QueryPasses ev params q n t2 { ck'.en.s with native := hm } out →
       QueryPasses ev params q n t s out
 
-/-- The query's guards: its flush, then the string-literal check of each operand, the left one first. -/
+/-- The query's guards: its flush, then the no-free and string-literal checks of each operand, the left one first. -/
 def QueryStart (inp : parse.Input) (q : parse.query.Query) (ready : parse.Input) (store : nbe.Store) : Prop :=
   ∃ flushed known hm, inp.flush = Result.ok (.Ok (), flushed) ∧
     (match q with
-     | .Whnf e | .Infer e => flushed.check_string_literals e = Result.ok (.Ok (), ready)
-     | .DefEq a b => ∃ mid, flushed.check_string_literals a = Result.ok (.Ok (), mid) ∧
-         mid.check_string_literals b = Result.ok (.Ok (), ready)) ∧
+     | .Whnf e | .Infer e =>
+         scope_backend.Storage.has_free_at flushed.t.scope e = Result.ok false ∧
+         flushed.check_string_literals e = Result.ok (.Ok (), ready)
+     | .DefEq a b =>
+         scope_backend.Storage.has_free_at flushed.t.scope a = Result.ok false ∧
+         scope_backend.Storage.has_free_at flushed.t.scope b = Result.ok false ∧
+         ∃ mid, flushed.check_string_literals a = Result.ok (.Ok (), mid) ∧
+           mid.check_string_literals b = Result.ok (.Ok (), ready)) ∧
     ready.live_known = Result.ok known ∧ ready.pooled_verdicts known = Result.ok hm ∧
     nbe.Store.with_verdicts known hm = Result.ok store
 

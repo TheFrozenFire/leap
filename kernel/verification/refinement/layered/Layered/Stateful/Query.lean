@@ -4,6 +4,7 @@ import Layered.Check.QueryRead
 import Layered.Check.QueryRetry
 import Layered.Check.Instantiate
 import Layered.Check.PooledVerdicts
+import Layered.Check.RawReaders
 
 /-!
 # Milestone 3 simulation blueprint: queries and inspections (`parse/query.rs`, `parse.rs`)
@@ -37,16 +38,264 @@ namespace Layered.Stateful
 
 /-! ### Query pre-checks and store setup -/
 
+section
+
+open Layered.Session
+
+private theorem exprFp_string_flag {s : parse.Input} {flag : Bool} {e : U32} {h : U128}
+    (fp : ExprFp s e h) : ExprFp { s with string_package := flag } e h := by
+  induction fp with
+  | bound cell hash => exact .bound cell hash
+  | free cell hash => exact .free cell hash
+  | sort cell level hash => exact .sort cell level hash
+  | const cell args fp hash folded => exact .const cell args fp hash folded
+  | app cell _ _ hash ihF ihA => exact .app cell ihF ihA hash
+  | lam cell _ _ hash ihD ihB => exact .lam cell ihD ihB hash
+  | pi cell _ _ hash ihD ihB => exact .pi cell ihD ihB hash
+  | letE cell _ _ _ hash ihT ihV ihB => exact .letE cell ihT ihV ihB hash
+  | proj cell owner _ hash ih => exact .proj cell owner ih hash
+  | nat cell hash => exact .nat cell hash
+  | str cell hash => exact .str cell hash
+
+private theorem string_support_receipt {s s' : parse.Input}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (tables : NameTablesOK s.env)
+    (cached : s.string_package = true → ∀ nm ∈ strLitNames, Spelled s.env nm)
+    (h : parse.Input.string_literal_support s = .ok (r, s')) :
+    s' = { s with string_package := s'.string_package } ∧
+      (s'.string_package = true → ∀ nm ∈ strLitNames, Spelled s.env nm) ∧
+      (r = .Ok () → s'.string_package = true) := by
+  have ⟨same, status⟩ : s' = { s with string_package := s'.string_package } ∧
+      (r = .Ok () ↔ s'.string_package = true) := by
+    have hr := h
+    unfold parse.Input.string_literal_support at hr
+    unwind hr
+    all_goals
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hr)
+      refine ⟨rfl, ?_⟩
+      constructor <;> intro hx <;> first | assumption | rfl | contradiction
+  refine ⟨same, fun hflag => ?_, status.mp⟩
+  cases status.mpr hflag
+  exact string_support_spelled tables cached h
+
+private theorem check_string_walk (s : parse.Input) (tables : NameTablesOK s.env)
+    (cached : s.string_package = true → ∀ nm ∈ strLitNames, Spelled s.env nm) :
+    ∀ (todo : alloc.vec.Vec U32)
+      (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
+      (out : Sum parse.Input (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input)),
+      parse.Input.check_string_literals_loop todo s seen = .ok out →
+        litOut out = { s with string_package := (litOut out).string_package } ∧
+          ((litOut out).string_package = true → ∀ nm ∈ strLitNames, Spelled s.env nm) ∧
+          (match out with
+          | .inl _ => True
+          | .inr (r, out) => r = .Ok () → out.string_package = true) := by
+  partial_induct parse.Input.check_string_literals_loop
+  intro loop ih todo seen out h
+  have receipt {r out} (hr : parse.Input.string_literal_support s = .ok (r, out)) :=
+    string_support_receipt tables cached hr
+  unwind h using [receipt]
+  all_goals first
+    | exact ih _ _ _ h
+    | (cases Result.ok_injective h; exact ⟨rfl, cached, trivial⟩)
+    | (cases Result.ok_injective h; assumption)
+
+private theorem rep_string_flag {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    (flag : Bool) (hrep : Rep s k g ctr) (cached : flag = true → ∀ nm ∈ strLitNames, Spelled s.env nm) :
+    Rep { s with string_package := flag } k g ctr := by
+  let out := { s with string_package := flag }
+  have hx : ArenasExtend s out := ArenasExtend.refl s
+  have fp : FingerprintsAgree s out := ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
+    fun n d h => by rw [declaration_identity_congr n rfl rfl rfl rfl]; exact h⟩
+  obtain ⟨hfalse, kfalse, phys, rows, marks, caches, jobs⟩ := hrep
+  refine ⟨hfalse, kfalse, ?_, ?_, ?_, ?_, ?_⟩
+  · reframe_rep phys with [hx, fp]
+  · reframe_rep rows with [hx, fp]
+  · reframe_rep marks with [hx, fp]
+  · have lit : LiteralAdmission out := ⟨cached, caches.literals.memo⟩
+    have fp' : FingerprintsValidFor out out.fingerprints :=
+      ⟨caches.fingerprints.1, caches.fingerprints.2.1, caches.fingerprints.2.2.1,
+        fun e h hit => exprFp_string_flag (caches.fingerprints.2.2.2 e h hit)⟩
+    reframe_rep caches with [hx, lit, fp']
+  · reframe_rep jobs with [hx, fp]
+
+private theorem closedClean_no_string {N : Nat → Option expr_ast.Node} {F : U32 → Prop}
+    (closed : ClosedClean N (NodeClean [] True False) F) {e : U32}
+    (hasStr : TermHasStr (fun u => N u.val) e) : ¬ F e := by
+  have atNode {u : U32} {nd : expr_ast.Node} (found : N u.val = some nd) (hu : F u) :
+      NodeClean [] True False nd ∧ ∀ c ∈ nodeChildren nd, F c := by
+    obtain ⟨other, cell, clean, children⟩ := closed u hu
+    cases Option.some.inj (cell.symm.trans found)
+    exact ⟨clean, children⟩
+  induction hasStr <;> intro hx
+  all_goals
+    obtain ⟨clean, children⟩ := atNode (by assumption) hx
+    first
+    | exact clean
+    | exact ‹¬ F _› (children _ (by simp [nodeChildren]))
+
+private theorem check_string_walk_clean {s : parse.Input} {out : parse.Input}
+    (hw : TermStoreOK s.t.u.levels s.t.scope) :
+    ∀ (todo : alloc.vec.Vec U32)
+      (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global),
+      parse.Input.check_string_literals_loop todo s seen = .ok (.inl out) →
+      WalkOK (termCell s.t.scope) (NodeClean [] True False) seen todo.val →
+      ∃ F : U32 → Prop, (∀ x, SetMem seen x → F x) ∧ (∀ x ∈ todo.val, F x) ∧
+        ClosedClean (termCell s.t.scope) (NodeClean [] True False) F := by
+  partial_induct parse.Input.check_string_literals_loop
+  intro loop ih todo seen h inv
+  peel h as ⟨popped, hpop⟩
+  obtain ⟨head, rest⟩ := popped
+  rcases vec_pop_spec hpop with ⟨rfl, htodo⟩ | ⟨expr, rfl, htodo⟩
+  · refine ⟨SetMem seen, fun _ hx => hx, by simp [htodo], ?_⟩
+    intro x hx
+    obtain ⟨nd, hc, hgood, children⟩ := inv x hx
+    exact ⟨nd, hc, hgood, fun c hc => (children c hc).resolve_right (by simp [htodo])⟩
+  · simp only [Aeneas.Std.uncurry_apply_pair] at h
+    peel h as ⟨inserted, hins⟩
+    obtain ⟨fresh, seen1⟩ := inserted
+    have hm := hashset_insert_mem _ _ _ lawfulEq_u32 hins
+    have advance {next : alloc.vec.Vec U32}
+        (restPending : ∀ x ∈ rest.val, x ∈ next.val)
+        (newNode : ∃ nd, termCell s.t.scope expr.val = some nd ∧ NodeClean [] True False nd ∧
+          ∀ c ∈ nodeChildren nd, SetMem seen1 c ∨ c ∈ next.val)
+        (step : loop next seen1 = .ok (.inl out)) :
+        ∃ F : U32 → Prop, (∀ x, SetMem seen x → F x) ∧ (∀ x ∈ todo.val, F x) ∧
+          ClosedClean (termCell s.t.scope) (NodeClean [] True False) F := by
+      have oldSeen (x : U32) (hx : SetMem seen x) : SetMem seen1 x := (hm.2.2 x).2 (.inr hx)
+      have oldPending (x : U32) (hx : x ∈ todo.val) : SetMem seen1 x ∨ x ∈ next.val := by
+        rw [htodo, List.mem_append, List.mem_singleton] at hx
+        exact hx.elim (fun h => .inr (restPending x h)) (fun h => .inl ((hm.2.2 x).2 (.inl h)))
+      have inv' : WalkOK (termCell s.t.scope) (NodeClean [] True False) seen1 next.val := by
+        intro x hx
+        rcases (hm.2.2 x).1 hx with rfl | hx
+        · exact newNode
+        · obtain ⟨nd, hc, hg, kids⟩ := inv x hx
+          exact ⟨nd, hc, hg, fun c hc => (kids c hc).elim (fun hs => .inl (oldSeen c hs)) (oldPending c)⟩
+      obtain ⟨F, visited, pending, closed⟩ := ih _ _ step inv'
+      exact ⟨F, fun x hx => visited x (oldSeen x hx),
+        fun x hx => (oldPending x hx).elim (visited x) (pending x), closed⟩
+    cases fresh
+    · apply advance (fun _ hx => hx) _ h
+      obtain ⟨nd, hc, hg, kids⟩ := inv expr (hm.2.1 rfl)
+      refine ⟨nd, hc, hg, fun c hc => ?_⟩
+      rcases kids c hc with hs | hp
+      · exact .inl ((hm.2.2 c).2 (.inr hs))
+      · rw [htodo, List.mem_append, List.mem_singleton] at hp
+        exact hp.elim Or.inr (fun hc => .inl ((hm.2.2 c).2 (.inl hc)))
+    · simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
+      obtain ⟨view, hv, h⟩ := bind_eq_ok h
+      have hex : ∃ nd, termCell s.t.scope expr.val = some nd := by
+        unfold scope_backend.Storage.view_node at hv
+        simp only [lift, bind_ok] at hv
+        obtain ⟨p, hp, _⟩ := bind_eq_ok hv
+        have hcell := arenaCell_of_index (α := scope_backend.PackedNode) hp
+        rw [Layered.Terms.cast_usize_val] at hcell
+        obtain ⟨raw, hraw⟩ := hw.decodes expr (hw.store.packed.some_lt hcell)
+        exact rawTermDenotes_cell hraw
+      obtain ⟨nd, hcell⟩ := hex
+      have viewOK := view_node_cell hv hcell
+      have visit {next : alloc.vec.Vec U32} (clean : NodeClean [] True False nd)
+          (hnext : next.val = rest.val ++ nodeChildren nd)
+          (step : loop next seen1 = .ok (.inl out)) :=
+        advance (fun x hx => hnext ▸ List.mem_append_left _ hx)
+          ⟨nd, hcell, clean, fun c hc => .inr (hnext ▸ List.mem_append_right _ hc)⟩ step
+      cases view <;> simp only [bind_ok, Aeneas.Std.uncurry_apply_pair] at viewOK h
+      case App | Lam | Pi =>
+        subst nd
+        peel h as ⟨v1, hv1⟩
+        peel h as ⟨v2, hv2⟩
+        exact visit trivial (by rw [Layered.Check.vec_push_val hv2, Layered.Check.vec_push_val hv1]; simp [nodeChildren, List.append_assoc]) h
+      case Let =>
+        subst nd
+        peel h as ⟨v1, hv1⟩
+        peel h as ⟨v2, hv2⟩
+        peel h as ⟨v3, hv3⟩
+        simp only [Aeneas.Std.uncurry_apply_pair] at h
+        exact visit trivial (by rw [Layered.Check.vec_push_val hv3, Layered.Check.vec_push_val hv2, Layered.Check.vec_push_val hv1]; simp [nodeChildren, List.append_assoc]) h
+      case Proj =>
+        subst nd
+        peel h as ⟨v1, hv1⟩
+        simp only [Aeneas.Std.uncurry_apply_pair] at h
+        exact visit (by simp [NodeClean]) (by rw [Layered.Check.vec_push_val hv1]; simp [nodeChildren]) h
+      case Bound | Free | «Sort» =>
+        subst nd
+        exact visit trivial (by simp [nodeChildren]) h
+      case Const =>
+        obtain ⟨_, _, _, _, _, _, rfl, _⟩ := viewOK
+        exact visit (by simp [NodeClean]) (by simp [nodeChildren]) h
+      case Nat =>
+        obtain ⟨_, rfl⟩ := viewOK
+        exact visit trivial (by simp [nodeChildren]) h
+      case Str =>
+        peel h as ⟨p, hp⟩
+        obtain ⟨r, input⟩ := p
+        simp only [bind_ok, Aeneas.Std.uncurry_apply_pair] at h
+        cases Result.ok_injective h
+
 /-- `check_string_literals` mutates at most `s.string_package` (flipping `false → true` only when
-the string literal package is admitted in `s.env`), preserving full `Rep` and leaving `t`/`env`
-unchanged on both `Ok` and `Err`. -/
+the string literal package is admitted in `s.env`), preserving full `Rep`, leaving `t`/`env`
+unchanged on both `Ok` and `Err`, and on `.Ok ()` ensuring any string literal in `e` implies
+`s'.string_package = true`. -/
 theorem check_string_literals_rep_frame {s s' : parse.Input} {k : Model.K} {g : RepGhost}
     {ctr : Nat} {e : U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : Rep s k g ctr) (he : e.val < termLen s.t.scope)
     (hcall : parse.Input.check_string_literals s e = .ok (r, s')) :
-    Rep s' k g ctr ∧ s'.t = s.t ∧ s'.env = s.env := by
-  sorry
+    Rep s' k g ctr ∧ s'.t = s.t ∧ s'.env = s.env ∧
+    (r = .Ok () → HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) e →
+      s'.string_package = true) := by
+  clear he
+  have ⟨_, _, phys, _, _, caches, _⟩ := hrep
+  unfold parse.Input.check_string_literals at hcall
+  by_cases hs : s.string_package = true
+  · simp only [hs, ↓reduceIte] at hcall
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    exact ⟨hrep, rfl, rfl, fun _ _ => hs⟩
+  · simp only [ite_eq_right hs, lift, bind_ok] at hcall
+    obtain ⟨seen, hseen, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨out, hout, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨same, ready, accepted⟩ := check_string_walk s phys.core.keys.tables caches.literals.cached _ _ _ hout
+    cases out with
+    | inl input =>
+      simp only [litOut] at same ready
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      have ht := congrArg parse.Input.t same
+      have henv := congrArg parse.Input.env same
+      refine ⟨same.symm ▸ rep_string_flag _ hrep ready, ht, henv, fun _ hasStr => ?_⟩
+      have empty : ∀ x, ¬ SetMem seen x := by
+        simp only [std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default,
+          std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default] at hseen
+        unwind hseen
+        all_goals (cases Result.ok_injective hseen; simp [SetMem, KernelModel.FiniteMap.empty])
+      obtain ⟨F, _, pending, closed⟩ := check_string_walk_clean phys.core.terms.store.terms _ _ hout
+        (fun x hx => absurd hx (empty x))
+      exact (closedClean_no_string closed hasStr (pending e (by change e ∈ [e]; simp))).elim
+    | inr result =>
+      obtain ⟨verdict, input⟩ := result
+      simp only [litOut] at same ready
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      have ht := congrArg parse.Input.t same
+      have henv := congrArg parse.Input.env same
+      refine ⟨same.symm ▸ rep_string_flag _ hrep ready, ht, henv, fun hr _ => ?_⟩
+      exact accepted hr
+
+end
+
+/-- `scope_backend.Storage.has_free_at` is preserved across any `TermArenasExtend` onto a
+well-formed packed arena (transports the original-operand no-free guard across query retries). -/
+theorem has_free_at_of_extends {s₁ s₂ : scope_backend.Storage} {e : U32} {b : Bool}
+    (hw₂ : ArenaWF s₂.packed) (hx : TermArenasExtend s₁ s₂)
+    (h : scope_backend.Storage.has_free_at s₁ e = .ok b) :
+    scope_backend.Storage.has_free_at s₂ e = .ok b := by
+  unfold scope_backend.Storage.has_free_at at h ⊢
+  simp only [lift, bind_ok] at h ⊢
+  obtain ⟨pn, hpn, hf⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  have hcell : arenaCell s₂.packed (UScalar.cast .Usize e).val = some pn :=
+    hx.packed _ _ (arenaCell_of_index hpn)
+  rw [show verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+        scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord s₂.packed (UScalar.cast UScalarTy.Usize e) = .ok pn
+      from Check.arena_index_of_cell hw₂ hcell, bind_ok]
+  exact hf
 
 /-- `live_known` and `pooled_verdicts` produce a `Store` satisfying `StorePhysOK`, `HolderOK`,
 and `KnownNamesIn` against `s.env` at `Context::LIVE`. -/
@@ -434,13 +683,16 @@ theorem query_answer_whnf_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {
     (hkn : nbe.Known.new s.env synthetic.Context.LIVE = .ok kn)
     (hstate : QueryState g.rows s.env kn t st)
     (hext : TermArenasExtend s.t.scope t.scope ∧ ArenaExtends s.t.u.levels t.u.levels) (hdenE : DenotesTerm s e eTm)
+    (hnoFree : scope_backend.Storage.has_free_at s.t.scope e = .ok false)
+    (hlit : HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) e → s.string_package = true)
     (hpass : QueryPass s.env params (.Whnf e) n t st ck (.Ok (.Term ansE)) ck' none)
     (hdenAns : DenotesTerm { s with t := ck'.en.t } ansE ansTm) :
     Model.Answers k.entries (.whnf ps eTm n.val) (.term ansTm) := by
   sorry
 
-/-- Per-arm soundness of `parse.query.answer` on `.Infer e`: `open` + `Checker.infer` + `bind`
-establishes `Model.Answers k.entries (.infer ps eTm n) (.term ansTm)`. Proof route: `Check.infer_under_sound`
+/-- Per-arm soundness of `parse.query.answer` on `.Infer e`: given the public query's original-operand
+no-free check and string-literal admission guard, `open` + `Checker.infer` + `bind` establishes
+`Model.Answers k.entries (.infer ps eTm n) (.term ansTm)`. Proof route: `Check.infer_under_sound`
 (`Check/QueryRead`) in the world `HostBridge.query_worldAgreesC_of_pred` gives. -/
 theorem query_answer_infer_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {params : alloc.vec.Vec U32} {t : term.Terms} {st : nbe.Store} {kn : nbe.Known}
@@ -451,6 +703,8 @@ theorem query_answer_infer_sound {s : parse.Input} {k : Model.K} {g : RepGhost} 
     (hkn : nbe.Known.new s.env synthetic.Context.LIVE = .ok kn)
     (hstate : QueryState g.rows s.env kn t st)
     (hext : TermArenasExtend s.t.scope t.scope ∧ ArenaExtends s.t.u.levels t.u.levels) (hdenE : DenotesTerm s e eTm)
+    (hnoFree : scope_backend.Storage.has_free_at s.t.scope e = .ok false)
+    (hlit : HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) e → s.string_package = true)
     (hpass : QueryPass s.env params (.Infer e) n t st ck (.Ok (.Term ansE)) ck' none)
     (hdenAns : DenotesTerm { s with t := ck'.en.t } ansE ansTm) :
     Model.Answers k.entries (.infer ps eTm n.val) (.term ansTm) := by
@@ -469,6 +723,10 @@ theorem query_answer_defeq_sound {s : parse.Input} {k : Model.K} {g : RepGhost} 
     (hstate : QueryState g.rows s.env kn t st)
     (hext : TermArenasExtend s.t.scope t.scope ∧ ArenaExtends s.t.u.levels t.u.levels)
     (hdenA : DenotesTerm s a aTm) (hdenB : DenotesTerm s b bTm)
+    (hnoFreeA : scope_backend.Storage.has_free_at s.t.scope a = .ok false)
+    (hnoFreeB : scope_backend.Storage.has_free_at s.t.scope b = .ok false)
+    (hlit : (HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) a ∨
+      HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) b) → s.string_package = true)
     (hpass : QueryPass s.env params (.DefEq a b) n t st ck (.Ok (.DefEq res)) ck' none) :
     Model.Answers k.entries (.defEq ps aTm bTm n.val) (.flag res) := by
   sorry
@@ -489,6 +747,17 @@ theorem query_answer_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr :
       | .Infer e, .infer _ tm m => DenotesTerm s e tm ∧ m = n.val
       | .DefEq a b, .defEq _ ta tb m => DenotesTerm s a ta ∧ DenotesTerm s b tb ∧ m = n.val
       | _, _ => False)
+    (hnoFree : match q with
+      | .Whnf e | .Infer e => scope_backend.Storage.has_free_at s.t.scope e = .ok false
+      | .DefEq a b =>
+          scope_backend.Storage.has_free_at s.t.scope a = .ok false ∧
+          scope_backend.Storage.has_free_at s.t.scope b = .ok false)
+    (hlit : match q with
+      | .Whnf e | .Infer e =>
+          HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) e → s.string_package = true
+      | .DefEq a b =>
+          (HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) a ∨
+           HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) b) → s.string_package = true)
     (hpass : QueryPass s.env params q n t st ck (.Ok ans) ck' none)
     (hdenAns : match ans, mans with
       | .Term e, .term tm => DenotesTerm { s with t := ck'.en.t } e tm
@@ -517,6 +786,17 @@ theorem query_loop_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : 
     (hq : match q with
       | .Whnf e | .Infer e => e.val < termLen s.t.scope
       | .DefEq a b => a.val < termLen s.t.scope ∧ b.val < termLen s.t.scope)
+    (hnoFree : match q with
+      | .Whnf e | .Infer e => scope_backend.Storage.has_free_at s.t.scope e = .ok false
+      | .DefEq a b =>
+          scope_backend.Storage.has_free_at s.t.scope a = .ok false ∧
+          scope_backend.Storage.has_free_at s.t.scope b = .ok false)
+    (hlit : match q with
+      | .Whnf e | .Infer e =>
+          HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) e → s.string_package = true
+      | .DefEq a b =>
+          (HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) a ∨
+           HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) b) → s.string_package = true)
     (hcall : parse.query.Input.query_loop0_loop0 s params q n st = .ok (r, s')) :
     Rep s' k g ctr ∧ ArenasExtend s s' ∧ s'.env = s.env ∧
     (∀ res, r = .Ok (.Term res) → res.val < termLen s'.t.scope) ∧

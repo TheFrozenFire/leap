@@ -748,9 +748,43 @@ theorem bodyEq_query_sim {b : BuildIdentity} {pref : RustPrefix} {σ : Concurren
       k g tids ownerOf ctr := by
   sorry
 
+/-- Direct non-effectful arms whose generated cores use only `CursorContractsOK` host sites
+(`exclusive`, capacity, decoded-bytes, store-size) reduce from `BodyEq` to `SourceEq` via
+`Host.Transfer.Exclusive` (`strName`, `numName`, `level`, `node`, non-pure `inspect` ops,
+`viewOp`, `releaseMem`). -/
+theorem bodyEq_direct_to_sourceEq {ev : CallEvent} {w : ArmWitness ev.call}
+    {q : Leap.Host.Cursor Leap.Host.Generated.signature}
+    (hdir : match ev.call with
+      | .strName .. | .numName .. | .level .. | .node ..
+      | .inspect .. | .viewOp .. | .releaseMem _ => True
+      | _ => False)
+    (hq : Leap.Host.Transfer.CursorContractsOK q)
+    (hbody : BodyEq ev w q) :
+    SourceEq ev w := by
+  sorry
+
+/-- Every non-checkpoint retained frame keeps the host's checkpoint event counter unchanged. -/
+theorem retainedFrame_nextTokenEvent_eq {ev : CallEvent} {w : ArmWitness ev.call}
+    (h : RetainedFrame ev w) (hnotCp : ∀ iid, ev.call ≠ .checkpoint iid) :
+    ev.post.nextTokenEvent = ev.pre.nextTokenEvent := by
+  obtain ⟨c, pre, ret, post, obs⟩ := ev
+  change post.nextTokenEvent = pre.nextTokenEvent
+  cases c with
+  | newInput => obtain ⟨-, -, -, -, h, -⟩ := h; exact h
+  | strName | whnfUnder | inferUnder | defEqUnder =>
+    obtain ⟨⟨_, _⟩, _⟩ := w; obtain ⟨-, -, -, -, h, -⟩ := h; exact h
+  | numName | level | node | flush | viewOp | releaseMem | takeRelease =>
+    obtain ⟨_, _⟩ := w; obtain ⟨-, -, -, -, h, -⟩ := h; exact h
+  | inspect => obtain ⟨-, -, -, -, h, -⟩ := h; exact h
+  | declare => obtain ⟨_, _⟩ := w; obtain ⟨-, -, -, -, -, -, h, -⟩ := h; exact h
+  | commitCp | rollbackCp =>
+    obtain ⟨_, _, _⟩ := w; obtain ⟨-, -, -, -, -, -, h, -⟩ := h; exact h
+  | checkpoint iid => exact absurd rfl (hnotCp iid)
+
 /-- Full single-step concurrent simulation at index `idx < pref.length` of `ExecToConcurrent b pref σ`:
-dispatches lifted arms via `ExecToConcurrent.to_bodyEq` + `bodyEq_pure_to_sourceEq` + `stepGraph_sim`
-and effectful arms via Seams A–C above, carrying `ConcurrentDrawTracking` forward to `idx + 1`. -/
+dispatches the 8 non-effectful arms via `ExecToConcurrent` + `bodyEq_{pure,direct}_to_sourceEq` +
+`stepGraph_sim`, and the 9 effectful arms via `bodyEq_*_sim`, carrying `ConcurrentDrawTracking`
+forward to `idx + 1`. -/
 theorem execToConcurrent_step_sim {b : BuildIdentity} {pref : RustPrefix} {σ : ConcurrentRuntime}
     {idx : Nat} (hidx : idx < pref.length)
     {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
@@ -763,7 +797,70 @@ theorem execToConcurrent_step_sim {b : BuildIdentity} {pref : RustPrefix} {σ : 
     let ev := pref[idx]'hidx
     StepSimTrackPost σ idx (endState (pref.take idx)) ev msPre (stepMeaningPost msPre ev.post)
       k g tids ownerOf ctr := by
-  sorry
+  have hnte_eq : ∀ (hnotCp : ∀ iid, (pref[idx]'hidx).call ≠ .checkpoint iid),
+      (pref[idx]'hidx).post.nextTokenEvent = (endState (pref.take idx)).nextTokenEvent := by
+    intro hnotCp
+    obtain ⟨w, -, hframe, hret, -⟩ := hconc.to_bodyEq hidx
+    rw [← hframe.2.2.2.1]
+    exact retainedFrame_nextTokenEvent_eq hret hnotCp
+  have liftPost : (∀ iid, (pref[idx]'hidx).call ≠ .checkpoint iid) →
+      StepSimPost (endState (pref.take idx)) (pref[idx]'hidx) msPre
+        (stepMeaningPost msPre (pref[idx]'hidx).post) k g tids ownerOf ctr →
+      StepSimTrackPost σ idx (endState (pref.take idx)) (pref[idx]'hidx) msPre
+        (stepMeaningPost msPre (pref[idx]'hidx).post) k g tids ownerOf ctr := by
+    intro hnotCp ⟨k', g', tids', ownerOf', ctr', hstep⟩
+    have hctrEq : ctr' = ctr := by
+      funext iid
+      exact hstep.2.2.1 iid fun tid heq => hnotCp iid (by simpa using congrArg Event.call heq)
+    subst hctrEq
+    exact ⟨k', g', tids', ownerOf', ctr', drawPos, leavePos, drawInput, hstep,
+      concurrentDrawTracking_mono htrack (Nat.le_succ idx) (hnte_eq hnotCp) hstep.2.2.2.1⟩
+  have hStepGraph :
+      (match (pref[idx]'hidx).call with
+        | .strName .. | .numName .. | .level .. | .node ..
+        | .inspect .. | .viewOp .. | .releaseMem _ | .takeRelease _ => True
+        | _ => False) →
+      StepGraph (endState (pref.take idx)) (pref[idx]'hidx) := by
+    intro hpure
+    obtain ⟨_, _, hcon⟩ := hconc
+    obtain ⟨hframe, owner, prior, inner, later, args, out, hlog, _, hret⟩ := hcon idx hidx
+    have hbody := Leap.EndStatement.sessionEntry_replay_bodyEq (pref[idx]'hidx) args out
+      (σ.pinned.abi _ _) (hlog ▸ σ.replay) σ.start.act
+    have hlog' : σ.log = (prior ++ [⟨owner, .enterABI (pref[idx]'hidx).call args⟩]) ++
+        inner ++ ⟨owner, .leaveABI (pref[idx]'hidx).call args (pref[idx]'hidx).ret out⟩ :: later := by
+      simpa [List.append_assoc] using hlog
+    have hcur := boundaryReplay_cursorContractsOK (owner := owner) hlog'
+    rw [stepGraph_iff_retained]
+    refine ⟨hframe, sessionArmWitness (pref[idx]'hidx).call args (pref[idx]'hidx).ret out, hret, ?_⟩
+    by_cases htr : ∃ iid, (pref[idx]'hidx).call = .takeRelease iid
+    · obtain ⟨iid, hc⟩ := htr
+      exact bodyEq_pure_to_sourceEq (by rw [hc]; trivial) hbody
+    · refine bodyEq_direct_to_sourceEq ?_ hcur hbody
+      generalize hc : (pref[idx]'hidx).call = c at hpure htr ⊢
+      cases c <;> simp_all
+  match hc : (pref[idx]'hidx).call with
+  | .newInput threads =>
+    exact liftPost (fun _ h => by rw [hc] at h; cases h) (bodyEq_newInput_sim hidx hconc hc hsim hms)
+  | .declare iid d =>
+    exact liftPost (fun _ h => by rw [hc] at h; cases h) (bodyEq_declare_sim hidx hconc hc hsim hms)
+  | .flush iid =>
+    exact liftPost (fun _ h => by rw [hc] at h; cases h) (bodyEq_flush_sim hidx hconc hc hsim hms)
+  | .checkpoint iid =>
+    exact bodyEq_checkpoint_sim hidx hconc hc hsim htrack hms
+  | .commitCp iid tid =>
+    exact liftPost (fun _ h => by rw [hc] at h; cases h) (bodyEq_commit_sim hidx hconc hc hsim hms)
+  | .rollbackCp iid tid =>
+    exact liftPost (fun _ h => by rw [hc] at h; cases h) (bodyEq_rollback_sim hidx hconc hc hsim hms)
+  | .whnfUnder .. | .inferUnder .. | .defEqUnder .. =>
+    exact liftPost (fun _ h => by rw [hc] at h; cases h)
+      (bodyEq_query_sim hidx hconc (by rw [hc]; trivial) hsim hms)
+  | .strName .. | .numName .. | .level .. | .node .. | .inspect .. | .viewOp .. | .releaseMem _ | .takeRelease _ =>
+    have hp : match (pref[idx]'hidx).call with
+        | .strName .. | .numName .. | .level .. | .node ..
+        | .inspect .. | .viewOp .. | .releaseMem _ | .takeRelease _ => True
+        | _ => False := by rw [hc]; trivial
+    exact liftPost (fun _ h => by rw [hc] at h; cases h)
+      (stepGraph_sim hp hsim hms (hStepGraph hp))
 
 /-! #### Checkpoint-history tracking for `Readable.restored` -/
 
@@ -893,13 +990,70 @@ theorem readable_restored_of_marks {tr : Transcript} {ms : Nat → InputId → M
     | Err _ => exact hmatch.elim
   | _ => exact hmatch.elim
 
+/-- Every retained frame keeps or advances the host's input ID counter. -/
+theorem retainedFrame_nextInputId_le {ev : CallEvent} {w : ArmWitness ev.call}
+    (h : RetainedFrame ev w) : ev.pre.nextInputId ≤ ev.post.nextInputId := by
+  obtain ⟨c, pre, ret, post, obs⟩ := ev
+  change pre.nextInputId ≤ post.nextInputId
+  cases c with
+  | newInput => obtain ⟨-, -, h, -⟩ := h; rw [h]; exact Nat.le_succ _
+  | strName | whnfUnder | inferUnder | defEqUnder =>
+    obtain ⟨⟨_, _⟩, _⟩ := w; obtain ⟨-, -, h, -⟩ := h; exact h.ge
+  | numName | level | node | flush | viewOp | releaseMem | takeRelease =>
+    obtain ⟨_, _⟩ := w; obtain ⟨-, -, h, -⟩ := h; exact h.ge
+  | inspect => obtain ⟨-, -, h, -⟩ := h; exact h.ge
+  | declare => obtain ⟨_, _⟩ := w; obtain ⟨-, -, -, -, h, -⟩ := h; exact h.ge
+  | commitCp | rollbackCp =>
+    obtain ⟨_, _, _⟩ := w; obtain ⟨-, -, -, -, h, -⟩ := h; exact h.ge
+  | checkpoint =>
+    obtain ⟨_, _, rawRet⟩ := w
+    obtain ⟨-, hm⟩ := h
+    cases rawRet <;> cases ret
+    · obtain ⟨-, -, h, -⟩ := hm; exact h.ge
+    · exact hm.elim
+    · exact hm.elim
+    · obtain ⟨-, -, h, -⟩ := hm; exact h.ge
+
 /-- `ModelEventSim` at index `i` depends only on `ms i iid` and `ms (i + 1) iid`. -/
 theorem modelEventSim_congr {ms₁ ms₂ : Nat → InputId → Meaning} {iid : InputId} {i : Nat}
     {ev : Event} {k k' : Model.K} {tids tids' : List TokenId}
     (h₀ : ms₁ i iid = ms₂ i iid) (h₁ : ms₁ (i + 1) iid = ms₂ (i + 1) iid)
     (hsim : ModelEventSim ms₁ iid i ev k k' tids tids') :
     ModelEventSim ms₂ iid i ev k k' tids tids' := by
-  sorry
+  unfold ModelEventSim at hsim ⊢
+  by_cases hne : Leap.Statement.Call.targetInput ev.call ≠ some iid
+  · rw [ite_eq_left_iff.mpr (fun h => absurd hne h)] at hsim ⊢; exact hsim
+  · rw [ite_eq_right_iff.mpr (fun h => absurd h hne)] at hsim ⊢
+    rcases ev with ⟨c, ret⟩
+    cases c with
+    | declare _ raw =>
+      cases ret with
+      | Ok _ => rwa [← h₀]
+      | Err _ => exact hsim
+    | whnfUnder _ _ _ _ =>
+      cases ret with
+      | Ok _ => rwa [← h₁]
+      | Err _ => exact hsim
+    | inferUnder _ _ _ _ =>
+      cases ret with
+      | Ok _ => rwa [← h₁]
+      | Err _ => exact hsim
+    | defEqUnder _ _ _ _ _ =>
+      cases ret with
+      | Ok _ => rwa [← h₁]
+      | Err _ => exact hsim
+    | inspect _ op =>
+      cases op with
+      | getDecl _ =>
+        cases ret with
+        | Ok _ => rwa [← h₁]
+        | Err _ => exact hsim
+      | _ => exact hsim
+    | flush _ => cases ret <;> exact hsim
+    | checkpoint _ => cases ret <;> exact hsim
+    | commitCp _ _ => cases ret <;> exact hsim
+    | rollbackCp _ _ => cases ret <;> exact hsim
+    | _ => exact hsim
 
 /-- `StepSimStep` preserves `MeaningMatchesState` from `st` / `msPre` to `ev.post` / `stepMeaningPost`. -/
 theorem meaningMatchesState_step {st : HostState} {ev : CallEvent}
@@ -911,7 +1065,24 @@ theorem meaningMatchesState_step {st : HostState} {ev : CallEvent}
     (hstep : StepSimStep st ev msPre (stepMeaningPost msPre ev.post)
       k g tids ownerOf ctr k' g' tids' ownerOf' ctr') :
     MeaningMatchesState ev.post (stepMeaningPost msPre ev.post) := by
-  sorry
+  refine ⟨fun iid inp hinp => by simp [stepMeaningPost, hinp],
+    fun iid hle => by
+      have hnone := (hstep.1.freshInputs iid hle).1
+      simp only [stepMeaningPost, hnone]
+      exact hms.2.1 iid (hnext.trans hle),
+    fun iid => ?_⟩
+  simp only [stepMeaningPost]
+  cases hinp : ev.post.inputs iid with
+  | none => exact hms.2.2 iid
+  | some inp =>
+    have hlive := hstep.1.liveInv iid inp hinp
+    cases hf : (k' iid).failed with
+    | true =>
+      rw [hf] at hlive
+      exact meaningOfInput_base hlive.2.2.1
+    | false =>
+      rw [hf] at hlive
+      exact meaningOfInput_base hlive.2.2.1.core
 
 /-- `StepSimStep` preserves `MarksMatchTranscript` from prefix index `i` to `i + 1`. -/
 theorem marksMatchTranscript_step {tr : Transcript} {ms : Nat → InputId → Meaning}
@@ -924,7 +1095,50 @@ theorem marksMatchTranscript_step {tr : Transcript} {ms : Nat → InputId → Me
     (hstep : StepSimStep st ev (ms i) (ms (i + 1))
       k g tids ownerOf ctr k' g' tids' ownerOf' ctr') :
     MarksMatchTranscript tr ms g' (i + 1) := by
-  sorry
+  intro iid m hm
+  have hmk := hstep.2.2.2.2.2.2.1
+  have hoth := hstep.2.2.2.2.2.2.2
+  have fromOld : m ∈ (g iid).marks →
+      ∃ j < i + 1, tr[j]? = some ⟨.checkpoint iid, .Ok m.tokenId⟩ ∧
+        meaningOfInput m.inpC = ms j iid := by
+    intro hold
+    obtain ⟨j, hj, htrj, hmj⟩ := hmarks iid m hold
+    exact ⟨j, Nat.lt_succ_of_lt hj, htrj, hmj⟩
+  rcases ev with ⟨c, pre, ret, post, obs⟩
+  cases c with
+  | checkpoint iid' =>
+    cases ret with
+    | Ok tid =>
+      by_cases heq : iid' = iid
+      · subst heq
+        obtain ⟨m₀, hcons, htid, hmean⟩ := hmk
+        rw [hcons] at hm
+        rcases List.mem_cons.mp hm with rfl | hrest
+        · exact ⟨i, Nat.lt_succ_self i, by simpa [htid] using htr, hmean⟩
+        · exact fromOld hrest
+      · exact fromOld (by rw [← hoth iid (by simpa [Event.input, Call.targetInput] using heq)]; exact hm)
+    | Err _ => exact fromOld (by rw [← hmk iid]; exact hm)
+  | rollbackCp iid' tid =>
+    cases ret with
+    | Ok u =>
+      cases u
+      by_cases heq : iid' = iid
+      · subst heq
+        obtain ⟨m₀, rest, hcons, hrest, -, -⟩ := hmk
+        exact fromOld (by rw [hcons]; exact List.mem_cons_of_mem _ (hrest ▸ hm))
+      · exact fromOld (by rw [← hoth iid (by simpa [Event.input, Call.targetInput] using heq)]; exact hm)
+    | Err _ => exact fromOld (by rw [← hmk iid]; exact hm)
+  | commitCp iid' tid =>
+    cases ret with
+    | Ok u =>
+      cases u
+      by_cases heq : iid' = iid
+      · subst heq
+        obtain ⟨m₀, rest, hcons, hrest⟩ := hmk
+        exact fromOld (by rw [hcons]; exact List.mem_cons_of_mem _ (hrest ▸ hm))
+      · exact fromOld (by rw [← hoth iid (by simpa [Event.input, Call.targetInput] using heq)]; exact hm)
+    | Err _ => exact fromOld (by rw [← hmk iid]; exact hm)
+  | _ => exact fromOld (by rw [← hmk iid]; exact hm)
 
 /-- Prefix induction invariant for `execToConcurrent_trace_sim`: carries `(HostSim,
 ConcurrentDrawTracking, MeaningMatchesState, MarksMatchTranscript)`, per-step `StepReadable`, and
@@ -945,7 +1159,82 @@ theorem execToConcurrent_prefix_inv {b : BuildIdentity} {pref : RustPrefix} {σ 
         StepReadable (ms i) (ms (i + 1)) ev ∧
         (∀ iid, ModelEventSim ms iid i ev (k i iid) (k (i + 1) iid) (tids i iid) (tids (i + 1) iid)) ∧
         (∀ j, ev.RollsBackTo tr j → ms (i + 1) ev.input = ms j ev.input)) := by
-  sorry
+  induction n with
+  | zero =>
+    refine ⟨fun _ _ => Model.K.init, fun _ _ => ⟨fun _ => none, []⟩, fun _ _ => [],
+      fun _ _ => 0#u64, fun _ _ => 0, fun _ => 0, fun _ => 0, fun _ => 0,
+      fun _ => ⟨rfl, rfl⟩, ?_, ?_, ?_, (fun _ _ hm => by cases hm), fun _ hi => absurd hi (Nat.not_lt_zero _)⟩
+    · simpa [endState] using hostSim_empty
+    · simpa [endState] using concurrentDrawTracking_empty σ
+    · intro i hi
+      obtain rfl : i = 0 := Nat.le_zero.mp hi
+      exact ⟨fun _ _ h => by simp [endState, HostState.empty] at h,
+        fun _ _ => rfl, fun _ => ⟨rfl, rfl⟩⟩
+  | succ n ih =>
+    have hidx : n < pref.length := by omega
+    obtain ⟨k, g, tids, ownerOf, ctr, drawPos, leavePos, drawInput,
+      hinit, hsim, htrack, hmatch, hmarks, hsteps⟩ := ih (by omega)
+    let tr : Transcript := pref.map fun ev => ⟨ev.call, ev.ret⟩
+    let ms := meaningAt (fun i => endState (pref.take i))
+    obtain ⟨k', g', tids', ownerOf', ctr', drawPos', leavePos', drawInput', hstep, htrack'⟩ :=
+      execToConcurrent_step_sim hidx hconc hsim htrack (hmatch n le_rfl)
+    have hsucc : endState (pref.take (n + 1)) = (pref[n]'hidx).post := endState_take_succ hidx
+    have hmsSucc : stepMeaningPost (ms n) (pref[n]'hidx).post = ms (n + 1) := by
+      funext iid
+      simp only [ms, meaningAt, stepMeaningPost, hsucc]
+    have htrN : tr[n]? = some ⟨(pref[n]'hidx).call, (pref[n]'hidx).ret⟩ := by
+      simp [tr, hidx]
+    have hnext : (endState (pref.take n)).nextInputId ≤ (pref[n]'hidx).post.nextInputId := by
+      obtain ⟨w, -, hframe, hret, -⟩ := hconc.to_bodyEq hidx
+      rw [← hframe.2.1]
+      exact retainedFrame_nextInputId_le hret
+    have hstepM : StepSimStep (endState (pref.take n)) (pref[n]'hidx) (ms n) (ms (n + 1))
+        (k n) (g n) (tids n) (ownerOf n) (ctr n) k' g' tids' ownerOf' ctr' := by
+      rw [← hmsSucc]; exact hstep
+    refine ⟨fun t => if t ≤ n then k t else k',
+      fun t => if t ≤ n then g t else g',
+      fun t => if t ≤ n then tids t else tids',
+      fun t => if t ≤ n then ownerOf t else ownerOf',
+      fun t => if t ≤ n then ctr t else ctr',
+      drawPos', leavePos', drawInput',
+      fun iid => by simpa using hinit iid,
+      by simp only [show ¬ (n + 1 ≤ n) by omega, ↓reduceIte, hsucc]; exact hstep.1,
+      by simp only [show ¬ (n + 1 ≤ n) by omega, ↓reduceIte, hsucc]; exact htrack',
+      ?_,
+      by simp only [show ¬ (n + 1 ≤ n) by omega, ↓reduceIte]; exact marksMatchTranscript_step htrN hmarks hstepM,
+      ?_⟩
+    · intro i hi
+      rcases Nat.lt_or_eq_of_le hi with hlt | heq
+      · exact hmatch i (Nat.lt_succ_iff.mp hlt)
+      · subst i
+        change MeaningMatchesState (endState (pref.take (n + 1))) (ms (n + 1))
+        rw [hsucc, ← hmsSucc]
+        exact meaningMatchesState_step (hmatch n le_rfl) hnext hstep
+    · intro i hi ev hev
+      rcases Nat.lt_or_eq_of_le (Nat.lt_succ_iff.mp hi) with hlt | heq
+      · obtain ⟨hr, hm, hrb⟩ := hsteps i hlt ev hev
+        refine ⟨hr, fun iid => ?_, hrb⟩
+        simp only [show i ≤ n by omega, show i + 1 ≤ n by omega, ↓reduceIte]
+        exact hm iid
+      · subst i
+        obtain rfl : ev = ⟨(pref[n]'hidx).call, (pref[n]'hidx).ret⟩ :=
+          Option.some.inj (hev.symm.trans htrN)
+        refine ⟨hstepM.2.2.2.2.2.1, fun iid => ?_, ?_⟩
+        · simp only [le_rfl, show ¬ (n + 1 ≤ n) by omega, ↓reduceIte]
+          exact modelEventSim_congr (by simp [ms]) (by simp [ms]) (hstepM.2.2.2.2.1 n iid)
+        · intro j hroll
+          have hmk := hstepM.2.2.2.2.2.2.1
+          generalize hEv : pref[n]'hidx = evC at hmk hroll ⊢
+          rcases evC with ⟨c, pre, ret, post, obs⟩
+          cases c with
+          | rollbackCp iid' tid =>
+            cases ret with
+            | Ok u =>
+              cases u
+              obtain ⟨m, rest, hhead, -, htid, hpost⟩ := hmk
+              exact readable_restored_of_marks (checkpoint_token_unique hconc) hmarks rfl hroll hhead htid hpost
+            | Err _ => exact False.elim hroll
+          | _ => exact False.elim hroll
 
 /-- Full trace simulation for any `ExecPinnedConcurrent b pref`: constructs the freeze-on-drop
 meaning sequence `ms := meaningAt (fun i => endState (pref.take i))` together with per-input
@@ -960,6 +1249,44 @@ theorem execToConcurrent_trace_sim {b : BuildIdentity} {pref : RustPrefix}
       (∀ iid, k 0 iid = Model.K.init ∧ tids 0 iid = []) ∧
       (∀ i ev iid, tr[i]? = some ev →
         ModelEventSim ms iid i ev (k i iid) (k (i + 1) iid) (tids i iid) (tids (i + 1) iid)) := by
-  sorry
+  obtain ⟨σ, hconc⟩ := hrun
+  obtain ⟨k, g, tids, ownerOf, ctr, drawPos, leavePos, drawInput,
+    hinit, -, -, hmatch, -, hsteps⟩ := execToConcurrent_prefix_inv hconc pref.length le_rfl
+  have htrLen : (pref.map fun ev => (⟨ev.call, ev.ret⟩ : Event)).length = pref.length :=
+    List.length_map ..
+  have hbase : ∀ i iid,
+      (meaningAt (fun t => endState (pref.take t)) i iid).name 0#u32 = some .anonymous ∧
+      (meaningAt (fun t => endState (pref.take t)) i iid).level 0#u32 = some .zero := by
+    intro i iid
+    by_cases hi : i ≤ pref.length
+    · exact (hmatch i hi).2.2 iid
+    · have hgt : pref.length ≤ i := by omega
+      clear hi
+      induction i, hgt using Nat.le_induction with
+      | base => exact (hmatch pref.length le_rfl).2.2 iid
+      | succ m hm ih =>
+        have htk : pref.take (m + 1) = pref.take pref.length := by
+          rw [List.take_of_length_le (by omega), List.take_length]
+        cases hinp : (endState (pref.take pref.length)).inputs iid with
+        | none =>
+          simp only [meaningAt, htk, hinp]
+          exact ih
+        | some inp =>
+          simp only [meaningAt, htk, hinp]
+          rw [← (hmatch pref.length le_rfl).1 iid inp hinp]
+          exact (hmatch pref.length le_rfl).2.2 iid
+  have hgetLt : ∀ {i ev}, (pref.map fun ev => (⟨ev.call, ev.ret⟩ : Event))[i]? = some ev →
+      i < pref.length := by
+    intro i ev h
+    have := (List.getElem?_eq_some_iff.mp h).1
+    omega
+  refine ⟨⟨hbase,
+    fun i ev h => (hsteps i (hgetLt h) ev h).1.built,
+    fun i ev h => (hsteps i (hgetLt h) ev h).1.inspected,
+    fun i ev iid h hno => (hsteps i (hgetLt h) ev h).1.kept iid hno,
+    fun i ev iid h hne => (hsteps i (hgetLt h) ev h).1.otherInput iid hne,
+    fun i j ev h hroll => (hsteps i (hgetLt h) ev h).2.2 j hroll,
+    fun i ev h => (hsteps i (hgetLt h) ev h).1.declared⟩,
+    k, tids, hinit, fun i ev iid h => (hsteps i (hgetLt h) ev h).2.1 iid⟩
 
 end Layered.Stateful
