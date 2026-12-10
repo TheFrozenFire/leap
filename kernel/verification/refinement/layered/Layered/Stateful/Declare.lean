@@ -308,7 +308,7 @@ theorem into_decl_denotes {s : parse.Input} {rows : U32 → Option env.Decl}
       obtain ⟨names, hnames⟩ := exists_forall₂ raw.params.val hpar
       obtain ⟨x, hx⟩ := hty
       obtain ⟨tm, htm⟩ := denotesTerm_total_of_wf hp
-        (termCell_some_lt hp.terms.store.terms.store.packed hx)
+        (lt_arenaLen_of_cell hp.terms.store.terms.store.packed hx)
       exact ⟨⟨nm, names, tm⟩, ⟨hnm, hnames, htm⟩, ⟨hnm, hnames, htm⟩, hnd,
         rfl, rfl, rfl, rfl⟩
 

@@ -183,22 +183,41 @@ theorem valid_name_ok {inp : parse.Input} {n : U32} (h : declaration.Input.valid
     cases Result.ok_injective h2
   | some x => exact ⟨x, by simpa [cast_usize_val] using try_get_cell ho⟩
 
+/-- `Storage::try_view_node` succeeds only on handles with an occupied slot in `s.packed`. -/
+theorem try_view_node_packed {s : scope_backend.Storage} {e : U32} {nv : scope_backend.NodeView}
+    (h : scope_backend.Storage.try_view_node s e = Result.ok (some nv)) :
+    ∃ x, arenaCell s.packed e.val = some x := by
+  unfold scope_backend.Storage.try_view_node at h
+  simp only [lift, bind_ok] at h
+  obtain ⟨o, ho, h⟩ := bind_eq_ok h
+  cases o with
+  | none => cases Result.ok_injective h
+  | some x => exact ⟨x, by simpa [cast_usize_val] using try_get_cell ho⟩
+
 theorem valid_expr_ok {inp : parse.Input} {e : U32} (h : declaration.Input.valid_expr inp e = Result.ok (.Ok ())) :
-    ∃ x, termCell inp.t.scope e.val = some x := by
-  sorry
+    ∃ x, arenaCell inp.t.scope.packed e.val = some x := by
+  unfold declaration.Input.valid_expr at h
+  simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
+  obtain ⟨o, ho, h1⟩ := bind_eq_ok h
+  cases o with
+  | none =>
+    simp only [core.option.Option.is_none] at h1
+    obtain ⟨_, _, h2⟩ := bind_eq_ok h1
+    cases Result.ok_injective h2
+  | some nv => exact try_view_node_packed ho
 
 /-- What `Signature::into_decl` (`declaration.rs:167-191`) guarantees of the declaration it builds. -/
 def IntoDeclFacts (inp : parse.Input) (sig : declaration.Signature) (u : Bool) (d : env.Decl) : Prop :=
   d.name = sig.name ∧ d.params = sig.params ∧ d.ty = sig.ty ∧ d.kind = .Axiom ∧ d.unsafe_ = u ∧
     d.«partial» = false ∧ (∃ x, arenaCell inp.env.names d.name.val = some x) ∧
     (∀ p ∈ d.params.val, ∃ x, arenaCell inp.env.names p.val = some x) ∧ d.params.val.Nodup ∧
-    ∃ x, termCell inp.t.scope d.ty.val = some x
+    ∃ x, arenaCell inp.t.scope.packed d.ty.val = some x
 
 theorem into_decl_loop_ok (s : declaration.Signature) (inp : parse.Input) (u p : Bool) :
     ∀ (iter : core.slice.iter.Iter U32) (nm ty : U32) (u' p' : Bool),
       declaration.Signature.into_decl_loop iter s inp u p = Result.ok (.inr (nm, ty, u', p')) →
       (∀ q ∈ sliceRest iter, ∃ x, arenaCell inp.env.names q.val = some x) ∧ s.params.val.Nodup ∧
-        (∃ x, termCell inp.t.scope s.ty.val = some x) ∧ nm = s.name ∧ ty = s.ty ∧ u' = u ∧ p' = p := by
+        (∃ x, arenaCell inp.t.scope.packed s.ty.val = some x) ∧ nm = s.name ∧ ty = s.ty ∧ u' = u ∧ p' = p := by
   partial_induct declaration.Signature.into_decl_loop
   intro loop ih iter nm ty u' p' h
   obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
@@ -294,7 +313,7 @@ theorem signature_into_decl_ok {inp : parse.Input} {sig : declaration.Signature}
     d.kind = k ∧ d.unsafe_ = u ∧ d.«partial» = p ∧ d.identity = none ∧
     (∃ x, arenaCell inp.env.names d.name.val = some x) ∧
     d.params.val.Nodup ∧
-    (∃ x, termCell inp.t.scope d.ty.val = some x) := by
+    (∃ x, arenaCell inp.t.scope.packed d.ty.val = some x) := by
   unfold declaration.Signature.into_decl at h
   obtain ⟨r, hr, h1⟩ := bind_eq_ok h
   cases r with
