@@ -43,9 +43,9 @@ def RuleIn (self : inductive.Recursors) (N : scope_backend.Storage)
 theorem RuleIn.mono {self : inductive.Recursors} {a b : scope_backend.Storage}
     {locals : alloc.vec.Vec (U32 × Option U32)} {x : inductive.Ctor × CtorArgsT}
     {y : inductive.Ctor × List RawTerm × List (U32 × RawTerm) × List RecDec} (h : RuleIn self a locals x y)
-    (hx : TermArenasExtend a b) : RuleIn self b locals x y := by
-  sorry
-
+    (hx : TermArenasExtend a b) : RuleIn self b locals x y :=
+  ⟨h.1, h.2.1.imp fun _ _ hr => hr.mono hx.cells, h.2.2.1.imp fun _ _ hv => hv.mono hx, h.2.2.2.1,
+    h.2.2.2.2.imp fun _ _ hd => hd.mono hx⟩
 /-- The computation rule `row` built for the decoded constructor `yk.1` with the minor premise at
 position `yk.2`. -/
 def RuleOut (us : List U32) (N : scope_backend.Storage)
@@ -59,8 +59,8 @@ theorem RuleOut.mono {us : List U32} {a b : scope_backend.Storage}
     {Pv Mv Miv : List (U32 × RawTerm)} {P M Mi : List RawTerm} {row : env.Rule}
     {yk : (inductive.Ctor × List RawTerm × List (U32 × RawTerm) × List RecDec) × Nat}
     (h : RuleOut us a Pv Mv Miv P M Mi row yk) (hx : TermArenasExtend a b) : RuleOut us b Pv Mv Miv P M Mi row yk := by
-  sorry
-
+  obtain ⟨h1, h2, m, hm, hr⟩ := h
+  exact ⟨h1, h2, m, hm, hr.mono hx.cells⟩
 theorem checker_bind_scopeOnly {ck ck' : check.Checker} {vars : Slice U32} {body r : U32} {lambda : Bool}
     (h : check.Checker.bind ck vars body lambda = Result.ok (r, ck')) : ScopeOnly ck.en.t ck'.en.t := by
   obtain ⟨t', rfl, hs⟩ := checker_bind_scope h
@@ -245,8 +245,8 @@ theorem DeclOut.mono {self : inductive.Recursors} {inds : List inductive.Ind} {a
     {Is : List (List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm))} {np nInds : Usize} {k : Bool}
     {d : env.Decl} {ik : inductive.Ind × Nat} (h : DeclOut self inds a Pv Mv Miv P M Mi Rs Is np nInds k d ik)
     (hx : TermArenasExtend a b) : DeclOut self inds b Pv Mv Miv P M Mi Rs Is np nInds k d ik := by
-  sorry
-
+  obtain ⟨iq, h1, h2, h3, h4, h5, h6, rules, h7, h8⟩ := h
+  exact ⟨iq, h1, h2, h3, h4, h5, h6.mono hx.cells, rules, h7, h8.imp fun _ _ hr => hr.mono hx⟩
 /-- `Recursors::declarations` loop (`inductive.rs:1636-1666`): each remaining family gets its recursor
 declaration. -/
 theorem declarations_loop_ok (self : inductive.Recursors) (inds : Slice inductive.Ind) (infos : Slice inductive.Info)

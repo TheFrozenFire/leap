@@ -33,8 +33,17 @@ private theorem NodeBelow.back {a b : scope_backend.Storage} {root e : U32}
     (growth : TermArenasExtend a b) {raw} (decoded : RawTermDenotes (termCell a) root raw)
     (below : NodeBelow (termCell b) root e) :
     NodeBelow (termCell a) root e ∧ ∃ x, termCell a e.val = some x := by
-  sorry
-
+  suffices NodeBelow (termCell a) root e ∧ ∃ r, RawTermDenotes (termCell a) e r by
+    obtain ⟨path, _, denotes⟩ := this
+    exact ⟨path, rawTermDenotes_cell denotes⟩
+  induction below with
+  | root => exact ⟨.root, _, decoded⟩
+  | child _ cell child ih =>
+    obtain ⟨path, _, parent⟩ := ih
+    obtain ⟨x, old⟩ := rawTermDenotes_cell parent
+    have eq := Option.some.inj ((growth.cells _ _ old).symm.trans cell)
+    subst x
+    exact ⟨.child path old child, decode_child parent old child⟩
 /-- Diagnostic readback can append nodes between attempts. Every declaration root already
 decodes before the append, so the appended nodes introduce no new literal or constant dependency. -/
 theorem DeclsClosed.grow {t t' ev ctx rows} (closed : DeclsClosed t ev) (env : EnvOK t ev ctx rows)
