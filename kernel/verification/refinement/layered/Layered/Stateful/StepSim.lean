@@ -186,7 +186,7 @@ structure HostTokensOK (st : HostState) (g : InputId → RepGhost)
       (∀ cp, st.tokens (oid, 0) = some cp → cp = m.cp))
 
 /-- Process-wide simulation invariant across all live and retired `InputId`s in `HostState`.
-`ctr : InputId → Nat` is per-input: `DisjointLivePublic` serializes all `&mut Input` calls on a
+`ctr : InputId → Nat` is per-input: the caller's `Borrowing` serializes all `&mut Input` calls on a
 single `iid`, so `ctr iid` strictly increases on every `Ok` `checkpoint` of `iid`, while distinct
 inputs may return concurrent checkpoints out of draw order. -/
 structure HostSim (st : HostState) (k : InputId → Model.K) (g : InputId → RepGhost)
