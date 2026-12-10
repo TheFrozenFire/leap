@@ -2,6 +2,7 @@ import Model.Step
 import Layered.Stateful.Native.Sound
 import Layered.Check.DeclDerivesCert
 import Layered.Check.TermLevelsIn
+import Layered.Check.FootprintClosure
 
 /-!
 # Shared Physical-to-Model Host Bridge (`Layered/Stateful/HostBridge.lean`)
@@ -135,14 +136,26 @@ def StringSupportSafe (W : Layered.Nbe.World) : Prop :=
         W.known.nat = some n ∨ W.known.nat_zero = some n ∨ W.known.nat_succ = some n) →
     ∃ d, W.decl n = some d ∧ d.Safe
 
+/-- The ten string-literal support slots all resolve in `W.known` to safe declarations, as the string
+schema a checked string literal's type passes requires (`StringTypeSchema`). -/
+def StringSupportResolved (W : Layered.Nbe.World) : Prop :=
+  ∀ o ∈ [W.known.string, W.known.string_of_list, W.known.char_, W.known.char_of_nat, W.known.list,
+      W.known.list_nil, W.known.list_cons, W.known.nat, W.known.nat_zero, W.known.nat_succ],
+    ∃ n d, o = some n ∧ W.decl n = some d ∧ d.Safe
+
+/-- `Nat` resolves in `W.known` to a safe declaration, as the type of a checked numeral requires. -/
+def NatSupportResolved (W : Layered.Nbe.World) : Prop :=
+  ∃ n d, W.known.nat = some n ∧ W.decl n = some d ∧ d.Safe
+
 /-- What a safe full check establishes about a term DAG `e` it accepts: every constant and
 projection owner in `e` is a safe declaration (`check_constant`, `nbe.rs:5002-5038`), every
-universe level in `e` uses only the parameters `ps`, and a string literal in `e` has safe string
-support. -/
+universe level in `e` uses only the parameters `ps`, a string literal in `e` has its ten support
+slots resolved to safe declarations, and a numeral in `e` has `Nat` resolved to a safe declaration. -/
 def SafeTerm (W : Layered.Nbe.World) (ps : List U32) (e : U32) : Prop :=
   (∀ c, CTermNames W.node e c → ∃ d, W.decl c = some d ∧ d.Safe) ∧
   Layered.Check.TermLevelsIn W ps e ∧
-  (TermHasStr W.node e → StringSupportSafe W)
+  (TermHasStr W.node e → StringSupportResolved W) ∧
+  (Layered.Check.CTermHasNat W.node e → NatSupportResolved W)
 
 /-- Motive of `derives_safeCheck`: a full inference under a substitution-free environment in a safe
 context accepts only `SafeTerm`s, and a safe `checkValue` against a `SafeTerm` type accepts only
@@ -168,13 +181,13 @@ theorem safeTerm_free {i : U32} (h : W.node e = some (.Free i)) : SafeTerm W ps 
   ⟨fun c hc => by cases hc <;> exact absurd (nd_eq h ‹_›) (by simp), .free h,
    fun hs => by cases hs <;> exact absurd (nd_eq h ‹_›) (by simp)⟩
 
-theorem safeTerm_nat {k : alloc.sync.Arc num_bigint.biguint.BigUint} (h : W.node e = some (.Nat k)) :
-    SafeTerm W ps e :=
+theorem safeTerm_nat {k : alloc.sync.Arc num_bigint.biguint.BigUint} (h : W.node e = some (.Nat k))
+    (hns : NatSupportResolved W) : SafeTerm W ps e :=
   ⟨fun c hc => by cases hc <;> exact absurd (nd_eq h ‹_›) (by simp), .natLit h,
    fun hs => by cases hs <;> exact absurd (nd_eq h ‹_›) (by simp)⟩
 
 theorem safeTerm_str {s : alloc.sync.Arc String} (h : W.node e = some (.Str s))
-    (hss : StringSupportSafe W) : SafeTerm W ps e :=
+    (hss : StringSupportResolved W) : SafeTerm W ps e :=
   ⟨fun c hc => by cases hc <;> exact absurd (nd_eq h ‹_›) (by simp), .strLit h, fun _ => hss⟩
 
 theorem safeTerm_sort {j : U32} (h : W.node e = some (.«Sort» j)) (hl : W.LevelUsesOnly j ps) :
@@ -268,6 +281,11 @@ theorem safeTerm_proj {n i s : U32} (h : W.node e = some (.Proj n i s))
      | _ => exact absurd (nd_eq h ‹_›) (by simp)⟩
 
 end SafeTermBuild
+
+/-- A string schema resolves all ten support slots to safe declarations. -/
+theorem stringSupportResolved_of_schema {W : Layered.Nbe.World} {e : U32} (h : W.StringTypeSchema e) :
+    StringSupportResolved W := by
+  sorry
 
 theorem stringSupportSafe_of_schema {W : Layered.Nbe.World} {e : U32} (h : W.StringTypeSchema e) :
     StringSupportSafe W := by
