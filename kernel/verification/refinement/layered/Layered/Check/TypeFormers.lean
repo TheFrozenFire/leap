@@ -159,8 +159,37 @@ theorem ParamsAhead.of_locals {nodes : scope_backend.Storage}
       List.Forall₂ (VarOK nodes locals) ps qs → (pre ++ qs ++ rest).Pairwise (fun a b => a.1.val < b.1.val) →
       LocalsScoped nodes locals.val (addQs (fun _ => False) (pre ++ qs ++ rest)) →
       LocalsNamed nodes locals.val S (addQs (fun _ => False) (pre ++ qs ++ rest)) →
-      ParamsAhead nodes locals S (addQs (fun _ => False) pre) ps := by
-  sorry
+      ParamsAhead nodes locals S (addQs (fun _ => False) pre) ps
+  | _, [], [], _, .nil, _, _, _ => trivial
+  | pre, _ :: _, q :: qs, rest, .cons hv hrest, hpw, hL, hN => by
+    have hpw' : (pre ++ (q :: (qs ++ rest))).Pairwise (fun a b => a.1.val < b.1.val) := by simpa using hpw
+    have hafter : ∀ r ∈ q :: (qs ++ rest), q.1.val ≤ r.1.val := fun r hr => by
+      rcases List.mem_cons.mp hr with rfl | hr
+      · exact Nat.le_refl _
+      · exact Nat.le_of_lt ((List.pairwise_cons.mp (List.pairwise_append.mp hpw').2.1).1 r hr)
+    have hin : addQs (fun _ => False) (pre ++ q :: qs ++ rest) q.1.val := .inr ⟨q, by simp, rfl⟩
+    refine ⟨q, hv, fun ty val hk => ?_, ?_⟩
+    · obtain ⟨h1, h2⟩ := hL q.1.val ty val hk hin
+      obtain ⟨n1, n2⟩ := hN q.1.val ty val hk hin
+      have hm : ∀ i, (addQs (fun _ => False) (pre ++ q :: qs ++ rest) i ∧ i < q.1.val) →
+          addQs (fun _ => False) pre i ∧ i < q.1.val := fun i ⟨hi, hlt⟩ => by
+        refine ⟨?_, hlt⟩
+        rcases hi with hi | ⟨r, hr, rfl⟩
+        · exact hi.elim
+        · have hr' : r ∈ pre ++ (q :: (qs ++ rest)) := by simpa using hr
+          rcases List.mem_append.mp hr' with hr' | hr'
+          · exact .inr ⟨r, hr', rfl⟩
+          · exact absurd (hafter r hr') (by omega)
+      exact ⟨h1.mono (TermArenasExtend.refl _) hm, n1, fun e he => ⟨(h2 e he).mono (TermArenasExtend.refl _) hm, n2 e he⟩⟩
+    · have heq : pre ++ [q] ++ qs ++ rest = pre ++ q :: qs ++ rest := by simp
+      refine ParamsAhead.mono (fun i hi => ?_)
+        (ParamsAhead.of_locals (pre ++ [q]) hrest (by rw [heq]; exact hpw) (by rw [heq]; exact hL)
+          (by rw [heq]; exact hN))
+      rcases hi with hi | ⟨r, hr, rfl⟩
+      · exact hi.elim
+      · rcases List.mem_append.mp hr with hr | hr
+        · exact .inl (.inr ⟨r, hr, rfl⟩)
+        · rw [List.mem_singleton.mp hr]; exact .inr rfl
 
 theorem OpenedRun.push {a : scope_backend.Storage} {locals : alloc.vec.Vec (U32 × Option U32)}
     {vs : List U32} {qs : List (U32 × RawTerm)} {v : U32} {q : U32 × RawTerm} (h : OpenedRun a locals vs qs)
