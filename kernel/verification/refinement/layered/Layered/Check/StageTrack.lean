@@ -35,7 +35,7 @@ theorem CacheTracked.insertAny {inp : parse.Input} {d : env.Decl} {e : env.Envir
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} (T : CacheTracked inp)
     (hns : synthetic.is_spelling inp.env d.name = Result.ok false)
     (hi : env.Environment.insert inp.env d = Result.ok (r, e)) : CacheTracked { inp with env := e } := by
-  sorry
+  exact T.elim fun cap Tc => ⟨cap, Tc.insertAny hns hi⟩
 
 /-- Replacing a present row keeps the track from the same capture. -/
 theorem CacheTrack.replace {cap inp out : parse.Input} {d : env.Decl} (T : CacheTrack cap inp)
@@ -104,7 +104,7 @@ theorem insertAny {inp : parse.Input} {d : env.Decl} {e : env.Environment}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} (T : P inp)
     (hns : synthetic.is_spelling inp.env d.name = Result.ok false)
     (hi : env.Environment.insert inp.env d = Result.ok (r, e)) : P { inp with env := e } := by
-  sorry
+  exact hP.keep T fun _ Tc => Tc.insertAny hns hi
 
 theorem replace {inp out : parse.Input} {d : env.Decl} (T : P inp)
     (hp : ∃ x, lookupDeclInMap inp.env.decls d.name = Result.ok (some x)) (h : inductive.replace inp d = Result.ok out) : P out :=
