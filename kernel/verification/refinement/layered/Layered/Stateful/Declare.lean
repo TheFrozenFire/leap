@@ -1,4 +1,5 @@
 import Layered.Stateful.Query
+import Layered.Check.AddTypedFlat
 import Layered.Check.QuotientDeclareSound
 
 /-!
@@ -205,7 +206,21 @@ theorem valid_name_denotes {s : parse.Input} {rows : U32 → Option env.Decl} {n
     (hp : RepPhysFailed s rows)
     (hcall : declaration.Input.valid_name s nm = .ok (.Ok ())) :
     ∃ n, DenotesName s nm n := by
-  sorry
+  unfold declaration.Input.valid_name at hcall
+  simp only [env.Environment.impl.names, lift, bind_ok] at hcall
+  obtain ⟨o, ho, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases o with
+  | none =>
+    simp only [core.option.Option.is_none, ↓reduceIte] at hcall
+    obtain ⟨e, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    cases Result.ok_injective hcall
+  | some x =>
+    have hcell : Leap.EndStatement.arenaCell s.env.names nm.val = some x := by
+      rw [← arenaCell_of_try_get ho]
+      simp [U32.cast_Usize_val_eq]
+    have hlenN : nm.val < Leap.EndStatement.arenaLen s.env.names :=
+      lt_arenaLen_of_cell hp.keys.tables.1 hcell
+    exact denotesName_total_of_wf hp.keys (by rw [← hp.keys.tables.2.2.1]; exact hlenN)
 
 /-- `declaration.Input.valid_expr` succeeds only on handles denoting a term in `s.t`. -/
 theorem valid_expr_denotes {s : parse.Input} {rows : U32 → Option env.Decl} {e : U32}
@@ -264,7 +279,8 @@ theorem check_closed_sound {s : parse.Input} {rows : U32 → Option env.Decl}
     (hp : RepPhysFailed s rows) (hden : DenotesTerm s root tm)
     (hcall : parse.Input.check_closed s nm root = .ok (.Ok ())) :
     TermClosed s.t root ∧ root.val < termLen s.t.scope := by
-  sorry
+  have hclosed := check_closed_ok hp.terms.store hcall
+  exact ⟨hclosed, TermClosed.lt hclosed (TermArenasExtend.refl s.t.scope) hp.terms.store.terms.store⟩
 
 /-- `parse.Input.check_dependencies` marks every constant reached by `e` in `s.dependencies`
 (recording `dependency_undo`), verifying every mentioned constant is installed and visible in

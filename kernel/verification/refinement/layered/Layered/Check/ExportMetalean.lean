@@ -1045,7 +1045,7 @@ theorem inductive_add_export_metalean_sound
     (fun ind hind => let ⟨τ, _, _, _, _, _, _, h, _⟩ := hall1 ind hind; ⟨τ, h⟩)
     (fun ind hind => let ⟨raw, hr, hf⟩ := hcI ind hind; ⟨raw, hr.mono (hxN3.trans hxN2), hf⟩)
     hlitP hnew hres hNat
-    (((hxN3.trans hxN2).trans hxNi1).trans hxN13) hgetU (by rw [hev1]; exact unpacked)
+    (((hxN3.trans hxN2).trans hxNi1).trans hxN13) hgetU (by rw [hev1]; exact NameMapTotal.of_unpacked unpacked)
     (fun c hc => (hcp c hc).2.2.2) hcC (fun n hn => by rw [hnames]; exact hdsNames n hn)
     (gate_unspelled hcls (fun i text m named found => (hslot3 i text m named found).1) hnew
       hEI.table hntI rawLookup)

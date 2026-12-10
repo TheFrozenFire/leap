@@ -1034,7 +1034,7 @@ private theorem construct_key {s s' : scope_backend.Storage} {nd : expr_ast.Node
     exact storage_node_key h
   · cases Result.ok_injective h; rfl
 
-private theorem terms_node_backing {t t' : term.Terms} {nd : expr_ast.Node} {e : U32}
+theorem terms_node_backing {t t' : term.Terms} {nd : expr_ast.Node} {e : U32}
     (h : term.Terms.node t nd = Result.ok (e, t')) : t'.u = t.u ∧ TermsBackingKept t t' := by
   unfold term.Terms.node at h
   obtain ⟨⟨o, sc⟩, hc, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h

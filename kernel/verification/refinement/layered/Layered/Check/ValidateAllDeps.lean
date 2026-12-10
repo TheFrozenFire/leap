@@ -104,50 +104,63 @@ theorem MarksBelow.of_dep {self self' : parse.Input} {root : U32} {a : scope_bac
   · obtain ⟨y, hy⟩ := rawTermDenotes_cell hr
     exact termCell_some_lt hwa.packed hy
 
-private theorem string_literal_support_stream_memo {self self' : parse.Input}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (h : parse.Input.string_literal_support self = Result.ok (r, self')) :
-    self'.stream_memo = self.stream_memo := by
-  unfold parse.Input.string_literal_support at h
-  unwind h
-  all_goals (cases Result.ok_injective h; rfl)
+private theorem InputFrame.stream_memo {a b : parse.Input} (h : InputFrame a b) : b.stream_memo = a.stream_memo :=
+  h.2.2.2.1.2.2.2
 
-private theorem check_dependencies_loop_stream_memo :
-    ∀ todo self res, parse.Input.check_dependencies_loop_loop todo self = Result.ok res →
+/-- Outside recording mode the plain dependency walk only marks `dependencies` and `dep_todo`: the stream memo
+stays, and so does the rest of the input's frame at the string-literal step. -/
+private theorem check_dependencies_loop_memo :
+    ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) res,
+      parse.Input.check_dependencies_loop_loop todo self = Result.ok res →
       res.2.1.stream_memo = self.stream_memo := by
   partial_induct parse.Input.check_dependencies_loop_loop
   intro loop ih todo self res h
   unwind h
   all_goals first
-    | (cases Result.ok_injective h; first | rfl | exact string_literal_support_stream_memo ‹_›)
-    | (have e := ih _ _ _ h
-       first | exact e | exact e.trans (string_literal_support_stream_memo ‹_›))
+    | (cases Result.ok_injective h
+       first
+         | rfl
+         | exact InputFrame.stream_memo (string_literal_support_input ‹_›))
+    | (have h1 := ih _ _ _ h
+       first
+         | exact h1
+         | exact h1.trans (InputFrame.stream_memo (string_literal_support_input ‹_›)))
 
-private theorem check_dependencies_stream_memo {self self' : parse.Input} {root : U32}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (h0 : self.recording_deps = false)
-    (h : parse.Input.check_dependencies self root = Result.ok (r, self')) :
-    self'.stream_memo = self.stream_memo := by
-  unfold parse.Input.check_dependencies at h
-  simp only [h0, Bool.false_eq_true, ↓reduceIte,
-    term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨memo, -, h⟩ := bind_eq_ok h
-  obtain ⟨⟨hit, marked⟩, hmark, h⟩ := bind_eq_ok h
-  have hm : marked.stream_memo = self.stream_memo := by
-    unfold parse.Input.mark_dependency at hmark
-    unwind hmark
-    all_goals (cases Result.ok_injective hmark; rfl)
-  cases hit
-  · obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
-    obtain ⟨_, -, h⟩ := bind_eq_ok h
-    obtain ⟨_, -, h⟩ := bind_eq_ok h
-    obtain ⟨⟨_, out, _⟩, hloop, h⟩ := bind_eq_ok h
-    have ho := check_dependencies_loop_stream_memo _ _ _ hloop
-    cases Result.ok_injective h
-    exact ho.trans hm
-  · cases Result.ok_injective h
+private theorem mark_dependency_memo {a b : parse.Input} {e : U32} {flag : Bool}
+    (call : parse.Input.mark_dependency a e = Result.ok (flag, b)) : b.stream_memo = a.stream_memo := by
+  unfold parse.Input.mark_dependency at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨⟨old, _⟩, _, call⟩ := bind_eq_ok call
+  cases old <;> dsimp only at call
+  · split at call
+    · iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call; rfl
+    · cases Result.ok_injective call; rfl
+  · cases Result.ok_injective call; rfl
+
+/-- Outside recording mode `check_dependencies` keeps the stream memo. -/
+private theorem check_dependencies_memo {a b : parse.Input} {root : U32}
+    (plain : a.recording_deps = false)
+    (call : parse.Input.check_dependencies a root = Result.ok (.Ok (), b)) :
+    b.stream_memo = a.stream_memo := by
+  unfold parse.Input.check_dependencies at call
+  simp only [plain, Bool.false_eq_true, ↓reduceIte, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨deps, cover, call⟩ := bind_eq_ok call
+  obtain ⟨⟨old, marked⟩, mark, call⟩ := bind_eq_ok call
+  have hm0 := mark_dependency_memo mark
+  have hm : marked.stream_memo = a.stream_memo := hm0
+  cases old with
+  | true =>
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
     exact hm
+  | false =>
+    obtain ⟨⟨_, v⟩, _, call⟩ := bind_eq_ok call
+    obtain ⟨cleared, _, call⟩ := bind_eq_ok call
+    obtain ⟨todo, _, call⟩ := bind_eq_ok call
+    obtain ⟨⟨r, visited, rest⟩, walk, call⟩ := bind_eq_ok call
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+    exact (check_dependencies_loop_memo todo _ _ walk).trans hm
 
 /-- `validate_all`'s walk over a recursor's rules (`inductive.rs:828-832`): every rule right-hand side
 names only declared constants, and the dependency table stays closed. -/
@@ -191,7 +204,7 @@ theorem validate_rules_deps {n0 : U32} {iter1 : std.collections.hash.set.IntoIte
       obtain ⟨hdc', ht', he', hv', hr', hdg', hall, hmk'⟩ :=
         ih iter2 input1 res h2 inp' hres (by rw [h1t]; exact hwf) hdc1
       refine ⟨hdc', ht'.trans h1t, he'.trans h1e, hv'.trans h1v, hr'.trans h1r,
-        fun h0 => (hdg' (h1r.trans h0)).trans (check_dependencies_stream_memo h0 hcd), fun r hr c hc => ?_,
+        fun h0 => (hdg' (h1r.trans h0)).trans (check_dependencies_memo h0 hcd), fun r hr c hc => ?_,
         fun a hwa hxa hroots hm => hmk' a hwa (by rw [h1t]; exact hxa)
           (fun r hr => hroots r (by rw [hcons]; exact List.mem_cons_of_mem _ hr))
           (MarksBelow.of_dep hwf hwa hdc hxa (hroots rule (by rw [hcons]; exact List.mem_cons_self)) hm hcd)⟩
@@ -371,15 +384,15 @@ theorem validate_all_loop_deps (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
       · cases Result.ok_injective hsk
     · rename_i hne
       cases Result.ok_injective hsk
-      exact ⟨hdc1, h1t, h1e, h1v, rfl, fun _ => rfl, rfl, fun np ni nm nmin rules k ind hk' => absurd hk' (hne _ _ _ _ _ _ _),
-        fun _ _ _ _ hm => hm⟩
+      exact ⟨hdc1, h1t, h1e, h1v, rfl, fun _ => rfl, rfl,
+        fun np ni nm nmin rules k ind hk' => absurd hk' (hne _ _ _ _ _ _ _), fun _ _ _ _ hm => hm⟩
   split at h
   · rename_i p
     obtain ⟨input2, iter2⟩ := p
     obtain ⟨hdc2, ht2, he2, hv2, hr2, hdg2, hiter, hrules, hmk2⟩ := hsk' _ rfl
     subst hiter
     simp only [Aeneas.Std.uncurry_apply_pair] at h
-    obtain ⟨ctx3, _, h⟩ := bind_eq_ok h
+    obtain ⟨ctx3, hcap, h⟩ := bind_eq_ok h
     obtain ⟨⟨r2, t2⟩, hval, h⟩ := bind_eq_ok h
     simp only [Aeneas.Std.uncurry_apply_pair] at h hval
     cases r2 with
@@ -397,7 +410,7 @@ theorem validate_all_loop_deps (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
       (declared_congr hv2 he2).mp ((declared_congr rfl rfl).mp hc)
     have hxmem : x ∈ it.remaining := by rw [hrem]; exact List.mem_cons_self
     refine ⟨⟨hrR.trans (hr2.trans h1r), fun h0 => (hdgR (hr2.trans (h1r.trans h0))).trans
-        ((hdg2 (h1r.trans h0)).trans (check_dependencies_stream_memo h0 hdep))⟩,
+        ((hdg2 (h1r.trans h0)).trans (check_dependencies_memo h0 hdep))⟩,
       hdcR, fun a hwa hxa hroots hm => hmkR a hwa (hxa.trans hx')
       (fun n hn d hd => hroots n (by rw [hrem]; exact List.mem_cons_of_mem _ hn) d hd)
       (hmk2 a hwa hxa (hroots x hxmem val hrx).2
