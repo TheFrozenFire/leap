@@ -217,6 +217,66 @@ structure ConcurrentRuntime where
   pinned : CodePinned code sessionEntryCode
   caller : Leap.Statement.WellBehavedCaller sessionDiscipline log
 
+/-- One step of `Leap.Statement.OpenCalls`, through its own compiled matcher so that the fold below
+is `rfl`-equal to `OpenCalls`. -/
+private def ocStep {p : Nat} (acc : List (Activation p × Call)) (l : Label sessionABI p) :
+    List (Activation p × Call) :=
+  Leap.Statement.OpenCalls.match_1 (p := p) (motive := fun _ => List (Activation p × Call))
+    l.observation
+    (fun c args => (l.activation, c) :: acc)
+    (fun call args ret outputs => acc.filter fun x => decide (x.1 ≠ l.activation))
+    (fun x => acc)
+
+private theorem openCalls_eq {p : Nat} (l : List (Label sessionABI p)) :
+    Leap.Statement.OpenCalls l = l.foldl ocStep [] := rfl
+
+private theorem openPublicStep_map {p : Nat} (acc : List (Activation p × Call))
+    (l : Label sessionABI p) :
+    openPublicStep (acc.map (fun x => (x.1, receiverAccess x.2))) l
+      = (ocStep acc l).map (fun x => (x.1, receiverAccess x.2)) := by
+  cases l with
+  | mk act obs =>
+    cases obs <;> simp only [openPublicStep, ocStep] <;> try rfl
+    simp only [List.filter_map]
+    congr 2
+
+private theorem foldl_openPublic_map {p : Nat} (l : List (Label sessionABI p))
+    (acc : List (Activation p × Call)) :
+    l.foldl (fun a l => openPublicStep a l) (acc.map (fun x => (x.1, receiverAccess x.2)))
+      = (l.foldl ocStep acc).map (fun x => (x.1, receiverAccess x.2)) := by
+  induction l generalizing acc with
+  | nil => rfl
+  | cons l ls ih =>
+    rw [List.foldl_cons, List.foldl_cons]
+    rw [openPublicStep_map, ih]
+
+theorem openPublic_eq_map {p : Nat} (log : List (Label sessionABI p)) :
+    OpenPublic log = (Leap.Statement.OpenCalls log).map (fun x => (x.1, receiverAccess x.2)) := by
+  rw [openCalls_eq]
+  exact foldl_openPublic_map log []
+
+theorem mem_openPublic {p : Nat} {log : List (Label sessionABI p)} {a : Activation p}
+    {r : ReceiverAccess} :
+    (a, r) ∈ OpenPublic log ↔ ∃ c, (a, c) ∈ Leap.Statement.OpenCalls log ∧ receiverAccess c = r := by
+  rw [openPublic_eq_map, List.mem_map]
+  constructor
+  · rintro ⟨x, hx, hf⟩
+    obtain ⟨h1, h2⟩ := Prod.mk.inj hf
+    subst h1
+    exact ⟨x.2, by simpa using hx, h2⟩
+  · rintro ⟨c, hc, hr⟩
+    exact ⟨(a, c), hc, by simp [hr]⟩
+
+theorem uses_input_exclusive_of {c : Call} {i : InputId}
+    (h : receiverAccess c = .exclusive i) :
+    (SessionDrop.input i, Leap.Statement.Use.exclusive) ∈ sessionUses c := by
+  cases c <;> simp_all [sessionUses, receiverAccess]
+
+theorem uses_input_shared_of {c : Call} {i : InputId}
+    (h : receiverAccess c = .shared i) :
+    (SessionDrop.input i, Leap.Statement.Use.shared) ∈ sessionUses c := by
+  cases c <;> simp_all [sessionUses, receiverAccess]
+
 /-- A well-behaved session caller respects the input discipline and the entry/return pairing the replay proofs use.
 
 Route: by induction on `log` (`List.foldl`), `OpenPublic pre = (OpenCalls pre).map fun x => (x.1, receiverAccess x.2)`.
@@ -227,7 +287,56 @@ Route: by induction on `log` (`List.foldl`), `OpenPublic pre = (OpenCalls pre).m
 theorem wellBehavedCaller_session {p : Nat} {log : List (Label sessionABI p)}
     (h : Leap.Statement.WellBehavedCaller sessionDiscipline log) :
     DisjointLivePublic log ∧ PublicWellBracketed log := by
-  sorry
+  obtain ⟨⟨hbor1, hbor2⟩, hret1, hret2⟩ := h
+  refine ⟨⟨?_, ?_⟩, ?_, hret2⟩
+  · intro pre l hpre c args hobs
+    obtain ⟨hlane, huses⟩ := hbor1 pre l hpre c args hobs
+    refine ⟨?_, ?_⟩
+    · intro t' a' hmem
+      obtain ⟨c', hc', -⟩ := mem_openPublic.1 hmem
+      exact hlane ⟨l.activation.lane, t'⟩ c' hc' rfl
+    · cases hra : receiverAccess c with
+      | none => trivial
+      | shared id =>
+        show ∀ act', (act', ReceiverAccess.exclusive id) ∉ OpenPublic pre
+        intro act' hmem
+        obtain ⟨c', hc', hr⟩ := mem_openPublic.1 hmem
+        obtain ⟨-, hall⟩ := huses (SessionDrop.input id) Leap.Statement.Use.shared
+          (uses_input_shared_of hra)
+        exact absurd (hall act' c' hc' Leap.Statement.Use.exclusive
+          (uses_input_exclusive_of hr)).2 (by simp)
+      | exclusive id =>
+        show ∀ act', (act', ReceiverAccess.exclusive id) ∉ OpenPublic pre ∧
+          (act', ReceiverAccess.shared id) ∉ OpenPublic pre
+        intro act'
+        constructor
+        · intro hmem
+          obtain ⟨c', hc', hr⟩ := mem_openPublic.1 hmem
+          obtain ⟨-, hall⟩ := huses (SessionDrop.input id) Leap.Statement.Use.exclusive
+            (uses_input_exclusive_of hra)
+          exact absurd (hall act' c' hc' Leap.Statement.Use.exclusive
+            (uses_input_exclusive_of hr)).1 (by simp)
+        · intro hmem
+          obtain ⟨c', hc', hr⟩ := mem_openPublic.1 hmem
+          obtain ⟨-, hall⟩ := huses (SessionDrop.input id) Leap.Statement.Use.exclusive
+            (uses_input_exclusive_of hra)
+          exact absurd (hall act' c' hc' Leap.Statement.Use.shared
+            (uses_input_shared_of hr)).1 (by simp)
+  · intro pre l hpre id hobs act'
+    obtain ⟨-, hall⟩ := hbor2 pre l hpre (SessionDrop.input id) hobs
+    constructor
+    · intro hmem
+      obtain ⟨c', hc', hr⟩ := mem_openPublic.1 hmem
+      exact hall act' c' hc' Leap.Statement.Use.exclusive (uses_input_exclusive_of hr)
+    · intro hmem
+      obtain ⟨c', hc', hr⟩ := mem_openPublic.1 hmem
+      exact hall act' c' hc' Leap.Statement.Use.shared (uses_input_shared_of hr)
+  · intro pre l hpre c args ret out hobs
+    obtain ⟨hmem, hpair⟩ := hret1 pre l hpre c args ret out hobs
+    exact ⟨mem_openPublic.2 ⟨c, hmem, rfl⟩, hpair⟩
+
+
+
 
 theorem ConcurrentRuntime.disjoint (σ : ConcurrentRuntime) : DisjointLivePublic σ.log :=
   (wellBehavedCaller_session σ.caller).1
