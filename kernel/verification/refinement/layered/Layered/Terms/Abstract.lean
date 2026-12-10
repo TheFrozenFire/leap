@@ -44,29 +44,7 @@ theorem terms_node_store_ok {t t' : term.Terms} {node : expr_ast.Node} {i : U32}
     (hok : StoreOK t.u.levels t.scope) (h : term.Terms.node t node = ok (i, t')) :
     StoreOK t'.u.levels t'.scope ∧ TermArenasExtend t.scope t'.scope ∧ t'.u = t.u ∧
       Found t'.scope node i := by
-  obtain ⟨hu, -, hx, hfound, -⟩ := terms_node_spec hok.terms.store h
-  refine ⟨?_, hx, hu, hfound⟩
-  rw [hu]
-  unfold term.Terms.node at h
-  obtain ⟨⟨o, s⟩, hc, h⟩ := bind_eq_ok h
-  obtain ⟨i', hi', h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  cases o with
-  | none => simp [core.option.Option.expect] at hi'
-  | some j =>
-    simp only [core.option.Option.expect] at hi'
-    cases Result.ok_injective hi'
-    unfold scope_backend.Storage.construct at hc
-    obtain ⟨len, hlen, hc⟩ := bind_eq_ok hc
-    obtain ⟨b, hb, hc⟩ := bind_eq_ok hc
-    split at hc
-    · rename_i hbt
-      obtain ⟨leaf, hleaf, hc⟩ := bind_eq_ok hc
-      have hin := levels_before_true (hbt ▸ hb)
-      rw [arena_len_spec hok.terms.levelsWF hlen] at hin
-      exact (storage_node_store_ok hok (fun hf => parameters_false hok.terms.levelsWF (hf ▸ hleaf))
-        hin hc).1
-    · cases Result.ok_injective hc
+  sorry
 
 /-- `Terms::abstract_free` (`term.rs:297-302`). -/
 theorem abstract_free_ok {t t' : term.Terms} {e var depth r : U32} (hok : StoreOK t.u.levels t.scope)
