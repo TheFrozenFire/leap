@@ -210,7 +210,9 @@ theorem InputFrame.trans {a b c : parse.Input} (h1 : InputFrame a b) (h2 : Input
 theorem string_literal_support_input {self self' : parse.Input}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : parse.Input.string_literal_support self = Result.ok (r, self')) : InputFrame self self' := by
-  sorry
+  unfold parse.Input.string_literal_support at h
+  unwind h
+  all_goals (cases Result.ok_injective h; exact InputFrame.refl _)
 
 theorem check_string_literals_loop_input (i : parse.Input) :
     ∀ (ret : alloc.vec.Vec U32)

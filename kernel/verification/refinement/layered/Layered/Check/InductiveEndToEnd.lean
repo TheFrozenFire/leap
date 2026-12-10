@@ -1378,7 +1378,10 @@ theorem RecDeclCerts.mono
     (h : RecDeclCerts rows ds ck5 ck7 ck8 selfRec N Lv Δ inds ctors i0 levels elim Pv Mv Miv Rs Is)
     (hN : TermArenasExtend N N') (hL : ArenaExtends Lv Lv') :
     RecDeclCerts rows ds ck5 ck7 ck8 selfRec N' Lv' Δ inds ctors i0 levels elim Pv Mv Miv Rs Is := by
-  sorry
+  obtain ⟨T, infos, e0, params, opens, h1, h2, h3, h4, h5, h6, h7, h8, h8', h9, h10, h11, h12, hxN5, hxL5, hxN, hxL,
+    hx7, hz, hc⟩ := h
+  exact ⟨T, infos, e0, params, opens, h1, h2, h3, h4, h5, h6, h7, h8, h8', h9, h10, h11, h12, hxN5.trans hN,
+    hxL5.trans hL, hxN.trans hN, hxL.trans hL, hx7.trans hL, hL _ _ hz, hc.imp fun _ _ h => hL _ _ h⟩
 
 theorem RecDeclCerts.minLen
     (h : RecDeclCerts rows ds ck5 ck7 ck8 selfRec N Lv Δ inds ctors i0 levels elim Pv Mv Miv Rs Is) :
