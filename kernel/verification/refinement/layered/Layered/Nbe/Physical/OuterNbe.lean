@@ -313,7 +313,7 @@ private theorem prunedCache_clear_root {pc pc' : nbe.PrunedCache} (h : nbe.Prune
     unfold nbe.ROOT
     exact ⟨rfl, rfl⟩
 
-private theorem store_clear_pruned {s s' : nbe.Store} (h : nbe.Store.clear s = ok s') :
+theorem store_clear_pruned {s s' : nbe.Store} (h : nbe.Store.clear s = ok s') :
     ∀ sl ∈ s'.pruned_cache.slots.val, sl.pruned = nbe.ROOT ∧ sl.env = nbe.ROOT := by
   unfold nbe.Store.clear at h
   iterate 9 obtain ⟨_, _, h⟩ := bind_eq_ok h

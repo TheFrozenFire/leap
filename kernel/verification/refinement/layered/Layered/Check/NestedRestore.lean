@@ -29,7 +29,38 @@ theorem nested_bind_ok {nst : inductive.Nested} {inp inp' : parse.Input} {e r : 
     (hn : NestedRestoreAt inp.t.scope nst pqs) (he : RawScoped inp.t.scope e (paramsF pqs))
     (h : inductive.Nested.bind nst inp e lambda = Result.ok (r, inp')) :
     RestoreStep inp inp' ∧ RawScoped inp'.t.scope r (fun _ => False) := by
-  sorry
+  unfold inductive.Nested.bind at h
+  obtain ⟨ctx, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨t, rest⟩, ht, h⟩ := bind_eq_ok h
+  cases take_terms ht
+  simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
+  obtain ⟨store, _, h⟩ := bind_eq_ok h
+  obtain ⟨v, _, h⟩ := bind_eq_ok h
+  obtain ⟨ck, hck, h⟩ := bind_eq_ok h
+  have hckt : ck.en.t = inp.t := checker_new_terms hck
+  obtain ⟨v1, hv1, h⟩ := bind_eq_ok h
+  rw [vec_clone_ok (fun _ => rfl)] at hv1
+  cases Result.ok_injective hv1
+  obtain ⟨e1, he1, h⟩ := bind_eq_ok h
+  unfold nbe.Engine.initialize_locals at he1
+  obtain ⟨b, -, he1⟩ := bind_eq_ok he1
+  obtain ⟨_, -, he1⟩ := bind_eq_ok he1
+  cases Result.ok_injective he1
+  obtain ⟨v2, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨e2, ck1⟩, hb, h⟩ := bind_eq_ok h
+  obtain ⟨⟨t1, s2⟩, hip, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  unfold check.Checker.into_parts nbe.Engine.into_parts at hip
+  cases Result.ok_injective hip
+  obtain ⟨rb, hrb, hfb⟩ := he
+  obtain ⟨t', hck1, hok', hx, -, hr⟩ := checker_bind_ok (by simpa [hckt] using hok)
+    (by simpa [hckt, alloc.vec.Vec.deref] using hn.2.1.1) (by simpa [alloc.vec.Vec.deref] using hn.1)
+    (by simpa [hckt] using hrb) hb
+  have hs := checker_bind_scopeOnly hb
+  subst hck1
+  simp only [hckt] at hx hs hr
+  refine ⟨⟨rfl, hok', hx, hs⟩, ⟨_, hr, fun i hi => ?_⟩⟩
+  exact bindRaw_scoped hn.2.2.1 (fun j hj => hfb j hj) i hi
 
 /-! ### The `restore` block -/
 
