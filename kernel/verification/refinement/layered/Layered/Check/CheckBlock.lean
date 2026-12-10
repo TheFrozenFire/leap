@@ -53,6 +53,37 @@ theorem block_tail_ok (hbv : BuiltinsValidateFrame) {inX input5 out : parse.Inpu
 
 #print axioms block_tail_ok
 
+private theorem blockMapErrOk {T E F O : Type} {inst : core.ops.function.FnOnce O E F}
+    {r : core.result.Result T E} {f : O} {v : T}
+    (h : core.result.Result.map_err inst r f = Result.ok (.Ok v)) : r = .Ok v := by
+  cases r with
+  | Ok _ => cases Result.ok_injective h; rfl
+  | Err _ =>
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+
+private theorem matchingRecursionFlags {inds : alloc.vec.Vec inductive.Ind} {recursive reflexive : Bool}
+    {it it' : core.slice.iter.Iter inductive.Ind}
+    (hi : core.slice.Slice.iter (alloc.vec.Vec.deref inds) = Result.ok it)
+    (h : core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.any
+      inductive.check_block_with_store.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndBool
+      it (recursive, reflexive) = Result.ok (false, it')) :
+    ∀ i ∈ inds.val, i.recursive = recursive ∧ i.reflexive = reflexive := by
+  unfold core.slice.Slice.iter at hi
+  cases Result.ok_injective hi
+  have hall := any_false (Q := fun i : inductive.Ind => i.recursive = recursive ∧ i.reflexive = reflexive)
+    (p0 := ((recursive, reflexive) : inductive.check_block_with_store.closure)) slice_pops
+    (fun i b c hc => by
+      change inductive.check_block_with_store.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndBool.call_mut
+        (recursive, reflexive) i = Result.ok (b, c) at hc
+      unfold inductive.check_block_with_store.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndBool.call_mut at hc
+      cases hr : i.recursive <;> cases recursive <;> cases hf : i.reflexive <;> cases reflexive <;>
+        (simp_all
+         have hc' := Prod.mk.inj (Result.ok_injective hc)
+         simp_all)) _ _ _ h rfl
+  intro i hi
+  exact hall i (by simpa only [sliceRest, List.drop_zero, vec_deref_val] using hi)
+
 /-- `inductive::check_block` (`inductive.rs:559-602`), up to `generate_nested`, for generated or
 supplied recursors. The closedness and literal checks use the input returned by verdict recording.
 The block's types and supplied recursors are closed, its names distinct and
@@ -140,7 +171,149 @@ theorem check_block_front (hRA : RecursorNamesAuthFrame)
         (r : core.result.Result Unit (error_ast.Error error.Diagnostic)),
         inductive.check_block_literals recorded s2 s3 recursors = Result.ok (r, input1) ∧
         inductive.reserved_recursor_names input1 (alloc.vec.Vec.deref header.names) = Result.ok (recnames, input3) := by
-  sorry
+  unfold inductive.check_block at h
+  obtain ⟨⟨store, recorded⟩, htaken, h⟩ := bind_eq_ok h
+  obtain ⟨⟨answer, after, checked⟩, hblock, h⟩ := bind_eq_ok h
+  simp only [parse.Input.return_package_verdicts, nbe.Store.into_verdicts, bind_ok] at h
+  obtain ⟨hanswer, hout⟩ := Prod.mk.inj (Result.ok_injective h)
+  subst answer
+
+  obtain ⟨henv, hctx, _, _, hframe⟩ :=
+    take_package_store_frame vf hokI hlwI hinstI cached.1 hclosed checks base htaken
+  obtain ⟨hok, hlw, hinst, hE, hnodes, hlevels, hverdict, hholder, _, _⟩ := hframe hEI
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hrecord⟩ := take_package_store_fields htaken
+  have hcache : CachedContextOK recorded := by rw [hrecord]; exact cached
+  have hdep : DepFields recorded input := by rw [hrecord]; exact DepFields.refl _
+  have hbase : recorded.base_verdicts = input.base_verdicts := by rw [hrecord]
+  have hviews : recorded.views = input.views := by rw [hrecord]
+
+  have hbody := hblock
+  unfold inductive.check_block_with_store at hbody
+  obtain ⟨rClosed, hClosed, hbody⟩ := bind_eq_ok hbody
+  cases rClosed with
+  | Err _ => cases Result.ok_injective hbody
+  | Ok _ =>
+  obtain ⟨⟨rLit, input1⟩, hlit, hbody⟩ := bind_eq_ok hbody
+  cases rLit with
+  | Err _ => cases Result.ok_injective hbody
+  | Ok _ =>
+  obtain ⟨henv1, ht1, hp1, hd1, hc1, _, _⟩ := check_block_literals_input hlit
+  obtain ⟨reserved, hreserved, hReserveTail⟩ := bind_eq_ok hbody
+  have hshape : match reserved with
+    | .inl (i, rs, used) => i = input1 ∧ rs = recursors ∧
+        (blockNames inds.val ctors.val (suppliedRecs recursors)).Nodup ∧
+        (∀ n ∈ blockNames inds.val ctors.val (suppliedRecs recursors),
+          env.Environment.taken input1.env n = Result.ok false) ∧
+        ∀ q, SetMem used q ↔ q ∈ blockNames inds.val ctors.val (suppliedRecs recursors)
+    | .inr (r, _, _) => r ≠ .Ok () := by
+    cases recursors <;> simp only [lift, bind_ok] at hreserved <;>
+      obtain ⟨r, hr, hreserved⟩ := bind_eq_ok hreserved <;>
+      cases r <;> cases Result.ok_injective hreserved
+    all_goals first
+      | exact fun h => by cases h
+      | refine ⟨rfl, rfl, ?_⟩
+        simpa [suppliedRecs, vec_deref_val, Array.to_slice, Std.Array.empty] using reserve_names_sound hr
+  rcases reserved with ⟨input2, recursors1, used⟩ | ⟨rBad, _, _⟩
+  · obtain ⟨hinput, hrecords, hnodup, htakenNames, hused⟩ := hshape
+    subst input2 recursors1
+    dsimp only at hReserveTail
+    obtain ⟨i0, hi0, hbody⟩ := bind_eq_ok hReserveTail
+    obtain ⟨rMeta, hMeta, hbody⟩ := bind_eq_ok hbody
+    cases rMeta with
+    | Err _ => cases Result.ok_injective hbody
+    | Ok _ =>
+    obtain ⟨rCtor, hCtor, hbody⟩ := bind_eq_ok hbody
+    cases rCtor with
+    | Err _ => cases Result.ok_injective hbody
+    | Ok _ =>
+    obtain ⟨rNested, _, hbody⟩ := bind_eq_ok hbody
+    cases rNested with
+    | Err _ => cases Result.ok_injective hbody
+    | Ok _ =>
+    obtain ⟨⟨recnames, input3⟩, hreserve, hbody⟩ := bind_eq_ok hbody
+    obtain ⟨rRec, hRec, hbody⟩ := bind_eq_ok hbody
+    cases rRec with
+    | Err _ => cases Result.ok_injective hbody
+    | Ok _ =>
+    obtain ⟨⟨rGenerate, out4, checks1⟩, hgenerate, hbody⟩ := bind_eq_ok hbody
+    rcases rGenerate with ⟨decls, recursive, reflexive, nested, res, ils⟩ | err
+    · obtain ⟨hinds, hctors, hrecs⟩ := check_block_closed_ok hok hClosed
+      have hdec : ∀ c ∈ (alloc.vec.Vec.deref ctors).val,
+          ∃ raw, RawTermDenotes (termCell input1.t.scope) c.d.ty raw := by
+        intro c hc
+        obtain ⟨raw, hraw, _⟩ := hctors c hc
+        exact ⟨raw, ht1.symm ▸ hraw⟩
+      have hUniform := check_ctor_params_sound (by rw [ht1]; exact hok.terms.store) hnp hdec hCtor
+      have hE1 : EnvOK recorded.t input1.env input.context rows := by rwa [henv1, henv]
+      obtain ⟨hlen, hrecFrame, hxNames, hE3⟩ := reserved_recursor_names_ok hreserve hE1
+      have hc3 : input3.context = input.context := by rw [hrecFrame]; exact hc1.trans hctx
+      have hnames3 : ArenaExtends input.env.names input3.env.names := by
+        rwa [henv1, henv] at hxNames
+      obtain ⟨hkn, hnt3, hgood, _⟩ := recursorNamesFrame_of hRA input.context input1 input3
+        (alloc.vec.Vec.deref header.names) recnames (by rwa [henv1, henv]) (by rwa [henv1, henv]) hreserve
+      refine ⟨store, recorded, after, checked, htaken, hblock, hout.symm, henv, hnodes, hlevels, hok, hlw,
+        hinst, hE, hverdict, hholder, hcache, hbase, hviews, hClosed,
+        input3, recnames, out4, decls, recursive, reflexive, nested, res, ils, checks1, i0, used,
+        vec_index_usize_eq hi0, ?_, ?_, ?_, hnodup, ?_, ?_, ?_,
+        by simpa only [vec_deref_val] using hlen, ?_, by rw [hrecFrame]; exact ht1,
+        by rw [hrecFrame]; exact hp1, hnames3, by rwa [hc3], by rwa [hc3, hkn, henv1, henv],
+        hgenerate, ⟨input1, ht1, henv1.trans henv, hp1, hreserve⟩, hnt3, hgood, hused,
+        ?generated, ?supplied, by rw [hrecFrame]; exact hd1.trans hdep, ⟨input1, _, _, _, hlit, hreserve⟩⟩
+      · simpa only [TermClosed, hnodes, vec_deref_val] using hinds
+      · simpa only [TermClosed, hnodes, vec_deref_val] using hctors
+      · cases recursors with
+        | Generated => exact fun _ h => by cases h
+        | Export recs => simpa only [suppliedRecs, TermClosed, hnodes] using hrecs recs rfl
+      · simpa only [henv1, henv] using htakenNames
+      · simpa only [vec_deref_val] using check_ind_metadata_sound hMeta
+      · simpa only [ht1, hnodes, henv1, henv, vec_deref_val] using hUniform
+      · simpa only [vec_deref_val] using check_recursor_names_sound hRec
+      case generated =>
+        intro hRecursors
+        subst recursors
+        obtain ⟨iter, hiter, hbody⟩ := bind_eq_ok hbody
+        obtain ⟨used1, hused1, hbody⟩ := bind_eq_ok hbody
+        obtain ⟨input5, hinstall, hbody⟩ := bind_eq_ok hbody
+        obtain ⟨⟨rVal, input6⟩, hvalidate, hbody⟩ := bind_eq_ok hbody
+        obtain ⟨mapped, hmap, hbody⟩ := bind_eq_ok hbody
+        obtain ⟨hmapped, hp⟩ := Prod.mk.inj (Result.ok_injective hbody)
+        have hafter := (Prod.mk.inj hp).1
+        have hval := blockMapErrOk (hmap.trans (congrArg Result.ok hmapped))
+        subst rVal input6
+        have hm := check_block_with_store_loop_mem _ _ _ hused1
+        unfold SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter
+          core.slice.Slice.iter at hiter
+        cases Result.ok_injective hiter
+        exact ⟨used1, input5, by simpa only [sliceRest, List.drop_zero, alloc.vec.Vec.val] using hm, hinstall, hvalidate⟩
+      case supplied =>
+        intro recs hRecursors
+        subst recursors
+        obtain ⟨iter, hiter, hbody⟩ := bind_eq_ok hbody
+        obtain ⟨⟨bad, iter'⟩, hany, hbody⟩ := bind_eq_ok hbody
+        cases bad with
+        | true =>
+          obtain ⟨_, -, hbody⟩ := bind_eq_ok hbody
+          obtain ⟨_, -, hbody⟩ := bind_eq_ok hbody
+          cases Result.ok_injective hbody
+        | false =>
+          have hflags := matchingRecursionFlags hiter hany
+          obtain ⟨⟨rVer, input5⟩, hverify, hbody⟩ := bind_eq_ok hbody
+          obtain ⟨mapped, hmap, hbody⟩ := bind_eq_ok hbody
+          cases mapped with
+          | Err _ => cases Result.ok_injective hbody
+          | Ok u =>
+            cases u
+            have hverified := blockMapErrOk hmap
+            obtain ⟨input6, hinstall, hbody⟩ := bind_eq_ok hbody
+            obtain ⟨⟨rVal, input7⟩, hvalidate, hbody⟩ := bind_eq_ok hbody
+            obtain ⟨mv, hmv, hbody⟩ := bind_eq_ok hbody
+            obtain ⟨hmv', hp⟩ := Prod.mk.inj (Result.ok_injective hbody)
+            have hval := blockMapErrOk (hmv.trans (congrArg Result.ok hmv'))
+            have hafter := (Prod.mk.inj hp).1
+            subst rVer rVal input7
+            exact ⟨hflags, input5, input6, hverify, hinstall, hvalidate⟩
+    · cases Result.ok_injective hbody
+  · exact False.elim (hshape (Prod.mk.inj (Result.ok_injective hReserveTail)).1)
 
 #print axioms check_block_front
 
