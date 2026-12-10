@@ -1,4 +1,5 @@
 import Layered.Stateful.DagTypes
+import Layered.Stateful.DagHost
 import Layered.Stateful.Module
 import Layered.Stateful.ModuleImport
 import Layered.Stateful.StepSim
@@ -11,10 +12,9 @@ import LeapRefinement.Host.Concurrent
 
 Outlines M6d (`stateful-layer-m6.md` §§4.1–4.2) against the rank-based site order
 `InvImage (· < ·) W.rank` over `Model.Module.Dag` (`DagTransition`, `dag_model_sound`):
-1. M6 ABI/call/event/transcript surface (`AbiModuleArg`, `CallM6`, `EventM6`, `TranscriptM6`),
-   `RunsM6` (`HostStateM6`, `HostObsM6`, `DrawOwner`, `WriteBootstrapBytes`, `LoadBootstrapStep`,
-   `StepSessionM6`, `StepGraphM6`, `ExecPinnedM6`, `receiverAccessM6`, `held_owners_distinct`,
-   `thaw_in_run`, `CallM6.entry`, `InventoryModeledM6`).
+1. The serial step graph (`StepSessionM6`, `StepGraphM6`, `ExecPinnedM6`, `held_owners_distinct`), `RunsM6`
+   over the concurrent host `ExecToConcurrentM6` (`Layered.Stateful.DagHost`), `thaw_in_run`, `CallM6.entry`,
+   `InventoryModeledM6`. The call surface is in `Layered.Stateful.DagTypes`.
 2. Open-checkpoint tracking (`OpenCp`, `cpStep`, `cpStackAt`, `OwnsModule`, `IsRollbackAtM6`,
    `RollsBackToM6`), rank-based causal wiring `DagWiring F`, `HasBlake3CollisionM6`, `ReadableM6`,
    `ReadableDag`, rank-terminating settled-declaration pass (`AcceptedStateM6`, `stepOwn`,
@@ -242,10 +242,9 @@ inductive ExecPinnedM6 (b : BuildIdentity) : List CallEventM6 → Prop where
   | nil : b.kernel = extractedImage → ExecPinnedM6 b []
   | snoc : ExecPinnedM6 b p → StepGraphM6 (endStateM6 p) ev → ExecPinnedM6 b (p ++ [ev])
 
-/-- M6 execution predicate over `ExecPinnedM6` (`stateful-layer-m6.md` §4.1). -/
+/-- The transcripts of one process's runs of build `b`: the returns of a concurrent host run. -/
 def RunsM6 (b : BuildIdentity) (tr : TranscriptM6) : Prop :=
-  b.kernel = extractedImage ∧
-  ∃ p, ExecPinnedM6 b p ∧ tr = p.map fun ev => ⟨ev.call, ev.ret⟩
+  ∃ pref, (∃ σ, ExecToConcurrentM6 b pref σ) ∧ tr = pref.map fun ev => ⟨ev.call, ev.ret⟩
 
 /-- The owners of checkpoints the caller currently holds in `st`. -/
 def heldOwners (st : HostStateM6) (o : U64) : Prop :=
