@@ -603,7 +603,7 @@ private theorem generation_rows_kept {ev ev' : env.Environment} {rows rows' : U3
   have hr := Result.ok_injective ((hE.map n).symm.trans hd)
   exact ⟨d, (hE'.map n).trans (congrArg Result.ok (hSub n d hr)), RowKept.refl d⟩
 
-private theorem GenerationCheckInput.afterDeclare {inp out : parse.Input} {checks : nbe.Store}
+theorem GenerationCheckInput.afterDeclare {inp out : parse.Input} {checks : nbe.Store}
     {rows rows' : U32 → Option env.Decl} (h : GenerationCheckInput inp checks rows)
     (hEnv : EnvOK out.t out.env out.context rows')
     (hLive : EnvOK out.t out.env synthetic.Context.LIVE rows') (hSub : ∀ n d, rows n = some d → rows' n = some d)
