@@ -61,7 +61,10 @@ private theorem single_growth {L : verified_arena.Arena level_ast.Univ} {a b : s
     (hv : RawTermDenotes (termCell a) v tv)
     (call : scope_backend.Storage.single a e v depth = Result.ok (o, b)) :
     StorageGrowth a b := by
-  sorry
+  obtain ⟨args, hargs⟩ := values_args hok.values
+  have result := scope_engine_subst_sound (growthStoreContract L args) v a e depth o b call
+    te tv ⟨hok, hargs⟩ he hv
+  exact result.2.1.2
 
 private theorem many_growth {L : verified_arena.Arena level_ast.Univ} {a b : scope_backend.Storage}
     {e : U32} {vs : alloc.vec.Vec U32} {o : Option U32} {te : RawTerm} {args : List RawTerm}

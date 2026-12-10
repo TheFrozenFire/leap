@@ -135,6 +135,9 @@ theorem vec_pop_spec {v v' : alloc.vec.Vec U32} {o : Option U32}
     rw [hv]
     simp
 
+/-- The walk of `inductive::has_occ`. Every handle still to visit denotes a term: `view_node` reads a
+`Const`/`Nat`/`Str` tag without decoding its payload, so a `TermStoreWF` store alone does not make each
+visited leaf a `termCell`. The root's denotation supplies it, and each child's comes from its parent's. -/
 private theorem has_occ_loop_ok {names : Slice U32} {t : term.Terms} {natLit strLit : Bool}
     (hw : TermStoreWF t.scope) :
     ∀ (todo : alloc.vec.Vec U32)
@@ -142,6 +145,7 @@ private theorem has_occ_loop_ok {names : Slice U32} {t : term.Terms} {natLit str
       (out : Bool × alloc.vec.Vec U32 ×
         std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global),
       inductive.has_occ_walk_loop names todo t seen natLit strLit = Result.ok out → out.1 = false →
+      (∀ x ∈ todo.val, ∃ raw, RawTermDenotes (termCell t.scope) x raw) →
       WalkOK (termCell t.scope) (NodeClean names.val (¬ natLit = true) (¬ strLit = true))
         seen todo.val →
       ∃ F : U32 → Prop, (∀ x, SetMem seen x → F x) ∧ (∀ x ∈ todo.val, F x) ∧

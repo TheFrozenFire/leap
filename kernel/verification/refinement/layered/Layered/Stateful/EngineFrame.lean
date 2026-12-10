@@ -322,40 +322,90 @@ theorem exception_keeps_key {en en' : nbe.Engine} {f : nbe.Failure} {err : error
     (h : nbe.diagnostic.exception en f = .ok (err, en')) : NamesKey.of en' = NamesKey.of en := by
   exact namesKey_of_eq (Kernel.nbe.diagnostic.exception.key_kept _ _ _ _ h rfl).2
 
+/-- `Engine.take_failure` only rewrites the failure slot. -/
+private theorem takeFailureKeepsKey {en en' : nbe.Engine} {f : nbe.Failure}
+    (h : nbe.Engine.take_failure en = .ok (f, en')) : NamesKey.of en' = NamesKey.of en := by
+  unfold nbe.Engine.take_failure at h
+  rcases hfo : en.failure with _ | pending
+  · simp [core.option.Option.take, core.option.Option.expect, hfo] at h
+  · simp [core.option.Option.take, core.option.Option.expect, hfo] at h
+    obtain ⟨rfl, rfl⟩ := h
+    rfl
 /-- `diagnostic::verdict` keeps the engine's fixed parts on every path. Route: `take_failure` keeps the key (it only takes the failure) and `impl.wanted` returns no engine; `exception_keeps_key`. -/
 theorem diagnostic_verdict_keeps_key {T : Type} {en en' : nbe.Engine} {r : core.result.Result T nbe.Fail} {r' : core.result.Result T (error_ast.Error error.Diagnostic)}
     (h : nbe.diagnostic.verdict en r = .ok (r', en')) : NamesKey.of en' = NamesKey.of en := by
-  sorry
+  unfold nbe.diagnostic.verdict at h
+  cases r with
+  | Ok a =>
+    dsimp only at h
+    obtain ⟨rfl, rfl⟩ := Result.ok_injective h
+    rfl
+  | Err f =>
+    obtain ⟨⟨failure, en1⟩, h1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨o, ho, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    dsimp only at h
+    have hkey1 : NamesKey.of en1 = NamesKey.of en := takeFailureKeepsKey h1
+    by_cases hb : core.option.Option.is_some o = true
+    · simp only [hb] at h
+      obtain ⟨d, hd, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨rfl, rfl⟩ := Result.ok_injective h
+      exact hkey1
+    · simp only [hb] at h
+      obtain ⟨⟨error1, en2⟩, h2, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨⟨o1, back⟩, h3, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      have hkey2 : NamesKey.of en2 = NamesKey.of en1 := exception_keeps_key h2
+      match o1 with
+      | none =>
+        obtain ⟨error3, h4, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        obtain ⟨rfl, rfl⟩ := Result.ok_injective h
+        exact hkey2.trans hkey1
+      | some lctx =>
+        obtain ⟨lc, h4, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        obtain ⟨error3, h5, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        obtain ⟨rfl, rfl⟩ := Result.ok_injective h
+        exact hkey2.trans hkey1
 
 /-- `Engine.read_back` keeps the engine's fixed parts. Route: `engine_quote_keeps_key`, `diagnostic_verdict_keeps_key`. -/
 theorem engine_read_back_keeps_key {en en' : nbe.Engine} {v : nbe.V} {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
     (h : nbe.Engine.read_back en v = .ok (r, en')) : NamesKey.of en' = NamesKey.of en := by
-  sorry
+  unfold nbe.Engine.read_back at h
+  obtain ⟨⟨r1, en1⟩, h1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  exact (diagnostic_verdict_keeps_key h).trans (engine_quote_keeps_key h1)
 
 /-- `Engine.weak_head` keeps the engine's fixed parts. Route: `engine_whnf_keeps_key`, `diagnostic_verdict_keeps_key`. -/
 theorem engine_weak_head_keeps_key {en en' : nbe.Engine} {v : nbe.V} {r : core.result.Result nbe.V (error_ast.Error error.Diagnostic)}
     (h : nbe.Engine.weak_head en v = .ok (r, en')) : NamesKey.of en' = NamesKey.of en := by
-  sorry
+  unfold nbe.Engine.weak_head at h
+  obtain ⟨⟨r1, en1⟩, h1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  exact (diagnostic_verdict_keeps_key h).trans (engine_whnf_keeps_key h1)
 
 /-- `Engine.types_agree` keeps the engine's fixed parts. Route: `engine_conv_types_keeps_key`, `diagnostic_verdict_keeps_key`. -/
 theorem engine_types_agree_keeps_key {en en' : nbe.Engine} {x y : nbe.V} {r : core.result.Result Bool (error_ast.Error error.Diagnostic)}
     (h : nbe.Engine.types_agree en x y = .ok (r, en')) : NamesKey.of en' = NamesKey.of en := by
-  sorry
+  unfold nbe.Engine.types_agree at h
+  obtain ⟨⟨r1, en1⟩, h1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  exact (diagnostic_verdict_keeps_key h).trans (engine_conv_types_keeps_key h1)
 
 /-- `Engine.eval_term` keeps the engine's fixed parts. Route: `engine_eval_keeps_key`, `diagnostic_verdict_keeps_key`. -/
 theorem engine_eval_term_keeps_key {en en' : nbe.Engine} {e : U32} {r : core.result.Result nbe.V (error_ast.Error error.Diagnostic)}
     (h : nbe.Engine.eval_term en e = .ok (r, en')) : NamesKey.of en' = NamesKey.of en := by
-  sorry
+  unfold nbe.Engine.eval_term at h
+  obtain ⟨⟨r1, en1⟩, h1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  exact (diagnostic_verdict_keeps_key h).trans (engine_eval_keeps_key h1)
 
 /-- `Engine.infer_term` keeps the engine's fixed parts. Route: `engine_infer_keeps_key`, `diagnostic_verdict_keeps_key`. -/
 theorem engine_infer_term_keeps_key {en en' : nbe.Engine} {ck : Bool} {e : U32} {r : core.result.Result nbe.V (error_ast.Error error.Diagnostic)}
     (h : nbe.Engine.infer_term en ck e = .ok (r, en')) : NamesKey.of en' = NamesKey.of en := by
-  sorry
+  unfold nbe.Engine.infer_term at h
+  obtain ⟨⟨r1, en1⟩, h1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  exact (diagnostic_verdict_keeps_key h).trans (engine_infer_keeps_key h1)
 
 /-- `Engine.level_of_sort` keeps the engine's fixed parts. Route: `engine_sort_level_keeps_key`, `diagnostic_verdict_keeps_key`. -/
 theorem engine_level_of_sort_keeps_key {en en' : nbe.Engine} {v : nbe.V} {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
     (h : nbe.Engine.level_of_sort en v = .ok (r, en')) : NamesKey.of en' = NamesKey.of en := by
-  sorry
+  unfold nbe.Engine.level_of_sort at h
+  obtain ⟨⟨r1, en1⟩, h1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  exact (diagnostic_verdict_keeps_key h).trans (engine_sort_level_keeps_key h1)
 
 /-- The name frame of `Engine.eval`. -/
 theorem engine_eval_names_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
@@ -1855,6 +1905,42 @@ theorem engine_check_decl_value_phys_frame {rows : U32 → Option env.Decl} {en 
     (∀ err, r = .Err err → ErrorPhysOK err en'.env.names) := by
   sorry
 
+/-- `verdict` returns `.Ok a` only for an `.Ok a` input. -/
+private theorem verdictRes {T : Type} {en en' : nbe.Engine}
+    {r : core.result.Result T nbe.Fail}
+    {r' : core.result.Result T (error_ast.Error error.Diagnostic)}
+    (h : nbe.diagnostic.verdict en r = .ok (r', en')) {a : T} (hr : r' = .Ok a) :
+    r = .Ok a := by
+  unfold nbe.diagnostic.verdict at h
+  cases r with
+  | Ok b =>
+    dsimp only at h
+    have hp : core.result.Result.Ok b = r' := congrArg Prod.fst (Result.ok_injective h)
+    rw [← hp] at hr
+    cases hr
+    rfl
+  | Err f =>
+    obtain ⟨⟨failure, en1⟩, h1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨o, ho, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    dsimp only at h
+    by_cases hb : core.option.Option.is_some o = true
+    · simp only [hb] at h
+      obtain ⟨d, hd, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨rfl, rfl⟩ := Result.ok_injective h
+      cases hr
+    · simp only [hb] at h
+      obtain ⟨⟨error1, en2⟩, h2, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨⟨o1, back⟩, h3, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      match o1 with
+      | none =>
+        obtain ⟨error3, h4, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        obtain ⟨rfl, rfl⟩ := Result.ok_injective h
+        cases hr
+      | some lctx =>
+        obtain ⟨lc, h4, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        obtain ⟨error3, h5, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        obtain ⟨rfl, rfl⟩ := Result.ok_injective h
+        cases hr
 /-- Name-blind `Engine.read_back`: preserves `EngineTermsPhysOK`, `TermsPrefix`, and output bound. 
 Route: `quote_terms_phys_frame`, then `diagnostic_verdict_terms_phys_frame` (on `Ok` the verdict returns the quoted handle and the engine unchanged). -/
 theorem engine_read_back_terms_phys_frame {en en' : nbe.Engine}
@@ -1862,7 +1948,12 @@ theorem engine_read_back_terms_phys_frame {en en' : nbe.Engine}
     (hp : EngineTermsPhysOK en) (h : nbe.Engine.read_back en v = .ok (r, en')) :
     EngineTermsPhysOK en' ∧ TermsPrefix en.t en'.t ∧
     (∀ e, r = .Ok e → e.val < termLen en'.t.scope) := by
-  sorry
+  unfold nbe.Engine.read_back at h
+  obtain ⟨⟨r1, en1⟩, h1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨hp1, hpre1, hb1⟩ := quote_terms_phys_frame hp h1
+  obtain ⟨hp2, hpre2⟩ := diagnostic_verdict_terms_phys_frame (en := en1) hp1 h
+  refine ⟨hp2, hpre1.trans hpre2, fun e he => ?_⟩
+  exact lt_of_lt_of_le (hb1 e (verdictRes h he)) (prefixTermLen hp1 hp2 hpre2)
 
 /-- `Engine.read_back` preserves `EnginePhysOK`, `TermsPrefix`, and `ErrorPhysOK` on `Err`. -/
 theorem engine_read_back_phys_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
@@ -1879,7 +1970,13 @@ theorem engine_weak_head_terms_phys_frame {en en' : nbe.Engine}
     {v : nbe.V} {r : core.result.Result nbe.V (error_ast.Error error.Diagnostic)}
     (hp : EngineTermsPhysOK en) (h : nbe.Engine.weak_head en v = .ok (r, en')) :
     EngineTermsPhysOK en' ∧ TermsPrefix en.t en'.t := by
-  sorry
+  unfold nbe.Engine.weak_head at h
+  obtain ⟨⟨r1, en1⟩, h1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨hp1, hkey⟩ := engine_whnf_terms_phys_frame hp h1
+  obtain ⟨hp2, hpre2⟩ := diagnostic_verdict_terms_phys_frame (en := en1) hp1 h
+  refine ⟨hp2, ?_⟩
+  rw [← hkey]
+  exact hpre2
 
 /-- `Engine.weak_head` preserves `EnginePhysOK`, `TermsPrefix`, and `ErrorPhysOK` on `Err`. -/
 theorem engine_weak_head_phys_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
@@ -1895,7 +1992,16 @@ theorem engine_types_agree_terms_phys_frame {en en' : nbe.Engine}
     {x y : nbe.V} {r : core.result.Result Bool (error_ast.Error error.Diagnostic)}
     (hp : EngineTermsPhysOK en) (h : nbe.Engine.types_agree en x y = .ok (r, en')) :
     EngineTermsPhysOK en' ∧ TermsPrefix en.t en'.t := by
-  sorry
+  unfold nbe.Engine.types_agree at h
+  obtain ⟨⟨r1, en1⟩, h1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  have hsl := nbe.Engine.conv_types.phys_kept en.t en x y (r1, en1) h1 hp.terms hp.keeps
+  obtain ⟨-, hkeeps⟩ := hsl
+  have hp1 := EngineTermsPhysOK.of_keeps hp.terms hkeeps
+  have hkey : en1.t = en.t := hkeeps.1
+  obtain ⟨hp2, hpre2⟩ := diagnostic_verdict_terms_phys_frame (en := en1) hp1 h
+  refine ⟨hp2, ?_⟩
+  rw [← hkey]
+  exact hpre2
 
 /-- `Engine.types_agree` preserves `EnginePhysOK`, `TermsPrefix`, and `ErrorPhysOK` on `Err`. -/
 theorem engine_types_agree_phys_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
@@ -2389,7 +2495,16 @@ theorem engine_level_of_sort_terms_phys_frame {en en' : nbe.Engine} {v : nbe.V}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
     (hp : EngineTermsPhysOK en) (h : nbe.Engine.level_of_sort en v = .ok (r, en')) :
     EngineTermsPhysOK en' ∧ TermsPrefix en.t en'.t := by
-  sorry
+  unfold nbe.Engine.level_of_sort at h
+  obtain ⟨⟨r1, en1⟩, h1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  have hsl := nbe.Engine.sort_level.phys_kept en.t en v (r1, en1) h1 hp.terms hp.keeps
+  obtain ⟨-, hkeeps⟩ := hsl
+  have hp1 := EngineTermsPhysOK.of_keeps hp.terms hkeeps
+  have hkey : en1.t = en.t := hkeeps.1
+  obtain ⟨hp2, hpre2⟩ := diagnostic_verdict_terms_phys_frame (en := en1) hp1 h
+  refine ⟨hp2, ?_⟩
+  rw [← hkey]
+  exact hpre2
 
 /-- Name-blind `Checker.infer`: preserves `EngineTermsPhysOK` and `TermsPrefix` on both `Ok` and
 `Err` with zero `TermNamesIn` premise. Route: `engine_infer_term_terms_phys_frame`; on `Ok`,
