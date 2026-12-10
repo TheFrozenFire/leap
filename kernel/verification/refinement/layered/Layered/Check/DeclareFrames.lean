@@ -2617,6 +2617,51 @@ theorem declare_ok_cases {inp inp' : parse.Input} {d : declaration.Declaration}
     · exact .inr ⟨hm, names, types, hnames, hr⟩
     · exact absurd (hfresh key hkey) hpres
 
+private theorem quotient_declare_outer_eq {i o d kind}
+    (h : quotient.declare i d kind = Result.ok (.Ok (), o)) : InputOuterEq o i := by
+  have displayLoop (input : parse.Input) : ∀ key (out : U32 × parse.Input),
+      parse.views.Input.display input key = Result.ok out → InputOuterEq out.2 input := by
+    partial_induct parse.views.Input.display
+    intro loop ih key out h
+    unwind h
+    all_goals first
+      | (cases Result.ok_injective h; exact InputOuterEq.refl _)
+      | (have frame := ih _ _ (by assumption)
+         cases Result.ok_injective h
+         exact frame)
+  have display {i o key name'}
+      (h : parse.views.Input.display_name i key = Result.ok (name', o)) : InputOuterEq o i := by
+    unfold parse.views.Input.display_name at h
+    unwind h
+    all_goals first
+      | exact displayLoop _ _ _ h
+      | (cases Result.ok_injective h; exact InputOuterEq.refl _)
+  have named {i o text n}
+      (h : quotient.prerequisite i text = Result.ok (n, o)) : InputOuterEq o i := by
+    unfold quotient.prerequisite at h
+    unwind h
+    all_goals (cases Result.ok_injective h; exact InputOuterEq.refl _)
+  obtain ⟨_, _, first, _, selected, _, afterMk, _, afterEq, _, checked, t, _, _, shown, _, pick, atMk, _, _, atEq,
+    _, _, _, primitive, _, _, inserted⟩ := quotient_declare_calls h
+  have firstFrame : InputOuterEq first i := by
+    rcases shown with ⟨_, rfl, _⟩ | ⟨_, call⟩
+    · exact InputOuterEq.refl _
+    · exact display call
+  have choiceFrame : InputOuterEq selected first := by
+    rcases pick with ⟨_, _, rfl⟩ | ⟨_, call⟩
+    · exact InputOuterEq.refl _
+    · exact named call
+  have checkedFrame : InputOuterEq checked afterEq := by
+    rw [quotient_primitive_frame primitive]
+    exact InputOuterEq.refl _
+  have install : parse.Input.insert_decl {checked with t} d = Result.ok (.Ok (), o) := by
+    simpa only [parse.Input.insert_decl, lift, alloc.sync.Arc.new, bind_ok] using inserted
+  have insertedFrame : InputOuterEq o checked := by
+    rw [(insert_decl_frame install).1]
+    exact InputOuterEq.refl _
+  exact insertedFrame.trans (checkedFrame.trans ((named atEq).trans ((named atMk).trans (choiceFrame.trans firstFrame))))
+
+set_option maxHeartbeats 2600000 in
 /-- Proved `declare_inner` framing across ALL 7 arms (`Axiom`, `Definition`, `Theorem`, `Opaque`,
 `Inductive`, `Quotient`, `MutualDefinitions`) and identical redeclaration: preserves `views`,
 `transaction`, and `transaction_failed` with ZERO external `hNoMod'` assumption. -/
@@ -2628,7 +2673,118 @@ theorem declare_inner_views_frame
     (h : declaration.Input.declare_inner inp d = Result.ok (.Ok (), inp1)) :
     inp1.views = inp.views ∧ inp1.transaction = inp.transaction ∧
     inp1.transaction_failed = inp.transaction_failed := by
-  sorry
+  clear hMapErr1
+  have install {i o decl value thm fp r}
+      (call : parse.Input.install i decl value thm fp = Result.ok (r, o)) :
+      o.views = i.views ∧ o.transaction = i.transaction ∧ o.transaction_failed = i.transaction_failed := by
+    have insertArc {i o decl r} (h : parse.Input.insert_decl_arc i decl = Result.ok (r, o)) :
+        InputOuterEq o i := by
+      have insert : parse.Input.insert_decl i decl = Result.ok (r, o) := by
+        simpa only [parse.Input.insert_decl, lift, alloc.sync.Arc.new, bind_ok] using h
+      rw [(insert_decl_frame insert).1]
+      exact InputOuterEq.refl _
+    have insert {i o decl r} (h : parse.Input.insert_decl i decl = Result.ok (r, o)) :
+        InputOuterEq o i := by
+      rw [(insert_decl_frame h).1]
+      exact InputOuterEq.refl _
+    unfold parse.Input.install at call
+    obtain ⟨admissible, _, call⟩ := bind_eq_ok call
+    cases admissible with
+    | Err _ =>
+      cases Result.ok_injective call
+      exact ⟨rfl, rfl, rfl⟩
+    | Ok _ =>
+    obtain ⟨badPrefix, _, call⟩ := bind_eq_ok call
+    split at call
+    · unwind call
+      cases Result.ok_injective call
+      exact ⟨rfl, rfl, rfl⟩
+    · obtain ⟨occupied, _, call⟩ := bind_eq_ok call
+      split at call
+      · unwind call
+        cases Result.ok_injective call
+        exact ⟨rfl, rfl, rfl⟩
+      · obtain ⟨closed, _, call⟩ := bind_eq_ok call
+        cases closed with
+        | Err _ =>
+          cases Result.ok_injective call
+          exact ⟨rfl, rfl, rfl⟩
+        | Ok _ =>
+        obtain ⟨checked, valueCall, call⟩ := bind_eq_ok call
+        cases checked with
+        | inr err =>
+          have same : err.2 = i := by
+            unwind valueCall
+            all_goals (cases Result.ok_injective valueCall <;> rfl)
+          cases Result.ok_injective call
+          exact same ▸ ⟨rfl, rfl, rfl⟩
+        | inl v =>
+        obtain ⟨uninterpreted, _, call⟩ := bind_eq_ok call
+        obtain ⟨stage, checked, call⟩ := bind_eq_ok call
+        let stageInput : _root_.Sum (parse.Input × env.Kind × Option U32)
+            (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input) → parse.Input :=
+          Sum.elim Prod.fst Prod.snd
+        have stageFrame : InputOuterEq (stageInput stage) i := by
+          unwind checked using [check_dependencies_install_core, check_universe_scope_install_core,
+            check_uninterpreted_expr_install_core]
+          all_goals first
+            | (cases Result.ok_injective checked; clear_steps; simp_all only [stageInput, Sum.elim_inl, Sum.elim_inr, InputInstallCoreEq, InputOuterEq, and_self]; done)
+            | (cases kindEq : decl.kind <;> try simp only [kindEq, bind_ok] at checked)
+          all_goals
+            unwind checked using [check_uninterpreted_expr_install_core, check_universe_scope_install_core]
+            cases Result.ok_injective checked
+            clear_steps
+            simp_all only [stageInput, Sum.elim_inl, Sum.elim_inr, InputInstallCoreEq, InputOuterEq, and_self, not_true_eq_false]
+        cases stage with
+        | inr err =>
+          rcases err with ⟨_, mid⟩
+          cases Result.ok_injective call
+          exact stageFrame.vtf
+        | inl state =>
+        rcases state with ⟨mid, kind, value⟩
+        obtain ⟨_, _, call⟩ := bind_eq_ok call
+        obtain ⟨identified, identityCall, call⟩ := bind_eq_ok call
+        have identityFrame : match identified with
+          | .inl (ready, _) => InputOuterEq ready mid
+          | .inr (_, ready) => InputOuterEq ready mid := by
+          unwind identityCall using [fingerprint_of_install_core]
+          all_goals (cases Result.ok_injective identityCall; clear_steps; simp_all only [InputInstallCoreEq, InputOuterEq, and_self])
+        cases identified with
+        | inr err =>
+          rcases err with ⟨_, ready⟩
+          cases Result.ok_injective call
+          exact (identityFrame.trans stageFrame).vtf
+        | inl ready =>
+          rcases ready with ⟨before, identity⟩
+          have lastFrame : o.views = before.views ∧ o.transaction = before.transaction ∧
+              o.transaction_failed = before.transaction_failed := by
+            unwind call using [insertArc, insert]
+            all_goals (cases Result.ok_injective call; clear_steps; simp_all only [InputOuterEq, and_self])
+          exact ⟨lastFrame.1.trans (identityFrame.trans stageFrame).vtf.1,
+            lastFrame.2.1.trans (identityFrame.trans stageFrame).vtf.2.1,
+            lastFrame.2.2.trans (identityFrame.trans stageFrame).vtf.2.2⟩
+  have finish {i o r} (h : parse.Input.finish_package i r = Result.ok (.Ok (), o)) :
+      InputOuterEq o i := by
+    unfold parse.Input.finish_package at h
+    unwind h
+    all_goals (cases Result.ok_injective h <;> exact InputOuterEq.refl _)
+  rcases declare_inner_arms h with ⟨_, rfl⟩ | ⟨_, arm⟩
+  · exact ⟨rfl, rfl, rfl⟩
+  · cases d with
+    | Axiom _ _ =>
+      obtain ⟨_, _, run⟩ := arm
+      exact install run
+    | Definition _ _ _ _ | Theorem _ _ | Opaque _ _ _ =>
+      obtain ⟨_, _, _, run⟩ := arm
+      exact install run
+    | Inductive _ =>
+      obtain ⟨_, run, last⟩ := arm
+      exact ((finish last).trans (inductive_add_typed_outer_eq run)).vtf
+    | Quotient _ _ =>
+      obtain ⟨_, _, _, _, _, _, _, run, last⟩ := arm
+      exact ((finish last).trans (quotient_declare_outer_eq run)).vtf
+    | MutualDefinitions _ _ =>
+      exact (mutual_definition_block_outer_eq arm).1.vtf
 
 /-- `declaration.Input.declare` on acceptance with no module active: `declare_ok_cases` without the
 registration, the views kept and the transaction live. -/
