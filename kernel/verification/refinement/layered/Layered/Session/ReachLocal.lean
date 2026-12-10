@@ -1,7 +1,8 @@
 import LeapRefinement.Session.Queries
 import LeapRefinement.Session.Declare
 import Layered.Session.Core
-import Layered.Check.PoolReaders
+import Layered.Check.StorePool
+import Layered.Check.PooledNameRows
 import Layered.Check.PoolRelease
 
 /-!
