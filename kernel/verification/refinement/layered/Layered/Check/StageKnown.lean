@@ -97,7 +97,13 @@ theorem known_spellings {inp : parse.Input} {rows : U32 → Option env.Decl}
     (cache : CachedContextOK inp) (table : EnvRows inp.env rows) (unpacked : inp.env.name_map.flat = none) (route : SpellingRouteTotal inp) :
     ∀ (i : Nat) (text : Str) (o : Option U32), (knownTexts.map toStr)[i]? = some text →
       (knownOptions inp.context.known)[i]? = some o → parse.views.Input.spelling inp text = Result.ok o := by
-  sorry
+  intro i text o htext hi
+  have fixed := known_spelling (List.mem_of_getElem? htext)
+  obtain ⟨result, spelling⟩ := spelling_returns table (NameMapTotal.of_unpacked unpacked) route fixed
+  have resolved := cache.2.2.2 text fixed result spelling
+  rw [cache.1 i text o htext hi] at resolved
+  rw [← Result.ok_injective resolved] at spelling
+  exact spelling
 
 /-- The known constants a package capture records are the spellings of their texts at the input it hands on. -/
 theorem PackageCapture.spellings {entry : parse.Input} {checks : nbe.Store} (p : PackageCapture entry checks) (T : CacheTracked entry)
