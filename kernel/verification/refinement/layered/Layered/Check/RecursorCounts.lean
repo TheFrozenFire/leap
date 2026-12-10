@@ -25,6 +25,20 @@ def CountsBelow (d : env.Decl) : Prop :=
   ∀ p i m n rules k ind, d.kind = .Recursor p i m n rules k ind →
     p.val ≤ 2 ^ 32 ∧ i.val < 2 ^ 32 ∧ m.val ≤ 2 ^ 32 ∧ n.val < 2 ^ 32
 
+/-- Strictly increasing `U32` handles: at most `2 ^ 32` of them. -/
+theorem length_le_of_pairwise_handles {qs : List (U32 × RawTerm)}
+    (hp : qs.Pairwise (fun a b => a.1.val < b.1.val)) : qs.length ≤ 2 ^ 32 := by
+  have hl := pairwise_lt_length_le (l := qs.map fun q => q.1.val) (N := 2 ^ 32)
+    (by rw [List.pairwise_map]; exact hp)
+    (by intro n hn; obtain ⟨q, -, rfl⟩ := List.mem_map.mp hn; scalar_tac)
+  simpa using hl
+
+theorem length_le_flatMap_info (Is : List (List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm))) :
+    Is.length ≤ (Is.flatMap fun iq => iq.1 ++ [iq.2.1, iq.2.2]).length := by
+  induction Is with
+  | nil => simp
+  | cons iq Is ih => simp only [List.flatMap_cons, List.length_append, List.length_cons]; omega
+
 /-- The bound gives the value gate's `RecursorCountSite.PhysicalLength` premises (`n.val ≤ (2 ^ 63 - 1) / 4`) for the
 four counts, under which the site's sums are exact. -/
 theorem CountsBelow.physical {d : env.Decl} (h : CountsBelow d) {p i m n : Usize} {rules : alloc.vec.Vec env.Rule}
@@ -33,6 +47,56 @@ theorem CountsBelow.physical {d : env.Decl} (h : CountsBelow d) {p i m n : Usize
   obtain ⟨hp, hi, hm, hn⟩ := h p i m n rules k ind hk
   omega
 
+include hF in
+/-- In an accepted `recursor_declarations` run, each generated recursor's parameter, index, motive and minor counts
+are at most `2 ^ 32`. -/
+theorem recursor_declarations_counts {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {inds : Slice inductive.Ind}
+    {ctors : Slice inductive.Ctor} {shapes : Slice (alloc.vec.Vec (Option (U32 × Usize)))}
+    {recnames recps levels : Slice U32} {k : Bool} {elim : U32} {decls : alloc.vec.Vec env.Decl}
+    (h : inductive.recursor_declarations ck inds ctors shapes recnames recps levels k elim = Result.ok (.Ok decls, ck'))
+    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
+    (htys : ∀ i ∈ inds.val, i.d.ty.val < termLen ck.en.t.scope)
+    {crs : List (inductive.Ctor × RawTerm × List (Option (RawTerm × Nat)))}
+    (hcr : List.Forall₂ (CtorRaw ck.en.t.scope) (ctors.val.zip shapes.val) crs)
+    (hlen : ctors.val.length = shapes.val.length) (hnames : inds.val.length ≤ recnames.val.length)
+    (hcls : ∀ i ∈ inds.val, RawScoped ck.en.t.scope i.d.ty (fun _ => False))
+    (hgI : GadgetsInv ck.en.t rows ck.gadgets) :
+    ∀ d ∈ decls.val, CountsBelow d := by
+  obtain ⟨_, self, i0, pqs, infos, Is, qsM, _, ms, _, opens, Miv, _,
+    -, -, -, -, -, -, -, -, hPvLen, -, -, -, hMC, hII, -, hqsM, hminEq, hMivVar, -, hMivLt, -, -, -,
+    hpw, hDeclOut, -⟩ :=
+    recursor_declarations_ok hF h hinv ho htys hcr hlen hnames hcls hgI
+  intro d hd
+  unfold CountsBelow
+  intro p i m n rules kk ind hk
+  obtain ⟨ik, hik, iq, -, -, -, -, -, -, rules', hkind, -⟩ := forall₂_mem_left' hDeclOut hd
+  rw [hkind] at hk
+  injection hk with hp hi hm hn
+  subst hp hi hm hn
+  have hP : pqs.Pairwise (fun a b => a.1.val < b.1.val) :=
+    hpw.sublist ((List.sublist_append_left pqs qsM).trans (List.sublist_append_left _ _))
+  have hQ : qsM.Pairwise (fun a b => a.1.val < b.1.val) :=
+    hpw.sublist ((List.sublist_append_right pqs qsM).trans (List.sublist_append_left _ _))
+  have hikm : ik.1 ∈ inds.val := List.fst_mem_of_mem_zipIdx hik
+  obtain ⟨info, hinfo, n', hmc⟩ := forall₂_mem_left' hMC hikm
+  obtain ⟨_, _, _, _, _, hilen, -⟩ := hmc
+  obtain ⟨iq', -, hin⟩ := forall₂_mem_left' hII hinfo
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · have h1 := length_le_of_pairwise_handles hP
+    rw [hPvLen] at h1
+    exact h1
+  · have := hin.2.1
+    omega
+  · have h1 := hMC.length_eq
+    have h2 := hII.length_eq
+    have h3 : Is.length ≤ qsM.length := by rw [hqsM]; exact length_le_flatMap_info Is
+    have h4 := length_le_of_pairwise_handles hQ
+    have h5 := Slice.len_val inds
+    scalar_tac
+  · have h1 := hMivVar.length_eq
+    have h6 : self.minors.val.length = ms.length := by rw [hminEq]
+    have h5 := Slice.len_val self.minors
+    scalar_tac
 /-- `Nested::restore_recursor` keeps a recursor's four counts. -/
 theorem restore_recursor_counts {nst : inductive.Nested} {inp inp' : parse.Input} {d d' : env.Decl}
     {recmap : Slice (U32 × U32)} {pqs : List (U32 × RawTerm)}
