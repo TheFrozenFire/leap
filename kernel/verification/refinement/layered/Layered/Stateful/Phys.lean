@@ -1404,7 +1404,12 @@ theorem go_subst_level_step {names : verified_arena.Arena (alloc.sync.Arc Str)} 
     (hok : StoreOK t.u.levels t.scope) (hw : LevelArenaWF t.u.levels) (hn : TermNamesIn t names)
     (h : term.Terms.subst_level t l ps us = .ok (i, t1)) :
     StoreOK t1.u.levels t1.scope ∧ LevelArenaWF t1.u.levels ∧ TermNamesIn t1 names := by
-  sorry
+  obtain ⟨heq, hw1, hn1⟩ := terms_subst_level_names (N := arenaLen names) hw hn.levels h
+  have hx : ArenaExtends t.u.levels t1.u.levels :=
+    (Layered.Check.subst_level_growth h).levels.cells hw.mem hw1.mem
+  refine ⟨by rw [heq]; exact hok.mono_levels hx hw1.mem, hw1, ?_⟩
+  rw [heq]
+  exact ⟨hn1, hn.nodes⟩
 
 /-- `instantiate_levels.subst_levels` keeps `StoreOK`, `LevelArenaWF` and the terms' names. Route:
 as `go_subst_level_step`, with `subst_levels_names` and `Check.TermsPrivExt.subst_levels_growth`. -/
@@ -1413,7 +1418,12 @@ theorem go_subst_levels_step {names : verified_arena.Arena (alloc.sync.Arc Str)}
     (hok : StoreOK t.u.levels t.scope) (hw : LevelArenaWF t.u.levels) (hn : TermNamesIn t names)
     (h : term.Terms.instantiate_levels.subst_levels t ls ps us = .ok (ua, t1)) :
     StoreOK t1.u.levels t1.scope ∧ LevelArenaWF t1.u.levels ∧ TermNamesIn t1 names := by
-  sorry
+  obtain ⟨heq, hw1, hn1⟩ := subst_levels_names (N := arenaLen names) hw hn.levels h
+  have hx : ArenaExtends t.u.levels t1.u.levels :=
+    (Layered.Check.subst_levels_growth h).levels.cells hw.mem hw1.mem
+  refine ⟨by rw [heq]; exact hok.mono_levels hx hw1.mem, hw1, ?_⟩
+  rw [heq]
+  exact ⟨hn1, hn.nodes⟩
 
 /-- The names a `Storage::view_node` view carries are those of the viewed cell. Route: `view_node`
 reads the packed cell at `e` (`arenaCell_of_index`), so `e` is in range and `termCell t.scope e` is
