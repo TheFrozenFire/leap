@@ -673,3 +673,54 @@ The axioms beyond Lean's three of the four *proved (trusted base)* rows: `ArcGet
 - Interim in-house premise, closed by W3's transparent-pool batch: `hPool` (the shape of `InHouseShellOps.poolRunAndWaitLaw`: a handle `Checkers::run` gave and `Handle::wait` joined returns a value of `Work::run` on the submitted work), a parameter of `Check.dispatch_batch_ok` (FlushFrames), `FlushOwner.flush_owner_frame`, `SavedBatch.submitted_worker_start`, `CallDecls`, `FlushBatchPrep` and `M2EnvJournaled` (five statements).
 - Interim in-house premise, closed by W3's transparent pool and the `catch_worker` extraction: `Stateful.Flush.FlushWorkerContracts` (`dispatchedWait`, `workerCatch`, `recheckCatch`), taken by `DagSim.dag_step_local`.
 - Replay obligation, open: a producer of `Host.Refinement.WorkerCatchRepliesOK` for the cursors sliced from a replayed log (every `.Ok` catch reply is what the caught closure's derived core returns on an inner cursor satisfying `CursorContractsOK`). `CursorContractsOK` constrains only the `.exclusive` replies; where a worker fork can reach a page-cache read, the unpacked/snapshot fact it needs comes from `dispatch_batch` or the replay invariant, not from `CursorContractsOK`.
+
+## Pair 1 Prover Queue — Paper-Plan Mapping (`stateful-layer-*.md`)
+
+All Pair 1 proving (`1s` active; `2c` and `1c` paused) follows `ideas/kernel-soundness/stateful-layer-*.md` on `origin/stateful-layer-plan`. Every active or queued row cites its paper file and section; every unmapped or pre-blueprint row is stopped and held pending reviewer triage and the frontier blueprint walk.
+
+### Active queue (`1s` — mapped, continuing)
+
+| Module | Rows | Paper file & section | Notes |
+|---|---|---|---|
+| `Layered/Check/EnvOK.lean` | `HeadsTableOK.env_grow` | `stateful-layer-frame.md` §1.1, `stateful-layer-rep.md` §2 | Direct `sorryAx` dep of `Declare.install_immediate_sim` / `install_deferred_sim`; proved via `HeadsTableOK`'s empty `decl_meta` without touching `view_class_rows_env` (Writer 2). |
+| `Layered/Stateful/Declare.lean` | `install_deferred_sim` | `stateful-layer-m1a.md` §6.2, `stateful-layer-fields.md` §4 | Deferred safe `Axiom`/`Definition`/`Theorem`/`Opaque` installation onto `jobs` + `Rep`. |
+| `Layered/Stateful/Declare.lean` | `mutual_definition_block_sim` | `stateful-layer-m1a.md` §6.3 | Mutual unsafe/partial definitions block installation. |
+| `Layered/Stateful/Declare.lean` | `quotient_check_eq_sim`, `quotient_check_quotient_type_sim`, `quotient_check_primitive_sim`, `quotient_declare_sim` | `stateful-layer-m1a.md` §6.4, `stateful-layer-m6.md` §2.3 | `quotient_check_eq_sim` / `quotient_check_primitive_sim` held on the identity-fast-path / `Model.Inv` restatement (Pair 1 statement fix). |
+
+### Next mapped Pair 1 queue (for `1s` after `Stateful/Declare.lean`)
+
+| Module(s) | Open rows | Paper file & section | Notes |
+|---|---|---|---|
+| `Layered/Check/NdjsonDeps.lean` (2 of 6 rows only) | `dep_ok`, `depB_loop_induct` | `stateful-layer-rep.md` §2 | Reached by proved `Declare.check_dependencies_rep_frame`. The other 4 rows in this file are NDJSON-only and on hold below. |
+| `Layered/Stateful/HostBridge.lean` | `keepClosed_of_coneRefsClosed`, `predBindingTable_denoteCoord_eq` | `stateful-layer-m1b.md` §1.4, `stateful-layer-end.md` §2.4 | Host/model row & cone bridge. |
+| `Layered/Stateful/EngineFrame.lean` | 35 rows (`engine_*_names_frame`, `quote_phys_frame`, `diagnostic_*`/`exception_*`/`error_attach_*`, `engine_*_phys_frame`, `checker_*_phys_frame`, `error_import_phys_frame`) | `stateful-layer-frame.md` §3 (Steps 1, 3, 4, 5) | Pure physical `Engine`/`Checker` frame lemmas. |
+| `Layered/Stateful/Flush.lean` | 26 rows (`check_job_*`, `check_typed_sound`, `check_declaration_sound`, `check_one_*`, `check_positions_*`, `worker_*`, `covered_indices_sound`, `settle_*`, `pooled_store_ok`, `release_batch_frame`, `join_abandoned_frame`, `recheck_*`, `dispatch_batch_phys_frame`, `check_queued_with_order_sim`, `flush_with_order_sim`, `checkpoint_sim`, `{whnf,infer,is_def_eq}_under_sim`) | `stateful-layer-rep.md` §§2–4, `stateful-layer-fields.md` §§1.3/4/6, `stateful-layer-frame.md` §4, `stateful-layer-m1a.md` §6.6, `stateful-layer-end.md` §2.4 | Flush/worker/settle/recheck/checkpoint/query simulation chain. |
+| `Layered/Stateful/Inductive.lean` | 98 rows (`identical_inductive_sim`, package store/verdict lifecycle, `with_saved_decls`, S0–S7/N1–N6 stage frames, `inductive_unsafe_block_body_sim`, §2.9 cone reachability, `inductive_add_typed_body_{ok,err}`, `declare_flagged_body_sim`, `declare_body_sim`) | `stateful-layer-m3-inductive.md` §§1.1–2.9 | Inductive block decomposition and top-level `declare` wrapper. |
+| `Layered/Stateful/InductiveZeroRank.lean` | 22 rows (`collect_*`, `zero_rank_*`, `nested_*`, `check_zero_rank_frame`) | `stateful-layer-m3-inductive.md` §2.2 (Row N4), `stateful-layer-m1c/zero-graph.md` | Zero-rank nested inductive check. |
+| `Layered/Stateful/Native/{Core,DecideFuel,FixOps,Sound}.lean` | 61 rows | `stateful-layer-m1b.md` §§1–4 | Native arithmetic verifier schema soundness (`native_verify_verifiedClosed`, `nativeMatch_verifiedClosed`). |
+| `Layered/Stateful/{Module,ModuleImport,DagSim}.lean` | 95 rows (subset retained by Writer 2's blueprint) | `stateful-layer-m6.md` §§4.2, 5.2 | Hold duplicate rows until Writer 2's M6 skeletons wire `Check.Module*` and `Check.Writer*`. |
+| Supporting `Layered/Check/` closures directly on the paper route | `Check/EnvOK` (6 non-`decl_meta` rows: `contains_decl_*`, `view_decl_rows`, `engine_known_rows`, `engineWorld_known*`), `Check/FreshEngine` (5), `Check/EnvNames` (8), `Check/InternName` (5), `Check/EnvName` (1), `Check/EnvOps` (1), `Check/MapSpec` (`name_map_contains_key`), `Check/PackageContext` (4), `Check/PackageVerdicts` (7), `Check/RecordedStore` (1), `Check/KnownResolutions` (1), `Check/Transaction` (16), `Check/CommitRewind` (8), `Check/DeclsFrame` (2), `Check/InputBuilders` (12), `Check/WorldMatches` (1), `Check/QueryReclose` (3), `Check/VerifierRewind` (1), `Check/QuotientDeclareSound` (1), `Check/QuotientDecls` (7), `Check/QuotientReplayFrame` (3), `Check/InductiveDeclareEntry` (1), `Check/CheckBlockNested` (3), `Check/NestedSetSupported` (1), `Check/CheckBlock` (2), `Check/AddTyped` (1), `Check/AddTypedFlat` (2), `Check/GenerateInnerBasics` (1), `Check/GenerateInnerOk` (1), `Check/GenerateNested` (1), `Check/InductiveEndToEnd` (2), `Check/InductiveFront` (1), `Check/FreshUniverse` (7), `Check/SameTerm` (1), `Check/StageTrack` (3), `Check/StageTransport` (1) | `stateful-layer-frame.md` §§1–3, `stateful-layer-rep.md` §§1–3, `stateful-layer-m1a.md` §§6.4–6.6, `stateful-layer-m3-inductive.md` §§1.3–2.9 | Only prove rows confirmed in the `sorryAx` cone of a blueprint skeleton or proved `Stateful` lemma. Exclude `Check/EnvOK`'s 3 `decl_meta` rows (Writer 2) and HostRef's claimed rows (`HoldsRefusal`, `QueryRetry`, `PagesUnpacked`, `MutualDecls`, `CheckSoundness.quotient_declare_metalean_sound`, `InputNewWorld.input_new_worldAgreesC`). |
+
+### Paused DeepSeek / Opus provers (`2c`, `1c`)
+
+- **`2c` (paused, 0 rows running)** and **`1c` (paused, 0 rows running):** no rows are queued on either prover until Writer 2's blueprint walk identifies mapped rows whose old bodies splice cleanly (triaged before dispatch under the DeepSeek rule).
+
+### Stopped / Unmapped / On-Hold rows (excluded from Pair 1 proving)
+
+1. **NDJSON reader (out of scope — unmapped to `stateful-layer-*.md`):**
+   - `Check/NdjsonDeps.lean` (4 of 6 rows: `deps_ok_iff`, `set_deps_ok_spec`, `test_and_set_deps_ok_spec`, `depS_loop_ok`)
+   - `Check/NdjsonBuilders.lean` (5 rows: `name_record_sound`, `level_leaf`, `expr_index_ok`, `expr_leaf`, `expr_record_sound`)
+   - `Check/NdjsonFootprint.lean` (3 rows: `DepClosed.tables`, `params_within_fast_tables`, `install_footprint`)
+   - `Check/NdjsonInductive.lean` (4 rows: `name_ok`, `expr_ok`, `IngestTablesOK.with_t`, `add_export_block_ok`)
+   - `Check/NdjsonInstall.lean` (10 rows: `MarksBelow.of_dep_mono`, `InputOuterEq.maps`, `fingerprint_of_frame`, `InstallKeeps.{tables,dep,dep_mono,grow}`, `{install,constantArm,quotArm}_depClosed`)
+   - `Check/NdjsonTables.lean` (3 rows: `indexMap_{get,next,insert}_ok`)
+   - `Check/JobsReady.lean` (9 rows — only imported by parked `Check.NdjsonFacts`)
+   - `Check/FootprintConsistent.lean` (`witness_kept_cases`, 1 row — no importer, release-audit/NDJSON claim)
+2. **Legacy Session-route / pre-blueprint `Check` & `Session` rows (held pending Writer 2's blueprint walk — do not prove until reached from the end theorems):**
+   - `Check/M1Coupling.lean` (2 rows: `M1InputCoupled.settled_coverage`, `staticWorld_decl_eq_rows`)
+   - `Check/CallDecls.lean` (6 rows), `Check/CallFacts.lean` (20 rows), `Check/DeclareFrames.lean` (45 rows), `Check/DepForLiterals.lean` (3 rows), `Check/InstallDecls.lean` (8 rows), `Check/InstallFrame.lean` (5 remaining rows: `check_dependencies_*_install_core`, `mutual_definitions_*_outer_eq`; `RepStep` already uses only the proved `check_uninterpreted_expr_loop0_loop0_eq'`)
+   - `Check/FlushFields.lean` (4 rows), `Check/FlushFrames.lean` (11 rows), `Session/Flush.lean` (11 rows), `Session/Install.lean` (3 rows)
+3. **Outside `kernel_sound_assembled`'s current import closure (mapped in principle to `stateful-layer-m6.md` §§3.1–3.3, 5.2 / `fields.md` §3, held until Writer 2's M6/Flush blueprint wires them):**
+   - `Check/BaseTransport.lean` (24 rows), `Check/PageTrim.lean` (11 rows), `Check/NameBuilderVerdicts.lean` (2 rows)
+   - `Check/ModuleNameFrame.lean` (4 rows — `str_name_decl_frame`/`num_name_decl_frame` also need `compact_name_intern = none` restatement if retained), `Check/ModuleDeclarationReads.lean` (`singleton_insert`, 1), `Check/ModuleRuleFuel.lean` (4), `Check/ModuleScope.lean` (4), `Check/ModuleTermReads.lean` (`TermRowsRead.store_ok`, 1)
+   - `Check/WriterBootstrap.lean` (1), `Check/WriterDecodes.lean` (3), `Check/WriterExtendingSections.lean` (12), `Check/WriterFreshSections.lean` (11)

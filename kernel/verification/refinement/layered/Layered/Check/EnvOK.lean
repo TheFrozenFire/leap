@@ -337,13 +337,76 @@ theorem contains_decl_total {ev : env.Environment} (h : EnvRows ev rows) (n : U3
     ∃ b, env.Environment.contains_decl ev n = Result.ok b := by
   exact ⟨_, containsDeclExact h n⟩
 
+private theorem contains_decl_agrees_rows {ev : env.Environment} {rows : U32 → Option env.Decl}
+    (table : EnvRows ev rows) (n : U32) :
+    env.Environment.contains_decl ev n = Result.ok (rows n).isSome := by
+  have lookup : (do
+      let m ← lift (alloc.sync.Arc.deref ev.decls)
+      storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32
+        U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
+        core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+        (core.borrow.Borrow.Blanket U32) PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord m n) =
+      Result.ok (rows n).isSome := by
+    have read := table.map n
+    unfold lookupDeclInMap at read
+    unfold storage.Map.contains_key
+    simp only [lift, bind_ok, alloc.sync.Arc.deref, read]
+    cases rows n <;> rfl
+  unfold env.Environment.contains_decl env.Environment.impl.checking_cache
+  cases hc : ev.checking_cache with
+  | none =>
+    simpa only [core.option.Option.as_deref, core.option.Option.and_then, bind_ok] using lookup
+  | some c =>
+    simp only [core.option.Option.as_deref, bind_ok, core.option.Option.and_then,
+      env.Environment.contains_decl.closure.Insts.CoreOpsFunctionFnOnceTupleShared0CheckingCacheOptionShared1SliceDeclMeta.call_once]
+    cases hm : (alloc.sync.Arc.deref c).decl_meta with
+    | none => simpa only [hm, core.option.Option.as_deref, bind_ok] using lookup
+    | some slots =>
+      simp only [alloc.sync.Arc.deref, alloc.vec.Vec.deref, lift, bind_ok,
+        Leap.Refinement.Models.slice_get_usize_spec, Slice.from_val, cast_usize_val]
+      change core.option.Option.is_some_and _ slots.val[n.val]? () = Result.ok (rows n).isSome
+      cases hit : slots.val[n.val]? with
+      | none =>
+        rw [table.metaAbsent c slots hc hm n hit]
+        rfl
+      | some item =>
+        simp only [core.option.Option.is_some_and,
+          env.Environment.contains_decl.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0DeclMetaBool.call_once,
+          lift, bind_ok]
+        cases b : (item.flags &&& 1#u8 != 0#u8) <;> cases existsRow : (rows n).isSome <;> try rfl
+        all_goals have good := table.metaPresent c slots hc hm n item hit
+                  simp [b, existsRow] at good
+
+private theorem class_emptyMeta_agrees {ev ev' : env.Environment} {rows rows' : U32 → Option env.Decl}
+    {vw vw' : nbe.View} {n : U32}
+    (table : EnvRows ev rows) (table' : EnvRows ev' rows') (atEv : vw.env = ev) (atEv' : vw'.env = ev')
+    (empty : vw.decl_meta.val = List.nil) (empty' : vw'.decl_meta.val = List.nil) (same : rows n = rows' n) :
+    nbe.View.class vw n = nbe.View.class vw' n := by
+  have h := table.map n
+  have h' := table'.map n
+  unfold lookupDeclInMap at h h'
+  unfold nbe.View.class core.slice.Slice.is_empty
+  simp only [env.Environment.impl.decls, alloc.sync.Arc.deref, bind_ok, Slice.length, empty, empty', List.length_nil, decide_true,
+    atEv, atEv', h, h', same, ↓reduceIte]
+
 /-- The interned constant heads of a store stay valid when the environment gains rows: their names
 keep their rows and so their classes. -/
 theorem HeadsTableOK.env_grow {s : nbe.Store} {ev ev' : env.Environment} {t t' : term.Terms}
     {ctx ctx' : synthetic.Context} {rows' : U32 → Option env.Decl}
     (h : HeadsTableOK ⟨s, ev⟩) (hE : EnvOK t ev ctx rows) (hE' : EnvOK t' ev' ctx' rows')
     (hsub : ∀ n d, rows n = some d → rows' n = some d) : HeadsTableOK ⟨s, ev'⟩ := by
-  sorry
+  intro k v n ls hp hk
+  obtain ⟨c, hv, hc, hd⟩ := h k v n ls hp hk
+  have hasRow : (rows n).isSome = true := Result.ok_injective ((contains_decl_agrees_rows hE.table n).symm.trans hd)
+  obtain ⟨d, hdn⟩ := Option.isSome_iff_exists.mp hasRow
+  have hd' := hsub n d hdn
+  refine ⟨c, hv, ?_, ?_⟩
+  · intro vw hvw empty
+    have same := class_emptyMeta_agrees (vw := { vw with env := ev }) (vw' := vw)
+      hE.table hE'.table rfl hvw empty empty (hdn.trans hd'.symm)
+    exact same.symm.trans (hc _ rfl empty)
+  · rw [contains_decl_agrees_rows hE'.table, hd']
+    rfl
 
 /-- `View::nonrec_structure` answers for the row. -/
 theorem view_nonrec_rows (h : EnvRows en.env rows) {vw : nbe.View} {n : U32}
