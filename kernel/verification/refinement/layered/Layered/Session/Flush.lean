@@ -1,6 +1,7 @@
 import Layered.Session.Transactions
 import Layered.Session.Import
 import Layered.Check.FlushFrames
+import Layered.Check.CallFacts
 
 /-!
 # The physical core across a flush
@@ -194,19 +195,13 @@ theorem InputCore.check_queued (hArc : ArcGetMutLaw) {a out : parse.Input} {budg
     (h : parse.Input.check_queued_with_order a budgets useNsLex = Result.ok (r, out)) : InputCore out rows k := by
   sorry
 
-theorem input_flush_preserves (P : parse.Input → Prop)
-    (checkQueued : ∀ {a b budgets useNsLex verdict}, P a →
-      parse.Input.check_queued_with_order a budgets useNsLex = Result.ok (verdict, b) → P b)
-    (poison : ∀ {a}, P a → ∀ value, P { a with transaction_failed := value })
-    {a out : parse.Input} {verdict : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hc : P a) (h : parse.Input.flush a = Result.ok (verdict, out)) : P out := by
-  sorry
-
 /-- The core after every returned flush. -/
 theorem InputCore.flush (hArc : ArcGetMutLaw) {a out : parse.Input}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     {rows : U32 → Option env.Decl} {k : Nat} (hc : InputCore a rows k)
-    (h : parse.Input.flush a = Result.ok (r, out)) : InputCore out rows k := by
-  sorry
+    (h : parse.Input.flush a = Result.ok (r, out)) : InputCore out rows k :=
+  input_flush_preserves (fun s => InputCore s rows k)
+    (fun ha hq => ha.check_queued hArc hq)
+    (fun ha _ => ha.congr rfl rfl rfl rfl rfl) hc h
 
 end Layered.Session
