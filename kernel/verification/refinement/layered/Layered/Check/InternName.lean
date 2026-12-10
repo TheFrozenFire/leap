@@ -37,10 +37,63 @@ theorem name_map_mut_eq {ev : env.Environment} {m : storage.Map (alloc.sync.Arc 
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hmm)
   exact ⟨rfl, fun _ => ⟨rfl, rfl, rfl, rfl⟩⟩
 
+private theorem names_index_extends {a b : verified_arena.Arena (alloc.sync.Arc Str)} (hx : ArenaExtends a b)
+    {i : Usize} {x : alloc.sync.Arc Str}
+    (h : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord
+      a i = Result.ok x) :
+    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord
+      b i = Result.ok x :=
+  index_cell_iff.mpr (hx _ _ (index_cell_iff.mp h))
+
+/-- `env::format_str_display` reads the name arena only at the prefix's cell. -/
+private theorem format_str_display_extend {a b : verified_arena.Arena (alloc.sync.Arc Str)} (hx : ArenaExtends a b)
+    {pre : U32} {part : alloc.sync.Arc Str} {buf : String} {r : alloc.sync.Arc Str × String}
+    (h : env.format_str_display a pre part buf = Result.ok r) : env.format_str_display b pre part buf = Result.ok r := by
+  unfold env.format_str_display at h ⊢
+  split at h
+  · rename_i h0
+    rw [if_pos h0]
+    exact h
+  · rename_i h0
+    rw [if_neg h0]
+    obtain ⟨i, hi, h⟩ := bind_eq_ok h
+    obtain ⟨pf, hpf, h⟩ := bind_eq_ok h
+    rw [hi, bind_ok, names_index_extends hx hpf, bind_ok]
+    exact h
+
+/-- `env::format_num_display` reads the name arena only at the prefix's cell. -/
+private theorem format_num_display_extend {a b : verified_arena.Arena (alloc.sync.Arc Str)} (hx : ArenaExtends a b)
+    {pre : U32} {i : num_bigint.biguint.BigUint} {buf : String} {r : alloc.sync.Arc Str × String}
+    (h : env.format_num_display a pre i buf = Result.ok r) : env.format_num_display b pre i buf = Result.ok r := by
+  unfold env.format_num_display at h ⊢
+  obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
+  rw [hb1, bind_ok]
+  split at h
+  · rename_i h0
+    rw [if_pos h0]
+    obtain ⟨j, hj, h⟩ := bind_eq_ok h
+    obtain ⟨pf, hpf, h⟩ := bind_eq_ok h
+    rw [hj, bind_ok, names_index_extends hx hpf, bind_ok]
+    exact h
+  · rename_i h0
+    rw [if_neg h0]
+    exact h
+
 theorem keyDisplay_extend {ev ev' : env.Environment} (hw : ArenaWF ev.names)
     (hw' : ArenaWF ev'.names) (hx : ArenaExtends ev.names ev'.names) {k : env.NameKey}
     {d : alloc.sync.Arc Str} (h : keyDisplay ev k = Result.ok (some d)) : keyDisplay ev' k = Result.ok (some d) := by
-  sorry
+  cases k with
+  | Root => simp [keyDisplay] at h
+  | Str pre part =>
+    simp only [keyDisplay] at h ⊢
+    obtain ⟨r, hr, h⟩ := bind_eq_ok h
+    rw [format_str_display_extend hx hr, bind_ok]
+    exact h
+  | Num pre i1 =>
+    simp only [keyDisplay] at h ⊢
+    obtain ⟨r, hr, h⟩ := bind_eq_ok h
+    rw [format_num_display_extend hx hr, bind_ok]
+    exact h
 
 /-- Interning a key the table lacks under the next name, appending the key and its display text to the
 arenas and the text to the name map, keeps the name tables consistent; only the display text's
@@ -100,11 +153,9 @@ theorem intern_fresh_tables {ev ev' : env.Environment} (hnt : NameTablesOK ev) {
 
 #print axioms intern_fresh_tables
 
-
 #print axioms nameKey_clone
 #print axioms lawfulEq_nameKey
 #print axioms keyDisplay_extend
-
 
 /-! ### Display texts and the known constants -/
 
@@ -168,11 +219,114 @@ theorem keyDisplay_lit {ev : env.Environment} {pre : U32} {p : String} {d : allo
     (hp : p.toByteArray.size + 8 ≤ U32.max) (h : keyDisplay ev (.Str pre (toStr p)) = Result.ok (some d)) :
     ∃ S : String, (S = p ∨ S = "«" ++ p ++ "»") ∧
       (StdModel.strOfString S = Result.ok d ∨ ∃ P : String, StdModel.strOfString (P.push '.' ++ S) = Result.ok d) := by
-  sorry
+  have hp0 : p.toByteArray.size ≤ U32.max := by omega
+  have hesc : ∀ P : String, ((P.push '«') ++ p).push '»' = P ++ ("«" ++ p ++ "»") := fun P => by
+    simp only [String.push_eq_append, String.append_assoc]
+    rfl
+  simp only [keyDisplay] at h
+  obtain ⟨⟨d', b'⟩, hd, h⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  obtain rfl : d' = d := Option.some.inj (Result.ok_injective h)
+  unfold env.format_str_display at hd
+  split at hd
+  · obtain ⟨s, hs, hd⟩ := bind_eq_ok hd
+    simp only [lift, alloc.sync.Arc.deref, Result.ok.injEq] at hs
+    subst hs
+    obtain ⟨b, -, hd⟩ := bind_eq_ok hd
+    split at hd
+    · obtain ⟨buf1, hb1, hd⟩ := bind_eq_ok hd
+      simp only [alloc.string.String.clear, Result.ok.injEq] at hb1
+      subst hb1
+      obtain ⟨buf2, hb2, hd⟩ := bind_eq_ok hd
+      simp only [alloc.string.String.push, Result.ok.injEq] at hb2
+      subst hb2
+      obtain ⟨s1, hs1, hd⟩ := bind_eq_ok hd
+      simp only [lift, alloc.sync.Arc.deref, Result.ok.injEq] at hs1
+      subst hs1
+      obtain ⟨buf3, hb3, hd⟩ := bind_eq_ok hd
+      unfold alloc.string.String.push_str at hb3
+      obtain ⟨R, hR, hb3⟩ := bind_eq_ok hb3
+      simp only [Result.ok.injEq] at hb3
+      subst hb3
+      obtain rfl : R = p := stringOfStr_toStr hp0 hR
+      obtain ⟨buf4, hb4, hd⟩ := bind_eq_ok hd
+      simp only [alloc.string.String.push, Result.ok.injEq] at hb4
+      subst hb4
+      obtain ⟨s2, hs2, hd⟩ := bind_eq_ok hd
+      obtain ⟨a, ha, hd⟩ := bind_eq_ok hd
+      simp only [alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from, Result.ok.injEq] at ha
+      subst ha
+      obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hd)
+      unfold alloc.string.String.as_str at hs2
+      rw [hesc, String.empty_append] at hs2
+      exact ⟨"«" ++ R ++ "»", .inr rfl, .inl hs2⟩
+    · obtain ⟨a, ha, hd⟩ := bind_eq_ok hd
+      simp only [lift, alloc.sync.Arc.clone, Result.ok.injEq] at ha
+      subst ha
+      obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hd)
+      exact ⟨p, .inl rfl, .inl (strOfString_toStr hp0)⟩
+  · obtain ⟨i, -, hd⟩ := bind_eq_ok hd
+    obtain ⟨pf, -, hd⟩ := bind_eq_ok hd
+    obtain ⟨buf1, hb1, hd⟩ := bind_eq_ok hd
+    simp only [alloc.string.String.clear, Result.ok.injEq] at hb1
+    subst hb1
+    obtain ⟨s, -, hd⟩ := bind_eq_ok hd
+    obtain ⟨buf2, hb2, hd⟩ := bind_eq_ok hd
+    unfold alloc.string.String.push_str at hb2
+    obtain ⟨P0, -, hb2⟩ := bind_eq_ok hb2
+    simp only [Result.ok.injEq] at hb2
+    subst hb2
+    obtain ⟨buf3, hb3, hd⟩ := bind_eq_ok hd
+    simp only [alloc.string.String.push, Result.ok.injEq] at hb3
+    subst hb3
+    obtain ⟨s1, hs1, hd⟩ := bind_eq_ok hd
+    simp only [lift, alloc.sync.Arc.deref, Result.ok.injEq] at hs1
+    subst hs1
+    obtain ⟨b, -, hd⟩ := bind_eq_ok hd
+    split at hd
+    · obtain ⟨buf4, hb4, hd⟩ := bind_eq_ok hd
+      simp only [alloc.string.String.push, Result.ok.injEq] at hb4
+      subst hb4
+      obtain ⟨s2, hs2, hd⟩ := bind_eq_ok hd
+      simp only [lift, alloc.sync.Arc.deref, Result.ok.injEq] at hs2
+      subst hs2
+      obtain ⟨buf5, hb5, hd⟩ := bind_eq_ok hd
+      unfold alloc.string.String.push_str at hb5
+      obtain ⟨R, hR, hb5⟩ := bind_eq_ok hb5
+      simp only [Result.ok.injEq] at hb5
+      subst hb5
+      obtain rfl : R = p := stringOfStr_toStr hp0 hR
+      obtain ⟨buf6, hb6, hd⟩ := bind_eq_ok hd
+      simp only [alloc.string.String.push, Result.ok.injEq] at hb6
+      subst hb6
+      obtain ⟨s3, hs3, hd⟩ := bind_eq_ok hd
+      obtain ⟨a, ha, hd⟩ := bind_eq_ok hd
+      simp only [alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from, Result.ok.injEq] at ha
+      subst ha
+      obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hd)
+      unfold alloc.string.String.as_str at hs3
+      rw [hesc, String.empty_append] at hs3
+      exact ⟨"«" ++ R ++ "»", .inr rfl, .inr ⟨P0, hs3⟩⟩
+    · obtain ⟨s2, hs2, hd⟩ := bind_eq_ok hd
+      simp only [lift, alloc.sync.Arc.deref, Result.ok.injEq] at hs2
+      subst hs2
+      obtain ⟨buf4, hb4, hd⟩ := bind_eq_ok hd
+      unfold alloc.string.String.push_str at hb4
+      obtain ⟨R, hR, hb4⟩ := bind_eq_ok hb4
+      simp only [Result.ok.injEq] at hb4
+      subst hb4
+      obtain rfl : R = p := stringOfStr_toStr hp0 hR
+      obtain ⟨s3, hs3, hd⟩ := bind_eq_ok hd
+      obtain ⟨a, ha, hd⟩ := bind_eq_ok hd
+      simp only [alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from, Result.ok.injEq] at ha
+      subst ha
+      obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hd)
+      unfold alloc.string.String.as_str at hs3
+      rw [String.empty_append] at hs3
+      exact ⟨R, .inl rfl, .inr ⟨P0, hs3⟩⟩
 
 #print axioms keyDisplay_lit
 #print axioms known_new_of_texts
-
 
 theorem string_size_le (l : List Char) : (String.ofList l).toByteArray.size ≤ 4 * l.length := by
   induction l using List.reverseRecOn with
@@ -238,15 +392,6 @@ theorem recDisplay_safe {ev : env.Environment} {pre : U32} {d : alloc.sync.Arc S
     d ≠ toStr K := by
   obtain ⟨a, b, c, e, f⟩ := rec_safe K hK
   exact recDisplay_ne h a b c e f
-
-/-- `Environment::str_name` (`env.rs:441-448`) interns the structural key of a prefix and a component. Without a compact interning table: with one, `str_name` probes only that table and can append a key `name_intern` already holds. -/
-theorem str_name_tables {ev ev' : env.Environment} {pre n : U32} {part : Str} (hnt : NameTablesOK ev)
-    (hc : ev.compact_name_intern = none)
-    (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) :
-    NameTablesOK ev' ∧ (∀ q, nameGet ev' q = nameGet ev q ∨
-      ∃ d, keyDisplay ev (.Str pre part) = Result.ok (some d) ∧ q = d ∧ nameGet ev' q = Result.ok (some n)) ∧
-      arenaCell ev'.name_keys n.val = some (.Str pre part) ∧ ArenaExtends ev.name_keys ev'.name_keys := by
-  sorry
 
 private theorem insertIfAbsentFlat {K V : Type} {H : core.hash.Hash K} {E : core.cmp.Eq K}
     {S : storage.StableHash K} {C : core.clone.Clone K} {P : storage.PageRecord (K × V)}
@@ -495,7 +640,6 @@ theorem rec_name_unreserved {ev : env.Environment} {pre n : U32} (hnt : NameTabl
 #print axioms reserved_recursor_names_loop_fixed
 #print axioms rec_name_unreserved
 
-
 /-- The display `env::format_str_display` builds does not depend on the scratch buffer it is given. -/
 private theorem format_str_display_buf {names : verified_arena.Arena (alloc.sync.Arc Str)} {pre : U32}
     {part : alloc.sync.Arc Str} {buf buf' : String} {d : alloc.sync.Arc Str}
@@ -703,5 +847,29 @@ theorem intern_name_facts {ev ev' : env.Environment} {key : env.NameKey} {n : U3
 
 #print axioms intern_name_facts
 
+/-- `Environment::str_name` (`env.rs:441-448`) interns the structural key of a prefix and a component. Without a compact interning table: with one, `str_name` probes only that table and can append a key `name_intern` already holds. -/
+theorem str_name_tables {ev ev' : env.Environment} {pre n : U32} {part : Str} (hnt : NameTablesOK ev)
+    (hc : ev.compact_name_intern = none)
+    (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) :
+    NameTablesOK ev' ∧ (∀ q, nameGet ev' q = nameGet ev q ∨
+      ∃ d, keyDisplay ev (.Str pre part) = Result.ok (some d) ∧ q = d ∧ nameGet ev' q = Result.ok (some n)) ∧
+      arenaCell ev'.name_keys n.val = some (.Str pre part) ∧ ArenaExtends ev.name_keys ev'.name_keys := by
+  unfold env.Environment.str_name at h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨n1, ev1, b1⟩, run, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  unfold env.Environment.str_name_in core.option.Option.as_mut at run
+  simp only [hc, bind_ok] at run
+  obtain ⟨a, ha, run⟩ := bind_eq_ok run
+  simp only [core.convert.IntoFrom.into, alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from,
+    Result.ok.injEq] at ha
+  subst ha
+  have hev : { ev with compact_name_intern := none } = ev := by
+    cases ev
+    simp_all
+  rw [hev] at run
+  exact intern_name_tables hnt run
+
+#print axioms str_name_tables
 
 end Layered.Check
