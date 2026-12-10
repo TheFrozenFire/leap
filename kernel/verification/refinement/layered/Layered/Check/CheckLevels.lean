@@ -131,8 +131,38 @@ theorem check_levels_args_ok {ck : check.Checker} {t : term.Terms} {s : nbe.Stor
         fl o2 root t3 seen todo expr expr1 i5 empty s1 empty1 ls i6 = Result.ok (Sum.inr t4) →
       t4 = t3 ∧ ∀ (j : Nat) (hj : j < ls.data.val.length), i6.val ≤ j →
         term.Universes.level_allowed t3.u ls.data.val[j] (alloc.vec.Vec.deref ck.en.params) = Result.ok true := by
-  sorry
-
+  partial_induct parse.query.check_levels_loop0_loop0
+  intro loop ih i6 t4 h
+  beta_reduce at h
+  dsimp only at h
+  split at h
+  · rename_i hlt
+    obtain ⟨level, hlev, h⟩ := bind_eq_ok h
+    obtain ⟨b5, hb5, h⟩ := bind_eq_ok h
+    have hlv := slice_index_usize_eq hlev
+    split at h
+    · rename_i hb
+      subst hb
+      obtain ⟨i8, hi8, h⟩ := bind_eq_ok h
+      have hi8v : i8.val = i6.val + 1 := by
+        rw [← Result.ok_injective hi8]
+        exact Leap.Refinement.Models.usize_wrapping_succ_val i6 (List.getElem?_eq_some_iff.mp hlv).1 ls.property
+      obtain ⟨rfl, hrest⟩ := ih i8 t4 h
+      refine ⟨rfl, fun j hj hle => ?_⟩
+      rcases Nat.eq_or_lt_of_le hle with heq | hgt
+      · have hget : ls.val[j] = level := by
+          subst heq
+          rw [List.getElem?_eq_getElem hj] at hlv
+          exact Option.some.inj hlv
+        rw [hget]; exact hb5
+      · exact hrest j hj (by omega)
+    · obtain ⟨e, -, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+  · rename_i hge
+    cases Result.ok_injective h
+    refine ⟨rfl, fun j hj hle => ?_⟩
+    have : ls.len.val = ls.val.length := Slice.len_val ls
+    scalar_tac
 /-- The walk's clean nodes: every `Sort` level and constant argument is allowed. -/
 abbrev LevelsAllowed (u : term.Universes) (ps : Slice U32) : expr_ast.Node → Prop :=
   NodeLevelsOK (fun l => term.Universes.level_allowed u l ps = Result.ok true)
@@ -159,8 +189,30 @@ theorem check_levels_sound {ck : check.Checker} {root : U32}
     (hok : StoreOK ck.en.t.u.levels ck.en.t.scope) (hlw : LevelArenaWF ck.en.t.u.levels)
     (h : parse.query.check_levels ck root = Result.ok (.Ok ())) :
     TermLevelsIn (engineWorld ck.en) ck.en.params.val root := by
-  sorry
-
+  unfold parse.query.check_levels at h
+  obtain ⟨seen, hs, h⟩ := bind_eq_ok h
+  simp only [lift, bind_ok] at h
+  have hnone : ∀ k, ¬ SetMem seen k := by
+    simp only [std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default,
+      std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default] at hs
+    unwind hs
+    all_goals (cases Result.ok_injective hs; simp [SetMem, KernelModel.FiniteMap.empty])
+  obtain ⟨F, -, hF2, hF3⟩ := check_levels_loop_ok _ _ _ _ h rfl hok.terms.nodesWF
+    (fun x hx => absurd hx (hnone x))
+  have hroot : F root := hF2 root (List.mem_singleton_self root)
+  have hF : ClosedClean (termCell ck.en.t.scope)
+      (NodeLevelsOK (fun l => (engineWorld ck.en).LevelUsesOnly l ck.en.params.val)) F := by
+    intro x hx
+    obtain ⟨n, hn, hcl, hch⟩ := hF3 x hx
+    refine ⟨n, hn, ?_, hch⟩
+    have hin := hok.terms.levelsIn _ _ hn
+    cases n with
+    | «Sort» l => exact level_allowed_usesOnly hlw hin hcl
+    | Const c us => exact fun j hj => level_allowed_usesOnly hlw (hin j hj) (hcl j hj)
+    | _ => trivial
+  obtain ⟨n, hn, -⟩ := hF3 root hroot
+  obtain ⟨raw, hraw⟩ := hok.terms.decodes root (arenaCell_some_lt hok.terms.nodesWF hn)
+  exact closedClean_termLevelsIn hF hraw hroot
 #print axioms check_levels_sound
 
 end Layered.Check
