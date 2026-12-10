@@ -210,7 +210,6 @@ theorem map_entry_with_key (C : core.clone.Clone K) (CV : core.clone.Clone V)
     (hwk : storage.VacantEntry.with_key H E S C ve = Result.ok ((kk, ve1), wkb)) : kk = k := by
   sorry
 
-/-- `Map::entry` reports an occupied entry with the value the map holds at the key. -/
 /-- A lookup after `Map::insert_if_absent` (`storage.rs`) finds a value at the key, present before or
 inserted, and the earlier lookup elsewhere. -/
 theorem map_get_insert_if_absent [DecidableEq K] (C : core.clone.Clone K) (hE : LawfulEq E)
@@ -220,6 +219,7 @@ theorem map_get_insert_if_absent [DecidableEq K] (C : core.clone.Clone K) (hE : 
     (q ≠ f k → storage.Map.get H E S H1 E1 S1 B P m' q = storage.Map.get H E S H1 E1 S1 B P m q) := by
   sorry
 
+/-- `Map::entry` reports an occupied entry with the value the map holds at the key. -/
 theorem map_get_entry_occupied_val [DecidableEq K] (C : core.clone.Clone K) (CV : core.clone.Clone V)
     (hCV : ∀ x, CV.clone x = Result.ok x) (hE : LawfulEq E)
     {m : storage.Map K V} {k : K} {t : V} {back : storage.Entry K V → storage.Map K V}

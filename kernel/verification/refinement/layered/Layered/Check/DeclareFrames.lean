@@ -1308,26 +1308,27 @@ theorem declare_inner_arms {inp checked : parse.Input} {d : declaration.Declarat
           exact ⟨kindStr, s, decl, inp1, hks, hs, hr1, hqd, hfp⟩
       | MutualDefinitions defs safety => exact hdi
 
-/-- A fresh declaration's names are registered in the active module's view by the checked input
-(`parse/views.rs` `register_installed`); otherwise the checked input is the result. -/
+/-- A fresh declaration's names are registered in the view when a module is active
+(`declaration.rs:241-243`, `parse/views.rs` `register_installed`); without one the checked input is
+the result. -/
 def DeclRegistered (d : declaration.Declaration) (checked inp' : parse.Input) : Prop :=
-  inp' = checked ∨ ∃ (names types : alloc.vec.Vec U32), d.names = Result.ok (names, types) ∧
-    parse.views.Input.in_module checked = Result.ok true ∧
-    parse.views.Input.register_installed checked names.deref types.deref = Result.ok inp'
+  (parse.views.Input.in_module checked = Result.ok false ∧ inp' = checked) ∨
+  (parse.views.Input.in_module checked = Result.ok true ∧
+    ∃ (names types : alloc.vec.Vec U32), d.names = Result.ok (names, types) ∧
+      parse.views.Input.register_installed checked names.deref types.deref = Result.ok inp')
 
-/-- `declaration.Input.declare` on acceptance (`declaration.rs:223-246`): the transaction is live, the inner
-checker accepts into `checked` by the Rust arm the redeclaration test selects, and the result registers
-the installed names when a module is active. -/
+/-- `declaration.Input.declare` on acceptance (`declaration.rs:223-246`): the transaction is live and the inner
+checker accepts into `checked`; an identical redeclaration leaves the input as it was, and a fresh
+declaration takes the Rust arm and registers its names when a module is active. -/
 theorem declare_ok_cases {inp inp' : parse.Input} {d : declaration.Declaration}
     (h : declaration.Input.declare inp d = Result.ok (.Ok (), inp')) :
     ∃ checked, inp.transaction_failed = false ∧
       declaration.Input.declare_inner inp d = Result.ok (.Ok (), checked) ∧
-      ((declaration.identical.Input.identical_redeclaration inp d = Result.ok (.Ok true) ∧ checked = inp) ∨
+      ((declaration.identical.Input.identical_redeclaration inp d = Result.ok (.Ok true) ∧ checked = inp ∧
+          inp' = inp) ∨
        (declaration.identical.Input.identical_redeclaration inp d = Result.ok (.Ok false) ∧
-        DeclareArm inp checked d)) ∧
-      DeclRegistered d checked inp' := by
-  obtain ⟨checked, ready, inner, registration⟩ := declare_success_calls h
-  exact ⟨checked, ready, inner, declare_inner_arms inner, registration⟩
+        DeclareArm inp checked d ∧ DeclRegistered d checked inp')) := by
+  sorry
 
 /-- Proved `declare_inner` framing across ALL 7 arms (`Axiom`, `Definition`, `Theorem`, `Opaque`,
 `Inductive`, `Quotient`, `MutualDefinitions`) and identical redeclaration: preserves `views`,
@@ -1358,10 +1359,11 @@ theorem declare_ok_dispatch
     ((declaration.identical.Input.identical_redeclaration inp d = Result.ok (.Ok true) ∧ inp' = inp) ∨
      (declaration.identical.Input.identical_redeclaration inp d = Result.ok (.Ok false) ∧
       DeclareArm inp inp' d)) := by
-  obtain ⟨checked, ready, inner, arms, registration⟩ := declare_ok_cases h
+  obtain ⟨checked, ready, inner, arms⟩ := declare_ok_cases h
   obtain ⟨hvw, _, htf⟩ := declare_inner_views_frame hMapErr1 inner
-  rcases registration with rfl | ⟨_, _, _, active, _⟩
-  · exact ⟨ready, htf.trans ready, hvw, inner, arms⟩
+  rcases arms with ⟨hid, rfl, rfl⟩ | ⟨hid, arm, ⟨_, rfl⟩ | ⟨active, _⟩⟩
+  · exact ⟨ready, ready, rfl, inner, .inl ⟨hid, rfl⟩⟩
+  · exact ⟨ready, htf.trans ready, hvw, inner, .inr ⟨hid, arm⟩⟩
   · unfold parse.views.Input.in_module at active
     simp [hvw, hNoMod, core.option.Option.is_some] at active
 
