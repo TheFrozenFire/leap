@@ -130,7 +130,17 @@ theorem map_begin_frame {K V : Type} {H : core.hash.Hash K} {E : core.cmp.Eq K} 
 theorem MapIdle.begin {V : Type} [Leap.EndStatement.MapRecord (U32 × V)] {m m' : storage.Map U32 V} {k : Nat} (h : MapIdle m k)
     (hb : storage.Map.begin U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash m =
       Result.ok m') : MapIdle m' (k + 1) := by
-  sorry
+  obtain ⟨hlen, hlook, hj⟩ := h
+  obtain ⟨hj', hsnap, hflat⟩ := journaled_begin _ _ _ hj hb
+  have hfr := map_begin_frame hb
+  refine ⟨?_, fun n => ?_, ?_⟩
+  · rw [hfr]; exact hlen
+  · have hget : lookupU32Key m' n = lookupU32Key m n :=
+      map_get_snap _ _ _ _ _ _ (B := core.borrow.Borrow.Blanket U32) (fun _ => rfl) lawfulEq_u32
+        (congrArg Prod.fst hsnap) hflat n
+    rw [hget]; exact hlook n
+  · rw [List.replicate_succ', hsnap]
+    exact hj'
 
 theorem owner_begin_frame {o o' : storage.packed.OwnerMap} (h : storage.packed.OwnerMap.begin o = Result.ok o') :
     o' = { o with undo := o'.undo } ∧
@@ -159,7 +169,42 @@ theorem ViewsIdle.begin {inp : parse.Input} {k : Nat} {mark : parse.views.ViewsM
     {mv : parse.views.ModuleViews} (h : ViewsIdle inp k)
     (hb : parse.views.ModuleViews.begin inp.views = Result.ok (mark, mv)) :
     ViewsIdle { inp with views := mv } (k + 1) := by
-  sorry
+  unfold parse.views.ModuleViews.begin at hb
+  obtain ⟨m, -, hb⟩ := bind_eq_ok hb
+  obtain ⟨m1, -, hb⟩ := bind_eq_ok hb
+  obtain ⟨m2, -, hb⟩ := bind_eq_ok hb
+  obtain ⟨om, hom, hb⟩ := bind_eq_ok hb
+  obtain ⟨m3, hm3, hb⟩ := bind_eq_ok hb
+  obtain ⟨m4, hm4, hb⟩ := bind_eq_ok hb
+  obtain ⟨_, -, hb⟩ := bind_eq_ok hb
+  obtain ⟨_, -, hb⟩ := bind_eq_ok hb
+  obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hb)
+  obtain ⟨hfr, u, v, hu, hv, hnone, hsome⟩ := owner_begin_frame hom
+  obtain ⟨v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13⟩ := h
+  refine ⟨v1, v2, v3, v4, v5.begin hm3, v6.begin hm4, by rw [hfr]; exact v7, by rw [hfr]; exact v8,
+    by rw [hfr]; exact v9, by rw [hfr]; exact v10, fun n => by rw [hfr]; exact v11 n, v12, ?_⟩
+  show match om.undo with
+    | none => k + 1 = 0
+    | some u => 0 < k + 1 ∧ u.entries.val = [] ∧ u.checkpoints.val = List.replicate (k + 1) (0#usize, 0#usize)
+  rw [hu]
+  have hlen0 : inp.views.owners.len = 0#usize := v9
+  cases ho : inp.views.owners.undo with
+  | none =>
+    rw [ho] at v13
+    obtain ⟨he, hc⟩ := hnone ho
+    subst v13
+    refine ⟨Nat.zero_lt_one, he, ?_⟩
+    rw [hv, hc, hlen0]
+    simp [alloc.vec.Vec.len, he]
+    rfl
+  | some u0 =>
+    rw [ho] at v13
+    obtain rfl := hsome u0 ho
+    obtain ⟨hk, he, hc⟩ := v13
+    refine ⟨Nat.succ_pos _, he, ?_⟩
+    rw [hv, hc, hlen0, List.replicate_succ']
+    simp [alloc.vec.Vec.len, he]
+    rfl
 
 /-- New idle views replace the views of the core. -/
 theorem InputCore.withViews {inp : parse.Input} {rows : U32 → Option env.Decl} {k k' : Nat}
@@ -245,7 +290,18 @@ theorem map_commit_frame {K V : Type} {H : core.hash.Hash K} {E : core.cmp.Eq K}
 theorem MapIdle.commit {V : Type} [Leap.EndStatement.MapRecord (U32 × V)] {m m' : storage.Map U32 V} {k : Nat} (h : MapIdle m (k + 1))
     (hb : storage.Map.commit U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash m =
       Result.ok m') : MapIdle m' k := by
-  sorry
+  obtain ⟨hlen, hlook, hj⟩ := h
+  rw [List.replicate_succ'] at hj
+  obtain ⟨hj', hsnap, hflat⟩ := journaled_commit _ _ _ hj hb
+  have hfr := map_commit_frame hb
+  refine ⟨?_, fun n => ?_, ?_⟩
+  · rw [hfr]; exact hlen
+  · have hget : lookupU32Key m' n = lookupU32Key m n :=
+      map_get_snap _ _ _ _ _ _ (B := core.borrow.Borrow.Blanket U32) (fun _ => rfl) lawfulEq_u32
+        (congrArg Prod.fst hsnap) hflat n
+    rw [hget]; exact hlook n
+  · rw [hsnap]
+    exact hj'
 
 theorem owner_commit_frame {o o' : storage.packed.OwnerMap} (h : storage.packed.OwnerMap.commit o = Result.ok o') :
     o' = { o with undo := o'.undo } ∧ ∃ u, o.undo = some u ∧
@@ -279,7 +335,32 @@ theorem ViewsIdle.commit {inp : parse.Input} {k : Nat} {mark : parse.views.Views
     {mv : parse.views.ModuleViews} (h : ViewsIdle inp (k + 1)) (hm : mark.current = none)
     (hb : parse.views.ModuleViews.commit inp.views mark = Result.ok mv) :
     ViewsIdle { inp with views := mv } k := by
-  sorry
+  unfold parse.views.ModuleViews.commit at hb
+  obtain ⟨m, -, hb⟩ := bind_eq_ok hb
+  obtain ⟨m1, -, hb⟩ := bind_eq_ok hb
+  obtain ⟨m2, -, hb⟩ := bind_eq_ok hb
+  obtain ⟨om, hom, hb⟩ := bind_eq_ok hb
+  obtain ⟨m3, hm3, hb⟩ := bind_eq_ok hb
+  obtain ⟨m4, hm4, hb⟩ := bind_eq_ok hb
+  obtain ⟨v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13⟩ := h
+  dsimp only at hb
+  simp only [hm, v2, core.option.Option.is_none, core.option.Option.is_some, Option.isNone_none,
+    Option.isSome_none, ↓reduceIte, Bool.false_eq_true] at hb
+  cases Result.ok_injective hb
+  obtain ⟨hfr, u, hu, hcases⟩ := owner_commit_frame hom
+  refine ⟨v1, by simpa using v2, v3, v4, v5.commit hm3, v6.commit hm4, by rw [hfr]; exact v7, by rw [hfr]; exact v8,
+    by rw [hfr]; exact v9, by rw [hfr]; exact v10, fun n => by rw [hfr]; exact v11 n, v12, ?_⟩
+  show match om.undo with
+    | none => k = 0
+    | some u => 0 < k ∧ u.entries.val = [] ∧ u.checkpoints.val = List.replicate k (0#usize, 0#usize)
+  rw [hu] at v13
+  obtain ⟨-, he, hc⟩ := v13
+  rw [hc, List.replicate_succ', List.dropLast_concat] at hcases
+  rcases hcases with ⟨hnil, hnone⟩ | ⟨v, hne, hv, hsome⟩
+  · rw [hnone]
+    simpa using hnil
+  · rw [hsome]
+    exact ⟨Nat.pos_of_ne_zero fun h0 => hne (by rw [h0]; rfl), he, hv⟩
 
 /-- Committing the environment journal keeps the core. -/
 theorem InputCore.envCommit (hArc : ArcGetMutLaw) {inp : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}
