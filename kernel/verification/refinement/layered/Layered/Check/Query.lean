@@ -165,8 +165,7 @@ theorem query_checker_ok {rows : U32 → Option env.Decl} {ev : env.Environment}
     (hE : EnvOK t ev synthetic.Context.LIVE rows) (hK : nbe.Known.new ev synthetic.Context.LIVE = Result.ok kn)
     (hNat : ∀ m, (staticWorld t ev synthetic.Context.LIVE kn).authorized m →
       NatReservedOK (staticWorld t ev synthetic.Context.LIVE kn))
-    (hstore : StoreInv (staticWorld t ev synthetic.Context.LIVE kn) G s ev)
-    (hfresh : ∀ lid, G.locals s.context.val lid = none) :
+    (hstore : StoreInv (staticWorld t ev synthetic.Context.LIVE kn) G s ev) :
     ∃ G' Δ, Inv (engineWorld ck.en) G' Δ ck.en ∧ OuterOK rows ck.en ∧
       engineWorld ck.en = staticWorld t ev synthetic.Context.LIVE kn ∧
       StoreInv (staticWorld t ev synthetic.Context.LIVE kn) G' ck.en.s ev ∧ ck.en.t = t ∧ ck.en.env = ev ∧
@@ -251,7 +250,36 @@ theorem is_def_eq_under_zero_sound {g : GenContextC} {rows : U32 → Option env.
             ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) b b' →
             ExprProjTeleOK L.E L.B L.nodes b b' →
             (L.E[.nil] ⊢ a' : Ta) → (L.E[.nil] ⊢ b' : Tb) → L.E[.nil] ⊢ a' ≡ b' : Ta) := by
-  sorry
+  obtain ⟨ready, store, t, s, ck, ck', start, passes, hq, hdef, -, hout⟩ := is_def_eq_under_zero_frame hn h
+  refine ⟨ready, store, t, s, start, passes, by rw [hout], ?_⟩
+  intro G hok hlw hinst hE hK hNat hst hkm L hL a' b' Ta Tb hdA hpA hdB hpB htA htB
+  obtain ⟨G', Δ, hinv, -, hWe, -, -, -, -, -, hloc, -⟩ := query_checker_ok (rows := rows) hq hok hlw hinst hE hK hNat hst
+  rw [hWe] at hinv
+  obtain ⟨G'', va, vb, hpost, -, hEvA, hEvB, hConv⟩ := checker_defeq_true _ hinv hdef
+  have hnl : ∀ lid, G''.locals Δ.context lid = none := fun lid => by
+    cases hgl : G''.locals Δ.context lid with
+    | none => rfl
+    | some l =>
+      obtain ⟨_, hget, _⟩ := hpost.inv.extra.openLocals lid l hgl
+      rw [hpost.sameLocalsVec, hloc] at hget
+      cases hget
+  have hL' : WorldAgreesC (staticWorld t ready.env synthetic.Context.LIVE kn) g
+      (OpenPairNames (staticWorld t ready.env synthetic.Context.LIVE kn)
+        { Δ with locals := G''.locals Δ.context } a b) L :=
+    hL.of_sub fun c hc => by
+      rcases hc with hctx | ha | hb
+      · obtain ⟨lid, l, hl, _⟩ := hctx
+        change G''.locals Δ.context lid = some l at hl
+        rw [hnl] at hl
+        cases hl
+      · exact .inl ha
+      · exact .inr hb
+  have hEq := checker_defeq_sound hkm hEvA hEvB hConv L hL' 0 .nil VarMap.empty .nil (fun _ => none) Subst.id
+    a' b' Ta Tb .nil (fun v => v.elim0) (fun _ h => absurd rfl h) (fun _ _ _ _ h => by cases h)
+    FreeMapSound.empty (fun _ hi => absurd hi (Nat.not_lt_zero _)) (fun _ hi => absurd hi (Nat.not_lt_zero _))
+    hdA hpA hdB hpB (by rwa [Expr.subst_id]) (by rwa [Expr.subst_id])
+  rw [Expr.subst_id, Expr.subst_id] at hEq
+  exact hEq.1
 
 #print axioms is_def_eq_under_zero_sound
 
