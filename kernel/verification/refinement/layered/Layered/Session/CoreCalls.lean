@@ -41,8 +41,28 @@ theorem release_loop_frame : ∀ (i : parse.Input) (j : Usize) (i' : parse.Input
 theorem release_checking_memory_frame (hArc : ArcGetMutLaw) {inp inp' : parse.Input}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} (hu : InputUnpacked inp)
     (h : parse.Input.release_checking_memory inp = Result.ok (r, inp')) : { inp' with stores := inp.stores } = inp := by
-  sorry
-
+  unfold parse.Input.release_checking_memory at h
+  obtain ⟨rdy, -, h⟩ := bind_eq_ok h
+  cases rdy with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).2; rfl
+  | Ok _ =>
+    dsimp only at h
+    obtain ⟨bj, -, h⟩ := bind_eq_ok h
+    split at h
+    · obtain ⟨bp, hi, h⟩ := bind_eq_ok h
+      obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
+      cases (Prod.mk.inj (Result.ok_injective h)).2
+      have hfr := release_loop_frame _ _ _ hi
+      have hui : InputUnpacked bp := by
+        have he : bp.env = inp.env := by rw [← hfr]
+        have ht : bp.t = inp.t := by rw [← hfr]
+        unfold InputUnpacked at hu ⊢
+        rw [he, ht]
+        exact hu
+      rw [trim_decoded_pages_unpacked hArc hui hi1]
+      exact hfr
+    · obtain ⟨_, _, h⟩ := bind_eq_ok h
+      cases (Prod.mk.inj (Result.ok_injective h)).2; rfl
 /-- Outside a module view `declaration_name` returns the name and leaves the input unchanged. -/
 theorem declaration_name_no_view {inp inp' : parse.Input} {n r : U32} (hv : inp.views.current = none)
     (h : parse.views.Input.declaration_name inp n = Result.ok (r, inp')) : inp' = inp ∧ r = n := by
