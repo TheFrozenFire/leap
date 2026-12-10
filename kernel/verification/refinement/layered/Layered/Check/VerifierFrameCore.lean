@@ -42,11 +42,11 @@ theorem VS.base {rows Δ} {v : native.Verifier} (h : VS rows Δ v) : TermsPrivEx
 theorem VS.levels {rows Δ} {v : native.Verifier} (h : VS rows Δ v) : LevelArenaWF v.en.t.u.levels := by
   obtain ⟨_, s⟩ := h; exact s.levels
 
-theorem Step.refl {rows Δ} {v : native.Verifier} (h : VS rows Δ v) : Step v v := by
-  sorry
+theorem Step.refl {rows Δ} {v : native.Verifier} (h : VS rows Δ v) : Step v v :=
+  ⟨h.store, h.levels, h.base, fun _ => rfl⟩
 
-theorem Step.trans {u v w : native.Verifier} (a : Step u v) (b : Step v w) : Step u w := by
-  sorry
+theorem Step.trans {u v w : native.Verifier} (a : Step u v) (b : Step v w) : Step u w :=
+  ⟨a.src, a.levels, a.ext.trans b.ext, fun hArc => (b.map hArc).trans (a.map hArc)⟩
 
 /-- The frame of a verifier loop's result: a verdict the loop returns, as a check's frame, or the
 verifier the loop finishes with, which keeps the state. -/
@@ -63,7 +63,8 @@ theorem LoopPost.pre {rows Δ} {u v : native.Verifier} {res} (g : Step u v) (h :
 def Live (v : native.Verifier) (x : U32) : Prop := x.val < termLen v.en.t.scope
 
 theorem Live.lift {v w : native.Verifier} {x : U32} (h : Live v x) (g : Step v w) : Live w x := by
-  sorry
+  obtain ⟨raw, hr⟩ := g.src.terms.decodes x h
+  exact rawTermDenotes_lt g.ext.1.terms.store (hr.mono g.ext.nodesExt.cells)
 
 theorem Live.raw {v : native.Verifier} {x : U32} (base : TermsPrivExt v.en.t v.en.t) (h : Live v x) :
     ∃ raw, RawTermDenotes (termCell v.en.t.scope) x raw :=
@@ -85,7 +86,10 @@ theorem VS.envAt {rows Δ} {v : native.Verifier} (h : VS rows Δ v) : EnvAt rows
 theorem built_frame {rows Δ} {v w : native.Verifier} (hv : VS rows Δ v)
     (hen : w.en = { v.en with t := w.en.t }) (growth : TermsPrivExt v.en.t w.en.t) (u : w.en.t.u = v.en.t.u) :
     Step v w ∧ VS rows Δ w := by
-  sorry
+  obtain ⟨G, st⟩ := hv
+  refine ⟨⟨st.store, st.levels, growth, fun _ => by rw [u]⟩, G, ?_⟩
+  rw [hen]
+  exact (st.terms growth).1
 
 /-- A refusal of a schema check privately extends the term store and the metadata arena, and under the
 `Arc::get_mut` law keeps the level map's base unpacked. It is
