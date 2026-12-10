@@ -89,9 +89,10 @@ theorem view_decl_congr {vw vw' : nbe.View} (hc : vw'.env.checking_cache = vw.en
   unfold nbe.View.decl
   rw [get_opt_congr hc hd]
 
-theorem view_class_congr {vw vw' : nbe.View} (hc : vw'.env.checking_cache = vw.env.checking_cache)
-    (hd : vw'.env.decls = vw.env.decls) (n : U32) : nbe.View.class vw' n = nbe.View.class vw n := by
-  sorry
+theorem view_class_congr {vw vw' : nbe.View}
+    (hd : vw'.env.decls = vw.env.decls) (hm : vw'.decl_meta = vw.decl_meta) (n : U32) :
+    nbe.View.class vw' n = nbe.View.class vw n := by
+  simp only [nbe.View.class, env.Environment.impl.decls, hd, hm]
 
 theorem contains_decl_congr {ev ev' : env.Environment} (hc : ev'.checking_cache = ev.checking_cache)
     (hd : ev'.decls = ev.decls) (n : U32) : ev'.contains_decl n = ev.contains_decl n := by
@@ -100,8 +101,13 @@ theorem contains_decl_congr {ev ev' : env.Environment} (hc : ev'.checking_cache 
 /-- A store's invariant reads the environment only through its checking cache and declarations. -/
 theorem StoreInv.env_congr {W : World} {G : Ghost} {s : nbe.Store} {ev ev' : env.Environment}
     (h : StoreInv W G s ev) (hc : ev'.checking_cache = ev.checking_cache) (hd : ev'.decls = ev.decls) :
-    StoreInv W G s ev' := by
-  sorry
+    StoreInv W G s ev' :=
+  h.transport h.clearable (fun _ _ h => h) rfl rfl (fun _ _ h => h) h.cache.scopes h.scopesValid h.scopesBound
+    h.lastScopeValid (hnat := h.native) (hheadsEnv := fun hh k v n ls hpack hhas => by
+      obtain ⟨c, hslot, hcls, hcont⟩ := hh k v n ls hpack hhas
+      refine ⟨c, hslot, fun vw hvw hdm => ?_, by rw [contains_decl_congr hc hd]; exact hcont⟩
+      rw [view_class_congr (vw := { vw with env := ev }) (vw' := vw) (by rw [hvw]; exact hd) rfl]
+      exact hcls _ rfl hdm)
 
 theorem resolve_name_map {ev ev' : env.Environment} (hm : ev'.name_map = ev.name_map) (ctx : synthetic.Context)
     (text : Str) : synthetic.resolve ev' ctx text = synthetic.resolve ev ctx text := by
