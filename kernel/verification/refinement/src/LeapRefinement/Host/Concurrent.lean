@@ -219,7 +219,6 @@ structure ConcurrentRuntime where
 
 /-- One step of `Leap.Statement.OpenCalls`, through its own compiled matcher so that the fold below
 is `rfl`-equal to `OpenCalls`. -/
-set_option linter.auxLemma false in
 private def ocStep {p : Nat} (acc : List (Activation p × Call)) (l : Label sessionABI p) :
     List (Activation p × Call) :=
   Leap.Statement.OpenCalls.match_1 (p := p) (motive := fun _ => List (Activation p × Call))
