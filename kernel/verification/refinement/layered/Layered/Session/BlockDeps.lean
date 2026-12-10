@@ -122,7 +122,98 @@ theorem dep_loop_undo :
     ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) out,
       parse.Input.check_dependencies_loop_loop todo self = Result.ok out →
       UndoStep out.2.1 self := by
-  sorry
+  partial_induct parse.Input.check_dependencies_loop_loop
+  intro loop ih todo self out h
+  obtain ⟨⟨o, todo1⟩, -, h⟩ := bind_eq_ok h
+  cases o with
+  | none => cases Result.ok_injective h; exact UndoStep.refl _
+  | some e =>
+    obtain ⟨s, -, h⟩ := bind_eq_ok h
+    obtain ⟨nv, -, h⟩ := bind_eq_ok h
+    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+    obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+    have hS1 : (∃ todo2 a b, s1 = .inl (todo2, a, b)) ∨
+        (∃ x, s1 = .inr x ∧ UndoStep (match x with | .inl p => p.1 | .inr t => t.2.1) self) := by
+      cases nv with
+      | Const n1 _ =>
+        obtain ⟨r, -, hs1⟩ := bind_eq_ok hs1
+        cases r with
+        | Ok _ => exact .inr ⟨_, (Result.ok_injective hs1).symm, UndoStep.refl _⟩
+        | Err _ => exact .inr ⟨_, (Result.ok_injective hs1).symm, UndoStep.refl _⟩
+      | App a b | Lam a b | Pi a b => exact .inl ⟨_, _, _, (Result.ok_injective hs1).symm⟩
+      | Let a b c =>
+        obtain ⟨i1, hi1, hs1⟩ := bind_eq_ok hs1
+        simp only [lift] at hi1
+        cases Result.ok_injective hi1
+        obtain ⟨⟨b1, back⟩, hmut, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨⟨v, v1, todo3⟩, hif, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨w1, t1, hu1, hk1⟩ := undo_mark_tail (K := fun a b c => Result.ok (a, b, c)) hmut hif
+        cases Result.ok_injective hk1
+        obtain ⟨i2, hi2, hs1⟩ := bind_eq_ok hs1
+        simp only [lift] at hi2
+        cases Result.ok_injective hi2
+        obtain ⟨⟨b4, back1⟩, hmut1, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨⟨v', v1', todo4⟩, hif1, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨w2, t2, hu2, hk2⟩ := undo_mark_tail (K := fun a b c => Result.ok (a, b, c)) hmut1 hif1
+        cases Result.ok_injective hk2
+        obtain ⟨i3, hi3, hs1⟩ := bind_eq_ok hs1
+        simp only [lift] at hi3
+        cases Result.ok_injective hi3
+        obtain ⟨⟨b7, back2⟩, hmut2, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨w3, t3, hu3, hk3⟩ := undo_mark_tail
+          (K := fun x y z => Result.ok (Sum.inr (Sum.inl (({ self with dependencies := x, dependency_undo := y } :
+            parse.Input), z)))) hmut2 hs1
+        exact .inr ⟨_, (Result.ok_injective hk3).symm, UndoStep.marks fun ht s hs => hu3 ht s (hu2 ht s (hu1 ht s hs))⟩
+      | Proj n1 k a =>
+        obtain ⟨i1, hi1, hs1⟩ := bind_eq_ok hs1
+        simp only [lift] at hi1
+        cases Result.ok_injective hi1
+        obtain ⟨⟨b1, back⟩, hmut, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨⟨v, v1, todo3⟩, hif, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨w1, t1, hu1, hk1⟩ := undo_mark_tail (K := fun a b c => Result.ok (a, b, c)) hmut hif
+        cases Result.ok_injective hk1
+        obtain ⟨r, -, hs1⟩ := bind_eq_ok hs1
+        cases r with
+        | Ok _ => exact .inr ⟨_, (Result.ok_injective hs1).symm, UndoStep.marks hu1⟩
+        | Err _ => exact .inr ⟨_, (Result.ok_injective hs1).symm, UndoStep.marks hu1⟩
+      | Nat =>
+        obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨r, -, hs1⟩ := bind_eq_ok hs1
+        cases r with
+        | Ok _ => exact .inr ⟨_, (Result.ok_injective hs1).symm, UndoStep.refl _⟩
+        | Err _ => exact .inr ⟨_, (Result.ok_injective hs1).symm, UndoStep.refl _⟩
+      | Str =>
+        obtain ⟨⟨r, self1⟩, hsl, hs1⟩ := bind_eq_ok hs1
+        have st := string_literal_support_undo hsl
+        cases r with
+        | Ok _ => exact .inr ⟨_, (Result.ok_injective hs1).symm, st⟩
+        | Err _ => exact .inr ⟨_, (Result.ok_injective hs1).symm, st⟩
+      | Bound _ | Free _ | «Sort» _ => exact .inr ⟨_, (Result.ok_injective hs1).symm, UndoStep.refl _⟩
+    have hS2 : ∃ x, s2 = x ∧ UndoStep (match x with | .inl p => p.1 | .inr t => t.2.1) self := by
+      rcases hS1 with ⟨todo2, a, b, rfl⟩ | ⟨x, rfl, st⟩
+      · obtain ⟨i1, hi1, hs2⟩ := bind_eq_ok hs2
+        simp only [lift] at hi1
+        cases Result.ok_injective hi1
+        obtain ⟨⟨b1, back⟩, hmut, hs2⟩ := bind_eq_ok hs2
+        obtain ⟨⟨v, v1, todo3⟩, hif, hs2⟩ := bind_eq_ok hs2
+        obtain ⟨w1, t1, hu1, hk1⟩ := undo_mark_tail (K := fun a b c => Result.ok (a, b, c)) hmut hif
+        cases Result.ok_injective hk1
+        obtain ⟨i2, hi2, hs2⟩ := bind_eq_ok hs2
+        simp only [lift] at hi2
+        cases Result.ok_injective hi2
+        obtain ⟨⟨b4, back1⟩, hmut1, hs2⟩ := bind_eq_ok hs2
+        obtain ⟨w2, t2, hu2, hk2⟩ := undo_mark_tail
+          (K := fun x y z => Result.ok (Sum.inl (({ self with dependencies := x, dependency_undo := y } :
+            parse.Input), z))) hmut1 hs2
+        exact ⟨_, (Result.ok_injective hk2).symm, UndoStep.marks fun ht s hs => hu2 ht s (hu1 ht s hs)⟩
+      · exact ⟨x, (Result.ok_injective hs2).symm, st⟩
+    obtain ⟨x, hx, st⟩ := hS2
+    rw [← hx] at st
+    cases s2 with
+    | inl p =>
+      rcases p with ⟨self1, todo2⟩
+      exact st.trans (ih todo2 self1 out h)
+    | inr t => cases Result.ok_injective h; exact st
 
 theorem mark_dependency_undo {self self' : parse.Input} {e : U32} {b : Bool}
     (h : parse.Input.mark_dependency self e = Result.ok (b, self')) : UndoStep self' self := by
@@ -187,7 +278,14 @@ theorem check_dependencies_undo {self self' : parse.Input} {e : U32}
 
 /-- A dependency step keeps the frame. -/
 theorem UndoStep.step {C : parse.Input → Prop} {U : U32 → Prop} (hC : CacheCongr C) {a b : parse.Input}
-    (h : UndoStep b a) : StepFrame C C U b a := by
-  sorry
+    (h : UndoStep b a) : StepFrame C C U b a := fun rows _ hc => by
+  obtain ⟨m, u, t, sp, rfl⟩ := h.shape
+  exact ⟨⟨rows, hc.congr rfl rfl rfl rfl rfl⟩,
+    ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl,
+    ⟨le_refl _, .inl rfl⟩, hC rfl rfl rfl rfl,
+    ⟨List.prefix_refl _, List.prefix_refl _, List.prefix_refl _, List.prefix_refl _,
+     List.prefix_refl _, List.prefix_refl _, List.prefix_refl _⟩,
+    ⟨List.prefix_refl _, List.prefix_refl _⟩,
+    fun _ _ hd _ => hd, fun _ hj => hj, h.undo⟩
 
 end Layered.Session
