@@ -130,8 +130,27 @@ theorem declare_loop_flags (U : Bool) :
       inductive.declare_loop iter inp = Result.ok res → res.1 = .Ok () →
       (∀ d ∈ sliceRest iter, d.unsafe_ = U) → ∀ R, EnvRows inp.env R →
       (∃ R', EnvRows res.2.env R') ∧ WritesU U inp.env res.2.env ∧ res.2.env.names = inp.env.names := by
-  sorry
-
+  partial_induct inductive.declare_loop
+  intro loop ih iter inp res h hok hU R hR
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  obtain ⟨hhd, hrest⟩ := slice_next_rest hnext
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases o with
+  | none => cases Result.ok_injective h; exact ⟨⟨R, hR⟩, WritesU.refl _ _, rfl⟩
+  | some d =>
+    have hdm : d ∈ sliceRest iter := List.mem_of_mem_head? hhd.symm
+    obtain ⟨d1, hd1, h⟩ := bind_eq_ok h
+    rw [decl_clone_eq hd1] at h
+    obtain ⟨⟨r, input1⟩, hins, h⟩ := bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    cases r with
+    | Ok _ =>
+      have hins' := insert_decl_env hins
+      obtain ⟨hw, hR', hn⟩ := WritesU.insert hR hins' (hU d hdm)
+      obtain ⟨hr, hw', hn'⟩ := ih _ _ _ h hok (fun x hx => hU x (by
+        rw [hrest] at hx; exact List.mem_of_mem_tail hx)) _ hR'
+      exact ⟨hr, hw.trans hw', hn'.trans hn⟩
+    | Err _ => cases Result.ok_injective h; cases hok
 theorem declare_flags {inp out : parse.Input} {decls : Slice env.Decl} {U : Bool} {R : U32 → Option env.Decl}
     (hU : ∀ d ∈ decls.val, d.unsafe_ = U) (hR : EnvRows inp.env R)
     (h : inductive.declare inp decls = Result.ok (.Ok (), out)) :
