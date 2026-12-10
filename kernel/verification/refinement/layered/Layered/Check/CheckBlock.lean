@@ -2,6 +2,7 @@ import Layered.Check.RecordedStore
 import Layered.Check.CheckBlockBasics
 import Layered.Check.HolderTransport
 import Layered.Check.ValidateAllDeps
+import Layered.Check.BlockNameMap
 
 /-!
 # Checking an Inductive Block
@@ -455,7 +456,21 @@ theorem check_block_generated_name_map_total {input out : parse.Input}
     {header : inductive.BlockHeader} (total : NameMapTotal input.env)
     (h : inductive.check_block input inds ctors header .Generated = Result.ok (.Ok (), out)) :
     NameMapTotal out.env := by
-  sorry
+  unfold inductive.check_block at h
+  obtain ⟨⟨store, recorded⟩, htake, h⟩ := bind_eq_ok h
+  obtain ⟨⟨r, checkedInput, checkedStore⟩, hcheck, h⟩ := bind_eq_ok h
+  obtain ⟨after, hreturn, h⟩ := bind_eq_ok h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  have he : recorded.env = input.env := by
+    unfold parse.Input.take_package_store at htake
+    unwind htake
+    all_goals (cases Result.ok_injective htake; rfl)
+  have hout : after.env = checkedInput.env := by
+    unfold parse.Input.return_package_verdicts at hreturn
+    unwind hreturn
+    all_goals (cases Result.ok_injective hreturn; rfl)
+  rw [hout]
+  exact check_block_store_generated_total hcheck (he.symm ▸ total)
 
 /-- `inductive::check_block` (`inductive.rs:559-602`) on a block of supplied recursors: as with generated
 recursors, the front facts and, when the nested pass finds no nested occurrence, `generate_inner`'s run on the
