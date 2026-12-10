@@ -51,7 +51,14 @@ theorem TermsPrivExt.levelsExt {t₀ t₁ : term.Terms} (h : TermsPrivExt t₀ t
 
 theorem TermsPrivExt.trans {t₀ t₁ t₂ : term.Terms}
     (h1 : TermsPrivExt t₀ t₁) (h2 : TermsPrivExt t₁ t₂) : TermsPrivExt t₀ t₂ := by
-  sorry
+  obtain ⟨-, -, -, k1, l1, n1, v1, b1⟩ := h1
+  obtain ⟨hok, lw, inst, k2, l2, n2, v2, b2⟩ := h2
+  have fk : ∀ {α : Type} {a b c : verified_arena.Arena α}, ArenaForkKeep a b → ArenaForkKeep b c →
+      ArenaForkKeep a c := fun h k => ⟨k.1.trans h.1, k.2.trans h.2⟩
+  exact ⟨hok, lw, inst, ⟨fk k1.packed k2.packed, fk k1.extra k2.extra, fk k1.level_args k2.level_args,
+    fk k1.wide_masks k2.wide_masks, fk k1.nats k2.nats, fk k1.strs k2.strs,
+    fk k1.free_bounds k2.free_bounds⟩, fk l1 l2, TermArenasExtend.trans n1 n2,
+    ArenaExtends.trans v1 v2, b2.trans b1⟩
 
 structure ArenaGrowth {α : Type} (a b : verified_arena.Arena α) : Prop where
   base : b.base = a.base

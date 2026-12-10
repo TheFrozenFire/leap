@@ -625,7 +625,8 @@ def TermsGrow (t t' : term.Terms) : Prop :=
       TermArenasExtend t.scope t'.scope ∧ ArenaExtends t.u.levels t'.u.levels
 
 theorem TermsGrow.refl (t : term.Terms) : TermsGrow t t := by
-  sorry
+  intro hok hlw hinst
+  exact ⟨hok, hlw, hinst, TermArenasExtend.refl _, ArenaExtends.refl _⟩
 
 theorem TermsGrow.trans {a b c : term.Terms} (h1 : TermsGrow a b) (h2 : TermsGrow b c) : TermsGrow a c :=
   fun hok hlw hinst =>

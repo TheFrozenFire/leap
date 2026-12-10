@@ -111,7 +111,15 @@ theorem RowOK.mono {t t' : term.Terms} {ev ev' : env.Environment} {d : env.Decl}
     (hn : TermArenasExtend t.scope t'.scope) (hlw : ArenaWF t.u.levels)
     (hlw' : ArenaWF t'.u.levels) (hl : ArenaExtends t.u.levels t'.u.levels) (hnm : ev'.names = ev.names) :
     RowOK t' ev' d := by
-  sorry
+  obtain ⟨⟨r1, hr1, h1⟩, h2, h3, h4, h5, h6, h7, h8⟩ := h
+  refine ⟨⟨r1, hr1.mono hn.cells, h1⟩, fun val hints hk => ?_, fun np ni nm nmin rules k ind r hk hm => ?_,
+    fun np ni ctors rec refl nst all res idx hk =>
+      Nat.lt_of_lt_of_le (h4 np ni ctors rec refl nst all res idx hk) (arenaLen_le_of_extends hlw hlw' hl),
+    h5, by rw [hnm]; exact h6, by rw [hnm]; exact h7, h8⟩
+  · obtain ⟨r, hr, h0⟩ := h2 val hints hk
+    exact ⟨r, hr.mono hn.cells, h0⟩
+  · obtain ⟨r', hr, h0⟩ := h3 np ni nm nmin rules k ind r hk hm
+    exact ⟨r', hr.mono hn.cells, h0⟩
 
 theorem foldl_update_not_mem {n : U32} :
     ∀ (ds : List env.Decl) (r : U32 → Option env.Decl), n ∉ ds.map (·.name) →

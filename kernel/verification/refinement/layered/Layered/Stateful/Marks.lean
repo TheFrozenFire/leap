@@ -1283,7 +1283,13 @@ private theorem views_commit_fields {v mv : parse.views.ModuleViews} {mark : par
 `dense = init.drop identity` and an empty sparse map; `List.mem_of_mem_drop`. -/
 theorem indexMapOK_of_idle {P : U32 → Prop} {m : parse.IndexMap} {init : List U32} {k : Nat}
     (hi : IndexIdle m init k) (hP : ∀ v ∈ init, P v) : IndexMapOK P m := by
-  sorry
+  refine ⟨fun v hv => hP v ?_, fun k v hk => ?_⟩
+  · rw [hi.2.2.1] at hv
+    exact List.mem_of_mem_drop hv
+  · have h0 := hi.2.2.2.1 k
+    simp only [fmLook, KernelModel.FiniteMap.lookup] at hk h0
+    rw [h0] at hk
+    cases hk
 
 /-- `IndexMap::commit` only closes a journal frame. -/
 private theorem indexMap_commit_ok {P : U32 → Prop} {m m' : parse.IndexMap}
@@ -1919,7 +1925,11 @@ only fields `CachedContextOK` does not read. -/
 theorem rollback_cached {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
     (hcall : parse.transaction.Input.rollback s cp = .ok (.Ok (), s')) :
     Layered.Check.CachedContextOK s' := by
-  sorry
+  have hfc := rollback_fields hcall
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, ⟨pre, post, hrc, hs'⟩⟩ := hfc
+  obtain ⟨hk, hl, hg, hs⟩ := refresh_context_forced_cached hrc
+  rw [hs']
+  exact ⟨hk, hl, hg, hs⟩
 
 /-- After `rollback`, the package verdicts are the empty map, which every holder condition accepts. Route:
 `rollback_fields` gives `s'.package_verdicts = (Known.NONE, hm)` with `hm` the default map; unfold the default as in
@@ -1987,7 +1997,34 @@ theorem rollback_literals {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
     (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
     Layered.Session.LiteralAdmission s' := by
-  sorry
+  have mark := hm.mark 0 m rfl
+  obtain ⟨-, henv, ⟨iter, memo, drain, replay, truncate⟩, -, -, -, -, -, recording, stringFlag, -⟩ :=
+    rollback_fields hcall
+  obtain ⟨envAgrees, -, -, keysWF⟩ := rollback_env_agrees hp hm henv
+  have keys : arenaCell s'.env.name_keys = arenaCell m.inpC.env.name_keys := by
+    funext j
+    rw [arenaCell_eq_vals keysWF, arenaCell_eq_vals mark.phys.core.keys.tables.2.1, envAgrees.2.2.2.2.2.2.2]
+  have transport (nm : Lean.Name) : Spelled m.inpC.env nm → Spelled s'.env nm := by
+    rintro ⟨h, d, lookup, key, row⟩
+    exact ⟨h, d, (nameGet_agree envAgrees _).trans lookup, keys.symm ▸ key,
+      (lookupDeclInMap_agree envAgrees _).trans row⟩
+  refine ⟨?_, ?_⟩
+  · intro flag nm mem
+    have savedFlag : m.inpC.string_package = true := (stringFlag.trans mark.stringFlag).symm.trans flag
+    exact transport nm (mark.literals.cached savedFlag nm mem)
+  · obtain ⟨terms, -, arenas, -⟩ := rollback_terms_frame hp hm hcall
+    have cells := arenas.cells_eq terms.store.terms.store mark.phys.core.terms.store.terms.store
+    have undo := rollback_deps_restores_undo hm hp.depsTail drain replay truncate
+    have drop : s'.dependency_undo.val.drop m.cp.dependency_undo.val = [] := by
+      rw [(vec_drain_from_spec drain).2, List.drop_take_self]
+    have memoEq (j : Nat) : memoFlag m.inpC.dependencies j = memoFlag s'.dependencies j := by
+      simpa only [drop, List.any_nil, Bool.not_false, Bool.and_true] using undo.2 j
+    intro root nm marked literal
+    have markedAtSave : DepMarked m.inpC root := by
+      have savedRecording := mark.entry.1.2.1
+      simp only [DepMarked, savedRecording, recording, Bool.false_eq_true, ↓reduceIte, MarkedB] at marked ⊢
+      exact (memoEq root.val).trans marked
+    exact transport nm (mark.literals.memo root nm markedAtSave (cells ▸ literal))
 
 /-- After `rollback`, no dependency recording is on and the environment records no write. Route:
 `rollback_fields` gives `recording_deps = false`; `rollback_transaction` does not set `written` (unfold it), so
@@ -2073,7 +2110,12 @@ theorem repRows_rollback {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
     (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
     RepRows s' ⟨k.entries.take cut, krest, false⟩ ⟨m.rowsC, rest⟩ := by
-  sorry
+  have hext : ArenasExtend m.inpC s' := (rep_phys_rollback hp hm hcall).2.1
+  have hEnv : EnvRows s'.env m.rowsC :=
+    (rollback_env_restores_rows hp hm (rollback_fields hcall).2.1).1
+  exact RepMarksModel.rollback_rows (s' := s') (k := { k with marks := cut :: krest })
+    (m := m) (ms := rest) (cut := cut) (cuts := krest) (g := ⟨rows, m :: rest⟩)
+    rfl rfl hm.model hext hEnv
 
 /-- `rollback` to the innermost mark `m` pops it: the outer marks stay well-formed over the
 restored input, and its journal, index maps and views have one frame fewer.
