@@ -338,12 +338,13 @@ theorem exprDenotes_reclose {L : LogicalWorld} {n m : Nat} {Ξ : LocalTele L.ζ 
 
 /-- The opening direction of `exprDenotes_reclose`: a written body that denotes `b'` under the
 telescope, with no free variable, denotes the same expression once its binders are opened to the
-free variables `ids`, read through the stack that maps them back to the telescope's variables. -/
+free variables `ids`, read through the stack that maps them back to the telescope's variables. The
+opened body has no loose bound variable (closing is not injective otherwise). -/
 theorem exprDenotes_open {L : LogicalWorld} {n m : Nat} {Ξ : LocalTele L.ζ L.ps.length n m}
     {ids : List U32} (hlen : ids.length = n) (hnd : ids.Nodup) {b eCl : U32}
     {b' : Expr L.ζ L.ps.length n} {rb : RawTerm}
     (hden : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) eCl b')
-    (hpt : ExprProjTeleOK L.E L.B L.nodes eCl b') (hrb : RawTermDenotes L.nodes b rb)
+    (hpt : ExprProjTeleOK L.E L.B L.nodes eCl b') (hrb : RawTermDenotes L.nodes b rb) (hcl : rb.maxBound = 0)
     (heCl : RawTermDenotes L.nodes eCl (closeStack rb ids.reverse 0)) :
     ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ
       (fun fv => (extendFreeStack (fun _ => (none : Option (Var 0))) ids.reverse fv).map
@@ -540,5 +541,56 @@ theorem returnedDomainsMatch_of_domainsRead {L : LogicalWorld} {ds : List U32} {
 #print axioms returnedDomainsMatch_of_domainsRead
 
 end
+
+open Metalean Metalean.Checker.Value CategoryTheory Layered.Nbe Layered.Nbe.Sound Layered.Nbe.Physical
+  Leap.Refinement.Levels in
+/-- `Input::is_def_eq_under` answering `true` (`parse/query.rs:46-51`): at the last pass of its query, over
+terms satisfying the term-store and environment invariants and any store invariant of the pass's store, for
+every well-formed telescope read from the first operand's peeled binders, any two readings of the peeled
+bodies typed at a common type are definitionally equal in the telescope's context, in every logical world
+agreeing with the opened checker's world on the opened bodies, the opened locals' types and the materialized
+local frame. The opened checker keeps the pass's environment, context and known constants and extends its
+terms, which the returned input keeps with their invariants. The store invariant's native field
+is the receipt for the store's verdict map; `VerdictsOK` of that map at the pass's terms gives it
+(`VerdictsOK.nativeOK_static`). -/
+theorem is_def_eq_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : U32 → Option env.Decl}
+    {kn : nbe.Known} {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {a b : U32} {n : Usize}
+    (h : parse.query.Input.is_def_eq_under inp params a b n = Result.ok (.Ok true, inp')) :
+    ∃ (ready : parse.Input) (store s : nbe.Store) (t : term.Terms) (ck ck1 ck' : check.Checker)
+      (ls bs : alloc.vec.Vec U32) (ra rb : U32),
+      QueryStart inp (.DefEq a b) ready store ∧ QueryPasses ready.env params (.DefEq a b) n ready.t store (t, s) ∧
+      QueryChecker ready.env params t s ck ∧
+      OpenRun n ck (alloc.vec.Vec.new U32) (alloc.vec.Vec.new U32) (a :: b :: List.nil) 0#usize ck1 ls bs ∧
+      bs.val = [ra, rb] ∧ check.Checker.defeq ck1 ra rb = Result.ok (.Ok true, ck') ∧ ck'.en.wanted = none ∧
+      inp' = { ready with t := ck'.en.t } ∧
+      ∀ G, (StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → InstOK t →
+        EnvOK t ready.env synthetic.Context.LIVE rows →
+        nbe.Known.new ready.env synthetic.Context.LIVE = Result.ok kn →
+        (∀ m, (staticWorld t ready.env synthetic.Context.LIVE kn).authorized m →
+          NatReservedOK (staticWorld t ready.env synthetic.Context.LIVE kn)) →
+        StoreInv (staticWorld t ready.env synthetic.Context.LIVE kn) G s ready.env →
+        GenKnownMatch (staticWorld t ready.env synthetic.Context.LIVE kn) g →
+        a.val < termLen t.scope → b.val < termLen t.scope →
+        ck1.en.env = ready.env ∧ ck1.en.context = synthetic.Context.LIVE ∧ ck1.en.known = kn ∧
+        TermArenasExtend t.scope ck1.en.t.scope ∧ ArenaExtends t.u.levels ck1.en.t.u.levels ∧
+        inp'.t = ck1.en.t ∧ StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
+        ∃ Δfin : Ctx, ∀ (L : LogicalWorld),
+          WorldAgreesC (engineWorld ck1.en) g (fun c => OpenPairNames (engineWorld ck1.en) Δfin ra rb c ∨
+            ∃ z ∈ ck1.en.locals.val, CTermNames (engineWorld ck1.en).node z.1 c) L →
+          ∀ (bs₁ : List (U32 ⊕ (U32 × U32))) (body₁ : U32),
+            peelWrittenBinders L.nodes n.val a = some (bs₁, body₁) →
+          ∀ (m : Nat) (Ξ : LocalTele L.ζ L.ps.length n.val m), PeelTeleReads L bs₁ Ξ → LocalTeleWF L.E Ξ →
+          ∀ (bs₂ : List (U32 ⊕ (U32 × U32))) (body₂ : U32),
+            peelWrittenBinders L.nodes n.val b = some (bs₂, body₂) →
+          ∀ (e₁ e₂ : Expr L.ζ L.ps.length n.val) (T : Expr L.ζ L.ps.length m),
+            ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) body₁ e₁ →
+            ExprProjTeleOK L.E L.B L.nodes body₁ e₁ →
+            ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) body₂ e₂ →
+            ExprProjTeleOK L.E L.B L.nodes body₂ e₂ →
+            (L.E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst : T) → (L.E[Ξ.toCtx] ⊢ e₂.subst Ξ.letSubst : T) →
+            L.E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst ≡ e₂.subst Ξ.letSubst : T) := by
+  sorry
+
+#print axioms is_def_eq_under_sound
 
 end Layered.Check
