@@ -643,6 +643,7 @@ theorem check_ctors_loop_ok (inds : Slice inductive.Ind)
           (sliceRest iter) shs := by
   sorry
 
+include hF in
 /-- `inductive::check_ctors` (`inductive.rs:1262-1288`): every constructor of the
 block passes `check_ctor`, and the shapes of their recursive fields are collected in order. -/
 theorem check_ctors_ok {ck ck' : check.Checker} {ctors : Slice inductive.Ctor}
@@ -657,8 +658,16 @@ theorem check_ctors_ok {ck ck' : check.Checker} {ctors : Slice inductive.Ctor}
     ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ GadgetsInv ck'.en.t rows ck'.gadgets ∧ List.Forall₂ (fun x sh => ∃ ck0 : check.Checker, ck0.en.env = ck.en.env ∧ ck0.en.context = ck.en.context ∧
         CtorCert rows (engineWorld ck'.en) G'.locals Δ ck0 ck' x inds params levels ul fields sh)
         ctors.val shapes.val := by
-  sorry
-
+  unfold inductive.check_ctors at h
+  obtain ⟨iter, hit, h⟩ := bind_eq_ok h
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hit
+  cases Result.ok_injective hit
+  obtain ⟨G', shs, hq, hgIF, hshv, hfor⟩ := check_ctors_loop_ok hF inds params levels names result fields
+    _ _ _ _ _ h _ _ _ rfl G Δ (by simpa [sliceRest] using hall) hinv ho ul hrl pqs hps hvfp hgI
+  refine ⟨G', hq, hgIF, ?_⟩
+  have hs : shapes.val = shs := by simpa using hshv
+  rw [hs]
+  simpa [sliceRest] using hfor
 #print axioms check_ctor_loop_ok
 #print axioms ctor_step_ok
 #print axioms ctor_tele_loop_ok
