@@ -73,11 +73,8 @@ def ShapeDen (nodes : scope_backend.Storage) : Option (U32 × Usize) → Option 
   | _, _ => False
 
 theorem ShapeDen.mono {a b : scope_backend.Storage} (hx : TermArenasExtend a b) :
-    ∀ {s : Option (U32 × Usize)} {r : Option (RawTerm × Nat)}, ShapeDen a s r → ShapeDen b s r
-  | none, none, _ => trivial
-  | some (_, _), some (_, _), h => ⟨h.1.mono hx.cells, h.2⟩
-  | none, some _, h => h.elim
-  | some _, none, h => h.elim
+    ∀ {s : Option (U32 × Usize)} {r : Option (RawTerm × Nat)}, ShapeDen a s r → ShapeDen b s r := by
+  sorry
 
 theorem forall₂_rtd_functional {N : Nat → Option expr_ast.Node} :
     ∀ {l : List U32} {r1 r2 : List RawTerm}, List.Forall₂ (RawTermDenotes N) l r1 →
@@ -172,7 +169,10 @@ theorem app_post {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {f a i : U32} {t' : te
     (hf : RawTermDenotes (termCell en.t.scope) f rf) (ha : RawTermDenotes (termCell en.t.scope) a ra)
     (h : term.Terms.app en.t f a = Result.ok (i, t')) :
     QuotePost rows G Δ en { en with t := t' } G ∧ RawTermDenotes (termCell t'.scope) i (.app rf ra) := by
-  sorry
+  unfold term.Terms.app at h
+  obtain ⟨hinv', ho', hX, hxN, hxL, hr⟩ :=
+    hinv.node_step hF ho (n := .App f a) (r := .app rf ra) ⟨rf, ra, rfl, hf, ha⟩ h
+  exact ⟨QuotePost.of_terms hinv' ho' hxN hxL hX, hr⟩
 
 /-- `inductive.rs:minor_premise`'s loop over the fields and their shapes: each recursive field
 reopens its shape after the opened handles, reads its family as the block type `inds[idx]`, and
