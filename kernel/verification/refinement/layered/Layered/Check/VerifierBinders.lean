@@ -15,14 +15,28 @@ def InNodes (t : term.Terms) (e : U32) : Prop := e.val < termLen t.scope
 
 theorem nodes_mono {t u : term.Terms} (wf : StoreOK t.u.levels t.scope) (ext : TermsPrivExt t u)
     {e : U32} (h : InNodes t e) : InNodes u e := by
-  sorry
+  obtain ⟨raw, hr⟩ := wf.terms.decodes e h
+  exact rawTermDenotes_lt ext.1.terms.store (hr.mono ext.nodesExt.cells)
 
 private theorem verifier_binder {v w : native.Verifier} {p dom b i : U32}
     (call : native.Verifier.pi v p dom b = Result.ok (i, w) ∨ native.Verifier.lam v p dom b = Result.ok (i, w))
     (base : TermsPrivExt v.en.t v.en.t) (hd : InNodes v.en.t dom) (hb : InNodes v.en.t b) :
     w = { v with en := { v.en with t := w.en.t } } ∧ TermsPrivExt v.en.t w.en.t ∧ InNodes w.en.t i ∧
       w.en.t.u = v.en.t.u := by
-  sorry
+  rcases call with call | call <;>
+  · first | unfold native.Verifier.pi at call | unfold native.Verifier.lam at call
+    obtain ⟨⟨body1, t⟩, hab, call⟩ := bind_eq_ok call
+    simp only [Aeneas.Std.uncurry_apply_pair] at call
+    obtain ⟨⟨i', t1⟩, hnode, call⟩ := bind_eq_ok call
+    simp only [Aeneas.Std.uncurry_apply_pair] at call
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+    obtain ⟨e1, hb1⟩ := terms_abstract_free_priv_ext base hb hab
+    obtain ⟨-, -, hu1, -⟩ := abstract_free_ok base.1 hab
+    obtain ⟨rd, hrd⟩ := e1.1.terms.decodes dom (nodes_mono base.1 e1 hd)
+    obtain ⟨rb, hrb⟩ := e1.1.terms.decodes body1 hb1
+    obtain ⟨e2, hi⟩ := terms_node_priv_ext e1 hnode ⟨rd, rb, rfl, hrd, hrb⟩
+    obtain ⟨-, -, hu2, -⟩ := terms_node_store_ok e1.1 hnode
+    exact ⟨rfl, e2, hi, hu2.trans hu1⟩
 
 theorem holds_loop_frame (ctx : Slice (U32 × U32)) :
     ∀ v pi l r i (out : native.Verifier × U32 × U32 × U32),
@@ -31,7 +45,37 @@ theorem holds_loop_frame (ctx : Slice (U32 × U32)) :
     (∀ pair ∈ ctx.val, InNodes v.en.t pair.2) →
     out.1 = { v with en := { v.en with t := out.1.en.t } } ∧ TermsPrivExt v.en.t out.1.en.t ∧
     out.1.en.t.u = v.en.t.u := by
-  sorry
+  partial_induct native.Verifier.holds_loop
+  intro loop ih v pi l r i out h base hpi hl hr hctx
+  dsimp only at h
+  split at h
+  · obtain ⟨i1, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨p, x⟩, -, h⟩ := bind_eq_ok h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨⟨y, dom⟩, hd, h⟩ := bind_eq_ok h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨⟨pi1, v1⟩, c1, h⟩ := bind_eq_ok h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨⟨l1, v2⟩, c2, h⟩ := bind_eq_ok h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨⟨r1, v3⟩, c3, h⟩ := bind_eq_ok h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    have hdm : InNodes v.en.t dom :=
+      hctx (y, dom) (List.mem_of_getElem? (Layered.Terms.slice_index_usize_val hd))
+    obtain ⟨w1, x1, n1, u1⟩ := verifier_binder (.inl c1) base hdm hpi
+    have b1 : TermsPrivExt v1.en.t v1.en.t := TermsPrivExt.of_base x1.1 x1.2.1 x1.2.2.1
+    obtain ⟨w2, x2, n2, u2⟩ := verifier_binder (.inr c2) b1 (nodes_mono base.1 x1 hdm) (nodes_mono base.1 x1 hl)
+    have b2 : TermsPrivExt v2.en.t v2.en.t := TermsPrivExt.of_base x2.1 x2.2.1 x2.2.2.1
+    have x12 := x1.trans x2
+    obtain ⟨w3, x3, n3, u3⟩ := verifier_binder (.inr c3) b2 (nodes_mono base.1 x12 hdm) (nodes_mono base.1 x12 hr)
+    have b3 : TermsPrivExt v3.en.t v3.en.t := TermsPrivExt.of_base x3.1 x3.2.1 x3.2.2.1
+    have x123 := x12.trans x3
+    obtain ⟨wo, xo, uo⟩ := ih _ _ _ _ _ _ h b3 (nodes_mono b1.1 (x2.trans x3) n1) (nodes_mono b2.1 x3 n2) n3
+      (fun pr hp => nodes_mono base.1 x123 (hctx pr hp))
+    refine ⟨?_, x123.trans xo, uo.trans (u3.trans (u2.trans u1))⟩
+    conv_lhs => rw [wo, w3, w2, w1]
+  · cases Result.ok_injective h
+    exact ⟨rfl, base, rfl⟩
 
 /-- Physical state shared by consecutive schemas in one verifier engine. -/
 structure VerifierState (rows : U32 → Option env.Decl) (G : Ghost) (Δ : Ctx) (en : nbe.Engine) : Prop where
