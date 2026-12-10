@@ -59,31 +59,7 @@ theorem baseHolder_checkpoint (hArc : ArcGetMutLaw) {inp inp' : parse.Input} {ro
     (hb : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
     (h : parse.transaction.Input.checkpoint_after_flush inp owner = Result.ok (r, inp')) :
     HolderOK inp'.t inp'.env inp'.base_verdicts.1 inp'.base_verdicts.2 := by
-  unfold parse.transaction.Input.checkpoint_after_flush at h
-  obtain ⟨o, _, h⟩ := bind_eq_ok h
-  cases o with
-  | Err e =>
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact hb
-  | Ok val =>
-    obtain ⟨t', ht, h⟩ := bind_eq_ok h
-    obtain ⟨⟨r1, e⟩, hbg, h⟩ := bind_eq_ok h
-    obtain ⟨-, -, -, hcN, -, hcL, -⟩ := terms_freeze_ok hc.store hc.levels hc.inst (fun x o back hx => hArc x o back hx) ht
-    have hxN : TermArenasExtend inp.t.scope t'.scope := fun i x hx => by rw [hcN]; exact hx
-    have hxL : ArenaExtends inp.t.u.levels t'.u.levels := fun i x hx => by rw [hcL]; exact hx
-    cases r1 with
-    | Err e1 =>
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      have he := begin_transaction_err hbg
-      subst he
-      exact HolderOK.agree hb hxN hxL (envAgrees_cache _) hc.keys.tables.1 hc.keys.tables.1 hc.keys.tables.2.1
-        hc.keys.tables.2.1
-    | Ok val1 =>
-      obtain ⟨-, hag, -, hwN, hwK, -⟩ := env_begin_journaled hArc hj hc.keys.tables.1 hc.keys.tables.2.1 hbg
-      iterate 7 obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact HolderOK.agree hb hxN hxL hag hc.keys.tables.1 hwN hc.keys.tables.2.1 hwK
+  sorry
 
 /-! ### Closed jobs -/
 

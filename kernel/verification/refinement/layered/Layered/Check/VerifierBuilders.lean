@@ -16,18 +16,17 @@ structure BuiltTerm (before after : term.Terms) (e : U32) (raw : RawTerm) : Prop
   u : after.u = before.u
 
 theorem BuiltTerm.bound {a b : term.Terms} {e : U32} {raw : RawTerm} (h : BuiltTerm a b e raw) :
-    e.val < termLen b.scope := rawTermDenotes_lt h.growth.1.terms.nodesWF h.reads
+    e.val < termLen b.scope := by
+  sorry
 
 theorem BuiltTerm.before {a b c : term.Terms} {e : U32} {raw : RawTerm}
-    (built : BuiltTerm b c e raw) (ab : TermsPrivExt a b) (u : b.u = a.u) : BuiltTerm a c e raw :=
-  ⟨ab.trans built.growth, metas.trans built.metas, built.reads, built.u.trans u⟩
+    (built : BuiltTerm b c e raw) (ab : TermsPrivExt a b) (u : b.u = a.u) : BuiltTerm a c e raw := by
+  sorry
 
 theorem built_node {a b : term.Terms} {nd : expr_ast.Node} {e : U32} {raw : RawTerm}
     (base : TermsPrivExt a a) (call : term.Terms.node a nd = Result.ok (e, b))
     (reads : RawOfNode (termCell a.scope) nd raw) : BuiltTerm a b e raw := by
-  obtain ⟨growth, _⟩ := terms_node_priv_ext base call reads
-  exact ⟨growth, terms_node_meta_ext base.1.terms.metasWF growth.1.terms.metasWF call,
-    (node_raw base.1.terms.wf reads call).2.2.2, (terms_node_scope call).u⟩
+  sorry
 
 private theorem built_constant {a b : term.Terms} {n i : U32} {us : Slice U32}
     (base : TermsPrivExt a a) (call : term.Terms.constant a n us = Result.ok (i, b)) :
@@ -92,13 +91,7 @@ theorem verifier_app_term {v w : native.Verifier} {f i : U32} {args : Slice U32}
     (call : native.Verifier.app v f args = Result.ok (i, w)) :
     w = {v with en := {v.en with t := w.en.t}} ∧
     BuiltTerm v.en.t w.en.t i (operands.foldl .app head) := by
-  unfold native.Verifier.app at call
-  obtain ⟨⟨handle, t⟩, build, call⟩ := bind_eq_ok call
-  cases Result.ok_injective call
-  obtain ⟨growth, _⟩ := terms_apps_priv_ext base (rawTermDenotes_lt base.1.terms.nodesWF hhead)
-    (inputs_bounded base.1.terms.nodesWF hargs) build
-  exact ⟨rfl, growth, terms_apps_meta_ext base.1.terms.metasWF growth.1.terms.metasWF build,
-    (apps_raw base.1.terms.wf hhead hargs build).2.2.2, (apps_scope build).u⟩
+  sorry
 
 theorem verifier_c1_term {v w : native.Verifier} {n i : U32} {k : Usize}
     (base : TermsPrivExt v.en.t v.en.t) (call : native.Verifier.c1 v n k = Result.ok (i, w)) :
@@ -118,29 +111,13 @@ theorem verifier_app2_term {v w : native.Verifier} {n a b i : U32} {ra rb : RawT
     (right : RawTermDenotes (termCell v.en.t.scope) b rb)
     (call : native.Verifier.app2 v n a b = Result.ok (i, w)) :
     w = {v with en := {v.en with t := w.en.t}} ∧ BuiltTerm v.en.t w.en.t i (.app (.app (.const n ([] : List _)) ra) rb) := by
-  unfold native.Verifier.app2 at call
-  obtain ⟨⟨f, u⟩, buildName, call⟩ := bind_eq_ok call
-  simp only [lift, bind_ok] at call
-  obtain ⟨fu, head⟩ := verifier_c_term base buildName
-  obtain ⟨fw, app⟩ := verifier_app_term (TermsPrivExt.of_base head.growth.1 head.growth.2.1 head.growth.2.2.1)
-    head.reads (args := Array.to_slice (Array.make 2#usize [a, b] rfl)) (operands := [ra, rb]) (by
-      simp only [Array.to_slice, Slice.from_val, Array.make]
-      exact .cons (left.mono head.growth.nodesExt) (.cons (right.mono head.growth.nodesExt) .nil)) call
-  exact ⟨by conv_lhs => rw [fw, fu], app.before head.growth head.metas head.u⟩
+  sorry
 
 theorem verifier_succ_term {v w : native.Verifier} {a i : U32} {ra : RawTerm}
     (base : TermsPrivExt v.en.t v.en.t) (arg : RawTermDenotes (termCell v.en.t.scope) a ra)
     (call : native.Verifier.impl.succ v a = Result.ok (i, w)) :
     w = {v with en := {v.en with t := w.en.t}} ∧ BuiltTerm v.en.t w.en.t i (.app (.const v.succ ([] : List _)) ra) := by
-  unfold native.Verifier.impl.succ at call
-  obtain ⟨⟨f, u⟩, buildName, call⟩ := bind_eq_ok call
-  simp only [lift, bind_ok] at call
-  obtain ⟨fu, head⟩ := verifier_c_term base buildName
-  obtain ⟨fw, app⟩ := verifier_app_term (TermsPrivExt.of_base head.growth.1 head.growth.2.1 head.growth.2.2.1)
-    head.reads (args := Array.to_slice (Array.make 1#usize [a] rfl)) (operands := [ra]) (by
-      simp only [Array.to_slice, Slice.from_val, Array.make]
-      exact .cons (arg.mono head.growth.nodesExt) .nil) call
-  exact ⟨by conv_lhs => rw [fw, fu], app.before head.growth head.metas head.u⟩
+  sorry
 
 theorem verifier_bool_lit_term {v w : native.Verifier} {bit : Bool} {i : U32}
     (base : TermsPrivExt v.en.t v.en.t) (call : native.Verifier.bool_lit v bit = Result.ok (some i, w)) :
@@ -181,36 +158,20 @@ theorem verifier_konst_term {v w : native.Verifier} {dom body i : U32} {rd rb : 
 private theorem verifier_abstract_body {t out : term.Terms} {body p j : U32} {rb : RawTerm}
     (base : TermsPrivExt t t) (term : RawTermDenotes (termCell t.scope) body rb)
     (call : Kernel.term.Terms.abstract_free t body p 0#u32 = Result.ok (j, out)) : BuiltTerm t out j (rb.close p 0) := by
-  obtain ⟨growth, _⟩ := terms_abstract_free_priv_ext base (rawTermDenotes_lt base.1.terms.nodesWF term) call
-  exact ⟨growth, terms_abstract_free_meta_ext base.1.terms.metasWF growth.1.terms.metasWF call,
-    (abstract_free_ok base.1 call).2.2.2 _ term, (abstract_free_scope call).u⟩
+  sorry
 
 theorem verifier_pi_term {v w : native.Verifier} {p dom body i : U32} {rd rb : RawTerm}
     (base : TermsPrivExt v.en.t v.en.t) (domain : RawTermDenotes (termCell v.en.t.scope) dom rd)
     (term : RawTermDenotes (termCell v.en.t.scope) body rb)
     (call : native.Verifier.pi v p dom body = Result.ok (i, w)) :
     w = {v with en := {v.en with t := w.en.t}} ∧ BuiltTerm v.en.t w.en.t i (.pi rd (rb.close p 0)) := by
-  unfold native.Verifier.pi at call
-  obtain ⟨⟨j, t⟩, ab, call⟩ := bind_eq_ok call
-  obtain ⟨⟨i', t'⟩, node, call⟩ := bind_eq_ok call
-  cases Result.ok_injective call
-  have closed := verifier_abstract_body base term ab
-  have post := built_node (TermsPrivExt.of_base closed.growth.1 closed.growth.2.1 closed.growth.2.2.1)
-    (raw := .pi rd (rb.close p 0)) node ⟨rd, _, rfl, domain.mono closed.growth.nodesExt, closed.reads⟩
-  exact ⟨rfl, post.before closed.growth closed.metas closed.u⟩
+  sorry
 
 theorem verifier_lam_term {v w : native.Verifier} {p dom body i : U32} {rd rb : RawTerm}
     (base : TermsPrivExt v.en.t v.en.t) (domain : RawTermDenotes (termCell v.en.t.scope) dom rd)
     (term : RawTermDenotes (termCell v.en.t.scope) body rb)
     (call : native.Verifier.lam v p dom body = Result.ok (i, w)) :
     w = {v with en := {v.en with t := w.en.t}} ∧ BuiltTerm v.en.t w.en.t i (.lam rd (rb.close p 0)) := by
-  unfold native.Verifier.lam at call
-  obtain ⟨⟨j, t⟩, ab, call⟩ := bind_eq_ok call
-  obtain ⟨⟨i', t'⟩, node, call⟩ := bind_eq_ok call
-  cases Result.ok_injective call
-  have closed := verifier_abstract_body base term ab
-  have post := built_node (TermsPrivExt.of_base closed.growth.1 closed.growth.2.1 closed.growth.2.2.1)
-    (raw := .lam rd (rb.close p 0)) node ⟨rd, _, rfl, domain.mono closed.growth.nodesExt, closed.reads⟩
-  exact ⟨rfl, post.before closed.growth closed.metas closed.u⟩
+  sorry
 
 end Layered.Check

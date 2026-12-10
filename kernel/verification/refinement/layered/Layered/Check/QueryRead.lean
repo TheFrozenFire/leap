@@ -19,15 +19,6 @@ open Leap.Refinement.Terms Layered.Terms
 
 namespace Layered.Check
 
-/-- `parse::query::check_levels` (`parse/query.rs`) accepts a result only when every universe level it
-reaches uses only the checker's parameters; a result that reads as a raw term then has its levels
-within them. -/
-theorem check_levels_termLevelsIn {ck : check.Checker} {w : U32} {raw : RawTerm}
-    (hraw : RawTermDenotes (termCell ck.en.t.scope) w raw)
-    (h : parse.query.check_levels ck w = Result.ok (.Ok ())) :
-    TermLevelsIn (engineWorld ck.en) ck.en.params.val w := by
-  sorry
-
 /-- `Input::whnf_under` returns the term answer of its query (`parse/query.rs:29-34`). -/
 theorem whnf_under_query {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {e w : U32} {n : Usize}
     (h : parse.query.Input.whnf_under inp params e n = Result.ok (.Ok w, inp')) :

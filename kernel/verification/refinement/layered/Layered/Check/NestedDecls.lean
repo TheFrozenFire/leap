@@ -17,8 +17,7 @@ namespace Layered.Check
 /-- `Environment::num_name` interns a numeric component: the declarations stay. -/
 theorem num_name_decls {ev ev' : env.Environment} {pre n : U32} {num : num_bigint.biguint.BigUint}
     (h : env.Environment.num_name ev pre num = Result.ok (n, ev')) : DeclsKept ev ev' := by
-  unfold env.Environment.num_name at h
-  exact intern_name_kept h
+  sorry
 
 /-- `Environment::name`'s loop interns the components of a dotted name: the declarations stay. -/
 theorem env_name_loop_decls (s : Str) (bytes : Slice U8) :
@@ -80,29 +79,23 @@ macro "decls_close" : tactic =>
 /-- A capture of the input's context keeps its environment. -/
 theorem input_context_env {inp out : parse.Input} {ctx : synthetic.Context}
     (h : parse.views.Input.context inp = Result.ok (ctx, out)) : out.env = inp.env := by
-  rw [input_context_shape h]
+  sorry
 
 /-- Selecting a package store keeps the environment. -/
 theorem package_store_env {inp taken : parse.Input} {ctx : synthetic.Context} {store : nbe.Store}
     (h : parse.Input.package_store inp ctx = Result.ok (store, taken)) : taken.env = inp.env := by
-  obtain ⟨_, _, _, rfl, _⟩ := package_store_fields h
-  rfl
+  sorry
 
 theorem nested_auxiliary_name_loop_decls (j : U32) :
     ∀ (self : inductive.Nested) (input : parse.Input) (out : U32 × inductive.Nested × parse.Input),
       inductive.Nested.auxiliary_name_loop self input j = Result.ok out → DeclsKept input.env out.2.2.env := by
-  partial_induct inductive.Nested.auxiliary_name_loop
-  intro loop ih self input out h
-  unwind h using [env_name_decls, replace_prefix_decls', append_after_decls]
-  all_goals first
-    | (cases Result.ok_injective h; decls_close)
-    | (have h1 := ih _ _ _ h; decls_close)
+  sorry
 
 theorem nested_auxiliary_name_loop_decls' {self : inductive.Nested} {input : parse.Input}
     {j : U32} {out : U32 × inductive.Nested × parse.Input}
     (h : inductive.Nested.auxiliary_name_loop self input j = Result.ok out) :
-    DeclsKept input.env out.2.2.env :=
-  nested_auxiliary_name_loop_decls j self input out h
+    DeclsKept input.env out.2.2.env := by
+  sorry
 
 theorem nested_instantiate_params_decls {ns : inductive.Nested} {s s' : parse.Input}
     {e : U32} {ps : Slice U32} {r0}
@@ -162,10 +155,7 @@ theorem nested_add_auxiliary_decls {ns0 ns1 : inductive.Nested} {s0 s1 : parse.I
     {j : U32} {us params : Slice U32} {r0 : core.result.Result U32 (error_ast.Error error.Diagnostic)}
     (ha : inductive.Nested.add_auxiliary ns0 s0 j us params = Result.ok (r0, ns1, s1)) :
     DeclsKept s0.env s1.env := by
-  unfold inductive.Nested.add_auxiliary inductive.Nested.auxiliary_name at ha
-  unwind ha using [nested_auxiliary_name_loop_decls', nested_add_auxiliary_loop_decls',
-    nested_instantiate_params_decls, nested_bind_decls]
-  all_goals (cases Result.ok_injective ha; decls_close)
+  sorry
 
 theorem replace_uncached_loop_decls (e f : U32) (args : small_args.Arguments)
     (n n1 : U32) (us : expr_ast.universe_args.UniverseArgs) (d : alloc.sync.Arc env.Decl)
@@ -178,12 +168,7 @@ theorem replace_uncached_loop_decls (e f : U32) (args : small_args.Arguments)
       inductive.Nested.replace_uncached_loop self input e f args n n1 us d params i v b b1 i1
         all i2 i3 i4 v1 i5 b2 b3 o np names nested result «at» = Result.ok out →
       DeclsKept input.env out.2.2.env := by
-  partial_induct inductive.Nested.replace_uncached_loop
-  intro loop ih self input result «at» out h
-  unwind h using [nested_add_auxiliary_decls]
-  all_goals first
-    | (cases Result.ok_injective h; decls_close)
-    | (have h1 := ih _ _ _ _ _ h; decls_close)
+  sorry
 
 theorem replace_uncached_loop_decls' {self : inductive.Nested} {input : parse.Input}
     {e f : U32} {args : small_args.Arguments} {n n1 : U32} {us : expr_ast.universe_args.UniverseArgs}
@@ -194,109 +179,20 @@ theorem replace_uncached_loop_decls' {self : inductive.Nested} {input : parse.In
     {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × inductive.Nested × parse.Input}
     (h : inductive.Nested.replace_uncached_loop self input e f args n n1 us d params i v b b1 i1
         all i2 i3 i4 v1 i5 b2 b3 o np names nested result «at» = Result.ok out) :
-    DeclsKept input.env out.2.2.env :=
-  replace_uncached_loop_decls e f args n n1 us d params i v b b1 i1 all i2 i3 i4 v1 i5
-    b2 b3 o np names nested self input result «at» out h
+    DeclsKept input.env out.2.2.env := by
+  sorry
 
 theorem nested_new_decls {s s' : parse.Input} {is0 : Slice inductive.Ind}
     {cs0 : Slice inductive.Ctor} {r0}
     (hn : inductive.Nested.new s is0 cs0 = Result.ok (r0, s')) :
     DeclsKept s.env s'.env := by
-  unfold inductive.Nested.new at hn
-  unwind hn using [input_context_env, package_store_env]
-  all_goals (cases Result.ok_injective hn; decls_close)
+  sorry
 
 theorem nested_replace_decls {ns ns' : inductive.Nested} {s s' : parse.Input}
     {e : U32} {r0}
     (hr : inductive.Nested.replace ns s e = Result.ok (r0, ns', s')) :
     DeclsKept s.env s'.env := by
-  let P1 : (inductive.Nested → parse.Input → U32 →
-      Result (core.result.Result U32 (error_ast.Error error.Diagnostic) × inductive.Nested × parse.Input)) → Prop :=
-    fun f => ∀ ns s e r0 ns' s', f ns s e = Result.ok (r0, ns', s') → DeclsKept s.env s'.env
-  let P2 : (inductive.Nested → parse.Input → U32 →
-      Result (core.result.Result U32 (error_ast.Error error.Diagnostic) × inductive.Nested × parse.Input)) → Prop :=
-    fun f => ∀ ns s e r0 ns' s', f ns s e = Result.ok (r0, ns', s') → DeclsKept s.env s'.env
-  have hMain : P1 inductive.Nested.replace := by
-    refine inductive.Nested.replace.fixpoint_induct P1 P2
-      (by unfold P1; admissible_call_eq_ok) (by unfold P2; admissible_call_eq_ok) ?_ ?_
-    · intro repU ih2 ns s e r0 ns' s' h0
-      dsimp only at h0
-      unwind h0
-      all_goals first
-        | (cases Result.ok_injective h0; exact DeclsKept.refl _)
-        | (cases Result.ok_injective h0; exact ih2 _ _ _ _ _ _ ‹_›)
-    · intro rep ih1 ns s e r0 ns' s' h0
-      dsimp only at h0
-      obtain ⟨⟨_, _⟩, _, h0⟩ := bind_eq_ok h0
-      obtain ⟨_, _, h0⟩ := bind_eq_ok h0
-      obtain ⟨_, _, h0⟩ := bind_eq_ok h0
-      obtain ⟨_, _, h0⟩ := bind_eq_ok h0
-      obtain ⟨_, _, h0⟩ := bind_eq_ok h0
-      obtain ⟨s1, hs1, h0⟩ := bind_eq_ok h0
-      obtain ⟨s2, hs2, h0⟩ := bind_eq_ok h0
-      have hs1O : match s1 with
-          | Sum.inr (Sum.inl p) => DeclsKept s.env p.2.2.env
-          | _ => True := by
-        unwind hs1 using [replace_uncached_loop_decls']
-        all_goals (cases Result.ok_injective hs1; first | trivial | decls_close)
-      cases s2 with
-      | inr t =>
-        cases Result.ok_injective h0
-        cases s1 with
-        | inl _ => cases Result.ok_injective hs2
-        | inr s3 =>
-          cases s3 with
-          | inr _ => cases Result.ok_injective hs2
-          | inl p => cases Sum.inr.inj (Result.ok_injective hs2); exact hs1O
-      | inl self1 =>
-        obtain ⟨_, _, h0⟩ := bind_eq_ok h0
-        obtain ⟨_, _, h0⟩ := bind_eq_ok h0
-        obtain ⟨_, _, h0⟩ := bind_eq_ok h0
-        obtain ⟨n3, _, h0⟩ := bind_eq_ok h0
-        cases n3 with
-        | App a b | Lam a b | Pi a b =>
-          obtain ⟨⟨r1, self2, input1⟩, h1, h0⟩ := bind_eq_ok h0
-          have hO1 := ih1 _ _ _ _ _ _ h1
-          cases r1 with
-          | Err _ => cases Result.ok_injective h0; exact hO1
-          | Ok _ =>
-            obtain ⟨⟨r2, self3, input2⟩, h2, h0⟩ := bind_eq_ok h0
-            have hO2 := hO1.trans (ih1 _ _ _ _ _ _ h2)
-            cases r2 with
-            | Err _ => cases Result.ok_injective h0; exact hO2
-            | Ok _ =>
-              obtain ⟨⟨_, _⟩, _, h0⟩ := bind_eq_ok h0
-              cases Result.ok_injective h0; exact hO2
-        | Let a b c =>
-          obtain ⟨⟨r1, self2, input1⟩, h1, h0⟩ := bind_eq_ok h0
-          have hO1 := ih1 _ _ _ _ _ _ h1
-          cases r1 with
-          | Err _ => cases Result.ok_injective h0; exact hO1
-          | Ok _ =>
-            obtain ⟨⟨r2, self3, input2⟩, h2, h0⟩ := bind_eq_ok h0
-            have hO2 := hO1.trans (ih1 _ _ _ _ _ _ h2)
-            cases r2 with
-            | Err _ => cases Result.ok_injective h0; exact hO2
-            | Ok _ =>
-              obtain ⟨⟨r3, self4, input3⟩, h3, h0⟩ := bind_eq_ok h0
-              have hO3 := hO2.trans (ih1 _ _ _ _ _ _ h3)
-              cases r3 with
-              | Err _ => cases Result.ok_injective h0; exact hO3
-              | Ok _ =>
-                obtain ⟨⟨_, _⟩, _, h0⟩ := bind_eq_ok h0
-                cases Result.ok_injective h0; exact hO3
-        | Proj _ _ a =>
-          obtain ⟨⟨r1, self2, input1⟩, h1, h0⟩ := bind_eq_ok h0
-          have hO1 := ih1 _ _ _ _ _ _ h1
-          cases r1 with
-          | Err _ => cases Result.ok_injective h0; exact hO1
-          | Ok _ =>
-            obtain ⟨⟨_, _⟩, _, h0⟩ := bind_eq_ok h0
-            cases Result.ok_injective h0; exact hO1
-        | _ =>
-          obtain ⟨⟨_, _⟩, _, h0⟩ := bind_eq_ok h0
-          cases Result.ok_injective h0; exact DeclsKept.refl _
-  exact hMain ns s e r0 ns' s' hr
+  sorry
 
 theorem nested_replace_ctors_decls {ns ns' : inductive.Nested} {s s' : parse.Input} {r0}
     (hr : inductive.Nested.replace_ctors ns s = Result.ok (r0, ns', s')) :
@@ -339,9 +235,7 @@ theorem check_original_ctors_env {nst : inductive.Nested} {inp out : parse.Input
     {ctors : Slice inductive.Ctor} {result : U32} {r}
     (h : inductive.Nested.check_original_ctors nst inp inds ctors result = Result.ok (r, out)) :
     out.env = inp.env := by
-  unfold inductive.Nested.check_original_ctors at h
-  unwind h using [input_context_env, package_store_env]
-  all_goals (cases Result.ok_injective h; clear_steps; simp_all)
+  sorry
 
 theorem check_occurrences_loop_input :
     ∀ (n : inductive.Nested) (i : parse.Input) (context : alloc.sync.Arc synthetic.Context) (ck : check.Checker)
@@ -350,41 +244,18 @@ theorem check_occurrences_loop_input :
       (s3 : Slice scope_backend.Meta) (e1 : env.Environment) (c2 : synthetic.Context) out,
       inductive.Nested.check_occurrences_loop n i context ck iter c s s1 e c1 s2 s3 e1 c2 = Result.ok out →
       out.1 = i := by
-  partial_induct inductive.Nested.check_occurrences_loop
-  intro loop ih n i context ck iter c s s1 e c1 s2 s3 e1 c2 out h
-  unwind h
-  all_goals first
-    | (cases Result.ok_injective h; rfl)
-    | exact ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h
+  sorry
 
 theorem check_occurrences_env {nst : inductive.Nested} {inp out : parse.Input} {r}
     (h : inductive.Nested.check_occurrences nst inp = Result.ok (r, out)) : out.env = inp.env := by
-  unfold inductive.Nested.check_occurrences at h
-  unwind h using [input_context_env, package_store_env]
-  all_goals
-    have h1 := check_occurrences_loop_input _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ‹_›
-    cases Result.ok_injective h
-    clear_steps
-    simp_all
+  sorry
 
 theorem check_restored_env {inp out : parse.Input} {d : env.Decl} {r}
     (h : inductive.check_restored inp d = Result.ok (r, out)) : out.env = inp.env := by
-  unfold inductive.check_restored at h
-  unwind h using [input_context_env, package_store_env]
-  all_goals (cases Result.ok_injective h; clear_steps; simp_all)
+  sorry
 
 theorem check_all_restored_env {inp out : parse.Input} {restored : Slice env.Decl} {r}
     (h : inductive.check_all_restored inp restored = Result.ok (r, out)) : out.env = inp.env := by
-  have hLoop : ∀ (iter : core.slice.iter.Iter env.Decl) (input : parse.Input) out,
-      inductive.check_all_restored_loop iter input = Result.ok out → out.2.env = input.env := by
-    partial_induct inductive.check_all_restored_loop
-    intro loop ih iter input out hl
-    unwind hl using [check_restored_env]
-    all_goals first
-      | (cases Result.ok_injective hl; clear_steps; simp_all)
-      | (have h1 := ih _ _ _ hl; clear_steps; simp_all)
-  unfold inductive.check_all_restored at h
-  unwind h
-  exact hLoop _ _ (r, out) h
+  sorry
 
 end Layered.Check

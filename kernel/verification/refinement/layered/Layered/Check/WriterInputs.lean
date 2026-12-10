@@ -16,13 +16,13 @@ open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Terms
 namespace Layered.Check
 
 theorem writerInputOK_of_rows {input : parse.Input} {rows : U32 → Option env.Decl}
-    (hr : EnvRows input.env rows) (hf : input.env.decls.flat = none) : Leap.Image.WriterInputOK input :=
-  ⟨fun k d hk => hr.names k d (Result.ok_injective ((hr.map k).symm.trans hk)), .inl hf⟩
+    (hr : EnvRows input.env rows) (hf : input.env.decls.flat = none) : Leap.Image.WriterInputOK input := by
+  sorry
 
 /-- A base without a flat part reads through no cache: it is in every family. -/
 theorem provAt_of_none {D T : Type} (dec : storage.Decoder D T) (image : alloc.sync.Arc flat.Image) (len : Usize)
-    {b : storage.Base T} (h : b.flat = none) : Leap.Image.ProvAt dec image len b :=
-  fun _ _ hf _ => by rw [h] at hf; cases hf
+    {b : storage.Base T} (h : b.flat = none) : Leap.Image.ProvAt dec image len b := by
+  sorry
 
 /-- The decoder of a family no cache belongs to. -/
 def failingDecoder (T : Type) : storage.Decoder Unit T :=

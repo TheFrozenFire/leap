@@ -330,7 +330,8 @@ theorem rep_init {threads : NonZeroUsize} {s : parse.Input} {ctr : Nat}
       unpacked := ⟨tf1, tf2, tf3, tf4, tf5, tf6, tf7, tf8, tf9, hnf, hkf, hmf, hif, hdf⟩
       freshBase := ⟨thp, tbl⟩
       compactNone := hcomp
-      unleased := ⟨hdl, hnl, hnlz, hkl, tl1, tl2, tl3, tl4, tl5, tl6, tl7, tl8, tl9, tl10, tl11, hsu⟩ }
+      unleased := ⟨hdl, hnl, hnlz, hkl, tl1, tl2, tl3, tl4, tl5, tl6, tl7, tl8, tl9, tl10, tl11, hsu⟩
+      depsTail := input_new_depsTail hcall }
   refine ⟨htf, rfl, ⟨hpf, hps, hlive⟩, ?_, ?_, ?_, ?_⟩
   · exact ⟨hlive.table, fun r hr => (by simp [Model.K.init, Model.allRows] at hr), fun _ _ hh => (by cases hh),
       fun _ _ hh => (by cases hh), fun _ _ hh => (by cases hh)⟩
@@ -405,7 +406,8 @@ theorem rep_phys_strName {s s' : parse.Input} {rows : U32 → Option env.Decl}
       unpacked := hun
       freshBase := hp.freshBase
       compactNone := hcomp
-      unleased := hul }
+      unleased := hul
+      depsTail := hp.depsTail }
   refine ⟨hpf, ⟨TermsPrefix.refl _, hpreN, TermArenasExtend.refl _, ArenaExtends.refl _, hxN, hxK⟩, hlt,
     .str hcell hstr (nameKeyDenotes_mono hxK hpfx), fun hr => ⟨hpf, ?_, ?_⟩⟩
   · intro n d hd hpart
@@ -454,7 +456,8 @@ theorem rep_phys_numName {s s' : parse.Input} {rows : U32 → Option env.Decl}
       unpacked := hun
       freshBase := hp.freshBase
       compactNone := hcomp
-      unleased := hul }
+      unleased := hul
+      depsTail := hp.depsTail }
   refine ⟨hpf, ⟨TermsPrefix.refl _, hpreN, TermArenasExtend.refl _, ArenaExtends.refl _, hxN, hxK⟩, hlt,
     .num hcell (nameKeyDenotes_mono hxK hpfx), fun hr => ⟨hpf, ?_, ?_⟩⟩
   · intro n d hd hpart
@@ -666,7 +669,7 @@ theorem rep_phys_after_refused_query {s : parse.Input} {t' : term.Terms}
   have hpf : RepPhysFailed s' g.rows :=
     ⟨hp.core.envRows, hp.core.keys, ht', hn', hp.core.envNames,
       envHandlesIn_mono_terms hwS.store hwT.store hwS.levelsWF hwT.levelsWF hp.core.envHandles hpre,
-      hp.core.quotValid, hunp, hfb, hp.core.compactNone, hunl⟩
+      hp.core.quotValid, hunp, hfb, hp.core.compactNone, hunl, hp.core.depsTail⟩
   have hext : ArenasExtend s s' := arenasExtend_of_prefix_wf hp.core hpf hpre ⟨List.prefix_refl _, List.prefix_refl _⟩
   have hlen : termLen s.t.scope ≤ termLen t'.scope := termLen_le_of_prefix hwS.store hwT.store hpre
   have hcells : ∀ i x, termCell s.t.scope i = some x → termCell t'.scope i = some x := hext.2.2.1.cells
@@ -849,13 +852,15 @@ theorem rollback_env_restores_rows {s : parse.Input} {e' : env.Environment}
     hlen ▸ hmk.phys.core.envNames, hA.2.2.2.2.2.2.1, hA.2.2.2.2.2.2.2⟩
 
 /-- Rollback helper 2 (`rollback_loop` + `dependencies.truncate`): undoes every dependency mark
-recorded after `m.cp.dependency_undo`, restoring `DepUndoAt` for `m.inpC` and all outer marks. -/
+recorded after `m.cp.dependency_undo`, restoring `DepUndoAt` for `m.inpC` and all outer marks.
+The live memo's cells past its length read `false` (`RepPhysFailed.depsTail`). -/
 theorem rollback_deps_restores_undo {s : parse.Input} {deps' : node_memo.NodeMemo Bool}
     {m : SavedMark} {rest : List SavedMark} {rows : U32 → Option env.Decl}
     {k : Model.K} {ctr cut : Nat} {krest : List Nat}
     {iter : alloc.vec.drain.Drain Usize alloc.alloc.Global}
     {undo' : alloc.vec.Vec Usize} {nm : node_memo.NodeMemo Bool}
     (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
+    (htail : MemoTailClear s.dependencies)
     (hdrain : alloc.vec.Vec.drain alloc.alloc.Global
       (core.ops.range.RangeFrom.Insts.CoreOpsRangeRangeBounds Usize)
       s.dependency_undo { start := m.cp.dependency_undo } = .ok (iter, undo'))

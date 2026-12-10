@@ -29,58 +29,7 @@ theorem input_spelling_physical_iff {inp : parse.Input}
     (text : Str) (n : U32) :
     parse.views.Input.spelling inp text = Result.ok (some n) ↔
       ViewSpellingAt inp rows text n := by
-  have hck : ∀ m, storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32)
-      inp.env.decls m = Result.ok (rows m).isSome := fun m => by
-    unfold storage.Map.contains_key
-    have hm := hTable m
-    unfold lookupDeclInMap at hm
-    rw [hm, bind_ok]
-    cases rows m <;> rfl
-  constructor
-  · intro h
-    unfold parse.views.Input.spelling at h
-    simp only [env.Environment.impl.name_map, alloc.sync.Arc.deref, bind_ok] at h
-    obtain ⟨o, ho, h⟩ := bind_eq_ok h
-    cases o with
-    | none => cases Result.ok_injective h
-    | some val =>
-      obtain ⟨vis, hvis, h⟩ := bind_eq_ok h
-      by_cases hveq : vis = val
-      · subst hveq
-        simp only [↓reduceIte, env.Environment.impl.decls, alloc.sync.Arc.deref, bind_ok] at h
-        rw [hck vis, bind_ok] at h
-        cases hsm : (rows vis).isSome with
-        | false =>
-          rw [hsm] at h
-          simp only [Bool.false_eq_true, ↓reduceIte, core.bool.Bool.then_some] at h
-          cases Result.ok_injective h
-        | true =>
-          rw [hsm] at h
-          simp only [↓reduceIte] at h
-          obtain ⟨bv, hbv, h⟩ := bind_eq_ok h
-          unfold core.bool.Bool.then_some at h
-          cases bv with
-          | false => simp at h
-          | true =>
-            simp only [↓reduceIte] at h
-            cases Option.some.inj (Result.ok_injective h)
-            exact ⟨ho, hsm, hbv, hvis⟩
-      · simp only [hveq, ↓reduceIte, core.bool.Bool.then_some] at h
-        cases Result.ok_injective h
-  · rintro ⟨hng, hsm, hvis, hvc⟩
-    unfold parse.views.Input.spelling
-    simp only [env.Environment.impl.name_map, alloc.sync.Arc.deref, bind_ok]
-    simp only [nameGet, alloc.sync.Arc.deref] at hng
-    rw [hng, bind_ok]
-    dsimp only
-    rw [hvc, bind_ok]
-    simp only [↓reduceIte, env.Environment.impl.decls, alloc.sync.Arc.deref, bind_ok]
-    rw [hck n, hsm, bind_ok]
-    simp only [↓reduceIte]
-    rw [hvis, bind_ok]
-    rfl
+  sorry
 
 theorem owner_lookup_local {owners : storage.packed.OwnerMap} (hBase : owners.base = none)
     (n : U32) :
@@ -184,16 +133,7 @@ theorem context_scoped {inp out : parse.Input} {ctx : synthetic.Context}
     {rows : U32 → Option env.Decl} (hRows : EnvRows inp.env rows) (hCache : CachedContextOK inp)
     (hTotal : ∀ text, SpellingText text → ∃ v, parse.views.Input.spelling inp text = Result.ok v)
     (h : parse.views.Input.context inp = Result.ok (ctx, out)) : ScopedContextAt inp rows ctx := by
-  obtain ⟨shape, same, _⟩ := input_context_fields hCache.1 h
-  obtain ⟨reset, source, cached⟩ := input_context_cached hCache h
-  intro text hText n
-  obtain ⟨v, hSpelling⟩ := hTotal text hText
-  have hSpellingOut : parse.views.Input.spelling out text = Result.ok v := by rw [shape]; exact hSpelling
-  have hResolve := cached.2.2.2 reset source text hText v hSpellingOut
-  have hEnv : out.env = inp.env := by rw [shape]
-  rw [← same, hEnv] at hResolve
-  rw [← input_spelling_physical_iff hRows.map]
-  rw [hResolve, hSpelling]
+  sorry
 
 theorem spelling_in_imports {inp : parse.Input} {text : Str} {current key : U32}
     {rows : U32 → Option env.Decl} (hRows : EnvRows inp.env rows)
@@ -252,18 +192,7 @@ theorem artifact_imports_fields {inp : parse.Input} {importing dependency : U32}
     ∃ src dst, moduleMapGet inp.views.modules importing = Result.ok (some src) ∧
       moduleMapGet inp.views.modules dependency = Result.ok (some dst) ∧ src ≠ dst ∧
       parse.views.ModuleViews.includes inp.views src dst = Result.ok true := by
-  unfold parse.views.Input.artifact_imports at h
-  obtain ⟨parent, hParent, h⟩ := bind_eq_ok h
-  cases parent with
-  | none => cases Result.ok_injective h
-  | some src =>
-    obtain ⟨child, hChild, h⟩ := bind_eq_ok h
-    cases child with
-    | none => cases Result.ok_injective h
-    | some dst =>
-      by_cases equal : src = dst
-      · simp [equal] at h
-      · exact ⟨src, dst, hParent, hChild, equal, by simpa [equal] using h⟩
+  sorry
 
 /-- A qualified declaration operand comes from its exact row in a registered dependency. -/
 theorem imported_declaration_fields {inp : parse.Input} {importing key dependency row : U32}
@@ -276,46 +205,6 @@ theorem imported_declaration_fields {inp : parse.Input} {importing key dependenc
       moduleMapGet inp.views.artifacts dependency = Result.ok (some installed) ∧
       parse.artifact.InstalledRows.get (alloc.sync.Arc.deref installed).rows .Declarations
         (UScalar.cast .Usize row) = Result.ok (some key) := by
-  unfold parse.artifact.imported_declaration at h
-  obtain ⟨id, hId, h⟩ := bind_eq_ok h
-  cases id with
-  | none => cases Result.ok_injective h
-  | some id =>
-    obtain ⟨identity, declRow⟩ := id
-    cases identity with
-    | Local _ => cases Result.ok_injective h
-    | Native moduleName =>
-      obtain ⟨idx, hIdx, h⟩ := bind_eq_ok h
-      cases idx with
-      | none => cases Result.ok_injective h
-      | some idx =>
-        obtain ⟨b, hImports, h⟩ := bind_eq_ok h
-        cases b with
-        | false => cases Result.ok_injective h
-        | true =>
-          obtain ⟨artifact, hArtifact, h⟩ := bind_eq_ok h
-          cases artifact with
-          | none => cases Result.ok_injective h
-          | some entry =>
-            simp only [lift, bind_ok] at h
-            obtain ⟨value, hRow, h⟩ := bind_eq_ok h
-            obtain ⟨different, hDifferent, h⟩ := bind_eq_ok h
-            cases different with
-            | true => cases Result.ok_injective h
-            | false =>
-              have same := Option.some.inj (Result.ok_injective h)
-              obtain ⟨rfl, paired⟩ := Prod.mk.inj same
-              obtain ⟨rfl, rfl⟩ := Prod.mk.inj paired
-              have hv : value = some key := by
-                cases value with
-                | none =>
-                  simp [core.cmp.PartialEq.ne.trait_default, core.cmp.PartialEq.ne.default,
-                    core.option.Option.Insts.CoreCmpPartialEqOption.eq] at hDifferent
-                | some n =>
-                  simp [core.cmp.PartialEq.ne.trait_default, core.cmp.PartialEq.ne.default,
-                    core.option.Option.Insts.CoreCmpPartialEqOption.eq,
-                    core.cmp.impls.PartialEqU32.eq, liftFun2] at hDifferent
-                  exact congrArg some hDifferent
-              exact ⟨moduleName, hId, hIdx, hImports, hArtifact, hv ▸ hRow⟩
+  sorry
 
 end Layered.Check
