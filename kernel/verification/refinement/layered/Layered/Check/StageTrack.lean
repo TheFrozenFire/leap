@@ -29,8 +29,11 @@ theorem CacheTracked.congr {inp inp' : parse.Input} (T : CacheTracked inp) (he :
     CacheTracked inp' := by
   sorry
 
+/-- A write of a row whose name is not a spelling, refused or not, keeps the track; a spelling row goes
+through `CacheTrack.refresh`. Route: `CacheTrack.insertAny` on the witness. -/
 theorem CacheTracked.insertAny {inp : parse.Input} {d : env.Decl} {e : env.Environment}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} (T : CacheTracked inp)
+    (hns : synthetic.is_spelling inp.env d.name = Result.ok false)
     (hi : env.Environment.insert inp.env d = Result.ok (r, e)) : CacheTracked { inp with env := e } := by
   sorry
 
@@ -75,8 +78,10 @@ theorem congr {inp inp' : parse.Input} (T : P inp) (he : inp'.env = inp.env)
     (hg : inp'.generations = inp.generations) : P inp' := by
   sorry
 
+/-- A write of a row whose name is not a spelling keeps `P`. Route: `hP.keep` with `CacheTrack.insertAny`. -/
 theorem insertAny {inp : parse.Input} {d : env.Decl} {e : env.Environment}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} (T : P inp)
+    (hns : synthetic.is_spelling inp.env d.name = Result.ok false)
     (hi : env.Environment.insert inp.env d = Result.ok (r, e)) : P { inp with env := e } := by
   sorry
 

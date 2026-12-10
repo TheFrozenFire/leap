@@ -2190,7 +2190,7 @@ theorem declare_declsClosed_full (hArc : ArcBaseGetMutLaw) {inp out : parse.Inpu
       | MutualDefinitions defs safety =>
         obtain ⟨hDcM, hLitM⟩ := mutual_definition_block_facts hnt hok henv hdc hlit arm
         obtain ⟨u, p, decls, -, hf, hmd⟩ := mutual_definition_block_calls arm
-        obtain ⟨selfE, ⟨_, _, _, _, _, hselfE⟩, hout, hE2, hN, hM, hK, hI, hold⟩ :=
+        obtain ⟨selfE, ⟨_, _, _, _, _, hselfE⟩, hout, hE2, -, hN, hM, hK, hI, hold⟩ :=
           mutual_definitions_ok hok henv (fun q hq => by
             obtain ⟨m, -, -, -, -, hk, -, -, hv, x, hx⟩ := forall₂_mem_in hf q hq
             exact ⟨⟨m.hints, by rw [hk, hv]⟩, arenaCell_some_lt henv.namesWF hx⟩) hmd
