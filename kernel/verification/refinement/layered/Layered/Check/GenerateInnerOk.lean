@@ -523,7 +523,8 @@ theorem generate_inner_ok {ctx : synthetic.Context} (hauth : AuthorizedMono) (hc
       (∀ (j : Nat) (hj : j < decls.val.length), recnames.val[j]? = some (decls.val[j]'hj).name) ∧
       VerdictsFrom checksOut checksIn inp.base_verdicts ∧
       IndexExtends inp.env.name_keys out.env.name_keys ∧
-      out = { before3 with t := out.t, env := out.env } ∧
+      out = { before3 with t := out.t, env := out.env, context := out.context, generations := out.generations } ∧
+      ContextProgress out before3 ∧
       (∀ d ∈ decls.val, CountsBelow d) ∧
       SpellingAgrees { inp with t } p1.ctx ∧ SpellingAgrees before2 p2.ctx ∧
       SpellingAgrees before3 p3.ctx ∧ SpellingAgrees { before3 with t := t7, env := e7 } p4.ctx := by
