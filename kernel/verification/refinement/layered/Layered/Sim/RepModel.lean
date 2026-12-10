@@ -295,7 +295,7 @@ structure RepJobsModel (s : parse.Input) (k : K) (g : RepGhost) : Prop where
         synthetic.resolve s.env job.context text = Result.ok (some h) ↔
           ∃ nm, DenotesName s h nm ∧ arenaCell s.env.names h.val = some text ∧
             nm ∈ (allRows (k.entries.take idx)).map (·.name)) ∧
-      (∀ nm ∈ e.spelled,
+      (∀ nm, nm ∈ e.spelled ↔
         ∃ text h, SpellingText text ∧
           synthetic.resolve s.env job.context text = Result.ok (some h) ∧
           DenotesName s h nm)

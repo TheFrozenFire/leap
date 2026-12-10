@@ -595,15 +595,23 @@ theorem recursor_names_world {ctx : synthetic.Context} (hRN : RecursorNamesFrame
     (hE : EnvOK inp.t inp.env ctx rows) {en : nbe.Engine} (ht : en.t = inp.t)
     (hev : en.env = inp'.env) (hctx : en.context = ctx) :
     WorldExtends (engineWorld { en with env := inp.env }) (engineWorld en) := by
-  sorry
-
-/-- The store invariant carries across the interning of the recursor names. -/
+  obtain ⟨-, -, hnx, hE'⟩ := reserved_recursor_names_ok h hE
+  obtain ⟨-, -, -, hauth⟩ := hRN _ _ _ _ _ hnt h
+  exact engineWorld_extends_grow (by rw [ht]; exact TermArenasExtend.refl _) (by rw [ht]; exact ArenaExtends.refl _)
+    hE.table (by rw [hev]; exact hE'.table) (fun _ _ h => h) hE.namesWF (by rw [hev]; exact hE'.namesWF)
+    (by rw [hev]; exact hnx) rfl
+    (fun n ha => by
+      change NativeMatch en.t inp.env en.context n at ha
+      rw [ht, hctx] at ha
+      rw [ht, hev, hctx]
+      exact hauth _ _ _ _ n hok hlw hE hE' (TermArenasExtend.refl _) (ArenaExtends.refl _) (fun _ _ h => h) ha)
+/-- The store invariant carries across the interning of the recursor names. The store's own verdict map is checked at the environment, so the grown store invariant reads it at the new one. -/
 theorem StoreInvAt.recursor_names {ctx : synthetic.Context} (hRN : RecursorNamesFrame) {rows : U32 → Option env.Decl}
     {inp inp' : parse.Input} {names : Slice U32} {recnames : alloc.vec.Vec U32} {kn : nbe.Known} {s : nbe.Store}
     (hnt : NameTablesOK inp.env) (h : inductive.reserved_recursor_names inp names = Result.ok (recnames, inp'))
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
     (hE : EnvOK inp.t inp.env ctx rows) (hst : StoreInvAt ctx inp.t inp.env kn s)
-    (hv : VerdictsOK inp.t inp.env ctx inp.package_verdicts.2) :
+    (hv : VerdictsOK inp.t inp.env ctx inp.package_verdicts.2) (hvs : VerdictsOK inp.t inp.env ctx s.native) :
     VerdictsOK inp.t inp'.env ctx inp.package_verdicts.2 ∧
     StoreInvAt ctx inp.t inp'.env kn s := by
   sorry
