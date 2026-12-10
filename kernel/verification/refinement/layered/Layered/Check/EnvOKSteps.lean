@@ -1,4 +1,5 @@
 import Layered.Check.QuotientDeclare
+import Layered.Check.KnownResolutions
 
 /-!
 # Keeping the Environment Invariant
@@ -247,7 +248,38 @@ theorem declare_loop_envOK :
       ∀ rows, EnvOK t inp.env ctx rows → (∀ d ∈ iter.slice.val.drop iter.i, RowOK t inp.env d) →
         EnvOK t res.2.env ctx ((iter.slice.val.drop iter.i).foldl
           (fun r d => Function.update r d.name (some d)) rows) := by
-  sorry
+  partial_induct inductive.declare_loop
+  intro loop ih iter inp res h hok rows hE hrows
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  unfold core.slice.iter.IteratorSliceIter.next at hnext
+  split at hnext
+  next hlt =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+    have hlt' : iter.i < iter.slice.val.length := by simpa [Slice.len] using hlt
+    have hdrop : iter.slice.val.drop iter.i =
+        iter.slice.val[iter.i] :: iter.slice.val.drop (iter.i + 1) :=
+      (List.cons_getElem_drop_succ (h := hlt')).symm
+    obtain ⟨d1, hd1, h⟩ := bind_eq_ok h
+    have := decl_clone_eq hd1
+    subst this
+    obtain ⟨⟨r, input1⟩, hins, h⟩ := bind_eq_ok h
+    cases r with
+    | Err _ => cases Result.ok_injective h; cases hok
+    | Ok _ =>
+      have hins' := insert_decl_env hins
+      have hrow := hrows _ (by rw [hdrop]; exact .head _)
+      have hE' := hE.insert hins' hrow
+      rw [hdrop, List.foldl_cons]
+      refine ih _ input1 res h hok _ hE' (fun d hd => ?_)
+      exact (hrows d (by rw [hdrop]; exact .tail _ hd)).insert hE.table hins'
+  next hnlt =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+    cases Result.ok_injective h
+    have hge : iter.slice.val.length ≤ iter.i := by
+      have : ¬ iter.i < iter.slice.val.length := by simpa [Slice.len] using hnlt
+      omega
+    simp [List.drop_eq_nil_of_le hge]
+    exact hE
 
 /-- Taking the term store out of its slot yields it. -/
 theorem take_terms {t t' d : term.Terms}
