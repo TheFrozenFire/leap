@@ -30,7 +30,10 @@ LIBRARIES = {'batteries': 'Batteries', 'Qq': 'Qq', 'aesop': 'Aesop', 'plausible'
              'Cli': 'Cli', 'importGraph': 'ImportGraph', 'LeanSearchClient': 'LeanSearchClient',
              'proofwidgets': 'ProofWidgets', 'mathlib': 'Mathlib'}
 PROJECTS = {'comppoly': SCRATCH / 'projects/CompPoly', 'compstark': SCRATCH / 'projects/CompStark',
-            'aeneas': SCRATCH / 'aeneas-lib/backends/lean'}
+            'aeneas': SCRATCH / 'aeneas-lib/backends/lean', 'strata': SCRATCH / 'projects/Strata', 'veil': SCRATCH / 'projects/veil'}
+# The projects whose own packages are a part of their own (P-deps), over another part's set: CompStark's over Mathlib's,
+# Strata's and Veil's (no Mathlib among them) over our own Lean core's toolchain set.
+OWN_PACKAGES = ('compstark', 'strata', 'veil')
 PACKAGES = {p: PROJECTS['comppoly'] / '.lake/packages' / p for p in LIBRARIES}
 # Leap's meta layer, the LeapMeta library of elab/lean-meta: the toolchain's last part, over our own Lean core.
 LEAPMETA = ROOT / 'elab/lean-meta'
@@ -192,7 +195,8 @@ def checkpointed_build(cmd, env, build, names, owners, first, deps, measure):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('out', type=Path, help='new output directory')
-    parser.add_argument('project', choices=['toolchain', 'core', *CORE, 'small', *LIBRARIES, *PROJECTS, 'compstark-deps', 'leapmeta'])
+    parser.add_argument('project', choices=['toolchain', 'core', *CORE, 'small', *LIBRARIES, *PROJECTS,
+                                            *(p + '-deps' for p in OWN_PACKAGES), 'leapmeta'])
     parser.add_argument('modules', nargs='*', help='focused modules; mathlib defaults to the three projects\' union import closure')
     parser.add_argument('--deps', type=Path, help='the dependency set the build imports (a part\'s OUT/set); toolchain and core take none')
     parser.add_argument('--parser-bootstrap', type=Path, help='the bootstrap dependency set for building Lean core')
@@ -236,13 +240,15 @@ def main():
         run([LEAN, '--run', ROOT / 'bench/term-elab/TermElab.lean', 'meta', meta, 'Lean', *targets], env)
         if args.project != 'toolchain':
             parser_bootstrap = args.parser_bootstrap or Path(env.get('LEAP_TOOLCHAIN', SCRATCH / 'deps/ours'))
-    elif args.project == 'compstark-deps':
-        # CompStark's own packages (its CompPoly, VCVio, Arklib and the rest), from its checkout's, over the set of
-        # the Mathlib it shares with the other projects.
-        envdir = SCRATCH / 'verif-elab/compstark-env'
+    elif args.project.removesuffix('-deps') in OWN_PACKAGES and args.project.endswith('-deps'):
+        # A project's own packages (CompStark's CompPoly, VCVio, Arklib and the rest; Strata's and Veil's), from its
+        # checkout's, over the set given: those already in it (the Mathlib CompStark shares with the other projects)
+        # are not built again.
+        project = args.project.removesuffix('-deps')
+        envdir = SCRATCH / f'verif-elab/{project}-env'
         export, meta = envdir / 'modules', envdir / 'meta'
         env['LEAN_PATH'] = (envdir / 'lean-path.txt').read_text().strip()
-        packages = PROJECTS['compstark'] / '.lake/packages'
+        packages = PROJECTS[project] / '.lake/packages'
         sources = {p.name: p for p in sorted(packages.iterdir()) if p.is_dir()}
         targets = [m for m in (export / 'modules.txt').read_text().splitlines()
                    if m not in in_set and any(owns(p, root, m) for p, root in sources.items())]
