@@ -376,7 +376,7 @@ lease_up() {
 # pins the machine's host key under ~/.ssh/ascii_sandbox_known_hosts; the config uses the file holding the key the
 # machine presents.
 vm_ssh_config() {
-  local id=$1 info endpoint host port key file
+  local id=$1 info endpoint host port key file tmp
   local ok=
   for _ in $(seq 5); do timeout 60 boat ssh "$id" true && { ok=1; break; }; sleep 5; done
   [ -n "$ok" ] || { say "$id: boat ssh failed 5 times"; return 1; }
@@ -386,7 +386,9 @@ vm_ssh_config() {
   key=$(ssh-keyscan -T 10 -t ed25519 -p "$port" "$host" 2>/dev/null | awk '{print $2, $3}' | head -1)
   file=$(grep -lF "$key" "$HOME"/.ssh/ascii_sandbox_known_hosts/* | head -1)
   [ -n "$key" ] && [ -n "$file" ] || { say "no pinned host key for $id"; return 1; }
-  cat > "$R/ssh/$id.tmp" <<EOF
+  # A temporary file of its own: several callers (disk-watch, unit-watch, remote-run, land) write one VM's at once.
+  tmp=$(mktemp "$R/ssh/$id.tmp.XXXXXX")
+  cat > "$tmp" <<EOF
 Host $id
   HostName $host
   Port $port
@@ -403,7 +405,7 @@ Host $id
   ControlPath $R/ssh/%n.ctl
   ControlPersist 300
 EOF
-  mv "$R/ssh/$id.tmp" "$R/ssh/$id"
+  mv "$tmp" "$R/ssh/$id"
 }
 
 # host_key_changed STDERR_FILE: whether ssh failed because the VM's machine changed (a resume onto another machine).
