@@ -533,8 +533,9 @@ theorem checkpointAfterFlush_body_rep_sim {s s' : parse.Input} {k : Model.K} {g 
     (∀ err, r = .Err err → Rep s' k g ctr ∧ ArenasExtend s' s) := by
   sorry
 
-/-- The `commit_checkpoint` core simulation after `owns_checkpoint` and the `flush` core: on a poisoned or
-unowned input, refuses before flushing without mutating `s`; otherwise, on an owned innermost mark `m`, flushes via the
+/-- The `commit_checkpoint` core simulation after `owns_checkpoint` and the `flush` core: on an unowned input it
+refuses at `owns_checkpoint`, and on a poisoned one inside `flush` at `transaction_ready`, both without mutating `s`;
+otherwise, on an owned innermost mark `m`, flushes via the
 `flush` core and closes the journal frame under `CursorContractsOK`, restoring `Rep` at `krest`. With no view open the
 module-closing check reads only `views.current` and does not refuse. -/
 theorem commit_body_decompose {inp inp' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
