@@ -6,8 +6,8 @@ import Layered.Check.InputShape
 # Interning Names
 
 `Environment::intern_name_in` (`env.rs:450-493`) finds a structural key in the interning table or gives
-it a fresh name: the key is appended to the key arena, its display text to the name arena, and any previously unseen
-display text to the name map.
+it a fresh name: the key is appended to the key arena and its display text to the name arena; a previously unseen
+display text enters the name map when the display is tracked.
 -/
 
 set_option autoImplicit false
@@ -545,6 +545,7 @@ private theorem intern_name_in_peel {ev ev' : env.Environment} {key : env.NameKe
       verified_arena.Arena.push ev.names display = Result.ok ev'.names ∧
       (∀ k, internGet ev' k = if k = key then Result.ok (some n) else internGet ev k) ∧
       (∀ q, nameGet ev' q = nameGet ev q ∨ q = display ∧ nameGet ev' q = Result.ok (some n)) ∧
+      (track = true → ∃ m, nameGet ev' display = Result.ok (some m)) ∧
       ev'.name_intern.flat = ev.name_intern.flat ∧ ev'.name_map.flat = ev.name_map.flat := by
   unfold env.Environment.intern_name_in at h
   obtain ⟨i, hi, h⟩ := bind_eq_ok h
@@ -622,8 +623,8 @@ private theorem intern_name_in_peel {ev ev' : env.Environment} {key : env.NameKe
         (he := hent) (hwk := hwk) (hins := hins)
       obtain ⟨hIntern, hMap, -⟩ := recordNewNameTables hrec
       rw [hkey, hkk] at hrec
-      obtain ⟨rfl, hkeys, hnames, hget⟩ := record_new_name_spec hrec
-      refine .inr ⟨display, hfresh, hb, hkd1, hnone, hkeys, hnames, fun k => ?_, fun q => ?_,
+      obtain ⟨rfl, hkeys, hnames, hget, htrack⟩ := record_new_name_spec hrec
+      refine .inr ⟨display, hfresh, hb, hkd1, hnone, hkeys, hnames, fun k => ?_, fun q => ?_, htrack,
         (congrArg storage.Map.flat hIntern).trans (map_entry_vacant_flat hent hwk hins), hMap⟩
       · unfold internGet
         rw [hIntern]
@@ -641,7 +642,7 @@ private theorem intern_name_spec {ev ev' : env.Environment} {key : env.NameKey} 
       arenaCell ev'.name_keys n.val = some key ∧ ArenaExtends ev.name_keys ev'.name_keys) ∧
       (arenaCell ev.name_keys n.val = some key ∨ ∃ d, keyDisplay ev key = Result.ok (some d)) := by
   rcases intern_name_in_peel hnt h with ⟨hN, hK, hM, hig, hcell, -⟩ |
-    ⟨display, hfresh, hb, hkd, hnone, hkeys, hnames, hig, hng, -, -⟩
+    ⟨display, hfresh, hb, hkd, hnone, hkeys, hnames, hig, hng, -, -, -⟩
   · refine ⟨⟨hnt.congr_get hN hM hK hig, fun q => .inl (by unfold nameGet; rw [hM]), by rw [hK]; exact hcell,
       by rw [hK]; exact ArenaExtends.refl _⟩, .inl hcell⟩
   · exact ⟨intern_fresh_tables hnt hfresh hb hkd hnone hkeys hnames rfl rfl hig hng, .inr ⟨_, hkd⟩⟩
@@ -664,17 +665,17 @@ theorem intern_name_old_or_display {ev ev' : env.Environment} {key : env.NameKey
 #print axioms intern_name_tables
 
 /-- After `Environment::intern_name_in` each key cell is an old cell or, on a fresh key, the interned key at the
-old length, which is the returned name, and whose text the name map answers for; the interning and name maps
-keep their flat tables. -/
+old length, which is the returned name, beside its display cell; with every display tracked the name map answers
+for that display. The interning and name maps keep their flat tables. -/
 theorem intern_name_shape {ev ev' : env.Environment} {key : env.NameKey} {n : U32} (hnt : NameTablesOK ev)
     {buf buf' : String} {track : Bool}
     (h : env.Environment.intern_name_in ev key buf track = Result.ok (n, ev', buf')) :
     (∀ i k, arenaCell ev'.name_keys i = some k →
       arenaCell ev.name_keys i = some k ∨ (i = arenaLen ev.name_keys ∧ n.val = i ∧ k = key ∧
-        ∃ d, arenaCell ev'.names i = some d)) ∧
+        ∃ d, arenaCell ev'.names i = some d ∧ (track = true → ∃ m, nameGet ev' d = Result.ok (some m)))) ∧
     ev'.name_intern.flat = ev.name_intern.flat ∧ ev'.name_map.flat = ev.name_map.flat := by
   rcases intern_name_in_peel hnt h with ⟨hN, hK, hM, -, -, hIF⟩ |
-    ⟨display, hfresh, hb, -, -, hkeys, hnames, -, -, hIF, hMF⟩
+    ⟨display, hfresh, hb, -, -, hkeys, hnames, -, -, htrack, hIF, hMF⟩
   · exact ⟨fun i k hc => .inl (by rw [← hK]; exact hc), hIF, by rw [hM]⟩
   · have h3 := hnt.2.2.1
     obtain ⟨-, -, -, cN, -⟩ := arena_push_wf hnt.1 hb hnames
@@ -684,7 +685,7 @@ theorem intern_name_shape {ev ev' : env.Environment} {key : env.NameKey} {n : U3
     · subst hi
       rw [cK] at hc
       cases hc
-      exact .inr ⟨rfl, by rw [hfresh, h3], rfl, display, by rw [← h3]; exact cN⟩
+      exact .inr ⟨rfl, by rw [hfresh, h3], rfl, display, by rw [← h3]; exact cN, htrack⟩
     · rw [oK i hi] at hc
       exact .inl hc
 

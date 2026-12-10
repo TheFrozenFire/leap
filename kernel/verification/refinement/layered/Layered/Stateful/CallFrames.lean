@@ -732,9 +732,10 @@ private theorem intern_name_in_keys {ev ev' : env.Environment} {key : env.NameKe
         | str hc _ _ => exact ⟨_, hc⟩
         | num hc _ => exact ⟨_, hc⟩
       obtain ⟨k, hk'⟩ := hk'
-      rcases hshape _ _ hk' with ho | ⟨-, -, -, d, m, hd', hm⟩
+      rcases hshape _ _ hk' with ho | ⟨-, -, -, d, hd', hm'⟩
       · exact absurd (hnt.2.1.some_lt ho) hold
-      · rw [hd'] at hq
+      · obtain ⟨m, hm⟩ := hm' rfl
+        rw [hd'] at hq
         cases hq
         have hmn := spelling_of_mapped hnt' hsp hd hd' hm
         subst hmn
