@@ -1795,6 +1795,8 @@ theorem rollback_terms_frame {s s' : parse.Input} {k : Model.K} {m : SavedMark}
   obtain ⟨htP, -, hTE, hLV, -⟩ := terms_freeze_phys_frame hp.terms hp.termNames hfz
   have hpre0 : TermsPrefix m.inpC.t s.t := by
     have hch := hm.chain
+    -- No `List.append_assoc` here: it would put `m.inpC.t` into `l₂` of `pairwise_append` and turn the
+    -- membership below into a false-looking `∃ a ∈ rest, a.inpC.t = m.inpC.t`.
     simp only [List.reverse_cons, List.map_append, List.map_cons, List.map_nil] at hch
     rw [List.pairwise_append] at hch
     exact hch.2.2 m.inpC.t (by simp) s.t (by simp)
