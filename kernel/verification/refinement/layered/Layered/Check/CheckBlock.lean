@@ -314,7 +314,7 @@ private theorem reserveNamesEntry {rows : U32 → Option env.Decl} {input record
   have table1 : NameTablesOK input1.env := by rw [env1, envR]; exact htables
   have compact1 : input1.env.compact_name_intern = none := by rw [env1, envR]; exact hcompact
   have total1 : NameMapTotal input1.env := by rw [env1, envR]; exact total
-  obtain ⟨cache3, inputEq, _, decls3, keys3⟩ := reserved_recursor_names_cached ctxCache table1 hreserve
+  obtain ⟨cache3, inputEq, _, decls3, keys3⟩ := reserved_recursor_names_cached ctxCache table1 compact1 hreserve
   have read3 : NameMapTotal input3.env := by
     unfold inductive.reserved_recursor_names at hreserve
     obtain ⟨_, -, hreserve⟩ := bind_eq_ok hreserve
