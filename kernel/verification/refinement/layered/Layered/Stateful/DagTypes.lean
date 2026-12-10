@@ -225,13 +225,11 @@ theorem checkpoint_body_to_checkpoint_after_flush {inp inp' : parse.Input}
       | .Ok () =>
           ∃ (a : core.sync.atomic.Atomic Std.U64 (core.sync.atomic.private.Align8 Std.U64))
             (set fetch : core.sync.atomic.Ordering) (f : parse.transaction.next_checkpoint.closure)
-            (drawAns : Option UInt64) (ticket : Nat) (q₂ : Leap.Host.Cursor Leap.Host.Generated.signature),
+            (drawAns : Option Std.U64) (ticket : Nat) (q₂ : Leap.Host.Cursor Leap.Host.Generated.signature),
             parse.transaction.CHECKPOINTS = .ok a ∧
-            q₁ = ⟨.atomicUpdate, (a, set, fetch, f), Leap.Host.drawReply drawAns, ticket⟩ :: q₂ ∧
-            (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint_after_flush inp1
-              (drawAns.map (fun v => (⟨v.toBitVec⟩ : Std.U64)))).eval
-              (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint_after_flush inp1
-                (drawAns.map (fun v => (⟨v.toBitVec⟩ : Std.U64)))).entry q₂ =
+            q₁ = ⟨.atomicUpdate, (a, set, fetch, f), Leap.Host.drawReply (drawAns.map fun v => ⟨v.bv⟩), ticket⟩ :: q₂ ∧
+            (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint_after_flush inp1 drawAns).eval
+              (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint_after_flush inp1 drawAns).entry q₂ =
               .ok ((r, inp'), rest) := by
   sorry
 

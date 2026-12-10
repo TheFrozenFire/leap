@@ -504,9 +504,8 @@ theorem checkpoint_body_decompose {inp inp' : parse.Input}
         | .Err err => r = .Err err ∧ inp' = inp₁ ∧ rest = q₁
         | .Ok () =>
             ∃ a drawAns ticket q₂,
-              q₁ = ⟨.atomicUpdate, a, Leap.Host.drawReply drawAns, ticket⟩ :: q₂ ∧
-              (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint_after_flush inp₁
-                (drawAns.map (fun v => ⟨v.toBitVec⟩))).run q₂ =
+              q₁ = ⟨.atomicUpdate, a, Leap.Host.drawReply (drawAns.map fun v => ⟨v.bv⟩), ticket⟩ :: q₂ ∧
+              (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint_after_flush inp₁ drawAns).run q₂ =
                 .ok ((r, inp'), rest)) := by
   sorry
 
