@@ -14,10 +14,10 @@ open Aeneas Aeneas.Std Kernel Leap.Host Leap.Host.Generated
 
 namespace Leap.Host.FileRowsControls
 
-def pa : std.path.PathBuf := ⟨[0#u8]⟩
-def pb : std.path.Path := ⟨[0#u8, 0#u8]⟩
+def pa : std.path.PathBuf := ⟨[97#u8]⟩
+def pb : std.path.Path := ⟨[98#u8, 98#u8]⟩
 
-/-- One file, inode 0, under both names. -/
+/-- One file, inode 0, under both names (`a` and `bb`). -/
 def linked : FileState :=
   ⟨fun q => if q.length = 1 ∨ q.length = 2 then some 0 else none, fun i => if i = 0 then some [] else none,
     fun _ => none, fun _ => none, 1, 0, 0⟩

@@ -137,6 +137,26 @@ def path(meta):
     return "::".join(e["Ident"][0] if "Ident" in e else "{impl}" for e in meta["name"])
 
 
+def span_text(files, decl, name):
+    """Whether a compiled declaration's span comes from a macro expansion, and the source text at it, from the file
+    contents in the image; the span lies in a file of the kernel crate."""
+    span = decl["item_meta"]["span"]
+    if set(span) != {"Untagged"}:
+        raise SystemExit(f"{name}: a span of an unknown form: {json.dumps(span)[:200]}")
+    data = span["Untagged"]["data"]
+    file = files.get(data["file_id"])
+    if not file or file.get("crate_name") != "leap_kernel" or set(file["name"]) != {"Local"}:
+        raise SystemExit(f"{name}: its span is not in a file of the kernel crate")
+    lines = file["contents"].split("\n")
+    begin, end = data["beg"], data["end"]
+    if begin["line"] == end["line"]:
+        text = lines[begin["line"] - 1][begin["col"]:end["col"]]
+    else:
+        text = "\n".join([lines[begin["line"] - 1][begin["col"]:]] + lines[begin["line"]:end["line"] - 1]
+                         + [lines[end["line"] - 1][:end["col"]]])
+    return span["Untagged"].get("generated_from_span") is not None, text
+
+
 def compiled(llbc):
     """The in-house opaque declarations of the image: kind, path, whether the span comes from a macro expansion, and
     the source text at the span."""
@@ -161,21 +181,7 @@ def compiled(llbc):
                 raise SystemExit(f"the in-house {kind} {name} is of an unknown form: {form(decl)}")
             if form(decl) != "Opaque":
                 continue
-            span = decl["item_meta"]["span"]
-            if set(span) != {"Untagged"}:
-                raise SystemExit(f"{name}: a span of an unknown form: {json.dumps(span)[:200]}")
-            data = span["Untagged"]["data"]
-            file = files.get(data["file_id"])
-            if not file or file.get("crate_name") != "leap_kernel" or set(file["name"]) != {"Local"}:
-                raise SystemExit(f"{name}: its span is not in a file of the kernel crate")
-            lines = file["contents"].split("\n")
-            begin, end = data["beg"], data["end"]
-            if begin["line"] == end["line"]:
-                text = lines[begin["line"] - 1][begin["col"]:end["col"]]
-            else:
-                text = "\n".join([lines[begin["line"] - 1][begin["col"]:]] + lines[begin["line"]:end["line"] - 1]
-                                 + [lines[end["line"] - 1][:end["col"]]])
-            out.append((kind, name, span["Untagged"].get("generated_from_span") is not None, text))
+            out.append((kind, name, *span_text(files, decl, name)))
     return out
 
 
