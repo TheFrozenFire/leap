@@ -1550,7 +1550,15 @@ private theorem decl_to_rows {t : term.Terms} {ev : env.Environment} {ctx : synt
     (hE : EnvOK t ev ctx rows) {n : U32} {d : DeclInfo}
     (hd : (staticWorld t ev ctx kn).decl n = some d) :
     ∃ r : env.Decl, rows n = some r ∧ d = declInfo r := by
-  sorry
+  have hg := env_get_opt_rows hE.table n
+  unfold staticWorld at hd
+  dsimp only at hd
+  by_cases hex : ∃ d : env.Decl, env.Environment.get_opt ev n = Result.ok (some d)
+  · rw [dif_pos hex] at hd
+    have hc : rows n = some hex.choose := Result.ok_injective (hg.symm.trans hex.choose_spec)
+    exact ⟨hex.choose, hc, (Option.some.inj hd).symm⟩
+  · rw [dif_neg hex] at hd
+    cases hd
 
 /-- Downward arena restriction for `AbsentArg` when `t₁` extends `t₀` on `nodes`. -/
 theorem absentArg_restrict_arenas {t₀ t₁ : term.Terms} {ev : env.Environment}
