@@ -35,7 +35,7 @@ theorem CacheTracked.insertAny {inp : parse.Input} {d : env.Decl} {e : env.Envir
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} (T : CacheTracked inp)
     (hns : synthetic.is_spelling inp.env d.name = Result.ok false)
     (hi : env.Environment.insert inp.env d = Result.ok (r, e)) : CacheTracked { inp with env := e } := by
-  sorry
+  exact T.elim fun cap Tc => ⟨cap, Tc.insertAny hns hi⟩
 
 /-- Replacing a present row keeps the track from the same capture. -/
 theorem CacheTrack.replace {cap inp out : parse.Input} {d : env.Decl} (T : CacheTrack cap inp)
@@ -124,7 +124,7 @@ theorem insertAny {inp : parse.Input} {d : env.Decl} {e : env.Environment}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} (T : P inp)
     (hns : synthetic.is_spelling inp.env d.name = Result.ok false)
     (hi : env.Environment.insert inp.env d = Result.ok (r, e)) : P { inp with env := e } := by
-  sorry
+  exact hP.keep T fun _ Tc => Tc.insertAny hns hi
 
 theorem replace {inp out : parse.Input} {d : env.Decl} (T : P inp)
     (hp : ∃ x, lookupDeclInMap inp.env.decls d.name = Result.ok (some x)) (h : inductive.replace inp d = Result.ok out) : P out :=
@@ -134,7 +134,9 @@ theorem replace {inp out : parse.Input} {d : env.Decl} (T : P inp)
 theorem insert_decl {inp out : parse.Input} {d : env.Decl}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} (T : P inp)
     (h : parse.Input.insert_decl inp d = Result.ok (r, out)) : P out := by
-  sorry
+  unfold parse.Input.insert_decl at h
+  obtain ⟨arc, -, h⟩ := bind_eq_ok h
+  exact hP.insertDecl T h
 
 end TrackPred
 
@@ -286,7 +288,14 @@ theorem check_computation_rules_trackP {P : parse.Input → Prop} (hP : TrackPre
 theorem install_rules_trackP {P : parse.Input → Prop} (hP : TrackPred P) {inp out : parse.Input} {decls : Slice env.Decl}
     {checks checks' : nbe.Store} (h : inductive.install_rules inp checks decls = Result.ok (out, checks')) (T : P inp)
     (hp : ∀ d ∈ decls.val, ∃ x, lookupDeclInMap inp.env.decls d.name = Result.ok (some x)) : P out := by
-  sorry
+  unfold inductive.install_rules at h
+  obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
+  cases Result.ok_injective hiter
+  obtain ⟨inp1, hl, h⟩ := bind_eq_ok h
+  obtain ⟨s, -, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact hP.congr (install_rules_loop_trackP hP _ _ _ hl T (by simpa using hp)) rfl rfl rfl rfl
 
 theorem install_inductive_metadata_loop_trackP {P : parse.Input → Prop} (hP : TrackPred P) (recursive reflexive : Bool) (nested : Usize) (result : U32) :
     ∀ (iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter inductive.Ind) (core.slice.iter.Iter U32))
