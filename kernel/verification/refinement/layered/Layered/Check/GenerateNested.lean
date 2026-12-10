@@ -64,7 +64,8 @@ theorem declare_inductives_loop_ok (inds : Slice inductive.Ind) (recursive : Boo
             = some d0) ∧
         EnvOK t inp'.env ctx
           (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) ∧
-        (EnvOK t inp.env inp.context rows → EnvOK t inp'.env inp'.context
+        (EnvOK t inp.env inp.context rows → EnvOK t inp.env synthetic.Context.LIVE rows →
+          EnvOK t inp'.env inp'.context
           (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows)) := by
   sorry
 
@@ -88,7 +89,8 @@ theorem declare_inductives_ok {ctx : synthetic.Context} {t : term.Terms} {inp in
             = some d0) ∧
         EnvOK t inp'.env ctx
           (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) ∧
-        (EnvOK t inp.env inp.context rows → EnvOK t inp'.env inp'.context
+        (EnvOK t inp.env inp.context rows → EnvOK t inp.env synthetic.Context.LIVE rows →
+          EnvOK t inp'.env inp'.context
           (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows)) := by
   sorry
 

@@ -250,7 +250,8 @@ theorem declare_constructors_loop_ok (np : Usize) {t : term.Terms} {ctx : synthe
           (some (ctorRow np c))) rows) n = some d) ∧
         EnvOK t res.2.env ctx ((sliceRest iter).foldl (fun r c => Function.update r c.d.name
           (some (ctorRow np c))) rows) ∧
-        (EnvOK t inp.env inp.context rows → EnvOK t res.2.env res.2.context ((sliceRest iter).foldl
+        (EnvOK t inp.env inp.context rows → EnvOK t inp.env synthetic.Context.LIVE rows →
+          EnvOK t res.2.env res.2.context ((sliceRest iter).foldl
           (fun r c => Function.update r c.d.name (some (ctorRow np c))) rows)) := by
   sorry
 
@@ -266,7 +267,8 @@ theorem declare_constructors_ok {t : term.Terms} {ctx : synthetic.Context} {inp 
         (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow np c))) rows) n
         = some d) ∧
       EnvOK t inp'.env ctx (ctors.val.foldl (fun r c => Function.update r c.d.name (some (ctorRow np c))) rows) ∧
-        (EnvOK t inp.env inp.context rows → EnvOK t inp'.env inp'.context
+        (EnvOK t inp.env inp.context rows → EnvOK t inp.env synthetic.Context.LIVE rows →
+          EnvOK t inp'.env inp'.context
           (ctors.val.foldl (fun r c => Function.update r c.d.name (some (ctorRow np c))) rows)) := by
   unfold inductive.declare_constructors at h
   obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
@@ -412,7 +414,8 @@ theorem declare_checked_inductives_loop_ok (inds : Slice inductive.Ind) (ctors :
         (∀ (n : U32) (d0 : env.Decl), rows n = some d0 →
           (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) n = some d0) ∧
         EnvOK t inp'.env ctx (ds.foldl (fun r d => Function.update r d.name (some d)) rows) ∧
-        (EnvOK t inp.env inp.context rows → EnvOK t inp'.env inp'.context
+        (EnvOK t inp.env inp.context rows → EnvOK t inp.env synthetic.Context.LIVE rows →
+          EnvOK t inp'.env inp'.context
           (ds.foldl (fun r d => Function.update r d.name (some d)) rows)) := by
   sorry
 
@@ -472,7 +475,8 @@ theorem declare_checked_inductives_ok {ctx : synthetic.Context} {inp inp' : pars
         (∀ (n : U32) (d0 : env.Decl), rows n = some d0 →
           (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) n = some d0) ∧
         EnvOK inp.t inp'.env ctx (ds.foldl (fun r d => Function.update r d.name (some d)) rows) ∧
-        (EnvOK inp.t inp.env inp.context rows → EnvOK inp.t inp'.env inp'.context
+        (EnvOK inp.t inp.env inp.context rows → EnvOK inp.t inp.env synthetic.Context.LIVE rows →
+          EnvOK inp.t inp'.env inp'.context
           (ds.foldl (fun r d => Function.update r d.name (some d)) rows)) := by
   sorry
 
@@ -871,15 +875,16 @@ theorem declare_loop_frame :
   sorry
 
 /-- `inductive::declare` (`inductive.rs:3014-3019`) at the input's own context: when an inserted name is a
-spelling, `insert_decl_arc` refreshes the context, and the invariant holds at the refreshed one. Only
-`reservedNamed` reads the context. Route: induction as `declare_loop_envOK`; at a refresh,
-`PackageContext.refresh_context_cached` gives `CachedContextOK` of the output, so a reserved text resolves
-as `spelling` does, to a name with a row. -/
+spelling, `insert_decl_arc` refreshes the context, and the invariant holds at the refreshed one, given that
+the name map's reserved lookups are sound (`EnvOK` at `LIVE`). Only `reservedNamed` reads the context.
+Route: induction as `declare_loop_envOK`, carrying both premises (each step keeps `EnvOK` at the fixed
+contexts `inp.context` and `LIVE` by `declare_loop_envOK`'s step); at a refresh, `refresh_context_envOK`. -/
 theorem declare_loop_envOK_context {t : term.Terms} :
     ∀ (iter : core.slice.iter.Iter env.Decl) (inp : parse.Input) (res : core.result.Result Unit
       (error_ast.Error error.Diagnostic) × parse.Input),
       inductive.declare_loop iter inp = Result.ok res → res.1 = .Ok () →
-      ∀ rows, EnvOK t inp.env inp.context rows → (∀ d ∈ iter.slice.val.drop iter.i, RowOK t inp.env d) →
+      ∀ rows, EnvOK t inp.env inp.context rows → EnvOK t inp.env synthetic.Context.LIVE rows →
+        (∀ d ∈ iter.slice.val.drop iter.i, RowOK t inp.env d) →
         EnvOK t res.2.env res.2.context ((iter.slice.val.drop iter.i).foldl
           (fun r d => Function.update r d.name (some d)) rows) := by
   sorry
@@ -895,7 +900,8 @@ theorem declare_ok {t : term.Terms} {ctx : synthetic.Context} {inp inp' : parse.
       inp'.env.name_keys = inp.env.name_keys ∧ inp'.env.name_intern = inp.env.name_intern ∧
       (∀ (n : U32) (d0 : env.Decl), rows n = some d0 → n ∉ decls.val.map (·.name)) ∧
       EnvOK t inp'.env ctx (decls.val.foldl (fun r d => Function.update r d.name (some d)) rows) ∧
-        (EnvOK t inp.env inp.context rows → EnvOK t inp'.env inp'.context
+        (EnvOK t inp.env inp.context rows → EnvOK t inp.env synthetic.Context.LIVE rows →
+          EnvOK t inp'.env inp'.context
           (decls.val.foldl (fun r d => Function.update r d.name (some d)) rows)) := by
   sorry
 
