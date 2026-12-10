@@ -40,15 +40,24 @@ theorem SameFork.refl {α : Type} (a : verified_arena.Arena α) : SameFork a a :
 theorem SameFork.trans {α : Type} {a b c : verified_arena.Arena α} (h : SameFork a b) (h' : SameFork b c) :
     SameFork a c := fun p => ⟨(h' (h p).1).1, (h' (h p).1).2.trans (h p).2⟩
 
-theorem TermsFrame.refl {rows ev ctx} {t : term.Terms} (h : FrameIn rows ev ctx t) : TermsFrame t t := by
-  sorry
+theorem TermsFrame.refl {rows ev ctx} {t : term.Terms} (h : FrameIn rows ev ctx t) : TermsFrame t t :=
+  ⟨h.store, h.levels, h.inst, TermArenasEq.refl _, rfl,
+    ⟨SameFork.refl _, SameFork.refl _, SameFork.refl _, SameFork.refl _, SameFork.refl _, SameFork.refl _⟩,
+    SameFork.refl _, PackingKeep.refl t⟩
 
 theorem TermsFrame.trans {t u v : term.Terms} (a : TermsFrame t u) (b : TermsFrame u v) : TermsFrame t v := by
-  sorry
+  obtain ⟨-, -, -, ea, la, ⟨f1, f2, f3, f4, f5, f6⟩, fl, pa⟩ := a
+  obtain ⟨sb, wb, ib, eb, lb, ⟨g1, g2, g3, g4, g5, g6⟩, gl, pb⟩ := b
+  exact ⟨sb, wb, ib, eb.trans ea, lb.trans la,
+    ⟨f1.trans g1, f2.trans g2, f3.trans g3, f4.trans g4, f5.trans g5, f6.trans g6⟩, fl.trans gl, pa.trans pb⟩
 
 theorem FrameIn.frame {rows ev ctx} {t t' : term.Terms} (h : FrameIn rows ev ctx t) (f : TermsFrame t t') :
     FrameIn rows ev ctx t' := by
-  sorry
+  obtain ⟨hs, hw, hi, he, hl, -, -, -⟩ := f
+  have hcN : termCell t'.scope = termCell t.scope := he.cells_eq hs.terms.store h.store.terms.store
+  have hlL : arenaLen t'.u.levels = arenaLen t.u.levels := by
+    rw [← arenaVals_length hs.terms.levelsWF, ← arenaVals_length h.store.terms.levelsWF, hl]
+  exact ⟨hs, hw, hi, EnvOK.agree h.envOK hcN hlL (EnvAgrees.refl _) (.inr rfl) h.envOK.namesWF⟩
 
 /-- The operation's verifier, run over a checkpoint of the terms its dependencies returned. -/
 theorem op_step_frame (arc : ArcBaseGetMutLaw) {rows : U32 → Option env.Decl} (hF : HoldsRefusalFrame rows)
