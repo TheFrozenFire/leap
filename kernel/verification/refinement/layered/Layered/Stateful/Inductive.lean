@@ -3274,6 +3274,68 @@ theorem declare_flagged_body_sim {reply : env.Environment → DeclMapReply}
       (∀ err, r = .Err err → k' = { k with failed := true } ∧ RepFailed s' k' g' ctr) := by
   sorry
 
+/-! ### `declare` entry, top down (`stateful-layer-m3-inductive.md` §1.1–1.2, paper-repin `d201d182c2`) -/
+
+/-- m3-inductive §1.2 steps 1–5: under `Rep`, `transaction_ready` passes without mutating the input, the
+name reads and the freshness scan are pure, `is_root` and `in_module` are false (`ViewsIdle`), and the run is
+the copy-name screen, the inner declaration and `transaction_result`. -/
+theorem declare_reply_entry {reply : env.Environment → DeclMapReply}
+    {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {raw : declaration.Declaration} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrep : Rep s k g ctr) (hcall : declareReply reply s raw = .ok (r, s')) :
+    ∃ (names : alloc.vec.Vec U32) (fresh : Bool)
+      (r1 result : core.result.Result Unit (error_ast.Error error.Diagnostic))
+      (c : declaration.Input.declare.closure_1),
+      parse.views.Input.screen_copy_names s (alloc.vec.Vec.deref names) = .ok r1 ∧
+      declareAndThenReply reply r1 (fresh, names, s, raw) = .ok (result, c) ∧
+      parse.transaction.Input.transaction_result c.2.2.1 result = .ok (r, s') := by
+  sorry
+
+/-- m3-inductive §1.2 steps 4–6: after the copy-name screen, either the call is refused with the input
+unchanged (the screen or the dependency-visibility check fails), or the run is `declare_inner`. -/
+theorem declare_and_then_reply_cases {reply : env.Environment → DeclMapReply}
+    {s : parse.Input} {raw : declaration.Declaration} {fresh : Bool} {names : alloc.vec.Vec U32}
+    {r1 result : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    {c : declaration.Input.declare.closure_1}
+    (hcall : declareAndThenReply reply r1 (fresh, names, s, raw) = .ok (result, c)) :
+    (∃ err, result = .Err err ∧ c.2.2.1 = s) ∨ declareInnerReply reply s raw = .ok (result, c.2.2.1) := by
+  sorry
+
+/-- m3-inductive §1.2 steps 6–7 and the per-kind simulations: `declare_inner` either returns on an identical
+redeclaration, or installs the rows of the denoted declaration and restores `Rep`, or is refused with
+`IndFailCore` (before `transaction_result` sets `transaction_failed`). -/
+theorem declare_inner_reply_sim {reply : env.Environment → DeclMapReply}
+    {s s₁ : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {raw : declaration.Declaration} {result : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hstdQuot : ∀ e ∈ k.entries, ∀ sig qk, e.decl = .quotient sig qk → sig.name = Model.quotName qk)
+    (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
+    (hcall : declareInnerReply reply s raw = .ok (result, s₁)) :
+    ArenasExtend s s₁ ∧
+    (result = .Ok () →
+      ∃ d k' g', DenotesDeclaration s raw d ∧
+        (∀ sig qk, d = .quotient sig qk → sig.name = Model.quotName qk) ∧
+        Model.Step k (.declare d) .ok k' ∧ Rep s₁ k' g' ctr) ∧
+    (∀ err, result = .Err err → IndFailCore s k g ctr s₁) := by
+  sorry
+
+/-- m3-inductive §1.2 step 4: an input that has not been mutated satisfies the failed core. -/
+theorem IndFailCore.of_rep {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    (hrep : Rep s k g ctr) : IndFailCore s k g ctr s := by
+  sorry
+
+/-- m3-inductive §1.1 (`IndFailCore`): `transaction_result` on a refusal sets `transaction_failed`, which turns
+the failed core into `RepFailed` of the poisoned model state. -/
+theorem repFailed_of_indFailCore {s₀ s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    (h : IndFailCore s₀ k g ctr s) :
+    ∃ g', RepFailed { s with transaction_failed := true } { k with failed := true } g' ctr := by
+  sorry
+
+/-- `ArenasExtend` reads only the arenas, which setting `transaction_failed` leaves alone. -/
+theorem ArenasExtend.failOn {s s' : parse.Input} (h : ArenasExtend s s') :
+    ArenasExtend s { s' with transaction_failed := true } := by
+  sorry
+
 /-- Body-level uniform 3.4 simulation theorem for `declareReply` across all 7 declaration kinds
 (covering both `Arc::get_mut` branches of `save_decls`). Under `Rep`, `ViewsIdle.root` ensures
 `s.root = false`, so `root_declaration` never returns early and every error passes through
@@ -3296,7 +3358,30 @@ theorem declare_body_sim {reply : env.Environment → DeclMapReply}
       (∀ err, r = .Err err →
         (∃ d, Model.Step k (.declare d) .err k') ∧
         k' = { k with failed := true } ∧ RepFailed s' k' g' ctr) := by
-  sorry
+  obtain ⟨names, fresh, r1, result, c, -, hthen, htr⟩ := declare_reply_entry hrep hcall
+  obtain ⟨rfl, rfl⟩ := Session.transaction_result_eq htr
+  have refused : ∀ (s₁ : parse.Input) (err : error_ast.Error error.Diagnostic), ArenasExtend s s₁ →
+      IndFailCore s k g ctr s₁ →
+      ∃ k' g', ArenasExtend s (Session.failOn (.Err err) s₁) ∧
+        ((.Err err : core.result.Result Unit (error_ast.Error error.Diagnostic)) = .Ok () →
+          ∃ d, DenotesDeclaration s raw d ∧ (∀ sig qk, d = .quotient sig qk → sig.name = Model.quotName qk) ∧
+            Model.Step k (.declare d) .ok k' ∧ Rep (Session.failOn (.Err err) s₁) k' g' ctr) ∧
+        (∀ err', (.Err err : core.result.Result Unit (error_ast.Error error.Diagnostic)) = .Err err' →
+          (∃ d, Model.Step k (.declare d) .err k') ∧
+          k' = { k with failed := true } ∧ RepFailed (Session.failOn (.Err err) s₁) k' g' ctr) := by
+    intro s₁ err hext hcore
+    obtain ⟨g', hfail⟩ := repFailed_of_indFailCore hcore
+    exact ⟨{ k with failed := true }, g', ArenasExtend.failOn hext, fun h => by cases h,
+      fun _ _ => ⟨⟨.inductive 0 [], .declareRefused⟩, rfl, hfail⟩⟩
+  rcases declare_and_then_reply_cases hthen with ⟨err, rfl, hs⟩ | hinner
+  · rw [hs]
+    exact refused s err (ArenasExtend.refl s) (IndFailCore.of_rep hrep)
+  · obtain ⟨hext, hok, herr⟩ := declare_inner_reply_sim hrep hinv hstdQuot hreply hinner
+    cases result with
+    | Ok u =>
+      obtain ⟨d, k', g', hden, hq, hstep, hrep'⟩ := hok rfl
+      exact ⟨k', g', hext, fun _ => ⟨d, hden, hq, hstep, hrep'⟩, fun err h => by cases h⟩
+    | Err err => exact refused _ err hext (herr err rfl)
 
 /-- Source-level corollary of `declare_flagged_body_sim` at `deviceReply`. -/
 theorem declare_flagged_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
