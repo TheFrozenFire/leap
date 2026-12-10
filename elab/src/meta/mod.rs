@@ -1632,6 +1632,8 @@ pub struct Meta {
     pub st: Store,
     /// Empty stores used while a realization borrows the active term store, one per nesting depth.
     realization_stores: Vec<Store>,
+    /// Recycled vacant `Env` placeholders of finished realizations (`fork_realization`), avoiding `mmap`/`munmap` per fork.
+    realization_envs: Vec<Env>,
     /// Recycled memo tables of finished realizations (`fork_realization`), avoiding 1.15 MiB zeroed reallocations.
     realization_memos: Vec<RealizationMemos>,
     /// Membership tables of finished realizations, cleared, for the next one's (`fork_realization`).
@@ -1978,6 +1980,7 @@ impl Meta {
             view_epoch: 0,
             st,
             realization_stores: Vec::new(),
+            realization_envs: Vec::new(),
             realization_memos: Vec::new(),
             membership_pool: Vec::new(),
             env,
