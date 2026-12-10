@@ -99,12 +99,14 @@ theorem declare_loop_trackP {P : parse.Input → Prop} (hP : TrackPred P) : ∀ 
 theorem declare_trackP {P : parse.Input → Prop} (hP : TrackPred P) {inp out : parse.Input} {decls : Slice env.Decl}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : inductive.declare inp decls = Result.ok (r, out)) (T : P inp) : P out := by
-  sorry
+  unfold inductive.declare at h
+  obtain ⟨iter, -, h⟩ := bind_eq_ok h
+  exact declare_loop_trackP hP _ _ _ h T
 
 theorem declare_track {inp out : parse.Input} {decls : Slice env.Decl}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (h : inductive.declare inp decls = Result.ok (r, out)) (T : CacheTracked inp) : CacheTracked out := by
-  sorry
+    (h : inductive.declare inp decls = Result.ok (r, out)) (T : CacheTracked inp) : CacheTracked out :=
+  declare_trackP cacheTracked_trackPred h T
 
 theorem declare_constructors_loop_trackP {P : parse.Input → Prop} (hP : TrackPred P) (np : Usize) : ∀ (iter : core.slice.iter.Iter inductive.Ctor)
     (inp : parse.Input) (res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input),
@@ -114,12 +116,14 @@ theorem declare_constructors_loop_trackP {P : parse.Input → Prop} (hP : TrackP
 theorem declare_constructors_trackP {P : parse.Input → Prop} (hP : TrackPred P) {inp out : parse.Input} {ctors : Slice inductive.Ctor} {np : Usize}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : inductive.declare_constructors inp ctors np = Result.ok (r, out)) (T : P inp) : P out := by
-  sorry
+  unfold inductive.declare_constructors at h
+  obtain ⟨iter, -, h⟩ := bind_eq_ok h
+  exact declare_constructors_loop_trackP hP np _ _ _ h T
 
 theorem declare_constructors_track {inp out : parse.Input} {ctors : Slice inductive.Ctor} {np : Usize}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (h : inductive.declare_constructors inp ctors np = Result.ok (r, out)) (T : CacheTracked inp) : CacheTracked out := by
-  sorry
+    (h : inductive.declare_constructors inp ctors np = Result.ok (r, out)) (T : CacheTracked inp) : CacheTracked out :=
+  declare_constructors_trackP cacheTracked_trackPred h T
 
 theorem declare_checked_inductives_loop_track (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor)
     (names : Slice U32) (recursive : Bool) (result : U32) :
@@ -156,15 +160,15 @@ theorem declare_checked_inductives_trackP {P : parse.Input → Prop} (hP : Track
     {ctors : Slice inductive.Ctor} {names : Slice U32} {recursive : Bool} {result : U32} {index_levels : Slice U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : inductive.declare_checked_inductives inp inds ctors names recursive result index_levels = Result.ok (r, out))
-    (T : P inp) : P out := by
-  sorry
+    (T : P inp) : P out :=
+  hP.keep T fun _ Tc => declare_checked_inductives_trackAt h Tc
 
 theorem declare_checked_inductives_track {inp out : parse.Input} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {names : Slice U32} {recursive : Bool} {result : U32} {index_levels : Slice U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : inductive.declare_checked_inductives inp inds ctors names recursive result index_levels = Result.ok (r, out))
-    (T : CacheTracked inp) : CacheTracked out := by
-  sorry
+    (T : CacheTracked inp) : CacheTracked out :=
+  declare_checked_inductives_trackP cacheTracked_trackPred h T
 
 /-- A row write keeps every present row present. -/
 theorem env_put_present {ev ev' : env.Environment} {d : env.Decl} {rows : U32 → Option env.Decl}
@@ -244,14 +248,22 @@ theorem install_inductive_metadata_trackP {P : parse.Input → Prop} (hP : Track
     (h : inductive.install_inductive_metadata inp inds recursive reflexive nested result index_levels = Result.ok out)
     (T : P inp) (hp : ∀ i ∈ inds.val, ∃ x, lookupDeclInMap inp.env.decls i.d.name = Result.ok (some x)) :
     P out := by
-  sorry
+  unfold inductive.install_inductive_metadata at h
+  obtain ⟨i, hi, h1⟩ := bind_eq_ok h
+  unfold core.slice.Slice.iter at hi
+  cases Result.ok_injective hi
+  obtain ⟨iter, hiter, h2⟩ := bind_eq_ok h1
+  simp only [core.iter.traits.iterator.Iterator.zip.trait_default, core.iter.traits.iterator.Iterator.zip.default,
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter, bind_ok] at hiter
+  cases Result.ok_injective hiter
+  exact install_inductive_metadata_loop_trackP hP _ _ _ _ _ _ _ h2 T (by simpa [sliceRest] using hp)
 
 theorem install_inductive_metadata_track {inp out : parse.Input} {inds : Slice inductive.Ind}
     {recursive reflexive : Bool} {nested : Usize} {result : U32} {index_levels : Slice U32}
     (h : inductive.install_inductive_metadata inp inds recursive reflexive nested result index_levels = Result.ok out)
     (T : CacheTracked inp) (hp : ∀ i ∈ inds.val, ∃ x, lookupDeclInMap inp.env.decls i.d.name = Result.ok (some x)) :
-    CacheTracked out := by
-  sorry
+    CacheTracked out :=
+  install_inductive_metadata_trackP cacheTracked_trackPred h T hp
 
 theorem CacheTracked.rows {inp : parse.Input} (T : CacheTracked inp) : ∃ rows, EnvRows inp.env rows := by
   sorry
@@ -288,8 +300,8 @@ theorem generate_inner_track {inp out : parse.Input} {inds : Slice inductive.Ind
     {r : core.result.Result ((alloc.vec.Vec env.Decl) × Bool × Bool × U32 × (alloc.vec.Vec U32))
       (error_ast.Error error.Diagnostic)}
     {checks checks' : nbe.Store} (run : inductive.generate_inner inp checks inds ctors recnames = Result.ok (r, out, checks')) (T : CacheTracked inp) :
-    CacheTracked out := by
-  sorry
+    CacheTracked out :=
+  generate_inner_trackP cacheTracked_trackPred run T
 
 theorem CacheTracked.route {inp : parse.Input} (T : CacheTracked inp) : SpellingRouteTotal inp := by
   sorry
