@@ -2,8 +2,8 @@
 # watch-main.sh: the validation lane and the runner's periodic duties, each a unit of its own that runs the checkout's
 # current scripts.
 # watch-main.sh (validate-watch.service, a loop): every minute, when origin/main's head has no validation with a board
-# yet (a run that was stopped is followed by another, at most three), none is running, validation is not held
-# (held/validate) and the current generation of the shared data matches the head's exporter and snapshot schema, it
+# yet (a run that was stopped is followed by another, at most three), none is running
+# and the current generation of the shared data matches the head's exporter and snapshot schema, it
 # validates the head with lane.sh (from a temporary worktree at the head, as systemd user unit validate-lane-SHORT) into
 # ~/code/leap-scratch/validate/MMDD-HHMM-SHORT; it writes the lane's state (lane_state) and starts again on its own
 # scripts when they change.
@@ -173,7 +173,7 @@ wake_sweep() {
   ( flock -n 9 || exit 0; "$REMOTE_DIR/remote-job" wake ) 9>> "$R/jobs/wake.lock" > /dev/null 2>&1
 }
 
-# lane_state STATE: the lane's state for main's head (validating, validated, held: …, waiting: …), one line per pass in
+# lane_state STATE: the lane's state for main's head (validating, validated, waiting: …), one line per pass in
 # $v/.status ("EPOCH HEAD STATE") and one in the journal when it changes; a head that has not started validating 90
 # minutes after it became main's head sends infra an event with its state, once.
 lane_state() {
@@ -245,7 +245,7 @@ duty_ten_minutes() {
 # lane: the validation lane, a loop (validate-watch.service) that starts again on its own scripts when the fast-forward
 # changes them.
 lane() {
-  local repo=$HOME/code/leap v=$HOME/code/leap-scratch/validate head short running out runs boards mismatch held why
+  local repo=$HOME/code/leap v=$HOME/code/leap-scratch/validate head short running out runs boards mismatch why
   local state_said= head_seen= head_since=0 head_told= scripts
   scripts=$(git -C "$repo" rev-parse HEAD:bench/remote)
   echo "watch-main at $(git -C "$repo" rev-parse --short HEAD)"
@@ -267,8 +267,8 @@ lane() {
       systemctl --user stop "validate-lane-$short"
     done
     short=${head:0:9}
-    # The head is taken by a run with its board, or by three runs; a run starts when none is running, the role is not
-    # held (role_held validate) and the shared data matches the head.
+    # The head is taken by a run with its board, or by three runs; a run starts when none is running and the shared
+    # data matches the head.
     runs=$(grep -lxF "$head" "$v"/*/revision 2>/dev/null | wc -l)
     boards=$(for r in $(grep -lxF "$head" "$v"/*/revision 2>/dev/null); do [ -e "$(dirname "$r")/passes.txt" ] && echo x; done | wc -l)
     # Keep the generation alive until the lane pins it. Checks must precede creation of a run.
@@ -280,8 +280,6 @@ lane() {
       lane_state "validating"
     elif [ "$running" -ge 1 ]; then
       lane_state "waiting: another validation is running"
-    elif held=$(role_held validate); then
-      lane_state "held until $(date -u -d "@${held%% *}" '+%H:%M') UTC: ${held#* }"
     elif ! shared_pin; then
       lane_state "waiting: no shared generation to pin"
     else
