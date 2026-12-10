@@ -1022,6 +1022,840 @@ theorem stepGraph_sim_newInput {st : HostState} {ev : CallEvent}
   rw [hmsEq]
   exact ⟨trivial, trivial, fun _ _ => meaning_le_refl _, fun _ _ => rfl, trivial, trivial⟩
 
+private theorem abi_strToUTF8_eq (s : String) (hs : s.toUTF8.size ≤ Usize.max) :
+    strToUTF8? (stringToStr s hs) = some s := by
+  apply Layered.Session.strToUTF8_of_bytes
+  simp only [stringToStr, Layered.Session.bv, Layered.Session.sbv, Slice.from_val,
+    List.map_map, String.toUTF8_eq_toByteArray, Layered.Check.byteArray_toList]
+  exact List.map_congr_left (fun _ _ => rfl)
+
+private theorem str_name_intern_local {ev ev' : env.Environment} {pre n : U32} {part : Str}
+    (hc : ev.compact_name_intern = none)
+    (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) :
+    ∃ buf buf', env.Environment.intern_name_in ev (.Str pre part) buf true = Result.ok (n, ev', buf') := by
+  unfold env.Environment.str_name env.Environment.str_name_in at h
+  obtain ⟨buf, -, h⟩ := bind_eq_ok h
+  cases ev with
+  | mk f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 =>
+    dsimp only at hc
+    subst hc
+    simp only [core.option.Option.as_mut, core.convert.IntoFrom.into,
+      alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from, bind_ok] at h
+    obtain ⟨⟨n1, e1, b1⟩, hint, h⟩ := bind_eq_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨buf, b1, hint⟩
+
+private theorem num_name_intern_local {ev ev' : env.Environment} {pre n : U32}
+    {num : num_bigint.biguint.BigUint} (hc : ev.compact_name_intern = none)
+    (h : env.Environment.num_name ev pre num = Result.ok (n, ev')) :
+    ∃ buf buf', env.Environment.intern_name_in ev (.Num pre num) buf true = Result.ok (n, ev', buf') := by
+  unfold env.Environment.num_name env.Environment.num_name_in at h
+  obtain ⟨buf, -, h⟩ := bind_eq_ok h
+  cases ev with
+  | mk f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 =>
+    dsimp only at hc
+    subst hc
+    simp only [core.option.Option.as_mut, lift, bind_ok] at h
+    obtain ⟨⟨n1, e1, b1⟩, hint, h⟩ := bind_eq_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨buf, b1, hint⟩
+
+private theorem intern_name_in_prefix_lt {ev ev' : env.Environment} {key : env.NameKey} {n : U32}
+    {buf buf' : String} (hk : NameKeysOK ev)
+    (h : env.Environment.intern_name_in ev key buf true = Result.ok (n, ev', buf')) :
+    (∀ pre part, key = .Str pre part → pre.val < arenaLen ev.names) ∧
+    (∀ pre num, key = .Num pre num → pre.val < arenaLen ev.names) := by
+  unfold env.Environment.intern_name_in at h
+  obtain ⟨_, -, h1⟩ := bind_eq_ok h
+  obtain ⟨_, -, h2⟩ := bind_eq_ok h1
+  obtain ⟨_, -, h3⟩ := bind_eq_ok h2
+  obtain ⟨⟨e, entry_back⟩, hentry, h4⟩ := bind_eq_ok h3
+  have hzero : 0 < arenaLen ev.names := by
+    rw [hk.tables.2.2.1]
+    exact hk.tables.2.1.some_lt hk.tables.2.2.2.1
+  cases e with
+  | Occupied found =>
+    have hget : internGet ev key = Result.ok (some found) :=
+      map_get_entry_occupied_val (H := _) (E := _) (S := _) (P := _)
+        (C := env.NameKey.Insts.CoreCloneClone) (CV := core.clone.CloneU32)
+        (fun _ => rfl) lawfulEq_nameKey hentry
+    have hcell : arenaCell ev.name_keys found.val = some key :=
+      hk.tables.2.2.2.2.2.2.1 key found hget
+    have hflt : found.val < arenaLen ev.names := by
+      rw [hk.tables.2.2.1]
+      exact hk.tables.2.1.some_lt hcell
+    exact ⟨fun pre part heq => by
+        subst heq; exact Nat.lt_trans (hk.strParent _ _ _ hcell) hflt,
+      fun pre num heq => by
+        subst heq; exact Nat.lt_trans (hk.numParent _ _ _ hcell) hflt⟩
+  | Vacant ve =>
+    obtain ⟨⟨⟨key1, ve1⟩, wkb⟩, hwk, h5⟩ := bind_eq_ok h4
+    have hkeyEq : key1 = key :=
+      map_entry_with_key (H := _) (E := _) (S := _) (P := _)
+        (C := env.NameKey.Insts.CoreCloneClone) (CV := core.clone.CloneU32)
+        nameKey_clone hentry hwk
+    subst hkeyEq
+    constructor
+    · intro pre part heq
+      subst heq
+      obtain ⟨s, hs, -⟩ := bind_eq_ok h5
+      obtain ⟨⟨disp, buf1⟩, hfmt, -⟩ := bind_eq_ok hs
+      by_cases h0 : pre = 0#u32
+      · subst h0; exact hzero
+      · unfold env.format_str_display at hfmt
+        simp only [h0, ↓reduceIte, lift, bind_ok] at hfmt
+        obtain ⟨x, hidx, -⟩ := bind_eq_ok hfmt
+        have hcell : arenaCell ev.names pre.val = some x := by
+          simpa only [U32.cast_Usize_val_eq] using index_cell_iff.mp hidx
+        exact hk.tables.1.some_lt hcell
+    · intro pre num heq
+      subst heq
+      obtain ⟨s, hs, -⟩ := bind_eq_ok h5
+      obtain ⟨⟨disp, buf1⟩, hfmt, -⟩ := bind_eq_ok hs
+      by_cases h0 : pre = 0#u32
+      · subst h0; exact hzero
+      · unfold env.format_num_display at hfmt
+        obtain ⟨_, -, hfmt⟩ := bind_eq_ok hfmt
+        simp only [bne_iff_ne, ne_eq, h0, not_false_eq_true, ↓reduceIte, lift, bind_ok] at hfmt
+        obtain ⟨x, hidx, -⟩ := bind_eq_ok hfmt
+        have hcell : arenaCell ev.names pre.val = some x := by
+          simpa only [U32.cast_Usize_val_eq] using index_cell_iff.mp hidx
+        exact hk.tables.1.some_lt hcell
+
+private theorem rep_after_name_builder {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    (hshape : s' = { s with env := s'.env })
+    (hpf' : RepPhysFailed s' g.rows)
+    (hext : ArenasExtend s s')
+    (hdecls : s'.env.decls = s.env.decls)
+    (hcache : s'.env.checking_cache = s.env.checking_cache ∨ s'.env.checking_cache = none)
+    (hwritten : s'.env.written = s.env.written)
+    (hjournal : EnvJournaled s.env (g.marks.reverse.map (·.e0)) →
+                EnvJournaled s'.env (g.marks.reverse.map (·.e0)))
+    (hrepPhys : RepPhys s g.rows → RepPhys s' g.rows)
+    (hgrow : NamesGrow s.env s'.env)
+    (hkeepGet : ∀ q m, nameGet s.env q = Result.ok (some m) → nameGet s'.env q = Result.ok (some m))
+    (henvOK : ∀ rows ctx, EnvOK s.t s.env ctx rows → EnvOK s'.t s'.env ctx rows) :
+    (RepFailed s k g ctr → RepFailed s' k g ctr) ∧
+    (Rep s k g ctr → Rep s' k g ctr) := by
+  have htEq : s'.t = s.t := by rw [hshape]
+  have hviewsEq : s'.views = s.views := by rw [hshape]
+  have hctxEq : s'.context = s.context := by rw [hshape]
+  have hgenEq : s'.generations = s.generations := by rw [hshape]
+  have hrecEq : s'.recording_deps = s.recording_deps := by rw [hshape]
+  have hdepsEq : s'.dependencies = s.dependencies := by rw [hshape]
+  have hjobsEq : s'.jobs = s.jobs := by rw [hshape]
+  have hstoresEq : s'.stores = s.stores := by rw [hshape]
+  have hmarks_fn : RepMarks s k g ctr → RepMarks s' k g ctr := by
+    intro hm
+    have hnameChain : ((g.marks.reverse.map (·.inpC.env)) ++ [s'.env]).Pairwise NamesPrefix := by
+      have h := hm.nameChain
+      rw [List.pairwise_append] at h ⊢
+      exact ⟨h.1, List.pairwise_singleton _ _, fun x hx y hy => by
+        rw [List.mem_singleton] at hy; subst hy
+        have hpx := h.2.2 x hx s.env (List.mem_singleton_self _)
+        exact ⟨hpx.1.trans hext.2.1.1, hpx.2.trans hext.2.1.2⟩⟩
+    exact
+      { mark := hm.mark
+        views := hm.views.congr hviewsEq (by rw [hshape])
+        readers := by rw [hshape]; exact hm.readers
+        transaction := by rw [hshape]; exact hm.transaction
+        parents := hm.parents
+        owners := hm.owners
+        journaled := hjournal hm.journaled
+        chain := by rw [htEq]; exact hm.chain
+        nameChain := hnameChain
+        depUndo := fun m hmem => by rw [hshape]; exact hm.depUndo m hmem
+        outermost := fun hnil => by rw [hshape]; exact hm.outermost hnil
+        depUndoDesc := hm.depUndoDesc
+        outermostUndo := hm.outermostUndo
+        constant := fun m hmem => by rw [hshape]; exact hm.constant m hmem
+        model := hm.model }
+  have hholder : ∀ {key : nbe.Known} {vs : NativeVerdicts},
+      HolderOK s.t s.env key vs → HolderOK s'.t s'.env key vs := fun h => by
+    rw [htEq]
+    exact h.grow (TermArenasExtend.refl _) (ArenaExtends.refl _)
+      (IndexExtends.of_extends hext.2.2.2.2.2) (IndexExtends.of_extends hext.2.2.2.2.1)
+      (fun _ d hd => ⟨d, by rw [hdecls]; exact hd, RowKept.refl d⟩)
+  constructor
+  · rintro ⟨htf, hkf, -, hrf, hm, hcf⟩
+    refine ⟨by rw [hshape]; exact htf, hkf, hpf',
+      fun r hr => let ⟨h, raw, h1, h2⟩ := hrf r hr; ⟨h, raw, h1, DenotesRow.mono hext h2⟩,
+      hmarks_fn hm,
+      ⟨by rw [show s'.base_verdicts = s.base_verdicts by rw [hshape]]; exact hholder hcf.baseHolder,
+       ⟨by rw [hrecEq]; exact hcf.constant.1, hwritten.trans hcf.constant.2⟩⟩⟩
+  · rintro ⟨htf, hkf, hp, hrows, hm, hc, hj⟩
+    have hp' := hrepPhys hp
+    have hFpa : FingerprintsAgree s s' :=
+      FingerprintsAgree.of_arenaExtends hext.2.2.1 hext.2.2.2.1 hext.2.2.2.2.2
+        hp.core.terms.store.terms.store hpf'.terms.store.terms.store
+        hp.core.terms.store.terms.levelsWF hpf'.terms.store.terms.levelsWF
+        hp.core.keys.tables.2.1 hpf'.keys.tables.2.1
+        (fun n d hd => by
+          rw [declaration_identity_congr (a := s') (b := s) n hdecls
+            (by rw [hviewsEq]) (by rw [hviewsEq]) (by rw [hviewsEq])]
+          exact hd)
+    have hrows' : RepRows s' k g :=
+      hrows.of_arenasExtend hext (hrows.envRows.of_declsKept ⟨hdecls, hcache⟩)
+    have hcached' : CachedContextOK s' := by
+      obtain ⟨hres, hlive, hgen, hspell⟩ := hc.cached
+      refine ⟨fun i text o ht hkn => ?_, by rw [hctxEq]; exact hlive,
+        by rw [hctxEq, hgenEq]; exact hgen, fun text hst o hso => ?_⟩
+      · rw [hctxEq, resolve_nonlive_env hlive]
+        exact hres i text o ht (by rw [← hctxEq]; exact hkn)
+      · rw [hctxEq, resolve_nonlive_env hlive]
+        rcases hgrow.2 hpf'.keys.tables.1.bounded text with heq | ⟨n, hn, hge⟩
+        · have hseq := spelling_eq_of_name_lookup (inp := s) (inp' := s') hviewsEq hdecls heq
+          exact hspell text hst o (by rw [← hseq]; exact hso)
+        · have hoNone : o = none := by
+            unfold parse.views.Input.spelling at hso
+            simp only [env.Environment.impl.name_map, bind_ok] at hso
+            change (do
+              let o1 ← nameGet s'.env text
+              match o1 with
+              | some val =>
+                let i ← parse.views.Input.visible_constant s' val
+                if i = val then
+                  let m1 ← env.Environment.impl.decls s'.env
+                  let b ← storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32
+                    U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
+                    U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32)
+                    PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord m1 val
+                  if b then
+                    let b1 ← parse.views.ModuleViews.visible s'.views val
+                    core.bool.Bool.then_some b1 val
+                  else core.bool.Bool.then_some false val
+                else core.bool.Bool.then_some false val
+              | none => Result.ok none) = Result.ok o at hso
+            rw [hn, bind_ok] at hso
+            obtain ⟨i, -, hso⟩ := bind_eq_ok hso
+            split at hso
+            · simp only [env.Environment.impl.decls, storage.Map.contains_key, bind_ok,
+                alloc.sync.Arc.deref, Aeneas.Std.bind_assoc] at hso
+              obtain ⟨od, hod, hso⟩ := bind_eq_ok hso
+              cases od with
+              | none =>
+                simp only [core.bool.Bool.then_some] at hso
+                exact (Result.ok_injective hso).symm
+              | some d =>
+                have hrow : g.rows n = some d := by
+                  have hmap : lookupDeclInMap s'.env.decls n = Result.ok (g.rows n) := by
+                    rw [hdecls]; exact hp.live.table.map n
+                  unfold lookupDeclInMap at hmap
+                  exact (Result.ok_injective (hod.symm.trans hmap)).symm
+                have hlt := hp.live.rowsNamed n d hrow
+                omega
+            · simp only [core.bool.Bool.then_some] at hso
+              exact (Result.ok_injective hso).symm
+          have hpreNone : nameGet s.env text = Result.ok none := by
+            obtain ⟨o0, ho0⟩ := nameGet_total hp.core.unpacked.2.2.2.2.2.2.2.2.2.2.2.1 text
+            cases o0 with
+            | none => exact ho0
+            | some m =>
+              have hm' := hkeepGet text m ho0
+              rw [hn] at hm'
+              have hmn : m = n := Option.some.inj (Result.ok_injective hm').symm
+              subst hmn
+              have hlt := hp.core.keys.tables.1.some_lt (hp.core.keys.tables.2.2.2.2.2.1 text m ho0)
+              omega
+          have hsp0 : parse.views.Input.spelling s text = Result.ok none := by
+            unfold parse.views.Input.spelling
+            simp only [env.Environment.impl.name_map, bind_ok]
+            change (do
+              let o1 ← nameGet s.env text
+              match o1 with
+              | some val =>
+                let i ← parse.views.Input.visible_constant s val
+                if i = val then
+                  let m1 ← env.Environment.impl.decls s.env
+                  let b ← storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32
+                    U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
+                    U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32)
+                    PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord m1 val
+                  if b then
+                    let b1 ← parse.views.ModuleViews.visible s.views val
+                    core.bool.Bool.then_some b1 val
+                  else core.bool.Bool.then_some false val
+                else core.bool.Bool.then_some false val
+              | none => Result.ok none) = Result.ok none
+            rw [hpreNone, bind_ok]
+          subst hoNone
+          exact hspell text hst none hsp0
+    have hspelled : ∀ nm, Spelled s.env nm → Spelled s'.env nm := fun nm ⟨n, d, hget, hden, hrow⟩ =>
+      ⟨n, d, hkeepGet _ _ hget, DenotesName.mono hext hden, by rw [hdecls]; exact hrow⟩
+    have hpool' : ∀ st ∈ s'.stores.val, StorePoolEntryOK s' g.rows st := by
+      intro st hst
+      rw [hstoresEq] at hst
+      rcases hc.pool st hst with ⟨hgn, hhold, hvals⟩ | ⟨tag, hsgn, hdead, hle, hhold, hnamed, hreaders⟩
+      · exact .inl ⟨hgn, hholder hhold, hvals⟩
+      · refine .inr ⟨tag, hsgn, hdead, by rw [hgenEq]; exact hle, hholder hhold,
+          fun n hn => Nat.lt_of_lt_of_le (hnamed n hn) hgrow.1, fun reader ctx helig hgeq => ?_⟩
+        have helig0 : PoolEligible s s.env ctx := by
+          cases helig with
+          | captured => rw [hctxEq]; exact .captured
+          | queued hjm => rw [hjobsEq] at hjm; exact .queued hjm
+        have hreaderEq : reader = s'.env := by cases helig <;> rfl
+        subst hreaderEq
+        obtain ⟨heq, jobRows, G, hreq, hckn, hcE, hcinv, hcloc⟩ := hreaders s.env ctx helig0 hgeq
+        subst heq
+        have hcE' : EnvOK s'.t s'.env tag jobRows := henvOK jobRows tag hcE
+        have hX : Layered.Nbe.WorldExtends (staticWorld s.t s.env tag tag.known)
+            (staticWorld s'.t s'.env tag tag.known) :=
+          staticWorld_extends_grow hdead hcE hcE'
+            (by rw [htEq]; exact TermArenasExtend.refl _) (by rw [htEq]; exact ArenaExtends.refl _)
+            hext.2.2.2.2.1 hext.2.2.2.2.2 (fun _ _ h => h)
+        have hnatRef : ∀ n op, (n, true) ∈ st.native.contents.entries →
+            (staticWorld s'.t s'.env tag tag.known).natOp n = some op →
+            (staticWorld s.t s.env tag tag.known).natOp n = some op := by
+          intro n op hmem hop
+          obtain ⟨x, hx⟩ := arenaCell_of_lt hp.core.keys.tables.1 (hnamed n hmem)
+          have hidx : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+              alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord s.env.names (UScalar.cast .Usize n) =
+              Result.ok x := index_cell_iff.mpr (by simpa [U32.cast_Usize_val_eq] using hx)
+          have hidx' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+              alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord s'.env.names (UScalar.cast .Usize n) =
+              Result.ok x := index_cell_iff.mpr (by simpa [U32.cast_Usize_val_eq] using hext.2.2.2.2.1 _ _ hx)
+          have heqOp : (staticWorld s'.t s'.env tag tag.known).natOp n =
+              (staticWorld s.t s.env tag tag.known).natOp n := by
+            have hread : ∀ (ev0 : env.Environment),
+                verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+                  alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord ev0.names (UScalar.cast .Usize n) =
+                  Result.ok x →
+                (do
+                  let a ← env.Environment.impl.names ev0
+                  let i ← lift (UScalar.cast .Usize n)
+                  let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+                    alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord a i
+                  Result.ok (alloc.sync.Arc.deref a1)) = Result.ok (alloc.sync.Arc.deref x) := by
+              intro ev0 h0
+              unfold env.Environment.impl.names
+              simp only [lift, bind_ok]
+              rw [h0, bind_ok]
+            classical
+            have h1 := hread s'.env hidx'
+            have h2 := hread s.env hidx
+            have hcongr : ∀ (r₁ r₂ : Result Str), r₁ = r₂ →
+                (if h : ∃ op s, r₁ = Result.ok s ∧ native.Op.of s = Result.ok (some op)
+                  then some h.choose else none) =
+                (if h : ∃ op s, r₂ = Result.ok s ∧ native.Op.of s = Result.ok (some op)
+                  then some h.choose else none) := by
+              intro r₁ r₂ hr; subst hr; rfl
+            simp only [staticWorld]
+            exact hcongr _ _ (h1.trans h2.symm)
+          rwa [← heqOp]
+        refine ⟨rfl, jobRows, G, fun _ => hreq rfl, ?_, hcE',
+          StoreInv.env_grow (hcinv.mono_world hX hnatRef) hcE hcE' (fun _ _ h => h), hcloc⟩
+        intro slot text hmem
+        rw [resolve_nonlive_env hdead]
+        exact hckn slot text hmem
+    have hpoolPhys' : ∀ st ∈ s'.stores.val, StorePhysOK st s'.t.scope s'.env.names := by
+      intro st hst
+      rw [hstoresEq] at hst
+      have hp0 := hc.poolPhys st hst
+      have hlenN : arenaLen s.env.names ≤ arenaLen s'.env.names := hgrow.1
+      rw [htEq]
+      reframe hp0 using [@Nat.lt_of_lt_of_le] with [hlenN]
+    have hentry' : EntryPhys s' := by
+      obtain ⟨⟨⟨hnM, hlM, heM⟩, hrec, hdep⟩, hcl⟩ := hc.entry
+      have hdeclEq : Layered.Check.Declared s' = Layered.Check.Declared s := by
+        have hgetDep : ∀ (inp : parse.Input) (er : EnvRows inp.env g.rows) (n : U32) (d : env.Decl),
+            parse.views.Input.get_dependency inp n = Result.ok (.Ok d) ↔
+            parse.views.ModuleViews.visible inp.views n = Result.ok true ∧ g.rows n = some d := by
+          intro inp er n d
+          unfold parse.views.Input.get_dependency parse.views.Input.check_dependency_visibility
+          constructor
+          · intro hgd
+            obtain ⟨r, hr, hgd⟩ := bind_eq_ok hgd
+            obtain ⟨b, hb, hr⟩ := bind_eq_ok hr
+            cases b with
+            | false =>
+              simp only [Bool.false_eq_true, ↓reduceIte] at hr
+              obtain ⟨_, -, hr⟩ := bind_eq_ok hr
+              cases Result.ok_injective hr
+              cases Result.ok_injective hgd
+            | true =>
+              simp only [↓reduceIte] at hr
+              cases Result.ok_injective hr
+              unfold env.Environment.get at hgd
+              rw [env_get_opt_rows er n, bind_ok] at hgd
+              cases hrow : g.rows n with
+              | none =>
+                rw [hrow] at hgd
+                unfold core.option.Option.ok_or_else at hgd
+                obtain ⟨_, -, hgd⟩ := bind_eq_ok hgd
+                cases Result.ok_injective hgd
+              | some d0 =>
+                rw [hrow] at hgd
+                unfold core.option.Option.ok_or_else at hgd
+                cases Result.ok_injective hgd
+                exact ⟨hb, rfl⟩
+          · rintro ⟨hb, hrow⟩
+            rw [hb, bind_ok]
+            simp only [↓reduceIte, bind_ok]
+            unfold env.Environment.get
+            rw [env_get_opt_rows er n, hrow, bind_ok]
+            rfl
+        funext n
+        apply propext
+        unfold Layered.Check.Declared
+        simp only [hgetDep s' hrows'.envRows n, hgetDep s hrows.envRows n, hviewsEq]
+      refine ⟨⟨⟨?_, ?_, ?_⟩, by rw [hrecEq]; exact hrec, ?_⟩, by rw [hshape]; exact hcl⟩
+      · rw [show s'.names = s.names by rw [hshape]]
+        exact hnM.mono (fun _ h => NameOK.mono hext.2.2.2.2.2 h)
+      · rw [show s'.levels = s.levels by rw [hshape], htEq]; exact hlM
+      · rw [show s'.exprs = s.exprs by rw [hshape], htEq]; exact heM
+      · unfold Layered.Check.DepClosed at hdep ⊢
+        have hsm : s'.stream_memo = s.stream_memo := by rw [hshape]
+        simp only [hrecEq, hdepsEq, hdeclEq, htEq, hsm]
+        exact hdep
+    have hlit' : LiteralAdmission s' :=
+      ⟨fun hsp nm hmem => hspelled nm (hc.literals.cached (by rw [← show s'.string_package = s.string_package by rw [hshape]]; exact hsp) nm hmem),
+       fun root nm hdm hlat => hspelled nm (hc.literals.memo root nm
+         (by unfold DepMarked at hdm ⊢; rw [hrecEq, hdepsEq, show s'.stream_memo = s.stream_memo by rw [hshape]] at hdm; exact hdm)
+         (by rw [htEq] at hlat; exact hlat))⟩
+    have hc' : RepCaches s' g :=
+      ⟨hcached', by rw [show s'.package_verdicts = s.package_verdicts by rw [hshape]]; exact hholder hc.packageHolder,
+       by rw [show s'.base_verdicts = s.base_verdicts by rw [hshape]]; exact hholder hc.baseHolder,
+       hpool', hpoolPhys', hentry', hlit',
+       by rw [show s'.fingerprints = s.fingerprints by rw [hshape]]; exact hc.fingerprints.mono hFpa,
+       ⟨by rw [hrecEq]; exact hc.constant.1, hwritten.trans hc.constant.2⟩⟩
+    have hj' : RepJobs s' k g := by
+      refine ⟨fun job hmem => ?_, ?_⟩
+      · rw [hjobsEq] at hmem
+        have hj0 := hj.jobs job hmem
+        exact
+          { row := hj0.row
+            safe := hj0.safe
+            params := hj0.params
+            dead := ⟨hj0.dead.1, by rw [hgenEq]; exact hj0.dead.2⟩
+            known := fun i text o ht hkn => by
+              rw [resolve_nonlive_env hj0.dead.1]; exact hj0.known i text o ht hkn
+            env := henvOK g.rows job.context hj0.env
+            closed := by rw [htEq]; exact hj0.closed }
+      · refine ⟨by rw [hjobsEq]; exact hj.model.lenEq, fun i hi => ?_⟩
+        have hi0 : i < s.jobs.val.length := by rw [← hjobsEq]; exact hi
+        have hjobEq : s'.jobs.val[i]'hi = s.jobs.val[i]'hi0 := by
+          simp only [hjobsEq]
+        have hdeadJ : (s.jobs.val[i]'hi0).context.live = false :=
+          (hj.jobs _ (List.getElem_mem hi0)).dead.1
+        obtain ⟨e, he, hchk, ⟨r, hrowsE, hgr, hdenR⟩, hbody, hment, hres, hsp⟩ := hj.model.entries i hi0
+        rw [hjobEq]
+        refine ⟨e, he, hchk, ⟨r, hrowsE, hgr, DenotesRow.mono hext hdenR⟩, ?_, hment, ?_, ?_⟩
+        · cases hd : e.decl with
+          | «axiom» ty u =>
+            cases u
+            · rw [hd] at hbody; exact hbody
+            · rw [hd] at hbody; exact hbody
+          | definition ty v h sf =>
+            cases sf
+            · rw [hd] at hbody; obtain ⟨vh, h1, h2, h3⟩ := hbody; exact ⟨vh, h1, DenotesTerm.mono hext h2, h3⟩
+            · rw [hd] at hbody; exact hbody
+            · rw [hd] at hbody; exact hbody
+          | «theorem» ty v =>
+            rw [hd] at hbody; obtain ⟨vh, h1, h2, h3⟩ := hbody; exact ⟨vh, h1, DenotesTerm.mono hext h2, h3⟩
+          | «opaque» ty v u =>
+            cases u
+            · rw [hd] at hbody; obtain ⟨vh, h1, h2, h3⟩ := hbody; exact ⟨vh, h1, DenotesTerm.mono hext h2, h3⟩
+            · rw [hd] at hbody; exact hbody
+          | «inductive» _ | quotient _ _ | mutualDefs _ => rw [hd] at hbody; exact hbody
+        · intro text hst h0
+          rw [resolve_nonlive_env hdeadJ]
+          constructor
+          · intro hr0
+            obtain ⟨nm, hdn, hcell, hmem⟩ := (hres text hst h0).mp hr0
+            exact ⟨nm, DenotesName.mono hext hdn, hext.2.2.2.2.1 _ _ hcell, hmem⟩
+          · rintro ⟨nm, hdn', hcell', hmem⟩
+            have hmemAll : nm ∈ (Model.allRows k.entries).map (·.name) := by
+              obtain ⟨r0, hr0, rfl⟩ := List.mem_map.mp hmem
+              exact List.mem_map.mpr ⟨r0, List.mem_flatMap.mpr (by
+                obtain ⟨e0, he0, hr0'⟩ := List.mem_flatMap.mp hr0
+                exact ⟨e0, List.mem_of_mem_take he0, hr0'⟩), rfl⟩
+            obtain ⟨r0, hr0, rfl⟩ := List.mem_map.mp hmemAll
+            obtain ⟨h1, raw1, hgr1, hden1⟩ := hrows.complete r0 hr0
+            have hrawNm : DenotesName s h1 r0.name := by
+              rw [← hrows.envRows.names h1 raw1 hgr1]; exact hden1.name
+            have hhEq : h0 = h1 := DenotesName.inj hpf'.keys hdn' (DenotesName.mono hext hrawNm)
+            subst hhEq
+            have hlt : h0.val < arenaLen s.env.names := hp.live.rowsNamed h0 raw1 hgr1
+            obtain ⟨t0, ht0⟩ := arenaCell_of_lt hp.core.keys.tables.1 hlt
+            have htEq : t0 = text := Option.some.inj ((hext.2.2.2.2.1 _ _ ht0).symm.trans hcell')
+            subst htEq
+            exact (hres t0 hst h0).mpr ⟨r0.name, hrawNm, ht0, hmem⟩
+        · intro nm
+          rw [hsp nm]
+          constructor
+          · rintro ⟨text, h0, hst, hr0, hdn⟩
+            exact ⟨text, h0, hst, by rw [resolve_nonlive_env hdeadJ]; exact hr0, DenotesName.mono hext hdn⟩
+          · rintro ⟨text, h0, hst, hr0, hdn'⟩
+            rw [resolve_nonlive_env hdeadJ] at hr0
+            obtain ⟨nm0, hdn0, -, -⟩ := (hres text hst h0).mp hr0
+            have hnmEq : nm0 = nm := DenotesName.functional (DenotesName.mono hext hdn0) hdn'
+            subst hnmEq
+            exact ⟨text, h0, hst, hr0, hdn0⟩
+    exact ⟨by rw [hshape]; exact htf, hkf, hp', hrows', hmarks_fn hm, hc', hj'⟩
+
+private theorem rep_after_term_builder {s : parse.Input} {t' : term.Terms}
+    {k : Model.K} {g : RepGhost} {ctr : Nat}
+    (hpf' : RepPhysFailed { s with t := t' } g.rows)
+    (hext : ArenasExtend s { s with t := t' }) :
+    (RepFailed s k g ctr → RepFailed { s with t := t' } k g ctr) ∧
+    (Rep s k g ctr → Rep { s with t := t' } k g ctr) := by
+  let s' : parse.Input := { s with t := t' }
+  have hholder : ∀ {key : nbe.Known} {vs : NativeVerdicts},
+      HolderOK s.t s.env key vs → HolderOK s'.t s'.env key vs := fun h =>
+    h.grow hext.2.2.1 hext.2.2.2.1 (IndexExtends.refl _) (IndexExtends.refl _)
+      (fun _ d hd => ⟨d, hd, RowKept.refl d⟩)
+  constructor
+  · rintro ⟨htf, hkf, -, hrf, hm, hcf⟩
+    have hchain : ((g.marks.reverse.map (·.inpC.t)) ++ [t']).Pairwise TermsPrefix := by
+      have h := hm.chain
+      rw [List.pairwise_append] at h ⊢
+      exact ⟨h.1, List.pairwise_singleton _ _, fun x hx y hy => by
+        rw [List.mem_singleton] at hy; subst hy
+        exact (h.2.2 x hx s.t (List.mem_singleton_self _)).trans hext.1⟩
+    refine ⟨htf, hkf, hpf',
+      fun r hr => let ⟨h, raw, h1, h2⟩ := hrf r hr; ⟨h, raw, h1, DenotesRow.mono hext h2⟩,
+      { hm with views := hm.views.congr rfl rfl, chain := hchain },
+      ⟨hholder hcf.baseHolder, hcf.constant⟩⟩
+  · rintro ⟨htf, hkf, hp, hrows, hm, hc, hj⟩
+    obtain ⟨hp', hm', hc', hj'⟩ := rep_phys_after_refused_query hp hm hc hj
+      hpf'.terms hpf'.termNames hext.1 hpf'.unpacked hpf'.freshBase hpf'.unleased
+    have hrows' : RepRows s' k g := hrows.of_arenasExtend hext hrows.envRows
+    exact ⟨htf, hkf, hp', hrows', hm', hc', hj'⟩
+
+private theorem input_level_univNamesIn {s s' : parse.Input} {rows : U32 → Option env.Decl}
+    {u : level_ast.Univ} {res : U32} (hp : RepPhysFailed s rows)
+    (hcall : parse.Input.level s u = Result.ok (res, s')) :
+    UnivNamesIn (arenaLen s.env.names) u ∧
+    term.Terms.level s.t u = Result.ok (res, s'.t) ∧
+    s' = { s with t := s'.t } := by
+  unfold parse.Input.level at hcall
+  cases u with
+  | Param nm =>
+    simp only [lift, bind_ok] at hcall
+    obtain ⟨cnt, hcnt, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨_, hassert, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨⟨i, t'⟩, htl, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    unfold parse.Input.name_count env.Environment.impl.names at hcnt
+    simp only [bind_ok] at hcnt
+    have hlen : cnt.val = arenaLen s.env.names := arena_len_of_bounded hp.keys.tables.1.bounded hcnt
+    have hlt : nm.val < cnt.val := by
+      unfold massert at hassert
+      split at hassert
+      · rename_i hlt; simpa [U32.cast_Usize_val_eq] using hlt
+      · simp at hassert
+    exact ⟨hlen ▸ hlt, htl, rfl⟩
+  | Zero | Succ _ | Max _ _ | IMax _ _ =>
+    obtain ⟨⟨i, t'⟩, htl, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    exact ⟨trivial, htl, rfl⟩
+
+private theorem input_node_nodeNamesIn {s s' : parse.Input} {rows : U32 → Option env.Decl}
+    {nd : expr_ast.Node} {res : U32} (hp : RepPhysFailed s rows)
+    (hcall : parse.Input.node s nd = Result.ok (res, s')) :
+    NodeNamesIn (arenaLen s.env.names) nd ∧
+    term.Terms.node s.t nd = Result.ok (res, s'.t) ∧
+    s' = { s with t := s'.t } := by
+  have hnamed : ∀ (nm : U32) (n1 : expr_ast.Node),
+      (do
+        let i ← lift (UScalar.cast .Usize nm)
+        let i1 ← parse.Input.name_count s
+        massert (i < i1)
+        let (i2, t) ← term.Terms.node s.t n1
+        Result.ok (i2, { s with t })) = Result.ok (res, s') →
+      nm.val < arenaLen s.env.names ∧ term.Terms.node s.t n1 = Result.ok (res, s'.t) ∧
+      s' = { s with t := s'.t } := by
+    intro nm n1 h
+    simp only [lift, bind_ok] at h
+    obtain ⟨cnt, hcnt, h⟩ := bind_eq_ok h
+    obtain ⟨_, hassert, h⟩ := bind_eq_ok h
+    obtain ⟨⟨i, t'⟩, htn, h⟩ := bind_eq_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    unfold parse.Input.name_count env.Environment.impl.names at hcnt
+    simp only [bind_ok] at hcnt
+    have hlen : cnt.val = arenaLen s.env.names := arena_len_of_bounded hp.keys.tables.1.bounded hcnt
+    have hlt : nm.val < cnt.val := by
+      unfold massert at hassert
+      split at hassert
+      · rename_i hlt; simpa [U32.cast_Usize_val_eq] using hlt
+      · simp at hassert
+    exact ⟨hlen ▸ hlt, htn, rfl⟩
+  unfold parse.Input.node at hcall
+  cases nd with
+  | Const nm us =>
+    simp only [bind_ok] at hcall
+    exact hnamed nm (.Const nm us) hcall
+  | Proj nm idx a =>
+    simp only [bind_ok] at hcall
+    exact hnamed nm (.Proj nm idx a) hcall
+  | Bound _ | Free _ | «Sort» _ | App _ _ | Lam _ _ | Pi _ _ | Let _ _ _ | Nat _ | Str _ =>
+    obtain ⟨x, hx, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨⟨i, t'⟩, htn, hx⟩ := bind_eq_ok hx
+    cases Result.ok_injective hx
+    simp only at hcall
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    exact ⟨trivial, htn, rfl⟩
+
+private theorem level_fits_children {u : level_ast.Univ} {len : Usize}
+    (h : verified_level_store.fits u len = Result.ok true) :
+    match u with
+    | .Succ a => a.val < len.val
+    | .Max a b => a.val < len.val ∧ b.val < len.val
+    | .IMax a b => a.val < len.val ∧ b.val < len.val
+    | _ => True := by
+  unfold verified_level_store.fits at h
+  cases u with
+  | Zero | Param _ => trivial
+  | Succ a =>
+    simp only [lift, bind_ok] at h
+    have := Result.ok_injective h
+    simpa [U32.cast_Usize_val_eq] using this
+  | Max a b | IMax a b =>
+    simp only [lift, bind_ok] at h
+    change (if UScalar.cast .Usize a < len then Result.ok (decide (UScalar.cast .Usize b < len))
+      else Result.ok false) = Result.ok true at h
+    split at h
+    · rename_i ha
+      have hb := Result.ok_injective h
+      exact ⟨by simpa [U32.cast_Usize_val_eq] using ha, by simpa [U32.cast_Usize_val_eq] using hb⟩
+    · cases Result.ok_injective h
+
+private theorem terms_level_builder_agrees {s s' : parse.Input} {rows : U32 → Option env.Decl}
+    {u : level_ast.Univ} {res : U32}
+    (hp : RepPhysFailed s rows) (hp' : RepPhysFailed s' rows) (hext : ArenasExtend s s')
+    (hu : UnivNamesIn (arenaLen s.env.names) u)
+    (hl : term.Terms.level s.t u = Result.ok (res, s'.t)) :
+    ∃ l, (meaningOfInput s).readUniv u = some l ∧ (meaningOfInput s').level res = some l := by
+  obtain ⟨-, -, -, -, -, hcell⟩ := terms_level_ok hp.terms.store hp.terms.levels hp.terms.inst hl
+  have hfits : ∃ len : Usize, len.val = arenaLen s.t.u.levels ∧
+      verified_level_store.fits u len = Result.ok true := by
+    unfold term.Terms.level at hl
+    obtain ⟨⟨i, u'⟩, hu', hl⟩ := bind_eq_ok hl
+    unfold term.Universes.level at hu'
+    obtain ⟨⟨o, a', m'⟩, hint, hu'⟩ := bind_eq_ok hu'
+    obtain ⟨i1, hi1, hu'⟩ := bind_eq_ok hu'
+    cases o with
+    | none => simp [core.option.Option.expect, Result.ofOption] at hi1
+    | some idx =>
+      unfold verified_level_store.intern at hint
+      obtain ⟨len, hlen, hint⟩ := bind_eq_ok hint
+      obtain ⟨bf, hbf, hint⟩ := bind_eq_ok hint
+      cases bf with
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at hint
+        cases Result.ok_injective hint
+      | true =>
+        exact ⟨len, arena_len_of_bounded hp.terms.levels.mem.bounded hlen, hbf⟩
+  obtain ⟨len, hlenEq, hfits⟩ := hfits
+  have hch := level_fits_children hfits
+  rw [hlenEq] at hch
+  cases u with
+  | Zero =>
+    exact ⟨.zero, (meaningOfInput_readUniv_iff hp).mpr rfl,
+      (meaningOfInput_level_iff hp').mpr (.zero hcell)⟩
+  | Param nm =>
+    obtain ⟨p, hpn⟩ := denotesName_total_of_wf hp.keys (by rw [← hp.keys.tables.2.2.1]; exact hu)
+    exact ⟨.param p, (meaningOfInput_readUniv_iff hp).mpr ⟨p, hpn, rfl⟩,
+      (meaningOfInput_level_iff hp').mpr (.param hcell (DenotesName.mono hext hpn))⟩
+  | Succ a =>
+    obtain ⟨la, hla⟩ := denotesLevel_total_of_wf hp hch
+    exact ⟨.succ la, (meaningOfInput_readUniv_iff hp).mpr ⟨la, hla, rfl⟩,
+      (meaningOfInput_level_iff hp').mpr (.succ hcell (DenotesLevel.mono hext hla))⟩
+  | Max a b =>
+    obtain ⟨la, hla⟩ := denotesLevel_total_of_wf hp hch.1
+    obtain ⟨lb, hlb⟩ := denotesLevel_total_of_wf hp hch.2
+    exact ⟨.max la lb, (meaningOfInput_readUniv_iff hp).mpr ⟨la, lb, hla, hlb, rfl⟩,
+      (meaningOfInput_level_iff hp').mpr (.max hcell (DenotesLevel.mono hext hla) (DenotesLevel.mono hext hlb))⟩
+  | IMax a b =>
+    obtain ⟨la, hla⟩ := denotesLevel_total_of_wf hp hch.1
+    obtain ⟨lb, hlb⟩ := denotesLevel_total_of_wf hp hch.2
+    exact ⟨.imax la lb, (meaningOfInput_readUniv_iff hp).mpr ⟨la, lb, hla, hlb, rfl⟩,
+      (meaningOfInput_level_iff hp').mpr (.imax hcell (DenotesLevel.mono hext hla) (DenotesLevel.mono hext hlb))⟩
+
+private theorem children_before_true {nd : expr_ast.Node} {len : Usize}
+    (h : verified_node_eq.children_before nd len = Result.ok true) :
+    match nd with
+    | .App a b | .Lam a b | .Pi a b => a.val < len.val ∧ b.val < len.val
+    | .Let a v b => a.val < len.val ∧ v.val < len.val ∧ b.val < len.val
+    | .Proj _ _ a => a.val < len.val
+    | _ => True := by
+  unfold verified_node_eq.children_before at h
+  cases nd with
+  | App a b | Lam a b | Pi a b =>
+    simp only [lift, bind_ok] at h
+    change (if UScalar.cast .Usize a < len then Result.ok (decide (UScalar.cast .Usize b < len))
+      else Result.ok false) = Result.ok true at h
+    split at h
+    · rename_i ha
+      have hb := Result.ok_injective h
+      exact ⟨by simpa [U32.cast_Usize_val_eq] using ha, by simpa [U32.cast_Usize_val_eq] using hb⟩
+    · cases Result.ok_injective h
+  | Let a v b =>
+    simp only [lift, bind_ok] at h
+    split at h
+    · rename_i ha
+      split at h
+      · rename_i hv
+        simp only [bind_ok] at h
+        have hb := Result.ok_injective h
+        exact ⟨by simpa [U32.cast_Usize_val_eq] using ha,
+          by simpa [U32.cast_Usize_val_eq] using hv,
+          by simpa [U32.cast_Usize_val_eq] using hb⟩
+      · simp only [bind_ok] at h; cases Result.ok_injective h
+    · simp only [bind_ok] at h; cases Result.ok_injective h
+  | Proj _ _ a =>
+    simp only [lift, bind_ok] at h
+    have ha := Result.ok_injective h
+    simpa [U32.cast_Usize_val_eq] using ha
+  | Bound _ | Free _ | «Sort» _ | Const _ _ | Nat _ | Str _ => trivial
+
+private theorem terms_node_builder_agrees {s s' : parse.Input} {rows : U32 → Option env.Decl}
+    {nd : expr_ast.Node} {res : U32}
+    (hp : RepPhysFailed s rows) (hp' : RepPhysFailed s' rows) (hext : ArenasExtend s s')
+    (hnd : NodeNamesIn (arenaLen s.env.names) nd)
+    (hn : term.Terms.node s.t nd = Result.ok (res, s'.t)) :
+    ∃ t, (meaningOfInput s).readNode nd = some t ∧ (meaningOfInput s').term res = some t := by
+  obtain ⟨-, -, -, ⟨old, hcell, hsame⟩⟩ := Layered.Terms.terms_node_store_ok hp.terms.store hn
+  have hbounds : Layered.Terms.NodeLevelsOK (fun l => l.val < arenaLen s.t.u.levels) nd ∧
+      match nd with
+      | .App a b | .Lam a b | .Pi a b => a.val < termLen s.t.scope ∧ b.val < termLen s.t.scope
+      | .Let a v b => a.val < termLen s.t.scope ∧ v.val < termLen s.t.scope ∧ b.val < termLen s.t.scope
+      | .Proj _ _ a => a.val < termLen s.t.scope
+      | _ => True := by
+    unfold term.Terms.node at hn
+    obtain ⟨⟨o, sc⟩, hc, hn⟩ := bind_eq_ok hn
+    obtain ⟨i', hi', hn⟩ := bind_eq_ok hn
+    cases o with
+    | none => simp [core.option.Option.expect, Result.ofOption] at hi'
+    | some j =>
+      unfold scope_backend.Storage.construct at hc
+      obtain ⟨llen, hllen, hc⟩ := bind_eq_ok hc
+      obtain ⟨bl, hbl, hc⟩ := bind_eq_ok hc
+      split at hc
+      · rename_i hblt
+        obtain ⟨leaf, -, hnode⟩ := bind_eq_ok hc
+        have hlv : Layered.Terms.NodeLevelsOK (fun l => l.val < arenaLen s.t.u.levels) nd := by
+          have := Layered.Terms.levels_before_true (hblt ▸ hbl)
+          rwa [arena_len_of_bounded hp.terms.levels.mem.bounded hllen] at this
+        refine ⟨hlv, ?_⟩
+        unfold scope_backend.Storage.node at hnode
+        cases nd with
+        | Free _ => trivial
+        | Bound _ | «Sort» _ | Const _ _ | App _ _ | Lam _ _ | Pi _ _ | Let _ _ _ | Proj _ _ _ | Nat _ | Str _ =>
+          obtain ⟨tlen, htlen, hnode⟩ := bind_eq_ok hnode
+          obtain ⟨bc, hbc, hnode⟩ := bind_eq_ok hnode
+          split at hnode
+          · rename_i hbct
+            have hcb := children_before_true (hbct ▸ hbc)
+            have htlenEq : tlen.val = termLen s.t.scope :=
+              arena_len_of_bounded hp.terms.store.terms.store.packed.bounded htlen
+            rw [← htlenEq]; exact hcb
+          · cases Result.ok_injective hnode
+      · cases Result.ok_injective hc
+  obtain ⟨hlv, hch⟩ := hbounds
+  cases nd <;> cases old <;> simp only [NodeSame] at hsame
+  · subst hsame
+    exact ⟨.bound _, (meaningOfInput_readNode_iff hp).mpr rfl,
+      (meaningOfInput_term_iff hp').mpr (.bound hcell)⟩
+  · subst hsame
+    exact ⟨.free _, (meaningOfInput_readNode_iff hp).mpr rfl,
+      (meaningOfInput_term_iff hp').mpr (.free hcell)⟩
+  · subst hsame
+    obtain ⟨u, hu⟩ := denotesLevel_total_of_wf hp hlv
+    exact ⟨.sort u, (meaningOfInput_readNode_iff hp).mpr ⟨u, hu, rfl⟩,
+      (meaningOfInput_term_iff hp').mpr (.sort hcell (DenotesLevel.mono hext hu))⟩
+  · obtain ⟨rfl, hus⟩ := hsame
+    rename_i ndUs nm oldUs
+    obtain ⟨nmM, hnm⟩ := denotesName_total_of_wf hp.keys (by rw [← hp.keys.tables.2.2.1]; exact hnd)
+    have hall : ∀ l ∈ UniverseArgs.toList ndUs, ∃ u, DenotesLevel s l u := fun l hl =>
+      denotesLevel_total_of_wf hp (hlv l hl)
+    have hfor : ∃ ls, List.Forall₂ (DenotesLevel s) (UniverseArgs.toList ndUs) ls := by
+      generalize UniverseArgs.toList ndUs = xs at hall ⊢
+      induction xs with
+      | nil => exact ⟨[], .nil⟩
+      | cons a tl ih =>
+        obtain ⟨u, hu⟩ := hall a (List.mem_cons_self ..)
+        obtain ⟨ls, hls⟩ := ih (fun l hl => hall l (List.mem_cons_of_mem _ hl))
+        exact ⟨u :: ls, .cons hu hls⟩
+    obtain ⟨ls, hls⟩ := hfor
+    have hls' : List.Forall₂ (DenotesLevel s') (UniverseArgs.toList oldUs) ls := by
+      rw [hus]
+      exact hls.imp (fun _ _ h => DenotesLevel.mono hext h)
+    exact ⟨.const nmM ls, (meaningOfInput_readNode_iff hp).mpr ⟨nmM, ls, hnm, hls, rfl⟩,
+      (meaningOfInput_term_iff hp').mpr (.const hcell (DenotesName.mono hext hnm) hls')⟩
+  · obtain ⟨rfl, rfl⟩ := hsame
+    obtain ⟨tf, htf⟩ := denotesTerm_total_of_wf hp hch.1
+    obtain ⟨ta, hta⟩ := denotesTerm_total_of_wf hp hch.2
+    exact ⟨.app tf ta, (meaningOfInput_readNode_iff hp).mpr ⟨tf, ta, htf, hta, rfl⟩,
+      (meaningOfInput_term_iff hp').mpr (.app hcell (DenotesTerm.mono hext htf) (DenotesTerm.mono hext hta))⟩
+  · obtain ⟨rfl, rfl⟩ := hsame
+    obtain ⟨td, htd⟩ := denotesTerm_total_of_wf hp hch.1
+    obtain ⟨tb, htb⟩ := denotesTerm_total_of_wf hp hch.2
+    exact ⟨.lam td tb, (meaningOfInput_readNode_iff hp).mpr ⟨td, tb, htd, htb, rfl⟩,
+      (meaningOfInput_term_iff hp').mpr (.lam hcell (DenotesTerm.mono hext htd) (DenotesTerm.mono hext htb))⟩
+  · obtain ⟨rfl, rfl⟩ := hsame
+    obtain ⟨td, htd⟩ := denotesTerm_total_of_wf hp hch.1
+    obtain ⟨tb, htb⟩ := denotesTerm_total_of_wf hp hch.2
+    exact ⟨.pi td tb, (meaningOfInput_readNode_iff hp).mpr ⟨td, tb, htd, htb, rfl⟩,
+      (meaningOfInput_term_iff hp').mpr (.pi hcell (DenotesTerm.mono hext htd) (DenotesTerm.mono hext htb))⟩
+  · obtain ⟨rfl, rfl, rfl⟩ := hsame
+    obtain ⟨tty, htty⟩ := denotesTerm_total_of_wf hp hch.1
+    obtain ⟨tv, htv⟩ := denotesTerm_total_of_wf hp hch.2.1
+    obtain ⟨tb, htb⟩ := denotesTerm_total_of_wf hp hch.2.2
+    exact ⟨.letE tty tv tb, (meaningOfInput_readNode_iff hp).mpr ⟨tty, tv, tb, htty, htv, htb, rfl⟩,
+      (meaningOfInput_term_iff hp').mpr (.letE hcell (DenotesTerm.mono hext htty)
+        (DenotesTerm.mono hext htv) (DenotesTerm.mono hext htb))⟩
+  · obtain ⟨rfl, rfl, rfl⟩ := hsame
+    obtain ⟨nm, hnm⟩ := denotesName_total_of_wf hp.keys (by rw [← hp.keys.tables.2.2.1]; exact hnd)
+    obtain ⟨ta, hta⟩ := denotesTerm_total_of_wf hp hch
+    exact ⟨.proj nm _ ta, (meaningOfInput_readNode_iff hp).mpr ⟨nm, ta, hnm, hta, rfl⟩,
+      (meaningOfInput_term_iff hp').mpr (.proj hcell (DenotesName.mono hext hnm) (DenotesTerm.mono hext hta))⟩
+  · exact ⟨.natLit _, (meaningOfInput_readNode_iff hp).mpr rfl,
+      (meaningOfInput_term_iff hp').mpr (by rw [← hsame]; exact .natLit hcell)⟩
+  · exact ⟨.strLit _, (meaningOfInput_readNode_iff hp).mpr rfl,
+      (meaningOfInput_term_iff hp').mpr (by rw [← hsame]; exact .strLit hcell)⟩
+
+private theorem stepSimPost_of_builder {c : Call} {st pre post : HostState}
+    {ret : CallReturn c} {obs : HostObs c}
+    {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
+    {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat}
+    {iid : InputId} {inp inp' : parse.Input}
+    (htarget : (⟨c, ret⟩ : Event).input = iid)
+    (hnotrb : ¬ (⟨c, ret⟩ : Event).IsOkRollback)
+    (hcall : match c with | .strName .. | .numName .. | .level .. | .node .. => True | _ => False)
+    (hframe : HostFrameBetween st obs pre) (hms : MeaningMatchesState st msPre)
+    (hsimPre : HostSim pre k g tids ownerOf ctr)
+    (hinp : pre.inputs iid = some inp) (hf : FrameUpdateInput pre post iid inp')
+    (hp : RepPhysFailed inp (g iid).rows) (hp' : RepPhysFailed inp' (g iid).rows)
+    (hext : ArenasExtend inp inp')
+    (hlive' : if (k iid).failed then RepFailed inp' (k iid) (g iid) (ctr iid)
+              else Rep inp' (k iid) (g iid) (ctr iid))
+    (hbuilt : BuilderAgrees msPre ⟨c, ret⟩ (stepMeaningPost msPre post)) :
+    StepSimPost st ⟨c, pre, ret, post, obs⟩ msPre (stepMeaningPost msPre post) k g tids ownerOf ctr := by
+  have hsimPost := hostSim_frameUpdateInput hsimPre hinp hf hlive'
+  have hkept : ∀ j, ((⟨c, ret⟩ : Event).input ≠ j ∨ ¬ (⟨c, ret⟩ : Event).IsOkRollback) →
+      msPre j ≤ stepMeaningPost msPre post j := by
+    intro j _
+    by_cases hj : j = iid
+    · subst hj
+      have hpre := msPre_eq_of_pre_input hframe hms hinp
+      have hpost : stepMeaningPost msPre post j = meaningOfInput inp' := by
+        unfold stepMeaningPost; rw [hf.1 j]; simp
+      rw [hpre, hpost]
+      exact meaningOfInput_le_of_arenasExtend hp hp' hext
+    · rw [stepMeaningPost_other_of_frame hframe hms hf hj]
+      exact meaning_le_refl _
+  have hother : ∀ j, (⟨c, ret⟩ : Event).input ≠ j → stepMeaningPost msPre post j = msPre j := by
+    intro j hne
+    rw [htarget] at hne
+    exact stepMeaningPost_other_of_frame hframe hms hf hne.symm
+  cases c with
+  | strName _ _ _ | numName _ _ _ | level _ _ | node _ _ =>
+    refine ⟨k, g, tids, ownerOf, ctr, hsimPost, fun _ => Nat.le_refl _, fun _ _ => rfl, fun _ _ => rfl,
+      fun i j => by unfold ModelEventSim; split <;> exact ⟨rfl, rfl⟩,
+      ⟨hbuilt, trivial, hkept, hother, trivial, trivial⟩, fun _ => rfl, fun _ _ => rfl⟩
+  | _ => exact hcall.elim
+
 theorem stepGraph_sim_builders {st : HostState} {ev : CallEvent}
     {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
     {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat}
@@ -1031,7 +1865,152 @@ theorem stepGraph_sim_builders {st : HostState} {ev : CallEvent}
     (hsim : HostSim st k g tids ownerOf ctr) (hms : MeaningMatchesState st msPre)
     (hstep : StepGraph st ev) :
     StepSimPost st ev msPre (stepMeaningPost msPre ev.post) k g tids ownerOf ctr := by
-  sorry
+  rcases ev with ⟨c, pre, ret, post, obs⟩
+  cases c with
+  | strName iid pfx str =>
+    obtain ⟨hframe, inp, inp', hs, hinp, hop, hf⟩ := hstep
+    have hsimPre := hostSim_frame_between hsim hframe
+    have hlive := hsimPre.liveInv iid inp hinp
+    have hp : RepPhysFailed inp (g iid).rows := by
+      split at hlive
+      · exact hlive.2.2.1
+      · exact hlive.2.2.1.core
+    have hhop := hop
+    unfold parse.Input.str_name at hhop
+    obtain ⟨⟨i0, ev'⟩, hsn, hhop⟩ := bind_eq_ok hhop
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hhop)
+    obtain ⟨buf, buf', hint⟩ := str_name_intern_local hp.compactNone hsn
+    have hpfxLt : pfx.val < arenaLen inp.env.names :=
+      (intern_name_in_prefix_lt hp.keys hint).1 pfx _ rfl
+    obtain ⟨p, hpfx⟩ := denotesName_total_of_wf hp.keys (by rw [← hp.keys.tables.2.2.1]; exact hpfxLt)
+    have hutf := abi_strToUTF8_eq str hs
+    obtain ⟨hpf', hext, -, hden', hrepPhys⟩ := rep_phys_strName hp hutf hpfx hop
+    obtain ⟨_, _, _, _, _, _, _, hevEq, hcache, -⟩ := str_name_frame hp.compactNone hsn
+    have hdecls : ev'.decls = inp.env.decls := by rw [hevEq]
+    have hcache' : ev'.checking_cache = inp.env.checking_cache ∨ ev'.checking_cache = none := by
+      rw [hevEq]; exact hcache
+    have hwritten : ev'.written = inp.env.written := by rw [hevEq]
+    have hkeys' := str_name_keys hp.keys hp.compactNone hpfxLt ⟨str, hutf⟩ hsn
+    have hgrow : NamesGrow inp.env ev' :=
+      Layered.Check.intern_name_grow hint
+    have hrep := rep_after_name_builder (k := k iid) (g := g iid) (ctr := ctr iid)
+      (s := inp) (s' := { inp with env := ev' }) rfl hpf' hext hdecls hcache' hwritten
+      (fun hj => str_name_journaled hj hp.keys.tables.1 hp.keys.tables.2.1 hsn)
+      hrepPhys hgrow hkeys'.2.2.2.2.2
+      (fun rows ctx hE => (input_str_name_sound hp.keys.tables hE hop).2.2.2.2.2.2.2.1)
+    have hlive' : if (k iid).failed then RepFailed { inp with env := ev' } (k iid) (g iid) (ctr iid)
+                  else Rep { inp with env := ev' } (k iid) (g iid) (ctr iid) := by
+      cases hfk : (k iid).failed with
+      | true => simp only [hfk, ↓reduceIte] at hlive ⊢; exact hrep.1 hlive
+      | false => simp only [hfk, Bool.false_eq_true, ↓reduceIte] at hlive ⊢; exact hrep.2 hlive
+    have hbuilt : BuilderAgrees msPre ⟨.strName iid pfx str, i0⟩ (stepMeaningPost msPre post) := by
+      have hpre := msPre_eq_of_pre_input hframe hms hinp
+      have hpost : stepMeaningPost msPre post iid = meaningOfInput { inp with env := ev' } := by
+        unfold stepMeaningPost; rw [hf.1 iid]; simp
+      dsimp only [BuilderAgrees]
+      rw [hpre, hpost]
+      exact ⟨p, (meaningOfInput_name_iff hp).mpr hpfx, (meaningOfInput_name_iff hpf').mpr hden'⟩
+    exact stepSimPost_of_builder rfl (by simp [Event.IsOkRollback]) trivial hframe hms hsimPre hinp hf
+      hp hpf' hext hlive' hbuilt
+  | numName iid pfx num =>
+    obtain ⟨hframe, inp, inp', hinp, hop, hf⟩ := hstep
+    have hsimPre := hostSim_frame_between hsim hframe
+    have hlive := hsimPre.liveInv iid inp hinp
+    have hp : RepPhysFailed inp (g iid).rows := by
+      split at hlive
+      · exact hlive.2.2.1
+      · exact hlive.2.2.1.core
+    have hhop := hop
+    unfold parse.Input.num_name at hhop
+    obtain ⟨⟨i0, ev'⟩, hnn, hhop⟩ := bind_eq_ok hhop
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hhop)
+    obtain ⟨buf, buf', hint⟩ := num_name_intern_local hp.compactNone hnn
+    have hpfxLt : pfx.val < arenaLen inp.env.names :=
+      (intern_name_in_prefix_lt hp.keys hint).2 pfx num rfl
+    obtain ⟨p, hpfx⟩ := denotesName_total_of_wf hp.keys (by rw [← hp.keys.tables.2.2.1]; exact hpfxLt)
+    obtain ⟨hpf', hext, -, hden', hrepPhys⟩ := rep_phys_numName hp hpfx hop
+    obtain ⟨_, _, _, _, _, _, _, hevEq, hcache, -⟩ := num_name_frame hp.compactNone hnn
+    have hdecls : ev'.decls = inp.env.decls := by rw [hevEq]
+    have hcache' : ev'.checking_cache = inp.env.checking_cache ∨ ev'.checking_cache = none := by
+      rw [hevEq]; exact hcache
+    have hwritten : ev'.written = inp.env.written := by rw [hevEq]
+    have hkeys' := num_name_keys hp.keys hp.compactNone hpfxLt hnn
+    have hgrow : NamesGrow inp.env ev' :=
+      Layered.Check.intern_name_grow hint
+    have hrep := rep_after_name_builder (k := k iid) (g := g iid) (ctr := ctr iid)
+      (s := inp) (s' := { inp with env := ev' }) rfl hpf' hext hdecls hcache' hwritten
+      (fun hj => num_name_journaled hj hp.keys.tables.1 hp.keys.tables.2.1 hnn)
+      hrepPhys hgrow hkeys'.2.2.2.2.2
+      (fun rows ctx hE => (input_num_name_sound hp.keys.tables hE hop).2.2.2.2.2.2.2.1)
+    have hlive' : if (k iid).failed then RepFailed { inp with env := ev' } (k iid) (g iid) (ctr iid)
+                  else Rep { inp with env := ev' } (k iid) (g iid) (ctr iid) := by
+      cases hfk : (k iid).failed with
+      | true => simp only [hfk, ↓reduceIte] at hlive ⊢; exact hrep.1 hlive
+      | false => simp only [hfk, Bool.false_eq_true, ↓reduceIte] at hlive ⊢; exact hrep.2 hlive
+    have hbuilt : BuilderAgrees msPre ⟨.numName iid pfx num, i0⟩ (stepMeaningPost msPre post) := by
+      have hpre := msPre_eq_of_pre_input hframe hms hinp
+      have hpost : stepMeaningPost msPre post iid = meaningOfInput { inp with env := ev' } := by
+        unfold stepMeaningPost; rw [hf.1 iid]; simp
+      dsimp only [BuilderAgrees]
+      rw [hpre, hpost]
+      exact ⟨p, (meaningOfInput_name_iff hp).mpr hpfx, (meaningOfInput_name_iff hpf').mpr hden'⟩
+    exact stepSimPost_of_builder rfl (by simp [Event.IsOkRollback]) trivial hframe hms hsimPre hinp hf
+      hp hpf' hext hlive' hbuilt
+  | level iid u =>
+    obtain ⟨hframe, inp, inp', hinp, hop, hf⟩ := hstep
+    have hsimPre := hostSim_frame_between hsim hframe
+    have hlive := hsimPre.liveInv iid inp hinp
+    have hp : RepPhysFailed inp (g iid).rows := by
+      split at hlive
+      · exact hlive.2.2.1
+      · exact hlive.2.2.1.core
+    obtain ⟨hu, htl, hshape⟩ := input_level_univNamesIn hp hop
+    obtain ⟨hpf', hext, -, -, -⟩ := rep_phys_level hp hu hop
+    have hrep := rep_after_term_builder (k := k iid) (g := g iid) (ctr := ctr iid)
+      (s := inp) (t' := inp'.t) (by rw [← hshape]; exact hpf') (by rw [← hshape]; exact hext)
+    have hlive' : if (k iid).failed then RepFailed inp' (k iid) (g iid) (ctr iid)
+                  else Rep inp' (k iid) (g iid) (ctr iid) := by
+      rw [hshape]
+      cases hfk : (k iid).failed with
+      | true => simp only [hfk, ↓reduceIte] at hlive ⊢; exact hrep.1 hlive
+      | false => simp only [hfk, Bool.false_eq_true, ↓reduceIte] at hlive ⊢; exact hrep.2 hlive
+    have hbuilt : BuilderAgrees msPre ⟨.level iid u, ret⟩ (stepMeaningPost msPre post) := by
+      have hpre := msPre_eq_of_pre_input hframe hms hinp
+      have hpost : stepMeaningPost msPre post iid = meaningOfInput inp' := by
+        unfold stepMeaningPost; rw [hf.1 iid]; simp
+      dsimp only [BuilderAgrees]
+      rw [hpre, hpost]
+      exact terms_level_builder_agrees hp hpf' hext hu htl
+    exact stepSimPost_of_builder rfl (by simp [Event.IsOkRollback]) trivial hframe hms hsimPre hinp hf
+      hp hpf' hext hlive' hbuilt
+  | node iid nd =>
+    obtain ⟨hframe, inp, inp', hinp, hop, hf⟩ := hstep
+    have hsimPre := hostSim_frame_between hsim hframe
+    have hlive := hsimPre.liveInv iid inp hinp
+    have hp : RepPhysFailed inp (g iid).rows := by
+      split at hlive
+      · exact hlive.2.2.1
+      · exact hlive.2.2.1.core
+    obtain ⟨hnd, htn, hshape⟩ := input_node_nodeNamesIn hp hop
+    obtain ⟨hpf', hext, -, -, -⟩ := rep_phys_node hp hnd hop
+    have hrep := rep_after_term_builder (k := k iid) (g := g iid) (ctr := ctr iid)
+      (s := inp) (t' := inp'.t) (by rw [← hshape]; exact hpf') (by rw [← hshape]; exact hext)
+    have hlive' : if (k iid).failed then RepFailed inp' (k iid) (g iid) (ctr iid)
+                  else Rep inp' (k iid) (g iid) (ctr iid) := by
+      rw [hshape]
+      cases hfk : (k iid).failed with
+      | true => simp only [hfk, ↓reduceIte] at hlive ⊢; exact hrep.1 hlive
+      | false => simp only [hfk, Bool.false_eq_true, ↓reduceIte] at hlive ⊢; exact hrep.2 hlive
+    have hbuilt : BuilderAgrees msPre ⟨.node iid nd, ret⟩ (stepMeaningPost msPre post) := by
+      have hpre := msPre_eq_of_pre_input hframe hms hinp
+      have hpost : stepMeaningPost msPre post iid = meaningOfInput inp' := by
+        unfold stepMeaningPost; rw [hf.1 iid]; simp
+      dsimp only [BuilderAgrees]
+      rw [hpre, hpost]
+      exact terms_node_builder_agrees hp hpf' hext hnd htn
+    exact stepSimPost_of_builder rfl (by simp [Event.IsOkRollback]) trivial hframe hms hsimPre hinp hf
+      hp hpf' hext hlive' hbuilt
+  | _ => exact hcall.elim
 
 /-- All 11 `InspectOp` arms: `getDecl` (via `get_decl_rep_sim`/`get_decl_failed_sim` + 2a-6
 `meaningOfInput_readRow_of_denotes`), `nameKey`/`getLevel`/`getNode` (`InspectionAgrees`), and

@@ -46,7 +46,57 @@ theorem validate_all_loop_step (hArc : ArcGetMutLaw) {U : U32 → Prop} :
     ∀ (iter : std.collections.hash.set.IntoIter U32 alloc.alloc.Global) (input : parse.Input) res,
       inductive.validate_all_loop0 iter input = Result.ok res → input.recording_deps = false →
       TrackedFrame U res.2 input := by
-  sorry
+  partial_induct inductive.validate_all_loop0
+  intro loop ih iter input res h hrec
+  obtain ⟨⟨o, iter1⟩, _, h⟩ := bind_eq_ok h
+  cases o with
+  | none => cases Result.ok_injective h; exact StepFrame.refl _
+  | some nm =>
+    obtain ⟨m, _, h⟩ := bind_eq_ok h
+    obtain ⟨o1, _, h⟩ := bind_eq_ok h
+    obtain ⟨r, _, h⟩ := bind_eq_ok h
+    cases r with
+    | Err e =>
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h; exact StepFrame.refl _
+    | Ok val =>
+      obtain ⟨decl, _, h⟩ := bind_eq_ok h
+      obtain ⟨d, _, h⟩ := bind_eq_ok h
+      obtain ⟨⟨r1, input1⟩, hcd, h⟩ := bind_eq_ok h
+      have st1 := check_dependencies_undo hrec hcd
+      have f1 : TrackedFrame U input1 input := st1.step cacheTracked_congr
+      cases r1 with
+      | Err _ => cases Result.ok_injective h; exact f1
+      | Ok _ =>
+        obtain ⟨d1, _, h⟩ := bind_eq_ok h
+        obtain ⟨s, hs, h⟩ := bind_eq_ok h
+        -- The rules' dependency checks, or none.
+        have hS : (∃ input2 iter2, s = .inl (input2, iter2) ∧ UndoStep input2 input1) ∨
+            (∃ p, s = .inr p ∧ UndoStep p.2 input1) := by
+          split at hs
+          · obtain ⟨iter2, _, hs⟩ := bind_eq_ok hs
+            obtain ⟨s1, hs1, hs⟩ := bind_eq_ok hs
+            have st := validate_rules_undo _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hs1
+              (by rw [st1.recording]; exact hrec)
+            cases s1 with
+            | inl i5 => exact .inl ⟨i5, _, (Result.ok_injective hs).symm, st⟩
+            | inr p => exact .inr ⟨p, (Result.ok_injective hs).symm, st⟩
+          · exact .inl ⟨input1, _, (Result.ok_injective hs).symm, UndoStep.refl _⟩
+        rcases hS with ⟨input2, iter2, rfl, st2⟩ | ⟨p, rfl, st2⟩
+        · have f2 : TrackedFrame U input2 input := f1.trans (st2.step cacheTracked_congr)
+          have hrec2 : input2.recording_deps = false := by rw [st2.recording, st1.recording]; exact hrec
+          obtain ⟨ctx, _, h⟩ := bind_eq_ok h
+          obtain ⟨c, _, h⟩ := bind_eq_ok h
+          obtain ⟨d2, _, h⟩ := bind_eq_ok h
+          obtain ⟨⟨r2, t⟩, hval, h⟩ := bind_eq_ok h
+          have f4 : TrackedFrame U { input2 with t } input :=
+            f2.trans (StepFrame.ofTerms cacheTracked_congr fun hok hlw hinst _ =>
+              let run := TermsRun.validate hArc hok hlw hinst hval
+              ⟨run.store, run.levels, run.inst, run.xN, run.xL, run.backing⟩)
+          cases r2 with
+          | Ok _ => exact f4.trans (ih _ _ _ h (by exact hrec2))
+          | Err _ => cases Result.ok_injective h; exact f4
+        · cases Result.ok_injective h; exact f1.trans (st2.step cacheTracked_congr)
 
 /-- `inductive::validate_all` (`inductive.rs:820-836`) outside recording writes only dependency fields, the context
 fields and grown terms, on every outcome. -/

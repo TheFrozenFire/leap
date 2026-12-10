@@ -47,8 +47,23 @@ private theorem NodeBelow.back {a b : scope_backend.Storage} {root e : U32}
 /-- Diagnostic readback can append nodes between attempts. Every declaration root already
 decodes before the append, so the appended nodes introduce no new literal or constant dependency. -/
 theorem DeclsClosed.grow {t t' ev ctx rows} (closed : DeclsClosed t ev) (env : EnvOK t ev ctx rows)
-    (growth : TermArenasExtend t.scope t'.scope) : DeclsClosed t' ev := by
-  sorry
+    (growth : TermArenasExtend t.scope t'.scope) : DeclsClosed t' ev where
+  partialShape := closed.partialShape
+  blockMeta := closed.blockMeta
+  consts := by
+    intro m d row root member n h
+    obtain ⟨_, denotes, _⟩ := env.closed_root row member
+    exact closed.consts m d row root member n (constReach_back growth h denotes)
+  nat := by
+    intro m d row root member e k below cell
+    obtain ⟨_, denotes, _⟩ := env.closed_root row member
+    obtain ⟨path, x, old⟩ := below.back growth denotes
+    exact closed.nat m d row root member e k path (old.trans ((growth.cells _ _ old).symm.trans cell))
+  str := by
+    intro m d row root member e x below cell
+    obtain ⟨_, denotes, _⟩ := env.closed_root row member
+    obtain ⟨path, _, old⟩ := below.back growth denotes
+    exact closed.str m d row root member e x path (old.trans ((growth.cells _ _ old).symm.trans cell))
 
 /-- The state handed to authorization after diagnostic readback carries the actual
 verdicts and the value invariant of the same ghost that witnesses empty locals. -/
