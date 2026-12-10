@@ -123,7 +123,13 @@ theorem importer_write_level_ok {names : verified_arena.Arena (alloc.sync.Arc St
     (h : term.Universes.level self.target.u nd = .ok (out, u))
     (hm : std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global) :
     ImporterOK names src t₀ { self with target := { self.target with u }, levels := hm } := by
-  sorry
+  have hlev : term.Terms.level self.target nd = .ok (out, { self.target with u }) := by
+    unfold term.Terms.level
+    rw [h]
+    simp only [bind_ok, Prod.mk.injEq, true_and]
+    rfl
+  obtain ⟨ht, hn, hpre, -⟩ := terms_level_phys_frame hi.target hi.targetNames hnd hlev
+  exact ⟨hi.source, ht, hn, hi.grows.trans hpre⟩
 
 /-- The level import loop keeps `ImporterOK`. Route: `partial_induct error.Importer.level_loop`; a
 `ready` entry writes `node1` by `importer_write_level_ok`: `node1` is `Zero`, the source's `Param`
@@ -236,7 +242,8 @@ theorem importer_write_node_ok {names : verified_arena.Arena (alloc.sync.Arc Str
     (h : term.Terms.node self.target nd = .ok (out, t2))
     (hm : std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global) :
     ImporterOK names src t₀ { self with target := t2, exprs := hm } := by
-  sorry
+  obtain ⟨ht, hn, hpre, -⟩ := terms_node_phys_frame hi.target hi.targetNames hnd h
+  exact ⟨hi.source, ht, hn, hi.grows.trans hpre⟩
 
 /-- Writing a constant whose name is bounded into the importer's target keeps `ImporterOK`. Route:
 `terms_constant_phys_frame`, then as `importer_write_node_ok`. -/
@@ -246,7 +253,8 @@ theorem importer_write_constant_ok {names : verified_arena.Arena (alloc.sync.Arc
     (h : term.Terms.constant self.target n us = .ok (out, t1))
     (hm : std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global) :
     ImporterOK names src t₀ { self with target := t1, exprs := hm } := by
-  sorry
+  obtain ⟨ht, hn, hpre, -⟩ := terms_constant_phys_frame hi.target hi.targetNames hn h
+  exact ⟨hi.source, ht, hn, hi.grows.trans hpre⟩
 
 /-- The expression import loop keeps `ImporterOK`. Route: `partial_induct error.Importer.expr_loop0`.
 A `ready` entry unpacks the source cell (`unpack_cellNames` with `hst.store` and
