@@ -1769,14 +1769,31 @@ private theorem staticWorld_decl_of_envOK {t : term.Terms} {ev : env.Environment
     (hE : EnvOK t ev ctx rows) {n : U32} {d : DeclInfo}
     (hd : (staticWorld t ev ctx kn).decl n = some d) :
     ∃ dRaw, rows n = some dRaw ∧ d = declInfo dRaw := by
-  sorry
+  have hg := env_get_opt_rows hE.table n
+  unfold staticWorld at hd
+  dsimp only at hd
+  by_cases hex : ∃ d : env.Decl, env.Environment.get_opt ev n = Result.ok (some d)
+  · rw [dif_pos hex] at hd
+    have hc : rows n = some hex.choose := Result.ok_injective (hg.symm.trans hex.choose_spec)
+    exact ⟨hex.choose, hc, (Option.some.inj hd).symm⟩
+  · rw [dif_neg hex] at hd
+    cases hd
 
 private theorem staticWorld_decl_of_row {t : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl}
     (hE : EnvOK t ev ctx rows) {n : U32} {dRaw : env.Decl}
     (hr : rows n = some dRaw) :
     (staticWorld t ev ctx kn).decl n = some (declInfo dRaw) := by
-  sorry
+  unfold staticWorld
+  dsimp only
+  have hd : ∃ d : env.Decl, env.Environment.get_opt ev n = Result.ok (some d) :=
+    ⟨dRaw, by rw [env_get_opt_rows hE.table n, hr]⟩
+  rw [dif_pos hd]
+  have hc : hd.choose = dRaw := by
+    have hs : rows n = some hd.choose :=
+      Result.ok_injective ((env_get_opt_rows hE.table n).symm.trans hd.choose_spec)
+    exact Option.some.inj (hs.symm.trans hr)
+  rw [hc]
 
 private theorem indHeadSpec_type_eq_map_instL {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig}
     (I : Inductive ζ₀ ι) (s : Fin ι.nsorts) {ℓ : Nat} (ls : Fin ι.nlevels → Level ℓ) :
