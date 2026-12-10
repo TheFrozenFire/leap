@@ -296,7 +296,7 @@ theorem has_free_at_of_extends {s₁ s₂ : scope_backend.Storage} {e : U32} {b 
     hx.packed _ _ (arenaCell_of_index hpn)
   rw [show verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
         scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord s₂.packed (UScalar.cast UScalarTy.Usize e) = .ok pn
-      from Check.arena_index_of_cell hw₂ hcell, bind_ok]
+      from Layered.Terms.arena_index_of_cell hw₂ hcell, bind_ok]
   exact hf
 
 /-- `live_known` and `pooled_verdicts` produce a `Store` satisfying `StorePhysOK`, `HolderOK`,
