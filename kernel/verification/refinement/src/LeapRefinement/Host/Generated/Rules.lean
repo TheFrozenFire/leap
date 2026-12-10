@@ -108,6 +108,6 @@ def bufIntoInner  (w : Arg .bufIntoInner) : BodyImplementation (alloc.io.buffere
 
 end Leap.Host.Generated.Rule
 
-check_host_rules
+check_host_rules Generated
 
-check_site_heads except [Leap.Host.Generated.Site.onceLockGetMutBack]
+check_site_heads Generated except [Leap.Host.Generated.Site.onceLockGetMutBack]
