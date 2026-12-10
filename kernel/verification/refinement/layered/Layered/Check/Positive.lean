@@ -28,8 +28,11 @@ namespace Layered.Check
 
 theorem QuotePost.with_budget {rows : U32 → Option env.Decl} {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
     (h : QuotePost rows G Δ en en' G') (b : limits.Budget) : QuotePost rows G Δ en { en' with budget := b } G' := by
-  sorry
-
+  have hW : engineWorld { en' with budget := b } = engineWorld en' := engineWorld_congr rfl rfl rfl rfl
+  refine ⟨?_, h.outer.with_budget b, h.ext, h.ghost, h.xN, h.xL, h.env, h.context, h.known, h.locals, h.d, ?_, h.generation, h.native,
+    h.verdictKnown⟩
+  · rw [hW]; exact h.inv.with_budget b
+  · rw [hW]; exact h.wx
 theorem ExposeStep.mono {a b : scope_backend.Storage} {la lb : verified_arena.Arena level_ast.Univ}
     {rows : U32 → Option env.Decl} {raw raw' : RawTerm}
     (hn : TermArenasExtend a b) (hl : ArenaExtends la lb)
@@ -110,8 +113,49 @@ theorem checked_local_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option env
       ScopeOnly ck.en.t ck'.en.t ∧ termCell ck'.en.t.scope r.val = some (.Free x) ∧
       ck'.en.env = ck.en.env ∧ ck'.en.context = ck.en.context ∧ ck'.en.known = ck.en.known ∧
       ck'.gadgets = ck.gadgets ∧ ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ∃ τ, Replays (engineWorld ck'.en) G'.locals Δ (.infer .full CEnv.empty ty τ) := by
-  sorry
-
+  unfold check.Checker.checked_local at h
+  obtain ⟨⟨rr, en1⟩, hi, h⟩ := bind_eq_ok h
+  cases rr with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok _ =>
+    unfold nbe.Engine.infer_term at hi
+    obtain ⟨⟨ri, eni⟩, hinf, hi⟩ := bind_eq_ok hi
+    have hroot : EnvRep (EngineRd ck.en) nbe.ROOT CEnv.empty := envRep_root_id hinv.cache.substRoots
+    have hrootA : (G.handles.env nbe.ROOT).Allows Δ := by rw [hinv.cache.substRootsOrigin.1]; trivial
+    obtain ⟨G1, hp1, hinfOut⟩ :=
+      engine_infer_sound (engineWorld ck.en) hinv hroot CEnv.Below.root hrootA hinf
+    cases ri with
+    | Err e =>
+      obtain ⟨_, he⟩ := verdict_err (f := e) hi
+      cases he
+    | Ok val =>
+      obtain ⟨-, rfl⟩ := verdict_ok hi
+      obtain ⟨τ, -, -, -, hvEv⟩ := hinfOut
+      have hvEv' : ScopedEvidence (engineWorld ck.en) G1 (evalOrigin (engineWorld ck.en) Δ G.handles nbe.ROOT ty)
+          Δ.scope (.infer .full CEnv.empty ty τ) := hvEv
+      have hR : Replays (engineWorld ck.en) G1.locals Δ (.infer .full CEnv.empty ty τ) :=
+        Replays.of_frames (fun Δ' hf => ScopedEvidence.oreplay hp1.inv.frame.scopeEntry hvEv' (.refl _)
+          (fun _ _ _ h => h) Δ' hf) (evalOrigin_allows_of_env hrootA)
+      obtain ⟨ho1, hW1⟩ := ho.of_post hp1
+      have hinv1 : Inv (engineWorld en1) G1 Δ en1 := hW1 ▸ hp1.inv
+      obtain ⟨⟨i, self1⟩, hloc, h⟩ := bind_eq_ok h
+      obtain ⟨hri, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      cases hri
+      have hsc := checker_local_scope hloc
+      obtain ⟨x, t', lv, lb, rfl, hx, hlv, hst, hxt, hu, hcell⟩ :=
+        checker_local_ok (ck := { ck with en := en1 }) ho1.store hloc
+      obtain ⟨hinv2, ho2, hX2⟩ := hinv1.term_step hF ho1 hlv hst (by rw [hu]; exact ho1.levels)
+        (ho1.inst.scope_grow hsc hxt) hxt (by rw [hu]; exact ArenaExtends.refl _)
+      have hq2 : QuotePost rows G1 Δ en1 { en1 with t := t', locals := lv, local_binders := lb } G1 :=
+        ⟨hinv2, ho2, .refl _, .refl _ _, hxt, by rw [hu]; exact ArenaExtends.refl _, rfl, rfl, rfl, ⟨_, hlv⟩, rfl,
+          hX2, rfl, rfl, rfl⟩
+      have hq := (QuotePost.of_engine ho hp1).trans hq2
+      refine ⟨x, ?_, ?_, hst, ?_, ?_, hcell, hp1.sameEnv, hp1.sameSynContext, hp1.sameKnown, rfl,
+        G1, hq, τ, hR.mono hq.wx (fun _ _ _ h => h)⟩
+      · rw [hx]; change en1.locals.val.length = _; rw [hp1.sameLocalsVec]
+      · change lv.val = _; rw [hlv]; change en1.locals.val ++ _ = _; rw [hp1.sameLocalsVec]
+      · change TermArenasExtend ck.en.t.scope t'.scope; rw [← hp1.sameT]; exact hxt
+      · change ScopeOnly ck.en.t t'; rw [← hp1.sameT]; exact hsc
 /-- What an accepting `positive` started in checker `c` with handles `xs` certifies about the walk
 from `raw`, read in the final checker `ck'`: the peeled locals are the next ones after `c`'s, a
 clean residual for `none`, and for `some (e', xs')` the handles `xs'` extending `xs` by the peeled
@@ -200,8 +244,28 @@ theorem positive_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl
             (alloc.vec.Vec.deref names) = Result.ok true) a)
         (fun a => ∀ x ∈ earlier.val, ∀ i, termCell ck.en.t.scope x.val = some (.Free i) → ¬ FreeIn i a)
         inds params levels e raw xs o := by
-  sorry
-
+  unfold inductive.positive at h
+  simp only [core.slice.Slice.iter, core.iter.traits.iterator.Iterator.map.default, bind_ok] at h
+  obtain ⟨names, hnames, h⟩ := bind_eq_ok h
+  have hnv : names.val = inds.val.map (·.d.name) := by
+    unfold core.iter.traits.iterator.Iterator.collect.default core.iter.traits.collect.FromIteratorVec
+      alloc.vec.FromIteratorVec.from_iter at hnames
+    simp only [core.iter.traits.collect.IntoIterator.Blanket.into_iter, bind_ok] at hnames
+    obtain ⟨l, hl, hnames⟩ := bind_eq_ok hnames
+    have hl' := iterToList_spec (map_pops
+      (f := inductive.positive.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32) slice_pops
+      (g := fun _ (x : inductive.Ind) => x.d.name)
+      (fun _ _ _ _ hc => ⟨(Prod.mk.inj (Result.ok_injective hc)).1.symm,
+        (Prod.mk.inj (Result.ok_injective hc)).2.symm⟩)) _ _ _ hl
+    split at hnames
+    · cases Result.ok_injective hnames
+      rw [alloc.vec.Vec.from_val, hl']
+      simp [sliceRest]
+    · simp at hnames
+  obtain ⟨hInv, hst, hout⟩ := positive_loop_ok hF rows ck.en.env ck.en.context ck.en.t.scope inds
+    params levels earlier argument names hnv ck e xs r ck' h o hro rfl rfl hok hlw hinst hE (TermArenasExtend.refl _)
+    G Δ hinv ho raw hr
+  exact ⟨hInv, hst, names, hnv, hout⟩
 #print axioms positive_ok
 
 end Layered.Check

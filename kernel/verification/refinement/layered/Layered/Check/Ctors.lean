@@ -602,6 +602,7 @@ theorem check_ctor_loop_err (inds : Slice inductive.Ind) :
       ∀ r ck', out = .inl (r, ck') → ∃ err, r = .Err err := by
   sorry
 
+include hF in
 /-- `inductive::check_ctor` (`inductive.rs:1293-1376`): its type is a type; the
 telescope walks its binders, binding the block's parameters and then fresh locals for the fields; the
 residual applies a member of the block to the parameters and to indices that avoid the block and are
@@ -617,8 +618,99 @@ theorem check_ctor_ok {ck ck' : check.Checker} {c : inductive.Ctor}
     (hps : OpenedRun ck.en.t.scope ck.en.locals params.val pqs) (hvfp : ValueFree ck.en.locals pqs)
     (hgI : GadgetsInv ck.en.t rows ck.gadgets) :
     ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ GadgetsInv ck'.en.t rows ck'.gadgets ∧ CtorCert rows (engineWorld ck'.en) G'.locals Δ ck ck' c inds params levels ul fields shapes := by
-  sorry
-
+  unfold inductive.check_ctor at h
+  obtain ⟨i0, hi0, h⟩ := bind_eq_ok h
+  obtain ⟨⟨r0, ck1⟩, hinf, h⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases r0 with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok l =>
+    obtain ⟨G1, hq1, hck1, τ, u, -, hR1, hR2⟩ := infer_sort_post hF hinv ho hinf
+    have hgI1 : GadgetsInv ck1.en.t rows ck1.gadgets :=
+      hgI.of_eq ((congrArg check.Checker.gadgets hck1).trans rfl) hq1.xN hq1.xL
+    obtain ⟨rty, hrty⟩ := ho.decodes hty
+    obtain ⟨⟨r1, ck2, c1, c2, c3, c4⟩, htel, h⟩ := bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    cases r1 with
+    | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+    | Ok val =>
+      obtain ⟨vs, rest⟩ := val
+      unfold check.Checker.telescope01check_ctorclosure at htel
+      try simp only [Aeneas.Std.uncurry_apply_pair] at htel
+      obtain ⟨⟨r2, ckT, nT, k0, k1, k2, k3⟩, hloop, htel⟩ := bind_eq_ok htel
+      try simp only [Aeneas.Std.uncurry_apply_pair] at htel
+      have hT := Result.ok_injective htel
+      simp only [Prod.mk.injEq] at hT
+      obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := hT
+      obtain ⟨GF, xs, qsF, rfF, reflF, shF, bodyF, rbF, hqR, hgIF, hnF, hvsF, hrunF, htele, hbF, hrestF, hbkF⟩ :=
+        ctor_tele_loop_ok hF _ _ _ _ ck1 _ (alloc.vec.Vec.new U32) c.d.ty _ hloop i0.params params c
+          (alloc.vec.Vec.new U32) result fields inds levels (alloc.vec.Vec.new U32) names false
+          (alloc.vec.Vec.new (Option (U32 × Usize))) rfl rfl
+          ⟨fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl, fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl,
+            fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl, fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl⟩
+          G1 Δ hsafe hq1.inv hq1.outer rty (hrty.mono hq1.xN.cells) ul (hq1.lvl hrl) ([] : List _) pqs ⟨.nil, .nil⟩
+          (hps.grow hq1.xN hq1.locals) (fun _ hq => by simp at hq) (hvfp.grow' hps hq1.locals) (fun _ => by simp)
+          (fun y hy => by simp at hy) hgI1 vs rest ckT nT k0 k1 k2
+          k3 rfl
+      subst hnF
+      have hv0 : k0 (i0.params, params, c, vs, result, fields, inds, levels, rfF, names, reflF, shF) = vs :=
+        hbkF.1 _ _ _ _ _ _ _ _ _ _ _ _
+      have hv1 : k1 (i0.params, params, c, vs, result, fields, inds, levels, rfF, names, reflF, shF) = rfF :=
+        hbkF.2.1 _ _ _ _ _ _ _ _ _ _ _ _
+      have hv2 : k2 (i0.params, params, c, vs, result, fields, inds, levels, rfF, names, reflF, shF) = reflF :=
+        hbkF.2.2.1 _ _ _ _ _ _ _ _ _ _ _ _
+      have hv3 : k3 (i0.params, params, c, vs, result, fields, inds, levels, rfF, names, reflF, shF) = shF :=
+        hbkF.2.2.2 _ _ _ _ _ _ _ _ _ _ _ _
+      simp only [hv0, hv1, hv2, hv3] at h
+      have hxs : vs.val = xs := by simpa using hvsF
+      obtain ⟨⟨o, ck3⟩, hia, h⟩ := bind_eq_ok h
+      try simp only [Aeneas.Std.uncurry_apply_pair] at h
+      cases o with
+      | none =>
+        unwind h
+        all_goals cases (Prod.mk.inj (Result.ok_injective h)).1
+      | some p =>
+        obtain ⟨idx, indices⟩ := p
+        obtain ⟨rfl, ind, hind, hhead, hlen, hpar, hidxs, ns, hns, havoid⟩ :=
+          ind_app_some hqR.outer.store.terms.store hrestF hia
+        obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
+        unfold SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter
+          core.slice.Slice.iter at hiter
+        cases Result.ok_injective hiter
+        obtain ⟨sl, hsl, h⟩ := bind_eq_ok h
+        have hrest : sliceRest ({ slice := indices.slice, i := 0 } : core.slice.iter.Iter U32) =
+            indices.val := by
+          simp only [sliceRest, List.drop_zero]
+          rfl
+        cases sl with
+        | inl p1 =>
+          obtain ⟨r5, ck5⟩ := p1
+          obtain ⟨err, rfl⟩ := check_ctor_loop_err inds _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hsl _ _
+            rfl
+          cases (Prod.mk.inj (Result.ok_injective h)).1
+        | inr p1 =>
+          obtain ⟨b5, ck5⟩ := p1
+          have hfin := Result.ok_injective h
+          simp only [Prod.mk.injEq] at hfin
+          obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hfin
+          obtain ⟨rfl, -, hindep, i1, hi1, hname, hge, hcnt, hctor⟩ :=
+            check_ctor_loop_ok inds _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hsl
+              hqR.outer.store.terms (fun x hx => by
+                rw [hrest] at hx
+                obtain ⟨r, hr⟩ := forall₂_mem_left hidxs hx
+                obtain ⟨n, hc⟩ := rtd_cell hr
+                exact termCell_some_lt hqR.outer.store.terms.store.packed hc) _ _ rfl
+          rw [hind] at hi1
+          cases hi1
+          rw [hrest] at hindep
+          have hlenv : (alloc.vec.Vec.len vs).val = xs.length := by simp [alloc.vec.Vec.len, hxs]
+          rw [hlenv] at hge hcnt
+          refine ⟨GF, hq1.trans hqR, hgIF, i0, xs, qsF, rfF, bodyF, rbF, slice_index_usize_eq hi0,
+            ⟨τ, u, hR1.mono hqR.wx hqR.ghost.locals, hR2.mono hqR.wx hqR.ghost.locals⟩, by rw [← hxs]; exact hrunF,
+            fun y hy => (CtorTele.rf_sub htele y hy).resolve_left (by simp), htele, hbF, idx, indices, ind, _, rfl, hind, hname, hhead, hlen, hpar, hidxs, ⟨ns, hns, ?_⟩, hindep, hge,
+            hcnt, hctor⟩
+          rw [hqR.env, hq1.env] at havoid
+          exact havoid
 /-! ### The constructors of a block -/
 
 include hF in
@@ -641,8 +733,52 @@ theorem check_ctors_loop_ok (inds : Slice inductive.Ind)
         List.Forall₂ (fun x sh => ∃ ck0 : check.Checker, ck0.en.env = c.en.env ∧ ck0.en.context = c.en.context ∧
           CtorCert rows (engineWorld ck'.en) G'.locals Δ ck0 ck' x inds params levels ul fields sh)
           (sliceRest iter) shs := by
-  sorry
+  partial_induct inductive.check_ctors_loop
+  intro loop ih iter c reflexive shapes out h refl' shapes' ck' hout G Δ hall hinv ho ul hrl pqs hps hvfp hgI
+  subst hout
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  obtain ⟨ho1, hrest⟩ := slice_next_rest hnext
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases o with
+  | none =>
+    have hnil : sliceRest iter = [] := by
+      cases hr : sliceRest iter with
+      | nil => rfl
+      | cons _ _ => rw [hr] at ho1; simp at ho1
+    have h' := Result.ok_injective h
+    simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
+    obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h'
+    exact ⟨G, [], QuotePost.refl hinv ho, hgI, by simp, by rw [hnil]; exact .nil⟩
+  | some c1 =>
+    have hcons : sliceRest iter = c1 :: sliceRest iter1 := by
+      cases hr : sliceRest iter with
+      | nil => rw [hr] at ho1; simp at ho1
+      | cons y ys => rw [hr] at ho1 hrest; simp at ho1 hrest; rw [ho1, hrest]
+    obtain ⟨⟨r, ck⟩, hcc, h⟩ := bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    cases r with
+    | Err e =>
+      obtain ⟨e2, -, h⟩ := bind_eq_ok h
+      cases (Prod.mk.inj (Result.ok_injective h)).1
+    | Ok checked =>
+      obtain ⟨r1, sh⟩ := checked
+      obtain ⟨rx, hrx, h⟩ := bind_eq_ok h
+      obtain ⟨sh1, hsh1, h⟩ := bind_eq_ok h
+      obtain ⟨hs1, rty, hrty⟩ := hall c1 (by rw [hcons]; exact List.mem_cons_self)
+      obtain ⟨n, hc⟩ := rtd_cell hrty
+      obtain ⟨G1, hq1, hgI1, hcert⟩ := check_ctor_ok hF hcc hs1 hinv ho
+        (termCell_some_lt ho.store.terms.store.packed hc) hrl hps hvfp hgI
+      obtain ⟨G', shs, hq, hgIF, hshv, hfor⟩ := ih _ _ _ _ _ h _ _ _ rfl G1 Δ
+        (fun x hx => by
+          obtain ⟨hs, r, hr⟩ := hall x (by rw [hcons]; exact List.mem_cons_of_mem _ hx)
+          exact ⟨hs, r, hr.mono hq1.xN.cells⟩)
+        hq1.inv hq1.outer ul (hq1.lvl hrl) pqs (hps.grow hq1.xN hq1.locals) (hvfp.grow' hps hq1.locals) hgI1
+      refine ⟨G', sh :: shs, hq1.trans hq, hgIF, by rw [hshv, Layered.Nbe.vec_push hsh1]; simp, ?_⟩
+      rw [hcons]
+      exact .cons ⟨c, rfl, rfl, hcert.mono hq.wx hq.ghost.locals hq.xN hq.xL hq.locals hq.env hq.context⟩
+        (hfor.imp fun _ _ ⟨ck0, he, hc, hct⟩ => ⟨ck0, he.trans hq1.env, hc.trans hq1.context, hct⟩)
 
+include hF in
 include hF in
 /-- `inductive::check_ctors` (`inductive.rs:1262-1288`): every constructor of the
 block passes `check_ctor`, and the shapes of their recursive fields are collected in order. -/
