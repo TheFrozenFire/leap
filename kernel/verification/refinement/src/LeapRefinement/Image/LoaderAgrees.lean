@@ -1900,7 +1900,7 @@ theorem into_io_eof : Kernel.flat.Rejection.into_io .Eof = ok alloc.io.read.read
   simp only [core.array.Array.index, core.ops.index.IndexSlice, core.slice.index.SliceIndexRangeFullSlice,
     core.slice.index.SliceIndexRangeFullSlice.index, Std.bind_ok, lift, Array.to_slice_mut, Array.make,
     Std.Array.empty, Std.Array.to_slice, Shared0SliceU8.Insts.AllocIoReadRead.read_exact,
-    core.result.Result.unwrap_err]
+    core.result.Result.unwrap_err, core.slice.index.Slice.index]
   simp
 
 /-- An observation of a backing reads the backing's bytes. -/
