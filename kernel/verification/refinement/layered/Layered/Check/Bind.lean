@@ -400,7 +400,7 @@ theorem checker_bind_ok {ck ck' : check.Checker} {vars : Slice U32} {body r : U3
               cases hv : vars.val with
               | nil => rw [hv] at hfirst; simp at hfirst
               | cons _ _ => simp
-            have hcons1 := consecutive_loop_ok _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ck.en.locals xs hok hfor 1#usize hbc (by decide)
+            have hcons1 := consecutive_loop_ok _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ck.en.locals xs hok hfor 1#usize hbc (by decide)
             have hcons : ∀ j (hj : j < xs.length), (xs[j]).1.val = (xs[0]'hpos).1.val + j := by
               intro j
               induction j with
@@ -475,7 +475,7 @@ theorem checker_bind_ok {ck ck' : check.Checker} {vars : Slice U32} {body r : U3
     cases Result.ok_injective hrv
     obtain ⟨⟨t, body1⟩, hl1, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    obtain ⟨hok1, hx1, hu1, hr1⟩ := bind_loop1_ok _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hl1 rfl hok xs hfor rb hrb
+    obtain ⟨hok1, hx1, hu1, hr1⟩ := bind_loop1_ok _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hl1 rfl hok xs hfor rb hrb
     exact ⟨t, rfl, hok1, hx1, hu1, hr1⟩
 
 end Layered.Check
