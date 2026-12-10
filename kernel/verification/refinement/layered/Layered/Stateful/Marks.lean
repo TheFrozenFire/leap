@@ -1790,7 +1790,21 @@ theorem rollback_terms_frame {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
     TermsPhysOK s'.t ∧ TermNamesIn s'.t m.inpC.env.names ∧ TermArenasEq s'.t.scope m.inpC.t.scope ∧
       arenaVals s'.t.u.levels = arenaVals m.inpC.t.u.levels := by
-  sorry
+  obtain ⟨⟨t, hfz, hrw⟩, -, -⟩ := rollback_fields hcall
+  have hmk := hm.mark 0 m rfl
+  obtain ⟨htP, -, hTE, hLV, -⟩ := terms_freeze_phys_frame hp.terms hp.termNames hfz
+  have hpre0 : TermsPrefix m.inpC.t s.t := by
+    have hch := hm.chain
+    simp only [List.reverse_cons, List.map_append, List.map_cons, List.map_nil] at hch
+    rw [List.pairwise_append] at hch
+    exact hch.2.2 m.inpC.t (by simp) s.t (by simp)
+  have hblc := terms_freeze_backing hfz
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, h18, -, -, -, -⟩ := hblc
+  have hbl0 : t.scope.base_len.val ≤ termLen m.inpC.t.scope := by
+    rw [h18, hp.freshBase.2]
+    simp
+  exact terms_rewind_phys_frame hmk.phys.core.terms hmk.phys.core.termNames htP
+    (TermsPrefix.of_arenasEq hpre0 hTE hLV) hbl0 hmk.terms hrw
 
 /-- `rollback` keeps an unpacked, unleased input with a fresh term base and no compact name intern.
 
