@@ -62,7 +62,7 @@ theorem _root_.Layered.Check.PackageCapture.module_scope {entry : parse.Input}
     (route : SpellingRouteTotal entry) :
     ScopedContextAt capture.taken rows capture.ctx := by
   have scope := context_scoped table cache
-    (fun _ fixed => spelling_returns table nameMap route fixed) capture.capture
+    (fun _ fixed => spelling_returns table (NameMapTotal.of_unpacked nameMap) route fixed) capture.capture
   have envAt := capture.fields.2.1
   have viewAt := capture.module_view.2
   simpa only [ScopedContextAt, ViewSpellingAt, envAt, viewAt, show

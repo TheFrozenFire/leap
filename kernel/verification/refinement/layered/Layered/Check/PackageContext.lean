@@ -244,10 +244,10 @@ theorem spelling_positive {inp : parse.Input} {text : Str} {rows : U32 → Optio
     · cases Result.ok_injective read
 
 theorem spelling_returns {inp : parse.Input} {rows : U32 → Option env.Decl}
-    (table : EnvRows inp.env rows) (unpacked : inp.env.name_map.flat = none) (route : SpellingRouteTotal inp)
+    (table : EnvRows inp.env rows) (names : NameMapTotal inp.env) (route : SpellingRouteTotal inp)
     {text : Str} (fixed : SpellingText text) :
     ∃ result, parse.views.Input.spelling inp text = Result.ok result := by
-  obtain ⟨raw, lookup⟩ := nameGet_total unpacked text
+  obtain ⟨raw, lookup⟩ := names text
   rw [spelling_rows table lookup]
   cases raw with
   | none => exact ⟨none, rfl⟩
