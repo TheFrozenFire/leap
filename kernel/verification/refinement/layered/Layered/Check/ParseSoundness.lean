@@ -125,6 +125,14 @@ theorem check_one_err_store {t t' : term.Terms} {env1 : env.Environment}
     nbe.Store.Insts.CoreDefaultDefault.default = Result.ok store' := by
   sorry
 
+private theorem vec_push_val' {α : Type} {v v' : alloc.vec.Vec α} {x : α}
+    (h : alloc.vec.Vec.push v x = Result.ok v') : v'.val = v.val ++ [x] := by
+  unfold alloc.vec.Vec.push at h
+  dsimp only at h
+  split at h
+  · cases Result.ok_injective h; simp
+  · simp at h
+
 private theorem usize_wrapping_succ_le (x : Usize) :
     (x.wrapping_add 1#usize).val ≤ x.val + 1 := by
   rw [Usize.wrapping_add_val_eq]
