@@ -75,35 +75,12 @@ trap 'rm -rf "$tmp"' EXIT
 echo "stateless-archives: packing generation $gen (lmkey=${lmkey:0:12})..." >&2
 t0=$SECONDS
 
-# Shard 1: core-tests (paths relative to /home/agent/code/leap-scratch)
-tar -C "$src" -cf - \
-  projects/lean4-core \
-  deps/ours \
-  deps/lean \
-  "deps/leap/$lmkey" \
-  lean4-src/tests \
-  lean4-src/doc/examples \
-  lean-tests/inputs \
-  verif-elab/comppoly-env/lean-path.txt \
-  baseline-run/out \
-  | zstd -T4 -1 -q -o "$tmp/core-tests.tar.zst"
-
-# Shard 2: projects (excluding .lake and .git from project checkouts: 30 GB -> 22 MB)
-tar -C "$src" --exclude='.lake' --exclude='.git' -cf - \
-  "deps/leap/$lmkey" \
-  deps/comppoly \
-  deps/compstark \
-  deps/aeneas \
-  verif-elab/comppoly-env \
-  verif-elab/compstark-env \
-  verif-elab/aeneas-env \
-  parse/stock/comppoly/export.jsonl \
-  parse/stock/compstark/export.jsonl \
-  parse/stock/aeneas/export.jsonl \
-  projects/CompPoly \
-  projects/CompStark \
-  aeneas-lib/backends/lean \
-  | zstd -T4 -1 -q -o "$tmp/projects.tar.zst"
+# The two archives, each of its profile's inputs (inputs.txt), paths relative to /home/agent/code/leap-scratch; the
+# projects' checkouts without their .lake and .git (30 GB -> 22 MB).
+mapfile -t core_inputs < <("$HERE/inputs.sh" core-tests lmkey="$lmkey")
+mapfile -t project_inputs < <("$HERE/inputs.sh" projects lmkey="$lmkey")
+tar -C "$src" -cf - "${core_inputs[@]}" | zstd -T4 -1 -q -o "$tmp/core-tests.tar.zst"
+tar -C "$src" --exclude='.lake' --exclude='.git' -cf - "${project_inputs[@]}" | zstd -T4 -1 -q -o "$tmp/projects.tar.zst"
 
 printf '%s\n' "$lmkey" > "$tmp/lmkey"
 touch "$tmp/.ready"
