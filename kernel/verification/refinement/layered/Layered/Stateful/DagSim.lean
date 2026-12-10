@@ -428,6 +428,11 @@ def NoRollbackBetweenM6 (tr : TranscriptM6) (iid : InputId) (i₀ i : Nat) : Pro
 def SinceLastRollbackM6 (tr : TranscriptM6) (iid : InputId) (j i : Nat) : Prop :=
   NoRollbackBetweenM6 tr iid (j + 1) i
 
+/-- The name-handle operand of a `ViewCallOp`. -/
+def viewCallOpOperand : ViewCallOp → U32
+  | .declarationName n => n
+  | .displayName n => n
+
 /-- Single-run `ReadableM6` (`stateful-layer-m6.md` §4.1). -/
 structure ReadableM6 (tr : TranscriptM6) (ms : Nat → InputId → Meaning) : Prop where
   base : ∀ i iid, (ms i iid).name 0#u32 = some .anonymous ∧ (ms i iid).level 0#u32 = some .zero
@@ -436,7 +441,9 @@ structure ReadableM6 (tr : TranscriptM6) (ms : Nat → InputId → Meaning) : Pr
   inspected : ∀ (i : Nat) (c : Call) (r : CallReturn c),
     tr[i]? = some (⟨.session c, r⟩ : EventM6) → InspectionAgrees (ms (i + 1)) ⟨c, r⟩
   named : ∀ (i : Nat) (iid : InputId) (op : ViewCallOp) (n : U32),
-    tr[i]? = some (⟨.session (.viewOp iid op), n⟩ : EventM6) → ((ms (i + 1) iid).name n).isSome
+    tr[i]? = some (⟨.session (.viewOp iid op), n⟩ : EventM6) →
+    ((ms i iid).name (viewCallOpOperand op)).isSome →
+    ((ms (i + 1) iid).name n).isSome
   kept : ∀ (i : Nat) (ev : EventM6) (iid : InputId), tr[i]? = some ev →
     (ev.input? ≠ some iid ∨ ¬ IsRollbackAtM6 tr i) → ms i iid ≤ ms (i + 1) iid
   otherInput : ∀ (i : Nat) (ev : EventM6) (iid : InputId), tr[i]? = some ev →
@@ -446,6 +453,17 @@ structure ReadableM6 (tr : TranscriptM6) (ms : Nat → InputId → Meaning) : Pr
   declared : ∀ (i : Nat) (iid : InputId) (raw : declaration.Declaration),
     tr[i]? = some (⟨.session (.declare iid raw), .Ok ()⟩ : EventM6) →
     ((ms i iid).readDecl raw).isSome
+
+/-- Whether an M6 event is a successful bootstrap load (either normal or root). -/
+def EventM6.IsOkLoad : EventM6 → Prop
+  | ⟨.loadBootstrapMapped .., .Ok _⟩ => True
+  | ⟨.loadBootstrapMappedRoot .., .Ok _⟩ => True
+  | _ => False
+
+/-- Site `⟨k, i⟩` is targeted as the snapshot source of some successful bootstrap load in `F`. -/
+def ReliedWrite {F : List TranscriptM6} (W : DagWiring F) (k i : Nat) : Prop :=
+  ∃ (s : Model.DagSite) (trS : TranscriptM6) (ev : EventM6),
+    W.snapshotSrc s = some ⟨k, i⟩ ∧ F[s.run]? = some trS ∧ trS[s.step]? = some ev ∧ ev.IsOkLoad
 
 /-- Strict site order induced by a rank-based `DagWiring`. -/
 def DagWiring.lt {F : List TranscriptM6} (W : DagWiring F) : Model.DagSite → Model.DagSite → Prop :=
@@ -859,6 +877,14 @@ def ModelEventSimM6 (tr : TranscriptM6) (ms : Nat → Nat → InputId → Meanin
   else match ev.call, ev.ret with
   | .session (.declare _ _), .Err _ =>
       k' = k ∨ k' = { k with failed := true }
+  | .session (.inspect _ (.getDecl rawName)), .Ok rawRow =>
+      k' = k ∧
+      ∃ nm row,
+        (ms runIdx (i + 1) iid).name rawName = some nm ∧
+        (ms runIdx (i + 1) iid).readRow rawRow = some row ∧
+        row.name = nm ∧
+        (∀ r ∈ k.effectiveRows, r.name = nm → row = eraseQuotMetaRow r) ∧
+        (k.failed = false → ∃ r ∈ k.effectiveRows, r.name = nm)
   | .session c, r =>
       ∃ tids tids',
         ModelEventSim (ms runIdx) iid i ⟨c, r⟩ k.toK k'.toK tids tids'
@@ -919,8 +945,9 @@ structure CertSection (emitted : List (List UInt8)) (kW : Model.KM) (stW : Accep
     Model.Encodes σ bytes ∧
     (kW.flushed.entries.filter (·.owner == some MW.index)).map (·.decl) = moduleDecls stW cpW
 
-/-- Certified quiescent bootstrap snapshot emitted by producer site `t`'s `(kW, mW)`. -/
+/-- Certified quiescent bootstrap snapshot emitted by producer site `t`'s `(kW, mW, stW)`. -/
 structure CertSnapshot (emitted : List (List UInt8)) (kW : Model.KM) (mW : Meaning)
+    (stW : AcceptedStateM6)
     (bytes : List UInt8) (secs : List (U32 × Model.Digest)) (tc : Model.Digest) : Prop where
   quiescent : kW.Quiescent
   noUnowned : Model.NoUnowned kW
@@ -928,6 +955,7 @@ structure CertSnapshot (emitted : List (List UInt8)) (kW : Model.KM) (mW : Meani
   invW : Model.KM.Inv kW
   quotW : QuotEqNameM6 kW
   certW : Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 emitted) kW
+  syncW : AcceptedSyncM6 kW stW
   witness : ∃ (sW : parse.Input) (gW : RepGhost) (ctrW : Nat),
     RepM sW kW gW ctrW ∧
     meaningOfInput sW = mW ∧
@@ -959,8 +987,9 @@ structure CertReg (F : List TranscriptM6) (W : DagWiring F)
       (secs : List (U32 × Model.Digest)) (tc : Model.Digest) (bytes : List UInt8),
       W.lt t cur → F[t.run]? = some trJ →
       trJ[t.step]? = some (⟨.writeBootstrap iidJ pathJ secs tc, .Ok bytes⟩ : EventM6) →
+      ReliedWrite W t.run t.step →
       CertSnapshot (emittedSectionsM6 F) (kAt t.run t.step iidJ) (ms t.run t.step iidJ)
-        bytes secs tc
+        (acceptedDagState F W ms importRen t.run t.step iidJ) bytes secs tc
 
 /-- Cross-input M6 checkpoint and module-token ownership invariant tying `HostStateM6`'s
 `tokens`, `modTokens`, `nextTokenEvent`, `nextModToken`, and `nextOwner` to each live input's
@@ -1091,6 +1120,7 @@ theorem dag_step_loadBootstrap {F : List TranscriptM6} {W : DagWiring F}
     (hsrc : W.snapshotSrc cur = some src)
     (hFsrc : F[src.run]? = some trJ)
     (hevSrc : trJ[src.step]? = some (⟨.writeBootstrap iidJ pathJ secsW tcW, .Ok bytes⟩ : EventM6))
+    (hrel : ReliedWrite W src.run src.step)
     (hstateSrc : stateAt src = kAt src.run src.step iidJ)
     (hback : BackingBytes backing bytes)
     (hload : LoadBootstrapStep isRoot backing secsL tcL threads (.Ok s')) :
@@ -1181,6 +1211,7 @@ structure StepReadableM6 (F : List TranscriptM6) (W : DagWiring F)
   inspected : ∀ (c : Call) (r : CallReturn c), ev = ⟨.session c, r⟩ →
     InspectionAgrees (ms k (i + 1)) ⟨c, r⟩
   named : ∀ (iid : InputId) (op : ViewCallOp) (n : U32), ev = ⟨.session (.viewOp iid op), n⟩ →
+    ((ms k i iid).name (viewCallOpOperand op)).isSome →
     ((ms k (i + 1) iid).name n).isSome
   kept : ∀ iid, (ev.input? ≠ some iid ∨ ¬ IsRollbackAtM6 tr i) → ms k i iid ≤ ms k (i + 1) iid
   otherInput : ∀ iid, ev.input? ≠ some iid → ms k (i + 1) iid = ms k i iid
@@ -1210,11 +1241,17 @@ def MarksMatchTranscriptM6 (tr : TranscriptM6) (ms : Nat → InputId → Meaning
       | none => False
 
 /-- Links every live frozen handle in `st.frozens` back to the earlier `Ok` `freeze` event `j < i`
-in `tr` that created it, with `fms fid = ms j iidF`. -/
-def FrozensMatchTranscriptM6 (tr : TranscriptM6) (ms : Nat → InputId → Meaning)
-    (st : HostStateM6) (fms : FrozenId → Meaning) (i : Nat) : Prop :=
+in `tr` that created it, with `fms fid = ms k j iidF` and `AcceptedSyncM6 (fm fid)` against the
+producing prefix's `acceptedDagState` at `⟨k, j⟩`. -/
+def FrozensMatchTranscriptM6 (F : List TranscriptM6) (W : DagWiring F)
+    (ms : Nat → Nat → InputId → Meaning) (ren : Model.DagSite → Model.Renaming)
+    (k : Nat) (tr : TranscriptM6) (st : HostStateM6)
+    (fm : FrozenId → Model.FrozenK) (fms : FrozenId → Meaning) (i : Nat) : Prop :=
   ∀ fid fr, st.frozens fid = some fr →
-    ∃ j < i, ∃ iidF, tr[j]? = some ⟨.freeze iidF, .Ok fid⟩ ∧ fms fid = ms j iidF
+    ∃ j < i, ∃ iidF,
+      tr[j]? = some ⟨.freeze iidF, .Ok fid⟩ ∧
+      fms fid = ms k j iidF ∧
+      AcceptedSyncM6 (fm fid) (acceptedDagState F W ms ren k j iidF)
 
 /-- Full single-step simulation postcondition at site `⟨k, i⟩` of process `k`'s `ExecToConcurrentM6`
 run, producing the site's renaming `renAt`, post-state `(kPost, gPost, cpStackPost, ctrPost, fmPost,
@@ -1235,7 +1272,7 @@ def DagStepPost (F : List TranscriptM6) (W : DagWiring F)
     (∀ iid, ModelEventSimM6 tr ms ren' k i iid ⟨ev.call, ev.ret⟩ (kPre iid) (kPost iid)) ∧
     StepReadableM6 F W ms k i tr ⟨ev.call, ev.ret⟩ ∧
     MarksMatchTranscriptM6 tr (ms k) gPost cpStackPost (i + 1) ∧
-    FrozensMatchTranscriptM6 tr (ms k) ev.post fmsPost (i + 1) ∧
+    FrozensMatchTranscriptM6 F W ms ren' k tr ev.post fmPost fmsPost (i + 1) ∧
     (∀ iid, ((⟨ev.call, ev.ret⟩ : EventM6).input? ≠ some iid ∨ ¬ IsRollbackAtM6 tr i) →
       let sc := settledCount (acceptedDagState F W ms ren k i iid).decls
       sc ≤ settledCount (acceptedDagState F W ms ren' k (i + 1) iid).decls ∧
@@ -1246,7 +1283,9 @@ def DagStepPost (F : List TranscriptM6) (W : DagWiring F)
         (acceptedDagState F W ms ren k i iidJ) cpJ bytes h) ∧
     (∀ iidJ pathJ secs tc bytes,
       (⟨ev.call, ev.ret⟩ : EventM6) = ⟨.writeBootstrap iidJ pathJ secs tc, .Ok bytes⟩ →
-      CertSnapshot (emittedSectionsM6 F) (kPre iidJ) (ms k i iidJ) bytes secs tc)
+      ReliedWrite W k i →
+      CertSnapshot (emittedSectionsM6 F) (kPre iidJ) (ms k i iidJ)
+        (acceptedDagState F W ms ren k i iidJ) bytes secs tc)
 
 /-- Concurrent single-step leaf for local (non-import, non-bootstrap-load, non-thaw) M6 calls
 directly over `ExecToConcurrentM6` (no universal `FlushWorkerContracts` or `StepGraphM6`). -/
@@ -1268,7 +1307,7 @@ theorem dag_step_local_concurrent {b : BuildIdentity} {F : List TranscriptM6} {W
     (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
     (hcp : ∀ iid, cpStackPre iid = cpStackAt tr i iid)
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
-    (hfrozens : FrozensMatchTranscriptM6 tr (ms k) (endStateM6 (pref.take i)) fmsPre i)
+    (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr (endStateM6 (pref.take i)) fmPre fmsPre i)
     (hreg : CertReg F W ms ren kAt ⟨k, i⟩)
     (hlocal :
       (∀ j arg bs h p, (⟨(pref[i]'hi).call, (pref[i]'hi).ret⟩ : EventM6) ≠
@@ -1301,7 +1340,7 @@ theorem dag_step_import_concurrent {b : BuildIdentity} {F : List TranscriptM6} {
     (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
     (hcp : ∀ iid, cpStackPre iid = cpStackAt tr i iid)
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
-    (hfrozens : FrozensMatchTranscriptM6 tr (ms k) (endStateM6 (pref.take i)) fmsPre i)
+    (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr (endStateM6 (pref.take i)) fmPre fmsPre i)
     (hreg : CertReg F W ms ren kAt ⟨k, i⟩)
     {j : InputId} {arg : AbiModuleArg} {bs : List UInt8} {h : Model.Digest} {p : Model.Provenance}
     (hev : (⟨(pref[i]'hi).call, (pref[i]'hi).ret⟩ : EventM6) = ⟨.importModuleArtifact j arg bs h, .Ok p⟩) :
@@ -1328,7 +1367,7 @@ theorem dag_step_loadBootstrap_concurrent {b : BuildIdentity} {F : List Transcri
     (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
     (hcp : ∀ iid, cpStackPre iid = cpStackAt tr i iid)
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
-    (hfrozens : FrozensMatchTranscriptM6 tr (ms k) (endStateM6 (pref.take i)) fmsPre i)
+    (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr (endStateM6 (pref.take i)) fmPre fmsPre i)
     (hreg : CertReg F W ms ren kAt ⟨k, i⟩)
     {bs : List UInt8} {secs : List (U32 × Model.Digest)} {tc : Model.Digest}
     {th : NonZeroUsize} {j : InputId}
@@ -1357,7 +1396,7 @@ theorem dag_step_thaw_concurrent {b : BuildIdentity} {F : List TranscriptM6} {W 
     (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
     (hcp : ∀ iid, cpStackPre iid = cpStackAt tr i iid)
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
-    (hfrozens : FrozensMatchTranscriptM6 tr (ms k) (endStateM6 (pref.take i)) fmsPre i)
+    (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr (endStateM6 (pref.take i)) fmPre fmsPre i)
     (hreg : CertReg F W ms ren kAt ⟨k, i⟩)
     {fid : FrozenId} {th : NonZeroUsize} {j : InputId}
     (hev : (⟨(pref[i]'hi).call, (pref[i]'hi).ret⟩ : EventM6) = ⟨.thaw fid th, j⟩) :
@@ -1384,7 +1423,7 @@ theorem dag_step_concurrent {b : BuildIdentity} {F : List TranscriptM6} {W : Dag
     (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
     (hcp : ∀ iid, cpStackPre iid = cpStackAt tr i iid)
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
-    (hfrozens : FrozensMatchTranscriptM6 tr (ms k) (endStateM6 (pref.take i)) fmsPre i)
+    (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr (endStateM6 (pref.take i)) fmPre fmsPre i)
     (hreg : CertReg F W ms ren kAt ⟨k, i⟩) :
     DagStepPost F W ms ren k i tr (pref[i]'hi) kPre cpStackPre := by
   by_cases himp : ∃ j arg bs h p, (⟨(pref[i]'hi).call, (pref[i]'hi).ret⟩ : EventM6) =
@@ -2187,7 +2226,7 @@ private def DagSiteOK (F : List TranscriptM6) (W : DagWiring F)
   (∀ iid, ModelEventSimM6 tr ms ren k i iid ⟨ev.call, ev.ret⟩ (kPre iid) (kPost ⟨k, i⟩ iid)) ∧
   StepReadableM6 F W ms k i tr ⟨ev.call, ev.ret⟩ ∧
   MarksMatchTranscriptM6 tr (ms k) (gPost ⟨k, i⟩) (cpStackPost ⟨k, i⟩) (i + 1) ∧
-  FrozensMatchTranscriptM6 tr (ms k) ev.post (fmsPost ⟨k, i⟩) (i + 1) ∧
+  FrozensMatchTranscriptM6 F W ms ren k tr ev.post (fmPost ⟨k, i⟩) (fmsPost ⟨k, i⟩) (i + 1) ∧
   (∀ iid, ((⟨ev.call, ev.ret⟩ : EventM6).input? ≠ some iid ∨ ¬ IsRollbackAtM6 tr i) →
     let sc := settledCount (acceptedDagState F W ms ren k i iid).decls
     sc ≤ settledCount (acceptedDagState F W ms ren k (i + 1) iid).decls ∧
@@ -2198,7 +2237,9 @@ private def DagSiteOK (F : List TranscriptM6) (W : DagWiring F)
       (acceptedDagState F W ms ren k i iidJ) cpJ bytes h) ∧
   (∀ iidJ pathJ secs tc bytes,
     (⟨ev.call, ev.ret⟩ : EventM6) = ⟨.writeBootstrap iidJ pathJ secs tc, .Ok bytes⟩ →
-    CertSnapshot (emittedSectionsM6 F) (kPre iidJ) (ms k i iidJ) bytes secs tc) ∧
+    ReliedWrite W k i →
+    CertSnapshot (emittedSectionsM6 F) (kPre iidJ) (ms k i iidJ)
+      (acceptedDagState F W ms ren k i iidJ) bytes secs tc) ∧
   MeaningMatchesStateM6 ev.post (ms k (i + 1))
 
 private theorem dagSiteOK_congr {F : List TranscriptM6} {W : DagWiring F}
@@ -2233,10 +2274,19 @@ private theorem dagSiteOK_congr {F : List TranscriptM6} {W : DagWiring F}
   · intro iid; rw [← hkPost, ← haccS iid]; exact h3 iid
   · intro iid; rw [← hkPre, ← hkPost]; exact modelEventSimM6_congr_ren (h4 iid)
   · rwa [← hgPost, ← hcpPost]
-  · rwa [← hfmsPost]
+  · intro fid fr hfr
+    obtain ⟨j, hj, iidF, htrJ, hfmsJ, hsyncJ⟩ := h7 fid fr hfr
+    have haccJ : acceptedDagState F W ms ren₁ k j iidF = acceptedDagState F W ms ren₂ k j iidF := by
+      rcases Nat.lt_or_eq_of_le (Nat.lt_succ_iff.mp hj) with hltJ | rfl
+      · exact acceptedDagState_congr_lt ⟨k, j⟩ iidF fun t ht =>
+          hrenLt t (Nat.lt_trans ht (W.runMono k j i hltJ))
+      · exact haccI iidF
+    refine ⟨j, hj, iidF, htrJ, ?_, ?_⟩
+    · rw [← hfmsPost]; exact hfmsJ
+    · rw [← hfmPost, ← haccJ]; exact hsyncJ
   · intro iid hcond; rw [← hkPre, ← hkPost, ← haccI iid, ← haccS iid]; exact h8 iid hcond
   · intro iidJ cpJ argJ provJ bytes hh heq; rw [← hkPre, ← haccI iidJ]; exact h9 iidJ cpJ argJ provJ bytes hh heq
-  · intro iidJ pathJ secs tc bytes heq; rw [← hkPre]; exact h10 iidJ pathJ secs tc bytes heq
+  · intro iidJ pathJ secs tc bytes heq hrel; rw [← hkPre, ← haccI iidJ]; exact h10 iidJ pathJ secs tc bytes heq hrel
 
 /-- Strong-induction DAG trace simulation along `W.rank` (up to `maxRankOf F W`): either `F`
 exhibits an explicit BLAKE3 collision, or there exist handle meanings `ms`, import renamings
@@ -2345,7 +2395,7 @@ theorem dag_trace_sim {b : BuildIdentity}
                       rw [htrJ, List.getElem?_map, List.getElem?_eq_getElem htLen] at hevT
                       exact Option.some.inj hevT
                     exact hT.2.2.2.2.2.2.2.2.1 iidJ cpJ argJ provJ bytes hh hevEq
-                  · intro t trJ iidJ pathJ secs tc bytes hlt hFt hevT
+                  · intro t trJ iidJ pathJ secs tc bytes hlt hFt hevT hrel
                     obtain ⟨_, _, htrJ⟩ := hrunSpec t.run trJ hFt
                     have hltR : W.rank t < R := by rw [← hR]; exact hlt
                     have htLen : t.step < (prefOf t.run).length := by
@@ -2356,7 +2406,7 @@ theorem dag_trace_sim {b : BuildIdentity}
                         ⟨.writeBootstrap iidJ pathJ secs tc, .Ok bytes⟩ := by
                       rw [htrJ, List.getElem?_map, List.getElem?_eq_getElem htLen] at hevT
                       exact Option.some.inj hevT
-                    exact hT.2.2.2.2.2.2.2.2.2.1 iidJ pathJ secs tc bytes hevEq
+                    exact hT.2.2.2.2.2.2.2.2.2.1 iidJ pathJ secs tc bytes hevEq hrel
                 -- Assemble pre-state invariants at `(s.run, s.step)` (either `0` or from `s.step - 1`).
                 have hpre : ∃ (gPre : InputId → RepGhost) (cpPre : InputId → List OpenCp)
                     (ctrPre : InputId → Nat) (fmPre : FrozenId → Model.FrozenK)
@@ -2368,8 +2418,8 @@ theorem dag_trace_sim {b : BuildIdentity}
                       (acceptedDagState F W ms ren s.run s.step iid)) ∧
                     (∀ iid, cpPre iid = cpStackAt tr s.step iid) ∧
                     MarksMatchTranscriptM6 tr (ms s.run) gPre cpPre s.step ∧
-                    FrozensMatchTranscriptM6 tr (ms s.run)
-                      (endStateM6 ((prefOf s.run).take s.step)) fmsPre s.step := by
+                    FrozensMatchTranscriptM6 F W ms ren s.run tr
+                      (endStateM6 ((prefOf s.run).take s.step)) fmPre fmsPre s.step := by
                   rcases s with ⟨k, i⟩
                   cases i with
                   | zero =>
@@ -2433,15 +2483,15 @@ theorem dag_trace_sim {b : BuildIdentity}
                     (fun x => if x = ⟨s.run, s.step⟩ then renAt else ren x) := by
                   cases s; rfl
                 refine ⟨by simpa using hsimP, by simpa using hcpStackS, by simpa [hrenEqS] using hsyncP,
-                  ?_, hreadP, by simpa using hmkP, by simpa using hfrP, ?_, ?_, ?_, hmsP⟩
+                  ?_, hreadP, by simpa using hmkP, by simpa [hrenEqS] using hfrP, ?_, ?_, ?_, hmsP⟩
                 · intro iid; simp only [ite_true, hkPreEq]; exact modelEventSimM6_congr_ren (hmesP iid)
                 · intro iid hcond
                   simp only [ite_true, hkPreEq, haccIEq iid, hrenEqS]
                   exact hsettleP iid hcond
                 · intro iidJ cpJ argJ provJ bytes hh heq
                   rw [hkPreEq, haccIEq iidJ]; exact hsecP iidJ cpJ argJ provJ bytes hh heq
-                · intro iidJ pathJ secs tc bytes heq
-                  rw [hkPreEq]; exact hsnapP iidJ pathJ secs tc bytes heq
+                · intro iidJ pathJ secs tc bytes heq hrel
+                  rw [hkPreEq, haccIEq iidJ]; exact hsnapP iidJ pathJ secs tc bytes heq hrel
               · exact ⟨DagStepWitness.default, fun _ _ hi' _ => absurd hi' hi⟩
           · exact ⟨DagStepWitness.default, fun _ _ _ hR' => absurd hR' hR⟩
         -- Stitch the new rank-`R` layer on top of the `< R` functions using a single `pick`.
@@ -2553,7 +2603,7 @@ theorem dag_trace_sim {b : BuildIdentity}
         exact ⟨hbase,
           fun i c r hev => (hstepAtI i _ hev).2.2.built c r rfl,
           fun i c r hev => (hstepAtI i _ hev).2.2.inspected c r rfl,
-          fun i iid op n hev => (hstepAtI i _ hev).2.2.named iid op n rfl,
+          fun i iid op n hev hop => (hstepAtI i _ hev).2.2.named iid op n rfl hop,
           fun i ev iid hev hno => (hstepAtI i ev hev).2.2.kept iid hno,
           fun i ev iid hev hne => (hstepAtI i ev hev).2.2.otherInput iid hne,
           fun i j ev iid hev hinp hroll => (hstepAtI i ev hev).2.2.restored j iid hinp hroll,
@@ -3359,10 +3409,18 @@ private theorem modelEventSimM6_allRows {tr : TranscriptM6} {ms : Nat → Nat �
       exact Leap.Statement.modelEventSim_allRows hs (fun ⟨_, h⟩ => by cases h)
     | .session (.rollbackCp iid' tid), .Ok () =>
       exact absurd ⟨_, hev, .inl ⟨iid', tid, rfl⟩⟩ hnr
+    | .session (.inspect _ (.getDecl _)), .Ok _ =>
+      rw [hsim.1]; exact fun _ h => h
     | .session (.strName ..), _ | .session (.numName ..), _ | .session (.level ..), _
     | .session (.node ..), _ | .session (.flush _), _ | .session (.checkpoint _), _
     | .session (.commitCp ..), _ | .session (.whnfUnder ..), _ | .session (.inferUnder ..), _
-    | .session (.defEqUnder ..), _ | .session (.inspect ..), _ | .session (.viewOp ..), _
+    | .session (.defEqUnder ..), _ | .session (.inspect _ (.getDecl _)), .Err _
+    | .session (.inspect _ (.nameKey _)), _ | .session (.inspect _ (.nameText _)), _
+    | .session (.inspect _ .nameCount), _ | .session (.inspect _ (.getLevel _)), _
+    | .session (.inspect _ (.getNode _)), _ | .session (.inspect _ .termCounts), _
+    | .session (.inspect _ (.visibleConstant _)), _ | .session (.inspect _ (.declared _)), _
+    | .session (.inspect _ (.repeated _)), _ | .session (.inspect _ .viewGeneration), _
+    | .session (.viewOp ..), _
     | .session (.releaseMem _), _ | .session (.takeRelease _), _ =>
       obtain ⟨tids, tids', hs⟩ := hsim
       exact Leap.Statement.modelEventSim_allRows hs (fun ⟨_, h⟩ => by cases h)
@@ -3442,10 +3500,18 @@ private theorem modelEventSimM6_failed_frozen {tr : TranscriptM6} {ms : Nat → 
       exact Leap.Statement.modelEventSim_failed_frozen hs (fun ⟨_, h⟩ => by cases h) hf
     | .session (.rollbackCp iid' tid), .Ok () =>
       exact absurd ⟨_, hev, .inl ⟨iid', tid, rfl⟩⟩ hnr
+    | .session (.inspect _ (.getDecl _)), .Ok _ =>
+      rw [hsim.1]; exact ⟨hf, rfl⟩
     | .session (.strName ..), _ | .session (.numName ..), _ | .session (.level ..), _
     | .session (.node ..), _ | .session (.flush _), _ | .session (.checkpoint _), _
     | .session (.commitCp ..), _ | .session (.whnfUnder ..), _ | .session (.inferUnder ..), _
-    | .session (.defEqUnder ..), _ | .session (.inspect ..), _ | .session (.viewOp ..), _
+    | .session (.defEqUnder ..), _ | .session (.inspect _ (.getDecl _)), .Err _
+    | .session (.inspect _ (.nameKey _)), _ | .session (.inspect _ (.nameText _)), _
+    | .session (.inspect _ .nameCount), _ | .session (.inspect _ (.getLevel _)), _
+    | .session (.inspect _ (.getNode _)), _ | .session (.inspect _ .termCounts), _
+    | .session (.inspect _ (.visibleConstant _)), _ | .session (.inspect _ (.declared _)), _
+    | .session (.inspect _ (.repeated _)), _ | .session (.inspect _ .viewGeneration), _
+    | .session (.viewOp ..), _
     | .session (.releaseMem _), _ | .session (.takeRelease _), _ =>
       obtain ⟨tids, tids', hs⟩ := hsim
       exact Leap.Statement.modelEventSim_failed_frozen hs (fun ⟨_, h⟩ => by cases h) hf
@@ -3634,15 +3700,19 @@ theorem soundDagTranscript_of_traceSim {F : List TranscriptM6} {W : DagWiring F}
               have hiid : iid' = iid := by simpa [EventM6.input?, CallM6.targetInput, Call.targetInput] using hinp
               subst hiid
               have hstepJ := (hsim.2.2 j iid' (by omega)).2.2.2.2.1 _ hev
+              have hinvJ := (hsim.2.2 j iid' (by omega)).1
               simp only [ModelEventSimM6, EventM6.input?, CallM6.targetInput, Call.targetInput, ne_eq,
                 not_true_eq_false, ↓reduceIte] at hstepJ
-              obtain ⟨tids, tids', hsJ⟩ := hstepJ
-              simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsJ
-              obtain ⟨hkeq, -, nm, row, hnm, hread, hname, hin, hex⟩ := hsJ
-              have hstable : ∀ r ∈ Model.allRows (kAt k i iid').toK.entries,
-                  r.name = nm → row = eraseQuotMetaRow r := by
+              obtain ⟨hkeq, nm, row, hnm, hread, hname, hin, hex⟩ := hstepJ
+              have hmaskName : ∀ (masked : List Model.MaskedDef) (r : Model.Row),
+                  (Model.maskRow masked r).name = r.name := by
+                intro masked r; unfold Model.maskRow; split <;> rfl
+              have hstableMask : ∀ r ∈ Model.allRows (kAt k i iid').toK.entries,
+                  r.name = nm → row = eraseQuotMetaRow (Model.maskRow (kAt k j iid').masked r) := by
                 cases hf : (kAt k j iid').failed
-                · obtain ⟨r₀, hr₀, hn₀⟩ := hex hf
+                · obtain ⟨r_eff, hr_eff, hn_eff⟩ := hex hf
+                  obtain ⟨r₀, hr₀, rfl⟩ := List.mem_map.mp hr_eff
+                  have hn₀ : r₀.name = nm := by rw [← hmaskName _ r₀]; exact hn_eff
                   have hr₀i : r₀ ∈ Model.allRows (kAt k i iid').toK.entries :=
                     allRows_subset_of_noRollback_m6 hsim hji hi hev hinp hsince r₀
                       (by rw [hkeq]; exact hr₀)
@@ -3650,22 +3720,75 @@ theorem soundDagTranscript_of_traceSim {F : List TranscriptM6} {W : DagWiring F}
                   obtain rfl : r = r₀ :=
                     List.inj_on_of_nodup_map (Leap.Statement.allRows_names_nodup (hinvFull i hi iid'))
                       hr hr₀i (hn.trans hn₀.symm)
-                  exact hin r hr₀ hn₀
+                  exact hin (Model.maskRow (kAt k j iid').masked r)
+                    (List.mem_map_of_mem hr₀) hn_eff
                 · have hf1 : (kAt k (j + 1) iid').failed = true := by
-                    change (kAt k (j + 1) iid').toK.failed = true
                     rw [hkeq]; exact hf
                   have hfr := (entries_frozen_of_noRollback_m6 hsim hji hi hev hinp hsince hf1).2
-                  rw [hfr, hkeq]
-                  exact hin
+                  intro r hr hn
+                  rw [hfr, hkeq] at hr
+                  exact hin (Model.maskRow (kAt k j iid').masked r)
+                    (List.mem_map_of_mem hr) (by rw [hmaskName]; exact hn)
+              have hmaskedPart : ∀ r ∈ Model.allRows (kAt k i iid').toK.entries,
+                  ∀ m ∈ (kAt k j iid').masked, m.actualName = r.name → r.partialFlag = true := by
+                intro r hr m hm hmn
+                have hvo := hinvJ.viewOK
+                cases hv : (kAt k j iid').view with
+                | none => rw [hv] at hvo; simp [Model.ViewOK] at hvo; rw [hvo] at hm; cases hm
+                | some v =>
+                  rw [hv] at hvo
+                  obtain ⟨r₁, hfind, -, hpart, -⟩ := hvo.2.2.2.2 m hm
+                  simp only [Model.findRow, List.take_length] at hfind
+                  have hr₁j : r₁ ∈ Model.allRows (kAt k j iid').toK.entries :=
+                    List.mem_of_find?_eq_some hfind
+                  have hr₁n : r₁.name = m.actualName := by
+                    simpa using List.find?_some hfind
+                  have hr₁i : r₁ ∈ Model.allRows (kAt k i iid').toK.entries :=
+                    allRows_subset_of_noRollback_m6 hsim hji hi hev hinp hsince r₁
+                      (by rw [hkeq]; exact hr₁j)
+                  obtain rfl : r = r₁ :=
+                    List.inj_on_of_nodup_map (Leap.Statement.allRows_names_nodup (hinvFull i hi iid'))
+                      hr hr₁i (hmn.symm.trans hr₁n.symm)
+                  exact hpart
               change InspectAnswerHolds (P i hi iid').E (Roles.ofModel (P i hi iid').ρ)
                 (acceptedDag F W ms importRen k i iid') (ms k (j + 1) iid')
                 ⟨.inspect iid' (.getDecl rawName), .Ok rawRow⟩
               rw [hacc]
-              exact Leap.Statement.inspectAnswerHolds_getDecl_of_model (hinvFull i hi iid')
-                (canonPred_rows (esAt i iid') (hinvAt i hi iid') (hckAt i hi iid'))
-                (canonPred_provenance (esAt i iid') (hinvAt i hi iid') (hckAt i hi iid'))
-                (canonPred_realizes (esAt i iid') (hinvAt i hi iid') (hckAt i hi iid'))
-                hnm hread hname hstable
+              refine ⟨nm, row, hnm, hread, hname, fun rc hrc => ?_, ?_⟩
+              · obtain ⟨row', hrow', rfl⟩ :=
+                  List.mem_map.mp (((P i hi iid').denotes.dom nm).mp ⟨rc, hrc⟩)
+                have hP := canonPred_rows (esAt i iid') (hinvAt i hi iid') (hckAt i hi iid')
+                have hrow'F := hrow'
+                rw [hP] at hrow'F
+                simp only [Model.logical, List.mem_filter, List.mem_flatMap] at hrow'F
+                obtain ⟨⟨e, he, hre⟩, hsafe⟩ := hrow'F
+                have hall : row' ∈ Model.allRows (kAt k i iid').toK.entries :=
+                  List.mem_flatMap.mpr ⟨e, List.mem_of_mem_take he, hre⟩
+                have hrowEq : row = eraseQuotMetaRow row' := by
+                  rw [hstableMask row' hall rfl, Model.maskRow_eq_of_safe (hmaskedPart row' hall) hsafe]
+                rw [hrowEq]
+                exact Leap.Statement.rowMatchesE_eraseQuotMetaRow
+                  (Leap.Statement.rowMatchesE_of_pred (Leap.Statement.inv_take (hinvFull i hi iid') (scAt i iid'))
+                    hP (canonPred_provenance (esAt i iid') (hinvAt i hi iid') (hckAt i hi iid'))
+                    (canonPred_realizes (esAt i iid') (hinvAt i hi iid') (hckAt i hi iid'))
+                    hrow' hrc)
+              · rintro ⟨d, hd, hflag, hnmd⟩
+                obtain ⟨e, he, rfl⟩ := List.mem_map.mp hd
+                have he' : e ∈ (kAt k i iid').toK.entries := List.mem_of_mem_take he
+                obtain ⟨idxE, hidxE, hei⟩ := List.getElem_of_mem he'
+                have hrowsE : Model.RowsOf ((kAt k i iid').toK.entries.take idxE) e.decl e.rows :=
+                  (hinvFull i hi iid').rows idxE _ (hei ▸ List.getElem?_eq_getElem hidxE)
+                obtain ⟨row', hrow', hname'⟩ :=
+                  List.mem_map.mp (Leap.Statement.primaryNames_subset_rowsOf hrowsE nm hnmd)
+                have hall : row' ∈ Model.allRows (kAt k i iid').toK.entries :=
+                  List.mem_flatMap.mpr ⟨e, he', hrow'⟩
+                have hfl : row'.unsafeFlag = true ∨ row'.partialFlag = true :=
+                  Leap.Statement.flagged_row_of_rowsOf hrowsE hflag row' hrow'
+                rw [hstableMask row' hall hname']
+                unfold Model.maskRow
+                split
+                · left; rfl
+                · exact hfl
           | _ => exact trivial
         | _ => exact trivial
       | _ => exact trivial
