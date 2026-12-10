@@ -761,6 +761,50 @@ theorem checker_bind_terms_phys_frame {ck ck' : check.Checker}
     res.val < termLen ck'.en.t.scope := by
   sorry
 
+private theorem vec_push_mem_ef {α : Type} {v v' : alloc.vec.Vec α} {x : α}
+    (h : alloc.vec.Vec.push v x = Result.ok v') : ∀ y, y ∈ v'.val ↔ y ∈ v.val ∨ y = x := by
+  unfold alloc.vec.Vec.push at h
+  dsimp only at h
+  split at h
+  · cases Result.ok_injective h; intro y; simp
+  · simp at h
+
+/-- Pushing a local leaves the terms alone and keeps the locals in range. -/
+private theorem push_local_frame {en : nbe.Engine} {ty : U32} {val : Option U32} {i : U32}
+    {e : nbe.Engine} (hloc : LocalsIn en.locals en.t.scope)
+    (hty : ty.val < termLen en.t.scope)
+    (hval : ∀ v, val = some v → v.val < termLen en.t.scope)
+    (h : nbe.Engine.push_local en ty val = .ok (i, e)) :
+    e = { en with locals := e.locals } ∧ LocalsIn e.locals en.t.scope := by
+  unfold nbe.Engine.push_local at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨v, hv, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  refine ⟨rfl, fun p hp' => ?_⟩
+  rcases (vec_push_mem_ef hv p).mp hp' with h1 | h1
+  · exact hloc p h1
+  · subst h1
+    exact ⟨hty, fun w hw => hval w hw⟩
+
+/-- Writing a `Free` node keeps the engine's name-blind invariants, given the locals in range. -/
+private theorem checker_local_after_node {en : nbe.Engine} {locals : alloc.vec.Vec (U32 × Option U32)}
+    {t : term.Terms} {index i1 : U32}
+    (hp : EngineTermsPhysOK en) (hloc : LocalsIn locals en.t.scope)
+    (hnode : term.Terms.node en.t (expr_ast.Node.Free index) = .ok (i1, t)) :
+    TermsPhysOK t ∧ TermsPrefix en.t t ∧ i1.val < termLen t.scope ∧
+    LocalsIn locals t.scope ∧ StoreTermsIn en.s t.scope ∧
+    en.packed.val <+: arenaVals t.scope.packed ∧ en.extra.val <+: arenaVals t.scope.extra ∧
+    ∀ f, en.failure = some f → FailureExprPhysOK f t.scope := by
+  obtain ⟨ht, hpre, hbound, -⟩ := terms_node_terms_frame hp.terms hnode
+  have hle : termLen en.t.scope ≤ termLen t.scope :=
+    termLen_le_of_prefix hp.terms.store.terms.store ht.store.terms.store hpre
+  have hloc' : LocalsIn locals t.scope := fun p hp' => by
+    obtain ⟨h1, h2⟩ := hloc p hp'
+    exact ⟨by omega, fun v hv => by have := h2 v hv; omega⟩
+  exact ⟨ht, hpre, hbound, hloc', hp.storeTerms.mono hle, hp.frozen.1.trans hpre.packed,
+    hp.frozen.2.trans hpre.extra, fun f hf => (hp.failureExpr f hf).mono hle⟩
+
 /-- Name-blind `Checker.local`: pushes a local and allocates `Node::Free`, preserving
 `EngineTermsPhysOK` and `TermsPrefix`.
 Route: unfold `check.Checker.local` and `nbe.Engine.push_local`; the pushed local `(ty, val)` is in
@@ -774,7 +818,29 @@ theorem checker_local_terms_phys_frame {ck ck' : check.Checker}
     (h : check.Checker.local ck ty val binder = .ok (res, ck')) :
     EngineTermsPhysOK ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
     res.val < termLen ck'.en.t.scope := by
-  sorry
+  unfold check.Checker.local at h
+  obtain ⟨⟨index, e⟩, hpl, h⟩ := bind_eq_ok h
+  obtain ⟨hpush, hlocE⟩ := push_local_frame hp.locals hty hval hpl
+  have hlocE2 : LocalsIn e.locals e.t.scope := by rw [hpush]; exact hlocE
+  have hpe : EngineTermsPhysOK e := by
+    rw [hpush]
+    exact ⟨hp.terms, hp.storeTerms, hlocE, hp.frozen, hp.failureExpr⟩
+  cases binder with
+  | none =>
+    obtain ⟨⟨i1, t⟩, hnode, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    obtain ⟨a, b, c, d, e1, f, g, h8⟩ := checker_local_after_node hpe hlocE2 hnode
+    refine ⟨⟨a, e1, d, ⟨f, g⟩, h8⟩, ?_, ?_, c⟩
+    · rwa [hpush] at b
+    · rw [hpush]
+  | some binder1 =>
+    obtain ⟨v', _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨i1, t⟩, hnode, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    obtain ⟨a, b, c, d, e1, f, g, h8⟩ := checker_local_after_node hpe hlocE2 hnode
+    refine ⟨⟨a, e1, d, ⟨f, g⟩, h8⟩, ?_, ?_, c⟩
+    · rwa [hpush] at b
+    · rw [hpush]
 
 /-- Name-blind `Checker.checked_local`: preserves `EngineTermsPhysOK` and `TermsPrefix` across
 every `param_locals` iteration in `Nested::new_template` (zero `TermNamesIn` premise). -/
