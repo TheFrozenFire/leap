@@ -73,8 +73,11 @@ def ShapeDen (nodes : scope_backend.Storage) : Option (U32 × Usize) → Option 
   | _, _ => False
 
 theorem ShapeDen.mono {a b : scope_backend.Storage} (hx : TermArenasExtend a b) :
-    ∀ {s : Option (U32 × Usize)} {r : Option (RawTerm × Nat)}, ShapeDen a s r → ShapeDen b s r := by
-  sorry
+    ∀ {s : Option (U32 × Usize)} {r : Option (RawTerm × Nat)}, ShapeDen a s r → ShapeDen b s r
+  | none, none, _ => trivial
+  | some (_, _), some (_, _), h => ⟨h.1.mono hx.cells, h.2⟩
+  | none, some _, h => h.elim
+  | some _, none, h => h.elim
 
 theorem forall₂_rtd_functional {N : Nat → Option expr_ast.Node} :
     ∀ {l : List U32} {r1 r2 : List RawTerm}, List.Forall₂ (RawTermDenotes N) l r1 →
