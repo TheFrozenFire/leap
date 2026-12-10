@@ -597,12 +597,38 @@ private theorem validate_all_rules_outer_eq' {n0 : U32}
     InputOuterEq (litOut s) input :=
   validate_all_rules_outer_eq n0 iter1 name1 decl i i1 i2 i3 rules b i4 i5 v i6 b1 b2 o iter input s h
 
+set_option maxHeartbeats 1300000 in
 theorem validate_all_outer_eq {inp inp' : parse.Input}
     {used : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : inductive.validate_all inp used = Result.ok (r, inp')) :
     InputOuterEq inp' inp := by
-  sorry
+  have validateRules' {n0 : U32}
+      {iter1 : std.collections.hash.set.IntoIter U32 alloc.alloc.Global}
+      {name1 : U32} {decl : alloc.sync.Arc env.Decl} {i i1 i2 i3 : Usize}
+      {rules : alloc.vec.Vec env.Rule} {b : Bool} {i4 i5 : U32} {v : alloc.vec.Vec U32} {i6 : U32}
+      {b1 b2 : Bool} {o : Option (alloc.sync.Arc env.Identity)}
+      {iter : core.slice.iter.Iter env.Rule} {input : parse.Input}
+      {s : _root_.Sum parse.Input (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input)}
+      (h : inductive.validate_all_loop0_loop0 iter input n0 iter1 name1 decl i i1 i2 i3 rules b i4 i5 v i6 b1 b2 o
+          = Result.ok s) :
+      InputOuterEq (litOut s) input :=
+    validate_all_rules_outer_eq n0 iter1 name1 decl i i1 i2 i3 rules b i4 i5 v i6 b1 b2 o iter input s h
+
+  have validate : ∀ (iter : std.collections.hash.set.IntoIter U32 alloc.alloc.Global)
+      (input : parse.Input) (res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input),
+      inductive.validate_all_loop0 iter input = Result.ok res → InputOuterEq res.2 input := by
+    partial_induct inductive.validate_all_loop0
+    intro loop ih iter input res run
+    unwind run using [check_dependencies_install_core, validateRules']
+    all_goals first
+      | (cases Result.ok_injective run; clear_steps
+         simp_all only [InputInstallCoreEq, InputOuterEq, litOut, and_self])
+      | (have step := ih _ _ _ run; clear_steps
+         simp_all only [InputInstallCoreEq, InputOuterEq, litOut, and_self])
+  unfold inductive.validate_all at h
+  obtain ⟨iter, _, h⟩ := bind_eq_ok h
+  exact validate iter inp (r, inp') h
 
 private theorem nested_auxiliary_name_loop_outer_eq (j : U32) :
     ∀ (self : inductive.Nested) (input : parse.Input) (out : inductive.Nested × parse.Input × U32),
