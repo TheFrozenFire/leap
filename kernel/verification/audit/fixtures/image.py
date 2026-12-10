@@ -14,12 +14,13 @@ calls = (refinement / "src/LeapRefinement/EndStatement/Calls.lean").read_text()
 check = checker["check"]
 repo = audit.parents[2]
 digest = checker["generated_digest"](lambda path: (repo / path).read_bytes())
-commit = check(stamp, calls, digest)
+translate = (repo / checker["TRANSLATE"]).read_bytes()
+commit = check(stamp, calls, digest, translate)
 
 
-def reject(stamp_text, generated, reason):
+def reject(stamp_text, generated, reason, script=translate):
     try:
-        check(stamp_text, calls, generated)
+        check(stamp_text, calls, generated, script)
     except ValueError as error:
         if reason not in str(error):
             raise
@@ -33,6 +34,7 @@ for field, key in checker["FIELDS"].items():
     reject("\n".join(lines), digest, f"expected {field} :=")
 reject(stamp.replace("patches none", "patches patch:123"), digest, "expected patches none")
 reject(stamp.replace("mode whole", "mode slice"), digest, "expected mode whole")
+reject(stamp, digest, "translate.sh differs from the committed", translate + b"\n")
 for name in ("Types.lean", "Funs.lean"):
     def changed(path):
         content = (repo / path).read_bytes()

@@ -370,6 +370,7 @@ recursor names are interned names whose texts are not reserved. -/
 def RecursorNamesFrame : Prop :=
   ∀ (ctx : synthetic.Context),
   ∀ (inp inp' : parse.Input) (names : Slice U32) (recnames : alloc.vec.Vec U32), NameTablesOK inp.env →
+    inp.env.compact_name_intern = none →
     inductive.reserved_recursor_names inp names = Result.ok (recnames, inp') →
     nbe.Known.new inp'.env ctx = nbe.Known.new inp.env ctx ∧
     NameTablesOK inp'.env ∧
@@ -394,14 +395,6 @@ theorem RecGood.mono {ev ev' : env.Environment} {rn : U32} (h : RecGood ev rn) (
   obtain ⟨x, hx0⟩ := arenaCell_of_lt hw hlt
   obtain rfl := Option.some.inj (hc.symm.trans (hx _ _ hx0))
   exact hs text hx0
-
-/-- The recursor-name loop keeps the name map's flat table, on consistent name tables. -/
-theorem reserved_recursor_names_loop_fixed :
-    ∀ (iter : core.slice.iter.Iter U32) (inp : parse.Input) (recnames : alloc.vec.Vec U32)
-      (out : alloc.vec.Vec U32 × parse.Input),
-      inductive.reserved_recursor_names_loop iter inp recnames = Result.ok out → NameTablesOK inp.env →
-      out.2.env.name_map.flat = inp.env.name_map.flat := by
-  sorry
 
 /-- A spelling reads the same result in views with the same route,
 declarations and raw lookup at that text. -/
@@ -437,10 +430,10 @@ theorem rec_safe_spellings : ∀ K ∈ spellingStrings, K.length ≤ 1000 ∧ K 
 theorem reserved_recursor_names_loop_spellings :
     ∀ (iter : core.slice.iter.Iter U32) (inp : parse.Input) (recnames : alloc.vec.Vec U32)
       (out : alloc.vec.Vec U32 × parse.Input),
-      inductive.reserved_recursor_names_loop iter inp recnames = Result.ok out → NameTablesOK inp.env →
+      inductive.reserved_recursor_names_loop iter inp recnames = Result.ok out → NameTablesOK inp.env → inp.env.compact_name_intern = none →
       ∀ text, SpellingText text → nameGet out.2.env text = nameGet inp.env text := by
   partial_induct inductive.reserved_recursor_names_loop
-  intro loop ih iter inp recnames out h hnt text hsp
+  intro loop ih iter inp recnames out h hnt hc text hsp
   obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
   try simp only [Aeneas.Std.uncurry_apply_pair] at h1
   cases o with
@@ -453,8 +446,8 @@ theorem reserved_recursor_names_loop_spellings :
     obtain ⟨⟨i, e⟩, hsn, h2⟩ := bind_eq_ok h1
     try simp only [Aeneas.Std.uncurry_apply_pair] at h2
     obtain ⟨recnames1, hpush, h3⟩ := bind_eq_ok h2
-    obtain ⟨hnt', hget, -, -⟩ := str_name_tables hnt hsn
-    rw [ih iter1 { inp with env := e } recnames1 out h3 hnt' text hsp]
+    obtain ⟨hnt', hget, -, -⟩ := str_name_tables hnt hc hsn
+    rw [ih iter1 { inp with env := e } recnames1 out h3 hnt' (str_name_compact hc hsn) text hsp]
     obtain ⟨K, hK, rfl⟩ := spellingText_mem hsp
     rcases hget (toStr K) with he | ⟨d, hd, hdK, -⟩
     · exact he
@@ -467,12 +460,12 @@ names. -/
 theorem reserved_recursor_names_loop_tables :
     ∀ (iter : core.slice.iter.Iter U32) (inp : parse.Input) (recnames : alloc.vec.Vec U32)
       (out : alloc.vec.Vec U32 × parse.Input),
-      inductive.reserved_recursor_names_loop iter inp recnames = Result.ok out → NameTablesOK inp.env →
+      inductive.reserved_recursor_names_loop iter inp recnames = Result.ok out → NameTablesOK inp.env → inp.env.compact_name_intern = none →
       NameTablesOK out.2.env ∧ (∀ K ∈ knownTexts, nameGet out.2.env (toStr K) = nameGet inp.env (toStr K)) ∧
       ArenaExtends inp.env.name_keys out.2.env.name_keys ∧
       ((∀ rn ∈ recnames.val, RecGood inp.env rn) → ∀ rn ∈ out.1.val, RecGood out.2.env rn) := by
   partial_induct inductive.reserved_recursor_names_loop
-  intro loop ih iter inp recnames out h hnt
+  intro loop ih iter inp recnames out h hnt hc
   obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
   try simp only [Aeneas.Std.uncurry_apply_pair] at h1
   cases o with
@@ -485,9 +478,9 @@ theorem reserved_recursor_names_loop_tables :
     obtain ⟨⟨i, e⟩, hsn, h2⟩ := bind_eq_ok h1
     try simp only [Aeneas.Std.uncurry_apply_pair] at h2
     obtain ⟨recnames1, hpush, h3⟩ := bind_eq_ok h2
-    obtain ⟨hnt', hget, hcell, hxk⟩ := str_name_tables hnt hsn
+    obtain ⟨hnt', hget, hcell, hxk⟩ := str_name_tables hnt hc hsn
     obtain ⟨-, -, hkeep, -⟩ := str_name_interns hsn
-    obtain ⟨hntO, hknO, hxkO, hgoodO⟩ := ih iter1 { inp with env := e } recnames1 out h3 hnt'
+    obtain ⟨hntO, hknO, hxkO, hgoodO⟩ := ih iter1 { inp with env := e } recnames1 out h3 hnt' (str_name_compact hc hsn)
     refine ⟨hntO, fun K hK => ?_, hxk.trans hxkO, fun hgood => hgoodO fun rn hrn => ?_⟩
     · rw [hknO K hK]
       rcases hget (toStr K) with he | ⟨d, hd, hdK, -⟩
@@ -511,7 +504,7 @@ theorem reserved_recursor_names_cached {inp inp' : parse.Input} {names : Slice U
 the view route those keys take. -/
 theorem reserved_recursor_names_route {inp inp' : parse.Input} {names : Slice U32}
     {recnames : alloc.vec.Vec U32} (route : SpellingRouteTotal inp) (hnt : NameTablesOK inp.env)
-    (call : inductive.reserved_recursor_names inp names = Result.ok (recnames, inp')) :
+    (hc : inp.env.compact_name_intern = none) (call : inductive.reserved_recursor_names inp names = Result.ok (recnames, inp')) :
     SpellingRouteTotal inp' := by
   unfold inductive.reserved_recursor_names at call
   obtain ⟨iter, iterAt, next⟩ := bind_eq_ok call
@@ -519,13 +512,14 @@ theorem reserved_recursor_names_route {inp inp' : parse.Input} {names : Slice U3
   cases Result.ok_injective iterAt
   obtain ⟨_, shape, _, _, _, _⟩ := reserved_recursor_names_loop_ok _ inp _ (recnames, inp') next
   change inp' = { inp with env := inp'.env } at shape
-  exact route.of_frame (by rw [shape]) (reserved_recursor_names_loop_spellings _ inp _ (recnames, inp') next hnt)
+  exact route.of_frame (by rw [shape]) (reserved_recursor_names_loop_spellings _ inp _ (recnames, inp') next hnt hc)
 
 /-- `inductive::reserved_recursor_names` keeps native authorization: interning the recursor names over
 consistent name tables leaves an authorized name authorized over grown terms and rows. -/
 def RecursorNamesAuthFrame : Prop :=
   ∀ (ctx : synthetic.Context),
   ∀ (inp inp' : parse.Input) (names : Slice U32) (recnames : alloc.vec.Vec U32), NameTablesOK inp.env →
+    inp.env.compact_name_intern = none →
     inductive.reserved_recursor_names inp names = Result.ok (recnames, inp') →
     ∀ (t t' : term.Terms) (rs rs' : U32 → Option env.Decl) (m : U32),
       StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → EnvOK t inp.env ctx rs →
@@ -536,13 +530,13 @@ def RecursorNamesAuthFrame : Prop :=
       NativeMatch t' inp'.env ctx m
 
 theorem recursorNamesAuthFrame : RecursorNamesAuthFrame := by
-  intro ctx inp inp' names recnames hnt h t t' rs rs' m _ _ hE hE' hxN hxL hrows hn
+  intro ctx inp inp' names recnames hnt hc h t t' rs rs' m _ _ hE hE' hxN hxL hrows hn
   unfold inductive.reserved_recursor_names at h
   obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
   unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
   cases Result.ok_injective hiter
   obtain ⟨_, _, _, _, hkeep, _⟩ := reserved_recursor_names_loop_ok _ inp _ (recnames, inp') h
-  obtain ⟨_, hlookup, hkeys, _⟩ := reserved_recursor_names_loop_tables _ inp _ (recnames, inp') h hnt
+  obtain ⟨_, hlookup, hkeys, _⟩ := reserved_recursor_names_loop_tables _ inp _ (recnames, inp') h hnt hc
   refine NativeMatch.grow hxN hxL (.of_extends hkeys)
     (.of_extends (hkeep hE.namesWF).2) ?_ ?_ hn
   · intro text htext n hread
@@ -559,30 +553,55 @@ theorem recursorNamesAuthFrame : RecursorNamesAuthFrame := by
 
 /-- `inductive::reserved_recursor_names` keeps the lookups of the known texts. -/
 theorem reserved_recursor_names_texts {inp inp' : parse.Input} {names : Slice U32} {recnames : alloc.vec.Vec U32}
-    (hnt : NameTablesOK inp.env) (h : inductive.reserved_recursor_names inp names = Result.ok (recnames, inp')) :
+    (hnt : NameTablesOK inp.env) (hc : inp.env.compact_name_intern = none)
+    (h : inductive.reserved_recursor_names inp names = Result.ok (recnames, inp')) :
     ∀ K ∈ knownTexts, nameGet inp'.env (toStr K) = nameGet inp.env (toStr K) := by
   unfold inductive.reserved_recursor_names at h
   obtain ⟨iter, hiter, h1⟩ := bind_eq_ok h
   unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
   cases Result.ok_injective hiter
-  exact (reserved_recursor_names_loop_tables _ inp _ (recnames, inp') h1 hnt).2.1
+  exact (reserved_recursor_names_loop_tables _ inp _ (recnames, inp') h1 hnt hc).2.1
+
+private theorem reservedRecursorNamesLoopCompact :
+    ∀ (iter : core.slice.iter.Iter U32) (inp : parse.Input) (recnames : alloc.vec.Vec U32)
+      (out : alloc.vec.Vec U32 × parse.Input),
+      inductive.reserved_recursor_names_loop iter inp recnames = Result.ok out →
+      inp.env.compact_name_intern = none → out.2.env.compact_name_intern = none := by
+  partial_induct inductive.reserved_recursor_names_loop
+  intro loop ih iter inp names out h hc
+  obtain ⟨⟨next, _⟩, -, h⟩ := bind_eq_ok h
+  cases next with
+  | none => cases Result.ok_injective h; exact hc
+  | some _ =>
+    obtain ⟨⟨_, _⟩, hname, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    exact ih _ _ _ _ h (str_name_compact hc hname)
+
+/-- `inductive::reserved_recursor_names` interns through the legacy name tables only: the compact table stays off. -/
+theorem reserved_recursor_names_compact {inp inp' : parse.Input} {names : Slice U32} {recnames : alloc.vec.Vec U32}
+    (hc : inp.env.compact_name_intern = none)
+    (h : inductive.reserved_recursor_names inp names = Result.ok (recnames, inp')) :
+    inp'.env.compact_name_intern = none := by
+  unfold inductive.reserved_recursor_names at h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  exact reservedRecursorNamesLoopCompact _ inp _ (recnames, inp') h hc
 
 /-- `inductive::reserved_recursor_names` keeps consistent name tables consistent and the known constants,
 and interns names whose texts are not reserved. -/
 theorem recursorNamesFrame_of (hRA : RecursorNamesAuthFrame) : RecursorNamesFrame := by
-  intro ctx inp inp' names recnames hnt h
+  intro ctx inp inp' names recnames hnt hc h
   unfold inductive.reserved_recursor_names at h
   obtain ⟨iter, hiter, h1⟩ := bind_eq_ok h
   unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
   cases Result.ok_injective hiter
-  obtain ⟨hntO, hknO, hxkO, hgoodO⟩ := reserved_recursor_names_loop_tables _ inp _ (recnames, inp') h1 hnt
+  obtain ⟨hntO, hknO, hxkO, hgoodO⟩ := reserved_recursor_names_loop_tables _ inp _ (recnames, inp') h1 hnt hc
   refine ⟨known_new_of_texts hknO _, hntO, fun rn hrn => hgoodO (fun r hr => by
     simp [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new] at hr) rn hrn, ?_⟩
   have hfull : inductive.reserved_recursor_names inp names = Result.ok (recnames, inp') := by
     unfold inductive.reserved_recursor_names
     simp only [SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter, bind_ok]
     exact h1
-  exact hRA ctx inp inp' names recnames hnt hfull
+  exact hRA ctx inp inp' names recnames hnt hc hfull
 
 #print axioms recursorNamesFrame_of
 
@@ -590,20 +609,30 @@ theorem recursorNamesFrame_of (hRA : RecursorNamesAuthFrame) : RecursorNamesFram
 the same engine over the environment before. -/
 theorem recursor_names_world {ctx : synthetic.Context} (hRN : RecursorNamesFrame) {rows : U32 → Option env.Decl}
     {inp inp' : parse.Input} {names : Slice U32} {recnames : alloc.vec.Vec U32}
-    (hnt : NameTablesOK inp.env) (h : inductive.reserved_recursor_names inp names = Result.ok (recnames, inp'))
+    (hnt : NameTablesOK inp.env) (hc : inp.env.compact_name_intern = none)
+    (h : inductive.reserved_recursor_names inp names = Result.ok (recnames, inp'))
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
     (hE : EnvOK inp.t inp.env ctx rows) {en : nbe.Engine} (ht : en.t = inp.t)
     (hev : en.env = inp'.env) (hctx : en.context = ctx) :
     WorldExtends (engineWorld { en with env := inp.env }) (engineWorld en) := by
-  sorry
-
-/-- The store invariant carries across the interning of the recursor names. -/
+  obtain ⟨-, -, hnx, hE'⟩ := reserved_recursor_names_ok h hE
+  obtain ⟨-, -, -, hauth⟩ := hRN _ _ _ _ _ hnt hc h
+  exact engineWorld_extends_grow (by rw [ht]; exact TermArenasExtend.refl _) (by rw [ht]; exact ArenaExtends.refl _)
+    hE.table (by rw [hev]; exact hE'.table) (fun _ _ h => h) hE.namesWF (by rw [hev]; exact hE'.namesWF)
+    (by rw [hev]; exact hnx) rfl
+    (fun n ha => by
+      change NativeMatch en.t inp.env en.context n at ha
+      rw [ht, hctx] at ha
+      rw [ht, hev, hctx]
+      exact hauth _ _ _ _ n hok hlw hE hE' (TermArenasExtend.refl _) (ArenaExtends.refl _) (fun _ _ h => h) ha)
+/-- The store invariant carries across the interning of the recursor names. The store's own verdict map is checked at the environment, so the grown store invariant reads it at the new one. -/
 theorem StoreInvAt.recursor_names {ctx : synthetic.Context} (hRN : RecursorNamesFrame) {rows : U32 → Option env.Decl}
     {inp inp' : parse.Input} {names : Slice U32} {recnames : alloc.vec.Vec U32} {kn : nbe.Known} {s : nbe.Store}
-    (hnt : NameTablesOK inp.env) (h : inductive.reserved_recursor_names inp names = Result.ok (recnames, inp'))
+    (hnt : NameTablesOK inp.env) (hc : inp.env.compact_name_intern = none)
+    (h : inductive.reserved_recursor_names inp names = Result.ok (recnames, inp'))
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
     (hE : EnvOK inp.t inp.env ctx rows) (hst : StoreInvAt ctx inp.t inp.env kn s)
-    (hv : VerdictsOK inp.t inp.env ctx inp.package_verdicts.2) :
+    (hv : VerdictsOK inp.t inp.env ctx inp.package_verdicts.2) (hvs : VerdictsOK inp.t inp.env ctx s.native) :
     VerdictsOK inp.t inp'.env ctx inp.package_verdicts.2 ∧
     StoreInvAt ctx inp.t inp'.env kn s := by
   sorry

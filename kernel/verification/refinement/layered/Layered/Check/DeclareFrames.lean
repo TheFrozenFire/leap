@@ -45,23 +45,23 @@ theorem InputInstallCoreEq.vtf {a b : parse.Input} (h : InputInstallCoreEq a b) 
 
 private theorem env_name_loop_tables (s : Str) (bytes : Slice U8) :
     ∀ (ev : env.Environment) (n : U32) (start i : Usize) (out : U32 × env.Environment),
-      NameTablesOK ev →
+      NameTablesOK ev → ev.compact_name_intern = none →
       env.Environment.name_loop s ev bytes n start i = Result.ok out →
       NameTablesOK out.2 := by
   partial_induct env.Environment.name_loop
-  intro loop ih ev n start i out hnt h
+  intro loop ih ev n start i out hnt hc h
   unwind h
   all_goals first
     | (cases Result.ok_injective h; exact hnt)
-    | exact ih _ _ _ _ _ hnt h
-    | exact ih _ _ _ _ _ (str_name_tables hnt ‹_›).1 h
+    | exact ih _ _ _ _ _ hnt hc h
+    | exact ih _ _ _ _ _ (str_name_tables hnt hc ‹_›).1 (str_name_compact hc ‹_›) h
 
 private theorem env_name_tables {ev ev' : env.Environment} {s : Str} {n : U32}
-    (hnt : NameTablesOK ev) (h : env.Environment.name ev s = Result.ok (n, ev')) :
+    (hnt : NameTablesOK ev) (hc : ev.compact_name_intern = none) (h : env.Environment.name ev s = Result.ok (n, ev')) :
     NameTablesOK ev' := by
   unfold env.Environment.name at h
   unwind h
-  · exact env_name_loop_tables s _ ev 0#u32 0#usize 0#usize (n, ev') hnt h
+  · exact env_name_loop_tables s _ ev 0#u32 0#usize 0#usize (n, ev') hnt hc h
   · cases Result.ok_injective h; exact hnt
 
 private theorem env_decls_mut_tables {ev : env.Environment}

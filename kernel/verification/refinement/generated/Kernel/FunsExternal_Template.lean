@@ -1909,6 +1909,14 @@ axiom core.mem.take
 @[rust_fun "core::mem::drop"]
 axiom core.mem.drop {T : Type _} : T → Result Unit
 
+/-- [core::mem::{impl core::ops::function::FnOnce<(T,), ()> for core::mem::drop<T>}::call_once]:
+    Source: '/rustc/library/core/src/mem/mod.rs', lines 1045:0-1047:24
+    Name pattern: [core::mem::{core::ops::function::FnOnce<@, (@T), ()>}::call_once]
+    Visibility: public -/
+@[rust_fun "core::mem::{core::ops::function::FnOnce<@, (@T), ()>}::call_once"]
+axiom core.mem.drop.Insts.CoreOpsFunctionFnOnceTupleTTuple.call_once
+  {T : Type _} : Unit → T → Result Unit
+
 /-- [core::num::error::{impl core::fmt::Debug for core::num::error::TryFromIntError}::fmt]:
     Source: '/rustc/library/core/src/num/error.rs', lines 8:9-8:14
     Name pattern: [core::num::error::{core::fmt::Debug<core::num::error::TryFromIntError>}::fmt]
@@ -2719,9 +2727,9 @@ axiom core.slice.Slice.partition_point
   core.ops.function.FnMut P1 T Bool) :
   Slice T → P1 → Result Std.Usize
 
-/-- [leap_kernel::flat::mapped_bytes]:
-    Source: 'src/flat.rs', lines 75:0-77:1 -/
-axiom flat.mapped_bytes : flat.Mapped → Result (Slice Std.U8)
+/-- [leap_kernel::flat::mapped::{leap_kernel::flat::mapped::Mapped}::read]:
+    Source: 'src/flat.rs', lines 57:8-59:9 -/
+axiom flat.mapped.Mapped.read : flat.mapped.Mapped → Result (Slice Std.U8)
 
 /-- [bytemuck::cast_slice]:
     Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck-1.25.2/src/lib.rs', lines 412:0-412:65
@@ -3038,6 +3046,15 @@ axiom alloc.string.String.Insts.CoreCloneClone.clone : String → Result String
 axiom core.result.Result.unwrap_or_default
   {T : Type _} {E : Type _} (defaultDefaultInst : core.default.Default T) :
   core.result.Result T E → Result T
+
+/-- [core::result::{core::result::Result<T, E>}::unwrap_err]:
+    Source: '/rustc/library/core/src/result.rs', lines 1323:4-1325:22
+    Name pattern: [core::result::{core::result::Result<@T, @E>}::unwrap_err]
+    Visibility: public -/
+@[rust_fun "core::result::{core::result::Result<@T, @E>}::unwrap_err"]
+axiom core.result.Result.unwrap_err
+  {T : Type _} {E : Type _} (fmtDebugInst : core.fmt.Debug T) :
+  core.result.Result T E → Result E
 
 /-- [core::str::{str}::len]:
     Source: '/rustc/library/core/src/str/mod.rs', lines 155:4-155:36
@@ -4677,6 +4694,30 @@ axiom core.str.Str.parse
   core.str.traits.FromStr F Clause0_Err) :
   Str → Result (core.result.Result F Clause0_Err)
 
+/-- [core::sync::atomic::{core::sync::atomic::Atomic<u64, core::sync::atomic::private::Align8<u64>>}::fetch_update]:
+    Source: '/rustc/library/core/src/sync/atomic.rs', lines 3736:12-3740:58; this code is generated from a macro invocation at: '/rustc/library/core/src/sync/atomic.rs', lines 4154:0-4171:1
+    Name pattern: [core::sync::atomic::{core::sync::atomic::Atomic<u64, core::sync::atomic::private::Align8<u64>>}::fetch_update]
+    Visibility: public -/
+@[rust_fun
+  "core::sync::atomic::{core::sync::atomic::Atomic<u64, core::sync::atomic::private::Align8<u64>>}::fetch_update"]
+axiom core.sync.atomic.AtomicU64Align8U64.fetch_update
+  {F : Type _} (opsfunctionFnMutFTupleU64OptionU64Inst :
+  core.ops.function.FnMut F Std.U64 (Option Std.U64)) :
+  core.sync.atomic.Atomic Std.U64 (core.sync.atomic.private.Align8 Std.U64) →
+    core.sync.atomic.Ordering → core.sync.atomic.Ordering → F → Result
+    (core.result.Result Std.U64 Std.U64)
+
+/-- [core::sync::atomic::{core::sync::atomic::Atomic<u64, core::sync::atomic::private::Align8<u64>>}::new]:
+    Source: '/rustc/library/core/src/sync/atomic.rs', lines 2882:12-2882:50; this code is generated from a macro invocation at: '/rustc/library/core/src/sync/atomic.rs', lines 4154:0-4171:1
+    Name pattern: [core::sync::atomic::{core::sync::atomic::Atomic<u64, core::sync::atomic::private::Align8<u64>>}::new]
+    Visibility: public -/
+@[rust_fun
+  "core::sync::atomic::{core::sync::atomic::Atomic<u64, core::sync::atomic::private::Align8<u64>>}::new"]
+axiom core.sync.atomic.AtomicU64Align8U64.new
+  :
+  Std.U64 → Result (core.sync.atomic.Atomic Std.U64
+    (core.sync.atomic.private.Align8 Std.U64))
+
 /-- [core::tuple::{impl core::cmp::Ord for (W, V, U, T)}::cmp]:
     Source: '/rustc/library/core/src/tuple.rs', lines 114:16-114:60; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 238:0-238:37
     Name pattern: [core::tuple::{core::cmp::Ord<(@W, @V, @U, @T)>}::cmp]
@@ -5231,6 +5272,24 @@ axiom std.path.PathBuf.Insts.CoreConvertAsRefPath.as_ref
     Visibility: public -/
 @[rust_fun "std::process::id"] axiom std.process.id : Result Std.U32
 
+/-- [std::sync::mpsc::channel]:
+    Source: '/rustc/library/std/src/sync/mpsc.rs', lines 526:0-526:47
+    Name pattern: [std::sync::mpsc::channel]
+    Visibility: public -/
+@[rust_fun "std::sync::mpsc::channel"]
+axiom std.sync.mpsc.channel
+  (T : Type _) : Result ((std.sync.mpsc.Sender T) × (std.sync.mpsc.Receiver T))
+
+/-- [std::sync::mpsc::{std::sync::mpsc::Sender<T>}::send]:
+    Source: '/rustc/library/std/src/sync/mpsc.rs', lines 617:4-617:56
+    Name pattern: [std::sync::mpsc::{std::sync::mpsc::Sender<@T>}::send]
+    Visibility: public -/
+@[rust_fun "std::sync::mpsc::{std::sync::mpsc::Sender<@T>}::send"]
+axiom std.sync.mpsc.Sender.send
+  {T : Type _} :
+  std.sync.mpsc.Sender T → T → Result (core.result.Result Unit
+    (std.sync.mpsc.SendError T))
+
 /-- [std::sync::mpsc::{impl core::clone::Clone for std::sync::mpsc::Sender<T>}::clone]:
     Source: '/rustc/library/std/src/sync/mpsc.rs', lines 652:4-652:32
     Name pattern: [std::sync::mpsc::{core::clone::Clone<std::sync::mpsc::Sender<@T>>}::clone]
@@ -5259,6 +5318,16 @@ axiom std.sync.mpsc.Receiver.try_recv
   {T : Type _} :
   std.sync.mpsc.Receiver T → Result (core.result.Result T
     std.sync.mpsc.TryRecvError)
+
+/-- [std::sync::mpsc::{std::sync::mpsc::Receiver<T>}::recv]:
+    Source: '/rustc/library/std/src/sync/mpsc.rs', lines 889:4-889:46
+    Name pattern: [std::sync::mpsc::{std::sync::mpsc::Receiver<@T>}::recv]
+    Visibility: public -/
+@[rust_fun "std::sync::mpsc::{std::sync::mpsc::Receiver<@T>}::recv"]
+axiom std.sync.mpsc.Receiver.recv
+  {T : Type _} :
+  std.sync.mpsc.Receiver T → Result (core.result.Result T
+    std.sync.mpsc.RecvError)
 
 /-- [std::sync::once_lock::{std::sync::once_lock::OnceLock<T>}::get_mut]:
     Source: '/rustc/library/std/src/sync/once_lock.rs', lines 202:4-202:47
@@ -5290,6 +5359,17 @@ axiom std.sync.once_lock.OnceLock.take
 axiom std.sync.poison.mutex.Mutex.new
   {T : Type _} : T → Result (std.sync.poison.mutex.Mutex T)
 
+/-- [std::sync::poison::mutex::{std::sync::poison::mutex::Mutex<T>}::into_inner]:
+    Source: '/rustc/library/std/src/sync/poison/mutex.rs', lines 631:4-633:17
+    Name pattern: [std::sync::poison::mutex::{std::sync::poison::mutex::Mutex<@T>}::into_inner]
+    Visibility: public -/
+@[rust_fun
+  "std::sync::poison::mutex::{std::sync::poison::mutex::Mutex<@T>}::into_inner"]
+axiom std.sync.poison.mutex.Mutex.into_inner
+  {T : Type _} :
+  std.sync.poison.mutex.Mutex T → Result (core.result.Result T
+    (std.sync.poison.PoisonError T))
+
 /-- [std::sync::poison::mutex::{impl core::ops::deref::Deref<T> for std::sync::poison::mutex::MutexGuard<'_0, T>}::deref]:
     Source: '/rustc/library/std/src/sync/poison/mutex.rs', lines 728:4-728:25
     Name pattern: [std::sync::poison::mutex::{core::ops::deref::Deref<std::sync::poison::mutex::MutexGuard<'0, @T>, @T>}::deref]
@@ -5298,6 +5378,59 @@ axiom std.sync.poison.mutex.Mutex.new
   "std::sync::poison::mutex::{core::ops::deref::Deref<std::sync::poison::mutex::MutexGuard<'0, @T>, @T>}::deref"]
 axiom std.sync.poison.mutex.MutexGuard.Insts.CoreOpsDerefDeref.deref
   {T : Type _} : std.sync.poison.mutex.MutexGuard T → Result T
+
+/-- [std::sync::poison::{std::sync::poison::PoisonError<T>}::into_inner]:
+    Source: '/rustc/library/std/src/sync/poison.rs', lines 312:4-312:32
+    Name pattern: [std::sync::poison::{std::sync::poison::PoisonError<@T>}::into_inner]
+    Visibility: public -/
+@[rust_fun
+  "std::sync::poison::{std::sync::poison::PoisonError<@T>}::into_inner"]
+axiom std.sync.poison.PoisonError.into_inner
+  {T : Type _} : std.sync.poison.PoisonError T → Result T
+
+/-- [std::sync::poison::{std::sync::poison::PoisonError<T>}::{impl core::ops::function::FnOnce<(std::sync::poison::PoisonError<T>,), T> for std::sync::poison::{std::sync::poison::PoisonError<T>}::into_inner<T>}::call_once]:
+    Source: '/rustc/library/std/src/sync/poison.rs', lines 312:4-312:32
+    Name pattern: [std::sync::poison::{std::sync::poison::PoisonError<@T>}::{core::ops::function::FnOnce<@, (std::sync::poison::PoisonError<@T>), @T>}::call_once]
+    Visibility: public -/
+@[rust_fun
+  "std::sync::poison::{std::sync::poison::PoisonError<@T>}::{core::ops::function::FnOnce<@, (std::sync::poison::PoisonError<@T>), @T>}::call_once"]
+axiom
+  std.sync.poison.PoisonError.into_inner.Insts.CoreOpsFunctionFnOnceTuplePoisonErrorT.call_once
+  {T : Type _} : Unit → std.sync.poison.PoisonError T → Result T
+
+/-- [std::thread::builder::{std::thread::builder::Builder}::new]:
+    Source: '/rustc/library/std/src/thread/builder.rs', lines 78:4-78:27
+    Name pattern: [std::thread::builder::{std::thread::builder::Builder}::new]
+    Visibility: public -/
+@[rust_fun "std::thread::builder::{std::thread::builder::Builder}::new"]
+axiom std.thread.builder.Builder.new : Result std.thread.builder.Builder
+
+/-- [std::thread::builder::{std::thread::builder::Builder}::name]:
+    Source: '/rustc/library/std/src/thread/builder.rs', lines 107:4-107:50
+    Name pattern: [std::thread::builder::{std::thread::builder::Builder}::name]
+    Visibility: public -/
+@[rust_fun "std::thread::builder::{std::thread::builder::Builder}::name"]
+axiom std.thread.builder.Builder.name
+  : std.thread.builder.Builder → String → Result std.thread.builder.Builder
+
+/-- [std::thread::builder::{std::thread::builder::Builder}::stack_size]:
+    Source: '/rustc/library/std/src/thread/builder.rs', lines 130:4-130:55
+    Name pattern: [std::thread::builder::{std::thread::builder::Builder}::stack_size]
+    Visibility: public -/
+@[rust_fun "std::thread::builder::{std::thread::builder::Builder}::stack_size"]
+axiom std.thread.builder.Builder.stack_size
+  : std.thread.builder.Builder → Std.Usize → Result std.thread.builder.Builder
+
+/-- [std::thread::builder::{std::thread::builder::Builder}::spawn]:
+    Source: '/rustc/library/std/src/thread/builder.rs', lines 185:4-189:26
+    Name pattern: [std::thread::builder::{std::thread::builder::Builder}::spawn]
+    Visibility: public -/
+@[rust_fun "std::thread::builder::{std::thread::builder::Builder}::spawn"]
+axiom std.thread.builder.Builder.spawn
+  {F : Type _} {T : Type _} (coreopsfunctionFnOnceFTupleTInst :
+  core.ops.function.FnOnce F Unit T) :
+  std.thread.builder.Builder → F → Result (core.result.Result
+    (std.thread.join_handle.JoinHandle T) core.io.error.Error)
 
 /-- [alloc::borrow::{impl core::ops::deref::Deref<B> for alloc::borrow::Cow<'_0, B, Clause0_Owned>}::deref]:
     Source: '/rustc/library/alloc/src/borrow.rs', lines 349:4-349:25
@@ -5479,6 +5612,16 @@ axiom alloc.io.buffered.IntoInnerError.into_error
   {W : Type _} :
   alloc.io.buffered.IntoInnerError W → Result core.io.error.Error
 
+/-- [alloc::io::impls::{impl alloc::io::read::Read for &'_0 [u8]}::read_exact]:
+    Source: '/rustc/library/alloc/src/io/impls.rs', lines 304:4-304:62
+    Name pattern: [alloc::io::impls::{alloc::io::read::Read<&'0 [u8]>}::read_exact]
+    Visibility: public -/
+@[rust_fun "alloc::io::impls::{alloc::io::read::Read<&'0 [u8]>}::read_exact"]
+axiom Shared0SliceU8.Insts.AllocIoReadRead.read_exact
+  :
+  Slice Std.U8 → Slice Std.U8 → Result ((core.result.Result Unit
+    core.io.error.Error) × (Slice Std.U8) × (Slice Std.U8))
+
 /-- [alloc::io::read::Read::read]:
     Source: '/rustc/library/alloc/src/io/read.rs', lines 167:4-167:55
     Name pattern: [alloc::io::read::Read::read]
@@ -5488,6 +5631,16 @@ axiom alloc.io.read.Read.read.default
   {Self : Type _} (ReadInst : alloc.io.read.Read Self) :
   Self → Slice Std.U8 → Result ((core.result.Result Std.Usize
     core.io.error.Error) × Self × (Slice Std.U8))
+
+/-- [alloc::io::read::Read::read_exact]:
+    Source: '/rustc/library/alloc/src/io/read.rs', lines 396:4-396:58
+    Name pattern: [alloc::io::read::Read::read_exact]
+    Visibility: public -/
+@[trait_default, rust_fun "alloc::io::read::Read::read_exact"]
+axiom alloc.io.read.Read.read_exact.default
+  {Self : Type _} (ReadInst : alloc.io.read.Read Self) :
+  Self → Slice Std.U8 → Result ((core.result.Result Unit core.io.error.Error) ×
+    Self × (Slice Std.U8))
 
 /-- [alloc::slice::{[T]}::sort_by]:
     Source: '/rustc/library/alloc/src/slice.rs', lines 192:4-194:37
@@ -5703,31 +5856,16 @@ axiom num_bigint.ParseBigIntError.Insts.CoreFmtDebug.fmt
   num_bigint.ParseBigIntError → core.fmt.Formatter → Result
     ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
 
-/-- [leap_kernel::flat::{impl core::clone::Clone for leap_kernel::flat::Mapped}::clone]:
-    Source: 'src/flat.rs', lines 41:9-41:14
+/-- [leap_kernel::flat::mapped::{impl core::clone::Clone for leap_kernel::flat::mapped::Mapped}::clone]:
+    Source: 'src/flat.rs', lines 46:13-46:18
     Visibility: public -/
-axiom flat.Mapped.Insts.CoreCloneClone.clone : flat.Mapped → Result flat.Mapped
+axiom flat.mapped.Mapped.Insts.CoreCloneClone.clone
+  : flat.mapped.Mapped → Result flat.mapped.Mapped
 
 /-- [leap_kernel::parse::artifact::io::section_hash]:
     Source: 'src/artifact/io.rs', lines 17:0-19:1 -/
 axiom parse.artifact.io.section_hash
   : Slice Std.U8 → Result (Array Std.U8 32#usize)
-
-/-- [leap_kernel::parse::checkers::{leap_kernel::parse::checkers::Handle<T>}::wait]:
-    Source: 'src/parse/checkers.rs', lines 14:4-16:5 -/
-axiom parse.checkers.Handle.wait
-  {T : Type _} :
-  parse.checkers.Handle T → Result (core.result.Result T
-    std.sync.mpsc.RecvError)
-
-/-- [leap_kernel::parse::checkers::{leap_kernel::parse::checkers::Checkers}::run]:
-    Source: 'src/parse/checkers.rs', lines 113:4-117:5 -/
-axiom parse.checkers.Checkers.run
-  :
-  parse.checkers.Checkers → parse.Work → Result (core.result.Result
-    (parse.checkers.Handle ((core.result.Result Unit (Std.Usize ×
-    (error_ast.Error error.Diagnostic))) × nbe.Store × Bool × Bool ×
-    (alloc.vec.Vec (Std.Usize × Std.Usize)))) core.io.error.Error)
 
 /-- [leap_kernel::parse::catch_worker]:
     Source: 'src/parse.rs', lines 3502:0-3504:1 -/
@@ -5737,42 +5875,31 @@ axiom parse.catch_worker
   (R × O)) :
   S → O → F → Result ((core.result.Result R Unit) × O)
 
-/-- [leap_kernel::parse::transaction::next_checkpoint]:
-    Source: 'src/parse/transaction.rs', lines 11:0-14:1 -/
-axiom parse.transaction.next_checkpoint
+/-- [leap_kernel::parse::claim_range]:
+    Source: 'src/parse.rs', lines 3418:0-3457:1 -/
+axiom parse.claim_range
   :
-  core.sync.atomic.Atomic Std.U64 (core.sync.atomic.private.Align8 Std.U64) →
-    Result (Option Std.U64)
-
-/-- [leap_kernel::parse::transaction::CHECKPOINTS]
-    Source: 'src/parse/transaction.rs', lines 8:0-8:88 -/
-axiom parse.transaction.CHECKPOINTS
-  :
-  Result (core.sync.atomic.Atomic Std.U64 (core.sync.atomic.private.Align8
-    Std.U64))
+  Slice (std.sync.poison.mutex.Mutex (Std.Usize × Std.Usize)) → Std.Usize →
+    Result (Option (Std.Usize × Std.Usize))
 
 /-- [leap_kernel::flat::bad]:
-    Source: 'src/flat.rs', lines 91:0-93:1 -/
+    Source: 'src/flat.rs', lines 109:0-111:1 -/
 axiom flat.bad : Str → Result core.io.error.Error
 
 /-- [leap_kernel::flat::fingerprint]:
-    Source: 'src/flat.rs', lines 94:0-96:1 -/
+    Source: 'src/flat.rs', lines 112:0-114:1 -/
 axiom flat.fingerprint : Result Std.U64
 
-/-- [leap_kernel::flat::{leap_kernel::flat::Mapped}::new]:
-    Source: 'src/flat.rs', lines 46:4-48:5 -/
-axiom flat.Mapped.new
+/-- [leap_kernel::flat::mapped::{leap_kernel::flat::mapped::Mapped}::new]:
+    Source: 'src/flat.rs', lines 51:8-53:9 -/
+axiom flat.mapped.Mapped.new
   :
   alloc.sync.Arc (Dyn (fun _dyn => core.convert.AsRef _dyn (Slice Std.U8))) →
-    Result flat.Mapped
+    Result flat.mapped.Mapped
 
-/-- [leap_kernel::flat::observe]:
-    Source: 'src/flat.rs', lines 70:0-73:1 -/
-axiom flat.observe : flat.Mapped → Result ((Slice Std.U8) × Bool)
-
-/-- [leap_kernel::flat::{leap_kernel::flat::Rejection}::into_io]:
-    Source: 'src/flat.rs', lines 127:4-146:5 -/
-axiom flat.Rejection.into_io : flat.Rejection → Result core.io.error.Error
+/-- [leap_kernel::flat::mapped::aligned]:
+    Source: 'src/flat.rs', lines 64:4-66:5 -/
+axiom flat.mapped.aligned : Slice Std.U8 → Result Bool
 
 /-- [leap_kernel::json::{impl core::iter::traits::iterator::Iterator<leap_kernel::json::Value<'a>> for leap_kernel::json::Elements<'a>}::count]:
     Source: 'src/json.rs', lines 367:0-380:1 -/
@@ -5909,65 +6036,6 @@ axiom limits.CancelToken.Insts.CoreCloneClone.clone
     Source: 'src/main.rs', lines 5:0-56:1 -/
 axiom main : Result Unit
 
-/-- [leap_kernel::parse::checkers::deliver]:
-    Source: 'src/parse/checkers.rs', lines 35:0-41:1 -/
-axiom parse.checkers.deliver
-  :
-  parse.checkers.Task → parse.checkers.Checkers → parse.checkers.Thread →
-    Result Bool
-
-/-- [leap_kernel::parse::checkers::send]:
-    Source: 'src/parse/checkers.rs', lines 46:0-54:1 -/
-axiom parse.checkers.send
-  {T : Type _} :
-  (T × Bool) → std.sync.mpsc.Sender T → parse.checkers.Pool →
-    parse.checkers.Thread → Result Bool
-
-/-- [leap_kernel::parse::checkers::CHECKERS]
-    Source: 'src/parse/checkers.rs', lines 69:0-69:36 -/
-axiom parse.checkers.CHECKERS : Result parse.checkers.Pool
-
-/-- [leap_kernel::parse::checkers::pool]:
-    Source: 'src/parse/checkers.rs', lines 82:0-84:1
-    Visibility: public -/
-axiom parse.checkers.pool : String → Result parse.checkers.Checkers
-
-/-- [leap_kernel::parse::checkers::{leap_kernel::parse::checkers::Pool}::new]:
-    Source: 'src/parse/checkers.rs', lines 87:4-89:5 -/
-axiom parse.checkers.Pool.new : Result parse.checkers.Pool
-
-/-- [leap_kernel::parse::checkers::{leap_kernel::parse::checkers::Pool}::idle]:
-    Source: 'src/parse/checkers.rs', lines 91:4-93:5 -/
-axiom parse.checkers.Pool.impl.idle
-  : parse.checkers.Pool → parse.checkers.Thread → Result Unit
-
-/-- [leap_kernel::parse::checkers::{leap_kernel::parse::checkers::Checkers}::pool]:
-    Source: 'src/parse/checkers.rs', lines 97:4-102:5 -/
-axiom parse.checkers.Checkers.pool
-  : parse.checkers.Checkers → Result parse.checkers.Pool
-
-/-- [leap_kernel::parse::checkers::{leap_kernel::parse::checkers::Checkers}::start]:
-    Source: 'src/parse/checkers.rs', lines 132:4-154:5 -/
-axiom parse.checkers.Checkers.start
-  :
-  parse.checkers.Checkers → parse.checkers.Task → Result (core.result.Result
-    Unit core.io.error.Error)
-
-/-- [leap_kernel::parse::checkers::serve]:
-    Source: 'src/parse/checkers.rs', lines 159:0-170:1 -/
-axiom parse.checkers.serve
-  :
-  std.sync.mpsc.Receiver parse.checkers.Task → parse.checkers.Checkers →
-    parse.checkers.Thread → Result Unit
-
-/-- [leap_kernel::parse::checkers::spawn]:
-    Source: 'src/parse/checkers.rs', lines 173:0-181:1 -/
-axiom parse.checkers.spawn
-  {T0 : Type _} (coreopsfunctionFnOnceT0TupleCheckersTupleInst :
-  core.ops.function.FnOnce T0 parse.checkers.Checkers Unit) :
-  parse.checkers.Checkers → T0 → Result (core.result.Result Unit
-    core.io.error.Error)
-
 /-- [leap_kernel::snapshot::thaw::refused]:
     Source: 'src/snapshot/thaw.rs', lines 94:0-96:1 -/
 axiom snapshot.thaw.refused : Str → Result core.io.error.Error
@@ -5985,13 +6053,6 @@ axiom parse.Input.fast_line_other
   :
   parse.Input → Slice Std.U8 → Bool → Bool → String → Result ((Option ((Slice
     Std.U8) × Bool)) × parse.Input × String)
-
-/-- [leap_kernel::parse::claim_range]:
-    Source: 'src/parse.rs', lines 3418:0-3457:1 -/
-axiom parse.claim_range
-  :
-  Slice (std.sync.poison.mutex.Mutex (Std.Usize × Std.Usize)) → Std.Usize →
-    Result (Option (Std.Usize × Std.Usize))
 
 /-- [leap_kernel::snapshot::path]:
     Source: 'src/snapshot.rs', lines 41:0-46:1

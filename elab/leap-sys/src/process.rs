@@ -143,18 +143,34 @@ pub fn dup2(oldfd: i32, newfd: i32) -> Result<(), i32> {
     if unsafe { libc::dup2(oldfd, newfd) } < 0 { Err(errno()) } else { Ok(()) }
 }
 
-/// Ask Linux to terminate this child with `SIGKILL` if `parent` dies; returns `false` if `prctl` failed or `parent` already died.
-pub fn set_pdeathsig_kill(parent: libc::pid_t) -> bool {
+fn configure_process_prctl(parent: Option<libc::pid_t>, disable_dumpable: bool) -> bool {
     #[cfg(target_os = "linux")]
-    // SAFETY: `prctl(PR_SET_PDEATHSIG)` and `getppid` are async-signal-safe and touch no memory.
+    // SAFETY: `prctl(PR_SET_DUMPABLE / PR_SET_PDEATHSIG)` and `getppid` are async-signal-safe and touch no memory.
     unsafe {
-        libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) == 0 && libc::getppid() == parent
+        if disable_dumpable && libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) != 0 {
+            return false;
+        }
+        match parent {
+            Some(p) => libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) == 0 && libc::getppid() == p,
+            None => true,
+        }
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = parent;
+        let _ = (parent, disable_dumpable);
         true
     }
+}
+
+/// Ask Linux to terminate this child with `SIGKILL` if `parent` dies; returns `false` if `prctl` failed or `parent` already died.
+pub fn set_pdeathsig_kill(parent: libc::pid_t) -> bool {
+    configure_process_prctl(Some(parent), false)
+}
+
+/// Harden the kernel worker process: disable dumpability (`PR_SET_DUMPABLE = 0`) so same-user processes cannot attach
+/// via `ptrace` or read/write its memory, and arm `PR_SET_PDEATHSIG(SIGKILL)` when `parent` is provided.
+pub fn harden_kernel_worker(parent: Option<libc::pid_t>) -> bool {
+    configure_process_prctl(parent, true)
 }
 
 fn configure_child_cmd(cmd: &mut std::process::Command, new_pgrp: bool) {
@@ -252,11 +268,23 @@ fn assert_no_extra_threads(what: &str) {
         .file_name()
         .and_then(|t| t.to_str()?.parse().ok())
         .expect("this thread's id");
-    let threads: Vec<libc::pid_t> = std::fs::read_dir("/proc/self/task")
-        .expect("this process's threads")
-        .flatten()
-        .filter_map(|t| t.file_name().to_str()?.parse().ok())
-        .collect();
+    let read_threads = || -> Vec<libc::pid_t> {
+        std::fs::read_dir("/proc/self/task")
+            .expect("this process's threads")
+            .flatten()
+            .filter_map(|t| t.file_name().to_str()?.parse().ok())
+            .collect()
+    };
+    let mut threads = read_threads();
+    if !threads.iter().all(|&t| t == me || t == main) {
+        // On Linux, `pthread_join` returns via `CLONE_CHILD_CLEARTID` slightly before the kernel removes
+        // the exiting thread's `/proc/self/task/<tid>` entry; wait briefly for the reap to finish.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(100);
+        while !threads.iter().all(|&t| t == me || t == main) && std::time::Instant::now() < deadline {
+            std::thread::yield_now();
+            threads = read_threads();
+        }
+    }
     assert!(
         threads.iter().all(|&t| t == me || t == main),
         "threads besides the main one when {what}: {threads:?}"

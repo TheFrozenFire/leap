@@ -338,11 +338,11 @@ Every remaining `sorry` under `kernel/verification/refinement/{theory,src,layere
 | `layered/Layered/Host/Refinement.lean` | `checkpoint_bodyEq_extract_draw` | M5 | `c34cd01426` re-extraction; other sorry (`Host` draw replay) | M |
 | `layered/Layered/Host/Refinement.lean` | `concurrent_owner_fresh` | M5 | none (provable now) | M |
 | `layered/Layered/Stateful/StepSim.lean` | `core_arbitrary_budget_ok_det` | M5 | `c34cd01426` re-extraction; other sorry (`budget_beat_ok_no_abort`) | M |
-| `layered/Layered/Host/Refinement.lean` | `dispatch_bodyEq_worker_entries` | M5 | `c34cd01426` re-extraction; other sorry (`Flush`, `Host.AttemptFinish`) | M |
+| `layered/Layered/Host/Refinement.lean` | `dispatch_bodyEq_worker_entries` | M5 | `c34cd01426` re-extraction; other sorry (`Flush`) | M |
 | `layered/Layered/Stateful/StepSim.lean` | `engine_arbitrary_budget_sound` | M5 | `c34cd01426` re-extraction; other sorry (`core_arbitrary_budget_ok_det`, `EngineFrame`) | M |
 | `layered/Layered/Host/Refinement.lean` | `execToConcurrent_step_sim` | M5 | other sorry (`stepGraph_sim`, `bodyEq_*_sim`, `hostSim_frame_between`) | M |
 | `layered/Layered/Host/Refinement.lean` | `execToConcurrent_trace_sim` | M5 | other sorry (`execToConcurrent_step_sim`, `readable_restored_of_marks`, `meaningAt_frozen_after_drop`) | M |
-| `layered/Layered/Stateful/StepSim.lean` | `flushCore_dispatched_workers` | M5 | `c34cd01426` re-extraction; other sorry (`Host.AttemptFinish`, 2b-8 worker-delivery replay) | M |
+| `layered/Layered/Stateful/StepSim.lean` | `flushCore_dispatched_workers` | M5 | `c34cd01426` re-extraction; other sorry (2b-8 worker-delivery replay) | M |
 | `layered/Layered/Host/Refinement.lean` | `flush_bodyEq_worker_deliveries` | M5 | `c34cd01426` re-extraction; other sorry (`dispatch_bodyEq_worker_entries`, `Flush`) | M |
 | `layered/Layered/Stateful/KernelSound.lean` | `kernel_sound_assembled` | M5 | other sorry (`execToConcurrent_trace_sim`, `AnswerSim.kernel_sound_of_trace_sim`) | S |
 | `layered/Layered/Stateful/StepSim.lean` | `meaningOfInput_base` | M5 | `c34cd01426` re-extraction; other sorry (`Phys`) | S |

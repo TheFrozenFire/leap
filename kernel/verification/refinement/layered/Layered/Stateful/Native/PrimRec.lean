@@ -235,8 +235,6 @@ theorem verifier_sub_sound {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe
     (hfoot : CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K₀ op)
     (hhead : DenotesHead L op 0 hOp)
     (hclos : ClosureInFootprint v g K₀ c)
-    (hPredHead : ∀ d, native.Closure.get c (toStr "Nat.pred") = Result.ok (some d) →
-      ∃ hD, DenotesHead L d 0 hD)
     (hcall : native.Verifier.sub v op c = Result.ok (some (), w)) :
     ∃ G' hPred, VState G' Δ w ∧ VExt v w ∧ SubSchC P hOp hPred := by
   unfold native.Verifier.sub at hcall
@@ -244,7 +242,6 @@ theorem verifier_sub_sound {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe
   cases o with
   | none => cases (Prod.mk.inj (Result.ok_injective hcall)).1
   | some pr =>
-  obtain ⟨hPred, hhP⟩ := hPredHead pr hget
   have hfP := hclos _ _ hget
   obtain ⟨⟨nat, v1⟩, hnat, hcall⟩ := bind_eq_ok hcall
   obtain ⟨hst1, hx1, hrN⟩ := v_nat (ps := List.nil) (Γ := .nil) hst hW ⟨List.nodup_nil, by simp⟩ hnat
@@ -253,16 +250,18 @@ theorem verifier_sub_sound {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe
   obtain ⟨hst2, hx2, hrZ⟩ := v_zero (ps := List.nil) (Γ := .nil) hst1 hW1 ⟨List.nodup_nil, by simp⟩ hz
   have hW2 := hst1.vworld_mono hW1 hx2
   obtain ⟨⟨pp, v3⟩, hc, hcall⟩ := bind_eq_ok hcall
-  obtain ⟨hst3, hx3, hrP⟩ := v_c (ps := List.nil) (Γ := .nil) hst2 hW2 ⟨List.nodup_nil, by simp⟩ (cfootprint_of_vext hfP (hx1.trans hx2)) hhP hc
-  have hW3 := hst2.vworld_mono hW2 hx3
   simp only [lift, bind_ok] at hcall
   obtain ⟨⟨lhs, v4⟩, happ, hcall⟩ := bind_eq_ok hcall
-  obtain ⟨hst4, hx4, hrL⟩ := v_app hst3 hW3 hrP (by exact .cons (hrZ.mono hx3) .nil) happ
-  have hW4 := hst3.vworld_mono hW3 hx4
   obtain ⟨⟨o1, v5⟩, hh1, hcall⟩ := bind_eq_ok hcall
   cases o1 with
   | none => cases (Prod.mk.inj (Result.ok_injective hcall)).1
   | some _ =>
+  obtain ⟨hPred, hhP⟩ :=
+    holds_const_app_zero_arity hst2 hW2 (cfootprint_of_vext hfP (hx1.trans hx2)) hc happ hh1
+  obtain ⟨hst3, hx3, hrP⟩ := v_c (ps := List.nil) (Γ := .nil) hst2 hW2 ⟨List.nodup_nil, by simp⟩ (cfootprint_of_vext hfP (hx1.trans hx2)) hhP hc
+  have hW3 := hst2.vworld_mono hW2 hx3
+  obtain ⟨hst4, hx4, hrL⟩ := v_app hst3 hW3 hrP (by exact .cons (hrZ.mono hx3) .nil) happ
+  have hW4 := hst3.vworld_mono hW3 hx4
   obtain ⟨G5, hst5, hx5, hPB⟩ := holds_closedCheck (Γ := tele0) (T := P.N) (lhsE := .app (Model.Native.w hPred) P.Z)
     (rhsE := P.Z) hst4 hW4 (by exact VTeles.nil) (by exact hrN.mono ((hx2.trans hx3).trans hx4)) (by exact hrL)
     (by exact hrZ.mono (hx3.trans hx4)) hh1

@@ -69,18 +69,13 @@ inductive BracketStep {A p} (code : CodeTable A) (owner : Activation p) :
         (⟨⟨owner.lane,t⟩, some owner, .site (.onceLockGetOrInit k l) (c, fn), child⟩ :: stack)
         (some (.onceLockInit t k l c val))
         n (⟨⟨owner.lane,t⟩, some owner, .site (.onceLockGetOrInit k l) (c, fn), child⟩ :: stack)
-  | registerWork {n t c w h child stack} :
-      BracketStep code owner n
-        (⟨⟨owner.lane,t⟩, some owner, .site .run_parse_Input_dispatch_loop (c, w), child⟩ :: stack)
-        (some (.registerWork h w))
-        n (⟨⟨owner.lane,t⟩, some owner, .site .run_parse_Input_dispatch_loop (c, w), child⟩ :: stack)
-  | enterWork {n h cap} (fresh : owner.ticket.serial = n) :
-      BracketStep code owner n [] (some (.enterWork h cap)) (n+1)
-        [Saved.start code owner none (.work cap)]
-  | leaveWork {n h cap val keep f}
-      (done_ : FinishedFrom (code (.work cap)).body f [] ((code (.work cap)).pack (val, keep))) :
-      BracketStep code owner n [⟨owner, none, .work cap, f⟩]
-        (some (.leaveWork h cap val keep)) n []
+  | enterThread {n start} (fresh : owner.ticket.serial = n) :
+      BracketStep code owner n [] (some (.enterThread start)) (n+1)
+        [Saved.start code owner none (.thread start)]
+  | leaveThread {n start f}
+      (done_ : FinishedFrom (code (.thread start)).body f [] ((code (.thread start)).pack ())) :
+      BracketStep code owner n [⟨owner, none, .thread start, f⟩]
+        (some (.leaveThread start)) n []
 
 theorem BracketStep.monotone {A p} {code : CodeTable A} {owner : Activation p}
     {n stack op next after} (step : BracketStep code owner n stack op next after) : n ≤ next := by
