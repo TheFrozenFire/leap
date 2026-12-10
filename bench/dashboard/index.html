@@ -707,7 +707,7 @@ function render() {
     const note = r.hours < 24 ? { total: `${fmt(r.hours, 1)} h so far` } : {};
     return { t: Date.parse(r.day + 'T12:00:00Z'), title: r.day + ' UTC', values: { worker, pool, kernel, total: r.total }, note };
   });
-  lineChart(c, spendRows, spendSeries, { min: 0, ref: { value: 65, label: '$65 cap' }, value: dollars,
+  lineChart(c, spendRows, spendSeries, { min: 0, ref: { value: 80, label: '$80 cap' }, value: dollars,
     tick: v => '$' + fmt(v), label: 'Daily Boat spend by group' });
 }
 
