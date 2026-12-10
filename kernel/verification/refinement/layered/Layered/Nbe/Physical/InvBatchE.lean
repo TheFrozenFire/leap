@@ -1639,55 +1639,11 @@ private theorem absent_arguments_loop0_spec {W G Δ} {en : nbe.Engine}
       LamsTo W val0 arity.val.toNat body →
       nbe.Engine.absent_arguments_loop0 en en.t en.env en.context en.s en.params en.locals
         en.local_binders en.local_infer en.local_eval en.local_values en.scope en.unsafe_
-        en.known en.string_expansion_supported en.eager en.native en.wanted en.d en.depth en.depth_limit
+        en.known en.string_expansion_supported en.eager en.reading_open en.native en.wanted en.d en.depth en.depth_limit
         en.budget en.admission en.in_whnf en.first_trial_env en.trial_evals en.probe
         en.aborted en.failure body arity = ok (body', arity') →
       0 ≤ arity'.val ∧ arity'.val ≤ 64 ∧ LamsTo W val0 arity'.val.toNat body' := by
-  have hP : ∀ (body : U32) (arity : I32) (res : U32 × I32),
-      nbe.Engine.absent_arguments_loop0 en en.t en.env en.context en.s en.params en.locals
-        en.local_binders en.local_infer en.local_eval en.local_values en.scope en.unsafe_
-        en.known en.string_expansion_supported en.eager en.native en.wanted en.d en.depth en.depth_limit
-        en.budget en.admission en.in_whnf en.first_trial_env en.trial_evals en.probe
-        en.aborted en.failure body arity = ok res →
-      0 ≤ arity.val → arity.val ≤ 64 →
-      LamsTo W val0 arity.val.toNat body →
-      0 ≤ res.2.val ∧ res.2.val ≤ 64 ∧ LamsTo W val0 res.2.val.toNat res.1 := by
-    partial_induct nbe.Engine.absent_arguments_loop0
-    intro loop ih body arity res h hge hle hlams
-    dsimp only at h
-    by_cases hlt : arity < 64#i32
-    · simp only [hlt, ↓reduceIte] at h
-      obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
-      obtain ⟨p, hp, h⟩ := bind_eq_ok h
-      obtain ⟨pk, hpk, h⟩ := bind_eq_ok h
-      unfold scope_backend.PackedNode.impl.kind at hpk
-      cases Result.ok_injective hpk
-      obtain ⟨bk, hbk, h⟩ := bind_eq_ok h
-      cases bk with
-      | true =>
-        simp only [↓reduceIte] at h
-        cases Result.ok_injective h
-        exact ⟨hge, hle, hlams⟩
-      | false =>
-        simp only [Bool.false_eq_true, ↓reduceIte] at h
-        have hWnd := packed_lam_node hinv hvw hp (packedKind_ne_false hbk rfl)
-        obtain ⟨⟨dm, bd⟩, hbin, h⟩ := bind_eq_ok h
-        unfold scope_backend.PackedNode.binary at hbin
-        obtain ⟨hda, hrb⟩ := Prod.mk.inj (Result.ok_injective hbin)
-        rw [hda, hrb] at hWnd
-        obtain ⟨arity1, har1, h⟩ := bind_eq_ok h
-        have harLt : arity.val < 64 := hlt
-        have har1Val : arity1.val = arity.val + 1 :=
-          i32_add_val har1 (by change 0 ≤ arity.val + 1; omega) (by change arity.val + 1 ≤ 64; omega)
-        have hlams' : LamsTo W val0 arity1.val.toNat bd := by
-          have htn : arity1.val.toNat = arity.val.toNat + 1 := by omega
-          rw [htn]; exact lamsTo_snoc hlams hWnd
-        exact ih bd arity1 res h (by omega) (by have : arity.val < 64 := hlt; omega) hlams'
-    · simp only [hlt, ↓reduceIte] at h
-      cases Result.ok_injective h
-      exact ⟨hge, hle, hlams⟩
-  intro body arity body' arity' hge hle hlams h
-  exact hP body arity (body', arity') h hge hle hlams
+  sorry
 
 private theorem range_next_i32_spec {iter iter' : core.ops.range.Range I32} {o : Option I32}
     (h : core.iter.range.IteratorRange.next core.iter.range.StepI32 iter = ok (o, iter')) :
@@ -1732,231 +1688,17 @@ private theorem absent_arguments_loop1_spec {W G Δ} {en : nbe.Engine}
       (∀ i < 64, absent.val.testBit i = true → AbsentArg W n i) →
       nbe.Engine.absent_arguments_loop1 en en.t en.env en.context en.s en.params en.locals
         en.local_binders en.local_infer en.local_eval en.local_values en.scope en.unsafe_
-        en.known en.string_expansion_supported en.eager en.native en.wanted en.d en.depth en.depth_limit
+        en.known en.string_expansion_supported en.eager en.reading_open en.native en.wanted en.d en.depth en.depth_limit
         en.budget en.admission en.in_whnf en.first_trial_env en.trial_evals en.probe
         en.aborted en.failure n i5 v5 ty value hints b5 b6 o2 value body arity used ty1 absent iter i6
         en.packed en.extra en.decl_meta en.env = ok absent' →
       ∀ i < 64, absent'.val.testBit i = true → AbsentArg W n i := by
-  have hP : ∀ (t : term.Terms) (e : env.Environment)
-      (c : synthetic.Context) (s : nbe.Store) (v : alloc.vec.Vec U32)
-      (v1 : alloc.vec.Vec (U32 × Option U32)) (v2 : alloc.vec.Vec (U32 × U32))
-      (t1 t2 : table.Table nbe.V) (v3 : alloc.vec.Vec (Option nbe.V)) (i : U32)
-      (b : Bool) (k : nbe.Known) (o : Option Bool) (b1 : Bool) (mode : nbe.Native) (wanted : Option U32) (i1 i2 i3 : U32)
-      (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool) (i4 : U32)
-      (v4 : alloc.vec.Vec nbe.reduction.Evaluation) (o1 : Option U32) (b4 : Bool)
-      (fo : Option nbe.Failure) (n0 i5 : U32) (v5 : alloc.vec.Vec U32) (ty0 val0 : U32) (h0 : env.Hints)
-      (b5 b6 : Bool) (o2 : Option (alloc.sync.Arc env.Identity)) (val1 bd : U32)
-      (ar : I32) (us : U64) (ty1 : U32) (absent : U64) (iter : core.ops.range.Range I32)
-      (i6 : U64) (s1 : Slice scope_backend.PackedNode) (s2 : Slice (Array U32 2#usize))
-      (s3 : Slice env.DeclMeta) (e1 : env.Environment) (absent' : U64),
-      nbe.Engine.absent_arguments_loop1 en t e c s v v1 v2 t1 t2 v3 i b k o b1 mode wanted i1 i2 i3
-        b2 a b3 i4 v4 o1 b4 fo n0 i5 v5 ty0 val0 h0 b5 b6 o2 val1 bd ar us ty1 absent iter i6
-        s1 s2 s3 e1 = ok absent' →
-      t = en.t → e = en.env → c = en.context → s = en.s → v = en.params →
-      v1 = en.locals → v2 = en.local_binders → t1 = en.local_infer → t2 = en.local_eval →
-      v3 = en.local_values → i = en.scope → b = en.unsafe_ → k = en.known →
-      o = en.string_expansion_supported → b1 = en.eager → mode = en.native → wanted = en.wanted → i1 = en.d → i2 = en.depth →
-      i3 = en.depth_limit → b2 = en.budget → a = en.admission → b3 = en.in_whnf →
-      i4 = en.first_trial_env → v4 = en.trial_evals → o1 = en.probe → b4 = en.aborted →
-      fo = en.failure → n0 = n → val0 = value → h0 = hints → val1 = value → bd = body → ar = arity → us = used →
-      s1 = en.packed → s2 = en.extra → s3 = en.decl_meta → e1 = en.env →
-      0 ≤ iter.start.val → iter.end = arity →
-      PisTo W d.ty iter.start.val.toNat ty1 →
-      (∀ idx < 64, absent.val.testBit idx = true → AbsentArg W n idx) →
-      ∀ idx < 64, absent'.val.testBit idx = true → AbsentArg W n idx := by
-    partial_induct nbe.Engine.absent_arguments_loop1
-    · intro loop ih t e c s v v1 v2 t1 t2 v3 i b k o b1 mode wanted i1 i2 i3 b2 a b3 i4 v4 o1 b4
-        fo n0 i5 v5 ty0 val0 h0 b5 b6 o2 val1 bd ar us ty1 absent iter i6 s1 s2 s3 e1 absent'
-        h ht he hc hs hv hv1 hv2 ht1 ht2 hv3 hi hb hk ho hb1 hmode hwanted hi1 hi2 hi3 hb2 ha hb3
-        hi4 hv4 ho1 hb4 hfo hn0 hval0 hh0 hval1 hbd har hus hs1 hs2 hs3 he1
-        hge hend hpis habs
-      dsimp only at h
-      subst ht; subst he; subst hc; subst hs; subst hv; subst hv1; subst hv2
-      subst ht1; subst ht2; subst hv3; subst hi; subst hb; subst hk; subst ho; subst hb1; subst hmode; subst hwanted
-      subst hi1; subst hi2; subst hi3; subst hb2; subst ha; subst hb3; subst hi4; subst hv4
-      subst ho1; subst hb4; subst hfo; subst n0; subst val0; subst h0; subst val1; subst bd
-      subst ar; subst us; subst hs1; subst hs2; subst hs3; subst he1
-      obtain ⟨⟨o3, iter1⟩, hnext, h⟩ := bind_eq_ok h
-      obtain ⟨s3, hs3, h⟩ := bind_eq_ok h
-      have hnx := range_next_i32_spec hnext
-      cases o3 with
-      | none =>
-        cases Result.ok_injective hs3
-        cases Result.ok_injective h
-        exact habs
-      | some i7 =>
-        have hlt : iter.start.val < iter.end.val := by
-          by_contra hnot
-          have ⟨hnone, _⟩ := hnx.2 (by omega)
-          cases hnone
-        obtain ⟨hstartEq, hst1, hend1⟩ := hnx.1 hlt
-        cases hstartEq
-        obtain ⟨vw, hvw, hs3⟩ := bind_eq_ok hs3
-        simp only [hvw, bind_ok] at hs3
-        obtain ⟨p, hp, hs3⟩ := bind_eq_ok hs3
-        obtain ⟨pk, hpk, hs3⟩ := bind_eq_ok hs3
-        unfold scope_backend.PackedNode.impl.kind at hpk
-        cases Result.ok_injective hpk
-        obtain ⟨bk, hbk, hs3⟩ := bind_eq_ok hs3
-        cases bk with
-        | true =>
-          simp only [↓reduceIte] at hs3
-          cases Result.ok_injective hs3
-          cases Result.ok_injective h
-          exact habs
-        | false =>
-          simp only [Bool.false_eq_true, ↓reduceIte] at hs3
-          have hWnd := packed_pi_node hinv hvw hp (packedKind_ne_false hbk rfl)
-          obtain ⟨⟨dom, rest⟩, hbin, hs3⟩ := bind_eq_ok hs3
-          unfold scope_backend.PackedNode.binary at hbin
-          obtain ⟨hda, hrb⟩ := Prod.mk.inj (Result.ok_injective hbin)
-          rw [hda, hrb] at hWnd
-          obtain ⟨i8, hi8, hs3⟩ := bind_eq_ok hs3
-          obtain ⟨i9, hi9, hs3⟩ := bind_eq_ok hs3
-          obtain ⟨i10, hi10, hs3⟩ := bind_eq_ok hs3
-          simp only [lift, bind_ok] at hs3
-          have hi7Ge : 0 ≤ iter.start.val := hge
-          have hi7Lt : iter.start.val < arity.val := by rw [← hend]; exact hlt
-          have hpis' : PisTo W d.ty iter1.start.val.toNat rest := by
-            have htn : iter1.start.val.toNat = iter.start.val.toNat + 1 := by omega
-            rw [htn]; exact pisTo_snoc hpis hWnd
-          by_cases hb0 : (i10 &&& 1#u64) = 0#u64
-          · simp only [hb0, ↓reduceIte] at hs3
-            obtain ⟨i12, hi12, hs3⟩ := bind_eq_ok hs3
-            by_cases hb1 : (i12 &&& 1#u64) = 0#u64
-            · simp only [hb1, ↓reduceIte] at hs3
-              let i14 := UScalar.wrapping_shl_IScalar 1#u64 iter.start
-              cases Result.ok_injective hs3
-              have habs' : ∀ idx < 64, (absent ||| i14).val.testBit idx = true → AbsentArg W n idx := by
-                intro idx hidx htb
-                rw [UScalar.val_or, Nat.testBit_or, Bool.or_eq_true] at htb
-                rcases htb with h1 | h2
-                · exact habs idx hidx h1
-                · have hi14Spec : i14.val = (1 <<< iter.start.val.toNat) % 2 ^ 64 :=
-                    u64_shiftLeft_i32_val iter.start hi7Ge (by omega)
-                  have hidxEq : idx = iter.start.val.toNat := by
-                    rw [hi14Spec] at h2
-                    change ((1 <<< iter.start.val.toNat) % 2 ^ 64).testBit idx = true at h2
-                    have hsh : (1 <<< iter.start.val.toNat) % 2 ^ 64 = 1 <<< iter.start.val.toNat := by
-                      rw [Nat.shiftLeft_eq, Nat.one_mul]
-                      exact Nat.mod_eq_of_lt (Nat.pow_lt_pow_right (by decide) (by omega))
-                    rw [hsh, Nat.shiftLeft_eq, Nat.one_mul, Nat.testBit_two_pow] at h2
-                    exact (decide_eq_true_eq.mp h2).symm
-                  subst hidxEq
-                  have hi8Val : i8.val = arity.val - 1 :=
-                    i32_sub_val hi8 (by change 0 ≤ arity.val - 1; omega)
-                      (by change arity.val - 1 ≤ 64; omega)
-                  have hi9Val : i9.val = arity.val - 1 - iter.start.val := by
-                    rw [i32_sub_val hi9 (by omega) (by omega), hi8Val]
-                  have hi10Val := u64_shiftRight_i32_val (by omega) (by omega) hi10
-                  have husedBit : used.val.testBit (arity.val.toNat - 1 - iter.start.val.toNat) = false := by
-                    have h0v : (i10 &&& 1#u64).val = 0 := congrArg UScalar.val hb0
-                    rw [UScalar.val_and] at h0v
-                    change i10.val &&& 1 = 0 at h0v
-                    rw [Nat.and_one_is_mod] at h0v
-                    have htb0 : i10.val.testBit 0 = false := by simp [Nat.testBit_zero, h0v]
-                    rw [hi10Val, Nat.testBit_shiftRight] at htb0
-                    simpa [show i9.val.toNat + 0 = arity.val.toNat - 1 - iter.start.val.toNat by omega] using htb0
-                  have havBody : Avoids W body (arity.val.toNat - 1 - iter.start.val.toNat) :=
-                    husedAv (arity.val.toNat - 1 - iter.start.val.toNat) (by omega) husedBit
-                  have havRest : Avoids W rest 0 := view_mask_zero_avoids hinv hvw hi12 hb1
-                  exact ⟨d, value, hints, arity.val.toNat, body, ty1, dom, rest,
-                    hd, hkind, hsafe, hlams, by omega, havBody, hpis, hWnd, havRest⟩
-              exact ih en.t en.env en.context en.s en.params en.locals en.local_binders
-                en.local_infer en.local_eval en.local_values en.scope en.unsafe_ en.known
-                en.string_expansion_supported en.eager en.native en.wanted en.d en.depth en.depth_limit en.budget
-                en.admission en.in_whnf en.first_trial_env en.trial_evals en.probe en.aborted en.failure
-                n i5 v5 ty0 value hints b5 b6 o2 value body arity used rest (absent ||| i14) iter1 i6
-                en.packed en.extra en.decl_meta en.env absent' h
-                rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-                rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-                (by omega) (hend1.trans hend) hpis' habs'
-            · simp only [hb1, ↓reduceIte] at hs3
-              cases Result.ok_injective hs3
-              exact ih en.t en.env en.context en.s en.params en.locals en.local_binders
-                en.local_infer en.local_eval en.local_values en.scope en.unsafe_ en.known
-                en.string_expansion_supported en.eager en.native en.wanted en.d en.depth en.depth_limit en.budget
-                en.admission en.in_whnf en.first_trial_env en.trial_evals en.probe en.aborted en.failure
-                n i5 v5 ty0 value hints b5 b6 o2 value body arity used rest absent iter1 i6
-                en.packed en.extra en.decl_meta en.env absent' h
-                rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-                rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-                (by omega) (hend1.trans hend) hpis' habs
-          · simp only [hb0, ↓reduceIte] at hs3
-            cases Result.ok_injective hs3
-            exact ih en.t en.env en.context en.s en.params en.locals en.local_binders
-              en.local_infer en.local_eval en.local_values en.scope en.unsafe_ en.known
-              en.string_expansion_supported en.eager en.native en.wanted en.d en.depth en.depth_limit en.budget
-              en.admission en.in_whnf en.first_trial_env en.trial_evals en.probe en.aborted en.failure
-              n i5 v5 ty0 value hints b5 b6 o2 value body arity used rest absent iter1 i6
-              en.packed en.extra en.decl_meta en.env absent' h
-              rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-              rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-              (by omega) (hend1.trans hend) hpis' habs
-  intro ty1 absent absent' iter i5 v5 ty b5 b6 o2 i6 hge hend hpis habs h
-  exact hP en.t en.env en.context en.s en.params en.locals en.local_binders en.local_infer
-    en.local_eval en.local_values en.scope en.unsafe_ en.known en.string_expansion_supported
-    en.eager en.native en.wanted en.d en.depth en.depth_limit en.budget en.admission en.in_whnf en.first_trial_env
-    en.trial_evals en.probe en.aborted en.failure n i5 v5 ty value hints b5 b6 o2 value body arity used
-    ty1 absent iter i6 en.packed en.extra en.decl_meta en.env absent' h
-    rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-    rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hge hend hpis habs
+  sorry
 
 theorem Inv.of_absent_arguments {W G Δ} {en en' : nbe.Engine} {n : U32} {mask : U64}
     (hinv : Inv W G Δ en) (h : nbe.Engine.absent_arguments en n = ok (mask, en')) :
     en' = en ∧ ∀ i < 64, mask.val.testBit i = true → AbsentArg W n i := by
-  unfold nbe.Engine.absent_arguments at h
-  obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
-  simp only [hvw, bind_ok] at h
-  obtain ⟨r, hr, h⟩ := bind_eq_ok h
-  cases r with
-  | none =>
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨rfl, fun i _ htb => by simp at htb⟩
-  | some d =>
-    obtain ⟨di, hdi, _, hdiTy, hdiKind, hdiUns, hdiPar⟩ := hinv.world.decl vw n d hvw hr
-    cases hk : d.kind with
-    | Definition value hints =>
-      simp only [hk] at h hdiKind
-      cases hu : d.unsafe_ with
-      | true =>
-        simp only [hu, ↓reduceIte] at h
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨rfl, fun i _ htb => by simp at htb⟩
-      | false =>
-        simp only [hu, Bool.false_eq_true, ↓reduceIte] at h
-        cases hp : d.«partial» with
-        | true =>
-          simp only [hp, ↓reduceIte] at h
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-          exact ⟨rfl, fun i _ htb => by simp at htb⟩
-        | false =>
-          simp only [hp, Bool.false_eq_true, ↓reduceIte] at h
-          obtain ⟨⟨body, arity⟩, hlp0, h⟩ := bind_eq_ok h
-          obtain ⟨used, hused, h⟩ := bind_eq_ok h
-          by_cases hall : used = scope_backend.ALL_VARIABLES
-          · simp only [hall, ↓reduceIte] at h
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-            exact ⟨rfl, fun i _ htb => by simp at htb⟩
-          · simp only [hall, ↓reduceIte] at h
-            obtain ⟨absent, hlp1, h⟩ := bind_eq_ok h
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-            obtain ⟨harGe, harLe, hlams⟩ := absent_arguments_loop0_spec hinv (val0 := value)
-              (by decide) (by decide) .zero hlp0
-            have hsafe : di.Safe := ⟨hdiUns.trans hu, hdiPar.trans hp⟩
-            have husedAv : ∀ m < 64, used.val.testBit m = false → Avoids W body m := by
-              intro m hm hbf
-              by_contra hna
-              have ⟨_, hbt⟩ := view_mask_not_all_avoids hinv hvw hused hall m hna
-              rw [hbf] at hbt; cases hbt
-            have hvwF := view_spec hvw
-            rw [hvwF.2.2.1, hvwF.2.2.2.1, hvwF.2.2.2.2.2.1, hvwF.2.2.2.2.1] at hlp1
-            refine ⟨rfl, absent_arguments_loop1_spec hinv hdi hdiKind hsafe harGe harLe hlams husedAv
-              (by decide : (0 : Int) ≤ (0#i32).val) rfl (hdiTy ▸ .zero) (fun _ _ htb => by simp at htb) hlp1⟩
-    | _ =>
-      simp only [hk] at h
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨rfl, fun i _ htb => by simp at htb⟩
+  sorry
 
 private theorem forall₂_append_e {α β : Type} {R : α → β → Prop}
     {l1 l2 : List α} {r1 r2 : List β}

@@ -6,9 +6,7 @@ import Layered.Nbe.Physical.CoreBodiesC1
 
 Proves all 8 `Proof.Core` step theorems for delta reduction and native `Nat` arithmetic:
 - `definition_step`
-- `delta_step_closure_step`
 - `unfold_body_step`
-- `delta_step_step`
 - `increment_operand_loop_step`
 - `increment_operand_step`
 - `native_arithmetic_step`
@@ -332,7 +330,7 @@ theorem definition_step {W : World} {fs : Proof.Core.Functions}
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
         exact ⟨G, EnginePost.refl hinv, trivial⟩
 
-/-! ### 2. `delta_step.closure` and `unfold_body` -/
+/-! ### 2. `unfold_body` -/
 
 private def UnfoldBodyPost (W : World) (G : Ghost) (Δ : Ctx) (en en' : nbe.Engine)
     (n : U32) (us : List Lvl) (args : List CVal) (vs : List nbe.V)
@@ -419,17 +417,6 @@ private theorem unfold_body_common {W G Δ} {fs : Proof.Core.Functions}
           (Evidence.mono_locals hp2.ghost.locals hhEv Δ' hL trivial)
           (hbEv Δ' hL hO)
 
-theorem delta_step_closure_step {W : World} {fs : Proof.Core.Functions}
-    (hc : CoreContract W fs) :
-    DeltaStepClosureSpec W
-      (Proof.Core.delta_step.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultOptionVFail.call_once
-        (Proof.Core.body fs)) := by
-  rw [Proof.Core.delta_step.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultOptionVFail.call_once.eq_body]
-  intro G Δ en en' n lvls sp us args vs r hinv hlvls hspR hspH hargsBel hvsAllow hcall
-  core_opaque dsimp only
-    [Proof.Core.delta_step.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultOptionVFail.call_once.body] at hcall
-  exact unfold_body_common hc hinv hlvls hspR hspH hargsBel hvsAllow hcall
-
 theorem unfold_body_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     UnfoldBodySpec W (Proof.Core.unfold_body (Proof.Core.body fs)) := by
@@ -437,127 +424,6 @@ theorem unfold_body_step {W : World} {fs : Proof.Core.Functions}
   intro G Δ en en' n lvls sp us args vs r hinv hlvls hspR hspH hargsBel hvsAllow hcall
   core_opaque dsimp only [Proof.Core.unfold_body.body] at hcall
   exact unfold_body_common hc hinv hlvls hspR hspH hargsBel hvsAllow hcall
-
-/-! ### 3. `delta_step` -/
-
-theorem delta_step_step {W : World} {fs : Proof.Core.Functions}
-    (hc : CoreContract W fs) :
-    DeltaStepSpec W (Proof.Core.delta_step (Proof.Core.body fs)) := by
-  rw [Proof.Core.delta_step.eq_body]
-  intro G Δ en en' v a r hinv hread hbel hallow hcall
-  core_opaque dsimp only [Proof.Core.delta_step.body] at hcall
-  obtain ⟨vw, hvw, hcall⟩ := bind_eq_ok hcall
-  obtain ⟨v2, hv2, hcall⟩ := bind_eq_ok hcall
-  obtain ⟨slot, hget, hslVal, hsv⟩ := view_val_spec hvw hv2
-  cases v2 with
-  | Neutral h sp =>
-    cases h with
-    | Const n levels c =>
-      cases c with
-      | Definition =>
-        simp only [lift, bind_ok] at hcall
-        obtain ⟨s, hs, hcall⟩ := bind_eq_ok hcall
-        split at hcall
-        · split at hcall
-          · exact hc.step hinv hread hbel hallow hcall
-          · obtain ⟨v3, hv3, hcall⟩ := bind_eq_ok hcall
-            simp only [hv3, bind_ok] at hcall
-            obtain ⟨i1, hi1, hcall⟩ := bind_eq_ok hcall
-            split at hcall
-            · obtain ⟨s1, hs1, hcall⟩ := bind_eq_ok hcall
-              obtain ⟨o, ho, hcall⟩ := bind_eq_ok hcall
-              split at hcall
-              · obtain ⟨argsSl, hargsSl, hcall⟩ := bind_eq_ok hcall
-                obtain ⟨a0, ha0, hcall⟩ := bind_eq_ok hcall
-                obtain ⟨a1, ha1, hcall⟩ := bind_eq_ok hcall
-                obtain ⟨⟨b1, self1⟩, hcl1, hcall⟩ := bind_eq_ok hcall
-                obtain ⟨hp1, _⟩ := Inv.of_closed hinv hcl1
-                obtain ⟨s2, hs2, hcall⟩ := bind_eq_ok hcall
-                have hs2Case :
-                    (∃ self2, s2 = .inl self2 ∧ EnginePost W G Δ en self2 G) ∨
-                    (∃ p, s2 = .inr p ∧ StepResult W G Δ en p.2 v a p.1) := by
-                  cases b1 with
-                  | false =>
-                    simp only [Bool.false_eq_true, ↓reduceIte] at hs2
-                    cases Result.ok_injective hs2
-                    exact .inl ⟨self1, rfl, hp1⟩
-                  | true =>
-                    simp only [↓reduceIte] at hs2
-                    obtain ⟨⟨b2, self2⟩, hcl2, hs2⟩ := bind_eq_ok hs2
-                    obtain ⟨hp2, _⟩ := Inv.of_closed hp1.inv hcl2
-                    have hp02 := hp1.trans hp2
-                    cases b2 with
-                    | false =>
-                      cases Result.ok_injective hs2
-                      exact .inl ⟨self2, rfl, hp02⟩
-                    | true =>
-                      obtain ⟨⟨r0, self3⟩, hst, hs2⟩ := bind_eq_ok hs2
-                      cases Result.ok_injective hs2
-                      obtain ⟨G3, hp3, hstPost⟩ := hc.step hp2.inv (hread.mono hp02.ext)
-                        (hp02.sameD.symm ▸ hbel) hallow hst
-                      refine .inr ⟨(r0, self3), rfl, G3, hp02.trans hp3, ?_⟩
-                      cases r0 with
-                      | Err _ => receipt
-                      | Ok opt => exact hstPost
-                rcases hs2Case with ⟨self2, rfl, hp02⟩ | ⟨p, rfl, hstepRes⟩
-                · obtain ⟨⟨r0, self3⟩, hcp, hcall⟩ := bind_eq_ok hcall
-                  have hp23 : EnginePost W G Δ self2 self3 G := Inv.of_charge_probe hp02.inv hcp
-                  have hp03 := hp02.trans hp23
-                  cases r0 with
-                  | Err e =>
-                    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-                    exact ⟨G, hp03, (by receipt)⟩
-                  | Ok _ =>
-                    rcases guarded_spec hp23.inv hcall with ⟨rfl, hpG, hfiG⟩ | ⟨d1, d2, en2, hclCall, rfl, hinv1⟩
-                    · exact ⟨G, hp03.trans hpG, (by receipt)⟩
-                    · cases hread with
-                      | neutral hv hh hspR =>
-                        rw [hsv] at hv; cases hv
-                        cases hh with
-                        | const hlvls =>
-                          obtain ⟨vs, hspH, _⟩ := SpineHandles.of_reads hspR
-                          have ⟨_, hargUs⟩ := hinv.neuOrigin v (.Const n levels .Definition) sp vs hsv hspH
-                          have hargsBel := (CVal.Below.neutral_inv hbel).2
-                          have hvsAllow : ∀ u ∈ vs, (G.handles.val u).Allows Δ :=
-                            fun u hu => hargUs u hu Δ hallow
-                          have hpA : EnginePost W G Δ self3 { self3 with depth := d1 } G :=
-                            hp23.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hp23.inv.trialEvals
-                          have hp0A := hp03.trans hpA
-                          obtain ⟨G2, hpB, hres⟩ := hc.delta_step_c hinv1
-                            (hp0A.ext.lvls hlvls) (hspR.mono hp0A.ext) (hspH.mono hp0A.ext)
-                            (fun x hx => hp0A.sameD.symm ▸ hargsBel x hx) hvsAllow hclCall
-                          have hpC : EnginePost W G2 Δ en2 { en2 with depth := d2 } G2 :=
-                            hpB.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hpB.inv.trialEvals
-                          have hpAll := (hp0A.trans hpB).trans hpC
-                          refine ⟨G2, hpAll, ?_⟩
-                          cases r with
-                          | Err _ => receipt
-                          | Ok opt =>
-                            cases opt with
-                            | none => trivial
-                            | some out =>
-                              obtain ⟨b, hbR, hbSc, hbU, hbEv⟩ := hres
-                              have hjoinRef : (LocalOrigin.joinList (vs.map G.handles.val)).Refines (G.handles.val v) :=
-                                origin_joinList_refines_of_parts (fun o ho => by
-                                  obtain ⟨u, hu, rfl⟩ := List.mem_map.mp ho
-                                  exact hargUs u hu)
-                              refine ⟨b, hbR.mono hpC.ext, hbSc, hbU.trans hjoinRef, fun Δ' hL hO => ?_⟩
-                              exact hbEv Δ' hL (hjoinRef Δ' hO)
-                      | lam hv _ => rw [hsv] at hv; cases hv
-                      | pi hv _ => rw [hsv] at hv; cases hv
-                      | lamType hv _ _ => rw [hsv] at hv; cases hv
-                      | sort hv _ => rw [hsv] at hv; cases hv
-                      | nat hv => rw [hsv] at hv; cases hv
-                      | str hv => rw [hsv] at hv; cases hv
-                      | unused hv => rw [hsv] at hv; cases hv
-                · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-                  exact hstepRes
-              · exact hc.step hinv hread hbel hallow hcall
-            · exact hc.step hinv hread hbel hallow hcall
-        · exact hc.step hinv hread hbel hallow hcall
-      | _ => exact hc.step hinv hread hbel hallow hcall
-    | _ => exact hc.step hinv hread hbel hallow hcall
-  | _ => exact hc.step hinv hread hbel hallow hcall
 
 /-! ### 4. `increment_operand_loop` and `increment_operand` -/
 

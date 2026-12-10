@@ -98,8 +98,6 @@ theorem core_body_step (W : World)
   as_nat := as_nat_step hc
   nat_from_whnf_loop := nat_from_whnf_loop_step hc
   nat_from_whnf := nat_from_whnf_step hc
-  delta_step := delta_step_step hc
-  delta_step_c := delta_step_closure_step hc
   definition := definition_step hc
   unfold_body := unfold_body_step hc
   native_arithmetic := native_arithmetic_step hc

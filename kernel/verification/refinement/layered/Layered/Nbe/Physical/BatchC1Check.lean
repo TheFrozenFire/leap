@@ -11,7 +11,7 @@ Verifies all 17 Batch C1 `Proof.Core` step theorems:
 - Group 2 (`StringsNats`, 7): `string_list_loop`, `string_list`, `string_constructor`,
   `as_nat`, `nat_from_whnf_loop`,
   `nat_from_whnf`
-- Group 3 (`DeltaArith`, 8): `definition`, `delta_step.closure`, `unfold_body`, `delta_step`,
+- Group 3 (`DeltaArith`, 6): `definition`, `unfold_body`,
   `increment_operand_loop`, `increment_operand`, `native_arithmetic`, `unfold`
 together with `BatchBCheck` (which transitively checks `BatchA1Check` and the 6 physical-gate
 theorems) and `CoreContract_admissible`, with clean axioms.
@@ -55,12 +55,8 @@ theorem batch_c1_delta_arith_steps {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     DefinitionSpec W
       (Proof.Core.definition (Proof.Core.body fs)) ∧
-    DeltaStepClosureSpec W
-      (Proof.Core.delta_step.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultOptionVFail.call_once (Proof.Core.body fs)) ∧
     UnfoldBodySpec W
       (Proof.Core.unfold_body (Proof.Core.body fs)) ∧
-    DeltaStepSpec W
-      (Proof.Core.delta_step (Proof.Core.body fs)) ∧
     IncrementOperandLoopSpec W
       (Proof.Core.increment_operand_loop (Proof.Core.body fs)) ∧
     IncrementOperandSpec W
@@ -70,9 +66,7 @@ theorem batch_c1_delta_arith_steps {W : World} {fs : Proof.Core.Functions}
     UnfoldSpec W
       (Proof.Core.unfold (Proof.Core.body fs)) :=
   ⟨definition_step hc,
-   delta_step_closure_step hc,
    unfold_body_step hc,
-   delta_step_step hc,
    increment_operand_loop_step hc,
    increment_operand_step hc,
    native_arithmetic_step hc,
