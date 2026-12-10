@@ -154,13 +154,16 @@ theorem engine_check_value_terms_frame {en en' : nbe.Engine} {val ty : U32}
 unfold `KeepsPhys.keeps` (the `nbe.Engine` instance is `en.t = t ∧ EngineCore t en`) and
 `EngineCore`; the fields are `hp`'s. -/
 theorem EngineTermsPhysOK.keeps {en : nbe.Engine} (hp : EngineTermsPhysOK en) : KeepsPhys.keeps en.t en := by
-  sorry
+  change en.t = en.t ∧ EngineCore en.t en
+  exact ⟨rfl, hp.storeTerms, hp.locals, hp.frozen.1, hp.frozen.2, hp.failureExpr⟩
 
 /-- An engine the evaluator frames keep at sound terms `t` satisfies `EngineTermsPhysOK`. Route: the
 converse of `EngineTermsPhysOK.keeps`, with `en.t = t` rewriting `ht`. -/
 theorem EngineTermsPhysOK.of_keeps {t : term.Terms} {en : nbe.Engine} (ht : TermsPhysOK t)
     (h : KeepsPhys.keeps t en) : EngineTermsPhysOK en := by
-  sorry
+  change en.t = t ∧ EngineCore t en at h
+  obtain ⟨rfl, hst, hloc, hpk, hex, hf⟩ := h
+  exact ⟨ht, hst, hloc, ⟨hpk, hex⟩, hf⟩
 
 /-! ### Name handles across the evaluator
 
