@@ -4,6 +4,7 @@ import Layered.Stateful.Reframe
 import Layered.Session.CoreCalls
 import Layered.Check.PoolRelease
 import Layered.Check.EntryPhysNew
+import Layered.Session.Transactions
 
 /-!
 # Milestone 2 transaction, builder, and cache physical frames (`stateful-layer-rep.md`, `stateful-layer-frame.md`)
@@ -724,7 +725,22 @@ theorem rollback_env_restores_rows {s : parse.Input} {e' : env.Environment}
     EnvRows e' m.rowsC ∧ NameKeysOK e' ∧ EnvNamesIn m.rowsC (arenaLen e'.names) ∧
     arenaVals e'.names = arenaVals m.inpC.env.names ∧
     arenaVals e'.name_keys = arenaVals m.inpC.env.name_keys := by
-  sorry
+  have hmk := hm.mark 0 m rfl
+  have hj : EnvJournaled s.env ((rest.reverse.map (·.e0)) ++ [m.e0]) := by
+    simpa only [List.reverse_cons, List.map_append, List.map_cons, List.map_nil] using hm.journaled
+  have hT := hmk.phys.core.keys.tables
+  have hTs := hp.keys.tables
+  have hag := hmk.agrees
+  have hlenN : m.cp.names.val = (arenaVals m.e0.names).length := by
+    rw [hmk.names, ← hag.2.2.2.2.2.2.1, arenaVals_length hT.1]
+  have hlenK : m.cp.names.val = (arenaVals m.e0.name_keys).length := by
+    rw [hmk.names, hT.2.2.1, ← hag.2.2.2.2.2.2.2, arenaVals_length hT.2.1]
+  obtain ⟨-, hag', hwN, hwK, hcc⟩ := env_rollback_journaled arcGetMutLaw hj hTs.1 hTs.2.1 hlenN hlenK hcall
+  have hA : EnvAgrees e' m.inpC.env := hag'.trans hag.symm
+  have hlen : arenaLen e'.names = arenaLen m.inpC.env.names := by
+    rw [← arenaVals_length hwN, ← arenaVals_length hT.1, hA.2.2.2.2.2.2.1]
+  exact ⟨hmk.phys.core.envRows.agree hA (Or.inl hcc), Layered.Session.NameKeysOK.agree hmk.phys.core.keys hA hwN hwK,
+    hlen ▸ hmk.phys.core.envNames, hA.2.2.2.2.2.2.1, hA.2.2.2.2.2.2.2⟩
 
 /-- Rollback helper 2 (`rollback_loop` + `dependencies.truncate`): undoes every dependency mark
 recorded after `m.cp.dependency_undo`, restoring `DepUndoAt` for `m.inpC` and all outer marks. -/
