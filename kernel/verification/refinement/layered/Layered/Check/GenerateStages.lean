@@ -254,8 +254,19 @@ theorem phase_selected_fresh {rows rows' : U32 → Option env.Decl} {ck ck2 : ch
       ck2.en.t = t' ∧ ck2.en.env = ev' ∧ ck2.en.context = ctx' ∧ ck2.en.known = ck.en.known ∧
       ck2.en.locals.val = [] ∧ Δ'.params = params.val ∧ Δ'.unsafe_ = unsafe_ ∧
       Δ'.partial_ = false ∧ ck2.gadgets = none := by
-  sorry
-
+  obtain ⟨ht, hev, hctx, hknew, -, -, -, -⟩ := checker_with_safety_fields h
+  have hkn' : ck2.en.known = ck.en.known := Result.ok_injective (hknew.symm.trans hkn)
+  have hW : WorldOf t' ev' ctx' ck.en.known (engineWorld ck2.en) := fun en ht' hev' hc' hk' =>
+    engineWorld_congr (ht'.trans ht.symm) (hev'.trans hev.symm) (hc'.trans hctx.symm) (hk'.trans hkn'.symm)
+  have hX : WorldExtends (engineWorld ck.en) (engineWorld ck2.en) :=
+    engineWorld_extends_grow (by rw [ht]; exact hxN) (by rw [ht]; exact hxL) ho.env.table
+      (by rw [hev]; exact hE'.table) hsub ho.env.namesWF (by rw [hev]; exact hE'.namesWF) (by rw [hev]; exact hnames)
+      hkn' (fun n ha => by rw [ht, hev, hctx]; exact hauth n ha)
+  obtain ⟨G', hst, -⟩ :=
+    stage_store_inv (ev := ev') hX (StoreInv.env_grow hinv.toStoreInv ho.env hE' hsub) hsel native nativeOld
+  obtain ⟨G'', Δ', hinv2, ho2, -, hst2, ht2, hev2, hctx2, hkn2, hl, hpar, huns, hpart, hgad⟩ :=
+    checker_with_safety_ok (rows := rows') h hok hlw hinst hE' hkn hKO hW hNat hst
+  exact ⟨G'', Δ', hinv2, ho2, hX, hst2, ht2, hev2, hctx2, hkn2, hl, hpar, huns, hpart, hgad⟩
 /-- The store `stage_store` selects at a context of a new generation, from a store of an older one: its
 values start afresh, so it satisfies the store invariant under the initial ghost in any world that
 authorizes its verdicts, with no relation to the previous store's world. -/
