@@ -9,7 +9,7 @@
 use super::boundary;
 use super::env::{self, Env};
 use super::handles;
-use super::lcnf_simp::{get_arrow_arity, smap_contains_name, SimpOverlay};
+use super::lcnf_simp::{get_arrow_arity, smap_contains_name, PureOverlay};
 use super::lcnf_types::{
     head_beta, infer_proj_type_native, is_lc_erased,
     is_runtime_builtin_native, is_zero_level, to_lcnf_type_full, type_former_level, LcnfTypeNames,
@@ -279,7 +279,7 @@ struct ToLcnfRunner<'a> {
     rec_depth: u64,
     names: LcnfTypeNames,
     special: SpecialNames,
-    overlay: SimpOverlay,
+    overlay: PureOverlay,
     expected_type: Option<Expr>,
     ignore_noncomputable: bool,
     should_cache: bool,
@@ -2627,7 +2627,7 @@ lean_rt::prim! {
         let Some(csimp_smap) = env::csimp_smap_in(rt, checked_env)? else {
             return rt.fallback_fn((e, e_type, c_ctx, c_st, core_ctx, core_st, w));
         };
-        let Some(overlay) = SimpOverlay::from_state(rt, c_st, core_st) else {
+        let Some(overlay) = PureOverlay::from_state(rt, c_st, core_st) else {
             return rt.fallback_fn((e, e_type, c_ctx, c_st, core_ctx, core_st, w));
         };
         let orig_c_st = c_st.with_value(rt, |st| st.to_owned());
@@ -2828,7 +2828,7 @@ lean_rt::prim! {
         let Some(csimp_smap) = env::csimp_smap_in(rt, checked_env)? else {
             return rt.fallback_fn((decl_name_arg, c_ctx, c_st, core_ctx, core_st, w));
         };
-        let Some(overlay) = SimpOverlay::from_state(rt, c_st, core_st) else {
+        let Some(overlay) = PureOverlay::from_state(rt, c_st, core_st) else {
             return rt.fallback_fn((decl_name_arg, c_ctx, c_st, core_ctx, core_st, w));
         };
         let orig_c_st = c_st.with_value(rt, |st| st.to_owned());

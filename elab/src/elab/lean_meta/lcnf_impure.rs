@@ -19,7 +19,7 @@ use lean_rt::views::{
 use smallvec::SmallVec;
 
 use super::env::{self, Env};
-use super::lcnf_simp::{FVarMap, SimpOverlay};
+use super::lcnf_simp::{FVarMap, ImpureOverlay};
 use super::lend::Lend as _;
 use super::{lcnf_types, syntax, terms, MetaHost};
 
@@ -199,7 +199,7 @@ impl ImpureTypeConsts {
 }
 
 struct ToImpureCtx<'a, 'e> {
-    overlay: SimpOverlay,
+    overlay: ImpureOverlay,
     consts: ImpureTypeConsts,
     env_obj: Obj<Any>,
     checked_env: Env<'e>,
@@ -1182,7 +1182,7 @@ lean_rt::prim! {
             return rt.fallback_fn((decl, compiler_ctx, compiler_st, core_ctx, core_st, w));
         }
         let triv_ext = env::compiler::trivial_struct_ext(rt)?;
-        let Some(overlay) = SimpOverlay::from_state(rt, compiler_st, core_st) else {
+        let Some(overlay) = ImpureOverlay::from_state(rt, compiler_st, core_st) else {
             return rt.fallback_fn((decl, compiler_ctx, compiler_st, core_ctx, core_st, w));
         };
         let mut ctx = ToImpureCtx {
@@ -1292,7 +1292,7 @@ impl CoalesceRcBlock {
         }
     }
 
-    fn go(&mut self, overlay: &mut SimpOverlay, code: Ref<'_, LcnfCode>) -> ImpR<Obj<LcnfCode>> {
+    fn go(&mut self, overlay: &mut ImpureOverlay, code: Ref<'_, LcnfCode>) -> ImpR<Obj<LcnfCode>> {
         match code.view() {
             LcnfCodeView::Inc(c) => {
                 let fv = c.fvar_id();
@@ -1503,7 +1503,7 @@ lean_rt::prim! {
             LcnfDeclValueView::Code(c) => c.code().to_owned(),
             LcnfDeclValueView::Extern(_) => return Ok(Obj::<EstOut<Any, Any, LcnfDecl>>::ok(decl)),
         };
-        let Some(mut overlay) = SimpOverlay::from_state(rt, compiler_st, core_st) else {
+        let Some(mut overlay) = ImpureOverlay::from_state(rt, compiler_st, core_st) else {
             return rt.fallback_fn((decl, compiler_ctx, compiler_st, core_ctx, core_st, w));
         };
         let mut blk = CoalesceRcBlock::new();
@@ -1706,7 +1706,7 @@ fn requires_boxed_version<C: Core>(
 }
 
 struct ExplicitBoxingCtx<'a> {
-    overlay: SimpOverlay,
+    overlay: ImpureOverlay,
     consts: ImpureTypeConsts,
     env_obj: Obj<Any>,
     compiler_ctx: Ref<'a, LcnfCompilerContext>,
@@ -1790,7 +1790,7 @@ impl<'a> ExplicitBoxingCtx<'a> {
                 EstOutView::Ok(ok) => ok.field0().to_owned(),
                 EstOutView::Error(_) => return Err(ImpErr::Bail),
             };
-            let Some(reloaded) = SimpOverlay::from_state(rt, self.compiler_st, self.core_st) else {
+            let Some(reloaded) = ImpureOverlay::from_state(rt, self.compiler_st, self.core_st) else {
                 return Err(ImpErr::Bail);
             };
             self.overlay = reloaded;
@@ -2386,7 +2386,7 @@ impl<'a> ExplicitBoxingCtx<'a> {
 
 fn mk_boxed_version<C: Core>(
     rt: &mut Rt<H<C>>,
-    overlay: &mut SimpOverlay,
+    overlay: &mut ImpureOverlay,
     consts: &mut ImpureTypeConsts,
     sig: Ref<'_, LcnfSignature>,
 ) -> ImpR<Obj<LcnfDecl>> {
@@ -2474,7 +2474,7 @@ lean_rt::prim! {
                 }
                 LcnfDeclValueView::Code(c) => {
                     let code_obj = c.code().to_owned();
-                    let Some(overlay) = SimpOverlay::from_state(rt, compiler_st, core_st) else {
+                    let Some(overlay) = ImpureOverlay::from_state(rt, compiler_st, core_st) else {
                         compiler_st.modify(rt, |_| (orig_c_st, ()))?;
                         core_st.modify(rt, |_| (orig_core_st, ()))?;
                         return rt.fallback_fn((decls, compiler_ctx, compiler_st, core_ctx, core_st, w));
@@ -2540,7 +2540,7 @@ lean_rt::prim! {
         for d in &new_decls {
             let sig = d.borrow().to_signature();
             if requires_boxed_version(rt, &cur_env, sig)? {
-                let Some(mut overlay) = SimpOverlay::from_state(rt, compiler_st, core_st) else {
+                let Some(mut overlay) = ImpureOverlay::from_state(rt, compiler_st, core_st) else {
                     compiler_st.modify(rt, |_| (orig_c_st, ()))?;
                     core_st.modify(rt, |_| (orig_core_st, ()))?;
                     return rt.fallback_fn((decls, compiler_ctx, compiler_st, core_ctx, core_st, w));
