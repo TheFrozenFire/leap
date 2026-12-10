@@ -442,12 +442,48 @@ theorem OpenedBinders.mono {a a' : scope_backend.Storage} (hx : TermArenasExtend
     ∀ {args : List RawTerm} {p : Nat} {bs : List (U32 ⊕ (U32 × U32))} {ids : List U32}
       {zs : List (U32 × Option U32)},
       OpenedBinders (termCell a) args p bs ids zs → OpenedBinders (termCell a') args p bs ids zs := by
-  sorry
+  have hc : ∀ i x, termCell a i = some x → termCell a' i = some x := fun i x h => hx.cells i x h
+  intro args p bs
+  induction bs generalizing args p with
+  | nil =>
+    intro ids zs h
+    cases ids <;> cases zs <;> simp_all [OpenedBinders]
+  | cons b bs ih =>
+    intro ids zs h
+    cases ids with
+    | nil => cases zs <;> simp [OpenedBinders] at h
+    | cons i ids =>
+      cases zs with
+      | nil => simp [OpenedBinders] at h
+      | cons z zs =>
+        obtain ⟨hi, hb, hrest⟩ := h
+        refine ⟨hi, ?_, ih hrest⟩
+        cases b with
+        | inl t =>
+          obtain ⟨hz, rt, h1, h2⟩ := hb
+          exact ⟨hz, rt, h1.mono hc, h2.mono hc⟩
+        | inr tv =>
+          obtain ⟨rt, rv, v1, hz, h1, h2, h3, h4⟩ := hb
+          exact ⟨rt, rv, v1, hz, h1.mono hc, h2.mono hc, h3.mono hc, h4.mono hc⟩
 
 theorem peelWrittenBinders_mono {a a' : scope_backend.Storage} (hx : TermArenasExtend a a') :
     ∀ (k : Nat) (e : U32) {r}, peelWrittenBinders (termCell a) k e = some r →
       peelWrittenBinders (termCell a') k e = some r := by
-  sorry
+  intro k
+  induction k with
+  | zero => intro e r h; simpa [peelWrittenBinders] using h
+  | succ k ih =>
+    intro e r h
+    simp only [peelWrittenBinders] at h ⊢
+    cases hn : termCell a e.val with
+    | none => simp [hn] at h
+    | some nd =>
+      rw [hx.cells _ _ hn]
+      rw [hn] at h
+      cases nd <;> simp only at h ⊢
+      all_goals first
+        | (obtain ⟨x, hx', rfl⟩ := Option.map_eq_some_iff.mp h; rw [ih _ hx']; rfl)
+        | exact h
 
 theorem peelWrittenBinders_lam {nodes : Nat → Option expr_ast.Node} {e t b body : U32} {k : Nat}
     {bs : List (U32 ⊕ (U32 × U32))} (hc : nodes e.val = some (.Lam t b))

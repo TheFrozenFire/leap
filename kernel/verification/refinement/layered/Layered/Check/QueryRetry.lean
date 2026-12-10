@@ -171,7 +171,14 @@ private theorem nodeBelow_back {nb na : scope_backend.Storage} (hx : TermArenasE
     {raw : RawTerm} (hr : RawTermDenotes (termCell nb) root raw) {e : U32}
     (h : NodeBelow (termCell na) root e) :
     NodeBelow (termCell nb) root e ∧ ∃ re, RawTermDenotes (termCell nb) e re := by
-  sorry
+  induction h with
+  | root => exact ⟨.root, raw, hr⟩
+  | child hb hn hc ih =>
+    obtain ⟨hb', re, hre⟩ := ih
+    obtain ⟨y, hy⟩ : ∃ y, termCell nb _ = some y := by cases hre <;> exact ⟨_, ‹_›⟩
+    rw [hx.cells _ _ hy] at hn
+    cases hn
+    exact ⟨.child hb' hy hc, RawTermDenotes.child_raw hre hy hc⟩
 
 /-- The roots of a declared row are closed terms. -/
 theorem EnvOK.root_closed {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
@@ -195,26 +202,100 @@ theorem EnvOK.root_closed {t : term.Terms} {ev : env.Environment} {ctx : synthet
 theorem DeclsClosed.grow {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {rows : U32 → Option env.Decl} (h : DeclsClosed t ev) (hE : EnvOK t ev ctx rows)
     (hx : TermArenasExtend t.scope t'.scope) : DeclsClosed t' ev := by
-  sorry
+  have hroot : ∀ m d, lookupDeclInMap ev.decls m = Result.ok (some d) → ∀ root ∈ declRoots d,
+      ∃ raw, RawTermDenotes (termCell t.scope) root raw := fun m d hd root hr =>
+    let ⟨raw, hraw, _⟩ := hE.root_closed hd hr
+    ⟨raw, hraw⟩
+  have hback : ∀ m d, lookupDeclInMap ev.decls m = Result.ok (some d) → ∀ root ∈ declRoots d, ∀ e x,
+      NodeBelow (termCell t'.scope) root e → termCell t'.scope e.val = some x →
+      NodeBelow (termCell t.scope) root e ∧ termCell t.scope e.val = some x := by
+    intro m d hd root hr e x hb hc
+    obtain ⟨raw, hraw⟩ := hroot m d hd root hr
+    obtain ⟨hb', re, hre⟩ := nodeBelow_back hx hraw hb
+    obtain ⟨y, hy⟩ : ∃ y, termCell t.scope e.val = some y := by cases hre <;> exact ⟨_, ‹_›⟩
+    rw [hx.cells _ _ hy] at hc
+    cases hc
+    exact ⟨hb', hy⟩
+  refine ⟨h.partialShape, fun m d hd root hr n hn => ?_, h.blockMeta, fun m d hd root hr e k hb hc => ?_,
+    fun m d hd root hr e x hb hc => ?_⟩
+  · obtain ⟨raw, hraw⟩ := hroot m d hd root hr
+    exact h.consts m d hd root hr n (constReach_back hx hn hraw)
+  · obtain ⟨hb', hc'⟩ := hback m d hd root hr e _ hb hc
+    exact h.nat m d hd root hr e k hb' hc'
+  · obtain ⟨hb', hc'⟩ := hback m d hd root hr e _ hb hc
+    exact h.str m d hd root hr e x hb' hc'
 
 /-! ### The request of a pass -/
+
+private theorem keep_native {s s' : nbe.Store} {k : nbe.Known}
+    (h : nbe.Store.keep_verdicts_for s k = Result.ok s') :
+    s'.native = s.native ∨ s'.native.contents.entries = [] := by
+  unfold nbe.Store.keep_verdicts_for at h
+  obtain ⟨b, -, h⟩ := bind_eq_ok h
+  split at h
+  · obtain ⟨hm, hhm, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    right
+    simp only [std.collections.hash.map.HashMap.clear] at hhm
+    cases Result.ok_injective hhm
+    rfl
+  · cases Result.ok_injective h
+    exact .inl rfl
+
+private theorem engine_new_store {t : term.Terms} {frozen : Option term.Frozen} {ev : env.Environment}
+    {ctx : synthetic.Context} {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ partial_ : Bool}
+    {en : nbe.Engine}
+    (h : nbe.Engine.new t frozen ev ctx s params unsafe_ partial_ = Result.ok en) :
+    en.wanted = none ∧ (en.s.native = s.native ∨ en.s.native.contents.entries = []) := by
+  unfold nbe.Engine.new at h
+  unwind h using [keep_native]
+  all_goals
+    subst_pairs
+    cases Result.ok_injective h
+    refine ⟨rfl, ?_⟩
+    first
+      | assumption
+      | (simp_all; done)
+      | (rcases ‹_ ∨ _› with h1 | h1 <;> simp_all)
 
 /-- A fresh engine requests no native operation. -/
 theorem engine_new_wanted {t : term.Terms} {frozen : Option term.Frozen} {ev : env.Environment}
     {ctx : synthetic.Context} {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ partial_ : Bool} {en : nbe.Engine}
     (h : nbe.Engine.new t frozen ev ctx s params unsafe_ partial_ = Result.ok en) : en.wanted = none := by
-  sorry
+  exact (engine_new_store h).1
 
 theorem QueryChecker.wanted {ev : env.Environment} {params : alloc.vec.Vec U32} {t : term.Terms} {s : nbe.Store}
     {ck : check.Checker} (hq : QueryChecker ev params t s ck) : ck.en.wanted = none := by
-  sorry
+  obtain ⟨v, ck0, -, hck, rfl⟩ := hq
+  unfold check.Checker.new check.Checker.with_safety at hck
+  obtain ⟨s1, -, hck⟩ := bind_eq_ok hck
+  obtain ⟨e, he, hck⟩ := bind_eq_ok hck
+  cases Result.ok_injective hck
+  exact (engine_new_store he).1
 
 /-- A query pass starts with the verdict map it is given, or with an empty one. -/
 theorem QueryChecker.receipts {ev : env.Environment} {params : alloc.vec.Vec U32} {t : term.Terms}
     {s : nbe.Store} {ck : check.Checker} (hq : QueryChecker ev params t s ck)
     (hv : VerdictsOK t ev synthetic.Context.LIVE s.native) :
     VerdictsOK t ev synthetic.Context.LIVE ck.en.s.native := by
-  sorry
+  obtain ⟨v, ck0, -, hck, rfl⟩ := hq
+  unfold check.Checker.new check.Checker.with_safety at hck
+  obtain ⟨s1, hs1, hck⟩ := bind_eq_ok hck
+  obtain ⟨e, he, hck⟩ := bind_eq_ok hck
+  cases Result.ok_injective hck
+  have hn1 : s1.native = s.native := by
+    unfold nbe.Store.new_local_context at hs1
+    obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+    obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+    obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+    cases Result.ok_injective hs1
+    rfl
+  rcases (engine_new_store he).2 with h | h
+  · intro m hm
+    exact hv m (by rw [← hn1, ← h]; exact hm)
+  · intro m hm
+    rw [h] at hm
+    cases hm
 
 theorem checker_local_wanted {c c' : check.Checker} {ty x : U32} {val binder : Option U32}
     (h : check.Checker.local c ty val binder = Result.ok (x, c')) : c'.en.wanted = c.en.wanted := by
