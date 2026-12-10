@@ -308,7 +308,124 @@ theorem validate_all_loop_deps (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
         (∀ c, ConstReach (termCell inp.t.scope) d.ty c → Declared inp c) ∧
         ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val, ∀ c,
           ConstReach (termCell inp.t.scope) r.rhs c → Declared inp c := by
-  sorry
+  partial_induct inductive.validate_all_loop0
+  intro loop ih it inp res h hok hrows hsok hlw hinst hdc
+  obtain ⟨⟨o, it1⟩, hnext, h⟩ := bind_eq_ok h
+  unfold std.collections.hash.set.IntoIter.Insts.CoreIterTraitsIteratorIterator.next at hnext
+  split at hnext
+  · rename_i hrem
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+    cases Result.ok_injective h
+    exact ⟨⟨rfl, fun _ => rfl⟩, hdc, fun _ _ _ _ hm => hm, fun n hn => by simp [hrem] at hn⟩
+  rename_i x xs hrem
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+  simp only [env.Environment.impl.decls, alloc.sync.Arc.deref, lift, bind_ok] at h
+  obtain ⟨o1, ho1, h⟩ := bind_eq_ok h
+  have hx := hrows.map x
+  unfold lookupDeclInMap at hx
+  rw [hx] at ho1
+  cases Result.ok_injective ho1
+  cases hrx : rows x with
+  | none =>
+    simp only [hrx, core.option.Option.ok_or_else] at h
+    unwind h
+    all_goals (cases Result.ok_injective h; cases hok)
+  | some val =>
+  simp only [hrx, core.option.Option.ok_or_else, bind_ok, alloc.sync.Arc.clone] at h
+  obtain ⟨⟨r1, input1⟩, hdep, h⟩ := bind_eq_ok h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases r1 with
+  | Err e => cases Result.ok_injective h; cases hok
+  | Ok u =>
+  cases u
+  obtain ⟨h1t, h1e, h1v, h1r, hdc1, hreach1, -⟩ := dep_ok hsok.terms.store hdc hdep
+  try dsimp only at h
+  obtain ⟨sk, hsk, h⟩ := bind_eq_ok h
+  have hskr : ∀ q, sk = Sum.inr q → q.1 ≠ .Ok () := by
+    intro q hq
+    subst hq
+    split at hsk
+    · obtain ⟨_, _, hsk⟩ := bind_eq_ok hsk
+      obtain ⟨s1, hs1, hsk⟩ := bind_eq_ok hsk
+      split at hsk
+      · cases Result.ok_injective hsk
+      · cases Result.ok_injective hsk
+        exact (validate_rules_frame _ _ _ hs1).2 _ rfl
+    · cases Result.ok_injective hsk
+  have hsk' : ∀ p, sk = Sum.inl p → DepClosed p.1 ∧ p.1.t = inp.t ∧ p.1.env = inp.env ∧
+      p.1.views = inp.views ∧ p.1.recording_deps = input1.recording_deps ∧
+      (input1.recording_deps = false → p.1.stream_memo = input1.stream_memo) ∧ p.2 = ⟨xs⟩ ∧
+      (∀ np ni nm nmin rules k ind, val.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val, ∀ c,
+        ConstReach (termCell inp.t.scope) r.rhs c → Declared inp c) ∧
+      ∀ a : scope_backend.Storage, TermStoreWF a → TermArenasExtend a inp.t.scope →
+        (∀ np ni nm nmin rules k ind, val.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val,
+          ∃ raw, RawTermDenotes (termCell a) r.rhs raw) →
+        MarksBelow input1 (termLen a) → MarksBelow p.1 (termLen a) := by
+    intro p hp
+    subst hp
+    split at hsk
+    · rename_i i i1 i2 i3 rules b i4 hk
+      obtain ⟨it2, hit2, hsk⟩ := bind_eq_ok hsk
+      obtain ⟨s1, hs1, hsk⟩ := bind_eq_ok hsk
+      split at hsk
+      · cases Result.ok_injective hsk
+        simp only [SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter, core.slice.Slice.iter]
+          at hit2
+        cases Result.ok_injective hit2
+        obtain ⟨hdc2, ht2, he2, hv2, hr2, hdg2, hall, hmk2⟩ :=
+          validate_rules_deps _ _ _ hs1 _ rfl (by rw [h1t]; exact hsok.terms.store) hdc1
+        refine ⟨hdc2, ht2.trans h1t, he2.trans h1e, hv2.trans h1v, hr2, hdg2, rfl,
+          fun np ni nm nmin rules' k ind hk' r hr c hc => ?_,
+          fun a hwa hxa hroots hm => hmk2 a hwa (by rw [h1t]; exact hxa)
+            (fun r hr => hroots _ _ _ _ _ _ _ hk r (by simp only [sliceRest, List.drop_zero] at hr; exact hr)) hm⟩
+        rw [hk] at hk'
+        cases hk'
+        exact (declared_congr h1v h1e).mp (hall r hr c (by rw [h1t]; exact hc))
+      · cases Result.ok_injective hsk
+    · rename_i hne
+      cases Result.ok_injective hsk
+      exact ⟨hdc1, h1t, h1e, h1v, rfl, fun _ => rfl, rfl,
+        fun np ni nm nmin rules k ind hk' => absurd hk' (hne _ _ _ _ _ _ _), fun _ _ _ _ hm => hm⟩
+  split at h
+  · rename_i p
+    obtain ⟨input2, iter2⟩ := p
+    obtain ⟨hdc2, ht2, he2, hv2, hr2, hdg2, hiter, hrules, hmk2⟩ := hsk' _ rfl
+    subst hiter
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨ctx3, hcap, h⟩ := bind_eq_ok h
+    obtain ⟨⟨r2, t2⟩, hval, h⟩ := bind_eq_ok h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h hval
+    cases r2 with
+    | Err e => cases Result.ok_injective h; cases hok
+    | Ok _ =>
+    try dsimp only at h
+    obtain ⟨hok3, hlw3, hinst3, hxN3, -⟩ :=
+      hbv _ _ _ _ _ _ hval (by rw [ht2]; exact hsok) (by rw [ht2]; exact hlw) (by rw [ht2]; exact hinst)
+    have hdc3 : DepClosed { input2 with t := t2 } :=
+      DepClosed.grow hdc2 (by rw [ht2]; exact hsok) hxN3 (fun n hn => (declared_congr rfl rfl).mpr hn) rfl rfl rfl
+    obtain ⟨⟨hrR, hdgR⟩, hdcR, hmkR, hrest⟩ :=
+      ih _ _ _ h hok (show EnvRows input2.env rows by rw [he2]; exact hrows) hok3 hlw3 hinst3 hdc3
+    have hx' : TermArenasExtend inp.t.scope t2.scope := by rw [← ht2]; exact hxN3
+    have hD : ∀ c, Declared ({ input2 with t := t2 } : parse.Input) c → Declared inp c := fun c hc =>
+      (declared_congr hv2 he2).mp ((declared_congr rfl rfl).mp hc)
+    have hxmem : x ∈ it.remaining := by rw [hrem]; exact List.mem_cons_self
+    refine ⟨⟨hrR.trans (hr2.trans h1r), fun h0 => (hdgR (hr2.trans (h1r.trans h0))).trans
+        ((hdg2 (h1r.trans h0)).trans (check_dependencies_memo h0 hdep))⟩,
+      hdcR, fun a hwa hxa hroots hm => hmkR a hwa (hxa.trans hx')
+      (fun n hn d hd => hroots n (by rw [hrem]; exact List.mem_cons_of_mem _ hn) d hd)
+      (hmk2 a hwa hxa (hroots x hxmem val hrx).2
+        (MarksBelow.of_dep hsok.terms.store hwa hdc hxa (hroots x hxmem val hrx).1 hm hdep)), ?_⟩
+    intro n hn d hd
+    simp only [hrem, List.mem_cons] at hn
+    rcases hn with rfl | hn
+    · rw [hrx] at hd
+      cases hd
+      exact ⟨hreach1, hrules⟩
+    · obtain ⟨a1, a2⟩ := hrest n hn d hd
+      exact ⟨fun c hc => hD c (a1 c (ConstReach.mono hx' hc)),
+        fun np ni nm nmin rules k ind hk r hr c hc => hD c (a2 np ni nm nmin rules k ind hk r hr c (ConstReach.mono hx' hc))⟩
+  · cases Result.ok_injective h
+    exact absurd hok (hskr _ rfl)
 
 /-- `inductive::validate_all` (`inductive.rs:820-836`): the type of every name of `used`, and every rule
 right-hand side of a recursor among them, names only constants declared in the input it starts from. -/
