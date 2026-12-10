@@ -253,7 +253,7 @@ theorem check_block_nested_ok (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsVali
   obtain ⟨store, taken, after, checked, htake, hafter, hout, henv, _, _, input3, recnames, out4,
     decls, recursive, reflexive, nested, res, ils, checks4, i0, hi0, _, _, _, _, _, _, hlen, _,
     ht3, _, hnames3, henv3, _, hcache3, htotal3, hroute3, hholder3, hbase3, hnt3, hgood3, _,
-    hok3, hlw3, hinst3, hxN3, hxL3, ⟨input1, hframe, hreserve⟩, hgen, hflat, htail, ⟨used, metadata, hmeta, hval, _⟩, G, hinv⟩ :=
+    hok3, hlw3, hinst3, hxN3, hxL3, ⟨input1, hframe, hreserve⟩, hgen, hflat, htail, ⟨used, metadata, hmeta, hval, _⟩, ⟨G, hinv⟩, _⟩ :=
     check_block_generated_ok hRA hbv vf hokI hlwI hinstI hEI hKI cached hclosed names route
       checks base hntI hcI hnp h
   have screenResult : ∃ screen, inductive.may_have_nested input3 (alloc.vec.Vec.deref inds)
