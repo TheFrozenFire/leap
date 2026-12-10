@@ -1,5 +1,6 @@
 import Layered.Stateful.Phys
 import Layered.Nbe.Physical.EngineTermsFrame
+import Layered.Nbe.LookupPeelBE
 
 /-!
 # Term handles the evaluator keeps in range
@@ -251,6 +252,13 @@ instance : KeepsPhys nbe.Pi := ⟨fun t p => match p with
 instance : KeepsPhys nbe.reduction.ReductionCheckpoint :=
   ⟨fun t cp => ∀ (i : Nat) (slot : nbe.Slot), cp.vals.val[i]? = some slot → ValTermsIn (termLen t.scope) slot.val⟩
 instance : KeepsPhys nbe.reduction.Evaluation := ⟨fun t ev => ev.expr.val < termLen t.scope⟩
+/-- A conversion closure keeps its engine; a function rebuilding it from a kept closure keeps it too. -/
+instance : KeepsPhys nbe.Engine.conv_lambdas.closure := ⟨fun t c => KeepsPhys.keeps t c.2.2.1⟩
+instance : KeepsPhys nbe.Engine.conv_pis.closure := ⟨fun t c => KeepsPhys.keeps t c.2.2.1⟩
+instance : KeepsPhys (nbe.Engine.conv_lambdas.closure → nbe.Engine.conv_lambdas.closure) :=
+  ⟨fun t f => ∀ c, KeepsPhys.keeps t c → KeepsPhys.keeps t (f c)⟩
+instance : KeepsPhys (nbe.Engine.conv_pis.closure → nbe.Engine.conv_pis.closure) :=
+  ⟨fun t f => ∀ c, KeepsPhys.keeps t c → KeepsPhys.keeps t (f c)⟩
 instance {α β : Type} [KeepsPhys α] [KeepsPhys β] : KeepsPhys (α × β) :=
   ⟨fun t p => KeepsPhys.keeps t p.1 ∧ KeepsPhys.keeps t p.2⟩
 instance {α β : Type} [KeepsPhys α] [KeepsPhys β] : KeepsPhys (α ⊕ β) :=
@@ -355,36 +363,42 @@ theorem failure_error_fact (t : term.Terms) {e : error_ast.Error error.Diagnosti
   cases Result.ok_injective h
   exact he
 
+/-- A packed cell read through an engine view is the store's cell at that handle. -/
+theorem view_packed_cell {t : term.Terms} {v : nbe.View} {e : U32} {p : scope_backend.PackedNode}
+    (h : nbe.View.impl.packed v e = .ok p) (hv : KeepsPhys.keeps t v) (ht : TermsPhysOK t) :
+    arenaCell t.scope.packed e.val = some p := by
+  obtain ⟨hvt, -, hpre, -⟩ := hv
+  have hwf := ht.store.terms.store.packed
+  unfold nbe.View.impl.packed at h
+  simp only [lift, bind_ok] at h
+  obtain ⟨o, ho, h⟩ := bind_eq_ok h
+  unfold core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice at ho
+  dsimp only at ho
+  unfold core.slice.index.Usize.get at ho
+  have ho' := (Result.ok_injective ho).symm
+  cases o with
+  | none =>
+    rw [hvt] at h
+    unfold scope_backend.Storage.packed_ref at h
+    simp only [lift, bind_ok] at h
+    have := arenaCell_of_index h
+    rwa [cast_usize_val] at this
+  | some q =>
+    cases Result.ok_injective h
+    rw [Slice.getElem?_Usize_eq, cast_usize_val] at ho'
+    rw [arenaCell_eq_vals hwf]
+    obtain ⟨rest, hrest⟩ := hpre
+    rw [← hrest, List.getElem?_append_left]
+    · exact ho'.symm
+    · exact (List.getElem?_eq_some_iff.mp ho'.symm).1
+
 /-- A packed cell read through an engine view is a cell of the store, at a handle in range. -/
 theorem view_packed_fact (t : term.Terms) {v : nbe.View} {e : U32} {p : scope_backend.PackedNode}
     (h : nbe.View.impl.packed v e = .ok p) (hv : KeepsPhys.keeps t v) (ht : TermsPhysOK t) :
     e.val < termLen t.scope ∧ KeepsPhys.keeps t p := by
-  obtain ⟨hvt, -, hpre, -⟩ := hv
-  have hwf := ht.store.terms.store.packed
-  have hcell : arenaCell t.scope.packed e.val = some p := by
-    unfold nbe.View.impl.packed at h
-    simp only [lift, bind_ok] at h
-    obtain ⟨o, ho, h⟩ := bind_eq_ok h
-    unfold core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice at ho
-    dsimp only at ho
-    unfold core.slice.index.Usize.get at ho
-    have ho' := (Result.ok_injective ho).symm
-    cases o with
-    | none =>
-      rw [hvt] at h
-      unfold scope_backend.Storage.packed_ref at h
-      simp only [lift, bind_ok] at h
-      have := arenaCell_of_index h
-      rwa [cast_usize_val] at this
-    | some q =>
-      cases Result.ok_injective h
-      rw [Slice.getElem?_Usize_eq, cast_usize_val] at ho'
-      rw [arenaCell_eq_vals hwf]
-      obtain ⟨rest, hrest⟩ := hpre
-      rw [← hrest, List.getElem?_append_left]
-      · exact ho'.symm
-      · exact (List.getElem?_eq_some_iff.mp ho'.symm).1
-  exact ⟨ArenaWF.some_lt hwf hcell, ⟨e.val, hcell⟩, packedChildrenIn_of_cell ht.store.terms hcell⟩
+  have hcell := view_packed_cell h hv ht
+  exact ⟨ArenaWF.some_lt ht.store.terms.store.packed hcell, ⟨e.val, hcell⟩,
+    packedChildrenIn_of_cell ht.store.terms hcell⟩
 
 /-- Every slot of a value vector holds term handles in range. -/
 @[reducible] def VecTermsIn (v : alloc.vec.Vec nbe.Slot) (sc : scope_backend.Storage) : Prop :=
@@ -454,6 +468,184 @@ theorem slot_index_fact (t : term.Terms) {v : alloc.vec.Vec nbe.Slot} {i : Usize
     (hv : VecTermsIn v t.scope) : ValTermsIn (termLen t.scope) s.val :=
   hv i.val s (Layered.Nbe.vec_index h)
 
+private theorem slice_get_usize_val {α : Type} {s : Slice α} {i : Usize} {o : Option α}
+    (h : core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice α) s i = .ok o) :
+    o = s.val[i.val]? := by
+  unfold core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice at h
+  dsimp only at h
+  unfold core.slice.index.Usize.get at h
+  exact (Result.ok_injective h).symm
+
+/-- A binder read from an engine's locals stack holds handles in range. -/
+theorem locals_get_fact (t : term.Terms) {l : alloc.vec.Vec (U32 × Option U32)} {i : Usize}
+    {p : U32 × Option U32}
+    (h : core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice (U32 × Option U32))
+      (alloc.vec.Vec.deref l) i = .ok (some p))
+    (hl : LocalsIn l t.scope) :
+    p.1.val < termLen t.scope ∧ ∀ v, p.2 = some v → v.val < termLen t.scope :=
+  hl p (List.mem_of_getElem? (i := i.val) (by
+    have := (slice_get_usize_val h).symm
+    simpa [alloc.vec.Vec.deref] using this))
+
+/-- A slot rewritten in place through `index_mut` keeps its value, and so its handles. -/
+theorem vecTermsIn_index_mut_update {s : nbe.Store} {sc : scope_backend.Storage} {i : Usize}
+    {x y : nbe.Slot} {back : nbe.Slot → alloc.vec.Vec nbe.Slot}
+    (h : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice nbe.Slot) s.vals i = .ok (x, back))
+    (hs : StoreTermsIn s sc) (hy : y.val = x.val) : VecTermsIn (back y) sc :=
+  VecTermsIn.update hs.1 h hy
+
+/-- Pushing a local whose value is in range keeps the store's locals in range. -/
+theorem locals_push_in {sc : scope_backend.Storage} {s : nbe.Store} {li : nbe.LocalInfo}
+    {v' : alloc.vec.Vec nbe.LocalInfo}
+    (hp : alloc.vec.Vec.push s.locals li = .ok v') (hs : StoreTermsIn s sc)
+    (hli : ∀ x, li.value = some x → x.val < termLen sc) :
+    ∀ (i : Nat) (li' : nbe.LocalInfo), v'.val[i]? = some li' →
+      ∀ v, li'.value = some v → v.val < termLen sc := by
+  have hv : v'.val = s.locals.val ++ [li] := by
+    unfold alloc.vec.Vec.push at hp
+    dsimp only at hp
+    split at hp
+    · cases Result.ok_injective hp; simp [alloc.vec.Vec.from, alloc.vec.Vec.val, Slice.from_val]
+    · simp at hp
+  intro i li' hi
+  rw [hv] at hi
+  by_cases hlt : i < s.locals.val.length
+  · rw [List.getElem?_append_left hlt] at hi
+    exact hs.2 i li' hi
+  · rw [List.getElem?_append_right (Nat.le_of_not_lt hlt)] at hi
+    have : li' = li := by
+      rcases hk : i - s.locals.val.length with _ | k
+      · rw [hk] at hi; simpa using hi.symm
+      · rw [hk] at hi; simp at hi
+    subst this
+    exact hli
+
+/-- A packed node's kind read through `PackedNode::kind`. -/
+theorem packed_kind_fact (_t : term.Terms) {p : scope_backend.PackedNode} {pk : scope_backend.PackedKind}
+    (h : scope_backend.PackedNode.impl.kind p = .ok pk) : p.kind = pk := by
+  unfold scope_backend.PackedNode.impl.kind at h
+  exact Result.ok_injective h
+
+/-- A packed node's two children read through `PackedNode::binary`. -/
+theorem packed_binary_fact (_t : term.Terms) {p : scope_backend.PackedNode} {d b : U32}
+    (h : scope_backend.PackedNode.binary p = .ok (d, b)) : p.a = d ∧ p.b = b := by
+  unfold scope_backend.PackedNode.binary at h
+  cases Result.ok_injective h
+  exact ⟨rfl, rfl⟩
+
+/-- Every entry of a slice is a term handle below `N`. -/
+def SliceIn (N : Nat) (s : Slice U32) : Prop := ∀ y ∈ s.val, y.val < N
+
+theorem SliceIn.mem {N : Nat} {s : Slice U32} {y : U32} (h : SliceIn N s) (hy : y ∈ s.val) :
+    y.val < N :=
+  h y hy
+
+/-- The first `n` entries of a spine buffer are term handles below `N`. -/
+def BufIn (N : Nat) (buf : Std.Array U32 16#usize) (n : Nat) : Prop :=
+  ∀ j < n, ∀ y, buf.val[j]? = some y → y.val < N
+
+theorem BufIn.zero {N : Nat} {buf : Std.Array U32 16#usize} : BufIn N buf 0 :=
+  fun _ hj => absurd hj (Nat.not_lt_zero _)
+
+theorem BufIn.mono {N : Nat} {buf : Std.Array U32 16#usize} {m n : Nat} (h : BufIn N buf m)
+    (hnm : n ≤ m) : BufIn N buf n :=
+  fun j hj => h j (by omega)
+
+/-- Writing a handle in range just past a spine buffer's prefix in range extends the prefix. -/
+theorem array_update_bufIn_fact (t : term.Terms) {buf buf' : Std.Array U32 16#usize} {i : Usize}
+    {x : U32} (h : Std.Array.update buf i x = .ok buf') (hx : x.val < termLen t.scope)
+    (hpre : BufIn (termLen t.scope) buf i.val) : BufIn (termLen t.scope) buf' (i.val + 1) := by
+  unfold Std.Array.update at h
+  split at h
+  · simp at h
+  · cases Result.ok_injective h
+    intro j hj y hy
+    simp only [Std.Array.from_val] at hy
+    rw [List.getElem?_set] at hy
+    split at hy
+    · rename_i hji
+      split at hy
+      · cases hy; exact hx
+      · cases hy
+    · exact hpre j (by omega) y hy
+
+/-- The node shape the application spine walk sees at a packed cell. -/
+def spineShape (p : scope_backend.PackedNode) : expr_ast.Node :=
+  match p.kind with
+  | .App => .App p.a p.b
+  | _ => .Bound p.a
+
+/-- A world whose nodes are the spine shapes of a term store's packed cells. -/
+noncomputable def spineWorld (t : term.Terms) (k : nbe.Known) : Layered.Nbe.World where
+  node x := (arenaCell t.scope.packed x.val).map spineShape
+  srcLevel _ := none
+  level _ := none
+  decl _ := none
+  known := k
+  natOp _ := none
+  authorized _ := True
+
+theorem spineShape_app {p : scope_backend.PackedNode} {f a : U32} (h : spineShape p = .App f a) :
+    p.kind = .App ∧ f = p.a ∧ a = p.b := by
+  unfold spineShape at h
+  split at h
+  · rename_i hk; cases h; exact ⟨hk, rfl, rfl⟩
+  · cases h
+
+theorem peelApps_spine_in {t : term.Terms} {k : nbe.Known} (ht : TermsPhysOK t) :
+    ∀ {e head : U32} {xs : List U32}, Layered.Nbe.PeelApps (spineWorld t k) e head xs →
+      ∀ y ∈ xs, y.val < termLen t.scope := by
+  intro e head xs hp
+  induction hp with
+  | refl _ => intro y hy; cases hy
+  | step hn _ ih =>
+    intro y hy
+    rcases List.mem_cons.mp hy with rfl | hy
+    · simp only [spineWorld, Option.map_eq_some_iff] at hn
+      obtain ⟨p, hc, hs⟩ := hn
+      obtain ⟨hk, -, rfl⟩ := spineShape_app hs
+      exact ((packedChildrenIn_of_cell ht.store.terms hc).1 hk).2
+    · exact ih y hy
+
+/-- The arguments `View::peel_apps_from` collects are term handles in range, when the buffered
+prefix it starts from is. -/
+theorem peel_args_fact (t : term.Terms) {vw : nbe.View} {e head : U32} {n : Usize}
+    {p : scope_backend.PackedNode} {buf : Std.Array U32 16#usize}
+    {spill : alloc.vec.Vec U32} {args : Slice U32} {rest : Std.Array U32 16#usize × alloc.vec.Vec U32}
+    (h : nbe.View.peel_apps_from vw e n buf spill = .ok ((head, p, args), rest))
+    (hv : KeepsPhys.keeps t vw) (ht : TermsPhysOK t) (hspill : spill = alloc.vec.Vec.new U32)
+    (hn : n.val ≤ 16)
+    (hbuf : BufIn (termLen t.scope) buf n.val) :
+    SliceIn (termLen t.scope) args := by
+  have hpacked : ∀ x pn, nbe.View.impl.packed vw x = .ok pn →
+      ∃ nd, (spineWorld t vw.known).node x = some nd ∧
+        (pn.kind = .App → nd = .App pn.a pn.b) ∧
+        (pn.kind ≠ .App → ∀ f a, nd ≠ .App f a) := by
+    intro x pn hx
+    refine ⟨spineShape pn, by simp [spineWorld, view_packed_cell hx hv ht], fun hk => ?_, fun hk f a hfa => ?_⟩
+    · simp [spineShape, hk]
+    · exact hk (spineShape_app hfa).1
+  obtain ⟨buf1, spill1⟩ := rest
+  have hspill' : spill.val = [] := by subst hspill; rfl
+  obtain ⟨extra, hargs, hpeel, -⟩ := Layered.Nbe.view_peel_apps_from_spec hpacked hspill' hn h
+  intro y hy
+  rw [hargs] at hy
+  rcases List.mem_append.mp hy with hy | hy
+  · obtain ⟨j, hj, hjy⟩ := List.getElem_of_mem hy
+    have hjn : j < n.val := by simp at hj; omega
+    exact hbuf j hjn y (by rw [List.getElem?_eq_getElem (by simp at hj ⊢; omega)]; simp [← hjy])
+  · exact peelApps_spine_in ht hpeel y hy
+
+/-- An element read from a slice is a member of it. -/
+theorem slice_index_mem_fact (_t : term.Terms) {α : Type} {sl : Slice α} {i : Usize} {x : α}
+    (h : Slice.index_usize sl i = .ok x) : x ∈ sl.val := by
+  unfold Slice.index_usize at h
+  split at h
+  · exact (vis_not_ok h).elim
+  · rename_i y hy
+    cases Result.ok_injective h
+    exact List.mem_of_getElem? (by simpa using hy)
+
 /-- A packed kind test that answers `true` identifies the kinds. -/
 theorem packed_kind_eq_fact (_t : term.Terms) {a b : scope_backend.PackedKind}
     (h : scope_backend.PackedKind.Insts.CoreCmpPartialEqPackedKind.eq a b = .ok true) : a = b := by
@@ -474,6 +666,13 @@ theorem result_map_ty_fact (t : term.Terms) {a : core.result.Result nbe.V nbe.Fa
     unfold nbe.Ty.Value.Insts.CoreOpsFunctionFnOnceTupleVTy nbe.Ty.Value.Insts.CoreOpsFunctionFnOnceTupleVTy.call_once at hy
     cases Result.ok_injective hy
     trivial
+
+/-- A packed kind test identifies the kinds, or answered `false`. -/
+theorem packed_kind_eq_or_fact (_t : term.Terms) {a b : scope_backend.PackedKind} {r : Bool}
+    (h : scope_backend.PackedKind.Insts.CoreCmpPartialEqPackedKind.eq a b = .ok r) : a = b ∨ r = false := by
+  cases r with
+  | false => exact .inr rfl
+  | true => exact .inl (packed_kind_eq_fact _t h)
 
 theorem keeps_pair {α β : Type} [KeepsPhys α] [KeepsPhys β] (t : term.Terms) (a : α) (b : β) :
     KeepsPhys.keeps t (a, b) ↔ KeepsPhys.keeps t a ∧ KeepsPhys.keeps t b :=
@@ -524,13 +723,46 @@ them to be in range. -/
 def physHandleTable : List (Name × List Nat) :=
   [(``nbe.diagnostic.Engine.replace_invalid_proj, [2]),
    (`Proof.Core.source_sort_level, [3]),
-   (`Proof.Core.check_argument, [1, 3])]
+   (`Proof.Core.check_argument, [1, 3]),
+   (`Proof.Core.infer_compound, [3]),
+   (`Proof.Core.infer_compound_loop1, [3, 9]),
+   (`Proof.Core.infer_compound_loop1_loop1, [3, 9, 20]),
+   (`Proof.Core.infer_compound_loop1_loop2, [3, 9, 20]),
+   (``nbe.Engine.infer_compound_loop1_loop0, [15])]
+
+/-- The `U32` components, by position in the returned tuple, that a function returns as term
+handles: its frame concludes they are in range. -/
+def physOutHandleTable : List (Name × List Nat) :=
+  [(``nbe.Engine.infer_compound_loop1_loop0, [1])]
+
+/-- The `k`-th component of a right-nested tuple. -/
+def physTupleProj (e : Expr) (k : Nat) : MetaM Expr := do
+  let mut e := e
+  for _ in [:k] do e ← mkAppM ``Prod.snd #[e]
+  if (← whnfR (← inferType e)).isAppOf ``Prod then mkAppM ``Prod.fst #[e] else pure e
+
+/-- The range premise of a handle argument: a `U32` below `len`, an optional `U32` below `len` when
+present, or a slice of `U32` all below `len`. -/
+def physHandlePrem (x len : Expr) : MetaM Expr := do
+  let ty ← whnfR (← inferType x)
+  if ty.isAppOf ``Option then
+    withLocalDeclD `w ty.appArg! fun w => do
+      let body ← mkArrow (← mkEq x (← mkAppOptM ``Option.some #[ty.appArg!, w]))
+        (← mkAppM ``LT.lt #[← mkAppM ``UScalar.val #[w], len])
+      mkForallFVars #[w] body
+  else if ty.isAppOf ``Slice then
+    mkAppM ``SliceIn #[len, x]
+  else
+    mkAppM ``LT.lt #[← mkAppM ``UScalar.val #[x], len]
 
 /-- `∀ t fixed rest out, f args = ok out → TermsPhysOK t → (tracked arguments keep t) →
 (handle arguments in range) → out keeps t`. -/
 def physFrameType (fn : Expr) (parameters : Array Bool) : MetaM Expr := do
   let handles := match fn.getAppFn.constName? with
     | some n => (physHandleTable.lookup n).getD []
+    | none => []
+  let outHandles := match fn.getAppFn.constName? with
+    | some n => (physOutHandleTable.lookup n).getD []
     | none => []
   forallTelescopeReducing (← inferType fn) fun xs result => do
     unless result.isAppOfArity ``Result 1 do
@@ -545,8 +777,11 @@ def physFrameType (fn : Expr) (parameters : Array Bool) : MetaM Expr := do
       let len ← mkAppM ``Leap.Refinement.Terms.termLen #[← mkAppM ``term.Terms.scope #[t]]
       for i in handles do
         let some x := xs[i]? | throwError "handle position {i} out of range for {fn}"
-        prems := prems.push (← mkAppM ``LT.lt #[← mkAppM ``UScalar.val #[x], len])
-      let concl ← mkAppM ``KeepsPhys.keeps #[t, out]
+        prems := prems.push (← physHandlePrem x len)
+      let mut concl ← mkAppM ``KeepsPhys.keeps #[t, out]
+      for k in outHandles do
+        concl ← mkAppM ``And #[concl,
+          ← mkAppM ``LT.lt #[← mkAppM ``UScalar.val #[← physTupleProj out k], len]]
       let body ← prems.foldrM (fun p acc => mkArrow p acc) concl
       let body ← mkArrow eq body
       mkForallFVars ((#[t] ++ physFrameArgs xs parameters).push out) body
@@ -585,7 +820,7 @@ macro "phys_unfold" loc:(Lean.Parser.Tactic.location)? : tactic =>
   `(tactic| simp only [KeepsPhys.keeps, EngineCore, Sum.elim_inl, Sum.elim_inr, true_and, and_true,
       forall_const, implies_true, ErrorNoStorage, errorStorage, Option.some.injEq, forall_eq',
       FailureExprPhysOK, ValTermsIn, DiagKindExprPhysOK, DiagExprSourceIn, PackedChildrenIn, reduceCtorEq,
-      false_implies, Option.getD_some] $[$loc]?)
+      false_implies, Option.getD_some, or_false, false_or] $[$loc]?)
 
 /-- Drop the unwound copies of the body under proof and its returned steps other than in-place
 writes; the facts recorded from them remain. -/
@@ -595,7 +830,8 @@ elab "phys_clear_calls" : tactic => withMainContext do
     if ld.isImplementationDetail then continue
     let step ← do
       let some (_, lhs, rhs) := (← instantiateMVars ld.type).eq? | pure false
-      pure (rhs.isAppOf ``Result.ok && !lhs.isAppOf ``alloc.vec.Vec.index_mut)
+      pure (rhs.isAppOf ``Result.ok && !lhs.isAppOf ``alloc.vec.Vec.index_mut &&
+        !lhs.isAppOf ``alloc.vec.Vec.push)
     if ld.userName.eraseMacroScopes == `call || step then
       try g ← g.clear ld.fvarId catch _ => pure ()
   replaceMainGoal [g]
@@ -677,7 +913,38 @@ elab "phys_unfold_rel" : tactic => withMainContext do
       evalTactic (← `(tactic| try simp only [KeepsPhys.keeps, EngineCore, Sum.elim_inl, Sum.elim_inr,
         true_and, and_true, forall_const, implies_true, ErrorNoStorage, errorStorage, Option.some.injEq,
         forall_eq', FailureExprPhysOK, ValTermsIn, DiagKindExprPhysOK, DiagExprSourceIn, PackedChildrenIn,
-        reduceCtorEq, false_implies, Option.getD_some] at $[$targets:term]*))
+        reduceCtorEq, false_implies, Option.getD_some, or_false, false_or] at $[$targets:term]*))
+
+/-- A case whose branch test reads `false = true` (or `true = false`) is unreachable. -/
+elab "phys_bool_absurd" : tactic => withMainContext do
+  for ld in ← getLCtx do
+    if ld.isImplementationDetail then continue
+    let some (_, lhs, rhs) := (← instantiateMVars ld.type).eq? | continue
+    if lhs.isConstOf ``Bool.false && rhs.isConstOf ``Bool.true then
+      closeMainGoal `phys_bool_absurd
+        (← mkAppOptM ``absurd #[none, some (← getMainTarget), some ld.toExpr, some (mkConst ``Bool.false_ne_true)])
+      return
+    if lhs.isConstOf ``Bool.true && rhs.isConstOf ``Bool.false then
+      closeMainGoal `phys_bool_absurd
+        (← mkAppOptM ``absurd #[none, some (← getMainTarget), some (← mkAppM ``Eq.symm #[ld.toExpr]),
+          some (mkConst ``Bool.false_ne_true)])
+      return
+  throwError "phys_bool_absurd: no contradictory branch test"
+
+/-- A bound between machine-word literals, by `simp`. -/
+elab "phys_arith" : tactic => do
+  let tgt ← whnfR (← getMainTarget)
+  unless tgt.isAppOfArity ``LE.le 4 do throwError "phys_arith: not a bound"
+  evalTactic (← `(tactic| (simp; done)))
+
+/-- A spine buffer prefix in range from a longer one in range. -/
+elab "phys_bufIn" : tactic => do
+  unless (← getMainTarget).isAppOf ``BufIn do throwError "phys_bufIn: not a buffer prefix"
+  evalTactic (← `(tactic| (refine BufIn.mono ?_ ?_ <;> first | assumption | phys_arith)))
+
+/-- Close one part of a split carrier obligation by a fact, a store-update lemma, or a case split. -/
+macro "phys_close_leaf" : tactic =>
+  `(tactic| first | assumption | exact True.intro | rfl | exact ⟨_, by assumption⟩ | with_reducible solve_by_elim (maxDepth := 3) | with_reducible solve_by_elim (maxDepth := 5) [VecTermsIn.update, StoreTermsIn.vecTermsIn, StoreTermsIn.localsIn] | (split <;> simp only [implies_true, forall_const, true_and, and_true, KeepsPhys.keeps] <;> done) | (dsimp only; with_reducible solve_by_elim (maxDepth := 6) [vecTermsIn_index_mut_update, locals_push_in, StoreTermsIn.vecTermsIn, StoreTermsIn.localsIn]) | with_reducible solve_by_elim (maxDepth := 6) [And.left, And.right, Eq.symm, SliceIn.mem] | exact BufIn.zero | phys_bufIn | phys_arith | (intro c hc; rcases c with ⟨_, _, _, _⟩; dsimp only at hc ⊢; first | exact hc | (casesm* _ ∧ _; repeat' first | assumption | apply And.intro)))
 
 /-- Close a carrier obligation from the facts in context: unfold carriers, split conjunctions in the
 facts and in the goal, and close each part by a fact. -/
@@ -685,28 +952,37 @@ macro "phys_close_core" : tactic =>
   `(tactic| first
     | exact True.intro
     | assumption
+    | phys_bool_absurd
+    | phys_arith
+    | phys_bufIn
+    | exact BufIn.zero
+    | with_reducible rfl
     | (phys_clear_calls
        try phys_subst_small
        try phys_split_pairs
        phys_unfold_rel
        try casesm* _ ∧ _, ∃ _, _
+       try phys_subst_small
        try phys_subst_fields
        try casesm* _ ∧ _, ∃ _, _
        repeat' first | assumption | rfl | apply And.intro
-       all_goals first | assumption | exact True.intro | rfl | exact ⟨_, by assumption⟩ | with_reducible solve_by_elim (maxDepth := 3) | with_reducible solve_by_elim (maxDepth := 5) [VecTermsIn.update, StoreTermsIn.vecTermsIn, StoreTermsIn.localsIn] | (split <;> simp only [implies_true, forall_const, true_and, and_true, KeepsPhys.keeps] <;> done)))
+       all_goals phys_close_leaf))
 
 /-- The parts of a carrier obligation `phys_close_core` leaves open, for error reports. -/
 def physResidue (g : MVarId) : TacticM MessageData := do
   let saved ← saveState
   setGoals [g]
   try
+    evalTactic (← `(tactic| phys_clear_calls))
     evalTactic (← `(tactic| try phys_subst_small))
-    evalTactic (← `(tactic| try phys_unfold at *))
+    evalTactic (← `(tactic| try phys_split_pairs))
+    evalTactic (← `(tactic| phys_unfold_rel))
     evalTactic (← `(tactic| try casesm* _ ∧ _, ∃ _, _))
+    evalTactic (← `(tactic| try phys_subst_small))
     evalTactic (← `(tactic| try phys_subst_fields))
     evalTactic (← `(tactic| try casesm* _ ∧ _, ∃ _, _))
     evalTactic (← `(tactic| repeat' first | assumption | rfl | apply And.intro))
-    evalTactic (← `(tactic| all_goals try first | assumption | rfl | trivial))
+    evalTactic (← `(tactic| all_goals try phys_close_leaf))
   catch _ => pure ()
   let gs ← getGoals
   let mut msg : MessageData := m!""
@@ -729,16 +1005,23 @@ macro "phys_close" : tactic =>
        | (apply failure_error_fact _ hf; phys_close_core)
        | (apply failure_same_fact _ hf; phys_close_core)))
 
+/-- The heads of framed calls whose fact lemmas add to their frames. -/
+def physFactWithFrameHeads : Array Name := #[``nbe.View.peel_apps_from]
+
 /-- The heads of the returned calls the fact lemmas apply to. -/
 def physFactHeads : Array Name :=
   #[``core.convert.Into.into, `Aeneas.Std.core.convert.IntoFrom.into, `core.convert.IntoFrom.into,
     ``nbe.View.impl.packed, ``alloc.vec.Vec.index,
-    ``scope_backend.PackedKind.Insts.CoreCmpPartialEqPackedKind.eq, ``core.result.Result.map]
+    ``scope_backend.PackedKind.Insts.CoreCmpPartialEqPackedKind.eq, ``core.result.Result.map,
+    ``core.slice.Slice.get, ``scope_backend.PackedNode.impl.kind, ``scope_backend.PackedNode.binary,
+    ``Aeneas.Std.Array.update, ``nbe.View.peel_apps_from, ``Aeneas.Std.Slice.index_usize]
 
 /-- Lemmas that conclude a carrier obligation from a returned call that has no frame. -/
 def physFactLemmas : Array Name := #[``failure_str_fact, ``failure_string_fact, ``failure_error_fact,
   ``failure_same_fact, ``diagnostic_str_fact, ``diagnostic_string_fact, ``error_str_fact,
-  ``error_string_fact, ``view_packed_fact, ``slot_index_fact, ``packed_kind_eq_fact, ``result_map_ty_fact]
+  ``error_string_fact, ``view_packed_fact, ``slot_index_fact, ``packed_kind_eq_fact, ``result_map_ty_fact,
+  ``locals_get_fact, ``packed_kind_fact, ``packed_binary_fact, ``packed_kind_eq_or_fact,
+  ``array_update_bufIn_fact, ``peel_args_fact, ``slice_index_mem_fact]
 
 /-- The phys frame of a call: the induction hypothesis for the recursive call, or the proved frame
 of the callee. -/
@@ -786,6 +1069,25 @@ def physAssertFact (proof : Expr) : TacticM Unit := do
       throwError "[{decl}] phys obligation not discharged: {shown}{residue}"
   setGoals [newGoal]
 
+/-- For a kept function `f` (a closure rebuilder) and a kept `x`, record that `f x` is kept, for each
+application `f x` in the goal. -/
+def physApplyBackFrames : TacticM Unit := withMainContext do
+  let tgt ← instantiateMVars (← getMainTarget)
+  for ld in ← getLCtx do
+    if ld.isImplementationDetail then continue
+    let ty ← instantiateMVars ld.type
+    unless ty.isAppOfArity ``KeepsPhys.keeps 4 do continue
+    let f := ty.appArg!
+    unless f.isFVar do continue
+    unless (← whnfR (← inferType f)).isForall do continue
+    let found ← IO.mkRef (#[] : Array Expr)
+    forEachExpr tgt fun e => do
+      if e.isApp && e.appFn! == f then found.modify (·.push e.appArg!)
+    for x in ← found.get do
+      let hb ← Term.exprToSyntax ld.toExpr
+      let xs ← Term.exprToSyntax x
+      evalTactic (← `(tactic| try have := $hb $xs (by assumption)))
+
 /-- Record, for each returned call of the body, what its frame concludes, discharging the carrier
 obligations of its arguments from the facts already recorded; a call without a frame contributes
 what the first applicable fact lemma concludes. -/
@@ -803,12 +1105,13 @@ def physHelperFacts (callName loopName ihName : Name) (recursive : Bool) (t ht :
       return some (lhs, rhs)
     let some (lhs, rhs) := info | continue
     let frame ← withMainContext do physFrameOf loop ih lhs.getAppFn lhs.getAppArgs t
-    match frame with
-    | some (frame, args) =>
+    if let some (frame, args) := frame then
       physAssertFact (mkApp3 (mkAppN frame args) rhs.appArg! (.fvar h) ht)
-    | none =>
+    -- a fact lemma adds what the frame does not say: for a call without a frame, or one whose
+    -- frame leaves out a handle range it returns
+    let head := lhs.getAppFn.constName?.getD .anonymous
+    if physFactHeads.contains head && (frame.isNone || physFactWithFrameHeads.contains head) then
       for lem in physFactLemmas do
-        unless physFactHeads.contains (lhs.getAppFn.constName?.getD .anonymous) do continue
         let saved ← saveState
         let applied ← try
             let proof ← withMainContext do mkAppM lem #[t, .fvar h]
