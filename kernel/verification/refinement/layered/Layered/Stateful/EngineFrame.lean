@@ -264,10 +264,46 @@ theorem engine_instantiate_keeps_key {en en' : nbe.Engine} {f x : nbe.V} {r : co
     (h : nbe.Engine.instantiate en f x = .ok (r, en')) : NamesKey.of en' = NamesKey.of en := by
   sorry
 
-/-- `Engine.export_level` keeps the engine's fixed parts. Route: `export_level_frame`'s `out.2 = { en with t := out.2.t }`. -/
+/-- `Engine.export_level` only ever writes the terms (`ok (i, { self with t })` on every `Univ`
+arm), so the engine's fixed parts survive. (`export_level_frame` states the same, but it takes
+`TermsPhysOK`, which this statement cannot supply; hence the separate induction.) -/
+private theorem export_level_keeps_key :
+    ∀ (en : nbe.Engine) (l : U32) (out : U32 × nbe.Engine),
+      nbe.Engine.export_level en l = .ok out → NamesKey.of out.2 = NamesKey.of en := by
+  partial_induct nbe.Engine.export_level
+  intro loop ih en l out h
+  obtain ⟨i, _hi, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨u, _hu, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  cases u with
+  | Zero =>
+    obtain ⟨⟨i1, t⟩, _hl, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases Result.ok_injective h
+    rfl
+  | Param p =>
+    obtain ⟨⟨i1, t⟩, _hl, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases Result.ok_injective h
+    rfl
+  | Succ a =>
+    obtain ⟨⟨i1, en1⟩, h1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨⟨i2, t⟩, _hl, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases Result.ok_injective h
+    exact ih en a (i1, en1) h1
+  | Max a b =>
+    obtain ⟨⟨i1, en1⟩, h1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨⟨i2, en2⟩, h2, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨⟨i3, t⟩, _hl, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases Result.ok_injective h
+    exact (ih en1 b (i2, en2) h2).trans (ih en a (i1, en1) h1)
+  | IMax a b =>
+    obtain ⟨⟨i1, en1⟩, h1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨⟨i2, en2⟩, h2, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨⟨i3, t⟩, _hl, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases Result.ok_injective h
+    exact (ih en1 b (i2, en2) h2).trans (ih en a (i1, en1) h1)
+
 theorem engine_export_level_keeps_key {en en' : nbe.Engine} {l l' : U32}
-    (h : nbe.Engine.export_level en l = .ok (l', en')) : NamesKey.of en' = NamesKey.of en := by
-  sorry
+    (h : nbe.Engine.export_level en l = .ok (l', en')) : NamesKey.of en' = NamesKey.of en :=
+  export_level_keeps_key en l (l', en') h
 
 /-- `Engine.quote` keeps the engine's fixed parts. Route: the `quote` mutual block's induction (as `quote_terms_phys_frame`), with `engine_apply_keeps_key`/`engine_instantiate_keeps_key` for `quote_body`; term writes only replace `t`. -/
 theorem engine_quote_keeps_key {en en' : nbe.Engine} {v : nbe.V} {r : core.result.Result U32 nbe.Fail}
@@ -868,7 +904,9 @@ theorem engine_eval_terms_phys_frame {en en' : nbe.Engine}
     (hp : EngineTermsPhysOK en) (he : e.val < termLen en.t.scope)
     (h : nbe.Engine.eval en envId e = .ok (r, en')) :
     EngineTermsPhysOK en' ∧ en'.t = en.t := by
-  sorry
+  have hk := nbe.Engine.eval.phys_kept en.t en envId e (r, en') h hp.terms hp.keeps
+  obtain ⟨-, hkeeps⟩ := hk
+  exact ⟨EngineTermsPhysOK.of_keeps hp.terms hkeeps, hkeeps.1⟩
 
 /-- Name-blind `Engine.infer`. Route: `Kernel.nbe.Engine.infer.phys_kept` (`Layered.Stateful.EnginePhysInduction`) at `t := en.t` with `hp.keeps`, then `EngineTermsPhysOK.of_keeps hp.terms` on the output engine; `en'.t = en.t` is the output carrier's first conjunct. -/
 theorem engine_infer_terms_phys_frame {en en' : nbe.Engine}
@@ -876,14 +914,18 @@ theorem engine_infer_terms_phys_frame {en en' : nbe.Engine}
     (hp : EngineTermsPhysOK en) (he : e.val < termLen en.t.scope)
     (h : nbe.Engine.infer en ck envId e = .ok (r, en')) :
     EngineTermsPhysOK en' ∧ en'.t = en.t := by
-  sorry
+  have hk := nbe.Engine.infer.phys_kept en.t en ck envId e (r, en') h hp.terms hp.keeps
+  obtain ⟨-, hkeeps⟩ := hk
+  exact ⟨EngineTermsPhysOK.of_keeps hp.terms hkeeps, hkeeps.1⟩
 
 /-- Name-blind `Engine.whnf`. Route: `Kernel.nbe.Engine.whnf.phys_kept` (`Layered.Stateful.EnginePhysInduction`) at `t := en.t` with `hp.keeps`, then `EngineTermsPhysOK.of_keeps hp.terms` on the output engine; `en'.t = en.t` is the output carrier's first conjunct. -/
 theorem engine_whnf_terms_phys_frame {en en' : nbe.Engine}
     {v : nbe.V} {r : core.result.Result nbe.V nbe.Fail}
     (hp : EngineTermsPhysOK en) (h : nbe.Engine.whnf en v = .ok (r, en')) :
     EngineTermsPhysOK en' ∧ en'.t = en.t := by
-  sorry
+  have hk := nbe.Engine.whnf.phys_kept en.t en v (r, en') h hp.terms hp.keeps
+  obtain ⟨-, hkeeps⟩ := hk
+  exact ⟨EngineTermsPhysOK.of_keeps hp.terms hkeeps, hkeeps.1⟩
 
 /-- Step 1 (full): core evaluator calls preserve `EnginePhysOK` (`en'.t = en.t`, `StorePhysOK`, and
 `FailurePhysOK` on `Err`) with zero `EnvOK`/`StoreInv` premises. -/
@@ -1757,7 +1799,16 @@ theorem engine_check_decl_type_terms_phys_frame {en en' : nbe.Engine}
     (hp : EngineTermsPhysOK en) (hty : ty.val < termLen en.t.scope)
     (h : nbe.Engine.check_decl_type en ty = .ok (r, en')) :
     EngineTermsPhysOK en' ∧ TermsPrefix en.t en'.t := by
-  sorry
+  unfold nbe.Engine.check_decl_type at h
+  obtain ⟨⟨r1, en1⟩, h1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  have hct := nbe.Engine.check_telescope.phys_kept en.t en ty (r1, en1) h1 hp.terms hp.keeps
+  obtain ⟨-, hkeeps⟩ := hct
+  have hp1 := EngineTermsPhysOK.of_keeps hp.terms hkeeps
+  have hkey : en1.t = en.t := hkeeps.1
+  obtain ⟨hp2, hpre2⟩ := diagnostic_verdict_terms_phys_frame (en := en1) hp1 h
+  refine ⟨hp2, ?_⟩
+  rw [← hkey]
+  exact hpre2
 
 /-- `Engine.check_decl_type` preserves `EnginePhysOK`, `TermsPrefix`, and `ErrorPhysOK` on `Err`. -/
 theorem engine_check_decl_type_phys_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
@@ -1776,7 +1827,16 @@ theorem engine_check_decl_value_terms_phys_frame {en en' : nbe.Engine}
     (hval : val.val < termLen en.t.scope) (hty : ty.val < termLen en.t.scope)
     (h : nbe.Engine.check_decl_value en val ty = .ok (r, en')) :
     EngineTermsPhysOK en' ∧ TermsPrefix en.t en'.t := by
-  sorry
+  unfold nbe.Engine.check_decl_value at h
+  obtain ⟨⟨r1, en1⟩, h1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  have hcv := nbe.Engine.check_value.phys_kept en.t en val ty (r1, en1) h1 hp.terms hp.keeps
+  obtain ⟨-, hkeeps⟩ := hcv
+  have hp1 := EngineTermsPhysOK.of_keeps hp.terms hkeeps
+  have hkey : en1.t = en.t := hkeeps.1
+  obtain ⟨hp2, hpre2⟩ := diagnostic_verdict_terms_phys_frame (en := en1) hp1 h
+  refine ⟨hp2, ?_⟩
+  rw [← hkey]
+  exact hpre2
 
 /-- `Engine.check_decl_value` preserves `EnginePhysOK`, `TermsPrefix`, and `ErrorPhysOK` on `Err`. -/
 theorem engine_check_decl_value_phys_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
@@ -2232,7 +2292,13 @@ theorem engine_eval_term_terms_phys_frame {en en' : nbe.Engine} {e : U32}
     (hp : EngineTermsPhysOK en) (he : e.val < termLen en.t.scope)
     (h : nbe.Engine.eval_term en e = .ok (r, en')) :
     EngineTermsPhysOK en' ∧ TermsPrefix en.t en'.t := by
-  sorry
+  unfold nbe.Engine.eval_term at h
+  obtain ⟨⟨r1, en1⟩, h1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨hp1, hkey⟩ := engine_eval_terms_phys_frame hp he h1
+  obtain ⟨hp2, hpre2⟩ := diagnostic_verdict_terms_phys_frame (en := en1) hp1 h
+  refine ⟨hp2, ?_⟩
+  rw [← hkey]
+  exact hpre2
 
 /-- Name-blind `Engine.infer_term`. Route: `engine_infer_terms_phys_frame`, then
 `diagnostic_verdict_terms_phys_frame`. -/
@@ -2241,7 +2307,13 @@ theorem engine_infer_term_terms_phys_frame {en en' : nbe.Engine} {ck : Bool} {e 
     (hp : EngineTermsPhysOK en) (he : e.val < termLen en.t.scope)
     (h : nbe.Engine.infer_term en ck e = .ok (r, en')) :
     EngineTermsPhysOK en' ∧ TermsPrefix en.t en'.t := by
-  sorry
+  unfold nbe.Engine.infer_term at h
+  obtain ⟨⟨r1, en1⟩, h1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨hp1, hkey⟩ := engine_infer_terms_phys_frame hp he h1
+  obtain ⟨hp2, hpre2⟩ := diagnostic_verdict_terms_phys_frame (en := en1) hp1 h
+  refine ⟨hp2, ?_⟩
+  rw [← hkey]
+  exact hpre2
 
 /-- Name-blind `Engine.level_of_sort`: the sort's level, then the verdict. Route:
 `Kernel.nbe.Engine.sort_level.phys_kept` (terms fixed; `EngineTermsPhysOK.keeps`/`of_keeps`), then

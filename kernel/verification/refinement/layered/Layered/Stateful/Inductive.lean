@@ -976,7 +976,9 @@ theorem check_computation_rules_phys_frame {s s' : parse.Input} {checks checks' 
   sorry
 
 /-- S6.9 `install_rules`: replaces rule-free recursor rows by rule-bearing `recs` and resets
-`checks` keeping native verdicts, preserving `RepPhysFailed` and `ArenasExtend`. -/
+`checks` keeping native verdicts, preserving `RepPhysFailed` and `ArenasExtend`.
+
+Route: `replace_rows` in the loop, then the physical and store-reset fields. -/
 theorem install_rules_frame {s s' : parse.Input} {checks checks' : nbe.Store}
     {rows : U32 → Option env.Decl} {recs : Slice env.Decl}
     (hp : RepPhysFailed s rows) (hstore : StorePhysOK checks s.t.scope s.env.names)
@@ -1352,7 +1354,10 @@ structure Mid (s : parse.Input) (stage : IndStage) (cur : parse.Input)
   storeHolder : HolderOK cur.t cur.env checks.verdict_known checks.native
 
 /-- S7.3a `declare_inductives`: installs the checked inductive formers into `s.env` while
-preserving `ArenasExtend` and `IndFailCore`. -/
+preserving `ArenasExtend` and `IndFailCore`.
+
+Route: induct through the insertion loop with `env_insert_rows`/`env_insert_err`, carrying `IndFailCore` on both
+verdicts. -/
 theorem declare_inductives_frame {s₀ s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {inds : Slice inductive.Ind} {recursive : Bool} {result : U32} {indexLevels : Slice U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -1366,7 +1371,10 @@ theorem declare_inductives_frame {s₀ s s' : parse.Input} {k : Model.K} {g : Re
   sorry
 
 /-- S7.3a `declare_constructors`: installs the checked constructors into `s.env` while
-preserving `ArenasExtend` and `IndFailCore`. -/
+preserving `ArenasExtend` and `IndFailCore`.
+
+Route: induct through the insertion loop with `env_insert_rows`/`env_insert_err`, carrying `IndFailCore` on both
+verdicts. -/
 theorem declare_constructors_frame {s₀ s s' : parse.Input} {k : Model.K} {g : RepGhost}
     {ctr : Nat} {ctors : Slice inductive.Ctor} {np : Usize}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
