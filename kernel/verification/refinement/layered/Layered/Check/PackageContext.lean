@@ -269,6 +269,18 @@ theorem spelling_returns {inp : parse.Input} {rows : U32 → Option env.Decl}
       · exact ⟨none, rfl⟩
     · exact ⟨none, rfl⟩
 
+/-- `refresh_context` (`parse/views.rs`) keeps the environment invariant at the input's context: a kept
+context keeps `reservedNamed`, and a fresh one resolves a reserved text to the handle the name map gives
+it, which `EnvOK` at `LIVE` names. Route: `refresh_context_progress` for the record; in the fresh branch,
+`refresh_context_loop_spellings` and `resolve_from_slots` turn a resolution into `spelling inp text = ok
+(some n)`, whose `some` branch reads `nameGet inp.env text = ok (some n)`, i.e. `synthetic.resolve inp.env
+LIVE text`; then `hL.reservedNamed`. The other fields do not read the context. -/
+theorem refresh_context_envOK {t : term.Terms} {rows : U32 → Option env.Decl} {inp out : parse.Input}
+    {force : Bool} (h : parse.views.Input.refresh_context inp force = Result.ok out)
+    (hE : EnvOK t inp.env inp.context rows) (hL : EnvOK t inp.env synthetic.Context.LIVE rows) :
+    EnvOK t out.env out.context rows := by
+  sorry
+
 /-- At the input's context, positive reserved slots have the same names as in the live environment. -/
 theorem input_context_envOK {inp : parse.Input} {ctx : synthetic.Context} {t : term.Terms} {rows}
     (live : EnvOK t inp.env synthetic.Context.LIVE rows) (cache : CachedContextOK inp)

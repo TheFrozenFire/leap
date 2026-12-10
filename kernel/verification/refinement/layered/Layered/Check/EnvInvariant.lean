@@ -225,4 +225,25 @@ theorem DeclsClosed.of_cells {t t' : term.Terms} {ev : env.Environment}
   nat := by simpa only [hn] using h.nat
   str := by simpa only [hn] using h.str
 
+/-- The cached context is the earlier one or has a generation above the earlier counter, and the counter only
+grows. -/
+def ContextProgress (a b : parse.Input) : Prop :=
+  b.generations.val ≤ a.generations.val ∧ (a.context = b.context ∨ b.generations.val < a.context.generation.val)
+
+theorem ContextProgress.refl (a : parse.Input) : ContextProgress a a := ⟨le_refl _, .inl rfl⟩
+
+theorem ContextProgress.of_eq {a b : parse.Input} (hc : a.context = b.context) (hg : a.generations = b.generations) :
+    ContextProgress a b := ⟨by rw [hg], .inl hc⟩
+
+theorem ContextProgress.trans {a b c : parse.Input} (h1 : ContextProgress a b) (h2 : ContextProgress b c) :
+    ContextProgress a c := by
+  obtain ⟨g1, c1⟩ := h1
+  obtain ⟨g2, c2⟩ := h2
+  refine ⟨le_trans g2 g1, ?_⟩
+  rcases c1 with e1 | l1
+  · rcases c2 with e2 | l2
+    · exact .inl (e1.trans e2)
+    · exact .inr (by rw [e1]; exact l2)
+  · exact .inr (lt_of_le_of_lt g2 l1)
+
 end Layered.Check

@@ -946,6 +946,24 @@ theorem dag_step_thaw {F : List TranscriptM6} (W : DagWiring F) {runIdx j i : Na
 
 /-! ### 5. Well-founded DAG trace simulation (`dag_trace_sim`) -/
 
+/-- The model trajectory `kAt k` simulates transcript `tr` of process `k`: at every prefix and on every input, the
+model is invariant, names its quotient equalities, has its artifacts certified and is synchronised with what the
+process accepted; each event is a model step; and between rollbacks the settled prefix only grows. -/
+def DagTraceSimAt (F : List TranscriptM6) (W : DagWiring F) (ms : Nat → Nat → InputId → Meaning)
+    (importRen : Model.DagSite → Model.Renaming) (kAt : Nat → Nat → InputId → Model.KM) (k : Nat)
+    (tr : TranscriptM6) : Prop :=
+  ∀ (i : Nat) (iid : InputId), i ≤ tr.length →
+    Model.KM.Inv (kAt k i iid) ∧
+    QuotEqNameM6 (kAt k i iid) ∧
+    Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) (kAt k i iid) ∧
+    AcceptedSyncM6 (kAt k i iid) (acceptedDagState F W ms importRen k i iid) ∧
+    (∀ ev, tr[i]? = some ev →
+      ModelEventSimM6 ms importRen k i iid ev (kAt k i iid) (kAt k (i + 1) iid)) ∧
+    (∀ i₀, i₀ ≤ i → NoRollbackBetweenM6 tr iid i₀ i →
+      let sc := settledCount (acceptedDagState F W ms importRen k i₀ iid).decls
+      sc ≤ settledCount (acceptedDagState F W ms importRen k i iid).decls ∧
+      (kAt k i₀ iid).toK.entries.take sc = (kAt k i iid).toK.entries.take sc)
+
 /-- Strong-induction DAG trace simulation along `W.wf`: either `F` exhibits an explicit BLAKE3
 collision, or there exist handle meanings `ms`, import renamings `importRen`, and per-site `KM`
 states satisfying `ReadableDag`, `KM.Inv`, `QuotEqNameM6`, `ArtifactsCertified`, `AcceptedSyncM6`
@@ -959,18 +977,7 @@ theorem dag_trace_sim {b : BuildIdentity}
       (importRen : Model.DagSite → Model.Renaming)
       (kAt : Nat → Nat → InputId → Model.KM),
       ReadableDag F W ms ∧
-      (∀ (k i : Nat) (tr : TranscriptM6) (iid : InputId),
-        F[k]? = some tr → i ≤ tr.length →
-        Model.KM.Inv (kAt k i iid) ∧
-        QuotEqNameM6 (kAt k i iid) ∧
-        Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) (kAt k i iid) ∧
-        AcceptedSyncM6 (kAt k i iid) (acceptedDagState F W ms importRen k i iid) ∧
-        (∀ ev, tr[i]? = some ev →
-          ModelEventSimM6 ms importRen k i iid ev (kAt k i iid) (kAt k (i + 1) iid)) ∧
-        (∀ i₀, i₀ ≤ i → NoRollbackBetweenM6 tr iid i₀ i →
-          let sc := settledCount (acceptedDagState F W ms importRen k i₀ iid).decls
-          sc ≤ settledCount (acceptedDagState F W ms importRen k i iid).decls ∧
-          (kAt k i₀ iid).toK.entries.take sc = (kAt k i iid).toK.entries.take sc)) := by
+      ∀ (k : Nat) (tr : TranscriptM6), F[k]? = some tr → DagTraceSimAt F W ms importRen kAt k tr := by
   sorry
 
 /-! ### 6. M6d per-part consistency & top-level `kernel_sound_dag` -/
@@ -1467,6 +1474,32 @@ theorem m6_depClosed_consistent {k : Model.KM} (hinv : Model.KM.Inv k)
       exact (List.mem_filter.mp hs).1
     exact Model.K_consistent hinv' P (by rw [hcp]; exact hP) hstd'
 
+/-- What process `k` accepted on each input of its transcript `tr` is realized by a well-formed environment that answers
+its inspections as the transcript says and extends between rollbacks; every dependency-closed part with only the
+standard axioms is realized by a well-formed, consistent environment. -/
+def SoundDagTranscript (F : List TranscriptM6) (W : DagWiring F) (ms : Nat → Nat → InputId → Meaning)
+    (importRen : Model.DagSite → Model.Renaming) (k : Nat) (tr : TranscriptM6) : Prop :=
+  ∃ (envAt : (i : Nat) → i ≤ tr.length → InputId →
+      Σ ζ : Metalean.Sigs, Σ E : Metalean.Env ζ, Roles E),
+    (∀ i (hi : i ≤ tr.length) iid,
+      let E := (envAt i hi iid).2.1
+      let ρ := (envAt i hi iid).2.2
+      Metalean.EnvWF E ∧
+      Realizes E ρ (acceptedDag F W ms importRen k i iid) ∧
+      (∀ j ev, j < i → tr[j]? = some ev → ev.input? = some iid →
+        SinceLastRollbackM6 tr iid j i →
+        AnswerHoldsM6 E ρ (acceptedDag F W ms importRen k i iid)
+          (ms k (j + 1) iid) ev) ∧
+      (∀ ds', ds'.Sublist (acceptedDag F W ms importRen k i iid) →
+        DepClosedM6 (acceptedDag F W ms importRen k i iid) ds' →
+        StandardAxioms ds' →
+        ∃ (ζ' : Metalean.Sigs) (E' : Metalean.Env ζ') (ρ' : Roles E'),
+          Metalean.EnvWF E' ∧ Realizes E' ρ' ds' ∧ Consistent E')) ∧
+    (∀ i₀ i (hi₀ : i₀ ≤ tr.length) (hi : i ≤ tr.length) iid,
+      i₀ ≤ i → NoRollbackBetweenM6 tr iid i₀ i →
+      EnvExtends (envAt i₀ hi₀ iid).2.1 (envAt i₀ hi₀ iid).2.2
+        (envAt i hi iid).2.1 (envAt i hi iid).2.2)
+
 /-- Conclusion of the unconditional multi-process DAG soundness theorem over rank-based
 `DagWiring` (`stateful-layer-m6.md` §4.1). -/
 def KernelSoundDagConclusion (b : BuildIdentity) : Prop :=
@@ -1477,32 +1510,27 @@ def KernelSoundDagConclusion (b : BuildIdentity) : Prop :=
     ∃ (ms : Nat → Nat → InputId → Meaning)
       (importRen : Model.DagSite → Model.Renaming),
       ReadableDag F W ms ∧
-      ∀ (k : Nat) (tr : TranscriptM6), F[k]? = some tr →
-        ∃ (envAt : (i : Nat) → i ≤ tr.length → InputId →
-            Σ ζ : Metalean.Sigs, Σ E : Metalean.Env ζ, Roles E),
-          (∀ i (hi : i ≤ tr.length) iid,
-            let E := (envAt i hi iid).2.1
-            let ρ := (envAt i hi iid).2.2
-            Metalean.EnvWF E ∧
-            Realizes E ρ (acceptedDag F W ms importRen k i iid) ∧
-            (∀ j ev, j < i → tr[j]? = some ev → ev.input? = some iid →
-              SinceLastRollbackM6 tr iid j i →
-              AnswerHoldsM6 E ρ (acceptedDag F W ms importRen k i iid)
-                (ms k (j + 1) iid) ev) ∧
-            (∀ ds', ds'.Sublist (acceptedDag F W ms importRen k i iid) →
-              DepClosedM6 (acceptedDag F W ms importRen k i iid) ds' →
-              StandardAxioms ds' →
-              ∃ (ζ' : Metalean.Sigs) (E' : Metalean.Env ζ') (ρ' : Roles E'),
-                Metalean.EnvWF E' ∧ Realizes E' ρ' ds' ∧ Consistent E')) ∧
-          (∀ i₀ i (hi₀ : i₀ ≤ tr.length) (hi : i ≤ tr.length) iid,
-            i₀ ≤ i → NoRollbackBetweenM6 tr iid i₀ i →
-            EnvExtends (envAt i₀ hi₀ iid).2.1 (envAt i₀ hi₀ iid).2.2
-              (envAt i hi iid).2.1 (envAt i hi iid).2.2)
+      ∀ (k : Nat) (tr : TranscriptM6), F[k]? = some tr → SoundDagTranscript F W ms importRen k tr
+
+/-- A model trajectory that simulates process `k`'s transcript gives its soundness.
+
+Route: as `kernel_sound_of_trace_sim` for one process. Build the chain of `Pred`s along `kAt k` and take `envAt i hi iid`
+at the settled count of `acceptedDagState F W ms importRen k i iid`. `EnvWF`, `Realizes` and the extension clause
+follow from `Model.KM.Inv`, `AcceptedSyncM6` and the settled-prefix clause of `DagTraceSimAt`; the answer clause from
+`ModelEventSimM6`; the consistency clause from `m6_depClosed_consistent` with `QuotEqNameM6`. -/
+theorem soundDagTranscript_of_traceSim {F : List TranscriptM6} {W : DagWiring F}
+    {ms : Nat → Nat → InputId → Meaning} {importRen : Model.DagSite → Model.Renaming}
+    {kAt : Nat → Nat → InputId → Model.KM} {k : Nat} {tr : TranscriptM6}
+    (hsim : DagTraceSimAt F W ms importRen kAt k tr) : SoundDagTranscript F W ms importRen k tr := by
+  sorry
 
 /-- Unconditional multi-process DAG soundness theorem (`stateful-layer-m6.md` §4.1) over rank-based
 `DagWiring`. -/
 theorem kernel_sound_dag (b : BuildIdentity) (host : ExtractionAndHostPremises b) :
     KernelSoundDagConclusion b := by
-  sorry
+  refine ⟨non_vacuous_of_host host, fun F W hruns => ?_⟩
+  rcases dag_trace_sim W hruns with hcoll | ⟨ms, importRen, kAt, hread, hsim⟩
+  · exact .inl hcoll
+  · exact .inr ⟨ms, importRen, hread, fun k tr hk => soundDagTranscript_of_traceSim (hsim k tr hk)⟩
 
 end Layered.Stateful
