@@ -131,14 +131,46 @@ theorem get_base_loop_irrel {K V Q : Type} (H : core.hash.Hash K) (E : core.cmp.
     ∀ (n : Nat) (s remaining : Usize), remaining.val = n → ∀ m1 m2 : storage.Map K V,
       storage.Map.get_base_loop H E B P m1 key val slots hash s remaining bb sl =
       storage.Map.get_base_loop H E B P m2 key val slots hash s remaining bb sl := by
-  sorry
+  intro n
+  induction n using Nat.strong_induction_on with
+  | _ n ih =>
+    intro s remaining hn m1 m2
+    rw [storage.Map.get_base_loop]
+    conv_rhs => rw [storage.Map.get_base_loop]
+    by_cases hpos : remaining > 0#usize
+    · have hpos' : 0 < remaining.val := by simpa using hpos
+      have hr1v : (Usize.wrapping_sub remaining 1#usize).val = remaining.val - 1 :=
+        Leap.Refinement.Models.usize_wrapping_pred_val remaining hpos'
+      have IH : ∀ s', storage.Map.get_base_loop H E B P m1 key val slots hash s'
+          (Usize.wrapping_sub remaining 1#usize) bb sl =
+          storage.Map.get_base_loop H E B P m2 key val slots hash s' (Usize.wrapping_sub remaining 1#usize) bb sl :=
+        fun s' => ih _ (by omega) s' _ rfl m1 m2
+      simp only [hpos, ↓reduceIte, lift, bind_ok]
+      congr 1; funext entry
+      by_cases he : entry = 0#u64
+      · simp [he]
+      · simp only [he, ↓reduceIte, Aeneas.Std.bind_assoc]
+        congr 1; funext s2
+        cases s2 with
+        | inl _ =>
+          simp only [bind_ok]
+          exact IH _
+        | inr o => simp
+    · simp only [hpos, ↓reduceIte]
 
 /-- A flat map lookup reads only the map's flat table. -/
 theorem get_base_flat {K V Q : Type} (H : core.hash.Hash K) (E : core.cmp.Eq K) (S : storage.StableHash K)
     (H1 : core.hash.Hash Q) (E1 : core.cmp.Eq Q) (S1 : storage.StableHash Q) (B : core.borrow.Borrow K Q)
     (P : storage.PageRecord (K × V)) {m m' : storage.Map K V} (hf : m'.flat = m.flat) (q : Q) :
     storage.Map.get_base H E S H1 E1 S1 B P m' q = storage.Map.get_base H E S H1 E1 S1 B P m q := by
-  sorry
+  unfold storage.Map.get_base
+  rw [hf]
+  have key : ∀ (val : alloc.sync.Arc (storage.FlatMap K V)) (slots : Slice U64) (hash : U32)
+      (bb : storage.Base (K × V)) (sl : storage.packed.HashSlots) (s : Usize),
+      storage.Map.get_base_loop H E1 B P m' q val slots hash s (Slice.len slots) bb sl =
+        storage.Map.get_base_loop H E1 B P m q val slots hash s (Slice.len slots) bb sl :=
+    fun val slots hash bb sl s => get_base_loop_irrel H E1 B P q val slots hash bb sl _ s _ rfl m' m
+  simp only [key]
 
 section
 variable (H : core.hash.Hash K) (E : core.cmp.Eq K) (S : storage.StableHash K) (H1 : core.hash.Hash Q)
@@ -479,7 +511,7 @@ theorem map_entry_with_key (C : core.clone.Clone K) (CV : core.clone.Clone V)
             simp at hent
     · exact hover he
   · exact hover he
-private theorem updateValue_found_eq {K V : Type} [DecidableEq K] {m : KernelModel.FiniteMap K V} {p : K × V}
+private theorem updateValue_found_eq {K V : Type} {m : KernelModel.FiniteMap K V} {p : K × V}
     (hmem : p ∈ m.entries) : KernelModel.updateValue m p.1 p.2 = m := by
   have hsame : (KernelModel.updateValue m p.1 p.2).entries = m.entries := by
     unfold KernelModel.updateValue
