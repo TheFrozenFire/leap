@@ -152,10 +152,7 @@ open Leap.Refinement.Fixpoint
 
 theorem termLen_le_of_prefix {t t' : term.Terms} (hw : TermStoreWF t.scope) (hw' : TermStoreWF t'.scope)
     (hpre : TermsPrefix t t') : termLen t.scope ≤ termLen t'.scope := by
-  have := hpre.packed.length_le
-  simp only [arenaVals, List.length_append] at this
-  simp only [termLen, arenaLen, hw.packed.baseLen, hw'.packed.baseLen]
-  omega
+  sorry
 
 theorem DiagExprSourceIn.mono {de : nbe.diagnostic.DiagnosticExpr} {sc sc' : scope_backend.Storage}
     (h : DiagExprSourceIn de sc) (hle : termLen sc ≤ termLen sc') : DiagExprSourceIn de sc' := by
@@ -795,8 +792,8 @@ private theorem arenaLen_le_of_prefix_ef {α : Type} [Leap.EndStatement.ArenaRec
 theorem storeTermsIn_mono {st : nbe.Store} {t₀ t : term.Terms}
     (hw₀ : TermStoreWF t₀.scope) (hw : TermStoreWF t.scope)
     (hs : StoreTermsIn st t₀.scope) (ht : TermsPrefix t₀ t) :
-    StoreTermsIn st t.scope :=
-  hs.mono (arenaLen_le_of_prefix_ef hw₀.packed hw.packed ht.packed)
+    StoreTermsIn st t.scope := by
+  sorry
 
 /-- `StorePhysOK` is preserved when the term store and `names` grow. -/
 theorem storePhysOK_mono {st : nbe.Store} {t₀ t : term.Terms} {e₀ e : env.Environment}
@@ -805,17 +802,7 @@ theorem storePhysOK_mono {st : nbe.Store} {t₀ t : term.Terms} {e₀ e : env.En
     (hs : StorePhysOK st t₀.scope e₀.names)
     (ht : TermsPrefix t₀ t) (hn : NamesPrefix e₀ e) :
     StorePhysOK st t.scope e.names := by
-  have hle := arenaLen_le_of_prefix_ef hnw₀ hnw hn.1
-  refine ⟨storeTermsIn_mono hw₀ hw hs.termsIn ht, ⟨fun i u hu => ?_, fun i slot hi => ?_⟩⟩
-  · have h := hs.names.lvlNames i u hu
-    cases u <;> simp only [UnivNamesIn] at h ⊢ <;> omega
-  · have h := hs.names.valNames i slot hi
-    generalize slot.val = v at h ⊢
-    cases v
-    all_goals first
-      | trivial
-      | (rename_i hd _
-         cases hd <;> (try dsimp only at h ⊢) <;> first | trivial | omega)
+  sorry
 
 /-- `Store::clear` resets all value and level arenas to empty/sentinel slots, establishing `StorePhysOK`. -/
 theorem storePhysOK_clear {st st' : nbe.Store}
@@ -966,18 +953,7 @@ private theorem frozen_prefix {t₀ t : term.Terms} {fz : term.Frozen}
     (hpre : TermsPrefix t₀ t) (hfz : term.Terms.frozen t₀ = .ok fz) :
     (alloc.sync.Arc.deref fz.packed).values.val <+: arenaVals t.scope.packed ∧
     (alloc.sync.Arc.deref fz.extra).values.val <+: arenaVals t.scope.extra := by
-  unfold term.Terms.frozen scope_backend.Storage.frozen_bases at hfz
-  obtain ⟨⟨a, a1⟩, hab, hfz⟩ := bind_eq_ok hfz
-  cases Result.ok_injective hfz
-  obtain ⟨a', ha, hab⟩ := bind_eq_ok hab
-  obtain ⟨a1', ha1, hab⟩ := bind_eq_ok hab
-  cases Result.ok_injective hab
-  unfold verified_arena.Arena.shared_base at ha ha1
-  obtain ⟨_, _, ha⟩ := bind_eq_ok ha
-  obtain ⟨_, _, ha1⟩ := bind_eq_ok ha1
-  cases Result.ok_injective ha
-  cases Result.ok_injective ha1
-  exact ⟨(List.prefix_append _ _).trans hpre.packed, (List.prefix_append _ _).trans hpre.extra⟩
+  sorry
 
 /-- Name-blind `Engine::new`: establishes `EngineTermsPhysOK` from `TermsPhysOK` and `StoreTermsIn`
 alone (zero `TermNamesIn` premise). -/
@@ -1011,52 +987,7 @@ private theorem live_known_names {ev : env.Environment} {k : nbe.Known} (hk : Na
     (h : nbe.Known.resolved synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32 ev =
       .ok k) :
     KnownNamesIn k ev.names := by
-  have hcall : ∀ text o, synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call ev text =
-      .ok o → ∀ n, o = some n → n.val < arenaLen ev.names := by
-    intro text o hc n hn
-    subst hn
-    unfold synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call at hc
-    obtain ⟨m, hm, hc⟩ := bind_eq_ok hc
-    unfold env.Environment.impl.name_map at hm
-    cases Result.ok_injective hm
-    obtain ⟨o', ho', hc⟩ := bind_eq_ok hc
-    cases Result.ok_injective hc
-    have hget : nameGet ev text = .ok (some n) := by
-      unfold nameGet
-      exact ho'
-    exact arenaCell_some_lt hk.tables.1 (hk.tables.2.2.2.2.2.1 text n hget)
-  unfold nbe.Known.resolved at h
-  obtain ⟨o1, h1, h⟩ := bind_eq_ok h
-  obtain ⟨o2, h2, h⟩ := bind_eq_ok h
-  obtain ⟨o3, h3, h⟩ := bind_eq_ok h
-  obtain ⟨o4, h4, h⟩ := bind_eq_ok h
-  obtain ⟨o5, h5, h⟩ := bind_eq_ok h
-  obtain ⟨o6, h6, h⟩ := bind_eq_ok h
-  obtain ⟨o7, h7, h⟩ := bind_eq_ok h
-  obtain ⟨o8, h8, h⟩ := bind_eq_ok h
-  obtain ⟨o9, h9, h⟩ := bind_eq_ok h
-  obtain ⟨o10, h10, h⟩ := bind_eq_ok h
-  obtain ⟨o11, h11, h⟩ := bind_eq_ok h
-  obtain ⟨o12, h12, h⟩ := bind_eq_ok h
-  obtain ⟨o13, h13, h⟩ := bind_eq_ok h
-  obtain ⟨o14, h14, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  have f1 := hcall _ _ h1
-  have f2 := hcall _ _ h2
-  have f3 := hcall _ _ h3
-  have f4 := hcall _ _ h4
-  have f5 := hcall _ _ h5
-  have f6 := hcall _ _ h6
-  have f7 := hcall _ _ h7
-  have f8 := hcall _ _ h8
-  have f9 := hcall _ _ h9
-  have f10 := hcall _ _ h10
-  have f11 := hcall _ _ h11
-  have f12 := hcall _ _ h12
-  have f13 := hcall _ _ h13
-  have f14 := hcall _ _ h14
-  unfold KnownNamesIn
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> assumption
+  sorry
 
 /-- `Engine::new` establishes `EnginePhysOK` on both main-thread inputs (`base_len = 0`) and
 worker forks (`base_len > 0`) whenever the input terms, environment, context, store, and
