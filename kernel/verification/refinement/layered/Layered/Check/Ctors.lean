@@ -1173,7 +1173,26 @@ theorem check_ctor_loop_err (inds : Slice inductive.Ind) :
       inductive.check_ctor_loop inds ck c result fields np reflexive rf opened shapes values ty count idx
         indices iter i s s1 s2 e c1 s3 s4 s5 e1 c2 = Result.ok out →
       ∀ r ck', out = .inl (r, ck') → ∃ err, r = .Err err := by
-  sorry
+  partial_induct inductive.check_ctor_loop
+  intro loop ih ck c result fields np reflexive rf opened shapes values ty count idx indices iter i s s1 s2 e c1
+    s3 s4 s5 e1 c2 out h0 r ck' hout
+  obtain ⟨⟨o, iter1⟩, hnext, hA⟩ := bind_eq_ok h0
+  obtain ⟨m4, hm4, hB⟩ := bind_eq_ok hA
+  cases m4 with
+  | inl r0 =>
+    cases Result.ok_injective hB
+    cases hout
+    unwind hm4
+    all_goals
+      cases Result.ok_injective hm4
+      try exact ⟨_, rfl⟩
+  | inr m5 =>
+    cases m5 with
+    | inl t =>
+      exact ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hB r ck' hout
+    | inr p =>
+      cases Result.ok_injective hB
+      cases hout
 
 /-- `inductive::check_ctor` (`inductive.rs:1293-1376`): its type is a type; the
 telescope walks its binders, binding the block's parameters and then fresh locals for the fields; the
