@@ -39,17 +39,17 @@ def SimpleStateM6.empty : SimpleStateM6 where
   frozens := fun _ => none
   nextFrozenId := 0
 
-/-- Between consecutive calls, the caller may drop any subset of its live handles and clone any live
-frozen handle. -/
+/-- Between consecutive calls, the caller may drop any subset of its live handles. A frozen handle keeps the
+identity of the `freeze` that returned it: every clone of it is the same id, which stays live while any clone does. -/
 def SimpleStateM6.AfterCallerOps (st pre : SimpleStateM6) : Prop :=
   pre.nextInputId = st.nextInputId ∧
   pre.nextTokenEvent = st.nextTokenEvent ∧
   pre.nextModToken = st.nextModToken ∧
-  st.nextFrozenId ≤ pre.nextFrozenId ∧
+  pre.nextFrozenId = st.nextFrozenId ∧
   (∀ i inp, pre.inputs i = some inp → st.inputs i = some inp) ∧
   (∀ t cp, pre.tokens t = some cp → st.tokens t = some cp) ∧
   (∀ m mcp, pre.modTokens m = some mcp → st.modTokens m = some mcp) ∧
-  (∀ f fr, pre.frozens f = some fr → ∃ f₀, st.frozens f₀ = some fr)
+  (∀ f fr, pre.frozens f = some fr → st.frozens f = some fr)
 
 def SimpleStateM6.toSession (st : SimpleStateM6) : SimpleState where
   inputs := st.inputs
@@ -278,48 +278,61 @@ noncomputable def simpleLeaveStateM6 (st : SimpleStateM6) :
     | .thaw .., _, retId, inp' =>
         if retId = st.nextInputId then some (st.allocInput inp') else none
 
-/-- The bytes an `EventM6` publishes by a successful `fs::rename` (`some` only on `Ok` `writeBootstrap`). -/
+/-- The bytes a successful `writeBootstrap` event reports as published. -/
 def _root_.Layered.Stateful.EventM6.published : EventM6 → Option (List U8)
   | ⟨.writeBootstrap .., .Ok bytes⟩ => some (bytes.map u8OfUInt8)
   | _ => none
 
-/-- Pure-cut program for the multi-process M6 call alphabet, tied to `Kernel.Funs` by `Recovers pureSourceCall`. -/
+/-- The pure program of the multi-process call interface: the pure core of each call's entry function and the
+recursively run cores. `SimpleHost.RunsM6Of` and `SimpleSystem.RunsOf` are stated for the generated program. -/
 structure PureM6Program where
   closures : PureClosures
   entry : (c : CallM6) → SimpleArgsM6 c → Core pureSignature (SimpleOutputM6 c)
   entry_recovers : ∀ c args, Recovers pureSourceCall (m6SourceCall c args) (entry c args)
 
-/-- One multi-process call step on the simple host. -/
-inductive SimpleStepM6 (prog : PureM6Program)
+/-- One multi-process call step on the simple host. `relied` says whether a successful load reads this event's
+published bytes: only then must they be what the call wrote to its staging file. -/
+inductive SimpleStepM6 (prog : PureM6Program) (relied : Prop)
     (draws : Draws) (pre : SimpleStateM6) (ev : EventM6) (post : SimpleStateM6) (draws' : Draws) : Prop
   | intro (args : SimpleArgsM6 ev.call) (q : Cursor pureSignature) (out : SimpleWritebackM6 ev.call args ev.ret)
-      (staged' : Option Sink) :
+      (staged' : Option Sink) (published : Option (List U8)) :
       simpleArgsAtM6 pre ev.call args →
       prog.entry ev.call args q = .ok (simplePackM6 ev.call args ev.ret out, []) →
       SimpleReplies prog.closures (CallM6.targetInput ev.call) ⟨draws, [], none, none⟩ q
-        ⟨draws', [], staged', ev.published⟩ →
+        ⟨draws', [], staged', published⟩ →
+      (relied → published = ev.published) →
       simpleLeaveStateM6 pre ev.call args ev.ret out = some post →
-      SimpleStepM6 prog draws pre ev post draws'
+      SimpleStepM6 prog relied draws pre ev post draws'
 
-/-- A finite sequence of M6 simple-host steps from `(st, draws)` along `tr`, allowing caller handle drops
-and frozen-handle clones between consecutive calls. -/
-inductive SimpleStepsM6 (prog : PureM6Program) :
-    SimpleStateM6 → Draws → TranscriptM6 → Prop
-  | nil {st draws} : SimpleStepsM6 prog st draws List.nil
-  | cons {st pre post draws draws' ev rest} :
+/-- A finite sequence of M6 simple-host steps from event index `i` and `(st, draws)` along `tr`, with caller handle
+drops between consecutive calls. `relied j` says whether a successful load reads event `j`'s published bytes. -/
+inductive SimpleStepsM6 (prog : PureM6Program) (relied : Nat → Prop) :
+    Nat → SimpleStateM6 → Draws → TranscriptM6 → Prop
+  | nil {i st draws} : SimpleStepsM6 prog relied i st draws List.nil
+  | cons {i st pre post draws draws' ev rest} :
       SimpleStateM6.AfterCallerOps st pre →
-      SimpleStepM6 prog draws pre ev post draws' →
-      SimpleStepsM6 prog post draws' rest →
-      SimpleStepsM6 prog st draws (ev :: rest)
+      SimpleStepM6 prog (relied i) draws pre ev post draws' →
+      SimpleStepsM6 prog relied (i + 1) post draws' rest →
+      SimpleStepsM6 prog relied i st draws (ev :: rest)
 
-/-- One process's M6 transcript on the simple host. -/
-def SimpleHost.RunsM6Of (prog : PureM6Program) (tr : TranscriptM6) : Prop :=
-  SimpleStepsM6 prog SimpleStateM6.empty List.nil tr
+/-- One process's M6 transcript on the simple host, where `relied j` marks the events whose published bytes a
+successful load reads. -/
+def SimpleHost.RunsM6Of (prog : PureM6Program) (relied : Nat → Prop) (tr : TranscriptM6) : Prop :=
+  SimpleStepsM6 prog relied 0 SimpleStateM6.empty List.nil tr
 
-/-- Simple runs of several processes, linked by `W : DagWiring F`.
-`W` stays an explicit parameter (matching `KernelSoundDagConclusion` and `dag_trace_sim`, whose
-`ReadableDag F W ms` and `SoundDagTranscript F W` depend on the `Type`-valued wiring `W`). -/
-def SimpleSystem.RunsOf (prog : PureM6Program) (F : List TranscriptM6) (_W : DagWiring F) : Prop :=
-  ∀ (k : Nat) (tr : TranscriptM6), F[k]? = some tr → SimpleHost.RunsM6Of prog tr
+/-- A successful load of a bootstrap snapshot. -/
+def _root_.Layered.Stateful.EventM6.IsOkLoad : EventM6 → Prop
+  | ⟨.loadBootstrapMapped .., .Ok _⟩ | ⟨.loadBootstrapMappedRoot .., .Ok _⟩ => True
+  | _ => False
+
+/-- Event `i` of process `k` is the snapshot source the wiring assigns to some successful load. -/
+def ReliedWrite {F : List TranscriptM6} (W : DagWiring F) (k i : Nat) : Prop :=
+  ∃ (s : Model.DagSite) (trS : TranscriptM6) (ev : EventM6),
+    W.snapshotSrc s = some ⟨k, i⟩ ∧ F[s.run]? = some trS ∧ trS[s.step]? = some ev ∧ ev.IsOkLoad
+
+/-- Simple runs of several processes linked by `W : DagWiring F`: each process runs on the simple host, and the writes
+the wiring makes snapshot sources publish what they wrote. -/
+def SimpleSystem.RunsOf (prog : PureM6Program) (F : List TranscriptM6) (W : DagWiring F) : Prop :=
+  ∀ (k : Nat) (tr : TranscriptM6), F[k]? = some tr → SimpleHost.RunsM6Of prog (ReliedWrite W k) tr
 
 end Layered.Host
