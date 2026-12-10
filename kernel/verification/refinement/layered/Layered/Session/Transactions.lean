@@ -384,6 +384,7 @@ theorem terms_freeze_backing {t t' : term.Terms} (h : term.Terms.freeze t = Resu
   exact ⟨hpkB.1, e1, e2, e3, e4, e5, e6.trans f1, hpkB.2, e1', e2', e3', e4', e5', e6'.trans f2', e7, e8, rfl, rfl,
     hlL, hlF, hmL, by rw [hmF]⟩
 
+
 end Layered.Stateful
 
 namespace Layered.Session
@@ -418,6 +419,64 @@ theorem map_begin_frame {K V : Type} {H : core.hash.Hash K} {E : core.cmp.Eq K} 
   · cases Result.ok_injective h; rfl
   · obtain ⟨_, _, h⟩ := bind_eq_ok h
     cases Result.ok_injective h; rfl
+
+end Layered.Session
+
+namespace Layered.Stateful
+
+open Layered.Session
+
+/-- `Environment::begin_transaction` on an accepted begin agrees with the environment it began from,
+with well-formed name arenas and the name count as its result. -/
+theorem env_begin_agrees {ev ev' : env.Environment} {n : Usize}
+    (h : env.Environment.begin_transaction ev = Result.ok (.Ok n, ev'))
+    (hwN : ArenaWF ev.names) (hwK : ArenaWF ev.name_keys) :
+    EnvAgrees ev' ev ∧ ArenaWF ev'.names ∧ ArenaWF ev'.name_keys ∧ n.val = arenaLen ev.names ∧
+      ev'.names.base.flat.isNone = ev.names.base.flat.isNone ∧
+      ev'.name_keys.base.flat.isNone = ev.name_keys.base.flat.isNone := by
+  unfold env.Environment.begin_transaction at h
+  dsimp only at h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨b1, -, h⟩ := bind_eq_ok h
+  split at h
+  · obtain ⟨_, -, h⟩ := bind_eq_ok h
+    cases (Prod.mk.inj (Result.ok_injective h)).1
+  obtain ⟨b2, -, h⟩ := bind_eq_ok h
+  split at h
+  · obtain ⟨_, -, h⟩ := bind_eq_ok h
+    cases (Prod.mk.inj (Result.ok_injective h)).1
+  obtain ⟨⟨b3, a⟩, ha, h⟩ := bind_eq_ok h
+  obtain ⟨_, hb3, h⟩ := bind_eq_ok h
+  have hb3t : b3 = true := massert_ok hb3
+  rw [hb3t] at ha
+  obtain ⟨⟨b4, a1⟩, ha1, h⟩ := bind_eq_ok h
+  obtain ⟨_, hb4, h⟩ := bind_eq_ok h
+  have hb4t : b4 = true := massert_ok hb4
+  rw [hb4t] at ha1
+  obtain ⟨⟨m, back⟩, hex, h⟩ := bind_eq_ok h
+  obtain ⟨rfl, hb⟩ := arc_exclusive_mut_eq hex
+  obtain ⟨m1, hm1, h⟩ := bind_eq_ok h
+  obtain ⟨⟨m2, back1⟩, hex1, h⟩ := bind_eq_ok h
+  obtain ⟨rfl, hb1⟩ := arc_exclusive_mut_eq hex1
+  obtain ⟨m3, hm3, h⟩ := bind_eq_ok h
+  obtain ⟨m4, hm4, h⟩ := bind_eq_ok h
+  obtain ⟨i, hi, h⟩ := bind_eq_ok h
+  obtain ⟨hn, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  rw [hb m1, hb1 m3, map_begin_frame hm1, map_begin_frame hm3, map_begin_frame hm4]
+  obtain ⟨wfN', valsN⟩ := arena_freeze_vals Layered.Check.arcGetMutLaw hwN ha
+  obtain ⟨wfK', valsK⟩ := arena_freeze_vals Layered.Check.arcGetMutLaw hwK ha1
+  obtain ⟨-, lenN, -⟩ := arena_freeze_wf Layered.Check.arcGetMutLaw hwN ha
+  refine ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, valsN, valsK⟩, wfN', wfK', ?_, (arena_freeze_backing ha).2,
+    (arena_freeze_backing ha1).2⟩
+  cases hn
+  rw [← lenN]
+  exact arena_len_of_bounded wfN'.bounded hi
+
+end Layered.Stateful
+
+namespace Layered.Session
+
+open Layered.Stateful
 
 theorem MapIdle.begin {V : Type} [Leap.EndStatement.MapRecord (U32 × V)] {m m' : storage.Map U32 V} {k : Nat} (h : MapIdle m k)
     (hb : storage.Map.begin U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash m =
@@ -535,7 +594,45 @@ theorem InputCore.checkpointAfterFlush (hArc : ArcGetMutLaw) {inp inp' : parse.I
     (hc : InputCore inp rows k) (hj : EnvJournaled inp.env snaps)
     (h : parse.transaction.Input.checkpoint_after_flush inp owner = Result.ok (r, inp')) :
     InputCore inp' rows (match r with | .Ok _ => k + 1 | .Err _ => k) := by
-  sorry
+  unfold parse.transaction.Input.checkpoint_after_flush at h
+  obtain ⟨r0, -, h⟩ := bind_eq_ok h
+  cases r0 with
+  | Err e =>
+    try simp only at h
+    obtain ⟨e1, -, h⟩ := bind_eq_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact hc
+  | Ok o =>
+    try simp only at h
+    obtain ⟨t, ht, h⟩ := bind_eq_ok h
+    have hf := hc.freeze hArc ht
+    obtain ⟨⟨r1, e⟩, hbeg, h⟩ := bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    cases r1 with
+    | Err e1 =>
+      try simp only at h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      have he := begin_transaction_err hbeg
+      subst he
+      exact hf.envAgree (envAgrees_cache _) (.inl rfl) hc.keys.tables.1 hc.keys.tables.2.1 ⟨rfl, rfl⟩
+    | Ok n =>
+      try simp only at h
+      obtain ⟨im, -, h⟩ := bind_eq_ok h
+      obtain ⟨im1, -, h⟩ := bind_eq_ok h
+      obtain ⟨im2, -, h⟩ := bind_eq_ok h
+      obtain ⟨⟨mark, mv⟩, hmv, h⟩ := bind_eq_ok h
+      try simp only [Aeneas.Std.uncurry_apply_pair] at h
+      obtain ⟨⟨parent, o'⟩, -, h⟩ := bind_eq_ok h
+      try simp only [Aeneas.Std.uncurry_apply_pair] at h
+      obtain ⟨tc, -, h⟩ := bind_eq_ok h
+      obtain ⟨deps, -, h⟩ := bind_eq_ok h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      obtain ⟨-, hag, -, hwN, hwK, hcc⟩ := env_begin_journaled hArc hj hc.keys.tables.1 hc.keys.tables.2.1 hbeg
+      obtain ⟨-, -, -, -, hfN, hfK⟩ :=
+        Layered.Stateful.env_begin_agrees hbeg hc.keys.tables.1 hc.keys.tables.2.1
+      have he := hf.envAgree hag (.inl hcc) hwN hwK ⟨hfN, hfK⟩
+      have hw := he.withViews (ViewsIdle.begin he.views hmv)
+      exact hw.congr rfl rfl rfl rfl rfl
 
 /-! ### Committing the innermost checkpoint -/
 

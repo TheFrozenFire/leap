@@ -803,7 +803,7 @@ private theorem rep_phys_checkpoint {s s' : parse.Input} {rows : U32 → Option 
     checkpoint_after_flush_steps hcall
   obtain ⟨htP, htN, hTE, hLV, -⟩ := terms_freeze_phys_frame hp.core.terms hp.core.termNames hfz
   obtain ⟨hbk, -, hkF, hrF, hpsF, heF⟩ := env_begin_frame (rows := rows) hbeg
-  obtain ⟨hag, hwN, hwK, -⟩ := env_begin_agrees hbeg hp.core.keys.tables.1 hp.core.keys.tables.2.1
+  obtain ⟨hag, hwN, hwK, -, -, -⟩ := env_begin_agrees hbeg hp.core.keys.tables.1 hp.core.keys.tables.2.1
   have hTB := terms_freeze_backing hfz
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hhp, hbl, -, -, -, -⟩ := hTB
   have hwS := hp.core.terms.store.terms
