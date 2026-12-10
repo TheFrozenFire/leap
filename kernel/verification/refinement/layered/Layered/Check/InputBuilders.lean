@@ -277,9 +277,121 @@ private theorem storage_map_default_empty {K V : Type}
   exact ⟨rfl, rfl, rfl⟩
 
 /-- `Environment::new` builds consistent name tables whose map resolves only the root's empty text. -/
+private theorem map_default_get {K Q V : Type} [DecidableEq Q] {H : core.hash.Hash K} {E : core.cmp.Eq K}
+    {S : storage.StableHash K} {H1 : core.hash.Hash Q} {E1 : core.cmp.Eq Q} {S1 : storage.StableHash Q}
+    {B : core.borrow.Borrow K Q} {f : K → Q} {P : storage.PageRecord (K × V)}
+    (hB : ∀ x, B.borrow x = Result.ok (f x)) (hE1 : LawfulEq E1) {m : storage.Map K V}
+    (h : storage.Map.Insts.CoreDefaultDefault.default K V = Result.ok m) (q : Q) :
+    storage.Map.get H E S H1 E1 S1 B P m q = Result.ok none := by
+  unfold storage.Map.Insts.CoreDefaultDefault.default at h
+  obtain ⟨hm, hhm, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at hhm
+  obtain ⟨_, -, hhm⟩ := bind_eq_ok hhm
+  cases Result.ok_injective hhm
+  unfold storage.Map.get
+  rw [hashmap_get _ _ _ hB _ hE1]
+  simp [KernelModel.FiniteMap.empty, core.option.Option.is_none]
+
 theorem env_new_tables {e : env.Environment} (he : env.Environment.new = Result.ok e) :
     NameTablesOK e ∧ (∀ q n, nameGet e q = Result.ok (some n) → q = toStr "" ∧ n = 0#u32) := by
-  sorry
+  unfold env.Environment.new at he
+  obtain ⟨e0, he0, he⟩ := bind_eq_ok he
+  simp only [alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from, bind_ok] at he
+  obtain ⟨a1, ha1, he⟩ := bind_eq_ok he
+  obtain ⟨a2, ha2, he⟩ := bind_eq_ok he
+  obtain ⟨m, hm, he⟩ := bind_eq_ok he
+  obtain ⟨⟨m1, back⟩, hmut, he⟩ := bind_eq_ok he
+  obtain ⟨m2, hm2, he⟩ := bind_eq_ok he
+  have hev := Result.ok_injective he
+  unfold env.Environment.Insts.CoreDefaultDefault.default at he0
+  obtain ⟨_, _, he0⟩ := bind_eq_ok he0
+  obtain ⟨nms, hnms, he0⟩ := bind_eq_ok he0
+  obtain ⟨nmap, hnmap, he0⟩ := bind_eq_ok he0
+  obtain ⟨nks, hnks, he0⟩ := bind_eq_ok he0
+  obtain ⟨nint, hnint, he0⟩ := bind_eq_ok he0
+  iterate 5 obtain ⟨_, _, he0⟩ := bind_eq_ok he0
+  have he0' := Result.ok_injective he0
+  have hE0names : e0.names = nms := by rw [← he0']
+  have hE0keys : e0.name_keys = nks := by rw [← he0']
+  have hE0int : e0.name_intern = nint := by rw [← he0']
+  have hE0map : e0.name_map = nmap := by rw [← he0']
+  rw [hE0names] at ha1
+  rw [hE0keys] at ha2
+  rw [hE0int] at hm
+  unfold alloc.sync.Arc.default at hnmap
+  unfold env.Environment.name_map_mut alloc.sync.Arc.make_mut at hmut
+  obtain ⟨⟨_, _⟩, _, hmut⟩ := bind_eq_ok hmut
+  simp only [bind_ok] at hmut
+  obtain ⟨hm1, hback⟩ := Prod.mk.inj (Result.ok_injective hmut)
+  have hEmap : e.name_map = m2 := by rw [← hev, ← hback]
+  have hEint : e.name_intern = m := by rw [← hev, ← hback]
+  have hEnames : e.names = a1 := by rw [← hev, ← hback]
+  have hEkeys : e.name_keys = a2 := by rw [← hev, ← hback]
+  have hm1' : m1 = nmap := by rw [← hm1]; exact hE0map
+  rw [hm1'] at hm2
+  obtain ⟨wN, lN, cN⟩ := arena_default_wf_local hnms
+  obtain ⟨wK, lK, cK⟩ := arena_default_wf_local hnks
+  obtain ⟨wN', -, lN', cN0, -⟩ := arena_push_wf wN (by rw [lN]; scalar_tac) ha1
+  obtain ⟨wK', -, lK', cK0, oK⟩ := arena_push_wf wK (by rw [lK]; scalar_tac) ha2
+  rw [lN] at lN' cN0
+  rw [lK] at lK' cK0
+  have hcK : ∀ i k, arenaCell a2 i = some k → i = 0 ∧ k = .Root := by
+    intro i k hk
+    by_cases hi : i = 0
+    · subst hi; rw [cK0] at hk; cases hk; exact ⟨rfl, rfl⟩
+    · rw [oK i (by rw [lK]; exact hi), cK] at hk; cases hk
+  have hint : ∀ k, internGet e k = if k = .Root then Result.ok (some 0#u32) else Result.ok none := by
+    intro k
+    unfold internGet
+    rw [hEint, map_get_insert _ _ _ _ _ _ _ env.NameKey.Insts.CoreCloneClone lawfulEq_nameKey (f := id)
+      (fun _ => rfl) lawfulEq_nameKey hm k]
+    by_cases hk : k = .Root
+    · rw [if_pos hk, if_pos (show k = id env.NameKey.Root from hk)]
+    · rw [if_neg hk, if_neg (show ¬ k = id env.NameKey.Root from hk)]
+      refine map_default_get (f := id) ?_ lawfulEq_nameKey hnint k
+      intro _
+      rfl
+  have hget : ∀ q, nameGet e q = if q = toStr "" then Result.ok (some 0#u32) else Result.ok none := by
+    intro q
+    unfold nameGet
+    rw [hEmap]
+    simp only [alloc.sync.Arc.deref]
+    rw [map_get_insert _ _ _ _ _ _ _ (core.clone.CloneArc Str) lawfulEq_arcStr (f := id) (fun _ => rfl)
+      lawfulEq_str hm2 q]
+    by_cases hq : q = toStr ""
+    · rw [if_pos hq, if_pos (show q = id (toStr "") from hq)]
+    · rw [if_neg hq, if_neg (show ¬ q = id (toStr "") from hq)]
+      refine map_default_get (f := id) ?_ lawfulEq_str hnmap q
+      intro _
+      rfl
+  have hnameGet : ∀ q n, nameGet e q = Result.ok (some n) → q = toStr "" ∧ n = 0#u32 := by
+    intro q n hq
+    rw [hget] at hq
+    split at hq
+    · exact ⟨by assumption, (Option.some.inj (Result.ok_injective hq)).symm⟩
+    · cases Result.ok_injective hq
+  refine ⟨⟨by rw [hEnames]; exact wN', by rw [hEkeys]; exact wK', by rw [hEnames, hEkeys, lN', lK'],
+    by rw [hEkeys]; exact cK0, by rw [hEnames]; exact cN0, fun q n hq => ?_, fun k n hk => ?_,
+    fun i k hk => ?_, fun i k hi hk => ?_⟩, hnameGet⟩
+  · obtain ⟨rfl, rfl⟩ := hnameGet q n hq
+    rw [hEnames]
+    exact cN0
+  · rw [hint] at hk
+    split at hk
+    · rename_i hr
+      subst hr
+      cases Result.ok_injective hk
+      rw [hEkeys]
+      exact cK0
+    · cases Result.ok_injective hk
+  · rw [hEkeys] at hk
+    obtain ⟨rfl, rfl⟩ := hcK i k hk
+    exact ⟨0#u32, rfl, hint .Root⟩
+  · rw [hEkeys] at hk
+    obtain ⟨rfl, -⟩ := hcK i k hk
+    omega
 
 theorem env_new_invariants {e : env.Environment} {t : term.Terms}
     (he : env.Environment.new = Result.ok e) :
