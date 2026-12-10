@@ -18,7 +18,7 @@ namespace Layered.Check
 /-- A step that keeps the input's core keeps a tracking predicate. -/
 theorem TrackPred.core {P : parse.Input → Prop} (hP : TrackPred P) {a b : parse.Input} (T : P a)
     (hc : InputInstallCoreEq b a) : P b := by
-  sorry
+  exact hP.congr T hc.2.1 hc.2.2.2.1 hc.2.2.2.2.2.2.2.1 hc.2.2.2.2.1
 
 /-- The rule loop of `validate_all` walks each rule's dependencies, keeping the input's core. -/
 theorem validate_rules_trackP {P : parse.Input → Prop} (hP : TrackPred P) {n0 : U32}
@@ -51,8 +51,83 @@ theorem validate_rules_trackP {P : parse.Input → Prop} (hP : TrackPred P) {n0 
 theorem validate_all_loop_trackP {P : parse.Input → Prop} (hP : TrackPred P) :
     ∀ (it : std.collections.hash.set.IntoIter U32 alloc.alloc.Global) (inp : parse.Input) res,
       inductive.validate_all_loop0 it inp = Result.ok res → P inp → P res.2 := by
-  sorry
-
+  partial_induct inductive.validate_all_loop0
+  intro loop ih it inp res h T
+  obtain ⟨⟨o, it1⟩, -, h⟩ := bind_eq_ok h
+  cases o with
+  | none =>
+    cases Result.ok_injective h
+    exact T
+  | some nm =>
+    obtain ⟨m, -, h⟩ := bind_eq_ok h
+    obtain ⟨o1, -, h⟩ := bind_eq_ok h
+    obtain ⟨r, -, h⟩ := bind_eq_ok h
+    cases r with
+    | Err e =>
+      try simp only at h
+      obtain ⟨e1, -, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      exact T
+    | Ok val =>
+      try simp only at h
+      obtain ⟨declaration1, -, h⟩ := bind_eq_ok h
+      obtain ⟨d, -, h⟩ := bind_eq_ok h
+      obtain ⟨⟨r1, input1⟩, hcd, h⟩ := bind_eq_ok h
+      try simp only [Aeneas.Std.uncurry_apply_pair] at h
+      have T1 := hP.core T (check_dependencies_install_core hcd)
+      cases r1 with
+      | Err _ =>
+        try simp only at h
+        cases Result.ok_injective h
+        exact T1
+      | Ok _ =>
+        try simp only at h
+        obtain ⟨d1, -, h⟩ := bind_eq_ok h
+        obtain ⟨s, hs, h⟩ := bind_eq_ok h
+        rcases s with ⟨input2, iter2⟩ | q
+        · have T2 : P input2 := by
+            generalize d1.kind = k at hs
+            cases k with
+            | Recursor i i1 i2 i3 rules b i4 =>
+              obtain ⟨iter3, -, hs⟩ := bind_eq_ok hs
+              obtain ⟨s1, hs1, hs⟩ := bind_eq_ok hs
+              have T3 := validate_rules_trackP hP _ _ _ hs1 T1
+              rcases s1 with i5 | q'
+              · cases Result.ok_injective hs
+                exact T3
+              · cases Result.ok_injective hs
+            | _ =>
+              try simp only at hs
+              cases Result.ok_injective hs
+              exact T1
+          try simp only at h
+          obtain ⟨context, _hc, h⟩ := bind_eq_ok h
+          obtain ⟨c, -, h⟩ := bind_eq_ok h
+          obtain ⟨d2, -, h⟩ := bind_eq_ok h
+          obtain ⟨⟨r2, t⟩, -, h⟩ := bind_eq_ok h
+          have T4 : P { input2 with t := t } := hP.congr T2 rfl rfl rfl rfl
+          cases r2 with
+          | Ok _ => exact ih _ _ _ h T4
+          | Err _ =>
+            cases Result.ok_injective h
+            exact T4
+        · have T2 : P q.2 := by
+            generalize d1.kind = k at hs
+            cases k with
+            | Recursor i i1 i2 i3 rules b i4 =>
+              obtain ⟨iter3, -, hs⟩ := bind_eq_ok hs
+              obtain ⟨s1, hs1, hs⟩ := bind_eq_ok hs
+              have T3 := validate_rules_trackP hP _ _ _ hs1 T1
+              rcases s1 with i5 | q'
+              · cases Result.ok_injective hs
+              · cases Result.ok_injective hs
+                exact T3
+            | _ =>
+              try simp only at hs
+              cases Result.ok_injective hs
+          try simp only at h
+          cases Result.ok_injective h
+          exact T2
 /-- `inductive::validate_all` keeps every tracking predicate. -/
 theorem validate_all_trackP {P : parse.Input → Prop} (hP : TrackPred P) {inp out : parse.Input}
     {used : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}

@@ -125,7 +125,80 @@ theorem export_level_eval :
         LvlEval (arenaCell self.s.u.levels) l u →
         out.2 = { self with t := out.2.t } ∧ LevelArenaWF out.2.t.u.levels ∧
           ArenaExtends self.t.u.levels out.2.t.u.levels ∧ LvlEval (arenaCell out.2.t.u.levels) out.1 u := by
-  sorry
+  partial_induct nbe.Engine.export_level
+  intro loop ih self l out h u hw hsw hu
+  obtain ⟨i, hi, h⟩ := bind_eq_ok h
+  obtain ⟨u0, hu0, h⟩ := bind_eq_ok h
+  have hcell : arenaCell self.s.u.levels l.val = some u0 := by
+    have := arenaCell_of_index (α := level_ast.Univ) hu0
+    simp only [lift] at hi
+    cases Result.ok_injective hi
+    rwa [cast_usize_val] at this
+  cases u0 with
+  | Zero =>
+    obtain ⟨⟨i1, t⟩, hl, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    obtain ⟨-, hw', hx, hc⟩ := terms_level_cell hw hl
+    refine ⟨rfl, hw', hx, ?_⟩
+    cases hu with
+    | zero _ => exact .zero hc
+    | param h0 | succ h0 _ | max h0 _ _ | imax h0 _ _ => rw [hcell] at h0; cases h0
+  | Param p =>
+    obtain ⟨⟨i1, t⟩, hl, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    obtain ⟨-, hw', hx, hc⟩ := terms_level_cell hw hl
+    refine ⟨rfl, hw', hx, ?_⟩
+    cases hu with
+    | param h0 => rw [hcell] at h0; cases h0; exact .param hc
+    | zero h0 | succ h0 _ | max h0 _ _ | imax h0 _ _ => rw [hcell] at h0; cases h0
+  | Succ a =>
+    obtain ⟨⟨i1, self1⟩, h1, h⟩ := bind_eq_ok h
+    obtain ⟨⟨i2, t⟩, hl, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    obtain ⟨u', hua, rfl⟩ : ∃ u', LvlEval (arenaCell self.s.u.levels) a u' ∧ u = u'.succ := by
+      cases hu with
+      | succ h0 ha => rw [hcell] at h0; cases h0; exact ⟨_, ha, rfl⟩
+      | zero h0 | param h0 | max h0 _ _ | imax h0 _ _ => rw [hcell] at h0; cases h0
+    obtain ⟨hfr1, hw1, hx1, he1⟩ := ih self a _ h1 u' hw hsw hua
+    simp only at hfr1 hw1 hx1 he1
+    obtain ⟨-, hw2, hx2, hc2⟩ := terms_level_cell hw1 hl
+    exact ⟨by rw [hfr1], hw2, hx1.trans hx2, .succ hc2 (LvlEval.mono hx2 he1)⟩
+  | Max a b =>
+    obtain ⟨⟨i1, self1⟩, h1, h⟩ := bind_eq_ok h
+    obtain ⟨⟨i2, self2⟩, h2, h⟩ := bind_eq_ok h
+    obtain ⟨⟨i3, t⟩, hl, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    obtain ⟨ua, ub, hua, hub, rfl⟩ : ∃ ua ub, LvlEval (arenaCell self.s.u.levels) a ua ∧
+        LvlEval (arenaCell self.s.u.levels) b ub ∧ u = ua.max ub := by
+      cases hu with
+      | max h0 ha hb => rw [hcell] at h0; cases h0; exact ⟨_, _, ha, hb, rfl⟩
+      | zero h0 | param h0 | succ h0 _ | imax h0 _ _ => rw [hcell] at h0; cases h0
+    obtain ⟨hfr1, hw1, hx1, he1⟩ := ih self a _ h1 ua hw hsw hua
+    simp only at hfr1 hw1 hx1 he1
+    have hs1 : self1.s = self.s := by rw [hfr1]
+    obtain ⟨hfr2, hw2, hx2, he2⟩ := ih self1 b _ h2 ub hw1 (by rw [hs1]; exact hsw) (by rw [hs1]; exact hub)
+    simp only at hfr2 hw2 hx2 he2
+    obtain ⟨-, hw3, hx3, hc3⟩ := terms_level_cell hw2 hl
+    exact ⟨by rw [hfr2, hfr1], hw3, (hx1.trans hx2).trans hx3,
+      .max hc3 (LvlEval.mono (hx2.trans hx3) he1) (LvlEval.mono hx3 he2)⟩
+  | IMax a b =>
+    obtain ⟨⟨i1, self1⟩, h1, h⟩ := bind_eq_ok h
+    obtain ⟨⟨i2, self2⟩, h2, h⟩ := bind_eq_ok h
+    obtain ⟨⟨i3, t⟩, hl, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    obtain ⟨ua, ub, hua, hub, rfl⟩ : ∃ ua ub, LvlEval (arenaCell self.s.u.levels) a ua ∧
+        LvlEval (arenaCell self.s.u.levels) b ub ∧ u = ua.imax ub := by
+      cases hu with
+      | imax h0 ha hb => rw [hcell] at h0; cases h0; exact ⟨_, _, ha, hb, rfl⟩
+      | zero h0 | param h0 | succ h0 _ | max h0 _ _ => rw [hcell] at h0; cases h0
+    obtain ⟨hfr1, hw1, hx1, he1⟩ := ih self a _ h1 ua hw hsw hua
+    simp only at hfr1 hw1 hx1 he1
+    have hs1 : self1.s = self.s := by rw [hfr1]
+    obtain ⟨hfr2, hw2, hx2, he2⟩ := ih self1 b _ h2 ub hw1 (by rw [hs1]; exact hsw) (by rw [hs1]; exact hub)
+    simp only at hfr2 hw2 hx2 he2
+    obtain ⟨-, hw3, hx3, hc3⟩ := terms_level_cell hw2 hl
+    exact ⟨by rw [hfr2, hfr1], hw3, (hx1.trans hx2).trans hx3,
+      .imax hc3 (LvlEval.mono (hx2.trans hx3) he1) (LvlEval.mono hx3 he2)⟩
 
 /-- `Checker::infer_sort` (`check.rs:326-337`): a successful call certifies that `e` infers, in
 every frame of the checker's scope that the source term's origin allows, to a type whose weak head
@@ -139,8 +212,53 @@ theorem infer_sort_sound (W : World)
       ck' = { ck with en := { en1 with t := t' } } ∧ ∃ τ u, LvlEval (arenaCell t'.u.levels) l u ∧
         ∀ Δ', OFrame G'.locals Δ (evalOrigin W Δ G.handles nbe.ROOT e) Δ' →
         Derives W Δ' (.infer .full CEnv.empty e τ) ∧ Derives W Δ' (.whnf τ (.sort u)) := by
-  sorry
-
+  have hInfer : InferSpec W nbe.Engine.infer := engine_infer_sound W
+  have hSL : SortLevelSpec W nbe.Engine.sort_level := engine_sort_level_sound W
+  have hroot : EnvRep (EngineRd ck.en) nbe.ROOT CEnv.empty := envRep_root_id hinv.cache.substRoots
+  have hrootA : (G.handles.env nbe.ROOT).Allows Δ := by
+    rw [hinv.cache.substRootsOrigin.1]; trivial
+  unfold check.Checker.infer_sort at h
+  obtain ⟨⟨r, en⟩, hit, h⟩ := bind_eq_ok h
+  unfold nbe.Engine.infer_term at hit
+  obtain ⟨⟨ri, eni⟩, hinf, hit⟩ := bind_eq_ok hit
+  obtain ⟨G1, hp1, hinfOut⟩ := hInfer hinv hroot CEnv.Below.root hrootA hinf
+  cases ri with
+  | Err f =>
+    obtain ⟨_, rfl⟩ := verdict_err (f := f) hit
+    cases Result.ok_injective h
+  | Ok val =>
+    obtain ⟨rfl, rfl⟩ := verdict_ok hit
+    obtain ⟨τ, hvR, hvSc, hvUs, hvEv⟩ := hinfOut
+    have hvEv' : ScopedEvidence W G1 (evalOrigin W Δ G.handles nbe.ROOT e) Δ.scope
+        (.infer .full CEnv.empty e τ) := hvEv
+    have heA : (evalOrigin W Δ G.handles nbe.ROOT e).Allows Δ := evalOrigin_allows_of_env hrootA
+    obtain ⟨⟨r1, en1⟩, hlos, h⟩ := bind_eq_ok h
+    unfold nbe.Engine.level_of_sort at hlos
+    obtain ⟨⟨rs, ens⟩, hsl, hlos⟩ := bind_eq_ok hlos
+    obtain ⟨G2, hp2, hslOut⟩ := hSL hp1.inv hvR (hvSc _ CEnv.Below.root) (hvUs Δ heA) hsl
+    obtain ⟨r2, hme, h⟩ := bind_eq_ok h
+    cases rs with
+    | Err f =>
+      obtain ⟨_, rfl⟩ := verdict_err (f := f) hlos
+      unfold core.result.Result.map_err at hme
+      obtain ⟨_, _, hme⟩ := bind_eq_ok hme
+      cases Result.ok_injective hme
+      cases Result.ok_injective h
+    | Ok lv =>
+      obtain ⟨rfl, rfl⟩ := verdict_ok hlos
+      unfold core.result.Result.map_err at hme
+      cases Result.ok_injective hme
+      obtain ⟨⟨i, e1⟩, hex, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      obtain ⟨t', ht', hls⟩ := export_level_frame _ _ _ hex
+      simp only at ht'
+      obtain ⟨u, hlr, hwh⟩ := hslOut
+      have hlv := export_level_eval _ _ _ hex u hp2.inv.world.srcLevelArenaWF hp2.inv.levels.mem hlr
+      rw [ht'] at hlv
+      refine ⟨G2, en1, t', hp1.trans hp2, hls, by rw [ht'], τ, u, hlv.2.2.2, fun Δ' hf => ⟨?_, ?_⟩⟩
+      · exact ScopedEvidence.oreplay hp1.inv.frame.scopeEntry hvEv' (.refl _)
+          (fun c i l h => hp2.ghost.locals c i l h) Δ' hf
+      · exact Evidence.oreplay hwh hvUs (fun _ _ _ h => h) Δ' hf
 private theorem le_sum_of_mem' : ∀ {l : List Nat} {c : Nat}, c ∈ l → c ≤ l.sum
   | x :: xs, c, hc => by
     simp only [List.sum_cons]

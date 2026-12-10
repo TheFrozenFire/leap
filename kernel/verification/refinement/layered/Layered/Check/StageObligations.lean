@@ -26,7 +26,10 @@ def SpellingAgrees (inp : parse.Input) (ctx : synthetic.Context) : Prop :=
 theorem PackageCapture.spelling_agrees {entry : parse.Input} {checks : nbe.Store} (p : PackageCapture entry checks)
     (cache : CachedContextOK entry) (names : NameMapTotal entry.env) (route : SpellingRouteTotal entry)
     {rows : U32 → Option env.Decl} (table : EnvRows entry.env rows) : SpellingAgrees entry p.ctx := by
-  sorry
+  intro text fixed
+  rw [input_context_eq p.capture]
+  obtain ⟨o, ho⟩ := spelling_returns table names route fixed
+  exact (cache.2.2.2 text fixed o ho).trans ho.symm
 
 /-- A captured spelling can drop a raw LIVE slot. A positive result
 still names the same raw key. -/
@@ -48,7 +51,13 @@ theorem PackageCapture.resolve_present {entry : parse.Input} {checks : nbe.Store
     (cache : CachedContextOK entry) (names : NameMapTotal entry.env) (route : SpellingRouteTotal entry)
     {rows : U32 → Option env.Decl} (table : EnvRows entry.env rows) :
     ∀ text, SpellingText text → ∀ n, synthetic.resolve entry.env p.ctx text = Result.ok (some n) → (rows n).isSome := by
-  sorry
+  intro text hst n hr
+  rw [input_context_eq p.capture] at hr
+  obtain ⟨o, ho⟩ := spelling_returns table names route hst
+  have hr' := cache.2.2.2 text hst o ho
+  have hone : o = some n := Result.ok_injective (hr'.symm.trans hr)
+  cases hone
+  exact (spelling_positive table ho).2.1
 
 theorem spellings_val : synthetic.SPELLINGS.val = spellingStrings.map toStr := by
   unfold synthetic.SPELLINGS spellingStrings
@@ -95,21 +104,24 @@ theorem rowsKept_refl (ev : env.Environment) : RowsKept ev ev := fun _ d h => �
 
 theorem PackageCapture.live {entry : parse.Input} {checks : nbe.Store} (p : PackageCapture entry checks) (cache : CachedContextOK entry) :
     p.ctx.live = false := by
-  sorry
+  have hctx := input_context_eq p.capture
+  rw [hctx]
+  exact cache.2.1
 
 theorem PackageCapture.knownNew {entry : parse.Input} {checks : nbe.Store} (p : PackageCapture entry checks) (cache : CachedContextOK entry) :
-    nbe.Known.new entry.env p.ctx = Result.ok p.ctx.known := by
-  sorry
+    nbe.Known.new entry.env p.ctx = Result.ok p.ctx.known :=
+  known_new_nonlive (p.live cache)
 
 theorem PackageCapture.resolutions {entry : parse.Input} {checks : nbe.Store} (p : PackageCapture entry checks)
     (cache : KnownResolutions entry.env entry.context entry.context.known) :
-    KnownResolutions entry.env p.ctx p.ctx.known := by
-  sorry
+    KnownResolutions entry.env p.ctx p.ctx.known  := by
+  rw [input_context_eq p.capture]
+  exact cache
 
 theorem PackageCapture.knownOK {entry : parse.Input} {checks : nbe.Store} (p : PackageCapture entry checks)
     (cache : KnownResolutions entry.env entry.context entry.context.known) :
-    KnownOK entry.env p.ctx p.ctx.known := by
-  sorry
+    KnownOK entry.env p.ctx p.ctx.known :=
+  (p.resolutions cache).knownOK
 
 /-- A capture whose context shares the generation of the entry's cached context returns that context. -/
 theorem PackageCapture.same_of_generation {entry : parse.Input} {checks : nbe.Store} (p : PackageCapture entry checks)
@@ -123,7 +135,14 @@ theorem PackageCapture.nativeOld {entry : parse.Input} {checks : nbe.Store} (p :
     (holder : HolderOK entry.t entry.env s.verdict_known s.native)
     (ht : ck.en.t = entry.t) (he : ck.en.env = entry.env) (hc : ck.en.context = p.ctx) :
     synthetic.Context.impl.known p.ctx = Result.ok s.verdict_known → NativeOK (engineWorld ck.en) ⟨s, entry.env⟩ := by
-  sorry
+  intro hk
+  rw [p.ctx_eq] at hk hc
+  unfold synthetic.Context.impl.known at hk
+  obtain ⟨_, _, hk⟩ := bind_eq_ok hk
+  have valid : VerdictsOK ck.en.t ck.en.env ck.en.context s.native := by
+    rw [ht, he, hc]
+    exact holder entry.context ((Result.ok_injective hk) ▸ cache.headsAt)
+  exact valid.nativeOK_for
 
 /-- A fresh checker over a store whose key is the context's known constants keeps its verdict map. -/
 theorem checker_with_safety_store {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}

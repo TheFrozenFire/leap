@@ -250,6 +250,89 @@ theorem refresh_context_cached {inp out : parse.Input} {force : Bool} (built : C
   · obtain ⟨gen, ctx, hc, rfl⟩ := fresh
     exact fresh_cached slots hc
 
+/-- `refresh_context` (`parse/views.rs`) leaves a clean cache whenever the input's context is well formed apart from
+the environment: its known resolutions hold at every environment, it is not live, and its generation has been issued.
+The environment it reads may be newer than the one the context was built for. Route: `refresh_context_progress` for
+the record. A reused context (`resolves_as` true) has the scanned slots, so `refresh_context_loop_spellings` and
+`resolve_from_slots` give the spelling agreement, and `hkr out.env` the known resolutions. A rebuilt one is as in
+`refresh_context_cached`. -/
+theorem refresh_context_cached_of_wf {inp out : parse.Input} {force : Bool}
+    (hkr : ∀ ev, KnownResolutions ev inp.context inp.context.known) (hlive : inp.context.live = false)
+    (hgen : inp.context.generation.val ≤ inp.generations.val)
+    (h : parse.views.Input.refresh_context inp force = Result.ok out) : CachedContextOK out := by
+  unfold parse.views.Input.refresh_context at h
+  simp only [lift, bind_ok, core.slice.Slice.iter,
+    core.iter.traits.iterator.Iterator.enumerate.trait_default,
+    core.iter.traits.iterator.Iterator.enumerate.default] at h
+  obtain ⟨names, hnames, h⟩ := bind_eq_ok h
+  have slots : SpellingNames inp names := by
+    apply refresh_context_loop_spellings inp _ _ names _ _ _ hnames
+    · intro i text hi
+      have : ¬ i < 0 := Nat.not_lt_zero i
+      exact (this hi).elim
+    · simp [sliceRest, Array.val_to_slice, synthetic.SPELLINGS.property]
+    · intro k text htext
+      simpa [sliceRest, Array.val_to_slice] using htext
+  have fresh {gen : U64} {ctx : synthetic.Context} (hc : synthetic.Context.new gen names = Result.ok ctx) :
+      CachedContextOK { inp with context := alloc.sync.Arc.new ctx, generations := gen } := by
+    have known := knownResolutions_of_context_new (ev := inp.env) hc
+    obtain ⟨_, _, hc⟩ := bind_eq_ok hc
+    cases Result.ok_injective hc
+    exact ⟨known, rfl, Nat.le_refl _, fun text ht o ho => resolve_from_slots rfl slots ht ho⟩
+  split at h
+  · obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, hc, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact fresh hc
+  · obtain ⟨same, hs, h⟩ := bind_eq_ok h
+    by_cases hsame : same = true
+    · simp only [hsame, ↓reduceIte] at h
+      cases Result.ok_injective h
+      have heq := matching_names (hsame ▸ hs)
+      exact ⟨hkr inp.env, hlive, hgen, fun text ht o ho =>
+        resolve_from_slots hlive (heq.symm ▸ slots) ht ho⟩
+    · simp only [hsame, ↓reduceIte] at h
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨_, hc, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      exact fresh hc
+
+/-- An accepted `Input::insert_decl` is an accepted `Environment::insert` of the same row: both wrap the row in an `Arc`
+and call `insert_arc`, and the refresh after a spelling does not change the environment. Route: unfold both sides to
+`insert_arc`; `refresh_context_progress` for the spelling branch's record. -/
+theorem insert_decl_env {inp out : parse.Input} {d : env.Decl}
+    (h : parse.Input.insert_decl inp d = Result.ok (.Ok (), out)) :
+    env.Environment.insert inp.env d = Result.ok (.Ok (), out.env) := by
+  unfold parse.Input.insert_decl at h
+  unfold env.Environment.insert
+  simp only [lift, bind_ok] at h ⊢
+  unfold parse.Input.insert_decl_arc at h
+  simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
+  obtain ⟨⟨r, e⟩, hins, h⟩ := bind_eq_ok h
+  rw [hins]
+  cases r with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok u =>
+    obtain ⟨b, -, h⟩ := bind_eq_ok h
+    cases b
+    · cases (Prod.mk.inj (Result.ok_injective h)).2; rfl
+    · simp only [↓reduceIte] at h
+      obtain ⟨self1, hr, h⟩ := bind_eq_ok h
+      cases (Prod.mk.inj (Result.ok_injective h)).2
+      obtain ⟨hrec, -⟩ := refresh_context_progress hr
+      rw [hrec]
+
+/-- An `Input::insert_decl`, accepted or refused, changes only the environment and the context fields, and the context
+progresses: without a refresh the context and counter stay, and a refresh after a spelling progresses them. Route: unfold
+to `insert_arc` as in `insert_decl_env`; `rfl` and `ContextProgress.refl` without a refresh,
+`refresh_context_progress` (its record and its progress) at one. -/
+theorem insert_decl_frame {inp out : parse.Input} {d : env.Decl}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : parse.Input.insert_decl inp d = Result.ok (r, out)) :
+    out = { inp with env := out.env, context := out.context, generations := out.generations } ∧
+      ContextProgress out inp := by
+  sorry
+
 /-- A forced refresh (`refresh_context(true)`) always builds a fresh context, which resolves the current spellings.
 Route: as the fresh branch of `refresh_context_cached`; with `force = true` the reuse branch is not taken. -/
 theorem refresh_context_forced_cached {inp out : parse.Input}

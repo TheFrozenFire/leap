@@ -808,6 +808,66 @@ theorem whnf_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : 
 
 #print axioms whnf_under_sound
 
+open Metalean Layered.Nbe Layered.Nbe.Physical in
+private theorem inferSuccessAvoids {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U32}
+    (inv : Inv (engineWorld ck.en) G Δ ck.en)
+    (run : check.Checker.infer ck e true = Result.ok (.Ok w, ck')) :
+    ∀ i, Avoids (engineWorld ck.en) e i := by
+  unfold check.Checker.infer at run
+  obtain ⟨⟨r, _⟩, first, run⟩ := bind_eq_ok run
+  cases r with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
+  | Ok _ =>
+    unfold nbe.Engine.infer_term at first
+    obtain ⟨⟨r, en1⟩, inf, verdict⟩ := bind_eq_ok first
+    cases r with
+    | Err _ =>
+      unfold nbe.diagnostic.verdict at verdict
+      unwind verdict
+      all_goals cases (Prod.mk.inj (Result.ok_injective verdict)).1
+    | Ok val =>
+      have root : EnvRep (EngineRd ck.en) nbe.ROOT CEnv.empty :=
+        envRep_root_id inv.cache.substRoots
+      have rootAllowed : (G.handles.env nbe.ROOT).Allows Δ := by
+        rw [inv.cache.substRootsOrigin.1]
+        trivial
+      obtain ⟨G1, post, τ, _, _, _, proof⟩ :=
+        engine_infer_sound (engineWorld ck.en) inv root CEnv.Below.root rootAllowed inf
+      have allowed := evalOrigin_allows_of_env (W := engineWorld ck.en) (e := e) rootAllowed
+      let Δ1 : Ctx := { Δ with locals := G1.locals Δ.context }
+      have frame : ScopeFrame G1.locals Δ Δ1 :=
+        ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl⟩
+      have derived : Derives (engineWorld ck.en) Δ1 (.infer .full CEnv.empty e τ) :=
+        ScopedEvidence.replay post.inv.frame.scopeEntry proof allowed Δ1 frame
+      exact fun i => avoids_of_infer_full derived i (by simp [CEnv.empty, CEnv.cell, CEnv.cells])
+
+private theorem maxBound_le_of_substBlock_free (ids : List U32) :
+    ∀ (t : RawTerm) (d : Nat), (t.substBlock (ids.map .free) d).maxBound ≤ d →
+      t.maxBound ≤ d + ids.length
+  | .bound i, d, h => by
+    by_cases small : i < d
+    · simp only [RawTerm.maxBound]; omega
+    · by_cases inside : i - d < ids.length
+      · simp only [RawTerm.maxBound]; omega
+      · simp only [RawTerm.substBlock, small, ↓reduceIte, List.length_map, inside, ↓reduceDIte, RawTerm.maxBound] at h
+        simp only [RawTerm.maxBound]; omega
+  | .free _, _, _ | .sort _, _, _ | .const .., _, _ | .natLit _, _, _ | .strLit _, _, _ => by
+    exact Nat.zero_le _
+  | .app f a, d, h => by
+    simp only [RawTerm.substBlock, RawTerm.maxBound, Nat.max_le] at h ⊢
+    exact ⟨maxBound_le_of_substBlock_free ids f d h.1, maxBound_le_of_substBlock_free ids a d h.2⟩
+  | .lam t b, d, h | .pi t b, d, h => by
+    simp only [RawTerm.substBlock, RawTerm.maxBound, Nat.max_le] at h ⊢
+    refine ⟨maxBound_le_of_substBlock_free ids t d h.1, ?_⟩
+    have body := maxBound_le_of_substBlock_free ids b (d + 1) (by omega)
+    omega
+  | .letE t v b, d, h => by
+    simp only [RawTerm.substBlock, RawTerm.maxBound, Nat.max_le] at h ⊢
+    refine ⟨maxBound_le_of_substBlock_free ids t d h.1, maxBound_le_of_substBlock_free ids v d h.2.1, ?_⟩
+    have body := maxBound_le_of_substBlock_free ids b (d + 1) (by omega)
+    omega
+  | .proj _ _ b, d, h => maxBound_le_of_substBlock_free ids b d h
+
 open Metalean Metalean.Checker.Value Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound Leap.Refinement.Levels in
 /-- Soundness of the final infer pass over the checker's input world. -/
 theorem infer_pass_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : U32 → Option env.Decl}
@@ -833,10 +893,9 @@ theorem infer_pass_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : 
             CCtxNames (engineWorld ck'.en).node Δfin c) ∨
             ∃ z ∈ ck'.en.locals.val, CTermNames (engineWorld ck'.en).node z.1 c) L →
           L.ps = params.val → L.unsafe_ = false →
-          ∀ {pre' : punitEnv.as ⟶ L.E.as} (B' : BindingTable L.E pre') (A : CapturedArenas),
-            A.nodes = L.nodes → SafeScopedExpr B' A L.ps 0 e →
           ∀ (bs₁ : List (U32 ⊕ (U32 × U32))) (body₁ : U32),
             peelWrittenBinders L.nodes n.val e = some (bs₁, body₁) →
+            (∀ raw, RawTermDenotes L.nodes body₁ raw → ∀ i, ¬ FreeIn i raw) →
           ∀ (m : Nat) (Ξ : LocalTele L.ζ L.ps.length n.val m), PeelTeleReads L bs₁ Ξ → LocalTeleWF L.E Ξ →
             ∃ (piDoms : List U32) (resBody : U32) (e₀ T : Expr L.ζ L.ps.length n.val) (uT : Level L.ps.length),
               peelWrittenPis L.nodes n.val w = some (piDoms, resBody) ∧
@@ -907,7 +966,7 @@ theorem infer_pass_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : 
     ht ▸ (hp1.xN.trans (hqA.xN.trans (hqp2.xN.trans hqp3.xN))),
     ht ▸ (hp1.xL.trans (hqA.xL.trans (hqp2.xL.trans hqp3.xL))),
     hqp3.outer.store, hqp3.outer.levels, hqp3.outer.inst, { Δ with locals := G''.locals Δ.context }, ?_⟩
-  intro L hL hps hus _ B' A hAn hsafe bs₁ body₁ hpeel1 m Ξ hP hWF
+  intro L hL hps hus bs₁ body₁ hpeel1 bodyNoFree m Ξ hP hWF
   have hnd := nodes_eq_of_agrees hL
   have hnd' : ∀ u : U32, termCell ck'.en.t.scope u.val = L.nodes u.val := hnd
   have hx1 := hqA.xN.trans (hqp2.xN.trans hqp3.xN)
@@ -920,10 +979,11 @@ theorem infer_pass_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : 
   -- the opened body is closed
   have hrA := rawTermDenotes_congr hnd' (hrawA.mono hx2.cells)
   have hbAL := rawTermDenotes_congr hnd' (hbA.mono hx1.cells)
-  have hsafeB := safeScoped_peel n.val hsafe (by rw [hAn]; exact hpeel1)
-  obtain ⟨hnoFree, hmbA⟩ := safeScoped_raw hsafeB (by rw [hAn]; exact hbAL)
+  have hnoFree := bodyNoFree _ hbAL
+  have avoids := inferSuccessAvoids hqA.inv hred
   have hclA : (tbA.substBlock (ids.map .free) 0).maxBound = 0 :=
-    Nat.le_zero.mp (maxBound_substBlock_free ids tbA 0 (by omega))
+    Nat.le_zero.mp (maxBound_le_of_avoids (fun _ => rfl) hrawA (fun i _ => avoids i))
+  have hmbA := maxBound_le_of_substBlock_free ids tbA 0 hclA.le
   have heClA : RawTermDenotes L.nodes body (closeStack (tbA.substBlock (ids.map .free) 0) ids.reverse 0) := by
     rw [closeStack_substBlock_free hnodup tbA 0 hnoFree (by omega)]; exact hbAL
   -- the telescope of the opened locals
@@ -1049,11 +1109,16 @@ theorem infer_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows :
   obtain ⟨ck1, ck2, ls, bs, r, w0, openRun, bodies, checkCall, reclose, sound⟩ := infer_pass_sound hF hn pass (g := g) (rows := rows) (kn := kn)
   refine ⟨ready, store, s, t, ck, ck1, ck2, ck', ls, bs, r, w0, start, passes, pass.1, openRun, bodies, checkCall, reclose, pass.2.2, hout, ?_⟩
   intro G hok hlw hinst hE hK hNat hst he
-  obtain ⟨env, ctx, known, nodes, levels, storeOK, levelWF, inst, semantics⟩ :=
+  obtain ⟨env, ctx, known, nodes, levels, storeOK, levelWF, inst, Δfin, semantics⟩ :=
     sound G hok hlw hinst hE hK hNat hst he
   have outTerms := congrArg parse.Input.t hout
-  exact ⟨env, ctx, known, nodes, levels, outTerms, outTerms.symm ▸ storeOK, outTerms.symm ▸ levelWF,
-    outTerms.symm ▸ inst, semantics⟩
+  refine ⟨env, ctx, known, nodes, levels, outTerms, outTerms.symm ▸ storeOK, outTerms.symm ▸ levelWF,
+    outTerms.symm ▸ inst, Δfin, ?_⟩
+  intro L hL hps hus _ B' A hAn hsafe bs body peel
+  apply semantics L hL hps hus bs body peel
+  intro raw read
+  have scopedBody := safeScoped_peel n.val hsafe (by rw [hAn]; exact peel)
+  exact (safeScoped_raw scopedBody (by rw [hAn]; exact read)).1
 
 #print axioms infer_under_sound
 

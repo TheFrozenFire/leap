@@ -77,7 +77,8 @@ theorem generate_phase2 {ctxW : synthetic.Context} {rows1 : U32 → Option env.D
       List.Forall₂ (fun x sh => ∃ ck0 : check.Checker, ck0.en.env = inp.env ∧ ck0.en.context = ctx ∧
         CtorCert rows1 (engineWorld ck3.en) G3.locals Δ2 ck0 ck3 x inds params levels ul .Positive sh)
         ctors.val shapes.val ∧
-      inp2 = { inp with t := ck3.en.t, env := inp2.env } ∧ inp2.env.names = inp.env.names ∧
+      inp2 = { inp with t := ck3.en.t, env := inp2.env, context := inp2.context, generations := inp2.generations } ∧
+      ContextProgress inp2 inp ∧ inp2.env.names = inp.env.names ∧
       inp2.env.name_map = inp.env.name_map ∧ inp2.env.name_keys = inp.env.name_keys ∧
       inp2.env.name_intern = inp.env.name_intern ∧
       (∀ (n : U32) (d : env.Decl), rows1 n = some d → (ctors.val.foldl
@@ -88,7 +89,12 @@ theorem generate_phase2 {ctxW : synthetic.Context} {rows1 : U32 → Option env.D
           rows1) ∧
       EnvOK ck3.en.t inp2.env ctxW (ctors.val.foldl
         (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow np c)))
-          rows1) ∧ ck3.en.s.generation = s.generation ∧ ck3.en.s.native = ck2.en.s.native ∧
+          rows1) ∧
+      (EnvOK ck3.en.t inp.env inp.context rows1 → EnvOK ck3.en.t inp.env synthetic.Context.LIVE rows1 →
+        EnvOK ck3.en.t inp2.env inp2.context (ctors.val.foldl
+          (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow np c)))
+            rows1)) ∧
+      ck3.en.s.generation = s.generation ∧ ck3.en.s.native = ck2.en.s.native ∧
       ck3.en.s.verdict_known = ck2.en.s.verdict_known := by
   sorry
 
@@ -327,6 +333,8 @@ theorem generate_phase5 {ctx : synthetic.Context} (hccr : ComputationRulesFrame)
     (htD : inpD.t = t9) (heD : inpD.env = e)
     (hdc : inductive.declare inpD (alloc.vec.Vec.deref v2) = Result.ok (.Ok (), inp3))
     {checks checks4 checks5 : nbe.Store}
+    (hEntry : GenerationCheckInput inp3 checks
+      ((decls.val.map clearRules).foldl (fun r d => Function.update r d.name (some d)) rows2))
     (hcr : inductive.check_computation_rules inp3 checks decls = Result.ok (.Ok (), inp4, checks4))
     (hir : inductive.install_rules inp4 checks4 decls = Result.ok (inp5, checks5)) :
     StoreOK inp5.t.u.levels inp5.t.scope ∧ LevelArenaWF inp5.t.u.levels ∧ InstOK inp5.t ∧
@@ -340,8 +348,56 @@ theorem generate_phase5 {ctx : synthetic.Context} (hccr : ComputationRulesFrame)
       EnvOK inp5.t inp5.env ctx
         (decls.val.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows2) ∧
       VerdictsFrom checks5 checks inpD.base_verdicts ∧
-      inp5 = { inpD with t := inp5.t, env := inp5.env } := by
-  sorry
+      inp5 = { inpD with t := inp5.t, env := inp5.env, context := inp5.context, generations := inp5.generations } ∧ ContextProgress inp5 inpD := by
+  have hv := without_rules_val hwr
+  have hslice : (alloc.vec.Vec.deref v2).val = decls.val.map clearRules :=
+    (vec_deref_val v2).trans hv
+  have hRowsWithout : ∀ d ∈ (alloc.vec.Vec.deref v2).val, RowOK t9 inpD.env d := by
+    rw [hslice]
+    intro d hd
+    obtain ⟨orig, hmem, rfl⟩ := List.mem_map.mp hd
+    rw [heD]
+    exact (hrows orig hmem).clear_rules
+  obtain ⟨h3, hp3, hn3, hm3, hk3, hi3, hFresh, hE3, _⟩ :=
+    declare_ok hdc (heD.symm ▸ hE9) hRowsWithout
+  rw [hslice] at hE3 hFresh
+  have ht3 : inp3.t = t9 := (congrArg parse.Input.t h3).trans htD
+  have hRows3 : ∀ d ∈ decls.val, RowOK inp3.t inp3.env d := by
+    simpa only [RowOK, ht3, hn3, heD] using hrows
+  obtain ⟨h4, hs4, hl4, hi4, hN, hL, hprov, _⟩ :=
+    hccr _ _ _ _ _ _ hcr hEntry (fun d hd => (hRows3 d hd).computationHandles hEntry.storeOK.terms.store)
+  have he4 : inp4.env = inp3.env := by simpa only using congrArg parse.Input.env h4
+  have hE4 : EnvOK inp4.t inp4.env ctx
+      ((decls.val.map clearRules).foldl (fun r d => Function.update r d.name (some d)) rows2) := by
+    rw [he4]
+    exact (ht3.symm ▸ hE3).grow hN hEntry.levelWF.mem hl4.mem hL
+  have hRows4 : ∀ d ∈ decls.val, RowOK inp4.t inp4.env d :=
+    fun d hd => (hRows3 d hd).mono hN hEntry.levelWF.mem hl4.mem hL (congrArg env.Environment.names he4)
+  obtain ⟨ht5, hn5, hm5, hk5, hi5, ⟨fresh, _, h5store⟩, hReset, hE5, h5⟩ :=
+    install_rules_ok hir hE4 hRows4
+  have hp4 : ContextProgress inp4 inp3 := ContextProgress.of_eq
+    (by simpa only using congrArg parse.Input.context h4)
+    (by simpa only using congrArg parse.Input.generations h4)
+  have hp5 : ContextProgress inp5 inp4 := ContextProgress.of_eq
+    (by simpa only using congrArg parse.Input.context h5)
+    (by simpa only using congrArg parse.Input.generations h5)
+  have hbase : inp3.base_verdicts = inpD.base_verdicts := by
+    simpa only using congrArg parse.Input.base_verdicts h3
+  rw [hbase] at hprov
+  refine ⟨ht5.symm ▸ hs4, ht5.symm ▸ hl4, ht5.symm ▸ hi4, by rw [ht5, ← ht3]; exact hN,
+    by rw [ht5, ← ht3]; exact hL, by rw [hn5, he4, hn3, heD], by rw [hm5, he4, hm3, heD],
+    by rw [hk5, he4, hk3, heD], by rw [hi5, he4, hi3, heD], fun W => hReset W inp5.env,
+    ?_, ?_, (VerdictsFrom.of_eq _ (congrArg nbe.Store.native h5store)
+      (congrArg nbe.Store.verdict_known h5store)).trans hprov, ?_, hp5.trans (hp4.trans hp3)⟩
+  · intro n d hd
+    have hf : n ∉ decls.val.map (·.name) := by
+      simpa only [List.map_map, Function.comp_def, clearRules_name] using hFresh n d hd
+    exact (foldl_update_not_mem _ _ hf).trans hd
+  · rw [foldl_update_clearRules] at hE5
+    rw [ht5]
+    exact hE5
+  · rw [h5, h4, h3]
+
 
 #print axioms generate_phase5
 
@@ -405,7 +461,10 @@ theorem declOut_rowOK {self : inductive.Recursors} {inds : List inductive.Ind}
 #print axioms declOut_rowOK
 
 include hF in
-/-- `inductive::generate_inner` (`inductive.rs:991-1085`) on a non-nested block, along the calls of its run (`generate_inner_calls`). The input's cached context was captured fresh (`T`), its checking store and base verdicts hold their receipts, and its checking store satisfies the store invariant at the cached context. Each stage captures the context: the first capture returns the cached one, and every stage entry keeps a clean cache (`CacheTracked`), so each stage checker runs at a captured context whose known constants resolve as recorded and whose reserved `Nat` constructors are safe rows. A stage reuses the previous checker's store exactly when the two contexts share a generation, which makes them one context; otherwise its store starts afresh in its own world. Over an input whose term store and environment satisfy the invariants, the formers are checked and declared (phase 1), the constructors are checked and declared (phase 2), and whether the family eliminates only into `Prop` is decided (phase 3), with their certificates. The recursors' checker satisfies the premises of `recursor_declarations_ok` and runs `recursor_declarations` to the generated rows, whose types and rule right-hand sides are closed; the output's term store and environment satisfy the invariants, the positive verdicts of its checking store come from the input's checking store or its base verdicts, each under a key equal to the output's (`VerdictsFrom`), its name keys extend the input's, and its environment holds exactly the input's rows, the formers', the constructors' and the generated recursors'. -/
+/-- `inductive::generate_inner` (`inductive.rs:991-1085`) on a non-nested block, along the calls of its run (`generate_inner_calls`). The input's cached context was captured fresh (`T`), its checking store and base verdicts hold their receipts, and its checking store satisfies the store invariant at the cached context. Each stage captures the context: the first capture returns the cached one, and every stage entry keeps a clean cache (`CacheTracked`), so each stage checker runs at a captured context whose known constants resolve as recorded and whose reserved `Nat` constructors are safe rows. A stage reuses the previous checker's store exactly when the two contexts share a generation, which makes them one context; otherwise its store starts afresh in its own world. Over an input whose term store and environment satisfy the invariants, the formers are checked and declared (phase 1), the constructors are checked and declared (phase 2), and whether the family eliminates only into `Prop` is decided (phase 3), with their certificates. The recursors' checker satisfies the premises of `recursor_declarations_ok` and runs `recursor_declarations` to the generated rows, whose types and rule right-hand sides are closed; the output's term store and environment satisfy the invariants, the positive verdicts of its checking store come from the input's checking store or its base verdicts, each under a key equal to the output's (`VerdictsFrom`), its name keys extend the input's, and its environment holds exactly the input's rows, the formers', the constructors' and the generated recursors'. The phase-5 entry package uses the stage-4 checker's store invariant over
+the recursor declaration postcondition, with receipts transported from the entry and base holders along
+the stage selections. A spelling refresh at `inductive.declare` selects a new generation. The same-context
+branch transports the retained store over the rule-free rows. -/
 theorem generate_inner_ok {ctx : synthetic.Context} (hauth : AuthorizedMono) (hccr : ComputationRulesFrame)
     {inp : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice U32}
     {G : Ghost}
@@ -591,7 +650,8 @@ theorem generate_inner_ok {ctx : synthetic.Context} (hauth : AuthorizedMono) (hc
       (∀ (j : Nat) (hj : j < decls.val.length), recnames.val[j]? = some (decls.val[j]'hj).name) ∧
       VerdictsFrom checksOut checksIn inp.base_verdicts ∧
       IndexExtends inp.env.name_keys out.env.name_keys ∧
-      out = { before3 with t := out.t, env := out.env } ∧
+      out = { before3 with t := out.t, env := out.env, context := out.context, generations := out.generations } ∧
+      ContextProgress out before3 ∧
       (∀ d ∈ decls.val, CountsBelow d) ∧
       SpellingAgrees { inp with t } p1.ctx ∧ SpellingAgrees before2 p2.ctx ∧
       SpellingAgrees before3 p3.ctx ∧ SpellingAgrees { before3 with t := t7, env := e7 } p4.ctx := by

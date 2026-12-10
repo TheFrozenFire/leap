@@ -565,12 +565,12 @@ theorem RawScoped.clean {en : nbe.Engine} {e : U32} {F : Nat → Prop} (h : RawS
 theorem RawScoped.mono {nodes nodes' : scope_backend.Storage} {e : U32} {F F' : Nat → Prop}
     (h : RawScoped nodes e F) (hx : TermArenasExtend nodes nodes') (hF : ∀ i, F i → F' i) :
     RawScoped nodes' e F' := by
-  sorry
-
+  obtain ⟨raw, hr, hf⟩ := h
+  exact ⟨raw, hr.mono hx.cells, fun i hi => hF _ (hf i hi)⟩
 theorem RawScoped.of_closed {t : term.Terms} {N : scope_backend.Storage} {e : U32}
     {F : Nat → Prop} (h : TermClosed t e) (hx : TermArenasExtend t.scope N) : RawScoped N e F := by
-  sorry
-
+  obtain ⟨raw, hr, h0⟩ := h
+  exact ⟨raw, hr.mono hx.cells, fun i hi => (freeBound_eq_zero_iff.mp h0 i hi).elim⟩
 theorem RawScoped.of_raw {nodes : scope_backend.Storage} {e : U32} {raw : RawTerm} {F : Nat → Prop}
     (h : RawScoped nodes e F) (hr : RawTermDenotes (termCell nodes) e raw) : ∀ i, FreeIn i raw → F i.val := by
   obtain ⟨raw', hr', hf⟩ := h
@@ -596,8 +596,24 @@ theorem LocalsScoped.grow {a b : scope_backend.Storage} {L L' : List (U32 × Opt
 theorem LocalsScoped.push {a : scope_backend.Storage} {L : List (U32 × Option U32)}
     {F : Nat → Prop} {ty : U32} (h : LocalsScoped a L F) (hF : ∀ i, F i → i < L.length)
     (hty : RawScoped a ty F) : LocalsScoped a (L ++ [(ty, none)]) (fun i => F i ∨ i = L.length) := by
-  sorry
-
+  intro k ty' val hk hFk
+  by_cases hkl : k < L.length
+  · rw [List.getElem?_append_left hkl] at hk
+    have hFk' : F k := hFk.resolve_right (by omega)
+    obtain ⟨h1, h2⟩ := h k ty' val hk hFk'
+    have hm : ∀ i, (F i ∧ i < k) → (F i ∨ i = L.length) ∧ i < k := fun i hi => ⟨.inl hi.1, hi.2⟩
+    exact ⟨h1.mono (TermArenasExtend.refl _) hm, fun e he => (h2 e he).mono (TermArenasExtend.refl _) hm⟩
+  · rw [List.getElem?_append_right (by omega)] at hk
+    have hk0 : k - L.length = 0 := by
+      have := (List.getElem?_eq_some_iff.mp hk).1
+      simp at this
+      omega
+    rw [hk0] at hk
+    simp only [List.getElem?_cons_zero, Option.some.injEq, Prod.mk.injEq] at hk
+    obtain ⟨rfl, rfl⟩ := hk
+    have hkL : k = L.length := by omega
+    subst hkL
+    refine ⟨hty.mono (TermArenasExtend.refl _) fun i hi => ⟨.inl hi, hF i hi⟩, fun e he => by cases he⟩
 /-! ### Scoped telescopes -/
 
 /-- Each binder's domain of a telescope mentions only the allowed locals and the binders before it. -/
