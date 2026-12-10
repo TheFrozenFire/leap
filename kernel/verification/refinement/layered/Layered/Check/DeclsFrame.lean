@@ -247,9 +247,10 @@ theorem snapshot_for_checking_decls {e e' : env.Environment} {s lease}
   obtain ⟨⟨rfl, -⟩, rfl⟩ := hh
   exact ⟨rfl, rfl⟩
 
-/-- `restore_decls` installs the saved declaration map. -/
+/-- `restore_decls` installs a declaration map saved as a copy. -/
 theorem restore_decls_decls {e e' : env.Environment} {saved : env.SavedDecls}
-    (h : env.Environment.restore_decls e saved = Result.ok e') : e'.decls = saved.map := by
+    {map : alloc.sync.Arc (storage.Map U32 (alloc.sync.Arc env.Decl))} (hm : saved.map = some map)
+    (h : env.Environment.restore_decls e saved = Result.ok e') : e'.decls = map := by
   sorry
 
 end Layered.Check

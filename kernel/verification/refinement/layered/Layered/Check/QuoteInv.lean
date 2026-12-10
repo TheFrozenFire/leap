@@ -106,12 +106,6 @@ theorem PrivGrow.of_outer {en : nbe.Engine} (ho : OuterOK rows en) : PrivGrow en
 theorem PrivGrow.of_eq {en : nbe.Engine} {t' : term.Terms} (ho : OuterOK rows en) (h : t' = en.t) :
     PrivGrow en.t t' := h ▸ PrivGrow.of_outer ho
 
-/-- `Terms::node` extends the private term arenas. -/
-theorem node_privGrow {en : nbe.Engine} {n : expr_ast.Node} {i : U32} {t' : term.Terms} {r : RawTerm}
-    (ho : OuterOK rows en) (hr : RawOfNode (termCell en.t.scope) n r)
-    (h : term.Terms.node en.t n = Result.ok (i, t')) : PrivGrow en.t t' := by
-  exact (terms_node_priv_ext (PrivGrow.of_outer ho) h hr).1
-
 /-- Interning levels extends the private level arena. -/
 theorem LevelSteps.privExt {t t' : term.Terms} (h : LevelSteps t t') (hok : StoreOK t.u.levels t.scope)
     (hlw : LevelArenaWF t.u.levels) (hinst : InstOK t) : TermsPrivExt t t' := by
@@ -142,16 +136,6 @@ theorem FailureAt.post {W : World} {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engin
     (h : FailureAt G Δ en f) : FailureAt G' Δ en' f := by
   intro payload he
   exact FailureOK.mono hp.ext hp.ghost (fun _ he => by rw [hp.sameT]; exact he) (h payload (hkeep payload he))
-
-/-- A refusal an engine call in the engine's world returns reads back against the terms it returns. -/
-theorem FailureAt.of_engine {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {f : nbe.Fail}
-    (ho : OuterOK rows en) (hp : EnginePost (engineWorld en) G Δ en en' G')
-    (h : FailureIn (engineWorld en) G' Δ en' f) : FailureAt G' Δ en' f := by
-  intro payload he
-  exact FailureOK.mono (.refl _) (.refl _ _) (fun e he => by
-    obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp he
-    rw [hp.sameT]
-    exact termCell_some_lt ho.store.terms.store.packed hx) (h payload he)
 
 /-- A refusal made from a message records nothing. -/
 theorem into_failure_error {e : error_ast.Error error.Diagnostic} {f : nbe.Failure}
@@ -729,10 +713,13 @@ structure QuoteContractIn (A : Bool) (rows : U32 → Option env.Decl) (fs : Proo
 
 private theorem QuoteSpecIn_adm (A : Bool) : Lean.Order.admissible (QuoteSpecIn A rows) := by
   unfold QuoteSpecIn; admissible_call_eq_ok
+
 private theorem QuoteCallSpecIn_adm (A : Bool) : Lean.Order.admissible (QuoteCallSpecIn A rows) := by
   unfold QuoteCallSpecIn; admissible_call_eq_ok
+
 private theorem QuoteBodySpecIn_adm (A : Bool) : Lean.Order.admissible (QuoteBodySpecIn A rows) := by
   unfold QuoteBodySpecIn; admissible_call_eq_ok
+
 private theorem QuoteLoopSpecIn_adm (A : Bool) : Lean.Order.admissible (QuoteLoopSpecIn A rows) := by
   unfold QuoteLoopSpecIn; admissible_call_eq_ok
 

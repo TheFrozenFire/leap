@@ -250,9 +250,6 @@ theorem digitText_append {D E : String} (hD : DigitText D) (hE : DigitText E) : 
   rw [String.toList_append, List.mem_append] at hc
   exact hc.elim (hD c) (hE c)
 
-theorem digit_table : (toStr "0123456789").val.map (·.val) = [48, 49, 50, 51, 52, 53, 54, 55, 56, 57] := by
-  sorry
-
 /-- The decimal digit writer (`env.rs:707-710`) appends one decimal digit. -/
 theorem push_digit_digit {text out : String} {digit : Usize} (bound : digit.val < 10)
     (run : env.push_digit text digit = Result.ok out) : ∃ D, out = text ++ D ∧ DigitText D := by
@@ -306,9 +303,6 @@ theorem fresh_universe_loop_ok (ps : Slice U32) (ev : env.Environment) (hwf : Ar
   sorry
 
 /-! ### `fresh_universe` -/
-
-theorem knownTexts_head {K : String} (hK : K ∈ knownTexts) : ((toStr K).val.map (·.val)).head? ≠ some 117 := by
-  sorry
 
 /-- `inductive::fresh_universe` (`inductive.rs:1393-1402`) interns a name that is none of the parameters:
 the known constants are unchanged, the name tables stay well formed and native authorization persists. -/
