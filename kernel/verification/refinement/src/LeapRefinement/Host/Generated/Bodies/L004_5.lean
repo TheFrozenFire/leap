@@ -3,15 +3,13 @@ module
 
 public import LeapRefinement.Host.Generated.Rules
 public import LeapRefinement.Host.Generated.Equations
-public import LeapRefinement.Host.Generated.Bodies.L000_0
-public import LeapRefinement.Host.Generated.Bodies.L000_5
-public import LeapRefinement.Host.Generated.Bodies.L001_1
-public import LeapRefinement.Host.Generated.Bodies.L001_5
+public import LeapRefinement.Host.Generated.Bodies.L000_6
+public import LeapRefinement.Host.Generated.Bodies.L000_9
+public import LeapRefinement.Host.Generated.Bodies.L001_4
 public import LeapRefinement.Host.Generated.Bodies.L002_4
-public import LeapRefinement.Host.Generated.Bodies.L002_5
+public import LeapRefinement.Host.Generated.Bodies.L002_6
 public import LeapRefinement.Host.Generated.Bodies.L003_0
 public import LeapRefinement.Host.Generated.Bodies.L003_5
-public import LeapRefinement.Host.Generated.Bodies.L003_6
 public import LeapRefinement.Host.Generated.Bodies.L003_7
 import all Aeneas.Std.Alloc.Vec.IntoIter
 public meta import LeapRefinement.Host.DeriveBodies
@@ -25,6 +23,6 @@ set_option maxHeartbeats 0 in
 -- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxRecDepth 100000 in
 derive_host_bodies [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock]
-  Kernel.parse.Input.params_within_fast.closure.Insts.CoreOpsFunctionFnOnceTupleShared4SliceU32TupleBoolBoolU128.call_once Kernel.parse.Input.params_within_fast.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared4SliceU32TupleBoolBoolU128.call_once Kernel.parse.Input.str_name Kernel.parse.Input.string_literal_support.closure.Insts.CoreOpsFunctionFnMutTupleShared1StrOptionU32.call_mut Kernel.parse.Input.visible_operations Kernel.parse.query.check_levels_loop0 Kernel.parse.transaction.Input.checkpoint_after_flush Kernel.parse.views.Input.display Kernel.parse.views.Input.quotient_member_among_loop Kernel.parse.views.Input.refresh_context Kernel.parse.views.Input.register_installed_loop0 Kernel.parse.views.Input.register_installed_loop1
+  Kernel.parse.Input.params_within_fast.closure.Insts.CoreOpsFunctionFnOnceTupleShared4SliceU32TupleBoolBoolU128.call_once Kernel.parse.Input.params_within_fast.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared4SliceU32TupleBoolBoolU128.call_once Kernel.parse.Input.str_name Kernel.parse.Input.string_literal_support.closure.Insts.CoreOpsFunctionFnMutTupleShared1StrOptionU32.call_mut Kernel.parse.Input.visible_operations Kernel.parse.artifact.Input.artifact_commit_imports Kernel.parse.artifact.arena.Encoder.address_literal_support_loop Kernel.parse.artifact.arena.Encoder.level Kernel.parse.artifact.arena.read_tables_loop0 Kernel.parse.artifact.decls.resolve_member Kernel.parse.artifact.decls.valid_universes_loop1 Kernel.parse.artifact.decls.write_names_loop
 
 refuse_in_cores [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock] with []

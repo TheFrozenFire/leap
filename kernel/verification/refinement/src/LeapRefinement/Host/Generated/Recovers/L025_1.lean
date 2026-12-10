@@ -5,9 +5,11 @@ public import LeapRefinement.Host.Generated.Bodies.L025_1
 public import LeapRefinement.Host.Generated.Recovers.L001_3
 public import LeapRefinement.Host.Generated.Recovers.L002_4
 public import LeapRefinement.Host.Generated.Recovers.L003_6
-public import LeapRefinement.Host.Generated.Recovers.L005_3
+public import LeapRefinement.Host.Generated.Recovers.L005_0
+public import LeapRefinement.Host.Generated.Recovers.L005_4
 public import LeapRefinement.Host.Generated.Recovers.L006_2
 public import LeapRefinement.Host.Generated.Recovers.L006_3
+public import LeapRefinement.Host.Generated.Recovers.L006_4
 public import LeapRefinement.Host.Generated.Recovers.L007_2
 public import LeapRefinement.Host.Generated.Recovers.L012_0
 public import LeapRefinement.Host.Generated.Recovers.L013_0
@@ -35,7 +37,7 @@ set_option maxHeartbeats 0 in
 -- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxRecDepth 100000 in
 derive_host_recovers [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock]
-  Kernel.native.Verifier.beq Kernel.native.Verifier.bits_function_schemas Kernel.native.Verifier.ble Kernel.native.Verifier.decides_bool_loop0 Kernel.native.Verifier.decides_le Kernel.native.Verifier.fix_schemas Kernel.native.Verifier.power Kernel.native.Verifier.shift_left Kernel.native.Verifier.shift_right Kernel.native.Verifier.sub Kernel.quotient.declare
+  Kernel.native.Verifier.beq Kernel.native.Verifier.bits_function_schemas Kernel.native.Verifier.ble Kernel.native.Verifier.decides_bool_loop0 Kernel.native.Verifier.decides_le Kernel.native.Verifier.fix_schemas Kernel.native.Verifier.power Kernel.native.Verifier.shift_left Kernel.native.Verifier.shift_right Kernel.native.Verifier.sub Kernel.quotient.check_replayed Kernel.quotient.declare
 
 set_option maxHeartbeats 0 in
 -- The walk is linear in the module's recoveries, which the nbe block makes large.

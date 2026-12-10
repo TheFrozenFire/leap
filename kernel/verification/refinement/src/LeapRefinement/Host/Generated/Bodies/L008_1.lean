@@ -6,15 +6,20 @@ public import LeapRefinement.Host.Generated.Equations
 public import LeapRefinement.Host.Generated.Bodies.L000_1
 public import LeapRefinement.Host.Generated.Bodies.L000_3
 public import LeapRefinement.Host.Generated.Bodies.L000_4
+public import LeapRefinement.Host.Generated.Bodies.L000_5
 public import LeapRefinement.Host.Generated.Bodies.L001_3
 public import LeapRefinement.Host.Generated.Bodies.L002_4
-public import LeapRefinement.Host.Generated.Bodies.L002_5
-public import LeapRefinement.Host.Generated.Bodies.L003_7
+public import LeapRefinement.Host.Generated.Bodies.L002_6
+public import LeapRefinement.Host.Generated.Bodies.L003_0
+public import LeapRefinement.Host.Generated.Bodies.L003_5
+public import LeapRefinement.Host.Generated.Bodies.L003_8
 public import LeapRefinement.Host.Generated.Bodies.L004_2
 public import LeapRefinement.Host.Generated.Bodies.L004_4
 public import LeapRefinement.Host.Generated.Bodies.L005_3
+public import LeapRefinement.Host.Generated.Bodies.L006_3
 public import LeapRefinement.Host.Generated.Bodies.L007_1
 public import LeapRefinement.Host.Generated.Bodies.L007_2
+public import LeapRefinement.Host.Generated.Bodies.L007_3
 import all Aeneas.Std.Alloc.Vec.IntoIter
 public meta import LeapRefinement.Host.DeriveBodies
 public meta import LeapRefinement.Host.Refused
@@ -27,6 +32,6 @@ set_option maxHeartbeats 0 in
 -- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxRecDepth 100000 in
 derive_host_bodies [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock]
-  Kernel.inductive.zero_rank_scan_ctor Kernel.nbe.Engine.eval_const_head Kernel.nbe.Engine.fast_key_env_inline Kernel.nbe.Engine.same_head Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once Kernel.parse.Input.dispatch_batch Kernel.parse.Input.params_within_fast_loop0_loop0 Kernel.parse.views.ModuleViews.select Kernel.scope_backend.Storage.push_node_slow
+  Kernel.inductive.zero_rank_scan_ctor Kernel.nbe.Engine.eval_const_head Kernel.nbe.Engine.fast_key_env_inline Kernel.nbe.Engine.same_head Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once Kernel.parse.Input.dispatch_batch Kernel.parse.Input.params_within_fast_loop0_loop0 Kernel.parse.artifact.arena.Encoder.record_term Kernel.parse.artifact.decls.BlockReader.declaration Kernel.parse.artifact.decls.Directory.read_block_loop Kernel.parse.artifact.decls.validate_inductive_links Kernel.parse.artifact.io.bootstrap.decode_bootstrap_registry
 
 refuse_in_cores [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock] with []

@@ -5,10 +5,12 @@ public import LeapRefinement.Host.Generated.Rules
 public import LeapRefinement.Host.Generated.Equations
 public import LeapRefinement.Host.Generated.Bodies.L000_1
 public import LeapRefinement.Host.Generated.Bodies.L000_5
+public import LeapRefinement.Host.Generated.Bodies.L000_6
 public import LeapRefinement.Host.Generated.Bodies.L001_1
 public import LeapRefinement.Host.Generated.Bodies.L001_3
 public import LeapRefinement.Host.Generated.Bodies.L001_4
 public import LeapRefinement.Host.Generated.Bodies.L001_5
+public import LeapRefinement.Host.Generated.Bodies.L001_7
 import all Aeneas.Std.Alloc.Vec.IntoIter
 public meta import LeapRefinement.Host.DeriveBodies
 public meta import LeapRefinement.Host.Refused
@@ -21,6 +23,6 @@ set_option maxHeartbeats 0 in
 -- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxRecDepth 100000 in
 derive_host_bodies [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock]
-  Kernel.parse.ns_lex_order Kernel.parse.pages.trim Kernel.parse.query.check_levels_loop0_loop0 Kernel.parse.views.Input.check_dependency_visibility Kernel.parse.views.Input.declared Kernel.parse.views.Input.spelling Kernel.parse.views.ModuleViews.pop_ready Kernel.parse.views.ModuleViews.push_ready Kernel.parse.views.ModuleViews.restore_partial_definitions Kernel.parse.views.has_copy_component Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.shape Kernel.scope_backend.Storage.const_universe_args_from_packed
+  Kernel.parse.artifact.ResolvedImports.new Kernel.parse.artifact.arena.Encoder.name Kernel.parse.artifact.imported_declaration Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_loop0 Kernel.parse.artifact.manifest.read_references_loop Kernel.parse.check_level_masks_loop Kernel.parse.ns_lex_order Kernel.parse.pages.trim Kernel.parse.query.check_levels_loop0_loop0 Kernel.parse.views.Input.check_dependency_visibility Kernel.parse.views.Input.declared Kernel.parse.views.Input.spelling
 
 refuse_in_cores [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock] with []

@@ -2,9 +2,11 @@
 module
 
 public import LeapRefinement.Host.Generated.Bodies.L002_5
-public import LeapRefinement.Host.Generated.Recovers.L000_8
+public import LeapRefinement.Host.Generated.Recovers.L000_6
+public import LeapRefinement.Host.Generated.Recovers.L000_7
 public import LeapRefinement.Host.Generated.Recovers.L001_4
 public import LeapRefinement.Host.Generated.Recovers.L001_5
+public import LeapRefinement.Host.Generated.Recovers.L001_6
 import all Aeneas.Std.Alloc.Vec.IntoIter
 public meta import LeapRefinement.Host.DeriveBodies
 public meta import LeapRefinement.Host.ReadCheck
@@ -17,7 +19,7 @@ set_option maxHeartbeats 0 in
 -- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxRecDepth 100000 in
 derive_host_recovers [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock]
-  Kernel.scope_backend.Storage.free_bound_lookup Kernel.scope_backend.Storage.free_slow Kernel.scope_backend.Storage.freeze Kernel.scope_backend.Storage.matches_hint Kernel.scope_backend.Storage.rewind_loop Kernel.scope_backend.Storage.same_node Kernel.scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PackedNodeNodeView.call_once Kernel.scope_backend.Storage.view_node Kernel.scope_backend.StorageView.decode_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once Kernel.scope_backend.StorageView.polymorphic_at Kernel.synthetic.known.closure.Insts.CoreOpsFunctionFnOnceTupleShared1StrOptionU32.call_once Kernel.synthetic.require
+  Kernel.parse.views.ModuleViews.pop_ready Kernel.parse.views.ModuleViews.push_ready Kernel.parse.views.ModuleViews.restore_partial_definitions Kernel.parse.views.ModuleViews.select_partial_axioms Kernel.parse.views.bootstrap.Input.bootstrap_layout_writable Kernel.parse.views.bootstrap.Input.restore_bootstrap_module Kernel.parse.views.has_copy_component Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.shape Kernel.scope_backend.Storage.const_universe_args_from_packed Kernel.scope_backend.Storage.free_bound_lookup Kernel.scope_backend.Storage.free_slow Kernel.scope_backend.Storage.freeze
 
 set_option maxHeartbeats 0 in
 -- The walk is linear in the module's recoveries, which the nbe block makes large.

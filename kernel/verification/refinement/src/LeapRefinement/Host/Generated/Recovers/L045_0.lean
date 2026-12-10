@@ -3,11 +3,15 @@ module
 
 public import LeapRefinement.Host.Generated.Bodies.L045_0
 public import LeapRefinement.Host.Generated.Recovers.L000_0
+public import LeapRefinement.Host.Generated.Recovers.L000_6
 public import LeapRefinement.Host.Generated.Recovers.L001_0
 public import LeapRefinement.Host.Generated.Recovers.L002_4
 public import LeapRefinement.Host.Generated.Recovers.L003_0
 public import LeapRefinement.Host.Generated.Recovers.L005_4
-public import LeapRefinement.Host.Generated.Recovers.L007_2
+public import LeapRefinement.Host.Generated.Recovers.L007_3
+public import LeapRefinement.Host.Generated.Recovers.L012_1
+public import LeapRefinement.Host.Generated.Recovers.L013_0
+public import LeapRefinement.Host.Generated.Recovers.L013_1
 public import LeapRefinement.Host.Generated.Recovers.L044_0
 import all Aeneas.Std.Alloc.Vec.IntoIter
 public meta import LeapRefinement.Host.DeriveBodies
@@ -21,7 +25,7 @@ set_option maxHeartbeats 0 in
 -- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxRecDepth 100000 in
 derive_host_recovers [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock]
-  Kernel.core.result.Result.and_thenTupleErrorDiagnosticTupledeclareclosure_1 Kernel.declaration.Input.declare Kernel.declaration.Input.declare.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once Kernel.declaration.Input.declare.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once_loop Kernel.parse.query.Input.query
+  Kernel.core.result.Result.and_thenTupleErrorDiagnosticTupledeclareclosure_1 Kernel.declaration.Input.declare Kernel.declaration.Input.declare.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once Kernel.declaration.Input.declare.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once_loop Kernel.parse.artifact.Input.commit_artifact_checkpoint Kernel.parse.artifact.Input.open_module_artifact Kernel.parse.query.Input.query
 
 set_option maxHeartbeats 0 in
 -- The walk is linear in the module's recoveries, which the nbe block makes large.

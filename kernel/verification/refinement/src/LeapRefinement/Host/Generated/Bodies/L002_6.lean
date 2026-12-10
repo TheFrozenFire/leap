@@ -3,9 +3,10 @@ module
 
 public import LeapRefinement.Host.Generated.Rules
 public import LeapRefinement.Host.Generated.Equations
-public import LeapRefinement.Host.Generated.Bodies.L000_9
+public import LeapRefinement.Host.Generated.Bodies.L000_10
 public import LeapRefinement.Host.Generated.Bodies.L001_5
 public import LeapRefinement.Host.Generated.Bodies.L001_6
+public import LeapRefinement.Host.Generated.Bodies.L001_7
 import all Aeneas.Std.Alloc.Vec.IntoIter
 public meta import LeapRefinement.Host.DeriveBodies
 public meta import LeapRefinement.Host.Refused
@@ -18,6 +19,6 @@ set_option maxHeartbeats 0 in
 -- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxRecDepth 100000 in
 derive_host_bodies [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock]
-  Kernel.term.Terms.level Kernel.term.Terms.positive Kernel.term.Universes.Insts.CoreDefaultDefault.default Kernel.term.Universes.max Kernel.term.Universes.param_levels_loop Kernel.term.Universes.rewind Kernel.term.Universes.succ Kernel.verified_leaf_scope.parameters Kernel.verified_level_store.make_imax Kernel.verified_universe.less_or_equal
+  Kernel.scope_backend.Storage.matches_hint Kernel.scope_backend.Storage.rewind_loop Kernel.scope_backend.Storage.same_node Kernel.scope_backend.Storage.seal_shared Kernel.scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PackedNodeNodeView.call_once Kernel.scope_backend.Storage.view_node Kernel.scope_backend.StorageView.decode_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once Kernel.scope_backend.StorageView.polymorphic_at Kernel.snapshot.encode.write_hints_extending_loop0_loop0 Kernel.snapshot.encode.write_hints_fresh.closure_3.Insts.CoreOpsFunctionFnMutTupleU32U32.call_mut_loop Kernel.synthetic.known.closure.Insts.CoreOpsFunctionFnOnceTupleShared1StrOptionU32.call_once Kernel.synthetic.require
 
 refuse_in_cores [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock] with []

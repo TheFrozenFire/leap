@@ -3,14 +3,16 @@ module
 
 public import LeapRefinement.Host.Generated.Bodies.L014_1
 public import LeapRefinement.Host.Generated.Recovers.L000_2
+public import LeapRefinement.Host.Generated.Recovers.L000_6
 public import LeapRefinement.Host.Generated.Recovers.L001_1
-public import LeapRefinement.Host.Generated.Recovers.L001_5
+public import LeapRefinement.Host.Generated.Recovers.L001_7
+public import LeapRefinement.Host.Generated.Recovers.L002_0
 public import LeapRefinement.Host.Generated.Recovers.L002_3
-public import LeapRefinement.Host.Generated.Recovers.L002_5
+public import LeapRefinement.Host.Generated.Recovers.L002_6
 public import LeapRefinement.Host.Generated.Recovers.L003_5
-public import LeapRefinement.Host.Generated.Recovers.L003_6
-public import LeapRefinement.Host.Generated.Recovers.L004_6
-public import LeapRefinement.Host.Generated.Recovers.L005_2
+public import LeapRefinement.Host.Generated.Recovers.L003_7
+public import LeapRefinement.Host.Generated.Recovers.L004_7
+public import LeapRefinement.Host.Generated.Recovers.L005_3
 public import LeapRefinement.Host.Generated.Recovers.L013_0
 public import LeapRefinement.Host.Generated.Recovers.L013_1
 import all Aeneas.Std.Alloc.Vec.IntoIter
@@ -25,7 +27,7 @@ set_option maxHeartbeats 0 in
 -- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxRecDepth 100000 in
 derive_host_recovers [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock]
-  Kernel.parse.Input.check_string_literals_loop Kernel.parse.Input.check_uninterpreted_expr_loop0 Kernel.term.Terms.abstract_free Kernel.term.Terms.apps Kernel.term.Terms.subst_at Kernel.term.scope_adapter.many
+  Kernel.parse.Input.check_string_literals_loop Kernel.parse.Input.check_uninterpreted_expr_loop0 Kernel.parse.artifact.decls.write_block Kernel.parse.views.Input.enter_root_view Kernel.term.Terms.abstract_free Kernel.term.Terms.apps Kernel.term.Terms.subst_at Kernel.term.scope_adapter.many
 
 set_option maxHeartbeats 0 in
 -- The walk is linear in the module's recoveries, which the nbe block makes large.

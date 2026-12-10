@@ -5,13 +5,17 @@ public import LeapRefinement.Host.Generated.Rules
 public import LeapRefinement.Host.Generated.Equations
 public import LeapRefinement.Host.Generated.Bodies.L000_3
 public import LeapRefinement.Host.Generated.Bodies.L001_2
+public import LeapRefinement.Host.Generated.Bodies.L003_5
 public import LeapRefinement.Host.Generated.Bodies.L003_7
+public import LeapRefinement.Host.Generated.Bodies.L003_8
 public import LeapRefinement.Host.Generated.Bodies.L004_3
 public import LeapRefinement.Host.Generated.Bodies.L005_1
 public import LeapRefinement.Host.Generated.Bodies.L005_3
-public import LeapRefinement.Host.Generated.Bodies.L005_4
+public import LeapRefinement.Host.Generated.Bodies.L005_5
 public import LeapRefinement.Host.Generated.Bodies.L006_0
 public import LeapRefinement.Host.Generated.Bodies.L006_2
+public import LeapRefinement.Host.Generated.Bodies.L011_0
+public import LeapRefinement.Host.Generated.Bodies.L012_1
 public import LeapRefinement.Host.Generated.Bodies.L024_1
 public import LeapRefinement.Host.Generated.Bodies.L029_0
 import all Aeneas.Std.Alloc.Vec.IntoIter
@@ -26,6 +30,6 @@ set_option maxHeartbeats 0 in
 -- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxRecDepth 100000 in
 derive_host_bodies [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock]
-  Kernel.inductive.Nested.check_original_ctors Kernel.inductive.Nested.check_zero_rank_inner Kernel.inductive.check_recursor_rules Kernel.inductive.motive_infos Kernel.native.authorized Kernel.native.verify Kernel.native.verify_loop
+  Kernel.inductive.Nested.check_original_ctors Kernel.inductive.Nested.check_zero_rank_inner Kernel.inductive.check_recursor_rules Kernel.inductive.motive_infos Kernel.native.authorized Kernel.native.verify Kernel.native.verify_loop Kernel.parse.artifact.replay
 
 refuse_in_cores [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock] with []

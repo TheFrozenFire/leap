@@ -3,20 +3,16 @@ module
 
 public import LeapRefinement.Host.Generated.Rules
 public import LeapRefinement.Host.Generated.Equations
-public import LeapRefinement.Host.Generated.Bodies.L000_5
 public import LeapRefinement.Host.Generated.Bodies.L000_6
-public import LeapRefinement.Host.Generated.Bodies.L000_8
-public import LeapRefinement.Host.Generated.Bodies.L001_1
-public import LeapRefinement.Host.Generated.Bodies.L001_4
-public import LeapRefinement.Host.Generated.Bodies.L001_5
-public import LeapRefinement.Host.Generated.Bodies.L002_4
-public import LeapRefinement.Host.Generated.Bodies.L003_0
+public import LeapRefinement.Host.Generated.Bodies.L002_5
 public import LeapRefinement.Host.Generated.Bodies.L003_5
+public import LeapRefinement.Host.Generated.Bodies.L003_6
 public import LeapRefinement.Host.Generated.Bodies.L004_5
 public import LeapRefinement.Host.Generated.Bodies.L004_6
-public import LeapRefinement.Host.Generated.Bodies.L005_0
+public import LeapRefinement.Host.Generated.Bodies.L005_2
 public import LeapRefinement.Host.Generated.Bodies.L005_3
 public import LeapRefinement.Host.Generated.Bodies.L005_4
+public import LeapRefinement.Host.Generated.Bodies.L005_5
 import all Aeneas.Std.Alloc.Vec.IntoIter
 public meta import LeapRefinement.Host.DeriveBodies
 public meta import LeapRefinement.Host.Refused
@@ -29,6 +25,6 @@ set_option maxHeartbeats 0 in
 -- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxRecDepth 100000 in
 derive_host_bodies [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock]
-  Kernel.parse.Input.release_checking_memory Kernel.parse.reorder_jobs_loop1 Kernel.parse.views.Input.quotient_member Kernel.parse.views.Input.register_installed_loop2 Kernel.parse.views.Input.restore_partial_definitions Kernel.parse.views.Input.view_declaration_name Kernel.parse.views.ModuleViews.canonical_ranks Kernel.quotient.prerequisite Kernel.scope_backend.Storage.meta_of.closure.Insts.CoreOpsFunctionFnTupleShared1U32Meta.call Kernel.scope_backend.Storage.try_meta_at Kernel.scope_backend.StorageView.with_const_universe_args0TupleBoolBoolU128params_within_fastclosure Kernel.scope_backend.StorageView.with_const_universe_args0TupleBoolBoolU128params_within_fastclosure_1
+  Kernel.parse.Input.new_root Kernel.parse.Input.release_checking_memory Kernel.parse.artifact.arena.Encoder.address_literal_support Kernel.parse.artifact.decls.BlockReader.read_block_loop0_loop0 Kernel.parse.artifact.decls.BlockReader.term Kernel.parse.artifact.decls.validate_rules Kernel.parse.artifact.io.bootstrap.decode_bootstrap_registry_loop0_loop0 Kernel.parse.reorder_jobs_loop1 Kernel.parse.views.Input.check_quotient_members_loop Kernel.parse.views.Input.quotient_member Kernel.parse.views.Input.register_installed_loop2 Kernel.parse.views.Input.restore_partial_definitions
 
 refuse_in_cores [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock] with []

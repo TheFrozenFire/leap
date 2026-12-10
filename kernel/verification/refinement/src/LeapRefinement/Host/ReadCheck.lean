@@ -81,6 +81,8 @@ partial def enter (hyps : FVarIdSet) (e : Expr) (hyp : Bool) : MetaM (FVarIdSet 
     let x ← mkFreshFVarId
     enter (if hyp then hyps.insert x else hyps) (b.instantiate1 (.fvar x)) false
   | .mdata _ x => enter hyps x hyp
+  -- A case split binds its cases' bodies once (`B`); the walk reads the term with them in place.
+  | .letE _ _ v b _ => enter hyps (b.instantiate1 v) hyp
   | e =>
     if hyp then throwError "a branch that binds no hypothesis: {e}"
     if e.isAppOfArity ``id 2 then enter hyps e.appArg! false else return (hyps, e)

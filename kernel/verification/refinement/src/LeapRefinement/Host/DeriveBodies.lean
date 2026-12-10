@@ -337,6 +337,7 @@ mutual
 /-- The body of a derivation of a `BodyImplementation`: the term of `Body` operations its `body` field reduces to. -/
 partial def bodyOf (e : Expr) : MetaM Expr := do
   let e := (← instantiateMVars e).headBeta
+  if let .letE _ _ v b _ := e then return ← bodyOf (b.instantiate1 v)
   let args := e.getAppArgs
   let some c := e.getAppFn.constName? | throwError "no body for {e}"
   if c == ``BodyImplementation.lift then return mkAppN (mkConst ``Body.lift) args
@@ -348,7 +349,7 @@ partial def bodyOf (e : Expr) : MetaM Expr := do
     let α ← mkAppM ``Body #[args[0]!]
     return mkAppN (mkConst ``dite [← getLevel α])
       #[α, args[2]!, args[3]!, ← mapFun args[4]! bodyOf, ← mapFun args[5]! bodyOf]
-  if c == ``BodyImplementation.mk then return ← unproject args[2]!
+  if c == ``BodyImplementation.mk then return (← unproject args[2]!).headBeta
   if c == ``BodyImplementation.fix then
     let unit := mkConst ``Unit
     let members ← withLocalDeclD `i unit fun i => do mkLambdaFVars #[i] (← mapFun args[3]! bodyOfM)
@@ -364,6 +365,7 @@ partial def bodyOf (e : Expr) : MetaM Expr := do
 /-- The body of a derivation of a local member `MBodyImpl`. -/
 partial def bodyOfM (e : Expr) : MetaM Expr := do
   let e := (← instantiateMVars e).headBeta
+  if let .letE _ _ v b _ := e then return ← bodyOfM (b.instantiate1 v)
   let args := e.getAppArgs
   let some c := e.getAppFn.constName? | throwError "no local body for {e}"
   let group := args.extract 0 3
@@ -379,7 +381,7 @@ partial def bodyOfM (e : Expr) : MetaM Expr := do
     let α := mkAppN (mkConst ``MBody) (group ++ #[args[4]!])
     return mkAppN (mkConst ``dite [← getLevel α])
       #[α, args[6]!, args[7]!, ← mapFun args[8]! bodyOfM, ← mapFun args[9]! bodyOfM]
-  if c == ``MBodyImpl.mk then return ← unproject args[6]!
+  if c == ``MBodyImpl.mk then return (← unproject args[6]!).headBeta
   let some next ← unfoldDefinition? e | throwError "no local body for {e}"
   bodyOfM next
 
@@ -673,14 +675,17 @@ partial def deriveCases (cx : Context) (loc : Option Local) (goal : MVarId) (ty 
       pure (mkAppN proj (prefixArgs ++ #[aTy.appArg!, a]))
   let bodyAlts ← (alts.zip arities).mapM fun (alt, arity) => field bodyField alt arity
   let bodyMotive := mkLambda `x .default dType bodyType
-  let bodyMatch (x : Expr) : MetaM Expr := elim bodyMotive x bodyAlts
-  let proofMotive ← withLocalDeclD `x dType fun x => do
-    let src := (mkApp srcFun x).headBeta
-    let b ← bodyMatch x
-    mkLambdaFVars #[x] (← whnf (← inferType (mkAppN mk (prefixArgs ++ #[src, b])))).bindingDomain!
+  let bodyFn ← withLocalDeclD `x dType fun x => do mkLambdaFVars #[x] (← elim bodyMotive x bodyAlts)
   let proofAlts ← (alts.zip arities).mapM fun (alt, arity) => field recoversField alt arity
-  let proof ← elim proofMotive d proofAlts
-  goal.assign (mkAppN mk (prefixArgs ++ #[body, ← bodyMatch d, proof]))
+  -- The cases' bodies are bound once: the recovery's motive names them through `B`, so a nested split's body is not
+  -- copied into every enclosing motive.
+  let value ← withLetDecl `B (← mkArrow dType bodyType) bodyFn fun B => do
+    let proofMotive ← withLocalDeclD `x dType fun x => do
+      let src := (mkApp srcFun x).headBeta
+      mkLambdaFVars #[x] (← whnf (← inferType (mkAppN mk (prefixArgs ++ #[src, mkApp B x])))).bindingDomain!
+    let proof ← elim proofMotive d proofAlts
+    mkLetFVars #[B] (mkAppN mk (prefixArgs ++ #[body, mkApp B d, proof]))
+  goal.assign value
 
 /-- The core of `f` at its static arguments, declared on first use; or, in a recovery module, its recovery. -/
 partial def ensureCore (cx : Context) (f : Name) (us : List Level) (static : Array Expr) : TacticM Name := do

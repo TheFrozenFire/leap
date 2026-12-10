@@ -14,7 +14,7 @@ set_option maxHeartbeats 0 in
 -- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxRecDepth 100000 in
 derive_host_recovers [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock]
-  Kernel.inductive.generation_error_loop3 Kernel.inductive.is_zero Kernel.inductive.literal_has_occ_loop Kernel.inductive.offset_loop Kernel.inductive.validate_all.closure.Insts.CoreOpsFunctionFnOnceTupleString.call_once Kernel.inductive.verify_recs_loop1 Kernel.native.boolean Kernel.native.spelling_loop0 Kernel.nbe.View.class Kernel.nbe.View.delta_rank Kernel.nbe.View.identity_levels_loop Kernel.nbe.View.name
+  Kernel.inductive.generation_error_loop2 Kernel.inductive.generation_error_loop3 Kernel.inductive.is_zero Kernel.inductive.literal_has_occ_loop Kernel.inductive.offset_loop Kernel.inductive.validate_all.closure.Insts.CoreOpsFunctionFnOnceTupleString.call_once Kernel.inductive.verify_recs_loop1 Kernel.native.boolean Kernel.native.spelling_loop0 Kernel.nbe.View.class Kernel.nbe.View.delta_rank Kernel.nbe.View.identity_levels_loop
 
 set_option maxHeartbeats 0 in
 -- The walk is linear in the module's recoveries, which the nbe block makes large.

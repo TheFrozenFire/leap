@@ -2,6 +2,16 @@
 module
 
 public import LeapRefinement.Host.Generated.Bodies.L046_0
+public import LeapRefinement.Host.Generated.Recovers.L000_5
+public import LeapRefinement.Host.Generated.Recovers.L002_0
+public import LeapRefinement.Host.Generated.Recovers.L002_3
+public import LeapRefinement.Host.Generated.Recovers.L002_4
+public import LeapRefinement.Host.Generated.Recovers.L003_5
+public import LeapRefinement.Host.Generated.Recovers.L004_5
+public import LeapRefinement.Host.Generated.Recovers.L012_1
+public import LeapRefinement.Host.Generated.Recovers.L013_0
+public import LeapRefinement.Host.Generated.Recovers.L014_1
+public import LeapRefinement.Host.Generated.Recovers.L030_0
 public import LeapRefinement.Host.Generated.Recovers.L045_0
 import all Aeneas.Std.Alloc.Vec.IntoIter
 public meta import LeapRefinement.Host.DeriveBodies
@@ -15,7 +25,7 @@ set_option maxHeartbeats 0 in
 -- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxRecDepth 100000 in
 derive_host_recovers [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock]
-  Kernel.parse.query.Input.infer_under Kernel.parse.query.Input.is_def_eq_under Kernel.parse.query.Input.whnf_under
+  Kernel.parse.artifact.Input.begin_module_artifact Kernel.parse.artifact.io.Input.commit_module_artifact Kernel.parse.artifact.io.Input.import_module_artifact Kernel.parse.query.Input.infer_under Kernel.parse.query.Input.is_def_eq_under Kernel.parse.query.Input.whnf_under
 
 set_option maxHeartbeats 0 in
 -- The walk is linear in the module's recoveries, which the nbe block makes large.

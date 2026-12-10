@@ -2,8 +2,12 @@
 module
 
 public import LeapRefinement.Host.Generated.Bodies.L026_1
+public import LeapRefinement.Host.Generated.Recovers.L006_3
+public import LeapRefinement.Host.Generated.Recovers.L007_2
+public import LeapRefinement.Host.Generated.Recovers.L008_1
 public import LeapRefinement.Host.Generated.Recovers.L012_0
 public import LeapRefinement.Host.Generated.Recovers.L013_0
+public import LeapRefinement.Host.Generated.Recovers.L021_1
 public import LeapRefinement.Host.Generated.Recovers.L023_1
 public import LeapRefinement.Host.Generated.Recovers.L024_2
 public import LeapRefinement.Host.Generated.Recovers.L025_1
@@ -19,7 +23,7 @@ set_option maxHeartbeats 0 in
 -- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxRecDepth 100000 in
 derive_host_recovers [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock]
-  Kernel.native.Verifier.decides_bool Kernel.native.Verifier.fuel_recursion
+  Kernel.native.Verifier.decides_bool Kernel.native.Verifier.fuel_recursion Kernel.parse.artifact.decls.BlockReader.read_block_loop0
 
 set_option maxHeartbeats 0 in
 -- The walk is linear in the module's recoveries, which the nbe block makes large.

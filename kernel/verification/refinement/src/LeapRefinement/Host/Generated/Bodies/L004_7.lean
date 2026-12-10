@@ -3,6 +3,12 @@ module
 
 public import LeapRefinement.Host.Generated.Rules
 public import LeapRefinement.Host.Generated.Equations
+public import LeapRefinement.Host.Generated.Bodies.L001_1
+public import LeapRefinement.Host.Generated.Bodies.L001_6
+public import LeapRefinement.Host.Generated.Bodies.L002_0
+public import LeapRefinement.Host.Generated.Bodies.L002_5
+public import LeapRefinement.Host.Generated.Bodies.L002_6
+public import LeapRefinement.Host.Generated.Bodies.L003_0
 public import LeapRefinement.Host.Generated.Bodies.L003_6
 public import LeapRefinement.Host.Generated.Bodies.L003_7
 public import LeapRefinement.Host.Generated.Bodies.L003_8
@@ -18,6 +24,6 @@ set_option maxHeartbeats 0 in
 -- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxRecDepth 100000 in
 derive_host_bodies [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock]
-  Kernel.term.Terms.new Kernel.term.Terms.param_levels Kernel.term.Terms.rewind_nodes Kernel.term.Terms.same_structure Kernel.term.Universes.level_eq Kernel.term.Universes.subst_level Kernel.universe.Terms.level_le Kernel.verified_structural.head_arity Kernel.verified_structural.spine
+  Kernel.parse.views.Input.view_declaration_name_loop Kernel.parse.views.ModuleViews.release_dependents Kernel.parse.views.prop_cheap Kernel.scope_backend.Storage.find_hinted_loop0 Kernel.scope_backend.Storage.free_at Kernel.scope_backend.Storage.meta_from_packed Kernel.scope_backend.Storage.try_push_inline Kernel.scope_backend.Storage.unpack Kernel.scope_backend.StorageView.view_node Kernel.snapshot.encode.write_hints_extending.closure_1.Insts.CoreOpsFunctionFnMutTupleU32U32.call_mut_loop Kernel.term.Terms.new Kernel.term.Terms.param_levels
 
 refuse_in_cores [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock] with []

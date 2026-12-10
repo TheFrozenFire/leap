@@ -3,7 +3,7 @@ module
 
 public import LeapRefinement.Host.Generated.Rules
 public import LeapRefinement.Host.Generated.Equations
-public import LeapRefinement.Host.Generated.Bodies.L004_7
+public import LeapRefinement.Host.Generated.Bodies.L004_8
 public import LeapRefinement.Host.Generated.Bodies.L011_0
 public import LeapRefinement.Host.Generated.Bodies.L012_0
 public import LeapRefinement.Host.Generated.Bodies.L012_1

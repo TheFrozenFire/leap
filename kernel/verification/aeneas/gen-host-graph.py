@@ -1292,12 +1292,31 @@ namespace Leap.Host.Generated.Rule""")
     print("\ncheck_host_rules\n\ncheck_site_heads except [Leap.Host.Generated.Site.onceLockGetMutBack]")
 
 
+# The entry points of the multi-module ABI (`m6EntryCode`): module views, module artifacts, the bootstrap snapshot, and
+# freezing and thawing an input.
+MODULE_ENTRIES = [
+    "parse.Input.new_root",
+    "parse.views.Input.name_native_module",
+    "parse.views.Input.enter_root_view",
+    "parse.artifact.Input.begin_module_artifact",
+    "parse.artifact.io.Input.commit_module_artifact",
+    "parse.artifact.Input.rollback_module_artifact",
+    "parse.artifact.io.Input.import_module_artifact",
+    "snapshot.write_bootstrap",
+    "snapshot.load_bootstrap_mapped",
+    "snapshot.load_bootstrap_mapped_root",
+    "snapshot.thaw.freeze",
+    "snapshot.thaw.thaw",
+]
+
+
 def site_reaching(bodies):
     """The functions on `Call` paths that reach a host site, below the whole-function sites, and the call graph."""
     graph = callees(bodies)
     calls = (ROOT / "src/LeapRefinement/EndStatement/Calls.lean").read_text()
     # The work the checking pool runs (`workerEntryCode`) is called only by the opaque pool.
-    roots = sorted(n for n in set(re.findall(r"Kernel\.([\w.]+)", calls)) | {"parse.Work.run"} if n in bodies)
+    roots = sorted(n for n in set(re.findall(r"Kernel\.([\w.]+)", calls)) | {"parse.Work.run"} | set(MODULE_ENTRIES)
+                   if n in bodies)
     barrier = {"nbe.Store.size", "snapshot.pages.decoded_bytes", "storage.page_cache.unlock"}
     reach, stack = set(), list(roots)
     while stack:

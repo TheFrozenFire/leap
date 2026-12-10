@@ -3,11 +3,11 @@ module
 
 public import LeapRefinement.Host.Generated.Bodies.L029_0
 public import LeapRefinement.Host.Generated.Recovers.L002_0
-public import LeapRefinement.Host.Generated.Recovers.L002_5
-public import LeapRefinement.Host.Generated.Recovers.L003_6
+public import LeapRefinement.Host.Generated.Recovers.L002_6
+public import LeapRefinement.Host.Generated.Recovers.L003_7
 public import LeapRefinement.Host.Generated.Recovers.L004_7
 public import LeapRefinement.Host.Generated.Recovers.L005_0
-public import LeapRefinement.Host.Generated.Recovers.L005_4
+public import LeapRefinement.Host.Generated.Recovers.L005_5
 public import LeapRefinement.Host.Generated.Recovers.L011_0
 public import LeapRefinement.Host.Generated.Recovers.L013_0
 public import LeapRefinement.Host.Generated.Recovers.L014_0
@@ -31,7 +31,7 @@ set_option maxHeartbeats 0 in
 -- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxRecDepth 100000 in
 derive_host_recovers [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock]
-  Kernel.inductive.Nested.check_zero_rank_inner_loop1 Kernel.inductive.check_ctors Kernel.inductive.check_formers_and_domains Kernel.inductive.motive_infos_loop Kernel.inductive.recursor_rules_preserve_types Kernel.native.Verifier.op
+  Kernel.inductive.Nested.check_zero_rank_inner_loop1 Kernel.inductive.check_ctors Kernel.inductive.check_formers_and_domains Kernel.inductive.motive_infos_loop Kernel.inductive.recursor_rules_preserve_types Kernel.native.Verifier.op Kernel.parse.artifact.decls.read_blocks
 
 set_option maxHeartbeats 0 in
 -- The walk is linear in the module's recoveries, which the nbe block makes large.

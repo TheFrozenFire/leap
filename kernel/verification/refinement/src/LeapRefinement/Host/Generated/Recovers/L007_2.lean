@@ -2,16 +2,16 @@
 module
 
 public import LeapRefinement.Host.Generated.Bodies.L007_2
-public import LeapRefinement.Host.Generated.Recovers.L000_5
-public import LeapRefinement.Host.Generated.Recovers.L001_3
 public import LeapRefinement.Host.Generated.Recovers.L001_4
-public import LeapRefinement.Host.Generated.Recovers.L002_0
-public import LeapRefinement.Host.Generated.Recovers.L002_5
+public import LeapRefinement.Host.Generated.Recovers.L002_6
+public import LeapRefinement.Host.Generated.Recovers.L003_5
 public import LeapRefinement.Host.Generated.Recovers.L004_5
-public import LeapRefinement.Host.Generated.Recovers.L004_6
+public import LeapRefinement.Host.Generated.Recovers.L004_7
+public import LeapRefinement.Host.Generated.Recovers.L005_3
 public import LeapRefinement.Host.Generated.Recovers.L005_4
 public import LeapRefinement.Host.Generated.Recovers.L006_2
 public import LeapRefinement.Host.Generated.Recovers.L006_3
+public import LeapRefinement.Host.Generated.Recovers.L006_4
 import all Aeneas.Std.Alloc.Vec.IntoIter
 public meta import LeapRefinement.Host.DeriveBodies
 public meta import LeapRefinement.Host.ReadCheck
@@ -24,7 +24,7 @@ set_option maxHeartbeats 0 in
 -- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxRecDepth 100000 in
 derive_host_recovers [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock]
-  Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once Kernel.parse.Input.mutual_definitions_loop0_loop0 Kernel.parse.Input.params_within_fast_loop0_loop0_loop0 Kernel.parse.Input.params_within_fast_loop0_loop1 Kernel.parse.reorder_jobs Kernel.parse.views.Input.check_quotient_member Kernel.parse.views.Input.declaration_name Kernel.parse.views.Input.register_installed Kernel.parse.views.ModuleViews.select_loop Kernel.scope_backend.Storage.meta_of
+  Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once Kernel.parse.Input.mutual_definitions_loop0_loop0 Kernel.parse.Input.params_within_fast_loop0_loop0_loop0 Kernel.parse.Input.params_within_fast_loop0_loop1 Kernel.parse.artifact.arena.Encoder.write_term Kernel.parse.artifact.decls.BlockReader.declaration_loop Kernel.parse.artifact.decls.BlockReader.read_block_loop0_loop1 Kernel.parse.artifact.decls.validate_inductive_links_loop1 Kernel.parse.artifact.io.bootstrap.decode_bootstrap_registry_loop0 Kernel.parse.reorder_jobs Kernel.parse.views.Input.check_quotient_member Kernel.parse.views.Input.check_quotient_members
 
 set_option maxHeartbeats 0 in
 -- The walk is linear in the module's recoveries, which the nbe block makes large.

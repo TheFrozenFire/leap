@@ -4,7 +4,7 @@ module
 public import LeapRefinement.Host.Generated.Bodies.L034_0
 public import LeapRefinement.Host.Generated.Recovers.L003_3
 public import LeapRefinement.Host.Generated.Recovers.L004_3
-public import LeapRefinement.Host.Generated.Recovers.L005_4
+public import LeapRefinement.Host.Generated.Recovers.L005_5
 public import LeapRefinement.Host.Generated.Recovers.L023_0
 public import LeapRefinement.Host.Generated.Recovers.L033_0
 import all Aeneas.Std.Alloc.Vec.IntoIter
@@ -19,7 +19,7 @@ set_option maxHeartbeats 0 in
 -- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxRecDepth 100000 in
 derive_host_recovers [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock]
-  Kernel.inductive.generate Kernel.parse.check_one
+  Kernel.inductive.generate Kernel.parse.check_one Kernel.snapshot.thaw.freeze
 
 set_option maxHeartbeats 0 in
 -- The walk is linear in the module's recoveries, which the nbe block makes large.

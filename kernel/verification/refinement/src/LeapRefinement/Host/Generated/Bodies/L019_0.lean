@@ -6,8 +6,8 @@ public import LeapRefinement.Host.Generated.Equations
 public import LeapRefinement.Host.Generated.Bodies.L000_2
 public import LeapRefinement.Host.Generated.Bodies.L001_0
 public import LeapRefinement.Host.Generated.Bodies.L001_1
-public import LeapRefinement.Host.Generated.Bodies.L002_5
 public import LeapRefinement.Host.Generated.Bodies.L002_6
+public import LeapRefinement.Host.Generated.Bodies.L002_7
 public import LeapRefinement.Host.Generated.Bodies.L003_3
 public import LeapRefinement.Host.Generated.Bodies.L003_7
 public import LeapRefinement.Host.Generated.Bodies.L004_7

@@ -5,10 +5,13 @@ public import LeapRefinement.Host.Generated.Rules
 public import LeapRefinement.Host.Generated.Equations
 public import LeapRefinement.Host.Generated.Bodies.L000_0
 public import LeapRefinement.Host.Generated.Bodies.L001_3
+public import LeapRefinement.Host.Generated.Bodies.L002_0
 public import LeapRefinement.Host.Generated.Bodies.L002_3
+public import LeapRefinement.Host.Generated.Bodies.L003_5
 public import LeapRefinement.Host.Generated.Bodies.L005_2
-public import LeapRefinement.Host.Generated.Bodies.L009_0
+public import LeapRefinement.Host.Generated.Bodies.L009_1
 public import LeapRefinement.Host.Generated.Bodies.L010_0
+public import LeapRefinement.Host.Generated.Bodies.L010_1
 import all Aeneas.Std.Alloc.Vec.IntoIter
 public meta import LeapRefinement.Host.DeriveBodies
 public meta import LeapRefinement.Host.Refused
@@ -21,6 +24,6 @@ set_option maxHeartbeats 0 in
 -- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxRecDepth 100000 in
 derive_host_bodies [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock]
-  Kernel.declaration.identical.Input.identical_block_loop0 Kernel.inductive.zero_rank_scan_family Kernel.nbe.string_schema.supported Kernel.parse.views.ModuleViews.rollback Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern Kernel.term.Terms.node
+  Kernel.declaration.identical.Input.identical_block_loop0 Kernel.inductive.zero_rank_scan_family Kernel.nbe.string_schema.supported Kernel.parse.artifact.arena.read_terms_loop Kernel.parse.artifact.decls.read_directory Kernel.parse.artifact.decls.write_decl_loop Kernel.parse.views.Input.enter_module_view.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once Kernel.parse.views.ModuleViews.rollback Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern Kernel.term.Terms.node
 
 refuse_in_cores [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock] with []

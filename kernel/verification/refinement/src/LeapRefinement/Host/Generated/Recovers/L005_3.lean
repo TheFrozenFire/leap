@@ -3,10 +3,11 @@ module
 
 public import LeapRefinement.Host.Generated.Bodies.L005_3
 public import LeapRefinement.Host.Generated.Recovers.L000_1
+public import LeapRefinement.Host.Generated.Recovers.L000_5
 public import LeapRefinement.Host.Generated.Recovers.L003_3
 public import LeapRefinement.Host.Generated.Recovers.L004_3
+public import LeapRefinement.Host.Generated.Recovers.L004_4
 public import LeapRefinement.Host.Generated.Recovers.L004_5
-public import LeapRefinement.Host.Generated.Recovers.L004_6
 public import LeapRefinement.Host.Generated.Recovers.L004_7
 import all Aeneas.Std.Alloc.Vec.IntoIter
 public meta import LeapRefinement.Host.DeriveBodies
@@ -20,7 +21,7 @@ set_option maxHeartbeats 0 in
 -- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxRecDepth 100000 in
 derive_host_recovers [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock]
-  Kernel.parse.Input.live_known Kernel.parse.Input.new Kernel.parse.Input.pooled_store Kernel.parse.Input.release_checking_memory_loop Kernel.parse.Input.stage_store Kernel.parse.Input.string_literal_support.closure.Insts.CoreOpsFunctionFnOnceTupleShared1StrOptionU32.call_once Kernel.parse.query.check_levels Kernel.parse.reorder_jobs_loop1_loop0 Kernel.parse.transaction.Input.clear_checking_stores_for_mask Kernel.parse.views.Input.display_name Kernel.parse.views.Input.minted_prefix Kernel.parse.views.Input.quotient_member_among
+  Kernel.parse.Input.literal_dependencies Kernel.parse.Input.live_known Kernel.parse.Input.new Kernel.parse.Input.pooled_store Kernel.parse.Input.release_checking_memory_loop Kernel.parse.Input.stage_store Kernel.parse.Input.string_literal_support.closure.Insts.CoreOpsFunctionFnOnceTupleShared1StrOptionU32.call_once Kernel.parse.artifact.arena.Encoder.term_key Kernel.parse.artifact.arena.Encoder.write_term_loop Kernel.parse.artifact.arena.read_tables Kernel.parse.artifact.decls.valid_universes Kernel.parse.artifact.decls.validate_rules_loop
 
 set_option maxHeartbeats 0 in
 -- The walk is linear in the module's recoveries, which the nbe block makes large.

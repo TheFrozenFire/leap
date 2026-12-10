@@ -7,6 +7,7 @@ public import LeapRefinement.Host.Generated.Bodies.L000_3
 public import LeapRefinement.Host.Generated.Bodies.L003_1
 public import LeapRefinement.Host.Generated.Bodies.L003_3
 public import LeapRefinement.Host.Generated.Bodies.L003_7
+public import LeapRefinement.Host.Generated.Bodies.L003_8
 public import LeapRefinement.Host.Generated.Bodies.L007_0
 public import LeapRefinement.Host.Generated.Bodies.L007_1
 public import LeapRefinement.Host.Generated.Bodies.L011_0

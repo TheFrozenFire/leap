@@ -6,7 +6,6 @@ public import LeapRefinement.Host.Generated.Recovers.L000_1
 public import LeapRefinement.Host.Generated.Recovers.L000_6
 public import LeapRefinement.Host.Generated.Recovers.L000_7
 public import LeapRefinement.Host.Generated.Recovers.L000_8
-public import LeapRefinement.Host.Generated.Recovers.L000_9
 import all Aeneas.Std.Alloc.Vec.IntoIter
 public meta import LeapRefinement.Host.DeriveBodies
 public meta import LeapRefinement.Host.ReadCheck
@@ -19,7 +18,7 @@ set_option maxHeartbeats 0 in
 -- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxRecDepth 100000 in
 derive_host_recovers [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock]
-  Kernel.scope_backend.Storage.free_bounds_prefix_below Kernel.scope_backend.Storage.level_args_at Kernel.scope_backend.Storage.mask_at Kernel.scope_backend.Storage.nodes_equal Kernel.scope_backend.Storage.same_packed Kernel.scope_backend.Storage.view_packed Kernel.scope_backend.StorageView.extra_at Kernel.scope_backend.StorageView.packed_ref Kernel.synthetic.known.closure.Insts.CoreOpsFunctionFnMutTupleShared1StrOptionU32.call_mut Kernel.synthetic.require.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once Kernel.term.Universes.level Kernel.term.Universes.level_allowed
+  Kernel.parse.views.ModuleViews.push_ready_loop Kernel.parse.views.ModuleViews.restore_partial_definitions_loop Kernel.parse.views.ModuleViews.select_partial_axioms_loop0 Kernel.parse.views.ModuleViews.visible Kernel.parse.views.bootstrap.Input.bootstrap_layout_writable.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PairU32ArrayU832Bool.call_once Kernel.parse.views.bootstrap.Input.bootstrap_layout_writable.closure_1.Insts.CoreOpsFunctionFnOnceTuplePairUsizeShared0PairU32ArrayU832Bool.call_once Kernel.parse.views.has_copy_component_loop Kernel.quotient.prerequisite_of Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.bound Kernel.scope_backend.Storage.fingerprint_packed Kernel.scope_backend.Storage.flush_free_tail Kernel.scope_backend.Storage.free_bound_lookup_base
 
 set_option maxHeartbeats 0 in
 -- The walk is linear in the module's recoveries, which the nbe block makes large.

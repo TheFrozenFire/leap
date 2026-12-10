@@ -3,13 +3,9 @@ module
 
 public import LeapRefinement.Host.Generated.Rules
 public import LeapRefinement.Host.Generated.Equations
-public import LeapRefinement.Host.Generated.Bodies.L000_1
-public import LeapRefinement.Host.Generated.Bodies.L002_5
-public import LeapRefinement.Host.Generated.Bodies.L003_6
+public import LeapRefinement.Host.Generated.Bodies.L002_6
 public import LeapRefinement.Host.Generated.Bodies.L003_7
-public import LeapRefinement.Host.Generated.Bodies.L004_5
 public import LeapRefinement.Host.Generated.Bodies.L005_0
-public import LeapRefinement.Host.Generated.Bodies.L005_4
 public import LeapRefinement.Host.Generated.Bodies.L011_0
 import all Aeneas.Std.Alloc.Vec.IntoIter
 public meta import LeapRefinement.Host.DeriveBodies
@@ -23,6 +19,6 @@ set_option maxHeartbeats 0 in
 -- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxRecDepth 100000 in
 derive_host_bodies [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock]
-  Kernel.check.Checker.local Kernel.declaration.identical.Input.identical_block Kernel.inductive.copy_levels Kernel.inductive.copy_levels.go Kernel.inductive.copy_levels.go_loop Kernel.native.Verifier.arrow Kernel.native.Verifier.hole Kernel.native.Verifier.konst Kernel.native.Verifier.lit Kernel.native.Verifier.prop Kernel.nbe.Engine.impl.string_expansion_supported Kernel.nbe.canonical_string_package Kernel.parse.Input.node Kernel.parse.transaction.Input.rollback
+  Kernel.check.Checker.local Kernel.core.result.Result.and_thenTupleErrorDiagnosticTupleenter_module_viewclosure_1 Kernel.declaration.identical.Input.identical_block Kernel.inductive.copy_levels Kernel.inductive.copy_levels.go Kernel.inductive.copy_levels.go_loop Kernel.native.Verifier.arrow Kernel.native.Verifier.hole Kernel.native.Verifier.konst Kernel.native.Verifier.lit Kernel.native.Verifier.prop Kernel.nbe.Engine.impl.string_expansion_supported Kernel.nbe.canonical_string_package Kernel.parse.Input.node
 
 refuse_in_cores [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock] with []

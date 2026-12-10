@@ -4,7 +4,7 @@ module
 public import LeapRefinement.Host.Generated.Rules
 public import LeapRefinement.Host.Generated.Equations
 public import LeapRefinement.Host.Generated.Bodies.L000_1
-public import LeapRefinement.Host.Generated.Bodies.L004_5
+public import LeapRefinement.Host.Generated.Bodies.L004_6
 public import LeapRefinement.Host.Generated.Bodies.L005_3
 public import LeapRefinement.Host.Generated.Bodies.L037_0
 import all Aeneas.Std.Alloc.Vec.IntoIter

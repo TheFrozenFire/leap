@@ -3,14 +3,18 @@ module
 
 public import LeapRefinement.Host.Generated.Rules
 public import LeapRefinement.Host.Generated.Equations
+public import LeapRefinement.Host.Generated.Bodies.L000_0
+public import LeapRefinement.Host.Generated.Bodies.L001_6
+public import LeapRefinement.Host.Generated.Bodies.L001_7
 public import LeapRefinement.Host.Generated.Bodies.L002_6
+public import LeapRefinement.Host.Generated.Bodies.L002_7
 public import LeapRefinement.Host.Generated.Bodies.L003_7
 public import LeapRefinement.Host.Generated.Bodies.L004_3
 public import LeapRefinement.Host.Generated.Bodies.L004_5
 public import LeapRefinement.Host.Generated.Bodies.L004_7
 public import LeapRefinement.Host.Generated.Bodies.L005_1
 public import LeapRefinement.Host.Generated.Bodies.L005_3
-public import LeapRefinement.Host.Generated.Bodies.L005_5
+public import LeapRefinement.Host.Generated.Bodies.L005_6
 public import LeapRefinement.Host.Generated.Bodies.L006_0
 public import LeapRefinement.Host.Generated.Bodies.L006_1
 public import LeapRefinement.Host.Generated.Bodies.L008_0
@@ -30,6 +34,6 @@ set_option maxHeartbeats 0 in
 -- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxRecDepth 100000 in
 derive_host_bodies [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock]
-  Kernel.inductive.generate_inner Kernel.parse.Input.take_package_store Kernel.parse.check_job
+  Kernel.inductive.generate_inner Kernel.parse.Input.take_package_store Kernel.parse.check_job Kernel.snapshot.thaw.freeze_within
 
 refuse_in_cores [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock] with []

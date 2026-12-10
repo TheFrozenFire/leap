@@ -5,8 +5,8 @@ public import LeapRefinement.Host.Generated.Rules
 public import LeapRefinement.Host.Generated.Equations
 public import LeapRefinement.Host.Generated.Bodies.L000_0
 public import LeapRefinement.Host.Generated.Bodies.L000_1
+public import LeapRefinement.Host.Generated.Bodies.L000_10
 public import LeapRefinement.Host.Generated.Bodies.L000_5
-public import LeapRefinement.Host.Generated.Bodies.L000_6
 public import LeapRefinement.Host.Generated.Bodies.L000_8
 import all Aeneas.Std.Alloc.Vec.IntoIter
 public meta import LeapRefinement.Host.DeriveBodies

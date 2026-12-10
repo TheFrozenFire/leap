@@ -2,14 +2,22 @@
 module
 
 public import LeapRefinement.Host.Generated.Bodies.L012_1
-public import LeapRefinement.Host.Generated.Recovers.L000_7
-public import LeapRefinement.Host.Generated.Recovers.L001_4
-public import LeapRefinement.Host.Generated.Recovers.L001_6
-public import LeapRefinement.Host.Generated.Recovers.L002_4
+public import LeapRefinement.Host.Generated.Recovers.L000_1
+public import LeapRefinement.Host.Generated.Recovers.L000_9
+public import LeapRefinement.Host.Generated.Recovers.L001_5
+public import LeapRefinement.Host.Generated.Recovers.L001_7
 public import LeapRefinement.Host.Generated.Recovers.L002_5
+public import LeapRefinement.Host.Generated.Recovers.L002_6
+public import LeapRefinement.Host.Generated.Recovers.L003_5
 public import LeapRefinement.Host.Generated.Recovers.L003_6
+public import LeapRefinement.Host.Generated.Recovers.L003_7
+public import LeapRefinement.Host.Generated.Recovers.L003_8
+public import LeapRefinement.Host.Generated.Recovers.L004_5
 public import LeapRefinement.Host.Generated.Recovers.L004_6
+public import LeapRefinement.Host.Generated.Recovers.L004_7
+public import LeapRefinement.Host.Generated.Recovers.L005_4
 public import LeapRefinement.Host.Generated.Recovers.L005_5
+public import LeapRefinement.Host.Generated.Recovers.L010_0
 public import LeapRefinement.Host.Generated.Recovers.L011_0
 import all Aeneas.Std.Alloc.Vec.IntoIter
 public meta import LeapRefinement.Host.DeriveBodies
@@ -23,7 +31,7 @@ set_option maxHeartbeats 0 in
 -- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxRecDepth 100000 in
 derive_host_recovers [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock]
-  Kernel.scope_backend.Storage.close Kernel.scope_backend.Storage.single Kernel.term.Terms.abstract_range Kernel.term.Terms.abstract_range.go Kernel.term.Terms.app Kernel.term.Terms.constant Kernel.term.Terms.instantiate_levels Kernel.term.Terms.instantiate_levels.go Kernel.term.Terms.instantiate_levels.subst_levels Kernel.term.Terms.instantiate_levels.subst_levels_loop
+  Kernel.parse.artifact.arena.read_terms Kernel.parse.artifact.decls.write_decl Kernel.parse.transaction.Input.rollback Kernel.scope_backend.Storage.close Kernel.scope_backend.Storage.single Kernel.term.Terms.abstract_range Kernel.term.Terms.abstract_range.go Kernel.term.Terms.app Kernel.term.Terms.constant Kernel.term.Terms.instantiate_levels Kernel.term.Terms.instantiate_levels.go Kernel.term.Terms.instantiate_levels.subst_levels Kernel.term.Terms.instantiate_levels.subst_levels_loop
 
 set_option maxHeartbeats 0 in
 -- The walk is linear in the module's recoveries, which the nbe block makes large.

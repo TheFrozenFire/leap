@@ -3,14 +3,15 @@ module
 
 public import LeapRefinement.Host.Generated.Rules
 public import LeapRefinement.Host.Generated.Equations
-public import LeapRefinement.Host.Generated.Bodies.L000_7
-public import LeapRefinement.Host.Generated.Bodies.L002_5
+public import LeapRefinement.Host.Generated.Bodies.L000_9
 public import LeapRefinement.Host.Generated.Bodies.L002_6
+public import LeapRefinement.Host.Generated.Bodies.L002_7
 public import LeapRefinement.Host.Generated.Bodies.L003_4
 public import LeapRefinement.Host.Generated.Bodies.L004_4
 public import LeapRefinement.Host.Generated.Bodies.L005_2
 public import LeapRefinement.Host.Generated.Bodies.L007_1
 public import LeapRefinement.Host.Generated.Bodies.L009_0
+public import LeapRefinement.Host.Generated.Bodies.L009_1
 import all Aeneas.Std.Alloc.Vec.IntoIter
 public meta import LeapRefinement.Host.DeriveBodies
 public meta import LeapRefinement.Host.Refused
@@ -23,6 +24,6 @@ set_option maxHeartbeats 0 in
 -- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxRecDepth 100000 in
 derive_host_bodies [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock]
-  Kernel.declaration.identical.Input.identical_block_loop0_loop0 Kernel.inductive.Nested.group_order Kernel.inductive.add_typed_loop0_loop0 Kernel.inductive.zero_rank_scan_family_loop0 Kernel.nbe.string_schema.matches_schema Kernel.parse.Input.params_within_fast Kernel.parse.views.ModuleViews.select_all Kernel.scope_backend.Storage.construct Kernel.scope_backend.Storage.intern_binary Kernel.scope_backend.Storage.intern_bound
+  Kernel.declaration.identical.Input.identical_block_loop0_loop0 Kernel.inductive.Nested.group_order Kernel.inductive.add_typed_loop0_loop0 Kernel.inductive.zero_rank_scan_family_loop0 Kernel.nbe.string_schema.matches_schema Kernel.parse.Input.params_within_fast Kernel.parse.artifact.arena.Encoder.term Kernel.parse.artifact.decls.read_directory_loop Kernel.parse.views.ModuleViews.select_all Kernel.scope_backend.Storage.construct Kernel.scope_backend.Storage.construct_artifact Kernel.scope_backend.Storage.intern_binary
 
 refuse_in_cores [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock] with []

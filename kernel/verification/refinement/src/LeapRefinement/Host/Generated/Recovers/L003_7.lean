@@ -2,12 +2,14 @@
 module
 
 public import LeapRefinement.Host.Generated.Bodies.L003_7
-public import LeapRefinement.Host.Generated.Recovers.L000_8
-public import LeapRefinement.Host.Generated.Recovers.L000_9
+public import LeapRefinement.Host.Generated.Recovers.L000_10
+public import LeapRefinement.Host.Generated.Recovers.L000_11
 public import LeapRefinement.Host.Generated.Recovers.L001_5
 public import LeapRefinement.Host.Generated.Recovers.L001_6
+public import LeapRefinement.Host.Generated.Recovers.L001_7
 public import LeapRefinement.Host.Generated.Recovers.L002_5
 public import LeapRefinement.Host.Generated.Recovers.L002_6
+public import LeapRefinement.Host.Generated.Recovers.L002_7
 import all Aeneas.Std.Alloc.Vec.IntoIter
 public meta import LeapRefinement.Host.DeriveBodies
 public meta import LeapRefinement.Host.ReadCheck
@@ -20,7 +22,7 @@ set_option maxHeartbeats 0 in
 -- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxRecDepth 100000 in
 derive_host_recovers [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock]
-  Kernel.synthetic.known Kernel.term.Terms.Insts.CoreDefaultDefault.default Kernel.term.Terms.freeze Kernel.term.Terms.max Kernel.term.Terms.succ Kernel.term.Universes.imax Kernel.term.Universes.level_le Kernel.term.Universes.param_levels Kernel.verified_level_subst.substitute Kernel.verified_structural.head_arity_loop Kernel.verified_structural.same Kernel.verified_structural.spine_loop
+  Kernel.scope_backend.Storage.const_universe_args Kernel.scope_backend.Storage.find_hinted_loop0_loop0 Kernel.scope_backend.Storage.free_from_packed Kernel.scope_backend.Storage.meta_slow Kernel.scope_backend.Storage.push_binary_inline Kernel.scope_backend.Storage.rewind Kernel.scope_backend.Storage.try_view_node Kernel.scope_backend.Storage.unpack_packed Kernel.scope_backend.StorageView.decode_view Kernel.snapshot.encode.write_hints_extending_loop0 Kernel.synthetic.known Kernel.term.Terms.Insts.CoreDefaultDefault.default
 
 set_option maxHeartbeats 0 in
 -- The walk is linear in the module's recoveries, which the nbe block makes large.

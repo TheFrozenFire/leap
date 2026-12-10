@@ -4,14 +4,17 @@ module
 public import LeapRefinement.Host.Generated.Rules
 public import LeapRefinement.Host.Generated.Equations
 public import LeapRefinement.Host.Generated.Bodies.L000_0
-public import LeapRefinement.Host.Generated.Bodies.L000_5
+public import LeapRefinement.Host.Generated.Bodies.L000_1
+public import LeapRefinement.Host.Generated.Bodies.L000_6
 public import LeapRefinement.Host.Generated.Bodies.L001_1
-public import LeapRefinement.Host.Generated.Bodies.L001_5
-public import LeapRefinement.Host.Generated.Bodies.L002_0
-public import LeapRefinement.Host.Generated.Bodies.L002_5
+public import LeapRefinement.Host.Generated.Bodies.L001_7
+public import LeapRefinement.Host.Generated.Bodies.L002_4
+public import LeapRefinement.Host.Generated.Bodies.L002_6
 public import LeapRefinement.Host.Generated.Bodies.L003_0
 public import LeapRefinement.Host.Generated.Bodies.L003_5
 public import LeapRefinement.Host.Generated.Bodies.L003_6
+public import LeapRefinement.Host.Generated.Bodies.L003_7
+public import LeapRefinement.Host.Generated.Bodies.L003_8
 import all Aeneas.Std.Alloc.Vec.IntoIter
 public meta import LeapRefinement.Host.DeriveBodies
 public meta import LeapRefinement.Host.Refused
@@ -24,6 +27,6 @@ set_option maxHeartbeats 0 in
 -- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxRecDepth 100000 in
 derive_host_bodies [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock]
-  Kernel.parse.views.Input.reject_copy_name Kernel.parse.views.Input.relocate_minted_prefix Kernel.parse.views.Input.screen_copy_names_loop Kernel.parse.views.Input.view_declaration_name_loop Kernel.parse.views.ModuleViews.release_dependents Kernel.parse.views.prop_cheap Kernel.scope_backend.Storage.find_hinted_loop0 Kernel.scope_backend.Storage.free_at Kernel.scope_backend.Storage.meta_from_packed Kernel.scope_backend.Storage.try_push_inline Kernel.scope_backend.Storage.unpack Kernel.scope_backend.StorageView.view_node
+  Kernel.parse.artifact.io.bootstrap.read_module Kernel.parse.query.check_levels_loop0 Kernel.parse.transaction.Input.checkpoint_after_flush Kernel.parse.views.Input.check_quotient_bucket_loop Kernel.parse.views.Input.display Kernel.parse.views.Input.quotient_member_among_loop Kernel.parse.views.Input.refresh_context Kernel.parse.views.Input.register_installed_loop0 Kernel.parse.views.Input.register_installed_loop1 Kernel.parse.views.Input.reject_copy_name Kernel.parse.views.Input.relocate_minted_prefix Kernel.parse.views.Input.screen_copy_names_loop
 
 refuse_in_cores [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock] with []

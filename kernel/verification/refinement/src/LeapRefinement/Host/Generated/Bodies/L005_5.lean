@@ -3,7 +3,20 @@ module
 
 public import LeapRefinement.Host.Generated.Rules
 public import LeapRefinement.Host.Generated.Equations
+public import LeapRefinement.Host.Generated.Bodies.L000_10
+public import LeapRefinement.Host.Generated.Bodies.L000_7
+public import LeapRefinement.Host.Generated.Bodies.L000_8
+public import LeapRefinement.Host.Generated.Bodies.L000_9
+public import LeapRefinement.Host.Generated.Bodies.L001_6
+public import LeapRefinement.Host.Generated.Bodies.L002_0
+public import LeapRefinement.Host.Generated.Bodies.L002_5
+public import LeapRefinement.Host.Generated.Bodies.L002_6
+public import LeapRefinement.Host.Generated.Bodies.L002_7
+public import LeapRefinement.Host.Generated.Bodies.L003_7
+public import LeapRefinement.Host.Generated.Bodies.L004_4
+public import LeapRefinement.Host.Generated.Bodies.L004_5
 public import LeapRefinement.Host.Generated.Bodies.L004_7
+public import LeapRefinement.Host.Generated.Bodies.L004_8
 import all Aeneas.Std.Alloc.Vec.IntoIter
 public meta import LeapRefinement.Host.DeriveBodies
 public meta import LeapRefinement.Host.Refused
@@ -16,6 +29,6 @@ set_option maxHeartbeats 0 in
 -- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxRecDepth 100000 in
 derive_host_bodies [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock]
-  Kernel.term.Terms.subst_level Kernel.universe.Terms.level_eq
+  Kernel.parse.views.subsumes Kernel.scope_backend.Storage.find_hinted Kernel.scope_backend.Storage.meta_at Kernel.scope_backend.Storage.try_meta_at.closure.Insts.CoreOpsFunctionFnOnceTuplePackedNodeMeta.call_once Kernel.scope_backend.Storage.with_const_universe_args_from_packed0TupleBoolBoolU128params_within_fastclosure Kernel.scope_backend.Storage.with_const_universe_args_from_packed0TupleBoolBoolU128params_within_fastclosure_1 Kernel.snapshot.write_staged Kernel.term.Terms.head_arity Kernel.term.Terms.rewind Kernel.term.Terms.same_nested_key Kernel.term.Terms.spine Kernel.term.Terms.subst_level
 
 refuse_in_cores [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock] with []

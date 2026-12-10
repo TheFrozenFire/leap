@@ -4,15 +4,15 @@ module
 public import LeapRefinement.Host.Generated.Rules
 public import LeapRefinement.Host.Generated.Equations
 public import LeapRefinement.Host.Generated.Bodies.L002_0
-public import LeapRefinement.Host.Generated.Bodies.L002_5
 public import LeapRefinement.Host.Generated.Bodies.L002_6
+public import LeapRefinement.Host.Generated.Bodies.L002_7
 public import LeapRefinement.Host.Generated.Bodies.L003_0
 public import LeapRefinement.Host.Generated.Bodies.L003_3
 public import LeapRefinement.Host.Generated.Bodies.L004_0
-public import LeapRefinement.Host.Generated.Bodies.L004_7
+public import LeapRefinement.Host.Generated.Bodies.L004_8
 public import LeapRefinement.Host.Generated.Bodies.L005_1
-public import LeapRefinement.Host.Generated.Bodies.L005_4
 public import LeapRefinement.Host.Generated.Bodies.L005_5
+public import LeapRefinement.Host.Generated.Bodies.L005_6
 public import LeapRefinement.Host.Generated.Bodies.L007_0
 public import LeapRefinement.Host.Generated.Bodies.L008_0
 public import LeapRefinement.Host.Generated.Bodies.L012_0
@@ -42,6 +42,6 @@ set_option maxHeartbeats 0 in
 -- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxRecDepth 100000 in
 derive_host_bodies [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock]
-  Kernel.check.Checker.telescope01check_ctorclosure Kernel.inductive.Nested.zero_rank_nested_family_loop0 Kernel.inductive.RecursorApp.check_rule Kernel.inductive.binder_locals Kernel.inductive.check_all_restored Kernel.inductive.check_ctor Kernel.inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut13CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut_loop Kernel.inductive.check_type_formers_loop Kernel.inductive.eliminates_only_into_prop Kernel.inductive.instantiate_pis Kernel.inductive.minor_premises_loop Kernel.native.Verifier.fix_common Kernel.native.Verifier.modulo
+  Kernel.check.Checker.telescope01check_ctorclosure Kernel.inductive.Nested.zero_rank_nested_family_loop0 Kernel.inductive.RecursorApp.check_rule Kernel.inductive.binder_locals Kernel.inductive.check_all_restored Kernel.inductive.check_ctor Kernel.inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut13CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut_loop Kernel.inductive.check_type_formers_loop Kernel.inductive.eliminates_only_into_prop Kernel.inductive.instantiate_pis Kernel.inductive.minor_premises_loop Kernel.native.Verifier.fix_common Kernel.native.Verifier.modulo Kernel.parse.artifact.decls.BlockReader.read_block
 
 refuse_in_cores [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock] with []
