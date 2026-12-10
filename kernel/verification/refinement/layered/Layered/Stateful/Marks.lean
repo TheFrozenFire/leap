@@ -1794,9 +1794,17 @@ theorem rollback_terms_frame {s s' : parse.Input} {k : Model.K} {m : SavedMark}
 
 /-- `rollback` keeps an unpacked, unleased input with a fresh term base and no compact name intern.
 
-Route: `rollback_fields`; `terms_freeze_backing` and `terms_rewind_backing` carry the term store's flat parts, leases,
-packed hints and base length from `s.t` to `s'.t`; `env_rollback_backing` carries the environment's. The other
-fields of `InputUnpacked` and `Unleased` are fields `rollback` does not write. -/
+Route: from `rollback_fields hcall` take only its first two conjuncts,
+`obtain ⟨⟨t, hfz, hrw⟩, henv, -⟩ := rollback_fields hcall`.
+- `hT1 : TermsBackingKept s.t t := terms_freeze_backing hfz`.
+- `hT2 : TermsBackingKept t s'.t := terms_rewind_backing_kept hh hp hrw`, where `hh`/`hp` say `t`'s hint `heads`/
+  `previous` leases are `0`. Get them by rewriting with `hT1`'s 15th and 16th fields
+  (`t.scope.hints.heads.leases = s.t.scope.hints.heads.leases` and the same for `previous`) into the 12th and 13th
+  fields of `hl : Unleased s` (`s.t.scope.hints.heads.leases = 0#usize`, `… previous … = 0#usize`).
+- `hT := hT1.trans hT2 : TermsBackingKept s.t s'.t`, and `hE := env_rollback_backing henv : EnvBackingKept s.env s'.env`.
+- Then: `InputUnpacked.of_backing hu hE hT`; `Unleased.of_backing hl hE hT`; the hints `packed` and `base_len` from
+  `hT`'s 17th and 18th fields (`s'.… = s.…`) rewritten into `hf`; `compact_name_intern` from `hE`'s 10th field
+  (`ev'.compact_name_intern = ev.compact_name_intern`) rewritten into `hc`. -/
 theorem rollback_backing {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
     (hu : InputUnpacked s) (hl : Unleased s)
     (hf : s.t.scope.hints.packed = none ∧ s.t.scope.base_len = 0#usize)

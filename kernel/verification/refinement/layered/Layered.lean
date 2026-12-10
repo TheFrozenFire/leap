@@ -213,6 +213,14 @@ import Layered.Check.ModuleTermReads
 import Layered.Check.ModuleUtf8
 import Layered.Check.ModuleWriterAssembly
 import Layered.Theorem
+import Layered.Stateful.DagSim
+import Layered.Check.DeclareDecls
+import Layered.Check.DirChecksAny
+import Layered.Check.JobsReady
+import Layered.Check.ModuleDirectImports
+import Layered.Check.ModuleManifestWrites
+import Layered.Check.ModuleOwnerJournal
+import Layered.Stateful.PackedArenas
 /-!
 # Layered Verification Root Target
 
