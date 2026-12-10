@@ -35,6 +35,20 @@ The text has not been compiled. Lean references are to the proof trunk `4a07cef1
 1. At every `i ≤ tr.length` and `iid`: `EnvWF`, `Realizes (E i hi iid) (ρ i hi iid) (accepted (tr.take i) ms iid)`, `AnswerHolds` for every prior event `j < i` on `iid` with `SinceLastRollback tr j i`, and per-part consistency (`∀ ds', ds'.Sublist (accepted …) → DepClosed (accepted …) ds' → StandardAxioms ds' → ∃ E' ρ', EnvWF E' ∧ Realizes E' ρ' ds' ∧ Consistent E'`).
 2. Between any `i₀ ≤ i` with `NoRollbackBetween tr iid i₀ i`: `EnvExtends (E i₀ hi₀ iid) (ρ i₀ hi₀ iid) (E i hi iid) (ρ i hi iid)`.
 
+### 1.3 The three layers
+
+The theorem is assembled from two statements, about two hosts.
+
+**The simple host.** `SimpleHost.RunsOf prog tr` (`Statement/PureHost.lean`) is a sequence of `SimpleStep`s from the empty state, with the caller free to drop handles between calls. In a step the call's pure entry core `prog.entry call args` runs on a reply cursor `q`, the cursor obeys the reply rules `SimpleReplies prog.closures`, and the state after the call is `simpleLeaveState`. A rule says what a host may answer at a site and nothing about how it computes the answer: a reported capacity is at least the length; a drawn checkpoint identity is nonzero, differs from every identity drawn in the process and is above the earlier ones of its input (`FreshDraw`); a waited handle returns the outcome of the work submitted with it; a file operation acts on the staged sink. The multi-process form is `SimpleSystem.RunsOf prog F W` (`Layered/Host/PureM6.lean`): every process's transcript is a simple run relative to the writes it relies on.
+
+**(A) Pure soundness.** `pure_kernel_sound : SimpleHost.RunsOf pureSessionProgram tr → SoundTranscript tr`, and for several processes `pure_kernel_sound_multi_process : SimpleSystem.RunsOf pureM6Program F W → HasBlake3CollisionM6 F ∨ SoundMultiProcess F`. The proof is an induction over the steps. For each call it takes an arbitrary reply cursor that obeys the rules, splits the run of the entry core on that cursor into the kernel's source calls and the replies they consume, and applies the per-call simulation of 1.1(2) to those source calls. The five lemma groups of section 2 then run over the resulting chain of model steps. Everything this file and the milestone files prove belongs to (A), and the reply rules are all (A) knows of a host.
+
+**(B) Refinement.** `kernel_refines_simple : WellBehavedHost H → (r : Run b H) → r.WellBehavedCaller → SimpleHost.RunsOf pureSessionProgram r.transcript`, for a build `b` made from the extraction. A run of the concurrent host is linearised in the order its calls return. Each call gives one `SimpleStep` whose reply cursor is read off the run (the draws, the file operations, the exclusive borrows, the workers' returns), and each reply is shown to obey its rule. (B) mentions no model and no declaration semantics.
+
+**(C) Composition.** `kernel_sound` takes the binders of (B) and concludes `SoundTranscript r.transcript` by (A) after (B). `kernel_non_vacuous` exhibits concrete runs on the reference host and does not go through (B).
+
+A hypothesis of a simulation theorem that speaks of a host reply is thereby discharged in two places: inside (A) by the rule the cursor obeys, and for real runs by (B)'s proof that the rule holds of them. The freshness of a checkpoint's owner ([stateful-layer-rep.md](stateful-layer-rep.md) §2) is the example: (A) reads it from `FreshDraw`, and (B) proves `FreshDraw` of the draws of the run.
+
 ## 2. Proof structure: five lemma groups
 
 ### 2.1 Handle meanings and `Readable` (`meaning_readable`)
