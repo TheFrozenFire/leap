@@ -17,9 +17,9 @@ structure ABI where
   State : Type
   Drop : Type
   Call : Type u
-  Args : Call → Type
-  Return : Call → Type
-  Writeback : (c : Call) → Args c → Return c → Type
+  Args : Call → Type v
+  Return : Call → Type v
+  Writeback : (c : Call) → Args c → Return c → Type v
 
 /-- The lane and the activation whose body directly consumes the instruction reply. -/
 structure Activation (p : Nat) where
