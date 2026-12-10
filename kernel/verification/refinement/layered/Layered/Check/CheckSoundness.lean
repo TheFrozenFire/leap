@@ -85,28 +85,6 @@ theorem noLocals_scopeFrame_of_empty_store {W : World} {G' : Ghost} {Δ : Ctx} {
       cases hget
   exact ⟨Δ', fun _ => rfl, hcur, rfl, rfl, rfl, rfl, rfl⟩
 
-/-- `Engine::new` built from `Terms::frozen` keeps the term store, environment, context, an empty
-locals vector, and exposes the frozen packed and extra bases as `en.packed` and `en.extra`. -/
-theorem engine_new_frozen_fields {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
-    {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ partial_ : Bool}
-    {frozen : term.Frozen} {en : nbe.Engine}
-    (hfrozen : term.Terms.frozen t = Result.ok frozen)
-    (hnew : nbe.Engine.new t (some frozen) ev ctx s params unsafe_ partial_ = Result.ok en) :
-    en.t = t ∧ en.env = ev ∧ en.context = ctx ∧ nbe.Known.new ev ctx = Result.ok en.known ∧
-      en.packed.val = (alloc.sync.Arc.deref t.scope.packed.base).values.val ∧
-      en.extra.val = (alloc.sync.Arc.deref t.scope.extra.base).values.val ∧
-      en.locals.val = [] ∧ en.s.verdict_known = en.known ∧
-      (s.verdict_known = en.known → en.s.native = s.native) ∧
-      (s.verdict_known ≠ en.known → en.s.native.contents.entries = []) := by
-  sorry
-
-/-- Packed and extra overlays equal to the arenas' frozen bases satisfy `NodeOverlayOK`. -/
-theorem nodeOverlayOK_of_base {en : nbe.Engine}
-    (hwf : TermStoreWF en.t.scope)
-    (hpacked : en.packed.val = (alloc.sync.Arc.deref en.t.scope.packed.base).values.val)
-    (hextra : en.extra.val = (alloc.sync.Arc.deref en.t.scope.extra.base).values.val) : NodeOverlayOK en := by
-  sorry
-
 /-- `Known.new ev ctx` satisfies `KnownOK ev ctx` for any context (unconditionally when
 `ctx.live = true`, and assuming `KnownOK ev ctx ctx.known` when `ctx.live = false`). -/
 theorem knownOK_of_context {ev : env.Environment} {ctx : synthetic.Context} {kn : nbe.Known}
