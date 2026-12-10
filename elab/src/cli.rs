@@ -2318,6 +2318,8 @@ struct Workspace {
     cached_plan: std::cell::Cell<bool>,
     /// The plan cache's entry of the last plan, when it has one.
     plan_entry: std::cell::RefCell<Option<PathBuf>>,
+    /// Whether the last plan's resolver run already built native inputs inline into `.lake/leap/natives-built.json`.
+    inline_natives_done: std::cell::Cell<bool>,
     /// In-flight background `plan_cache::store_bytes` thread, joined before refreshing the entry or exiting.
     plan_store: std::cell::RefCell<JoinOnDrop>,
     /// In-flight background region-pack prewarm started alongside the resolver, joined before spawning the build.
@@ -2355,6 +2357,7 @@ impl Workspace {
             state,
             cached_plan: std::cell::Cell::new(false),
             plan_entry: Default::default(),
+            inline_natives_done: std::cell::Cell::new(false),
             plan_store: Default::default(),
             pack_prewarm: Default::default(),
         }
@@ -2398,6 +2401,7 @@ impl Workspace {
         let entry = self.state.join("plans").join(plan_cache::key(&resolver, &leap, &self.dir, &self.prefix, targets));
         let cached = plan_cache::lookup(&entry, &path, &resolver_given(&resolver));
         self.cached_plan.set(cached.is_some());
+        self.inline_natives_done.set(false);
         cached
     }
 
@@ -2413,6 +2417,7 @@ impl Workspace {
         let entry = self.state.join("plans").join(plan_cache::key(&resolver, &leap, &self.dir, &self.prefix, targets));
         let cached = if cfg.reconfigure { None } else { plan_cache::lookup(&entry, &path, &given) };
         self.cached_plan.set(cached.is_some());
+        self.inline_natives_done.set(false);
         *self.plan_entry.borrow_mut() = cached.is_some().then(|| entry.clone());
         if let Some(plan) = cached {
             if !*announced_resolving {
@@ -2424,8 +2429,17 @@ impl Workspace {
             log_progress(cfg, "Resolving workspace...");
             *announced_resolving = true;
         }
-        let mut args = vec![String::from("plan"), path.display().to_string(), self.prefix.display().to_string(),
-            self.kept().display().to_string()];
+        let (natives_sysroot, _) = self.prepare_lake_sysroot(&leap);
+        let natives_out = self.state.join("natives-built.json");
+        let meta_out = self.state.join(format!("meta-{}.json", std::process::id()));
+        let mut args = vec![
+            String::from("meta"),
+            meta_out.display().to_string(),
+            self.prefix.display().to_string(),
+            self.kept().display().to_string(),
+            natives_sysroot.display().to_string(),
+            natives_out.display().to_string(),
+        ];
         args.extend(targets.iter().cloned());
         // A run that changed the workspace (Lake cloned or updated a dependency) is not cached: the run after it, which
         // finds the workspace as it left it, is, so that the next build takes the plan from the cache.
@@ -2433,7 +2447,59 @@ impl Workspace {
         self.seed_lake_configs(&githash);
         self.start_pack_prewarm();
         for again in [false, true] {
-            let (code, observed, output) = run_main(&resolver, "LakeOptions", &args, &leap, &self.dir, &given);
+            let _ = std::fs::remove_file(&meta_out);
+            let _ = std::fs::remove_file(format!("{}.tmp", meta_out.display()));
+            let _ = std::fs::remove_file(&natives_out);
+            let mut meta_handled = false;
+            let mut resolved: Option<Result<(Plan, Vec<PathBuf>), String>> = None;
+            let mut inline_natives_sent = false;
+            let (code, mut observed, output) = run_program_interactive(
+                &resolver,
+                "LakeOptions",
+                &args,
+                &leap,
+                &self.dir,
+                &given,
+                |stdin| {
+                    if meta_handled || !meta_out.is_file() {
+                        return;
+                    }
+                    meta_handled = true;
+                    let res = std::fs::read(&meta_out)
+                        .map_err(|e| format!("{}: {e}", meta_out.display()))
+                        .and_then(|bytes| {
+                            serde_json::from_slice::<crate::build::plan::WorkspaceMeta>(&bytes)
+                                .map_err(|e| format!("{}: {e}", meta_out.display()))
+                        })
+                        .and_then(|meta| crate::build::plan::resolve_from_meta(meta, &self.kept(), &self.dir));
+                    let _ = std::fs::remove_file(&meta_out);
+                    if let Ok((ref plan, _)) = res {
+                        let json = serde_json::to_vec(plan).expect("serialize build plan");
+                        let tmp = path.with_extension(format!("json.tmp{}", std::process::id()));
+                        std::fs::write(&tmp, &json).unwrap_or_else(|e| fail(&format!("{}: {e}", tmp.display())));
+                        std::fs::rename(&tmp, &path).unwrap_or_else(|e| fail(&format!("{}: {e}", path.display())));
+                        if let Some(mut pipe) = stdin.take() {
+                            if !plan.natives.is_empty() {
+                                if !again {
+                                    log_progress(cfg, "Building native libraries...");
+                                }
+                                let lines: String = plan.natives.iter()
+                                    .map(|n| format!("{} {}
+", n.package, n.library))
+                                    .collect();
+                                let _ = std::io::Write::write_all(&mut pipe, lines.as_bytes());
+                                let _ = std::io::Write::flush(&mut pipe);
+                                inline_natives_sent = true;
+                            }
+                            drop(pipe);
+                        }
+                    } else {
+                        let _ = stdin.take();
+                    }
+                    resolved = Some(res);
+                },
+            );
+            let _ = std::fs::remove_file(&meta_out);
             if code == 0 { self.store_lake_configs(&githash); }
             if code != 0 {
                 let text = String::from_utf8_lossy(&output);
@@ -2449,11 +2515,22 @@ impl Workspace {
                     LogStream::Other => std::io::Write::write_all(&mut std::io::stderr(), &output).expect("print the resolver's output"),
                 }
             }
-            let plan_bytes = std::fs::read(&path).unwrap_or_else(|e| fail(&format!("{}: {e}", path.display())));
-            let plan = Plan::load(&path);
-            let Some(observed) = observed else { return Ok(plan) };
+            let (plan, scanned_files) = match resolved {
+                Some(Ok(r)) => r,
+                Some(Err(msg)) => return Err(PlanError::Failed(format!("{msg}\n").into_bytes())),
+                None => return Err(PlanError::Failed(b"resolver produced no workspace metadata\n".to_vec())),
+            };
+            if inline_natives_sent && natives_out.is_file() {
+                self.inline_natives_done.set(true);
+            }
+            let Some(mut observed) = observed else { return Ok(plan) };
+            for file in scanned_files {
+                observed.read.insert(file.clone());
+                observed.real.insert(file);
+            }
             std::fs::create_dir_all(entry.parent().expect("the plans' directory")).expect("create the plans' directory");
             if plan_cache::can_cache(&observed) {
+                let plan_bytes = std::fs::read(&path).unwrap_or_else(|e| fail(&format!("{}: {e}", path.display())));
                 self.flush_plan_store();
                 let entry_bg = entry.clone();
                 let sources: Vec<PathBuf> = plan.modules.iter().map(|m| m.file.clone()).collect();
@@ -2468,7 +2545,7 @@ impl Workspace {
                 *self.plan_entry.borrow_mut() = Some(entry);
                 return Ok(plan);
             }
-            if again { return Ok(plan); }
+            if again || inline_natives_sent { return Ok(plan); }
         }
         unreachable!("the second run returns")
     }
@@ -2803,14 +2880,15 @@ impl Workspace {
         let list = self.state.join("natives.txt");
         let lines: String = plan.natives.iter().map(|n| format!("{} {}\n", n.package, n.library)).collect();
         let built = self.state.join("natives-built.json");
-        let unchanged = !cfg.reconfigure
+        let inline_done = self.inline_natives_done.replace(false) && built.is_file();
+        let unchanged = inline_done || (!cfg.reconfigure
             && self.cached_plan.get()
             && plan.natives.iter().all(|n| plan.root.as_deref() != Some(n.package.as_str()))
             && std::fs::read_to_string(&list).is_ok_and(|last| last == lines)
             && std::fs::read_to_string(&built).ok().and_then(|text| serde_json::from_str::<Vec<serde_json::Value>>(&text).ok())
                 .is_some_and(|rows| rows.iter().all(|row| ["objects", "libraries"].iter().all(|field| {
                     row[field].as_array().is_some_and(|files| files.iter().all(|f| f.as_str().is_some_and(|f| self.dir.join(f).exists())))
-                })));
+                }))));
         std::fs::write(&list, &lines).unwrap_or_else(|e| fail(&format!("{}: {e}", list.display())));
         if !unchanged {
             log_progress(cfg, "Building native libraries...");
@@ -2894,9 +2972,13 @@ impl Workspace {
         let (sysroot, search) = self.prepare_lake_sysroot(&leap);
         // A run that fails leaves no record of what an earlier one built.
         let _ = std::fs::remove_file(built);
+        let res = resolver(&self.base, &[]);
+        let githash = resolver_githash(&res);
+        self.seed_lake_configs(&githash);
         let args = [String::from("natives"), list.display().to_string(), built.display().to_string(), sysroot.display().to_string()];
-        let (code, _, output) = run_main(&resolver(&self.base, &[]), "LakeOptions", &args, &leap, &self.dir,
-            &[("LAKE_NO_CACHE", "1".into()), ("PATH", search)]);
+        let (code, _, output) = run_main(&res, "LakeOptions", &args, &leap, &self.dir,
+            &[("LAKE_NO_CACHE", "1".into()), ("PATH", search), ("LEAN_GITHASH", githash.clone())]);
+        if code == 0 { self.store_lake_configs(&githash); }
         if !output.is_empty() && (code != 0 || cfg.show_info()) {
             let formatted = format_resolver_output(&output);
             match cfg.stream {
@@ -3107,11 +3189,14 @@ impl Workspace {
         configs
     }
 
-    /// Where the user cache keeps leap's elaborated configuration of the package `name` whose `lakefile.lean` is `file`
-    /// ([`Workspace::store_lake_configs`]), by the two.
-    fn lake_config_entry(name: &str, file: &Path) -> Option<PathBuf> {
+    /// Where the user cache keeps leap's elaborated configurations of package `name` whose `lakefile.lean` is `file`
+    /// under resolver githash `githash` ([`Workspace::store_lake_configs`]), with one subdirectory per package index.
+    fn lake_config_entry(githash: &str, name: &str, file: &Path) -> Option<PathBuf> {
         let bytes = std::fs::read(file).ok()?;
-        let key = blake3::Hasher::new().update(name.as_bytes()).update(&[0]).update(&bytes).finalize();
+        let key = blake3::Hasher::new()
+            .update(githash.as_bytes()).update(&[0])
+            .update(name.as_bytes()).update(&[0])
+            .update(&bytes).finalize();
         Some(crate::elab::lean_meta::cache_dir().join("lake-config").join(&key.to_hex()[..32]))
     }
 
@@ -3122,16 +3207,18 @@ impl Workspace {
     }
 
     /// Leap's elaborations of the workspace's `lakefile.lean`s, made by the resolver (`.lake/config/IDX`, their traces'
-    /// githash `githash`), kept in the user cache for any workspace with the same package and file
-    /// ([`Workspace::seed_lake_configs`]). Elaborating one takes the resolver seconds.
+    /// githash `githash`), kept in the user cache for any workspace with the same resolver, package, index and file
+    /// ([`Workspace::seed_lake_configs`]).
     fn store_lake_configs(&self, githash: &str) {
         let configs = self.lean_configs();
         let Ok(dirs) = std::fs::read_dir(self.dir.join(".lake/config")) else { return };
         for dir in dirs.flatten().map(|d| d.path()) {
             let (olean, trace) = (dir.join("lakefile.olean"), dir.join("lakefile.olean.trace"));
-            let Some((_, name, hash)) = Self::lake_config_trace(&trace) else { continue };
+            let Some((idx, name, hash)) = Self::lake_config_trace(&trace) else { continue };
             if hash != githash || !olean.is_file() { continue; }
-            let Some(entry) = configs.iter().find(|(n, _)| *n == name).and_then(|(n, file)| Self::lake_config_entry(n, file)) else { continue };
+            let Some(entry) = configs.iter().find(|(n, _)| *n == name)
+                .and_then(|(n, file)| Self::lake_config_entry(githash, n, file))
+                .map(|base| base.join(idx.to_string())) else { continue };
             if std::fs::read(entry.join("lakefile.olean.trace")).ok() == std::fs::read(&trace).ok() { continue; }
             // Written beside its place and renamed into it, so that an entry exists only whole.
             let staging = entry.with_extension(format!("tmp{}", std::process::id()));
@@ -3144,22 +3231,28 @@ impl Workspace {
     }
 
     /// The user cache's elaborations of the workspace's `lakefile.lean`s ([`Workspace::store_lake_configs`]) put where
-    /// Lake looks for them (`.lake/config/IDX`, IDX the package index of the entry's trace), unless that place has one
-    /// of leap's already (its trace's githash `githash`). Lake takes one only when its trace is the one Lake expects of
-    /// the package (index, name, Lean githash, file hash, options) and elaborates the file otherwise, as it does
-    /// without one. Copies, not links: Lake rewrites a trace in place.
+    /// Lake looks for them (`.lake/config/IDX`), unless that place has one of leap's already (its trace's githash
+    /// `githash`). Lake takes one only when its trace is the one Lake expects of the package (index, name, Lean
+    /// githash, file hash, options) and elaborates the file otherwise, as it does without one. Copies, not links:
+    /// Lake rewrites a trace in place.
     fn seed_lake_configs(&self, githash: &str) {
+        let mut seeded = rustc_hash::FxHashSet::default();
         for (name, file) in self.lean_configs() {
-            let Some(entry) = Self::lake_config_entry(&name, &file) else { continue };
-            let Some((idx, _, _)) = Self::lake_config_trace(&entry.join("lakefile.olean.trace")) else { continue };
-            let dir = self.dir.join(".lake/config").join(idx.to_string());
-            if Self::lake_config_trace(&dir.join("lakefile.olean.trace")).is_some_and(|(_, _, hash)| hash == githash) { continue; }
-            if std::fs::create_dir_all(&dir).is_err() { continue; }
-            for f in ["lakefile.olean", "lakefile.olean.trace"] {
-                let staging = dir.join(format!("{f}.tmp{}", std::process::id()));
-                if !copy_writable(&entry.join(f), &staging) || std::fs::rename(&staging, dir.join(f)).is_err() {
-                    let _ = std::fs::remove_file(&staging);
-                    break;
+            let Some(base) = Self::lake_config_entry(githash, &name, &file) else { continue };
+            let Ok(entries) = std::fs::read_dir(&base) else { continue };
+            let is_root = name == "[anonymous]";
+            for entry in entries.flatten().map(|e| e.path()) {
+                let Some((idx, cached_name, cached_hash)) = Self::lake_config_trace(&entry.join("lakefile.olean.trace")) else { continue };
+                if cached_hash != githash || cached_name != name || (idx == 0) != is_root || !seeded.insert(idx) { continue; }
+                let dir = self.dir.join(".lake/config").join(idx.to_string());
+                if Self::lake_config_trace(&dir.join("lakefile.olean.trace")).is_some_and(|(_, _, hash)| hash == githash) { continue; }
+                if std::fs::create_dir_all(&dir).is_err() { continue; }
+                for f in ["lakefile.olean", "lakefile.olean.trace"] {
+                    let staging = dir.join(format!("{f}.tmp{}", std::process::id()));
+                    if !copy_writable(&entry.join(f), &staging) || std::fs::rename(&staging, dir.join(f)).is_err() {
+                        let _ = std::fs::remove_file(&staging);
+                        break;
+                    }
                 }
             }
         }
@@ -3786,7 +3879,8 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
     for m in modules {
         let Some(imports) = m.imports.iter().map(|i| hashes.get(i.module.as_str()).copied()).collect::<Option<Vec<_>>>() else { continue };
         let Ok(source) = std::fs::read(&m.file) else { continue };
-        let module_key = crate::build::user_cache::UserCache::key(&key, &m.name, &source, settings[&m.name].get(), &imports);
+        let module_key = crate::build::user_cache::UserCache::key(
+            &crate::build::user_cache::UserCache::module_key(&key, &m.name, &source, settings[&m.name].get()), &imports);
         let Some(entry) = cache.lookup(&module_key, &m.file) else { continue };
         if leap_only && !crate::build::user_cache::leap_built(cache, &entry) { continue; }
         hashes.insert(&m.name, entry.artifact);
@@ -3848,7 +3942,7 @@ pub(crate) fn lsp_workspace_modules(file: &Path, workspace_dir: &Path, lake_mode
     let Ok(prefix) = try_toolchain_prefix() else { return Vec::new() };
     let state = dir.join(".lake/leap");
     let path = state.join("plan-workspace.json");
-    let ws = Workspace { dir, prefix, base, state, cached_plan: std::cell::Cell::new(false), plan_entry: Default::default(), plan_store: Default::default(), pack_prewarm: Default::default() };
+    let ws = Workspace { dir, prefix, base, state, cached_plan: std::cell::Cell::new(false), plan_entry: Default::default(), inline_natives_done: std::cell::Cell::new(false), plan_store: Default::default(), pack_prewarm: Default::default() };
     try_workspace_plan_with_progress(&ws, &[], &path, &mut |_| {}).map_or_else(|_| Vec::new(), |plan| workspace_module_infos(&plan))
 }
 
@@ -4215,7 +4309,17 @@ impl Follow {
     }
 }
 
-fn quiet_build(build: &mut Command, out: &Path, log: &Path, mut follow: Option<Follow>) {
+fn quiet_build(build: &mut Command, out: &Path, log: &Path, follow: Option<Follow>) {
+    quiet_build_with_poll(build, out, log, follow, |_| {});
+}
+
+fn quiet_build_with_poll(
+    build: &mut Command,
+    out: &Path,
+    log: &Path,
+    mut follow: Option<Follow>,
+    mut on_poll: impl FnMut(&mut Option<std::process::ChildStdin>),
+) {
     check_received_signal();
     prepare_managed_child(build);
     // An internal helper build (`program_set`, `run_main`) can be invoked from inside an outer build
@@ -4229,6 +4333,7 @@ fn quiet_build(build: &mut Command, out: &Path, log: &Path, mut follow: Option<F
         .stderr(log_file)
         .spawn()
         .expect("run the build");
+    let mut stdin = child.stdin.take();
     let mut guard = ActiveChildGuard::arm(child.id());
     let status = loop {
         if leap_sys::process::received_signal() != 0 {
@@ -4240,12 +4345,17 @@ fn quiet_build(build: &mut Command, out: &Path, log: &Path, mut follow: Option<F
             guard.disarm();
             check_received_signal();
         }
+        on_poll(&mut stdin);
         if let Some(f) = follow.as_mut() { f.pump(); }
         match child.try_wait().expect("wait for the build") {
             Some(status) => break status,
-            None => std::thread::sleep(std::time::Duration::from_millis(25)),
+            None => {
+                let delay = if stdin.is_some() { 5 } else { 25 };
+                std::thread::sleep(std::time::Duration::from_millis(delay));
+            }
         }
     };
+    on_poll(&mut stdin);
     if let Some(f) = follow.as_mut() { f.pump(); }
     guard.disarm();
     check_received_signal();
@@ -4297,10 +4407,40 @@ pub fn run_main_live(set: &Path, module: &str, args: &[String], app: &Path, cwd:
     run_program(set, module, args, app, cwd, &env, true).0
 }
 
+/// [`run_main`] with piped stdin and a poll callback so the parent can exchange data with the running program
+/// (`LakeOptions meta` writing metadata and then reading reached native libraries from stdin).
+fn run_program_interactive(
+    set: &Path,
+    module: &str,
+    args: &[String],
+    app: &Path,
+    cwd: &Path,
+    env: &[(&str, String)],
+    on_poll: impl FnMut(&mut Option<std::process::ChildStdin>),
+) -> (i32, Option<lean_rt::prims::io::Observed>, Vec<u8>) {
+    let env: Vec<(String, Option<String>)> = env.iter().map(|(k, v)| ((*k).to_owned(), Some(v.clone()))).collect();
+    run_program_core(set, module, args, app, cwd, &env, false, true, on_poll)
+}
+
 /// [`run_main`]'s run, its output followed live when `live` ([`run_main_live`]).
 fn run_program(set: &Path, module: &str, args: &[String], app: &Path, cwd: &Path, env: &[(String, Option<String>)], live: bool)
     -> (i32, Option<lean_rt::prims::io::Observed>, Vec<u8>)
 {
+    run_program_core(set, module, args, app, cwd, env, live, false, |_| {})
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_program_core(
+    set: &Path,
+    module: &str,
+    args: &[String],
+    app: &Path,
+    cwd: &Path,
+    env: &[(String, Option<String>)],
+    live: bool,
+    pipe_stdin: bool,
+    on_poll: impl FnMut(&mut Option<std::process::ChildStdin>),
+) -> (i32, Option<lean_rt::prims::io::Observed>, Vec<u8>) {
     let temp = TempDir::new("leap-run");
     let dir = temp.path();
     // The program's module, named apart from every workspace's (`Leap` names leap's own).
@@ -4323,7 +4463,8 @@ fn run_program(set: &Path, module: &str, args: &[String], app: &Path, cwd: &Path
         }
     }
     let follow = live.then(|| Follow { path: out.join("Leap.RunMain.run"), offset: 0 });
-    quiet_build(build.current_dir(cwd).stdin(Stdio::inherit()), &out, &dir.join("build.log"), follow);
+    let stdin = if pipe_stdin { Stdio::piped() } else { Stdio::inherit() };
+    quiet_build_with_poll(build.current_dir(cwd).stdin(stdin), &out, &dir.join("build.log"), follow, on_poll);
     let row: serde_json::Value = serde_json::from_str(std::fs::read_to_string(out.join("status.jsonl")).expect("the run's status").trim())
         .expect("the run's status row");
     if row["status"] != "built" {
@@ -4673,14 +4814,19 @@ fn try_workspace_plan_with_progress(
     }
     crate::build::lsp_env::lsp_phase("plan: cache miss");
     on_progress("Resolving workspace...");
+    let meta_out = ws.state.join(format!("meta-lsp-{}.json", std::process::id()));
+    let _ = std::fs::remove_file(&meta_out);
+    let _ = std::fs::remove_file(format!("{}.tmp", meta_out.display()));
     let mut args = vec![
-        String::from("plan"),
-        path.display().to_string(),
+        String::from("meta"),
+        meta_out.display().to_string(),
         ws.prefix.display().to_string(),
         ws.kept().display().to_string(),
+        String::new(),
+        String::new(),
     ];
     args.extend(targets.iter().cloned());
-    let (code, observed, output) = run_main(
+    let (code, mut observed, output) = run_main(
         &resolver,
         "LakeOptions",
         &args,
@@ -4692,16 +4838,29 @@ fn try_workspace_plan_with_progress(
         let _ = std::io::Write::write_all(&mut std::io::stderr(), &output);
     }
     if code != 0 {
+        let _ = std::fs::remove_file(&meta_out);
         return Err(format!(
             "Lake workspace resolution failed in {}: {}",
             ws.dir.display(),
             format_resolver_output(&output).trim()
         ));
     }
-    let plan = Plan::load(&path);
-    if let Some(observed) = observed {
+    let meta_bytes = std::fs::read(&meta_out).map_err(|e| format!("{}: {e}", meta_out.display()))?;
+    let _ = std::fs::remove_file(&meta_out);
+    let meta: crate::build::plan::WorkspaceMeta = serde_json::from_slice(&meta_bytes)
+        .map_err(|e| format!("{}: {e}", meta_out.display()))?;
+    let (plan, scanned_files) = crate::build::plan::resolve_from_meta(meta, &ws.kept(), &ws.dir)?;
+    let json = serde_json::to_vec(&plan).expect("serialize build plan");
+    let tmp = path.with_extension(format!("json.tmp{}", std::process::id()));
+    std::fs::write(&tmp, &json).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if let Some(ref mut obs) = observed {
+        for file in scanned_files {
+            obs.read.insert(file.clone());
+            obs.real.insert(file);
+        }
         let _ = std::fs::create_dir_all(entry.parent().expect("plans dir"));
-        plan_cache::store(&entry, path, &plan, &observed, &resolver_given(&resolver));
+        plan_cache::store(&entry, path, &plan, obs, &resolver_given(&resolver));
     }
     Ok(plan)
 }
@@ -4885,7 +5044,8 @@ fn has_any_cached_artifact(
         let Some(imports) = m.imports.iter().map(|i| hashes.get(i.module.as_str()).copied()).collect::<Option<Vec<_>>>() else {
             continue;
         };
-        let module_key = crate::build::user_cache::UserCache::key(&key, &m.name, &source, settings[&m.name].get(), &imports);
+        let module_key = crate::build::user_cache::UserCache::key(
+            &crate::build::user_cache::UserCache::module_key(&key, &m.name, &source, settings[&m.name].get()), &imports);
         if let Some(entry) = cache.lookup(&module_key, &m.file) {
             hashes.insert(&m.name, entry.artifact);
             return true;
@@ -5010,7 +5170,7 @@ pub(crate) fn resolve_lsp_document_with_progress(
         };
     }
     let ws = Workspace {
-        dir: ws_dir.clone(), prefix, base: base_toolchain.clone(), state, cached_plan: std::cell::Cell::new(false), plan_entry: Default::default(), plan_store: Default::default(), pack_prewarm: Default::default(),
+        dir: ws_dir.clone(), prefix, base: base_toolchain.clone(), state, cached_plan: std::cell::Cell::new(false), plan_entry: Default::default(), inline_natives_done: std::cell::Cell::new(false), plan_store: Default::default(), pack_prewarm: Default::default(),
     };
 
     let rel_mod = file_path
