@@ -433,6 +433,13 @@ theorem memo_truncate_flag {memo memo' : node_memo.NodeMemo Bool} {len : Usize}
           · rw [if_neg hj, List.getElem?_eq_none (by simp; rw [hatv] at hqa ⊢; omega)]
             rfl
 
+/-- `NodeMemo::truncate` leaves the shorter of the two lengths. Unfold `truncate`; both branches set the length
+directly. -/
+theorem memo_truncate_len {memo memo' : node_memo.NodeMemo Bool} {len : Usize}
+    (h : node_memo.NodeMemo.truncate core.marker.CopyBool Bool.Insts.CoreDefaultDefault memo len = Result.ok memo') :
+    memo'.len.val = min memo.len.val len.val := by
+  sorry
+
 #print axioms memo_cover_tail
 #print axioms memo_get_flag
 #print axioms memo_replace_tail
