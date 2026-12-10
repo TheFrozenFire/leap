@@ -260,7 +260,42 @@ theorem refresh_context_cached_of_wf {inp out : parse.Input} {force : Bool}
     (hkr : ∀ ev, KnownResolutions ev inp.context inp.context.known) (hlive : inp.context.live = false)
     (hgen : inp.context.generation.val ≤ inp.generations.val)
     (h : parse.views.Input.refresh_context inp force = Result.ok out) : CachedContextOK out := by
-  sorry
+  unfold parse.views.Input.refresh_context at h
+  simp only [lift, bind_ok, core.slice.Slice.iter,
+    core.iter.traits.iterator.Iterator.enumerate.trait_default,
+    core.iter.traits.iterator.Iterator.enumerate.default] at h
+  obtain ⟨names, hnames, h⟩ := bind_eq_ok h
+  have slots : SpellingNames inp names := by
+    apply refresh_context_loop_spellings inp _ _ names _ _ _ hnames
+    · intro i text hi
+      have : ¬ i < 0 := Nat.not_lt_zero i
+      exact (this hi).elim
+    · simp [sliceRest, Array.val_to_slice, synthetic.SPELLINGS.property]
+    · intro k text htext
+      simpa [sliceRest, Array.val_to_slice] using htext
+  have fresh {gen : U64} {ctx : synthetic.Context} (hc : synthetic.Context.new gen names = Result.ok ctx) :
+      CachedContextOK { inp with context := alloc.sync.Arc.new ctx, generations := gen } := by
+    have known := knownResolutions_of_context_new (ev := inp.env) hc
+    obtain ⟨_, _, hc⟩ := bind_eq_ok hc
+    cases Result.ok_injective hc
+    exact ⟨known, rfl, Nat.le_refl _, fun text ht o ho => resolve_from_slots rfl slots ht ho⟩
+  split at h
+  · obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, hc, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact fresh hc
+  · obtain ⟨same, hs, h⟩ := bind_eq_ok h
+    by_cases hsame : same = true
+    · simp only [hsame, ↓reduceIte] at h
+      cases Result.ok_injective h
+      have heq := matching_names (hsame ▸ hs)
+      exact ⟨hkr inp.env, hlive, hgen, fun text ht o ho =>
+        resolve_from_slots hlive (heq.symm ▸ slots) ht ho⟩
+    · simp only [hsame, ↓reduceIte] at h
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨_, hc, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      exact fresh hc
 
 /-- A forced refresh (`refresh_context(true)`) always builds a fresh context, which resolves the current spellings.
 Route: as the fresh branch of `refresh_context_cached`; with `force = true` the reuse branch is not taken. -/

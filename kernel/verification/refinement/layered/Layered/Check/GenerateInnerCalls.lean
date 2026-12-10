@@ -30,7 +30,14 @@ theorem PackageCapture.checker_native {entry : parse.Input} {checks : nbe.Store}
     (ht : ck.en.t = entry.t) (he : ck.en.env = entry.env) (hc : ck.en.context = p.ctx) :
     VerdictsOK ck.en.t ck.en.env ck.en.context p.selected.native ∧
     NativeOK (engineWorld ck.en) ⟨p.selected, entry.env⟩ := by
-  sorry
+  have res : KnownResolutions entry.env p.ctx p.ctx.known := by
+    rw [p.ctx_eq]
+    exact cache
+  obtain ⟨_, _, _, _, _, valid, _⟩ := stage_store_frame res holder base p.selectStore
+  have v : VerdictsOK ck.en.t ck.en.env ck.en.context p.selected.native := by
+    rw [ht, he, hc]
+    exact valid
+  exact ⟨v, v.nativeOK_for⟩
 
 /-- At an input with a clean cache, the live environment invariant holds at the captured context, over any terms. -/
 theorem PackageCapture.envCtx {entry : parse.Input} {checks : nbe.Store} (p : PackageCapture entry checks)
@@ -118,17 +125,35 @@ theorem generate_inner_calls {inp out : parse.Input} {checks checksOut : nbe.Sto
 theorem check_recursor_rules_frame {entry out : parse.Input} {checks checks' : nbe.Store} {d r}
     (h : inductive.check_recursor_rules entry checks d = Result.ok (r, out, checks')) :
     out = { entry with t := out.t } := by
-  sorry
+  unfold inductive.check_recursor_rules at h
+  unwind h
+  all_goals (cases Result.ok_injective h; rfl)
 
 private theorem check_computation_rules_loop_frame :
     ∀ it inp checks res, inductive.check_computation_rules_loop it inp checks = Result.ok res →
       res.2.1 = { inp with t := res.2.1.t } := by
-  sorry
+  partial_induct inductive.check_computation_rules_loop
+  intro loop ih it inp checks res h
+  obtain ⟨⟨item, it'⟩, _, h⟩ := bind_eq_ok h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases item with
+  | none => cases Result.ok_injective h; rfl
+  | some d =>
+    obtain ⟨⟨answer, inp1, checks1⟩, hcheck, h⟩ := bind_eq_ok h
+    have hf := check_recursor_rules_frame hcheck
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    cases answer with
+    | Err err => cases Result.ok_injective h; exact hf
+    | Ok u =>
+      have hout := ih _ _ _ _ h
+      rw [hout, hf]
 
 theorem check_computation_rules_frame {inp out : parse.Input} {checks checks' : nbe.Store} {recs r}
     (run : inductive.check_computation_rules inp checks recs = Result.ok (r, out, checks')) :
     out = { inp with t := out.t } := by
-  sorry
+  unfold inductive.check_computation_rules at run
+  obtain ⟨it, _, run⟩ := bind_eq_ok run
+  exact check_computation_rules_loop_frame it inp checks _ run
 
 #print axioms check_computation_rules_frame
 
