@@ -387,7 +387,64 @@ theorem generate_nested_flat {input out : parse.Input} {checks checksOut : nbe.S
       obtain ⟨⟨rfl, rfl, rfl, -, rfl, rfl⟩, rfl, rfl⟩ := h2
       exact ⟨hb, hg⟩
   | true =>
-    sorry
+    exfalso
+    simp only [↓reduceIte] at h
+    obtain ⟨⟨created, inp1, store1⟩, -, h⟩ := bind_eq_ok h
+    cases created with
+    | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+    | Ok nst =>
+      obtain ⟨⟨replaced, nst1, inp2⟩, -, h⟩ := bind_eq_ok h
+      cases replaced with
+      | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+      | Ok _ =>
+        obtain ⟨grouped, -, h⟩ := bind_eq_ok h
+        cases grouped with
+        | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+        | Ok _ =>
+          obtain ⟨selected, hselected, h⟩ := bind_eq_ok h
+          cases selected with
+          | inr _ =>
+            cases records with
+            | Generated => cases Result.ok_injective hselected
+            | Export _ =>
+              obtain ⟨_, -, hselected⟩ := bind_eq_ok hselected
+              obtain ⟨⟨mismatch, _⟩, -, hselected⟩ := bind_eq_ok hselected
+              cases mismatch with
+              | false => cases Result.ok_injective hselected
+              | true =>
+                obtain ⟨_, -, hselected⟩ := bind_eq_ok hselected
+                cases Result.ok_injective hselected
+                cases (Prod.mk.inj (Result.ok_injective h)).1
+          | inl store2 =>
+            change (if nst1.mapping.len = 0#usize then _ else _) = _ at h
+            split at h
+            · obtain ⟨_, -, h⟩ := bind_eq_ok h
+              cases (Prod.mk.inj (Result.ok_injective h)).1
+            · rename_i nonzero
+              obtain ⟨nst2, -, h⟩ := bind_eq_ok h
+              obtain ⟨⟨named, inp3⟩, -, h⟩ := bind_eq_ok h
+              cases named with
+              | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+              | Ok named =>
+                obtain ⟨_, _⟩ := named
+                obtain ⟨⟨checked, inp4, saved⟩, -, h⟩ := bind_eq_ok h
+                obtain ⟨_, _, _, _, _, _⟩ := saved
+                cases checked with
+                | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+                | Ok checked =>
+                  obtain ⟨_, _, _, _, _⟩ := checked
+                  obtain ⟨⟨rank, _⟩, -, h⟩ := bind_eq_ok h
+                  cases rank with
+                  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+                  | Ok _ =>
+                    try dsimp only at h
+                    unwind h
+                    all_goals
+                      have returned := (Prod.mk.inj (Result.ok_injective h)).1
+                      first
+                      | (have fields := core.result.Result.Ok.inj returned
+                         exact nonzero ((congrArg (fun x => x.2.2.2.1) fields).trans flat))
+                      | cases returned
 #print axioms generate_nested_flat
 
 /-- `inductive::reserved_recursor_names` interns the structural names `X.rec` over environments whose
