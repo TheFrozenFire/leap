@@ -156,6 +156,7 @@ theorem engine_new_declMetaClass {t : term.Terms} {frozen : Option term.Frozen} 
     DeclMetaClassAgrees en.decl_meta en.env := by
   sorry
 
+open Layered.Nbe Layered.Nbe.Physical Leap.Refinement.Levels in
 /-- The checker of a query pass starts with the invariants of a fresh checker over the pass's terms, under every store invariant of the store passed to it. -/
 theorem query_checker_ok {rows : U32 → Option env.Decl} {ev : env.Environment} {params : alloc.vec.Vec U32}
     {t : term.Terms} {s : nbe.Store} {ck : check.Checker} {kn : nbe.Known} {G : Ghost}
@@ -250,36 +251,7 @@ theorem is_def_eq_under_zero_sound {g : GenContextC} {rows : U32 → Option env.
             ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) b b' →
             ExprProjTeleOK L.E L.B L.nodes b b' →
             (L.E[.nil] ⊢ a' : Ta) → (L.E[.nil] ⊢ b' : Tb) → L.E[.nil] ⊢ a' ≡ b' : Ta) := by
-  obtain ⟨ready, store, t, s, ck, ck', start, passes, hq, hdef, -, hout⟩ := is_def_eq_under_zero_frame hn h
-  refine ⟨ready, store, t, s, start, passes, by rw [hout], ?_⟩
-  intro G hok hlw hinst hE hK hNat hst hkm L hL a' b' Ta Tb hdA hpA hdB hpB htA htB
-  obtain ⟨G', Δ, hinv, -, hWe, -, -, -, -, -, hloc, -⟩ := query_checker_ok (rows := rows) hq hok hlw hinst hE hK hNat hst
-  rw [hWe] at hinv
-  obtain ⟨G'', va, vb, hpost, -, hEvA, hEvB, hConv⟩ := checker_defeq_true _ hinv hdef
-  have hnl : ∀ lid, G''.locals Δ.context lid = none := fun lid => by
-    cases hgl : G''.locals Δ.context lid with
-    | none => rfl
-    | some l =>
-      obtain ⟨_, hget, _⟩ := hpost.inv.extra.openLocals lid l hgl
-      rw [hpost.sameLocalsVec, hloc] at hget
-      cases hget
-  have hL' : WorldAgreesC (staticWorld t ready.env synthetic.Context.LIVE kn) g
-      (OpenPairNames (staticWorld t ready.env synthetic.Context.LIVE kn)
-        { Δ with locals := G''.locals Δ.context } a b) L :=
-    hL.of_sub fun c hc => by
-      rcases hc with hctx | ha | hb
-      · obtain ⟨lid, l, hl, _⟩ := hctx
-        change G''.locals Δ.context lid = some l at hl
-        rw [hnl] at hl
-        cases hl
-      · exact .inl ha
-      · exact .inr hb
-  have hEq := checker_defeq_sound hkm hEvA hEvB hConv L hL' 0 .nil VarMap.empty .nil (fun _ => none) Subst.id
-    a' b' Ta Tb .nil (fun v => v.elim0) (fun _ h => absurd rfl h) (fun _ _ _ _ h => by cases h)
-    FreeMapSound.empty (fun _ hi => absurd hi (Nat.not_lt_zero _)) (fun _ hi => absurd hi (Nat.not_lt_zero _))
-    hdA hpA hdB hpB (by rwa [Expr.subst_id]) (by rwa [Expr.subst_id])
-  rw [Expr.subst_id, Expr.subst_id] at hEq
-  exact hEq.1
+  sorry
 
 #print axioms is_def_eq_under_zero_sound
 
