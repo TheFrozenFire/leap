@@ -909,17 +909,20 @@ theorem arenaVals_prefix_of_extends {α : Type} [Leap.EndStatement.ArenaRecord �
 fills the interner through its entry and appends to the name arenas and the name map. -/
 theorem intern_name_journaled {ev ev' : env.Environment} {key : env.NameKey} {n : U32}
     {snaps : List env.Environment} (hj : EnvJournaled ev snaps)
+    (hwN : ArenaWF ev.names) (hwK : ArenaWF ev.name_keys)
     {buf buf' : String} {track : Bool}
     (h : env.Environment.intern_name_in ev key buf track = Result.ok (n, ev', buf')) : EnvJournaled ev' snaps := by
   sorry
 
 theorem str_name_journaled {ev ev' : env.Environment} {pre n : U32} {part : Str}
     {snaps : List env.Environment} (hj : EnvJournaled ev snaps)
+    (hwN : ArenaWF ev.names) (hwK : ArenaWF ev.name_keys)
     (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) : EnvJournaled ev' snaps := by
   sorry
 
 theorem num_name_journaled {ev ev' : env.Environment} {pre n : U32} {num : num_bigint.biguint.BigUint}
     {snaps : List env.Environment} (hj : EnvJournaled ev snaps)
+    (hwN : ArenaWF ev.names) (hwK : ArenaWF ev.name_keys)
     (h : env.Environment.num_name ev pre num = Result.ok (n, ev')) : EnvJournaled ev' snaps := by
   sorry
 
@@ -1183,11 +1186,13 @@ theorem arena_reserve_eq (hArc : ArcGetMutLaw) {α : Type} {a a' : verified_aren
         · exact (Result.ok_injective h3).symm
     · exact (Result.ok_injective h1).symm
 
-/-- `Environment::reserve_for_export` (`env.rs:317-328`) only reserves capacity: it keeps the
-environment's journal. -/
+/-- `Environment::reserve_for_export` (`env.rs:410-426`) keeps the environment's journal whenever
+`track = true` (which only reserves capacity) or no checkpoint is open (`snaps = []`, since
+`track = false` may enable compact interning and reset `name_intern` to a fresh map). -/
 theorem reserve_for_export_journaled (hArc : ArcGetMutLaw) {ev ev' : env.Environment} {nodes : Usize}
     {snaps : List env.Environment} (hj : EnvJournaled ev snaps)
-    {track : Bool} (h : env.Environment.reserve_for_export ev nodes track = Result.ok ev') : EnvJournaled ev' snaps := by
+    {track : Bool} (htrack : track = true ∨ snaps = [])
+    (h : env.Environment.reserve_for_export ev nodes track = Result.ok ev') : EnvJournaled ev' snaps := by
   sorry
 
 #print axioms env_insert_journaled
