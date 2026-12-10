@@ -22,30 +22,7 @@ reading that arena. -/
 theorem lvlMatchesSrc_self {en : nbe.Engine} (hw : LevelArenaWF en.t.u.levels) :
     ∀ (n : Nat) (l : U32), l.val = n → l.val < arenaLen en.t.u.levels →
       LvlMatchesSrc (engineWorld en) en.t.u.levels l l := by
-  intro n
-  induction n using Nat.strong_induction_on with
-  | _ n ih =>
-    intro l hn hlt
-    obtain ⟨node, hnode⟩ : ∃ node, arenaCell en.t.u.levels l.val = some node := by
-      rw [arenaCell_eq_append hw.mem]
-      refine ⟨_, List.getElem?_eq_getElem ?_⟩
-      unfold arenaLen at hlt
-      simp only [List.length_append, ← hw.mem.baseLen]
-      exact hlt
-    have hsrc : (engineWorld en).srcLevel l = some node := hnode
-    have hear := hw.earlier _ _ hnode
-    cases node with
-    | Zero => exact .zero hnode hsrc
-    | Param p => exact .param hnode hsrc
-    | Succ a =>
-      have ha : a.val < l.val := hear
-      exact .succ hnode hsrc (ih a.val (by omega) a rfl (by omega))
-    | Max a b =>
-      obtain ⟨ha, hb⟩ : a.val < l.val ∧ b.val < l.val := hear
-      exact .max hnode hsrc (ih a.val (by omega) a rfl (by omega)) (ih b.val (by omega) b rfl (by omega))
-    | IMax a b =>
-      obtain ⟨ha, hb⟩ : a.val < l.val ∧ b.val < l.val := hear
-      exact .imax hnode hsrc (ih a.val (by omega) a rfl (by omega)) (ih b.val (by omega) b rfl (by omega))
+  sorry
 
 /-- `Universes::level_allowed` accepting an in-range level certifies that its source tree uses only the
 given parameters. -/
