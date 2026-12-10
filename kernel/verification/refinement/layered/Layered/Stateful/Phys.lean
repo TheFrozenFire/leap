@@ -1436,7 +1436,10 @@ theorem go_write_names {names : verified_arena.Arena (alloc.sync.Arc Str)} {t t'
     (hok : StoreOK t.u.levels t.scope) (hw : LevelArenaWF t.u.levels) (hn : TermNamesIn t names)
     (hnd : NodeNamesIn (arenaLen names) nd) (h : term.Terms.node t nd = .ok (r, t')) :
     StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ TermNamesIn t' names := by
-  sorry
+  obtain ⟨hok', -, hu, ⟨old, hold, -⟩⟩ := terms_node_store_ok hok h
+  obtain ⟨-, hspec⟩ := terms_node_spec hok.terms.store h
+  exact ⟨hok', by rw [hu]; exact hw,
+    ⟨by rw [hu]; exact hn.levels, node_push_names_ph hok hspec hn.nodes hnd⟩⟩
 
 /-- `instantiate_levels.go` keeps `StoreOK`, `LevelArenaWF` and every name handle of the terms below
 `arenaLen names`. Route: `partial_induct term.Terms.instantiate_levels.go`. The memo reads and
