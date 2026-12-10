@@ -27,7 +27,7 @@ pub(crate) mod unification_hint;
 mod eval;
 pub mod whnf;
 pub mod xcache;
-mod memo;
+pub(crate) mod memo;
 pub mod xcands;
 pub mod lasting;
 pub mod localinst;
@@ -1254,6 +1254,9 @@ struct SnapData {
     /// Which of the metavariables and universe metavariables made since the base were undone when the snapshot was
     /// taken: the others belong to its state, which `goto` brings back with them (Lean's restored context has them).
     undone: (UndoneSpan, UndoneSpan),
+    /// `(history, epoch)` of `Meta::undone` when the snapshot was taken, so `goto` skips `set_span` whenever no ID
+    /// below `undone.hi` changed since.
+    undone_mark: ((u64, u64), (u64, u64)),
 }
 
 /// Assignments and user names to restore when instance search revisits a saved state.
@@ -1404,6 +1407,9 @@ impl Undone {
     }
     /// The undone IDs among `lo..hi`.
     fn span(&self, lo: u32, hi: u32) -> UndoneSpan {
+        if lo >= hi || self.0.last().is_none_or(|&(_, e)| e <= lo) {
+            return UndoneSpan { lo, hi, undone: Vec::new() };
+        }
         let i = self.0.partition_point(|&(_, e)| e <= lo);
         let undone = self.0[i..].iter().take_while(|&&(s, _)| s < hi).map(|&(s, e)| (s.max(lo), e.min(hi))).collect();
         UndoneSpan { lo, hi, undone }
@@ -1632,6 +1638,8 @@ pub struct Meta {
     pub st: Store,
     /// Empty stores used while a realization borrows the active term store, one per nesting depth.
     realization_stores: Vec<Store>,
+    /// Recycled vacant `Env` placeholders of finished realizations (`fork_realization`), avoiding `mmap`/`munmap` per fork.
+    realization_envs: Vec<Env>,
     /// Recycled memo tables of finished realizations (`fork_realization`), avoiding 1.15 MiB zeroed reallocations.
     realization_memos: Vec<RealizationMemos>,
     /// Membership tables of finished realizations, cleared, for the next one's (`fork_realization`).
@@ -1821,6 +1829,11 @@ pub struct Meta {
     /// The constants the current module added that the kernel has not declared yet (it checks them at the module's
     /// end, or before the module's next inductive block).
     pub kernel_pending: crate::shared::Shared<Vec<Name>>,
+    /// Sections queued to the zygote's current base kernel worker since its image was loaded (in replay order),
+    /// with whether each came from the user cache store.
+    pub(crate) kernel_replayed: Vec<(crate::kernel::worker::NativeModule, crate::kernel::worker::SectionAt, bool)>,
+    /// Delta kernel sections after the session's frozen snapshot that a forked lane replays on connect.
+    pub(crate) kernel_lane_extra: Vec<(crate::kernel::worker::NativeModule, crate::kernel::worker::SectionAt, bool)>,
     /// The records `add_entry` added since each open overlay (`Core::enter_entries`) began, innermost last, each with
     /// its layer: what the native run itself added, which stays when the overlay's entries go.
     pub overlay_entries: Vec<Vec<(crate::record::RecordLayer, crate::record::Record)>>,
@@ -1864,12 +1877,12 @@ pub struct Meta {
     /// other declarations may depend on.
     found: Found,
     /// Direct-mapped hits for the current declaration's dependency set.
-    recent_finds: [std::cell::Cell<Name>; 256],
+    recent_finds: Box<[std::cell::Cell<Name>; 1024]>,
     /// 1024-slot cache for `seen_form_with_kind::<false>`: `(name, gen, packed_result)`.
     /// Validated in O(1) against `(env.revision, env.len, env.kernel_only_len, modules.seen_stamp, visible_id, view_flags)`.
     pub(super) seen_cache_stamp: std::cell::Cell<(usize, usize, usize, u64, u64, u8)>,
-    pub(super) seen_cache_gen: std::cell::Cell<u32>,
-    pub(super) seen_cache: Box<[std::cell::Cell<(u32, u32, u32)>; 4096]>,
+    pub(super) seen_cache_gen: std::cell::Cell<u8>,
+    pub(super) seen_cache: Box<[std::cell::Cell<u64>; 4096]>,
     /// While positive, an instance search is running; `searched_hidden` notes a lookup of the hidden target in it.
     pub searching: u32,
     pub searched_hidden: std::cell::Cell<bool>,
@@ -1973,6 +1986,7 @@ impl Meta {
             view_epoch: 0,
             st,
             realization_stores: Vec::new(),
+            realization_envs: Vec::new(),
             realization_memos: Vec::new(),
             membership_pool: Vec::new(),
             env,
@@ -2089,6 +2103,8 @@ impl Meta {
             kernel: None,
             root_kernels: Default::default(),
             kernel_pending: Default::default(),
+            kernel_replayed: Vec::new(),
+            kernel_lane_extra: Vec::new(),
             overlay_entries: Vec::new(),
             simp_only_overlay: None,
             record_layer: crate::record::MODULE_LAYER,
@@ -2107,10 +2123,10 @@ impl Meta {
             fvbound: fvbound::FvBound::default(),
             memo_pool: mpool::MemoPool::default(),
             found: Default::default(),
-            recent_finds: [const { std::cell::Cell::new(Name::ANON) }; 256],
+            recent_finds: vec![std::cell::Cell::new(Name::ANON); 1024].into_boxed_slice().try_into().unwrap(),
             seen_cache_stamp: std::cell::Cell::new((usize::MAX, 0, 0, 0, 0, 0)),
             seen_cache_gen: std::cell::Cell::new(0),
-            seen_cache: vec![std::cell::Cell::new((0, 0, 0)); 4096].into_boxed_slice().try_into().unwrap(),
+            seen_cache: vec![std::cell::Cell::new(0); 4096].into_boxed_slice().try_into().unwrap(),
             searching: 0,
             searched_hidden: Default::default(),
             environment_limit: usize::MAX,
@@ -2182,7 +2198,7 @@ impl Meta {
         self.zeta_tracked = None;
         *self.synth = synth::State::default();
         self.found = Default::default();
-        for slot in &self.recent_finds { slot.set(Name::ANON); }
+        for slot in self.recent_finds.iter() { slot.set(Name::ANON); }
         self.fvbound.clear();
         self.st.ex.rewind();
         self.st.lv.rewind();
@@ -2325,16 +2341,22 @@ impl Meta {
         Some(Resolved::Indexed { i, axiom })
     }
 
-    #[inline]
+    #[inline(always)]
     fn note_find(&self, n: Name) {
-        let slot = &self.recent_finds[(n.0 & 255) as usize];
+        let slot = &self.recent_finds[(n.0.wrapping_mul(0x9E37_79B9) >> 22) as usize];
         if slot.get() != n {
             slot.set(n);
-            let mut found = self.found.borrow_mut();
-            let mut x = n;
-            while x != Name::ANON && found.names.insert(x) {
-                x = self.st.names.prefix(x);
-            }
+            self.note_find_miss(n);
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn note_find_miss(&self, n: Name) {
+        let mut found = self.found.borrow_mut();
+        let mut x = n;
+        while x != Name::ANON && found.names.insert(x) {
+            x = self.st.names.prefix(x);
         }
     }
 
@@ -2483,13 +2505,22 @@ impl Meta {
     }
     /// Whether `n` is the declaration being elaborated or an auxiliary its elaboration creates
     /// (an internal name under it, a matcher, an abstracted proof, an equation lemma, ...).
+    #[inline(always)]
     pub fn is_hidden(&self, n: Name) -> bool {
         let Some(h) = self.hidden else { return false };
+        if n.0 < h.0 && self.hidden_added.is_empty() {
+            return false;
+        }
+        self.is_hidden_slow(h, n)
+    }
+
+    #[inline(never)]
+    fn is_hidden_slow(&self, h: Name, n: Name) -> bool {
         let added = &self.hidden_added;
         let names = &self.st.names;
         // Every component is interned after its prefix. Most imported names predate the target.
         if n.0 < h.0 || !names.is_prefix_of(h, n) {
-            return added.contains(&n);
+            return !added.is_empty() && added.contains(&n);
         }
         let mut cur = n;
         while cur != h {
@@ -3765,7 +3796,7 @@ impl Meta {
                 if undone == parent.0.undone {
                     return parent.clone();
                 }
-                return Snap(Rc::new(SnapData { undone, ..(*parent.0).clone() }));
+                return Snap(Rc::new(SnapData { undone, undone_mark: self.undone_marks(), ..(*parent.0).clone() }));
             }
             return Snap(Rc::new(SnapData {
                 user_names: self.user_names.clone(),
@@ -3774,6 +3805,7 @@ impl Meta {
                 parent: Some(parent.clone()),
                 postponed: self.postponed.clone(),
                 undone: self.undone_spans(base),
+                undone_mark: self.undone_marks(),
             }));
         }
         Snap(Rc::new(SnapData {
@@ -3783,11 +3815,16 @@ impl Meta {
             parent: None,
             postponed: self.postponed.clone(),
             undone: self.undone_spans(base),
+            undone_mark: self.undone_marks(),
         }))
     }
     /// Which metavariables and universe metavariables made since `base` are undone now.
     fn undone_spans(&self, base: &Saved) -> (UndoneSpan, UndoneSpan) {
         (self.undone.0.span(base.mvars, self.mvars.len() as u32), self.undone.1.span(base.lmvars, self.lmvars.len() as u32))
+    }
+    #[inline(always)]
+    fn undone_marks(&self) -> ((u64, u64), (u64, u64)) {
+        ((self.undone.0.history(), self.undone.0.epoch()), (self.undone.1.history(), self.undone.1.epoch()))
     }
     /// Return to the state `base` extended by `snap`.
     pub fn goto(&mut self, base: &Saved, snap: &Snap) {
@@ -3832,8 +3869,19 @@ impl Meta {
         if !self.user_names.ptr_eq(&snap.0.user_names) {
             self.user_names = snap.0.user_names.clone();
         }
-        self.undone.0.set_span(&snap.0.undone.0);
-        self.undone.1.set_span(&snap.0.undone.1);
+        let ((h0, e0), (h1, e1)) = snap.0.undone_mark;
+        if !(self.undone.0.history() == h0
+            && (self.undone.0.epoch() == e0
+                || self.undone.0.low_since(e0).is_none_or(|low| low >= snap.0.undone.0.hi)))
+        {
+            self.undone.0.set_span(&snap.0.undone.0);
+        }
+        if !(self.undone.1.history() == h1
+            && (self.undone.1.epoch() == e1
+                || self.undone.1.low_since(e1).is_none_or(|low| low >= snap.0.undone.1.hi)))
+        {
+            self.undone.1.set_span(&snap.0.undone.1);
+        }
     }
     fn replay(&mut self, e: &SnapEntry) {
         crate::units::unit(crate::units::Path::State);

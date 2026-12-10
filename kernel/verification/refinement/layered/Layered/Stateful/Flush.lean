@@ -20,8 +20,8 @@ and `Model.K.FlushOK`:
   `batch.env.name_intern` empty;
 - Per-call worker-delivery contracts (`WorkerOutcomeOK`, `FlushWorkerContracts`) parameterizing
   the `catch_worker` (`worker_run` and `recheck_run`) / `checkers.run` / `Handle.wait` sites
-  without global std/host axioms (discharged on `σ.replay` by `StepSim` Seam C /
-  `Host/AttemptFinish.lean`): `worker_entry_phys_sound`, `join_abandoned_frame`,
+  without global std/host axioms (discharged on `σ.replay` by `StepSim` Seam C over the derived
+  worker cores' recoveries and the `catch_unwind` law of the pinned `catch_worker`): `worker_entry_phys_sound`, `join_abandoned_frame`,
   `recheck_phys_frame`, `dispatch_batch_phys_frame`, `settle_batch_loop_phys_and_coverage`,
   `settle_batch_phys_frame`, `settle_batch_coverage_ok`, `settle_batch_sound`;
 - Top-level M4 simulation theorems: `check_queued_with_order_sim`, `flush_with_order_sim`,
@@ -189,7 +189,7 @@ def CheckedStoreOK (t' : term.Terms) (ev : env.Environment) (ctx : synthetic.Con
     (∀ lid, G.locals st'.context.val lid = none)
 
 /-- What every worker outcome delivered by `Handle.wait` satisfies (established by
-`worker_entry_phys_sound` on `σ.replay` via `StepSim` Seam C / `Host/AttemptFinish.lean`). -/
+`worker_entry_phys_sound` on `σ.replay` via `StepSim` Seam C over the derived worker cores' recoveries). -/
 def WorkerOutcomeOK (s₀ : parse.Input) (rows : U32 → Option env.Decl) (batch : parse.Batch)
     (outcome : WorkerOutcome) : Prop :=
   let (r, st, _, _, cov) := outcome
@@ -198,16 +198,16 @@ def WorkerOutcomeOK (s₀ : parse.Input) (rows : U32 → Option env.Decl) (batch
   CoveredJobsChecked s₀ rows batch.env batch.jobs.val batch.order.val cov.val ∧
   ∀ idx err, r = .Err (idx, err) → ErrorPhysOK err batch.env.names
 
-/-- Interim per-call worker-delivery contracts for the axiomatized `Kernel.parse.*` flush path on
-a single flush of `(s₀, k, g)` (replaced at the `SimpleStep` pure-host merge by actual replay /
-`SimpleReplies.waitOk` and `SimpleReplies.catchOk` delivery):
-1. Every handle `Checkers::run` produces on `s₀.checkers` for work over `s₀.jobs` whose
-   `Handle.wait` returns `.Ok outcome` comes from an actual `parse.Work.run work = .ok (outcome, clean)`.
-2. Every `.Ok res` returned by `catch_worker` on `parse.worker_run` for either concrete `Ranges`
-   instance invoked by `Work.run` (`parse.Cursor` or `parse.Shared`) on `s₀.jobs` comes from an
-   actual `parse.worker_run` execution.
-3. Every `.Ok (found, st)` returned by `catch_worker` during `recheck` on `s₀.jobs` comes from
-   an actual `parse.recheck_run` execution. -/
+/-- Per-call worker-delivery contracts for `dispatch_batch` / `settle_batch` / `worker_entry` /
+`recheck` on a single flush of `(s₀, k, g)` (no global axioms on `checkers.run`, `Handle.wait`, or
+`catch_worker`; discharged on `σ.replay` by `StepSim` Seam C over the derived worker cores' recoveries and the
+catch sites, which evaluate their callbacks on the actual cursor):
+1. Every handle `Checkers::run` produces during `dispatch_batch` for `batch` delivers only
+   `WorkerOutcomeOK s₀ g.rows batch` outcomes when `Handle.wait` returns `.Ok`.
+2. Every `.Ok res` returned by `catch_worker` on `parse.worker_run` inside `parse.worker_entry`
+   comes from an actual `parse.worker_run` execution.
+3. Every `.Ok (found, st)` returned by `catch_worker` during `recheck` on `(state, prog)` comes
+   from an actual `parse.recheck_run state prog` execution. -/
 structure FlushWorkerContracts (s₀ : parse.Input) (k : Model.K) (g : RepGhost) : Prop where
   dispatchedWait : ∀ (work : parse.Work) (h : parse.checkers.Handle WorkerOutcome)
       (outcome : WorkerOutcome),

@@ -810,6 +810,17 @@ theorem query_answer_defeq_sound {s : parse.Input} {k : Model.K} {g : RepGhost} 
     Model.Answers k.entries (.defEq ps aTm bTm n.val) (.flag res) := by
   sorry
 
+private theorem queryAnswerKind {ck ck' : check.Checker} {q : parse.query.Query}
+    {n : Usize} {ans : parse.query.Answer}
+    (run : parse.query.answer ck q n = .ok (.Ok ans, ck')) :
+    match q, ans with
+    | .Whnf _, .Term _ | .Infer _, .Term _ | .DefEq _ _, .DefEq _ => True
+    | _, _ => False := by
+  cases q <;> simp only [parse.query.answer, lift, bind_ok] at run <;> unwind run
+  all_goals
+    obtain ⟨eq, _⟩ := Prod.mk.inj (Result.ok_injective run)
+    cases eq <;> trivial
+
 /-- Soundness of `parse.query.answer` on `.Ok ans` when `wanted = none`: 3-arm dispatch to
 `query_answer_{whnf,infer,defeq}_sound`. -/
 theorem query_answer_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
@@ -843,7 +854,19 @@ theorem query_answer_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr :
       | .DefEq b, .flag b' => b = b'
       | _, _ => False) :
     Model.Answers k.entries mq mans := by
-  sorry
+  have kind := queryAnswerKind hpass.2.1
+  cases q <;> cases mq <;> cases ans <;> cases mans <;> try contradiction
+  case Whnf.whnf.Term.term =>
+    obtain ⟨den, rfl⟩ := hq
+    exact query_answer_whnf_sound hrep hinv hquiesc hps hnd hkn hstate hext den hnoFree hlit hpass hdenAns
+  case Infer.infer.Term.term =>
+    obtain ⟨den, rfl⟩ := hq
+    exact query_answer_infer_sound hrep hinv hquiesc hps hnd hkn hstate hext den hnoFree hlit hpass hdenAns
+  case DefEq.defEq.DefEq.flag =>
+    obtain ⟨da, db, rfl⟩ := hq
+    obtain ⟨fa, fb⟩ := hnoFree
+    cases hdenAns
+    exact query_answer_defeq_sound hrep hinv hquiesc hps hnd hkn hstate hext da db fa fb hlit hpass
 
 /-- `parse.query.Input.query_loop0_loop0` preserves full `Rep` (never poisoning, even on `Err`, via
 `EngineFrame` + `native_authorized_phys_frame` + `rep_phys_after_refused_query`), grows `s.t`
