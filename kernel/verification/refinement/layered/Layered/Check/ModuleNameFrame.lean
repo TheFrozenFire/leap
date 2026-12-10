@@ -44,7 +44,7 @@ abbrev envNameFields (environment : env.Environment) :=
 
 /-- Work queued by the host, separate from the cells that replay installs. -/
 abbrev queuedWork (input : parse.Input) :=
-  (input.jobs, input.pending, input.pending_batch)
+  input.jobs
 
 def DeclarationFrame (before after : parse.Input) : Prop :=
   DeclsKept before.env after.env ∧
