@@ -36,8 +36,10 @@ theorem fresh_engine_outer {rows : U32 → Option env.Decl} {en : nbe.Engine} {t
     (hE : EnvOK t ev ctx rows) (hKO : KnownOK ev ctx kn)
     (hW : WorldOf t ev ctx kn W) (hNat : ∀ n, W.authorized n → NatReservedOK W) :
     OuterOK rows en ∧ engineWorld en = W := by
-  sorry
-
+  have hWe : engineWorld en = W := hW en ht hev hctx hkn
+  subst ht hev hkn hctx
+  exact ⟨⟨hok, hlw, hinst, ⟨fun k x hp => by simp [hn] at hp, fun k x he => by simp [hx] at he⟩,
+    hdm, hE, hKO, by rw [hWe]; exact hNat⟩, hWe⟩
 /-- `Checker::with_safety` (`check.rs:160-177`) over an input: the checker's engine satisfies `Inv` in a
 root frame and `OuterOK`, its world is the input's, and its store keeps `StoreInv`. -/
 theorem checker_with_safety_ok {rows : U32 → Option env.Decl} {t : term.Terms} {ev : env.Environment}
