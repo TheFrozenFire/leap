@@ -1270,6 +1270,108 @@ theorem terms_new_rep {t : term.Terms} (ht : term.Terms.new = Result.ok t) :
   have : m'.base.flat.isNone = true := by rw [hmf, fli]; rfl
   simpa using this
 
+private theorem indexMap_default_fields {m : parse.IndexMap}
+    (h : parse.IndexMap.Insts.CoreDefaultDefault.default = Result.ok m) :
+    m.identity = 0#usize ∧ m.dense.val = [] ∧ m.sparse.contents.entries = [] ∧ m.undo = none := by
+  unfold parse.IndexMap.Insts.CoreDefaultDefault.default at h
+  obtain ⟨v, hv, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨hm, hhm, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨o, ho, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  cases Result.ok_injective h
+  unfold alloc.vec.Vec.Insts.CoreDefaultDefault.default at hv
+  cases Result.ok_injective hv
+  unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at hhm
+  obtain ⟨_, -, hhm⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hhm
+  cases Result.ok_injective hhm
+  simp only [core.option.Option.Insts.CoreDefaultDefault.default] at ho
+  cases Result.ok_injective ho
+  exact ⟨rfl, rfl, rfl, rfl⟩
+
+private theorem indexMap_insert_first {m m' : parse.IndexMap} (hid : m.identity = 0#usize)
+    (hd : m.dense.val = []) (hs : m.sparse.contents.entries = []) (hu : m.undo = none)
+    (h : parse.IndexMap.insert m (ingest.Index.Small 0#u64) 0#u32 = Result.ok m') :
+    m'.identity.val = 1 ∧ m'.dense.val = [] ∧ m'.sparse.contents.entries = [] ∧ m'.undo = none := by
+  have hlen : m.dense.len = 0#usize := UScalar.eq_of_val_eq (by simp [alloc.vec.Vec.len, hd])
+  have hw : Usize.wrapping_add 0#usize 0#usize = 0#usize := by first | rfl | decide
+  have hc : UScalar.cast UScalarTy.Usize 0#u64 = 0#usize := by
+    first | rfl | decide | (apply UScalar.eq_of_val_eq; simp)
+  have hc32 : UScalar.cast UScalarTy.Usize 0#u32 = 0#usize := by
+    first | rfl | decide | (apply UScalar.eq_of_val_eq; simp)
+  have hle : ((0#u64 : U64) : Nat) ≤ UScalar.max UScalarTy.Usize := by simp
+  unfold parse.IndexMap.insert at h
+  simp only [Usize.Insts.CoreConvertTryFromU64TryFromIntError.try_from, core.num.tryFromUScalar,
+    parse.IndexMap.len, hid, bind_ok, hle, ↓reduceIte, hc, hlen, hw, lt_self_iff_false,
+    std.collections.hash.map.HashMap.remove, hs, KernelModel.FiniteMap.search, hu] at h
+  unfold parse.IndexMap.push_fresh at h
+  simp only [alloc.vec.Vec.is_empty, hd, List.isEmpty_nil, lift, hc32, bind_ok, ↓reduceIte] at h
+  simp only [Aeneas.Std.uncurry_apply_pair, bind_ok] at h
+  cases Result.ok_injective h
+  refine ⟨?_, hd, hs, rfl⟩
+  have := Leap.Refinement.Models.usize_wrapping_add_val 0#usize 1#usize (by scalar_tac)
+  rw [this]
+  rfl
+
+private theorem indexMap_single_idle {im : parse.IndexMap}
+    (h : parse.IndexMap.Insts.CoreIterTraitsCollectFromIteratorPairIndexU32.from_iter
+      (Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter (ingest.Index × U32) 1#usize)
+      (Array.make 1#usize ([(ingest.Index.Small 0#u64, 0#u32)])) = Result.ok im) :
+    IndexIdle im ([0#u32]) 0 := by
+  unfold parse.IndexMap.Insts.CoreIterTraitsCollectFromIteratorPairIndexU32.from_iter at h
+  obtain ⟨m0, hm0, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨it, hit, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  unfold parse.IndexMap.Insts.CoreIterTraitsCollectFromIteratorPairIndexU32.from_iter_loop at h
+  obtain ⟨⟨o, it1⟩, hn, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  simp only [Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter] at hit
+  cases Result.ok_injective hit
+  simp only [core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.next, StdModel.arrayIterator,
+    StdModel.arrayNext] at hn
+  cases Result.ok_injective hn
+  obtain ⟨m1, hm1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  unfold parse.IndexMap.Insts.CoreIterTraitsCollectFromIteratorPairIndexU32.from_iter_loop at h
+  obtain ⟨⟨o2, it2⟩, hn2, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  simp only [core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.next, StdModel.arrayIterator,
+    StdModel.arrayNext] at hn2
+  cases Result.ok_injective hn2
+  cases Result.ok_injective h
+  obtain ⟨a, b, c, d⟩ := indexMap_default_fields hm0
+  obtain ⟨hid, hd, hs, hu⟩ := indexMap_insert_first a b c d hm1
+  refine ⟨by simp [hid], fun i hi => ?_, by simp [hd, hid], fun i => by simp [KernelModel.FiniteMap.lookup, hs], ?_⟩
+  · obtain rfl : i = 0 := by omega
+    rfl
+  · rw [hu]
+
+private theorem indexMap_default_idle {im : parse.IndexMap}
+    (h : parse.IndexMap.Insts.CoreDefaultDefault.default = Result.ok im) : IndexIdle im ([]) 0 := by
+  obtain ⟨hid, hd, hs, hu⟩ := indexMap_default_fields h
+  refine ⟨by simp [hid], fun i hi => by simp [hid] at hi, by simp [hd, hid],
+    fun i => by simp [KernelModel.FiniteMap.lookup, hs], ?_⟩
+  rw [hu]
+
+private theorem env_new_decls_none {e : env.Environment} (he : env.Environment.new = Result.ok e) (n : U32) :
+    lookupDeclInMap e.decls n = Result.ok none := by
+  unfold env.Environment.new at he
+  obtain ⟨e0, he0, he⟩ := Leap.Refinement.Fixpoint.bind_eq_ok he
+  simp only [alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from, bind_ok] at he
+  obtain ⟨a1, -, he⟩ := Leap.Refinement.Fixpoint.bind_eq_ok he
+  obtain ⟨a2, -, he⟩ := Leap.Refinement.Fixpoint.bind_eq_ok he
+  obtain ⟨m, -, he⟩ := Leap.Refinement.Fixpoint.bind_eq_ok he
+  obtain ⟨⟨m1, back⟩, hmut, he⟩ := Leap.Refinement.Fixpoint.bind_eq_ok he
+  obtain ⟨m2, -, he⟩ := Leap.Refinement.Fixpoint.bind_eq_ok he
+  have hev := Result.ok_injective he
+  unfold env.Environment.name_map_mut alloc.sync.Arc.make_mut at hmut
+  obtain ⟨⟨i, i1⟩, -, hmut⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hmut
+  simp only [bind_ok] at hmut
+  obtain ⟨-, hback⟩ := Prod.mk.inj (Result.ok_injective hmut)
+  subst hback
+  subst hev
+  unfold env.Environment.Insts.CoreDefaultDefault.default at he0
+  obtain ⟨dec, hdec, he0⟩ := Leap.Refinement.Fixpoint.bind_eq_ok he0
+  iterate 9 obtain ⟨_, -, he0⟩ := Leap.Refinement.Fixpoint.bind_eq_ok he0
+  have he0' := Result.ok_injective he0
+  subst he0'
+  unfold alloc.sync.Arc.default at hdec
+  exact decls_default_get hdec n
+
 /-- `Input::new` (`parse.rs`): built from `Terms::new` and `Environment::new`, with idle views and
 index maps, no transaction, a clean spelling context, empty package and base verdicts, no pooled
 store, no job, admitted literals and valid fingerprints. -/
@@ -1283,7 +1385,94 @@ theorem input_new_rep {threads : NonZeroUsize} {s : parse.Input}
     HolderOK s.t s.env s.base_verdicts.1 s.base_verdicts.2 ∧
     s.stores.val = [] ∧ s.jobs.val = [] ∧ LiteralAdmission s ∧ FingerprintsValidFor s s.fingerprints ∧
     s.recording_deps = false := by
-  sorry
+  unfold parse.Input.new at hnew
+  obtain ⟨t, ht, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  obtain ⟨e, he, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  obtain ⟨im, him, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  obtain ⟨im1, him1, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  obtain ⟨im2, him2, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  obtain ⟨sm, -, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  obtain ⟨hm, hhm, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  obtain ⟨hm1, hhm1, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  obtain ⟨c, hc, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  obtain ⟨a1, ha1, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  obtain ⟨nm, hnm, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  obtain ⟨hm2, -, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  obtain ⟨nm1, -, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  obtain ⟨y, -, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  obtain ⟨hm3, -, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  obtain ⟨nm2, -, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  obtain ⟨mv, hmv, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  obtain ⟨f, hf, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  cases Result.ok_injective hnew
+  simp only [lift, alloc.sync.Arc.new] at ha1
+  cases Result.ok_injective ha1
+  have hcf : c.live = false ∧ c.generation = 1#u64 ∧ c.names = Array.repeat 25#usize none := by
+    unfold synthetic.Context.new at hc
+    obtain ⟨_, _, hc⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hc
+    cases Result.ok_injective hc
+    exact ⟨rfl, rfl, rfl⟩
+  have hempty : ∀ {V : Type} {m : std.collections.hash.map.HashMap U32 V rustc_hash.FxBuildHasher alloc.alloc.Global},
+      std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default U32 V
+        rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault = Result.ok m → m.contents.entries = [] := by
+    intro V m hd
+    unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at hd
+    obtain ⟨_, -, hd⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hd
+    cases Result.ok_injective hd
+    rfl
+  obtain ⟨hcur, hloc, hmin, hcop, hcopu, hcof, hcofu, hob, hoe, hol, hou⟩ := views_default_idle hmv
+  refine ⟨ht, he, rfl, rfl, rfl, ⟨rfl, hcur, ⟨hloc.len, hloc.get⟩, ⟨hmin.len, hmin.get⟩,
+    ⟨hcop.len, hcop.get, (journaled_none hcopu).mpr rfl⟩, ⟨hcof.len, hcof.get, (journaled_none hcofu).mpr rfl⟩,
+    hob, hoe, hol, owner_idle_len hob hoe, owner_idle_get hob hoe, views_default_partial hmv, by rw [hou]⟩,
+    indexMap_single_idle him, indexMap_single_idle him1, indexMap_default_idle him2,
+    ⟨knownResolutions_of_context_new hc, hcf.1, by simp [hcf.2.1], fun text htext o hsp => ?_⟩,
+    fun _ _ m hmem => ?_, fun _ _ m hmem => ?_, rfl, rfl, ⟨fun hs => (by cases hs), fun root nm' hdep _ => ?_⟩,
+    FingerprintsValidFor.empty hf, rfl⟩
+  · have ho : o = none := by
+      unfold parse.views.Input.spelling at hsp
+      obtain ⟨mm, -, hsp⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsp
+      obtain ⟨og, -, hsp⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsp
+      cases og with
+      | none => exact (Result.ok_injective hsp).symm
+      | some val =>
+        dsimp only at hsp
+        obtain ⟨i, -, hsp⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsp
+        split at hsp
+        · obtain ⟨m1, hm1, hsp⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsp
+          obtain ⟨b, hb, hsp⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsp
+          simp only [env.Environment.impl.decls, alloc.sync.Arc.deref] at hm1
+          cases Result.ok_injective hm1
+          unfold storage.Map.contains_key at hb
+          obtain ⟨row, hrow, hb⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hb
+          have hr := (env_new_decls_none he val).symm.trans hrow
+          cases Result.ok_injective hr
+          cases Result.ok_injective hb
+          simp [core.option.Option.is_some, core.bool.Bool.then_some] at hsp
+          exact hsp.symm
+        · simp [core.bool.Bool.then_some] at hsp
+          exact hsp.symm
+    subst ho
+    obtain ⟨i, hpos, hat⟩ := spelling_position htext
+    have hi : i.val < 25 := by
+      have := (List.getElem?_eq_some_iff.mp hat).1
+      simpa [synthetic.SPELLINGS.property] using this
+    have hread : (Array.repeat 25#usize (none : Option U32))[i]? = some none := by
+      change (Array.repeat 25#usize (none : Option U32)).val[i.val]? = some none
+      rw [Array.repeat_val, List.getElem?_replicate_of_lt (by simpa using hi)]
+    unfold synthetic.resolve
+    rw [hpos, bind_ok, hcf.1]
+    simp only [Bool.false_eq_true, ↓reduceIte, core.option.Option.and_then,
+      synthetic.resolve.closure.Insts.CoreOpsFunctionFnOnceTupleUsizeOptionU32.call_once]
+    rw [hcf.2.2]
+    unfold Array.index_usize
+    rw [hread]
+  · rw [hempty hhm] at hmem
+    cases hmem
+  · rw [hempty hhm1] at hmem
+    cases hmem
+  · simp only [node_memo.NodeMemo.Insts.CoreDefaultDefault.default] at hnm
+    cases Result.ok_injective hnm
+    simp [DepMarked, MarkedB, memoFlag, alloc.vec.Vec.new] at hdep
 
 /-! ### Helpers for the transaction steps -/
 
