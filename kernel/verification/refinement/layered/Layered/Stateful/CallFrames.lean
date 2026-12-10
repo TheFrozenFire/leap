@@ -466,6 +466,30 @@ theorem input_node_frame {s s' : parse.Input} {nd : expr_ast.Node} {e : U32}
       t'.u = s.t.u ∧ TermsBackingKept s.t t' := by
   sorry
 
+private theorem arena_default_rep {α : Type} {a : verified_arena.Arena α}
+    (h : verified_arena.Arena.Insts.CoreDefaultDefault.default α = Result.ok a) :
+    a.leases = 0#usize ∧ a.base.flat = none := by
+  unfold verified_arena.Arena.Insts.CoreDefaultDefault.default storage.Base.new at h
+  simp only [lift, bind_ok, alloc.sync.Arc.new] at h
+  cases Result.ok_injective h
+  exact ⟨rfl, rfl⟩
+
+private theorem interner_default_rep {K V : Type} {i : verified_interner.Interner K V}
+    (h : verified_interner.Interner.Insts.CoreDefaultDefault.default K V = Result.ok i) :
+    i.leases = 0#usize ∧ i.base.flat = none := by
+  unfold verified_interner.Interner.Insts.CoreDefaultDefault.default at h
+  obtain ⟨m, hm, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, ha, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  simp only [lift, alloc.sync.Arc.new] at ha
+  cases Result.ok_injective ha
+  cases Result.ok_injective h
+  unfold storage.Map.Insts.CoreDefaultDefault.default at hm
+  obtain ⟨_, _, hm⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hm
+  obtain ⟨_, _, hm⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hm
+  cases Result.ok_injective hm
+  exact ⟨rfl, rfl⟩
+
 /-! ### A new input -/
 
 /-- `Environment::new` (`env.rs`): consistent name tables holding only the root, no partial
@@ -490,7 +514,51 @@ theorem terms_new_rep {t : term.Terms} (ht : term.Terms.new = Result.ok t) :
     t.scope.nats.base.flat = none ∧ t.scope.strs.base.flat = none ∧
     t.scope.free_bounds.base.flat = none ∧ t.u.levels.base.flat = none ∧ t.u.map.base.flat = none ∧
     t.scope.hints.packed = none ∧ t.scope.base_len = 0#usize := by
-  sorry
+  unfold term.Terms.new term.Terms.Insts.CoreDefaultDefault.default at ht
+  obtain ⟨sc, hs, ht⟩ := Leap.Refinement.Fixpoint.bind_eq_ok ht
+  obtain ⟨u, hu, ht⟩ := Leap.Refinement.Fixpoint.bind_eq_ok ht
+  iterate 3 obtain ⟨_, _, ht⟩ := Leap.Refinement.Fixpoint.bind_eq_ok ht
+  cases Result.ok_injective ht
+  unfold scope_backend.Storage.Insts.CoreDefaultDefault.default at hs
+  obtain ⟨a0, h0, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+  obtain ⟨a1, h1, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+  obtain ⟨a2, h2, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+  obtain ⟨a3, h3, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+  obtain ⟨a4, h4, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+  obtain ⟨a5, h5, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+  obtain ⟨a6, h6, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+  obtain ⟨th, hth, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+  iterate 4 obtain ⟨_, _, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+  cases Result.ok_injective hs
+  unfold scope_backend.TermHints.Insts.CoreDefaultDefault.default at hth
+  obtain ⟨i0, hi0, hth⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hth
+  obtain ⟨i1, hi1, hth⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hth
+  cases Result.ok_injective hth
+  unfold term.Universes.Insts.CoreDefaultDefault.default at hu
+  obtain ⟨la, hla, hu⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hu
+  obtain ⟨li, hli, hu⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hu
+  obtain ⟨⟨_, u'⟩, hlv, hu⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hu
+  cases Result.ok_injective hu
+  unfold term.Universes.level at hlv
+  obtain ⟨⟨o, a', m'⟩, hint, hlv⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hlv
+  obtain ⟨_, _, hlv⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hlv
+  obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hlv)
+  obtain ⟨hl, hb, hml, hmf⟩ := level_intern_backing hint
+  obtain ⟨l0, f0⟩ := arena_default_rep h0
+  obtain ⟨l1, f1⟩ := arena_default_rep h1
+  obtain ⟨l2, f2⟩ := arena_default_rep h2
+  obtain ⟨l3, f3⟩ := arena_default_rep h3
+  obtain ⟨l4, f4⟩ := arena_default_rep h4
+  obtain ⟨l5, f5⟩ := arena_default_rep h5
+  obtain ⟨l6, f6⟩ := arena_default_rep h6
+  obtain ⟨lla, fla⟩ := arena_default_rep hla
+  obtain ⟨hl0, -⟩ := interner_default_rep hi0
+  obtain ⟨hl1', -⟩ := interner_default_rep hi1
+  obtain ⟨lli, fli⟩ := interner_default_rep hli
+  refine ⟨l0, l1, l2, l3, l4, l5, l6, hl0, hl1', by rw [hl, lla], by rw [hml, lli], f0, f1, f2, f3, f4, f5, f6,
+    by rw [hb, fla], ?_, rfl, rfl⟩
+  have : m'.base.flat.isNone = true := by rw [hmf, fli]; rfl
+  simpa using this
 
 /-- `Input::new` (`parse.rs`): built from `Terms::new` and `Environment::new`, with idle views and
 index maps, no transaction, a clean spelling context, empty package and base verdicts, no pooled
