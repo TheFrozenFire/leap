@@ -1951,7 +1951,7 @@ private theorem SavedDeclState.generate_auxiliary {before : DeclMap} {inp out : 
 starts from the input with its declarations saved and the transaction marked failed, and afterwards the
 declarations read as the saved ones, the checking cache is empty, and the names, terms and the rest are the auxiliary
 run's, with the transaction flag restored and the context refreshed. -/
-theorem with_saved_decls_auxiliary_compact {inp inp' : parse.Input} {f c' : inductive.generate_nested.closure_1}
+theorem with_saved_decls_auxiliary_frame {inp inp' : parse.Input} {f c' : inductive.generate_nested.closure_1}
     {x : Bool × Bool × U32 × alloc.vec.Vec U32 × alloc.vec.Vec env.Decl}
     (h : parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1 inp f =
       Result.ok (.Ok x, inp', c')) :
@@ -1972,7 +1972,8 @@ theorem with_saved_decls_auxiliary_compact {inp inp' : parse.Input} {f c' : indu
       inp'.env.name_map = inp1.env.name_map ∧ inp'.env.name_keys = inp1.env.name_keys ∧
       inp'.env.name_intern = inp1.env.name_intern ∧
       inp0.env.compact_name_intern = inp.env.compact_name_intern ∧
-      inp'.env.compact_name_intern = inp1.env.compact_name_intern := by
+      inp'.env.compact_name_intern = inp1.env.compact_name_intern ∧
+      (CachedContextOK inp1 → CachedContextOK inp') := by
   obtain ⟨checks, ns, inds, ctors, names, recmap⟩ := f
   unfold parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1 at h
   obtain ⟨⟨saved, begun⟩, hsave, h⟩ := bind_eq_ok h
@@ -2003,8 +2004,16 @@ theorem with_saved_decls_auxiliary_compact {inp inp' : parse.Input} {f c' : indu
   have refreshed := (refresh_context_progress hrefresh).1
   have henv : inp'.env = restored := congrArg parse.Input.env refreshed
   refine ⟨_, _, _, rfl, inputDecls, inputCache, inputNames, inputMap, inputKeys, inputIntern,
-    hgen, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, inputCompact, ?_⟩
+    hgen, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, inputCompact, ?_, ?cache⟩
   · simpa only [henv] using refreshed
+  case cache =>
+    intro cache
+    refine refresh_context_cached_of_wf
+      (inp := { inner with env := restored, transaction_failed := inp.transaction_failed })
+      ?_ cache.2.1 cache.2.2.1 hrefresh
+    intro ev i text o ht ho
+    rw [resolve_nonlive_env cache.2.1 text (ev := inner.env)]
+    exact cache.1 i text o ht ho
   all_goals rwa [henv]
 
 theorem with_saved_decls_auxiliary {inp inp' : parse.Input} {f c' : inductive.generate_nested.closure_1}
@@ -2028,8 +2037,8 @@ theorem with_saved_decls_auxiliary {inp inp' : parse.Input} {f c' : inductive.ge
       inp'.env.name_map = inp1.env.name_map ∧ inp'.env.name_keys = inp1.env.name_keys ∧
       inp'.env.name_intern = inp1.env.name_intern := by
   obtain ⟨entry, inner, store, hEntry, hDecls, hCache, hNames, hMap, hKeys, hIntern,
-    hAux, hClosure, hOutput, hSaved, hOutCache, hOutNames, hOutMap, hOutKeys, hOutIntern, _, _⟩ :=
-    with_saved_decls_auxiliary_compact h
+    hAux, hClosure, hOutput, hSaved, hOutCache, hOutNames, hOutMap, hOutKeys, hOutIntern, _, _, _⟩ :=
+    with_saved_decls_auxiliary_frame h
   exact ⟨entry, inner, store, hEntry, hDecls, hCache, hNames, hMap, hKeys, hIntern,
     hAux, hClosure, hOutput, hSaved, hOutCache, hOutNames, hOutMap, hOutKeys, hOutIntern⟩
 

@@ -1753,7 +1753,8 @@ private theorem sliceCloneValues {α : Type} {inst : core.clone.Clone α} {s : S
 
 private theorem nestedNewCall {inp out : parse.Input} {checks checksOut : nbe.Store}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {nst : inductive.Nested}
-    (h : inductive.Nested.new inp checks inds ctors = Result.ok (.Ok nst, out, checksOut)) :
+    {skip : alloc.vec.Vec U32} {localNames : Option U32}
+    (h : inductive.Nested.new_inner inp checks inds ctors skip localNames = Result.ok (.Ok nst, out, checksOut)) :
     ∃ (i : inductive.Ind) (t : term.Terms) (selected rest : nbe.Store) (first last : check.Checker),
       i ∈ inds.val ∧ term.Terms.param_levels inp.t (alloc.vec.Vec.deref i.d.params) = .ok (nst.levels, t) ∧
       parse.Input.stage_store { inp with t } checks inp.context = .ok (selected, rest) ∧
@@ -1761,11 +1762,11 @@ private theorem nestedNewCall {inp out : parse.Input} {checks checksOut : nbe.St
       inductive.param_locals first i.d.ty i.params = .ok (.Ok nst.params, last) ∧
       nst.locals.val = last.en.locals.val ∧ nst.local_binders = last.en.local_binders ∧
       out = { inp with t := last.en.t } ∧ checksOut = last.en.s ∧
-      nst.unsafe_ = i.d.unsafe_ ∧ nst.local_names = none ∧ nst.mapping.val = [] ∧
+      nst.unsafe_ = i.d.unsafe_ ∧ nst.local_names = localNames ∧ nst.mapping.val = [] ∧
       alloc.slice.Slice.to_vec inductive.Ind.Insts.CoreCloneClone inds = .ok nst.inds ∧
       alloc.slice.Slice.to_vec inductive.Ctor.Insts.CoreCloneClone ctors = .ok nst.ctors ∧
       nst.replaced.contents.entries = [] := by
-  unfold inductive.Nested.new inductive.Nested.new_inner at h
+  unfold inductive.Nested.new_inner at h
   obtain ⟨i, hi, h⟩ := bind_eq_ok h
   obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
   have same := Result.ok_injective (hi1.symm.trans hi)
@@ -1851,7 +1852,7 @@ private theorem openRunBound {nodes : scope_backend.Storage} {locals : alloc.vec
 
 private theorem nestedNewInv {inp out : parse.Input} {checks checksOut : nbe.Store}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {nst : inductive.Nested}
-    {rows : U32 → Option env.Decl} {G : Ghost}
+    {rows : U32 → Option env.Decl} {G : Ghost} {skip : alloc.vec.Vec U32} {localNames : Option U32}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
     (hi : InstOK inp.t) (env : EnvOK inp.t inp.env inp.context rows)
     (names : NameMapTotal inp.env) (route : SpellingRouteTotal inp) (cached : CachedContextOK inp)
@@ -1860,7 +1861,7 @@ private theorem nestedNewInv {inp out : parse.Input} {checks checksOut : nbe.Sto
     (base : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
     (store : StoreInv (staticWorld inp.t inp.env inp.context inp.context.known) G checks inp.env)
     (decls : ∀ i ∈ inds.val, DeclFacts inp.t inp.env i.d)
-    (h : inductive.Nested.new inp checks inds ctors = Result.ok (.Ok nst, out, checksOut)) :
+    (h : inductive.Nested.new_inner inp checks inds ctors skip localNames = Result.ok (.Ok nst, out, checksOut)) :
     out = { inp with t := out.t } ∧ TermsGrow inp.t out.t ∧
     NestedRestoreOK out.t nst ∧
     HolderOK out.t out.env checksOut.verdict_known checksOut.native ∧
@@ -2557,7 +2558,7 @@ private theorem copyLevelsScoped {t t' : term.Terms} {e r : U32} {ps ls : Slice 
     (h : inductive.copy_levels t e ps ls = .ok (.Ok r, t')) :
     TermsGrow t t' ∧ RawScoped t'.scope r F := by
   unfold inductive.copy_levels at h
-  simp only [letFun] at h
+  simp only at h
   split at h
   · obtain ⟨_, _, h⟩ := bind_eq_ok h
     cases (Prod.mk.inj (Result.ok_injective h)).1
