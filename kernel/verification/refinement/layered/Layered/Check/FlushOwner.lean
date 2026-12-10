@@ -34,9 +34,12 @@ structure FlushOwnerFrame (a b : parse.Input) (rows : U32 → Option env.Decl) (
   envOK : EnvOK b.t b.env ownerCtx rows
 
 theorem FlushOwnerFrame.trans {a b c rows ownerCtx}
-    (h : FlushOwnerFrame a b rows ownerCtx) (j : FlushOwnerFrame b c rows ownerCtx) : FlushOwnerFrame a c rows ownerCtx := by
-  sorry
-
+    (h : FlushOwnerFrame a b rows ownerCtx) (j : FlushOwnerFrame b c rows ownerCtx) : FlushOwnerFrame a c rows ownerCtx :=
+  ⟨j.views.trans h.views, j.transaction.trans h.transaction, j.context.trans h.context,
+    j.generations.trans h.generations, j.checks.trans h.checks, j.store, j.levelsWF, j.inst,
+    fun k => (j.nodes k).trans (h.nodes k), fun k => (j.levels k).trans (h.levels k), j.decls.trans h.decls, j.nameMap.trans h.nameMap,
+    j.nameIntern.trans h.nameIntern, j.cache.trans h.cache, fun k => (j.names k).trans (h.names k),
+    fun k => (j.keys k).trans (h.keys k), j.tables, j.envOK⟩
 theorem FlushOwnerFrame.reader {a b rows ownerCtx} (frame : FlushOwnerFrame a b rows ownerCtx) {ctx}
     (start : EnvOK a.t a.env ctx rows) (levels : LevelArenaWF a.t.u.levels) : EnvOK b.t b.env ctx rows := by
   have length {α : Type} [Leap.EndStatement.ArenaRecord α] {x y : verified_arena.Arena α} (wx : ArenaWF x) (wy : ArenaWF y)

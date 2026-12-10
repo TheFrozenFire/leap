@@ -21,7 +21,34 @@ namespace Layered.Check
 theorem check_closed_ok {inp : parse.Input} {n root : U32}
     (hok : StoreOK inp.t.u.levels inp.t.scope)
     (h : parse.Input.check_closed inp n root = Result.ok (.Ok ())) : TermClosed inp.t root := by
-  sorry
+  unfold parse.Input.check_closed at h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  have hs' : s = inp.t.scope := by
+    unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs
+    exact (Result.ok_injective hs).symm
+  subst hs'
+  obtain ⟨b, hb, h⟩ := bind_eq_ok h
+  cases b with
+  | false =>
+    unfold scope_backend.Storage.has_free_at at hb
+    simp only [lift, bind_ok] at hb
+    obtain ⟨p, hp, hf⟩ := bind_eq_ok hb
+    have hc : arenaCell inp.t.scope.packed root.val = some p := by
+      have := arenaCell_of_index (α := scope_backend.PackedNode) hp
+      rwa [cast_usize_val] at this
+    obtain ⟨raw, hraw⟩ := hok.terms.decodes root (hok.terms.store.packed.some_lt hc)
+    have hm := hok.terms.cells root p raw hc hraw
+    unfold scope_backend.PackedNode.has_free at hf
+    simp only [lift, bind_ok] at hf
+    have hz : inlineFree p = 0#u8 := by simpa [inlineFree] using Result.ok_injective hf
+    have hlt : inlineFree p < scope_backend.FREE_SAT := by rw [hz, free_sat_val]; decide
+    have hfb := hm.freeInline hlt
+    rw [hz] at hfb
+    exact ⟨raw, hraw, by simpa using hfb.symm⟩
+  | true =>
+    simp only [↓reduceIte] at h
+    iterate 8 obtain ⟨_, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
 
 /-- The quotient names have no reserved shape. -/
 theorem reserved_shape_quot {x : Str}
@@ -31,92 +58,6 @@ theorem reserved_shape_quot {x : Str}
   simp only [Str.Insts.CoreCmpPartialEqStr.eq, bind_ok]
   rcases hx with rfl | rfl | rfl | rfl <;>
     simp (disch := (rw [U32.max_eq]; decide)) [toStr_eq_iff]
-
-/-- `builtins::validate` (`builtins.rs:68-77`) accepts a quotient declaration with a quotient name
-only when it is safe, and leaves the terms unchanged. -/
-theorem validate_quotient_safe {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
-    {d : env.Decl} {nm : alloc.sync.Arc Str} {k : String}
-    (hname : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev.names
-      (UScalar.cast .Usize d.name) = Result.ok nm)
-    (hq : builtins.quotient_name nm = Result.ok true) (hs : builtins.reserved_shape nm = Result.ok none)
-    (hk : d.kind = .Quot k)
-    (h : builtins.validate t ev ctx d = Result.ok (.Ok (), t')) :
-    d.unsafe_ = false ∧ d.«partial» = false ∧ t' = t := by
-  sorry
-
-/-- An occupied cell of an in-memory arena is what indexing it returns. -/
-theorem arena_index_of_cell {α : Type} [Leap.EndStatement.ArenaRecord α] {a : verified_arena.Arena α} {i : Usize} {x : α}
-    (hw : ArenaWF a) (h : arenaCell a i.val = some x) :
-    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a i = Result.ok x := by
-  sorry
-
-private theorem cell_of_world {W : World} {nodes : Nat → Option expr_ast.Node}
-    (hW : ∀ (e : U32) n, nodes e.val = some n → W.node e = some n) {e : U32} {raw : RawTerm}
-    {x : expr_ast.Node} (hr : RawTermDenotes nodes e raw) (hc : W.node e = some x) :
-    nodes e.val = some x := by
-  have : ∃ n, nodes e.val = some n := by cases hr <;> exact ⟨_, by assumption⟩
-  obtain ⟨n, hn⟩ := this
-  rw [hW e n hn] at hc
-  cases hc
-  exact hn
-
-/-- A world agreeing with a node table on its occupied cells sees a free variable in a term only
-where the term's raw reading has one. -/
-theorem hasFree_raw_of_agree {W : World} {nodes : Nat → Option expr_ast.Node}
-    (hW : ∀ (e : U32) n, nodes e.val = some n → W.node e = some n) :
-    ∀ {e : U32}, HasFree W e → ∀ {raw : RawTerm}, RawTermDenotes nodes e raw → 0 < raw.freeBound := by
-  intro e h
-  induction h with
-  | free hc =>
-    intro raw hr; replace hc := cell_of_world hW hr hc
-    have := raw_inv hc hr; simp only [RawOfNode] at this; subst this
-    simp [RawTerm.freeBound]
-  | appL hc _ ih =>
-    intro raw hr; replace hc := cell_of_world hW hr hc
-    obtain ⟨rf, ra, rfl, hf, _⟩ := raw_inv hc hr
-    have := ih hf; simp only [RawTerm.freeBound]; omega
-  | appR hc _ ih =>
-    intro raw hr; replace hc := cell_of_world hW hr hc
-    obtain ⟨rf, ra, rfl, _, ha⟩ := raw_inv hc hr
-    have := ih ha; simp only [RawTerm.freeBound]; omega
-  | lamD hc _ ih =>
-    intro raw hr; replace hc := cell_of_world hW hr hc
-    obtain ⟨rt, rb, rfl, ht, _⟩ := raw_inv hc hr
-    have := ih ht; simp only [RawTerm.freeBound]; omega
-  | lamB hc _ ih =>
-    intro raw hr; replace hc := cell_of_world hW hr hc
-    obtain ⟨rt, rb, rfl, _, hb⟩ := raw_inv hc hr
-    have := ih hb; simp only [RawTerm.freeBound]; omega
-  | piD hc _ ih =>
-    intro raw hr; replace hc := cell_of_world hW hr hc
-    obtain ⟨rt, rb, rfl, ht, _⟩ := raw_inv hc hr
-    have := ih ht; simp only [RawTerm.freeBound]; omega
-  | piB hc _ ih =>
-    intro raw hr; replace hc := cell_of_world hW hr hc
-    obtain ⟨rt, rb, rfl, _, hb⟩ := raw_inv hc hr
-    have := ih hb; simp only [RawTerm.freeBound]; omega
-  | letT hc _ ih =>
-    intro raw hr; replace hc := cell_of_world hW hr hc
-    obtain ⟨rt, rv, rb, rfl, ht, _, _⟩ := raw_inv hc hr
-    have := ih ht; simp only [RawTerm.freeBound]; omega
-  | letV hc _ ih =>
-    intro raw hr; replace hc := cell_of_world hW hr hc
-    obtain ⟨rt, rv, rb, rfl, _, hv, _⟩ := raw_inv hc hr
-    have := ih hv; simp only [RawTerm.freeBound]; omega
-  | letB hc _ ih =>
-    intro raw hr; replace hc := cell_of_world hW hr hc
-    obtain ⟨rt, rv, rb, rfl, _, _, hb⟩ := raw_inv hc hr
-    have := ih hb; simp only [RawTerm.freeBound]; omega
-  | proj hc _ ih =>
-    intro raw hr; replace hc := cell_of_world hW hr hc
-    obtain ⟨rs, rfl, hs⟩ := raw_inv hc hr
-    exact ih (raw := rs) hs
-
-/-- A world matching an engine sees no free variable in a closed term of its store. -/
-theorem not_hasFree_of_matches {W : World} {en : nbe.Engine} (hw : WorldMatches W en)
-    (hwf : TermStoreWF en.t.scope) (hnb : NodeOverlayOK en) {e : U32}
-    (hc : TermClosed en.t e) : ¬ HasFree W e := by
-  sorry
 
 /-! ### Engines a checker starts -/
 
@@ -136,7 +77,119 @@ theorem engine_new_overlay_fields {t : term.Terms} {ev : env.Environment} {ctx :
       (s.verdict_known ≠ en.known → en.s.native.contents.entries = []) ∧
       en.decl_meta.val = ((ev.checking_cache.bind fun c => (alloc.sync.Arc.deref c).decl_meta).elim ([] : List _)
         fun v => v.val) := by
-  sorry
+  unfold nbe.Engine.new at h
+  obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+  obtain ⟨⟨frozen1, env2, context1, s2, scope1⟩, hfr, hk⟩ := bind_eq_ok h
+  have hfs : frozen1 = frozen ∧ env2 = ev ∧ context1 = ctx ∧ s2.verdict_known = s.verdict_known ∧
+      s2.native = s.native := by
+    cases s1 with
+    | inl _ =>
+      iterate 8 obtain ⟨_, _, hfr⟩ := bind_eq_ok hfr
+      cases Result.ok_injective hfr
+      exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+    | inr t1 =>
+      cases Result.ok_injective hfr
+      split at hs1
+      · obtain ⟨s2', hs2', hs1⟩ := bind_eq_ok hs1
+        cases s2' with
+        | inl _ => cases Result.ok_injective hs1
+        | inr y =>
+          cases Result.ok_injective hs1
+          split at hs2'
+          · obtain ⟨s3', hs3', hs2'⟩ := bind_eq_ok hs2'
+            cases s3' with
+            | inl _ => cases Result.ok_injective hs2'
+            | inr z =>
+              cases Result.ok_injective hs2'
+              split at hs3'
+              · obtain ⟨b2, _, hs3'⟩ := bind_eq_ok hs3'
+                split at hs3'
+                · cases Result.ok_injective hs3'
+                  exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+                · cases Result.ok_injective hs3'
+              · cases Result.ok_injective hs3'
+          · cases Result.ok_injective hs2'
+      · cases Result.ok_injective hs1
+  obtain ⟨hf1, he2, hc2, hvk, hnat⟩ := hfs
+  obtain ⟨known, hknown, hk⟩ := bind_eq_ok hk
+  obtain ⟨s3, hs3, hk⟩ := bind_eq_ok hk
+  obtain ⟨s4, hs4, hk⟩ := bind_eq_ok hk
+  obtain ⟨s5, hs5, hk⟩ := bind_eq_ok hk
+  obtain ⟨s6, hs6, hk⟩ := bind_eq_ok hk
+  obtain ⟨s7, hs7, hk⟩ := bind_eq_ok hk
+  obtain ⟨o, ho, hk⟩ := bind_eq_ok hk
+  obtain ⟨o1, ho1, hk⟩ := bind_eq_ok hk
+  obtain ⟨s8, hs8, hk⟩ := bind_eq_ok hk
+  obtain ⟨s9, hs9, hk⟩ := bind_eq_ok hk
+  iterate 4 obtain ⟨_, _, hk⟩ := bind_eq_ok hk
+  cases Result.ok_injective hk
+  subst hf1 he2 hc2
+  simp only [lift] at hs4 hs6 hs8 hs9
+  cases Result.ok_injective hs4
+  cases Result.ok_injective hs6
+  cases Result.ok_injective hs8
+  cases Result.ok_injective hs9
+  have hverd : s3.verdict_known = known ∧ (s.verdict_known = known → s3.native = s.native) ∧
+      (s.verdict_known ≠ known → s3.native.contents.entries = []) := by
+    rw [keep_verdicts_for_spec] at hs3
+    split at hs3
+    · rename_i heq
+      cases Result.ok_injective hs3
+      exact ⟨heq, fun _ => hnat, fun hne => absurd (hvk.symm.trans heq) hne⟩
+    · rename_i hne
+      obtain ⟨vs, hvs, hs3⟩ := bind_eq_ok hs3
+      cases Result.ok_injective hs3
+      refine ⟨rfl, fun heq => absurd (hvk.trans heq) hne, fun _ => ?_⟩
+      simp only [std.collections.hash.map.HashMap.clear] at hvs
+      cases Result.ok_injective hvs
+      rfl
+  refine ⟨rfl, rfl, rfl, hknown, ?_, ?_, rfl, rfl, hverd.1, hverd.2.1, hverd.2.2, ?_⟩
+  · cases frozen1 with
+    | none =>
+      simp only [core.option.Option.map_or] at hs5
+      cases Result.ok_injective hs5
+      rfl
+    | some fz =>
+      simp only [core.option.Option.map_or,
+        nbe.Engine.new.closure.Insts.CoreOpsFunctionFnOnceTupleShared1FrozenShared2SlicePackedNode.call_once,
+        term.Frozen.impl.packed, storage.Base.contiguous, bind_ok] at hs5
+      cases Result.ok_injective hs5
+      first | rfl | simp [alloc.vec.Vec.deref]
+  · cases frozen1 with
+    | none =>
+      simp only [core.option.Option.map_or] at hs7
+      cases Result.ok_injective hs7
+      rfl
+    | some fz =>
+      simp only [core.option.Option.map_or,
+        nbe.Engine.new.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared1FrozenShared2SliceArrayU322.call_once,
+        term.Frozen.impl.extra, storage.Base.contiguous, bind_ok] at hs7
+      cases Result.ok_injective hs7
+      first | rfl | simp [alloc.vec.Vec.deref]
+  · unfold env.Environment.impl.checking_cache at ho
+    cases hcc : env2.checking_cache with
+    | none =>
+      simp only [hcc, core.option.Option.as_deref] at ho
+      cases Result.ok_injective ho
+      simp only [core.option.Option.and_then] at ho1
+      cases Result.ok_injective ho1
+      rfl
+    | some c =>
+      simp only [hcc, core.option.Option.as_deref, bind_ok] at ho
+      cases Result.ok_injective ho
+      simp only [core.option.Option.and_then,
+        nbe.Engine.new.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared1CheckingCacheOptionShared2SliceDeclMeta.call_once,
+        core.option.Option.as_deref, alloc.sync.Arc.deref, bind_ok] at ho1
+      cases hdm : c.decl_meta with
+      | none =>
+        simp only [hdm] at ho1
+        cases Result.ok_injective ho1
+        simp [hdm, alloc.sync.Arc.deref, core.option.Option.unwrap_or]
+        rfl
+      | some v =>
+        simp only [hdm] at ho1
+        cases Result.ok_injective ho1
+        simp [hdm, alloc.sync.Arc.deref, core.option.Option.unwrap_or, alloc.vec.Vec.deref]
 
 /-- `Engine::new` (`nbe.rs`) without a frozen store keeps the term store, environment and context it is
 given, starts with empty overlays and no locals, and reads its known constants from the environment. -/
