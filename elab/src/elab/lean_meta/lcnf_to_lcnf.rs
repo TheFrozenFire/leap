@@ -339,6 +339,20 @@ impl<'a> ToLcnfRunner<'a> {
         matches!(rt.elab().m.st_ref().get(ty), E::MData(kv, _) if rt.elab().m.st_ref().is_borrowed(kv))
     }
 
+    /// Run Lean code the pass calls under the overlay's name generator (`with_core`). Native code it reaches may set
+    /// the engine's local context to its own; the pass's (stock's `ToLCNF.State.lctx`) stays as it was.
+    fn with_lean<C: Core, T>(
+        &mut self,
+        rt: &mut Rt<MetaHost<C>>,
+        f: impl FnOnce(&mut Rt<MetaHost<C>>) -> ToR<T>,
+    ) -> ToR<T> {
+        let lctx = rt.elab().m.lctx();
+        let out = self.overlay.with_core(rt, self.core_st, ToLcnfErr::BailToLean, f);
+        rt.elab().m.set_lctx(lctx);
+        self.env = self.core_st.with_value(rt, |st| st.env().to_owned());
+        out
+    }
+
     fn flush_and_reload<C: Core, T>(
         &mut self,
         rt: &mut Rt<MetaHost<C>>,
@@ -351,7 +365,9 @@ impl<'a> ToLcnfRunner<'a> {
         ) -> ToR<T>,
     ) -> ToR<T> {
         self.overlay.flush(rt, self.c_st, self.core_st)?;
+        let lctx = rt.elab().m.lctx();
         let out = f(rt, self.c_ctx, self.c_st, self.core_ctx, self.core_st);
+        rt.elab().m.set_lctx(lctx);
         if !self.overlay.reload(rt, self.c_st, self.core_st) {
             return Err(ToLcnfErr::BailToLean);
         }
@@ -773,12 +789,12 @@ impl<'a> ToLcnfRunner<'a> {
             NativeLetValue::Const(decl_name, us, args) => {
                 let name = syntax::lean_name_owned(&mut rt.host, *decl_name);
                 let levels = Obj::list_of(us.iter().map(|&u| handles::level(&mut rt.host, u)));
-                let ty = self.overlay.with_core(rt, self.core_st, ToLcnfErr::BailToLean, |rt| {
+                let (c_ctx, c_st, core_ctx, core_st) = (self.c_ctx, self.c_st, self.core_ctx, self.core_st);
+                let ty = self.with_lean(rt, |rt| {
                     unwrap_est(lean_rt::calls::lcnf_infer_const_type(
-                        rt, name, levels, self.c_ctx, self.c_st, self.core_ctx, self.core_st, Erased,
+                        rt, name, levels, c_ctx, c_st, core_ctx, core_st, Erased,
                     )?)
                 })?;
-                self.env = self.core_st.with_value(rt, |st| st.env().to_owned());
                 let fty = boundary::to_expr_here(rt, ty.borrow())?;
                 Ok(self.infer_app_type_core(rt, fty, args))
             }
@@ -787,14 +803,12 @@ impl<'a> ToLcnfRunner<'a> {
                     return Err(ToLcnfErr::BailToLean);
                 };
                 let core = super::metam::CoreArgs { ctx: self.core_ctx, state: self.core_st };
-                let result = self.overlay.with_core(rt, self.core_st, ToLcnfErr::BailToLean, |rt| {
+                self.with_lean(rt, |rt| {
                     let env = core.state.with_value(rt, |s| s.env().to_owned());
                     let checked_env = Env::resolve(rt, env.borrow())?;
                     infer_proj_type_native(rt, checked_env, core, s_ty_lean.borrow(), *idx, false)?
                         .ok_or(ToLcnfErr::BailToLean)
-                });
-                self.env = self.core_st.with_value(rt, |st| st.env().to_owned());
-                result
+                })
             }
         }
     }
@@ -1563,13 +1577,13 @@ impl<'a> ToLcnfRunner<'a> {
             let ctx = ctx.into_obj();
             let state = lean_rt::calls::meta_state_default(rt)?;
             let state = rt.new_ref(state);
-            let inlined = self.overlay.with_core(rt, self.core_st, ToLcnfErr::BailToLean, |rt| {
+            let (core_ctx, core_st) = (self.core_ctx, self.core_st);
+            let inlined = self.with_lean(rt, |rt| {
                 unwrap_est(lean_rt::calls::lcnf_inline_matcher_alts(
                     rt, name, levels, info, alt_params, Obj::small(0), matcher_args, Obj::empty(),
-                    ctx.borrow(), state.borrow(), self.core_ctx, self.core_st, Erased,
+                    ctx.borrow(), state.borrow(), core_ctx, core_st, Erased,
                 )?)
             })?;
-            self.env = self.core_st.with_value(rt, |st| st.env().to_owned());
             let inlined = boundary::to_expr_here(rt, inlined.borrow())?;
             return Ok(Some(rt.elab().m.st().apps(inlined, &args[arity..])));
         }
