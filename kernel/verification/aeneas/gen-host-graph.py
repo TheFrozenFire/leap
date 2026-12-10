@@ -635,17 +635,17 @@ namespace Leap.Host.Generated.Rule""")
             # The write-back applies the back function the `onceLockGetMut` reply handed out.
             value = "Option (OnceLockLevel.super.Value k)"
             print(f"\ndef {ctor} {params} (back : {value} → std.sync.once_lock.OnceLock (OnceLockLevel.super.Value k))"
-                  f" (v : {value}) :\n    BodyImplementation ({rhs}) :=\n"
-                  f"  BodyImplementation.read {site_expr} (back, v)")
+                  f" (v : {value}) :\n    BodyImplementation Leap.Host.Generated.sourceCall ({rhs}) :=\n"
+                  f"  BodyImplementation.read (call := Leap.Host.Generated.sourceCall) {site_expr} (back, v)")
         elif pattern == "()":
-            print(f"\ndef {ctor} {params} : BodyImplementation ({rhs}) :=\n  BodyImplementation.read {site_expr} ()")
+            print(f"\ndef {ctor} {params} : BodyImplementation Leap.Host.Generated.sourceCall ({rhs}) :=\n  BodyImplementation.read (call := Leap.Host.Generated.sourceCall) {site_expr} ()")
         elif pattern.startswith("("):
             vs = " ".join(v.strip() for v in pattern[1:-1].split(","))
-            print(f"\ndef {ctor} {params} : ∀ {vs}, BodyImplementation ({rhs}) :=\n"
-                  f"  fun {vs} => BodyImplementation.read {site_expr} {pattern}")
+            print(f"\ndef {ctor} {params} : ∀ {vs}, BodyImplementation Leap.Host.Generated.sourceCall ({rhs}) :=\n"
+                  f"  fun {vs} => BodyImplementation.read (call := Leap.Host.Generated.sourceCall) {site_expr} {pattern}")
         else:
-            print(f"\ndef {ctor} {params} ({pattern} : Arg {site_expr}) : BodyImplementation ({rhs}) :=\n"
-                  f"  BodyImplementation.read {site_expr} {pattern}")
+            print(f"\ndef {ctor} {params} ({pattern} : Arg {site_expr}) : BodyImplementation Leap.Host.Generated.sourceCall ({rhs}) :=\n"
+                  f"  BodyImplementation.read (call := Leap.Host.Generated.sourceCall) {site_expr} {pattern}")
     print("\nend Leap.Host.Generated.Rule")
     # The write-back's reply is the back function an `onceLockGetMut` reply handed out, confined by the core check.
     print("\ncheck_host_rules Generated within @id Leap.Host.Generated.Site\n\ncheck_site_heads Generated except [Leap.Host.Generated.Site.onceLockGetMutBack]")
@@ -1045,7 +1045,7 @@ namespace Leap.Host.Occurrence
 open Aeneas Aeneas.Std Result Kernel Leap.Host.Generated
 
 /-- The core of a page cache's initializer closure at each kind and level. -/
-def onceLockInitCode : (k : PageRecordKind) → (l : OnceLockLevel) → l.Closure k → Body (l.Value k)
+def onceLockInitCode : (k : PageRecordKind) → (l : OnceLockLevel) → l.Closure k → Body Generated.signature (l.Value k)
 {init}
 
 /-- A resource leaf's code: it reads its own reply when it returns. -/

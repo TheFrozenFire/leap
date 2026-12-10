@@ -35,13 +35,13 @@ theorem reuse {T : Type} (x : alloc.vec.Vec T) (f : Std.Usize → Std.Usize → 
 -- A `lift` cannot drop the read of a sealed model stand-in.
 fails_closed "ype mismatch"
 example {T : Type} (v : alloc.vec.Vec T) (g : Std.Usize → Result Unit) :
-    BodyImplementation (alloc.vec.Vec.capacity alloc.alloc.Global v >>= g) :=
+    BodyImplementation Generated.sourceCall (alloc.vec.Vec.capacity alloc.alloc.Global v >>= g) :=
   BodyImplementation.lift (g (alloc.vec.Vec.len v))
 
 -- A `lift` cannot drop the read of a sealed generated stand-in.
 fails_closed "ype mismatch"
 example {T : Type} (guard : std.sync.poison.mutex.MutexGuard (storage.page_cache.Residents T)) :
-    BodyImplementation (storage.page_cache.unlock guard) :=
+    BodyImplementation Generated.sourceCall (storage.page_cache.unlock guard) :=
   BodyImplementation.lift (ok ())
 
 -- Two reads at equal arguments merged into one.
@@ -67,7 +67,7 @@ check_host_tree Generated fun (k : ArenaVector) (x : Arg (.vecCapacity k)) =>
 fails_closed "neither another core's recovery nor a casesOn"
 check_host_tree Generated fun (k : ArenaVector) (x : Arg (.vecCapacity k)) =>
   (⟨(Rule.vecCapacity k x).body, (Rule.vecCapacity k x).recovers⟩ :
-    BodyImplementation (alloc.vec.Vec.capacity alloc.alloc.Global x))
+    BodyImplementation Generated.sourceCall (alloc.vec.Vec.capacity alloc.alloc.Global x))
 
 -- The two reads, each reply used once.
 check_host_tree Generated fun (k : ArenaVector) (x : Arg (.vecCapacity k)) (f : Std.Usize → Std.Usize → Result Unit) =>
@@ -114,7 +114,7 @@ check_confined_term fun (k : PageRecordKind) (c : Arg (.onceLockGetMut k)) =>
 
 /-- A constant in the rules' namespace that the rules module does not declare (R3). -/
 public def _root_.Leap.Host.Generated.Rule.outsider {T : Type} (x : alloc.vec.Vec T) :
-    BodyImplementation (alloc.vec.Vec.capacity alloc.alloc.Global x) :=
+    BodyImplementation Generated.sourceCall (alloc.vec.Vec.capacity alloc.alloc.Global x) :=
   BodyImplementation.lift _
 
 fails_closed "not in LeapRefinement.Host.Generated.Rules"
@@ -129,7 +129,7 @@ check_host_tree Generated fun {T : Type} (x : alloc.vec.Vec T) =>
       (alloc.vec.Vec.capacity alloc.alloc.Global x)
       (congrFun (congrFun (congrFun alloc.vec.Vec.capacity.eq_source T) _) x).symm
       (BodyImplementation.lift (alloc.vec.Vec.capacity.source alloc.alloc.Global x)).recovers⟩ :
-    BodyImplementation (alloc.vec.Vec.capacity alloc.alloc.Global x))
+    BodyImplementation Generated.sourceCall (alloc.vec.Vec.capacity alloc.alloc.Global x))
 
 -- ... or merge two reads by an equation that needs no stand-in's.
 fails_closed "a case split on the indexed family"
@@ -140,7 +140,7 @@ check_host_tree Generated fun (k : ArenaVector) (x : Arg (.vecCapacity k)) (f : 
       (alloc.vec.Vec.capacity alloc.alloc.Global x >>= fun a => alloc.vec.Vec.capacity alloc.alloc.Global x >>= fun b => f a b)
       (merge x f).symm
       (BodyImplementation.bind (Rule.vecCapacity k x) fun a => BodyImplementation.lift (f a a)).recovers⟩ :
-    BodyImplementation (alloc.vec.Vec.capacity alloc.alloc.Global x >>= fun a =>
+    BodyImplementation Generated.sourceCall (alloc.vec.Vec.capacity alloc.alloc.Global x >>= fun a =>
       alloc.vec.Vec.capacity alloc.alloc.Global x >>= fun b => f a b))
 
 -- A case split on a proposition, binding a proof built from a stand-in's equation for a conditional's equation.
@@ -152,7 +152,7 @@ check_host_tree Generated fun {T : Type} (A : Type) (v : alloc.vec.Vec T) =>
       ⟨congrFun (congrFun (congrFun alloc.vec.Vec.capacity.eq_source T) A) v, trivial⟩
       (fun h _ => (BodyImplementation.of_eq (@if_pos _ (Classical.propDecidable _) h _ (ok ()) (ok ()))
         (BodyImplementation.lift (ok () : Result Unit))).recovers)⟩ :
-    BodyImplementation (@ite _ (alloc.vec.Vec.capacity A v = alloc.vec.Vec.capacity.source A v)
+    BodyImplementation Generated.sourceCall (@ite _ (alloc.vec.Vec.capacity A v = alloc.vec.Vec.capacity.source A v)
       (Classical.propDecidable _) (ok ()) (ok ())))
 
 -- A case split whose discriminant (a site call) is not its body's.
@@ -162,7 +162,7 @@ check_host_tree Generated fun {T : Type} (A : Type) (v : alloc.vec.Vec T) =>
     @Prod.casesOn (Result Std.Usize) Unit (fun _ => Leap.Host.Recovers (σ := Generated.signature) Generated.sourceCall (ok () : Result Unit) ((BodyImplementation.lift (ok () : Result Unit)).body.eval (BodyImplementation.lift (ok () : Result Unit)).body.entry))
       (alloc.vec.Vec.capacity A v, ())
       (fun _ _ => (BodyImplementation.lift (ok () : Result Unit)).recovers)⟩ :
-    BodyImplementation (ok () : Result Unit))
+    BodyImplementation Generated.sourceCall (ok () : Result Unit))
 
 /-- The sites of a host instance for the site-set controls: the vector capacities. -/
 inductive CapacitySite where
@@ -191,7 +191,7 @@ fails_closed "which is neither a site of Generated nor its own"
 check_sites_of Generated within CapacitySite.toSite at [readsThroughHelper]
 
 -- A family covered by an embedding that keeps its parameters.
-check_family_covered CapacitySite.toSite at Site.vecCapacity
+check_family_covered Generated CapacitySite.toSite at Site.vecCapacity
 
 /-- A host instance with one decoded-bytes site: a single member of the family. -/
 inductive OneKindSite where
@@ -202,7 +202,7 @@ def OneKindSite.toSite : OneKindSite → Site
 
 -- A family of which the embedding covers one member.
 fails_closed "does not cover the family"
-check_family_covered OneKindSite.toSite at Site.decodedBytes
+check_family_covered Generated OneKindSite.toSite at Site.decodedBytes
 
 -- A rule check outside the instance's rules module.
 fails_closed "but runs in"

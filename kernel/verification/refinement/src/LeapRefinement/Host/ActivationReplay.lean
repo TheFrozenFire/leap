@@ -14,7 +14,7 @@ def Saved.start {A p} (code : CodeTable A) (owner : Activation p) (parent : Opti
     (e : Entry A) : Saved code p :=
   ⟨owner, parent, e, .running (code e).body.entry⟩
 
-def FinishedFrom {α} (b : Body α) (frame : CursorState b.Frame) (events : List BindEvent) (value : α) : Prop :=
+def FinishedFrom {α} (b : Body Generated.signature α) (frame : CursorState b.Frame) (events : List BindEvent) (value : α) : Prop :=
   ∃ f, BodyPrefix b frame events (.running f) ∧ b.next f = .done value
 
 /-- This projection tracks the call stack of the selected lane. Cell events

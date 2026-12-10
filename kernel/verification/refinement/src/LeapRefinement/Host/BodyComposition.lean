@@ -10,7 +10,9 @@ open Aeneas Aeneas.Std Result Leap.Refinement.Fixpoint
 
 namespace Leap.Host.Occurrence
 
-abbrev Body.lift {α : Type} (value : Result α) : Body α where
+variable {σ : Signature} {call : (k : σ.Site) → σ.Arg k → Result (σ.Reply k)}
+
+abbrev Body.lift {α : Type} (value : Result α) : Body σ α where
   Frame := Unit
   entry := ()
   next := fun _ =>
@@ -19,15 +21,15 @@ abbrev Body.lift {α : Type} (value : Result α) : Body α where
     | .vis (.fail error) _ => .fail error
     | .div => .diverge
 
-abbrev Body.read (k : Generated.Site) (arg : Generated.Arg k) : Body (Generated.Reply k) where
-  Frame := Option (Generated.Reply k)
+abbrev Body.read (k : σ.Site) (arg : σ.Arg k) : Body σ (σ.Reply k) where
+  Frame := Option (σ.Reply k)
   entry := none
   next
     | none => .read k arg some
     | some value => .done value
 
-def Next.translate {F G α β : Type} (frame : F → G) (value : α → Next G β) :
-    Next F α → Next G β
+def Next.translate {F G α β : Type} (frame : F → G) (value : α → Next σ G β) :
+    Next σ F α → Next σ G β
   | .reduce next => .reduce (frame next)
   | .read k arg resume => .read k arg (frame ∘ resume)
   | .done out => value out
@@ -36,7 +38,7 @@ def Next.translate {F G α β : Type} (frame : F → G) (value : α → Next G �
   | .unwind error => .unwind error
   | .abort error => .abort error
 
-def Body.bind {α β : Type} (first : Body α) (next : α → Body β) : Body β where
+def Body.bind {α β : Type} (first : Body σ α) (next : α → Body σ β) : Body σ β where
   Frame := Sum first.Frame ((value : α) × (next value).Frame)
   entry := .inl first.entry
   next
@@ -44,7 +46,7 @@ def Body.bind {α β : Type} (first : Body α) (next : α → Body β) : Body β
     | .inr ⟨value, frame⟩ => ((next value).next frame).translate (fun step => .inr ⟨value, step⟩) .done
 
 theorem Body.lift_eval {α : Type} (value : Result α) :
-    (Body.lift value).eval () = liftCore (σ := Generated.signature) value := by
+    (Body.lift value).eval () = liftCore (σ := σ) value := by
   funext q
   cases value using Result.cases with
   | ret out =>
@@ -68,38 +70,38 @@ theorem Body.lift_eval {α : Type} (value : Result α) :
     rw [repeatCore.eq_def]
     simp [Body.lift, Body.step, bind_div, liftCore]
 
-theorem Body.read_eval (k : Generated.Site) (arg : Generated.Arg k) :
-    (Body.read k arg).eval none = takeReply (σ := Generated.signature) k arg := by
+theorem Body.read_eval (k : σ.Site) (arg : σ.Arg k) :
+    (Body.read k arg).eval none = takeReply (σ := σ) k arg := by
   funext q
   change repeatCore (Body.read k arg).step none q = _
   rw [repeatCore.eq_def]
-  change Std.bind (Std.bind (takeReply (σ := Generated.signature) k arg q) _) _ = _
+  change Std.bind (Std.bind (takeReply (σ := σ) k arg q) _) _ = _
   rw [Std.bind_assoc]
   calc
-    _ = Std.bind (takeReply (σ := Generated.signature) k arg q) Result.ok := by
-      apply congrArg (Std.bind (takeReply (σ := Generated.signature) k arg q))
+    _ = Std.bind (takeReply (σ := σ) k arg q) Result.ok := by
+      apply congrArg (Std.bind (takeReply (σ := σ) k arg q))
       funext ⟨reply, rest⟩
-      change Std.bind (ok ((.inr (some reply) : Sum (Generated.Reply k) (Option (Generated.Reply k))), rest)) _ = _
+      change Std.bind (ok ((.inr (some reply) : Sum (σ.Reply k) (Option (σ.Reply k))), rest)) _ = _
       rw [bind_ok]
       change repeatCore (Body.read k arg).step (some reply) rest = _
       rw [repeatCore.eq_def]
       simp [Body.read, Body.step, pureCore, bind_ok]
     _ = _ := Aeneas.Std.bind_pure _
 
-private abbrev BindFrame {α β : Type} (b : Body α) (g : α → Body β) := (b.bind g).Frame
+private abbrev BindFrame {α β : Type} (b : Body σ α) (g : α → Body σ β) := (b.bind g).Frame
 
-private def moveFirst {α β : Type} {b : Body α} (g : α → Body β) :
+private def moveFirst {α β : Type} {b : Body σ α} (g : α → Body σ β) :
     Sum α b.Frame → BindFrame b g
   | .inl a => .inr ⟨a, (g a).entry⟩
   | .inr f => .inl f
 
-private def moveNext {α β : Type} {b : Body α} (g : α → Body β) (a : α) :
+private def moveNext {α β : Type} {b : Body σ α} (g : α → Body σ β) (a : α) :
     Sum β (g a).Frame → Sum β (BindFrame b g)
   | .inl value => .inl value
   | .inr frame => .inr (.inr ⟨a, frame⟩)
 
-private theorem bind_step_first {α β : Type} (b : Body α) (g : α → Body β) (frame : b.Frame)
-    (q : Cursor Generated.signature) :
+private theorem bind_step_first {α β : Type} (b : Body σ α) (g : α → Body σ β) (frame : b.Frame)
+    (q : Cursor σ) :
     (b.bind g).step (.inl frame) q = (do
       let (op, rest) ← b.step frame q
       ok (.inr (moveFirst g op), rest)) := by
@@ -107,15 +109,15 @@ private theorem bind_step_first {α β : Type} (b : Body α) (g : α → Body β
   dsimp only
   cases b.next frame <;> simp [Next.translate, moveFirst, pureCore, bindCore, bind_ok, Function.comp_def]
   case read k arg resume =>
-    apply congrArg (Std.bind (takeReply (σ := Generated.signature) k arg q))
+    apply congrArg (Std.bind (takeReply (σ := σ) k arg q))
     funext ⟨reply, rest⟩
     dsimp only [BindFrame, Body.bind]
     change _ = Std.bind (ok _) _
     rw [bind_ok]
     rfl
 
-private theorem bind_step_next {α β : Type} (b : Body α) (g : α → Body β) (a : α) (frame : (g a).Frame)
-    (q : Cursor Generated.signature) :
+private theorem bind_step_next {α β : Type} (b : Body σ α) (g : α → Body σ β) (a : α) (frame : (g a).Frame)
+    (q : Cursor σ) :
     (b.bind g).step (.inr ⟨a, frame⟩) q = (do
       let (op, rest) ← (g a).step frame q
       ok (moveNext g a op, rest)) := by
@@ -124,27 +126,27 @@ private theorem bind_step_next {α β : Type} (b : Body α) (g : α → Body β)
   cases (g a).next frame <;>
     (simp [Next.translate, moveNext, pureCore, bindCore, bind_ok, Function.comp_def]; try rfl)
   case read k arg resume =>
-    apply congrArg (Std.bind (takeReply (σ := Generated.signature) k arg q))
+    apply congrArg (Std.bind (takeReply (σ := σ) k arg q))
     funext ⟨reply, rest⟩
     dsimp only [BindFrame, Body.bind]
     change _ = Std.bind (ok _) _
     rw [bind_ok]
     rfl
 
-private inductive Returns {α : Type} (b : Body α) :
-    b.Frame → Cursor Generated.signature → α → Cursor Generated.signature → Prop where
+private inductive Returns {α : Type} (b : Body σ α) :
+    b.Frame → Cursor σ → α → Cursor σ → Prop where
   | done {frame q a rest} (step : b.step frame q = ok (.inl a, rest)) : Returns b frame q a rest
   | more {frame next q mid a rest} (step : b.step frame q = ok (.inr next, mid))
       (later : Returns b next mid a rest) : Returns b frame q a rest
 
-private theorem Returns.eval {α : Type} {b : Body α} {frame : b.Frame}
-    {q rest : Cursor Generated.signature} {a : α}
+private theorem Returns.eval {α : Type} {b : Body σ α} {frame : b.Frame}
+    {q rest : Cursor σ} {a : α}
     (run : Returns b frame q a rest) : b.eval frame q = ok (a, rest) := by
   induction run with
   | done step => unfold Body.eval; rw [repeatCore, step, bind_ok]; rfl
   | more step _ ih => unfold Body.eval; rw [repeatCore, step, bind_ok]; exact ih
 
-private theorem eval_returns {α : Type} (b : Body α) :
+private theorem eval_returns {α : Type} (b : Body σ α) :
     ∀ frame q a rest, b.eval frame q = ok (a, rest) → Returns b frame q a rest := by
   unfold Body.eval
   partial_induct repeatCore
@@ -158,7 +160,7 @@ private theorem eval_returns {α : Type} (b : Body α) :
 def cursorEvents (q : Cursor Generated.signature) : List BindEvent :=
   q.flatMap fun r => [.enter r.ticket r.site r.arg, .leave r]
 
-private theorem Returns.to_prefix {α : Type} {b : Body α} {frame : b.Frame}
+private theorem Returns.to_prefix {α : Type} {b : Body Generated.signature α} {frame : b.Frame}
     {q rest : Cursor Generated.signature} {value : α} (run : Returns b frame q value rest) :
     ∃ used last, q = used ++ rest ∧
       BodyPrefix b (.running frame) (cursorEvents used) (.running last) ∧ b.next last = .done value := by
@@ -194,31 +196,31 @@ private theorem Returns.to_prefix {α : Type} {b : Body α} {frame : b.Frame}
     | done _ => simp [Body.step, shape, pureCore] at step
     | fail _ | diverge | unwind _ | abort _ => simp [Body.step, shape] at step
 
-theorem Body.finished_of_eval {α : Type} {b : Body α} {q : Cursor Generated.signature}
+theorem Body.finished_of_eval {α : Type} {b : Body Generated.signature α} {q : Cursor Generated.signature}
     {value : α} (run : b.eval b.entry q = Result.ok (value, [])) :
     b.finished (cursorEvents q) value := by
   obtain ⟨used, last, span, prefixRun, final⟩ := (eval_returns b _ _ _ _ run).to_prefix
   rw [span, List.append_nil]
   exact ⟨last, prefixRun, final⟩
 
-private theorem Returns.in_next {α β : Type} {b : Body α} {g : α → Body β} {a : α}
-    {frame : (g a).Frame} {q rest : Cursor Generated.signature} {value : β}
+private theorem Returns.in_next {α β : Type} {b : Body σ α} {g : α → Body σ β} {a : α}
+    {frame : (g a).Frame} {q rest : Cursor σ} {value : β}
     (run : Returns (g a) frame q value rest) :
     Returns (b.bind g) (.inr ⟨a, frame⟩) q value rest := by
   induction run with
   | done step => exact .done (by rw [bind_step_next, step, bind_ok]; rfl)
   | more step _ ih => exact .more (by rw [bind_step_next, step, bind_ok]; rfl) ih
 
-private theorem Returns.in_first {α β : Type} {b : Body α} {g : α → Body β} {frame : b.Frame}
-    {q mid rest : Cursor Generated.signature} {a : α} {value : β}
+private theorem Returns.in_first {α β : Type} {b : Body σ α} {g : α → Body σ β} {frame : b.Frame}
+    {q mid rest : Cursor σ} {a : α} {value : β}
     (left : Returns b frame q a mid) (right : Returns (g a) (g a).entry mid value rest) :
     Returns (b.bind g) (.inl frame) q value rest := by
   induction left with
   | done step => exact .more (by rw [bind_step_first, step, bind_ok]; rfl) right.in_next
   | more step _ ih => exact .more (by rw [bind_step_first, step, bind_ok]; rfl) (ih right)
 
-private theorem Returns.split_bind {α β : Type} {b : Body α} {g : α → Body β}
-    {frame : BindFrame b g} {q rest : Cursor Generated.signature} {value : β}
+private theorem Returns.split_bind {α β : Type} {b : Body σ α} {g : α → Body σ β}
+    {frame : BindFrame b g} {q rest : Cursor σ} {value : β}
     (run : Returns (b.bind g) frame q value rest) :
     match frame with
     | .inl f => ∃ a mid, Returns b f q a mid ∧ Returns (g a) (g a).entry mid value rest
@@ -262,8 +264,8 @@ private theorem Returns.split_bind {α β : Type} {b : Body α} {g : α → Body
 
 /-- Returning a composed body agrees with the consuming core bind, including
 the intermediate cursor and the exact unused suffix. -/
-theorem Body.bind_eval_ok_iff {α β : Type} (b : Body α) (g : α → Body β)
-    {q rest : Cursor Generated.signature} {value : β} :
+theorem Body.bind_eval_ok_iff {α β : Type} (b : Body σ α) (g : α → Body σ β)
+    {q rest : Cursor σ} {value : β} :
     (b.bind g).eval (b.bind g).entry q = ok (value, rest) ↔
       bindCore (b.eval b.entry) (fun a => (g a).eval (g a).entry) q = ok (value, rest) := by
   constructor
@@ -277,7 +279,7 @@ theorem Body.bind_eval_ok_iff {α β : Type} (b : Body α) (g : α → Body β)
 
 /-- The typed body and consuming equation return the same value and suffix
 on each successful execution. -/
-def Body.MatchesCore {α : Type} (b : Body α) (core : Core Generated.signature α) : Prop :=
+def Body.MatchesCore {α : Type} (b : Body σ α) (core : Core σ α) : Prop :=
   ∀ q value rest, b.eval b.entry q = ok (value, rest) ↔ core q = ok (value, rest)
 
 theorem Body.MatchesCore.lift {α : Type} (value : Result α) :
@@ -285,13 +287,13 @@ theorem Body.MatchesCore.lift {α : Type} (value : Result α) :
   intro q out rest
   rw [Body.lift_eval]
 
-theorem Body.MatchesCore.read (k : Generated.Site) (arg : Generated.Arg k) :
-    (Body.read k arg).MatchesCore (takeReply (σ := Generated.signature) k arg) := by
+theorem Body.MatchesCore.read (k : σ.Site) (arg : σ.Arg k) :
+    (Body.read k arg).MatchesCore (takeReply (σ := σ) k arg) := by
   intro q out rest
   rw [Body.read_eval]
 
-theorem Body.MatchesCore.bind {α β : Type} {first : Body α} {next : α → Body β}
-    {left : Core Generated.signature α} {right : α → Core Generated.signature β}
+theorem Body.MatchesCore.bind {α β : Type} {first : Body σ α} {next : α → Body σ β}
+    {left : Core σ α} {right : α → Core σ β}
     (firstCore : first.MatchesCore left) (nextCore : ∀ a, (next a).MatchesCore (right a)) :
     (first.bind next).MatchesCore (bindCore left right) := by
   intro q value rest
@@ -307,7 +309,7 @@ theorem Body.MatchesCore.bind {α β : Type} {first : Body α} {next : α → Bo
     exact (nextCore a mid value rest).mpr tail
 
 /-- Each iteration retains the state it started from and the current frame of that round. -/
-def Body.iterate {S R : Type} (round : S → Body (Sum R S)) (start : S) : Body R where
+def Body.iterate {S R : Type} (round : S → Body σ (Sum R S)) (start : S) : Body σ R where
   Frame := (s : S) × (round s).Frame
   entry := ⟨start, (round start).entry⟩
   next := fun ⟨s, f⟩ =>
@@ -315,14 +317,14 @@ def Body.iterate {S R : Type} (round : S → Body (Sum R S)) (start : S) : Body 
       | .inl out => .done out
       | .inr next => .reduce ⟨next, (round next).entry⟩
 
-private def iterMove {S R : Type} (round : S → Body (Sum R S)) (s : S) :
+private def iterMove {S R : Type} (round : S → Body σ (Sum R S)) (s : S) :
     Sum (Sum R S) (round s).Frame → Sum R ((t : S) × (round t).Frame)
   | .inl (.inl out) => .inl out
   | .inl (.inr next) => .inr ⟨next, (round next).entry⟩
   | .inr f => .inr ⟨s, f⟩
 
-private theorem iterate_step {S R : Type} (round : S → Body (Sum R S)) (start s : S)
-    (f : (round s).Frame) (q : Cursor Generated.signature) :
+private theorem iterate_step {S R : Type} (round : S → Body σ (Sum R S)) (start s : S)
+    (f : (round s).Frame) (q : Cursor σ) :
     (Body.iterate round start).step ⟨s, f⟩ q = (do
       let (op, rest) ← (round s).step f q
       ok (iterMove round s op, rest)) := by
@@ -330,14 +332,14 @@ private theorem iterate_step {S R : Type} (round : S → Body (Sum R S)) (start 
   dsimp only
   cases (round s).next f <;> simp [Next.translate, iterMove, pureCore, bindCore, bind_ok, Function.comp_def]
   case read k arg resume =>
-    apply congrArg (Std.bind (takeReply (σ := Generated.signature) k arg q))
+    apply congrArg (Std.bind (takeReply (σ := σ) k arg q))
     funext ⟨v, rest⟩
     change _ = Std.bind (ok _) _
     rw [bind_ok]
     rfl
   case done action => cases action <;> rfl
 
-private theorem Returns.iterate_round {S R : Type} (round : S → Body (Sum R S)) (start s : S)
+private theorem Returns.iterate_round {S R : Type} (round : S → Body σ (Sum R S)) (start s : S)
     {f : (round s).Frame} {q mid rest} {action : Sum R S} {out : R}
     (first : Returns (round s) f q action mid)
     (later : match action with
@@ -356,8 +358,8 @@ private theorem Returns.iterate_round {S R : Type} (round : S → Body (Sum R S)
     apply Returns.more (by rw [iterate_step, step, bind_ok]; rfl)
     cases action <;> exact ih later
 
-private theorem Returns.iterate_split {S R : Type} (round : S → Body (Sum R S)) (start : S)
-    (core : S → Core Generated.signature (Sum R S)) (agrees : ∀ s, (round s).MatchesCore (core s))
+private theorem Returns.iterate_split {S R : Type} (round : S → Body σ (Sum R S)) (start : S)
+    (core : S → Core σ (Sum R S)) (agrees : ∀ s, (round s).MatchesCore (core s))
     {pair : (Body.iterate round start).Frame} {q out rest}
     (run : Returns (Body.iterate round start) pair q out rest) :
     ∃ action mid, Returns (round pair.1) pair.2 q action mid ∧
@@ -397,8 +399,8 @@ private theorem Returns.iterate_split {S R : Type} (round : S → Body (Sum R S)
         rw [repeatCore, (agrees state _ _ _).1 later.eval, bind_ok]
         exact finish
 
-theorem Body.MatchesCore.iterate {S R : Type} {round : S → Body (Sum R S)}
-    {core : S → Core Generated.signature (Sum R S)} (agrees : ∀ s, (round s).MatchesCore (core s))
+theorem Body.MatchesCore.iterate {S R : Type} {round : S → Body σ (Sum R S)}
+    {core : S → Core σ (Sum R S)} (agrees : ∀ s, (round s).MatchesCore (core s))
     (start : S) : (Body.iterate round start).MatchesCore (repeatCore core start) := by
   intro q out rest
   constructor
@@ -418,50 +420,51 @@ theorem Body.MatchesCore.iterate {S R : Type} {round : S → Body (Sum R S)}
     | inr next => exact ih next mid out rest later
 
 /-- A body whose own execution recovers the source on each successful run. -/
-theorem RecoversOn.of_matches {P : ReplyAt Generated.signature → Prop} {α : Type} {original : Result α}
-    {b : Body α} {core : Core Generated.signature α} (agrees : b.MatchesCore core) (h : RecoversOn P original core) :
+theorem RecoversOn.of_matches {P : ReplyAt σ → Prop} {α : Type} {original : Result α}
+    {b : Body σ α} {core : Core σ α} (agrees : b.MatchesCore core) (h : RecoversOn P original core) :
     RecoversOn P original (b.eval b.entry) :=
   fun q x rest run => h q x rest ((agrees q x rest).1 run)
 
 /-- A typed program that retains its suspended frames, whose execution recovers the compiled source expression.
 Its consuming equation is the program's own execution. -/
-structure BodyImplementation {α : Type} (original : Result α) where
-  body : Body α
-  recovers : Recovers (σ := Generated.signature) Generated.sourceCall original (body.eval body.entry)
+structure BodyImplementation (call : (k : σ.Site) → σ.Arg k → Result (σ.Reply k)) {α : Type}
+    (original : Result α) where
+  body : Body σ α
+  recovers : Recovers (σ := σ) call original (body.eval body.entry)
 
 /-- The consuming equation of a body: its execution. -/
-noncomputable def BodyImplementation.implementation {α : Type} {original : Result α} (b : BodyImplementation original) :
-    Implementation (σ := Generated.signature) Generated.sourceCall original :=
+noncomputable def BodyImplementation.implementation {α : Type} {original : Result α} (b : BodyImplementation call original) :
+    Implementation (σ := σ) call original :=
   ⟨b.body.eval b.body.entry, b.recovers⟩
 
-theorem BodyImplementation.agrees {α : Type} {original : Result α} (b : BodyImplementation original) :
+theorem BodyImplementation.agrees {α : Type} {original : Result α} (b : BodyImplementation call original) :
     b.body.MatchesCore b.implementation.core :=
   fun _ _ _ => Iff.rfl
 
-noncomputable def BodyImplementation.lift {α : Type} (original : Result α) : BodyImplementation original :=
+noncomputable def BodyImplementation.lift {α : Type} (original : Result α) : BodyImplementation call original :=
   ⟨Body.lift original, RecoversOn.of_matches (.lift original) (Recovers.liftCore original)⟩
 
-noncomputable def BodyImplementation.read (site : Generated.Site) (arg : Generated.Arg site) :
-    BodyImplementation (Generated.sourceCall site arg) :=
+noncomputable def BodyImplementation.read (site : σ.Site) (arg : σ.Arg site) :
+    BodyImplementation call (call site arg) :=
   ⟨Body.read site arg, RecoversOn.of_matches (.read site arg)
-    (Implementation.read (σ := Generated.signature) (call := Generated.sourceCall) site arg).recovers⟩
+    (Implementation.read (σ := σ) (call := call) site arg).recovers⟩
 
 noncomputable def BodyImplementation.bind {α β : Type} {first : Result α} {next : α → Result β}
-    (f : BodyImplementation first) (g : ∀ a, BodyImplementation (next a)) :
-    BodyImplementation (first >>= next) :=
+    (f : BodyImplementation call first) (g : ∀ a, BodyImplementation call (next a)) :
+    BodyImplementation call (first >>= next) :=
   ⟨f.body.bind (fun a => (g a).body),
     RecoversOn.of_matches (f.agrees.bind (fun a => (g a).agrees))
       (Recovers.bind f.recovers (fun a => (g a).recovers))⟩
 
 noncomputable def BodyImplementation.of_eq {α : Type} {o₁ o₂ : Result α} (h : o₁ = o₂)
-    (b : BodyImplementation o₂) : BodyImplementation o₁ :=
+    (b : BodyImplementation call o₂) : BodyImplementation call o₁ :=
   ⟨b.body, h ▸ b.recovers⟩
 
 /-- Compile repeated rounds when the extracted loop and the rounds have the same returns. -/
 noncomputable def BodyImplementation.iterate {S R : Type} {step : S → Result (Sum R S)}
-    (round : ∀ s, BodyImplementation (step s)) (start : S) {original : Result R}
+    (round : ∀ s, BodyImplementation call (step s)) (start : S) {original : Result R}
     (returns : ∀ out, original = ok out ↔ repeatSource step start = ok out) :
-    BodyImplementation original := by
+    BodyImplementation call original := by
   let body := Body.iterate (fun s => (round s).body) start
   have hrec := repeat_recovers (fun s => (round s).recovers) start
   have agrees := Body.MatchesCore.iterate (fun s => (round s).agrees) start
@@ -470,8 +473,8 @@ noncomputable def BodyImplementation.iterate {S R : Type} {step : S → Result (
   exact ⟨used, consumed, fun m => (returns out).2 (recover m)⟩
 
 /-- A conditional's body recovers the source when each branch's body does. -/
-theorem Body.dite_recovers {P : ReplyAt Generated.signature → Prop} {c : Prop} (inst : Decidable c) {α : Type}
-    {original : Result α} {b₁ : c → Body α} {b₂ : ¬c → Body α}
+theorem Body.dite_recovers {P : ReplyAt σ → Prop} {c : Prop} (inst : Decidable c) {α : Type}
+    {original : Result α} {b₁ : c → Body σ α} {b₂ : ¬c → Body σ α}
     (r₁ : ∀ h, RecoversOn P original ((b₁ h).eval (b₁ h).entry))
     (r₂ : ∀ h, RecoversOn P original ((b₂ h).eval (b₂ h).entry)) :
     RecoversOn P original ((@dite _ c inst b₁ b₂).eval (@dite _ c inst b₁ b₂).entry) := by
@@ -481,7 +484,7 @@ theorem Body.dite_recovers {P : ReplyAt Generated.signature → Prop} {c : Prop}
 
 /-- A conditional whose branches implement the same source: its body is the conditional of their bodies. -/
 noncomputable def BodyImplementation.dite {α : Type} {original : Result α} (c : Prop) (inst : Decidable c)
-    (t : c → BodyImplementation original) (e : ¬c → BodyImplementation original) : BodyImplementation original :=
+    (t : c → BodyImplementation call original) (e : ¬c → BodyImplementation call original) : BodyImplementation call original :=
   ⟨@_root_.dite _ c inst (fun h => (t h).body) (fun h => (e h).body),
     Body.dite_recovers inst (fun h => (t h).recovers) (fun h => (e h).recovers)⟩
 
@@ -490,9 +493,9 @@ noncomputable def BodyImplementation.dite {α : Type} {original : Result α} (c 
 /-- One local step inside a recursive group indexed by `I`: all `Next` transitions plus a
 group-internal call `.call j arg resume` that suspends the caller's frame until member `j`
 returns `Out j`. -/
-inductive MNext (I : Type) (In Out : I → Type) (Frame Output : Type) where
+inductive MNext (σ : Signature) (I : Type) (In Out : I → Type) (Frame Output : Type) where
   | reduce (frame : Frame)
-  | read (site : Generated.Site) (arg : Generated.Arg site) (resume : Generated.Reply site → Frame)
+  | read (site : σ.Site) (arg : σ.Arg site) (resume : σ.Reply site → Frame)
   | call (j : I) (arg : In j) (resume : Out j → Frame)
   | done (value : Output)
   | fail (error : Aeneas.Std.Error)
@@ -501,14 +504,14 @@ inductive MNext (I : Type) (In Out : I → Type) (Frame Output : Type) where
   | abort (error : Aeneas.Std.Error)
 
 /-- A local transition system for one expression inside a recursive group `(I, In, Out)`. -/
-structure MBody (I : Type) (In Out : I → Type) (Output : Type) where
+structure MBody (σ : Signature) (I : Type) (In Out : I → Type) (Output : Type) where
   Frame : Type
   entry : Frame
-  next : Frame → MNext I In Out Frame Output
+  next : Frame → MNext σ I In Out Frame Output
 
 def MNext.translate {I : Type} {In Out : I → Type} {F G α β : Type}
-    (mapFrame : F → G) (mapDone : α → MNext I In Out G β) :
-    MNext I In Out F α → MNext I In Out G β
+    (mapFrame : F → G) (mapDone : α → MNext σ I In Out G β) :
+    MNext σ I In Out F α → MNext σ I In Out G β
   | .reduce f => .reduce (mapFrame f)
   | .read site arg resume => .read site arg (mapFrame ∘ resume)
   | .call j arg resume => .call j arg (mapFrame ∘ resume)
@@ -519,7 +522,7 @@ def MNext.translate {I : Type} {In Out : I → Type} {F G α β : Type}
   | .abort e => .abort e
 
 def Next.toMNext {I : Type} {In Out : I → Type} {F α : Type} :
-    Next F α → MNext I In Out F α
+    Next σ F α → MNext σ I In Out F α
   | .reduce f => .reduce f
   | .read site arg resume => .read site arg resume
   | .done v => .done v
@@ -528,22 +531,22 @@ def Next.toMNext {I : Type} {In Out : I → Type} {F α : Type} :
   | .unwind e => .unwind e
   | .abort e => .abort e
 
-/-- Embed any already-compiled `Body α` (non-recursive or earlier SCC) into a local `MBody`. -/
-def MBody.ofBody {I : Type} {In Out : I → Type} {α : Type} (b : Body α) : MBody I In Out α where
+/-- Embed any already-compiled `Body σ α` (non-recursive or earlier SCC) into a local `MBody`. -/
+def MBody.ofBody {I : Type} {In Out : I → Type} {α : Type} (b : Body σ α) : MBody σ I In Out α where
   Frame := b.Frame
   entry := b.entry
   next f := (b.next f).toMNext
 
 def MBody.lift {I : Type} {In Out : I → Type} {α : Type} (original : Result α) :
-    MBody I In Out α :=
+    MBody σ I In Out α :=
   MBody.ofBody (Body.lift original)
 
-def MBody.read {I : Type} {In Out : I → Type} (site : Generated.Site) (arg : Generated.Arg site) :
-    MBody I In Out (Generated.Reply site) :=
+def MBody.read {I : Type} {In Out : I → Type} (site : σ.Site) (arg : σ.Arg site) :
+    MBody σ I In Out (σ.Reply site) :=
   MBody.ofBody (Body.read site arg)
 
 /-- One group-internal recursive or mutual call to member `j` with argument `arg`. -/
-def MBody.call {I : Type} {In Out : I → Type} (j : I) (arg : In j) : MBody I In Out (Out j) where
+def MBody.call {I : Type} {In Out : I → Type} (j : I) (arg : In j) : MBody σ I In Out (Out j) where
   Frame := Option (Out j)
   entry := none
   next
@@ -552,7 +555,7 @@ def MBody.call {I : Type} {In Out : I → Type} (j : I) (arg : In j) : MBody I I
 
 /-- Sequential composition of local `MBody` programs. -/
 def MBody.bind {I : Type} {In Out : I → Type} {α β : Type}
-    (b : MBody I In Out α) (g : α → MBody I In Out β) : MBody I In Out β where
+    (b : MBody σ I In Out α) (g : α → MBody σ I In Out β) : MBody σ I In Out β where
   Frame := Sum b.Frame (Σ a : α, (g a).Frame)
   entry := .inl b.entry
   next
@@ -562,7 +565,7 @@ def MBody.bind {I : Type} {In Out : I → Type} {α β : Type}
 /-- Explicit `Type 0` continuation stack waiting for member `cur` to return `Out cur`,
 eventually delivering `Out i₀` to the top-level caller. -/
 inductive Cont {I : Type} {In Out : I → Type}
-    (bodies : ∀ i, In i → MBody I In Out (Out i)) (i₀ : I) : I → Type where
+    (bodies : ∀ i, In i → MBody σ I In Out (Out i)) (i₀ : I) : I → Type where
   | nil : Cont bodies i₀ i₀
   | cons {caller callee : I} {arg : In caller}
       (resume : Out callee → (bodies caller arg).Frame)
@@ -571,16 +574,16 @@ inductive Cont {I : Type} {In Out : I → Type}
 /-- A suspended call stack of the recursive group: active member `cur`, its argument `arg`,
 its current local frame `frame`, and the continuation stack `cont` above it. -/
 structure CallFrame {I : Type} {In Out : I → Type}
-    (bodies : ∀ i, In i → MBody I In Out (Out i)) (i₀ : I) : Type where
+    (bodies : ∀ i, In i → MBody σ I In Out (Out i)) (i₀ : I) : Type where
   cur : I
   arg : In cur
   frame : (bodies cur arg).Frame
   cont : Cont bodies i₀ cur
 
 /-- Compile a recursive or mutually recursive group of local `MBody` programs into a standard
-`Body (Out i₀)` with an explicit `Type 0` call stack. -/
+`Body σ (Out i₀)` with an explicit `Type 0` call stack. -/
 def Body.mutual {I : Type} {In Out : I → Type}
-    (bodies : ∀ i, In i → MBody I In Out (Out i)) (i₀ : I) (x₀ : In i₀) : Body (Out i₀) where
+    (bodies : ∀ i, In i → MBody σ I In Out (Out i)) (i₀ : I) (x₀ : In i₀) : Body σ (Out i₀) where
   Frame := CallFrame bodies i₀
   entry := ⟨i₀, x₀, (bodies i₀ x₀).entry, .nil⟩
   next
@@ -600,8 +603,8 @@ def Body.mutual {I : Type} {In Out : I → Type}
 
 /-- Single-step semantics of a local `MBody` given an oracle `callCore` for group-internal calls. -/
 noncomputable def MBody.stepWith {I : Type} {In Out : I → Type} {α : Type}
-    (callCore : ∀ i, In i → Core Generated.signature (Out i))
-    (m : MBody I In Out α) (f : m.Frame) : Core Generated.signature (Sum α m.Frame) :=
+    (callCore : ∀ i, In i → Core σ (Out i))
+    (m : MBody σ I In Out α) (f : m.Frame) : Core σ (Sum α m.Frame) :=
   match m.next f with
   | .reduce f' => pureCore (.inr f')
   | .read site arg resume => bindCore (takeReply site arg) fun r => pureCore (.inr (resume r))
@@ -612,54 +615,54 @@ noncomputable def MBody.stepWith {I : Type} {In Out : I → Type} {α : Type}
 
 /-- Evaluating a local `MBody` against an oracle `callCore` for group-internal calls. -/
 noncomputable def MBody.evalWith {I : Type} {In Out : I → Type} {α : Type}
-    (callCore : ∀ i, In i → Core Generated.signature (Out i))
-    (m : MBody I In Out α) (f : m.Frame := m.entry) : Core Generated.signature α :=
+    (callCore : ∀ i, In i → Core σ (Out i))
+    (m : MBody σ I In Out α) (f : m.Frame := m.entry) : Core σ α :=
   repeatCore (m.stepWith callCore) f
 
-/-- Local recovery of `m : MBody I In Out α` for `original : Result α` under per-reply predicate
+/-- Local recovery of `m : MBody σ I In Out α` for `original : Result α` under per-reply predicate
 `P`, parametric in any oracle `callCore` that recovers `target` under `P`.
-Specializes to `Recovers` at `P := fun r => Generated.sourceCall r.site r.arg = ok r.val`, and
+Specializes to `Recovers` at `P := fun r => call r.site r.arg = ok r.val`, and
 to contract-indexed body transfer at `P := SiteContractOK`. -/
 def MBodyRecovers {I : Type} {In Out : I → Type}
-    (P : ReplyAt Generated.signature → Prop)
+    (P : ReplyAt σ → Prop)
     (target : ∀ i, In i → Result (Out i))
-    {α : Type} (original : Result α) (m : MBody I In Out α) : Prop :=
-  ∀ (callCore : ∀ i, In i → Core Generated.signature (Out i)),
+    {α : Type} (original : Result α) (m : MBody σ I In Out α) : Prop :=
+  ∀ (callCore : ∀ i, In i → Core σ (Out i)),
     (∀ i x, RecoversOn P (target i x) (callCore i x)) →
     RecoversOn P original (m.evalWith callCore)
 
-theorem Body.MatchesCore.eval_self {α : Type} (b : Body α) : b.MatchesCore (b.eval b.entry) :=
+theorem Body.MatchesCore.eval_self {α : Type} (b : Body σ α) : b.MatchesCore (b.eval b.entry) :=
   fun _ _ _ => Iff.rfl
 
 /-! #### Counted runs, local steps and the call-stack machine's steps -/
 
 /-- Returning runs of a step function, with their number of non-final steps. -/
-private inductive RunsN {F α : Type} (step : F → Core Generated.signature (Sum α F)) :
-    F → Cursor Generated.signature → α → Cursor Generated.signature → Nat → Prop where
+private inductive RunsN {F α : Type} (step : F → Core σ (Sum α F)) :
+    F → Cursor σ → α → Cursor σ → Nat → Prop where
   | done {f q a rest} (h : step f q = ok (.inl a, rest)) : RunsN step f q a rest 0
   | more {f g q mid a rest n} (h : step f q = ok (.inr g, mid)) (tail : RunsN step g mid a rest n) :
       RunsN step f q a rest (n + 1)
 
-private theorem repeat_done {F α : Type} {step : F → Core Generated.signature (Sum α F)}
-    {f : F} {q rest : Cursor Generated.signature} {a : α}
+private theorem repeat_done {F α : Type} {step : F → Core σ (Sum α F)}
+    {f : F} {q rest : Cursor σ} {a : α}
     (h : step f q = ok (.inl a, rest)) : repeatCore step f q = ok (a, rest) := by
   rw [repeatCore, h, bind_ok]
   rfl
 
-private theorem repeat_more {F α : Type} {step : F → Core Generated.signature (Sum α F)}
-    {f g : F} {q mid : Cursor Generated.signature}
+private theorem repeat_more {F α : Type} {step : F → Core σ (Sum α F)}
+    {f g : F} {q mid : Cursor σ}
     (h : step f q = ok (.inr g, mid)) : repeatCore step f q = repeatCore step g mid := by
   rw [repeatCore, h, bind_ok]
   rfl
 
-private theorem RunsN.repeat {F α : Type} {step : F → Core Generated.signature (Sum α F)}
-    {f : F} {q rest : Cursor Generated.signature} {a : α} {n : Nat}
+private theorem RunsN.repeat {F α : Type} {step : F → Core σ (Sum α F)}
+    {f : F} {q rest : Cursor σ} {a : α} {n : Nat}
     (run : RunsN step f q a rest n) : repeatCore step f q = ok (a, rest) := by
   induction run with
   | done h => exact repeat_done h
   | more h _ ih => exact (repeat_more h).trans ih
 
-private theorem runsN_of_repeat {F α : Type} (step : F → Core Generated.signature (Sum α F)) :
+private theorem runsN_of_repeat {F α : Type} (step : F → Core σ (Sum α F)) :
     ∀ f q a rest, repeatCore step f q = ok (a, rest) → ∃ n, RunsN step f q a rest n := by
   partial_induct repeatCore
   intro loop ih f q a rest run
@@ -670,8 +673,8 @@ private theorem runsN_of_repeat {F α : Type} (step : F → Core Generated.signa
     obtain ⟨n, tail⟩ := ih g mid a rest run
     exact ⟨n + 1, .more h tail⟩
 
-private theorem bindCore_ok {α β : Type} {f : Core Generated.signature α}
-    {g : α → Core Generated.signature β} {q mid : Cursor Generated.signature} {v : α}
+private theorem bindCore_ok {α β : Type} {f : Core σ α}
+    {g : α → Core σ β} {q mid : Cursor σ} {v : α}
     (h : f q = ok (v, mid)) : bindCore f g q = g v mid := by
   rw [bindCore, h, bind_ok]
   rfl
@@ -679,48 +682,48 @@ private theorem bindCore_ok {α β : Type} {f : Core Generated.signature α}
 section LocalSteps
 
 variable {I : Type} {In Out : I → Type} {α : Type}
-  {callCore : ∀ i, In i → Core Generated.signature (Out i)} {m : MBody I In Out α} {f : m.Frame}
+  {callCore : ∀ i, In i → Core σ (Out i)} {m : MBody σ I In Out α} {f : m.Frame}
 
 private theorem stepWith_reduce {f' : m.Frame} (hn : m.next f = .reduce f')
-    (q : Cursor Generated.signature) : m.stepWith callCore f q = ok (.inr f', q) := by
+    (q : Cursor σ) : m.stepWith callCore f q = ok (.inr f', q) := by
   rw [MBody.stepWith, hn]
   rfl
 
-private theorem stepWith_read {site : Generated.Site} {arg : Generated.Arg site}
-    {resume : Generated.Reply site → m.Frame} (hn : m.next f = .read site arg resume)
-    (q : Cursor Generated.signature) :
+private theorem stepWith_read {site : σ.Site} {arg : σ.Arg site}
+    {resume : σ.Reply site → m.Frame} (hn : m.next f = .read site arg resume)
+    (q : Cursor σ) :
     m.stepWith callCore f q =
       bindCore (takeReply site arg) (fun r => pureCore (.inr (resume r))) q := by
   rw [MBody.stepWith, hn]
 
 private theorem stepWith_call {j : I} {arg : In j} {resume : Out j → m.Frame}
-    (hn : m.next f = .call j arg resume) (q : Cursor Generated.signature) :
+    (hn : m.next f = .call j arg resume) (q : Cursor σ) :
     m.stepWith callCore f q =
       bindCore (callCore j arg) (fun out => pureCore (.inr (resume out))) q := by
   rw [MBody.stepWith, hn]
 
-private theorem stepWith_done {v : α} (hn : m.next f = .done v) (q : Cursor Generated.signature) :
+private theorem stepWith_done {v : α} (hn : m.next f = .done v) (q : Cursor σ) :
     m.stepWith callCore f q = ok (.inl v, q) := by
   rw [MBody.stepWith, hn]
   rfl
 
 private theorem stepWith_fail {e : Aeneas.Std.Error} (hn : m.next f = .fail e)
-    {q : Cursor Generated.signature} {p} : m.stepWith callCore f q ≠ ok p := by
+    {q : Cursor σ} {p} : m.stepWith callCore f q ≠ ok p := by
   intro h
   simp [MBody.stepWith, hn] at h
 
 private theorem stepWith_diverge (hn : m.next f = .diverge)
-    {q : Cursor Generated.signature} {p} : m.stepWith callCore f q ≠ ok p := by
+    {q : Cursor σ} {p} : m.stepWith callCore f q ≠ ok p := by
   intro h
   simp [MBody.stepWith, hn] at h
 
 private theorem stepWith_unwind {e : Aeneas.Std.Error} (hn : m.next f = .unwind e)
-    {q : Cursor Generated.signature} {p} : m.stepWith callCore f q ≠ ok p := by
+    {q : Cursor σ} {p} : m.stepWith callCore f q ≠ ok p := by
   intro h
   simp [MBody.stepWith, hn] at h
 
 private theorem stepWith_abort {e : Aeneas.Std.Error} (hn : m.next f = .abort e)
-    {q : Cursor Generated.signature} {p} : m.stepWith callCore f q ≠ ok p := by
+    {q : Cursor σ} {p} : m.stepWith callCore f q ≠ ok p := by
   intro h
   simp [MBody.stepWith, hn] at h
 
@@ -728,16 +731,16 @@ end LocalSteps
 
 section MachineSteps
 
-variable {I : Type} {In Out : I → Type} {bodies : ∀ i, In i → MBody I In Out (Out i)}
+variable {I : Type} {In Out : I → Type} {bodies : ∀ i, In i → MBody σ I In Out (Out i)}
 
 /-- Returning `v` to the continuation stack `cont`. -/
-private def Cont.ret {i₀ : I} : {c : I} → Cont bodies i₀ c → Out c → Next (CallFrame bodies i₀) (Out i₀)
+private def Cont.ret {i₀ : I} : {c : I} → Cont bodies i₀ c → Out c → Next σ (CallFrame bodies i₀) (Out i₀)
   | _, .nil, v => .done v
   | _, .cons resume tail, v => .reduce ⟨_, _, resume v, tail⟩
 
 /-- The machine's transition at a frame of member `c` at `x` under the stack `k`. -/
 private def mnextOf {i₀ c : I} (x : In c) (k : Cont bodies i₀ c) :
-    MNext I In Out (bodies c x).Frame (Out c) → Next (CallFrame bodies i₀) (Out i₀)
+    MNext σ I In Out (bodies c x).Frame (Out c) → Next σ (CallFrame bodies i₀) (Out i₀)
   | .reduce f' => .reduce ⟨c, x, f', k⟩
   | .read site a resume => .read site a fun reply => ⟨c, x, resume reply, k⟩
   | .call j a resume => .reduce ⟨j, a, (bodies j a).entry, .cons resume k⟩
@@ -755,15 +758,15 @@ private theorem mutual_next :
     simp [Body.mutual, hn, mnextOf, Cont.ret]
 
 private theorem mstep_reduce {f' : (bodies c x).Frame} (hn : (bodies c x).next f = .reduce f')
-    (k : Cont bodies i₀ c) (q : Cursor Generated.signature) :
+    (k : Cont bodies i₀ c) (q : Cursor σ) :
     (Body.mutual bodies i₀ x₀).step ⟨c, x, f, k⟩ q = ok (.inr ⟨c, x, f', k⟩, q) := by
   unfold Body.step
   rw [mutual_next, hn]
   rfl
 
-private theorem mstep_read {site : Generated.Site} {a : Generated.Arg site}
-    {resume : Generated.Reply site → (bodies c x).Frame} (hn : (bodies c x).next f = .read site a resume)
-    (k : Cont bodies i₀ c) (q : Cursor Generated.signature) :
+private theorem mstep_read {site : σ.Site} {a : σ.Arg site}
+    {resume : σ.Reply site → (bodies c x).Frame} (hn : (bodies c x).next f = .read site a resume)
+    (k : Cont bodies i₀ c) (q : Cursor σ) :
     (Body.mutual bodies i₀ x₀).step ⟨c, x, f, k⟩ q =
       bindCore (takeReply site a) (fun r => pureCore (.inr ⟨c, x, resume r, k⟩)) q := by
   unfold Body.step
@@ -771,7 +774,7 @@ private theorem mstep_read {site : Generated.Site} {a : Generated.Arg site}
   rfl
 
 private theorem mstep_call {j : I} {a : In j} {resume : Out j → (bodies c x).Frame}
-    (hn : (bodies c x).next f = .call j a resume) (k : Cont bodies i₀ c) (q : Cursor Generated.signature) :
+    (hn : (bodies c x).next f = .call j a resume) (k : Cont bodies i₀ c) (q : Cursor σ) :
     (Body.mutual bodies i₀ x₀).step ⟨c, x, f, k⟩ q =
       ok (.inr ⟨j, a, (bodies j a).entry, .cons resume k⟩, q) := by
   unfold Body.step
@@ -779,7 +782,7 @@ private theorem mstep_call {j : I} {a : In j} {resume : Out j → (bodies c x).F
   rfl
 
 private theorem mstep_done_nil {x : In i₀} {f : (bodies i₀ x).Frame} {v : Out i₀}
-    (hn : (bodies i₀ x).next f = .done v) (q : Cursor Generated.signature) :
+    (hn : (bodies i₀ x).next f = .done v) (q : Cursor σ) :
     (Body.mutual bodies i₀ x₀).step ⟨i₀, x, f, .nil⟩ q = ok (.inl v, q) := by
   unfold Body.step
   rw [mutual_next, hn]
@@ -787,7 +790,7 @@ private theorem mstep_done_nil {x : In i₀} {f : (bodies i₀ x).Frame} {v : Ou
 
 private theorem mstep_done_cons {v : Out c} (hn : (bodies c x).next f = .done v) {caller : I}
     {arg : In caller} (resume : Out c → (bodies caller arg).Frame) (tail : Cont bodies i₀ caller)
-    (q : Cursor Generated.signature) :
+    (q : Cursor σ) :
     (Body.mutual bodies i₀ x₀).step ⟨c, x, f, .cons resume tail⟩ q =
       ok (.inr ⟨caller, arg, resume v, tail⟩, q) := by
   unfold Body.step
@@ -795,28 +798,28 @@ private theorem mstep_done_cons {v : Out c} (hn : (bodies c x).next f = .done v)
   rfl
 
 private theorem mstep_fail {e : Aeneas.Std.Error} (hn : (bodies c x).next f = .fail e)
-    {q : Cursor Generated.signature} {p} : (Body.mutual bodies i₀ x₀).step ⟨c, x, f, k⟩ q ≠ ok p := by
+    {q : Cursor σ} {p} : (Body.mutual bodies i₀ x₀).step ⟨c, x, f, k⟩ q ≠ ok p := by
   intro h
   unfold Body.step at h
   rw [mutual_next, hn] at h
   simp [mnextOf] at h
 
 private theorem mstep_diverge (hn : (bodies c x).next f = .diverge)
-    {q : Cursor Generated.signature} {p} : (Body.mutual bodies i₀ x₀).step ⟨c, x, f, k⟩ q ≠ ok p := by
+    {q : Cursor σ} {p} : (Body.mutual bodies i₀ x₀).step ⟨c, x, f, k⟩ q ≠ ok p := by
   intro h
   unfold Body.step at h
   rw [mutual_next, hn] at h
   simp [mnextOf] at h
 
 private theorem mstep_unwind {e : Aeneas.Std.Error} (hn : (bodies c x).next f = .unwind e)
-    {q : Cursor Generated.signature} {p} : (Body.mutual bodies i₀ x₀).step ⟨c, x, f, k⟩ q ≠ ok p := by
+    {q : Cursor σ} {p} : (Body.mutual bodies i₀ x₀).step ⟨c, x, f, k⟩ q ≠ ok p := by
   intro h
   unfold Body.step at h
   rw [mutual_next, hn] at h
   simp [mnextOf] at h
 
 private theorem mstep_abort {e : Aeneas.Std.Error} (hn : (bodies c x).next f = .abort e)
-    {q : Cursor Generated.signature} {p} : (Body.mutual bodies i₀ x₀).step ⟨c, x, f, k⟩ q ≠ ok p := by
+    {q : Cursor σ} {p} : (Body.mutual bodies i₀ x₀).step ⟨c, x, f, k⟩ q ≠ ok p := by
   intro h
   unfold Body.step at h
   rw [mutual_next, hn] at h
@@ -829,18 +832,18 @@ end MachineSteps
 section LocalBind
 
 variable {I : Type} {In Out : I → Type} {α β : Type}
-  {callCore : ∀ i, In i → Core Generated.signature (Out i)}
-  {b : MBody I In Out α} {g : α → MBody I In Out β}
+  {callCore : ∀ i, In i → Core σ (Out i)}
+  {b : MBody σ I In Out α} {g : α → MBody σ I In Out β}
 
-private def mbindFirst (g : α → MBody I In Out β) : Sum α b.Frame → (b.bind g).Frame
+private def mbindFirst (g : α → MBody σ I In Out β) : Sum α b.Frame → (b.bind g).Frame
   | .inl a => .inr ⟨a, (g a).entry⟩
   | .inr f => .inl f
 
-private def mbindNext (g : α → MBody I In Out β) (a : α) : Sum β (g a).Frame → Sum β (b.bind g).Frame
+private def mbindNext (g : α → MBody σ I In Out β) (a : α) : Sum β (g a).Frame → Sum β (b.bind g).Frame
   | .inl v => .inl v
   | .inr f => .inr (.inr ⟨a, f⟩)
 
-private theorem mbind_first_ok {f : b.Frame} {q cursor : Cursor Generated.signature}
+private theorem mbind_first_ok {f : b.Frame} {q cursor : Cursor σ}
     {op' : Sum β (b.bind g).Frame} (h : (b.bind g).stepWith callCore (.inl f) q = ok (op', cursor)) :
     ∃ op, b.stepWith callCore f q = ok (op, cursor) ∧ op' = .inr (mbindFirst g op) := by
   have hb : (b.bind g).next (.inl f) =
@@ -869,7 +872,7 @@ private theorem mbind_first_ok {f : b.Frame} {q cursor : Cursor Generated.signat
   | unwind e => rw [hn] at hb; exact absurd h (stepWith_unwind hb)
   | abort e => rw [hn] at hb; exact absurd h (stepWith_abort hb)
 
-private theorem mbind_next_ok {a : α} {f : (g a).Frame} {q cursor : Cursor Generated.signature}
+private theorem mbind_next_ok {a : α} {f : (g a).Frame} {q cursor : Cursor σ}
     {op' : Sum β (b.bind g).Frame} (h : (b.bind g).stepWith callCore (.inr ⟨a, f⟩) q = ok (op', cursor)) :
     ∃ op, (g a).stepWith callCore f q = ok (op, cursor) ∧ op' = mbindNext g a op := by
   have hb : (b.bind g).next (.inr ⟨a, f⟩) =
@@ -898,7 +901,7 @@ private theorem mbind_next_ok {a : α} {f : (g a).Frame} {q cursor : Cursor Gene
   | unwind e => rw [hn] at hb; exact absurd h (stepWith_unwind hb)
   | abort e => rw [hn] at hb; exact absurd h (stepWith_abort hb)
 
-private theorem RunsN.split_mbind {fr : (b.bind g).Frame} {q rest : Cursor Generated.signature}
+private theorem RunsN.split_mbind {fr : (b.bind g).Frame} {q rest : Cursor σ}
     {value : β} {n : Nat} (run : RunsN ((b.bind g).stepWith callCore) fr q value rest n) :
     match fr with
     | .inl f => ∃ a mid, b.evalWith callCore f q = ok (a, mid) ∧
@@ -934,7 +937,7 @@ end LocalBind
 
 section Stack
 
-variable {I : Type} {In Out : I → Type} {bodies : ∀ i, In i → MBody I In Out (Out i)}
+variable {I : Type} {In Out : I → Type} {bodies : ∀ i, In i → MBody σ I In Out (Out i)}
 
 /-- The stack `k` of a callee's machine (from member `c` up to `j`) placed above `base`
 (from `j` up to `i₀`). -/
@@ -946,7 +949,7 @@ private def Cont.append {i₀ j : I} (base : Cont bodies i₀ j) :
 /-- After a callee run returns `w` with cursor `mid`, `base` takes `n` more steps to return
 `out` with cursor `rest`. -/
 private def Cont.Pops {i₀ : I} (x₀ : In i₀) : {j : I} → Cont bodies i₀ j → Out j →
-    Cursor Generated.signature → Out i₀ → Cursor Generated.signature → Nat → Prop
+    Cursor σ → Out i₀ → Cursor σ → Nat → Prop
   | _, .nil, w, mid, out, rest, _ => w = out ∧ mid = rest
   | _, .cons resume tail, w, mid, out, rest, n =>
     RunsN (Body.mutual bodies i₀ x₀).step ⟨_, _, resume w, tail⟩ mid out rest n
@@ -1021,15 +1024,15 @@ private theorem RunsN.unlift {i₀ j : I} {x₀ : In i₀} (a : In j) (base : Co
       | unwind e => exact absurd h (mstep_unwind hn)
       | abort e => exact absurd h (mstep_abort hn)
 
-variable {P : ReplyAt Generated.signature → Prop} {target : ∀ i, In i → Result (Out i)}
+variable {P : ReplyAt σ → Prop} {target : ∀ i, In i → Result (Out i)}
 
 /-- The machine of member `j` at `a` as a call oracle, answering only where its run recovers
 `target j a`. -/
-private noncomputable def guarded (bodies : ∀ i, In i → MBody I In Out (Out i))
-    (P : ReplyAt Generated.signature → Prop) (target : ∀ i, In i → Result (Out i)) (j : I) (a : In j)
-    (q : Cursor Generated.signature) : Result (Out j × Cursor Generated.signature) := by
+private noncomputable def guarded (bodies : ∀ i, In i → MBody σ I In Out (Out i))
+    (P : ReplyAt σ → Prop) (target : ∀ i, In i → Result (Out i)) (j : I) (a : In j)
+    (q : Cursor σ) : Result (Out j × Cursor σ) := by
   classical
-  exact if h : ∃ p : Out j × Cursor Generated.signature,
+  exact if h : ∃ p : Out j × Cursor σ,
       (Body.mutual bodies j a).eval (Body.mutual bodies j a).entry q = ok p ∧
         ∃ used, q = used ++ p.2 ∧ (AllReplies P used → target j a = ok p.1)
     then ok (Classical.choose h) else .div
@@ -1045,7 +1048,7 @@ private theorem guarded_recovers (j : I) (a : In j) :
     exact spec
   · exact (div_not_ok h).elim
 
-private theorem guarded_eq {j : I} {a : In j} {q mid : Cursor Generated.signature} {w : Out j}
+private theorem guarded_eq {j : I} {a : In j} {q mid : Cursor σ} {w : Out j}
     (run : (Body.mutual bodies j a).eval (Body.mutual bodies j a).entry q = ok (w, mid))
     (cond : ∃ used, q = used ++ mid ∧ (AllReplies P used → target j a = ok w)) :
     guarded bodies P target j a q = ok (w, mid) := by
@@ -1112,14 +1115,14 @@ end Stack
 
 
 theorem MBodyRecovers.of_eq {I : Type} {In Out : I → Type}
-    {P : ReplyAt Generated.signature → Prop} {target : ∀ i, In i → Result (Out i)} {α : Type}
-    {o₁ o₂ : Result α} {m : MBody I In Out α}
+    {P : ReplyAt σ → Prop} {target : ∀ i, In i → Result (Out i)} {α : Type}
+    {o₁ o₂ : Result α} {m : MBody σ I In Out α}
     (h : o₁ = o₂) (hm : MBodyRecovers P target o₂ m) : MBodyRecovers P target o₁ m :=
   h ▸ hm
 
 theorem MBodyRecovers.ofBody {I : Type} {In Out : I → Type}
-    {P : ReplyAt Generated.signature → Prop} {target : ∀ i, In i → Result (Out i)} {α : Type}
-    {original : Result α} {b : Body α} {core : Core Generated.signature α}
+    {P : ReplyAt σ → Prop} {target : ∀ i, In i → Result (Out i)} {α : Type}
+    {original : Result α} {b : Body σ α} {core : Core σ α}
     (agrees : b.MatchesCore core) (h : RecoversOn P original core) :
     MBodyRecovers P target original (MBody.ofBody b) := by
   intro callCore _ q x rest run
@@ -1134,21 +1137,21 @@ theorem MBodyRecovers.ofBody {I : Type} {In Out : I → Type}
   exact h q x rest ((agrees q x rest).1 run)
 
 theorem MBodyRecovers.lift {I : Type} {In Out : I → Type}
-    {P : ReplyAt Generated.signature → Prop} {target : ∀ i, In i → Result (Out i)} {α : Type}
+    {P : ReplyAt σ → Prop} {target : ∀ i, In i → Result (Out i)} {α : Type}
     (original : Result α) :
     MBodyRecovers P target original (MBody.lift original) :=
   MBodyRecovers.ofBody (Body.MatchesCore.lift original) (RecoversOn.liftCore original)
 
 theorem MBodyRecovers.read {I : Type} {In Out : I → Type}
-    {P : ReplyAt Generated.signature → Prop} {target : ∀ i, In i → Result (Out i)}
-    (site : Generated.Site) (arg : Generated.Arg site)
-    {original : Result (Generated.Reply site)}
+    {P : ReplyAt σ → Prop} {target : ∀ i, In i → Result (Out i)}
+    (site : σ.Site) (arg : σ.Arg site)
+    {original : Result (σ.Reply site)}
     (h : ∀ v t, P ⟨site, arg, v, t⟩ → original = ok v) :
     MBodyRecovers P target original (MBody.read site arg) :=
-  MBodyRecovers.ofBody (Body.MatchesCore.read site arg) (RecoversOn.takeReply (σ := Generated.signature) site arg h)
+  MBodyRecovers.ofBody (Body.MatchesCore.read site arg) (RecoversOn.takeReply (σ := σ) site arg h)
 
 theorem MBodyRecovers.call {I : Type} {In Out : I → Type}
-    {P : ReplyAt Generated.signature → Prop} {target : ∀ i, In i → Result (Out i)}
+    {P : ReplyAt σ → Prop} {target : ∀ i, In i → Result (Out i)}
     (j : I) (arg : In j) :
     MBodyRecovers P target (target j arg) (MBody.call j arg) := by
   intro callCore recovers q x rest run
@@ -1171,9 +1174,9 @@ theorem MBodyRecovers.call {I : Type} {In Out : I → Type}
         ((stepWith_done (callCore := callCore) (m := MBody.call j arg) (f := some v) rfl _).symm.trans h')
 
 theorem MBodyRecovers.bind {I : Type} {In Out : I → Type}
-    {P : ReplyAt Generated.signature → Prop} {target : ∀ i, In i → Result (Out i)} {α β : Type}
+    {P : ReplyAt σ → Prop} {target : ∀ i, In i → Result (Out i)} {α β : Type}
     {first : Result α} {next : α → Result β}
-    {b : MBody I In Out α} {g : α → MBody I In Out β}
+    {b : MBody σ I In Out α} {g : α → MBody σ I In Out β}
     (hb : MBodyRecovers P target first b) (hg : ∀ a, MBodyRecovers P target (next a) (g a)) :
     MBodyRecovers P target (first >>= next) (b.bind g) := by
   intro callCore recovers q y rest run
@@ -1186,9 +1189,9 @@ theorem MBodyRecovers.bind {I : Type} {In Out : I → Type}
 recovers `target i x` under per-reply predicate `P`, then the compiled `Body.mutual` recovers
 `target i₀ x₀` under `P`. -/
 theorem Body.mutual_recovers {I : Type} {In Out : I → Type}
-    {P : ReplyAt Generated.signature → Prop}
+    {P : ReplyAt σ → Prop}
     {target : ∀ i, In i → Result (Out i)}
-    (bodies : ∀ i, In i → MBody I In Out (Out i))
+    (bodies : ∀ i, In i → MBody σ I In Out (Out i))
     (hrec : ∀ i x, MBodyRecovers P target (target i x) (bodies i x))
     (i₀ : I) (x₀ : In i₀) :
     RecoversOn P (target i₀ x₀)
@@ -1208,46 +1211,46 @@ theorem Body.mutual_recovers {I : Type} {In Out : I → Type}
   exact main n i₀ x₀ q out rest steps
 
 /-- A local `MBody` paired with its `sourceCall`-recovery proof against `target`. -/
-structure MBodyImpl {I : Type} {In Out : I → Type}
+structure MBodyImpl {I : Type} {In Out : I → Type} (call : (k : σ.Site) → σ.Arg k → Result (σ.Reply k))
     (target : ∀ i, In i → Result (Out i)) {α : Type} (original : Result α) where
-  body : MBody I In Out α
-  recovers : MBodyRecovers (fun r => Generated.sourceCall r.site r.arg = ok r.val) target original body
+  body : MBody σ I In Out α
+  recovers : MBodyRecovers (fun r => call r.site r.arg = ok r.val) target original body
 
 def MBodyImpl.of_eq {I : Type} {In Out : I → Type}
     {target : ∀ i, In i → Result (Out i)} {α : Type} {o₁ o₂ : Result α}
-    (h : o₁ = o₂) (m : MBodyImpl target o₂) : MBodyImpl target o₁ :=
+    (h : o₁ = o₂) (m : MBodyImpl call target o₂) : MBodyImpl call target o₁ :=
   ⟨m.body, m.recovers.of_eq h⟩
 
 def MBodyImpl.ofBody {I : Type} {In Out : I → Type}
     {target : ∀ i, In i → Result (Out i)} {α : Type} {original : Result α}
-    (b : BodyImplementation original) : MBodyImpl target original :=
+    (b : BodyImplementation call original) : MBodyImpl call target original :=
   ⟨MBody.ofBody b.body, MBodyRecovers.ofBody b.agrees b.recovers⟩
 
 def MBodyImpl.lift {I : Type} {In Out : I → Type}
     {target : ∀ i, In i → Result (Out i)} {α : Type} (original : Result α) :
-    MBodyImpl target original :=
+    MBodyImpl call target original :=
   ⟨MBody.lift original, MBodyRecovers.lift original⟩
 
 noncomputable def MBodyImpl.read {I : Type} {In Out : I → Type}
     {target : ∀ i, In i → Result (Out i)}
-    (site : Generated.Site) (arg : Generated.Arg site) :
-    MBodyImpl target (Generated.sourceCall site arg) :=
+    (site : σ.Site) (arg : σ.Arg site) :
+    MBodyImpl call target (call site arg) :=
   ⟨MBody.read site arg, MBodyRecovers.read site arg (fun _ _ h => h)⟩
 
 def MBodyImpl.call {I : Type} {In Out : I → Type}
     {target : ∀ i, In i → Result (Out i)} (j : I) (arg : In j) :
-    MBodyImpl target (target j arg) :=
+    MBodyImpl call target (target j arg) :=
   ⟨MBody.call j arg, MBodyRecovers.call j arg⟩
 
 def MBodyImpl.bind {I : Type} {In Out : I → Type}
     {target : ∀ i, In i → Result (Out i)} {α β : Type} {first : Result α} {next : α → Result β}
-    (f : MBodyImpl target first) (g : ∀ a, MBodyImpl target (next a)) :
-    MBodyImpl target (first >>= next) :=
+    (f : MBodyImpl call target first) (g : ∀ a, MBodyImpl call target (next a)) :
+    MBodyImpl call target (first >>= next) :=
   ⟨f.body.bind (fun a => (g a).body), MBodyRecovers.bind f.recovers (fun a => (g a).recovers)⟩
 
-theorem MBody.dite_recovers {I : Type} {In Out : I → Type} {P : ReplyAt Generated.signature → Prop}
+theorem MBody.dite_recovers {I : Type} {In Out : I → Type} {P : ReplyAt σ → Prop}
     {target : ∀ i, In i → Result (Out i)} {c : Prop} (inst : Decidable c) {α : Type} {original : Result α}
-    {b₁ : c → MBody I In Out α} {b₂ : ¬c → MBody I In Out α}
+    {b₁ : c → MBody σ I In Out α} {b₂ : ¬c → MBody σ I In Out α}
     (r₁ : ∀ h, MBodyRecovers P target original (b₁ h)) (r₂ : ∀ h, MBodyRecovers P target original (b₂ h)) :
     MBodyRecovers P target original (@dite _ c inst b₁ b₂) := by
   cases inst with
@@ -1256,26 +1259,26 @@ theorem MBody.dite_recovers {I : Type} {In Out : I → Type} {P : ReplyAt Genera
 
 /-- A conditional of local members implementing the same source. -/
 noncomputable def MBodyImpl.dite {I : Type} {In Out : I → Type} {target : ∀ i, In i → Result (Out i)} {α : Type}
-    {original : Result α} (c : Prop) (inst : Decidable c) (t : c → MBodyImpl target original)
-    (e : ¬c → MBodyImpl target original) : MBodyImpl target original :=
+    {original : Result α} (c : Prop) (inst : Decidable c) (t : c → MBodyImpl call target original)
+    (e : ¬c → MBodyImpl call target original) : MBodyImpl call target original :=
   ⟨@_root_.dite _ c inst (fun h => (t h).body) (fun h => (e h).body),
     MBody.dite_recovers inst (fun h => (t h).recovers) (fun h => (e h).recovers)⟩
 
 /-- Compile a recursive or mutually recursive group of local `MBodyImpl`s into a
-`BodyImplementation (target i₀ x₀)`. Needs only each member's unfolding equation (via
+`BodyImplementation call (target i₀ x₀)`. Needs only each member's unfolding equation (via
 `MBodyImpl.of_eq` inside each member). -/
 noncomputable def BodyImplementation.mutual {I : Type} {In Out : I → Type}
     {target : ∀ i, In i → Result (Out i)}
-    (members : ∀ i (x : In i), MBodyImpl target (target i x))
-    (i₀ : I) (x₀ : In i₀) : BodyImplementation (target i₀ x₀) :=
+    (members : ∀ i (x : In i), MBodyImpl call target (target i x))
+    (i₀ : I) (x₀ : In i₀) : BodyImplementation call (target i₀ x₀) :=
   let bodies := fun i x => (members i x).body
   ⟨Body.mutual bodies i₀ x₀, Body.mutual_recovers bodies (fun i x => (members i x).recovers) i₀ x₀⟩
 
 /-- Convenience specialization of `BodyImplementation.mutual` for a single recursive function
 (`I := Unit`, covering both tail loops and non-tail single recursion). -/
 noncomputable def BodyImplementation.fix {A B : Type} {f : A → Result B}
-    (member : ∀ x : A, MBodyImpl (I := Unit) (In := fun _ => A) (Out := fun _ => B) (fun _ => f) (f x))
-    (x₀ : A) : BodyImplementation (f x₀) :=
+    (member : ∀ x : A, MBodyImpl (I := Unit) (In := fun _ => A) (Out := fun _ => B) call (fun _ => f) (f x))
+    (x₀ : A) : BodyImplementation call (f x₀) :=
   BodyImplementation.mutual (fun _ x => member x) () x₀
 
 /-- A cast along an equation whose motive ignores the index is the cast value. A match on literals compiles to such

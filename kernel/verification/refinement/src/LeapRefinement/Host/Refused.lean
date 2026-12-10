@@ -220,15 +220,19 @@ elab "refuse_in_arms " "[" names:ident,* "]" " at " arms:ident : command => do
     return found.size
   logInfo m!"{count} arm equations lift only device-free sources or use derived cores"
 
-/-- The site type every host instance reads. -/
-def siteType : Name := `Leap.Host.Generated.Site
+/-- The site type of the host instance `inst`: the inductive `Leap.Host.I.Site` names, through its abbreviations. -/
+def siteType (inst : Name) : MetaM Name := do
+  let t ← withTransparency .all <| whnf (mkConst (`Leap.Host ++ inst ++ `Site))
+  let some n := t.constName? | throwError "the site type of {inst} is no inductive: {t}"
+  return n
 
 /-- The site constructors in the image of `emb : S → Site`, for an inductive `S` without parameters or indices: each
 of `S`'s constructors at fresh arguments, mapped by `emb` and reduced with the kernel's full transparency, must be a
 site constructor's application. -/
-def siteImage (emb : Expr) : MetaM NameSet := do
+def siteImage (inst : Name) (emb : Expr) : MetaM NameSet := do
+  let siteType ← siteType inst
   let .forallE _ dom cod _ ← whnf (← inferType emb) | throwError "{emb} is not a function"
-  unless (← whnf cod).isConstOf siteType do throwError "{emb} does not map into {siteType}"
+  unless (← withTransparency .all <| whnf cod).isConstOf siteType do throwError "{emb} does not map into {siteType}"
   let .const d _ := (← whnf dom).getAppFn | throwError "the domain of {emb} is not an inductive type"
   let .inductInfo ind ← getConstInfo d | throwError "the domain {d} of {emb} is not an inductive type"
   unless ind.numParams == 0 && ind.numIndices == 0 && ind.levelParams.isEmpty do
@@ -268,6 +272,7 @@ def valueEdges (info : ConstantInfo) : MetaM NameSet := do
 /-- Fail on the first root whose closure through values names a site constructor outside `allowed` or a constant of a
 host instance other than `inst`. -/
 def checkSites (inst : Name) (allowed : NameSet) (roots : Array Name) : MetaM Unit := do
+  let siteType ← siteType inst
   let .inductInfo site ← getConstInfo siteType | throwError "no site type {siteType}"
   let env ← getEnv
   let refused (n : Name) := (site.ctors.contains n && !allowed.contains n) || ofOtherInstance env inst n
@@ -285,7 +290,7 @@ elab "check_core_sites " inst:ident " within " emb:term : command => do
     throwError "this command checks the Bodies of {inst}, but runs in {m}"
   let roots := (← getEnv).constants.map₂.toList.map (·.1) |>.toArray
   let allowed ← liftTermElabM do
-    let allowed ← siteImage (← instantiateMVars (← Term.elabTermAndSynthesize emb none))
+    let allowed ← siteImage inst (← instantiateMVars (← Term.elabTermAndSynthesize emb none))
     checkSites inst allowed roots
     return allowed
   let cores := roots.filter fun n => (`Leap.Host ++ inst ++ `Body).isPrefixOf n && !n.isInternal
@@ -296,7 +301,7 @@ elab "check_core_sites " inst:ident " within " emb:term : command => do
 (the controls). -/
 elab "check_sites_of " inst:ident " within " emb:term " at " "[" roots:ident,* "]" : command => liftTermElabM do
   let roots ← roots.getElems.mapM fun id => realizeGlobalConstNoOverload id
-  checkSites inst.getId (← siteImage (← instantiateMVars (← Term.elabTermAndSynthesize emb none))) roots
+  checkSites inst.getId (← siteImage inst.getId (← instantiateMVars (← Term.elabTermAndSynthesize emb none))) roots
   logInfo m!"the constants read only sites of {inst.getId}"
 
 /-- Fail on the first root whose closure (types and values, as `refuse_in_cores` follows them) reaches a listed item:

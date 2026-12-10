@@ -348,7 +348,13 @@ partial def values (ty : Expr) : MetaM (Option (Array Expr)) := do
 indices: a constructor of `S` that `emb` maps, at fresh arguments and with the kernel's full transparency, to a site
 constructor applied to exactly those arguments in order covers that constructor's family; and a site constructor whose
 parameters are all of finite types is covered when every one of its instances is the image of an instance of `S`. -/
-def coveredFamilies (emb : Expr) : MetaM NameSet := do
+/-- The site type of the host instance `inst`: the inductive `Leap.Host.I.Site` names, through its abbreviations. -/
+def instSiteType (inst : Name) : MetaM Name := do
+  let t ← withTransparency .all <| whnf (mkConst (`Leap.Host ++ inst ++ `Site))
+  let some n := t.constName? | throwError "the site type of {inst} is no inductive: {t}"
+  return n
+
+def coveredFamilies (inst : Name) (emb : Expr) : MetaM NameSet := do
   let .forallE _ dom _ _ ← whnf (← inferType emb) | throwError "{emb} is not a function"
   let .const d _ := (← whnf dom).getAppFn | throwError "the domain of {emb} is not an inductive type"
   let .inductInfo ind ← getConstInfo d | throwError "the domain {d} of {emb} is not an inductive type"
@@ -370,7 +376,7 @@ def coveredFamilies (emb : Expr) : MetaM NameSet := do
       | continue
     for args in instances do
       images := images.push (← withTransparency .all <| whnf (mkApp emb (mkAppN (.const c []) args)))
-  let .inductInfo site ← getConstInfo `Leap.Host.Generated.Site | throwError "no site type"
+  let .inductInfo site ← getConstInfo (← instSiteType inst) | throwError "no site type"
   for c in site.ctors do
     if covered.contains c then continue
     let some instances ← forallTelescope (← getConstInfo c).type fun xs _ => do
@@ -392,7 +398,8 @@ instance's embedding `emb` covers: each read of a core of `I`, which the walk co
 elab "check_host_rules " inst:ident " within " emb:term : command => liftTermElabM do
   let inst := inst.getId
   requireModule inst `Rules
-  let covered ← coveredFamilies (← instantiateMVars (← Term.elabTermAndSynthesize emb none))
+  let covered ← coveredFamilies inst (← instantiateMVars (← Term.elabTermAndSynthesize emb none))
+  let siteType ← instSiteType inst
   let mut count : Nat := 0
   for (n, info) in (← getEnv).constants.map₂ do
     unless (ruleNs inst).isPrefixOf n && !n.isInternal do continue
@@ -400,7 +407,7 @@ elab "check_host_rules " inst:ident " within " emb:term : command => liftTermEla
     let v := (stripLams d.value).headBeta
     unless v.isAppOf ``BodyImplementation.read do throwError "the rule {n} is not one read: {v}"
     let site := (← argNamed v `site).headBeta.getAppFn
-    unless site.isConstOf (`Leap.Host.Generated.Site ++ .mkSimple n.getString!) do
+    unless site.isConstOf (siteType ++ .mkSimple n.getString!) do
       throwError "the rule {n} reads the site {site}"
     unless covered.contains site.constName! do
       throwError "the rule {n} reads the site {site}, whose family the embedding of {inst} does not cover"
@@ -409,8 +416,8 @@ elab "check_host_rules " inst:ident " within " emb:term : command => liftTermEla
   logInfo m!"{count} rules of {inst} are one read of their own site, in a family the embedding covers"
 
 /-- Whether `emb` covers the whole family of the site constructor `site` (the controls). -/
-elab "check_family_covered " emb:term " at " site:ident : command => liftTermElabM do
-  let covered ← coveredFamilies (← instantiateMVars (← Term.elabTermAndSynthesize emb none))
+elab "check_family_covered " inst:ident emb:term " at " site:ident : command => liftTermElabM do
+  let covered ← coveredFamilies inst.getId (← instantiateMVars (← Term.elabTermAndSynthesize emb none))
   let s ← realizeGlobalConstNoOverload site
   unless covered.contains s do throwError "the embedding does not cover the family {s}"
   logInfo m!"the embedding covers the family {s}"
@@ -438,16 +445,16 @@ def transparentSites (inst : Name) : MetaM (Array (Name × Expr)) := do
         sites := sites.flatMap fun pre => vs.map pre.push
       sites.findSomeM? fun args => do
         let k := mkAppN (.const ctor []) args
-        withLocalDeclD `a (mkApp (.const `Leap.Host.Generated.Arg []) k) fun a => do
-          let call := mkApp2 (.const `Leap.Host.Generated.sourceCall []) k a
+        withLocalDeclD `a (mkApp (.const (`Leap.Host ++ inst ++ `Arg) []) k) fun a => do
+          let call := mkApp2 (.const (`Leap.Host ++ inst ++ `sourceCall) []) k a
           if ← performsSealed 256 call then return none else return some call
     if let some call := open_ then out := out.push (ctor, call)
   return out
 
 /-- Two site instances whose reduced argument and reply types agree: the host could not tell their calls apart, so a
 label per instance would carry no information and nothing would pin a call to its label. -/
-def collidingSites : MetaM (Option (Expr × Expr)) := do
-  let .inductInfo site ← getConstInfo `Leap.Host.Generated.Site | throwError "no site type"
+def collidingSites (inst : Name) : MetaM (Option (Expr × Expr)) := do
+  let .inductInfo site ← getConstInfo (← instSiteType inst) | throwError "no site type"
   let mut seen : Array (Expr × Expr × Expr) := #[]
   for ctor in site.ctors do
     let instances ← forallTelescope (← getConstInfo ctor).type fun ps _ => do
@@ -457,8 +464,8 @@ def collidingSites : MetaM (Option (Expr × Expr)) := do
         sites := sites.flatMap fun pre => vs.map pre.push
       sites.mapM fun args => do
         let k := mkAppN (.const ctor []) args
-        let arg ← Meta.reduce (mkApp (.const `Leap.Host.Generated.Arg []) k) (skipTypes := false)
-        let reply ← Meta.reduce (mkApp (.const `Leap.Host.Generated.Reply []) k) (skipTypes := false)
+        let arg ← Meta.reduce (mkApp (.const (`Leap.Host ++ inst ++ `Arg) []) k) (skipTypes := false)
+        let reply ← Meta.reduce (mkApp (.const (`Leap.Host ++ inst ++ `Reply) []) k) (skipTypes := false)
         return (k, arg, reply)
     for (k, arg, reply) in instances do
       if let some (other, _, _) := seen.find? fun (_, a, r) => a == arg && r == reply then
@@ -478,7 +485,7 @@ elab "check_site_heads " inst:ident " except " "[" confined:ident,* "]" : comman
     unless confined.contains s do throwError "the site {s} calls a stand-in the kernel can unfold: {call}"
   for s in confined do
     unless open_.any (·.1 == s) do throwError "the confined site {s} calls a sealed stand-in; drop it from the list"
-  if let some (a, b) ← collidingSites then throwError "the sites {a} and {b} have the same argument and reply types"
+  if let some (a, b) ← collidingSites inst then throwError "the sites {a} and {b} have the same argument and reply types"
   logInfo m!"every site a rule of {inst} reads but {confined} calls a stand-in the kernel cannot unfold, and no two sites have \
     the same argument and reply types"
 

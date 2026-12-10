@@ -186,7 +186,7 @@ def retickState {F : Type} (T : Nat → Nat) (j : Nat) : CursorState F → Curso
 
 /-- Bodies read replies by site, argument and value only, so a prefix run survives renumbering its
 tickets. -/
-theorem BodyPrefix.retick {α : Type} {b : Body α} {s s' : CursorState b.Frame}
+theorem BodyPrefix.retick {α : Type} {b : Body Generated.signature α} {s s' : CursorState b.Frame}
     {xs : List BindEvent} (h : BodyPrefix b s xs s') (T : Nat → Nat) (j : Nat) :
     BodyPrefix b (retickState T j s) (retickEvents T j xs)
       (retickState T (j + leaveCount xs) s') := by
@@ -209,7 +209,7 @@ theorem retickEvents_cursorEvents (T : Nat → Nat) (q : Cursor Generated.signat
     rw [ih (j + 1)]
 
 /-- Split a prefix run at its first instruction entry. -/
-theorem BodyPrefix.split_enter {α : Type} {b : Body α} {s s'' : CursorState b.Frame} {t : Nat}
+theorem BodyPrefix.split_enter {α : Type} {b : Body Generated.signature α} {s s'' : CursorState b.Frame} {t : Nat}
     {k : Generated.Site} {a : Generated.Arg k} {xs : List BindEvent}
     (h : BodyPrefix b s (.enter t k a :: xs) s'') :
     ∃ g, BodyPrefix b s ([.enter t k a]) (.waiting g t) ∧ BodyPrefix b (.waiting g t) xs s'' := by
@@ -227,7 +227,7 @@ theorem BodyPrefix.split_enter {α : Type} {b : Body α} {s s'' : CursorState b.
   | leave => cases hx
 
 /-- Split a prefix run waiting on an instruction at its return. -/
-theorem BodyPrefix.split_leave {α : Type} {b : Body α} {g : b.Frame} {t : Nat}
+theorem BodyPrefix.split_leave {α : Type} {b : Body Generated.signature α} {g : b.Frame} {t : Nat}
     {r : ReplyAt Generated.signature} {xs : List BindEvent} {s'' : CursorState b.Frame}
     (h : BodyPrefix b (.waiting g t) (.leave r :: xs) s'') :
     ∃ s', BodyPrefix b (.waiting g t) ([.leave r]) s' ∧ BodyPrefix b s' xs s'' := by
