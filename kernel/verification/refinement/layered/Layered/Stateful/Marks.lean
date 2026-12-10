@@ -1804,15 +1804,15 @@ theorem rollback_baseHolder {s s' : parse.Input} {k : Model.K} {m : SavedMark}
 /-- After `rollback` to the innermost mark `m`, the ingest tables, dependency closure and clique are those of an entry
 point. Route: `clique = none` and `recording_deps = false` from `rollback_fields`. `IngestTablesOK`: `indexIdle_rollback`
 on each of `hm.readers` (with `rollback_fields`' `IndexMap.rollback` equations) gives idle maps over `[0]`, `[0]` and
-`[]`, and `indexMapOK_of_idle` needs the name root `0` (`NameOK s'.env 0`, from the name arenas
-`rollback_env_restores_rows` restores to `m.inpC`'s) and level `0` (from `rep_phys_rollback`'s level arena); `exprs` is
+`[]`, and `indexMapOK_of_idle` needs the name root `0` (`NameOK s'.env 0`, from the `NameKeysOK` of
+`rollback_env_restores_rows`) and level `0` (`(rollback_terms_frame hp hm hcall).1.levels.zeroAt0`); `exprs` is
 vacuous. `DepClosed` from `MarkOK`'s `entry` with `rollback_deps_restores_undo` (the dependency marks are `m.inpC`'s),
 the equal term cells, idle views (`rollback_views_idle`) and `rollback_env_agrees`. -/
 theorem rollback_entry {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
     (hp : RepPhysFailed s rows)
     (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
-    (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) (hc : RepCachesFailed s) :
+    (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
     EntryPhys s' := by
   sorry
 
