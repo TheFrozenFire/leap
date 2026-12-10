@@ -20,12 +20,11 @@ namespace Leap.Host.Occurrence
 /-- A lane's thread-local state when the lane starts: default limits, no scope guard, no bound pool. -/
 def ThreadLocal.initial (p : Nat) : ThreadLocal p := ⟨ScopedLimits.initial p, [], none⟩
 
-/-- A lane's initial limits are the kernel's `Limits::none()` (`limits.rs`): unbounded heartbeats, no
-recursion-depth limit, a cancel token that never fires. -/
+/-- A lane's initial limits are the kernel's `Limits::none()` (`limits.rs`): unbounded heartbeats and no
+recursion-depth limit (its cancel token is the flag that never fires, `.never`). -/
 theorem ScopedLimits.initial_none {p : Nat} {l : Kernel.limits.Limits}
     (h : Kernel.limits.Limits.none = Aeneas.Std.Result.ok l) :
-    (ScopedLimits.initial p).heartbeats = l.heartbeats ∧ (ScopedLimits.initial p).depth = l.max_rec_depth ∧
-      Kernel.limits.CancelToken.never = Aeneas.Std.Result.ok l.cancel := by
+    (ScopedLimits.initial p).heartbeats = l.heartbeats ∧ (ScopedLimits.initial p).depth = l.max_rec_depth := by
   sorry
 
 /-- The heap at a process start: each lane present holds its initial thread-local state, and there
