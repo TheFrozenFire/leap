@@ -557,7 +557,7 @@ Every remaining `sorry` under `kernel/verification/refinement/{theory,src,layere
 | `layered/Layered/Check/FreshEngine.lean` | `authorizedNatReserved` | M3 | none (discharges a premise `Prop`) | S |
 | `layered/Layered/Check/GenerateInnerBasics.lean` | `computationRulesFrame` | M3 | none (discharges a premise `Prop`) | S |
 | `layered/Layered/Check/GenerateNested.lean` | `occurrencesFrame`, `originalCtorsFrame`, `restoredFrame` | M3 | none (discharges a premise `Prop`) | S |
-| `layered/Layered/Check/M4Framing.lean` | `pagesTrimLaw` | M4 | none (discharges a premise `Prop`) | S |
+| `layered/Layered/Check/PageTrim.lean` | `pagesTrimLaw` | M4 | none (discharges a premise `Prop`) | S |
 | `layered/Layered/Check/WriterBootstrap.lean` | `encodeBootstrapLayoutSpec` | M6 | none (discharges a premise `Prop`) | S |
 | `layered/Layered/Check/WriterDecodes.lean` | `extendingWriterDecodes`, `freshWriterDecodes`, `writerDecodesAny` | M6 | none (discharges a premise `Prop`) | S |
 | `layered/Layered/Check/WriterExtendingSections.lean` | `isOverriddenOrRemovedSpec`, `sortedLocalEntriesSpec`, `writeDeclsExtendingSpec`, `writeExtraExtendingSpec`, `writeHintsExtendingSpec`, `writeLevelArgsExtendingSpec`, `writeLevelsExtendingSpec`, `writeNamesExtendingSpec`, `writeNatsExtendingSpec`, `writePackedNodesExtendingSpec`, `writeStrsExtendingSpec`, `writeWideMasksExtendingSpec` | M6 | none (discharges a premise `Prop`) | S |
