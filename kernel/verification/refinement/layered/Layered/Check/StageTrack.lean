@@ -59,6 +59,14 @@ theorem CacheTrack.replace {cap inp out : parse.Input} {d : env.Decl} (T : Cache
   exact ⟨T.cache, T.route, T.unpacked, ⟨rows0, _, hr0, hrw', S'⟩,
     T.tables.congr hn hm hk hint, by rw [hm]; exact T.flat, T.context, T.views, T.generations⟩
 
+/-- An accepted `Input::insert_decl` is an accepted `Environment::insert` of the same row: both wrap the row in an `Arc`
+and call `insert_arc`, and the refresh after a spelling does not change the environment. Route: unfold both sides to
+`insert_arc`; `refresh_context_progress` for the spelling branch's record. -/
+theorem insert_decl_env {inp out : parse.Input} {d : env.Decl}
+    (h : parse.Input.insert_decl inp d = Result.ok (.Ok (), out)) :
+    env.Environment.insert inp.env d = Result.ok (.Ok (), out.env) := by
+  sorry
+
 /-- `Input::insert_decl_arc` (`parse.rs`) keeps the cache tracked, from the same capture or, when it refreshes the
 context after inserting a spelling, from a fresh capture at its output with the same spelling lookups. Route: split on
 the insert's verdict and `is_spelling` (it reads only `names`, which the insert keeps). A refused insert leaves the
