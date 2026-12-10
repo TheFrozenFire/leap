@@ -1506,6 +1506,160 @@ theorem build_diagnostic_phys_frame {rows : U32 → Option env.Decl} {en en' : n
     (∀ err, r = .Ok err → ErrorNoStorage err) := by
   sorry
 
+section ExceptionTerms
+
+open Leap.Refinement.Fixpoint
+
+private theorem restoreDiagnosticFrame {en en' : nbe.Engine} {state : nbe.diagnostic.DiagnosticState}
+    (hp : EngineTermsPhysOK en)
+    (h : nbe.diagnostic.Engine.restore_diagnostic_state en state = .ok en') :
+    EngineTermsPhysOK en' ∧ en'.t = en.t := by
+  unfold nbe.diagnostic.Engine.restore_diagnostic_state at h
+  cases Result.ok_injective h
+  exact ⟨⟨hp.terms, hp.storeTerms, hp.locals, hp.frozen, hp.failureExpr⟩, rfl⟩
+
+private theorem contextBackNoStorage {err : error_ast.Error error.Diagnostic}
+    {ctx : Option error.LocalContext}
+    {back : Option error.LocalContext → error_ast.Error error.Diagnostic}
+    (hn : ErrorNoStorage err)
+    (h : error.ErrorDiagnostic.local_context_mut err = .ok (ctx, back)) :
+    ∀ ctx', ErrorNoStorage (back ctx') := by
+  unfold error.ErrorDiagnostic.local_context_mut error.ErrorDiagnostic.diagnostic_mut at h
+  cases err <;>
+    (simp only [bind_ok] at h
+     peel h as ⟨decoded, hctx⟩
+     obtain ⟨_, _⟩ := decoded
+     cases Result.ok_injective h
+     exact fun _ => hn)
+
+private abbrev DiagnosticResult := core.result.Result (error_ast.Error error.Diagnostic) nbe.Fail
+
+private def DiagnosticNoStorage (r : DiagnosticResult) : Prop :=
+  ∀ err, r = .Ok err → ErrorNoStorage err
+
+private def BinderTermsIn (it : alloc.vec.into_iter.IntoIter
+    (nbe.diagnostic.DiagnosticState × nbe.V × Option U32)) (t : term.Terms) : Prop :=
+  ∀ b ∈ it.val, ∀ e, b.2.2 = some e → e.val < termLen t.scope
+
+private theorem exceptionBinders (ds saved : nbe.diagnostic.DiagnosticState)
+    (ev : env.Environment) (ctx : synthetic.Context)
+    (packed : Slice scope_backend.PackedNode) (extra : Slice (Array U32 2#usize))
+    (declMeta : Slice env.DeclMeta) (ev1 : env.Environment) (ctx1 : synthetic.Context)
+    (packed' : Slice scope_backend.PackedNode) (extra' : Slice (Array U32 2#usize))
+    (declMeta' : Slice env.DeclMeta) (ev2 : env.Environment) (ctx2 : synthetic.Context) :
+    ∀ iter en r out,
+      nbe.diagnostic.exception_loop0_loop0 iter en ds saved r ev ctx packed extra declMeta ev1 ctx1
+        packed' extra' declMeta' ev2 ctx2 = .ok out →
+      EngineTermsPhysOK en → BinderTermsIn iter en.t → DiagnosticNoStorage r →
+      EngineTermsPhysOK out.1 ∧ TermsPrefix en.t out.1.t ∧ DiagnosticNoStorage out.2 := by
+  partial_induct nbe.diagnostic.exception_loop0_loop0
+  intro loop ih iter en r out h hp hBinders hErr
+  peel h as ⟨next, hnext⟩
+  obtain ⟨o, iter'⟩ := next
+  rcases intoIter_next hnext with ⟨rfl, _⟩ | ⟨binder, rfl, hremaining⟩
+  · cases Result.ok_injective h
+    exact ⟨hp, TermsPrefix.refl _, hErr⟩
+  · obtain ⟨state, domain, source⟩ := binder
+    peel h as ⟨en1, hrestore⟩
+    obtain ⟨hp1, ht1⟩ := restoreDiagnosticFrame hp hrestore
+    obtain ⟨step, hstep, h⟩ := bind_eq_ok h
+    have hStep : EngineTermsPhysOK step.1 ∧ TermsPrefix en.t step.1.t ∧
+        DiagnosticNoStorage step.2 := by
+      cases r with
+      | Ok err =>
+        peel hstep as ⟨ctxBack, hctxBack⟩
+        obtain ⟨localCtx, back⟩ := ctxBack
+        have hback := contextBackNoStorage (hErr err rfl) hctxBack
+        peel hstep as ⟨branch, hbranch⟩
+        · peel hstep as ⟨quoted, hquote⟩
+          obtain ⟨quoted, en2⟩ := quoted
+          obtain ⟨hp2, hpre, _⟩ := quote_terms_phys_frame hp1 hquote
+          have hpre' : TermsPrefix en.t en2.t := ht1 ▸ hpre
+          cases quoted with
+          | Err _ =>
+            cases Result.ok_injective hstep
+            exact ⟨hp2, hpre', fun _ h => by cases h⟩
+          | Ok ty =>
+            peel hstep as ⟨ctxBack', hctxBack'⟩
+            obtain ⟨localCtx', back'⟩ := ctxBack'
+            peel hstep as ⟨unwrapped, hunwrapped⟩
+            obtain ⟨lc, restore⟩ := unwrapped
+            peel hstep as ⟨bound, hbound⟩
+            cases Result.ok_injective hstep
+            exact ⟨hp2, hpre', fun err he =>
+              core.result.Result.Ok.inj he ▸ contextBackNoStorage (hback _) hctxBack' _⟩
+        · cases Result.ok_injective hstep
+          exact ⟨hp1, ht1.symm ▸ TermsPrefix.refl _, fun err he =>
+            core.result.Result.Ok.inj he ▸ hback _⟩
+      | Err _ =>
+        peel hstep as ⟨failed, hfail⟩
+        obtain ⟨_, en2⟩ := failed
+        have hf := nbe.diagnostic.Engine.binder_failure.phys_kept en1.t _ _ _ hfail hp1.terms (toFixed hp1)
+        obtain ⟨hp2, hpre⟩ := fromFixed hp1 hf.2
+        cases source with
+        | none =>
+          cases Result.ok_injective hstep
+          exact ⟨hp2, ht1 ▸ hpre, fun _ h => by cases h⟩
+        | some e =>
+          peel hstep as ⟨attached, hattached⟩
+          obtain ⟨_, en3⟩ := attached
+          have he := hBinders (state, domain, some e) (hremaining ▸ List.mem_cons_self ..) e rfl
+          have ha := nbe.diagnostic.Engine.source_binder.phys_kept en1.t _ _ _ hattached hp1.terms
+            (hf.2) (ht1.symm ▸ he)
+          obtain ⟨hp3, hpre'⟩ := fromFixed hp1 ha.2
+          cases Result.ok_injective hstep
+          exact ⟨hp3, ht1 ▸ hpre', fun _ h => by cases h⟩
+    obtain ⟨hp2, hpre, hNoStorage⟩ := hStep
+    obtain ⟨hp', hpre', hn'⟩ := ih iter' step.1 step.2 out h hp2 (fun b hb e he =>
+      Nat.lt_of_lt_of_le (hBinders b (hremaining ▸ List.mem_cons_of_mem _ hb) e he)
+        (termLen_le_of_prefix hp.terms.store.terms.store hp2.terms.store.terms.store hpre)) hNoStorage
+    exact ⟨hp', hpre.trans hpre', hn'⟩
+
+private theorem exceptionLoop (ev : env.Environment) (ctx : synthetic.Context) :
+    ∀ en f out, nbe.diagnostic.exception_loop0 en f ev ctx = .ok out →
+      EngineTermsPhysOK en → FailureExprPhysOK f en.t.scope →
+      EngineTermsPhysOK out.2 ∧ TermsPrefix en.t out.2.t ∧ ErrorNoStorage out.1 := by
+  partial_induct nbe.diagnostic.exception_loop0
+  intro loop ih en f out h hp hf
+  cases f with
+  | Error err =>
+    simp only [bind_ok] at h
+    cases Result.ok_injective h
+    exact ⟨hp, TermsPrefix.refl _, hf⟩
+  | Diagnostic pending =>
+    peel h as ⟨saved, hsaved⟩
+    peel h as ⟨en1, hrestore⟩
+    obtain ⟨hp1, ht1⟩ := restoreDiagnosticFrame hp hrestore
+    peel h as ⟨built, hbuild⟩
+    obtain ⟨r, en2⟩ := built
+    obtain ⟨hp2, hpre2, hno⟩ := build_diagnostic_terms_phys_frame hp1 (ht1.symm ▸ hf.1) hbuild
+    have hpre : TermsPrefix en.t en2.t := ht1 ▸ hpre2
+    peel h as ⟨iter, hiter⟩
+    cases Result.ok_injective hiter
+    peel h as ⟨bound, hbound⟩
+    obtain ⟨en3, r'⟩ := bound
+    have hBinders : BinderTermsIn pending.binders en2.t := fun b hb e he =>
+      Nat.lt_of_lt_of_le (hf.2 b hb e he)
+        (termLen_le_of_prefix hp.terms.store.terms.store hp2.terms.store.terms.store hpre)
+    obtain ⟨hp3, hpre3, hno'⟩ :=
+      exceptionBinders _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hbound hp2 hBinders hno
+    peel h as ⟨en4, hrestored⟩
+    obtain ⟨hp4, ht4⟩ := restoreDiagnosticFrame hp3 hrestored
+    have hpre4 : TermsPrefix en.t en4.t := ht4.symm ▸ hpre.trans hpre3
+    cases r' with
+    | Ok err =>
+      simp only [bind_ok] at h
+      cases Result.ok_injective h
+      exact ⟨hp4, hpre4, hno' err rfl⟩
+    | Err _ =>
+      peel h as ⟨failed, hfail⟩
+      obtain ⟨f', en5⟩ := failed
+      unwind h
+      have hf' := nbe.Engine.take_failure.phys_kept en4.t _ _ hfail hp4.terms (toFixed hp4)
+      obtain ⟨hp5, hpre5⟩ := fromFixed hp4 hf'.2
+      obtain ⟨hp', hpre', hno⟩ := ih en5 f' out h hp5 (hf'.2.1.symm ▸ hf'.1)
+      exact ⟨hp', hpre4.trans (hpre5.trans hpre'), hno⟩
+
 /-- Step 4d (name-blind): `nbe.diagnostic.exception` loops over `build_diagnostic` + binder
 quoting, preserving `EngineTermsPhysOK` and `TermsPrefix` and returning an `ErrorNoStorage` error. -/
 theorem exception_terms_phys_frame {en en' : nbe.Engine}
@@ -1513,7 +1667,9 @@ theorem exception_terms_phys_frame {en en' : nbe.Engine}
     (hp : EngineTermsPhysOK en) (hf : FailureExprPhysOK f en.t.scope)
     (h : nbe.diagnostic.exception en f = .ok (err, en')) :
     EngineTermsPhysOK en' ∧ TermsPrefix en.t en'.t ∧ ErrorNoStorage err := by
-  sorry
+  exact exceptionLoop en.env en.context en f (err, en') h hp hf
+
+end ExceptionTerms
 
 /-- Step 4d (full): `nbe.diagnostic.exception` preserves `EnginePhysOK` and `TermsPrefix`,
 returning an `ErrorNoStorage` error (discharging `error_attach_phys_ok`'s precondition). -/
