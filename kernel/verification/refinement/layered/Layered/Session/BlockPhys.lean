@@ -2,6 +2,7 @@ import Layered.Check.DeclareFrames
 import Layered.Session.InstallFrames
 import Layered.Session.Install
 import Layered.Check.StageTrack
+import Layered.Session.Reach
 
 /-!
 # The physical frame of a declared inductive block: the route through `declare`
@@ -170,8 +171,8 @@ theorem SameBody.of_failOn (r : core.result.Result Unit (error_ast.Error error.D
     SameBody a (Layered.Session.failOn r a) := by
   sorry
 
-theorem SameBody.finish {a : parse.Input} (s : nbe.Store) (c : Usize) :
-    SameBody a { a with checks := s, count := c } := by
+theorem SameBody.finish {a : parse.Input} (c : Usize) :
+    SameBody a { a with count := c } := by
   sorry
 
 theorem SameBody.trans {a b c : parse.Input} (h₁ : SameBody a b) (h₂ : SameBody b c) : SameBody a c := by

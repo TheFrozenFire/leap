@@ -171,9 +171,9 @@ theorem replace_uncached_loop_decls' {self : inductive.Nested} {input : parse.In
     DeclsKept input.env out.2.2.env := by
   sorry
 
-theorem nested_new_decls {s s' : parse.Input} {is0 : Slice inductive.Ind}
+theorem nested_new_decls {s s' : parse.Input} {checks checks' : nbe.Store} {is0 : Slice inductive.Ind}
     {cs0 : Slice inductive.Ctor} {r0}
-    (hn : inductive.Nested.new s is0 cs0 = Result.ok (r0, s')) :
+    (hn : inductive.Nested.new s checks is0 cs0 = Result.ok (r0, s', checks')) :
     DeclsKept s.env s'.env := by
   sorry
 
@@ -217,30 +217,32 @@ theorem nested_recursor_names_decls {ns : inductive.Nested} {s s' : parse.Input}
 
 /-! ### The checker steps of the nested tail
 
-`check_original_ctors`, `check_occurrences` and `check_all_restored` run checkers over the input's environment and put
-back only the terms and the checking store. -/
+`check_original_ctors`, `check_occurrences` and `check_all_restored` run checkers over the input's environment, thread the
+checking store, and put back only the terms. -/
 
-theorem check_original_ctors_env {nst : inductive.Nested} {inp out : parse.Input} {inds : Slice inductive.Ind}
-    {ctors : Slice inductive.Ctor} {result : U32} {r}
-    (h : inductive.Nested.check_original_ctors nst inp inds ctors result = Result.ok (r, out)) :
+theorem check_original_ctors_env {nst : inductive.Nested} {inp out : parse.Input} {checks checks' : nbe.Store}
+    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {result : U32} {r}
+    (h : inductive.Nested.check_original_ctors nst inp checks inds ctors result = Result.ok (r, out, checks')) :
     out.env = inp.env := by
   sorry
 
 theorem check_occurrences_loop_input :
-    ∀ (n : inductive.Nested) (i : parse.Input) (context : alloc.sync.Arc synthetic.Context) (ck : check.Checker)
-      (iter : core.slice.iter.Iter (U32 × U32)) (c : synthetic.Context) (s : Slice expr_ast.Node)
-      (s1 : Slice scope_backend.Meta) (e : env.Environment) (c1 : synthetic.Context) (s2 : Slice expr_ast.Node)
-      (s3 : Slice scope_backend.Meta) (e1 : env.Environment) (c2 : synthetic.Context) out,
-      inductive.Nested.check_occurrences_loop n i context ck iter c s s1 e c1 s2 s3 e1 c2 = Result.ok out →
+    ∀ (n : inductive.Nested) (i : parse.Input) (checks : nbe.Store) (context : alloc.sync.Arc synthetic.Context)
+      (ck : check.Checker) (iter : core.slice.iter.Iter (U32 × U32)) (c : synthetic.Context)
+      (s : Slice scope_backend.PackedNode) (s1 : Slice (Array U32 2#usize)) (s2 : Slice env.DeclMeta)
+      (e : env.Environment) (c1 : synthetic.Context) (s3 : Slice scope_backend.PackedNode)
+      (s4 : Slice (Array U32 2#usize)) (s5 : Slice env.DeclMeta) (e1 : env.Environment) (c2 : synthetic.Context) out,
+      inductive.Nested.check_occurrences_loop n i checks context ck iter c s s1 s2 e c1 s3 s4 s5 e1 c2 =
+        Result.ok out →
       out.1 = i := by
   sorry
 
-theorem check_occurrences_env {nst : inductive.Nested} {inp out : parse.Input} {r}
-    (h : inductive.Nested.check_occurrences nst inp = Result.ok (r, out)) : out.env = inp.env := by
+theorem check_occurrences_env {nst : inductive.Nested} {inp out : parse.Input} {checks checks' : nbe.Store} {r}
+    (h : inductive.Nested.check_occurrences nst inp checks = Result.ok (r, out, checks')) : out.env = inp.env := by
   sorry
 
-theorem check_restored_env {inp out : parse.Input} {d : env.Decl} {r}
-    (h : inductive.check_restored inp d = Result.ok (r, out)) : out.env = inp.env := by
+theorem check_restored_env {inp out : parse.Input} {checks checks' : nbe.Store} {d : env.Decl} {r}
+    (h : inductive.check_restored inp checks d = Result.ok (r, out, checks')) : out.env = inp.env := by
   sorry
 
 theorem check_all_restored_env {inp out : parse.Input} {restored : Slice env.Decl} {r}

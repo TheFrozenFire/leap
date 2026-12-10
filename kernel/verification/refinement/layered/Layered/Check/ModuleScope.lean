@@ -129,10 +129,10 @@ theorem literal_dependencies_spellings {inp : parse.Input} {names : Slice Str}
     simp [sliceRest]
   simpa only [hRest] using literal_dependencies_loop_spellings inp iter h
 
-theorem context_scoped {inp out : parse.Input} {ctx : synthetic.Context}
+theorem context_scoped {inp : parse.Input} {ctx : synthetic.Context}
     {rows : U32 → Option env.Decl} (hRows : EnvRows inp.env rows) (hCache : CachedContextOK inp)
     (hTotal : ∀ text, SpellingText text → ∃ v, parse.views.Input.spelling inp text = Result.ok v)
-    (h : parse.views.Input.context inp = Result.ok (ctx, out)) : ScopedContextAt inp rows ctx := by
+    (h : parse.views.Input.context inp = Result.ok ctx) : ScopedContextAt inp rows ctx := by
   sorry
 
 theorem spelling_in_imports {inp : parse.Input} {text : Str} {current key : U32}
@@ -179,11 +179,9 @@ theorem literal_dependencies_in_imports {inp : parse.Input} {names : Slice Str} 
     spelling_in_imports hRows hCurrent hOwned found
   exact ⟨key, d, owner, index, found, hRow, hOwner, hIncluded⟩
 
-noncomputable abbrev moduleMapGet {α : Type} (m : storage.Map U32 α) (key : U32) :
+noncomputable abbrev moduleMapGet {α : Type} [MapRecord (U32 × α)] (m : storage.Map U32 α) (key : U32) :
     Result (Option α) :=
-  storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-    U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-    (core.borrow.Borrow.Blanket U32) m key
+  lookupU32Key m key
 
 /-- The section writer's dependency lookup uses the closure of the registered module, even
 after the active view has closed. -/

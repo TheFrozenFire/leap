@@ -130,64 +130,64 @@ theorem vec_slice_get {T : Type} (v : alloc.vec.Vec T) (i : Usize) :
 
 /-- A flat base of the layout reads its tail past the sealed part, its cache within the prefix,
 and its chunks between. -/
-theorem get_flat {T : Type} {b : storage.Base T} {f : storage.Flat T} (hl : BaseLayout b)
+theorem get_flat {T : Type} (inst : storage.PageRecord T) {b : storage.Base T} {f : storage.Flat T} (hl : BaseLayout b)
     (hf : b.flat = some f) (i : Usize) :
-    storage.Base.get b i =
+    storage.Base.get inst b i =
       if f.sealed_len.val ≤ i.val then Result.ok f.tail.val[i.val - f.sealed_len.val]?
       else if i.val < f.prefix_len.val then
         (match f.pages with
-         | some p => do let t ← _root_.storage.page_cache.Pages.get p i; Result.ok (some t)
+         | some p => do let t ← storage.page_cache.Pages.get inst p i; Result.ok (some t)
          | none => Result.ok none)
       else Result.ok (tileGet f.chunks.val i.val) := by
   sorry
 
-theorem get_plain {T : Type} {b : storage.Base T} (hf : b.flat = none) (i : Usize) :
-    storage.Base.get b i = Result.ok b.values.val[i.val]? := by
+theorem get_plain {T : Type} (inst : storage.PageRecord T) {b : storage.Base T} (hf : b.flat = none) (i : Usize) :
+    storage.Base.get inst b i = Result.ok b.values.val[i.val]? := by
   sorry
 
 /-- `seal` moves the materialized values, or a flat part's tail, into a chunk at the sealed length:
 it keeps the layout and every read, and leaves a flat part with no values and an empty tail whose
 cache is the input's. -/
-theorem seal_get {T : Type} {b b' : storage.Base T} (hl : BaseLayout b)
+theorem seal_get {T : Type} (inst : storage.PageRecord T) {b b' : storage.Base T} (hl : BaseLayout b)
     (h : storage.Base.seal b = Result.ok b') :
     BaseLayout b' ∧ b'.values.val = [] ∧
       (∃ f', b'.flat = some f' ∧ f'.tail.val = [] ∧ f'.pages = b.flat.bind (·.pages)) ∧
-      ∀ i, storage.Base.get b' i = storage.Base.get b i := by
+      ∀ i, storage.Base.get inst b' i = storage.Base.get inst b i := by
   sorry
 
 /-- A base's image cache, if any, is a handle of some page family whose two rules hold and whose
 records end, with a page, within `usize`. -/
-def CacheFamily {T : Type} (b : storage.Base T) : Prop :=
+def CacheFamily {T : Type} (inst : storage.PageRecord T) (b : storage.Base T) : Prop :=
   ∀ fl p, b.flat = some fl → fl.pages = some p →
-    ∃ (D : Type) (dec : storage.Decoder D T) (image : alloc.sync.Arc flat.Image) (len : Usize),
-      Leap.Image.PagesHandle dec image len p ∧ Leap.Image.PagesFamilyReturn dec image len ∧
-      Leap.Image.PagesFamilyHostReads dec image len ∧ len.val + 64 ≤ Usize.max
+    ∃ (image : alloc.sync.Arc flat.Image) (len : Usize),
+      Leap.Image.PagesHandle inst image len p ∧ Leap.Image.PagesFamilyReturn inst image len ∧
+      Leap.Image.PagesFamilyHostReads inst image len ∧ len.val + 64 ≤ Usize.max
 
-theorem CacheFamily.of_prov {D T : Type} {dec : storage.Decoder D T} {image : alloc.sync.Arc flat.Image}
-    {len : Usize} {b : storage.Base T} (hprov : Leap.Image.ProvAt dec image len b)
-    (hret : Leap.Image.PagesFamilyReturn dec image len) (hreads : Leap.Image.PagesFamilyHostReads dec image len)
-    (hlen : len.val + 64 ≤ Usize.max) : CacheFamily b := by
+theorem CacheFamily.of_prov {T : Type} {inst : storage.PageRecord T} {image : alloc.sync.Arc flat.Image}
+    {len : Usize} {b : storage.Base T} (hprov : Leap.Image.ProvAt inst image len b)
+    (hret : Leap.Image.PagesFamilyReturn inst image len) (hreads : Leap.Image.PagesFamilyHostReads inst image len)
+    (hlen : len.val + 64 ≤ Usize.max) : CacheFamily inst b := by
   sorry
 
-theorem CacheFamily.of_none {T : Type} {b : storage.Base T} (hf : b.flat = none) : CacheFamily b := by
+theorem CacheFamily.of_none {T : Type} (inst : storage.PageRecord T) {b : storage.Base T} (hf : b.flat = none) : CacheFamily inst b := by
   sorry
 
 /-- A read that returned through one handle of a family returns the same through another. -/
-theorem handle_get {D T : Type} {dec : storage.Decoder D T} {image : alloc.sync.Arc flat.Image}
-    {len : Usize} {p q : _root_.storage.page_cache.Pages T}
-    (hp : Leap.Image.PagesHandle dec image len p) (hq : Leap.Image.PagesHandle dec image len q)
-    (hret : Leap.Image.PagesFamilyReturn dec image len) (hreads : Leap.Image.PagesFamilyHostReads dec image len)
+theorem handle_get {T : Type} {inst : storage.PageRecord T} {image : alloc.sync.Arc flat.Image}
+    {len : Usize} {p q : storage.page_cache.Pages T}
+    (hp : Leap.Image.PagesHandle inst image len p) (hq : Leap.Image.PagesHandle inst image len q)
+    (hret : Leap.Image.PagesFamilyReturn inst image len) (hreads : Leap.Image.PagesFamilyHostReads inst image len)
     (hlen : len.val + 64 ≤ Usize.max) {i : Usize} {w : T}
-    (h : _root_.storage.page_cache.Pages.get p i = Result.ok w) :
-    _root_.storage.page_cache.Pages.get q i = Result.ok w := by
+    (h : storage.page_cache.Pages.get inst p i = Result.ok w) :
+    storage.page_cache.Pages.get inst q i = Result.ok w := by
   sorry
 
 /-- `share` keeps the layout, the chunks and the sealed part, and reads through the handle the
 `share` closure gives on the cache: in the family, so every read that returned still returns. -/
-theorem share_get {T : Type} {b b' : storage.Base T} (hl : BaseLayout b) (hc : CacheFamily b)
+theorem share_get {T : Type} (inst : storage.PageRecord T) {b b' : storage.Base T} (hl : BaseLayout b) (hc : CacheFamily inst b)
     (h : storage.Base.share b = Result.ok b') :
-    BaseLayout b' ∧ CacheFamily b' ∧
-      ∀ i v, storage.Base.get b i = Result.ok (some v) → storage.Base.get b' i = Result.ok (some v) := by
+    BaseLayout b' ∧ CacheFamily inst b' ∧
+      ∀ i v, storage.Base.get inst b i = Result.ok (some v) → storage.Base.get inst b' i = Result.ok (some v) := by
   sorry
 
 /-- The layout an arena's reads rely on: its base's layout, and the whole arena within `usize`
@@ -212,14 +212,14 @@ theorem slice_get_val {T : Type} (s : Slice T) (i : Usize) :
   simp
 
 /-- A base read with an empty tail is its read. -/
-theorem get_with_tail_nil {T : Type} (b : storage.Base T) (i : Usize) {s : Slice T} (hs : s.val = []) :
-    storage.Base.get_with_tail b i s = storage.Base.get b i := by
+theorem get_with_tail_nil {T : Type} (inst : storage.PageRecord T) (b : storage.Base T) (i : Usize) {s : Slice T} (hs : s.val = []) :
+    storage.Base.get_with_tail inst b i s = storage.Base.get inst b i := by
   sorry
 
 /-- An arena of the layout reads its base below the base's length and its tail from there. -/
-theorem try_get_layout {T : Type} {a : verified_arena.Arena T} (hl : ArenaLayout a) (i : Usize) :
+theorem try_get_layout {T : Type} [Leap.EndStatement.ArenaRecord T] {a : verified_arena.Arena T} (hl : ArenaLayout a) (i : Usize) :
     verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record a i =
-      if i.val < a.base.len.val then storage.Base.get a.base i
+      if i.val < a.base.len.val then storage.Base.get Leap.EndStatement.ArenaRecord.record a.base i
       else Result.ok a.tail.val[i.val - a.base.len.val]? := by
   sorry
 
@@ -269,13 +269,13 @@ theorem base_append {T : Type} {b b' : storage.Base T} {tail tail' : alloc.vec.V
 
 /-- `append` keeps the layout; the appended base reads the old base below its length, and the
 appended values from there. -/
-theorem append_get {T : Type} {b b' : storage.Base T} {tail tail' : alloc.vec.Vec T} (hl : BaseLayout b)
+theorem append_get {T : Type} (inst : storage.PageRecord T) {b b' : storage.Base T} {tail tail' : alloc.vec.Vec T} (hl : BaseLayout b)
     (hbound : b.len.val + tail.val.length ≤ Usize.max)
     (h : storage.Base.append b tail = Result.ok (b', tail')) :
     BaseLayout b' ∧ b'.len.val = b.len.val + tail.val.length ∧ tail'.val = [] ∧
       (∀ fl, b'.flat = some fl → ∃ f, b.flat = some f ∧ fl.pages = f.pages) ∧
-      ∀ i, storage.Base.get b' i =
-        if i.val < b.len.val then storage.Base.get b i else Result.ok tail.val[i.val - b.len.val]? := by
+      ∀ i, storage.Base.get inst b' i =
+        if i.val < b.len.val then storage.Base.get inst b i else Result.ok tail.val[i.val - b.len.val]? := by
   sorry
 
 /-- `arc_exclusive_mut` of a base under the `Arc::get_mut` contract lends the base and writes back
@@ -296,80 +296,80 @@ theorem arc_exclusive_base {T : Type} (arc : ArcBaseGetMutLaw) {x b : storage.Ba
 
 /-- A returning `freeze` moves the arena's tail into its base: the base keeps the layout and the
 cache, and reads every cell of the arena. -/
-theorem freeze_cells {T : Type} {a a' : verified_arena.Arena T} (arc : ArcBaseGetMutLaw) (hl : ArenaLayout a)
+theorem freeze_cells {T : Type} [Leap.EndStatement.ArenaRecord T] {a a' : verified_arena.Arena T} (arc : ArcBaseGetMutLaw) (hl : ArenaLayout a)
     (h : verified_arena.Arena.freeze a = Result.ok (true, a')) :
     BaseLayout a'.base ∧
       (∀ fl, a'.base.flat = some fl → ∃ f, a.base.flat = some f ∧ fl.pages = f.pages) ∧
-      ∀ i, storage.Base.get a'.base i = verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record a i := by
+      ∀ i, storage.Base.get Leap.EndStatement.ArenaRecord.record a'.base i = verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record a i := by
   sorry
 
 /-- The base a returning `seal_shared` gives: `freeze`, then the base lent under the `Arc::get_mut`
 contract, sealed and shared. It keeps the layout and the cache family, and reads every cell of the
 arena. -/
-theorem seal_shared_cells {T : Type} {a a' : verified_arena.Arena T} {b1 : storage.Base T}
-    (arc : ArcBaseGetMutLaw) (hl : ArenaLayout a) (hc : CacheFamily a.base)
+theorem seal_shared_cells {T : Type} [Leap.EndStatement.ArenaRecord T] {a a' : verified_arena.Arena T} {b1 : storage.Base T}
+    (arc : ArcBaseGetMutLaw) (hl : ArenaLayout a) (hc : CacheFamily Leap.EndStatement.ArenaRecord.record a.base)
     (h : verified_arena.Arena.seal_shared a = Result.ok (some b1, a')) :
-    BaseLayout b1 ∧ CacheFamily b1 ∧
+    BaseLayout b1 ∧ CacheFamily Leap.EndStatement.ArenaRecord.record b1 ∧
       ∀ i x, verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record a i = Result.ok (some x) →
-        storage.Base.get b1 i = Result.ok (some x) := by
+        storage.Base.get Leap.EndStatement.ArenaRecord.record b1 i = Result.ok (some x) := by
   sorry
 
 /-- `renew_pages` swaps the cache for the one `renewed` gives, in the family: it keeps the layout
 and every returning read. -/
-theorem renew_get {T : Type} {b b' : storage.Base T} (hl : BaseLayout b) (hc : CacheFamily b)
+theorem renew_get {T : Type} (inst : storage.PageRecord T) {b b' : storage.Base T} (hl : BaseLayout b) (hc : CacheFamily inst b)
     (h : storage.Base.renew_pages b = Result.ok b') :
-    BaseLayout b' ∧ CacheFamily b' ∧
-      ∀ i v, storage.Base.get b i = Result.ok (some v) → storage.Base.get b' i = Result.ok (some v) := by
+    BaseLayout b' ∧ CacheFamily inst b' ∧
+      ∀ i v, storage.Base.get inst b i = Result.ok (some v) → storage.Base.get inst b' i = Result.ok (some v) := by
   sorry
 
 /-- An arena built over a base reads the base. -/
-theorem from_base_get {T : Type} {b : storage.Base T} {a : verified_arena.Arena T}
+theorem from_base_get {T : Type} [Leap.EndStatement.ArenaRecord T] {b : storage.Base T} {a : verified_arena.Arena T}
     (h : verified_arena.Arena.from_base b = Result.ok a) (i : Usize) :
-    verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record a i = storage.Base.get b i := by
+    verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record a i = storage.Base.get Leap.EndStatement.ArenaRecord.record b i := by
   sorry
 
 /-- A cell is a returning read at its index. -/
-theorem try_get_of_cell {T : Type} {a : verified_arena.Arena T} {n : Nat} {x : T}
+theorem try_get_of_cell {T : Type} [Leap.EndStatement.ArenaRecord T] {a : verified_arena.Arena T} {n : Nat} {x : T}
     (h : arenaCell a n = some x) : ∃ i : Usize, i.val = n ∧ verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record a i = Result.ok (some x) := by
   sorry
 
 /-- An arena index returns exactly the returning reads. -/
-theorem index_iff_try_get {T : Type} {a : verified_arena.Arena T} {i : Usize} {x : T} :
+theorem index_iff_try_get {T : Type} [Leap.EndStatement.ArenaRecord T] {a : verified_arena.Arena T} {i : Usize} {x : T} :
     verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a i = Result.ok x ↔
       verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record a i = Result.ok (some x) := by
   sorry
 
 /-- The returning reads of an arena are returning reads of a base: the base of the layout and the
 cache premise that the frozen and thawed copies of the arena read. -/
-structure BaseKeeps {T : Type} (a : verified_arena.Arena T) (b : storage.Base T) : Prop where
+structure BaseKeeps {T : Type} [Leap.EndStatement.ArenaRecord T] (a : verified_arena.Arena T) (b : storage.Base T) : Prop where
   layout : BaseLayout b
-  cache : CacheFamily b
+  cache : CacheFamily Leap.EndStatement.ArenaRecord.record b
   reads : ∀ i x, verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record a i = Result.ok (some x) →
-    storage.Base.get b i = Result.ok (some x)
+    storage.Base.get Leap.EndStatement.ArenaRecord.record b i = Result.ok (some x)
 
-theorem BaseKeeps.renew {T : Type} {a : verified_arena.Arena T} {b b' : storage.Base T}
+theorem BaseKeeps.renew {T : Type} [Leap.EndStatement.ArenaRecord T] {a : verified_arena.Arena T} {b b' : storage.Base T}
     (h : BaseKeeps a b) (hr : storage.Base.renew_pages b = Result.ok b') : BaseKeeps a b' := by
   sorry
 
-theorem BaseKeeps.share {T : Type} {a : verified_arena.Arena T} {b b' : storage.Base T}
+theorem BaseKeeps.share {T : Type} [Leap.EndStatement.ArenaRecord T] {a : verified_arena.Arena T} {b b' : storage.Base T}
     (h : BaseKeeps a b) (hs : storage.Base.share b = Result.ok b') : BaseKeeps a b' := by
   sorry
 
-theorem BaseKeeps.seal_shared {T : Type} {a a' : verified_arena.Arena T} {b : storage.Base T}
-    (arc : ArcBaseGetMutLaw) (hl : ArenaLayout a) (hc : CacheFamily a.base)
+theorem BaseKeeps.seal_shared {T : Type} [Leap.EndStatement.ArenaRecord T] {a a' : verified_arena.Arena T} {b : storage.Base T}
+    (arc : ArcBaseGetMutLaw) (hl : ArenaLayout a) (hc : CacheFamily Leap.EndStatement.ArenaRecord.record a.base)
     (h : verified_arena.Arena.seal_shared a = Result.ok (some b, a')) : BaseKeeps a b := by
   sorry
 
 /-- An arena built over a base its source's reads are kept in extends the source, in cells and in
 indexing. -/
-theorem BaseKeeps.from_base {T : Type} {a a' : verified_arena.Arena T} {b : storage.Base T}
+theorem BaseKeeps.from_base {T : Type} [Leap.EndStatement.ArenaRecord T] {a a' : verified_arena.Arena T} {b : storage.Base T}
     (h : BaseKeeps a b) (hf : verified_arena.Arena.from_base b = Result.ok a') :
     ArenaExtends a a' ∧ IndexExtends a a' := by
   sorry
 
 /-- An in-memory arena has the layout and no cache. -/
-theorem ArenaWF.layout {T : Type} {a : verified_arena.Arena T} (h : ArenaWF a) :
-    ArenaLayout a ∧ CacheFamily a.base := by
+theorem ArenaWF.layout {T : Type} [Leap.EndStatement.ArenaRecord T] {a : verified_arena.Arena T} (h : ArenaWF a) :
+    ArenaLayout a ∧ CacheFamily Leap.EndStatement.ArenaRecord.record a.base := by
   sorry
 
 /-- The layout the uncached reads agree under follows from an arena's layout. -/
