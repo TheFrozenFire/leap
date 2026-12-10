@@ -46,16 +46,130 @@ theorem has_duplicates_loop1_unique :
       (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global),
       parse.has_duplicates_loop1 iter seen = Result.ok (Sum.inl ()) →
       (sliceRest iter).Nodup ∧ ∀ p ∈ sliceRest iter, ¬ SetMem seen p := by
-  sorry
+  partial_induct parse.has_duplicates_loop1
+  intro loop ih iter seen h
+  obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
+  obtain ⟨ho1, hrest⟩ := slice_next_rest hnext
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  cases o with
+  | none =>
+    have hnil : sliceRest iter = [] := by
+      cases hr : sliceRest iter with
+      | nil => rfl
+      | cons _ _ => rw [hr] at ho1; simp at ho1
+    rw [hnil]; simp
+  | some n =>
+    simp only at h1
+    have hcons : sliceRest iter = n :: sliceRest iter1 := by
+      cases hr : sliceRest iter with
+      | nil => rw [hr] at ho1; simp at ho1
+      | cons x xs => rw [hr] at ho1 hrest; simp at ho1; rw [ho1, hrest]; rfl
+    obtain ⟨⟨b, seen1⟩, hins, h2⟩ := bind_eq_ok h1
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    obtain ⟨hbt, -, hmem⟩ := hashset_insert_mem _ _ _ lawfulEq_u32 hins
+    cases b with
+    | false => cases Result.ok_injective h2
+    | true =>
+      simp only [↓reduceIte] at h2
+      obtain ⟨hnd, hdis⟩ := ih iter1 seen1 h2
+      rw [hcons]
+      refine ⟨List.nodup_cons.mpr ⟨fun hn => hdis n hn ((hmem n).mpr (.inl rfl)), hnd⟩, fun p hp => ?_⟩
+      rcases List.mem_cons.mp hp with rfl | hp
+      · exact hbt rfl
+      · exact fun hs => hdis p hp ((hmem p).mpr (.inr hs))
+
+private theorem nodup_of_short {xs : List U32} (len : xs.length ≤ 1) : xs.Nodup := by
+  cases xs with
+  | nil => exact List.nodup_nil
+  | cons a xs =>
+    have empty : xs.length = 0 := by simp only [List.length_cons] at len; omega
+    rw [List.length_eq_zero_iff.mp empty]
+    simp
+
+private theorem next_index_val {i : Usize} (bound : i.val < Usize.max) :
+    (i.wrapping_add 1#usize).val = i.val + 1 :=
+  Leap.Refinement.Models.usize_wrapping_add_val _ _ (by change i.val + 1 ≤ Usize.max; omega)
+
+private theorem indexed_of_slice {α : Type} {s : Slice α} {i : Usize} {x : α}
+    (lt : i.val < s.val.length) (h : Slice.index_usize s i = .ok x) : s.val[i.val] = x := by
+  simp only [Slice.index_usize, Slice.getElem?_Usize_eq, List.getElem?_eq_getElem lt] at h
+  exact Result.ok_injective h
+
+private theorem pair_scan_no_match (names : Slice U32) (i : Usize) (n other : U32) :
+    ∀ j, parse.has_duplicates_loop0_loop0 names i n j other = .ok (.inr ()) →
+      n ∉ names.val.drop j.val := by
+  partial_induct parse.has_duplicates_loop0_loop0
+  intro loop ih j h
+  dsimp only at h
+  by_cases test : j < Slice.len names
+  · rw [ite_eq_left test] at h
+    obtain ⟨x, read, h⟩ := bind_eq_ok h
+    by_cases same : x = n
+    · rw [ite_eq_left same] at h
+      cases Result.ok_injective h
+    · rw [ite_eq_right same] at h
+      simp only [lift, bind_ok] at h
+      have inside : j.val < names.val.length := test
+      have bump := next_index_val (inside.trans_le names.property)
+      have rest := ih _ h
+      rw [bump] at rest
+      rw [List.drop_eq_getElem_cons inside, indexed_of_slice inside read]
+      exact fun mem => (List.mem_cons.mp mem).elim (fun eq => same eq.symm) rest
+  · rw [List.drop_eq_nil_of_le (Nat.le_of_not_gt test)]
+    exact List.not_mem_nil
 
 /-- The pairwise loop of `parse::has_duplicates` (`parse.rs`) answering `false` from position `i` finds the names
 from `i` on pairwise distinct. -/
 theorem has_duplicates_loop0_false (names : Slice U32) :
     ∀ (i : Usize), parse.has_duplicates_loop0 names i = Result.ok false → (names.val.drop i.val).Nodup := by
-  sorry
+  partial_induct parse.has_duplicates_loop0
+  intro loop ih i h
+  by_cases inside : i.val < names.val.length
+  · have bump := next_index_val (inside.trans_le names.property)
+    simp only [lift, bind_ok] at h
+    by_cases more : i.wrapping_add 1#usize < Slice.len names
+    · rw [ite_eq_left more] at h
+      peel h as ⟨x, read⟩
+      peel h as ⟨hit, scan⟩
+      cases hit with
+      | inl u =>
+        simp only [bind_ok] at h
+        cases u
+        cases Result.ok_injective h
+      | inr u =>
+        simp only [bind_ok] at h
+        cases u
+        have rest := pair_scan_no_match names i x x _ scan
+        have nodup := ih _ h
+        rw [bump] at rest nodup
+        rw [List.drop_eq_getElem_cons inside, indexed_of_slice inside read]
+        exact List.nodup_cons.mpr ⟨rest, nodup⟩
+    · apply nodup_of_short
+      have count : names.val.length ≤ (i.wrapping_add 1#usize).val := Nat.le_of_not_gt more
+      rw [List.length_drop, bump] at *
+      omega
+  · rw [List.drop_eq_nil_of_le (Nat.le_of_not_gt inside)]
+    exact List.nodup_nil
 
 theorem has_duplicates_false {ps : Slice U32} (h : parse.has_duplicates ps = Result.ok false) : ps.val.Nodup := by
-  sorry
+  unfold parse.has_duplicates at h
+  by_cases short : Slice.len ps ≤ 1#usize
+  · exact nodup_of_short short
+  · rw [ite_eq_right short] at h
+    by_cases small : Slice.len ps ≤ 16#usize
+    · rw [ite_eq_left small] at h
+      exact has_duplicates_loop0_false ps 0#usize h
+    · rw [ite_eq_right small] at h
+      obtain ⟨seen, _, h⟩ := bind_eq_ok h
+      obtain ⟨iter, makeIter, h⟩ := bind_eq_ok h
+      obtain ⟨hit, scan, h⟩ := bind_eq_ok h
+      cases hit with
+      | inr _ => cases Result.ok_injective h
+      | inl u =>
+        cases u
+        unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at makeIter
+        cases Result.ok_injective makeIter
+        simpa [sliceRest] using (has_duplicates_loop1_unique _ _ scan).1
 
 theorem valid_name_ok {inp : parse.Input} {n : U32} (h : declaration.Input.valid_name inp n = Result.ok (.Ok ())) :
     ∃ x, arenaCell inp.env.names n.val = some x := by

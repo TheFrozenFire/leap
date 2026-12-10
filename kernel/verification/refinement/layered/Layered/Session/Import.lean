@@ -90,7 +90,17 @@ theorem ImporterOK.levelStep (hArc : ArcGetMutLaw) {i : error.Importer} (hi : Im
       rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher i.levels l out = Result.ok (old, hm)) :
     ImporterOK entry { i with target := { i.target with u }, levels := hm } ∧
       ImporterGrows i { i with target := { i.target with u }, levels := hm } := by
-  sorry
+  have hl : term.Terms.level i.target node = Result.ok (out, { i.target with u }) := by
+    unfold term.Terms.level
+    rw [hu, bind_ok]
+    rfl
+  obtain ⟨-, store, hlw', inst, hx, hcell⟩ := terms_level_ok hi.terms.store hi.terms.levels hi.terms.inst hl
+  have terms : ImportTermsOK { i.target with u } := ⟨store, hlw', inst⟩
+  have hlen : arenaLen i.target.u.levels ≤ arenaLen u.levels :=
+    arenaLen_le_of_extends hi.terms.levels.mem hlw'.mem hx
+  refine ⟨⟨terms, hi.nodesKept, ArenaExtends.trans hi.levelsKept hx,
+    hi.growth.trans (term_level_arena_growth hl), (universes_level_flat hArc hu).trans hi.mapKept, hi.exprs,
+    (hi.levels.mono hlen).insert (hlw'.mem.some_lt hcell) hins⟩, rfl, le_refl _, hlen⟩
 
 /-- Building a node with live children into the target and memoizing it keeps the importer invariant. -/
 theorem ImporterOK.nodeStep {i : error.Importer} (hi : ImporterOK entry i)
@@ -101,22 +111,64 @@ theorem ImporterOK.nodeStep {i : error.Importer} (hi : ImporterOK entry i)
     (hins : std.collections.hash.map.HashMap.insert core.cmp.EqU32 U32.Insts.CoreHashHash
       rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher i.exprs e out = Result.ok (old, hm)) :
     ImporterOK entry { i with target := t', exprs := hm } ∧ ImporterGrows i { i with target := t', exprs := hm } := by
-  sorry
-
-/-! ### The universe importer -/
+  obtain ⟨store, hx, hu, hfound⟩ := terms_node_store_ok hi.terms.store hn
+  have scope := terms_node_scope hn
+  have inst : InstOK t' := by
+    obtain ⟨values, same, memo⟩ := hi.terms.inst
+    refine ⟨values, ?_, ?_⟩
+    · rw [scope]; exact same
+    · rw [scope]; exact memo.mono hx (ArenaExtends.refl _)
+  have terms : ImportTermsOK t' := ⟨store, by rw [hu]; exact hi.terms.levels, inst⟩
+  have hlen : termLen i.target.scope ≤ termLen t'.scope :=
+    arenaLen_le_of_extends hi.terms.store.terms.store.packed store.terms.store.packed hx.packed
+  obtain ⟨old_node, hcell', -⟩ := hfound
+  have hlt : out.val < termLen t'.scope := termCell_some_lt store.terms.store.packed hcell'
+  refine ⟨⟨terms, hi.nodesKept.trans hx, by rw [hu]; exact hi.levelsKept,
+    hi.growth.trans (term_node_arena_growth hn), by rw [hu]; exact hi.mapKept,
+    (hi.exprs.mono hlen).insert hlt hins, by rw [hu]; exact hi.levels⟩, rfl, hlen, by rw [hu]⟩
 
 /-- Every returned run of the universe importer keeps the importer invariant. -/
 theorem level_loop_ok (hArc : ArcGetMutLaw) :
     ∀ (ret : alloc.vec.Vec (U32 × Bool)) (i i' : error.Importer),
       ImporterOK entry i → error.Importer.level_loop ret i = Result.ok i' →
       ImporterOK entry i' ∧ ImporterGrows i i' := by
-  sorry
+  partial_induct error.Importer.level_loop
+  intro loop ih ret i i' hi h
+  obtain ⟨⟨o, ret1⟩, _, h⟩ := bind_eq_ok h
+  cases o with
+  | none =>
+    cases Result.ok_injective h
+    exact ⟨hi, .refl _⟩
+  | some p =>
+    obtain ⟨l, ready⟩ := p
+    obtain ⟨b, _, h⟩ := bind_eq_ok h
+    split at h
+    · exact ih ret1 i i' hi h
+    · obtain ⟨i1, _, h⟩ := bind_eq_ok h
+      obtain ⟨node, _, h⟩ := bind_eq_ok h
+      split at h
+      · obtain ⟨node1, _, h⟩ := bind_eq_ok h
+        obtain ⟨⟨out, u⟩, hu, h⟩ := bind_eq_ok h
+        obtain ⟨⟨_, hm⟩, hins, h⟩ := bind_eq_ok h
+        obtain ⟨h1, g1⟩ := hi.levelStep hArc hu hins
+        obtain ⟨h2, g2⟩ := ih ret1 _ i' h1 h
+        exact ⟨h2, g1.trans g2⟩
+      · obtain ⟨_, _, h⟩ := bind_eq_ok h
+        obtain ⟨_, _, h⟩ := bind_eq_ok h
+        obtain ⟨todo, _, h⟩ := bind_eq_ok h
+        exact ih todo i i' hi h
 
 /-- Importing a universe keeps the importer invariant and returns an occupied target level. -/
 theorem importer_level_ok (hArc : ArcGetMutLaw) {i i' : error.Importer} {root out : U32}
     (hi : ImporterOK entry i) (h : error.Importer.level i root = Result.ok (out, i')) :
     ImporterOK entry i' ∧ ImporterGrows i i' ∧ out.val < arenaLen i'.target.u.levels := by
-  sorry
+  unfold error.Importer.level at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨i2, hloop, h⟩ := bind_eq_ok h
+  obtain ⟨o, ho, h⟩ := bind_eq_ok h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  obtain ⟨h1, g1⟩ := level_loop_ok hArc _ i _ hi hloop
+  exact ⟨h1, g1, h1.levels.index ho⟩
 
 /-! ### The expression importer -/
 
@@ -159,7 +211,28 @@ theorem const_levels_loop_ok (hArc : ArcGetMutLaw) (root : U32) (todo : alloc.ve
         Result.ok (self', imported') →
       ImporterOK entry self' ∧ ImporterGrows self self' ∧
         ∀ x ∈ imported'.val, x.val < arenaLen self'.target.u.levels := by
-  sorry
+  partial_induct error.Importer.expr_loop0_loop0
+  intro loop ih iter self imported self' imported' hi him h
+  beta_reduce at h
+  obtain ⟨⟨o, iter1⟩, _, h⟩ := bind_eq_ok h
+  cases o with
+  | none =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨hi, .refl _, him⟩
+  | some level =>
+    obtain ⟨⟨x, self1⟩, hl, h⟩ := bind_eq_ok h
+    obtain ⟨imp1, hp, h⟩ := bind_eq_ok h
+    obtain ⟨h1, g1, hx⟩ := importer_level_ok hArc hi hl
+    have him1 : ∀ y ∈ imp1.val, y.val < arenaLen self1.target.u.levels := by
+      rw [vec_push_val hp]
+      intro y hy
+      rcases List.mem_append.mp hy with hy | hy
+      · exact Nat.lt_of_lt_of_le (him y hy) g1.levels
+      · simp only [List.mem_singleton] at hy
+        subst hy
+        exact hx
+    obtain ⟨h2, g2, him2⟩ := ih iter1 self1 imp1 self' imported' h1 him1 h
+    exact ⟨h2, g1.trans g2, him2⟩
 
 /-- Every returned run of the expression importer keeps the importer invariant. -/
 theorem expr_loop_ok (hArc : ArcGetMutLaw) :
@@ -172,33 +245,84 @@ theorem expr_loop_ok (hArc : ArcGetMutLaw) :
 theorem importer_expr_ok (hArc : ArcGetMutLaw) {i i' : error.Importer} {root out : U32}
     (hi : ImporterOK entry i) (h : error.Importer.expr i root = Result.ok (out, i')) :
     ImporterOK entry i' ∧ ImporterGrows i i' := by
-  sorry
+  unfold error.Importer.expr at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨i2, hloop, h⟩ := bind_eq_ok h
+  obtain ⟨o, _, h⟩ := bind_eq_ok h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  exact expr_loop_ok hArc _ i _ _ _ hi hloop
 
 /-! ### Diagnostics -/
 
 theorem localDeclaration_import_ok (hArc : ArcGetMutLaw) {ld ld' : error.LocalDeclaration} {i i' : error.Importer}
     (hi : ImporterOK entry i) (h : error.LocalDeclaration.import_exprs ld i = Result.ok (ld', i')) :
     ImporterOK entry i' ∧ ImporterGrows i i' := by
-  sorry
+  unfold error.LocalDeclaration.import_exprs at h
+  obtain ⟨⟨_, i1⟩, hx, h⟩ := bind_eq_ok h
+  obtain ⟨hi1, g1⟩ := importer_expr_ok hArc hi hx
+  obtain ⟨⟨i2, _⟩, hv, h⟩ := bind_eq_ok h
+  have h2 : ImporterOK entry i2 ∧ ImporterGrows i i2 := by
+    split at hv
+    · obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hv)
+      exact ⟨hi1, g1⟩
+    · obtain ⟨⟨_, i3⟩, hx3, hv⟩ := bind_eq_ok hv
+      obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hv)
+      obtain ⟨hi3, g3⟩ := importer_expr_ok hArc hi1 hx3
+      exact ⟨hi3, g1.trans g3⟩
+  split at h
+  · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact h2
+  · obtain ⟨⟨_, i3⟩, hx3, h⟩ := bind_eq_ok h
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    obtain ⟨hi3, g3⟩ := importer_expr_ok hArc h2.1 hx3
+    exact ⟨hi3, h2.2.trans g3⟩
 
 theorem localContext_loop0_ok (hArc : ArcGetMutLaw) :
     ∀ (iter : alloc.vec.into_iter.IntoIter error.LocalDeclaration) (i : error.Importer)
       (locals : alloc.vec.Vec error.LocalDeclaration) (i' : error.Importer) (locals' : alloc.vec.Vec error.LocalDeclaration),
       ImporterOK entry i → error.LocalContext.import_exprs_loop0 iter i locals = Result.ok (i', locals') →
       ImporterOK entry i' ∧ ImporterGrows i i' := by
-  sorry
+  partial_induct error.LocalContext.import_exprs_loop0
+  intro loop ih iter i locals i' locals' hi h
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  rcases intoIter_next_cases hnext with ⟨rfl, -⟩ | ⟨d, rfl, -⟩
+  · obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨hi, .refl _⟩
+  · obtain ⟨⟨_, i1⟩, hd, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨hi1, g1⟩ := localDeclaration_import_ok hArc hi hd
+    obtain ⟨hi2, g2⟩ := ih iter1 i1 _ i' locals' hi1 h
+    exact ⟨hi2, g1.trans g2⟩
 
 theorem localContext_loop1_ok (hArc : ArcGetMutLaw) :
     ∀ (iter : alloc.vec.into_iter.IntoIter error.LocalDeclaration) (i : error.Importer)
       (bound : alloc.vec.Vec error.LocalDeclaration) (i' : error.Importer) (bound' : alloc.vec.Vec error.LocalDeclaration),
       ImporterOK entry i → error.LocalContext.import_exprs_loop1 iter i bound = Result.ok (i', bound') →
       ImporterOK entry i' ∧ ImporterGrows i i' := by
-  sorry
+  partial_induct error.LocalContext.import_exprs_loop1
+  intro loop ih iter i bound i' bound' hi h
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  rcases intoIter_next_cases hnext with ⟨rfl, -⟩ | ⟨d, rfl, -⟩
+  · obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨hi, .refl _⟩
+  · obtain ⟨⟨_, i1⟩, hd, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨hi1, g1⟩ := localDeclaration_import_ok hArc hi hd
+    obtain ⟨hi2, g2⟩ := ih iter1 i1 _ i' bound' hi1 h
+    exact ⟨hi2, g1.trans g2⟩
 
 theorem localContext_import_ok (hArc : ArcGetMutLaw) {lc lc' : error.LocalContext} {i i' : error.Importer}
     (hi : ImporterOK entry i) (h : error.LocalContext.import_exprs lc i = Result.ok (lc', i')) :
     ImporterOK entry i' ∧ ImporterGrows i i' := by
-  sorry
+  unfold error.LocalContext.import_exprs at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨i1, _⟩, h0, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨i3, _⟩, h1, h⟩ := bind_eq_ok h
+  obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  obtain ⟨hi1, g1⟩ := localContext_loop0_ok hArc _ i _ _ _ hi h0
+  obtain ⟨hi3, g3⟩ := localContext_loop1_ok hArc _ i1 _ _ _ hi1 h1
+  exact ⟨hi3, g1.trans g3⟩
 
 set_option hygiene false in
 /-- Peel the importer calls of a sequence, keeping the invariant `hi` and the growth `gacc`. -/
@@ -219,14 +343,30 @@ local macro "import_close" : tactic => `(tactic| (
 theorem kernelException_import_ok (hArc : ArcGetMutLaw) {ke ke' : error.KernelException} {i i' : error.Importer}
     (hi : ImporterOK entry i) (h : error.KernelException.import_exprs ke i = Result.ok (ke', i')) :
     ImporterOK entry i' ∧ ImporterGrows i i' := by
-  sorry
+  unfold error.KernelException.import_exprs at h
+  have gacc : ImporterGrows i i := .refl _
+  revert h
+  split <;> intro h <;> first | import_close | (revert h; split <;> intro h <;> import_close)
 
 theorem signatures_import_ok (hArc : ArcGetMutLaw) :
     ∀ (v : alloc.vec.Vec declaration.Signature) (i : error.Importer) (index : Usize)
       (v' : alloc.vec.Vec declaration.Signature) (i' : error.Importer),
       ImporterOK entry i → error.ErrorDiagnostic.import_loop v i index = Result.ok (v', i') →
       ImporterOK entry i' ∧ ImporterGrows i i' := by
-  sorry
+  partial_induct error.ErrorDiagnostic.import_loop
+  intro loop ih v i index v' i' hi h
+  beta_reduce at h
+  dsimp only at h
+  split at h
+  · obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨_, i1⟩, hx, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨hi1, g1⟩ := importer_expr_ok hArc hi hx
+    obtain ⟨hi2, g2⟩ := ih _ i1 _ v' i' hi1 h
+    exact ⟨hi2, g1.trans g2⟩
+  · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨hi, .refl _⟩
 
 /-- Importing a diagnostic grows only terms, retaining each node and level already present. -/
 theorem import_diag_terms_ok (hArc : ArcGetMutLaw) {e e' : error_ast.Error error.Diagnostic} {t' : term.Terms}

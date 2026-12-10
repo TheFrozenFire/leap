@@ -21,8 +21,15 @@ namespace Layered.Session
 
 /-- Interning universe levels is a step of the frame. -/
 theorem LevelSteps.typed (hArc : ArcGetMutLaw) {inp : parse.Input} {t' : term.Terms} (h : LevelSteps inp.t t') :
-    TypedFrame { inp with t := t' } inp := by
-  sorry
+    TypedFrame { inp with t := t' } inp :=
+  TypedFrame.ofTerms fun hok hlw hinst hmap => by
+    obtain ⟨hsc, hok', hlw', hinst', hxL⟩ := h.ok hok hlw hinst
+    have hg : TermArenaGrowth inp.t t' := LevelSteps.arena_growth h
+    refine ⟨hok', hlw', hinst', ?_, hxL, ?_⟩
+    · rw [hsc]; exact TermArenasExtend.refl _
+    · exact ⟨by rw [hg.scope.packed.base], by rw [hg.scope.extra.base], by rw [hg.scope.level_args.base],
+        by rw [hg.scope.wide_masks.base], by rw [hg.scope.nats.base], by rw [hg.scope.strs.base],
+        by rw [hg.scope.free_bounds.base], by rw [hg.levels.base], LevelSteps.mapKeep hArc h⟩
 
 /-- `block_header` (`inductive.rs:493-507`) interns the parameters' levels, or refuses an empty block untouched. -/
 theorem block_header_typed (hArc : ArcGetMutLaw) {s s' : parse.Input} {inds : Slice inductive.Ind}
@@ -80,11 +87,18 @@ theorem Kept.refl (a : parse.Input) : Kept a a := ⟨SameBody.refl a, InputOuter
 theorem Kept.trans {a b c : parse.Input} (h₁ : Kept a b) (h₂ : Kept b c) : Kept a c :=
   ⟨h₁.1.trans h₂.1, h₂.2.trans h₁.2⟩
 
-theorem Kept.flag (a : parse.Input) (b : Bool) : Kept a { a with string_package := b } := by
-  sorry
+theorem Kept.flag (a : parse.Input) (b : Bool) : Kept a { a with string_package := b } :=
+  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
+    ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
 
-theorem Kept.typed {a b : parse.Input} (h : Kept a b) : TypedFrame b a := by
-  sorry
+theorem Kept.typed {a b : parse.Input} (h : Kept a b) : TypedFrame b a := fun rows _ hc =>
+  have hb := h.1
+  ⟨⟨rows, hc.congr hb.env hb.t hb.views hb.root hb.fingerprints⟩, h.2, hb.base,
+    ContextProgress.of_eq hb.context hb.generations,
+    fun c => Layered.Session.CachedContextOK.congr c hb.env hb.context hb.generations hb.views,
+    by rw [hb.t]; exact Layered.Check.TermsPrefix.refl _, by rw [hb.env]; exact NamesPrefix.refl _,
+    fun _ _ hd _ => by rw [hb.env]; exact hd, fun _ hj => by rw [hb.env]; exact hj,
+    fun _ s hs => by unfold DepUndoOK at hs ⊢; rw [hb.dependencies, hb.dependencyUndo]; exact hs⟩
 
 theorem string_literal_support_kept {self self' : parse.Input}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
