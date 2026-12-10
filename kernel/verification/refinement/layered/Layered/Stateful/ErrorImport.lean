@@ -442,7 +442,71 @@ theorem importer_expr_loop0_ok {names : verified_arena.Arena (alloc.sync.Arc Str
       (i' : error.Importer),
       error.Importer.expr_loop0 ret i root t = .ok i' →
       ImporterOK names src t₀ i → ImporterOK names src t₀ i' := by
-  sorry
+  partial_induct error.Importer.expr_loop0
+  intro loop ih ret i root t i' h hi
+  obtain ⟨⟨o, todo⟩, _, h⟩ := bind_eq_ok h
+  cases o with
+  | none =>
+    cases Result.ok_injective h
+    exact hi
+  | some entry =>
+    obtain ⟨e, ready⟩ := entry
+    obtain ⟨cached, _, h⟩ := bind_eq_ok h
+    obtain ⟨next, hnext, h⟩ := bind_eq_ok h
+    have hnextOK : match next with
+        | .inl (imp, _) => ImporterOK names src t₀ imp
+        | .inr (imp, _, _, _) => ImporterOK names src t₀ imp := by
+      by_cases hc : cached = true
+      · rw [ite_eq_left hc] at hnext
+        cases Result.ok_injective hnext
+        exact hi
+      · rw [ite_eq_right hc] at hnext
+        unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hnext
+        simp only [bind_ok] at hnext
+        obtain ⟨node, read, hnext⟩ := bind_eq_ok hnext
+        have hcell := unpack_cellNames hst.store (allCellNames_of_termNamesIn hsn)
+          (show scope_backend.Storage.unpack src.scope e = .ok node by simpa only [hi.source] using read)
+        obtain ⟨step, hstep, hnext⟩ := bind_eq_ok hnext
+        have hstepOK : match step with
+            | .inl (imp, _) => ImporterOK names src t₀ imp
+            | .inr (imp, _, _, _) => ImporterOK names src t₀ imp := by
+          by_cases hr : ready = true
+          · rw [ite_eq_left hr] at hstep
+            obtain ⟨selected, hselected, hstep⟩ := bind_eq_ok hstep
+            have hselectedOK : ImporterReadyOK names src t₀ selected := by
+              cases node <;>
+                first
+                | exact importer_ready_sort_ok hsn hi hselected
+                | exact importer_ready_const_ok hsn hi hcell hselected
+                | exact importer_ready_app_ok hi hselected
+                | exact importer_ready_lam_ok hi hselected
+                | exact importer_ready_pi_ok hi hselected
+                | exact importer_ready_let_ok hi hselected
+                | exact importer_ready_proj_ok hi hcell hselected
+                | (cases Result.ok_injective hselected; exact ⟨hi, hcell⟩)
+            cases selected with
+            | inl pair =>
+              obtain ⟨imp, rest, nd⟩ := pair
+              obtain ⟨imp', root', rest', t', rfl, hok⟩ := importer_ready_write_ok hselectedOK hstep
+              exact hok
+            | inr pair =>
+              obtain ⟨imp, rest⟩ := pair
+              cases Result.ok_injective hstep
+              exact hselectedOK
+          · rw [ite_eq_right hr] at hstep
+            obtain ⟨_, _, hstep⟩ := bind_eq_ok hstep
+            obtain ⟨_, _, hstep⟩ := bind_eq_ok hstep
+            obtain ⟨_, _, hstep⟩ := bind_eq_ok hstep
+            cases Result.ok_injective hstep
+            exact hi
+        cases step <;> (cases Result.ok_injective hnext; exact hstepOK)
+    cases next with
+    | inl pair =>
+      obtain ⟨imp, rest⟩ := pair
+      exact ih rest imp root t i' h hnextOK
+    | inr pair =>
+      obtain ⟨imp, root', rest, t'⟩ := pair
+      exact ih rest imp root' t' i' h hnextOK
 
 /-- `Importer::expr` keeps `ImporterOK`. Route: unfold; `importer_expr_loop0_ok`. -/
 theorem importer_expr_ok {names : verified_arena.Arena (alloc.sync.Arc Str)} {src t₀ : term.Terms}
