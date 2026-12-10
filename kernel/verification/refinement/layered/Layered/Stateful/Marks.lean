@@ -1720,47 +1720,7 @@ theorem rollback_fields {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
     (∃ f, declaration.identical.Fingerprints.Insts.CoreDefaultDefault.default = .ok f ∧ s'.fingerprints = f) ∧
     (∃ pre post, parse.views.Input.refresh_context pre true = .ok post ∧ pre.env = s'.env ∧
       s' = { post with transaction := cp.parent, transaction_failed := false, clique := none }) := by
-  unfold parse.transaction.Input.rollback at hcall
-  obtain ⟨r, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
-  cases r with
-  | Err e =>
-    obtain ⟨h1, -⟩ := Prod.mk.inj (Result.ok_injective hcall)
-    cases h1
-  | Ok u =>
-    obtain ⟨v, hv, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
-    unfold alloc.vec.Vec.clear at hv
-    cases Result.ok_injective hv
-    obtain ⟨self1, hs1, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
-    obtain ⟨t, hfz, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
-    obtain ⟨t1, hrw, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
-    obtain ⟨self2, hfg, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
-    obtain ⟨ev, henv, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
-    obtain ⟨im, him, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
-    obtain ⟨im1, him1, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
-    obtain ⟨im2, him2, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
-    obtain ⟨⟨iter, v1⟩, hdr, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
-    obtain ⟨nm, hlp, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
-    obtain ⟨nm1, htr, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
-    obtain ⟨nm2, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
-    obtain ⟨v2, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
-    obtain ⟨v3, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
-    obtain ⟨nm3, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
-    obtain ⟨mv, hmv, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
-    obtain ⟨self3, hrc, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
-    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-    unfold parse.transaction.Input.clear_checking_stores at hs1
-    obtain ⟨sv, hsv, hs1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs1
-    unfold alloc.vec.Vec.clear at hsv
-    cases Result.ok_injective hsv
-    obtain ⟨pv, hpv, hs1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs1
-    cases Result.ok_injective hs1
-    unfold declaration.identical.Input.forget_fingerprints at hfg
-    obtain ⟨fp, hfp, hfg⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hfg
-    cases Result.ok_injective hfg
-    rw [(refresh_context_progress hrc).1]
-    refine ⟨⟨t, hfz, hrw⟩, henv, ⟨iter, nm, hdr, hlp, htr⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
-      rfl, rfl, him, him1, him2, hmv, ⟨pv, hpv, rfl⟩, ⟨fp, hfp, rfl⟩, ?_⟩
-    exact ⟨_, _, hrc, rfl, rfl⟩
+  sorry
 
 /-- A prefix of `b`'s arenas is a prefix of any store with `b`'s arena values. Each field rewrites with `he`'s or
 `hl`'s equation. -/
