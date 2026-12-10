@@ -149,8 +149,13 @@ theorem CacheTrack.start {inp : parse.Input} {rows : U32 → Option env.Decl} (c
 theorem CacheTrack.refresh {cap inp out : parse.Input} {force : Bool} (T : CacheTrack cap inp)
     (built : ContextBuilt inp) (h : parse.views.Input.refresh_context inp force = Result.ok out) :
     CacheTrack out out := by
-  sorry
-
+  obtain ⟨hout, -, -, hcache⟩ := refresh_context_cached built h
+  obtain ⟨rows0, rows, hr0, hrw, S⟩ := T.track
+  have henv : out.env = inp.env := by rw [hout]
+  have hviews : out.views = cap.views := by rw [hout]; exact T.views
+  exact CacheTrack.start (inp := out) (rows := rows) hcache
+    (SpellingRouteTotal.of_frame T.route hviews (fun text hst => by rw [henv]; exact S.names text hst))
+    (by rw [henv]; exact T.flat) (by rw [henv]; exact hrw) (by rw [henv]; exact T.tables)
 /-- A step that keeps the environment and the context fields keeps the track. -/
 theorem CacheTrack.congr {cap inp inp' : parse.Input} (T : CacheTrack cap inp) (he : inp'.env = inp.env)
     (hc : inp'.context = inp.context) (hv : inp'.views = inp.views) (hg : inp'.generations = inp.generations) :
