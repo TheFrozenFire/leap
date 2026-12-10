@@ -21,6 +21,122 @@ def suppliedRecs : inductive.BlockRecords → List inductive.Rec
   | .Generated => []
   | .Export recs => recs.val
 
+private theorem string_support_context {a b : parse.Input}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : parse.Input.string_literal_support a = Result.ok (r, b)) :
+    b.context = a.context := by
+  obtain ⟨_, rfl⟩ := string_literal_support_package h
+  rfl
+
+private theorem dependency_walk_context :
+    ∀ todo a out, parse.Input.check_dependencies_loop_loop todo a = Result.ok out →
+      out.2.1.context = a.context := by
+  partial_induct parse.Input.check_dependencies_loop_loop
+  intro loop ih todo a out h
+  unwind h using [string_support_context]
+  all_goals first
+    | (cases Result.ok_injective h; first | rfl | assumption)
+    | (have same := ih _ _ _ h; first | exact same | exact same.trans ‹_›)
+
+private theorem monotonic_walk_context :
+    ∀ todo a out, parse.Input.check_dependencies_monotonic_loop_loop todo a = Result.ok out →
+      out.2.1.context = a.context := by
+  partial_induct parse.Input.check_dependencies_monotonic_loop_loop
+  intro loop ih todo a out h
+  unwind h using [string_support_context]
+  all_goals first
+    | (cases Result.ok_injective h; first | rfl | assumption)
+    | (have same := ih _ _ _ h; first | exact same | exact same.trans ‹_›)
+
+private theorem mark_dependency_context {a b : parse.Input} {root : U32} {old : Bool}
+    (h : parse.Input.mark_dependency a root = Result.ok (old, b)) :
+    b.context = a.context := by
+  unfold parse.Input.mark_dependency at h
+  unwind h
+  all_goals (cases Result.ok_injective h; rfl)
+
+private theorem check_dependency_context {a b : parse.Input} {root : U32}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : parse.Input.check_dependencies a root = Result.ok (r, b)) :
+    b.context = a.context := by
+  unfold parse.Input.check_dependencies at h
+  cases hrec : a.recording_deps with
+  | false =>
+    simp only [hrec, Bool.false_eq_true, ↓reduceIte, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨old, marked⟩, hmark, h⟩ := bind_eq_ok h
+    have same := mark_dependency_context hmark
+    cases old with
+    | true => cases Result.ok_injective h; exact same
+    | false =>
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      obtain ⟨⟨_, _, _⟩, hwalk, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      exact (dependency_walk_context _ _ _ hwalk).trans same
+  | true =>
+    simp only [hrec, ↓reduceIte] at h
+    obtain ⟨old, -, h⟩ := bind_eq_ok h
+    cases old with
+    | true => cases Result.ok_injective h; rfl
+    | false =>
+      unfold parse.Input.check_dependencies_monotonic at h
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      obtain ⟨⟨res, _, _⟩, hwalk, h⟩ := bind_eq_ok h
+      have same := monotonic_walk_context _ _ _ hwalk
+      cases res <;> simp only [core.result.Result.is_err, bind_ok] at h
+      · cases Result.ok_injective h; exact same
+      · obtain ⟨_, -, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        exact same
+
+private theorem validate_rules_context {n0 : U32} {iter1 : std.collections.hash.set.IntoIter U32 alloc.alloc.Global}
+    {n1 : U32} {decl : alloc.sync.Arc env.Decl} {i i1 i2 i3 : Usize} {rules : alloc.vec.Vec env.Rule} {b : Bool}
+    {i4 i5 : U32} {v : alloc.vec.Vec U32} {i6 : U32} {b1 b2 : Bool} {o : Option (alloc.sync.Arc env.Identity)} :
+    ∀ (iter : core.slice.iter.Iter env.Rule) (inp : parse.Input) out,
+      inductive.validate_all_loop0_loop0 iter inp n0 iter1 n1 decl i i1 i2 i3 rules b i4 i5 v i6 b1 b2 o = Result.ok out →
+      (litOut out).context = inp.context := by
+  partial_induct inductive.validate_all_loop0_loop0
+  intro loop ih iter inp out h
+  unwind h using [check_dependency_context]
+  all_goals first
+    | (cases Result.ok_injective h; first | rfl | assumption)
+    | (have same := ih _ _ _ h; first | exact same | exact same.trans ‹_›)
+
+private theorem validate_rules_context' {n0 : U32}
+    {iter1 : std.collections.hash.set.IntoIter U32 alloc.alloc.Global}
+    {n1 : U32} {decl : alloc.sync.Arc env.Decl} {i i1 i2 i3 : Usize} {rules : alloc.vec.Vec env.Rule} {b : Bool}
+    {i4 i5 : U32} {v : alloc.vec.Vec U32} {i6 : U32} {b1 b2 : Bool} {o : Option (alloc.sync.Arc env.Identity)}
+    {iter : core.slice.iter.Iter env.Rule} {inp : parse.Input} {out}
+    (h : inductive.validate_all_loop0_loop0 iter inp n0 iter1 n1 decl i i1 i2 i3 rules b i4 i5 v i6 b1 b2 o = Result.ok out) :
+    (litOut out).context = inp.context :=
+  validate_rules_context _ _ _ h
+
+private theorem validate_loop_context :
+    ∀ iter inp out, inductive.validate_all_loop0 iter inp = Result.ok out → out.2.context = inp.context := by
+  partial_induct inductive.validate_all_loop0
+  intro loop ih iter inp out h
+  unwind h using [check_dependency_context, validate_rules_context']
+  all_goals try simp only [litOut] at *
+  all_goals first
+    | (cases Result.ok_injective h; first | rfl | solve_by_elim [Eq.trans])
+    | (have := ih _ _ _ h; solve_by_elim [Eq.trans])
+
+/-- Validating the block keeps its captured context. -/
+theorem validate_all_context {a b : parse.Input}
+    {used : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : inductive.validate_all a used = Result.ok (r, b)) : b.context = a.context := by
+  unfold inductive.validate_all
+    std.collections.hash.set.HashSet.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter at h
+  simp only [bind_ok] at h
+  exact validate_loop_context _ _ _ h
+
 /-- The tail of `inductive::check_block` (`inductive.rs:593-602`): the metadata rows replace the
 formers' and `validate_all` revisits the names `used`. Once the input satisfies the environment
 invariant over some rows, the metadata rows keep it, and every name of `used` has a row that is safe
@@ -49,7 +165,37 @@ theorem block_tail_ok (hbv : BuiltinsValidateFrame) {inX input5 out : parse.Inpu
             = some d ∧ (∀ text, arenaCell out.env.names n.val = some text → text ∈ reservedTexts →
               d.unsafe_ = false ∧ d.«partial» = false) ∧
               ∃ (t t' : term.Terms) (ctx : synthetic.Context), builtins.validate t out.env ctx d = Result.ok (.Ok (), t') := by
-  sorry
+  intro R hokR hlwR hinstR hER hres' hfsR
+  obtain ⟨hinp5, hn5, hm5, hk5, hi5, ds, hds, hE5⟩ := install_inductive_metadata_ok hinst hER hres'
+    (fun i hi => hfsR i (by rw [vec_deref_val] at hi; exact hi))
+  rw [vec_deref_val, vec_deref_val] at hds
+  obtain ⟨hev6, hck6, hch6, hsafe6, hvalid6⟩ := validate_all_safe hval hE5.table hE5.namesWF
+  have ht5 : input5.t = inX.t := by rw [hinp5]
+  have hc5 : input5.package_verdicts = inX.package_verdicts := by rw [hinp5]
+  obtain ⟨hok6, hlw6, hinst6, hxN6, hxL6⟩ :=
+    hch6.grow hbv (by rw [ht5]; exact hokR) (by rw [ht5]; exact hlwR) (by rw [ht5]; exact hinstR)
+  rw [ht5] at hxN6 hxL6
+  have hE6 : EnvOK out.t out.env out.context
+      (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R) := by
+    have hctx : out.context = inX.context := (validate_all_context hval).trans (by rw [hinp5])
+    rw [hev6, hctx]
+    exact hE5.grow hxN6 hlwR.mem hlw6.mem hxL6
+  refine ⟨ds, hds, by rw [hck6, hc5], by rw [hev6, hn5], by rw [hev6, hm5], by rw [hev6, hk5],
+    by rw [hev6, hi5], fun hnt => hnt.congr (by rw [hev6, hn5]) (by rw [hev6, hm5]) (by rw [hev6, hk5])
+      (by rw [hev6, hi5]), hok6, hlw6, hinst6, hxN6, hxL6, hE6, fun hdc4 => ?_, fun n hmem => ?_⟩
+  · have hdc5 : DepClosed input5 :=
+      DepClosed.grow hdc4 hokR (by rw [ht5]; exact TermArenasExtend.refl _)
+        (fun n hn => declared_of_rows hE5.table (by rw [hinp5]) hn (foldl_update_isSome _ _ _ (declared_rows hER.table hn)))
+        (by rw [hinp5]) (by rw [hinp5]) (by rw [hinp5])
+    obtain ⟨hdcO, hrO, hgO⟩ := validate_all_frame hbv hval hE5.table (by rw [ht5]; exact hokR) (by rw [ht5]; exact hlwR)
+      (by rw [ht5]; exact hinstR) hdc5
+    have hr5 : input5.recording_deps = inX.recording_deps := by rw [hinp5]
+    have ho5 : input5.stream_memo = inX.stream_memo := by rw [hinp5]
+    exact ⟨hdcO, hrO.trans hr5, fun h0 => (hgO (hr5.trans h0)).trans ho5⟩
+  obtain ⟨d, hd, hs⟩ := hsafe6 n hmem
+  obtain ⟨d', hd', t, t', c, hv⟩ := hvalid6 n hmem
+  obtain rfl := Option.some.inj (hd.symm.trans hd')
+  exact ⟨d, hd, fun text hc ht => hs text (by rw [← hev6]; exact hc) ht, t, t', c, by rw [hev6]; exact hv⟩
 
 #print axioms block_tail_ok
 
