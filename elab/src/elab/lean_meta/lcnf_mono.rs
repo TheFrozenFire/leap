@@ -25,7 +25,7 @@ use super::env::{self, Env};
 use super::metam::CoreArgs;
 use super::handles;
 use super::handles::tags::FORALL;
-use super::lcnf_simp::{FVarMap, SimpOverlay};
+use super::lcnf_simp::{FVarMap, PureOverlay};
 use super::lend::Lend as _;
 use super::{lcnf_types, syntax, terms, MetaHost};
 
@@ -112,7 +112,7 @@ fn is_type_former_type_lean<C: Core>(rt: &mut Rt<H<C>>, mut ty: Obj<Expr>) -> R<
 // ---------------------------------------------------------------------------
 
 struct StructProjCasesCtx<'e> {
-    overlay: SimpOverlay,
+    overlay: PureOverlay,
     checked_env: Env<'e>,
     core: CoreArgs<'e>,
     triv_ext: Ref<'static>,
@@ -461,7 +461,7 @@ lean_rt::prim! {
             return rt.fallback_fn((decl, state_ref, compiler_ctx, compiler_st, core_ctx, core_st, w));
         }
         let triv_ext = env::compiler::trivial_struct_ext(rt)?;
-        let Some(overlay) = SimpOverlay::from_state(rt, compiler_st, core_st) else {
+        let Some(overlay) = PureOverlay::from_state(rt, compiler_st, core_st) else {
             return rt.fallback_fn((decl, state_ref, compiler_ctx, compiler_st, core_ctx, core_st, w));
         };
         let mut ctx = StructProjCasesCtx {
@@ -505,7 +505,7 @@ enum ConstMonoInfo {
 }
 
 struct ToMonoCtx<'e> {
-    overlay: SimpOverlay,
+    overlay: PureOverlay,
     env_obj: Obj<Any>,
     checked_env: Env<'e>,
     core: CoreArgs<'e>,
@@ -1603,7 +1603,7 @@ lean_rt::prim! {
         }
         env::to_lcnf_flags_begin(rt, checked_env)?;
         let triv_ext = env::compiler::trivial_struct_ext(rt)?;
-        let Some(overlay) = SimpOverlay::from_state(rt, compiler_st, core_st) else {
+        let Some(overlay) = PureOverlay::from_state(rt, compiler_st, core_st) else {
             return rt.fallback_fn((decl, compiler_ctx, compiler_st, core_ctx, core_st, w));
         };
         let mut ctx = ToMonoCtx {
@@ -1751,7 +1751,7 @@ fn let_value_depends_on_set(val: Ref<'_, LcnfLetValue>, set: &FVarMap<()>) -> bo
 }
 
 struct ExtractClosedCtx<'a> {
-    overlay: SimpOverlay,
+    overlay: PureOverlay,
     base_name: Obj<Name>,
     scc_names: SmallVec<[Obj<Name>; 4]>,
     env_obj: Obj<Any>,
@@ -2417,7 +2417,7 @@ lean_rt::prim! {
             return rt.fallback_fn((decl, scc_decls, compiler_ctx, compiler_st, core_ctx, core_st, w));
         }
         let exporting = checked_env.exporting();
-        let Some(overlay) = SimpOverlay::from_state(rt, compiler_st, core_st) else {
+        let Some(overlay) = PureOverlay::from_state(rt, compiler_st, core_st) else {
             return rt.fallback_fn((decl, scc_decls, compiler_ctx, compiler_st, core_ctx, core_st, w));
         };
         let scc_names: SmallVec<[Obj<Name>; 4]> = scc_decls

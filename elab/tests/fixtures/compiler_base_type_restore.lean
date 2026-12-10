@@ -1,5 +1,6 @@
 import Lean.Compiler.LCNF.StructProjCases
 import Lean.Compiler.LCNF.Simp
+import Lean.Compiler.LCNF.ToImpure
 import Lean.Compiler.LCNF.Simp.ConstantFold
 import Lean.Elab.Command
 
@@ -85,3 +86,18 @@ run_meta do
     let .code (.let folded (.return id)) := simplified.value | throwError "expected a folded result"
     unless folded.fvarId == id && folded.value == .lit (.nat 17) do
       throwError "the registered constant folder did not run on the parameter"
+
+run_meta withoutModifyingEnv do
+  CompilerM.run (phase := .mono) do
+    let nat := mkConst ``Nat
+    let p ← mkParam (pu := .pure) `n nat false
+    let decl : Decl .pure := {
+      name := `compilerFixturePhases, levelParams := [], type := .forallE `n nat nat .default
+      params := #[p], inlineAttr? := none, value := .code (.return p.fvarId) }
+    let pass := Lean.Compiler.LCNF.toImpure
+    let .isTrue h := decEq pass.phase.toPurity .pure | throwError "expected pure input"
+    discard <| pass.run (h.symm ▸ #[decl])
+    let some original ← findParam? (pu := .pure) p.fvarId | throwError "missing pure parameter"
+    let some runtime ← findParam? (pu := .impure) p.fvarId | throwError "missing impure parameter"
+    unless original.type == nat && runtime.type != nat do
+      throwError "the pure and impure local contexts did not retain their own parameter types"

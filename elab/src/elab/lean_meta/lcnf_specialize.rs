@@ -15,7 +15,7 @@ use lean_rt::views::{
 use smallvec::SmallVec;
 
 use super::env::{self, Env};
-use super::lcnf_simp::{FVarMap, SimpOverlay};
+use super::lcnf_simp::{FVarMap, PureOverlay};
 use super::{terms, MetaHost};
 
 type H<C> = MetaHost<C>;
@@ -142,7 +142,7 @@ fn prescan_has_candidate<C: Core>(
 }
 
 struct SpecializeCheckCtx<'a> {
-    overlay: SimpOverlay,
+    overlay: PureOverlay,
     env_obj: Obj<Any>,
     core_ctx: Ref<'a, CoreContext>,
     core_st: Ref<'a, StRef<CoreState>>,
@@ -568,7 +568,7 @@ lean_rt::prim! {
         }
 
         if !need_deep.is_empty() {
-            let Some(overlay) = SimpOverlay::from_state(rt, compiler_st, core_st) else {
+            let Some(overlay) = PureOverlay::from_state(rt, compiler_st, core_st) else {
                 return rt.fallback_fn((decls, compiler_ctx, compiler_st, core_ctx, core_st, w));
             };
             let mut ctx = SpecializeCheckCtx {

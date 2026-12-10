@@ -325,7 +325,11 @@ fn apply_overlay_to_fvar_map<V>(
     Obj::<HashMapRaw<FVarId, V>>::new(Obj::small(size), Obj::array_of(buckets.into_iter()))
 }
 
-pub(super) struct SimpOverlay {
+pub(super) type PureOverlay = LocalContextOverlay<false>;
+pub(super) type ImpureOverlay = LocalContextOverlay<true>;
+
+/// Pending changes to the three local-declaration maps for one LCNF purity.
+pub(super) struct LocalContextOverlay<const IMPURE: bool> {
     base_lctx: Obj<LcnfLCtx>,
     ngen_prefix: Obj<Name>,
     ngen_idx: u64,
@@ -344,7 +348,7 @@ pub(super) struct SimpOverlay {
     nat_expr: Option<Obj<Expr>>,
 }
 
-impl SimpOverlay {
+impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
     pub(super) fn from_state<C: Core>(
         rt: &Rt<MetaHost<C>>,
         c_st: Ref<'_, StRef<CompilerMState>>,
@@ -423,13 +427,28 @@ impl SimpOverlay {
                     sm.update_lctx(|lctx| {
                         let mut lm = lctx.into_mut();
                         if !self.params.is_empty() {
-                            lm.update_params_pure(|m| apply_overlay_to_fvar_map(m, &mut self.params));
+                            let apply = |map| apply_overlay_to_fvar_map(map, &mut self.params);
+                            if IMPURE {
+                                lm.update_params_impure(apply);
+                            } else {
+                                lm.update_params_pure(apply);
+                            }
                         }
                         if !self.lets.is_empty() {
-                            lm.update_let_decls_pure(|m| apply_overlay_to_fvar_map(m, &mut self.lets));
+                            let apply = |map| apply_overlay_to_fvar_map(map, &mut self.lets);
+                            if IMPURE {
+                                lm.update_let_decls_impure(apply);
+                            } else {
+                                lm.update_let_decls_pure(apply);
+                            }
                         }
                         if !self.funs.is_empty() {
-                            lm.update_fun_decls_pure(|m| apply_overlay_to_fvar_map(m, &mut self.funs));
+                            let apply = |map| apply_overlay_to_fvar_map(map, &mut self.funs);
+                            if IMPURE {
+                                lm.update_fun_decls_impure(apply);
+                            } else {
+                                lm.update_fun_decls_pure(apply);
+                            }
                         }
                         lm.into_obj()
                     });
@@ -517,7 +536,8 @@ impl SimpOverlay {
                 OverlayEntry::Erased => None,
             };
         }
-        fvar_hashmap_find(self.base_lctx.borrow().params_pure(), fv)
+        let lctx = self.base_lctx.borrow();
+        fvar_hashmap_find(if IMPURE { lctx.params_impure() } else { lctx.params_pure() }, fv)
     }
 
     #[inline]
@@ -528,7 +548,8 @@ impl SimpOverlay {
                 OverlayEntry::Erased => None,
             };
         }
-        fvar_hashmap_find(self.base_lctx.borrow().let_decls_pure(), fv)
+        let lctx = self.base_lctx.borrow();
+        fvar_hashmap_find(if IMPURE { lctx.let_decls_impure() } else { lctx.let_decls_pure() }, fv)
     }
 
     #[inline]
@@ -539,7 +560,8 @@ impl SimpOverlay {
                 OverlayEntry::Erased => None,
             };
         }
-        fvar_hashmap_find(self.base_lctx.borrow().fun_decls_pure(), fv)
+        let lctx = self.base_lctx.borrow();
+        fvar_hashmap_find(if IMPURE { lctx.fun_decls_impure() } else { lctx.fun_decls_pure() }, fv)
     }
 
     fn find_fun_decl_prime<'s>(&'s self, mut fv: Ref<'s, FVarId>) -> Option<Obj<LcnfFunDecl>> {
@@ -1489,7 +1511,7 @@ struct SimpRunner<'a> {
     inline_partial: bool,
     inline_defs: bool,
     implemented_by: bool,
-    overlay: SimpOverlay,
+    overlay: PureOverlay,
     subst: FVarMap<Obj<LcnfArg>>,
     used: FVarSet,
     binder_renaming: FVarMap<Obj<Name>>,
@@ -4673,7 +4695,7 @@ lean_rt::prim! {
             return rt.fallback_fn((decl, config, c_ctx, c_st, core_ctx, core_st, w));
         };
         let folders = folder_pair.snd().to_owned();
-        let Some(overlay) = SimpOverlay::from_state(rt, c_st, core_st) else {
+        let Some(overlay) = PureOverlay::from_state(rt, c_st, core_st) else {
             return rt.fallback_fn((decl, config, c_ctx, c_st, core_ctx, core_st, w));
         };
         let mut runner = SimpRunner {
@@ -4953,7 +4975,7 @@ fn let_value_cse_eq<C: Core>(
 struct CseRunner {
     env: Obj<Any>,
     should_elim_fun_decls: bool,
-    overlay: SimpOverlay,
+    overlay: PureOverlay,
     subst: FVarMap<Obj<FVarId>>,
     map: hashbrown::HashTable<(u64, Obj<LcnfLetValue>, Obj<FVarId>)>,
     trail: Vec<(u64, Obj<LcnfLetValue>)>,
@@ -5390,7 +5412,7 @@ lean_rt::prim! {
         if !env::elaborates_natively(rt, checked_env) {
             return rt.fallback_fn((should_elim_fun_decls, code, c_ctx, c_st, core_ctx, core_st, w));
         }
-        let Some(overlay) = SimpOverlay::from_state(rt, c_st, core_st) else {
+        let Some(overlay) = PureOverlay::from_state(rt, c_st, core_st) else {
             return rt.fallback_fn((should_elim_fun_decls, code, c_ctx, c_st, core_ctx, core_st, w));
         };
         let mut runner = CseRunner {
