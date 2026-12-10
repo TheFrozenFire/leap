@@ -37,6 +37,8 @@ namespace Layered.Stateful
 open Aeneas Aeneas.Std Kernel Leap.EndStatement Leap.Statement Layered.Sim Layered.Check
   Layered.Session
 
+attribute [local instance] Classical.propDecidable
+
 
 /-- The 14 non-checkpoint session calls lifted to `HostStateM6` (`stateful-layer-m6.md` §4.1),
 preserving `tokens`, `nextTokenEvent`, `modTokens`, `nextModToken`, `frozens`, `nextFrozenId`,
@@ -1011,7 +1013,7 @@ def DagTraceSimAt (F : List TranscriptM6) (W : DagWiring F) (ms : Nat → Nat �
     (importRen : Model.DagSite → Model.Renaming) (kAt : Nat → Nat → InputId → Model.KM) (k : Nat)
     (tr : TranscriptM6) : Prop :=
   (∀ iid, kAt k 0 iid = Model.KM.init false) ∧
-  (∀ iid j₁ j₂ ev₁ ev₂, j₁ < j₂ → tr[j₁]? = some ev₁ → tr[j₂]? = some ev₂ →
+  (∀ (iid : InputId) (j₁ j₂ : Nat) (ev₁ ev₂ : EventM6), j₁ < j₂ → tr[j₁]? = some ev₁ → tr[j₂]? = some ev₂ →
     ev₁.input? = some iid → ev₂.input? = some iid → ¬ IsAllocEventM6 ev₂) ∧
   ∀ (i : Nat) (iid : InputId), i ≤ tr.length →
     Model.KM.Inv (kAt k i iid) ∧
@@ -1497,9 +1499,10 @@ theorem m6_depClosed_consistent_take {k : Model.KM} (hinv : Model.KM.Inv k)
   have hes_sub_cp : ∀ e ∈ es, e ∈ Model.checkedPrefix k.toK.entries := by
     intro e he
     have hpre : es = (Model.checkedPrefix k.toK.entries).take n := by
-      unfold es Model.checkedPrefix
-      rw [List.prefix_iff_eq_take.mp (List.takeWhile_prefix (·.checked) (l := k.toK.entries)),
-        List.take_take, Nat.min_eq_left hn]
+      have hcp := List.prefix_iff_eq_take.mp (List.takeWhile_prefix (·.checked) (l := k.toK.entries))
+      change Model.checkedPrefix k.toK.entries =
+        k.toK.entries.take (Model.checkedPrefix k.toK.entries).length at hcp
+      rw [hcp, List.take_take, Nat.min_eq_left hn]
     rw [hpre] at he
     exact List.mem_of_mem_take he
   have hck : ∀ e ∈ es, e.checked = true :=
@@ -1553,9 +1556,8 @@ theorem m6_depClosed_consistent {k : Model.KM} (hinv : Model.KM.Inv k)
       Metalean.EnvWF E' ∧ Realizes E' ρ' ds' ∧ Consistent E' := by
   have htake : Model.checkedPrefix k.toK.entries =
       k.toK.entries.take (Model.checkedPrefix k.toK.entries).length := by
-    obtain ⟨t, ht⟩ := List.takeWhile_prefix (·.checked) (l := k.toK.entries)
-    change Model.checkedPrefix k.toK.entries ++ t = k.toK.entries at ht
-    rw [← ht, List.take_left]
+    have hcp := List.prefix_iff_eq_take.mp (List.takeWhile_prefix (·.checked) (l := k.toK.entries))
+    exact hcp
   rw [htake] at hsub hdep
   exact m6_depClosed_consistent_take hinv hquotEq (Nat.le_refl _) hsub hdep hstd
 
@@ -1581,6 +1583,14 @@ private noncomputable def canonChain : (n : Nat) → (es : List Model.Entry) →
         hprev_es.extend prev.2.2 hnlt hinv
           (hinv.checks n _ (List.getElem?_eq_getElem hnlt) (hck _ (List.getElem_mem hnlt)))
       ⟨prev.1 ++ [Classical.choose hex], Classical.choose_spec hex, by simp [prev.2.2]⟩
+
+private theorem canonChain_congr {n₁ n₂ : Nat} {es₁ es₂ : List Model.Entry}
+    (hn : n₁ = n₂) (hes : es₁ = es₂)
+    (hl₁ : es₁.length = n₁) (hl₂ : es₂.length = n₂)
+    (hi₁ : Model.Inv ⟨es₁, List.nil, false⟩) (hi₂ : Model.Inv ⟨es₂, List.nil, false⟩)
+    (hc₁ : ∀ e ∈ es₁, e.checked = true) (hc₂ : ∀ e ∈ es₂, e.checked = true) :
+    (canonChain n₁ es₁ hl₁ hi₁ hc₁).1 = (canonChain n₂ es₂ hl₂ hi₂ hc₂).1 := by
+  subst hn; subst hes; rfl
 
 private theorem canonChain_take :
     ∀ {n : Nat} {es : List Model.Entry} (hlen : es.length = n)
@@ -1609,14 +1619,11 @@ private theorem canonChain_take :
       have hih := ih (es := es.take n) (by simp [hlen]) (Leap.Statement.inv_take hinv n)
         (fun e he => hck e (List.mem_of_mem_take he)) hmn
       have htk : (es.take n).take m = es.take m := by rw [List.take_take, Nat.min_eq_left hmn]
-      refine hih.trans ?_
-      cases htk
-      rfl
+      exact hih.trans (canonChain_congr rfl htk _ _ _ _ _ _)
     · have htake_self : es.take (n + 1) = es := List.take_of_length_le (by omega)
       have hch_len := (canonChain (n + 1) es hlen hinv hck).2.2
       rw [List.take_of_length_le (by omega)]
-      cases htake_self
-      rfl
+      exact canonChain_congr rfl htake_self.symm _ _ _ _ _ _
 
 private theorem chainOK_extends_le {es : List Model.Entry} {ch : List Model.Pred}
     (hc : Leap.Statement.ChainOK es ch) {r₁ r₂ : Nat} (hle : r₁ ≤ r₂) (hr₂ : r₂ < ch.length) :
@@ -1673,11 +1680,7 @@ private theorem canonPred_extends_take {es : List Model.Entry}
         (fun e he => hck e (List.mem_of_mem_take he)) = ch[m]'hmlt := by
     have hchm : (canonChain (es.take m).length (es.take m) rfl (Leap.Statement.inv_take hinv m)
         (fun e he => hck e (List.mem_of_mem_take he))).1 = ch.take (m + 1) := by
-      have : (canonChain m (es.take m) hlen_tk (Leap.Statement.inv_take hinv m)
-          (fun e he => hck e (List.mem_of_mem_take he))).1 = ch.take (m + 1) := htake_ch.symm
-      rw [← this]
-      cases hlen_tk
-      rfl
+      exact (canonChain_congr hlen_tk rfl _ _ _ _ _ _).trans htake_ch.symm
     have hidx : (ch.take (m + 1))[m]'(by simp [hch_len]; omega) = ch[m]'hmlt :=
       List.getElem_take
     unfold canonPred
@@ -1701,17 +1704,36 @@ private theorem canonPred_congr {es₁ es₂ : List Model.Entry} (heq : es₁ = 
   subst heq
   rfl
 
+private theorem filter_snd_eq_take_of_prefix {α : Type} :
+    ∀ (l : List (α × Bool)) (n : Nat),
+      (∀ (j : Nat) (p : α × Bool), l[j]? = some p → (p.2 = true ↔ j < n)) →
+      l.filter (·.2) = l.take n
+  | [], _, _ => by simp
+  | a :: t, 0, h => by
+    have ha : a.2 = false := by
+      cases hb : a.2 with
+      | false => rfl
+      | true => exact absurd ((h 0 a rfl).mp hb) (Nat.not_lt_zero _)
+    have ht : t.filter (·.2) = [] := by
+      rw [List.filter_eq_nil_iff]
+      intro p hp
+      obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hp
+      have hget : (a :: t)[j + 1]? = some t[j] := by simp [hj]
+      intro ht2
+      exact absurd ((h (j + 1) _ hget).mp ht2) (Nat.not_lt_zero _)
+    simp [ha, ht]
+  | a :: t, n + 1, h => by
+    have ha : a.2 = true := (h 0 a rfl).mpr (Nat.zero_lt_succ n)
+    have ht := filter_snd_eq_take_of_prefix t n fun j p hj =>
+      (h (j + 1) p (by simpa using hj)).trans ⟨Nat.lt_of_succ_lt_succ, Nat.succ_lt_succ⟩
+    simp [ha, ht]
+
 private theorem AcceptedSyncM6.accepted_eq {k : Model.KM} {st : AcceptedStateM6}
     (hs : AcceptedSyncM6 k st) :
     (st.decls.filter (·.2)).map Prod.fst =
       (k.toK.entries.take (settledCount st.decls)).map (·.decl) := by
-  have dummy : AcceptedSync k.toK [] ⟨st.decls, []⟩ :=
-    { declsEq := hs.declsEq
-      settledPrefix := hs.settledPrefix
-      settledLeChecked := hs.settledLeChecked
-      savedLen := rfl
-      savedAt := fun _ hr => absurd hr (Nat.not_lt_zero _) }
-  exact dummy.accepted_eq
+  rw [filter_snd_eq_take_of_prefix st.decls (settledCount st.decls) hs.settledPrefix,
+    List.map_take, hs.declsEq, ← List.map_take]
 
 private theorem settledCount_eq_length_of_all {l : List (Model.Decl × Bool)}
     (h : ∀ p ∈ l, p.2 = true) : settledCount l = l.length := by
@@ -1719,12 +1741,13 @@ private theorem settledCount_eq_length_of_all {l : List (Model.Decl × Bool)}
   | nil => rfl
   | cons a t ih =>
     have ha : a.2 = true := h a (List.mem_cons_self ..)
-    simp [settledCount, ha, ih (fun p hp => h p (List.mem_cons_of_mem _ hp))]
+    have ht := ih (fun p hp => h p (List.mem_cons_of_mem _ hp))
+    simp only [settledCount, List.takeWhile_cons, ha, ↓reduceIte, List.length_cons] at ht ⊢
+    omega
 
 private theorem allRows_flushed (k : Model.KM) :
     Model.allRows k.flushed.toK.entries = Model.allRows k.toK.entries := by
   simp only [Model.allRows, Model.KM.flushed, Model.KM.toK, List.flatMap_map]
-  rfl
 
 private theorem modelEventSimM6_allRows {tr : TranscriptM6} {ms : Nat → Nat → InputId → Meaning}
     {importRen : Model.DagSite → Model.Renaming} {runIdx i : Nat} {iid : InputId}
@@ -1739,87 +1762,75 @@ private theorem modelEventSimM6_allRows {tr : TranscriptM6} {ms : Nat → Nat �
   · rw [if_neg hinp] at hsim
     push Not at hinp
     rcases ev with ⟨c, ret⟩
-    cases c with
-    | session sc =>
-      cases sc with
-      | declare iid' d =>
-        cases ret with
-        | Err e =>
-          rcases hsim with rfl | rfl <;> exact fun _ h => h
-        | Ok u =>
-          obtain ⟨tids, tids', hs⟩ := hsim
-          exact Leap.Statement.modelEventSim_allRows hs (fun ⟨_, h⟩ => by cases h)
-      | newInput _ =>
-        exact absurd trivial hna
-      | rollbackCp iid' tid =>
-        cases ret with
-        | Err _ =>
-          obtain ⟨tids, tids', hs⟩ := hsim
-          exact Leap.Statement.modelEventSim_allRows hs (fun ⟨_, h⟩ => by cases h)
-        | Ok u =>
-          cases u
-          exact absurd ⟨_, hev, .inl ⟨iid', tid, rfl⟩⟩ hnr
-      | _ =>
-        obtain ⟨tids, tids', hs⟩ := hsim
-        exact Leap.Statement.modelEventSim_allRows hs (fun ⟨_, h⟩ => by cases h)
-    | newRoot _ | thaw _ _ =>
+    match c, ret with
+    | .session (.declare iid' d), .Err e =>
+      rcases hsim with rfl | rfl <;> exact fun _ h => h
+    | .session (.declare iid' d), .Ok u =>
+      obtain ⟨tids, tids', hs⟩ := hsim
+      exact Leap.Statement.modelEventSim_allRows hs (fun ⟨_, h⟩ => by cases h)
+    | .session (.newInput _), _ =>
       exact absurd trivial hna
-    | loadBootstrapMapped .. | loadBootstrapMappedRoot .. =>
-      cases ret with
-      | Ok _ => exact absurd trivial hna
-      | Err _ => subst hsim; exact fun _ h => h
-    | nameNativeModule .. | enterRootView .. =>
+    | .session (.rollbackCp iid' tid), .Err _ =>
+      obtain ⟨tids, tids', hs⟩ := hsim
+      exact Leap.Statement.modelEventSim_allRows hs (fun ⟨_, h⟩ => by cases h)
+    | .session (.rollbackCp iid' tid), .Ok () =>
+      exact absurd ⟨_, hev, .inl ⟨iid', tid, rfl⟩⟩ hnr
+    | .session (.strName ..), _ | .session (.numName ..), _ | .session (.level ..), _
+    | .session (.node ..), _ | .session (.flush _), _ | .session (.checkpoint _), _
+    | .session (.commitCp ..), _ | .session (.whnfUnder ..), _ | .session (.inferUnder ..), _
+    | .session (.defEqUnder ..), _ | .session (.inspect ..), _ | .session (.viewOp ..), _
+    | .session (.releaseMem _), _ | .session (.takeRelease _), _ =>
+      obtain ⟨tids, tids', hs⟩ := hsim
+      exact Leap.Statement.modelEventSim_allRows hs (fun ⟨_, h⟩ => by cases h)
+    | .newRoot _, _ | .thaw _ _, _ =>
+      exact absurd trivial hna
+    | .loadBootstrapMapped .., .Ok _ | .loadBootstrapMappedRoot .., .Ok _ =>
+      exact absurd trivial hna
+    | .loadBootstrapMapped .., .Err _ | .loadBootstrapMappedRoot .., .Err _ =>
+      subst hsim; exact fun _ h => h
+    | .nameNativeModule .., _ | .enterRootView .., _ =>
       rw [hsim.1]; exact fun _ h => h
-    | beginModuleArtifact .. =>
-      cases ret with
-      | Ok _ => rw [hsim.2.2, allRows_flushed]; exact fun _ h => h
-      | Err _ =>
-        rcases hsim.1 with h | h
-        · rw [h]; exact fun _ h => h
-        · rw [h, allRows_flushed]; exact fun _ h => h
-    | commitModuleArtifact iid' cp M prov =>
-      cases ret with
-      | Ok p =>
-        rcases p with ⟨bytes, hash⟩
-        rw [hsim.2.2.2, allRows_flushed]; exact fun _ h => h
-      | Err e =>
-        have hiid : iid' = iid := by simpa [EventM6.input?, CallM6.targetInput] using hinp
-        subst hiid
-        have hnoOwn : ¬ OwnsModule tr i iid' cp :=
-          fun ho => hnr ⟨_, hev, .inr (.inr ⟨iid', cp, M, prov, e, rfl, ho⟩)⟩
-        rw [if_neg hnoOwn] at hsim
-        rcases hsim.1 with h | h
-        · rw [h]; exact fun _ h => h
-        · rw [h, allRows_flushed]; exact fun _ h => h
-    | rollbackModuleArtifact iid' cp =>
-      cases ret with
-      | Ok u =>
-        cases u
-        exact absurd ⟨_, hev, .inr (.inl ⟨iid', cp, rfl⟩)⟩ hnr
-      | Err _ =>
-        rw [hsim.1]; exact fun _ h => h
-    | importModuleArtifact .. =>
-      cases ret with
-      | Ok _ =>
-        obtain ⟨_, _, new, hnew⟩ := hsim
-        intro r hr
-        rw [hnew, Model.allRows, List.flatMap_append]
-        exact List.mem_append_left _ (by rw [← Model.allRows, allRows_flushed]; exact hr)
-      | Err _ =>
-        rcases hsim.1 with h | h
-        · rw [h]; exact fun _ h => h
-        · rw [h, allRows_flushed]; exact fun _ h => h
-    | writeBootstrap .. =>
-      cases ret with
-      | Ok _ => rw [hsim.2.2, allRows_flushed]; exact fun _ h => h
-      | Err _ => subst hsim; exact fun _ h => h
-    | freeze _ =>
-      cases ret with
-      | Ok _ => subst hsim; exact fun _ h => h
-      | Err _ =>
-        rcases hsim.1 with h | h
-        · rw [h]; exact fun _ h => h
-        · rw [h, allRows_flushed]; exact fun _ h => h
+    | .beginModuleArtifact .., .Ok _ =>
+      rw [hsim.2.2, allRows_flushed]; exact fun _ h => h
+    | .beginModuleArtifact .., .Err _ =>
+      rcases hsim.1 with h | h
+      · rw [h]; exact fun _ h => h
+      · rw [h, allRows_flushed]; exact fun _ h => h
+    | .commitModuleArtifact iid' cp M prov, .Ok (bytes, hash) =>
+      rw [hsim.2.2.2, allRows_flushed]; exact fun _ h => h
+    | .commitModuleArtifact iid' cp M prov, .Err e =>
+      have hiid : iid' = iid := by simpa [EventM6.input?, CallM6.targetInput] using hinp
+      subst hiid
+      have hnoOwn : ¬ OwnsModule tr i iid' cp :=
+        fun ho => hnr ⟨_, hev, .inr (.inr ⟨iid', cp, M, prov, e, rfl, ho⟩)⟩
+      dsimp only at hsim
+      rw [if_neg hnoOwn] at hsim
+      rcases hsim.1 with h | h
+      · rw [h]; exact fun _ h => h
+      · rw [h, allRows_flushed]; exact fun _ h => h
+    | .rollbackModuleArtifact iid' cp, .Ok () =>
+      exact absurd ⟨_, hev, .inr (.inl ⟨iid', cp, rfl⟩)⟩ hnr
+    | .rollbackModuleArtifact iid' cp, .Err _ =>
+      rw [hsim.1]; exact fun _ h => h
+    | .importModuleArtifact .., .Ok _ =>
+      obtain ⟨_, _, new, hnew⟩ := hsim
+      intro r hr
+      rw [hnew, Model.allRows, List.flatMap_append]
+      exact List.mem_append_left _ (by rw [← Model.allRows, allRows_flushed]; exact hr)
+    | .importModuleArtifact .., .Err _ =>
+      rcases hsim.1 with h | h
+      · rw [h]; exact fun _ h => h
+      · rw [h, allRows_flushed]; exact fun _ h => h
+    | .writeBootstrap .., .Ok _ =>
+      rw [hsim.2.2, allRows_flushed]; exact fun _ h => h
+    | .writeBootstrap .., .Err _ =>
+      subst hsim; exact fun _ h => h
+    | .freeze _, .Ok _ =>
+      subst hsim; exact fun _ h => h
+    | .freeze _, .Err _ =>
+      rcases hsim.1 with h | h
+      · rw [h]; exact fun _ h => h
+      · rw [h, allRows_flushed]; exact fun _ h => h
 
 private theorem modelEventSimM6_failed_frozen {tr : TranscriptM6} {ms : Nat → Nat → InputId → Meaning}
     {importRen : Model.DagSite → Model.Renaming} {runIdx i : Nat} {iid : InputId}
@@ -1834,72 +1845,64 @@ private theorem modelEventSimM6_failed_frozen {tr : TranscriptM6} {ms : Nat → 
   · rw [if_neg hinp] at hsim
     push Not at hinp
     rcases ev with ⟨c, ret⟩
-    cases c with
-    | session sc =>
-      cases sc with
-      | declare iid' d =>
-        cases ret with
-        | Err _ =>
-          rcases hsim with rfl | rfl <;> exact ⟨by simp [hf], rfl⟩
-        | Ok _ =>
-          obtain ⟨tids, tids', hs⟩ := hsim
-          exact Leap.Statement.modelEventSim_failed_frozen hs (fun ⟨_, h⟩ => by cases h) hf
-      | newInput _ =>
-        exact absurd trivial hna
-      | rollbackCp iid' tid =>
-        cases ret with
-        | Err _ =>
-          obtain ⟨tids, tids', hs⟩ := hsim
-          exact Leap.Statement.modelEventSim_failed_frozen hs (fun ⟨_, h⟩ => by cases h) hf
-        | Ok u =>
-          cases u
-          exact absurd ⟨_, hev, .inl ⟨iid', tid, rfl⟩⟩ hnr
-      | _ =>
-        obtain ⟨tids, tids', hs⟩ := hsim
-        exact Leap.Statement.modelEventSim_failed_frozen hs (fun ⟨_, h⟩ => by cases h) hf
-    | newRoot _ | thaw _ _ =>
+    match c, ret with
+    | .session (.declare iid' d), .Err _ =>
+      rcases hsim with rfl | rfl <;> exact ⟨by simp [hf], rfl⟩
+    | .session (.declare iid' d), .Ok _ =>
+      obtain ⟨tids, tids', hs⟩ := hsim
+      exact Leap.Statement.modelEventSim_failed_frozen hs (fun ⟨_, h⟩ => by cases h) hf
+    | .session (.newInput _), _ =>
       exact absurd trivial hna
-    | loadBootstrapMapped .. | loadBootstrapMappedRoot .. =>
-      cases ret with
-      | Ok _ => exact absurd trivial hna
-      | Err _ => subst hsim; exact ⟨hf, rfl⟩
-    | nameNativeModule .. | enterRootView .. =>
+    | .session (.rollbackCp iid' tid), .Err _ =>
+      obtain ⟨tids, tids', hs⟩ := hsim
+      exact Leap.Statement.modelEventSim_failed_frozen hs (fun ⟨_, h⟩ => by cases h) hf
+    | .session (.rollbackCp iid' tid), .Ok () =>
+      exact absurd ⟨_, hev, .inl ⟨iid', tid, rfl⟩⟩ hnr
+    | .session (.strName ..), _ | .session (.numName ..), _ | .session (.level ..), _
+    | .session (.node ..), _ | .session (.flush _), _ | .session (.checkpoint _), _
+    | .session (.commitCp ..), _ | .session (.whnfUnder ..), _ | .session (.inferUnder ..), _
+    | .session (.defEqUnder ..), _ | .session (.inspect ..), _ | .session (.viewOp ..), _
+    | .session (.releaseMem _), _ | .session (.takeRelease _), _ =>
+      obtain ⟨tids, tids', hs⟩ := hsim
+      exact Leap.Statement.modelEventSim_failed_frozen hs (fun ⟨_, h⟩ => by cases h) hf
+    | .newRoot _, _ | .thaw _ _, _ =>
+      exact absurd trivial hna
+    | .loadBootstrapMapped .., .Ok _ | .loadBootstrapMappedRoot .., .Ok _ =>
+      exact absurd trivial hna
+    | .loadBootstrapMapped .., .Err _ | .loadBootstrapMappedRoot .., .Err _ =>
+      subst hsim; exact ⟨hf, rfl⟩
+    | .nameNativeModule .., _ | .enterRootView .., _ =>
       exact ⟨hsim.2 hf, hsim.1⟩
-    | beginModuleArtifact .. =>
-      cases ret with
-      | Ok _ => rw [hf] at hsim; cases hsim.1
-      | Err _ => exact hsim.2 hf
-    | commitModuleArtifact iid' cp M prov =>
-      cases ret with
-      | Ok p =>
-        rcases p with ⟨bytes, hash⟩
-        rw [hf] at hsim; cases hsim.2.1
-      | Err e =>
-        have hiid : iid' = iid := by simpa [EventM6.input?, CallM6.targetInput] using hinp
-        subst hiid
-        have hnoOwn : ¬ OwnsModule tr i iid' cp :=
-          fun ho => hnr ⟨_, hev, .inr (.inr ⟨iid', cp, M, prov, e, rfl, ho⟩)⟩
-        rw [if_neg hnoOwn] at hsim
-        exact hsim.2 hf
-    | rollbackModuleArtifact iid' cp =>
-      cases ret with
-      | Ok u =>
-        cases u
-        exact absurd ⟨_, hev, .inr (.inl ⟨iid', cp, rfl⟩)⟩ hnr
-      | Err _ =>
-        exact ⟨hsim.2 hf, hsim.1⟩
-    | importModuleArtifact .. =>
-      cases ret with
-      | Ok _ => rw [hf] at hsim; cases hsim.1
-      | Err _ => exact hsim.2 hf
-    | writeBootstrap .. =>
-      cases ret with
-      | Ok _ => rw [hf] at hsim; cases hsim.1
-      | Err _ => subst hsim; exact ⟨hf, rfl⟩
-    | freeze _ =>
-      cases ret with
-      | Ok _ => subst hsim; exact ⟨hf, rfl⟩
-      | Err _ => exact hsim.2 hf
+    | .beginModuleArtifact .., .Ok _ =>
+      rw [hf] at hsim; cases hsim.1
+    | .beginModuleArtifact .., .Err _ =>
+      exact hsim.2 hf
+    | .commitModuleArtifact iid' cp M prov, .Ok (bytes, hash) =>
+      rw [hf] at hsim; cases hsim.2.1
+    | .commitModuleArtifact iid' cp M prov, .Err e =>
+      have hiid : iid' = iid := by simpa [EventM6.input?, CallM6.targetInput] using hinp
+      subst hiid
+      have hnoOwn : ¬ OwnsModule tr i iid' cp :=
+        fun ho => hnr ⟨_, hev, .inr (.inr ⟨iid', cp, M, prov, e, rfl, ho⟩)⟩
+      dsimp only at hsim
+      rw [if_neg hnoOwn] at hsim
+      exact hsim.2 hf
+    | .rollbackModuleArtifact iid' cp, .Ok () =>
+      exact absurd ⟨_, hev, .inr (.inl ⟨iid', cp, rfl⟩)⟩ hnr
+    | .rollbackModuleArtifact iid' cp, .Err _ =>
+      exact ⟨hsim.2 hf, hsim.1⟩
+    | .importModuleArtifact .., .Ok _ =>
+      rw [hf] at hsim; cases hsim.1
+    | .importModuleArtifact .., .Err _ =>
+      exact hsim.2 hf
+    | .writeBootstrap .., .Ok _ =>
+      rw [hf] at hsim; cases hsim.1
+    | .writeBootstrap .., .Err _ =>
+      subst hsim; exact ⟨hf, rfl⟩
+    | .freeze _, .Ok _ =>
+      subst hsim; exact ⟨hf, rfl⟩
+    | .freeze _, .Err _ =>
+      exact hsim.2 hf
 
 private theorem allRows_subset_of_noRollback_m6 {F : List TranscriptM6} {W : DagWiring F}
     {ms : Nat → Nat → InputId → Meaning} {importRen : Model.DagSite → Model.Renaming}
@@ -2015,6 +2018,7 @@ theorem soundDagTranscript_of_traceSim {F : List TranscriptM6} {W : DagWiring F}
   have hckAt : ∀ i, i ≤ tr.length → ∀ iid, ∀ e ∈ esAt i iid, e.checked = true := by
     intro i hi iid e he
     have hle := (hsim.2.2 i iid hi).2.2.2.1.settledLeChecked
+    dsimp only [esAt] at he
     rw [← Leap.Statement.checkedPrefix_take hle] at he
     exact Leap.Statement.pred_of_mem_takeWhile he
   let P : (i : Nat) → i ≤ tr.length → InputId → Model.Pred := fun i hi iid =>
@@ -2043,10 +2047,10 @@ theorem soundDagTranscript_of_traceSim {F : List TranscriptM6} {W : DagWiring F}
             cases ret with
             | Err _ => exact trivial
             | Ok rawRow =>
-              have hiid : iid' = iid := by simpa [EventM6.input?, CallM6.targetInput] using hinp
+              have hiid : iid' = iid := by simpa [EventM6.input?, CallM6.targetInput, Call.targetInput] using hinp
               subst hiid
               have hstepJ := (hsim.2.2 j iid' (by omega)).2.2.2.2.1 _ hev
-              simp only [ModelEventSimM6, EventM6.input?, CallM6.targetInput, ne_eq,
+              simp only [ModelEventSimM6, EventM6.input?, CallM6.targetInput, Call.targetInput, ne_eq,
                 not_true_eq_false, ↓reduceIte] at hstepJ
               obtain ⟨tids, tids', hsJ⟩ := hstepJ
               simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsJ
@@ -2117,12 +2121,14 @@ theorem soundDagTranscript_of_traceSim {F : List TranscriptM6} {W : DagWiring F}
         cases ret with
         | Err _ => exact trivial
         | Ok res =>
-          have hiid : iid' = iid := by simpa [EventM6.input?, CallM6.targetInput] using hinp
+          have hiid : iid' = iid := by simpa [EventM6.input?, CallM6.targetInput, Call.targetInput] using hinp
           subst hiid
           simp only [ModelEventSimM6, hinp, ne_eq, not_true_eq_false, ↓reduceIte] at hstepJ
           obtain ⟨tids, tids', hsJ⟩ := hstepJ
           simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsJ
           obtain ⟨ps, t₁, t₂, hps, h₁, h₂, hst, -⟩ := hsJ
+          generalize hk1 : (kAt k j iid').toK = k1 at hst
+          generalize hk2 : (kAt k (j + 1) iid').toK = k2 at hst
           cases hst with
           | query _ _ hAns =>
             have hall : ∀ p ∈ (acceptedDagState F W ms importRen k (j + 1) iid').decls, p.2 = true := by
@@ -2130,17 +2136,21 @@ theorem soundDagTranscript_of_traceSim {F : List TranscriptM6} {W : DagWiring F}
               simp only [hk, Option.bind_some, hev, hinp, ne_eq, not_true_eq_false, ↓reduceIte,
                 stepOwn, AcceptedStateM6.settle, List.mem_map]
               rintro _ ⟨⟨_, _⟩, -, rfl⟩; rfl
-            exact Leap.Statement.queryAnswerHolds_whnf_of_model (hrows_full hall) hps h₁ h₂ hAns
+            have hrows' := hrows_full hall
+            rw [hk2] at hrows'
+            exact Leap.Statement.queryAnswerHolds_whnf_of_model (iid := iid') hrows' hps h₁ h₂ hAns
       | inferUnder iid' rawPs e n =>
         cases ret with
         | Err _ => exact trivial
         | Ok res =>
-          have hiid : iid' = iid := by simpa [EventM6.input?, CallM6.targetInput] using hinp
+          have hiid : iid' = iid := by simpa [EventM6.input?, CallM6.targetInput, Call.targetInput] using hinp
           subst hiid
           simp only [ModelEventSimM6, hinp, ne_eq, not_true_eq_false, ↓reduceIte] at hstepJ
           obtain ⟨tids, tids', hsJ⟩ := hstepJ
           simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsJ
           obtain ⟨ps, t₁, t₂, hps, h₁, h₂, hst, -⟩ := hsJ
+          generalize hk1 : (kAt k j iid').toK = k1 at hst
+          generalize hk2 : (kAt k (j + 1) iid').toK = k2 at hst
           cases hst with
           | query _ _ hAns =>
             have hall : ∀ p ∈ (acceptedDagState F W ms importRen k (j + 1) iid').decls, p.2 = true := by
@@ -2148,7 +2158,9 @@ theorem soundDagTranscript_of_traceSim {F : List TranscriptM6} {W : DagWiring F}
               simp only [hk, Option.bind_some, hev, hinp, ne_eq, not_true_eq_false, ↓reduceIte,
                 stepOwn, AcceptedStateM6.settle, List.mem_map]
               rintro _ ⟨⟨_, _⟩, -, rfl⟩; rfl
-            exact Leap.Statement.queryAnswerHolds_infer_of_model (hrows_full hall) hps h₁ h₂ hAns
+            have hrows' := hrows_full hall
+            rw [hk2] at hrows'
+            exact Leap.Statement.queryAnswerHolds_infer_of_model (iid := iid') hrows' hps h₁ h₂ hAns
       | defEqUnder iid' rawPs a b n =>
         cases ret with
         | Err _ => exact trivial
@@ -2156,12 +2168,14 @@ theorem soundDagTranscript_of_traceSim {F : List TranscriptM6} {W : DagWiring F}
           cases flag with
           | false => exact trivial
           | true =>
-            have hiid : iid' = iid := by simpa [EventM6.input?, CallM6.targetInput] using hinp
+            have hiid : iid' = iid := by simpa [EventM6.input?, CallM6.targetInput, Call.targetInput] using hinp
             subst hiid
             simp only [ModelEventSimM6, hinp, ne_eq, not_true_eq_false, ↓reduceIte] at hstepJ
             obtain ⟨tids, tids', hsJ⟩ := hstepJ
             simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsJ
             obtain ⟨ps, t₁, t₂, hps, h₁, h₂, hst, -⟩ := hsJ
+            generalize hk1 : (kAt k j iid').toK = k1 at hst
+            generalize hk2 : (kAt k (j + 1) iid').toK = k2 at hst
             cases hst with
             | query _ _ hAns =>
               have hall : ∀ p ∈ (acceptedDagState F W ms importRen k (j + 1) iid').decls, p.2 = true := by
@@ -2169,7 +2183,9 @@ theorem soundDagTranscript_of_traceSim {F : List TranscriptM6} {W : DagWiring F}
                 simp only [hk, Option.bind_some, hev, hinp, ne_eq, not_true_eq_false, ↓reduceIte,
                   stepOwn, AcceptedStateM6.settle, List.mem_map]
                 rintro _ ⟨⟨_, _⟩, -, rfl⟩; rfl
-              exact Leap.Statement.queryAnswerHolds_defEq_of_model (hrows_full hall) hps h₁ h₂ hAns
+              have hrows' := hrows_full hall
+              rw [hk2] at hrows'
+              exact Leap.Statement.queryAnswerHolds_defEq_of_model (iid := iid') hrows' hps h₁ h₂ hAns
       | _ => exact trivial
     | _ => exact trivial
   · intro i₀ i hi₀ hi iid hle hnr
@@ -2178,7 +2194,7 @@ theorem soundDagTranscript_of_traceSim {F : List TranscriptM6} {W : DagWiring F}
     have hscI_le : scAt i iid ≤ (kAt k i iid).toK.entries.length :=
       hSyncI.settledLeChecked.trans (Leap.Statement.checkedPrefix_length_le _)
     have hsc0_le : scAt i₀ iid ≤ (esAt i iid).length := by
-      dsimp only [esAt]; simp [hscI_le, hscale]
+      dsimp only [esAt]; rw [List.length_take, Nat.min_eq_left hscI_le]; exact hscale
     have hprefix : (esAt i iid).take (scAt i₀ iid) = esAt i₀ iid := by
       dsimp only [esAt]
       rw [List.take_take, Nat.min_eq_left hscale]

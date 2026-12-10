@@ -807,7 +807,7 @@ theorem non_vacuous_good {b : BuildIdentity} (host : ExtractionAndHostPremises b
       ⟨jn, jp, jt, jk, ju, jpa, jv, jth, jc, jl⟩ z₅ (u₅.resolve_left hl1) p₅ t₅
   obtain ⟨σ₁, hs₁, f₁, g₁⟩ := twoLaneSerial_snoc_entry hs₀ (c := .newInput threads) (args := ()) (ret := 0)
     (out := inp₀) (delta := []) rfl rfl
-    ⟨rfl, fun j => by dsimp [endState, HostState.empty, setKey, sessionArmWitness]; split <;> rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ e₀
+    ⟨rfl, fun j => by by_cases hj : j = 0 <;> (simp [endState, HostState.empty, setKey, sessionArmWitness, hj]; try rfl), rfl, rfl, rfl, rfl, rfl, rfl⟩ e₀
   obtain ⟨σ₂, hs₂, f₂, g₂⟩ := twoLaneSerial_snoc_entry hs₁ (c := .strName 0 0#u32 "D") (args := ⟨inp₀, strD_fits⟩)
     (ret := nD) (out := inp₁) (delta := []) (sessionArgsAt_strName rfl strD_fits) rfl
     ⟨rfl, frameUpdateInput_setKey _ 0 inp₁⟩ (e₁.mono f₁)
@@ -867,7 +867,7 @@ theorem non_vacuous_bad {b : BuildIdentity} (host : ExtractionAndHostPremises b)
       ⟨jn, jp, jt, jk, ju, jpa, jv, jth, jc, jl⟩ z₃ p₃
   obtain ⟨σ₁, hs₁, f₁, g₁⟩ := twoLaneSerial_snoc_entry hs₀ (c := .newInput threads) (args := ()) (ret := 0)
     (out := inp₀) (delta := []) rfl rfl
-    ⟨rfl, fun j => by dsimp [endState, HostState.empty, setKey, sessionArmWitness]; split <;> rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ e₀
+    ⟨rfl, fun j => by by_cases hj : j = 0 <;> (simp [endState, HostState.empty, setKey, sessionArmWitness, hj]; try rfl), rfl, rfl, rfl, rfl, rfl, rfl⟩ e₀
   obtain ⟨σ₂, hs₂, f₂, g₂⟩ := twoLaneSerial_snoc_entry hs₁ (c := .strName 0 0#u32 "D") (args := ⟨inp₀, strD_fits⟩)
     (ret := nD) (out := inp₁) (delta := []) (sessionArgsAt_strName rfl strD_fits) rfl
     ⟨rfl, frameUpdateInput_setKey _ 0 inp₁⟩ (e₁.mono f₁)

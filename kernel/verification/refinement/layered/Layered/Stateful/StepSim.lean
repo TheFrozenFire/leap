@@ -524,17 +524,17 @@ theorem stepGraph_sim {st : HostState} {ev : CallEvent}
     (hsim : HostSim st k g tids ownerOf ctr) (hms : MeaningMatchesState st msPre)
     (hstep : StepGraph st ev) :
     StepSimPost st ev msPre (stepMeaningPost msPre ev.post) k g tids ownerOf ctr := by
-  cases hc : ev.call with
-  | strName .. | numName .. | level .. | node .. =>
+  match hc : ev.call with
+  | .strName .. | .numName .. | .level .. | .node .. =>
     exact stepGraph_sim_builders (by rw [hc]; trivial) hsim hms hstep
-  | inspect iid op =>
+  | .inspect iid op =>
     exact stepGraph_sim_inspect hc hsim hms hstep
-  | viewOp iid op =>
+  | .viewOp iid op =>
     exact stepGraph_sim_viewOp hc hsim hms hstep
-  | releaseMem _ | takeRelease _ =>
+  | .releaseMem _ | .takeRelease _ =>
     exact stepGraph_sim_memory (by rw [hc]; trivial) hsim hms hstep
-  | newInput _ | declare _ _ | flush _ | checkpoint _ | commitCp _ _ | rollbackCp _ _
-  | whnfUnder .. | inferUnder .. | defEqUnder .. =>
+  | .newInput _ | .declare _ _ | .flush _ | .checkpoint _ | .commitCp _ _ | .rollbackCp _ _
+  | .whnfUnder .. | .inferUnder .. | .defEqUnder .. =>
     rw [hc] at hpure
     exact hpure.elim
 

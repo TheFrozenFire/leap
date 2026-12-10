@@ -2718,6 +2718,8 @@ def ConeNativeVerified (P : Model.Pred) (ν : Model.Renaming) (W : Layered.Nbe.W
     (g : GenContextC) (decodeName : U32 → Option Model.Name) (C : List Model.Row)
     (hc : PhysWorldCoupled W g decodeName C) : Prop :=
   let B := predBindingTable P ν g decodeName C hc.decodeInj
+  (∃ cname op, (restrictWorld W (keepOfCone C decodeName)).ClassIs cname .Definition ∧
+      W.natOp cname = some op ∧ W.authorized cname) →
   ∃ (Pe : Model.Native.Peano P.E) (Bl : Option (Model.Native.Bools P.E)),
     (∀ k : Nat, litN P.E B k = some (Pe.lit k)) ∧
     (∀ b, (restrictWorld W (keepOfCone C decodeName)).ReservedSafe W.known.bool_true b →
@@ -2948,9 +2950,10 @@ theorem worldAgreesC_of_hosts {P : Model.Pred} {ν : Model.Renaming} {W : Layere
           (predBindingTable_litC_eq (P := P) (ν := ν) hc (by decide) (by decide) hgrF hdF hsF List.nil).trans hBf,
           hBtty, hBfty⟩
   · -- nativeSound: discharged directly via `Layered.Stateful.Native.worldAgrees_nativeSound_of_verified`!
-    obtain ⟨Pe, Bl, hLit, hBT, hBF, hVer⟩ := hNatVer
+    intro cname op x y r occ rc hcls hnop hauth
+    obtain ⟨Pe, Bl, hLit, hBT, hBF, hVer⟩ := hNatVer ⟨cname, op, hcls, hnop, hauth⟩
     exact worldAgrees_nativeSound_of_verified (W := Wm) (L := L) (P := Pe) (Bl := Bl)
-      hLit hBT hBF hVer
+      hLit hBT hBF hVer cname op x y r occ rc hcls hnop hauth
 
 /-! ### 6. Direct end-consumer corollaries (`Flush`, `Declare`, `Inductive`, `Query`) -/
 
