@@ -507,6 +507,13 @@ theorem reserved_recursor_names_loop_fixed :
   intro iter inp names out h _
   exact reservedRecursorNamesLoopFlat iter inp names out h
 
+/-- `Environment::num_name` without a compact interning table leaves none. Route: as `str_name_compact`, through
+`num_name_in`'s `none` arm. -/
+theorem num_name_compact {ev ev' : env.Environment} {pre n : U32} {num : num_bigint.biguint.BigUint}
+    (hc : ev.compact_name_intern = none)
+    (h : env.Environment.num_name ev pre num = Result.ok (n, ev')) : ev'.compact_name_intern = none := by
+  sorry
+
 /-- A name interned under a recursor key has a display text that is not reserved. -/
 theorem rec_name_unreserved {ev : env.Environment} {pre n : U32} (hnt : NameTablesOK ev)
     (hk : arenaCell ev.name_keys n.val = some (.Str pre (toStr "rec"))) :
