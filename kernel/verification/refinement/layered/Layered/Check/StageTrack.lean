@@ -502,7 +502,29 @@ theorem install_inductive_metadata_loop_trackP {P : parse.Input → Prop} (hP : 
       inductive.install_inductive_metadata_loop iter inp recursive reflexive nested result = Result.ok out →
       P inp → (∀ i ∈ sliceRest iter.fst, ∃ x, lookupDeclInMap inp.env.decls i.d.name = Result.ok (some x)) →
       P out := by
-  sorry
+  partial_induct inductive.install_inductive_metadata_loop
+  intro loop ih iter inp out h T hp
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  rcases zip_slice_next hnext with ⟨rfl, -⟩ | ⟨i1, index, rfl, hfst, -⟩
+  · cases Result.ok_injective h; exact T
+  · try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨d, hd, h⟩ := bind_eq_ok h
+    have := decl_clone_eq hd
+    subst this
+    iterate 5 obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨inp1, hrep, h⟩ := bind_eq_ok h
+    have hp1 : ∃ x, lookupDeclInMap inp.env.decls i1.d.name = Result.ok (some x) :=
+      hp _ (by rw [hfst]; exact List.mem_cons_self)
+    have T' := hP.replace (out := inp1) T (by exact hp1) hrep
+    refine ih _ _ _ h T' fun i hi => ?_
+    unfold inductive.replace at hrep
+    simp only [lift, alloc.sync.Arc.new, bind_ok] at hrep
+    obtain ⟨e, hpu, hrep⟩ := bind_eq_ok hrep
+    cases Result.ok_injective hrep
+    obtain ⟨cap, Tc⟩ := hP.tracked T
+    obtain ⟨rows0, rows, -, hrw, -⟩ := Tc.track
+    exact env_put_present hrw hpu (hp i (by rw [hfst]; exact List.mem_cons_of_mem _ hi))
+
 
 theorem install_inductive_metadata_trackP {P : parse.Input → Prop} (hP : TrackPred P) {inp out : parse.Input} {inds : Slice inductive.Ind}
     {recursive reflexive : Bool} {nested : Usize} {result : U32} {index_levels : Slice U32}
