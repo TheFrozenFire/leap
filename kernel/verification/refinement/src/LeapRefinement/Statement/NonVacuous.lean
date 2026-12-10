@@ -13,7 +13,7 @@ Decomposes both concrete witness runs of `NonVacuous b` — the 7-call accepting
 `(host : ExtractionAndHostPremises b)`.
 
 Even with `threads = 1` (`workers = 1`), `parse.Input.dispatch_batch` dispatches a cursor worker
-through `parse.checkers.run` (`run_parse_Input_dispatch_loop_0`) and collects it via
+through `Checkers::run` (`run_parse_Input_dispatch_loop`) and collects it via
 `Handle::wait` (`wait`). Accordingly, this module builds a two-lane
 serial runtime (`TwoLaneSerial`: caller `lane₀` + worker `lane₁` running `workerEntryCode`) over
 wildcard-free `QuietCursorOK` (matching `Host/ResourceReplay.lean`'s `SiteEffect`) and
@@ -242,11 +242,11 @@ theorem twoLaneSerial_snoc_quiet {b : BuildIdentity} {pref : RustPrefix} {σ : C
 /-- Appends a single-worker (`workers = 1`, cursor closure) `flush` event `ev` to a
 `TwoLaneSerial` runtime whose `WorkState` is empty. Replays:
 1. `enterABI` and `qBefore` on `lane₀`;
-2. `beginSite` `.run_parse_Input_dispatch_loop_0`, `registerWork hnd (.cursor cap)`, `returnSite`
+2. `beginSite` `.run_parse_Input_dispatch_loop`, `registerWork hnd cap`, `returnSite`
    `.Ok hnd` on `lane₀`;
 3. `qMid` on `lane₀`;
-4. `enterWork hnd (.cursor cap)`, `qW` (running `workerEntryCode (.cursor cap)`), and
-   `leaveWork hnd (.cursor cap) val keep` (at position `sentAt`) on `lane₁`;
+4. `enterWork hnd cap`, `qW` (running `workerEntryCode cap`), and
+   `leaveWork hnd cap val keep` (at position `sentAt`) on `lane₁`;
 5. `beginSite` `.wait`, `returnSite` `.Ok val` (with
    `preds = [sentAt]` in `atom`) on `lane₀`;
 6. `qAfter` and `leaveABI` on `lane₀`.
@@ -254,7 +254,7 @@ Concludes `ExecPinnedConcurrent b (pref ++ [ev])` (ready to close `Runs b`). -/
 theorem twoLaneSerial_snoc_oneCursorWorker {b : BuildIdentity} {pref : RustPrefix}
     {σ : ConcurrentRuntime} (hs : TwoLaneSerial b pref σ) {ev : CallEvent}
     {args : SessionArgs ev.call} {out : SessionWriteback ev.call args ev.ret}
-    {cap : parse.Input.dispatch_batch.closure_1.closure}
+    {chk : Kernel.parse.checkers.Checkers} {cap : Kernel.parse.Work}
     {hnd : Kernel.parse.checkers.Handle WorkerValue} {val : WorkerValue} {keep : Bool}
     {tRun tWait : Nat}
     {qBefore qMid qAfter qW : Cursor Generated.signature}
@@ -263,9 +263,9 @@ theorem twoLaneSerial_snoc_oneCursorWorker {b : BuildIdentity} {pref : RustPrefi
     (hargs : sessionArgsAt (endState pref) ev.call = some args)
     (hleave : sessionLeaveState (endState pref) ev.call args ev.ret out = some (endState (pref ++ [ev])))
     (hbody : BodyEq ev (sessionArmWitness ev.call args ev.ret out)
-      (qBefore ++ [⟨.run_parse_Input_dispatch_loop_0, cap, .Ok hnd, tRun⟩] ++
+      (qBefore ++ [⟨.run_parse_Input_dispatch_loop, (chk, cap), .Ok hnd, tRun⟩] ++
         qMid ++ [⟨.wait, hnd, .Ok val, tWait⟩] ++ qAfter))
-    (hW : let wEntry := workerEntryCode (A := sessionABI) (.cursor cap)
+    (hW : let wEntry := workerEntryCode (A := sessionABI) cap
       wEntry.body.eval wEntry.body.entry qW = Result.ok (wEntry.pack (val, keep), []))
     (hqB : QuietCursorOK σ.now.cells.heap hs.tls₀ qBefore)
     (hqM : QuietCursorOK σ.now.cells.heap hs.tls₀ qMid)
@@ -432,7 +432,7 @@ theorem step_declare_def {b : BuildIdentity} (host : ExtractionAndHostPremises b
   sorry
 
 /-- Step 7a (`flush` on `def D : Type := Prop`): returns `.Ok ()` via `sessionEntryCode (.flush 0)`,
-dispatching one cursor worker (`workers = 1`) whose `workerEntryCode (.cursor cap)` checks
+dispatching one cursor worker (`workers = 1`) whose `workerEntryCode cap` checks
 `Prop : Type` cleanly on `qW` and returns `val` through `Handle::wait`. -/
 theorem step_flush_good {b : BuildIdentity} (host : ExtractionAndHostPremises b)
     {p : Nat} {tls₀ tls₁ : ThreadLocal p} {h : WorkerHeap p}
@@ -445,13 +445,13 @@ theorem step_flush_good {b : BuildIdentity} (host : ExtractionAndHostPremises b)
     (hl1 : parse.Input.get_level inp₅ l1 = Result.ok (.Succ 0#u32))
     (hprop : parse.Input.get_node inp₅ eProp = Result.ok (.«Sort» 0#u32))
     (htype : parse.Input.get_node inp₅ eType = Result.ok (.«Sort» l1)) :
-    ∃ (inp₆ : parse.Input) (cap : parse.Input.dispatch_batch.closure_1.closure)
+    ∃ (inp₆ : parse.Input) (chk : Kernel.parse.checkers.Checkers) (cap : Kernel.parse.Work)
       (hnd : Kernel.parse.checkers.Handle WorkerValue) (val : WorkerValue) (keep : Bool)
       (tRun tWait : Nat) (qBefore qMid qAfter qW : Cursor Generated.signature),
       let entry := sessionEntryCode (.flush 0) inp₅
-      let wEntry := workerEntryCode (A := sessionABI) (.cursor cap)
+      let wEntry := workerEntryCode (A := sessionABI) cap
       entry.body.eval entry.body.entry
-        (qBefore ++ [⟨.run_parse_Input_dispatch_loop_0, cap, .Ok hnd, tRun⟩] ++
+        (qBefore ++ [⟨.run_parse_Input_dispatch_loop, (chk, cap), .Ok hnd, tRun⟩] ++
           qMid ++ [⟨.wait, hnd, .Ok val, tWait⟩] ++ qAfter) =
         Result.ok (entry.pack ⟨.Ok (), inp₆⟩, []) ∧
       wEntry.body.eval wEntry.body.entry qW = Result.ok (wEntry.pack (val, keep), []) ∧
@@ -461,7 +461,7 @@ theorem step_flush_good {b : BuildIdentity} (host : ExtractionAndHostPremises b)
 
 /-- Step 7b (`flush` on `def D : Prop := Prop`): returns `.Err err` via
 `sessionEntryCode (.flush 0)`, dispatching one cursor worker (`workers = 1`) whose
-`workerEntryCode (.cursor cap)` rejects `Prop : Prop` on `qW` and returns a normal `.Ok val`
+`workerEntryCode cap` rejects `Prop : Prop` on `qW` and returns a normal `.Ok val`
 failure outcome through `Handle::wait`. -/
 theorem step_flush_bad {b : BuildIdentity} (host : ExtractionAndHostPremises b)
     {p : Nat} {tls₀ tls₁ : ThreadLocal p} {h : WorkerHeap p}
@@ -472,13 +472,13 @@ theorem step_flush_bad {b : BuildIdentity} (host : ExtractionAndHostPremises b)
       job.decl.ty = eProp ∧ job.value = some eProp ∧ job.theorem = false)
     (hzero : parse.Input.get_level inp₃ 0#u32 = Result.ok .Zero)
     (hprop : parse.Input.get_node inp₃ eProp = Result.ok (.«Sort» 0#u32)) :
-    ∃ (err : KernelError) (inp₄ : parse.Input) (cap : parse.Input.dispatch_batch.closure_1.closure)
+    ∃ (err : KernelError) (inp₄ : parse.Input) (chk : Kernel.parse.checkers.Checkers) (cap : Kernel.parse.Work)
       (hnd : Kernel.parse.checkers.Handle WorkerValue) (val : WorkerValue) (keep : Bool)
       (tRun tWait : Nat) (qBefore qMid qAfter qW : Cursor Generated.signature),
       let entry := sessionEntryCode (.flush 0) inp₃
-      let wEntry := workerEntryCode (A := sessionABI) (.cursor cap)
+      let wEntry := workerEntryCode (A := sessionABI) cap
       entry.body.eval entry.body.entry
-        (qBefore ++ [⟨.run_parse_Input_dispatch_loop_0, cap, .Ok hnd, tRun⟩] ++
+        (qBefore ++ [⟨.run_parse_Input_dispatch_loop, (chk, cap), .Ok hnd, tRun⟩] ++
           qMid ++ [⟨.wait, hnd, .Ok val, tWait⟩] ++ qAfter) =
         Result.ok (entry.pack ⟨.Err err, inp₄⟩, []) ∧
       wEntry.body.eval wEntry.body.entry qW = Result.ok (wEntry.pack (val, keep), []) ∧

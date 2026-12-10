@@ -52,7 +52,7 @@ theorem RunSlice.ofCall {σ : ConcurrentRuntime} {owner : Activation σ.p} {c : 
 /-- A worker that finished in the log returned its value on the replies its activation received:
 the worker's code, run on the cursor of a slice of the worker's activation, returns the value it
 reported. -/
-theorem RunSlice.ofFinishedWork {σ : ConcurrentRuntime} {cap : WorkerClosure} {worker : Activation σ.p}
+theorem RunSlice.ofFinishedWork {σ : ConcurrentRuntime} {cap : Kernel.parse.Work} {worker : Activation σ.p}
     {val : WorkerValue} {keep : Bool} {pre : List (Label sessionABI σ.p)} (hpre : pre <+: σ.log)
     (hfin : FinishedAt σ.code worker (.work cap) (val, keep) pre) :
     ∃ (q : Cursor signature), Nonempty (RunSlice σ worker q) ∧
