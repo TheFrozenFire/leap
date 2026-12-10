@@ -57,36 +57,10 @@ private theorem flush_reader_fields
     flushReaderFields b = flushReaderFields a := by
   sorry
 
-/-- Successful dispatch and settlement keep the base verdict map. -/
-theorem flush_verdict_fields
-    {a b : parse.Input} (run : a.flush = Result.ok (.Ok (), b)) :
-    b.base_verdicts = a.base_verdicts := by
-  sorry
-
 /-- Flush preserves the recording mode, the plain dependency marks and the checked string-package flag. -/
 theorem flush_literal_fields
     {a b : parse.Input} (run : a.flush = Result.ok (.Ok (), b)) :
     b.recording_deps = a.recording_deps ∧ b.dependencies = a.dependencies ∧ b.string_package = a.string_package := by
-  sorry
-
-/-- Checking the queued jobs keeps the checked string-package flag. -/
-theorem check_queued_literal_flag
-    {a b : parse.Input} {budgets : Usize × Usize} {useNsLex : Bool}
-    (run : a.check_queued_with_order budgets useNsLex = Result.ok (.Ok (), b)) :
-    b.string_package = a.string_package := by
-  sorry
-
-/-- Successful dispatch and settlement keep the context and the generation counter. -/
-theorem flush_cache_fields
-    {a b : parse.Input} (run : a.flush = Result.ok (.Ok (), b)) :
-    b.context = a.context ∧ b.generations = a.generations := by
-  sorry
-
-/-- Flush keeps the dependency undo log, the ingest index maps, the root flag and the open mutual block. -/
-theorem flush_kept_fields
-    {a b : parse.Input} (run : a.flush = Result.ok (.Ok (), b)) :
-    b.dependency_undo = a.dependency_undo ∧
-      b.names = a.names ∧ b.levels = a.levels ∧ b.exprs = a.exprs ∧ b.root = a.root ∧ b.clique = a.clique := by
   sorry
 
 end Layered.Check

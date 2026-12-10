@@ -50,17 +50,6 @@ theorem envOK_live_of_nameTablesOK {t : term.Terms} {ev : env.Environment}
     cases Result.ok_injective hr
     exact hnt.2.2.2.2.2.1 text n ho
 
-private theorem nameTablesOK_of_cells_eq {ev ev' : env.Environment}
-    (hnt : NameTablesOK ev)
-    (hm : ev'.name_map = ev.name_map) (hi : ev'.name_intern = ev.name_intern)
-    (hwn' : ArenaWF ev'.names) (hwk' : ArenaWF ev'.name_keys)
-    (hln' : arenaLen ev'.names = arenaLen ev.names)
-    (hlk' : arenaLen ev'.name_keys = arenaLen ev.name_keys)
-    (hcn' : ∀ k, arenaCell ev'.names k = arenaCell ev.names k)
-    (hck' : ∀ k, arenaCell ev'.name_keys k = arenaCell ev.name_keys k) :
-    NameTablesOK ev' := by
-  sorry
-
 theorem flushNameTablesOK_of_cells_eq {ev ev' : env.Environment}
     (hnt : FlushNameTablesOK ev)
     (hm : ev'.name_map = ev.name_map)
@@ -844,27 +833,6 @@ theorem terms_fork_leased_ok {t child parent' : term.Terms} {lease : term.TermsL
     child.u.levels.base = t.u.levels.base ∧
     parent'.scope.packed.base = t.scope.packed.base ∧ parent'.scope.extra.base = t.scope.extra.base ∧
     parent'.u.levels.base = t.u.levels.base := by
-  sorry
-
-/-- Rewinding a private worker `Terms` back to its initial checkpoint `base` restores the exact
-initial `nodes`/`meta`/`levels` cells and preserves `StoreOK`, `LevelArenaWF`, `InstOK`,
-`private = true`, `tail = []`, and `meta.free = 0`. -/
-theorem terms_rewind_private_at_base {t0 tVal t' : term.Terms} {base : term.TermsCheckpoint}
-    (hok0 : StoreOK t0.u.levels t0.scope) (hlw0 : LevelArenaWF t0.u.levels)
-    (htail0 : t0.scope.packed.tail.val = [] ∧ t0.scope.extra.tail.val = [] ∧ t0.u.levels.tail.val = [])
-    (hckpt : term.Terms.checkpoint t0 = Result.ok base)
-    (hSameBase : tVal.scope.packed.base = t0.scope.packed.base ∧ tVal.scope.extra.base = t0.scope.extra.base ∧
-      tVal.u.levels.base = t0.u.levels.base ∧
-      tVal.scope.packed.private = true ∧ tVal.scope.extra.private = true ∧ tVal.u.levels.private = true)
-    (hokVal : StoreOK tVal.u.levels tVal.scope)
-    (hrew : term.Terms.rewind tVal base = Result.ok t') :
-    StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
-    t'.scope.packed.base = t0.scope.packed.base ∧ t'.scope.extra.base = t0.scope.extra.base ∧
-    t'.u.levels.base = t0.u.levels.base ∧
-    t'.scope.packed.private = true ∧ t'.scope.extra.private = true ∧ t'.u.levels.private = true ∧
-    t'.scope.packed.tail.val = [] ∧ t'.scope.extra.tail.val = [] ∧ t'.u.levels.tail.val = [] ∧
-    (∀ k, termCell t'.scope k = termCell t0.scope k) ∧
-    (∀ k, arenaCell t'.u.levels k = arenaCell t0.u.levels k) := by
   sorry
 
 end Layered.Check

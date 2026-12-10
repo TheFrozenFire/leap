@@ -126,7 +126,12 @@ theorem spelling_congr {a b : parse.Input} (he : b.env = a.env) (hv : b.views = 
 theorem CachedContextOK.congr {a b : parse.Input} (h : CachedContextOK a) (he : b.env = a.env)
     (hc : b.context = a.context) (hg : b.generations = a.generations) (hv : b.views = a.views) :
     CachedContextOK b := by
-  sorry
+  obtain ⟨h1, h2, h3, h4⟩ := h
+  refine ⟨by rw [he, hc]; exact h1, by rw [hc]; exact h2, by rw [hc, hg]; exact h3,
+    fun text sp o ho => ?_⟩
+  rw [spelling_congr he hv] at ho
+  rw [he, hc]
+  exact h4 text sp o ho
 
 /-- The fields the returned input shares with the input that `finish_package` and `transaction_result` start from:
 everything but the package count and the failure flag. -/
@@ -145,22 +150,25 @@ structure SameBody (a b : parse.Input) : Prop where
   dependencies : b.dependencies = a.dependencies
   dependencyUndo : b.dependency_undo = a.dependency_undo
 
-theorem SameBody.refl (a : parse.Input) : SameBody a a := by
-  sorry
+theorem SameBody.refl (a : parse.Input) : SameBody a a :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem SameBody.of_failOn (r : core.result.Result Unit (error_ast.Error error.Diagnostic)) (a : parse.Input) :
     SameBody a (Layered.Session.failOn r a) := by
-  sorry
+  cases r <;> exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem SameBody.finish {a : parse.Input} (c : Usize) :
-    SameBody a { a with count := c } := by
-  sorry
+    SameBody a { a with count := c } :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
-theorem SameBody.trans {a b c : parse.Input} (h₁ : SameBody a b) (h₂ : SameBody b c) : SameBody a c := by
-  sorry
+theorem SameBody.trans {a b c : parse.Input} (h₁ : SameBody a b) (h₂ : SameBody b c) : SameBody a c :=
+  ⟨h₂.t.trans h₁.t, h₂.env.trans h₁.env, h₂.views.trans h₁.views, h₂.root.trans h₁.root,
+    h₂.fingerprints.trans h₁.fingerprints, h₂.context.trans h₁.context,
+    h₂.generations.trans h₁.generations, h₂.base.trans h₁.base, h₂.transaction.trans h₁.transaction,
+    h₂.jobs.trans h₁.jobs, h₂.stores.trans h₁.stores, h₂.dependencies.trans h₁.dependencies,
+    h₂.dependencyUndo.trans h₁.dependencyUndo⟩
 
-theorem TermsPrefix.refl (t : term.Terms) : TermsPrefix t t := by
-  sorry
+theorem TermsPrefix.refl (t : term.Terms) : TermsPrefix t t := Layered.Check.TermsPrefix.refl t
 
 theorem NamesPrefix.refl (e : env.Environment) : NamesPrefix e e := ⟨List.prefix_refl _, List.prefix_refl _⟩
 
@@ -194,18 +202,36 @@ abbrev TypedFrame : parse.Input → parse.Input → Prop := TypedFrameOn fun _ =
 /-- A step keeping the cache tracked from a fresh capture and writing rows only at the names `U`. -/
 abbrev TrackedFrame (U : U32 → Prop) : parse.Input → parse.Input → Prop := StepFrame CacheTracked CacheTracked U
 
-theorem StepFrame.refl {C : parse.Input → Prop} {U : U32 → Prop} (a : parse.Input) : StepFrame C C U a a := by
-  sorry
+theorem StepFrame.refl {C : parse.Input → Prop} {U : U32 → Prop} (a : parse.Input) : StepFrame C C U a a :=
+  fun rows _ hc =>
+  ⟨⟨rows, hc⟩, InputOuterEq.refl a, rfl, ContextProgress.refl a, id,
+    ⟨List.prefix_refl _, List.prefix_refl _, List.prefix_refl _, List.prefix_refl _, List.prefix_refl _,
+      List.prefix_refl _, List.prefix_refl _⟩,
+    ⟨List.prefix_refl _, List.prefix_refl _⟩,
+    fun _ _ h _ => h, fun _ h => h, fun _ _ h => h⟩
 
 theorem TypedFrame.refl (a : parse.Input) : TypedFrame a a := StepFrame.refl a
 
 theorem StepFrame.trans {C₁ C₂ C₃ : parse.Input → Prop} {U : U32 → Prop} {a b c : parse.Input}
-    (h₁ : StepFrame C₁ C₂ U b a) (h₂ : StepFrame C₂ C₃ U c b) : StepFrame C₁ C₃ U c a := by
-  sorry
+    (h₁ : StepFrame C₁ C₂ U b a) (h₂ : StepFrame C₂ C₃ U c b) : StepFrame C₁ C₃ U c a :=
+  fun rows k hc =>
+    let p₁ := h₁ rows k hc
+    let p₂ := h₂ p₁.core.choose k p₁.core.choose_spec
+    ⟨p₂.core, p₂.outer.trans p₁.outer, p₂.base.trans p₁.base, p₂.progress.trans p₁.progress,
+      p₂.cached ∘ p₁.cached, p₁.terms.trans p₂.terms,
+      ⟨p₁.names.1.trans p₂.names.1, p₁.names.2.trans p₂.names.2⟩,
+      fun m d h hu => p₂.keeps m d (p₁.keeps m d h hu) hu,
+      fun snaps h => p₂.journaled snaps (p₁.journaled snaps h),
+      fun ht s h => p₂.depUndo (by rw [p₁.outer.2.2.2.1]; exact ht) s (p₁.depUndo ht s h)⟩
 
 theorem StepPost.trans {C₁ C₂ C₃ : parse.Input → Prop} {U : U32 → Prop} {a b c : parse.Input} {k : Nat}
-    (p₁ : StepPost C₁ C₂ U b a k) (p₂ : StepPost C₂ C₃ U c b k) : StepPost C₁ C₃ U c a k := by
-  sorry
+    (p₁ : StepPost C₁ C₂ U b a k) (p₂ : StepPost C₂ C₃ U c b k) : StepPost C₁ C₃ U c a k :=
+  ⟨p₂.core, p₂.outer.trans p₁.outer, p₂.base.trans p₁.base, p₂.progress.trans p₁.progress,
+    p₂.cached ∘ p₁.cached, p₁.terms.trans p₂.terms,
+    ⟨p₁.names.1.trans p₂.names.1, p₁.names.2.trans p₂.names.2⟩,
+    fun m d h hu => p₂.keeps m d (p₁.keeps m d h hu) hu,
+    fun snaps h => p₂.journaled snaps (p₁.journaled snaps h),
+    fun ht s h => p₂.depUndo (by rw [p₁.outer.2.2.2.1]; exact ht) s (p₁.depUndo ht s h)⟩
 
 theorem TypedFrame.trans {a b c : parse.Input} (h₁ : TypedFrame b a) (h₂ : TypedFrame c b) : TypedFrame c a :=
   StepFrame.trans h₁ h₂
@@ -243,8 +269,13 @@ def CacheCongr (C : parse.Input → Prop) : Prop :=
   ∀ {a b : parse.Input}, b.env = a.env → b.context = a.context → b.views = a.views →
     b.generations = a.generations → C a → C b
 
-theorem cachedContextOK_congr : CacheCongr CachedContextOK := by
-  sorry
+theorem cachedContextOK_congr : CacheCongr CachedContextOK :=
+  fun he hc hv hg h => Layered.Session.CachedContextOK.congr h he hc hg hv
+
+/-- A step that changes only the terms keeps the tracked cache: the cache reads the environment, the context
+fields, the views and the generation counter, none of which a term write touches. -/
+theorem cacheTracked_congr : CacheCongr CacheTracked :=
+  fun he hc hv hg h => Layered.Check.CacheTracked.congr h he hc hv hg
 
 /-- A step that changes only the terms, keeping them well formed, every cell and every arena backing. -/
 theorem StepFrame.ofTerms {C : parse.Input → Prop} {U : U32 → Prop} (hC : CacheCongr C) {inp : parse.Input}
@@ -254,8 +285,34 @@ theorem StepFrame.ofTerms {C : parse.Input → Prop} {U : U32 → Prop} (hC : Ca
       StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
         TermArenasExtend inp.t.scope t'.scope ∧ ArenaExtends inp.t.u.levels t'.u.levels ∧
         TermsBackingKept inp.t t') :
-    StepFrame C C U { inp with t := t' } inp := by
-  sorry
+    StepFrame C C U { inp with t := t' } inp := fun rows k hc => by
+  obtain ⟨u1, u2, u3, u4, u5, u6, u7, u8, u9, u10, u11, u12, u13, u14⟩ := hc.unpacked
+  obtain ⟨hok, hlw, hinst, hxN, hxL, hbk⟩ := h hc.store hc.levels hc.inst u9
+  obtain ⟨b1, b2, b3, b4, b5, b6, b7, b8, b9⟩ := hbk
+  have hcl : InputCellsLe inp { inp with t := t' } :=
+    ⟨fun i y hy => hxN.cells i y hy, fun i y hy => hxL i y hy, fun _ _ h => h, fun _ d hd => ⟨d, hd⟩⟩
+  refine ⟨⟨rows, ?_⟩, InputOuterEq.refl inp, rfl, ContextProgress.refl inp, hC rfl rfl rfl rfl,
+    ⟨arenaVals_prefix_of_extends hc.store.terms.store.packed hok.terms.store.packed hxN.packed,
+      arenaVals_prefix_of_extends hc.store.terms.store.extra hok.terms.store.extra hxN.extra,
+      arenaVals_prefix_of_extends hc.store.terms.store.level_args hok.terms.store.level_args hxN.level_args,
+      arenaVals_prefix_of_extends hc.store.terms.store.wide_masks hok.terms.store.wide_masks hxN.wide_masks,
+      arenaVals_prefix_of_extends hc.store.terms.store.nats hok.terms.store.nats hxN.nats,
+      arenaVals_prefix_of_extends hc.store.terms.store.strs hok.terms.store.strs hxN.strs,
+      arenaVals_prefix_of_extends hc.levels.mem hlw.mem hxL⟩,
+    NamesPrefix.refl _, fun _ _ h _ => h, fun _ h => h, fun _ _ h => h⟩
+  exact
+    { rows := hc.rows
+      partialShape := hc.partialShape
+      keys := hc.keys
+      compactNone := hc.compactNone
+      store := hok
+      levels := hlw
+      inst := hinst
+      unpacked := ⟨by rw [b1]; exact u1, by rw [b2]; exact u2, by rw [b3]; exact u3, by rw [b4]; exact u4,
+        by rw [b5]; exact u5, by rw [b6]; exact u6, by rw [b7]; exact u7, by rw [b8]; exact u8,
+        by rw [b9]; exact u9, u10, u11, u12, u13, u14⟩
+      views := hc.views.congr rfl rfl
+      fingerprints := hc.fingerprintsTo hcl rfl (hc.views.congr rfl rfl) hok hlw hc.keys.tables.2.1 }
 
 theorem TypedFrame.ofTerms {inp : parse.Input} {t' : term.Terms}
     (h : StoreOK inp.t.u.levels inp.t.scope → LevelArenaWF inp.t.u.levels → InstOK inp.t →
