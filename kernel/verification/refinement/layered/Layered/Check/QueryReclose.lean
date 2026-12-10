@@ -600,7 +600,6 @@ theorem is_def_eq_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {ro
         (∀ m, (staticWorld t ready.env synthetic.Context.LIVE kn).authorized m →
           NatReservedOK (staticWorld t ready.env synthetic.Context.LIVE kn)) →
         StoreInv (staticWorld t ready.env synthetic.Context.LIVE kn) G s ready.env →
-        GenKnownMatch (staticWorld t ready.env synthetic.Context.LIVE kn) g →
         a.val < termLen t.scope → b.val < termLen t.scope →
         ck1.en.env = ready.env ∧ ck1.en.context = synthetic.Context.LIVE ∧ ck1.en.known = kn ∧
         TermArenasExtend t.scope ck1.en.t.scope ∧ ArenaExtends t.u.levels ck1.en.t.u.levels ∧
@@ -623,7 +622,7 @@ theorem is_def_eq_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {ro
   obtain ⟨ready, store, t, s, ck, ck1, ls, bs, ra, rb, ck', start, passes, hq, hrun, hbs, hdef, hw, hout⟩ :=
     is_def_eq_under_frame h
   refine ⟨ready, store, s, t, ck, ck1, ck', ls, bs, ra, rb, start, passes, hq, hrun, hbs, hdef, hw, hout, ?_⟩
-  intro G hok hlw hinst hE hK hNat hst _ hav hbv
+  intro G hok hlw hinst hE hK hNat hst hav hbv
   obtain ⟨G', Δ, hinv, ho, -, -, ht, henv, hctx, hkn, hloc, -, -, -, -⟩ :=
     query_checker_ok (rows := rows) hq hok hlw hinst hE hK hNat hst
   obtain ⟨ta, hta⟩ := ho.decodes (by rw [ht]; exact hav)
