@@ -1427,7 +1427,26 @@ theorem go_view_names {names : verified_arena.Arena (alloc.sync.Arc Str)} {t : t
     | .Const c _ => c.val < arenaLen names
     | .Proj n _ _ => n.val < arenaLen names
     | _ => True := by
-  sorry
+  have h0 := h
+  unfold scope_backend.Storage.view_node at h
+  simp only [lift, bind_ok] at h
+  obtain ⟨pn, hpn, h⟩ := bind_eq_ok h
+  have hcellp : arenaCell t.scope.packed e.val = some pn := by
+    have := arenaCell_of_index (α := scope_backend.PackedNode) hpn
+    rwa [cast_usize_val] at this
+  have hlt : e.val < termLen t.scope := hok.terms.store.packed.some_lt hcellp
+  obtain ⟨n, hcell⟩ : ∃ n, termCell t.scope e.val = some n := by
+    obtain ⟨raw, hraw⟩ := hok.terms.decodes e hlt
+    cases hraw <;> exact ⟨_, ‹termCell t.scope e.val = some _›⟩
+  have hv := view_node_cell h0 hcell
+  cases nv <;> simp only at hv ⊢
+  case «Const» c empty =>
+    obtain ⟨p, ls, us, -, -, -, hn', -⟩ := hv
+    have := hn.nodes e.val n hcell
+    rwa [hn'] at this
+  case «Proj» n' i s =>
+    obtain rfl := hv
+    exact hn.nodes e.val _ hcell
 
 /-- Writing a name-bounded node keeps `StoreOK`, `LevelArenaWF` and the terms' names. Route:
 `terms_node_store_ok` (`StoreOK`, levels unchanged), `terms_node_spec` with `node_push_names_ph`. -/
