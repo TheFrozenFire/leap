@@ -49,7 +49,7 @@ private theorem err_ne_ok {α : Type} {x : Result α} {d : env.Decl}
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
 
-private theorem env_get_opt_rows (h : EnvRows ev rows) (n : U32) :
+theorem env_get_opt_rows (h : EnvRows ev rows) (n : U32) :
     env.Environment.get_opt ev n = Result.ok (rows n) := by
   have hm := h.map n
   unfold lookupDeclInMap at hm
