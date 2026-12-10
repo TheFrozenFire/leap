@@ -4,6 +4,7 @@ import Layered.Terms.Store
 import Layered.Check.InstantiationInvariant
 import Layered.Check.NameTables
 import Layered.Check.Instantiate
+import Layered.Check.TermsPrivExt
 import Layered.Terms.Substitute
 import Layered.Terms.Flush
 import Layered.Terms.Rewind
@@ -1328,7 +1329,7 @@ theorem level_substitute_names (N : Nat) (ps us : Slice U32) :
 
 /-- `Terms.subst_level` writes only the level arena, keeping it well formed and its names below
 `N`. Route: unfold `term.Terms.subst_level` and `term.Universes.subst_level` (as
-`Check.TermsPrivExt.subst_level_growth`), then `level_substitute_names`. -/
+`Layered.Check.subst_level_growth` (in `Check/TermsPrivExt.lean`)), then `level_substitute_names`. -/
 theorem terms_subst_level_names {N : Nat} {t t1 : term.Terms} {l i : U32} {ps us : Slice U32}
     (hw : LevelArenaWF t.u.levels) (hn : LevelNamesIn N t.u.levels)
     (h : term.Terms.subst_level t l ps us = .ok (i, t1)) :
@@ -1360,7 +1361,7 @@ private theorem terms_update_u_congr {t t' : term.Terms} {x : term.Universes}
 
 /-- The `subst_levels` loop writes only the level arena, keeping it well formed and its names below
 `N`. Route: `partial_induct term.Terms.instantiate_levels.subst_levels_loop` (template
-`Check.TermsPrivExt.subst_levels_loop_growth`) with `terms_subst_level_names`. -/
+`Layered.Check.subst_levels_loop_growth`) with `terms_subst_level_names`. -/
 theorem subst_levels_loop_names (N : Nat) (ps us : Slice U32) :
     ∀ (iter : core.slice.iter.Iter U32) (t : term.Terms) (out : alloc.vec.Vec U32)
       (res : term.Terms × alloc.vec.Vec U32),
@@ -1394,21 +1395,63 @@ theorem subst_levels_names {N : Nat} {t t1 : term.Terms} {ls ps us : Slice U32}
   cases Result.ok_injective h
   exact subst_levels_loop_names N ps us iter t _ (t1, v1) loop hw hn
 
-/-- `instantiate_levels.go` keeps every name handle of the terms below `arenaLen names`. Route:
-`partial_induct term.Terms.instantiate_levels.go`, arm by arm as `Check.inst_go_ok`, taking
-`StoreOK`, `LevelArenaWF`, the `LvlEval` of `us` and `CacheInst` of each intermediate state from
-`Check.inst_go_ok` itself. `Sort` uses `terms_subst_level_names`, `Const` with arguments
-`subst_levels_names`; a `Const c` or `Proj n` view keeps the name of the cell it was read from
-(`Check.view_node_cell` with `hn.nodes`), so the written node has `NodeNamesIn`, and
-`terms_node_spec` with `node_push_names_ph` (make it public) keeps the cells' names; the scope is
-unchanged on every other step. -/
-theorem inst_go_names {names : verified_arena.Arena (alloc.sync.Arc Str)} (ps us : Slice U32)
-    (vals : List Layered.Nbe.Lvl) :
+/-- `Terms.subst_level` keeps `StoreOK`, `LevelArenaWF` and the terms' names. Route:
+`terms_subst_level_names` (the scope is unchanged, so `TermNamesIn.nodes` carries over);
+`Layered.Check.subst_level_growth` (in `Check/TermsPrivExt.lean`) (make it public) with `ArenaGrowth.cells` gives
+`ArenaExtends t.u.levels t1.u.levels`, then `StoreOK.mono_levels`. -/
+theorem go_subst_level_step {names : verified_arena.Arena (alloc.sync.Arc Str)} {t t1 : term.Terms}
+    {l i : U32} {ps us : Slice U32}
+    (hok : StoreOK t.u.levels t.scope) (hw : LevelArenaWF t.u.levels) (hn : TermNamesIn t names)
+    (h : term.Terms.subst_level t l ps us = .ok (i, t1)) :
+    StoreOK t1.u.levels t1.scope ∧ LevelArenaWF t1.u.levels ∧ TermNamesIn t1 names := by
+  sorry
+
+/-- `instantiate_levels.subst_levels` keeps `StoreOK`, `LevelArenaWF` and the terms' names. Route:
+as `go_subst_level_step`, with `subst_levels_names` and `Layered.Check.subst_levels_growth`. -/
+theorem go_subst_levels_step {names : verified_arena.Arena (alloc.sync.Arc Str)} {t t1 : term.Terms}
+    {ls ps us : Slice U32} {ua : expr_ast.universe_args.UniverseArgs}
+    (hok : StoreOK t.u.levels t.scope) (hw : LevelArenaWF t.u.levels) (hn : TermNamesIn t names)
+    (h : term.Terms.instantiate_levels.subst_levels t ls ps us = .ok (ua, t1)) :
+    StoreOK t1.u.levels t1.scope ∧ LevelArenaWF t1.u.levels ∧ TermNamesIn t1 names := by
+  sorry
+
+/-- The names a `Storage::view_node` view carries are those of the viewed cell. Route: `view_node`
+reads the packed cell at `e` (`arenaCell_of_index`), so `e` is in range and `termCell t.scope e` is
+some `n` (`hok.terms.decodes`, `rawTermDenotes_cell`); `Check.view_node_cell` relates the view to
+`n`, and `hn.nodes` bounds `n`'s names. -/
+theorem go_view_names {names : verified_arena.Arena (alloc.sync.Arc Str)} {t : term.Terms} {e : U32}
+    {nv : scope_backend.NodeView}
+    (hok : StoreOK t.u.levels t.scope) (hn : TermNamesIn t names)
+    (h : scope_backend.Storage.view_node t.scope e = .ok nv) :
+    match nv with
+    | .Const c _ => c.val < arenaLen names
+    | .Proj n _ _ => n.val < arenaLen names
+    | _ => True := by
+  sorry
+
+/-- Writing a name-bounded node keeps `StoreOK`, `LevelArenaWF` and the terms' names. Route:
+`terms_node_store_ok` (`StoreOK`, levels unchanged), `terms_node_spec` with `node_push_names_ph`. -/
+theorem go_write_names {names : verified_arena.Arena (alloc.sync.Arc Str)} {t t' : term.Terms}
+    {nd : expr_ast.Node} {r : U32}
+    (hok : StoreOK t.u.levels t.scope) (hw : LevelArenaWF t.u.levels) (hn : TermNamesIn t names)
+    (hnd : NodeNamesIn (arenaLen names) nd) (h : term.Terms.node t nd = .ok (r, t')) :
+    StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ TermNamesIn t' names := by
+  sorry
+
+/-- `instantiate_levels.go` keeps `StoreOK`, `LevelArenaWF` and every name handle of the terms below
+`arenaLen names`. Route: `partial_induct term.Terms.instantiate_levels.go`. The memo reads and
+inserts, `polymorphic_at`, `same_node` and `view_node` leave the terms alone. In the arm that builds a
+node, split on the `Sum` result first and do the node-kind analysis in its equation (as in the
+importer): `Sort` is `go_subst_level_step`, `Const` with arguments `go_subst_levels_step`,
+App/Lam/Pi/Let/Proj chain the induction hypothesis over their children; the node is then written by
+`go_write_names`, whose name premise is `trivial` except `Const`/`Proj` (`go_view_names` on the
+view read from `t`). -/
+theorem inst_go_names {names : verified_arena.Arena (alloc.sync.Arc Str)} (ps us : Slice U32) :
     ∀ (t : term.Terms) (e : U32) (cache : InstMap) (out : U32 × term.Terms × InstMap),
       term.Terms.instantiate_levels.go t e ps us cache = .ok out →
-      StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels →
-      List.Forall₂ (Layered.Nbe.LvlEval (arenaCell t.u.levels)) us.val vals → CacheInst t ps.val us.val vals cache →
-      TermNamesIn t names → TermNamesIn out.2.1 names := by
+      StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → TermNamesIn t names →
+      StoreOK out.2.1.u.levels out.2.1.scope ∧ LevelArenaWF out.2.1.u.levels ∧
+        TermNamesIn out.2.1 names := by
   sorry
 
 /-- `Terms.instantiate_levels` preserves `TermsPhysOK`, `TermNamesIn`, and `TermsPrefix` when `e`

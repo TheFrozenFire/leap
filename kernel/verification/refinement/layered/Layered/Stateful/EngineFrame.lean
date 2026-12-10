@@ -564,6 +564,45 @@ theorem engine_types_agree_phys_frame {rows : U32 → Option env.Decl} {en en' :
     (∀ err, r = .Err err → ErrorPhysOK err en'.env.names) := by
   sorry
 
+open Leap.Refinement.Fixpoint
+
+/-- Term arenas that extend a well-formed store's are prefixes of it, and so are the level arenas'
+values. -/
+private theorem termsPrefix_of_extend_ef {t t' : term.Terms} (hw : TermStoreWF t.scope)
+    (hw' : TermStoreWF t'.scope) (hx : TermArenasExtend t.scope t'.scope)
+    (hl : ArenaWF t.u.levels) (hl' : ArenaWF t'.u.levels)
+    (hlx : ArenaExtends t.u.levels t'.u.levels) : TermsPrefix t t' :=
+  ⟨Layered.Check.arenaVals_prefix_of_extends hw.packed hw'.packed hx.packed,
+    Layered.Check.arenaVals_prefix_of_extends hw.extra hw'.extra hx.extra,
+    Layered.Check.arenaVals_prefix_of_extends hw.level_args hw'.level_args hx.level_args,
+    Layered.Check.arenaVals_prefix_of_extends hw.wide_masks hw'.wide_masks hx.wide_masks,
+    Layered.Check.arenaVals_prefix_of_extends hw.nats hw'.nats hx.nats,
+    Layered.Check.arenaVals_prefix_of_extends hw.strs hw'.strs hx.strs,
+    Layered.Check.arenaVals_prefix_of_extends hl hl' hlx⟩
+
+/-- A scope-only update of a scope-only extension is still scope-only from the original. -/
+private theorem scopeOnly_close {t t1 : term.Terms} (h : ScopeOnly t t1) {s : scope_backend.Storage} :
+    ScopeOnly t { t1 with scope := s } := by
+  unfold ScopeOnly at *
+  rw [h]
+
+/-- `Terms::abstract_free` only replaces the term storage. -/
+private theorem abstract_free_scope {t t' : term.Terms} {e var depth r : U32}
+    (h : term.Terms.abstract_free t e var depth = .ok (r, t')) : ScopeOnly t t' := by
+  unfold term.Terms.abstract_free term.scope_adapter.close at h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs
+  cases Result.ok_injective hs
+  obtain ⟨m, hm, h⟩ := bind_eq_ok h
+  split at h
+  · cases Result.ok_injective h
+    exact ScopeOnly.refl t
+  · obtain ⟨⟨target, terms1⟩, hnode, h⟩ := bind_eq_ok h
+    obtain ⟨⟨o, s'⟩, _, h⟩ := bind_eq_ok h
+    obtain ⟨i2, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact scopeOnly_close (terms_node_scope hnode)
+
 /-- Name-blind `Terms.abstract_range`. Route: the name-free half of `terms_abstract_range_phys_frame`'s
 proof (`abstract_range_ok`, `abstract_range_scope`, `termsPrefix_of_extend_ph`, the bound from
 `rawTermDenotes_cell`). -/
@@ -571,7 +610,15 @@ theorem terms_abstract_range_terms_frame {t t' : term.Terms} {e lo hi res : U32}
     (ht : TermsPhysOK t) (he : e.val < termLen t.scope)
     (hcall : term.Terms.abstract_range t e lo hi = .ok (res, t')) :
     TermsPhysOK t' ∧ TermsPrefix t t' ∧ res.val < termLen t'.scope := by
-  sorry
+  obtain ⟨hst, hx, hu, hns, hres⟩ := abstract_range_ok ht.store hcall
+  have hs : ScopeOnly t t' := abstract_range_scope hcall
+  obtain ⟨raw, hraw⟩ := ht.store.terms.decodes e he
+  have hr := hres raw hraw
+  refine ⟨⟨hst, by rw [hu]; exact ht.levels, ht.inst.scope_grow hs hx⟩,
+    termsPrefix_of_extend_ef ht.store.terms.store hst.terms.store hx ht.levels.mem
+      (by rw [hu]; exact ht.levels.mem) (by rw [hu]; exact ArenaExtends.refl _), ?_⟩
+  obtain ⟨x, hxc⟩ := rawTermDenotes_cell hr
+  exact termCell_some_lt hst.terms.store.packed hxc
 
 /-- Name-blind `Terms.abstract_free`. Route: as `terms_abstract_range_terms_frame`, from
 `Layered.Terms.abstract_free_ok` (template: `Check.terms_abstract_free_priv_ext`). -/
@@ -579,7 +626,78 @@ theorem terms_abstract_free_terms_frame {t t' : term.Terms} {e var depth res : U
     (ht : TermsPhysOK t) (he : e.val < termLen t.scope)
     (hcall : term.Terms.abstract_free t e var depth = .ok (res, t')) :
     TermsPhysOK t' ∧ TermsPrefix t t' ∧ res.val < termLen t'.scope := by
-  sorry
+  obtain ⟨hok', hx, hu, hres⟩ := abstract_free_ok ht.store hcall
+  have hs : ScopeOnly t t' := abstract_free_scope hcall
+  obtain ⟨raw, hraw⟩ := ht.store.terms.decodes e he
+  have hr := hres raw hraw
+  refine ⟨⟨hok', by rw [hu]; exact ht.levels, ht.inst.scope_grow hs hx⟩,
+    termsPrefix_of_extend_ef ht.store.terms.store hok'.terms.store hx ht.levels.mem
+      (by rw [hu]; exact ht.levels.mem) (by rw [hu]; exact ArenaExtends.refl _), ?_⟩
+  obtain ⟨x, hxc⟩ := rawTermDenotes_cell hr
+  exact termCell_some_lt hok'.terms.store.packed hxc
+
+private theorem slice_index_usize_eq_ef {α : Type} {s : Slice α} {i : Usize} {x : α}
+    (h : Slice.index_usize s i = Result.ok x) : s.val[i.val]? = some x := by
+  unfold Slice.index_usize at h
+  cases hg : s[i]? with
+  | none => rw [hg] at h; exact absurd h (by simp)
+  | some y => rw [hg] at h; cases Result.ok_injective h; rfl
+
+/-- The `Checker::bind` consecutive loop keeps `TermsPhysOK`, the prefix and the body's bound, in the
+shape `partial_induct` needs (the loop's varying arguments are `iter`, `t`, `body`). -/
+private theorem bind_loop0_terms_frame_aux (self : check.Checker) (e : env.Environment)
+    (c : synthetic.Context) (s : nbe.Store) (v : alloc.vec.Vec U32)
+    (v1 : alloc.vec.Vec (U32 × Option U32)) (v2 : alloc.vec.Vec (U32 × U32))
+    (t1 t2 : table.Table nbe.V) (v3 : alloc.vec.Vec (Option nbe.V)) (i : U32) (b : Bool)
+    (k : nbe.Known) (o : Option Bool) (b1 : Bool) (i1 : U32) (n : nbe.Native) (o1 : Option U32)
+    (i2 i3 i4 : U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool) (i5 : U32)
+    (v4 : alloc.vec.Vec nbe.reduction.Evaluation) (o2 : Option U32) (b4 : Bool)
+    (o3 : Option nbe.Failure) (o4 : Option inductive.Gadgets) (lambda : Bool)
+    (first last first1 last1 lo : U32) :
+    ∀ (iter : core.iter.adapters.rev.Rev (core.ops.range.Range U32)) (t : term.Terms) (body : U32)
+      (out : term.Terms × U32),
+      check.Checker.bind_loop0 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 i1 n o1 i2 i3 i4 b2 a b3
+        i5 v4 o2 b4 o3 o4 body lambda first last first1 last1 lo = Result.ok out →
+      TermsPhysOK t → LocalsIn v1 t.scope → body.val < termLen t.scope →
+      TermsPhysOK out.1 ∧ TermsPrefix t out.1 ∧ out.2.val < termLen out.1.scope := by
+  partial_induct check.Checker.bind_loop0
+  intro loop ih iter t body out h ht hloc hbody
+  obtain ⟨⟨o5, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  cases o5 with
+  | none =>
+    cases Result.ok_injective h
+    exact ⟨ht, TermsPrefix.refl t, hbody⟩
+  | some i6 =>
+    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+    unfold nbe.Engine.impl.locals at hs1
+    cases Result.ok_injective hs1
+    simp only [lift, bind_ok] at h
+    obtain ⟨⟨ty, val⟩, hix, h⟩ := bind_eq_ok h
+    have hmem : (ty, val) ∈ v1.val := by
+      have h1 := slice_index_usize_eq_ef hix
+      simp only [alloc.vec.Vec.deref, Slice.from_val] at h1
+      exact List.mem_iff_getElem?.mpr ⟨_, h1⟩
+    have hty : ty.val < termLen t.scope := (hloc (ty, val) hmem).1
+    obtain ⟨⟨t3, ty1⟩, hty1, h⟩ := bind_eq_ok h
+    have key : TermsPhysOK t3 ∧ TermsPrefix t t3 ∧ ty1.val < termLen t3.scope := by
+      split at hty1
+      · obtain ⟨⟨t4, ty2⟩, har, hty1⟩ := bind_eq_ok hty1
+        cases Result.ok_injective hty1
+        exact terms_abstract_range_terms_frame ht hty har
+      · cases Result.ok_injective hty1
+        exact ⟨ht, TermsPrefix.refl t, hty⟩
+    obtain ⟨n1, hn1, h⟩ := bind_eq_ok h
+    obtain ⟨⟨body1, t5⟩, hnode, h⟩ := bind_eq_ok h
+    obtain ⟨ht5, hpre5, hbound, -⟩ := terms_node_terms_frame key.1 hnode
+    have hle : termLen t.scope ≤ termLen t5.scope := by
+      have h1 := termLen_le_of_prefix ht.store.terms.store key.1.store.terms.store key.2.1
+      have h2 := termLen_le_of_prefix key.1.store.terms.store ht5.store.terms.store hpre5
+      omega
+    have hloc5 : LocalsIn v1 t5.scope := fun p hp => by
+      obtain ⟨h1, h2⟩ := hloc p hp
+      exact ⟨by omega, fun v hv => by have := h2 v hv; omega⟩
+    obtain ⟨ht', hpre', hbound'⟩ := ih _ _ _ _ h ht5 hloc5 hbound
+    exact ⟨ht', key.2.1.trans (hpre5.trans hpre'), hbound'⟩
 
 /-- `Checker::bind`'s loop over a consecutive range of locals: each step abstracts the local's type
 (when it is not the first) and writes a `Lam`/`Pi` node. Route: `partial_induct
@@ -593,7 +711,93 @@ theorem checker_bind_loop0_terms_frame (self : check.Checker) :
         i5 v4 o2 b4 o3 o4 body lambda first last first1 last1 lo = .ok out →
       TermsPhysOK t → LocalsIn v1 t.scope → body.val < termLen t.scope →
       TermsPhysOK out.1 ∧ TermsPrefix t out.1 ∧ out.2.val < termLen out.1.scope := by
-  sorry
+  intro iter t e c s v v1 v2 t1 t2 v3 i b k o b1 i1 n o1 i2 i3 i4 b2 a b3 i5 v4 o2 b4 o3 o4
+    body lambda first last first1 last1 lo out h ht hloc hbody
+  exact bind_loop0_terms_frame_aux self e c s v v1 v2 t1 t2 v3 i b k o b1 i1 n o1 i2 i3 i4 b2 a b3
+    i5 v4 o2 b4 o3 o4 lambda first last first1 last1 lo iter t body out h ht hloc hbody
+
+/-- The `Checker::bind` variable loop keeps `TermsPhysOK`, the prefix and the body's bound, in the
+shape `partial_induct` needs. -/
+private theorem bind_loop1_terms_frame_aux (self : check.Checker) (e : env.Environment)
+    (c : synthetic.Context) (s : nbe.Store) (v : alloc.vec.Vec U32)
+    (v1 : alloc.vec.Vec (U32 × Option U32)) (v2 : alloc.vec.Vec (U32 × U32))
+    (t1 t2 : table.Table nbe.V) (v3 : alloc.vec.Vec (Option nbe.V)) (i : U32) (b : Bool)
+    (k : nbe.Known) (o : Option Bool) (b1 : Bool) (i1 : U32) (n : nbe.Native) (o1 : Option U32)
+    (i2 i3 i4 : U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool) (i5 : U32)
+    (v4 : alloc.vec.Vec nbe.reduction.Evaluation) (o2 : Option U32) (b4 : Bool)
+    (o3 : Option nbe.Failure) (lambda : Bool) :
+    ∀ (iter : core.iter.adapters.rev.Rev (core.slice.iter.Iter U32)) (t : term.Terms) (body : U32)
+      (out : term.Terms × U32),
+      check.Checker.bind_loop1 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 i1 n o1 i2 i3 i4 b2 a b3
+        i5 v4 o2 b4 o3 body lambda = Result.ok out →
+      TermsPhysOK t → LocalsIn v1 t.scope → body.val < termLen t.scope →
+      (∀ x ∈ iter.iter.slice.val, x.val < termLen t.scope) →
+      TermsPhysOK out.1 ∧ TermsPrefix t out.1 ∧ out.2.val < termLen out.1.scope := by
+  partial_induct check.Checker.bind_loop1
+  intro loop ih iter t body out h ht hloc hbody hvars
+  obtain ⟨⟨o4, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  unfold core.iter.adapters.rev.Rev.Insts.CoreIterTraitsIteratorIterator.next at hnext
+  dsimp only [core.slice.iter.Iter.Insts.CoreIterTraitsDouble_endedDoubleEndedIteratorSharedT] at hnext
+  obtain ⟨⟨o5, it1⟩, hnb, hnext⟩ := bind_eq_ok hnext
+  cases Result.ok_injective hnext
+  unfold core.slice.iter.IteratorSliceIter.next_back at hnb
+  by_cases hlt : iter.iter.i < iter.iter.slice.val.length
+  · simp only [hlt, ↓reduceDIte] at hnb
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnb)
+    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+    unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs1
+    cases Result.ok_injective hs1
+    obtain ⟨nv, hnv, h⟩ := bind_eq_ok h
+    revert h
+    cases nv with
+    | Free i6 =>
+      intro h
+      dsimp only at h
+      unfold term.Terms.abstract_free at h
+      obtain ⟨sc0, hsc0, h⟩ := bind_eq_ok h
+      obtain ⟨body1, t3⟩ := sc0
+      have haf : term.Terms.abstract_free t body i6 0#u32 = .ok (body1, t3) := by
+        unfold term.Terms.abstract_free
+        exact hsc0
+      have hf := terms_abstract_free_terms_frame ht hbody haf
+      have ht3 : TermsPhysOK t3 := hf.1
+      have hpre3 : TermsPrefix t t3 := hf.2.1
+      unfold nbe.Engine.impl.locals at h
+      simp only [lift, bind_ok] at h
+      obtain ⟨⟨ty, val⟩, hix, h⟩ := bind_eq_ok h
+      have hmem : (ty, val) ∈ v1.val := by
+        have h1 := slice_index_usize_eq_ef hix
+        simp only [alloc.vec.Vec.deref, Slice.from_val] at h1
+        exact List.mem_iff_getElem?.mpr ⟨_, h1⟩
+      have hty : ty.val < termLen t3.scope := by
+        have h0 : ty.val < termLen t.scope := (hloc (ty, val) hmem).1
+        have h1 : termLen t.scope ≤ termLen t3.scope :=
+          termLen_le_of_prefix ht.store.terms.store ht3.store.terms.store hpre3
+        omega
+      obtain ⟨n1, hn1, h⟩ := bind_eq_ok h
+      obtain ⟨⟨body2, t4⟩, hnode, h⟩ := bind_eq_ok h
+      obtain ⟨ht4, hpre4, hbound, -⟩ := terms_node_terms_frame ht3 hnode
+      have hle : termLen t.scope ≤ termLen t4.scope := by
+        have h1 := termLen_le_of_prefix ht.store.terms.store ht3.store.terms.store hpre3
+        have h2 := termLen_le_of_prefix ht3.store.terms.store ht4.store.terms.store hpre4
+        omega
+      have hloc4 : LocalsIn v1 t4.scope := fun p hp => by
+        obtain ⟨h1, h2⟩ := hloc p hp
+        exact ⟨by omega, fun v hv => by have := h2 v hv; omega⟩
+      have hvars4 : ∀ x ∈ iter.iter.slice.val.take (iter.iter.slice.val.length - 1),
+          x.val < termLen t4.scope := by
+        intro x hx
+        have hx' : x ∈ iter.iter.slice.val := List.mem_of_mem_take hx
+        have := hvars x hx'
+        omega
+      obtain ⟨ht', hpre', hbound'⟩ := ih _ _ _ _ h ht4 hloc4 hbound
+        (by simpa [Slice.from_val] using hvars4)
+      exact ⟨ht', hpre3.trans (hpre4.trans hpre'), hbound'⟩
+    | _ => intro h; simp at h
+  · simp only [hlt, ↓reduceDIte] at hnb
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnb)
+    cases Result.ok_injective h
+    exact ⟨ht, TermsPrefix.refl t, hbody⟩
 
 /-- `Checker::bind`'s loop over arbitrary variables: each `Free` variable is abstracted out of the
 body and its local's type and binder node are written. Route: `partial_induct
@@ -608,21 +812,10 @@ theorem checker_bind_loop1_terms_frame (self : check.Checker) :
       TermsPhysOK t → LocalsIn v1 t.scope → body.val < termLen t.scope →
       (∀ x ∈ iter.iter.slice.val, x.val < termLen t.scope) →
       TermsPhysOK out.1 ∧ TermsPrefix t out.1 ∧ out.2.val < termLen out.1.scope := by
-  sorry
-
-/-- Name-blind `Checker.with_safety`: establishes `EngineTermsPhysOK` from `TermsPhysOK` and
-`StoreTermsIn` alone (zero `TermNamesIn` premise — used by `Nested::new_template` inside
-`check_zero_rank_inner`).
-Route: move below `engine_new_terms_phys_ok`. `Store::new_local_context` changes only `insts` and
-`context`, so `StoreTermsIn` is kept (unfold `StoreTermsIn`); `engine_new_terms_phys_ok` with
-`frozen = none`; `Engine::new` stores `t` and `ev` (unfold). -/
-theorem checker_with_safety_terms_phys_ok {t : term.Terms} {ev : env.Environment}
-    {ctx : synthetic.Context} {st : nbe.Store} {params : alloc.vec.Vec U32}
-    {u : Bool} {ck : check.Checker}
-    (ht : TermsPhysOK t) (hst : StoreTermsIn st t.scope)
-    (hcall : check.Checker.with_safety t ev ctx st params u = .ok ck) :
-    EngineTermsPhysOK ck.en ∧ ck.en.t = t ∧ ck.en.env = ev := by
-  sorry
+  intro iter t e c s v v1 v2 t1 t2 v3 i b k o b1 i1 n o1 i2 i3 i4 b2 a b3 i5 v4 o2 b4 o3 body lambda
+    out h ht hloc hbody hvars
+  exact bind_loop1_terms_frame_aux self e c s v v1 v2 t1 t2 v3 i b k o b1 i1 n o1 i2 i3 i4 b2 a b3
+    i5 v4 o2 b4 o3 lambda iter t body out h ht hloc hbody hvars
 
 /-- Name-blind `Checker.bind`: uses only `abstract_range`/`abstract_free`/`Terms::node(Lam/Pi)`,
 preserving `EngineTermsPhysOK`, `TermsPrefix`, and output bound with zero `TermNamesIn` premise
@@ -641,6 +834,50 @@ theorem checker_bind_terms_phys_frame {ck ck' : check.Checker}
     res.val < termLen ck'.en.t.scope := by
   sorry
 
+private theorem vec_push_mem_ef {α : Type} {v v' : alloc.vec.Vec α} {x : α}
+    (h : alloc.vec.Vec.push v x = Result.ok v') : ∀ y, y ∈ v'.val ↔ y ∈ v.val ∨ y = x := by
+  unfold alloc.vec.Vec.push at h
+  dsimp only at h
+  split at h
+  · cases Result.ok_injective h; intro y; simp
+  · simp at h
+
+/-- Pushing a local leaves the terms alone and keeps the locals in range. -/
+private theorem push_local_frame {en : nbe.Engine} {ty : U32} {val : Option U32} {i : U32}
+    {e : nbe.Engine} (hloc : LocalsIn en.locals en.t.scope)
+    (hty : ty.val < termLen en.t.scope)
+    (hval : ∀ v, val = some v → v.val < termLen en.t.scope)
+    (h : nbe.Engine.push_local en ty val = .ok (i, e)) :
+    e = { en with locals := e.locals } ∧ LocalsIn e.locals en.t.scope := by
+  unfold nbe.Engine.push_local at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨v, hv, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  refine ⟨rfl, fun p hp' => ?_⟩
+  rcases (vec_push_mem_ef hv p).mp hp' with h1 | h1
+  · exact hloc p h1
+  · subst h1
+    exact ⟨hty, fun w hw => hval w hw⟩
+
+/-- Writing a `Free` node keeps the engine's name-blind invariants, given the locals in range. -/
+private theorem checker_local_after_node {en : nbe.Engine} {locals : alloc.vec.Vec (U32 × Option U32)}
+    {t : term.Terms} {index i1 : U32}
+    (hp : EngineTermsPhysOK en) (hloc : LocalsIn locals en.t.scope)
+    (hnode : term.Terms.node en.t (expr_ast.Node.Free index) = .ok (i1, t)) :
+    TermsPhysOK t ∧ TermsPrefix en.t t ∧ i1.val < termLen t.scope ∧
+    LocalsIn locals t.scope ∧ StoreTermsIn en.s t.scope ∧
+    en.packed.val <+: arenaVals t.scope.packed ∧ en.extra.val <+: arenaVals t.scope.extra ∧
+    ∀ f, en.failure = some f → FailureExprPhysOK f t.scope := by
+  obtain ⟨ht, hpre, hbound, -⟩ := terms_node_terms_frame hp.terms hnode
+  have hle : termLen en.t.scope ≤ termLen t.scope :=
+    termLen_le_of_prefix hp.terms.store.terms.store ht.store.terms.store hpre
+  have hloc' : LocalsIn locals t.scope := fun p hp' => by
+    obtain ⟨h1, h2⟩ := hloc p hp'
+    exact ⟨by omega, fun v hv => by have := h2 v hv; omega⟩
+  exact ⟨ht, hpre, hbound, hloc', hp.storeTerms.mono hle, hp.frozen.1.trans hpre.packed,
+    hp.frozen.2.trans hpre.extra, fun f hf => (hp.failureExpr f hf).mono hle⟩
+
 /-- Name-blind `Checker.local`: pushes a local and allocates `Node::Free`, preserving
 `EngineTermsPhysOK` and `TermsPrefix`.
 Route: unfold `check.Checker.local` and `nbe.Engine.push_local`; the pushed local `(ty, val)` is in
@@ -654,7 +891,29 @@ theorem checker_local_terms_phys_frame {ck ck' : check.Checker}
     (h : check.Checker.local ck ty val binder = .ok (res, ck')) :
     EngineTermsPhysOK ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
     res.val < termLen ck'.en.t.scope := by
-  sorry
+  unfold check.Checker.local at h
+  obtain ⟨⟨index, e⟩, hpl, h⟩ := bind_eq_ok h
+  obtain ⟨hpush, hlocE⟩ := push_local_frame hp.locals hty hval hpl
+  have hlocE2 : LocalsIn e.locals e.t.scope := by rw [hpush]; exact hlocE
+  have hpe : EngineTermsPhysOK e := by
+    rw [hpush]
+    exact ⟨hp.terms, hp.storeTerms, hlocE, hp.frozen, hp.failureExpr⟩
+  cases binder with
+  | none =>
+    obtain ⟨⟨i1, t⟩, hnode, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    obtain ⟨a, b, c, d, e1, f, g, h8⟩ := checker_local_after_node hpe hlocE2 hnode
+    refine ⟨⟨a, e1, d, ⟨f, g⟩, h8⟩, ?_, ?_, c⟩
+    · rwa [hpush] at b
+    · rw [hpush]
+  | some binder1 =>
+    obtain ⟨v', _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨i1, t⟩, hnode, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    obtain ⟨a, b, c, d, e1, f, g, h8⟩ := checker_local_after_node hpe hlocE2 hnode
+    refine ⟨⟨a, e1, d, ⟨f, g⟩, h8⟩, ?_, ?_, c⟩
+    · rwa [hpush] at b
+    · rw [hpush]
 
 /-- Name-blind `Checker.checked_local`: preserves `EngineTermsPhysOK` and `TermsPrefix` across
 every `param_locals` iteration in `Nested::new_template` (zero `TermNamesIn` premise). -/
@@ -1087,6 +1346,32 @@ theorem engine_new_terms_phys_ok {t : term.Terms}
       obtain ⟨t₀, hw₀, hpre, hfz'⟩ := hfz fz hfr
       rw [h1, h2]; exact frozen_prefix hw₀ hpre hfz'
   · rw [hf] at hfo; cases hfo
+
+/-- Name-blind `Checker.with_safety`: establishes `EngineTermsPhysOK` from `TermsPhysOK` and
+`StoreTermsIn` alone (zero `TermNamesIn` premise — used by `Nested::new_template` inside
+`check_zero_rank_inner`).
+Route: move below `engine_new_terms_phys_ok`. `Store::new_local_context` changes only `insts` and
+`context`, so `StoreTermsIn` is kept (unfold `StoreTermsIn`); `engine_new_terms_phys_ok` with
+`frozen = none`; `Engine::new` stores `t` and `ev` (unfold). -/
+theorem checker_with_safety_terms_phys_ok {t : term.Terms} {ev : env.Environment}
+    {ctx : synthetic.Context} {st : nbe.Store} {params : alloc.vec.Vec U32}
+    {u : Bool} {ck : check.Checker}
+    (ht : TermsPhysOK t) (hst : StoreTermsIn st t.scope)
+    (hcall : check.Checker.with_safety t ev ctx st params u = .ok ck) :
+    EngineTermsPhysOK ck.en ∧ ck.en.t = t ∧ ck.en.env = ev := by
+  unfold check.Checker.with_safety at hcall
+  obtain ⟨store1, hnl, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨en, hnew, hcall⟩ := bind_eq_ok hcall
+  cases Result.ok_injective hcall
+  have hst1 : StoreTermsIn store1 t.scope := by
+    unfold nbe.Store.new_local_context at hnl
+    obtain ⟨_, _, hnl⟩ := bind_eq_ok hnl
+    obtain ⟨_, _, hnl⟩ := bind_eq_ok hnl
+    obtain ⟨_, _, hnl⟩ := bind_eq_ok hnl
+    cases Result.ok_injective hnl
+    exact hst
+  obtain ⟨het, henv, -⟩ := engine_new_fields hnew
+  exact ⟨engine_new_terms_phys_ok ht hst1 (fun fz hfz => by cases hfz) hnew, het, henv⟩
 
 /-- A live context resolves the builtin names through the name table, inside the names arena. -/
 private theorem live_known_names {ev : env.Environment} {k : nbe.Known} (hk : NameKeysOK ev)
