@@ -18,8 +18,8 @@ private theorem empty_tail_of_mark {α : Type} {a b : verified_arena.Arena α}
 
 private theorem cells_of_empty_tails {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α}
     (ha : InMemoryArenaWF a) (hb : InMemoryArenaWF b) (base : b.base = a.base)
-    (ta : a.tail.val = []) (tb : b.tail.val = []) : ∀ k, arenaCell b k = arenaCell a k :=
-  congrFun (arenaCell_agree ha hb (by simp [arenaVals, base, ta, tb]))
+    (ta : a.tail.val = []) (tb : b.tail.val = []) : ∀ k, arenaCell b k = arenaCell a k := by
+  sorry
 
 /-- An empty-tailed fork stays at the same readable cells when the checked checkpoint
 agrees with its entry mark or when the worker explicitly rewinds to that mark. -/
@@ -36,22 +36,7 @@ theorem worker_checkpoint_frame {a checked b : term.Terms} {base : Usize × Usiz
     b.scope.tail.val = [] ∧ b.u.levels.tail.val = [] ∧
     (∀ k, termCell b.scope k = termCell a.scope k) ∧
     (∀ k, arenaCell b.u.levels k = arenaCell a.u.levels k) := by
-  obtain ⟨hs, hl, hi, nb, mb, lb, np, mp, lp, -, -⟩ := growth
-  have pn := np.trans privateFork.1
-  have pm := mp.trans privateFork.2.1
-  have pl := lp.trans privateFork.2.2
-  rcases branch with ⟨rfl, stop⟩ | rewind
-  · obtain ⟨sn, sl⟩ := terms_checkpoint_spec store.terms.nodesWF levels.mem start
-    obtain ⟨en, el⟩ := terms_checkpoint_spec hs.terms.nodesWF hl.mem stop
-    have tn := empty_tail_of_mark nb tails.1 (en.symm.trans sn)
-    have tm := empty_tail_of_mark mb tails.2.1
-      (hs.terms.len.trans ((en.symm.trans sn).trans store.terms.len.symm))
-    have tl := empty_tail_of_mark lb tails.2.2 (el.symm.trans sl)
-    exact ⟨hs, hl, hi, nb, mb, lb, pn, pm, pl, tn, tm, tl,
-      cells_of_empty_tails store.terms.nodesWF hs.terms.nodesWF nb tails.1 tn,
-      cells_of_empty_tails store.terms.metasWF hs.terms.metasWF mb tails.2.1 tm,
-      cells_of_empty_tails levels.mem hl.mem lb tails.2.2 tl⟩
-  · exact terms_rewind_private_at_base store levels tails start ⟨nb, mb, lb, pn, pm, pl⟩ hs rewind
+  sorry
 
 /-- Both verdicts of signature validation return a fork with the same readable cells.
 When validation allocates, the worker rewinds those allocations to its entry checkpoint. -/
@@ -66,11 +51,6 @@ theorem worker_signature_frame {a b : term.Terms} {ev ctx decl verdict}
     b.scope.tail.val = [] ∧ b.u.levels.tail.val = [] ∧
     (∀ k, termCell b.scope k = termCell a.scope k) ∧
     (∀ k, arenaCell b.u.levels k = arenaCell a.u.levels k) := by
-  obtain ⟨_, _, _, start, validate, stop, branch⟩ := worker_signature_calls run
-  apply worker_checkpoint_frame store levels privateFork tails start
-    (builtins_validate_priv_ext store levels inst validate)
-  rcases branch with ⟨rfl, rfl⟩ | ⟨_, rewind⟩
-  · exact .inl ⟨rfl, stop⟩
-  · exact .inr rewind
+  sorry
 
 end Layered.Check

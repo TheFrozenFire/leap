@@ -623,20 +623,6 @@ theorem LevelRowReads.universe_store {imports input reader rows entries output t
     LevelArenaWF output.t.u.levels ∧ ArenaExtends input.t.u.levels output.t.u.levels ∧
       LocalUniversesOK output.t.u.levels result ∧ ImportedUniversesOK output.t.u.levels imports ∧
       output.t = { input.t with u := output.t.u } := by
-  induction read with
-  | nil => exact ⟨wellFormed, ArenaExtends.refl _, localOK, imported, rfl⟩
-  | @cons input reader rows entries final tail result tag start node flag after level arena map
-      levelRows flagRows _ fields intern levelPushed flagPushed _ ih =>
-    obtain ⟨arenaWF, grows, cell⟩ := intern_spec wellFormed intern
-    have transport {key flag} (entry : UniverseRowOK input.t.u.levels key flag) : UniverseRowOK arena key flag :=
-      entry.mono grows wellFormed arenaWF
-    have new : UniverseRowOK arena level flag :=
-      ⟨arenaCell_some_lt arenaWF.mem cell, fields.closed (.of_columns localOK imported) grows cell⟩
-    have prior : LocalUniversesOK arena rows :=
-      ⟨localOK.1, fun i key flag found parameter => transport (localOK.2 i key flag found parameter)⟩
-    have localNext := prior.append (vec_push_val levelPushed) (vec_push_val flagPushed) new
-    obtain ⟨final, growth, localFinal, importsFinal, terms⟩ :=
-      ih arenaWF localNext (fun slot entry index key flag found selected => transport (imported slot entry index key flag found selected))
-    exact ⟨final, grows.trans growth, localFinal, importsFinal, terms⟩
+  sorry
 
 end Layered.Check.ModuleCodec

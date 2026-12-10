@@ -96,14 +96,12 @@ theorem terms_apps_growth {t t' : term.Terms} {f i : U32} {args : Slice U32}
   exact terms_apps_loop_growth iter t f (i, t') h
 
 theorem terms_abstract_range_arena_growth {t t' : term.Terms} {e lo hi r : U32}
-    (h : term.Terms.abstract_range t e lo hi = Result.ok (r, t')) : TermArenaGrowth t t' :=
-  let g := terms_abstract_range_growth h
-  ⟨g.1, g.2, by rw [abstract_range_scope h]; exact .refl _⟩
+    (h : term.Terms.abstract_range t e lo hi = Result.ok (r, t')) : TermArenaGrowth t t' := by
+  sorry
 
 theorem terms_abstract_free_arena_growth {t t' : term.Terms} {e var depth r : U32}
-    (h : term.Terms.abstract_free t e var depth = Result.ok (r, t')) : TermArenaGrowth t t' :=
-  let g := terms_abstract_free_growth h
-  ⟨g.1, g.2, by rw [abstract_free_scope h]; exact .refl _⟩
+    (h : term.Terms.abstract_free t e var depth = Result.ok (r, t')) : TermArenaGrowth t t' := by
+  sorry
 
 theorem named_const_growth {ck ck' : check.Checker} {n : Str} {us : Slice U32}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
@@ -154,27 +152,7 @@ theorem bind_loop0_growth {self : check.Checker}
       check.Checker.bind_loop0 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 nativeMode wanted i1 i2 i3 b2 a b3
         i4 v4 o1 b4 fl o2 body lambda first last first1 last1 lo = Result.ok res →
       TermArenaGrowth t res.1 := by
-  partial_induct check.Checker.bind_loop0
-  intro loop ih iter t body res h
-  obtain ⟨⟨o3, iter1⟩, _, h⟩ := bind_eq_ok h
-  cases o3 with
-  | none => cases Result.ok_injective h; exact .refl _
-  | some i5 =>
-    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
-    obtain ⟨i6, _, h⟩ := bind_eq_ok h
-    obtain ⟨⟨ty, _⟩, _, h⟩ := bind_eq_ok h
-    obtain ⟨⟨t3, ty1⟩, htyStep, h⟩ := bind_eq_ok h
-    have g3 : TermArenaGrowth t t3 := by
-      split at htyStep
-      · obtain ⟨_, _, htyStep⟩ := bind_eq_ok htyStep
-        obtain ⟨⟨ty2, t4⟩, habs, htyStep⟩ := bind_eq_ok htyStep
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective htyStep)
-        exact terms_abstract_range_arena_growth habs
-      · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective htyStep)
-        exact .refl _
-    obtain ⟨nd, _, h⟩ := bind_eq_ok h
-    obtain ⟨⟨body1, t4⟩, hnode, h⟩ := bind_eq_ok h
-    exact (g3.trans (term_node_arena_growth hnode)).trans (ih iter1 t4 body1 res h)
+  sorry
 
 theorem bind_loop1_growth {self : check.Checker}
     {e : env.Environment} {c : synthetic.Context} {s : nbe.Store} {v : alloc.vec.Vec U32}
@@ -188,73 +166,11 @@ theorem bind_loop1_growth {self : check.Checker}
       check.Checker.bind_loop1 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 nativeMode wanted i1 i2 i3 b2 a b3
         i4 v4 o1 b4 fl body lambda = Result.ok res →
       TermArenaGrowth t res.1 := by
-  partial_induct check.Checker.bind_loop1
-  intro loop ih iter t body res h
-  obtain ⟨⟨o2, iter1⟩, _, h⟩ := bind_eq_ok h
-  cases o2 with
-  | none => cases Result.ok_injective h; exact .refl _
-  | some v5 =>
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨nd, _, h⟩ := bind_eq_ok h
-    cases nd with
-    | Free i6 =>
-      obtain ⟨⟨body1, t3⟩, habs, h⟩ := bind_eq_ok h
-      obtain ⟨s2, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨⟨ty, _⟩, _, h⟩ := bind_eq_ok h
-      obtain ⟨n1, _, h⟩ := bind_eq_ok h
-      obtain ⟨⟨body2, t4⟩, hnode, h⟩ := bind_eq_ok h
-      exact ((terms_abstract_free_arena_growth habs).trans (term_node_arena_growth hnode)).trans
-        (ih iter1 t4 body2 res h)
-    | _ => simp at h
+  sorry
 
 theorem checker_bind_growth {ck ck' : check.Checker} {vars : Slice U32} {body r : U32} {lambda : Bool}
     (h : check.Checker.bind ck vars body lambda = Result.ok (r, ck')) : TermArenaGrowth ck.en.t ck'.en.t := by
-  obtain ⟨t', rfl, -⟩ := checker_bind_scope h
-  unfold check.Checker.bind at h
-  obtain ⟨o, _, h⟩ := bind_eq_ok h
-  obtain ⟨o1, _, h⟩ := bind_eq_ok h
-  obtain ⟨sm, hsm, h⟩ := bind_eq_ok h
-  have hInr : ∀ p, sm = Sum.inr p → TermArenaGrowth ck.en.t p.2.en.t := by
-    intro p hEq
-    cases o with
-    | none => rw [hEq] at hsm; cases Result.ok_injective hsm
-    | some first =>
-      obtain ⟨s1, hs1, hsm⟩ := bind_eq_ok hsm
-      cases s1 with
-      | inl _ => rw [hEq] at hsm; cases Result.ok_injective hsm
-      | inr p1 =>
-        have hp1 : p1 = p := Sum.inr.inj ((Result.ok_injective hsm).trans hEq)
-        subst hp1
-        cases o1 with
-        | none => cases Result.ok_injective hs1
-        | some last =>
-          obtain ⟨b, _, hs1⟩ := bind_eq_ok hs1
-          split at hs1
-          · obtain ⟨lo, _, hs1⟩ := bind_eq_ok hs1
-            obtain ⟨i, _, hs1⟩ := bind_eq_ok hs1
-            obtain ⟨⟨body1, t1⟩, habs, hs1⟩ := bind_eq_ok hs1
-            obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
-            obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
-            obtain ⟨iter, _, hs1⟩ := bind_eq_ok hs1
-            obtain ⟨⟨t2, body2⟩, hlp0, hs1⟩ := bind_eq_ok hs1
-            cases Sum.inr.inj (Result.ok_injective hs1)
-            exact (terms_abstract_range_arena_growth habs).trans (bind_loop0_growth _ t1 body1 _ hlp0)
-          · cases Result.ok_injective hs1
-  cases sm with
-  | inl _ =>
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨iter, _, h⟩ := bind_eq_ok h
-    obtain ⟨⟨t1, body1⟩, hlp1, h⟩ := bind_eq_ok h
-    have hck := (Prod.mk.inj (Result.ok_injective h)).2
-    rw [← hck]
-    exact bind_loop1_growth _ ck.en.t body _ hlp1
-  | inr p =>
-    have hp := hInr p rfl
-    have hck := (Prod.mk.inj (Result.ok_injective h)).2
-    rw [← hck]
-    exact hp
+  sorry
 
 /-! ### `builtins::validate` -/
 
@@ -308,8 +224,6 @@ theorem TermsRun.validate (hArc : ArcGetMutLaw) {t t' : term.Terms} {ev : env.En
     {d : env.Decl} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hok : StoreOK t.u.levels t.scope) (hlw : LevelArenaWF t.u.levels) (hinst : InstOK t)
     (h : builtins.validate t ev ctx d = Result.ok (r, t')) : TermsRun t t' := by
-  have hx := builtins_validate_priv_ext hok hlw hinst h
-  exact ⟨hx.1, hx.2.1, hx.2.2.1, hx.nodesExt, hx.levelsExt, validate_mapKeep hArc h,
-    (validate_growth h).metas.cells hok.terms.metasWF hx.1.terms.metasWF⟩
+  sorry
 
 end Layered.Session

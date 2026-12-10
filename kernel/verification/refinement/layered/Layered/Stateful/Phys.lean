@@ -7,6 +7,7 @@ import Layered.Terms.Substitute
 import Layered.Terms.Flush
 import Layered.Terms.Rewind
 import Layered.Check.ArcLaw
+import Layered.Check.NodeMemo
 
 /-!
 # Physical Part 1 invariants, handle denotation helpers, and term-store frame lemmas (Milestone 2, `stateful-layer-frame.md` §§1–2)
@@ -131,6 +132,7 @@ structure RepPhysFailed (s : parse.Input) (rows : U32 → Option env.Decl) : Pro
   freshBase : s.t.scope.hints.packed = none ∧ s.t.scope.base_len = 0#usize
   compactNone : s.env.compact_name_intern = none
   unleased : Unleased s
+  depsTail : MemoTailClear s.dependencies
 
 /-- Part 1 (physical half) for an unpoisoned input (`Rep`, `stateful-layer-rep.md` §1). -/
 structure RepPhys (s : parse.Input) (rows : U32 → Option env.Decl) : Prop where
