@@ -229,9 +229,9 @@ theorem checkpoint_body_to_checkpoint_after_flush {inp inp' : parse.Input}
             parse.transaction.CHECKPOINTS = .ok a ∧
             q₁ = ⟨.atomicUpdate, (a, set, fetch, f), Leap.Host.drawReply drawAns, ticket⟩ :: q₂ ∧
             (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint_after_flush inp1
-              (drawAns.map (fun v => ⟨v.toBitVec⟩))).eval
+              (drawAns.map (fun v => (⟨v.toBitVec⟩ : Std.U64)))).eval
               (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint_after_flush inp1
-                (drawAns.map (fun v => ⟨v.toBitVec⟩))).entry q₂ =
+                (drawAns.map (fun v => (⟨v.toBitVec⟩ : Std.U64)))).entry q₂ =
               .ok ((r, inp'), rest) := by
   sorry
 
