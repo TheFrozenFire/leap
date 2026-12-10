@@ -195,9 +195,10 @@ theorem generate_nested_nested_ok (hauth : AuthorizedMono)
 #print axioms generate_nested_nested_ok
 
 include hF in
-/-- `inductive::check_block` (`inductive.rs:559-602`) on a block of generated recursors whose nested pass
-finds nested occurrences, on a safe block whose header names are its types' names. The run's nested pass,
-auxiliary `generate_inner` call and its output invariants are exported. -/
+/-- `inductive::check_block` (`inductive.rs:559-602`) on a block of generated recursors, on a safe block whose
+header names are its types' names. The run's nested pass is exported: when the `may_have_nested` screen admits the
+block, the nested prefix runs, and when it finds nested occurrences, the auxiliary `generate_inner` call and its
+output invariants are exported too. -/
 theorem check_block_nested_ok (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsValidateFrame)
     (hauth : AuthorizedMono) (hccr : ComputationRulesFrame)
     (hAC : AuthorizedEnvCongr) (hNPre : NestedPrefixFrame)
@@ -225,12 +226,15 @@ theorem check_block_nested_ok (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsVali
       out = { after with package_verdicts := (checked.verdict_known, checked.native) } ∧
     ∃ (input3 : parse.Input) (recnames : alloc.vec.Vec U32) (out4 : parse.Input) (decls : alloc.vec.Vec env.Decl)
       (recursive reflexive : Bool) (nested : Usize) (res : U32) (ils : alloc.vec.Vec U32) (checks4 : nbe.Store)
-      (nst : inductive.Nested) (inp1 : parse.Input) (checks1 : nbe.Store) (nst1 : inductive.Nested)
-      (inp2 : parse.Input) (i0 : inductive.Ind),
+      (i0 : inductive.Ind) (screen : Bool),
       inds.val[0]? = some i0 ∧
       TermArenasExtend input.t.scope input3.t.scope ∧ ArenaExtends input.t.u.levels input3.t.u.levels ∧
       inductive.generate_nested input3 store (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
         (alloc.vec.Vec.deref recnames) .Generated = Result.ok (.Ok (decls, recursive, reflexive, nested, res, ils), out4, checks4) ∧
+      inductive.may_have_nested input3 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) .Generated =
+        Result.ok screen ∧
+      (screen = true → ∃ (nst : inductive.Nested) (inp1 : parse.Input) (checks1 : nbe.Store) (nst1 : inductive.Nested)
+        (inp2 : parse.Input),
       inductive.Nested.new input3 store (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) = Result.ok (.Ok nst, inp1, checks1) ∧
       inductive.Nested.replace_ctors nst inp1 = Result.ok (.Ok (), nst1, inp2) ∧
       (nst1.mapping.val ≠ [] →
@@ -249,7 +253,7 @@ theorem check_block_nested_ok (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsVali
           ∃ R : U32 → Option env.Decl, EnvOK after.t after.env after.context R ∧ NameTablesOK after.env ∧
             StoreOK after.t.u.levels after.t.scope ∧ LevelArenaWF after.t.u.levels ∧ InstOK after.t ∧
             TermArenasExtend input.t.scope after.t.scope ∧ ArenaExtends input.t.u.levels after.t.u.levels ∧
-            ArenaExtends input.env.names after.env.names ∧ after.env.compact_name_intern = none) := by
+            ArenaExtends input.env.names after.env.names ∧ after.env.compact_name_intern = none)) := by
   sorry
 
 #print axioms check_block_nested_ok
