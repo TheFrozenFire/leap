@@ -206,23 +206,6 @@ theorem knownOK_of_context_new {ev : env.Environment} {gen : U64}
   · rw [synthetic_resolve_eq_context_new_call]; exact ho12
   · rw [synthetic_resolve_eq_context_new_call]; exact ho13
 
-private theorem arena_default_wf_local {α : Type} [Leap.EndStatement.ArenaRecord α] {a : verified_arena.Arena α}
-    (h : verified_arena.Arena.Insts.CoreDefaultDefault.default α = Result.ok a) :
-    ArenaWF a ∧ arenaLen a = 0 ∧ (∀ k, arenaCell a k = none) := by
-  unfold verified_arena.Arena.Insts.CoreDefaultDefault.default at h
-  obtain ⟨b, hb, h⟩ := bind_eq_ok h
-  simp only [lift, alloc.sync.Arc.new, bind_ok] at h
-  cases Result.ok_injective h
-  unfold storage.Base.new at hb
-  cases Result.ok_injective hb
-  have hwf : InMemoryArenaWF
-      { base := { flat := none, values := alloc.vec.Vec.new α, len := 0#usize },
-        tail := alloc.vec.Vec.new α, «private» := false, leases := 0#usize } :=
-    ⟨rfl, rfl, by simp [arenaLen, alloc.vec.Vec.new]⟩
-  refine ⟨ArenaWF.of_inMemory hwf, rfl, fun k => ?_⟩
-  rw [arenaCell_eq_append hwf]
-  simp [alloc.vec.Vec.new]
-
 private theorem cache_default_empty {c : verified_cache.Cache}
     (h : verified_cache.Cache.Insts.CoreDefaultDefault.default = Result.ok c) :
     c.data.contents.entries = [] := by
@@ -259,7 +242,7 @@ theorem cache_has_of_empty {c : verified_cache.Cache} (he : c.data.contents.entr
 
 /-- The default term storage is empty: no cells, no free tail, empty caches and values, and well-formed (empty)
 arenas. Route: unfold `scope_backend.Storage.Insts.CoreDefaultDefault.default` and peel the binds;
-`arena_default_wf_local` for the seven arenas, `cache_default_empty` for the four caches. -/
+`arena_default_wf_empty` for the seven arenas, `cache_default_empty` for the four caches. -/
 theorem storage_default_empty {s : scope_backend.Storage}
     (h : scope_backend.Storage.Insts.CoreDefaultDefault.default = Result.ok s) :
     (∀ k, termCell s k = none) ∧ termLen s = 0 ∧ s.free_tail.val = [] ∧ s.values.val = [] ∧
@@ -280,13 +263,13 @@ theorem storage_default_empty {s : scope_backend.Storage}
   obtain ⟨c2, hc2, h⟩ := bind_eq_ok h
   obtain ⟨c3, hc3, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  obtain ⟨hwa, hla, hca⟩ := arena_default_wf_local ha
-  obtain ⟨hw1, hl1, hc1'⟩ := arena_default_wf_local ha1
-  obtain ⟨hw2, hl2, hc2'⟩ := arena_default_wf_local ha2
-  obtain ⟨hw3, hl3, hc3'⟩ := arena_default_wf_local ha3
-  obtain ⟨hw4, hl4, hc4'⟩ := arena_default_wf_local ha4
-  obtain ⟨hw5, hl5, hc5'⟩ := arena_default_wf_local ha5
-  obtain ⟨hw6, hl6, hc6'⟩ := arena_default_wf_local ha6
+  obtain ⟨hwa, hla, hca⟩ := arena_default_wf_empty ha
+  obtain ⟨hw1, hl1, hc1'⟩ := arena_default_wf_empty ha1
+  obtain ⟨hw2, hl2, hc2'⟩ := arena_default_wf_empty ha2
+  obtain ⟨hw3, hl3, hc3'⟩ := arena_default_wf_empty ha3
+  obtain ⟨hw4, hl4, hc4'⟩ := arena_default_wf_empty ha4
+  obtain ⟨hw5, hl5, hc5'⟩ := arena_default_wf_empty ha5
+  obtain ⟨hw6, hl6, hc6'⟩ := arena_default_wf_empty ha6
   refine ⟨fun k => termCell_none_of_ge hwa (by rw [termLen, hla]; exact Nat.zero_le _),
     by rw [termLen, hla], rfl, rfl, cache_default_empty hc, cache_default_empty hc1,
     cache_default_empty hc2, cache_default_empty hc3, hl6, rfl, ?_⟩
@@ -480,8 +463,8 @@ theorem env_new_tables {e : env.Environment} (he : env.Environment.new = Result.
   have hEkeys : e.name_keys = a2 := by rw [← hev, ← hback]
   have hm1' : m1 = nmap := by rw [← hm1]; exact hE0map
   rw [hm1'] at hm2
-  obtain ⟨wN, lN, cN⟩ := arena_default_wf_local hnms
-  obtain ⟨wK, lK, cK⟩ := arena_default_wf_local hnks
+  obtain ⟨wN, lN, cN⟩ := arena_default_wf_empty hnms
+  obtain ⟨wK, lK, cK⟩ := arena_default_wf_empty hnks
   obtain ⟨wN', -, lN', cN0, -⟩ := arena_push_wf wN (by rw [lN]; scalar_tac) ha1
   obtain ⟨wK', -, lK', cK0, oK⟩ := arena_push_wf wK (by rw [lK]; scalar_tac) ha2
   rw [lN] at lN' cN0
