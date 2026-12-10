@@ -331,8 +331,26 @@ theorem insert_decl_frame {inp out : parse.Input} {d : env.Decl}
     (h : parse.Input.insert_decl inp d = Result.ok (r, out)) :
     out = { inp with env := out.env, context := out.context, generations := out.generations } ∧
       ContextProgress out inp := by
-  sorry
-
+  unfold parse.Input.insert_decl at h
+  simp only [lift, bind_ok] at h
+  unfold parse.Input.insert_decl_arc at h
+  simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
+  obtain ⟨⟨r, e⟩, hins, h⟩ := bind_eq_ok h
+  cases r with
+  | Err _ =>
+    cases (Prod.mk.inj (Result.ok_injective h)).2
+    exact ⟨rfl, ContextProgress.refl _⟩
+  | Ok u =>
+    obtain ⟨b, -, h⟩ := bind_eq_ok h
+    cases b
+    · cases (Prod.mk.inj (Result.ok_injective h)).2
+      exact ⟨rfl, ContextProgress.refl _⟩
+    · simp only [↓reduceIte] at h
+      obtain ⟨self1, hr, h⟩ := bind_eq_ok h
+      cases (Prod.mk.inj (Result.ok_injective h)).2
+      obtain ⟨hrec, -, hgen, hctx⟩ := refresh_context_progress hr
+      refine ⟨?_, hgen, hctx⟩
+      rw [hrec]
 /-- A forced refresh (`refresh_context(true)`) always builds a fresh context, which resolves the current spellings.
 Route: as the fresh branch of `refresh_context_cached`; with `force = true` the reuse branch is not taken. -/
 theorem refresh_context_forced_cached {inp out : parse.Input}

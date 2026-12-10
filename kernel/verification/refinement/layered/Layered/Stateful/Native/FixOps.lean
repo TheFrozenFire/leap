@@ -294,53 +294,76 @@ theorem verifier_fix_common_sound {v w : native.Verifier} {G : Ghost} {Δ : Laye
       DiteSchC P B Lh ∧ DecBoolSchC B Lh Xh.eq Xh.decEqBool := by
   sorry
 
-/-- `Verifier.unfolds_to_fix` (`native.rs:1671-1690`) yields `UnfoldSchC P Fh Xh hOp gE bodyE`. -/
+/-- `Verifier.unfolds_to_fix` (`native.rs:1671-1690`): takes an untrusted closed/free-free/in-footprint
+hint handle `gv` (from `fix_functional`, whose source row need not be checked monomorphic in advance)
+and derives `∃ gE, UnfoldSchC P Fh Xh hOp gE bodyE` directly from the successful `Verifier.holds`
+check at empty universe parameters `[]`. -/
 theorem verifier_unfolds_to_fix_sound {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {f : native.Fuel} {Fh : FuelHeads L.E} {x : native.Fix} {Xh : FixHeads L.E}
-    {op gv body : U32} {hOp gE bodyE : Expr L.ζ 0 0}
+    {op gv body : U32} {hOp bodyE : Expr L.ζ 0 0}
     (hst : VState G Δ v) (hW : VWorld v g K₀ L P Bl)
     (hF : FuelMatch v g K₀ L f Fh) (hX : FixMatch v g K₀ L x Xh)
     (hfootOp : CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K₀ op)
     (hheadOp : DenotesHead L op 0 hOp)
-    (hg : VRead L v g K₀ List.nil .nil gv gE) (hbody : VRead L v g K₀ List.nil .nil body bodyE)
+    (hgAv : ∀ i, Avoids (natFreeWorld v.en.t v.en.env v.en.known) gv i)
+    (hgNF : ¬ HasFree (natFreeWorld v.en.t v.en.env v.en.known) gv)
+    (hgFoot : CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K₀ gv)
+    (hbody : VRead L v g K₀ List.nil .nil body bodyE)
     (hcall : native.Verifier.unfolds_to_fix v x f op gv body = Result.ok (some (), w)) :
-    ∃ G', VState G' Δ w ∧ VExt v w ∧ UnfoldSchC P Fh Xh hOp gE bodyE := by
+    ∃ (G' : Ghost) (gE : Expr L.ζ 0 0), VState G' Δ w ∧ VExt v w ∧ UnfoldSchC P Fh Xh hOp gE bodyE := by
   sorry
 
 /-! ### 3. Packed-store operand readers (`fix_functional`, `bitwise_function`) -/
 
 /-- Packed-store reading of `native.fix_functional` when `over_function = false` (`gcd`):
-extracts a closed term `gE : Expr L.ζ 0 0` denoted by the returned functional `gv`. -/
+given `DeclsMapAgree` and safety of `unary`, extracts a closed, free-variable-free, in-footprint
+hint handle `gv` (without claiming `unary` is monomorphic; empty universe parameters are checked
+by `verifier_unfolds_to_fix_sound`). -/
 theorem fix_functional_closed_read {v : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {unary gv : U32}
     (hst : VState G Δ v) (hW : VWorld v g K₀ L P Bl)
+    (hmap : DeclsMapAgree v.en.env)
     (hfoot : CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K₀ unary)
+    (hsafe : ∀ d, (natFreeWorld v.en.t v.en.env v.en.known).decl unary = some d → d.Safe)
     (hcall : native.fix_functional v.en.t v.en.env unary false = Result.ok (some (none, gv))) :
-    ∃ gE : Expr L.ζ 0 0, VRead L v g K₀ List.nil .nil gv gE := by
+    (∀ i, Avoids (natFreeWorld v.en.t v.en.env v.en.known) gv i) ∧
+    ¬ HasFree (natFreeWorld v.en.t v.en.env v.en.known) gv ∧
+    CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K₀ gv := by
   sorry
 
 /-- Packed-store reading of `native.fix_functional` when `over_function = true` (`bitwise`)
-followed by wrapping `Node.Lam dom functional`: produces a closed term `funE : Expr L.ζ 0 0`. -/
+followed by wrapping `Node.Lam dom functional`: given `DeclsMapAgree` and safety of `unary`,
+produces a closed, free-variable-free, in-footprint hint handle `wrapped` (monomorphicity checked
+by `verifier_unfolds_to_fix_sound`). -/
 theorem fix_functional_wrapped_read {v : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {unary dom functional wrapped : U32} {t' : term.Terms}
     (hst : VState G Δ v) (hW : VWorld v g K₀ L P Bl)
+    (hmap : DeclsMapAgree v.en.env)
     (hfoot : CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K₀ unary)
+    (hsafe : ∀ d, (natFreeWorld v.en.t v.en.env v.en.known).decl unary = some d → d.Safe)
     (hcall : native.fix_functional v.en.t v.en.env unary true = Result.ok (some (some dom, functional)))
     (hlam : term.Terms.node v.en.t (.Lam dom functional) = Result.ok (wrapped, t')) :
     let w := { v with en := { v.en with t := t' } }
-    VState G Δ w ∧ VExt v w ∧ ∃ funE : Expr L.ζ 0 0, VRead L w g K₀ List.nil .nil wrapped funE := by
+    VState G Δ w ∧ VExt v w ∧
+    (∀ i, Avoids (natFreeWorld w.en.t w.en.env w.en.known) wrapped i) ∧
+    ¬ HasFree (natFreeWorld w.en.t w.en.env w.en.known) wrapped ∧
+    CFootprint (natFreeWorld w.en.t w.en.env w.en.known) g K₀ wrapped := by
   sorry
 
-/-- Packed-store reading of `native.bitwise_function` (`bitwise`): extracts the closed
-`Bool → Bool → Bool` operand `fnE : Expr L.ζ 0 0` from `op`'s definition body. -/
+/-- Packed-store reading of `native.bitwise_function` (`bitwise`): given `DeclsMapAgree`, safety,
+and empty universe parameters of the verified root `op` (checked by `native.verify`), extracts
+the closed `Bool → Bool → Bool` operand `fnE : Expr L.ζ 0 0` from `op`'s definition body. -/
 theorem bitwise_function_closed_read {v : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {op bitwise fn : U32}
     (hst : VState G Δ v) (hW : VWorld v g K₀ L P Bl)
+    (hmap : DeclsMapAgree v.en.env)
     (hfoot : CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K₀ op)
+    (hsafe : ∀ d, (natFreeWorld v.en.t v.en.env v.en.known).decl op = some d → d.Safe)
+    (hparams : ∀ d, (natFreeWorld v.en.t v.en.env v.en.known).decl op = some d → d.params = [])
     (hcall : native.bitwise_function v.en.t v.en.env op bitwise = Result.ok (some fn)) :
     ∃ fnE : Expr L.ζ 0 0, VRead L v g K₀ List.nil .nil fn fnE := by
   sorry
@@ -367,6 +390,7 @@ theorem verifier_gcd_sound {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe
     {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {op : U32} {c : native.Closure} {hOp : Expr L.ζ 0 0}
     (hst : VState G Δ v) (hW : VWorld v g K₀ L P Bl)
+    (hmap : DeclsMapAgree v.en.env)
     (hfootOp : CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K₀ op)
     (hheadOp : DenotesHead L op 0 hOp)
     (hclos : ClosureInFootprint v g K₀ c)
@@ -412,6 +436,7 @@ theorem verifier_bitwise_sound {v w : native.Verifier} {G : Ghost} {Δ : Layered
     {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {op : U32} {c : native.Closure} {values : Array Bool 4#usize} {hOp : Expr L.ζ 0 0}
     (hst : VState G Δ v) (hW : VWorld v g K₀ L P Bl)
+    (hmap : DeclsMapAgree v.en.env)
     (hfootOp : CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K₀ op)
     (hheadOp : DenotesHead L op 0 hOp)
     (hclos : ClosureInFootprint v g K₀ c)
