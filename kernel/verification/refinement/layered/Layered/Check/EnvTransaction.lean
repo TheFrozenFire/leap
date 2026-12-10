@@ -185,7 +185,7 @@ private theorem try_get_eq {α : Type} (r : storage.PageRecord α) (a : verified
 with the same cells. -/
 theorem arena_freeze_wf {α : Type} [Leap.EndStatement.ArenaRecord α] (hArc : ArcGetMutLaw)
     {a a' : verified_arena.Arena α} (hwf : Leap.Refinement.Terms.ArenaWF a)
-    (hbound : arenaLen a ≤ Usize.max) (h : verified_arena.Arena.freeze a = Result.ok (true, a')) :
+    (h : verified_arena.Arena.freeze a = Result.ok (true, a')) :
     Leap.Refinement.Terms.ArenaWF a' ∧ arenaLen a' = arenaLen a ∧ arenaCell a' = arenaCell a := by
   sorry
 
