@@ -152,7 +152,7 @@ theorem stage2_transport {inp : parse.Input} {rows : U32 → Option env.Decl} {c
     -- the constructor types as `inductive::uniform` read them, at earlier terms and environment
     {tU : term.Terms} {evU : env.Environment} (hxU : TermArenasExtend tU.scope ck3.en.t.scope)
     (hgetU : ∀ K ∈ knownTexts, nameGet evU (toStr K) = nameGet inp.env (toStr K))
-    (hunU : evU.name_map.flat = none)
+    (hunU : NameMapTotal evU)
     (hU : ∀ c ∈ ctors, ∀ raw, RawTermDenotes (termCell tU.scope) c.d.ty raw →
       Uniform names.val levels np
         (inductive.literal_has_occ evU (Array.to_slice term.NAT_LITERAL_NAMES) (alloc.vec.Vec.deref names) =
