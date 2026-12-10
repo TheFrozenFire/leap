@@ -113,7 +113,8 @@ theorem query_answer_whnf_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {
     (hrep : Rep s k g ctr) (hinv : Model.Inv k) (hquiesc : s.jobs.val = [])
     (hckEnv : ck.en.env = s.env ∧ ck.en.context = synthetic.Context.LIVE ∧ ck.en.t = s.t)
     (hhold : HolderOK ck.en.t ck.en.env ck.en.s.verdict_known ck.en.s.native)
-    (hp : EnginePhysOK g.rows ck.en) (hnd : ps.Nodup) (hdenE : DenotesTerm s e eTm)
+    (hp : EnginePhysOK g.rows ck.en) (hnd : ps.Nodup)
+    (hps : List.Forall₂ (DenotesName s) ck.en.params.val ps) (hdenE : DenotesTerm s e eTm)
     (hcall : parse.query.answer ck (.Whnf e) n = .ok (.Ok (.Term ansE), ck'))
     (hwanted : nbe.Engine.impl.wanted ck'.en = .ok none)
     (hdenAns : DenotesTerm { s with t := ck'.en.t } ansE ansTm) :
@@ -129,7 +130,8 @@ theorem query_answer_infer_sound {s : parse.Input} {k : Model.K} {g : RepGhost} 
     (hrep : Rep s k g ctr) (hinv : Model.Inv k) (hquiesc : s.jobs.val = [])
     (hckEnv : ck.en.env = s.env ∧ ck.en.context = synthetic.Context.LIVE ∧ ck.en.t = s.t)
     (hhold : HolderOK ck.en.t ck.en.env ck.en.s.verdict_known ck.en.s.native)
-    (hp : EnginePhysOK g.rows ck.en) (hnd : ps.Nodup) (hdenE : DenotesTerm s e eTm)
+    (hp : EnginePhysOK g.rows ck.en) (hnd : ps.Nodup)
+    (hps : List.Forall₂ (DenotesName s) ck.en.params.val ps) (hdenE : DenotesTerm s e eTm)
     (hcall : parse.query.answer ck (.Infer e) n = .ok (.Ok (.Term ansE), ck'))
     (hwanted : nbe.Engine.impl.wanted ck'.en = .ok none)
     (hdenAns : DenotesTerm { s with t := ck'.en.t } ansE ansTm) :
@@ -146,6 +148,7 @@ theorem query_answer_defeq_sound {s : parse.Input} {k : Model.K} {g : RepGhost} 
     (hckEnv : ck.en.env = s.env ∧ ck.en.context = synthetic.Context.LIVE ∧ ck.en.t = s.t)
     (hhold : HolderOK ck.en.t ck.en.env ck.en.s.verdict_known ck.en.s.native)
     (hp : EnginePhysOK g.rows ck.en) (hnd : ps.Nodup)
+    (hps : List.Forall₂ (DenotesName s) ck.en.params.val ps)
     (hdenA : DenotesTerm s a aTm) (hdenB : DenotesTerm s b bTm)
     (hcall : parse.query.answer ck (.DefEq a b) n = .ok (.Ok (.DefEq res), ck'))
     (hwanted : nbe.Engine.impl.wanted ck'.en = .ok none) :
@@ -163,6 +166,12 @@ theorem query_answer_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr :
     (hhold : HolderOK ck.en.t ck.en.env ck.en.s.verdict_known ck.en.s.native)
     (hp : EnginePhysOK g.rows ck.en)
     (hnd : mq.params.Nodup)
+    (hps : List.Forall₂ (DenotesName s) ck.en.params.val mq.params)
+    (hq : match q, mq with
+      | .Whnf e, .whnf _ tm m => DenotesTerm s e tm ∧ m = n.val
+      | .Infer e, .infer _ tm m => DenotesTerm s e tm ∧ m = n.val
+      | .DefEq a b, .defEq _ ta tb m => DenotesTerm s a ta ∧ DenotesTerm s b tb ∧ m = n.val
+      | _, _ => False)
     (hcall : parse.query.answer ck q n = .ok (.Ok ans, ck'))
     (hwanted : nbe.Engine.impl.wanted ck'.en = .ok none)
     (hdenAns : match ans, mans with
