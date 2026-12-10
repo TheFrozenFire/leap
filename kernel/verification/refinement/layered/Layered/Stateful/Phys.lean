@@ -1394,14 +1394,30 @@ theorem subst_levels_names {N : Nat} {t t1 : term.Terms} {ls ps us : Slice U32}
   cases Result.ok_injective h
   exact subst_levels_loop_names N ps us iter t _ (t1, v1) loop hw hn
 
+/-- `Check.inst_go_ok` with the name handles of the terms kept below `arenaLen names`. Stated
+jointly so the induction hypothesis carries the state invariants each recursive call needs.
+Route: copy `Check.inst_go_ok`'s proof (`Check/Instantiate.lean`) and add the names fact in each arm:
+`Sort` by `terms_subst_level_names`, `Const` with arguments by `subst_levels_names`, App/Lam/Pi/Let/Proj
+by the induction hypothesis; the written node keeps the name of the cell it was read from
+(`Check.view_node_cell` with `TermNamesIn.nodes`), and `terms_node_spec` with `node_push_names_ph`
+keeps the cells' names; the read-only arms change nothing. -/
+theorem inst_go_ok_names {names : verified_arena.Arena (alloc.sync.Arc Str)} (ps us : Slice U32)
+    (vals : List Layered.Nbe.Lvl) :
+    ∀ (t : term.Terms) (e : U32) (cache : InstMap) (out : U32 × term.Terms × InstMap),
+      term.Terms.instantiate_levels.go t e ps us cache = .ok out →
+      StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels →
+      List.Forall₂ (Layered.Nbe.LvlEval (arenaCell t.u.levels)) us.val vals →
+      CacheInst t ps.val us.val vals cache → TermNamesIn t names →
+      (InstGrow t out.2.1 ∧ StoreOK out.2.1.u.levels out.2.1.scope ∧ LevelArenaWF out.2.1.u.levels ∧
+        CacheInst out.2.1 ps.val us.val vals out.2.2 ∧
+        ∀ raw, RawTermDenotes (termCell t.scope) e raw → ∃ raw',
+          RawTermDenotes (termCell out.2.1.scope) out.1 raw' ∧
+          RawLvlMap (LevelMapped (arenaCell out.2.1.u.levels) ps.val us.val vals) raw raw') ∧
+      TermNamesIn out.2.1 names := by
+  sorry
+
 /-- `instantiate_levels.go` keeps every name handle of the terms below `arenaLen names`. Route:
-`partial_induct term.Terms.instantiate_levels.go`, arm by arm as `Check.inst_go_ok`, taking
-`StoreOK`, `LevelArenaWF`, the `LvlEval` of `us` and `CacheInst` of each intermediate state from
-`Check.inst_go_ok` itself. `Sort` uses `terms_subst_level_names`, `Const` with arguments
-`subst_levels_names`; a `Const c` or `Proj n` view keeps the name of the cell it was read from
-(`Check.view_node_cell` with `hn.nodes`), so the written node has `NodeNamesIn`, and
-`terms_node_spec` with `node_push_names_ph` (make it public) keeps the cells' names; the scope is
-unchanged on every other step. -/
+`(inst_go_ok_names …).2`. -/
 theorem inst_go_names {names : verified_arena.Arena (alloc.sync.Arc Str)} (ps us : Slice U32)
     (vals : List Layered.Nbe.Lvl) :
     ∀ (t : term.Terms) (e : U32) (cache : InstMap) (out : U32 × term.Terms × InstMap),
