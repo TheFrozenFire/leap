@@ -60,17 +60,6 @@ private theorem name_map_mut_spec {ev : env.Environment} {m : storage.Map (alloc
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hmm)
   exact ⟨rfl, rfl, rfl⟩
 
-/-- Writing a fresh name into the name map. -/
-private theorem insert_grow {ev ev' : env.Environment} {key : alloc.sync.Arc Str} {n : U32}
-    {m2 : storage.Map (alloc.sync.Arc Str) U32}
-    (hn : arenaLen ev.names ≤ Usize.max → arenaLen ev.names ≤ n.val) (hlen : arenaLen ev.names ≤ arenaLen ev'.names)
-    (hins : storage.Map.insert (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
-      (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
-      alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash (core.clone.CloneArc Str)
-      PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref ev.name_map) key n = Result.ok m2)
-    (hmap : alloc.sync.Arc.deref ev'.name_map = m2) : NamesGrow ev ev' := by
-  sorry
-
 /-- A name handle returned by the checked narrowing conversion has the input index's value. -/
 theorem name_index_val {i : Usize} {r : core.result.Result U32 core.num.error.TryFromIntError}
     {n : U32} {msg : Str}
@@ -120,9 +109,199 @@ theorem NameInternFrame.trans {a b c : env.Environment} (ab : NameInternFrame a 
   obtain ⟨hn2, hk2, he2, hx2⟩ := bc.keys hn1 hk1 he1
   exact ⟨hn2, hk2, he2, hx1.trans hx2⟩
 
+/-- `record_new_name` pushes the key and the display, and changes the name map only by binding the
+display, unbound before, to `n`. -/
+private theorem record_new_name_spec {ev ev' : env.Environment} {n n' : U32} {key : env.NameKey}
+    {display : alloc.sync.Arc Str} {track : Bool}
+    (h : env.Environment.record_new_name ev n key display track = Result.ok (n', ev')) :
+    n' = n ∧ verified_arena.Arena.push ev.name_keys key = Result.ok ev'.name_keys ∧
+      verified_arena.Arena.push ev.names display = Result.ok ev'.names ∧
+      ∀ q, nameGet ev' q = nameGet ev q ∨
+        (q = display ∧ nameGet ev q = Result.ok none ∧ nameGet ev' q = Result.ok (some n)) := by
+  unfold env.Environment.record_new_name at h
+  obtain ⟨a, ha, h⟩ := bind_eq_ok h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  cases s with
+  | inr p =>
+    cases Result.ok_injective h
+    cases track with
+    | true => simp at hs
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at hs
+      obtain ⟨s1, -, hs⟩ := bind_eq_ok hs
+      obtain ⟨b, -, hs⟩ := bind_eq_ok hs
+      split at hs
+      · simp at hs
+      · obtain ⟨a1, ha1, hs⟩ := bind_eq_ok hs
+        cases Result.ok_injective hs
+        exact ⟨rfl, ha, ha1, fun q => .inl rfl⟩
+  | inl u =>
+    obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
+    simp only [lift, alloc.sync.Arc.clone] at ha1
+    cases Result.ok_injective ha1
+    obtain ⟨a2, ha2, h⟩ := bind_eq_ok h
+    obtain ⟨b, -, h⟩ := bind_eq_ok h
+    split at h
+    · obtain ⟨mm, hm, h⟩ := bind_eq_ok h
+      simp only [lift] at hm
+      cases Result.ok_injective hm
+      obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
+      split at h
+      · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact ⟨rfl, ha, ha2, fun q => .inl rfl⟩
+      · rename_i hb1f
+        obtain ⟨⟨m1, back⟩, hmm, h⟩ := bind_eq_ok h
+        obtain ⟨m2, hm2, h⟩ := bind_eq_ok h
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        unfold env.Environment.name_map_mut at hmm
+        obtain ⟨⟨i, i1⟩, -, hmm⟩ := bind_eq_ok hmm
+        obtain ⟨⟨mm', mb⟩, hmk, hmm⟩ := bind_eq_ok hmm
+        simp only [alloc.sync.Arc.make_mut] at hmk
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hmk)
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hmm)
+        obtain ⟨o, ho, hbo⟩ := name_map_contains_key hb1
+        have hnone : nameGet ev display = Result.ok none := by
+          cases o with
+          | none => exact ho
+          | some _ => exact absurd (by simpa using hbo) hb1f
+        refine ⟨rfl, ha, ha2, fun q => ?_⟩
+        by_cases hq : q = display
+        · subst hq
+          refine .inr ⟨rfl, hnone, ?_⟩
+          unfold nameGet
+          simp only [alloc.sync.Arc.deref]
+          rw [map_get_insert _ _ _ _ _ _ _ (core.clone.CloneArc Str) lawfulEq_arcStr (f := id) (fun _ => rfl)
+            lawfulEq_str hm2 q]
+          simp
+        · refine .inl ?_
+          unfold nameGet
+          simp only [alloc.sync.Arc.deref]
+          rw [map_get_insert _ _ _ _ _ _ _ (core.clone.CloneArc Str) lawfulEq_arcStr (f := id) (fun _ => rfl)
+            lawfulEq_str hm2 q, if_neg (show ¬ q = id display from hq)]
+    · obtain ⟨⟨o, gb⟩, hgm, h⟩ := bind_eq_ok h
+      rw [alloc.sync.Arc.get_mut.eq_source] at hgm
+      simp only [alloc.sync.Arc.get_mut.source] at hgm
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hgm)
+      try simp only at h
+      obtain ⟨⟨b1, map1⟩, hia, h⟩ := bind_eq_ok h
+      have hspec := map_get_insert_if_absent _ _ _ Str.Insts.CoreHashHash Str.Insts.CoreCmpEq
+        Str.Insts.Leap_kernelStorageStableHash _ (core.clone.CloneArc Str) lawfulEq_arcStr
+        (B := core.borrow.BorrowArc Str) (f := id) (fun _ => rfl) lawfulEq_str hia
+      simp only [Aeneas.Std.uncurry_apply_pair] at h
+      split at h
+      · rename_i hb1t
+        obtain ⟨⟨i, i1⟩, -, h⟩ := bind_eq_ok h
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        obtain ⟨habs, heq⟩ := hspec.1 hb1t
+        have hc : storage.Map.contains_key (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+            (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+            alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash
+            (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+            (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+            alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash
+            (core.borrow.Borrow.Blanket (alloc.sync.Arc Str))
+            PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref ev.name_map) display =
+              Result.ok false := by
+          unfold storage.Map.contains_key
+          simp only [alloc.sync.Arc.deref] at habs ⊢
+          rw [habs, bind_ok]
+          rfl
+        obtain ⟨o, ho, hbo⟩ := name_map_contains_key hc
+        have hnone : nameGet ev display = Result.ok none := by
+          cases o with
+          | none => exact ho
+          | some _ => simp at hbo
+        refine ⟨rfl, ha, ha2, fun q => ?_⟩
+        by_cases hq : q = display
+        · subst hq
+          refine .inr ⟨rfl, hnone, ?_⟩
+          unfold nameGet
+          simp only [alloc.sync.Arc.deref, Option.getD]
+          rw [heq q]
+          simp
+        · refine .inl ?_
+          unfold nameGet
+          simp only [alloc.sync.Arc.deref, Option.getD]
+          rw [heq q, if_neg (show ¬ q = id display from hq)]
+      · rename_i hb1f
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        obtain ⟨hmeq, -⟩ := hspec.2 (by simpa using hb1f)
+        refine ⟨rfl, ha, ha2, fun q => .inl ?_⟩
+        unfold nameGet
+        simp only [Option.getD, hmeq]
+
+/-- `intern_name_in` either rewrites only the interning map, or records the key's display at the next
+name, which the bounded name arena has room for. -/
+private theorem intern_name_in_cases {ev ev' : env.Environment} {key : env.NameKey} {n : U32}
+    {buf buf' : String} {track : Bool}
+    (h : env.Environment.intern_name_in ev key buf track = Result.ok (n, ev', buf')) :
+    (∃ m, ev' = { ev with name_intern := m }) ∨
+      ∃ (i : Usize) (display : alloc.sync.Arc Str) (key' : env.NameKey),
+        verified_arena.Arena.len ev.names = Result.ok i ∧ n.val = i.val ∧ n.val < Usize.max ∧
+        verified_arena.Arena.push ev.name_keys key' = Result.ok ev'.name_keys ∧
+        verified_arena.Arena.push ev.names display = Result.ok ev'.names ∧
+        ∀ q, nameGet ev' q = nameGet ev q ∨
+          (q = display ∧ nameGet ev q = Result.ok none ∧ nameGet ev' q = Result.ok (some n)) := by
+  unfold env.Environment.intern_name_in at h
+  obtain ⟨i, hi, h⟩ := bind_eq_ok h
+  obtain ⟨r, hr, h⟩ := bind_eq_ok h
+  obtain ⟨n0, hn0, h⟩ := bind_eq_ok h
+  have hidx := name_index_val hr hn0
+  obtain ⟨⟨e, back⟩, he, h⟩ := bind_eq_ok h
+  cases e with
+  | Occupied found =>
+    cases Result.ok_injective h
+    exact .inl ⟨_, rfl⟩
+  | Vacant entry =>
+    obtain ⟨⟨⟨key1, entry1⟩, wkb⟩, hwk, h⟩ := bind_eq_ok h
+    obtain ⟨s, hs, h⟩ := bind_eq_ok h
+    cases s with
+    | inr p =>
+      cases Result.ok_injective h
+      cases key1 with
+      | Root =>
+        cases Result.ok_injective hs
+        exact .inl ⟨_, rfl⟩
+      | Str pre part =>
+        obtain ⟨⟨_, _⟩, -, hs⟩ := bind_eq_ok hs
+        try simp only [Aeneas.Std.uncurry_apply_pair] at hs
+        cases Result.ok_injective hs
+      | Num pre i1 =>
+        obtain ⟨⟨_, _⟩, -, hs⟩ := bind_eq_ok hs
+        try simp only [Aeneas.Std.uncurry_apply_pair] at hs
+        cases Result.ok_injective hs
+    | inl t =>
+      obtain ⟨buf1, key2, display⟩ := t
+      try simp only [Aeneas.Std.uncurry_apply_pair] at h
+      obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
+      try simp only [lift] at hi1
+      cases Result.ok_injective hi1
+      obtain ⟨⟨⟩, hguard, h⟩ := bind_eq_ok h
+      obtain ⟨entry2, -, h⟩ := bind_eq_ok h
+      try dsimp only at h
+      obtain ⟨⟨found, self1⟩, hrec, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      obtain ⟨rfl, hkeys, hnames, hget⟩ := record_new_name_spec hrec
+      exact .inr ⟨i, display, key2, hi, hidx, name_index_room (Layered.Terms.massert_ok hguard), hkeys, hnames, hget⟩
+
 theorem intern_name_frame {ev ev' : env.Environment} {key : env.NameKey} {n : U32} {buf buf' : String} {track : Bool}
     (h : env.Environment.intern_name_in ev key buf track = Result.ok (n, ev', buf')) : NameInternFrame ev ev' := by
-  sorry
+  rcases intern_name_in_cases h with ⟨m, rfl⟩ | ⟨i, display, key', hi, hidx, hroomN, hkeys, hnames, hget⟩
+  · exact ⟨⟨le_rfl, fun _ _ => .inl rfl⟩, fun _ _ h => h, fun hn hk he => ⟨hn, hk, he, .refl _⟩⟩
+  · have hlen := arena_push_len hnames
+    refine ⟨⟨by omega, fun hb q => ?_⟩, fun q m hold => ?_, fun hn hk hl => ?_⟩
+    · rcases hget q with e | ⟨-, -, e⟩
+      · exact .inl e
+      · exact .inr ⟨n, e, (hidx.trans (arena_len_of_bounded (by omega) hi)).symm.le⟩
+    · rcases hget q with e | ⟨-, e0, -⟩
+      · rw [e]; exact hold
+      · rw [e0] at hold
+        cases Result.ok_injective hold
+    · have hroom : arenaLen ev.names < Usize.max := by
+        rw [← arena_len_of_bounded hn.bounded hi, ← hidx]; exact hroomN
+      obtain ⟨hn', -, hln, -⟩ := arena_push_wf hn hroom hnames
+      obtain ⟨hk', hxk, hlk, -⟩ := arena_push_wf hk (hl ▸ hroom) hkeys
+      exact ⟨hn', hk', by rw [hlk, hln, hl], hxk⟩
 
 theorem name_loop_frame (s : Str) (bytes : Slice U8) :
     ∀ (ev : env.Environment) (n : U32) (start i : Usize) (res : U32 × env.Environment),
@@ -174,7 +353,9 @@ private theorem names_push_keep {ev ev' : env.Environment} {i : Usize} {x : allo
 
 theorem intern_name_keep {ev ev' : env.Environment} {key : env.NameKey} {n : U32} {buf buf' : String} {track : Bool}
     (h : env.Environment.intern_name_in ev key buf track = Result.ok (n, ev', buf')) : NamesKeep ev ev' := by
-  sorry
+  rcases intern_name_in_cases h with ⟨m, rfl⟩ | ⟨i, display, key', hi, hidx, hroomN, -, hnames, -⟩
+  · exact fun hw => ⟨hw, ArenaExtends.refl _⟩
+  · exact names_push_keep hi (hidx ▸ hroomN) hnames rfl
 
 theorem name_loop_keep (s : Str) (bytes : Slice U8) :
     ∀ (ev : env.Environment) (n : U32) (start i : Usize) (res : U32 × env.Environment),
@@ -209,19 +390,20 @@ theorem NewCells.trans {a b c : env.Environment} (k1 : NamesKeep a b) (h1 : NewC
   · exact hxc _ _ (h1 hw q n hb ha)
   · exact h2 hwb q n hc hb
 
-private theorem insert_cells {ev ev' : env.Environment} {key : alloc.sync.Arc Str} {n : U32}
-    {m2 : storage.Map (alloc.sync.Arc Str) U32}
-    (hcell : ArenaWF ev.names → arenaCell ev'.names n.val = some key)
-    (hins : storage.Map.insert (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
-      (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
-      alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash (core.clone.CloneArc Str)
-      PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref ev.name_map) key n = Result.ok m2)
-    (hmap : alloc.sync.Arc.deref ev'.name_map = m2) : NewCells ev ev' := by
-  sorry
-
 theorem intern_name_cells {ev ev' : env.Environment} {key : env.NameKey} {n : U32} {buf buf' : String} {track : Bool}
     (h : env.Environment.intern_name_in ev key buf track = Result.ok (n, ev', buf')) : NewCells ev ev' := by
-  sorry
+  rcases intern_name_in_cases h with ⟨m, rfl⟩ | ⟨i, display, key', hi, hidx, hroomN, -, hnames, hget⟩
+  · exact fun _ _ _ hq hne => absurd hq hne
+  · intro hw q m hq hne
+    rcases hget q with e | ⟨rfl, -, e⟩
+    · exact absurd (e.symm.trans hq) hne
+    · rw [e] at hq
+      cases Result.ok_injective hq
+      have hroom : arenaLen ev.names < Usize.max := by
+        rw [← arena_len_of_bounded hw.bounded hi, ← hidx]; exact hroomN
+      obtain ⟨-, -, -, hcell, -⟩ := arena_push_wf hw hroom hnames
+      rw [hidx, arena_len_of_bounded hw.bounded hi]
+      exact hcell
 
 theorem name_loop_cells (s : Str) (bytes : Slice U8) :
     ∀ (ev : env.Environment) (n : U32) (start i : Usize) (res : U32 × env.Environment),
