@@ -406,7 +406,7 @@ Every remaining `sorry` under `kernel/verification/refinement/{theory,src,layere
 | `src/LeapRefinement/Statement/NonVacuous.lean` | `step_node_prop` | M5 | `c34cd01426` re-extraction; other sorry (`singleLaneSerial_snoc_pure`) | S |
 | `src/LeapRefinement/Statement/NonVacuous.lean` | `step_node_type` | M5 | `c34cd01426` re-extraction; other sorry (`singleLaneSerial_snoc_pure`) | S |
 | `src/LeapRefinement/Statement/NonVacuous.lean` | `step_strName_D` | M5 | `c34cd01426` re-extraction; other sorry (`singleLaneSerial_snoc_pure`) | S |
-| `src/LeapRefinement/Statement/Theorem.lean` | `kernel_sound` | M5 | other sorry (`StepSim.kernel_sound_assembled`, `AnswerSim.kernel_sound_of_trace_sim`, `NonVacuous.non_vacuous_{good,bad}`) | S |
+| `layered/Layered/Theorem.lean` | `kernel_sound` | M5 | other sorry (`KernelSound.kernel_sound_assembled`) | S |
 | `layered/Layered/Stateful/Native/Core.lean` | `cfootprint_of_vext` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
 | `layered/Layered/Stateful/Native/Core.lean` | `worldAgreesC_of_vext` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
 | `layered/Layered/Stateful/Native/Core.lean` | `denotesHead_of_safe_footprint` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
@@ -582,7 +582,7 @@ Every remaining `sorry` under `kernel/verification/refinement/{theory,src,layere
 
 ## End-to-end chain (`kernel_sound_assembled`)
 
-`lake build Layered.Stateful.KernelSound Layered.Stateful.DagSim Layered.Stateful.ModuleImport Layered.Stateful.HostBridge` on the port branch elaborates every `Layered.Check`, `Layered.Session` and `Layered.Stateful` module on the way, with the reopened proofs as `sorry`, and builds. `kernel_sound_assembled` is in `Layered.Stateful.KernelSound`; the concurrent run against the derived kernel cores (StepSim §4) is `Layered.Host.Refinement`, which reaches no retired host module.
+`lake build Layered.Theorem Layered.Stateful.DagSim Layered.Stateful.ModuleImport Layered.Stateful.HostBridge` on the port branch elaborates every `Layered.Check`, `Layered.Session` and `Layered.Stateful` module on the way, with the reopened proofs as `sorry`, and builds. `kernel_sound` is in `Layered.Theorem`, over `kernel_sound_assembled` in `Layered.Stateful.KernelSound`; the concurrent run against the derived kernel cores (StepSim §4) is `Layered.Host.Refinement`, which reaches no retired host module.
 
 ## Modules outside `kernel_sound_assembled`'s import closure
 
@@ -614,6 +614,19 @@ The end theorem's import closure (`Layered.Stateful.{KernelSound, DagSim, Module
   - `ReachLocal` (`ViewCallOp.run_idle`): `Marks.rep_view_op_idle`. `ReachGrow`: `Marks.rep_phys_level`/`rep_phys_node`. `ReachFlush` (`DeclDerivesCert.mono_world`, `envJournaled_of_vals`) and `FlushReady` (`JobOf.*`, `natReservedOK_static`): `Flush`.
 - **Kept:** `Nbe.Sound.WorldAgreesWitness` (satisfiability of the per-call hypothesis bundle `WorldAgreesC`; to be ported and registered as an audit root) and `Check.ConcreteWitnesses`; `Check.M2EnvJournaled` and `Check.JobsReady` (reused by the plan: the environment's journal and job readiness).
 - **Row 16's consumer** is stated in `Stateful.Module`. `snapshot_encode_sim` is restated to the one call the kernel makes (`write_bootstrap`: the registry at `BOOTSTRAP_SOURCE`), and `bootstrap_encode_sim_of_decodes` is its proof route from `WriteBootstrapDecodes` over `repM_writer_inputs`, `repM_bootstrap_views` and `byteBuf_sinkFollows`, with `DirChecks` from the loader's acceptance. So `WriterDecodesAny` (the empty-slice calls are tests) and `encode_dir_checks_extending`/`encode_dir_checks_any` are off the end statement's path; what is owed instead is that a successful `Image.load` over the written bytes gives `loadDirectory … = ok` on them (O1). O1 (`loadDirectory_of_load`) is `LoaderAgrees.load_spec` with the 64-bit premise, but relating `BackingBytes`'s `as_ref` bytes to `flat.observe (flat.packBacking backing)` is blocked on W3 extracting `flat::Mapped` and `observe` (both host axioms today); it must not become a premise. `repM_writer_inputs`/`repM_bootstrap_views` need the representation to carry more than it does (Astra): `RepPacked.baseCoherence`'s `BaseImageOK` lacks `ExtendingBaseWitness`'s loaded image, decode, `DerivedAgree`, `EncoderTablesOK` and arena prefixes; `RepPacked` lacks `HintChainsOK`, `NamesUTF8`, `freeCanon`/`freeUnique` and the `< 2 ^ 31` bounds; and `ImageEncodesInput` does not carry `EncoderTablesOK`/`ExtendingBaseOK` through `from_image_sim`. `ModuleReturnsAssembly`/`ModuleEvidencePlans` target the older `EndStatement.Module` route rather than `DagSim`'s `Model.Module.Dag` and are to be re-examined.
+
+## Outside the `Layered` umbrella until they build
+
+`layered/Layered.lean` imports only modules that build, so that a failing umbrella shows new breakage. These modules
+are left out, grouped by the module whose failure they inherit (each group is described above):
+- pre-S1 flush frames (`FlushIdle`, `FlushPhys`, `PoolGrowth`, `WorkerSignatureFrame`): `Check.ConcreteWitnesses`, `Check.FlushWorkers`, `Check.FootprintRustBridge`, `Check.M2EnvJournaled`, `Check.WorkerAttempts`, `Check.WorkerSignatureFrame`, `Session.ReachGrow`, `Session.ReachFlush`;
+- `M4InputCoupled` (`M4Framing`): `Check.M4Framing`, `Check.M4Views`;
+- the parked NDJSON reader (`ExportAdmission`, `NdjsonFastLine`): `Check.ExportAdmission`, `Check.ExportMetalean`, `Check.ExportWorld`, `Check.NdjsonFacts`, `Check.NdjsonFastLine`;
+- proposed dead: `Check.GenerateInnerFrame`;
+- the legacy block chain (`BlockCheck`): `Session.BlockAddTyped`, `Session.BlockCheck`, `Session.BlockLiterals`, `Session.BlockOk`, `Session.BlockRecord`;
+- the packed artifact rows (`ModulePacked`, `ModuleTermWrites`, restated with the module-artifact work): `Check.ModuleBlockCaptures`, `Check.ModuleCellPlacement`, `Check.ModuleDeclareFacts`, `Check.ModuleEvidencePlans`, `Check.ModuleImportBridge`, `Check.ModuleInstallRows`, `Check.ModulePacked`, `Check.ModulePayloadPlacement`, `Check.ModulePayloadReads`, `Check.ModulePayloadWrites`, `Check.ModulePrefix`, `Check.ModuleReplayEq`, `Check.ModuleReturnsAssembly`, `Check.ModuleStructuralPlacement`, `Check.ModuleTermFields`, `Check.ModuleTermWrites`, `Check.ModuleWireView`.
+
+None of them is in the end theorem's import closure. Each returns to the umbrella when it builds.
 
 ## Premises discharged by theorems
 
