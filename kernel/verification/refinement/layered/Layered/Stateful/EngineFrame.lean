@@ -213,7 +213,12 @@ unfold both structures and `NamesKey.of`; the fields match one for one (`tNames`
 `NamesKeyOK`'s). -/
 theorem engineNamesOK_iff {rows : U32 → Option env.Decl} {en : nbe.Engine} :
     EngineNamesOK rows en ↔ NamesKeyOK rows en.t (NamesKey.of en) ∧ EngineNamesCore (NamesKey.of en) en := by
-  sorry
+  constructor
+  · intro hn
+    exact ⟨⟨hn.tNames, hn.envRows, hn.envNames, hn.keys, hn.known, hn.ctxNames, hn.params⟩,
+      rfl, rfl, rfl, rfl, hn.storeNames, hn.failureNames⟩
+  · rintro ⟨hk, _, _, _, _, hs, hf⟩
+    exact ⟨hk.terms, hs, hk.envRows, hk.envNames, hk.keys, hk.known, hk.context, hk.params, hf⟩
 
 /-! ### The fixed parts across a run
 
@@ -984,6 +989,22 @@ theorem engine_whnf_terms_phys_frame {en en' : nbe.Engine}
   obtain ⟨-, hkeeps⟩ := hk
   exact ⟨EngineTermsPhysOK.of_keeps hp.terms hkeeps, hkeeps.1⟩
 
+private theorem EnginePhysOK.ofFixedTerms {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
+    (hp : EnginePhysOK rows en) (ht : EngineTermsPhysOK en' ∧ en'.t = en.t)
+    (keep : NamesKeyOK rows en.t (NamesKey.of en) → EngineNamesCore (NamesKey.of en) en →
+      EngineNamesCore (NamesKey.of en) en') : EnginePhysOK rows en' ∧ en'.t = en.t := by
+  obtain ⟨hKey, hNames⟩ := engineNamesOK_iff.mp hp.names
+  have kept := keep hKey hNames
+  have keyEq : NamesKey.of en' = NamesKey.of en := by
+    obtain ⟨env, known, ctx, params, _, _⟩ := kept
+    change en'.env = en.env at env
+    change en'.known = en.known at known
+    change en'.context = en.context at ctx
+    change en'.params = en.params at params
+    simp only [NamesKey.of, env, known, ctx, params]
+  exact ⟨⟨ht.1, engineNamesOK_iff.mpr ⟨by rw [ht.2, keyEq]; exact hKey,
+    by rw [keyEq]; exact kept⟩⟩, ht.2⟩
+
 /-- Step 1 (full): core evaluator calls preserve `EnginePhysOK` (`en'.t = en.t`, `StorePhysOK`, and
 `FailurePhysOK` on `Err`) with zero `EnvOK`/`StoreInv` premises. -/
 theorem engine_eval_phys_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
@@ -991,20 +1012,23 @@ theorem engine_eval_phys_frame {rows : U32 → Option env.Decl} {en en' : nbe.En
     (hp : EnginePhysOK rows en) (he : e.val < termLen en.t.scope)
     (h : nbe.Engine.eval en envId e = .ok (r, en')) :
     EnginePhysOK rows en' ∧ en'.t = en.t := by
-  sorry
+  exact hp.ofFixedTerms (engine_eval_terms_phys_frame hp.terms he h)
+    (fun hk hn => engine_eval_names_frame hp.terms hk hn he h)
 
 theorem engine_infer_phys_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
     {ck : Bool} {envId : nbe.EnvId} {e : U32} {r : core.result.Result nbe.V nbe.Fail}
     (hp : EnginePhysOK rows en) (he : e.val < termLen en.t.scope)
     (h : nbe.Engine.infer en ck envId e = .ok (r, en')) :
     EnginePhysOK rows en' ∧ en'.t = en.t := by
-  sorry
+  exact hp.ofFixedTerms (engine_infer_terms_phys_frame hp.terms he h)
+    (fun hk hn => engine_infer_names_frame hp.terms hk hn he h)
 
 theorem engine_whnf_phys_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
     {v : nbe.V} {r : core.result.Result nbe.V nbe.Fail}
     (hp : EnginePhysOK rows en) (h : nbe.Engine.whnf en v = .ok (r, en')) :
     EnginePhysOK rows en' ∧ en'.t = en.t := by
-  sorry
+  exact hp.ofFixedTerms (engine_whnf_terms_phys_frame hp.terms h)
+    (fun hk hn => engine_whnf_names_frame hp.terms hk hn h)
 
 section DiagnosticExprTerms
 
@@ -1877,7 +1901,67 @@ theorem diagnostic_verdict_phys_frame {T : Type} {rows : U32 → Option env.Decl
     (h : nbe.diagnostic.verdict en r = .ok (r', en')) :
     EnginePhysOK rows en' ∧ TermsPrefix en.t en'.t ∧
     (∀ err, r' = .Err err → ErrorPhysOK err en'.env.names) := by
-  sorry
+  unfold nbe.diagnostic.verdict at h
+  cases r with
+  | Ok _ =>
+    cases Result.ok_injective h
+    exact ⟨hp, TermsPrefix.refl _, fun _ impossible => by cases impossible⟩
+  | Err _ =>
+    obtain ⟨⟨f, out⟩, htake, h⟩ := bind_eq_ok h
+    have ⟨hfailure, hout⟩ : en.failure = some f ∧ out = { en with failure := none } := by
+      unfold nbe.Engine.take_failure at htake
+      cases hf : en.failure with
+      | none => simp [core.option.Option.take, core.option.Option.expect, hf] at htake
+      | some pending =>
+        simp [core.option.Option.take, core.option.Option.expect, hf] at htake
+        obtain ⟨rfl, rfl⟩ := htake
+        exact ⟨rfl, rfl⟩
+    have hkeep := (nbe.Engine.take_failure.phys_kept en.t _ _ htake hp.terms.terms hp.terms.keeps).2
+    have hp1 : EnginePhysOK rows out := ⟨EngineTermsPhysOK.of_keeps hp.terms.terms hkeep, by
+      rw [hout]
+      exact ⟨hp.names.tNames, hp.names.storeNames, hp.names.envRows, hp.names.envNames, hp.names.keys,
+        hp.names.known, hp.names.ctxNames, hp.names.params, fun _ impossible => by cases impossible⟩⟩
+    have hpre1 : TermsPrefix en.t out.t := by rw [hout]; exact TermsPrefix.refl _
+    obtain ⟨wanted, _, h⟩ := bind_eq_ok h
+    by_cases hw : core.option.Option.is_some wanted = true
+    · simp only [hw, ↓reduceIte] at h
+      obtain ⟨d, hdiag, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      refine ⟨hp1, hpre1, fun err he => ?_⟩
+      cases he
+      change error.Diagnostic.Insts.CoreConvertFromShared0Str.from _ = .ok d at hdiag
+      unfold error.Diagnostic.Insts.CoreConvertFromShared0Str.from at hdiag
+      obtain ⟨s, _, hdiag⟩ := bind_eq_ok hdiag
+      change error.Diagnostic.Insts.CoreConvertFromString.from s = .ok d at hdiag
+      unfold error.Diagnostic.Insts.CoreConvertFromString.from at hdiag
+      obtain ⟨_, _, hdiag⟩ := bind_eq_ok hdiag
+      unfold error.Diagnostic.new at hdiag
+      cases Result.ok_injective hdiag
+      exact fun _ impossible => by cases impossible
+    · simp only [hw] at h
+      obtain ⟨⟨err, out'⟩, hexception, h⟩ := bind_eq_ok h
+      have hf : FailurePhysOK f out.t.scope out.env.names := by
+        rw [hout]
+        exact ⟨hp.terms.failureExpr f hfailure, hp.names.failureNames f hfailure⟩
+      obtain ⟨hp2, hpre2, hno⟩ := exception_phys_frame hp1 hf hexception
+      obtain ⟨⟨ctx, back⟩, hctx, h⟩ := bind_eq_ok h
+      have finish {next : Option error.LocalContext} {attached : error_ast.Error error.Diagnostic}
+          (ha : error.ErrorDiagnostic.attach (back next) out'.t out'.env = .ok attached)
+          (hout : Result.ok (.Err attached, out') = Result.ok (r', en')) :
+          EnginePhysOK rows en' ∧ TermsPrefix en.t en'.t ∧
+            (∀ e, r' = .Err e → ErrorPhysOK e en'.env.names) := by
+        cases Result.ok_injective hout
+        refine ⟨hp2, hpre1.trans hpre2, fun e he => ?_⟩
+        cases he
+        exact error_attach_phys_ok hp2.terms.terms hp2.names.tNames (contextBackNoStorage hno hctx next) ha
+      cases ctx with
+      | none =>
+        obtain ⟨_, ha, h⟩ := bind_eq_ok h
+        exact finish ha h
+      | some ctx =>
+        obtain ⟨_, _, h⟩ := bind_eq_ok h
+        obtain ⟨_, ha, h⟩ := bind_eq_ok h
+        exact finish ha h
 
 /-! ### Step 5: Public `Engine`, `Checker`, and `Error::import` physical frames
 (name-blind `*_terms_phys_frame` and full `*_phys_frame` halves) -/
@@ -1995,7 +2079,12 @@ theorem engine_read_back_phys_frame {rows : U32 → Option env.Decl} {en en' : n
     EnginePhysOK rows en' ∧ TermsPrefix en.t en'.t ∧
     (∀ e, r = .Ok e → e.val < termLen en'.t.scope) ∧
     (∀ err, r = .Err err → ErrorPhysOK err en'.env.names) := by
-  sorry
+  unfold nbe.Engine.read_back at h
+  obtain ⟨⟨r1, en1⟩, hquote, h⟩ := bind_eq_ok h
+  obtain ⟨hp1, hpre1, hbound⟩ := quote_phys_frame hp hquote
+  obtain ⟨hp2, hpre2, herr⟩ := diagnostic_verdict_phys_frame hp1 h
+  exact ⟨hp2, hpre1.trans hpre2,
+    fun e he => lt_of_lt_of_le (hbound e (verdictRes h he)) (prefixTermLen hp1.terms hp2.terms hpre2), herr⟩
 
 /-- Name-blind `Engine.weak_head`: preserves `EngineTermsPhysOK` and `TermsPrefix`. 
 Route: `engine_whnf_terms_phys_frame`, then `diagnostic_verdict_terms_phys_frame`. -/
@@ -2017,7 +2106,11 @@ theorem engine_weak_head_phys_frame {rows : U32 → Option env.Decl} {en en' : n
     (hp : EnginePhysOK rows en) (h : nbe.Engine.weak_head en v = .ok (r, en')) :
     EnginePhysOK rows en' ∧ TermsPrefix en.t en'.t ∧
     (∀ err, r = .Err err → ErrorPhysOK err en'.env.names) := by
-  sorry
+  unfold nbe.Engine.weak_head at h
+  obtain ⟨⟨r1, en1⟩, hwhnf, h⟩ := bind_eq_ok h
+  obtain ⟨hp1, hterms⟩ := engine_whnf_phys_frame hp hwhnf
+  obtain ⟨hp2, hpre, herr⟩ := diagnostic_verdict_phys_frame hp1 h
+  exact ⟨hp2, hterms ▸ hpre, herr⟩
 
 /-- Name-blind `Engine.types_agree`: preserves `EngineTermsPhysOK` and `TermsPrefix`. 
 Route: `Kernel.nbe.Engine.conv_types.phys_kept` (terms fixed; `EngineTermsPhysOK.keeps`/`of_keeps`), then `diagnostic_verdict_terms_phys_frame`. -/
@@ -2042,7 +2135,13 @@ theorem engine_types_agree_phys_frame {rows : U32 → Option env.Decl} {en en' :
     (hp : EnginePhysOK rows en) (h : nbe.Engine.types_agree en x y = .ok (r, en')) :
     EnginePhysOK rows en' ∧ TermsPrefix en.t en'.t ∧
     (∀ err, r = .Err err → ErrorPhysOK err en'.env.names) := by
-  sorry
+  unfold nbe.Engine.types_agree at h
+  obtain ⟨⟨r1, en1⟩, hconv, h⟩ := bind_eq_ok h
+  have hk := (nbe.Engine.conv_types.phys_kept en.t en x y (r1, en1) hconv hp.terms.terms hp.terms.keeps).2
+  obtain ⟨hp1, hterms⟩ := hp.ofFixedTerms ⟨EngineTermsPhysOK.of_keeps hp.terms.terms hk, hk.1⟩
+    (fun hKey hNames => engine_conv_types_names_frame hp.terms hKey hNames hconv)
+  obtain ⟨hp2, hpre, herr⟩ := diagnostic_verdict_phys_frame hp1 h
+  exact ⟨hp2, hterms ▸ hpre, herr⟩
 
 open Leap.Refinement.Fixpoint
 
