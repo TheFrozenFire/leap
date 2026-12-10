@@ -9,6 +9,7 @@ core-tests projects/lean4-core
 core-tests deps/ours
 core-tests deps/lean
 core-tests deps/leap/{lmkey}
+core-tests lean4-src/src/Init/Prelude.lean
 core-tests lean4-src/tests
 core-tests lean4-src/doc/examples
 core-tests lean-tests/inputs

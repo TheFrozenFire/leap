@@ -63,6 +63,17 @@ pub enum Transparency {
 }
 
 impl Transparency {
+    /// The `TransparencyMode` constructor index Lean stores in `Meta.Config`.
+    pub fn lean_code(self) -> u8 {
+        match self {
+            Transparency::All => 0,
+            Transparency::Default => 1,
+            Transparency::Reducible => 2,
+            Transparency::Instances => 3,
+            Transparency::None => 4,
+            Transparency::Implicit => 5,
+        }
+    }
     /// Lean's `toString` of the `TransparencyMode`.
     pub fn lean_name(self) -> &'static str {
         match self {
@@ -1579,7 +1590,6 @@ pub struct ViewState {
     dq: defeq::DefEqState,
     config_stash: [Option<(Box<inst::Caches>, WhnfMemo)>; 8],
     synth: Box<synth::State>,
-    xcache: xcache::XCache,
     xcands: xcands::XCands,
     /// Whether `synth`, `xcache` and `xcands` are a synthesis state, not the placeholder a view sharing another's
     /// keeps (`Meta::switch_view`).
@@ -1978,6 +1988,7 @@ impl Meta {
                 empty_infer_memo(),
             )
         };
+        let caches_red = info.red.version();
         let mut m = Meta {
             exported_lookup: false,
             view: View::Declaration,
@@ -1990,8 +2001,8 @@ impl Meta {
             realization_memos: Vec::new(),
             membership_pool: Vec::new(),
             env,
+            caches_red,
             info,
-            caches_red: 0,
             fvars: vec![FVarDecl {
                 name: Name::ANON,
                 ty: Expr(0),
@@ -2094,7 +2105,7 @@ impl Meta {
             track: false,
             dirty_m: Vec::new(),
             dirty_l: Vec::new(),
-            xcache: xcache::XCache::default(),
+            xcache: xcache::XCache::with_red_version(caches_red),
             environment_generation: 0,
             branch_view_changes: 0,
             entries_version: 0,
@@ -2451,6 +2462,8 @@ impl Meta {
 
     /// Refresh the calling branch after a nested frame adds constants to its environment. Provisional
     /// declarations made by this branch still count as its own.
+    pub(crate) fn xcache_stored(&self) -> u64 { self.xcache.stored }
+    pub(crate) fn xcache_keep_stored_by(&mut self, stored: u64) { self.xcache.keep_stored_by(stored); }
     pub(crate) fn refresh_branch_view(&mut self, view: BranchView) {
         let mut saved = BranchState { view, aux_revision: self.branch_aux_revision };
         self.swap_branch_view(&mut saved);
@@ -3922,6 +3935,7 @@ impl Meta {
             self.caches.binding.clear();
             self.caches.infer.clear();
             self.caches.infer_fvar.clear();
+            self.caches.dt_key.clear();
             crate::shared::clear_map(&mut self.closed_let_to_have);
             self.whnf_memo.clear();
             self.infer_memo.clear();
@@ -3932,6 +3946,7 @@ impl Meta {
                 self.xcache.red_version = v;
             }
             self.xcands.clear();
+            self.synth.clear_answers();
             self.synth.clear_scope_caches();
         }
     }
@@ -4389,14 +4404,14 @@ impl Meta {
     /// A view's reduction state, before any reduction; with `shared`, its synthesis state is a placeholder, the shared
     /// one staying in force.
     fn fresh_view_state(&self, shared: bool) -> ViewState {
-        let (xcache, xcands) = if shared {
+        let xcands = if shared {
             Default::default()
         } else {
-            (self.xcache.environment(), self.xcands.environment(self.info.instances.len()))
+            self.xcands.environment(self.info.instances.len())
         };
         ViewState {
             caches: Default::default(), syntactic: Box::default(), closed_let_to_have: FxHashMap::default(), whnf_memo: empty_whnf_memo(), infer_memo: empty_infer_memo(), dq: Default::default(),
-            config_stash: [const { None }; 8], synth: Default::default(), xcache, xcands, synthesis: !shared,
+            config_stash: [const { None }; 8], synth: Default::default(), xcands, synthesis: !shared,
         }
     }
 
@@ -4412,13 +4427,11 @@ impl Meta {
         match self.stashed_views[other as usize].as_mut() {
             Some((at, o)) if *at == stamp && o.synthesis => {
                 std::mem::swap(&mut o.synth, &mut state.synth);
-                std::mem::swap(&mut o.xcache, &mut state.xcache);
                 std::mem::swap(&mut o.xcands, &mut state.xcands);
                 o.synthesis = false;
             }
             _ => {
                 state.synth = Default::default();
-                state.xcache = self.xcache.environment();
                 state.xcands = self.xcands.environment(self.info.instances.len());
             }
         }
@@ -4436,10 +4449,8 @@ impl Meta {
         state.config_stash = [const { None }; 8];
         state.synth = Default::default();
         if shared {
-            state.xcache = Default::default();
             state.xcands = Default::default();
         } else {
-            state.xcache = self.xcache.environment();
             state.xcands = self.xcands.environment(self.info.instances.len());
         }
         state.synthesis = !shared;
@@ -4459,7 +4470,6 @@ impl Meta {
         if instances {
             debug_assert!(state.synthesis, "a placeholder synthesis state put in force");
             std::mem::swap(&mut state.synth, &mut self.synth);
-            std::mem::swap(&mut state.xcache, &mut self.xcache);
             std::mem::swap(&mut state.xcands, &mut self.xcands);
             self.synth.pending_depth = state.synth.pending_depth;
         }
