@@ -1016,8 +1016,48 @@ theorem eliminates_only_into_prop_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Chec
       (b = false → term.Terms.positive ck.en.t result = Result.ok true ∨ (inds.val.length = 1 ∧ ctors.val = []) ∨
         (inds.val.length = 1 ∧ ∃ c0 rc, ctors.val = [c0] ∧ RawTermDenotes (termCell ck.en.t.scope) c0.d.ty rc ∧
           FieldsFixedOrProp (engineWorld ck'.en) G'.locals Δ ck'.en rc params.val.length pqs)) := by
-  sorry
-
+  unfold inductive.eliminates_only_into_prop at h
+  obtain ⟨bp, hbp, h⟩ := bind_eq_ok h
+  cases bp with
+  | true =>
+    simp only [not_true_eq_false, ↓reduceIte] at h
+    have h' := Result.ok_injective h
+    simp only [Prod.mk.injEq] at h'
+    obtain ⟨-, rfl⟩ := h'
+    exact ⟨G, QuotePost.refl hinv ho, fun _ => .inl hbp⟩
+  | false =>
+    simp only [Bool.false_eq_true, not_false_eq_true, ↓reduceIte] at h
+    split at h
+    · rename_i hi1
+      have hil : inds.val.length = 1 := by
+        have := congrArg UScalar.val hi1
+        simpa [Slice.len] using this
+      split at h
+      · rename_i hc1
+        have hcl : ctors.val.length = 1 := by
+          have := congrArg UScalar.val hc1
+          simpa [Slice.len] using this
+        obtain ⟨c0, hc0, h⟩ := bind_eq_ok h
+        have hc0v := Layered.Nbe.slice_index_usize_eq hc0
+        have hctors : ctors.val = [c0] := by
+          match hcs : ctors.val, hcl, hc0v with
+          | [x], _, hx => simp at hx; rw [hx]
+        obtain ⟨rc, hrc⟩ := ho.decodes (hctys c0 (by rw [hctors]; simp))
+        obtain ⟨G', hq', hfix⟩ := has_unfixed_data_field_ok nativeAuthorizedFrame h hinv ho hrc hps
+        exact ⟨G', hq', fun hb => .inr (.inr ⟨hil, c0, rc, hctors, hrc, hfix hb⟩)⟩
+      · rename_i hc1
+        have h' := Result.ok_injective h
+        simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
+        obtain ⟨rfl, rfl⟩ := h'
+        refine ⟨G, QuotePost.refl hinv ho, fun hb => .inr (.inl ⟨hil, ?_⟩)⟩
+        have hle : ctors.val.length ≤ 1 := by simpa using hb
+        have hne : ctors.val.length ≠ 1 := fun heq => hc1 (UScalar.eq_of_val_eq (by simpa [Slice.len] using heq))
+        have : ctors.val.length = 0 := by omega
+        exact List.eq_nil_of_length_eq_zero this
+    · have h' := Result.ok_injective h
+      simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
+      obtain ⟨rfl, rfl⟩ := h'
+      exact ⟨G, QuotePost.refl hinv ho, fun hb => by simp at hb⟩
 #print axioms has_unfixed_data_field_ok
 #print axioms eliminates_only_into_prop_ok
 
