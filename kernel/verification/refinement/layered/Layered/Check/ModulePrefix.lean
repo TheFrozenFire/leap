@@ -1510,20 +1510,22 @@ theorem ModuleJournalsAt.node {before after : parse.Input} {stack : List ModuleS
 theorem ModuleJournalsAt.str_name {before after : parse.Input} {stack : List ModuleSavedCheckpoint}
     {pre key : U32} {part : Str}
     (journal : ModuleJournalsAt before stack)
+    (hwN : ArenaWF before.env.names) (hwK : ArenaWF before.env.name_keys)
     (call : parse.Input.str_name before pre part = Result.ok (key, after)) :
     ModuleJournalsAt after stack := by
   obtain ⟨intern, returned⟩ := input_str_name_call call
-  have kept := intern_name_journaled journal.environment intern
+  have kept := intern_name_journaled journal.environment hwN hwK intern
   rw [returned]
   exact ⟨kept, journal.owners, journal.modules, journal.artifacts, journal.transaction⟩
 
 theorem ModuleJournalsAt.num_name {before after : parse.Input} {stack : List ModuleSavedCheckpoint}
     {pre key : U32} {part : num_bigint.biguint.BigUint}
     (journal : ModuleJournalsAt before stack)
+    (hwN : ArenaWF before.env.names) (hwK : ArenaWF before.env.name_keys)
     (call : parse.Input.num_name before pre part = Result.ok (key, after)) :
     ModuleJournalsAt after stack := by
   obtain ⟨intern, returned⟩ := input_num_name_call call
-  have kept := intern_name_journaled journal.environment intern
+  have kept := intern_name_journaled journal.environment hwN hwK intern
   rw [returned]
   exact ⟨kept, journal.owners, journal.modules, journal.artifacts, journal.transaction⟩
 
