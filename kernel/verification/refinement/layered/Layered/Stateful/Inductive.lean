@@ -2460,7 +2460,8 @@ def EngineConeClosed (s : parse.Input) (rows : U32 → Option env.Decl)
   KnownConeClosed s before d sp blockHeads privHeads en.known ∧
   ContextConeClosed s before d sp blockHeads privHeads en.context ∧
   (∀ n nm, DenotesName s n nm →
-    (∃ r, rows n = some r ∧ nm ∈ Model.spelledNames) → nm ∈ sp)
+    (∃ r, rows n = some r ∧ nm ∈ Model.spelledNames) →
+    nm ∈ sp ∨ nm ∈ blockHeads ∨ nm ∈ privHeads)
 
 /-- §2.9 item 2a (`Proof.Core.induct`): core `Engine` evaluation preserves `StoreConeClosed`
 whenever every constant in the input term, active `en.locals`, active `rows`, `en.known`,
@@ -2590,7 +2591,7 @@ theorem expose_head_footprint {s : parse.Input} {k : Model.K}
     (henv : ck.en.env = s.env)
     (hrows : ∀ n raw val hints, rows n = some raw → raw.kind = .Definition val hints →
       raw.unsafe_ = false → raw.«partial» = false →
-      ∃ r ∈ Model.logical k.entries, DenotesRow s raw r)
+      ∃ r ∈ Model.logical k.entries, DenotesRow { s with t := ck.en.t } raw r)
     (hden : DenotesTerm { s with t := ck.en.t } e t)
     (hcall : inductive.expose_head ck e = .ok (some e', ck'))
     (hden' : DenotesTerm { s with t := ck'.en.t } e' t') :
@@ -2672,7 +2673,8 @@ theorem generate_inner_cone_reachable {s s' : parse.Input} {checks checks' : nbe
     (hstoreCone : StoreConeClosed s before d sp blockHeads privHeads checks)
     (hrowsCone : RowsConeClosed s rows before d sp blockHeads privHeads)
     (hsp : ∀ n nm, DenotesName s n nm →
-      (∃ r, rows n = some r ∧ nm ∈ Model.spelledNames) → nm ∈ sp)
+      (∃ r, rows n = some r ∧ nm ∈ Model.spelledNames) →
+      nm ∈ sp ∨ nm ∈ blockHeads ∨ nm ∈ privHeads)
     (hwf : BlockInputsWF s inds.val ctors.val)
     (hrecn : ∀ n ∈ recnames.val, n.val < arenaLen s.env.names)
     (hindsReach : ∀ ind ∈ inds.val,
@@ -2769,8 +2771,12 @@ theorem inductive_dependencies_check_sound {s : parse.Input} {rows : U32 → Opt
     (hp : RepPhysFailed s rows) (hinv : Model.Inv k)
     (hrows : ∀ n raw, rows n = some raw →
       (∃ r ∈ Model.logical k.entries, DenotesRow s raw r) ∨
-      (∃ ind ∈ inds.val, ind.d.«name» = n) ∨
-      (∃ c ∈ ctors.val, c.d.«name» = n))
+      (∃ ind ∈ inds.val, ind.d.«name» = n ∧ raw.ty = ind.d.ty ∧
+        (raw.kind = .Axiom ∨
+          ∃ ps ix cs rec refl nr all n1 n2, raw.kind = .Inductive ps ix cs rec refl nr all n1 n2 ∧
+            cs.val = ind.ctors.val ∧ all.val = ind.all.val)) ∨
+      (∃ c ∈ ctors.val, c.d.«name» = n ∧ raw.ty = c.d.ty ∧
+        (raw.kind = .Axiom ∨ ∃ np nf, raw.kind = .Constructor c.induct np nf)))
     (hwf : BlockInputsWF s inds.val ctors.val)
     (hrecs : ∀ d ∈ recs.val, DeclHandlesIn s.t d ∧ DeclNamesIn (arenaLen s.env.names) d)
     (hheads : (∀ ind ∈ inds.val, ∃ nm, DenotesName s ind.d.«name» nm ∧ nm ∈ blockHeads) ∧
@@ -2781,7 +2787,17 @@ theorem inductive_dependencies_check_sound {s : parse.Input} {rows : U32 → Opt
         known.list_cons, known.char_of_nat] : List (Option U32)),
       ∀ h, opt = some h → ∃ nm, DenotesName s h nm ∧ nm ∈ sp)
     (hsp : ∀ n nm, DenotesName s n nm →
-      (∃ r, rows n = some r ∧ nm ∈ Model.spelledNames) → nm ∈ sp)
+      (∃ r, rows n = some r ∧ nm ∈ Model.spelledNames) → nm ∈ sp ∨ nm ∈ blockHeads)
+    (hquotPrereq : ∀ n qk raw, rows n = some raw → raw.kind = .Quot qk →
+      (∀ pre h, strToUTF8? pre = some "Eq" →
+        quotient.prerequisite_of s pre = .ok (some h) →
+        ∃ nm, DenotesName s h nm ∧
+          ConeReachable k.entries (.inductive b.params b.types) sp blockHeads List.nil nm) ∧
+      (qk = "lift" ∨ qk = "ind" →
+        ∀ pre h, strToUTF8? pre = some "Quot.mk" →
+          quotient.prerequisite_of s pre = .ok (some h) →
+          ∃ nm, DenotesName s h nm ∧
+            ConeReachable k.entries (.inductive b.params b.types) sp blockHeads List.nil nm))
     (hblockMentions : (∀ ind ∈ inds.val, ∀ tm, DenotesTerm s ind.d.ty tm →
         ∀ nm ∈ tm.mentions, nm ∈ (Model.Decl.inductive b.params b.types).mentions) ∧
       (∀ c ∈ ctors.val, ∀ tm, DenotesTerm s c.d.ty tm →
