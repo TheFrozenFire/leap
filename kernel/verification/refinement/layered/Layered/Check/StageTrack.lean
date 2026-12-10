@@ -26,8 +26,8 @@ theorem CacheTracked.cached {inp : parse.Input} (T : CacheTracked inp) : CachedC
 theorem CacheTracked.congr {inp inp' : parse.Input} (T : CacheTracked inp) (he : inp'.env = inp.env)
     (hc : inp'.context = inp.context) (hv : inp'.views = inp.views)
     (hg : inp'.generations = inp.generations) :
-    CacheTracked inp' := by
-  sorry
+    CacheTracked inp' :=
+  T.elim fun cap T => ⟨cap, T.congr he hc hv hg⟩
 
 theorem CacheTracked.insertAny {inp : parse.Input} {d : env.Decl} {e : env.Environment}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} (T : CacheTracked inp)
@@ -66,8 +66,9 @@ theorem CacheTracked.at {inp : parse.Input} (T : CacheTracked inp) : CacheTracke
   obtain ⟨_rows0, _rows, _hr0, _hrw, S⟩ := Tc.track
   exact ⟨cap, Tc, fun text hs => (S.names text hs).symm⟩
 
-theorem cacheTrackedAt_trackPred (e0 : env.Environment) : TrackPred (CacheTrackedAt e0) := by
-  sorry
+theorem cacheTrackedAt_trackPred (e0 : env.Environment) : TrackPred (CacheTrackedAt e0) where
+  keep T f := T.elim fun cap ⟨Tc, ha⟩ => ⟨cap, f cap Tc, ha⟩
+  tracked T := T.elim fun cap ⟨Tc, _⟩ => ⟨cap, Tc⟩
 
 namespace TrackPred
 
@@ -76,8 +77,8 @@ include hP
 
 theorem congr {inp inp' : parse.Input} (T : P inp) (he : inp'.env = inp.env)
     (hc : inp'.context = inp.context) (hv : inp'.views = inp.views)
-    (hg : inp'.generations = inp.generations) : P inp' := by
-  sorry
+    (hg : inp'.generations = inp.generations) : P inp' :=
+  hP.keep T fun _ Tc => Tc.congr he hc hv hg
 
 theorem insertAny {inp : parse.Input} {d : env.Decl} {e : env.Environment}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} (T : P inp)
