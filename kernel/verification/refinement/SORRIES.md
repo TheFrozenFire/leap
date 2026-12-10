@@ -1,6 +1,6 @@
 # Remaining `sorry` Inventory (`model-wave2`)
 
-Every remaining `sorry` under `kernel/verification/refinement/{theory,src,layered}`. `theory/Model/*`, `Layered/{Terms,Nbe,Check,Session,Sim}/*`, `Host/*` (outside `Host/Transfer/{Chains,EnvBranches}.lean`), and `Statement/{Restrict,TraceSim,RealizesStep,Weakening,ConsistencyBridge,AnswerSim}` have 0 sorries.
+Every remaining `sorry` under `kernel/verification/refinement/{theory,src,layered}`. During the re-pin sweep on `repin-c34cd01426`, proofs the re-pin broke are reopened as `sorry` throughout `Layered/{Check,Session,Stateful,Terms,Nbe}` and `src/`; the sections below say which modules build, which statements are open and who owes them, and the premise table at the end gives each discharging theorem's status from a build. The per-file counts are not maintained during the sweep.
 
 ## Per-Milestone Summary
 
@@ -616,7 +616,7 @@ The end theorem's import closure (`Layered.Stateful.{StepSim, DagSim, ModuleImpo
 
 ## Premises discharged by theorems
 
-Every zero-argument `Prop` that a statement in `layered/` or `src/LeapRefinement/` takes as a hypothesis, with the theorem that discharges it. The status comes from a full-tree build of `repin-c34cd01426` @ 4917ffe5d8 and `#print axioms` on each discharging theorem. **proved**: its module builds and it uses only `propext`, `Classical.choice` and `Quot.sound`. **proved (trusted base)**: it also uses axioms of the approved trusted base (the extraction's external declarations in `generated/Kernel/*External.lean`, the std stand-ins in `models/KernelModel/`, and premises §0 of `stateful-layer-premises.md`). **open**: its module does not build, a `sorry` is in its closure, or it uses an axiom outside the trusted base (named). No discharging theorem uses an axiom outside the trusted base at this build.
+Every zero-argument `Prop` that a statement in `layered/` or `src/LeapRefinement/` takes as a hypothesis, with the theorem that discharges it. The status comes from a full-tree build of `repin-c34cd01426` @ 4917ffe5d8 and `#print axioms` on each discharging theorem. **proved**: its module builds and it uses only `propext`, `Classical.choice` and `Quot.sound`. **proved (trusted base)**: it also uses axioms of the approved trusted base (the extraction's external declarations in `generated/Kernel/*External.lean`, the std stand-ins in `models/KernelModel/`, and premises §0 of `stateful-layer-premises.md`). **open**: its module does not build, a `sorry` is in its closure, or it uses an axiom outside the trusted base (named). No discharging theorem uses an axiom outside the trusted base at this build. `#print axioms` does not see definitions: a theorem that unfolds a hand-written stand-in definition (such as `alloc.sync.Arc.get_mut`, `generated/Kernel/FunsExternal.lean:343`) counts that stand-in as trusted base too, and says nothing about the host replay that `ArcGetMutIsModel` and the `.exclusive` site carry. An extraction axiom for an in-house opaque function is trusted only as a constant, with no behaviour.
 
 | Prop | Defined in | Uses | Discharging theorem | Status |
 |---|---|---|---|---|
@@ -669,3 +669,7 @@ Every zero-argument `Prop` that a statement in `layered/` or `src/LeapRefinement
 | `WriteWideMasksExtendingSpec` | `layered/Layered/Check/WriterExtendingSections.lean` | 1 | `writeWideMasksExtendingSpec` | open (`sorry` in its closure) |
 | `WriteWideMasksFreshSpec` | `layered/Layered/Check/WriterFreshSections.lean` | 1 | `writeWideMasksFreshSpec` | open (`sorry` in its closure) |
 | `WriterDecodesAny` | `layered/Layered/Check/WriterDecodes.lean` | 1 | `writerDecodesAny` | open (`sorry` in its closure) |
+
+The axioms beyond Lean's three of the four *proved (trusted base)* rows: `ArcGetMutLaw.base` uses `flat.Mapped`. `authorizedMono` and `nativeAuthorizedFrame` use the hash, `fmt` and `to_string` externals of `Bool`, `Isize`, `Slice`, `Str`, `U128`, `U32`, `Usize`, `Option`, `BigUint`, `FromUtf8Error`, `TryFromIntError`, `Utf8Error` and `PoisonError`, `alloc.fmt.format`, `core.mem.size_of`, `num_bigint.Model.padUnsignedDecimal`, the `str` range-indexing externals (`RangeFromUsize`'s `get_unchecked`/`get_unchecked_mut`), and `flat.Mapped`/`flat.observe`. `mapErrOkLaw` uses a subset of those: the hash externals of `Isize`, `U128`, `U32`, `Usize`, `Str`'s `fmt`, the three error `fmt` externals, `core.mem.size_of`, and `flat.Mapped`/`flat.observe`.
+
+- Owed by the consumer of `Native.Sound.verifier_op_sound` (none in the closure yet): `hDepHead` and `hPredHead`, that the closure's entries for the op's dependencies and for `Nat.pred` denote heads, from `native.Closure.of` and `WorldAgreesC`. These are parameters of `verifier_op_sound` (`Stateful/Native/Sound.lean`) and `Native/PrimRec.lean`, not zero-argument Props, so the table does not list them.
