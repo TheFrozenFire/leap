@@ -1,4 +1,5 @@
 import Layered.Stateful.Query
+import Layered.Check.AddTypedFlat
 import Layered.Check.QuotientDeclareSound
 
 /-!
@@ -264,7 +265,8 @@ theorem check_closed_sound {s : parse.Input} {rows : U32 → Option env.Decl}
     (hp : RepPhysFailed s rows) (hden : DenotesTerm s root tm)
     (hcall : parse.Input.check_closed s nm root = .ok (.Ok ())) :
     TermClosed s.t root ∧ root.val < termLen s.t.scope := by
-  sorry
+  have hclosed := check_closed_ok hp.terms.store hcall
+  exact ⟨hclosed, TermClosed.lt hclosed (TermArenasExtend.refl s.t.scope) hp.terms.store.terms.store⟩
 
 /-- `parse.Input.check_dependencies` marks every constant reached by `e` in `s.dependencies`
 (recording `dependency_undo`), verifying every mentioned constant is installed and visible in
