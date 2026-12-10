@@ -1220,7 +1220,18 @@ theorem install_rules_ok {t : term.Terms} {ctx : synthetic.Context} {inp inp' : 
       (∀ W ev, NativeOK W ⟨checks', ev⟩ → StoreInv W Ghost.init checks' ev) ∧
       EnvOK t inp'.env ctx (recs.val.foldl (fun r d => Function.update r d.name (some d)) rows) ∧
       inp' = { inp with env := inp'.env } := by
-  sorry
+
+  unfold inductive.install_rules at h
+  obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
+  cases Result.ok_injective hiter
+  obtain ⟨inp1, hloop, h⟩ := bind_eq_ok h
+  obtain ⟨hres, hn, hm, hk, hi, hE2⟩ := install_rules_loop_ok _ inp inp1 hloop rows hE (by simpa [sliceRest] using hrows)
+  obtain ⟨st, hst, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  obtain ⟨fields, guarded⟩ := reset_keeping_verdicts_spec hst
+  exact ⟨by rw [hres], hn, hm, hk, hi, fields, guarded, by simpa [sliceRest] using hE2, by rw [hres]⟩
+
 
 theorem declare_loop_frame :
     ∀ (iter : core.slice.iter.Iter env.Decl) (inp : parse.Input)
