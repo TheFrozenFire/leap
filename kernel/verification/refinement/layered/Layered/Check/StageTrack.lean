@@ -224,7 +224,15 @@ theorem fresh_universe_spell {ev ev' : env.Environment} {ps : Slice U32} {n : U3
 theorem CacheTrack.fresh_universe {cap inp : parse.Input} {ev' : env.Environment} {ps : Slice U32} {n : U32}
     (T : CacheTrack cap inp) (h : inductive.fresh_universe inp.env ps = Result.ok (n, ev')) :
     CacheTrack cap { inp with env := ev' } := by
-  sorry
+  obtain ⟨hnt', hsp, hflat, -⟩ := fresh_universe_spell T.tables h
+  obtain ⟨hd, hcc⟩ := (fresh_universe_interns h).1
+  obtain ⟨rows0, rows, hr0, hrw, S⟩ := T.track
+  have hrw' : EnvRows ev' rows := hrw.kept ⟨hd, hcc⟩
+  have S' := S.keep (fun text hst => by
+    obtain ⟨K, hK, rfl⟩ := spellingText_mem hst
+    exact hsp K hK)
+  exact ⟨T.cache, T.route, T.unpacked, ⟨rows0, rows, hr0, hrw', S'⟩, hnt',
+    by change ev'.name_map.flat = none; rw [hflat]; exact T.flat, T.context, T.views, T.generations⟩
 
 theorem TrackPred.fresh_universe {P : parse.Input → Prop} (hP : TrackPred P) {inp : parse.Input}
     {ev' : env.Environment} {ps : Slice U32} {n : U32} (T : P inp)
