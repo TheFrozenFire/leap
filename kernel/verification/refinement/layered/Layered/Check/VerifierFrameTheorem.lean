@@ -69,7 +69,29 @@ theorem op_step_frame (arc : ArcBaseGetMutLaw) {rows : U32 → Option env.Decl} 
     (hin : FrameIn rows ev ctx t) (done_ : ¬ i < Slice.len deps)
     (call : native.verify_loop t ev ctx vs declName op closure deps i = Result.ok (.inr (answer, out, after))) :
     TermsFrame t out := by
-  sorry
+  obtain ⟨kn, nat, zero, succ, mark, hb, en, one, built, boolean, r, v, hknew, -, -, -, hcp, -, hen, hsucc, -, hop,
+    -, hrw, -⟩ := verify_loop_op_calls done_ call
+  obtain rfl : kn = kn0 := Result.ok_injective (hknew.symm.trans hkn0)
+  obtain ⟨G, Δ, st, -, -, -, -, -, het, heenv, -, -⟩ :=
+    verifier_state_new hin.store hin.levels hin.inst hin.envOK hknew hres hen
+  obtain ⟨st1, ext1, -, -, -, -⟩ := verifier_one st hsucc
+  have hvs : VS rows Δ ⟨{ en with t := built }, 0#u32, one, nat, zero, succ, boolean⟩ := ⟨G, st1⟩
+  have henvAt : EnvAt rows ev ⟨{ en with t := built }, 0#u32, one, nat, zero, succ, boolean⟩ := by
+    have h1 : EnvOK built en.env en.context rows := st1.envOK
+    rw [heenv] at h1
+    exact ⟨en.context, h1⟩
+  obtain ⟨step, -⟩ := VF.op hvs hop hF henvAt
+  rw [het] at ext1 hsucc
+  have ext : TermsPrivExt t v.en.t := ext1.trans step.ext
+  obtain ⟨hs, hw, hi, heq, hvals, ⟨f1, f2, f3, f4, f5, f6, f7⟩, fl⟩ :=
+    verifier_rewind_frame arc hin.store hin.levels hcp ext hrw
+  have sf : ∀ {α : Type} {a b : verified_arena.Arena α}, ArenaForkKeep a b → SameFork a b :=
+    fun k p => ⟨k.2 ▸ p, k.1⟩
+  refine ⟨hs, hw, hi, heq, hvals, ⟨sf f1, sf f2, sf f3, sf f4, sf f5, sf f6, sf f7, sf fl⟩,
+    ⟨by rw [f1.1], by rw [f2.1], by rw [f3.1], by rw [f4.1], by rw [f5.1], by rw [f6.1], by rw [f7.1],
+      by rw [fl.1], fun hArc => ?_⟩⟩
+  exact (Layered.Session.terms_rewind_map_flat hArc hrw).trans
+    ((step.map hArc).trans (Layered.Session.terms_succ_map_flat hArc hsucc))
 
 /-- The frame of a returning authorization or verification. -/
 def AuthorizedFrame (rows : U32 → Option env.Decl) (ev : env.Environment) (ctx : synthetic.Context)
