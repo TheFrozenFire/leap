@@ -577,6 +577,12 @@ theorem query_retry_step (hF : NativeAuthorizedFrame) (vf : VerifierFrame) (hNR 
       ArenaExtends t.u.levels t2.u.levels := by
   sorry
 
+private theorem termLen_lt_of_extends {L L' : verified_arena.Arena level_ast.Univ} {sc sc' : scope_backend.Storage}
+    (hok : StoreOK L sc) (hok' : StoreOK L' sc') (hx : TermArenasExtend sc sc') {x : Nat}
+    (h : x < termLen sc) : x < termLen sc' := by
+  obtain ⟨y, hy⟩ := termCell_some_of_lt hok h
+  exact termCell_some_lt hok'.terms.store.packed (hx.cells _ _ hy)
+
 /-- Every authorization round of a query keeps what a query pass needs and extends the terms, so the pass of the
 last round runs on terms and a store satisfying it. -/
 theorem QueryPasses.state (hF : NativeAuthorizedFrame) (vf : VerifierFrame) (hNR : AuthorizedNatReserved)
@@ -587,7 +593,13 @@ theorem QueryPasses.state (hF : NativeAuthorizedFrame) (vf : VerifierFrame) (hNR
     QueryState rows ev kn t s → (∀ x ∈ queryOperands q, x.val < termLen t.scope) →
       QueryState rows ev kn out.1 out.2 ∧ TermArenasExtend t.scope out.1.scope ∧
         ArenaExtends t.u.levels out.1.u.levels := by
-  sorry
+  induction hp with
+  | done => intro st _; exact ⟨st, .refl _, .refl _⟩
+  | retry pass auth _ ih =>
+    intro st hops
+    obtain ⟨st2, hx, hl⟩ := query_retry_step hF vf hNR hK hR st hops pass auth
+    obtain ⟨st3, hx3, hl3⟩ := ih st2 fun x hx' => termLen_lt_of_extends st.store st2.store hx (hops x hx')
+    exact ⟨st3, hx.trans hx3, hl.trans hl3⟩
 
 #print axioms QueryPasses.state
 
@@ -636,7 +648,13 @@ theorem query_last_pass_state (hF : NativeAuthorizedFrame) (vf : VerifierFrame) 
             NatReservedOK (staticWorld t ready.env synthetic.Context.LIVE kn)) ∧
           TermArenasExtend ready.t.scope t.scope ∧ ArenaExtends ready.t.u.levels t.u.levels ∧
           ∀ x ∈ queryOperands q, x.val < termLen t.scope) := by
-  sorry
+  obtain ⟨ready, store, t, s, ck, ck', start, passes, last, hout⟩ := query_last_pass run
+  refine ⟨ready, store, t, s, ck, ck', start, passes, last, hout, ?_⟩
+  intro hok hlw hinst hE hc base pool hops
+  obtain ⟨kn, hK, hR, st0⟩ := QueryStart.state start hok hlw hinst hE hc base pool
+  obtain ⟨st, hx, hl⟩ := QueryPasses.state hF vf hNR hK hR passes st0 hops
+  exact ⟨kn, hK, hR, st, st.nat hNR ck.en hK, hx, hl,
+    fun x hx' => termLen_lt_of_extends hok st.store hx (hops x hx')⟩
 
 #print axioms query_last_pass_state
 
