@@ -182,6 +182,14 @@ elab "refuse_in_arms " "[" names:ident,* "]" " at " arms:ident : command => do
       if e.isAppOfArity `Leap.EndStatement.ArmEquation.mk arity then found.modify (·.push e)
     let found ← found.get
     if found.isEmpty then throwError "{armsName} has no arm equation"
+    -- Every arm is an `ArmEquation.mk` the walk reads: no other constant of the value builds an arm equation.
+    let rec conclusion : Expr → Expr
+      | .forallE _ _ b _ => conclusion b
+      | e => e
+    for c in (← exprConsts value) do
+      if c != `Leap.EndStatement.ArmEquation.mk &&
+          (conclusion (← getConstInfo c).type).isConstOf `Leap.EndStatement.ArmEquation then
+        throwError "{c} builds an arm equation of {armsName} that is no ArmEquation.mk"
     for arm in found do
       let body := (← argNamed arm `body).headBeta
       if body.isAppOf `Leap.Host.Implementation.lift then
@@ -196,6 +204,9 @@ elab "refuse_in_arms " "[" names:ident,* "]" " at " arms:ident : command => do
           | throwError "an arm body without a recovery: {impl}"
         unless ← declaredUnder `LeapRefinement.Host.Generated.Bodies core do
           throwError "the arm core {core} is not declared by a gated core module"
+        for c in (← exprConsts (mkAppN (mkConst `Unit) (← argNamed impl `body).getAppArgs)) do
+          if let some path ← reachesRefused refused safe c then
+            throwError "an argument of the arm core {core} reaches the refused symbol {path.getLast!}: {path}"
         unless recovery == core ++ `recovers && (← declaredUnder `LeapRefinement.Host.Generated.Recovers recovery) do
           throwError "the arm recovery {recovery} is not {core}'s from a walked recovery module"
       else throwError "an arm body that is neither a lifted source nor a derived core: {body}"

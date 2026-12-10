@@ -1459,6 +1459,128 @@ def emit_bodies(out):
             [f"public import LeapRefinement.Host.Generated.{what}.{name}" for name, _ in modules]) + "\n")
     print(f"{len(mono)} monomorphic site-reaching functions in {len(groups)} groups, {len(modules)} modules, "
           f"{max(layer.values()) + 1} layers", file=sys.stderr)
+    emit_site_code(header, options, refused)
+
+
+# The closures a body-executing site runs: the two worker loops' `catch_worker` closures, at the ranges instance each
+# worker loop passes. The recheck closure and the work closures are monomorphic and have cores of their own.
+WORKER_RUN = ("parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTuple"
+              "ResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize")
+RECHECK_RUN = "parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore"
+CATCH_WORKERS = {"catchWorker_parse_worker_entry_0": "Shared", "catchWorker_parse_worker_entry_1": "Cursor"}
+
+
+def emit_site_code(header, options, refused):
+    """The code every site runs (`siteEntryCode`): the cores of the closures body-executing sites call, derived from
+    monomorphic wrappers (`SiteSources`), in a core and a recovery module of their own."""
+    kinds = re.findall(r"^  \| (\w+)$", (ROOT / "src/LeapRefinement/Host/PageRecordKind.lean").read_text()
+                       .split("inductive PageRecordKind where\n", 1)[1].split("\n\n", 1)[0], re.M)
+    levels = ("super", "page")
+    wrappers = [f"catchWorker{ranges}" for ranges in CATCH_WORKERS.values()]
+    wrappers += [f"onceLockInit_{k}_{l}" for k in kinds for l in levels]
+    sources = header + ["public import LeapRefinement.Host.Instructions", "",
+        "/-! Monomorphic wrappers of the closures the body-executing sites run, so that each has a derived core. -/", "",
+        "@[expose] public section", "noncomputable section", "open Aeneas Aeneas.Std Result Kernel Leap.Host.Generated",
+        "namespace SiteSource"]
+    for ranges in CATCH_WORKERS.values():
+        sources += ["", f"/-- The `catch_worker` closure of the worker loop over `parse.{ranges}` ranges. -/",
+                    f"def catchWorker{ranges} (s : parse.WorkerState parse.{ranges}) (o : parse.Progress) (f : Unit) :=",
+                    f"  ({WORKER_RUN} parse.{ranges}.Insts.Leap_kernelParseRanges).call_once f (s, o)"]
+    # Each initializer at its concrete instance: `OnceLockLevel.init` covers both levels, and the page level's decode
+    # reaches the page cache's unlock.
+    records = dict(re.findall(r"^  \| \.(\w+) => (\S+)$", (ROOT / "src/LeapRefinement/Host/PageRecordKind.lean").read_text()
+                              .split("def PageRecordKind.record", 1)[1].split("\n\n", 1)[0], re.M))
+    closures = dict(re.findall(r"^  \| \.(\w+) => (\S+) k\.record$", (ROOT / "src/LeapRefinement/Host/Instructions.lean")
+                               .read_text().split("def OnceLockLevel.init", 1)[1].split("\n\n", 1)[0], re.M))
+    for k in kinds:
+        for l in levels:
+            sources += ["", f"/-- The `{l}`-level initializer of a `{k}` page cache. -/",
+                        f"def onceLockInit_{k}_{l} (f : OnceLockLevel.Closure .{k} .{l}) : Result (OnceLockLevel.Value .{k} .{l}) :=",
+                        f"  ({closures[l]} {records[k]}).call_once f ()"]
+    sources += ["", "end SiteSource"]
+    (ROOT / "src/LeapRefinement/Host/SiteSources.lean").write_text("\n".join(sources) + "\n")
+    functions = "  " + " ".join(f"SiteSource.{w}" for w in wrappers)
+    core = header + ["public import LeapRefinement.Host.Generated.Bodies", "public import LeapRefinement.Host.SiteSources",
+                     LIBRARY_FIXPOINTS, "public meta import LeapRefinement.Host.DeriveBodies",
+                     "public meta import LeapRefinement.Host.Refused"]
+    core += options + [f"derive_host_bodies {refused}", functions]
+    out = ROOT / "src/LeapRefinement/Host/Generated"
+    (out / "Bodies/Sites.lean").write_text("\n".join(core) + "\n" + refusal([]) + "\n")
+    spec = header + ["public import LeapRefinement.Host.Generated.Bodies.Sites",
+                     "public import LeapRefinement.Host.Generated.Recovers", LIBRARY_FIXPOINTS,
+                     "public meta import LeapRefinement.Host.DeriveBodies", "public meta import LeapRefinement.Host.ReadCheck"]
+    spec += options + [f"derive_host_recovers {refused}", functions, "", "set_option maxHeartbeats 0 in",
+                       "-- The walk is linear in the module's recoveries.", "check_host_reads"]
+    (out / "Recovers/Sites.lean").write_text("\n".join(spec) + "\n")
+    body = "Leap.Host.Generated.Body.SiteSource"
+    init = "\n".join(f"  | .{k}, .{l}, f => {body}.onceLockInit_{k}_{l} f" for k in kinds for l in levels)
+    catch = "\n".join(f"  | .{site}, (s, o, f) =>\n    ⟨_, Body.bind ({body}.catchWorker{ranges} s o f) "
+                      f"(fun r => Body.lift (ok (.Ok r.1, r.2))), id⟩" for site, ranges in CATCH_WORKERS.items())
+    (ROOT / "src/LeapRefinement/Host/SiteCode.lean").write_text("\n".join(header) + f"""
+public import LeapRefinement.Host.Generated.Recovers.Sites
+public import LeapRefinement.Host.DrawHistory
+public meta import LeapRefinement.Host.Refused
+
+/-!
+# The code of every site
+
+`siteEntryCode k a` is what an activation entered at site `k` runs:
+* a checkpoint draw consumes its own counter observation (`drawEntryCode`);
+* `declaring` and `pass_check`, resource leaves, read their own reply on return;
+* a `catch_worker` site runs its worker closure's core and returns its result as `Ok` (a caught panic returns without
+  consulting the code);
+* a `OnceLock::get_or_init` site runs its initializer closure's core;
+* every other site is a host primitive: it finishes without reading, and only its cell row constrains its reply.
+-/
+
+@[expose] public section
+noncomputable section
+namespace Leap.Host.Occurrence
+
+open Aeneas Aeneas.Std Result Kernel Leap.Host.Generated
+
+/-- The core of a page cache's initializer closure at each kind and level. -/
+def onceLockInitCode : (k : PageRecordKind) → (l : OnceLockLevel) → l.Closure k → Body (l.Value k)
+{init}
+
+/-- A resource leaf's code: it reads its own reply when it returns. -/
+def leafEntryCode {{A : ABI}} (k : Site) (a : Arg k) : EntryCode (Entry.site (A := A) k a) :=
+  ⟨Unit, ⟨Bool, false, fun f => if f then .done () else .read k a (fun _ => true)⟩, fun _ => ()⟩
+
+/-- A host primitive's code: it finishes without reading. -/
+def primitiveEntryCode {{A : ABI}} (k : Site) (a : Arg k) : EntryCode (Entry.site (A := A) k a) :=
+  ⟨Unit, ⟨Unit, (), fun _ => .done ()⟩, fun _ => ()⟩
+
+/-- The code an activation entered at site `k` with argument `a` runs. -/
+def siteEntryCode {{A : ABI}} : (k : Site) → (a : Arg k) → EntryCode (Entry.site (A := A) k a)
+  | .draw_parse_transaction_Input_checkpoint, a => drawEntryCode a
+  | .declaring_parse_Input_install, a => leafEntryCode _ a
+  | .pass_check_check_declaration_loop, a => leafEntryCode _ a
+{catch}
+  | .catchWorker_parse_Input_recheck_0, (s, o, f) =>
+    ⟨_, Body.bind (Leap.Host.Generated.Body.Kernel.{RECHECK_RUN}.call_once f (s, o))
+      (fun r => Body.lift (ok (.Ok r.1, r.2))), id⟩
+  | .onceLockGetOrInit k l, (_, f) => ⟨_, onceLockInitCode k l f, id⟩
+  | k, a => primitiveEntryCode k a
+
+/-- The sites whose code runs a body: the `catch_worker` closures, the `OnceLock` initializers and the checkpoint
+draw. -/
+def bodySite : Site → Bool
+  | .catchWorker_parse_worker_entry_0 | .catchWorker_parse_worker_entry_1 | .catchWorker_parse_Input_recheck_0
+  | .onceLockGetOrInit .. | .draw_parse_transaction_Input_checkpoint => true
+  | _ => false
+
+/-- Every other site's code finishes on its return's inputs with any reply. -/
+theorem siteEntryCode_finished {{A : ABI}} (k : Site) (a : Arg k) (v : Reply k) (t : Nat) (hk : bodySite k = false) :
+    FinishedFrom (siteEntryCode (A := A) k a).body (.running (siteEntryCode (A := A) k a).body.entry)
+      (returnInputs ⟨k, a, v, t⟩) ((siteEntryCode (A := A) k a).pack v) := by
+  cases k <;> simp only [bodySite, Bool.true_eq_false] at hk <;> first
+    | exact ⟨(), .stop _, rfl⟩
+    | exact ⟨true, .enter rfl (.leave rfl (.stop _)), rfl⟩
+{refusal([])}
+
+end Leap.Host.Occurrence
+""")
 
 
 def live_pattern(pattern, variables, rhs):
