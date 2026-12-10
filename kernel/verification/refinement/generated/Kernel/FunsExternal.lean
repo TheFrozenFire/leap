@@ -1462,8 +1462,8 @@ def core.mem.drop.Insts.CoreOpsFunctionFnOnceTupleTTuple.call_once {T : Type _} 
 /-- `Result::unwrap_err`: an `Err`'s error; an `Ok` panics. -/
 def core.result.Result.unwrap_err {T : Type _} {E : Type _} (_ : core.fmt.Debug T) :
     core.result.Result T E → Result E
-  | .Ok _ => fail panic
-  | .Err e => ok e
+  | .Ok _ => Aeneas.Std.Result.fail .panic
+  | .Err e => Aeneas.Std.Result.ok e
 
 /-- `PoisonError::into_inner`: the value the error carries. -/
 def std.sync.poison.PoisonError.into_inner {T : Type} (e : std.sync.poison.PoisonError T) : Result T :=
@@ -1495,7 +1495,7 @@ def std.thread.builder.Builder.new : Result std.thread.builder.Builder := ok ⟨
 /-- `Builder::name`. -/
 def std.thread.builder.Builder.name (b : std.thread.builder.Builder) (n : String) :
     Result std.thread.builder.Builder :=
-  ok { b with name := some n }
+  ok { b with threadName := some n }
 
 /-- `Builder::stack_size`. -/
 def std.thread.builder.Builder.stack_size (b : std.thread.builder.Builder) (n : Std.Usize) :
@@ -1525,12 +1525,12 @@ axiom alloc.io.read.readExactEof : core.io.error.Error
 
 /-- `Read::read_exact` on a byte slice (`impl Read for &[u8]`): the slice's first `buf.len()` bytes are copied into
 `buf` and the slice moves past them; a slice shorter than `buf` is consumed whole, `buf` is left, and the call fails. -/
-def Shared0SliceU8.Insts.AllocIoReadRead.read_exact (s buf : Slice Std.U8) :
+noncomputable def Shared0SliceU8.Insts.AllocIoReadRead.read_exact (s buf : Slice Std.U8) :
     Result ((core.result.Result Unit core.io.error.Error) × (Slice Std.U8) × (Slice Std.U8)) :=
   if buf.val.length ≤ s.val.length then
-    ok (.Ok (), ⟨s.val.drop buf.val.length, Nat.le_trans (by simp) s.property⟩,
-      ⟨s.val.take buf.val.length, Nat.le_trans (by simp) s.property⟩)
-  else ok (.Err alloc.io.read.readExactEof, ⟨[], by simp⟩, buf)
+    ok (.Ok (), .from (s.val.drop buf.val.length) (Nat.le_trans (by simp) s.property),
+      .from (s.val.take buf.val.length) (Nat.le_trans (by simp) s.property))
+  else ok (.Err alloc.io.read.readExactEof, .from [] (by simp), buf)
 
 /-- The generic `Read::read_exact`, which no reader the kernel uses takes: the byte slice's own `read_exact` overrides
 it. -/

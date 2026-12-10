@@ -141,7 +141,7 @@ axiom flat.mapped.Mapped : Type
 /-- [std::thread::builder::Builder]: a thread's name and stack size, if set. -/
 @[rust_type "std::thread::builder::Builder"]
 structure std.thread.builder.Builder where
-  name : Option String
+  threadName : Option String
   stackSize : Option Std.Usize
 
 /-- [std::thread::join_handle::JoinHandle]: the started thread, named by its host lane. -/
