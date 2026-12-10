@@ -449,6 +449,14 @@ theorem check_block_generated_ok (hRA : RecursorNamesAuthFrame)
 
 #print axioms check_block_generated_ok
 
+/-- A successful block check with generated recursors preserves total name-map lookups. -/
+theorem check_block_generated_name_map_total {input out : parse.Input}
+    {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
+    {header : inductive.BlockHeader} (total : NameMapTotal input.env)
+    (h : inductive.check_block input inds ctors header .Generated = Result.ok (.Ok (), out)) :
+    NameMapTotal out.env := by
+  sorry
+
 /-- `inductive::check_block` (`inductive.rs:559-602`) on a block of supplied recursors: as with generated
 recursors, the front facts and, when the nested pass finds no nested occurrence, `generate_inner`'s run on the
 pass's input with the invariants `generate_inner_ok` reads; the supplied recursors are closed and their names
