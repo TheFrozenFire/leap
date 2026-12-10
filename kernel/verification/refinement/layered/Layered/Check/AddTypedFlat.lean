@@ -93,7 +93,8 @@ theorem check_block_flat_ok (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsValida
     (names : NameMapTotal input.env) (route : SpellingRouteTotal input)
     (checks : HolderOK input.t input.env input.package_verdicts.1 input.package_verdicts.2)
     (base : HolderOK input.t input.env input.base_verdicts.1 input.base_verdicts.2)
-    (hntI : NameTablesOK input.env) (hnp : header.np.val < 2 ^ 32)
+    (hntI : NameTablesOK input.env) (hcI : input.env.compact_name_intern = none)
+    (hnp : header.np.val < 2 ^ 32)
     (hhdr : header.names.val = inds.val.map (·.d.name))
     (hfs : ∀ i ∈ inds.val, i.d.«partial» = false ∧ i.d.name.val < arenaLen input.env.names)
     (hcfs : ∀ c ∈ ctors.val, c.d.«partial» = false ∧ c.d.name.val < arenaLen input.env.names ∧
@@ -137,7 +138,7 @@ theorem add_typed_flat_ok (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsValidate
     (names : NameMapTotal input.env) (route : SpellingRouteTotal input)
     (checks : HolderOK input.t input.env input.package_verdicts.1 input.package_verdicts.2)
     (base : HolderOK input.t input.env input.base_verdicts.1 input.base_verdicts.2)
-    (hntI : NameTablesOK input.env)
+    (hntI : NameTablesOK input.env) (hcI : input.env.compact_name_intern = none)
     (h : inductive.add_typed input block = Result.ok (.Ok (), out)) :
     ∃ (inds : alloc.vec.Vec inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor) (header : inductive.BlockHeader)
       (input1 : parse.Input) (store : nbe.Store) (recorded after : parse.Input) (checked : nbe.Store)

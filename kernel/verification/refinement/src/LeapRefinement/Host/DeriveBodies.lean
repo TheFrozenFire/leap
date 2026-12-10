@@ -540,7 +540,8 @@ partial def deriveStep (cx : Context) (loc : Option Local) (goal : MVarId) : Tac
         if let some next ← unfoldDefinition? body then
           return ← derive cx loc (← goal.change (mkApp ty.appFn! next))
       -- The callee instance's core; a callee whose dictionary names this group's members is unfolded in place.
-      if !structural.contains c && (← getConstInfo c).isDefinition && !(← isMatcher c) then
+      if !structural.contains c && (← getConstInfo c).isDefinition && !(← isMatcher c) &&
+          !isCasesOnRecursor (← getEnv) c then
         let n ← staticArity head
         if args.size < n then throwError "partial application {body}"
         let static := args.extract 0 n
@@ -597,13 +598,18 @@ partial def deriveStep (cx : Context) (loc : Option Local) (goal : MVarId) : Tac
       return ← derive cx loc (← goal.change (mkApp ty.appFn! (body.letBody!.instantiate1 body.letValue!)))
     if let some m ← matchMatcherApp? body (alsoCasesOn := true) then
       if m.discrs.any (marked cx) then throwError "host instruction in match discriminant: {body}"
+      -- A destructuring of a structure (a pair, or a record such as a pool task) reduces at its projections.
       if m.discrs.size == 1 && m.alts.size == 1 then
         let d := m.discrs[0]!
-        if (← inferType d).isAppOf ``Prod then
-          let pair ← mkAppM ``Prod.mk #[← mkAppM ``Prod.fst #[d], ← mkAppM ``Prod.snd #[d]]
-          let margs := args.set! (m.numParams + 1) pair
-          if let some next ← reduceRecMatcher? (mkAppN head margs) then
-            return ← derive cx loc (← goal.change (mkApp ty.appFn! next))
+        let dty ← whnf (← inferType d)
+        if let .const tn us := dty.getAppFn then
+          if isStructure (← getEnv) tn then
+            let ctor := getStructureCtor (← getEnv) tn
+            let projs ← (getStructureFields (← getEnv) tn).mapM fun field => mkProjection d field
+            let eta := mkAppN (mkConst ctor.name us) (dty.getAppArgs ++ projs)
+            let margs := args.set! (m.numParams + 1) eta
+            if let some next ← reduceRecMatcher? (mkAppN head margs) then
+              return ← derive cx loc (← goal.change (mkApp ty.appFn! next))
     if let some next ← reduceRecMatcher? body then
       return ← derive cx loc (← goal.change (mkApp ty.appFn! next))
     if let some m ← matchMatcherApp? body (alsoCasesOn := true) then
@@ -728,8 +734,9 @@ partial def ensureCore (cx : Context) (f : Name) (us : List Level) (static : Arr
         let (_, goal) ← goal.intros
         goal.withContext do
           let ty ← whnf (← goal.getType)
-          let some next ← unfoldDefinition? ty.appArg! | throwError "cannot unfold {f}"
-          derive cx none (← goal.change (mkApp ty.appFn! next))
+          -- A static (`@[irreducible]` in the extraction, like the pool's `CHECKERS`) unfolds too.
+          let some next ← withTransparency .all (unfoldDefinition? ty.appArg!) | throwError "cannot unfold {f}"
+          derive cx none (← withTransparency .all (goal.change (mkApp ty.appFn! next)))
       unless remaining.isEmpty do throwError "unsolved body goals for {f}"
     instantiateMVars mvar
   withLCtx {} {} do
@@ -880,7 +887,11 @@ reach. A subterm that reaches a listed refused symbol is never lifted. -/
 elab "derive_host_bodies " inst:ident " [" refused:ident,* "]" fs:(ppSpace ident)* : command => liftTermElabM do
   let refused ← refused.getElems.filterMapM fun id => do
     try some <$> realizeGlobalConstNoOverload id catch _ => pure none
+  let m := (← getEnv).mainModule
+  unless (`LeapRefinement.Host ++ inst.getId ++ `Bodies).isPrefixOf m do
+    throwError "derive_host_bodies {inst.getId} runs in {m}, not in a Bodies module of {inst.getId}"
   let cx ← context inst.getId refused false
+  if fs.isEmpty then throwError "derive_host_bodies {inst.getId} names no function"
   for f in fs do
     let nm ← realizeGlobalConstNoOverloadWithInfo f
     let info ← getConstInfo nm
@@ -894,7 +905,11 @@ open Leap.Host.DeriveBodies in
 elab "derive_host_recovers " inst:ident " [" refused:ident,* "]" fs:(ppSpace ident)* : command => liftTermElabM do
   let refused ← refused.getElems.filterMapM fun id => do
     try some <$> realizeGlobalConstNoOverload id catch _ => pure none
+  let m := (← getEnv).mainModule
+  unless (`LeapRefinement.Host ++ inst.getId ++ `Recovers).isPrefixOf m do
+    throwError "derive_host_recovers {inst.getId} runs in {m}, not in a Recovers module of {inst.getId}"
   let cx ← context inst.getId refused true
+  if fs.isEmpty then throwError "derive_host_recovers {inst.getId} names no function"
   for f in fs do
     let nm ← realizeGlobalConstNoOverloadWithInfo f
     let info ← getConstInfo nm

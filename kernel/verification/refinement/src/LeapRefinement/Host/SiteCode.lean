@@ -9,8 +9,8 @@ public meta import LeapRefinement.Host.Refused
 # The code of every site
 
 `siteEntryCode k a` is what an activation entered at site `k` runs:
-* a checkpoint draw consumes its own counter observation (`drawEntryCode`);
-* `declaring` and `pass_check`, resource leaves, read their own reply on return;
+* the checkpoint counter's update consumes its own draw (`drawEntryCode`);
+* `declaring`, a resource leaf, reads its own reply on return;
 * a `catch_worker` site runs its worker closure's core and returns its result as `Ok` (a caught panic returns without
   consulting the code);
 * a `OnceLock::get_or_init` site runs its initializer closure's core;
@@ -76,9 +76,8 @@ def primitiveEntryCode {A : ABI} (k : Site) (a : Arg k) : EntryCode (Entry.site 
 
 /-- The code an activation entered at site `k` with argument `a` runs. -/
 def siteEntryCode {A : ABI} : (k : Site) → (a : Arg k) → EntryCode (Entry.site (A := A) k a)
-  | .draw_parse_transaction_Input_checkpoint, a => drawEntryCode a
+  | .atomicUpdate, a => drawEntryCode a
   | .declaring_parse_Input_install, a => leafEntryCode _ a
-  | .pass_check_check_declaration_loop, a => leafEntryCode _ a
   | .catchWorker_parse_worker_entry_0, (s, o, f) =>
     ⟨_, Body.bind (Leap.Host.Generated.Body.SiteSource.catchWorkerCursor s o f) (fun r => Body.lift (ok (.Ok r.1, r.2))), id⟩
   | .catchWorker_parse_worker_entry_1, (s, o, f) =>
@@ -90,10 +89,10 @@ def siteEntryCode {A : ABI} : (k : Site) → (a : Arg k) → EntryCode (Entry.si
   | k, a => primitiveEntryCode k a
 
 /-- The sites whose code runs a body: the `catch_worker` closures, the `OnceLock` initializers and the checkpoint
-draw. -/
+counter's update. -/
 def bodySite : Site → Bool
   | .catchWorker_parse_worker_entry_0 | .catchWorker_parse_worker_entry_1 | .catchWorker_parse_Input_recheck_0
-  | .onceLockGetOrInit .. | .draw_parse_transaction_Input_checkpoint => true
+  | .onceLockGetOrInit .. | .atomicUpdate => true
   | _ => false
 
 /-- Every other site's code finishes on its return's inputs with any reply. -/
@@ -104,6 +103,6 @@ theorem siteEntryCode_finished {A : ABI} (k : Site) (a : Arg k) (v : Reply k) (t
     | exact ⟨(), .stop _, rfl⟩
     | exact ⟨true, .enter rfl (.leave rfl (.stop _)), rfl⟩
 
-refuse_in_cores [alloc.io.buffered.bufwriter.BufWriter.Insts.CoreIoSeekSeek.seek, alloc.io.buffered.bufwriter.BufWriter.Insts.CoreIoSeekSeek.stream_position, alloc.io.buffered.bufwriter.BufWriter.Insts.CoreIoWriteWrite.flush, alloc.io.buffered.bufwriter.BufWriter.Insts.CoreIoWriteWrite.write, alloc.io.buffered.bufwriter.BufWriter.Insts.CoreIoWriteWrite.write_all, alloc.io.buffered.bufwriter.BufWriter.into_inner, alloc.io.buffered.bufwriter.BufWriter.with_capacity, alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.fs.File.Insts.CoreIoSeekSeek.seek, std.fs.File.Insts.CoreIoSeekSeek.stream_position, std.fs.File.Insts.CoreIoWriteWrite.flush, std.fs.File.Insts.CoreIoWriteWrite.write, std.fs.File.Insts.CoreIoWriteWrite.write_all, std.fs.File.sync_all, std.fs.OpenOptions.open, std.fs.remove_file, std.fs.rename, std.process.id, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock] with []
+refuse_in_cores [alloc.io.buffered.bufwriter.BufWriter.Insts.CoreIoSeekSeek.seek, alloc.io.buffered.bufwriter.BufWriter.Insts.CoreIoSeekSeek.stream_position, alloc.io.buffered.bufwriter.BufWriter.Insts.CoreIoWriteWrite.flush, alloc.io.buffered.bufwriter.BufWriter.Insts.CoreIoWriteWrite.write, alloc.io.buffered.bufwriter.BufWriter.Insts.CoreIoWriteWrite.write_all, alloc.io.buffered.bufwriter.BufWriter.into_inner, alloc.io.buffered.bufwriter.BufWriter.with_capacity, alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, core.sync.atomic.AtomicU64Align8U64.fetch_update, flat.mapped.aligned, limits.CancelToken.poll, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.fs.File.Insts.CoreIoSeekSeek.seek, std.fs.File.Insts.CoreIoSeekSeek.stream_position, std.fs.File.Insts.CoreIoWriteWrite.flush, std.fs.File.Insts.CoreIoWriteWrite.write, std.fs.File.Insts.CoreIoWriteWrite.write_all, std.fs.File.sync_all, std.fs.OpenOptions.open, std.fs.remove_file, std.fs.rename, std.panic.catch_unwind, std.process.id, std.sync.mpsc.Receiver.recv, std.sync.mpsc.Sender.Insts.CoreCloneClone.clone, std.sync.mpsc.Sender.send, std.sync.mpsc.channel, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.into_inner, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, std.thread.builder.Builder.spawn, storage.page_cache.unlock] with []
 
 end Leap.Host.Occurrence

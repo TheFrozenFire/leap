@@ -524,7 +524,7 @@ theorem declare_body_nonInductive_sim {inp inp' : parse.Input} {k : Model.K} {g 
   sorry
 
 /-- The `checkpoint` core decomposition: splits the `checkpoint` core into `transaction_ready`,
-the `flush` core on a prefix of `q`, a single `.draw_parse_transaction_Input_checkpoint` reply `drawAns`,
+the `flush` core on a prefix of `q`, a single checkpoint counter update (`.atomicUpdate`) drawing `drawAns`,
 and the `checkpoint_after_flush` core. -/
 theorem checkpoint_body_decompose {inp inp' : parse.Input}
     {r : core.result.Result parse.transaction.Checkpoint (error_ast.Error error.Diagnostic)}
@@ -538,7 +538,7 @@ theorem checkpoint_body_decompose {inp inp' : parse.Input}
         | .Err err => r = .Err err ∧ inp' = inp₁ ∧ rest = q₁
         | .Ok () =>
             ∃ a drawAns ticket q₂,
-              q₁ = ⟨.draw_parse_transaction_Input_checkpoint, a, drawAns, ticket⟩ :: q₂ ∧
+              q₁ = ⟨.atomicUpdate, a, Leap.Host.drawReply (drawAns.map fun v => ⟨v.bv⟩), ticket⟩ :: q₂ ∧
               (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint_after_flush inp₁ drawAns).run q₂ =
                 .ok ((r, inp'), rest)) := by
   sorry

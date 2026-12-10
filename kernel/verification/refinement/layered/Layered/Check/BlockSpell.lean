@@ -50,10 +50,10 @@ theorem Spelled.of_spellings {ev ev' : env.Environment} {nm : Lean.Name} (hnm : 
 theorem reserved_recursor_names_loop_nameStep :
     ∀ (iter : core.slice.iter.Iter U32) (inp : parse.Input) (recnames : alloc.vec.Vec U32)
       (out : alloc.vec.Vec U32 × parse.Input),
-      inductive.reserved_recursor_names_loop iter inp recnames = Result.ok out → NameTablesOK inp.env →
+      inductive.reserved_recursor_names_loop iter inp recnames = Result.ok out → NameTablesOK inp.env → inp.env.compact_name_intern = none →
       NameStep inp.env out.2.env := by
   partial_induct inductive.reserved_recursor_names_loop
-  intro loop ih iter inp recnames out h hnt
+  intro loop ih iter inp recnames out h hnt hc
   obtain ⟨⟨o, iter1⟩, -, h⟩ := bind_eq_ok h
   cases o with
   | none =>
@@ -62,16 +62,17 @@ theorem reserved_recursor_names_loop_nameStep :
   | some n =>
     obtain ⟨⟨i, e⟩, hs, h⟩ := bind_eq_ok h
     obtain ⟨recnames1, -, h⟩ := bind_eq_ok h
-    have st := NameStep.of_str_name hnt hs
-    exact st.trans (ih _ _ _ _ h st.2.2.1)
+    have st := NameStep.of_str_name hnt hc hs
+    exact st.trans (ih _ _ _ _ h st.2.2.1 (str_name_compact hc hs))
 
 /-- `inductive::reserved_recursor_names` is a name step. -/
 theorem reserved_recursor_names_nameStep {inp out : parse.Input} {names : Slice U32} {recnames : alloc.vec.Vec U32}
-    (hnt : NameTablesOK inp.env) (h : inductive.reserved_recursor_names inp names = Result.ok (recnames, out)) :
+    (hnt : NameTablesOK inp.env) (hc : inp.env.compact_name_intern = none)
+    (h : inductive.reserved_recursor_names inp names = Result.ok (recnames, out)) :
     NameStep inp.env out.env := by
   unfold inductive.reserved_recursor_names at h
   obtain ⟨iter, -, h⟩ := bind_eq_ok h
-  exact reserved_recursor_names_loop_nameStep _ _ _ _ h hnt
+  exact reserved_recursor_names_loop_nameStep _ _ _ _ h hnt hc
 
 /-- Across `check_block` on the route without nesting, the literal support stays spelled: the input that took the package
 store and the literal checks keep the environment, reserving the recursor names is a name step, and from the pass's output on, the
@@ -85,7 +86,7 @@ theorem check_block_spelled {input recorded input1' input3 inp2 out4 input5 out 
     {recursive reflexive : Bool} {nested : Usize} {result : U32} {index_levels : Slice U32}
     {used : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
     {rv : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hnt : NameTablesOK input.env) (hre : recorded.env = input.env) (hfr : InputFrame recorded input1')
+    (hnt : NameTablesOK input.env) (hc : input.env.compact_name_intern = none) (hre : recorded.env = input.env) (hfr : InputFrame recorded input1')
     (hrrn : inductive.reserved_recursor_names input1' names = Result.ok (recnames, input3))
     (he2 : inp2.env = input3.env) (T : CacheTrack inp2 inp2)
     {checks checks' : nbe.Store} (hgi : inductive.generate_inner inp2 checks inds ctors recn = Result.ok (r, out4, checks'))
@@ -100,7 +101,7 @@ theorem check_block_spelled {input recorded input1' input3 inp2 out4 input5 out 
   intro nm hnm sp
   have he1 : input1'.env = input.env := hfr.1.trans hre
   have hnt1 : NameTablesOK input1'.env := by rw [he1]; exact hnt
-  have st := reserved_recursor_names_nameStep hnt1 hrrn
+  have st := reserved_recursor_names_nameStep hnt1 (by rw [he1]; exact hc) hrrn
   have sp3 : Spelled input3.env nm := st.spelled hnt1 hnm (by rw [he1]; exact sp)
   have hP := cacheTrackedAt_trackPred inp2.env
   have T4 := generate_inner_trackP hP hgi ⟨inp2, T, fun _ _ => rfl⟩

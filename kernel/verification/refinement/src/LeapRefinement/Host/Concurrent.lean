@@ -1178,7 +1178,7 @@ theorem ExecToSerial.nil {b : BuildIdentity} (hb : b.kernel = extractedImage) :
     match e with
     | .abi c args => sessionEntryCode c args
     | .site k a => siteEntryCode k a
-    | .work cap => workerEntryCode cap
+    | .thread start => threadEntryCode start
   let atom : AtomicExecution 0 :=
     { event := fun _ => none, initial := fun _ => none, source := fun _ => .initial,
       modificationBefore := fun _ _ _ => False }
@@ -1191,7 +1191,8 @@ theorem ExecToSerial.nil {b : BuildIdentity} (hb : b.kernel = extractedImage) :
     simp at this
   let σ : ConcurrentRuntime :=
     { p := 0, code := code, atom := atom, base := r, now := r, log := [],
-      replay := .nil _ _, start := ⟨rfl, rfl, HeapAtStart.empty, rfl, rfl, rfl, rfl⟩,
+      replay := .nil _ _,
+      start := ⟨rfl, rfl, HeapAtStart.empty, rfl, rfl, rfl, rfl, FileState.empty_fresh⟩,
       pinned := ⟨fun _ _ => rfl, fun _ => rfl, fun _ _ => rfl⟩,
       caller := ⟨⟨fun pre l h => absurd h (hnil pre l), fun pre l h => absurd h (hnil pre l)⟩,
         ⟨fun pre l h => absurd h (hnil pre l), fun pre l h => absurd h (hnil pre l)⟩⟩ }

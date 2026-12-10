@@ -4,6 +4,15 @@ use crate::name::{MapPrefix, MapVec, Name, Names, Part};
 use rustc_hash::FxHashMap;
 
 const LEVEL_FRONT_BITS: u32 = 10;
+const LEVEL_LIST_FRONT_BITS: u32 = 10;
+
+#[derive(Clone, Copy, Default)]
+struct LevelListFront {
+    l0: u32,
+    l1: u32,
+    res: u32,
+    epoch: u64,
+}
 
 #[derive(Clone, Copy)]
 struct LevelFront {
@@ -96,6 +105,8 @@ pub struct LevelStore {
     list_data: LevelVec<Level>,
     list_flags: LevelVec<u8>,
     list_map: std::cell::RefCell<hashbrown::HashTable<Levels>>,
+    list_front: Box<[LevelListFront]>,
+    list_front_epoch: std::cell::Cell<u64>,
     /// Checkpoint for per-declaration truncation.
     base: (usize, usize, usize),
     /// The persistent segment, with ids from `PERSIST_BASE`, kept across declarations.
@@ -130,6 +141,8 @@ impl LevelStore {
             list_data: LevelVec::default(),
             list_flags: LevelVec::default(),
             list_map: std::cell::RefCell::default(),
+            list_front: vec![LevelListFront::default(); 1 << LEVEL_LIST_FRONT_BITS].into_boxed_slice(),
+            list_front_epoch: std::cell::Cell::new(1),
             base: (0, 0, 0),
             pnodes: LevelVec::default(),
             pflags: LevelVec::default(),
@@ -164,6 +177,11 @@ impl LevelStore {
     #[inline(always)]
     fn invalidate_front(&self) {
         self.front_epoch.set(self.front_epoch.get() + 1);
+    }
+
+    #[inline]
+    fn invalidate_list_front(&self) {
+        self.list_front_epoch.set(self.list_front_epoch.get() + 1);
     }
 
     #[inline]
@@ -363,7 +381,7 @@ impl LevelStore {
             |&k| Self::list_slice(lists, list_data, plists, plist_data, k) == pv.as_slice(),
             |&k| Self::hash_levels(Self::list_slice(lists, list_data, plists, plist_data, k)),
         ) {
-            hashbrown::hash_table::Entry::Occupied(mut e) => *e.get_mut() = id,
+            hashbrown::hash_table::Entry::Occupied(mut e) => { *e.get_mut() = id; self.invalidate_list_front(); }
             hashbrown::hash_table::Entry::Vacant(e) => { e.insert(id); }
         }
         Some(id)
@@ -394,7 +412,7 @@ impl LevelStore {
             |&k| Self::list_slice(lists, list_data, plists, plist_data, k) == ls,
             |&k| Self::hash_levels(Self::list_slice(lists, list_data, plists, plist_data, k)),
         ) {
-            hashbrown::hash_table::Entry::Occupied(mut e) => *e.get_mut() = id,
+            hashbrown::hash_table::Entry::Occupied(mut e) => { *e.get_mut() = id; self.invalidate_list_front(); }
             hashbrown::hash_table::Entry::Vacant(e) => { e.insert(id); }
         }
         Some(id)
@@ -571,10 +589,29 @@ impl LevelStore {
             self.imax_raw(u, v)
         }
     }
+    #[inline]
     pub fn list(&mut self, ls: &[Level]) -> Levels {
         if ls.is_empty() {
             return Levels(0);
         }
+        if ls.len() <= 2 {
+            let l0 = ls[0].0;
+            let l1 = if ls.len() == 2 { ls[1].0 } else { u32::MAX };
+            let slot = ((u64::from(l0) | (u64::from(l1) << 32)).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - LEVEL_LIST_FRONT_BITS)) as usize;
+            let ep = self.list_front_epoch.get();
+            let f = self.list_front[slot];
+            if f.epoch == ep && f.l0 == l0 && f.l1 == l1 {
+                return Levels(f.res);
+            }
+            let id = self.list_slow(ls);
+            self.list_front[slot] = LevelListFront { l0, l1, res: id.0, epoch: self.list_front_epoch.get() };
+            return id;
+        }
+        self.list_slow(ls)
+    }
+
+    #[inline(never)]
+    fn list_slow(&mut self, ls: &[Level]) -> Levels {
         let h = Self::hash_levels(ls);
         if let Some(&l) = self.list_map.get_mut().find(h, |&id| {
             Self::list_slice(self.lists.as_slice(), self.list_data.as_slice(), self.plists.as_slice(), self.plist_data.as_slice(), id) == ls
@@ -726,6 +763,7 @@ impl LevelStore {
             self.lists.truncate(l);
             self.list_flags.truncate(l);
             self.list_data.truncate(d);
+            self.invalidate_list_front();
         }
     }
 
