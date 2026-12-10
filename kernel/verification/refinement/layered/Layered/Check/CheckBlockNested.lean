@@ -72,7 +72,8 @@ def NestedPrefixFrame : Prop :=
     (∀ c ∈ nst2.ctors.val, c.d.ty.val < termLen inpR.t.scope ∧
       (DeclFacts inpR.t inpR.env c.d ∧ c.fields.val ≤ 2 ^ 32) ∧ c.d.unsafe_ = false) ∧
     nst2.inds.val.length ≤ auxrecnames.val.length ∧ (∀ n ∈ auxrecnames.val, RecGood inpR.env n) ∧
-    NestedRestoreOK inpR.t nst2 ∧ ∀ p ∈ recmap.val, RecGood inpR.env p.2
+    NestedRestoreOK inpR.t nst2 ∧ (∀ p ∈ recmap.val, RecGood inpR.env p.2) ∧
+    SpellingRouteTotal inpR ∧ inpR.env.compact_name_intern = none
 
 theorem nestedPrefixFrame : NestedPrefixFrame := by
   sorry
