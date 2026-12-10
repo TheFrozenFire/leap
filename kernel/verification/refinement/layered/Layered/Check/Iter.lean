@@ -151,6 +151,41 @@ theorem any_false {I P T : Type} {it : core.iter.traits.iterator.Iterator I T} {
       · exact hQ rfl
       · exact ih _ _ _ h rfl x (by rw [hrest]; exact hx)
 
+/-- `any` with a predicate that keeps its state `p0`, and answers `true` only on elements
+satisfying `Q`, returns `true` only when some remaining element satisfies `Q`. -/
+theorem any_true {I P T : Type} {it : core.iter.traits.iterator.Iterator I T} {rest : I → List T}
+    (hit : NextPops it.next rest) {pred : core.ops.function.FnMut P T Bool} {Q : T → Prop} {p0 : P}
+    (hq : ∀ x b p', pred.call_mut p0 x = Result.ok (b, p') → p' = p0 ∧ (b = true → Q x)) :
+    ∀ (self : I) (p : P) (r : I), StdModel.any it pred self p = Result.ok (true, r) → p = p0 →
+      ∃ x ∈ rest self, Q x := by
+  partial_induct StdModel.any
+  intro loop ih self p r h hp
+  subst hp
+  beta_reduce at h
+  obtain ⟨⟨item, self1⟩, hn, h⟩ := bind_eq_ok h
+  obtain ⟨ho, hrest⟩ := hit _ _ _ hn
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases hr : rest self with
+  | nil =>
+    rw [hr] at ho
+    simp only [List.head?_nil] at ho
+    subst ho
+    simp at h
+  | cons y ys =>
+    rw [hr] at ho hrest
+    simp only [List.head?_cons] at ho
+    subst ho
+    simp only [List.tail_cons] at hrest
+    dsimp only at h
+    obtain ⟨⟨keep, p1⟩, hk, h⟩ := bind_eq_ok h
+    obtain ⟨rfl, hQ⟩ := hq y keep p1 hk
+    cases keep with
+    | true => exact ⟨y, List.mem_cons_self .., hQ rfl⟩
+    | false =>
+      simp only [Aeneas.Std.uncurry_apply_pair, Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨x, hx, hQx⟩ := ih _ _ _ h rfl
+      exact ⟨x, List.mem_cons_of_mem _ (by rw [← hrest]; exact hx), hQx⟩
+
 /-- `position` with a predicate that keeps its state `p0`, and answers `true` only on elements
 satisfying `Q`, finds an index `k` of such an element when the offset and remaining length fit in `usize`. -/
 theorem position_some {I P T : Type} {it : core.iter.traits.iterator.Iterator I T} {rest : I → List T}
