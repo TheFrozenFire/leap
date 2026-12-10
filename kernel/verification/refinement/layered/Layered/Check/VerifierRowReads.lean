@@ -1,4 +1,5 @@
 import Layered.Check.EnvOK
+import Layered.Check.StringSchema
 import Layered.Terms.Spine
 
 /-! Definition bodies and application arguments read by the native bitwise and fixpoint schemas. -/
@@ -13,10 +14,32 @@ namespace Layered.Check
 theorem bitwise_function_row {t : term.Terms} {ev : env.Environment} {rows : U32 → Option env.Decl}
     {op bitwise f : U32} (table : EnvRows ev rows) (wf : TermStoreWF t.scope)
     (call : native.bitwise_function t ev op bitwise = Result.ok (some f)) :
-    ∃ d v hints head us, rows op = some d ∧ d.kind = .Definition v hints ∧
+    ∃ d v hints head empty, rows op = some d ∧ d.kind = .Definition v hints ∧
       termCell t.scope v.val = some (.App head f) ∧
-      termCell t.scope head.val = some (.Const bitwise us) := by
-  sorry
+      scope_backend.Storage.view_node t.scope head = Result.ok (.Const bitwise empty) := by
+  unfold native.bitwise_function at call
+  simp only [env.Environment.impl.decls, bind_ok] at call
+  obtain ⟨entry, found, call⟩ := bind_eq_ok call
+  have row : rows op = entry := Result.ok_injective ((table.map op).symm.trans found)
+  cases entry with
+  | none => cases Result.ok_injective call
+  | some d =>
+    simp only [lift, bind_ok, alloc.sync.Arc.deref] at call
+    cases kind : d.kind <;> simp only [kind] at call <;> try exact nomatch Result.ok_injective call
+    rename_i v hints
+    simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at call
+    obtain ⟨nv, hnv, call1⟩ := bind_eq_ok call
+    cases nv <;> dsimp only at call1 <;> try exact nomatch Result.ok_injective call1
+    rename_i head fn
+    obtain ⟨nv1, hnv1, call2⟩ := bind_eq_ok call1
+    cases nv1 <;> dsimp only at call2 <;> try exact nomatch Result.ok_injective call2
+    rename_i c empty
+    split at call2
+    · rename_i hcb
+      subst hcb
+      cases Option.some.inj (Result.ok_injective call2)
+      exact ⟨d, v, hints, head, empty, row, kind, by simpa using view_node_spec hnv, hnv1⟩
+    · cases Result.ok_injective call2
 
 theorem fix_functional_row {t : term.Terms} {ev : env.Environment} {rows : U32 → Option env.Decl}
     {unary f : U32} {over : Bool} {domain : Option U32}
@@ -118,10 +141,23 @@ theorem bitwise_function_terms {t : term.Terms} {ev : env.Environment} {ctx : sy
     ∃ d v hints us rf, rows op = some d ∧ d.kind = .Definition v hints ∧
       RawTermDenotes (termCell t.scope) v (.app (.const bitwise us) rf) ∧
       RawTermDenotes (termCell t.scope) f rf := by
-  obtain ⟨d,v,hints,head,us,row,kind,app,named⟩ := bitwise_function_row envOK.table wf call
+  obtain ⟨d,v,hints,head,empty,row,kind,app,named⟩ := bitwise_function_row envOK.table wf call
   obtain ⟨rv,val,_⟩ := envOK.valueClosed op d v hints row kind
   obtain ⟨rc,rf,rfl,hc,hf⟩ := raw_inv app val
-  have eq := raw_inv named hc
+  obtain ⟨p, hp, hkind, hpa, -⟩ := const_view_node named
+  have ⟨us, hcell⟩ : ∃ us, termCell t.scope head.val = some (.Const bitwise us) := by
+    have ⟨nd, hnd⟩ : ∃ nd, termCell t.scope head.val = some nd := by
+      cases hc <;> exact ⟨_, ‹_›⟩
+    rw [termCell_eq, hp, Option.bind_some] at hnd
+    simp only [packedTerm, hkind, hpa] at hnd
+    cases hcl : constLevels t.scope p with
+    | none => simp [hcl] at hnd
+    | some ls =>
+      cases hua : universeArgsOfList ls with
+      | none => simp [hcl, hua] at hnd
+      | some us =>
+        exact ⟨us, by rw [termCell_eq, hp, Option.bind_some]; simp [packedTerm, hkind, hpa, hcl, hua]⟩
+  have eq := raw_inv hcell hc
   change rc = .const bitwise (UniverseArgs.toList us) at eq
   subst rc
   exact ⟨d,v,hints,_,rf,row,kind,val,hf⟩
