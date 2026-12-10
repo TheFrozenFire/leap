@@ -1,12 +1,15 @@
 module
 
-public import LeapRefinement.Statement.Theorem
+public import LeapRefinement.Statement.Runs
+public import LeapRefinement.Statement.Soundness
+public import LeapRefinement.EndStatement.Statement
+public import Model.Host
 public import LeapRefinement.Host.WorkerProgram
 
 /-!
-# Concrete non-vacuity witness decomposition (`NonVacuous b`, `kernel-end-statement-leap.md` §1.4 item 0)
+# Concrete non-vacuity witness decomposition (`NonVacuous (Runs b)`, `kernel-end-statement-leap.md` §1.4 item 0)
 
-Decomposes both concrete witness runs of `NonVacuous b` — the 7-call accepting run
+Decomposes both concrete witness runs of `NonVacuous (Runs b)` — the 7-call accepting run
 (`def D : Type := Prop`, `flush → Ok ()`) and the 5-call rejecting run (`def D : Prop := Prop`,
 `flush → Err err`) — directly through `BoundaryReplay` over `Leap.Host.Occurrence` (`BodyEq` +
 `RetainedFrame`) via `ExecToSerial` (`Host/Concurrent.lean`), with zero extra premises beyond
@@ -584,9 +587,9 @@ theorem step_flush_bad {b : BuildIdentity} (host : ExtractionAndHostPremises b)
       QuietCursorOK h tls₀ qAfter ∧ QuietCursorOK h tls₁ qW := by
   sorry
 
-/-! ### Assembling `NonVacuous b` -/
+/-! ### Assembling `NonVacuous (Runs b)` -/
 
-/-- Left conjunct of `NonVacuous b` (7-call accepting run `D : Type := Prop`), assembled via
+/-- Left conjunct of `NonVacuous (Runs b)` (7-call accepting run `D : Type := Prop`), assembled via
 `twoLaneSerial_nil`, six `twoLaneSerial_snoc_quiet` steps, and `twoLaneSerial_snoc_oneCursorWorker`. -/
 theorem non_vacuous_good {b : BuildIdentity} (host : ExtractionAndHostPremises b) :
     ∃ (threads : NonZeroUsize) (iid : InputId) (nD l1 eProp eType : U32),
@@ -604,7 +607,7 @@ theorem non_vacuous_good {b : BuildIdentity} (host : ExtractionAndHostPremises b
       ]) := by
   sorry
 
-/-- Right conjunct of `NonVacuous b` (5-call rejecting run `D : Prop := Prop`), assembled via
+/-- Right conjunct of `NonVacuous (Runs b)` (5-call rejecting run `D : Prop := Prop`), assembled via
 `twoLaneSerial_nil`, four `twoLaneSerial_snoc_quiet` steps, and `twoLaneSerial_snoc_oneCursorWorker`. -/
 theorem non_vacuous_bad {b : BuildIdentity} (host : ExtractionAndHostPremises b) :
     ∃ (threads : NonZeroUsize) (iid : InputId) (nD eProp : U32) (err : KernelError),
@@ -620,9 +623,61 @@ theorem non_vacuous_bad {b : BuildIdentity} (host : ExtractionAndHostPremises b)
       ]) := by
   sorry
 
-/-- Full `NonVacuous b` assembly directly from `(host : ExtractionAndHostPremises b)`. -/
+/-- Full `NonVacuous (Runs b)` assembly directly from `(host : ExtractionAndHostPremises b)`. -/
 theorem non_vacuous_of_host {b : BuildIdentity} (host : ExtractionAndHostPremises b) :
-    NonVacuous b :=
+    NonVacuous (Runs b) :=
   ⟨non_vacuous_good host, non_vacuous_bad host⟩
+
+open Metalean Metalean.Checker.Value in
+/-- `NonVacuous (Runs b) ∧ ∀ tr, Runs b tr → SoundTranscript tr` unfolds to the right-hand side, which spells out
+both definitions. -/
+theorem kernel_sound_statement_refold (b : BuildIdentity) :
+    (NonVacuous (Runs b) ∧ ∀ (tr : Transcript), Runs b tr → SoundTranscript tr) ↔
+    (((∃ (threads : NonZeroUsize) (iid : InputId) (nD l1 eProp eType : U32),
+    let sig : Kernel.declaration.Signature :=
+      ⟨nD, alloc.vec.Vec.from List.nil (by simp [Usize.max]), eType⟩
+    let d : Kernel.declaration.Declaration := .Definition sig eProp .Abbrev .Safe
+    Runs b ([
+      ⟨.newInput threads, iid⟩,
+      ⟨.strName iid 0#u32 "D", nD⟩,
+      ⟨.level iid (.Succ 0#u32), l1⟩,
+      ⟨.node iid (.«Sort» 0#u32), eProp⟩,
+      ⟨.node iid (.«Sort» l1), eType⟩,
+      ⟨.declare iid d, .Ok ()⟩,
+      ⟨.flush iid, .Ok ()⟩
+    ])) ∧
+  (∃ (threads : NonZeroUsize) (iid : InputId) (nD eProp : U32) (err : KernelError),
+    let sig : Kernel.declaration.Signature :=
+      ⟨nD, alloc.vec.Vec.from List.nil (by simp [Usize.max]), eProp⟩
+    let d : Kernel.declaration.Declaration := .Definition sig eProp .Abbrev .Safe
+    Runs b ([
+      ⟨.newInput threads, iid⟩,
+      ⟨.strName iid 0#u32 "D", nD⟩,
+      ⟨.node iid (.«Sort» 0#u32), eProp⟩,
+      ⟨.declare iid d, .Ok ()⟩,
+      ⟨.flush iid, .Err err⟩
+    ]))) ∧
+    ∀ (tr : Transcript), Runs b tr →
+      ∃ ms, Readable tr ms ∧
+      ∃ (envAt : (i : Nat) → i ≤ tr.length → InputId → Σ ζ : Sigs, Σ E : Env ζ, Roles E),
+        (∀ i (hi : i ≤ tr.length) iid,
+          let E := (envAt i hi iid).2.1
+          let ρ := (envAt i hi iid).2.2
+          EnvWF E ∧
+          Realizes E ρ (accepted (tr.take i) ms iid) ∧
+          (∀ j ev, j < i → tr[j]? = some ev → ev.input = iid → ev.SinceLastRollback tr j i →
+            InspectAnswerHolds E ρ (accepted (tr.take i) ms iid) (ms (j + 1) iid) ev) ∧
+          (∀ ds', ds'.Sublist (accepted (tr.take i) ms iid) →
+            DepClosed (accepted (tr.take i) ms iid) ds' → StandardAxioms ds' →
+            ∃ (ζ' : Sigs) (E' : Env ζ') (ρ' : Roles E'),
+              EnvWF E' ∧ Realizes E' ρ' ds' ∧ Consistent E')) ∧
+        (∀ j (hj : j < tr.length) ev, tr[j]? = some ev →
+          QueryAnswerHolds (envAt (j + 1) hj ev.input).2.1 (envAt (j + 1) hj ev.input).2.2
+            (ms (j + 1) ev.input) ev) ∧
+        (∀ i₀ i (hi₀ : i₀ ≤ tr.length) (hi : i ≤ tr.length) iid,
+          i₀ ≤ i → NoRollbackBetween tr iid i₀ i →
+          EnvExtends (envAt i₀ hi₀ iid).2.1 (envAt i₀ hi₀ iid).2.2
+            (envAt i hi iid).2.1 (envAt i hi iid).2.2)) :=
+  Iff.rfl
 
 end Leap.Statement
