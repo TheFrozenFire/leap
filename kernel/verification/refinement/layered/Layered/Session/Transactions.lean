@@ -18,8 +18,8 @@ namespace Layered.Session
 /-! ### Environments that agree -/
 
 theorem NameKeysOK.agree {before after : env.Environment} (keys : NameKeysOK before)
-    (environment : EnvAgrees after before) (namesWF : InMemoryArenaWF after.names)
-    (keysWF : InMemoryArenaWF after.name_keys) : NameKeysOK after := by
+    (environment : EnvAgrees after before) (namesWF : ArenaWF after.names)
+    (keysWF : ArenaWF after.name_keys) : NameKeysOK after := by
   have sameKeys := arenaCell_agree keys.tables.2.1 keysWF environment.2.2.2.2.2.2.2
   have sameNames := arenaCell_agree keys.tables.1 namesWF environment.2.2.2.2.2.2.1
   refine ⟨keys.tables.agree environment namesWF keysWF, ?_, ?_, ?_, ?_⟩
@@ -38,7 +38,7 @@ theorem NameKeysOK.agree {before after : env.Environment} (keys : NameKeysOK bef
 theorem InputCore.envAgree {inp : parse.Input} {rows : U32 → Option env.Decl} {k : Nat} {ev' : env.Environment}
     (hc : InputCore inp rows k) (hE : EnvAgrees ev' inp.env)
     (hcc : ev'.checking_cache = none ∨ ev'.checking_cache = inp.env.checking_cache)
-    (hwN : InMemoryArenaWF ev'.names) (hwK : InMemoryArenaWF ev'.name_keys) :
+    (hwN : ArenaWF ev'.names) (hwK : ArenaWF ev'.name_keys) :
     InputCore { inp with env := ev' } rows k := by
   sorry
 

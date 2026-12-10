@@ -95,6 +95,13 @@ structure RepMarks (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) : 
     m.inpC.root = s.root ∧ m.inpC.threads = s.threads
   model : RepMarksModel k g
 
+/-- Every mark was saved while no view was current. -/
+theorem RepMarks.savedIdle {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    (h : RepMarks s k g ctr) : ∀ m ∈ g.marks, m.cp.views.current = none := by
+  intro m hm
+  obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hm
+  exact (h.mark i m hi).viewsMark
+
 /-! ### Part 3: caches (`stateful-layer-rep.md` §3) -/
 
 /-- Part 3: spelling context, package verdicts, worker store pool, dependency marks,

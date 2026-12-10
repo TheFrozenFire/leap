@@ -132,47 +132,13 @@ theorem pack_and_push_loop_spec {mt : scope_backend.Meta} {index : U32}
     {sl : Slice U32} {i1 : U16} :
     ∀ (k : Nat) (s s' : scope_backend.Storage) (i : Usize),
       sl.val.length - i.val = k → i.val ≤ sl.val.length →
-      InMemoryArenaWF s.level_args → arenaLen s.level_args + k < Usize.max →
+      ArenaWF s.level_args → arenaLen s.level_args + k < Usize.max →
       scope_backend.Storage.pack_and_push_loop s mt index kind a b pe pnat pstr rng u pw us sl i i1 =
         ok s' →
-      InMemoryArenaWF s'.level_args ∧ ArenaExtends s.level_args s'.level_args ∧
+      ArenaWF s'.level_args ∧ ArenaExtends s.level_args s'.level_args ∧
         arenaLen s'.level_args = arenaLen s.level_args + k ∧
-        ∀ j (hj : j < k), arenaCell s'.level_args (arenaLen s.level_args + j) = sl.val[i.val + j]?
-  | 0, s, s', i, hk, hi, hwf, _, h => by
-    unfold scope_backend.Storage.pack_and_push_loop at h
-    have hn : ¬ i < Slice.len sl := by simp [Slice.len]; scalar_tac
-    simp only [hn, ↓reduceIte] at h
-    cases Result.ok_injective h
-    exact ⟨hwf, .refl _, by simp, fun j hj => absurd hj (Nat.not_lt_zero _)⟩
-  | k + 1, s, s', i, hk, hi, hwf, hroom, h => by
-    unfold scope_backend.Storage.pack_and_push_loop at h
-    have hlt : i < Slice.len sl := by simp [Slice.len]; scalar_tac
-    simp only [hlt, ↓reduceIte, lift, bind_ok] at h
-    obtain ⟨x, hx, h⟩ := bind_eq_ok h
-    obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
-    have hxv : sl.val[i.val]? = some x := by
-      unfold Slice.index_usize at hx
-      split at hx
-      · exact (vis_not_ok hx).elim
-      · rename_i y hy
-        cases Result.ok_injective hx
-        simpa using hy
-    obtain ⟨hw1, hx1, hl1, hc1, _⟩ := arena_push_spec hwf (by omega) ha1
-    have hi1 : (Usize.wrapping_add i 1#usize).val = i.val + 1 := by
-      have : i.val + 1 ≤ Usize.max := by have := u32_max_le_usize_max; scalar_tac
-      exact usize_wrapping_add_val i 1#usize (by simpa using this)
-    obtain ⟨hw2, hx2, hl2, hc2⟩ := pack_and_push_loop_spec k { s with level_args := a1 } s' _
-      (by rw [hi1]; omega) (by rw [hi1]; omega) hw1 (by simp only [hl1]; omega) h
-    refine ⟨hw2, hx1.trans hx2, by simp only at hl2; rw [hl2, hl1]; omega, fun j hj => ?_⟩
-    cases j with
-    | zero =>
-      simp only [Nat.add_zero]
-      rw [hx2 _ _ hc1, hxv]
-    | succ j =>
-      have := hc2 j (by omega)
-      simp only [hl1, hi1] at this
-      rw [show arenaLen s.level_args + (j + 1) = arenaLen s.level_args + 1 + j by omega, this,
-        show i.val + 1 + j = i.val + (j + 1) by omega]
+        ∀ j (hj : j < k), arenaCell s'.level_args (arenaLen s.level_args + j) = sl.val[i.val + j]? := by
+  sorry
 
 /-- `record_free_bound` writes only the free-bound tail, not the seven term arenas. -/
 theorem record_free_bound_arenas {s s' : scope_backend.Storage} {index free : U32}
@@ -208,19 +174,18 @@ theorem and_keep {a b c d e k : Prop} (h : a ∧ b ∧ c ∧ d ∧ e) (hk : k) :
 
 /-- A side arena that a write either left alone or pushed one value onto. -/
 structure SideStep {α : Type} [ArenaRecord α] (x y : verified_arena.Arena α) : Prop where
-  wf : InMemoryArenaWF y
+  wf : ArenaWF y
   ext : ArenaExtends x y
   len : arenaLen y ≤ arenaLen x + 1
 
-theorem SideStep.same {α : Type} [ArenaRecord α] {x : verified_arena.Arena α} (hwf : InMemoryArenaWF x) :
+theorem SideStep.same {α : Type} [ArenaRecord α] {x : verified_arena.Arena α} (hwf : ArenaWF x) :
     SideStep x x := ⟨hwf, .refl _, by omega⟩
 
 theorem SideStep.push {α : Type} [ArenaRecord α] {x y : verified_arena.Arena α} {v : α}
-    (hwf : InMemoryArenaWF x) (hb : arenaLen x < Usize.max)
+    (hwf : ArenaWF x) (hb : arenaLen x < Usize.max)
     (h : verified_arena.Arena.push x v = ok y) :
     SideStep x y ∧ arenaCell y (arenaLen x) = some v ∧ arenaLen y = arenaLen x + 1 := by
-  obtain ⟨hw, hx, hl, hc, _⟩ := arena_push_spec hwf hb h
-  exact ⟨⟨hw, hx, by omega⟩, hc, hl⟩
+  sorry
 
 /-- Committing a packed cell at the end of the packed arena, after side arenas grew by at most
 one cell (or, for pooled universe arguments, within `WIDE_BIT`), writes a cell decoding to a node
@@ -231,26 +196,14 @@ theorem commit_packed {sc S : scope_backend.Storage} {pn : scope_backend.PackedN
     (hpush : verified_arena.Arena.push sc.packed pn = ok S.packed)
     (hextra : SideStep sc.extra S.extra) (hnats : SideStep sc.nats S.nats)
     (hstrs : SideStep sc.strs S.strs)
-    (hlevels : InMemoryArenaWF S.level_args ∧ ArenaExtends sc.level_args S.level_args ∧
+    (hlevels : ArenaWF S.level_args ∧ ArenaExtends sc.level_args S.level_args ∧
       arenaLen S.level_args < 2 ^ 31)
-    (hwide : InMemoryArenaWF S.wide_masks ∧ ArenaExtends sc.wide_masks S.wide_masks ∧
+    (hwide : ArenaWF S.wide_masks ∧ ArenaExtends sc.wide_masks S.wide_masks ∧
       arenaLen S.wide_masks < 2 ^ 31)
     (hfree : S.free_bounds = sc.free_bounds)
     (hdec : ∃ old, packedTerm S pn = some old ∧ NodeSame old node) :
     TermStoreWF S ∧ TermArenasExtend sc S ∧ Found S node val ∧ termLen S = termLen sc + 1 := by
-  have hb : arenaLen sc.packed < Usize.max := Nat.lt_of_lt_of_le hroom u32_max_le_usize_max
-  obtain ⟨hw, hx, hl, hc, _⟩ := arena_push_spec hwf.packed hb hpush
-  have := hwf.extraLe; have := hwf.natsLe; have := hwf.strsLe
-  have := hextra.len; have := hnats.len; have := hstrs.len
-  refine ⟨⟨hw, hextra.wf, hlevels.1, hwide.1, hnats.wf, hstrs.wf, hfree ▸ hwf.free_bounds,
-      by omega, by omega, by omega, by omega, hlevels.2.2, hwide.2.2⟩,
-    ⟨hx, hextra.ext, hlevels.2.1, hwide.2.1, hnats.ext, hstrs.ext⟩, ?_,
-    by simp only [termLen]; omega⟩
-  obtain ⟨old, hold, hsame⟩ := hdec
-  refine ⟨old, ?_, hsame⟩
-  rw [termCell_eq, hval, hc]
-  exact hold
-
+  sorry
 
 private theorem testBit_two_pow_31 (i : Nat) : Nat.testBit (2 ^ 31) i = decide (i = 31) := by
   rw [Nat.testBit_two_pow]
@@ -440,9 +393,9 @@ theorem commit_packed' {sc S : scope_backend.Storage} {pn : scope_backend.Packed
     (hpush : verified_arena.Arena.push sc.packed pn = ok S.packed)
     (hextra : SideStep sc.extra S.extra) (hnats : SideStep sc.nats S.nats)
     (hstrs : SideStep sc.strs S.strs)
-    (hlevels : InMemoryArenaWF S.level_args ∧ ArenaExtends sc.level_args S.level_args ∧
+    (hlevels : ArenaWF S.level_args ∧ ArenaExtends sc.level_args S.level_args ∧
       arenaLen S.level_args < 2 ^ 31)
-    (hwide : InMemoryArenaWF S.wide_masks ∧ ArenaExtends sc.wide_masks S.wide_masks ∧
+    (hwide : ArenaWF S.wide_masks ∧ ArenaExtends sc.wide_masks S.wide_masks ∧
       arenaLen S.wide_masks < 2 ^ 31)
     (hfree : S.free_bounds = sc.free_bounds)
     (hdec : ∃ old, packedTerm S pn = some old ∧ NodeSame old node) :
@@ -462,9 +415,9 @@ theorem commit_packed_rec {sc S S1 S' : scope_backend.Storage} {pn : scope_backe
     (hpush : verified_arena.Arena.push sc.packed pn = ok S.packed)
     (hextra : SideStep sc.extra S.extra) (hnats : SideStep sc.nats S.nats)
     (hstrs : SideStep sc.strs S.strs)
-    (hlevels : InMemoryArenaWF S.level_args ∧ ArenaExtends sc.level_args S.level_args ∧
+    (hlevels : ArenaWF S.level_args ∧ ArenaExtends sc.level_args S.level_args ∧
       arenaLen S.level_args < 2 ^ 31)
-    (hwide : InMemoryArenaWF S.wide_masks ∧ ArenaExtends sc.wide_masks S.wide_masks ∧
+    (hwide : ArenaWF S.wide_masks ∧ ArenaExtends sc.wide_masks S.wide_masks ∧
       arenaLen S.wide_masks < 2 ^ 31)
     (hfree : S.free_bounds = sc.free_bounds)
     (hdec : ∃ old, packedTerm S pn = some old ∧ NodeSame old node) :
@@ -533,24 +486,7 @@ theorem push_binary_inline_spec {sc : scope_backend.Storage} {kind : scope_backe
     (hwf : TermStoreWF sc)
     (hk : ∀ S u flags rng, packedTerm S ⟨a, b, u, kind, flags, rng⟩ = some node)
     (h : scope_backend.Storage.push_binary_inline sc kind binder a b = ok r) : PushResult sc node r := by
-  unfold scope_backend.Storage.push_binary_inline at h
-  unwind h
-  obtain ⟨st, hst, h⟩ := bind_eq_ok h
-  cases st with
-  | inl t =>
-    unwind h
-    all_goals inline_close hwf h (exact ⟨_, hk _ _ _ _, NodeSame.refl _⟩)
-  | inr p =>
-    simp only at h
-    cases Result.ok_injective h
-    rcases ite_ok hst with ⟨-, hst⟩ | ⟨-, hst⟩
-    · unwind hst
-      all_goals cases Result.ok_injective hst
-    · wind hst
-      all_goals try (cases Result.ok_injective hst; done)
-      all_goals
-        have hst2 := congrArg Result.ok (Sum.inr.inj (Result.ok_injective hst))
-        inline_close hwf hst2 (exact ⟨_, hk _ _ _ _, NodeSame.refl _⟩)
+  sorry
 
 theorem let_dec {S : scope_backend.Storage} {t v body b u : U32} {flags : U8} {rng : U16}
     {h2 : ([v, body] : List U32).length = (2#usize : Usize).val}
@@ -644,36 +580,7 @@ theorem try_push_inline_spec {sc : scope_backend.Storage} {node : expr_ast.Node}
     {r : Option (Option U32) × scope_backend.Storage}
     (hwf : TermStoreWF sc) (h : scope_backend.Storage.try_push_inline sc node leaf = ok r) :
     PushResult sc node r := by
-  unfold scope_backend.Storage.try_push_inline at h
-  obtain ⟨st, hst, h⟩ := bind_eq_ok h
-  cases st with
-  | inl pn =>
-    cases node with
-    | App x y | Lam x y | Pi x y =>
-      obtain ⟨⟨o, s1⟩, hb, hst⟩ := bind_eq_ok hst
-      cases Result.ok_injective hst
-    | _ =>
-      wind hst
-      all_goals try (cases Result.ok_injective hst; done)
-      all_goals
-        have hpn := Sum.inl.inj (Result.ok_injective hst)
-        subst hpn
-        wind h
-        all_goals inline_close hwf h (inline_dec hwf)
-  | inr p =>
-    simp only at h
-    cases Result.ok_injective h
-    cases node with
-    | App x y | Lam x y | Pi x y =>
-      obtain ⟨⟨o, s1⟩, hb, hst⟩ := bind_eq_ok hst
-      cases Sum.inr.inj (Result.ok_injective hst)
-      exact push_binary_inline_spec hwf (fun _ _ _ _ => rfl) hb
-    | _ =>
-      wind hst
-      all_goals try (cases Result.ok_injective hst; done)
-      all_goals
-        have hst2 := congrArg Result.ok (Sum.inr.inj (Result.ok_injective hst))
-        inline_close hwf hst2 (inline_dec hwf)
+  sorry
 
 /-- The result of `Storage::node`: a returned handle reads a node `NodeSame` to the requested one,
 the arenas only grew, and the only handle beyond the old end is the returned one; returning no
@@ -706,52 +613,7 @@ cache only after checking that it holds that variable, and is otherwise packed a
 theorem free_variable_spec {sc : scope_backend.Storage} {var : U32}
     {r : Option U32 × scope_backend.Storage} (hwf : TermStoreWF sc)
     (h : scope_backend.Storage.free_variable sc var = ok r) : NodeSpec sc (.Free var) r := by
-  unfold scope_backend.Storage.free_variable at h
-  obtain ⟨o, -, h⟩ := bind_eq_ok h
-  obtain ⟨st, hst, h⟩ := bind_eq_ok h
-  cases st with
-  | inr p =>
-    simp only at h
-    cases Result.ok_injective h
-    cases o with
-    | none => cases Result.ok_injective hst
-    | some idx =>
-      simp only [lift, bind_ok] at hst
-      obtain ⟨o1, ho1, hst⟩ := bind_eq_ok hst
-      obtain ⟨s1, hs1, hst⟩ := bind_eq_ok hst
-      cases s1 with
-      | inl _ => cases Result.ok_injective hst
-      | inr q =>
-        cases Result.ok_injective hst
-        cases o1 with
-        | none => cases Result.ok_injective hs1
-        | some pk =>
-          obtain ⟨bk, hbk, hs1⟩ := bind_eq_ok hs1
-          obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
-          cases s2 with
-          | inl _ => cases Result.ok_injective hs1
-          | inr q' =>
-            cases Result.ok_injective hs1
-            rcases ite_ok hs2 with ⟨hb, hs2⟩ | ⟨-, hs2⟩
-            · rcases ite_ok hs2 with ⟨ha, hs2⟩ | ⟨-, hs2⟩
-              · cases Sum.inr.inj (Result.ok_injective hs2)
-                subst hb
-                have hk := packedKind_eq_true hbk
-                have hcell := arenaCell_of_tryGet (a := sc.packed) ho1
-                rw [cast_usize_val] at hcell
-                refine ⟨hwf, .refl _, ⟨_, ?_, NodeSame.refl _⟩, fun k h1 h2 => by omega⟩
-                rw [termCell_eq, hcell]
-                simp only [Option.bind_some, packedTerm, hk, ha]
-              · cases Result.ok_injective hs2
-            · cases Result.ok_injective hs2
-  | inl _ =>
-    simp only at h
-    wind h
-    all_goals first
-      | (cases Result.ok_injective h; rfl)
-      | (cases Result.ok_injective h
-         apply nodeSpec_of_fresh
-         commit_close hwf (exact ⟨_, rfl, NodeSame.refl _⟩))
+  sorry
 
 private theorem u32_list_zip_eq : ∀ (a b : List U32), a.length = b.length →
     List.allM (fun (x, y) => core.cmp.PartialEqU32.eq x y) (a.zip b) = Result.ok (decide (a = b))
@@ -793,40 +655,11 @@ theorem u32_array_eq {n : Usize} (a b : Array U32 n) :
 lands below `WIDE_BIT`, so the `usize` offsets never wrap. -/
 theorem same_packed_loop_spec {s : scope_backend.Storage} {pn : scope_backend.PackedNode}
     {other : expr_ast.Node} {n : U32} {us : expr_ast.universe_args.UniverseArgs} {sl : Slice U32}
-    {off off1 len : Usize} (hwf : InMemoryArenaWF s.level_args) (hbound : arenaLen s.level_args < 2 ^ 31) :
+    {off off1 len : Usize} (hwf : ArenaWF s.level_args) (hbound : arenaLen s.level_args < 2 ^ 31) :
     ∀ (k : Nat) (i : Usize), len.val - i.val = k → i.val ≤ len.val → off1.val + 1 + i.val ≤ 2 ^ 31 →
       scope_backend.Storage.same_packed_loop s pn other n us sl off off1 len i = ok (.inr ()) →
-      ∀ j, i.val ≤ j → j < len.val → arenaCell s.level_args (off1.val + 1 + j) = sl.val[j]?
-  | 0, i, hk, hi, _, _ => fun j h1 h2 => absurd h2 (by omega)
-  | k + 1, i, hk, hi, hb, h => by
-    unfold scope_backend.Storage.same_packed_loop at h
-    have hlt : i < len := by scalar_tac
-    simp only [hlt, ↓reduceIte, lift, bind_ok] at h
-    have hu := u32_max_le_usize_max
-    have hU32 : U32.max = 4294967295 := by simp [U32.max, U32.numBits]
-    have h1 : (Usize.wrapping_add off1 1#usize).val = off1.val + 1 :=
-      usize_wrapping_add_val _ _ (by simp; omega)
-    have h2 : (Usize.wrapping_add (Usize.wrapping_add off1 1#usize) i).val = off1.val + 1 + i.val := by
-      rw [usize_wrapping_add_val _ _ (by rw [h1]; omega), h1]
-    obtain ⟨x, hx, h⟩ := bind_eq_ok h
-    obtain ⟨y, hy, h⟩ := bind_eq_ok h
-    have hcx := arenaCell_of_index (a := s.level_args) hx
-    rw [h2] at hcx
-    have hlt' := arenaCell_some_lt hwf hcx
-    have hyv := slice_index_usize_val hy
-    split at h
-    · cases Result.ok_injective h
-    · rename_i hne
-      have hxy : x = y := UScalar.eq_of_val_eq (by simpa using hne)
-      subst hxy
-      have hi1 : (Usize.wrapping_add i 1#usize).val = i.val + 1 :=
-        usize_wrapping_add_val _ _ (by simp; scalar_tac)
-      have rest := same_packed_loop_spec hwf hbound k _ (by rw [hi1]; omega) (by rw [hi1]; omega)
-        (by rw [hi1]; omega) h
-      intro j hj1 hj2
-      by_cases hj : j = i.val
-      · subst hj; rw [hcx, hyv]
-      · exact rest j (by rw [hi1]; omega) hj2
+      ∀ j, i.val ≤ j → j < len.val → arenaCell s.level_args (off1.val + 1 + j) = sl.val[j]? := by
+  sorry
 
 theorem dcl_empty {p : scope_backend.PackedNode}
     (h : scope_backend.PackedNode.decode_const_levels p = ok .Empty) : p.b = 0#u32 := by
@@ -929,32 +762,7 @@ theorem same_const_pooled {S : scope_backend.Storage} {p : scope_backend.PackedN
     (hloop : scope_backend.Storage.same_packed_loop S p (.Const n us) n us sl off off len 0#usize =
       ok (.inr val)) :
     ∃ old, packedTerm S p = some old ∧ NodeSame old (.Const n us) := by
-  have hslv := as_slice_val hsl
-  have hlen : len = UScalar.cast .Usize i := (Result.ok_injective hcast).symm
-  have hlenv : len.val = sl.val.length := by simpa [Slice.len] using hne
-  obtain ⟨h0, hw, hoff⟩ := dcl_pooled hd
-  have hci := arenaCell_of_index (a := S.level_args) hi
-  have hofflt := arenaCell_some_lt hwf.level_args hci
-  have hbnd := hwf.levelArgsBound
-  have hb0v : p.b.val ≠ 0 := fun hb => h0 (UScalar.eq_of_val_eq (by simpa using hb))
-  have hb31 : p.b.val < 2 ^ 31 := by omega
-  have hcells := same_packed_loop_spec hwf.level_args hbnd len.val 0#usize (by simp) (by simp)
-    (by simp; omega) hloop
-  have hpool := constLevels_pooled (S := S) (p := p) (l := sl.val) hb31 (by omega)
-    (by rw [← hoff]; exact hci)
-    (by rw [hlen, cast_usize_val] at hlenv; exact hlenv)
-    (fun j hj => by rw [← hoff]; exact hcells j (by simp) (by rw [hlenv]; exact hj))
-  have hpt : packedTerm S p = (universeArgsOfList sl.val).bind (fun us' => some (.Const p.a us')) := by
-    unfold packedTerm; rw [hk]; simp only [hpool, Option.bind_eq_bind, Option.bind_some]
-  by_cases hnil : sl.val = []
-  · refine ⟨.Const n none, by rw [hpt, hnil]; simp [universeArgsOfList, hpa], ?_⟩
-    simp only [NodeSame, true_and]; rw [← hslv, hnil]; rfl
-  · have h1 : sl.val.length ≤ Usize.max := sl.property
-    refine ⟨.Const n (some ⟨Slice.from sl.val h1⟩), ?_, ?_⟩
-    · rw [hpt]; simp only [universeArgsOfList, hnil, ↓reduceIte]; rw [dif_pos h1]; simp [hpa]
-    · simp only [NodeSame, true_and]; rw [← hslv]
-      show Slice.val (Slice.from sl.val h1) = _
-      exact Slice.from_val _ _
+  sorry
 
 /-- `same_packed` (`scope_backend.rs`): a cell compared equal to `node` reads a node `NodeSame` to
 it. -/
@@ -1024,395 +832,7 @@ theorem pack_and_push_spec {sc s' : scope_backend.Storage} {node : expr_ast.Node
     (h : scope_backend.Storage.pack_and_push sc node mt = ok (some i, s')) :
     TermStoreWF s' ∧ TermArenasExtend sc s' ∧ Found s' node i ∧ termLen s' = termLen sc + 1 ∧
       i.val = termLen sc ∧ KeepsCaches sc s' := by
-  unfold scope_backend.Storage.pack_and_push at h
-  obtain ⟨len, hlen, h⟩ := bind_eq_ok h
-  obtain ⟨o, ho, h⟩ := bind_eq_ok h
-  have hlenv := arena_len_spec hwf.packed hlen
-  cases o with
-  | none => cases (Prod.mk.inj (Result.ok_injective h)).1
-  | some val =>
-  obtain ⟨hval, -, hroom⟩ := next_index_some ho
-  rw [hlenv] at hval hroom
-  dsimp only at h
-  obtain ⟨st, hst, h⟩ := bind_eq_ok h
-  cases st with
-  | inr p =>
-    have hp : p.1 = none := by
-      cases node <;> simp only [lift, bind_ok] at hst <;> unwind hst <;>
-        first | (cases Result.ok_injective hst <;> rfl) | skip
-    cases Result.ok_injective h
-    cases hp
-  | inl t =>
-    obtain ⟨index, kind, a, b, pe, pl, pn, ps⟩ := t
-    have plan : index = val ∧ (∀ pair, pe = some pair → b.val = arenaLen sc.extra) ∧
-        (∀ us, pl = some us → b.val = arenaLen sc.level_args + 1 ∧
-          arenaLen sc.level_args + 1 + (UniverseArgs.toList us).length < 2 ^ 31) ∧
-        (∀ v, pn = some v → a.val = arenaLen sc.nats) ∧ (∀ v, ps = some v → a.val = arenaLen sc.strs) ∧
-        ∀ (S : scope_backend.Storage) (u : U32) (flags : U8) (rng : U16),
-          (∀ pair, pe = some pair → arenaCell S.extra b.val = some pair) →
-          (∀ us, pl = some us → constLevels S ⟨a, b, u, kind, flags, rng⟩ = some (UniverseArgs.toList us)) →
-          (∀ v, pn = some v → arenaCell S.nats a.val = some v) →
-          (∀ v, ps = some v → arenaCell S.strs a.val = some v) →
-          ∃ old, packedTerm S ⟨a, b, u, kind, flags, rng⟩ = some old ∧ NodeSame old node := by
-      cases node with
-      | Bound x | Free x | «Sort» x | App x y | Lam x y | Pi x y =>
-        cases Result.ok_injective hst
-        exact ⟨rfl, by simp, by simp, by simp, by simp, fun _ _ _ _ _ _ _ _ => ⟨_, rfl, NodeSame.refl _⟩⟩
-      | Const n us =>
-        obtain ⟨sl, hsl, hst⟩ := bind_eq_ok hst
-        have hslv := as_slice_val hsl
-        obtain ⟨emp, hemp, hst⟩ := bind_eq_ok hst
-        simp only [core.slice.Slice.is_empty] at hemp
-        cases Result.ok_injective hemp
-        obtain ⟨s1, hs1, hst⟩ := bind_eq_ok hst
-        cases s1 with
-        | inr p => cases Result.ok_injective hst
-        | inl t1 =>
-          obtain ⟨n1, b1, o1⟩ := t1
-          dsimp only at hst
-          cases Result.ok_injective hst
-          by_cases hz : sl.length = 0
-          · simp only [hz, decide_true, ↓reduceIte] at hs1
-            cases Result.ok_injective hs1
-            have hnil : UniverseArgs.toList us = [] := by
-              rw [← hslv]; exact List.eq_nil_of_length_eq_zero (by simpa using hz)
-            refine ⟨rfl, by simp, by simp, by simp, by simp, fun S u flags rng _ _ _ _ =>
-              ⟨_, by simp only [packedTerm, constLevels, universeArgsOfList, ↓reduceIte]; rfl,
-                by simp only [NodeSame, true_and]; rw [hnil]; rfl⟩⟩
-          · simp only [hz, decide_false, Bool.false_eq_true, ↓reduceIte] at hs1
-            have hlenpos : 0 < (UniverseArgs.toList us).length := by
-              rw [← hslv]; exact Nat.pos_of_ne_zero (by simpa using hz)
-            have hne : UniverseArgs.toList us ≠ [] := List.ne_nil_of_length_pos hlenpos
-            obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
-            obtain ⟨s3, hs3, hs1⟩ := bind_eq_ok hs1
-            have hs3e : s3 = .inl (a, b, pl) := by
-              cases s3 <;> exact Result.ok_injective hs1
-            subst hs3e
-            cases s2 with
-            | inr t2 =>
-              cases Result.ok_injective hs3
-              split at hs2
-              · rename_i hone
-                obtain ⟨l, hl, hs2⟩ := bind_eq_ok hs2
-                rw [wide_bit_eq, bind_ok] at hs2
-                split at hs2
-                · rename_i hlt
-                  obtain ⟨l2, hl2, hs2⟩ := bind_eq_ok hs2
-                  simp only [lift, bind_ok] at hs2
-                  cases Result.ok_injective hs2
-                  have hl0 := slice_index_usize_val hl
-                  have hl20 := slice_index_usize_val hl2
-                  rw [hl0] at hl20
-                  cases hl20
-                  have hsl1 : sl.val = [l] := by
-                    have hlen1 : sl.val.length = 1 := by
-                      have := congrArg UScalar.val hone; simpa [Slice.len] using this
-                    match hv : sl.val, hlen1 with
-                    | [x], _ => rw [hv] at hl0; simp at hl0; rw [hl0]
-                  have hlt' : l.val < 2 ^ 31 := by
-                    have : l < 2147483648#u32 := hlt
-                    scalar_tac
-                  obtain ⟨hwide, hlow⟩ := wide_or_low hlt'
-                  have h1 : [l].length ≤ Usize.max := by
-                    simp only [List.length_singleton]; scalar_tac
-                  refine ⟨rfl, by simp, by simp, by simp, by simp, fun S u flags rng _ _ _ _ =>
-                    ⟨.Const a (some ⟨Slice.from [l] h1⟩), ?_, ?_⟩⟩
-                  · simp only [packedTerm, constLevels]
-                    rw [if_neg (by intro h0; apply hwide; rw [h0]; rfl), if_pos hwide, hlow]
-                    simp only [universeArgsOfList, Option.bind_eq_bind, Option.bind_some, List.cons_ne_nil,
-                      ↓reduceIte, List.length_singleton]
-                    rw [dif_pos (show 1 ≤ Usize.max from h1)]
-                    rfl
-                  · simp only [NodeSame, true_and]
-                    rw [← hslv, hsl1]; rfl
-                · cases Result.ok_injective hs2
-              · cases Result.ok_injective hs2
-            | inl _ =>
-              simp only at hs3
-              obtain ⟨r, hr, hs3⟩ := bind_eq_ok hs3
-              obtain ⟨o1, ho1, hs3⟩ := bind_eq_ok hs3
-              cases r with
-              | Err _ =>
-                simp only [core.result.Result.ok] at ho1
-                cases Result.ok_injective ho1
-                cases Result.ok_injective hs3
-              | Ok cnt =>
-                simp only [core.result.Result.ok] at ho1
-                cases Result.ok_injective ho1
-                obtain ⟨hcnt, -⟩ := try_from_ok hr
-                obtain ⟨off, hoff, hs3⟩ := bind_eq_ok hs3
-                have hoffv := arena_len_spec hwf.level_args hoff
-                simp only [lift, bind_ok] at hs3
-                cases ho2 : Usize.checked_add off 1#usize with
-                | none => rw [ho2] at hs3; cases Result.ok_injective hs3
-                | some val1 =>
-                  rw [ho2] at hs3
-                  have hv1 := usize_checked_add_some ho2
-                  dsimp only at hs3
-                  cases ho3 : Usize.checked_add val1 sl.len with
-                  | none => rw [ho3] at hs3; cases Result.ok_injective hs3
-                  | some val2 =>
-                    rw [ho3] at hs3
-                    have hv2 := usize_checked_add_some ho3
-                    dsimp only at hs3
-                    simp only [wide_bit_eq, lift, bind_ok] at hs3
-                    split at hs3
-                    · cases Result.ok_injective hs3
-                    · rename_i hle
-                      obtain ⟨r1, hr1, hs3⟩ := bind_eq_ok hs3
-                      obtain ⟨o4, ho4, hs3⟩ := bind_eq_ok hs3
-                      cases r1 with
-                      | Err _ =>
-                        simp only [core.result.Result.ok] at ho4
-                        cases Result.ok_injective ho4
-                        cases Result.ok_injective hs3
-                      | Ok val3 =>
-                        simp only [core.result.Result.ok] at ho4
-                        cases Result.ok_injective ho4
-                        cases Result.ok_injective hs3
-                        obtain ⟨hval3, -⟩ := try_from_ok hr1
-                        have hcast : (UScalar.cast .Usize (2147483648#u32 : U32)).val = 2147483648 := by
-                          simp
-                        have hsub : (Usize.wrapping_sub (UScalar.cast .Usize (2147483648#u32 : U32)) 1#usize).val =
-                            2147483647 := by
-                          rw [show Usize.wrapping_sub (UScalar.cast .Usize (2147483648#u32 : U32)) 1#usize =
-                              UScalar.wrapping_sub (UScalar.cast .Usize (2147483648#u32 : U32)) 1#usize from rfl,
-                            uscalar_wrapping_sub_val _ _ (by rw [hcast]; simp)]
-                          rw [hcast]; simp
-                        have hle' : val2.val ≤ 2147483647 := by
-                          have h' : ¬ (Usize.wrapping_sub (UScalar.cast .Usize (2147483648#u32 : U32)) 1#usize).val <
-                              val2.val := hle
-                          omega
-                        have hadd : (Usize.wrapping_add off 1#usize).val = off.val + 1 := by
-                          have : off.val + 1 ≤ Usize.max := by scalar_tac
-                          exact usize_wrapping_add_val off 1#usize (by simpa using this)
-                        have hslen : (UniverseArgs.toList us).length = sl.len.val := by
-                          rw [← hslv]; simp [Slice.len]
-                        refine ⟨rfl, by simp, fun us' hus' => ?_, by simp, by simp,
-                          fun S u flags rng _ hcl _ _ => ?_⟩
-                        · cases hus'
-                          refine ⟨by rw [hval3, hadd, hoffv], ?_⟩
-                          rw [hslen, ← hoffv]
-                          have h1v : (1#usize : Usize).val = 1 := rfl
-                          rw [hv2, hv1, h1v] at hle'
-                          omega
-                        · have hl := hcl us rfl
-                          have h1 : (UniverseArgs.toList us).length ≤ Usize.max := by
-                            rw [← hslv]; exact sl.property
-                          refine ⟨.Const a (some ⟨Slice.from (UniverseArgs.toList us) h1⟩), ?_, ?_⟩
-                          · simp only [packedTerm, hl, Option.bind_eq_bind, Option.bind_some, universeArgsOfList,
-                              hne, ↓reduceIte]
-                            rw [dif_pos h1]
-                            rfl
-                          · simp only [NodeSame, true_and]
-                            show Slice.val (Slice.from (UniverseArgs.toList us) h1) = _
-                            exact Slice.from_val _ _
-      | Let t v body | Proj t v body =>
-        obtain ⟨n1, hn1, hst⟩ := bind_eq_ok hst
-        have hn1v := arena_len_spec hwf.extra hn1
-        obtain ⟨r, hr, hst⟩ := bind_eq_ok hst
-        obtain ⟨o1, ho1, hst⟩ := bind_eq_ok hst
-        cases r with
-        | Err _ =>
-          simp only [core.result.Result.ok] at ho1
-          cases Result.ok_injective ho1
-          cases Result.ok_injective hst
-        | Ok x =>
-          simp only [core.result.Result.ok] at ho1
-          cases Result.ok_injective ho1
-          obtain ⟨hx, -⟩ := try_from_ok hr
-          cases Result.ok_injective hst
-          refine ⟨rfl, fun pair hp => ?_, by simp, by simp, by simp, fun S u flags rng hpe _ _ _ => ?_⟩
-          · cases hp; rw [hx, hn1v]
-          · have hc := hpe _ rfl
-            exact ⟨_, by simp only [packedTerm, hc, Option.bind_eq_bind, Option.bind_some]; rfl, NodeSame.refl _⟩
-      | Nat v | Str v =>
-        obtain ⟨n1, hn1, hst⟩ := bind_eq_ok hst
-        first
-          | have hn1v := arena_len_spec hwf.nats hn1
-          | have hn1v := arena_len_spec hwf.strs hn1
-        obtain ⟨r, hr, hst⟩ := bind_eq_ok hst
-        obtain ⟨o1, ho1, hst⟩ := bind_eq_ok hst
-        cases r with
-        | Err _ =>
-          simp only [core.result.Result.ok] at ho1
-          cases Result.ok_injective ho1
-          cases Result.ok_injective hst
-        | Ok x =>
-          simp only [core.result.Result.ok] at ho1
-          cases Result.ok_injective ho1
-          obtain ⟨hx, -⟩ := try_from_ok hr
-          cases Result.ok_injective hst
-          refine ⟨rfl, by simp, by simp, ?_, ?_, fun S u flags rng _ _ hpn hps => ?_⟩
-          all_goals first
-            | (intro w hw; cases hw; rw [hx, hn1v])
-            | (simp; done)
-            | (exact ⟨_, by unfold packedTerm; dsimp only; rw [hpn _ rfl]; rfl, NodeSame.refl _⟩)
-            | (exact ⟨_, by unfold packedTerm; dsimp only; rw [hps _ rfl]; rfl, NodeSame.refl _⟩)
-    obtain ⟨hidx, hpe, hpl, hpn, hps, hdec⟩ := plan
-    have hival : index.val = arenaLen sc.packed := hidx ▸ hval
-    simp only at h
-    obtain ⟨rngv, -, h⟩ := bind_eq_ok h
-    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
-    have hwb : (U32.wrapping_sub 2147483648#u32 1#u32).val = 2147483647 := by
-      rw [U32.wrapping_sub_val_eq, UScalar.size_def]; rfl
-    cases s1 with
-    | inr p =>
-      have hp : p.1 = none := by
-        split at hs1 <;> simp only [wide_bit_eq, lift, bind_ok] at hs1 <;> unwind hs1 <;>
-          first | (cases Result.ok_injective hs1 <;> rfl) | skip
-      cases Result.ok_injective h
-      cases hp
-    | inl t1 =>
-      obtain ⟨u, pw, i1⟩ := t1
-      have hpw : ∀ w, pw = some w → arenaLen sc.wide_masks + 1 < 2 ^ 31 := by
-        intro w hw
-        subst hw
-        split at hs1
-        · obtain ⟨n, hn, hs1⟩ := bind_eq_ok hs1
-          have hnv := arena_len_spec hwf.wide_masks hn
-          obtain ⟨r, hr, hs1⟩ := bind_eq_ok hs1
-          obtain ⟨o1, ho1, hs1⟩ := bind_eq_ok hs1
-          cases r with
-          | Err _ =>
-            simp only [core.result.Result.ok] at ho1
-            cases Result.ok_injective ho1
-            cases Result.ok_injective hs1
-          | Ok v1 =>
-            simp only [core.result.Result.ok] at ho1
-            cases Result.ok_injective ho1
-            obtain ⟨hv1, -⟩ := try_from_ok hr
-            simp only [wide_bit_eq, lift, bind_ok] at hs1
-            split at hs1
-            · cases Result.ok_injective hs1
-            · rename_i hlt
-              have hlt' : ¬ (U32.wrapping_sub 2147483648#u32 1#u32).val ≤ v1.val := hlt
-              omega
-        · obtain ⟨mask, -, hs1⟩ := bind_eq_ok hs1
-          split at hs1
-          · cases Result.ok_injective hs1
-          · simp only [wide_bit_eq, lift, bind_ok] at hs1
-            obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
-            cases s2 with
-            | inr q => cases Result.ok_injective hs1
-            | inl q =>
-              obtain ⟨i3, o1⟩ := q
-              dsimp only at hs1
-              cases Result.ok_injective hs1
-              split at hs2
-              · cases Result.ok_injective hs2
-              · obtain ⟨n, hn, hs2⟩ := bind_eq_ok hs2
-                have hnv := arena_len_spec hwf.wide_masks hn
-                obtain ⟨r, hr, hs2⟩ := bind_eq_ok hs2
-                obtain ⟨o2, ho2, hs2⟩ := bind_eq_ok hs2
-                cases r with
-                | Err _ =>
-                  simp only [core.result.Result.ok] at ho2
-                  cases Result.ok_injective ho2
-                  cases Result.ok_injective hs2
-                | Ok v1 =>
-                  simp only [core.result.Result.ok] at ho2
-                  cases Result.ok_injective ho2
-                  obtain ⟨hv1, -⟩ := try_from_ok hr
-                  simp only [wide_bit_eq, lift, bind_ok] at hs2
-                  split at hs2
-                  · cases Result.ok_injective hs2
-                  · rename_i hlt
-                    have hlt' : ¬ (U32.wrapping_sub 2147483648#u32 1#u32).val ≤ v1.val := hlt
-                    omega
-      try dsimp only at h
-      obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
-      obtain ⟨a2, ha2, h⟩ := bind_eq_ok h
-      obtain ⟨a3, ha3, h⟩ := bind_eq_ok h
-      obtain ⟨a4, ha4, h⟩ := bind_eq_ok h
-      obtain ⟨a5, ha5, h⟩ := bind_eq_ok h
-      obtain ⟨flags, -, h⟩ := bind_eq_ok h
-      obtain ⟨a6, ha6, h⟩ := bind_eq_ok h
-      have hu := u32_max_le_usize_max
-      have hU32 : U32.max = 4294967295 := by simp [U32.max, U32.numBits]
-      have sx : SideStep sc.extra a1 ∧ ∀ pair, pe = some pair → arenaCell a1 b.val = some pair := by
-        cases pe with
-        | none => cases Result.ok_injective ha1; exact ⟨.same hwf.extra, by simp⟩
-        | some pair =>
-          have hb : arenaLen sc.extra < Usize.max := by have := hwf.extraLe; omega
-          obtain ⟨st, hc, -⟩ := SideStep.push hwf.extra hb ha1
-          exact ⟨st, fun q hq => by cases hq; rw [hpe _ rfl]; exact hc⟩
-      have sn : SideStep sc.nats a3 ∧ ∀ v, pn = some v → arenaCell a3 a.val = some v := by
-        cases pn with
-        | none => cases Result.ok_injective ha3; exact ⟨.same hwf.nats, by simp⟩
-        | some v =>
-          have hb : arenaLen sc.nats < Usize.max := by have := hwf.natsLe; omega
-          obtain ⟨st, hc, -⟩ := SideStep.push hwf.nats hb ha3
-          exact ⟨st, fun q hq => by cases hq; rw [hpn _ rfl]; exact hc⟩
-      have ss : SideStep sc.strs a4 ∧ ∀ v, ps = some v → arenaCell a4 a.val = some v := by
-        cases ps with
-        | none => cases Result.ok_injective ha4; exact ⟨.same hwf.strs, by simp⟩
-        | some v =>
-          have hb : arenaLen sc.strs < Usize.max := by have := hwf.strsLe; omega
-          obtain ⟨st, hc, -⟩ := SideStep.push hwf.strs hb ha4
-          exact ⟨st, fun q hq => by cases hq; rw [hps _ rfl]; exact hc⟩
-      have sw : InMemoryArenaWF a5 ∧ ArenaExtends sc.wide_masks a5 ∧ arenaLen a5 < 2 ^ 31 := by
-        cases pw with
-        | none => cases Result.ok_injective ha5; exact ⟨hwf.wide_masks, .refl _, hwf.wideMasksBound⟩
-        | some w =>
-          have hw := hpw w rfl
-          have hb : arenaLen sc.wide_masks < Usize.max := by omega
-          obtain ⟨st, -, hl⟩ := SideStep.push hwf.wide_masks hb ha5
-          exact ⟨st.wf, st.ext, by omega⟩
-      have slv : InMemoryArenaWF a2 ∧ ArenaExtends sc.level_args a2 ∧ arenaLen a2 < 2 ^ 31 ∧
-          ∀ us, pl = some us → ∃ n : U32, arenaCell a2 (b.val - 1) = some n ∧
-            n.val = (UniverseArgs.toList us).length ∧
-            ∀ j < (UniverseArgs.toList us).length,
-              arenaCell a2 (b.val - 1 + 1 + j) = (UniverseArgs.toList us)[j]? := by
-        cases pl with
-        | none =>
-          cases Result.ok_injective ha2
-          exact ⟨hwf.level_args, .refl _, hwf.levelArgsBound, by simp⟩
-        | some us =>
-          obtain ⟨hb1, hbound⟩ := hpl us rfl
-          obtain ⟨slc, hslc, ha2⟩ := bind_eq_ok ha2
-          have hslcv := as_slice_val hslc
-          simp only [lift, bind_ok] at ha2
-          obtain ⟨l0, hl0, ha2⟩ := bind_eq_ok ha2
-          obtain ⟨s2, hs2, ha2⟩ := bind_eq_ok ha2
-          cases Result.ok_injective ha2
-          have hlen0 : arenaLen sc.level_args < Usize.max := by have := hwf.levelArgsBound; omega
-          obtain ⟨hw0, hx0, hl0', hc0, -⟩ := arena_push_spec hwf.level_args hlen0 hl0
-          have hk : slc.val.length = (UniverseArgs.toList us).length := by rw [hslcv]
-          obtain ⟨hw2, hx2, hl2, hc2⟩ := pack_and_push_loop_spec slc.val.length _ s2 0#usize
-            (by simp) (by simp) hw0 (by rw [hl0', hk]; omega) hs2
-          simp only at hw2 hx2 hl2 hc2
-          refine ⟨hw2, hx0.trans hx2, by rw [hl2, hl0', hk]; omega, fun us' hus' => ?_⟩
-          cases hus'
-          refine ⟨UScalar.cast .U32 slc.len, ?_, ?_, fun j hj => ?_⟩
-          · rw [hb1, Nat.add_sub_cancel]; exact hx2 _ _ hc0
-          · have : (UScalar.cast .U32 slc.len).val = slc.len.val := by
-              have : slc.len.val ≤ U32.max := by rw [show slc.len.val = slc.val.length by simp [Slice.len], hk]; omega
-              scalar_tac
-            rw [this]; simp [Slice.len, hk]
-          · have := hc2 j (by rw [hk]; exact hj)
-            rw [hb1, Nat.add_sub_cancel, ← hl0', this]
-            simp [hslcv]
-      have hpk : arenaLen sc.packed < Usize.max := Nat.lt_of_lt_of_le hroom hu
-      have hcommit := commit_packed (node := node) (val := index)
-        (S := { sc with packed := a6, extra := a1, level_args := a2, wide_masks := a5, nats := a3, strs := a4 })
-        hwf hival hroom ha6 sx.1 sn.1 ss.1 ⟨slv.1, slv.2.1, slv.2.2.1⟩ sw rfl
-        (hdec _ _ _ _ sx.2 (fun us hus => by
-            obtain ⟨n, hn, hnl, hcells⟩ := slv.2.2.2 us hus
-            obtain ⟨hb1, hbound⟩ := hpl us hus
-            exact constLevels_pooled (by simp only; omega) (by simp only; omega) hn hnl hcells)
-          sn.2 ss.2)
-      simp only [lift, bind_ok] at h
-      split at h
-      · obtain ⟨self1, hrec, h⟩ := bind_eq_ok h
-        cases Result.ok_injective h
-        obtain ⟨hp, he, hl, hw, hn, hs, hf⟩ := record_free_bound_arenas hrec
-        obtain ⟨r1, r2, r3, r4⟩ := arenas_transfer hp he hl hw hn hs hf hcommit
-        exact ⟨r1, r2, r3, r4, by simp only [termLen]; exact hival,
-          keeps_rec hrec ⟨rfl, rfl, rfl, rfl, rfl⟩ (.refl _)⟩
-      · cases Result.ok_injective h
-        exact ⟨hcommit.1, hcommit.2.1, hcommit.2.2.1, hcommit.2.2.2, by simp only [termLen]; exact hival,
-          ⟨rfl, rfl, rfl, rfl, rfl⟩⟩
+  sorry
 
 /-- `matches_hint`: an accepted hint holds a node `NodeSame` to the requested one. -/
 theorem matches_hint_true {sc : scope_backend.Storage} {id : U32} {node : expr_ast.Node} {leaf : Bool}

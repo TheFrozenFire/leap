@@ -1970,7 +1970,7 @@ private theorem mutual_insert_loop_nameMap (names : alloc.vec.Vec U32)
   all_goals first
     | (subst hres; cases Result.ok_injective h; rfl)
     | (subst hres; cases Result.ok_injective h)
-    | (have := ih _ _ _ h out hres; clear_steps; simp_all only ([] : List _))
+    | (have := ih _ _ _ h out hres; clear_steps; simp_all only [])
 
 private theorem call_of_map_err' {T E F O : Type} {inst : core.ops.function.FnOnce O E F}
     {x : Result (core.result.Result T E × parse.Input)} {r : core.result.Result T E} {s : parse.Input} {f : O} {v : T}

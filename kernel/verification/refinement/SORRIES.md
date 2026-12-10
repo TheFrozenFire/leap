@@ -190,7 +190,6 @@ Every remaining `sorry` under `kernel/verification/refinement/{theory,src,layere
 | `layered/Layered/Stateful/Inductive.lean` | `validate_all_frame` | M3 | `c34cd01426` re-extraction; other sorry (`Phys`, `EngineFrame`, `Marks`) | S |
 | `layered/Layered/Stateful/Inductive.lean` | `verify_recs_frame` | M3 | `c34cd01426` re-extraction; other sorry (`Phys`, `EngineFrame`, `Marks`) | M |
 | `layered/Layered/Stateful/Inductive.lean` | `with_saved_decls_err` | M3 | `c34cd01426` re-extraction; other sorry (`Phys`, `EngineFrame`, `Marks`) | S |
-| `layered/Layered/Stateful/Inductive.lean` | `with_saved_decls_ok` | M3 | `c34cd01426` re-extraction; other sorry (`Phys`, `EngineFrame`, `Marks`) | M |
 | `layered/Layered/Stateful/Inductive.lean` | `without_rules_spec` | M3 | `c34cd01426` re-extraction; other sorry (`Phys`, `EngineFrame`, `Marks`) | S |
 | `layered/Layered/Stateful/Inductive.lean` | `zero_rank_param_locals_terms_frame` | M3 | `c34cd01426` re-extraction; other sorry (`Phys`, `EngineFrame`, `Marks`) | M |
 | `layered/Layered/Stateful/Inductive.lean` | `zero_rank_rewind_restores_phys` | M3 | `c34cd01426` re-extraction; other sorry (`Phys`, `EngineFrame`, `Marks`) | S |
@@ -496,7 +495,7 @@ Every remaining `sorry` under `kernel/verification/refinement/{theory,src,layere
 | `layered/Layered/Check/EnvNames.lean` | `insert_cells`, `insert_grow`, `intern_name_cells`, `intern_name_frame`, `intern_name_grow`, `intern_name_keep`, `name_loop_cells`, `name_loop_frame`, `name_loop_keep` | M2 | none (proof port to the packed store) | M |
 | `layered/Layered/Check/EnvOK.lean` | `HeadsTableOK.env_grow`, `contains_decl_rows`, `contains_decl_total`, `engineWorld_decl_rows`, `engineWorld_knownDecl`, `engineWorld_knownReserved`, `engine_known_rows`, `env_get_rows`, `view_class_rows_env`, `view_class_total`, `view_decl_rows`, `view_nonrec_rows` | M2 | none (proof port to the packed store) | M |
 | `layered/Layered/Check/EnvOKSteps.lean` | `EnvOK.grow`, `declare_loop_envOK` | M2 | none (proof port to the packed store) | M |
-| `layered/Layered/Check/EnvOps.lean` | `str_name_interns`, `with_saved_decls_ok` | M2 | none (proof port to the packed store) | M |
+| `layered/Layered/Check/EnvOps.lean` | `str_name_interns` | M2 | none (proof port to the packed store) | M |
 | `layered/Layered/Check/EnvTransaction.lean` | `arena_freeze_vals`, `env_begin_journaled`, `env_default_undo`, `env_insert_journaled`, `inductive_replace_journaled`, `intern_name_journaled`, `num_name_journaled`, `reserve_for_export_journaled`, `str_name_journaled` | M2 | none (proof port to the packed store) | M |
 | `layered/Layered/Check/ExposeHead.lean` | `expose_head_ok` | M2 | none (proof port to the packed store) | M |
 | `layered/Layered/Check/Fingerprints.lean` | `ConstArgsFp.det`, `ConstArgsFp.mono`, `ExprFp.det`, `ExprFp.mono`, `FingerprintsAgree.of_arenaExtends`, `FingerprintsValidFor.elim_expr`, `LevelFp.det`, `LevelFp.mono`, `fingerprint_of_valid`, `fingerprints_constant_expr_loop_sound`, `fingerprints_expr_loop_sound`, `fingerprints_level_loop_sound`, `fingerprints_level_sound` | M2 | none (proof port to the packed store) | M |
@@ -549,6 +548,18 @@ Every remaining `sorry` under `kernel/verification/refinement/{theory,src,layere
 | `layered/Layered/Check/WriterExtendingSections.lean` | the extending section specs `Write*ExtendingSpec` (hypotheses of the proved `extending_writer_decodes_of_sections`), `HashesFromBaseTableSpec`, and `IsOverriddenOrRemovedSpec`/`SortedLocalEntriesSpec` (each its own obligation: used under `WriteDeclsExtendingSpec` and as hypotheses of `encode_dir_checks_extending`/`encode_dir_checks_any`) | M6 | none (Row 16) | M |
 | `layered/Layered/Check/DirChecksAny.lean` | `encode_dir_checks_extending`, `encode_dir_checks_any` | M6 | none (Row 16; the extending hint-merge counts are proved above them) | M |
 | `layered/Layered/Check/WriterBootstrap.lean` | `EncodeBootstrapLayoutSpec`, hypothesis of the proved `encode_bootstrap_registry_of_parts` | M6 | none (Row 16) | M |
+| `layered/Layered/Check/CheckBlockBasics.lean` | `recursorNamesAuthFrame` | M3 | none (discharges a premise `Prop`) | S |
+| `layered/Layered/Check/CheckBlockNested.lean` | `nestedPrefixFrame` | M3 | none (discharges a premise `Prop`) | S |
+| `layered/Layered/Check/FreshEngine.lean` | `authorizedNatReserved` | M3 | none (discharges a premise `Prop`) | S |
+| `layered/Layered/Check/GenerateInnerBasics.lean` | `computationRulesFrame` | M3 | none (discharges a premise `Prop`) | S |
+| `layered/Layered/Check/GenerateNested.lean` | `occurrencesFrame`, `originalCtorsFrame`, `restoredFrame` | M3 | none (discharges a premise `Prop`) | S |
+| `layered/Layered/Check/M4Framing.lean` | `pagesTrimLaw` | M4 | none (discharges a premise `Prop`) | S |
+| `layered/Layered/Check/WriterBootstrap.lean` | `encodeBootstrapLayoutSpec` | M6 | none (discharges a premise `Prop`) | S |
+| `layered/Layered/Check/WriterDecodes.lean` | `extendingWriterDecodes`, `freshWriterDecodes`, `writerDecodesAny` | M6 | none (discharges a premise `Prop`) | S |
+| `layered/Layered/Check/WriterExtendingSections.lean` | `isOverriddenOrRemovedSpec`, `sortedLocalEntriesSpec`, `writeDeclsExtendingSpec`, `writeExtraExtendingSpec`, `writeHintsExtendingSpec`, `writeLevelArgsExtendingSpec`, `writeLevelsExtendingSpec`, `writeNamesExtendingSpec`, `writeNatsExtendingSpec`, `writePackedNodesExtendingSpec`, `writeStrsExtendingSpec`, `writeWideMasksExtendingSpec` | M6 | none (discharges a premise `Prop`) | S |
+| `layered/Layered/Check/WriterFreshSections.lean` | `packedDecodeRoundTripSpec`, `storageTableSpec`, `writeExtraFreshSpec`, `writeHintsFreshSpec`, `writeLevelArgsFreshSpec`, `writeLevelsFreshSpec`, `writeNamesFreshSpec`, `writeNatsFreshSpec`, `writePackedNodesFreshSpec`, `writeStrsFreshSpec`, `writeWideMasksFreshSpec` | M6 | none (discharges a premise `Prop`) | S |
+| `layered/Layered/Session/BlockAddTyped.lean` | `generateNestedFrame` | M3 | none (discharges a premise `Prop`) | S |
+| `layered/Layered/Session/BlockLiterals.lean` | `generateNestedLit` | M3 | none (discharges a premise `Prop`) | S |
 
 ## Wave 2a Handover (`repin-c34cd01426`, pausing before M2 proofs close)
 
@@ -571,15 +582,15 @@ Every remaining `sorry` under `kernel/verification/refinement/{theory,src,layere
 
 ## Modules outside `kernel_sound_assembled`'s import closure
 
-The end theorem's import closure (`Layered.Stateful.{StepSim, DagSim, ModuleImport}`, with `HostBridge` and `Native/*` imported through `Stateful.Query`) has 247 modules. The modules outside it, as both reviewers agreed:
+The end theorem's import closure (`Layered.Stateful.{StepSim, DagSim, ModuleImport}`, with `HostBridge` and `Native/*` imported through `Stateful.Query`) has 394 modules. The modules outside it, as both reviewers agreed:
 
 - **Needed: imported by registered release-audit claims** (`ReleaseAudit/Claims.lean`, `six/Six.lean`; closure of `Check.{Transaction, FootprintConsistent, ParseSoundness, FootprintRustBridge, KernelConsistent}`): 123 modules. Port and count.
 - **Parked: the deferred NDJSON reader** (`audit/root-exclusions.tsv`, and the modules only they import): 54 modules. Not ported until the reader consumer resumes.
 - **Deleted:** `Check.EmptyWitness`, `Check.M4Artifacts` (retired; their registry roots are `versioned` at 114f87a9f1), `Check.CachedSteps`, `Check.SpellingReset` (the lazy context capture the kernel no longer has).
-- **Parked with the NDJSON reader as well:** `Check.EntryPointsSoundness` (imported by `NdjsonCouple` and `NdjsonExport`) and `Check.NdjsonFacts`.
+- **Parked with the NDJSON reader as well:** `Check.EntryPointsSoundness` (imported by `NdjsonCouple` and `NdjsonExport`) and `Check.NdjsonFacts`. The Export record's admission is stated by none of them: the NDJSON export route needs its statement before the reader resumes, without an admission premise about runs.
+- **Wired into the end theorem's closure:** query soundness for `Stateful.Query`'s `query_answer_*_sound`/`query_loop_sim` (`Check.QueryRead`, `Check.QueryRetry` and what they import), and inductive and declaration checking for `Stateful.{Inductive, Declare}` (`Check.InductiveDeclareEntry`, `Check.CheckBlockNested`, `Check.NestedSetSupported`, `Check.QuotientDeclareSound`). Each open sim names the Check theorem it consumes in its "Proof route" docstring.
+  - The wired inductive chain covers session runs only: `inductive_declare_entry_sound`, `GenerateNestedOK` and `NestedPrefixFrame` take an idle, in-memory input (`env.name_map.flat = none`, `views.current = none`, an empty `views.local`), which `Rep` supplies and `RepM` (the packed representation inside module views) does not. `Module.declare_repM_body_sim` and `Module.flush_repM_sim` have no route yet. The route: restate those three statements without the idle hypotheses, generalizing the spelling and context facts they rest on (`CacheTracked`, `SpellingRouteTotal`, `CachedContextOK`) to packed name maps and open views. A transport from a `RepM` call to an idle in-memory one does not hold, since the two differ physically.
 - **Needed, not yet wired into the end theorem** (a gap in the argument, not only the build):
-  - Query soundness for `Stateful.Query`'s `query_answer_*_sound`/`query_loop_sim`: `Check.Query`, `Check.QueryLoop`, `Check.QueryRead`, `Check.QueryReclose`, `Check.QueryRetry`.
-  - Inductive and declaration checking for `Stateful.{Inductive, Declare}` (`inductive_add_typed_ok`, `quotient_declare_sim`; `audit/root-exclusions.tsv` names `InductiveDeclareEntry` as the per-call entry): `Check.CheckBlockNested`, `Check.DeclareDecls`, `Check.GenerateInnerFrame`, `Check.InductiveDeclareEntry`, `Check.NestedDecls`, `Check.NestedSetSupported`, `Check.QuotientName`.
   - Check soundness and the native verifier schema behind the worker certificate (`DeclDerivesCert`) and `HostBridge`: `Check.ArenaShrink`, `Check.BaseTransport`, `Check.CheckLevels`, `Check.DeclsFrame`, `Check.FingerprintSpec`, `Check.FixedSpellings`, `Check.LoadedHolder`, `Check.NameBuilderVerdicts`, `Check.QuoteMotive`, `Check.QuoteSound`, `Check.SchemaClosed`, `Check.StorageBase`, `Check.ThawHolder`, `Check.VerifierRowInterpretation`, `Check.VerifierTelescope`.
   - Module artifacts, the module end statement's exact products and replay, and Row 16's writer decoding, for `Stateful.{Module, ModuleImport}`: nothing in the end theorem's closure consumes `WriterDecodes`' specs or the `Check.Module*` composition yet (70 modules): `Check.DirChecks`, `Check.DirChecksAny`, `Check.M4Framing`, `Check.M4Views`, `Check.ModuleArtifactFrames`, `Check.ModuleArtifactReady`, `Check.ModuleBinds`, `Check.ModuleBlockCaptures`, `Check.ModuleCellPlacement`, `Check.ModuleClosure`, `Check.ModuleCodec`, `Check.ModuleCommit`, `Check.ModuleDeclarationReads`, `Check.ModuleDeclareFacts`, `Check.ModuleDirectImports`, `Check.ModuleDirectory`, `Check.ModuleDirectoryWrites`, `Check.ModuleEncoder`, `Check.ModuleEvidencePlans`, `Check.ModuleFootprint`, `Check.ModuleImportBridge`, `Check.ModuleInstallRows`, `Check.ModuleLevelWrites`, `Check.ModuleLiteralGuard`, `Check.ModuleLocalPlacement`, `Check.ModuleManifest`, `Check.ModuleManifestWrites`, `Check.ModuleNameFrame`, `Check.ModuleNameWrites`, `Check.ModuleNatural`, `Check.ModuleOpen`, `Check.ModuleOwnerJournal`, `Check.ModuleOwnerTrace`, `Check.ModulePacked`, `Check.ModulePayloadPlacement`, `Check.ModulePayloadReads`, `Check.ModulePayloadStore`, `Check.ModulePayloadWrites`, `Check.ModulePrefix`, `Check.ModulePublicationCursor`, `Check.ModuleQuotients`, `Check.ModuleReader`, `Check.ModuleReceiverPlacement`, `Check.ModuleReceiverRows`, `Check.ModuleRegistration`, `Check.ModuleRegistryPlacement`, `Check.ModuleReplayEq`, `Check.ModuleReplayNames`, `Check.ModuleReturns`, `Check.ModuleReturnsAssembly`, `Check.ModuleRuleFuel`, `Check.ModuleRulePayloads`, `Check.ModuleScope`, `Check.ModuleSectionWrites`, `Check.ModuleStructuralPlacement`, `Check.ModuleTableDecode`, `Check.ModuleTableRows`, `Check.ModuleTableWrites`, `Check.ModuleTermFields`, `Check.ModuleTermPlacement`, `Check.ModuleTermReads`, `Check.ModuleTermWrites`, `Check.ModuleUtf8`, `Check.ModuleWireView`, `Check.ModuleWriterAssembly`, `Check.ModuleWriterFields`, `Check.WriterBootstrap`, `Check.WriterExtendingSections`, `Check.WriterFreshSections`, `Check.WriterInputs`.
 - **Session route: superseded and pruned.** The 47 declarations stated over `SessionReach`/`InputReach`/`InputReady`/`ReachData`/`FrameReach`/`ReachAll`/`FinishReady`/`BatchReach`, and the modules that held nothing else (`BlockEntry`, `Inputs`, `ReachBuilders`, `ReachStep`, `FlushJoin`), are deleted. The per-call lemmas kept in `Layered/Session` and the open `Stateful` proof each serves:
@@ -589,6 +600,65 @@ The end theorem's import closure (`Layered.Stateful.{StepSim, DagSim, ModuleImpo
   - `Install`, `DeclareInner`, `Mutual`: `Declare`'s `declare_repM_body_sim`/`declare_repM_sim`.
   - `ReadyRows` (`HolderOK.agree`, `baseHolder_grow`) and `TermsGrow` (`validate_growth`, `check_signature_growth`): `Flush`/`Phys` frames.
   - `Agrees`, `Bridge`, `FootIn`, `FingerprintBridge` (over `Check.FingerprintSpec`): `HostBridge`'s world agreement and `Query`'s answers.
-  - No consumer named yet (each gets one or goes): `BlockAddTyped`, `BlockCheck`, `BlockOk`, `BlockPhys`, `BlockRecord`, `BlockReserved`, `BlockSteps`, `DeclsCut`, `FlushReady`, `FormerSite`, `FormerSiteRuns`, `ReachFlush`, `ReachGrow`, `ReachLocal`, `ReachNames`, `ReachNew`.
+  - Imported by kept modules or by the release audit: `DeclsCut` (by `Check.RawReaders`, `ReadyRows`), `BlockPhys` (by `BlockDeps`), `BlockReserved` (by `NestedFlags`), `BlockOk` (by `BlockLiterals`, `BlockReserved`), and `BlockAddTyped`, `BlockRecord`, `BlockCheck`, `BlockSteps` under `BlockOk`.
+  - `ReachLocal` (`ViewCallOp.run_idle`): `Marks.rep_view_op_idle`. `ReachGrow`: `Marks.rep_phys_level`/`rep_phys_node`. `ReachNames` (`NamesUTF8`): `Marks.rep_phys_strName`/`rep_phys_numName`. `ReachFlush` (`DeclDerivesCert.mono_world`, `envJournaled_of_vals`) and `FlushReady` (`JobOf.*`, `natReservedOK_static`): `Flush`.
 - **Kept:** `Nbe.Sound.WorldAgreesWitness` (satisfiability of the per-call hypothesis bundle `WorldAgreesC`; to be ported and registered as an audit root) and `Check.ConcreteWitnesses`; `Check.M2EnvJournaled` and `Check.JobsReady` (reused by the plan: the environment's journal and job readiness).
 - **Row 16's consumer** is stated in `Stateful.Module`. `snapshot_encode_sim` is restated to the one call the kernel makes (`write_bootstrap`: the registry at `BOOTSTRAP_SOURCE`), and `bootstrap_encode_sim_of_decodes` is its proof route from `WriteBootstrapDecodes` over `repM_writer_inputs`, `repM_bootstrap_views` and `byteBuf_sinkFollows`, with `DirChecks` from the loader's acceptance. So `WriterDecodesAny` (the empty-slice calls are tests) and `encode_dir_checks_extending`/`encode_dir_checks_any` are off the end statement's path; what is owed instead is that a successful `Image.load` over the written bytes gives `loadDirectory … = ok` on them (O1). O1 (`loadDirectory_of_load`) is `LoaderAgrees.load_spec` with the 64-bit premise, but relating `BackingBytes`'s `as_ref` bytes to `flat.observe (flat.packBacking backing)` is blocked on W3 extracting `flat::Mapped` and `observe` (both host axioms today); it must not become a premise. `repM_writer_inputs`/`repM_bootstrap_views` need the representation to carry more than it does (Astra): `RepPacked.baseCoherence`'s `BaseImageOK` lacks `ExtendingBaseWitness`'s loaded image, decode, `DerivedAgree`, `EncoderTablesOK` and arena prefixes; `RepPacked` lacks `HintChainsOK`, `NamesUTF8`, `freeCanon`/`freeUnique` and the `< 2 ^ 31` bounds; and `ImageEncodesInput` does not carry `EncoderTablesOK`/`ExtendingBaseOK` through `from_image_sim`. `ModuleReturnsAssembly`/`ModuleEvidencePlans` target the older `EndStatement.Module` route rather than `DagSim`'s `Model.Module.Dag` and are to be re-examined.
+
+## Premises discharged by theorems
+
+Every zero-argument `Prop` that a statement in `layered/` or `src/LeapRefinement/` takes as a hypothesis, with the theorem that discharges it (generated by `w1-premprops.py`; NDJSON-parked modules excluded). Open theorems are rows of the inventory.
+
+| Prop | Defined in | Uses | Discharging theorem | Status |
+|---|---|---|---|---|
+| `ArcBaseGetMutLaw` | `layered/Layered/Check/ArcLaw.lean` | 23 | `ArcGetMutLaw.base` | proved |
+| `ArcGetMutIsModel` | `src/LeapRefinement/Host/Transfer/Exclusive.lean` | 27 | — | none yet (W3's `Host/Transfer` port) |
+| `ArcGetMutLaw` | `layered/Layered/Check/ArcLaw.lean` | 282 | `arcGetMutLaw` | proved |
+| `AuthorizedEnvCongr` | `layered/Layered/Check/GenerateInnerBasics.lean` | 3 | `authorizedEnvCongr` | open through `nativeMatch_env_congr` |
+| `AuthorizedMono` | `layered/Layered/Check/FreshUniverse.lean` | 10 | `authorizedMono` | proved |
+| `AuthorizedNatReserved` | `layered/Layered/Check/FreshEngine.lean` | 9 | `authorizedNatReserved` | open |
+| `BuiltinsValidateFrame` | `layered/Layered/Check/CheckBlockBasics.lean` | 48 | `builtinsValidateFrame` | proved |
+| `ComputationRulesFrame` | `layered/Layered/Check/GenerateInnerBasics.lean` | 18 | `computationRulesFrame` | open |
+| `EncodeBootstrapLayoutSpec` | `layered/Layered/Check/WriterBootstrap.lean` | 2 | `encodeBootstrapLayoutSpec` | open |
+| `ExtendingWriterDecodes` | `layered/Layered/Check/WriterDecodes.lean` | 1 | `extendingWriterDecodes` | open |
+| `FreshWriterDecodes` | `layered/Layered/Check/WriterDecodes.lean` | 1 | `freshWriterDecodes` | open |
+| `GenerateNestedFrame` | `layered/Layered/Session/BlockAddTyped.lean` | 1 | `generateNestedFrame` | open |
+| `GenerateNestedLit` | `layered/Layered/Session/BlockLiterals.lean` | 2 | `generateNestedLit` | open |
+| `IsOverriddenOrRemovedSpec` | `layered/Layered/Check/WriterExtendingSections.lean` | 5 | `isOverriddenOrRemovedSpec` | open |
+| `MapErrOkLaw` | `layered/Layered/Check/Transaction.lean` | 95 | `mapErrOkLaw` | proved |
+| `NativeAuthorizedFrame` | `layered/Layered/Check/NativeMatches.lean` | 47 | `nativeAuthorizedFrame` | proved |
+| `NestedPrefixFrame` | `layered/Layered/Check/CheckBlockNested.lean` | 2 | `nestedPrefixFrame` | open |
+| `OccurrencesFrame` | `layered/Layered/Check/GenerateNested.lean` | 4 | `occurrencesFrame` | open |
+| `OriginalCtorsFrame` | `layered/Layered/Check/GenerateNested.lean` | 4 | `originalCtorsFrame` | open |
+| `PackedDecodeRoundTripSpec` | `layered/Layered/Check/WriterFreshSections.lean` | 2 | `packedDecodeRoundTripSpec` | open |
+| `PagesTrimLaw` | `layered/Layered/Check/M4Framing.lean` | 9 | `pagesTrimLaw` | open |
+| `RecursorNamesAuthFrame` | `layered/Layered/Check/CheckBlockBasics.lean` | 19 | `recursorNamesAuthFrame` | open |
+| `RecursorNamesFrame` | `layered/Layered/Check/CheckBlockBasics.lean` | 2 | `recursorNamesFrame_of` | proved |
+| `RestoredFrame` | `layered/Layered/Check/GenerateNested.lean` | 4 | `restoredFrame` | open |
+| `SortUnstableByKeyLaw` | `src/LeapRefinement/EndStatement/Statement.lean` | 4 | — | library law (§0) |
+| `SortUnstableByLaw` | `src/LeapRefinement/EndStatement/Statement.lean` | 3 | — | library law (§0) |
+| `SortedLocalEntriesSpec` | `layered/Layered/Check/WriterExtendingSections.lean` | 3 | `sortedLocalEntriesSpec` | open |
+| `StorageTableSpec` | `layered/Layered/Check/WriterFreshSections.lean` | 2 | `storageTableSpec` | open |
+| `VerifierFrame` | `layered/Layered/Check/EngineWorld.lean` | 35 | `verifierFrame` | proved |
+| `WriteDeclsExtendingSpec` | `layered/Layered/Check/WriterExtendingSections.lean` | 1 | `writeDeclsExtendingSpec` | open |
+| `WriteExtraExtendingSpec` | `layered/Layered/Check/WriterExtendingSections.lean` | 1 | `writeExtraExtendingSpec` | open |
+| `WriteExtraFreshSpec` | `layered/Layered/Check/WriterFreshSections.lean` | 1 | `writeExtraFreshSpec` | open |
+| `WriteHintsExtendingSpec` | `layered/Layered/Check/WriterExtendingSections.lean` | 1 | `writeHintsExtendingSpec` | open |
+| `WriteHintsFreshSpec` | `layered/Layered/Check/WriterFreshSections.lean` | 1 | `writeHintsFreshSpec` | open |
+| `WriteLevelArgsExtendingSpec` | `layered/Layered/Check/WriterExtendingSections.lean` | 1 | `writeLevelArgsExtendingSpec` | open |
+| `WriteLevelArgsFreshSpec` | `layered/Layered/Check/WriterFreshSections.lean` | 1 | `writeLevelArgsFreshSpec` | open |
+| `WriteLevelsExtendingSpec` | `layered/Layered/Check/WriterExtendingSections.lean` | 1 | `writeLevelsExtendingSpec` | open |
+| `WriteLevelsFreshSpec` | `layered/Layered/Check/WriterFreshSections.lean` | 1 | `writeLevelsFreshSpec` | open |
+| `WriteNamesExtendingSpec` | `layered/Layered/Check/WriterExtendingSections.lean` | 1 | `writeNamesExtendingSpec` | open |
+| `WriteNamesFreshSpec` | `layered/Layered/Check/WriterFreshSections.lean` | 1 | `writeNamesFreshSpec` | open |
+| `WriteNatsExtendingSpec` | `layered/Layered/Check/WriterExtendingSections.lean` | 1 | `writeNatsExtendingSpec` | open |
+| `WriteNatsFreshSpec` | `layered/Layered/Check/WriterFreshSections.lean` | 1 | `writeNatsFreshSpec` | open |
+| `WritePackedNodesExtendingSpec` | `layered/Layered/Check/WriterExtendingSections.lean` | 1 | `writePackedNodesExtendingSpec` | open |
+| `WritePackedNodesFreshSpec` | `layered/Layered/Check/WriterFreshSections.lean` | 1 | `writePackedNodesFreshSpec` | open |
+| `WriteStrsExtendingSpec` | `layered/Layered/Check/WriterExtendingSections.lean` | 1 | `writeStrsExtendingSpec` | open |
+| `WriteStrsFreshSpec` | `layered/Layered/Check/WriterFreshSections.lean` | 1 | `writeStrsFreshSpec` | open |
+| `WriteWideMasksExtendingSpec` | `layered/Layered/Check/WriterExtendingSections.lean` | 1 | `writeWideMasksExtendingSpec` | open |
+| `WriteWideMasksFreshSpec` | `layered/Layered/Check/WriterFreshSections.lean` | 1 | `writeWideMasksFreshSpec` | open |
+| `WriterDecodesAny` | `layered/Layered/Check/WriterDecodes.lean` | 1 | `writerDecodesAny` | open |
+
+- Owed by the consumer of `Native.Sound.verifier_op_sound` (none in the closure yet): `hDepHead` and `hPredHead`, that the closure's entries for the op's dependencies and for `Nat.pred` denote heads, from `native.Closure.of` and `WorldAgreesC`.

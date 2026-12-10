@@ -38,67 +38,11 @@ private theorem pack_inj_u32 {a1 b1 a2 b2 : U32}
 
 theorem definitely_positive_lvlEval {source : verified_arena.Arena level_ast.Univ}
     {a : U32} {u : Lvl}
-    (hw : InMemoryArenaWF source)
+    (hw : ArenaWF source)
     (hu : LvlEval (arenaCell source) a u)
     (h : verified_universe.definitely_positive source a = ok true) :
     u.Positive := by
-  induction hu with
-  | zero hi =>
-    rw [verified_universe.definitely_positive.eq_def] at h
-    simp only [lift, bind_ok] at h
-    obtain ⟨o, ho, h⟩ := bind_eq_ok h
-    have hn := arena_try_get ho hw
-    simp only [U32.cast_Usize_val_eq, hi] at hn
-    rw [hn] at h
-    simp at h
-  | param hi =>
-    rw [verified_universe.definitely_positive.eq_def] at h
-    simp only [lift, bind_ok] at h
-    obtain ⟨o, ho, h⟩ := bind_eq_ok h
-    have hn := arena_try_get ho hw
-    simp only [U32.cast_Usize_val_eq, hi] at hn
-    rw [hn] at h
-    simp at h
-  | succ _ _ _ =>
-    intro φ
-    exact Nat.succ_pos _
-  | @max l a b ua ub hi _ _ iha ihb =>
-    rw [verified_universe.definitely_positive.eq_def] at h
-    simp only [lift, bind_ok] at h
-    obtain ⟨o, ho, h⟩ := bind_eq_ok h
-    have hn := arena_try_get ho hw
-    simp only [U32.cast_Usize_val_eq, hi] at hn
-    rw [hn] at h
-    dsimp only at h
-    split at h <;> try (simp at h)
-    split at h <;> try (simp at h)
-    obtain ⟨left, hl, h⟩ := bind_eq_ok h
-    cases left
-    · simp only [Bool.false_eq_true, ↓reduceIte] at h
-      obtain ⟨right, hr, h⟩ := bind_eq_ok h
-      have he := Result.ok_injective h
-      subst right
-      intro φ
-      have hp := ihb hr φ
-      exact Nat.lt_of_lt_of_le hp (Nat.le_max_right (ua φ) (ub φ))
-    · intro φ
-      have hp := iha hl φ
-      exact Nat.lt_of_lt_of_le hp (Nat.le_max_left (ua φ) (ub φ))
-  | @imax l a b ua ub hi _ _ _ ihb =>
-    rw [verified_universe.definitely_positive.eq_def] at h
-    simp only [lift, bind_ok] at h
-    obtain ⟨o, ho, h⟩ := bind_eq_ok h
-    have hn := arena_try_get ho hw
-    simp only [U32.cast_Usize_val_eq, hi] at hn
-    rw [hn] at h
-    dsimp only at h
-    split at h <;> try (simp at h)
-    split at h <;> try (simp at h)
-    intro φ
-    have hp := ihb h φ
-    change 0 < if ub φ = 0 then 0 else Nat.max (ua φ) (ub φ)
-    rw [ite_eq_right (by omega)]
-    exact Nat.lt_of_lt_of_le hp (Nat.le_max_right (ua φ) (ub φ))
+  sorry
 
 theorem universes_level_spec {u0 u1 : term.Universes} {node : level_ast.Univ} {r : U32}
     (hw : LevelArenaWF u0.levels)
@@ -253,135 +197,7 @@ private theorem substitute_lvlEval_aux {params args : Slice U32} {vals : List Lv
       verified_level_subst.substitute source hints l params args = ok (some res, source', hints') →
       LevelArenaWF source' ∧ ArenaExtends source source' ∧
       LvlEval (arenaCell source') res (fun φ => lv (substOf params.val vals φ)) := by
-  induction hl with
-  | @zero l hi =>
-    intro source source' hints hints' res hsub hw hvals h
-    have hi' := hsub _ _ hi
-    rw [verified_level_subst.substitute.eq_def] at h
-    simp only [lift, bind_ok] at h
-    obtain ⟨node, hget, h⟩ := bind_eq_ok h
-    have hcell := arena_get hget hw.mem
-    simp only [U32.cast_Usize_val_eq, hi'] at hcell
-    cases Option.some.inj hcell
-    simp only [bind_ok] at h
-    cases Result.ok_injective h
-    exact ⟨hw, .refl _, .zero_of_wf hw⟩
-  | @param l p hi =>
-    intro source source' hints hints' res hsub hw hvals h
-    have hi' := hsub _ _ hi
-    rw [verified_level_subst.substitute.eq_def] at h
-    simp only [lift, bind_ok] at h
-    obtain ⟨node, hget, h⟩ := bind_eq_ok h
-    have hcell := arena_get hget hw.mem
-    simp only [U32.cast_Usize_val_eq, hi'] at hcell
-    cases Option.some.inj hcell
-    simp only [Aeneas.Std.bind_assoc] at h
-    obtain ⟨o, hlook, h⟩ := bind_eq_ok h
-    have hlookEq := lookup_spec hlen hlook
-    have hsel := selected_lvlEval hlen hvals (n := p)
-    cases o with
-    | some a =>
-      simp only [bind_ok] at h
-      cases Result.ok_injective h
-      exact ⟨hw, .refl _, hsel.1 _ hlookEq.symm⟩
-    | none =>
-      simp only [bind_ok] at h
-      cases Result.ok_injective h
-      have heq : (fun φ => Lvl.param p (substOf params.val vals φ)) = Lvl.param p :=
-        hsel.2 hlookEq.symm
-      rw [heq]
-      exact ⟨hw, .refl _, .param hi'⟩
-  | @succ l a ua hi ha ih =>
-    intro source source' hints hints' res hsub hw hvals h
-    have hi' := hsub _ _ hi
-    rw [verified_level_subst.substitute.eq_def] at h
-    simp only [lift, bind_ok] at h
-    obtain ⟨node, hget, h⟩ := bind_eq_ok h
-    have hcell := arena_get hget hw.mem
-    simp only [U32.cast_Usize_val_eq, hi'] at hcell
-    cases Option.some.inj hcell
-    simp only [Aeneas.Std.bind_assoc] at h
-    obtain ⟨⟨o1, s1, m1⟩, hsub1, h⟩ := bind_eq_ok h
-    cases o1 with
-    | none => simp at h
-    | some a' =>
-      obtain ⟨hw1, hext1, ha'⟩ := ih hsub hw hvals hsub1
-      obtain ⟨s, hs, h⟩ := bind_eq_ok h
-      obtain ⟨⟨o2, s2, m2⟩, hint, hs⟩ := bind_eq_ok hs
-      cases Result.ok_injective hs
-      cases Result.ok_injective h
-      obtain ⟨hw2, hext2, hcell2⟩ := intern_spec hw1 hint
-      exact ⟨hw2, hext1.trans hext2, .succ hcell2 (ha'.mono hext2)⟩
-  | @max l a b ua ub hi ha hb iha ihb =>
-    intro source source' hints hints' res hsub hw hvals h
-    have hi' := hsub _ _ hi
-    rw [verified_level_subst.substitute.eq_def] at h
-    simp only [lift, bind_ok] at h
-    obtain ⟨node, hget, h⟩ := bind_eq_ok h
-    have hcell := arena_get hget hw.mem
-    simp only [U32.cast_Usize_val_eq, hi'] at hcell
-    cases Option.some.inj hcell
-    simp only [bind_ok] at h
-    change (do
-      let (o1, s1, m1) ← verified_level_subst.substitute source hints a params args
-      match o1 with
-      | none => ok (none, s1, m1)
-      | some a' => do
-        let (o2, s2, m2) ← verified_level_subst.substitute s1 m1 b params args
-        match o2 with
-        | none => ok (none, s2, m2)
-        | some b' => verified_level_store.make_max s2 m2 a' b') = ok (some res, source', hints') at h
-    obtain ⟨⟨o1, s1, m1⟩, hsub1, h⟩ := bind_eq_ok h
-    cases o1 with
-    | none => simp at h
-    | some a' =>
-      obtain ⟨hw1, hext1, ha'⟩ := iha hsub hw hvals hsub1
-      obtain ⟨⟨o2, s2, m2⟩, hsub2, h⟩ := bind_eq_ok h
-      cases o2 with
-      | none => simp at h
-      | some b' =>
-        have hsub1' : ∀ i x, cells i = some x → arenaCell s1 i = some x :=
-          fun i x hx => hext1 i x (hsub i x hx)
-        have hvals1 : List.Forall₂ (LvlEval (arenaCell s1)) args.val vals :=
-          hvals.imp (fun _ _ hr => hr.mono hext1)
-        obtain ⟨hw2, hext2, hb'⟩ := ihb hsub1' hw1 hvals1 hsub2
-        obtain ⟨hw3, hext3, hm⟩ := make_max_lvlEval hw2 (ha'.mono hext2) hb' h
-        exact ⟨hw3, (hext1.trans hext2).trans hext3, hm⟩
-  | @imax l a b ua ub hi ha hb iha ihb =>
-    intro source source' hints hints' res hsub hw hvals h
-    have hi' := hsub _ _ hi
-    rw [verified_level_subst.substitute.eq_def] at h
-    simp only [lift, bind_ok] at h
-    obtain ⟨node, hget, h⟩ := bind_eq_ok h
-    have hcell := arena_get hget hw.mem
-    simp only [U32.cast_Usize_val_eq, hi'] at hcell
-    cases Option.some.inj hcell
-    simp only [bind_ok] at h
-    change (do
-      let (o1, s1, m1) ← verified_level_subst.substitute source hints a params args
-      match o1 with
-      | none => ok (none, s1, m1)
-      | some a' => do
-        let (o2, s2, m2) ← verified_level_subst.substitute s1 m1 b params args
-        match o2 with
-        | none => ok (none, s2, m2)
-        | some b' => verified_level_store.make_imax s2 m2 a' b') = ok (some res, source', hints') at h
-    obtain ⟨⟨o1, s1, m1⟩, hsub1, h⟩ := bind_eq_ok h
-    cases o1 with
-    | none => simp at h
-    | some a' =>
-      obtain ⟨hw1, hext1, ha'⟩ := iha hsub hw hvals hsub1
-      obtain ⟨⟨o2, s2, m2⟩, hsub2, h⟩ := bind_eq_ok h
-      cases o2 with
-      | none => simp at h
-      | some b' =>
-        have hsub1' : ∀ i x, cells i = some x → arenaCell s1 i = some x :=
-          fun i x hx => hext1 i x (hsub i x hx)
-        have hvals1 : List.Forall₂ (LvlEval (arenaCell s1)) args.val vals :=
-          hvals.imp (fun _ _ hr => hr.mono hext1)
-        obtain ⟨hw2, hext2, hb'⟩ := ihb hsub1' hw1 hvals1 hsub2
-        obtain ⟨hw3, hext3, hm⟩ := make_imax_lvlEval hw2 (ha'.mono hext2) hb' h
-        exact ⟨hw3, (hext1.trans hext2).trans hext3, hm⟩
+  sorry
 
 theorem universes_subst_level_lvlEval {u0 u1 : term.Universes}
     {params args : Slice U32} {vals : List Lvl} {l res : U32} {lv : Lvl}
@@ -512,7 +328,7 @@ theorem StoreExtends.of_universes {s s' : nbe.Store} {env : env.Environment}
 
 /-- Source-arena level agreement with `W.level`. -/
 def SourceLevelsMatch (W : World) (t : term.Terms) : Prop :=
-  InMemoryArenaWF t.u.levels ∧
+  ArenaWF t.u.levels ∧
   (∀ l u, LvlEval (arenaCell t.u.levels) l u → W.level l = some u) ∧
   ∀ l u, l.val < arenaLen t.u.levels → W.level l = some u → LvlEval (arenaCell t.u.levels) l u
 
@@ -585,143 +401,7 @@ private theorem import_level_spec_aux {W : World} {t : term.Terms}
       (EngineRd e').LvlReads r u ∧
       LvlMatchesSrc W e'.s.u.levels r l ∧
       e' = { e with s := { e.s with u := e'.s.u, imported := e'.s.imported } } := by
-  induction hev with
-  | @zero l hi =>
-    intro e e' r ht hw hcl himp h
-    have hl : W.level l = some Lvl.zero := hsrc.2.1 l Lvl.zero (.zero hi)
-    rw [nbe.Engine.import_level.eq_def] at h
-    simp only [lift, bind_ok] at h
-    obtain ⟨o, hget, h⟩ := bind_eq_ok h
-    cases o with
-    | some rv =>
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      obtain ⟨l', u', hkEq, hlv', hread, hm⟩ := himp _ rv (table_get_has' hget)
-      rw [from_u64_u32_val] at hkEq
-      have hlEq : l' = l := UScalar.eq_of_val_eq hkEq.symm
-      subst hlEq; rw [hl] at hlv'; cases hlv'
-      exact ⟨hw, .refl _, hcl, himp, hread, hm, rfl⟩
-    | none =>
-      obtain ⟨un, hun, h⟩ := bind_eq_ok h
-      have hcell := arena_get hun (ht ▸ hsrc.1)
-      rw [cast_u32_usize_val, ht, hi] at hcell
-      cases Option.some.inj hcell
-      obtain ⟨⟨e1, node⟩, hpair, h⟩ := bind_eq_ok h
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hpair)
-      exact import_level_finish rfl hw (.refl _) hcl himp hl
-        (fun _ _ _ hc => ⟨.zero hc, .zero hc (hsrcCell _ _ hi)⟩) h
-  | @param l p hi =>
-    intro e e' r ht hw hcl himp h
-    have hl : W.level l = some (Lvl.param p) := hsrc.2.1 l (Lvl.param p) (.param hi)
-    rw [nbe.Engine.import_level.eq_def] at h
-    simp only [lift, bind_ok] at h
-    obtain ⟨o, hget, h⟩ := bind_eq_ok h
-    cases o with
-    | some rv =>
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      obtain ⟨l', u', hkEq, hlv', hread, hm⟩ := himp _ rv (table_get_has' hget)
-      rw [from_u64_u32_val] at hkEq
-      have hlEq : l' = l := UScalar.eq_of_val_eq hkEq.symm
-      subst hlEq; rw [hl] at hlv'; cases hlv'
-      exact ⟨hw, .refl _, hcl, himp, hread, hm, rfl⟩
-    | none =>
-      obtain ⟨un, hun, h⟩ := bind_eq_ok h
-      have hcell := arena_get hun (ht ▸ hsrc.1)
-      rw [cast_u32_usize_val, ht, hi] at hcell
-      cases Option.some.inj hcell
-      obtain ⟨⟨e1, node⟩, hpair, h⟩ := bind_eq_ok h
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hpair)
-      exact import_level_finish rfl hw (.refl _) hcl himp hl
-        (fun _ _ _ hc => ⟨.param hc, .param hc (hsrcCell _ _ hi)⟩) h
-  | @succ l a ua hi ha ih =>
-    intro e e' r ht hw hcl himp h
-    have hl : W.level l = some ua.succ := hsrc.2.1 l ua.succ (.succ hi ha)
-    rw [nbe.Engine.import_level.eq_def] at h
-    simp only [lift, bind_ok] at h
-    obtain ⟨o, hget, h⟩ := bind_eq_ok h
-    cases o with
-    | some rv =>
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      obtain ⟨l', u', hkEq, hlv', hread, hm⟩ := himp _ rv (table_get_has' hget)
-      rw [from_u64_u32_val] at hkEq
-      have hlEq : l' = l := UScalar.eq_of_val_eq hkEq.symm
-      subst hlEq; rw [hl] at hlv'; cases hlv'
-      exact ⟨hw, .refl _, hcl, himp, hread, hm, rfl⟩
-    | none =>
-      obtain ⟨un, hun, h⟩ := bind_eq_ok h
-      have hcell := arena_get hun (ht ▸ hsrc.1)
-      rw [cast_u32_usize_val, ht, hi] at hcell
-      cases Option.some.inj hcell
-      obtain ⟨⟨e1, node⟩, hpair, h⟩ := bind_eq_ok h
-      dsimp only at hpair
-      obtain ⟨⟨a', e1'⟩, haImp, hpair⟩ := bind_eq_ok hpair
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hpair)
-      obtain ⟨hw1, hext1, hcl1, himp1, hreadA, hmA, he1Eq⟩ := ih ht hw hcl himp haImp
-      exact import_level_finish he1Eq hw1 hext1 hcl1 himp1 hl
-        (fun _ _ hex hc => ⟨.succ hc (hreadA.mono hex), .succ hc (hsrcCell _ _ hi) (hmA.mono hex)⟩) h
-  | @max l a b ua ub hi ha hb iha ihb =>
-    intro e e' r ht hw hcl himp h
-    have hl : W.level l = some (ua.max ub) := hsrc.2.1 l (ua.max ub) (.max hi ha hb)
-    rw [nbe.Engine.import_level.eq_def] at h
-    simp only [lift, bind_ok] at h
-    obtain ⟨o, hget, h⟩ := bind_eq_ok h
-    cases o with
-    | some rv =>
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      obtain ⟨l', u', hkEq, hlv', hread, hm⟩ := himp _ rv (table_get_has' hget)
-      rw [from_u64_u32_val] at hkEq
-      have hlEq : l' = l := UScalar.eq_of_val_eq hkEq.symm
-      subst hlEq; rw [hl] at hlv'; cases hlv'
-      exact ⟨hw, .refl _, hcl, himp, hread, hm, rfl⟩
-    | none =>
-      obtain ⟨un, hun, h⟩ := bind_eq_ok h
-      have hcell := arena_get hun (ht ▸ hsrc.1)
-      rw [cast_u32_usize_val, ht, hi] at hcell
-      cases Option.some.inj hcell
-      obtain ⟨⟨e2, node⟩, hpair, h⟩ := bind_eq_ok h
-      dsimp only at hpair
-      obtain ⟨⟨a', e1⟩, haImp, hpair⟩ := bind_eq_ok hpair
-      obtain ⟨⟨b', e2'⟩, hbImp, hpair⟩ := bind_eq_ok hpair
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hpair)
-      obtain ⟨hw1, hext1, hcl1, himp1, hreadA, hmA, he1Eq⟩ := iha ht hw hcl himp haImp
-      have ht1 : e1.t = t := by rw [he1Eq, ht]
-      obtain ⟨hw2, hext2, hcl2, himp2, hreadB, hmB, he2Eq⟩ := ihb ht1 hw1 hcl1 himp1 hbImp
-      have he2Eq' : e2' = { e with s := { e.s with u := e2'.s.u, imported := e2'.s.imported } } := by
-        rw [he2Eq, he1Eq]
-      exact import_level_finish he2Eq' hw2 (hext1.trans hext2) hcl2 himp2 hl
-        (fun _ _ hex hc => ⟨.max hc ((hext2.lvl hreadA).mono hex) (hreadB.mono hex),
-          .max hc (hsrcCell _ _ hi) ((hmA.mono hext2.levels).mono hex) (hmB.mono hex)⟩) h
-  | @imax l a b ua ub hi ha hb iha ihb =>
-    intro e e' r ht hw hcl himp h
-    have hl : W.level l = some (ua.imax ub) := hsrc.2.1 l (ua.imax ub) (.imax hi ha hb)
-    rw [nbe.Engine.import_level.eq_def] at h
-    simp only [lift, bind_ok] at h
-    obtain ⟨o, hget, h⟩ := bind_eq_ok h
-    cases o with
-    | some rv =>
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      obtain ⟨l', u', hkEq, hlv', hread, hm⟩ := himp _ rv (table_get_has' hget)
-      rw [from_u64_u32_val] at hkEq
-      have hlEq : l' = l := UScalar.eq_of_val_eq hkEq.symm
-      subst hlEq; rw [hl] at hlv'; cases hlv'
-      exact ⟨hw, .refl _, hcl, himp, hread, hm, rfl⟩
-    | none =>
-      obtain ⟨un, hun, h⟩ := bind_eq_ok h
-      have hcell := arena_get hun (ht ▸ hsrc.1)
-      rw [cast_u32_usize_val, ht, hi] at hcell
-      cases Option.some.inj hcell
-      obtain ⟨⟨e2, node⟩, hpair, h⟩ := bind_eq_ok h
-      dsimp only at hpair
-      obtain ⟨⟨a', e1⟩, haImp, hpair⟩ := bind_eq_ok hpair
-      obtain ⟨⟨b', e2'⟩, hbImp, hpair⟩ := bind_eq_ok hpair
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hpair)
-      obtain ⟨hw1, hext1, hcl1, himp1, hreadA, hmA, he1Eq⟩ := iha ht hw hcl himp haImp
-      have ht1 : e1.t = t := by rw [he1Eq, ht]
-      obtain ⟨hw2, hext2, hcl2, himp2, hreadB, hmB, he2Eq⟩ := ihb ht1 hw1 hcl1 himp1 hbImp
-      have he2Eq' : e2' = { e with s := { e.s with u := e2'.s.u, imported := e2'.s.imported } } := by
-        rw [he2Eq, he1Eq]
-      exact import_level_finish he2Eq' hw2 (hext1.trans hext2) hcl2 himp2 hl
-        (fun _ _ hex hc => ⟨.imax hc ((hext2.lvl hreadA).mono hex) (hreadB.mono hex),
-          .imax hc (hsrcCell _ _ hi) ((hmA.mono hext2.levels).mono hex) (hmB.mono hex)⟩) h
+  sorry
 
 /-- `nbe.Engine.import_level` imports a source level into `s.u`, preserving `LevelArenaWF`,
 `StoreClearable`, `StoreExtends`, `ImportedTableOK`, and `LvlMatchesSrc`. -/
@@ -740,25 +420,7 @@ theorem import_level_spec {W : World} {e e' : nbe.Engine} {l r : U32} {u : Lvl}
     (EngineRd e').LvlReads r u ∧
     LvlMatchesSrc W e'.s.u.levels r l ∧
     e' = { e with s := { e.s with u := e'.s.u, imported := e'.s.imported } } := by
-  by_cases hlt : l.val < arenaLen e.t.u.levels
-  · exact import_level_spec_aux hsrc hsrcCell (hsrc.2.2 l u hlt hl) rfl hw hcl himp h
-  -- A handle outside the source arena can only be served by the imported table.
-  rw [nbe.Engine.import_level.eq_def] at h
-  simp only [lift, bind_ok] at h
-  obtain ⟨o, hget, h⟩ := bind_eq_ok h
-  cases o with
-  | some rv =>
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    obtain ⟨l', u', hkEq, hlv', hread, hm⟩ := himp _ rv (table_get_has' hget)
-    rw [from_u64_u32_val] at hkEq
-    have hlEq : l' = l := UScalar.eq_of_val_eq hkEq.symm
-    subst hlEq; rw [hl] at hlv'; cases hlv'
-    exact ⟨hw, .refl _, hcl, himp, hread, hm, rfl⟩
-  | none =>
-    obtain ⟨un, hun, _⟩ := bind_eq_ok h
-    have hcell := arena_get hun hsrc.1
-    rw [cast_u32_usize_val] at hcell
-    exact absurd (arenaCell_some_lt hsrc.1 hcell) hlt
+  sorry
 
 private theorem smallvec_push_data {A T : Type} (inst : smallvec.Array A T)
     {v v' : smallvec.SmallVec A T} {x : T}

@@ -4,12 +4,9 @@ import Layered.Check.PoolGrowth
 import Layered.Check.FlushBatchPrep
 
 /-!
-# M2 `EnvJournaled` Preservation across `with_saved_decls`, `flush`, `install`, and `declare`
+# M2 `EnvJournaled` Preservation across `flush`, `install`, and `declare`
 
-Wires M2's environment undo-journal invariant `EnvJournaled` into the M1 declaration/flush pipeline
-and `with_saved_decls` (`restore_decls`):
-- `with_saved_decls_journaled`: `save_decls` + `restore_decls` preserves `EnvJournaled` while
-  keeping names interned by the inner pass,
+Wires M2's environment undo-journal invariant `EnvJournaled` into the M1 declaration/flush pipeline:
 - `env_name_journaled`: `env.Environment.name` preserves `EnvJournaled`,
 - `finish_journaled`, `submit_jobs_journaled`, `submit_journaled`, `flush_journaled`: batch
   submission and settlement preserve `EnvJournaled`, `NameTablesOK`, `EnvOK`, and term-store
@@ -29,7 +26,7 @@ open Layered.Terms Layered.Nbe Layered.Nbe.Physical
 
 namespace Layered.Check
 
-/-! ### 1. General `EnvJournaled` Congruence and `with_saved_decls` (`restore_decls`) -/
+/-! ### 1. General `EnvJournaled` Congruence -/
 
 /-- `EnvJournaled` depends on `names` and `name_keys` only through `arenaVals`. -/
 theorem EnvJournaled.congr_vals {ev ev' : env.Environment} {snaps : List env.Environment}
@@ -42,32 +39,6 @@ theorem EnvJournaled.congr_vals {ev ev' : env.Environment} {snaps : List env.Env
   unfold EnvJournaled
   rw [hd, hm, hi]
   exact ⟨hjd, hfd, hjn, hfn, hji, hfi, pairwise_snoc_replace hpw hn hk⟩
-
-/-- `parse.Input.with_saved_decls` (`save_decls` + `restore_decls`) preserves `EnvJournaled`:
-`restore_decls` reinstates the saved `decls` map (with its intact undo journal) while keeping the
-inner step's journaled `name_map`, `name_intern`, `names`, and `name_keys`. -/
-theorem with_saved_decls_journaled {T T1 : Type}
-    {inst : core.ops.function.FnOnce T1 parse.Input
-      (core.result.Result T (error_ast.Error error.Diagnostic) × parse.Input)}
-    {inp inp' : parse.Input} {f : T1} {x : T} {snaps : List env.Environment}
-    (hj : EnvJournaled inp.env snaps)
-    (h : parse.Input.with_saved_decls inst inp f = Result.ok (.Ok x, inp'))
-    (hInner : ∀ inp0 inp1,
-      inp0.env.decls = inp.env.decls → inp0.env.checking_cache = inp.env.checking_cache →
-      inp0.env.names = inp.env.names → inp0.env.name_map = inp.env.name_map →
-      inp0.env.name_keys = inp.env.name_keys → inp0.env.name_intern = inp.env.name_intern →
-      EnvJournaled inp0.env snaps →
-      inst.call_once f inp0 = Result.ok (.Ok x, inp1) → EnvJournaled inp1.env snaps) :
-    EnvJournaled inp'.env snaps := by
-  obtain ⟨inp0, inp1, hd0, hc0, hn0, hm0, hk0, hi0, -, -, hcall, hd', -, hn', hm', hk', hi', -, -⟩ :=
-    with_saved_decls_ok h
-  have hj0 : EnvJournaled inp0.env snaps := hj.congr hd0 hm0 hi0 hn0 hk0
-  have hj1 : EnvJournaled inp1.env snaps := hInner inp0 inp1 hd0 hc0 hn0 hm0 hk0 hi0 hj0 hcall
-  obtain ⟨hjd, hfd, -, -, -, -, -⟩ := hj
-  obtain ⟨-, -, hjn, hfn, hji, hfi, hpw⟩ := hj1
-  unfold EnvJournaled
-  rw [hd', hm', hi']
-  exact ⟨hjd, hfd, hjn, hfn, hji, hfi, pairwise_snoc_replace hpw (by rw [hn']) (by rw [hk'])⟩
 
 /-! ### 2. `env.Environment.name` Journal Preservation -/
 
@@ -151,7 +122,7 @@ theorem submit_jobs_journaled
       parse.checkers.run inst f = Result.ok (.Ok h) →
       parse.checkers.Handle.wait h = Result.ok (.Ok res) →
       ∃ b, inst.call_once f () = Result.ok (res, b))
-    (hArcGetMut : ∀ {α : Type} (x : storage.Base α) (o : Option (storage.Base α))
+    (hArcGetMut : ∀ {α : Type} [Leap.EndStatement.ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
       (back : Option (storage.Base α) → storage.Base α),
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
@@ -180,7 +151,7 @@ theorem submit_journaled
       parse.checkers.run inst f = Result.ok (.Ok h) →
       parse.checkers.Handle.wait h = Result.ok (.Ok res) →
       ∃ b, inst.call_once f () = Result.ok (res, b))
-    (hArcGetMut : ∀ {α : Type} (x : storage.Base α) (o : Option (storage.Base α))
+    (hArcGetMut : ∀ {α : Type} [Leap.EndStatement.ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
       (back : Option (storage.Base α) → storage.Base α),
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
@@ -214,7 +185,7 @@ theorem flush_journaled
       parse.checkers.run inst f = Result.ok (.Ok h) →
       parse.checkers.Handle.wait h = Result.ok (.Ok res) →
       ∃ b, inst.call_once f () = Result.ok (res, b))
-    (hArcGetMut : ∀ {α : Type} (x : storage.Base α) (o : Option (storage.Base α))
+    (hArcGetMut : ∀ {α : Type} [Leap.EndStatement.ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
       (back : Option (storage.Base α) → storage.Base α),
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
@@ -272,7 +243,7 @@ theorem input_install_safe_journaled
       parse.checkers.run inst f = Result.ok (.Ok h) →
       parse.checkers.Handle.wait h = Result.ok (.Ok res) →
       ∃ b, inst.call_once f () = Result.ok (res, b))
-    (hArcGetMut : ∀ {α : Type} (x : storage.Base α) (o : Option (storage.Base α))
+    (hArcGetMut : ∀ {α : Type} [Leap.EndStatement.ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
       (back : Option (storage.Base α) → storage.Base α),
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
@@ -657,7 +628,7 @@ theorem declare_safe_ordinary_or_quot_journaled
       parse.checkers.run inst f = Result.ok (.Ok h) →
       parse.checkers.Handle.wait h = Result.ok (.Ok res) →
       ∃ b, inst.call_once f () = Result.ok (res, b))
-    (hArcGetMut : ∀ {α : Type} (x : storage.Base α) (o : Option (storage.Base α))
+    (hArcGetMut : ∀ {α : Type} [Leap.EndStatement.ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
       (back : Option (storage.Base α) → storage.Base α),
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
@@ -711,7 +682,6 @@ theorem declare_safe_ordinary_or_quot_journaled
       rw [hEnvEq]
       exact quotient_declare_journaled hj hq
 
-#print axioms with_saved_decls_journaled
 #print axioms env_name_journaled
 #print axioms finish_journaled
 #print axioms submit_jobs_journaled

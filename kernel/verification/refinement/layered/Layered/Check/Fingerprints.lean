@@ -297,8 +297,8 @@ theorem FingerprintsAgree.of_arenaExtends {inp₁ inp₂ : parse.Input}
     (hL : ArenaExtends inp₁.t.u.levels inp₂.t.u.levels)
     (hK : ArenaExtends inp₁.env.name_keys inp₂.env.name_keys)
     (hwN1 : TermStoreWF inp₁.t.scope) (hwN2 : TermStoreWF inp₂.t.scope)
-    (_hwL1 : InMemoryArenaWF inp₁.t.u.levels) (_hwL2 : InMemoryArenaWF inp₂.t.u.levels)
-    (_hwK1 : InMemoryArenaWF inp₁.env.name_keys) (_hwK2 : InMemoryArenaWF inp₂.env.name_keys)
+    (_hwL1 : ArenaWF inp₁.t.u.levels) (_hwL2 : ArenaWF inp₂.t.u.levels)
+    (_hwK1 : ArenaWF inp₁.env.name_keys) (_hwK2 : ArenaWF inp₂.env.name_keys)
     (hId : ∀ n d, parse.views.Input.declaration_identity inp₁ n = Result.ok (some d) →
       parse.views.Input.declaration_identity inp₂ n = Result.ok (some d)) :
     FingerprintsAgree inp₁ inp₂ := by

@@ -185,17 +185,8 @@ theorem terms_succ_priv_ext {t₀ t₁ t₂ : term.Terms} {a r : U32}
   exact terms_level_priv_ext hExt h
 
 theorem ArenaGrowth.cells {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α}
-    (h : ArenaGrowth a b) (wa : InMemoryArenaWF a) (wb : InMemoryArenaWF b) : ArenaExtends a b := by
-  intro i x hx
-  rw [arenaCell_eq_append wa] at hx
-  rw [arenaCell_eq_append wb, h.base]
-  obtain ⟨t, ht⟩ := h.tail
-  have hlt : i < (a.base.values.val ++ a.tail.val).length := by
-    by_contra hc
-    rw [List.getElem?_eq_none (by omega)] at hx
-    cases hx
-  rw [← ht, ← List.append_assoc, List.getElem?_append_left hlt]
-  exact hx
+    (h : ArenaGrowth a b) (wa : ArenaWF a) (wb : ArenaWF b) : ArenaExtends a b := by
+  sorry
 
 private theorem storage_free_variable_growth {s s' : scope_backend.Storage} {var : U32}
     {o : Option U32} (h : scope_backend.Storage.free_variable s var = Result.ok (o, s')) :

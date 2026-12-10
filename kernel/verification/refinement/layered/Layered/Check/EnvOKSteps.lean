@@ -83,8 +83,8 @@ theorem EnvOK.name (hE : EnvOK t ev ctx rows) {s : Str} {n : U32}
 
 /-- A larger term store keeps the environment invariant. -/
 theorem EnvOK.grow {t' : term.Terms} (hE : EnvOK t ev ctx rows)
-    (hn : TermArenasExtend t.scope t'.scope) (hlw : InMemoryArenaWF t.u.levels)
-    (hlw' : InMemoryArenaWF t'.u.levels) (hl : ArenaExtends t.u.levels t'.u.levels) :
+    (hn : TermArenasExtend t.scope t'.scope) (hlw : ArenaWF t.u.levels)
+    (hlw' : ArenaWF t'.u.levels) (hl : ArenaExtends t.u.levels t'.u.levels) :
     EnvOK t' ev ctx rows := by
   sorry
 

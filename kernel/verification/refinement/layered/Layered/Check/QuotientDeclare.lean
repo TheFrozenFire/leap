@@ -46,7 +46,7 @@ theorem validate_quotient_safe {t t' : term.Terms} {ev : env.Environment} {ctx :
 
 /-- An occupied cell of an in-memory arena is what indexing it returns. -/
 theorem arena_index_of_cell {α : Type} [Leap.EndStatement.ArenaRecord α] {a : verified_arena.Arena α} {i : Usize} {x : α}
-    (hw : InMemoryArenaWF a) (h : arenaCell a i.val = some x) :
+    (hw : ArenaWF a) (h : arenaCell a i.val = some x) :
     verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a i = Result.ok x := by
   sorry
 

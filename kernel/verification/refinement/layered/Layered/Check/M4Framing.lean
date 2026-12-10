@@ -405,7 +405,7 @@ theorem DeclRowOK.mono {t t' : term.Terms} {ev ev' : env.Environment} {d : env.D
     (hxN : TermArenasExtend t.scope t'.scope)
     (hLenL : arenaLen t.u.levels ≤ arenaLen t'.u.levels)
     (hxNm : ArenaExtends ev.names ev'.names)
-    (hwf : InMemoryArenaWF ev.names) (hwf' : InMemoryArenaWF ev'.names) :
+    (hwf : ArenaWF ev.names) (hwf' : ArenaWF ev'.names) :
     DeclRowOK t' ev' d := by
   obtain ⟨hty, hval, hrhs, hres, hctor, hresSafe, hlt, hquot⟩ := h
   have hTc : ∀ {e}, TermClosed t e → TermClosed t' e := fun h => termClosed_mono h hxN
@@ -2361,7 +2361,7 @@ theorem name_key_spec (inp : parse.Input) (n : U32) :
     parse.Input.name_key inp n = env.Environment.name_key inp.env n := rfl
 
 private theorem arena_index_cell {α : Type} [Leap.EndStatement.ArenaRecord α] {a : verified_arena.Arena α} {i : U32} {v : α}
-    (hwf : InMemoryArenaWF a)
+    (hwf : ArenaWF a)
     (h : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a (UScalar.cast .Usize i) = Result.ok v) :
     arenaCell a i.val = some v := by
   unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record verified_arena.Arena.get at h
@@ -2388,7 +2388,7 @@ private theorem arena_index_cell {α : Type} [Leap.EndStatement.ArenaRecord α] 
 
 /-- `parse.Input.name_text` is pure and returns the exact cell in `inp.env.names`. -/
 theorem name_text_spec {inp : parse.Input} {n : U32} {s : Str}
-    (hwf : InMemoryArenaWF inp.env.names)
+    (hwf : ArenaWF inp.env.names)
     (h : parse.Input.name_text inp n = Result.ok s) :
     arenaCell inp.env.names n.val = some s := by
   unfold parse.Input.name_text env.Environment.impl.names at h
@@ -2416,7 +2416,7 @@ theorem name_count_spec {inp : parse.Input} {k : Usize}
 
 /-- `parse.Input.get_level` is pure and returns the exact cell in `inp.t.u.levels`. -/
 theorem get_level_spec {inp : parse.Input} {l : U32} {u : level_ast.Univ}
-    (hwf : InMemoryArenaWF inp.t.u.levels)
+    (hwf : ArenaWF inp.t.u.levels)
     (h : parse.Input.get_level inp l = Result.ok u) :
     arenaCell inp.t.u.levels l.val = some u := by
   unfold parse.Input.get_level at h
@@ -2573,6 +2573,9 @@ def PagesTrimLaw : Prop :=
     storage.page_cache.Pages.trim p budget = Result.ok p' →
     ∀ i : Usize, storage.page_cache.Pages.get p' i = storage.page_cache.Pages.get p i
 
+
+theorem pagesTrimLaw : PagesTrimLaw := by
+  sorry
 /-- Two `storage.Base T` values are identical except possibly for trimmed packed page caches that
 agree on every `Pages.get` lookup. -/
 def BasePagesAgree {T : Type} (b b' : storage.Base T) : Prop :=

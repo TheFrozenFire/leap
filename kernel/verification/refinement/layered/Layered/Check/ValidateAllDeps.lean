@@ -111,12 +111,46 @@ theorem validate_rules_deps {n0 : U32} {iter1 : std.collections.hash.set.IntoIte
           MarksBelow input (termLen a) → MarksBelow inp' (termLen a) := by
   sorry
 
+private theorem RawTermDenotes.child_raw' {nodes : Nat → Option expr_ast.Node} {e c : U32} {x : expr_ast.Node}
+    {raw : RawTerm} (h : RawTermDenotes nodes e raw) (hx : nodes e.val = some x) (hc : c ∈ nodeChildren x) :
+    ∃ rc, RawTermDenotes nodes c rc := by
+  cases h with
+  | app hn h1 h2 | lam hn h1 h2 | pi hn h1 h2 =>
+    rw [hn] at hx; cases hx
+    simp only [nodeChildren, List.mem_cons, List.not_mem_nil, or_false] at hc
+    rcases hc with rfl | rfl
+    exacts [⟨_, h1⟩, ⟨_, h2⟩]
+  | letE hn h1 h2 h3 =>
+    rw [hn] at hx; cases hx
+    simp only [nodeChildren, List.mem_cons, List.not_mem_nil, or_false] at hc
+    rcases hc with rfl | rfl | rfl
+    exacts [⟨_, h1⟩, ⟨_, h2⟩, ⟨_, h3⟩]
+  | proj hn h1 =>
+    rw [hn] at hx; cases hx
+    simp only [nodeChildren, List.mem_cons, List.not_mem_nil, or_false] at hc
+    subst hc; exact ⟨_, h1⟩
+  | _ => rename_i hn; rw [hn] at hx; cases hx; simp [nodeChildren] at hc
+
 /-- A constant named below a node of a smaller arena, in a larger one, is named below it in the smaller
 one when the node decodes there. -/
 theorem constReach_back {nb na : scope_backend.Storage} (hx : TermArenasExtend nb na) :
     ∀ {c n : U32}, ConstReach (termCell na) c n → ∀ {rc : RawTerm}, RawTermDenotes (termCell nb) c rc →
       ConstReach (termCell nb) c n := by
-  sorry
+  intro c n h
+  induction h with
+  | here hn hm =>
+    intro raw hr
+    obtain ⟨y, hy⟩ : ∃ y, termCell nb _ = some y := by cases hr <;> exact ⟨_, ‹_›⟩
+    rw [hx.cells _ _ hy] at hn
+    cases hn
+    exact .here hy hm
+  | child hn hc _ ih =>
+    intro raw hr
+    obtain ⟨y, hy⟩ : ∃ y, termCell nb _ = some y := by cases hr <;> exact ⟨_, ‹_›⟩
+    rw [hx.cells _ _ hy] at hn
+    cases hn
+    obtain ⟨rc, hrc⟩ := RawTermDenotes.child_raw' hr hy hc
+    exact .child hy hc (ih hrc)
 
 /-- The dependency table in use stays closed when the node arena grows and every declared constant stays
 declared. -/

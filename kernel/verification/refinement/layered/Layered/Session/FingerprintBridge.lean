@@ -32,14 +32,14 @@ theorem seed_eq : declaration.identical.SEED = ⟨BitVec.ofNat 128 specFpSeed⟩
   apply UScalar.eq_of_val_eq
   rw [seed_val, ofNat128_val seed_lt]
 
-theorem name_key_cell {ev : env.Environment} (hwf : InMemoryArenaWF ev.name_keys) {n : U32} {k : env.NameKey}
+theorem name_key_cell {ev : env.Environment} (hwf : ArenaWF ev.name_keys) {n : U32} {k : env.NameKey}
     (h : env.Environment.name_key ev n = Result.ok k) : arenaCell ev.name_keys n.val = some k := by
   unfold env.Environment.name_key at h
   simp only [lift, bind_ok] at h
   have := arena_index_cell hwf h
   rwa [cast_usize_val] at this
 
-theorem nameFp_spec {ev : env.Environment} (hwf : InMemoryArenaWF ev.name_keys) {n : U32} {h : U128}
+theorem nameFp_spec {ev : env.Environment} (hwf : ArenaWF ev.name_keys) {n : U32} {h : U128}
     (hn : NameFp ev n h) : SpecFpName (arenaCell ev.name_keys) n h.val := by
   induction hn with
   | root hk habs =>
@@ -60,14 +60,14 @@ theorem nameFp_spec {ev : env.Environment} (hwf : InMemoryArenaWF ev.name_keys) 
       ofNat128_val seed_lt]
     exact .num (name_key_cell hwf hk) ih
 
-theorem level_cell {t : term.Terms} (hwf : InMemoryArenaWF t.u.levels) {l : U32} {x : level_ast.Univ}
+theorem level_cell {t : term.Terms} (hwf : ArenaWF t.u.levels) {l : U32} {x : level_ast.Univ}
     (h : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record t.u.levels (UScalar.cast .Usize l) = Result.ok x) :
     arenaCell t.u.levels l.val = some x := by
   have := arena_index_cell hwf h
   rwa [cast_usize_val] at this
 
-theorem levelFp_spec {t : term.Terms} {ev : env.Environment} (hwfL : InMemoryArenaWF t.u.levels)
-    (hwfK : InMemoryArenaWF ev.name_keys) {l : U32} {h : U128} (hl : LevelFp t ev l h) :
+theorem levelFp_spec {t : term.Terms} {ev : env.Environment} (hwfL : ArenaWF t.u.levels)
+    (hwfK : ArenaWF ev.name_keys) {l : U32} {h : U128} (hl : LevelFp t ev l h) :
     SpecFpLevel (arenaCell ev.name_keys) (arenaCell t.u.levels) l h.val := by
   induction hl with
   | zero hx habs =>
@@ -98,8 +98,8 @@ theorem levelFp_spec {t : term.Terms} {ev : env.Environment} (hwfL : InMemoryAre
       ofNat128_val (specFpAbsorb_lt _ _), ofNat128_val seed_lt]
     exact .imax (level_cell hwfL hx) iha ihb
 
-theorem constArgsFp_spec {t : term.Terms} {ev : env.Environment} (hwfL : InMemoryArenaWF t.u.levels)
-    (hwfK : InMemoryArenaWF ev.name_keys) {L : List U32} {h0 h : U128} (hc : ConstArgsFp t ev L h0 h) :
+theorem constArgsFp_spec {t : term.Terms} {ev : env.Environment} (hwfL : ArenaWF t.u.levels)
+    (hwfK : ArenaWF ev.name_keys) {L : List U32} {h0 h : U128} (hc : ConstArgsFp t ev L h0 h) :
     ∃ hls, List.Forall₂ (SpecFpLevel (arenaCell ev.name_keys) (arenaCell t.u.levels)) L hls ∧
       h.val = hls.foldl specFpAbsorbWide h0.val := by
   induction hc with
@@ -158,8 +158,8 @@ theorem strOfString_bytes {s : String} {x : Str} (h : StdModel.strOfString s = R
 
 /-- An expression's exact structural fingerprint is its independent one at the input's cells. -/
 theorem exprFp_spec {inp : parse.Input} {k : Nat} (hv : ViewsIdle inp k)
-    (hwfN : TermStoreWF inp.t.scope) (hwfL : InMemoryArenaWF inp.t.u.levels)
-    (hwfK : InMemoryArenaWF inp.env.name_keys) {e : U32} {h : U128} (he : ExprFp inp e h) :
+    (hwfN : TermStoreWF inp.t.scope) (hwfL : ArenaWF inp.t.u.levels)
+    (hwfK : ArenaWF inp.env.name_keys) {e : U32} {h : U128} (he : ExprFp inp e h) :
     SpecFpExpr inp e h.val := by
   induction he with
   | @bound _ idx _ hx habs =>
@@ -245,8 +245,8 @@ theorem exprFp_spec {inp : parse.Input} {k : Nat} (hv : ViewsIdle inp k)
 /-- A fingerprint `fingerprint_of` returns from a valid cache on an idle input is the end statement's fingerprint of the
 expression at that input. -/
 theorem fingerprint_of_preInput {inp inp' : parse.Input} {k : Nat} (hv : ViewsIdle inp k)
-    (hwfN : TermStoreWF inp.t.scope) (hwfL : InMemoryArenaWF inp.t.u.levels)
-    (hwfK : InMemoryArenaWF inp.env.name_keys) (valid : FingerprintsValidFor inp inp.fingerprints) {e : U32}
+    (hwfN : TermStoreWF inp.t.scope) (hwfL : ArenaWF inp.t.u.levels)
+    (hwfK : ArenaWF inp.env.name_keys) (valid : FingerprintsValidFor inp inp.fingerprints) {e : U32}
     {r : core.result.Result U128 (error_ast.Error error.Diagnostic)}
     (h : declaration.identical.fingerprint_of inp e = Result.ok (r, inp')) :
     ∀ fp, r = .Ok fp → preInputFingerprint inp e fp := fun fp hr =>

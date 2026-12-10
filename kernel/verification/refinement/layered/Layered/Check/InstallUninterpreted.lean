@@ -72,7 +72,7 @@ theorem install_uninterpreted_eq {inp inp' : parse.Input} {d : env.Decl} {value 
 
 /-- `validate` accepts a row with a reserved name only when it is safe. -/
 theorem validate_reserved_row {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context} {d : env.Decl}
-    (hw : InMemoryArenaWF ev.names) (hv : builtins.validate t ev ctx d = Result.ok (.Ok (), t')) :
+    (hw : ArenaWF ev.names) (hv : builtins.validate t ev ctx d = Result.ok (.Ok (), t')) :
     ∀ text, arenaCell ev.names d.name.val = some text → text ∈ reservedTexts →
       d.unsafe_ = false ∧ d.«partial» = false := by
   sorry
@@ -209,7 +209,7 @@ theorem check_uninterpreted_expr_sp {self self' : parse.Input}
 with an interned name, is checked closed and validated against the input's term store and environment,
 which the checks keep; the members are then inserted. -/
 theorem mutual_check_loop_ok {t0 : term.Terms} {env0 : env.Environment}
-    (hok : StoreOK t0.u.levels t0.scope) (hw : InMemoryArenaWF env0.names)
+    (hok : StoreOK t0.u.levels t0.scope) (hw : ArenaWF env0.names)
     (decls : alloc.vec.Vec (env.Decl × U32)) (names : alloc.vec.Vec U32) (scope : alloc.vec.Vec (U32 × Usize))
     (hdecl : ∀ p ∈ decls.val, (∃ hints, p.1.kind = .Definition p.2 hints) ∧ p.1.name.val < arenaLen env0.names) :
     ∀ (self : parse.Input) (iter : core.slice.iter.Iter (env.Decl × U32)) res,

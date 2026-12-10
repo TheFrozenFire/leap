@@ -153,7 +153,7 @@ private theorem worldExtends_staticWorld_dead
 
 /-- The native operation of a slot reads its name cell: two environments with the same cell there agree on it. -/
 theorem staticWorld_natOp_of_cell {t0 t1 : term.Terms} {ev0 ev1 : env.Environment} {ctx0 ctx1 : synthetic.Context}
-    {kn0 kn1 : nbe.Known} {n : U32} (hwf0 : InMemoryArenaWF ev0.names) (hwf1 : InMemoryArenaWF ev1.names)
+    {kn0 kn1 : nbe.Known} {n : U32} (hwf0 : ArenaWF ev0.names) (hwf1 : ArenaWF ev1.names)
     (hcn : arenaCell ev1.names n.val = arenaCell ev0.names n.val) :
     (staticWorld t1 ev1 ctx1 kn1).natOp n = (staticWorld t0 ev0 ctx0 kn0).natOp n := by
   have hIdxN : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record ev1.names (UScalar.cast .Usize n) =

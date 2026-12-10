@@ -1,4 +1,8 @@
 import Layered.Stateful.Rep
+import Layered.Stateful.CallFrames
+import Layered.Stateful.Reframe
+import Layered.Session.CoreCalls
+import Layered.Check.PoolRelease
 
 /-!
 # Milestone 2 transaction, builder, and cache physical frames (`stateful-layer-rep.md`, `stateful-layer-frame.md`)
@@ -22,6 +26,11 @@ open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Check Layered.Sim Layered.Session
 
 namespace Layered.Stateful
+
+/-- `reframe` with the `Denotes*`, `ExprFp`, and `List.Forall₂` transfer lemmas. -/
+macro "reframe_rep " h:term " with " "[" fs:term,* "]" : tactic =>
+  `(tactic| reframe $h using [@DenotesRow.mono, @DenotesSig.mono, @DenotesRule.mono, @DenotesKind.mono,
+    @DenotesTerm.mono, @DenotesLevel.mono, @DenotesName.mono, @ExprFp.mono, @List.Forall₂.imp] with [$fs,*])
 
 /-! ### `IndexIdle` across `IndexMap.{begin, commit, rollback}` -/
 
@@ -326,7 +335,25 @@ theorem rep_phys_level {s s' : parse.Input} {rows : U32 → Option env.Decl}
     RepPhysFailed s' rows ∧ ArenasExtend s s' ∧ s'.env = s.env ∧
     res.val < arenaLen s'.t.u.levels ∧
     (RepPhys s rows → RepPhys s' rows) := by
-  sorry
+  obtain ⟨t', ht, rfl, hsc, hbk⟩ := input_level_frame hcall
+  obtain ⟨hpo, hnm, hpre, hlt⟩ := terms_level_phys_frame hp.terms hp.termNames hu ht
+  obtain ⟨u', rfl⟩ : ∃ u', t' = { s.t with u := u' } := by
+    unfold term.Terms.level at ht
+    obtain ⟨⟨i, u'⟩, -, ht⟩ := Leap.Refinement.Fixpoint.bind_eq_ok ht
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective ht)
+    exact ⟨u', rfl⟩
+  have hlen : arenaLen s.t.u.levels ≤ arenaLen u'.levels := by
+    rw [← arenaVals_length hp.terms.levels.mem, ← arenaVals_length hpo.levels.mem]
+    exact hpre.levels.length_le
+  have hun : InputUnpacked { s with t := { s.t with u := u' } } :=
+    InputUnpacked.of_backing hp.unpacked ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ hbk
+  have hul : Unleased { s with t := { s.t with u := u' } } :=
+    Unleased.of_backing hp.unleased ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ hbk
+  have hpf : RepPhysFailed { s with t := { s.t with u := u' } } rows := by
+    reframe hp using [@Nat.lt_of_lt_of_le] with [hpo, hnm, hun, hul, hlen]
+  have hext := arenasExtend_of_prefix_wf hp hpf hpre ⟨List.prefix_refl _, List.prefix_refl _⟩
+  refine ⟨hpf, hext, rfl, hlt, fun hr => ?_⟩
+  reframe hr using [@Nat.lt_of_lt_of_le] with [hpf, hlen]
 
 /-- `node` preserves `RepPhysFailed`/`RepPhys` and grows `s.t` monotonically. -/
 theorem rep_phys_node {s s' : parse.Input} {rows : U32 → Option env.Decl}
@@ -336,7 +363,30 @@ theorem rep_phys_node {s s' : parse.Input} {rows : U32 → Option env.Decl}
     RepPhysFailed s' rows ∧ ArenasExtend s s' ∧ s'.env = s.env ∧
     res.val < termLen s'.t.scope ∧
     (RepPhys s rows → RepPhys s' rows) := by
-  sorry
+  obtain ⟨t', ht, rfl, hu', hbk⟩ := input_node_frame hcall
+  obtain ⟨hpo, hnm, hpre, hlt⟩ := terms_node_phys_frame hp.terms hp.termNames hnd ht
+  obtain ⟨-, hx, -, -⟩ := terms_node_store_ok hp.terms.store ht
+  obtain ⟨sc, rfl⟩ : ∃ sc, t' = { s.t with scope := sc } := by
+    unfold term.Terms.node at ht
+    obtain ⟨⟨o, sc⟩, -, ht⟩ := Leap.Refinement.Fixpoint.bind_eq_ok ht
+    obtain ⟨_, _, ht⟩ := Leap.Refinement.Fixpoint.bind_eq_ok ht
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective ht)
+    exact ⟨sc, rfl⟩
+  have hlen : termLen s.t.scope ≤ termLen sc :=
+    termLen_le_of_prefix hp.terms.store.terms.store hpo.store.terms.store hpre
+  have hcells : ∀ i x, termCell s.t.scope i = some x → termCell sc i = some x := hx.cells
+  have hun : InputUnpacked { s with t := { s.t with scope := sc } } :=
+    InputUnpacked.of_backing hp.unpacked ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ hbk
+  have hul : Unleased { s with t := { s.t with scope := sc } } :=
+    Unleased.of_backing hp.unleased ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ hbk
+  have hfb : sc.hints.packed = none ∧ sc.base_len = 0#usize := by
+    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hpk, hbl, -⟩ := hbk
+    exact ⟨hpk.trans hp.freshBase.1, hbl.trans hp.freshBase.2⟩
+  have hpf : RepPhysFailed { s with t := { s.t with scope := sc } } rows := by
+    reframe hp using [@Nat.lt_of_lt_of_le, @RawTermDenotes.mono] with [hpo, hnm, hun, hul, hlen, hcells, hfb]
+  have hext := arenasExtend_of_prefix_wf hp hpf hpre ⟨List.prefix_refl _, List.prefix_refl _⟩
+  refine ⟨hpf, hext, rfl, hlt, fun hr => ?_⟩
+  reframe hr using [@Nat.lt_of_lt_of_le, @RawTermDenotes.mono] with [hpf, hlen, hcells]
 
 /-! ### Cache maintenance and non-poisoning refused-query frames -/
 
@@ -393,14 +443,74 @@ theorem rep_phys_releaseMem {s s' : parse.Input} {g : RepGhost}
     (hp : RepPhys s g.rows) (hc : RepCaches s g)
     (hcall : parse.Input.release_checking_memory s = .ok (.Ok (), s')) :
     RepPhys s' g.rows ∧ RepCaches s' g ∧ ArenasExtend s s' := by
-  sorry
+  unfold parse.Input.release_checking_memory at hcall
+  obtain ⟨r, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases r with
+  | Err e => cases (Prod.mk.inj (Result.ok_injective hcall)).1
+  | Ok u =>
+    simp only at hcall
+    obtain ⟨b, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    split at hcall
+    · obtain ⟨i, hi, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+      obtain ⟨s1, hs1, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      have hfr := Layered.Session.release_loop_frame s 0#usize i hi
+      have hu : InputUnpacked i := by
+        have h0 : InputUnpacked { i with stores := s.stores } := by rw [hfr]; exact hp.core.unpacked
+        exact h0
+      obtain rfl : i = s1 := (trim_decoded_pages_unpacked arcGetMutLaw hu hs1).symm
+      have hp0 : RepPhys { i with stores := s.stores } g.rows := by rw [hfr]; exact hp
+      have hc0 : RepCaches { i with stores := s.stores } g := by rw [hfr]; exact hc
+      have hFpa : FingerprintsAgree { i with stores := s.stores } i :=
+        ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
+         fun n d hd => by rw [declaration_identity_congr n rfl rfl rfl rfl]; exact hd⟩
+      have hrel := release_loop_pool hi
+      obtain ⟨cached, pkg, base, pool, -, entry, lit, fps, cst⟩ := hc0
+      refine ⟨?_, ⟨?_, ?_, ?_, fun st hst => ?_, fun st hst => ?_, ?_, ?_, ?_, ?_⟩, ?_⟩
+      · reframe_rep hp0 with [ArenasExtend.refl i, hFpa]
+      · reframe_rep cached with [ArenasExtend.refl i, hFpa]
+      · reframe_rep pkg with [ArenasExtend.refl i, hFpa]
+      · reframe_rep base with [ArenasExtend.refl i, hFpa]
+      · have h0 := PoolReleased.entries hrel pool st hst
+        reframe_rep h0 with [ArenasExtend.refl i, hFpa]
+      · obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hst
+        obtain ⟨old, -, run⟩ := hrel.2 k _ (List.getElem?_eq_getElem hk)
+        exact storePhysOK_release_values run
+      · reframe_rep entry with [ArenasExtend.refl i, hFpa]
+      · reframe_rep lit with [ArenasExtend.refl i, hFpa]
+      · reframe_rep fps with [ArenasExtend.refl i, hFpa]
+      · reframe_rep cst with [ArenasExtend.refl i, hFpa]
+      · have h0 : ArenasExtend { i with stores := s.stores } i := ArenasExtend.refl i
+        rw [hfr] at h0
+        exact h0
+    · obtain ⟨_, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+      cases (Prod.mk.inj (Result.ok_injective hcall)).1
 
 /-- `take_large_checking_release` only resets `large_checking_release`, preserving `Rep` and `RepFailed`. -/
 theorem rep_take_large_checking_release {s s' : parse.Input} {k : Model.K} {g : RepGhost}
     {ctr : Nat} {b : Bool}
     (hcall : parse.Input.take_large_checking_release s = .ok (b, s')) :
     (Rep s k g ctr → Rep s' k g ctr) ∧ (RepFailed s k g ctr → RepFailed s' k g ctr) := by
-  sorry
+  unfold parse.Input.take_large_checking_release core.mem.take Bool.Insts.CoreDefaultDefault at hcall
+  simp only [core.default.DefaultBool.default, bind_ok] at hcall
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+  have hFpa : FingerprintsAgree s { s with large_checking_release := false } :=
+    ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
+     fun n d hd => by rw [declaration_identity_congr n rfl rfl rfl rfl]; exact hd⟩
+  constructor
+  · rintro ⟨h1, h2, h3, h4, h5, h6, h7⟩
+    refine ⟨h1, h2, ?_, ?_, ?_, ?_, ?_⟩
+    · reframe_rep h3 with [ArenasExtend.refl s, hFpa]
+    · reframe_rep h4 with [ArenasExtend.refl s, hFpa]
+    · reframe_rep h5 with [ArenasExtend.refl s, hFpa]
+    · reframe_rep h6 with [ArenasExtend.refl s, hFpa]
+    · reframe_rep h7 with [ArenasExtend.refl s, hFpa]
+  · rintro ⟨h1, h2, h3, h4, h5, h6⟩
+    refine ⟨h1, h2, ?_, ?_, ?_, ?_⟩
+    · reframe_rep h3 with [ArenasExtend.refl s, hFpa]
+    · reframe_rep h4 with [ArenasExtend.refl s, hFpa]
+    · reframe_rep h5 with [ArenasExtend.refl s, hFpa]
+    · reframe_rep h6 with [ArenasExtend.refl s, hFpa]
 
 /-- Non-poisoning refused query physical frame (`stateful-layer-frame.md` §3.2 payoff 1):
 updating `s.t` to `t'` satisfying `TermsPhysOK t' ∧ TermNamesIn t' s.env.names ∧ TermsPrefix s.t t'`
@@ -499,10 +609,11 @@ theorem rollback_deps_restores_undo {s : parse.Input} {deps' : node_memo.NodeMem
   sorry
 
 /-- Rollback helper 3 (`parse.views.ModuleViews.rollback`): under `ViewsIdle` at depth
-`rest.length + 1`, rolling back to `m.cp.views` restores `ViewsIdle` at depth `rest.length`. -/
+`rest.length + 1`, rolling back to a mark saved with no view current restores `ViewsIdle` at depth
+`rest.length`. -/
 theorem rollback_views_idle {s : parse.Input} {t' : term.Terms} {e' : env.Environment}
     {mv' : parse.views.ModuleViews} {m : SavedMark} {n : Nat}
-    (hv : ViewsIdle s (n + 1))
+    (hv : ViewsIdle s (n + 1)) (hcur : m.cp.views.current = none)
     (hcall : parse.views.ModuleViews.rollback s.views t' e' m.cp.views = .ok mv') :
     ViewsIdle { s with views := mv' } n := by
   sorry

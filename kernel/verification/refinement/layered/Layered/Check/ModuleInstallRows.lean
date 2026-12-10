@@ -268,14 +268,14 @@ private theorem mutual_check_rows {decls : alloc.vec.Vec (env.Decl × U32)}
             (SPCapture.of_sp (SPOnly.trans (by assumption) (by assumption)))
           obtain ⟨_, _, _, _, _, nextAt⟩ := frame
           refine ⟨?_, ?_, ?_, ?_, rfl, rfl, rfl, rfl⟩
-          · simpa only ([] : List _) using congrArg parse.Input.env nextAt
-          · simpa only ([] : List _) using congrArg parse.Input.views nextAt
+          · simpa only [] using congrArg parse.Input.env nextAt
+          · simpa only [] using congrArg parse.Input.views nextAt
           · have termFrame := congrArg parse.Input.t nextAt
             simp only [] at termFrame
             simp only []
             rw [← termFrame]
             exact builtins_validate_definition_eq defKind (by assumption)
-          · simpa only ([] : List _) using congrArg queuedWork nextAt
+          · simpa only [] using congrArg queuedWork nextAt
         obtain ⟨sameEnv, sameViews, sameTerms, sameWork, declsEq, namesEq, scopeEq, iterEq⟩ := same
         have nextRows : EnvRows next.env prior := sameEnv.symm ▸ rows
         simp only [declsEq, namesEq, scopeEq, iterEq] at call
@@ -805,11 +805,11 @@ theorem select_all_keeps_view_fields {views after : parse.views.ModuleViews}
     split at call
     · simp only [lift, bind_ok] at call
       cases Result.ok_injective call
-      exact ⟨by simpa only ([] : List _) using congrArg moduleViewFields kept.1,
-        by simpa only ([] : List _) using congrArg dependencyViews kept.1, kept.2⟩
+      exact ⟨by simpa only [] using congrArg moduleViewFields kept.1,
+        by simpa only [] using congrArg dependencyViews kept.1, kept.2⟩
     · cases Result.ok_injective call
-      exact ⟨by simpa only ([] : List _) using congrArg moduleViewFields kept.1,
-        by simpa only ([] : List _) using congrArg dependencyViews kept.1, kept.2⟩
+      exact ⟨by simpa only [] using congrArg moduleViewFields kept.1,
+        by simpa only [] using congrArg dependencyViews kept.1, kept.2⟩
 
 theorem select_all_keeps_owner_state {before after : parse.views.ModuleViews}
     {terms : term.Terms} {environment : env.Environment}

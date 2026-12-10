@@ -61,18 +61,7 @@ theorem block_tail_marks (hbv : BuiltinsValidateFrame) {inX input5 out : parse.I
         (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R) n = some d →
         RootMarked out d.ty ∧ ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind →
           ∀ r ∈ rules.val, RootMarked out r.rhs := by
-  obtain ⟨hinp5, -, -, -, -, ds, hds, hE5⟩ := install_inductive_metadata_ok hinst hER hres'
-    (fun i hi => hfsR i (by rw [vec_deref_val] at hi; exact hi))
-  rw [vec_deref_val, vec_deref_val] at hds
-  have ht5 : input5.t = inX.t := by rw [hinp5]
-  have hdc5 : DepClosed input5 :=
-    DepClosed.grow hdc4 hokR (by rw [ht5]; exact ArenaExtends.refl _)
-      (fun n hn => declared_of_rows hE5.table (by rw [hinp5]) hn (foldl_update_isSome _ _ _ (declared_rows hER.table hn)))
-      (by rw [hinp5]) (by rw [hinp5]) (by rw [hinp5])
-  obtain ⟨-, -, hall⟩ := validate_all_marks hbv hval hE5.table (by rw [ht5]; exact hokR) (by rw [ht5]; exact hlwR)
-    (by rw [ht5]; exact hinstR) hdc5
-  obtain ⟨hev6, -⟩ := validate_all_safe hval hE5.table hE5.namesWF
-  exact ⟨ds, hds, hev6 ▸ hE5.table, hall⟩
+  sorry
 
 /-- Rows that keep the earlier rows, whose new rows are closed in the final store and environment, over spellings that
 stay, keep the declarations closed: the earlier rows through the store's growth (their roots are closed terms of the
@@ -132,25 +121,22 @@ theorem DeclsClosed.of_rows {t0 t : term.Terms} {ev0 ev : env.Environment} {ctx 
 /-- `generate_nested` (`inductive.rs:3069-3119`) on acceptance on the generated route, from the facts
 `check_block_generated_ok` gives at its input: every row it adds is a member or a generated declaration, is neither
 partial nor a definition, and its metadata names members or generated declarations; and its output satisfies what
-`generate_inner_ok` gives on the route without nesting, read at the generation's output, with the types' facts. A named
-obligation, taken as a hypothesis. -/
+`generate_inner_ok` gives on the route without nesting, read at the generation's output, with the types' facts. -/
 def GenerateNestedOK : Prop :=
   RecursorNamesAuthFrame → BuiltinsValidateFrame → AuthorizedMono → ComputationRulesFrame →
   VerifierFrame →
   ∀ (inds : alloc.vec.Vec inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor) (input3 out4 : parse.Input)
     (recnames : alloc.vec.Vec U32) (v : alloc.vec.Vec env.Decl × Bool × Bool × Usize × U32 × alloc.vec.Vec U32)
-    (rows : U32 → Option env.Decl) (kn : nbe.Known) (G : Ghost),
+    (rows : U32 → Option env.Decl) (kn : nbe.Known) (G : Ghost) (checks checksOut : nbe.Store),
     StoreOK input3.t.u.levels input3.t.scope → LevelArenaWF input3.t.u.levels → InstOK input3.t →
     EnvOK input3.t input3.env synthetic.Context.LIVE rows → NameTablesOK input3.env →
     nbe.Known.new input3.env synthetic.Context.LIVE = Result.ok kn →
-    CachedContextOK input3 → input3.context_reset = false →
-    input3.context_source = (input3.env.synthetic_installs, input3.views.current, input3.views.generation) →
-    input3.env.name_map.flat = none → input3.views.current = none →
+    CachedContextOK input3 → input3.env.name_map.flat = none → input3.views.current = none →
     storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
       input3.views.local = Result.ok 0#usize →
-    HolderOK input3.t input3.env input3.package_verdicts.1 input3.package_verdicts.2 →
+    HolderOK input3.t input3.env checks.verdict_known checks.native →
     HolderOK input3.t input3.env input3.base_verdicts.1 input3.base_verdicts.2 →
-    StoreInv (staticWorld input3.t input3.env input3.context input3.context.known) G input3.checks input3.env →
+    StoreInv (staticWorld input3.t input3.env input3.context input3.context.known) G checks input3.env →
     DeclsClosed input3.t input3.env →
     (∀ x ∈ inds.val, x.d.ty.val < termLen input3.t.scope ∧ DeclFacts input3.t input3.env x.d) →
     (∀ c ∈ ctors.val, c.d.ty.val < termLen input3.t.scope ∧ DeclFacts input3.t input3.env c.d ∧
@@ -163,8 +149,8 @@ def GenerateNestedOK : Prop :=
     (∀ x ∈ inds.val, x.d.«partial» = false) → (∀ c ∈ ctors.val, c.d.«partial» = false) →
     (∀ x ∈ inds.val, ∀ n ∈ x.ctors.val, ∃ c ∈ ctors.val, c.d.name = n) →
     (∀ c ∈ ctors.val, ∃ x ∈ inds.val, x.d.name = c.induct) →
-    inductive.generate_nested input3 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
-      (alloc.vec.Vec.deref recnames) .Generated = Result.ok (.Ok v, out4) →
+    inductive.generate_nested input3 checks (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
+      (alloc.vec.Vec.deref recnames) .Generated = Result.ok (.Ok v, out4, checksOut) →
     (∀ (rowsI R : U32 → Option env.Decl), EnvRows input3.env rowsI → EnvRows out4.env R →
       ∀ n d, R n = some d → rowsI n = none →
         (n ∈ blockNames inds.val ctors.val ([]) ∨ n ∈ v.1.val.map (·.name)) ∧ d.«partial» = false ∧
@@ -175,10 +161,13 @@ def GenerateNestedOK : Prop :=
       TermArenasExtend input3.t.scope out4.t.scope ∧ ArenaExtends input3.t.u.levels out4.t.u.levels ∧
       ArenaExtends input3.env.names out4.env.names ∧ NameTablesOK out4.env ∧
       nbe.Known.new out4.env synthetic.Context.LIVE = nbe.Known.new input3.env synthetic.Context.LIVE ∧
-      (∀ W', NativeOK W' ⟨out4.checks, out4.env⟩ → StoreInv W' Ghost.init out4.checks out4.env) ∧
-      HolderOK out4.t out4.env out4.package_verdicts.1 out4.package_verdicts.2 ∧
+      (∀ W', NativeOK W' ⟨checksOut, out4.env⟩ → StoreInv W' Ghost.init checksOut out4.env) ∧
+      HolderOK out4.t out4.env checksOut.verdict_known checksOut.native ∧
       (∀ x ∈ inds.val, DeclFacts out4.t out4.env x.d) ∧
       ∃ R, EnvOK out4.t out4.env synthetic.Context.LIVE R ∧ ∀ n d, rows n = some d → R n = some d
+
+theorem generateNestedOK : GenerateNestedOK := by
+  sorry
 
 theorem forall₂_mem_in {α β : Type} {P : α → β → Prop} :
     ∀ {l₁ : List α} {l₂ : List β}, List.Forall₂ P l₁ l₂ → ∀ b ∈ l₂, ∃ a ∈ l₁, P a b

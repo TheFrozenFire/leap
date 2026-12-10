@@ -556,6 +556,9 @@ def WritePackedNodesFreshSpec : Prop :=
             scope_backend.Storage.free_bound_lookup input.t.scope e = Result.ok (some f) →
             (i, f.val) ∈ fbPairs)
 
+
+theorem writePackedNodesFreshSpec : WritePackedNodesFreshSpec := by
+  sorry
 /-- Fresh `write_extra`: writes `EXTRA` with 2 `u32` words per `extra` arena entry. -/
 def WriteExtraFreshSpec : Prop :=
   ∀ {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
@@ -573,6 +576,9 @@ def WriteExtraFreshSpec : Prop :=
           arenaCell input.t.scope.extra i = some pair →
           (ws.drop (2 * i)).take 2 = pair.val
 
+
+theorem writeExtraFreshSpec : WriteExtraFreshSpec := by
+  sorry
 /-- Fresh `write_level_args`: writes `LEVEL_ARGS` with 1 `u32` word per `level_args` entry. -/
 def WriteLevelArgsFreshSpec : Prop :=
   ∀ {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
@@ -590,6 +596,9 @@ def WriteLevelArgsFreshSpec : Prop :=
           arenaCell input.t.scope.level_args i = some w →
           ws[i]'hi = w
 
+
+theorem writeLevelArgsFreshSpec : WriteLevelArgsFreshSpec := by
+  sorry
 /-- Fresh `write_wide_masks`: writes `WIDE_MASKS` with 1 `u64` word per `wide_masks` entry. -/
 def WriteWideMasksFreshSpec : Prop :=
   ∀ {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
@@ -607,6 +616,9 @@ def WriteWideMasksFreshSpec : Prop :=
           arenaCell input.t.scope.wide_masks i = some w →
           ws[i]'hi = w
 
+
+theorem writeWideMasksFreshSpec : WriteWideMasksFreshSpec := by
+  sorry
 /-- Fresh `write_nats`: writes `NATS` (3 `u32` words per entry) and extends `pool` so every
 written record decodes back to `arenaCell input.t.scope.nats i` under any image containing `pool`. -/
 def WriteNatsFreshSpec : Prop :=
@@ -631,6 +643,9 @@ def WriteNatsFreshSpec : Prop :=
             arenaCell input.t.scope.nats i = some n →
             decodeNat b dir i = some n.val
 
+
+theorem writeNatsFreshSpec : WriteNatsFreshSpec := by
+  sorry
 /-- Fresh `write_strs`: writes `STRS` (3 `u32` words per entry) and extends `pool` so every
 written record decodes back to `arenaCell input.t.scope.strs i` under any image containing `pool`. -/
 def WriteStrsFreshSpec : Prop :=
@@ -655,6 +670,9 @@ def WriteStrsFreshSpec : Prop :=
             arenaCell input.t.scope.strs i = some s →
             decodeStr b dir i = some s
 
+
+theorem writeStrsFreshSpec : WriteStrsFreshSpec := by
+  sorry
 /-- Pure record-level round-trip for `decodeNode` and `decodeMeta` (independent of any writer loop):
 when an image's 7 term sections and `FREE_BOUNDS` match `input.t.scope`, every node decodes to
 `nodeView (termCell input.t.scope i)` and every metadata record agrees with `MetadataAgrees`. -/
@@ -705,6 +723,9 @@ def PackedDecodeRoundTripSpec : Prop :=
       (termList input.t.scope).map (·.bind nodeView) = nodes.toList.map some ∧
       MetadataAgrees ⟨keys, display, levels, nodes, metadata, decls, count, reg⟩
 
+
+theorem packedDecodeRoundTripSpec : PackedDecodeRoundTripSpec := by
+  sorry
 /-- Fresh `write_levels`: writes `LEVELS` (3 `u32` words per entry) and returns `level_hashes`
 matching `levelHash ∘ levelView`, with `decodeLevel` reading back `levelView`. -/
 def WriteLevelsFreshSpec : Prop :=
@@ -731,6 +752,9 @@ def WriteLevelsFreshSpec : Prop :=
             arenaCell input.t.u.levels i = some u →
             decodeLevel b dir i = some (levelView u)
 
+
+theorem writeLevelsFreshSpec : WriteLevelsFreshSpec := by
+  sorry
 /-- Fresh `write_names`: writes `NAMES` (8 `u32` words per entry), extends `pool`, and returns
 `(name_hashes, display_hashes)` matching `keyHash`/`strHash`, with `decodeName`/`decodeDisplay`
 reading back `keyView`/`displayView`. -/
@@ -768,6 +792,9 @@ def WriteNamesFreshSpec : Prop :=
             arenaCell input.env.names i = some s → displayView s = some ds →
             decodeDisplay b dir i = some ds)
 
+
+theorem writeNamesFreshSpec : WriteNamesFreshSpec := by
+  sorry
 /-- Generic `storage.table` spec (reused for `LEVEL_TABLE`, `NAME_TABLE`, and `DISPLAY_TABLE` in
 both the fresh and extending branches): produces a linear-probing table obeying `TableSlotsOK`. -/
 def StorageTableSpec : Prop :=
@@ -775,6 +802,9 @@ def StorageTableSpec : Prop :=
     storage.table hashes = Result.ok tbl →
     TableSlotsOK (tbl.val.map (·.val)) (hashes.val.map (·.val))
 
+
+theorem storageTableSpec : StorageTableSpec := by
+  sorry
 /-- Fresh `write_hints_fresh`: writes `HINTS` and `HINT_TABLE` satisfying `BaseHintTableOK` and
 `IndexIntegrity`'s `hintIds` validity clause. -/
 def WriteHintsFreshSpec : Prop :=
@@ -810,6 +840,9 @@ def WriteHintsFreshSpec : Prop :=
           ∃ ids, hintIds b dir = some ids ∧
             ∀ id ∈ ids, ∃ n, V.nodes[id]? = some n ∧ (hintKey V.nodes.size V.keys.size n).isSome
 
+
+theorem writeHintsFreshSpec : WriteHintsFreshSpec := by
+  sorry
 /-! ### 3. Proved assembly of `FreshWriterDecodes` from the section specs -/
 
 theorem arena_cells_of_uncached {T : Type} [Leap.EndStatement.ArenaRecord T] {a : verified_arena.Arena T}

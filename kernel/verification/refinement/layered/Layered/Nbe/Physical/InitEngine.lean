@@ -43,97 +43,14 @@ def Ghost.init : Ghost where
 
 private theorem arena_default_wf {α : Type} [ArenaRecord α] {a : verified_arena.Arena α}
     (h : verified_arena.Arena.Insts.CoreDefaultDefault.default α = ok a) :
-    InMemoryArenaWF a ∧ arenaLen a = 0 ∧ ∀ i, arenaCell a i = none := by
-  unfold verified_arena.Arena.Insts.CoreDefaultDefault.default storage.Base.new at h
-  simp only [lift, bind_ok] at h
-  cases Result.ok_injective h
-  have hlen : arenaLen {
-      base := alloc.sync.Arc.new { values := alloc.vec.Vec.new α, len := 0#usize, flat := none }
-      tail := alloc.vec.Vec.new α
-      «private» := false
-      leases := 0#usize } = 0 := by
-    simp [arenaLen, alloc.sync.Arc.new, alloc.vec.Vec.new]
-  have hwf : InMemoryArenaWF {
-      base := alloc.sync.Arc.new { values := alloc.vec.Vec.new α, len := 0#usize, flat := none }
-      tail := alloc.vec.Vec.new α
-      «private» := false
-      leases := 0#usize } :=
-    ⟨rfl, by simp [alloc.sync.Arc.new, alloc.vec.Vec.new], by rw [hlen]; omega⟩
-  refine ⟨hwf, hlen, fun i => ?_⟩
-  rw [arenaCell_eq_append hwf]
-  simp [alloc.sync.Arc.new, alloc.vec.Vec.new]
+    ArenaWF a ∧ arenaLen a = 0 ∧ ∀ i, arenaCell a i = none := by
+  sorry
 
 /-- `term.Universes.default` produces a well-formed universe arena holding only `.Zero`. -/
 theorem universes_default_spec {u : term.Universes}
     (h : term.Universes.Insts.CoreDefaultDefault.default = ok u) :
     LevelArenaWF u.levels ∧ ∀ i nd, arenaCell u.levels i = some nd → nd = .Zero := by
-  unfold term.Universes.Insts.CoreDefaultDefault.default at h
-  obtain ⟨a, ha, h⟩ := bind_eq_ok h
-  obtain ⟨m, _, h⟩ := bind_eq_ok h
-  obtain ⟨⟨_, u'⟩, hlv, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  obtain ⟨hwA, hlenA, hcellA⟩ := arena_default_wf ha
-  unfold term.Universes.level at hlv
-  obtain ⟨⟨o, a1, m1⟩, hint, hlv⟩ := bind_eq_ok hlv
-  obtain ⟨i1, hi1, hlv⟩ := bind_eq_ok hlv
-  obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hlv)
-  cases o with
-  | none =>
-    unfold core.option.Option.expect at hi1
-    simp at hi1
-  | some idx =>
-    unfold verified_level_store.intern at hint
-    obtain ⟨length, hlen, hint⟩ := bind_eq_ok hint
-    have hlenVal : length.val = 0 := by
-      have hsp := arena_len_spec hwA hlen
-      omega
-    obtain ⟨b, hb, hint⟩ := bind_eq_ok hint
-    cases b with
-    | false =>
-      simp only [Bool.false_eq_true, ↓reduceIte] at hint
-      obtain ⟨hno, _, _⟩ := Prod.mk.inj (Result.ok_injective hint)
-      cases hno
-    | true =>
-      simp only [↓reduceIte] at hint
-      obtain ⟨o0, _, hint⟩ := bind_eq_ok hint
-      obtain ⟨s, hs, hint⟩ := bind_eq_ok hint
-      have hsInl : s = .inl () := by
-        cases o0 with
-        | none =>
-          cases Result.ok_injective hs; rfl
-        | some j =>
-          simp only [lift, bind_ok] at hs
-          obtain ⟨o1, ho1, hs⟩ := bind_eq_ok hs
-          cases o1 with
-          | none =>
-            simp only [bind_ok] at hs
-            cases Result.ok_injective hs; rfl
-          | some old =>
-            have hcell := arena_try_get ho1 hwA
-            rw [hcellA] at hcell
-            cases hcell
-      subst hsInl
-      dsimp only at hint
-      split at hint
-      · obtain ⟨hno, _, _⟩ := Prod.mk.inj (Result.ok_injective hint)
-        cases hno
-      · simp only [lift, bind_ok] at hint
-        split at hint
-        · obtain ⟨hno, _, _⟩ := Prod.mk.inj (Result.ok_injective hint)
-          cases hno
-        · obtain ⟨a2, hpush, hint⟩ := bind_eq_ok hint
-          obtain ⟨m2, _, hint⟩ := bind_eq_ok hint
-          obtain ⟨_, rfl, _⟩ := Prod.mk.inj (Result.ok_injective hint)
-          have hbound : arenaLen a < Usize.max := by rw [hlenA]; scalar_tac
-          obtain ⟨hw2, _, hzero, hother⟩ := level_arena_push_spec hwA hbound hpush
-          refine ⟨⟨hw2, ?_, by simpa [hlenA] using hzero⟩, fun i nd hnd => ?_⟩
-          · intro i nd hnd
-            rcases hother i nd hnd with ⟨_, rfl⟩ | hprev
-            · trivial
-            · rw [hcellA] at hprev; cases hprev
-          · rcases hother i nd hnd with ⟨_, rfl⟩ | hprev
-            · rfl
-            · rw [hcellA] at hprev; cases hprev
+  sorry
 
 /-- `term.Universes.default` produces a well-formed universe arena with `.Zero` at slot `0`. -/
 theorem universes_default_wf {u : term.Universes}

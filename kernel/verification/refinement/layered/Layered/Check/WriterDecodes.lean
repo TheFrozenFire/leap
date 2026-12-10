@@ -1214,6 +1214,9 @@ def FreshWriterDecodes : Prop :=
       EncoderTablesOK (bytesOfL (abs w).bytes) d V ∧
       WriterRowsWith input reg V.rows
 
+
+theorem freshWriterDecodes : FreshWriterDecodes := by
+  sorry
 /-- Branch-level specification of `encodeBody` for `base_img = some baseImg` (extending branch) over
 any `bootstrap` slice and expected `reg : Option RegistryProjection`. -/
 def ExtendingWriterDecodes : Prop :=
@@ -1249,6 +1252,9 @@ def ExtendingWriterDecodes : Prop :=
       EncoderTablesOK (bytesOfL (abs w).bytes) d V ∧
       WriterRowsWith input reg V.rows
 
+
+theorem extendingWriterDecodes : ExtendingWriterDecodes := by
+  sorry
 /-- Top-level empty-registry encoder theorem covering BOTH fresh and extending branches, universally
 quantified over all `PtrEqReplies`, carrying `EncoderTablesOK` inductively for repeated restaging. -/
 def WriterDecodesAny : Prop :=
@@ -1269,6 +1275,9 @@ def WriterDecodesAny : Prop :=
       EncoderTablesOK (bytesOfL (abs w).bytes) d V ∧
       WriterRows input V.rows
 
+
+theorem writerDecodesAny : WriterDecodesAny := by
+  sorry
 /-- Top-level `snapshot::write_bootstrap` pipeline theorem (`encode_bootstrap_registry` followed by
 `encodeReply r` at `snapshot.BOOTSTRAP_SOURCE`), covering BOTH fresh and extending branches,
 universally quantified over all `PtrEqReplies`, carrying `EncoderTablesOK` inductively. -/

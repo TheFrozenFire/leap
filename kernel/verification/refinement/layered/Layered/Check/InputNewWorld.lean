@@ -17,7 +17,7 @@ namespace Layered.Check
 
 private theorem arena_default_wf' {α : Type} [Leap.EndStatement.ArenaRecord α] {a : verified_arena.Arena α}
     (h : verified_arena.Arena.Insts.CoreDefaultDefault.default α = Result.ok a) :
-    InMemoryArenaWF a ∧ Leap.EndStatement.arenaLen a = 0 ∧
+    ArenaWF a ∧ Leap.EndStatement.arenaLen a = 0 ∧
       ∀ i, Leap.EndStatement.arenaCell a i = none := by
   sorry
 

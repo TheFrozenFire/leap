@@ -189,7 +189,7 @@ displaying `Nat` has no parameters and constructors displaying `Nat.zero` and `N
 theorem block_families_validated {inds : List inductive.Ind} {ils : List U32} {dsMeta : List env.Decl}
     {base : U32 → Option env.Decl} {ev : env.Environment} {recursive reflexive : Bool} {res : U32}
     (hMeta : List.Forall₂ (MetaRow recursive reflexive 0#usize res) (inds.zip ils) dsMeta)
-    (hils : ils.length = inds.length) (hw : InMemoryArenaWF ev.names)
+    (hils : ils.length = inds.length) (hw : ArenaWF ev.names)
     (hval : ∀ n ∈ inds.map (·.d.name), ∃ d,
       dsMeta.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) base n =
         some d ∧ ∃ (t t' : term.Terms) (ctx : synthetic.Context), builtins.validate t ev ctx d = Result.ok (.Ok (), t')) :

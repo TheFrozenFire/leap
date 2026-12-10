@@ -1,4 +1,5 @@
 import Layered.Stateful.Inductive
+import LeapRefinement.Terms.ArenaWF
 import Layered.Stateful.Flush
 import Layered.Check.WriterDecodes
 import Model.Module.Dag
@@ -48,6 +49,7 @@ in `Kernel.Funs`:
 namespace Layered.Stateful
 
 open Aeneas Aeneas.Std Kernel Leap.EndStatement Layered.Sim Layered.Check
+open Leap.Refinement.Terms (FlatBaseOK)
   Layered.Session
 
 /-! ### 1. M6 ABI decoding helpers -/
@@ -223,23 +225,9 @@ structure DenotesModuleArg (s : parse.Input) (raw : parse.artifact.Module)
 
 /-! ### 2. Relation extensions (`RepPacked`, `RepViews`, `RepM`, `RepMFailed`, `RepFrozen`) -/
 
-/-- Flat-backed `storage.Base T` well-formedness (`storage.rs`, `storage/page_cache.rs`):
-materialized values fit within `b.len`, any flat prefix/sealed bounds are ordered, and every
-paged prefix index decodes cleanly via `inst.decode` and agrees with `storage.Base.get`. -/
-structure FlatBaseOK {T : Type} (inst : storage.PageRecord T) (b : storage.Base T) : Prop where
-  valuesLe : b.values.val.length ≤ b.len.val
-  flatOK : ∀ fl, b.flat = some fl →
-    fl.prefix_len.val ≤ fl.sealed_len.val ∧
-    fl.sealed_len.val ≤ b.len.val ∧
-    ∀ pg, fl.pages = some pg →
-      pg.cache.len.val = fl.prefix_len.val ∧
-      ∀ i : Usize, i.val < fl.prefix_len.val →
-        ∃ v, inst.decode pg.cache.image i = .ok v ∧
-          storage.Base.get inst b i = .ok (some v)
-
 /-- Flat-backed `storage.Map K V` well-formedness (`storage.rs`, `storage/producer.rs`):
 when a flat backing `fa` is present, its entry base satisfies `FlatBaseOK`, its keys are distinct,
-and unshadowed lookups agree with `fa.entries`. -/
+unshadowed lookups agree with `fa.entries`, and every lookup returns. -/
 structure FlatMapOK {K V : Type} (inst : storage.PageRecord (K × V))
     (lookup : storage.Map K V → K → Result (Option V)) (m : storage.Map K V) : Prop where
   flatOK : ∀ fa, m.flat = some fa →
@@ -253,6 +241,7 @@ structure FlatMapOK {K V : Type} (inst : storage.PageRecord (K × V))
         KernelModel.FiniteMap.lookup m.«local».contents k = none →
         KernelModel.FiniteMap.lookup m.removed.contents k = none →
         lookup m k = .ok (some v))
+  total : ∀ k, ∃ o, lookup m k = .ok o
 
 /-- Mapped `OwnerMap` well-formedness (`storage/packed.rs`): lookups through any mapped base
 succeed cleanly for every name handle. -/
@@ -270,7 +259,7 @@ def HintIndexOK (h : scope_backend.TermHints) (sc : scope_backend.Storage)
     hi.names.val ≤ arenaLen names ∧
     hi.image.sections.val.length = 20
 
-/-- Flat-aware name-table invariant replacing `NameKeysOK` (which requires `InMemoryArenaWF` /
+/-- Flat-aware name-table invariant replacing `NameKeysOK` (which requires `ArenaWF` /
 `base.flat = none`) inside `RepPacked`: `names` and `name_keys` have equal length with root `0`,
 all display strings are valid UTF-8, and `name_map` / `name_intern` invert `names` / `name_keys`
 through `arenaCell` (valid for both `flat = none` and `flat = some _`). -/
@@ -290,7 +279,7 @@ structure PackedNameKeysOK (ev : env.Environment) : Prop where
     lookupStrU32 ev.name_map nm = .ok (some idx) →
     idx.val < arenaLen ev.names ∧ arenaCell ev.names idx.val = some nm
 
-/-- Flat-aware terms/levels invariant replacing `TermsPhysOK` (which requires `InMemoryArenaWF` /
+/-- Flat-aware terms/levels invariant replacing `TermsPhysOK` (which requires `ArenaWF` /
 `base.flat = none`) inside `RepPacked`: `u.levels` has root `.Zero` and valid level references,
 every packed term cell `< termLen t.scope` decodes cleanly, and every string literal in
 `t.scope.strs` is valid UTF-8 (`snapshot/decode.rs:132`). -/
@@ -411,7 +400,7 @@ structure BaseImageOK (img : flat.Image) (s : parse.Input) : Prop where
     (∃ di, storage.packed.DenseIndex.new img flat.DECL_INDEX = .ok di)
 
 /-- Packed / flat-backed physical invariant generalizing `InputUnpacked` (`stateful-layer-m6.md`
-§5.1): uses flat-aware `PackedNameKeysOK` and `PackedTermsPhysOK` (no `InMemoryArenaWF` /
+§5.1): uses flat-aware `PackedNameKeysOK` and `PackedTermsPhysOK` (no `ArenaWF` /
 `base.flat = none` restriction), covers flat-backed `storage::Base` across all 10 storage arenas,
 flat-backed `storage::Map` across `u.map`, `name_map`, `name_intern`, and `decls`, single-base-
 image coherence (`SingleBaseImage` + `BaseImageOK`), `OwnerMapOK`, and `HintIndexOK`. -/

@@ -384,8 +384,8 @@ def RecursorNamesFrame : Prop :=
 def RecGood (ev : env.Environment) (rn : U32) : Prop :=
   rn.val < arenaLen ev.names ∧ ∀ text, arenaCell ev.names rn.val = some text → text ∉ reservedTexts
 
-theorem RecGood.mono {ev ev' : env.Environment} {rn : U32} (h : RecGood ev rn) (hw : InMemoryArenaWF ev.names)
-    (hw' : InMemoryArenaWF ev'.names) (hx : ArenaExtends ev.names ev'.names) : RecGood ev' rn := by
+theorem RecGood.mono {ev ev' : env.Environment} {rn : U32} (h : RecGood ev rn) (hw : ArenaWF ev.names)
+    (hw' : ArenaWF ev'.names) (hx : ArenaExtends ev.names ev'.names) : RecGood ev' rn := by
   obtain ⟨hlt, hs⟩ := h
   refine ⟨Nat.lt_of_lt_of_le hlt (arenaLen_le_of_extends hw hw' hx), fun text hc => ?_⟩
   obtain ⟨x, hx0⟩ := arenaCell_of_lt hw hlt
@@ -530,6 +530,9 @@ def RecursorNamesAuthFrame : Prop :=
       (∀ m d, rs m = some d → rs' m = some d) →
       NativeMatch t inp.env synthetic.Context.LIVE m →
       NativeMatch t' inp'.env synthetic.Context.LIVE m
+
+theorem recursorNamesAuthFrame : RecursorNamesAuthFrame := by
+  sorry
 
 /-- `inductive::reserved_recursor_names` keeps the lookups of the known texts. -/
 theorem reserved_recursor_names_texts {inp inp' : parse.Input} {names : Slice U32} {recnames : alloc.vec.Vec U32}

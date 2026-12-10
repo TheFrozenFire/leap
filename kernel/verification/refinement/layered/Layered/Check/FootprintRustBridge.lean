@@ -538,9 +538,6 @@ private theorem declare_flush_step_sound
       (back : Option (storage.Base α) → storage.Base α),
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
-    (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
-        Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {S₁ S₂ : RustRawState} {inpMid : parse.Input} {rows : U32 → Option env.Decl}
     {sig : declaration.Signature} {k : env.Kind} {value : Option U32} {thm fp : Bool}
     {occNew : Occurrence}
@@ -625,7 +622,7 @@ private theorem declare_flush_step_sound
       rw [hJbMid, List.mem_singleton] at hj
       rw [hj]
   obtain ⟨_, _, hJobs2, hPend2, hPb2, frame⟩ :=
-    flush_owner_frame hPool hArcGetMut hMapErrOk hokMid hlwMid hinstMid hntMid.flush hEMid hflush
+    flush_owner_frame hPool hArcGetMut hokMid hlwMid hinstMid hntMid.flush hEMid hflush
   have hCtx2 := frame.context
   have hVw2 := frame.views
   have hGen2 := frame.generations
@@ -661,8 +658,8 @@ private theorem declare_flush_step_sound
   have hCertPost : DeclDerivesCert S₂.toRawState.W dRow value thm := by
     have cert := certs _ (hJbMid ▸ List.mem_cons_self)
     simpa only [RustRawState.toRawState, hCtx2] using cert
-  obtain ⟨mode, deps, flag⟩ := flush_literal_fields hMapErrOk hflush
-  have ready' := readyMid.flush hEMid hntMid hLiveMid frame (flush_verdict_fields hMapErrOk hflush).2 mode deps flag
+  obtain ⟨mode, deps, flag⟩ := flush_literal_fields hflush
+  have ready' := readyMid.flush hEMid hntMid hLiveMid frame (flush_verdict_fields hflush).2 mode deps flag
   have hcn12 : ∀ idx, termCell S₂.inp.t.scope idx = termCell S₁.inp.t.scope idx :=
     fun idx => by rw [hcn2, htMid]
   have hcl12 : ∀ idx, arenaCell S₂.inp.t.u.levels idx = arenaCell S₁.inp.t.u.levels idx :=
@@ -1094,16 +1091,13 @@ noncomputable def rustRawTrace_to_rawOpTrace
       (back : Option (storage.Base α) → storage.Base α),
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
-    (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
-        Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {S₀ : RustRawState} {rows₀ : U32 → Option env.Decl}
     (hInv₀ : RustRawStateInv S₀ rows₀) :
     ∀ {S₁ : RustRawState}, RustRawTrace S₀ S₁ →
       Σ' (_ : RawOpTrace S₀.toRawState S₁.toRawState), ∃ rows₁, RustRawStateInv S₁ rows₁
   | _, .nil _ => ⟨.nil S₀.toRawState, ⟨rows₀, hInv₀⟩⟩
   | _, .snocStrName (S₁ := S₁) (S₂ := S₂) prev hcall hg hResEq hMeta hAuthClean =>
-      let prevRes := rustRawTrace_to_rawOpTrace hPool hCatch hArcGetMut hMapErrOk hInv₀ prev
+      let prevRes := rustRawTrace_to_rawOpTrace hPool hCatch hArcGetMut hInv₀ prev
       have hStep : RawStepMono S₁.toRawState S₂.toRawState (fun _ => False) ∧ ∃ rows₂, RustRawStateInv S₂ rows₂ := by
         obtain ⟨rows₁, hInv₁⟩ := prevRes.2
         obtain ⟨hinp', hDK, hNG, _, _, hxNm, hnt', hE', _⟩ :=
@@ -1120,7 +1114,7 @@ noncomputable def rustRawTrace_to_rawOpTrace
       ⟨.snocFlagged prevRes.1 (fun _ => False) (fun _ _ h => h.elim)
         (fun n => by dsimp [RustRawState.toRawState]; rw [hResEq]) hStep.1 hMeta, hStep.2⟩
   | _, .snocNumName (S₁ := S₁) (S₂ := S₂) prev hcall hg hResEq hMeta hAuthClean =>
-      let prevRes := rustRawTrace_to_rawOpTrace hPool hCatch hArcGetMut hMapErrOk hInv₀ prev
+      let prevRes := rustRawTrace_to_rawOpTrace hPool hCatch hArcGetMut hInv₀ prev
       have hStep : RawStepMono S₁.toRawState S₂.toRawState (fun _ => False) ∧ ∃ rows₂, RustRawStateInv S₂ rows₂ := by
         obtain ⟨rows₁, hInv₁⟩ := prevRes.2
         obtain ⟨hinp', hDK, hNG, _, _, hxNm, hnt', hE', _⟩ :=
@@ -1137,7 +1131,7 @@ noncomputable def rustRawTrace_to_rawOpTrace
       ⟨.snocFlagged prevRes.1 (fun _ => False) (fun _ _ h => h.elim)
         (fun n => by dsimp [RustRawState.toRawState]; rw [hResEq]) hStep.1 hMeta, hStep.2⟩
   | _, .snocLevel (S₁ := S₁) (S₂ := S₂) prev hcall hg hResEq hMeta =>
-      let prevRes := rustRawTrace_to_rawOpTrace hPool hCatch hArcGetMut hMapErrOk hInv₀ prev
+      let prevRes := rustRawTrace_to_rawOpTrace hPool hCatch hArcGetMut hInv₀ prev
       have hStep : RawStepMono S₁.toRawState S₂.toRawState (fun _ => False) ∧ ∃ rows₂, RustRawStateInv S₂ rows₂ := by
         obtain ⟨rows₁, hInv₁⟩ := prevRes.2
         obtain ⟨hinp', ht', hok2, hlw2, hinst2, hxL, _, hE'⟩ :=
@@ -1149,7 +1143,7 @@ noncomputable def rustRawTrace_to_rawOpTrace
       ⟨.snocFlagged prevRes.1 (fun _ => False) (fun _ _ h => h.elim)
         (fun n => by dsimp [RustRawState.toRawState]; rw [hResEq]) hStep.1 hMeta, hStep.2⟩
   | _, .snocNode (S₁ := S₁) (S₂ := S₂) prev hcall hraw hg hResEq hMeta =>
-      let prevRes := rustRawTrace_to_rawOpTrace hPool hCatch hArcGetMut hMapErrOk hInv₀ prev
+      let prevRes := rustRawTrace_to_rawOpTrace hPool hCatch hArcGetMut hInv₀ prev
       have hStep : RawStepMono S₁.toRawState S₂.toRawState (fun _ => False) ∧ ∃ rows₂, RustRawStateInv S₂ rows₂ := by
         obtain ⟨rows₁, hInv₁⟩ := prevRes.2
         obtain ⟨raw, hraw'⟩ := hraw
@@ -1163,7 +1157,7 @@ noncomputable def rustRawTrace_to_rawOpTrace
         (fun n => by dsimp [RustRawState.toRawState]; rw [hResEq]) hStep.1 hMeta, hStep.2⟩
   | _, .snocAxiomFlush (S₁ := S₁) (S₂ := S₂) (sig := sig) prev hFresh hdecl hflush occNew hg hKnownEq hResEq hOccFresh
       hMeta hNotRes hNonResAx hAuthClean hTyRefs =>
-      let prevRes := rustRawTrace_to_rawOpTrace hPool hCatch hArcGetMut hMapErrOk hInv₀ prev
+      let prevRes := rustRawTrace_to_rawOpTrace hPool hCatch hArcGetMut hInv₀ prev
       let dCanon : DeclInfo := ⟨sig.params.val, sig.ty, .Axiom, false, false⟩
       have hStep :
           dCanon.params.Nodup ∧ dCanon.Safe ∧
@@ -1175,13 +1169,13 @@ noncomputable def rustRawTrace_to_rawOpTrace
             Derives S₁.toRawState.W Δ (.whnf τ (.sort u))) ∧
           (∃ rows₂, RustRawStateInv S₂ rows₂) := by
         obtain ⟨rows₁, hInv₁⟩ := prevRes.2
-        have hMapErr1 := fun r t t' h0 => (hMapErrOk r t t' h0).1
+        have hMapErr1 := fun r t t' h0 => (settle_map_err_ok h0).1
         obtain ⟨_, _, _, _, hDisj⟩ := declare_ok_dispatch hMapErr1 hInv₁.2.2.2.1 hdecl
         have hArm := match hDisj with
           | .inl ⟨hIdT, _⟩ => by rw [hFresh] at hIdT; cases core.result.Result.Ok.inj (Result.ok_injective hIdT)
           | .inr ⟨_, hA⟩ => hA
         obtain ⟨dRow, hdn, hdp, hdty, hdk, hdu, hdpt, hnd, hsafe, hDecl2, hRes2, hMono, hCert, hInv2⟩ :=
-          declare_flush_step_sound hPool hCatch hArcGetMut hMapErrOk hInv₁ hArm (.inl rfl)
+          declare_flush_step_sound hPool hCatch hArcGetMut hInv₁ hArm (.inl rfl)
             hflush hg hKnownEq hResEq hOccFresh hAuthClean hTyRefs (fun _ h => by cases h)
         have hEqCanon : declInfo dRow = dCanon := by
           unfold declInfo dCanon; rw [hdp, hdty, hdk, hdu, hdpt]
@@ -1203,7 +1197,7 @@ noncomputable def rustRawTrace_to_rawOpTrace
   | _, .snocOpaqueFlush (S₁ := S₁) (S₂ := S₂) (inpMid := inpMid) (sig := sig) (val := val) (thm := thm)
       prev hFresh hdecl hflush occNew hg
       hKnownEq hResEq hOccFresh hMeta hNotRes hAuthClean hTyRefs hValRefs =>
-      let prevRes := rustRawTrace_to_rawOpTrace hPool hCatch hArcGetMut hMapErrOk hInv₀ prev
+      let prevRes := rustRawTrace_to_rawOpTrace hPool hCatch hArcGetMut hInv₀ prev
       let dCanon : DeclInfo := ⟨sig.params.val, sig.ty, .Opaque, false, false⟩
       have hStep :
           dCanon.params.Nodup ∧ dCanon.Safe ∧
@@ -1217,7 +1211,7 @@ noncomputable def rustRawTrace_to_rawOpTrace
             Derives S₁.toRawState.W Δ (.checkValue true CEnv.empty val dCanon.ty)) ∧
           (∃ rows₂, RustRawStateInv S₂ rows₂) := by
         obtain ⟨rows₁, hInv₁⟩ := prevRes.2
-        have hMapErr1 := fun r t t' h0 => (hMapErrOk r t t' h0).1
+        have hMapErr1 := fun r t t' h0 => (settle_map_err_ok h0).1
         obtain ⟨_, _, _, _, hDisj⟩ := declare_ok_dispatch hMapErr1 hInv₁.2.2.2.1 hdecl
         have hArmRaw := match hDisj with
           | .inl ⟨hIdT, _⟩ => by rw [hFresh] at hIdT; cases core.result.Result.Ok.inj (Result.ok_injective hIdT)
@@ -1228,7 +1222,7 @@ noncomputable def rustRawTrace_to_rawOpTrace
           | true => exact hArmRaw.2
           | false => exact hArmRaw.2
         obtain ⟨dRow, hdn, hdp, hdty, hdk, hdu, hdpt, hnd, hsafe, hDecl2, hRes2, hMono, hCert, hInv2⟩ :=
-          declare_flush_step_sound hPool hCatch hArcGetMut hMapErrOk hInv₁ hArm (.inr (.inr rfl))
+          declare_flush_step_sound hPool hCatch hArcGetMut hInv₁ hArm (.inr (.inr rfl))
             hflush hg hKnownEq hResEq hOccFresh hAuthClean hTyRefs (fun v hv => by cases hv; exact hValRefs)
         have hEqCanon : declInfo dRow = dCanon := by
           unfold declInfo dCanon; rw [hdp, hdty, hdk, hdu, hdpt]
@@ -1251,7 +1245,7 @@ noncomputable def rustRawTrace_to_rawOpTrace
         hStep.2.2.2.2.2.2⟩
   | _, .snocDefFlush (S₁ := S₁) (S₂ := S₂) (sig := sig) (val := val) (hints := hints) prev hFresh hdecl hflush occNew hg
       hKnownEq hResEq hOccFresh hMeta hNotRes hAuthClean hTyRefs hValRefs hStrOfList hNatAuth =>
-      let prevRes := rustRawTrace_to_rawOpTrace hPool hCatch hArcGetMut hMapErrOk hInv₀ prev
+      let prevRes := rustRawTrace_to_rawOpTrace hPool hCatch hArcGetMut hInv₀ prev
       let dCanon : DeclInfo := ⟨sig.params.val, sig.ty, .Definition val hints, false, false⟩
       have hStep :
           dCanon.params.Nodup ∧ dCanon.Safe ∧
@@ -1264,13 +1258,13 @@ noncomputable def rustRawTrace_to_rawOpTrace
             Derives S₁.toRawState.W Δ (.checkValue true CEnv.empty val dCanon.ty)) ∧
           (∃ rows₂, RustRawStateInv S₂ rows₂) := by
         obtain ⟨rows₁, hInv₁⟩ := prevRes.2
-        have hMapErr1 := fun r t t' h0 => (hMapErrOk r t t' h0).1
+        have hMapErr1 := fun r t t' h0 => (settle_map_err_ok h0).1
         obtain ⟨_, _, _, _, hDisj⟩ := declare_ok_dispatch hMapErr1 hInv₁.2.2.2.1 hdecl
         have hArmRaw := match hDisj with
           | .inl ⟨hIdT, _⟩ => by rw [hFresh] at hIdT; cases core.result.Result.Ok.inj (Result.ok_injective hIdT)
           | .inr ⟨_, hA⟩ => hA
         obtain ⟨dRow, hdn, hdp, hdty, hdk, hdu, hdpt, hnd, hsafe, hDecl2, hRes2, hMono, hCert, hInv2⟩ :=
-          declare_flush_step_sound hPool hCatch hArcGetMut hMapErrOk hInv₁ hArmRaw.2
+          declare_flush_step_sound hPool hCatch hArcGetMut hInv₁ hArmRaw.2
             (.inr (.inl ⟨val, hints, rfl, rfl⟩))
             hflush hg hKnownEq hResEq hOccFresh hAuthClean hTyRefs (fun v hv => by cases hv; exact hValRefs)
         have hEqCanon : declInfo dRow = dCanon := by
@@ -1314,23 +1308,20 @@ theorem rust_input_footprint_sound_and_consistent
       (back : Option (storage.Base α) → storage.Base α),
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
-    (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
-        Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
     {inp₀ : parse.Input} {S₁ : RustRawState}
     (hnew : parse.Input.new threads = Result.ok inp₀)
     (tr : RustRawTrace (RustRawState.ofNew inp₀) S₁)
     (Keep : Occurrence → Bool)
     (hClosed : PreErasureClosed
-      (rustRawTrace_to_rawOpTrace hPool hCatch hArcGetMut hMapErrOk
+      (rustRawTrace_to_rawOpTrace hPool hCatch hArcGetMut
         (input_new_rustRawStateInv hnew) tr).1 Keep)
     (hSupp' :
-      let rawTr := (rustRawTrace_to_rawOpTrace hPool hCatch hArcGetMut hMapErrOk
+      let rawTr := (rustRawTrace_to_rawOpTrace hPool hCatch hArcGetMut
         (input_new_rustRawStateInv hnew) tr).1
       let R := footprint_structural_restriction rawTr Keep (input_new_restrictedSeed hnew Keep) hClosed
       PreModeledOn R.pre') :
-    let rawTr := (rustRawTrace_to_rawOpTrace hPool hCatch hArcGetMut hMapErrOk
+    let rawTr := (rustRawTrace_to_rawOpTrace hPool hCatch hArcGetMut
       (input_new_rustRawStateInv hnew) tr).1
     let R := footprint_structural_restriction rawTr Keep (input_new_restrictedSeed hnew Keep) hClosed
     (∃ (_m' : Env.Model.{0} R.E'),
@@ -1468,9 +1459,6 @@ private theorem declare_flush_known_empty
       (back : Option (storage.Base α) → storage.Base α),
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
-    (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
-        Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {S₁ : RustRawState} {inpMid inp₂ : parse.Input} {rows : U32 → Option env.Decl}
     {sig : declaration.Signature} {k : env.Kind} {value : Option U32}
     {thm fp : Bool}
@@ -1517,7 +1505,7 @@ private theorem declare_flush_known_empty
   have hEMid : EnvOK inpMid.t inpMid.env inpMid.context (Function.update rows d0.name (some dRow)) := by
     rw [hinpMidEq]; exact hEPre
   obtain ⟨_, _, _, _, _, frame⟩ :=
-    flush_owner_frame hPool hArcGetMut hMapErrOk hokMid hlwMid hinstMid hntMid.flush hEMid hflush
+    flush_owner_frame hPool hArcGetMut hokMid hlwMid hinstMid hntMid.flush hEMid hflush
   exact ⟨by rw [frame.context]; exact hMidKn,
     by rw [frame.nameMap, hinpMidEq]; exact heNMPre,
     fun idx => by rw [frame.nodes, hinpMidEq]; dsimp only; rw [htPre],
@@ -1550,9 +1538,6 @@ theorem rust_sorryAx_def_footprint_witness
       (back : Option (storage.Base α) → storage.Base α),
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
-    (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
-        Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
     {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
     {inp₀ inp₁ inp₂ inp₃ inp₄ inp₅ inp₆ inp₇ inp₈ inp₉ inp₁₀ inp₁₁ inp₁₂ : parse.Input}
     {nmSorry nmDef u0 u1 eProp eType0 eB0 eSorryTy : U32} {hints : env.Hints}
@@ -1589,10 +1574,10 @@ theorem rust_sorryAx_def_footprint_witness
     let dDef : DeclInfo := ⟨[], eType0, .Definition eProp hints, false, false⟩
     ∃ (S₁₂ : RustRawState) (tr : RustRawTrace (RustRawState.ofNew inp₀) S₁₂)
       (hClosed : PreErasureClosed
-        (rustRawTrace_to_rawOpTrace hPool hCatch hArcGetMut hMapErrOk
+        (rustRawTrace_to_rawOpTrace hPool hCatch hArcGetMut
           (input_new_rustRawStateInv hnew) tr).1 Keep),
       S₁₂.inp = inp₁₂ ∧
-      let rawTr := (rustRawTrace_to_rawOpTrace hPool hCatch hArcGetMut hMapErrOk
+      let rawTr := (rustRawTrace_to_rawOpTrace hPool hCatch hArcGetMut
         (input_new_rustRawStateInv hnew) tr).1
       let R := footprint_structural_restriction rawTr Keep
         (input_new_restrictedSeed hnew Keep) hClosed
@@ -1615,7 +1600,7 @@ theorem rust_sorryAx_def_footprint_witness
   intro occSorry occDef Keep dDef
   have hMapErr1 : ∀ r t t',
       core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
-        Result.ok (.Ok (), t') → r = .Ok () := fun r t t' h0 => (hMapErrOk r t t' h0).1
+        Result.ok (.Ok (), t') → r = .Ok () := fun r t t' h0 => (settle_map_err_ok h0).1
   have hInv0 := input_new_rustRawStateInv hnew
   obtain ⟨_, _, _, _, _, _, _, hok0, hlw0, hinst0, hnt0, _, hE0, _, hKm0, _⟩ := input_new_rustRawStateInv hnew
   have hToStrInj : ∀ {A B : String}, A.length ≤ 1000 → B.length ≤ 1000 → toStr A = toStr B → A = B := by
@@ -1745,7 +1730,7 @@ theorem rust_sorryAx_def_footprint_witness
   let tr8 : RustRawTrace (RustRawState.ofNew inp₀) (mkB inp₈) :=
     .snocNode tr7 hndSorryTy ⟨.pi (.sort u0) (.bound 0), .sort u0, .bound 0, rfl, .sort hPropCell7, hDenB07⟩ rfl rfl ⟨rfl, rfl, rfl⟩
   -- Extract `RustRawStateInv` at `inp₈` from `rustRawTrace_to_rawOpTrace tr8`!
-  let res8 := rustRawTrace_to_rawOpTrace hPool hCatch hArcGetMut hMapErrOk hInv0 tr8
+  let res8 := rustRawTrace_to_rawOpTrace hPool hCatch hArcGetMut hInv0 tr8
   obtain ⟨rows8, hInv8⟩ := res8.2
   have hEmpty8 : inp₈.context.known = emptyKnown := by
     have hEq := known_eq_empty_of_genKnownMatch hInv8.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
@@ -1758,7 +1743,7 @@ theorem rust_sorryAx_def_footprint_witness
     | .inl ⟨hIdT, _⟩ => by rw [hFreshS] at hIdT; cases core.result.Result.Ok.inj (Result.ok_injective hIdT)
     | .inr ⟨_, hA⟩ => hA
   obtain ⟨hKn10_8, hNM10_8, hcn10_8, _, _⟩ :=
-    declare_flush_known_empty hPool hArcGetMut hMapErrOk hInv8 hEmpty8 hNoKnown8 hArmS (.inl rfl) hflushS
+    declare_flush_known_empty hPool hArcGetMut hInv8 hEmpty8 hNoKnown8 hArmS (.inl rfl) hflushS
   let resOcc10 : U32 → Option Occurrence := Function.update (fun _ => none) nmSorry (some occSorry)
   let S10 : RustRawState := ⟨inp₁₀, emptyGen, resOcc10, fun _ _ => False, fun _ _ _ _ => False, fun _ _ _ _ => False⟩
   let tr10 : RustRawTrace (RustRawState.ofNew inp₀) S10 :=
@@ -1784,7 +1769,7 @@ theorem rust_sorryAx_def_footprint_witness
         obtain ⟨tS, bS, kB, h1, h2, h3⟩ := hSorryCells8
         exact (pi_sort_bound_no_const _ eSorryTy tS bS u0 kB h1 h2 h3 m hc).elim)
   -- Extract `RustRawStateInv` at `S10` from `rustRawTrace_to_rawOpTrace tr10`!
-  let res10 := rustRawTrace_to_rawOpTrace hPool hCatch hArcGetMut hMapErrOk hInv0 tr10
+  let res10 := rustRawTrace_to_rawOpTrace hPool hCatch hArcGetMut hInv0 tr10
   obtain ⟨rows10, hInv10⟩ := res10.2
   have hEmpty10 : inp₁₀.context.known = emptyKnown := hKn10_8.trans hEmpty8
   have hNoKnown10 : ∀ K ∈ knownTexts, ∀ n, nameGet inp₁₀.env (toStr K) ≠ Result.ok (some n) := by
@@ -1795,7 +1780,7 @@ theorem rust_sorryAx_def_footprint_witness
     | .inl ⟨hIdT, _⟩ => by rw [hFreshD] at hIdT; cases core.result.Result.Ok.inj (Result.ok_injective hIdT)
     | .inr ⟨_, hA⟩ => hA
   obtain ⟨hKn12_10, _, hcn12_10, _, hFreshDef10⟩ :=
-    declare_flush_known_empty hPool hArcGetMut hMapErrOk hInv10 hEmpty10 hNoKnown10 hArmD.2
+    declare_flush_known_empty hPool hArcGetMut hInv10 hEmpty10 hNoKnown10 hArmD.2
       (.inr (.inl ⟨eProp, hints, rfl, rfl⟩)) hflushD
   have hNeOcc : occDef ≠ occSorry := by decide
   have hOccFresh10 : ∀ m, resOcc10 m ≠ some occDef := by
@@ -1830,7 +1815,7 @@ theorem rust_sorryAx_def_footprint_witness
       dsimp [RustRawState.toRawState]; rw [staticWorld_decl_of_rows hInv10.2.2.2.2.2.2.2.2.2.2.2.2.1, hFreshDef10]; rfl
     rw [hNone] at hDeclSorry10; cases hDeclSorry10
   -- Prove `PreErasureClosed` on `rawTr12`:
-  let res12 := rustRawTrace_to_rawOpTrace hPool hCatch hArcGetMut hMapErrOk hInv0 tr12
+  let res12 := rustRawTrace_to_rawOpTrace hPool hCatch hArcGetMut hInv0 tr12
   have hE0' : EnvOK inp₀.t inp₀.env inp₀.context (fun _ => none) := hE0
   have hE8 : EnvOK inp₈.t inp₈.env inp₈.context (fun _ => none) := by
     have hctx8 : inp₈.context = inp₀.context := by
@@ -1964,7 +1949,7 @@ theorem rust_sorryAx_def_footprint_witness
           rw [hDropSorry] at hk; cases hk
         · simp only [hns, ↓reduceDIte] at hro; cases hro
   obtain ⟨⟨m', hCon', hNoFalseTy'⟩, _, _⟩ :=
-    rust_input_footprint_sound_and_consistent hPool hCatch hArcGetMut hMapErrOk hnew tr12 Keep hClosed hSupp'
+    rust_input_footprint_sound_and_consistent hPool hCatch hArcGetMut hnew tr12 Keep hClosed hSupp'
   exact ⟨S12, tr12, hClosed, rfl, hDropSorry, hResSorryFull, hResSorry', hResDef',
     ⟨η', uDef, T', v', hcoDef', hgetDef', hDenTy', hDenVal', hTyTyped', hValTyped', hPreAt⟩,
     ⟨m', hCon', hNoFalseTy'⟩⟩

@@ -158,6 +158,9 @@ def WritePackedNodesExtendingSpec : Prop :=
             scope_backend.Storage.free_bound_lookup input.t.scope e = Result.ok (some f) →
             (i, f.val) ∈ fbPairs)
 
+
+theorem writePackedNodesExtendingSpec : WritePackedNodesExtendingSpec := by
+  sorry
 /-- Extending `write_extra`: copies the base's `EXTRA` and appends 2 words per suffix entry. -/
 def WriteExtraExtendingSpec : Prop :=
   ∀ {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
@@ -176,6 +179,9 @@ def WriteExtraExtendingSpec : Prop :=
           arenaCell input.t.scope.extra i = some pair →
           (ws.drop (2 * (i - n))).take 2 = pair.val
 
+
+theorem writeExtraExtendingSpec : WriteExtraExtendingSpec := by
+  sorry
 /-- Extending `write_level_args`: copies the base's `LEVEL_ARGS` and appends 1 word per suffix entry. -/
 def WriteLevelArgsExtendingSpec : Prop :=
   ∀ {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
@@ -194,6 +200,9 @@ def WriteLevelArgsExtendingSpec : Prop :=
           arenaCell input.t.scope.level_args i = some w →
           ws[i - n]'hi = w
 
+
+theorem writeLevelArgsExtendingSpec : WriteLevelArgsExtendingSpec := by
+  sorry
 /-- Extending `write_wide_masks`: copies the base's `WIDE_MASKS` and appends 1 `u64` per suffix entry. -/
 def WriteWideMasksExtendingSpec : Prop :=
   ∀ {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
@@ -212,6 +221,9 @@ def WriteWideMasksExtendingSpec : Prop :=
           arenaCell input.t.scope.wide_masks i = some w →
           ws[i - n]'hi = w
 
+
+theorem writeWideMasksExtendingSpec : WriteWideMasksExtendingSpec := by
+  sorry
 /-- Extending `write_nats`: copies the base's `NATS` and appends 3 words per suffix entry, whose byte
 ranges the extended `pool` (based past the base's `BYTES`) holds. -/
 def WriteNatsExtendingSpec : Prop :=
@@ -238,6 +250,9 @@ def WriteNatsExtendingSpec : Prop :=
             arenaCell input.t.scope.nats i = some nv →
             decodeNat b dir i = some nv.val
 
+
+theorem writeNatsExtendingSpec : WriteNatsExtendingSpec := by
+  sorry
 /-- Extending `write_strs`: as `WriteNatsExtendingSpec` for `STRS`. -/
 def WriteStrsExtendingSpec : Prop :=
   ∀ {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
@@ -263,6 +278,9 @@ def WriteStrsExtendingSpec : Prop :=
             arenaCell input.t.scope.strs i = some s →
             decodeStr b dir i = some s
 
+
+theorem writeStrsExtendingSpec : WriteStrsExtendingSpec := by
+  sorry
 /-- `hashes_from_base_table`: from a base table whose nonzero slots name ids of `H` under their
 hashes (the slot clause of `BaseHashTableOK`), a returning call recovers `H` in its first `|H|` slots
 of a vector of length `totalLen`; its own assertions give each id once and every id. -/
@@ -306,6 +324,9 @@ def WriteLevelsExtendingSpec : Prop :=
             arenaCell input.t.u.levels i = some u →
             decodeLevel b dir i = some (levelView u)
 
+
+theorem writeLevelsExtendingSpec : WriteLevelsExtendingSpec := by
+  sorry
 /-- Extending `write_names`: copies the base's `NAMES`, appends 8 words per suffix name, and returns
 `(name_hashes, display_hashes)` matching `keyHash`/`strHash` on every name. -/
 def WriteNamesExtendingSpec : Prop :=
@@ -343,6 +364,9 @@ def WriteNamesExtendingSpec : Prop :=
             arenaCell input.env.names i = some s → displayView s = some ds →
             decodeDisplay b dir i = some ds)
 
+
+theorem writeNamesExtendingSpec : WriteNamesExtendingSpec := by
+  sorry
 /-- `Map::is_overridden_or_removed` on the declaration map answers whether a key has a local entry or
 is removed. -/
 def IsOverriddenOrRemovedSpec : Prop :=
@@ -351,6 +375,9 @@ def IsOverriddenOrRemovedSpec : Prop :=
       U32.Insts.Leap_kernelStorageStableHash m k = Result.ok b →
     (b = true ↔ ((∃ v, m.«local».contents.lookup k = some v) ∨ m.removed.map.contents.lookup k = some ()))
 
+
+theorem isOverriddenOrRemovedSpec : IsOverriddenOrRemovedSpec := by
+  sorry
 /-- `Map::sorted_local_entries` (over `SortUnstableByLaw`) lists the local entries of the map once
 each, in strictly ascending key order. -/
 def SortedLocalEntriesSpec : Prop :=
@@ -361,6 +388,9 @@ def SortedLocalEntriesSpec : Prop :=
     es.val.Pairwise (fun a b => a.1.val < b.1.val) ∧
     ∀ k d, (k, d) ∈ es.val ↔ m.«local».contents.lookup k = some d
 
+
+theorem sortedLocalEntriesSpec : SortedLocalEntriesSpec := by
+  sorry
 /-- Extending `write_decls`: writes `DECLS` as the declarations of the input in strictly ascending name
 order: the base's records whose names the input neither overrides nor removes, copied word for word,
 merged with the input's local declarations, encoded; `DECL_INDEX` maps each name to its one-based
@@ -393,6 +423,9 @@ def WriteDeclsExtendingSpec : Prop :=
           ∀ i (hi : i < es.length), ∃ row,
             decodeDecl b dir i = some ((es[i]'hi).1.val, row) ∧ declK row = some (es[i]'hi).2
 
+
+theorem writeDeclsExtendingSpec : WriteDeclsExtendingSpec := by
+  sorry
 /-- Extending `write_hints_extending`: writes `HINTS` and `HINT_TABLE` for every hinted node, the
 base's and the input's own, under its key in the extended image, with the conclusions of
 `WriteHintsFreshSpec`. -/
@@ -430,6 +463,9 @@ def WriteHintsExtendingSpec : Prop :=
           ∃ ids, hintIds b dir = some ids ∧
             ∀ id ∈ ids, ∃ n, V.nodes[id]? = some n ∧ (hintKey V.nodes.size V.keys.size n).isSome
 
+
+theorem writeHintsExtendingSpec : WriteHintsExtendingSpec := by
+  sorry
 private theorem vec_deref_val {T : Type} (v : alloc.vec.Vec T) : (alloc.vec.Vec.deref v).val = v.val := by
   simp [alloc.vec.Vec.deref]
 
