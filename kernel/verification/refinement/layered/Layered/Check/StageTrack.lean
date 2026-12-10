@@ -718,7 +718,19 @@ theorem declare_checked_inductives_compact {inp out : parse.Input} {inds : Slice
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : inductive.declare_checked_inductives inp inds ctors names recursive result index_levels = Result.ok (r, out)) :
     out.env.compact_name_intern = inp.env.compact_name_intern := by
-  sorry
+  have loopKeeps {iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter inductive.Ind)
+      (core.slice.iter.Iter U32)} {returned}
+      (run : inductive.declare_checked_inductives_loop inds ctors names iter inp recursive result = Result.ok returned) :
+      (Sum.elim id Prod.snd returned).env.compact_name_intern = inp.env.compact_name_intern := by
+    obtain ⟨left, right⟩ := declare_checked_inductives_loop_compact _ _ _ _ _ _ _ _ run
+    cases returned with
+    | inl input => exact left input rfl
+    | inr p => exact right p rfl
+  unfold inductive.declare_checked_inductives at h
+  unwind h using [loopKeeps]
+  all_goals
+    cases Result.ok_injective h
+    first | rfl | assumption
 
 /-- `inductive::declare_constructors` writes declarations only: the compact interning table stays. -/
 theorem declare_constructors_compact {inp out : parse.Input} {ctors : Slice inductive.Ctor} {np : Usize}
