@@ -285,7 +285,9 @@ theorem importer_ready_sort_ok {names : verified_arena.Arena (alloc.sync.Arc Str
       let (i1, self) ← error.Importer.level i l
       Result.ok (Sum.inl (self, ret1, expr_ast.Node.Sort i1))) = .ok r) :
     ImporterReadyOK names src t₀ r := by
-  sorry
+  obtain ⟨⟨i1, self1⟩, hlev, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact ⟨importer_level_ok hsn hlev hi, trivial⟩
 
 /-- The `Const` arm: its levels are imported, then the constant is written. Route: the two `deref`s
 and `Slice.iter` are pure; `importer_expr_loop0_loop0_ok`, then `importer_write_constant_ok` (the
@@ -410,7 +412,10 @@ theorem importer_ready_write_ok {names : verified_arena.Arena (alloc.sync.Arc St
       let (_, hm) ← importerInsert self.exprs e out
       Result.ok (Sum.inr ({ self with target := t2, exprs := hm }, root, todo, t))) = .ok s) :
     ∃ i' root' todo' t', s = .inr (i', root', todo', t') ∧ ImporterOK names src t₀ i' := by
-  sorry
+  obtain ⟨⟨out, t2⟩, hnode, h⟩ := bind_eq_ok h
+  obtain ⟨⟨_, hm⟩, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact ⟨_, _, _, _, rfl, importer_write_node_ok hr.1 hr.2 hnode hm⟩
 
 /-- The expression import loop keeps `ImporterOK`. Route: `partial_induct error.Importer.expr_loop0`. A
 `ready` entry unpacks the source cell (`unpack_cellNames` with `hst.store` and
