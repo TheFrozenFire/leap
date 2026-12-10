@@ -1111,7 +1111,404 @@ private theorem closed_loop_loop_spec {W G Δ} {en₀ : nbe.Engine}
         (res = true →
           (∀ (u : nbe.V), s.closed.val[u.val]? = some (some true) → cl'.val[u.val]? = some (some true)) ∧
           (∀ u d, (u, d) ∈ todo.val → cl'.val[u.val]? = some (some true)))) := by
-  sorry
+  partial_induct nbe.Engine.closed_loop_loop
+  intro loop ih todo t e c s v v1 v2 t1 t2 v3 i b k o b1 nx mode wanted i1 i2 i3 b2 a b3 i4 v4 o1 b4 oFail root res s'
+    h hsEq hclOK hpendOK
+  obtain ⟨cl0, rfl⟩ := hsEq
+  dsimp only at h
+  obtain ⟨⟨o2, todo1⟩, hpop, h⟩ := bind_eq_ok h
+  obtain ⟨hpopNone, hpopSome⟩ := vec_pop_spec_c1 hpop
+  cases o2 with
+  | none =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    obtain ⟨hnil, _⟩ := hpopNone rfl
+    exact ⟨cl0, rfl, hclOK, fun _ => ⟨fun _ h => h, fun _ _ hm => by rw [hnil] at hm; cases hm⟩⟩
+  | some p =>
+    obtain ⟨v5, done1⟩ := p
+    have htodoEq : todo.val = todo1.val ++ [(v5, done1)] := hpopSome (v5, done1) rfl
+    simp only [lift, bind_ok] at h
+    obtain ⟨o3, ho3, h⟩ := bind_eq_ok h
+    have ho3Get := vec_index_usize_eq_c1 ho3
+    rw [cast_u32_usize_val] at ho3Get
+    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+    -- Helper: setting an entry of cl0 to `some false` preserves `ClosedListOK`.
+    have hsetFalse : ∀ (clA : alloc.vec.Vec (Option Bool)) (idx : Usize) (x : Option Bool)
+        (back : Option Bool → alloc.vec.Vec (Option Bool)),
+        ClosedListOK (EngineRd en₀) clA.val →
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice (Option Bool)) clA idx = ok (x, back) →
+        ClosedListOK (EngineRd en₀) (back (some false)).val := by
+      intro clA idx x back hok hm u hu
+      obtain ⟨_, _, hback⟩ := vec_index_mut_usize_c1 hm
+      rw [hback] at hu
+      by_cases heq : u.val = idx.val
+      · rw [heq, List.getElem?_set_self (by obtain ⟨hlt, _, _⟩ := vec_index_mut_usize_c1 hm; exact hlt)] at hu
+        cases hu
+      · rw [List.getElem?_set_ne (Ne.symm heq)] at hu
+        exact hok u hu
+    -- Helper: setting a `none` entry `v5` to `some true` given `Closed` preserves `ClosedListOK` & monotonicity.
+    have hsetTrue : ∀ (x : Option Bool) (back : Option Bool → alloc.vec.Vec (Option Bool)),
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice (Option Bool))
+          cl0 (UScalar.cast .Usize v5) = ok (x, back) →
+        (∃ a0, ReadsVal (EngineRd en₀) v5 a0 ∧ Closed a0) →
+        ClosedListOK (EngineRd en₀) (back (some true)).val ∧
+        (back (some true)).val[v5.val]? = some (some true) ∧
+        (∀ (u : nbe.V), cl0.val[u.val]? = some (some true) → (back (some true)).val[u.val]? = some (some true)) := by
+      intro x back hm hclV5
+      obtain ⟨hlt, _, hback⟩ := vec_index_mut_usize_c1 hm
+      rw [cast_u32_usize_val] at hlt
+      refine ⟨?_, ?_, ?_⟩
+      · intro u hu
+        rw [hback, cast_u32_usize_val] at hu
+        by_cases heq : u.val = v5.val
+        · have huv : u = v5 := UScalar.eq_of_val_eq heq
+          subst huv; exact hclV5
+        · rw [List.getElem?_set_ne (Ne.symm heq)] at hu
+          exact hclOK u hu
+      · rw [hback, cast_u32_usize_val, List.getElem?_set_self hlt]
+      · intro u hu
+        rw [hback, cast_u32_usize_val]
+        by_cases heq : u.val = v5.val
+        · rw [heq, List.getElem?_set_self hlt]
+        · rw [List.getElem?_set_ne (Ne.symm heq)]; exact hu
+    cases o3 with
+    | none =>
+      cases done1 with
+      | true =>
+        simp only [↓reduceIte] at hs1
+        obtain ⟨⟨_, back⟩, hm, hs1⟩ := bind_eq_ok hs1
+        cases Result.ok_injective hs1
+        have hclV5 := closed_of_pending_top hinv hclOK (htodoEq ▸ hpendOK)
+        obtain ⟨hcl1, hv5True, hmono⟩ := hsetTrue _ _ hm hclV5
+        have hpend1 : PendingOK (EngineRd en₀) (back (some true)).val todo1.val := by
+          intro j u hget
+          have hj : j < todo1.length := (List.getElem?_eq_some_iff.mp hget).1
+          have h1 := pendingOK_step (todo1 := todo1.val) (extra := []) (htodoEq ▸ hpendOK) hmono (.inl hv5True)
+            j u hj (by simpa using hget)
+          simpa using h1
+        obtain ⟨cl', hs', hcl', hres⟩ := ih h ⟨back (some true), rfl⟩ hcl1 hpend1
+        refine ⟨cl', hs', hcl', fun htrue => ?_⟩
+        obtain ⟨hkeep, hall⟩ := hres htrue
+        refine ⟨fun u hu => hkeep u (hmono u hu), fun u d hmem => ?_⟩
+        rw [htodoEq, List.mem_append, List.mem_singleton] at hmem
+        rcases hmem with h1 | h2
+        · exact hall u d h1
+        · cases h2; exact hkeep v5 hv5True
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at hs1
+        obtain ⟨v6, hv6, hs1⟩ := bind_eq_ok hs1
+        simp only [hv6, bind_ok] at hs1
+        obtain ⟨v7, hv7, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨s3, hs3, hs1⟩ := bind_eq_ok hs1
+        have hv6Eq : v6.s = { en₀.s with closed := cl0 } := by
+          unfold nbe.Engine.view at hv6; cases Result.ok_injective hv6; rfl
+        have hv7Slot : (EngineRd en₀).slotVal v5 = some v7 := by
+          unfold nbe.View.val at hv7
+          simp only [lift, bind_ok] at hv7
+          obtain ⟨sl, hsl, hv7⟩ := bind_eq_ok hv7
+          cases Result.ok_injective hv7
+          have hget := vec_index_usize_eq_c1 hsl
+          rw [hv6Eq, cast_u32_usize_val] at hget
+          simp [Rd.slotVal, hget]
+        -- Helper for the leaf case (Sort/Nat/Str/Unused) which marks `v5` as `some true`:
+        have hleaf : ∀ (cl1 : alloc.vec.Vec (Option Bool)),
+            s2 = .inr (.inl (cl1, todo1)) →
+            ClosedListOK (EngineRd en₀) cl1.val →
+            cl1.val[v5.val]? = some (some true) →
+            (∀ (u : nbe.V), cl0.val[u.val]? = some (some true) → cl1.val[u.val]? = some (some true)) →
+            ∃ cl', s' = { en₀.s with closed := cl' } ∧ ClosedListOK (EngineRd en₀) cl'.val ∧
+              (res = true →
+                (∀ (u : nbe.V), cl0.val[u.val]? = some (some true) → cl'.val[u.val]? = some (some true)) ∧
+                (∀ u d, (u, d) ∈ todo.val → cl'.val[u.val]? = some (some true))) := by
+          intro cl1 hs2Eq hcl1 hv5T hmono
+          subst hs2Eq
+          cases Result.ok_injective hs3
+          cases Result.ok_injective hs1
+          have hpend1 : PendingOK (EngineRd en₀) cl1.val todo1.val := by
+            intro j u hget
+            have hj : j < todo1.length := (List.getElem?_eq_some_iff.mp hget).1
+            have h1 := pendingOK_step (todo1 := todo1.val) (extra := []) (htodoEq ▸ hpendOK) hmono (.inl hv5T)
+              j u hj (by simpa using hget)
+            simpa using h1
+          obtain ⟨cl', hs', hcl', hres⟩ := ih h ⟨cl1, rfl⟩ hcl1 hpend1
+          refine ⟨cl', hs', hcl', fun htrue => ?_⟩
+          obtain ⟨hkeep, hall⟩ := hres htrue
+          refine ⟨fun u hu => hkeep u (hmono u hu), fun u d hmem => ?_⟩
+          rw [htodoEq, List.mem_append, List.mem_singleton] at hmem
+          rcases hmem with h1 | h2
+          · exact hall u d h1
+          · cases h2; exact hkeep v5 hv5T
+        -- Helper for the non-leaf push-and-continue case (Neutral non-Var / Lam / Pi / LamType):
+        have hpushContinue : ∀ (todo2 : alloc.vec.Vec (nbe.V × Bool)) (extra : List (nbe.V × Bool)),
+            s3 = .inl (cl0, todo2) →
+            todo2.val = todo1.val ++ ((v5, true) :: extra) →
+            (∀ x d, (x, d) ∈ extra → d = false) →
+            PendingBody (EngineRd en₀) cl0.val extra v7 →
+            ∃ cl', s' = { en₀.s with closed := cl' } ∧ ClosedListOK (EngineRd en₀) cl'.val ∧
+              (res = true →
+                (∀ (u : nbe.V), cl0.val[u.val]? = some (some true) → cl'.val[u.val]? = some (some true)) ∧
+                (∀ u d, (u, d) ∈ todo.val → cl'.val[u.val]? = some (some true))) := by
+          intro todo2 extra hs3Eq htodo2 hextraFalse htopBody
+          subst hs3Eq
+          cases Result.ok_injective hs1
+          have hpend2 : PendingOK (EngineRd en₀) cl0.val todo2.val := by
+            intro j u hget
+            rw [htodo2] at hget ⊢
+            by_cases hj : j < todo1.val.length
+            · exact pendingOK_step (todo1 := todo1.val) (extra := (v5, true) :: extra)
+                (htodoEq ▸ hpendOK) (fun _ hx => hx) (.inr ⟨true, by simp⟩) j u hj hget
+            · rw [List.getElem?_append_right (Nat.le_of_not_lt hj)] at hget
+              by_cases hjeq : j = todo1.val.length
+              · subst hjeq
+                rw [Nat.sub_self] at hget
+                simp only [List.getElem?_cons_zero, Option.some.injEq, Prod.mk.injEq] at hget
+                obtain ⟨rfl, _⟩ := hget
+                have hdrop2 : List.drop (todo1.val.length + 1) (todo1.val ++ (v5, true) :: extra) = extra := by
+                  rw [List.drop_append]; simp
+                rw [hdrop2]
+                exact ⟨v7, hv7Slot, htopBody⟩
+              · have hgt : ∃ k, j - todo1.val.length = k + 1 := ⟨j - todo1.val.length - 1, by omega⟩
+                obtain ⟨k, hk⟩ := hgt
+                rw [hk, List.getElem?_cons_succ] at hget
+                have hmem := List.mem_of_getElem? hget
+                have hfalse := hextraFalse u true hmem
+                cases hfalse
+          obtain ⟨cl', hs', hcl', hres⟩ := ih h ⟨cl0, rfl⟩ hclOK hpend2
+          refine ⟨cl', hs', hcl', fun htrue => ?_⟩
+          obtain ⟨hkeep, hall⟩ := hres htrue
+          refine ⟨hkeep, fun u d hmem => ?_⟩
+          rw [htodoEq, List.mem_append, List.mem_singleton] at hmem
+          rcases hmem with h1 | h2
+          · exact hall u d (by rw [htodo2]; exact List.mem_append_left _ h1)
+          · cases h2
+            exact hall v5 true (by rw [htodo2]; exact List.mem_append_right _ (by simp))
+        -- Helper for closure branches (Lam / Pi / LamType) where `s2 = .inl (todo1, env1)`:
+        have hclosureCase : ∀ (env1 : nbe.EnvId),
+            s2 = .inl (todo1, env1) →
+            (∃ sl, en₀.s.vals.val[v5.val]? = some sl ∧ sl.val = v7) →
+            ((∃ d b, v7 = .Lam d env1 b) ∨ (∃ d b, v7 = .Pi d env1 b) ∨ (∃ dom b, v7 = .LamType dom env1 b)) →
+            ∃ cl', s' = { en₀.s with closed := cl' } ∧ ClosedListOK (EngineRd en₀) cl'.val ∧
+              (res = true →
+                (∀ (u : nbe.V), cl0.val[u.val]? = some (some true) → cl'.val[u.val]? = some (some true)) ∧
+                (∀ u d, (u, d) ∈ todo.val → cl'.val[u.val]? = some (some true))) := by
+          intro env1 hs2Eq hslotV5 hshape
+          subst hs2Eq
+          obtain ⟨todo3, hpush3, hs3⟩ := bind_eq_ok hs3
+          obtain ⟨todo4, hpushEnv, hs3⟩ := bind_eq_ok hs3
+          obtain ⟨v8, hv8, hs3⟩ := bind_eq_ok hs3
+          have hv8Eq : v8 = v7 := by
+            unfold nbe.View.val at hv8
+            simp only [lift, bind_ok] at hv8
+            obtain ⟨sl8, hsl8, hv8⟩ := bind_eq_ok hv8
+            cases Result.ok_injective hv8
+            have hget8 := vec_index_usize_eq_c1 hsl8
+            rw [hv6Eq, cast_u32_usize_val] at hget8
+            obtain ⟨sl0, hsl0, hval0⟩ := hslotV5
+            rw [hsl0] at hget8; cases hget8; exact hval0
+          subst hv8Eq
+          have hpush3Val : todo3.val = todo1.val ++ [(v5, true)] := vec_push_eq hpush3
+          obtain ⟨sl0, hsl0, _⟩ := hslotV5
+          obtain ⟨aV5, haV5⟩ := hinv.valsRead v5 sl0 hsl0
+          have henvRep : ∃ σ, EnvRep (EngineRd en₀) env1 σ := by
+            rcases hshape with ⟨d, b, rfl⟩ | ⟨d, b, rfl⟩ | ⟨dom, b, rfl⟩
+            · cases haV5 with
+              | lam hv he => rw [hv7Slot] at hv; cases hv; exact ⟨_, he⟩
+              | neutral hv _ _ | pi hv _ | lamType hv _ _ | sort hv _ | nat hv _ | str hv | unused hv =>
+                rw [hv7Slot] at hv; cases hv
+            · cases haV5 with
+              | pi hv he => rw [hv7Slot] at hv; cases hv; exact ⟨_, he⟩
+              | neutral hv _ _ | lam hv _ | lamType hv _ _ | sort hv _ | nat hv _ | str hv | unused hv =>
+                rw [hv7Slot] at hv; cases hv
+            · cases haV5 with
+              | lamType hv _ he => rw [hv7Slot] at hv; cases hv; exact ⟨_, he⟩
+              | neutral hv _ _ | lam hv _ | pi hv _ | sort hv _ | nat hv _ | str hv | unused hv =>
+                rw [hv7Slot] at hv; cases hv
+          obtain ⟨σ0, hσ0⟩ := henvRep
+          have hv6Envs : v6.s.envs = (EngineRd en₀).s.envs := by rw [hv6Eq]
+          have hv6Fv : v6.s.frame_values = (EngineRd en₀).s.frame_values := by rw [hv6Eq]
+          obtain ⟨added, htodo4, hfalseA, hcovA⟩ :=
+            push_env_values_loop0_spec hv6Envs hv6Fv hσ0 hpushEnv
+          have henvCov : ∀ (extra : List (nbe.V × Bool)), (∀ x, x ∈ added → x ∈ extra) →
+              EnvCovered (EngineRd en₀) cl0.val extra env1 := by
+            intro extra hsub σ hσ i a ha
+            have hσEq := Reads.functional hσ hσ0; subst hσEq
+            obtain ⟨c, hrc, hmem⟩ := hcovA i a ha
+            exact ⟨c, hrc, .inr ⟨false, hsub _ hmem⟩⟩
+          rcases hshape with ⟨d, b, rfl⟩ | ⟨d, b, rfl⟩ | ⟨dom, b, rfl⟩
+          · cases Result.ok_injective hs3
+            exact hpushContinue todo4 added rfl
+              (by rw [htodo4, hpush3Val, List.append_assoc]; rfl) hfalseA
+              (henvCov added (fun _ hx => hx))
+          · cases Result.ok_injective hs3
+            exact hpushContinue todo4 added rfl
+              (by rw [htodo4, hpush3Val, List.append_assoc]; rfl) hfalseA
+              (henvCov added (fun _ hx => hx))
+          · obtain ⟨todo5, hpush5, hs3⟩ := bind_eq_ok hs3
+            cases Result.ok_injective hs3
+            have htodo5Val : todo5.val = todo1.val ++ ((v5, true) :: (added ++ [(dom, false)])) := by
+              rw [vec_push_eq hpush5, htodo4, hpush3Val, List.append_assoc, List.append_assoc]; rfl
+            exact hpushContinue todo5 (added ++ [(dom, false)]) rfl htodo5Val
+              (fun x d hm => by
+                rcases List.mem_append.mp hm with h1 | h2
+                · exact hfalseA x d h1
+                · rw [List.mem_singleton] at h2; cases h2; rfl)
+              ⟨.inr ⟨false, by simp⟩, henvCov (added ++ [(dom, false)]) (fun _ hx => List.mem_append_left _ hx)⟩
+        have hslotV5 : ∃ sl, en₀.s.vals.val[v5.val]? = some sl ∧ sl.val = v7 := by
+          unfold Rd.slotVal at hv7Slot
+          cases hg : en₀.s.vals.val[v5.val]? with
+          | none => rw [hg] at hv7Slot; simp at hv7Slot
+          | some sl => rw [hg] at hv7Slot; exact ⟨sl, rfl, Option.some.inj (by simpa using hv7Slot)⟩
+        have hleafSolve : ∀ (hclV5 : ∃ a0, ReadsVal (EngineRd en₀) v5 a0 ∧ Closed a0)
+            (hbody : (do
+              let (_, index_mut_back) ←
+                alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice (Option Bool)) cl0
+                  (UScalar.cast .Usize v5)
+              ok (Sum.inr (Sum.inl (index_mut_back (some true), todo1)))) = ok s2),
+            ∃ cl', s' = { en₀.s with closed := cl' } ∧ ClosedListOK (EngineRd en₀) cl'.val ∧
+              (res = true →
+                (∀ (u : nbe.V), cl0.val[u.val]? = some (some true) → cl'.val[u.val]? = some (some true)) ∧
+                (∀ u d, (u, d) ∈ todo.val → cl'.val[u.val]? = some (some true))) := by
+          intro hclV5 hbody
+          obtain ⟨⟨_, back⟩, hm, hbody⟩ := bind_eq_ok hbody
+          cases Result.ok_injective hbody
+          obtain ⟨hcl1, hv5T, hmono⟩ := hsetTrue _ _ hm hclV5
+          exact hleaf (back (some true)) rfl hcl1 hv5T hmono
+        cases v7 with
+        | Neutral hd sp =>
+          obtain ⟨s4, hs4, hs2⟩ := bind_eq_ok hs2
+          cases hd with
+          | Var _ _ =>
+            obtain ⟨⟨_, bA⟩, hmA, hs4⟩ := bind_eq_ok hs4
+            obtain ⟨⟨_, bB⟩, hmB, hs4⟩ := bind_eq_ok hs4
+            cases Result.ok_injective hs4
+            cases Result.ok_injective hs2
+            cases Result.ok_injective hs3
+            cases Result.ok_injective hs1
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+            have hclA := hsetFalse cl0 _ _ bA hclOK hmA
+            have hclB := hsetFalse (bA (some false)) _ _ bB hclA hmB
+            exact ⟨bB (some false), rfl, hclB, fun hc => nomatch hc⟩
+          | Local lid =>
+            cases Result.ok_injective hs4
+            obtain ⟨todo3, hpush3, hs2⟩ := bind_eq_ok hs2
+            obtain ⟨todo4, htodo4Eq, hs2⟩ := bind_eq_ok hs2
+            obtain ⟨todo5, hpushSp, hs2⟩ := bind_eq_ok hs2
+            cases Result.ok_injective hs2
+            cases Result.ok_injective htodo4Eq
+            cases Result.ok_injective hs3
+            obtain ⟨added, htodo5, hfalseA, hcovSp⟩ :=
+              push_spine_args_spec (R₀ := EngineRd en₀) (by rw [hv6Eq]) (by rw [hv6Eq]) hpushSp
+            have htodo5Val : todo5.val = todo1.val ++ ((v5, true) :: added) := by
+              rw [htodo5, vec_push_eq hpush3, List.append_assoc]; rfl
+            exact hpushContinue todo5 added rfl htodo5Val hfalseA
+              ⟨trivial, fun args hargs a ha => by
+                obtain ⟨c, hrc, hmem⟩ := hcovSp args hargs a ha
+                exact ⟨c, hrc, .inr ⟨false, hmem⟩⟩⟩
+          | Const n l c =>
+            cases Result.ok_injective hs4
+            obtain ⟨todo3, hpush3, hs2⟩ := bind_eq_ok hs2
+            obtain ⟨todo4, htodo4Eq, hs2⟩ := bind_eq_ok hs2
+            obtain ⟨todo5, hpushSp, hs2⟩ := bind_eq_ok hs2
+            cases Result.ok_injective hs2
+            cases Result.ok_injective htodo4Eq
+            cases Result.ok_injective hs3
+            obtain ⟨added, htodo5, hfalseA, hcovSp⟩ :=
+              push_spine_args_spec (R₀ := EngineRd en₀) (by rw [hv6Eq]) (by rw [hv6Eq]) hpushSp
+            have htodo5Val : todo5.val = todo1.val ++ ((v5, true) :: added) := by
+              rw [htodo5, vec_push_eq hpush3, List.append_assoc]; rfl
+            exact hpushContinue todo5 added rfl htodo5Val hfalseA
+              ⟨trivial, fun args hargs a ha => by
+                obtain ⟨c, hrc, hmem⟩ := hcovSp args hargs a ha
+                exact ⟨c, hrc, .inr ⟨false, hmem⟩⟩⟩
+          | Proj owner field s4 =>
+            cases Result.ok_injective hs4
+            obtain ⟨todo3, hpush3, hs2⟩ := bind_eq_ok hs2
+            obtain ⟨todo4, hpush4, hs2⟩ := bind_eq_ok hs2
+            obtain ⟨todo5, hpushSp, hs2⟩ := bind_eq_ok hs2
+            cases Result.ok_injective hs2
+            cases Result.ok_injective hs3
+            obtain ⟨added, htodo5, hfalseA, hcovSp⟩ :=
+              push_spine_args_spec (R₀ := EngineRd en₀) (by rw [hv6Eq]) (by rw [hv6Eq]) hpushSp
+            have htodo5Val : todo5.val = todo1.val ++ ((v5, true) :: ((s4, false) :: added)) := by
+              rw [htodo5, vec_push_eq hpush4, vec_push_eq hpush3, List.append_assoc, List.append_assoc]; rfl
+            exact hpushContinue todo5 ((s4, false) :: added) rfl htodo5Val
+              (fun x d hm => by
+                rcases List.mem_cons.mp hm with heq | hmem
+                · cases heq; rfl
+                · exact hfalseA x d hmem)
+              ⟨.inr ⟨false, by simp⟩, fun args hargs a ha => by
+                obtain ⟨c, hrc, hmem⟩ := hcovSp args hargs a ha
+                exact ⟨c, hrc, .inr ⟨false, List.mem_cons_of_mem _ hmem⟩⟩⟩
+        | Lam d env1 b =>
+          cases Result.ok_injective hs2
+          exact hclosureCase env1 rfl hslotV5 (.inl ⟨d, b, rfl⟩)
+        | Pi d env1 b =>
+          cases Result.ok_injective hs2
+          exact hclosureCase env1 rfl hslotV5 (.inr (.inl ⟨d, b, rfl⟩))
+        | LamType dom env1 b =>
+          cases Result.ok_injective hs2
+          exact hclosureCase env1 rfl hslotV5 (.inr (.inr ⟨dom, b, rfl⟩))
+        | «Sort» l =>
+          obtain ⟨sl0, hsl0, _⟩ := hslotV5
+          obtain ⟨a0, ha0⟩ := hinv.valsRead v5 sl0 hsl0
+          have hcl0 : Closed a0 := fun _ => by
+            cases ha0 with
+            | sort _ _ => exact .sort
+            | neutral hv _ _ | lam hv _ | pi hv _ | lamType hv _ _ | nat hv _ | str hv | unused hv =>
+              rw [hv7Slot] at hv; cases hv
+          exact hleafSolve ⟨a0, ha0, hcl0⟩ (by dsimp only at hs2; exact hs2)
+        | Nat idx =>
+          obtain ⟨sl0, hsl0, _⟩ := hslotV5
+          obtain ⟨a0, ha0⟩ := hinv.valsRead v5 sl0 hsl0
+          have hcl0 : Closed a0 := fun _ => by
+            cases ha0 with
+            | nat _ _ => exact .nat
+            | neutral hv _ _ | lam hv _ | pi hv _ | lamType hv _ _ | sort hv _ | str hv | unused hv =>
+              rw [hv7Slot] at hv; cases hv
+          exact hleafSolve ⟨a0, ha0, hcl0⟩ (by dsimp only at hs2; exact hs2)
+        | Str e =>
+          obtain ⟨sl0, hsl0, _⟩ := hslotV5
+          obtain ⟨a0, ha0⟩ := hinv.valsRead v5 sl0 hsl0
+          have hcl0 : Closed a0 := fun _ => by
+            cases ha0 with
+            | str _ => exact .str
+            | neutral hv _ _ | lam hv _ | pi hv _ | lamType hv _ _ | sort hv _ | nat hv _ | unused hv =>
+              rw [hv7Slot] at hv; cases hv
+          exact hleafSolve ⟨a0, ha0, hcl0⟩ (by dsimp only at hs2; exact hs2)
+        | Unused =>
+          obtain ⟨sl0, hsl0, _⟩ := hslotV5
+          obtain ⟨a0, ha0⟩ := hinv.valsRead v5 sl0 hsl0
+          have hcl0 : Closed a0 := fun _ => by
+            cases ha0 with
+            | unused _ => exact .unused
+            | neutral hv _ _ | lam hv _ | pi hv _ | lamType hv _ _ | sort hv _ | nat hv _ | str hv =>
+              rw [hv7Slot] at hv; cases hv
+          exact hleafSolve ⟨a0, ha0, hcl0⟩ (by dsimp only at hs2; exact hs2)
+    | some clVal =>
+      cases clVal with
+      | true =>
+        simp only [↓reduceIte] at hs1
+        cases Result.ok_injective hs1
+        have hpend1 : PendingOK (EngineRd en₀) cl0.val todo1.val := by
+          intro j u hget
+          have hj : j < todo1.length := (List.getElem?_eq_some_iff.mp hget).1
+          have h1 := pendingOK_step (todo1 := todo1.val) (extra := []) (htodoEq ▸ hpendOK)
+            (fun _ hx => hx) (.inl ho3Get) j u hj (by simpa using hget)
+          simpa using h1
+        obtain ⟨cl', hs', hcl', hres⟩ := ih h ⟨cl0, rfl⟩ hclOK hpend1
+        refine ⟨cl', hs', hcl', fun htrue => ?_⟩
+        obtain ⟨hkeep, hall⟩ := hres htrue
+        refine ⟨hkeep, fun u d hmem => ?_⟩
+        rw [htodoEq, List.mem_append, List.mem_singleton] at hmem
+        rcases hmem with h1 | h2
+        · exact hall u d h1
+        · cases h2; exact hkeep v5 ho3Get
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at hs1
+        obtain ⟨⟨_, back⟩, hm, hs1⟩ := bind_eq_ok hs1
+        cases Result.ok_injective hs1
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact ⟨back (some false), rfl, hsetFalse cl0 _ _ back hclOK hm, fun hc => nomatch hc⟩
 
 private theorem list_resize_none_some_true {l : List (Option Bool)} {n i : Nat}
     (h : (l.resize n none)[i]? = some (some true)) : l[i]? = some (some true) := by
@@ -1127,7 +1524,73 @@ theorem Inv.of_closed {W G Δ} {en en' : nbe.Engine} {root : nbe.V} {b : Bool}
     EnginePost W G Δ en en' G ∧
       (∃ cl', en' = { en with s := { en.s with closed := cl' } }) ∧
       (b = true → ∃ a, ReadsVal (EngineRd en) root a ∧ Closed a) := by
-  sorry
+  unfold nbe.Engine.closed at h
+  simp only [lift, bind_ok] at h
+  obtain ⟨o, ho, h⟩ := bind_eq_ok h
+  have hresizeOK : ∀ v0, alloc.vec.Vec.resize
+      (core.option.Option.Insts.CoreCloneClone core.clone.CloneBool)
+      en.s.closed en.s.vals.len none = ok v0 →
+      ClosedListOK (EngineRd en) v0.val := by
+    intro v0 hres
+    have hsp := alloc.vec.Vec.resize_spec
+      (core.option.Option.Insts.CoreCloneClone core.clone.CloneBool)
+      en.s.closed en.s.vals.len none
+      (by simp [core.option.Option.Insts.CoreCloneClone.clone])
+    rw [hres, WP.spec_ok] at hsp
+    intro u hu
+    rw [hsp] at hu
+    exact hinv.extra.closed u (list_resize_none_some_true hu)
+  have hloop : ∀ v0, ClosedListOK (EngineRd en) v0.val →
+      nbe.Engine.closed_loop { en with s := { en.s with closed := v0 } } root = ok (b, en') →
+      EnginePost W G Δ en en' G ∧
+        (∃ cl', en' = { en with s := { en.s with closed := cl' } }) ∧
+        (b = true → ∃ a, ReadsVal (EngineRd en) root a ∧ Closed a) := by
+    intro v0 hcl0 hl
+    unfold nbe.Engine.closed_loop at hl
+    simp only [lift, bind_ok] at hl
+    obtain ⟨⟨b0, s'⟩, hll, hl⟩ := bind_eq_ok hl
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hl)
+    have hpend0 : PendingOK (EngineRd en) v0.val
+        (alloc.slice.Slice.into_vec (Std.Array.to_slice
+          (Array.make 1#usize [ (root, false) ] : Array (nbe.V × Bool) 1#usize))).val := by
+      intro j u hget
+      have hlist : (alloc.slice.Slice.into_vec (Std.Array.to_slice
+          (Array.make 1#usize [ (root, false) ] : Array (nbe.V × Bool) 1#usize))).val = [(root, false)] := rfl
+      rw [hlist] at hget
+      cases j with
+      | zero => simp at hget
+      | succ j => simp at hget
+    obtain ⟨cl', hs', hcl', hres⟩ := closed_loop_loop_spec hinv hll ⟨v0, rfl⟩ hcl0 hpend0
+    have hEq : ({ en with s := s' } : nbe.Engine) = { en with s := { en.s with closed := cl' } } := by
+      rw [hs']
+    have hxCl : StoreExtends (EngineRd en) (EngineRd { en with s := { en.s with closed := cl' } }) :=
+      StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+    refine ⟨hEq ▸ Inv.setClosed hinv (fun u hu => by
+      obtain ⟨a, ha, hcl⟩ := hcl' u hu
+      exact ⟨a, ha.mono hxCl, hcl⟩),
+      ⟨cl', hEq⟩, fun htrue => ?_⟩
+    have hmemRoot : (root, false) ∈ (alloc.slice.Slice.into_vec (Std.Array.to_slice
+        (Array.make 1#usize [ (root, false) ] : Array (nbe.V × Bool) 1#usize))).val := by
+      change (root, false) ∈ [(root, false)]; simp
+    exact hcl' root ((hres htrue).2 root false hmemRoot)
+  cases o with
+  | none =>
+    obtain ⟨v0, hv0, h⟩ := bind_eq_ok h
+    exact hloop v0 (hresizeOK v0 hv0) h
+  | some o1 =>
+    cases o1 with
+    | none =>
+      obtain ⟨v0, hv0, h⟩ := bind_eq_ok h
+      exact hloop v0 (hresizeOK v0 hv0) h
+    | some cl =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      refine ⟨EnginePost.refl hinv, ⟨en.s.closed, rfl⟩, fun htrue => ?_⟩
+      subst htrue
+      unfold core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice at ho
+      dsimp only at ho
+      have hget : en.s.closed.val[root.val]? = some (some true) := by
+        simpa [alloc.vec.Vec.deref, cast_u32_usize_val] using Result.ok_injective ho
+      exact hinv.extra.closed root hget
 
 theorem Inv.of_charge_probe {W G Δ} {en en' : nbe.Engine} {r : core.result.Result Unit nbe.Fail}
     (hinv : Inv W G Δ en) (h : nbe.Engine.charge_probe en = ok (r, en')) :
