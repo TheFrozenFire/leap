@@ -35,18 +35,6 @@ theorem Unleased.of_backing {s s' : parse.Input} (h : Unleased s) (he : EnvBacki
     by rw [t5]; exact h9, by rw [t6]; exact h10, by rw [t7]; exact h11, by rw [t15]; exact h12,
     by rw [t16]; exact h13, by rw [t19]; exact h14, by rw [t21]; exact h15, by rw [e11]; exact h16⟩
 
-theorem InputUnpacked.of_backing {s s' : parse.Input} (h : InputUnpacked s)
-    (he : EnvBackingKept s.env s'.env) (ht : TermsBackingKept s.t s'.t) : InputUnpacked s' := by
-  have keep : ∀ {β : Type} {o o' : Option β}, o'.isNone = o.isNone → o = none → o' = none := by
-    intro β o o' he ho
-    subst ho
-    simpa using he
-  obtain ⟨-, -, -, -, e5, e6, e7, e8, e9, -, -, -⟩ := he
-  obtain ⟨-, -, -, -, -, -, -, t8, t9, t10, t11, t12, t13, t14, -, -, -, -, -, t20, -, t22⟩ := ht
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14⟩ := h
-  exact ⟨keep t8 h1, keep t9 h2, keep t10 h3, keep t11 h4, keep t12 h5, keep t13 h6, keep t14 h7,
-    keep t20 h8, keep t22 h9, keep e5 h10, keep e6 h11, keep e7 h12, keep e8 h13, keep e9 h14⟩
-
 
 /-! ### Interning a name component -/
 
