@@ -307,6 +307,182 @@ theorem num_name_frame {ev ev' : env.Environment} {pre n : U32} {num : num_bigin
   refine ⟨names, keys, map, intern, cache, ledger, label, rfl, hcache, rfl, h7, h1, h3,
     by rw [h2], by rw [h4], by rw [h5], by rw [h6], rfl, rfl, rfl, rfl⟩
 
+/-- A `contains_key` hit on the name map is a name `nameGet` finds. -/
+private theorem nameGet_of_contains {ev : env.Environment} {q : alloc.sync.Arc Str}
+    (h : storage.Map.contains_key (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+      (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+      alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash
+      (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+      (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+      alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash
+      (core.borrow.Borrow.Blanket (alloc.sync.Arc Str))
+      PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref ev.name_map) q = Result.ok true) :
+    ∃ m, nameGet ev q = Result.ok (some m) := by
+  obtain ⟨o, ho, hbo⟩ := name_map_contains_key h
+  cases o with
+  | none => cases hbo
+  | some m => exact ⟨m, ho⟩
+
+/-- `record_new_name` with every display tracked pushes the display as the next name and leaves it
+resolvable in the name map. -/
+private theorem record_new_name_display {ev ev' : env.Environment} {n n' : U32} {key : env.NameKey}
+    {display : alloc.sync.Arc Str}
+    (h : env.Environment.record_new_name ev n key display true = Result.ok (n', ev'))
+    (hw : ArenaWF ev.names) (hb : arenaLen ev.names < Usize.max) :
+    n' = n ∧ arenaCell ev'.names (arenaLen ev.names) = some display ∧
+      ∃ m, nameGet ev' display = Result.ok (some m) := by
+  unfold env.Environment.record_new_name at h
+  obtain ⟨a, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  try simp only [↓reduceIte, bind_ok] at h
+  obtain ⟨a1, ha1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  simp only [lift, alloc.sync.Arc.clone] at ha1
+  cases Result.ok_injective ha1
+  obtain ⟨a2, ha2, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨-, -, -, hcell, -⟩ := arena_push_wf hw hb ha2
+  obtain ⟨b, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  split at h
+  · obtain ⟨m, hm, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    simp only [lift] at hm
+    cases Result.ok_injective hm
+    obtain ⟨b1, hb1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    split at h
+    · rename_i hb1t
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      subst hb1t
+      obtain ⟨m', hm'⟩ := nameGet_of_contains hb1
+      exact ⟨rfl, hcell, m', hm'⟩
+    · obtain ⟨⟨m1, back⟩, hmm, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨m2, hm2, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      unfold env.Environment.name_map_mut at hmm
+      obtain ⟨⟨i, i1⟩, -, hmm⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hmm
+      obtain ⟨⟨mm, mb⟩, hmk, hmm⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hmm
+      simp only [alloc.sync.Arc.make_mut] at hmk
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hmk)
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hmm)
+      refine ⟨rfl, hcell, n, ?_⟩
+      unfold nameGet
+      simp only [alloc.sync.Arc.deref]
+      rw [map_get_insert _ _ _ _ _ _ _ (core.clone.CloneArc Str) lawfulEq_arcStr (f := id) (fun _ => rfl)
+        lawfulEq_str hm2 display]
+      simp
+  · obtain ⟨⟨o, gb⟩, hgm, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    simp only [alloc.sync.Arc.get_mut] at hgm
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hgm)
+    try simp only at h
+    obtain ⟨⟨b1, map1⟩, hia, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    have hspec := map_get_insert_if_absent _ _ _ Str.Insts.CoreHashHash Str.Insts.CoreCmpEq
+      Str.Insts.Leap_kernelStorageStableHash _ (core.clone.CloneArc Str) lawfulEq_arcStr
+      (B := core.borrow.BorrowArc Str) (f := id) (fun _ => rfl) lawfulEq_str hia
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    split at h
+    · rename_i hb1t
+      obtain ⟨⟨i, i1⟩, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      refine ⟨rfl, hcell, n, ?_⟩
+      unfold nameGet
+      simp only [alloc.sync.Arc.deref, Option.getD]
+      rw [hspec.1 hb1t display]
+      simp
+    · rename_i hb1f
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      obtain ⟨hmeq, w, hw⟩ := hspec.2 (by simpa using hb1f)
+      have hc : storage.Map.contains_key (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+          (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+          alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash
+          (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+          (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+          alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash
+          (core.borrow.Borrow.Blanket (alloc.sync.Arc Str))
+          PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref ev.name_map) display = Result.ok true := by
+        unfold storage.Map.contains_key
+        simp only [alloc.sync.Arc.deref] at hw ⊢
+        rw [hw, bind_ok]
+        rfl
+      obtain ⟨m', hm'⟩ := nameGet_of_contains hc
+      refine ⟨rfl, hcell, m', ?_⟩
+      unfold nameGet at hm' ⊢
+      simp only [Option.getD, hmeq]
+      exact hm'
+
+private theorem try_from_u32_val {i : Usize} {r : core.result.Result U32 core.num.error.TryFromIntError} {n : U32}
+    {msg : Str} (hr : core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from i = Result.ok r)
+    (hn : core.result.Result.expect core.num.error.TryFromIntError.Insts.CoreFmtDebug r msg = Result.ok n) :
+    n.val = i.val := by
+  have hsp := core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from.step_spec i
+  rw [hr, WP.spec_ok] at hsp
+  cases r with
+  | Err _ => simp [core.result.Result.expect] at hn
+  | Ok x =>
+    simp only [core.result.Result.expect] at hn
+    cases Result.ok_injective hn
+    by_cases hle : i.val ≤ U32.max
+    · obtain ⟨x', hx', hval⟩ := hsp.1 hle
+      cases hx'
+      exact hval
+    · cases hsp.2 (by omega)
+
+/-- `intern_name_in` with every display tracked, returning the next name slot at a non-root key:
+the key was fresh, and the slot holds a display the new name map resolves. -/
+private theorem intern_name_in_fresh {ev ev' : env.Environment} {key : env.NameKey} {n : U32}
+    {buf buf' : String} (hk : key ≠ .Root) (hnt : NameTablesOK ev) (hfresh : n.val = arenaLen ev.names)
+    (h : env.Environment.intern_name_in ev key buf true = Result.ok (n, ev', buf')) :
+    ∃ d, arenaCell ev'.names n.val = some d ∧ ∃ m, nameGet ev' d = Result.ok (some m) := by
+  obtain ⟨hwN, hwK, hlen, -, -, -, hint, -, -⟩ := hnt
+  unfold env.Environment.intern_name_in at h
+  obtain ⟨i, hi, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  have hi' := arena_len_of_bounded hwN.bounded hi
+  obtain ⟨r, hr, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨n0, hn0, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  have hn0v : n0.val = arenaLen ev.names := by rw [try_from_u32_val hr hn0, hi']
+  obtain ⟨⟨e, eb⟩, he, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  split at h
+  · rename_i found
+    obtain ⟨rfl, -, -⟩ := (by simpa using (Result.ok_injective h).symm :
+      n = found ∧ ev' = _ ∧ buf' = buf)
+    have hg := map_get_entry_occupied_val _ _ _ _ env.NameKey.Insts.CoreCloneClone core.clone.CloneU32
+      (fun _ => rfl) lawfulEq_nameKey he
+    have := hwK.some_lt (hint key n hg)
+    omega
+  · rename_i entry
+    obtain ⟨⟨⟨key1, entry1⟩, wkb⟩, hwk, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    have hkey : key1 = key := by
+      apply map_entry_with_key (hC := nameKey_clone) (he := he) (hwk := hwk)
+    obtain ⟨(s : Sum (String × env.NameKey × alloc.sync.Arc Str) (U32 × env.Environment × String)), hs, h⟩ :=
+      Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases s with
+    | inr t =>
+      cases key1 with
+      | Root => exact absurd hkey.symm hk
+      | Str pre part =>
+        obtain ⟨_, -, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+        cases Result.ok_injective hs
+      | Num pre i1 =>
+        obtain ⟨_, -, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+        cases Result.ok_injective hs
+    | inl t =>
+      obtain ⟨buf1, key2, display⟩ := t
+      simp only at h
+      obtain ⟨i1, hi1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨_, hma, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨entry2, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨⟨found, self1⟩, hrec, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨rfl, rfl, -⟩ := (by simpa using (Result.ok_injective h).symm :
+        n = found ∧ ev' = self1 ∧ buf' = buf1)
+      simp only [lift] at hi1
+      cases Result.ok_injective hi1
+      have hne : (UScalar.cast .Usize n0 != core.num.Usize.MAX) = true := by
+        unfold massert at hma
+        split at hma
+        · assumption
+        · simp at hma
+      have hb : arenaLen ev.names < Usize.max := by
+        rw [← hn0v]
+        exact name_index_room hne
+      obtain ⟨-, hcell, m, hm⟩ := record_new_name_display hrec hwN hb
+      exact ⟨display, by rw [hfresh]; exact hcell, m, hm⟩
+
 /-- `Environment::str_name` tracks every display it creates (`record_new_name` with
 `track_all_displays`): a fresh slot's display resolves in the new name map, to the fresh slot or to an
 older slot that already had that display. -/
@@ -314,7 +490,24 @@ theorem str_name_fresh_display {ev ev' : env.Environment} {pre n : U32} {part : 
     (hnt : NameTablesOK ev) (hc : ev.compact_name_intern = none)
     (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) (hfresh : n.val = arenaLen ev.names) :
     ∀ q, arenaCell ev'.names n.val = some q → ∃ m, nameGet ev' q = Result.ok (some m) := by
-  sorry
+  intro q hq
+  have hev : ({ ev with compact_name_intern := none } : env.Environment) = ev := by
+    cases ev
+    cases hc
+    rfl
+  unfold env.Environment.str_name at h
+  obtain ⟨buf, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨⟨i, ev1, buf'⟩, hin, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  unfold env.Environment.str_name_in at hin
+  rw [hc] at hin
+  simp only [core.option.Option.as_mut, bind_ok, Aeneas.Std.uncurry_apply_pair] at hin
+  obtain ⟨a, -, hin⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hin
+  rw [hev] at hin
+  obtain ⟨d, hd, m, hm⟩ := intern_name_in_fresh (fun hr => by cases hr) hnt hfresh hin
+  rw [hd] at hq
+  cases hq
+  exact ⟨m, hm⟩
 
 /-- `Environment::num_name` tracks every display it creates: a fresh slot's display resolves in the new
 name map. -/
@@ -322,7 +515,23 @@ theorem num_name_fresh_display {ev ev' : env.Environment} {pre n : U32} {num : n
     (hnt : NameTablesOK ev) (hc : ev.compact_name_intern = none)
     (h : env.Environment.num_name ev pre num = Result.ok (n, ev')) (hfresh : n.val = arenaLen ev.names) :
     ∀ q, arenaCell ev'.names n.val = some q → ∃ m, nameGet ev' q = Result.ok (some m) := by
-  sorry
+  intro q hq
+  have hev : ({ ev with compact_name_intern := none } : env.Environment) = ev := by
+    cases ev
+    cases hc
+    rfl
+  unfold env.Environment.num_name at h
+  obtain ⟨buf, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨⟨i, ev1, buf'⟩, hin, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  unfold env.Environment.num_name_in at hin
+  rw [hc] at hin
+  simp only [core.option.Option.as_mut, bind_ok, Aeneas.Std.uncurry_apply_pair] at hin
+  rw [hev] at hin
+  obtain ⟨d, hd, m, hm⟩ := intern_name_in_fresh (fun hr => by cases hr) hnt hfresh hin
+  rw [hd] at hq
+  cases hq
+  exact ⟨m, hm⟩
 
 /-- `Environment::str_name` on consistent name tables returns the slot of the key `.Str pre part`,
 an existing one or a fresh one at the end of both arenas: the tables stay consistent, both arenas
