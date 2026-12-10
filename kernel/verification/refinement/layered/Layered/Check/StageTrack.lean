@@ -481,12 +481,24 @@ theorem check_recursor_rules_trackP {P : parse.Input → Prop} (hP : TrackPred P
 theorem check_computation_rules_loop_trackP {P : parse.Input → Prop} (hP : TrackPred P) : ∀ (iter : core.slice.iter.Iter env.Decl) (inp : parse.Input)
     (checks : nbe.Store) (res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × nbe.Store),
     inductive.check_computation_rules_loop iter inp checks = Result.ok res → P inp → P res.2.1 := by
-  sorry
+  partial_induct inductive.check_computation_rules_loop
+  intro loop ih iter inp checks res h T
+  obtain ⟨⟨o, iter1⟩, -, h⟩ := bind_eq_ok h
+  cases o with
+  | none => cases Result.ok_injective h; exact T
+  | some d =>
+    obtain ⟨⟨r, i1, ch1⟩, hc, h⟩ := bind_eq_ok h
+    have T' := check_recursor_rules_trackP hP hc T
+    cases r with
+    | Ok _ => exact ih _ _ _ _ h T'
+    | Err _ => cases Result.ok_injective h; exact T'
 
 theorem check_computation_rules_trackP {P : parse.Input → Prop} (hP : TrackPred P) {inp out : parse.Input} {decls : Slice env.Decl}
     {checks checks' : nbe.Store} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : inductive.check_computation_rules inp checks decls = Result.ok (r, out, checks')) (T : P inp) : P out := by
-  sorry
+  unfold inductive.check_computation_rules at h
+  obtain ⟨iter, -, h⟩ := bind_eq_ok h
+  exact check_computation_rules_loop_trackP hP _ _ _ _ h T
 
 theorem install_rules_trackP {P : parse.Input → Prop} (hP : TrackPred P) {inp out : parse.Input} {decls : Slice env.Decl}
     {checks checks' : nbe.Store} (h : inductive.install_rules inp checks decls = Result.ok (out, checks')) (T : P inp)
