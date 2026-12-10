@@ -1275,10 +1275,10 @@ private theorem views_commit_fields {v mv : parse.views.ModuleViews} {mark : par
   cases Result.ok_injective h
   exact ⟨rfl, hcur.symm, rfl⟩
 
-/-- `IndexMap::rollback` keeps the reader map's predicate: it only drops the entries added since the checkpoint.
-Route: as `indexMap_commit_ok`, unfolding `parse.IndexMap.rollback`. -/
-theorem indexMap_rollback_ok {P : U32 → Prop} {m m' : parse.IndexMap}
-    (h : parse.IndexMap.rollback m = Result.ok m') (hm : IndexMapOK P m) : IndexMapOK P m' := by
+/-- An idle reader map holds only its initial handles, so it satisfies any predicate they do. Route: `IndexIdle` gives
+`dense = init.drop identity` and an empty sparse map; `List.mem_of_mem_drop`. -/
+theorem indexMapOK_of_idle {P : U32 → Prop} {m : parse.IndexMap} {init : List U32} {k : Nat}
+    (hi : IndexIdle m init k) (hP : ∀ v ∈ init, P v) : IndexMapOK P m := by
   sorry
 
 /-- `IndexMap::commit` only closes a journal frame. -/
@@ -1698,7 +1698,7 @@ theorem rollback_fields {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
         .ok s'.dependencies) ∧
     s'.jobs.val = [] ∧ s'.stores.val = [] ∧ s'.transaction = cp.parent ∧ s'.transaction_failed = false ∧
     s'.clique = none ∧ s'.recording_deps = false ∧ s'.string_package = cp.string_package ∧ s'.count = cp.count ∧
-    s'.base_verdicts = s.base_verdicts ∧
+    s'.base_verdicts = s.base_verdicts ∧ s'.root = s.root ∧ s'.threads = s.threads ∧
     parse.IndexMap.rollback s.names = .ok s'.names ∧ parse.IndexMap.rollback s.levels = .ok s'.levels ∧
     parse.IndexMap.rollback s.exprs = .ok s'.exprs ∧
     parse.views.ModuleViews.rollback s.views s'.t s'.env cp.views = .ok s'.views ∧
@@ -1843,15 +1843,17 @@ theorem rollback_baseHolder {s s' : parse.Input} {k : Model.K} {m : SavedMark}
   sorry
 
 /-- After `rollback` to the innermost mark `m`, the ingest tables, dependency closure and clique are those of an entry
-point. Route: `clique = none` and `recording_deps = false` from `rollback_fields`; `IngestTablesOK` from
-`indexMap_rollback_ok` on the three reader maps of `hp`'s ingest tables (moved to `s'`'s names, levels and terms by
-`rollback_env_restores_rows` and `rollback_terms_frame`); `DepClosed` from `MarkOK`'s `entry` with
-`rollback_deps_restores_undo` (the dependency marks are `m.inpC`'s) and the equal term cells. -/
+point. Route: `clique = none` and `recording_deps = false` from `rollback_fields`. `IngestTablesOK`: `indexIdle_rollback`
+on each of `hm.readers` (with `rollback_fields`' `IndexMap.rollback` equations) gives idle maps over `[0]`, `[0]` and
+`[]`, and `indexMapOK_of_idle` needs the name root `0` (`NameOK s'.env 0`, from the `NameKeysOK` of
+`rollback_env_restores_rows`) and level `0` (`(rollback_terms_frame hp hm hcall).1.levels.zeroAt0`); `exprs` is
+vacuous. `DepClosed` from `MarkOK`'s `entry` with `rollback_deps_restores_undo` (the dependency marks are `m.inpC`'s),
+the equal term cells, idle views (`rollback_views_idle`) and `rollback_env_agrees`. -/
 theorem rollback_entry {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
     (hp : RepPhysFailed s rows)
     (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
-    (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) (hc : RepCachesFailed s) :
+    (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
     EntryPhys s' := by
   sorry
 
@@ -1923,7 +1925,7 @@ restored input, and its journal, index maps and views have one frame fewer.
 
 Route: field by field, as `repMarks_commit` with the rollback steps of `rollback_fields`:
 - `mark`, `parents`, `owners`, `constant`: the tail of `hm`'s (`hm.mark (i + 1)`, `hm.parents (i + 1)`,
-  `List.nodup_cons`); `constant` also uses `rollback_fields`' `base_verdicts`;
+  `List.nodup_cons`); `constant` also uses `rollback_fields`' `base_verdicts`, `root` and `threads`;
 - `views`: `rollback_views_idle` with `hm.views` and `hm.savedIdle`;
 - `readers`: `indexIdle_rollback` on each of `hm.readers`;
 - `transaction`: `rollback_fields` gives `s'.transaction = m.cp.parent`, which is `hm.parents 0 m rfl`;
