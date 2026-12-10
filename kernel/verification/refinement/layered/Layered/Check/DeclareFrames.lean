@@ -1375,19 +1375,22 @@ theorem quotient_package_entry_sound {inp inp1 inp' : parse.Input} {decl : env.D
     (hinst : InstOK inp.t) (hnt : NameTablesOK inp.env)
     (hE : EnvOK inp.t inp.env inp.context rows)
     (hlive : inp.context.live = false)
-    (hroot : inp.root = false) (htf : inp.transaction_failed = false)
+    (htf : inp.transaction_failed = false)
     (hdk : decl.kind = .Quot s) (hStrEq : StdModel.strOfString s = Result.ok kindStr)
     (hqd : quotient.declare inp decl kindStr = Result.ok (.Ok (), inp1))
     (hfp : parse.Input.finish_package inp1 (.Ok ()) = Result.ok (.Ok (), inp')) :
-    ∃ (quot mk eq u v : U32) (eA eB e3 : env.Environment) (ck6 : check.Checker),
-      ((kindStr = toStr "type" ∧ quot = decl.name ∧ eA = inp.env) ∨
-       (kindStr ≠ toStr "type" ∧ env.Environment.name inp.env (toStr "Quot") = Result.ok (quot, eA))) ∧
-      env.Environment.name eA (toStr "Quot.mk") = Result.ok (mk, eB) ∧
-      env.Environment.name eB (toStr "Eq") = Result.ok (eq, e3) ∧
-      ((kindStr = toStr "type" ∧ arenaCell inp.env.names decl.name.val = some (toStr "Quot")) ∨
-       (kindStr = toStr "ctor" ∧ arenaCell inp.env.names decl.name.val = some (toStr "Quot.mk")) ∨
-       (kindStr = toStr "lift" ∧ arenaCell inp.env.names decl.name.val = some (toStr "Quot.lift")) ∨
-       (kindStr = toStr "ind" ∧ arenaCell inp.env.names decl.name.val = some (toStr "Quot.ind"))) ∧
+    ∃ (quot mk eq u v : U32) (display : U32) (inpD inpA inpB inpE : parse.Input) (ck6 : check.Checker),
+      ((inp.root = false ∧ display = decl.name ∧ inpD = inp) ∨
+       (inp.root = true ∧ parse.views.Input.display_name inp decl.name = Result.ok (display, inpD))) ∧
+      ((kindStr = toStr "type" ∧ quot = decl.name ∧ inpA = inpD) ∨
+       (kindStr ≠ toStr "type" ∧ quotient.prerequisite inpD (toStr "Quot") = Result.ok (quot, inpA))) ∧
+      quotient.prerequisite inpA (toStr "Quot.mk") = Result.ok (mk, inpB) ∧
+      (kindStr ≠ toStr "type" → parse.views.Input.check_dependency_visibility inpB quot = Result.ok (.Ok ())) ∧
+      quotient.prerequisite inpB (toStr "Eq") = Result.ok (eq, inpE) ∧
+      ((kindStr = toStr "type" ∧ arenaCell inpD.env.names display.val = some (toStr "Quot")) ∨
+       (kindStr = toStr "ctor" ∧ arenaCell inpD.env.names display.val = some (toStr "Quot.mk")) ∨
+       (kindStr = toStr "lift" ∧ arenaCell inpD.env.names display.val = some (toStr "Quot.lift")) ∨
+       (kindStr = toStr "ind" ∧ arenaCell inpD.env.names display.val = some (toStr "Quot.ind"))) ∧
       decl.params.val.length = (if kindStr = toStr "lift" then 2 else 1) ∧
       arenaCell ck6.en.t.u.levels u.val = decl.params.val[0]?.map level_ast.Univ.Param ∧
       (kindStr = toStr "lift" → arenaCell ck6.en.t.u.levels v.val = decl.params.val[1]?.map level_ast.Univ.Param) ∧
@@ -1411,11 +1414,11 @@ theorem quotient_package_entry_sound {inp inp1 inp' : parse.Input} {decl : env.D
       NameTablesOK inp'.env ∧
       EnvOK inp.t inp'.env synthetic.Context.LIVE (Function.update rows decl.name (some decl)) ∧
       EnvOK inp.t inp'.env inp'.context (Function.update rows decl.name (some decl)) ∧
-      inp'.env.names = e3.names ∧ inp'.env.name_map = e3.name_map ∧ inp'.env.name_keys = e3.name_keys ∧
-      DeclsKept inp.env e3 ∧ NamesGrow inp.env e3 ∧ NamesKeep inp.env e3 ∧
-      EnvOK ck6.en.t e3 synthetic.Context.LIVE rows ∧ KnownOK e3 synthetic.Context.LIVE ck6.en.known ∧
-      nbe.Known.new e3 synthetic.Context.LIVE = Result.ok ck6.en.known ∧
-      ck6.en.env = e3 ∧ ck6.en.context = synthetic.Context.LIVE ∧
+      inp'.env.names = inpE.env.names ∧ inp'.env.name_map = inpE.env.name_map ∧ inp'.env.name_keys = inpE.env.name_keys ∧
+      DeclsKept inp.env inpE.env ∧ NamesGrow inp.env inpE.env ∧ NamesKeep inp.env inpE.env ∧
+      EnvOK ck6.en.t inpE.env synthetic.Context.LIVE rows ∧ KnownOK inpE.env synthetic.Context.LIVE ck6.en.known ∧
+      nbe.Known.new inpE.env synthetic.Context.LIVE = Result.ok ck6.en.known ∧
+      ck6.en.env = inpE.env ∧ ck6.en.context = synthetic.Context.LIVE ∧
       StoreOK ck6.en.t.u.levels ck6.en.t.scope ∧ LevelArenaWF ck6.en.t.u.levels ∧
       NodeOverlayOK ck6.en ∧ ck6.en.locals.val ≠ [] ∧
       TermArenasExtend inp.t.scope ck6.en.t.scope ∧ ArenaExtends inp.t.u.levels ck6.en.t.u.levels ∧
@@ -1461,11 +1464,10 @@ theorem quotient_declare_entry_sound {inp inp' : parse.Input}
     (hinst : InstOK inp.t) (hnt : NameTablesOK inp.env)
     (hE : EnvOK inp.t inp.env inp.context rows)
     (hlive : inp.context.live = false)
-    (hroot : inp.root = false)
     (hFresh : declaration.identical.Input.identical_redeclaration inp (.Quotient sig kind) = Result.ok (.Ok false))
     (h : declaration.Input.declare inp (.Quotient sig kind) = Result.ok (.Ok (), inp')) :
     ∃ (kindStr : Str) (s : String) (decl : env.Decl) (inp1 inp2 : parse.Input)
-      (quot mk eq u v : U32) (eA eB e3 : env.Environment) (ck6 : check.Checker),
+      (quot mk eq u v : U32) (display : U32) (inpD inpA inpB inpE : parse.Input) (ck6 : check.Checker),
       declaration.QuotientKind.as_str kind = Result.ok kindStr ∧
       StdModel.strOfString s = Result.ok kindStr ∧
       declaration.Signature.into_decl sig inp (.Quot s) false false = Result.ok (.Ok decl) ∧
@@ -1473,14 +1475,17 @@ theorem quotient_declare_entry_sound {inp inp' : parse.Input}
       quotient.declare inp decl kindStr = Result.ok (.Ok (), inp1) ∧
       parse.Input.finish_package inp1 (.Ok ()) = Result.ok (.Ok (), inp2) ∧
       DeclRegistered (.Quotient sig kind) inp2 inp' ∧
-      ((kindStr = toStr "type" ∧ quot = decl.name ∧ eA = inp.env) ∨
-       (kindStr ≠ toStr "type" ∧ env.Environment.name inp.env (toStr "Quot") = Result.ok (quot, eA))) ∧
-      env.Environment.name eA (toStr "Quot.mk") = Result.ok (mk, eB) ∧
-      env.Environment.name eB (toStr "Eq") = Result.ok (eq, e3) ∧
-      ((kindStr = toStr "type" ∧ arenaCell inp.env.names decl.name.val = some (toStr "Quot")) ∨
-       (kindStr = toStr "ctor" ∧ arenaCell inp.env.names decl.name.val = some (toStr "Quot.mk")) ∨
-       (kindStr = toStr "lift" ∧ arenaCell inp.env.names decl.name.val = some (toStr "Quot.lift")) ∨
-       (kindStr = toStr "ind" ∧ arenaCell inp.env.names decl.name.val = some (toStr "Quot.ind"))) ∧
+      ((inp.root = false ∧ display = decl.name ∧ inpD = inp) ∨
+       (inp.root = true ∧ parse.views.Input.display_name inp decl.name = Result.ok (display, inpD))) ∧
+      ((kindStr = toStr "type" ∧ quot = decl.name ∧ inpA = inpD) ∨
+       (kindStr ≠ toStr "type" ∧ quotient.prerequisite inpD (toStr "Quot") = Result.ok (quot, inpA))) ∧
+      quotient.prerequisite inpA (toStr "Quot.mk") = Result.ok (mk, inpB) ∧
+      (kindStr ≠ toStr "type" → parse.views.Input.check_dependency_visibility inpB quot = Result.ok (.Ok ())) ∧
+      quotient.prerequisite inpB (toStr "Eq") = Result.ok (eq, inpE) ∧
+      ((kindStr = toStr "type" ∧ arenaCell inpD.env.names display.val = some (toStr "Quot")) ∨
+       (kindStr = toStr "ctor" ∧ arenaCell inpD.env.names display.val = some (toStr "Quot.mk")) ∨
+       (kindStr = toStr "lift" ∧ arenaCell inpD.env.names display.val = some (toStr "Quot.lift")) ∨
+       (kindStr = toStr "ind" ∧ arenaCell inpD.env.names display.val = some (toStr "Quot.ind"))) ∧
       decl.params.val.length = (if kindStr = toStr "lift" then 2 else 1) ∧
       arenaCell ck6.en.t.u.levels u.val = decl.params.val[0]?.map level_ast.Univ.Param ∧
       (kindStr = toStr "lift" → arenaCell ck6.en.t.u.levels v.val = decl.params.val[1]?.map level_ast.Univ.Param) ∧
@@ -1504,11 +1509,11 @@ theorem quotient_declare_entry_sound {inp inp' : parse.Input}
       NameTablesOK inp2.env ∧
       EnvOK inp.t inp2.env synthetic.Context.LIVE (Function.update rows decl.name (some decl)) ∧
       EnvOK inp.t inp2.env inp2.context (Function.update rows decl.name (some decl)) ∧
-      inp2.env.names = e3.names ∧ inp2.env.name_map = e3.name_map ∧ inp2.env.name_keys = e3.name_keys ∧
-      DeclsKept inp.env e3 ∧ NamesGrow inp.env e3 ∧ NamesKeep inp.env e3 ∧
-      EnvOK ck6.en.t e3 synthetic.Context.LIVE rows ∧ KnownOK e3 synthetic.Context.LIVE ck6.en.known ∧
-      nbe.Known.new e3 synthetic.Context.LIVE = Result.ok ck6.en.known ∧
-      ck6.en.env = e3 ∧ ck6.en.context = synthetic.Context.LIVE ∧
+      inp2.env.names = inpE.env.names ∧ inp2.env.name_map = inpE.env.name_map ∧ inp2.env.name_keys = inpE.env.name_keys ∧
+      DeclsKept inp.env inpE.env ∧ NamesGrow inp.env inpE.env ∧ NamesKeep inp.env inpE.env ∧
+      EnvOK ck6.en.t inpE.env synthetic.Context.LIVE rows ∧ KnownOK inpE.env synthetic.Context.LIVE ck6.en.known ∧
+      nbe.Known.new inpE.env synthetic.Context.LIVE = Result.ok ck6.en.known ∧
+      ck6.en.env = inpE.env ∧ ck6.en.context = synthetic.Context.LIVE ∧
       StoreOK ck6.en.t.u.levels ck6.en.t.scope ∧ LevelArenaWF ck6.en.t.u.levels ∧
       NodeOverlayOK ck6.en ∧ ck6.en.locals.val ≠ [] ∧
       TermArenasExtend inp.t.scope ck6.en.t.scope ∧ ArenaExtends inp.t.u.levels ck6.en.t.u.levels ∧
