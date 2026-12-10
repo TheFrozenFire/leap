@@ -191,8 +191,18 @@ theorem motive_infos_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {inds : 
         MotiveCert (engineWorld ck'.en) G'.locals Δ ck'.en ck'.gadgets n0 pqs levels elim i info) inds.val infos.val ∧
       OpenedRun ck'.en.t.scope ck'.en.locals (infos.val.flatMap infoHandles) qs ∧
       ∀ q ∈ qs, ck.en.locals.val.length ≤ q.1.val := by
-  sorry
-
+  unfold inductive.motive_infos at h
+  obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
+  cases Result.ok_injective hiter
+  obtain ⟨G', rest, qs', hq, hgR, hstR, hinf, hall, hrun, hfr⟩ :=
+    motive_infos_loop_ok hF params levels elim _ ck _ _ h infos ck' rfl G Δ hinv ho
+      (by simpa [sliceRest] using htys) pqs hps ([] : List _) ⟨by simp [alloc.vec.Vec.new], .nil⟩ hpl hL
+      (by simpa [sliceRest] using hcls) hgI
+  simp [alloc.vec.Vec.new] at hinf
+  refine ⟨G', qs', hq, hgR, hstR, ?_, by simpa using hrun, hfr⟩
+  rw [hinf]
+  simpa [sliceRest] using hall
 #print axioms terms_param_levels_steps
 #print axioms binder_locals_ok
 #print axioms motive_infos_ok
