@@ -195,7 +195,12 @@ theorem validate_all_deps (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input}
       (∀ c, ConstReach (termCell inp.t.scope) d.ty c → Declared inp c) ∧
       ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val, ∀ c,
         ConstReach (termCell inp.t.scope) r.rhs c → Declared inp c := by
-  sorry
+  unfold inductive.validate_all
+    std.collections.hash.set.HashSet.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter at h
+  simp only [bind_ok] at h
+  intro n hn
+  exact (validate_all_loop_deps hbv _ _ _ h rfl hrows hok hlw hinst hdc).2.2.2 n
+    ((KernelModel.setOrder_perm used).mem_iff.mpr hn)
 
 /-- `inductive::validate_all` (`inductive.rs:820-836`) keeps the dependency table in use closed, and marks
 only nodes below the length of an arena in which the types and rule right-hand sides of the names of
@@ -210,7 +215,12 @@ theorem validate_all_dep_marks (hbv : BuiltinsValidateFrame) {inp inp' : parse.I
         ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val,
           ∃ raw, RawTermDenotes (termCell a) r.rhs raw) →
       MarksBelow inp (termLen a) → MarksBelow inp' (termLen a) := by
-  sorry
+  unfold inductive.validate_all
+    std.collections.hash.set.HashSet.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter at h
+  simp only [bind_ok] at h
+  obtain ⟨-, hdc', hmk, -⟩ := validate_all_loop_deps hbv _ _ _ h rfl hrows hok hlw hinst hdc
+  exact ⟨hdc', fun a hwa hxa hroots hm => hmk a hwa hxa
+    (fun n hn => hroots n ((KernelModel.setOrder_perm used).mem_iff.mp hn)) hm⟩
 
 #print axioms validate_all_dep_marks
 
@@ -224,7 +234,11 @@ theorem validate_all_frame (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input
     (hdc : DepClosed inp) :
     DepClosed inp' ∧ inp'.recording_deps = inp.recording_deps ∧
       (inp.recording_deps = false → inp'.stream_memo = inp.stream_memo) := by
-  sorry
+  unfold inductive.validate_all
+    std.collections.hash.set.HashSet.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter at h
+  simp only [bind_ok] at h
+  obtain ⟨⟨hr, hg⟩, hdc', -⟩ := validate_all_loop_deps hbv _ _ _ h rfl hrows hok hlw hinst hdc
+  exact ⟨hdc', hr, hg⟩
 
 #print axioms validate_all_frame
 

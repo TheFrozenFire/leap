@@ -614,7 +614,111 @@ theorem kernelException_import_exprs_ok {names : verified_arena.Arena (alloc.syn
     {ke ke' : error.KernelException} {i i' : error.Importer}
     (h : error.KernelException.import_exprs ke i = .ok (ke', i')) (hi : ImporterOK names src t₀ i) :
     ImporterOK names src t₀ i' := by
-  sorry
+  have exprSt : ∀ {i i' : error.Importer} {root r : U32},
+      error.Importer.expr i root = .ok (r, i') →
+      ImporterOK names src t₀ i → ImporterOK names src t₀ i' :=
+    fun h => importer_expr_ok hst hsn h
+  have lctxSt : ∀ {lc lc' : error.LocalContext} {i i' : error.Importer},
+      error.LocalContext.import_exprs lc i = .ok (lc', i') →
+      ImporterOK names src t₀ i → ImporterOK names src t₀ i' :=
+    fun h => localContext_import_exprs_ok hst hsn h
+  unfold error.KernelException.import_exprs at h
+  cases ke
+  case DeclTypeMismatch decl gt =>
+    peel h as ⟨_x, _hx⟩
+    case h_1 | h_2 | h_3 =>
+      peel h as ⟨a, ha⟩
+      obtain ⟨_, i1⟩ := a
+      peel h as ⟨b, hb⟩
+      obtain ⟨_, i2⟩ := b
+      peel h as ⟨c, hc⟩
+      obtain ⟨_, i3⟩ := c
+      cases Result.ok_injective h
+      exact exprSt hc (exprSt hb (exprSt ha hi))
+    case h_4 => simp at h
+  case DeclHasMVars nm ex =>
+    peel h as ⟨a, ha⟩
+    cases Result.ok_injective h
+    exact exprSt ha hi
+  case DeclHasFVars nm ex =>
+    peel h as ⟨a, ha⟩
+    cases Result.ok_injective h
+    exact exprSt ha hi
+  case FunExpected lctx ex =>
+    peel h as ⟨a, ha⟩
+    obtain ⟨_, imp1⟩ := a
+    have hi1 : ImporterOK names src t₀ imp1 := lctxSt ha hi
+    peel h as ⟨b, hb⟩
+    cases Result.ok_injective h
+    exact exprSt hb hi1
+  case TypeExpected lctx ex =>
+    peel h as ⟨a, ha⟩
+    obtain ⟨_, imp1⟩ := a
+    have hi1 : ImporterOK names src t₀ imp1 := lctxSt ha hi
+    peel h as ⟨b, hb⟩
+    cases Result.ok_injective h
+    exact exprSt hb hi1
+  case LetTypeMismatch lctx b gt et =>
+    peel h as ⟨a0, ha0⟩
+    obtain ⟨_, i0⟩ := a0
+    have h0 : ImporterOK names src t₀ i0 := lctxSt ha0 hi
+    peel h as ⟨a1, ha1⟩
+    obtain ⟨_, i1⟩ := a1
+    have h1 : ImporterOK names src t₀ i1 := exprSt ha1 h0
+    peel h as ⟨a2, ha2⟩
+    obtain ⟨_, i2⟩ := a2
+    have h2 : ImporterOK names src t₀ i2 := exprSt ha2 h1
+    peel h as ⟨a3, ha3⟩
+    obtain ⟨_, i3⟩ := a3
+    have h3 : ImporterOK names src t₀ i3 := exprSt ha3 h2
+    cases Result.ok_injective h
+    exact h3
+  case ExprTypeMismatch lctx ex et =>
+    peel h as ⟨a0, ha0⟩
+    obtain ⟨_, i0⟩ := a0
+    have h0 : ImporterOK names src t₀ i0 := lctxSt ha0 hi
+    peel h as ⟨a1, ha1⟩
+    obtain ⟨_, i1⟩ := a1
+    have h1 : ImporterOK names src t₀ i1 := exprSt ha1 h0
+    peel h as ⟨a2, ha2⟩
+    obtain ⟨_, i2⟩ := a2
+    have h2 : ImporterOK names src t₀ i2 := exprSt ha2 h1
+    cases Result.ok_injective h
+    exact h2
+  case AppTypeMismatch lctx app ft at2 =>
+    peel h as ⟨a0, ha0⟩
+    obtain ⟨_, i0⟩ := a0
+    have h0 : ImporterOK names src t₀ i0 := lctxSt ha0 hi
+    peel h as ⟨a1, ha1⟩
+    obtain ⟨_, i1⟩ := a1
+    have h1 : ImporterOK names src t₀ i1 := exprSt ha1 h0
+    peel h as ⟨a2, ha2⟩
+    obtain ⟨_, i2⟩ := a2
+    have h2 : ImporterOK names src t₀ i2 := exprSt ha2 h1
+    peel h as ⟨a3, ha3⟩
+    obtain ⟨_, i3⟩ := a3
+    have h3 : ImporterOK names src t₀ i3 := exprSt ha3 h2
+    cases Result.ok_injective h
+    exact h3
+  case InvalidProj lctx proj =>
+    peel h as ⟨a0, ha0⟩
+    obtain ⟨_, i0⟩ := a0
+    have h0 : ImporterOK names src t₀ i0 := lctxSt ha0 hi
+    peel h as ⟨a1, ha1⟩
+    obtain ⟨_, i1⟩ := a1
+    have h1 : ImporterOK names src t₀ i1 := exprSt ha1 h0
+    cases Result.ok_injective h
+    exact h1
+  case ThmTypeIsNotProp nm ty =>
+    peel h as ⟨a, ha⟩
+    cases Result.ok_injective h
+    exact exprSt ha hi
+  all_goals
+    unwind h using [exprSt, lctxSt]
+    first
+      | (cases Result.ok_injective h; solve_by_elim (config := { maxDepth := 12 }))
+      | (cases Result.ok_injective h; exact hi)
+      | simp at h
 
 /-- `Error::import`'s loop over the provisional constants keeps `ImporterOK`. Route:
 `partial_induct error.ErrorDiagnostic.import_loop` with `importer_expr_ok`. -/

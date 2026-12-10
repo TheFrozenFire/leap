@@ -21,18 +21,31 @@ theorem string_literal_support_frame {self self' : parse.Input}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : parse.Input.string_literal_support self = Result.ok (r, self')) :
     self'.env = self.env ∧ self'.t = self.t ∧ self'.package_verdicts = self.package_verdicts := by
-  sorry
+  unfold parse.Input.string_literal_support at h
+  unwind h
+  all_goals (cases Result.ok_injective h; exact ⟨rfl, rfl, rfl⟩)
 
 theorem mark_dependency_frame {self self' : parse.Input} {e : U32} {b : Bool}
     (h : parse.Input.mark_dependency self e = Result.ok (b, self')) :
     self'.env = self.env ∧ self'.t = self.t ∧ self'.package_verdicts = self.package_verdicts := by
-  sorry
+  unfold parse.Input.mark_dependency at h
+  unwind h
+  all_goals (cases Result.ok_injective h; exact ⟨rfl, rfl, rfl⟩)
 
 theorem check_dependencies_loop_frame :
     ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) res,
       parse.Input.check_dependencies_loop_loop todo self = Result.ok res →
         res.2.1.env = self.env ∧ res.2.1.t = self.t ∧ res.2.1.package_verdicts = self.package_verdicts := by
-  sorry
+  partial_induct parse.Input.check_dependencies_loop_loop
+  intro loop ih todo self res h
+  unwind h
+  all_goals first
+    | (cases Result.ok_injective h; first | exact ⟨rfl, rfl, rfl⟩ | exact string_literal_support_frame ‹_›)
+    | (obtain ⟨e1, t1, c1⟩ := ih _ _ _ h
+       first
+         | exact ⟨e1, t1, c1⟩
+         | (obtain ⟨e2, t2, c2⟩ := string_literal_support_frame ‹_›
+            exact ⟨e1.trans e2, t1.trans t2, c1.trans c2⟩))
 
 theorem check_dependencies_monotonic_loop_frame :
     ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) res,
@@ -87,7 +100,14 @@ theorem validate_rules_frame {n0 : U32} {iter1 : std.collections.hash.set.IntoIt
         Result.ok res → (∀ inp', res = Sum.inl inp' →
           inp'.env = input.env ∧ inp'.t = input.t ∧ inp'.package_verdicts = input.package_verdicts) ∧
           (∀ q, res = Sum.inr q → q.1 ≠ .Ok ()) := by
-  sorry
+  partial_induct inductive.validate_all_loop0_loop0
+  intro loop ih iter input res h
+  unwind h using [check_dependencies_frame]
+  all_goals first
+    | (cases Result.ok_injective h; simp)
+    | (obtain ⟨h1, h2⟩ := ih _ _ _ h
+       obtain ⟨fe, ft, fc⟩ := ‹_ ∧ _ ∧ _›
+       exact ⟨fun inp' hres => (h1 inp' hres).imp (·.trans fe) (fun h => h.imp (·.trans ft) (·.trans fc)), h2⟩)
 
 /-- The term stores `builtins::validate` (`builtins.rs:68-137`) leaves after a sequence of calls. -/
 inductive ValidateChain : term.Terms → term.Terms → Prop
@@ -122,7 +142,12 @@ theorem validate_all_safe {inp inp' : parse.Input} {rows : U32 → Option env.De
         d.unsafe_ = false ∧ d.«partial» = false) ∧
       ∀ n ∈ used.map.contents.entries.map Prod.fst, ∃ d, rows n = some d ∧
         ∃ (t t' : term.Terms) (ctx : synthetic.Context), builtins.validate t inp.env ctx d = Result.ok (.Ok (), t') := by
-  sorry
+  unfold inductive.validate_all
+    std.collections.hash.set.HashSet.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter at h
+  simp only [bind_ok] at h
+  obtain ⟨he, hc, ht, hs, hv⟩ := validate_all_loop_safe _ _ _ h rfl hrows hnw
+  exact ⟨he, hc, ht, fun n hn => hs n ((KernelModel.setOrder_perm used).mem_iff.mpr hn),
+    fun n hn => hv n ((KernelModel.setOrder_perm used).mem_iff.mpr hn)⟩
 
 #print axioms check_dependencies_frame
 #print axioms validate_all_safe

@@ -101,7 +101,10 @@ theorem generate_inner_engine {inp out : parse.Input} {inds : Slice inductive.In
     (h : inductive.generate_inner inp checks inds ctors recnames =
       Result.ok (.Ok (decls, recursive, reflexive, res, ils), out, checks')) :
     Nonempty nbe.Engine := by
-  sorry
+  unfold inductive.generate_inner at h
+  iterate 14 obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨ck, -, _⟩ := bind_eq_ok h
+  exact ⟨ck.en⟩
 
 private theorem synthetic_resolve_env_congr {ev1 ev2 : env.Environment} {ctx : synthetic.Context} {text : Str}
     (hm : ev1.name_map = ev2.name_map) :

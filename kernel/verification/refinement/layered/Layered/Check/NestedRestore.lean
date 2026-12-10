@@ -270,7 +270,16 @@ theorem restore_recursors_ok {nst : inductive.Nested} {inp inp' : parse.Input}
     (hrecmap : ∀ p ∈ recmap.val, RecGood inp.env p.2) (hrows : ∀ d ∈ generated.val, RowOK inp.t inp.env d) :
     inp' = { inp with t := inp'.t } ∧ TermsGrow inp.t inp'.t ∧
       ∀ d ∈ restored.val, RowOK inp'.t inp.env d := by
-  sorry
+  obtain ⟨pqs, hn⟩ := hnst
+  unfold inductive.Nested.restore_recursors at h
+  obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
+  unfold alloc.vec.IntoIteratorVec.into_iter at hiter
+  cases Result.ok_injective hiter
+  obtain ⟨hst, hv⟩ := restore_recursors_loop_ok recmap nst pqs _ _ _ _ h hok hn hrecmap hrows
+    (fun d hd => by simp [alloc.vec.Vec.new] at hd)
+  obtain ⟨he, hg⟩ := hst
+  refine ⟨he, hg.termsGrow, fun d hd => ?_⟩
+  exact hv _ rfl d hd
 
 #print axioms restore_recursors_ok
 
