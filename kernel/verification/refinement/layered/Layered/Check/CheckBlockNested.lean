@@ -249,7 +249,7 @@ theorem check_block_nested_ok (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsVali
           ∃ R : U32 → Option env.Decl, EnvOK after.t after.env after.context R ∧ NameTablesOK after.env ∧
             StoreOK after.t.u.levels after.t.scope ∧ LevelArenaWF after.t.u.levels ∧ InstOK after.t ∧
             TermArenasExtend input.t.scope after.t.scope ∧ ArenaExtends input.t.u.levels after.t.u.levels ∧
-            ArenaExtends input.env.names after.env.names) := by
+            ArenaExtends input.env.names after.env.names ∧ after.env.compact_name_intern = none) := by
   sorry
 
 #print axioms check_block_nested_ok
