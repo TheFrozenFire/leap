@@ -4,9 +4,6 @@ Standalone Lean library (`Probe.*`) of exploratory lemmas and tactics over the e
 
 ## Modules
 
-- `Probe.Mutual`: extracts `MutualTuple`, `instCCPO_mutual`, `stepFn_all`, `stepFn_all_mono`,
-  and per-component projections, step definitions, definitional equations, and CCPO admissibility
-  lemmas from `Kernel.nbe.reduction.Engine.scoped_whnf.mutual`, plus `eval_mutual_induct`.
 - `Probe.Tactics`: CCPO admissibility automation (`admissible_spec`, `admissible_struct`) and
   monadic stepping tactics (`mstep`, `mstep_ok`, `mstep_skip`, `mstep_contra`, `err_done`,
   `engine_ext_refl`).
@@ -15,5 +12,5 @@ Standalone Lean library (`Probe.*`) of exploratory lemmas and tactics over the e
 ## Building
 
 ```bash
-lake build Probe.Mutual Probe.Tactics Probe.Unwind
+lake build Probe.Tactics Probe.Unwind
 ```
