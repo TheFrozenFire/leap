@@ -163,8 +163,22 @@ theorem get_base_flat {K V Q : Type} (H : core.hash.Hash K) (E : core.cmp.Eq K) 
     (H1 : core.hash.Hash Q) (E1 : core.cmp.Eq Q) (S1 : storage.StableHash Q) (B : core.borrow.Borrow K Q)
     (P : storage.PageRecord (K × V)) {m m' : storage.Map K V} (hf : m'.flat = m.flat) (q : Q) :
     storage.Map.get_base H E S H1 E1 S1 B P m' q = storage.Map.get_base H E S H1 E1 S1 B P m q := by
-  sorry
-
+  unfold storage.Map.get_base
+  rw [hf]
+  congr 1; funext o
+  cases o with
+  | none => rfl
+  | some val =>
+    dsimp only
+    congr 1; funext fm
+    cases fm.lookup with
+    | MappedDense _ => rfl
+    | MappedHash packed =>
+      dsimp only
+      congr 1; funext slots
+      congr 1; funext hash
+      congr 1; funext s
+      rw [get_base_loop_irrel H E1 B P q val slots hash fm.entries packed _ s (Slice.len slots) rfl m' m]
 section
 variable (H : core.hash.Hash K) (E : core.cmp.Eq K) (S : storage.StableHash K) (H1 : core.hash.Hash Q)
   (E1 : core.cmp.Eq Q) (S1 : storage.StableHash Q) {B : core.borrow.Borrow K Q} {f : K → Q}
