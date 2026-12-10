@@ -218,7 +218,8 @@ theorem quiet_pairs_replay {p : Nat} {code : CodeTable sessionABI}
           stack := Function.update R.stack lane (⟨owner, parent, e, s⟩ :: restStack)
           nextTicket := j }
         labels
-        { R with stack := Function.update R.stack lane (⟨owner, parent, e, s'⟩ :: restStack),
+        { R with
+          stack := Function.update R.stack lane (⟨owner, parent, e, s'⟩ :: restStack)
           nextTicket := j + q.length } := by
   sorry
 
