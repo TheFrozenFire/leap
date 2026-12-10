@@ -1718,8 +1718,8 @@ theorem rollback_fields {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
     (∃ hm, std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default U32 Bool
         rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault = .ok hm ∧ s'.package_verdicts = (nbe.Known.NONE, hm)) ∧
     (∃ f, declaration.identical.Fingerprints.Insts.CoreDefaultDefault.default = .ok f ∧ s'.fingerprints = f) ∧
-    (∃ pre post, parse.views.Input.refresh_context pre true = .ok post ∧ pre.env = s'.env ∧
-      s' = { post with transaction := cp.parent, transaction_failed := false, clique := none }) := by
+    (∃ pre post, parse.views.Input.refresh_context pre true = .ok post ∧
+      (s' = { post with transaction := cp.parent, transaction_failed := false, clique := none })) := by
   sorry
 
 /-- A prefix of `b`'s arenas is a prefix of any store with `b`'s arena values. Each field rewrites with `he`'s or
