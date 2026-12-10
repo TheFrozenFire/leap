@@ -223,7 +223,17 @@ theorem CacheTracked.fresh_universe {inp : parse.Input} {ev' : env.Environment} 
 theorem check_recursor_rules_trackP {P : parse.Input → Prop} (hP : TrackPred P) {inp out : parse.Input} {d : env.Decl}
     {checks checks' : nbe.Store} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : inductive.check_recursor_rules inp checks d = Result.ok (r, out, checks')) (T : P inp) : P out := by
-  sorry
+  unfold inductive.check_recursor_rules at h
+  obtain ⟨⟨ctx, i1⟩, _hc, h⟩ := bind_eq_ok h
+  simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
+  obtain ⟨⟨st, i2⟩, _hp, h⟩ := bind_eq_ok h
+  obtain ⟨⟨t, _⟩, -, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨r1, ck1⟩, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨t1, s⟩, -, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact hP.congr T rfl rfl rfl rfl
 
 theorem check_computation_rules_loop_trackP {P : parse.Input → Prop} (hP : TrackPred P) : ∀ (iter : core.slice.iter.Iter env.Decl) (inp : parse.Input)
     (checks : nbe.Store) (res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × nbe.Store),
