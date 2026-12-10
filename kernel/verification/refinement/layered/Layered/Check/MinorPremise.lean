@@ -169,7 +169,10 @@ theorem app_post {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {f a i : U32} {t' : te
     (hf : RawTermDenotes (termCell en.t.scope) f rf) (ha : RawTermDenotes (termCell en.t.scope) a ra)
     (h : term.Terms.app en.t f a = Result.ok (i, t')) :
     QuotePost rows G Δ en { en with t := t' } G ∧ RawTermDenotes (termCell t'.scope) i (.app rf ra) := by
-  sorry
+  unfold term.Terms.app at h
+  obtain ⟨hinv', ho', hX, hxN, hxL, hr⟩ :=
+    hinv.node_step hF ho (n := .App f a) (r := .app rf ra) ⟨rf, ra, rfl, hf, ha⟩ h
+  exact ⟨QuotePost.of_terms hinv' ho' hxN hxL hX, hr⟩
 
 /-- `inductive.rs:minor_premise`'s loop over the fields and their shapes: each recursive field
 reopens its shape after the opened handles, reads its family as the block type `inds[idx]`, and
