@@ -1308,6 +1308,212 @@ theorem declare_inner_arms {inp checked : parse.Input} {d : declaration.Declarat
           exact ⟨kindStr, s, decl, inp1, hks, hs, hr1, hqd, hfp⟩
       | MutualDefinitions defs safety => exact hdi
 
+/-- `declaration.Input.declare` on acceptance, split by the Rust branch it took: an active module registers,
+an inactive one returns the checked input, and a block with a declared name returns it unregistered. -/
+private theorem declare_success_split {inp inp' : parse.Input} {d : declaration.Declaration}
+    (h : declaration.Input.declare inp d = Result.ok (.Ok (), inp')) :
+    ∃ checked, inp.transaction_failed = false ∧
+      declaration.Input.declare_inner inp d = Result.ok (.Ok (), checked) ∧
+      ∃ names types, d.names = Result.ok (names, types) ∧
+        (((∀ key ∈ names.val, Leap.EndStatement.lookupDeclInMap inp.env.decls key = Result.ok none) ∧
+          ((parse.views.Input.in_module checked = Result.ok false ∧ inp' = checked) ∨
+           (parse.views.Input.in_module checked = Result.ok true ∧
+             parse.views.Input.register_installed checked names.deref types.deref = Result.ok inp'))) ∨
+         ((∃ key ∈ names.val, Leap.EndStatement.lookupDeclInMap inp.env.decls key ≠ Result.ok none) ∧
+           inp' = checked)) := by
+  unfold declaration.Input.declare at h
+  obtain ⟨rdy, hrdy, h⟩ := bind_eq_ok h
+  unfold parse.transaction.Input.transaction_ready at hrdy
+  split at hrdy
+  · obtain ⟨_, _, hrdy⟩ := bind_eq_ok hrdy
+    cases Result.ok_injective hrdy
+    have hinj := Result.ok_injective h
+    simp only [Prod.mk.injEq] at hinj
+    cases hinj.1
+  · rename_i htf
+    have htfFalse : inp.transaction_failed = false := by
+      cases h0 : inp.transaction_failed with
+      | false => rfl
+      | true => exact (htf h0).elim
+    cases Result.ok_injective hrdy
+    obtain ⟨⟨names, types⟩, namesAt, h⟩ := bind_eq_ok h
+    obtain ⟨it, iterator, h⟩ := bind_eq_ok h
+    obtain ⟨⟨b, rest⟩, found, h⟩ := bind_eq_ok h
+    have absent (empty : b = false) : ∀ key ∈ names.val,
+        Leap.EndStatement.lookupDeclInMap inp.env.decls key = Result.ok none := by
+      have restAt := slice_iter_rest iterator
+      unfold core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.any at found
+      rw [empty] at found
+      have all := any_false
+        (pred := declaration.Input.declare.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool)
+        (Q := fun key => Leap.EndStatement.lookupDeclInMap inp.env.decls key = Result.ok none)
+        (p0 := (inp.env : declaration.Input.declare.closure)) slice_pops
+        (fun key value state call => by
+          unfold declaration.Input.declare.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool at call
+          unfold declaration.Input.declare.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut
+            env.Environment.impl.decls at call
+          simp only [alloc.sync.Arc.deref, bind_ok] at call
+          obtain ⟨present, tested, call⟩ := bind_eq_ok call
+          obtain ⟨same, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+          refine ⟨rfl, ?_⟩
+          intro noKey
+          have absent := same.trans noKey
+          unfold storage.Map.contains_key at tested
+          obtain ⟨row, lookup, verdict⟩ := bind_eq_ok tested
+          rw [absent] at verdict
+          cases row with
+          | none => exact lookup
+          | some _ => cases Result.ok_injective verdict)
+        _ _ rest found rfl
+      intro key member
+      apply all
+      simpa only [restAt] using member
+    have present (full : b = true) : ∃ key ∈ names.val,
+        Leap.EndStatement.lookupDeclInMap inp.env.decls key ≠ Result.ok none := by
+      have restAt := slice_iter_rest iterator
+      unfold core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.any at found
+      rw [full] at found
+      obtain ⟨key, member, hk⟩ := any_true
+        (pred := declaration.Input.declare.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool)
+        (Q := fun key => Leap.EndStatement.lookupDeclInMap inp.env.decls key ≠ Result.ok none)
+        (p0 := (inp.env : declaration.Input.declare.closure)) slice_pops
+        (fun key value state call => by
+          unfold declaration.Input.declare.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool at call
+          unfold declaration.Input.declare.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut
+            env.Environment.impl.decls at call
+          simp only [alloc.sync.Arc.deref, bind_ok] at call
+          obtain ⟨present, tested, call⟩ := bind_eq_ok call
+          obtain ⟨same, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+          refine ⟨rfl, ?_⟩
+          intro yesKey hnone
+          have hp := same.trans yesKey
+          unfold storage.Map.contains_key at tested
+          obtain ⟨row, lookup, verdict⟩ := bind_eq_ok tested
+          cases row with
+          | none =>
+            rw [hp] at verdict
+            simp [core.option.Option.is_some] at verdict
+          | some _ =>
+            have := hnone.symm.trans lookup
+            cases Result.ok_injective this)
+        _ _ rest found rfl
+      exact ⟨key, by simpa only [restAt] using member, hk⟩
+    obtain ⟨bRoot, _, h⟩ := bind_eq_ok h
+    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+    cases s1 with
+    | inr p =>
+      have hp := (Prod.mk.inj (Result.ok_injective h)).1
+      have hErr : ∃ e, p.1 = .Err e := by
+        cases bRoot with
+        | false =>
+          rw [ite_eq_right_of_eq_false _ _ (eq_false Bool.false_ne_true)] at hs1
+          cases Result.ok_injective hs1
+        | true =>
+          rw [ite_eq_left_of_eq_true _ _ (eq_true rfl)] at hs1
+          obtain ⟨r0, _, hs1⟩ := bind_eq_ok hs1
+          cases r0 with
+          | Ok _ => cases Result.ok_injective hs1
+          | Err e => cases Sum.inr.inj (Result.ok_injective hs1); exact ⟨e, rfl⟩
+      obtain ⟨_, he⟩ := hErr; rw [he] at hp; cases hp
+    | inl _ =>
+    obtain ⟨r1, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨res, c⟩, hand, h⟩ := bind_eq_ok h
+    obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
+    cases hres : res with
+    | Err e =>
+      unfold core.result.Result.is_ok at hb1
+      rw [hres] at hb1
+      cases Result.ok_injective hb1
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      unfold parse.transaction.Input.transaction_result at h
+      obtain ⟨be, hbe, h⟩ := bind_eq_ok h
+      unfold core.result.Result.is_err at hbe
+      rw [hres] at hbe
+      cases Result.ok_injective hbe
+      simp only [↓reduceIte] at h
+      have hinj := Result.ok_injective h
+      simp only [Prod.mk.injEq] at hinj
+      rw [hres] at hinj
+      cases hinj.1
+    | Ok u =>
+      cases u
+      unfold core.result.Result.is_ok at hb1
+      rw [hres] at hb1
+      cases Result.ok_injective hb1
+      simp only [↓reduceIte] at h
+      rcases c with ⟨cb, cnames, cself1, cd⟩
+      have hdi : declaration.Input.declare_inner inp d = Result.ok (.Ok (), cself1) := by
+        unfold core.result.Result.and_thenTupleErrorDiagnosticTupledeclareclosure_1 at hand
+        cases hr1c : r1 with
+        | Err e =>
+          simp only [hr1c, bind_ok] at hand
+          simp at hand
+          have h1 : core.result.Result.Err e = res := congrArg Prod.fst hand
+          rw [← h1] at hres
+          cases hres
+        | Ok u1 =>
+          cases u1
+          simp only [hr1c] at hand
+          obtain ⟨⟨r2, b2, back⟩, hcall, hand⟩ := bind_eq_ok hand
+          obtain ⟨⟨r1', c1⟩, hco, hcall⟩ := bind_eq_ok hcall
+          rcases c1 with ⟨_, _, i1, _⟩
+          have hinjC := Result.ok_injective hcall
+          simp only [Prod.mk.injEq] at hinjC
+          obtain ⟨rfl, rfl, rfl⟩ := hinjC
+          simp at hand
+          have hEqR : r1' = res ∧ i1 = cself1 :=
+            ⟨congrArg Prod.fst hand, congrArg (fun x => x.2.2.2.1) hand⟩
+          unfold declaration.Input.declare.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once at hco
+          cases b with
+          | false =>
+            simp only [Bool.false_eq_true, not_false_eq_true, decide_true] at hco
+            obtain ⟨⟨r3, i2⟩, hdi3, hco⟩ := bind_eq_ok hco
+            have hinj := Prod.mk.inj (Result.ok_injective hco)
+            have hi2Eq : i2 = i1 := congrArg (fun x => x.2.2.1) hinj.2
+            rw [hinj.1, hi2Eq] at hdi3
+            rw [hEqR.1, hres, hEqR.2] at hdi3
+            exact hdi3
+          | true =>
+            simp only [not_true_eq_false, decide_false] at hco
+            obtain ⟨sloop, hsloop, hco⟩ := bind_eq_ok hco
+            cases sloop with
+            | inl rl =>
+              obtain ⟨e, rfl⟩ := declare_closure1_loop_inl_err names inp 0#usize rl hsloop
+              have hinj := Prod.mk.inj (Result.ok_injective hco)
+              rw [← hEqR.1, ← hinj.1] at hres
+              cases hres
+            | inr _ =>
+              obtain ⟨⟨r3, i2⟩, hdi3, hco⟩ := bind_eq_ok hco
+              have hinj := Prod.mk.inj (Result.ok_injective hco)
+              have hi2Eq : i2 = i1 := congrArg (fun x => x.2.2.1) hinj.2
+              rw [hinj.1, hi2Eq] at hdi3
+              rw [hEqR.1, hres, hEqR.2] at hdi3
+              exact hdi3
+      have returned (input : parse.Input)
+          (call : parse.transaction.Input.transaction_result input res = Result.ok (.Ok (), inp')) :
+          inp' = input := by
+        unfold parse.transaction.Input.transaction_result at call
+        obtain ⟨failed, tested, call⟩ := bind_eq_ok call
+        unfold core.result.Result.is_err at tested
+        rw [hres] at tested
+        cases Result.ok_injective tested
+        simp only [Bool.false_eq_true, ↓reduceIte] at call
+        exact (Prod.mk.inj (Result.ok_injective call)).2.symm
+      refine ⟨cself1, htfFalse, hdi, names, types, namesAt, ?_⟩
+      split at h
+      · rename_i fresh
+        have empty : b = false := by cases b <;> first | rfl | exact (fresh rfl).elim
+        obtain ⟨active, activeAt, h⟩ := bind_eq_ok h
+        cases active with
+        | false => exact .inl ⟨absent empty, .inl ⟨activeAt, returned _ h⟩⟩
+        | true =>
+          simp only [↓reduceIte] at h
+          obtain ⟨registered, registration, h⟩ := bind_eq_ok h
+          exact .inl ⟨absent empty, .inr ⟨activeAt, (returned _ h) ▸ registration⟩⟩
+      · rename_i taken
+        have full : b = true := by cases b <;> simp_all
+        exact .inr ⟨present full, returned _ h⟩
+
 /-- A fresh declaration's names are registered in the view when a module is active
 (`declaration.rs:241-243`, `parse/views.rs` `register_installed`); without one the checked input is
 the result. -/
@@ -1348,7 +1554,20 @@ theorem declare_ok_cases {inp inp' : parse.Input} {d : declaration.Declaration}
           inp' = inp) ∨
        (declaration.identical.Input.identical_redeclaration inp d = Result.ok (.Ok false) ∧
         DeclareArm inp checked d ∧ DeclRegistered d checked inp')) := by
-  sorry
+  obtain ⟨checked, ready, inner, names, types, hnames, hcase⟩ := declare_success_split h
+  refine ⟨checked, ready, inner, ?_⟩
+  rcases declare_inner_arms inner with ⟨hid, rfl⟩ | ⟨hid, harm⟩
+  · refine .inl ⟨hid, rfl, ?_⟩
+    obtain ⟨key, hkey, hpres⟩ := identical_redeclaration_taken hid hnames
+    rcases hcase with ⟨habs, -⟩ | ⟨-, rfl⟩
+    · exact absurd (habs key hkey) hpres
+    · rfl
+  · refine .inr ⟨hid, harm, ?_⟩
+    have hfresh := declare_inner_fresh_names hid inner hnames
+    rcases hcase with ⟨-, ⟨hm, rfl⟩ | ⟨hm, hr⟩⟩ | ⟨⟨key, hkey, hpres⟩, -⟩
+    · exact .inl ⟨hm, rfl⟩
+    · exact .inr ⟨hm, names, types, hnames, hr⟩
+    · exact absurd (hfresh key hkey) hpres
 
 /-- Proved `declare_inner` framing across ALL 7 arms (`Axiom`, `Definition`, `Theorem`, `Opaque`,
 `Inductive`, `Quotient`, `MutualDefinitions`) and identical redeclaration: preserves `views`,

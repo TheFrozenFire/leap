@@ -424,6 +424,37 @@ def queryOperands : parse.query.Query → List U32
   | .Infer e => [e]
   | .DefEq a b => [a, b]
 
+private theorem openSteps_first_len {q : Usize} {c c' : check.Checker} {ls ls' : alloc.vec.Vec U32}
+    {e body : U32} {k : Nat} (hs : OpenSteps q c ls e k c' ls' body) (hq : q = 0#usize) :
+    ls'.val.length = ls.val.length + k := by
+  induction hs with
+  | done => simp
+  | lamFirst _ _ _ _ hpush _ ih => rw [ih, Leap.Refinement.Models.vec_push_val hpush]; simp; omega
+  | letFirst _ _ _ _ _ hpush _ ih => rw [ih, Leap.Refinement.Models.vec_push_val hpush]; simp; omega
+  | lamLater hq0 => exact absurd hq hq0
+  | letLater hq0 => exact absurd hq hq0
+
+private theorem openedBinders_varOK {sc : scope_backend.Storage} {L : alloc.vec.Vec (U32 × Option U32)} :
+    ∀ {args : List RawTerm} {p : Nat} {bs : List (U32 ⊕ (U32 × U32))} {ids : List U32}
+      {zs : List (U32 × Option U32)} {xs : List U32},
+      OpenedBinders (termCell sc) args p bs ids zs →
+      (∀ k z, zs[k]? = some z → L.val[p + k]? = some z) →
+      List.Forall₂ (fun (x i : U32) => termCell sc x.val = some (.Free i)) xs ids →
+      ∃ ps, List.Forall₂ (VarOK sc L) xs ps
+  | _, _, [], [], [], _, _, _, hx => by cases hx; exact ⟨[], .nil⟩
+  | _, p, b :: _, i :: _, z :: _, _, ⟨hi, hb, hrest⟩, hL, hx => by
+    cases hx with
+    | cons hx0 hxs =>
+      obtain ⟨ps, hps⟩ := openedBinders_varOK hrest (fun k z' hz => by
+        have := hL (k + 1) z' (by simpa using hz)
+        rwa [show p + (k + 1) = p + 1 + k by omega] at this) hxs
+      have hz0 : L.val[i.val]? = some z := by rw [hi]; simpa using hL 0 z (by simp)
+      obtain ⟨rt', hrt'⟩ : ∃ rt', RawTermDenotes (termCell sc) z.1 rt' := by
+        cases b with
+        | inl t => obtain ⟨-, rt, -, h⟩ := hb; exact ⟨_, h⟩
+        | inr tv => obtain ⟨rt, rv, v1, -, -, h, -⟩ := hb; exact ⟨_, h⟩
+      exact ⟨(i, rt') :: ps, .cons ⟨z.1, z.2, hx0, hz0, hrt'⟩ hps⟩
+
 /-- Opening a query's single operand: its body lies in the opened store, and closing a later checker's term over the
 opened locals is a checker step. -/
 theorem retry_open_first (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {ck ck1 : check.Checker} {e : U32}
@@ -436,7 +467,54 @@ theorem retry_open_first (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {ck
         QuotePost rows G Δ ck1.en ck2.en G2 → ck2.en.locals = ck1.en.locals → w0.val < termLen ck2.en.t.scope → ls.val ≠ [] →
         check.Checker.bind ck2 (alloc.vec.Vec.deref ls) w0 lam = Result.ok (w, ck3) →
         QuotePost rows G2 Δ ck2.en ck3.en G2 := by
-  sorry
+  obtain ⟨hpost, -, fs', gs', -, hgs'⟩ :=
+    openRun_post hF hrun hinv ho (.cons hta .nil) .nil .nil (fun h => absurd rfl h)
+  cases hrun with
+  | @cons _ _ _ _ _ _ q' c1 ls1 body r t1 bs1 _ _ _ hs hsub hpush _ hrest =>
+    have hbs : bs1.val = [r] := by rw [Leap.Refinement.Models.vec_push_val hpush]; rfl
+    cases hrest
+    rw [hbs] at hgs'
+    obtain _ | ⟨hr, -⟩ := hgs'
+    have hlt : r.val < termLen ({ c1.en with t := t1 } : nbe.Engine).t.scope := by
+      obtain ⟨x, hx⟩ : ∃ x, termCell ({ c1.en with t := t1 } : nbe.Engine).t.scope r.val = some x := by
+        cases hr <;> exact ⟨_, ‹_›⟩
+      exact termCell_some_lt hpost.outer.store.terms.store.packed hx
+    refine ⟨r, hbs, hpost, hlt, ?_⟩
+    intro G2 ck2 ck3 w0 w lam hq2 hl2 hw0 hlsne hb
+    obtain ⟨hp1, -, hl1, tb, fs1, hb1, hfs1⟩ :=
+      openSteps_post hF hs hinv ho hta .nil (fun h => absurd rfl h)
+    have hdv : (alloc.vec.Vec.deref ls).val = ls.val := by simp [alloc.vec.Vec.deref, Slice.from_val]
+    obtain ⟨hq, -⟩ := subst_many_post hF (values := alloc.vec.Vec.deref ls) hp1.inv hp1.outer
+      (by rw [hdv]; exact hl1) hb1 (by rw [hdv]; exact hfs1) hsub
+    obtain ⟨bs0, xs, ids, zs, -, hls1, hloc1, hxs, hob⟩ :=
+      openSteps_first hF hs hinv ho hta .nil (fun h => absurd rfl h) rfl
+    rw [hloc] at hob hloc1
+    simp only [List.nil_append] at hloc1
+    have hnew : (alloc.vec.Vec.new U32).val = [] := rfl
+    rw [hnew, List.nil_append] at hls1
+    obtain ⟨ps, hps⟩ := openedBinders_varOK (L := c1.en.locals) hob
+      (fun k z hz => by rw [hloc1]; simpa using hz) hxs
+    have hx := hq.xN.trans hq2.xN
+    have hlen := openSteps_first_len hs rfl
+    rw [hnew, List.length_nil, Nat.zero_add] at hlen
+    obtain ⟨hil, hzl⟩ := hob.length
+    have hxl := hxs.length_eq
+    have hloc2 : ck2.en.locals.val ≠ [] := by
+      rw [hl2]
+      show c1.en.locals.val ≠ []
+      rw [hloc1]
+      intro hz
+      apply hlsne
+      rw [hls1]
+      apply List.eq_nil_of_length_eq_zero
+      rw [hxl, hil, ← hzl, hz]
+      rfl
+    have hfor : List.Forall₂ (VarOK ck2.en.t.scope ck2.en.locals) (alloc.vec.Vec.deref ls).val ps := by
+      rw [hdv, hls1, hl2]
+      exact hps.imp fun _ _ h => h.mono hx
+    obtain ⟨rb, hrb⟩ := hq2.outer.decodes hw0
+    exact (checker_bind_post (G := G2) hq2.inv hq2.outer hloc2 hfor
+      (by rw [hdv, hlen]; exact hn) hrb hb).1
 
 /-- A pass that requests an authorization is a checker step, whatever its answer. Its `open` requests nothing, so
 it opened its operands, and every later step is a checker step on every verdict. -/

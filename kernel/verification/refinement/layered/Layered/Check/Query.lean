@@ -1,6 +1,7 @@
 import Layered.Check.Transaction
 import Layered.Check.CheckSoundness
 import Layered.Check.QueryLoop
+import Layered.Stateful.Reframe
 
 /-!
 # Queries (`parse/query.rs`)
@@ -144,7 +145,15 @@ private theorem clone_u32_val {v v' : alloc.vec.Vec U32}
 open Layered.Nbe Layered.Nbe.Physical in
 private theorem inv_on_demand {W : Layered.Nbe.World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} (hinv : Inv W G Δ en) :
     Inv W G Δ { en with native := .OnDemand } := by
-  sorry
+  have hw : WorldMatches W { en with native := .OnDemand } :=
+    { hinv.world with
+      knownReserved := fun k what n en' hc hk => by
+        obtain ⟨e1, he1⟩ := engine_known_ok_of_fields (en1 := { en with native := .OnDemand }) (en2 := en) rfl rfl hk
+        exact hinv.world.knownReserved k what n e1 hc he1
+      knownDecl := fun k what n en' hc hk => by
+        obtain ⟨e1, he1⟩ := engine_known_ok_of_fields (en1 := { en with native := .OnDemand }) (en2 := en) rfl rfl hk
+        exact hinv.world.knownDecl k what n e1 hc he1 }
+  reframe hinv using [] with [hw]
 
 open Layered.Nbe Layered.Nbe.Physical Leap.Refinement.Levels in
 /-- `Engine::new` (`nbe.rs`) takes its declaration metadata from the environment's checking cache, which
@@ -172,7 +181,36 @@ theorem query_checker_ok {rows : U32 → Option env.Decl} {ev : env.Environment}
       ck.en.context = synthetic.Context.LIVE ∧ ck.en.known = kn ∧ ck.en.locals.val = [] ∧
       Δ.params = params.val ∧ Δ.unsafe_ = false ∧ Δ.partial_ = false ∧
       ck.gadgets = none := by
-  sorry
+  obtain ⟨v, ck0, hv, hck0, rfl⟩ := hq
+  unfold check.Checker.new check.Checker.with_safety at hck0
+  obtain ⟨store1, hs1, hck0⟩ := bind_eq_ok hck0
+  obtain ⟨en, hnew, hck0⟩ := bind_eq_ok hck0
+  cases Result.ok_injective hck0
+  obtain ⟨het, heenv, hectx, hekn, hpk, hex, hloc, -, -, -, -, -⟩ := engine_new_fields hnew
+  have hkn : en.known = kn := (Result.ok_injective (hekn.symm.trans hK))
+  have hvv : v.val = params.val := clone_u32_val hv
+  obtain ⟨hsinv1, hctx1, -⟩ := store_new_local_context_inv hstore hs1
+  have hfresh1 : ∀ lid, G.locals store1.context.val lid = none := fun lid =>
+    hstore.localsContextBound _ lid (by omega)
+  have hW : engineWorld en = staticWorld t ev synthetic.Context.LIVE kn :=
+    engineWorld_eq_staticWorld het heenv hectx hkn
+  have hWo : engineWorld { en with native := .OnDemand } = staticWorld t ev synthetic.Context.LIVE kn :=
+    engineWorld_eq_staticWorld het heenv hectx hkn
+  have hnb : ∀ e' : nbe.Engine, e'.packed = en.packed → e'.extra = en.extra → e'.t = en.t → NodeOverlayOK e' :=
+    fun e' hp hx _ => ⟨fun k x h => (by rw [hp, hpk] at h; cases h), fun k x h => (by rw [hx, hex] at h; cases h)⟩
+  have hKO : KnownOK ev synthetic.Context.LIVE kn :=
+    knownOK_of_context (fun h => by simp [synthetic.Context.LIVE] at h) hK
+  have hw : WorldMatches (engineWorld en) en :=
+    engineWorld_matches (rows := rows) (by rw [het]; exact hok) (by rw [het]; exact hlw)
+      (hnb en rfl rfl rfl) (engine_new_declMetaClass hE.table hnew)
+      (by rw [het, heenv, hectx]; exact hE) (by rw [heenv, hectx, hkn]; exact hKO)
+      (fun n hn => by rw [hW] at hn ⊢; exact hNat n hn)
+  rw [hW] at hw
+  obtain ⟨G', hinv, hsinv', -, -, -⟩ := engine_new_of_store_inv hsinv1 hfresh1 hnew hw
+  refine ⟨G', _, by rw [hWo]; exact inv_on_demand hinv, ⟨by rw [het]; exact hok, by rw [het]; exact hlw,
+    by rw [het]; exact hinst, hnb _ rfl rfl rfl, by rw [het, heenv, hectx]; exact hE,
+    by rw [heenv, hectx, hkn]; exact hKO, fun n hn => by rw [hWo] at hn ⊢; exact hNat n hn⟩,
+    hWo, hsinv', het, heenv, hectx, hkn, hloc, hvv, rfl, rfl, rfl⟩
 
 #print axioms query_checker_ok
 
@@ -476,6 +514,12 @@ theorem rtd_let_of_cell {nodes : Nat → Option expr_ast.Node} {e t v b : U32} {
       RawTermDenotes nodes b rb := by
   cases h <;> simp_all
 
+private theorem forall2_snoc {α β : Type} {R : α → β → Prop} {l1 : List α} {l2 : List β} {a : α} {b : β}
+    (h : List.Forall₂ R l1 l2) (hab : R a b) : List.Forall₂ R (l1 ++ [a]) (l2 ++ [b]) := by
+  induction h with
+  | nil => exact .cons hab .nil
+  | cons h _ ih => exact .cons h ih
+
 open Layered.Nbe Layered.Nbe.Physical in
 /-- `open`'s binder steps keep the checker invariants, leave the gadgets alone and give the body and the
 opened locals raw readings in the final term store. -/
@@ -490,7 +534,54 @@ theorem openSteps_post (hF : NativeAuthorizedFrame) {rows : U32 → Option env.D
         (ls'.val ≠ [] → c'.en.locals.val ≠ []) ∧
         ∃ tb fs', RawTermDenotes (termCell c'.en.t.scope) body tb ∧
           List.Forall₂ (RawTermDenotes (termCell c'.en.t.scope)) ls'.val fs' := by
-  sorry
+  induction hs with
+  | done =>
+    intro te fs hinv ho hte hls hloc
+    exact ⟨QuotePost.refl hinv ho, rfl, hloc, te, fs, hte, hls⟩
+  | @lamFirst c ls e ty b ty1 t1 x c1 ls1 k c' ls' body hq hcell hsub hloc' hpush _ ih =>
+    intro te fs hinv ho hte hls hlne
+    have hdv : (alloc.vec.Vec.deref ls).val = ls.val := by simp [alloc.vec.Vec.deref, Slice.from_val]
+    have hlne' : (alloc.vec.Vec.deref ls).val ≠ [] → c.en.locals.val ≠ [] := by rw [hdv]; exact hlne
+    have hls' : List.Forall₂ (RawTermDenotes (termCell c.en.t.scope)) (alloc.vec.Vec.deref ls).val fs := by
+      rw [hdv]; exact hls
+    obtain ⟨rt, rb, rfl, hty, hb⟩ := rtd_lam_of_cell hcell hte
+    obtain ⟨hq1, -⟩ := subst_many_post hF (values := alloc.vec.Vec.deref ls) hinv ho hlne' hty hls' hsub
+    obtain ⟨xv, -, hlv, hxc, hgad, hq2⟩ :=
+      checker_local_post (ck := { c with en := { c.en with t := t1 } }) hq1.inv hq1.outer hloc'
+    have hx12 := hq1.xN.trans hq2.xN
+    have hls1 := Leap.Refinement.Models.vec_push_val hpush
+    obtain ⟨hpost, hg, hl', tb, fs', hb', hfs'⟩ := ih (te := rb) (fs := fs ++ [.free xv]) hq2.inv hq2.outer
+      (hb.mono hx12.cells)
+      (by rw [hls1]; exact forall2_snoc (hls.imp fun _ _ h => h.mono hx12.cells) (.free hxc))
+      (fun _ => by rw [hlv]; simp)
+    exact ⟨hq1.trans (hq2.trans hpost), by rw [hg, hgad], hl', tb, fs', hb', hfs'⟩
+  | @letFirst c ls e ty v b ty1 t1 v1 t2 x c1 ls1 k c' ls' body hq hcell hsub hsub2 hloc' hpush _ ih =>
+    intro te fs hinv ho hte hls hlne
+    have hdv : (alloc.vec.Vec.deref ls).val = ls.val := by simp [alloc.vec.Vec.deref, Slice.from_val]
+    have hlne' : (alloc.vec.Vec.deref ls).val ≠ [] → c.en.locals.val ≠ [] := by rw [hdv]; exact hlne
+    have hls' : List.Forall₂ (RawTermDenotes (termCell c.en.t.scope)) (alloc.vec.Vec.deref ls).val fs := by
+      rw [hdv]; exact hls
+    obtain ⟨rt, rv, rb, rfl, hty, hv, hb⟩ := rtd_let_of_cell hcell hte
+    obtain ⟨hq1, -⟩ := subst_many_post hF (values := alloc.vec.Vec.deref ls) hinv ho hlne' hty hls' hsub
+    obtain ⟨hq1b, -⟩ := subst_many_post hF (en := { c.en with t := t1 }) (values := alloc.vec.Vec.deref ls)
+      hq1.inv hq1.outer hlne' (hv.mono hq1.xN.cells) (hls'.imp fun _ _ h => h.mono hq1.xN.cells) hsub2
+    obtain ⟨xv, -, hlv, hxc, hgad, hq2⟩ :=
+      checker_local_post (ck := { c with en := { c.en with t := t2 } }) hq1b.inv hq1b.outer hloc'
+    have hx12 := (hq1.xN.trans hq1b.xN).trans hq2.xN
+    have hls1 := Leap.Refinement.Models.vec_push_val hpush
+    obtain ⟨hpost, hg, hl', tb, fs', hb', hfs'⟩ := ih (te := rb) (fs := fs ++ [.free xv]) hq2.inv hq2.outer
+      (hb.mono hx12.cells)
+      (by rw [hls1]; exact forall2_snoc (hls.imp fun _ _ h => h.mono hx12.cells) (.free hxc))
+      (fun _ => by rw [hlv]; simp)
+    exact ⟨hq1.trans (hq1b.trans (hq2.trans hpost)), by rw [hg, hgad], hl', tb, fs', hb', hfs'⟩
+  | lamLater hq hcell _ ih =>
+    intro te fs hinv ho hte hls hlne
+    obtain ⟨rt, rb, rfl, -, hb⟩ := rtd_lam_of_cell hcell hte
+    exact ih hinv ho hb hls hlne
+  | letLater hq hcell _ ih =>
+    intro te fs hinv ho hte hls hlne
+    obtain ⟨rt, rv, rb, rfl, -, -, hb⟩ := rtd_let_of_cell hcell hte
+    exact ih hinv ho hb hls hlne
 
 #print axioms openSteps_post
 
@@ -508,7 +599,24 @@ theorem openRun_post (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Dec
       QuotePost rows G Δ c.en c'.en G ∧ c'.gadgets = c.gadgets ∧
         ∃ fs' gs', List.Forall₂ (RawTermDenotes (termCell c'.en.t.scope)) ls'.val fs' ∧
           List.Forall₂ (RawTermDenotes (termCell c'.en.t.scope)) bs'.val gs' := by
-  sorry
+  induction hr with
+  | nil =>
+    intro tes fs gs hinv ho _ hls hbs _
+    exact ⟨QuotePost.refl hinv ho, rfl, fs, gs, hls, hbs⟩
+  | @cons c ls bs e es q q' c1 ls1 body r t1 bs1 c' ls' bs' hs hsub hpush _ _ ih =>
+    intro tes fs gs hinv ho hes hls hbs hlne
+    obtain _ | ⟨hte, hes'⟩ := hes
+    rename_i te tes'
+    obtain ⟨hp1, hg1, hl1, tb, fs1, hb1, hfs1⟩ := openSteps_post hF hs hinv ho hte hls hlne
+    have hdv : (alloc.vec.Vec.deref ls1).val = ls1.val := by simp [alloc.vec.Vec.deref, Slice.from_val]
+    obtain ⟨hq, hr⟩ := subst_many_post hF (values := alloc.vec.Vec.deref ls1) hp1.inv hp1.outer
+      (by rw [hdv]; exact hl1) hb1 (by rw [hdv]; exact hfs1) hsub
+    have hx := hp1.xN.trans hq.xN
+    have hbs1 := Leap.Refinement.Models.vec_push_val hpush
+    obtain ⟨hpost, hg, fs', gs', hfs', hgs'⟩ := ih (tes := tes') (fs := fs1) (gs := gs ++ [tb.substBlock fs1 0])
+      hq.inv hq.outer (hes'.imp fun _ _ h => h.mono hx.cells) (hfs1.imp fun _ _ h => h.mono hq.xN.cells)
+      (by rw [hbs1]; exact forall2_snoc (hbs.imp fun _ _ h => h.mono hx.cells) hr) hl1
+    exact ⟨hp1.trans (hq.trans hpost), by rw [hg, ← hg1], fs', gs', hfs', hgs'⟩
 
 #print axioms openRun_post
 
@@ -621,7 +729,69 @@ theorem openSteps_first (hF : NativeAuthorizedFrame) {rows : U32 → Option env.
         ls'.val = ls.val ++ xs ∧ c'.en.locals.val = c.en.locals.val ++ zs ∧
         List.Forall₂ (fun (x i : U32) => termCell c'.en.t.scope x.val = some (.Free i)) xs ids ∧
         OpenedBinders (termCell c'.en.t.scope) fs c.en.locals.val.length bs ids zs := by
-  sorry
+  induction hs with
+  | done =>
+    intro te fs _ _ _ _ _ _
+    exact ⟨[], [], [], [], by simp [peelWrittenBinders], by simp, by simp, .nil, trivial⟩
+  | @lamFirst c ls e ty b ty1 t1 x c1 ls1 k c' ls' body hq hcell hsub hloc' hpush hrest ih =>
+    intro te fs hinv ho hte hls hlne _
+    have hdv : (alloc.vec.Vec.deref ls).val = ls.val := by simp [alloc.vec.Vec.deref, Slice.from_val]
+    have hlne' : (alloc.vec.Vec.deref ls).val ≠ [] → c.en.locals.val ≠ [] := by rw [hdv]; exact hlne
+    have hls' : List.Forall₂ (RawTermDenotes (termCell c.en.t.scope)) (alloc.vec.Vec.deref ls).val fs := by
+      rw [hdv]; exact hls
+    obtain ⟨rt, rb, rfl, hty, hb⟩ := rtd_lam_of_cell hcell hte
+    obtain ⟨hq1, hty1⟩ := subst_many_post hF (values := alloc.vec.Vec.deref ls) hinv ho hlne' hty hls' hsub
+    obtain ⟨xv, hxv, hlv, hxc, -, hq2⟩ :=
+      checker_local_post (ck := { c with en := { c.en with t := t1 } }) hq1.inv hq1.outer hloc'
+    have hx12 := hq1.xN.trans hq2.xN
+    have hls1 := Leap.Refinement.Models.vec_push_val hpush
+    have hls1d : List.Forall₂ (RawTermDenotes (termCell c1.en.t.scope)) ls1.val (fs ++ [.free xv]) := by
+      rw [hls1]; exact forall2_snoc (hls.imp fun _ _ h => h.mono hx12.cells) (.free hxc)
+    have hl1 : ls1.val ≠ [] → c1.en.locals.val ≠ [] := fun _ => by rw [hlv]; simp
+    obtain ⟨hpost, -⟩ := openSteps_post hF hrest hq2.inv hq2.outer (hb.mono hx12.cells) hls1d hl1
+    obtain ⟨bs, xs, ids, zs, hpeel, hls', hloc'', hxs, hob⟩ :=
+      ih hq2.inv hq2.outer (hb.mono hx12.cells) hls1d hl1 hq
+    have hx := hx12.trans hpost.xN
+    refine ⟨.inl ty :: bs, x :: xs, xv :: ids, (ty1, none) :: zs,
+      peelWrittenBinders_lam (hx.cells _ _ hcell) hpeel, by rw [hls', hls1]; simp,
+      by rw [hloc'', hlv]; simp, .cons (hpost.xN.cells _ _ hxc) hxs, ?_⟩
+    refine ⟨hxv, ⟨rfl, rt, hty.mono hx.cells, hty1.mono (hq2.xN.trans hpost.xN).cells⟩, ?_⟩
+    have hlen : c1.en.locals.val.length = c.en.locals.val.length + 1 := by rw [hlv]; simp
+    rw [← hlen]
+    exact hob
+  | @letFirst c ls e ty v b ty1 t1 v1 t2 x c1 ls1 k c' ls' body hq hcell hsub hsub2 hloc' hpush hrest ih =>
+    intro te fs hinv ho hte hls hlne _
+    have hdv : (alloc.vec.Vec.deref ls).val = ls.val := by simp [alloc.vec.Vec.deref, Slice.from_val]
+    have hlne' : (alloc.vec.Vec.deref ls).val ≠ [] → c.en.locals.val ≠ [] := by rw [hdv]; exact hlne
+    have hls' : List.Forall₂ (RawTermDenotes (termCell c.en.t.scope)) (alloc.vec.Vec.deref ls).val fs := by
+      rw [hdv]; exact hls
+    obtain ⟨rt, rv, rb, rfl, hty, hv, hb⟩ := rtd_let_of_cell hcell hte
+    obtain ⟨hq1, hty1⟩ := subst_many_post hF (values := alloc.vec.Vec.deref ls) hinv ho hlne' hty hls' hsub
+    obtain ⟨hq1b, hv1⟩ := subst_many_post hF (en := { c.en with t := t1 }) (values := alloc.vec.Vec.deref ls)
+      hq1.inv hq1.outer hlne' (hv.mono hq1.xN.cells) (hls'.imp fun _ _ h => h.mono hq1.xN.cells) hsub2
+    obtain ⟨xv, hxv, hlv, hxc, -, hq2⟩ :=
+      checker_local_post (ck := { c with en := { c.en with t := t2 } }) hq1b.inv hq1b.outer hloc'
+    have hx12 := (hq1.xN.trans hq1b.xN).trans hq2.xN
+    have hls1 := Leap.Refinement.Models.vec_push_val hpush
+    have hls1d : List.Forall₂ (RawTermDenotes (termCell c1.en.t.scope)) ls1.val (fs ++ [.free xv]) := by
+      rw [hls1]; exact forall2_snoc (hls.imp fun _ _ h => h.mono hx12.cells) (.free hxc)
+    have hl1 : ls1.val ≠ [] → c1.en.locals.val ≠ [] := fun _ => by rw [hlv]; simp
+    obtain ⟨hpost, -⟩ := openSteps_post hF hrest hq2.inv hq2.outer (hb.mono hx12.cells) hls1d hl1
+    obtain ⟨bs, xs, ids, zs, hpeel, hls', hloc'', hxs, hob⟩ :=
+      ih hq2.inv hq2.outer (hb.mono hx12.cells) hls1d hl1 hq
+    have hx := hx12.trans hpost.xN
+    have hx1 := (hq1b.xN.trans hq2.xN).trans hpost.xN
+    have hx2 := hq2.xN.trans hpost.xN
+    refine ⟨.inr (ty, v) :: bs, x :: xs, xv :: ids, (ty1, some v1) :: zs,
+      peelWrittenBinders_let (hx.cells _ _ hcell) hpeel, by rw [hls', hls1]; simp,
+      by rw [hloc'', hlv]; simp, .cons (hpost.xN.cells _ _ hxc) hxs, ?_⟩
+    refine ⟨hxv,
+      ⟨rt, rv, v1, rfl, hty.mono hx.cells, hty1.mono hx1.cells, hv.mono hx.cells, hv1.mono hx2.cells⟩, ?_⟩
+    have hlen : c1.en.locals.val.length = c.en.locals.val.length + 1 := by rw [hlv]; simp
+    rw [← hlen]
+    exact hob
+  | lamLater hq0 => intro _ _ _ _ _ _ _ hq; exact absurd hq hq0
+  | letLater hq0 => intro _ _ _ _ _ _ _ hq; exact absurd hq hq0
 
 #print axioms openSteps_first
 
