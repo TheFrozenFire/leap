@@ -117,32 +117,6 @@ leap_set() {
     _ "$out" "$prev" "$dir" || true
 }
 
-# validate_every: the seconds between validation starts, from the day's projected Boat spend (spend.py's samples of the
-# day so far, ~/code/leap-scratch/spend/DAY.samples: what it has spent, plus the last three hours' rate over the hours
-# left, once the samples span an hour): none while it projects at or under the $65 budget, then 2 hours up to $5 over,
-# 4 up to $10 over, 8 beyond (a validation costs about $0.65).
-validate_every() {
-  python3 -B - "$HOME/code/leap-scratch/spend" <<'PY'
-import sys, time
-from pathlib import Path
-BUDGET = 65
-now = time.time()
-read = lambda t: [tuple(map(float, l.split())) for l in (Path(sys.argv[1]) / f"{time.strftime('%Y-%m-%d', time.gmtime(t))}.samples").read_text().splitlines() if l.strip()] \
-    if (Path(sys.argv[1]) / f"{time.strftime('%Y-%m-%d', time.gmtime(t))}.samples").is_file() else []
-today, yesterday = read(now), read(now - 86400)
-if not today or not yesterday:
-    print(0)
-    sys.exit()
-# The rate is the last 24 hours' (a day's nightly and daily lanes once, not a burst taken for the day's pace): today's
-# spend so far plus yesterday's after this time of day.
-t, total = today[-1]
-before = next((v for s, v in yesterday if s >= t - 86400), yesterday[-1][1])
-rate = (total + yesterday[-1][1] - before) / 86400
-midnight = (int(now) // 86400 + 1) * 86400
-over = total + rate * (midnight - t) - BUDGET
-print(0 if over <= 0 else 7200 if over <= 5 else 14400 if over <= 10 else 28800)
-PY
-}
 
 # leap_core: when the published artifact toolchain set origin/main's head reads lacks the Lean core the head builds (its
 # core-key differs from the head's, leapmeta-key.py core), the dependency validation at the head (user service
@@ -197,12 +171,33 @@ wake_sweep() {
   ( flock -n 9 || exit 0; "$REMOTE_DIR/remote-job" wake ) 9>> "$R/jobs/wake.lock" > /dev/null 2>&1 &
 }
 
+# lane_state STATE: the lane's state for main's head (validating, validated, held: …, waiting: …), one line per pass in
+# $v/.status ("EPOCH HEAD STATE") and one in the journal when it changes; a head that has not started validating 90
+# minutes after it became main's head sends infra an event with its state, once.
+lane_state() {
+  echo "$(date +%s) $head $1" > "$v/.status.tmp" && mv "$v/.status.tmp" "$v/.status"
+  [ "$head $1" = "$state_said" ] || { echo "main's head ${head:0:9}: $1"; state_said="$head $1"; }
+  [ "$head" = "$head_seen" ] || { head_seen=$head; head_since=$(date +%s); head_told=; }
+  case $1 in validating*|validated*) head_told=1 ;; esac
+  if [ -z "$head_told" ] && [ $(( $(date +%s) - head_since )) -ge 5400 ]; then
+    thread_event "$(cat "$R/kernel-audit/infra")" "lane-waiting-${head:0:9}" "$(jq -nc --arg head "$head" --arg state "$1" \
+      '{event: "main head unvalidated for 90 minutes", head: $head, state: $state}')"
+    head_told=1
+  fi
+}
+
 main() {
-  local repo=$HOME/code/leap v=$HOME/code/leap-scratch/validate last due head short running out runs boards n=0 ff_said= err mismatch why inputs_said=
+  local repo=$HOME/code/leap v=$HOME/code/leap-scratch/validate head short running out runs boards n=0 ff_said= err mismatch held
+  local state_said= head_seen= head_since=0 head_told= scripts
   source "$repo/bench/remote/lib.sh"
+  scripts=$(git -C "$repo" rev-parse HEAD:bench/remote)
+  echo "watch-main at $(git -C "$repo" rev-parse --short HEAD)"
   while :; do
+    # A fast-forward that changed the runner's scripts takes effect at once: the loop starts again on them (its lanes are
+    # units of their own).
+    [ "$(git -C "$repo" rev-parse HEAD:bench/remote)" = "$scripts" ] || exec "$repo/bench/remote/watch-main.sh"
     n=$((n + 1))
-    [ $((n % 10)) != 1 ] || { budget_warn; "$REMOTE_DIR/host-disk.sh" || true; python3 -B "$repo/bench/dashboard/collect.py" > /dev/null || true; stock_baselines; spend; "$REMOTE_DIR/remote-job" gc || true; python3 -B "$REMOTE_DIR/deps-prune.py" > /dev/null || true; leap_prune; stateless_refresh; wake_sweep; }
+    [ $((n % 10)) != 1 ] || { budget_warn; "$REMOTE_DIR/host-disk.sh" || true; python3 -B "$repo/bench/dashboard/collect.py" > /dev/null || true; stock_baselines; spend; "$REMOTE_DIR/remote-job" gc || true; python3 -B "$REMOTE_DIR/deps-prune.py" > /dev/null || true; leap_prune; stateless_refresh; stateless_reap; wake_sweep; }
     pool_keepalive
     stop_idle
     [ $((n % 5)) != 3 ] || busy_sample &
@@ -245,25 +240,28 @@ main() {
       systemctl --user stop "validate-lane-$short"
     done
     short=${head:0:9}
-    # The head is taken by a run with its board, or by three runs. Every new head is validated while the day's spend
-    # projects within its budget; over it, a run starts at most every validate_every seconds (from the last one's start,
-    # its revision file).
+    # The head is taken by a run with its board, or by three runs; a run starts when none is running, the role is not
+    # held (role_held validate) and the shared data matches the head.
     runs=$(grep -lxF "$head" "$v"/*/revision 2>/dev/null | wc -l)
-    last=$(ls -d "$v"/[0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9]-*/revision 2>/dev/null | xargs -r stat -c %Y | sort -n | tail -1)
-    due=1
-    [ $(( $(date +%s) - ${last:-0} )) -ge "$(validate_every)" ] || due=
     boards=$(for r in $(grep -lxF "$head" "$v"/*/revision 2>/dev/null); do [ -e "$(dirname "$r")/passes.txt" ] && echo x; done | wc -l)
     # Keep the generation alive until the lane pins it. Checks must precede creation of a run.
     # The validation VMs serve the other lanes' shared jobs between validations, and a waiting validation's leases go
     # ahead of theirs; a bisection (validate-bisect-SHORT) runs beside the next validation, its probes on the worker VMs.
-    if [ -n "$due" ] && [ "$boards" = 0 ] && [ "$runs" -lt 3 ] && [ "$running" -lt 1 ] && shared_pin; then
+    if [ "$boards" != 0 ] || [ "$runs" -ge 3 ]; then
+      lane_state "validated ($runs runs)"
+    elif systemctl --user is-active -q "validate-lane-$short"; then
+      lane_state "validating"
+    elif [ "$running" -ge 1 ]; then
+      lane_state "waiting: another validation is running"
+    elif held=$(role_held validate); then
+      lane_state "held until $(date -u -d "@${held%% *}" '+%H:%M') UTC: ${held#* }"
+    elif ! shared_pin; then
+      lane_state "waiting: no shared generation to pin"
+    else
       if ! mismatch=$(shared_validation_check "$head" 2>&1); then
         why="waits for a matching shared generation"
         if shared_regenerating; then why="$why while a regeneration runs"; fi
-        if [ "$short $SHARED_PINNED $mismatch" != "$inputs_said" ]; then
-          echo "not validating $short yet: $why ($mismatch)"
-          inputs_said="$short $SHARED_PINNED $mismatch"
-        fi
+        lane_state "waiting: $why ($mismatch)"
         shared_unpin
         sleep 60
         continue
@@ -278,7 +276,7 @@ main() {
         status=$?
         git -C "$1" worktree remove --force "$wt"
         exit $status' lane "$repo" "$head" "$out"
-      echo "validating $short in $out"
+      lane_state "validating in $out"
       # The unit's validate.sh writes OUT/revision, which marks the head as taken.
       until [ -e "$out/revision" ] || ! systemctl --user is-active -q "validate-lane-$short"; do sleep 5; done
       shared_unpin
