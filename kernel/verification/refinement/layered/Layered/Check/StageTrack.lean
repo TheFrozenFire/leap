@@ -70,7 +70,55 @@ theorem CacheTrack.insert_decl_arc {cap inp out : parse.Input} {d : alloc.sync.A
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} (T : CacheTrack cap inp)
     (h : parse.Input.insert_decl_arc inp d = Result.ok (r, out)) :
     ∃ cap', CacheTrack cap' out ∧ ∀ text, SpellingText text → nameGet cap'.env text = nameGet cap.env text := by
-  sorry
+  unfold parse.Input.insert_decl_arc at h
+  simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
+  obtain ⟨⟨answer, ev⟩, hia, h⟩ := bind_eq_ok h
+  have hi : env.Environment.insert inp.env d = Result.ok (answer, ev) := by
+    simpa only [env.Environment.insert, lift, alloc.sync.Arc.new, bind_ok] using hia
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases answer with
+  | Err err =>
+    cases Result.ok_injective h
+    rw [env_insert_err hi]
+    exact ⟨cap, T, fun _ _ => rfl⟩
+  | Ok u =>
+    cases u
+    obtain ⟨b, hb, h⟩ := bind_eq_ok h
+    obtain ⟨rows0, rows, hr0, hr, spell⟩ := T.track
+    obtain ⟨_, hr', hn, hm, hk, hint⟩ := env_insert_rows hr hi
+    cases b with
+    | false =>
+      have hnsp : synthetic.is_spelling inp.env d.name = Result.ok false := by
+        unfold synthetic.is_spelling env.Environment.impl.names at hb ⊢
+        rw [hn] at hb
+        exact hb
+      cases Result.ok_injective h
+      exact ⟨cap, T.insert hnsp hi, fun _ _ => rfl⟩
+    | true =>
+      simp only [↓reduceIte] at h
+      obtain ⟨refreshed, href, h⟩ := bind_eq_ok h
+      obtain ⟨_, hout⟩ := Prod.mk.inj (Result.ok_injective h)
+      subst out
+      obtain ⟨fields, _, _, _⟩ := refresh_context_progress href
+      have outEnv : refreshed.env = ev := by rw [fields]
+      have views : refreshed.views = cap.views := by rw [fields]; exact T.views
+      have cache := T.cached
+      have allKnown (env' : env.Environment) : KnownResolutions env' inp.context inp.context.known := by
+        intro i text o ht ho
+        rw [resolve_nonlive_env cache.2.1 text (ev := inp.env)]
+        exact cache.1 i text o ht ho
+      have cached : CachedContextOK refreshed :=
+        refresh_context_cached_of_wf (inp := { inp with env := ev }) allKnown cache.2.1 cache.2.2.1 href
+      have same (text : Str) (hs : SpellingText text) : nameGet refreshed.env text = nameGet cap.env text := by
+        rw [outEnv]
+        exact (show nameGet ev text = nameGet inp.env text by unfold nameGet; rw [hm]).trans (spell.names text hs)
+      refine ⟨refreshed, CacheTrack.start (rows := Function.update rows d.name (some d)) cached (SpellingRouteTotal.of_frame T.route views same) ?_ ?_ ?_, same⟩
+      · rw [outEnv, hm]
+        exact T.flat
+      · rw [outEnv]
+        exact hr'
+      · rw [outEnv]
+        exact T.tables.congr hn hm hk hint
 
 /-- A tracking predicate: it follows every step that keeps the track from the same capture and every declaration
 insert, which may restart the track at a fresh capture, and gives a track. The stages below hold for every tracking
@@ -134,7 +182,9 @@ theorem replace {inp out : parse.Input} {d : env.Decl} (T : P inp)
 theorem insert_decl {inp out : parse.Input} {d : env.Decl}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} (T : P inp)
     (h : parse.Input.insert_decl inp d = Result.ok (r, out)) : P out := by
-  sorry
+  unfold parse.Input.insert_decl at h
+  simp only [lift, alloc.sync.Arc.new, bind_ok] at h
+  exact hP.insertDecl T h
 
 end TrackPred
 
