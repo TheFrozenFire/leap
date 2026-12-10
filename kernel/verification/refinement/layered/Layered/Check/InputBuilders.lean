@@ -276,10 +276,17 @@ private theorem storage_map_default_empty {K V : Type}
   cases Result.ok_injective hhm
   exact ⟨rfl, rfl, rfl⟩
 
+/-- `Environment::new` builds consistent name tables whose map resolves only the root's empty text. -/
+theorem env_new_tables {e : env.Environment} (he : env.Environment.new = Result.ok e) :
+    NameTablesOK e ∧ (∀ q n, nameGet e q = Result.ok (some n) → q = toStr "" ∧ n = 0#u32) := by
+  sorry
+
 theorem env_new_invariants {e : env.Environment} {t : term.Terms}
     (he : env.Environment.new = Result.ok e) :
     EnvOK t e synthetic.Context.LIVE (fun _ => none) ∧ NameTablesOK e ∧
     (∀ q n, nameGet e q = Result.ok (some n) → q = toStr "" ∧ n = 0#u32) := by
+  obtain ⟨hnt, hget⟩ := env_new_tables he
+  refine ⟨?_, hnt, hget⟩
   sorry
 
 /-- **§1 Headline Theorem (`parse.Input.new` Entry-Point Soundness):**
