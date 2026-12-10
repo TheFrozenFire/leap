@@ -2,6 +2,7 @@ import Layered.Stateful.EnginePhysFrame
 import Layered.Stateful.ErrorImport
 import Layered.Nbe.Physical.EngineTermsFrame
 import Layered.Check.VerdictProvenance
+import Layered.Check.VerifierFrameTheorem
 import Layered.Nbe.Physical.InitEngine
 
 /-!
@@ -752,13 +753,19 @@ theorem error_import_phys_frame {t t' : term.Terms}
 
 /-- `native::authorized` builds schema terms on a temporary checkpoint of `t` and rewinds back to
 the exact pre-call arena lengths, preserving `TermsPhysOK`, `TermNamesIn`, and exact `arenaVals`
-(so caller `StoreTermsIn` survives intact). -/
+(so caller `StoreTermsIn` survives intact). The premises are what `Check.authorized_frame`, the
+verifier's term frame through the rewind, takes.
+Route: `Check.authorized_frame (ArcGetMutLaw.base arcGetMutLaw)` with the refusal frame as in
+`Check.verifierFrame_of_base` (`holds_refusal_frame`), applied to `FrameIn` built from `ht`'s fields
+and `henv`, gives `StoreOK`, `LevelArenaWF`, `InstOK` of `t'` (so `TermsPhysOK t'`),
+`TermArenasEq t'.scope t.scope` and equal level values; `TermNamesIn t' ev.names` from `hn` because
+the cells are equal (`TermArenasEq.cells_eq`, `arenaCell_eq_vals`, as in `terms_rewind_phys_frame`). -/
 theorem native_authorized_phys_frame {rows : U32 → Option env.Decl}
-    {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+    {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context} {kn : nbe.Known}
     {vs vs' : NativeVerdicts} {n : U32} {b : Bool}
     (ht : TermsPhysOK t) (hn : TermNamesIn t ev.names)
-    (hrows : EnvRows ev rows) (hen : EnvNamesIn rows (arenaLen ev.names))
-    (hkeys : NameKeysOK ev) (hctx : ContextNamesIn ctx ev.names)
+    (henv : EnvOK t ev ctx rows) (hkn : nbe.Known.new ev ctx = .ok kn)
+    (hres : KnownResolutions ev ctx kn)
     (hcall : native.authorized t ev ctx vs n = .ok (b, t', vs')) :
     TermsPhysOK t' ∧ TermNamesIn t' ev.names ∧
     TermArenasEq t'.scope t.scope ∧
