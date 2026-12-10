@@ -55,20 +55,22 @@ theorem occ_of_constIn {names : List U32} {natOcc strOcc : Prop} {c : U32} (hc :
   | natLit => exact (h : False).elim
   | strLit => exact (h : False).elim
 
-/-- `has_occ_any` (`inductive.rs`) answers `false` only when `has_occ` answers `false` on every term. -/
+/-- A negative occurrence walk excludes the queried names from every term in the slice. -/
 theorem has_occ_any_false {names exprs : Slice U32} {t : term.Terms} {ev : env.Environment}
-    (h : inductive.has_occ_any t ev exprs names = Result.ok false) :
-      ∀ e ∈ exprs.val, inductive.has_occ t ev e names = Result.ok false := by
+    (hw : TermStoreOK t.u.levels t.scope) (h : inductive.has_occ_any t ev exprs names = Result.ok false) :
+    ∀ e ∈ exprs.val, ∀ raw, RawTermDenotes (termCell t.scope) e raw → ∀ c, ConstIn c raw → c ∉ names.val := by
   sorry
 
 /-- `reject_omitted_reductions` (`inductive.rs:1901-1912`): every rule right-hand side of every supplied
 recursor has no occurrence of the omitted names. -/
-theorem reject_omitted_loop_ok (omitted : Slice U32) (input : parse.Input) :
+theorem reject_omitted_loop_ok (omitted : Slice U32) (input : parse.Input)
+    (hw : TermStoreOK input.t.u.levels input.t.scope) :
     ∀ (iter : core.slice.iter.Iter inductive.Rec),
       inductive.reject_omitted_reductions_loop omitted iter input = Result.ok (.Ok ()) →
       ∀ actual ∈ sliceRest iter, ∀ np ni nm nmin rules k ind,
         actual.d.kind = .Recursor np ni nm nmin rules k ind →
-        ∀ r ∈ rules.val, inductive.has_occ input.t input.env r.rhs omitted = Result.ok false := by
+        ∀ r ∈ rules.val, ∀ raw, RawTermDenotes (termCell input.t.scope) r.rhs raw →
+          ∀ c, ConstIn c raw → c ∉ omitted.val := by
   sorry
 
 /-- The kind `declare_supplied` writes (`inductive.rs:1915-1926`): a supplied recursor's kind with the
