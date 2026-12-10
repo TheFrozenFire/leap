@@ -45,7 +45,11 @@ private theorem checker_new_default_native {t : term.Terms} {ev : env.Environmen
     (hs : nbe.Store.Insts.CoreDefaultDefault.default = Result.ok s)
     (h : check.Checker.new t ev synthetic.Context.LIVE s params = Result.ok ck) :
     ck.en.s.native.contents.entries = [] := by
-  sorry
+  obtain ⟨_, _, _, _, _, _, _, _, _, keep, clear⟩ := checker_new_fields h
+  by_cases same : s.verdict_known = ck.en.known
+  · rw [keep same]
+    exact (Layered.Nbe.store_default_spec hs).2.2.1
+  · exact clear same
 
 theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : Str} {k : String}
     {rows : U32 → Option env.Decl}

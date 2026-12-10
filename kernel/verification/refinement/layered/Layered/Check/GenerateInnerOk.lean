@@ -169,7 +169,81 @@ theorem ctorTele_shapes {W : World} {T : LocalTable} {Δ : Ctx}
         (∀ rsh n, some (rsh, n) ∈ rs → ∀ i, ¬ FreeIn i rsh) →
         ∃ rs', List.Forall₂ (ShapeDen ckF.en.t.scope) s''.2.2.val rs' ∧
           ∀ rsh n, some (rsh, n) ∈ rs' → ∀ i, ¬ FreeIn i rsh := by
-  sorry
+  induction h with
+  | stop => exact fun _ _ _ _ _ _ rs h hc => ⟨rs, h, hc⟩
+  | @pi s s' s'' e a b x ef xs hc hp ht ih =>
+    intro re hre hcl hTs hpre hrest rs hrs hrsc
+    obtain ⟨ck0, q, ra, d, hs', -, -, -, -, hra, -, hP, hFd⟩ := hp
+    obtain ⟨ra0, rb0, hre0, hra0, hrb0⟩ := raw_inv hc hre
+    subst hre0
+    obtain rfl := RawTermDenotes.functional hra hra0
+    -- the bound handle's local
+    obtain ⟨r', hr'⟩ := ctorTele_grow ht
+    have hvq : VarOK ckF.en.t.scope ckF.en.locals x q ∧
+        ∀ rest, s''.1 = s'.1 ++ rest → List.Forall₂ (VarOK ckF.en.t.scope ckF.en.locals) xs rest := by
+      have h1 := hrest (q :: r') (by rw [hr', hs']; simp)
+      cases h1 with
+      | cons hx hxs =>
+        refine ⟨hx, fun rest hrs' => ?_⟩
+        have : rest = r' := by
+          rw [hr'] at hrs'
+          exact (List.append_cancel_left hrs').symm
+        rw [this]
+        exact hxs
+    have hraS : ∀ i, FreeIn i (ra.substBlock (s.1.map fun q => RawTerm.free q.1) 0) →
+        addQs (fun _ => False) s.1 i.val := fun i hi => by
+      rcases freeIn_substBlock hi with h | ⟨y, hy, h⟩
+      · exact (hcl i (.inl h)).elim
+      · obtain ⟨p, hp, rfl⟩ := freeIn_frees hy h
+        exact .inr ⟨p, hp, rfl⟩
+    have hrb0c : ∀ i, ¬ FreeIn i rb0 := fun i hi => hcl i (.inr hi)
+    by_cases hlt : s.1.length < np.val
+    · -- a parameter: the block's next parameter
+      obtain ⟨hpx, -, hsh, -⟩ := hP hlt
+      have hpl : s.1.length < pqs.length := by
+        rw [← hps.length_eq]; exact (List.getElem?_eq_some_iff.mp hpx).1
+      obtain ⟨qp, hqp, hvp⟩ := forall₂_getElem?_some hps hpx
+      obtain rfl := VarOK.functional hvq.1 hvp
+      have hs1 : s'.1 = pqs.take s'.1.length := by
+        rw [hs', hpre (Nat.le_of_lt hlt), List.length_append, List.length_take, List.length_singleton,
+          Nat.min_eq_left (Nat.le_of_lt hpl), List.take_add_one, hqp]
+        simp
+      exact ih rb0 hrb0 hrb0c (by rw [hs1]; exact hTP.take _) (fun _ => hs1) hvq.2 rs (by rw [hsh]; exact hrs)
+        hrsc
+    · obtain ⟨-, -, -, ⟨g, -, hUn⟩, -, hpos⟩ := hFd (Nat.le_of_not_lt hlt)
+      have hqS : ∀ i, FreeIn i q.2 → addQs (fun _ => False) s.1 i.val := fun i hi =>
+        hraS i (freeIn_unannotates hUn hi)
+      have hTs' : TeleScoped (fun _ => False) s'.1 := by
+        rw [hs']; exact hTs.append ⟨hqS, trivial⟩
+      have hpre' : s'.1.length ≤ np.val → s'.1 = pqs.take s'.1.length := fun hle => by
+        rw [hs', List.length_append, List.length_singleton] at hle
+        omega
+      obtain ⟨cA, cB, nm, po, -, -, -, -, -, -, -, -, -, hxN, -, hlB, ⟨-, hscope⟩, hsh⟩ := hpos rfl
+      rcases hsh with ⟨-, hsh, -⟩ | ⟨fam, xs', i3, pps, rfam, hpo, hsh, -, hpps, hfam, hi3⟩
+      · exact ih rb0 hrb0 hrb0c hTs' hpre' hvq.2 (rs ++ [none])
+          (by rw [hsh]; exact List.rel_append hrs (.cons trivial .nil))
+          (fun rsh n hm i => by
+            rcases List.mem_append.mp hm with hm | hm
+            · exact hrsc rsh n hm i
+            · simp at hm)
+      · -- a recursive field: its shape is closed
+        obtain ⟨ps', raw', hxs', hfam', hT, hR⟩ := hscope hTs hraS fam xs' hpo
+        obtain rfl := RawTermDenotes.functional hfam (hfam'.mono hxN.cells)
+        have hpq : pps = ps' :=
+          forall₂_varOK_functional hpps (by simpa using hxs'.imp fun _ _ hv => hv.grow hxN hlB)
+        subst hpq
+        have hclosed : ∀ i, ¬ FreeIn i (bindRaw false (s.1 ++ pps) rfam) := by
+          intro i hi
+          rw [bindRaw_append] at hi
+          exact bindRaw_scoped hTs (fun j hj => bindRaw_scoped hT hR j hj) i hi
+        exact ih rb0 hrb0 hrb0c hTs' hpre' hvq.2 (rs ++ [some (bindRaw false (s.1 ++ pps) rfam, xs'.len.val)])
+          (by rw [hsh]; exact List.rel_append hrs (.cons ⟨hi3, rfl⟩ .nil))
+          (fun rsh n hm i => by
+            rcases List.mem_append.mp hm with hm | hm
+            · exact hrsc rsh n hm i
+            · simp only [List.mem_singleton, Option.some.injEq, Prod.mk.injEq] at hm
+              obtain ⟨rfl, -⟩ := hm
+              exact hclosed i)
 
 /-- The constructors' certificates of `check_ctors` over closed constructor types, after the block's
 scoped parameters, give the raw constructors `recursor_declarations` reads, with closed types and
@@ -253,6 +327,8 @@ theorem generate_phase5 {ctx : synthetic.Context} (hccr : ComputationRulesFrame)
     (htD : inpD.t = t9) (heD : inpD.env = e)
     (hdc : inductive.declare inpD (alloc.vec.Vec.deref v2) = Result.ok (.Ok (), inp3))
     {checks checks4 checks5 : nbe.Store}
+    (hEntry : GenerationCheckInput inp3 checks
+      ((decls.val.map clearRules).foldl (fun r d => Function.update r d.name (some d)) rows2))
     (hcr : inductive.check_computation_rules inp3 checks decls = Result.ok (.Ok (), inp4, checks4))
     (hir : inductive.install_rules inp4 checks4 decls = Result.ok (inp5, checks5)) :
     StoreOK inp5.t.u.levels inp5.t.scope ∧ LevelArenaWF inp5.t.u.levels ∧ InstOK inp5.t ∧
@@ -266,8 +342,56 @@ theorem generate_phase5 {ctx : synthetic.Context} (hccr : ComputationRulesFrame)
       EnvOK inp5.t inp5.env ctx
         (decls.val.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows2) ∧
       VerdictsFrom checks5 checks inpD.base_verdicts ∧
-      inp5 = { inpD with t := inp5.t, env := inp5.env } := by
-  sorry
+      inp5 = { inpD with t := inp5.t, env := inp5.env, context := inp5.context, generations := inp5.generations } ∧ ContextProgress inp5 inpD := by
+  have hv := without_rules_val hwr
+  have hslice : (alloc.vec.Vec.deref v2).val = decls.val.map clearRules :=
+    (vec_deref_val v2).trans hv
+  have hRowsWithout : ∀ d ∈ (alloc.vec.Vec.deref v2).val, RowOK t9 inpD.env d := by
+    rw [hslice]
+    intro d hd
+    obtain ⟨orig, hmem, rfl⟩ := List.mem_map.mp hd
+    rw [heD]
+    exact (hrows orig hmem).clear_rules
+  obtain ⟨h3, hp3, hn3, hm3, hk3, hi3, hFresh, hE3, _⟩ :=
+    declare_ok hdc (heD.symm ▸ hE9) hRowsWithout
+  rw [hslice] at hE3 hFresh
+  have ht3 : inp3.t = t9 := (congrArg parse.Input.t h3).trans htD
+  have hRows3 : ∀ d ∈ decls.val, RowOK inp3.t inp3.env d := by
+    simpa only [RowOK, ht3, hn3, heD] using hrows
+  obtain ⟨h4, hs4, hl4, hi4, hN, hL, hprov, _⟩ :=
+    hccr _ _ _ _ _ _ hcr hEntry (fun d hd => (hRows3 d hd).computationHandles hEntry.storeOK.terms.store)
+  have he4 : inp4.env = inp3.env := by simpa only using congrArg parse.Input.env h4
+  have hE4 : EnvOK inp4.t inp4.env ctx
+      ((decls.val.map clearRules).foldl (fun r d => Function.update r d.name (some d)) rows2) := by
+    rw [he4]
+    exact (ht3.symm ▸ hE3).grow hN hEntry.levelWF.mem hl4.mem hL
+  have hRows4 : ∀ d ∈ decls.val, RowOK inp4.t inp4.env d :=
+    fun d hd => (hRows3 d hd).mono hN hEntry.levelWF.mem hl4.mem hL (congrArg env.Environment.names he4)
+  obtain ⟨ht5, hn5, hm5, hk5, hi5, ⟨fresh, _, h5store⟩, hReset, hE5, h5⟩ :=
+    install_rules_ok hir hE4 hRows4
+  have hp4 : ContextProgress inp4 inp3 := ContextProgress.of_eq
+    (by simpa only using congrArg parse.Input.context h4)
+    (by simpa only using congrArg parse.Input.generations h4)
+  have hp5 : ContextProgress inp5 inp4 := ContextProgress.of_eq
+    (by simpa only using congrArg parse.Input.context h5)
+    (by simpa only using congrArg parse.Input.generations h5)
+  have hbase : inp3.base_verdicts = inpD.base_verdicts := by
+    simpa only using congrArg parse.Input.base_verdicts h3
+  rw [hbase] at hprov
+  refine ⟨ht5.symm ▸ hs4, ht5.symm ▸ hl4, ht5.symm ▸ hi4, by rw [ht5, ← ht3]; exact hN,
+    by rw [ht5, ← ht3]; exact hL, by rw [hn5, he4, hn3, heD], by rw [hm5, he4, hm3, heD],
+    by rw [hk5, he4, hk3, heD], by rw [hi5, he4, hi3, heD], fun W => hReset W inp5.env,
+    ?_, ?_, (VerdictsFrom.of_eq _ (congrArg nbe.Store.native h5store)
+      (congrArg nbe.Store.verdict_known h5store)).trans hprov, ?_, hp5.trans (hp4.trans hp3)⟩
+  · intro n d hd
+    have hf : n ∉ decls.val.map (·.name) := by
+      simpa only [List.map_map, Function.comp_def, clearRules_name] using hFresh n d hd
+    exact (foldl_update_not_mem _ _ hf).trans hd
+  · rw [foldl_update_clearRules] at hE5
+    rw [ht5]
+    exact hE5
+  · rw [h5, h4, h3]
+
 
 #print axioms generate_phase5
 
@@ -331,7 +455,10 @@ theorem declOut_rowOK {self : inductive.Recursors} {inds : List inductive.Ind}
 #print axioms declOut_rowOK
 
 include hF in
-/-- `inductive::generate_inner` (`inductive.rs:991-1085`) on a non-nested block, along the calls of its run (`generate_inner_calls`). The input's cached context was captured fresh (`T`), its checking store and base verdicts hold their receipts, and its checking store satisfies the store invariant at the cached context. Each stage captures the context: the first capture returns the cached one, and every stage entry keeps a clean cache (`CacheTracked`), so each stage checker runs at a captured context whose known constants resolve as recorded and whose reserved `Nat` constructors are safe rows. A stage reuses the previous checker's store exactly when the two contexts share a generation, which makes them one context; otherwise its store starts afresh in its own world. Over an input whose term store and environment satisfy the invariants, the formers are checked and declared (phase 1), the constructors are checked and declared (phase 2), and whether the family eliminates only into `Prop` is decided (phase 3), with their certificates. The recursors' checker satisfies the premises of `recursor_declarations_ok` and runs `recursor_declarations` to the generated rows, whose types and rule right-hand sides are closed; the output's term store and environment satisfy the invariants, the positive verdicts of its checking store come from the input's checking store or its base verdicts, each under a key equal to the output's (`VerdictsFrom`), its name keys extend the input's, and its environment holds exactly the input's rows, the formers', the constructors' and the generated recursors'. -/
+/-- `inductive::generate_inner` (`inductive.rs:991-1085`) on a non-nested block, along the calls of its run (`generate_inner_calls`). The input's cached context was captured fresh (`T`), its checking store and base verdicts hold their receipts, and its checking store satisfies the store invariant at the cached context. Each stage captures the context: the first capture returns the cached one, and every stage entry keeps a clean cache (`CacheTracked`), so each stage checker runs at a captured context whose known constants resolve as recorded and whose reserved `Nat` constructors are safe rows. A stage reuses the previous checker's store exactly when the two contexts share a generation, which makes them one context; otherwise its store starts afresh in its own world. Over an input whose term store and environment satisfy the invariants, the formers are checked and declared (phase 1), the constructors are checked and declared (phase 2), and whether the family eliminates only into `Prop` is decided (phase 3), with their certificates. The recursors' checker satisfies the premises of `recursor_declarations_ok` and runs `recursor_declarations` to the generated rows, whose types and rule right-hand sides are closed; the output's term store and environment satisfy the invariants, the positive verdicts of its checking store come from the input's checking store or its base verdicts, each under a key equal to the output's (`VerdictsFrom`), its name keys extend the input's, and its environment holds exactly the input's rows, the formers', the constructors' and the generated recursors'. The phase-5 entry package uses the stage-4 checker's store invariant over
+the recursor declaration postcondition, with receipts transported from the entry and base holders along
+the stage selections. A spelling refresh at `inductive.declare` selects a new generation. The same-context
+branch transports the retained store over the rule-free rows. -/
 theorem generate_inner_ok {ctx : synthetic.Context} (hauth : AuthorizedMono) (hccr : ComputationRulesFrame)
     {inp : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice U32}
     {G : Ghost}

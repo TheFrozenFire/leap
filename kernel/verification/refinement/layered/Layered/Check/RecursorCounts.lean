@@ -70,7 +70,44 @@ theorem restore_recursor_counts {nst : inductive.Nested} {inp inp' : parse.Input
     (h : inductive.Nested.restore_recursor nst inp d recmap = Result.ok (.Ok d', inp'))
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hn : NestedRestoreAt inp.t.scope nst pqs)
     (hd : RowOK inp.t inp.env d) (hc : CountsBelow d) : CountsBelow d' := by
-  sorry
+  unfold inductive.Nested.restore_recursor at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨r1, inp1⟩, hr1, h⟩ := bind_eq_ok h
+  obtain ⟨hst1, -⟩ := restore_binders_ok hr1 hok hn (RawScoped.of_closed hd.1 (TermArenasExtend.refl _))
+  obtain ⟨hok1, hx1, -⟩ := hst1.grow
+  cases r1 with
+  | Err e => cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok val =>
+    cases hk : d.kind with
+    | Recursor params indices motives minors rules k induct =>
+      rw [hk] at h
+      obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
+      unfold alloc.vec.IntoIteratorVec.into_iter at hiter
+      cases Result.ok_injective hiter
+      obtain ⟨s, hs, h⟩ := bind_eq_ok h
+      have hloop := restore_recursor_loop_ok recmap nst pqs _ _ _ _ hs hok1 (hn.mono hx1)
+        (fun rl hrl => termClosed_mono (hd.2.2.1 params indices motives minors rules k induct rl hk hrl) hx1)
+        (fun rl hrl => by simp [alloc.vec.Vec.new] at hrl)
+      rcases s with ⟨self1, inp2, newrules⟩ | ⟨r2, inp2⟩
+      · obtain ⟨_, -, h⟩ := bind_eq_ok h
+        obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
+        obtain ⟨induct1, -, h⟩ := bind_eq_ok h
+        obtain ⟨h1, -⟩ := Prod.mk.inj (Result.ok_injective h)
+        cases h1
+        unfold CountsBelow
+        intro p i m n rls kk ind hk'
+        simp only at hk'
+        injection hk' with e1 e2 e3 e4
+        subst e1 e2 e3 e4
+        exact hc _ _ _ _ _ _ _ hk
+      · obtain ⟨-, hne⟩ := hloop
+        obtain ⟨h1, -⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact absurd h1 (hne d')
+    | _ =>
+      rw [hk] at h
+      simp at h
 
 /-- `Nested::restore_recursors`' loop keeps the counts bound of every recursor it restores. -/
 theorem restore_recursors_loop_counts (recmap : Slice (U32 × U32)) (self : inductive.Nested)

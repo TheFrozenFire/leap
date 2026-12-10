@@ -68,12 +68,28 @@ theorem syn_succ {T1 : Type} {I : core.ops.function.FnOnce T1 U32 Bool}
     (hwf : ArenaWF t.u.levels) {l : U32} {f : T1}
     (h : nbe.string_schema.Syntax.succ I t l f = Result.ok true) :
     ∃ a, arenaCell t.u.levels l.val = some (.Succ a) ∧ I.call_once f a = Result.ok true := by
-  sorry
+  unfold nbe.string_schema.Syntax.succ at h
+  simp only [lift, bind_ok] at h
+  obtain ⟨u, hu, h⟩ := bind_eq_ok h
+  have hc := syn_level hwf hu
+  cases u with
+  | Succ a =>
+    obtain ⟨b, hb, h⟩ := bind_eq_ok h
+    cases b
+    · simp at h
+    · exact ⟨a, hc, hb⟩
+  | _ => cases Result.ok_injective h
 
 theorem syn_zero (hwf : ArenaWF t.u.levels) {l : U32}
     (h : nbe.string_schema.Syntax.zero t l = Result.ok true) :
     arenaCell t.u.levels l.val = some .Zero := by
-  sorry
+  unfold nbe.string_schema.Syntax.zero at h
+  simp only [lift, bind_ok] at h
+  obtain ⟨u, hu, h⟩ := bind_eq_ok h
+  have hc := syn_level hwf hu
+  cases u with
+  | Zero => exact hc
+  | _ => cases Result.ok_injective h
 
 /-! ### The schema's closures -/
 
@@ -112,12 +128,46 @@ include hn hl
 
 theorem c5_ok {e u : U32}
     (h : closure_5.Insts.CoreOpsFunctionFnPairU32U32Bool.call (t, t) (e, u) = Result.ok true) : DomRaw t e u := by
-  sorry
+  unfold closure_5.Insts.CoreOpsFunctionFnPairU32U32Bool.call at h
+  obtain ⟨l, hle, h⟩ := syn_sort hn h
+  simp only [closure_5.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at h
+  obtain ⟨a, hla, h⟩ := syn_succ hl h
+  simp only [closure_5.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once, lift,
+    bind_ok] at h
+  obtain ⟨v, hv, h⟩ := bind_eq_ok h
+  have hc := syn_level hl hv
+  cases v with
+  | Param p =>
+    dsimp only at h
+    by_cases hp : p = u
+    · subst hp; exact ⟨l, a, hle, hla, hc⟩
+    · simp only [hp, ↓reduceIte] at h; cases Result.ok_injective h
+  | _ => cases Result.ok_injective h
 
 theorem c3_ok {d : env.Decl} {e u i : U32}
     (h : closure_3.Insts.CoreOpsFunctionFnTupleU32U32U32Bool.call (t, d, t) (e, u, i) = Result.ok true) :
     ListTyRaw t d.name e u i := by
-  sorry
+  unfold closure_3.Insts.CoreOpsFunctionFnTupleU32U32U32Bool.call at h
+  obtain ⟨f, a, he, hf, ha⟩ := syn_app hn h
+  simp only [closure_3.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at hf
+  simp only [closure_3.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at ha
+  obtain ⟨ls, sl, hfc, hsl, hf⟩ := syn_constant hn hf
+  simp only [closure_3.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once] at hf
+  split at hf
+  · rename_i h1
+    obtain ⟨x, hx, hf⟩ := bind_eq_ok hf
+    simp only [lift, bind_ok] at hf
+    obtain ⟨v, hv, hf⟩ := bind_eq_ok hf
+    have hc := syn_level hl hv
+    cases v with
+    | Param p =>
+      dsimp only at hf
+      by_cases hp : p = u
+      · subst hp
+        exact ⟨f, a, ls, x, he, hfc, slice_one hsl h1 hx, hc, syn_bound hn ha⟩
+      · simp only [hp, ↓reduceIte] at hf; cases Result.ok_injective hf
+    | _ => cases Result.ok_injective hf
+  · cases Result.ok_injective hf
 
 end
 

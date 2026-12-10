@@ -250,7 +250,31 @@ theorem familyRowFacts_of_cert {L : LogicalWorld} {gs : Option inductive.Gadgets
     (hni : ind.indices.val = ι.nindices t) {occ : Occurrence} (hres : L.B.resolve ind.d.name = some occ)
     (hco : L.B.coord occ = some (.ind η t)) :
     FamilyRowFacts L gs η ls pqs levels.val elim t ind.d.ty iq := by
-  sorry
+  obtain ⟨tyI, eI, qsI, xM, xMo, hlen, hinst, hpeel, -, ⟨hrun, -⟩, -, -⟩ := hMC
+  obtain ⟨hIdx, -, hMaj, hMot⟩ := hIn
+  obtain ⟨q1, q2, hq, hrunI, hrun2⟩ := forall₂_append_left_inv hrun
+  have hq1 : q1 = iq.1 := forall₂_varOK_functional hrunI hIdx
+  have hq2 : q2 = [iq.2.1, iq.2.2] := forall₂_varOK_functional hrun2 (.cons hMaj (.cons hMot .nil))
+  rw [hq1, hq2] at hq
+  obtain ⟨hqs, hrest⟩ := List.append_inj' hq rfl
+  simp only [List.cons.injEq, and_true] at hrest
+  obtain ⟨hmajq, hmotq⟩ := hrest
+  subst hqs
+  have hvar : ∀ {v : U32} {q : U32 × RawTerm}, VarOK en.t.scope en.locals v q →
+      ∃ a, RawTermDenotes L.nodes a q.2 := fun {v q} hv => by
+    obtain ⟨ty, _, _, _, hr⟩ := hv
+    exact ⟨ty, by rw [hN]; exact hr.mono hxN.cells⟩
+  obtain ⟨tyM, htyM⟩ := hvar hMaj
+  obtain ⟨aM, haM⟩ := hvar hMot
+  have hlenI : iq.1.length = ι.nindices t := by rw [← hni, ← hlen]; exact hIdx.length_eq.symm
+  refine ⟨W, T, Δ, tyI, eI, ind.d.name, R, ty', occ, tyM, aM, ?_, ?_, hR, hmb, hd, hpt,
+    fun j hj => hlit j (by omega), hEq, hpw, fun q hq => ?_, hlenI, hres, hco, ?_, ?_, htyM, haM⟩
+  · rw [hN]; exact hinst.mono (WorldExtends.refl _) (fun _ _ _ h => h) hxN
+  · rw [hN]; exact hpeel.mono (WorldExtends.refl _) (fun _ _ _ h => h) hxN (fun _ h => h)
+  · obtain ⟨v, hv⟩ := forall₂_mem_right hIdx hq
+    exact hvar hv
+  · rw [← hmajq]
+  · rw [← hmotq, ← hmajq]
 
 #print axioms familyRowFacts_of_cert
 
@@ -551,7 +575,31 @@ theorem recrRowBind_parts {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : I
       MinorsOblig (recWorld hE₁ B₁ (termCell NA) LvOut ps1 hnd1) .here dec hpsLen pqs (Is.map (·.2.2)) Miv)
     {e : U32} (he : RawTermDenotes (termCell NA) e (recTyRaw pqs (Is.map (·.2.2)) Miv (Is[s.val]'(by omega)))) :
     RecrTypeFacts (recWorld hE₁ B₁ (termCell NA) LvOut ps1 hnd1) .here s dec hpsLen e := by
-  sorry
+  let L₁ := recWorld hE₁ B₁ (termCell NA) LvOut ps1 hnd1
+  obtain ⟨hus, hlsF⟩ := levels_univDenotes hnd1 hnl dec hcase hpsLen hlv
+  have hu := elim_univDenotes (ps0 := ps0) hnd1 dec hpsLen helim
+  have hfam : ∀ t : Fin ι.nsorts, FamilyRowFacts L₁ gs .here (recLsGen dec hpsLen) pqs levels.val elim t
+      (inds[t.val]'(by omega)).d.ty (Is[t.val]'(by omega)) := by
+    intro t
+    obtain ⟨ty', hd0, hpt0, hF0⟩ := hFam0 t
+    obtain ⟨R, hR, hmbR, hlit⟩ := hLit t
+    obtain ⟨T1, hd1, hpt1, hT1⟩ := formerFacts_L1 hext dec hndm hlvm hnd0 hnd1 hnl hcase hpsLen t hR hd0 hpt0 hF0
+    obtain ⟨n, hmc⟩ := hMC t
+    obtain ⟨occ, hres1, hco1⟩ := hres t
+    exact familyRowFacts_of_cert (L := L₁) rfl hxN hmc (hII t) hR hmbR hd1 hpt1 hlit hT1 (hpw t) (hni t) hres1 hco1
+  have hlocP : ∀ q ∈ pqs, ∃ a, RawTermDenotes L₁.nodes a q.2 := by
+    intro q hq
+    obtain ⟨v, hv⟩ := forall₂_mem_right hVarP hq
+    obtain ⟨ty, _, _, _, hr⟩ := hv
+    exact ⟨ty, hr.mono hxN.cells⟩
+  have hpeelO : PiPeel W T Δ L₁.nodes gs (inds[0]'(by omega)).d.ty pqs e0 :=
+    hpeel0.mono (WorldExtends.refl _) (fun _ _ _ h => h) hxN (fun _ h => h)
+  have hMin : MinorsOblig L₁ .here dec hpsLen pqs (Is.map (·.2.2)) Miv := by
+    rcases hMinors with ⟨hnc, rfl⟩ | hM
+    · exact minors_nil (L := L₁) dec hpsLen hnc pqs (Is.map (·.2.2))
+    · exact hM
+  exact recrRowType_core (L := L₁) hG h0 s dec hpsLen hAllow hsrc hmatch pqs hlenP hlocP Is hIs
+    (fun t => (inds[t.val]'(by omega)).d.ty) hfam h0s hpeelO hus hlsF hu Miv hndAll hMin he
 
 #print axioms recrRowBind_parts
 

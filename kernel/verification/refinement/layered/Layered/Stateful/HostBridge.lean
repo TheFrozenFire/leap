@@ -740,6 +740,205 @@ def StrLitInCone (W : Layered.Nbe.World) (g : GenContextC) (C : List Model.Row)
     ∃ h d, g.resolve sp = some h ∧ W.decl h = some d ∧ d.Safe ∧
       keepOfCone C decodeName h = true
 
+/-- Support spellings actually observed by `Model.Roles.litN k`. -/
+def natLiteralHeads : Nat → List Model.Name
+  | 0 => [`Nat.zero]
+  | _ + 1 => [`Nat.succ, `Nat.zero]
+
+/-- Support spellings actually observed by `Model.Roles.litL cs`. -/
+def stringListHeads : List Char → List Model.Name
+  | [] => [`List.nil, `Char]
+  | c :: cs => [`List.cons, `Char, `Char.ofNat] ++ natLiteralHeads c.toNat ++ stringListHeads cs
+
+/-- Support spellings actually observed by `Model.Roles.litS text`. -/
+def stringLiteralHeads (text : String) : List Model.Name :=
+  `String.ofList :: stringListHeads text.toList
+
+/-- The literal `text` occurs as a `.strLit` node inside `t`. -/
+def TermHasString (text : String) : Model.Term → Prop
+  | .strLit s => s = text
+  | .app f a | .lam f a | .pi f a => TermHasString text f ∨ TermHasString text a
+  | .letE t v b => TermHasString text t ∨ TermHasString text v ∨ TermHasString text b
+  | .proj _ _ s => TermHasString text s
+  | _ => False
+
+/-- The literal `text` occurs as a `.strLit` node inside `r`'s type, definition value, or a
+recursor rule RHS. -/
+def RowHasString (text : String) (r : Model.Row) : Prop :=
+  TermHasString text r.type ∨
+  match r.kind with
+  | .definition v _ => TermHasString text v
+  | .recursor _ _ _ _ rules _ _ => ∃ rl ∈ rules, TermHasString text rl.rhs
+  | _ => False
+
+/-- Every head in `stringLiteralHeads text` is a fixed spelling, a fixed model name, and a member
+of the ten-name `StrLitInCone` support list. -/
+private theorem natLiteralHeads_mem_strLit {k : Nat} {sp : Model.Name}
+    (h : sp ∈ natLiteralHeads k) :
+    sp ∈ ([`String, `String.ofList, `Char, `Char.ofNat, `List, `List.nil, `List.cons,
+           `Nat, `Nat.zero, `Nat.succ] : List Model.Name) := by
+  cases k <;> simp only [natLiteralHeads, List.mem_cons, List.not_mem_nil, or_false] at h
+  · subst h; decide
+  · rcases h with rfl | rfl <;> decide
+
+private theorem stringListHeads_mem_strLit {cs : List Char} {sp : Model.Name}
+    (h : sp ∈ stringListHeads cs) :
+    sp ∈ ([`String, `String.ofList, `Char, `Char.ofNat, `List, `List.nil, `List.cons,
+           `Nat, `Nat.zero, `Nat.succ] : List Model.Name) := by
+  induction cs with
+  | nil =>
+    simp only [stringListHeads, List.mem_cons, List.not_mem_nil, or_false] at h
+    rcases h with rfl | rfl <;> decide
+  | cons c cs ih =>
+    simp only [stringListHeads, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at h
+    rcases h with (((rfl | rfl | rfl) | hn) | hr)
+    · decide
+    · decide
+    · decide
+    · exact natLiteralHeads_mem_strLit hn
+    · exact ih hr
+
+theorem stringLiteralHeads_mem_strLit {text : String} {sp : Model.Name}
+    (h : sp ∈ stringLiteralHeads text) :
+    sp ∈ ([`String, `String.ofList, `Char, `Char.ofNat, `List, `List.nil, `List.cons,
+           `Nat, `Nat.zero, `Nat.succ] : List Model.Name) := by
+  rcases List.mem_cons.mp h with rfl | hr
+  · decide
+  · exact stringListHeads_mem_strLit hr
+
+private theorem strLit_mem_fixedSpellings {sp : Model.Name}
+    (h : sp ∈ ([`String, `String.ofList, `Char, `Char.ofNat, `List, `List.nil, `List.cons,
+                `Nat, `Nat.zero, `Nat.succ] : List Model.Name)) :
+    sp ∈ fixedSpellings ∧ sp ∈ Model.fixedNames := by
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at h
+  rcases h with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+    exact ⟨by decide, by decide⟩
+
+theorem termHasString_to_tree {text : String} {t : Model.Term}
+    (h : TermHasString text t) : TermHasStrTree t := by
+  induction t with
+  | strLit s => trivial
+  | app f a ihf iha => exact h.elim (fun hf => .inl (ihf hf)) (fun ha => .inr (iha ha))
+  | lam f a ihf iha => exact h.elim (fun hf => .inl (ihf hf)) (fun ha => .inr (iha ha))
+  | pi f a ihf iha => exact h.elim (fun hf => .inl (ihf hf)) (fun ha => .inr (iha ha))
+  | letE t v b iht ihv ihb =>
+    rcases h with ht | hv | hb
+    · exact .inl (iht ht)
+    · exact .inr (.inl (ihv hv))
+    · exact .inr (.inr (ihb hb))
+  | proj _ _ s ihs => exact ihs h
+  | _ => cases h
+
+/-- Every support head actually observed by `Model.Roles.litS text` resolves in `g` to a safe
+declaration kept in `C`. -/
+def StrLitHeadsInCone (W : Layered.Nbe.World) (g : GenContextC) (C : List Model.Row)
+    (decodeName : U32 → Option Model.Name) (text : String) : Prop :=
+  ∀ sp ∈ stringLiteralHeads text,
+    ∃ h d, g.resolve sp = some h ∧ W.decl h = some d ∧ d.Safe ∧
+      keepOfCone C decodeName h = true
+
+theorem StrLitInCone.toHeads {W : Layered.Nbe.World} {g : GenContextC} {C : List Model.Row}
+    {decodeName : U32 → Option Model.Name}
+    (hS : StrLitInCone W g C decodeName) (text : String) :
+    StrLitHeadsInCone W g C decodeName text :=
+  fun _ hsp => hS _ (stringLiteralHeads_mem_strLit hsp)
+
+private theorem head_some_coord {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
+    {ρ : Model.Roles E pre} {ℓ : Nat} {sp : Lean.Name} {us : List (Level ℓ)} {e : Expr ζ ℓ 0}
+    (read : ρ.head sp us = some e) : ∃ rc, ρ.coord sp = some rc := by
+  obtain ⟨rc, coord, _⟩ := Option.bind_eq_some_iff.mp read
+  exact ⟨rc, coord⟩
+
+private theorem litN_coord {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
+    {ρ : Model.Roles E pre} {ℓ : Nat} :
+    ∀ {k : Nat} {e : Expr ζ ℓ 0}, ρ.litN k = some e →
+      ∀ sp ∈ natLiteralHeads k, ∃ rc, ρ.coord sp = some rc
+  | 0, e, read, sp, mem => by
+    simp only [natLiteralHeads, List.mem_singleton] at mem
+    subst sp
+    exact head_some_coord (by simpa only [Model.Roles.litN] using read)
+  | k + 1, e, read, sp, mem => by
+    simp only [Model.Roles.litN, Option.bind_eq_bind, Option.bind_eq_some_iff] at read
+    obtain ⟨succ, hs, prev, hp, _⟩ := read
+    simp only [natLiteralHeads, List.mem_cons, List.not_mem_nil, or_false] at mem
+    rcases mem with rfl | rfl
+    · exact head_some_coord hs
+    · exact litN_coord hp _ (by cases k <;> simp [natLiteralHeads])
+
+private theorem litL_coord {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
+    {ρ : Model.Roles E pre} {ℓ : Nat} :
+    ∀ {cs : List Char} {e : Expr ζ ℓ 0}, ρ.litL cs = some e →
+      ∀ sp ∈ stringListHeads cs, ∃ rc, ρ.coord sp = some rc
+  | [], e, read, sp, mem => by
+    simp only [Model.Roles.litL, Option.bind_eq_bind, Option.bind_eq_some_iff] at read
+    obtain ⟨nil, hn, chr, hc, _⟩ := read
+    simp only [stringListHeads, List.mem_cons, List.not_mem_nil, or_false] at mem
+    rcases mem with rfl | rfl
+    · exact head_some_coord hn
+    · exact head_some_coord hc
+  | c :: cs, e, read, sp, mem => by
+    simp only [Model.Roles.litL, Option.bind_eq_bind, Option.bind_eq_some_iff] at read
+    obtain ⟨cons, hc, chr, hchr, ofNat, ho, lit, hl, tail, ht, _⟩ := read
+    simp only [stringListHeads, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at mem
+    rcases mem with (((rfl | rfl | rfl) | hn) | hrest)
+    · exact head_some_coord hc
+    · exact head_some_coord hchr
+    · exact head_some_coord ho
+    · exact litN_coord hl _ hn
+    · exact litL_coord ht _ hrest
+
+private theorem litS_coord {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
+    {ρ : Model.Roles E pre} {ℓ : Nat} {text : String} {e : Expr ζ ℓ 0}
+    (read : ρ.litS text = some e) :
+    ∀ sp ∈ stringLiteralHeads text, ∃ rc, ρ.coord sp = some rc := by
+  simp only [Model.Roles.litS, Option.bind_eq_bind, Option.bind_eq_some_iff] at read
+  obtain ⟨ofList, ho, chars, hc, _⟩ := read
+  intro sp mem
+  rcases List.mem_cons.mp mem with rfl | mem
+  · exact head_some_coord ho
+  · exact litL_coord hc _ mem
+
+theorem reads_stringCoord {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
+    {R : HeadRuleSet ζ} {ρ : Model.Roles E pre} {ps : List Lean.Name} {hnd : ps.Nodup}
+    {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : Nat → Option (Var n)}
+    {t : Model.Term} {e : Expr ζ ps.length n} (read : Model.Reads E R ρ ps hnd Ξ φ t e)
+    {text : String} :
+    TermHasString text t → ∀ sp ∈ stringLiteralHeads text, ∃ rc, ρ.coord sp = some rc := by
+  induction read with
+  | bound _ | free _ | sort _ | const _ _ | natLit _ => exact False.elim
+  | strLit lit =>
+    intro same
+    cases same
+    exact litS_coord lit
+  | app _ _ f a | lam _ _ f a | pi _ _ f a =>
+    intro h sp mem; exact h.elim (fun h => f h sp mem) (fun h => a h sp mem)
+  | letE _ _ _ t v b =>
+    intro h sp mem
+    rcases h with h | h | h
+    · exact t h sp mem
+    · exact v h sp mem
+    · exact b h sp mem
+  | proj _ _ _ _ _ _ _ _ _ ih => exact ih
+
+/-- Every string-literal support head actually observed by a `.strLit text` occurring in a row
+`r ∈ P.rows` has a coordinate in `P.ρ`. -/
+theorem row_stringCoord {P : Model.Pred} {r : Model.Row} {text : String}
+    (row : r ∈ P.rows) (contains : RowHasString text r) :
+    ∀ sp ∈ stringLiteralHeads text, ∃ rc, P.ρ.coord sp = some rc := by
+  obtain ⟨_, _, _, _, _, ty, _, _, _, defn, _, _, recur, _⟩ := P.denotes.reads r row
+  rcases contains with tyStr | kindStr
+  · exact reads_stringCoord ty tyStr
+  · cases kind : r.kind <;> simp only [kind] at kindStr <;> try contradiction
+    case definition val hints =>
+      obtain ⟨hu, hp⟩ := P.denotes.safe r row
+      obtain ⟨_, read, _⟩ := defn val hints kind hu hp
+      exact reads_stringCoord read kindStr
+    case recursor np ni nm nmin rules k ind =>
+      obtain ⟨rule, mem, termStr⟩ := kindStr
+      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, reads⟩ := recur np ni nm nmin rules k ind kind
+      obtain ⟨_, _, _, _, read, _⟩ := reads rule mem
+      exact reads_stringCoord read termStr
+
 /-- Static coupling between a physical world `W` (possibly holding extra post-`idx` or flagged rows),
 its spelling context `g`, its injective `decodeName`, and the logical cone `C ⊆ Model.logical before`. -/
 structure PhysWorldCoupled (W : Layered.Nbe.World) (g : GenContextC)
@@ -785,7 +984,7 @@ structure PhysWorldCoupled (W : Layered.Nbe.World) (g : GenContextC)
   resolved in `g` and kept in `C` (discharged at install time by `literal_dependencies` and
   `canonical_string_package`, with `sp` carrying the resolved safe `spelledNames`). -/
   natLitInCone : (∃ r ∈ C, RowHasNatTree r) → NatLitInCone W g C decodeName
-  strLitInCone : (∃ r ∈ C, RowHasStrTree r) → StrLitInCone W g C decodeName
+  strLitInCone : ∀ text, (∃ r ∈ C, RowHasString text r) → StrLitHeadsInCone W g C decodeName text
 
 private theorem node_eq_of {nodes : Nat → Option expr_ast.Node} {e : U32} {a b : expr_ast.Node}
     (h : nodes e.val = some a) (h' : (fun x : U32 => nodes x.val) e = some b) : a = b :=
@@ -1764,6 +1963,55 @@ theorem litS_B_eq {P : Model.Pred} {ν : Model.Renaming} {W : Layered.Nbe.World}
   simp only [litS, Model.Roles.litS, predBindingTable_litC_eq hc (by decide) (by decide) hr1 hd1 hs1,
     litL_B_eq hc hS]
 
+private theorem litN_of_heads {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
+    {ρ : Model.Roles E pre} {B : BindingTable E pre} {ℓ : Nat} :
+    ∀ (k : Nat),
+      (∀ sp ∈ natLiteralHeads k, ∀ us : List (Level ℓ), litC E B sp us = ρ.head sp us) →
+      (litN E B k : Option (Expr ζ ℓ 0)) = ρ.litN k
+  | 0, heads => heads `Nat.zero (by simp [natLiteralHeads]) List.nil
+  | k + 1, heads => by
+    have hsucc := heads `Nat.succ (by simp [natLiteralHeads]) List.nil
+    have hprev : ∀ sp ∈ natLiteralHeads k, ∀ us : List (Level ℓ), litC E B sp us = ρ.head sp us := by
+      intro sp mem
+      apply heads sp _
+      cases k <;> simp_all [natLiteralHeads]
+    simp only [litN, Model.Roles.litN, hsucc, litN_of_heads k hprev]
+
+private theorem litL_of_heads {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
+    {ρ : Model.Roles E pre} {B : BindingTable E pre} {ℓ : Nat} :
+    ∀ (cs : List Char),
+      (∀ sp ∈ stringListHeads cs, ∀ us : List (Level ℓ), litC E B sp us = ρ.head sp us) →
+      (litL E B cs : Option (Expr ζ ℓ 0)) = ρ.litL cs
+  | [], heads => by
+    simp only [litL, Model.Roles.litL, heads `List.nil (by simp [stringListHeads]),
+      heads `Char (by simp [stringListHeads])]
+  | c :: cs, heads => by
+    have hnat := litN_of_heads (ρ := ρ) (B := B) c.toNat (fun sp mem =>
+      heads sp (by simp only [stringListHeads, List.mem_append]; exact .inl (.inr mem)))
+    have htail := litL_of_heads cs (fun sp mem => heads sp (by simp [stringListHeads, mem]))
+    simp only [litL, Model.Roles.litL, hnat, htail, heads `List.cons (by simp [stringListHeads]),
+      heads `Char (by simp [stringListHeads]), heads `Char.ofNat (by simp [stringListHeads])]
+
+private theorem litS_of_heads {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
+    {ρ : Model.Roles E pre} {B : BindingTable E pre} {ℓ : Nat} {text : String}
+    (heads : ∀ sp ∈ stringLiteralHeads text, ∀ us : List (Level ℓ), litC E B sp us = ρ.head sp us) :
+    (litS E B text : Option (Expr ζ ℓ 0)) = ρ.litS text := by
+  have list := litL_of_heads (ρ := ρ) (B := B) text.toList
+    (fun sp mem => heads sp (List.mem_cons_of_mem _ mem))
+  simp only [litS, Model.Roles.litS, list, heads `String.ofList (List.mem_cons_self ..)]
+
+theorem litS_B_eq_of_heads {P : Model.Pred} {ν : Model.Renaming} {W : Layered.Nbe.World}
+    {g : GenContextC} {decodeName : U32 → Option Model.Name} {C : List Model.Row}
+    (hc : PhysWorldCoupled W g decodeName C) {text : String}
+    (hS : StrLitHeadsInCone W g C decodeName text) {ℓ : Nat} :
+    (litS P.E (predBindingTable P ν g decodeName C hc.decodeInj) text : Option (Expr P.ζ ℓ 0)) =
+      P.ρ.litS text := by
+  refine litS_of_heads (ρ := P.ρ) (B := predBindingTable P ν g decodeName C hc.decodeInj) ?_
+  intro sp hsp us
+  obtain ⟨hfix, hmod⟩ := strLit_mem_fixedSpellings (stringLiteralHeads_mem_strLit hsp)
+  obtain ⟨h, d, hr, hd, hs, -⟩ := hS sp hsp
+  exact predBindingTable_litC_eq hc hfix hmod hr hd hs us
+
 /-! #### Inverting `Reads` across the level-count cast -/
 
 section Inv
@@ -1914,7 +2162,7 @@ theorem reads_to_exprDenotes {P : Model.Pred} {ν : Model.Renaming} {W : Layered
     (hmentions : ∀ nm ∈ t.mentions, ∃ r ∈ C, r.name = nm)
     (hlv : t.LevelsIn psN)
     (hnat : TermHasNatTree t → NatLitInCone W g C decodeName)
-    (hstr : TermHasStrTree t → StrLitInCone W g C decodeName)
+    (hstr : ∀ text, TermHasString text t → StrLitHeadsInCone W g C decodeName text)
     (hreads : Model.Reads P.E .all P.ρ psN hndN (hps.length_eq ▸ Ξ) (fun _ => none) (t.rename ν)
       (hps.length_eq ▸ e')) :
     ExprDenotes P.E .all (predBindingTable P ν g decodeName C hc.decodeInj)
@@ -1944,41 +2192,41 @@ theorem reads_to_exprDenotes {P : Model.Pred} {ν : Model.Renaming} {W : Layered
     obtain ⟨f', x', rfl, hrf, hrx⟩ := reads_inv_app hps.length_eq hreads
     exact .app hn
       (ihf Ξ (fun nm hm => hmentions nm (by simp [Model.Term.mentions, hm])) hlv.1
-        (fun h => hnat (.inl h)) (fun h => hstr (.inl h)) hrf)
+        (fun h => hnat (.inl h)) (fun text h => hstr text (.inl h)) hrf)
       (iha Ξ (fun nm hm => hmentions nm (by simp [Model.Term.mentions, hm])) hlv.2
-        (fun h => hnat (.inr h)) (fun h => hstr (.inr h)) hrx)
+        (fun h => hnat (.inr h)) (fun text h => hstr text (.inr h)) hrx)
   | lam hn _ _ ihd ihb =>
     obtain ⟨d', b', rfl, hrd, hrb⟩ := reads_inv_lam hps.length_eq hreads
     refine .lam hn
       (ihd Ξ (fun nm hm => hmentions nm (by simp [Model.Term.mentions, hm])) hlv.1
-        (fun h => hnat (.inl h)) (fun h => hstr (.inl h)) hrd) ?_
+        (fun h => hnat (.inl h)) (fun text h => hstr text (.inl h)) hrd) ?_
     rw [es_liftFree_none]
     exact ihb (Ξ.snocVar d') (fun nm hm => hmentions nm (by simp [Model.Term.mentions, hm])) hlv.2
-      (fun h => hnat (.inr h)) (fun h => hstr (.inr h)) hrb
+      (fun h => hnat (.inr h)) (fun text h => hstr text (.inr h)) hrb
   | pi hn _ _ ihd ihb =>
     obtain ⟨d', b', rfl, hrd, hrb⟩ := reads_inv_pi hps.length_eq hreads
     refine .pi hn
       (ihd Ξ (fun nm hm => hmentions nm (by simp [Model.Term.mentions, hm])) hlv.1
-        (fun h => hnat (.inl h)) (fun h => hstr (.inl h)) hrd) ?_
+        (fun h => hnat (.inl h)) (fun text h => hstr text (.inl h)) hrd) ?_
     rw [es_liftFree_none]
     exact ihb (Ξ.snocVar d') (fun nm hm => hmentions nm (by simp [Model.Term.mentions, hm])) hlv.2
-      (fun h => hnat (.inr h)) (fun h => hstr (.inr h)) hrb
+      (fun h => hnat (.inr h)) (fun text h => hstr text (.inr h)) hrb
   | letE hn _ _ _ iht ihv ihb =>
     obtain ⟨t', v', b', rfl, hrt, hrv, hrb⟩ := reads_inv_letE hps.length_eq hreads
     refine .letE hn
       (iht Ξ (fun nm hm => hmentions nm (by simp [Model.Term.mentions, hm])) hlv.1
-        (fun h => hnat (.inl h)) (fun h => hstr (.inl h)) hrt)
+        (fun h => hnat (.inl h)) (fun text h => hstr text (.inl h)) hrt)
       (ihv Ξ (fun nm hm => hmentions nm (by simp [Model.Term.mentions, hm])) hlv.2.1
-        (fun h => hnat (.inr (.inl h))) (fun h => hstr (.inr (.inl h))) hrv) ?_
+        (fun h => hnat (.inr (.inl h))) (fun text h => hstr text (.inr (.inl h))) hrv) ?_
     rw [es_liftFree_none]
     exact ihb (Ξ.snocLet t' v') (fun nm hm => hmentions nm (by simp [Model.Term.mentions, hm])) hlv.2.2
-      (fun h => hnat (.inr (.inr h))) (fun h => hstr (.inr (.inr h))) hrb
+      (fun h => hnat (.inr (.inr h))) (fun text h => hstr text (.inr (.inr h))) hrb
   | natLit hn =>
     obtain ⟨t0, rfl, hl⟩ := reads_inv_natLit hps.length_eq hreads
     exact .natLit hn (by rw [litN_B_eq hc (hnat trivial)]; exact hl)
   | strLit hn =>
     obtain ⟨t0, rfl, hl⟩ := reads_inv_strLit hps.length_eq hreads
-    exact .strLit hn (by rw [litS_B_eq hc (hstr trivial)]; exact hl)
+    exact .strLit hn ((litS_B_eq_of_heads hc (hstr _ rfl)).trans hl)
   | proj hn hdecN _ ihs =>
     rename_i e0 owner nm idx s sT hsT
     obtain ⟨ι, η, sSort, c, hi, ls, v, ps_raw, fieldIdx, d, s', hlt, rfl, hco, hdec, huniq, hf, hrs,
@@ -1990,7 +2238,7 @@ theorem reads_to_exprDenotes {P : Model.Pred} {ν : Model.Renaming} {W : Layered
     rw [hrn] at hco0
     exact .proj hn (by simp [predBindingTable, hk]) (hco0.trans hco) hdec huniq hlt hf
       (ihs Ξ (fun nm hm => hmentions nm (by simp [Model.Term.mentions, hm])) hlv
-        (fun h => hnat h) (fun h => hstr h) hrs) hty hst htp
+        (fun h => hnat h) (fun text h => hstr text h) hrs) hty hst htp
 
 /-- Projection-telescope reading equivalence (`ExprProjTeleOK` ↔ `Model.ProjTeleOK`). -/
 theorem exprProjTeleOK_iff_projTeleOK {P : Model.Pred} {ν : Model.Renaming} {W : Layered.Nbe.World}
@@ -2594,8 +2842,8 @@ theorem rowReadsT_to_rowReadsAsC {P : Model.Pred} {ν : Model.Renaming} {W : Lay
     fun nm hm => hClosed r hrC nm (List.mem_append_left _ hm)
   have hnat : TermHasNatTree r.type → NatLitInCone W g C decodeName :=
     fun hn => hc.natLitInCone ⟨r, hrC, .inl hn⟩
-  have hstr : TermHasStrTree r.type → StrLitInCone W g C decodeName :=
-    fun hs => hc.strLitInCone ⟨r, hrC, .inl hs⟩
+  have hstr : ∀ text, TermHasString text r.type → StrLitHeadsInCone W g C decodeName text :=
+    fun text hs => hc.strLitInCone text ⟨r, hrC, .inl hs⟩
   refine ⟨rc, hndD, hrow.params.length_eq.symm ▸ ty₀, hrow.params.length_eq.symm ▸ u0,
     (predBindingTable_ref (P := P) (ν := ν) (g := g) (hdecodeInj := hc.decodeInj)
       ⟨r, hrC, rfl⟩ hdec).2.trans hco, ?_, ?_,
@@ -2621,7 +2869,7 @@ theorem rowReadsT_to_rowReadsAsC {P : Model.Pred} {ν : Model.Renaming} {W : Lay
     · exact reads_to_exprDenotes (Ξ := .nil) (hndN := hndN) hc hHosts hClosed hrow.params hvt hmv
         ((hc.coneLevelsScoped r hrC).2.1 vT hT hrk)
         (fun hn => hc.natLitInCone ⟨r, hrC, .inr (by rw [hrk]; exact hn)⟩)
-        (fun hs => hc.strLitInCone ⟨r, hrC, .inr (by rw [hrk]; exact hs)⟩) (reads_cast_nil _ hrv)
+        (fun text hs => hc.strLitInCone text ⟨r, hrC, .inr (by rw [hrk]; exact hs)⟩) (reads_cast_nil _ hrv)
     · exact (exprProjTeleOK_iff_projTeleOK hc hHosts hClosed hvt hmv).mpr
         (projTele_cast hrow.params.length_eq.symm hpv)
     · intro ℓ ls hlen t lsF ht
@@ -2699,7 +2947,7 @@ theorem rowReadsT_to_rowReadsAsC {P : Model.Pred} {ν : Model.Renaming} {W : Lay
     · exact reads_to_exprDenotes (Ξ := .nil) (hndN := hndN) hc hHosts hClosed hrow.params hrhs hmr
         ((hc.coneLevelsScoped r hrC).2.2 _ _ _ _ _ _ _ hrk rm hrm)
         (fun hn => hc.natLitInCone ⟨r, hrC, .inr (by rw [hrk]; exact ⟨rm, hrm, hn⟩)⟩)
-        (fun hs => hc.strLitInCone ⟨r, hrC, .inr (by rw [hrk]; exact ⟨rm, hrm, hs⟩)⟩)
+        (fun text hs => hc.strLitInCone text ⟨r, hrC, .inr (by rw [hrk]; exact ⟨rm, hrm, hs⟩)⟩)
         (reads_cast_nil _ hrd')
     · exact (exprProjTeleOK_iff_projTeleOK hc hHosts hClosed hrhs hmr).mpr
         (projTele_cast hrow.params.length_eq.symm hpt')
@@ -3229,7 +3477,9 @@ theorem constCheckEv_of_derives {P : Model.Pred} {ν : Model.Renaming} {W : Laye
       r'.subst (LocalTele.nil).letSubst : .sort (hlen ▸ lv)
     rw [subst_nil_tele]; erw [subst_nil_tele]
     have hd2 := reads_to_exprDenotes (Ξ := .nil) (hndH := hndH) (hndN := hndN) hc hHosts hClosed hps hty hmentT hlvT
-      (fun hn => hnatTy (tree_hasNat hty hn)) (fun hs => hstrTy (tree_hasStr hty hs)) (reads_cast_nil hlen hr')
+      (fun hn => hnatTy (tree_hasNat hty hn))
+      (fun text hs => (hstrTy (tree_hasStr hty (termHasString_to_tree hs))).toHeads text)
+      (reads_cast_nil hlen hr')
     exact defeq_cast_sort_cancel hlen (huniq _ hd2)
   · intro ht
     rw [hprop ht]
@@ -3260,7 +3510,9 @@ theorem constCheckEv_of_derives {P : Model.Pred} {ν : Model.Renaming} {W : Laye
           r'.subst (LocalTele.nil).letSubst : (hlen ▸ ty' : Expr P.ζ sig.params.length 0)
         rw [subst_nil_tele]; erw [subst_nil_tele]
         have hd2 := reads_to_exprDenotes (Ξ := .nil) (hndH := hndH) (hndN := hndN) hc hHosts hClosed hps hpt hmentV hlvV
-          (fun hn => hnat (tree_hasNat hpt hn)) (fun hs => hstr (tree_hasStr hpt hs)) (reads_cast_nil hlen hr')
+          (fun hn => hnat (tree_hasNat hpt hn))
+          (fun text hs => (hstr (tree_hasStr hpt (termHasString_to_tree hs))).toHeads text)
+          (reads_cast_nil hlen hr')
         exact defeq_cast_cancel hlen (huniqV _ hd2)
 
 /-- End-to-end query bridge helper (feeds `Query.query_answer_{whnf,infer,defEq}_sound`):

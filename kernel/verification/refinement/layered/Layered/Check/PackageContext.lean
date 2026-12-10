@@ -250,6 +250,18 @@ theorem refresh_context_cached {inp out : parse.Input} {force : Bool} (built : C
   · obtain ⟨gen, ctx, hc, rfl⟩ := fresh
     exact fresh_cached slots hc
 
+/-- `refresh_context` (`parse/views.rs`) leaves a clean cache whenever the input's context is well formed apart from
+the environment: its known resolutions hold at every environment, it is not live, and its generation has been issued.
+The environment it reads may be newer than the one the context was built for. Route: `refresh_context_progress` for
+the record. A reused context (`resolves_as` true) has the scanned slots, so `refresh_context_loop_spellings` and
+`resolve_from_slots` give the spelling agreement, and `hkr out.env` the known resolutions. A rebuilt one is as in
+`refresh_context_cached`. -/
+theorem refresh_context_cached_of_wf {inp out : parse.Input} {force : Bool}
+    (hkr : ∀ ev, KnownResolutions ev inp.context inp.context.known) (hlive : inp.context.live = false)
+    (hgen : inp.context.generation.val ≤ inp.generations.val)
+    (h : parse.views.Input.refresh_context inp force = Result.ok out) : CachedContextOK out := by
+  sorry
+
 /-- A forced refresh (`refresh_context(true)`) always builds a fresh context, which resolves the current spellings.
 Route: as the fresh branch of `refresh_context_cached`; with `force = true` the reuse branch is not taken. -/
 theorem refresh_context_forced_cached {inp out : parse.Input}
@@ -328,8 +340,8 @@ theorem SpellingRouteTotal.of_owner_data {inp : parse.Input}
     (closure : ∀ current, inp.views.current = some current →
       ∃ words, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord inp.views.closures
         (UScalar.cast .Usize current) = Result.ok words) :
-    SpellingRouteTotal inp := by
-  sorry
+    SpellingRouteTotal inp :=
+  .of_owner_lookup localMap (fun _ _ key _ => owner_lookup_total index key) closure
 
 theorem SpellingRouteTotal.of_frame {before after : parse.Input} (route : SpellingRouteTotal before)
     (views : after.views = before.views)
@@ -408,6 +420,18 @@ theorem spelling_returns {inp : parse.Input} {rows : U32 → Option env.Decl}
         exact ⟨_, rfl⟩
       · exact ⟨none, rfl⟩
     · exact ⟨none, rfl⟩
+
+/-- `refresh_context` (`parse/views.rs`) keeps the environment invariant at the input's context: a kept
+context keeps `reservedNamed`, and a fresh one resolves a reserved text to the handle the name map gives
+it, which `EnvOK` at `LIVE` names. Route: `refresh_context_progress` for the record; in the fresh branch,
+`refresh_context_loop_spellings` and `resolve_from_slots` turn a resolution into `spelling inp text = ok
+(some n)`, whose `some` branch reads `nameGet inp.env text = ok (some n)`, i.e. `synthetic.resolve inp.env
+LIVE text`; then `hL.reservedNamed`. The other fields do not read the context. -/
+theorem refresh_context_envOK {t : term.Terms} {rows : U32 → Option env.Decl} {inp out : parse.Input}
+    {force : Bool} (h : parse.views.Input.refresh_context inp force = Result.ok out)
+    (hE : EnvOK t inp.env inp.context rows) (hL : EnvOK t inp.env synthetic.Context.LIVE rows) :
+    EnvOK t out.env out.context rows := by
+  sorry
 
 /-- At the input's context, positive reserved slots have the same names as in the live environment. -/
 theorem input_context_envOK {inp : parse.Input} {ctx : synthetic.Context} {t : term.Terms} {rows}
