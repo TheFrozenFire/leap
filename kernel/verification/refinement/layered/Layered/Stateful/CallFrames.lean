@@ -1631,7 +1631,7 @@ theorem interner_default_leases {K V : Type} {I : verified_interner.Interner K V
     (h : verified_interner.Interner.Insts.CoreDefaultDefault.default K V = Result.ok I) : I.leases = 0#usize := by
   unfold verified_interner.Interner.Insts.CoreDefaultDefault.default at h
   unwind h
-  all_goals (cases Result.ok_injective h; rfl)
+  all_goals (cases Result.ok_injective h <;> rfl)
 
 theorem interner_remove_backing {K V : Type} {hh : core.hash.Hash K} {he : core.cmp.Eq K}
     {hs : storage.StableHash K} {hc : core.clone.Clone K} {pr : storage.PageRecord (K × V)}
@@ -1640,7 +1640,7 @@ theorem interner_remove_backing {K V : Type} {hh : core.hash.Hash K} {he : core.
     I'.leases = I.leases ∧ I'.base.flat.isNone = I.base.flat.isNone := by
   unfold verified_interner.Interner.remove at h
   unwind h using [arc_exclusive_mut_eq, Leap.Image.map_remove_flat]
-  all_goals (cases Result.ok_injective h; simp_all)
+  all_goals (cases Result.ok_injective h <;> simp_all)
 
 theorem interner_remove_exact_backing {K V : Type} {hh : core.hash.Hash K} {he : core.cmp.Eq K}
     {hs : storage.StableHash K} {hc : core.clone.Clone K} {pr : storage.PageRecord (K × V)}
@@ -1649,14 +1649,14 @@ theorem interner_remove_exact_backing {K V : Type} {hh : core.hash.Hash K} {he :
     I'.leases = I.leases ∧ I'.base.flat.isNone = I.base.flat.isNone := by
   unfold verified_interner.Interner.remove_exact at h
   unwind h using [arc_exclusive_mut_eq, Leap.Image.map_remove_flat]
-  all_goals (cases Result.ok_injective h; simp_all)
+  all_goals (cases Result.ok_injective h <;> simp_all)
 
 theorem termHints_pop_backing {th th' : scope_backend.TermHints} {tag id : U32} {b : Bool}
     (h : scope_backend.TermHints.pop th tag id = Result.ok (b, th')) :
     th'.packed = th.packed ∧ th'.heads.leases = th.heads.leases ∧ th'.previous.leases = th.previous.leases := by
   unfold scope_backend.TermHints.pop at h
   unwind h using [interner_insert_backing, interner_remove_exact_backing]
-  all_goals (cases Result.ok_injective h; simp_all)
+  all_goals (cases Result.ok_injective h <;> simp_all)
 
 theorem termHints_clear_backing {th th' : scope_backend.TermHints} {n : Usize} {b : Bool}
     (h : scope_backend.TermHints.clear_all_if_above th n = Result.ok (b, th')) :
@@ -1664,27 +1664,27 @@ theorem termHints_clear_backing {th th' : scope_backend.TermHints} {n : Usize} {
       (th.previous.leases = 0#usize → th'.previous.leases = 0#usize) := by
   unfold scope_backend.TermHints.clear_all_if_above at h
   unwind h using [interner_default_leases]
-  all_goals (cases Result.ok_injective h; simp_all)
+  all_goals (cases Result.ok_injective h <;> simp_all)
 
 theorem interner_clear_local_leases {K V : Type} {hh : core.hash.Hash K} {he : core.cmp.Eq K}
     {hs : storage.StableHash K} {hc : core.clone.Clone K} {I I' : verified_interner.Interner K V}
     (h : verified_interner.Interner.clear_local hh he hs hc I = Result.ok I') : I'.leases = I.leases := by
   unfold verified_interner.Interner.clear_local at h
   unwind h
-  all_goals (cases Result.ok_injective h; rfl)
+  all_goals (cases Result.ok_injective h <;> rfl)
 
 theorem base_split_off_isNone {α : Type} {b b' : storage.Base α} {n : Usize} {v : alloc.vec.Vec α}
     (h : storage.Base.split_off b n = Result.ok (v, b')) : b'.flat.isNone = b.flat.isNone := by
   unfold storage.Base.split_off at h
   unwind h
-  all_goals (cases Result.ok_injective h; simp_all)
+  all_goals (cases Result.ok_injective h <;> simp_all)
 
 theorem arena_drain_from_backing {α : Type} {a a' : verified_arena.Arena α} {n : Usize}
     {o : Option (alloc.vec.Vec α)} (h : verified_arena.Arena.drain_from a n = Result.ok (o, a')) :
     a'.leases = a.leases ∧ a'.base.flat.isNone = a.base.flat.isNone := by
   unfold verified_arena.Arena.drain_from at h
   unwind h using [arc_exclusive_mut_eq, base_split_off_isNone]
-  all_goals (cases Result.ok_injective h; simp_all)
+  all_goals (cases Result.ok_injective h <;> simp_all)
 
 theorem level_rewind_loop_backing :
     ∀ (hints : verified_interner.Interner level_ast.Univ U32) (removed : alloc.vec.Vec level_ast.Univ)
@@ -1695,8 +1695,13 @@ theorem level_rewind_loop_backing :
   intro rec ih hints removed out h
   unwind h using [interner_remove_backing]
   all_goals first
-    | (cases Result.ok_injective h; simp_all)
+    | (cases Result.ok_injective h <;> simp_all)
     | (obtain ⟨h1, h2⟩ := ih _ _ _ h; simp_all)
+
+theorem level_rewind_loop_backing' {hints out : verified_interner.Interner level_ast.Univ U32}
+    {removed : alloc.vec.Vec level_ast.Univ} (h : verified_level_store.rewind_loop hints removed = Result.ok out) :
+    out.leases = hints.leases ∧ out.base.flat.isNone = hints.base.flat.isNone :=
+  level_rewind_loop_backing hints removed out h
 
 theorem level_store_rewind_backing {src src' : verified_arena.Arena level_ast.Univ}
     {hints hints' : verified_interner.Interner level_ast.Univ U32} {n : Usize} {b : Bool}
@@ -1704,8 +1709,8 @@ theorem level_store_rewind_backing {src src' : verified_arena.Arena level_ast.Un
     src'.leases = src.leases ∧ src'.base.flat.isNone = src.base.flat.isNone ∧
       hints'.leases = hints.leases ∧ hints'.base.flat.isNone = hints.base.flat.isNone := by
   unfold verified_level_store.rewind at h
-  unwind h using [arena_drain_from_backing, level_rewind_loop_backing]
-  all_goals (cases Result.ok_injective h; simp_all)
+  unwind h using [arena_drain_from_backing, level_rewind_loop_backing']
+  all_goals (cases Result.ok_injective h <;> simp_all)
 
 theorem storage_rewind_loop_backing (sc : scope_backend.StorageCheckpoint) (k : Usize) :
     ∀ (s : scope_backend.Storage) (id : Usize) (r : _root_.Sum scope_backend.Storage scope_backend.Storage),
@@ -1717,7 +1722,7 @@ theorem storage_rewind_loop_backing (sc : scope_backend.StorageCheckpoint) (k : 
   subst hr
   unwind h using [termHints_pop_backing]
   all_goals first
-    | (cases Result.ok_injective h; simp_all)
+    | (cases Result.ok_injective h <;> simp_all)
     | (obtain ⟨h1, h2, h3⟩ := ih _ _ _ h s' rfl; simp_all)
 
 theorem storage_rewind_backing {s s' : scope_backend.Storage} {cp : scope_backend.StorageCheckpoint}
@@ -1737,7 +1742,7 @@ theorem storage_rewind_backing {s s' : scope_backend.Storage} {cp : scope_backen
   unwind h using [arena_truncate_backing, termHints_clear_backing, interner_clear_local_leases,
     storage_rewind_loop_backing]
   all_goals first
-    | (cases Result.ok_injective h; simp_all)
+    | (cases Result.ok_injective h <;> simp_all)
     | (obtain ⟨h1, h2, h3⟩ := ‹∀ s', _ = Sum.inr s' → _› _ rfl; cases Result.ok_injective h; simp_all)
     | simp_all
 
