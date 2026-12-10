@@ -45,7 +45,8 @@ theorem RunSlice.ofCall {σ : ConcurrentRuntime} {owner : Activation σ.p} {c : 
     {ret : CallReturn c} {out : SessionWriteback c args ret} {prior inner later : List (Label sessionABI σ.p)}
     (hlog : σ.log = prior ++ ⟨owner, .enterABI c args⟩ ::
       (inner ++ ⟨owner, .leaveABI c args ret out⟩ :: later)) :
-    Nonempty (RunSlice σ owner (cursorFor owner inner)) := by
+    ∃ sl : RunSlice σ owner (cursorFor owner inner),
+      sl.prior = prior ++ [⟨owner, .enterABI c args⟩] ∧ sl.ls = inner := by
   sorry
 
 /-- A worker that finished in the log returned its value on the replies its activation received:
