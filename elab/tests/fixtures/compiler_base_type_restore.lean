@@ -160,3 +160,11 @@ run_meta do
     let .forallE first .. := f.type | throwError "expected a function for f"
     let .forallE second .. := g.type | throwError "expected a function for g"
     unless first == second do throwError "equivalent cached parameter types carried different binder names: {first}, {second}"
+
+run_meta withoutModifyingEnv do
+  let bool := mkConst ``Bool
+  let redex := mkApp (.lam `ty (.sort (.succ .zero)) (.bvar 0) .default) bool
+  baseTypeExt.insert ``Bool.true redex
+  CompilerM.run do
+    let .let d (.return _) ← toLCNF (mkConst ``Bool.true) bool | throwError "expected a constructor call"
+    unless d.type == bool do throwError "the constructor's result type has a head beta redex"

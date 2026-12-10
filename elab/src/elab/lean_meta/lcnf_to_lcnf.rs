@@ -11,7 +11,7 @@ use super::env::{self, Env};
 use super::handles;
 use super::lcnf_simp::{get_arrow_arity, smap_contains_name, PureOverlay};
 use super::lcnf_types::{
-    head_beta, infer_proj_type_native, is_lc_erased,
+    head_beta, infer_app_result, infer_proj_type_native, is_lc_erased,
     is_runtime_builtin_native, is_zero_level, to_lcnf_type_full, type_former_level, LcnfTypeNames,
 };
 use super::lend::Lend as _;
@@ -751,7 +751,7 @@ impl<'a> ToLcnfRunner<'a> {
     fn infer_app_type_core<C: Core>(
         &self,
         rt: &mut Rt<MetaHost<C>>,
-        mut f_type: Expr,
+        f_type: Expr,
         args: &[NativeArg],
     ) -> Expr {
         let mut arg_exprs: SmallVec<[Expr; 8]> = SmallVec::with_capacity(args.len());
@@ -763,29 +763,7 @@ impl<'a> ToLcnfRunner<'a> {
             };
             arg_exprs.push(ae);
         }
-        let mut j = 0usize;
-        for i in 0..arg_exprs.len() {
-            f_type = head_beta(&mut rt.elab().m, f_type);
-            match rt.elab().m.st_ref().get(f_type) {
-                E::Pi(_, _, _, b) => f_type = b,
-                _ => {
-                    f_type = rt.elab().m.st().instantiate_rev(f_type, &arg_exprs[j..i]);
-                    f_type = head_beta(&mut rt.elab().m, f_type);
-                    match rt.elab().m.st_ref().get(f_type) {
-                        E::Pi(_, _, _, b) => {
-                            j = i;
-                            f_type = b;
-                        }
-                        _ => return self.names.any_expr,
-                    }
-                }
-            }
-        }
-        if j < arg_exprs.len() {
-            f_type = rt.elab().m.st().instantiate_rev(f_type, &arg_exprs[j..]);
-            f_type = head_beta(&mut rt.elab().m, f_type);
-        }
-        f_type
+        infer_app_result(&mut rt.elab().m, f_type, &arg_exprs, self.names.any_expr)
     }
 
     fn infer_let_value_type<C: Core>(

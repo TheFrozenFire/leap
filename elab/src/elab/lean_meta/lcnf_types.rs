@@ -547,6 +547,25 @@ pub(super) fn proj_field_is_class<C: Core>(
     env::is_class_in_env(rt, checked_env.get(), name.borrow())
 }
 
+/// Apply compiler arguments to an LCNF function type, substituting only when its telescope runs out.
+pub(super) fn infer_app_result<C: Core>(m: &mut C, mut ty: Expr, args: &[Expr], any: Expr) -> Expr {
+    let mut start = 0;
+    for i in 0..args.len() {
+        let head = head_beta(m, ty);
+        if let E::Pi(_, _, _, body) = m.st_ref().get(head) {
+            ty = body;
+        } else {
+            let instantiated = m.st().instantiate_rev(head, &args[start..i]);
+            let head = head_beta(m, instantiated);
+            let E::Pi(_, _, _, body) = m.st_ref().get(head) else { return any };
+            start = i;
+            ty = body;
+        }
+    }
+    let result = m.st().instantiate_rev(ty, &args[start..]);
+    head_beta(m, result)
+}
+
 pub(super) fn infer_proj_type_native<C: Core>(
     rt: &mut Rt<H<C>>,
     checked_env: Env<'_>,
@@ -588,7 +607,7 @@ pub(super) fn infer_proj_type_native<C: Core>(
     let Some((num_params, ctor_name)) = ctor_info else {
         return Ok(None);
     };
-    let mut f_type = if mono {
+    let f_type = if mono {
         let name = syntax::lean_name_owned(&mut rt.host, ctor_name);
         let result = lean_rt::calls::lcnf_get_other_decl_mono_type(
             rt, name, core.ctx, core.state, lean_rt::typed::Erased,
@@ -602,34 +621,7 @@ pub(super) fn infer_proj_type_native<C: Core>(
         };
         base_ty
     };
-    let param_args = &struct_args[..num_params];
-    let mut j = 0usize;
-    for i in 0..param_args.len() {
-        f_type = head_beta(&mut rt.elab().m, f_type);
-        match rt.elab().m.st_ref().get(f_type) {
-            E::Pi(_, _, _, b) => f_type = b,
-            _ => {
-                f_type = rt.elab().m.st().instantiate_rev(f_type, &param_args[j..i]);
-                f_type = head_beta(&mut rt.elab().m, f_type);
-                match rt.elab().m.st_ref().get(f_type) {
-                    E::Pi(_, _, _, b) => {
-                        j = i;
-                        f_type = b;
-                    }
-                    _ => {
-                        f_type = names.any_expr;
-                        j = param_args.len();
-                        break;
-                    }
-                }
-            }
-        }
-    }
-    if j < param_args.len() {
-        f_type = rt.elab().m.st().instantiate_rev(f_type, &param_args[j..]);
-        f_type = head_beta(&mut rt.elab().m, f_type);
-    }
-    let mut ctor_type = f_type;
+    let mut ctor_type = infer_app_result(&mut rt.elab().m, f_type, &struct_args[..num_params], names.any_expr);
     for _ in 0..idx {
         match rt.elab().m.st_ref().get(ctor_type) {
             E::Pi(_, _, _, body) => {
