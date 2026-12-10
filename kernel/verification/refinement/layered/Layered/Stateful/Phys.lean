@@ -1329,7 +1329,7 @@ theorem level_substitute_names (N : Nat) (ps us : Slice U32) :
 
 /-- `Terms.subst_level` writes only the level arena, keeping it well formed and its names below
 `N`. Route: unfold `term.Terms.subst_level` and `term.Universes.subst_level` (as
-`Check.TermsPrivExt.subst_level_growth`), then `level_substitute_names`. -/
+`Layered.Check.subst_level_growth` (in `Check/TermsPrivExt.lean`)), then `level_substitute_names`. -/
 theorem terms_subst_level_names {N : Nat} {t t1 : term.Terms} {l i : U32} {ps us : Slice U32}
     (hw : LevelArenaWF t.u.levels) (hn : LevelNamesIn N t.u.levels)
     (h : term.Terms.subst_level t l ps us = .ok (i, t1)) :
@@ -1361,7 +1361,7 @@ private theorem terms_update_u_congr {t t' : term.Terms} {x : term.Universes}
 
 /-- The `subst_levels` loop writes only the level arena, keeping it well formed and its names below
 `N`. Route: `partial_induct term.Terms.instantiate_levels.subst_levels_loop` (template
-`Check.TermsPrivExt.subst_levels_loop_growth`) with `terms_subst_level_names`. -/
+`Layered.Check.subst_levels_loop_growth`) with `terms_subst_level_names`. -/
 theorem subst_levels_loop_names (N : Nat) (ps us : Slice U32) :
     ∀ (iter : core.slice.iter.Iter U32) (t : term.Terms) (out : alloc.vec.Vec U32)
       (res : term.Terms × alloc.vec.Vec U32),
@@ -1397,7 +1397,7 @@ theorem subst_levels_names {N : Nat} {t t1 : term.Terms} {ls ps us : Slice U32}
 
 /-- `Terms.subst_level` keeps `StoreOK`, `LevelArenaWF` and the terms' names. Route:
 `terms_subst_level_names` (the scope is unchanged, so `TermNamesIn.nodes` carries over);
-`Check.TermsPrivExt.subst_level_growth` (make it public) with `ArenaGrowth.cells` gives
+`Layered.Check.subst_level_growth` (in `Check/TermsPrivExt.lean`) (make it public) with `ArenaGrowth.cells` gives
 `ArenaExtends t.u.levels t1.u.levels`, then `StoreOK.mono_levels`. -/
 theorem go_subst_level_step {names : verified_arena.Arena (alloc.sync.Arc Str)} {t t1 : term.Terms}
     {l i : U32} {ps us : Slice U32}
@@ -1412,7 +1412,7 @@ theorem go_subst_level_step {names : verified_arena.Arena (alloc.sync.Arc Str)} 
   exact ⟨hn1, hn.nodes⟩
 
 /-- `instantiate_levels.subst_levels` keeps `StoreOK`, `LevelArenaWF` and the terms' names. Route:
-as `go_subst_level_step`, with `subst_levels_names` and `Check.TermsPrivExt.subst_levels_growth`. -/
+as `go_subst_level_step`, with `subst_levels_names` and `Layered.Check.subst_levels_growth`. -/
 theorem go_subst_levels_step {names : verified_arena.Arena (alloc.sync.Arc Str)} {t t1 : term.Terms}
     {ls ps us : Slice U32} {ua : expr_ast.universe_args.UniverseArgs}
     (hok : StoreOK t.u.levels t.scope) (hw : LevelArenaWF t.u.levels) (hn : TermNamesIn t names)
