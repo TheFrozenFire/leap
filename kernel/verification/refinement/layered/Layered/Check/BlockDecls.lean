@@ -61,7 +61,18 @@ theorem block_tail_marks (hbv : BuiltinsValidateFrame) {inX input5 out : parse.I
         (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R) n = some d →
         RootMarked out d.ty ∧ ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind →
           ∀ r ∈ rules.val, RootMarked out r.rhs := by
-  sorry
+  obtain ⟨hinp5, -, -, -, -, ds, hds, hE5⟩ := install_inductive_metadata_ok hinst hER hres'
+    (fun i hi => hfsR i (by rw [vec_deref_val] at hi; exact hi))
+  rw [vec_deref_val, vec_deref_val] at hds
+  have ht5 : input5.t = inX.t := by rw [hinp5]
+  have hdc5 : DepClosed input5 :=
+    DepClosed.grow hdc4 hokR (by rw [ht5]; exact TermArenasExtend.refl _)
+      (fun n hn => declared_of_rows hE5.table (by rw [hinp5]) hn (foldl_update_isSome _ _ _ (declared_rows hER.table hn)))
+      (by rw [hinp5]) (by rw [hinp5]) (by rw [hinp5])
+  obtain ⟨-, -, hall⟩ := validate_all_marks hbv hval hE5.table (by rw [ht5]; exact hokR) (by rw [ht5]; exact hlwR)
+    (by rw [ht5]; exact hinstR) hdc5
+  obtain ⟨hev6, -⟩ := validate_all_safe hval hE5.table hE5.namesWF
+  exact ⟨ds, hds, hev6 ▸ hE5.table, hall⟩
 
 /-- Rows that keep the earlier rows, whose new rows are closed in the final store and environment, over spellings that
 stay, keep the declarations closed: the earlier rows through the store's growth (their roots are closed terms of the
