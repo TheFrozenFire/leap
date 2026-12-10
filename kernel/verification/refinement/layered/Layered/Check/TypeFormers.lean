@@ -934,6 +934,7 @@ theorem check_type_formers_loop_ok (np : Usize) :
                   out.2.1.gadgets (decide (iter.count.val + j = 0)) np.val k (xs[k]'hk) := by
   sorry
 
+include hF in
 /-- `inductive::check_type_formers` (`inductive.rs:1453-1490`): every type former of the block is
 certified, all with the sort level the result denotes. -/
 theorem check_type_formers_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker} {inds : Slice inductive.Ind}
@@ -965,8 +966,27 @@ theorem check_type_formers_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker} {inds 
               ∀ ty val, out.2.1.en.locals.val[xi.val]? = some (ty, val) → val = none) ∧
             ∀ k (hk : k < xs.length), BinderPolarity (engineWorld out.2.1.en) G'.locals Δ out.2.1.en out.2.1.gadgets
               (decide (s = 0)) np.val k (xs[k]'hk) := by
-  sorry
-
+  intro res ils hout
+  unfold inductive.check_type_formers at h
+  obtain ⟨it, hit, hA⟩ := bind_eq_ok h
+  obtain ⟨it2, hit2, hB⟩ := bind_eq_ok hA
+  simp only [core.slice.Slice.iter] at hit
+  cases Result.ok_injective hit
+  simp only [core.iter.traits.iterator.Iterator.enumerate.trait_default,
+    core.iter.traits.iterator.Iterator.enumerate.default] at hit2
+  cases Result.ok_injective hit2
+  obtain ⟨G', ul', hq, -, hres, hall, ⟨pqsF, hpFo, hTPF, hlitF, hvfF⟩, -, hgIF, hmonoF, hlenF, hilsF, hallC⟩ :=
+    check_type_formers_loop_ok hF np _ ck params 0#u32 _ out hB
+    G Δ Lvl.zero hinv ho (fun ind hm => htys ind (by simpa using hm)) ([] : List _) (by rw [hparams]; exact ⟨.nil, .nil⟩)
+    trivial (fun h => by simp at h) (fun ind hm => hcls ind (by simpa using hm)) (fun _ => hparams) (fun h => by simp at h) (.zero ho.levels.zeroAt0) hgI res ils hout
+  exact ⟨G', ul', hq, hres, fun ind hm => hall ind (by simpa using hm),
+    ⟨pqsF, hpFo, hTPF, fun hT hR => hlitF (fun _ h => by cases h) (fun ind hm => hT ind (by simpa using hm)) hR,
+      fun hne => hvfF (.inr (by simpa using hne))⟩,
+    hgIF, hmonoF,
+    fun hne => hlenF (.inr (by simpa using hne)), by simpa [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new] using hilsF,
+    fun S hfr hN s hs => by
+      simpa using hallC S hfr (fun ind' hm' => hN ind' (by simpa using hm')) (fun h => by simp at h) s
+        (by simpa using hs)⟩
 #print axioms check_type_formers_ok
 
 #print axioms ensure_sort_ok
