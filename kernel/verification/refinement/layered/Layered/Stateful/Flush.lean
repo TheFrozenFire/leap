@@ -708,7 +708,14 @@ mutual-definition clique). -/
 theorem clique_complete_sound {s : parse.Input}
     (hcall : parse.Input.clique_complete s = .ok (.Ok ())) :
     s.clique = none := by
-  sorry
+  unfold parse.Input.clique_complete at hcall
+  cases hc : s.clique with
+  | none => rfl
+  | some clique =>
+    exfalso
+    simp only [hc] at hcall
+    unwind hcall
+    all_goals cases Result.ok_injective hcall
 
 /-- Assembling `Model.K.FlushOK` from per-deferred-entry `Model.Checks`: if every unchecked entry
 indexed by `deferredIndices k.entries` satisfies `Model.Checks`, then `k.FlushOK` holds. -/
