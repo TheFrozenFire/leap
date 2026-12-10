@@ -2100,7 +2100,90 @@ theorem rollback_entry {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
     (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
     EntryPhys s' := by
-  sorry
+  obtain ⟨-, henv, ⟨iter, nm, hdr, hlp, htr⟩, -, -, -, -, hclique, hrec, -, -, -, hroot, -, himN, himL,
+    himE, hmv, -, -, -⟩ := rollback_fields hcall
+  obtain ⟨htP, -, hTE, hLV⟩ := rollback_terms_frame hp hm hcall
+  obtain ⟨-, hkeys, -, hvalsN, hvalsK⟩ := rollback_env_restores_rows hp hm henv
+  have hmk := hm.mark 0 m rfl
+  have hcurS : s'.views.current = none :=
+    (rollback_views_idle (s := s) (n := rest.length) (mv' := s'.views) (m := m) hm.views
+      (hm.savedIdle m (List.mem_cons_self ..)) hmv).current
+  -- the ingest maps hold only their initial handles
+  have hname : NameOK s'.env 0#u32 := ⟨.Root, hkeys.tables.2.2.2.1⟩
+  have hlevel : ∃ u, arenaCell s'.t.u.levels 0 = some u := ⟨.Zero, htP.levels.zeroAt0⟩
+  have hT : IngestTablesOK s' :=
+    ⟨indexMapOK_of_idle (init := [0#u32]) (indexIdle_rollback hm.readers.1 himN)
+        (by intro v hv; rw [List.mem_singleton] at hv; subst hv; exact hname),
+      indexMapOK_of_idle (init := [0#u32]) (indexIdle_rollback hm.readers.2.1 himL)
+        (by intro v hv; rw [List.mem_singleton] at hv; subst hv; exact hlevel),
+      indexMapOK_of_idle (init := []) (indexIdle_rollback hm.readers.2.2 himE)
+        (by intro v hv; simp at hv)⟩
+  -- the term cells and the dependency flags are `m.inpC`'s
+  have hcells : termCell s'.t.scope = termCell m.inpC.t.scope :=
+    hTE.cells_eq htP.store.terms.store hmk.phys.core.terms.store.terms.store
+  have hlive := rollback_env_live hp hm hcall
+  have hdecl : ∀ n, Declared s' n ↔ Declared m.inpC n := by
+    intro n
+    rw [declared_iff_get hcurS, declared_iff_get hmk.views.current]
+    refine ⟨fun ⟨d, hd⟩ => ⟨d, ?_⟩, fun ⟨d, hd⟩ => ⟨d, ?_⟩⟩
+    · rw [env_get_rows hmk.live.table n d]
+      exact (env_get_rows hlive.2.table n d).mp hd
+    · rw [env_get_rows hlive.2.table n d]
+      exact (env_get_rows hmk.live.table n d).mp hd
+  -- the dependency table is `m.inpC`'s, whose closure is `DepClosed` reduced past recording
+  have hcb : ClosedB (Declared m.inpC) (termCell m.inpC.t.scope) m.inpC.dependencies ([] : List U32) := by
+    have h := hmk.entry.1.2.2
+    simp only [DepClosed, hmk.entry.1.2.1, Bool.false_eq_true, ↓reduceIte] at h
+    exact h
+  have undo := rollback_deps_restores_undo hm hp.depsTail hdr hlp htr
+  have hdrop : s'.dependency_undo.val.drop m.cp.dependency_undo.val = [] := by
+    rw [(vec_drain_from_spec hdr).2, List.drop_take_self]
+  -- past the popped mark's cut the undo log is empty, so the flags are `m.inpC`'s exactly
+  have hmemo (j : Nat) : memoFlag m.inpC.dependencies j = memoFlag s'.dependencies j := by
+    simpa only [hdrop, List.any_nil, Bool.not_false, Bool.and_true] using undo.2 j
+  have hlenN : nm.len.val = s.dependencies.len.val := by
+    rw [(rollback_loop_flags m.cp iter.remaining s.dependencies nm hlp).1]
+  have hlen' := memo_truncate_len htr
+  have htail' : MemoTailClear s'.dependencies := by
+    intro j hj
+    obtain ⟨hT1, hT2⟩ := memo_truncate_flag htr
+    by_cases hlt : m.cp.dependencies.val < nm.len.val
+    · have hcut : s'.dependencies.len.val = m.cp.dependencies.val := by
+        rw [hlen']
+        exact min_eq_right (by omega)
+      rw [hT2 hlt j, if_neg (by omega)]
+    · have hcut : s'.dependencies.len.val = nm.len.val := by
+        rw [hlen']
+        exact min_eq_left (by omega)
+      rw [hT1 (by omega)]
+      apply Bool.eq_false_iff.mpr
+      intro h
+      rw [(rollback_loop_flags m.cp iter.remaining s.dependencies nm hlp).2 j] at h
+      rw [hp.depsTail j (by rw [← hlenN]; omega)] at h
+      exact Bool.false_ne_true h.1
+  have hdc : DepClosed s' := by
+    simp only [DepClosed, hrec, Bool.false_eq_true, ↓reduceIte]
+    refine ⟨?_, ?_, htail'⟩
+    · intro u x hmarked hcell
+      rw [hcells] at hcell
+      have hm' : MarkedB m.inpC.dependencies u := by
+        unfold MarkedB at hmarked ⊢
+        rw [hmemo u.val]; exact hmarked
+      rcases hcb.closed u x hm' hcell with hmem | ⟨hdecls, hchildren⟩
+      · cases hmem
+      · refine Or.inr ⟨fun n hn => (hdecl n).mpr (hdecls n hn), fun c hc => ?_⟩
+        have hmem := hchildren c hc
+        unfold MarkedB at hmem ⊢
+        rw [← hmemo c.val]
+        exact hmem
+    · intro u hmarked
+      have hm' : MarkedB m.inpC.dependencies u := by
+        unfold MarkedB at hmarked ⊢
+        rw [hmemo u.val]; exact hmarked
+      rcases hcb.present u hm' with hmem | ⟨x, hx⟩
+      · cases hmem
+      · exact Or.inr ⟨x, by rw [hcells]; exact hx⟩
+  exact ⟨⟨hT, hrec, hdc⟩, hclique⟩
 
 /-- After `rollback` to the innermost mark `m`, string literals are admitted as at `m`. Route: `MarkOK`'s `literals`
 for `m.inpC`; `rollback_fields` gives `s'.string_package = m.cp.string_package` (`MarkOK.stringFlag`); `Spelled`
