@@ -769,7 +769,7 @@ private theorem isDenseFrameWord_of_lt_2p30 {x : U32} (h : x.val < 2 ^ 30) :
       simp [hx]
   simp [hzero]
 
-private theorem view_node_world {W : World} {en : nbe.Engine} {vw : nbe.View} {e : U32}
+theorem view_node_world {W : World} {en : nbe.Engine} {vw : nbe.View} {e : U32}
     {nv : scope_backend.NodeView}
     (hw : WorldMatches W en) (hvw : nbe.Engine.view en = ok vw)
     (hnv : nbe.View.view_node vw e = ok nv) :

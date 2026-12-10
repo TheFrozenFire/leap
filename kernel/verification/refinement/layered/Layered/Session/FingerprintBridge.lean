@@ -249,7 +249,7 @@ theorem fingerprint_of_preInput {inp inp' : parse.Input} {k : Nat} (hv : ViewsId
     {r : core.result.Result U128 (error_ast.Error error.Diagnostic)}
     (h : declaration.identical.fingerprint_of inp e = Result.ok (r, inp')) :
     ∀ fp, r = .Ok fp → preInputFingerprint inp e fp := fun fp hr =>
-  exprFp_spec hv hwfN hwfL hwfK (((fingerprint_of_valid h).2 valid).2 fp hr).2
+  exprFp_spec hv hwfN hwfL hwfK (((fingerprint_of_valid h).2 hwfN valid).2 fp hr).2
 
 #print axioms fingerprint_of_preInput
 
