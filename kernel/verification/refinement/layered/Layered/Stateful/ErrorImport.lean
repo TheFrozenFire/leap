@@ -322,7 +322,11 @@ theorem importer_ready_app_ok {names : verified_arena.Arena (alloc.sync.Arc Str)
       let i2 ← importerIndex i.exprs b1
       Result.ok (Sum.inl (i, ret1, expr_ast.Node.App i1 i2))) = .ok r) :
     ImporterReadyOK names src t₀ r := by
-  sorry
+  unfold importerIndex at h
+  obtain ⟨i1, _, h⟩ := bind_eq_ok h
+  obtain ⟨i2, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact ⟨hi, trivial⟩
 
 /-- The `Lam` arm. Route: as `importer_ready_app_ok`. -/
 theorem importer_ready_lam_ok {names : verified_arena.Arena (alloc.sync.Arc Str)} {src t₀ : term.Terms}
@@ -335,7 +339,11 @@ theorem importer_ready_lam_ok {names : verified_arena.Arena (alloc.sync.Arc Str)
       let i2 ← importerIndex i.exprs b1
       Result.ok (Sum.inl (i, ret1, expr_ast.Node.Lam i1 i2))) = .ok r) :
     ImporterReadyOK names src t₀ r := by
-  sorry
+  unfold importerIndex at h
+  obtain ⟨i1, _, h⟩ := bind_eq_ok h
+  obtain ⟨i2, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact ⟨hi, trivial⟩
 
 /-- The `Pi` arm. Route: as `importer_ready_app_ok`. -/
 theorem importer_ready_pi_ok {names : verified_arena.Arena (alloc.sync.Arc Str)} {src t₀ : term.Terms}
@@ -348,7 +356,11 @@ theorem importer_ready_pi_ok {names : verified_arena.Arena (alloc.sync.Arc Str)}
       let i2 ← importerIndex i.exprs b1
       Result.ok (Sum.inl (i, ret1, expr_ast.Node.Pi i1 i2))) = .ok r) :
     ImporterReadyOK names src t₀ r := by
-  sorry
+  unfold importerIndex at h
+  obtain ⟨i1, _, h⟩ := bind_eq_ok h
+  obtain ⟨i2, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact ⟨hi, trivial⟩
 
 /-- The `Let` arm: three memo reads. Route: as `importer_ready_app_ok`. -/
 theorem importer_ready_let_ok {names : verified_arena.Arena (alloc.sync.Arc Str)} {src t₀ : term.Terms}
@@ -362,7 +374,12 @@ theorem importer_ready_let_ok {names : verified_arena.Arena (alloc.sync.Arc Str)
       let i3 ← importerIndex i.exprs c
       Result.ok (Sum.inl (i, ret1, expr_ast.Node.Let i1 i2 i3))) = .ok r) :
     ImporterReadyOK names src t₀ r := by
-  sorry
+  unfold importerIndex at h
+  obtain ⟨i1, _, h⟩ := bind_eq_ok h
+  obtain ⟨i2, _, h⟩ := bind_eq_ok h
+  obtain ⟨i3, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact ⟨hi, trivial⟩
 
 /-- The `Proj` arm: one memo read; the projection keeps the cell's name. Route: as
 `importer_ready_app_ok`, with `hn` for `NodeNamesIn`. -/
@@ -375,7 +392,10 @@ theorem importer_ready_proj_ok {names : verified_arena.Arena (alloc.sync.Arc Str
       let i2 ← importerIndex i.exprs a
       Result.ok (Sum.inl (i, ret1, expr_ast.Node.Proj n i1 i2))) = .ok r) :
     ImporterReadyOK names src t₀ r := by
-  sorry
+  unfold importerIndex at h
+  obtain ⟨i2, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact ⟨hi, hn⟩
 
 /-- The write after an `inl` arm: the node is written and the importer hands on its target. Route:
 `importer_write_node_ok` (the memo insert is pure for `ImporterOK`). -/
