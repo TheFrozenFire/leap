@@ -264,12 +264,13 @@ theorem storage_default_empty {s : scope_backend.Storage}
     (∀ k, termCell s k = none) ∧ termLen s = 0 ∧ s.free_tail.val = [] ∧ s.values.val = [] ∧
       s.free_names.data.contents.entries = [] ∧ s.subst_cache.data.contents.entries = [] ∧
       s.abstract_cache.data.contents.entries = [] ∧ s.block_cache.data.contents.entries = [] ∧
-      TermStoreWF s := by
+      arenaLen s.free_bounds = 0 ∧ s.base_len = 0#usize ∧ TermStoreWF s := by
   sorry
 
 /-- The default term storage satisfies `StoreOK` over any well-formed level arena. Route: `storage_default_empty`;
 `decodes`, `cells` and `levelsIn` hold vacuously (no cells, length 0), `tailBase` vacuously (empty tail), the four
-cache invariants by `cache_has_of_empty`, `ValuesOK` with no values, `FreeBoundsOK` over the empty `free_bounds`. -/
+cache invariants by `cache_has_of_empty`, `ValuesOK` with no values, `FreeBoundsOK` over the empty `free_bounds` and `base_len = 0` (the `MAX` free-tail base
+matters only for a nonempty tail). -/
 theorem storeOK_of_storage_default {L : verified_arena.Arena level_ast.Univ} {s : scope_backend.Storage}
     (hL : ArenaWF L) (h : scope_backend.Storage.Insts.CoreDefaultDefault.default = Result.ok s) :
     StoreOK L s := by
