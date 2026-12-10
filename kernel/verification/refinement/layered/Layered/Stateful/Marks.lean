@@ -1498,7 +1498,20 @@ theorem rollback_env_agrees {s : parse.Input} {e' : env.Environment}
     (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
     (hcall : env.Environment.rollback_transaction s.env m.cp.names = .ok e') :
     EnvAgrees e' m.inpC.env ∧ e'.checking_cache = none ∧ ArenaWF e'.names ∧ ArenaWF e'.name_keys := by
-  sorry
+  have hmk := hm.mark 0 m rfl
+  have hj : EnvJournaled s.env ((rest.reverse.map (·.e0)) ++ [m.e0]) := by
+    simpa only [List.reverse_cons, List.map_append, List.map_cons, List.map_nil] using hm.journaled
+  have hT := hmk.phys.core.keys.tables
+  have hTs := hp.keys.tables
+  have hag := hmk.agrees
+  have hlenN : m.cp.names.val = (arenaVals m.e0.names).length := by
+    rw [hmk.names, ← hag.2.2.2.2.2.2.1, arenaVals_length hT.1]
+  have hlenK : m.cp.names.val = (arenaVals m.e0.name_keys).length := by
+    rw [hmk.names, hT.2.2.1, ← hag.2.2.2.2.2.2.2, arenaVals_length hT.2.1]
+  obtain ⟨-, hag', hwN, hwK, hcc⟩ :=
+    env_rollback_journaled arcGetMutLaw hj hTs.1 hTs.2.1 hlenN hlenK hcall
+  have hA : EnvAgrees e' m.inpC.env := hag'.trans hag.symm
+  exact ⟨hA, hcc, hwN, hwK⟩
 
 private theorem vec_drain_from_spec {v v' : alloc.vec.Vec Usize} {n : Usize}
     {iter : alloc.vec.drain.Drain Usize alloc.alloc.Global}
