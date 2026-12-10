@@ -752,13 +752,10 @@ theorem pooled_store_frame {inp rest : parse.Input} {s : nbe.Store} (h : inp.poo
 /-- Direct induction on `parse.Input.dispatch_loop` (using no extra per-call contracts beyond
 `Kernel.Funs`, its generated `FunsExternal` model, and Lean's standard axioms):
 every dispatched handle `d ∈ dispatchedOut.val` is either already in `dispatched.val` or was
-spawned by `parse.checkers.run` on `work.call_mut (wid, terms, st)` where `terms` came from
-`term.Terms.fork_leased` and `st` came from `self.stores.pop().unwrap_or_default()`. -/
-theorem dispatch_loop_workers_ok {W T1 : Type}
-    (instOnce : core.ops.function.FnOnce W Unit
-      (((core.result.Result Unit (Usize × error_ast.Error error.Diagnostic)) ×
-        nbe.Store × Bool × Bool × alloc.vec.Vec (Usize × Usize)) × Bool))
-    (instMut : core.ops.function.FnMut T1 (Usize × term.Terms × nbe.Store) W)
+spawned by `Checkers::run` on the work `work.call_mut (wid, terms, st)` builds, where `terms` came from
+`term.Terms.fork_leased` and `st` from `self.pooled_store`. -/
+theorem dispatch_loop_workers_ok {T1 : Type}
+    (instMut : core.ops.function.FnMut T1 (Usize × term.Terms × nbe.Store) parse.Work)
     (Pwork : T1 → Prop) (hWorkKeep : ∀ w args w' cl, Pwork w → instMut.call_mut w args = Result.ok (cl, w') → Pwork w')
     (Pstore : nbe.Store → Prop)
     (bv : nbe.Known × std.collections.hash.map.HashMap U32 Bool rustc_hash.FxBuildHasher alloc.alloc.Global)
@@ -779,7 +776,7 @@ theorem dispatch_loop_workers_ok {W T1 : Type}
       inp.t.scope.free_tail.val = [] →
       (∀ k, termCell inp.t.scope k = termCell tBase.scope k) →
       (∀ k, arenaCell inp.t.u.levels k = arenaCell tBase.u.levels k) →
-      parse.Input.dispatch_loop instOnce instMut iter inp work disp = Result.ok (.Ok disp', inp') →
+      parse.Input.dispatch_loop instMut iter inp work disp = Result.ok (.Ok disp', inp') →
       inp'.env = inp.env ∧ inp'.jobs = inp.jobs ∧ inp'.views = inp.views ∧
       inp'.transaction = inp.transaction ∧ inp'.transaction_failed = inp.transaction_failed ∧
       inp'.context = inp.context ∧ inp'.generations = inp.generations ∧ inp'.package_verdicts = inp.package_verdicts ∧
@@ -788,7 +785,7 @@ theorem dispatch_loop_workers_ok {W T1 : Type}
       (∀ k, arenaCell inp'.t.u.levels k = arenaCell tBase.u.levels k) ∧
       (∀ s ∈ inp'.stores.val, Pstore s) ∧
       (∀ d ∈ disp'.val, d ∈ disp.val ∨
-        ∃ (w0 : T1) (wid : Usize) (terms : term.Terms) (st : nbe.Store) (cl : W) (w1 : T1),
+        ∃ (w0 : T1) (wid : Usize) (terms : term.Terms) (st : nbe.Store) (cl : parse.Work) (w1 : T1),
           Pwork w0 ∧ Pstore st ∧
           StoreOK terms.u.levels terms.scope ∧ LevelArenaWF terms.u.levels ∧ InstOK terms ∧
           TermArenasEq terms.scope tBase.scope ∧ arenaVals terms.u.levels = arenaVals tBase.u.levels ∧
@@ -796,20 +793,19 @@ theorem dispatch_loop_workers_ok {W T1 : Type}
           (∀ k, termCell terms.scope k = termCell tBase.scope k) ∧
           (∀ k, arenaCell terms.u.levels k = arenaCell tBase.u.levels k) ∧
           instMut.call_mut w0 (wid, terms, st) = Result.ok (cl, w1) ∧
-          parse.checkers.run instOnce cl = Result.ok (.Ok d.handle)) := by
+          parse.checkers.Checkers.run inp.checkers cl = Result.ok (.Ok d.handle)) := by
   sorry
 
 /-- **`parse.Input.dispatch_batch` soundness (uses only `hPool`):** when it dispatches, it moves the jobs into
 the batch, freezes the terms into `tBase`, checks against a snapshot `batch.env` that agrees with the input's
 environment, keeps `decls`/`name_map`/`checking_cache`/`FlushNameTablesOK`/`EnvOK` and the arena cells on the
-input, and attributes every dispatched worker's result to `parse.worker_entry` on a fork of `tBase` with a store
-from the pool. -/
+input, and attributes every dispatched worker's result to `Work::run` on a fork of `tBase` with a store from the pool
+and the batch's environment, jobs and order. -/
 theorem dispatch_batch_ok
-    (hPool : ∀ {T F : Type} (inst : core.ops.function.FnOnce F Unit (T × Bool))
-      (f : F) (h : parse.checkers.Handle T) (res : T),
-      parse.checkers.run inst f = Result.ok (.Ok h) →
+    (hPool : ∀ (checkers : parse.checkers.Checkers) (work : parse.Work) (h : parse.checkers.Handle _) res,
+      parse.checkers.Checkers.run checkers work = Result.ok (.Ok h) →
       parse.checkers.Handle.wait h = Result.ok (.Ok res) →
-      ∃ b, inst.call_once f () = Result.ok (res, b))
+      ∃ b, parse.Work.run work = Result.ok (res, b))
     (hArcGetMut : ∀ {α : Type} [Leap.EndStatement.ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
       (back : Option (storage.Base α) → storage.Base α),
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
@@ -859,16 +855,17 @@ theorem dispatch_batch_ok
       (∀ s ∈ inp'.stores.val, Pstore s) ∧
       (∀ d ∈ dispatched.val, ∀ res,
         parse.checkers.Handle.wait d.handle = Result.ok (.Ok res) →
-        ∃ (T0 : Type) (RangesInst : parse.Ranges T0) (terms : term.Terms) (st : nbe.Store)
-          (ranges : T0) (okFlag : Bool),
+        ∃ (work : parse.Work) (okFlag : Bool),
+          let terms := work.terms
+          let st := work.store
           Pstore st ∧
           StoreOK terms.u.levels terms.scope ∧ LevelArenaWF terms.u.levels ∧ InstOK terms ∧
           TermArenasEq terms.scope tBase.scope ∧ arenaVals terms.u.levels = arenaVals tBase.u.levels ∧
           terms.scope.free_tail.val = [] ∧
           (∀ k, termCell terms.scope k = termCell tBase.scope k) ∧
           (∀ k, arenaCell terms.u.levels k = arenaCell tBase.u.levels k) ∧
-          parse.worker_entry RangesInst terms batch.env st (alloc.vec.Vec.deref batch.jobs)
-            (alloc.vec.Vec.deref batch.order) ranges budgets = Result.ok (res, okFlag)) := by
+          work.env = batch.env ∧ work.jobs = batch.jobs ∧ work.order = batch.order ∧
+          parse.Work.run work = Result.ok (res, okFlag)) := by
   sorry
 
 /-- **`parse.Input.check_queued_with_order` soundness:** with no queued jobs it returns the input; otherwise,
