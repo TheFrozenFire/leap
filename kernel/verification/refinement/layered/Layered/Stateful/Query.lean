@@ -2144,6 +2144,586 @@ private theorem queryAnswerKeeps {ck ck' : check.Checker} {q : parse.query.Query
     ck'.en.env = ck.en.env ∧ TermsBackingKept ck.en.t ck'.en.t :=
   ⟨congrArg NamesKey.env (queryAnswerKey run), queryAnswerBacking run⟩
 
+/-! The verifier's builders keep the arenas and their leases. The generated proofs follow each
+call and compose the backing relation at the returning verifier. -/
+
+section VerifierBacking
+
+-- Some schema loops capture the parameters of all preceding checks.
+set_option maxRecDepth 8192
+-- Unwinding the largest schema checks traverses many dependent matches.
+set_option maxHeartbeats 3000000
+
+private theorem verifierConstBacking {t : term.Terms} {nm : U32} {levels : Slice U32}
+    {out : U32 × term.Terms} (h : term.Terms.constant t nm levels = .ok out) :
+    TermsBackingKept t out.2 := by
+  unfold term.Terms.constant at h
+  peel h as ⟨unused, _ignored⟩
+  exact queryNodeBacking h
+
+private theorem verifierAppsBacking {t : term.Terms} {fn : U32} {args : Slice U32}
+    {out : U32 × term.Terms} (h : term.Terms.apps t fn args = .ok out) :
+    TermsBackingKept t out.2 := by
+  have apps : ∀ it src f out, term.Terms.apps_loop it src f = .ok out →
+      TermsBackingKept src out.2 := by
+    partial_induct term.Terms.apps_loop
+    intro loop ih it src f out h
+    obtain ⟨⟨arg, it'⟩, _, h⟩ := bind_eq_ok h
+    cases arg with
+    | none => cases Result.ok_injective h; exact queryBackingRefl _
+    | some a =>
+      obtain ⟨⟨f', src'⟩, step, h⟩ := bind_eq_ok h
+      exact (queryAppBacking step).trans (ih it' src' f' out h)
+  unfold term.Terms.apps at h
+  peel h as ⟨it, _ignored⟩
+  exact apps it _ _ _ h
+
+private theorem verifierAbstractBacking {t : term.Terms} {e v d : U32}
+    {out : U32 × term.Terms} (h : term.Terms.abstract_free t e v d = .ok out) :
+    TermsBackingKept t out.2 :=
+  terms_abstract_free_backing (r := out.1) h
+
+private theorem verifierDeclTypeBacking {en : nbe.Engine} {ty : U32}
+    {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × nbe.Engine}
+    (h : nbe.Engine.check_decl_type en ty = .ok out) : TermsBackingKept en.t out.2.t := by
+  unfold nbe.Engine.check_decl_type at h
+  obtain ⟨⟨r, en'⟩, call, h⟩ := bind_eq_ok h
+  exact (queryBackingOfEqual (engine_check_telescope_terms_frame call)).trans (queryVerdictBacking h)
+
+private theorem verifierDeclValueBacking {en : nbe.Engine} {e ty : U32}
+    {out : core.result.Result Bool (error_ast.Error error.Diagnostic) × nbe.Engine}
+    (h : nbe.Engine.check_decl_value en e ty = .ok out) : TermsBackingKept en.t out.2.t := by
+  unfold nbe.Engine.check_decl_value at h
+  obtain ⟨⟨r, en'⟩, call, h⟩ := bind_eq_ok h
+  exact (queryBackingOfEqual (engine_check_value_terms_frame call)).trans (queryVerdictBacking h)
+
+private abbrev verifierLoopOutput : (Option Unit × native.Verifier) ⊕ native.Verifier → native.Verifier
+  | .inl out => out.2
+  | .inr out => out
+
+section
+open Lean Elab Tactic Meta Command
+
+private def verifierBackingName (n : Name) : Name :=
+  Name.mkSimple ("verifier_" ++ n.getString!.replace "." "_" ++
+    (if n.getPrefix.getString! == "impl" then "_impl_backing" else "_backing"))
+
+private partial def verifierOutputExpr (out : Expr) : MetaM (Option Expr) := do
+  let ty ← whnf (← inferType out)
+  if ty.isConstOf ``native.Verifier then
+    return some out
+  if ty.isAppOfArity ``Sum 2 then
+    let x ← mkAppM ``verifierLoopOutput #[out]
+    return some x
+  if ty.isAppOfArity ``Prod 2 then
+    if let some v ← verifierOutputExpr (← mkAppM ``Prod.snd #[out]) then
+      return some v
+    verifierOutputExpr (← mkAppM ``Prod.fst #[out])
+  else
+    return none
+
+private def verifierTermsExpr (v : Expr) : MetaM Expr := do
+  mkAppM ``nbe.Engine.t #[← mkAppM ``native.Verifier.en #[v]]
+
+private def verifierFixedParameters (fn : Name) : MetaM (Array Name) := do
+  let induct := fn ++ `fixpoint_induct
+  executeReservedNameAction induct
+  forallTelescope (← inferType (← mkConstWithFreshMVarLevels induct)) fun xs _ => do
+    (xs.extract 0 (xs.size - 3)).mapM fun x => return (← x.fvarId!.getDecl).userName
+
+private def verifierBackingType (fn : Name) (fixed : Array Name) : TermElabM Expr := do
+  let f ← mkConstWithFreshMVarLevels fn
+  forallTelescope (← inferType f) fun xs resultType => do
+    let fvs ← xs.mapM fun x => x.fvarId!.getDecl
+    let some input := fvs.find? (fun x => x.type.isConstOf ``native.Verifier)
+      | throwError "expected a verifier argument"
+    let outTy := resultType.appArg!
+    withLocalDecl `out .implicit outTy fun out => do
+      let some result ← verifierOutputExpr out | throwError "expected a returning verifier"
+      let premise ← mkEq (mkAppN f xs) (← mkAppM ``Result.ok #[out])
+      let target ← mkAppM ``TermsBackingKept #[← verifierTermsExpr input.toExpr, ← verifierTermsExpr result]
+      let flags := fvs.map fun x => fixed.contains x.userName
+      let fixedArgs := (xs.zip flags).filterMap fun (x, keep) => if keep then some x else none
+      let rest := (xs.zip flags).filterMap fun (x, keep) => if keep then none else some x
+      let ty ← mkForallFVars (fixedArgs ++ rest ++ #[out]) (← mkArrow premise target)
+      let rec implicitize (n : Nat) (type : Expr) : Expr :=
+        match n, type with
+        | n + 1, .forallE nm domain body _ =>
+          .forallE nm domain (implicitize n body) .implicit
+        | _, t => t
+      let ty := implicitize (xs.size + 1) ty
+      pure ty
+
+private def verifierBackingSteps (call : Ident) (routineLemmas : Array Ident) : TacticM Unit := do
+  let action ← `(tactic| unwind_step $call:ident $routineLemmas:ident*)
+  evalTactic (← `(tactic| repeat' ($action:tactic)))
+  let goals ← getGoals
+  let mut remaining := []
+  for goal in goals do
+    setGoals [goal]
+    withMainContext do
+      let h ← getLocalDeclFromUserName call.getId
+      let some (_, lhs, _) := (← instantiateMVars h.type).eq? | return
+      let head := lhs.consumeMData.getAppFn.constName?
+      for frame in routineLemmas do
+        if head.isSome && (← unwindLemmaHead frame.getId) == head then
+          evalTactic (← `(tactic| have := $frame $call))
+    remaining := remaining ++ (← getGoals)
+  setGoals remaining
+
+private def verifierFrameLemmas (fn : Name) : TacticM (Array Ident) := do
+  let some info := (← getEnv).find? fn | throwError "missing verifier function"
+  let equation := fn ++ `eq_def
+  executeReservedNameAction equation
+  let body := ((← getEnv).find? equation).map (·.type) |>.getD (info.value?.getD info.type)
+  let names := body.getUsedConstants
+  let env ← getEnv
+  let methods := names.filterMap fun callee =>
+    if (``native.Verifier).isPrefixOf callee then
+      let frame := mkPrivateName env (`Layered.Stateful ++ verifierBackingName callee)
+      if env.contains frame then some (mkIdent frame) else none
+    else none
+  let primitives := #[mkIdent ``queryNodeBacking, mkIdent ``verifierConstBacking,
+    mkIdent ``verifierAppsBacking, mkIdent ``verifierAbstractBacking, mkIdent ``verifierDeclTypeBacking,
+    mkIdent ``verifierDeclValueBacking, mkIdent ``queryEvalTermBacking, mkIdent ``queryTypesAgreeBacking]
+  pure (methods ++ primitives)
+
+local elab "walk_verifier_backing " call:ident " for " fn:ident : tactic => withMainContext do
+  let fnName ← realizeGlobalConstNoOverloadWithInfo fn
+  verifierBackingSteps call (← verifierFrameLemmas fnName)
+
+local elab "intro_verifier_fixed " count:num : tactic => do
+  let (_, g) ← (← getMainGoal).introN count.getNat
+  replaceMainGoal [g]
+
+elab "derive_verifier_backing " fn:ident : command => do
+  let (fnName, sig, fixedCount, isLoop) ← liftTermElabM do
+    let callee ← realizeGlobalConstNoOverloadWithInfo fn
+    let isLoop := (PartialFixpoint.eqnInfoExt.find? (← getEnv) callee).isSome
+    let fixed ← if isLoop then verifierFixedParameters callee else pure #[]
+    return (callee, ← verifierBackingType callee fixed, fixed.size, isLoop)
+  let frameName := mkPrivateName (← getEnv) (`Layered.Stateful ++ verifierBackingName fnName ++ `Spec)
+  liftTermElabM do
+    addDecl (.defnDecl {
+      «name» := frameName
+      levelParams := []
+      type := mkSort .zero
+      value := sig
+      hints := .regular 0
+      safety := .safe })
+  let spec := mkIdent frameName
+  let theoremName := mkIdent (verifierBackingName fnName)
+  let fixedCount := Syntax.mkNumLit (toString fixedCount)
+  if isLoop then
+    elabCommand (← `(command| private theorem $theoremName:ident : $spec := by
+      unfold $spec
+      intro_verifier_fixed $fixedCount:num
+      partial_induct $fn
+      intro loop ih
+      intros
+      name_last h
+      walk_verifier_backing h for $fn
+      all_goals
+        first
+        | (steps_with ih; query_backing_return h)
+        | (have := ih h; subst_pairs; chain_term_backing)
+        | (subst_pairs; chain_term_backing)))
+  else
+    elabCommand (← `(command| private theorem $theoremName:ident : $spec := by
+      unfold $spec
+      intros
+      name_last h
+      unfold $fn at h
+      walk_verifier_backing h for $fn
+      all_goals first | query_backing_return h | (subst_pairs; chain_term_backing)))
+
+end
+
+derive_verifier_backing native.Verifier.arrow
+derive_verifier_backing native.Verifier.c
+derive_verifier_backing native.Verifier.bool_arrow2
+derive_verifier_backing native.Verifier.app
+derive_verifier_backing native.Verifier.c1
+derive_verifier_backing native.Verifier.eq
+derive_verifier_backing native.Verifier.impl.nat
+derive_verifier_backing native.Verifier.eq_nat
+derive_verifier_backing native.Verifier.pi
+derive_verifier_backing native.Verifier.lam
+derive_verifier_backing native.Verifier.holds_loop
+derive_verifier_backing native.Verifier.holds
+derive_verifier_backing native.Verifier.typed
+derive_verifier_backing native.Verifier.app2
+derive_verifier_backing native.Verifier.hole
+derive_verifier_backing native.Verifier.congruence
+derive_verifier_backing native.Verifier.bool_lit
+derive_verifier_backing native.Verifier.bits_function_schemas_loop
+derive_verifier_backing native.Verifier.bits_function_schemas
+derive_verifier_backing native.Verifier.konst
+derive_verifier_backing native.Verifier.family
+derive_verifier_backing native.Verifier.sig
+derive_verifier_backing native.Verifier.measure
+derive_verifier_backing native.Verifier.mu
+derive_verifier_backing native.Verifier.le
+derive_verifier_backing native.Verifier.impl.succ
+derive_verifier_backing native.Verifier.lt
+derive_verifier_backing native.Verifier.rec_ty
+derive_verifier_backing native.Verifier.pair
+derive_verifier_backing native.Verifier.step_context
+derive_verifier_backing native.Verifier.bits_context
+derive_verifier_backing native.Verifier.lit
+derive_verifier_backing native.Verifier.odd
+derive_verifier_backing native.Verifier.dite
+derive_verifier_backing native.Verifier.not
+derive_verifier_backing native.Verifier.cdite
+derive_verifier_backing native.Verifier.if_true
+derive_verifier_backing native.Verifier.bits_step
+derive_verifier_backing native.Verifier.bits_right
+derive_verifier_backing native.Verifier.bits_on_false
+derive_verifier_backing native.Verifier.bits_body
+derive_verifier_backing native.Verifier.step_abstraction
+derive_verifier_backing native.Verifier.bits_lam
+derive_verifier_backing native.Verifier.bits_schemas
+derive_verifier_backing native.Verifier.eager
+derive_verifier_backing native.Verifier.start
+derive_verifier_backing native.Verifier.fix_go
+derive_verifier_backing native.Verifier.go_lam
+derive_verifier_backing native.Verifier.fuel_ty
+derive_verifier_backing native.Verifier.step_ty
+derive_verifier_backing native.Verifier.step_lam
+derive_verifier_backing native.Verifier.fun_ty
+derive_verifier_backing native.Verifier.fix_step_schemas
+derive_verifier_backing native.Verifier.decidable
+derive_verifier_backing native.Verifier.prop
+derive_verifier_backing native.Verifier.fix_logic_schemas
+derive_verifier_backing native.Verifier.fix_measure_schemas
+derive_verifier_backing native.Verifier.fix_context
+derive_verifier_backing native.Verifier.descent
+derive_verifier_backing native.Verifier.recursion
+derive_verifier_backing native.Verifier.fix_recursion_schemas
+derive_verifier_backing native.Verifier.fix_schemas
+derive_verifier_backing native.Verifier.fuel_lemma
+derive_verifier_backing native.Verifier.lt_succ_self
+derive_verifier_backing native.Verifier.fuel_schemas
+derive_verifier_backing native.Verifier.reflects_decide
+derive_verifier_backing native.Verifier.reflects
+derive_verifier_backing native.Verifier.intro
+derive_verifier_backing native.Verifier.decides_bool_loop0_loop0
+derive_verifier_backing native.Verifier.decides_bool_loop0
+derive_verifier_backing native.Verifier.decides_bool
+derive_verifier_backing native.Verifier.relation
+derive_verifier_backing native.Verifier.decides
+derive_verifier_backing native.Verifier.dite_schemas_loop
+derive_verifier_backing native.Verifier.dite_schemas
+derive_verifier_backing native.Verifier.fix_common
+derive_verifier_backing native.Verifier.op_lam
+derive_verifier_backing native.Verifier.unfolds_to_fix
+derive_verifier_backing native.Verifier.bitwise
+derive_verifier_backing native.Verifier.euclid_call
+derive_verifier_backing native.Verifier.euclid_on_false
+derive_verifier_backing native.Verifier.euclid_body
+derive_verifier_backing native.Verifier.euclid_lam
+derive_verifier_backing native.Verifier.euclid_schemas
+derive_verifier_backing native.Verifier.gcd
+derive_verifier_backing native.Verifier.mod_short
+derive_verifier_backing native.Verifier.mod_fits
+derive_verifier_backing native.Verifier.mod_branch_schemas
+derive_verifier_backing native.Verifier.mod_branch
+derive_verifier_backing native.Verifier.impl.zero
+derive_verifier_backing native.Verifier.mod_unfold_schemas
+derive_verifier_backing native.Verifier.fuel_context
+derive_verifier_backing native.Verifier.base_case
+derive_verifier_backing native.Verifier.on_short
+derive_verifier_backing native.Verifier.step
+derive_verifier_backing native.Verifier.go
+derive_verifier_backing native.Verifier.on_fits
+derive_verifier_backing native.Verifier.fuel_step_branch_schemas
+derive_verifier_backing native.Verifier.fuel_step_schemas
+derive_verifier_backing native.Verifier.on_zero
+derive_verifier_backing native.Verifier.on_positive
+derive_verifier_backing native.Verifier.fuel_entry_branch_schemas
+derive_verifier_backing native.Verifier.fuel_entry_schemas
+derive_verifier_backing native.Verifier.decides_le
+derive_verifier_backing native.Verifier.fuel_recursion
+derive_verifier_backing native.Verifier.modulo
+derive_verifier_backing native.Verifier.succ_succ
+derive_verifier_backing native.Verifier.ble
+derive_verifier_backing native.Verifier.beq
+derive_verifier_backing native.Verifier.base
+derive_verifier_backing native.Verifier.shift_right
+derive_verifier_backing native.Verifier.shift_left
+derive_verifier_backing native.Verifier.power
+derive_verifier_backing native.Verifier.sub
+derive_verifier_backing native.Verifier.add
+derive_verifier_backing native.Verifier.op
+
+end VerifierBacking
+
+private theorem verifierSuccBacking {t t' : term.Terms} {l out : U32}
+    (h : term.Terms.succ t l = .ok (out, t')) : TermsBackingKept t t' := by
+  unfold term.Terms.succ term.Universes.succ at h
+  obtain ⟨step, call, h⟩ := bind_eq_ok h
+  obtain ⟨i, u⟩ := step
+  have leveled : term.Terms.level t (.Succ l) = .ok (i, { t with u }) := by
+    simp only [term.Terms.level, call, bind_ok, Aeneas.Std.uncurry_apply_pair]
+  have kept := (terms_level_backing leveled).2
+  cases Result.ok_injective h
+  exact kept
+
+private theorem verifierStartTerms {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+    {budget : U64} {depth : U32} {en : nbe.Engine}
+    (h : nbe.Engine.without_native t ev ctx budget depth = .ok en) : en.t = t := by
+  unfold nbe.Engine.without_native at h
+  peel h as ⟨st, _ignored⟩
+  peel h as ⟨en1, newRun⟩
+  peel h as ⟨limits, _ignored⟩
+  cases Result.ok_injective h
+  exact (Layered.Check.engine_new_fields newRun).1
+
+private theorem queryHintLeases {t t' : term.Terms} (backing : TermsBackingKept t t')
+    (unleased : t.scope.hints.heads.leases = 0#usize ∧ t.scope.hints.previous.leases = 0#usize) :
+    t'.scope.hints.heads.leases = 0#usize ∧ t'.scope.hints.previous.leases = 0#usize := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, heads, previous, _, _, _, _, _, _⟩ := backing
+  exact ⟨heads.trans unleased.1, previous.trans unleased.2⟩
+
+private abbrev QueryNativeResult := Bool × term.Terms × NativeVerdicts
+private abbrev QueryVerifyLoopResult := (term.Terms × NativeVerdicts) ⊕ QueryNativeResult
+
+private def queryVerifyLoopTerms : QueryVerifyLoopResult → term.Terms
+  | .inl out => out.1
+  | .inr out => out.2.1
+
+private def QueryAuthorizationBacking (f : term.Terms → NativeVerdicts → U32 → Result QueryNativeResult) : Prop :=
+  ∀ t vs n out, f t vs n = .ok out →
+    (t.scope.hints.heads.leases = 0#usize ∧ t.scope.hints.previous.leases = 0#usize) →
+    TermsBackingKept t out.2.1
+
+private def QueryVerifyLoopBacking (f : term.Terms → NativeVerdicts → U32 → native.Op →
+    native.Closure → Slice native.Op → Usize → Result QueryVerifyLoopResult) : Prop :=
+  ∀ t vs n op closure deps i out, f t vs n op closure deps i = .ok out →
+    (t.scope.hints.heads.leases = 0#usize ∧ t.scope.hints.previous.leases = 0#usize) →
+    TermsBackingKept t (queryVerifyLoopTerms out)
+
+private theorem queryVerifierRunBacking {t out : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+    {vs after : NativeVerdicts} {n : U32} {op : native.Op} {closure : native.Closure}
+    {deps : Slice native.Op} {i : Usize} {answer : Bool}
+    (hints : t.scope.hints.heads.leases = 0#usize ∧ t.scope.hints.previous.leases = 0#usize)
+    (done_ : ¬ i < Slice.len deps)
+    (call : native.verify_loop t ev ctx vs n op closure deps i = .ok (.inr (answer, out, after))) :
+    TermsBackingKept t out := by
+  obtain ⟨kn, nat, zero, succ, mark, hb, en, one, built, boolean, r, v, hknew, -, -, -, hcp, _,
+    newRun, succRun, -, opRun, _, rewindRun, _⟩ := verify_loop_op_calls done_ call
+  have keepStart := verifierStartTerms newRun
+  have keepSucc := verifierSuccBacking succRun
+  have keepOp := verifier_op_backing opRun
+  have beforeRewind : TermsBackingKept t v.en.t :=
+    (queryBackingOfEqual keepStart).trans (keepSucc.trans keepOp)
+  have h := queryHintLeases beforeRewind hints
+  exact beforeRewind.trans (terms_rewind_backing_kept h.1 h.2 rewindRun)
+
+private theorem queryAuthorizedBacking (ev : env.Environment) (ctx : synthetic.Context) :
+    QueryAuthorizationBacking (fun t vs n => native.authorized t ev ctx vs n) := by
+  refine native.authorized.fixpoint_induct ev ctx QueryAuthorizationBacking QueryAuthorizationBacking
+    QueryVerifyLoopBacking (by unfold QueryAuthorizationBacking; admissible_call_eq_ok)
+    (by unfold QueryAuthorizationBacking; admissible_call_eq_ok)
+    (by unfold QueryVerifyLoopBacking; admissible_call_eq_ok) ?_ ?_ ?_
+  · intro verify ih t vs n out h hints
+    dsimp only at h
+    obtain ⟨o, -, h⟩ := bind_eq_ok h
+    cases o with
+    | none =>
+      obtain ⟨⟨b, t1, vs1⟩, call, h⟩ := bind_eq_ok h
+      obtain ⟨⟨_, vs2⟩, -, h⟩ := bind_eq_ok h
+      have keep := ih t vs n (b, t1, vs1) call hints
+      cases Result.ok_injective h
+      exact keep
+    | some verdict =>
+      cases Result.ok_injective h
+      exact queryBackingRefl _
+  · intro verifyLoop ih t vs n out h hints
+    dsimp only at h
+    unwind h
+    all_goals steps_with (fun run => ih _ _ _ _ _ _ _ _ run hints)
+    all_goals
+      subst_vars
+      subst_pairs
+      cases Result.ok_injective h
+      first
+      | exact queryBackingRefl _
+      | (simp only [queryVerifyLoopTerms] at *; assumption)
+  · intro auth verifyLoop authIH loopIH t vs n op closure deps i out h hints
+    dsimp only at h
+    by_cases inRange : i < Slice.len deps
+    · simp only [inRange, ↓reduceIte] at h
+      iterate 2 peel h as ⟨discard, _ignored⟩
+      peel h as ⟨res, _ignored⟩
+      cases res with
+      | none =>
+        cases Result.ok_injective h
+        exact queryBackingRefl _
+      | some dep =>
+        peel h as ⟨step, call⟩
+        obtain ⟨b, t1, vs1⟩ := step
+        have keep := authIH t vs dep _ call hints
+        change (if b then verifyLoop t1 vs1 n op closure deps (i.wrapping_add 1#usize)
+          else .ok (.inl (t1, vs1))) = .ok out at h
+        by_cases yes : b = true
+        · rw [ite_eq_left yes] at h
+          exact keep.trans (loopIH _ _ _ _ _ _ _ _ h (queryHintLeases keep hints))
+        · rw [ite_eq_right yes] at h
+          cases Result.ok_injective h
+          exact keep
+    · simp only [inRange, ↓reduceIte] at h
+      cases out with
+      | inl out =>
+        unwind h
+        all_goals cases Result.ok_injective h <;> exact queryBackingRefl _
+      | inr out =>
+        obtain ⟨answer, t', after⟩ := out
+        change TermsBackingKept t t'
+        apply queryVerifierRunBacking hints inRange
+        rw [native.verify_loop.eq_def]
+        simpa only [inRange, ↓reduceIte] using h
+
+private theorem queryLiveContextNames (a : verified_arena.Arena (alloc.sync.Arc Str)) :
+    ContextNamesIn synthetic.Context.LIVE a := by
+  simp [ContextNamesIn, synthetic.Context.LIVE, KnownNamesIn, nbe.Known.NONE, Array.repeat]
+
+private theorem queryCheckerPhysical {ev : env.Environment} {rows : U32 → Option env.Decl}
+    {t : term.Terms} {st : nbe.Store} {params : alloc.vec.Vec U32} {ck : check.Checker}
+    (ht : TermsPhysOK t) (hn : TermNamesIn t ev.names) (hrows : EnvRows ev rows)
+    (he : EnvNamesIn rows (arenaLen ev.names)) (keys : NameKeysOK ev)
+    (hs : StorePhysOK st t.scope ev.names) (ps : ∀ p ∈ params.val, p.val < arenaLen ev.names)
+    (checker : QueryChecker ev params t st ck) :
+    EnginePhysOK rows ck.en ∧ ck.en.t = t ∧ ck.en.env = ev := by
+  obtain ⟨cloned, ck0, clone, new, rfl⟩ := checker
+  have same : cloned.val = params.val := by
+    unfold alloc.vec.CloneVec.clone at clone
+    obtain ⟨slice, call, clone⟩ := bind_eq_ok clone
+    cases Result.ok_injective clone
+    have spec := Slice.clone_spec (s := params.slice) (clone := core.clone.CloneU32.clone) (fun _ _ => rfl)
+    rw [call, WP.spec_ok] at spec
+    exact (congrArg Slice.val spec).symm
+  unfold check.Checker.new check.Checker.with_safety at new
+  peel new as ⟨st1, localRun⟩
+  peel new as ⟨en, engineRun⟩
+  cases Result.ok_injective new
+  have store1 : StorePhysOK st1 t.scope ev.names := by
+    unfold nbe.Store.new_local_context at localRun
+    unwind localRun
+    cases Result.ok_injective localRun
+    exact ⟨⟨hs.termsIn.1, hs.termsIn.2⟩, ⟨hs.names.lvlNames, hs.names.valNames⟩⟩
+  have hp := engine_new_phys_ok ht hn hrows he keys (queryLiveContextNames ev.names) store1
+    (by simpa only [same] using ps) (fun fz impossible => by cases impossible) engineRun
+  obtain ⟨hT, hE, _⟩ := Layered.Check.engine_new_fields engineRun
+  exact ⟨⟨⟨hp.terms.terms, hp.terms.storeTerms, hp.terms.locals, hp.terms.frozen, hp.terms.failureExpr⟩,
+    ⟨hp.names.tNames, hp.names.storeNames, hp.names.envRows, hp.names.envNames, hp.names.keys, hp.names.known,
+      hp.names.ctxNames, hp.names.params, hp.names.failureNames⟩⟩, hT, hE⟩
+
+private theorem queryParameterBounds {s : parse.Input} {params : List U32} {ps : List Model.Name}
+    (keys : NameKeysOK s.env) (denotes : List.Forall₂ (DenotesName s) params ps) :
+    ∀ p ∈ params, p.val < arenaLen s.env.names := by
+  intro p mem
+  obtain ⟨nm, _, den⟩ := HostBridge.forall₂_mem_right denotes.flip mem
+  have cell : ∃ key, arenaCell s.env.name_keys p.val = some key := by
+    cases den <;> exact ⟨_, ‹_›⟩
+  obtain ⟨key, read⟩ := cell
+  rw [keys.tables.2.2.1]
+  exact keys.tables.2.1.some_lt read
+
+private theorem queryOperandsBounds {t : term.Terms} {q : parse.query.Query} :
+    (match q with
+    | .Whnf e | .Infer e => e.val < termLen t.scope
+    | .DefEq a b => a.val < termLen t.scope ∧ b.val < termLen t.scope) ↔
+    ∀ e ∈ queryOperands q, e.val < termLen t.scope := by
+  cases q <;> simp [queryOperands]
+
+private theorem queryStorePhysGrow {rows : U32 → Option env.Decl} {ev : env.Environment}
+    {t2 : term.Terms} {ck' : check.Checker} {hm : NativeVerdicts}
+    (hp : EnginePhysOK rows ck'.en)
+    (envEq : ck'.en.env = ev) (ht : TermsPhysOK t2)
+    (pre : TermsPrefix ck'.en.t t2) :
+    StorePhysOK { ck'.en.s with native := hm } t2.scope ev.names := by
+  have bound := termLen_le_of_prefix hp.terms.terms.store.terms.store ht.store.terms.store pre
+  rw [← envEq]
+  exact ⟨hp.terms.storeTerms.mono bound, ⟨hp.names.storeNames.lvlNames, hp.names.storeNames.valNames⟩⟩
+
+private theorem queryPrefixLen {t t' : term.Terms} (ht : TermsPhysOK t) (ht' : TermsPhysOK t')
+    (pre : TermsPrefix t t') : termLen t.scope ≤ termLen t'.scope :=
+  termLen_le_of_prefix ht.store.terms.store ht'.store.terms.store pre
+
+private theorem queryAuthPhysical {ev : env.Environment} {rows : U32 → Option env.Decl} {kn : nbe.Known}
+    {t t₂ : term.Terms} {vs vs' : NativeVerdicts} {op : U32} {b : Bool}
+    (ht : TermsPhysOK t) (names : TermNamesIn t ev.names)
+    (envOK : EnvOK t ev synthetic.Context.LIVE rows)
+    (hkn : nbe.Known.new ev synthetic.Context.LIVE = .ok kn)
+    (hkr : KnownResolutions ev synthetic.Context.LIVE kn)
+    (run : native.authorized t ev synthetic.Context.LIVE vs op = .ok (b, t₂, vs')) :
+    TermsPhysOK t₂ ∧ TermNamesIn t₂ ev.names ∧ TermsPrefix t t₂ := by
+  obtain ⟨ht2, hn2, eq, levels⟩ := native_authorized_phys_frame ht names envOK hkn hkr run
+  exact ⟨ht2, hn2, TermsPrefix.of_arenasEq (TermsPrefix.refl _) eq levels⟩
+
+private theorem queryArenaGrowth {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α}
+    (hwa : ArenaWF a) (hwb : ArenaWF b) (hp : arenaVals a <+: arenaVals b) :
+    ArenaExtends a b := by
+  intro k v hv
+  rw [arenaCell_eq_vals hwa] at hv
+  rw [arenaCell_eq_vals hwb]
+  have hlt : k < (arenaVals a).length := by
+    by_contra hge
+    rw [List.getElem?_eq_none (Nat.le_of_not_lt hge)] at hv; cases hv
+  obtain ⟨t, ht⟩ := hp
+  rw [← ht, List.getElem?_append_left hlt]; exact hv
+
+private theorem queryPrefixGrowth {t t' : term.Terms} (ht : TermsPhysOK t) (ht' : TermsPhysOK t')
+    (pre : TermsPrefix t t') : TermArenasExtend t.scope t'.scope ∧ ArenaExtends t.u.levels t'.u.levels := by
+  let a := ht.store.terms.store
+  let b := ht'.store.terms.store
+  exact ⟨⟨queryArenaGrowth a.packed b.packed pre.packed, queryArenaGrowth a.extra b.extra pre.extra,
+    queryArenaGrowth a.level_args b.level_args pre.level_args, queryArenaGrowth a.wide_masks b.wide_masks pre.wide_masks,
+    queryArenaGrowth a.nats b.nats pre.nats, queryArenaGrowth a.strs b.strs pre.strs⟩,
+    queryArenaGrowth ht.levels.mem ht'.levels.mem pre.levels⟩
+
+private theorem queryPassesPhysical {rows : U32 → Option env.Decl} {ev : env.Environment} {kn : nbe.Known}
+    {params : alloc.vec.Vec U32} {q : parse.query.Query} {n : Usize}
+    {t : term.Terms} {st : nbe.Store} {out : term.Terms × nbe.Store}
+    (hkr : KnownResolutions ev synthetic.Context.LIVE kn)
+    (hkn : nbe.Known.new ev synthetic.Context.LIVE = .ok kn)
+    (keys : NameKeysOK ev) (table : EnvRows ev rows)
+    (envNames : EnvNamesIn rows (arenaLen ev.names)) (ps : ∀ p ∈ params.val, p.val < arenaLen ev.names)
+    (passes : QueryPasses ev params q n t st out) :
+    QueryState rows ev kn t st → TermsPhysOK t → TermNamesIn t ev.names →
+    StorePhysOK st t.scope ev.names →
+    (t.scope.hints.heads.leases = 0#usize ∧ t.scope.hints.previous.leases = 0#usize) →
+    (∀ e ∈ queryOperands q, e.val < termLen t.scope) →
+    QueryState rows ev kn out.1 out.2 ∧ TermsPhysOK out.1 ∧ TermNamesIn out.1 ev.names ∧ StorePhysOK out.2 out.1.scope ev.names ∧
+      TermsPrefix t out.1 ∧ TermsBackingKept t out.1 := by
+  induction passes with
+  | done =>
+    intro state ht names store _ _
+    exact ⟨state, ht, names, store, .refl _, queryBackingRefl _⟩
+  | @retry t st ck r ck' op b t2 vs out pass authorize rest ih =>
+    intro state ht names hs hints operands
+    obtain ⟨hp, htEq, heEq⟩ := queryCheckerPhysical ht names table envNames keys hs ps pass.1
+    have answerBounds := (queryOperandsBounds (t := ck.en.t) (q := q)).mpr (by simpa only [htEq] using operands)
+    obtain ⟨hp', pre₁, _⟩ := query_answer_phys_frame hp answerBounds pass.2.1
+    obtain ⟨keepEnv, keepTerms⟩ := queryAnswerKeeps pass.2.1
+    have ev' := keepEnv.trans heEq
+    have pre : TermsPrefix t ck'.en.t := htEq ▸ pre₁
+    obtain ⟨grow, lvls⟩ := queryPrefixGrowth ht hp'.terms.terms pre
+    have envOK := state.env.grow grow ht.levels.mem hp'.terms.terms.levels.mem lvls
+    obtain ⟨ht₂, hn₂, pre₂⟩ := queryAuthPhysical hp'.terms.terms (ev' ▸ hp'.names.tNames) envOK hkn hkr authorize
+    have hs₂ := queryStorePhysGrow (hm := vs) hp' ev' ht₂ pre₂
+    have state₂ := (query_retry_step nativeAuthorizedFrame (verifierFrame_of_base arcGetMutLaw.base)
+      authorizedNatReserved hkn hkr state operands pass authorize).1
+    have keep₁ : TermsBackingKept t ck'.en.t := htEq ▸ keepTerms
+    have answerHints := queryHintLeases keep₁ hints
+    have keep₂ := queryAuthorizedBacking ev synthetic.Context.LIVE _ _ _ _ authorize answerHints
+    have keep₁₂ := keep₁.trans keep₂
+    have pre₁₂ := pre.trans pre₂
+    have hlen := queryPrefixLen ht ht₂ pre₁₂
+    obtain ⟨state₃, ht₂₃, hn₂₃, hs₂₃, pre₂₃, keep₂₃⟩ :=
+      ih state₂ ht₂ hn₂ hs₂ (queryHintLeases keep₁₂ hints) fun e mem => Nat.lt_of_lt_of_le (operands e mem) hlen
+    exact ⟨state₃, ht₂₃, hn₂₃, hs₂₃, pre₁₂.trans pre₂₃, keep₁₂.trans keep₂₃⟩
 
 end QueryBacking
 
@@ -2193,7 +2773,47 @@ theorem query_loop_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : 
         | .DefEq b, .flag b' => b = b'
         | _, _ => False) →
       Model.Answers k.entries mq mans) := by
-  sorry
+  obtain ⟨notFailed, modelOK, phys, rows, marks, caches, jobs⟩ := hrep
+  obtain ⟨t, store, ck, ck', passes, pass, rfl⟩ := query_loop_passes params q n s st r s' hcall
+  have operands := (queryOperandsBounds (t := s.t) (q := q)).mp hq
+  have paramBounds := queryParameterBounds phys.core.keys hps
+  have hintLeases : s.t.scope.hints.heads.leases = 0#usize ∧ s.t.scope.hints.previous.leases = 0#usize := by
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, hh, hp, _, _, _⟩ := phys.core.unleased
+    exact ⟨hh, hp⟩
+  obtain ⟨state, ht, names, storePhys, pre, backing⟩ :=
+    queryPassesPhysical hkr hkn phys.core.keys phys.core.envRows phys.core.envNames paramBounds
+      passes hstate phys.core.terms phys.core.termNames hst hintLeases operands
+  obtain ⟨chkPhys, chkTerms, chkEnv⟩ :=
+    queryCheckerPhysical ht names phys.core.envRows phys.core.envNames phys.core.keys storePhys paramBounds pass.1
+  have bounds : ∀ e ∈ queryOperands q, e.val < termLen ck.en.t.scope := by
+    intro e mem
+    rw [chkTerms]
+    exact Nat.lt_of_lt_of_le (operands e mem) (queryPrefixLen phys.core.terms ht pre)
+  obtain ⟨outPhys, outPre, outBound⟩ := query_answer_phys_frame chkPhys (queryOperandsBounds.mpr bounds) pass.2.1
+  obtain ⟨outEnv, outBacking⟩ := queryAnswerKeeps pass.2.1
+  have envEq := outEnv.trans chkEnv
+  have finalBacking : TermsBackingKept s.t ck'.en.t := backing.trans (chkTerms ▸ outBacking)
+  have finalPre : TermsPrefix s.t ck'.en.t := pre.trans (chkTerms ▸ outPre)
+  have envBacking : EnvBackingKept s.env s.env := by simp [EnvBackingKept]
+  have unpacked : InputUnpacked { s with t := ck'.en.t } := InputUnpacked.of_backing phys.core.unpacked envBacking finalBacking
+  have unleased : Unleased { s with t := ck'.en.t } := Unleased.of_backing phys.core.unleased envBacking finalBacking
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hint, base, _, _, _, _⟩ := finalBacking
+  obtain ⟨outPhys', marks', caches', jobs'⟩ := rep_phys_after_refused_query phys marks caches jobs outPhys.terms.terms
+    (envEq ▸ outPhys.names.tNames) finalPre unpacked
+    ⟨hint.trans phys.core.freshBase.1, base.trans phys.core.freshBase.2⟩ unleased
+  have extension := arenasExtend_of_prefix_wf phys.core outPhys'.core finalPre ⟨List.prefix_refl _, List.prefix_refl _⟩
+  have original : Rep s k g ctr := ⟨notFailed, modelOK, phys, rows, marks, caches, jobs⟩
+  have output : Rep { s with t := ck'.en.t } k g ctr :=
+    ⟨notFailed, modelOK, outPhys', rows.of_arenasExtend extension rows.envRows, marks', caches', jobs'⟩
+  refine ⟨output, extension, rfl, outBound, ?_⟩
+  intro ans eq mq mans hQuery hAns
+  subst r
+  have grow := queryPrefixGrowth phys.core.terms ht pre
+  cases q <;> cases mq <;> cases ans <;> cases mans <;> try contradiction
+  all_goals
+    obtain ⟨eq, operands⟩ := hQuery
+    cases eq
+    exact query_answer_sound original hinv hquiesc hps hnd hkn state grow operands hnoFree hlit pass hAns
 
 /-! ### Read-only inspections (`get_decl`, `name_key`, `get_level`, `get_node`) -/
 
