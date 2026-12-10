@@ -214,6 +214,16 @@ theorem insert_decl_frame {inp out : parse.Input} {d : env.Decl}
       obtain ⟨hrec, -, hgen, hctx⟩ := refresh_context_progress hr
       refine ⟨?_, hgen, hctx⟩
       rw [hrec]
+/-- One accepted `Input::insert_decl` of an admissible row keeps the environment invariant at the input's own
+context, given it at that context and at `LIVE`. Route: `insert_decl_env h` for the `Environment.insert`; without a
+refresh the context stays and `hE.insert` closes it; at a spelling refresh, `refresh_context_envOK` at the
+intermediate input `{ inp with env := e }` from `hE.insert` and `hL.insert` (the fixed-context steps). -/
+theorem insert_decl_envOK_context {t : term.Terms} {rows : U32 → Option env.Decl} {inp out : parse.Input}
+    {d : env.Decl} (h : parse.Input.insert_decl inp d = Result.ok (.Ok (), out)) (hrow : RowOK t inp.env d)
+    (hE : EnvOK t inp.env inp.context rows) (hL : EnvOK t inp.env synthetic.Context.LIVE rows) :
+    EnvOK t out.env out.context (Function.update rows d.name (some d)) := by
+  sorry
+
 /-- A forced refresh (`refresh_context(true)`) always builds a fresh context, which resolves the current spellings.
 Route: as the fresh branch of `refresh_context_cached`; with `force = true` the reuse branch is not taken. -/
 theorem refresh_context_forced_cached {inp out : parse.Input}
