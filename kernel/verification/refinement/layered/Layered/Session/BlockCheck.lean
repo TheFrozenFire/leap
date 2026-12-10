@@ -23,7 +23,7 @@ theorem Kept.step {C : parse.Input → Prop} {U : U32 → Prop} (hC : CacheCongr
     StepFrame C C U b a := fun rows k hc =>
   let p := Kept.typed h rows k hc
   have hb := h.1
-  ⟨p.core, p.outer, p.base, p.progress, hC hb.env hb.context hb.views hb.contextReset hb.contextSource hb.generations,
+  ⟨p.core, p.outer, p.base, p.progress, hC hb.env hb.context hb.views hb.generations,
     p.terms, p.names, fun m d hd _ => p.keeps m d hd id, p.journaled, p.depUndo⟩
 
 /-- Interning the recursor names keeps the cache tracked. -/

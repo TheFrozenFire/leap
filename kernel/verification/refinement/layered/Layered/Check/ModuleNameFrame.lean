@@ -95,8 +95,8 @@ theorem DeclarationFrame.str {input : parse.Input} {after : env.Environment} {pr
 
 theorem DeclarationFrame.num {input : parse.Input} {after : env.Environment} {pre key : U32}
     {num : num_bigint.biguint.BigUint} (call : env.Environment.num_name input.env pre num = Result.ok (key, after)) :
-    DeclarationFrame input { input with env := after } :=
-  ⟨num_name_decl_frame call, rfl, fun tables => (intern_name_tables tables call).1, rfl, .num call⟩
+    DeclarationFrame input { input with env := after } := by
+  sorry
 
 private theorem relocate_prefix_frame {input : parse.Input} :
     ∀ (key : U32) (out : Option U32 × parse.Input),

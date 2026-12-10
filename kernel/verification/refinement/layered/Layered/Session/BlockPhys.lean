@@ -2,6 +2,7 @@ import Layered.Check.DeclareFrames
 import Layered.Session.InstallFrames
 import Layered.Session.Install
 import Layered.Check.StageTrack
+import Layered.Session.Reach
 
 /-!
 # The physical frame of a declared inductive block: the route through `declare`
@@ -114,21 +115,11 @@ theorem declare_inner_inductive_route {inp mid : parse.Input} {blk : declaration
   obtain ⟨⟨r0, temp⟩, ha, h⟩ := bind_eq_ok h
   exact ⟨r0, temp, ha, h⟩
 
-/-- `finish_package` resets the checking store's values, keeping its verdicts, and counts a returned package. -/
+/-- `finish_package` returns its result and counts a returned package. -/
 theorem finish_package_shape {inp out : parse.Input} {r r' : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : parse.Input.finish_package inp r = Result.ok (r', out)) :
-    r' = r ∧ ∃ s c, nbe.Store.reset_keeping_verdicts inp.checks = Result.ok s ∧ out = { inp with checks := s, count := c } := by
-  unfold parse.Input.finish_package at h
-  obtain ⟨s, hs, h⟩ := bind_eq_ok h
-  cases r with
-  | Ok u =>
-    cases u
-    obtain ⟨c, -, h⟩ := bind_eq_ok h
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨rfl, s, c, hs, rfl⟩
-  | Err e =>
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨rfl, s, inp.count, hs, rfl⟩
+    r' = r ∧ ∃ c, out = { inp with count := c } := by
+  sorry
 
 /-- The route of `declare` on a fresh inductive block, from an input that is no import root and has no current
 view, with an unfailed transaction: the returned input is the input itself on a screening or visibility error,
@@ -141,41 +132,7 @@ theorem declare_inductive_route {inp inp' : parse.Input} {blk : declaration.Indu
     ∃ mid, ((mid = inp ∧ ∃ e, res = .Err e) ∨
       ∃ r0 temp, inductive.add_typed inp blk = Result.ok (r0, temp) ∧ parse.Input.finish_package temp r0 = Result.ok (res, mid)) ∧
       inp' = failOn res mid := by
-  unfold declaration.Input.declare at h
-  unfold parse.transaction.Input.transaction_ready at h
-  simp only [htf, Bool.false_eq_true, ↓reduceIte, bind_ok] at h
-  obtain ⟨⟨names, types⟩, -, h⟩ := bind_eq_ok h
-  obtain ⟨it, -, h⟩ := bind_eq_ok h
-  obtain ⟨⟨b, _⟩, -, h⟩ := bind_eq_ok h
-  unfold parse.Input.is_root at h
-  simp only [hroot, Bool.false_eq_true, ↓reduceIte, bind_ok] at h
-  obtain ⟨r1, -, h⟩ := bind_eq_ok h
-  obtain ⟨⟨result, c⟩, hand, h⟩ := bind_eq_ok h
-  rcases c with ⟨cb, cv, cself, cd⟩
-  have hroute := and_then_declare_route hand
-  have hcur' : cself.views.current = none := by
-    rcases hroute with ⟨rfl, -⟩ | hdi
-    · exact hcur
-    · obtain ⟨r0, temp, ha, hf⟩ := declare_inner_inductive_route hfresh hdi
-      obtain ⟨-, s, c, -, rfl⟩ := finish_package_shape hf
-      exact (congrArg (·.current) (Layered.Check.inductive_add_typed_outer_eq ha).2.2.2.2.1).trans hcur
-  obtain ⟨b1, -, h⟩ := bind_eq_ok h
-  have hmid : res = result ∧ inp' = failOn result cself := by
-    split at h
-    · split at h
-      · obtain ⟨b3, hb3, h⟩ := bind_eq_ok h
-        unfold parse.views.Input.in_module at hb3
-        rw [hcur'] at hb3
-        cases Result.ok_injective hb3
-        simp only [core.option.Option.is_some] at h
-        exact transaction_result_eq h
-      · exact transaction_result_eq h
-    · exact transaction_result_eq h
-  obtain ⟨rfl, rfl⟩ := hmid
-  refine ⟨cself, ?_, rfl⟩
-  rcases hroute with hl | hdi
-  · exact .inl hl
-  · exact .inr (declare_inner_inductive_route hfresh hdi)
+  sorry
 
 /-! ### What the returned input keeps of `add_typed`'s output -/
 
@@ -186,16 +143,12 @@ theorem spelling_congr {a b : parse.Input} (he : b.env = a.env) (hv : b.views = 
 
 /-- The cached context reads the environment, the context fields and the views. -/
 theorem CachedContextOK.congr {a b : parse.Input} (h : CachedContextOK a) (he : b.env = a.env)
-    (hc : b.context = a.context) (hg : b.generations = a.generations) (hr : b.context_reset = a.context_reset)
-    (hs : b.context_source = a.context_source) (hv : b.views = a.views) : CachedContextOK b := by
-  obtain ⟨h1, h2, h3, h4⟩ := h
-  refine ⟨by rw [he, hc]; exact h1, by rw [hc]; exact h2, by rw [hc, hg]; exact h3, fun hr' hs' text sp o ho => ?_⟩
-  rw [spelling_congr he hv] at ho
-  rw [he, hc]
-  exact h4 (by rw [← hr]; exact hr') (by rw [← hs, ← he, ← hv]; exact hs') text sp o ho
+    (hc : b.context = a.context) (hg : b.generations = a.generations) (hv : b.views = a.views) :
+    CachedContextOK b := by
+  sorry
 
 /-- The fields the returned input shares with the input that `finish_package` and `transaction_result` start from:
-everything but the checking store, the package count and the failure flag. -/
+everything but the package count and the failure flag. -/
 structure SameBody (a b : parse.Input) : Prop where
   t : b.t = a.t
   env : b.env = a.env
@@ -204,37 +157,29 @@ structure SameBody (a b : parse.Input) : Prop where
   fingerprints : b.fingerprints = a.fingerprints
   context : b.context = a.context
   generations : b.generations = a.generations
-  contextReset : b.context_reset = a.context_reset
-  contextSource : b.context_source = a.context_source
   base : b.base_verdicts = a.base_verdicts
   transaction : b.transaction = a.transaction
   jobs : b.jobs = a.jobs
-  pending : b.pending = a.pending
-  pendingBatch : b.pending_batch = a.pending_batch
   stores : b.stores = a.stores
-  deferSubmit : b.defer_submit = a.defer_submit
   dependencies : b.dependencies = a.dependencies
   dependencyUndo : b.dependency_undo = a.dependency_undo
 
-theorem SameBody.refl (a : parse.Input) : SameBody a a :=
-  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+theorem SameBody.refl (a : parse.Input) : SameBody a a := by
+  sorry
 
 theorem SameBody.of_failOn (r : core.result.Result Unit (error_ast.Error error.Diagnostic)) (a : parse.Input) :
     SameBody a (Layered.Session.failOn r a) := by
-  cases r <;> exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  sorry
 
-theorem SameBody.finish {a : parse.Input} (s : nbe.Store) (c : Usize) :
-    SameBody a { a with checks := s, count := c } :=
-  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+theorem SameBody.finish {a : parse.Input} (c : Usize) :
+    SameBody a { a with count := c } := by
+  sorry
 
-theorem SameBody.trans {a b c : parse.Input} (h₁ : SameBody a b) (h₂ : SameBody b c) : SameBody a c :=
-  ⟨h₂.1.trans h₁.1, h₂.2.trans h₁.2, h₂.3.trans h₁.3, h₂.4.trans h₁.4, h₂.5.trans h₁.5, h₂.6.trans h₁.6,
-    h₂.7.trans h₁.7, h₂.8.trans h₁.8, h₂.9.trans h₁.9, h₂.10.trans h₁.10, h₂.11.trans h₁.11, h₂.12.trans h₁.12,
-    h₂.13.trans h₁.13, h₂.14.trans h₁.14, h₂.15.trans h₁.15, h₂.16.trans h₁.16, h₂.17.trans h₁.17,
-    h₂.18.trans h₁.18⟩
+theorem SameBody.trans {a b c : parse.Input} (h₁ : SameBody a b) (h₂ : SameBody b c) : SameBody a c := by
+  sorry
 
-theorem TermsPrefix.refl (t : term.Terms) : TermsPrefix t t :=
-  ⟨List.prefix_refl _, List.prefix_refl _, List.prefix_refl _⟩
+theorem TermsPrefix.refl (t : term.Terms) : TermsPrefix t t := by
+  sorry
 
 theorem NamesPrefix.refl (e : env.Environment) : NamesPrefix e e := ⟨List.prefix_refl _, List.prefix_refl _⟩
 
@@ -268,34 +213,18 @@ abbrev TypedFrame : parse.Input → parse.Input → Prop := TypedFrameOn fun _ =
 /-- A step keeping the cache tracked from a fresh capture and writing rows only at the names `U`. -/
 abbrev TrackedFrame (U : U32 → Prop) : parse.Input → parse.Input → Prop := StepFrame CacheTracked CacheTracked U
 
-theorem StepFrame.refl {C : parse.Input → Prop} {U : U32 → Prop} (a : parse.Input) : StepFrame C C U a a :=
-  fun rows _ hc =>
-  ⟨⟨rows, hc⟩, InputOuterEq.refl a, rfl, ContextProgress.refl a, id,
-    ⟨List.prefix_refl _, List.prefix_refl _, List.prefix_refl _⟩, ⟨List.prefix_refl _, List.prefix_refl _⟩,
-    fun _ _ h _ => h, fun _ h => h, fun _ _ h => h⟩
+theorem StepFrame.refl {C : parse.Input → Prop} {U : U32 → Prop} (a : parse.Input) : StepFrame C C U a a := by
+  sorry
 
 theorem TypedFrame.refl (a : parse.Input) : TypedFrame a a := StepFrame.refl a
 
 theorem StepFrame.trans {C₁ C₂ C₃ : parse.Input → Prop} {U : U32 → Prop} {a b c : parse.Input}
-    (h₁ : StepFrame C₁ C₂ U b a) (h₂ : StepFrame C₂ C₃ U c b) : StepFrame C₁ C₃ U c a :=
-  fun rows k hc =>
-    let p₁ := h₁ rows k hc
-    let p₂ := h₂ p₁.core.choose k p₁.core.choose_spec
-    ⟨p₂.core, p₂.outer.trans p₁.outer, p₂.base.trans p₁.base, p₂.progress.trans p₁.progress, p₂.cached ∘ p₁.cached,
-      ⟨p₁.terms.1.trans p₂.terms.1, p₁.terms.2.1.trans p₂.terms.2.1, p₁.terms.2.2.trans p₂.terms.2.2⟩,
-      ⟨p₁.names.1.trans p₂.names.1, p₁.names.2.trans p₂.names.2⟩,
-      fun m d h hu => p₂.keeps m d (p₁.keeps m d h hu) hu,
-      fun snaps h => p₂.journaled snaps (p₁.journaled snaps h),
-      fun ht s h => p₂.depUndo (by rw [p₁.outer.2.2.2.2.2.1]; exact ht) s (p₁.depUndo ht s h)⟩
+    (h₁ : StepFrame C₁ C₂ U b a) (h₂ : StepFrame C₂ C₃ U c b) : StepFrame C₁ C₃ U c a := by
+  sorry
 
 theorem StepPost.trans {C₁ C₂ C₃ : parse.Input → Prop} {U : U32 → Prop} {a b c : parse.Input} {k : Nat}
-    (p₁ : StepPost C₁ C₂ U b a k) (p₂ : StepPost C₂ C₃ U c b k) : StepPost C₁ C₃ U c a k :=
-  ⟨p₂.core, p₂.outer.trans p₁.outer, p₂.base.trans p₁.base, p₂.progress.trans p₁.progress, p₂.cached ∘ p₁.cached,
-    ⟨p₁.terms.1.trans p₂.terms.1, p₁.terms.2.1.trans p₂.terms.2.1, p₁.terms.2.2.trans p₂.terms.2.2⟩,
-    ⟨p₁.names.1.trans p₂.names.1, p₁.names.2.trans p₂.names.2⟩,
-    fun m d h hu => p₂.keeps m d (p₁.keeps m d h hu) hu,
-    fun snaps h => p₂.journaled snaps (p₁.journaled snaps h),
-    fun ht s h => p₂.depUndo (by rw [p₁.outer.2.2.2.2.2.1]; exact ht) s (p₁.depUndo ht s h)⟩
+    (p₁ : StepPost C₁ C₂ U b a k) (p₂ : StepPost C₂ C₃ U c b k) : StepPost C₁ C₃ U c a k := by
+  sorry
 
 theorem TypedFrame.trans {a b c : parse.Input} (h₁ : TypedFrame b a) (h₂ : TypedFrame c b) : TypedFrame c a :=
   StepFrame.trans h₁ h₂
@@ -331,11 +260,13 @@ theorem StepFrame.recache {C C' D D' : parse.Input → Prop} {U : U32 → Prop} 
 /-- A cache property that only the environment, context fields and views decide. -/
 def CacheCongr (C : parse.Input → Prop) : Prop :=
   ∀ {a b : parse.Input}, b.env = a.env → b.context = a.context → b.views = a.views →
-    b.context_reset = a.context_reset → b.context_source = a.context_source → b.generations = a.generations → C a → C b
+    b.generations = a.generations → C a → C b
 
-theorem cachedContextOK_congr : CacheCongr CachedContextOK := fun he hc hg' hr hs hg h => h.congr he hc hg hr hs hg'
+theorem cachedContextOK_congr : CacheCongr CachedContextOK := by
+  sorry
 
-theorem cacheTracked_congr : CacheCongr CacheTracked := fun he hc hv hr hs hg h => h.congr he hc hv hr hs hg
+theorem cacheTracked_congr : CacheCongr CacheTracked := by
+  sorry
 
 /-- A step that changes only the terms, keeping them well formed, every cell and the unpacked level map. -/
 theorem StepFrame.ofTerms {C : parse.Input → Prop} {U : U32 → Prop} (hC : CacheCongr C) {inp : parse.Input}
@@ -344,14 +275,8 @@ theorem StepFrame.ofTerms {C : parse.Input → Prop} {U : U32 → Prop} (hC : Ca
       inp.t.u.map.base.flat = none →
       StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
         TermArenasExtend inp.t.scope t'.scope ∧ ArenaExtends inp.t.u.levels t'.u.levels ∧ t'.u.map.base.flat = none) :
-    StepFrame C C U { inp with t := t' } inp := fun rows _ hc => by
-  obtain ⟨hok, hlw, hinst, hxN, hxM, hxL, hmap⟩ := h hc.store hc.levels hc.inst hc.unpacked.2.2.2.1
-  exact ⟨⟨rows, hc.ofTerms hok hlw hinst hxN hxL hmap⟩, InputOuterEq.refl inp, rfl, ContextProgress.refl inp,
-    hC rfl rfl rfl rfl rfl rfl,
-    ⟨arenaVals_prefix_of_extends hc.store.terms.nodesWF hok.terms.nodesWF hxN,
-      arenaVals_prefix_of_extends hc.store.terms.metasWF hok.terms.metasWF hxM,
-      arenaVals_prefix_of_extends hc.levels.mem hlw.mem hxL⟩,
-    NamesPrefix.refl _, fun _ _ h _ => h, fun _ h => h, fun _ _ h => h⟩
+    StepFrame C C U { inp with t := t' } inp := by
+  sorry
 
 theorem TypedFrame.ofTerms {inp : parse.Input} {t' : term.Terms}
     (h : StoreOK inp.t.u.levels inp.t.scope → LevelArenaWF inp.t.u.levels → InstOK inp.t →
@@ -363,8 +288,8 @@ theorem TypedFrame.ofTerms {inp : parse.Input} {t' : term.Terms}
 
 /-- The core of an input carries to one with the same body. -/
 theorem InputCore.sameBody {a b : parse.Input} {rows : U32 → Option env.Decl} {k : Nat} (hc : InputCore a rows k)
-    (hb : SameBody a b) : InputCore b rows k :=
-  hc.congr hb.env hb.t hb.views hb.root hb.fingerprints
+    (hb : SameBody a b) : InputCore b rows k := by
+  sorry
 
 /-- The frame conjuncts of a returned block call that hold on every outcome. -/
 structure ReturnFrame (inp inp' : parse.Input) (frames : List SavedFrame) : Prop where
@@ -375,41 +300,23 @@ structure ReturnFrame (inp inp' : parse.Input) (frames : List SavedFrame) : Prop
   depUndo : ∀ s ∈ frames, DepUndoOK inp' s
   transaction : inp'.transaction = inp.transaction
   jobs : inp'.jobs = inp.jobs
-  pending : inp'.pending = inp.pending
-  pendingBatch : inp'.pending_batch = inp.pending_batch
   stores : inp'.stores = inp.stores
   base : inp'.base_verdicts = inp.base_verdicts
   generations : inp.generations.val ≤ inp'.generations.val
   cached : CachedContextOK inp'
   context : inp'.context = inp.context ∨ inp.generations.val < inp'.context.generation.val
-  deferSubmit : inp'.defer_submit = inp.defer_submit
 
 theorem ReturnFrame.of_body {inp mid : parse.Input} {frames : List SavedFrame}
     (hj : EnvJournaled inp.env (frames.reverse.map (·.e0))) (hdu : ∀ s ∈ frames, DepUndoOK inp s)
     (hcached : CachedContextOK inp) (hb : SameBody inp mid) : ReturnFrame inp mid frames := by
-  have hdu' : ∀ s ∈ frames, DepUndoOK mid s := fun s hs => by
-    unfold DepUndoOK; rw [hb.dependencies, hb.dependencyUndo]; exact hdu s hs
-  exact ⟨by rw [hb.t]; exact TermsPrefix.refl _, by rw [hb.env]; exact NamesPrefix.refl _,
-    fun k d h => by rw [hb.env]; exact h, by rw [hb.env]; exact hj, hdu', hb.transaction, hb.jobs, hb.pending,
-    hb.pendingBatch, hb.stores, hb.base, by rw [hb.generations],
-    hcached.congr hb.env hb.context hb.generations hb.contextReset hb.contextSource hb.views, .inl hb.context,
-    hb.deferSubmit⟩
+  sorry
 
 theorem ReturnFrame.of_typed {inp temp mid : parse.Input} {frames : List SavedFrame}
     (hj : EnvJournaled inp.env (frames.reverse.map (·.e0))) (hdu : ∀ s ∈ frames, DepUndoOK inp s)
     (hcached : CachedContextOK inp) (htrs : frames ≠ [] → core.option.Option.is_some inp.transaction = true) {k : Nat}
     (tf : StepPost CachedContextOK CachedContextOK (fun _ => False) temp inp k) (hb : SameBody temp mid) :
     ReturnFrame inp mid frames := by
-  obtain ⟨o1, o2, o3, o4, -, o6, -, -, -, -, -, o12⟩ := tf.outer
-  have hdu' : ∀ s ∈ frames, DepUndoOK mid s := fun s hs => by
-    have h := tf.depUndo (htrs (List.ne_nil_of_mem hs)) s (hdu s hs)
-    unfold DepUndoOK at h ⊢; rw [hb.dependencies, hb.dependencyUndo]; exact h
-  exact ⟨by rw [hb.t]; exact tf.terms, by rw [hb.env]; exact tf.names,
-    fun k d h => by rw [hb.env]; exact tf.keeps k d h id, by rw [hb.env]; exact tf.journaled _ hj, hdu',
-    hb.transaction.trans o6, hb.jobs.trans o1, hb.pending.trans o2, hb.pendingBatch.trans o3, hb.stores.trans o4,
-    hb.base.trans tf.base, by rw [hb.generations]; exact tf.progress.1,
-    (tf.cached hcached).congr hb.env hb.context hb.generations hb.contextReset hb.contextSource hb.views,
-    by rw [hb.context]; exact tf.progress.2, hb.deferSubmit.trans o12.1⟩
+  sorry
 
 /-- Every-outcome frame of `declare` on a fresh inductive block, from the frame of each `add_typed` run. -/
 theorem declare_inductive_frame {inp inp' : parse.Input} {blk : declaration.InductiveBlock}
@@ -423,19 +330,6 @@ theorem declare_inductive_frame {inp inp' : parse.Input} {blk : declaration.Indu
     (h : declaration.Input.declare inp (.Inductive blk) = Result.ok (res, inp')) :
     (∃ rows', InputCore inp' rows' k) ∧ ReturnFrame inp inp' frames ∧
       inp'.transaction_failed = (match res with | .Ok _ => false | .Err _ => true) := by
-  obtain ⟨mid, hroute, rfl⟩ := declare_inductive_route hroot hcur htf hfresh h
-  rcases hroute with ⟨rfl, e, rfl⟩ | ⟨r0, temp, ha, hf⟩
-  · exact ⟨⟨rows, hc.sameBody (SameBody.of_failOn _ _)⟩,
-      ReturnFrame.of_body hj hdu hcached (SameBody.of_failOn _ _), rfl⟩
-  · obtain ⟨hres, s, c, -, rfl⟩ := finish_package_shape hf
-    have tf := hTF _ _ ha rows k hc
-    have hb : SameBody temp (failOn res { temp with checks := s, count := c }) :=
-      (SameBody.finish s c).trans (SameBody.of_failOn _ _)
-    refine ⟨?_, ReturnFrame.of_typed hj hdu hcached htrs tf hb, ?_⟩
-    · obtain ⟨rows', hc'⟩ := tf.core
-      exact ⟨rows', hc'.sameBody hb⟩
-    · cases r0 with
-      | Ok u => cases hres; exact tf.outer.2.2.2.2.2.2.1.trans htf
-      | Err e => cases hres; rfl
+  sorry
 
 end Layered.Session

@@ -5,8 +5,8 @@ import LeapRefinement.Image.WriterSource
 # The writer's input invariants from the environment's
 
 An environment whose declaration map has rows (`EnvRows`) and no flat part is a writer input of the
-fresh branch (`writerInputOK_of_rows`): every looked-up declaration sits at its own key. Arenas in
-memory have no image cache, so any family covers them (`arenaFamilies_of_mem`).
+fresh branch (`writerInputOK_of_rows`): every looked-up declaration sits at its own key. A base
+without a flat part has no image cache, so any family covers it (`provAt_of_none`).
 -/
 
 set_option autoImplicit false
@@ -20,22 +20,8 @@ theorem writerInputOK_of_rows {input : parse.Input} {rows : U32 → Option env.D
   sorry
 
 /-- A base without a flat part reads through no cache: it is in every family. -/
-theorem provAt_of_none {D T : Type} (dec : storage.Decoder D T) (image : alloc.sync.Arc flat.Image) (len : Usize)
-    {b : storage.Base T} (h : b.flat = none) : Leap.Image.ProvAt dec image len b := by
+theorem provAt_of_none {T : Type} (inst : storage.PageRecord T) (image : alloc.sync.Arc flat.Image) (len : Usize)
+    {b : storage.Base T} (h : b.flat = none) : Leap.Image.ProvAt inst image len b := by
   sorry
-
-/-- The decoder of a family no cache belongs to. -/
-def failingDecoder (T : Type) : storage.Decoder Unit T :=
-  ⟨fun _ _ => Result.fail .panic, fun _ => Result.fail .panic⟩
-
-/-- An image with no records and no sections. -/
-def emptyImage : alloc.sync.Arc flat.Image := ⟨0#usize, alloc.vec.Vec.new flat.Data⟩
-
-def arenaFamilies_of_mem {input : parse.Input} (hn : TermStoreWF input.t.scope)
-    (hk : ArenaWF input.env.name_keys) (hs : ArenaWF input.env.names) :
-    Leap.Image.ArenaFamilies input :=
-  ⟨Unit, failingDecoder _, emptyImage, 0#usize, provAt_of_none _ _ _ hn.unpacked,
-   Unit, failingDecoder _, emptyImage, 0#usize, provAt_of_none _ _ _ hk.unpacked,
-   Unit, failingDecoder _, emptyImage, 0#usize, provAt_of_none _ _ _ hs.unpacked⟩
 
 end Layered.Check

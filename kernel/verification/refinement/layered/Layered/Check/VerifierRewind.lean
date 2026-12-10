@@ -1,7 +1,7 @@
 import Layered.Check.TermsPrivExt
 import Layered.Check.Transaction
 
-/-! A rewind to the verifier's checkpoint truncates the tails of all three arenas. -/
+/-! A rewind to the verifier's checkpoint truncates the tails of the term arenas and the levels. -/
 
 set_option autoImplicit false
 
@@ -33,32 +33,15 @@ private theorem drain_keeps_base {α : Type} {a b : verified_arena.Arena α} {n 
   cases Result.ok_injective call
   exact ⟨rfl, rfl⟩
 
-private theorem storage_rewind_keeps_base {s post : scope_backend.Storage} {n : Usize}
-    (nb : s.nodes.base.len.val ≤ n.val) (mb : s.«meta».base.len.val ≤ n.val)
-    (call : scope_backend.Storage.rewind s n = Result.ok (true, post)) :
-    KeepsBase s.nodes post.nodes ∧ KeepsBase s.«meta» post.«meta» := by
-  sorry
-
-/-- At or above each arena's base length rewind preserves the base and privacy of that arena. -/
-theorem terms_rewind_keeps_bases {t out : term.Terms} {mark : Usize × Usize}
-    (hn : t.scope.base.len.val ≤ mark.1.val) (hm : t.scope.«meta».base.len.val ≤ mark.1.val)
-    (hl : t.u.levels.base.len.val ≤ mark.2.val) (call : term.Terms.rewind t mark = Result.ok out) :
-    out.scope.base = t.scope.base ∧ out.scope.private = t.scope.private ∧
-    out.scope.«meta».private = t.scope.«meta».private ∧
-    out.u.levels.base = t.u.levels.base ∧ out.u.levels.private = t.u.levels.private := by
-  sorry
-
-/-- Rewinding an extended verifier store to its entry checkpoint restores values and keeps every fork field. -/
-theorem verifier_rewind_frame (arc : ArcBaseGetMutLaw) {entry built out : term.Terms} {mark : Usize × Usize}
+/-- Rewinding an extended verifier store to its entry checkpoint restores the entry's cells and keeps
+every fork field. -/
+theorem verifier_rewind_frame (arc : ArcBaseGetMutLaw) {entry built out : term.Terms} {cp : term.TermsCheckpoint}
     (store : StoreOK entry.u.levels entry.scope) (levels : LevelArenaWF entry.u.levels)
-    (checkpoint : term.Terms.checkpoint entry = Result.ok mark) (ext : TermsPrivExt entry built)
-    (call : term.Terms.rewind built mark = Result.ok out) :
+    (checkpoint : term.Terms.checkpoint entry = Result.ok cp) (ext : TermsPrivExt entry built)
+    (call : term.Terms.rewind built cp = Result.ok out) :
     StoreOK out.u.levels out.scope ∧ LevelArenaWF out.u.levels ∧ InstOK out ∧
-    arenaVals out.scope = arenaVals entry.scope ∧
     TermArenasEq out.scope entry.scope ∧ arenaVals out.u.levels = arenaVals entry.u.levels ∧
-    out.scope.base = entry.scope.base ∧ out.scope.private = entry.scope.private ∧
-    out.scope.«meta».private = entry.scope.«meta».private ∧
-    out.u.levels.base = entry.u.levels.base ∧ out.u.levels.private = entry.u.levels.private := by
+    StorageForkKeep entry.scope out.scope ∧ ArenaForkKeep entry.u.levels out.u.levels := by
   sorry
 
 end Layered.Check
