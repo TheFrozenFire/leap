@@ -176,7 +176,37 @@ private theorem raw_child_lt {s : scope_backend.Storage} (hw : ArenaWF s.packed)
 theorem packedChildrenIn_of_cell {L : verified_arena.Arena level_ast.Univ} {s : scope_backend.Storage}
     (hok : TermStoreOK L s) {i : Nat} {p : scope_backend.PackedNode} (h : arenaCell s.packed i = some p) :
     PackedChildrenIn (termLen s) p := by
-  sorry
+  have hi : i < termLen s := ArenaWF.some_lt hok.store.packed h
+  have hb := hok.store.packedBound
+  have hk32 : i < 2 ^ UScalarTy.U32.numBits := by
+    have : U32.max < 2 ^ UScalarTy.U32.numBits := by simp [U32.max, U32.numBits, UScalarTy.numBits]
+    have : termLen s = arenaLen s.packed := rfl
+    omega
+  have hval : (UScalar.ofNatCore i hk32 : U32).val = i := UScalar.ofNatCore_val_eq hk32
+  obtain ⟨raw, hraw⟩ := hok.decodes (UScalar.ofNatCore i hk32) (by rw [hval]; exact hi)
+  generalize hE : (UScalar.ofNatCore i hk32 : U32) = e at hraw
+  have he : e.val = i := by rw [← hE]; exact hval
+  have hw := hok.store.packed
+  have hcell := h
+  refine ⟨fun hk => ?_, fun hk => ?_, fun hk => ?_, fun hk => ?_, fun hk => ?_⟩
+  all_goals
+    cases hraw with
+    | app hn hf ha =>
+      simp only [termCell, he, hcell, hk, Option.bind_eq_bind, Option.bind_some, Option.some.injEq, reduceCtorEq, expr_ast.Node.App.injEq, expr_ast.Node.Lam.injEq, expr_ast.Node.Pi.injEq, expr_ast.Node.Let.injEq, expr_ast.Node.Proj.injEq, Option.bind_eq_some_iff, and_false, false_and, exists_false, exists_const] at hn
+      all_goals (obtain ⟨rfl, rfl⟩ := hn; exact ⟨raw_child_lt hw hf, raw_child_lt hw ha⟩)
+    | lam hn hf ha =>
+      simp only [termCell, he, hcell, hk, Option.bind_eq_bind, Option.bind_some, Option.some.injEq, reduceCtorEq, expr_ast.Node.App.injEq, expr_ast.Node.Lam.injEq, expr_ast.Node.Pi.injEq, expr_ast.Node.Let.injEq, expr_ast.Node.Proj.injEq, Option.bind_eq_some_iff, and_false, false_and, exists_false, exists_const] at hn
+      all_goals (obtain ⟨rfl, rfl⟩ := hn; exact ⟨raw_child_lt hw hf, raw_child_lt hw ha⟩)
+    | pi hn hf ha =>
+      simp only [termCell, he, hcell, hk, Option.bind_eq_bind, Option.bind_some, Option.some.injEq, reduceCtorEq, expr_ast.Node.App.injEq, expr_ast.Node.Lam.injEq, expr_ast.Node.Pi.injEq, expr_ast.Node.Let.injEq, expr_ast.Node.Proj.injEq, Option.bind_eq_some_iff, and_false, false_and, exists_false, exists_const] at hn
+      all_goals (obtain ⟨rfl, rfl⟩ := hn; exact ⟨raw_child_lt hw hf, raw_child_lt hw ha⟩)
+    | letE hn ht _ _ =>
+      simp only [termCell, he, hcell, hk, Option.bind_eq_bind, Option.bind_some, Option.some.injEq, reduceCtorEq, expr_ast.Node.App.injEq, expr_ast.Node.Lam.injEq, expr_ast.Node.Pi.injEq, expr_ast.Node.Let.injEq, expr_ast.Node.Proj.injEq, Option.bind_eq_some_iff, and_false, false_and, exists_false, exists_const] at hn
+      all_goals (obtain ⟨_, _, _, _, _, _, rfl, _⟩ := hn; exact raw_child_lt hw ht)
+    | proj hn hs =>
+      simp only [termCell, he, hcell, hk, Option.bind_eq_bind, Option.bind_some, Option.some.injEq, reduceCtorEq, expr_ast.Node.App.injEq, expr_ast.Node.Lam.injEq, expr_ast.Node.Pi.injEq, expr_ast.Node.Let.injEq, expr_ast.Node.Proj.injEq, Option.bind_eq_some_iff, and_false, false_and, exists_false, exists_const] at hn
+      all_goals (obtain ⟨_, _, _, _, _, _, _, _, rfl⟩ := hn; exact raw_child_lt hw hs)
+    | _ => (rename_i hn; simp only [termCell, he, hcell, hk, Option.bind_eq_bind, Option.bind_some, Option.some.injEq, reduceCtorEq, expr_ast.Node.App.injEq, expr_ast.Node.Lam.injEq, expr_ast.Node.Pi.injEq, expr_ast.Node.Let.injEq, expr_ast.Node.Proj.injEq, Option.bind_eq_some_iff, and_false, false_and, exists_false, exists_const] at hn)
 
 /-- The evaluator-state half of the name-blind engine invariant, relative to the term store `t`. -/
 def EngineCore (t : term.Terms) (en : nbe.Engine) : Prop :=
@@ -329,7 +359,32 @@ theorem failure_error_fact (t : term.Terms) {e : error_ast.Error error.Diagnosti
 theorem view_packed_fact (t : term.Terms) {v : nbe.View} {e : U32} {p : scope_backend.PackedNode}
     (h : nbe.View.impl.packed v e = .ok p) (hv : KeepsPhys.keeps t v) (ht : TermsPhysOK t) :
     e.val < termLen t.scope ∧ KeepsPhys.keeps t p := by
-  sorry
+  obtain ⟨hvt, -, hpre, -⟩ := hv
+  have hwf := ht.store.terms.store.packed
+  have hcell : arenaCell t.scope.packed e.val = some p := by
+    unfold nbe.View.impl.packed at h
+    simp only [lift, bind_ok] at h
+    obtain ⟨o, ho, h⟩ := bind_eq_ok h
+    unfold core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice at ho
+    dsimp only at ho
+    unfold core.slice.index.Usize.get at ho
+    have ho' := (Result.ok_injective ho).symm
+    cases o with
+    | none =>
+      rw [hvt] at h
+      unfold scope_backend.Storage.packed_ref at h
+      simp only [lift, bind_ok] at h
+      have := arenaCell_of_index h
+      rwa [cast_usize_val] at this
+    | some q =>
+      cases Result.ok_injective h
+      rw [Slice.getElem?_Usize_eq, cast_usize_val] at ho'
+      rw [arenaCell_eq_vals hwf]
+      obtain ⟨rest, hrest⟩ := hpre
+      rw [← hrest, List.getElem?_append_left]
+      · exact ho'.symm
+      · exact (List.getElem?_eq_some_iff.mp ho'.symm).1
+  exact ⟨ArenaWF.some_lt hwf hcell, ⟨e.val, hcell⟩, packedChildrenIn_of_cell ht.store.terms hcell⟩
 
 /-- Every slot of a value vector holds term handles in range. -/
 @[reducible] def VecTermsIn (v : alloc.vec.Vec nbe.Slot) (sc : scope_backend.Storage) : Prop :=

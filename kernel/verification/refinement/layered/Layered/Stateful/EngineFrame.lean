@@ -152,7 +152,8 @@ open Leap.Refinement.Fixpoint
 
 theorem termLen_le_of_prefix {t t' : term.Terms} (hw : TermStoreWF t.scope) (hw' : TermStoreWF t'.scope)
     (hpre : TermsPrefix t t') : termLen t.scope ≤ termLen t'.scope := by
-  sorry
+  have := hpre.packed.length_le
+  rwa [arenaVals_length hw.packed, arenaVals_length hw'.packed] at this
 
 theorem DiagExprSourceIn.mono {de : nbe.diagnostic.DiagnosticExpr} {sc sc' : scope_backend.Storage}
     (h : DiagExprSourceIn de sc) (hle : termLen sc ≤ termLen sc') : DiagExprSourceIn de sc' := by
@@ -780,20 +781,17 @@ theorem storePhysOK_default {st : nbe.Store}
     (store_default_spec hcall).1.locals
 
 private theorem arenaLen_le_of_prefix_ef {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α}
-    (hwa : InMemoryArenaWF a) (hwb : InMemoryArenaWF b)
-    (hp : a.base.values.val ++ a.tail.val <+: b.base.values.val ++ b.tail.val) :
+    (hwa : ArenaWF a) (hwb : ArenaWF b) (hp : arenaVals a <+: arenaVals b) :
     arenaLen a ≤ arenaLen b := by
   have := hp.length_le
-  simp only [List.length_append] at this
-  simp only [arenaLen, hwa.baseLen, hwb.baseLen]
-  omega
+  rwa [arenaVals_length hwa, arenaVals_length hwb] at this
 
 /-- `StoreTermsIn` is preserved when the term store grows (name-blind monotonicity). -/
 theorem storeTermsIn_mono {st : nbe.Store} {t₀ t : term.Terms}
     (hw₀ : TermStoreWF t₀.scope) (hw : TermStoreWF t.scope)
     (hs : StoreTermsIn st t₀.scope) (ht : TermsPrefix t₀ t) :
-    StoreTermsIn st t.scope := by
-  sorry
+    StoreTermsIn st t.scope :=
+  hs.mono (arenaLen_le_of_prefix_ef hw₀.packed hw.packed ht.packed)
 
 /-- `StorePhysOK` is preserved when the term store and `names` grow. -/
 theorem storePhysOK_mono {st : nbe.Store} {t₀ t : term.Terms} {e₀ e : env.Environment}
@@ -802,7 +800,17 @@ theorem storePhysOK_mono {st : nbe.Store} {t₀ t : term.Terms} {e₀ e : env.En
     (hs : StorePhysOK st t₀.scope e₀.names)
     (ht : TermsPrefix t₀ t) (hn : NamesPrefix e₀ e) :
     StorePhysOK st t.scope e.names := by
-  sorry
+  have hle := arenaLen_le_of_prefix_ef hnw₀ hnw hn.1
+  refine ⟨storeTermsIn_mono hw₀ hw hs.termsIn ht, ⟨fun i u hu => ?_, fun i slot hi => ?_⟩⟩
+  · have h := hs.names.lvlNames i u hu
+    cases u <;> simp only [UnivNamesIn] at h ⊢ <;> omega
+  · have h := hs.names.valNames i slot hi
+    generalize slot.val = v at h ⊢
+    cases v
+    all_goals first
+      | trivial
+      | (rename_i hd _
+         cases hd <;> (try dsimp only at h ⊢) <;> first | trivial | omega)
 
 /-- `Store::clear` resets all value and level arenas to empty/sentinel slots, establishing `StorePhysOK`. -/
 theorem storePhysOK_clear {st st' : nbe.Store}
@@ -948,12 +956,33 @@ private theorem engine_new_fields {t : term.Terms} {frozen : Option term.Frozen}
     cases Result.ok_injective hs7
     exact ⟨by first | rfl | simp [alloc.vec.Vec.deref], by first | rfl | simp [alloc.vec.Vec.deref]⟩
 
+/-- A well-formed arena's materialized base values are a prefix of its cells: all of them in memory,
+none over a mapped base. -/
+private theorem base_values_prefix {α : Type} [Leap.EndStatement.ArenaRecord α] {a : verified_arena.Arena α}
+    (h : ArenaWF a) : a.base.values.val <+: arenaVals a := by
+  cases hf : a.base.flat with
+  | some fl => rw [(h.base.flatOK fl hf).2.2.2.1]; exact List.nil_prefix
+  | none =>
+    rw [arenaVals_of_inMemory (InMemoryArenaWF.of_wf h hf)]
+    exact List.prefix_append _ _
+
 /-- A frozen base of a prefix store holds a prefix of the store's packed and extra arenas. -/
-private theorem frozen_prefix {t₀ t : term.Terms} {fz : term.Frozen}
+private theorem frozen_prefix {t₀ t : term.Terms} {fz : term.Frozen} (hw₀ : TermStoreWF t₀.scope)
     (hpre : TermsPrefix t₀ t) (hfz : term.Terms.frozen t₀ = .ok fz) :
     (alloc.sync.Arc.deref fz.packed).values.val <+: arenaVals t.scope.packed ∧
     (alloc.sync.Arc.deref fz.extra).values.val <+: arenaVals t.scope.extra := by
-  sorry
+  unfold term.Terms.frozen scope_backend.Storage.frozen_bases at hfz
+  obtain ⟨⟨a, a1⟩, hab, hfz⟩ := bind_eq_ok hfz
+  cases Result.ok_injective hfz
+  obtain ⟨a', ha, hab⟩ := bind_eq_ok hab
+  obtain ⟨a1', ha1, hab⟩ := bind_eq_ok hab
+  cases Result.ok_injective hab
+  unfold verified_arena.Arena.shared_base at ha ha1
+  obtain ⟨_, _, ha⟩ := bind_eq_ok ha
+  obtain ⟨_, _, ha1⟩ := bind_eq_ok ha1
+  cases Result.ok_injective ha
+  cases Result.ok_injective ha1
+  exact ⟨(base_values_prefix hw₀.packed).trans hpre.packed, (base_values_prefix hw₀.extra).trans hpre.extra⟩
 
 /-- Name-blind `Engine::new`: establishes `EngineTermsPhysOK` from `TermsPhysOK` and `StoreTermsIn`
 alone (zero `TermNamesIn` premise). -/
@@ -962,7 +991,8 @@ theorem engine_new_terms_phys_ok {t : term.Terms}
     {ev : env.Environment} {ctx : synthetic.Context} {st : nbe.Store}
     {params : alloc.vec.Vec U32} {u p : Bool} {en : nbe.Engine}
     (ht : TermsPhysOK t) (hst : StoreTermsIn st t.scope)
-    (hfz : ∀ fz, frozen = some fz → ∃ t₀, TermsPrefix t₀ t ∧ term.Terms.frozen t₀ = .ok fz)
+    (hfz : ∀ fz, frozen = some fz →
+      ∃ t₀, TermStoreWF t₀.scope ∧ TermsPrefix t₀ t ∧ term.Terms.frozen t₀ = .ok fz)
     (hcall : nbe.Engine.new t frozen ev ctx st params u p = .ok en) :
     EngineTermsPhysOK en := by
   obtain ⟨ht', -, -, -, hv, -, hlo, hl, hf, -, hnone, hsome⟩ := engine_new_fields hcall
@@ -978,8 +1008,8 @@ theorem engine_new_terms_phys_ok {t : term.Terms}
       rw [h1, h2]; exact ⟨List.nil_prefix, List.nil_prefix⟩
     | some fz =>
       obtain ⟨h1, h2⟩ := hsome fz hfr
-      obtain ⟨t₀, hpre, hfz'⟩ := hfz fz hfr
-      rw [h1, h2]; exact frozen_prefix hpre hfz'
+      obtain ⟨t₀, hw₀, hpre, hfz'⟩ := hfz fz hfr
+      rw [h1, h2]; exact frozen_prefix hw₀ hpre hfz'
   · rw [hf] at hfo; cases hfo
 
 /-- A live context resolves the builtin names through the name table, inside the names arena. -/
@@ -987,7 +1017,52 @@ private theorem live_known_names {ev : env.Environment} {k : nbe.Known} (hk : Na
     (h : nbe.Known.resolved synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32 ev =
       .ok k) :
     KnownNamesIn k ev.names := by
-  sorry
+  have hcall : ∀ text o, synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call ev text =
+      .ok o → ∀ n, o = some n → n.val < arenaLen ev.names := by
+    intro text o hc n hn
+    subst hn
+    unfold synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call at hc
+    obtain ⟨m, hm, hc⟩ := bind_eq_ok hc
+    unfold env.Environment.impl.name_map at hm
+    cases Result.ok_injective hm
+    obtain ⟨o', ho', hc⟩ := bind_eq_ok hc
+    cases Result.ok_injective hc
+    have hget : nameGet ev text = .ok (some n) := by
+      unfold nameGet
+      exact ho'
+    exact ArenaWF.some_lt hk.tables.1 (hk.tables.2.2.2.2.2.1 text n hget)
+  unfold nbe.Known.resolved at h
+  obtain ⟨o1, h1, h⟩ := bind_eq_ok h
+  obtain ⟨o2, h2, h⟩ := bind_eq_ok h
+  obtain ⟨o3, h3, h⟩ := bind_eq_ok h
+  obtain ⟨o4, h4, h⟩ := bind_eq_ok h
+  obtain ⟨o5, h5, h⟩ := bind_eq_ok h
+  obtain ⟨o6, h6, h⟩ := bind_eq_ok h
+  obtain ⟨o7, h7, h⟩ := bind_eq_ok h
+  obtain ⟨o8, h8, h⟩ := bind_eq_ok h
+  obtain ⟨o9, h9, h⟩ := bind_eq_ok h
+  obtain ⟨o10, h10, h⟩ := bind_eq_ok h
+  obtain ⟨o11, h11, h⟩ := bind_eq_ok h
+  obtain ⟨o12, h12, h⟩ := bind_eq_ok h
+  obtain ⟨o13, h13, h⟩ := bind_eq_ok h
+  obtain ⟨o14, h14, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  have f1 := hcall _ _ h1
+  have f2 := hcall _ _ h2
+  have f3 := hcall _ _ h3
+  have f4 := hcall _ _ h4
+  have f5 := hcall _ _ h5
+  have f6 := hcall _ _ h6
+  have f7 := hcall _ _ h7
+  have f8 := hcall _ _ h8
+  have f9 := hcall _ _ h9
+  have f10 := hcall _ _ h10
+  have f11 := hcall _ _ h11
+  have f12 := hcall _ _ h12
+  have f13 := hcall _ _ h13
+  have f14 := hcall _ _ h14
+  unfold KnownNamesIn
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> assumption
 
 /-- `Engine::new` establishes `EnginePhysOK` on both main-thread inputs (`base_len = 0`) and
 worker forks (`base_len > 0`) whenever the input terms, environment, context, store, and
@@ -1001,7 +1076,8 @@ theorem engine_new_phys_ok {rows : U32 → Option env.Decl}
     (hkeys : NameKeysOK ev) (hctx : ContextNamesIn ctx ev.names)
     (hst : StorePhysOK st t.scope ev.names)
     (hparams : ∀ x ∈ params.val, x.val < arenaLen ev.names)
-    (hfz : ∀ fz, frozen = some fz → ∃ t₀, TermsPrefix t₀ t ∧ term.Terms.frozen t₀ = .ok fz)
+    (hfz : ∀ fz, frozen = some fz →
+      ∃ t₀, TermStoreWF t₀.scope ∧ TermsPrefix t₀ t ∧ term.Terms.frozen t₀ = .ok fz)
     (hcall : nbe.Engine.new t frozen ev ctx st params u p = .ok en) :
     EnginePhysOK rows en := by
   obtain ⟨ht', he', hc', hpar, hv, hu, hlo, -, hf, hkn, -, -⟩ := engine_new_fields hcall

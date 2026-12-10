@@ -241,7 +241,84 @@ theorem free_variable_store_ok {L : verified_arena.Arena level_ast.Univ}
     {s s' : scope_backend.Storage} {var i : U32} (hok : StoreOK L s)
     (h : scope_backend.Storage.free_variable s var = ok (some i, s')) :
     StoreOK L s' ∧ TermArenasExtend s s' := by
-  sorry
+  obtain ⟨hterms, hx⟩ := free_variable_ok hok.terms h
+  obtain ⟨-, -, ⟨old, hold, hsame⟩, hnew⟩ := free_variable_spec hok.terms.store h
+  have hcellNew : termCell s' i.val = some (.Free var) := by
+    cases old <;> simp only [NodeSame] at hsame
+    subst hsame; exact hold
+  unfold scope_backend.Storage.free_variable at h
+  obtain ⟨o, ho, h⟩ := bind_eq_ok h
+  obtain ⟨sm, hsm, h⟩ := bind_eq_ok h
+  cases sm with
+  | inr p =>
+    have hp : p.2 = s := by
+      cases o with
+      | none => cases Result.ok_injective hsm
+      | some idx =>
+        simp only [lift, bind_ok] at hsm
+        obtain ⟨o1, _, hsm⟩ := bind_eq_ok hsm
+        obtain ⟨s1, hs1, hsm⟩ := bind_eq_ok hsm
+        cases o1 with
+        | none => cases Result.ok_injective hs1; cases Result.ok_injective hsm
+        | some pk =>
+          obtain ⟨b, -, hs1⟩ := bind_eq_ok hs1
+          obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
+          rcases ite_ok hs2 with ⟨-, hs2⟩ | ⟨-, hs2⟩
+          · rcases ite_ok hs2 with ⟨-, hs2⟩ | ⟨-, hs2⟩
+            · cases Result.ok_injective hs2; cases Result.ok_injective hs1
+              cases Result.ok_injective hsm; rfl
+            · cases Result.ok_injective hs2; cases Result.ok_injective hs1
+              cases Result.ok_injective hsm
+          · cases Result.ok_injective hs2; cases Result.ok_injective hs1
+            cases Result.ok_injective hsm
+    have hs' : s' = p.2 := by cases Result.ok_injective h; rfl
+    rw [hs', hp]
+    exact ⟨hok, TermArenasExtend.refl _⟩
+  | inl _ =>
+    -- On a miss no cell holds `Free var`.
+    have hnone : ∀ e : U32, termCell s e.val ≠ some (.Free var) := by
+      intro e he
+      obtain ⟨k, hk, hl⟩ := hok.freeNames.complete e var he
+      have hoe := cache_get_eq ho k hk
+      rw [hl] at hoe
+      subst hoe
+      obtain ⟨p, hp, hpk, hpa⟩ := packed_of_free_cell he
+      simp only [lift, bind_ok] at hsm
+      obtain ⟨o1, ho1, hsm⟩ := bind_eq_ok hsm
+      have ho1' := (arenaCell_of_try_get ho1).symm
+      rw [cast_usize_val, hp] at ho1'
+      subst ho1'
+      obtain ⟨s1, hs1, hsm⟩ := bind_eq_ok hsm
+      obtain ⟨b, hb, hs1⟩ := bind_eq_ok hs1
+      rw [hpk] at hb
+      cases packedKind_eq_self hb
+      obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
+      simp only [↓reduceIte, hpa] at hs2
+      cases Result.ok_injective hs2
+      cases Result.ok_injective hs1
+      cases Result.ok_injective hsm
+    obtain ⟨hc, hsub, habs, hblk, hval⟩ := free_variable_miss h
+    refine ⟨⟨hterms, ⟨?_, ?_⟩, hok.abstracts.mono hx habs, hok.substs.mono hx hsub,
+      hok.blocks.mono hx hblk hval, hok.values.mono hx hval⟩, hx⟩
+    · intro v idx hh
+      rcases cache_insert_has hc hh with ⟨rfl, _, _, rfl⟩ | hold
+      · exact hcellNew
+      · exact hx.cells _ _ (hok.freeNames.sound v idx hold)
+    · intro e v he
+      by_cases hlt : e.val < termLen s
+      · obtain ⟨raw, hr⟩ := hok.terms.decodes e hlt
+        obtain ⟨n, hn⟩ := cell_of_denotes hr
+        rw [hx.cells _ _ hn] at he
+        cases he
+        apply cache_insert_other hc _ (hok.freeNames.complete e v hn)
+        rintro ⟨rfl, _, _⟩
+        exact hnone e hn
+      · have hei : e = i := UScalar.eq_of_val_eq
+          (hnew e.val (by omega) (termCell_some_lt hterms.store.packed he))
+        subst hei
+        rw [hcellNew] at he
+        cases he
+        exact cache_insert_self hc
 
 theorem storage_node_store_ok {L : verified_arena.Arena level_ast.Univ}
     {s s' : scope_backend.Storage} {node : expr_ast.Node}
