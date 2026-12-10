@@ -56,7 +56,10 @@ theorem OuterOKIn.toOuter {rows : U32 → Option env.Decl} {en : nbe.Engine} (h 
 
 theorem OuterOKIn.world {A : Bool} {rows : U32 → Option env.Decl} {en : nbe.Engine} (h : OuterOKIn A rows en) :
     WorldMatches (worldIn A en) en := by
-  sorry
+  cases A
+  · exact engineWorld_matches_with_authorization h.store h.levels h.nodes h.declMeta h.env h.known
+      (fun _ => False) (fun _ h => h.elim)
+  · exact OuterOK.world h.toOuter
 
 /-- An engine call keeps the engine's world under a mode, and what it needs to match the engine. -/
 theorem OuterOKIn.of_post {A : Bool} {rows : U32 → Option env.Decl} {W : World} {G G' : Ghost} {Δ : Ctx}
@@ -68,7 +71,8 @@ theorem OuterOKIn.of_post {A : Bool} {rows : U32 → Option env.Decl} {W : World
     ⟨fun k x h => by rw [hp.samePacked] at h; rw [hp.sameT]; exact ho.nodes.1 k x h,
       fun k x h => by rw [hp.sameExtra] at h; rw [hp.sameT]; exact ho.nodes.2 k x h⟩
   refine ⟨⟨by rw [hp.sameT]; exact ho.store, by rw [hp.sameT]; exact ho.levels, by rw [hp.sameT]; exact ho.inst,
-    hnodes, by rw [hp.sameT, hp.sameEnv, hp.sameSynContext]; exact ho.env,
+    hnodes, by rw [hp.sameDeclMeta, hp.sameEnv]; exact ho.declMeta,
+    by rw [hp.sameT, hp.sameEnv, hp.sameSynContext]; exact ho.env,
     by rw [hp.sameEnv, hp.sameSynContext, hp.sameKnown]; exact ho.known, ?_⟩, worldIn_congr A hW⟩
   cases A
   · trivial
@@ -206,7 +210,7 @@ theorem _root_.Layered.Nbe.Physical.Inv.term_stepIn {A : Bool} (hF : A = true �
       exact mono (hold n ⟨⟨op, s, hn', hop⟩,
         ((hF rfl) en.t t' en.env en.context rows n ho.store ho.levels ho.env hxN hxL).mp hm⟩)
   have ho' : OuterOKIn A rows { en with t := t', locals := lv, local_binders := lb } :=
-    ⟨hok, hlw, hinst, ho.nodes.extend hxN, ho.env.grow hxN ho.levels.mem hlw.mem hxL, ho.known, hnat⟩
+    ⟨hok, hlw, hinst, ho.nodes.extend hxN, ho.declMeta, ho.env.grow hxN ho.levels.mem hlw.mem hxL, ho.known, hnat⟩
   exact ⟨Inv.with_terms_locals hinv hxw (fun n op h => by rwa [worldIn_natOp_step] at h) ho'.world hlv,
     ho', hxw⟩
 

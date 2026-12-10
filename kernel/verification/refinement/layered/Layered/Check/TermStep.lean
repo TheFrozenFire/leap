@@ -5,6 +5,7 @@ import Layered.Check.EnvOKSteps
 import Layered.Check.WorldPrefix
 import Layered.Nbe.Physical.WorldTransport
 import Layered.Stateful.Reframe
+import Layered.Check.WorldMatches
 
 /-!
 # The Engine Invariant across Term Store Writes
@@ -38,7 +39,7 @@ structure OuterOK (rows : U32 → Option env.Decl) (en : nbe.Engine) : Prop wher
 
 theorem OuterOK.world {rows : U32 → Option env.Decl} {en : nbe.Engine} (h : OuterOK rows en) :
     WorldMatches (engineWorld en) en := by
-  sorry
+  exact engineWorld_matches h.store h.levels h.nodes h.declMeta h.env h.known h.nat
 
 /-- The world of an engine reads only its terms, environment, context and known constants. -/
 theorem engineWorld_congr {en en' : nbe.Engine} (ht : en'.t = en.t) (henv : en'.env = en.env)
@@ -76,7 +77,8 @@ theorem OuterOK.of_post {rows : U32 → Option env.Decl} {W : World} {G G' : Gho
     ⟨fun k x h => by rw [hp.samePacked] at h; rw [hp.sameT]; exact ho.nodes.1 k x h,
       fun k x h => by rw [hp.sameExtra] at h; rw [hp.sameT]; exact ho.nodes.2 k x h⟩
   refine ⟨⟨by rw [hp.sameT]; exact ho.store, by rw [hp.sameT]; exact ho.levels, by rw [hp.sameT]; exact ho.inst,
-    hnodes, by rw [hp.sameT, hp.sameEnv, hp.sameSynContext]; exact ho.env,
+    hnodes, by rw [hp.sameDeclMeta, hp.sameEnv]; exact ho.declMeta,
+    by rw [hp.sameT, hp.sameEnv, hp.sameSynContext]; exact ho.env,
     by rw [hp.sameEnv, hp.sameSynContext, hp.sameKnown]; exact ho.known, by rw [hW]; exact ho.nat⟩, hW⟩
 
 /-- `Terms::node` writes only the term scope. -/
