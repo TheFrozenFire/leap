@@ -346,7 +346,33 @@ theorem install_rules_loop_trackP {P : parse.Input → Prop} (hP : TrackPred P) 
     inductive.install_rules_loop iter inp = Result.ok out → P inp →
     (∀ d ∈ iter.slice.val.drop iter.i, ∃ x, lookupDeclInMap inp.env.decls d.name = Result.ok (some x)) →
     P out := by
-  sorry
+  partial_induct inductive.install_rules_loop
+  intro loop ih iter inp out h T hp
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  unfold core.slice.iter.IteratorSliceIter.next at hnext
+  split at hnext
+  next hlt =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+    have hlt' : iter.i < iter.slice.val.length := by simpa [Slice.len] using hlt
+    have hdrop : iter.slice.val.drop iter.i = iter.slice.val[iter.i] :: iter.slice.val.drop (iter.i + 1) :=
+      (List.cons_getElem_drop_succ (h := hlt')).symm
+    obtain ⟨d1, hd1, h⟩ := bind_eq_ok h
+    have := decl_clone_eq hd1
+    subst this
+    obtain ⟨inp1, hrep, h⟩ := bind_eq_ok h
+    have T' := hP.keep T fun cap Tc => Tc.replace (hp _ (by rw [hdrop]; exact List.mem_cons_self)) hrep
+    unfold inductive.replace at hrep
+    simp only [lift, alloc.sync.Arc.new, bind_ok] at hrep
+    obtain ⟨e, hpu, hrep⟩ := bind_eq_ok hrep
+    cases Result.ok_injective hrep
+    refine ih _ _ _ h T' fun d hd => ?_
+    obtain ⟨cap, Tc⟩ := hP.tracked T
+    obtain ⟨_rows0, _rows, _hr0, hrw, _S⟩ := Tc.track
+    exact env_put_present hrw hpu (hp d (by rw [hdrop]; exact List.mem_cons_of_mem _ hd))
+  next =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+    cases Result.ok_injective h
+    exact T
 
 theorem spellingStrings_head {K : String} (hK : K ∈ spellingStrings) :
     ((toStr K).val.map (·.val)).head? ≠ some 117 := by

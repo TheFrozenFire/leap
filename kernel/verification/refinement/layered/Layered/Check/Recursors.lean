@@ -363,7 +363,13 @@ theorem constant_post {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {n i : U32} {us :
     (h : term.Terms.constant en.t n us = Result.ok (i, t')) :
     QuotePost rows G Δ en { en with t := t' } G ∧
       RawTermDenotes (termCell t'.scope) i (.const n us.val) := by
-  sorry
+  unfold term.Terms.constant at h
+  obtain ⟨ua, hua, h⟩ := bind_eq_ok h
+  obtain ⟨hinv', ho', hX, hxN, hxL, hr⟩ :=
+    hinv.node_step hF ho (n := .Const n ua) (r := .const n (UniverseArgs.toList ua)) rfl h
+  rw [universe_args_toList hua] at hr
+  exact ⟨QuotePost.of_terms hinv' ho' hxN hxL hX, hr⟩
+
 
 /-! ### Instantiating parameters and opening indices -/
 

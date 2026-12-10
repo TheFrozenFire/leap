@@ -125,8 +125,8 @@ theorem slice_next_total {α : Type} (it : core.slice.iter.Iter α) :
   unfold core.slice.iter.IteratorSliceIter.next
   split <;> exact ⟨_, rfl⟩
 
-/-- The literal check answers over an unpacked name map. -/
-theorem literal_has_occ_loop_total (names : Slice U32) {ev : env.Environment} (hun : ev.name_map.flat = none) :
+/-- The literal check answers when every name lookup returns. -/
+theorem literal_has_occ_loop_total (names : Slice U32) {ev : env.Environment} (hun : NameMapTotal ev) :
     ∀ (k : Nat) (iter : core.slice.iter.Iter Str), (sliceRest iter).length = k →
       ∃ b, inductive.literal_has_occ_loop names iter ev = Result.ok b := by
   intro k
@@ -153,7 +153,7 @@ theorem literal_has_occ_loop_total (names : Slice U32) {ev : env.Environment} (h
     | some t =>
       have hk1 : (sliceRest iter1).length = k := by rw [hrest, List.length_tail, hk]; rfl
       simp only [env.Environment.impl.name_map, bind_ok]
-      obtain ⟨o1, ho1⟩ := nameGet_total hun t
+      obtain ⟨o1, ho1⟩ := hun t
       rw [show storage.Map.get _ _ _ _ _ _ _ _ _ _ = Result.ok o1 from ho1, bind_ok]
       cases o1 with
       | none => exact ih iter1 hk1
@@ -166,7 +166,7 @@ theorem literal_has_occ_loop_total (names : Slice U32) {ev : env.Environment} (h
 
 /-- The literal check finds a literal name that resolves to one of the names. -/
 theorem literal_has_occ_true {ev : env.Environment} {lits : Slice Str} {names : Slice U32}
-    (hun : ev.name_map.flat = none)
+    (hun : NameMapTotal ev)
     (hmem : ∃ t ∈ lits.val, ∃ n, nameGet ev t = Result.ok (some n) ∧ n ∈ names.val) :
     inductive.literal_has_occ ev lits names = Result.ok true := by
   unfold inductive.literal_has_occ SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
@@ -186,7 +186,7 @@ theorem slot_changed_literal {k1 k3 : nbe.Known} {added : List U32} {E3names : N
     (hslot3 : ∀ (i : Nat) (text : Str) (m : U32), (knownTexts.map toStr)[i]? = some text →
       (knownOptions k3)[i]? = some (some m) → nameGet ev3 text = Result.ok (some m))
     (hget : ∀ K ∈ knownTexts, nameGet ev3 (toStr K) = nameGet ev (toStr K))
-    (hun : ev.name_map.flat = none) (hadded : ∀ n ∈ added, n ∈ names.val)
+    (hun : NameMapTotal ev) (hadded : ∀ n ∈ added, n ∈ names.val)
     (ht : (knownTexts.map toStr)[i]? = some text) (hlit : text ∈ lits.val)
     {o1 o3 : Option U32} (h1 : (knownOptions k1)[i]? = some o1) (h3 : (knownOptions k3)[i]? = some o3)
     (hne : o3 ≠ o1) : inductive.literal_has_occ ev lits names = Result.ok true := by
@@ -208,7 +208,7 @@ theorem stageGate_literal {k1 k3 : nbe.Known} {added : List U32} {E3names : Nat 
     (hslot3 : ∀ (i : Nat) (text : Str) (m : U32), (knownTexts.map toStr)[i]? = some text →
       (knownOptions k3)[i]? = some (some m) → nameGet ev3 text = Result.ok (some m))
     (hget : ∀ K ∈ knownTexts, nameGet ev3 (toStr K) = nameGet ev (toStr K))
-    (hun : ev.name_map.flat = none) (hadded : ∀ n ∈ added, n ∈ names.val) :
+    (hun : NameMapTotal ev) (hadded : ∀ n ∈ added, n ∈ names.val) :
     ((stageGate k1 k3).nat = true →
       inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = Result.ok true) ∧
     ((stageGate k1 k3).str = true →
