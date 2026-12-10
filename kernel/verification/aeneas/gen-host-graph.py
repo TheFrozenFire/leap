@@ -1533,17 +1533,72 @@ UNUSED = [lean for _, _, lean in UNUSED_TABLE] + [
     "limits.NEVER", "limits.DECLARING", "limits.CancelToken.Insts.CoreCloneClone.clone"]
 
 
+def rust_segments(path):
+    """A Rust item path's segments: split at the `::` outside `{…}`, `<…>` and `[…]`."""
+    out, depth, current, i = [], 0, "", 0
+    while i < len(path):
+        if depth == 0 and path.startswith("::", i):
+            out.append(current)
+            current, i = "", i + 2
+            continue
+        ch = path[i]
+        if ch in "{<[":
+            depth += 1
+        elif ch in "}]" or (ch == ">" and not current.endswith("-")):
+            depth -= 1
+        current += ch
+        i += 1
+    return out + [current]
+
+
+def segments_match(segments, pattern):
+    """Whether a path's segments are the pattern's, `{impl}` matching one impl or instance segment."""
+    return len(segments) == len(pattern) and all(
+        p == s or (p == "{impl}" and s[:1] in "{<") for s, p in zip(segments, pattern))
+
+
+def template_axioms(template):
+    """The external template's axioms with the Rust path in the documentation of their own declaration block."""
+    out = []
+    for block in template.split("\n/-- ")[1:]:
+        head, _, rest = block.partition("\n")
+        declared = re.search(r"^(\w+)\s+(\S+)", rest, re.M)
+        if head.startswith("[") and declared and declared[1] == "axiom":
+            out.append((rust_segments(head[1:].rstrip(":").rstrip("]")), declared[2]))
+    return out
+
+
+def unused_table_error(table, axioms):
+    """Why `table` does not match the translated axioms row for row, or None: each row's pattern names exactly one
+    axiom, the row's Lean name; and every axiom of a row's family (its pattern without a trailing `{impl}`, and below it)
+    is some row's."""
+    listed = {lean for _, _, lean in table}
+    for _, path, lean in table:
+        pattern = rust_segments(path)
+        named = [name for segments, name in axioms if segments_match(segments, pattern)]
+        if named != [lean]:
+            return f"the row {path} names {lean}, but the template translates {named} there"
+        base = pattern[:-1] if pattern[-1] == "{impl}" else pattern
+        for segments, name in axioms:
+            if segments_match(segments[:len(base)], base) and name not in listed:
+                return f"{name} translates {'::'.join(segments)}, under the unused {path}, but unused-opaque.tsv lacks it"
+    return None
+
+
 def check_unused_table():
-    """Every declaration the extraction's external template translates under an unused path is in the table: an
-    unused item's monomorphised instances are separate declarations, and each needs its own unreached check."""
-    template = (GEN / "FunsExternal_Template.lean").read_text()
-    declared = re.findall(r"^/-- \[([^\]]+)\][^\n]*\n(?:[^\n]*\n)*?axiom\s+(\S+)", template, re.M)
-    listed = {lean for _, _, lean in UNUSED_TABLE}
-    for _, path, _ in UNUSED_TABLE:
-        stem = path.removesuffix("::{impl}")
-        for rust, lean in declared:
-            if (rust == stem or rust.startswith(stem + "::")) and lean not in listed:
-                raise ValueError(f"{lean} translates {rust}, under the unused {stem}, but unused-opaque.tsv lacks it")
+    """The unused table against the external template, with its two controls: a family member the table lacks, and a
+    wrong Lean name on an impl row, are each refused."""
+    axioms = template_axioms((GEN / "FunsExternal_Template.lean").read_text())
+    error = unused_table_error(UNUSED_TABLE, axioms)
+    if error:
+        raise ValueError(error)
+    without_closure = [row for row in UNUSED_TABLE if row[2] != "ingest.blocksT0read_innerclosure"]
+    if "lacks it" not in (unused_table_error(without_closure, axioms) or ""):
+        raise ValueError("the unused table's check accepts a table without the block reader's instance")
+    renamed = [[k, p, "parse.Input.fast_line_other" if l == "parse.Input.fast_lines_block" else l]
+               for k, p, l in UNUSED_TABLE]
+    if "names parse.Input.fast_line_other" not in (unused_table_error(renamed, axioms) or ""):
+        raise ValueError("the unused table's check accepts a wrong Lean name on an impl row")
 
 
 def session_sources():
