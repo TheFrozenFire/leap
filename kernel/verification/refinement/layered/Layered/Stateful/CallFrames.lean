@@ -1581,6 +1581,49 @@ theorem env_commit_frame {ev ev' : env.Environment} {rows : U32 → Option env.D
   exact ⟨NameTablesOK.agree hk.tables hE hk.tables.1 hk.tables.2.1, hk.strParent, hk.numParent, hk.utf8,
     fun sp hsp n q hd hq => by rw [nameGet_agree hE]; exact hk.spelling sp hsp n q hd hq⟩
 
+/-- `Environment::rollback_transaction` (`env.rs`) keeps the representation: the ledgers' holders, the
+name arenas' leases and flat parts (frozen, then truncated), and the maps' flat parts. -/
+theorem env_rollback_backing {ev ev' : env.Environment} {n : Usize}
+    (h : env.Environment.rollback_transaction ev n = Result.ok ev') : EnvBackingKept ev ev' := by
+  unfold env.Environment.rollback_transaction at h
+  iterate 2 obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨⟨i, i1⟩, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  obtain ⟨⟨m, back⟩, hex, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  obtain ⟨rfl, hb⟩ := arc_exclusive_mut_eq hex
+  obtain ⟨m1, hm1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  iterate 2 obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨⟨i2, i3⟩, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  obtain ⟨⟨m2, back1⟩, hex1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  obtain ⟨rfl, hb1⟩ := arc_exclusive_mut_eq hex1
+  obtain ⟨m3, hm3, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨m4, hm4, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨⟨b2, a⟩, ha, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨⟨b3, a1⟩, ha1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨⟨b4, a2⟩, ha2, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨⟨b5, a3⟩, ha3, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  try dsimp only at h
+  cases Result.ok_injective h
+  obtain ⟨l1, f1⟩ := arena_freeze_backing ha
+  obtain ⟨l2, f2⟩ := arena_freeze_backing ha1
+  obtain ⟨l3, f3⟩ := arena_truncate_backing ha2
+  obtain ⟨l4, f4⟩ := arena_truncate_backing ha3
+  refine ⟨rfl, rfl, l3.trans l1, l4.trans l2, f3.trans f1, f4.trans f2, ?_, ?_, ?_, rfl, rfl, rfl⟩
+  · rw [hb1, Leap.Image.map_rollback_flat hm3]
+  · rw [Leap.Image.map_rollback_flat hm4]
+  · rw [hb, Leap.Image.map_rollback_flat hm1]
+
 /-- `ModuleViews::begin` (`parse/views.rs`) on idle views opens one more frame and records that no
 view is current. -/
 theorem viewsIdle_begin {s : parse.Input} {k : Nat} {mark : parse.views.ViewsMark}

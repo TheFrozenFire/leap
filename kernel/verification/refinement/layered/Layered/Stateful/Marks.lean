@@ -854,6 +854,16 @@ private theorem indexMap_begin_ok {P : U32 → Prop} {m m' : parse.IndexMap}
     obtain ⟨v, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
     cases Result.ok_injective h; exact hm
 
+private theorem pairwise_drop_last_mid {α : Type} {R : α → α → Prop} {L : List α} {x y z : α}
+    (h : (L ++ [x] ++ [y]).Pairwise R) (htrans : ∀ a, R a y → R a z) : (L ++ [z]).Pairwise R := by
+  rw [List.append_assoc, List.pairwise_append] at h
+  obtain ⟨hL, -, hLy⟩ := h
+  rw [List.pairwise_append]
+  refine ⟨hL, List.pairwise_singleton _ _, fun a ha b hb => ?_⟩
+  simp only [List.mem_singleton] at hb
+  subst hb
+  exact htrans a (hLy a ha y (by simp))
+
 /-- The caches `checkpoint_after_flush` keeps without reading the pool's readers or the fingerprints: the cached
 context, the verdict holders, the pooled stores' handles, literal admission and the constant flags. -/
 private theorem caches_checkpoint_fields {s s' : parse.Input} {g : RepGhost} {owner : Option U64}
@@ -1105,16 +1115,6 @@ theorem repMarks_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {rest
     | cons a rest' =>
       exact hm.outermostUndo m' (by rw [List.getLast?_cons_cons]; exact hlast)
 
-private theorem pairwise_drop_last_mid {α : Type} {R : α → α → Prop} {L : List α} {x y z : α}
-    (h : (L ++ [x] ++ [y]).Pairwise R) (htrans : ∀ a, R a y → R a z) : (L ++ [z]).Pairwise R := by
-  rw [List.append_assoc, List.pairwise_append] at h
-  obtain ⟨hL, -, hLy⟩ := h
-  rw [List.pairwise_append]
-  refine ⟨hL, List.pairwise_singleton _ _, fun a ha b hb => ?_⟩
-  simp only [List.mem_singleton] at hb
-  subst hb
-  exact htrans a (hLy a ha y (by simp))
-
 private theorem pairwise_snoc_dup {α : Type} {R : α → α → Prop} {L : List α} {x y : α}
     (h : (L ++ [x]).Pairwise R) (hrefl : R y y) (htrans : ∀ a, R a x → R a y) :
     (L ++ [y] ++ [y]).Pairwise R := by
@@ -1259,8 +1259,8 @@ theorem rep_phys_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {rest
       Unleased.of_backing hp.core.unleased hbk hTB, hp.core.depsTail⟩,
       hpsF hp.partialShape, heF _ _ hp.live⟩
   exact ⟨hphys, arenasExtend_of_prefix_wf hp.core hphys.core (Layered.Check.TermsPrefix.refl _)
-    ⟨by show arenaVals s1.env.names <+: arenaVals e.names; rw [hnames]; exact List.prefix_refl _,
-      by show arenaVals s1.env.name_keys <+: arenaVals e.name_keys; rw [hkeys]; exact List.prefix_refl _⟩⟩
+    ⟨by show arenaVals s1.env.names <+: arenaVals e.names; rw [hnames]; try exact List.prefix_refl _,
+      by show arenaVals s1.env.name_keys <+: arenaVals e.name_keys; rw [hkeys]; try exact List.prefix_refl _⟩⟩
 
 /-- `ModuleViews::commit` to a mark saved with no view current, while no view is current, keeps the
 local views, the current view and the closures. -/
@@ -1814,13 +1814,11 @@ private theorem query_loop0_failed {s : parse.Input} {ps : alloc.vec.Vec U32} {q
       · try dsimp only at hs1; exact .inr ⟨e, (Result.ok_injective hs1).symm⟩
     rcases hB with ⟨q1, rfl⟩ | ⟨e, rfl⟩
     · try dsimp only at h
-      trace_state
-      obtain ⟨⟨rf, sf⟩, hfl, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨⟨rf, sf⟩, hfl, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
       obtain ⟨⟨e, rfl⟩, rfl⟩ := flush_failed hfail hfl
-      trace_state
-      try simp only [Aeneas.Std.uncurry_apply_pair] at h
-      try dsimp only at h
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      try simp only [Aeneas.Std.uncurry_apply_pair] at run
+      try dsimp only at run
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
       exact ⟨⟨_, rfl⟩, rfl⟩
     · try dsimp only at h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)

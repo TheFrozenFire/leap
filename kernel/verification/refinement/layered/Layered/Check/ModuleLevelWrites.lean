@@ -411,7 +411,10 @@ theorem LevelWriteSteps.universe_store {before after : Encoder} (steps : LevelWr
     have writtenWF : LevelArenaWF written.input.t.u.levels := by rwa [writtenInput]
     have writtenMemo := fields.memo_sound memo
     have entry : UniverseRowOK written.input.t.u.levels source flag :=
-      ⟨arenaCell_some_lt writtenWF.mem writtenCell, fun closed =>
+      ⟨(by
+        by_contra hge
+        rw [writtenWF.mem.past _ (Nat.le_of_not_lt hge)] at writtenCell
+        cases writtenCell), fun closed =>
         levelFlag.closed writtenMemo earlier writtenCell (closed ▸ parameter)⟩
     exact ih writtenWF (writtenMemo.append index appended flags remembered) (earlier.append appended flags entry)
 
