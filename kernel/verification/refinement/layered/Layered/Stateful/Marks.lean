@@ -854,6 +854,126 @@ theorem rollback_env_restores_rows {s : parse.Input} {e' : env.Environment}
   exact ⟨hmk.phys.core.envRows.agree hA (Or.inl hcc), Layered.Session.NameKeysOK.agree hmk.phys.core.keys hA hwN hwK,
     hlen ▸ hmk.phys.core.envNames, hA.2.2.2.2.2.2.1, hA.2.2.2.2.2.2.2⟩
 
+private theorem vec_drain_from_spec {v v' : alloc.vec.Vec Usize} {n : Usize}
+    {iter : alloc.vec.drain.Drain Usize alloc.alloc.Global}
+    (h : alloc.vec.Vec.drain alloc.alloc.Global (core.ops.range.RangeFrom.Insts.CoreOpsRangeRangeBounds Usize)
+      v { start := n } = .ok (iter, v')) :
+    iter.remaining = v.val.drop n.val ∧ v'.val = v.val.take n.val := by
+  unfold alloc.vec.Vec.drain core.ops.range.RangeFrom.Insts.CoreOpsRangeRangeBounds
+    core.ops.range.RangeFrom.Insts.CoreOpsRangeRangeBounds.start_bound
+    core.ops.range.RangeFrom.Insts.CoreOpsRangeRangeBounds.end_bound at h
+  simp only [bind_ok] at h
+  split at h
+  · rename_i hle
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    refine ⟨by simp [alloc.vec.Vec.len], ?_⟩
+    simp [alloc.vec.Vec.from_val, alloc.vec.Vec.len]
+  · exact absurd h (by simp)
+
+private theorem rollback_loop_nil (nm : node_memo.NodeMemo Bool) (c : parse.transaction.Checkpoint) :
+    parse.transaction.Input.rollback_loop ⟨[]⟩ nm c = .ok nm := by
+  rw [parse.transaction.Input.rollback_loop.eq_def]
+  simp only [alloc.vec.drain.Drain.Insts.CoreIterTraitsIteratorIterator.next, StdModel.drainIterator,
+    StdModel.drainNext, bind_ok]
+  rfl
+
+private theorem rollback_loop_cons (x : Usize) (xs : List Usize) (nm : node_memo.NodeMemo Bool)
+    (c : parse.transaction.Checkpoint) :
+    parse.transaction.Input.rollback_loop ⟨x :: xs⟩ nm c =
+      (if x < c.dependencies then do
+        let i1 ← node_memo.NodeMemo.impl.len core.marker.CopyBool Bool.Insts.CoreDefaultDefault nm
+        if x < i1 then do
+            let b ← node_memo.NodeMemo.get core.marker.CopyBool Bool.Insts.CoreDefaultDefault nm x
+            if b = true then do
+                let (_, nm1) ← node_memo.NodeMemo.replace core.marker.CopyBool Bool.Insts.CoreDefaultDefault nm x false
+                parse.transaction.Input.rollback_loop ⟨xs⟩ nm1 c
+              else parse.transaction.Input.rollback_loop ⟨xs⟩ nm c
+          else parse.transaction.Input.rollback_loop ⟨xs⟩ nm c
+      else parse.transaction.Input.rollback_loop ⟨xs⟩ nm c) := by
+  rw [parse.transaction.Input.rollback_loop.eq_def]
+  simp only [alloc.vec.drain.Drain.Insts.CoreIterTraitsIteratorIterator.next, StdModel.drainIterator,
+    StdModel.drainNext, bind_ok]
+  rfl
+
+private theorem rollback_loop_flags (c : parse.transaction.Checkpoint) :
+    ∀ (rem : List Usize) (nm nm' : node_memo.NodeMemo Bool),
+      parse.transaction.Input.rollback_loop ⟨rem⟩ nm c = .ok nm' →
+      nm'.len = nm.len ∧ ∀ j, (memoFlag nm' j = true ↔
+        memoFlag nm j = true ∧ ¬ (j < c.dependencies.val ∧ j < nm.len.val ∧ ∃ e ∈ rem, e.val = j)) := by
+  intro rem
+  induction rem with
+  | nil =>
+    intro nm nm' h
+    rw [rollback_loop_nil] at h
+    cases Result.ok_injective h
+    exact ⟨rfl, fun j => by simp⟩
+  | cons x xs ih =>
+    intro nm nm' h
+    rw [rollback_loop_cons] at h
+    have hmem : ∀ j, (∃ e ∈ x :: xs, e.val = j) ↔ x.val = j ∨ ∃ e ∈ xs, e.val = j := by
+      intro j; simp
+    split at h
+    · rename_i hxc
+      have hxcv : x.val < c.dependencies.val := by scalar_tac
+      obtain ⟨l, hl, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      simp only [node_memo.NodeMemo.impl.len] at hl
+      cases Result.ok_injective hl
+      split at h
+      · rename_i hxl
+        have hxlv : x.val < nm.len.val := by scalar_tac
+        obtain ⟨b, hb, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        have hbv := memo_get_flag hb
+        split at h
+        · rename_i hbt
+          obtain ⟨⟨old, nm1⟩, hrep, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+          obtain ⟨-, hlen1, hflag1⟩ := memo_replace_flag hrep
+          obtain ⟨hlenF, hF⟩ := ih _ _ h
+          refine ⟨hlenF.trans hlen1, fun j => ?_⟩
+          rw [hF j, hflag1 j, hmem, hlen1]
+          by_cases hj : j = x.val
+          · subst hj
+            simp [hxcv, hxlv]
+          · have hxj : x.val ≠ j := fun h => hj h.symm
+            simp [hj, hxj]
+        · rename_i hbf
+          obtain ⟨hlenF, hF⟩ := ih _ _ h
+          refine ⟨hlenF, fun j => ?_⟩
+          rw [hF j, hmem]
+          by_cases hj : j = x.val
+          · subst hj
+            have hf : memoFlag nm x.val = false := by rw [← hbv]; simpa using hbf
+            simp [hf]
+          · have hxj : x.val ≠ j := fun h => hj h.symm
+            simp [hxj]
+      · rename_i hxl
+        have hxlv : nm.len.val ≤ x.val := by scalar_tac
+        obtain ⟨hlenF, hF⟩ := ih _ _ h
+        refine ⟨hlenF, fun j => ?_⟩
+        rw [hF j, hmem]
+        by_cases hj : j = x.val
+        · subst hj
+          constructor
+          · rintro ⟨h1, h2⟩
+            exact ⟨h1, fun ⟨_, h4, _⟩ => absurd h4 (by omega)⟩
+          · rintro ⟨h1, h2⟩
+            exact ⟨h1, fun ⟨h3, h4, h5⟩ => h2 ⟨h3, h4, .inr h5⟩⟩
+        · have hxj : x.val ≠ j := fun h => hj h.symm
+          simp [hxj]
+    · rename_i hxc
+      have hxcv : c.dependencies.val ≤ x.val := by scalar_tac
+      obtain ⟨hlenF, hF⟩ := ih _ _ h
+      refine ⟨hlenF, fun j => ?_⟩
+      rw [hF j, hmem]
+      by_cases hj : j = x.val
+      · subst hj
+        constructor
+        · rintro ⟨h1, h2⟩
+          exact ⟨h1, fun ⟨h3, _, _⟩ => absurd h3 (by omega)⟩
+        · rintro ⟨h1, h2⟩
+          exact ⟨h1, fun ⟨h3, h4, h5⟩ => h2 ⟨h3, h4, .inr h5⟩⟩
+      · have hxj : x.val ≠ j := fun h => hj h.symm
+        simp [hxj]
+
 /-- Rollback helper 2 (`rollback_loop` + `dependencies.truncate`): undoes every dependency mark
 recorded after `m.cp.dependency_undo`, restoring `DepUndoAt` for `m.inpC` and all outer marks.
 The live memo's cells past its length read `false` (`RepPhysFailed.depsTail`). -/
@@ -871,7 +991,48 @@ theorem rollback_deps_restores_undo {s : parse.Input} {deps' : node_memo.NodeMem
     (htrunc : node_memo.NodeMemo.truncate core.marker.CopyBool Bool.Insts.CoreDefaultDefault
       nm m.cp.dependencies = .ok deps') :
     DepUndoAt { s with dependencies := deps', dependency_undo := undo' } m := by
-  sorry
+  have hmk := hm.mark 0 m rfl
+  obtain ⟨hle, hflag⟩ := hm.depUndo m (List.mem_cons_self ..)
+  obtain ⟨hrem, hundo⟩ := vec_drain_from_spec hdrain
+  obtain ⟨hlenN, hN⟩ := rollback_loop_flags m.cp iter.remaining s.dependencies nm hloop
+  obtain ⟨hT1, hT2⟩ := memo_truncate_flag htrunc
+  have hmTail : MemoTailClear m.inpC.dependencies := hmk.phys.core.depsTail
+  have hmLen := hmk.memoLen
+  have hlv : nm.len.val = s.dependencies.len.val := by rw [hlenN]
+  refine ⟨by simp only [hundo, List.length_take]; omega, fun j => ?_⟩
+  simp only [hundo, List.drop_take_self, List.any_nil, Bool.not_false, Bool.and_true]
+  have hdeps' : j < m.cp.dependencies.val → memoFlag deps' j = memoFlag nm j := by
+    intro hj
+    by_cases hlt : m.cp.dependencies.val < nm.len.val
+    · rw [hT2 hlt j, if_pos hj]
+    · rw [hT1 (by omega)]
+  rw [hflag j]
+  by_cases hj : j < m.cp.dependencies.val
+  · rw [hdeps' hj]
+    apply Bool.eq_iff_iff.mpr
+    rw [hN j, hrem]
+    simp only [Bool.and_eq_true, Bool.not_eq_true', List.any_eq_false, beq_iff_eq]
+    constructor
+    · rintro ⟨h1, h2⟩
+      exact ⟨h1, fun ⟨_, _, e, he, hev⟩ => h2 e he hev⟩
+    · rintro ⟨h1, h2⟩
+      refine ⟨h1, fun e he hev => ?_⟩
+      by_cases hjl : j < s.dependencies.len.val
+      · exact h2 ⟨hj, hjl, e, he, hev⟩
+      · rw [htail j (by omega)] at h1
+        cases h1
+  · have hm0 : memoFlag m.inpC.dependencies j = false := hmTail j (by omega)
+    rw [hflag j] at hm0
+    have hd0 : memoFlag deps' j = false := by
+      by_cases hlt : m.cp.dependencies.val < nm.len.val
+      · rw [hT2 hlt j, if_neg hj]
+      · rw [hT1 (by omega)]
+        apply Bool.eq_false_iff.mpr
+        intro hnm
+        rw [hN j] at hnm
+        rw [htail j (by omega)] at hnm
+        exact Bool.false_ne_true hnm.1
+    rw [hd0, hm0]
 
 /-- Rollback helper 3 (`parse.views.ModuleViews.rollback`): under `ViewsIdle` at depth
 `rest.length + 1`, rolling back to a mark saved with no view current restores `ViewsIdle` at depth
