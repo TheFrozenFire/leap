@@ -108,7 +108,7 @@ of_roots() {
 # copy has it. A series that has not got a project yet (a new Lean version's) leaves the VM without it.
 of_series() {
   local series
-  read -r _ series _ < "$R/shared/$1" 2> /dev/null || series=
+  read -r _ series _ 2> /dev/null < "$R/shared/$1" || series=
   while read -r p; do
     [ -n "$p" ] || continue
     case $p in
@@ -1327,6 +1327,14 @@ shared_prepare() {
     shared_discard; rm -f "$copied"
     return 1
   done
+  # Every path the CI's and nightlies' stateless shards read without a placeholder (bench/gate/inputs.txt) is in it.
+  local missing
+  missing=$(cd "$GENERATIONS/$new.tmp" && "$REMOTE_DIR/../gate/inputs.sh" --static | while read -r p; do [ -e "$p" ] || echo "$p"; done)
+  if [ -n "$missing" ]; then
+    say "generation $new lacks what the stateless shards read (bench/gate/inputs.txt): $(echo $missing); it is not published"
+    shared_discard; rm -f "$copied"
+    return 1
+  fi
   find "$GENERATIONS/$new.tmp" -type f -perm /222 -exec chmod a-w {} + || { shared_discard; return 1; }
 }
 
@@ -1354,10 +1362,6 @@ shared_commit() {
     echo "$new" > "$SR/shared-generation.tmp" && mv "$SR/shared-generation.tmp" "$SR/shared-generation" || { exec {fd}>&-; return 1; }
   exec {fd}>&-
   shared_gc
-  # Pre-pack the stateless CI shard archives for this generation in the background.
-  if [ -x "$HOME/code/leap/bench/gate/stateless-archives.sh" ]; then
-    ( "$HOME/code/leap/bench/gate/stateless-archives.sh" "$SHARED_REV" "$new" >/dev/null 2>&1 & )
-  fi
 }
 
 # budget_warn: when the compute credit left is below BUDGET_WARN, one line to stderr and to $R/budget-warning (written

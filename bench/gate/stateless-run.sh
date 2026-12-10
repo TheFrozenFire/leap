@@ -69,11 +69,9 @@ if ! boat snapshots --json 2>/dev/null | jq -e --arg n "$SNAP" '.named[] | selec
   "$HERE/stateless-base.sh"
 fi
 
-# Ensure pre-packed archives exist for CI profiles (and native-objects.tar.zst for profiles that run native.sh).
+# Ensure pre-packed archives exist for CI profiles.
 case $profile in
   core-tests|projects) "$HERE/stateless-archives.sh" "$sha" "$gen" ;;
-  snap-rebuild) ;;
-  *) "$HERE/stateless-archives.sh" native ;;
 esac
 
 now_ms() { date +%s%3N; }
@@ -326,7 +324,7 @@ EOF
         ;;
       checks)
         tar -C "$src" --exclude='.lake/build' --exclude='.lake/packages/*/.lake/build' -cf - \
-          fixture-stock ml-check | zstd -T4 -1 -q | "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /home/agent/code/leap-scratch'
+          $("$HERE/inputs.sh" checks lmkey="$lmkey" | grep -v '^deps/leap/') | zstd -T4 -1 -q | "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /home/agent/code/leap-scratch'
         tar -C "$lm_root" -cf - "deps/leap/$lmkey" | zstd -T4 -1 -q | "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /home/agent/code/leap-scratch'
         # Make ml-check writable (generation files are chmod a-w) and fetch stock Mathlib .oleans for stock-olean.sh
         "${ssh_data[@]}" 'chmod -R u+w /home/agent/code/leap-scratch/ml-check && . /home/agent/.remote-env && cd /home/agent/code/leap-scratch/ml-check && lake exe cache get >/tmp/cache-get.log 2>&1 || { tail -40 /tmp/cache-get.log >&2; exit 1; }'
@@ -343,17 +341,15 @@ EOF
             shared_ml=0
           fi
         fi
+        # The workspace's inputs (inputs.txt: its checkout, CompPoly's packages, which the comparison with stock reads
+        # for every workspace, and CompPoly's LEAN_PATH, which dependencies.py reads before any build), its own stock
+        # reference's, and on CompPoly's Mathlib pin the shared Mathlib metadata; the toolchain set comes from $lm_root.
         local paths=()
-        paths+=("$git_root")
-        [ "$ref" = mathlib ] || { paths+=("verif-elab/${ref}-env" "parse/stock/${ref}/export.jsonl"); }
-        # The comparison with stock reads CompPoly's packages for every workspace (mathlib-compare.sh's sources: the
-        # shared Mathlib pin and its packages' revisions).
-        # dependencies.py reads CompPoly's LEAN_PATH (stock's toolchain) before any build.
-        paths+=(projects/CompPoly/.lake/packages verif-elab/comppoly-env/lean-path.txt)
-        if [ "$shared_ml" = 1 ]; then
-          paths+=(term-elab/mathlib-modules term-elab/meta)
-        fi
+        mapfile -t paths < <("$HERE/inputs.sh" mathlib root="$git_root" lmkey="$lmkey" | grep -v '^deps/leap/')
+        [ "$ref" = mathlib ] || mapfile -t -O "${#paths[@]}" paths < <("$HERE/inputs.sh" mathlib-ref ref="$ref")
+        [ "$shared_ml" != 1 ] || mapfile -t -O "${#paths[@]}" paths < <("$HERE/inputs.sh" mathlib-shared)
         # Stream workspace + references excluding bulky .lake/build trees
+        printf '%s\n' "${paths[@]}" "deps/leap/$lmkey" > "$ssh_cfg.inputs"
         tar -C "$src" --exclude='*/.lake/build' --exclude='.lake/build' -cf - "${paths[@]}" \
           | zstd -T4 -1 -q | "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /home/agent/code/leap-scratch'
         # Restore the small pre-downloaded native inputs inside .lake/packages/*/.lake/build (cvc5, zipperposition)
@@ -381,19 +377,25 @@ EOF
         ;;
       milestone)
         tar -C "$src" --exclude='*/.lake/build' --exclude='.lake/build' -cf - \
-          ml-check projects/CompPoly/.lake/packages | zstd -T4 -1 -q | "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /home/agent/code/leap-scratch'
+          $("$HERE/inputs.sh" milestone lmkey="$lmkey" | grep -v '^deps/leap/') | zstd -T4 -1 -q | "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /home/agent/code/leap-scratch'
         tar -C "$lm_root" -cf - "deps/leap/$lmkey" | zstd -T4 -1 -q | "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /home/agent/code/leap-scratch'
         ;;
       snap-rebuild)
-        tar -C "$src" -cf - verif-elab/comppoly-env/modules verif-elab/comppoly-env/meta \
+        tar -C "$src" -cf - $("$HERE/inputs.sh" snap-rebuild) \
           | zstd -T4 -1 -q | "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /home/agent/code/leap-scratch'
         ;;
       *) echo "stateless-run: unknown profile $profile" >&2; exit 1 ;;
     esac
     local td1=$(now_ms)
     echo "TIMING $name data_pull $(sec "$td0" "$td1")s"
-    if [ "$profile" != snap-rebuild ] && [ -s "$STATE/native-objects.tar.zst" ]; then
-      "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /' < "$STATE/native-objects.tar.zst"
+    # The native objects: leap-ci-base holds those of its build (/home/agent/leap-native, hard-linked into the cache;
+    # stateless-base.sh), and the host's newer ones follow, compressed on the fly.
+    if [ "$profile" != snap-rebuild ]; then
+      "${ssh_data[@]}" '[ ! -d /home/agent/leap-native ] || cp -al /home/agent/leap-native/. /home/agent/.cache/leap/native/objects/'
+      if [ -e "$STATE/base.native" ]; then
+        (cd "$NATIVE_OBJECTS" && find . -maxdepth 1 -name '*.o' -cnewer "$STATE/base.native" -printf '%f\n' | tar -cf - -T - | zstd -T2 -1 -q) |
+          "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /home/agent/.cache/leap/native/objects'
+      fi
     fi
     echo "TIMING $name native_cache_pull $(sec "$td1" "$(now_ms)")s"
   ) &
@@ -403,6 +405,13 @@ EOF
   wait "$pid_build" || build_ok=$?
   wait "$pid_pull" || pull_ok=$?
   [ "$pull_ok" = 0 ] || { phase=data; echo "stateless-run: $name build=$build_ok pull=$pull_ok" >&2; return 1; }
+  # Every input of the profile is on the VM before the shard's long part (inputs.txt): a missing one fails the shard in
+  # seconds, in its data step, not after its build.
+  local inputs=$ssh_cfg.inputs missing
+  case $profile in mathlib|mathlib:*) ;; *) "$HERE/inputs.sh" "$profile" lmkey="$lmkey" > "$inputs" ;; esac
+  missing=$(ssh -F "$ssh_cfg" "$vm" 'cd /home/agent/code/leap-scratch && while read -r p; do [ -e "$p" ] || echo "$p"; done' < "$inputs")
+  rm -f "$inputs"
+  [ -z "$missing" ] || { phase=data; echo "stateless-run: $name lacks its inputs on the VM: $(echo $missing)" >&2; return 1; }
   [ "$build_ok" = 0 ] || { phase=build; echo "stateless-run: $name build=$build_ok pull=$pull_ok" >&2; return 1; }
   phase=native
   echo "TIMING $name overlapped_build_and_pull $(sec "$t_par" "$(now_ms)")s"
@@ -473,8 +482,6 @@ EOF
   ssh -F "$ssh_cfg" "$vm" 'cd /home/agent/.cache/leap/native/objects 2>/dev/null && find . -maxdepth 1 -name "*.o" -newer /tmp/native-marker -printf "%f\n" || true' > "$new_objs" 2>/dev/null || true
   if [ -s "$new_objs" ]; then
     rsync -a --ignore-existing --files-from="$new_objs" -e "ssh -F $ssh_cfg" "$vm:/home/agent/.cache/leap/native/objects/" "$NATIVE_OBJECTS/" 2>/dev/null || true
-    # Refresh native-objects.tar.zst in background so next CI run hits the new objects
-    ( "$HERE/stateless-archives.sh" native >/dev/null 2>&1 & )
   fi
   rm -f "$new_objs"
 
