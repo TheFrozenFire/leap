@@ -1834,7 +1834,7 @@ theorem CacheOK.of_cache_batchB {W G} {s s' : nbe.Store} {env : env.Environment}
 
 /-- Inserting a proven instantiation into `s.insts`. -/
 theorem CacheOK.setInsts {W G} {s : nbe.Store} {env : env.Environment}
-    {l' : table.Lossy nbe.V 16#u32} {k : U64} {p a v : nbe.V} {vp va vr : CVal}
+    {l' : table.Lossy 16#u32} {k : U64} {p a v : nbe.V} {vp va vr : CVal}
     (hc : CacheOK W G ⟨s, env⟩)
     (hins : ∀ k' v', LossyHas l' k' v' → LossyHas s.insts k' v' ∨ (k' = k ∧ v' = v))
     (hkVal : k.val = p.val * 2 ^ 32 + a.val)

@@ -63,18 +63,23 @@ def TableInv {T : Type} (tbl : Kernel.table.Table T) (P : U32 → U32 → T → 
     let sl := tbl.slots.val[i]'hi
     sl.key ≠ EMPTY_KEY → P (slotKey0 sl) (slotKey1 sl) sl.value
 
-/-- Well-formedness of a `table.Lossy` table: active epoch is nonzero (`table.rs:217,272–277`). -/
-def LossyWF {T : Type} {BITS : U32} (l : Kernel.table.Lossy T BITS) : Prop :=
+/-- Well-formedness of a `table.Lossy` table: active epoch is nonzero (`table.rs`, `Lossy::clear`). -/
+def LossyWF {BITS : U32} (l : Kernel.table.Lossy BITS) : Prop :=
   l.epoch.val ≠ 0
 
-/-- Every live slot (`slot.epoch = l.epoch`) in a `table.Lossy` satisfies `P k₀ k₁ val`
-where `slot.key = (k₀.val <<< 32) ||| k₁.val`. -/
-def LossyInv {T : Type} {BITS : U32} (l : Kernel.table.Lossy T BITS)
-    (P : U32 → U32 → T → Prop) : Prop :=
+/-- A `table.Lossy` slot `[key, epoch <<< 32 ||| value]` read as `Lossy::get` reads it: its key, its epoch and its
+value. -/
+def lossySlot (sl : Array U64 2#usize) : U64 × U32 × U32 :=
+  let packed := sl.val.getD 1 0#u64
+  (sl.val.getD 0 0#u64, UScalar.cast .U32 (Std.UScalar.wrapping_shr_IScalar packed 32#i32), UScalar.cast .U32 packed)
+
+/-- Every live slot (its epoch is `l.epoch`) in a `table.Lossy` satisfies `P k₀ k₁ val` where its key is
+`(k₀.val <<< 32) ||| k₁.val`. -/
+def LossyInv {BITS : U32} (l : Kernel.table.Lossy BITS) (P : U32 → U32 → U32 → Prop) : Prop :=
   ∀ i (hi : i < l.slots.val.length),
-    let sl := l.slots.val[i]'hi
-    sl.epoch = l.epoch →
-    ∀ k₀ k₁ : U32, sl.key.val = k₀.val * 2 ^ 32 + k₁.val → P k₀ k₁ sl.value
+    let sl := lossySlot (l.slots.val[i]'hi)
+    sl.2.1 = l.epoch →
+    ∀ k₀ k₁ : U32, sl.1.val = k₀.val * 2 ^ 32 + k₁.val → P k₀ k₁ sl.2.2
 
 /-- Every entry `(k, v)` in a `HashMap` satisfies `P k v`. -/
 def HashMapInv {K V H A : Type}

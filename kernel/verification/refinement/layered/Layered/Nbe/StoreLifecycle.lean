@@ -344,7 +344,7 @@ theorem store_default_spec {s : nbe.Store}
   obtain ⟨hFrameIdsReady, hFrameIdsEmpty⟩ := id_index_default_empty envIdCodec hFrameIds
   obtain ⟨hExtendedReady, hExtendedEmpty⟩ := id_index_default_empty envIdCodec hExtended
   obtain ⟨hNeusReady, hNeusEmpty⟩ := id_index_default_empty vCodec hNeus
-  obtain ⟨hInstsReady, hInstsEmpty⟩ := lossy_default_empty _ _ hInsts
+  obtain ⟨hInstsReady, hInstsEmpty⟩ := lossy_default_empty hInsts
   obtain ⟨⟨hEqual0Ready, hEqual0Empty⟩, ⟨hEqual1Ready, hEqual1Empty⟩⟩ := array2_default_tables hEqual
   obtain ⟨⟨hUnequal0Ready, hUnequal0Empty⟩, ⟨hUnequal1Ready, hUnequal1Empty⟩⟩ := array2_default_tables hUnequal
   obtain ⟨⟨hIncongruent0Ready, hIncongruent0Empty⟩, ⟨hIncongruent1Ready, hIncongruent1Empty⟩⟩ := array2_default_tables hIncongruent
@@ -459,7 +459,7 @@ theorem store_clear_spec {s s' : nbe.Store} (hcl : StoreClearable s)
   obtain ⟨hfiR, hfiE⟩ := id_index_clear_empty envIdCodec hcl.frame_ids hframe_ids
   obtain ⟨hextR, hextE⟩ := id_index_clear_empty envIdCodec hcl.extended hextended
   obtain ⟨hneuR, hneuE⟩ := id_index_clear_empty vCodec hcl.neus hneus
-  obtain ⟨hinstR, hinstE⟩ := lossy_clear_empty _ _ hcl.insts hinsts
+  obtain ⟨hinstR, hinstE⟩ := lossy_clear_empty hcl.insts hinsts
   obtain ⟨⟨he0R, he0E⟩, ⟨he1R, he1E⟩⟩ :=
     array2_clear_tables hcl.equal0 hcl.equal1 hme0 hce0 hme1 hce1 rfl
   obtain ⟨⟨hu0R, hu0E⟩, ⟨hu1R, hu1E⟩⟩ :=
@@ -614,7 +614,7 @@ theorem store_new_local_context_spec {s s' : nbe.Store} (hcl : StoreClearable s)
   obtain ⟨i, hi, h⟩ := bind_eq_ok h
   obtain ⟨l, hl, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  obtain ⟨hlR, hlE⟩ := lossy_clear_empty _ _ hcl.insts hl
+  obtain ⟨hlR, hlE⟩ := lossy_clear_empty hcl.insts hl
   have hadd : i.val = s.context.val + 1 := by
     simpa using Leap.Refinement.Models.uscalar_checked_add_expect_val hi
   refine ⟨{ hcl with insts := hlR }, hlE, hadd, fun env => ?_, rfl, rfl, rfl⟩

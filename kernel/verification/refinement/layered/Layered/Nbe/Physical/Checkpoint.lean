@@ -512,7 +512,7 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
   have hcl1 := hpost1.inv.clearable
   rw [← hs1] at hcl1
   obtain ⟨hinstReady, hinstEmpty⟩ :=
-    lossy_clear_empty nbe.V.Insts.CoreMarkerCopy nbe.V.Insts.CoreDefaultDefault hcl1.insts hlInsts
+    lossy_clear_empty hcl1.insts hlInsts
   -- Prove `StoreClearable` for `en2.s`!
   have hcl2 : StoreClearable
       { en1'.s with
