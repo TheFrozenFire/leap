@@ -87,7 +87,7 @@ theorem PackageCapture.spellings {entry : parse.Input} {checks : nbe.Store} (p :
     ∀ (i : Nat) (text : Str) (o : Option U32), (knownTexts.map toStr)[i]? = some text →
       (knownOptions p.ctx.known)[i]? = some o → parse.views.Input.spelling entry text = Result.ok o := by
   intro i text o ht hi
-  have scope := p.spelling_agrees T.cached (NameMapTotal.of_unpacked T.flat) T.route table
+  have scope := p.spelling_agrees T.cached T.total T.route table
   rw [← scope text (known_spelling (List.mem_of_getElem? ht))]
   exact p.resolutions T.cached.1 i text o ht hi
 

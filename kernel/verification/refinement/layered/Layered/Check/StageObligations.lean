@@ -19,6 +19,27 @@ theorem known_new_nonlive {ev : env.Environment} {ctx : synthetic.Context} (hl :
     nbe.Known.new ev ctx = Result.ok ctx.known := by
   simp [nbe.Known.new, synthetic.known, hl]
 
+/-- Looking up the known constants succeeds when the name map answers every query. -/
+theorem known_new_total {ev : env.Environment} (h : NameMapTotal ev) (ctx : synthetic.Context) :
+    ∃ kn, nbe.Known.new ev ctx = Result.ok kn := by
+  classical
+  cases hl : ctx.live
+  · exact ⟨ctx.known, known_new_nonlive hl⟩
+  · have read (text : Str) :
+        synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call ev text =
+          Result.ok (Classical.choose (h text)) := by
+      unfold synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call
+        env.Environment.impl.name_map
+      have found := Classical.choose_spec (h text)
+      unfold nameGet at found
+      rw [bind_ok, found, bind_ok]
+      have copied (o : Option U32) :
+          core.option.OptionShared0T.copied core.marker.CopyU32 o = Result.ok o := by
+        cases o <;> rfl
+      exact copied _
+    simp only [nbe.Known.new, synthetic.known, hl, ite_eq_left, nbe.Known.resolved, read, bind_ok]
+    exact ⟨_, rfl⟩
+
 /-- Fixed spelling resolutions of a checker agree with the view it captured. -/
 def SpellingAgrees (inp : parse.Input) (ctx : synthetic.Context) : Prop :=
   ∀ text, SpellingText text → synthetic.resolve inp.env ctx text = parse.views.Input.spelling inp text

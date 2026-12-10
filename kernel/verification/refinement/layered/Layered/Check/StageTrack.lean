@@ -48,8 +48,8 @@ theorem CacheTrack.replace {cap inp out : parse.Input} {d : env.Decl} (T : Cache
       rw [Function.update_self, ← Result.ok_injective this]; rfl
     · rw [Function.update_of_ne hn']
   have S' := (S.keep (fun text _ => by unfold nameGet; rw [hm])).rowsPresent hpres
-  exact ⟨T.cache, T.route, T.unpacked, ⟨rows0, _, hr0, hrw', S'⟩,
-    T.tables.congr hn hm hk hint, by rw [hm]; exact T.flat, T.context, T.views, T.generations⟩
+  exact ⟨T.cache, T.route, T.capturedTotal, ⟨rows0, _, hr0, hrw', S'⟩,
+    T.tables.congr hn hm hk hint, by unfold NameMapTotal nameGet; rw [hm]; exact T.total, T.context, T.views, T.generations⟩
 
 /-- `Input::insert_decl_arc` (`parse.rs`) keeps the cache tracked, from the same capture or, when it refreshes the
 context after inserting a spelling, from a fresh capture at its output with the same spelling lookups. Route: split on
@@ -105,8 +105,10 @@ theorem CacheTrack.insert_decl_arc {cap inp out : parse.Input} {d : alloc.sync.A
         rw [outEnv]
         exact (show nameGet ev text = nameGet inp.env text by unfold nameGet; rw [hm]).trans (spell.names text hs)
       refine ⟨refreshed, CacheTrack.start (rows := Function.update rows d.name (some d)) cached (SpellingRouteTotal.of_frame T.route views same) ?_ ?_ ?_, same⟩
-      · rw [outEnv, hm]
-        exact T.flat
+      · rw [outEnv]
+        unfold NameMapTotal nameGet
+        rw [hm]
+        exact T.total
       · rw [outEnv]
         exact hr'
       · rw [outEnv]
@@ -352,11 +354,11 @@ theorem spellingStrings_head {K : String} (hK : K ∈ spellingStrings) :
 
 /-- `inductive::fresh_universe` (`inductive.rs`) interns a name starting with `u`, so no spelling text changes its
 slot, and the name map's flat table stays. -/
-theorem fresh_universe_spell {ev ev' : env.Environment} {ps : Slice U32} {n : U32} (hnt : NameTablesOK ev)
+private theorem fresh_universe_spell_total {ev ev' : env.Environment} {ps : Slice U32} {n : U32} (hnt : NameTablesOK ev)
     (hc : ev.compact_name_intern = none) (h : inductive.fresh_universe ev ps = Result.ok (n, ev')) :
     NameTablesOK ev' ∧ (∀ K ∈ spellingStrings, nameGet ev' (toStr K) = nameGet ev (toStr K)) ∧
       ev'.name_map.flat = ev.name_map.flat ∧
-      ArenaExtends ev.name_keys ev'.name_keys := by
+      ArenaExtends ev.name_keys ev'.name_keys ∧ (NameMapTotal ev → NameMapTotal ev') := by
   unfold inductive.fresh_universe at h
   obtain ⟨s0, hs0, h⟩ := bind_eq_ok h
   have hs0' : s0 = "u" := stringOfStr_toStr (lit_fits _ (by decide)) hs0
@@ -387,7 +389,7 @@ theorem fresh_universe_spell {ev ev' : env.Environment} {ps : Slice U32} {n : U3
   cases o with
   | some n0 =>
     cases Result.ok_injective h
-    exact ⟨hnt, fun _ _ => rfl, rfl, ArenaExtends.refl _⟩
+    exact ⟨hnt, fun _ _ => rfl, rfl, ArenaExtends.refl _, id⟩
   | none =>
     obtain ⟨bytes, hbytes, h⟩ := bind_eq_ok h
     simp only [core.str.Str.as_bytes] at hbytes
@@ -399,25 +401,39 @@ theorem fresh_universe_spell {ev ev' : env.Environment} {ps : Slice U32} {n : U3
     have hflat := (str_name_flat hnt hstr).2
     have hdisp : ∀ ev0 d, keyDisplay ev0 (.Str 0#u32 enc) = Result.ok (some d) → d = enc :=
       fun _ _ hd => keyDisplay_root_plain hd hne h35 hb
-    refine ⟨hnt', fun K hK => ?_, hflat, hxk⟩
-    rcases hgets (toStr K) with h1 | ⟨d, hd, hdq, -⟩
-    · exact h1
-    · have hk : toStr K = enc := hdq.trans (hdisp _ _ hd)
-      exact absurd (by rw [hk]; exact hencHead) (spellingStrings_head hK)
+    refine ⟨hnt', (fun K hK => ?_), hflat, hxk, ?_⟩
+    · rcases hgets (toStr K) with h1 | ⟨d, hd, hdq, -⟩
+      · exact h1
+      · have hk : toStr K = enc := hdq.trans (hdisp _ _ hd)
+        exact absurd (by rw [hk]; exact hencHead) (spellingStrings_head hK)
+    · intro total text
+      rcases hgets text with same | ⟨_, _, _, found⟩
+      · obtain ⟨result, look⟩ := total text
+        exact ⟨result, same.trans look⟩
+      · exact ⟨some n, found⟩
+
+/-- A fresh universe name preserves the spelling lookups and extends the name keys. -/
+theorem fresh_universe_spell {ev ev' : env.Environment} {ps : Slice U32} {n : U32}
+    (hnt : NameTablesOK ev) (hc : ev.compact_name_intern = none)
+    (h : inductive.fresh_universe ev ps = Result.ok (n, ev')) :
+    NameTablesOK ev' ∧ (∀ K ∈ spellingStrings, nameGet ev' (toStr K) = nameGet ev (toStr K)) ∧
+      ev'.name_map.flat = ev.name_map.flat ∧ ArenaExtends ev.name_keys ev'.name_keys := by
+  obtain ⟨tables, spellings, flat, keys, _⟩ := fresh_universe_spell_total hnt hc h
+  exact ⟨tables, spellings, flat, keys⟩
 
 theorem CacheTrack.fresh_universe {cap inp : parse.Input} {ev' : env.Environment} {ps : Slice U32} {n : U32}
     (T : CacheTrack cap inp) (hc : inp.env.compact_name_intern = none)
     (h : inductive.fresh_universe inp.env ps = Result.ok (n, ev')) :
     CacheTrack cap { inp with env := ev' } := by
-  obtain ⟨hnt', hsp, hflat, -⟩ := fresh_universe_spell T.tables hc h
+  obtain ⟨hnt', hsp, -, -, total⟩ := fresh_universe_spell_total T.tables hc h
   obtain ⟨hd, hcc⟩ := (fresh_universe_interns h).1
   obtain ⟨rows0, rows, hr0, hrw, S⟩ := T.track
   have hrw' : EnvRows ev' rows := hrw.kept ⟨hd, hcc⟩
   have S' := S.keep (fun text hst => by
     obtain ⟨K, hK, rfl⟩ := spellingText_mem hst
     exact hsp K hK)
-  exact ⟨T.cache, T.route, T.unpacked, ⟨rows0, rows, hr0, hrw', S'⟩, hnt',
-    by change ev'.name_map.flat = none; rw [hflat]; exact T.flat, T.context, T.views, T.generations⟩
+  exact ⟨T.cache, T.route, T.capturedTotal, ⟨rows0, rows, hr0, hrw', S'⟩, hnt',
+    total T.total, T.context, T.views, T.generations⟩
 
 theorem TrackPred.fresh_universe {P : parse.Input → Prop} (hP : TrackPred P) {inp : parse.Input}
     {ev' : env.Environment} {ps : Slice U32} {n : U32} (T : P inp)
@@ -726,7 +742,7 @@ theorem CacheTracked.route {inp : parse.Input} (T : CacheTracked inp) : Spelling
   obtain ⟨_rows0, _rows, _hr0, _hrw, names⟩ := track.track
   exact track.route.of_frame track.views names.names
 
-theorem CacheTracked.flat {inp : parse.Input} (T : CacheTracked inp) : inp.env.name_map.flat = none :=
-  T.elim fun _ T => T.flat
+theorem CacheTracked.total {inp : parse.Input} (T : CacheTracked inp) : NameMapTotal inp.env :=
+  T.elim fun _ T => T.total
 
 end Layered.Check
