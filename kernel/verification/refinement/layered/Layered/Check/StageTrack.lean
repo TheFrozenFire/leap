@@ -46,8 +46,8 @@ structure TrackPred (P : parse.Input → Prop) : Prop where
   keep : ∀ {inp out : parse.Input}, P inp → (∀ cap, CacheTrack cap inp → CacheTrack cap out) → P out
   tracked : ∀ {inp : parse.Input}, P inp → CacheTracked inp
 
-theorem cacheTracked_trackPred : TrackPred CacheTracked := by
-  sorry
+theorem cacheTracked_trackPred : TrackPred CacheTracked :=
+  ⟨fun T f => T.elim fun cap Tc => ⟨cap, f cap Tc⟩, id⟩
 
 /-- The input's cached context is tracked from a fresh capture whose spellings are those of `e0`. -/
 def CacheTrackedAt (e0 : env.Environment) (inp : parse.Input) : Prop :=
