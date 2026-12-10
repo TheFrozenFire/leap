@@ -421,7 +421,9 @@ theorem check_computation_rules_loop_trackP {P : parse.Input → Prop} (hP : Tra
 theorem check_computation_rules_trackP {P : parse.Input → Prop} (hP : TrackPred P) {inp out : parse.Input} {decls : Slice env.Decl}
     {checks checks' : nbe.Store} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : inductive.check_computation_rules inp checks decls = Result.ok (r, out, checks')) (T : P inp) : P out := by
-  sorry
+  unfold inductive.check_computation_rules at h
+  obtain ⟨iter, -, h⟩ := bind_eq_ok h
+  exact check_computation_rules_loop_trackP hP _ _ _ _ h T
 
 theorem install_rules_trackP {P : parse.Input → Prop} (hP : TrackPred P) {inp out : parse.Input} {decls : Slice env.Decl}
     {checks checks' : nbe.Store} (h : inductive.install_rules inp checks decls = Result.ok (out, checks')) (T : P inp)
