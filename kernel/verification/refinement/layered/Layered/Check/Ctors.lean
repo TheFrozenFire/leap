@@ -602,6 +602,7 @@ theorem check_ctor_loop_err (inds : Slice inductive.Ind) :
       ∀ r ck', out = .inl (r, ck') → ∃ err, r = .Err err := by
   sorry
 
+include hF in
 /-- `inductive::check_ctor` (`inductive.rs:1293-1376`): its type is a type; the
 telescope walks its binders, binding the block's parameters and then fresh locals for the fields; the
 residual applies a member of the block to the parameters and to indices that avoid the block and are
