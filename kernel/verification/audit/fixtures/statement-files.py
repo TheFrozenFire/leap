@@ -17,8 +17,8 @@ KERNEL_API = "src/LeapRefinement/Statement/KernelAPI.lean"
 
 def reader(edits):
     def read(path):
-        text = (refinement / path).read_text()
-        return edits[path](text) if path in edits else text
+        data = (refinement / path).read_bytes()
+        return edits[path](data.decode()).encode() if path in edits else data
     return read
 
 
@@ -87,4 +87,8 @@ reject("indented declaration", {SOUNDNESS: replaced("def SoundTranscript (tr : T
                                                     "def SoundTranscript (tr : Transcript) : Prop :=\n"
                                                     "  theorem hidden : True := trivial\n")},
        "indented command theorem")
+MANIFEST = "../audit/statement-files.tsv"
+reject("two blob rows", {MANIFEST: lambda t: t + THEOREM + "\tblob\t" + "0" * 40 + "\n"},
+       "exactly one blob row for each statement file")
+reject("line endings", {THEOREM: lambda t: t.replace("\n", "\r\n")}, "differs from the reviewed blob")
 print("all planted changes rejected")

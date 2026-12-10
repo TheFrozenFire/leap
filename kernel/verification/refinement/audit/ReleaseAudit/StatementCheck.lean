@@ -28,9 +28,15 @@ private def isDerived (env : Environment) (name : Name) (ci : ConstantInfo) : Bo
         (match name with | .str _ s => s | _ => "") &&
       (env.find? name.getPrefix).any (fun c => c matches .inductInfo _ | .ctorInfo _))
 
-/-- One row per import of `mod` and per user-written declaration in it: module, kind, full name, and `private` or
-`public`. Internal and derived declarations (matchers, equation lemmas, recursors and their eliminators) are left
-out; structure fields are listed as `field`. -/
+/-- The source range a declaration was elaborated from, if it has one. -/
+private def rangeOf (name : Name) : MetaM (Option DeclarationRange) :=
+  return (← findDeclarationRanges? name).map (·.range)
+
+/-- One row per import of `mod` (its name only) and per declaration of `mod` that has a source range: module, kind,
+full name, and `private` or `public`. A declaration whose name is internal (`_x`, `match_1`, `proof_1`, `eq_1`) or
+derived from an inductive type (recursors, `casesOn`/`recOn`, `noConfusion`, constructor eliminators) is left out only
+when it has no range of its own: none, or the range of the declaration it is named under. Structure fields are listed
+as `field`. -/
 def statementRows (mod : Name) : MetaM (Array String) := do
   let env ← getEnv
   let some idx := env.getModuleIdx? mod | throwError "statement module {mod} is not imported"
@@ -41,8 +47,9 @@ def statementRows (mod : Name) : MetaM (Array String) := do
   for (name, ci) in env.constants.map₁.toList do
     unless env.getModuleIdxFor? name == some idx do continue
     let user := (privateToUserName? name).getD name
-    if user.isInternalDetail || isDerived env name ci then continue
-    unless (← findDeclarationRanges? name).isSome do continue
+    let some range ← rangeOf name | continue
+    if user.isInternalDetail || isDerived env name ci then
+      if (← rangeOf name.getPrefix) == some range then continue
     let visibility := if isPrivateName name then "private" else "public"
     rows := rows.push s!"{mod}\t{← kindOf name ci}\t{user}\t{visibility}"
   return rows
