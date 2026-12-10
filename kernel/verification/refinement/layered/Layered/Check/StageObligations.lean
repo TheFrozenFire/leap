@@ -123,7 +123,14 @@ theorem PackageCapture.nativeOld {entry : parse.Input} {checks : nbe.Store} (p :
     (holder : HolderOK entry.t entry.env s.verdict_known s.native)
     (ht : ck.en.t = entry.t) (he : ck.en.env = entry.env) (hc : ck.en.context = p.ctx) :
     synthetic.Context.impl.known p.ctx = Result.ok s.verdict_known → NativeOK (engineWorld ck.en) ⟨s, entry.env⟩ := by
-  sorry
+  intro hk
+  rw [p.ctx_eq] at hk hc
+  unfold synthetic.Context.impl.known at hk
+  obtain ⟨_, _, hk⟩ := bind_eq_ok hk
+  have valid : VerdictsOK ck.en.t ck.en.env ck.en.context s.native := by
+    rw [ht, he, hc]
+    exact holder entry.context ((Result.ok_injective hk) ▸ cache.headsAt)
+  exact valid.nativeOK_for
 
 /-- A fresh checker over a store whose key is the context's known constants keeps its verdict map. -/
 theorem checker_with_safety_store {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}

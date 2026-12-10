@@ -190,7 +190,11 @@ theorem install_rules_loop_trackP {P : parse.Input → Prop} (hP : TrackPred P) 
 
 theorem spellingStrings_head {K : String} (hK : K ∈ spellingStrings) :
     ((toStr K).val.map (·.val)).head? ≠ some 117 := by
-  sorry
+  have hfit := lit_fits K (rec_safe_spellings K hK).1
+  simp only [spellingStrings, List.mem_cons, List.not_mem_nil, or_false] at hK
+  rcases hK with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+    (rw [toStr_ascii hfit (by simp)]; decide)
 
 /-- `inductive::fresh_universe` (`inductive.rs`) interns a name starting with `u`, so no spelling text changes its
 slot, and the name map's flat table stays. -/

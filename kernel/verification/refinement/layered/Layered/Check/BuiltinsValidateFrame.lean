@@ -299,7 +299,548 @@ theorem builtins_expected_type_priv_ext {t₀ : term.Terms} {ck ck' : check.Chec
     (hCk : CheckerPrivExt t₀ ck)
     (h : builtins.expected_type ck nm u = Result.ok (res, ck')) :
     CheckerPrivExt t₀ ck' := by
-  sorry
+  unfold builtins.expected_type at h
+  obtain ⟨⟨one, t⟩, hsucc, h⟩ := bind_eq_ok h
+  obtain ⟨⟨prop, t1⟩, hprop, h⟩ := bind_eq_ok h
+  obtain ⟨⟨type_, t2⟩, htype, h⟩ := bind_eq_ok h
+  obtain ⟨⟨sort_u, t3⟩, hsort, h⟩ := bind_eq_ok h
+  have hE0 := TermsPrivExt.of_base hCk.1.1 hCk.1.2.1 hCk.1.2.2.1
+  have hEt := terms_succ_priv_ext hE0 hsucc
+  obtain ⟨hEt1, hpropLt1⟩ := terms_node_priv_ext hEt hprop (r := .sort 0#u32) rfl
+  obtain ⟨hEt2, htypeLt2⟩ := terms_node_priv_ext hEt1 htype (r := .sort one) rfl
+  obtain ⟨hEt3, hsortLt3⟩ := terms_node_priv_ext hEt2 hsort (r := .sort u) rfl
+  obtain ⟨_, hx12, _, _⟩ := terms_node_store_ok hEt1.1 htype
+  obtain ⟨_, hx23, _, _⟩ := terms_node_store_ok hEt2.1 hsort
+  have hle12 := arenaLen_le_of_extends hEt1.1.terms.store.packed hEt2.1.terms.store.packed hx12.packed
+  have hle23 := arenaLen_le_of_extends hEt2.1.terms.store.packed hEt3.1.terms.store.packed hx23.packed
+  have hpropLt3 : prop.val < termLen t3.scope :=
+    Nat.lt_of_lt_of_le hpropLt1 (hle12.trans hle23)
+  have hCk3 : CheckerPrivExt t₀ { ck with en := { ck.en with t := t3 } } :=
+    checkerPrivExt_set_t hCk hEt3
+  have hGrow : ∀ {cA cB : check.Checker} {x : U32},
+      CheckerPrivExt t₀ cA → TermsPrivExt cA.en.t cB.en.t →
+      x.val < termLen cA.en.t.scope → x.val < termLen cB.en.t.scope :=
+    fun hA hAB hx => lt_of_priv_ext hAB hx hA.1.1.terms.store
+  -- Helper: track `CheckerPrivExt t3 c` (which gives both `CheckerPrivExt t₀ c` and `TermsPrivExt t3 c.en.t`!).
+  have hCk3_self : CheckerPrivExt t3 { ck with en := { ck.en with t := t3 } } :=
+    ⟨TermsPrivExt.of_base hEt3.1 hEt3.2.1 hEt3.2.2.1, hCk3.2⟩
+  have hFinish : ∀ {c : check.Checker}, CheckerPrivExt t3 c → CheckerPrivExt t₀ c :=
+    fun hc => ⟨hCk3.1.trans hc.1, hc.2⟩
+  -- Short helpers over `CheckerPrivExt cA.en.t` to avoid repeating `lt_of_priv_ext` chains:
+  have mkLoc : ∀ {c1 c2 : check.Checker} {ty x : U32},
+      CheckerPrivExt t3 c1 → ty.val < termLen c1.en.t.scope →
+      check.Checker.local c1 ty none none = Result.ok (x, c2) →
+      CheckerPrivExt t3 c2 ∧ TermsPrivExt c1.en.t c2.en.t ∧ x.val < termLen c2.en.t.scope := by
+    intro c1 c2 ty x hc1 hty hloc
+    obtain ⟨hc2, hx⟩ := checker_local_priv_ext (t₀ := c1.en.t) ⟨TermsPrivExt.of_base hc1.1.1 hc1.1.2.1 hc1.1.2.2.1, hc1.2⟩ hty hloc
+    exact ⟨⟨hc1.1.trans hc2.1, hc2.2⟩, hc2.1, hx⟩
+  have mkConst : ∀ {c1 c2 : check.Checker} {s0 : Str} {us : Slice U32} {x : U32},
+      CheckerPrivExt t3 c1 →
+      check.Checker.named_const c1 s0 us = Result.ok (.Ok x, c2) →
+      CheckerPrivExt t3 c2 ∧ TermsPrivExt c1.en.t c2.en.t ∧ x.val < termLen c2.en.t.scope := by
+    intro c1 c2 s0 us x hc1 hnc
+    obtain ⟨hc2, hx⟩ := checker_named_const_priv_ext (t₀ := c1.en.t) ⟨TermsPrivExt.of_base hc1.1.1 hc1.1.2.1 hc1.1.2.2.1, hc1.2⟩ hnc
+    exact ⟨⟨hc1.1.trans hc2.1, hc2.2⟩, hc2.1, hx⟩
+  have mkConstAny : ∀ {c1 c2 : check.Checker} {s0 : Str} {us : Slice U32}
+      {r0 : core.result.Result U32 (error_ast.Error error.Diagnostic)},
+      CheckerPrivExt t3 c1 → check.Checker.named_const c1 s0 us = Result.ok (r0, c2) → CheckerPrivExt t3 c2 := by
+    intro c1 c2 s0 us r0 hc1 hnc
+    have hc2 := checker_named_const_priv_ext_any (t₀ := c1.en.t)
+      ⟨TermsPrivExt.of_base hc1.1.1 hc1.1.2.1 hc1.1.2.2.1, hc1.2⟩ hnc
+    exact ⟨hc1.1.trans hc2.1, hc2.2⟩
+  have mkBind : ∀ {c1 c2 : check.Checker} {vs : Slice U32} {bd x : U32},
+      CheckerPrivExt t3 c1 → bd.val < termLen c1.en.t.scope →
+      check.Checker.bind c1 vs bd false = Result.ok (x, c2) →
+      CheckerPrivExt t3 c2 ∧ TermsPrivExt c1.en.t c2.en.t ∧ x.val < termLen c2.en.t.scope := by
+    intro c1 c2 vs bd x hc1 hbd hbn
+    obtain ⟨hc2, hx⟩ := checker_bind_priv_ext (t₀ := c1.en.t) ⟨TermsPrivExt.of_base hc1.1.1 hc1.1.2.1 hc1.1.2.2.1, hc1.2⟩ hbd hbn
+    exact ⟨⟨hc1.1.trans hc2.1, hc2.2⟩, hc2.1, hx⟩
+  have mkApps : ∀ {c1 : check.Checker} {t' : term.Terms} {f x : U32} {args : Slice U32},
+      CheckerPrivExt t3 c1 → f.val < termLen c1.en.t.scope →
+      (∀ a ∈ args.val, a.val < termLen c1.en.t.scope) →
+      term.Terms.apps c1.en.t f args = Result.ok (x, t') →
+      CheckerPrivExt t3 { c1 with en := { c1.en with t := t' } } ∧ TermsPrivExt c1.en.t t' ∧ x.val < termLen t'.scope := by
+    intro c1 t' f x args hc1 hf ha happ
+    obtain ⟨hE, hx⟩ := terms_apps_priv_ext (TermsPrivExt.of_base hc1.1.1 hc1.1.2.1 hc1.1.2.2.1) hf ha happ
+    exact ⟨checkerPrivExt_set_t hc1 hE, hE, hx⟩
+  have mkApp : ∀ {c1 : check.Checker} {t' : term.Terms} {f a x : U32},
+      CheckerPrivExt t3 c1 → f.val < termLen c1.en.t.scope →
+      a.val < termLen c1.en.t.scope →
+      term.Terms.app c1.en.t f a = Result.ok (x, t') →
+      CheckerPrivExt t3 { c1 with en := { c1.en with t := t' } } ∧ TermsPrivExt c1.en.t t' ∧ x.val < termLen t'.scope := by
+    intro c1 t' f a x hc1 hf ha happ
+    obtain ⟨hE, hx⟩ := terms_app_priv_ext (TermsPrivExt.of_base hc1.1.1 hc1.1.2.1 hc1.1.2.2.1) hf ha happ
+    exact ⟨checkerPrivExt_set_t hc1 hE, hE, hx⟩
+  have liftLt : ∀ {c1 c2 : check.Checker} {x : U32},
+      CheckerPrivExt t3 c1 → TermsPrivExt c1.en.t c2.en.t →
+      x.val < termLen c1.en.t.scope → x.val < termLen c2.en.t.scope :=
+    fun h1 h12 hx => lt_of_priv_ext h12 hx h1.1.1.terms.store
+  -- Now walk the branches of `builtins.expected_type`:
+  obtain ⟨b, _, h⟩ := bind_eq_ok h
+  cases b with
+  | true => simp only [↓reduceIte] at h; cases Result.ok_injective h; exact hCk3
+  | false =>
+  simp only [Bool.false_eq_true, ↓reduceIte] at h
+  obtain ⟨b1, _, h⟩ := bind_eq_ok h
+  cases b1 with
+  | true => simp only [↓reduceIte] at h; cases Result.ok_injective h; exact hCk3
+  | false =>
+  simp only [Bool.false_eq_true, ↓reduceIte] at h
+  obtain ⟨b2, _, h⟩ := bind_eq_ok h
+  cases b2 with
+  | true => simp only [↓reduceIte] at h; cases Result.ok_injective h; exact hCk3
+  | false =>
+  simp only [Bool.false_eq_true, ↓reduceIte] at h
+  obtain ⟨b3, _, h⟩ := bind_eq_ok h
+  cases b3 with
+  | true => simp only [↓reduceIte] at h; cases Result.ok_injective h; exact hCk3
+  | false =>
+  simp only [Bool.false_eq_true, ↓reduceIte] at h
+  obtain ⟨b4, _, h⟩ := bind_eq_ok h
+  cases b4 with
+  | true =>
+    simp only [↓reduceIte] at h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    exact checker_named_const_priv_ext_any hCk3 h
+  | false =>
+  simp only [Bool.false_eq_true, ↓reduceIte] at h
+  obtain ⟨b5, _, h⟩ := bind_eq_ok h
+  cases b5 with
+  | true =>
+    simp only [↓reduceIte] at h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    exact checker_named_const_priv_ext_any hCk3 h
+  | false =>
+  simp only [Bool.false_eq_true, ↓reduceIte] at h
+  obtain ⟨b6, _, h⟩ := bind_eq_ok h
+  cases b6 with
+  | true =>
+    simp only [↓reduceIte] at h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨r, ck1⟩, hnc, h⟩ := bind_eq_ok h
+    cases r with
+    | Err _ =>
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact hFinish (mkConstAny hCk3_self hnc)
+    | Ok val =>
+      obtain ⟨hCk1, _, hval1⟩ := mkConst hCk3_self hnc
+      obtain ⟨⟨x, ck2⟩, hloc, h⟩ := bind_eq_ok h
+      obtain ⟨hCk2, h12, _⟩ := mkLoc hCk1 hval1 hloc
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨⟨_, ck3⟩, hbn, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      exact hFinish (mkBind hCk2 (liftLt hCk1 h12 hval1) hbn).1
+  | false =>
+  simp only [Bool.false_eq_true, ↓reduceIte] at h
+  obtain ⟨b7, _, h⟩ := bind_eq_ok h
+  obtain ⟨s, hs, hS⟩ := bind_eq_ok h
+  -- First handle the outer `match s` for `Bool.false` / `Bool.true` (`Sum.inl t4`) vs `Sum.inr p`:
+  have hsPost : (∀ t4, s = Sum.inl t4 → t4 = t3) ∧
+      (∀ r' ck', s = Sum.inr (r', ck') → CheckerPrivExt t₀ ck') := by
+    cases b7 with
+    | true => simp only [↓reduceIte] at hs; cases Result.ok_injective hs; exact ⟨fun _ h => Sum.inl.inj h.symm, fun _ _ h => by cases h⟩
+    | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at hs
+    obtain ⟨b8, _, hs⟩ := bind_eq_ok hs
+    cases b8 with
+    | true => simp only [↓reduceIte] at hs; cases Result.ok_injective hs; exact ⟨fun _ h => Sum.inl.inj h.symm, fun _ _ h => by cases h⟩
+    | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at hs
+    obtain ⟨b9, _, hs⟩ := bind_eq_ok hs
+    obtain ⟨s1, hs1, hsS1⟩ := bind_eq_ok hs
+    have hs1Post : (∀ t4, s1 = Sum.inl t4 → t4 = t3) ∧
+        (∀ r' ck', s1 = Sum.inr (r', ck') → CheckerPrivExt t₀ ck') := by
+      cases b9 with
+      | true => simp only [↓reduceIte] at hs1; cases Result.ok_injective hs1; exact ⟨fun _ h => Sum.inl.inj h.symm, fun _ _ h => by cases h⟩
+      | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at hs1
+      obtain ⟨b10, _, hs1⟩ := bind_eq_ok hs1
+      cases b10 with
+      | true => simp only [↓reduceIte] at hs1; cases Result.ok_injective hs1; exact ⟨fun _ h => Sum.inl.inj h.symm, fun _ _ h => by cases h⟩
+      | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at hs1
+      obtain ⟨b11, _, hs1⟩ := bind_eq_ok hs1
+      obtain ⟨s2, hs2, hs1S2⟩ := bind_eq_ok hs1
+      have hs2Post : (∀ t4, s2 = Sum.inl t4 → t4 = t3) ∧
+          (∀ r' ck', s2 = Sum.inr (r', ck') → CheckerPrivExt t₀ ck') := by
+        cases b11 with
+        | true => simp only [↓reduceIte] at hs2; cases Result.ok_injective hs2; exact ⟨fun _ h => Sum.inl.inj h.symm, fun _ _ h => by cases h⟩
+        | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at hs2
+        obtain ⟨b12, _, hs2⟩ := bind_eq_ok hs2
+        cases b12 with
+        | true => simp only [↓reduceIte] at hs2; cases Result.ok_injective hs2; exact ⟨fun _ h => Sum.inl.inj h.symm, fun _ _ h => by cases h⟩
+        | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at hs2
+        obtain ⟨b13, _, hs2⟩ := bind_eq_ok hs2
+        cases b13 with
+        | true => simp only [↓reduceIte] at hs2; cases Result.ok_injective hs2; exact ⟨fun _ h => Sum.inl.inj h.symm, fun _ _ h => by cases h⟩
+        | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at hs2
+        obtain ⟨b14, _, hs2⟩ := bind_eq_ok hs2
+        obtain ⟨s3, hs3, hs2S3⟩ := bind_eq_ok hs2
+        have hs3Post : (∀ t4, s3 = Sum.inl t4 → t4 = t3) ∧
+            (∀ r' ck', s3 = Sum.inr (r', ck') → CheckerPrivExt t₀ ck') := by
+          cases b14 with
+          | true => simp only [↓reduceIte] at hs3; cases Result.ok_injective hs3; exact ⟨fun _ h => Sum.inl.inj h.symm, fun _ _ h => by cases h⟩
+          | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte] at hs3
+          obtain ⟨b15, _, hs3⟩ := bind_eq_ok hs3
+          cases b15 with
+          | true => simp only [↓reduceIte] at hs3; cases Result.ok_injective hs3; exact ⟨fun _ h => Sum.inl.inj h.symm, fun _ _ h => by cases h⟩
+          | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte] at hs3
+          obtain ⟨b16, _, hs3⟩ := bind_eq_ok hs3
+          cases b16 with
+          | true => simp only [↓reduceIte] at hs3; cases Result.ok_injective hs3; exact ⟨fun _ h => Sum.inl.inj h.symm, fun _ _ h => by cases h⟩
+          | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte] at hs3
+          obtain ⟨b17, _, hs3⟩ := bind_eq_ok hs3
+          cases b17 with
+          | true =>
+            simp only [↓reduceIte] at hs3
+            -- `Quot.sound` branch!
+            refine ⟨fun _ hq => ?_, fun r' ck' hq => ?_⟩
+            · -- Cannot be `Sum.inl`: every return in this branch is `Sum.inr`.
+              obtain ⟨⟨a, ck1⟩, _, hs3⟩ := bind_eq_ok hs3
+              obtain ⟨⟨x, ck2⟩, _, hs3⟩ := bind_eq_ok hs3
+              obtain ⟨⟨y, ck3⟩, _, hs3⟩ := bind_eq_ok hs3
+              obtain ⟨_, _, hs3⟩ := bind_eq_ok hs3
+              obtain ⟨⟨_, ck4⟩, _, hs3⟩ := bind_eq_ok hs3
+              obtain ⟨⟨_, ck5⟩, _, hs3⟩ := bind_eq_ok hs3
+              obtain ⟨_, _, hs3⟩ := bind_eq_ok hs3
+              obtain ⟨⟨_, _⟩, _, hs3⟩ := bind_eq_ok hs3
+              obtain ⟨⟨_, ck6⟩, _, hs3⟩ := bind_eq_ok hs3
+              obtain ⟨_, _, hs3⟩ := bind_eq_ok hs3
+              obtain ⟨⟨r, ck7⟩, _, hs3⟩ := bind_eq_ok hs3
+              cases r with
+              | Err _ => rw [hq] at hs3; cases Result.ok_injective hs3
+              | Ok _ =>
+                obtain ⟨_, _, hs3⟩ := bind_eq_ok hs3
+                obtain ⟨⟨_, _⟩, _, hs3⟩ := bind_eq_ok hs3
+                obtain ⟨_, _, hs3⟩ := bind_eq_ok hs3
+                obtain ⟨⟨r1, ck8⟩, _, hs3⟩ := bind_eq_ok hs3
+                cases r1 with
+                | Err _ => rw [hq] at hs3; cases Result.ok_injective hs3
+                | Ok _ =>
+                  obtain ⟨_, _, hs3⟩ := bind_eq_ok hs3
+                  obtain ⟨⟨_, _⟩, _, hs3⟩ := bind_eq_ok hs3
+                  obtain ⟨_, _, hs3⟩ := bind_eq_ok hs3
+                  obtain ⟨⟨_, _⟩, _, hs3⟩ := bind_eq_ok hs3
+                  obtain ⟨_, _, hs3⟩ := bind_eq_ok hs3
+                  obtain ⟨⟨r2, ck9⟩, _, hs3⟩ := bind_eq_ok hs3
+                  cases r2 with
+                  | Err _ => rw [hq] at hs3; cases Result.ok_injective hs3
+                  | Ok _ =>
+                    obtain ⟨_, _, hs3⟩ := bind_eq_ok hs3
+                    obtain ⟨⟨_, _⟩, _, hs3⟩ := bind_eq_ok hs3
+                    obtain ⟨_, _, hs3⟩ := bind_eq_ok hs3
+                    obtain ⟨⟨_, _⟩, _, hs3⟩ := bind_eq_ok hs3
+                    rw [hq] at hs3; cases Result.ok_injective hs3
+            · obtain ⟨⟨a, ck1⟩, h1, hs3⟩ := bind_eq_ok hs3
+              obtain ⟨hCk1, hE1, ha1⟩ := mkLoc hCk3_self hsortLt3 h1
+              obtain ⟨⟨x, ck2⟩, h2, hs3⟩ := bind_eq_ok hs3
+              obtain ⟨hCk2, hE2, hx2⟩ := mkLoc hCk1 ha1 h2
+              obtain ⟨⟨y, ck3⟩, h3, hs3⟩ := bind_eq_ok hs3
+              obtain ⟨hCk3', hE3, hy3⟩ := mkLoc hCk2 (liftLt hCk1 hE2 ha1) h3
+              obtain ⟨_, _, hs3⟩ := bind_eq_ok hs3
+              obtain ⟨⟨relTy, ck4⟩, h4, hs3⟩ := bind_eq_ok hs3
+              have hprop3' : prop.val < termLen ck3.en.t.scope :=
+                liftLt hCk3_self hCk3'.1 hpropLt3
+              obtain ⟨hCk4, hE4, hrelTy4⟩ := mkBind hCk3' hprop3' h4
+              obtain ⟨⟨rel, ck5⟩, h5, hs3⟩ := bind_eq_ok hs3
+              obtain ⟨hCk5, hE5, hrel5⟩ := mkLoc hCk4 hrelTy4 h5
+              obtain ⟨s5, hs5, hs3⟩ := bind_eq_ok hs3
+              obtain ⟨⟨rxy, t4⟩, h6, hs3⟩ := bind_eq_ok hs3
+              have hxy5 : ∀ z ∈ s5.val, z.val < termLen ck5.en.t.scope := by
+                cases Result.ok_injective hs5
+                intro z hz; simp [Array.val_to_slice, Array.make] at hz
+                rcases hz with rfl | rfl
+                · exact liftLt hCk2 (hE3.trans (hE4.trans hE5)) hx2
+                · exact liftLt hCk3' (hE4.trans hE5) hy3
+              obtain ⟨hCk5', hE5', hrxy⟩ := mkApps hCk5 hrel5 hxy5 h6
+              obtain ⟨⟨hh, ck6⟩, h7, hs3⟩ := bind_eq_ok hs3
+              obtain ⟨hCk6, hE6, _⟩ := mkLoc hCk5' hrxy h7
+              obtain ⟨_, _, hs3⟩ := bind_eq_ok hs3
+              obtain ⟨⟨r, ck7⟩, h8, hs3⟩ := bind_eq_ok hs3
+              cases r with
+              | Err _ => rw [hq] at hs3; cases Result.ok_injective hs3; exact hFinish (mkConstAny hCk6 h8)
+              | Ok val =>
+                obtain ⟨hCk7, hE7, hval7⟩ := mkConst hCk6 h8
+                obtain ⟨s7, hs7, hs3⟩ := bind_eq_ok hs3
+                obtain ⟨⟨q, t5⟩, h9, hs3⟩ := bind_eq_ok hs3
+                have har7 : ∀ z ∈ s7.val, z.val < termLen ck7.en.t.scope := by
+                  cases Result.ok_injective hs7
+                  intro z hz; simp [Array.val_to_slice, Array.make] at hz
+                  rcases hz with rfl | rfl
+                  · exact liftLt hCk1 (hE2.trans (hE3.trans (hE4.trans (hE5.trans (hE5'.trans (hE6.trans hE7)))))) ha1
+                  · exact liftLt hCk5 (hE5'.trans (hE6.trans hE7)) hrel5
+                obtain ⟨hCk7', hE7', hq7'⟩ := mkApps hCk7 hval7 har7 h9
+                obtain ⟨_, _, hs3⟩ := bind_eq_ok hs3
+                obtain ⟨⟨r1, ck8⟩, h10, hs3⟩ := bind_eq_ok hs3
+                cases r1 with
+                | Err _ => rw [hq] at hs3; cases Result.ok_injective hs3; exact hFinish (mkConstAny hCk7' h10)
+                | Ok val1 =>
+                  obtain ⟨hCk8, hE8, hval1_8⟩ := mkConst hCk7' h10
+                  obtain ⟨s9, hs9, hs3⟩ := bind_eq_ok hs3
+                  obtain ⟨⟨qx, t6⟩, h11, hs3⟩ := bind_eq_ok hs3
+                  have hE1_8 : TermsPrivExt ck1.en.t ck8.en.t :=
+                    hE2.trans (hE3.trans (hE4.trans (hE5.trans (hE5'.trans (hE6.trans (hE7.trans (hE7'.trans hE8)))))))
+                  have hE2_8 : TermsPrivExt ck2.en.t ck8.en.t :=
+                    hE3.trans (hE4.trans (hE5.trans (hE5'.trans (hE6.trans (hE7.trans (hE7'.trans hE8))))))
+                  have hE3_8 : TermsPrivExt ck3.en.t ck8.en.t :=
+                    hE4.trans (hE5.trans (hE5'.trans (hE6.trans (hE7.trans (hE7'.trans hE8)))))
+                  have hE5_8 : TermsPrivExt ck5.en.t ck8.en.t := hE5'.trans (hE6.trans (hE7.trans (hE7'.trans hE8)))
+                  have har9 : ∀ z ∈ s9.val, z.val < termLen ck8.en.t.scope := by
+                    cases Result.ok_injective hs9
+                    intro z hz; simp [Array.val_to_slice, Array.make] at hz
+                    rcases hz with rfl | rfl | rfl
+                    · exact liftLt hCk1 hE1_8 ha1
+                    · exact liftLt hCk5 hE5_8 hrel5
+                    · exact liftLt hCk2 hE2_8 hx2
+                  obtain ⟨hCk8a, hE8a, hqx⟩ := mkApps hCk8 hval1_8 har9 h11
+                  obtain ⟨s10, hs10, hs3⟩ := bind_eq_ok hs3
+                  obtain ⟨⟨qy, t7⟩, h12, hs3⟩ := bind_eq_ok hs3
+                  have har10 : ∀ z ∈ s10.val, z.val < termLen t6.scope := by
+                    cases Result.ok_injective hs10
+                    intro z hz; simp [Array.val_to_slice, Array.make] at hz
+                    rcases hz with rfl | rfl | rfl
+                    · exact lt_of_priv_ext (hE1_8.trans hE8a) ha1 hCk1.1.1.terms.store
+                    · exact lt_of_priv_ext (hE5_8.trans hE8a) hrel5 hCk5.1.1.terms.store
+                    · exact lt_of_priv_ext (hE3_8.trans hE8a) hy3 hCk3'.1.1.terms.store
+                  obtain ⟨hCk8b, hE8b, hqy⟩ := mkApps hCk8a (liftLt hCk8 hE8a hval1_8) har10 h12
+                  obtain ⟨_, _, hs3⟩ := bind_eq_ok hs3
+                  obtain ⟨⟨r2, ck9⟩, h13, hs3⟩ := bind_eq_ok hs3
+                  cases r2 with
+                  | Err _ => rw [hq] at hs3; cases Result.ok_injective hs3; exact hFinish (mkConstAny hCk8b h13)
+                  | Ok val2 =>
+                    obtain ⟨hCk9, hE9, hval2_9⟩ := mkConst hCk8b h13
+                    obtain ⟨s12, hs12, hs3⟩ := bind_eq_ok hs3
+                    obtain ⟨⟨eq, t8⟩, h14, hs3⟩ := bind_eq_ok hs3
+                    have har12 : ∀ z ∈ s12.val, z.val < termLen ck9.en.t.scope := by
+                      cases Result.ok_injective hs12
+                      intro z hz; simp [Array.val_to_slice, Array.make] at hz
+                      rcases hz with rfl | rfl | rfl
+                      · exact liftLt hCk7' (hE8.trans (hE8a.trans (hE8b.trans hE9))) hq7'
+                      · exact liftLt hCk8a (hE8b.trans hE9) hqx
+                      · exact liftLt hCk8b hE9 hqy
+                    obtain ⟨hCk9', _, heq9⟩ := mkApps hCk9 hval2_9 har12 h14
+                    obtain ⟨_, _, hs3⟩ := bind_eq_ok hs3
+                    obtain ⟨⟨_, ck10⟩, h15, hs3⟩ := bind_eq_ok hs3
+                    rw [hq] at hs3; cases Result.ok_injective hs3
+                    exact hFinish (mkBind hCk9' heq9 h15).1
+          | false =>
+            simp only [Bool.false_eq_true, ↓reduceIte] at hs3
+            -- `Lean.trustCompiler` branch
+            obtain ⟨_, _, hs3⟩ := bind_eq_ok hs3
+            obtain ⟨_, _, hs3⟩ := bind_eq_ok hs3
+            obtain ⟨_, _, hs3⟩ := bind_eq_ok hs3
+            obtain ⟨⟨r, ck1⟩, hnc, hs3⟩ := bind_eq_ok hs3
+            cases Result.ok_injective hs3
+            refine ⟨fun _ hq => (by cases hq), fun r' ck' hq => ?_⟩
+            cases Sum.inr.inj hq
+            exact checker_named_const_priv_ext_any hCk3 hnc
+        cases s3 with
+        | inl t4 =>
+          have ht4 := hs3Post.1 t4 rfl; subst ht4
+          obtain ⟨⟨a, ck1⟩, h1, hs2⟩ := bind_eq_ok hs2S3
+          obtain ⟨hCk1, hE1, ha1⟩ := mkLoc hCk3_self hpropLt3 h1
+          obtain ⟨⟨b15, ck2⟩, h2, hs2⟩ := bind_eq_ok hs2
+          obtain ⟨hCk2, hE2, hb15⟩ := mkLoc hCk1 (liftLt hCk3_self hE1 hpropLt3) h2
+          obtain ⟨compared, _, hs2⟩ := bind_eq_ok hs2
+          cases compared with
+          | true =>
+            simp only [↓reduceIte] at hs2
+            obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
+            obtain ⟨⟨_, ck3⟩, h3, hs2⟩ := bind_eq_ok hs2
+            cases Result.ok_injective hs2
+            refine ⟨fun _ hq => (by cases hq), fun r' ck' hq => ?_⟩
+            cases Sum.inr.inj hq
+            exact hFinish (mkBind hCk2 (liftLt hCk3_self (hE1.trans hE2) hpropLt3) h3).1
+          | false =>
+            simp only [Bool.false_eq_true, ↓reduceIte] at hs2
+            obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
+            obtain ⟨⟨r, ck3⟩, h3, hs2⟩ := bind_eq_ok hs2
+            cases r with
+            | Err _ =>
+              cases Result.ok_injective hs2
+              exact ⟨fun _ hq => (by cases hq), fun _ _ hq => by cases Sum.inr.inj hq; exact hFinish (mkConstAny hCk2 h3)⟩
+            | Ok val =>
+              obtain ⟨hCk3', hE3, hval3⟩ := mkConst hCk2 h3
+              obtain ⟨s5, hs5, hs2⟩ := bind_eq_ok hs2
+              obtain ⟨⟨iff, t5⟩, h4, hs2⟩ := bind_eq_ok hs2
+              have har5 : ∀ z ∈ s5.val, z.val < termLen ck3.en.t.scope := by
+                cases Result.ok_injective hs5
+                intro z hz; simp [Array.val_to_slice, Array.make] at hz
+                rcases hz with rfl | rfl
+                · exact liftLt hCk1 (hE2.trans hE3) ha1
+                · exact liftLt hCk2 hE3 hb15
+              obtain ⟨hCk3a, hE3a, hiff⟩ := mkApps hCk3' hval3 har5 h4
+              obtain ⟨b16, _, hs2⟩ := bind_eq_ok hs2
+              cases b16 with
+              | true =>
+                simp only [↓reduceIte] at hs2
+                obtain ⟨⟨x, ck4⟩, h5, hs2⟩ := bind_eq_ok hs2
+                obtain ⟨hCk4, hE4, _⟩ := mkLoc hCk3a (liftLt hCk1 (hE2.trans (hE3.trans hE3a)) ha1) h5
+                obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
+                obtain ⟨⟨ab, ck5⟩, h6, hs2⟩ := bind_eq_ok hs2
+                obtain ⟨hCk5, hE5, hab5⟩ := mkBind hCk4 (liftLt hCk2 (hE3.trans (hE3a.trans hE4)) hb15) h6
+                obtain ⟨⟨y, ck6⟩, h7, hs2⟩ := bind_eq_ok hs2
+                obtain ⟨hCk6, hE6, _⟩ := mkLoc hCk5 (liftLt hCk2 (hE3.trans (hE3a.trans (hE4.trans hE5))) hb15) h7
+                obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
+                obtain ⟨⟨ba, ck7⟩, h8, hs2⟩ := bind_eq_ok hs2
+                obtain ⟨hCk7, hE7, hba7⟩ := mkBind hCk6
+                  (liftLt hCk1 (hE2.trans (hE3.trans (hE3a.trans (hE4.trans (hE5.trans hE6))))) ha1) h8
+                obtain ⟨⟨hh, ck8⟩, h9, hs2⟩ := bind_eq_ok hs2
+                obtain ⟨hCk8, hE8, _⟩ := mkLoc hCk7 (liftLt hCk5 (hE6.trans hE7) hab5) h9
+                obtain ⟨⟨hk, ck9⟩, h10, hs2⟩ := bind_eq_ok hs2
+                obtain ⟨hCk9, hE9, _⟩ := mkLoc hCk8 (liftLt hCk7 hE8 hba7) h10
+                obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
+                obtain ⟨⟨_, ck10⟩, h11, hs2⟩ := bind_eq_ok hs2
+                cases Result.ok_injective hs2
+                refine ⟨fun _ hq => (by cases hq), fun r' ck' hq => ?_⟩
+                cases Sum.inr.inj hq
+                exact hFinish (mkBind hCk9
+                  (liftLt hCk3a (hE4.trans (hE5.trans (hE6.trans (hE7.trans (hE8.trans hE9))))) hiff) h11).1
+              | false =>
+                simp only [Bool.false_eq_true, ↓reduceIte] at hs2
+                obtain ⟨⟨hh, ck4⟩, h5, hs2⟩ := bind_eq_ok hs2
+                obtain ⟨hCk4, hE4, _⟩ := mkLoc hCk3a hiff h5
+                obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
+                obtain ⟨⟨r1, ck5⟩, h6, hs2⟩ := bind_eq_ok hs2
+                cases r1 with
+                | Err _ =>
+                  cases Result.ok_injective hs2
+                  exact ⟨fun _ hq => (by cases hq), fun _ _ hq => by cases Sum.inr.inj hq; exact hFinish (mkConstAny hCk4 h6)⟩
+                | Ok val1 =>
+                  obtain ⟨hCk5, hE5, hval1_5⟩ := mkConst hCk4 h6
+                  obtain ⟨s7, hs7, hs2⟩ := bind_eq_ok hs2
+                  obtain ⟨⟨eq, t6⟩, h7, hs2⟩ := bind_eq_ok hs2
+                  have har7 : ∀ z ∈ s7.val, z.val < termLen ck5.en.t.scope := by
+                    cases Result.ok_injective hs7
+                    intro z hz; simp [Array.val_to_slice, Array.make] at hz
+                    rcases hz with rfl | rfl | rfl
+                    · exact liftLt hCk3_self hCk5.1 hpropLt3
+                    · exact liftLt hCk1 (hE2.trans (hE3.trans (hE3a.trans (hE4.trans hE5)))) ha1
+                    · exact liftLt hCk2 (hE3.trans (hE3a.trans (hE4.trans hE5))) hb15
+                  obtain ⟨hCk5a, _, heq5a⟩ := mkApps hCk5 hval1_5 har7 h7
+                  obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
+                  obtain ⟨⟨_, ck6⟩, h8, hs2⟩ := bind_eq_ok hs2
+                  cases Result.ok_injective hs2
+                  refine ⟨fun _ hq => (by cases hq), fun r' ck' hq => ?_⟩
+                  cases Sum.inr.inj hq
+                  exact hFinish (mkBind hCk5a heq5a h8).1
+        | inr p =>
+          cases Result.ok_injective hs2S3
+          exact ⟨fun _ hq => (by cases hq), fun r' ck' hq => hs3Post.2 r' ck' hq⟩
+      cases s2 with
+      | inl t4 =>
+        have ht4 := hs2Post.1 t4 rfl; subst ht4
+        obtain ⟨⟨a, ck1⟩, h1, hs1⟩ := bind_eq_ok hs1S2
+        obtain ⟨hCk1, hE1, ha1⟩ := mkLoc hCk3_self hsortLt3 h1
+        obtain ⟨compared, _, hs1⟩ := bind_eq_ok hs1
+        cases compared with
+        | true =>
+          simp only [↓reduceIte] at hs1
+          obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+          obtain ⟨⟨_, ck2⟩, h2, hs1⟩ := bind_eq_ok hs1
+          cases Result.ok_injective hs1
+          refine ⟨fun _ hq => (by cases hq), fun r' ck' hq => ?_⟩
+          cases Sum.inr.inj hq
+          exact hFinish (mkBind hCk1 (liftLt hCk3_self hE1 hpropLt3) h2).1
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte] at hs1
+          obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+          obtain ⟨⟨r, ck2⟩, h2, hs1⟩ := bind_eq_ok hs1
+          cases r with
+          | Err _ =>
+            cases Result.ok_injective hs1
+            exact ⟨fun _ hq => (by cases hq), fun _ _ hq => by cases Sum.inr.inj hq; exact hFinish (mkConstAny hCk1 h2)⟩
+          | Ok val =>
+            obtain ⟨hCk2, hE2, hval2⟩ := mkConst hCk1 h2
+            obtain ⟨⟨ne, t5⟩, h3, hs1⟩ := bind_eq_ok hs1
+            obtain ⟨hCk2a, hE2a, hne⟩ := mkApp hCk2 hval2 (liftLt hCk1 hE2 ha1) h3
+            obtain ⟨b12, _, hs1⟩ := bind_eq_ok hs1
+            cases b12 with
+            | true =>
+              simp only [↓reduceIte] at hs1
+              obtain ⟨⟨x, ck3⟩, h4, hs1⟩ := bind_eq_ok hs1
+              obtain ⟨hCk3', hE3, _⟩ := mkLoc hCk2a (liftLt hCk1 (hE2.trans hE2a) ha1) h4
+              obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+              obtain ⟨⟨_, ck4⟩, h5, hs1⟩ := bind_eq_ok hs1
+              cases Result.ok_injective hs1
+              refine ⟨fun _ hq => (by cases hq), fun r' ck' hq => ?_⟩
+              cases Sum.inr.inj hq
+              exact hFinish (mkBind hCk3' (liftLt hCk2a hE3 hne) h5).1
+            | false =>
+              simp only [Bool.false_eq_true, ↓reduceIte] at hs1
+              obtain ⟨⟨hh, ck3⟩, h4, hs1⟩ := bind_eq_ok hs1
+              obtain ⟨hCk3', hE3, _⟩ := mkLoc hCk2a hne h4
+              obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+              obtain ⟨⟨_, ck4⟩, h5, hs1⟩ := bind_eq_ok hs1
+              cases Result.ok_injective hs1
+              refine ⟨fun _ hq => (by cases hq), fun r' ck' hq => ?_⟩
+              cases Sum.inr.inj hq
+              exact hFinish (mkBind hCk3' (liftLt hCk1 (hE2.trans (hE2a.trans hE3)) ha1) h5).1
+      | inr p =>
+        cases Result.ok_injective hs1S2
+        exact ⟨fun _ hq => (by cases hq), fun r' ck' hq => hs2Post.2 r' ck' hq⟩
+    cases s1 with
+    | inl t4 =>
+      have ht4 := hs1Post.1 t4 rfl; subst ht4
+      obtain ⟨⟨a, ck1⟩, h1, hs⟩ := bind_eq_ok hsS1
+      obtain ⟨hCk1, hE1, ha1⟩ := mkLoc hCk3_self hsortLt3 h1
+      obtain ⟨⟨x, ck2⟩, h2, hs⟩ := bind_eq_ok hs
+      obtain ⟨hCk2, hE2, hx2⟩ := mkLoc hCk1 ha1 h2
+      obtain ⟨compared, _, hs⟩ := bind_eq_ok hs
+      cases compared with
+      | true =>
+        simp only [↓reduceIte] at hs
+        obtain ⟨⟨y, ck3⟩, h3, hs⟩ := bind_eq_ok hs
+        obtain ⟨hCk3', hE3, _⟩ := mkLoc hCk2 (liftLt hCk1 hE2 ha1) h3
+        obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+        obtain ⟨⟨_, ck4⟩, h4, hs⟩ := bind_eq_ok hs
+        cases Result.ok_injective hs
+        refine ⟨fun _ hq => (by cases hq), fun r' ck' hq => ?_⟩
+        cases Sum.inr.inj hq
+        exact hFinish (mkBind hCk3' (liftLt hCk3_self (hE1.trans (hE2.trans hE3)) hpropLt3) h4).1
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at hs
+        obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+        obtain ⟨⟨r, ck3⟩, h3, hs⟩ := bind_eq_ok hs
+        cases r with
+        | Err _ =>
+          cases Result.ok_injective hs
+          exact ⟨fun _ hq => (by cases hq), fun _ _ hq => by cases Sum.inr.inj hq; exact hFinish (mkConstAny hCk2 h3)⟩
+        | Ok val =>
+          obtain ⟨hCk3', hE3, hval3⟩ := mkConst hCk2 h3
+          obtain ⟨s3, hs3, hs⟩ := bind_eq_ok hs
+          obtain ⟨⟨r1, t5⟩, h4, hs⟩ := bind_eq_ok hs
+          have har3 : ∀ z ∈ s3.val, z.val < termLen ck3.en.t.scope := by
+            cases Result.ok_injective hs3
+            intro z hz; simp [Array.val_to_slice, Array.make] at hz
+            rcases hz with rfl | rfl
+            · exact liftLt hCk1 (hE2.trans hE3) ha1
+            · exact liftLt hCk2 hE3 hx2
+          obtain ⟨hCk3a, _, hr1⟩ := mkApps hCk3' hval3 har3 h4
+          obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+          obtain ⟨⟨_, ck4⟩, h5, hs⟩ := bind_eq_ok hs
+          cases Result.ok_injective hs
+          refine ⟨fun _ hq => (by cases hq), fun r' ck' hq => ?_⟩
+          cases Sum.inr.inj hq
+          exact hFinish (mkBind hCk3a hr1 h5).1
+    | inr p =>
+      cases Result.ok_injective hsS1
+      exact ⟨fun _ hq => (by cases hq), fun r' ck' hq => hs1Post.2 r' ck' hq⟩
+  cases s with
+  | inl t4 =>
+    have ht4 := hsPost.1 t4 rfl; subst ht4
+    obtain ⟨_, _, h⟩ := bind_eq_ok hS
+    exact checker_named_const_priv_ext_any hCk3 h
+  | inr p =>
+    have hPost := hsPost.2
+    cases Result.ok_injective hS
+    exact hPost res ck' rfl
 
 /-- `builtins.validate` preserves `TermsPrivExt t t'` on every return, for ALL
 declarations (including prelude reserved axioms `propext`, `Classical.choice`, `Quot.sound`,
