@@ -1678,13 +1678,53 @@ theorem rollback_fields {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
       node_memo.NodeMemo.truncate core.marker.CopyBool Bool.Insts.CoreDefaultDefault nm cp.dependencies =
         .ok s'.dependencies) ∧
     s'.jobs.val = [] ∧ s'.stores.val = [] ∧ s'.transaction = cp.parent ∧ s'.transaction_failed = false := by
-  sorry
+  unfold parse.transaction.Input.rollback at hcall
+  obtain ⟨r, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases r with
+  | Err e =>
+    obtain ⟨h1, -⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    cases h1
+  | Ok u =>
+    obtain ⟨v, hv, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    unfold alloc.vec.Vec.clear at hv
+    cases Result.ok_injective hv
+    obtain ⟨self1, hs1, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨t, hfz, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨t1, hrw, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨self2, hfg, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨ev, henv, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨im, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨im1, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨im2, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨⟨iter, v1⟩, hdr, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨nm, hlp, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨nm1, htr, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨nm2, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨v2, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨v3, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨nm3, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨mv, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨self3, hrc, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    unfold parse.transaction.Input.clear_checking_stores at hs1
+    obtain ⟨sv, hsv, hs1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs1
+    unfold alloc.vec.Vec.clear at hsv
+    cases Result.ok_injective hsv
+    obtain ⟨pv, -, hs1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs1
+    cases Result.ok_injective hs1
+    unfold declaration.identical.Input.forget_fingerprints at hfg
+    obtain ⟨fp, -, hfg⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hfg
+    cases Result.ok_injective hfg
+    rw [(refresh_context_progress hrc).1]
+    exact ⟨⟨t, hfz, hrw⟩, henv, ⟨iter, nm, hdr, hlp, htr⟩, rfl, rfl, rfl, rfl⟩
 
 /-- A prefix of `b`'s arenas is a prefix of any store with `b`'s arena values. Each field rewrites with `he`'s or
 `hl`'s equation. -/
 theorem TermsPrefix.of_arenasEq {a b c : term.Terms} (h : TermsPrefix a b) (he : TermArenasEq c.scope b.scope)
-    (hl : arenaVals c.u.levels = arenaVals b.u.levels) : TermsPrefix a c := by
-  sorry
+    (hl : arenaVals c.u.levels = arenaVals b.u.levels) : TermsPrefix a c :=
+  ⟨by rw [he.packed]; exact h.packed, by rw [he.extra]; exact h.extra,
+    by rw [he.level_args]; exact h.level_args, by rw [he.wide_masks]; exact h.wide_masks,
+    by rw [he.nats]; exact h.nats, by rw [he.strs]; exact h.strs, by rw [hl]; exact h.levels⟩
 
 /-- After `rollback` to the innermost mark `m`, the terms are `m.inpC`'s: well formed, naming only `m.inpC`'s
 names, with `m.inpC`'s arena values.
