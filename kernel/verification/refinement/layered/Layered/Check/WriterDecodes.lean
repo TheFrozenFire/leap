@@ -33,9 +33,7 @@ returns the unique coherent `baseImg`.
   certified writer site that produced the loaded base image, together with loader acceptance
   (`Loaded`); its `prefix*` fields relate the input's arenas to that image and come from the arenas
   being backed by it (`RepPacked`'s base clauses and `BaseImageOK`).
-- `DirChecks` on the written stream is discharged either by loader acceptance
-  (`dirChecks_of_loadDirectory`, C1) or directly from `EncodeDirChecksAny` when
-  `arenaLen input.t.scope.wide_masks < 2 ^ 31 - 1` (`flat.rs:222`).
+- `DirChecks` on the written stream is discharged by loader acceptance (`dirChecks_of_loadDirectory`, C1).
 - These obligations meet `Layered.Stateful.Module.snapshot_encode_sim` and
   `Layered.Stateful.Module.load_bootstrap_mapped_sim`.
 -/
@@ -1162,23 +1160,6 @@ def ExtendingBaseOK (input : parse.Input) (baseImg : alloc.sync.Arc flat.Image) 
   Nonempty (ExtendingBaseWitness input baseImg)
 
 /-! ### 6. Modular encoder specifications (Row 16) -/
-
-/-- Directory checks for `encodeReply` on ANY `bootstrap` slice and EITHER the fresh or extending
-branch (when the explicit `wide_masks < 2 ^ 31 - 1` bound holds). -/
-def EncodeDirChecksAny : Prop :=
-  SortUnstableByLaw →
-  ∀ {W : Type} (r : PtrEqReplies) (wi : core.io.write.Write W) (si : core.io.seek.Seek W)
-    (abs : W → FileSink) (input : parse.Input) (bootstrap : Slice U8) (source : U64 × U64)
-    (w0 w : W) {fp : U64},
-    SinkFollows wi si abs →
-    _root_.flat.fingerprint = Result.ok fp →
-    WriterStoreOK input →
-    arenaLen input.t.scope.wide_masks < 2 ^ 31 - 1 →
-    (∃ baseOpt, SingleBaseImageCoherent input baseOpt ∧
-      ∀ img, baseOpt = some img → ExtendingBaseOK input img) →
-    encodeReply r wi si input bootstrap source w0 = Result.ok (.Ok w) →
-    ∀ (c : U64) secs, secs.length = 20 → (abs w).bytes = streamOf fp source c secs →
-      DirChecks (streamDir c.val secs) (bytesOfL (abs w).bytes)
 
 /-- Branch-level specification of `encodeBody` for `base_img = none` (fresh branch) over any
 `bootstrap` slice and expected `reg : Option RegistryProjection`. -/

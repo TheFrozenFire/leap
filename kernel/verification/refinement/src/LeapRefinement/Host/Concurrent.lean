@@ -235,7 +235,7 @@ theorem ConcurrentRuntime.disjoint (σ : ConcurrentRuntime) : DisjointLivePublic
 theorem ConcurrentRuntime.bracketed (σ : ConcurrentRuntime) : PublicWellBracketed σ.log :=
   (wellBehavedCaller_session σ.caller).2
 
-/-- Regression witness, at the level of the two predicates only: a caller drop of a token that no return issued is
+/-- Regression witness about the caller predicates only (not a replay): a caller drop of a token that no return issued is
 rejected by the caller discipline, and was accepted by the input discipline alone.
 
 Route: `Borrowing`'s drop clause needs `Live sessionDiscipline [] (.token t)`, and `Live` over `[]` has no witness
@@ -248,9 +248,10 @@ theorem ghost_token_drop {p : Nat} (act : Activation p) (t : TokenId) :
       PublicWellBracketed [(⟨act, .dropPublic (SessionDrop.token t)⟩ : Label sessionABI p)] := by
   sorry
 
-/-- Regression witness: on lane `a₀`, returning calls issue inputs `i` and `j` and token `t` (a checkpoint on `i`);
-then `commitCp i t` enters on `a₁`. That log is well behaved. A `rollbackCp j t` entering on another lane while the
-commit is open is rejected by the caller discipline, because the token would be borrowed shared and moved at once;
+/-- Regression witness about the caller predicates (not a replay: one activation `a₀` for every setup call never
+replays, since each entry takes a fresh ticket): on lane `a₀`, returning calls issue inputs `i` and `j` and token `t`
+(a checkpoint on `i`); then `commitCp i t` enters on `a₁`. That caller-valid prefix is well behaved. A `rollbackCp j t`
+entering on another lane while the commit is open is rejected by the caller discipline, because the token would be borrowed shared and moved at once;
 the extended log was accepted by the input discipline alone.
 
 Route: the well-behaved prefix: every entry's handles are made live by an earlier return (`Live` with the issuing
@@ -276,8 +277,9 @@ theorem open_token_conflict {p : Nat} (a₀ a₁ a₂ : Activation p) (th : NonZ
       ¬ Leap.Statement.WellBehavedCaller sessionDiscipline log ∧ DisjointLivePublic log ∧ PublicWellBracketed log := by
   sorry
 
-/-- Positive control for `open_token_conflict`: with a second checkpoint on `j` issuing a token `t' ≠ t`, the
-`rollbackCp j t'` entering on another lane while `commitCp i t` is open is well behaved.
+/-- Positive control for `open_token_conflict`, about the caller predicates (not a replay, as there): with a second
+checkpoint on `j` issuing a token `t' ≠ t`, the `rollbackCp j t'` entering on another lane while `commitCp i t` is
+open is well behaved.
 
 Route: as the prefix of `open_token_conflict`; at the last entry, the open `commitCp` uses `(input i, .exclusive)` and
 `(token t, .shared)`, neither of which is a handle of `rollbackCp j t'` (`i ≠ j`, `t ≠ t'`). -/
