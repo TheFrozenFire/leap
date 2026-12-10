@@ -1361,7 +1361,7 @@ private theorem terms_update_u_congr {t t' : term.Terms} {x : term.Universes}
 
 /-- The `subst_levels` loop writes only the level arena, keeping it well formed and its names below
 `N`. Route: `partial_induct term.Terms.instantiate_levels.subst_levels_loop` (template
-`Check.TermsPrivExt.subst_levels_loop_growth`) with `terms_subst_level_names`. -/
+`Layered.Check.subst_levels_loop_growth`) with `terms_subst_level_names`. -/
 theorem subst_levels_loop_names (N : Nat) (ps us : Slice U32) :
     ∀ (iter : core.slice.iter.Iter U32) (t : term.Terms) (out : alloc.vec.Vec U32)
       (res : term.Terms × alloc.vec.Vec U32),
