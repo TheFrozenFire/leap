@@ -87,13 +87,22 @@ theorem DeclFacts.env_congr {t : term.Terms} {ev ev' : env.Environment} {d : env
 
 /-- The static world reads the environment only through its declarations, its checking cache and its
 name tables. -/
+private theorem get_opt_congr {ev ev' : env.Environment} (hc : ev'.checking_cache = ev.checking_cache)
+    (hd : ev'.decls = ev.decls) (n : U32) : env.Environment.get_opt ev' n = env.Environment.get_opt ev n := by
+  unfold env.Environment.get_opt env.Environment.impl.checking_cache; rw [hc, hd]
+
 theorem staticWorld_env_congr (hAC : AuthorizedEnvCongr) {t : term.Terms} {ev ev' : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known} (hd : ev'.decls = ev.decls)
     (hc : ev'.checking_cache = ev.checking_cache) (hn : ev'.names = ev.names) (hm : ev'.name_map = ev.name_map)
     (hk : ev'.name_keys = ev.name_keys) (hi : ev'.name_intern = ev.name_intern) :
     staticWorld t ev' ctx kn = staticWorld t ev ctx kn := by
-  sorry
-
+  have e1 : env.Environment.get_opt ev' = env.Environment.get_opt ev := funext (get_opt_congr hc hd)
+  have e2 : env.Environment.impl.names ev' = env.Environment.impl.names ev := by
+    unfold env.Environment.impl.names; rw [hn]
+  have e3 : NativeMatch t ev' ctx = NativeMatch t ev ctx :=
+    funext fun n => propext (hAC t ev ev' ctx n hd hc hn hm hk hi)
+  unfold staticWorld
+  rw [e1, e2, e3]
 theorem generate_inner_engine {inp out : parse.Input} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {recnames : Slice U32} {decls : alloc.vec.Vec env.Decl}
     {recursive reflexive : Bool} {res : U32} {ils : alloc.vec.Vec U32}
