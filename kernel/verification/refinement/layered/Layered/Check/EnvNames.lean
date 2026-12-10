@@ -111,7 +111,7 @@ theorem NameInternFrame.trans {a b c : env.Environment} (ab : NameInternFrame a 
 
 /-- `record_new_name` pushes the key and the display, and changes the name map only by binding the
 display, unbound before, to `n`. -/
-private theorem record_new_name_spec {ev ev' : env.Environment} {n n' : U32} {key : env.NameKey}
+theorem record_new_name_spec {ev ev' : env.Environment} {n n' : U32} {key : env.NameKey}
     {display : alloc.sync.Arc Str} {track : Bool}
     (h : env.Environment.record_new_name ev n key display track = Result.ok (n', ev')) :
     n' = n ∧ verified_arena.Arena.push ev.name_keys key = Result.ok ev'.name_keys ∧
