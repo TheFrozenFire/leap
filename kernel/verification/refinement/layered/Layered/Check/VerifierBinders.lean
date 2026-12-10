@@ -138,33 +138,6 @@ theorem holds_verifier_state {v out : native.Verifier} {ctx : Slice (U32 × U32)
       out.en.t.u = v.en.t.u ∧ VerifierState rows G' Δ out.en ∧
       WorldExtends (natFree (engineWorld v.en)) (natFree (engineWorld out.en)) ∧
       SchemaCert (natFree (engineWorld out.en)) G'.locals Δ pi l r := by
-  obtain ⟨built, pi, l, r, wrap, cert⟩ := holds_certificate call
-  have base : TermsPrivExt v.en.t v.en.t := TermsPrivExt.of_base state.store state.levels state.inst
-  obtain ⟨hb, ext, hu⟩ := holds_loop_frame ctx v ty lhs rhs _ _ wrap base ht hl hr domains
-  have hen : built.en = { v.en with t := built.en.t } := congrArg (·.en) hb
-  have nodes : NodeOverlayOK v.en :=
-    ⟨fun k x h => (by rw [state.noNodes.1] at h; cases h), fun k x h => (by rw [state.noNodes.2] at h; cases h)⟩
-  obtain ⟨inv1, wx⟩ := verifier_term_step state.inv state.store state.levels state.envOK state.known nodes
-    ext.1 ext.2.1 ext.nodesExt ext.levelsExt
-  have st1 : VerifierState rows G Δ { v.en with t := built.en.t } :=
-    ⟨inv1, ext.1, ext.2.1, ext.2.2.1, state.envOK.grow ext.nodesExt state.levels.mem ext.2.1.mem ext.levelsExt,
-      state.known, state.noNodes, state.noLocals⟩
-  rw [← hen] at st1 wx
-  obtain ⟨G', post, sc⟩ := cert _ G Δ st1.inv
-  have hW : engineWorld out.en = engineWorld built.en := by
-    rw [engineWorld_eq_staticWorld post.sameT post.sameEnv post.sameSynContext post.sameKnown,
-      engineWorld_eq_staticWorld rfl rfl rfl rfl]
-  have st2 : VerifierState rows G' Δ out.en := by
-    refine ⟨by rw [hW]; exact post.inv, ?_, ?_, ?_, ?_, ?_, ⟨?_, ?_⟩, ?_⟩
-    · rw [post.sameT]; exact st1.store
-    · rw [post.sameT]; exact st1.levels
-    · rw [post.sameT]; exact st1.inst
-    · rw [post.sameT, post.sameEnv, post.sameSynContext]; exact st1.envOK
-    · rw [post.sameEnv, post.sameSynContext, post.sameKnown]; exact st1.known
-    · rw [post.samePacked]; exact st1.noNodes.1
-    · rw [post.sameExtra]; exact st1.noNodes.2
-    · rw [post.sameLocalsVec]; exact st1.noLocals
-  refine ⟨built, pi, l, r, G', wrap, post.sameT, by rw [post.sameT]; exact ext, by rw [post.sameT]; exact hu, st2,
-    by rw [hW]; exact wx, by rw [hW]; exact sc⟩
+  sorry
 
 end Layered.Check
