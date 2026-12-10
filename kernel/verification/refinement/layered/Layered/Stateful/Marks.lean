@@ -1746,7 +1746,7 @@ theorem rollback_fields {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
     cases Result.ok_injective hfg
     rw [(refresh_context_progress hrc).1]
     exact ⟨⟨t, hfz, hrw⟩, henv, ⟨iter, nm, hdr, hlp, htr⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
-      him, him1, him2, hmv, ⟨pv, hpv, rfl⟩, ⟨fp, hfp, rfl⟩, ⟨_, self3, hrc, rfl, rfl⟩⟩
+      rfl, rfl, him, him1, him2, hmv, ⟨pv, hpv, rfl⟩, ⟨fp, hfp, rfl⟩, ⟨_, self3, hrc, rfl, rfl⟩⟩
 
 /-- A prefix of `b`'s arenas is a prefix of any store with `b`'s arena values. Each field rewrites with `he`'s or
 `hl`'s equation. -/
