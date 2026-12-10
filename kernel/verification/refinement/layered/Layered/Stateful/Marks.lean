@@ -1812,7 +1812,21 @@ theorem rollback_backing {s s' : parse.Input} {cp : parse.transaction.Checkpoint
     (hcall : parse.transaction.Input.rollback s cp = .ok (.Ok (), s')) :
     InputUnpacked s' ∧ Unleased s' ∧ (s'.t.scope.hints.packed = none ∧ s'.t.scope.base_len = 0#usize) ∧
       s'.env.compact_name_intern = none := by
-  sorry
+  obtain ⟨⟨t, hfz, hrw⟩, henv, -⟩ := rollback_fields hcall
+  have hT1 : TermsBackingKept s.t t := terms_freeze_backing hfz
+  have hT1c := hT1
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, h15, h16, -, -, -, -, -, -⟩ := hT1c
+  have hlc := hl
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hh, hp, -, -, -⟩ := hlc
+  have hT2 : TermsBackingKept t s'.t := terms_rewind_backing_kept (h15.trans hh) (h16.trans hp) hrw
+  have hT := hT1.trans hT2
+  have hTc := hT
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, h17, h18, -, -, -, -⟩ := hTc
+  have hE := env_rollback_backing henv
+  have hEc := hE
+  obtain ⟨-, -, -, -, -, -, -, -, -, h10, -, -⟩ := hEc
+  exact ⟨InputUnpacked.of_backing hu hE hT, Unleased.of_backing hl hE hT,
+    ⟨h17.trans hf.1, h18.trans hf.2⟩, h10.trans hc⟩
 
 /-- `rollback` keeps the dependency memo's cells at and beyond its length clear.
 
