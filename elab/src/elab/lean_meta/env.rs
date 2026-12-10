@@ -2721,6 +2721,9 @@ impl<'a> Env<'a> {
     /// Whether it elaborates for export (`Environment.isExporting`); a kernel environment does not.
     #[inline(always)]
     pub(super) fn exporting(self) -> bool { self.full() && self.env.scalar_field::<u8>(8, 0) != 0 }
+    /// Whether this environment uses the Lean module system (`env.header.isModule`).
+    #[inline(always)]
+    pub(super) fn is_module(self) -> bool { self.kernel.field(5).scalar_field::<u8>(7, 4) != 0 }
 }
 
 /// The extension states of the checked kernel environment of `env` (borrowed), waiting for it.
@@ -4284,6 +4287,127 @@ fn indexed_public_constant<C: Core>(h: &mut H<C>, n: Name) -> Option<State> {
 }
 
 
+pub(super) use compiler::SimpDeclCacheEntry;
+
+pub(super) fn simp_decl_cache_begin<C: Core>(
+    rt: &mut Rt<H<C>>,
+    checked_env: Env<'_>,
+    phase: u8,
+    small_threshold: u64,
+) -> R<()> {
+    let module = rt.elab().module;
+    let exts_ver = exts_version(checked_env.exts())?;
+    let checked_ver = checked_exts_version(rt, checked_env.get())?;
+    let key = (
+        module,
+        checked_env.epoch(),
+        checked_env.scope(),
+        exts_ver,
+        checked_ver,
+        checked_env.exporting(),
+        phase,
+        small_threshold,
+    );
+    let hit = rt
+        .host
+        .exts
+        .compiler_entries
+        .simp_decl_cache_matches(key)
+        .is_some_and(|stamp| same_built_state_opt(rt, checked_env.get(), stamp));
+    if !hit {
+        let stamp = try_built_state_stamp(rt, checked_env.get());
+        rt.host.exts.compiler_entries.simp_decl_cache_reset(key, stamp);
+    }
+    Ok(())
+}
+
+pub(super) fn simp_decl_cache_get<C: Core>(
+    rt: &Rt<H<C>>,
+    name: Ref<'_, lean::Name>,
+) -> Option<SimpDeclCacheEntry> {
+    rt.host.exts.compiler_entries.simp_decl_cache_get(name).cloned()
+}
+
+pub(super) fn simp_decl_cache_insert<C: Core>(
+    rt: &mut Rt<H<C>>,
+    name: Obj<lean::Name>,
+    entry: SimpDeclCacheEntry,
+) {
+    rt.host.exts.compiler_entries.simp_decl_cache_insert(name, entry);
+}
+
+pub(super) fn to_lcnf_flags_begin<C: Core>(rt: &mut Rt<H<C>>, checked_env: Env<'_>) -> R<()> {
+    let module = rt.elab().module;
+    let exts_ver = exts_version(checked_env.exts())?;
+    let checked_ver = checked_exts_version(rt, checked_env.get())?;
+    let key = (
+        module,
+        checked_env.epoch(),
+        checked_env.scope(),
+        exts_ver,
+        checked_ver,
+        checked_env.exporting(),
+    );
+    let hit = rt
+        .host
+        .exts
+        .compiler_entries
+        .to_lcnf_flags_matches(key)
+        .is_some_and(|stamp| same_built_state_opt(rt, checked_env.get(), stamp));
+    if !hit {
+        let stamp = try_built_state_stamp(rt, checked_env.get());
+        rt.host.exts.compiler_entries.to_lcnf_flags_reset(key, stamp);
+    }
+    Ok(())
+}
+
+pub(super) fn to_lcnf_flags_get<C: Core>(rt: &Rt<H<C>>, name: Name) -> Option<u8> {
+    rt.host.exts.compiler_entries.to_lcnf_flags_get(name)
+}
+
+pub(super) fn to_lcnf_flags_insert<C: Core>(rt: &mut Rt<H<C>>, name: Name, flags: u8) {
+    rt.host.exts.compiler_entries.to_lcnf_flags_insert(name, flags);
+}
+
+pub(super) fn impl_by_cases_on_get<C: Core>(rt: &Rt<H<C>>, name: Name) -> Option<bool> {
+    rt.host.exts.compiler_entries.impl_by_cases_on_get(name)
+}
+
+pub(super) fn impl_by_cases_on_insert<C: Core>(rt: &mut Rt<H<C>>, name: Name, v: bool) {
+    rt.host.exts.compiler_entries.impl_by_cases_on_insert(name, v);
+}
+
+pub(super) fn csimp_smap_in<C: Core>(
+    rt: &mut Rt<H<C>>,
+    checked_env: Env<'_>,
+) -> R<Option<Obj<lean::SMap<lean::Name, Any>>>> {
+    if lean_states(checked_env.exts()) {
+        return Ok(None);
+    }
+    let pext = match rt.host.exts.compiler_entries.csimp_ext {
+        Some(p) => p,
+        None => {
+            let ext = lean_rt::calls::lcnf_csimp_ext(rt)?;
+            let p = ext.borrow().ext().erase().to_owned().persist();
+            rt.host.exts.compiler_entries.csimp_ext = Some(p);
+            p
+        }
+    };
+    let st = persistent_state_default_in(rt, pext, checked_env)?;
+    // SimpleScopedEnvExtension State = ScopedEnvExtension.State: field 0 = stateStack (List (Entry))
+    let stack = st.borrow().field(0);
+    if stack.is_scalar() {
+        return Ok(None);
+    }
+    // stack.head = ScopedEntry { state : CSimp.State, ... }; CSimp.State = { map : SMap Name Entry, thmNames : NameSet }
+    let csimp_state = stack.field(0).field(0);
+    let smap = csimp_state.field(0);
+    match smap.downcast::<lean::SMap<lean::Name, Any>>() {
+        Ok(m) => Ok(Some(m.to_owned())),
+        Err(_) => Ok(None),
+    }
+}
+
 pub(super) use maps::is_class_in_env;
 
 /// Whether `name` is a constructor (`ConstantInfo.ctorInfo`) in `env` (`None` for non-engine environments).
@@ -4320,6 +4444,55 @@ pub(super) fn is_ctor_in_env<C: Core>(
     let res = find_constant(rt, checked_env, name_any)?;
     let b = res.borrow();
     Ok(Some(!b.is_scalar() && b.field(0).obj_tag() == 6))
+}
+
+/// `ConstructorVal.numParams` if `name` is a constructor in `env`: `Some(Some(n))` for a constructor,
+/// `Some(None)` for non-constructor or missing, `None` for non-engine environments.
+pub(super) fn ctor_num_params_in_env<C: Core>(
+    rt: &mut Rt<H<C>>,
+    env: Ref<'_>,
+    name: Ref<'_, lean::Name>,
+) -> R<Option<Option<usize>>> {
+    let checked_env = match rt.host.exts.checked_env.as_ref().and_then(|c| Env::of_checked(env, c)) {
+        Some(checked) => checked,
+        None => {
+            let checked = Env::of(env)?;
+            if !checked.engine() {
+                return Ok(None);
+            }
+            checked
+        }
+    };
+    let name_any = name.erase();
+    if checked_env.engine() && checked_env.full() && !name_any.is_scalar() {
+        let id = checked_env.scope();
+        let consts = checked_env.constants();
+        if (id == 0 || rt.host.exts.realizations.active() == id) && constants_ref(consts).extra.is_none() {
+            let public = checked_env.exporting();
+            let generation = memo_generation(&mut rt.host);
+            let bindings = &constants_ref(consts).bindings;
+            if let Some(i) = rt.host.exts.find_memo.get(name_any, bindings, public, generation) {
+                let entry = &rt.host.exts.find_memo.entries[i];
+                let v = entry.value.ref_handle();
+                if v.is_scalar() || v.obj_tag() != 6 {
+                    return Ok(Some(None));
+                }
+                let Ok(cv) = v.field(0).downcast::<lean::ConstructorVal>() else {
+                    return Ok(None);
+                };
+                return Ok(Some(cv.num_params().to_machine::<usize>()));
+            }
+        }
+    }
+    let res = find_constant(rt, checked_env, name_any)?;
+    let b = res.borrow();
+    if b.is_scalar() || b.field(0).obj_tag() != 6 {
+        return Ok(Some(None));
+    }
+    let Ok(cv) = b.field(0).field(0).downcast::<lean::ConstructorVal>() else {
+        return Ok(None);
+    };
+    Ok(Some(cv.num_params().to_machine::<usize>()))
 }
 
 /// Whether `name` exists in `env` (`None` for non-engine environments).
@@ -4418,6 +4591,93 @@ pub(super) fn ctor_info_in_env<C: Core>(
 
 /// Whether `name` is registered as an active instance in `env` (`Meta.isInstanceCore`).
 /// Returns `None` for non-engine environments so callers can fall back to Lean.
+
+/// Whether `name` is an inductive type with zero constructors in `env`.
+/// Returns `None` for non-engine environments.
+pub(super) fn induct_has_no_ctors_in_env<C: Core>(
+    rt: &mut Rt<H<C>>,
+    env: Ref<'_>,
+    name: Ref<'_, lean::Name>,
+) -> R<Option<bool>> {
+    let checked_env = match rt.host.exts.checked_env.as_ref().and_then(|c| Env::of_checked(env, c)) {
+        Some(checked) => checked,
+        None => {
+            let checked = Env::of(env)?;
+            if !checked.engine() {
+                return Ok(None);
+            }
+            checked
+        }
+    };
+    let name_any = name.erase();
+    if checked_env.engine() && checked_env.full() && !name_any.is_scalar() {
+        let id = checked_env.scope();
+        let consts = checked_env.constants();
+        if (id == 0 || rt.host.exts.realizations.active() == id) && constants_ref(consts).extra.is_none() {
+            let public = checked_env.exporting();
+            let generation = memo_generation(&mut rt.host);
+            let bindings = &constants_ref(consts).bindings;
+            if let Some(i) = rt.host.exts.find_memo.get(name_any, bindings, public, generation) {
+                let entry = &rt.host.exts.find_memo.entries[i];
+                let v = entry.value.ref_handle();
+                if v.is_scalar() {
+                    return Ok(Some(false));
+                }
+                if let Ok(ci) = v.downcast::<lean_rt::views::ConstantInfo>() {
+                    return Ok(Some(match ci.view() {
+                        lean_rt::views::ConstantInfoView::InductInfo(iv) => iv.val().ctors().uncons().is_none(),
+                        _ => false,
+                    }));
+                }
+            }
+        }
+    }
+    let res = find_constant(rt, checked_env, name_any)?;
+    let Ok(opt) = res.borrow().downcast::<lean_rt::view::Opt<lean_rt::views::ConstantInfo>>() else {
+        return Ok(None);
+    };
+    Ok(Some(match opt.get() {
+        Some(ci) => match ci.view() {
+            lean_rt::views::ConstantInfoView::InductInfo(iv) => iv.val().ctors().uncons().is_none(),
+            _ => false,
+        },
+        None => false,
+    }))
+}
+
+/// The `Expr` type of constant `name` in `env` (`info.type`), or `Some(None)` if absent;
+/// `None` for non-engine environments.
+pub(super) fn const_type_in_env<C: Core>(
+    rt: &mut Rt<H<C>>,
+    env: Ref<'_>,
+    name: Ref<'_, lean::Name>,
+) -> R<Option<Option<Obj<lean::Expr>>>> {
+    let checked_env = match rt.host.exts.checked_env.as_ref().and_then(|c| Env::of_checked(env, c)) {
+        Some(checked) => checked,
+        None => {
+            let checked = Env::of(env)?;
+            if !checked.engine() {
+                return Ok(None);
+            }
+            checked
+        }
+    };
+    let res = find_constant(rt, checked_env, name.erase())?;
+    let Ok(opt) = res.borrow().downcast::<lean_rt::view::Opt<lean_rt::views::ConstantInfo>>() else {
+        return Ok(None);
+    };
+    Ok(Some(opt.get().map(|ci| match ci.view() {
+        lean_rt::views::ConstantInfoView::AxiomInfo(v) => v.val().to_constant_val().type_().to_owned(),
+        lean_rt::views::ConstantInfoView::DefnInfo(v) => v.val().to_constant_val().type_().to_owned(),
+        lean_rt::views::ConstantInfoView::ThmInfo(v) => v.val().to_constant_val().type_().to_owned(),
+        lean_rt::views::ConstantInfoView::OpaqueInfo(v) => v.val().to_constant_val().type_().to_owned(),
+        lean_rt::views::ConstantInfoView::QuotInfo(v) => v.val().to_constant_val().type_().to_owned(),
+        lean_rt::views::ConstantInfoView::InductInfo(v) => v.val().to_constant_val().type_().to_owned(),
+        lean_rt::views::ConstantInfoView::CtorInfo(v) => v.val().to_constant_val().type_().to_owned(),
+        lean_rt::views::ConstantInfoView::RecInfo(v) => v.val().to_constant_val().type_().to_owned(),
+    })))
+}
+
 pub(super) fn is_instance_in_env<C: Core>(
     rt: &mut Rt<H<C>>,
     env: Ref<'_>,
@@ -9908,7 +10168,7 @@ fn state_from_array<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, exts: Ref<'_>) -> 
 }
 
 /// Environments created by Lean code store their own extension states in Lean arrays.
-fn lean_states(exts: Ref<'_>) -> bool {
+pub(super) fn lean_states(exts: Ref<'_>) -> bool {
     !exts.is_scalar() && exts.tag() == ARRAY
 }
 
@@ -10278,7 +10538,14 @@ fn persistent_state_raw<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Env<'_>, 
     env_state(rt, ext.field(0), v, env)
 }
 
-fn persistent_state_in<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Env<'_>, async_mode: Ref<'_>) -> R<Obj> {
+/// Read `PersistentEnvExtension.getState` using the extension's own default `asyncMode`
+/// (`ext.toEnvExtension.asyncMode`), matching `PersistentEnvExtension.getState` and `ScopedEnvExtension.getState`.
+pub(super) fn persistent_state_default_in<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Env<'_>) -> R<Obj> {
+    let async_mode = ext.field(0).field(2);
+    persistent_state_in(rt, ext, env, async_mode)
+}
+
+pub(super) fn persistent_state_in<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Env<'_>, async_mode: Ref<'_>) -> R<Obj> {
     let _meter = super::meters::enter(super::meters::Kind::Environment);
     let checked = async_mode.is_scalar() && async_mode.unbox() == 0;
     let v = if checked { checked_exts_version(rt, env.get())? } else { exts_version(env.exts())? };
@@ -10752,6 +11019,23 @@ fn imported_value<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Env<'_>, name: 
         Lookup::Imported(None) => Some(Obj::scalar(0)),
         Lookup::Local | Lookup::Lean => None,
     })
+}
+
+/// Look up `name` in `MapDeclarationExtension` `ext` at `checked_env` (level 0, default async mode).
+/// Returns `Ok(Some(opt_val))` when answered natively (where `opt_val` is Lean `Option α`), or `Ok(None)` when Lean fallback is needed.
+pub(super) fn map_decl_ext_find<C: Core>(
+    rt: &mut Rt<H<C>>,
+    ext: Ref<'_>,
+    checked_env: Env<'_>,
+    name: Ref<'_>,
+) -> R<Option<Obj>> {
+    let async_mode = default_async_mode(ext);
+    match declaration_entry(rt, ext, checked_env, name, 0, DeclarationKeys::SortedPairs)? {
+        Lookup::Imported(Some(entry)) => Ok(Some(entry_value(&entry))),
+        Lookup::Imported(None) => Ok(Some(Obj::scalar(0))),
+        Lookup::Local => local_find(rt, ext, checked_env, name, async_mode, |s| s),
+        Lookup::Lean => Ok(None),
+    }
 }
 
 lean_rt::prim! {
