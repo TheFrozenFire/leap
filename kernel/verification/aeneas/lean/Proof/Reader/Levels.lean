@@ -42,7 +42,8 @@ theorem zero_not_max {names levels i} (h : LevelReads names levels i .zero) :
 /-- The record reading of the numeral `0`. Its digit test is decided as the Boolean it is, not as a statement about
 every `Char`, whose instance enumerates all code points. -/
 private theorem numberZeroNat : RecordJson.nat (.number "0") = some 0 := by
-  rw [RecordJson.nat, if_pos (by decide), zeroNat]
+  rw [RecordJson.nat, zeroNat]
+  decide
 
 /-- The declarative record resolver retains the maximum constructor, including `max 0 0`. -/
 theorem resolve_max_zero :
