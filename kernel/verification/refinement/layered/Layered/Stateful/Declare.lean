@@ -96,11 +96,46 @@ def DenotesDeclaration (s : parse.Input) : declaration.Declaration → Model.Dec
       List.Forall₂ (DenotesMutualDef s) defs.val defs' ∧ safetyOfRaw sf = sf'
   | _, _ => False
 
+theorem DenotesDeclSig.mono {s₀ s : parse.Input} (hext : ArenasExtend s₀ s)
+    {raw : declaration.Signature} {sig : Model.Signature} (h : DenotesDeclSig s₀ raw sig) :
+    DenotesDeclSig s raw sig :=
+  ⟨DenotesName.mono hext h.1, h.2.1.imp fun _ _ hr => DenotesName.mono hext hr,
+    DenotesTerm.mono hext h.2.2⟩
+
+theorem DenotesCtorDecl.mono {s₀ s : parse.Input} (hext : ArenasExtend s₀ s)
+    {raw : declaration.Constructor} {c : Model.CtorDecl} (h : DenotesCtorDecl s₀ raw c) :
+    DenotesCtorDecl s raw c :=
+  ⟨DenotesDeclSig.mono hext h.1, h.2.1, h.2.2⟩
+
+theorem DenotesIndDecl.mono {s₀ s : parse.Input} (hext : ArenasExtend s₀ s)
+    {raw : declaration.Inductive} {t : Model.IndDecl} (h : DenotesIndDecl s₀ raw t) :
+    DenotesIndDecl s raw t :=
+  ⟨DenotesDeclSig.mono hext h.1, h.2.1, h.2.2.1.imp fun _ _ hc => DenotesCtorDecl.mono hext hc,
+    h.2.2.2⟩
+
+theorem DenotesInductiveBlock.mono {s₀ s : parse.Input} (hext : ArenasExtend s₀ s)
+    {raw : declaration.InductiveBlock} {b : Model.BlockDecl} (h : DenotesInductiveBlock s₀ raw b) :
+    DenotesInductiveBlock s raw b :=
+  ⟨h.1, h.2.imp fun _ _ hi => DenotesIndDecl.mono hext hi⟩
+
+theorem DenotesMutualDef.mono {s₀ s : parse.Input} (hext : ArenasExtend s₀ s)
+    {raw : declaration.MutualDefinition} {md : Model.MutualDef} (h : DenotesMutualDef s₀ raw md) :
+    DenotesMutualDef s raw md :=
+  ⟨DenotesDeclSig.mono hext h.1, DenotesTerm.mono hext h.2.1, h.2.2⟩
+
 /-- `DenotesDeclaration` is monotone across `ArenasExtend`. -/
 theorem DenotesDeclaration.mono {s₀ s : parse.Input} {raw : declaration.Declaration}
     {d : Model.Decl} (hext : ArenasExtend s₀ s) (h : DenotesDeclaration s₀ raw d) :
     DenotesDeclaration s raw d := by
-  sorry
+  cases raw <;> cases d <;> simp only [DenotesDeclaration] at h ⊢ <;>
+    first
+    | exact h.elim
+    | exact ⟨DenotesDeclSig.mono hext h.1, h.2⟩
+    | exact ⟨DenotesDeclSig.mono hext h.1, DenotesTerm.mono hext h.2.1, h.2.2.1, h.2.2.2⟩
+    | exact ⟨DenotesDeclSig.mono hext h.1, DenotesTerm.mono hext h.2⟩
+    | exact ⟨DenotesDeclSig.mono hext h.1, DenotesTerm.mono hext h.2.1, h.2.2⟩
+    | exact DenotesInductiveBlock.mono hext h
+    | exact ⟨h.1.imp fun _ _ hm => DenotesMutualDef.mono hext hm, h.2⟩
 
 /-- Exact coupling between `(rawRow, val, isThm)` passed to `parse.Input.install` (constructed via
 `declaration.Signature.into_decl`) and the corresponding single-row `Model.Decl`. -/
