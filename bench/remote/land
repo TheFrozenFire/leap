@@ -60,11 +60,12 @@ candidate=$(git rev-parse --verify -q "refs/remotes/origin/$branch^{commit}") ||
 # data land reads and regenerates, and in a subshell (series) its generations' functions.
 series() { source "$remote/lib.sh" && shared_series "$HOME/code/leap" "$candidate"; }
 # The branch the candidate lands on: next (the next Lean version's port) when its elab/lean-meta/lean-toolchain is
-# origin/next's and not origin/main's, main otherwise.
+# origin/next's and not origin/main's, main otherwise. Branch next itself lands on main: that is a Lean version's
+# cutover.
 toolchain() { git show "$1:elab/lean-meta/lean-toolchain"; }
 target=main
-if git rev-parse -q --verify origin/next > /dev/null && [ "$(toolchain "$candidate")" = "$(toolchain origin/next)" ] &&
-    [ "$(toolchain "$candidate")" != "$(toolchain origin/main)" ]; then
+if [ "$branch" != next ] && git rev-parse -q --verify origin/next > /dev/null &&
+    [ "$(toolchain "$candidate")" = "$(toolchain origin/next)" ] && [ "$(toolchain "$candidate")" != "$(toolchain origin/main)" ]; then
   target=next
 fi
 shared=$(series && echo "$SHARED")
@@ -400,7 +401,7 @@ if [ -n "$late" ]; then
 fi
 published=1
 [ -z "$regenerated" ] || exec 6>&-
-echo "land: ${landed:0:12} is on main" >&2
+echo "land: ${landed:0:12} is on $target" >&2
 exec 7>&-
 rm -rf "$stage"
 exit
