@@ -409,7 +409,8 @@ theorem ModuleRegistration.includes_iff {before after : parse.views.ModuleViews}
     apply UScalar.eq_of_val_eq
     have castVal : (UScalar.cast .Usize ordinal).val = ordinal.val := by scalar_tac
     exact castVal.trans registration.ordinalAtEnd
-  have stored := (base_push_extends_and_index wellFormed registration.closureAppend).2
+  have stored := (base_push_extends_and_index (r := alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord)
+    wellFormed registration.closureAppend).2
   rw [← atOrdinal] at stored
   rw [includes_iff_closureHas stored, registration.closureBits]
   refine or_congr ?_ Iff.rfl
@@ -602,7 +603,7 @@ theorem ModuleRegistration.imports_iff {before after : parse.views.ModuleViews}
   have indexed (key : U32) : moduleMapGet input.views.modules key =
       if key = moduleIndex then Result.ok (some ordinal) else moduleMapGet before.modules key := by
     rw [modules]
-    exact map_get_insert _ _ _ _ _ _ core.clone.CloneU32 lawfulEq_u32
+    exact map_get_insert _ _ _ _ _ _ _ core.clone.CloneU32 lawfulEq_u32
       (f := id) (fun _ => rfl) lawfulEq_u32 registration.moduleIndexInsert key
   have source : moduleMapGet input.views.modules moduleIndex = Result.ok (some ordinal) := by
     rw [indexed, ite_eq_left rfl]
@@ -633,8 +634,13 @@ theorem ModuleRegistration.imports_iff {before after : parse.views.ModuleViews}
       exact lt_of_le_of_lt (prior.earlier includedBefore) bound
     have distinct : ordinal ≠ owner := fun same => (Nat.ne_of_gt earlier) (congrArg UScalar.val same)
     unfold parse.views.Input.artifact_imports
-    simp only [moduleMapGet] at source target
-    simpa only [source, target, bind_ok, bne_iff_ne, ite_eq_left distinct, ↓reduceIte] using incl
+    have source' : storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+        U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32)
+        PairU32U32.Insts.Leap_kernelStoragePageRecord input.views.modules moduleIndex = Result.ok (some ordinal) := source
+    have target' : storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+        U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32)
+        PairU32U32.Insts.Leap_kernelStoragePageRecord input.views.modules dependency = Result.ok (some owner) := target
+    simpa only [source', target', bind_ok, bne_iff_ne, ite_eq_left distinct, ↓reduceIte] using incl
 
 /-- Each entered module has a distinct ordinal within the allocated closure prefix. -/
 def ModuleOrdinals (views : parse.views.ModuleViews) : Prop :=
@@ -658,7 +664,7 @@ theorem ModuleRegistration.ordinals {before after : parse.views.ModuleViews}
     (prior : ModuleOrdinals before) : ModuleOrdinals after := by
   have found (k : U32) : moduleMapGet after.modules k =
       if k = key then Result.ok (some ordinal) else moduleMapGet before.modules k :=
-    map_get_insert _ _ _ _ _ _ core.clone.CloneU32 lawfulEq_u32
+    map_get_insert _ _ _ _ _ _ _ core.clone.CloneU32 lawfulEq_u32
       (B := core.borrow.Borrow.Blanket U32) (f := id) (fun _ => rfl) lawfulEq_u32 registration.moduleIndexInsert k
   have length := base_push_len_succ registration.closureAppend
   have atEnd := registration.ordinalAtEnd

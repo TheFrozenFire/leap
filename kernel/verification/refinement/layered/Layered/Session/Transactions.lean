@@ -205,6 +205,46 @@ theorem base_append_isNone {α : Type} {b b' : storage.Base α} {tail tail' : al
       obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective h); rfl
 
 /-- Freezing an arena keeps its leases and whether its base is mapped. -/
+theorem base_truncate_isNone {α : Type} {b b' : storage.Base α} {n : Usize}
+    (h : storage.Base.truncate b n = Result.ok b') : b'.flat.isNone = b.flat.isNone := by
+  unfold storage.Base.truncate at h
+  cases hf : b.flat with
+  | none =>
+    simp only [hf] at h
+    iterate 2 obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases Result.ok_injective h; rfl
+  | some f =>
+    simp only [hf] at h
+    iterate 4 obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases Result.ok_injective h; rfl
+
+theorem arena_truncate_backing {α : Type} {a a' : verified_arena.Arena α} {n : Usize} {b : Bool}
+    (h : verified_arena.Arena.truncate a n = Result.ok (b, a')) :
+    a'.leases = a.leases ∧ a'.base.flat.isNone = a.base.flat.isNone := by
+  unfold verified_arena.Arena.truncate at h
+  iterate 2 obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  split at h
+  · iterate 4 obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact ⟨rfl, rfl⟩
+  split at h
+  · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact ⟨rfl, rfl⟩
+  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  split at h
+  · split at h
+    · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact ⟨rfl, rfl⟩
+    obtain ⟨⟨base0, back⟩, hex, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨rfl, hback⟩ := arc_exclusive_mut_eq hex
+    obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    split at h
+    · obtain ⟨base1, hb1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      try dsimp only at h
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨rfl, by simp only [hback]; exact base_truncate_isNone hb1⟩
+    · try dsimp only at h
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨rfl, by simp only [hback]⟩
+  · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact ⟨rfl, rfl⟩
+
 theorem arena_freeze_backing {α : Type} {a a' : verified_arena.Arena α} {b : Bool}
     (h : verified_arena.Arena.freeze a = Result.ok (b, a')) :
     a'.leases = a.leases ∧ a'.base.flat.isNone = a.base.flat.isNone := by

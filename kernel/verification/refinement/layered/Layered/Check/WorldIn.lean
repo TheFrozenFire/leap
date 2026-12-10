@@ -149,6 +149,8 @@ theorem _root_.Layered.Nbe.Physical.Inv.with_terms_locals {W W' : World} {G : Gh
     closureOrigin := h.closureOrigin.mono_world hX
     localEval := h.localEval.mono_world hX
     trialEvals := h.trialEvals.mono_world hX
+    frame := ⟨h.frame.context, h.frame.params, h.frame.scope, h.frame.unsafe_, h.frame.scopeEntry,
+      h.frame.scopeNeZero, h.frame.scopeNeAny⟩
     extra := { hex with openLocals := hopen } }
 
 /-- The recognized native operations of an engine's world read the environment's names, not the term
