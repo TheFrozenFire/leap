@@ -18,7 +18,7 @@ namespace Layered.Check
 /-- A step that keeps the input's core keeps a tracking predicate. -/
 theorem TrackPred.core {P : parse.Input → Prop} (hP : TrackPred P) {a b : parse.Input} (T : P a)
     (hc : InputInstallCoreEq b a) : P b := by
-  sorry
+  exact hP.congr T hc.2.1 hc.2.2.2.1 hc.2.2.2.2.2.2.2.1 hc.2.2.2.2.1
 
 /-- The rule loop of `validate_all` walks each rule's dependencies, keeping the input's core. -/
 theorem validate_rules_trackP {P : parse.Input → Prop} (hP : TrackPred P) {n0 : U32}

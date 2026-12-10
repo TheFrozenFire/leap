@@ -260,8 +260,97 @@ theorem refresh_context_cached_of_wf {inp out : parse.Input} {force : Bool}
     (hkr : ∀ ev, KnownResolutions ev inp.context inp.context.known) (hlive : inp.context.live = false)
     (hgen : inp.context.generation.val ≤ inp.generations.val)
     (h : parse.views.Input.refresh_context inp force = Result.ok out) : CachedContextOK out := by
-  sorry
+  unfold parse.views.Input.refresh_context at h
+  simp only [lift, bind_ok, core.slice.Slice.iter,
+    core.iter.traits.iterator.Iterator.enumerate.trait_default,
+    core.iter.traits.iterator.Iterator.enumerate.default] at h
+  obtain ⟨names, hnames, h⟩ := bind_eq_ok h
+  have slots : SpellingNames inp names := by
+    apply refresh_context_loop_spellings inp _ _ names _ _ _ hnames
+    · intro i text hi
+      have : ¬ i < 0 := Nat.not_lt_zero i
+      exact (this hi).elim
+    · simp [sliceRest, Array.val_to_slice, synthetic.SPELLINGS.property]
+    · intro k text htext
+      simpa [sliceRest, Array.val_to_slice] using htext
+  have fresh {gen : U64} {ctx : synthetic.Context} (hc : synthetic.Context.new gen names = Result.ok ctx) :
+      CachedContextOK { inp with context := alloc.sync.Arc.new ctx, generations := gen } := by
+    have known := knownResolutions_of_context_new (ev := inp.env) hc
+    obtain ⟨_, _, hc⟩ := bind_eq_ok hc
+    cases Result.ok_injective hc
+    exact ⟨known, rfl, Nat.le_refl _, fun text ht o ho => resolve_from_slots rfl slots ht ho⟩
+  split at h
+  · obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, hc, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact fresh hc
+  · obtain ⟨same, hs, h⟩ := bind_eq_ok h
+    by_cases hsame : same = true
+    · simp only [hsame, ↓reduceIte] at h
+      cases Result.ok_injective h
+      have heq := matching_names (hsame ▸ hs)
+      exact ⟨hkr inp.env, hlive, hgen, fun text ht o ho =>
+        resolve_from_slots hlive (heq.symm ▸ slots) ht ho⟩
+    · simp only [hsame, ↓reduceIte] at h
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨_, hc, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      exact fresh hc
 
+/-- An accepted `Input::insert_decl` is an accepted `Environment::insert` of the same row: both wrap the row in an `Arc`
+and call `insert_arc`, and the refresh after a spelling does not change the environment. Route: unfold both sides to
+`insert_arc`; `refresh_context_progress` for the spelling branch's record. -/
+theorem insert_decl_env {inp out : parse.Input} {d : env.Decl}
+    (h : parse.Input.insert_decl inp d = Result.ok (.Ok (), out)) :
+    env.Environment.insert inp.env d = Result.ok (.Ok (), out.env) := by
+  unfold parse.Input.insert_decl at h
+  unfold env.Environment.insert
+  simp only [lift, bind_ok] at h ⊢
+  unfold parse.Input.insert_decl_arc at h
+  simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
+  obtain ⟨⟨r, e⟩, hins, h⟩ := bind_eq_ok h
+  rw [hins]
+  cases r with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok u =>
+    obtain ⟨b, -, h⟩ := bind_eq_ok h
+    cases b
+    · cases (Prod.mk.inj (Result.ok_injective h)).2; rfl
+    · simp only [↓reduceIte] at h
+      obtain ⟨self1, hr, h⟩ := bind_eq_ok h
+      cases (Prod.mk.inj (Result.ok_injective h)).2
+      obtain ⟨hrec, -⟩ := refresh_context_progress hr
+      rw [hrec]
+
+/-- An `Input::insert_decl`, accepted or refused, changes only the environment and the context fields, and the context
+progresses: without a refresh the context and counter stay, and a refresh after a spelling progresses them. Route: unfold
+to `insert_arc` as in `insert_decl_env`; `rfl` and `ContextProgress.refl` without a refresh,
+`refresh_context_progress` (its record and its progress) at one. -/
+theorem insert_decl_frame {inp out : parse.Input} {d : env.Decl}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : parse.Input.insert_decl inp d = Result.ok (r, out)) :
+    out = { inp with env := out.env, context := out.context, generations := out.generations } ∧
+      ContextProgress out inp := by
+  unfold parse.Input.insert_decl at h
+  simp only [lift, bind_ok] at h
+  unfold parse.Input.insert_decl_arc at h
+  simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
+  obtain ⟨⟨r, e⟩, hins, h⟩ := bind_eq_ok h
+  cases r with
+  | Err _ =>
+    cases (Prod.mk.inj (Result.ok_injective h)).2
+    exact ⟨rfl, ContextProgress.refl _⟩
+  | Ok u =>
+    obtain ⟨b, -, h⟩ := bind_eq_ok h
+    cases b
+    · cases (Prod.mk.inj (Result.ok_injective h)).2
+      exact ⟨rfl, ContextProgress.refl _⟩
+    · simp only [↓reduceIte] at h
+      obtain ⟨self1, hr, h⟩ := bind_eq_ok h
+      cases (Prod.mk.inj (Result.ok_injective h)).2
+      obtain ⟨hrec, -, hgen, hctx⟩ := refresh_context_progress hr
+      refine ⟨?_, hgen, hctx⟩
+      rw [hrec]
 /-- A forced refresh (`refresh_context(true)`) always builds a fresh context, which resolves the current spellings.
 Route: as the fresh branch of `refresh_context_cached`; with `force = true` the reuse branch is not taken. -/
 theorem refresh_context_forced_cached {inp out : parse.Input}
@@ -431,6 +520,16 @@ theorem refresh_context_envOK {t : term.Terms} {rows : U32 → Option env.Decl} 
     {force : Bool} (h : parse.views.Input.refresh_context inp force = Result.ok out)
     (hE : EnvOK t inp.env inp.context rows) (hL : EnvOK t inp.env synthetic.Context.LIVE rows) :
     EnvOK t out.env out.context rows := by
+  sorry
+
+/-- One accepted `Input::insert_decl` of an admissible row keeps the environment invariant at the input's own
+context, given it at that context and at `LIVE`. Route: `insert_decl_env h` for the `Environment.insert`; without a
+refresh the context stays and `hE.insert` closes it; at a spelling refresh, `refresh_context_envOK` at the
+intermediate input `{ inp with env := e }` from `hE.insert` and `hL.insert` (the fixed-context steps). -/
+theorem insert_decl_envOK_context {t : term.Terms} {rows : U32 → Option env.Decl} {inp out : parse.Input}
+    {d : env.Decl} (h : parse.Input.insert_decl inp d = Result.ok (.Ok (), out)) (hrow : RowOK t inp.env d)
+    (hE : EnvOK t inp.env inp.context rows) (hL : EnvOK t inp.env synthetic.Context.LIVE rows) :
+    EnvOK t out.env out.context (Function.update rows d.name (some d)) := by
   sorry
 
 /-- At the input's context, positive reserved slots have the same names as in the live environment. -/

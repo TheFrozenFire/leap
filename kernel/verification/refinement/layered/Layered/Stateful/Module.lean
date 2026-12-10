@@ -233,8 +233,30 @@ noncomputable def lookupNameKeyMap (m : storage.Map env.NameKey U32) (key : env.
     (core.borrow.Borrow.Blanket env.NameKey)
     PairNameKeyU32.Insts.Leap_kernelStoragePageRecord m key
 
+/-- Exact partial-axiom pair coupling (`views.rs:226-245`): `rawPair = (modIdx, display)` maps to
+`mPair = (modIdx, actualName)` where `select_partial_axioms` resolves `(modIdx, display)` through
+`views.copies[display]` to the candidate `actual` owned by `modIdx` (preserving relocated copy
+names when multiple modules declare the same display), or uses `display` directly when uncopied
+(or on refusal when `modIdx` owns no matching declaration). -/
+def DenotesPartialAxiom (s : parse.Input) (rawPair : U32 × U32)
+    (mPair : Model.ModIdx × Model.Name) : Prop :=
+  UInt32.ofNat rawPair.1.val = mPair.1 ∧
+  ((∃ ord cs actual,
+      lookupModU32 s.views.modules rawPair.1 = .ok (some ord) ∧
+      lookupCopiesMap s.views.copies rawPair.2 = .ok (some cs) ∧
+      actual ∈ cs.val ∧
+      storage.packed.OwnerMap.owner s.views.owners actual = .ok (some ord) ∧
+      DenotesName s actual mPair.2) ∨
+   ((∀ ord cs actual,
+      lookupModU32 s.views.modules rawPair.1 = .ok (some ord) →
+      lookupCopiesMap s.views.copies rawPair.2 = .ok (some cs) →
+      actual ∈ cs.val →
+      storage.packed.OwnerMap.owner s.views.owners actual ≠ .ok (some ord)) ∧
+    DenotesName s rawPair.2 mPair.2))
+
 /-- A raw `parse.artifact.Module` denotes `M : Model.ModuleArg` in input `s`:
-`partial_axioms` entries `(ownerMod, displayName)` resolve in `s`'s view to `(ownerMod, actualName)`. -/
+`partial_axioms` entries `(ownerMod, displayName)` resolve in `s`'s view to `(ownerMod, actualName)`
+via `DenotesPartialAxiom`. -/
 structure DenotesModuleArg (s : parse.Input) (raw : parse.artifact.Module)
     (M : Model.ModuleArg) : Prop where
   indexEq : UInt32.ofNat raw.index.val = M.index
@@ -246,7 +268,7 @@ structure DenotesModuleArg (s : parse.Input) (raw : parse.artifact.Module)
   axiomsDen : ∀ (i : Nat) (rawPair : U32 × U32) (mPair : Model.ModIdx × Model.Name),
     raw.partial_axioms.val[i]? = some rawPair →
     M.partialAxioms[i]? = some mPair →
-    UInt32.ofNat rawPair.1.val = mPair.1 ∧ DenotesName s rawPair.2 mPair.2
+    DenotesPartialAxiom s rawPair mPair
 
 /-! ### 2. Relation extensions (`RepPacked`, `RepViews`, `RepM`, `RepMFailed`, `RepFrozen`) -/
 
@@ -572,6 +594,8 @@ structure RepViews (s : parse.Input) (k : Model.KM) (rows : U32 → Option env.D
           ∃ mIdx : U32, lookupModU32 s.views.modules mIdx = .ok (some ord) ∧
             UInt32.ofNat mIdx.val ∈ v.closure) ∧
         (∀ imp ∈ s.views.direct_imports.val, (k.artifactOf (UInt32.ofNat imp.val)).isSome) ∧
+        (∀ o, o ∈ v.closure ↔ o = v.module ∨
+          o ∈ Model.closureOf' k (s.views.direct_imports.val.map fun x => UInt32.ofNat x.val)) ∧
         (v.root = false →
           (s.views.installed_blocks.val.map fun blk => blk.val.length) =
             (k.entries.filter (·.owner == some v.module)).map (·.wireRows.length) ∧
@@ -626,6 +650,13 @@ structure MarkOKM (depth : Nat) (m : SavedMark) : Prop where
   count : m.cp.count = m.inpC.count
   stringFlag : m.cp.string_package = m.inpC.string_package
   agrees : EnvAgrees m.inpC.env m.e0
+  viewsMark :
+    m.cp.views.closures = m.inpC.views.closures.len ∧
+    m.cp.views.base = m.inpC.views.base ∧
+    m.cp.views.repeated = m.inpC.views.repeated.len ∧
+    m.cp.views.current = m.inpC.views.current ∧
+    m.cp.views.next_row = m.inpC.views.next_row ∧
+    m.cp.views.blocks.val = m.inpC.views.installed_blocks.val.length
 
 /-- Module-layer transaction and checkpoint-mark invariant replacing `RepMarks` inside `RepM` /
 `RepMFailed`: omits `ViewsIdle` (replaced by `RepViews`) and uses `MarkOKM` so root inputs and
@@ -926,7 +957,19 @@ theorem enter_module_view_sim {s s' : parse.Input} {k : Model.KM} {g : RepGhost}
     (hstr : strToUTF8? modName = some modStr)
     (hcall : parse.views.Input.enter_module_view s modIdx modName imports partialAxioms = .ok (r, s')) :
     ArenasExtend s s' ∧ ArenasExtend s' s ∧
-    (r = .Ok () → ∃ k' g', s'.views.current.isSome = true ∧ RepM s' k' g' ctr) ∧
+    (r = .Ok () → ∃ k' g',
+      s'.views.current.isSome = true ∧
+      k'.entries = k.entries ∧ k'.artifacts = k.artifacts ∧
+      k'.natives = k.natives ∧ k'.isRoot = k.isRoot ∧
+      k'.marks = k.marks ∧ k'.failed = false ∧
+      (∃ v, k'.view = some v ∧ v.module = UInt32.ofNat modIdx.val ∧
+        (∀ o, o ∈ v.closure ↔ o = UInt32.ofNat modIdx.val ∨
+          o ∈ Model.closureOf' k (imports.val.map fun x => UInt32.ofNat x.val)) ∧
+        v.root = false) ∧
+      (∀ maskPairs : List (Model.ModIdx × Model.Name),
+        List.Forall₂ (DenotesPartialAxiom s) partialAxioms.val maskPairs →
+        k'.masked = Model.maskOf k maskPairs) ∧
+      RepM s' k' g' ctr) ∧
     (∀ err, r = .Err err → RepM s' k g ctr) := by
   sorry
 
@@ -954,7 +997,7 @@ theorem enter_root_view_sim {blake3 : List UInt8 → Model.Digest}
     (hax : partialAxioms.val.length = axioms.length ∧
       ∀ (i : Nat) (p : U32 × U32) (q : Model.ModIdx × Model.Name),
         partialAxioms.val[i]? = some p → axioms[i]? = some q →
-        UInt32.ofNat p.1.val = q.1 ∧ DenotesName s p.2 q.2)
+        DenotesPartialAxiom s p q)
     (hcall : parse.views.Input.enter_root_view s modIdx modName imports partialAxioms = .ok (r, s')) :
     ∃ k' g',
       ArenasExtend s s' ∧ ArenasExtend s' s ∧
@@ -1617,7 +1660,8 @@ theorem artifact_commit_imports_sim {s : parse.Input} {k : Model.KM} {g : RepGho
     (hrep : RepM s k g ctr) (hmod : DenotesModuleArg s rawMod M)
     (hcall : parse.artifact.Input.artifact_commit_imports s rawMod = .ok (.Ok imports)) :
     k.nativeNameOf M.index = some M.name ∧
-    (∃ v, k.view = some v ∧ v.module = M.index ∧ v.root = false) ∧
+    (∃ v, k.view = some v ∧ v.module = M.index) ∧
+    s.views.direct_imports.val = imports.direct.val ∧
     imports.direct.val.map (fun x => UInt32.ofNat x.val) = M.imports.map Prod.fst ∧
     List.Forall₂
       (fun (art : parse.artifact.Installed) (imp : Model.ModIdx × Model.Digest) =>
@@ -1667,12 +1711,174 @@ def STermRefsAllocated (enc : parse.artifact.arena.Encoder) (ownNames : List U32
             ⟨BitVec.ofNat System.Platform.numBits row⟩ = .ok (some h)) ∧
       STermRefsAllocated enc ownNames subj
 
+/-- Post-inner-commit, pre-publication view invariant for encoding module `M`:
+after `commit_hashed_artifact` commits the inner module checkpoint, `s.views.current = none`
+(`k.view = none`) while `M.index` remains registered in `s.views.modules` / `s.views.closures`
+with its captured closure `M.index :: closureOf' k (M.imports.map Prod.fst)` until `register_artifact`
+inserts `M`'s published artifact into `s.views.artifacts`. -/
+structure RepViewsPrePublish (s : parse.Input) (k : Model.KM) (M : Model.ModuleArg)
+    (rows : U32 → Option env.Decl) : Prop where
+  rootFlag : s.root = k.isRoot
+  viewClosed : s.views.current = none ∧ k.view = none
+  pendingUnpublished : k.artifactOf M.index = none
+  nativesByIdx : ∀ idx : U32,
+    ∃ o, parse.views.Input.native_module_name s idx = .ok o ∧
+      o.bind strToUTF8? = k.nativeNameOf (UInt32.ofNat idx.val)
+  nativesByName : ∀ (raw : Str) (nm : String), strToUTF8? raw = some nm →
+    ∃ o, parse.views.Input.native_module_index s raw = .ok o ∧
+      o.map (fun i => UInt32.ofNat i.val) = k.nativeIdxOf nm
+  artifactsMatch :
+    ∀ idx : U32,
+      (lookupArtifactMap s.views.artifacts idx = .ok none ∧
+        k.artifactOf (UInt32.ofNat idx.val) = none) ∨
+      (∃ rawArt art,
+        lookupArtifactMap s.views.artifacts idx = .ok (some rawArt) ∧
+        k.artifactOf (UInt32.ofNat idx.val) = some art ∧
+        strToUTF8? rawArt.«name» = some art.name ∧
+        digestOfArray rawArt.hash = art.hash ∧
+        digestOfArray rawArt.toolchain = art.toolchain ∧
+        provenanceOfRaw rawArt.provenance = art.provenance ∧
+        rawArt.direct.val.map (fun x => UInt32.ofNat x.val) = art.direct ∧
+        ∃ cnt, storage.packed.MappedArtifactRows.declaration_count rawArt.rows = .ok cnt ∧
+          cnt.val = art.rows.length ∧
+          ∀ (i : Usize) (nm : Model.Name), i.val < art.rows.length →
+            art.rows[i.val]? = some nm →
+            ∃ h, storage.packed.MappedArtifactRows.declaration rawArt.rows i = .ok (some h) ∧
+              DenotesName s h nm)
+  registryMatch :
+    s.views.names.len = s.views.closures.len ∧
+    s.views.parents.len = s.views.closures.len ∧
+    s.views.identities.len = s.views.closures.len ∧
+    (∀ idx : U32,
+      (∃ ord : U32, lookupModU32 s.views.modules idx = .ok (some ord) ∧
+        ord.val < s.views.closures.len.val) ↔
+      ((k.artifactOf (UInt32.ofNat idx.val)).isSome ∨ UInt32.ofNat idx.val = M.index)) ∧
+    (∀ idx₁ idx₂ ord₁ ord₂ : U32,
+      lookupModU32 s.views.modules idx₁ = .ok (some ord₁) →
+      lookupModU32 s.views.modules idx₂ = .ok (some ord₂) →
+      (ord₁ = ord₂ ↔ idx₁ = idx₂) ∧
+      (parse.views.ModuleViews.includes s.views ord₁ ord₂ = .ok true ↔
+        if UInt32.ofNat idx₁.val = M.index then
+          UInt32.ofNat idx₂.val = M.index ∨
+            UInt32.ofNat idx₂.val ∈ Model.closureOf' k (M.imports.map Prod.fst)
+        else
+          UInt32.ofNat idx₂.val ∈ Model.closureOfAt k (UInt32.ofNat idx₁.val))) ∧
+    (∀ (idx ord : U32) (art : Model.Installed),
+      lookupModU32 s.views.modules idx = .ok (some ord) →
+      k.artifactOf (UInt32.ofNat idx.val) = some art →
+      ∃ rawNm,
+        storage.Base.get alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord
+          s.views.names ⟨BitVec.ofNat System.Platform.numBits ord.val⟩ = .ok (some rawNm) ∧
+        strToUTF8? rawNm = some art.name ∧
+        lookupStrU32 s.views.ordinals_by_name rawNm = .ok (some ord))
+  ownersMatch :
+    (parse.views.Input.has_unowned_declarations s = .ok false ↔ Model.NoUnowned k) ∧
+    ∀ h raw r, rows h = some raw → DenotesRow s raw r →
+      ∃ o, storage.packed.OwnerMap.owner s.views.owners h = .ok o ∧
+        (o = none ↔ k.ownerOf r.name = none) ∧
+        (∀ ord, o = some ord →
+          ∃ idx : U32, lookupModU32 s.views.modules idx = .ok (some ord) ∧
+            k.ownerOf r.name = some (UInt32.ofNat idx.val))
+  effectiveForward : ∀ h raw, rows h = some raw →
+    ∃ r ∈ k.effectiveRows, DenotesRow s raw r
+  effectiveBackward : ∀ r ∈ k.effectiveRows,
+    ∃ h raw, DenotesName s h r.name ∧ rows h = some raw ∧ DenotesRow s raw r
+  fixedUnrelocated : Model.FixedNamesUnrelocated k
+
+/-- Model-level pre-publication state relation: `k` is the post-inner-commit state obtained from a
+valid (`KM.Inv`) pre-commit state `kPre` whose active view is `M` and whose top two marks are
+`(modInner, modOuter)`, after closing the inner module checkpoint (clearing `view` and `masked`
+while keeping `kPre.flushed.entries`, `kPre.artifacts`, `kPre.natives`, and the outer publication
+mark `mOut :: ms`). Used by `write_block_encodes` and `artifact_encode_sim` so `KM.Inv` is held
+on the reachable pre-commit state rather than the transient post-inner-commit state. -/
+def PrePublishInv (k : Model.KM) (M : Model.ModuleArg) : Prop :=
+  ∃ (kPre : Model.KM) (v : Model.View) (mIn mOut : Model.Mark) (ms : List Model.Mark),
+    Model.KM.Inv kPre ∧
+    kPre.failed = false ∧
+    kPre.view = some v ∧ v.module = M.index ∧ v.root = false ∧
+    (∀ o, o ∈ v.closure ↔ o ∈ Model.closureOf kPre M) ∧
+    kPre.toK.FlushOK ∧
+    kPre.marks = mIn :: mOut :: ms ∧
+    mIn.kind = .modInner ∧ mOut.kind = .modOuter ∧
+    mIn.view = none ∧ mIn.masked = [] ∧
+    k = { kPre.flushed with view := none, masked := [], marks := mOut :: ms }
+
+/-- Post-inner-commit, pre-publication simulation relation for `commit_hashed_artifact`:
+same as `RepM` except `RepViewsPrePublish` tracks `M.index`'s committed ordinal and captured
+closure before `register_artifact` publishes `M`'s artifact. -/
+structure RepMPrePublish (s : parse.Input) (k : Model.KM) (M : Model.ModuleArg)
+    (g : RepGhost) (ctr : Nat) : Prop where
+  notFailed : s.transaction_failed = false ∧ k.failed = false
+  packed : RepPacked s g.rows
+  partialShape : PartialShape s.env
+  live : EnvOK s.t s.env synthetic.Context.LIVE g.rows
+  views : RepViewsPrePublish s k M g.rows
+  marks : RepMarksM s k g ctr
+  caches : RepCaches s g
+  jobs : RepJobs s k.toK g
+
+/-- Writer pre-encode transition (`artifact/mod.rs:276-280`): from a represented pre-commit state
+`RepM s k g ctr` with `Model.KM.Inv k`, active view `M`, and top `(modInner, modOuter)` marks
+matching `mcp`, taking `s.views.installed_blocks` and committing the inner `mcp.module`
+checkpoint via `commit_artifact_checkpoint` produces either:
+- on `.Ok ()`: `k' = { k.flushed with view := none, masked := [], marks := mOut :: ms }`
+  (explicitly tied to the caller's `k` so `SectionOf k' M σ` = `SectionOf k.flushed M σ` and
+  `nativeNameOf`/`artifactOf` are preserved), `ArenasExtend s s'`, `PrePublishInv k' M`,
+  `RepMPrePublish s' k' M g' ctr` with `g'.rows = g.rows` and `s'.views.artifacts = s.views.artifacts`,
+  the surviving outer `mcp.publication` mark, and exact block-handle alignment for
+  `s.views.installed_blocks`, directly supplying all premises of `artifact_encode_sim`;
+- on `.Err err`: `s'.transaction_failed = false`, with `mcp.module` rolled back and the outer
+  `mcp.publication` mark valid (`RepM s' kErr gErr ctr`) for `rollback s' mcp.publication`. -/
+theorem commit_module_inner_for_encode_sim {s s' : parse.Input} {k : Model.KM} {g : RepGhost}
+    {ctr : Nat} {M : Model.ModuleArg} {mcp : parse.artifact.ModuleCheckpoint}
+    {mIn mOut : Model.Mark} {ms : List Model.Mark}
+    {smIn smOut : SavedMark} {srest : List SavedMark}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
+    (hwork : FlushWorkerContracts s k.toK g)
+    (hview : ∃ v, k.view = some v ∧ v.module = M.index ∧ v.root = false ∧
+      (∀ o, o ∈ v.closure ↔ o ∈ Model.closureOf k M))
+    (hmarks : k.marks = mIn :: mOut :: ms ∧ g.marks = smIn :: smOut :: srest ∧
+      mIn.kind = .modInner ∧ mOut.kind = .modOuter ∧
+      mIn.view = none ∧ mIn.masked = [] ∧
+      smIn.cp = mcp.module ∧ smOut.cp = mcp.publication)
+    (hcall : parse.artifact.Input.commit_artifact_checkpoint
+      { s with views := { s.views with installed_blocks := alloc.vec.Vec.new _ } }
+      mcp.module = .ok (r, s')) :
+    (r = .Ok () →
+      let k' : Model.KM := { k.flushed with view := none, masked := [], marks := mOut :: ms }
+      ∃ g',
+        k.toK.FlushOK ∧
+        ArenasExtend s s' ∧
+        g'.rows = g.rows ∧
+        g'.marks = smOut :: srest ∧
+        s'.views.artifacts = s.views.artifacts ∧
+        PrePublishInv k' M ∧
+        RepMPrePublish s' k' M g' ctr ∧
+        List.Forall₂
+          (fun blk e => List.Forall₂ (fun h r => DenotesName s' h r.name) blk.val e.wireRows)
+          s.views.installed_blocks.val (k'.entries.filter (·.owner == some M.index))) ∧
+    (∀ err, r = .Err err →
+      let kErr : Model.KM :=
+        { k with
+          entries := k.entries.take mIn.len
+          artifacts := k.artifacts.filter (fun p => p.2.1 ≤ mIn.len)
+          view := mIn.view
+          masked := mIn.masked
+          marks := mOut :: ms
+          failed := false }
+      ∃ gErr,
+        s'.transaction_failed = false ∧
+        gErr.marks = smOut :: srest ∧
+        RepM s' kErr gErr ctr) := by
+  sorry
+
 /-- Semantic invariant of an artifact `arena.Encoder` building a section for module `M` from the
-post-inner-commit state `k` (`k.view = none`, after `commit_hashed_artifact` has captured imports
-and blocks and committed the inner module checkpoint) over own-module declaration handles
-`ownNames` (`stateful-layer-m6.md` §5.2 W, `arena.rs:46-280`):
+post-inner-commit, pre-publication state `k` (`RepMPrePublish`, after `commit_hashed_artifact` has
+captured imports and blocks and committed the inner module checkpoint) over own-module declaration
+handles `ownNames` (`stateful-layer-m6.md` §5.2 W, `arena.rs:46-280`):
 - `enc.addresses = none` (`Encoder::new`, not `Encoder::for_address`), `enc.module` matches
-  `M.index`, `k.view = none`, and `enc.input` satisfies `RepM` at `k`;
+  `M.index`, `k.view = none`, and `enc.input` satisfies `RepMPrePublish` at `(k, M)`;
 - `ownNames.Nodup`, and every `ownNames[i]` is pre-seeded in `enc.declarations` at `Row.local i`;
 - `enc.imported` holds distinct registered artifacts from `enc.input.views.artifacts` in
   `closureOf' k (M.imports.map Prod.fst)` matching `k.artifactOf` (including their exact row
@@ -1688,7 +1894,7 @@ structure EncoderStateOK (enc : parse.artifact.arena.Encoder) (k : Model.KM) (M 
   viewClosed : k.view = none
   importsInstalled : ∀ imp ∈ M.imports,
     ∃ mArt, k.artifactOf imp.1 = some mArt ∧ mArt.hash = imp.2 ∧ mArt.toolchain = M.toolchain
-  repInput : RepM enc.input k g ctr
+  repInput : RepMPrePublish enc.input k M g ctr
   ownNodup : ownNames.Nodup
   ownDen : ∀ i h, ownNames[i]? = some h → DenotesName enc.input h (ownFn i)
   ownSeeded : ∀ i h, ownNames[i]? = some h →
@@ -1966,7 +2172,7 @@ theorem write_block_encodes {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr
     {e : Model.MEntry} {names : Slice U32} {addr : Array Std.U8 32#usize}
     {enc enc' : parse.artifact.arena.Encoder}
     {dir dir' pay pay' : parse.artifact.wire.Writer}
-    (henc : EncoderStateOK enc k M g ctr ownNames ownFn deps) (hinv : Model.KM.Inv k) (hinput : enc.input = s)
+    (henc : EncoderStateOK enc k M g ctr ownNames ownFn deps) (hinv : PrePublishInv k M) (hinput : enc.input = s)
     (he : e ∈ k.entries ∧ e.owner = some M.index ∧
       List.Forall₂ (fun h r => DenotesName s h r.name) names.val e.wireRows)
     (hboot : prov ≠ .StockBootstrap → ∀ h ∈ names.val, ∀ d, g.rows h = some d →
@@ -2001,7 +2207,7 @@ theorem artifact_encode_sim {H : Type} {inst : parse.artifact.SectionHasher H}
     {blocks : Slice (alloc.vec.Vec U32)} {hasher : H}
     {sec : parse.artifact.Section} {rows : parse.artifact.arena.Rows}
     {addrs : alloc.vec.Vec (Array Std.U8 32#usize × U32)}
-    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
+    (hrep : RepMPrePublish s k M g ctr) (hinv : PrePublishInv k M)
     (hmod : DenotesModuleArg s rawMod M)
     (hnat : k.nativeNameOf M.index = some M.name ∧ k.artifactOf M.index = none)
     (hview : k.view = none)

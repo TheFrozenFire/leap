@@ -320,16 +320,6 @@ successful load reads. -/
 def SimpleHost.RunsM6Of (prog : PureM6Program) (relied : Nat → Prop) (tr : TranscriptM6) : Prop :=
   SimpleStepsM6 prog relied 0 SimpleStateM6.empty List.nil tr
 
-/-- A successful load of a bootstrap snapshot. -/
-def _root_.Layered.Stateful.EventM6.IsOkLoad : EventM6 → Prop
-  | ⟨.loadBootstrapMapped .., .Ok _⟩ | ⟨.loadBootstrapMappedRoot .., .Ok _⟩ => True
-  | _ => False
-
-/-- Event `i` of process `k` is the snapshot source the wiring assigns to some successful load. -/
-def ReliedWrite {F : List TranscriptM6} (W : DagWiring F) (k i : Nat) : Prop :=
-  ∃ (s : Model.DagSite) (trS : TranscriptM6) (ev : EventM6),
-    W.snapshotSrc s = some ⟨k, i⟩ ∧ F[s.run]? = some trS ∧ trS[s.step]? = some ev ∧ ev.IsOkLoad
-
 /-- Simple runs of several processes linked by `W : DagWiring F`: each process runs on the simple host, and the writes
 the wiring makes snapshot sources publish what they wrote. -/
 def SimpleSystem.RunsOf (prog : PureM6Program) (F : List TranscriptM6) (W : DagWiring F) : Prop :=

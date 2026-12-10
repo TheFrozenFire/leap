@@ -1138,8 +1138,8 @@ theorem rep_caches_checkpoint {s s' : parse.Input} {g : RepGhost} {n : Nat} {own
           storeInv_staticWorld_agree hp.core.terms.store htP.store hp.core.terms.levels htP.levels hcells hcL hag
             (.inl hcache) hp.core.envRows hp.core.keys.tables.1 hwN hp.core.keys.tables.2.1 hwK hsi, hlocs⟩
         rw [resolve_agree hag]; exact hkn slot text hmem
-  · have hcore : InputCore s g.rows n := ⟨hp.core.envRows, hp.partialShape, hp.core.keys, hp.core.terms.store,
-      hp.core.terms.levels, hp.core.terms.inst, hp.core.unpacked, hv, hc.fingerprints⟩
+  · have hcore : InputCore s g.rows n := ⟨hp.core.envRows, hp.partialShape, hp.core.keys, hp.core.compactNone,
+      hp.core.terms.store, hp.core.terms.levels, hp.core.terms.inst, hp.core.unpacked, hv, hc.fingerprints⟩
     exact hcore.fingerprintsTo ⟨fun i x h => by rw [hcells]; exact h, fun i x h => by rw [hcL]; exact h,
       fun i x h => by rw [hkeys]; exact h, fun m d h => ⟨d, by rw [lookupDeclInMap_agree hag]; exact h⟩⟩ rfl
       ((hv.begin hvb).congr rfl rfl) htP.store htP.levels hwK
@@ -1549,7 +1549,7 @@ theorem rep_caches_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {re
             hp.core.terms.levels rfl rfl hag (.inr hcc) hp.core.envRows hp.core.keys.tables.1 hwN hp.core.keys.tables.2.1 hwK hsi, hlocs⟩
         rw [resolve_agree hag]; exact hkn slot text hmem
   · have hcore : InputCore s1 rows (rest.length + 1) := ⟨hp.core.envRows, hp.partialShape, hp.core.keys,
-      hp.core.terms.store, hp.core.terms.levels, hp.core.terms.inst, hp.core.unpacked, hm.views, hc.fingerprints⟩
+      hp.core.compactNone, hp.core.terms.store, hp.core.terms.levels, hp.core.terms.inst, hp.core.unpacked, hm.views, hc.fingerprints⟩
     exact hcore.fingerprintsTo ⟨fun _ _ h => h, fun _ _ h => h, fun i x h => by rw [hkeys]; exact h,
       fun n d h => ⟨d, by rw [lookupDeclInMap_agree hag]; exact h⟩⟩ rfl hv' hp.core.terms.store
       hp.core.terms.levels hwK

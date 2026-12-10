@@ -1,7 +1,6 @@
 import Layered.Check.Transaction
 import Layered.Check.FootprintConsistent
 import Layered.Check.ParseSoundness
-import Layered.Check.FootprintRustBridge
 import LeapRefinement
 import KernelModel
 import ReleaseAudit.Check
@@ -20,8 +19,6 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms
 
 #audit_export nested_transaction_trace :
     ∀ (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw)
-    (hMapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
-      Result.ok (.Ok (), t') → r = .Ok ())
     {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
     {i0 i1 i2 i3 i4 i5 i6 i7 : parse.Input} {cp cq : parse.transaction.Checkpoint} {kn0 kn : nbe.Known}
     (hnew : parse.Input.new threads = Result.ok i0) (hkn0 : nbe.Known.new i0.env i0.context = Result.ok kn0)
@@ -35,7 +32,7 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms
       EnvOK i7.t i7.env synthetic.Context.LIVE (fun _ => none) ∧ NameTablesOK i7.env ∧
       StoreOK i7.t.u.levels i7.t.scope ∧ LevelArenaWF i7.t.u.levels ∧ InstOK i7.t ∧
       EnvJournaled i7.env List.nil ∧ i7.transaction = none ∧ i7.transaction_failed = false ∧
-      i7.pending.val = [] ∧ i7.pending_batch = none ∧ i7.jobs.val = []
+      i7.jobs.val = []
 
 end
 
@@ -66,64 +63,6 @@ open Layered.Nbe
       (∀ (H : ArithHeads R.ζ'), H.Valid R.E' →
         ∀ (φ : ArithFormula H 0), (∀ m : Env.Model.{0} R.E', φ.Sound m.atoms) →
         (∃ e' : Expr R.ζ' 0 0, R.E'[.nil] ⊢ e' : φ.toExpr) → φ.holds ![])
-
-end
-
-section
-
-open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
-open Leap.Refinement.Terms Leap.Refinement.Levels Leap.Refinement.Models
-open Leap.EndStatement (Occurrence RoleCoord IndBlockDecor BindingTable arenaCell arenaLen
-  fixedSpellings litC litN denoteCoord ExprDenotes UniverseArgs.toList)
-open Metalean.Checker.Value (GenericProjOK HeadSpec quotHeadSpec KQuotKind punitSigs punitEnv punitEnv_wf)
-open Metalean Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
-open Layered.Builtins
-
--- Not currently backed: this claim's closure holds audit-claims frames over the pre-S1 flush, which do not
--- build against the current kernel (`SORRIES.md`, "Audit-claims frames over the pre-S1 flush").
-#audit_export rust_input_footprint_sound_and_consistent :
-    ∀ (hPool : ∀ {T F : Type} (inst : core.ops.function.FnOnce F Unit (T × Bool))
-      (f : F) (h : parse.checkers.Handle T) (res : T),
-      parse.checkers.run inst f = Result.ok (.Ok h) →
-      parse.checkers.Handle.wait h = Result.ok (.Ok res) →
-      ∃ b, inst.call_once f () = Result.ok (res, b))
-    (hCatch : ∀ {S O R F : Type} (inst : core.ops.function.FnOnce F (S × O) (R × O))
-      (s : S) (o o' : O) (f : F) (r : R),
-      parse.catch_worker inst s o f = Result.ok (.Ok r, o') →
-      inst.call_once f (s, o) = Result.ok (r, o'))
-    (hArcGetMut : ∀ {α : Type} (x : storage.Base α) (o : Option (storage.Base α))
-      (back : Option (storage.Base α) → storage.Base α),
-      alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
-      (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))
-    (hMapErrOk : ∀ r t t',
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure r t =
-        Result.ok (.Ok (), t') → r = .Ok () ∧ t' = t)
-    {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
-    {inp₀ : parse.Input} {S₁ : RustRawState}
-    (hnew : parse.Input.new threads = Result.ok inp₀)
-    (tr : RustRawTrace (RustRawState.ofNew inp₀) S₁)
-    (Keep : Occurrence → Bool)
-    (hClosed : PreErasureClosed
-      (rustRawTrace_to_rawOpTrace hPool hCatch hArcGetMut hMapErrOk
-        (input_new_rustRawStateInv hnew) tr).1 Keep)
-    (hSupp' :
-      let rawTr := (rustRawTrace_to_rawOpTrace hPool hCatch hArcGetMut hMapErrOk
-        (input_new_rustRawStateInv hnew) tr).1
-      let R := footprint_structural_restriction rawTr Keep (input_new_restrictedSeed hnew Keep) hClosed
-      PreModeledOn R.pre'),
-    let rawTr := (rustRawTrace_to_rawOpTrace hPool hCatch hArcGetMut hMapErrOk
-      (input_new_rustRawStateInv hnew) tr).1
-    let R := footprint_structural_restriction rawTr Keep (input_new_restrictedSeed hnew Keep) hClosed
-    (∃ (_m' : Env.Model.{0} R.E'),
-      R.E'.Con ∧ ¬ ∃ e : Expr R.ζ' 0 0, R.E'[.nil] ⊢ e : Expr.falseTy) ∧
-    (∀ n occ, R.B'.resolve n = some occ ↔ R.B.resolve n = some occ ∧ Keep occ = true) ∧
-    (∀ {n : U32} {occ : Occurrence} {d : DeclInfo},
-      S₁.toRawState.W.decl n = some d → S₁.resOcc n = some occ → d.Safe → Keep occ = true →
-      ∃ rc' : RoleCoord (ζ := R.ζ'),
-        R.B'.resolve n = some occ ∧
-        R.B'.coord occ = some rc' ∧
-        R.B.resolve n = some occ ∧
-        R.B.coord occ = some (roleCoordMapHead R.ι.toHeadRen rc'))
 
 end
 

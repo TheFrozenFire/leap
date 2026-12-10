@@ -77,7 +77,8 @@ theorem generate_phase2 {ctxW : synthetic.Context} {rows1 : U32 → Option env.D
       List.Forall₂ (fun x sh => ∃ ck0 : check.Checker, ck0.en.env = inp.env ∧ ck0.en.context = ctx ∧
         CtorCert rows1 (engineWorld ck3.en) G3.locals Δ2 ck0 ck3 x inds params levels ul .Positive sh)
         ctors.val shapes.val ∧
-      inp2 = { inp with t := ck3.en.t, env := inp2.env } ∧ inp2.env.names = inp.env.names ∧
+      inp2 = { inp with t := ck3.en.t, env := inp2.env, context := inp2.context, generations := inp2.generations } ∧
+      ContextProgress inp2 inp ∧ inp2.env.names = inp.env.names ∧
       inp2.env.name_map = inp.env.name_map ∧ inp2.env.name_keys = inp.env.name_keys ∧
       inp2.env.name_intern = inp.env.name_intern ∧
       (∀ (n : U32) (d : env.Decl), rows1 n = some d → (ctors.val.foldl
@@ -88,9 +89,56 @@ theorem generate_phase2 {ctxW : synthetic.Context} {rows1 : U32 → Option env.D
           rows1) ∧
       EnvOK ck3.en.t inp2.env ctxW (ctors.val.foldl
         (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow np c)))
-          rows1) ∧ ck3.en.s.generation = s.generation ∧ ck3.en.s.native = ck2.en.s.native ∧
+          rows1) ∧
+      (EnvOK ck3.en.t inp.env inp.context rows1 → EnvOK ck3.en.t inp.env synthetic.Context.LIVE rows1 →
+        EnvOK ck3.en.t inp2.env inp2.context (ctors.val.foldl
+          (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow np c)))
+            rows1)) ∧
+      ck3.en.s.generation = s.generation ∧ ck3.en.s.native = ck2.en.s.native ∧
       ck3.en.s.verdict_known = ck2.en.s.verdict_known := by
-  sorry
+  have hk2 : ck2.en.known = kn2 := Result.ok_injective ((checker_continuing_fields hc2).2.2.2.symm.trans hkn)
+  obtain ⟨G2, Δ2', hinv2, hX2, ho2, hloc2, ht2, hev2, hctx2, hpar2, huns2, hpart2⟩ :
+      ∃ G2 Δ2', Inv (engineWorld ck2.en) G2 Δ2' ck2.en ∧
+        ((ck1.en.s.generation = none ∨ ck1.en.s.generation = some ctx.generation) →
+          WorldExtends (engineWorld ck1.en) (engineWorld ck2.en)) ∧ OuterOK rows1 ck2.en ∧ ck2.en.locals = ck1.en.locals ∧
+        ck2.en.t = ck1.en.t ∧ ck2.en.env = inp.env ∧ ck2.en.context = ctx ∧ Δ2'.params = v.val ∧ Δ2'.unsafe_ = unsafe_ ∧ Δ2'.partial_ = false := by
+    by_cases hr : ck1.en.s.generation = none ∨ ck1.en.s.generation = some ctx.generation
+    · obtain ⟨rfl, hauth⟩ := hreuse hr
+      obtain ⟨G2, Δ2', hinv2, ho2, hX, -, hloc2, -, ht2, hev2, hctx2, -, hpar2, huns2, hpart2⟩ :=
+        phase_selected hinv1 ho1 hE1 hsub1 hnames hkn hKO hauth hsel native nativeOld hNat hc2
+      exact ⟨G2, Δ2', hinv2, fun _ => hX, ho2, hloc2, ht2, hev2, hctx2, hpar2, huns2, hpart2⟩
+    · obtain ⟨g, hg, hne⟩ : ∃ g, ck1.en.s.generation = some g ∧ g ≠ ctx.generation := by
+        cases hgen : ck1.en.s.generation with
+        | none => exact absurd (.inl hgen) hr
+        | some g => exact ⟨g, rfl, fun e => hr (.inr (by rw [hgen, e]))⟩
+      obtain ⟨G2, Δ2', hinv2, ho2, -, hloc2, -, ht2, hev2, hctx2, -, -, hpar2, huns2, hpart2⟩ :=
+        phase_selected_reset ho1 hE1 hkn hKO hg hne hsel native nativeOld hNat hc2
+      exact ⟨G2, Δ2', hinv2, fun h => absurd h hr, ho2, hloc2, ht2, hev2, hctx2, hpar2, huns2, hpart2⟩
+  obtain ⟨G3, hq3, -, hcerts⟩ := check_ctors_ok hF hcc
+    (fun x hx => ⟨(hsafe x hx).trans huns2.symm, ho2.decodes (by rw [ht2]; exact hctys x hx)⟩) hinv2 ho2
+    (by rw [ht2]; exact hrl) (by rw [ht2, hloc2]; exact hps) (by rw [hloc2]; exact hvfp)
+    (fun g hg => by rw [checker_continuing_gadgets hc2] at hg; cases hg)
+  have hev3 : ck3.en.env = inp.env := by rw [hq3.env, hev2]
+  have hctx3 : ck3.en.context = ctx := by rw [hq3.context, hctx2]
+  have hE3 : EnvOK ck3.en.t inp.env ctx rows1 := by
+    have := hq3.outer.env; rw [hev3, hctx3] at this; exact this
+  have hxN3 : TermArenasExtend ck1.en.t.scope ck3.en.t.scope := by
+    have := hq3.xN; rw [ht2] at this; exact this
+  have hxL3 : ArenaExtends ck1.en.t.u.levels ck3.en.t.u.levels := by
+    have := hq3.xL; rw [ht2] at this; exact this
+  have hEL3 : EnvOK ck3.en.t inp.env ctxW rows1 :=
+    hEL.grow hxN3 ho1.levels.mem hq3.outer.levels.mem hxL3
+  have hcs : ∀ c ∈ ctors.val, DeclFacts ck3.en.t inp.env c.d ∧ c.fields.val ≤ 2 ^ 32 := fun c hc => by
+    obtain ⟨⟨⟨raw, hr, h0⟩, h2, h3⟩, h4⟩ := hfs c hc
+    exact ⟨⟨⟨raw, hr.mono hxN3.cells, h0⟩, h2, h3⟩, h4⟩
+  obtain ⟨hinp2, hprogress, hn2, hm2', hk2', hi2', hsub2, hE2, hnext⟩ := declare_constructors_ok hdc hE3 hcs
+  obtain ⟨-, -, -, -, -, -, -, hEL2, -⟩ := declare_constructors_ok hdc hEL3 hcs
+  obtain ⟨added, hadd⟩ := hq3.locals
+  refine ⟨G3, Δ2', hq3.inv, hq3.outer, fun h => (hX2 h).trans hq3.wx, hev3, hctx3, by rw [hq3.known]; exact hk2,
+    hpar2, huns2, hpart2, hxN3, hxL3, ⟨added, by rw [hadd, hloc2]⟩,
+    hcerts.imp fun _ _ ⟨ck0, he, hc, hcert⟩ => ⟨ck0, by rw [he, hev2], by rw [hc, hctx2], hcert⟩,
+    hinp2, hprogress, hn2, hm2', hk2', hi2', hsub2, hE2, hEL2, hnext,
+    hq3.generation.trans (checker_continuing_generation hc2), hq3.native, hq3.verdictKnown⟩
 
 #print axioms generate_phase2
 
@@ -132,7 +180,37 @@ theorem generate_phase3 {rows1 rows2 : U32 → Option env.Decl} {ck3 : check.Che
           FieldsFixedOrProp (engineWorld ck5.en) G5.locals Δ4 ck5.en rc params.val.length pqs)) ∧
       ck5.en.s.generation = s.generation ∧ ck5.en.s.native = ck4.en.s.native ∧
       ck5.en.s.verdict_known = ck4.en.s.verdict_known := by
-  sorry
+  have hk4 : ck4.en.known = kn4 := Result.ok_injective ((checker_continuing_fields hc4).2.2.2.symm.trans hkn)
+  obtain ⟨G4, Δ4, hinv4, hX4, ho4, hloc4, ht4, hev4, hctx4, hpar4, huns4, hpart4⟩ :
+      ∃ G4 Δ4, Inv (engineWorld ck4.en) G4 Δ4 ck4.en ∧
+        ((ck3.en.s.generation = none ∨ ck3.en.s.generation = some ctx.generation) →
+          WorldExtends (engineWorld ck3.en) (engineWorld ck4.en)) ∧ OuterOK rows2 ck4.en ∧ ck4.en.locals = ck3.en.locals ∧
+        ck4.en.t = ck3.en.t ∧ ck4.en.env = inp.env ∧ ck4.en.context = ctx ∧ Δ4.params = v.val ∧ Δ4.unsafe_ = unsafe_ ∧ Δ4.partial_ = false := by
+    by_cases hr : ck3.en.s.generation = none ∨ ck3.en.s.generation = some ctx.generation
+    · obtain ⟨rfl, hauth⟩ := hreuse hr
+      obtain ⟨G4, Δ4, hinv4, ho4, hX, -, hloc4, -, ht4, hev4, hctx4, -, hpar4, huns4, hpart4⟩ :=
+        phase_selected hinv3 ho3 hE2 hsub2 hnames hkn hKO hauth hsel native nativeOld hNat hc4
+      exact ⟨G4, Δ4, hinv4, fun _ => hX, ho4, hloc4, ht4, hev4, hctx4, hpar4, huns4, hpart4⟩
+    · obtain ⟨g, hg, hne⟩ : ∃ g, ck3.en.s.generation = some g ∧ g ≠ ctx.generation := by
+        cases hgen : ck3.en.s.generation with
+        | none => exact absurd (.inl hgen) hr
+        | some g => exact ⟨g, rfl, fun e => hr (.inr (by rw [hgen, e]))⟩
+      obtain ⟨G4, Δ4, hinv4, ho4, -, hloc4, -, ht4, hev4, hctx4, -, -, hpar4, huns4, hpart4⟩ :=
+        phase_selected_reset ho3 hE2 hkn hKO hg hne hsel native nativeOld hNat hc4
+      exact ⟨G4, Δ4, hinv4, fun h => absurd h hr, ho4, hloc4, ht4, hev4, hctx4, hpar4, huns4, hpart4⟩
+  obtain ⟨G5, hq5, hb⟩ := eliminates_only_into_prop_ok heo hinv4 ho4
+    (fun c hc => by rw [ht4]; exact hctys c hc) (by rw [ht4, hloc4]; exact hps)
+  have hxN : TermArenasExtend ck3.en.t.scope ck5.en.t.scope := by
+    have := hq5.xN; rw [ht4] at this; exact this
+  have hxL : ArenaExtends ck3.en.t.u.levels ck5.en.t.u.levels := by
+    have := hq5.xL; rw [ht4] at this; exact this
+  refine ⟨G5, Δ4, hq5.inv, hq5.outer, fun h => (hX4 h).trans hq5.wx, by rw [hq5.env, hev4], by rw [hq5.context, hctx4],
+    by rw [hq5.known]; exact hk4, hpar4, huns4, hpart4, hxN, hxL,
+    fun hb0 => ?_, hq5.generation.trans (checker_continuing_generation hc4), hq5.native, hq5.verdictKnown⟩
+  rcases hb hb0 with h | h | ⟨h1, c0, rc, hc0, hr, hf⟩
+  · left; rw [ht4] at h; exact h
+  · exact .inr (.inl h)
+  · exact .inr (.inr ⟨h1, c0, rc, hc0, by rw [ht4] at hr; exact hr, hf⟩)
 
 #print axioms generate_phase3
 
@@ -644,7 +722,8 @@ theorem generate_inner_ok {ctx : synthetic.Context} (hauth : AuthorizedMono) (hc
       (∀ (j : Nat) (hj : j < decls.val.length), recnames.val[j]? = some (decls.val[j]'hj).name) ∧
       VerdictsFrom checksOut checksIn inp.base_verdicts ∧
       IndexExtends inp.env.name_keys out.env.name_keys ∧
-      out = { before3 with t := out.t, env := out.env } ∧
+      out = { before3 with t := out.t, env := out.env, context := out.context, generations := out.generations } ∧
+      ContextProgress out before3 ∧
       (∀ d ∈ decls.val, CountsBelow d) ∧
       SpellingAgrees { inp with t } p1.ctx ∧ SpellingAgrees before2 p2.ctx ∧
       SpellingAgrees before3 p3.ctx ∧ SpellingAgrees { before3 with t := t7, env := e7 } p4.ctx := by

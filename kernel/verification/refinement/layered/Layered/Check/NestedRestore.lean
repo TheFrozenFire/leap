@@ -29,7 +29,38 @@ theorem nested_bind_ok {nst : inductive.Nested} {inp inp' : parse.Input} {e r : 
     (hn : NestedRestoreAt inp.t.scope nst pqs) (he : RawScoped inp.t.scope e (paramsF pqs))
     (h : inductive.Nested.bind nst inp e lambda = Result.ok (r, inp')) :
     RestoreStep inp inp' ∧ RawScoped inp'.t.scope r (fun _ => False) := by
-  sorry
+  unfold inductive.Nested.bind at h
+  obtain ⟨ctx, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨t, rest⟩, ht, h⟩ := bind_eq_ok h
+  cases take_terms ht
+  simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
+  obtain ⟨store, _, h⟩ := bind_eq_ok h
+  obtain ⟨v, _, h⟩ := bind_eq_ok h
+  obtain ⟨ck, hck, h⟩ := bind_eq_ok h
+  have hckt : ck.en.t = inp.t := checker_new_terms hck
+  obtain ⟨v1, hv1, h⟩ := bind_eq_ok h
+  rw [vec_clone_ok (fun _ => rfl)] at hv1
+  cases Result.ok_injective hv1
+  obtain ⟨e1, he1, h⟩ := bind_eq_ok h
+  unfold nbe.Engine.initialize_locals at he1
+  obtain ⟨b, -, he1⟩ := bind_eq_ok he1
+  obtain ⟨_, -, he1⟩ := bind_eq_ok he1
+  cases Result.ok_injective he1
+  obtain ⟨v2, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨e2, ck1⟩, hb, h⟩ := bind_eq_ok h
+  obtain ⟨⟨t1, s2⟩, hip, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  unfold check.Checker.into_parts nbe.Engine.into_parts at hip
+  cases Result.ok_injective hip
+  obtain ⟨rb, hrb, hfb⟩ := he
+  obtain ⟨t', hck1, hok', hx, -, hr⟩ := checker_bind_ok (by simpa [hckt] using hok)
+    (by simpa [hckt, alloc.vec.Vec.deref] using hn.2.1.1) (by simpa [alloc.vec.Vec.deref] using hn.1)
+    (by simpa [hckt] using hrb) hb
+  have hs := checker_bind_scopeOnly hb
+  subst hck1
+  simp only [hckt] at hx hs hr
+  refine ⟨⟨rfl, hok', hx, hs⟩, ⟨_, hr, fun i hi => ?_⟩⟩
+  exact bindRaw_scoped hn.2.2.1 (fun j hj => hfb j hj) i hi
 
 /-! ### The `restore` block -/
 
@@ -73,15 +104,15 @@ def RestoreAllSpec
 
 /-- `restore`'s loop instantiating a container template with the restored parameter arguments. -/
 def RestoreLoopSpec
-    (fn : inductive.Nested → parse.Input → U32 → U32 → small_args.Arguments → U32 → U32 →
-      expr_ast.universe_args.UniverseArgs → U32 → U32 → U32 → U32 → Slice U32 → Slice U32 →
+    (fn : inductive.Nested → parse.Input → U32 → U32 → small_args.Arguments → U32 → Bool → U32 → Bool →
+      U32 → U32 → U32 → U32 → Slice U32 → Slice U32 →
       core.slice.iter.Iter U32 →
       Result ((core.result.Result U32 (error_ast.Error error.Diagnostic)) × parse.Input)) : Prop :=
-  ∀ {n : inductive.Nested} {inp : parse.Input} {e f : U32} {args : small_args.Arguments} {n1 n2 : U32}
-    {us : expr_ast.universe_args.UniverseArgs} {aux nf template template1 : U32} {s s1 : Slice U32}
+  ∀ {n : inductive.Nested} {inp : parse.Input} {e f : U32} {args : small_args.Arguments} {n1 : U32} {empty : Bool} {n2 : U32}
+    {empty1 : Bool} {aux nf template template1 : U32} {s s1 : Slice U32}
     {iter : core.slice.iter.Iter U32}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)} {inp' : parse.Input} {pqs : List (U32 × RawTerm)},
-    fn n inp e f args n1 n2 us aux nf template template1 s s1 iter = Result.ok (r, inp') →
+    fn n inp e f args n1 empty n2 empty1 aux nf template template1 s s1 iter = Result.ok (r, inp') →
     StoreOK inp.t.u.levels inp.t.scope → NestedRestoreAt inp.t.scope n pqs →
     ArgsOK args → (∀ x ∈ argsVal args, RawScoped inp.t.scope x (paramsF pqs)) →
     (∀ x ∈ sliceRest iter, RawScoped inp.t.scope x (paramsF pqs)) →
@@ -117,7 +148,34 @@ theorem restore_pair
         | core.result.Result.Err _ => Result.ok (r1, input2)
       | core.result.Result.Err _ => Result.ok (r, input1)) = Result.ok (r, inp')) :
     RestoreStep inp inp' ∧ ∀ v, r = .Ok v → RawScoped inp'.t.scope v (paramsF pqs) := by
-  sorry
+  obtain ⟨⟨r1, inp1⟩, hr1, h⟩ := bind_eq_ok h
+  obtain ⟨hst1, hv1⟩ := hr hr1 hok hn ha
+  obtain ⟨hok1, hx1, -⟩ := hst1.grow
+  cases r1 with
+  | Err _ =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨hst1, fun v hv => by cases hv⟩
+  | Ok val =>
+    obtain ⟨⟨r2, inp2⟩, hr2, h⟩ := bind_eq_ok h
+    obtain ⟨hst2, hv2⟩ := hr hr2 hok1 (hn.mono hx1) (hb.mono hx1 fun _ h => h)
+    obtain ⟨hok2, hx2, -⟩ := hst2.grow
+    cases r2 with
+    | Err _ =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨hst1.trans hst2, fun v hv => by cases hv⟩
+    | Ok val1 =>
+      obtain ⟨⟨i2, t1⟩, hnode, h⟩ := bind_eq_ok h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      obtain ⟨rv, hrv, hfv⟩ := hv1 val rfl
+      obtain ⟨rv1, hrv1, hfv1⟩ := hv2 val1 rfl
+      obtain ⟨hok3, hx3, -, hfound⟩ := terms_node_store_ok hok2 hnode
+      have hraw := found_raw hfound ((hmk _ _ _ _ _ (hrv.mono hx2.cells) hrv1).mono hx3.cells)
+      refine ⟨(hst1.trans hst2).trans (RestoreStep.terms ⟨hok3, hx3, terms_node_scope hnode⟩), fun v hv => ?_⟩
+      cases hv
+      refine ⟨_, hraw, fun i hi => ?_⟩
+      rcases hfr i _ _ hi with hi | hi
+      · exact hfv i hi
+      · exact hfv1 i hi
 
 /-- A node copied as it is. -/
 theorem restore_leaf {inp inp' : parse.Input} {t : term.Terms} {n : expr_ast.Node} {raw : RawTerm}
@@ -128,11 +186,419 @@ theorem restore_leaf {inp inp' : parse.Input} {t : term.Terms} {n : expr_ast.Nod
       let (i2, t1) ← term.Terms.node t n
       Result.ok (core.result.Result.Ok i2, { inp with t := t1 })) = Result.ok (r, inp')) :
     RestoreStep inp inp' ∧ ∀ v, r = .Ok v → RawScoped inp'.t.scope v (paramsF pqs) := by
-  sorry
+  obtain ⟨⟨i2, t1⟩, hnode, h⟩ := bind_eq_ok h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  obtain ⟨hok1, hx1, -, hfound⟩ := terms_node_store_ok hg.1 hnode
+  have hr1 := found_raw hfound (hraw.mono hx1.cells)
+  refine ⟨(RestoreStep.terms hg).trans (RestoreStep.terms ⟨hok1, hx1, terms_node_scope hnode⟩), fun v hv => ?_⟩
+  cases hv
+  exact ⟨raw, hr1, hf⟩
 
 theorem restore_ok (recmap : Slice (U32 × U32)) :
     RestoreSpec fun nst inp e => inductive.Nested.restore nst inp e recmap := by
-  sorry
+  refine inductive.Nested.restore.fixpoint_induct recmap RestoreAllLoopSpec RestoreSpec RestoreAllSpec
+    RestoreLoopSpec (by unfold RestoreAllLoopSpec; admissible_call_eq_ok) (by unfold RestoreSpec; admissible_call_eq_ok)
+    (by unfold RestoreAllSpec; admissible_call_eq_ok) (by unfold RestoreLoopSpec; admissible_call_eq_ok) ?_ ?_ ?_ ?_
+  · intro restore_all_loop restore hal hr iter nst inp out r inp' pqs h hok hn hit hout
+    dsimp only at h
+    obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+    obtain ⟨ho, hrest⟩ := slice_next_rest hnext
+    cases o with
+    | none =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨RestoreStep.refl hok, fun v hv => by cases hv; exact hout⟩
+    | some x =>
+      have hx : x ∈ sliceRest iter := List.mem_of_mem_head? ho.symm
+      obtain ⟨⟨r1, inp1⟩, hr1, h⟩ := bind_eq_ok h
+      obtain ⟨hst1, hv1⟩ := hr hr1 hok hn (hit x hx)
+      obtain ⟨hok1, hx1, -⟩ := hst1.grow
+      cases r1 with
+      | Err e1 =>
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact ⟨hst1, fun v hv => by cases hv⟩
+      | Ok val =>
+        obtain ⟨out1, hpush, h⟩ := bind_eq_ok h
+        have hout1 := vec_push_val hpush
+        obtain ⟨hst2, hv2⟩ := hal h hok1 (hn.mono hx1)
+          (fun y hy => (hit y (sliceRest_tail_mem hrest hy)).mono hx1 fun _ h => h)
+          (fun y hy => by
+            rw [hout1] at hy
+            rcases List.mem_append.mp hy with hy | hy
+            · exact (hout y hy).mono hx1 fun _ h => h
+            · rw [List.mem_singleton.mp hy]; exact hv1 val rfl)
+        exact ⟨hst1.trans hst2, hv2⟩
+  · intro restore restore_all restore_loop hr hal hl nst inp e r inp' pqs h hok hn he
+    dsimp only at h
+    obtain ⟨⟨f, args⟩, hsp, h⟩ := bind_eq_ok h
+    obtain ⟨re, hre, hfe⟩ := he
+    obtain ⟨hargs, -, hargsR⟩ := terms_spine_spec hre hsp
+    have hargS : ∀ x ∈ argsVal args, RawScoped inp.t.scope x (paramsF pqs) := fun x hx => by
+      obtain ⟨y, hy, hxy⟩ := forall₂_mem_left' hargsR hx
+      exact ⟨y, hxy, fun i hi => hfe i (freeIn_spine_arg hy hi)⟩
+    obtain ⟨s, hs, h⟩ := bind_eq_ok h
+    unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs
+    cases Result.ok_injective hs
+    obtain ⟨n, -, h⟩ := bind_eq_ok h
+    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+    have key : (∃ t, s1 = .inl (nst, t) ∧ ScopeGrow inp.t t) ∨
+        (∃ r1 inp1, s1 = .inr (r1, inp1) ∧ RestoreStep inp inp1 ∧
+          ∀ v, r1 = .Ok v → RawScoped inp1.t.scope v (paramsF pqs)) := by
+      cases n with
+      | Const n2 empty =>
+        obtain ⟨i1, -, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨⟨o, it⟩, -, hs1⟩ := bind_eq_ok hs1
+        cases o with
+        | some p =>
+          obtain ⟨old, new⟩ := p
+          obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+          obtain ⟨s2, -, hs1⟩ := bind_eq_ok hs1
+          obtain ⟨⟨nf, t⟩, hcon, hs1⟩ := bind_eq_ok hs1
+          obtain ⟨s3, hs3, hs1⟩ := bind_eq_ok hs1
+          have hs3v := args_deref hargs hs3
+          obtain ⟨⟨r1, inp1⟩, hr1, hs1⟩ := bind_eq_ok hs1
+          obtain ⟨hokc, hxc, -, hrc⟩ := constant_store_ok hok hcon
+          have hgc : ScopeGrow inp.t t := ⟨hokc, hxc, constant_scope hcon⟩
+          obtain ⟨hst1, hv1⟩ := hal hr1 hokc (hn.mono hxc)
+            (fun x hx => (hargS x (by rw [← hs3v]; exact hx)).mono hxc fun _ h => h)
+          have hst1' := (RestoreStep.terms hgc).trans hst1
+          obtain ⟨hok1, hx1, -⟩ := hst1.grow
+          cases r1 with
+          | Ok val =>
+            obtain ⟨⟨i2, t1⟩, happs, hs1⟩ := bind_eq_ok hs1
+            cases Result.ok_injective hs1
+            obtain ⟨ras, hras, hrasF⟩ := forall₂_choose
+              (R := fun x y => RawTermDenotes (termCell inp1.t.scope) x y)
+              (Q := fun y => ∀ i, FreeIn i y → paramsF pqs i.val) (hv1 val rfl)
+            obtain ⟨hok2, hx2, -, hraw⟩ :=
+              apps_store_ok hok1 (hrc.mono hx1.cells) (by simpa [alloc.vec.Vec.deref] using hras) happs
+            refine .inr ⟨_, _, rfl, hst1'.trans (RestoreStep.terms ⟨hok2, hx2, apps_scope happs⟩), fun v hv => ?_⟩
+            cases hv
+            refine ⟨_, hraw, fun i hi => ?_⟩
+            rcases freeIn_foldl_app hi with hi | ⟨x, hx, hi⟩
+            · simp [FreeIn] at hi
+            · exact hrasF x hx i hi
+          | Err e1 =>
+            cases Result.ok_injective hs1
+            exact .inr ⟨_, _, rfl, hst1', fun v hv => by cases hv⟩
+        | none =>
+          obtain ⟨i2, hi2, hs1⟩ := bind_eq_ok hs1
+          obtain ⟨⟨o1, it1⟩, hfind1, hs1⟩ := bind_eq_ok hs1
+          obtain ⟨s3, hs3, hs1⟩ := bind_eq_ok hs1
+          have key3 : (∃ t1 aux nf, s3 = .inl (t1, aux, nf) ∧ ScopeGrow inp.t t1 ∧
+              RawScoped t1.scope nf (paramsF pqs)) ∨ (∃ e2, s3 = .inr (.Err e2, inp)) := by
+            cases o1 with
+            | some p =>
+              obtain ⟨k, base⟩ := p
+              cases Result.ok_injective hs3
+              have hmem : (k, base) ∈ nst.mapping.val := by
+                have := slice_find_mem hfind1
+                rwa [slice_iter_rest hi2] at this
+              exact .inl ⟨inp.t, n2, base, rfl, ScopeGrow.refl hok, hn.2.2.2 _ hmem⟩
+            | none =>
+              obtain ⟨i3, -, hs3⟩ := bind_eq_ok hs3
+              obtain ⟨⟨o2, it2⟩, -, hs3⟩ := bind_eq_ok hs3
+              cases o2 with
+              | none =>
+                cases Result.ok_injective hs3
+                exact .inl ⟨inp.t, 0#u32, e, rfl, ScopeGrow.refl hok, ⟨re, hre, hfe⟩⟩
+              | some t3 =>
+                obtain ⟨c, old, aux⟩ := t3
+                obtain ⟨i4, hi4, hs3⟩ := bind_eq_ok hs3
+                obtain ⟨⟨o3, it3⟩, hfind3, hs3⟩ := bind_eq_ok hs3
+                obtain ⟨r3, hr3, hs3⟩ := bind_eq_ok hs3
+                unfold core.option.Option.ok_or at hr3
+                cases o3 with
+                | none =>
+                  cases Result.ok_injective hr3
+                  obtain ⟨e2, -, hs3⟩ := bind_eq_ok hs3
+                  cases Result.ok_injective hs3
+                  exact .inr ⟨e2, rfl⟩
+                | some p =>
+                  obtain ⟨k, base⟩ := p
+                  cases Result.ok_injective hr3
+                  have hmem : (k, base) ∈ nst.mapping.val := by
+                    have := slice_find_mem hfind3
+                    rwa [slice_iter_rest hi4] at this
+                  obtain ⟨rb, hrb, hfb⟩ := hn.2.2.2 _ hmem
+                  obtain ⟨⟨f1, args1⟩, hsp1, hs3⟩ := bind_eq_ok hs3
+                  obtain ⟨hargs1, -, hargsR1⟩ := terms_spine_spec hrb hsp1
+                  obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+                  obtain ⟨n3, -, hs3⟩ := bind_eq_ok hs3
+                  cases n3 with
+                  | Const _ baseEmpty =>
+                    obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+                    obtain ⟨s6, -, hs3⟩ := bind_eq_ok hs3
+                    obtain ⟨⟨cf, t1⟩, hcon, hs3⟩ := bind_eq_ok hs3
+                    obtain ⟨s7, hs7, hs3⟩ := bind_eq_ok hs3
+                    have hs7v := args_deref hargs1 hs7
+                    obtain ⟨⟨i6, t2⟩, happs, hs3⟩ := bind_eq_ok hs3
+                    cases Result.ok_injective hs3
+                    obtain ⟨hokc, hxc, -, hrc⟩ := constant_store_ok hok hcon
+                    obtain ⟨hok2, hx2, -, hraw⟩ := apps_store_ok hokc hrc
+                      (by rw [hs7v]; exact hargsR1.imp fun _ _ h => h.mono hxc.cells) happs
+                    refine .inl ⟨t2, aux, i6, rfl,
+                      ⟨hok2, hxc.trans hx2, (constant_scope hcon).trans (apps_scope happs)⟩, _, hraw, fun i hi => ?_⟩
+                    rcases freeIn_foldl_app hi with hi | ⟨x, hx, hi⟩
+                    · simp [FreeIn] at hi
+                    · exact hfb i (freeIn_spine_arg hx hi)
+                  | _ => simp at hs3
+          split at hs1
+          · rename_i p
+            obtain ⟨t1, aux, nf⟩ := p
+            simp only [Aeneas.Std.uncurry_apply_pair] at hs1
+            obtain ⟨hg1, hnf⟩ : ScopeGrow inp.t t1 ∧ RawScoped t1.scope nf (paramsF pqs) := by
+              rcases key3 with ⟨t1', aux', nf', hk, hg1, hnf⟩ | ⟨e2, hk⟩
+              · cases hk; exact ⟨hg1, hnf⟩
+              · cases hk
+            split at hs1
+            · obtain ⟨s4, hs4, hs1⟩ := bind_eq_ok hs1
+              have hs4v := args_deref hargs hs4
+              split at hs1
+              · obtain ⟨i4, -, hs1⟩ := bind_eq_ok hs1
+                obtain ⟨⟨b, it4⟩, -, hs1⟩ := bind_eq_ok hs1
+                simp only [Aeneas.Std.uncurry_apply_pair] at hs1
+                have : ∃ e1, s1 = .inr (.Err e1, { inp with t := t1 }) := by
+                  split at hs1 <;>
+                  · obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+                    obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+                    obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+                    obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+                    obtain ⟨e1, -, hs1⟩ := bind_eq_ok hs1
+                    exact ⟨e1, (Result.ok_injective hs1).symm⟩
+                obtain ⟨e1, rfl⟩ := this
+                exact .inr ⟨_, _, rfl, RestoreStep.terms hg1, fun v hv => by cases hv⟩
+              · obtain ⟨⟨template, inp1⟩, hb, hs1⟩ := bind_eq_ok hs1
+                obtain ⟨hstb, htmpl⟩ := nested_bind_ok hg1.1 (hn.mono hg1.2.1) hnf hb
+                obtain ⟨s5, hs5, hs1⟩ := bind_eq_ok hs1
+                have hs5v := args_deref hargs hs5
+                obtain ⟨s6, hs6, hs1⟩ := bind_eq_ok hs1
+                obtain ⟨iter, hiter, hs1⟩ := bind_eq_ok hs1
+                unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
+                cases Result.ok_injective hiter
+                obtain ⟨⟨r2, inp2⟩, hr2, hs1⟩ := bind_eq_ok hs1
+                cases Result.ok_injective hs1
+                have hst1 := (RestoreStep.terms hg1).trans hstb
+                obtain ⟨hok1, hx1, -⟩ := hst1.grow
+                obtain ⟨hst2, hv2⟩ := hl hr2 hok1 (hn.mono hx1) hargs
+                  (fun x hx => (hargS x hx).mono hx1 fun _ h => h)
+                  (fun x hx => (hargS x (by
+                    rw [← hs5v]
+                    exact slice_index_to_mem hs6 x (by simpa [sliceRest] using hx))).mono hx1 fun _ h => h)
+                  (htmpl.mono (TermArenasExtend.refl _) fun _ h => h.elim)
+                exact .inr ⟨_, _, rfl, hst1.trans hst2, hv2⟩
+            · cases Result.ok_injective hs1
+              exact .inl ⟨t1, rfl, hg1⟩
+          · rename_i p
+            cases Result.ok_injective hs1
+            rcases key3 with ⟨t1', aux', nf', hk, -, -⟩ | ⟨e2, hk⟩
+            · cases hk
+            · cases hk
+              exact .inr ⟨_, _, rfl, RestoreStep.refl hok, fun v hv => by cases hv⟩
+      | _ => exact .inl ⟨inp.t, (Result.ok_injective hs1).symm, ScopeGrow.refl hok⟩
+    rcases key with ⟨t, rfl, hg⟩ | ⟨r1, inp1, rfl, hst, hv⟩
+    · dsimp only at h
+      obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+      unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs2
+      cases Result.ok_injective hs2
+      obtain ⟨n3, hview, h⟩ := bind_eq_ok h
+      have hre' := hre.mono hg.2.1.cells
+      obtain ⟨node, hcell⟩ := rawTermDenotes_cell hre'
+      have hst0 := RestoreStep.terms hg
+      have hn' : NestedRestoreAt t.scope nst pqs := hn.mono hg.2.1
+      cases n3 with
+      | App a b =>
+        have shape := view_node_cell hview hcell
+        subst node
+        have hraw := raw_inv hcell hre'
+        obtain ⟨ra, rb, rfl, hra, hrb⟩ := hraw
+        obtain ⟨hst, hv⟩ := restore_pair hr .App .app (fun _ _ _ _ _ hx hy => ⟨_, _, rfl, hx, hy⟩)
+          (fun _ _ _ h => h) hg.1 hn' ⟨ra, hra, fun i hi => hfe i (.inl hi)⟩
+          ⟨rb, hrb, fun i hi => hfe i (.inr hi)⟩ h
+        exact ⟨hst0.trans hst, hv⟩
+      | Lam a b =>
+        have shape := view_node_cell hview hcell
+        subst node
+        have hraw := raw_inv hcell hre'
+        obtain ⟨ra, rb, rfl, hra, hrb⟩ := hraw
+        obtain ⟨hst, hv⟩ := restore_pair hr .Lam .lam (fun _ _ _ _ _ hx hy => ⟨_, _, rfl, hx, hy⟩)
+          (fun _ _ _ h => h) hg.1 hn' ⟨ra, hra, fun i hi => hfe i (.inl hi)⟩
+          ⟨rb, hrb, fun i hi => hfe i (.inr hi)⟩ h
+        exact ⟨hst0.trans hst, hv⟩
+      | Pi a b =>
+        have shape := view_node_cell hview hcell
+        subst node
+        have hraw := raw_inv hcell hre'
+        obtain ⟨ra, rb, rfl, hra, hrb⟩ := hraw
+        obtain ⟨hst, hv⟩ := restore_pair hr .Pi .pi (fun _ _ _ _ _ hx hy => ⟨_, _, rfl, hx, hy⟩)
+          (fun _ _ _ h => h) hg.1 hn' ⟨ra, hra, fun i hi => hfe i (.inl hi)⟩
+          ⟨rb, hrb, fun i hi => hfe i (.inr hi)⟩ h
+        exact ⟨hst0.trans hst, hv⟩
+      | Let a b c =>
+        have shape := view_node_cell hview hcell
+        subst node
+        have hraw := raw_inv hcell hre'
+        obtain ⟨ra, rb, rc, rfl, hra, hrb, hrc⟩ := hraw
+        obtain ⟨⟨r1, inp1⟩, hr1, h⟩ := bind_eq_ok h
+        obtain ⟨hst1, hv1⟩ := hr hr1 hg.1 hn' ⟨ra, hra, fun i hi => hfe i (.inl hi)⟩
+        obtain ⟨hok1, hx1, -⟩ := hst1.grow
+        cases r1 with
+        | Err _ =>
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          exact ⟨hst0.trans hst1, fun v hv => by cases hv⟩
+        | Ok val =>
+          obtain ⟨⟨r2, inp2⟩, hr2, h⟩ := bind_eq_ok h
+          obtain ⟨hst2, hv2⟩ := hr hr2 hok1 (hn'.mono hx1)
+            ⟨rb, hrb.mono hx1.cells, fun i hi => hfe i (.inr (.inl hi))⟩
+          obtain ⟨hok2, hx2, -⟩ := hst2.grow
+          cases r2 with
+          | Err _ =>
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+            exact ⟨(hst0.trans hst1).trans hst2, fun v hv => by cases hv⟩
+          | Ok val1 =>
+            obtain ⟨⟨r3, inp3⟩, hr3, h⟩ := bind_eq_ok h
+            obtain ⟨hst3, hv3⟩ := hr hr3 hok2 ((hn'.mono hx1).mono hx2)
+              ⟨rc, (hrc.mono hx1.cells).mono hx2.cells, fun i hi => hfe i (.inr (.inr hi))⟩
+            obtain ⟨hok3, hx3, -⟩ := hst3.grow
+            cases r3 with
+            | Err _ =>
+              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+              exact ⟨((hst0.trans hst1).trans hst2).trans hst3, fun v hv => by cases hv⟩
+            | Ok val2 =>
+              obtain ⟨⟨i2, t1⟩, hnode, h⟩ := bind_eq_ok h
+              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+              obtain ⟨rv, hrv, hfv⟩ := hv1 val rfl
+              obtain ⟨rv1, hrv1, hfv1⟩ := hv2 val1 rfl
+              obtain ⟨rv2, hrv2, hfv2⟩ := hv3 val2 rfl
+              obtain ⟨hok4, hx4, -, hfound⟩ := terms_node_store_ok hok3 hnode
+              have children : RawOfNode (termCell inp3.t.scope) (.Let val val1 val2) (.letE rv rv1 rv2) :=
+                ⟨_, _, _, rfl, (hrv.mono hx2.cells).mono hx3.cells, hrv1.mono hx3.cells, hrv2⟩
+              have hraw4 := found_raw hfound (children.mono hx4.cells)
+              refine ⟨(((hst0.trans hst1).trans hst2).trans hst3).trans
+                (RestoreStep.terms ⟨hok4, hx4, terms_node_scope hnode⟩), fun v hv => ?_⟩
+              cases hv
+              refine ⟨_, hraw4, fun i hi => ?_⟩
+              rcases hi with hi | hi | hi
+              · exact hfv i hi
+              · exact hfv1 i hi
+              · exact hfv2 i hi
+      | Proj nm idx a =>
+        have shape := view_node_cell hview hcell
+        subst node
+        have hraw := raw_inv hcell hre'
+        obtain ⟨ra, rfl, hra⟩ := hraw
+        obtain ⟨⟨r1, inp1⟩, hr1, h⟩ := bind_eq_ok h
+        obtain ⟨hst1, hv1⟩ := hr hr1 hg.1 hn' ⟨ra, hra, fun i hi => hfe i hi⟩
+        obtain ⟨hok1, hx1, -⟩ := hst1.grow
+        cases r1 with
+        | Err _ =>
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          exact ⟨hst0.trans hst1, fun v hv => by cases hv⟩
+        | Ok val =>
+          obtain ⟨⟨i2, t1⟩, hnode, h⟩ := bind_eq_ok h
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          obtain ⟨rv, hrv, hfv⟩ := hv1 val rfl
+          obtain ⟨hok2, hx2, -, hfound⟩ := terms_node_store_ok hok1 hnode
+          have hraw2 := found_raw (r := .proj nm idx rv) hfound ⟨_, rfl, hrv.mono hx2.cells⟩
+          refine ⟨(hst0.trans hst1).trans (RestoreStep.terms ⟨hok2, hx2, terms_node_scope hnode⟩), fun v hv => ?_⟩
+          cases hv
+          exact ⟨_, hraw2, hfv⟩
+      | _ =>
+        obtain ⟨s3, hs3, h⟩ := bind_eq_ok h
+        unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs3
+        cases Result.ok_injective hs3
+        obtain ⟨decoded, hdecode, h⟩ := bind_eq_ok h
+        have hdecoded := termCell_of_unpack_wf hg.1.terms.store hdecode
+        exact restore_leaf hg (raw_inv hdecoded hre') hfe h
+    · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨hst, hv⟩
+  · intro restore_all_loop hal nst inp es r inp' pqs h hok hn hes
+    dsimp only at h
+    obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
+    unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
+    cases Result.ok_injective hiter
+    exact hal h hok hn (fun x hx => hes x (by simpa [sliceRest] using hx))
+      (fun x hx => by simp [alloc.vec.Vec.with_capacity] at hx)
+  · intro restore restore_all restore_loop hr hal hl n inp e f args n1 empty n2 empty1 aux nf template template1 s s1 iter
+      r inp' pqs h hok hn hargs harg hit htm
+    dsimp only at h
+    obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+    obtain ⟨ho, hrest⟩ := slice_next_rest hnext
+    obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+    cases o with
+    | none =>
+      obtain ⟨s3, hs3, hs2⟩ := bind_eq_ok hs2
+      have hs3v := args_deref hargs hs3
+      obtain ⟨s4, hs4, hs2⟩ := bind_eq_ok hs2
+      have hs4m := slice_index_from_mem hs4
+      obtain ⟨⟨r1, inp1⟩, hr1, hs2⟩ := bind_eq_ok hs2
+      obtain ⟨hst1, hv1⟩ := hal hr1 hok hn (fun x hx => harg x (by rw [← hs3v]; exact hs4m x hx))
+      obtain ⟨hok1, hx1, -⟩ := hst1.grow
+      obtain ⟨⟨r2, inp2⟩, hr2, hs2⟩ := bind_eq_ok hs2
+      cases Result.ok_injective hs2
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      cases r1 with
+      | Ok val =>
+        obtain ⟨⟨i, t⟩, happs, hr2⟩ := bind_eq_ok hr2
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hr2)
+        obtain ⟨ras, hras, hrasF⟩ := forall₂_choose
+          (R := fun x y => RawTermDenotes (termCell inp1.t.scope) x y)
+          (Q := fun y => ∀ i, FreeIn i y → paramsF pqs i.val) (hv1 val rfl)
+        obtain ⟨rt, hrt, hft⟩ := htm.mono hx1 (fun _ h => h)
+        obtain ⟨hok2, hx2, -, hraw⟩ := apps_store_ok hok1 hrt (by simpa [alloc.vec.Vec.deref] using hras) happs
+        refine ⟨hst1.trans (RestoreStep.terms ⟨hok2, hx2, apps_scope happs⟩), fun v hv => ?_⟩
+        cases hv
+        refine ⟨_, hraw, fun i hi => ?_⟩
+        rcases freeIn_foldl_app hi with hi | ⟨x, hx, hi⟩
+        · exact hft i hi
+        · exact hrasF x hx i hi
+      | Err e1 =>
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hr2)
+        exact ⟨hst1, fun v hv => by cases hv⟩
+    | some a =>
+      have ha : a ∈ sliceRest iter := List.mem_of_mem_head? ho.symm
+      obtain ⟨s3, hs3, hs2⟩ := bind_eq_ok hs2
+      unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs3
+      cases Result.ok_injective hs3
+      obtain ⟨n3, hview, hs2⟩ := bind_eq_ok hs2
+      obtain ⟨s4, hs4, hs2⟩ := bind_eq_ok hs2
+      cases n3 with
+      | Lam x body =>
+        obtain ⟨⟨r1, inp1⟩, hr1, hs4⟩ := bind_eq_ok hs4
+        obtain ⟨hst1, hv1⟩ := hr hr1 hok hn (hit a ha)
+        obtain ⟨hok1, hx1, -⟩ := hst1.grow
+        cases r1 with
+        | Ok val =>
+          obtain ⟨⟨nf1, t⟩, hsub, hs4⟩ := bind_eq_ok hs4
+          cases Result.ok_injective hs4
+          cases Result.ok_injective hs2
+          dsimp only at h
+          obtain ⟨rt, hrt, hft⟩ := htm
+          obtain ⟨node, hcell⟩ := rawTermDenotes_cell hrt
+          have shape := view_node_cell hview hcell
+          subst node
+          obtain ⟨rx, ry, rfl, -, hry⟩ := raw_inv hcell hrt
+          obtain ⟨rv, hrv, hfv⟩ := hv1 val rfl
+          obtain ⟨hst, hok2, hx2, hraw⟩ := terms_subst_ok hok1 (hry.mono hx1.cells) hrv hsub
+          have hx12 := hx1.trans hx2
+          obtain ⟨hst3, hv3⟩ := hl h hok2 (hn.mono hx12) hargs
+            (fun y hy => (harg y hy).mono hx12 fun _ h => h)
+            (fun y hy => (hit y (sliceRest_tail_mem hrest hy)).mono hx12 fun _ h => h)
+            ⟨_, hraw, fun i hi => by
+              rcases freeIn_substBlock hi with hi | ⟨w, hw, hi⟩
+              · exact hft i (Or.inr hi)
+              · rw [List.mem_singleton.mp hw] at hi; exact hfv i hi⟩
+          exact ⟨(hst1.trans (RestoreStep.terms ⟨hok2, hx2, hst⟩)).trans hst3, hv3⟩
+        | Err e1 =>
+          cases Result.ok_injective hs4
+          cases Result.ok_injective hs2
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          exact ⟨hst1, fun v hv => by cases hv⟩
+      | _ =>
+        obtain ⟨e1, -, hs4⟩ := bind_eq_ok hs4
+        cases Result.ok_injective hs4
+        cases Result.ok_injective hs2
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact ⟨RestoreStep.refl hok, fun v hv => by cases hv⟩
 
 /-! ### Restoring the recursors -/
 
@@ -172,7 +638,64 @@ theorem restore_binders_loop_ok (recmap : Slice (U32 × U32)) (n : inductive.Nes
       ∀ pqs, StoreOK i.t.u.levels i.t.scope → NestedRestoreAt i.t.scope n pqs →
       (∀ x ∈ sliceRest iter, x ∈ n.params.val) → RawScoped i.t.scope e (paramsF pqs) →
       RestoreStep i out.2 ∧ ∀ v, out.1 = .Ok v → RawScoped out.2.t.scope v (fun _ => False) := by
-  sorry
+  partial_induct inductive.Nested.restore_binders_loop
+  intro loop ih iter i e out h pqs hok hn hit he
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  obtain ⟨ho, hrest⟩ := slice_next_rest hnext
+  cases o with
+  | none =>
+    obtain ⟨⟨r, inp1⟩, hr, h⟩ := bind_eq_ok h
+    obtain ⟨hst1, hv1⟩ := restore_ok recmap hr hok hn he
+    obtain ⟨hok1, hx1, -⟩ := hst1.grow
+    cases r with
+    | Ok val =>
+      obtain ⟨⟨i1, inp2⟩, hb, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      obtain ⟨hst2, hcl⟩ := nested_bind_ok hok1 (hn.mono hx1) (hv1 val rfl) hb
+      exact ⟨hst1.trans hst2, fun v hv => by cases hv; exact hcl⟩
+    | Err _ =>
+      cases Result.ok_injective h
+      exact ⟨hst1, fun v hv => by cases hv⟩
+  | some p =>
+    have hp : p ∈ n.params.val := hit p (List.mem_of_mem_head? ho.symm)
+    obtain ⟨s, hs, h⟩ := bind_eq_ok h
+    unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs
+    cases Result.ok_injective hs
+    obtain ⟨n1, hview, h⟩ := bind_eq_ok h
+    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+    obtain ⟨re, hre, hfe⟩ := he
+    obtain ⟨node, hcell⟩ := rawTermDenotes_cell hre
+    obtain ⟨q, hq, hvq⟩ := forall₂_mem_left' hn.2.1.1 hp
+    obtain ⟨rp, hrp, hfp⟩ := varOK_scoped hvq hq
+    have step : ∀ b rb, s1 = .inl (iter1, b) → RawTermDenotes (termCell i.t.scope) b rb →
+        (∀ j, FreeIn j rb → paramsF pqs j.val) →
+        RestoreStep i out.2 ∧ ∀ v, out.1 = .Ok v → RawScoped out.2.t.scope v (fun _ => False) := by
+      intro b rb hs1' hrb hfb
+      subst hs1'
+      obtain ⟨⟨e1, t⟩, hsub, h⟩ := bind_eq_ok h
+      obtain ⟨hst, hok1, hx1, hraw⟩ := terms_subst_ok hok hrb hrp hsub
+      obtain ⟨hst2, hv2⟩ := ih _ _ _ _ h pqs hok1 (hn.mono hx1) (fun x hx => hit x (sliceRest_tail_mem hrest hx))
+        ⟨_, hraw, fun j hj => by
+          rcases freeIn_substBlock hj with hj | ⟨w, hw, hj⟩
+          · exact hfb j hj
+          · rw [List.mem_singleton.mp hw] at hj; exact hfp j hj⟩
+      exact ⟨(RestoreStep.terms ⟨hok1, hx1, hst⟩).trans hst2, hv2⟩
+    cases n1 with
+    | Lam x b =>
+      have hshape := view_node_cell hview hcell
+      subst node
+      obtain ⟨rx, rb, rfl, -, hrb⟩ := raw_inv hcell hre
+      exact step b rb (Result.ok_injective hs1).symm hrb fun j hj => hfe j (.inr hj)
+    | Pi x b =>
+      have hshape := view_node_cell hview hcell
+      subst node
+      obtain ⟨rx, rb, rfl, -, hrb⟩ := raw_inv hcell hre
+      exact step b rb (Result.ok_injective hs1).symm hrb fun j hj => hfe j (.inr hj)
+    | _ =>
+      obtain ⟨e1, -, hs1⟩ := bind_eq_ok hs1
+      cases Result.ok_injective hs1
+      cases Result.ok_injective h
+      exact ⟨RestoreStep.refl hok, fun v hv => by cases hv⟩
 
 /-- `Nested::restore_binders` (`inductive.rs:2826-2842`) restores a term that mentions only parameters to
 a closed term. -/
@@ -182,7 +705,15 @@ theorem restore_binders_ok {nst : inductive.Nested} {inp inp' : parse.Input} {e 
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hn : NestedRestoreAt inp.t.scope nst pqs)
     (he : RawScoped inp.t.scope e (paramsF pqs)) :
     RestoreStep inp inp' ∧ ∀ v, r = .Ok v → RawScoped inp'.t.scope v (fun _ => False) := by
-  sorry
+  unfold inductive.Nested.restore_binders at h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨lam, -, h⟩ := bind_eq_ok h
+  obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
+  unfold SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter core.slice.Slice.iter at hiter
+  cases Result.ok_injective hiter
+  exact restore_binders_loop_ok recmap nst lam _ _ _ _ h pqs hok hn
+    (fun x hx => by simp only [sliceRest, List.drop_zero] at hx; exact hx) he
 
 /-- `Nested::restore_recursor`'s loop (`inductive.rs:2783-2825`) restores each rule's right-hand side. -/
 theorem restore_recursor_loop_ok (recmap : Slice (U32 × U32)) (self : inductive.Nested)

@@ -3,6 +3,7 @@ import Layered.Session.Transactions
 import Layered.Stateful.Reframe
 import Layered.Check.EntryPhysNew
 import Layered.Check.Unwind
+import Layered.Check.TermsPrivExt
 
 /-!
 # Per-call frames of the session builders and transaction steps
@@ -860,37 +861,38 @@ private theorem level_intern_backing {a a' : verified_arena.Arena level_ast.Univ
       exact ⟨rfl, rfl, rfl, rfl⟩
   · cases Result.ok_injective h; exact ⟨rfl, rfl, rfl, rfl⟩
 
+theorem terms_level_backing {t t' : term.Terms} {u : level_ast.Univ} {l : U32}
+    (ht : term.Terms.level t u = Result.ok (l, t')) :
+    t'.scope = t.scope ∧ TermsBackingKept t t' := by
+  unfold term.Terms.level at ht
+  obtain ⟨⟨i, u'⟩, hu', ht⟩ := Leap.Refinement.Fixpoint.bind_eq_ok ht
+  obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective ht)
+  unfold term.Universes.level at hu'
+  obtain ⟨⟨o, a', m'⟩, hint, hu'⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hu'
+  obtain ⟨_, _, hu'⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hu'
+  obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hu')
+  obtain ⟨hl, hb, hml, hmf⟩ := level_intern_backing hint
+  refine ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    hl, by simp only [hb], hml, hmf⟩
+
 /-- `Input::level` (`parse.rs:787-792`) changes only the term store's universes, keeping the
 representation. -/
 theorem input_level_frame {s s' : parse.Input} {u : level_ast.Univ} {l : U32}
     (h : parse.Input.level s u = Result.ok (l, s')) :
     ∃ t', term.Terms.level s.t u = Result.ok (l, t') ∧ s' = { s with t := t' } ∧
       t'.scope = s.t.scope ∧ TermsBackingKept s.t t' := by
-  have aux : ∀ t', term.Terms.level s.t u = Result.ok (l, t') →
-      t'.scope = s.t.scope ∧ TermsBackingKept s.t t' := by
-    intro t' ht
-    unfold term.Terms.level at ht
-    obtain ⟨⟨i, u'⟩, hu', ht⟩ := Leap.Refinement.Fixpoint.bind_eq_ok ht
-    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective ht)
-    unfold term.Universes.level at hu'
-    obtain ⟨⟨o, a', m'⟩, hint, hu'⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hu'
-    obtain ⟨_, _, hu'⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hu'
-    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hu')
-    obtain ⟨hl, hb, hml, hmf⟩ := level_intern_backing hint
-    refine ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
-      hl, by simp only [hb], hml, hmf⟩
   unfold parse.Input.level at h
   split at h
   · obtain ⟨⟨i, t⟩, ht, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨t, ht, rfl, aux t ht⟩
+    exact ⟨t, ht, rfl, terms_level_backing ht⟩
   · iterate 3 obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
     obtain ⟨⟨i, t⟩, ht, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨t, ht, rfl, aux t ht⟩
+    exact ⟨t, ht, rfl, terms_level_backing ht⟩
   · obtain ⟨⟨i, t⟩, ht, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨t, ht, rfl, aux t ht⟩
+    exact ⟨t, ht, rfl, terms_level_backing ht⟩
 
 /-! ### Appending a node keeps the storage's representation -/
 
@@ -1032,7 +1034,7 @@ private theorem construct_key {s s' : scope_backend.Storage} {nd : expr_ast.Node
     exact storage_node_key h
   · cases Result.ok_injective h; rfl
 
-private theorem terms_node_backing {t t' : term.Terms} {nd : expr_ast.Node} {e : U32}
+theorem terms_node_backing {t t' : term.Terms} {nd : expr_ast.Node} {e : U32}
     (h : term.Terms.node t nd = Result.ok (e, t')) : t'.u = t.u ∧ TermsBackingKept t t' := by
   unfold term.Terms.node at h
   obtain ⟨⟨o, sc⟩, hc, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
@@ -2160,5 +2162,283 @@ theorem commit_checkpoint_idle_steps {s s' : parse.Input} {cp : parse.transactio
         refine ⟨s1, e, im, im1, im2, mv, s1.dependency_undo, hr, hfl, he, him, him1, him2, hmv, ?_, rfl⟩
         have hp' : cp.parent ≠ none := by simpa using hp
         simp [hp']
+
+/-! ### Substitution and abstraction keep the term backing -/
+
+local macro "scope_key_return " h:ident : tactic => `(tactic| (
+  subst_pairs
+  cases Result.ok_injective $h:ident
+  simp_all only [scopeKey, foundStore, stepStore, Prod.mk.injEq, and_self]))
+
+private theorem bound_candidates_key (s : scope_backend.Storage) (i : U32) (hash : U64) (tag : U32)
+    (ph : alloc.sync.Arc hint_index.HintIndex) (i1 : U32) (hi : hint_index.HintIndex) :
+    ∀ iter out, scope_backend.Storage.intern_bound_loop0_loop0 iter s i hash tag ph i1 hi =
+      Result.ok out → scopeKey (foundStore s out) = scopeKey s := by
+  partial_induct scope_backend.Storage.intern_bound_loop0_loop0
+  intro loop ih iter out h
+  wind_using h []
+  all_goals first | exact ih _ _ h | scope_key_return h
+
+private theorem bound_candidates_key' {s : scope_backend.Storage} {i : U32} {hash : U64} {tag : U32}
+    {ph : alloc.sync.Arc hint_index.HintIndex} {i1 : U32} {hi : hint_index.HintIndex} {iter} {out}
+    (h : scope_backend.Storage.intern_bound_loop0_loop0 iter s i hash tag ph i1 hi = Result.ok out) :
+    scopeKey (foundStore s out) = scopeKey s :=
+  bound_candidates_key s i hash tag ph i1 hi iter out h
+
+private theorem binary_candidates_key (s : scope_backend.Storage) (kind : scope_backend.PackedKind)
+    (binder : Bool) (tw : U64) (a b : U32) (len : Usize) (hash : U64) (tag : U32) (ib : Bool)
+    (ph : alloc.sync.Arc hint_index.HintIndex) (nd : expr_ast.Node) (hi : hint_index.HintIndex) :
+    ∀ iter out, scope_backend.Storage.intern_binary_loop0_loop0 iter s kind binder tw a b len hash tag ib
+      ph nd hi = Result.ok out → scopeKey (foundStore s out) = scopeKey s := by
+  partial_induct scope_backend.Storage.intern_binary_loop0_loop0
+  intro loop ih iter out h
+  wind_using h []
+  all_goals first | exact ih _ _ h | scope_key_return h
+
+private theorem binary_candidates_key' {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
+    {binder : Bool} {tw : U64} {a b : U32} {len : Usize} {hash : U64} {tag : U32} {ib : Bool}
+    {ph : alloc.sync.Arc hint_index.HintIndex} {nd : expr_ast.Node} {hi : hint_index.HintIndex} {iter}
+    {out}
+    (h : scope_backend.Storage.intern_binary_loop0_loop0 iter s kind binder tw a b len hash tag ib
+      ph nd hi = Result.ok out) : scopeKey (foundStore s out) = scopeKey s :=
+  binary_candidates_key s kind binder tw a b len hash tag ib ph nd hi iter out h
+
+set_option maxHeartbeats 4000000 in
+-- The bound interner unfolds the packed hint and append paths.
+private theorem intern_bound_loop0_key (s : scope_backend.Storage) (i : U32) (hash : U64)
+    (tag : U32) :
+    ∀ next r, scope_backend.Storage.intern_bound_loop0 next s i hash tag = Result.ok r →
+      scopeKey r.2 = scopeKey s := by
+  partial_induct scope_backend.Storage.intern_bound_loop0
+  intro loop ih next r h
+  wind_using h [arena_push_backing, push_node_slow_key, termHints_insert_key, bound_candidates_key']
+  all_goals first | exact ih _ _ h | scope_key_return h
+
+set_option maxHeartbeats 4000000 in
+-- The binary interner unfolds both packed and inline node writes.
+private theorem intern_binary_loop0_key (s : scope_backend.Storage) (kind : scope_backend.PackedKind)
+    (binder : Bool) (tw : U64) (a b : U32) (len : Usize) (hash : U64) (tag : U32) (ib : Bool) :
+    ∀ next out, scope_backend.Storage.intern_binary_loop0 s kind binder tw a b len hash tag ib next =
+      Result.ok out → scopeKey (stepStore out) = scopeKey s := by
+  partial_induct scope_backend.Storage.intern_binary_loop0
+  intro loop ih next out h
+  wind_using h [push_binary_inline_key, push_node_slow_key, termHints_insert_key, binary_candidates_key']
+  all_goals first | exact ih _ _ h | scope_key_return h
+
+private theorem intern_binary_loop0_key' {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
+    {binder : Bool} {tw : U64} {a b : U32} {len : Usize} {hash : U64} {tag : U32} {ib : Bool} {next}
+    {out}
+    (h : scope_backend.Storage.intern_binary_loop0 s kind binder tw a b len hash tag ib next =
+      Result.ok out) : scopeKey (stepStore out) = scopeKey s :=
+  intern_binary_loop0_key s kind binder tw a b len hash tag ib next out h
+
+private theorem intern_bound_key {s : scope_backend.Storage} {i : U32}
+    {r : Option U32 × scope_backend.Storage}
+    (h : scope_backend.Storage.intern_bound s i = Result.ok r) : scopeKey r.2 = scopeKey s := by
+  unfold scope_backend.Storage.intern_bound at h
+  wind_using h []
+  all_goals exact intern_bound_loop0_key _ _ _ _ _ _ h
+
+private theorem intern_binary_key {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
+    {binder : Bool} {tw : U64} {a b : U32} {r : Option U32 × scope_backend.Storage}
+    (h : scope_backend.Storage.intern_binary s kind binder tw a b = Result.ok r) : scopeKey r.2 = scopeKey s := by
+  unfold scope_backend.Storage.intern_binary at h
+  wind_using h [intern_binary_loop0_key']
+  all_goals scope_key_return h
+
+private theorem storage_intern_key {s s' : scope_backend.Storage} {sh : scope_store.Shape}
+    {o : Option U32}
+    (h : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s sh = Result.ok (o, s')) :
+    scopeKey s' = scopeKey s := by
+  unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern at h
+  wind_using h []
+  all_goals first
+    | exact intern_bound_key h
+    | exact intern_binary_key h
+    | exact storage_node_key h
+    | scope_key_return h
+
+private theorem store_intern_key {s : scope_backend.Storage} {sh : scope_store.Shape}
+    {r : Option U32 × scope_backend.Storage}
+    (h : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s sh = Result.ok r) :
+    scopeKey r.2 = scopeKey s :=
+  storage_intern_key (o := r.1) h
+
+private theorem save_block_key {s s' : scope_backend.Storage} {e d r : U32}
+    (run : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_block s e d r = .ok s') :
+    scopeKey s' = scopeKey s := by
+  unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_block at run
+  wind_using run []
+  all_goals scope_key_return run
+
+private theorem save_subst_key {s s' : scope_backend.Storage} {e v d r : U32}
+    (run : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_subst s e v d r = .ok s') :
+    scopeKey s' = scopeKey s := by
+  unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_subst at run
+  wind_using run []
+  all_goals scope_key_return run
+
+set_option maxHeartbeats 4000000 in
+-- The scope traversal unfolds every node shape and its recursive returns.
+private theorem scope_shift_key (amount : U32) :
+    ∀ (s : scope_backend.Storage) (e cutoff : U32) (out : Option U32 × scope_backend.Storage),
+      verified_scope_engine.shift scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e cutoff amount = .ok out →
+        scopeKey out.2 = scopeKey s := by
+  partial_induct verified_scope_engine.shift
+  intro go ih s e cutoff out h
+  wind_using h [store_intern_key]
+  all_goals steps_with (ih _ _ _ _)
+  all_goals scope_key_return h
+
+private theorem scope_shift_key' {s : scope_backend.Storage} {e cutoff amount : U32}
+    {out : Option U32 × scope_backend.Storage}
+    (h : verified_scope_engine.shift scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e cutoff amount = .ok out) :
+    scopeKey out.2 = scopeKey s :=
+  scope_shift_key amount s e cutoff out h
+
+set_option maxHeartbeats 4000000 in
+-- Block substitution unfolds each node shape and its memo updates.
+private theorem scope_block_key :
+    ∀ (s : scope_backend.Storage) (e d : U32) (out : Option U32 × scope_backend.Storage),
+      verified_scope_engine.block scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e d = .ok out →
+        scopeKey out.2 = scopeKey s := by
+  partial_induct verified_scope_engine.block
+  intro go ih s e d out h
+  wind_using h [scope_shift_key', store_intern_key, save_block_key]
+  all_goals steps_with (ih _ _ _ _)
+  all_goals scope_key_return h
+
+set_option maxHeartbeats 4000000 in
+-- Single substitution unfolds each node shape and its memo updates.
+private theorem scope_subst_key (v : U32) :
+    ∀ (s : scope_backend.Storage) (e d : U32) (out : Option U32 × scope_backend.Storage),
+      verified_scope_engine.subst scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e v d = .ok out →
+        scopeKey out.2 = scopeKey s := by
+  partial_induct verified_scope_engine.subst
+  intro go ih s e d out h
+  wind_using h [scope_shift_key', store_intern_key, save_subst_key]
+  all_goals steps_with (ih _ _ _ _)
+  all_goals scope_key_return h
+
+private theorem scope_single_key {s s' : scope_backend.Storage} {e v d : U32}
+    {o : Option U32} (run : scope_backend.Storage.single s e v d = .ok (o, s')) :
+    scopeKey s' = scopeKey s :=
+  scope_subst_key v s e d (o, s') run
+
+private theorem scope_set_arguments_key {s s' : scope_backend.Storage} {vs : alloc.vec.Vec U32}
+    (run : scope_backend.Storage.set_arguments s vs = .ok s') : scopeKey s' = scopeKey s := by
+  unfold scope_backend.Storage.set_arguments at run
+  wind_using run []
+  all_goals scope_key_return run
+
+private theorem scope_block_key' {s : scope_backend.Storage} {e d : U32}
+    {out : Option U32 × scope_backend.Storage}
+    (run : verified_scope_engine.block scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e d = .ok out) :
+    scopeKey out.2 = scopeKey s :=
+  scope_block_key s e d out run
+
+private theorem scope_many_key {s s' : scope_backend.Storage} {e : U32} {vs : alloc.vec.Vec U32}
+    {o : Option U32} (run : scope_backend.Storage.many s e vs = .ok (o, s')) :
+    scopeKey s' = scopeKey s := by
+  unfold scope_backend.Storage.many at run
+  wind_using run [scope_set_arguments_key]
+  all_goals first
+    | exact scope_single_key run
+    | simpa only [*] using scope_block_key' run
+    | scope_key_return run
+
+private theorem terms_backing_of_scope_key {t t' : term.Terms}
+    (sc : scopeKey t'.scope = scopeKey t.scope) (u : t'.u = t.u) : TermsBackingKept t t' := by
+  simp only [scopeKey, Prod.mk.injEq] at sc
+  obtain ⟨⟨l0, b0⟩, ⟨l1, b1⟩, ⟨l2, b2⟩, ⟨l3, b3⟩, ⟨l4, b4⟩, ⟨l5, b5⟩, ⟨l6, b6⟩, hh, hp, hpk, hbl⟩ := sc
+  exact ⟨l0, l1, l2, l3, l4, l5, l6, by rw [b0], by rw [b1], by rw [b2], by rw [b3],
+    by rw [b4], by rw [b5], by rw [b6], hh, hp, hpk, hbl, by rw [u], by rw [u], by rw [u], by rw [u]⟩
+
+theorem terms_subst_many_backing {t t' : term.Terms} {e r : U32} {vs : Slice U32}
+    (run : term.Terms.subst_many t e vs = .ok (r, t')) : TermsBackingKept t t' := by
+  unfold term.Terms.subst_many term.scope_adapter.many at run
+  dsimp only at run
+  split at run
+  · peel run as ⟨v, _ignored⟩
+    unfold term.scope_adapter.single at run
+    peel run as ⟨out, step⟩
+    obtain ⟨o, sc⟩ := out
+    peel run as ⟨i, _ignored⟩
+    cases Result.ok_injective run
+    exact terms_backing_of_scope_key (scope_single_key step) rfl
+  · peel run as ⟨v, _ignored⟩
+    peel run as ⟨out, step⟩
+    obtain ⟨o, sc⟩ := out
+    peel run as ⟨i, _ignored⟩
+    cases Result.ok_injective run
+    exact terms_backing_of_scope_key (scope_many_key step) rfl
+
+private theorem save_abstract_key {s s' : scope_backend.Storage} {e target depth v : U32}
+    (h : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_abstract s e target depth v = .ok s') :
+    scopeKey s' = scopeKey s := by
+  unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_abstract at h
+  wind_using h []
+  all_goals scope_key_return h
+
+set_option maxHeartbeats 4000000 in
+-- Abstraction unfolds each node shape and its memo updates.
+private theorem scope_close_key (target : U32) :
+    ∀ (s : scope_backend.Storage) (e depth : U32) (out : Option U32 × scope_backend.Storage),
+      verified_scope_engine.close_atom scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e target depth = .ok out →
+        scopeKey out.2 = scopeKey s := by
+  partial_induct verified_scope_engine.close_atom
+  intro go ih s e depth out h
+  wind_using h [store_intern_key, save_abstract_key]
+  all_goals steps_with (ih _ _ _ _)
+  all_goals scope_key_return h
+
+theorem terms_abstract_free_backing {t t' : term.Terms} {e var depth r : U32}
+    (run : term.Terms.abstract_free t e var depth = .ok (r, t')) : TermsBackingKept t t' := by
+  unfold term.Terms.abstract_free at run
+  peel run as ⟨s, _ignored⟩
+  peel run as ⟨i, _ignored⟩
+  split at run
+  · cases Result.ok_injective run
+    simp [TermsBackingKept]
+  · unfold term.scope_adapter.close scope_backend.Storage.close at run
+    peel run as ⟨target, node⟩
+    obtain ⟨idx, t1⟩ := target
+    peel run as ⟨closed, close⟩
+    obtain ⟨v, sc⟩ := closed
+    peel run as ⟨bound, _ignored⟩
+    cases Result.ok_injective run
+    exact (terms_node_backing node).2.trans (terms_backing_of_scope_key (scope_close_key idx t1.scope e depth _ close) rfl)
+
+private theorem terms_node_scope_key {t : term.Terms} {nd : expr_ast.Node} {out : U32 × term.Terms}
+    (run : term.Terms.node t nd = .ok out) : scopeKey out.2.scope = scopeKey t.scope := by
+  unfold term.Terms.node at run
+  peel run as ⟨step, construct⟩
+  obtain ⟨o, sc⟩ := step
+  peel run as ⟨e, _ignored⟩
+  cases Result.ok_injective run
+  exact construct_key construct
+
+set_option maxHeartbeats 4000000 in
+-- Range abstraction unfolds each node shape and its recursive returns.
+private theorem abstract_range_scope_key (bounds : U32 × U32) :
+    ∀ (t : term.Terms) (e depth : U32) (cache : RangeMap) (out : U32 × term.Terms × RangeMap),
+      term.Terms.abstract_range.go t e bounds depth cache = .ok out →
+        scopeKey out.2.1.scope = scopeKey t.scope := by
+  partial_induct term.Terms.abstract_range.go
+  intro go ih t e depth cache out h
+  wind_using h [terms_node_scope_key]
+  all_goals steps_with (ih _ _ _ _ _)
+  all_goals scope_key_return h
+
+theorem terms_abstract_range_backing {t t' : term.Terms} {e lo hi r : U32}
+    (run : term.Terms.abstract_range t e lo hi = .ok (r, t')) :
+    TermsBackingKept t t' := by
+  have u := abstract_range_scope run
+  unfold term.Terms.abstract_range at run
+  peel run as ⟨cache, _ignored⟩
+  peel run as ⟨out, step⟩
+  obtain ⟨_, _, _⟩ := out
+  cases Result.ok_injective run
+  exact terms_backing_of_scope_key (abstract_range_scope_key _ _ _ _ _ _ step) u.u
 
 end Layered.Stateful

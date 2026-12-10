@@ -28,7 +28,11 @@ namespace Layered.Check
 
 theorem QuotePost.with_budget {rows : U32 → Option env.Decl} {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
     (h : QuotePost rows G Δ en en' G') (b : limits.Budget) : QuotePost rows G Δ en { en' with budget := b } G' := by
-  sorry
+  have hW : engineWorld { en' with budget := b } = engineWorld en' := engineWorld_congr rfl rfl rfl rfl
+  refine ⟨?_, h.outer.with_budget b, h.ext, h.ghost, h.xN, h.xL, h.env, h.context, h.known, h.locals, h.d, ?_, h.generation, h.native,
+    h.verdictKnown⟩
+  · rw [hW]; exact h.inv.with_budget b
+  · rw [hW]; exact h.wx
 
 theorem ExposeStep.mono {a b : scope_backend.Storage} {la lb : verified_arena.Arena level_ast.Univ}
     {rows : U32 → Option env.Decl} {raw raw' : RawTerm}
@@ -110,7 +114,49 @@ theorem checked_local_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option env
       ScopeOnly ck.en.t ck'.en.t ∧ termCell ck'.en.t.scope r.val = some (.Free x) ∧
       ck'.en.env = ck.en.env ∧ ck'.en.context = ck.en.context ∧ ck'.en.known = ck.en.known ∧
       ck'.gadgets = ck.gadgets ∧ ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ∃ τ, Replays (engineWorld ck'.en) G'.locals Δ (.infer .full CEnv.empty ty τ) := by
-  sorry
+  unfold check.Checker.checked_local at h
+  obtain ⟨⟨rr, en1⟩, hi, h⟩ := bind_eq_ok h
+  cases rr with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok _ =>
+    unfold nbe.Engine.infer_term at hi
+    obtain ⟨⟨ri, eni⟩, hinf, hi⟩ := bind_eq_ok hi
+    have hroot : EnvRep (EngineRd ck.en) nbe.ROOT CEnv.empty := envRep_root_id hinv.cache.substRoots
+    have hrootA : (G.handles.env nbe.ROOT).Allows Δ := by rw [hinv.cache.substRootsOrigin.1]; trivial
+    obtain ⟨G1, hp1, hinfOut⟩ :=
+      engine_infer_sound (engineWorld ck.en) hinv hroot CEnv.Below.root hrootA hinf
+    cases ri with
+    | Err failure =>
+      obtain ⟨_, he⟩ := verdict_err (f := failure) hi
+      cases he
+    | Ok val =>
+      obtain ⟨-, rfl⟩ := verdict_ok (v := val) hi
+      obtain ⟨τ, -, -, -, hvEv⟩ := hinfOut
+      have hvEv' : ScopedEvidence (engineWorld ck.en) G1 (evalOrigin (engineWorld ck.en) Δ G.handles nbe.ROOT ty)
+          Δ.scope (.infer .full CEnv.empty ty τ) := hvEv
+      have hR : Replays (engineWorld ck.en) G1.locals Δ (.infer .full CEnv.empty ty τ) :=
+        Replays.of_frames (fun Δ' hf => ScopedEvidence.oreplay hp1.inv.frame.scopeEntry hvEv' (.refl _)
+          (fun _ _ _ h => h) Δ' hf) (evalOrigin_allows_of_env hrootA)
+      obtain ⟨ho1, hW1⟩ := ho.of_post hp1
+      have hinv1 : Inv (engineWorld en1) G1 Δ en1 := hW1 ▸ hp1.inv
+      obtain ⟨⟨i, self1⟩, hloc, h⟩ := bind_eq_ok h
+      obtain ⟨hri, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      cases hri
+      have hsc := checker_local_scope hloc
+      obtain ⟨x, t', lv, lb, rfl, hx, hlv, hst, hxt, hu, hcell⟩ :=
+        checker_local_ok (ck := { ck with en := en1 }) ho1.store hloc
+      obtain ⟨hinv2, ho2, hX2⟩ := hinv1.term_step hF ho1 hlv hst (by rw [hu]; exact ho1.levels)
+        (ho1.inst.scope_grow hsc hxt) hxt (by rw [hu]; exact ArenaExtends.refl _)
+      have hq2 : QuotePost rows G1 Δ en1 { en1 with t := t', locals := lv, local_binders := lb } G1 :=
+        ⟨hinv2, ho2, .refl _, .refl _ _, hxt, by rw [hu]; exact ArenaExtends.refl _, rfl, rfl, rfl, ⟨_, hlv⟩, rfl,
+          hX2, rfl, rfl, rfl⟩
+      have hq := (QuotePost.of_engine ho hp1).trans hq2
+      refine ⟨x, ?_, ?_, hst, ?_, ?_, hcell, hp1.sameEnv, hp1.sameSynContext, hp1.sameKnown, rfl,
+        G1, hq, τ, hR.mono hq.wx (fun _ _ _ h => h)⟩
+      · rw [hx]; change en1.locals.val.length = _; rw [hp1.sameLocalsVec]
+      · change lv.val = _; rw [hlv]; change en1.locals.val ++ _ = _; rw [hp1.sameLocalsVec]
+      · change TermArenasExtend ck.en.t.scope t'.scope; rw [← hp1.sameT]; exact hxt
+      · change ScopeOnly ck.en.t t'; rw [← hp1.sameT]; exact hsc
 
 /-- What an accepting `positive` started in checker `c` with handles `xs` certifies about the walk
 from `raw`, read in the final checker `ck'`: the peeled locals are the next ones after `c`'s, a
@@ -176,7 +222,251 @@ theorem positive_loop_ok (hF : NativeAuthorizedFrame) (rows : U32 → Option env
               (alloc.vec.Vec.deref names) = Result.ok true) a)
           (fun a => ∀ x ∈ earlier.val, ∀ i, termCell nodes0 x.val = some (.Free i) → ¬ FreeIn i a)
           inds params levels e raw xs o := by
-  sorry
+  partial_induct inductive.positive_loop
+  intro loop ih c e xs r ck' h o hro hev hcx hok hlw hinst hE hx0 G Δ hinv ho raw hr
+  dsimp only at h
+  obtain ⟨occurs, hocc, h⟩ := bind_eq_ok h
+  obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+  cases s1 with
+  | inr p =>
+    simp only at h
+    cases Result.ok_injective h
+    cases occurs with
+    | true =>
+      simp only [↓reduceIte] at hs1
+      cases Result.ok_injective hs1
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at hs1
+      obtain ⟨ri, hri, hs1⟩ := bind_eq_ok hs1
+      obtain ⟨bb, hbb, hs1⟩ := bind_eq_ok hs1
+      cases bb with
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at hs1
+        cases Result.ok_injective hs1
+      | true =>
+        simp only [↓reduceIte] at hs1
+        cases Result.ok_injective hs1
+        cases hro
+        cases ri with
+        | Err _ => simp [core.result.Result.is_ok] at hbb
+        | Ok u =>
+          have havoid := has_occ_false hok.terms.store hr hocc
+          rw [hev] at havoid
+          have hind := independent_sound hok.terms hr hri
+          refine ⟨⟨G, QuotePost.refl hinv ho⟩, ⟨hok, hlw, hinst, by rw [hev, hcx]; exact hE, TermArenasExtend.refl _,
+            ArenaExtends.refl _, rfl, rfl,
+            rfl, fun hg => hg, [], by simp⟩, raw, [], .refl, fun k hk => absurd hk (by simp),
+            fun _ => ⟨havoid, fun x hx i hi => hind x hx i (hx0.cells _ _ hi)⟩, fun _ _ hs => (by cases hs),
+            fun _ => ⟨e, .refl hr, fun _ _ hs => (by cases hs)⟩⟩
+  | inl _ =>
+    simp only at h
+    obtain ⟨⟨o1, ck1⟩, hexp, h⟩ := bind_eq_ok h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨hck1, hx1, hl1, hok1, hlw1, hinst1, hexpo⟩ :=
+      expose_head_ok (ctx := cx) (rows := rows) hok hlw hinst (by rw [hev]; exact hE) hr hexp
+    have henv1 : ck1.en.env = c.en.env := by rw [hck1]
+    have hctx1 : ck1.en.context = c.en.context := by rw [hck1]
+    have hkn1 : ck1.en.known = c.en.known := by rw [hck1]
+    have hloc1 : ck1.en.locals = c.en.locals := by rw [hck1]
+    have hgad1 : ck1.gadgets = c.gadgets := by rw [hck1]
+    have hE1 : EnvOK ck1.en.t ev cx rows := hE.grow hx1 hlw.mem hlw1.mem hl1
+    have hr1 : RawTermDenotes (termCell ck1.en.t.scope) e raw := hr.mono hx1.cells
+    have hx01 : TermArenasExtend nodes0 ck1.en.t.scope := hx0.trans hx1
+    have hq1 : QuotePost rows G Δ c.en ck1.en G := by
+      obtain ⟨hi, hoo, hX⟩ := Layered.Nbe.Physical.Inv.term_step hF hinv ho (t' := ck1.en.t) (lv := c.en.locals)
+        (lb := c.en.local_binders) (xs := []) (by simp) hok1 hlw1 hinst1 hx1 hl1
+      have he := congrArg check.Checker.en hck1
+      rw [he]
+      exact QuotePost.of_terms hi hoo hx1 hl1 hX
+    have hinv1 : Inv (engineWorld ck1.en) G Δ ck1.en ∧ OuterOK rows ck1.en := ⟨hq1.inv, hq1.outer⟩
+    obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+    cases o1 with
+    | some contractum =>
+      obtain ⟨raw1, hraw1, hstep⟩ := hexpo contractum rfl
+      obtain ⟨⟨rb, bud⟩, hbeat, hs2⟩ := bind_eq_ok hs2
+      simp only [Aeneas.Std.uncurry_apply_pair] at hs2
+      cases rb with
+      | Err _ =>
+        cases Result.ok_injective hs2
+        simp only at h
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        cases hro
+      | Ok _ =>
+        cases Result.ok_injective hs2
+        simp only [Aeneas.Std.uncurry_apply_pair] at h
+        have budgetWorld : engineWorld { ck1.en with budget := bud } = engineWorld ck1.en :=
+          engineWorld_congr rfl rfl rfl rfl
+        have budgetInv : Inv (engineWorld { ck1.en with budget := bud }) G Δ
+            { ck1.en with budget := bud } := by
+          rw [budgetWorld]
+          exact hinv1.1.with_budget bud
+        obtain ⟨⟨GR, hqR⟩, ⟨hsok, hslw, hsinst, hsE, hsx, hsl, hsenv, hsctx, hskn, hsG, added, hadded⟩,
+            raw', ps, hsteps, hfresh, hnone, hsome, hwalk⟩ :=
+          ih _ _ _ _ _ h o hro (henv1.trans hev) (hctx1.trans hcx) hok1 hlw1 hinst1 hE1 hx01 G Δ
+            budgetInv (hinv1.2.with_budget bud) raw1 hraw1
+        refine ⟨⟨GR, (hq1.with_budget bud).trans hqR⟩, ⟨hsok, hslw, hsinst, hsE, hx1.trans hsx, hl1.trans hsl, hsenv.trans henv1, hsctx.trans hctx1,
+          hskn.trans hkn1, fun hg => hsG (hg.of_eq hgad1 hx1 hl1 : GadgetsInv ck1.en.t rows ck1.gadgets), added,
+          by rw [hadded]; change ck1.en.locals.val ++ _ = _; rw [hloc1]⟩,
+          raw', ps, .expose (hstep.mono hsx hsl) hsteps, fun k hk => ?_, hnone, hsome, fun hg => ?_⟩
+        · rw [hfresh k hk]; change ck1.en.locals.val.length + k = _; rw [hloc1]
+        · obtain ⟨ef, hw, hef⟩ := hwalk (hg.of_eq hgad1 hx1 hl1)
+          exact ⟨ef, .expose (hr.mono (hx1.trans hsx).cells) (hraw1.mono hsx.cells) (hstep.mono hsx hsl) hw, hef⟩
+    | none =>
+      simp only at hs2
+      unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs2
+      simp only [lift, bind_ok] at hs2
+      obtain ⟨n, hn, hs2⟩ := bind_eq_ok hs2
+      obtain ⟨node, hcell⟩ := rawTermDenotes_cell hr1
+      split at hs2
+      · -- `Π a b`: peel a clean domain
+        rename_i a b
+        have view := view_node_cell hn hcell
+        subst node
+        obtain ⟨ra, rb, rfl, hra, hrb⟩ := raw_inv hcell hr1
+        obtain ⟨b1, hb1, hs2⟩ := bind_eq_ok hs2
+        cases b1 with
+        | true =>
+          simp only [↓reduceIte] at hs2
+          pos_err hs2 h hro
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte] at hs2
+          obtain ⟨ri, hri, hs2⟩ := bind_eq_ok hs2
+          cases ri with
+          | Err _ =>
+            cases Result.ok_injective hs2
+            simp only at h
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+            cases hro
+          | Ok u =>
+            simp only at hs2
+            obtain ⟨⟨a1, ckg⟩, hun, hs2⟩ := bind_eq_ok hs2
+            simp only [Aeneas.Std.uncurry_apply_pair] at hs2
+            obtain ⟨g, rfl, hsomeg, hnoneg, hunr⟩ := unannotated_ok hok1.terms.store hun
+            obtain ⟨A1, hA1, hUn⟩ := hunr ra hra
+            obtain ⟨⟨r1, ck2⟩, hcl, hs2⟩ := bind_eq_ok hs2
+            simp only [Aeneas.Std.uncurry_apply_pair] at hs2
+            cases r1 with
+            | Err _ =>
+              cases Result.ok_injective hs2
+              simp only at h
+              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+              cases hro
+            | Ok val =>
+              obtain ⟨x, hxlen, hloc2, hok2, hx2, hsc2, hcellv, henv2, hctx2, hkn2, hgad2, G2, hq2, -, -⟩ :=
+                checked_local_ok hF (ck := { ck1 with gadgets := some g }) hinv1.1 hinv1.2 hcl
+              obtain ⟨xs1, hpush, hs2⟩ := bind_eq_ok hs2
+              have hxs1 := Layered.Nbe.vec_push hpush
+              obtain ⟨⟨e1, t3⟩, hsub, hs2⟩ := bind_eq_ok hs2
+              simp only [Aeneas.Std.uncurry_apply_pair] at hs2
+              cases Result.ok_injective hs2
+              simp only [Aeneas.Std.uncurry_apply_pair] at h
+              obtain ⟨hso, hok3, hx3, hsubraw⟩ :=
+                terms_subst_ok hok2 (hrb.mono hx2.cells) (.free hcellv) hsub
+              have hu3 : t3.u = ck1.en.t.u := by
+                rw [hso, hsc2.u]
+              have hlw3 : LevelArenaWF t3.u.levels := by rw [hu3]; exact hlw1
+              have hinst3 : InstOK t3 :=
+                (hinst1.scope_grow hsc2 hx2).scope_grow hso hx3
+              have hx13 : TermArenasExtend ck1.en.t.scope t3.scope := hx2.trans hx3
+              have hl13 : ArenaExtends ck1.en.t.u.levels t3.u.levels := by rw [hu3]; exact ArenaExtends.refl _
+              have hE3 : EnvOK t3 ev cx rows := hE1.grow hx13 hlw1.mem hlw3.mem hl13
+              have havoidA := has_occ_false hok1.terms.store hra hb1
+              rw [henv1, hev] at havoidA
+              have hindA := independent_sound hok1.terms hra hri
+              have hinv3 : Inv (engineWorld ({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en) G2 Δ
+                    ({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en ∧
+                  OuterOK rows ({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en ∧
+                  QuotePost rows G2 Δ ck2.en { ck2.en with t := t3 } G2 := by
+                obtain ⟨hi, hoo, hX⟩ := hq2.inv.term_step hF hq2.outer (t' := t3) (lv := ck2.en.locals)
+                  (lb := ck2.en.local_binders) (xs := []) (by simp) hok3 hlw3 hinst3 hx3
+                  (by rw [hso]; exact ArenaExtends.refl _)
+                exact ⟨hi, hoo, QuotePost.of_terms hi hoo hx3 (by rw [hso]; exact ArenaExtends.refl _) hX⟩
+              obtain ⟨⟨GR, hqR⟩, ⟨hsok, hslw, hsinst, hsE, hsx, hsl, hsenv, hsctx, hskn, hsG, added, hadded⟩,
+                  raw', ps, hsteps, hfresh, hnone, hsome, hwalk⟩ :=
+                ih _ _ _ _ _ h o hro (henv2.trans (henv1.trans hev)) (hctx2.trans (hctx1.trans hcx)) hok3 hlw3
+                  hinst3 hE3 (hx01.trans hx13) G2 Δ hinv3.1 hinv3.2.1 _ hsubraw
+              have hlocs : ck'.en.locals.val = c.en.locals.val ++ ((a1, none) :: added) := by
+                rw [hadded]; change ck2.en.locals.val ++ _ = _; rw [hloc2]
+                change (ck1.en.locals.val ++ _) ++ _ = _; rw [hloc1]; simp
+              have hxv : x.val = c.en.locals.val.length := by rw [hxlen]; change ck1.en.locals.val.length = _; rw [hloc1]
+              have hl3 : (({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en.locals.val.length) =
+                  c.en.locals.val.length + 1 := by
+                change ck2.en.locals.val.length = _; rw [hloc2]; change (ck1.en.locals.val ++ _).length = _
+                rw [hloc1]; simp
+              have hxf : TermArenasExtend ck2.en.t.scope ck'.en.t.scope := hx3.trans hsx
+              refine ⟨⟨GR, hq1.trans (hq2.trans (hinv3.2.2.trans hqR))⟩,
+                ⟨hsok, hslw, hsinst, hsE, hx1.trans (hx13.trans hsx), hl1.trans (hl13.trans hsl),
+                hsenv.trans (henv2.trans henv1), hsctx.trans (hctx2.trans hctx1),
+                hskn.trans (hkn2.trans hkn1),
+                fun hg => hsG ((gadgets_after (by rw [henv1, hev]; exact hE1.table) hok1.terms.store hlw1.mem
+                  (hg.of_eq hgad1 hx1 hl1) hsomeg hnoneg).of_eq hgad2 hx13 hl13 : GadgetsInv t3 rows ck2.gadgets),
+                _, hlocs⟩,
+                raw', (x, A1) :: ps, .peel havoidA (fun y hy i hi => hindA y hy i (hx01.cells _ _ hi)) ⟨_, _, hUn⟩ hsteps,
+                fun k hk => ?_, hnone, fun e' xs' hs => ?_, fun hg => ?_⟩
+              rotate_left 2
+              · have hgI3 : GadgetsInv t3 rows ck2.gadgets :=
+                  (gadgets_after (by rw [henv1, hev]; exact hE1.table) hok1.terms.store hlw1.mem
+                    (hg.of_eq hgad1 hx1 hl1) hsomeg hnoneg).of_eq hgad2 hx13 hl13
+                obtain ⟨ef, hw, hef⟩ := hwalk hgI3
+                exact ⟨ef, .peel ((hx13.trans hsx).cells _ _ hcell) (hra.mono (hx13.trans hsx).cells) (hrb.mono (hx13.trans hsx).cells)
+                  (hsubraw.mono hsx.cells) havoidA (fun y hy i hi => hindA y hy i (hx01.cells _ _ hi))
+                  ⟨g, (hgI3 g hgad2).mono hsx hsl, hUn⟩ hw, hef⟩
+              · cases k with
+                | zero => exact hxv
+                | succ k =>
+                  have := hfresh k (by simpa using hk)
+                  rw [hl3] at this
+                  simp only [List.getElem_cons_succ]
+                  omega
+              · obtain ⟨h1, h2, htake, hfor, h5⟩ := hsome e' xs' hs
+                rw [hxs1] at htake hfor
+                have hdecomp : xs'.val = xs.val ++ ([val] ++ xs'.val.drop (xs.val ++ [val]).length) := by
+                  conv_lhs => rw [← List.take_append_drop (xs.val ++ [val]).length xs'.val]
+                  rw [htake, List.append_assoc]
+                refine ⟨h1, h2, ?_, ?_, h5⟩
+                · rw [hdecomp, List.take_left]
+                · have hsplit : xs'.val.drop xs.val.length = val :: xs'.val.drop (xs.val ++ [val]).length := by
+                    conv_lhs => rw [hdecomp]
+                    rw [List.drop_left]; rfl
+                  rw [hsplit]
+                  refine .cons ⟨a1, none, hxf.cells _ _ hcellv, ?_, hA1.mono (hx13.trans hsx).cells⟩ hfor
+                  rw [hlocs, hxv]; simp
+      · -- any other head: an application of a block member
+        obtain ⟨⟨o2, ck3⟩, hia, hs3⟩ := bind_eq_ok hs2
+        clear hs2
+        simp only [Aeneas.Std.uncurry_apply_pair] at hs3
+        split at hs3
+        case isFalse => pos_err hs3 h hro
+        rename_i hc
+        cases o2 with
+        | none => cases hc
+        | some p =>
+          obtain ⟨i, idxs⟩ := p
+          obtain ⟨rfl, ind, hind, hhead, hlen, hpar, -, ns, hns, havoid⟩ :=
+            ind_app_some hok1.terms.store hr1 hia
+          obtain ⟨ri, hri, hs3⟩ := bind_eq_ok hs3
+          cases ri with
+          | Err _ =>
+            cases Result.ok_injective hs3
+            simp only at h
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+            cases hro
+          | Ok u =>
+            cases Result.ok_injective hs3
+            simp only at h
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+            cases hro
+            have hind' := independent_sound hok1.terms hr1 hri
+            have hnsEq : ns = alloc.vec.Vec.deref names :=
+              Slice.ext _ _ (by rw [hns]; simp [alloc.vec.Vec.deref, hnames])
+            rw [hnsEq, henv1, hev] at havoid
+            refine ⟨⟨G, hq1⟩, ⟨hok1, hlw1, hinst1, by rw [henv1, hctx1, hev, hcx]; exact hE1,
+              hx1, hl1, henv1, hctx1, hkn1, fun hg => hg.of_eq hgad1 hx1 hl1,
+              [], by rw [hloc1]; simp⟩, raw, [], .refl, fun k hk => absurd hk (by simp), fun hn => by simp at hn,
+              fun e' xs' hs => ?_, fun _ => ⟨e, .refl hr1, fun _ _ hs => by cases hs; rfl⟩⟩
+            cases hs
+            exact ⟨hr1, fun y hy j hj => hind' y hy j (hx01.cells _ _ hj), by simp, by simp, i.val, ind, hind, hhead,
+              hlen, hpar, havoid⟩
 
 /-- `inductive::positive` (`inductive.rs:241-289`). -/
 theorem positive_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl}
@@ -200,8 +490,28 @@ theorem positive_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl
             (alloc.vec.Vec.deref names) = Result.ok true) a)
         (fun a => ∀ x ∈ earlier.val, ∀ i, termCell ck.en.t.scope x.val = some (.Free i) → ¬ FreeIn i a)
         inds params levels e raw xs o := by
-  sorry
-
+  unfold inductive.positive at h
+  simp only [core.slice.Slice.iter, core.iter.traits.iterator.Iterator.map.default, bind_ok] at h
+  obtain ⟨names, hnames, h⟩ := bind_eq_ok h
+  have hnv : names.val = inds.val.map (·.d.name) := by
+    unfold core.iter.traits.iterator.Iterator.collect.default core.iter.traits.collect.FromIteratorVec
+      alloc.vec.FromIteratorVec.from_iter at hnames
+    simp only [core.iter.traits.collect.IntoIterator.Blanket.into_iter, bind_ok] at hnames
+    obtain ⟨l, hl, hnames⟩ := bind_eq_ok hnames
+    have hl' := iterToList_spec (map_pops
+      (f := inductive.positive.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32) slice_pops
+      (g := fun _ (x : inductive.Ind) => x.d.name)
+      (fun _ _ _ _ hc => ⟨(Prod.mk.inj (Result.ok_injective hc)).1.symm,
+        (Prod.mk.inj (Result.ok_injective hc)).2.symm⟩)) _ _ _ hl
+    split at hnames
+    · cases Result.ok_injective hnames
+      rw [alloc.vec.Vec.from_val, hl']
+      simp [sliceRest]
+    · simp at hnames
+  obtain ⟨hInv, hst, hout⟩ := positive_loop_ok hF rows ck.en.env ck.en.context ck.en.t.scope inds
+    params levels earlier argument names hnv ck e xs r ck' h o hro rfl rfl hok hlw hinst hE (TermArenasExtend.refl _)
+    G Δ hinv ho raw hr
+  exact ⟨hInv, hst, names, hnv, hout⟩
 #print axioms positive_ok
 
 end Layered.Check
