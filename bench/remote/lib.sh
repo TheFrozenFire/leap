@@ -108,7 +108,7 @@ of_roots() {
 # copy has it. A series that has not got a project yet (a new Lean version's) leaves the VM without it.
 of_series() {
   local series
-  read -r _ series _ < "$R/shared/$1" 2> /dev/null || series=
+  read -r _ series _ 2> /dev/null < "$R/shared/$1" || series=
   while read -r p; do
     [ -n "$p" ] || continue
     case $p in
