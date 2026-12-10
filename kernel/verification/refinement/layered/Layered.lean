@@ -1,4 +1,5 @@
 import Layered.Builtins.Validate
+import Layered.Host.PureM6
 import Layered.Check.AddTyped
 import Layered.Check.AddTypedFlat
 import Layered.Check.ArenaShrink
@@ -219,6 +220,8 @@ import Layered.Check.ModuleDirectImports
 import Layered.Check.ModuleManifestWrites
 import Layered.Check.ModuleOwnerJournal
 import Layered.Stateful.PackedArenas
+import Layered.Stateful.RepStep
+import Layered.Stateful.EqualSound
 /-!
 # Layered Verification Root Target
 

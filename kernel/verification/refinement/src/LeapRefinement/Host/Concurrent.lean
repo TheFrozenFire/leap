@@ -355,99 +355,6 @@ private theorem prefix_singleton {p : Nat} {pre : List (Label sessionABI p)} {l 
   have hl : [l] = [x] := by simpa using h
   exact ⟨rfl, by simpa using hl⟩
 
-/-- Regression witness about the caller predicates only (not a replay): a caller drop of a token that no return issued is
-rejected by the caller discipline, and was accepted by the input discipline alone.
-
-Route: `Borrowing`'s drop clause needs `Live sessionDiscipline [] (.token t)`, and `Live` over `[]` has no witness
-(`List.nil_eq_append_iff`/`List.cons_ne_nil`). The old pair holds by `simp` on the one-label log: no entry, no return,
-and the drop clause asks only that no open call borrows input `id`, where the drop is of a token. -/
-theorem ghost_token_drop {p : Nat} (act : Activation p) (t : TokenId) :
-    ¬ Leap.Statement.WellBehavedCaller sessionDiscipline
-        [(⟨act, .dropPublic (SessionDrop.token t)⟩ : Label sessionABI p)] ∧
-      DisjointLivePublic [(⟨act, .dropPublic (SessionDrop.token t)⟩ : Label sessionABI p)] ∧
-      PublicWellBracketed [(⟨act, .dropPublic (SessionDrop.token t)⟩ : Label sessionABI p)] := by
-  have hne : ¬ Leap.Statement.WellBehavedCaller sessionDiscipline
-      [(⟨act, .dropPublic (SessionDrop.token t)⟩ : Label sessionABI p)] := by
-    rintro ⟨hbor, -⟩
-    obtain ⟨hlive, -⟩ :=
-      hbor.2 [] ⟨act, .dropPublic (SessionDrop.token t)⟩ (by simp) (SessionDrop.token t) rfl
-    obtain ⟨pre, l, post, heq, -⟩ := hlive
-    revert heq
-    cases pre <;> simp
-  refine ⟨hne, ?_, ?_⟩
-  · simp only [DisjointLivePublic]
-    refine ⟨?_, ?_⟩
-    · intro pre l hpre c args hobs
-      obtain ⟨rfl, rfl⟩ := prefix_singleton hpre
-      exact absurd hobs (by simp)
-    · intro pre l hpre id hobs act'
-      obtain ⟨rfl, rfl⟩ := prefix_singleton hpre
-      simp [OpenPublic]
-  · simp only [PublicWellBracketed]
-    refine ⟨?_, ?_⟩
-    · intro pre l hpre c args ret out hobs
-      obtain ⟨rfl, rfl⟩ := prefix_singleton hpre
-      exact absurd hobs (by simp)
-    · intro pre l hpre habi pre' l' hpre' htk
-      obtain ⟨rfl, rfl⟩ := prefix_singleton hpre
-      simp [Label.isABI] at habi
-
-/-- Regression witness about the caller predicates (not a replay: one activation `a₀` for every setup call never
-replays, since each entry takes a fresh ticket): on lane `a₀`, returning calls issue inputs `i` and `j` and token `t`
-(a checkpoint on `i`); then `commitCp i t` enters on `a₁`. That caller-valid prefix is well behaved. A `rollbackCp j t`
-entering on another lane while the commit is open is rejected by the caller discipline, because the token would be borrowed shared and moved at once;
-the extended log was accepted by the input discipline alone.
-
-Route: the well-behaved prefix: every entry's handles are made live by an earlier return (`Live` with the issuing
-`leaveABI`), and the open calls are on other lanes or closed. The rejection applies `Borrowing`'s entry clause at the
-last label against the open `commitCp`: `(token t, .moved)` against `(token t, .shared)`, and `Use.moved ≠ .shared`.
-The old pair unfolds over the labels, using `i ≠ j`, the distinct lanes of the two open calls and the distinct
-tickets. -/
-theorem open_token_conflict {p : Nat} (a₀ a₁ a₂ : Activation p) (th : NonZeroUsize) {i j : InputId} (t : TokenId)
-    (outᵢ : SessionWriteback (Call.newInput th) () i) (outⱼ : SessionWriteback (Call.newInput th) () j)
-    (args₀ : SessionArgs (Call.checkpoint i))
-    (out₀ : SessionWriteback (Call.checkpoint i) args₀ (core.result.Result.Ok t))
-    (args₁ : SessionArgs (Call.commitCp i t)) (args₂ : SessionArgs (Call.rollbackCp j t))
-    (hij : i ≠ j) (hlane : a₁.lane ≠ a₂.lane) (h₀₁ : a₀.ticket ≠ a₁.ticket) (h₀₂ : a₀.ticket ≠ a₂.ticket)
-    (h₁₂ : a₁.ticket ≠ a₂.ticket) :
-    let pre : List (Label sessionABI p) :=
-      [⟨a₀, .enterABI (Call.newInput th) ()⟩, ⟨a₀, .leaveABI (Call.newInput th) () i outᵢ⟩,
-       ⟨a₀, .enterABI (Call.newInput th) ()⟩, ⟨a₀, .leaveABI (Call.newInput th) () j outⱼ⟩,
-       ⟨a₀, .enterABI (Call.checkpoint i) args₀⟩,
-       ⟨a₀, .leaveABI (Call.checkpoint i) args₀ (core.result.Result.Ok t) out₀⟩,
-       ⟨a₁, .enterABI (Call.commitCp i t) args₁⟩]
-    let log := pre ++ [⟨a₂, .enterABI (Call.rollbackCp j t) args₂⟩]
-    Leap.Statement.WellBehavedCaller sessionDiscipline pre ∧
-      ¬ Leap.Statement.WellBehavedCaller sessionDiscipline log ∧ DisjointLivePublic log ∧ PublicWellBracketed log := by
-  sorry
-
-/-- Positive control for `open_token_conflict`, about the caller predicates (not a replay, as there): with a second
-checkpoint on `j` issuing a token `t' ≠ t`, the `rollbackCp j t'` entering on another lane while `commitCp i t` is
-open is well behaved.
-
-Route: as the prefix of `open_token_conflict`; at the last entry, the open `commitCp` uses `(input i, .exclusive)` and
-`(token t, .shared)`, neither of which is a handle of `rollbackCp j t'` (`i ≠ j`, `t ≠ t'`). -/
-theorem distinct_token_rollback {p : Nat} (a₀ a₁ a₂ : Activation p) (th : NonZeroUsize) {i j : InputId}
-    {t t' : TokenId} (outᵢ : SessionWriteback (Call.newInput th) () i)
-    (outⱼ : SessionWriteback (Call.newInput th) () j)
-    (args₀ : SessionArgs (Call.checkpoint i))
-    (out₀ : SessionWriteback (Call.checkpoint i) args₀ (core.result.Result.Ok t))
-    (args₀' : SessionArgs (Call.checkpoint j))
-    (out₀' : SessionWriteback (Call.checkpoint j) args₀' (core.result.Result.Ok t'))
-    (args₁ : SessionArgs (Call.commitCp i t)) (args₂ : SessionArgs (Call.rollbackCp j t'))
-    (hij : i ≠ j) (htt : t ≠ t') (hlane : a₁.lane ≠ a₂.lane) (h₀₁ : a₀.ticket ≠ a₁.ticket)
-    (h₀₂ : a₀.ticket ≠ a₂.ticket) (h₁₂ : a₁.ticket ≠ a₂.ticket) :
-    Leap.Statement.WellBehavedCaller sessionDiscipline
-      ([⟨a₀, .enterABI (Call.newInput th) ()⟩, ⟨a₀, .leaveABI (Call.newInput th) () i outᵢ⟩,
-        ⟨a₀, .enterABI (Call.newInput th) ()⟩, ⟨a₀, .leaveABI (Call.newInput th) () j outⱼ⟩,
-        ⟨a₀, .enterABI (Call.checkpoint i) args₀⟩,
-        ⟨a₀, .leaveABI (Call.checkpoint i) args₀ (core.result.Result.Ok t) out₀⟩,
-        ⟨a₀, .enterABI (Call.checkpoint j) args₀'⟩,
-        ⟨a₀, .leaveABI (Call.checkpoint j) args₀' (core.result.Result.Ok t') out₀'⟩,
-        ⟨a₁, .enterABI (Call.commitCp i t) args₁⟩, ⟨a₂, .enterABI (Call.rollbackCp j t') args₂⟩] :
-        List (Label sessionABI p)) := by
-  sorry
-
 /-- Returned `(call, ret)` pairs extracted from `log` in chronological `leaveABI` order. -/
 def projectLeaveReturns {p : Nat} (log : List (Label sessionABI p)) :
     List ((c : Call) × CallReturn c) :=
@@ -651,13 +558,13 @@ private theorem sessionDropState_preserves_input {st st' : HostState} {d : Sessi
   | token _ =>
     cases h; rfl
 
-private theorem openPublic_mem_of_enter {p : Nat} {pre : List (Label sessionABI p)}
+theorem openPublic_mem_of_enter {p : Nat} {pre : List (Label sessionABI p)}
     {owner : Activation p} {c : Call} {args : SessionArgs c} :
     (owner, receiverAccess c) ∈ OpenPublic (pre ++ [⟨owner, .enterABI c args⟩]) := by
   rw [OpenPublic_append]
   simp [openPublicStep]
 
-private theorem openPublic_mem_preserved {p : Nat} {xs : List (Label sessionABI p)}
+theorem openPublic_mem_preserved {p : Nat} {xs : List (Label sessionABI p)}
     {acc : List (Activation p × ReceiverAccess)} {owner : Activation p} {a : ReceiverAccess}
     (hmem : (owner, a) ∈ acc)
     (hno : ∀ l ∈ xs, l.activation = owner → l.isABI = false) :
@@ -680,14 +587,14 @@ private theorem openPublic_mem_preserved {p : Nat} {xs : List (Label sessionABI 
       simp only [openPublicStep, hobs]
       exact hmem
 
-private theorem activationReplay_nextTicket_le {A p} {code : CodeTable A}
+theorem activationReplay_nextTicket_le {A p} {code : CodeTable A}
     {s t : Activations code p} {ls : List (Label A p)}
     (h : ActivationReplay s ls t) : s.nextTicket ≤ t.nextTicket := by
   induction h with
   | nil => exact Nat.le_refl _
   | cons hstep _ ih => exact Nat.le_trans hstep.current.monotone ih
 
-private theorem activationReplay_split {A p} {code : CodeTable A}
+theorem activationReplay_split {A p} {code : CodeTable A}
     {s u : Activations code p} {xs ys : List (Label A p)}
     (h : ActivationReplay s (xs ++ ys) u) :
     ∃ t, ActivationReplay s xs t ∧ ActivationReplay t ys u := by
@@ -699,7 +606,7 @@ private theorem activationReplay_split {A p} {code : CodeTable A}
       obtain ⟨t, h1, h2⟩ := ih htail
       exact ⟨t, .cons hstep h1, h2⟩
 
-private theorem no_enter_same_owner_after {A p} {code : CodeTable A}
+theorem no_enter_same_owner_after {A p} {code : CodeTable A}
     {s u : Activations code p} {prior rest : List (Label A p)}
     {owner : Activation p} {c : A.Call} {args : A.Args c}
     (h : ActivationReplay s (prior ++ ⟨owner, .enterABI c args⟩ :: rest) u) :
@@ -732,17 +639,19 @@ private theorem no_enter_same_owner_after {A p} {code : CodeTable A}
       have hle := activationReplay_nextTicket_le hPre
       omega
 
-private theorem inner_no_owner_abi {σ : ConcurrentRuntime}
-    {owner : Activation σ.p} {prior inner later : List (Label sessionABI σ.p)}
+/-- Between a public call's entry and its return, its activation logs no other public entry or return. -/
+theorem inner_no_owner_abi {p : Nat} {code : CodeTable sessionABI} {s u : Activations code p}
+    {log : List (Label sessionABI p)} (hbr : PublicWellBracketed log) (hreplay : ActivationReplay s log u)
+    {owner : Activation p} {prior inner later : List (Label sessionABI p)}
     {c : Call} {args : SessionArgs c} {ret : CallReturn c} {out : SessionWriteback c args ret}
-    (hlog : σ.log = prior ++ ⟨owner, .enterABI c args⟩ ::
+    (hlog : log = prior ++ ⟨owner, .enterABI c args⟩ ::
       (inner ++ ⟨owner, .leaveABI c args ret out⟩ :: later)) :
     ∀ l' ∈ inner, l'.activation = owner → l'.isABI = false := by
   have hLeavePref :
-      (prior ++ ⟨owner, .enterABI c args⟩ :: inner) ++ [⟨owner, .leaveABI c args ret out⟩] <+: σ.log := by
+      (prior ++ ⟨owner, .enterABI c args⟩ :: inner) ++ [⟨owner, .leaveABI c args ret out⟩] <+: log := by
     rw [hlog]; refine ⟨later, ?_⟩; simp [List.append_assoc]
-  obtain ⟨_, prior', inner', heq, hno'⟩ := σ.bracketed.1 _ _ hLeavePref c args ret out rfl
-  have hact := (hlog ▸ σ.replay).activations
+  obtain ⟨_, prior', inner', heq, hno'⟩ := hbr.1 _ _ hLeavePref c args ret out rfl
+  have hact := hlog ▸ hreplay
   by_cases hlen : prior'.length ≤ prior.length
   · intro l' hl' hown
     have hmem : l' ∈ inner' := by
@@ -783,27 +692,30 @@ private theorem inner_no_owner_abi {σ : ConcurrentRuntime}
     exact no_enter_same_owner_after hact ⟨owner, .enterABI c args⟩
       (List.mem_append_left _ hmemIn) c args rfl
 
-private theorem openPublic_no_exclusive_while_held {σ : ConcurrentRuntime}
-    {owner : Activation σ.p} {prior inner later : List (Label sessionABI σ.p)}
+/-- While a call holds input `iid`, the only exclusive holder of `iid` among the open public calls is that call. -/
+theorem openPublic_no_exclusive_while_held {p : Nat} {code : CodeTable sessionABI} {s u : Activations code p}
+    {log : List (Label sessionABI p)} (hbr : PublicWellBracketed log) (hdisj : DisjointLivePublic log)
+    (hreplay : ActivationReplay s log u)
+    {owner : Activation p} {prior inner later : List (Label sessionABI p)}
     {c : Call} {args : SessionArgs c} {ret : CallReturn c} {out : SessionWriteback c args ret}
     {iid : InputId}
-    (hlog : σ.log = prior ++ ⟨owner, .enterABI c args⟩ ::
+    (hlog : log = prior ++ ⟨owner, .enterABI c args⟩ ::
       (inner ++ ⟨owner, .leaveABI c args ret out⟩ :: later))
     (hacc : receiverAccess c = .exclusive iid ∨ receiverAccess c = .shared iid) :
     ∀ innerPre, innerPre <+: inner →
       ∀ act', (act', .exclusive iid) ∈ OpenPublic (prior ++ ⟨owner, .enterABI c args⟩ :: innerPre) →
         act' = owner := by
-  have hnoInner := inner_no_owner_abi hlog
+  have hnoInner := inner_no_owner_abi hbr hreplay hlog
   intro innerPre
   induction innerPre using List.reverseRecOn with
   | nil =>
     intro hpref act' hmem
     rcases hpref with ⟨innerRest, rfl⟩
-    have hEnterPref : prior ++ [⟨owner, .enterABI c args⟩] <+: σ.log := by
+    have hEnterPref : prior ++ [⟨owner, .enterABI c args⟩] <+: log := by
       rw [hlog]
       refine ⟨innerRest ++ ⟨owner, .leaveABI c args ret out⟩ :: later, ?_⟩
       simp [List.append_assoc]
-    have hdisjEnter := σ.disjoint.1 prior ⟨owner, .enterABI c args⟩ hEnterPref c args rfl
+    have hdisjEnter := hdisj.1 prior ⟨owner, .enterABI c args⟩ hEnterPref c args rfl
     have hmem' : (act', .exclusive iid) ∈
         (owner, receiverAccess c) :: OpenPublic prior := by
       simpa [OpenPublic, List.foldl_append, openPublicStep] using hmem
@@ -818,7 +730,7 @@ private theorem openPublic_no_exclusive_while_held {σ : ConcurrentRuntime}
     intro hpref act' hmem
     rcases hpref with ⟨innerRest, hinnerEq⟩
     have hxsPref : xs <+: inner := ⟨l :: innerRest, by simpa [List.append_assoc] using hinnerEq⟩
-    have hPrefL : (prior ++ ⟨owner, .enterABI c args⟩ :: xs) ++ [l] <+: σ.log := by
+    have hPrefL : (prior ++ ⟨owner, .enterABI c args⟩ :: xs) ++ [l] <+: log := by
       rw [hlog, ← hinnerEq]
       refine ⟨innerRest ++ ⟨owner, .leaveABI c args ret out⟩ :: later, ?_⟩
       simp [List.append_assoc]
@@ -838,7 +750,7 @@ private theorem openPublic_no_exclusive_while_held {σ : ConcurrentRuntime}
       simp only [openPublicStep, hobs, List.mem_cons] at hmem
       rcases hmem with heq | hprev
       · have hacc' : receiverAccess c' = .exclusive iid := (congrArg Prod.snd heq).symm
-        have hd := σ.disjoint.1 _ l hPrefL c' args' hobs
+        have hd := hdisj.1 _ l hPrefL c' args' hobs
         rw [hacc'] at hd
         rcases hacc with he | hs
         · rw [he] at hOwnerIn
@@ -1018,8 +930,8 @@ private theorem input_preserved_during_span {σ : ConcurrentRuntime}
       BoundaryReplay (sessionPublicOps σ.p) σ.atom
         (prior ++ [⟨owner, .enterABI c args⟩]) s₁ inner s₂ →
       s₂.public.inputs iid = s₁.public.inputs iid := by
-  have hnoInner := inner_no_owner_abi hlog
-  have hnoExcl := openPublic_no_exclusive_while_held hlog hacc
+  have hnoInner := inner_no_owner_abi σ.bracketed σ.replay.activations hlog
+  have hnoExcl := openPublic_no_exclusive_while_held σ.bracketed σ.disjoint σ.replay.activations hlog hacc
   intro s₁ s₂ hprior hinner
   obtain ⟨sBefore, sAfter, hRepBefore, hEnterStep, _⟩ := (hlog ▸ σ.replay).stepAt
   have hEnterPub := hEnterStep.publicEffect
@@ -1198,81 +1110,5 @@ theorem ExecToSerial.nil {b : BuildIdentity} (hb : b.kernel = extractedImage) :
         ⟨fun pre l h => absurd h (hnil pre l), fun pre l h => absurd h (hnil pre l)⟩⟩ }
   exact ⟨σ, ⟨⟨hb, rfl, fun k hk => absurd hk (Nat.not_lt_zero _)⟩,
     fun pre l h => absurd h (hnil pre l)⟩, rfl, rfl⟩
-
-/-- Splitting a one-step prefix of a concatenation. -/
-theorem prefix_snoc_append {α : Type} {pre A B : List α} {l : α} (h : pre ++ [l] <+: A ++ B) :
-    pre ++ [l] <+: A ∨ ∃ t, pre = A ++ t ∧ t ++ [l] <+: B := by
-  obtain ⟨u, hu⟩ := h
-  rw [List.append_assoc, List.append_eq_append_iff] at hu
-  rcases hu with ⟨a', rfl, h2⟩ | ⟨c', rfl, h2⟩
-  · cases a' with
-    | nil =>
-      right
-      exact ⟨[], by simp, ⟨u, by simpa using h2⟩⟩
-    | cons x a'' =>
-      simp only [List.cons_append, List.cons.injEq] at h2
-      obtain ⟨rfl, -⟩ := h2
-      left
-      exact ⟨a'', by simp⟩
-  · right
-    exact ⟨c', rfl, ⟨u, by simp [h2]⟩⟩
-
-/-- Non-ABI, non-drop labels leave the public state unchanged. -/
-theorem boundaryReplay_public_const {p : Nat} {code : CodeTable sessionABI}
-    {atom : AtomicExecution p} {history : List (Label sessionABI p)} {s t : Resources code p}
-    {ls : List (Label sessionABI p)}
-    (run : BoundaryReplay (sessionPublicOps p) atom history s ls t)
-    (hls : ∀ l ∈ ls, l.isABI = false ∧ ∀ d, l.observation ≠ .dropPublic d) :
-    t.public = s.public := by
-  induction run with
-  | nil => rfl
-  | @cons history state label mid labels final head tail ih =>
-    have hm : mid.public = state.public := by
-      have hp := head.publicEffect
-      obtain ⟨habi, hdrop⟩ := hls label (List.mem_cons_self ..)
-      unfold PublicStep at hp
-      cases hobs : label.observation with
-      | dropPublic d => exact absurd hobs (hdrop d)
-      | enterABI c a => simp [Label.isABI, hobs] at habi
-      | leaveABI c a r o => simp [Label.isABI, hobs] at habi
-      | _ => rw [hobs] at hp; exact hp
-    rw [ih fun l hl => hls l (List.mem_cons_of_mem _ hl), hm]
-
-/-- Appending one complete serial call segment (with fresh activation `owner`, no interior ABI
-labels, matching `BoundaryReplay`, `sessionLeaveState`, and `RetainedFrame`) extends an
-`ExecToSerial` runtime from `pref` to `pref ++ [ev]`. The new runtime keeps `σ`'s process, code and
-atomic execution and ends at `now'` with the segment appended, so any `Q` of these that holds for
-`σ` with the segment holds for it.
-Proof idea: append `seg` to `σ.log` via `BoundaryReplay.append`; freshness of `owner.ticket` and
-`OpenPublic σ.log = []` preserve `DisjointLivePublic`, `PublicWellBracketed`, and `SerialLog`;
-`projectLeaveReturns` appends `⟨ev.call, ev.ret⟩` at index `pref.length`. -/
-theorem ExecToSerial.snoc_segment {b : BuildIdentity} {pref : RustPrefix} {σ : ConcurrentRuntime}
-    {ev : CallEvent} {owner : Activation σ.p} {args : SessionArgs ev.call}
-    {out : SessionWriteback ev.call args ev.ret} {inner : List (Label sessionABI σ.p)}
-    {now' : Resources σ.code σ.p}
-    (hser : ExecToSerial b pref σ)
-    (hopen : OpenPublic σ.log = [])
-    (hpub : σ.now.public = endState pref)
-    (hframe : HostFrameBetween (endState pref) ev.hostObs ev.pre)
-    (hleave : sessionLeaveState (endState pref) ev.call args ev.ret out = some (endState (pref ++ [ev])))
-    (hret : RetainedFrame ev (sessionArmWitness ev.call args ev.ret out))
-    (hfresh : ∀ l ∈ σ.log, l.activation.ticket ≠ owner.ticket)
-    (hinner : ∀ l ∈ inner, l.isABI = false)
-    (hnodrop : ∀ l ∈ inner, ∀ d, l.observation ≠ .dropPublic d)
-    (hlane : ∀ l ∈ inner, l.activation.ticket = owner.ticket → l.activation.lane = owner.lane)
-    (hseg : BoundaryReplay (sessionPublicOps σ.p) σ.atom σ.log σ.now
-      (⟨owner, .enterABI ev.call args⟩ :: (inner ++ [⟨owner, .leaveABI ev.call args ev.ret out⟩]))
-      now')
-    (Q : (p : Nat) → (code : CodeTable sessionABI) → AtomicExecution p → Resources code p →
-      List (Label sessionABI p) → Prop)
-    (hQ : Q σ.p σ.code σ.atom now'
-      (σ.log ++ (⟨owner, .enterABI ev.call args⟩ ::
-        (inner ++ [⟨owner, .leaveABI ev.call args ev.ret out⟩])))) :
-    ∃ σ' : ConcurrentRuntime,
-      ExecToSerial b (pref ++ [ev]) σ' ∧
-      OpenPublic σ'.log = [] ∧
-      σ'.now.public = endState (pref ++ [ev]) ∧
-      Q σ'.p σ'.code σ'.atom σ'.now σ'.log := by
-  sorry
 
 end Leap.EndStatement

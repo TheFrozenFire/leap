@@ -1,4 +1,7 @@
 import Layered.Stateful.Query
+import Layered.Check.AddTypedFlat
+import Layered.Check.IntoDecl
+import Layered.Stateful.RepStep
 import Layered.Check.QuotientDeclareSound
 
 /-!
@@ -205,14 +208,61 @@ theorem valid_name_denotes {s : parse.Input} {rows : U32 → Option env.Decl} {n
     (hp : RepPhysFailed s rows)
     (hcall : declaration.Input.valid_name s nm = .ok (.Ok ())) :
     ∃ n, DenotesName s nm n := by
-  sorry
+  unfold declaration.Input.valid_name at hcall
+  simp only [env.Environment.impl.names, lift, bind_ok] at hcall
+  obtain ⟨o, ho, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases o with
+  | none =>
+    simp only [core.option.Option.is_none, ↓reduceIte] at hcall
+    obtain ⟨e, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    cases Result.ok_injective hcall
+  | some x =>
+    have hcell : Leap.EndStatement.arenaCell s.env.names nm.val = some x := by
+      rw [← arenaCell_of_try_get ho]
+      simp [U32.cast_Usize_val_eq]
+    have hlenN : nm.val < Leap.EndStatement.arenaLen s.env.names :=
+      lt_arenaLen_of_cell hp.keys.tables.1 hcell
+    exact denotesName_total_of_wf hp.keys (by rw [← hp.keys.tables.2.2.1]; exact hlenN)
 
 /-- `declaration.Input.valid_expr` succeeds only on handles denoting a term in `s.t`. -/
 theorem valid_expr_denotes {s : parse.Input} {rows : U32 → Option env.Decl} {e : U32}
     (hp : RepPhysFailed s rows)
     (hcall : declaration.Input.valid_expr s e = .ok (.Ok ())) :
     ∃ tm, DenotesTerm s e tm := by
-  sorry
+  unfold declaration.Input.valid_expr at hcall
+  simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at hcall
+  obtain ⟨o, ho, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases o with
+  | none =>
+    simp only [core.option.Option.is_none, ↓reduceIte] at hcall
+    obtain ⟨err, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    cases Result.ok_injective hcall
+  | some v =>
+    unfold scope_backend.Storage.try_view_node at ho
+    simp only [lift, bind_ok] at ho
+    obtain ⟨p, hp0, ho⟩ := Leap.Refinement.Fixpoint.bind_eq_ok ho
+    cases p with
+    | none =>
+      simp only [core.option.Option.map] at ho
+      cases Result.ok_injective ho
+    | some pn =>
+      have hcell : Leap.EndStatement.arenaCell s.t.scope.packed e.val = some pn := by
+        rw [← arenaCell_of_try_get hp0]
+        simp [U32.cast_Usize_val_eq]
+      exact denotesTerm_total_of_wf hp
+        (lt_arenaLen_of_cell hp.terms.store.terms.store.packed hcell)
+
+/-- A list each of whose members has a `P`-related witness has a `Forall₂`-related list. -/
+private theorem exists_forall₂ {α β : Type} {P : α → β → Prop} :
+    ∀ (l : List α), (∀ q ∈ l, ∃ b, P q b) → ∃ l', List.Forall₂ P l l' := by
+  intro l
+  induction l with
+  | nil => intro _; exact ⟨[], List.Forall₂.nil⟩
+  | cons a tl ih =>
+    intro h
+    obtain ⟨b, hb⟩ := h a (by simp)
+    obtain ⟨l', hl'⟩ := ih (fun q hq => h q (by simp [hq]))
+    exact ⟨b :: l', List.Forall₂.cons hb hl'⟩
 
 /-- `declaration.Signature.into_decl` validates the declaration name, every universe parameter name
 (requiring no duplicates), and the type expression handle, producing a `Model.Signature` denoted by
@@ -225,7 +275,40 @@ theorem into_decl_denotes {s : parse.Input} {rows : U32 → Option env.Decl}
       DenotesDeclSig s raw sig ∧ DenotesSig s d sig ∧
       d.params.val.Nodup ∧ d.kind = kind ∧ d.unsafe_ = u ∧ d.«partial» = p ∧
       d.identity = none := by
-  sorry
+  unfold declaration.Signature.into_decl at hcall
+  obtain ⟨r, hr, h1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases r with
+  | Err _ => cases Result.ok_injective h1
+  | Ok u0 =>
+    cases u0
+    simp only at h1
+    obtain ⟨iter, hiter, h2⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h1
+    unfold SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter at hiter
+    cases Result.ok_injective hiter
+    obtain ⟨sres, hs, h3⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h2
+    cases sres with
+    | inl r1 =>
+      cases Result.ok_injective h3
+      obtain ⟨e, he⟩ := Layered.Check.into_decl_loop_err raw s u p _ _ hs
+      cases he
+    | inr t =>
+      rcases t with ⟨i, i1, b, b1⟩
+      cases Result.ok_injective h3
+      obtain ⟨hall, hnd, hty, rfl, rfl, rfl, rfl⟩ :=
+        Layered.Check.into_decl_loop_ok raw s u p _ _ _ _ _ hs
+      obtain ⟨nm, hnm⟩ := valid_name_denotes hp hr
+      have hpar : ∀ q ∈ raw.params.val, ∃ n, DenotesName s q n := by
+        intro q hq
+        obtain ⟨x, hx⟩ := hall q (by simpa [Layered.Check.sliceRest, alloc.vec.Vec.val] using hq)
+        have hlen : q.val < Leap.EndStatement.arenaLen s.env.names :=
+          lt_arenaLen_of_cell hp.keys.tables.1 hx
+        exact denotesName_total_of_wf hp.keys (by rw [← hp.keys.tables.2.2.1]; exact hlen)
+      obtain ⟨names, hnames⟩ := exists_forall₂ raw.params.val hpar
+      obtain ⟨x, hx⟩ := hty
+      obtain ⟨tm, htm⟩ := denotesTerm_total_of_wf hp
+        (termCell_some_lt hp.terms.store.terms.store.packed hx)
+      exact ⟨⟨nm, names, tm⟩, ⟨hnm, hnames, htm⟩, ⟨hnm, hnames, htm⟩, hnd,
+        rfl, rfl, rfl, rfl⟩
 
 /-! ### Shared failed-core invariant (`IndFailCore`, `stateful-layer-m3-inductive.md` §1.1) -/
 
@@ -264,7 +347,8 @@ theorem check_closed_sound {s : parse.Input} {rows : U32 → Option env.Decl}
     (hp : RepPhysFailed s rows) (hden : DenotesTerm s root tm)
     (hcall : parse.Input.check_closed s nm root = .ok (.Ok ())) :
     TermClosed s.t root ∧ root.val < termLen s.t.scope := by
-  sorry
+  have hclosed := check_closed_ok hp.terms.store hcall
+  exact ⟨hclosed, TermClosed.lt hclosed (TermArenasExtend.refl s.t.scope) hp.terms.store.terms.store⟩
 
 /-- `parse.Input.check_dependencies` marks every constant reached by `e` in `s.dependencies`
 (recording `dependency_undo`), verifying every mentioned constant is installed and visible in
@@ -292,7 +376,8 @@ theorem check_universe_scope_rep_frame {s s' : parse.Input} {k : Model.K} {g : R
     (hrep : Rep s k g ctr)
     (hcall : parse.Input.check_universe_scope s root params nm = .ok (r, s')) :
     s'.t = s.t ∧ s'.env = s.env ∧ Rep s' k g ctr := by
-  sorry
+  have hs := check_universe_scope_repStep hrep.2.2.1.core.keys.tables hcall
+  exact ⟨hs.fields.t, hs.fields.env, hrep.of_repStep hs⟩
 
 /-- Deferred installation (`parse.Input.install`) for a safe constant (`Axiom false`,
 `Definition .safe`, `Theorem`, `Opaque false`), chaining `reject_copy_name`, `has_root "_nested"`,
@@ -378,7 +463,26 @@ theorem finish_package_frame {s₀ s s' : parse.Input} {k : Model.K} {g : RepGho
     (∀ rows, RepPhysFailed s rows → RepPhysFailed s' rows) ∧
     (IndFailCore s₀ k g ctr s → IndFailCore s₀ k g ctr s') ∧
     (Rep s k g ctr → Rep s' k g ctr) := by
-  sorry
+  unfold parse.Input.finish_package at hcall
+  cases res with
+  | Err e =>
+    cases Result.ok_injective hcall
+    exact ⟨rfl, (fun h => by cases h), (fun err he => by cases he; rfl), rfl, rfl, rfl,
+      (fun rows hp => hp), (fun h => h), (fun h => h)⟩
+  | Ok u =>
+    cases u
+    obtain ⟨i, hi, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    cases Result.ok_injective hi
+    cases Result.ok_injective hcall
+    have hs : RepStep s { s with count := Std.Usize.wrapping_add s.count 1#usize } :=
+      RepStep.of_count _
+    refine ⟨rfl, (fun _ => rfl), (fun err he => by cases he), rfl, rfl, rfl,
+      (fun rows hp => hp.of_repFields hs.fields), ?_, (fun h => h.of_repStep hs)⟩
+    rintro ⟨htf, hext, rows', hpf, hrf, hm, hcf⟩
+    exact ⟨hs.fields.transaction_failed.trans htf,
+      hext.trans (ArenasExtend.of_repFields hs.fields), rows',
+      hpf.of_repFields hs.fields, hrf.of_repFields hs.fields, hm.of_repFields hs.fields,
+      hcf.of_repFields hs.fields⟩
 
 /-! ### Quotient declarations (`quotient.rs`) -/
 
