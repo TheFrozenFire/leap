@@ -1157,8 +1157,112 @@ theorem terms_subst_many_phys_frame {t t' : term.Terms}
   obtain ⟨x, hxc⟩ := rawTermDenotes_cell hr
   exact termCell_some_lt hst.terms.store.packed hxc
 
+/-! #### Name handles through level substitution and `instantiate_levels`
+
+Level substitution never interns a `Param` node: a substituted parameter becomes a handle from `us`,
+which is already a cell, and the nodes it interns are `Succ`, `Max` and `IMax`. A node `go` writes
+keeps the name of the cell it was read from. So every name handle stays below `arenaLen names`. -/
+
+/-- Every `Param` name of a level arena is below `N`. -/
+def LevelNamesIn (N : Nat) (A : verified_arena.Arena level_ast.Univ) : Prop :=
+  ∀ i u, arenaCell A i = some u → UnivNamesIn N u
+
+/-- Interning a level node keeps the arena well formed, and its `Param` names below `N` when the
+node's are. Route: `Leap.Refinement.Levels.intern_spec` (an interned `some` result) and
+`intern_cells_ph` (every cell of the result is the node or an old cell). -/
+theorem level_intern_names {N : Nat} {source source' : verified_arena.Arena level_ast.Univ}
+    {hints hints' : verified_interner.Interner level_ast.Univ U32} {node : level_ast.Univ}
+    {o : Option U32} (hw : LevelArenaWF source) (hn : LevelNamesIn N source)
+    (hnode : UnivNamesIn N node)
+    (h : verified_level_store.intern source hints node = .ok (o, source', hints')) :
+    LevelArenaWF source' ∧ LevelNamesIn N source' := by
+  sorry
+
+/-- `make_max` keeps the level arena well formed and its names below `N`. Route: unfold and split
+as `Check.TermsPrivExt.max_level_growth`; the returning branches keep the arena, the last interns
+`.Max a b` (`level_intern_names`, `UnivNamesIn` of a `Max` is `True`). -/
+theorem make_max_names {N : Nat} {source source' : verified_arena.Arena level_ast.Univ}
+    {hints hints' : verified_interner.Interner level_ast.Univ U32} {a b : U32} {o : Option U32}
+    (hw : LevelArenaWF source) (hn : LevelNamesIn N source)
+    (h : verified_level_store.make_max source hints a b = .ok (o, source', hints')) :
+    LevelArenaWF source' ∧ LevelNamesIn N source' := by
+  sorry
+
+/-- `make_imax` keeps the level arena well formed and its names below `N`. Route: as
+`Check.TermsPrivExt.imax_level_growth`: `make_max_names` or `level_intern_names` on `.IMax a b`;
+`definitely_positive` leaves the arena alone. -/
+theorem make_imax_names {N : Nat} {source source' : verified_arena.Arena level_ast.Univ}
+    {hints hints' : verified_interner.Interner level_ast.Univ U32} {a b : U32} {o : Option U32}
+    (hw : LevelArenaWF source) (hn : LevelNamesIn N source)
+    (h : verified_level_store.make_imax source hints a b = .ok (o, source', hints')) :
+    LevelArenaWF source' ∧ LevelNamesIn N source' := by
+  sorry
+
+/-- `verified_level_subst.substitute` keeps the level arena well formed and its names below `N`.
+Route: `partial_induct verified_level_subst.substitute`, arm by arm as
+`Check.TermsPrivExt.level_substitute_growth`: `Zero` and `Param` return the arena unchanged, `Succ`
+interns `.Succ a` (`level_intern_names`), `Max`/`IMax` end in `make_max_names`/`make_imax_names`. -/
+theorem level_substitute_names (N : Nat) (ps us : Slice U32) :
+    ∀ (a : verified_arena.Arena level_ast.Univ) (h : verified_interner.Interner level_ast.Univ U32)
+      (i : U32) (out : Option U32 × verified_arena.Arena level_ast.Univ ×
+        verified_interner.Interner level_ast.Univ U32),
+      verified_level_subst.substitute a h i ps us = .ok out →
+      LevelArenaWF a → LevelNamesIn N a → LevelArenaWF out.2.1 ∧ LevelNamesIn N out.2.1 := by
+  sorry
+
+/-- `Terms.subst_level` writes only the level arena, keeping it well formed and its names below
+`N`. Route: unfold `term.Terms.subst_level` and `term.Universes.subst_level` (as
+`Check.TermsPrivExt.subst_level_growth`), then `level_substitute_names`. -/
+theorem terms_subst_level_names {N : Nat} {t t1 : term.Terms} {l i : U32} {ps us : Slice U32}
+    (hw : LevelArenaWF t.u.levels) (hn : LevelNamesIn N t.u.levels)
+    (h : term.Terms.subst_level t l ps us = .ok (i, t1)) :
+    t1 = { t with u := t1.u } ∧ LevelArenaWF t1.u.levels ∧ LevelNamesIn N t1.u.levels := by
+  sorry
+
+/-- The `subst_levels` loop writes only the level arena, keeping it well formed and its names below
+`N`. Route: `partial_induct term.Terms.instantiate_levels.subst_levels_loop` (template
+`Check.TermsPrivExt.subst_levels_loop_growth`) with `terms_subst_level_names`. -/
+theorem subst_levels_loop_names (N : Nat) (ps us : Slice U32) :
+    ∀ (iter : core.slice.iter.Iter U32) (t : term.Terms) (out : alloc.vec.Vec U32)
+      (res : term.Terms × alloc.vec.Vec U32),
+      term.Terms.instantiate_levels.subst_levels_loop ps us iter t out = .ok res →
+      LevelArenaWF t.u.levels → LevelNamesIn N t.u.levels →
+      res.1 = { t with u := res.1.u } ∧ LevelArenaWF res.1.u.levels ∧
+        LevelNamesIn N res.1.u.levels := by
+  sorry
+
+/-- `subst_levels` writes only the level arena, keeping its names below `N`. Route: unfold as
+`Check.subst_levels_ok`, then `subst_levels_loop_names`. -/
+theorem subst_levels_names {N : Nat} {t t1 : term.Terms} {ls ps us : Slice U32}
+    {ua : expr_ast.universe_args.UniverseArgs}
+    (hw : LevelArenaWF t.u.levels) (hn : LevelNamesIn N t.u.levels)
+    (h : term.Terms.instantiate_levels.subst_levels t ls ps us = .ok (ua, t1)) :
+    t1 = { t with u := t1.u } ∧ LevelArenaWF t1.u.levels ∧ LevelNamesIn N t1.u.levels := by
+  sorry
+
+/-- `instantiate_levels.go` keeps every name handle of the terms below `arenaLen names`. Route:
+`partial_induct term.Terms.instantiate_levels.go`, arm by arm as `Check.inst_go_ok`, taking
+`StoreOK`, `LevelArenaWF`, the `LvlEval` of `us` and `CacheInst` of each intermediate state from
+`Check.inst_go_ok` itself. `Sort` uses `terms_subst_level_names`, `Const` with arguments
+`subst_levels_names`; a `Const c` or `Proj n` view keeps the name of the cell it was read from
+(`Check.view_node_cell` with `hn.nodes`), so the written node has `NodeNamesIn`, and
+`terms_node_spec` with `node_push_names_ph` (make it public) keeps the cells' names; the scope is
+unchanged on every other step. -/
+theorem inst_go_names {names : verified_arena.Arena (alloc.sync.Arc Str)} (ps us : Slice U32)
+    (vals : List Layered.Nbe.Lvl) :
+    ∀ (t : term.Terms) (e : U32) (cache : InstMap) (out : U32 × term.Terms × InstMap),
+      term.Terms.instantiate_levels.go t e ps us cache = .ok out →
+      StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels →
+      List.Forall₂ (Layered.Nbe.LvlEval (arenaCell t.u.levels)) us.val vals → CacheInst t ps.val us.val vals cache →
+      TermNamesIn t names → TermNamesIn out.2.1 names := by
+  sorry
+
 /-- `Terms.instantiate_levels` preserves `TermsPhysOK`, `TermNamesIn`, and `TermsPrefix` when `e`
-and all `us` are in range (`stateful-layer-frame.md` §2 `instance_levels` bound). -/
+and all `us` are in range (`stateful-layer-frame.md` §2 `instance_levels` bound).
+Route: `TermsPhysOK t'`, the prefix and the result bound from `Check.instantiate_levels_ok`
+(`LvlEval` of `us` from `lvlEval_exists` with `hus`; `termsPrefix_of_extend_ph`;
+`rawTermDenotes_cell` for the bound). `TermNamesIn t'`: the empty-parameter and identity branches
+return `t`, the `go` branches only swap the instantiation memo around `inst_go_names`. -/
 theorem terms_instantiate_levels_phys_frame {t t' : term.Terms}
     {names : verified_arena.Arena (alloc.sync.Arc Str)} {e res : U32} {ps us : Slice U32}
     (ht : TermsPhysOK t) (hn : TermNamesIn t names)
