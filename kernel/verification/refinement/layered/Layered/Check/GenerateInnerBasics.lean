@@ -89,6 +89,7 @@ structure GenerationCheckInput (inp : parse.Input) (checks : nbe.Store)
   levelWF : LevelArenaWF inp.t.u.levels
   instOK : InstOK inp.t
   envOK : EnvOK inp.t inp.env inp.context rows
+  liveEnvOK : EnvOK inp.t inp.env synthetic.Context.LIVE rows
   captured : inp.context.live = false
   generationBound : inp.context.generation.val ≤ inp.generations.val
   resolutions : KnownResolutions inp.env inp.context inp.context.known
@@ -102,6 +103,18 @@ structure GenerationCheckInput (inp : parse.Input) (checks : nbe.Store)
         G { checks with native := vs } inp.env
   holder : HolderOK inp.t inp.env checks.verdict_known checks.native
   base : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2
+
+/-- The name tables justify LIVE reserved-name lookups at any row table whose environment invariant
+holds at a captured context. -/
+theorem EnvOK.live_of_nameTables {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+    {rows : U32 → Option env.Decl} (h : EnvOK t ev ctx rows) (tables : NameTablesOK ev) :
+    EnvOK t ev synthetic.Context.LIVE rows := by
+  refine { h with reservedNamed := ?_ }
+  intro text n _ hresolve
+  rw [resolve_live_get _ _ _ (by simp [synthetic.Context.LIVE])] at hresolve
+  obtain ⟨o, ho, hr⟩ := bind_eq_ok hresolve
+  cases Result.ok_injective hr
+  exact tables.2.2.2.2.2.1 text n ho
 
 /-- A reset leaves default value storage at an untagged generation. Its value-store invariant can
 use the default map in any world. -/

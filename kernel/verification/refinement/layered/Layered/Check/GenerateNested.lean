@@ -155,7 +155,8 @@ private theorem generation_rows_kept {ev ev' : env.Environment} {rows rows' : U3
 
 private theorem GenerationCheckInput.afterDeclare {inp out : parse.Input} {checks : nbe.Store}
     {rows rows' : U32 → Option env.Decl} (h : GenerationCheckInput inp checks rows)
-    (hEnv : EnvOK out.t out.env out.context rows') (hSub : ∀ n d, rows n = some d → rows' n = some d)
+    (hEnv : EnvOK out.t out.env out.context rows')
+    (hLive : EnvOK out.t out.env synthetic.Context.LIVE rows') (hSub : ∀ n d, rows n = some d → rows' n = some d)
     (ht : out.t = inp.t) (hn : out.env.names = inp.env.names) (hk : out.env.name_keys = inp.env.name_keys)
     (hb : out.base_verdicts = inp.base_verdicts) (cache : CachedContextOK out)
     (nat : (∃ n, (staticWorld out.t out.env out.context out.context.known).authorized n) →
@@ -169,7 +170,7 @@ private theorem GenerationCheckInput.afterDeclare {inp out : parse.Input} {check
   have hxL : ArenaExtends inp.t.u.levels out.t.u.levels := by rw [ht]; exact .refl _
   have hxNm : IndexExtends inp.env.names out.env.names := by rw [hn]; exact .refl _
   have hxK : IndexExtends inp.env.name_keys out.env.name_keys := by rw [hk]; exact .refl _
-  refine ⟨ht.symm ▸ h.storeOK, ht.symm ▸ h.levelWF, ht.symm ▸ h.instOK, hEnv, cache.2.1, cache.2.2.1,
+  refine ⟨ht.symm ▸ h.storeOK, ht.symm ▸ h.levelWF, ht.symm ▸ h.instOK, hEnv, hLive, cache.2.1, cache.2.2.1,
     cache.1, nat, hRetained, h.holder.grow hxN hxL hxK hxNm hRows, ?_⟩
   rw [hb]
   exact h.base.grow hxN hxL hxK hxNm hRows
@@ -189,10 +190,16 @@ private theorem GenerationCheckInput.retained_afterDeclare {inp out : parse.Inpu
     have hxNm : ArenaExtends inp.env.names out.env.names := by rw [hn]; exact .refl _
     have hxK : ArenaExtends inp.env.name_keys out.env.name_keys := by rw [hk]; exact .refl _
     rw [hc] at hEnv ⊢
-    have hX := staticWorld_extends_grow h.captured h.envOK hEnv hxN hxL hxNm hxK hSub
-    refine ⟨G, vs, (hinv.env_grow h.envOK hEnv hSub).mono_world hX ?_⟩
+    have hX := staticWorld_extends_grow (kn := inp.context.known) h.captured h.envOK hEnv hxN hxL hxNm hxK hSub
+    refine ⟨G, vs, (StoreInv.env_grow hinv h.envOK hEnv hSub).mono_world hX ?_⟩
     intro n op _ hop
-    simpa only [staticWorld, env.Environment.impl.names, hn] using hop
+    have hNatOp : (staticWorld out.t out.env inp.context inp.context.known).natOp =
+        (staticWorld inp.t inp.env inp.context inp.context.known).natOp := by
+      change (staticWorld out.t { inp.env with names := out.env.names } inp.context inp.context.known).natOp = _
+      rw [hn]
+      rfl
+    rw [← hNatOp]
+    exact hop
   · exact (h.not_retained_after_refresh hg fresh hr).elim
 
 /-- The tail of `inductive::generate_nested` on a nested block (`inductive.rs`): on the input the auxiliary
@@ -200,14 +207,14 @@ generation and the zero-rank check leave, the original types are declared with t
 generated metadata, their constructors are checked and declared, and the restored recursors are
 declared without rules, checked, and given their rules. The output's environment holds exactly the
 input's rows, the metadata rows, the constructors' rows and the restored recursors. -/
-theorem generate_nested_tail_ok {ctx : synthetic.Context} (hOC : OriginalCtorsFrame) (hOcc : OccurrencesFrame) (hRS : RestoredFrame)
+theorem generate_nested_tail_ok (hOC : OriginalCtorsFrame) (hOcc : OccurrencesFrame) (hRS : RestoredFrame)
     (hccr : ComputationRulesFrame) {rows : U32 → Option env.Decl} {input4 input5 input6 input7 input8
       input9 input10 input11 input12 : parse.Input} {nst : inductive.Nested} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {recursive : Bool} {result : U32} {ils : alloc.vec.Vec U32}
     {restored v : alloc.vec.Vec env.Decl} {checks4 checks5 checks6 checks7 checks8 checksOut : nbe.Store}
     {i0 : inductive.Ind}
     (hok4 : StoreOK input4.t.u.levels input4.t.scope) (hlw4 : LevelArenaWF input4.t.u.levels)
-    (hinst4 : InstOK input4.t) (hE4 : EnvOK input4.t input4.env ctx rows)
+    (hinst4 : InstOK input4.t) (hE4 : EnvOK input4.t input4.env synthetic.Context.LIVE rows)
     (hEntry4 : GenerationCheckInput input4 checks4 rows)
     (hReset4 : ∃ before, nbe.Store.reset_keeping_verdicts before = Result.ok checks4)
     (hCache5 : CachedContextOK input5) (hCache9 : CachedContextOK input9)
@@ -244,7 +251,12 @@ theorem generate_nested_tail_ok {ctx : synthetic.Context} (hOC : OriginalCtorsFr
           (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow i0.params c)))
           (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows))) n
           = some d0) ∧
-      EnvOK input12.t input12.env ctx (restored.val.foldl
+      EnvOK input12.t input12.env synthetic.Context.LIVE (restored.val.foldl
+        (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
+        (ctors.val.foldl
+          (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow i0.params c)))
+          (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows))) ∧
+      EnvOK input12.t input12.env input12.context (restored.val.foldl
         (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
         (ctors.val.foldl
           (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow i0.params c)))
@@ -253,14 +265,14 @@ theorem generate_nested_tail_ok {ctx : synthetic.Context} (hOC : OriginalCtorsFr
     declare_inductives_ok hdi hE4 hres hi0 hfs
   let rows5 := ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) =>
     Function.update r d.name (some d)) rows
-  have ht5 : input5.t = input4.t := congrArg parse.Input.t h5
-  have hb5 : input5.base_verdicts = input4.base_verdicts := congrArg parse.Input.base_verdicts h5
+  have ht5 : input5.t = input4.t := by simpa only using congrArg parse.Input.t h5
+  have hb5 : input5.base_verdicts = input4.base_verdicts := by simpa only using congrArg parse.Input.base_verdicts h5
   have hEnv5 : EnvOK input5.t input5.env input5.context rows5 :=
-    ht5.symm ▸ hE5own hEntry4.envOK
+    ht5.symm ▸ hE5own hEntry4.envOK hE4
   obtain ⟨before, hr4⟩ := hReset4
   obtain ⟨_, vs, hv⟩ := reset_keeping_verdicts_retained hr4
     (staticWorld input5.t input5.env input5.context input5.context.known) input5.env
-  have hEntry5 := hEntry4.afterDeclare hEnv5 hSub5 ht5 hn5 hk5 hb5 hCache5 hNat5 (fun _ => ⟨_, vs, hv⟩)
+  have hEntry5 := hEntry4.afterDeclare hEnv5 (ht5.symm ▸ hE5) hSub5 ht5 hn5 hk5 hb5 hCache5 hNat5 (fun _ => ⟨_, vs, hv⟩)
   have hFormer : ∀ i, inds.val[0]? = some i →
       ∃ raw, RawTermDenotes (termCell input5.t.scope) i.d.ty raw := by
     intro i hi
@@ -276,11 +288,13 @@ theorem generate_nested_tail_ok {ctx : synthetic.Context} (hOC : OriginalCtorsFr
   obtain ⟨h7, hg7, hGen7, hEntry7, _⟩ := hOcc _ _ _ _ _ _ hocc hEntry6
   have hg7' : TermsGrow input4.t input7.t := ht5 ▸ hg6.trans hg7
   obtain ⟨_, hlw7, _, hN7, hL7⟩ := hg7' hok4 hlw4 hinst4
-  have he7 : input7.env = input5.env := (congrArg parse.Input.env h7).trans (congrArg parse.Input.env h6)
-  have hCtx7 : input7.context = input6.context := congrArg parse.Input.context h7
+  have he6 : input6.env = input5.env := by simpa only using congrArg parse.Input.env h6
+  have he7 : input7.env = input5.env := (by simpa only using congrArg parse.Input.env h7 :
+    input7.env = input6.env).trans he6
+  have hCtx7 : input7.context = input6.context := by simpa only using congrArg parse.Input.context h7
   rw [← hCtx7] at hGen7
   have hn7 : input7.env.names = input4.env.names := (congrArg env.Environment.names he7).trans hn5
-  have hE7 : EnvOK input7.t input7.env ctx rows5 := by
+  have hE7 : EnvOK input7.t input7.env synthetic.Context.LIVE rows5 := by
     rw [he7]
     exact hE5.grow hN7 hlw4.mem hlw7.mem hL7
   have hCtors7 : ∀ c ∈ ctors.val, DeclFacts input7.t input7.env c.d ∧ c.fields.val ≤ 2 ^ 32 := by
@@ -302,38 +316,42 @@ theorem generate_nested_tail_ok {ctx : synthetic.Context} (hOC : OriginalCtorsFr
     intro d hd
     obtain ⟨orig, hmem, rfl⟩ := List.mem_map.mp hd
     have hRow := (hRows7 orig hmem).clear_rules
-    rw [hn8]
-    exact hRow
+    simpa only [RowOK, hn8] using hRow
   obtain ⟨h9, hp9, hn9, hm9, hk9, hi9, hFresh, hE9, hE9own⟩ := declare_ok hdcl hE8 hRows8
   let rows9 := (alloc.vec.Vec.deref v).val.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) =>
     Function.update r d.name (some d)) rows8
-  have ht9 : input9.t = input7.t := (congrArg parse.Input.t h9).trans (congrArg parse.Input.t h8)
-  have hb9 : input9.base_verdicts = input7.base_verdicts :=
-    (congrArg parse.Input.base_verdicts h9).trans (congrArg parse.Input.base_verdicts h8)
+  have ht8 : input8.t = input7.t := by simpa only using congrArg parse.Input.t h8
+  have ht9 : input9.t = input7.t := (by simpa only using congrArg parse.Input.t h9 : input9.t = input8.t).trans ht8
+  have hb8 : input8.base_verdicts = input7.base_verdicts := by simpa only using congrArg parse.Input.base_verdicts h8
+  have hb9 : input9.base_verdicts = input7.base_verdicts := (by simpa only using congrArg parse.Input.base_verdicts h9 :
+    input9.base_verdicts = input8.base_verdicts).trans hb8
   have hSub9 : ∀ n d, rows5 n = some d → rows9 n = some d := by
     intro n d hd
     have hh := hSub8 n d hd
     exact (foldl_update_not_mem _ _ (hFresh n d hh)).trans hh
   have hEnv9 : EnvOK input9.t input9.env input9.context rows9 :=
-    ht9.symm ▸ hE9own (hE8own hEntry7.envOK)
-  have hEntry9 := hEntry7.afterDeclare hEnv9 hSub9 ht9 (hn9.trans hn8) (hk9.trans hk8) hb9 hCache9 hNat9
+    ht9.symm ▸ hE9own (hE8own hEntry7.envOK hE7) hE8
+  have hEntry9 := hEntry7.afterDeclare hEnv9 (ht9.symm ▸ hE9) hSub9 ht9 (hn9.trans hn8) (hk9.trans hk8) hb9 hCache9 hNat9
     (hEntry7.retained_afterDeclare hEnv9 hSub9 ht9 (hn9.trans hn8) (hk9.trans hk8) (hp9.trans hp8) hGen7)
   obtain ⟨h10, hg10, hEntry10, _⟩ := hRS _ _ _ _ _ _ hcar hEntry9
   obtain ⟨_, hlw10, _, hN10, hL10⟩ := hg10 hEntry9.storeOK hEntry9.levelWF hEntry9.instOK
-  have he10 : input10.env = input9.env := congrArg parse.Input.env h10
+  have he10 : input10.env = input9.env := by simpa only using congrArg parse.Input.env h10
   have hRows10 : ∀ d ∈ (alloc.vec.Vec.deref restored).val, RowOK input10.t input10.env d := by
     intro d hd
-    exact (ht9.symm ▸ hRows7 d hd).mono hN10 hEntry9.levelWF.mem hlw10.mem hL10
+    have hd9 : RowOK input9.t input7.env d := ht9.symm ▸ hRows7 d hd
+    exact hd9.mono hN10 hEntry9.levelWF.mem hlw10.mem hL10
       ((congrArg env.Environment.names he10).trans (hn9.trans hn8))
-  obtain ⟨h11, hs11, hlw11, hi11', hN11, hL11, _, _⟩ :=
+  obtain ⟨h11, hs11, hlw11, hi11', hN11, hL11, _, hEntry11⟩ :=
     hccr _ _ _ _ _ _ hcr hEntry10 (fun d hd => (hRows10 d hd).computationHandles hEntry10.storeOK.terms.store)
-  have he11 : input11.env = input10.env := congrArg parse.Input.env h11
+  have he11 : input11.env = input10.env := by simpa only using congrArg parse.Input.env h11
   have hRows11 : ∀ d ∈ (alloc.vec.Vec.deref restored).val, RowOK input11.t input11.env d :=
     fun d hd => (hRows10 d hd).mono hN11 hlw10.mem hlw11.mem hL11 (congrArg env.Environment.names he11)
-  have hE11 : EnvOK input11.t input11.env ctx rows9 := by
+  have hE11 : EnvOK input11.t input11.env synthetic.Context.LIVE rows9 := by
     rw [he11, he10]
     exact (ht9.symm ▸ hE9).grow (hN10.trans hN11) hEntry9.levelWF.mem hlw11.mem (hL10.trans hL11)
-  obtain ⟨ht12, hn12, hm12, hk12, hi12, _, hReset, hE12, _⟩ := install_rules_ok hir hE11 hRows11
+  obtain ⟨ht12, hn12, hm12, hk12, hi12, _, hReset, hE12, h12⟩ := install_rules_ok hir hE11 hRows11
+  obtain ⟨_, _, _, _, _, _, _, hE12own, _⟩ := install_rules_ok hir hEntry11.envOK hRows11
+  have hCtx12 : input12.context = input11.context := by simpa only using congrArg parse.Input.context h12
   have hg12 : TermsGrow input4.t input12.t := by
     have hg11 : TermsGrow input10.t input11.t := fun _ _ _ => ⟨hs11, hlw11, hi11', hN11, hL11⟩
     rw [ht12]
@@ -344,7 +362,7 @@ theorem generate_nested_tail_ok {ctx : synthetic.Context} (hOC : OriginalCtorsFr
   have hRest : (alloc.vec.Vec.deref restored).val = restored.val := vec_deref_val restored
   refine ⟨ds, by simpa only [vec_deref_val] using hds, hg12, by rw [hn12, he11, he10, hn9, hn8, hn7],
     by rw [hm12, he11, he10, hm9, hm8, hm7], by rw [hk12, he11, he10, hk9, hk8, hk7],
-    by rw [hi12, he11, he10, hi9, hi8, hi7], fun W => hReset W input12.env, ?_, ?_⟩
+    by rw [hi12, he11, he10, hi9, hi8, hi7], fun W => hReset W input12.env, ?_, ?_, ?_⟩
   · intro n d hd
     have hh := hFresh n d (hSub8 n d (hSub5 n d hd))
     have hf : n ∉ restored.val.map (·.name) := by
@@ -354,6 +372,11 @@ theorem generate_nested_tail_ok {ctx : synthetic.Context} (hOC : OriginalCtorsFr
     rw [hv, foldl_update_clearRules, hRest] at hE12
     rw [ht12]
     exact hE12
+
+  · dsimp only [rows9] at hE12own
+    rw [hv, foldl_update_clearRules, hRest] at hE12own
+    rw [ht12, hCtx12]
+    exact hE12own
 
 #print axioms generate_nested_tail_ok
 
@@ -501,7 +524,7 @@ theorem generate_nested_restored_ok {ctx : synthetic.Context} (hOC : OriginalCto
     {decls v : alloc.vec.Vec env.Decl} {checks4 checks5 checks6 checks7 checks8 checksOut : nbe.Store}
     {i0 : inductive.Ind}
     (hok3 : StoreOK input3.t.u.levels input3.t.scope) (hlw3 : LevelArenaWF input3.t.u.levels)
-    (hinst3 : InstOK input3.t) (hE3 : EnvOK input3.t input3.env ctx rows)
+    (hinst3 : InstOK input3.t) (hE3 : EnvOK input3.t input3.env ctx rows) (hnt3 : NameTablesOK input3.env)
     (hi0 : inds.val[0]? = some i0) (hfs : ∀ i ∈ inds.val, DeclFacts input3.t input3.env i.d)
     (hcfs : ∀ c ∈ ctors.val, DeclFacts input3.t input3.env c.d ∧ c.fields.val ≤ 2 ^ 32)
     (hgC : TermsGrow input3.t inpC.t) (hxC : ArenaExtends input3.env.names inpC.env.names)
@@ -546,29 +569,34 @@ theorem generate_nested_restored_ok {ctx : synthetic.Context} (hOC : OriginalCto
           (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow i0.params c)))
           (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows))) n
           = some d0) ∧
-      EnvOK out.t out.env ctx (decls.val.foldl
+      EnvOK out.t out.env synthetic.Context.LIVE (decls.val.foldl
+        (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
+        (ctors.val.foldl
+          (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow i0.params c)))
+          (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows))) ∧
+      EnvOK out.t out.env out.context (decls.val.foldl
         (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
         (ctors.val.foldl
           (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow i0.params c)))
           (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows))) := by
-  have he4z : input4z.env = input4.env := congrArg parse.Input.env hzrFields
+  have he4z : input4z.env = input4.env := by simpa only using congrArg parse.Input.env hzrFields
   have hn4z : input4z.env.names = inpC.env.names := (congrArg env.Environment.names he4z).trans hn4
   have hnt4z : NameTablesOK input4z.env := by
     rw [he4z]
-    exact nameTablesOK_congr hn4 hm4 hk4 hi4 hntC
+    exact hntC.congr hn4 hm4 hk4 hi4
   have hgZ : TermsGrow inpC.t input4z.t := ht4 ▸ hzrGrow
   obtain ⟨hsC, hlC, hiC, hNC, hLC⟩ := hgC hok3 hlw3 hinst3
   obtain ⟨hsZ, hlZ, hiZ, hNZ, hLZ⟩ := hgZ hsC hlC hiC
-  have hE4z : EnvOK input4z.t input4z.env ctx rows := by
+  have hE4z : EnvOK input4z.t input4z.env synthetic.Context.LIVE rows := by
     rw [he4z]
-    exact (hE3.grow (hNC.trans hNZ) hlw3.mem hlZ.mem (hLC.trans hLZ)).restored hd4 hc4
+    exact ((hE3.live_of_nameTables hnt3).grow (hNC.trans hNZ) hlw3.mem hlZ.mem (hLC.trans hLZ)).restored hd4 hc4
       (by rw [hn4]; exact hxC) (he4z ▸ hnt4z)
   have hGrowFacts : ∀ d, DeclFacts input3.t input3.env d → DeclFacts input4z.t input4z.env d :=
     fun _ h => h.grow (hNC.trans hNZ) hE3.namesWF hE4z.namesWF (hn4z.symm ▸ hxC)
   have hRestored : ∀ d ∈ decls.val, RowOK input4z.t input4z.env d :=
     fun d hd => (hrowsC d hd).mono hNZ hlC.mem hlZ.mem hLZ hn4z
   have hResZ := Nat.lt_of_lt_of_le hresC (arenaLen_le_of_extends hlC.mem hlZ.mem hLZ)
-  obtain ⟨ds, hds, hgOut, hnOut, hmOut, hkOut, hiOut, hstore, hsub, hEOut⟩ :=
+  obtain ⟨ds, hds, hgOut, hnOut, hmOut, hkOut, hiOut, hstore, hsub, hEOut, hEOutOwn⟩ :=
     generate_nested_tail_ok hOC hOcc hRS hccr hsZ hlZ hiZ hE4z hEntry4z hReset4 hCache5 hCache9 hNat5 hNat9
       hSafe hResZ hi0 (fun i hi => hGrowFacts _ (hfs i hi))
       (fun c hc => ⟨hGrowFacts _ (hcfs c hc).1, (hcfs c hc).2⟩) hdi hoc hocc hdc hwr hdcl hcar hcr hir hRestored
@@ -579,8 +607,8 @@ theorem generate_nested_restored_ok {ctx : synthetic.Context} (hOC : OriginalCto
   have hi : out.env.name_intern = inpC.env.name_intern := hiOut.trans ((congrArg env.Environment.name_intern he4z).trans hi4)
   refine ⟨ds, hds, hgC.trans (hgZ.trans hgOut), hgZ.trans hgOut,
     Nat.lt_of_lt_of_le hResZ (arenaLen_le_of_extends hlZ.mem hlOut.mem hLOut), hn, hm, hk, hi,
-    hn.symm ▸ hxC, ?_, hstore, hsub, hEOut⟩
-  exact nameTablesOK_congr hn hm hk hi hntC
+    hn.symm ▸ hxC, ?_, hstore, hsub, hEOut, hEOutOwn⟩
+  exact hntC.congr hn hm hk hi
 
 #print axioms generate_nested_restored_ok
 #print axioms EnvOK.restored

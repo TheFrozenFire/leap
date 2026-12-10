@@ -283,11 +283,10 @@ theorem generate_phase5 {ctx : synthetic.Context} (hccr : ComputationRulesFrame)
   rw [hslice] at hE3 hFresh
   have ht3 : inp3.t = t9 := (congrArg parse.Input.t h3).trans htD
   have hRows3 : ∀ d ∈ decls.val, RowOK inp3.t inp3.env d := by
-    rw [ht3, hn3, heD]
-    exact hrows
+    simpa only [RowOK, ht3, hn3, heD] using hrows
   obtain ⟨h4, hs4, hl4, hi4, hN, hL, hprov, _⟩ :=
     hccr _ _ _ _ _ _ hcr hEntry (fun d hd => (hRows3 d hd).computationHandles hEntry.storeOK.terms.store)
-  have he4 : inp4.env = inp3.env := congrArg parse.Input.env h4
+  have he4 : inp4.env = inp3.env := by simpa only using congrArg parse.Input.env h4
   have hE4 : EnvOK inp4.t inp4.env ctx
       ((decls.val.map clearRules).foldl (fun r d => Function.update r d.name (some d)) rows2) := by
     rw [he4]
@@ -296,16 +295,20 @@ theorem generate_phase5 {ctx : synthetic.Context} (hccr : ComputationRulesFrame)
     fun d hd => (hRows3 d hd).mono hN hEntry.levelWF.mem hl4.mem hL (congrArg env.Environment.names he4)
   obtain ⟨ht5, hn5, hm5, hk5, hi5, ⟨fresh, _, h5store⟩, hReset, hE5, h5⟩ :=
     install_rules_ok hir hE4 hRows4
-  have hp5 : ContextProgress inp5 inpD :=
-    (ContextProgress.of_eq (congrArg parse.Input.context h5) (congrArg parse.Input.generations h5)).trans
-      ((ContextProgress.of_eq (congrArg parse.Input.context h4) (congrArg parse.Input.generations h4)).trans hp3)
-  have hbase : inp3.base_verdicts = inpD.base_verdicts := congrArg parse.Input.base_verdicts h3
+  have hp4 : ContextProgress inp4 inp3 := ContextProgress.of_eq
+    (by simpa only using congrArg parse.Input.context h4)
+    (by simpa only using congrArg parse.Input.generations h4)
+  have hp5 : ContextProgress inp5 inp4 := ContextProgress.of_eq
+    (by simpa only using congrArg parse.Input.context h5)
+    (by simpa only using congrArg parse.Input.generations h5)
+  have hbase : inp3.base_verdicts = inpD.base_verdicts := by
+    simpa only using congrArg parse.Input.base_verdicts h3
   rw [hbase] at hprov
   refine ⟨ht5.symm ▸ hs4, ht5.symm ▸ hl4, ht5.symm ▸ hi4, by rw [ht5, ← ht3]; exact hN,
     by rw [ht5, ← ht3]; exact hL, by rw [hn5, he4, hn3, heD], by rw [hm5, he4, hm3, heD],
     by rw [hk5, he4, hk3, heD], by rw [hi5, he4, hi3, heD], fun W => hReset W inp5.env,
     ?_, ?_, (VerdictsFrom.of_eq _ (congrArg nbe.Store.native h5store)
-      (congrArg nbe.Store.verdict_known h5store)).trans hprov, ?_, hp5⟩
+      (congrArg nbe.Store.verdict_known h5store)).trans hprov, ?_, hp5.trans (hp4.trans hp3)⟩
   · intro n d hd
     have hf : n ∉ decls.val.map (·.name) := by
       simpa only [List.map_map, Function.comp_def, clearRules_name] using hFresh n d hd
@@ -378,7 +381,10 @@ theorem declOut_rowOK {self : inductive.Recursors} {inds : List inductive.Ind}
 #print axioms declOut_rowOK
 
 include hF in
-/-- `inductive::generate_inner` (`inductive.rs:991-1085`) on a non-nested block, along the calls of its run (`generate_inner_calls`). The input's cached context was captured fresh (`T`), its checking store and base verdicts hold their receipts, and its checking store satisfies the store invariant at the cached context. Each stage captures the context: the first capture returns the cached one, and every stage entry keeps a clean cache (`CacheTracked`), so each stage checker runs at a captured context whose known constants resolve as recorded and whose reserved `Nat` constructors are safe rows. A stage reuses the previous checker's store exactly when the two contexts share a generation, which makes them one context; otherwise its store starts afresh in its own world. Over an input whose term store and environment satisfy the invariants, the formers are checked and declared (phase 1), the constructors are checked and declared (phase 2), and whether the family eliminates only into `Prop` is decided (phase 3), with their certificates. The recursors' checker satisfies the premises of `recursor_declarations_ok` and runs `recursor_declarations` to the generated rows, whose types and rule right-hand sides are closed; the output's term store and environment satisfy the invariants, the positive verdicts of its checking store come from the input's checking store or its base verdicts, each under a key equal to the output's (`VerdictsFrom`), its name keys extend the input's, and its environment holds exactly the input's rows, the formers', the constructors' and the generated recursors'. -/
+/-- `inductive::generate_inner` (`inductive.rs:991-1085`) on a non-nested block, along the calls of its run (`generate_inner_calls`). The input's cached context was captured fresh (`T`), its checking store and base verdicts hold their receipts, and its checking store satisfies the store invariant at the cached context. Each stage captures the context: the first capture returns the cached one, and every stage entry keeps a clean cache (`CacheTracked`), so each stage checker runs at a captured context whose known constants resolve as recorded and whose reserved `Nat` constructors are safe rows. A stage reuses the previous checker's store exactly when the two contexts share a generation, which makes them one context; otherwise its store starts afresh in its own world. Over an input whose term store and environment satisfy the invariants, the formers are checked and declared (phase 1), the constructors are checked and declared (phase 2), and whether the family eliminates only into `Prop` is decided (phase 3), with their certificates. The recursors' checker satisfies the premises of `recursor_declarations_ok` and runs `recursor_declarations` to the generated rows, whose types and rule right-hand sides are closed; the output's term store and environment satisfy the invariants, the positive verdicts of its checking store come from the input's checking store or its base verdicts, each under a key equal to the output's (`VerdictsFrom`), its name keys extend the input's, and its environment holds exactly the input's rows, the formers', the constructors' and the generated recursors'. The phase-5 entry package uses the stage-4 checker's store invariant over
+the recursor declaration postcondition, with receipts transported from the entry and base holders along
+the stage selections. A spelling refresh at `inductive.declare` selects a new generation. The same-context
+branch transports the retained store over the rule-free rows. -/
 theorem generate_inner_ok {ctx : synthetic.Context} (hauth : AuthorizedMono) (hccr : ComputationRulesFrame)
     {inp : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice U32}
     {G : Ghost}
