@@ -2679,8 +2679,12 @@ theorem store_clear_restrict_arenas {t₀ t₁ : term.Terms} {ev : env.Environme
     (h : nbe.Store.clear s = Result.ok s') :
     StoreInv (staticWorld t₀ ev ctx kn) Ghost.init s' ev ∧ s'.context = 0#u32 ∧
       s'.signatures = s.signatures ∧ s'.native = s.native ∧ s'.generation = s.generation := by
-  sorry
-
+  obtain ⟨hinv1, hctx, hsig, hnat, hgen⟩ := store_clear_inv hinv h
+  obtain ⟨hpost, _, _, _⟩ := store_clear_spec hinv.clearable h
+  exact ⟨storeInv_of_post_init hpost (store_clear_pruned h) hinv1.levels
+      (nativeOK_restrict_arenas hok0 hlw0 hE0 hxN hxL hinv1.native)
+      (signaturesOK_init_restrict_arenas hok0 hlw0 hE0 hxN hxL hinv1.signatures),
+    hctx, hsig, hnat, hgen⟩
 /-- `Store::release_values` restricts `StoreInv` from an extended arena `t₁` back to the base
 arena `t₀` while keeping `signatures`, `native`, and `generation`. -/
 theorem store_release_values_restrict_arenas {t₀ t₁ : term.Terms} {ev : env.Environment}
