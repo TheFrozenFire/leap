@@ -52,7 +52,18 @@ theorem reserved_recursor_names_loop_nameStep :
       (out : alloc.vec.Vec U32 × parse.Input),
       inductive.reserved_recursor_names_loop iter inp recnames = Result.ok out → NameTablesOK inp.env →
       NameStep inp.env out.2.env := by
-  sorry
+  partial_induct inductive.reserved_recursor_names_loop
+  intro loop ih iter inp recnames out h hnt
+  obtain ⟨⟨o, iter1⟩, -, h⟩ := bind_eq_ok h
+  cases o with
+  | none =>
+    cases Result.ok_injective h
+    exact NameStep.refl hnt
+  | some n =>
+    obtain ⟨⟨i, e⟩, hs, h⟩ := bind_eq_ok h
+    obtain ⟨recnames1, -, h⟩ := bind_eq_ok h
+    have st := NameStep.of_str_name hnt hs
+    exact st.trans (ih _ _ _ _ h st.2.2.1)
 
 /-- `inductive::reserved_recursor_names` is a name step. -/
 theorem reserved_recursor_names_nameStep {inp out : parse.Input} {names : Slice U32} {recnames : alloc.vec.Vec U32}
