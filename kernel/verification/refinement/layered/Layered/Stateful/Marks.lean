@@ -9,6 +9,7 @@ import Layered.Check.RecordedStore
 import Layered.Session.Transactions
 import Layered.Session.ReachLocal
 import Layered.Session.Rollback
+import Layered.Session.BlockDeps
 
 /-!
 # Milestone 2 transaction, builder, and cache physical frames (`stateful-layer-rep.md`, `stateful-layer-frame.md`)
@@ -230,8 +231,8 @@ theorem depUndoAt_check_dependencies {s s' : parse.Input} {m : SavedMark} {e : U
     (hrec : s.recording_deps = false) (htx : s.transaction.isSome = true)
     (hdep : DepUndoAt s m)
     (hcall : parse.Input.check_dependencies s e = .ok (r, s')) :
-    DepUndoAt s' m := by
-  sorry
+    DepUndoAt s' m :=
+  (Layered.Session.check_dependencies_undo hrec hcall).undo htx ⟨⟨0, .fresh 0, (0, 0), 0, captureArenas m.inpC, []⟩, m.inpC, m.cp, m.e0, m.rowsC⟩ hdep
 
 /-- `clear_dependencies` leaves `dependencies` empty and `DepUndoAt` holds whenever `m.inpC` also
 had empty `dependencies` (used when closing a module view at `commit_checkpoint`). -/
