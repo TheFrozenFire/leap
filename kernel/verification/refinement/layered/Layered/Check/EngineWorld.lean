@@ -404,30 +404,24 @@ private theorem getElem?_of_index_usize {α : Type} {n : Usize} {a : Array α n}
     cases Result.ok_injective h
     simpa using hy
 
-/-- A node `Storage::unpack` returns at handle `e` is the node `termCell` reads at `e`, from the
-well-formed packed arenas alone (no platform-width premise): every packed node decodes to the raw
-term whose cell it denotes. -/
-theorem termCell_of_unpack_ok {sc : scope_backend.Storage} {e : U32} {n : expr_ast.Node}
-    {L : verified_arena.Arena level_ast.Univ} (hw : TermStoreOK L sc)
-    (h : scope_backend.Storage.unpack sc e = Result.ok n) : termCell sc e.val = some n := by
+/-- Unpacking a node reads its term cell whenever the packed arenas are well formed. -/
+theorem termCell_of_unpack_wf {sc : scope_backend.Storage} {e : U32} {n : expr_ast.Node}
+    (hw : TermStoreWF sc) (h : scope_backend.Storage.unpack sc e = Result.ok n) :
+    termCell sc e.val = some n := by
   unfold scope_backend.Storage.unpack at h
   simp only [lift, bind_ok] at h
   obtain ⟨p, hp, h⟩ := bind_eq_ok h
   have hcell : arenaCell sc.packed e.val = some p := by
     have := arenaCell_of_index (α := scope_backend.PackedNode) hp
     rwa [Layered.Terms.cast_usize_val] at this
-  obtain ⟨raw, hraw⟩ := hw.decodes e (hw.store.packed.some_lt hcell)
-  obtain ⟨nd, hnd⟩ := rawTermDenotes_cell hraw
-  rw [termCell_eq, hcell, Option.bind_some] at hnd ⊢
-  unfold packedTerm at hnd ⊢
+  rw [termCell_eq, hcell, Option.bind_some]
+  unfold packedTerm
   unfold scope_backend.Storage.unpack_packed scope_backend.PackedNode.decode_view at h
-  cases hk : p.kind <;> simp only [hk, bind_ok] at h hnd ⊢
+  cases hk : p.kind <;> simp only [hk, bind_ok] at h ⊢
   case Bound | Free | «Sort» | App | Lam | Pi => cases Result.ok_injective h; rfl
   case Const =>
     obtain ⟨us, hus, h⟩ := bind_eq_ok h
-    obtain ⟨levels, hl, _⟩ := Option.bind_eq_some_iff.mp hnd
-    have hl' := const_universe_args_spec hw.store.level_args hw.store.levelArgsBound hl hus
-    rw [hl, ← hl']
+    rw [const_universe_args_of_ok hw.level_args hw.levelArgsBound hus]
     simp only [smallvec.SmallVec.into_vec, bind_ok] at h
     unfold expr_ast.universe_args.UniverseArgs.new at h
     simp only [alloc.vec.Vec.is_empty, bind_ok, lift] at h
@@ -477,5 +471,13 @@ theorem termCell_of_unpack_ok {sc : scope_backend.Storage} {e : U32} {n : expr_a
     have hx := arenaCell_of_index (a := sc.strs) ha
     rw [Layered.Terms.cast_usize_val] at hx
     simp [hx]
+
+/-- A node `Storage::unpack` returns at handle `e` is the node `termCell` reads at `e`, from the
+well-formed packed arenas alone (no platform-width premise): every packed node decodes to the raw
+term whose cell it denotes. -/
+theorem termCell_of_unpack_ok {sc : scope_backend.Storage} {e : U32} {n : expr_ast.Node}
+    {L : verified_arena.Arena level_ast.Univ} (hw : TermStoreOK L sc)
+    (h : scope_backend.Storage.unpack sc e = Result.ok n) : termCell sc e.val = some n :=
+  termCell_of_unpack_wf hw.store h
 
 end Layered.Check
