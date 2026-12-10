@@ -37,11 +37,22 @@ theorem unpack_cellNames {N : Nat} {L : verified_arena.Arena level_ast.Univ}
     (h : scope_backend.Storage.unpack sc e = .ok n) : CellNamesIn N n := by
   sorry
 
+/-- Writing a level whose names are bounded into the importer's target keeps `ImporterOK`, whatever
+the level memo becomes. Route: `term.Terms.level self.target nd` unfolds to this write
+(`hlev : term.Terms.level self.target nd = .ok (out, { self.target with u })` by unfolding and the
+equation `h`), then `terms_level_phys_frame` and `TermsPrefix.trans`. -/
+theorem importer_write_level_ok {names : verified_arena.Arena (alloc.sync.Arc Str)} {src t₀ : term.Terms}
+    {self : error.Importer} {nd : level_ast.Univ} {out : U32} {u : term.Universes}
+    (hi : ImporterOK names src t₀ self) (hnd : UnivNamesIn (arenaLen names) nd)
+    (h : term.Universes.level self.target.u nd = .ok (out, u))
+    (hm : std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global) :
+    ImporterOK names src t₀ { self with target := { self.target with u }, levels := hm } := by
+  sorry
+
 /-- The level import loop keeps `ImporterOK`. Route: `partial_induct error.Importer.level_loop`; a
-`ready` entry writes `node1` with `term.Universes.level` into the target (as `terms_level_phys_frame`
-on `{ i.target with u }`): `node1` is `Zero`, the source's `Param` read at `l`
-(`arenaCell_of_index`, then `hsn.levels`), or `Succ`/`Max`/`IMax` of handles (no names); the
-other steps only push to the work list or read the map. -/
+`ready` entry writes `node1` by `importer_write_level_ok`: `node1` is `Zero`, the source's `Param`
+read at `l` (`arenaCell_of_index`, then `hsn.levels`), or `Succ`/`Max`/`IMax` of handles (no
+names); the other steps only push to the work list or read the map. -/
 theorem importer_level_loop_ok {names : verified_arena.Arena (alloc.sync.Arc Str)} {src t₀ : term.Terms}
     (hsn : TermNamesIn src names) :
     ∀ (ret : alloc.vec.Vec (U32 × Bool)) (i i' : error.Importer),
@@ -68,12 +79,35 @@ theorem importer_expr_loop0_loop0_ok {names : verified_arena.Arena (alloc.sync.A
       ImporterOK names src t₀ self → ImporterOK names src t₀ out.1 := by
   sorry
 
+/-- Writing a node whose names are bounded into the importer's target keeps `ImporterOK`, whatever
+the memo map becomes. Route: `terms_node_phys_frame` on `self.target`, then `TermsPrefix.trans`;
+`source` is untouched. -/
+theorem importer_write_node_ok {names : verified_arena.Arena (alloc.sync.Arc Str)} {src t₀ : term.Terms}
+    {self : error.Importer} {nd : expr_ast.Node} {out : U32} {t2 : term.Terms}
+    (hi : ImporterOK names src t₀ self) (hnd : NodeNamesIn (arenaLen names) nd)
+    (h : term.Terms.node self.target nd = .ok (out, t2))
+    (hm : std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global) :
+    ImporterOK names src t₀ { self with target := t2, exprs := hm } := by
+  sorry
+
+/-- Writing a constant whose name is bounded into the importer's target keeps `ImporterOK`. Route:
+`terms_constant_phys_frame`, then as `importer_write_node_ok`. -/
+theorem importer_write_constant_ok {names : verified_arena.Arena (alloc.sync.Arc Str)}
+    {src t₀ : term.Terms} {self : error.Importer} {n out : U32} {us : Slice U32} {t1 : term.Terms}
+    (hi : ImporterOK names src t₀ self) (hn : n.val < arenaLen names)
+    (h : term.Terms.constant self.target n us = .ok (out, t1))
+    (hm : std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global) :
+    ImporterOK names src t₀ { self with target := t1, exprs := hm } := by
+  sorry
+
 /-- The expression import loop keeps `ImporterOK`. Route: `partial_induct error.Importer.expr_loop0`.
 A `ready` entry unpacks the source cell (`unpack_cellNames` with `hst.store` and
-`allCellNames_of_termNamesIn hsn`, make it public), imports a `Sort`'s level
-(`importer_level_ok`) or a `Const`'s levels (`importer_expr_loop0_loop0_ok`), replaces children by
-map reads, and writes the node with `terms_node_phys_frame` (its names are the unpacked cell's). The
-other steps only push to the work list or read the map. -/
+`allCellNames_of_termNamesIn hsn`), then each node kind is one sub-step and one write. `Sort`:
+`importer_level_ok`, then `importer_write_node_ok`. `Const`: `importer_expr_loop0_loop0_ok`, then
+`importer_write_constant_ok` (the name is the unpacked cell's). App/Lam/Pi/Let/Proj and the leaf
+kinds: the children are map reads that leave the importer unchanged, then `importer_write_node_ok`
+(the written node has the unpacked cell's names). The other steps only push to the work list or
+read the map. -/
 theorem importer_expr_loop0_ok {names : verified_arena.Arena (alloc.sync.Arc Str)} {src t₀ : term.Terms}
     (hst : TermsPhysOK src) (hsn : TermNamesIn src names) :
     ∀ (ret : alloc.vec.Vec (U32 × Bool)) (i : error.Importer) (root : U32) (t : term.Terms)
