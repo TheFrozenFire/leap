@@ -170,28 +170,32 @@ theorem NameStep.trans {a b c : env.Environment} (h1 : NameStep a b) (h2 : NameS
     h1.2.2.2.2.trans h2.2.2.2.2⟩
 
 theorem NameStep.of_str {ev ev' : env.Environment} {pre n : U32} {part : Str} (hnt : NameTablesOK ev)
+    (hc : ev.compact_name_intern = none)
     (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) : NameStep ev ev' := by
   obtain ⟨hk, hg, hkeep, -⟩ := str_name_interns h
-  obtain ⟨hnt', -, -, xk⟩ := str_name_tables hnt h
+  obtain ⟨hnt', -, -, xk⟩ := str_name_tables hnt hc h
   exact ⟨hk, hg, hnt', (hkeep hnt.1).2, xk⟩
 
 theorem name_loop_step (s : Str) (bytes : Slice U8) :
     ∀ (ev : env.Environment) (n : U32) (start i : Usize) (out : U32 × env.Environment),
-      NameTablesOK ev → env.Environment.name_loop s ev bytes n start i = Result.ok out → NameStep ev out.2 := by
+      NameTablesOK ev → ev.compact_name_intern = none →
+      env.Environment.name_loop s ev bytes n start i = Result.ok out → NameStep ev out.2 := by
   partial_induct env.Environment.name_loop
-  intro loop ih ev n start i out hnt h
+  intro loop ih ev n start i out hnt hc h
   unwind h
   all_goals first
     | (cases Result.ok_injective h; exact NameStep.refl hnt)
-    | exact ih _ _ _ _ _ hnt h
-    | exact (NameStep.of_str hnt ‹env.Environment.str_name _ _ _ = Result.ok _›).trans
-        (ih _ _ _ _ _ (NameStep.of_str hnt ‹env.Environment.str_name _ _ _ = Result.ok _›).2.2.1 h)
+    | exact ih _ _ _ _ _ hnt hc h
+    | exact (NameStep.of_str hnt hc ‹env.Environment.str_name _ _ _ = Result.ok _›).trans
+        (ih _ _ _ _ _ (NameStep.of_str hnt hc ‹env.Environment.str_name _ _ _ = Result.ok _›).2.2.1
+          (str_name_compact hc ‹env.Environment.str_name _ _ _ = Result.ok _›) h)
 
 theorem env_name_step {ev ev' : env.Environment} {s : Str} {n : U32} (hnt : NameTablesOK ev)
+    (hc : ev.compact_name_intern = none)
     (h : env.Environment.name ev s = Result.ok (n, ev')) : NameStep ev ev' := by
   unfold env.Environment.name at h
   unwind h
-  · exact name_loop_step s _ ev 0#u32 0#usize 0#usize (n, ev') hnt h
+  · exact name_loop_step s _ ev 0#u32 0#usize 0#usize (n, ev') hnt hc h
   · cases Result.ok_injective h; exact NameStep.refl hnt
 
 theorem NameStep.spelled {ev ev' : env.Environment} (hs : NameStep ev ev') (hnt : NameTablesOK ev) {nm : Lean.Name}
@@ -266,22 +270,24 @@ theorem env_str_name_flat {ev ev' : env.Environment} {pre n : U32} {part : Str} 
 
 theorem name_loop_flat (s : Str) (bytes : Slice U8) :
     ∀ (ev : env.Environment) (n : U32) (start i : Usize) (out : U32 × env.Environment),
-      NameTablesOK ev → env.Environment.name_loop s ev bytes n start i = Result.ok out →
+      NameTablesOK ev → ev.compact_name_intern = none → env.Environment.name_loop s ev bytes n start i = Result.ok out →
       out.2.name_map.flat = ev.name_map.flat := by
   partial_induct env.Environment.name_loop
-  intro loop ih ev n start i out hnt h
+  intro loop ih ev n start i out hnt hc h
   unwind h
   all_goals first
     | (cases Result.ok_injective h; rfl)
-    | exact ih _ _ _ _ _ hnt h
-    | exact (ih _ _ _ _ _ (NameStep.of_str hnt ‹env.Environment.str_name _ _ _ = Result.ok _›).2.2.1 h).trans
+    | exact ih _ _ _ _ _ hnt hc h
+    | exact (ih _ _ _ _ _ (NameStep.of_str hnt hc ‹env.Environment.str_name _ _ _ = Result.ok _›).2.2.1
+          (str_name_compact hc ‹env.Environment.str_name _ _ _ = Result.ok _›) h).trans
         (env_str_name_flat hnt ‹env.Environment.str_name _ _ _ = Result.ok _›)
 
 theorem env_name_flat {ev ev' : env.Environment} {s : Str} {n : U32} (hnt : NameTablesOK ev)
+    (hc : ev.compact_name_intern = none)
     (h : env.Environment.name ev s = Result.ok (n, ev')) : ev'.name_map.flat = ev.name_map.flat := by
   unfold env.Environment.name at h
   unwind h
-  · exact name_loop_flat s _ ev 0#u32 0#usize 0#usize (n, ev') hnt h
+  · exact name_loop_flat s _ ev 0#u32 0#usize 0#usize (n, ev') hnt hc h
   · cases Result.ok_injective h; rfl
 
 /-- `quotient::declare` on a session input keeps the name map's flat table: the prerequisites' names are interned

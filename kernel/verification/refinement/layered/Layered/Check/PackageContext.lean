@@ -522,6 +522,16 @@ theorem refresh_context_envOK {t : term.Terms} {rows : U32 → Option env.Decl} 
     EnvOK t out.env out.context rows := by
   sorry
 
+/-- One accepted `Input::insert_decl` of an admissible row keeps the environment invariant at the input's own
+context, given it at that context and at `LIVE`. Route: `insert_decl_env h` for the `Environment.insert`; without a
+refresh the context stays and `hE.insert` closes it; at a spelling refresh, `refresh_context_envOK` at the
+intermediate input `{ inp with env := e }` from `hE.insert` and `hL.insert` (the fixed-context steps). -/
+theorem insert_decl_envOK_context {t : term.Terms} {rows : U32 → Option env.Decl} {inp out : parse.Input}
+    {d : env.Decl} (h : parse.Input.insert_decl inp d = Result.ok (.Ok (), out)) (hrow : RowOK t inp.env d)
+    (hE : EnvOK t inp.env inp.context rows) (hL : EnvOK t inp.env synthetic.Context.LIVE rows) :
+    EnvOK t out.env out.context (Function.update rows d.name (some d)) := by
+  sorry
+
 /-- At the input's context, positive reserved slots have the same names as in the live environment. -/
 theorem input_context_envOK {inp : parse.Input} {ctx : synthetic.Context} {t : term.Terms} {rows}
     (live : EnvOK t inp.env synthetic.Context.LIVE rows) (cache : CachedContextOK inp)
