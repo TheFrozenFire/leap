@@ -1,6 +1,5 @@
 module
 
-public import LeapRefinement.Host.Generated
 public import LeapRefinement.Host.Generated.Bodies.L037_0
 public import LeapRefinement.Host.Runtime
 
