@@ -338,12 +338,13 @@ theorem exprDenotes_reclose {L : LogicalWorld} {n m : Nat} {Ξ : LocalTele L.ζ 
 
 /-- The opening direction of `exprDenotes_reclose`: a written body that denotes `b'` under the
 telescope, with no free variable, denotes the same expression once its binders are opened to the
-free variables `ids`, read through the stack that maps them back to the telescope's variables. -/
+free variables `ids`, read through the stack that maps them back to the telescope's variables. The
+opened body has no loose bound variable (closing is not injective otherwise). -/
 theorem exprDenotes_open {L : LogicalWorld} {n m : Nat} {Ξ : LocalTele L.ζ L.ps.length n m}
     {ids : List U32} (hlen : ids.length = n) (hnd : ids.Nodup) {b eCl : U32}
     {b' : Expr L.ζ L.ps.length n} {rb : RawTerm}
     (hden : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) eCl b')
-    (hpt : ExprProjTeleOK L.E L.B L.nodes eCl b') (hrb : RawTermDenotes L.nodes b rb)
+    (hpt : ExprProjTeleOK L.E L.B L.nodes eCl b') (hrb : RawTermDenotes L.nodes b rb) (hcl : rb.maxBound = 0)
     (heCl : RawTermDenotes L.nodes eCl (closeStack rb ids.reverse 0)) :
     ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ
       (fun fv => (extendFreeStack (fun _ => (none : Option (Var 0))) ids.reverse fv).map
