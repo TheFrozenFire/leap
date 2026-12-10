@@ -926,7 +926,16 @@ theorem enter_module_view_sim {s s' : parse.Input} {k : Model.KM} {g : RepGhost}
     (hstr : strToUTF8? modName = some modStr)
     (hcall : parse.views.Input.enter_module_view s modIdx modName imports partialAxioms = .ok (r, s')) :
     ArenasExtend s s' ∧ ArenasExtend s' s ∧
-    (r = .Ok () → ∃ k' g', s'.views.current.isSome = true ∧ RepM s' k' g' ctr) ∧
+    (r = .Ok () → ∃ k' g',
+      s'.views.current.isSome = true ∧
+      k'.entries = k.entries ∧ k'.artifacts = k.artifacts ∧
+      k'.natives = k.natives ∧ k'.isRoot = k.isRoot ∧
+      k'.marks = k.marks ∧ k'.failed = false ∧
+      (∃ v, k'.view = some v ∧ v.module = UInt32.ofNat modIdx.val ∧
+        (∀ o, o ∈ v.closure ↔ o = UInt32.ofNat modIdx.val ∨
+          o ∈ Model.closureOf' k (imports.val.map fun x => UInt32.ofNat x.val)) ∧
+        v.root = k.isRoot) ∧
+      RepM s' k' g' ctr) ∧
     (∀ err, r = .Err err → RepM s' k g ctr) := by
   sorry
 
@@ -1617,7 +1626,7 @@ theorem artifact_commit_imports_sim {s : parse.Input} {k : Model.KM} {g : RepGho
     (hrep : RepM s k g ctr) (hmod : DenotesModuleArg s rawMod M)
     (hcall : parse.artifact.Input.artifact_commit_imports s rawMod = .ok (.Ok imports)) :
     k.nativeNameOf M.index = some M.name ∧
-    (∃ v, k.view = some v ∧ v.module = M.index ∧ v.root = false) ∧
+    (∃ v, k.view = some v ∧ v.module = M.index) ∧
     imports.direct.val.map (fun x => UInt32.ofNat x.val) = M.imports.map Prod.fst ∧
     List.Forall₂
       (fun (art : parse.artifact.Installed) (imp : Model.ModIdx × Model.Digest) =>
@@ -1667,12 +1676,118 @@ def STermRefsAllocated (enc : parse.artifact.arena.Encoder) (ownNames : List U32
             ⟨BitVec.ofNat System.Platform.numBits row⟩ = .ok (some h)) ∧
       STermRefsAllocated enc ownNames subj
 
+/-- Post-inner-commit, pre-publication view invariant for encoding module `M`:
+after `commit_hashed_artifact` commits the inner module checkpoint, `s.views.current = none`
+(`k.view = none`) while `M.index` remains registered in `s.views.modules` / `s.views.closures`
+with its captured closure `M.index :: closureOf' k (M.imports.map Prod.fst)` until `register_artifact`
+inserts `M`'s published artifact into `s.views.artifacts`. -/
+structure RepViewsPrePublish (s : parse.Input) (k : Model.KM) (M : Model.ModuleArg)
+    (rows : U32 → Option env.Decl) : Prop where
+  rootFlag : s.root = k.isRoot
+  viewClosed : s.views.current = none ∧ k.view = none
+  pendingUnpublished : k.artifactOf M.index = none
+  nativesByIdx : ∀ idx : U32,
+    ∃ o, parse.views.Input.native_module_name s idx = .ok o ∧
+      o.bind strToUTF8? = k.nativeNameOf (UInt32.ofNat idx.val)
+  nativesByName : ∀ (raw : Str) (nm : String), strToUTF8? raw = some nm →
+    ∃ o, parse.views.Input.native_module_index s raw = .ok o ∧
+      o.map (fun i => UInt32.ofNat i.val) = k.nativeIdxOf nm
+  artifactsMatch :
+    ∀ idx : U32,
+      (lookupArtifactMap s.views.artifacts idx = .ok none ∧
+        k.artifactOf (UInt32.ofNat idx.val) = none) ∨
+      (∃ rawArt art,
+        lookupArtifactMap s.views.artifacts idx = .ok (some rawArt) ∧
+        k.artifactOf (UInt32.ofNat idx.val) = some art ∧
+        strToUTF8? rawArt.«name» = some art.name ∧
+        digestOfArray rawArt.hash = art.hash ∧
+        digestOfArray rawArt.toolchain = art.toolchain ∧
+        provenanceOfRaw rawArt.provenance = art.provenance ∧
+        rawArt.direct.val.map (fun x => UInt32.ofNat x.val) = art.direct ∧
+        ∃ cnt, storage.packed.MappedArtifactRows.declaration_count rawArt.rows = .ok cnt ∧
+          cnt.val = art.rows.length ∧
+          ∀ (i : Usize) (nm : Model.Name), i.val < art.rows.length →
+            art.rows[i.val]? = some nm →
+            ∃ h, storage.packed.MappedArtifactRows.declaration rawArt.rows i = .ok (some h) ∧
+              DenotesName s h nm)
+  registryMatch :
+    s.views.names.len = s.views.closures.len ∧
+    s.views.parents.len = s.views.closures.len ∧
+    s.views.identities.len = s.views.closures.len ∧
+    (∀ idx : U32,
+      (∃ ord : U32, lookupModU32 s.views.modules idx = .ok (some ord) ∧
+        ord.val < s.views.closures.len.val) ↔
+      ((k.artifactOf (UInt32.ofNat idx.val)).isSome ∨ UInt32.ofNat idx.val = M.index)) ∧
+    (∀ idx₁ idx₂ ord₁ ord₂ : U32,
+      lookupModU32 s.views.modules idx₁ = .ok (some ord₁) →
+      lookupModU32 s.views.modules idx₂ = .ok (some ord₂) →
+      (ord₁ = ord₂ ↔ idx₁ = idx₂) ∧
+      (parse.views.ModuleViews.includes s.views ord₁ ord₂ = .ok true ↔
+        if UInt32.ofNat idx₁.val = M.index then
+          UInt32.ofNat idx₂.val = M.index ∨
+            UInt32.ofNat idx₂.val ∈ Model.closureOf' k (M.imports.map Prod.fst)
+        else
+          UInt32.ofNat idx₂.val ∈ Model.closureOfAt k (UInt32.ofNat idx₁.val))) ∧
+    (∀ (idx ord : U32) (art : Model.Installed),
+      lookupModU32 s.views.modules idx = .ok (some ord) →
+      k.artifactOf (UInt32.ofNat idx.val) = some art →
+      ∃ rawNm,
+        storage.Base.get alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord
+          s.views.names ⟨BitVec.ofNat System.Platform.numBits ord.val⟩ = .ok (some rawNm) ∧
+        strToUTF8? rawNm = some art.name ∧
+        lookupStrU32 s.views.ordinals_by_name rawNm = .ok (some ord))
+  ownersMatch :
+    (parse.views.Input.has_unowned_declarations s = .ok false ↔ Model.NoUnowned k) ∧
+    ∀ h raw r, rows h = some raw → DenotesRow s raw r →
+      ∃ o, storage.packed.OwnerMap.owner s.views.owners h = .ok o ∧
+        (o = none ↔ k.ownerOf r.name = none) ∧
+        (∀ ord, o = some ord →
+          ∃ idx : U32, lookupModU32 s.views.modules idx = .ok (some ord) ∧
+            k.ownerOf r.name = some (UInt32.ofNat idx.val))
+  effectiveForward : ∀ h raw, rows h = some raw →
+    ∃ r ∈ k.effectiveRows, DenotesRow s raw r
+  effectiveBackward : ∀ r ∈ k.effectiveRows,
+    ∃ h raw, DenotesName s h r.name ∧ rows h = some raw ∧ DenotesRow s raw r
+  fixedUnrelocated : Model.FixedNamesUnrelocated k
+
+/-- Model-level pre-publication state relation: `k` is the post-inner-commit state obtained from a
+valid (`KM.Inv`) pre-commit state `kPre` whose active view is `M` and whose top two marks are
+`(modInner, modOuter)`, after closing the inner module checkpoint (clearing `view` and `masked`
+while keeping `kPre.flushed.entries`, `kPre.artifacts`, `kPre.natives`, and the outer publication
+mark `mOut :: ms`). Used by `write_block_encodes` and `artifact_encode_sim` so `KM.Inv` is held
+on the reachable pre-commit state rather than the transient post-inner-commit state. -/
+def PrePublishInv (k : Model.KM) (M : Model.ModuleArg) : Prop :=
+  ∃ (kPre : Model.KM) (v : Model.View) (mIn mOut : Model.Mark) (ms : List Model.Mark),
+    Model.KM.Inv kPre ∧
+    kPre.failed = false ∧
+    kPre.view = some v ∧ v.module = M.index ∧ v.root = false ∧
+    (∀ o, o ∈ v.closure ↔ o ∈ Model.closureOf kPre M) ∧
+    kPre.toK.FlushOK ∧
+    kPre.marks = mIn :: mOut :: ms ∧
+    mIn.kind = .modInner ∧ mOut.kind = .modOuter ∧
+    mIn.view = none ∧ mIn.masked = [] ∧
+    k = { kPre.flushed with view := none, masked := [], marks := mOut :: ms }
+
+/-- Post-inner-commit, pre-publication simulation relation for `commit_hashed_artifact`:
+same as `RepM` except `RepViewsPrePublish` tracks `M.index`'s committed ordinal and captured
+closure before `register_artifact` publishes `M`'s artifact. -/
+structure RepMPrePublish (s : parse.Input) (k : Model.KM) (M : Model.ModuleArg)
+    (g : RepGhost) (ctr : Nat) : Prop where
+  notFailed : s.transaction_failed = false ∧ k.failed = false
+  packed : RepPacked s g.rows
+  partialShape : PartialShape s.env
+  live : EnvOK s.t s.env synthetic.Context.LIVE g.rows
+  views : RepViewsPrePublish s k M g.rows
+  marks : RepMarksM s k g ctr
+  caches : RepCaches s g
+  jobs : RepJobs s k.toK g
+
 /-- Semantic invariant of an artifact `arena.Encoder` building a section for module `M` from the
-post-inner-commit state `k` (`k.view = none`, after `commit_hashed_artifact` has captured imports
-and blocks and committed the inner module checkpoint) over own-module declaration handles
-`ownNames` (`stateful-layer-m6.md` §5.2 W, `arena.rs:46-280`):
+post-inner-commit, pre-publication state `k` (`RepMPrePublish`, after `commit_hashed_artifact` has
+captured imports and blocks and committed the inner module checkpoint) over own-module declaration
+handles `ownNames` (`stateful-layer-m6.md` §5.2 W, `arena.rs:46-280`):
 - `enc.addresses = none` (`Encoder::new`, not `Encoder::for_address`), `enc.module` matches
-  `M.index`, `k.view = none`, and `enc.input` satisfies `RepM` at `k`;
+  `M.index`, `k.view = none`, and `enc.input` satisfies `RepMPrePublish` at `(k, M)`;
 - `ownNames.Nodup`, and every `ownNames[i]` is pre-seeded in `enc.declarations` at `Row.local i`;
 - `enc.imported` holds distinct registered artifacts from `enc.input.views.artifacts` in
   `closureOf' k (M.imports.map Prod.fst)` matching `k.artifactOf` (including their exact row
@@ -1688,7 +1803,7 @@ structure EncoderStateOK (enc : parse.artifact.arena.Encoder) (k : Model.KM) (M 
   viewClosed : k.view = none
   importsInstalled : ∀ imp ∈ M.imports,
     ∃ mArt, k.artifactOf imp.1 = some mArt ∧ mArt.hash = imp.2 ∧ mArt.toolchain = M.toolchain
-  repInput : RepM enc.input k g ctr
+  repInput : RepMPrePublish enc.input k M g ctr
   ownNodup : ownNames.Nodup
   ownDen : ∀ i h, ownNames[i]? = some h → DenotesName enc.input h (ownFn i)
   ownSeeded : ∀ i h, ownNames[i]? = some h →
@@ -1966,7 +2081,7 @@ theorem write_block_encodes {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr
     {e : Model.MEntry} {names : Slice U32} {addr : Array Std.U8 32#usize}
     {enc enc' : parse.artifact.arena.Encoder}
     {dir dir' pay pay' : parse.artifact.wire.Writer}
-    (henc : EncoderStateOK enc k M g ctr ownNames ownFn deps) (hinv : Model.KM.Inv k) (hinput : enc.input = s)
+    (henc : EncoderStateOK enc k M g ctr ownNames ownFn deps) (hinv : PrePublishInv k M) (hinput : enc.input = s)
     (he : e ∈ k.entries ∧ e.owner = some M.index ∧
       List.Forall₂ (fun h r => DenotesName s h r.name) names.val e.wireRows)
     (hboot : prov ≠ .StockBootstrap → ∀ h ∈ names.val, ∀ d, g.rows h = some d →
@@ -2001,7 +2116,7 @@ theorem artifact_encode_sim {H : Type} {inst : parse.artifact.SectionHasher H}
     {blocks : Slice (alloc.vec.Vec U32)} {hasher : H}
     {sec : parse.artifact.Section} {rows : parse.artifact.arena.Rows}
     {addrs : alloc.vec.Vec (Array Std.U8 32#usize × U32)}
-    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
+    (hrep : RepMPrePublish s k M g ctr) (hinv : PrePublishInv k M)
     (hmod : DenotesModuleArg s rawMod M)
     (hnat : k.nativeNameOf M.index = some M.name ∧ k.artifactOf M.index = none)
     (hview : k.view = none)

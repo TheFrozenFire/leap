@@ -96,11 +96,46 @@ def DenotesDeclaration (s : parse.Input) : declaration.Declaration → Model.Dec
       List.Forall₂ (DenotesMutualDef s) defs.val defs' ∧ safetyOfRaw sf = sf'
   | _, _ => False
 
+theorem DenotesDeclSig.mono {s₀ s : parse.Input} (hext : ArenasExtend s₀ s)
+    {raw : declaration.Signature} {sig : Model.Signature} (h : DenotesDeclSig s₀ raw sig) :
+    DenotesDeclSig s raw sig :=
+  ⟨DenotesName.mono hext h.1, h.2.1.imp fun _ _ hr => DenotesName.mono hext hr,
+    DenotesTerm.mono hext h.2.2⟩
+
+theorem DenotesCtorDecl.mono {s₀ s : parse.Input} (hext : ArenasExtend s₀ s)
+    {raw : declaration.Constructor} {c : Model.CtorDecl} (h : DenotesCtorDecl s₀ raw c) :
+    DenotesCtorDecl s raw c :=
+  ⟨DenotesDeclSig.mono hext h.1, h.2.1, h.2.2⟩
+
+theorem DenotesIndDecl.mono {s₀ s : parse.Input} (hext : ArenasExtend s₀ s)
+    {raw : declaration.Inductive} {t : Model.IndDecl} (h : DenotesIndDecl s₀ raw t) :
+    DenotesIndDecl s raw t :=
+  ⟨DenotesDeclSig.mono hext h.1, h.2.1, h.2.2.1.imp fun _ _ hc => DenotesCtorDecl.mono hext hc,
+    h.2.2.2⟩
+
+theorem DenotesInductiveBlock.mono {s₀ s : parse.Input} (hext : ArenasExtend s₀ s)
+    {raw : declaration.InductiveBlock} {b : Model.BlockDecl} (h : DenotesInductiveBlock s₀ raw b) :
+    DenotesInductiveBlock s raw b :=
+  ⟨h.1, h.2.imp fun _ _ hi => DenotesIndDecl.mono hext hi⟩
+
+theorem DenotesMutualDef.mono {s₀ s : parse.Input} (hext : ArenasExtend s₀ s)
+    {raw : declaration.MutualDefinition} {md : Model.MutualDef} (h : DenotesMutualDef s₀ raw md) :
+    DenotesMutualDef s raw md :=
+  ⟨DenotesDeclSig.mono hext h.1, DenotesTerm.mono hext h.2.1, h.2.2⟩
+
 /-- `DenotesDeclaration` is monotone across `ArenasExtend`. -/
 theorem DenotesDeclaration.mono {s₀ s : parse.Input} {raw : declaration.Declaration}
     {d : Model.Decl} (hext : ArenasExtend s₀ s) (h : DenotesDeclaration s₀ raw d) :
     DenotesDeclaration s raw d := by
-  sorry
+  cases raw <;> cases d <;> simp only [DenotesDeclaration] at h ⊢ <;>
+    first
+    | exact h.elim
+    | exact ⟨DenotesDeclSig.mono hext h.1, h.2⟩
+    | exact ⟨DenotesDeclSig.mono hext h.1, DenotesTerm.mono hext h.2.1, h.2.2.1, h.2.2.2⟩
+    | exact ⟨DenotesDeclSig.mono hext h.1, DenotesTerm.mono hext h.2⟩
+    | exact ⟨DenotesDeclSig.mono hext h.1, DenotesTerm.mono hext h.2.1, h.2.2⟩
+    | exact DenotesInductiveBlock.mono hext h
+    | exact ⟨h.1.imp fun _ _ hm => DenotesMutualDef.mono hext hm, h.2⟩
 
 /-- Exact coupling between `(rawRow, val, isThm)` passed to `parse.Input.install` (constructed via
 `declaration.Signature.into_decl`) and the corresponding single-row `Model.Decl`. -/
@@ -130,6 +165,40 @@ def DenotesInstallInput (s : parse.Input) (rawRow : env.Decl) (val : Option U32)
         rawRow.unsafe_ = u ∧ rawRow.«partial» = false ∧
         rawRow.identity = none ∧ val = some vh ∧ isThm = false
   | _ => False
+
+/-- An occupied cell of a well-formed arena sits below its length. -/
+private theorem lt_arenaLen_of_cell {α : Type} [Leap.EndStatement.ArenaRecord α]
+    {a : Kernel.verified_arena.Arena α} (hw : ArenaWF a) {i : Nat} {x : α}
+    (h : Leap.EndStatement.arenaCell a i = some x) : i < Leap.EndStatement.arenaLen a := by
+  by_contra hc
+  rw [hw.past i (by omega)] at h
+  cases h
+
+/-- The name-key arena of a well-formed environment decodes every one of its cells: a key's parent
+slot is below it (`strParent`/`numParent`), so a strong induction on the index reaches `.Root`. -/
+private theorem nameKeyDenotes_of_tables {ev : env.Environment} (hk : NameKeysOK ev) :
+    ∀ (i : Nat) (n : U32) (k : env.NameKey), n.val = i →
+      Leap.EndStatement.arenaCell ev.name_keys n.val = some k →
+      ∃ nm, NameKeyDenotes (Leap.EndStatement.arenaCell ev.name_keys) n nm := by
+  intro i
+  induction i using Nat.strong_induction_on with
+  | _ i ih =>
+    intro n k hn hcell
+    have hlen : n.val < Leap.EndStatement.arenaLen ev.name_keys :=
+      lt_arenaLen_of_cell hk.tables.2.1 hcell
+    cases k with
+    | Root => exact ⟨.anonymous, .root hcell⟩
+    | Str p s =>
+      obtain ⟨str, hstr⟩ := hk.utf8 n.val p s hcell
+      have hp : p.val < i := by rw [← hn]; exact hk.strParent n.val p s hcell
+      obtain ⟨k', hcell'⟩ := hk.tables.2.1.cells p.val (by omega)
+      obtain ⟨nm, hnm⟩ := ih p.val hp p k' rfl hcell'
+      exact ⟨.str nm str, .str hcell hstr hnm⟩
+    | Num p kk =>
+      have hp : p.val < i := by rw [← hn]; exact hk.numParent n.val p kk hcell
+      obtain ⟨k', hcell'⟩ := hk.tables.2.1.cells p.val (by omega)
+      obtain ⟨nm, hnm⟩ := ih p.val hp p k' rfl hcell'
+      exact ⟨.num nm kk.val, .num hcell hnm⟩
 
 /-- `declaration.Input.valid_name` succeeds only on handles denoting a name in `s.env.names`. -/
 theorem valid_name_denotes {s : parse.Input} {rows : U32 → Option env.Decl} {nm : U32}

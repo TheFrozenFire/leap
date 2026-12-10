@@ -95,14 +95,26 @@ def BlockHeaderWF (s : parse.Input) (hdr : inductive.BlockHeader) : Prop :=
 /-- Denotation tie between lowered `(inds, ctors, header)` block inputs and `b : Model.BlockDecl`. -/
 def DenotesBlockInputs (s : parse.Input) (inds : List inductive.Ind)
     (ctors : List inductive.Ctor) (hdr : inductive.BlockHeader) (b : Model.BlockDecl) : Prop :=
+  inds ≠ [] ∧
   hdr.np.val = b.params ∧
+  hdr.names.val = inds.map (·.d.«name») ∧
+  hdr.ps.val.Nodup ∧
+  (∀ i₀ rest, inds = i₀ :: rest → hdr.ps.val = i₀.d.params.val) ∧
+  List.Forall₂ (fun p l => arenaCell s.t.u.levels l.val = some (.Param p)) hdr.ps.val hdr.levels.val ∧
+  (∀ c ∈ ctors, c.induct ∈ hdr.names.val) ∧
+  ctors.length = (inds.map (·.ctors.val.length)).sum ∧
   List.Forall₂ (fun (ind : inductive.Ind) (t : Model.IndDecl) =>
     DenotesSig s ind.d t.sig ∧
+    ind.d.params.val.Nodup ∧
+    ind.d.«partial» = false ∧
+    ind.all.val = hdr.names.val ∧
+    ind.ctors.val = (ctors.filter (fun c => c.induct == ind.d.«name»)).map (·.d.«name») ∧
     ind.params.val = b.params ∧ ind.indices.val = t.indices ∧ ind.d.unsafe_ = t.unsafeFlag ∧
-    List.Forall₂ (fun (c : inductive.Ctor) (cd : Model.CtorDecl) =>
-      DenotesSig s c.d cd.sig ∧ c.induct = ind.d.«name» ∧
-      c.params.val = b.params ∧ c.fields.val = cd.fields ∧ c.d.unsafe_ = cd.unsafeFlag)
-      (ctors.filter (fun c => c.induct == ind.d.«name»)) t.ctors)
+    List.Forall₂ (fun (p : inductive.Ctor × Nat) (cd : Model.CtorDecl) =>
+      DenotesSig s p.1.d cd.sig ∧ p.1.d.params.val.Nodup ∧ p.1.d.«partial» = false ∧
+      p.1.induct = ind.d.«name» ∧ p.1.index.val = p.2 ∧
+      p.1.params.val = b.params ∧ p.1.fields.val = cd.fields ∧ p.1.d.unsafe_ = cd.unsafeFlag)
+      ((ctors.filter (fun c => c.induct == ind.d.«name»)).zipIdx) t.ctors)
     inds b.types
 
 /-! ### §1.3 Identical inductive redeclaration (`declaration/identical.rs`) -/
@@ -2439,6 +2451,7 @@ def EngineConeClosed (s : parse.Input) (rows : U32 → Option env.Decl)
     (before : List Model.Entry) (d : Model.Decl)
     (sp blockHeads privHeads : List Model.Name) (en : nbe.Engine) : Prop :=
   en.env = s.env ∧
+  en.context.live = false ∧
   (∀ loc ∈ en.locals.val, ∀ tm, DenotesTerm { s with t := en.t } loc.1 tm →
     ∀ nm ∈ tm.mentions, ConeReachable before d sp blockHeads privHeads nm) ∧
   (∀ loc ∈ en.locals.val, ∀ val, loc.2 = some val → ∀ tm, DenotesTerm { s with t := en.t } val tm →
@@ -2447,7 +2460,8 @@ def EngineConeClosed (s : parse.Input) (rows : U32 → Option env.Decl)
   KnownConeClosed s before d sp blockHeads privHeads en.known ∧
   ContextConeClosed s before d sp blockHeads privHeads en.context ∧
   (∀ n nm, DenotesName s n nm →
-    (∃ r, rows n = some r ∧ nm ∈ Model.spelledNames) → nm ∈ sp)
+    (∃ r, rows n = some r ∧ nm ∈ Model.spelledNames) →
+    nm ∈ sp ∨ nm ∈ blockHeads ∨ nm ∈ privHeads)
 
 /-- §2.9 item 2a (`Proof.Core.induct`): core `Engine` evaluation preserves `StoreConeClosed`
 whenever every constant in the input term, active `en.locals`, active `rows`, `en.known`,
@@ -2567,14 +2581,17 @@ theorem expose_head_cone_reachable {before : List Model.Entry} {d : Model.Decl}
   · exact ht n hm
   · exact nested_container_cone_reachable hdisj hclosed (ht r.name hrt) hrmem rfl n hrn
 
-/-- §2.9 item 3a (`inductive.expose_head` kernel footprint): unfolding a safe definition head
-introduces only names from that definition row's `refs`. -/
-theorem expose_head_footprint {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+/-- §2.9 item 3a (`inductive.expose_head` kernel footprint): unfolding a safe non-partial
+definition head introduces only names from that definition row's `refs` (valid inside
+`check_ctors` and `with_saved_decls`, requiring no `Rep`). -/
+theorem expose_head_footprint {s : parse.Input} {k : Model.K}
     {rows : U32 → Option env.Decl} {ck ck' : check.Checker}
     {e e' : U32} {t t' : Model.Term}
-    (hrep : Rep s k g ctr) (hp : EnginePhysOK rows ck.en)
+    (hp : EnginePhysOK rows ck.en)
     (henv : ck.en.env = s.env)
-    (hrows : ∀ n raw, rows n = some raw → ∃ r ∈ Model.logical k.entries, DenotesRow s raw r)
+    (hrows : ∀ n raw val hints, rows n = some raw → raw.kind = .Definition val hints →
+      raw.unsafe_ = false → raw.«partial» = false →
+      ∃ r ∈ Model.logical k.entries, DenotesRow { s with t := ck.en.t } raw r)
     (hden : DenotesTerm { s with t := ck.en.t } e t)
     (hcall : inductive.expose_head ck e = .ok (some e', ck'))
     (hden' : DenotesTerm { s with t := ck'.en.t } e' t') :
@@ -2656,7 +2673,8 @@ theorem generate_inner_cone_reachable {s s' : parse.Input} {checks checks' : nbe
     (hstoreCone : StoreConeClosed s before d sp blockHeads privHeads checks)
     (hrowsCone : RowsConeClosed s rows before d sp blockHeads privHeads)
     (hsp : ∀ n nm, DenotesName s n nm →
-      (∃ r, rows n = some r ∧ nm ∈ Model.spelledNames) → nm ∈ sp)
+      (∃ r, rows n = some r ∧ nm ∈ Model.spelledNames) →
+      nm ∈ sp ∨ nm ∈ blockHeads ∨ nm ∈ privHeads)
     (hwf : BlockInputsWF s inds.val ctors.val)
     (hrecn : ∀ n ∈ recnames.val, n.val < arenaLen s.env.names)
     (hindsReach : ∀ ind ∈ inds.val,
@@ -2753,8 +2771,12 @@ theorem inductive_dependencies_check_sound {s : parse.Input} {rows : U32 → Opt
     (hp : RepPhysFailed s rows) (hinv : Model.Inv k)
     (hrows : ∀ n raw, rows n = some raw →
       (∃ r ∈ Model.logical k.entries, DenotesRow s raw r) ∨
-      (∃ ind ∈ inds.val, ind.d.«name» = n) ∨
-      (∃ c ∈ ctors.val, c.d.«name» = n))
+      (∃ ind ∈ inds.val, ind.d.«name» = n ∧ raw.ty = ind.d.ty ∧
+        (raw.kind = .Axiom ∨
+          ∃ ps ix cs rec refl nr all n1 n2, raw.kind = .Inductive ps ix cs rec refl nr all n1 n2 ∧
+            cs.val = ind.ctors.val ∧ all.val = ind.all.val)) ∨
+      (∃ c ∈ ctors.val, c.d.«name» = n ∧ raw.ty = c.d.ty ∧
+        (raw.kind = .Axiom ∨ ∃ np nf, raw.kind = .Constructor c.induct np nf)))
     (hwf : BlockInputsWF s inds.val ctors.val)
     (hrecs : ∀ d ∈ recs.val, DeclHandlesIn s.t d ∧ DeclNamesIn (arenaLen s.env.names) d)
     (hheads : (∀ ind ∈ inds.val, ∃ nm, DenotesName s ind.d.«name» nm ∧ nm ∈ blockHeads) ∧
@@ -2764,6 +2786,18 @@ theorem inductive_dependencies_check_sound {s : parse.Input} {rows : U32 → Opt
         known.bool_false, known.string_of_list, known.list_nil, known.char_,
         known.list_cons, known.char_of_nat] : List (Option U32)),
       ∀ h, opt = some h → ∃ nm, DenotesName s h nm ∧ nm ∈ sp)
+    (hsp : ∀ n nm, DenotesName s n nm →
+      (∃ r, rows n = some r ∧ nm ∈ Model.spelledNames) → nm ∈ sp ∨ nm ∈ blockHeads)
+    (hquotPrereq : ∀ n qk raw, rows n = some raw → raw.kind = .Quot qk →
+      (∀ pre h, strToUTF8? pre = some "Eq" →
+        quotient.prerequisite_of s pre = .ok (some h) →
+        ∃ nm, DenotesName s h nm ∧
+          ConeReachable k.entries (.inductive b.params b.types) sp blockHeads List.nil nm) ∧
+      (qk = "lift" ∨ qk = "ind" →
+        ∀ pre h, strToUTF8? pre = some "Quot.mk" →
+          quotient.prerequisite_of s pre = .ok (some h) →
+          ∃ nm, DenotesName s h nm ∧
+            ConeReachable k.entries (.inductive b.params b.types) sp blockHeads List.nil nm))
     (hblockMentions : (∀ ind ∈ inds.val, ∀ tm, DenotesTerm s ind.d.ty tm →
         ∀ nm ∈ tm.mentions, nm ∈ (Model.Decl.inductive b.params b.types).mentions) ∧
       (∀ c ∈ ctors.val, ∀ tm, DenotesTerm s c.d.ty tm →
@@ -2803,6 +2837,8 @@ theorem add_typed_refs_in_cone {reply : env.Environment → DeclMapReply}
     (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
     (hrun : checkBlockReply reply s inds ctors header .Generated = .ok (.Ok (), s'))
     (hrows : Model.RowsOf k.entries (.inductive b.params b.types) rs)
+    (hsp : ∀ nm, nm ∈ Model.spelledNames →
+      (∃ r ∈ Model.logical k.entries, r.name = nm) → nm ∈ sp)
     (hchecks : Model.Checks sp k.entries (.inductive b.params b.types) rs) :
     Model.RefsInCone sp k.entries (.inductive b.params b.types) rs := by
   sorry

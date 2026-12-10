@@ -111,8 +111,27 @@ theorem declare_constructors_loop_flags (np : Usize) (U : Bool) :
       inductive.declare_constructors_loop iter inp np = Result.ok res → res.1 = .Ok () →
       (∀ c ∈ sliceRest iter, c.d.unsafe_ = U) → ∀ R, EnvRows inp.env R →
       (∃ R', EnvRows res.2.env R') ∧ WritesU U inp.env res.2.env ∧ res.2.env.names = inp.env.names := by
-  sorry
-
+  partial_induct inductive.declare_constructors_loop
+  intro loop ih iter inp res h hok hU R hR
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  obtain ⟨hhd, hrest⟩ := slice_next_rest hnext
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases o with
+  | none => cases Result.ok_injective h; exact ⟨⟨R, hR⟩, WritesU.refl _ _, rfl⟩
+  | some c =>
+    have hc : c ∈ sliceRest iter := List.mem_of_mem_head? hhd.symm
+    obtain ⟨d, hd, h⟩ := bind_eq_ok h
+    have hdd := decl_clone_eq hd
+    subst hdd
+    obtain ⟨⟨r, input1⟩, hins, h⟩ := bind_eq_ok h
+    cases r with
+    | Ok _ =>
+      have hins' := insert_decl_env hins
+      obtain ⟨hw, hR', hn⟩ := WritesU.insert hR hins' (hU c hc)
+      obtain ⟨hr, hw', hn'⟩ := ih _ _ _ h hok (fun x hx => hU x (by
+        rw [hrest] at hx; exact List.mem_of_mem_tail hx)) _ hR'
+      exact ⟨hr, hw.trans hw', hn'.trans hn⟩
+    | Err _ => cases Result.ok_injective h; cases hok
 theorem declare_constructors_flags {inp out : parse.Input} {ctors : Slice inductive.Ctor} {np : Usize} {U : Bool}
     {R : U32 → Option env.Decl} (hU : ∀ c ∈ ctors.val, c.d.unsafe_ = U) (hR : EnvRows inp.env R)
     (h : inductive.declare_constructors inp ctors np = Result.ok (.Ok (), out)) :
@@ -130,8 +149,27 @@ theorem declare_loop_flags (U : Bool) :
       inductive.declare_loop iter inp = Result.ok res → res.1 = .Ok () →
       (∀ d ∈ sliceRest iter, d.unsafe_ = U) → ∀ R, EnvRows inp.env R →
       (∃ R', EnvRows res.2.env R') ∧ WritesU U inp.env res.2.env ∧ res.2.env.names = inp.env.names := by
-  sorry
-
+  partial_induct inductive.declare_loop
+  intro loop ih iter inp res h hok hU R hR
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  obtain ⟨hhd, hrest⟩ := slice_next_rest hnext
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases o with
+  | none => cases Result.ok_injective h; exact ⟨⟨R, hR⟩, WritesU.refl _ _, rfl⟩
+  | some d =>
+    have hdm : d ∈ sliceRest iter := List.mem_of_mem_head? hhd.symm
+    obtain ⟨d1, hd1, h⟩ := bind_eq_ok h
+    rw [decl_clone_eq hd1] at h
+    obtain ⟨⟨r, input1⟩, hins, h⟩ := bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    cases r with
+    | Ok _ =>
+      have hins' := insert_decl_env hins
+      obtain ⟨hw, hR', hn⟩ := WritesU.insert hR hins' (hU d hdm)
+      obtain ⟨hr, hw', hn'⟩ := ih _ _ _ h hok (fun x hx => hU x (by
+        rw [hrest] at hx; exact List.mem_of_mem_tail hx)) _ hR'
+      exact ⟨hr, hw.trans hw', hn'.trans hn⟩
+    | Err _ => cases Result.ok_injective h; cases hok
 theorem declare_flags {inp out : parse.Input} {decls : Slice env.Decl} {U : Bool} {R : U32 → Option env.Decl}
     (hU : ∀ d ∈ decls.val, d.unsafe_ = U) (hR : EnvRows inp.env R)
     (h : inductive.declare inp decls = Result.ok (.Ok (), out)) :
@@ -168,8 +206,14 @@ theorem install_rules_flags {inp out : parse.Input} {decls : Slice env.Decl} {U 
     (hU : ∀ d ∈ decls.val, d.unsafe_ = U) (hR : EnvRows inp.env R)
     {checks checks' : nbe.Store} (h : inductive.install_rules inp checks decls = Result.ok (out, checks')) :
     (∃ R', EnvRows out.env R') ∧ WritesU U inp.env out.env ∧ out.env.names = inp.env.names := by
-  sorry
-
+  unfold inductive.install_rules at h
+  obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
+  cases Result.ok_injective hiter
+  obtain ⟨input1, hloop, h⟩ := bind_eq_ok h
+  obtain ⟨checks1, -, h⟩ := bind_eq_ok h
+  obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective h)
+  exact install_rules_loop_flags U _ inp input1 hloop (fun d hd => hU d (by simpa [sliceRest] using hd)) R hR
 /-- `Recursors::declarations`' loop gives each recursor its family's flag. -/
 theorem declarations_loop_flags (self : inductive.Recursors) (inds : Slice inductive.Ind)
     (infos : Slice inductive.Info) (ctors : Slice inductive.Ctor) (ctor_args : Slice CtorArgsT) (b : Bool) (U : Bool)
@@ -261,7 +305,40 @@ theorem generate_inner_flags {inp out : parse.Input} {inds : Slice inductive.Ind
     (run : inductive.generate_inner inp checks inds ctors recnames =
       Result.ok (.Ok (decls, recursive, reflexive, result, indexLevels), out, checks')) :
     WritesU U inp.env out.env ∧ NamesKeep inp.env out.env := by
-  sorry
+  obtain ⟨t, i, ps, levels, formerParams, local1, binders1, local2, binders2, formCtorNames, shapes, onlyProp, k,
+    recPs, elim, p1, ck1, end1, t2, checks1, before2, p2, ck2, end2, t4, checks2, before3, p3, ck3, end3,
+    t6, checks3, t7, e7, p4, ck4, end4, t9, checks4, depCtx, known, without, declared, checked, rulesChecks,
+    -, -, -, -, -, -, -, -, -, -, -, -, hdci, -, -, -, hdc, -, -, -, -, hbr, -, hrd, -, -, -, -, hwr, hdcl, hcr, hir⟩ :=
+    generate_inner_calls run
+  obtain ⟨⟨R2, hR2⟩, hw2, hn2⟩ := declare_checked_inductives_flags (inp := { inp with t := t2 }) hU hR hdci
+  obtain ⟨⟨R3, hR3⟩, hw3, hn3⟩ := declare_constructors_flags (inp := { before2 with t := t4 }) hUc hR2 hdc
+  have hk4 : DeclsKept before3.env e7 ∧ NamesKeep before3.env e7 := by
+    split at hbr
+    · cases Result.ok_injective hbr
+      exact ⟨DeclsKept.refl _, NamesKeep.refl _⟩
+    · obtain ⟨⟨n, e1⟩, hfu, hbr⟩ := bind_eq_ok hbr
+      obtain ⟨_, -, hbr⟩ := bind_eq_ok hbr
+      obtain ⟨⟨_, _⟩, -, hbr⟩ := bind_eq_ok hbr
+      cases Result.ok_injective hbr
+      obtain ⟨hd, -, hk, -⟩ := fresh_universe_interns hfu
+      exact ⟨hd, hk⟩
+  have hdecls := recursor_declarations_flags hU hrd
+  obtain ⟨⟨R5, hR5⟩, hw5, hn5⟩ := declare_flags (U := U) (fun d hd => by
+    rw [vec_deref_val, without_rules_val hwr] at hd
+    obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hd
+    rw [clearRules_unsafe]
+    exact hdecls x (by simpa [alloc.vec.Vec.deref] using hx)) (hR3.kept hk4.1) hdcl
+  have ec : checked.env = declared.env := by rw [check_computation_rules_frame hcr]
+  obtain ⟨-, hw6, hn6⟩ := install_rules_flags (U := U) (fun d hd => hdecls d (by simpa [alloc.vec.Vec.deref] using hd))
+    (by rw [ec]; exact hR5) hir
+  refine ⟨hw2.trans (hw3.trans ((WritesU.of_decls hk4.1.1).trans
+    (hw5.trans ((WritesU.of_decls (by rw [ec])).trans hw6)))), fun hw => ?_⟩
+  have n3 : before3.env.names = inp.env.names := hn3.trans hn2
+  obtain ⟨hw4, hx4⟩ := hk4.2 (by rw [n3]; exact hw)
+  have n6 : out.env.names = e7.names := by rw [hn6, ec, hn5]
+  rw [n6]
+  rw [n3] at hx4
+  exact ⟨hw4, hx4⟩
 
 /-- `install_inductive_metadata`'s loop writes each family's row with its own flag. -/
 theorem install_inductive_metadata_loop_flags (recursive reflexive : Bool) (nested : Usize) (result : U32) (U : Bool) :
