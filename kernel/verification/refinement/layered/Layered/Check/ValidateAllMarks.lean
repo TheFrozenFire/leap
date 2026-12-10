@@ -163,8 +163,38 @@ theorem validate_rules_marks {n0 : U32} {iter1 : std.collections.hash.set.IntoIt
         Result.ok res → ∀ inp', res = Sum.inl inp' → TermStoreWF input.t.scope → DepClosed input →
         DepClosed inp' ∧ inp'.t = input.t ∧ inp'.env = input.env ∧ inp'.views = input.views ∧
         (∀ u, DepMarked input u → DepMarked inp' u) ∧ ∀ r ∈ sliceRest iter, RootMarked inp' r.rhs := by
-  sorry
-
+  partial_induct inductive.validate_all_loop0_loop0
+  intro loop ih iter input res h inp' hres hwf hdc
+  obtain ⟨⟨o1, iter2⟩, hnext, h1⟩ := bind_eq_ok h
+  obtain ⟨ho, hrest⟩ := slice_next_rest hnext
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  cases o1 with
+  | none =>
+    cases Result.ok_injective h1
+    cases hres
+    have hnil : sliceRest iter = [] := List.head?_eq_none_iff.mp ho.symm
+    exact ⟨hdc, rfl, rfl, rfl, fun _ hu => hu, by rw [hnil]; intro r hr; cases hr⟩
+  | some rule =>
+    simp only at h1
+    have hcons : sliceRest iter = rule :: sliceRest iter2 := by
+      rw [hrest]; exact (List.cons_head?_tail ho.symm).symm
+    obtain ⟨⟨r, input1⟩, hcd, h2⟩ := bind_eq_ok h1
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    cases r with
+    | Err _ =>
+      cases Result.ok_injective h2
+      cases hres
+    | Ok u =>
+      cases u
+      obtain ⟨h1t, h1e, h1v, -, hdc1, -, -⟩ := dep_ok hwf hdc hcd
+      obtain ⟨mono1, root1⟩ := dep_marks hwf hdc hcd
+      obtain ⟨hdc', ht', he', hv', mono', hall⟩ := ih iter2 input1 res h2 inp' hres (by rw [h1t]; exact hwf) hdc1
+      refine ⟨hdc', ht'.trans h1t, he'.trans h1e, hv'.trans h1v, fun u hu => mono' u (mono1 u hu),
+        fun r hr => ?_⟩
+      rw [hcons] at hr
+      rcases List.mem_cons.mp hr with rfl | hr
+      · exact root1.mono mono' (by rw [ht']; exact TermArenasExtend.refl _)
+      · exact hall r hr
 /-- `inductive::validate_all`'s loop (`inductive.rs:981-1000`): the type of every name it revisits, and every rule
 right-hand side of a recursor among them, ends marked or a quiet leaf. -/
 theorem validate_all_loop_marks (hbv : BuiltinsValidateFrame) {rows : U32 → Option env.Decl} :

@@ -1744,7 +1744,29 @@ structure RepViewsPrePublish (s : parse.Input) (k : Model.KM) (M : Model.ModuleA
         (∀ ord, o = some ord →
           ∃ idx : U32, lookupModU32 s.views.modules idx = .ok (some ord) ∧
             k.ownerOf r.name = some (UInt32.ofNat idx.val))
+  effectiveForward : ∀ h raw, rows h = some raw →
+    ∃ r ∈ k.effectiveRows, DenotesRow s raw r
+  effectiveBackward : ∀ r ∈ k.effectiveRows,
+    ∃ h raw, DenotesName s h r.name ∧ rows h = some raw ∧ DenotesRow s raw r
   fixedUnrelocated : Model.FixedNamesUnrelocated k
+
+/-- Model-level pre-publication state relation: `k` is the post-inner-commit state obtained from a
+valid (`KM.Inv`) pre-commit state `kPre` whose active view is `M` and whose top two marks are
+`(modInner, modOuter)`, after closing the inner module checkpoint (clearing `view` and `masked`
+while keeping `kPre.flushed.entries`, `kPre.artifacts`, `kPre.natives`, and the outer publication
+mark `mOut :: ms`). Used by `write_block_encodes` and `artifact_encode_sim` so `KM.Inv` is held
+on the reachable pre-commit state rather than the transient post-inner-commit state. -/
+def PrePublishInv (k : Model.KM) (M : Model.ModuleArg) : Prop :=
+  ∃ (kPre : Model.KM) (v : Model.View) (mIn mOut : Model.Mark) (ms : List Model.Mark),
+    Model.KM.Inv kPre ∧
+    kPre.failed = false ∧
+    kPre.view = some v ∧ v.module = M.index ∧ v.root = false ∧
+    (∀ o, o ∈ v.closure ↔ o ∈ Model.closureOf kPre M) ∧
+    kPre.toK.FlushOK ∧
+    kPre.marks = mIn :: mOut :: ms ∧
+    mIn.kind = .modInner ∧ mOut.kind = .modOuter ∧
+    mIn.view = none ∧ mIn.masked = [] ∧
+    k = { kPre.flushed with view := none, masked := [], marks := mOut :: ms }
 
 /-- Post-inner-commit, pre-publication simulation relation for `commit_hashed_artifact`:
 same as `RepM` except `RepViewsPrePublish` tracks `M.index`'s committed ordinal and captured
@@ -2059,7 +2081,7 @@ theorem write_block_encodes {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr
     {e : Model.MEntry} {names : Slice U32} {addr : Array Std.U8 32#usize}
     {enc enc' : parse.artifact.arena.Encoder}
     {dir dir' pay pay' : parse.artifact.wire.Writer}
-    (henc : EncoderStateOK enc k M g ctr ownNames ownFn deps) (hinv : Model.KM.Inv k) (hinput : enc.input = s)
+    (henc : EncoderStateOK enc k M g ctr ownNames ownFn deps) (hinv : PrePublishInv k M) (hinput : enc.input = s)
     (he : e ∈ k.entries ∧ e.owner = some M.index ∧
       List.Forall₂ (fun h r => DenotesName s h r.name) names.val e.wireRows)
     (hboot : prov ≠ .StockBootstrap → ∀ h ∈ names.val, ∀ d, g.rows h = some d →
@@ -2094,7 +2116,7 @@ theorem artifact_encode_sim {H : Type} {inst : parse.artifact.SectionHasher H}
     {blocks : Slice (alloc.vec.Vec U32)} {hasher : H}
     {sec : parse.artifact.Section} {rows : parse.artifact.arena.Rows}
     {addrs : alloc.vec.Vec (Array Std.U8 32#usize × U32)}
-    (hrep : RepMPrePublish s k M g ctr) (hinv : Model.KM.Inv k)
+    (hrep : RepMPrePublish s k M g ctr) (hinv : PrePublishInv k M)
     (hmod : DenotesModuleArg s rawMod M)
     (hnat : k.nativeNameOf M.index = some M.name ∧ k.artifactOf M.index = none)
     (hview : k.view = none)
