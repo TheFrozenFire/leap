@@ -778,6 +778,8 @@ alloc.string.String.Insts.CoreConvertFromShared0Str.from	Kernel.inductive.Nested
 alloc.string.String.Insts.CoreConvertFromShared0Str.from	Kernel.inductive.fresh_universe	D	linked-model-def	M1_PUBLIC	String.Internal.append,System.Platform.getNumBits
 alloc.string.String.Insts.CoreConvertFromShared0Str.from	Kernel.inductive.fresh_universe_loop	D	linked-model-def	M1_PUBLIC	String.Internal.append,System.Platform.getNumBits
 alloc.string.String.Insts.CoreConvertFromShared0Str.from	Kernel.inductive.fresh_universe_loop._proof_1	D	linked-model-def	M1_PUBLIC	String.Internal.append,System.Platform.getNumBits
+alloc.string.String.Insts.CoreConvertFromShared0Str.from	Kernel.native.spelling_loop0.mutual	D	linked-model-def	M1_PUBLIC	String.Internal.append,System.Platform.getNumBits
+alloc.string.String.Insts.CoreConvertFromShared0Str.from	Kernel.native.spelling_loop0.mutual._proof_1	D	linked-model-def	M1_PUBLIC	String.Internal.append,System.Platform.getNumBits
 alloc.string.String.Insts.CoreConvertFromShared0Str.from	Kernel.parse.views.Input.register_installed_loop1.mutual	D	linked-model-def	M1_PUBLIC	String.Internal.append,System.Platform.getNumBits
 alloc.string.String.Insts.CoreConvertFromShared0Str.from	Kernel.parse.views.Input.register_installed_loop1.mutual._proof_1	D	linked-model-def	M1_PUBLIC	String.Internal.append,System.Platform.getNumBits
 alloc.string.String.Insts.CoreFmtDebug.fmt	Kernel.alloc.string.String.Insts.CoreFmtDebug	H	host-fmt-diagnostic	M1_M3_CALLBACKS	-
@@ -966,7 +968,7 @@ alloc.vec.Vec.is_empty	Kernel.storage.packed.OwnerMap.commit	D	linked-model-def	
 alloc.vec.Vec.is_empty	Kernel.storage.packed.OwnerMap.rollback	D	linked-model-def	M1_M3_CALLBACKS	axiom-free
 alloc.vec.Vec.is_empty	Kernel.table.Lossy.clear	D	linked-model-def	M1_PUBLIC	axiom-free
 alloc.vec.Vec.is_empty	Kernel.table.Lossy.get	D	linked-model-def	M1_PUBLIC	axiom-free
-alloc.vec.Vec.is_empty	Kernel.table.Lossy.insert	D	linked-model-def	M1_PUBLIC	axiom-free
+alloc.vec.Vec.is_empty	Kernel.table.Lossy.grow	D	linked-model-def	M1_PUBLIC	axiom-free
 alloc.vec.Vec.is_empty	Kernel.verified_arena.Arena.can_truncate	D	linked-model-def	M1_PUBLIC	axiom-free
 alloc.vec.Vec.is_empty	Kernel.verified_arena.Arena.drain_from	D	linked-model-def	M1_PUBLIC	axiom-free
 alloc.vec.Vec.is_empty	Kernel.verified_arena.Arena.fork_leased	D	linked-model-def	M1_PUBLIC	axiom-free
