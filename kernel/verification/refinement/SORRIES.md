@@ -365,6 +365,10 @@ Every remaining `sorry` under `kernel/verification/refinement/{theory,src,layere
 | `layered/Layered/Stateful/StepSim.lean` | `stepGraph_sim_newInput` | M5 | `c34cd01426` re-extraction; other sorry (`Marks`, `Query`, `Declare`, `Flush`, `meaningOfInput_*`) | S |
 | `layered/Layered/Stateful/StepSim.lean` | `stepGraph_sim_viewOp` | M5 | `c34cd01426` re-extraction; other sorry (`Marks`, `Query`, `Declare`, `Flush`, `meaningOfInput_*`) | S |
 | `layered/Layered/Stateful/StepSim.lean` | `stepGraph_sim` | M5 | `c34cd01426` re-extraction; other sorry (`Marks`, `Query`, `Declare`, `Flush`, `meaningOfInput_*`) | M |
+| `src/LeapRefinement/Host/Concurrent.lean` | `ExecToSerial.snoc_segment` | M5 | `ProcessStart`/`CodePinned` runtime (on `repin-c34cd01426-wip` @ `d1c40e8a15`); times out against the pinned code | M |
+| `src/LeapRefinement/Host/RunSlice.lean` | `RunSlice.split`, `RunSlice.ofCall` | M5 | new statements (on `repin-c34cd01426-wip` @ `d1c40e8a15`) | M |
+| `src/LeapRefinement/Host/RunSlice.lean` | `RunSlice.ofFinishedWork` | M5 | new statement; restated with the `parse.Work` re-pin and the transparent-pool design | M |
+| `src/LeapRefinement/Statement/NonVacuous.lean` | `twoLaneSerial_nil` | M5 | the witness runtime over `ProcessStart`/`CodePinned` (on `repin-c34cd01426-wip` @ `d1c40e8a15`); owed before final sign-off of `Runs` | M |
 | `src/LeapRefinement/Host/Transfer/Chains.lean` | `add_typed_body_sim` | M5 | `c34cd01426` re-extraction; other sorry (`add_typed_loop0_body_sim`) | S |
 | `src/LeapRefinement/Host/Transfer/Chains.lean` | `add_typed_loop0_body_sim` | M5 | `c34cd01426` re-extraction; other sorry (`check_block_body_sim`) | S |
 | `src/LeapRefinement/Host/Transfer/Chains.lean` | `afterFlushBody_transfer` | M5 | `c34cd01426` re-extraction; other sorry (`termsFreezeBody_transfer`, `envBeginBody_transfer`) | S |

@@ -156,6 +156,15 @@ private theorem inv_on_demand {W : Layered.Nbe.World} {G : Ghost} {Δ : Ctx} {en
   reframe hinv using [] with [hw]
 
 open Layered.Nbe Layered.Nbe.Physical Leap.Refinement.Levels in
+/-- `Engine::new` (`nbe.rs`) takes its declaration metadata from the environment's checking cache, which
+agrees with the declaration map on every class when the rows are the environment's. -/
+theorem engine_new_declMetaClass {t : term.Terms} {frozen : Option term.Frozen} {ev : env.Environment}
+    {ctx : synthetic.Context} {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ partial_ : Bool}
+    {en : nbe.Engine} {rows : U32 → Option env.Decl} (hrows : EnvRows ev rows)
+    (hnew : nbe.Engine.new t frozen ev ctx s params unsafe_ partial_ = Result.ok en) :
+    DeclMetaClassAgrees en.decl_meta en.env := by
+  sorry
+
 /-- The checker of a query pass starts with the invariants of a fresh checker over the pass's terms, under every store invariant of the store passed to it. -/
 theorem query_checker_ok {rows : U32 → Option env.Decl} {ev : env.Environment} {params : alloc.vec.Vec U32}
     {t : term.Terms} {s : nbe.Store} {ck : check.Checker} {kn : nbe.Known} {G : Ghost}
@@ -164,7 +173,8 @@ theorem query_checker_ok {rows : U32 → Option env.Decl} {ev : env.Environment}
     (hE : EnvOK t ev synthetic.Context.LIVE rows) (hK : nbe.Known.new ev synthetic.Context.LIVE = Result.ok kn)
     (hNat : ∀ m, (staticWorld t ev synthetic.Context.LIVE kn).authorized m →
       NatReservedOK (staticWorld t ev synthetic.Context.LIVE kn))
-    (hstore : StoreInv (staticWorld t ev synthetic.Context.LIVE kn) G s ev) :
+    (hstore : StoreInv (staticWorld t ev synthetic.Context.LIVE kn) G s ev)
+    (hfresh : ∀ lid, G.locals s.context.val lid = none) :
     ∃ G' Δ, Inv (engineWorld ck.en) G' Δ ck.en ∧ OuterOK rows ck.en ∧
       engineWorld ck.en = staticWorld t ev synthetic.Context.LIVE kn ∧
       StoreInv (staticWorld t ev synthetic.Context.LIVE kn) G' ck.en.s ev ∧ ck.en.t = t ∧ ck.en.env = ev ∧

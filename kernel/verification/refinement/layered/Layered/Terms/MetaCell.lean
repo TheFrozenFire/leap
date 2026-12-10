@@ -916,10 +916,10 @@ theorem lookup_loop_found {s : scope_backend.Storage} (e : U32) :
     cases hb
 
 /-- Reading a cell through `Index::index` answers the cell's value. -/
-theorem arena_index_of_cell {α : Type} [ArenaRecord α] {r : storage.PageRecord α}
+theorem arena_index_of_cell {α : Type} [ArenaRecord α]
     {a : verified_arena.Arena α} {i : Usize} {x : α} (hw : ArenaWF a)
     (h : arenaCell a i.val = some x) :
-    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index r a i = ok x := by
+    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ArenaRecord.record a i = ok x := by
   sorry
 
 private theorem pair_index {a : Std.Array U32 2#usize} {i : Usize} (hi : i.val < 2) :
