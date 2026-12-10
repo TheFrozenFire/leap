@@ -101,7 +101,10 @@ theorem generate_inner_engine {inp out : parse.Input} {inds : Slice inductive.In
     (h : inductive.generate_inner inp checks inds ctors recnames =
       Result.ok (.Ok (decls, recursive, reflexive, res, ils), out, checks')) :
     Nonempty nbe.Engine := by
-  sorry
+  unfold inductive.generate_inner at h
+  iterate 14 obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨ck, -, _⟩ := bind_eq_ok h
+  exact ⟨ck.en⟩
 
 private theorem synthetic_resolve_env_congr {ev1 ev2 : env.Environment} {ctx : synthetic.Context} {text : Str}
     (hm : ev1.name_map = ev2.name_map) :
@@ -134,7 +137,11 @@ variable (hF : NativeAuthorizedFrame)
 include hF in
 /-- `inductive::generate_nested` on a block with nested occurrences: the output's environment
 satisfies the environment invariant over rows extending the input's, over grown terms and consistent
-name tables. -/
+name tables. The auxiliary run's keyed verdict provenance transports the saved store and base receipts
+from `NestedPrefixFrame` directly to the restored rows. The reset gives a default value store there.
+The zero-rank check carries the restored rows to the first declaration, and the actual declaration
+calls supply the captured contexts for `generate_nested_restored_ok`. LIVE lookup correctness follows
+from the name tables of the nested prefix and of the auxiliary run. -/
 theorem generate_nested_nested_ok (hauth : AuthorizedMono)
     (hccr : ComputationRulesFrame) (hAC : AuthorizedEnvCongr)
     (hNPre : NestedPrefixFrame) (hOC : OriginalCtorsFrame) (hOcc : OccurrencesFrame) (hRS : RestoredFrame)

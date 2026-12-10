@@ -154,8 +154,8 @@ theorem recursive_argument_ok (hF : NativeAuthorizedFrame) {rows : U32 → Optio
     (∃ G', QuotePost rows G Δ ck.en ck'.en G') ∧
       (GadgetsInv ck.en.t rows ck.gadgets → GadgetsInv ck'.en.t rows ck'.gadgets) ∧
       RecOutcome ck ck' (alloc.vec.Vec.new U32) o := by
-  sorry
-
+  unfold inductive.recursive_argument at h
+  exact recursive_argument_loop_ok hF rows inds params levels _ _ _ _ _ _ _ h o hro G Δ hinv ho he
 /-- A recursive field's residual, when its type has its frees among the opened locals `qs`, has its frees among `qs`
 and the peeled locals: what closes the field's recorded shape. -/
 def ShapeScope (cB : check.Checker) (qs : List (U32 × RawTerm)) (ra : RawTerm)
@@ -231,7 +231,14 @@ theorem recursive_argument_scope (hF : NativeAuthorizedFrame) {rows : U32 → Op
     {G : Ghost} {Δ : Ctx} (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (he : e.val < termLen ck.en.t.scope) {raw : RawTerm}
     (hr : RawTermDenotes (termCell ck.en.t.scope) e raw) {vs : List U32} {qs : List (U32 × RawTerm)}
     (hopen : OpenedRun ck.en.t.scope ck.en.locals vs qs) (hvf : ValueFree ck.en.locals qs) :
-    ShapeScope ck' qs raw o := by
-  sorry
-
+    ShapeScope ck' qs raw o := fun hT hra fam xs' hpo => by
+  unfold inductive.recursive_argument at h
+  have hFlt : ∀ i, addQs (fun _ => False) qs i → i < ck.en.locals.val.length := fun i hi => by
+    rcases hi with hi | ⟨q, hq, rfl⟩
+    · exact hi.elim
+    · obtain ⟨v, hv⟩ := forall₂_mem_right hopen.1 hq
+      exact hv.lt_len
+  obtain ⟨ps', raw', -, hvar, hden, hT', hR⟩ := (recursive_argument_loop_scope hF rows inds params levels _ _ _ _ _ _ _
+    h o hro G Δ hinv ho he _ hFlt (localsScoped_of_opened hopen hvf hT) ⟨raw, hr, hra⟩).2.2 fam xs' hpo
+  exact ⟨ps', raw', by simpa using hvar, hden, hT', hR⟩
 end Layered.Check

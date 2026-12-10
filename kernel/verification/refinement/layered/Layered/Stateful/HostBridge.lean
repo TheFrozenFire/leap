@@ -898,7 +898,7 @@ private theorem litS_coord {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
   · exact head_some_coord ho
   · exact litL_coord hc _ mem
 
-private theorem reads_stringCoord {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
+theorem reads_stringCoord {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
     {R : HeadRuleSet ζ} {ρ : Model.Roles E pre} {ps : List Lean.Name} {hnd : ps.Nodup}
     {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : Nat → Option (Var n)}
     {t : Model.Term} {e : Expr ζ ps.length n} (read : Model.Reads E R ρ ps hnd Ξ φ t e)

@@ -91,7 +91,7 @@ def RecEntry (nodes : scope_backend.Storage) (locals : alloc.vec.Vec (U32 × Opt
 theorem RecEntry.grow {a b : scope_backend.Storage} {locals locals' : alloc.vec.Vec (U32 × Option U32)}
     {e : U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32} {r : RecRaw} (h : RecEntry a locals e r)
     (hx : TermArenasExtend a b) (hl : ∃ added, locals'.val = locals.val ++ added) : RecEntry b locals' e r := by
-  sorry
+  exact ⟨h.1.grow hx hl, h.2.1, h.2.2.1.imp (fun _ _ hr => hr.mono hx.cells), h.2.2.2.grow hx hl⟩
 
 /-- The locals a walk over recursive fields opens, in order: each recursive field's argument locals,
 then its induction hypothesis. -/
@@ -297,7 +297,9 @@ theorem MinorCert.mono {a b : scope_backend.Storage} {locals locals' : alloc.vec
     (h : MinorCert a locals gs n0 np inds levels pqs mqs cr minor args op) (hx : TermArenasExtend a b)
     (hl : ∃ added, locals'.val = locals.val ++ added) (hn : n0' ≤ n0) (hgs : ∀ g, gs = some g → gs' = some g) :
     MinorCert b locals' gs' n0' np inds levels pqs mqs cr minor args op := by
-  sorry
+  obtain ⟨rbP, fqs, rbF, w, zq, idx, ind, mq, h1, ⟨hP, hhP⟩, h2, h3, h4, h5, h6, h7, h8, h8', h9, h10, h11, h12, ⟨hs, hhs⟩, ⟨hr, hhr⟩, ⟨hb, hhb⟩, h13, h14, h15⟩ := h
+  exact ⟨rbP, fqs, rbF, w, zq, idx, ind, mq, h1, ⟨hP, hhP.mono hx.cells⟩, h2.grow hx hl, fun q hq => le_trans hn (h3 q hq), h4.gadgets_mono hgs,
+    h5, h6, h7, h8, h8', MinorWalk.gadgets_mono hgs h9, h10.imp fun _ _ he => he.grow hx hl, h11.grow hx hl, h12, ⟨hs, hhs.grow hx hl⟩, ⟨hr, hhr.mono hx.cells⟩, ⟨hb, hhb.mono hx.cells⟩, h13, fun q hq => le_trans hn (h14 q hq), h15⟩
 
 theorem minorOpened_le_last {fqs : List (U32 × RawTerm)} {w : List (RecRaw × (U32 × RawTerm))} {zq : U32 × RawTerm}
     (h : (minorOpened fqs w zq).Pairwise (fun a b => a.1.val < b.1.val)) :
@@ -317,7 +319,7 @@ def CtorRaw (nodes : scope_backend.Storage) (x : inductive.Ctor × alloc.vec.Vec
 theorem CtorRaw.mono {a b : scope_backend.Storage} {x : inductive.Ctor × alloc.vec.Vec (Option (U32 × Usize))}
     {cr : inductive.Ctor × RawTerm × List (Option (RawTerm × Nat))} (h : CtorRaw a x cr) (hx : TermArenasExtend a b) :
     CtorRaw b x cr := by
-  sorry
+  exact ⟨h.1, h.2.1.mono hx.cells, h.2.2.imp (fun _ _ hs => hs.mono hx)⟩
 
 /-- `inductive.rs:minor_premises`' loop over the constructors and their shapes: each constructor's
 minor premise and arguments satisfy `MinorCert`. -/

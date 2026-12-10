@@ -78,7 +78,11 @@ theorem decode_child {nodes : Nat → Option expr_ast.Node} {c : U32} {rc : RawT
 theorem decodes_childClosed {a b : scope_backend.Storage} (hx : TermArenasExtend a b) :
     ∀ (u : U32) (x : expr_ast.Node), (∃ raw, RawTermDenotes (termCell a) u raw) →
       termCell b u.val = some x → ∀ c ∈ nodeChildren x, ∃ raw, RawTermDenotes (termCell a) c raw := by
-  sorry
+  rintro u x ⟨raw, hr⟩ hxb c hc
+  obtain ⟨y, hy⟩ := rawTermDenotes_cell hr
+  rw [hx.cells _ _ hy] at hxb
+  cases hxb
+  exact decode_child hr hy hc
 
 /-- Every node the dependency table in use marks is below `N`. -/
 def MarksBelow (inp : parse.Input) (N : Nat) : Prop :=
@@ -92,7 +96,13 @@ theorem MarksBelow.of_dep {self self' : parse.Input} {root : U32} {a : scope_bac
     (hmb : MarksBelow self (termLen a))
     (h : parse.Input.check_dependencies self root = Result.ok (.Ok (), self')) :
     MarksBelow self' (termLen a) := by
-  sorry
+  obtain ⟨-, -, -, -, -, -, hb⟩ := dep_ok hwf hdc h
+  intro u hu
+  rcases hb _ (decodes_childClosed hx) (fun v hv => by
+      simp only [List.mem_singleton] at hv; subst hv; exact hroot) u hu with hm | ⟨raw, hr⟩
+  · exact hmb u hm
+  · obtain ⟨y, hy⟩ := rawTermDenotes_cell hr
+    exact termCell_some_lt hwa.packed hy
 
 /-- `validate_all`'s walk over a recursor's rules (`inductive.rs:828-832`): every rule right-hand side
 names only declared constants, and the dependency table stays closed. -/
@@ -158,11 +168,35 @@ theorem DepClosed.grow {a b : parse.Input} (h : DepClosed b) (hok : StoreOK b.t.
     (hx : TermArenasExtend b.t.scope a.t.scope) (hdecl : ∀ n, Declared b n → Declared a n)
     (hr : a.recording_deps = b.recording_deps) (ho : a.stream_memo = b.stream_memo)
     (hd : a.dependencies = b.dependencies) : DepClosed a := by
-  sorry
+  unfold DepClosed at h ⊢
+  rw [hr, ho, hd]
+  cases hrb : b.recording_deps
+  · simp only [hrb, Bool.false_eq_true, ↓reduceIte] at h ⊢
+    refine ⟨fun u x hm hxa => ?_, fun u hm => ?_, h.tail⟩
+    · rcases h.present u hm with hnil | ⟨y, hy⟩
+      · cases hnil
+      · have hyx := Option.some.inj ((hx.cells _ _ hy).symm.trans hxa)
+        subst x
+        rcases h.closed u y hm hy with hnil | ⟨hdeclared, hchildren⟩
+        · cases hnil
+        · exact .inr ⟨fun n hn => hdecl n (hdeclared n hn), hchildren⟩
+    · exact (h.present u hm).imp id (fun ⟨y, hy⟩ => ⟨y, hx.cells _ _ hy⟩)
+  · simp only [hrb, ↓reduceIte] at h ⊢
+    refine ⟨⟨fun u x hm hxa => ?_, fun u hm => ?_⟩, h.2⟩
+    · rcases h.1.present u hm with hnil | ⟨y, hy⟩
+      · cases hnil
+      · have hyx := Option.some.inj ((hx.cells _ _ hy).symm.trans hxa)
+        subst x
+        rcases h.1.closed u y hm hy with hnil | ⟨hdeclared, hchildren⟩
+        · cases hnil
+        · exact .inr ⟨fun n hn => hdecl n (hdeclared n hn), hchildren⟩
+    · exact (h.1.present u hm).imp id (fun ⟨y, hy⟩ => ⟨y, hx.cells _ _ hy⟩)
 
 theorem ConstReach.mono {a b : scope_backend.Storage} (hx : TermArenasExtend a b) {c n : U32}
     (h : ConstReach (termCell a) c n) : ConstReach (termCell b) c n := by
-  sorry
+  induction h with
+  | here hxa hn => exact .here (hx.cells _ _ hxa) hn
+  | child hxa hc _ ih => exact .child (hx.cells _ _ hxa) hc ih
 
 /-- `inductive::validate_all`'s loop (`inductive.rs:820-836`): the type of every name it revisits, and every
 rule right-hand side of a recursor among them, names only constants declared in the input it starts from. -/
@@ -195,7 +229,12 @@ theorem validate_all_deps (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input}
       (∀ c, ConstReach (termCell inp.t.scope) d.ty c → Declared inp c) ∧
       ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val, ∀ c,
         ConstReach (termCell inp.t.scope) r.rhs c → Declared inp c := by
-  sorry
+  unfold inductive.validate_all
+    std.collections.hash.set.HashSet.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter at h
+  simp only [bind_ok] at h
+  intro n hn
+  exact (validate_all_loop_deps hbv _ _ _ h rfl hrows hok hlw hinst hdc).2.2.2 n
+    ((KernelModel.setOrder_perm used).mem_iff.mpr hn)
 
 /-- `inductive::validate_all` (`inductive.rs:820-836`) keeps the dependency table in use closed, and marks
 only nodes below the length of an arena in which the types and rule right-hand sides of the names of
@@ -210,7 +249,12 @@ theorem validate_all_dep_marks (hbv : BuiltinsValidateFrame) {inp inp' : parse.I
         ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind → ∀ r ∈ rules.val,
           ∃ raw, RawTermDenotes (termCell a) r.rhs raw) →
       MarksBelow inp (termLen a) → MarksBelow inp' (termLen a) := by
-  sorry
+  unfold inductive.validate_all
+    std.collections.hash.set.HashSet.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter at h
+  simp only [bind_ok] at h
+  obtain ⟨-, hdc', hmk, -⟩ := validate_all_loop_deps hbv _ _ _ h rfl hrows hok hlw hinst hdc
+  exact ⟨hdc', fun a hwa hxa hroots hm => hmk a hwa hxa
+    (fun n hn => hroots n ((KernelModel.setOrder_perm used).mem_iff.mp hn)) hm⟩
 
 #print axioms validate_all_dep_marks
 
@@ -224,7 +268,11 @@ theorem validate_all_frame (hbv : BuiltinsValidateFrame) {inp inp' : parse.Input
     (hdc : DepClosed inp) :
     DepClosed inp' ∧ inp'.recording_deps = inp.recording_deps ∧
       (inp.recording_deps = false → inp'.stream_memo = inp.stream_memo) := by
-  sorry
+  unfold inductive.validate_all
+    std.collections.hash.set.HashSet.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter at h
+  simp only [bind_ok] at h
+  obtain ⟨⟨hr, hg⟩, hdc', -⟩ := validate_all_loop_deps hbv _ _ _ h rfl hrows hok hlw hinst hdc
+  exact ⟨hdc', hr, hg⟩
 
 #print axioms validate_all_frame
 
