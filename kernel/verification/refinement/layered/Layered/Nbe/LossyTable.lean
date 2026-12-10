@@ -39,40 +39,64 @@ structure LossyReady {BITS : Std.U32} (t : table.Lossy BITS) : Prop where
   epoch_pos : t.epoch ≠ 0#u32
   slot_le : ∀ s ∈ t.slots.val, (slotEpoch s).val ≤ t.epoch.val
 
+/-- The epoch half of a packed word. -/
+theorem word_epoch (e v : U32) :
+    UScalar.cast .U32 (Std.UScalar.wrapping_shr_IScalar (Std.UScalar.wrapping_shl_IScalar
+      (core.convert.num.FromU64U32.from e) 32#i32 ||| core.convert.num.FromU64U32.from v) 32#i32) = e := by
+  rw [UScalar.eq_equiv_bv_eq]
+  simp only [UScalar.cast_bv_eq, UScalar.wrapping_shr_IScalar_bv_eq, UScalar.wrapping_shl_IScalar_bv_eq,
+    core.convert.num.FromU64U32.from, UScalar.bv_or, UScalarTy.numBits]
+  have shift : (32#i32 : I32).bv.toNat % 64 = 32 := by decide
+  rw [shift]
+  bv_decide
+
+/-- The value half of a packed word. -/
+theorem word_value (e v : U32) :
+    UScalar.cast .U32 (Std.UScalar.wrapping_shl_IScalar
+      (core.convert.num.FromU64U32.from e) 32#i32 ||| core.convert.num.FromU64U32.from v) = v := by
+  rw [UScalar.eq_equiv_bv_eq]
+  simp only [UScalar.cast_bv_eq, UScalar.wrapping_shl_IScalar_bv_eq, core.convert.num.FromU64U32.from, UScalar.bv_or,
+    UScalarTy.numBits]
+  have shift : (32#i32 : I32).bv.toNat % 64 = 32 := by decide
+  rw [shift]
+  bv_decide
+
+/-- A word with its epoch half masked off is at epoch zero. -/
+theorem word_mask (p : U64) :
+    UScalar.cast .U32
+      (Std.UScalar.wrapping_shr_IScalar (p &&& core.convert.num.FromU64U32.from core.num.U32.MAX) 32#i32) = 0#u32 := by
+  rw [UScalar.eq_equiv_bv_eq]
+  simp only [UScalar.cast_bv_eq, UScalar.wrapping_shr_IScalar_bv_eq, core.convert.num.FromU64U32.from, UScalar.bv_and,
+    core.num.U32.MAX, UScalarTy.numBits, U32.rMax, UScalar.ofNatCore]
+  have shift : (32#i32 : I32).bv.toNat % 64 = 32 := by decide
+  rw [shift]
+  bv_decide
+
 /-- The slot `insert` writes reads back its key, its epoch and its value. -/
 theorem slot_pack (key : U64) (e v : U32) :
     let s := Array.make 2#usize [key, Std.UScalar.wrapping_shl_IScalar (core.convert.num.FromU64U32.from e) 32#i32 |||
       core.convert.num.FromU64U32.from v]
     slotKey s = key ∧ slotEpoch s = e ∧ slotValue s = v := by
-  obtain ⟨eb⟩ := e
-  obtain ⟨vb⟩ := v
-  refine ⟨rfl, ?_, ?_⟩ <;>
-  · simp only [slotEpoch, slotValue, slotPacked, Array.make, List.getD, List.getElem?_cons_succ,
-      List.getElem?_cons_zero, Option.getD_some, UScalar.cast, Std.UScalar.wrapping_shr_IScalar,
-      Std.UScalar.wrapping_shl_IScalar, core.convert.num.FromU64U32.from, HOr.hOr, UScalar.or, UScalar.mk.injEq]
-    have shift : (32#i32 : I32).bv.toNat % UScalarTy.U64.numBits = 32 := by decide
-    rw [shift]
-    bv_decide
+  refine ⟨?_, ?_, ?_⟩ <;>
+    simp only [slotKey, slotEpoch, slotValue, slotPacked, Array.make_val, List.getD_cons_zero, List.getD_cons_succ,
+      word_epoch, word_value]
 
 /-- A slot whose second word is zero is at epoch zero. -/
 theorem slotEpoch_zero : slotEpoch (Array.repeat 2#usize 0#u64) = 0#u32 := by decide
 
 /-- A slot with its epoch bits masked off, as a clear on wrap leaves it. -/
 def maskSlot (s : Array U64 2#usize) : Array U64 2#usize :=
-  Array.set s 1#usize (slotPacked s &&& core.convert.num.FromU64U32.from core.num.U32.MAX)
+  Aeneas.Std.Array.set s 1#usize (slotPacked s &&& core.convert.num.FromU64U32.from core.num.U32.MAX)
 
 /-- A masked slot is at epoch zero. -/
 theorem slotEpoch_mask (s : Array U64 2#usize) : slotEpoch (maskSlot s) = 0#u32 := by
-  obtain ⟨l, hl⟩ := s
-  match l, hl with
-  | [k, p], _ =>
-    obtain ⟨pb⟩ := p
-    simp only [slotEpoch, maskSlot, slotPacked, Array.set, Array.from, List.getD, List.set, List.getElem?_cons_succ,
-      List.getElem?_cons_zero, Option.getD_some, UScalar.cast, Std.UScalar.wrapping_shr_IScalar,
-      core.convert.num.FromU64U32.from, HAnd.hAnd, UScalar.and, UScalar.mk.injEq, core.num.U32.MAX]
-    have shift : (32#i32 : I32).bv.toNat % UScalarTy.U64.numBits = 32 := by decide
-    rw [shift]
-    bv_decide
+  have hl : s.val.length = 2 := by simpa using s.property
+  have hp : slotPacked (maskSlot s) = slotPacked s &&& core.convert.num.FromU64U32.from core.num.U32.MAX := by
+    have h1 : (1#usize : Usize).val = 1 := by simp
+    simp only [slotPacked, maskSlot, Aeneas.Std.Array.set_val_eq, List.getD_eq_getElem?_getD, h1]
+    rw [List.getElem?_set_self (by omega)]
+    rfl
+  rw [slotEpoch, hp, word_mask]
 
 private theorem lossy_vec_index {α : Type} {v : alloc.vec.Vec α} {i : Usize} {x : α}
     (h : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α) v i = ok x) :
@@ -114,9 +138,17 @@ theorem lossy_get_has {BITS : Std.U32} {t : table.Lossy BITS} {key : U64} {val :
     obtain ⟨p, hp, h⟩ := bind_eq_ok h
     simp only [lift, bind_ok] at h
     have hkey : slotKey s = k := by
-      simp [slotKey, List.getD, lossy_array_index hk]
+      have hs := lossy_array_index hk
+      have h0 : (0#usize : Usize).val = 0 := by simp
+      rw [h0] at hs
+      rw [slotKey, List.getD_eq_getElem?_getD, hs]
+      rfl
     have hpacked : slotPacked s = p := by
-      simp [slotPacked, List.getD, lossy_array_index hp]
+      have hs := lossy_array_index hp
+      have h1 : (1#usize : Usize).val = 1 := by simp
+      rw [h1] at hs
+      rw [slotPacked, List.getD_eq_getElem?_getD, hs]
+      rfl
     split at h
     · rename_i hep
       split at h
@@ -133,7 +165,14 @@ private theorem lossy_grow_spec {BITS : Std.U32} {t t' : table.Lossy BITS}
     (h : table.Lossy.grow t = ok t') :
     t'.epoch = t.epoch ∧ ∀ s ∈ t'.slots.val, slotEpoch s = 0#u32 := by
   have hclone : (core.clone.CloneArray 2#usize core.clone.CloneU64).clone (Array.repeat 2#usize 0#u64) =
-      ok (Array.repeat 2#usize 0#u64) := by rfl
+      ok (Array.repeat 2#usize 0#u64) := by
+    have hs := core.array.CloneArray.clone_spec core.clone.CloneU64 (Array.repeat 2#usize 0#u64) (fun _ _ => rfl)
+    change core.array.CloneArray.clone core.clone.CloneU64 (Array.repeat 2#usize 0#u64) = _
+    revert hs
+    cases core.array.CloneArray.clone core.clone.CloneU64 (Array.repeat 2#usize 0#u64) <;> intro hs <;>
+      simp only [WP.spec_ok, WP.spec_vis, WP.spec_div] at hs
+    subst hs
+    rfl
   have zeros : ∀ {n : Usize} {v : alloc.vec.Vec (Array U64 2#usize)},
       alloc.vec.from_elem (core.clone.CloneArray 2#usize core.clone.CloneU64) (Array.repeat 2#usize 0#u64) n = ok v →
       ∀ s ∈ v.val, slotEpoch s = 0#u32 := by
@@ -190,7 +229,6 @@ theorem lossy_insert_spec {BITS : Std.U32} {t t' : table.Lossy BITS} {key : U64}
       have hready1 : LossyReady t1 :=
         ⟨hep1 ▸ hready.epoch_pos, fun s hs => by rw [hzero s hs]; exact Nat.zero_le _⟩
       obtain ⟨i5, _, h⟩ := bind_eq_ok h
-      simp only [lift, bind_ok] at h
       obtain ⟨⟨_, back⟩, hmut, h⟩ := bind_eq_ok h
       cases Result.ok_injective h
       obtain ⟨hr, hhas⟩ := lossy_write_spec (key := key) (val := val) (n := _) hready1 hmut
@@ -199,12 +237,10 @@ theorem lossy_insert_spec {BITS : Std.U32} {t t' : table.Lossy BITS} {key : U64}
       · exact absurd (hzero s hs ▸ hse) (Ne.symm hready1.epoch_pos)
       · exact .inr new
     · obtain ⟨i5, _, h⟩ := bind_eq_ok h
-      simp only [lift, bind_ok] at h
       obtain ⟨⟨_, back⟩, hmut, h⟩ := bind_eq_ok h
       cases Result.ok_injective h
       exact lossy_write_spec hready hmut
   · obtain ⟨i2, _, h⟩ := bind_eq_ok h
-    simp only [lift, bind_ok] at h
     obtain ⟨⟨_, back⟩, hmut, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
     exact lossy_write_spec (n := t.inserted) hready hmut
@@ -223,9 +259,12 @@ private def LossySlotsMasked (before after : List (Array U64 2#usize)) (start : 
 
 private theorem lossy_index_one (slot : Array U64 2#usize) :
     Array.index_usize slot 1#usize = ok (slotPacked slot) := by
-  obtain ⟨l, hl⟩ := slot
-  match l, hl with
-  | [_, _], _ => rfl
+  have hl : slot.val.length = 2 := by simpa using slot.property
+  have h1 : (1#usize : Usize).val = 1 := by simp
+  have h : slot.val[(1#usize : Usize).val]? = some (slotPacked slot) := by
+    rw [h1, slotPacked, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by omega)]
+    rfl
+  simp only [Array.index_usize, Array.getElem?_Usize_eq, h]
 
 private theorem lossy_clear_loop_spec :
     ∀ iter back after,
@@ -237,7 +276,7 @@ private theorem lossy_clear_loop_spec :
   unfold core.slice.iter.IteratorIterMut.next at called
   split at called
   · rename_i inBounds
-    simp only [bind_ok, lift, lossy_index_one, Array.index_mut_usize] at called
+    simp only [bind_ok, bind_tc_ok, lift, lossy_index_one, Array.index_mut_usize] at called
     obtain ⟨updated, returned, slots⟩ := ih _ _ _ called
     simp only at returned slots
     refine ⟨{ updated with slice := updated.slice.setAtNat iter.i (maskSlot iter.slice[iter.i]) }, returned, ?_⟩
