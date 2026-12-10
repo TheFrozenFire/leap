@@ -156,6 +156,43 @@ theorem take_package_store_spec {s s' : parse.Input} {checks : nbe.Store}
     Rep { s' with package_verdicts := s.package_verdicts } k g ctr := by
   sorry
 
+/-! ### Replacing `package_verdicts`
+
+The failed-input core and its parts read no field but the projections of `t`, `env`, `dependencies`
+and the arenas, so replacing `package_verdicts` keeps them. -/
+
+/-- `ArenasExtend` between two inputs that differ only in `package_verdicts`. -/
+theorem arenasExtend_of_packageVerdicts {s : parse.Input} {pv} :
+    ArenasExtend s { s with package_verdicts := pv } :=
+  ⟨Layered.Check.TermsPrefix.refl _, NamesPrefix.refl _, TermArenasExtend.refl _, ArenaExtends.refl _,
+   ArenaExtends.refl _, ArenaExtends.refl _⟩
+theorem RepPhysFailed.of_packageVerdicts {s : parse.Input} {rows : U32 → Option env.Decl} {pv}
+    (h : RepPhysFailed s rows) : RepPhysFailed { s with package_verdicts := pv } rows :=
+  ⟨h.envRows, h.keys, h.terms, h.termNames, h.envNames, h.envHandles, h.quotValid, h.unpacked,
+   h.freshBase, h.compactNone, h.unleased, h.depsTail⟩
+
+theorem RepRowsForward.of_packageVerdicts {s : parse.Input} {k : Model.K} {g : RepGhost} {pv}
+    (h : RepRowsForward s k g) : RepRowsForward { s with package_verdicts := pv } k g := by
+  intro r hr
+  obtain ⟨i, raw, h1, h2⟩ := h r hr
+  exact ⟨i, raw, h1,
+    DenotesRow.mono (arenasExtend_of_packageVerdicts (s := s) (pv := pv)) h2⟩
+
+theorem RepMarks.of_packageVerdicts {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat} {pv}
+    (h : RepMarks s k g ctr) : RepMarks { s with package_verdicts := pv } k g ctr :=
+  ⟨h.mark, h.views.congr rfl rfl, h.readers, h.transaction, h.parents, h.owners, h.journaled, h.chain,
+   h.nameChain, h.depUndo, h.outermost, h.depUndoDesc, h.outermostUndo, h.constant, h.model⟩
+
+theorem RepCachesFailed.of_packageVerdicts {s : parse.Input} {pv}
+    (h : RepCachesFailed s) : RepCachesFailed { s with package_verdicts := pv } :=
+  ⟨h.baseHolder, h.constant⟩
+
+theorem IndFailCore.of_packageVerdicts {s₀ s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat} {pv}
+    (h : IndFailCore s₀ k g ctr s) : IndFailCore s₀ k g ctr { s with package_verdicts := pv } := by
+  obtain ⟨htf, hae, rows', hp, hrw, hrm, hrc⟩ := h
+  exact ⟨htf, hae, rows', RepPhysFailed.of_packageVerdicts hp, RepRowsForward.of_packageVerdicts hrw,
+    RepMarks.of_packageVerdicts hrm, RepCachesFailed.of_packageVerdicts hrc⟩
+
 /-- `parse.Input.return_package_verdicts` physical/error frame: writes `checks.into_verdicts()`
 back into `s'.package_verdicts`, preserving `s.t`, `s.env`, and `IndFailCore`. -/
 theorem return_package_verdicts_frame {s₀ s s' : parse.Input} {k : Model.K} {g : RepGhost}
@@ -164,7 +201,12 @@ theorem return_package_verdicts_frame {s₀ s s' : parse.Input} {k : Model.K} {g
     (hcall : parse.Input.return_package_verdicts s checks = .ok s') :
     s' = { s with package_verdicts := (checks.verdict_known, checks.native) } ∧
     IndFailCore s₀ k g ctr s' := by
-  sorry
+  unfold parse.Input.return_package_verdicts at hcall
+  obtain ⟨p, hp, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  unfold nbe.Store.into_verdicts at hp
+  cases Result.ok_injective hp
+  cases Result.ok_injective hcall
+  exact ⟨rfl, IndFailCore.of_packageVerdicts hcore⟩
 
 /-- `parse.Input.return_package_verdicts` full `Rep` restoration from `HolderOK` on `checks`. -/
 theorem return_package_verdicts_rep {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
@@ -539,6 +581,120 @@ theorem check_block_closed_sound {s : parse.Input} {rows : U32 → Option env.De
     (∀ ct ∈ ctors.val, TermClosed s.t ct.d.ty) := by
   sorry
 
+/-! ### S0 literal check keeps the input up to its string-package flag
+
+`check_block_literals` runs `check_string_literals` over the formers' and constructors' types and the
+recursors' rules; each of those returns its input with only `string_package` possibly flipped
+(`string_literal_support_sp`). `SPKept` is `SPOnly` in the argument order of the `Kept` frame, so these
+proofs transpose the `*_kept` loop inductions of `Layered.Session.BlockSteps`. -/
+
+/-- `b` differs from `a` only in its string-package flag. Definitionally `SPOnly b a`. -/
+def SPKept (a b : parse.Input) : Prop := SPOnly b a
+
+theorem SPKept.refl (a : parse.Input) : SPKept a a := SPOnly.refl a
+
+theorem SPKept.trans {a b c : parse.Input} (h₁ : SPKept a b) (h₂ : SPKept b c) : SPKept a c :=
+  SPOnly.trans h₂ h₁
+
+theorem string_literal_support_spk {self self' : parse.Input}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : parse.Input.string_literal_support self = Result.ok (r, self')) : SPKept self self' :=
+  string_literal_support_sp h
+
+theorem check_string_literals_loop_spk (i : parse.Input) :
+    ∀ (ret : alloc.vec.Vec U32)
+      (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global) s,
+      parse.Input.check_string_literals_loop ret i seen = Result.ok s → SPKept i (litOut s) := by
+  partial_induct parse.Input.check_string_literals_loop
+  intro loop ih ret seen s h
+  unwind h
+  all_goals first
+    | (cases Result.ok_injective h; first | exact SPKept.refl _ | exact string_literal_support_spk ‹_›)
+    | exact ih _ _ _ h
+
+theorem check_string_literals_spk {self self' : parse.Input} {root : U32}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : parse.Input.check_string_literals self root = Result.ok (r, self')) : SPKept self self' := by
+  unfold parse.Input.check_string_literals at h
+  split at h
+  · cases Result.ok_injective h; exact SPKept.refl _
+  · obtain ⟨_, -, h1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨_, -, h2⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h1
+    obtain ⟨s, hs, h3⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h2
+    have hf := check_string_literals_loop_spk _ _ _ s hs
+    cases s with
+    | inl i => cases Result.ok_injective h3; exact hf
+    | inr p => cases Result.ok_injective h3; exact hf
+
+theorem check_block_literals_loop0_spk :
+    ∀ iter (input : parse.Input) s, inductive.check_block_literals_loop0 iter input = Result.ok s →
+      SPKept input (litOut s) := by
+  partial_induct inductive.check_block_literals_loop0
+  intro loop ih iter input s h
+  obtain ⟨⟨o, iter1⟩, -, h1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  cases o with
+  | none => cases Result.ok_injective h1; exact SPKept.refl _
+  | some d =>
+    simp only at h1
+    obtain ⟨⟨r, input1⟩, hcs, h2⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h1
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    have hf := check_string_literals_spk hcs
+    cases r with
+    | Ok _ => exact hf.trans (ih iter1 input1 s h2)
+    | Err _ => cases Result.ok_injective h2; exact hf
+
+theorem check_block_literals_rules_spk (recs : alloc.vec.Vec inductive.Rec) (n : U32)
+    (ps : alloc.vec.Vec U32) (ty : U32) (i i1 i2 i3 : Usize) (rules : alloc.vec.Vec env.Rule)
+    (b : Bool) (i4 : U32) (u pa : Bool) (id : Option (alloc.sync.Arc env.Identity))
+    (all : alloc.vec.Vec U32) (iter1 : core.slice.iter.Iter inductive.Rec) :
+    ∀ iter2 (input : parse.Input) s,
+      inductive.check_block_literals_loop1_loop0 iter2 input recs n ps ty i i1 i2 i3 rules b i4 u pa id all iter1
+        = Result.ok s → SPKept input (litOut s) := by
+  partial_induct inductive.check_block_literals_loop1_loop0
+  intro loop ih iter2 input s h
+  unwind h
+  all_goals first
+    | (cases Result.ok_injective h; exact SPKept.refl _)
+    | exact (check_string_literals_spk ‹_›).trans (ih _ _ _ h)
+    | (cases Result.ok_injective h; exact check_string_literals_spk ‹_›)
+
+theorem check_block_literals_loop1_spk :
+    ∀ iter (input : parse.Input) recs s,
+      inductive.check_block_literals_loop1 iter input recs = Result.ok s →
+      SPKept input (litOut s) := by
+  partial_induct inductive.check_block_literals_loop1
+  intro loop ih iter input recs s h
+  unwind h
+  all_goals first
+    | (cases Result.ok_injective h; exact SPKept.refl _)
+    | (cases Result.ok_injective h; exact check_string_literals_spk ‹_›)
+    | exact (check_string_literals_spk ‹_›).trans (ih _ _ _ _ h)
+    | (cases Result.ok_injective h; exact (check_string_literals_spk ‹_›).trans
+        (check_block_literals_rules_spk _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ‹_›))
+    | exact (check_string_literals_spk ‹_›).trans
+        ((check_block_literals_rules_spk _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ‹_›).trans
+          (ih _ _ _ _ h))
+
+theorem check_block_literals_spk {input input' : parse.Input} {inds : Slice inductive.Ind}
+    {ctors : Slice inductive.Ctor} {recursors : inductive.BlockRecords}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : inductive.check_block_literals input inds ctors recursors = Result.ok (r, input')) :
+    SPKept input input' := by
+  unfold inductive.check_block_literals at h
+  unwind h
+  all_goals first
+    | (cases Result.ok_injective h; exact check_block_literals_loop0_spk _ _ _ ‹_›)
+    | (cases Result.ok_injective h; exact (check_block_literals_loop0_spk _ _ _ ‹_›).trans
+        (check_block_literals_loop1_spk _ _ _ _ ‹_›))
+
+/-- `RepPhysFailed` reads no field but the projections of `t`, `env` and `dependencies`, so flipping
+`string_package` keeps it. -/
+theorem RepPhysFailed.of_stringPackage {s : parse.Input} {rows : U32 → Option env.Decl} {b : Bool}
+    (h : RepPhysFailed s rows) : RepPhysFailed { s with string_package := b } rows :=
+  ⟨h.envRows, h.keys, h.terms, h.termNames, h.envNames, h.envHandles, h.quotValid, h.unpacked,
+   h.freshBase, h.compactNone, h.unleased, h.depsTail⟩
+
 /-- S0 literal check (`inductive.check_block_literals`, `.Generated`): mutates only
 `s.string_package` (leaving `t`, `env`, `marks`, `checks`, and `jobs` unchanged). -/
 theorem check_block_literals_frame {s s' : parse.Input} {rows : U32 → Option env.Decl}
@@ -547,7 +703,8 @@ theorem check_block_literals_frame {s s' : parse.Input} {rows : U32 → Option e
     (hp : RepPhysFailed s rows) (hwf : BlockInputsWF s inds.val ctors.val)
     (hcall : inductive.check_block_literals s inds ctors .Generated = .ok (r, s')) :
     s' = { s with string_package := s'.string_package } ∧ RepPhysFailed s' rows := by
-  sorry
+  obtain ⟨sp, rfl⟩ := check_block_literals_spk hcall
+  exact ⟨rfl, RepPhysFailed.of_stringPackage hp⟩
 
 /-- S2 former telescope (`inductive.type_former_telescope`): opens a former into parameter and
 index locals via `Checker::whnf` + `unannotated` (`FormerOpensT`, §2.7), preserving
@@ -976,7 +1133,9 @@ theorem check_computation_rules_phys_frame {s s' : parse.Input} {checks checks' 
   sorry
 
 /-- S6.9 `install_rules`: replaces rule-free recursor rows by rule-bearing `recs` and resets
-`checks` keeping native verdicts, preserving `RepPhysFailed` and `ArenasExtend`. -/
+`checks` keeping native verdicts, preserving `RepPhysFailed` and `ArenasExtend`.
+
+Route: `replace_rows` in the loop, then the physical and store-reset fields. -/
 theorem install_rules_frame {s s' : parse.Input} {checks checks' : nbe.Store}
     {rows : U32 → Option env.Decl} {recs : Slice env.Decl}
     (hp : RepPhysFailed s rows) (hstore : StorePhysOK checks s.t.scope s.env.names)
@@ -1352,7 +1511,10 @@ structure Mid (s : parse.Input) (stage : IndStage) (cur : parse.Input)
   storeHolder : HolderOK cur.t cur.env checks.verdict_known checks.native
 
 /-- S7.3a `declare_inductives`: installs the checked inductive formers into `s.env` while
-preserving `ArenasExtend` and `IndFailCore`. -/
+preserving `ArenasExtend` and `IndFailCore`.
+
+Route: induct through the insertion loop with `env_insert_rows`/`env_insert_err`, carrying `IndFailCore` on both
+verdicts. -/
 theorem declare_inductives_frame {s₀ s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {inds : Slice inductive.Ind} {recursive : Bool} {result : U32} {indexLevels : Slice U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -1366,7 +1528,10 @@ theorem declare_inductives_frame {s₀ s s' : parse.Input} {k : Model.K} {g : Re
   sorry
 
 /-- S7.3a `declare_constructors`: installs the checked constructors into `s.env` while
-preserving `ArenasExtend` and `IndFailCore`. -/
+preserving `ArenasExtend` and `IndFailCore`.
+
+Route: induct through the insertion loop with `env_insert_rows`/`env_insert_err`, carrying `IndFailCore` on both
+verdicts. -/
 theorem declare_constructors_frame {s₀ s s' : parse.Input} {k : Model.K} {g : RepGhost}
     {ctr : Nat} {ctors : Slice inductive.Ctor} {np : Usize}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}

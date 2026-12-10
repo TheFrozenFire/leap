@@ -17,6 +17,9 @@ open Aeneas Aeneas.Std Kernel Leap.EndStatement Leap.Statement Layered.Sim Layer
 prove the conclusion `Layered.Theorem` exports as `kernel_sound`. -/
 theorem kernel_sound_assembled (b : BuildIdentity) (host : ExtractionAndHostPremises b) :
     NonVacuous (Runs b) ∧ ∀ (tr : Transcript), Runs b tr → SoundTranscript tr := by
-  sorry
+  refine ⟨non_vacuous_of_host host, ?_⟩
+  rintro tr ⟨pref, hrun, rfl⟩
+  obtain ⟨hread, k, tids, hinit, hstep⟩ := execToConcurrent_trace_sim hrun
+  exact ⟨_, hread, kernel_sound_of_trace_sim _ _ k tids hinit hstep⟩
 
 end Layered.Stateful

@@ -31,28 +31,42 @@ theorem ScopedLimits.initial_none {p : Nat} {l : Kernel.limits.Limits}
   cases Aeneas.Std.Result.ok_injective h
   exact ⟨rfl, rfl⟩
 
-/-- The heap at a process start: each lane present holds its initial thread-local state, and there
-is no other entry. -/
+/-- The heap at a process start: each lane present holds its initial thread-local state, there is no other entry,
+and every lane present is below the lane counter, so a lane the process starts (`createLane`) is a new one. -/
 def HeapAtStart {p : Nat} (h : WorkerHeap p) : Prop :=
   (∀ (k : IdKind) (id : ResourceId p k), k ≠ .lane → h.entry k id = none) ∧
-  ∀ id : ResourceId p .lane,
-    h.entry .lane id = none ∨ h.entry .lane id = some ⟨.threadLocal, ThreadLocal.initial p⟩
+  (∀ id : ResourceId p .lane,
+    h.entry .lane id = none ∨ h.entry .lane id = some ⟨.threadLocal, ThreadLocal.initial p⟩) ∧
+  h.Fresh
 
 theorem HeapAtStart.empty {p : Nat} : HeapAtStart (Heap.empty : WorkerHeap p) :=
-  ⟨fun _ _ _ => rfl, fun _ => .inl rfl⟩
+  ⟨fun _ _ _ => rfl, fun _ => .inl rfl, Heap.empty_fresh⟩
 
-/-- Starting a lane keeps the heap at its start. -/
-theorem HeapAtStart.startLane {p : Nat} {h : WorkerHeap p} (hs : HeapAtStart h) (id : ResourceId p .lane) :
-    HeapAtStart (h.setEntry .lane id (some ⟨.threadLocal, ThreadLocal.initial p⟩)) := by
-  refine ⟨fun k other hk => ?_, fun other => ?_⟩
-  · rw [Heap.setEntry_away _ _ _ _ _ _ (.inl (Ne.symm hk))]
+/-- Starting a lane by allocation keeps the heap at its start. -/
+theorem HeapAtStart.createLane {p : Nat} {h : WorkerHeap p} (hs : HeapAtStart h) :
+    HeapAtStart h.createLane.2 := by
+  refine ⟨fun k other hk => ?_, fun other => ?_, Heap.allocate_fresh hs.2.2 _ _ _⟩
+  · show (h.allocate .lane .threadLocal (ThreadLocal.initial p)).2.entry k other = none
+    simp only [Heap.allocate]
+    rw [Heap.setEntry_away _ _ _ _ _ _ (.inl (Ne.symm hk))]
     exact hs.1 k other hk
-  · by_cases same : id.serial = other.serial
-    · have : id = other := by cases id; cases other; cases same; rfl
+  · show (h.allocate .lane .threadLocal (ThreadLocal.initial p)).2.entry .lane other = none ∨ _
+    simp only [Heap.allocate]
+    by_cases same : h.next .lane = other.serial
+    · have : (⟨h.next .lane⟩ : ResourceId p .lane) = other := by cases other; cases same; rfl
       subst this
       exact .inr (Heap.setEntry_here _ _ _ _)
     · rw [Heap.setEntry_away _ _ _ _ _ _ (.inr same)]
-      exact hs.2 other
+      exact hs.2.1 other
+
+/-- A lane the process starts is none of the lanes present. -/
+theorem HeapAtStart.createLane_new {p : Nat} {h : WorkerHeap p} (hs : HeapAtStart h) {id : ResourceId p .lane}
+    (present : h.entry .lane id ≠ none) : h.createLane.1 ≠ id := by
+  intro same
+  apply present
+  apply hs.2.2
+  rw [← same]
+  exact Nat.le_refl _
 
 /-- A process at its start, with public state `pub`. The atomic execution's cancel flags and the
 ticket counter are left free: a cancel flag only makes a call refuse, and tickets only keep

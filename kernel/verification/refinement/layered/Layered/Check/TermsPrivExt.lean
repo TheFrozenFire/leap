@@ -724,7 +724,7 @@ private theorem level_substitute_growth (ps us : Slice U32) : ∀ a h i out,
       | none => cases Result.ok_injective call; exact both
       | some v => first | exact both.trans (max_level_growth call) | exact both.trans (imax_level_growth call)
 
-private theorem subst_level_growth {t b e ps us i} (call : term.Terms.subst_level t e ps us = Result.ok (i, b)) :
+theorem subst_level_growth {t b e ps us i} (call : term.Terms.subst_level t e ps us = Result.ok (i, b)) :
     TermArenaGrowth t b := by
   unfold term.Terms.subst_level at call
   obtain ⟨⟨_, _⟩, sub, call⟩ := bind_eq_ok call
@@ -757,7 +757,7 @@ private theorem subst_levels_loop_growth (ps us : Slice U32) :
     obtain ⟨v', _, call⟩ := bind_eq_ok call
     exact (subst_level_growth sub).trans (ih next t' v' out call)
 
-private theorem subst_levels_growth {t : term.Terms} {ls ps us : Slice U32}
+theorem subst_levels_growth {t : term.Terms} {ls ps us : Slice U32}
     {r : expr_ast.universe_args.UniverseArgs × term.Terms}
     (call : term.Terms.instantiate_levels.subst_levels t ls ps us = Result.ok r) : TermArenaGrowth t r.2 := by
   unfold term.Terms.instantiate_levels.subst_levels at call

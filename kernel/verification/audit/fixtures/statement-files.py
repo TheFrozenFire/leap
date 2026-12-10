@@ -13,12 +13,13 @@ SOUNDNESS = "src/LeapRefinement/Statement/Soundness.lean"
 READS = "src/LeapRefinement/Statement/Reads.lean"
 READING = "src/LeapRefinement/Statement/Reading.lean"
 KERNEL_API = "src/LeapRefinement/Statement/KernelAPI.lean"
+HOST = "src/LeapRefinement/Statement/Host.lean"
 
 
 def reader(edits):
     def read(path):
-        text = (refinement / path).read_text()
-        return edits[path](text) if path in edits else text
+        data = (refinement / path).read_bytes()
+        return edits[path](data.decode()).encode() if path in edits else data
     return read
 
 
@@ -76,4 +77,24 @@ reject("commented kernel_sound", {THEOREM: lambda t: t.replace("theorem kernel_s
        "missing reviewed declarations")
 reject("attribute", {SOUNDNESS: replaced("def SoundTranscript", "@[implemented_by id] def SoundTranscript")},
        "command outside the statement grammar")
+reject("changed body", {SOUNDNESS: replaced("def SoundTranscript (tr : Transcript) : Prop :=\n",
+                                          "def SoundTranscript (tr : Transcript) : Prop :=\n  True ∨\n")},
+       "differs from the reviewed blob")
+reject("changed namespace", {SOUNDNESS: lambda t: end_of(t)(
+    "end Leap.Statement\nnamespace Other\ndef Consistent : Prop := True\nend Other\nopen Other\n"
+    "namespace Leap.Statement\n")},
+       "differs from the reviewed blob")
+reject("indented declaration", {SOUNDNESS: replaced("def SoundTranscript (tr : Transcript) : Prop :=\n",
+                                                    "def SoundTranscript (tr : Transcript) : Prop :=\n"
+                                                    "  theorem hidden : True := trivial\n")},
+       "indented command theorem")
+MANIFEST = "../audit/statement-files.tsv"
+reject("two blob rows", {MANIFEST: lambda t: t + THEOREM + "\tblob\t" + "0" * 40 + "\n"},
+       "exactly one blob row for each statement file")
+reject("identical blob row twice", {MANIFEST: lambda t: t + next(
+    line for line in t.splitlines() if line.startswith(THEOREM + "\tblob\t")) + "\n"},
+       "exactly one blob row for each statement file")
+reject("line endings", {THEOREM: lambda t: t.replace("\n", "\r\n")}, "differs from the reviewed blob")
+reject("caller premise weakened", {HOST: replaced("Borrowing D log ∧ ReturnPairing log", "ReturnPairing log")},
+       "differs from the reviewed blob")
 print("all planted changes rejected")

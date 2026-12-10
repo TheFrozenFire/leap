@@ -32,7 +32,6 @@ import Layered.Check.GenerateInnerBasics
 import Layered.Check.GenerateStages
 import Layered.Check.GenerateInnerOk
 import Layered.Check.GenerateNested
-import Layered.Check.NestedDecls
 import Layered.Check.InductiveBridge
 import Layered.Check.InductiveClosed
 import Layered.Check.InductiveDeclareEntry
@@ -146,7 +145,6 @@ import Layered.Session.Alloc
 import Layered.Session.BlockDeps
 import Layered.Session.BlockMeta
 import Layered.Session.BlockPhys
-import Layered.Session.NestedFlags
 import Layered.Session.BlockSteps
 import Layered.Session.BlockValidate
 import Layered.Session.Bridge
@@ -216,7 +214,6 @@ import Layered.Theorem
 import Layered.Stateful.DagSim
 import Layered.Stateful.M6Unreached
 import Layered.Check.DeclareDecls
-import Layered.Check.DirChecksAny
 import Layered.Check.JobsReady
 import Layered.Check.ModuleDirectImports
 import Layered.Check.ModuleManifestWrites
