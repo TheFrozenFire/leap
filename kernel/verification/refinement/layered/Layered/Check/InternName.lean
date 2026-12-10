@@ -299,9 +299,11 @@ theorem str_name_tables {ev ev' : env.Environment} {pre n : U32} {part : Str} (h
       arenaCell ev'.name_keys n.val = some (.Str pre part) ∧ ArenaExtends ev.name_keys ev'.name_keys := by
   sorry
 
-/-- `Environment::str_name` keeps the flat tables of the interning and name maps. Route: unfold `str_name` and
-`str_name_in`; the step is `intern_name_in` on `{ ev with compact_name_intern := _ }`, so `intern_name_shape`'s last two
-conjuncts (its `NameTablesOK` premise carries across the `compact_name_intern` update, which the tables do not read). -/
+/-- `Environment::str_name` keeps the flat tables of the interning and name maps. Route: unfold `str_name` (a `String::new`
+bind) and `str_name_in`, which splits on `compact_name_intern`. `none`: `intern_name_in` on
+`{ ev with compact_name_intern := _ }`, so `intern_name_shape`'s last two conjuncts. `some compact`: induction on
+`str_name_in_loop`; a hit returns the maps unchanged, a miss goes through `record_new_name` and updates the display map
+by `insert_if_absent`/`insert`, which keep `flat`. `QuotientDecls.env_str_name_flat` is the `name_map` half. -/
 theorem str_name_flat {ev ev' : env.Environment} {pre n : U32} {part : Str} (hnt : NameTablesOK ev)
     (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) :
     ev'.name_intern.flat = ev.name_intern.flat ∧ ev'.name_map.flat = ev.name_map.flat := by
