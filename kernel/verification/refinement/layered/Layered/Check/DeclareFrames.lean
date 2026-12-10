@@ -1325,7 +1325,16 @@ theorem declare_inner_fresh_names {inp checked : parse.Input} {d : declaration.D
     (hid : declaration.identical.Input.identical_redeclaration inp d = Result.ok (.Ok false))
     (hdi : declaration.Input.declare_inner inp d = Result.ok (.Ok (), checked))
     (hn : d.names = Result.ok (names, types)) :
-    ∀ key ∈ names.val, lookupDeclInMap inp.env.decls key = Result.ok none := by
+    ∀ key ∈ names.val, Leap.EndStatement.lookupDeclInMap inp.env.decls key = Result.ok none := by
+  sorry
+
+/-- An identical redeclaration answers `true` only after finding one of the declaration's names already
+declared (`declaration/identical.rs`, per arm). -/
+theorem identical_redeclaration_taken {inp : parse.Input} {d : declaration.Declaration}
+    {names types : alloc.vec.Vec U32}
+    (hid : declaration.identical.Input.identical_redeclaration inp d = Result.ok (.Ok true))
+    (hn : d.names = Result.ok (names, types)) :
+    ∃ key ∈ names.val, Leap.EndStatement.lookupDeclInMap inp.env.decls key ≠ Result.ok none := by
   sorry
 
 /-- `declaration.Input.declare` on acceptance (`declaration.rs:223-246`): the transaction is live and the inner
