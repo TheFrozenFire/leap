@@ -308,7 +308,7 @@ theorem ChainOK.extend {es : List Entry} {chain : List Pred} {j : Nat}
   have ev : Model.CheckEv (chain[j]'hjc) es[j].decl es[j].rows := by
     rw [Model.Decl.rename_id, Model.rows_rename_id] at ev'
     exact ev'
-  have hprov := hc.provenanceAt j hjc
+  have hprov : (chain[j]'hjc).Provenance := hc.provenanceAt j hjc
   obtain ⟨hext, hreal⟩ := realizes_step _ (inv_take hinv j) hP hrows ev hprov (hc.realizesAt j hjc)
   refine ⟨extendPred _ hP hrows ev hprov, ?_⟩
   have htake : es.take (j + 1) = es.take j ++ [es[j]] := by

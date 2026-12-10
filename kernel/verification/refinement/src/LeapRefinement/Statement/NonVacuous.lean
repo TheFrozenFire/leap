@@ -93,7 +93,7 @@ theorem twoLaneSerial_nil {b : BuildIdentity} (hb : b.kernel = extractedImage) :
   let code : CodeTable sessionABI := fun e =>
     match e with
     | .abi c args => sessionEntryCode c args
-    | .site k a => witnessSiteCode k a
+    | .site k a => siteEntryCode k a
     | .work cap => workerEntryCode cap
   let lane₀ : ResourceId 0 .lane := ⟨0⟩
   let lane₁ : ResourceId 0 .lane := ⟨1⟩
@@ -103,8 +103,8 @@ theorem twoLaneSerial_nil {b : BuildIdentity} (hb : b.kernel = extractedImage) :
     { event := fun _ => none, initial := fun _ => none,
       source := fun _ => .initial, modificationBefore := fun _ _ _ => False }
   let heap : WorkerHeap 0 :=
-    (Heap.empty.setEntry .lane lane₀ (some ⟨.threadLocal, tls₀⟩)).setEntry
-      .lane lane₁ (some ⟨.threadLocal, tls₁⟩)
+    (Heap.empty.setEntry .lane lane₀ (some ⟨WorkerCell.threadLocal, tls₀⟩)).setEntry
+      .lane lane₁ (some ⟨WorkerCell.threadLocal, tls₁⟩)
   let r : Resources code 0 :=
     { «public» := HostState.empty
       cells := ⟨heap, DrawState.initial 0, WorkState.empty, OnceLockState.empty, StdMutexState.empty⟩
