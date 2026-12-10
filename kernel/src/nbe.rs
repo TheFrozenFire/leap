@@ -564,7 +564,7 @@ pub(crate) struct Store {
     heads: Table<V>,
     vars: Table<V>,
     /// Direct-mapped Pi instantiation cache `(pi_v, arg_v) -> codomain_v`.
-    insts: Lossy<V, 16>,
+    insts: Lossy<16>,
     sorts: Table<V>,
     /// Cached `Val::Sort(0)` (`Prop`) value ID, or `UNUSED` until created.
     prop_val: V,
@@ -3863,10 +3863,10 @@ impl<'a> Engine<'a> {
             Val::Pi(_, env, body) => {
                 let key = pack(p.0, a.0);
                 if let Some(v) = self.s.insts.get(key) {
-                    return Ok(v);
+                    return Ok(V(v));
                 }
                 let v = self.eval_under_args(env, &[a], body)?;
-                self.s.insts.insert(key, v);
+                self.s.insts.insert(key, v.0);
                 Ok(v)
             }
             Val::LamType(_, env, body) => {
@@ -7423,7 +7423,7 @@ mod tests {
             ("list2", |s| { s.list2.insert(1, List(1)); }),
             ("heads", |s| { s.heads.insert(1, V(1)); }),
             ("vars", |s| { s.vars.insert(1, V(1)); }),
-            ("insts", |s| { s.insts.insert(1, V(1)); }),
+            ("insts", |s| { s.insts.insert(1, 1); }),
             ("sorts", |s| { s.sorts.insert(1, V(1)); }),
             ("subst_ids", |s| { s.subst_ids.insert(1, 1); }),
             ("subst_levels", |s| { s.subst_levels.insert(1, 1); }),

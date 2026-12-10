@@ -54,6 +54,9 @@ if [ "$part" = leap ]; then
   exit $status
 fi
 status=0
+# Strata's and Veil's stock builds, which their stock environment reads, are this VM's own (bench/stock-deps.sh).
+case $part in strata-deps|veil-deps) bash bench/stock-deps.sh "${part%-deps}" > "$out/$part/stock-deps.log" 2>&1 ||
+  { echo "deps-part.sh: stock's build of ${part%-deps} failed ($out/$part/stock-deps.log)" >&2; exit 1; } ;; esac
 [ -z "$deps" ] || args+=(--deps "$deps")
 [ -z "$bootstrap" ] || args+=(--parser-bootstrap "$bootstrap")
 if [ -n "$toolchain" ]; then

@@ -299,6 +299,10 @@ def bisect(candidates, group):
                 found.setdefault(next(iter(cands)), []).extend(g)
             elif cands:
                 states.append((cands, sorted(g)))
+            else:
+                # No candidate is left: the probes contradict each other (a failure at a commit whose ancestry passes
+                # at another), as a noisy measurement's do.
+                inconsistent.extend(g)
     for cands, g in states:
         # Unfinished: the landing on main that brought all the candidates in stands for them, when there is one.
         landings = {next(m for m in commits if c in ancestry.get(m, ())) for c in cands}
@@ -326,6 +330,8 @@ def branch(c):
 # unresolved, unbuildable: (candidate commits, items) left open; inside: landings that stand for the candidates
 # their unfinished bisection still had.
 culprits, unreproduced, noise, broken, via, own_merge, unresolved, unbuildable, inside = {}, [], [], set(), {}, set(), [], [], set()
+# inconsistent: items whose probes contradict each other, so that no candidate is left.
+inconsistent = []
 data, prev_broken = [], False
 if (newer := passing_again()):
     stopped = f'{newer} shows the items passing again'
@@ -406,6 +412,10 @@ for cands, g in unbuildable:
 for cands, g in unresolved:
     lines.append(f'unresolved among {listed(cands)}:')
     lines += [f'  {i}' for i in g]
+if inconsistent:
+    lines.append('the probes contradict each other (no candidate commit is left), as a noisy measurement\'s do, not bisected:')
+    lines += [f'  {i}' for i in sorted(inconsistent)]
+    print(f'{len(inconsistent)} newly failing items of {out.name} have contradicting probes')
 if stopped:
     lines.append(f'the bisection stopped early: {stopped}')
     print(f'the bisection of {out.name} stopped early: {stopped}')

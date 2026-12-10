@@ -27,7 +27,7 @@ on_host() {
 b=$out/.baselines
 rm -rf "$b"
 mkdir -p "$b/files"
-for p in comppoly compstark aeneas; do
+for p in comppoly compstark aeneas strata veil; do
   if on_host "files-$p"; then ln -s "$s/baseline-run/out.zen2/$p" "$b/files/$p"; else ln -s "$s/baseline-run/out/$p" "$b/files/$p"; fi
 done
 { header; python3 "$repo/bench/file-build/board.py" "$out/files" "$b/files"; } > "$out/file-board.md" 2>&1 || true

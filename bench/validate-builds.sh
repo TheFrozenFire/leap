@@ -4,7 +4,8 @@
 # compare, while changes to validate-part.sh's other parts leave the history of peak memory and span comparable.
 # It reads validate-part.sh's tree, s, image, bin and out.
 
-declare -A checkout=([comppoly]=$s/projects/CompPoly [compstark]=$s/projects/CompStark [aeneas]=$s/aeneas-lib/backends/lean)
+declare -A checkout=([comppoly]=$s/projects/CompPoly [compstark]=$s/projects/CompStark [aeneas]=$s/aeneas-lib/backends/lean
+  [strata]=$s/projects/Strata [veil]=$s/projects/veil)
 # file_build BIN P DIR [MODULE...]: BIN's file build of project P into DIR, its log in DIR.log, on CPUs 0-7 (the 8-core
 # build the span models, whatever the VM's size). The build runs in a
 # cgroup of its own (a scope of the user's systemd), from cold caches (dropped just before: the part is its VM's only
@@ -59,6 +60,9 @@ files_part() {
   local p=$1
   shift
   mkdir -p "$out/files"
+  # Strata's and Veil's stock builds, which their stock environment and stock-wall.py read, are this VM's own (unmeasured).
+  case $p in strata|veil) bash "$(dirname "$0")/stock-deps.sh" "$p" > "$out/files/$p.stock-deps.log" 2>&1 ||
+    { echo "build failed: stock's build of $p failed (files/$p.stock-deps.log)" > "$out/files/$p.log"; return 0; } ;; esac
   # The measured build's startup alone first makes the VM-local caches the build reads (the kernel base, the
   # dependency snapshot, the startup's indexes of the images): a VM without one would otherwise make it inside the
   # measurement, in memory (some 3 GB more peak anonymous memory on CompStark) and instructions.

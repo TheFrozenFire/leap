@@ -75,7 +75,10 @@ for _ in $(seq "$MAX_PARALLEL"); do printf '\n' >&"$semfd"; done
 shard() {
   local name=$1 profile=$2 build_mode=$3
   shift 3
-  local envs=(--env "LEAP_PROFILE_BUILD=1")
+  # The project shards' leap builds run under LEAP_PROFILE_BUILD for the heartbeat report: its meter slows a build about
+  # twofold, so their wall times are not leap's, and no other shard runs under it.
+  local envs=()
+  case $name in mathlib-* | heartbeat-lanes) envs=(--env "LEAP_PROFILE_BUILD=1") ;; esac
   while [ "${1:-}" = "--env" ]; do envs+=(--env "$2"); shift 2; done
   read -r -u "$semfd"
   local t=$SECONDS status=0

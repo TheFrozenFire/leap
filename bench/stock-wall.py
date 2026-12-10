@@ -19,7 +19,9 @@ import time
 RUNS = 3
 scratch = Path(os.environ.get('SCRATCH', Path.home() / 'code/leap-scratch'))
 projects = {'comppoly': scratch / 'projects/CompPoly', 'compstark': scratch / 'projects/CompStark',
-            'aeneas': scratch / 'aeneas-lib/backends/lean', 'strata': scratch / 'projects/Strata', 'veil': scratch / 'projects/veil'}
+            'aeneas': scratch / 'aeneas-lib/backends/lean',
+            # Strata's and Veil's packages are built in this VM's stock copies (stock-deps.sh), not in the shared data.
+            'strata': Path.home() / 'stock-builds/strata', 'veil': Path.home() / 'stock-builds/veil'}
 p, out = sys.argv[1], Path(sys.argv[2])
 project = projects[p]
 env = {k: v for k, v in os.environ.items() if k not in ('LEAN_PATH', 'LEAN_NUM_THREADS')}
