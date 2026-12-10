@@ -51,19 +51,28 @@ theorem check_dependencies_monotonic_loop_frame :
     ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) res,
       parse.Input.check_dependencies_monotonic_loop_loop todo self = Result.ok res →
         res.2.1.env = self.env ∧ res.2.1.t = self.t ∧ res.2.1.package_verdicts = self.package_verdicts := by
-  sorry
+  partial_induct parse.Input.check_dependencies_monotonic_loop_loop
+  intro loop ih todo self res h
+  unwind h
+  all_goals first
+    | (cases Result.ok_injective h; first | exact ⟨rfl, rfl, rfl⟩ | exact string_literal_support_frame ‹_›)
+    | (obtain ⟨e1, t1, c1⟩ := ih _ _ _ h
+       first
+         | exact ⟨e1, t1, c1⟩
+         | (obtain ⟨e2, t2, c2⟩ := string_literal_support_frame ‹_›
+            exact ⟨e1.trans e2, t1.trans t2, c1.trans c2⟩))
 
 private theorem check_dependencies_loop_frame' {todo : alloc.vec.Vec U32} {self : parse.Input}
     {res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32}
     (h : parse.Input.check_dependencies_loop_loop todo self = Result.ok res) :
     res.2.1.env = self.env ∧ res.2.1.t = self.t ∧ res.2.1.package_verdicts = self.package_verdicts := by
-  sorry
+  exact check_dependencies_loop_frame _ _ _ h
 
 private theorem check_dependencies_monotonic_loop_frame' {todo : alloc.vec.Vec U32} {self : parse.Input}
     {res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32}
     (h : parse.Input.check_dependencies_monotonic_loop_loop todo self = Result.ok res) :
     res.2.1.env = self.env ∧ res.2.1.t = self.t ∧ res.2.1.package_verdicts = self.package_verdicts := by
-  sorry
+  exact check_dependencies_monotonic_loop_frame _ _ _ h
 
 /-- `Input::check_dependencies` keeps the environment, the terms and the package verdicts. -/
 theorem check_dependencies_frame {self self' : parse.Input} {e : U32}
