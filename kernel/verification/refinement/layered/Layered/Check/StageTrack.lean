@@ -26,8 +26,8 @@ theorem CacheTracked.cached {inp : parse.Input} (T : CacheTracked inp) : CachedC
 theorem CacheTracked.congr {inp inp' : parse.Input} (T : CacheTracked inp) (he : inp'.env = inp.env)
     (hc : inp'.context = inp.context) (hv : inp'.views = inp.views)
     (hg : inp'.generations = inp.generations) :
-    CacheTracked inp' := by
-  sorry
+    CacheTracked inp' :=
+  T.elim fun cap T => ⟨cap, T.congr he hc hv hg⟩
 
 /-- A write of a row whose name is not a spelling, refused or not, keeps the track; a spelling row goes
 through `CacheTrack.refresh`. Route: `CacheTrack.insertAny` on the witness. -/
@@ -49,8 +49,8 @@ structure TrackPred (P : parse.Input → Prop) : Prop where
   keep : ∀ {inp out : parse.Input}, P inp → (∀ cap, CacheTrack cap inp → CacheTrack cap out) → P out
   tracked : ∀ {inp : parse.Input}, P inp → CacheTracked inp
 
-theorem cacheTracked_trackPred : TrackPred CacheTracked := by
-  sorry
+theorem cacheTracked_trackPred : TrackPred CacheTracked :=
+  ⟨fun T f => T.elim fun cap Tc => ⟨cap, f cap Tc⟩, id⟩
 
 /-- The input's cached context is tracked from a fresh capture whose spellings are those of `e0`. -/
 def CacheTrackedAt (e0 : env.Environment) (inp : parse.Input) : Prop :=
@@ -59,14 +59,19 @@ def CacheTrackedAt (e0 : env.Environment) (inp : parse.Input) : Prop :=
 /-- An input tracked from `e0` has `e0`'s spellings. -/
 theorem CacheTrackedAt.names {e0 : env.Environment} {inp : parse.Input} (T : CacheTrackedAt e0 inp) :
     ∀ text, SpellingText text → nameGet inp.env text = nameGet e0 text := by
-  sorry
+  obtain ⟨cap, Tc, ha⟩ := T
+  obtain ⟨_rows0, _rows, _hr0, _hrw, S⟩ := Tc.track
+  exact fun text hs => (S.names text hs).trans (ha text hs)
 
 /-- A tracked input is tracked from its own spellings. -/
 theorem CacheTracked.at {inp : parse.Input} (T : CacheTracked inp) : CacheTrackedAt inp.env inp := by
-  sorry
+  obtain ⟨cap, Tc⟩ := T
+  obtain ⟨_rows0, _rows, _hr0, _hrw, S⟩ := Tc.track
+  exact ⟨cap, Tc, fun text hs => (S.names text hs).symm⟩
 
-theorem cacheTrackedAt_trackPred (e0 : env.Environment) : TrackPred (CacheTrackedAt e0) := by
-  sorry
+theorem cacheTrackedAt_trackPred (e0 : env.Environment) : TrackPred (CacheTrackedAt e0) where
+  keep T f := T.elim fun cap ⟨Tc, ha⟩ => ⟨cap, f cap Tc, ha⟩
+  tracked T := T.elim fun cap ⟨Tc, _⟩ => ⟨cap, Tc⟩
 
 namespace TrackPred
 
@@ -75,8 +80,8 @@ include hP
 
 theorem congr {inp inp' : parse.Input} (T : P inp) (he : inp'.env = inp.env)
     (hc : inp'.context = inp.context) (hv : inp'.views = inp.views)
-    (hg : inp'.generations = inp.generations) : P inp' := by
-  sorry
+    (hg : inp'.generations = inp.generations) : P inp' :=
+  hP.keep T fun _ Tc => Tc.congr he hc hv hg
 
 /-- A write of a row whose name is not a spelling keeps `P`. Route: `hP.keep` with `CacheTrack.insertAny`. -/
 theorem insertAny {inp : parse.Input} {d : env.Decl} {e : env.Environment}
@@ -309,7 +314,9 @@ theorem generate_inner_track {inp out : parse.Input} {inds : Slice inductive.Ind
   generate_inner_trackP cacheTracked_trackPred run T
 
 theorem CacheTracked.route {inp : parse.Input} (T : CacheTracked inp) : SpellingRouteTotal inp := by
-  sorry
+  obtain ⟨_, track⟩ := T
+  obtain ⟨_rows0, _rows, _hr0, _hrw, names⟩ := track.track
+  exact track.route.of_frame track.views names.names
 
 theorem CacheTracked.flat {inp : parse.Input} (T : CacheTracked inp) : inp.env.name_map.flat = none :=
   T.elim fun _ T => T.flat
