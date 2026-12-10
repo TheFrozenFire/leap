@@ -456,7 +456,9 @@ theorem install_inductive_metadata_track {inp out : parse.Input} {inds : Slice i
   install_inductive_metadata_trackP cacheTracked_trackPred h T hp
 
 theorem CacheTracked.rows {inp : parse.Input} (T : CacheTracked inp) : ∃ rows, EnvRows inp.env rows := by
-  sorry
+  obtain ⟨_, T⟩ := T
+  obtain ⟨-, rows, -, hr, -⟩ := T.track
+  exact ⟨rows, hr⟩
 
 theorem declare_loop_present : ∀ (iter : core.slice.iter.Iter env.Decl) (inp : parse.Input)
     (res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input),
