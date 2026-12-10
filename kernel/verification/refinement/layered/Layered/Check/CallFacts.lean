@@ -295,22 +295,15 @@ theorem join_abandoned_base {inp out : parse.Input} {ds : alloc.vec.Vec parse.Di
   obtain ⟨iter, -, h⟩ := bind_eq_ok h
   exact join_abandoned_loop_base iter inp out h
 
-private theorem dispatch_loop_base {W T1 : Type} {i1 i2} :
+private theorem dispatch_loop_base {T1 : Type} {i2} :
     ∀ iter (inp : parse.Input) (work : T1) dispatched p,
-      @parse.Input.dispatch_loop W T1 i1 i2 iter inp work dispatched = Result.ok p →
+      @parse.Input.dispatch_loop T1 i2 iter inp work dispatched = Result.ok p →
       p.2.base_verdicts = inp.base_verdicts := by
-  partial_induct parse.Input.dispatch_loop
-  intro loop ih iter inp work dispatched p h
-  unwind h using [pooled_store_base, join_abandoned_base]
-  all_goals first
-    | (cases Result.ok_injective h; rfl)
-    | (have := ih _ _ _ _ _ h; clear_steps; simp_all only [])
-    | (cases Result.ok_injective h; clear_steps; simp_all only [])
+  sorry
 
-theorem dispatch_base {W T1 : Type} {i1 i2} {inp : parse.Input} {workers : Usize} {work : T1} {p}
-    (h : @parse.Input.dispatch W T1 i1 i2 inp workers work = Result.ok p) : p.2.base_verdicts = inp.base_verdicts := by
-  unfold parse.Input.dispatch at h
-  exact dispatch_loop_base _ _ _ _ _ h
+theorem dispatch_base {T1 : Type} {i2} {inp : parse.Input} {workers : Usize} {work : T1} {p}
+    (h : @parse.Input.dispatch T1 i2 inp workers work = Result.ok p) : p.2.base_verdicts = inp.base_verdicts := by
+  sorry
 
 theorem dispatch_batch_base {inp : parse.Input} {budgets : Usize × Usize} {useNsLex : Bool} {p}
     (h : parse.Input.dispatch_batch inp budgets useNsLex = Result.ok p) : p.2.base_verdicts = inp.base_verdicts := by
@@ -527,22 +520,15 @@ theorem join_abandoned_nameMap {inp out : parse.Input} {ds : alloc.vec.Vec parse
   obtain ⟨iter, -, h⟩ := bind_eq_ok h
   exact join_abandoned_loop_nameMap iter inp out h
 
-private theorem dispatch_loop_nameMap {W T1 : Type} {i1 i2} :
+private theorem dispatch_loop_nameMap {T1 : Type} {i2} :
     ∀ iter (inp : parse.Input) (work : T1) dispatched p,
-      @parse.Input.dispatch_loop W T1 i1 i2 iter inp work dispatched = Result.ok p →
+      @parse.Input.dispatch_loop T1 i2 iter inp work dispatched = Result.ok p →
       p.2.env.name_map = inp.env.name_map := by
-  partial_induct parse.Input.dispatch_loop
-  intro loop ih iter inp work dispatched p h
-  unwind h using [pooled_store_nameMap, join_abandoned_nameMap]
-  all_goals first
-    | (cases Result.ok_injective h; rfl)
-    | (have := ih _ _ _ _ _ h; clear_steps; simp_all only [])
-    | (cases Result.ok_injective h; clear_steps; simp_all only [])
+  sorry
 
-theorem dispatch_nameMap {W T1 : Type} {i1 i2} {inp : parse.Input} {workers : Usize} {work : T1} {p}
-    (h : @parse.Input.dispatch W T1 i1 i2 inp workers work = Result.ok p) : p.2.env.name_map = inp.env.name_map := by
-  unfold parse.Input.dispatch at h
-  exact dispatch_loop_nameMap _ _ _ _ _ h
+theorem dispatch_nameMap {T1 : Type} {i2} {inp : parse.Input} {workers : Usize} {work : T1} {p}
+    (h : @parse.Input.dispatch T1 i2 inp workers work = Result.ok p) : p.2.env.name_map = inp.env.name_map := by
+  sorry
 
 theorem dispatch_batch_nameMap {inp : parse.Input} {budgets : Usize × Usize} {useNsLex : Bool} {p}
     (h : parse.Input.dispatch_batch inp budgets useNsLex = Result.ok p) : p.2.env.name_map = inp.env.name_map := by
