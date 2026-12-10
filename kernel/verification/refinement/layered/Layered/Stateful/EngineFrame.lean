@@ -563,6 +563,45 @@ theorem engine_types_agree_phys_frame {rows : U32 → Option env.Decl} {en en' :
     (∀ err, r = .Err err → ErrorPhysOK err en'.env.names) := by
   sorry
 
+open Leap.Refinement.Fixpoint
+
+/-- Term arenas that extend a well-formed store's are prefixes of it, and so are the level arenas'
+values. -/
+private theorem termsPrefix_of_extend_ef {t t' : term.Terms} (hw : TermStoreWF t.scope)
+    (hw' : TermStoreWF t'.scope) (hx : TermArenasExtend t.scope t'.scope)
+    (hl : ArenaWF t.u.levels) (hl' : ArenaWF t'.u.levels)
+    (hlx : ArenaExtends t.u.levels t'.u.levels) : TermsPrefix t t' :=
+  ⟨Layered.Check.arenaVals_prefix_of_extends hw.packed hw'.packed hx.packed,
+    Layered.Check.arenaVals_prefix_of_extends hw.extra hw'.extra hx.extra,
+    Layered.Check.arenaVals_prefix_of_extends hw.level_args hw'.level_args hx.level_args,
+    Layered.Check.arenaVals_prefix_of_extends hw.wide_masks hw'.wide_masks hx.wide_masks,
+    Layered.Check.arenaVals_prefix_of_extends hw.nats hw'.nats hx.nats,
+    Layered.Check.arenaVals_prefix_of_extends hw.strs hw'.strs hx.strs,
+    Layered.Check.arenaVals_prefix_of_extends hl hl' hlx⟩
+
+/-- A scope-only update of a scope-only extension is still scope-only from the original. -/
+private theorem scopeOnly_close {t t1 : term.Terms} (h : ScopeOnly t t1) {s : scope_backend.Storage} :
+    ScopeOnly t { t1 with scope := s } := by
+  unfold ScopeOnly at *
+  rw [h]
+
+/-- `Terms::abstract_free` only replaces the term storage. -/
+private theorem abstract_free_scope {t t' : term.Terms} {e var depth r : U32}
+    (h : term.Terms.abstract_free t e var depth = .ok (r, t')) : ScopeOnly t t' := by
+  unfold term.Terms.abstract_free term.scope_adapter.close at h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs
+  cases Result.ok_injective hs
+  obtain ⟨m, hm, h⟩ := bind_eq_ok h
+  split at h
+  · cases Result.ok_injective h
+    exact ScopeOnly.refl t
+  · obtain ⟨⟨target, terms1⟩, hnode, h⟩ := bind_eq_ok h
+    obtain ⟨⟨o, s'⟩, _, h⟩ := bind_eq_ok h
+    obtain ⟨i2, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact scopeOnly_close (terms_node_scope hnode)
+
 /-- Name-blind `Terms.abstract_range`. Route: the name-free half of `terms_abstract_range_phys_frame`'s
 proof (`abstract_range_ok`, `abstract_range_scope`, `termsPrefix_of_extend_ph`, the bound from
 `rawTermDenotes_cell`). -/
@@ -570,7 +609,15 @@ theorem terms_abstract_range_terms_frame {t t' : term.Terms} {e lo hi res : U32}
     (ht : TermsPhysOK t) (he : e.val < termLen t.scope)
     (hcall : term.Terms.abstract_range t e lo hi = .ok (res, t')) :
     TermsPhysOK t' ∧ TermsPrefix t t' ∧ res.val < termLen t'.scope := by
-  sorry
+  obtain ⟨hst, hx, hu, hns, hres⟩ := abstract_range_ok ht.store hcall
+  have hs : ScopeOnly t t' := abstract_range_scope hcall
+  obtain ⟨raw, hraw⟩ := ht.store.terms.decodes e he
+  have hr := hres raw hraw
+  refine ⟨⟨hst, by rw [hu]; exact ht.levels, ht.inst.scope_grow hs hx⟩,
+    termsPrefix_of_extend_ef ht.store.terms.store hst.terms.store hx ht.levels.mem
+      (by rw [hu]; exact ht.levels.mem) (by rw [hu]; exact ArenaExtends.refl _), ?_⟩
+  obtain ⟨x, hxc⟩ := rawTermDenotes_cell hr
+  exact termCell_some_lt hst.terms.store.packed hxc
 
 /-- Name-blind `Terms.abstract_free`. Route: as `terms_abstract_range_terms_frame`, from
 `Layered.Terms.abstract_free_ok` (template: `Check.terms_abstract_free_priv_ext`). -/
@@ -578,7 +625,15 @@ theorem terms_abstract_free_terms_frame {t t' : term.Terms} {e var depth res : U
     (ht : TermsPhysOK t) (he : e.val < termLen t.scope)
     (hcall : term.Terms.abstract_free t e var depth = .ok (res, t')) :
     TermsPhysOK t' ∧ TermsPrefix t t' ∧ res.val < termLen t'.scope := by
-  sorry
+  obtain ⟨hok', hx, hu, hres⟩ := abstract_free_ok ht.store hcall
+  have hs : ScopeOnly t t' := abstract_free_scope hcall
+  obtain ⟨raw, hraw⟩ := ht.store.terms.decodes e he
+  have hr := hres raw hraw
+  refine ⟨⟨hok', by rw [hu]; exact ht.levels, ht.inst.scope_grow hs hx⟩,
+    termsPrefix_of_extend_ef ht.store.terms.store hok'.terms.store hx ht.levels.mem
+      (by rw [hu]; exact ht.levels.mem) (by rw [hu]; exact ArenaExtends.refl _), ?_⟩
+  obtain ⟨x, hxc⟩ := rawTermDenotes_cell hr
+  exact termCell_some_lt hok'.terms.store.packed hxc
 
 /-- `Checker::bind`'s loop over a consecutive range of locals: each step abstracts the local's type
 (when it is not the first) and writes a `Lam`/`Pi` node. Route: `partial_induct
