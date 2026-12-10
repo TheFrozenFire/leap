@@ -8,7 +8,7 @@ public import LeapRefinement.Statement.KernelAPI
 /-!
 # The simple host (`Statement/PureHost.lean`)
 
-The pure-cut site alphabet (`PureSite`, `pureSignature`), the rules each site reply obeys (`ReplyOK`,
+The site alphabet of the pure bodies (`PureSite`, `pureSignature`), the rules each site reply obeys (`ReplyOK`,
 `SimpleReplies`), and the single-process simple host (`SimpleStep`, `SimpleHost.RunsOf`).
 
 This module imports only the extracted kernel types (`Kernel`), generic recorded-cursor types
@@ -29,7 +29,7 @@ namespace Leap.Statement
 open Aeneas Aeneas.Std Result Kernel Leap.Host Leap.EndStatement
 open Leap.Host.Generated (PageRecordKind)
 
-/-! ### Pure-cut site indices and signature -/
+/-! ### Sites and signature -/
 
 /-- Arena vectors whose allocated capacity a pure body reads. -/
 inductive PureVecKind where
@@ -157,6 +157,8 @@ inductive PureSite where
   | fsRename
   /-- `Staged::discard`'s `fs::remove_file`. -/
   | fsRemoveFile
+  -- Mapped image
+  | mappedAligned
   -- Reference counting
   | arcGetMut (k : PureArcKind)
   | arcStrongCount (k : PureFlatMapKind)
@@ -194,6 +196,7 @@ def PureSite.Arg : PureSite → Type
   | .fileSyncAll => std.fs.File
   | .fsRename => std.path.PathBuf × std.path.Path
   | .fsRemoveFile => std.path.PathBuf
+  | .mappedAligned => Slice U8
   | .arcGetMut k => alloc.sync.Arc k.Val
   | .arcStrongCount k => alloc.sync.Arc k.Val
   | .arcPtrEqImage => alloc.sync.Arc flat.Image × alloc.sync.Arc flat.Image
@@ -228,6 +231,7 @@ def PureSite.Reply : PureSite → Type
   | .fileSyncAll => core.result.Result Unit core.io.error.Error
   | .fsRename => core.result.Result Unit core.io.error.Error
   | .fsRemoveFile => core.result.Result Unit core.io.error.Error
+  | .mappedAligned => Bool
   | .arcGetMut k => Option k.Val × (Option k.Val → alloc.sync.Arc k.Val)
   | .arcStrongCount _ => Usize
   | .arcPtrEqImage => Bool
@@ -272,6 +276,7 @@ def pureSourceCall : (k : PureSite) → PureSite.Arg k → Result (PureSite.Repl
   | .fileSyncAll, f => std.fs.File.sync_all f
   | .fsRename, (a, b) => std.fs.rename (Shared0T.Insts.CoreConvertAsRef std.path.PathBuf.Insts.CoreConvertAsRefPath) (Shared0T.Insts.CoreConvertAsRef std.path.Path.Insts.CoreConvertAsRefPath) a b
   | .fsRemoveFile, p => std.fs.remove_file (Shared0T.Insts.CoreConvertAsRef std.path.PathBuf.Insts.CoreConvertAsRefPath) p
+  | .mappedAligned, s => flat.mapped.aligned s
   | .arcGetMut _, a => alloc.sync.Arc.get_mut alloc.alloc.Global a
   | .arcStrongCount _, a => alloc.sync.Arc.strong_count alloc.alloc.Global a
   | .arcPtrEqImage, (a, b) => alloc.sync.Arc.ptr_eq alloc.alloc.Global a b
@@ -293,10 +298,13 @@ structure Sink where
   bytes : List U8
   pos : Nat
 
-/-- Write `bs` at the position, zero-filling up to it if `pos > bytes.length`, and advance past them. -/
-def Sink.write (s : Sink) (bs : List U8) : Sink :=
-  let padded := s.bytes ++ List.replicate (s.pos - s.bytes.length) 0#u8
-  ⟨padded.take s.pos ++ bs ++ padded.drop (s.pos + bs.length), s.pos + bs.length⟩
+/-- Write `bs` at the position, zero-filling up to it if `pos > bytes.length`, and advance past them. An empty
+write changes nothing. -/
+def Sink.write (s : Sink) : List U8 → Sink
+  | [] => s
+  | bs =>
+      let padded := s.bytes ++ List.replicate (s.pos - s.bytes.length) 0#u8
+      ⟨padded.take s.pos ++ bs ++ padded.drop (s.pos + bs.length), s.pos + bs.length⟩
 
 /-- Where a seek moves the position, when the target is not before byte 0. -/
 def Sink.seek (s : Sink) : core.io.seek.SeekFrom → Option Nat
@@ -315,7 +323,7 @@ structure ReplyState where
   published : Option (List U8)
 
 /-- A drawn identity is nonzero, distinct from every identity drawn in the process, and strictly above every
-identity drawn before for the same input (`F1`, plus `0 < o.val` matching `next_checkpoint`). -/
+identity drawn before for the same input; `next_checkpoint` returns the counter's successor, so it is nonzero. -/
 def FreshDraw (draws : Draws) (owner : InputId) (o : U64) : Prop :=
   0 < o.val ∧ (∀ p ∈ draws, p.2 ≠ o) ∧ ∀ p ∈ draws, p.1 = owner → p.2 < o
 
@@ -329,8 +337,9 @@ def FileStep (σ σ' : ReplyState) (ok : Bool) (step : Sink → Option Sink) : P
 def SamePages {T : Type} (p p' : storage.page_cache.Pages T) : Prop :=
   p'.cache.image = p.cache.image ∧ p'.cache.len = p.cache.len
 
-/-- The pure cores invoked recursively by `ReplyOK`: `Work.run`, the three `catch_worker` closures, and
-`Pages::decode_uncached`, each tied to `Kernel.Funs` by `Recovers pureSourceCall`. -/
+/-- The pure cores that `ReplyOK` runs recursively: `Work.run`, the three `catch_worker` closures, and
+`Pages::decode_uncached`. A pure core is an extracted body with each call at a `PureSite` replaced by a read of its
+reply from the cursor; `Recovers pureSourceCall` holds of it, but on its own does not determine it. -/
 structure PureClosures where
   workRun : parse.Work → Core pureSignature (WorkOutcome × Bool)
   workRun_recovers : ∀ w, Recovers pureSourceCall (parse.Work.run w) (workRun w)
@@ -353,7 +362,7 @@ inductive ReplyOK (closures : PureClosures)
       ReplyOK closures owner σ ⟨.mapCapacity k, a, r, t⟩ σ
   | storeSize {σ a r t} :
       ReplyOK closures owner σ ⟨.storeSize, a, r, t⟩ σ
-  -- 2. Draw (F1)
+  -- 2. Draw
   | drawNone {σ a t} :
       ReplyOK closures owner σ ⟨.nextCheckpoint, a, none, t⟩ σ
   | drawSome {σ a o t i} : owner = some i → FreshDraw σ.draws i o →
@@ -376,7 +385,7 @@ inductive ReplyOK (closures : PureClosures)
       ReplyOK closures owner σ ⟨.claimRange, a, r, t⟩ σ
   | claimQueueNew {σ a r t} :
       ReplyOK closures owner σ ⟨.claimQueueNew, a, r, t⟩ σ
-  -- 4. Unwinding (`σ` unchanged on `Err`: generator checks the 3 closures reach no draw/pool/file site)
+  -- 4. Unwinding (`σ` unchanged on `Err`: the three closures reach no draw, pool or file site)
   | catchOk {σ k a res out' q σ' t} :
       SimpleReplies closures owner σ q σ' →
       closures.catchRun k a q = .ok ((res, out'), []) →
@@ -428,7 +437,10 @@ inductive ReplyOK (closures : PureClosures)
   | removeFileErr {σ σ' a e t} :
       FileStep σ σ' false (fun _ => none) →
       ReplyOK closures owner σ ⟨.fsRemoveFile, a, .Err e, t⟩ σ'
-  -- 6. Reference counting
+  -- 6. Mapped image (`aligned` observes an address, so any answer)
+  | mappedAligned {σ a r t} :
+      ReplyOK closures owner σ ⟨.mappedAligned, a, r, t⟩ σ
+  -- 7. Reference counting
   | arcGetMut {σ k a r t} :
       (∀ x, r.1 = some x → x = a ∧ ∀ y, r.2 (some y) = y) →
       (r.1 = none → r.2 none = a) →
@@ -437,7 +449,7 @@ inductive ReplyOK (closures : PureClosures)
       ReplyOK closures owner σ ⟨.arcStrongCount k, a, r, t⟩ σ
   | arcPtrEqImage {σ a r t} : (r = true → a.1 = a.2) →
       ReplyOK closures owner σ ⟨.arcPtrEqImage, a, r, t⟩ σ
-  -- 7. Page cache
+  -- 8. Page cache
   | pagesNew {σ k a r t} : r.cache.image = a.1 ∧ r.cache.len = a.2 →
       ReplyOK closures owner σ ⟨.pagesNew k, a, r, t⟩ σ
   | pagesGet {σ k a r q σ' t} :
@@ -454,7 +466,7 @@ inductive ReplyOK (closures : PureClosures)
       ReplyOK closures owner σ ⟨.pagesBytes k, a, r, t⟩ σ
   | pagesIsShared {σ k a r t} :
       ReplyOK closures owner σ ⟨.pagesIsShared k, a, r, t⟩ σ
-  -- 8. Limits and cancellation
+  -- 9. Limits and cancellation
   | limitsDeclaring {σ a r t} :
       ReplyOK closures owner σ ⟨.limitsDeclaring, a, r, t⟩ σ
   | cancelNever {σ a r t} :
@@ -633,8 +645,8 @@ def simpleLeaveState (st : SimpleState) : (c : Call) → (args : SimpleArgs c) �
   | .takeRelease iid, _, _, inp' =>
       some (st.updateInput iid inp')
 
-/-- Pure-cut program for the single-process session interface: each entry core is tied to `Kernel.Funs`
-by `Recovers pureSourceCall`. -/
+/-- The pure program of the single-process session interface: the pure core of each call's entry function and the
+recursively run cores. `SimpleHost.Runs` is stated for the generated program. -/
 structure PureSessionProgram where
   closures : PureClosures
   entry : (c : Call) → SimpleArgs c → Core pureSignature (SimpleOutput c)
