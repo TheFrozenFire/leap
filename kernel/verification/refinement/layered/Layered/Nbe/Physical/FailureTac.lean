@@ -250,11 +250,11 @@ theorem never_zero_err {en en' : nbe.Engine} {n : U32} {u : nbe.Fail}
 theorem complete_env_walk_err (self : nbe.Engine) :
     ∀ (t : term.Terms) (e : env.Environment) (c : synthetic.Context) (s : nbe.Store) (v : alloc.vec.Vec U32)
       (v1 : alloc.vec.Vec (U32 × Option U32)) (v2 : alloc.vec.Vec (U32 × U32)) (t1 t2 : table.Table nbe.V)
-      (v3 : alloc.vec.Vec (Option nbe.V)) (i : U32) (b : Bool) (k : nbe.Known) (o : Option Bool) (b1 : Bool)
+      (v3 : alloc.vec.Vec (Option nbe.V)) (i : U32) (b : Bool) (k : nbe.Known) (o : Option Bool) (b1 : Bool) (nx : U32)
       (n : nbe.Native) (o1 : Option U32) (i1 i2 i3 : U32) (b2 : limits.Budget) (a : nbe.reduction.Admission)
       (b3 : Bool) (i4 : U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation) (o2 : Option U32) (b4 : Bool)
       (o3 : Option nbe.Failure) (env1 : nbe.EnvId) (todo : alloc.vec.Vec nbe.EnvId) out,
-      nbe.Engine.complete_env_loop0 self t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 o2 b4 o3
+      nbe.Engine.complete_env_loop0 self t e c s v v1 v2 t1 t2 v3 i b k o b1 nx n o1 i1 i2 i3 b2 a b3 i4 v4 o2 b4 o3
         env1 todo = Result.ok out →
       ∀ u en', out = Sum.inr (u, en') → EngineFailurePlain en' := by
   sorry

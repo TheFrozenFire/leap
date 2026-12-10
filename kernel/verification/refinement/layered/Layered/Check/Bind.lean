@@ -74,11 +74,11 @@ theorem bind_loop1_ok (self : check.Checker) (e : env.Environment) (c : syntheti
     (s : nbe.Store) (v : alloc.vec.Vec U32) (v1 : alloc.vec.Vec (U32 × Option U32))
     (v2 : alloc.vec.Vec (U32 × U32)) (t1 t2 : table.Table nbe.V)
     (v3 : alloc.vec.Vec (Option nbe.V)) (i : U32) (b : Bool) (k : nbe.Known) (o : Option Bool)
-    (b1 : Bool) (mode : nbe.Native) (wanted : Option U32) (i1 i2 i3 : U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool)
+    (b1 : Bool) (nx : U32) (mode : nbe.Native) (wanted : Option U32) (i1 i2 i3 : U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool)
     (i4 : U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation) (o1 : Option U32) (b4 : Bool) (fl : Option nbe.Failure) (lambda : Bool) :
     ∀ (iter : core.iter.adapters.rev.Rev (core.slice.iter.Iter U32)) (t : term.Terms) (body : U32)
       (out : term.Terms × U32),
-      check.Checker.bind_loop1 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 mode wanted i1 i2 i3 b2 a b3 i4
+      check.Checker.bind_loop1 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 nx mode wanted i1 i2 i3 b2 a b3 i4
         v4 o1 b4 fl body lambda = Result.ok out →
       iter.iter.i = 0 → StoreOK t.u.levels t.scope →
       ∀ xs, List.Forall₂ (VarOK t.scope v1) iter.iter.slice.val xs →
@@ -135,12 +135,12 @@ theorem bind_loop0_ok (self : check.Checker) (e : env.Environment) (c : syntheti
     (s : nbe.Store) (v : alloc.vec.Vec U32) (v1 : alloc.vec.Vec (U32 × Option U32))
     (v2 : alloc.vec.Vec (U32 × U32)) (t1 t2 : table.Table nbe.V)
     (v3 : alloc.vec.Vec (Option nbe.V)) (i : U32) (b : Bool) (k : nbe.Known) (o : Option Bool)
-    (b1 : Bool) (mode : nbe.Native) (wanted : Option U32) (i1 i2 i3 : U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool)
+    (b1 : Bool) (nx : U32) (mode : nbe.Native) (wanted : Option U32) (i1 i2 i3 : U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool)
     (i4 : U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation) (o1 : Option U32) (b4 : Bool)
     (fl : Option nbe.Failure) (o2 : Option inductive.Gadgets) (lambda : Bool) (first last first1 last1 lo : U32) :
     ∀ (iter : core.iter.adapters.rev.Rev (core.ops.range.Range U32)) (t : term.Terms) (body : U32)
       (out : term.Terms × U32),
-      check.Checker.bind_loop0 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 mode wanted i1 i2 i3 b2 a b3 i4
+      check.Checker.bind_loop0 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 nx mode wanted i1 i2 i3 b2 a b3 i4
         v4 o1 b4 fl o2 body lambda first last first1 last1 lo = Result.ok out →
       iter.iter.start = lo → lo.val ≤ iter.iter.«end».val → StoreOK t.u.levels t.scope →
       ∀ xs, xs.length = iter.iter.«end».val - lo.val → RangeVarsOK t.scope v1 lo.val xs →
@@ -161,13 +161,13 @@ theorem consecutive_loop_ok (self : check.Checker) (vars : Slice U32) (t : term.
     (v : alloc.vec.Vec U32) (v1 : alloc.vec.Vec (U32 × Option U32))
     (v2 : alloc.vec.Vec (U32 × U32)) (t1 t2 : table.Table nbe.V)
     (v3 : alloc.vec.Vec (Option nbe.V)) (i : U32) (b : Bool) (k : nbe.Known) (o : Option Bool)
-    (b1 : Bool) (mode : nbe.Native) (wanted : Option U32) (i1 i2 i3 : U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool)
+    (b1 : Bool) (nx : U32) (mode : nbe.Native) (wanted : Option U32) (i1 i2 i3 : U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool)
     (i4 : U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation) (o1 : Option U32) (b4 : Bool)
     (fl : Option nbe.Failure) (o2 : Option inductive.Gadgets) (L : alloc.vec.Vec (U32 × Option U32))
     (xs : List (U32 × RawTerm)) (hok : StoreOK t.u.levels t.scope)
     (hfor : List.Forall₂ (VarOK t.scope L) vars.val xs) :
     ∀ (i5 : Usize),
-      check.Checker.consecutive_loop self vars t s v v1 v2 t1 t2 v3 i b k o b1 mode wanted i1 i2 i3 b2 a b3 i4
+      check.Checker.consecutive_loop self vars t s v v1 v2 t1 t2 v3 i b k o b1 nx mode wanted i1 i2 i3 b2 a b3 i4
         v4 o1 b4 fl o2 i5 = Result.ok true →
       1 ≤ i5.val → ∀ j (hj : j < xs.length), i5.val ≤ j →
         (xs[j]).1.val = (xs[j - 1]'(by omega)).1.val + 1 := by
