@@ -17,6 +17,74 @@ namespace Leap.EndStatement
 
 open Aeneas Aeneas.Std Kernel Leap.Host Leap.Host.Generated Leap.Host.Occurrence
 
+/-- Two distinct members of a pairwise-related list are related one way or the other. -/
+theorem pairwise_mem_order {α : Type} {R : α → α → Prop} {l : List α} (h : l.Pairwise R) {a b : α}
+    (ha : a ∈ l) (hb : b ∈ l) (hne : a ≠ b) : R a b ∨ R b a := by
+  induction h with
+  | nil => cases ha
+  | @cons x xs hx _ ih =>
+    rcases List.mem_cons.mp ha with rfl | ha'
+    · rcases List.mem_cons.mp hb with rfl | hb'
+      · exact absurd rfl hne
+      · exact .inl (hx b hb')
+    · rcases List.mem_cons.mp hb with rfl | hb'
+      · exact .inr (hx a ha')
+      · exact ih ha' hb'
+
+theorem drawProjection_position_ge {p : Nat} (start : Nat) (log : List (Option (Leap.Host.DrawEvent p))) :
+    ∀ d ∈ Leap.Host.drawProjection start log, start ≤ d.position := by
+  induction log generalizing start with
+  | nil => simp [Leap.Host.drawProjection]
+  | cons e log ih =>
+    intro d hd
+    rcases e with _ | ⟨r⟩ | ⟨r⟩
+    · exact Nat.le_of_succ_le (ih (start + 1) d hd)
+    · rcases List.mem_cons.mp hd with rfl | hd'
+      · exact Nat.le_refl _
+      · exact Nat.le_of_succ_le (ih (start + 1) d hd')
+    · exact Nat.le_of_succ_le (ih (start + 1) d hd)
+
+theorem drawProjection_pairwise {p : Nat} (start : Nat) (log : List (Option (Leap.Host.DrawEvent p))) :
+    (Leap.Host.drawProjection start log).Pairwise (fun a b => a.position < b.position) := by
+  induction log generalizing start with
+  | nil => exact .nil
+  | cons e log ih =>
+    rcases e with _ | ⟨r⟩ | ⟨r⟩
+    · exact ih (start + 1)
+    · refine List.Pairwise.cons (fun d hd => ?_) (ih (start + 1))
+      exact Nat.lt_of_lt_of_le (Nat.lt_succ_self start) (drawProjection_position_ge (start + 1) log d hd)
+    · exact ih (start + 1)
+
+theorem checkpointDraws_pairwise {n last : UInt64} {xs : List Leap.Host.CheckpointDraw}
+    (run : Leap.Host.CheckpointDraws n xs last) :
+    xs.Pairwise (fun a b => ∀ x y, a.reply = some x → b.reply = some y → x.toNat < y.toNat) := by
+  induction run with
+  | nil => exact .nil
+  | @cons n event mid later last call tail ih =>
+    refine List.Pairwise.cons (fun d hd x y hx hy => ?_) ih
+    rw [hx] at call
+    obtain ⟨rfl, _⟩ := Leap.Host.drawCheckpoint_success call
+    exact (tail.bounds.2 d hd y hy).1
+
+/-- Along the draw replay from the initial counter, a later linearized draw issues a larger owner. -/
+theorem _root_.Leap.Host.DrawReplay.linearize_owner_lt {p : Nat} {s : Leap.Host.DrawState p}
+    {log : List (Option (Leap.Host.DrawEvent p))} (run : Leap.Host.DrawReplay (Leap.Host.DrawState.initial p) log s)
+    {i j : Nat} (hij : i < j) {r₁ r₂ : Leap.Host.DrawRecord p}
+    (h₁ : log[i]? = some (some (.linearize r₁))) (h₂ : log[j]? = some (some (.linearize r₂)))
+    {a b : UInt64} (ha : r₁.answer = some a) (hb : r₂.answer = some b) : a.toNat < b.toNat := by
+  have m₁ := Leap.Host.drawProjection_mem h₁ 0
+  have m₂ := Leap.Host.drawProjection_mem h₂ 0
+  have pw := (drawProjection_pairwise 0 log).and (checkpointDraws_pairwise (run.checkpointDraws 0))
+  have hne : (⟨0 + i, r₁.answer⟩ : Leap.Host.CheckpointDraw) ≠ ⟨0 + j, r₂.answer⟩ := by
+    intro h
+    have := congrArg Leap.Host.CheckpointDraw.position h
+    simp at this
+    omega
+  rcases pairwise_mem_order pw m₁ m₂ hne with ⟨-, h⟩ | ⟨hpos, -⟩
+  · exact h a b ha hb
+  · simp at hpos
+    omega
+
 /-- Every saved activation, and every parent one names, was issued before the ticket counter. -/
 def TicketsBelow {A : ABI} {p : Nat} {code : CodeTable A} (a : Activations code p) : Prop :=
   ∀ lane sv, sv ∈ a.stack lane →
@@ -216,5 +284,92 @@ theorem Run.no_enter_while_exclusive (r : Run b H) (hc : r.WellBehavedCaller)
     exact (hd.2 owner).1 hOwnerIn
   · rw [hs] at hd
     exact hd.2 owner hOwnerIn
+
+/-- A well-behaved host's transition satisfies the reference row of its label. -/
+theorem WellBehavedHost.refStep {A : ABI} {H : Host A} (hH : WellBehavedHost H) {p : Nat}
+    {atom : AtomicExecution p} {pos : Nat} {s t : CellState p} {l : Label A p} (h : H.cell atom pos s l t) :
+    RefStep atom pos s l t := by
+  cases hg : l.group
+  · exact hH.memory atom pos s l t hg h
+  · exact hH.threads atom pos s l t hg h
+  · exact hH.unwinding atom pos s l t hg h
+  · exact hH.sync atom pos s l t hg h
+  · exact hH.limits atom pos s l t hg h
+  · exact hH.files atom pos s l t hg h
+  · exact hH.refcount atom pos s l t hg h
+  · exact hH.boundary atom pos s l t hg h
+
+/-- On a well-behaved host, the checkpoint draws follow the run's log from any position to its end. -/
+theorem Run.drawReplayFrom (hH : WellBehavedHost H) (r : Run b H) : ∀ j, j ≤ r.log.length →
+    DrawReplay (r.states j).cells.draws ((r.log.drop j).map Label.drawEvent) (r.states r.log.length).cells.draws := by
+  intro j hj
+  induction h : r.log.length - j generalizing j with
+  | zero =>
+    have hjl : j = r.log.length := by omega
+    subst hjl
+    rw [List.drop_length]
+    exact .nil _
+  | succ n ih =>
+    have hj' : j < r.log.length := by omega
+    rw [List.drop_eq_getElem_cons hj', List.map_cons]
+    have tail := ih (j + 1) (by omega) (by omega)
+    have d := (hH.refStep (r.step j hj').cells).draw
+    unfold DrawAt at d
+    cases e : r.log[j].drawEvent with
+    | none =>
+      rw [e] at d
+      exact .skip (d ▸ tail)
+    | some ev =>
+      rw [e] at d
+      exact .cons d tail
+
+/-- On a well-behaved host, the checkpoint draws of a run replay from the initial counter. -/
+theorem Run.drawReplay (hH : WellBehavedHost H) (r : Run b H) :
+    DrawReplay (DrawState.initial r.p) (r.log.map Label.drawEvent) (r.states r.log.length).cells.draws := by
+  have h := r.drawReplayFrom hH 0 (Nat.zero_le _)
+  rw [r.start.draws] at h
+  simpa using h
+
+/-- Same-input order of draws (F1 across calls): a draw returned inside a call that holds `iid` exclusively is issued
+below every draw linearized for a later call on `iid`. -/
+theorem Run.sameInput_owner_lt (hH : WellBehavedHost H) (r : Run b H) (hc : r.WellBehavedCaller)
+    {owner₁ : Activation r.p} {prior inner later : List (Label sessionABI r.p)}
+    {c₁ : Call} {args₁ : SessionArgs c₁} {ret₁ : CallReturn c₁} {out₁ : SessionWriteback c₁ args₁ ret₁}
+    {iid : InputId}
+    (hlog : r.log = prior ++ ⟨owner₁, .enterABI c₁ args₁⟩ :: (inner ++ ⟨owner₁, .leaveABI c₁ args₁ ret₁ out₁⟩ :: later))
+    (hacc₁ : receiverAccess c₁ = .exclusive iid)
+    {e₂ : Nat} {owner₂ : Activation r.p} {c₂ : Call} {args₂ : SessionArgs c₂}
+    (he₂ : r.log[e₂]? = some ⟨owner₂, .enterABI c₂ args₂⟩) (hacc₂ : receiverAccess c₂ = .exclusive iid)
+    (hafter : prior.length < e₂)
+    {d₁ : Nat} {rec₁ : DrawRecord r.p} (hd₁ : (r.log.map Label.drawEvent)[d₁]? = some (some (.returned rec₁)))
+    (hin₁ : d₁ < prior.length + 1 + inner.length)
+    {L₂ : Nat} {rec₂ : DrawRecord r.p} (hL₂ : (r.log.map Label.drawEvent)[L₂]? = some (some (.linearize rec₂)))
+    (hpar₂ : rec₂.call.parent = owner₂.ticket)
+    {a b' : UInt64} (ha : rec₁.answer = some a) (hb : rec₂.answer = some b') : a.toNat < b'.toNat := by
+  have run := r.drawReplay hH
+  obtain ⟨L₁, hL₁lt, hL₁⟩ := run.returned_has_linearization hd₁
+  have hL₂gt := r.linearize_after_enter he₂ hL₂ hpar₂
+  -- the second call enters after the first returns
+  have hleave : prior.length + 1 + inner.length < e₂ := by
+    by_contra hnot
+    have hle : e₂ ≤ prior.length + 1 + inner.length := Nat.le_of_not_lt hnot
+    rw [hlog] at he₂
+    rcases Nat.lt_or_eq_of_le hle with hlt | heq
+    · -- inside the first call's span: the caller's borrowing forbids it
+      have hk : e₂ - prior.length - 1 < inner.length := by omega
+      have hget : (prior ++ ⟨owner₁, .enterABI c₁ args₁⟩ :: (inner ++ ⟨owner₁, .leaveABI c₁ args₁ ret₁ out₁⟩ :: later))[e₂]? =
+          inner[e₂ - prior.length - 1]? := by
+        rw [List.getElem?_append_right (by omega), show e₂ - prior.length = (e₂ - prior.length - 1) + 1 by omega,
+          List.getElem?_cons_succ, List.getElem?_append_left hk]
+        simp
+      rw [hget] at he₂
+      exact r.no_enter_while_exclusive hc hlog hacc₁ (List.mem_of_getElem? he₂) rfl (.inl hacc₂)
+    · -- at the first call's return: not an entry
+      subst heq
+      rw [List.getElem?_append_right (by omega), show prior.length + 1 + inner.length - prior.length =
+        inner.length + 1 by omega, List.getElem?_cons_succ, List.getElem?_append_right (by omega),
+        Nat.sub_self, List.getElem?_cons_zero] at he₂
+      simp at he₂
+  exact run.linearize_owner_lt (by omega : L₁ < L₂) hL₁ hL₂ ha hb
 
 end Leap.EndStatement
