@@ -123,7 +123,9 @@ theorem _root_.Layered.Nbe.Physical.StoreInv.mono_world_with_native {W W' : Worl
 theorem stage_store_generation {inp : parse.Input} {checks : nbe.Store} {ctx : synthetic.Context}
     {s rest : nbe.Store} (h : parse.Input.stage_store inp checks ctx = Result.ok (s, rest)) :
     s.generation = some ctx.generation := by
-  sorry
+  obtain ⟨selected, -, hsel, hs⟩ := stage_store_fields h
+  rw [hs]
+  simpa using for_context_generation hsel
 
 /-- A store tagged with one context's generation is retained for another only at the same generation. -/
 theorem retained_generation {g : Option U64} {a b : U64} (hg : g = some a) (h : g = none ∨ g = some b) : a = b := by
@@ -311,8 +313,15 @@ theorem phase_selected_reset {rows rows' : U32 → Option env.Decl} {ck ck2 : ch
       ck2.en.locals = ck.en.locals ∧ ck2.en.local_binders = ck.en.local_binders ∧ ck2.en.t = ck.en.t ∧
       ck2.en.env = ev' ∧ ck2.en.context = ctx' ∧ ck2.en.known = kn' ∧ ck2.gadgets = none ∧
       Δ'.params = params.val ∧ Δ'.unsafe_ = unsafe_ ∧ Δ'.partial_ = false := by
-  sorry
-
+  obtain ⟨ht2, hev2, hctx2, hkn2⟩ := checker_continuing_fields h
+  have hkn2' : ck2.en.known = kn' := Result.ok_injective (hkn2.symm.trans hkn)
+  have hW : WorldOf ck.en.t ev' ctx' kn' (engineWorld ck2.en) := fun en ht hev hc hk =>
+    engineWorld_congr (ht.trans ht2.symm) (hev.trans hev2.symm) (hc.trans hctx2.symm) (hk.trans hkn2'.symm)
+  obtain ⟨hst, -⟩ := stage_store_inv_reset (ev := ev') hg hne hsel native nativeOld
+  obtain ⟨G'', Δ', hinv2, ho2, -, -, hGl, -, -, -, hloc, hlb, hte, heve, hgad, hpar, huns, hpart⟩ :=
+    checker_continuing_ok (rows := rows') h ho.store ho.levels ho.inst hE' hkn hKO hW hNat hst
+      (fun _ _ hl => by simp [Ghost.init] at hl)
+  exact ⟨G'', Δ', hinv2, ho2, hGl, hloc, hlb, hte, heve, hctx2, hkn2', hgad, hpar, huns, hpart⟩
 /-- A stage's fresh checker over the store `stage_store` selected at a context of a new generation: its
 engine satisfies `Inv` and `OuterOK` in its own world, at the context's known record, under the initial
 ghost. -/
@@ -333,6 +342,12 @@ theorem phase_selected_fresh_reset {rows' : U32 → Option env.Decl} {ck ck2 : c
       ck2.en.t = t' ∧ ck2.en.env = ev' ∧ ck2.en.context = ctx' ∧ ck2.en.known = kn' ∧
       ck2.en.locals.val = [] ∧ Δ'.params = params.val ∧ Δ'.unsafe_ = unsafe_ ∧
       Δ'.partial_ = false ∧ ck2.gadgets = none := by
-  sorry
-
+  obtain ⟨ht, hev, hctx, hknew, -, -, -, -⟩ := checker_with_safety_fields h
+  have hkn' : ck2.en.known = kn' := Result.ok_injective (hknew.symm.trans hkn)
+  have hW : WorldOf t' ev' ctx' kn' (engineWorld ck2.en) := fun en ht' hev' hc' hk' =>
+    engineWorld_congr (ht'.trans ht.symm) (hev'.trans hev.symm) (hc'.trans hctx.symm) (hk'.trans hkn'.symm)
+  obtain ⟨hst, -⟩ := stage_store_inv_reset (ev := ev') hg hne hsel native nativeOld
+  obtain ⟨G'', Δ', hinv2, ho2, -, hst2, ht2, hev2, hctx2, hkn2, hl, hpar, huns, hpart, hgad⟩ :=
+    checker_with_safety_ok (rows := rows') h hok hlw hinst hE' hkn hKO hW hNat hst
+  exact ⟨G'', Δ', hinv2, ho2, hst2, ht2, hev2, hctx2, hkn2, hl, hpar, huns, hpart, hgad⟩
 end Layered.Check
