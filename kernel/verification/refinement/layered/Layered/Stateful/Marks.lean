@@ -2110,7 +2110,12 @@ theorem repRows_rollback {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
     (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
     RepRows s' ⟨k.entries.take cut, krest, false⟩ ⟨m.rowsC, rest⟩ := by
-  sorry
+  have hext : ArenasExtend m.inpC s' := (rep_phys_rollback hp hm hcall).2.1
+  have hEnv : EnvRows s'.env m.rowsC :=
+    (rollback_env_restores_rows hp hm (rollback_fields hcall).2.1).1
+  exact RepMarksModel.rollback_rows (s' := s') (k := { k with marks := cut :: krest })
+    (m := m) (ms := rest) (cut := cut) (cuts := krest) (g := ⟨rows, m :: rest⟩)
+    rfl rfl hm.model hext hEnv
 
 /-- `rollback` to the innermost mark `m` pops it: the outer marks stay well-formed over the
 restored input, and its journal, index maps and views have one frame fewer.
