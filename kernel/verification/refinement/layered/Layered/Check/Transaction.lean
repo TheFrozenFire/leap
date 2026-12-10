@@ -480,7 +480,7 @@ theorem dite_exists_congr {α β : Type} {P Q : α → Prop} (h : ∀ a, P a ↔
   subst this
   rfl
 
-/-- Terms with the same node and level cells and an agreeing environment without a checking cache
+/-- Terms with the same node and level cells and an agreeing environment whose checking cache is empty or the same
 read the same world, given that the names matching a reference package agree. -/
 theorem staticWorld_agree {t t' : term.Terms} {ev ev' : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl}
@@ -488,7 +488,7 @@ theorem staticWorld_agree {t t' : term.Terms} {ev ev' : env.Environment}
     (hlw : LevelArenaWF t.u.levels) (hlw' : LevelArenaWF t'.u.levels)
     (hcN : termCell t'.scope = termCell t.scope)
     (hcL : arenaCell t'.u.levels = arenaCell t.u.levels) (hE : EnvAgrees ev' ev)
-    (hc' : ev'.checking_cache = none) (hc : ev.checking_cache = none) (hrows : EnvRows ev rows)
+    (hc : ev'.checking_cache = none ∨ ev'.checking_cache = ev.checking_cache) (hrows : EnvRows ev rows)
     (hwN : ArenaWF ev.names) (hwN' : ArenaWF ev'.names)
     (hwK : ArenaWF ev.name_keys) (hwK' : ArenaWF ev'.name_keys) :
     staticWorld t' ev' ctx kn = staticWorld t ev ctx kn := by
