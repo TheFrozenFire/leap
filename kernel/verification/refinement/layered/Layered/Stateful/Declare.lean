@@ -2087,12 +2087,16 @@ theorem finish_package_frame {s₀ s s' : parse.Input} {k : Model.K} {g : RepGho
 
 /-! ### Quotient declarations (`quotient.rs`) -/
 
-/-- Quotient helper 1 (`quotient.check_eq`, `quotient.rs:255-282`): verifies by structural
-α-equality (`Terms::same_structure`) that `eqInfo` and `eqCtor` match the canonical `Eq` schema at
-universe `eu`, preserving `EnginePhysOK` and `TermsPrefix`. -/
+/-- Quotient helper 1 (`quotient.check_eq`, `quotient.rs:255-282`; `stateful-layer-m1a.md` §6.4):
+verifies by structural α-equality (`Terms::same_structure`) that `eqInfo` and `eqCtor` match the
+canonical `Eq` schema at universe `eu`, preserving `EnginePhysOK` and `TermsPrefix`. When
+`eqCtor.params` is the single parameter `p` whose `.Param p` level is `eu`,
+`Terms::instantiate_levels` takes its `verified_level_subst::identity` fast path (no `make_max`
+normalization; `Check.instantiate_levels_identity`) and `same_structure` pins `eqCtorTy`
+syntactically to `Model.expectedEqReflType eqNm [uNm]`. -/
 theorem quotient_check_eq_sim {s : parse.Input} {rows : U32 → Option env.Decl}
     {ck ck' : check.Checker} {eq eu : U32} {eqInfo eqCtor : env.Decl}
-    {eqNm uNm : Model.Name} {eqTy eqCtorTy : Model.Term} {eqCtorPs : List Model.Name}
+    {eqNm uNm : Model.Name} {eqTy eqCtorTy : Model.Term}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hp : EnginePhysOK rows ck.en)
     (henv : ck.en.env = s.env)
@@ -2102,14 +2106,13 @@ theorem quotient_check_eq_sim {s : parse.Input} {rows : U32 → Option env.Decl}
     (hctorH : DeclHandlesIn ck.en.t eqCtor ∧ DeclNamesIn (arenaLen ck.en.env.names) eqCtor)
     (hinfoTy : DenotesTerm { s with t := ck.en.t } eqInfo.ty eqTy)
     (hctorTy : DenotesTerm { s with t := ck.en.t } eqCtor.ty eqCtorTy)
-    (hctorPs : List.Forall₂ (DenotesName s) eqCtor.params.val eqCtorPs)
-    (hctorLevels : eqCtorTy.LevelsIn eqCtorPs)
     (hcall : quotient.check_eq ck eq eu eqInfo eqCtor = .ok (r, ck')) :
     EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
     (r = .Ok () →
       eqTy = Model.expectedEqType eqNm ([uNm]) ∧
-      ∀ ctorU, eqCtorPs = [ctorU] →
-        eqCtorTy = Model.expectedEqReflType eqNm ([ctorU])) := by
+      ∀ p, eqCtor.params.val = [p] →
+        arenaCell ck.en.t.u.levels eu.val = some (.Param p) →
+        eqCtorTy = Model.expectedEqReflType eqNm ([uNm])) := by
   sorry
 
 /-- Quotient helper 2 (`quotient.check_quotient_type`, `quotient.rs:287-340`): builds the canonical
@@ -2137,15 +2140,18 @@ theorem quotient_check_quotient_type_sim {s : parse.Input} {rows : U32 → Optio
         (if qk = .lift then [uNm, vNm] else [uNm])) := by
   sorry
 
-/-- Quotient helper 3 (`quotient.check_primitive`, `quotient.rs:163-244`): verifies universe arity,
-prerequisite `Quot`/`Quot.mk` kinds, canonical `Eq` shape (via `quotient_check_eq_sim`), and `d.ty`
-(via `quotient_check_quotient_type_sim`) on a local default store at `Context::LIVE`, preserving
-`Rep` on `Ok` and `IndFailCore` on `Err` with `s'.env = s.env` and `ArenasExtend s s'`. -/
+/-- Quotient helper 3 (`quotient.check_primitive`, `quotient.rs:163-244`;
+`stateful-layer-m1a.md` §6.4, `stateful-layer-m6.md` §2.3): verifies universe arity, prerequisite
+`Quot`/`Quot.mk` kinds, canonical `Eq` shape (via `quotient_check_eq_sim`, using `hinv : Model.Inv k`
+to align the safe inductive former/constructor universe parameters so `instantiate_levels` takes its
+identity fast path), and `d.ty` (via `quotient_check_quotient_type_sim`) on a local default store at
+`Context::LIVE`, preserving `Rep` on `Ok` and `IndFailCore` on `Err` with `s'.env = s.env` and
+`ArenasExtend s s'`. -/
 theorem quotient_check_primitive_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {d : env.Decl} {kind : Str} {quot mk : U32} {eq : Option U32}
     {sig : Model.Signature} {qk : Model.QuotKind} {quotNm mkNm : Model.Name}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hrep : Rep s k g ctr)
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
     (hsig : DenotesSig s d sig)
     (hdH : DeclHandlesIn s.t d ∧ DeclNamesIn (arenaLen s.env.names) d)
     (hquot : DenotesName s quot quotNm) (hmk : DenotesName s mk mkNm)
