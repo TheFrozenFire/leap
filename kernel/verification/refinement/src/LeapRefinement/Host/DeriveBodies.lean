@@ -6,10 +6,12 @@ public meta import Lean
 /-!
 # Deriving the body of every site-reaching function instance
 
-`derive_host_bodies [refused] f₁ … fₙ` declares, for each monomorphic source function `fᵢ` and every instance it
-reaches, a core `Leap.Host.Generated.Body.fᵢ : ∀ args, Body α` that names no source function. A generic function
+`derive_host_bodies I [refused] f₁ … fₙ` declares, for each monomorphic source function `fᵢ` and every instance it
+reaches, a core `Leap.Host.I.Body.fᵢ : ∀ args, Body α` of the host instance `I` (`Generated`, the fine host, or
+`Pure`) that names no source function. A generic function
 applied to its type and dictionary arguments (the binders that are types, or whose names end in `Inst`) gets one core
-per instance, `Body.g.i<hash>.<module>`, which later commands reuse. `derive_host_recovers [refused] f₁ … fₙ`, in a
+per instance, `Body.g.i<hash>.<module>`, which later commands of the same host instance reuse.
+`derive_host_recovers I [refused] f₁ … fₙ`, in a
 module of its own, declares `Body.fᵢ.recovers : ∀ args, Recovers sourceCall (fᵢ args) ((Body.fᵢ args).eval …)` for
 the same cores. A mutual block also gets its argument and result families `In`, `Out` and its members' family as cores,
 each member's local body `Body.fⱼ.member`, and, beside the recoveries, its `target` family.
@@ -19,7 +21,7 @@ Both commands derive a `BodyImplementation` of the instance from its unfolded so
 symbol is lifted. A conditional is `BodyImplementation.dite`, and a match the `casesOn` of its first discriminant,
 so that the derivation's body is a term of `Body` operations alone. The core is that term; the recovery is the
 derivation's, whose body is the core by definition. A call is implemented by, in order:
-* a rule, a definition in `Leap.Host.Generated.Rule` whose type is `∀ args, BodyImplementation (callee args)`. Its
+* a rule, a definition in `Leap.Host.I.Rule` whose type is `∀ args, BodyImplementation (callee args)`. Its
   leading binders of finite enumeration types (the site kinds) range over every value. Exactly one instantiation must
   apply, or exactly one named for the function being derived, or exactly one whose binders are named as the call's
   arguments;
@@ -38,17 +40,21 @@ open Lean Meta Elab Tactic Command
 
 namespace Leap.Host.DeriveBodies
 
-def bodyNs : Name := `Leap.Host.Generated.Body
-def ruleNs : Name := `Leap.Host.Generated.Rule
+/-- The namespace of a host instance's cores. -/
+def bodyNs (inst : Name) : Name := `Leap.Host ++ inst ++ `Body
+/-- The namespace of a host instance's rules. -/
+def ruleNs (inst : Name) : Name := `Leap.Host ++ inst ++ `Rule
 
-/-- The core of each instance, by instance. A core module cannot name its instances' source functions, so the map is
-kept beside the constants. -/
-initialize coreExt : SimplePersistentEnvExtension (Expr × Name) (Std.HashMap Expr Name) ←
+/-- The core of each instance, by host instance and instance. A core module cannot name its instances' source
+functions, so the map is kept beside the constants. -/
+initialize coreExt : SimplePersistentEnvExtension ((Name × Expr) × Name) (Std.HashMap (Name × Expr) Name) ←
   registerSimplePersistentEnvExtension {
     addEntryFn := fun m (k, n) => m.insert k n
     addImportedFn := fun arrs => arrs.foldl (fun m a => a.foldl (fun m (k, n) => m.insert k n) m) {} }
 
 structure Context where
+  /-- The host instance whose cores are derived. -/
+  inst : Name
   /-- Rule constants by the source function they implement. -/
   rules : NameMap (Array Name)
   /-- Constants whose value reaches a rule's source function or a listed refused symbol. -/
@@ -69,12 +75,12 @@ def implementedHead (type : Expr) : MetaM (Option Name) :=
 
 def kernelName (n : Name) : Bool := n.getRoot == `Kernel
 
-def context (refused : Array Name) (recovers : Bool) : MetaM Context := do
+def context (inst : Name) (refused : Array Name) (recovers : Bool) : MetaM Context := do
   let env ← getEnv
   let mut rules : NameMap (Array Name) := {}
   let mut uses : Std.HashMap Name (Array Name) := {}
   for (n, info) in env.constants.toList do
-    if ruleNs.isPrefixOf n && !n.isInternal then
+    if (ruleNs inst).isPrefixOf n && !n.isInternal then
       if let some head ← implementedHead info.type then
         rules := rules.insert head ((rules.getD head #[]).push n)
     if kernelName n then
@@ -91,7 +97,7 @@ def context (refused : Array Name) (recovers : Bool) : MetaM Context := do
     if reaching.contains n then continue
     reaching := reaching.insert n
     stack := stack ++ uses.getD n #[]
-  return { rules, reaching, recovers, pending := ← IO.mkRef {}, owner := ← IO.mkRef .anonymous }
+  return { inst, rules, reaching, recovers, pending := ← IO.mkRef {}, owner := ← IO.mkRef .anonymous }
 
 /-- `f` is a `partial_fixpoint`: its value, or the auxiliary definition it is packed into (its own, or its mutual
 block's, named after another member), is a `Lean.Order.fix`. -/
@@ -691,7 +697,7 @@ partial def deriveCases (cx : Context) (loc : Option Local) (goal : MVarId) (ty 
 partial def ensureCore (cx : Context) (f : Name) (us : List Level) (static : Array Expr) : TacticM Name := do
   let key ← instantiateMVars (mkAppN (.const f us) static)
   if key.hasMVar || key.hasFVar || key.hasLevelParam then throwError "open instance {key}"
-  let known := (coreExt.getState (← getEnv))[key]?
+  let known := (coreExt.getState (← getEnv))[(cx.inst, key)]?
   if let some n := known then
     if !cx.recovers || (← getEnv).contains (n ++ `recovers) then return n
   else if cx.recovers then throwError "no core for {key}"
@@ -700,14 +706,14 @@ partial def ensureCore (cx : Context) (f : Name) (us : List Level) (static : Arr
   let outer ← cx.owner.get
   cx.owner.set f
   let module ← getMainModule
-  let nm := known.getD (if static.isEmpty then bodyNs ++ f
-    else bodyNs ++ f ++ .mkSimple s!"i{hash key}" ++ module)
+  let nm := known.getD (if static.isEmpty then bodyNs cx.inst ++ f
+    else bodyNs cx.inst ++ f ++ .mkSimple s!"i{hash key}" ++ module)
   let info ← getConstInfo f
   if info.all.length > 1 then
     unless static.isEmpty do throwError "generic mutual block {info.all}"
     mutualBodies cx info.all.toArray
     cx.owner.set outer
-    let some n := (coreExt.getState (← getEnv))[key]? | throwError "mutual block {info.all} misses {f}"
+    let some n := (coreExt.getState (← getEnv))[(cx.inst, key)]? | throwError "mutual block {info.all} misses {f}"
     return n
   let implementation ← withLCtx {} {} do
     let type ← forallTelescope (← inferType key) fun xs _ => do
@@ -735,7 +741,7 @@ partial def ensureCore (cx : Context) (f : Name) (us : List Level) (static : Arr
       let value ← forallTelescope (← inferType key) fun xs _ => do
         mkLambdaFVars xs (← bodyOf (mkAppN implementation xs))
       declare nm (← coreType key) value
-      modifyEnv (coreExt.addEntry · (key, nm))
+      modifyEnv (coreExt.addEntry · ((cx.inst, key), nm))
   cx.owner.set outer
   return nm
 
@@ -776,7 +782,7 @@ partial def mutualBodies (cx : Context) (fs : Array Name) : TacticM Unit := do
   for key in keys do cx.pending.modify (·.insert key)
   let shapes ← keys.mapM fun k => tupled k
   let n := fs.size
-  let base := bodyNs ++ fs[0]!
+  let base := bodyNs cx.inst ++ fs[0]!
   let I := mkApp (mkConst ``Fin) (mkNatLit n)
   let typeFamily ← mkArrow I (mkSort Level.one)
   let constMotive := mkLambda `_ .default I (mkSort Level.one)
@@ -817,7 +823,7 @@ partial def mutualBodies (cx : Context) (fs : Array Name) : TacticM Unit := do
       unless remaining.isEmpty do throwError "unsolved member goals for {f}"
       instantiateMVars member
     cx.owner.set outer
-    let localName := bodyNs ++ f ++ `member
+    let localName := bodyNs cx.inst ++ f ++ `member
     if cx.recovers then
       withLCtx {} {} do
         let (type, value) ← withLocalDeclD `p A fun p => do
@@ -838,10 +844,10 @@ partial def mutualBodies (cx : Context) (fs : Array Name) : TacticM Unit := do
   let membersType ← withLocalDeclD `i I fun i => do mkForallFVars #[i] (mkApp membersMotive i).headBeta
   let members := mkConst (base ++ `members)
   unless cx.recovers do
-    declare (base ++ `members) membersType (← finFamily n membersMotive (fs.map (mkConst <| bodyNs ++ · ++ `member)))
+    declare (base ++ `members) membersType (← finFamily n membersMotive (fs.map (mkConst <| bodyNs cx.inst ++ · ++ `member)))
   -- The members' recoveries as one family over the block's indices.
   let hrec ← if cx.recovers then do
-      let first ← inferType (mkConst (bodyNs ++ fs[0]! ++ `member ++ `recovers))
+      let first ← inferType (mkConst (bodyNs cx.inst ++ fs[0]! ++ `member ++ `recovers))
       let P ← forallTelescope first fun _ ty => pure ty.getAppArgs[3]!
       let motive ← withLocalDeclD `i I fun i => do
         mkLambdaFVars #[i] (← withLocalDeclD `x (mkApp In i) fun x => do
@@ -851,7 +857,7 @@ partial def mutualBodies (cx : Context) (fs : Array Name) : TacticM Unit := do
     else pure none
   for j in [0:n] do
     let key := keys[j]!
-    let core := bodyNs ++ fs[j]!
+    let core := bodyNs cx.inst ++ fs[j]!
     withLCtx {} {} do
       if cx.recovers then
         let value ← forallTelescope (← inferType key) fun xs _ => do
@@ -862,19 +868,19 @@ partial def mutualBodies (cx : Context) (fs : Array Name) : TacticM Unit := do
         let value ← forallTelescope (← inferType key) fun xs _ => do
           mkLambdaFVars xs (← mkAppM ``Leap.Host.Occurrence.Body.mutual #[members, ← finLit n j, ← tuple xs])
         declare core (← coreType key) value
-        modifyEnv (coreExt.addEntry · (key, core))
+        modifyEnv (coreExt.addEntry · ((cx.inst, key), core))
 
 end
 
 end Leap.Host.DeriveBodies
 
 open Leap.Host.DeriveBodies in
-/-- Declare the cores of the named monomorphic source functions and of every instance they reach. A subterm that
-reaches a listed refused symbol is never lifted. -/
-elab "derive_host_bodies " "[" refused:ident,* "]" fs:(ppSpace ident)* : command => liftTermElabM do
+/-- Declare the cores of the host instance `I` for the named monomorphic source functions and every instance they
+reach. A subterm that reaches a listed refused symbol is never lifted. -/
+elab "derive_host_bodies " inst:ident " [" refused:ident,* "]" fs:(ppSpace ident)* : command => liftTermElabM do
   let refused ← refused.getElems.filterMapM fun id => do
     try some <$> realizeGlobalConstNoOverload id catch _ => pure none
-  let cx ← context refused false
+  let cx ← context inst.getId refused false
   for f in fs do
     let nm ← realizeGlobalConstNoOverloadWithInfo f
     let info ← getConstInfo nm
@@ -885,10 +891,10 @@ elab "derive_host_bodies " "[" refused:ident,* "]" fs:(ppSpace ident)* : command
 
 open Leap.Host.DeriveBodies in
 /-- Declare the recoveries of the cores `derive_host_bodies` declared for the named functions and their instances. -/
-elab "derive_host_recovers " "[" refused:ident,* "]" fs:(ppSpace ident)* : command => liftTermElabM do
+elab "derive_host_recovers " inst:ident " [" refused:ident,* "]" fs:(ppSpace ident)* : command => liftTermElabM do
   let refused ← refused.getElems.filterMapM fun id => do
     try some <$> realizeGlobalConstNoOverload id catch _ => pure none
-  let cx ← context refused true
+  let cx ← context inst.getId refused true
   for f in fs do
     let nm ← realizeGlobalConstNoOverloadWithInfo f
     let info ← getConstInfo nm

@@ -7,8 +7,9 @@ public meta import LeapRefinement.Host.Refused
 /-!
 # Controls of the one-read-per-site checks
 
-Each `fails_closed` command elaborates a construction that drops, merges or reuses a site read, or a stand-in the
-kernel could unfold, and requires it to fail with the named error. The positive cases beside them pass.
+Each `fails_closed` command elaborates a construction that drops, merges or reuses a site read, a stand-in the
+kernel could unfold, or a read of a site outside a host instance's, and requires it to fail with the named error. The
+positive cases beside them pass.
 -/
 
 noncomputable section
@@ -45,31 +46,31 @@ example {T : Type} (guard : std.sync.poison.mutex.MutexGuard (storage.page_cache
 
 -- Two reads at equal arguments merged into one.
 fails_closed "of_eq with the equation"
-check_host_tree fun (k : ArenaVector) (x : Arg (.vecCapacity k)) (f : Std.Usize → Std.Usize → Result Unit) =>
+check_host_tree Generated fun (k : ArenaVector) (x : Arg (.vecCapacity k)) (f : Std.Usize → Std.Usize → Result Unit) =>
   BodyImplementation.of_eq (merge x f)
     (BodyImplementation.bind (Rule.vecCapacity k x) fun a => BodyImplementation.lift (f a a))
 
 -- Both reads present, the first reply used for both.
 fails_closed "of_eq with the equation"
-check_host_tree fun (k : ArenaVector) (x : Arg (.vecCapacity k)) (f : Std.Usize → Std.Usize → Result Unit) =>
+check_host_tree Generated fun (k : ArenaVector) (x : Arg (.vecCapacity k)) (f : Std.Usize → Std.Usize → Result Unit) =>
   BodyImplementation.of_eq (reuse x f)
     (BodyImplementation.bind (Rule.vecCapacity k x) fun a =>
       BodyImplementation.bind (Rule.vecCapacity k x) fun _ => BodyImplementation.lift (f a a))
 
 -- A stand-in's own equation in `of_eq`.
 fails_closed "of_eq with the equation"
-check_host_tree fun (k : ArenaVector) (x : Arg (.vecCapacity k)) =>
+check_host_tree Generated fun (k : ArenaVector) (x : Arg (.vecCapacity k)) =>
   BodyImplementation.of_eq (congrFun (congrFun (congrFun alloc.vec.Vec.capacity.eq_source _) alloc.alloc.Global) x)
     (BodyImplementation.lift (alloc.vec.Vec.capacity.source alloc.alloc.Global x))
 
 -- A structure instance whose recovery is not another core's or a case split's.
 fails_closed "neither another core's recovery nor a casesOn"
-check_host_tree fun (k : ArenaVector) (x : Arg (.vecCapacity k)) =>
+check_host_tree Generated fun (k : ArenaVector) (x : Arg (.vecCapacity k)) =>
   (⟨(Rule.vecCapacity k x).body, (Rule.vecCapacity k x).recovers⟩ :
     BodyImplementation (alloc.vec.Vec.capacity alloc.alloc.Global x))
 
 -- The two reads, each reply used once.
-check_host_tree fun (k : ArenaVector) (x : Arg (.vecCapacity k)) (f : Std.Usize → Std.Usize → Result Unit) =>
+check_host_tree Generated fun (k : ArenaVector) (x : Arg (.vecCapacity k)) (f : Std.Usize → Std.Usize → Result Unit) =>
   BodyImplementation.bind (Rule.vecCapacity k x) fun a =>
     BodyImplementation.bind (Rule.vecCapacity k x) fun b => BodyImplementation.lift (f a b)
 
@@ -100,7 +101,7 @@ check_confined_term fun (k : PageRecordKind) (c : Arg (.onceLockGetMut k)) =>
 
 -- A conditional's equation at a hypothesis built from a stand-in's equation (R1).
 fails_closed "at a hypothesis that is not the branch's"
-check_host_tree fun {T : Type} (A : Type) (v : alloc.vec.Vec T) =>
+check_host_tree Generated fun {T : Type} (A : Type) (v : alloc.vec.Vec T) =>
   BodyImplementation.of_eq
     (@if_pos (alloc.vec.Vec.capacity A v = alloc.vec.Vec.capacity.source A v) (Classical.propDecidable _)
       (congrFun (congrFun (congrFun alloc.vec.Vec.capacity.eq_source T) A) v) _ (ok ()) (ok ()))
@@ -117,11 +118,11 @@ public def _root_.Leap.Host.Generated.Rule.outsider {T : Type} (x : alloc.vec.Ve
   BodyImplementation.lift _
 
 fails_closed "not in LeapRefinement.Host.Generated.Rules"
-check_host_tree fun {T : Type} (x : alloc.vec.Vec T) => Rule.outsider x
+check_host_tree Generated fun {T : Type} (x : alloc.vec.Vec T) => Rule.outsider x
 
 -- A case split on an equation (R4): `Eq.casesOn` would rewrite by a stand-in's equation, ...
 fails_closed "a case split on the indexed family"
-check_host_tree fun {T : Type} (x : alloc.vec.Vec T) =>
+check_host_tree Generated fun {T : Type} (x : alloc.vec.Vec T) =>
   (⟨(BodyImplementation.lift (alloc.vec.Vec.capacity.source alloc.alloc.Global x)).body,
     @Eq.casesOn _ (alloc.vec.Vec.capacity.source alloc.alloc.Global x)
       (fun y _ => Leap.Host.Recovers (σ := Generated.signature) Generated.sourceCall (y) ((BodyImplementation.lift (alloc.vec.Vec.capacity.source alloc.alloc.Global x)).body.eval (BodyImplementation.lift (alloc.vec.Vec.capacity.source alloc.alloc.Global x)).body.entry))
@@ -132,7 +133,7 @@ check_host_tree fun {T : Type} (x : alloc.vec.Vec T) =>
 
 -- ... or merge two reads by an equation that needs no stand-in's.
 fails_closed "a case split on the indexed family"
-check_host_tree fun (k : ArenaVector) (x : Arg (.vecCapacity k)) (f : Std.Usize → Std.Usize → Result Unit) =>
+check_host_tree Generated fun (k : ArenaVector) (x : Arg (.vecCapacity k)) (f : Std.Usize → Std.Usize → Result Unit) =>
   (⟨(BodyImplementation.bind (Rule.vecCapacity k x) fun a => BodyImplementation.lift (f a a)).body,
     @Eq.casesOn _ (alloc.vec.Vec.capacity alloc.alloc.Global x >>= fun a => f a a)
       (fun y _ => Leap.Host.Recovers (σ := Generated.signature) Generated.sourceCall (y) ((BodyImplementation.bind (Rule.vecCapacity k x) fun a => BodyImplementation.lift (f a a)).body.eval (BodyImplementation.bind (Rule.vecCapacity k x) fun a => BodyImplementation.lift (f a a)).body.entry))
@@ -144,7 +145,7 @@ check_host_tree fun (k : ArenaVector) (x : Arg (.vecCapacity k)) (f : Std.Usize 
 
 -- A case split on a proposition, binding a proof built from a stand-in's equation for a conditional's equation.
 fails_closed "which can be a proposition"
-check_host_tree fun {T : Type} (A : Type) (v : alloc.vec.Vec T) =>
+check_host_tree Generated fun {T : Type} (A : Type) (v : alloc.vec.Vec T) =>
   (⟨(BodyImplementation.lift (ok () : Result Unit)).body,
     @And.casesOn (alloc.vec.Vec.capacity A v = alloc.vec.Vec.capacity.source A v) True
       (fun _ => Leap.Host.Recovers (σ := Generated.signature) Generated.sourceCall (@ite _ (alloc.vec.Vec.capacity A v = alloc.vec.Vec.capacity.source A v) (Classical.propDecidable _) (ok ()) (ok ())) ((BodyImplementation.lift (ok () : Result Unit)).body.eval (BodyImplementation.lift (ok () : Result Unit)).body.entry))
@@ -156,11 +157,37 @@ check_host_tree fun {T : Type} (A : Type) (v : alloc.vec.Vec T) =>
 
 -- A case split whose discriminant (a site call) is not its body's.
 fails_closed "is not its body's"
-check_host_tree fun {T : Type} (A : Type) (v : alloc.vec.Vec T) =>
+check_host_tree Generated fun {T : Type} (A : Type) (v : alloc.vec.Vec T) =>
   (⟨(BodyImplementation.lift (ok () : Result Unit)).body,
     @Prod.casesOn (Result Std.Usize) Unit (fun _ => Leap.Host.Recovers (σ := Generated.signature) Generated.sourceCall (ok () : Result Unit) ((BodyImplementation.lift (ok () : Result Unit)).body.eval (BodyImplementation.lift (ok () : Result Unit)).body.entry))
       (alloc.vec.Vec.capacity A v, ())
       (fun _ _ => (BodyImplementation.lift (ok () : Result Unit)).recovers)⟩ :
     BodyImplementation (ok () : Result Unit))
+
+/-- The sites of a host instance for the site-set controls: the vector capacities. -/
+inductive CapacitySite where
+  | capacity (k : ArenaVector)
+
+def CapacitySite.toSite : CapacitySite → Site
+  | .capacity k => .vecCapacity k
+
+def readsCapacity (k : ArenaVector) (x : Arg (.vecCapacity k)) := Body.read (.vecCapacity k) x
+
+def readsExclusive (k : OpeningArc) (x : Arg (.exclusive k)) := Body.read (.exclusive k) x
+
+/-- A site named by a helper definition rather than in the reading term. -/
+def exclusiveSite (k : OpeningArc) : Site := .exclusive k
+
+def readsThroughHelper (k : OpeningArc) (x : Arg (exclusiveSite k)) := Body.read (exclusiveSite k) x
+
+check_sites_of Generated within CapacitySite.toSite at [readsCapacity]
+
+-- A read of a site outside the instance's.
+fails_closed "which is neither a site of Generated nor its own"
+check_sites_of Generated within CapacitySite.toSite at [readsExclusive]
+
+-- A read of a site outside the instance's, through a helper.
+fails_closed "which is neither a site of Generated nor its own"
+check_sites_of Generated within CapacitySite.toSite at [readsThroughHelper]
 
 end Leap.Host.ReadCheck.Controls
