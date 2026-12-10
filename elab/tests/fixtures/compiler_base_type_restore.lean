@@ -1,4 +1,6 @@
 import Lean.Compiler.LCNF.StructProjCases
+import Lean.Compiler.LCNF.Simp
+import Lean.Compiler.LCNF.Simp.ConstantFold
 import Lean.Elab.Command
 
 open Lean Compiler LCNF
@@ -65,3 +67,21 @@ run_meta do
     let result ← toLCNFType (mkApp (mkConst induct) arg)
     unless result == mkApp (mkConst induct) expectedArg && (← getNGen).idx == before.idx + draws do
       throwError "unexpected LCNF argument or fresh names for {induct}"
+
+@[noinline] def Nat.compilerFixtureConst (_ : Nat) : Nat := 17
+
+def compilerFixtureConstFolder : Simp.ConstantFold.Folder := fun _ => return some (.lit (.nat 17))
+
+run_meta do
+  Simp.ConstantFold.registerFolder ``Nat.compilerFixtureConst ``compilerFixtureConstFolder
+  let nat := mkConst ``Nat
+  CompilerM.run (phase := .base) do
+    let p ← mkParam (pu := .pure) `n nat false
+    let result ← mkLetDecl `r nat (.const ``Nat.compilerFixtureConst [] #[.fvar p.fvarId])
+    let decl : Decl .pure := {
+      name := `compilerFixtureUseFolder, levelParams := [], type := .forallE `n nat nat .default
+      params := #[p], inlineAttr? := none, value := .code (.let result (.return result.fvarId)) }
+    let simplified ← decl.simp {}
+    let .code (.let folded (.return id)) := simplified.value | throwError "expected a folded result"
+    unless folded.fvarId == id && folded.value == .lit (.nat 17) do
+      throwError "the registered constant folder did not run on the parameter"

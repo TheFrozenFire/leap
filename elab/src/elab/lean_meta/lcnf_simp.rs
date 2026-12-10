@@ -869,22 +869,6 @@ impl SimpOverlay {
 // Small pure helpers matching Lean's LCNF definitions
 // ---------------------------------------------------------------------------
 
-/// Returns `Some(accepts_const)` for Lean's built-in `ConstantFold` folders (which only fire
-/// when at least one `FVar` argument is bound to a literal — or a constructor for `Bool.decEq`,
-/// `List.toArray`, `Task.get`), or `None` for any user-registered folder.
-fn builtin_folder_accepts_const(n: Ref<'_, Name>) -> Option<bool> {
-    let NameView::Str(s) = n.view() else { return None };
-    let NameView::Str(pre) = s.pre().view() else { return None };
-    if !pre.pre().is_scalar() {
-        return None;
-    }
-    match pre.str().bytes() {
-        b"Nat" | b"UInt8" | b"UInt16" | b"UInt32" | b"UInt64" | b"USize" | b"String" | b"Char" => Some(false),
-        b"Bool" | b"List" | b"Task" => Some(true),
-        _ => None,
-    }
-}
-
 fn is_marked_borrowed_lean<C: Core>(rt: &mut Rt<MetaHost<C>>, e: Ref<'_, Expr>) -> R<bool> {
     if let ExprView::Mdata(m) = e.view(rt)? {
         let mut cur = m.data(rt)?;
@@ -4232,21 +4216,6 @@ impl<'a> SimpRunner<'a> {
                 }
                 if let LcnfLetValueView::Const(cc) = decl.borrow().value().view()
                     && smap_contains_name(self.folders.borrow(), cc.decl_name())
-                    && {
-                        match builtin_folder_accepts_const(cc.decl_name()) {
-                            None => true,
-                            Some(accepts_const) => cc.args().iter().any(|a| {
-                                if let LcnfArgView::Fvar(f) = a.view()
-                                    && let Some(ld) = self.overlay.find_let(f.fvar_id())
-                                {
-                                    matches!(ld.value().view(), LcnfLetValueView::Lit(_))
-                                        || (accepts_const && matches!(ld.value().view(), LcnfLetValueView::Const(_)))
-                                } else {
-                                    false
-                                }
-                            }),
-                        }
-                    }
                 {
                     let d_owned = decl.clone();
                     let folders = self.folders.clone();
