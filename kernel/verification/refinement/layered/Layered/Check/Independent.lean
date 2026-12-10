@@ -84,11 +84,14 @@ private theorem vec_pop_spec' {v v' : alloc.vec.Vec U32} {o : Option U32}
     rw [hv]
     simp
 
-private theorem independent_loop_ok :
+/-- The walk of `inductive::independent` keeps its invariant. A `TermStoreOK` store, not only `TermStoreWF`:
+`view_node` reads a `Const`/`Nat`/`Str` tag without decoding its payload, so only full cell decoding makes
+every visited leaf a `termCell`. -/
+private theorem independent_loop_ok {L : verified_arena.Arena level_ast.Univ} :
     ∀ (todo : alloc.vec.Vec U32) (t : term.Terms) (e : U32) (indices : alloc.vec.Vec U32) (first : U32)
       (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global) r,
       inductive.independent_loop todo t e indices first seen = Result.ok r → r = Sum.inl () →
-      TermStoreWF t.scope →
+      TermStoreOK L t.scope →
       IndepWalkOK (termCell t.scope) (FreeAtMost t.scope first) indices.val seen todo.val →
       ∃ F : U32 → Prop, (∀ x, SetMem seen x → F x) ∧ (∀ x ∈ todo.val, F x) ∧
         IndepClosed (termCell t.scope) (FreeAtMost t.scope first) indices.val F := by
