@@ -156,6 +156,43 @@ theorem take_package_store_spec {s s' : parse.Input} {checks : nbe.Store}
     Rep { s' with package_verdicts := s.package_verdicts } k g ctr := by
   sorry
 
+/-! ### Replacing `package_verdicts`
+
+The failed-input core and its parts read no field but the projections of `t`, `env`, `dependencies`
+and the arenas, so replacing `package_verdicts` keeps them. -/
+
+/-- `ArenasExtend` between two inputs that differ only in `package_verdicts`. -/
+theorem arenasExtend_of_packageVerdicts {s : parse.Input} {pv} :
+    ArenasExtend s { s with package_verdicts := pv } :=
+  ⟨Layered.Check.TermsPrefix.refl _, NamesPrefix.refl _, TermArenasExtend.refl _, ArenaExtends.refl _,
+   ArenaExtends.refl _, ArenaExtends.refl _⟩
+theorem RepPhysFailed.of_packageVerdicts {s : parse.Input} {rows : U32 → Option env.Decl} {pv}
+    (h : RepPhysFailed s rows) : RepPhysFailed { s with package_verdicts := pv } rows :=
+  ⟨h.envRows, h.keys, h.terms, h.termNames, h.envNames, h.envHandles, h.quotValid, h.unpacked,
+   h.freshBase, h.compactNone, h.unleased, h.depsTail⟩
+
+theorem RepRowsForward.of_packageVerdicts {s : parse.Input} {k : Model.K} {g : RepGhost} {pv}
+    (h : RepRowsForward s k g) : RepRowsForward { s with package_verdicts := pv } k g := by
+  intro r hr
+  obtain ⟨i, raw, h1, h2⟩ := h r hr
+  exact ⟨i, raw, h1,
+    DenotesRow.mono (arenasExtend_of_packageVerdicts (s := s) (pv := pv)) h2⟩
+
+theorem RepMarks.of_packageVerdicts {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat} {pv}
+    (h : RepMarks s k g ctr) : RepMarks { s with package_verdicts := pv } k g ctr :=
+  ⟨h.mark, h.views.congr rfl rfl, h.readers, h.transaction, h.parents, h.owners, h.journaled, h.chain,
+   h.nameChain, h.depUndo, h.outermost, h.depUndoDesc, h.outermostUndo, h.constant, h.model⟩
+
+theorem RepCachesFailed.of_packageVerdicts {s : parse.Input} {pv}
+    (h : RepCachesFailed s) : RepCachesFailed { s with package_verdicts := pv } :=
+  ⟨h.baseHolder, h.constant⟩
+
+theorem IndFailCore.of_packageVerdicts {s₀ s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat} {pv}
+    (h : IndFailCore s₀ k g ctr s) : IndFailCore s₀ k g ctr { s with package_verdicts := pv } := by
+  obtain ⟨htf, hae, rows', hp, hrw, hrm, hrc⟩ := h
+  exact ⟨htf, hae, rows', RepPhysFailed.of_packageVerdicts hp, RepRowsForward.of_packageVerdicts hrw,
+    RepMarks.of_packageVerdicts hrm, RepCachesFailed.of_packageVerdicts hrc⟩
+
 /-- `parse.Input.return_package_verdicts` physical/error frame: writes `checks.into_verdicts()`
 back into `s'.package_verdicts`, preserving `s.t`, `s.env`, and `IndFailCore`. -/
 theorem return_package_verdicts_frame {s₀ s s' : parse.Input} {k : Model.K} {g : RepGhost}
@@ -164,7 +201,12 @@ theorem return_package_verdicts_frame {s₀ s s' : parse.Input} {k : Model.K} {g
     (hcall : parse.Input.return_package_verdicts s checks = .ok s') :
     s' = { s with package_verdicts := (checks.verdict_known, checks.native) } ∧
     IndFailCore s₀ k g ctr s' := by
-  sorry
+  unfold parse.Input.return_package_verdicts at hcall
+  obtain ⟨p, hp, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  unfold nbe.Store.into_verdicts at hp
+  cases Result.ok_injective hp
+  cases Result.ok_injective hcall
+  exact ⟨rfl, IndFailCore.of_packageVerdicts hcore⟩
 
 /-- `parse.Input.return_package_verdicts` full `Rep` restoration from `HolderOK` on `checks`. -/
 theorem return_package_verdicts_rep {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
