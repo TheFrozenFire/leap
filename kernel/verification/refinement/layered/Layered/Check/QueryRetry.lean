@@ -467,7 +467,7 @@ theorem retry_open_first (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {ck
         QuotePost rows G Δ ck1.en ck2.en G2 → ck2.en.locals = ck1.en.locals → w0.val < termLen ck2.en.t.scope → ls.val ≠ [] →
         check.Checker.bind ck2 (alloc.vec.Vec.deref ls) w0 lam = Result.ok (w, ck3) →
         QuotePost rows G2 Δ ck2.en ck3.en G2 := by
-  have hn : n.val < 2 ^ 32 := OpenRun.count_lt hrun
+  have hn : n.val < 2 ^ 32 := OpenRun.count_lt hF hinv ho hta hrun
   obtain ⟨hpost, -, fs', gs', -, hgs'⟩ :=
     openRun_post hF hrun hinv ho (.cons hta .nil) .nil .nil (fun h => absurd rfl h)
   cases hrun with
