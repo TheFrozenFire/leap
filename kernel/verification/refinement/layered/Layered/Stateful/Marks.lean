@@ -1975,7 +1975,13 @@ theorem rollback_literals {s s' : parse.Input} {k : Model.K} {m : SavedMark}
 theorem rollback_constant {s s' : parse.Input} {cp : parse.transaction.Checkpoint} (hc : RepCachesFailed s)
     (hcall : parse.transaction.Input.rollback s cp = .ok (.Ok (), s')) :
     s'.recording_deps = false ∧ s'.env.written = none := by
-  sorry
+  have hf := rollback_fields hcall
+  have henv := hf.2.1
+  have hfc := hf
+  obtain ⟨-, -, -, -, -, -, -, -, hrec, -, -, -, -, -, -, -, -, -, -, -, -⟩ := hfc
+  have hEc := env_rollback_backing henv
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hW⟩ := hEc
+  exact ⟨hrec, hW.trans hc.constant.2⟩
 
 /-- `rollback` to the innermost mark `m` gives `m.inpC`'s physical half over `m`'s rows, and the
 restored input reads `m.inpC`'s cells both ways.
