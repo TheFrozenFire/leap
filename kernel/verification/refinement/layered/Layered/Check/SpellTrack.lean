@@ -75,8 +75,14 @@ theorem SpellTrack.insert {e0 e e' : env.Environment} {rows0 rows : U32 → Opti
     (hns : synthetic.is_spelling e d.name = Result.ok false)
     (hi : env.Environment.insert e d = Result.ok (.Ok (), e')) :
     SpellTrack e0 e' rows0 (Function.update rows d.name (some d)) := by
-  sorry
-
+  obtain ⟨-, -, -, hm, -, -⟩ := env_insert_rows hr hi
+  have hng : ∀ text, nameGet e' text = nameGet e text := fun text => by unfold nameGet; rw [hm]
+  refine ⟨fun text h => (hng text).trans (T.names text h), fun text n ht hn => ?_⟩
+  have hne : n ≠ d.name := by
+    rintro rfl
+    exact is_spelling_false hns text (hnt.2.2.2.2.2.1 text d.name ((T.names text ht).trans hn)) ht
+  rw [Function.update_of_ne hne]
+  exact T.rows text n ht hn
 /-- A step that writes no row and keeps the spelling texts' slots keeps the track. -/
 theorem SpellTrack.keep {e0 e e' : env.Environment} {rows0 rows : U32 → Option env.Decl}
     (T : SpellTrack e0 e rows0 rows)
@@ -144,8 +150,13 @@ theorem CacheTrack.congr {cap inp inp' : parse.Input} (T : CacheTrack cap inp) (
 theorem CacheTrack.insert {cap inp : parse.Input} {d : env.Decl} {e : env.Environment} (T : CacheTrack cap inp)
     (hns : synthetic.is_spelling inp.env d.name = Result.ok false)
     (hi : env.Environment.insert inp.env d = Result.ok (.Ok (), e)) : CacheTrack cap { inp with env := e } := by
-  sorry
-
+  obtain ⟨rows0, rows, hr0, hrw, S⟩ := T.track
+  obtain ⟨-, hrw', hn, hm, hk, hint⟩ := env_insert_rows hrw hi
+  refine ⟨T.cache, T.route, T.unpacked, ⟨rows0, _, hr0, hrw', S.insert hrw T.tables hns hi⟩,
+    T.tables.congr hn hm hk hint, ?_, T.context, T.views, T.generations⟩
+  change e.name_map.flat = none
+  rw [hm]
+  exact T.flat
 /-- A write of a row whose name is not a spelling, refused or not, keeps the track. -/
 theorem CacheTrack.insertAny {cap inp : parse.Input} {d : env.Decl} {e : env.Environment}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} (T : CacheTrack cap inp)
