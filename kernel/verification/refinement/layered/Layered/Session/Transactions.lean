@@ -1,6 +1,7 @@
 import Layered.Session.Names
 import Layered.Session.TermBuilders
 import Layered.Check.Transaction
+import LeapRefinement.Image.Install
 
 /-!
 # The physical core across a checkpoint after its flush
@@ -50,17 +51,65 @@ theorem interner_freeze_loop_flat {K V : Type} {H : core.hash.Hash K} {E : core.
       (base : storage.Map K V) (remaining : Usize) (entries : std.collections.hash.map.Iter K V) (out : storage.Map K V),
       verified_interner.Interner.freeze_loop H E S CK CV P hm b i base remaining entries = Result.ok out →
         out.flat = base.flat := by
-  sorry
+  partial_induct verified_interner.Interner.freeze_loop
+  intro loop ih hm b i base remaining entries out h
+  dsimp only at h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  split at hs
+  · obtain ⟨⟨o, e1⟩, -, hs⟩ := bind_eq_ok hs
+    cases o with
+    | none =>
+      cases Result.ok_injective hs
+      cases Result.ok_injective h
+      rfl
+    | some p =>
+      obtain ⟨key, value⟩ := p
+      obtain ⟨t, -, hs⟩ := bind_eq_ok hs
+      obtain ⟨base1, hb1, hs⟩ := bind_eq_ok hs
+      obtain ⟨r1, -, hs⟩ := bind_eq_ok hs
+      cases Result.ok_injective hs
+      exact (ih _ _ _ _ _ _ _ h).trans (Leap.Image.map_insert_flat hb1)
+  · cases Result.ok_injective hs
+    cases Result.ok_injective h
+    rfl
 
 theorem interner_freeze_flat (hArc : ArcGetMutLaw) {K V : Type} {H : core.hash.Hash K} {E : core.cmp.Eq K}
     {S : storage.StableHash K} {CK : core.marker.Copy K} {CV : core.clone.Clone V} {P : storage.PageRecord (K × V)}
     {m m' : verified_interner.Interner K V} {b : Bool}
     (h : verified_interner.Interner.freeze H E S CK CV P m = Result.ok (b, m')) : m'.base.flat = m.base.flat := by
-  sorry
+  unfold verified_interner.Interner.freeze at h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  split at h
+  · cases (Prod.mk.inj (Result.ok_injective h)).2; rfl
+  split at h
+  · cases (Prod.mk.inj (Result.ok_injective h)).2; rfl
+  split at h
+  · cases (Prod.mk.inj (Result.ok_injective h)).2; rfl
+  obtain ⟨⟨base, back⟩, hex, h⟩ := bind_eq_ok h
+  obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok (fun x o gb hg => hArc x o gb hg) hex
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨base1, hb1, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  show (back base1).flat = _
+  rw [hback]
+  exact interner_freeze_loop_flat _ _ _ _ _ _ _ hb1
 
 theorem terms_freeze_map_flat (hArc : ArcGetMutLaw) {t t' : term.Terms} (h : term.Terms.freeze t = Result.ok t') :
     t'.u.map.base.flat = t.u.map.base.flat := by
-  sorry
+  unfold term.Terms.freeze at h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨u, hu, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  unfold term.Universes.freeze at hu
+  obtain ⟨_, -, hu⟩ := bind_eq_ok hu
+  obtain ⟨_, -, hu⟩ := bind_eq_ok hu
+  obtain ⟨⟨b1, i⟩, hi, hu⟩ := bind_eq_ok hu
+  obtain ⟨_, -, hu⟩ := bind_eq_ok hu
+  cases Result.ok_injective hu
+  exact interner_freeze_flat hArc hi
 
 /-- Freezing the term arenas keeps the core. -/
 theorem InputCore.freeze (hArc : ArcGetMutLaw) {inp : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}
@@ -125,7 +174,19 @@ theorem InputCore.withViews {inp : parse.Input} {rows : U32 → Option env.Decl}
 theorem begin_transaction_err {ev ev' : env.Environment} {e : error_ast.Error error.Diagnostic}
     (h : env.Environment.begin_transaction ev = Result.ok (.Err e, ev')) :
     ev' = { ev with checking_cache := none } := by
-  sorry
+  unfold env.Environment.begin_transaction at h
+  dsimp only at h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨b1, -, h⟩ := bind_eq_ok h
+  split at h
+  · obtain ⟨_, -, h⟩ := bind_eq_ok h
+    exact (Prod.mk.inj (Result.ok_injective h)).2.symm
+  obtain ⟨b2, -, h⟩ := bind_eq_ok h
+  split at h
+  · obtain ⟨_, -, h⟩ := bind_eq_ok h
+    exact (Prod.mk.inj (Result.ok_injective h)).2.symm
+  iterate 10 obtain ⟨_, -, h⟩ := bind_eq_ok h
+  simp at h
 
 theorem envAgrees_cache (ev : env.Environment) : EnvAgrees { ev with checking_cache := none } ev :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩

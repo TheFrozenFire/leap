@@ -228,6 +228,211 @@ theorem memo_replace_tail {memo updated : node_memo.NodeMemo Bool}
   rw [hflag, ite_eq_right (by omega)]
   exact htail j hj
 
+private theorem set_opt_none {α : Type} : ∀ (l : List α) (i : Nat), l.set_opt i none = l
+  | [], _ => rfl
+  | hd :: tl, i => by
+    unfold List.set_opt
+    split
+    · rfl
+    · rw [set_opt_none tl]
+
+private theorem set_opt_some {α : Type} : ∀ (l : List α) (i : Nat) (x : α), l.set_opt i (some x) = l.set i x
+  | [], _, _ => rfl
+  | hd :: tl, i, x => by
+    unfold List.set_opt
+    split
+    · rename_i hi
+      subst hi
+      rfl
+    · rename_i hi
+      obtain ⟨i', rfl⟩ : ∃ i', i = i' + 1 := ⟨i - 1, by omega⟩
+      simp only [Nat.add_sub_cancel, set_opt_some tl, List.set_cons_succ]
+
+private theorem truncate_loop_cells :
+    ∀ (page : alloc.vec.Vec Bool) (k : Usize) (page' : alloc.vec.Vec Bool),
+      node_memo.NodeMemo.truncate_loop Bool.Insts.CoreDefaultDefault page k = Result.ok page' →
+      ∀ idx, page'.val[idx]? = if k.val ≤ idx ∧ idx < 4096 then (page.val[idx]?).map (fun _ => false)
+        else page.val[idx]? := by
+  partial_induct node_memo.NodeMemo.truncate_loop
+  intro loop ih page k page' h idx
+  dsimp only at h
+  split at h
+  · rename_i hk
+    have hkv : k.val < 4096 := by
+      have : k.val < node_memo.PAGE.val := by scalar_tac
+      rwa [page_size_val] at this
+    obtain ⟨t, ht, h⟩ := bind_eq_ok h
+    have htf : t = false := by
+      simp only [Bool.Insts.CoreDefaultDefault, core.default.DefaultBool.default] at ht
+      exact (Result.ok_injective ht).symm
+    subst htf
+    obtain ⟨⟨x, back⟩, hix, h⟩ := bind_eq_ok h
+    obtain ⟨hx, hback⟩ := vec_write hix
+    obtain ⟨k1, hk1, h⟩ := bind_eq_ok h
+    have hk1v : k1.val = k.val + 1 := by
+      simp only [lift] at hk1
+      rw [← Result.ok_injective hk1]
+      exact Leap.Refinement.Models.usize_wrapping_add_val _ _ (by simp; scalar_tac)
+    rw [ih _ _ _ h idx, hback, hk1v, List.getElem?_set]
+    have hlt : k.val < page.val.length := (List.getElem?_eq_some_iff.mp hx).1
+    by_cases hidx : k.val = idx
+    · subst hidx
+      simp [hlt, hkv, hx]
+    · simp only [hidx, if_false]
+      by_cases hc : k.val + 1 ≤ idx ∧ idx < 4096
+      · rw [if_pos hc, if_pos ⟨by omega, hc.2⟩]
+      · rw [if_neg hc, if_neg (by omega)]
+  · rename_i hk
+    cases Result.ok_injective h
+    have hkv : 4096 ≤ k.val := by
+      have : node_memo.PAGE.val ≤ k.val := by scalar_tac
+      rwa [page_size_val] at this
+    rw [if_neg (by omega)]
+
+private theorem memoFlag_pages {m : node_memo.NodeMemo Bool} {l : List (Option (alloc.vec.Vec Bool))}
+    (hl : m.pages.val = l) (j : Nat) :
+    memoFlag m j = (((l[j / 4096]?).join).bind fun page => page.val[j % 4096]?).getD false := by
+  unfold memoFlag
+  rw [hl]
+
+/-- `NodeMemo::truncate` to a shorter length keeps the cells below it and clears the rest; to a length at or
+above the memo's it is the identity. -/
+theorem memo_truncate_flag {memo memo' : node_memo.NodeMemo Bool} {len : Usize}
+    (h : node_memo.NodeMemo.truncate core.marker.CopyBool Bool.Insts.CoreDefaultDefault memo len = Result.ok memo') :
+    (memo.len.val ≤ len.val → memo' = memo) ∧
+      (len.val < memo.len.val → ∀ j, memoFlag memo' j = if j < len.val then memoFlag memo j else false) := by
+  unfold node_memo.NodeMemo.truncate at h
+  split at h
+  · rename_i hge
+    cases Result.ok_injective h
+    exact ⟨fun _ => rfl, fun hlt => absurd hlt (by scalar_tac)⟩
+  rename_i hlt0
+  have hlt : len.val < memo.len.val := by scalar_tac
+  refine ⟨fun hle => absurd hlt (by omega), fun _ j => ?_⟩
+  obtain ⟨at_, hat, h⟩ := bind_eq_ok h
+  have hatv := memo_div hat
+  obtain ⟨i, hi, h⟩ := bind_eq_ok h
+  have hiv := memo_rem hi
+  obtain ⟨keep, hkeep, h⟩ := bind_eq_ok h
+  have hkeepv : keep.val = if i.val = 0 then at_.val else at_.val + 1 := by
+    split at hkeep
+    · rename_i hi0
+      cases Result.ok_injective hkeep
+      rw [if_pos (by rw [hi0]; rfl)]
+    · rename_i hi0
+      cases Result.ok_injective hkeep
+      rw [if_neg (fun h0 => hi0 (UScalar.eq_of_val_eq (by rw [h0]; rfl)))]
+      exact Leap.Refinement.Models.usize_wrapping_add_val _ _ (by simp; scalar_tac)
+  clear hkeep
+  obtain ⟨v, hv, h⟩ := bind_eq_ok h
+  simp only [alloc.vec.Vec.truncate] at hv
+  have hvv : v.val = memo.pages.val.take keep.val := by
+    rw [← Result.ok_injective hv, alloc.vec.Vec.from_val]
+  obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
+  have hi1v := memo_rem hi1
+  set P := memo.pages.val with hP
+  have hq := Nat.div_add_mod j 4096
+  have hql := Nat.div_add_mod len.val 4096
+  have hr := Nat.mod_lt j (show 0 < 4096 by decide)
+  have hrl := Nat.mod_lt len.val (show 0 < 4096 by decide)
+  rw [memoFlag_pages (rfl : memo.pages.val = P)]
+  by_cases hi0' : i.val = 0
+  · rw [if_pos hi0'] at hkeepv
+    rw [hkeepv] at hvv
+    have hi1z : (i1 != 0#usize) = false := by
+      have : i1 = 0#usize := UScalar.eq_of_val_eq (by rw [hi1v, ← hiv, hi0']; rfl)
+      rw [this]; rfl
+    rw [hi1z] at h
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    cases Result.ok_injective h
+    rw [memoFlag_pages hvv]
+    by_cases hj : j < len.val
+    · rw [if_pos hj, List.getElem?_take_of_lt (by rw [hatv]; omega)]
+    · rw [if_neg hj, List.getElem?_eq_none (by simp; omega)]
+      rfl
+  · have hiv0 : i.val ≠ 0 := hi0'
+    rw [if_neg hi0'] at hkeepv
+    rw [hkeepv] at hvv
+    have hi1nz : (i1 != 0#usize) = true := by
+      simp only [bne_iff_ne, ne_eq]
+      intro h0
+      apply hiv0
+      rw [hiv, ← hi1v, h0]; rfl
+    rw [hi1nz, if_pos rfl] at h
+    obtain ⟨⟨sl, back⟩, hdm, h⟩ := bind_eq_ok h
+    simp only [lift, alloc.vec.Vec.deref_mut] at hdm
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hdm)
+    obtain ⟨⟨o, gback⟩, hgm, h⟩ := bind_eq_ok h
+    simp only [core.slice.Slice.get_mut, core.slice.index.Usize.get_mut] at hgm
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hgm)
+    have hsl : v.slice.val = P.take (at_.val + 1) := hvv
+    have hget : v.slice[at_]? = P[at_.val]? := by
+      simp only [Slice.getElem?_Usize_eq, hsl]
+      exact List.getElem?_take_of_lt (by omega)
+    have hpages : ∀ (x : Option (Option (alloc.vec.Vec Bool))),
+        ({ slice := v.slice.set_opt at_ x } : alloc.vec.Vec (Option (alloc.vec.Vec Bool))).val =
+          (P.take (at_.val + 1)).set_opt at_.val x := by
+      intro x
+      show (v.slice.set_opt at_ x).val = _
+      rw [Slice.set_opt_val_eq, hsl]
+    have hbelow : ∀ q, q ≠ at_.val → ((P.take (at_.val + 1)).set_opt at_.val (some none))[q]? = (P.take (at_.val + 1))[q]? := by
+      intro q hq
+      rw [set_opt_some, List.getElem?_set_ne (Ne.symm hq)]
+    rw [hget] at h
+    cases hpa : P[at_.val]? with
+    | none =>
+      rw [hpa] at h
+      simp only at h
+      cases Result.ok_injective h
+      rw [memoFlag_pages ((hpages none).trans (set_opt_none _ _))]
+      by_cases hj : j < len.val
+      · rw [if_pos hj, List.getElem?_take_of_lt (by rw [hatv]; omega)]
+      · rw [if_neg hj]
+        by_cases hqa : j / 4096 = at_.val
+        · rw [hqa, List.getElem?_take_of_lt (by omega), hpa]
+          rfl
+        · rw [List.getElem?_eq_none (by simp; rw [hatv] at hqa ⊢; omega)]
+          rfl
+    | some o1 =>
+      rw [hpa] at h
+      cases o1 with
+      | none =>
+        simp only at h
+        cases Result.ok_injective h
+        rw [memoFlag_pages (hpages _)]
+        by_cases hqa : j / 4096 = at_.val
+        · have hlen_at : at_.val < P.length := (List.getElem?_eq_some_iff.mp hpa).1
+          rw [hqa, set_opt_some, List.getElem?_set_self (by simp; omega)]
+          split_ifs <;> (try rw [hpa]) <;> rfl
+        · rw [set_opt_some, List.getElem?_set_ne (Ne.symm hqa)]
+          by_cases hj : j < len.val
+          · rw [if_pos hj, List.getElem?_take_of_lt (by rw [hatv]; rw [hatv] at hqa; omega)]
+          · rw [if_neg hj, List.getElem?_eq_none (by simp; rw [hatv] at hqa ⊢; omega)]
+            rfl
+      | some page =>
+        simp only at h
+        obtain ⟨k, hk, h⟩ := bind_eq_ok h
+        have hkv := memo_rem hk
+        obtain ⟨page1, hpage1, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        rw [memoFlag_pages (hpages _)]
+        have hcells := truncate_loop_cells page k page1 hpage1
+        by_cases hqa : j / 4096 = at_.val
+        · have hlen_at : at_.val < P.length := (List.getElem?_eq_some_iff.mp hpa).1
+          rw [hqa, set_opt_some, List.getElem?_set_self (by simp; omega)]
+          simp only [Option.join_some, Option.bind_some]
+          rw [hcells (j % 4096)]
+          by_cases hj : j < len.val
+          · rw [if_neg (by rw [hkv]; rw [hatv] at hqa; omega), if_pos hj, hpa]
+            rfl
+          · rw [if_pos ⟨by rw [hkv]; rw [hatv] at hqa; omega, hr⟩, if_neg hj]
+            cases page.val[j % 4096]? <;> rfl
+        · rw [set_opt_some, List.getElem?_set_ne (Ne.symm hqa)]
+          by_cases hj : j < len.val
+          · rw [if_pos hj, List.getElem?_take_of_lt (by rw [hatv]; rw [hatv] at hqa; omega)]
+          · rw [if_neg hj, List.getElem?_eq_none (by simp; rw [hatv] at hqa ⊢; omega)]
+            rfl
+
 #print axioms memo_cover_tail
 #print axioms memo_get_flag
 #print axioms memo_replace_tail
