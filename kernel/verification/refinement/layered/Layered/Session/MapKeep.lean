@@ -131,7 +131,86 @@ theorem instantiate_go_mapKeep (hArc : ArcGetMutLaw) (ps us : Slice U32) :
     ∀ (t : term.Terms) (e : U32) (cache : std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher
       alloc.alloc.Global) out,
       term.Terms.instantiate_levels.go t e ps us cache = Result.ok out → MapKeep t out.2.1 := by
-  sorry
+  partial_induct term.Terms.instantiate_levels.go
+  intro loop ih t e cache out h
+  obtain ⟨s, -, h⟩ := bind_eq_ok h
+  obtain ⟨b, -, h⟩ := bind_eq_ok h
+  split at h
+  · obtain ⟨o, -, h⟩ := bind_eq_ok h
+    cases o with
+    | some r => cases Result.ok_injective h; exact .refl _
+    | none =>
+      obtain ⟨s1, -, h⟩ := bind_eq_ok h
+      obtain ⟨nv, -, h⟩ := bind_eq_ok h
+      obtain ⟨s2, hstep, h⟩ := bind_eq_ok h
+      cases s2 with
+      | inr q =>
+        have hq : q.2.1 = t := by
+          cases nv with
+          | «Sort» _ | Const _ _ | App _ _ | Lam _ _ | Pi _ _ | Let _ _ _ | Proj _ _ _ =>
+            unwind hstep
+            all_goals cases Result.ok_injective hstep
+          | _ => cases Result.ok_injective hstep; rfl
+        cases Result.ok_injective h
+        rw [hq]; exact .refl _
+      | inl q =>
+        obtain ⟨t2, cache1, nd⟩ := q
+        have hmid : MapKeep t t2 := by
+          cases nv with
+          | «Sort» l =>
+            obtain ⟨⟨i, t1⟩, hsl, hstep⟩ := bind_eq_ok hstep
+            cases Result.ok_injective hstep
+            exact terms_subst_level_mapKeep hArc hsl
+          | Const c empty =>
+            obtain ⟨⟨t1, ls⟩, hsel, hstep⟩ := bind_eq_ok hstep
+            cases Result.ok_injective hstep
+            split at hsel
+            · obtain ⟨ls1, -, hsel⟩ := bind_eq_ok hsel
+              cases Result.ok_injective hsel
+              exact .refl _
+            · obtain ⟨s3, -, hsel⟩ := bind_eq_ok hsel
+              obtain ⟨args, -, hsel⟩ := bind_eq_ok hsel
+              obtain ⟨s4, -, hsel⟩ := bind_eq_ok hsel
+              obtain ⟨⟨ls1, t3⟩, hsls, hsel⟩ := bind_eq_ok hsel
+              cases Result.ok_injective hsel
+              exact subst_levels_mapKeep hArc hsls
+          | App a b1 =>
+            obtain ⟨⟨i, t1, c1⟩, h1, hstep⟩ := bind_eq_ok hstep
+            obtain ⟨⟨i1, t3, c2⟩, h2, hstep⟩ := bind_eq_ok hstep
+            cases Result.ok_injective hstep
+            exact (ih _ _ _ _ h1).trans (ih _ _ _ _ h2)
+          | Lam a b1 =>
+            obtain ⟨⟨i, t1, c1⟩, h1, hstep⟩ := bind_eq_ok hstep
+            obtain ⟨⟨i1, t3, c2⟩, h2, hstep⟩ := bind_eq_ok hstep
+            cases Result.ok_injective hstep
+            exact (ih _ _ _ _ h1).trans (ih _ _ _ _ h2)
+          | Pi a b1 =>
+            obtain ⟨⟨i, t1, c1⟩, h1, hstep⟩ := bind_eq_ok hstep
+            obtain ⟨⟨i1, t3, c2⟩, h2, hstep⟩ := bind_eq_ok hstep
+            cases Result.ok_injective hstep
+            exact (ih _ _ _ _ h1).trans (ih _ _ _ _ h2)
+          | Let a b1 c =>
+            obtain ⟨⟨i, t1, c1⟩, h1, hstep⟩ := bind_eq_ok hstep
+            obtain ⟨⟨i1, t3, c2⟩, h2, hstep⟩ := bind_eq_ok hstep
+            obtain ⟨⟨i2, t4, c3⟩, h3, hstep⟩ := bind_eq_ok hstep
+            cases Result.ok_injective hstep
+            exact ((ih _ _ _ _ h1).trans (ih _ _ _ _ h2)).trans (ih _ _ _ _ h3)
+          | Proj n i a =>
+            obtain ⟨⟨i1, t1, c1⟩, h1, hstep⟩ := bind_eq_ok hstep
+            cases Result.ok_injective hstep
+            exact ih _ _ _ _ h1
+          | _ => cases Result.ok_injective hstep
+        obtain ⟨s3, -, h⟩ := bind_eq_ok h
+        obtain ⟨b1, -, h⟩ := bind_eq_ok h
+        split at h
+        · obtain ⟨⟨_, c2⟩, -, h⟩ := bind_eq_ok h
+          cases Result.ok_injective h
+          exact hmid
+        · obtain ⟨⟨r, t3⟩, hnode, h⟩ := bind_eq_ok h
+          obtain ⟨⟨_, c2⟩, -, h⟩ := bind_eq_ok h
+          cases Result.ok_injective h
+          exact hmid.trans (terms_node_mapKeep hnode)
+  · cases Result.ok_injective h; exact .refl _
 
 theorem instantiate_levels_mapKeep (hArc : ArcGetMutLaw) {t t' : term.Terms} {e r : U32} {ps us : Slice U32}
     (h : term.Terms.instantiate_levels t e ps us = Result.ok (r, t')) : MapKeep t t' := by
