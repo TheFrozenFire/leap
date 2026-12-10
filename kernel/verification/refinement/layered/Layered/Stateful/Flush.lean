@@ -855,12 +855,10 @@ private theorem flush_quiescent_self {s : parse.Input} {i i1 : Usize}
     bind_ok, hbase, hmax]
   simp only [parse.Input.check_queued_with_order, alloc.vec.Vec.is_empty, hjobs,
     List.isEmpty_nil, ↓reduceIte, bind_ok]
-  dsimp only
-  simp only [core.result.Result.and_then,
+  simp [core.result.Result.and_then,
     parse.Input.flush_with_order.closure.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once,
-    parse.Input.clique_complete, hcl, bind_ok,
-    parse.transaction.Input.transaction_result, core.result.Result.is_err,
-    Bool.false_eq_true, ↓reduceIte]
+    parse.Input.clique_complete, hcl,
+    parse.transaction.Input.transaction_result, core.result.Result.is_err]
 
 /-- Full `checkpoint` simulation (`flush` + `checkpoint_after_flush`) on an unpoisoned input:
 - on `.Ok cp`, flushes `k` (`Model.Step.checkpoint`), pushes `m` onto `g.marks`, preserves exact
@@ -926,14 +924,13 @@ theorem commit_checkpoint_owned_sim {s s' : parse.Input} {k : Model.K} {m : Save
   rw [hclMod, bind_ok] at hcall
   simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at hcall
   obtain ⟨⟨r1, s1⟩, hfl, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
-  try simp only [Aeneas.Std.uncurry_apply_pair] at hcall
-  dsimp only at hcall
+  dsimp at hcall
   obtain ⟨kFl, gFl, hstepFl, hExt1, hFlOk, hFlErr⟩ := flush_sim hrep hinv hworkers hfl
   cases r1 with
   | Err err =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
     obtain ⟨hkFl, hrf⟩ := hFlErr err rfl
-    exact ⟨kFl, gFl, hExt1, fun h => by cases h, fun _ _ =>
+    exact ⟨kFl, gFl, hExt1, (fun h => by cases h), fun _ _ =>
       ⟨by rw [hkFl]; exact .refusedInFlush .commit (Or.inr (Or.inr rfl)),
         by rw [hkFl], hrf⟩⟩
   | Ok u =>
@@ -956,9 +953,9 @@ theorem commit_checkpoint_owned_sim {s s' : parse.Input} {k : Model.K} {m : Save
       flush_quiescent_self hrep1.1 hjobs1 hrep1.2.2.2.2.2.1.entry.2 hBase hMax
     have hown1 : parse.transaction.Input.owns_checkpoint s1 m.cp = .ok (.Ok ()) := by
       have hm1 := hrep1.2.2.2.2.1
-      have htr : s1.transaction = some m.cp.owner := hm1.transaction
-      simp [parse.transaction.Input.owns_checkpoint, htr,
-        core.option.Option.Insts.CoreCmpPartialEqOption.eq, U64.Insts.CoreCmpPartialEqU64.eq]
+      unfold parse.transaction.Input.owns_checkpoint at hOwn ⊢
+      rw [hm1.transaction, ← hm.transaction]
+      exact hOwn
     have hcur1 : s1.views.current = none := hrep1.2.2.2.2.1.views.current
     have hclMod1 : (if core.option.Option.is_none m.cp.views.current = true then parse.views.Input.in_module s1 else Result.ok false) = Result.ok false := by
       split
@@ -972,15 +969,17 @@ theorem commit_checkpoint_owned_sim {s s' : parse.Input} {k : Model.K} {m : Save
       simp only [Bool.false_eq_true, ↓reduceIte, bind_ok, hfl1]
       exact hcall
     have hrOk : r = .Ok () := by
-      simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at hcall
       obtain ⟨_, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
       obtain ⟨_, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
       obtain ⟨_, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
       obtain ⟨_, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
       obtain ⟨_, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
-      simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at hcall
-      obtain ⟨_, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
-      exact (Prod.mk.inj (Result.ok_injective hcall)).1.symm
+      cases hpar : m.cp.parent.isNone
+      · simp only [hpar, Bool.false_eq_true, ↓reduceIte] at hcall
+        exact (Prod.mk.inj (Result.ok_injective hcall)).1.symm
+      · simp only [hpar, ↓reduceIte] at hcall
+        obtain ⟨_, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+        exact (Prod.mk.inj (Result.ok_injective hcall)).1.symm
     subst hrOk
     have hrep1' : Rep s1 { k.flushed with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr := by
       simpa [hkFl, Model.K.flushed] using hrep1

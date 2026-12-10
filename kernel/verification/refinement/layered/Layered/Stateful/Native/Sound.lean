@@ -64,15 +64,15 @@ theorem tableFn_table_eq_bitsTable {op : native.Op} {arr : Array Bool 4#usize}
 /-! ### 2. `native.Verifier.op` → `Model.Native.VerifiedClosed` (0 sorry) -/
 
 /-- Dependency map for `verifier_op_sound`: every dependency operation `dep` whose spelling
-resolves to `d` in closure `c` is already `VerifiedClosed` at its denoted head `hD`. -/
+resolves to `d` in closure `c` is already verified (with zero universe parameters, established
+by its recursive `native.verify` run), yielding both `DenotesHead L d 0 hD` and `VerifiedClosed`. -/
 def DepsVerified (L : LogicalWorld) (P : Peano L.E) (Bl : Option (Bools L.E))
     (c : native.Closure) (op : native.Op) : Prop :=
-  ∀ (dep : native.Op) (text : Str) (d : U32) (hD : Expr L.ζ 0 0),
+  ∀ (dep : native.Op) (text : Str) (d : U32),
     opToNatBinOp dep ∈ (opToNatBinOp op).deps →
     native.Op.spelling dep = Result.ok text →
     native.Closure.get c text = Result.ok (some d) →
-    DenotesHead L d 0 hD →
-    VerifiedClosed P Bl (opToNatBinOp dep) hD
+    ∃ hD : Expr L.ζ 0 0, DenotesHead L d 0 hD ∧ VerifiedClosed P Bl (opToNatBinOp dep) hD
 
 /-- Helper: `DenotesHead` is functional on `n` and `k`. -/
 theorem DenotesHead.unique {L : LogicalWorld} {n : U32} {k : Nat} {h₁ h₂ : Expr L.ζ 0 0}
@@ -95,11 +95,6 @@ theorem verifier_op_sound {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.
     (hhead : DenotesHead L n 0 hOp)
     (hclos : ClosureInFootprint v g K₀ c)
     (hdeps : DepsVerified L P Bl c op)
-    (hDepHead : ∀ dep text d, opToNatBinOp dep ∈ (opToNatBinOp op).deps →
-      native.Op.spelling dep = Result.ok text → native.Closure.get c text = Result.ok (some d) →
-      ∃ hD, DenotesHead L d 0 hD)
-    (hPredHead : ∀ d, native.Closure.get c (toStr "Nat.pred") = Result.ok (some d) →
-      ∃ hD, DenotesHead L d 0 hD)
     (hcall : native.Verifier.op v op n v.en.env c = Result.ok (some (), w)) :
     ∃ G', VState G' Δ w ∧ VExt v w ∧ VerifiedClosed P Bl (opToNatBinOp op) hOp := by
   cases op with
@@ -107,7 +102,7 @@ theorem verifier_op_sound {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.
     obtain ⟨G', hst', hext, hsch⟩ := verifier_add_sound hst hW hfoot hhead hcall
     exact ⟨G', hst', hext, .add hsch⟩
   | Sub =>
-    obtain ⟨G', hPred, hst', hext, hsch⟩ := verifier_sub_sound hst hW hfoot hhead hclos hPredHead hcall
+    obtain ⟨G', hPred, hst', hext, hsch⟩ := verifier_sub_sound hst hW hfoot hhead hclos hcall
     exact ⟨G', hst', hext, .sub hsch⟩
   | Mul =>
     unfold native.Verifier.op at hcall
@@ -117,10 +112,10 @@ theorem verifier_op_sound {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.
     | some val =>
       have hsp : native.Op.spelling .Add = Result.ok (toStr "Nat.add") := rfl
       have hmem : opToNatBinOp .Add ∈ (opToNatBinOp .Mul).deps := by simp [opToNatBinOp, NatBinOp.deps]
-      obtain ⟨hAdd, hhAdd⟩ := hDepHead .Add _ val hmem hsp hget
+      obtain ⟨hAdd, hhAdd, hvAdd⟩ := hdeps .Add _ val hmem hsp hget
       obtain ⟨G', hst', hext, hsch⟩ :=
         verifier_power_sound hst hW hfoot (hclos _ _ hget) hhead hhAdd hcall
-      exact ⟨G', hst', hext, .mul (hdeps .Add _ val hAdd hmem hsp hget hhAdd) hsch⟩
+      exact ⟨G', hst', hext, .mul hvAdd hsch⟩
   | Pow =>
     unfold native.Verifier.op at hcall
     obtain ⟨o, hget, hcall⟩ := bind_eq_ok hcall
@@ -129,10 +124,10 @@ theorem verifier_op_sound {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.
     | some val =>
       have hsp : native.Op.spelling .Mul = Result.ok (toStr "Nat.mul") := rfl
       have hmem : opToNatBinOp .Mul ∈ (opToNatBinOp .Pow).deps := by simp [opToNatBinOp, NatBinOp.deps]
-      obtain ⟨hMul, hhMul⟩ := hDepHead .Mul _ val hmem hsp hget
+      obtain ⟨hMul, hhMul, hvMul⟩ := hdeps .Mul _ val hmem hsp hget
       obtain ⟨G', hst', hext, hsch⟩ :=
         verifier_power_sound hst hW hfoot (hclos _ _ hget) hhead hhMul hcall
-      exact ⟨G', hst', hext, .pow (hdeps .Mul _ val hMul hmem hsp hget hhMul) hsch⟩
+      exact ⟨G', hst', hext, .pow hvMul hsch⟩
   | ShiftLeft =>
     unfold native.Verifier.op at hcall
     obtain ⟨o, hget, hcall⟩ := bind_eq_ok hcall
@@ -141,10 +136,10 @@ theorem verifier_op_sound {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.
     | some val =>
       have hsp : native.Op.spelling .Mul = Result.ok (toStr "Nat.mul") := rfl
       have hmem : opToNatBinOp .Mul ∈ (opToNatBinOp .ShiftLeft).deps := by simp [opToNatBinOp, NatBinOp.deps]
-      obtain ⟨hMul, hhMul⟩ := hDepHead .Mul _ val hmem hsp hget
+      obtain ⟨hMul, hhMul, hvMul⟩ := hdeps .Mul _ val hmem hsp hget
       obtain ⟨G', hst', hext, hsch⟩ :=
         verifier_shift_left_sound hst hW hfoot (hclos _ _ hget) hhead hhMul hcall
-      exact ⟨G', hst', hext, .shl (hdeps .Mul _ val hMul hmem hsp hget hhMul) hsch⟩
+      exact ⟨G', hst', hext, .shl hvMul hsch⟩
   | ShiftRight =>
     unfold native.Verifier.op at hcall
     obtain ⟨o, hget, hcall⟩ := bind_eq_ok hcall
@@ -153,10 +148,10 @@ theorem verifier_op_sound {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.
     | some val =>
       have hsp : native.Op.spelling .Div = Result.ok (toStr "Nat.div") := rfl
       have hmem : opToNatBinOp .Div ∈ (opToNatBinOp .ShiftRight).deps := by simp [opToNatBinOp, NatBinOp.deps]
-      obtain ⟨hDiv, hhDiv⟩ := hDepHead .Div _ val hmem hsp hget
+      obtain ⟨hDiv, hhDiv, hvDiv⟩ := hdeps .Div _ val hmem hsp hget
       obtain ⟨G', hst', hext, hsch⟩ :=
         verifier_shift_right_sound hst hW hfoot (hclos _ _ hget) hhead hhDiv hcall
-      exact ⟨G', hst', hext, .shr (hdeps .Div _ val hDiv hmem hsp hget hhDiv) hsch⟩
+      exact ⟨G', hst', hext, .shr hvDiv hsch⟩
   | Beq =>
     obtain ⟨G', B, hB, hst', hext, hsch⟩ := verifier_beq_sound hst hW hfoot hhead hcall
     exact ⟨G', hst', hext, .beq hB hsch⟩
@@ -172,22 +167,28 @@ theorem verifier_op_sound {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.
       obtain ⟨G', B, Lh, Fh, hGo, sub, ble, bleH, hB, hst', hext, hsubGet, hsubH,
         hbleGet, hbleH, hFuel, hDite, hDec, hRec⟩ :=
         verifier_fuel_recursion_sound hst hW hclos (hclos _ _ hget) hfoot hhead hcall
-      have hvSub := hdeps .Sub _ sub Fh.sub (by simp [opToNatBinOp, NatBinOp.deps]) rfl hsubGet hsubH
-      have hvBle := hdeps .Ble _ ble bleH (by simp [opToNatBinOp, NatBinOp.deps]) rfl hbleGet hbleH
+      obtain ⟨hSub', hhSub', hvSub⟩ := hdeps .Sub _ sub (by simp [opToNatBinOp, NatBinOp.deps]) rfl hsubGet
+      obtain ⟨hBle', hhBle', hvBle⟩ := hdeps .Ble _ ble (by simp [opToNatBinOp, NatBinOp.deps]) rfl hbleGet
+      rw [DenotesHead.unique hhSub' hsubH] at hvSub
+      rw [DenotesHead.unique hhBle' hbleH] at hvBle
       exact ⟨G', hst', hext, .div hB hvSub hvBle hFuel hDite hDec hRec⟩
   | Mod =>
     obtain ⟨G', B, Lh, Fh, hGo, hCore, sub, ble, bleH, hB, hst', hext, hsubGet, hsubH,
       hbleGet, hbleH, hFuel, hDite, hDec, hRec, hMod⟩ :=
       verifier_modulo_sound hst hW hfoot hhead hclos hcall
-    have hvSub := hdeps .Sub _ sub Fh.sub (by simp [opToNatBinOp, NatBinOp.deps]) rfl hsubGet hsubH
-    have hvBle := hdeps .Ble _ ble bleH (by simp [opToNatBinOp, NatBinOp.deps]) rfl hbleGet hbleH
+    obtain ⟨hSub', hhSub', hvSub⟩ := hdeps .Sub _ sub (by simp [opToNatBinOp, NatBinOp.deps]) rfl hsubGet
+    obtain ⟨hBle', hhBle', hvBle⟩ := hdeps .Ble _ ble (by simp [opToNatBinOp, NatBinOp.deps]) rfl hbleGet
+    rw [DenotesHead.unique hhSub' hsubH] at hvSub
+    rw [DenotesHead.unique hhBle' hbleH] at hvBle
     exact ⟨G', hst', hext, .mod hB hvSub hvBle hFuel hDite hDec hRec hMod⟩
   | Gcd =>
     obtain ⟨G', B, Lh, Fh, Xh, modId, beqId, hMod, hPrf, hG, hB, hst', hext,
       hmodGet, hmodH, hbeqGet, hbeqH, hFuel, hFix, hDec, hDite, hDB, hUnf, hEuc⟩ :=
       verifier_gcd_sound hst hW hmap hfoot hhead hclos hcall
-    have hvMod := hdeps .Mod _ modId hMod (by simp [opToNatBinOp, NatBinOp.deps]) rfl hmodGet hmodH
-    have hvBeq := hdeps .Beq _ beqId Xh.beq (by simp [opToNatBinOp, NatBinOp.deps]) rfl hbeqGet hbeqH
+    obtain ⟨hMod', hhMod', hvMod⟩ := hdeps .Mod _ modId (by simp [opToNatBinOp, NatBinOp.deps]) rfl hmodGet
+    obtain ⟨hBeq', hhBeq', hvBeq⟩ := hdeps .Beq _ beqId (by simp [opToNatBinOp, NatBinOp.deps]) rfl hbeqGet
+    rw [DenotesHead.unique hhMod' hmodH] at hvMod
+    rw [DenotesHead.unique hhBeq' hbeqH] at hvBeq
     exact ⟨G', hst', hext, .gcd hB hvMod hvBeq hFuel hFix hDec hDite hDB hUnf hEuc⟩
   | Land =>
     unfold native.Verifier.op at hcall
@@ -197,12 +198,15 @@ theorem verifier_op_sound {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.
       hFuel, hFix, hDec, hDite, hDB, hUnf, hBits⟩ :=
       verifier_bitwise_sound hst hW hmap hfoot hhead hclos hcall
     rw [tableFn_table_eq_bitsTable (.inl rfl) htab] at hBits
-    exact ⟨G', hst', hext, .bits (.inl rfl) hB
-      (hdeps .Beq _ beqId Xh.beq (by simp [opToNatBinOp, NatBinOp.deps]) rfl hbeqGet hbeqH)
-      (hdeps .Mod _ modId Bh.mod (by simp [opToNatBinOp, NatBinOp.deps]) rfl hmodGet hmodH)
-      (hdeps .Div _ divId Bh.div (by simp [opToNatBinOp, NatBinOp.deps]) rfl hdivGet hdivH)
-      (hdeps .Add _ addId Bh.add (by simp [opToNatBinOp, NatBinOp.deps]) rfl haddGet haddH)
-      hFuel hFix hDec hDite hDB hUnf hBits⟩
+    obtain ⟨hBeq', hhBeq', hvBeq⟩ := hdeps .Beq _ beqId (by simp [opToNatBinOp, NatBinOp.deps]) rfl hbeqGet
+    obtain ⟨hMod', hhMod', hvMod⟩ := hdeps .Mod _ modId (by simp [opToNatBinOp, NatBinOp.deps]) rfl hmodGet
+    obtain ⟨hDiv', hhDiv', hvDiv⟩ := hdeps .Div _ divId (by simp [opToNatBinOp, NatBinOp.deps]) rfl hdivGet
+    obtain ⟨hAdd', hhAdd', hvAdd⟩ := hdeps .Add _ addId (by simp [opToNatBinOp, NatBinOp.deps]) rfl haddGet
+    rw [DenotesHead.unique hhBeq' hbeqH] at hvBeq
+    rw [DenotesHead.unique hhMod' hmodH] at hvMod
+    rw [DenotesHead.unique hhDiv' hdivH] at hvDiv
+    rw [DenotesHead.unique hhAdd' haddH] at hvAdd
+    exact ⟨G', hst', hext, .bits (.inl rfl) hB hvBeq hvMod hvDiv hvAdd hFuel hFix hDec hDite hDB hUnf hBits⟩
   | Lor =>
     unfold native.Verifier.op at hcall
     obtain ⟨arr, htab, hcall⟩ := bind_eq_ok hcall
@@ -211,12 +215,15 @@ theorem verifier_op_sound {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.
       hFuel, hFix, hDec, hDite, hDB, hUnf, hBits⟩ :=
       verifier_bitwise_sound hst hW hmap hfoot hhead hclos hcall
     rw [tableFn_table_eq_bitsTable (.inr (.inl rfl)) htab] at hBits
-    exact ⟨G', hst', hext, .bits (.inr (.inl rfl)) hB
-      (hdeps .Beq _ beqId Xh.beq (by simp [opToNatBinOp, NatBinOp.deps]) rfl hbeqGet hbeqH)
-      (hdeps .Mod _ modId Bh.mod (by simp [opToNatBinOp, NatBinOp.deps]) rfl hmodGet hmodH)
-      (hdeps .Div _ divId Bh.div (by simp [opToNatBinOp, NatBinOp.deps]) rfl hdivGet hdivH)
-      (hdeps .Add _ addId Bh.add (by simp [opToNatBinOp, NatBinOp.deps]) rfl haddGet haddH)
-      hFuel hFix hDec hDite hDB hUnf hBits⟩
+    obtain ⟨hBeq', hhBeq', hvBeq⟩ := hdeps .Beq _ beqId (by simp [opToNatBinOp, NatBinOp.deps]) rfl hbeqGet
+    obtain ⟨hMod', hhMod', hvMod⟩ := hdeps .Mod _ modId (by simp [opToNatBinOp, NatBinOp.deps]) rfl hmodGet
+    obtain ⟨hDiv', hhDiv', hvDiv⟩ := hdeps .Div _ divId (by simp [opToNatBinOp, NatBinOp.deps]) rfl hdivGet
+    obtain ⟨hAdd', hhAdd', hvAdd⟩ := hdeps .Add _ addId (by simp [opToNatBinOp, NatBinOp.deps]) rfl haddGet
+    rw [DenotesHead.unique hhBeq' hbeqH] at hvBeq
+    rw [DenotesHead.unique hhMod' hmodH] at hvMod
+    rw [DenotesHead.unique hhDiv' hdivH] at hvDiv
+    rw [DenotesHead.unique hhAdd' haddH] at hvAdd
+    exact ⟨G', hst', hext, .bits (.inr (.inl rfl)) hB hvBeq hvMod hvDiv hvAdd hFuel hFix hDec hDite hDB hUnf hBits⟩
   | Xor =>
     unfold native.Verifier.op at hcall
     obtain ⟨arr, htab, hcall⟩ := bind_eq_ok hcall
@@ -225,12 +232,15 @@ theorem verifier_op_sound {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.
       hFuel, hFix, hDec, hDite, hDB, hUnf, hBits⟩ :=
       verifier_bitwise_sound hst hW hmap hfoot hhead hclos hcall
     rw [tableFn_table_eq_bitsTable (.inr (.inr rfl)) htab] at hBits
-    exact ⟨G', hst', hext, .bits (.inr (.inr rfl)) hB
-      (hdeps .Beq _ beqId Xh.beq (by simp [opToNatBinOp, NatBinOp.deps]) rfl hbeqGet hbeqH)
-      (hdeps .Mod _ modId Bh.mod (by simp [opToNatBinOp, NatBinOp.deps]) rfl hmodGet hmodH)
-      (hdeps .Div _ divId Bh.div (by simp [opToNatBinOp, NatBinOp.deps]) rfl hdivGet hdivH)
-      (hdeps .Add _ addId Bh.add (by simp [opToNatBinOp, NatBinOp.deps]) rfl haddGet haddH)
-      hFuel hFix hDec hDite hDB hUnf hBits⟩
+    obtain ⟨hBeq', hhBeq', hvBeq⟩ := hdeps .Beq _ beqId (by simp [opToNatBinOp, NatBinOp.deps]) rfl hbeqGet
+    obtain ⟨hMod', hhMod', hvMod⟩ := hdeps .Mod _ modId (by simp [opToNatBinOp, NatBinOp.deps]) rfl hmodGet
+    obtain ⟨hDiv', hhDiv', hvDiv⟩ := hdeps .Div _ divId (by simp [opToNatBinOp, NatBinOp.deps]) rfl hdivGet
+    obtain ⟨hAdd', hhAdd', hvAdd⟩ := hdeps .Add _ addId (by simp [opToNatBinOp, NatBinOp.deps]) rfl haddGet
+    rw [DenotesHead.unique hhBeq' hbeqH] at hvBeq
+    rw [DenotesHead.unique hhMod' hmodH] at hvMod
+    rw [DenotesHead.unique hhDiv' hdivH] at hvDiv
+    rw [DenotesHead.unique hhAdd' haddH] at hvAdd
+    exact ⟨G', hst', hext, .bits (.inr (.inr rfl)) hB hvBeq hvMod hvDiv hvAdd hFuel hFix hDec hDite hDB hUnf hBits⟩
 
 /-! ### 3. Closure footprint, `native.verify`, and `WorldAgreesC.nativeSound` discharge -/
 
@@ -268,7 +278,7 @@ and `Inv` for `Engine.without_native` via `Check.verifier_engine_inv` (no unprov
 `withoutNativeMatches` premise). -/
 structure VerifyPhysOK (t : term.Terms) (ev : env.Environment)
     (ctx : synthetic.Context) (kn : nbe.Known) : Prop where
-  storeOK : Layered.Terms.TermStoreOK t.u.levels t.scope
+  storeOK : Layered.Terms.StoreOK t.u.levels t.scope
   levelsWF : LevelArenaWF t.u.levels
   instOK : Layered.Check.InstOK t
   envOK : ∃ rows, Layered.Check.EnvOK t ev ctx rows
@@ -357,14 +367,16 @@ theorem native_verify_verifiedClosed {t t' : term.Terms} {ev : env.Environment}
         CFootprint (natFreeWorld t ev kn) g K₀ ff ∧
         CFootprint (natFreeWorld t ev kn) g K₀ tt ∧
         DenotesHead L b 0 B.bool ∧ DenotesHead L ff 0 B.ff ∧ DenotesHead L tt 0 B.tt)
-    (hvs : ∀ m opM hM, (m, true) ∈ vs.contents.entries →
+    (hvs : ∀ m opM, (m, true) ∈ vs.contents.entries →
       opOfSpelling ev m opM →
-      DenotesHead L m 0 hM → VerifiedClosed P Bl (opToNatBinOp opM) hM)
+      (∃ d, (natFreeWorld t ev kn).decl m = some d ∧ d.Safe) →
+      ∃ hM : Expr L.ζ 0 0, DenotesHead L m 0 hM ∧ VerifiedClosed P Bl (opToNatBinOp opM) hM)
     (hcall : native.verify t ev ctx vs n = Result.ok (true, t', vs')) :
     VerifiedClosed P Bl (opToNatBinOp op) hOp ∧
-    (∀ m opM hM, (m, true) ∈ vs'.contents.entries →
+    (∀ m opM, (m, true) ∈ vs'.contents.entries →
       opOfSpelling ev m opM →
-      DenotesHead L m 0 hM → VerifiedClosed P Bl (opToNatBinOp opM) hM) ∧
+      (∃ d, (natFreeWorld t' ev kn).decl m = some d ∧ d.Safe) →
+      ∃ hM : Expr L.ζ 0 0, DenotesHead L m 0 hM ∧ VerifiedClosed P Bl (opToNatBinOp opM) hM) ∧
     VerifyPhysOK t' ev ctx kn ∧
     (∀ i, termCell t'.scope i = termCell t.scope i) ∧
     ArenaExtends t.u.levels t'.u.levels := by

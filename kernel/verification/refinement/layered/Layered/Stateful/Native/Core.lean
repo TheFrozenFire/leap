@@ -1,6 +1,7 @@
 import Model.Native.Ops
 import LeapRefinement.Terms.Store
 import Layered.Terms.MetaCell
+import Layered.Terms.Store
 import Layered.Nbe.Physical.InitEngine
 import Layered.Nbe.Sound.DerivesSound
 import Layered.Check.RowNodesCongr
@@ -104,7 +105,7 @@ carries `Inv`, `Layered.Terms.TermStoreOK` (for packed metadata & `abstract_free
 `DeclsTermsIn` (so `t.scope` growth adds no `CRowEdge`), empty overlays, and levels `0`/`1`. -/
 structure VState (G : Ghost) (Δ : Layered.Nbe.Ctx) (v : native.Verifier) : Prop where
   inv : Inv (natFreeWorld v.en.t v.en.env v.en.known) G Δ v.en
-  storeOK : Layered.Terms.TermStoreOK v.en.t.u.levels v.en.t.scope
+  storeOK : Layered.Terms.StoreOK v.en.t.u.levels v.en.t.scope
   declsIn : DeclsTermsIn v.en.t v.en.env v.en.known
   closed : Δ.params = List.nil ∧ Δ.unsafe_ = false ∧ Δ.partial_ = false ∧
     Δ.depth = 0 ∧ Δ.context = 0
@@ -602,7 +603,7 @@ theorem VState.vworld_mono {G : Ghost} {Δ : Layered.Nbe.Ctx} {v w : native.Veri
   have back : ∀ {e c : U32}, e.val < termLen v.en.t.scope →
       CTermNames (natFreeWorld w.en.t w.en.env w.en.known).node e c →
       CTermNames (natFreeWorld v.en.t v.en.env v.en.known).node e c := fun hlt hc => by
-    obtain ⟨raw, hraw⟩ := hst.storeOK.decodes _ hlt
+    obtain ⟨raw, hraw⟩ := hst.storeOK.terms.decodes _ hlt
     exact cTermNames_of_raw hn hc hraw
   cases he with
   | ty hd' ht =>
@@ -1389,6 +1390,20 @@ theorem holds_closedCheck {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.
     (hrhs : VRead L v g K₀ (ctx.val.map Prod.fst) (by simpa using Γ) rhs (by simpa using rhsE))
     (hcall : native.Verifier.holds v ctx ty lhs rhs = Result.ok (some (), w)) :
     ∃ G', VState G' Δ w ∧ VExt v w ∧ ClosedCheck L.E Γ T lhsE rhsE := by
+  sorry
+
+/-- A successful `Verifier.holds` on an expression built by `Verifier.c v c` and `Verifier.app`
+checks `Const c []` at 0 universe arguments in `natFreeWorld`, establishing `∃ hC, DenotesHead L c 0 hC`
+without needing an external zero-arity assumption on `c`. -/
+theorem holds_const_app_zero_arity {v v1 v2 w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
+    {c pp lhs ty rhs : U32} {args : Slice U32} {ctx : Slice (U32 × U32)}
+    (hst : VState G Δ v) (hW : VWorld v g K₀ L P Bl)
+    (hfoot : CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K₀ c)
+    (hc : native.Verifier.c v c = Result.ok (pp, v1))
+    (happ : native.Verifier.app v1 pp args = Result.ok (lhs, v2))
+    (hhold : native.Verifier.holds v2 ctx ty lhs rhs = Result.ok (some (), w)) :
+    ∃ hC : Expr L.ζ 0 0, DenotesHead L c 0 hC := by
   sorry
 
 /-- `Verifier.typed` is `holds ctx ty e e`, yielding reflexive `ClosedCheck L.E Γ T eE eE`. -/
