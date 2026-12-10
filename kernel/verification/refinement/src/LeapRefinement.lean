@@ -54,3 +54,6 @@ public import LeapRefinement.Host.Unreached
 public import LeapRefinement.Host.ReadCheckControls
 public import LeapRefinement.Host.BoundaryControls
 public import LeapRefinement.Host.FileRowsControls
+public import LeapRefinement.Statement.PureHost
+public import LeapRefinement.Host.WellBehaved
+public import LeapRefinement.Host.RunDraws

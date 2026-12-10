@@ -81,7 +81,8 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
             (alloc.vec.Vec.deref names) = Result.ok true)
           (inductive.literal_has_occ inp.env (Array.to_slice term.STRING_LITERAL_NAMES)
             (alloc.vec.Vec.deref names) = Result.ok true) a) ∧
-      inp1 = { inp with t := ck1.en.t, env := inp1.env } ∧ inp1.env.names = inp.env.names ∧
+      inp1 = { inp with t := ck1.en.t, env := inp1.env, context := inp1.context, generations := inp1.generations } ∧
+      inp1.env.names = inp.env.names ∧
       inp1.env.name_map = inp.env.name_map ∧ inp1.env.name_keys = inp.env.name_keys ∧
       inp1.env.name_intern = inp.env.name_intern ∧
       res.val < arenaLen ck1.en.t.u.levels ∧ ils.val.length = inds.val.length ∧
@@ -93,8 +94,111 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
       EnvOK ck1.en.t inp1.env synthetic.Context.LIVE (ds.foldl (fun r d => Function.update r d.name (some d)) rows) ∧
       ck1.en.s.generation = s.generation ∧ ck1.en.s.native = ck.en.s.native ∧
       ck1.en.s.verdict_known = ck.en.s.verdict_known ∧ ArenaExtends t.u.levels ck1.en.t.u.levels := by
-  sorry
-
+  have hEL := hEI
+  replace hEI : EnvOK inp.t inp.env ctx rows := envCtx _ _ hEL
+  -- the universe parameters
+  obtain ⟨hsc, hokT, hlwT, hinstT, hxLT⟩ := (terms_param_levels_steps hpl).ok hokI hlwI hinstI
+  have hxNT : TermArenasExtend inp.t.scope t.scope := by rw [hsc]; exact TermArenasExtend.refl _
+  have hET : EnvOK t inp.env ctx rows :=
+    hEI.grow hxNT hlwI.mem hlwT.mem hxLT
+  -- the input's world as an engine
+  obtain ⟨htc, hevc, hctxc, hknc, hnc, hmc, hlc, hgn⟩ := checker_with_safety_fields hws
+  have hknc' : ck.en.known = kn := Result.ok_injective (hknc.symm.trans hKI)
+  have hWM : engineWorld { ck.en with t := inp.t } = W := hWI _ rfl hevc hctxc hknc'
+  have hdm : DeclMetaClassAgrees ck.en.decl_meta inp.env := by
+    have hws' := hws
+    unfold check.Checker.with_safety at hws'
+    obtain ⟨store1, -, hws'⟩ := bind_eq_ok hws'
+    obtain ⟨en, hnew, hws'⟩ := bind_eq_ok hws'
+    cases Result.ok_injective hws'
+    simpa [(engine_new_fields hnew).2.1] using (engine_new_declMetaClass hEI.table hnew)
+  obtain ⟨hoM, -⟩ := fresh_engine_outer (rows := rows) (en := { ck.en with t := inp.t }) rfl hevc hctxc hknc'
+    hnc hmc hdm hokI hlwI hinstI hEI hKO hWI hNat
+  have hauth0 : ∀ n, NativeMatch inp.t inp.env ctx n → NativeMatch t inp.env ctx n := fun n ha => by
+    rw [hF inp.t t inp.env ctx rows n hokI hlwI hEI hxNT hxLT]; exact ha
+  -- the checker's world authorizes what the input's does, so its `Nat` reservation is the input's
+  have hXc : WorldExtends W (engineWorld ck.en) := by
+    rw [← hWM]
+    exact engineWorld_extends_grow (rows := rows) (rows' := rows) (by rw [htc]; exact hxNT) (by rw [htc]; exact hxLT)
+      (by change EnvRows ck.en.env rows; rw [hevc]; exact hEI.table) (by rw [hevc]; exact hEI.table)
+      (fun _ _ h => h) (by change ArenaWF ck.en.env.names; rw [hevc]; exact hEI.namesWF)
+      (by rw [hevc]; exact hEI.namesWF) (ArenaExtends.refl _) rfl
+      (fun n ha => by rw [htc, hevc, hctxc]; exact hauth0 n (by simpa [hctxc, hevc] using ha))
+  have hNat0 : ∀ n, (engineWorld ck.en).authorized n → NatReservedOK (engineWorld ck.en) := by
+    intro n ⟨hop, hm⟩
+    refine NatReservedOK.mono_world hXc (hNat n ?_)
+    rw [← hWM]
+    refine ⟨?_, ?_⟩
+    · obtain ⟨op, sn, hn, ho⟩ := hop
+      exact ⟨op, sn, (view_name_env rfl).trans hn, ho⟩
+    · rw [htc, hevc, hctxc] at hm
+      change NativeMatch inp.t ck.en.env ck.en.context n
+      rw [hevc, hctxc, ← hF inp.t t inp.env ctx rows n hokI hlwI hEI hxNT hxLT]; exact hm
+  obtain ⟨G0, Δ0, hinv0, ho0, hX0, -, -, hev0, hctx0, hkn0, -, hpar0, huns0, hpart0, -⟩ :=
+    checker_with_safety_extends (rows := rows) (rows' := rows) (M := { ck.en with t := inp.t })
+      (by rw [hWM]; change StoreInv W G s ck.en.env; rw [hevc]; exact hstI) hoM hws hokT hlwT hinstT hET (fun _ _ h => h)
+      hxNT hxLT (by change ArenaExtends ck.en.env.names inp.env.names; rw [hevc]; exact ArenaExtends.refl _)
+      (by rw [hknc']; exact hKI) (by rw [hknc']; exact hKO)
+      (fun n ha => hauth0 n (by simpa [hctxc, hevc] using ha)) native hNat0
+  rw [hWM] at hX0
+  -- the type formers and the parameter domains
+  obtain ⟨G1, ul, hq1, hres, hall, ⟨pqs, hrun, hTP, hlitP, hvfP⟩, hgI1, -, hlen, hils, hallC⟩ :=
+    check_formers_and_domains_ok hF hinv0 ho0
+      (fun i hi => lt_of_lt_of_le (htys i hi) (by rw [htc, hsc]))
+      (fun c hc => lt_of_lt_of_le (hctys c hc) (by rw [htc, hsc]))
+      (fun i hi => RawScoped.of_closed (hfs i hi).1 (by rw [htc, hsc]; exact TermArenasExtend.refl _))
+      (by simp [alloc.vec.Vec.new]) (fun g hg => by rw [hgn] at hg; cases hg) hfd res ils rfl
+  simp only at hq1 hres hall hrun hlen hils hgI1 hallC
+  have hX1 := hX0.trans hq1.wx
+  have hev1 : ck1.en.env = inp.env := by rw [hq1.env, hev0]
+  have hctx1 : ck1.en.context = ctx := by rw [hq1.context, hctx0]
+  have hkn1 : ck1.en.known = kn := by rw [hq1.known, hkn0, hknc']
+  have hxN1 : TermArenasExtend inp.t.scope ck1.en.t.scope := by
+    have := hq1.xN; rw [htc] at this; exact hxNT.trans this
+  have hxL1 : ArenaExtends inp.t.u.levels ck1.en.t.u.levels := by
+    have := hq1.xL; rw [htc] at this; exact hxLT.trans this
+  have hE1 : EnvOK ck1.en.t inp.env synthetic.Context.LIVE rows := hEL.grow hxN1 hlwI.mem hq1.outer.levels.mem hxL1
+  have hlv : List.Forall₂ (LvlEval (arenaCell ck1.en.t.u.levels)) levels.val (paramLevels i0.d.params.val) := by
+    have hx : ArenaExtends t.u.levels ck1.en.t.u.levels := by have := hq1.xL; rw [htc] at this; exact this
+    have := terms_param_levels_lvl hpl hlwI
+    rw [vec_deref_val] at this
+    exact this.imp fun _ _ h => LvlEval.mono hx h
+  have hlvC : List.Forall₂ (fun l p => arenaCell ck1.en.t.u.levels l.val = some (.Param p)) levels.val
+      i0.d.params.val := by
+    have hx : ArenaExtends t.u.levels ck1.en.t.u.levels := by have := hq1.xL; rw [htc] at this; exact this
+    have := terms_param_levels_cells hpl hlwI
+    rw [vec_deref_val] at this
+    exact this.imp fun _ _ h => hx _ _ h
+  -- the recursive constructors and the formers' rows
+  have hnil : inds.val ≠ [] := by intro h; rw [h] at hi0; simp at hi0
+  obtain ⟨hinp1, hctxp, hn1, hm1, hk1, hi1, hres1, hcs, ds, hds, hsub, hE2, _⟩ :=
+    declare_checked_inductives_ok hdci hE1 hq1.outer.levels.mem hi0
+      (fun i hi => by
+        obtain ⟨⟨raw, hr, h0⟩, h2, h3⟩ := hfs i hi
+        exact ⟨⟨raw, hr.mono hxN1.cells, h0⟩, h2, h3⟩)
+  simp only at hn1 hm1 hk1 hi1 hres1 hE2
+  refine ⟨G1, _, ul, ds, hq1.inv, hq1.outer, hX1, hev1, hctx1, hkn1, hpar0, huns0,
+    hpart0, hxN1, hxL1, hres, hlv, hlvC, hall, fun S hfr hN => ?_, hgI1, ⟨pqs, hrun, hTP, fun hT hR => hlitP (by rw [htc, hsc]; exact hT) (by rw [htc, hsc]; exact hR), hvfP hnil⟩,
+    hlen hnil, fun hrf => ?_, by rw [hinp1], hn1, hm1, hk1, hi1, hres1, hils,
+    by simpa [alloc.vec.Vec.deref] using hcs, by simpa [alloc.vec.Vec.deref] using hds, hsub, hE2,
+    hq1.generation.trans (checker_with_safety_generation hws), hq1.native, hq1.verdictKnown,
+    by have := hq1.xL; rw [htc] at this; exact this⟩
+  · -- the input's world, read at the checker over the instantiated universe parameters
+    have hEM : EnvOK ({ ck.en with t := inp.t } : nbe.Engine).t ({ ck.en with t := inp.t } : nbe.Engine).env
+        ctx rows := by
+      change EnvOK inp.t ck.en.env _ rows
+      rw [hevc]; exact hEI
+    have hfr0 : NamesFresh (engineWorld ck.en) S :=
+      (show NamesFresh (engineWorld { ck.en with t := inp.t }) S by rw [hWM]; exact hfr).engine hEM rfl rfl
+        (by rw [htc]; exact hxNT)
+    intro s hs
+    obtain ⟨xs, hl, hc, hvf, hpol⟩ :=
+      hallC S hfr0 (fun i hi => (hN i hi).mono (by rw [htc, hsc]; exact TermArenasExtend.refl _)) s hs
+    exact ⟨xs, hl, hc, fun k hk xi hcx lid l hgl hidx => hq1.inv.ghost_local hgl fun ty val h =>
+      hvf k hk xi hcx ty val (by rw [hidx] at h; exact h), hpol⟩
+  · rw [hrf] at hrec
+    exact has_recursive_ctor_false hq1.outer.store.terms.store
+      (fun c hc => (hokI.terms.decodes c.d.ty (hctys c hc)).imp fun raw hr => hr.mono hxN1.cells) hrec
 #print axioms generate_phase1
 
 /-- Transport a store's invariant along a world extension while replacing its verdict map, given that

@@ -1074,8 +1074,31 @@ theorem subst_level_grow {t t1 : term.Terms} {l r : U32} {ps us : Slice U32}
     (h : term.Terms.subst_level t l ps us = Result.ok (r, t1))
     (hus : StoreOK t.u.levels t.scope → ∀ x ∈ us.val, x.val < arenaLen t.u.levels) :
     t1 = { t with u := t1.u } ∧ TermsGrow t t1 := by
-  sorry
-
+  unfold term.Terms.subst_level at h
+  obtain ⟨⟨r0, u1⟩, hsu, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  refine ⟨rfl, fun hok hw hinst => ?_⟩
+  -- the substitution reads the level first, so it is in the arena
+  have hl : l.val < arenaLen t.u.levels := by
+    have hsu' := hsu
+    unfold term.Universes.subst_level at hsu'
+    dsimp only at hsu'
+    split at hsu'
+    · obtain ⟨⟨o, a, i⟩, hsub, -⟩ := bind_eq_ok hsu'
+      unfold verified_level_subst.substitute at hsub
+      obtain ⟨i0, hi0, hsub⟩ := bind_eq_ok hsub
+      simp only [lift] at hi0
+      cases Result.ok_injective hi0
+      obtain ⟨node, hget, -⟩ := bind_eq_ok hsub
+      have hc := index_cell_iff.mp hget
+      rw [cast_usize_val] at hc
+      exact ArenaWF.some_lt hw.mem hc
+    · obtain ⟨_, _, h'⟩ := bind_eq_ok hsu'
+      simp at h'
+  obtain ⟨lv, hlv⟩ := lvlEval_exists hw _ l rfl hl
+  obtain ⟨vals, hvals⟩ := lvlEval_list hw us.val (hus hok)
+  obtain ⟨hw1, hx1, -⟩ := universes_subst_level_lvlEval hw hvals hlv hsu
+  exact ⟨hok.mono_levels hx1 hw1.mem, hw1, hinst.level_grow hx1, TermArenasExtend.refl _, hx1⟩
 /-- `Nested::check_container_levels`'s loop (`inductive.rs:2601-2626`) substitutes and compares levels:
 only the terms change, and they grow. -/
 theorem check_container_levels_loop_ok (index_levels : Slice U32) (n : inductive.Nested) (result : U32) :
