@@ -310,7 +310,89 @@ theorem open_loop0_loop0_ok (n q : Usize) :
     ∀ (c : check.Checker) (locals : alloc.vec.Vec U32) (e : U32) (i : Usize) out,
       parse.query.open_loop0_loop0 c n locals q e i = Result.ok out → i.val ≤ n.val →
         ∀ c' ls' body, out = Sum.inr (c', ls', body) → OpenSteps q c locals e (n.val - i.val) c' ls' body := by
-  sorry
+  partial_induct parse.query.open_loop0_loop0
+  intro loop ih c locals e i out h hle c' ls' body hout
+  subst hout
+  dsimp only at h
+  split at h
+  · rename_i hlt
+    have hlt' : i.val < n.val := by scalar_tac
+    obtain ⟨sc, hs, h⟩ := bind_eq_ok h
+    simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref] at hs
+    cases Result.ok_injective hs
+    obtain ⟨nv, hnv, h⟩ := bind_eq_ok h
+    have hspec := Layered.Terms.view_node_spec hnv
+    have hi1 : (Std.Usize.wrapping_add i 1#usize).val = i.val + 1 :=
+      Leap.Refinement.Models.usize_wrapping_add_val i 1#usize (by scalar_tac)
+    have hk : n.val - i.val = (n.val - (i.val + 1)) + 1 := by omega
+    have step : ∀ (ck : check.Checker) (ls1 : alloc.vec.Vec U32) (b : U32),
+        (do
+          let i1 ← lift (Std.Usize.wrapping_add i 1#usize)
+          loop ck ls1 b i1) = Result.ok (Sum.inr (c', ls', body)) →
+        OpenSteps q ck ls1 b (n.val - (i.val + 1)) c' ls' body := by
+      intro ck ls1 b hl
+      obtain ⟨i1, hi, hl⟩ := bind_eq_ok hl
+      simp only [lift] at hi
+      cases Result.ok_injective hi
+      have hst := ih _ _ _ _ _ hl (by rw [hi1]; omega) _ _ _ rfl
+      rwa [hi1] at hst
+    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+    rcases s1 with ⟨ck, ls1, b'⟩ | p
+    swap
+    · simp at h
+    dsimp only at h
+    have hst := step _ _ _ h
+    rw [hk]
+    cases nv with
+    | Lam ty b =>
+      simp only at hspec
+      try dsimp only at hs1
+      obtain ⟨⟨c1, v1⟩, hin, hs1⟩ := bind_eq_ok hs1
+      try dsimp only at hs1
+      obtain ⟨rfl, rfl, rfl⟩ : c1 = ck ∧ v1 = ls1 ∧ b = b' := by simpa using hs1
+      by_cases hq : q = 0#usize
+      · simp only [hq, ↓reduceIte] at hin
+        obtain ⟨⟨ty1, t1⟩, hsub, hin⟩ := bind_eq_ok hin
+        try dsimp only at hin
+        obtain ⟨⟨x, c2⟩, hloc, hin⟩ := bind_eq_ok hin
+        try dsimp only at hin
+        obtain ⟨ls2, hpush, hin⟩ := bind_eq_ok hin
+        obtain ⟨rfl, rfl⟩ : c2 = c1 ∧ ls2 = v1 := by simpa using hin
+        exact .lamFirst hq hspec hsub hloc hpush hst
+      · simp only [hq, ↓reduceIte] at hin
+        obtain ⟨rfl, rfl⟩ : c = c1 ∧ locals = v1 := by simpa using hin
+        exact .lamLater hq hspec hst
+    | Let ty v b =>
+      simp only at hspec
+      try dsimp only at hs1
+      obtain ⟨⟨c1, v1⟩, hin, hs1⟩ := bind_eq_ok hs1
+      try dsimp only at hs1
+      obtain ⟨rfl, rfl, rfl⟩ : c1 = ck ∧ v1 = ls1 ∧ b = b' := by simpa using hs1
+      by_cases hq : q = 0#usize
+      · simp only [hq, ↓reduceIte] at hin
+        obtain ⟨⟨ty1, t1⟩, hsub, hin⟩ := bind_eq_ok hin
+        try dsimp only at hin
+        obtain ⟨⟨vv, t2⟩, hsub2, hin⟩ := bind_eq_ok hin
+        try dsimp only at hin
+        obtain ⟨⟨x, c2⟩, hloc, hin⟩ := bind_eq_ok hin
+        try dsimp only at hin
+        obtain ⟨ls2, hpush, hin⟩ := bind_eq_ok hin
+        obtain ⟨rfl, rfl⟩ : c2 = c1 ∧ ls2 = v1 := by simpa using hin
+        exact .letFirst hq hspec hsub hsub2 hloc hpush hst
+      · simp only [hq, ↓reduceIte] at hin
+        obtain ⟨rfl, rfl⟩ : c = c1 ∧ locals = v1 := by simpa using hin
+        exact .letLater hq hspec hst
+    | _ =>
+      exfalso
+      try dsimp only at hs1
+      iterate 6 obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+      have := Result.ok_injective hs1
+      simp at this
+  · rename_i hge
+    cases Result.ok_injective h
+    have : n.val - i.val = 0 := by scalar_tac
+    rw [this]
+    exact .done
 
 #print axioms open_loop0_loop0_ok
 
@@ -502,7 +584,16 @@ theorem openSteps_later {q : Usize} {c c' : check.Checker} {ls ls' : alloc.vec.V
     {k : Nat} (hs : OpenSteps q c ls e k c' ls' body) (hq : q ≠ 0#usize)
     (hwf : TermStoreWF c.en.t.scope) :
     c' = c ∧ ls' = ls ∧ ∃ bs, peelWrittenBinders (termCell c.en.t.scope) k e = some (bs, body) := by
-  sorry
+  induction hs with
+  | done => exact ⟨rfl, rfl, [], by simp [peelWrittenBinders]⟩
+  | lamFirst h0 => exact absurd h0 hq
+  | letFirst h0 => exact absurd h0 hq
+  | lamLater _ hc _ ih =>
+    obtain ⟨rfl, rfl, bs, hb⟩ := ih hwf
+    exact ⟨rfl, rfl, _, peelWrittenBinders_lam hc hb⟩
+  | letLater _ hc _ ih =>
+    obtain ⟨rfl, rfl, bs, hb⟩ := ih hwf
+    exact ⟨rfl, rfl, _, peelWrittenBinders_let hc hb⟩
 
 #print axioms openSteps_later
 
