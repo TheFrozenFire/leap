@@ -396,14 +396,6 @@ theorem RecGood.mono {ev ev' : env.Environment} {rn : U32} (h : RecGood ev rn) (
   obtain rfl := Option.some.inj (hc.symm.trans (hx _ _ hx0))
   exact hs text hx0
 
-/-- The recursor-name loop keeps the name map's flat table, on consistent name tables. -/
-theorem reserved_recursor_names_loop_fixed :
-    ∀ (iter : core.slice.iter.Iter U32) (inp : parse.Input) (recnames : alloc.vec.Vec U32)
-      (out : alloc.vec.Vec U32 × parse.Input),
-      inductive.reserved_recursor_names_loop iter inp recnames = Result.ok out → NameTablesOK inp.env →
-      out.2.env.name_map.flat = inp.env.name_map.flat := by
-  sorry
-
 /-- A spelling reads the same result in views with the same route,
 declarations and raw lookup at that text. -/
 theorem spelling_eq_of_name_lookup {inp inp' : parse.Input} (views : inp'.views = inp.views)
@@ -570,12 +562,29 @@ theorem reserved_recursor_names_texts {inp inp' : parse.Input} {names : Slice U3
   cases Result.ok_injective hiter
   exact (reserved_recursor_names_loop_tables _ inp _ (recnames, inp') h1 hnt hc).2.1
 
+private theorem reservedRecursorNamesLoopCompact :
+    ∀ (iter : core.slice.iter.Iter U32) (inp : parse.Input) (recnames : alloc.vec.Vec U32)
+      (out : alloc.vec.Vec U32 × parse.Input),
+      inductive.reserved_recursor_names_loop iter inp recnames = Result.ok out →
+      inp.env.compact_name_intern = none → out.2.env.compact_name_intern = none := by
+  partial_induct inductive.reserved_recursor_names_loop
+  intro loop ih iter inp names out h hc
+  obtain ⟨⟨next, _⟩, -, h⟩ := bind_eq_ok h
+  cases next with
+  | none => cases Result.ok_injective h; exact hc
+  | some _ =>
+    obtain ⟨⟨_, _⟩, hname, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    exact ih _ _ _ _ h (str_name_compact hc hname)
+
 /-- `inductive::reserved_recursor_names` interns through the legacy name tables only: the compact table stays off. -/
 theorem reserved_recursor_names_compact {inp inp' : parse.Input} {names : Slice U32} {recnames : alloc.vec.Vec U32}
     (hc : inp.env.compact_name_intern = none)
     (h : inductive.reserved_recursor_names inp names = Result.ok (recnames, inp')) :
     inp'.env.compact_name_intern = none := by
-  sorry
+  unfold inductive.reserved_recursor_names at h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  exact reservedRecursorNamesLoopCompact _ inp _ (recnames, inp') h hc
 
 /-- `inductive::reserved_recursor_names` keeps consistent name tables consistent and the known constants,
 and interns names whose texts are not reserved. -/
