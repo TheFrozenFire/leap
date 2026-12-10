@@ -25,6 +25,7 @@ core_component_body Proof.Core.nat_from_whnf
 core_component_body Proof.Core.definition
 core_component_body Proof.Core.unfold
 core_component_body Proof.Core.unfold_body
+core_component_body Proof.Core.native_operands
 core_component_body Proof.Core.native_arithmetic
 core_component_body Proof.Core.increment_operand_loop
 core_component_body Proof.Core.increment_operand

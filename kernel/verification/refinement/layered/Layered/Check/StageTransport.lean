@@ -175,7 +175,94 @@ theorem stage2_transport {inp : parse.Input} {rows : U32 → Option env.Decl} {c
         (inductive.literal_has_occ ck3.en.env (Array.to_slice term.STRING_LITERAL_NAMES) (alloc.vec.Vec.deref nm) =
           Result.ok true → ¬ RawHasLit ⟨false, true⟩ rc)) ∧
     ∀ q ∈ pqs, ¬ RawHasLit gL q.2 := by
-  sorry
+  intro gL
+  have hxN := hxN1.trans hxN13
+  have hget : ∀ K ∈ knownTexts, nameGet ck3.en.env (toStr K) = nameGet inp.env (toStr K) := fun K _ => by
+    unfold nameGet; rw [hmap3]
+  have hempty := stageGate_empty hcls
+  -- the `Nat` slot changed only for a family displaying `Nat`
+  have hNatFam : ck3.en.known.nat ≠ ck1.en.known.nat →
+      ∃ n ∈ ds.map (·.name), arenaCell inp.env.names n.val = some (toStr "Nat") := fun hne => by
+    rcases hcls 0 (toStr "Nat") ck1.en.known.nat ck3.en.known.nat (by simp [knownTexts]) (by simp [knownOptions]) (by simp [knownOptions]) with
+      h | ⟨-, n, hn, -, hc⟩
+    · exact absurd h hne
+    · exact ⟨n, hn, hc⟩
+  have hres' : ∀ n ∈ ds.map (·.name), ∀ text, arenaCell inp.env.names n.val = some text →
+      text ∉ reservedCtorTexts := hres
+  have hnatCtors : ck3.en.known.nat ≠ ck1.en.known.nat →
+      ck3.en.known.nat_zero = none ∧ ck3.en.known.nat_succ = none := fun hne => by
+    obtain ⟨-, hz⟩ := hNat (hNatFam hne)
+    refine nat_ctor_slots_none hnt3 hslot3 fun z hz' => ?_
+    rw [hnames3] at hz'
+    have hzn : z ∉ ds.map (·.name) := fun hm => by
+      rcases hz' with h | h
+      · exact hres z hm _ h (by unfold reservedCtorTexts; exact List.mem_cons_self)
+      · exact hres z hm _ h (by unfold reservedCtorTexts; exact List.mem_cons_of_mem _ List.mem_cons_self)
+    rw [foldl_update_not_mem ds rows hzn]
+    exact hz z hz'
+  obtain ⟨hA31, hA13⟩ := stageGate_agrees (names := fun i => arenaCell inp.env.names i) hcls hres' hnatCtors
+  -- the first stage's world has no `Nat` for the `Nat` gate and no string schema for the string gate
+  have hnat1 : gL.nat = true → (engineWorld ck1.en).known.nat = none := hempty.1
+  have hstr1 : gL.str = true → ∀ e', ¬ (engineWorld ck1.en).StringTypeSchema e' := fun h =>
+    no_stringTypeSchema (hempty.2 h)
+  -- the former types hold no gated literal
+  have hformerLit : ∀ {g : LitGate}, (g.nat = true → gL.nat = true) → (g.str = true → gL.str = true) →
+      ∀ ind ∈ inds, ∀ raw, RawTermDenotes (termCell ck1.en.t.scope) ind.d.ty raw → ¬ RawHasLit g raw := by
+    intro g hgn hgs ind hind raw hraw hl
+    obtain ⟨τ, hτ⟩ := hformer ind hind
+    exact Replays.inferFull_noLit hτ (fun h => hnat1 (hgn h)) (fun h => hstr1 (hgs h))
+      (Layered.Nbe.RawTermDenotes.termHasLit hraw hl)
+  -- the entry's rows hold no gated literal
+  have hrowsLit : ∀ {g : LitGate}, (g.nat = true → gL.nat = true) → (g.str = true → gL.str = true) →
+      ∀ n d, rows n = some d → ∀ root ∈ declRoots d, ∀ raw,
+        RawTermDenotes (termCell inp.t.scope) root raw → ¬ RawHasLit g raw := by
+    intro g hgn hgs n d hd root hroot raw hraw
+    obtain ⟨prior, hprior⟩ := hE0.root_decodes hd hroot
+    have same := RawTermDenotes.functional hraw (hprior.mono hx0.cells)
+    subst raw
+    exact rows_lit_of_declsClosed hDC hE0.table (fun h => hgateU.1 (hgn h))
+      (fun h => hgateU.2 (hgs h)) n d hd root hroot prior hprior
+  have hrows3 : ∀ n d, (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) =>
+      Function.update r d.name (some d)) rows) n = some d → ∀ root ∈ declRoots d, ∀ raw,
+        RawTermDenotes (termCell ck3.en.t.scope) root raw → ¬ RawHasLit gL raw := by
+    intro n d hd root hroot raw hraw
+    rcases foldl_update_some (·.name) id ds rows hd with hd0 | ⟨x, hx, -, rfl⟩
+    · obtain ⟨raw0, hraw0⟩ := hEI.root_decodes hd0 hroot
+      rw [RawTermDenotes.functional hraw (hraw0.mono hxN.cells)]
+      exact hrowsLit id id n d hd0 root hroot raw0 hraw0
+    · obtain ⟨ind, hind, hroots⟩ := hfam d hx
+      rw [hroots, List.mem_singleton] at hroot
+      subst hroot
+      obtain ⟨raw1, hraw1, -⟩ := hcl ind hind
+      have hr1 := hraw1.mono hxN1.cells
+      rw [RawTermDenotes.functional hraw (hr1.mono hxN13.cells)]
+      exact hformerLit id id ind hind raw1 hr1
+  -- the constructor types
+  have htexts : ∀ K ∈ knownTexts, nameGet ck3.en.env (toStr K) = nameGet evU (toStr K) :=
+    fun K hK => (hget K hK).trans (hgetU K hK).symm
+  have hlitOcc := stageGate_literal (names := alloc.vec.Vec.deref names) hcls
+    (fun i text m ht hi => (hslot3 i text m ht hi).1) htexts hunU
+    (fun n hn => by rw [vec_deref_val]; exact hnames n hn)
+  refine ⟨families_not_known hslot1 hfresh, hA31, hA13,
+    litWorld_engine_of_rows hE3 hrows3,
+    fun c hc => uniform_gate_noLit (hU c hc) (hctcl c hc) hxU hlitOcc.1 hlitOcc.2,
+    fun c hc => uniform_lit_raw (hU c hc) (hctcl c hc) hxU htexts, fun q hq => ?_⟩
+  -- the first family's parameter types
+  cases hgn : gL.nat
+  · cases hgs : gL.str
+    · exact RawHasLit.off hgn hgs _
+    · intro hl
+      refine hpqs (fun ind hind => ?_) (fun n d hd root hroot => ?_) q hq
+        (RawHasLit.mono_gate (fun h => by rw [hgn] at h; cases h) (fun _ => rfl) _ hl)
+      · obtain ⟨raw, hraw, -⟩ := hcl ind hind
+        exact ⟨raw, hraw, hformerLit (g := strGate) (fun h => by cases h) (fun _ => hgs) ind hind raw
+          (hraw.mono hxN1.cells)⟩
+      · obtain ⟨raw, hraw⟩ := hEI.root_decodes hd hroot
+        exact ⟨raw, hraw, hrowsLit (g := strGate) (fun h => by cases h) (fun _ => hgs) n d hd root hroot raw hraw⟩
+  · have hne : ck3.en.known.nat ≠ ck1.en.known.nat := by
+      simpa [gL, stageGate] using hgn
+    rw [(hNat (hNatFam hne)).1] at hq
+    cases hq
 
 /-- Two cells displaying the same fixed spelling are the same name. -/
 theorem fixed_display_unique {ev : env.Environment} (hnt : NameTablesOK ev) {sp : Lean.Name}

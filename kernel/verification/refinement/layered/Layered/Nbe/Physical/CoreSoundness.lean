@@ -100,6 +100,7 @@ theorem core_body_step (W : World)
   nat_from_whnf := nat_from_whnf_step hc
   definition := definition_step hc
   unfold_body := unfold_body_step hc
+  native_operands := native_operands_step hc
   native_arithmetic := native_arithmetic_step hc
   increment_operand_loop := increment_operand_loop_step hc
   increment_operand := increment_operand_step hc

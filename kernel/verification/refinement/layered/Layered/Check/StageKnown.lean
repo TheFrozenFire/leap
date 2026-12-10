@@ -57,36 +57,6 @@ theorem known_classify {E1 E3 : parse.Input} {k1 k3 : nbe.Known} {rows rows3 : U
         cases Result.ok_injective ((hk1 i text none ht h1).symm.trans kept)
       · exact .inr ⟨rfl, key, new, rfl, hnt.2.2.2.2.2.1 text key lookup⟩
 
-/-- At an entry whose cache is clean, a known constant names a present row. -/
-theorem known_slot_present {inp : parse.Input} {rows : U32 → Option env.Decl}
-    (cache : CachedContextOK inp) (hr : EnvRows inp.env rows) (idle : inp.views.current = none)
-    (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash inp.views.local = Result.ok 0#usize)
-    (unpacked : inp.env.name_map.flat = none) :
-    ∀ (i : Nat) (text : Str) (m : U32), (knownTexts.map toStr)[i]? = some text →
-      (knownOptions inp.context.known)[i]? = some (some m) →
-      nameGet inp.env text = Result.ok (some m) ∧ (rows m).isSome := by
-  intro i text m htext hi
-  obtain ⟨K, hK, rfl⟩ : ∃ K, knownTexts[i]? = some K ∧ toStr K = text := by
-    simp only [List.getElem?_map, Option.map_eq_some_iff] at htext
-    exact htext
-  have hKm : K ∈ knownTexts := List.mem_of_getElem? hK
-  have hres := cache.1 i (toStr K) (some m) htext hi
-  obtain ⟨o, ho⟩ := nameGet_total unpacked (toStr K)
-  have hsp := spelling_idle_rows hr idle localLen ho
-  have hres' := cache.2.2.2 (toStr K) (known_spelling (List.mem_map_of_mem hKm)) _ hsp
-  rw [hres] at hres'
-  have hsome := Result.ok_injective hres'
-  cases o with
-  | none => simp at hsome
-  | some n =>
-    simp only [Option.bind_some] at hsome
-    by_cases hn : (rows n).isSome
-    · simp only [hn, ↓reduceIte, Option.some.injEq] at hsome
-      subst hsome
-      exact ⟨ho, hn⟩
-    · simp [hn] at hsome
-
 /-- A known constant that is empty at a clean entry names no spelled declaration of the environment the entry's
 rows extend. -/
 theorem unspelled_of_slot_none {E1 : parse.Input} {ev0 : env.Environment} {rows0 rows1 : U32 → Option env.Decl}
@@ -111,26 +81,13 @@ theorem unspelled_of_slot_none {E1 : parse.Input} {ev0 : env.Environment} {rows0
   have := Result.ok_injective hsp
   simp [hrow1] at this
 
-/-- At an entry whose cache is clean, each known constant is the spelling of its text. -/
-theorem known_spellings {inp : parse.Input} {rows : U32 → Option env.Decl}
-    (cache : CachedContextOK inp) (table : EnvRows inp.env rows) (unpacked : inp.env.name_map.flat = none) (route : SpellingRouteTotal inp) :
-    ∀ (i : Nat) (text : Str) (o : Option U32), (knownTexts.map toStr)[i]? = some text →
-      (knownOptions inp.context.known)[i]? = some o → parse.views.Input.spelling inp text = Result.ok o := by
-  intro i text o htext hi
-  have fixed := known_spelling (List.mem_of_getElem? htext)
-  obtain ⟨result, spelling⟩ := spelling_returns table (NameMapTotal.of_unpacked unpacked) route fixed
-  have resolved := cache.2.2.2 text fixed result spelling
-  rw [cache.1 i text o htext hi] at resolved
-  rw [← Result.ok_injective resolved] at spelling
-  exact spelling
-
 /-- The known constants a package capture records are the spellings of their texts at the input it hands on. -/
 theorem PackageCapture.spellings {entry : parse.Input} {checks : nbe.Store} (p : PackageCapture entry checks) (T : CacheTracked entry)
     {rows : U32 → Option env.Decl} (table : EnvRows entry.env rows) :
     ∀ (i : Nat) (text : Str) (o : Option U32), (knownTexts.map toStr)[i]? = some text →
       (knownOptions p.ctx.known)[i]? = some o → parse.views.Input.spelling entry text = Result.ok o := by
   intro i text o ht hi
-  have scope := p.spelling_agrees T.cached (NameMapTotal.of_unpacked T.flat) T.route table
+  have scope := p.spelling_agrees T.cached T.total T.route table
   rw [← scope text (known_spelling (List.mem_of_getElem? ht))]
   exact p.resolutions T.cached.1 i text o ht hi
 

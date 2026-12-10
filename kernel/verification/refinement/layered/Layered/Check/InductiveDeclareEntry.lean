@@ -312,7 +312,8 @@ theorem inductive_declare_entry_sound
             (∀ (j : Nat) (hj : j < decls.val.length), recnames.val[j]? = some (decls.val[j]'hj).name) ∧
             VerdictsFrom checks1 store input3.base_verdicts ∧
             IndexExtends input3.env.name_keys out4.env.name_keys ∧
-            out4 = { before3 with t := out4.t, env := out4.env }) ∧
+            out4 = { before3 with t := out4.t, env := out4.env, context := out4.context, generations := out4.generations } ∧
+            ContextProgress out4 before3) ∧
             (∃ (selfRec : inductive.Recursors) (Pv Mv Miv : List (U32 × RawTerm))
                 (Rs : List (inductive.Ctor × List RawTerm × List (U32 × RawTerm) × List RecDec))
                 (Is : List (List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm))),
@@ -531,7 +532,24 @@ theorem inductive_declare_entry_sound
                               WorldAgreesC W₁ g₁ K₁ L₁ ∧
                               ∃ st : DeclStreamStep ⟨W₀, g₀, K₀, L₀⟩ ⟨W₁, g₁, K₁, L₁⟩,
                                 Env.Prefix.ForallEnv (Metalean.StepOK Entry.SetSupported) st.stepPre))) := by
-  sorry
+  obtain ⟨inp1, inp2, hadd, hfinish, hregister, ht, he, houter, htransaction, hcontext,
+    hgenerations, hnative, hknown, hholder⟩ := inductive_declare_entry_ok hFresh h
+  obtain ⟨inds, ctors, header, input1, hcheck, -, -, -, -, heq, -⟩ :=
+    add_typed_block_ok nativeAuthorizedFrame hokI hlwI hinstI hEI hKI hntI hadd
+  have total1 : NameMapTotal input1.env := by rw [heq]; exact names
+  obtain ⟨knOut, hKOut⟩ := known_new_total (check_block_generated_name_map_total total1 hcheck) inp1.context
+  refine ⟨inp1, inp2, knOut, hadd, hfinish, hregister, ht, he, houter, htransaction, hcontext,
+    hgenerations, hnative, hknown, hholder, hKOut, ?_⟩
+  obtain ⟨inds, ctors, header, input1, store, recorded, after, checked, input3, recnames, out4,
+    decls, recursive, reflexive, nested, res, ils, checks1, i0, front, hflat⟩ :=
+    inductive_add_typed_metalean_sound hRA hbv authorizedMono hccr vf hokI hlwI hinstI hEI hKI cached hclosed
+      names route checks base hntI hcI hSafeBlock hadd hKOut hL₀ hL₀nd hL₀src
+  refine ⟨inds, ctors, header, input1, store, recorded, after, checked, input3, recnames, out4,
+    decls, recursive, reflexive, nested, res, ils, checks1, i0, front, ?_⟩
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, hout, -⟩ := front
+  rw [hout]
+  rw [hout] at hflat
+  exact hflat
 
 #print axioms inductive_declare_entry_ok
 #print axioms inductive_declare_entry_sound

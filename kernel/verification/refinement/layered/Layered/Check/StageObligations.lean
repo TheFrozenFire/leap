@@ -19,6 +19,27 @@ theorem known_new_nonlive {ev : env.Environment} {ctx : synthetic.Context} (hl :
     nbe.Known.new ev ctx = Result.ok ctx.known := by
   simp [nbe.Known.new, synthetic.known, hl]
 
+/-- Looking up the known constants succeeds when the name map answers every query. -/
+theorem known_new_total {ev : env.Environment} (h : NameMapTotal ev) (ctx : synthetic.Context) :
+    ∃ kn, nbe.Known.new ev ctx = Result.ok kn := by
+  classical
+  cases hl : ctx.live
+  · exact ⟨ctx.known, known_new_nonlive hl⟩
+  · have read (text : Str) :
+        synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call ev text =
+          Result.ok (Classical.choose (h text)) := by
+      unfold synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call
+        env.Environment.impl.name_map
+      have found := Classical.choose_spec (h text)
+      unfold nameGet at found
+      rw [bind_ok, found, bind_ok]
+      have copied (o : Option U32) :
+          core.option.OptionShared0T.copied core.marker.CopyU32 o = Result.ok o := by
+        cases o <;> rfl
+      exact copied _
+    simp only [nbe.Known.new, synthetic.known, hl, ite_eq_left, nbe.Known.resolved, read, bind_ok]
+    exact ⟨_, rfl⟩
+
 /-- Fixed spelling resolutions of a checker agree with the view it captured. -/
 def SpellingAgrees (inp : parse.Input) (ctx : synthetic.Context) : Prop :=
   ∀ text, SpellingText text → synthetic.resolve inp.env ctx text = parse.views.Input.spelling inp text
@@ -143,26 +164,6 @@ theorem PackageCapture.nativeOld {entry : parse.Input} {checks : nbe.Store} (p :
     rw [ht, he, hc]
     exact holder entry.context ((Result.ok_injective hk) ▸ cache.headsAt)
   exact valid.nativeOK_for
-
-/-- A fresh checker over a store whose key is the context's known constants keeps its verdict map. -/
-theorem checker_with_safety_store {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
-    {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ : Bool} {ck : check.Checker}
-    (h : check.Checker.with_safety t ev ctx s params unsafe_ = Result.ok ck) (hk : nbe.Known.new ev ctx = Result.ok s.verdict_known) :
-    ck.en.s.native = s.native ∧ ck.en.s.verdict_known = s.verdict_known := by
-  unfold check.Checker.with_safety at h
-  obtain ⟨store1, hs1, h⟩ := bind_eq_ok h
-  obtain ⟨en, hnew, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  obtain ⟨-, -, -, hkn, -, -, -, -, hvk, hkeep, -⟩ := engine_new_fields hnew
-  have hkk : en.known = s.verdict_known := Result.ok_injective (hkn.symm.trans hk)
-  have h1 : store1.verdict_known = s.verdict_known ∧ store1.native = s.native := by
-    unfold nbe.Store.new_local_context at hs1
-    simp only [lift, bind_ok] at hs1
-    obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
-    obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
-    cases Result.ok_injective hs1
-    exact ⟨rfl, rfl⟩
-  exact ⟨(hkeep (h1.1.trans hkk.symm)).trans h1.2, hvk.trans hkk⟩
 
 /-- A continuing checker over a store whose key is the context's known constants keeps its verdict map. -/
 theorem checker_continuing_store {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}

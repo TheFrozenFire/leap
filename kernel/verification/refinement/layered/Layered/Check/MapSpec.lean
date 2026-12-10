@@ -537,6 +537,33 @@ theorem map_entry_with_key (C : core.clone.Clone K) (CV : core.clone.Clone V)
             simp at hent
     · exact hover he
   · exact hover he
+private theorem updateValue_found_eq {K V : Type} {m : KernelModel.FiniteMap K V} {p : K × V}
+    (hmem : p ∈ m.entries) : KernelModel.updateValue m p.1 p.2 = m := by
+  have hsame : (KernelModel.updateValue m p.1 p.2).entries = m.entries := by
+    unfold KernelModel.updateValue
+    simp only
+    conv_rhs => rw [← List.map_id m.entries]
+    refine List.map_congr_left fun x hx => ?_
+    by_cases hx1 : x.1 = p.1
+    · simp only [hx1, ↓reduceIte, id]
+      have hu := m.unique
+      have : x = p := by
+        rw [List.nodup_iff_injective_get] at hu
+        obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hx
+        obtain ⟨j, hj, hpj⟩ := List.getElem_of_mem hmem
+        have hij : i = j := by
+          have := @hu ⟨i, by simpa using hi⟩ ⟨j, by simpa using hj⟩ (by simp [hx1, ← hpj])
+          simpa using congrArg Fin.val this
+        subst hij; exact hpj.symm ▸ rfl
+      rw [this]
+    · simp [hx1]
+  generalize KernelModel.updateValue m p.1 p.2 = U at hsame ⊢
+  obtain ⟨es, u⟩ := U
+  obtain ⟨es', u'⟩ := m
+  simp only at hsame
+  subst hsame
+  rfl
+
 /-- `Map::insert_if_absent` (`storage.rs`): when it inserts, the key was absent and a lookup returns the
 inserted value at the key and the earlier lookup elsewhere; when it does not, the map is unchanged and
 already holds the key. -/
@@ -778,6 +805,21 @@ theorem hashset_insert_mem {K S A Hs : Type} [DecidableEq K] (E : core.cmp.Eq K)
 
 /-- The name map's `contains_key` on a shared text (`record_new_name`, through the `Arc<str>` key
 instances) answers whether `nameGet`'s lookup of that text (through the `str` borrow) finds a name. -/
+private theorem arcStr_stableHash :
+    (alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash : storage.StableHash Str) =
+      Str.Insts.Leap_kernelStorageStableHash := by
+  unfold alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash Str.Insts.Leap_kernelStorageStableHash
+  congr 1
+  funext x
+  simp [alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash.stable_hash, lift, alloc.sync.Arc.deref]
+
+private theorem map_get_stableHash_congr {K V Q : Type} (H : core.hash.Hash K) (E : core.cmp.Eq K)
+    (S : storage.StableHash K) (H1 : core.hash.Hash Q) (E1 : core.cmp.Eq Q) {S1 S1' : storage.StableHash Q}
+    (B : core.borrow.Borrow K Q) (P : storage.PageRecord (K × V)) (m : storage.Map K V) (q : Q) (hS : S1 = S1') :
+    storage.Map.get H E S H1 E1 S1 B P m q = storage.Map.get H E S H1 E1 S1' B P m q := by
+  subst hS
+  rfl
+
 theorem name_map_contains_key {ev : env.Environment} {q : alloc.sync.Arc Str} {b : Bool}
     (h : storage.Map.contains_key (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
       (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
@@ -788,6 +830,16 @@ theorem name_map_contains_key {ev : env.Environment} {q : alloc.sync.Arc Str} {b
       (core.borrow.Borrow.Blanket (alloc.sync.Arc Str))
       PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref ev.name_map) q = Result.ok b) :
     ∃ o, nameGet ev q = Result.ok o ∧ b = o.isSome := by
-  sorry
+  unfold storage.Map.contains_key at h
+  obtain ⟨o, ho, h⟩ := bind_eq_ok h
+  refine ⟨o, ?_, ?_⟩
+  · unfold nameGet
+    exact (map_get_stableHash_congr (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+      (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+      alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash Str.Insts.CoreHashHash Str.Insts.CoreCmpEq
+      (core.borrow.BorrowArc Str) PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref ev.name_map) q
+      arcStr_stableHash.symm).trans ho
+  · cases Result.ok_injective h
+    cases o <;> rfl
 
 end Layered.Check
