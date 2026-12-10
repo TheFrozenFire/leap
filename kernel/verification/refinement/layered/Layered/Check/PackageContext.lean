@@ -90,7 +90,75 @@ private theorem refresh_context_loop_spellings (self : parse.Input) :
         synthetic.SPELLINGS.val[iter.count.val + k]? = some text) →
       parse.views.Input.refresh_context_loop iter self names = Result.ok names1 →
       SpellingNames self names1 := by
-  sorry
+  partial_induct parse.views.Input.refresh_context_loop
+  intro loop ih iter names names1 hSp hSum hIter h
+  dsimp only at h
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  unfold core.iter.adapters.enumerate.IteratorEnumerate.next at hnext
+  obtain ⟨⟨o0, it1⟩, hnext0, hnext⟩ := bind_eq_ok hnext
+  cases o0 with
+  | none =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+    cases Result.ok_injective h
+    have hrestNil : sliceRest iter.iter = [] := by
+      obtain ⟨h1, _⟩ := slice_next_rest hnext0
+      cases hsr : sliceRest iter.iter with
+      | nil => rfl
+      | cons _ _ => rw [hsr] at h1; cases h1
+    have hcount : iter.count.val = spellingSlotCount.val := by rw [hrestNil] at hSum; simpa using hSum
+    intro i text hti
+    have hilt : i < spellingSlotCount.val := by
+      have hlen : synthetic.SPELLINGS.val.length = spellingSlotCount.val := synthetic.SPELLINGS.property
+      by_contra hge
+      rw [List.getElem?_eq_none (by omega)] at hti; cases hti
+    exact hSp i text (by omega) hti
+  | some text =>
+    obtain ⟨c1, hc1, hnext⟩ := bind_eq_ok hnext
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+    have hrest : sliceRest iter.iter = text :: sliceRest it1 := by
+      obtain ⟨h1, h2⟩ := slice_next_rest hnext0
+      cases hsr : sliceRest iter.iter with
+      | nil => rw [hsr] at h1; cases h1
+      | cons hd tl =>
+        rw [hsr] at h1 h2; cases Option.some.inj h1; exact congrArg (text :: ·) h2.symm
+    have hc1Val : c1.val = iter.count.val + 1 := by
+      have ha := UScalar.add_equiv iter.count 1#usize
+      have h1 : (1#usize).val = 1 := rfl
+      rw [hc1] at ha; simp only [Result.match.ok] at ha; omega
+    obtain ⟨o1, ho1, h⟩ := bind_eq_ok h
+    obtain ⟨a, ha, h⟩ := bind_eq_ok h
+    have haVal : a.val = names.val.set iter.count.val o1 := by
+      unfold Array.update at ha
+      split at ha
+      · simp at ha
+      · cases Result.ok_injective ha; simp
+    have ht0 : synthetic.SPELLINGS.val[iter.count.val]? = some text := by
+      have := hIter 0 text (by rw [hrest]; rfl)
+      simpa using this
+    have hcntLt : iter.count.val < names.val.length := by
+      have hlen : names.val.length = spellingSlotCount.val := names.property
+      rw [hrest, List.length_cons] at hSum; omega
+    have hSpA : ∀ (i : Nat) (t : Str), i < c1.val →
+        synthetic.SPELLINGS.val[i]? = some t →
+        ∃ o, a.val[i]? = some o ∧ parse.views.Input.spelling self t = Result.ok o := by
+      intro i t hi hti
+      rw [haVal]
+      by_cases heq : i = iter.count.val
+      · subst heq
+        rw [List.getElem?_set_self hcntLt]
+        have hteq : t = text := Option.some.inj (hti.symm.trans ht0)
+        subst hteq
+        exact ⟨o1, rfl, ho1⟩
+      · rw [List.getElem?_set_ne (Ne.symm heq)]
+        exact hSp i t (by omega) hti
+    have hSum1 : c1.val + (sliceRest it1).length = spellingSlotCount.val := by
+      rw [hrest, List.length_cons] at hSum; omega
+    have hIter1 : ∀ k t, (sliceRest it1)[k]? = some t →
+        synthetic.SPELLINGS.val[c1.val + k]? = some t := by
+      intro k t hk
+      have := hIter (k + 1) t (by rw [hrest]; exact hk)
+      simpa [hc1Val, Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using this
+    exact ih _ a names1 hSpA hSum1 hIter1 h
 
 private theorem resolve_from_slots {inp : parse.Input} {ctx : synthetic.Context} (dead : ctx.live = false)
     (slots : SpellingNames inp ctx.names) {text : Str} (member : SpellingText text)
@@ -104,6 +172,69 @@ private theorem resolve_from_slots {inp : parse.Input} {ctx : synthetic.Context}
   simp [core.option.Option.and_then, synthetic.resolve.closure.Insts.CoreOpsFunctionFnOnceTupleUsizeOptionU32.call_once,
     Array.index_usize, read]
 
+private theorem cached_of_spelling_slots {inp : parse.Input}
+    (built : ContextBuilt inp) (slots : SpellingNames inp inp.context.names) : CachedContextOK inp := by
+  obtain ⟨created, bounded⟩ := built
+  have known := knownResolutions_of_context_new (ev := inp.env) created
+  have dead : inp.context.live = false := by
+    unfold synthetic.Context.new at created
+    obtain ⟨_, _, created⟩ := bind_eq_ok created
+    exact (congrArg synthetic.Context.live (Result.ok_injective created)).symm
+  exact ⟨known, dead, bounded, fun _ mem _ h => resolve_from_slots dead slots mem h⟩
+
+private theorem refresh_context_capture {inp out : parse.Input} {force : Bool}
+    (h : parse.views.Input.refresh_context inp force = Result.ok out) :
+    ∃ names, SpellingNames inp names ∧
+      ((force = false ∧ out = inp ∧ synthetic.Context.resolves_as inp.context names = Result.ok true) ∨
+       ∃ gen ctx, synthetic.Context.new gen names = Result.ok ctx ∧
+         out = { inp with context := alloc.sync.Arc.new ctx, generations := gen }) := by
+  unfold parse.views.Input.refresh_context at h
+  simp only [lift, bind_ok, alloc.sync.Arc.deref] at h
+  peel h as ⟨it, hit⟩
+  peel h as ⟨iter, hiter⟩
+  peel h as ⟨names, hloop⟩
+  have slots : SpellingNames inp names := by
+    cases Result.ok_injective hit
+    cases Result.ok_injective hiter
+    apply refresh_context_loop_spellings _ _ _ _ _ _ _ hloop
+    · simp
+    · simp [sliceRest, Array.to_slice]
+    · intro k text hread; simpa [sliceRest, Array.to_slice] using hread
+  refine ⟨names, slots, ?_⟩
+  cases force
+  · simp only [Bool.false_eq_true, ↓reduceIte] at h
+    peel h as ⟨same, hmatches⟩
+    cases same
+    · simp only [Bool.false_eq_true, ↓reduceIte] at h
+      peel h as ⟨gen, hgen⟩
+      peel h as ⟨ctx, hctx⟩
+      exact .inr ⟨gen, ctx, hctx, (Result.ok_injective h).symm⟩
+    · simp only [↓reduceIte] at h
+      exact .inl ⟨rfl, (Result.ok_injective h).symm, hmatches⟩
+  · simp only [↓reduceIte] at h
+    peel h as ⟨gen, hgen⟩
+    peel h as ⟨ctx, hctx⟩
+    exact .inr ⟨gen, ctx, hctx, (Result.ok_injective h).symm⟩
+
+private theorem fresh_cached {inp : parse.Input} {gen : U64} {ctx : synthetic.Context} {names}
+    (slots : SpellingNames inp names) (hc : synthetic.Context.new gen names = Result.ok ctx) :
+    let out := { inp with context := alloc.sync.Arc.new ctx, generations := gen }
+    ContextBuilt out ∧ CachedContextOK out := by
+  have fields : ctx.generation = gen ∧ ctx.names = names := by
+    unfold synthetic.Context.new at hc
+    obtain ⟨_, _, hc⟩ := bind_eq_ok hc
+    cases Result.ok_injective hc
+    exact ⟨rfl, rfl⟩
+  intro out
+  have built : ContextBuilt out := by
+    change synthetic.Context.new ctx.generation ctx.names = Result.ok ctx ∧ ctx.generation.val ≤ gen.val
+    rw [fields.1, fields.2]
+    exact ⟨hc, le_refl _⟩
+  refine ⟨built, cached_of_spelling_slots built ?_⟩
+  change SpellingNames out ctx.names
+  rw [fields.2]
+  exact slots
+
 /-- `refresh_context` (`parse/views.rs`) changes only the context and the generation counter, never
 lowers the counter, and leaves a built context whose cache is clean: it reuses the previous context when
 that resolves the current spellings, and builds a fresh one otherwise. -/
@@ -111,13 +242,22 @@ theorem refresh_context_cached {inp out : parse.Input} {force : Bool} (built : C
     (h : parse.views.Input.refresh_context inp force = Result.ok out) :
     out = { inp with context := out.context, generations := out.generations } ∧
       inp.generations.val ≤ out.generations.val ∧ ContextBuilt out ∧ CachedContextOK out := by
-  sorry
+  obtain ⟨shape, _, le, _⟩ := refresh_context_progress h
+  refine ⟨shape, le, ?_⟩
+  obtain ⟨names, slots, reused | fresh⟩ := refresh_context_capture h
+  · obtain ⟨_, rfl, hm⟩ := reused
+    exact ⟨built, cached_of_spelling_slots built (matching_names hm ▸ slots)⟩
+  · obtain ⟨gen, ctx, hc, rfl⟩ := fresh
+    exact fresh_cached slots hc
 
 /-- A forced refresh (`refresh_context(true)`) always builds a fresh context, which resolves the current spellings.
 Route: as the fresh branch of `refresh_context_cached`; with `force = true` the reuse branch is not taken. -/
 theorem refresh_context_forced_cached {inp out : parse.Input}
     (h : parse.views.Input.refresh_context inp true = Result.ok out) : CachedContextOK out := by
-  sorry
+  obtain ⟨names, slots, reused | fresh⟩ := refresh_context_capture h
+  · cases reused.1
+  · obtain ⟨gen, ctx, hc, rfl⟩ := fresh
+    exact (fresh_cached slots hc).2
 
 private theorem reserved_spelling {text : Str} (member : text ∈ reservedTexts) : SpellingText text := by
   simp only [reservedTexts, List.mem_cons, List.not_mem_nil, or_false] at member

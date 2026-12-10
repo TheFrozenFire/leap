@@ -2,6 +2,8 @@ import Layered.Stateful.Marks
 import Layered.Stateful.HostBridge
 import Layered.Check.QueryRead
 import Layered.Check.QueryRetry
+import Layered.Check.Instantiate
+import Layered.Check.PooledVerdicts
 
 /-!
 # Milestone 3 simulation blueprint: queries and inspections (`parse/query.rs`, `parse.rs`)
@@ -28,8 +30,8 @@ parameter denotations and closedness on the `Ok` path.
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel KernelModel
-open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels
-open Layered.Terms Layered.Check Layered.Sim
+open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels Leap.Refinement.Fixpoint
+open Layered.Terms Layered.Check Layered.Sim Layered.Stateful.HostBridge
 
 namespace Layered.Stateful
 
@@ -78,9 +80,259 @@ theorem query_store_setup {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : 
     StorePhysOK st s.t.scope s.env.names ∧
     HolderOK s.t s.env st.verdict_known st.native ∧
     KnownNamesIn known s.env.names := by
-  sorry
+  obtain ⟨_, _, phys, _, _, caches, _⟩ := hrep
+  obtain ⟨_, _, holder⟩ := query_store_verdicts caches.baseHolder
+    (fun st hm => (caches.pool st hm).holder) hknown hpool hst
+  refine ⟨storePhysOK_with_verdicts hst, holder, ?_⟩
+  have resolutions := knownResolutions_of_live_known hknown
+  have bound (n : U32) (hm : some n ∈ knownOptions known) : n.val < arenaLen s.env.names := by
+    obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hm
+    have bound : i < (knownTexts.map toStr).length := by
+      have := (List.getElem?_eq_some_iff.mp hi).1
+      simpa [knownOptions, knownTexts] using this
+    obtain ⟨txt, htxt⟩ : ∃ txt, (knownTexts.map toStr)[i]? = some txt :=
+      ⟨_, List.getElem?_eq_getElem bound⟩
+    have read := resolutions i txt (some n) htxt hi
+    rw [resolve_live_get _ _ _ (by simp [synthetic.Context.LIVE])] at read
+    obtain ⟨_, lookup, ret⟩ := bind_eq_ok read
+    cases Result.ok_injective ret
+    exact phys.core.keys.tables.1.some_lt (phys.core.keys.tables.2.2.2.2.2.1 _ _ lookup)
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
+    intro n h <;> exact bound n (by simp [knownOptions, h])
 
 /-! ### `open`, `check_levels`, `answer`, and the query retry loop (`query_loop0_loop0`) -/
+
+private theorem query_local_frame {rows : U32 → Option env.Decl} {ck ck' : check.Checker}
+    {ty out : U32} {value : Option U32}
+    (phys : EnginePhysOK rows ck.en) (hTy : ty.val < termLen ck.en.t.scope)
+    (hVal : ∀ v, value = some v → v.val < termLen ck.en.t.scope)
+    (run : check.Checker.local ck ty value none = .ok (out, ck')) :
+    EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ out.val < termLen ck'.en.t.scope := by
+  obtain ⟨after, hPrefix, _, bound⟩ := checker_local_terms_phys_frame phys.terms hTy hVal run
+  refine ⟨⟨after, ?_⟩, hPrefix, bound⟩
+  unfold check.Checker.local at run
+  peel run as ⟨pushed, hPush⟩
+  obtain ⟨id, en⟩ := pushed
+  unfold nbe.Engine.push_local at hPush
+  peel hPush as ⟨step, hStep⟩
+  peel hPush as ⟨step, hStep⟩
+  peel hPush as ⟨step, hStep⟩
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hPush)
+  peel run as ⟨node, hNode⟩
+  obtain ⟨v, t⟩ := node
+  have hNames := (terms_node_phys_frame (nd := .Free _) phys.terms.terms phys.names.tNames trivial hNode).2.1
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+  exact ⟨hNames, phys.names.storeNames, phys.names.envRows, phys.names.envNames, phys.names.keys,
+    phys.names.known, phys.names.ctxNames, phys.names.params, phys.names.failureNames⟩
+
+private theorem query_subst_frame {rows : U32 → Option env.Decl} {ck : check.Checker} {t : term.Terms}
+    {e out : U32} {locals : alloc.vec.Vec U32}
+    (phys : EnginePhysOK rows ck.en) (he : e.val < termLen ck.en.t.scope)
+    (hl : ∀ x ∈ locals.val, x.val < termLen ck.en.t.scope)
+    (run : term.Terms.subst_many ck.en.t e (alloc.vec.Vec.deref locals) = .ok (out, t)) :
+    EnginePhysOK rows { ck.en with t := t } ∧ TermsPrefix ck.en.t t ∧ out.val < termLen t.scope := by
+  obtain ⟨ht, hn, hpre, hbound⟩ := terms_subst_many_phys_frame phys.terms.terms phys.names.tNames he
+    (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using hl) run
+  exact ⟨⟨phys.terms.withTerms ht hpre, phys.names.withTerms hn⟩, hpre, hbound⟩
+
+private theorem query_prefix_bound {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
+    (hp : EnginePhysOK rows en) (hp' : EnginePhysOK rows en') (hx : TermsPrefix en.t en'.t)
+    {e : U32} (he : e.val < termLen en.t.scope) : e.val < termLen en'.t.scope :=
+  Nat.lt_of_lt_of_le he (termLen_le_of_prefix hp.terms.terms.store.terms.store hp'.terms.terms.store.terms.store hx)
+
+private theorem query_view_child_bound {L : verified_arena.Arena level_ast.Univ}
+    {sc : scope_backend.Storage} {e : U32} {node : expr_ast.Node}
+    (hok : TermStoreOK L sc) (he : e.val < termLen sc) (hc : termCell sc e.val = some node)
+    {child : U32} (hm : child ∈ nodeChildren node) : child.val < termLen sc := by
+  obtain ⟨_, raw⟩ := hok.decodes e he
+  obtain ⟨_, hchild⟩ := Layered.Check.RawTermDenotes.child_raw raw hc hm
+  obtain ⟨_, hit⟩ := rawTermDenotes_cell hchild
+  exact termCell_some_lt hok.store.packed hit
+
+set_option maxHeartbeats 1500000 in
+private theorem query_open_inner_frame {rows : U32 → Option env.Decl} (n q : Usize) :
+    ∀ (ck : check.Checker) (locals : alloc.vec.Vec U32) (e : U32) (i : Usize) out,
+      parse.query.open_loop0_loop0 ck n locals q e i = .ok out →
+      EnginePhysOK rows ck.en →
+      e.val < termLen ck.en.t.scope →
+      (∀ x ∈ locals.val, x.val < termLen ck.en.t.scope) →
+      match out with
+      | .inl (_, after) => EnginePhysOK rows after.en ∧ TermsPrefix ck.en.t after.en.t
+      | .inr (after, vars, body) =>
+        EnginePhysOK rows after.en ∧ TermsPrefix ck.en.t after.en.t ∧
+        vars.val.length = locals.val.length + (if q = 0#usize then n.val - i.val else 0) ∧
+        (∀ x ∈ vars.val, x.val < termLen after.en.t.scope) ∧ body.val < termLen after.en.t.scope := by
+  partial_induct parse.query.open_loop0_loop0
+  intro loop ih ck locals e i out h hp he hl
+  by_cases hlt : i < n
+  · simp only [hlt, ↓reduceIte, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift, bind_ok] at h
+    obtain ⟨view, hv, h⟩ := bind_eq_ok h
+    obtain ⟨step, hstep, h⟩ := bind_eq_ok h
+    have result :
+        match step with
+        | .inr (_, after) => after = ck
+        | .inl (after, vars, body) =>
+          EnginePhysOK rows after.en ∧ TermsPrefix ck.en.t after.en.t ∧
+          vars.val.length = locals.val.length + (if q = 0#usize then 1 else 0) ∧
+          (∀ x ∈ vars.val, x.val < termLen after.en.t.scope) ∧ body.val < termLen after.en.t.scope := by
+      have childBound {nd : expr_ast.Node} (hc : termCell ck.en.t.scope e.val = some nd)
+          {child : U32} (hm : child ∈ nodeChildren nd) : child.val < termLen ck.en.t.scope :=
+        query_view_child_bound hp.terms.terms.store.terms he hc hm
+      have viewOK := view_node_spec hv
+      have first {after : check.Checker} {vars : alloc.vec.Vec U32} {x body : U32}
+          (hq : q = 0#usize) (hp' : EnginePhysOK rows after.en)
+          (hx : TermsPrefix ck.en.t after.en.t) (hbody : body.val < termLen ck.en.t.scope)
+          (hNew : x.val < termLen after.en.t.scope) (hPush : alloc.vec.Vec.push locals x = .ok vars) :
+          EnginePhysOK rows after.en ∧ TermsPrefix ck.en.t after.en.t ∧
+          vars.val.length = locals.val.length + (if q = 0#usize then 1 else 0) ∧
+          (∀ x ∈ vars.val, x.val < termLen after.en.t.scope) ∧ body.val < termLen after.en.t.scope := by
+        refine ⟨hp', hx, by simp [Leap.Refinement.Models.vec_push_val hPush, hq], ?_, query_prefix_bound hp hp' hx hbody⟩
+        intro y hy
+        rw [Leap.Refinement.Models.vec_push_val hPush, List.mem_append, List.mem_singleton] at hy
+        exact hy.elim (fun h => query_prefix_bound hp hp' hx (hl y h)) (fun eq => eq ▸ hNew)
+      cases view
+      case Lam ty body =>
+        have ht := childBound viewOK (child := ty) (by simp [nodeChildren])
+        have hb := childBound viewOK (child := body) (by simp [nodeChildren])
+        by_cases hq : q = 0#usize
+        · simp only [hq, ↓reduceIte] at hstep
+          peel hstep as ⟨sub, hSub⟩
+          obtain ⟨ty', t⟩ := sub
+          peel hstep as ⟨loc, hLoc⟩
+          obtain ⟨x, after⟩ := loc
+          peel hstep as ⟨vars, hPush⟩
+          cases Result.ok_injective hstep
+          obtain ⟨hs, pre, bound⟩ := query_subst_frame hp ht hl hSub
+          obtain ⟨hAfter, pre', hNew⟩ := query_local_frame hs bound (by simp) hLoc
+          exact first hq hAfter (pre.trans pre') hb hNew hPush
+        · simp only [hq, ↓reduceIte, bind_ok, Aeneas.Std.uncurry_apply_pair] at hstep
+          cases Result.ok_injective hstep
+          exact ⟨hp, TermsPrefix.refl _, by simp [hq], hl, hb⟩
+      case Let ty value body =>
+        have ht := childBound viewOK (child := ty) (by simp [nodeChildren])
+        have hv := childBound viewOK (child := value) (by simp [nodeChildren])
+        have hb := childBound viewOK (child := body) (by simp [nodeChildren])
+        by_cases hq : q = 0#usize
+        · simp only [hq, ↓reduceIte] at hstep
+          peel hstep as ⟨subTy, hSubTy⟩
+          obtain ⟨ty', t⟩ := subTy
+          peel hstep as ⟨subVal, hSubVal⟩
+          obtain ⟨v', t'⟩ := subVal
+          peel hstep as ⟨loc, hLoc⟩
+          obtain ⟨x, after⟩ := loc
+          peel hstep as ⟨vars, hPush⟩
+          cases Result.ok_injective hstep
+          obtain ⟨p1, pre1, ht'⟩ := query_subst_frame hp ht hl hSubTy
+          obtain ⟨p2, pre2, hv'⟩ := query_subst_frame (ck := { ck with en := { ck.en with t := t } }) p1
+            (query_prefix_bound hp p1 pre1 hv)
+            (fun v hm => query_prefix_bound hp p1 pre1 (hl v hm)) hSubVal
+          obtain ⟨hAfter, pre3, hNew⟩ := query_local_frame p2 (query_prefix_bound p1 p2 pre2 ht')
+            (fun v h => Option.some.inj h ▸ hv') hLoc
+          exact first hq hAfter ((pre1.trans pre2).trans pre3) hb hNew hPush
+        · simp only [hq, ↓reduceIte, bind_ok, Aeneas.Std.uncurry_apply_pair] at hstep
+          cases Result.ok_injective hstep
+          exact ⟨hp, TermsPrefix.refl _, by simp [hq], hl, hb⟩
+      all_goals
+        iterate 6 peel hstep as ⟨discard, hDiscard⟩
+        cases Result.ok_injective hstep
+        rfl
+    cases step with
+    | inr err =>
+      obtain ⟨msg, after⟩ := err
+      change after = ck at result
+      subst after
+      cases Result.ok_injective h
+      exact ⟨hp, TermsPrefix.refl _⟩
+    | inl success =>
+      obtain ⟨after, vars, body⟩ := success
+      obtain ⟨hp', hx, hlen, hl', hb⟩ := result
+      have hi := Leap.Refinement.Models.usize_wrapping_succ_val i (show i.val < n.val from hlt) (by scalar_tac)
+      have recur := ih _ _ _ _ _ h hp' hb hl'
+      cases out with
+      | inl err => exact ⟨recur.1, hx.trans recur.2⟩
+      | inr success =>
+        obtain ⟨post, postVars, postBody⟩ := success
+        refine ⟨recur.1, hx.trans recur.2.1, ?_, recur.2.2.2⟩
+        rw [recur.2.2.1, hlen]
+        by_cases hq : q = 0#usize
+        · simp only [hq, ↓reduceIte, hi]
+          have hi_lt : i.val < n.val := hlt
+          omega
+        · simp [hq]
+  · simp only [hlt, ↓reduceIte] at h
+    cases Result.ok_injective h
+    have hge : n.val ≤ i.val := Nat.le_of_not_gt hlt
+    exact ⟨hp, TermsPrefix.refl _, by simp [Nat.sub_eq_zero_of_le hge], hl, he⟩
+
+
+private theorem query_open_outer_frame {rows : U32 → Option env.Decl} (n : Usize) :
+    ∀ (iter : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter U32)) (ck : check.Checker)
+      (locals bodies : alloc.vec.Vec U32) out,
+      parse.query.open_loop0 iter ck n locals bodies = .ok out →
+      EnginePhysOK rows ck.en →
+      (∀ e ∈ iter.iter.slice.val.drop iter.iter.i, e.val < termLen ck.en.t.scope) →
+      (∀ x ∈ locals.val, x.val < termLen ck.en.t.scope) →
+      (∀ x ∈ bodies.val, x.val < termLen ck.en.t.scope) →
+      EnginePhysOK rows out.2.en ∧ TermsPrefix ck.en.t out.2.en.t ∧
+      (∀ vars es, out.1 = .Ok (vars, es) →
+        vars.val.length = locals.val.length +
+          (if iter.count = 0#usize ∧ iter.iter.i < iter.iter.slice.val.length then n.val else 0) ∧
+        es.val.length = bodies.val.length + (iter.iter.slice.val.length - iter.iter.i) ∧
+        (∀ x ∈ vars.val, x.val < termLen out.2.en.t.scope) ∧
+        (∀ x ∈ es.val, x.val < termLen out.2.en.t.scope)) := by
+  partial_induct parse.query.open_loop0
+  intro loop ih iter ck locals bodies out h hp hes hl hb
+  peel h as ⟨step, hStep⟩
+  obtain ⟨head, next⟩ := step
+  rcases enumerate_next_cases' hStep with ⟨hend, rfl⟩ | ⟨hi, rfl, hslice, hindex, hcount⟩
+  · cases Result.ok_injective h
+    refine ⟨hp, TermsPrefix.refl _, ?_⟩
+    intro vars es heq
+    cases heq
+    have hn : ¬ iter.iter.i < iter.iter.slice.val.length := by omega
+    exact ⟨by simp [hn], by simp [Nat.sub_eq_zero_of_le hend], hl, hb⟩
+  · simp only [Aeneas.Std.uncurry_apply_pair] at h
+    peel h as ⟨opened, hop⟩
+    have hd := List.drop_eq_getElem_cons hi
+    have he := hes _ (by rw [hd]; exact List.mem_cons_self ..)
+    have frame := query_open_inner_frame n iter.count _ _ _ _ _ hop hp he hl
+    cases opened with
+    | inl err =>
+      obtain ⟨msg, after⟩ := err
+      cases Result.ok_injective h
+      exact ⟨frame.1, frame.2, fun _ _ heq => by cases heq⟩
+    | inr success =>
+      obtain ⟨after, vars, body⟩ := success
+      obtain ⟨hp', hx, hlen, hl', hbody⟩ := frame
+      peel h as ⟨sub, hSub⟩
+      obtain ⟨outBody, t⟩ := sub
+      obtain ⟨hp'', hx', hOutBody⟩ := query_subst_frame hp' hbody hl' hSub
+      peel h as ⟨bodies', hPush⟩
+      have hpre := hx.trans hx'
+      have hes' : ∀ e ∈ next.iter.slice.val.drop next.iter.i, e.val < termLen t.scope := by
+        intro e hm
+        rw [hslice, hindex] at hm
+        exact query_prefix_bound hp hp'' hpre (hes e (by rw [hd]; exact List.mem_cons_of_mem _ hm))
+      have hNewBodies : ∀ e ∈ bodies'.val, e.val < termLen t.scope := by
+        intro e hm
+        rw [Leap.Refinement.Models.vec_push_val hPush, List.mem_append, List.mem_singleton] at hm
+        exact hm.elim (fun h => query_prefix_bound hp hp'' hpre (hb e h)) (fun eq => eq ▸ hOutBody)
+      obtain ⟨hpOut, hxOut, hOut⟩ := ih _ _ _ _ _ h hp'' hes'
+        (fun x hx => query_prefix_bound hp' hp'' hx' (hl' x hx)) hNewBodies
+      refine ⟨hpOut, hpre.trans hxOut, fun xs es rr => ?_⟩
+      obtain ⟨hvars, hbs, hxVars, hxBodies⟩ := hOut xs es rr
+      have hNotZero : next.count ≠ 0#usize := by
+        intro eq
+        rw [eq] at hcount
+        have hZero : (0#usize : Usize).val = 0 := rfl
+        omega
+      refine ⟨?_, ?_, hxVars, hxBodies⟩
+      · rw [hvars, hlen]
+        have hZero : (0#usize : Usize).val = 0 := rfl
+        simp [hNotZero, hi, hZero]
+      · rw [hbs, Leap.Refinement.Models.vec_push_val hPush, hslice, hindex]
+        simp only [List.length_append, List.length_cons, List.length_nil, Nat.zero_add]
+        omega
 
 /-- `parse.query.open` opens `n` λ/let binders from `es` into `ck`, preserving `EnginePhysOK` and
 `TermsPrefix` on both `Ok` and `Err`, with all returned locals and bodies in range of `ck'.en.t`. On an empty `es`
@@ -97,7 +349,70 @@ theorem query_open_phys_frame {rows : U32 → Option env.Decl} {ck ck' : check.C
       locals.val.length = (if es.val.isEmpty then 0 else n.val) ∧ bodies.val.length = es.val.length ∧
       (∀ v ∈ locals.val, v.val < termLen ck'.en.t.scope) ∧
       (∀ b ∈ bodies.val, b.val < termLen ck'.en.t.scope)) := by
-  sorry
+  unfold parse.query.open at hcall
+  peel hcall as ⟨it, hit⟩
+  peel hcall as ⟨en, hen⟩
+  unfold core.slice.Slice.iter at hit
+  cases Result.ok_injective hit
+  unfold core.iter.traits.iterator.Iterator.enumerate.trait_default at hen
+  cases Result.ok_injective hen
+  have he := query_open_outer_frame n _ _ _ _ _ hcall hp (by simpa using hes) (by simp [alloc.vec.Vec.new])
+    (by simp [alloc.vec.Vec.new])
+  refine ⟨he.1, he.2.1, fun locals bodies eq => ?_⟩
+  obtain ⟨hl, hb, hvb, hbb⟩ := he.2.2 locals bodies eq
+  refine ⟨?_, ?_, hvb, hbb⟩
+  · cases eh : es.val <;> simpa [alloc.vec.Vec.new, eh] using hl
+  · simpa [alloc.vec.Vec.new] using hb
+
+private noncomputable def queryDecodeName (s : parse.Input) (n : U32) : Option Model.Name := by
+  classical
+  exact if h : ∃ nm, DenotesName s n nm then some (Classical.choose h) else none
+
+private theorem queryDecodeName_of {s : parse.Input} {n : U32} {nm : Model.Name}
+    (h : DenotesName s n nm) : queryDecodeName s n = some nm := by
+  classical
+  unfold queryDecodeName
+  split
+  · rename_i hex
+    exact congrArg some ((Classical.choose_spec hex).functional h)
+  · rename_i hn
+    exact (hn ⟨nm, h⟩).elim
+
+private theorem queryLevelTree {s : parse.Input} {en : nbe.Engine} (ht : en.t = s.t)
+    {l : U32} {u : Model.ULevel} (h : DenotesLevel s l u) :
+    PhysLevelTree (srcLevelsOfWorld (engineWorld en)) (queryDecodeName s) l u := by
+  have cell {p : U32} {raw : level_ast.Univ} (hc : arenaCell s.t.u.levels p.val = some raw) :
+      srcLevelsOfWorld (engineWorld en) p.val = some raw := by
+    rw [srcLevelsOfWorld_u32]
+    change arenaCell en.t.u.levels p.val = some raw
+    rwa [ht]
+  induction h with
+  | zero hc => exact .zero (cell hc)
+  | param hc hn => exact .param (cell hc) (queryDecodeName_of hn)
+  | succ hc _ ih => exact .succ (cell hc) ih
+  | max hc _ _ ih1 ih2 => exact .max (cell hc) ih1 ih2
+  | imax hc _ _ ih1 ih2 => exact .imax (cell hc) ih1 ih2
+
+private theorem queryTermTree {s : parse.Input} {en : nbe.Engine} (ht : en.t = s.t)
+    {e : U32} {tm : Model.Term} (h : DenotesTerm s e tm) :
+    PhysTermTree (nodesOfWorld (engineWorld en)) (srcLevelsOfWorld (engineWorld en)) (queryDecodeName s) e tm := by
+  have cell {p : U32} {raw : expr_ast.Node} (hc : termCell s.t.scope p.val = some raw) :
+      nodesOfWorld (engineWorld en) p.val = some raw := by
+    rw [nodesOfWorld_u32]
+    change termCell en.t.scope p.val = some raw
+    rwa [ht]
+  induction h with
+  | bound hc => exact .bound (cell hc)
+  | free hc => exact .free (cell hc)
+  | sort hc hl => exact .sort (cell hc) (queryLevelTree ht hl)
+  | const hc hn hls => exact .const (cell hc) (queryDecodeName_of hn) (hls.imp fun _ _ h => queryLevelTree ht h)
+  | app hc _ _ ih1 ih2 => exact .app (cell hc) ih1 ih2
+  | lam hc _ _ ih1 ih2 => exact .lam (cell hc) ih1 ih2
+  | pi hc _ _ ih1 ih2 => exact .pi (cell hc) ih1 ih2
+  | letE hc _ _ _ ih1 ih2 ih3 => exact .letE (cell hc) ih1 ih2 ih3
+  | proj hc hn _ ih => exact .proj (cell hc) (queryDecodeName_of hn) ih
+  | natLit hc => exact .natLit (cell hc)
+  | strLit hc => exact .strLit (cell hc)
 
 /-- `parse.query.check_levels` succeeds only when every universe parameter occurring in the denoted
 term `tm` of `root` belongs to the query's parameter list `ps`. Route: `Check.check_levels_sound`, whose
@@ -109,7 +424,8 @@ theorem query_check_levels_sound {s : parse.Input} {ck : check.Checker} {root : 
     (hroot : DenotesTerm s root tm)
     (hcall : parse.query.check_levels ck root = .ok (.Ok ())) :
     tm.LevelsIn ps := by
-  sorry
+  have scope := check_levels_sound (by rw [hckT]; exact htp.store) (by rw [hckT]; exact htp.levels) hcall
+  exact physTermTree_levelsIn (hps.imp fun _ _ h => queryDecodeName_of h) (queryTermTree hckT hroot) scope
 
 /-- `parse.query.answer` preserves `EnginePhysOK` and `TermsPrefix` on both `Ok` and `Err`, and
 returns an in-range expression handle on `.Ok (.Term res)`. -/
@@ -278,7 +594,10 @@ theorem get_decl_rep_sim {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : N
     (hcall : parse.Input.get_decl s n = .ok (.Ok raw)) :
     ∃ nm, DenotesName s n nm ∧
       ∃ row ∈ Model.allRows k.entries, DenotesRow s raw row ∧ row.name = nm := by
-  sorry
+  obtain ⟨_, _, _, rows, _⟩ := hrep
+  have hit := (env_get_rows rows.envRows n raw).mp hcall
+  obtain ⟨row, mem, den⟩ := rows.sound n raw hit
+  exact ⟨row.name, rows.envRows.names n raw hit ▸ den.name, row, mem, den, rfl⟩
 
 /-- `get_decl` on a failed input (`RepFailed`, co-signed Flag 2a-4): returns an installed row whose
 handle `n` denotes `nm`, denoting some `row : Model.Row` with `row.name = nm` that agrees with
@@ -289,7 +608,19 @@ theorem get_decl_failed_sim {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr 
     (hcall : parse.Input.get_decl s n = .ok (.Ok raw)) :
     ∃ nm row, DenotesName s n nm ∧ DenotesRow s raw row ∧ row.name = nm ∧
       ∀ r ∈ Model.allRows k.entries, r.name = nm → DenotesRow s raw r := by
-  sorry
+  obtain ⟨_, _, phys, rows, _⟩ := hfail
+  have hit := (env_get_rows phys.envRows n raw).mp hcall
+  obtain ⟨row, den⟩ := denotesRow_total_of_wf phys hit
+  have dn : DenotesName s n row.name := phys.envRows.names n raw hit ▸ den.name
+  refine ⟨row.name, row, dn, den, rfl, ?_⟩
+  intro r mem ename
+  obtain ⟨handle, other, hother, dr⟩ := rows r mem
+  have dh : DenotesName s handle row.name := by
+    rw [← ename, ← phys.envRows.names handle other hother]
+    exact dr.name
+  rw [DenotesName.inj phys.keys dh dn, hit] at hother
+  rw [Option.some.inj hother]
+  exact dr
 
 /-- `name_key` returns the exact cell in `s.env.name_keys` at `n` (forcing `n` in-range). -/
 theorem name_key_phys_sim {s : parse.Input} {rows : U32 → Option env.Decl}
@@ -297,7 +628,11 @@ theorem name_key_phys_sim {s : parse.Input} {rows : U32 → Option env.Decl}
     (hp : RepPhysFailed s rows)
     (hcall : parse.Input.name_key s n = .ok nk) :
     arenaCell s.env.name_keys n.val = some nk ∧ n.val < arenaLen s.env.name_keys := by
-  sorry
+  unfold parse.Input.name_key env.Environment.name_key at hcall
+  simp only [lift, bind_ok] at hcall
+  have hcell := arenaCell_of_index (α := env.NameKey) hcall
+  rw [Layered.Terms.cast_usize_val] at hcell
+  exact ⟨hcell, hp.keys.tables.2.1.some_lt hcell⟩
 
 /-- `get_level` returns the exact cell in `s.t.u.levels` at `l`. -/
 theorem get_level_phys_sim {s : parse.Input} {rows : U32 → Option env.Decl}
@@ -305,7 +640,90 @@ theorem get_level_phys_sim {s : parse.Input} {rows : U32 → Option env.Decl}
     (hp : RepPhysFailed s rows)
     (hcall : parse.Input.get_level s l = .ok u) :
     arenaCell s.t.u.levels l.val = some u ∧ UnivNamesIn (arenaLen s.env.names) u := by
-  sorry
+  unfold parse.Input.get_level at hcall
+  simp only [lift, bind_ok] at hcall
+  have hcell := arenaCell_of_index (α := level_ast.Univ) hcall
+  rw [Layered.Terms.cast_usize_val] at hcell
+  exact ⟨hcell, hp.termNames.levels _ _ hcell⟩
+
+private theorem getElem?_of_index_usize {α : Type} {n : Usize} {a : Array α n} {i : Usize} {x : α}
+    (h : a.index_usize i = Result.ok x) : a.val[i.val]? = some x := by
+  unfold Array.index_usize at h
+  split at h
+  · exact (vis_not_ok h).elim
+  · rename_i y hy
+    cases Result.ok_injective h
+    simpa using hy
+
+private theorem query_unpack_cell {sc : scope_backend.Storage} {e : U32}
+    {n : expr_ast.Node} {L : verified_arena.Arena level_ast.Univ} (hw : TermStoreOK L sc) (h : scope_backend.Storage.unpack sc e = Result.ok n) : termCell sc e.val = some n := by
+  unfold scope_backend.Storage.unpack at h
+  simp only [lift, bind_ok] at h
+  obtain ⟨p, hp, h⟩ := bind_eq_ok h
+  have hcell : arenaCell sc.packed e.val = some p := by
+    have := arenaCell_of_index (α := scope_backend.PackedNode) hp
+    rwa [Layered.Terms.cast_usize_val] at this
+  obtain ⟨raw, hraw⟩ := hw.decodes e (hw.store.packed.some_lt hcell)
+  obtain ⟨nd, hnd⟩ := rawTermDenotes_cell hraw
+  rw [termCell_eq, hcell, Option.bind_some] at hnd ⊢
+  unfold packedTerm at hnd ⊢
+  unfold scope_backend.Storage.unpack_packed scope_backend.PackedNode.decode_view at h
+  cases hk : p.kind <;> simp only [hk, bind_ok] at h hnd ⊢
+  case Bound | Free | «Sort» | App | Lam | Pi => cases Result.ok_injective h; rfl
+  case Const =>
+    obtain ⟨us, hus, h⟩ := bind_eq_ok h
+    obtain ⟨levels, hl, _⟩ := Option.bind_eq_some_iff.mp hnd
+    have hl' := const_universe_args_spec hw.store.level_args hw.store.levelArgsBound hl hus
+    rw [hl, ← hl']
+    simp only [smallvec.SmallVec.into_vec, bind_ok] at h
+    unfold expr_ast.universe_args.UniverseArgs.new at h
+    simp only [alloc.vec.Vec.is_empty, bind_ok, lift] at h
+    unfold universeArgsOfList
+    by_cases he : us.data.val = []
+    · simp only [he, List.isEmpty_nil, ↓reduceIte, bind_ok] at h ⊢
+      cases Result.ok_injective h
+      simp
+    · have hne : us.data.val.isEmpty = false := by simpa using he
+      simp only [hne, Bool.false_eq_true, ↓reduceIte, bind_ok] at h
+      cases Result.ok_injective h
+      simp only [Option.bind_eq_bind, Option.bind_some, he, ↓reduceIte, dite_eq_left (alloc.vec.Vec.property us.data)]
+      congr
+      exact Slice.ext _ _ (by rw [Slice.from_val]; rfl)
+  case Let | Proj =>
+    obtain ⟨nv, hnv, h⟩ := bind_eq_ok h
+    obtain ⟨a, ha, hnv⟩ := bind_eq_ok hnv
+    obtain ⟨v, hv, hnv⟩ := bind_eq_ok hnv
+    obtain ⟨b, hb, hnv⟩ := bind_eq_ok hnv
+    cases Result.ok_injective hnv
+    dsimp only at h
+    cases Result.ok_injective h
+    unfold scope_backend.Storage.unpack_packed.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once at ha
+    simp only [lift, bind_ok] at ha
+    have hx := arenaCell_of_index (a := sc.extra) ha
+    rw [Layered.Terms.cast_usize_val] at hx
+    have h0 := getElem?_of_index_usize hv
+    have h1 := getElem?_of_index_usize hb
+    have hz0 : (0#usize).val = 0 := rfl
+    have hz1 : (1#usize).val = 1 := rfl
+    rw [hz0] at h0
+    rw [hz1] at h1
+    simp only [hx, Option.bind_eq_bind, Option.bind_some, h0, h1]
+  case Nat =>
+    simp only [lift, bind_ok] at h
+    obtain ⟨a, ha, h⟩ := bind_eq_ok h
+    simp only [alloc.sync.Arc.clone] at h
+    cases Result.ok_injective h
+    have hx := arenaCell_of_index (a := sc.nats) ha
+    rw [Layered.Terms.cast_usize_val] at hx
+    simp [hx]
+  case Str =>
+    simp only [lift, bind_ok] at h
+    obtain ⟨a, ha, h⟩ := bind_eq_ok h
+    simp only [alloc.sync.Arc.clone] at h
+    cases Result.ok_injective h
+    have hx := arenaCell_of_index (a := sc.strs) ha
+    rw [Layered.Terms.cast_usize_val] at hx
+    simp [hx]
 
 /-- `get_node` returns the node `s.t.scope` decodes at `e`. -/
 theorem get_node_phys_sim {s : parse.Input} {rows : U32 → Option env.Decl}
@@ -313,6 +731,8 @@ theorem get_node_phys_sim {s : parse.Input} {rows : U32 → Option env.Decl}
     (hp : RepPhysFailed s rows)
     (hcall : parse.Input.get_node s e = .ok nd) :
     termCell s.t.scope e.val = some nd ∧ NodeNamesIn (arenaLen s.env.names) nd := by
-  sorry
+  simp only [parse.Input.get_node, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at hcall
+  have hc := query_unpack_cell hp.terms.store.terms hcall
+  exact ⟨hc, hp.termNames.nodes _ _ hc⟩
 
 end Layered.Stateful
