@@ -27,19 +27,22 @@ theorem authorizedMono : AuthorizedMono := by
 #print axioms authorizedMono
 
 /-- Native authorization reads the environment only through its declarations and name tables. -/
-theorem nativeMatch_env_congr {t : term.Terms} {ev ev' : env.Environment} {ctx : synthetic.Context} {n : U32}
-    (hd : ev'.decls = ev.decls) (hn : ev'.names = ev.names) (hm : ev'.name_map = ev.name_map)
+theorem nativeMatch_env_congr {t : term.Terms} {ev ev' : env.Environment}
+    {ctx : synthetic.Context} {n : U32}
+    (hd : ∀ m, lookupDeclInMap ev'.decls m = lookupDeclInMap ev.decls m)
+    (hn : ev'.names = ev.names) (hm : ev'.name_map = ev.name_map)
     (hk : ev'.name_keys = ev.name_keys) : NativeMatch t ev' ctx n ↔ NativeMatch t ev ctx n := by
-  have hget : ∀ q, nameGet ev' q = nameGet ev q := fun q => by unfold nameGet; rw [hm]
-  have hK : IndexExtends ev.name_keys ev'.name_keys := by rw [hk]; exact IndexExtends.refl _
-  have hK' : IndexExtends ev'.name_keys ev.name_keys := by rw [hk]; exact IndexExtends.refl _
-  have hM : IndexExtends ev.names ev'.names := by rw [hn]; exact IndexExtends.refl _
-  have hM' : IndexExtends ev'.names ev.names := by rw [hn]; exact IndexExtends.refl _
+  have hresolve (text : Str) : synthetic.resolve ev' ctx text = synthetic.resolve ev ctx text := by
+    unfold synthetic.resolve env.Environment.impl.name_map
+    rw [hm]
   constructor
-  · exact NativeMatch.mono (TermArenasExtend.refl _) (ArenaExtends.refl _) hK' hM'
-      (fun text m h => (resolve_congr hget ctx text).symm.trans h) (fun m d h => by rw [← hd]; exact h)
-  · exact NativeMatch.mono (TermArenasExtend.refl _) (ArenaExtends.refl _) hK hM
-      (fun text m h => (resolve_congr hget ctx text).trans h) (fun m d h => by rw [hd]; exact h)
+  · exact NativeMatch.mono (.refl _) (.refl _) (by rw [hk]; exact .refl _)
+      (by rw [hn]; exact .refl _) (fun text _ h => hresolve text ▸ h)
+      (fun m _ h => hd m ▸ h)
+  · exact NativeMatch.mono (.refl _) (.refl _) (by rw [hk]; exact .refl _)
+      (by rw [hn]; exact .refl _) (fun text _ h => (hresolve text).symm ▸ h)
+      (fun m _ h => (hd m).symm ▸ h)
+
 theorem authorizedEnvCongr : AuthorizedEnvCongr := fun _ _ _ _ _ hd _ hn hm hk _ => nativeMatch_env_congr hd hn hm hk
 
 #print axioms authorizedEnvCongr

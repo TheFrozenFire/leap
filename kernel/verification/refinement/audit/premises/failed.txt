@@ -1,4 +1,3 @@
-Layered.Check.ExportAdmission
 Layered.Check.FlushIdle
 Layered.Check.FlushPhys
 Layered.Check.GenerateInnerFrame
@@ -7,7 +6,6 @@ Layered.Check.ModuleDirectory
 Layered.Check.ModuleOwnerJournal
 Layered.Check.ModulePacked
 Layered.Check.ModuleTermWrites
-Layered.Check.NdjsonFastLine
 Layered.Check.PoolGrowth
 Layered.Check.WorkerSignatureFrame
 Layered.Session.BlockCheck

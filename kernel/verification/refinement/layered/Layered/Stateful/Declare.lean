@@ -1026,7 +1026,7 @@ private theorem install_context_frame {s s' : parse.Input} {rows : U32 → Optio
   have localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
       U32.Insts.Leap_kernelStorageStableHash s.views.local = Result.ok 0#usize := views.localMap.1
   have track := CacheTrack.start cache (SpellingRouteTotal.idle views.current localLen)
-    phys.unpacked.2.2.2.2.2.2.2.2.2.2.2.1 phys.envRows phys.keys.tables
+    (NameMapTotal.of_unpacked phys.unpacked.2.2.2.2.2.2.2.2.2.2.2.1) phys.envRows phys.keys.tables
   have arcCall : parse.Input.insert_decl_arc s (alloc.sync.Arc.new d) = .ok (.Ok (), s') := by
     unfold parse.Input.insert_decl at call
     simpa only [lift, bind_ok] using call

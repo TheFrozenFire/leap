@@ -550,7 +550,19 @@ theorem add_typed_block_ok {ctx : synthetic.Context} (hF : NativeAuthorizedFrame
       EnvOK input1.t input1.env ctx rows ∧
       nbe.Known.new input1.env ctx = Result.ok kn ∧
       NameTablesOK input1.env := by
-  sorry
+  obtain ⟨inds, -, ctorsO, header, input1, hindsB, hctorsB, hbh, -, hcb, -, -, -⟩ := add_typed_ok h
+  obtain ⟨hnames, i0, hi0, hnp, -, hpl, hinp1⟩ := block_header_ok hbh
+  obtain ⟨hsc, hok1, hlw1, hinst1, hxL⟩ := (terms_param_levels_steps hpl).ok hokI hlwI hinstI
+  have hxN : TermArenasExtend input.t.scope input1.t.scope := by rw [hsc]; exact TermArenasExtend.refl _
+  have hev : input1.env = input.env := by rw [hinp1]
+  have hck : input1.package_verdicts = input.package_verdicts := by rw [hinp1]
+  have hE1 : EnvOK input1.t input.env ctx rows := hEI.grow hxN hlwI.mem hlw1.mem hxL
+  refine ⟨inds, ctorsO, header, input1, hcb, hindsB, hctorsB, by simpa [vec_deref_val] using hnames, ?_, hinp1, hxN, hxL, hok1,
+    hlw1, hinst1, by rw [hev]; exact hE1, by rw [hev]; exact hKI,
+    by rw [hev]; exact hntI⟩
+  obtain ⟨tyb, -, -, hp0, -⟩ := hindsB i0 (List.mem_of_getElem? (by simpa [vec_deref_val] using hi0))
+  rw [hnp, hp0]
+  exact block.params.hBounds
 
 #print axioms add_typed_block_ok
 #print axioms collect_map_slice

@@ -3,7 +3,6 @@ import Layered.Stateful.EnginePhysInduction
 import Layered.Stateful.EngineKeyFrame
 import Layered.Check.Unwind
 import Layered.Stateful.ErrorImport
-import Layered.Stateful.EnginePhysInduction
 import Layered.Nbe.Physical.EngineTermsFrame
 import Layered.Check.VerdictProvenance
 import Layered.Check.VerifierFrameTheorem
@@ -29,7 +28,7 @@ and subsequent groups' `Nested::new_template` (`param_locals`) still execute und
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel KernelModel
-open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels
+open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels Leap.Refinement.Fixpoint
 open Layered.Terms Layered.Check
 
 namespace Layered.Stateful
@@ -213,7 +212,12 @@ unfold both structures and `NamesKey.of`; the fields match one for one (`tNames`
 `NamesKeyOK`'s). -/
 theorem engineNamesOK_iff {rows : U32 → Option env.Decl} {en : nbe.Engine} :
     EngineNamesOK rows en ↔ NamesKeyOK rows en.t (NamesKey.of en) ∧ EngineNamesCore (NamesKey.of en) en := by
-  sorry
+  constructor
+  · intro hn
+    exact ⟨⟨hn.tNames, hn.envRows, hn.envNames, hn.keys, hn.known, hn.ctxNames, hn.params⟩,
+      rfl, rfl, rfl, rfl, hn.storeNames, hn.failureNames⟩
+  · rintro ⟨hk, _, _, _, _, hs, hf⟩
+    exact ⟨hk.terms, hs, hk.envRows, hk.envNames, hk.keys, hk.known, hk.context, hk.params, hf⟩
 
 /-! ### The fixed parts across a run
 
@@ -453,31 +457,6 @@ theorem engine_instantiate_names_frame {rows : U32 → Option env.Decl} {en en' 
     (hp : EngineTermsPhysOK en) (hk : NamesKeyOK rows en.t (NamesKey.of en))
     (hn : EngineNamesCore (NamesKey.of en) en)
     (h : nbe.Engine.instantiate en f x = .ok (r, en')) : EngineNamesCore (NamesKey.of en) en' := by
-  sorry
-
-/-- The name frame of `Engine.sort_level`. -/
-theorem engine_sort_level_names_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
-    {v : nbe.V} {r : core.result.Result U32 nbe.Fail}
-    (hp : EngineTermsPhysOK en) (hk : NamesKeyOK rows en.t (NamesKey.of en))
-    (hn : EngineNamesCore (NamesKey.of en) en)
-    (h : nbe.Engine.sort_level en v = .ok (r, en')) : EngineNamesCore (NamesKey.of en) en' := by
-  sorry
-
-/-- The name frame of `Engine.check_value`. -/
-theorem engine_check_value_names_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
-    {val ty : U32} {r : core.result.Result Bool nbe.Fail}
-    (hp : EngineTermsPhysOK en) (hk : NamesKeyOK rows en.t (NamesKey.of en))
-    (hn : EngineNamesCore (NamesKey.of en) en)
-    (hval : val.val < termLen en.t.scope) (hty : ty.val < termLen en.t.scope)
-    (h : nbe.Engine.check_value en val ty = .ok (r, en')) : EngineNamesCore (NamesKey.of en) en' := by
-  sorry
-
-/-- The name frame of `Engine.check_telescope`. -/
-theorem engine_check_telescope_names_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
-    {ty : U32} {r : core.result.Result U32 nbe.Fail}
-    (hp : EngineTermsPhysOK en) (hk : NamesKeyOK rows en.t (NamesKey.of en))
-    (hn : EngineNamesCore (NamesKey.of en) en) (hty : ty.val < termLen en.t.scope)
-    (h : nbe.Engine.check_telescope en ty = .ok (r, en')) : EngineNamesCore (NamesKey.of en) en' := by
   sorry
 
 /-! ### Replacing the engine's terms by a prefix extension -/
@@ -943,6 +922,515 @@ theorem quote_terms_phys_frame {en en' : nbe.Engine} {v : nbe.V}
 
 end QuoteTerms
 
+private theorem EnginePhysOK.ofFixedTerms {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
+    (hp : EnginePhysOK rows en) (ht : EngineTermsPhysOK en' ∧ en'.t = en.t)
+    (keep : NamesKeyOK rows en.t (NamesKey.of en) → EngineNamesCore (NamesKey.of en) en →
+      EngineNamesCore (NamesKey.of en) en') : EnginePhysOK rows en' ∧ en'.t = en.t := by
+  obtain ⟨hKey, hNames⟩ := engineNamesOK_iff.mp hp.names
+  have kept := keep hKey hNames
+  have keyEq : NamesKey.of en' = NamesKey.of en := by
+    obtain ⟨env, known, ctx, params, _, _⟩ := kept
+    change en'.env = en.env at env
+    change en'.known = en.known at known
+    change en'.context = en.context at ctx
+    change en'.params = en.params at params
+    simp only [NamesKey.of, env, known, ctx, params]
+  exact ⟨⟨ht.1, engineNamesOK_iff.mpr ⟨by rw [ht.2, keyEq]; exact hKey,
+    by rw [keyEq]; exact kept⟩⟩, ht.2⟩
+
+private def ValNamesIn (N : Nat) : nbe.Val → Prop
+  | .Neutral (.Const n _ _) _ | .Neutral (.Proj n _ _) _ => n.val < N
+  | _ => True
+
+private theorem StoreNamesOK.pushVal {s : nbe.Store}
+    {names : verified_arena.Arena (alloc.sync.Arc Str)} {slot : nbe.Slot}
+    {vals : alloc.vec.Vec nbe.Slot} (hs : StoreNamesOK s names)
+    (hval : ValNamesIn (arenaLen names) slot.val) (h : alloc.vec.Vec.push s.vals slot = .ok vals) :
+    StoreNamesOK { s with vals } names := by
+  refine ⟨hs.lvlNames, fun i v hv => ?_⟩
+  change vals.val[i]? = some v at hv
+  rw [vec_push_val_phys h] at hv
+  by_cases hlt : i < s.vals.val.length
+  · rw [List.getElem?_append_left hlt] at hv
+    exact hs.valNames i v hv
+  · rw [List.getElem?_append_right (Nat.le_of_not_lt hlt)] at hv
+    have hlen := (List.getElem?_eq_some_iff.mp hv).1
+    have hzero : i - s.vals.val.length = 0 := by simpa using hlen
+    simp only [hzero, List.getElem?_cons_zero, Option.some.injEq] at hv
+    subst v
+    exact hval
+
+private theorem StoreNamesOK.updateVal {s : nbe.Store}
+    {names : verified_arena.Arena (alloc.sync.Arc Str)} {i : Usize}
+    {x y : nbe.Slot} {back : nbe.Slot → alloc.vec.Vec nbe.Slot} (hs : StoreNamesOK s names)
+    (h : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice nbe.Slot) s.vals i = .ok (x, back))
+    (hy : y.val = x.val) : StoreNamesOK { s with vals := back y } names := by
+  obtain ⟨read, write⟩ := Layered.Nbe.vec_index_mut_val h
+  refine ⟨hs.lvlNames, fun j slot hj => ?_⟩
+  change (back y).val[j]? = some slot at hj
+  rw [write] at hj
+  by_cases hij : i.val = j
+  · subst j
+    have hlt := (List.getElem?_eq_some_iff.mp read).1
+    simp only [List.getElem?_set, hlt, ite_true, Option.some.injEq] at hj
+    subst slot
+    change ValNamesIn (arenaLen names) y.val
+    rw [hy]
+    exact hs.valNames _ x read
+  · simp only [List.getElem?_set, hij, ite_false] at hj
+    exact hs.valNames j slot hj
+
+private theorem EngineNamesOK.withStore {rows : U32 → Option env.Decl} {en : nbe.Engine}
+    (hp : EngineNamesOK rows en) {s : nbe.Store} (hs : StoreNamesOK s en.env.names) :
+    EngineNamesOK rows { en with s } :=
+  ⟨hp.tNames, hs, hp.envRows, hp.envNames, hp.keys, hp.known, hp.ctxNames, hp.params, hp.failureNames⟩
+
+private theorem EngineNamesOK.withFailure {rows : U32 → Option env.Decl} {en : nbe.Engine}
+    (hp : EngineNamesOK rows en) {pending : Option nbe.Failure}
+    (hf : ∀ f, pending = some f → FailureNamesOK f en.env.names) :
+    EngineNamesOK rows { en with failure := pending } :=
+  ⟨hp.tNames, hp.storeNames, hp.envRows, hp.envNames, hp.keys, hp.known, hp.ctxNames, hp.params, hf⟩
+
+private theorem EnginePhysOK.withDepth {rows : U32 → Option env.Decl} {en : nbe.Engine}
+    (hp : EnginePhysOK rows en) (depth : U32) : EnginePhysOK rows { en with depth } :=
+  ⟨hp.terms.withDepth _, ⟨hp.names.tNames, hp.names.storeNames, hp.names.envRows, hp.names.envNames,
+    hp.names.keys, hp.names.known, hp.names.ctxNames, hp.names.params, hp.names.failureNames⟩⟩
+
+private theorem EnginePhysOK.withBinderDepth {rows : U32 → Option env.Decl} {en : nbe.Engine}
+    (hp : EnginePhysOK rows en) (d : U32) : EnginePhysOK rows { en with d } :=
+  ⟨hp.terms.withBinderDepth _, ⟨hp.names.tNames, hp.names.storeNames, hp.names.envRows, hp.names.envNames,
+    hp.names.keys, hp.names.known, hp.names.ctxNames, hp.names.params, hp.names.failureNames⟩⟩
+
+private theorem failStrNames {rows : U32 → Option env.Decl} {en out : nbe.Engine}
+    {msg : Str} {f : nbe.Fail} (hp : EngineNamesOK rows en)
+    (h : nbe.Engine.fail_str en msg = .ok (f, out)) : EngineNamesOK rows out := by
+  unfold nbe.Engine.fail_str at h
+  obtain ⟨pending, hpending, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  change nbe.Failure.Insts.CoreConvertFromShared0Str.from msg = .ok pending at hpending
+  unfold nbe.Failure.Insts.CoreConvertFromShared0Str.from at hpending
+  obtain ⟨_, -, hpending⟩ := bind_eq_ok hpending
+  cases Result.ok_injective hpending
+  exact hp.withFailure (fun _ hf => by cases Option.some.inj hf; trivial)
+
+private theorem depthFailureNames {rows : U32 → Option env.Decl} {en out : nbe.Engine}
+    {f : nbe.Fail} (hp : EngineNamesOK rows en)
+    (h : nbe.Engine.fail_depth_limit en = .ok (f, out)) : EngineNamesOK rows out := by
+  unfold nbe.Engine.fail_depth_limit at h
+  obtain ⟨d, -, h⟩ := bind_eq_ok h
+  obtain ⟨pending, hpending, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  change Result.ok (nbe.Failure.Error (.Unsupported d)) = Result.ok pending at hpending
+  cases Result.ok_injective hpending
+  exact hp.withFailure (fun _ hf => by cases Option.some.inj hf; trivial)
+
+private theorem binderFailureNames {rows : U32 → Option env.Decl} {en out : nbe.Engine}
+    {dom : nbe.V} {f : nbe.Fail} (hp : EngineNamesOK rows en)
+    (h : nbe.diagnostic.Engine.binder_failure en dom = .ok (f, out)) : EngineNamesOK rows out := by
+  unfold nbe.diagnostic.Engine.binder_failure at h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  cases hf : en.failure with
+  | none =>
+    simp only [hf, core.option.Option.as_mut, bind_ok] at h
+    cases Result.ok_injective h
+    exact hp.withFailure (fun _ h => by cases h)
+  | some pending =>
+    simp only [hf, core.option.Option.as_mut, bind_ok] at h
+    cases pending with
+    | Error _ =>
+      cases Result.ok_injective h
+      exact hp.withFailure (fun f hf' => hp.failureNames f (hf.trans hf'))
+    | Diagnostic d =>
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      exact hp.withFailure (fun _ hf' => by
+        cases Option.some.inj hf'
+        change DiagKindNamesOK d.kind en.env.names
+        exact hp.failureNames _ hf)
+
+private theorem freshNames {rows : U32 → Option env.Decl} {en out : nbe.Engine}
+    {depth : U32} {dom v : nbe.V} (hp : EngineNamesOK rows en)
+    (h : nbe.Engine.fresh en depth dom = .ok (v, out)) : EngineNamesOK rows out := by
+  unfold nbe.Engine.fresh at h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨probe, table⟩, -, h⟩ := bind_eq_ok h
+  cases probe with
+  | Found _ =>
+    cases Result.ok_injective h
+    exact hp.withStore ⟨hp.storeNames.lvlNames, hp.storeNames.valNames⟩
+  | Vacant _ =>
+    obtain ⟨⟨_, pushed⟩, hpush, h⟩ := bind_eq_ok h
+    unfold nbe.Engine.push at hpush
+    obtain ⟨_, -, hpush⟩ := bind_eq_ok hpush
+    obtain ⟨slot, hslot, hpush⟩ := bind_eq_ok hpush
+    obtain ⟨_, hvals, hpush⟩ := bind_eq_ok hpush
+    cases Result.ok_injective hpush
+    unfold nbe.Slot.new at hslot
+    cases Result.ok_injective hslot
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    have hs := hp.storeNames.pushVal (by trivial) hvals
+    exact hp.withStore ⟨hs.lvlNames, hs.valNames⟩
+
+private theorem viewValNames {rows : U32 → Option env.Decl} {en : nbe.Engine} {view : nbe.View}
+    {v : nbe.V} {val : nbe.Val} (hp : EngineNamesOK rows en)
+    (hview : nbe.Engine.view en = .ok view) (hval : nbe.View.val view v = .ok val) :
+    ValNamesIn (arenaLen en.env.names) val := by
+  have read := Layered.Nbe.view_val_slot hview hval
+  change (en.s.vals.val[v.val]?).map nbe.Slot.val = some val at read
+  obtain ⟨slot, hslot, rfl⟩ := Option.map_eq_some_iff.mp read
+  exact hp.storeNames.valNames _ slot hslot
+
+private theorem lamDomainNames {rows : U32 → Option env.Decl} {en out : nbe.Engine}
+    {v : nbe.V} {r : core.result.Result nbe.V nbe.Fail} (hp : EnginePhysOK rows en)
+    (h : nbe.Engine.lam_domain en v = .ok (r, out)) : EngineNamesOK rows out := by
+  rw [nbe.Engine.lam_domain.eq_def] at h
+  obtain ⟨i, hi, h⟩ := bind_eq_ok h
+  obtain ⟨slot, hslot, h⟩ := bind_eq_ok h
+  obtain ⟨arm, harm, h⟩ := bind_eq_ok h
+  have handles := hp.terms.storeTerms.1 i.val slot (Layered.Nbe.Physical.vec_index_usize_eq hslot)
+  let SafeArm : (U32 × nbe.EnvId) ⊕ (core.result.Result nbe.V nbe.Fail × nbe.Engine) → Prop :=
+    fun a => match a with
+      | .inl (d, _) => d.val < termLen en.t.scope
+      | .inr pair => pair.2 = en
+  have handoff : SafeArm arm := by
+    clear h
+    cases hv : slot.val <;> simp only [hv] at harm
+    all_goals first
+      | (cases Result.ok_injective harm; rfl)
+      | (cases Result.ok_injective harm; simp only [hv, ValTermsIn] at handles; exact handles.1)
+      | (simp at harm)
+  rcases arm with ⟨d, envId⟩ | ⟨_, en1⟩
+  · dsimp only at h
+    split at h
+    · cases Result.ok_injective h
+      exact hp.names
+    · obtain ⟨⟨answer, en1⟩, heval, h⟩ := bind_eq_ok h
+      have hk := (nbe.Engine.eval.phys_kept en.t _ _ _ _ heval hp.terms.terms hp.terms.keeps).2
+      have hp1 := (hp.ofFixedTerms ⟨EngineTermsPhysOK.of_keeps hp.terms.terms hk, hk.1⟩
+        (fun hKey hNames => engine_eval_names_frame hp.terms hKey hNames handoff heval)).1.names
+      cases answer with
+      | Err _ =>
+        cases Result.ok_injective h
+        exact hp1
+      | Ok _ =>
+        obtain ⟨_, _, h⟩ := bind_eq_ok h
+        obtain ⟨⟨_, _⟩, hmut, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        exact hp1.withStore (hp1.storeNames.updateVal hmut rfl)
+  · cases Result.ok_injective h
+    change out = en at handoff
+    rw [handoff]
+    exact hp.names
+
+private theorem quoteExportLevelsPhys (v : nbe.V) (head : nbe.Head) (sp n : U32)
+    (l : nbe.List) (c : nbe.Class) (sp1 n1 : U32)
+    (l1 : nbe.List) (ev : env.Environment) (ctx : synthetic.Context)
+    (rows : U32 → Option env.Decl) :
+    ∀ (iter : core.ops.range.Range Usize) (en : nbe.Engine) (levels : alloc.vec.Vec U32)
+      (out : nbe.Engine × alloc.vec.Vec U32),
+      nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop0
+        iter v en head sp n l c sp1 n1 l1 levels ev ctx = .ok out →
+      EnginePhysOK rows en → EnginePhysOK rows out.1 ∧ TermsPrefix en.t out.1.t ∧ out.1.env = en.env := by
+  partial_induct
+    nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop0
+  intro loop ih iter en levels out h hp
+  peel h as ⟨next, hnext⟩
+  obtain ⟨o, iter'⟩ := next
+  cases o with
+  | none =>
+    cases Result.ok_injective h
+    exact ⟨hp, TermsPrefix.refl _, rfl⟩
+  | some i =>
+    peel h as ⟨level, hlevel⟩
+    peel h as ⟨exported, hexport⟩
+    obtain ⟨l', en'⟩ := exported
+    peel h as ⟨entry, hentry⟩
+    obtain ⟨_, back⟩ := entry
+    obtain ⟨hp', hpre, _⟩ := export_level_phys_frame hp hexport
+    have henv := congrArg NamesKey.env (engine_export_level_keeps_key hexport)
+    obtain ⟨hp'', hpre', henv'⟩ := ih iter' en' (back l') out h hp'
+    exact ⟨hp'', hpre.trans hpre', henv'.trans henv⟩
+
+private def QuotePhysPost (rows : U32 → Option env.Decl) (en : nbe.Engine) (out : QuoteResult) : Prop :=
+  EnginePhysOK rows out.2 ∧ TermsPrefix en.t out.2.t ∧
+    (∀ e, out.1 = .Ok e → e.val < termLen out.2.t.scope) ∧ out.2.env = en.env
+
+private theorem QuotePhysPost.prepend {rows : U32 → Option env.Decl}
+    {en en' : nbe.Engine} {out : QuoteResult}
+    (h : QuotePhysPost rows en' out) (hpre : TermsPrefix en.t en'.t) (henv : en'.env = en.env) :
+    QuotePhysPost rows en out :=
+  ⟨h.1, hpre.trans h.2.1, h.2.2.1, h.2.2.2.trans henv⟩
+
+private theorem quotePhysErr {rows : U32 → Option env.Decl} {en en' : nbe.Engine} {f : nbe.Fail}
+    (hp : EnginePhysOK rows en') (hpre : TermsPrefix en.t en'.t) (henv : en'.env = en.env) :
+    QuotePhysPost rows en (.Err f, en') :=
+  ⟨hp, hpre, (fun _ h => by cases h), henv⟩
+
+private theorem quotePhysOk {rows : U32 → Option env.Decl} {en en' : nbe.Engine} {e : U32}
+    (hp : EnginePhysOK rows en') (hpre : TermsPrefix en.t en'.t) (henv : en'.env = en.env)
+    (he : e.val < termLen en'.t.scope) : QuotePhysPost rows en (.Ok e, en') :=
+  ⟨hp, hpre, fun _ h => core.result.Result.Ok.inj h ▸ he, henv⟩
+
+private theorem quotePhysNode {rows : U32 → Option env.Decl} {en : nbe.Engine} {node : expr_ast.Node}
+    {e : U32} {t : term.Terms} (hp : EnginePhysOK rows en)
+    (h : en.t.node node = .ok (e, t))
+    (hname : NodeNamesIn (arenaLen en.env.names) node) :
+    QuotePhysPost rows en (.Ok e, { en with t }) := by
+  obtain ⟨ht, hn, hpre, he⟩ := terms_node_phys_frame hp.terms.terms hp.names.tNames hname h
+  exact quotePhysOk ⟨hp.terms.withTerms ht hpre, hp.names.withTerms hn⟩ hpre rfl he
+
+private def QuotePhysSpinePost (rows : U32 → Option env.Decl) (en : nbe.Engine)
+    (out : Sum (nbe.Engine × U32) QuoteResult) : Prop :=
+  match out with
+  | .inl (en', e) => QuotePhysPost rows en (.Ok e, en')
+  | .inr pair => QuotePhysPost rows en pair
+
+-- The quote, its binder body, and its spine loop share one recursive definition.
+set_option maxHeartbeats 2000000 in
+private theorem quote_phys_mutual (rows : U32 → Option env.Decl) :
+    ∀ en v out, nbe.Engine.quote en v = .ok out → EnginePhysOK rows en → QuotePhysPost rows en out := by
+  let Q : (nbe.Engine → nbe.V → Result QuoteResult) → Prop :=
+    fun f => ∀ en v out, f en v = .ok out → EnginePhysOK rows en → QuotePhysPost rows en out
+  let C : (nbe.Engine.quote.closure → nbe.Engine → Result QuoteResult) → Prop :=
+    fun f => ∀ v en out, f v en = .ok out → EnginePhysOK rows en → QuotePhysPost rows en out
+  let B : (nbe.Engine → nbe.V → nbe.V → Result QuoteResult) → Prop :=
+    fun f => ∀ en v x out, f en v x = .ok out → EnginePhysOK rows en → QuotePhysPost rows en out
+  let L : (core.ops.range.Range Usize → nbe.Engine → U32 → U32 →
+      Result (Sum (nbe.Engine × U32) QuoteResult)) → Prop :=
+    fun f => ∀ iter en e start out, f iter en e start = .ok out → EnginePhysOK rows en →
+      e.val < termLen en.t.scope → QuotePhysSpinePost rows en out
+  refine nbe.Engine.quote.fixpoint_induct Q C B L
+    (by unfold Q; admissible_call_eq_ok) (by unfold C; admissible_call_eq_ok)
+    (by unfold B; admissible_call_eq_ok) (by unfold L; admissible_call_eq_ok) ?_ ?_ ?_ ?_
+  · intro call ih en v out h hp
+    unfold nbe.Engine.guarded at h
+    simp only [lift, bind_ok] at h
+    split at h
+    · peel h as ⟨failure, hfail⟩
+      obtain ⟨f, en'⟩ := failure
+      cases Result.ok_injective h
+      have hf := nbe.Engine.fail_depth_limit.phys_kept en.t _ _ hfail hp.terms.terms
+        (toFixed (hp.terms.withDepth _))
+      obtain ⟨hp', hpre⟩ := fromFixed hp.terms hf.2
+      have henv := congrArg Prod.fst (nbe.Engine.fail_depth_limit.key_kept _ _ _ hfail rfl).2
+      exact quotePhysErr ⟨hp', depthFailureNames (hp.withDepth _).names hfail⟩ hpre henv
+    · peel h as ⟨called, hcall⟩
+      obtain ⟨r, en'⟩ := called
+      cases Result.ok_injective h
+      obtain ⟨hp', hpre, hr, henv⟩ := ih v _ (r, en') hcall (hp.withDepth _)
+      exact ⟨hp'.withDepth _, hpre, hr, henv⟩
+  · intro quote body loop ihQuote ihBody ihLoop v en out h hp
+    peel h as ⟨view, hview⟩
+    peel h as ⟨val, hval⟩
+    cases val with
+    | Neutral head sp =>
+      have names := viewValNames hp.names hview hval
+      obtain ⟨step, hstep, h⟩ := bind_eq_ok h
+      have hStep : match step with
+          | .inl (en', _, _, e) => QuotePhysPost rows en (.Ok e, en')
+          | .inr pair => QuotePhysPost rows en pair := by
+        cases head with
+        | Var level ty =>
+          simp only at hstep
+          peel hstep as ⟨branch, hbranch⟩
+          · peel hstep as ⟨failed, hfail⟩
+            obtain ⟨f, en'⟩ := failed
+            cases Result.ok_injective hstep
+            have hf := nbe.Engine.fail_str.phys_kept en.t _ _ _ hfail hp.terms.terms (toFixed hp.terms)
+            obtain ⟨hp', hpre⟩ := fromFixed hp.terms hf.2
+            have henv := congrArg Prod.fst (nbe.Engine.fail_str.key_kept _ _ _ _ hfail rfl).2
+            exact quotePhysErr ⟨hp', failStrNames hp.names hfail⟩ hpre henv
+          · peel hstep as ⟨built, hnode⟩
+            obtain ⟨e, t⟩ := built
+            cases Result.ok_injective hstep
+            exact quotePhysNode hp hnode (by trivial)
+        | Local id =>
+          peel hstep as ⟨li, hli⟩
+          peel hstep as ⟨built, hnode⟩
+          obtain ⟨e, t⟩ := built
+          cases Result.ok_injective hstep
+          exact quotePhysNode hp hnode (by trivial)
+        | Proj n i base =>
+          peel hstep as ⟨quoted, hquote⟩
+          obtain ⟨r, en'⟩ := quoted
+          have hq := ihQuote en base (r, en') hquote hp
+          cases r with
+          | Err _ =>
+            cases Result.ok_injective hstep
+            exact hq
+          | Ok e =>
+            peel hstep as ⟨built, hnode⟩
+            obtain ⟨e', t⟩ := built
+            cases Result.ok_injective hstep
+            have hn : n.val < arenaLen en'.env.names := by rw [hq.2.2.2]; exact names
+            exact (quotePhysNode hq.1 hnode hn).prepend hq.2.1 hq.2.2.2
+        | Const n ls cls =>
+          peel hstep as ⟨view', hview'⟩
+          peel hstep as ⟨slice, hslice⟩
+          peel hstep as ⟨levels, hlevels⟩
+          peel hstep as ⟨exported, hexport⟩
+          obtain ⟨en', levels'⟩ := exported
+          obtain ⟨hp', hpre, henv⟩ := quoteExportLevelsPhys _ _ _ _ _ _ _ _ _ _ _ rows _ _ _ _ hexport hp
+          peel hstep as ⟨built, hconst⟩
+          obtain ⟨e, t⟩ := built
+          cases Result.ok_injective hstep
+          unfold term.Terms.constant at hconst
+          peel hconst as ⟨args, hargs⟩
+          have hn : n.val < arenaLen en'.env.names := by rw [henv]; exact names
+          exact (quotePhysNode hp' hconst hn).prepend hpre henv
+      cases step with
+      | inr pair =>
+        cases Result.ok_injective h
+        exact hStep
+      | inl state =>
+        obtain ⟨en', head', sp', e⟩ := state
+        peel h as ⟨spine, hspine⟩
+        peel h as ⟨result, hloop⟩
+        have hresult := ihLoop _ en' e spine.start result hloop hStep.1 (hStep.2.2.1 _ rfl)
+        cases result with
+        | inl finished =>
+          obtain ⟨en'', e'⟩ := finished
+          cases Result.ok_injective h
+          exact (show QuotePhysPost rows en' (.Ok e', en'') from hresult).prepend hStep.2.1 hStep.2.2.2
+        | inr pair =>
+          change QuotePhysPost rows en' pair at hresult
+          cases Result.ok_injective h
+          exact hresult.prepend hStep.2.1 hStep.2.2.2
+    | «Sort» l =>
+      peel h as ⟨exported, hexport⟩
+      obtain ⟨l', en'⟩ := exported
+      peel h as ⟨built, hnode⟩
+      obtain ⟨e, t⟩ := built
+      cases Result.ok_injective h
+      obtain ⟨hp', hpre, _⟩ := export_level_phys_frame hp hexport
+      have henv := congrArg NamesKey.env (engine_export_level_keeps_key hexport)
+      exact (quotePhysNode hp' hnode (by trivial)).prepend hpre henv
+    | Nat n =>
+      peel h as ⟨a, ha⟩
+      peel h as ⟨built, hnode⟩
+      obtain ⟨e, t⟩ := built
+      cases Result.ok_injective h
+      exact quotePhysNode hp hnode (by trivial)
+    | Str e =>
+      cases Result.ok_injective h
+      have hv := nbe.Engine.view.phys_kept en.t _ _ hview hp.terms.terms (toFixed hp.terms)
+      have he := nbe.View.val.phys_kept en.t _ _ _ hval hp.terms.terms hv
+      exact quotePhysOk hp (TermsPrefix.refl _) rfl he
+    | Unused =>
+      peel h as ⟨failed, hfail⟩
+      obtain ⟨f, en'⟩ := failed
+      cases Result.ok_injective h
+      have hf := nbe.Engine.fail_str.phys_kept en.t _ _ _ hfail hp.terms.terms (toFixed hp.terms)
+      obtain ⟨hp', hpre⟩ := fromFixed hp.terms hf.2
+      have henv := congrArg Prod.fst (nbe.Engine.fail_str.key_kept _ _ _ _ hfail rfl).2
+      exact quotePhysErr ⟨hp', failStrNames hp.names hfail⟩ hpre henv
+    | Lam _ _ _ | Pi _ _ _ | LamType _ _ _ =>
+      peel h as ⟨domain, hdomain⟩
+      obtain ⟨r, en1⟩ := domain
+      have hd := lamDomainKeeps en.t _ _ _ hdomain hp.terms.terms (toFixed hp.terms)
+      obtain ⟨hp1Terms, hpre1⟩ := fromFixed hp.terms hd.2
+      have hp1 : EnginePhysOK rows en1 := ⟨hp1Terms, lamDomainNames hp hdomain⟩
+      have henv1 := congrArg Prod.fst (nbe.Engine.lam_domain.key_kept _ _ _ _ hdomain rfl).2
+      cases r with
+      | Err _ =>
+        cases Result.ok_injective h
+        exact quotePhysErr hp1 hpre1 henv1
+      | Ok dom =>
+        peel h as ⟨quoted, hquote⟩
+        obtain ⟨r, en2⟩ := quoted
+        have hq := ihQuote en1 dom (r, en2) hquote hp1
+        cases r with
+        | Err _ =>
+          cases Result.ok_injective h
+          exact hq.prepend hpre1 henv1
+        | Ok domExpr =>
+          peel h as ⟨fresh, hfresh⟩
+          obtain ⟨x, en3⟩ := fresh
+          have hf := nbe.Engine.fresh.phys_kept en2.t _ _ _ _ hfresh hq.1.terms.terms (toFixed hq.1.terms)
+          obtain ⟨hp3Terms, hpre3⟩ := fromFixed hq.1.terms hf.2
+          have hp3 : EnginePhysOK rows en3 := ⟨hp3Terms, freshNames hq.1.names hfresh⟩
+          have henv3 := congrArg Prod.fst (nbe.Engine.fresh.key_kept _ _ _ _ _ hfresh rfl).2
+          peel h as ⟨quotedBody, hbody⟩
+          obtain ⟨r, en4⟩ := quotedBody
+          have hb := ihBody _ v x (r, en4) hbody (hp3.withBinderDepth _)
+          have hpre := hpre1.trans (hq.2.1.trans (hpre3.trans hb.2.1))
+          have henv : en4.env = en.env := hb.2.2.2.trans (henv3.trans (hq.2.2.2.trans henv1))
+          cases r with
+          | Err _ =>
+            peel h as ⟨failed, hfail⟩
+            obtain ⟨f, en5⟩ := failed
+            cases Result.ok_injective h
+            have h' := nbe.diagnostic.Engine.binder_failure.phys_kept en4.t _ _ _
+              hfail hb.1.terms.terms (toFixed (hb.1.terms.withBinderDepth _))
+            obtain ⟨hp5, hpre5⟩ := fromFixed hb.1.terms h'.2
+            have henv5 := congrArg Prod.fst (nbe.diagnostic.Engine.binder_failure.key_kept _ _ _ _ hfail rfl).2
+            exact quotePhysErr ⟨hp5, binderFailureNames (hb.1.withBinderDepth _).names hfail⟩
+              (hpre.trans hpre5) (henv5.trans henv)
+          | Ok bodyExpr =>
+            peel h as ⟨view', hview'⟩
+            peel h as ⟨val', hval'⟩
+            cases val' <;>
+              (simp only [bind_ok, Bool.false_eq_true, ↓reduceIte] at h
+               peel h as ⟨built, hnode⟩
+               obtain ⟨e, t⟩ := built
+               cases Result.ok_injective h
+               exact (quotePhysNode (hb.1.withBinderDepth (en4.d.wrapping_sub 1#u32)) hnode (by trivial)).prepend
+                 hpre henv)
+  · intro quote ih en v x out h hp
+    peel h as ⟨view, hview⟩
+    peel h as ⟨val, hval⟩
+    cases val <;>
+      (simp only [bind_ok, Bool.false_eq_true, ↓reduceIte] at h
+       peel h as ⟨called, hcall⟩
+       obtain ⟨r, en'⟩ := called
+       have hc : KeepsPhys.keeps en.t (r, en') := by
+         first
+         | exact nbe.Engine.apply.phys_kept en.t _ _ _ _ hcall hp.terms.terms (toFixed hp.terms)
+         | exact nbe.Engine.instantiate.phys_kept en.t _ _ _ _ hcall hp.terms.terms (toFixed hp.terms)
+       obtain ⟨hpTerms, hpre⟩ := fromFixed hp.terms hc.2
+       have hp' := (hp.ofFixedTerms ⟨hpTerms, hc.2.1⟩ (fun hk hn => by
+         first
+         | exact engine_apply_names_frame hp.terms hk hn hcall
+         | exact engine_instantiate_names_frame hp.terms hk hn hcall)).1
+       have henv : en'.env = en.env := congrArg NamesKey.env (by
+         first | exact engine_apply_keeps_key hcall | exact engine_instantiate_keeps_key hcall)
+       cases r with
+       | Err _ =>
+         cases Result.ok_injective h
+         exact quotePhysErr hp' hpre henv
+       | Ok v' => exact (ih en' v' out h hp').prepend hpre henv)
+  · intro quote loop ihQuote ihLoop iter en e start out h hp he
+    peel h as ⟨next, hnext⟩
+    obtain ⟨o, iter'⟩ := next
+    cases o with
+    | none =>
+      cases Result.ok_injective h
+      exact quotePhysOk hp (TermsPrefix.refl _) rfl he
+    | some i =>
+      peel h as ⟨arg, harg⟩
+      peel h as ⟨quoted, hquote⟩
+      obtain ⟨r, en'⟩ := quoted
+      have hq := ihQuote en arg (r, en') hquote hp
+      cases r with
+      | Err _ =>
+        cases Result.ok_injective h
+        exact hq
+      | Ok a =>
+        peel h as ⟨built, happ⟩
+        obtain ⟨e', t⟩ := built
+        have ha := quotePhysNode hq.1 happ (by trivial)
+        have hq' := ihLoop iter' _ e' start out h ha.1 (ha.2.2.1 _ rfl)
+        have hpre := hq.2.1.trans ha.2.1
+        have henv := ha.2.2.2.trans hq.2.2.2
+        cases out with
+        | inl pair =>
+          obtain ⟨en'', e''⟩ := pair
+          exact (show QuotePhysPost rows _ (.Ok e'', en'') from hq').prepend hpre henv
+        | inr pair =>
+          exact (show QuotePhysPost rows _ pair from hq').prepend hpre henv
+
 /-- Step 3 (full): `Engine.quote` preserves `EnginePhysOK`, `TermsPrefix`, and `FailurePhysOK` on `Err`.
 Proof idea: mutual recursion over `quote` using `export_level_phys_frame`, `StoreTermsIn`,
 `StoreNamesOK.valNames`, and `terms_{node,constant,app}_phys_frame`. -/
@@ -951,7 +1439,8 @@ theorem quote_phys_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine} 
     (h : nbe.Engine.quote en v = .ok (r, en')) :
     EnginePhysOK rows en' ∧ TermsPrefix en.t en'.t ∧
     (∀ e, r = .Ok e → e.val < termLen en'.t.scope) := by
-  sorry
+  obtain ⟨hp', hpre, hbound, _⟩ := quote_phys_mutual rows en v (r, en') h hp
+  exact ⟨hp', hpre, hbound⟩
 
 /-- Step 1 (name-blind half): core evaluator calls preserve `EngineTermsPhysOK` (`en'.t = en.t`,
 `StoreTermsIn`, and `FailureExprPhysOK` on `Err`) with zero `TermNamesIn`/`EnvOK`/`StoreInv` premises.
@@ -991,20 +1480,23 @@ theorem engine_eval_phys_frame {rows : U32 → Option env.Decl} {en en' : nbe.En
     (hp : EnginePhysOK rows en) (he : e.val < termLen en.t.scope)
     (h : nbe.Engine.eval en envId e = .ok (r, en')) :
     EnginePhysOK rows en' ∧ en'.t = en.t := by
-  sorry
+  exact hp.ofFixedTerms (engine_eval_terms_phys_frame hp.terms he h)
+    (fun hk hn => engine_eval_names_frame hp.terms hk hn he h)
 
 theorem engine_infer_phys_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
     {ck : Bool} {envId : nbe.EnvId} {e : U32} {r : core.result.Result nbe.V nbe.Fail}
     (hp : EnginePhysOK rows en) (he : e.val < termLen en.t.scope)
     (h : nbe.Engine.infer en ck envId e = .ok (r, en')) :
     EnginePhysOK rows en' ∧ en'.t = en.t := by
-  sorry
+  exact hp.ofFixedTerms (engine_infer_terms_phys_frame hp.terms he h)
+    (fun hk hn => engine_infer_names_frame hp.terms hk hn he h)
 
 theorem engine_whnf_phys_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
     {v : nbe.V} {r : core.result.Result nbe.V nbe.Fail}
     (hp : EnginePhysOK rows en) (h : nbe.Engine.whnf en v = .ok (r, en')) :
     EnginePhysOK rows en' ∧ en'.t = en.t := by
-  sorry
+  exact hp.ofFixedTerms (engine_whnf_terms_phys_frame hp.terms h)
+    (fun hk hn => engine_whnf_names_frame hp.terms hk hn h)
 
 section DiagnosticExprTerms
 
@@ -1310,16 +1802,6 @@ theorem diagnostic_expr_terms_phys_frame {en en' : nbe.Engine}
 
 end DiagnosticExprTerms
 
-/-- Step 4a (full): `nbe.diagnostic.diagnostic_expr` preserves `EnginePhysOK`, `TermsPrefix`,
-output bound on `Ok`, and `FailurePhysOK` on `Err`. -/
-theorem diagnostic_expr_phys_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
-    {envId : nbe.EnvId} {e : U32} {r : core.result.Result U32 nbe.Fail}
-    (hp : EnginePhysOK rows en) (he : e.val < termLen en.t.scope)
-    (h : nbe.diagnostic.diagnostic_expr en envId e = .ok (r, en')) :
-    EnginePhysOK rows en' ∧ TermsPrefix en.t en'.t ∧
-    (∀ out, r = .Ok out → out.val < termLen en'.t.scope) := by
-  sorry
-
 /-- Step 4b (name-blind): `nbe.diagnostic.diagnostic_term` dispatches to `quote`,
 `diagnostic_expr`, `Terms::app`, and `Terms::node(Proj)`, preserving `EngineTermsPhysOK`,
 `TermsPrefix`, output bound on `Ok`, and `FailureExprPhysOK` on `Err`. 
@@ -1374,17 +1856,6 @@ theorem diagnostic_term_terms_phys_frame {en en' : nbe.Engine}
       cases Result.ok_injective h
       obtain ⟨htT, hpre2, hb2, -⟩ := terms_node_terms_frame ht1.terms hnode
       exact ⟨EngineTermsPhysOK.withTerms ht1 htT hpre2, hpre1.trans hpre2, fun o ho => by cases ho; exact hb2⟩
-
-/-- Step 4b (full): `nbe.diagnostic.diagnostic_term` preserves `EnginePhysOK`, `TermsPrefix`,
-output bound on `Ok`, and `FailurePhysOK` on `Err`. -/
-theorem diagnostic_term_phys_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
-    {de : nbe.diagnostic.DiagnosticExpr} {r : core.result.Result U32 nbe.Fail}
-    (hp : EnginePhysOK rows en)
-    (hde : DiagExprSourceIn de en.t.scope ∧ DiagExprProjIn de en.env.names)
-    (h : nbe.diagnostic.diagnostic_term en de = .ok (r, en')) :
-    EnginePhysOK rows en' ∧ TermsPrefix en.t en'.t ∧
-    (∀ out, r = .Ok out → out.val < termLen en'.t.scope) := by
-  sorry
 
 section BuildDiagnosticTerms
 
@@ -1770,6 +2241,186 @@ theorem exception_terms_phys_frame {en en' : nbe.Engine}
 
 end ExceptionTerms
 
+private theorem restoreDiagnosticPhys {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
+    {state : nbe.diagnostic.DiagnosticState} (hp : EnginePhysOK rows en)
+    (h : nbe.diagnostic.Engine.restore_diagnostic_state en state = .ok en') :
+    EnginePhysOK rows en' ∧ en'.t = en.t ∧ en'.env = en.env := by
+  obtain ⟨ht, htEq⟩ := restoreDiagnosticFrame hp.terms h
+  unfold nbe.diagnostic.Engine.restore_diagnostic_state at h
+  cases Result.ok_injective h
+  exact ⟨⟨ht, ⟨hp.names.tNames, hp.names.storeNames, hp.names.envRows, hp.names.envNames,
+    hp.names.keys, hp.names.known, hp.names.ctxNames, hp.names.params, hp.names.failureNames⟩⟩, htEq, rfl⟩
+
+private theorem takeFailurePhys {rows : U32 → Option env.Decl} {en out : nbe.Engine} {f : nbe.Failure}
+    (hp : EnginePhysOK rows en) (h : nbe.Engine.take_failure en = .ok (f, out)) :
+    EnginePhysOK rows out ∧ out.t = en.t ∧ FailurePhysOK f out.t.scope out.env.names := by
+  unfold nbe.Engine.take_failure at h
+  cases hf : en.failure with
+  | none => simp [core.option.Option.take, core.option.Option.expect, hf] at h
+  | some pending =>
+    simp [core.option.Option.take, core.option.Option.expect, hf] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨⟨⟨hp.terms.terms, hp.terms.storeTerms, hp.terms.locals, hp.terms.frozen,
+        fun _ impossible => by cases impossible⟩, hp.names.withFailure (fun _ impossible => by cases impossible)⟩,
+      rfl, ⟨hp.terms.failureExpr _ hf, hp.names.failureNames _ hf⟩⟩
+
+private theorem sourceBinderNames {rows : U32 → Option env.Decl} {en out : nbe.Engine}
+    {e : U32} {f : nbe.Fail} (hp : EngineNamesOK rows en)
+    (h : nbe.diagnostic.Engine.source_binder en e = .ok (f, out)) : EngineNamesOK rows out := by
+  unfold nbe.diagnostic.Engine.source_binder at h
+  simp only [core.option.Option.as_mut] at h
+  rcases hf : en.failure with _ | pending
+  · rw [hf] at h
+    simp only [bind_ok] at h
+    cases Result.ok_injective h
+    exact hp.withFailure (fun _ impossible => by cases impossible)
+  · rw [hf] at h
+    simp only [bind_ok] at h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    try dsimp only at h
+    cases pending with
+    | Error _ =>
+      try dsimp only at h
+      cases Result.ok_injective h
+      exact hp.withFailure (fun f hf' => hp.failureNames f (hf.trans hf'))
+    | Diagnostic d =>
+      try dsimp only at h
+      split at h
+      · simp only [lift, bind_ok] at h
+        obtain ⟨⟨⟨_, _, _⟩, _⟩, -, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        exact hp.withFailure (fun _ hf' => by
+          cases Option.some.inj hf'
+          change DiagKindNamesOK d.kind en.env.names
+          exact hp.failureNames _ hf)
+      · cases Result.ok_injective h
+        exact hp.withFailure (fun f hf' => hp.failureNames f (hf.trans hf'))
+
+private theorem exceptionBindersPhys (rows : U32 → Option env.Decl) (ds saved : nbe.diagnostic.DiagnosticState)
+    (ev : env.Environment) (ctx : synthetic.Context)
+    (packed : Slice scope_backend.PackedNode) (extra : Slice (Array U32 2#usize))
+    (declMeta : Slice env.DeclMeta) (ev1 : env.Environment) (ctx1 : synthetic.Context)
+    (packed' : Slice scope_backend.PackedNode) (extra' : Slice (Array U32 2#usize))
+    (declMeta' : Slice env.DeclMeta) (ev2 : env.Environment) (ctx2 : synthetic.Context) :
+    ∀ iter en r out,
+      nbe.diagnostic.exception_loop0_loop0 iter en ds saved r ev ctx packed extra declMeta ev1 ctx1
+        packed' extra' declMeta' ev2 ctx2 = .ok out →
+      EnginePhysOK rows en → BinderTermsIn iter en.t → DiagnosticNoStorage r →
+      EnginePhysOK rows out.1 ∧ TermsPrefix en.t out.1.t ∧ DiagnosticNoStorage out.2 := by
+  partial_induct nbe.diagnostic.exception_loop0_loop0
+  intro loop ih iter en r out h hp hBinders hErr
+  peel h as ⟨next, hnext⟩
+  obtain ⟨o, iter'⟩ := next
+  rcases intoIter_next hnext with ⟨rfl, _⟩ | ⟨binder, rfl, hremaining⟩
+  · cases Result.ok_injective h
+    exact ⟨hp, TermsPrefix.refl _, hErr⟩
+  · obtain ⟨state, domain, source⟩ := binder
+    peel h as ⟨en1, hrestore⟩
+    obtain ⟨hp1, ht1, henv1⟩ := restoreDiagnosticPhys hp hrestore
+    obtain ⟨step, hstep, h⟩ := bind_eq_ok h
+    have hStep : EnginePhysOK rows step.1 ∧ TermsPrefix en.t step.1.t ∧
+        DiagnosticNoStorage step.2 := by
+      cases r with
+      | Ok err =>
+        peel hstep as ⟨ctxBack, hctxBack⟩
+        obtain ⟨localCtx, back⟩ := ctxBack
+        have hback := contextBackNoStorage (hErr err rfl) hctxBack
+        peel hstep as ⟨branch, hbranch⟩
+        · peel hstep as ⟨quoted, hquote⟩
+          obtain ⟨quoted, en2⟩ := quoted
+          obtain ⟨hp2, hpre, _⟩ := quote_phys_frame hp1 hquote
+          have hpre' : TermsPrefix en.t en2.t := ht1 ▸ hpre
+          cases quoted with
+          | Err _ =>
+            cases Result.ok_injective hstep
+            exact ⟨hp2, hpre', fun _ h => by cases h⟩
+          | Ok ty =>
+            peel hstep as ⟨ctxBack', hctxBack'⟩
+            obtain ⟨localCtx', back'⟩ := ctxBack'
+            peel hstep as ⟨unwrapped, hunwrapped⟩
+            obtain ⟨lc, restore⟩ := unwrapped
+            peel hstep as ⟨bound, hbound⟩
+            cases Result.ok_injective hstep
+            exact ⟨hp2, hpre', fun err he =>
+              core.result.Result.Ok.inj he ▸ contextBackNoStorage (hback _) hctxBack' _⟩
+        · cases Result.ok_injective hstep
+          exact ⟨hp1, ht1.symm ▸ TermsPrefix.refl _, fun err he =>
+            core.result.Result.Ok.inj he ▸ hback _⟩
+      | Err _ =>
+        peel hstep as ⟨failed, hfail⟩
+        obtain ⟨_, en2⟩ := failed
+        have hf := nbe.diagnostic.Engine.binder_failure.phys_kept en1.t _ _ _ hfail hp1.terms.terms
+          (toFixed hp1.terms)
+        obtain ⟨hp2Terms, hpre⟩ := fromFixed hp1.terms hf.2
+        have hp2 : EnginePhysOK rows en2 := ⟨hp2Terms, binderFailureNames hp1.names hfail⟩
+        cases source with
+        | none =>
+          cases Result.ok_injective hstep
+          exact ⟨hp2, ht1 ▸ hpre, fun _ h => by cases h⟩
+        | some e =>
+          peel hstep as ⟨attached, hattached⟩
+          obtain ⟨_, en3⟩ := attached
+          have he := hBinders (state, domain, some e) (hremaining ▸ List.mem_cons_self ..) e rfl
+          have ha := nbe.diagnostic.Engine.source_binder.phys_kept en1.t _ _ _ hattached hp1.terms.terms
+            hf.2 (ht1.symm ▸ he)
+          obtain ⟨hp3Terms, hpre'⟩ := fromFixed hp1.terms ha.2
+          have hp3 : EnginePhysOK rows en3 := ⟨hp3Terms, sourceBinderNames hp2.names hattached⟩
+          cases Result.ok_injective hstep
+          exact ⟨hp3, ht1 ▸ hpre', fun _ h => by cases h⟩
+    obtain ⟨hp2, hpre, hNoStorage⟩ := hStep
+    obtain ⟨hp', hpre', hn'⟩ := ih iter' step.1 step.2 out h hp2 (fun b hb e he =>
+      Nat.lt_of_lt_of_le (hBinders b (hremaining ▸ List.mem_cons_of_mem _ hb) e he)
+        (prefixTermLen hp.terms hp2.terms hpre)) hNoStorage
+    exact ⟨hp', hpre.trans hpre', hn'⟩
+
+private theorem exceptionLoopPhys (rows : U32 → Option env.Decl) (ev : env.Environment) (ctx : synthetic.Context) :
+    ∀ en f out, nbe.diagnostic.exception_loop0 en f ev ctx = .ok out →
+      EnginePhysOK rows en → FailurePhysOK f en.t.scope en.env.names →
+      EnginePhysOK rows out.2 ∧ TermsPrefix en.t out.2.t ∧ ErrorNoStorage out.1 := by
+  partial_induct nbe.diagnostic.exception_loop0
+  intro loop ih en f out h hp hf
+  cases f with
+  | Error err =>
+    simp only [bind_ok] at h
+    cases Result.ok_injective h
+    exact ⟨hp, TermsPrefix.refl _, hf.expr⟩
+  | Diagnostic pending =>
+    peel h as ⟨saved, hsaved⟩
+    peel h as ⟨en1, hrestore⟩
+    obtain ⟨hp1, ht1, henv1⟩ := restoreDiagnosticPhys hp hrestore
+    peel h as ⟨built, hbuild⟩
+    obtain ⟨r, en2⟩ := built
+    have hkind : DiagKindExprPhysOK pending.kind en1.t.scope ∧
+        DiagKindNamesOK pending.kind en1.env.names := by
+      rw [ht1, henv1]
+      exact ⟨hf.expr.1, hf.names⟩
+    obtain ⟨hp2, hpre2, hno⟩ := build_diagnostic_phys_frame hp1 hkind hbuild
+    have hpre : TermsPrefix en.t en2.t := ht1 ▸ hpre2
+    peel h as ⟨iter, hiter⟩
+    cases Result.ok_injective hiter
+    peel h as ⟨bound, hbound⟩
+    obtain ⟨en3, r'⟩ := bound
+    have hBinders : BinderTermsIn pending.binders en2.t := fun b hb e he =>
+      Nat.lt_of_lt_of_le (hf.expr.2 b hb e he)
+        (prefixTermLen hp.terms hp2.terms hpre)
+    obtain ⟨hp3, hpre3, hno'⟩ :=
+      exceptionBindersPhys rows _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hbound hp2 hBinders hno
+    peel h as ⟨en4, hrestored⟩
+    obtain ⟨hp4, ht4, _⟩ := restoreDiagnosticPhys hp3 hrestored
+    have hpre4 : TermsPrefix en.t en4.t := ht4.symm ▸ hpre.trans hpre3
+    cases r' with
+    | Ok err =>
+      simp only [bind_ok] at h
+      cases Result.ok_injective h
+      exact ⟨hp4, hpre4, hno' err rfl⟩
+    | Err _ =>
+      peel h as ⟨failed, hfail⟩
+      obtain ⟨f', en5⟩ := failed
+      unwind h
+      obtain ⟨hp5, ht5, hf5⟩ := takeFailurePhys hp4 hfail
+      obtain ⟨hp', hpre', hno⟩ := ih en5 f' out h hp5 hf5
+      exact ⟨hp', hpre4.trans (ht5 ▸ hpre'), hno⟩
+
 /-- Step 4d (full): `nbe.diagnostic.exception` preserves `EnginePhysOK` and `TermsPrefix`,
 returning an `ErrorNoStorage` error (discharging `error_attach_phys_ok`'s precondition). -/
 theorem exception_phys_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
@@ -1777,7 +2428,35 @@ theorem exception_phys_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engi
     (hp : EnginePhysOK rows en) (hf : FailurePhysOK f en.t.scope en.env.names)
     (h : nbe.diagnostic.exception en f = .ok (err, en')) :
     EnginePhysOK rows en' ∧ TermsPrefix en.t en'.t ∧ ErrorNoStorage err := by
-  sorry
+  exact exceptionLoopPhys rows en.env en.context en f (err, en') h hp hf
+
+private theorem diagnosticAttachStoragePhys {t : term.Terms} {ev : env.Environment}
+    {d d' : error.Diagnostic}
+    (ht : TermsPhysOK t) (hn : TermNamesIn t ev.names) (hno : d.storage = none)
+    (h : error.Diagnostic.attach d t ev = .ok d') :
+    ∀ st, d'.storage = some st → TermsPhysOK st.terms ∧ TermNamesIn st.terms ev.names := by
+  unfold error.Diagnostic.attach at h
+  simp only [hno, core.option.Option.is_some] at h
+  obtain ⟨target, hnew, h⟩ := bind_eq_ok h
+  obtain ⟨exprs, _, h⟩ := bind_eq_ok h
+  obtain ⟨levels, _, h⟩ := bind_eq_ok h
+  obtain ⟨exception, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨_, importer⟩, himport, h⟩ := bind_eq_ok h
+  obtain ⟨targetOK, targetNames⟩ := terms_new_phys_ok (names := ev.names) hnew
+  have initialized : ImporterOK ev.names t target
+      { source := t, target := target, exprs := exprs, levels := levels } :=
+    ⟨rfl, targetOK, targetNames, TermsPrefix.refl _⟩
+  have imported := kernelException_import_exprs_ok ht hn himport initialized
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨finished, _, _⟩, hfinish, h⟩ := bind_eq_ok h
+  have finishedOK := diagnostic_attach_loop0_ok ht hn _ _ _ _ hfinish imported
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+  iterate 4 obtain ⟨_, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  intro st hs
+  cases Option.some.inj hs
+  exact ⟨finishedOK.target, finishedOK.targetNames⟩
 
 /-- Step 4e: `Error::attach` builds a private `Terms` satisfying `ErrorPhysOK`, leaving `t` untouched.
 Route: `Error::attach` runs `Diagnostic::attach` on the error's diagnostic. With storage already
@@ -1792,7 +2471,12 @@ theorem error_attach_phys_ok {t : term.Terms} {ev : env.Environment}
     (hno : ErrorNoStorage err)
     (hcall : error.ErrorDiagnostic.attach err t ev = .ok err') :
     ErrorPhysOK err' ev.names := by
-  sorry
+  cases err <;>
+    simp only [ErrorNoStorage, errorStorage] at hno <;>
+    simp only [error.ErrorDiagnostic.attach, error.ErrorDiagnostic.diagnostic_mut, bind_ok] at hcall <;>
+    obtain ⟨d', hAttach, hcall⟩ := bind_eq_ok hcall <;>
+    cases Result.ok_injective hcall <;>
+    exact diagnosticAttachStoragePhys ht hn hno hAttach
 
 /-- Step 4 (name-blind half): `nbe.diagnostic.verdict` preserves `EngineTermsPhysOK` and
 `TermsPrefix` on both `Ok` and `Err` without any `TermNamesIn` premise (`Diagnostic::attach`
@@ -1844,7 +2528,52 @@ theorem diagnostic_verdict_phys_frame {T : Type} {rows : U32 → Option env.Decl
     (h : nbe.diagnostic.verdict en r = .ok (r', en')) :
     EnginePhysOK rows en' ∧ TermsPrefix en.t en'.t ∧
     (∀ err, r' = .Err err → ErrorPhysOK err en'.env.names) := by
-  sorry
+  unfold nbe.diagnostic.verdict at h
+  cases r with
+  | Ok _ =>
+    cases Result.ok_injective h
+    exact ⟨hp, TermsPrefix.refl _, fun _ impossible => by cases impossible⟩
+  | Err _ =>
+    obtain ⟨⟨f, out⟩, htake, h⟩ := bind_eq_ok h
+    obtain ⟨hp1, ht, hf⟩ := takeFailurePhys hp htake
+    have hpre1 : TermsPrefix en.t out.t := by rw [ht]; exact TermsPrefix.refl _
+    obtain ⟨wanted, _, h⟩ := bind_eq_ok h
+    by_cases hw : core.option.Option.is_some wanted = true
+    · simp only [hw, ↓reduceIte] at h
+      obtain ⟨d, hdiag, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      refine ⟨hp1, hpre1, fun err he => ?_⟩
+      cases he
+      change error.Diagnostic.Insts.CoreConvertFromShared0Str.from _ = .ok d at hdiag
+      unfold error.Diagnostic.Insts.CoreConvertFromShared0Str.from at hdiag
+      obtain ⟨s, _, hdiag⟩ := bind_eq_ok hdiag
+      change error.Diagnostic.Insts.CoreConvertFromString.from s = .ok d at hdiag
+      unfold error.Diagnostic.Insts.CoreConvertFromString.from at hdiag
+      obtain ⟨_, _, hdiag⟩ := bind_eq_ok hdiag
+      unfold error.Diagnostic.new at hdiag
+      cases Result.ok_injective hdiag
+      exact fun _ impossible => by cases impossible
+    · simp only [hw] at h
+      obtain ⟨⟨err, out'⟩, hexception, h⟩ := bind_eq_ok h
+      obtain ⟨hp2, hpre2, hno⟩ := exception_phys_frame hp1 hf hexception
+      obtain ⟨⟨ctx, back⟩, hctx, h⟩ := bind_eq_ok h
+      have finish {next : Option error.LocalContext} {attached : error_ast.Error error.Diagnostic}
+          (ha : error.ErrorDiagnostic.attach (back next) out'.t out'.env = .ok attached)
+          (hout : Result.ok (.Err attached, out') = Result.ok (r', en')) :
+          EnginePhysOK rows en' ∧ TermsPrefix en.t en'.t ∧
+            (∀ e, r' = .Err e → ErrorPhysOK e en'.env.names) := by
+        cases Result.ok_injective hout
+        refine ⟨hp2, hpre1.trans hpre2, fun e he => ?_⟩
+        cases he
+        exact error_attach_phys_ok hp2.terms.terms hp2.names.tNames (contextBackNoStorage hno hctx next) ha
+      cases ctx with
+      | none =>
+        obtain ⟨_, ha, h⟩ := bind_eq_ok h
+        exact finish ha h
+      | some ctx =>
+        obtain ⟨_, _, h⟩ := bind_eq_ok h
+        obtain ⟨_, ha, h⟩ := bind_eq_ok h
+        exact finish ha h
 
 /-! ### Step 5: Public `Engine`, `Checker`, and `Error::import` physical frames
 (name-blind `*_terms_phys_frame` and full `*_phys_frame` halves) -/
@@ -1867,15 +2596,6 @@ theorem engine_check_decl_type_terms_phys_frame {en en' : nbe.Engine}
   rw [← hkey]
   exact hpre2
 
-/-- `Engine.check_decl_type` preserves `EnginePhysOK`, `TermsPrefix`, and `ErrorPhysOK` on `Err`. -/
-theorem engine_check_decl_type_phys_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
-    {ty : U32} {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
-    (hp : EnginePhysOK rows en) (hty : ty.val < termLen en.t.scope)
-    (h : nbe.Engine.check_decl_type en ty = .ok (r, en')) :
-    EnginePhysOK rows en' ∧ TermsPrefix en.t en'.t ∧
-    (∀ err, r = .Err err → ErrorPhysOK err en'.env.names) := by
-  sorry
-
 /-- Name-blind `Engine.check_decl_value`: preserves `EngineTermsPhysOK` and `TermsPrefix`. 
 Route: `Kernel.nbe.Engine.check_value.phys_kept`, then `diagnostic_verdict_terms_phys_frame`. -/
 theorem engine_check_decl_value_terms_phys_frame {en en' : nbe.Engine}
@@ -1894,16 +2614,6 @@ theorem engine_check_decl_value_terms_phys_frame {en en' : nbe.Engine}
   refine ⟨hp2, ?_⟩
   rw [← hkey]
   exact hpre2
-
-/-- `Engine.check_decl_value` preserves `EnginePhysOK`, `TermsPrefix`, and `ErrorPhysOK` on `Err`. -/
-theorem engine_check_decl_value_phys_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
-    {val ty : U32} {r : core.result.Result Bool (error_ast.Error error.Diagnostic)}
-    (hp : EnginePhysOK rows en)
-    (hval : val.val < termLen en.t.scope) (hty : ty.val < termLen en.t.scope)
-    (h : nbe.Engine.check_decl_value en val ty = .ok (r, en')) :
-    EnginePhysOK rows en' ∧ TermsPrefix en.t en'.t ∧
-    (∀ err, r = .Err err → ErrorPhysOK err en'.env.names) := by
-  sorry
 
 /-- `verdict` returns `.Ok a` only for an `.Ok a` input. -/
 private theorem verdictRes {T : Type} {en en' : nbe.Engine}
@@ -1962,7 +2672,12 @@ theorem engine_read_back_phys_frame {rows : U32 → Option env.Decl} {en en' : n
     EnginePhysOK rows en' ∧ TermsPrefix en.t en'.t ∧
     (∀ e, r = .Ok e → e.val < termLen en'.t.scope) ∧
     (∀ err, r = .Err err → ErrorPhysOK err en'.env.names) := by
-  sorry
+  unfold nbe.Engine.read_back at h
+  obtain ⟨⟨r1, en1⟩, hquote, h⟩ := bind_eq_ok h
+  obtain ⟨hp1, hpre1, hbound⟩ := quote_phys_frame hp hquote
+  obtain ⟨hp2, hpre2, herr⟩ := diagnostic_verdict_phys_frame hp1 h
+  exact ⟨hp2, hpre1.trans hpre2,
+    fun e he => lt_of_lt_of_le (hbound e (verdictRes h he)) (prefixTermLen hp1.terms hp2.terms hpre2), herr⟩
 
 /-- Name-blind `Engine.weak_head`: preserves `EngineTermsPhysOK` and `TermsPrefix`. 
 Route: `engine_whnf_terms_phys_frame`, then `diagnostic_verdict_terms_phys_frame`. -/
@@ -1984,7 +2699,11 @@ theorem engine_weak_head_phys_frame {rows : U32 → Option env.Decl} {en en' : n
     (hp : EnginePhysOK rows en) (h : nbe.Engine.weak_head en v = .ok (r, en')) :
     EnginePhysOK rows en' ∧ TermsPrefix en.t en'.t ∧
     (∀ err, r = .Err err → ErrorPhysOK err en'.env.names) := by
-  sorry
+  unfold nbe.Engine.weak_head at h
+  obtain ⟨⟨r1, en1⟩, hwhnf, h⟩ := bind_eq_ok h
+  obtain ⟨hp1, hterms⟩ := engine_whnf_phys_frame hp hwhnf
+  obtain ⟨hp2, hpre, herr⟩ := diagnostic_verdict_phys_frame hp1 h
+  exact ⟨hp2, hterms ▸ hpre, herr⟩
 
 /-- Name-blind `Engine.types_agree`: preserves `EngineTermsPhysOK` and `TermsPrefix`. 
 Route: `Kernel.nbe.Engine.conv_types.phys_kept` (terms fixed; `EngineTermsPhysOK.keeps`/`of_keeps`), then `diagnostic_verdict_terms_phys_frame`. -/
@@ -2009,7 +2728,13 @@ theorem engine_types_agree_phys_frame {rows : U32 → Option env.Decl} {en en' :
     (hp : EnginePhysOK rows en) (h : nbe.Engine.types_agree en x y = .ok (r, en')) :
     EnginePhysOK rows en' ∧ TermsPrefix en.t en'.t ∧
     (∀ err, r = .Err err → ErrorPhysOK err en'.env.names) := by
-  sorry
+  unfold nbe.Engine.types_agree at h
+  obtain ⟨⟨r1, en1⟩, hconv, h⟩ := bind_eq_ok h
+  have hk := (nbe.Engine.conv_types.phys_kept en.t en x y (r1, en1) hconv hp.terms.terms hp.terms.keeps).2
+  obtain ⟨hp1, hterms⟩ := hp.ofFixedTerms ⟨EngineTermsPhysOK.of_keeps hp.terms.terms hk, hk.1⟩
+    (fun hKey hNames => engine_conv_types_names_frame hp.terms hKey hNames hconv)
+  obtain ⟨hp2, hpre, herr⟩ := diagnostic_verdict_phys_frame hp1 h
+  exact ⟨hp2, hterms ▸ hpre, herr⟩
 
 open Leap.Refinement.Fixpoint
 
@@ -2506,98 +3231,6 @@ theorem engine_level_of_sort_terms_phys_frame {en en' : nbe.Engine} {v : nbe.V}
   rw [← hkey]
   exact hpre2
 
-/-- Name-blind `Checker.infer`: preserves `EngineTermsPhysOK` and `TermsPrefix` on both `Ok` and
-`Err` with zero `TermNamesIn` premise. Route: `engine_infer_term_terms_phys_frame`; on `Ok`,
-`engine_read_back_terms_phys_frame`. -/
-theorem checker_infer_terms_phys_frame {ck ck' : check.Checker}
-    {e : U32} {check1 : Bool} {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
-    (hp : EngineTermsPhysOK ck.en) (he : e.val < termLen ck.en.t.scope)
-    (h : check.Checker.infer ck e check1 = .ok (r, ck')) :
-    EngineTermsPhysOK ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧
-    (∀ res, r = .Ok res → res.val < termLen ck'.en.t.scope) := by
-  sorry
-
-/-- Name-blind `Checker.defeq`. Route: `engine_eval_term_terms_phys_frame` on `a`, then on `b` (its
-bound carried along the prefix, `termLen_le_of_prefix`), then `engine_types_agree_terms_phys_frame`. -/
-theorem checker_defeq_terms_phys_frame {ck ck' : check.Checker}
-    {a b : U32} {r : core.result.Result Bool (error_ast.Error error.Diagnostic)}
-    (hp : EngineTermsPhysOK ck.en)
-    (ha : a.val < termLen ck.en.t.scope) (hb : b.val < termLen ck.en.t.scope)
-    (h : check.Checker.defeq ck a b = .ok (r, ck')) :
-    EngineTermsPhysOK ck'.en ∧ TermsPrefix ck.en.t ck'.en.t := by
-  sorry
-
-/-- Name-blind `Checker.reduce`: a weak head normal form is returned as is, otherwise evaluated,
-reduced and read back. Route: `is_whnf` reads only (its `true` case returns `e`, bounded by `he`);
-`engine_eval_term_terms_phys_frame`, `engine_weak_head_terms_phys_frame`,
-`engine_read_back_terms_phys_frame`, chaining `TermsPrefix.trans`. -/
-theorem checker_reduce_terms_phys_frame {ck ck' : check.Checker} {e : U32}
-    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
-    (hp : EngineTermsPhysOK ck.en) (he : e.val < termLen ck.en.t.scope)
-    (h : check.Checker.reduce ck e = .ok (r, ck')) :
-    EngineTermsPhysOK ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧
-    (∀ res, r = .Ok res → res.val < termLen ck'.en.t.scope) := by
-  sorry
-
-/-- Name-blind `Checker.infer_sort`: infer, read the sort's level, and export it. Route:
-`engine_infer_term_terms_phys_frame`; `engine_level_of_sort_terms_phys_frame`; the `map_err` closure builds an error with no terms;
-`export_level_terms_phys_frame`. -/
-theorem checker_infer_sort_terms_phys_frame {ck ck' : check.Checker} {e : U32} {check1 : Bool}
-    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
-    (hp : EngineTermsPhysOK ck.en) (he : e.val < termLen ck.en.t.scope)
-    (h : check.Checker.infer_sort ck e check1 = .ok (r, ck')) :
-    EngineTermsPhysOK ck'.en ∧ TermsPrefix ck.en.t ck'.en.t := by
-  sorry
-
-/-- Name-blind `Checker.certify`: both sides' sorts, then their conversion. Route: `w = e`
-returns the checker unchanged; otherwise `checker_infer_sort_terms_phys_frame` on `e`, then on `w`,
-then `checker_defeq_terms_phys_frame`, the bounds of `e` and `w` carried along each prefix
-(`termLen_le_of_prefix`); every refusal, including a false conversion, builds an error with no
-storage and leaves the engine as the last step returned it. -/
-theorem checker_certify_terms_phys_frame {ck ck' : check.Checker} {e w : U32}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hp : EngineTermsPhysOK ck.en)
-    (he : e.val < termLen ck.en.t.scope) (hw : w.val < termLen ck.en.t.scope)
-    (h : check.Checker.certify ck e w = .ok (r, ck')) :
-    EngineTermsPhysOK ck'.en ∧ TermsPrefix ck.en.t ck'.en.t := by
-  sorry
-
-/-- Name-blind `Checker.whnf`. Route: `checker_reduce_terms_phys_frame`; on `Ok w`,
-`checker_certify_terms_phys_frame` with `e` (carried along the prefix) and `w`. -/
-theorem checker_whnf_terms_phys_frame {ck ck' : check.Checker}
-    {e : U32} {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
-    (hp : EngineTermsPhysOK ck.en) (he : e.val < termLen ck.en.t.scope)
-    (h : check.Checker.whnf ck e = .ok (r, ck')) :
-    EngineTermsPhysOK ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧
-    (∀ res, r = .Ok res → res.val < termLen ck'.en.t.scope) := by
-  sorry
-
-/-- Name-blind `Checker.checked_local`: preserves `EngineTermsPhysOK` and `TermsPrefix` across
-every `param_locals` iteration in `Nested::new_template` (zero `TermNamesIn` premise). 
-Route: `engine_infer_term_terms_phys_frame` (the type check), then `checker_local_terms_phys_frame`; `env` is kept by `engine_infer_term_keeps_key` (`congrArg NamesKey.env`) and `checker_local_terms_phys_frame`. -/
-theorem checker_checked_local_terms_phys_frame {ck ck' : check.Checker}
-    {ty : U32} {binder : Option U32}
-    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
-    (hp : EngineTermsPhysOK ck.en) (hty : ty.val < termLen ck.en.t.scope)
-    (h : check.Checker.checked_local ck ty binder = .ok (r, ck')) :
-    EngineTermsPhysOK ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
-    (∀ res, r = .Ok res → res.val < termLen ck'.en.t.scope) := by
-  sorry
-
-/-- Name-blind `Checker.pi`: preserves `EngineTermsPhysOK`, `TermsPrefix`, and output bounds
-across `param_locals` (zero `TermNamesIn` premise). 
-Route: `checker_whnf_terms_phys_frame`, with `env` kept along it by the `*_keeps_key` frames of `Checker.reduce`'s and `certify`'s steps (`engine_eval_term_keeps_key`, `engine_weak_head_keeps_key`, `engine_read_back_keeps_key`, `engine_infer_term_keeps_key`, `engine_level_of_sort_keeps_key`, `engine_export_level_keeps_key`, `engine_types_agree_keeps_key`); reading the reduct's `Pi` node and `local_context` leave the engine alone; the returned handles are the node's children (`packedChildrenIn_of_cell` on the store) or the reduct itself; the refusal builds an error with no storage. -/
-theorem checker_pi_terms_phys_frame {ck ck' : check.Checker} {e : U32}
-    {r : core.result.Result (U32 × U32 × U32) (error_ast.Error error.Diagnostic)}
-    (hp : EngineTermsPhysOK ck.en) (he : e.val < termLen ck.en.t.scope)
-    (h : check.Checker.pi ck e = .ok (r, ck')) :
-    EngineTermsPhysOK ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
-    (∀ a b c, r = .Ok (a, b, c) →
-      a.val < termLen ck'.en.t.scope ∧
-      b.val < termLen ck'.en.t.scope ∧
-      c.val < termLen ck'.en.t.scope) := by
-  sorry
-
 private theorem evalTermPhysFrame {rows : U32 → Option env.Decl} {en en' : nbe.Engine} {e : U32}
     {r : core.result.Result nbe.V (error_ast.Error error.Diagnostic)}
     (hp : EnginePhysOK rows en) (he : e.val < termLen en.t.scope)
@@ -2710,15 +3343,6 @@ theorem checker_defeq_phys_frame {rows : U32 → Option env.Decl} {ck ck' : chec
       obtain ⟨hp3, pre3, err3⟩ := engine_types_agree_phys_frame hp2 agree
       exact ⟨hp3, (pre1.trans pre2).trans pre3, err3⟩
 
-theorem checker_whnf_phys_frame {rows : U32 → Option env.Decl} {ck ck' : check.Checker}
-    {e : U32} {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
-    (hp : EnginePhysOK rows ck.en) (he : e.val < termLen ck.en.t.scope)
-    (h : check.Checker.whnf ck e = .ok (r, ck')) :
-    EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧
-    (∀ res, r = .Ok res → res.val < termLen ck'.en.t.scope) ∧
-    (∀ err, r = .Err err → ErrorPhysOK err ck'.en.env.names) := by
-  sorry
-
 /-- `Error::import` into a caller's `Terms` preserves `TermsPhysOK`, `TermNamesIn`, and
 `TermsPrefix` whenever `ErrorPhysOK err names` holds (`parse.rs:1844`, worker error import).
 Route: without storage the terms come back unchanged. With storage `st`, `herr` gives
@@ -2732,7 +3356,40 @@ theorem error_import_phys_frame {t t' : term.Terms}
     (ht : TermsPhysOK t) (hn : TermNamesIn t names) (herr : ErrorPhysOK err names)
     (hcall : error.ErrorDiagnostic.import err t = .ok (err', t')) :
     TermsPhysOK t' ∧ TermNamesIn t' names ∧ TermsPrefix t t' := by
-  sorry
+  unfold error.ErrorDiagnostic.import at hcall
+  cases err with
+  | Invalid d | Unsupported d =>
+    simp only [error.ErrorDiagnostic.diagnostic_mut, bind_ok] at hcall
+    simp only [ErrorPhysOK, errorStorage] at herr
+    conv at hcall => lhs; whnf
+    cases hstorage : d.storage with
+    | none =>
+      simp only [hstorage] at hcall
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      exact ⟨ht, hn, TermsPrefix.refl _⟩
+    | some storage =>
+      simp only [hstorage] at hcall
+      obtain ⟨sourceOK, sourceNames⟩ := herr storage hstorage
+      obtain ⟨⟨target, _⟩, htake, hcall⟩ := bind_eq_ok hcall
+      have htarget : t = target := by
+        unfold core.mem.take at htake
+        obtain ⟨_, _, htake⟩ := bind_eq_ok htake
+        exact (Prod.mk.inj (Result.ok_injective htake)).1
+      subst target
+      obtain ⟨exprs, _, hcall⟩ := bind_eq_ok hcall
+      obtain ⟨levels, _, hcall⟩ := bind_eq_ok hcall
+      obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+      obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+      obtain ⟨⟨_, importer⟩, himport, hcall⟩ := bind_eq_ok hcall
+      have initialized : ImporterOK names storage.terms t
+          { source := storage.terms, target := t, exprs := exprs, levels := levels } :=
+        ⟨rfl, ht, hn, TermsPrefix.refl _⟩
+      have imported := kernelException_import_exprs_ok sourceOK sourceNames himport initialized
+      obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+      obtain ⟨⟨_, finished⟩, hfinish, hcall⟩ := bind_eq_ok hcall
+      have hfinished := errorDiagnostic_import_loop_ok sourceOK sourceNames _ _ _ _ hfinish imported
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      exact ⟨hfinished.target, hfinished.targetNames, hfinished.grows⟩
 
 /-! ### Step 6: `native::authorized` physical frame (preserves `arenaVals` via rewind) -/
 

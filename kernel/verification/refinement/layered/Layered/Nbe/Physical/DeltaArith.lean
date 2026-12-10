@@ -1,5 +1,6 @@
 import Layered.Nbe.Physical.Contracts
 import Layered.Nbe.Physical.CoreBodiesC1
+import Layered.Nbe.Physical.InvBatchE
 
 /-!
 # Batch C1 Group 3: Delta Unfolding and Native Arithmetic (`DeltaArith`)
@@ -1095,13 +1096,505 @@ private theorem native_finish_bool {W G0 G2 Δ} {en en2 en' : nbe.Engine}
         (Evidence.mono_locals hp23.ghost.locals hEv1 Δ' hL hO)
         (hFalse rfl val1 _ hRes ⟨cB, hFitsB, rfl⟩)
 
-/-- The native arithmetic component's contract. Reopened by the re-pin that changed
-`native_arithmetic`'s open-read guard (old proof: `71a999b8cb:kernel/verification/refinement/layered/Layered/Nbe/Physical/DeltaArith.lean`);
-repair it from that body once the guard settles at the kpf2c re-pin. -/
+/-- Recover the two natural operands while preserving the engine state and failure receipt. -/
+theorem native_operands_step {W : World} {fs : Proof.Core.Functions}
+    (hc : CoreContract W fs) :
+    NativeOperandsSpec W (Proof.Core.native_operands (Proof.Core.body fs)) := by
+  rw [Proof.Core.native_operands.eq_body]
+  intro G Δ en en' op n v0 v1 a0 a1 whnfFlag r
+    hinv hclass hop hauth hread0 hbelow0 hallow0 hread1 hbelow1 hallow1 h
+  core_opaque dsimp only [Proof.Core.native_operands.body] at h
+  have hreserved : NatReservedOK W := hinv.world.authorizedNatReserved n hauth
+  obtain ⟨⟨right, en1⟩, hright, h⟩ := bind_eq_ok h
+  obtain ⟨G1, hp01, rightPost⟩ := hc.as_nat hinv hreserved hread1 hbelow1 hallow1 hright
+  cases right with
+  | Err err =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨G1, hp01, rightPost⟩
+  | Ok opt =>
+    cases opt with
+    | none =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨G1, hp01, trivial⟩
+    | some y =>
+      have horigin0 := hp01.ghost.valOrigin hread0
+      have horigin1 := hp01.ghost.valOrigin hread1
+      have hreads0 := hread0.mono hp01.ext
+      have hreads1 := hread1.mono hp01.ext
+      obtain ⟨isAdd, hisAdd, h⟩ := bind_eq_ok h
+      obtain ⟨choice, hchoice, h⟩ := bind_eq_ok h
+      have choicePost : choice = .inl en1 ∨
+          ∃ (en2 : nbe.Engine) (G2 : Ghost) (r2 : core.result.Result (Option (num_bigint.biguint.BigUint ×
+              num_bigint.biguint.BigUint)) nbe.Fail), choice = .inr (r2, en2) ∧
+            EnginePost W G Δ en en2 G2 ∧
+            match r2 with
+            | .Err f => FailureIn W G2 Δ en2 f
+            | .Ok none => True
+            | .Ok (some (x, y)) =>
+              Evidence W G2.locals ((G.handles.val v0).join (G.handles.val v1)) (.asNat a0 x.val) ∧
+              Evidence W G2.locals (G.handles.val v1) (.asNat a1 y.val) := by
+        by_cases hadd : isAdd = true
+        · simp only [hadd] at hchoice
+          obtain ⟨isOne, hisOne, hchoice⟩ := bind_eq_ok hchoice
+          by_cases hone : isOne = true
+          · simp only [hone] at hchoice
+            cases whnfFlag with
+            | false =>
+              simp only [Bool.false_eq_true, ↓reduceIte] at hchoice
+              exact .inl (Result.ok_injective hchoice).symm
+            | true =>
+              simp only [↓reduceIte] at hchoice
+              obtain ⟨fast, hfast, hchoice⟩ := bind_eq_ok hchoice
+              by_cases hprobe : core.option.Option.is_none en1.probe = true
+              · simp only [hprobe] at hfast
+                obtain ⟨view, hview, hfast⟩ := bind_eq_ok hfast
+                obtain ⟨head, hhead, hfast⟩ := bind_eq_ok hfast
+                obtain ⟨recursor, hrecursor, hfast⟩ := bind_eq_ok hfast
+                by_cases hrec : recursor = true
+                · simp only [hrec] at hfast
+                  obtain ⟨slot, hslot, hvalue, _⟩ := view_val_spec hview hhead
+                  have hneutral : ∃ hd sp, slot.val = .Neutral hd sp := by
+                    cases hhead' : head with
+                    | Neutral hd sp => exact ⟨hd, sp, hvalue.trans hhead'⟩
+                    | _ => rw [hhead', hrec] at hrecursor; cases Result.ok_injective hrecursor
+                  obtain ⟨hd, sp, hslotValue⟩ := hneutral
+                  obtain ⟨⟨left, en2⟩, hinc, hfast⟩ := bind_eq_ok hfast
+                  have hy := biguint_is_one_true (hone ▸ hisOne)
+                  obtain ⟨G2, hp12, hleft⟩ := hc.increment_operand hp01.inv hclass
+                    (nat_op_eq_add (hadd ▸ hisAdd) ▸ hop) hauth
+                    hreads1 (hp01.sameD.symm ▸ hbelow1) (horigin1 ▸ hallow1)
+                    (horigin1 ▸ hy ▸ rightPost)
+                    ⟨slot, hd, sp, hslot, hslotValue⟩
+                    hreads0 (hp01.sameD.symm ▸ hbelow0) (horigin0 ▸ hallow0) hinc
+                  cases left with
+                  | Err err =>
+                    cases Result.ok_injective hfast
+                    cases Result.ok_injective hchoice
+                    exact .inr ⟨en2, G2, .Err err, rfl, hp01.trans hp12, hleft⟩
+                  | Ok opt =>
+                    cases opt with
+                    | none =>
+                      obtain ⟨pair, hpair, hfast⟩ := bind_eq_ok hfast
+                      cases Result.ok_injective (show Result.ok none = Result.ok pair from hpair)
+                      cases Result.ok_injective hfast
+                      cases Result.ok_injective hchoice
+                      exact .inr ⟨en2, G2, .Ok none, rfl, hp01.trans hp12, trivial⟩
+                    | some x =>
+                      obtain ⟨pair, hpair, hfast⟩ := bind_eq_ok hfast
+                      simp only [core.option.Option.map_some,
+                        nbe.Engine.native_operands.closure.Insts.CoreOpsFunctionFnOnceTupleBigUintPairBigUintBigUint,
+                        nbe.Engine.native_operands.closure.Insts.CoreOpsFunctionFnOnceTupleBigUintPairBigUintBigUint.call_once] at hpair
+                      obtain ⟨_, hvalue, hpair⟩ := bind_eq_ok hpair
+                      cases Result.ok_injective hvalue
+                      cases Result.ok_injective hpair
+                      cases Result.ok_injective hfast
+                      cases Result.ok_injective hchoice
+                      rw [horigin0, horigin1] at hleft
+                      exact .inr ⟨en2, G2, .Ok (some (x, y)), rfl, hp01.trans hp12,
+                        hleft, Evidence.mono_locals hp12.ghost.locals rightPost⟩
+                · simp only [hrec] at hfast
+                  cases Result.ok_injective hfast
+                  exact .inl (Result.ok_injective hchoice).symm
+              · simp only [hprobe] at hfast
+                cases Result.ok_injective hfast
+                exact .inl (Result.ok_injective hchoice).symm
+          · simp only [hone] at hchoice
+            exact .inl (Result.ok_injective hchoice).symm
+        · simp only [hadd] at hchoice
+          exact .inl (Result.ok_injective hchoice).symm
+      rcases choicePost with rfl | ⟨en2, G2, r2, rfl, hp02, hpost⟩
+      · obtain ⟨⟨left, en2⟩, hleft, h⟩ := bind_eq_ok h
+        obtain ⟨G2, hp12, hl⟩ := hc.as_nat hp01.inv hreserved hreads0
+          (hp01.sameD.symm ▸ hbelow0) (horigin0 ▸ hallow0) hleft
+        cases left with
+        | Err err =>
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          exact ⟨G2, hp01.trans hp12, hl⟩
+        | Ok opt =>
+          cases opt with
+          | none =>
+            obtain ⟨pair, hpair, h⟩ := bind_eq_ok h
+            cases Result.ok_injective (show Result.ok none = Result.ok pair from hpair)
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+            exact ⟨G2, hp01.trans hp12, trivial⟩
+          | some x =>
+            obtain ⟨pair, hpair, h⟩ := bind_eq_ok h
+            simp only [core.option.Option.map_some,
+              nbe.Engine.native_operands.closure.Insts.CoreOpsFunctionFnOnceTupleBigUintPairBigUintBigUint,
+              nbe.Engine.native_operands.closure.Insts.CoreOpsFunctionFnOnceTupleBigUintPairBigUintBigUint.call_once] at hpair
+            obtain ⟨_, hvalue, hpair⟩ := bind_eq_ok hpair
+            cases Result.ok_injective hvalue
+            cases Result.ok_injective hpair
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+            rw [horigin0] at hl
+            exact ⟨G2, hp01.trans hp12,
+              fun Δ' hlocals hallow => hl Δ' hlocals (origin_join_refines_left _ _ Δ' hallow),
+              Evidence.mono_locals hp12.ghost.locals rightPost⟩
+      · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact ⟨G2, hp02, hpost⟩
+
 theorem native_arithmetic_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     NativeArithmeticSpec W (Proof.Core.native_arithmetic (Proof.Core.body fs)) := by
-  sorry
+  rw [Proof.Core.native_arithmetic.eq_body]
+  intro G Δ en en' n sp whnfFlag us args vs r hinv hspR hspH hargsBel hCls hvsAllow hcall
+  core_opaque dsimp only [Proof.Core.native_arithmetic.body] at hcall
+  obtain ⟨off, _, hcall⟩ := bind_eq_ok hcall
+  cases off
+  case true =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    exact ⟨G, EnginePost.refl hinv, trivial⟩
+  simp only [Bool.false_eq_true, ↓reduceIte] at hcall
+  obtain ⟨vw, hvw, hcall⟩ := bind_eq_ok hcall
+  simp only [hvw, bind_ok] at hcall
+  obtain ⟨iLen, hiLen, hcall⟩ := bind_eq_ok hcall
+  by_cases hne2 : (iLen != 2#u32) = true
+  · simp only [hne2, ↓reduceIte] at hcall
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    exact ⟨G, EnginePost.refl hinv, trivial⟩
+  · simp only [hne2, Bool.false_eq_true, ↓reduceIte] at hcall
+    have hiLen2 : iLen = 2#u32 := UScalar.eq_of_val_eq (by simpa [bne_iff_ne] using hne2)
+    have hvsLen : vs.length = 2 := by
+      have := view_spine_len_spec hvw hspH hiLen
+      rw [hiLen2] at this; exact this.symm
+    obtain ⟨sName, hsName, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨oOp, hoOp, hcall⟩ := bind_eq_ok hcall
+    cases oOp with
+    | none =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      exact ⟨G, EnginePost.refl hinv, trivial⟩
+    | some op =>
+      have hOp : W.natOp n = some op := hinv.world.natOpMatch vw n sName op hvw hsName hoOp
+      obtain ⟨oAuth, hoAuth, hcall⟩ := bind_eq_ok hcall
+      cases oAuth with
+      | none =>
+        obtain ⟨demand, _, hcall⟩ := bind_eq_ok hcall
+        cases demand with
+        | false =>
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+          exact ⟨G, EnginePost.refl hinv, trivial⟩
+        | true =>
+          obtain ⟨budget, _, hcall⟩ := bind_eq_ok hcall
+          obtain ⟨⟨answer, next⟩, hbeat, hcall⟩ := bind_eq_ok hcall
+          have hp : EnginePost W G Δ en { en with wanted := some n, budget := budget } G :=
+            hinv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hinv.trialEvals
+          have hn := hp.trans (Inv.of_heartbeat hp.inv hbeat)
+          cases answer <;> obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall) <;>
+            exact ⟨G, hn, (by receipt)⟩
+      | some authorized =>
+        cases authorized
+        case false =>
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+          exact ⟨G, EnginePost.refl hinv, trivial⟩
+        have hAuth : W.authorized n := hinv.extra.native n true (hashmap_get_mem_u32 hoAuth) rfl op hOp
+        obtain ⟨argsSl, hargsSl, hcall⟩ := bind_eq_ok hcall
+        obtain ⟨arg0, harg0, hcall⟩ := bind_eq_ok hcall
+        obtain ⟨arg1, harg1, hcall⟩ := bind_eq_ok hcall
+        -- Unpack `vs = [arg0, arg1]` and `args = [a0, a1]`
+        obtain ⟨vs0, hspH0, hfor⟩ := SpineHandles.of_reads hspR
+        have hvsEq : vs0 = vs := SpineHandles.functional hspH0 hspH
+        subst hvsEq
+        obtain ⟨x0, x1, hvsPair⟩ := list_len_two_elim hvsLen
+        subst hvsPair
+        have hslArgsEq : argsSl.val = [x0, x1] := view_args_spec hvw hspH hargsSl
+        have hx0 : arg0 = x0 := slice_index_0_2 hslArgsEq harg0
+        have hx1 : arg1 = x1 := slice_index_1_2 hslArgsEq harg1
+        subst hx0; subst hx1
+        cases hfor with
+        | cons hArg0R hfor1 =>
+          cases hfor1 with
+          | cons hArg1R hfor2 =>
+            cases hfor2 with
+            | nil =>
+              rename_i a0 a1
+              have hA0Bel : a0.Below en.d.val := hargsBel a0 (by simp)
+              have hA1Bel : a1.Below en.d.val := hargsBel a1 (by simp)
+              have hA0Allow : (G.handles.val arg0).Allows Δ := hvsAllow arg0 (by simp)
+              have hA1Allow : (G.handles.val arg1).Allows Δ := hvsAllow arg1 (by simp)
+              obtain ⟨⟨en0, isOpen⟩, hclosed, hcall⟩ := bind_eq_ok hcall
+              have hp0 : EnginePost W G Δ en en0 G := by
+                by_cases he : en.eager = true
+                · simp only [he, ↓reduceIte] at hclosed
+                  cases Result.ok_injective hclosed
+                  exact EnginePost.refl hinv
+                · simp only [he] at hclosed
+                  obtain ⟨⟨closed0, en1⟩, hclose0, hclosed⟩ := bind_eq_ok hclosed
+                  have hp1 := (hinv.of_closed hclose0).1
+                  cases closed0 with
+                  | false =>
+                    obtain ⟨⟨middle, _⟩, hmiddle, hclosed⟩ := bind_eq_ok hclosed
+                    cases Result.ok_injective hmiddle
+                    cases Result.ok_injective hclosed
+                    exact hp1
+                  | true =>
+                    obtain ⟨⟨middle, b⟩, hmiddle, hclosed⟩ := bind_eq_ok hclosed
+                    obtain ⟨⟨closed1, en2⟩, hclose1, hmiddle⟩ := bind_eq_ok hmiddle
+                    cases Result.ok_injective hmiddle
+                    cases Result.ok_injective hclosed
+                    exact hp1.trans (hp1.inv.of_closed hclose1).1
+              obtain ⟨probed, _, hcall⟩ := bind_eq_ok hcall
+              obtain ⟨budget, _, hcall⟩ := bind_eq_ok hcall
+              have hpProbe := hp0.trans (Inv.withProbe hp0.inv budget)
+              obtain ⟨⟨operands, en1⟩, hoperands, hcall⟩ := bind_eq_ok hcall
+              obtain ⟨G2, hp1, hOper⟩ := hc.native_operands hpProbe.inv hCls hOp hAuth
+                (hArg0R.mono hpProbe.ext) (hpProbe.sameD.symm ▸ hA0Bel)
+                (hpProbe.ghost.valOrigin hArg0R ▸ hA0Allow)
+                (hArg1R.mono hpProbe.ext) (hpProbe.sameD.symm ▸ hA1Bel)
+                (hpProbe.ghost.valOrigin hArg1R ▸ hA1Allow) hoperands
+              have hp01 := hpProbe.trans hp1
+              obtain ⟨choice, hchoice, hcall⟩ := bind_eq_ok hcall
+              have hchoicePost :
+                  (∃ next, choice = .inl next ∧ EnginePost W G2 Δ en1 next G2 ∧ next.failure = en1.failure) ∨
+                  (∃ next, choice = .inr (.Ok none, next) ∧ EnginePost W G2 Δ en1 next G2) := by
+                cases probed with
+                | false =>
+                  simp only [Bool.false_eq_true, ↓reduceIte] at hchoice
+                  cases Result.ok_injective hchoice
+                  exact .inl ⟨en1, rfl, EnginePost.refl hp1.inv, rfl⟩
+                | true =>
+                  simp only [↓reduceIte] at hchoice
+                  obtain ⟨⟨aborted, reset⟩, _, hchoice⟩ := bind_eq_ok hchoice
+                  have hpAborted := hp1.inv.withProbeAborted none reset
+                  cases aborted with
+                  | false =>
+                    cases Result.ok_injective hchoice
+                    exact .inl ⟨_, rfl, hpAborted, rfl⟩
+                  | true =>
+                    cases Result.ok_injective hchoice
+                    exact .inr ⟨_, rfl, hpAborted.trans (EnginePost.of_failure hpAborted.inv)⟩
+              rcases hchoicePost with ⟨self2, rfl, hp2, hfail⟩ | ⟨_, rfl, hp2⟩
+              · have hp02 := hp01.trans hp2
+                cases operands with
+                | Err err =>
+                  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+                  exact ⟨G2, hp02, hOper.post hp2 hfail⟩
+                | Ok pair =>
+                  cases pair with
+                  | none =>
+                    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+                    exact ⟨G2, hp02, trivial⟩
+                  | some p =>
+                    obtain ⟨a, b⟩ := p
+                    obtain ⟨left, right⟩ := hOper
+                    have hEv0 := left
+                    have hEv1 : Evidence W G2.locals ((G.handles.val arg0).join (G.handles.val arg1))
+                        (.asNat a1 b.val) := fun Δ' hlocals hallow =>
+                      right Δ' hlocals (origin_join_refines_right_of_allows hA0Allow hA1Allow Δ' hallow)
+                    cases op with
+                    | Add =>
+                      obtain ⟨res, hres, hcall⟩ := bind_eq_ok hcall
+                      simp only [num_bigint.biguint.BigUint.Insts.CoreOpsArithAddBigUintBigUint.add_spec,
+                        Result.ok.injEq] at hres
+                      subst hres
+                      exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1 rfl hcall
+                    | Sub =>
+                      obtain ⟨b2, hb2, hcall⟩ := bind_eq_ok hcall
+                      have hge := biguint_ge_iff hb2
+                      cases b2 with
+                      | true =>
+                        simp only [↓reduceIte] at hcall
+                        obtain ⟨res, hres, hcall⟩ := bind_eq_ok hcall
+                        have hle : b.val ≤ a.val := hge.mp rfl
+                        simp only [num_bigint.biguint.BigUint.Insts.CoreOpsArithSubBigUintBigUint.sub_spec,
+                          hle, ↓reduceIte, Result.ok.injEq] at hres
+                        subst hres
+                        exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1 rfl hcall
+                      | false =>
+                        simp only [Bool.false_eq_true, ↓reduceIte] at hcall
+                        obtain ⟨res, hres, hcall⟩ := bind_eq_ok hcall
+                        simp only [num_bigint.biguint.BigUint.Insts.Num_traitsIdentitiesZero.zero_spec,
+                          Result.ok.injEq] at hres
+                        subst hres
+                        have hlt : ¬ (b.val ≤ a.val) := fun h => by cases hge.mpr h
+                        have hsub0 : a.val - b.val = 0 := by omega
+                        exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1 (by simp [NativeResult, hsub0]) hcall
+                    | Mul =>
+                      obtain ⟨res, hres, hcall⟩ := bind_eq_ok hcall
+                      simp only [num_bigint.biguint.BigUint.Insts.CoreOpsArithMulBigUintBigUint.mul_spec,
+                        Result.ok.injEq] at hres
+                      subst hres
+                      exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1 rfl hcall
+                    | Pow =>
+                      obtain ⟨⟨rPow, en3⟩, hrPow, hcall⟩ := bind_eq_ok hcall
+                      cases rPow with
+                      | Err e =>
+                        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+                        exact ⟨G2, hp02.trans (native_count_post hp02.inv hrPow), (by receipt)⟩
+                      | Ok val1 =>
+                        obtain ⟨hen3, hval1Eq⟩ := native_count_spec hrPow
+                        subst en3
+                        dsimp only [uncurry] at hcall
+                        obtain ⟨bu, _, hcall⟩ := bind_eq_ok hcall
+                        obtain ⟨b2, _, hcall⟩ := bind_eq_ok hcall
+                        have hPowFinish : ∀ (hc' : (do
+                            let result ← num_bigint.biguint.BigUint.pow a val1
+                            let (v2, self3) ← nbe.Engine.nat self2 result
+                            ok (core.result.Result.Ok (some v2), self3)) = ok (r, en')),
+                            NativeArithPost W G Δ en en' n us a0 a1 arg0 arg1 r := by
+                          intro hc'
+                          obtain ⟨res, hres, hc'⟩ := bind_eq_ok hc'
+                          simp only [num_bigint.biguint.BigUint.pow_spec, Result.ok.injEq] at hres
+                          subst hres
+                          exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1
+                            (by simp [NativeResult, hval1Eq]) hc'
+                        cases b2 with
+                        | false =>
+                          simp only [Bool.false_eq_true, ↓reduceIte] at hcall
+                          exact hPowFinish hcall
+                        | true =>
+                          simp only [↓reduceIte] at hcall
+                          split at hcall
+                          · obtain ⟨i1, _, hcall⟩ := bind_eq_ok hcall
+                            simp only [lift, bind_ok] at hcall
+                            obtain ⟨i3, _, hcall⟩ := bind_eq_ok hcall
+                            obtain ⟨i4, _, hcall⟩ := bind_eq_ok hcall
+                            split at hcall
+                            · obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+                              obtain ⟨⟨_, en4⟩, hf4, hcall⟩ := bind_eq_ok hcall
+                              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+                              exact ⟨G2, hp02.trans (EnginePost.of_fail hp02.inv hf4), (by receipt)⟩
+                            · exact hPowFinish hcall
+                          · exact hPowFinish hcall
+                    | Div =>
+                      obtain ⟨b2, hb2, hcall⟩ := bind_eq_ok hcall
+                      have hz := biguint_is_zero_iff hb2
+                      cases b2 with
+                      | true =>
+                        simp only [↓reduceIte] at hcall
+                        obtain ⟨res, hres, hcall⟩ := bind_eq_ok hcall
+                        simp only [num_bigint.biguint.BigUint.Insts.Num_traitsIdentitiesZero.zero_spec,
+                          Result.ok.injEq] at hres
+                        subst hres
+                        have hb0 : b.val = 0 := hz.mp rfl
+                        exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1
+                          (by simp [NativeResult, hb0]) hcall
+                      | false =>
+                        simp only [Bool.false_eq_true, ↓reduceIte] at hcall
+                        obtain ⟨res, hres, hcall⟩ := bind_eq_ok hcall
+                        have hne0 : b.val ≠ 0 := fun h => by cases hz.mpr h
+                        simp only [num_bigint.biguint.BigUint.Insts.CoreOpsArithDivBigUintBigUint.div_spec,
+                          hne0, ↓reduceIte, Result.ok.injEq] at hres
+                        subst hres
+                        exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1 rfl hcall
+                    | Mod =>
+                      obtain ⟨b2, hb2, hcall⟩ := bind_eq_ok hcall
+                      have hz := biguint_is_zero_iff hb2
+                      cases b2 with
+                      | true =>
+                        simp only [↓reduceIte] at hcall
+                        have hb0 : b.val = 0 := hz.mp rfl
+                        exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1
+                          (by simp [NativeResult, hb0]) hcall
+                      | false =>
+                        simp only [Bool.false_eq_true, ↓reduceIte] at hcall
+                        obtain ⟨res, hres, hcall⟩ := bind_eq_ok hcall
+                        have hne0 : b.val ≠ 0 := fun h => by cases hz.mpr h
+                        simp only [num_bigint.biguint.BigUint.Insts.CoreOpsArithRemBigUintBigUint.rem_spec,
+                          hne0, ↓reduceIte, Result.ok.injEq] at hres
+                        subst hres
+                        exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1 rfl hcall
+                    | Gcd =>
+                      obtain ⟨res, hres, hcall⟩ := bind_eq_ok hcall
+                      simp only [num_bigint.biguint.BigUint.Insts.Num_integerIntegerParseBigIntError.gcd_spec,
+                        Result.ok.injEq] at hres
+                      subst hres
+                      exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1 rfl hcall
+                    | Beq =>
+                      obtain ⟨b2, hb2, hcall⟩ := bind_eq_ok hcall
+                      have hb2T : b2 = true := by
+                        simp [native.Op.Insts.CoreCmpPartialEqOp.eq, native.Op.read_discriminant] at hb2
+                        exact hb2
+                      subst hb2T
+                      simp only [↓reduceIte] at hcall
+                      obtain ⟨yes, hyes, hcall⟩ := bind_eq_ok hcall
+                      have heqIff := biguint_eq_iff hyes
+                      exact native_finish_bool hp02 hCls hOp hAuth hEv0 hEv1
+                        (fun ht b0 c0 hRes hNm => by
+                          have hEq : a.val = b.val := heqIff.mp ht
+                          simp only [NativeResult, beq_iff_eq, hEq, ↓reduceIte]
+                          exact ⟨b0, hRes, hNm⟩)
+                        (fun hf b0 c0 hRes hNm => by
+                          have hNe : a.val ≠ b.val := fun h => by cases heqIff.mpr h; cases hf
+                          simp only [NativeResult, beq_iff_eq, hNe, ↓reduceIte]
+                          exact ⟨b0, hRes, hNm⟩) hcall
+                    | Ble =>
+                      obtain ⟨b2, hb2, hcall⟩ := bind_eq_ok hcall
+                      have hb2F : b2 = false := by
+                        simp [native.Op.Insts.CoreCmpPartialEqOp.eq, native.Op.read_discriminant] at hb2
+                        exact hb2
+                      subst hb2F
+                      simp only [Bool.false_eq_true, ↓reduceIte] at hcall
+                      obtain ⟨yes, hyes, hcall⟩ := bind_eq_ok hcall
+                      have hleIff := biguint_le_iff hyes
+                      exact native_finish_bool hp02 hCls hOp hAuth hEv0 hEv1
+                        (fun ht b0 c0 hRes hNm => by
+                          have hLe : a.val ≤ b.val := hleIff.mp ht
+                          simp only [NativeResult, hLe, ↓reduceIte]
+                          exact ⟨b0, hRes, hNm⟩)
+                        (fun hf b0 c0 hRes hNm => by
+                          have hNle : ¬ (a.val ≤ b.val) := fun h => by cases hleIff.mpr h; cases hf
+                          simp only [NativeResult, hNle, ↓reduceIte]
+                          exact ⟨b0, hRes, hNm⟩) hcall
+                    | Land =>
+                      obtain ⟨res, hres, hcall⟩ := bind_eq_ok hcall
+                      simp only [num_bigint.biguint.BigUint.Insts.CoreOpsBitBitAndBigUintBigUint.bitand_spec,
+                        Result.ok.injEq] at hres
+                      subst hres
+                      exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1 rfl hcall
+                    | Lor =>
+                      obtain ⟨res, hres, hcall⟩ := bind_eq_ok hcall
+                      simp only [num_bigint.biguint.BigUint.Insts.CoreOpsBitBitOrBigUintBigUint.bitor_spec,
+                        Result.ok.injEq] at hres
+                      subst hres
+                      exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1 rfl hcall
+                    | Xor =>
+                      obtain ⟨res, hres, hcall⟩ := bind_eq_ok hcall
+                      simp only [num_bigint.biguint.BigUint.Insts.CoreOpsBitBitXorBigUintBigUint.bitxor_spec,
+                        Result.ok.injEq] at hres
+                      subst hres
+                      exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1 rfl hcall
+                    | ShiftLeft =>
+                      obtain ⟨b2, hb2, hcall⟩ := bind_eq_ok hcall
+                      have hz := biguint_is_zero_iff hb2
+                      cases b2 with
+                      | true =>
+                        simp only [↓reduceIte] at hcall
+                        have ha0 : a.val = 0 := hz.mp rfl
+                        exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1
+                          (by simp [NativeResult, ha0]) hcall
+                      | false =>
+                        simp only [Bool.false_eq_true, ↓reduceIte] at hcall
+                        obtain ⟨⟨rShl, en3⟩, hrShl, hcall⟩ := bind_eq_ok hcall
+                        cases rShl with
+                        | Err e =>
+                          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+                          exact ⟨G2, hp02.trans (native_count_post hp02.inv hrShl), (by receipt)⟩
+                        | Ok val1 =>
+                          obtain ⟨hen3, hval1Eq⟩ := native_count_spec hrShl
+                          subst en3
+                          dsimp only [uncurry] at hcall
+                          obtain ⟨i1, _, hcall⟩ := bind_eq_ok hcall
+                          simp only [lift, bind_ok] at hcall
+                          obtain ⟨i3, _, hcall⟩ := bind_eq_ok hcall
+                          obtain ⟨i4, _, hcall⟩ := bind_eq_ok hcall
+                          split at hcall
+                          · obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+                            obtain ⟨⟨_, en4⟩, hf4, hcall⟩ := bind_eq_ok hcall
+                            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+                            exact ⟨G2, hp02.trans (EnginePost.of_fail hp02.inv hf4), (by receipt)⟩
+                          · obtain ⟨res, hres, hcall⟩ := bind_eq_ok hcall
+                            simp only [num_bigint.biguint.BigUint.Insts.CoreOpsBitShlU32BigUint.shl_spec,
+                              Result.ok.injEq] at hres
+                            subst hres
+                            exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1
+                              (by simp [NativeResult, Nat.shiftLeft_eq, hval1Eq]) hcall
+                    | ShiftRight =>
+                      obtain ⟨res, hres, hcall⟩ := bind_eq_ok hcall
+                      have hsr := verified_shift_right_spec hres
+                      exact native_finish_nat hp02 hCls hOp hAuth hEv0 hEv1
+                        (by simp [NativeResult, hsr]) hcall
+              · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+                exact ⟨G2, hp01.trans hp2, trivial⟩
 
 theorem unfold_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :

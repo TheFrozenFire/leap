@@ -51,8 +51,8 @@ private def KeyLive (ev : env.Environment) : env.NameKey → Prop
 
 /-- Interning a live key keeps the name keys consistent. -/
 private theorem keysOK_internIn {ev ev' : env.Environment} {key : env.NameKey} {n : U32}
-    {buf buf' : String} {track : Bool} (hk : NameKeysOK ev) (hkey : KeyLive ev key)
-    (h : env.Environment.intern_name_in ev key buf track = Result.ok (n, ev', buf')) : NameKeysOK ev' := by
+    {buf buf' : String} (hk : NameKeysOK ev) (hkey : KeyLive ev key)
+    (h : env.Environment.intern_name_in ev key buf true = Result.ok (n, ev', buf')) : NameKeysOK ev' := by
   obtain ⟨hnt', hget, -, hxk⟩ := intern_name_tables hk.tables h
   obtain ⟨hcells, -, -⟩ := intern_name_shape hk.tables h
   have hnames := (intern_name_facts hk.tables h).2.1
@@ -77,7 +77,7 @@ private theorem keysOK_internIn {ev ev' : env.Environment} {key : env.NameKey} {
       exact hm'
     have hkm : ∃ x, arenaCell ev'.name_keys m.val = some x := by cases hd <;> exact ⟨_, ‹_›⟩
     obtain ⟨x, hx⟩ := hkm
-    rcases hcells m.val x hx with hold | ⟨_, _, _, d, m', hd', hm'⟩
+    rcases hcells m.val x hx with hold | ⟨_, _, _, d, hd', hmd⟩
     · have hlt : m.val < arenaLen ev.name_keys := hk.tables.2.1.some_lt hold
       have hagree : ∀ i < arenaLen ev.name_keys, arenaCell ev'.name_keys i = arenaCell ev.name_keys i := by
         intro i hi
@@ -93,7 +93,7 @@ private theorem keysOK_internIn {ev ev' : env.Environment} {key : env.NameKey} {
       · exact ⟨_, hg⟩
     · rw [hq] at hd'
       cases Option.some.inj hd'
-      exact ⟨m', hm'⟩
+      exact hmd rfl
 
 /-- Without a compact interning table `str_name` is `intern_name_in` on the string key. -/
 private theorem str_name_intern {ev ev' : env.Environment} {pre n : U32} {part : Str}

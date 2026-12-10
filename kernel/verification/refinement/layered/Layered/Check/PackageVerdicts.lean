@@ -12,6 +12,44 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe.Phys
 
 namespace Layered.Check
 
+private theorem seedNativeMembership {m : NativeVerdicts} {key : U32} {value : Bool}
+    {entry : std.collections.hash.map.Entry U32 Bool alloc.alloc.Global}
+    {back : std.collections.hash.map.Entry U32 Bool alloc.alloc.Global → NativeVerdicts}
+    {selected : Bool}
+    {write : Bool → std.collections.hash.map.Entry U32 Bool alloc.alloc.Global}
+    (read : std.collections.hash.map.HashMap.entry core.cmp.EqU32 U32.Insts.CoreHashHash
+      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher m key = Result.ok (entry, back))
+    (insert : std.collections.hash.map.Entry.or_insert entry value = Result.ok (selected, write)) :
+    ∀ x ∈ (back (write selected)).contents.entries, x ∈ m.contents.entries ∨ x = (key, value) := by
+  classical
+  unfold std.collections.hash.map.HashMap.entry at read
+  rw [KernelModel.search_identity _ Leap.Refinement.Models.eqSpec_u32] at read
+  simp only [bind_ok] at read
+  split at read
+  · rename_i stored old found
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective read)
+    unfold std.collections.hash.map.Entry.or_insert at insert
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective insert)
+    intro x hx
+    apply Or.inl
+    change x ∈ (KernelModel.updateValue m.contents stored old).entries at hx
+    simp only [KernelModel.updateValue, List.mem_map] at hx
+    obtain ⟨p, hp, rfl⟩ := hx
+    by_cases same : p.1 = stored
+    · simp only [same, ↓reduceIte]
+      exact List.mem_of_find?_eq_some found
+    · simpa only [same, ↓reduceIte] using hp
+  · split at read
+    · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective read)
+      unfold std.collections.hash.map.Entry.or_insert at insert
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective insert)
+      intro x hx
+      change x ∈ (m.contents.put key value).entries at hx
+      simp only [KernelModel.FiniteMap.put, KernelModel.FiniteMap.erase, List.mem_cons,
+        List.mem_filter] at hx
+      exact hx.elim Or.inr (fun old => Or.inl old.1)
+    · exact (vis_not_ok read).elim
+
 /-- The base-seeding loop of `stage_store` (`parse.rs`) changes only the native map, and every positive verdict
 it leaves comes from the store or from the base map. -/
 private theorem stage_seed_loop (P : U32 → Prop)
@@ -20,7 +58,26 @@ private theorem stage_seed_loop (P : U32 → Prop)
     (hc : ∀ n, (n, true) ∈ store.native.contents.entries → P n)
     (hb : ∀ n, (n, true) ∈ xs → P n) :
     out = { store with native := out.native } ∧ (∀ n, (n, true) ∈ out.native.contents.entries → P n) := by
-  sorry
+  induction xs generalizing store out with
+  | nil =>
+    unfold parse.Input.stage_store_loop at h
+    simp only [std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.next, bind_ok] at h
+    cases Result.ok_injective h
+    exact ⟨rfl, hc⟩
+  | cons item rest ih =>
+    obtain ⟨key, value⟩ := item
+    unfold parse.Input.stage_store_loop at h
+    simp only [std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.next,
+      nbe.Store.verdicts, bind_ok] at h
+    obtain ⟨⟨entry, back⟩, read, h⟩ := bind_eq_ok h
+    obtain ⟨⟨selected, write⟩, inserted, h⟩ := bind_eq_ok h
+    have step : ∀ n, (n, true) ∈ (back (write selected)).contents.entries → P n := by
+      intro n hn
+      rcases seedNativeMembership read inserted _ hn with old | new
+      · exact hc n old
+      · exact hb n (List.mem_cons.mpr (.inl new))
+    obtain ⟨frame, receipts⟩ := ih _ out h step (fun n hn => hb n (List.mem_cons_of_mem _ hn))
+    exact ⟨frame, receipts⟩
 
 /-- `stage_store` (`parse.rs`) selects the checking store for the context, leaving the default store behind;
 the base supplies missing verdicts only when its key is the context's. The selected store has the context's
@@ -58,12 +115,77 @@ theorem VerdictsFrom.trans {s'' s' s : nbe.Store} {base : nbe.Known × NativeVer
 theorem VerdictsFrom.of_eq {s' s : nbe.Store} (base : nbe.Known × NativeVerdicts) (hn : s'.native = s.native)
     (hk : s'.verdict_known = s.verdict_known) : VerdictsFrom s' s base := fun _ hm => .inl ⟨by rw [← hn]; exact hm, hk⟩
 
+private theorem stageStoreResult {inp : parse.Input} {checks store rest : nbe.Store} {ctx : synthetic.Context}
+    (run : parse.Input.stage_store inp checks ctx = Result.ok (store, rest)) :
+    ∃ selected, nbe.Store.Insts.CoreDefaultDefault.default = Result.ok rest ∧
+      nbe.Store.for_context checks ctx = Result.ok selected ∧
+      (store = selected ∨
+        (inp.base_verdicts.1 = ctx.known ∧
+          parse.Input.stage_store_loop ⟨KernelModel.mapOrder inp.base_verdicts.2⟩ selected = Result.ok store)) := by
+  classical
+  unfold parse.Input.stage_store at run
+  obtain ⟨⟨before, default⟩, take, run⟩ := bind_eq_ok run
+  unfold core.mem.take at take
+  obtain ⟨_, fresh, take⟩ := bind_eq_ok take
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective take)
+  obtain ⟨selected, hselected, run⟩ := bind_eq_ok run
+  obtain ⟨key, known, run⟩ := bind_eq_ok run
+  have keyIs : key = ctx.known := by
+    unfold synthetic.Context.impl.known at known
+    obtain ⟨_, _, known⟩ := bind_eq_ok known
+    exact (Result.ok_injective known).symm
+  cases keyIs
+  simp only [Layered.Nbe.verdict_known_eq, bind_ok] at run
+  change (if decide (ctx.known = inp.base_verdicts.1) = true then _ else _) = _ at run
+  split at run
+  · rename_i hkey
+    obtain ⟨iter, iterator, run⟩ := bind_eq_ok run
+    obtain ⟨seeded, seed, run⟩ := bind_eq_ok run
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    simp only [SharedAHashMap.Insts.CoreIterTraitsCollectIntoIteratorPairSharedAKSharedAVIter.into_iter,
+      std.collections.hash.map.HashMap.iter] at iterator
+    cases Result.ok_injective iterator
+    exact ⟨selected, fresh, hselected, .inr ⟨(of_decide_eq_true hkey).symm, seed⟩⟩
+  · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact ⟨selected, fresh, hselected, .inl rfl⟩
+
+private theorem stageSelectedSource {checks selected : nbe.Store} {ctx : synthetic.Context}
+    (run : nbe.Store.for_context checks ctx = Result.ok selected) :
+    selected.verdict_known = ctx.known ∧
+      (∀ n, (n, true) ∈ selected.native.contents.entries →
+        (n, true) ∈ checks.native.contents.entries ∧ checks.verdict_known = ctx.known) := by
+  obtain ⟨key, before, vs, known, _, _, kept, cleared, rfl⟩ := Layered.Nbe.store_for_context_spec run
+  have keyIs : key = ctx.known := by
+    unfold synthetic.Context.impl.known at known
+    obtain ⟨_, _, known⟩ := bind_eq_ok known
+    exact (Result.ok_injective known).symm
+  cases keyIs
+  refine ⟨rfl, ?_⟩
+  intro n hn
+  by_cases same : checks.verdict_known = ctx.known
+  · exact ⟨kept same ▸ hn, same⟩
+  · have empty := cleared same
+    unfold std.collections.hash.map.HashMap.clear at empty
+    cases Result.ok_injective empty
+    cases hn
+
 /-- The store `stage_store` (`parse.rs`) selects has the context's key, and its positive verdicts come from the
 store it is given under an equal key, or from the base verdicts under the base key. -/
 theorem stage_store_from {inp : parse.Input} {checks : nbe.Store} {ctx : synthetic.Context}
     {store rest : nbe.Store} (h : parse.Input.stage_store inp checks ctx = Result.ok (store, rest)) :
     store.verdict_known = ctx.known ∧ VerdictsFrom store checks inp.base_verdicts := by
-  sorry
+  obtain ⟨selected, _, select, done⟩ := stageStoreResult h
+  obtain ⟨key, source⟩ := stageSelectedSource select
+  rcases done with rfl | ⟨baseKey, seeded⟩
+  · exact ⟨key, fun n hn => let orig := source n hn; .inl ⟨orig.1, key.trans orig.2.symm⟩⟩
+  · let P := fun n =>
+      ((n, true) ∈ checks.native.contents.entries ∧ checks.verdict_known = ctx.known) ∨
+        (n, true) ∈ inp.base_verdicts.2.contents.entries
+    obtain ⟨frame, positive⟩ := stage_seed_loop P _ _ _ seeded
+      (fun n hn => .inl (source n hn)) (fun _ hm => .inr ((KernelModel.mapOrder_perm _).mem_iff.mp hm))
+    have key' : store.verdict_known = ctx.known := (congrArg nbe.Store.verdict_known frame).trans key
+    exact ⟨key', fun n hn => (positive n hn).elim
+      (fun orig => .inl ⟨orig.1, key'.trans orig.2.symm⟩) (fun orig => .inr ⟨orig, key'.trans baseKey.symm⟩)⟩
 
 /-- `stage_store` leaves the default store behind; base seeding changes only the native map of the selected
 store. -/
@@ -71,7 +193,11 @@ theorem stage_store_fields {inp : parse.Input} {checks : nbe.Store} {ctx : synth
     {store rest : nbe.Store} (h : parse.Input.stage_store inp checks ctx = Result.ok (store, rest)) :
     ∃ selected, nbe.Store.Insts.CoreDefaultDefault.default = Result.ok rest ∧
       nbe.Store.for_context checks ctx = Result.ok selected ∧ store = { selected with native := store.native } := by
-  sorry
+  obtain ⟨selected, fresh, select, done⟩ := stageStoreResult h
+  rcases done with rfl | ⟨_, seed⟩
+  · exact ⟨store, fresh, select, rfl⟩
+  · exact ⟨selected, fresh, select, (stage_seed_loop (fun _ => True) _ _ _ seed (fun _ _ => trivial)
+      (fun _ _ => trivial)).1⟩
 
 /-- `take_package_store` (`parse.rs`): it reads the context, moves the package verdicts out of the input into a
 store, selects that store for the context, and records the receipts of the visible operations into it. The input
@@ -141,5 +267,8 @@ theorem finish_package_ok {inp inp' : parse.Input}
     r = .Ok () ∧ inp'.t = inp.t ∧ inp'.env = inp.env ∧ inp'.jobs = inp.jobs ∧
       inp' = { inp with count := inp'.count } := by
   sorry
+
+#print axioms stage_store_from
+#print axioms stage_store_fields
 
 end Layered.Check
