@@ -555,7 +555,141 @@ theorem whnf_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : 
               TypedRead L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) resBody w' T ∧
               ExprProjTeleOK L.E L.B L.nodes resBody w' ∧
               (L.E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst ≡ w'.subst Ξ.letSubst : T)) := by
-  sorry
+  obtain ⟨ready, store, t, s, ck, ck1, ls, bs, r, w0, ck2, ck', start, passes, hq, hrun, hbs, hred, hlv, -, hbind,
+    hw, hout⟩ := whnf_under_frame h
+  have hrun0 := hrun
+  have hnil : (alloc.vec.Vec.new U32).val = [] := rfl
+  cases hrun with
+  | @cons _ _ _ _ _ _ q' c1 ls1 body r1 t1 bs1 _ _ _ hsA hsubA hpushA hq' hrestA =>
+  cases hrestA
+  have hbs1 : bs.val = [r1] := by rw [Leap.Refinement.Models.vec_push_val hpushA, hnil]; rfl
+  rw [hbs1] at hbs
+  obtain rfl : r = r1 := (by simpa using hbs : r1 = r).symm
+  obtain ⟨ys0, hys0, hlen0⟩ := openSteps_locals hsA
+  have hlsn : ls.val.length = n.val := by rw [hys0, hnil, List.nil_append]; exact hlen0 rfl
+  have hlsne : ls.val ≠ [] := fun h0 => by rw [h0] at hlsn; simp at hlsn; omega
+  have hbind' := hbind hlsne
+  refine ⟨ready, store, s, t, ck, _, ck2, ck', ls, bs, r, w0, start, passes, hq, hrun0, hbs1, hred, hbind', hw, hout,
+    ?_⟩
+  intro G hok hlw hinst hE hK hNat hst hev
+  obtain ⟨G', Δ, hinv, ho, -, -, ht, henv, hctx, hkn, hloc, hpar, -, -, -⟩ :=
+    query_checker_ok (rows := rows) hq hok hlw hinst hE hK hNat hst
+  obtain ⟨te, hte⟩ := ho.decodes (by rw [ht]; exact hev)
+  -- the opened binders
+  obtain ⟨bsA, xs, ids, zs, hpeelA, hls1, hloc1, hxs, hob⟩ :=
+    openSteps_first hF hsA hinv ho hte .nil (fun h => absurd rfl h) rfl
+  rw [hloc, List.nil_append] at hloc1
+  rw [hnil, List.nil_append] at hls1
+  obtain ⟨hp1, -, hl1, tbA, fs1, hbA, hfs1⟩ := openSteps_post hF hsA hinv ho hte .nil (fun h => absurd rfl h)
+  have hfsE : fs1 = ids.map .free := freeArgs_eq hxs (by rw [hls1] at hfs1; exact hfs1)
+  have hdv : (alloc.vec.Vec.deref ls).val = ls.val := by simp [alloc.vec.Vec.deref, Slice.from_val]
+  obtain ⟨hqA, hrawA⟩ := subst_many_post hF (values := alloc.vec.Vec.deref ls) hp1.inv hp1.outer
+    (by rw [hdv]; exact hl1) hbA (by rw [hdv]; exact hfs1) hsubA
+  rw [hfsE] at hrawA
+  rw [hloc] at hob
+  have hids : ∀ j (hj : j < ids.length), ids[j].val = 0 + j := hob.ids_val
+  have hnodup : ids.Nodup := ids_nodup_of_val hids
+  have hidsn : ids.length = n.val := by rw [← hxs.length_eq, ← hls1, hlsn]
+  have hzsn : zs.length = n.val := by rw [(hob.length).2, ← (hob.length).1, hidsn]
+  -- the reduct
+  have hrl : r.val < termLen t1.scope := rawTermDenotes_lt hqA.outer.store.terms.store hrawA
+  obtain ⟨G'', hqp2, hlocs2, -, hwl, hmot⟩ := reduce_sound hF hqA.inv hqA.outer hrl hred
+  obtain ⟨rw0, hrw0⟩ := hqp2.outer.decodes hwl
+  -- the reclosing bind
+  have hloc2 : ck2.en.locals.val = zs := by rw [hlocs2]; exact hloc1
+  obtain ⟨ys, hys, hfst, hrawz⟩ := opened_varOK (a := ck2.en.t.scope) (locals := ck2.en.locals) (pre := [])
+    (hxs.imp fun _ _ h => (hqA.xN.trans hqp2.xN).cells _ _ h)
+    (hob.mono (hqA.xN.trans hqp2.xN)) (by rw [hloc2]; rfl) rfl
+  obtain ⟨k, hk⟩ : ∃ k, n.val = k + 1 := ⟨n.val - 1, by omega⟩
+  have hsmall : (alloc.vec.Vec.deref ls).val.length < 2 ^ 32 := by
+    rw [hdv, hls1]
+    exact opened_vars_small hxs hnodup (by rw [← hk]; exact hpeelA)
+  obtain ⟨hqp3, hraw'⟩ := checker_bind_post hqp2.inv hqp2.outer
+    (by rw [hloc2]; intro h0; rw [h0] at hzsn; simp at hzsn; omega)
+    (by rw [hdv, hls1]; exact hys) hsmall hrw0 hbind'
+  have hT1 : inp'.t = ck'.en.t := by rw [hout]
+  have hd : c1.en.d.val = 0 := by rw [hp1.d, hq.d]; rfl
+  refine ⟨hqp3.env.trans (hqp2.env.trans (hqA.env.trans (hp1.env.trans henv))),
+    hqp3.context.trans (hqp2.context.trans (hqA.context.trans (hp1.context.trans hctx))),
+    hqp3.known.trans (hqp2.known.trans (hqA.known.trans (hp1.known.trans hkn))),
+    ht ▸ (hp1.xN.trans (hqA.xN.trans (hqp2.xN.trans hqp3.xN))),
+    ht ▸ (hp1.xL.trans (hqA.xL.trans (hqp2.xL.trans hqp3.xL))),
+    hT1, by rw [hT1]; exact hqp3.outer.store, by rw [hT1]; exact hqp3.outer.levels,
+    by rw [hT1]; exact hqp3.outer.inst, { Δ with locals := G''.locals Δ.context }, ?_⟩
+  intro L hL hps hus bs₁ body₁ hpeel1 m Ξ hP hWF e₁ T hden hpt hty
+  have hnd := nodes_eq_of_agrees hL
+  have hnd' : ∀ u : U32, termCell ck'.en.t.scope u.val = L.nodes u.val := hnd
+  have hx1 := hqA.xN.trans (hqp2.xN.trans hqp3.xN)
+  have hx2 := hqp2.xN.trans hqp3.xN
+  -- the peeled binders are the opened ones
+  have hpA := peelWrittenBinders_mono hx1 n.val e hpeelA
+  rw [peelWrittenBinders_congr hnd' n.val e, hpeel1] at hpA
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hpA).symm
+  have hlen : ids.length = n.val := hidsn
+  -- the opened reading
+  have hrA := rawTermDenotes_congr hnd' (hrawA.mono hx2.cells)
+  have hbAL := rawTermDenotes_congr hnd' (hbA.mono hx1.cells)
+  have hmbA := exprDenotes_maxBound hden hbAL
+  have hclA : (tbA.substBlock (ids.map .free) 0).maxBound = 0 :=
+    Nat.le_zero.mp (maxBound_substBlock_free ids tbA 0 (by omega))
+  have heClA : RawTermDenotes L.nodes body (closeStack (tbA.substBlock (ids.map .free) 0) ids.reverse 0) := by
+    rw [closeStack_substBlock_free hnodup tbA 0 (exprDenotes_none_noFree hden hbAL) (by omega)]; exact hbAL
+  obtain ⟨hden', hpt'⟩ := exprDenotes_open hlen hnodup hden hpt hrA hclA heClA
+  -- the telescope of the opened locals
+  have hpre : zs <+: ck'.en.locals.val := by
+    obtain ⟨added, hadd⟩ := hqp3.locals
+    exact ⟨added, by rw [hadd, hloc2]⟩
+  obtain ⟨ρ, hΓ, hEnvT, hrig, hfresh, hfree, hlocOK⟩ := openedTele_sound (T := G''.locals) (Δ := Δ)
+    hL.knownMatch hL hnd (zsF := ck'.en.locals.val)
+    (fun lid l hl => by
+      obtain ⟨tyE, hget, hev⟩ := hqp3.inv.extra.openLocals lid l hl
+      exact ⟨tyE, hget, Evidence.replays hev rfl⟩)
+    (fun c hc => .inl (.inr hc)) (fun z hz c hc => .inr ⟨z, hz, hc⟩) hP hWF hlen
+    ((hob.mono hx1).congr hnd') hpre
+  obtain ⟨hagree, -⟩ := freeMapAgrees_of_opened hlen hnodup (fun j hj => by rw [hids j hj]; omega) hfresh hfree
+  have hfr : QuoteFrame (engineWorld ck'.en) L { Δ with locals := G''.locals Δ.context } 0 Ξ.toCtx ρ Ξ _
+      Ξ.letSubst :=
+    ⟨hΓ, CtxEquiv.refl hΓ, fun _ => .inl rfl, hagree, hlocOK, fun lvl hne => absurd (hrig lvl) hne,
+      ⟨Nat.zero_le _, fun j x hj _ => absurd hj (by omega)⟩⟩
+  -- the reduct reads back
+  have hauth : NativeAuthorizedPersists ck2.en ck'.en := fun nn hnn => by
+    rw [hqp3.env, hqp3.context]
+    exact (hF ck2.en.t ck'.en.t ck2.en.env ck2.en.context rows nn hqp2.outer.store hqp2.outer.levels
+      hqp2.outer.env hqp3.xN hqp3.xL).2 hnn
+  have hWX : WorldExtends (engineWorld ck2.en) (engineWorld ck'.en) :=
+    engineWorld_extends hqp3.xN hqp3.xL hqp3.env hqp3.known hauth
+  have hlvIn : TermLevelsIn (engineWorld ck'.en) Δ.params w0 := by
+    have h1 := check_levels_termLevelsIn hrw0 hlv
+    rw [hqp2.inv.frame.params] at h1
+    exact h1.mono_world hWX
+  have hm := hmot g
+  change ReduceMotive g ck2.en G'' Δ c1.en.d.val r w0 at hm
+  rw [hd] at hm
+  obtain ⟨r', hdr, hptr, hEq, -⟩ := hm (engineWorld ck'.en) G''.locals { Δ with locals := G''.locals Δ.context } L hWX (fun _ _ _ h => h)
+    ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl⟩ (hL.of_sub fun c hc => .inl hc) (hps.trans hpar.symm) hus hlvIn
+    Ξ.toCtx ρ Ξ _ Ξ.letSubst hfr hEnvT
+    (fun i _ => avoids_of_closed (nodes := termCell ck'.en.t.scope) (fun _ => rfl) (hrawA.mono hx2.cells) hclA i)
+    e₁ hden' hpt' ⟨T, hty⟩
+  have hEqT := hEq T hty
+  -- reclosing
+  have hrw0L := rawTermDenotes_congr hnd' (hrw0.mono hqp3.xN.cells)
+  obtain ⟨ds, resBody, hR, hdslen, hds, hbody⟩ :=
+    bindRaw_reclosed true ys List.nil (rawTermDenotes_congr hnd' hraw')
+  rw [hfst, List.append_nil] at hbody
+  obtain ⟨hdenB, hptB⟩ := exprDenotes_reclose hlen hnodup hdr hptr hrw0L hbody
+  have hysn : ys.length = n.val := by rw [← hlen, ← hfst, List.length_map]
+  have hdsn : ds.length = n.val := by rw [hdslen, hysn]
+  have hobL := (hob.mono hx1).congr hnd'
+  have hD : DomainsRead L ds Ξ := domainsRead_of_opened hP hobL (by rw [hdsn, ← (hob.length).1, hlen])
+    (fun i hdi hzi => by
+      have hyi : i < ys.length := by omega
+      refine ⟨ys[i].2, rawTermDenotes_congr hnd' ((hrawz i hyi hzi).mono hqp3.xN.cells), ?_⟩
+      have h1 := hds i hdi (by omega)
+      rwa [List.append_nil, List.map_take, hfst] at h1)
+  refine ⟨ds, resBody, r', by rw [← hdsn]; exact hR.peelLams,
+    (returnedDomainsMatch_of_domainsRead hD hWF).2, ⟨hdenB, Defeq.right hEqT, fun r₂ h₂ =>
+      exprDenotes_unique_defeq hΓ (CtxEquiv.refl hΓ) (fun _ => .inl rfl) hdenB h₂ (Defeq.right hEqT)⟩,
+    hptB, hEqT⟩
 
 #print axioms whnf_under_sound
 

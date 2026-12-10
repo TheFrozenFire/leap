@@ -554,7 +554,7 @@ theorem returnedDomainsMatch_of_domainsRead {L : LogicalWorld} {ds : List U32} {
 end
 
 open Layered.Nbe in
-private theorem ids_nodup_of_val {ids : List U32} (h : ∀ j (hj : j < ids.length), ids[j].val = 0 + j) :
+theorem ids_nodup_of_val {ids : List U32} (h : ∀ j (hj : j < ids.length), ids[j].val = 0 + j) :
     ids.Nodup := by
   refine List.pairwise_iff_getElem.mpr fun i j hi hj hij heq => ?_
   have h1 := h i hi
@@ -563,7 +563,7 @@ private theorem ids_nodup_of_val {ids : List U32} (h : ∀ j (hj : j < ids.lengt
   omega
 
 open Layered.Nbe in
-private theorem nodes_eq_of_agrees {W : Nbe.World} {g : GenContextC} {K : U32 → Prop} {L : LogicalWorld}
+theorem nodes_eq_of_agrees {W : Nbe.World} {g : GenContextC} {K : U32 → Prop} {L : LogicalWorld}
     (hL : WorldAgreesC W g K L) : ∀ u : U32, W.node u = L.nodes u.val := by
   intro u
   cases hw : W.node u with
