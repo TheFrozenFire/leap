@@ -1,0 +1,61 @@
+module
+
+public import LeapRefinement.Host.FileRows
+
+/-!
+# Controls of the file rows: a successful `rename`
+
+POSIX `rename`: when the two names already name the same file, the call succeeds and does nothing else; otherwise the
+new name takes the old name's file, the old name goes, and open handles are untouched.
+-/
+
+noncomputable section
+open Aeneas Aeneas.Std Kernel Leap.Host Leap.Host.Generated
+
+namespace Leap.Host.FileRowsControls
+
+def pa : std.path.PathBuf := ⟨[0#u8]⟩
+def pb : std.path.Path := ⟨[0#u8, 0#u8]⟩
+
+/-- One file, inode 0, under both names. -/
+def linked : FileState :=
+  ⟨fun q => if q.length = 1 ∨ q.length = 2 then some 0 else none, fun i => if i = 0 then some [] else none,
+    fun _ => none, fun _ => none, 1, 0, 0⟩
+
+-- Two names of one file: success, nothing changed.
+example : FileEffect .fsRename (pa, pb) (core.result.Result.Ok ()) linked linked := by
+  unfold FileEffect
+  exact ⟨0, by simp [linked, pa], by rw [if_pos (by simp [linked, pb])]⟩
+
+/-- `linked` with the source name dropped. -/
+def dropped : FileState := { linked with paths := fun q => if q.length = 1 then none else linked.paths q }
+
+-- From two names of one file, a success that drops the source name is not a row.
+example : ¬ FileEffect .fsRename (pa, pb) (core.result.Result.Ok ()) linked dropped := by
+  unfold FileEffect
+  rintro ⟨i, hi, he⟩
+  simp [linked, pa] at hi
+  subst hi
+  rw [if_pos (by simp [linked, pb])] at he
+  have := congrArg (fun fs => fs.paths pa.bytes) he
+  simp [dropped, linked, pa] at this
+
+/-- Two files under the two names, and a handle open on the second. -/
+def apart : FileState :=
+  ⟨fun q => if q.length = 1 then some 0 else if q.length = 2 then some 1 else none,
+    fun i => if i < 2 then some [] else none, fun h => if h = 0 then some ⟨1, 0, false⟩ else none, fun _ => none,
+    2, 1, 0⟩
+
+/-- `apart` after the rename: the new name takes the old name's file, and the old name goes. -/
+def replaced : FileState :=
+  { apart with paths := fun q => if q = pb.bytes then some 0 else if q = pa.bytes then none else apart.paths q }
+
+-- An ordinary replacement across two files.
+example : FileEffect .fsRename (pa, pb) (core.result.Result.Ok ()) apart replaced := by
+  unfold FileEffect
+  exact ⟨0, by simp [apart, pa], by rw [if_neg (by simp [apart, pb])]; rfl⟩
+
+-- The handle open on the replaced file stays open.
+example : replaced.handles 0 = some ⟨1, 0, false⟩ := rfl
+
+end Leap.Host.FileRowsControls

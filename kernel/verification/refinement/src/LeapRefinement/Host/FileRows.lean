@@ -74,6 +74,58 @@ def flushPrefix (fs fs' : FileState) (b k : Nat) : Prop :=
 def flushAll (fs fs' : FileState) (b : Nat) : Prop :=
   ∃ h pending, fs.buffers b = some (h, pending) ∧ flushPrefix fs fs' b pending.length
 
+theorem Fresh.inode_lt {fs : FileState} (hf : fs.Fresh) {i : Nat} {c : List U8} (e : fs.inodes i = some c) :
+    i < fs.nextInode :=
+  Nat.lt_of_not_le fun le => by simp [hf.1 i le] at e
+
+theorem Fresh.handle_lt {fs : FileState} (hf : fs.Fresh) {h : Nat} {fh : FileHandle} (e : fs.handles h = some fh) :
+    h < fs.nextHandle :=
+  Nat.lt_of_not_le fun le => by simp [hf.2.1 h le] at e
+
+theorem Fresh.buffer_lt {fs : FileState} (hf : fs.Fresh) {b : Nat} {x : Nat × List U8} (e : fs.buffers b = some x) :
+    b < fs.nextBuffer :=
+  Nat.lt_of_not_le fun le => by simp [hf.2.2.1 b le] at e
+
+theorem write_fresh {fs fs' : FileState} {h : Nat} {data : List U8} (hf : fs.Fresh) (w : write fs fs' h data) :
+    fs'.Fresh := by
+  obtain ⟨fh, content, hh, hc, rfl⟩ := w
+  have hfi : fh.inode < fs.nextInode := hf.2.2.2.2.1 h fh hh
+  have hlt := hf.handle_lt hh
+  refine ⟨fun i le => ?_, fun j le => ?_, hf.2.2.1, hf.2.2.2.1, fun j fh' e => ?_, hf.2.2.2.2.2⟩
+  · dsimp only at le ⊢
+    split
+    · omega
+    · exact hf.1 i le
+  · dsimp only at le ⊢
+    split
+    · omega
+    · exact hf.2.1 j le
+  · dsimp only at e ⊢
+    split at e
+    · cases e; exact hfi
+    · exact hf.2.2.2.2.1 j fh' e
+
+theorem flushPrefix_fresh {fs fs' : FileState} {b k : Nat} (hf : fs.Fresh) (f : flushPrefix fs fs' b k) :
+    fs'.Fresh := by
+  obtain ⟨h, pending, mid, hb, _, w, rfl⟩ := f
+  have hm := write_fresh hf w
+  obtain ⟨fh, content, hh, _, rfl⟩ := w
+  have hbl := hf.buffer_lt hb
+  have hhl := hf.2.2.2.2.2 b h pending hb
+  refine ⟨hm.1, hm.2.1, fun c le => ?_, hm.2.2.2.1, hm.2.2.2.2.1, fun c h' pending' e => ?_⟩
+  · dsimp only at le ⊢
+    split
+    · omega
+    · exact hf.2.2.1 c le
+  · dsimp only at e ⊢
+    split at e
+    · cases e; exact hhl
+    · exact hf.2.2.2.2.2 c h' pending' e
+
+theorem flushAll_fresh {fs fs' : FileState} {b : Nat} (hf : fs.Fresh) (f : flushAll fs fs' b) : fs'.Fresh :=
+  let ⟨_, _, _, f⟩ := f
+  flushPrefix_fresh hf f
+
 /-- `fs'` differs from `fs` at most at the listed paths, inodes, handles and buffers, and allocates no inode, handle
 or buffer: an error row reuses no live number. -/
 def agreeExcept (fs fs' : FileState) (paths : List (List U8)) (inodes handles buffers : List Nat) : Prop :=
@@ -145,6 +197,141 @@ def FileEffect : (k : Site) → Arg k → Reply k → FileState → FileState �
   | .bufIntoInner, w, .Err _, fs, fs' =>
       agreeExcept fs fs' [] (fs.inodeOf w.inner.handle) [w.inner.handle] [w.buffer]
   | _, _, _, _, _ => False
+
+/-! An `Ok` effect from a fresh state ends in a fresh state, so on `Ok` replies the row's freshness conjunct excludes
+nothing; it constrains only what an `Err` reply may leave. -/
+
+theorem processId_fresh {fs fs' : FileState} {a : Arg .processId} {r : Reply .processId} (hf : fs.Fresh)
+    (e : FileEffect .processId a r fs fs') : fs'.Fresh := by
+  simp only [FileEffect] at e; subst e; exact hf
+
+theorem fileOpen_ok_fresh {fs fs' : FileState} {p : std.path.PathBuf} {o : std.fs.OpenOptions} {f : std.fs.File}
+    (hf : fs.Fresh) (e : FileEffect .fileOpen (p, o) (core.result.Result.Ok f) fs fs') : fs'.Fresh := by
+  simp only [FileEffect] at e
+  obtain ⟨inode, bound, content, hsel, -, rfl⟩ := e
+  obtain ⟨hI, hH, hB, hP, hHI, hBH⟩ := hf
+  have key : (bound = true ∧ inode = fs.nextInode) ∨ (bound = false ∧ inode < fs.nextInode) := by
+    split at hsel
+    · exact .inl ⟨hsel.2.2.1, hsel.2.1⟩
+    · split at hsel
+      · rename_i i hi
+        exact .inr ⟨hsel.2.1, by rw [hsel.1]; exact hP _ _ hi⟩
+      · exact .inl ⟨hsel.2.2.1, hsel.2.1⟩
+  have lt : inode < (if bound = true then fs.nextInode + 1 else fs.nextInode) := by
+    rcases key with ⟨rfl, rfl⟩ | ⟨rfl, h⟩ <;> simp <;> omega
+  have le : fs.nextInode ≤ (if bound = true then fs.nextInode + 1 else fs.nextInode) := by
+    split <;> omega
+  refine ⟨fun i hi => ?_, fun j hj => ?_, hB, fun q i e => ?_, fun j fh e => ?_, fun b h pending e => ?_⟩
+  · dsimp only at hi ⊢
+    rw [if_neg (by omega)]; exact hI i (by omega)
+  · dsimp only at hj ⊢
+    rw [if_neg (by omega)]; exact hH j (by omega)
+  · dsimp only at e ⊢
+    split at e
+    · cases e; exact lt
+    · exact Nat.lt_of_lt_of_le (hP q i e) le
+  · dsimp only at e ⊢
+    split at e
+    · cases e; exact lt
+    · exact Nat.lt_of_lt_of_le (hHI j fh e) le
+  · dsimp only at e ⊢
+    exact Nat.lt_succ_of_lt (hBH b h pending e)
+
+theorem fileSyncAll_ok_fresh {fs fs' : FileState} {f : std.fs.File} (hf : fs.Fresh)
+    (e : FileEffect .fileSyncAll f (core.result.Result.Ok ()) fs fs') : fs'.Fresh := by
+  simp only [FileEffect] at e; subst e; exact hf
+
+theorem fsRename_ok_fresh {fs fs' : FileState} {a : std.path.PathBuf} {b : std.path.Path} (hf : fs.Fresh)
+    (e : FileEffect .fsRename (a, b) (core.result.Result.Ok ()) fs fs') : fs'.Fresh := by
+  simp only [FileEffect] at e
+  obtain ⟨i, hi, rfl⟩ := e
+  split
+  · exact hf
+  · obtain ⟨hI, hH, hB, hP, hHI, hBH⟩ := hf
+    refine ⟨hI, hH, hB, fun q j e => ?_, hHI, hBH⟩
+    dsimp only at e
+    split at e
+    · cases e; exact hP _ _ hi
+    · split at e
+      · cases e
+      · exact hP q j e
+
+theorem bufNew_fresh {fs fs' : FileState} {n : Std.Usize} {f : std.fs.File}
+    {w : alloc.io.buffered.bufwriter.BufWriter std.fs.File} (hf : fs.Fresh)
+    (e : FileEffect .bufNew (n, f) w fs fs') : fs'.Fresh := by
+  simp only [FileEffect] at e
+  obtain ⟨-, hopen, rfl⟩ := e
+  obtain ⟨hI, hH, hB, hP, hHI, hBH⟩ := hf
+  have hlt : f.handle < fs.nextHandle := Nat.lt_of_not_le fun le => hopen (hH _ le)
+  refine ⟨hI, hH, fun c hc => ?_, hP, hHI, fun c h pending e => ?_⟩
+  · dsimp only at hc ⊢
+    rw [if_neg (by omega)]; exact hB c (by omega)
+  · dsimp only at e
+    split at e
+    · cases e; exact hlt
+    · exact hBH c h pending e
+
+theorem bufWriteAll_ok_fresh {fs fs' : FileState} {w w' : alloc.io.buffered.bufwriter.BufWriter std.fs.File}
+    {data : Slice Std.U8} (hf : fs.Fresh)
+    (e : FileEffect .bufWriteAll (w, data) (core.result.Result.Ok (), w') fs fs') : fs'.Fresh := by
+  simp only [FileEffect] at e
+  obtain ⟨-, h, pending, mid, k, hb, rfl, fl⟩ := e
+  apply flushPrefix_fresh _ fl
+  obtain ⟨hI, hH, hB, hP, hHI, hBH⟩ := hf
+  refine ⟨hI, hH, fun c hc => ?_, hP, hHI, fun c h' pending' e => ?_⟩
+  · dsimp only at hc ⊢
+    split
+    · rename_i hc'; subst hc'; simp [hB _ hc] at hb
+    · exact hB c hc
+  · dsimp only at e
+    split at e
+    · cases e; exact hBH _ _ _ hb
+    · exact hBH c h' pending' e
+
+theorem bufFlush_ok_fresh {fs fs' : FileState} {w w' : alloc.io.buffered.bufwriter.BufWriter std.fs.File}
+    (hf : fs.Fresh) (e : FileEffect .bufFlush w (core.result.Result.Ok (), w') fs fs') : fs'.Fresh := by
+  simp only [FileEffect] at e
+  exact flushAll_fresh hf e.2
+
+theorem bufSeek_ok_fresh {fs fs' : FileState} {w w' : alloc.io.buffered.bufwriter.BufWriter std.fs.File}
+    {s : core.io.seek.SeekFrom} {pos : Std.U64} (hf : fs.Fresh)
+    (e : FileEffect .bufSeek (w, s) (core.result.Result.Ok pos, w') fs fs') : fs'.Fresh := by
+  simp only [FileEffect] at e
+  obtain ⟨-, mid, h, fh, content, fl, -, hh, -, -, rfl⟩ := e
+  have hm := flushAll_fresh hf fl
+  have hlt := hm.handle_lt hh
+  obtain ⟨hI, hH, hB, hP, hHI, hBH⟩ := hm
+  refine ⟨hI, fun j hj => ?_, hB, hP, fun j fh' e => ?_, hBH⟩
+  · dsimp only at hj ⊢
+    rw [if_neg (by omega)]; exact hH j hj
+  · dsimp only at e
+    split at e
+    · cases e; show fh.inode < _; exact hHI _ _ hh
+    · exact hHI j fh' e
+
+theorem bufStreamPosition_ok_fresh {fs fs' : FileState} {w w' : alloc.io.buffered.bufwriter.BufWriter std.fs.File}
+    {pos : Std.U64} (hf : fs.Fresh)
+    (e : FileEffect .bufStreamPosition w (core.result.Result.Ok pos, w') fs fs') : fs'.Fresh := by
+  simp only [FileEffect] at e
+  obtain ⟨-, rfl, -⟩ := e
+  exact hf
+
+theorem bufIntoInner_ok_fresh {fs fs' : FileState} {w : alloc.io.buffered.bufwriter.BufWriter std.fs.File}
+    {f : std.fs.File} (hf : fs.Fresh) (e : FileEffect .bufIntoInner w (core.result.Result.Ok f) fs fs') :
+    fs'.Fresh := by
+  simp only [FileEffect] at e
+  obtain ⟨-, mid, fl, rfl⟩ := e
+  have hm := flushAll_fresh hf fl
+  obtain ⟨hI, hH, hB, hP, hHI, hBH⟩ := hm
+  refine ⟨hI, hH, fun c hc => ?_, hP, hHI, fun c h pending e => ?_⟩
+  · dsimp only at hc ⊢
+    split
+    · rfl
+    · exact hB c hc
+  · dsimp only at e
+    split at e
+    · cases e
+    · exact hBH c h pending e
 
 /-- The row of a file site: its effect, after which the counters are still fresh. -/
 def FileRow (k : Site) (a : Arg k) (r : Reply k) (fs fs' : FileState) : Prop :=

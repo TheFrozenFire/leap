@@ -1588,7 +1588,12 @@ def unused_table_error(table, axioms):
 def check_unused_table():
     """The unused table against the external template, with its two controls: a family member the table lacks, and a
     wrong Lean name on an impl row, are each refused."""
-    axioms = template_axioms((GEN / "FunsExternal_Template.lean").read_text())
+    template = (GEN / "FunsExternal_Template.lean").read_text()
+    axioms = template_axioms(template)
+    # Every axiom is read with its documentation: a block the reader skips would hide a declaration from the table.
+    declared = len(re.findall(r"^axiom\s", template, re.M))
+    if len(axioms) != declared:
+        raise ValueError(f"the template has {declared} axioms, but {len(axioms)} documented ones were read")
     error = unused_table_error(UNUSED_TABLE, axioms)
     if error:
         raise ValueError(error)
