@@ -178,6 +178,112 @@ theorem declare_inductives_ok {ctx : synthetic.Context} {t : term.Terms} {inp in
 
 #print axioms declare_inductives_ok
 
+private theorem paramLocalsLoopFrame {rows : U32 → Option env.Decl} :
+    ∀ (iter : core.ops.range.Range Usize) (ck : check.Checker) (ty : U32)
+      (params : alloc.vec.Vec U32)
+      (out : core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic) × check.Checker),
+      inductive.param_locals_loop iter ck ty params = Result.ok out →
+      ∀ params' ck', out = (.Ok params', ck') →
+      ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld ck.en) G Δ ck.en → OuterOK rows ck.en →
+        GadgetsInv ck.en.t rows ck.gadgets →
+        (∃ raw, RawTermDenotes (termCell ck.en.t.scope) ty raw) →
+        ∀ qs, OpenedRun ck.en.t.scope ck.en.locals params.val qs → ValueFree ck.en.locals qs →
+        ∃ G' qs', QuotePost rows G Δ ck.en ck'.en G' ∧ GadgetsInv ck'.en.t rows ck'.gadgets ∧
+          OpenedRun ck'.en.t.scope ck'.en.locals params'.val qs' ∧ ValueFree ck'.en.locals qs' := by
+  partial_induct inductive.param_locals_loop
+  intro loop ih iter ck ty params out h params' ck' hout G Δ hi ho hg hty qs hopened hfree
+  subst hout
+  obtain ⟨⟨item, it⟩, -, h⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases item with
+  | none =>
+    obtain ⟨hparams, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    cases hparams
+    exact ⟨G, qs, .refl hi ho, hg, hopened, hfree⟩
+  | some _ =>
+    simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
+    obtain ⟨view, hview, h⟩ := bind_eq_ok h
+    cases view with
+    | Pi a b =>
+      obtain ⟨raw, hraw⟩ := hty
+      obtain ⟨node, hcell⟩ := rawTermDenotes_cell hraw
+      have hp := view_node_cell hview hcell
+      subst node
+      obtain ⟨ra, rb, rfl, ha, hb⟩ := raw_inv hcell hraw
+      obtain ⟨⟨domain, ckU⟩, hu, h⟩ := bind_eq_ok h
+      obtain ⟨g, rfl, _, hgU, hstrip⟩ := unannotated_gadgets ho.env.table ho.store.terms.store ho.levels.mem hg hu
+      obtain ⟨ra', ha', -⟩ := hstrip ra ha
+      obtain ⟨⟨r, ckL⟩, hl, h⟩ := bind_eq_ok h
+      cases r with
+      | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+      | Ok v =>
+        obtain ⟨x, hx, hloc, -, hxN, -, hxcell, -, -, -, hgL, G1, hq1, -⟩ :=
+          checked_local_ok nativeAuthorizedFrame (ck := { ck with gadgets := some g }) hi ho hl
+        have post : QuotePost rows G Δ ck.en ckL.en G1 := hq1
+        obtain ⟨p, hpush, h⟩ := bind_eq_ok h
+        obtain ⟨⟨body, t⟩, hsubst, h⟩ := bind_eq_ok h
+        have slot : ckL.en.locals.val[x.val]? = some (domain, none) := by
+          rw [hloc, hx]
+          simp
+        have hv : VarOK ckL.en.t.scope ckL.en.locals v (x, ra') := ⟨domain, none, hxcell, slot, ha'.mono hxN.cells⟩
+        have past (q : U32 × RawTerm) (hq : q ∈ qs) : q.1.val < x.val := by
+          obtain ⟨_, hqv⟩ := forall₂_mem_right hopened.1 hq
+          rw [hx]
+          exact hqv.lt_len
+        have opened : OpenedRun ckL.en.t.scope ckL.en.locals p.val (qs ++ [(x, ra')]) := by
+          rw [Layered.Nbe.vec_push hpush]
+          exact (hopened.grow hxN post.locals).push hv past
+        have free : ValueFree ckL.en.locals (qs ++ [(x, ra')]) := by
+          intro q hq t v hentry
+          rw [List.mem_append, List.mem_singleton] at hq
+          rcases hq with hq | rfl
+          · exact hfree.grow' hopened post.locals q hq t v hentry
+          · rw [slot] at hentry
+            exact (Prod.mk.inj (Option.some.inj hentry)).2.symm
+        obtain ⟨hq2, hbody⟩ := subst_post post.inv post.outer (by rw [hloc]; simp)
+          (hb.mono hxN.cells) (.free hxcell) hsubst
+        have hg2 : GadgetsInv t rows ckL.gadgets := hgU.of_eq hgL
+          (hxN.trans hq2.xN) (post.xL.trans hq2.xL)
+        obtain ⟨G', qs', hq3, hg', hop', hfree'⟩ := ih _ _ _ _ _ h _ _ rfl G1 Δ hq2.inv hq2.outer hg2
+          ⟨_, hbody⟩ _ (opened.grow hq2.xN hq2.locals) (free.grow' opened hq2.locals)
+        exact ⟨G', qs', (post.trans hq2).trans hq3, hg', hop', hfree'⟩
+    | _ =>
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      cases (Prod.mk.inj (Result.ok_injective h)).1
+
+private theorem GenerationCheckInput.afterChecker {inp : parse.Input} {checks store : nbe.Store}
+    {rows : U32 → Option env.Decl} {en : nbe.Engine} {G : Ghost} {Δ : Ctx}
+    (entry : GenerationCheckInput inp checks rows)
+    (inv : Inv (engineWorld en) G Δ en) (outer : OuterOK rows en)
+    (env : en.env = inp.env) (ctx : en.context = inp.context) (known : en.known = inp.context.known)
+    (nodes : TermArenasExtend inp.t.scope en.t.scope) (levels : ArenaExtends inp.t.u.levels en.t.u.levels)
+    (native : en.s.native = store.native) (key : en.s.verdict_known = store.verdict_known)
+    (provenance : VerdictsFrom store checks inp.base_verdicts) :
+    GenerationCheckInput { inp with t := en.t } en.s rows := by
+  have finalEnv := entry.envOK.grow nodes entry.levelWF.mem outer.levels.mem levels
+  have finalLive := entry.liveEnvOK.grow nodes entry.levelWF.mem outer.levels.mem levels
+  have worldEq := engineWorld_eq_staticWorld rfl env ctx known
+  have worldGrow := staticWorld_extends_grow (kn := inp.context.known) entry.captured entry.envOK finalEnv
+    nodes levels (.refl _) (.refl _) (fun _ _ h => h)
+  refine ⟨outer.store, outer.levels, outer.inst, finalEnv, finalLive, entry.captured, entry.generationBound,
+    entry.resolutions, ?_, ?_, ?_, ?_⟩
+  · rintro ⟨n, hn⟩
+    change _ ∧ NativeMatch en.t inp.env inp.context n at hn
+    have old := (nativeAuthorizedFrame _ _ _ _ _ _ entry.storeOK entry.levelWF entry.envOK nodes levels).mp hn.2
+    exact NatReservedOK.mono_world worldGrow (entry.natReserved ⟨n, hn.1, old⟩)
+  · intro _
+    have store := inv.toStoreInv
+    rw [worldEq, env] at store
+    exact ⟨G, en.s.native, by simpa using store⟩
+  · rw [native, key]
+    have held : HolderOK inp.t inp.env store.verdict_known store.native := by
+      intro context h n hn
+      rcases provenance n hn with ⟨hm, hk⟩ | ⟨hm, hk⟩
+      · exact entry.holder context (hk ▸ h) n hm
+      · exact entry.base context (hk ▸ h) n hm
+    exact held.grow nodes levels (.refl _) (.refl _) (fun _ _ h => ⟨_, h, RowKept.refl _⟩)
+  · exact entry.base.grow nodes levels (.refl _) (.refl _) (fun _ _ h => ⟨_, h, RowKept.refl _⟩)
+
 /-- `Nested::check_original_ctors` (`inductive.rs:2560-2590`) checks the original constructors on a fresh
 checker over the input: of the input only the terms change, growing and keeping their invariants. -/
 def OriginalCtorsFrame : Prop :=
@@ -197,7 +303,68 @@ def OriginalCtorsFrame : Prop :=
       GenerationCheckInput inp' checks' rows ∧ VerdictsFrom checks' checks inp.base_verdicts
 
 theorem originalCtorsFrame : OriginalCtorsFrame := by
-  sorry
+  intro rows nst inp out checks checks' inds ctors result run entry firstInd ctorDen resultBound
+  unfold inductive.Nested.check_original_ctors at run
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  obtain ⟨names, -, run⟩ := bind_eq_ok run
+  obtain ⟨ctx, hctx, run⟩ := bind_eq_ok run
+  cases input_context_eq hctx
+  simp only [lift, alloc.sync.Arc.deref, bind_ok] at run
+  obtain ⟨⟨store, rest⟩, hstage, run⟩ := bind_eq_ok run
+  obtain ⟨⟨t, _⟩, htake, run⟩ := bind_eq_ok run
+  cases take_terms htake
+  obtain ⟨ps, -, run⟩ := bind_eq_ok run
+  obtain ⟨ck, hck, run⟩ := bind_eq_ok run
+  obtain ⟨i, hi, run⟩ := bind_eq_ok run
+  obtain ⟨⟨opened, ck1⟩, hopen, run⟩ := bind_eq_ok run
+  cases opened with
+  | Err _ =>
+    simp only [check.Checker.into_parts, nbe.Engine.into_parts, bind_ok] at run
+    cases (Prod.mk.inj (Result.ok_injective run)).1
+  | Ok params =>
+    obtain ⟨⟨checked, ck2⟩, hcheck, run⟩ := bind_eq_ok run
+    simp only [check.Checker.into_parts, nbe.Engine.into_parts, bind_ok] at run
+    cases checked with
+    | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
+    | Ok cert =>
+      obtain ⟨flag, shapes⟩ := cert
+      cases Result.ok_injective run
+      obtain ⟨G, hstore, generation, provenance⟩ := entry.stage hstage
+      have hkey := (stage_store_from hstage).1
+      have hknown := known_new_nonlive (ev := inp.env) entry.captured
+      have hckStore := checker_with_safety_store hck (by rw [hkey]; exact hknown)
+      have hckGeneration := checker_with_safety_generation hck
+      obtain ⟨G0, Δ, inv0, outer0, -, -, ht, henv, hcontext, hknown0, -, -, hsafe, -, hg⟩ :=
+        checker_with_safety_ok hck entry.storeOK entry.levelWF entry.instOK entry.envOK hknown
+          entry.resolutions.knownOK (worldOf_static _ _ _ _) (fun n hn => entry.natReserved ⟨n, hn⟩) hstore
+      have hi0 : inds.val[0]? = some i := slice_index_usize_val hi
+      obtain ⟨raw, hraw⟩ := firstInd i hi0
+      have raw0 : RawTermDenotes (termCell ck.en.t.scope) i.d.ty raw := by rw [ht]; exact hraw
+      have gadgets0 : GadgetsInv ck.en.t rows ck.gadgets := hg.symm ▸ gadgetsInv_none
+      unfold inductive.param_locals at hopen
+      obtain ⟨G1, qs, post1, gadgets1, params1, values1⟩ := paramLocalsLoopFrame _ _ _ _ _ hopen
+        _ _ rfl G0 Δ inv0 outer0 gadgets0 ⟨raw, raw0⟩ (List.nil : List (U32 × RawTerm))
+        ⟨.nil, .nil⟩ (by simp [ValueFree])
+      obtain ⟨level, level0⟩ := lvlEval_exists entry.levelWF result.val result rfl resultBound
+      have level1 : LvlEval (arenaCell ck1.en.t.u.levels) result level :=
+        LvlEval.mono post1.xL (ht.symm ▸ level0)
+      have ctor1 : ∀ c ∈ ctors.val, c.d.unsafe_ = Δ.unsafe_ ∧
+          ∃ raw, RawTermDenotes (termCell ck1.en.t.scope) c.d.ty raw := by
+        intro c hc
+        obtain ⟨safe, raw, hraw⟩ := ctorDen c hc
+        exact ⟨safe.trans hsafe.symm, raw, (ht.symm ▸ hraw).mono post1.xN.cells⟩
+      obtain ⟨G2, post2, -, -⟩ := check_ctors_ok nativeAuthorizedFrame hcheck ctor1 post1.inv post1.outer level1 (by simpa only [vec_deref_val] using params1) values1 gadgets1
+      have post := post1.trans post2
+      have hxN : TermArenasExtend inp.t.scope ck2.en.t.scope := ht ▸ post.xN
+      have hxL : ArenaExtends inp.t.u.levels ck2.en.t.u.levels := ht ▸ post.xL
+      have native := post.native.trans hckStore.1
+      have key := post.verdictKnown.trans hckStore.2
+      exact ⟨rfl, fun _ _ _ => ⟨post.outer.store, post.outer.levels, post.outer.inst, hxN, hxL⟩,
+        (post.generation.trans hckGeneration).trans generation,
+        entry.afterChecker post.inv post.outer (post.env.trans henv) (post.context.trans hcontext)
+          (post.known.trans hknown0) hxN hxL native key provenance,
+        (VerdictsFrom.of_eq _ native key).trans provenance⟩
 
 /-- `Nested::check_occurrences` (`inductive.rs:2592-2640`) checks the nested occurrences on a checker
 continuing from the nested pass's locals: of the input only the terms
