@@ -313,15 +313,76 @@ theorem input_commit_frame {inp inp' : parse.Input} {cp : parse.transaction.Chec
 
 /-! ### Agreeing inputs read the same world -/
 
-theorem arena_index_agree {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α} (hwa : ArenaWF a)
-    (hwb : ArenaWF b) (hv : arenaVals b = arenaVals a) (i : Usize) :
-    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record b i =
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a i := by
-  sorry
+private theorem try_get_eq_ok_arenaCell {α : Type} [Leap.EndStatement.ArenaRecord α]
+    {a : verified_arena.Arena α} (hw : ArenaWF a) (i : Usize) :
+    verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record a i = Result.ok (arenaCell a i.val) := by
+  by_cases hlt : i.val < arenaLen a
+  · obtain ⟨x, hx⟩ := hw.cells i.val hlt
+    rw [hx]
+    have himax : i.val ≤ Usize.max := by scalar_tac
+    have hltBits : i.val < 2 ^ UScalarTy.Usize.numBits := by
+      have : Usize.max < 2 ^ UScalarTy.Usize.numBits := by
+        simp only [Usize.max, UScalarTy.numBits, Usize.numBits]
+        have : 0 < 2 ^ System.Platform.numBits := by positivity
+        omega
+      omega
+    have hof : Usize.ofNatCore i.val hltBits = i := UScalar.eq_of_val_eq (Usize.ofNatCore_val_eq hltBits)
+    unfold arenaCell at hx
+    simp only [himax, ↓reduceDIte] at hx
+    split at hx
+    · next hex =>
+      rw [← hof]
+      have hspec := Classical.choose_spec hex
+      rwa [hx] at hspec
+    · cases hx
+  · have hge : arenaLen a ≤ i.val := Nat.le_of_not_lt hlt
+    rw [hw.past i.val hge]
+    have hm : UScalar.size .Usize = Usize.max + 1 := by
+      simp only [UScalar.size_UScalarTyUsize, Usize.size, Usize.max]
+      have hpos : 0 < 2 ^ Usize.numBits := by positivity
+      omega
+    have hlenA : arenaLen a = a.base.len.val + a.tail.val.length := rfl
+    have hvl := hw.base.valuesLe
+    have hsub : ∀ n : Usize, n.val ≤ i.val →
+        (core.num.Usize.wrapping_sub i n).val = i.val - n.val := by
+      intro n hn
+      have hi' : i.val ≤ Usize.max := by scalar_tac
+      have hn' : n.val ≤ Usize.max := by scalar_tac
+      rw [core.num.Usize.wrapping_sub_val_eq,
+        show i.val + (UScalar.size .Usize - n.val) = (i.val - n.val) + UScalar.size .Usize by omega,
+        Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)]
+    unfold verified_arena.Arena.try_get storage.Base.get_with_tail
+    simp only [alloc.sync.Arc.deref, lift, bind_ok, Leap.Refinement.Models.slice_get_usize_spec,
+      alloc.vec.Vec.deref, Slice.from_val,
+      List.getElem?_eq_none (show a.base.values.val.length ≤ i.val by omega),
+      hsub a.base.len (by omega),
+      List.getElem?_eq_none (show a.tail.val.length ≤ i.val - a.base.len.val by omega)]
+    unfold storage.Base.get_packed
+    cases hf : a.base.flat with
+    | none => simp [core.option.Option.as_ref]
+    | some fl =>
+      obtain ⟨-, hsl, htl, -⟩ := hw.base.flatOK fl hf
+      have hgeFl : fl.sealed_len ≤ i := by rw [UScalar.le_equiv]; omega
+      simp only [core.option.Option.as_ref, bind_ok, ge_iff_le, hgeFl, ↓reduceIte, lift,
+        alloc.vec.Vec.deref, Slice.from_val, Leap.Refinement.Models.slice_get_usize_spec]
+      have hw2 : (Usize.wrapping_sub i fl.sealed_len).val = i.val - fl.sealed_len.val :=
+        hsub fl.sealed_len (by omega)
+      rw [List.getElem?_eq_none (by omega)]
 
 theorem arenaCell_agree {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α} (hwa : ArenaWF a)
     (hwb : ArenaWF b) (hv : arenaVals b = arenaVals a) : arenaCell b = arenaCell a :=
   funext fun k => by rw [arenaCell_eq_vals hwb, arenaCell_eq_vals hwa, hv]
+
+theorem arena_index_agree {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α} (hwa : ArenaWF a)
+    (hwb : ArenaWF b) (hv : arenaVals b = arenaVals a) (i : Usize) :
+    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record b i =
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record a i := by
+  have hb := try_get_eq_ok_arenaCell hwb i
+  have ha := try_get_eq_ok_arenaCell hwa i
+  unfold verified_arena.Arena.try_get at hb ha
+  unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index verified_arena.Arena.get
+  simp only [alloc.sync.Arc.deref, lift, bind_ok] at hb ha ⊢
+  rw [hb, ha, arenaCell_agree hwa hwb hv]
 
 theorem arenaLen_agree {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α} (hwa : ArenaWF a)
     (hwb : ArenaWF b) (hv : arenaVals b = arenaVals a) : arenaLen b = arenaLen a := by
@@ -407,7 +468,22 @@ theorem EnvOK.agree {t t' : term.Terms} {ev ev' : env.Environment} {ctx : synthe
 theorem keyDisplay_agree {ev ev' : env.Environment} (hw : ArenaWF ev.names)
     (hw' : ArenaWF ev'.names) (hv : arenaVals ev'.names = arenaVals ev.names) (k : env.NameKey) :
     keyDisplay ev' k = keyDisplay ev k := by
-  sorry
+  have hidx : ∀ i,
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+        alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord ev'.names i =
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+        alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord ev.names i :=
+    fun i => arena_index_agree hw hw' hv i
+  cases k with
+  | Root => rfl
+  | Str pre part =>
+    unfold keyDisplay env.format_str_display
+    by_cases h0 : pre = 0#u32
+    · simp only [h0, ↓reduceIte]
+    · simp only [h0, ↓reduceIte, lift, bind_ok, hidx]
+  | Num pre i1 =>
+    unfold keyDisplay env.format_num_display
+    simp only [hidx]
 
 /-- The name tables stay consistent in an agreeing environment. -/
 theorem NameTablesOK.agree {ev ev' : env.Environment} (h : NameTablesOK ev) (hE : EnvAgrees ev' ev)

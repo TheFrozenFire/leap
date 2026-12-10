@@ -435,7 +435,39 @@ and the declaration exists and is visible. -/
 theorem spelling_rows {inp : parse.Input} {text : Str} {rows : U32 → Option env.Decl} {raw : Option U32}
     (table : EnvRows inp.env rows) (lookup : nameGet inp.env text = Result.ok raw) :
     parse.views.Input.spelling inp text = spellingWithRows inp rows raw := by
-  sorry
+  unfold parse.views.Input.spelling
+  simp only [env.Environment.impl.name_map, env.Environment.impl.decls, alloc.sync.Arc.deref, bind_ok]
+  have hlookup :
+      storage.Map.get (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+        (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+        alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash
+        Str.Insts.CoreHashHash Str.Insts.CoreCmpEq Str.Insts.Leap_kernelStorageStableHash
+        (core.borrow.BorrowArc Str) PairArcStrU32.Insts.Leap_kernelStoragePageRecord
+        inp.env.name_map text = Result.ok raw := lookup
+  rw [hlookup, bind_ok]
+  cases raw with
+  | none => rfl
+  | some key =>
+    dsimp only
+    unfold spellingWithRows
+    congr 1; funext routed
+    by_cases heq : routed = key
+    · simp only [heq, ↓reduceIte]
+      have hck :
+          storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32
+            U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
+            U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32)
+            PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord inp.env.decls key =
+          Result.ok (rows key).isSome := by
+        unfold storage.Map.contains_key
+        have hmap := table.map key
+        unfold lookupDeclInMap at hmap
+        rw [hmap, bind_ok]
+        cases rows key <;> rfl
+      rw [hck, bind_ok]
+      cases rows key <;> simp only [Option.isSome_none, Option.isSome_some, Bool.false_eq_true,
+        ↓reduceIte, core.bool.Bool.then_some]
+    · simp only [heq, ↓reduceIte, core.bool.Bool.then_some, Bool.false_eq_true]
 
 theorem spelling_positive {inp : parse.Input} {text : Str} {rows : U32 → Option env.Decl} {key : U32}
     (table : EnvRows inp.env rows) (read : parse.views.Input.spelling inp text = Result.ok (some key)) :

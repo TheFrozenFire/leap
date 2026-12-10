@@ -9,7 +9,7 @@ import LeapRefinement.EndStatement.Statement
 /-!
 # Structural fingerprints of an input
 
-The structural fingerprint of each name, universe, constant identity and expression of an input (`NameFp`, `LevelFp`, `ConstantFp`, `ExprFp`), the validity of a fingerprint cache (`FingerprintsValidFor`), its transport along inputs that agree on the cells a fingerprint reads (`FingerprintsAgree`), and the soundness of the fingerprint loops: `fingerprint_of` writes only the caches and keeps them valid on either verdict, and `forget_fingerprints` resets them to valid empty caches.
+The structural fingerprint of each name, universe, constant identity and expression of an input (`NameFp`, `LevelFp`, `ConstantFp`, `ExprFp`), the validity of a fingerprint cache (`FingerprintsValidFor`), its transport along inputs that agree on the cells a fingerprint reads (`FingerprintsAgree`), and the soundness of the fingerprint loops: `fingerprint_of` writes only the caches and on a well-formed term store keeps them valid on either verdict, and `forget_fingerprints` resets them to valid empty caches.
 -/
 
 set_option autoImplicit false
