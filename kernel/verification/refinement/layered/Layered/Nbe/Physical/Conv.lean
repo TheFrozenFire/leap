@@ -803,7 +803,839 @@ set_option maxHeartbeats 800000 in
 theorem conv_delta_step {W : World} {fs : Proof.Core.Functions}
     (ih : CoreContract W fs) :
     ConvStepSpec W (Proof.Core.conv_delta (Proof.Core.body fs)) := by
-  sorry
+  unfold ConvStepSpec
+  intro G Δ en en' x y ax ay r hinv hxR hyR haxB hayB hxA hyA h
+  rw [Proof.Core.conv_delta.eq_body] at h
+  core_opaque dsimp only [Proof.Core.conv_delta.body] at h
+  -- Helper for a single `step` producing `Sum.inl eNext` or `Sum.inr (Next ...)`
+  have hStepPostL : ∀ {G0 e0 e1 r0}
+      (hp0 : EnginePost W G Δ en e0 G0)
+      (hst : StepResult W G0 Δ e0 e1 x ax r0),
+      ∃ G1, EnginePost W G Δ en e1 G1 ∧
+        match r0 with
+        | .Err f => FailureIn W G1 Δ e1 f
+        | .Ok none => True
+        | .Ok (some x') =>
+          ∃ va vb, ReadsVal (EngineRd e1) x' va ∧ ReadsVal (EngineRd e1) y vb ∧
+            va.Below e1.d.val ∧ vb.Below e1.d.val ∧
+            UsableBy ((G.handles.val x).join (G.handles.val y)) (G1.handles.val x') ∧
+            UsableBy ((G.handles.val x).join (G.handles.val y)) (G1.handles.val y) ∧
+            ∀ Δ', LocalsExtends (G1.locals Δ'.context) Δ'.locals →
+              ((G.handles.val x).join (G.handles.val y)).Allows Δ' →
+              (Derives W Δ' (.conv va vb) ∨ Derives W Δ' (.conv vb va)) →
+              (Derives W Δ' (.conv ax ay) ∨ Derives W Δ' (.conv ay ax)) := by
+    intro G0 e0 e1 r0 hp0 hst
+    obtain ⟨G1, hp1, hstP⟩ := hst
+    have hp01 := hp0.trans hp1
+    refine ⟨G1, hp01, ?_⟩
+    cases r0 with
+    | Err _ => receipt
+    | Ok opt =>
+      cases opt with
+      | none => trivial
+      | some x' =>
+        obtain ⟨ax', hx'R, hax'Sc, hx'Us, hx'Ev⟩ := hstP
+        have hG0x : G0.handles.val x = G.handles.val x := hp0.ghost.valOrigin hxR
+        have hG1y : G1.handles.val y = G.handles.val y := hp01.ghost.valOrigin hyR
+        rw [hG0x] at hx'Us hx'Ev
+        refine ⟨ax', ay, hx'R, hyR.mono hp01.ext,
+          hp01.sameD.symm ▸ hax'Sc en.d.val haxB, hp01.sameD.symm ▸ hayB,
+          hx'Us.trans usable_join_left_cv, hG1y.symm ▸ usable_join_right_cv hxA hyA, ?_⟩
+        intro Δ' hext hal hconv
+        have hxA' : (G.handles.val x).Allows Δ' := usable_join_left_cv Δ' hal
+        have hs0 := hx'Ev { Δ' with locals := G1.locals Δ'.context } (fun _ => rfl) (origin_allows_locals_cv hxA')
+        have hs' := hs0.mono_locals (L' := Δ'.locals) hext
+        rcases hconv with hc | hc
+        · exact .inl (.convStepL (dir := true) hs' (fun _ => hc) (fun h => by cases h))
+        · exact .inl (.convStepL (dir := false) hs' (fun h => by cases h) (fun _ => hc))
+  have hStepPostR : ∀ {G0 e0 e1 r0}
+      (hp0 : EnginePost W G Δ en e0 G0)
+      (hst : StepResult W G0 Δ e0 e1 y ay r0),
+      ∃ G1, EnginePost W G Δ en e1 G1 ∧
+        match r0 with
+        | .Err f => FailureIn W G1 Δ e1 f
+        | .Ok none => True
+        | .Ok (some y') =>
+          ∃ va vb, ReadsVal (EngineRd e1) x va ∧ ReadsVal (EngineRd e1) y' vb ∧
+            va.Below e1.d.val ∧ vb.Below e1.d.val ∧
+            UsableBy ((G.handles.val x).join (G.handles.val y)) (G1.handles.val x) ∧
+            UsableBy ((G.handles.val x).join (G.handles.val y)) (G1.handles.val y') ∧
+            ∀ Δ', LocalsExtends (G1.locals Δ'.context) Δ'.locals →
+              ((G.handles.val x).join (G.handles.val y)).Allows Δ' →
+              (Derives W Δ' (.conv va vb) ∨ Derives W Δ' (.conv vb va)) →
+              (Derives W Δ' (.conv ax ay) ∨ Derives W Δ' (.conv ay ax)) := by
+    intro G0 e0 e1 r0 hp0 hst
+    obtain ⟨G1, hp1, hstP⟩ := hst
+    have hp01 := hp0.trans hp1
+    refine ⟨G1, hp01, ?_⟩
+    cases r0 with
+    | Err _ => receipt
+    | Ok opt =>
+      cases opt with
+      | none => trivial
+      | some y' =>
+        obtain ⟨ay', hy'R, hay'Sc, hy'Us, hy'Ev⟩ := hstP
+        have hG0y : G0.handles.val y = G.handles.val y := hp0.ghost.valOrigin hyR
+        have hG1x : G1.handles.val x = G.handles.val x := hp01.ghost.valOrigin hxR
+        rw [hG0y] at hy'Us hy'Ev
+        refine ⟨ax, ay', hxR.mono hp01.ext, hy'R,
+          hp01.sameD.symm ▸ haxB, hp01.sameD.symm ▸ hay'Sc en.d.val hayB,
+          hG1x.symm ▸ usable_join_left_cv, hy'Us.trans (usable_join_right_cv hxA hyA), ?_⟩
+        intro Δ' hext hal hconv
+        have hyA' : (G.handles.val y).Allows Δ' := usable_join_right_cv hxA hyA Δ' hal
+        have hs0 := hy'Ev { Δ' with locals := G1.locals Δ'.context } (fun _ => rfl) (origin_allows_locals_cv hyA')
+        have hs' := hs0.mono_locals (L' := Δ'.locals) hext
+        rcases hconv with hc | hc
+        · exact .inl (.convStepR (dir := true) hs' (fun _ => hc) (fun h => by cases h))
+        · exact .inl (.convStepR (dir := false) hs' (fun h => by cases h) (fun _ => hc))
+  -- Stage 0: `reduces_first x`
+  obtain ⟨vw0, _, h⟩ := bind_eq_ok h
+  obtain ⟨b0, _, h⟩ := bind_eq_ok h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  have hs0Spec :
+      (∀ e1, s = .inl e1 → ∃ G1, EnginePost W G Δ en e1 G1) ∧
+      (∀ r' e1, s = .inr (r', e1) →
+        ∃ G1, EnginePost W G Δ en e1 G1 ∧
+          match r' with
+          | .Err f => FailureIn W G1 Δ e1 f
+          | .Ok (.Done b) =>
+            b = true → ConversionEvidence W G1.locals ((G.handles.val x).join (G.handles.val y)) ax ay
+          | .Ok (.Next a b) =>
+            ∃ va vb, ReadsVal (EngineRd e1) a va ∧ ReadsVal (EngineRd e1) b vb ∧
+              va.Below e1.d.val ∧ vb.Below e1.d.val ∧
+              UsableBy ((G.handles.val x).join (G.handles.val y)) (G1.handles.val a) ∧
+            UsableBy ((G.handles.val x).join (G.handles.val y)) (G1.handles.val b) ∧
+              ∀ Δ', LocalsExtends (G1.locals Δ'.context) Δ'.locals →
+                ((G.handles.val x).join (G.handles.val y)).Allows Δ' →
+                (Derives W Δ' (.conv va vb) ∨ Derives W Δ' (.conv vb va)) →
+                (Derives W Δ' (.conv ax ay) ∨ Derives W Δ' (.conv ay ax))) := by
+    cases b0 with
+    | false =>
+      cases Result.ok_injective hs
+      exact ⟨(fun _ hc => by cases hc; exact ⟨G, EnginePost.refl hinv⟩), (fun _ _ hc => by cases hc)⟩
+    | true =>
+      obtain ⟨⟨r0, e1⟩, hst, hs⟩ := bind_eq_ok hs
+      obtain ⟨G1, hp1, hP⟩ := hStepPostL (EnginePost.refl hinv) (ih.step hinv hxR haxB hxA hst)
+      cases r0 with
+      | Err _ =>
+        cases Result.ok_injective hs
+        exact ⟨(fun _ hc => by cases hc), (fun _ _ hc => by cases hc; exact ⟨G1, hp1, (by receipt)⟩)⟩
+      | Ok opt =>
+        cases opt with
+        | none =>
+          cases Result.ok_injective hs
+          exact ⟨(fun _ hc => by cases hc; exact ⟨G1, hp1⟩), (fun _ _ hc => by cases hc)⟩
+        | some r1 =>
+          cases Result.ok_injective hs
+          exact ⟨(fun _ hc => by cases hc), (fun _ _ hc => by cases hc; exact ⟨G1, hp1, hP⟩)⟩
+  cases s with
+  | inr p =>
+    rcases p with ⟨r', e1⟩
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact hs0Spec.2 r' e1 rfl
+  | inl e1 =>
+    obtain ⟨G1, hp1⟩ := hs0Spec.1 e1 rfl
+    -- Stage 1: `reduces_first y`
+    obtain ⟨vw1, _, h⟩ := bind_eq_ok h
+    obtain ⟨b1, _, h⟩ := bind_eq_ok h
+    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+    have hs1Spec :
+        (∀ e2, s1 = .inl e2 → ∃ G2, EnginePost W G Δ en e2 G2) ∧
+        (∀ r' e2, s1 = .inr (r', e2) →
+          ∃ G2, EnginePost W G Δ en e2 G2 ∧
+            match r' with
+            | .Err f => FailureIn W G2 Δ e2 f
+            | .Ok (.Done b) =>
+              b = true → ConversionEvidence W G2.locals ((G.handles.val x).join (G.handles.val y)) ax ay
+            | .Ok (.Next a b) =>
+              ∃ va vb, ReadsVal (EngineRd e2) a va ∧ ReadsVal (EngineRd e2) b vb ∧
+                va.Below e2.d.val ∧ vb.Below e2.d.val ∧
+                UsableBy ((G.handles.val x).join (G.handles.val y)) (G2.handles.val a) ∧
+                UsableBy ((G.handles.val x).join (G.handles.val y)) (G2.handles.val b) ∧
+                ∀ Δ', LocalsExtends (G2.locals Δ'.context) Δ'.locals →
+                  ((G.handles.val x).join (G.handles.val y)).Allows Δ' →
+                  (Derives W Δ' (.conv va vb) ∨ Derives W Δ' (.conv vb va)) →
+                  (Derives W Δ' (.conv ax ay) ∨ Derives W Δ' (.conv ay ax))) := by
+      cases b1 with
+      | false =>
+        cases Result.ok_injective hs1
+        exact ⟨(fun _ hc => by cases hc; exact ⟨G1, hp1⟩), (fun _ _ hc => by cases hc)⟩
+      | true =>
+        obtain ⟨⟨r0, e2⟩, hst, hs1⟩ := bind_eq_ok hs1
+        have hG1y : G1.handles.val y = G.handles.val y := hp1.ghost.valOrigin hyR
+        obtain ⟨G2, hp2, hP⟩ := hStepPostR hp1
+          (ih.step hp1.inv (hyR.mono hp1.ext) (hp1.sameD.symm ▸ hayB) (hG1y.symm ▸ hyA) hst)
+        cases r0 with
+        | Err _ =>
+          cases Result.ok_injective hs1
+          exact ⟨(fun _ hc => by cases hc), (fun _ _ hc => by cases hc; exact ⟨G2, hp2, (by receipt)⟩)⟩
+        | Ok opt =>
+          cases opt with
+          | none =>
+            cases Result.ok_injective hs1
+            exact ⟨(fun _ hc => by cases hc; exact ⟨G2, hp2⟩), (fun _ _ hc => by cases hc)⟩
+          | some r1 =>
+            cases Result.ok_injective hs1
+            exact ⟨(fun _ hc => by cases hc), (fun _ _ hc => by cases hc; exact ⟨G2, hp2, hP⟩)⟩
+    cases s1 with
+    | inr p =>
+      rcases p with ⟨r', e2⟩
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact hs1Spec.2 r' e2 rfl
+    | inl e2 =>
+      obtain ⟨G2, hp2⟩ := hs1Spec.1 e2 rfl
+      -- Stage 2: `same_head` + `congruent` + `probe_spines`
+      obtain ⟨⟨same, e3⟩, hsh, h⟩ := bind_eq_ok h
+      obtain ⟨hp23, hsameSound⟩ := Inv.of_same_head hp2.inv (hxR.mono hp2.ext) (hyR.mono hp2.ext) hsh
+      have hp3 := hp2.trans hp23
+      obtain ⟨vw2, _, h⟩ := bind_eq_ok h
+      obtain ⟨⟨rank, _⟩, _, h⟩ := bind_eq_ok h
+      obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+      have hs2Spec :
+          (∀ e4, s2 = .inl e4 → ∃ G4, EnginePost W G Δ en e4 G4) ∧
+          (∀ r' e4, s2 = .inr (r', e4) →
+            ∃ G4, EnginePost W G Δ en e4 G4 ∧
+              match r' with
+              | .Err f => FailureIn W G4 Δ e4 f
+              | .Ok (.Done b) =>
+                b = true → ConversionEvidence W G4.locals ((G.handles.val x).join (G.handles.val y)) ax ay
+              | .Ok (.Next _ _) => False) := by
+        cases same with
+        | false =>
+          cases Result.ok_injective hs2
+          exact ⟨(fun _ hc => by cases hc; exact ⟨G2, hp3⟩), (fun _ _ hc => by cases hc)⟩
+        | true =>
+          change (if rank > 0#u8 then _ else _) = _ at hs2
+          split at hs2
+          · obtain ⟨⟨rC, e4, _⟩, hcong, hs2⟩ := bind_eq_ok hs2
+            have hG2x : G2.handles.val x = G.handles.val x := hp3.ghost.valOrigin hxR
+            have hG2y : G2.handles.val y = G.handles.val y := hp3.ghost.valOrigin hyR
+            obtain ⟨G4, hp4, hcongPost⟩ := ih.congruent hp3.inv (hxR.mono hp3.ext) (hyR.mono hp3.ext)
+              (hp3.sameD.symm ▸ haxB) (hp3.sameD.symm ▸ hayB)
+              (hG2x.symm ▸ hxA) (hG2y.symm ▸ hyA) hcong
+            have hp34 := hp3.trans hp4
+            cases rC with
+            | Err _ =>
+              cases Result.ok_injective hs2
+              exact ⟨(fun _ hc => by cases hc), (fun _ _ hc => by cases hc; exact ⟨G4, hp34, (by receipt)⟩)⟩
+            | Ok bC =>
+              cases bC with
+              | true =>
+                cases Result.ok_injective hs2
+                have hcev := hcongPost rfl
+                rw [hG2x, hG2y] at hcev
+                exact ⟨(fun _ hc => by cases hc),
+                  (fun _ _ hc => by cases hc; exact ⟨G4, hp34, fun _ Δ' hcur hal' => (hcev Δ' hcur hal').imp .convCong .convCong⟩)⟩
+              | false =>
+                obtain ⟨chx, chy, xs, ys, haxN, hayN, hSH⟩ := hsameSound rfl
+                subst haxN; subst hayN
+                have hG4x : G4.handles.val x = G.handles.val x := hp34.ghost.valOrigin hxR
+                have hG4y : G4.handles.val y = G.handles.val y := hp34.ghost.valOrigin hyR
+                obtain ⟨⟨rP, e5⟩, hps, hs2⟩ := bind_eq_ok hs2
+                obtain ⟨G5, hp5, hpsPost⟩ := ih.probe_spines hp34.inv
+                  (hxR.mono hp34.ext) (hyR.mono hp34.ext)
+                  (hp34.sameD.symm ▸ haxB) (hp34.sameD.symm ▸ hayB)
+                  (hG4x.symm ▸ hxA) (hG4y.symm ▸ hyA) hps
+                have hp35 := hp34.trans hp5
+                cases rP with
+                | Err _ =>
+                  cases Result.ok_injective hs2
+                  exact ⟨(fun _ hc => by cases hc), (fun _ _ hc => by cases hc; exact ⟨G5, hp35, (by receipt)⟩)⟩
+                | Ok bP =>
+                  cases bP with
+                  | false =>
+                    cases Result.ok_injective hs2
+                    exact ⟨(fun _ hc => by cases hc; exact ⟨G5, hp35⟩), (fun _ _ hc => by cases hc)⟩
+                  | true =>
+                    cases Result.ok_injective hs2
+                    have hspEv := hpsPost rfl
+                    rw [hG4x, hG4y] at hspEv
+                    exact ⟨(fun _ hc => by cases hc),
+                      (fun _ _ hc => by cases hc; exact ⟨G5, hp35, fun _ Δ' hcur hal' => .inl (.convNeutral hSH (hspEv Δ' hcur hal'))⟩)⟩
+          · cases Result.ok_injective hs2
+            exact ⟨(fun _ hc => by cases hc; exact ⟨G2, hp3⟩), (fun _ _ hc => by cases hc)⟩
+      cases s2 with
+      | inr p =>
+        rcases p with ⟨r', e4⟩
+        obtain ⟨G4, hp4, hP⟩ := hs2Spec.2 r' e4 rfl
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        refine ⟨G4, hp4, ?_⟩
+        cases r' with
+        | Err _ => receipt
+        | Ok st => cases st with | Done _ => exact hP | Next _ _ => exact False.elim hP
+      | inl e4 =>
+        obtain ⟨G4, hp4⟩ := hs2Spec.1 e4 rfl
+        -- Stage 3: `proof_irrelevant`
+        have hG4x : G4.handles.val x = G.handles.val x := hp4.ghost.valOrigin hxR
+        have hG4y : G4.handles.val y = G.handles.val y := hp4.ghost.valOrigin hyR
+        obtain ⟨⟨rPi, e5⟩, hpi, h⟩ := bind_eq_ok h
+        obtain ⟨G5, hp5, hpiPost⟩ := ih.proof_irrelevant hp4.inv (hxR.mono hp4.ext) (hyR.mono hp4.ext)
+          (hp4.sameD.symm ▸ haxB) (hp4.sameD.symm ▸ hayB)
+          (hG4x.symm ▸ hxA) (hG4y.symm ▸ hyA) hpi
+        have hp45 := hp4.trans hp5
+        cases rPi with
+        | Err _ =>
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          exact ⟨G5, hp45, (by receipt)⟩
+        | Ok optPi =>
+          cases optPi with
+          | some bPi =>
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+            refine ⟨G5, hp45, fun hb => ?_⟩
+            have hev := hpiPost (by rw [hb])
+            rw [hG4x, hG4y] at hev
+            exact hev
+          | none =>
+            -- Stage 4: `is_eliminator x` / `is_eliminator y`
+            obtain ⟨vw3, _, h⟩ := bind_eq_ok h
+            obtain ⟨b2, _, h⟩ := bind_eq_ok h
+            obtain ⟨s3, hs3, h⟩ := bind_eq_ok h
+            have hs3Spec :
+                (∀ e6, s3 = .inl e6 → ∃ G6, EnginePost W G Δ en e6 G6) ∧
+                (∀ r' e6, s3 = .inr (r', e6) →
+                  ∃ G6, EnginePost W G Δ en e6 G6 ∧
+                    match r' with
+                    | .Err f => FailureIn W G6 Δ e6 f
+                    | .Ok (.Done b) =>
+                      b = true → ConversionEvidence W G6.locals ((G.handles.val x).join (G.handles.val y)) ax ay
+                    | .Ok (.Next a b) =>
+                      ∃ va vb, ReadsVal (EngineRd e6) a va ∧ ReadsVal (EngineRd e6) b vb ∧
+                        va.Below e6.d.val ∧ vb.Below e6.d.val ∧
+                        UsableBy ((G.handles.val x).join (G.handles.val y)) (G6.handles.val a) ∧
+                        UsableBy ((G.handles.val x).join (G.handles.val y)) (G6.handles.val b) ∧
+                        ∀ Δ', LocalsExtends (G6.locals Δ'.context) Δ'.locals →
+                          ((G.handles.val x).join (G.handles.val y)).Allows Δ' →
+                          (Derives W Δ' (.conv va vb) ∨ Derives W Δ' (.conv vb va)) →
+                          (Derives W Δ' (.conv ax ay) ∨ Derives W Δ' (.conv ay ax))) := by
+              cases b2 with
+              | false =>
+                cases Result.ok_injective hs3
+                exact ⟨(fun _ hc => by cases hc; exact ⟨G5, hp45⟩), (fun _ _ hc => by cases hc)⟩
+              | true =>
+                obtain ⟨⟨r1, e6⟩, hst, hs3⟩ := bind_eq_ok hs3
+                have hG5x : G5.handles.val x = G.handles.val x := hp45.ghost.valOrigin hxR
+                obtain ⟨G6, hp6, hP⟩ := hStepPostL hp45
+                  (ih.step hp45.inv (hxR.mono hp45.ext) (hp45.sameD.symm ▸ haxB) (hG5x.symm ▸ hxA) hst)
+                cases r1 with
+                | Err _ =>
+                  cases Result.ok_injective hs3
+                  exact ⟨(fun _ hc => by cases hc), (fun _ _ hc => by cases hc; exact ⟨G6, hp6, (by receipt)⟩)⟩
+                | Ok opt =>
+                  cases opt with
+                  | none =>
+                    cases Result.ok_injective hs3
+                    exact ⟨(fun _ hc => by cases hc; exact ⟨G6, hp6⟩), (fun _ _ hc => by cases hc)⟩
+                  | some r2 =>
+                    cases Result.ok_injective hs3
+                    exact ⟨(fun _ hc => by cases hc), (fun _ _ hc => by cases hc; exact ⟨G6, hp6, hP⟩)⟩
+            cases s3 with
+            | inr p =>
+              rcases p with ⟨r', e6⟩
+              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+              exact hs3Spec.2 r' e6 rfl
+            | inl e6 =>
+              obtain ⟨G6, hp6⟩ := hs3Spec.1 e6 rfl
+              obtain ⟨vw4, _, h⟩ := bind_eq_ok h
+              obtain ⟨b3, _, h⟩ := bind_eq_ok h
+              obtain ⟨s4, hs4, h⟩ := bind_eq_ok h
+              have hs4Spec :
+                  (∀ e7, s4 = .inl e7 → ∃ G7, EnginePost W G Δ en e7 G7) ∧
+                  (∀ r' e7, s4 = .inr (r', e7) →
+                    ∃ G7, EnginePost W G Δ en e7 G7 ∧
+                      match r' with
+                      | .Err f => FailureIn W G7 Δ e7 f
+                      | .Ok (.Done b) =>
+                        b = true → ConversionEvidence W G7.locals ((G.handles.val x).join (G.handles.val y)) ax ay
+                      | .Ok (.Next a b) =>
+                        ∃ va vb, ReadsVal (EngineRd e7) a va ∧ ReadsVal (EngineRd e7) b vb ∧
+                          va.Below e7.d.val ∧ vb.Below e7.d.val ∧
+                          UsableBy ((G.handles.val x).join (G.handles.val y)) (G7.handles.val a) ∧
+                          UsableBy ((G.handles.val x).join (G.handles.val y)) (G7.handles.val b) ∧
+                          ∀ Δ', LocalsExtends (G7.locals Δ'.context) Δ'.locals →
+                            ((G.handles.val x).join (G.handles.val y)).Allows Δ' →
+                            (Derives W Δ' (.conv va vb) ∨ Derives W Δ' (.conv vb va)) →
+                            (Derives W Δ' (.conv ax ay) ∨ Derives W Δ' (.conv ay ax))) := by
+                cases b3 with
+                | false =>
+                  cases Result.ok_injective hs4
+                  exact ⟨(fun _ hc => by cases hc; exact ⟨G6, hp6⟩), (fun _ _ hc => by cases hc)⟩
+                | true =>
+                  obtain ⟨⟨r1, e7⟩, hst, hs4⟩ := bind_eq_ok hs4
+                  have hG6y : G6.handles.val y = G.handles.val y := hp6.ghost.valOrigin hyR
+                  obtain ⟨G7, hp7, hP⟩ := hStepPostR hp6
+                    (ih.step hp6.inv (hyR.mono hp6.ext) (hp6.sameD.symm ▸ hayB) (hG6y.symm ▸ hyA) hst)
+                  cases r1 with
+                  | Err _ =>
+                    cases Result.ok_injective hs4
+                    exact ⟨(fun _ hc => by cases hc), (fun _ _ hc => by cases hc; exact ⟨G7, hp7, (by receipt)⟩)⟩
+                  | Ok opt =>
+                    cases opt with
+                    | none =>
+                      cases Result.ok_injective hs4
+                      exact ⟨(fun _ hc => by cases hc; exact ⟨G7, hp7⟩), (fun _ _ hc => by cases hc)⟩
+                    | some r2 =>
+                      cases Result.ok_injective hs4
+                      exact ⟨(fun _ hc => by cases hc), (fun _ _ hc => by cases hc; exact ⟨G7, hp7, hP⟩)⟩
+              cases s4 with
+              | inr p =>
+                rcases p with ⟨r', e7⟩
+                obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+                exact hs4Spec.2 r' e7 rfl
+              | inl e7 =>
+                obtain ⟨G7, hp7⟩ := hs4Spec.1 e7 rfl
+                -- Stage 5: `is_definition x` / `is_definition y` + `step`
+                obtain ⟨vw5, hview, h⟩ := bind_eq_ok h
+                simp only [hview, bind_ok] at h
+                obtain ⟨b4, _, h⟩ := bind_eq_ok h
+                obtain ⟨b5, _, h⟩ := bind_eq_ok h
+                obtain ⟨s5, hs5, h⟩ := bind_eq_ok h
+                have hs5Spec :
+                    (∀ e8, s5 = .inl e8 → ∃ G8, EnginePost W G Δ en e8 G8) ∧
+                    (∀ r' e8, s5 = .inr (r', e8) →
+                      ∃ G8, EnginePost W G Δ en e8 G8 ∧
+                        match r' with
+                        | .Err f => FailureIn W G8 Δ e8 f
+                        | .Ok (.Done b) =>
+                          b = true → ConversionEvidence W G8.locals ((G.handles.val x).join (G.handles.val y)) ax ay
+                        | .Ok (.Next a b) =>
+                          ∃ va vb, ReadsVal (EngineRd e8) a va ∧ ReadsVal (EngineRd e8) b vb ∧
+                            va.Below e8.d.val ∧ vb.Below e8.d.val ∧
+                            UsableBy ((G.handles.val x).join (G.handles.val y)) (G8.handles.val a) ∧
+                            UsableBy ((G.handles.val x).join (G.handles.val y)) (G8.handles.val b) ∧
+                            ∀ Δ', LocalsExtends (G8.locals Δ'.context) Δ'.locals →
+                              ((G.handles.val x).join (G.handles.val y)).Allows Δ' →
+                              (Derives W Δ' (.conv va vb) ∨ Derives W Δ' (.conv vb va)) →
+                              (Derives W Δ' (.conv ax ay) ∨ Derives W Δ' (.conv ay ax))) := by
+                  cases b4 with
+                  | false =>
+                    cases b5 with
+                    | false =>
+                      cases Result.ok_injective hs5
+                      exact ⟨(fun _ hc => by cases hc; exact ⟨G7, hp7⟩), (fun _ _ hc => by cases hc)⟩
+                    | true =>
+                      obtain ⟨⟨r1, e8⟩, hds, hs5⟩ := bind_eq_ok hs5
+                      have hG7y : G7.handles.val y = G.handles.val y := hp7.ghost.valOrigin hyR
+                      obtain ⟨G8, hp8, hP⟩ := hStepPostR hp7
+                        (ih.step hp7.inv (hyR.mono hp7.ext) (hp7.sameD.symm ▸ hayB) (hG7y.symm ▸ hyA) hds)
+                      cases r1 with
+                      | Err _ =>
+                        cases Result.ok_injective hs5
+                        exact ⟨(fun _ hc => by cases hc), (fun _ _ hc => by cases hc; exact ⟨G8, hp8, (by receipt)⟩)⟩
+                      | Ok opt =>
+                        cases opt with
+                        | none =>
+                          cases Result.ok_injective hs5
+                          exact ⟨(fun _ hc => by cases hc; exact ⟨G8, hp8⟩), (fun _ _ hc => by cases hc)⟩
+                        | some r2 =>
+                          cases Result.ok_injective hs5
+                          exact ⟨(fun _ hc => by cases hc), (fun _ _ hc => by cases hc; exact ⟨G8, hp8, hP⟩)⟩
+                  | true =>
+                    cases b5 with
+                    | false =>
+                      obtain ⟨⟨r1, e8⟩, hds, hs5⟩ := bind_eq_ok hs5
+                      have hG7x : G7.handles.val x = G.handles.val x := hp7.ghost.valOrigin hxR
+                      obtain ⟨G8, hp8, hP⟩ := hStepPostL hp7
+                        (ih.step hp7.inv (hxR.mono hp7.ext) (hp7.sameD.symm ▸ haxB) (hG7x.symm ▸ hxA) hds)
+                      cases r1 with
+                      | Err _ =>
+                        cases Result.ok_injective hs5
+                        exact ⟨(fun _ hc => by cases hc), (fun _ _ hc => by cases hc; exact ⟨G8, hp8, (by receipt)⟩)⟩
+                      | Ok opt =>
+                        cases opt with
+                        | none =>
+                          cases Result.ok_injective hs5
+                          exact ⟨(fun _ hc => by cases hc; exact ⟨G8, hp8⟩), (fun _ _ hc => by cases hc)⟩
+                        | some r2 =>
+                          cases Result.ok_injective hs5
+                          exact ⟨(fun _ hc => by cases hc), (fun _ _ hc => by cases hc; exact ⟨G8, hp8, hP⟩)⟩
+                    | true =>
+                      -- Both `x` and `y` are definitions: unfold one or both!
+                      obtain ⟨_, _, hs5⟩ := bind_eq_ok hs5
+                      obtain ⟨_, _, hs5⟩ := bind_eq_ok hs5
+                      obtain ⟨⟨b6, e8⟩, hsh2, hs5⟩ := bind_eq_ok hs5
+                      obtain ⟨hp78, _⟩ := Inv.of_same_head hp7.inv (hxR.mono hp7.ext) (hyR.mono hp7.ext) hsh2
+                      have hp8 := hp7.trans hp78
+                      obtain ⟨s6, hs6, hs5⟩ := bind_eq_ok hs5
+                      obtain ⟨s7, hs7, hs5⟩ := bind_eq_ok hs5
+                      -- Helper for an optional step result `(e9, sx, sy)`
+                      let OptStepInv (eCur : nbe.Engine) (sx sy : Option nbe.V) : Prop :=
+                        ∃ GCur, EnginePost W G Δ en eCur GCur ∧
+                          (∀ x', sx = some x' →
+                            ∃ ax', ReadsVal (EngineRd eCur) x' ax' ∧ ax'.Below eCur.d.val ∧
+                              UsableBy (GCur.handles.val x) (GCur.handles.val x') ∧
+                              Evidence W GCur.locals (GCur.handles.val x) (.step ax ax')) ∧
+                          (∀ y', sy = some y' →
+                            ∃ ay', ReadsVal (EngineRd eCur) y' ay' ∧ ay'.Below eCur.d.val ∧
+                              UsableBy (GCur.handles.val y) (GCur.handles.val y') ∧
+                              Evidence W GCur.locals (GCur.handles.val y) (.step ay ay'))
+                      have hPairDelta : ∀ {G0 e0 e1' e2' r1 r2},
+                          EnginePost W G Δ en e0 G0 →
+                          Proof.Core.step fs e0 x false = ok (r1, e1') →
+                          (∀ val1, r1 = .Ok val1 → Proof.Core.step fs e1' y false = ok (r2, e2')) →
+                          (match r1 with
+                           | .Err f => ∃ G1, EnginePost W G Δ en e1' G1 ∧ FailureIn W G1 Δ e1' f
+                           | .Ok val1 =>
+                             match r2 with
+                             | .Err f => ∃ G2, EnginePost W G Δ en e2' G2 ∧ FailureIn W G2 Δ e2' f
+                             | .Ok val2 => OptStepInv e2' val1 val2) := by
+                        intro G0 e0 e1' e2' r1 r2 hp0 hds1 hds2
+                        have hG0x : G0.handles.val x = G.handles.val x := hp0.ghost.valOrigin hxR
+                        obtain ⟨G1', hp1', hds1P⟩ := ih.step hp0.inv (hxR.mono hp0.ext)
+                          (hp0.sameD.symm ▸ haxB) (hG0x.symm ▸ hxA) hds1
+                        have hp01' := hp0.trans hp1'
+                        cases r1 with
+                        | Err _ => exact ⟨G1', hp01', (by receipt)⟩
+                        | Ok val1 =>
+                          have hG1'y : G1'.handles.val y = G.handles.val y := hp01'.ghost.valOrigin hyR
+                          obtain ⟨G2', hp2', hds2P⟩ := ih.step hp01'.inv (hyR.mono hp01'.ext)
+                            (hp01'.sameD.symm ▸ hayB) (hG1'y.symm ▸ hyA) (hds2 val1 rfl)
+                          have hp02' := hp01'.trans hp2'
+                          cases r2 with
+                          | Err _ => exact ⟨G2', hp02', (by receipt)⟩
+                          | Ok val2 =>
+                            refine ⟨G2', hp02', fun x' hx' => ?_, fun y' hy' => ?_⟩
+                            · subst hx'
+                              obtain ⟨ax', hx'R, hax'Sc, hx'Us, hx'Ev⟩ := hds1P
+                              have hG2'x' : G2'.handles.val x' = G1'.handles.val x' := hp2'.ghost.valOrigin hx'R
+                              have hG2'x : G2'.handles.val x = G0.handles.val x :=
+                                (hp02'.ghost.valOrigin hxR).trans hG0x.symm
+                              refine ⟨ax', hx'R.mono hp2'.ext, hp02'.sameD.symm ▸ hax'Sc en.d.val haxB,
+                                by rw [hG2'x', hG2'x]; exact hx'Us, ?_⟩
+                              rw [hG2'x]; exact Evidence.mono_locals hp2'.ghost.locals hx'Ev
+                            · subst hy'
+                              obtain ⟨ay', hy'R, hay'Sc, hy'Us, hy'Ev⟩ := hds2P
+                              have hG2'y : G2'.handles.val y = G1'.handles.val y :=
+                                (hp02'.ghost.valOrigin hyR).trans hG1'y.symm
+                              refine ⟨ay', hy'R, hp02'.sameD.symm ▸ hay'Sc en.d.val hayB,
+                                by rw [hG2'y]; exact hy'Us, by rw [hG2'y]; exact hy'Ev⟩
+                      have hs6Spec :
+                          (∀ e9, s6 = .inl e9 → e9 = e8) ∧
+                          (∀ r' e9, s6 = .inr (.inl (r', e9)) → ∃ G9, EnginePost W G Δ en e9 G9 ∧ ∃ e, r' = .Err e ∧ FailureIn W G9 Δ e9 e) ∧
+                          (∀ e9 sx sy, s6 = .inr (.inr (e9, sx, sy)) → OptStepInv e9 sx sy) := by
+                        cases b6 with
+                        | true =>
+                          cases Result.ok_injective hs6
+                          exact ⟨(fun _ hc => by cases hc; rfl), (fun _ _ hc => by cases hc), (fun _ _ _ hc => by cases hc)⟩
+                        | false =>
+                          obtain ⟨b7, _, hs6⟩ := bind_eq_ok hs6
+                          cases b7 with
+                          | true =>
+                            cases Result.ok_injective hs6
+                            exact ⟨(fun _ hc => by cases hc; rfl), (fun _ _ hc => by cases hc), (fun _ _ _ hc => by cases hc)⟩
+                          | false =>
+                            obtain ⟨b8, _, hs6⟩ := bind_eq_ok hs6
+                            cases b8 with
+                            | true =>
+                              obtain ⟨⟨r1, e9⟩, hds1, hs6⟩ := bind_eq_ok hs6
+                              have hG8x : G7.handles.val x = G.handles.val x := hp8.ghost.valOrigin hxR
+                              obtain ⟨G9, hp9, hds1P⟩ := ih.step hp8.inv (hxR.mono hp8.ext)
+                                (hp8.sameD.symm ▸ haxB) (hG8x.symm ▸ hxA) hds1
+                              have hp89 := hp8.trans hp9
+                              cases r1 with
+                              | Err eErr =>
+                                cases Result.ok_injective hs6
+                                exact ⟨(fun _ hc => by cases hc),
+                                  (fun _ _ hc => by cases hc; exact ⟨G9, hp89, eErr, rfl, by receipt⟩),
+                                  (fun _ _ _ hc => by cases hc)⟩
+                              | Ok val1 =>
+                                cases Result.ok_injective hs6
+                                refine ⟨(fun _ hc => by cases hc), (fun _ _ hc => by cases hc), fun _ _ _ hc => ?_⟩
+                                cases hc
+                                refine ⟨G9, hp89, fun x' hx' => ?_, fun _ hc => by cases hc⟩
+                                subst hx'
+                                obtain ⟨ax', hx'R, hax'Sc, hx'Us, hx'Ev⟩ := hds1P
+                                have hG9x : G9.handles.val x = G7.handles.val x :=
+                                  (hp89.ghost.valOrigin hxR).trans hG8x.symm
+                                exact ⟨ax', hx'R, hp89.sameD.symm ▸ hax'Sc en.d.val haxB,
+                                  by rw [hG9x]; exact hx'Us, by rw [hG9x]; exact hx'Ev⟩
+                            | false =>
+                              obtain ⟨⟨r1, e9⟩, hds1, hs6⟩ := bind_eq_ok hs6
+                              have hG8y : G7.handles.val y = G.handles.val y := hp8.ghost.valOrigin hyR
+                              obtain ⟨G9, hp9, hds1P⟩ := ih.step hp8.inv (hyR.mono hp8.ext)
+                                (hp8.sameD.symm ▸ hayB) (hG8y.symm ▸ hyA) hds1
+                              have hp89 := hp8.trans hp9
+                              cases r1 with
+                              | Err eErr =>
+                                cases Result.ok_injective hs6
+                                exact ⟨(fun _ hc => by cases hc),
+                                  (fun _ _ hc => by cases hc; exact ⟨G9, hp89, eErr, rfl, by receipt⟩),
+                                  (fun _ _ _ hc => by cases hc)⟩
+                              | Ok val1 =>
+                                cases Result.ok_injective hs6
+                                refine ⟨(fun _ hc => by cases hc), (fun _ _ hc => by cases hc), fun _ _ _ hc => ?_⟩
+                                cases hc
+                                refine ⟨G9, hp89, (fun _ hc => by cases hc), fun y' hy' => ?_⟩
+                                subst hy'
+                                obtain ⟨ay', hy'R, hay'Sc, hy'Us, hy'Ev⟩ := hds1P
+                                have hG9y : G9.handles.val y = G7.handles.val y :=
+                                  (hp89.ghost.valOrigin hyR).trans hG8y.symm
+                                exact ⟨ay', hy'R, hp89.sameD.symm ▸ hay'Sc en.d.val hayB,
+                                  by rw [hG9y]; exact hy'Us, by rw [hG9y]; exact hy'Ev⟩
+                      have hs7Spec :
+                          (∀ e9 sx sy, s7 = .inl (e9, sx, sy) → OptStepInv e9 sx sy) ∧
+                          (∀ r' e9, s7 = .inr (r', e9) → ∃ G9, EnginePost W G Δ en e9 G9 ∧ ∃ e, r' = .Err e ∧ FailureIn W G9 Δ e9 e) := by
+                        cases s6 with
+                        | inl e9 =>
+                          have he9 := hs6Spec.1 e9 rfl
+                          subst he9
+                          obtain ⟨⟨r1, e10⟩, hds1, hs7⟩ := bind_eq_ok hs7
+                          cases r1 with
+                          | Err eErr =>
+                            cases Result.ok_injective hs7
+                            have hG8x : G7.handles.val x = G.handles.val x := hp8.ghost.valOrigin hxR
+                            obtain ⟨G10, hp10, hds1P⟩ := ih.step hp8.inv (hxR.mono hp8.ext)
+                              (hp8.sameD.symm ▸ haxB) (hG8x.symm ▸ hxA) hds1
+                            exact ⟨(fun _ _ _ hc => by cases hc),
+                              (fun _ _ hc => by cases hc; exact ⟨G10, hp8.trans hp10, eErr, rfl, by receipt⟩)⟩
+                          | Ok val1 =>
+                            obtain ⟨⟨r2, e11⟩, hds2, hs7⟩ := bind_eq_ok hs7
+                            have hP := hPairDelta hp8 hds1 (fun _ _ => hds2)
+                            cases r2 with
+                            | Err eErr =>
+                              cases Result.ok_injective hs7
+                              obtain ⟨G11, hp11, hf11⟩ := hP
+                              exact ⟨(fun _ _ _ hc => by cases hc),
+                                (fun _ _ hc => by cases hc; exact ⟨G11, hp11, eErr, rfl, by receipt⟩)⟩
+                            | Ok val2 =>
+                              cases Result.ok_injective hs7
+                              exact ⟨(fun _ _ _ hc => by cases hc; exact hP), (fun _ _ hc => by cases hc)⟩
+                        | inr s8 =>
+                          cases s8 with
+                          | inl p =>
+                            rcases p with ⟨r', e9⟩
+                            cases Result.ok_injective hs7
+                            exact ⟨(fun _ _ _ hc => by cases hc),
+                              (fun _ _ hc => by cases hc; exact hs6Spec.2.1 r' e9 rfl)⟩
+                          | inr t =>
+                            rcases t with ⟨e9, sx, sy⟩
+                            cases Result.ok_injective hs7
+                            exact ⟨(fun _ _ _ hc => by cases hc; exact hs6Spec.2.2 e9 sx sy rfl),
+                              (fun _ _ hc => by cases hc)⟩
+                      cases s7 with
+                      | inr p =>
+                        rcases p with ⟨r', e9⟩
+                        cases Result.ok_injective hs5
+                        obtain ⟨G9, hp9, eErr, rfl, hf9⟩ := hs7Spec.2 r' e9 rfl
+                        exact ⟨(fun _ hc => by cases hc),
+                          (fun _ _ hc => by cases hc; exact ⟨G9, hp9, (by receipt)⟩)⟩
+                      | inl t =>
+                        rcases t with ⟨e9, sx, sy⟩
+                        obtain ⟨G9, hp9, hsxP, hsyP⟩ := hs7Spec.1 e9 sx sy rfl
+                        have hG9x : G9.handles.val x = G.handles.val x := hp9.ghost.valOrigin hxR
+                        have hG9y : G9.handles.val y = G.handles.val y := hp9.ghost.valOrigin hyR
+                        cases sx with
+                        | some x' =>
+                          obtain ⟨v6, hv6, hs5⟩ := bind_eq_ok hs5
+                          obtain ⟨v7, hv7, hs5⟩ := bind_eq_ok hs5
+                          cases Result.ok_injective hs5
+                          have hNxt := conv_delta_next_pair_cv (hxR.mono hp9.ext) (hyR.mono hp9.ext)
+                            (hp9.sameD.symm ▸ haxB) (hp9.sameD.symm ▸ hayB)
+                            (hG9x.symm ▸ hxA) (hG9y.symm ▸ hyA) hsxP hsyP hv6 hv7
+                          rw [hG9x, hG9y] at hNxt
+                          exact ⟨(fun _ hc => by cases hc), (fun _ _ hc => by cases hc; exact ⟨G9, hp9, hNxt⟩)⟩
+                        | none =>
+                          cases sy with
+                          | some y' =>
+                            obtain ⟨v6, hv6, hs5⟩ := bind_eq_ok hs5
+                            obtain ⟨v7, hv7, hs5⟩ := bind_eq_ok hs5
+                            cases Result.ok_injective hs5
+                            have hNxt := conv_delta_next_pair_cv (hxR.mono hp9.ext) (hyR.mono hp9.ext)
+                              (hp9.sameD.symm ▸ haxB) (hp9.sameD.symm ▸ hayB)
+                              (hG9x.symm ▸ hxA) (hG9y.symm ▸ hyA) hsxP hsyP hv6 hv7
+                            rw [hG9x, hG9y] at hNxt
+                            exact ⟨(fun _ hc => by cases hc), (fun _ _ hc => by cases hc; exact ⟨G9, hp9, hNxt⟩)⟩
+                          | none =>
+                            obtain ⟨⟨r1, e10⟩, hds1, hs5⟩ := bind_eq_ok hs5
+                            cases r1 with
+                            | Err _ =>
+                              cases Result.ok_injective hs5
+                              obtain ⟨G10, hp10, hds1P⟩ := ih.step hp9.inv (hxR.mono hp9.ext)
+                                (hp9.sameD.symm ▸ haxB) (hG9x.symm ▸ hxA) hds1
+                              exact ⟨(fun _ hc => by cases hc), (fun _ _ hc => by cases hc; exact ⟨G10, hp9.trans hp10, (by receipt)⟩)⟩
+                            | Ok val1 =>
+                              obtain ⟨⟨r2, e11⟩, hds2, hs5⟩ := bind_eq_ok hs5
+                              have hP := hPairDelta hp9 hds1 (fun _ _ => hds2)
+                              cases r2 with
+                              | Err _ =>
+                                cases Result.ok_injective hs5
+                                obtain ⟨G11, hp11, hf11⟩ := hP
+                                exact ⟨(fun _ hc => by cases hc), (fun _ _ hc => by cases hc; exact ⟨G11, hp11, (by receipt)⟩)⟩
+                              | Ok val2 =>
+                                obtain ⟨G11, hp11, hsx11, hsy11⟩ := hP
+                                have hG11x : G11.handles.val x = G.handles.val x := hp11.ghost.valOrigin hxR
+                                have hG11y : G11.handles.val y = G.handles.val y := hp11.ghost.valOrigin hyR
+                                change (if core.option.Option.is_some val1 = true then _ else _) = _ at hs5
+                                split at hs5
+                                · obtain ⟨v6, hv6, hs5⟩ := bind_eq_ok hs5
+                                  obtain ⟨v7, hv7, hs5⟩ := bind_eq_ok hs5
+                                  cases Result.ok_injective hs5
+                                  have hNxt := conv_delta_next_pair_cv (hxR.mono hp11.ext) (hyR.mono hp11.ext)
+                                    (hp11.sameD.symm ▸ haxB) (hp11.sameD.symm ▸ hayB)
+                                    (hG11x.symm ▸ hxA) (hG11y.symm ▸ hyA) hsx11 hsy11 hv6 hv7
+                                  rw [hG11x, hG11y] at hNxt
+                                  exact ⟨(fun _ hc => by cases hc), (fun _ _ hc => by cases hc; exact ⟨G11, hp11, hNxt⟩)⟩
+                                · split at hs5
+                                  · obtain ⟨v6, hv6, hs5⟩ := bind_eq_ok hs5
+                                    obtain ⟨v7, hv7, hs5⟩ := bind_eq_ok hs5
+                                    cases Result.ok_injective hs5
+                                    have hNxt := conv_delta_next_pair_cv (hxR.mono hp11.ext) (hyR.mono hp11.ext)
+                                      (hp11.sameD.symm ▸ haxB) (hp11.sameD.symm ▸ hayB)
+                                      (hG11x.symm ▸ hxA) (hG11y.symm ▸ hyA) hsx11 hsy11 hv6 hv7
+                                    rw [hG11x, hG11y] at hNxt
+                                    exact ⟨(fun _ hc => by cases hc), (fun _ _ hc => by cases hc; exact ⟨G11, hp11, hNxt⟩)⟩
+                                  · cases Result.ok_injective hs5
+                                    exact ⟨(fun _ hc => by cases hc; exact ⟨G11, hp11⟩), (fun _ _ hc => by cases hc)⟩
+                cases s5 with
+                | inr p =>
+                  rcases p with ⟨r', e8⟩
+                  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+                  exact hs5Spec.2 r' e8 rfl
+                | inl e8 =>
+                  obtain ⟨G8, hp8⟩ := hs5Spec.1 e8 rfl
+                  -- Stage 6: `if same then conv_spines`
+                  obtain ⟨s6, hs6, h⟩ := bind_eq_ok h
+                  have hs6Spec :
+                      (∀ e9, s6 = .inl e9 → ∃ G9, EnginePost W G Δ en e9 G9) ∧
+                      (∀ r' e9, s6 = .inr (r', e9) →
+                        ∃ G9, EnginePost W G Δ en e9 G9 ∧
+                          match r' with
+                          | .Err f => FailureIn W G9 Δ e9 f
+                          | .Ok (.Done b) =>
+                            b = true → ConversionEvidence W G9.locals ((G.handles.val x).join (G.handles.val y)) ax ay
+                          | .Ok (.Next _ _) => False) := by
+                    cases same with
+                    | false =>
+                      cases Result.ok_injective hs6
+                      exact ⟨(fun _ hc => by cases hc; exact ⟨G8, hp8⟩), (fun _ _ hc => by cases hc)⟩
+                    | true =>
+                      obtain ⟨chx, chy, xs, ys, haxN, hayN, hSH⟩ := hsameSound rfl
+                      subst haxN; subst hayN
+                      have hG8x : G8.handles.val x = G.handles.val x := hp8.ghost.valOrigin hxR
+                      have hG8y : G8.handles.val y = G.handles.val y := hp8.ghost.valOrigin hyR
+                      obtain ⟨⟨r1, e9⟩, hcs, hs6⟩ := bind_eq_ok hs6
+                      obtain ⟨G9, hp9, hcsPost⟩ := ih.conv_spines hp8.inv
+                        (hxR.mono hp8.ext) (hyR.mono hp8.ext)
+                        (hp8.sameD.symm ▸ haxB) (hp8.sameD.symm ▸ hayB)
+                        (hG8x.symm ▸ hxA) (hG8y.symm ▸ hyA) hcs
+                      have hp89 := hp8.trans hp9
+                      cases r1 with
+                      | Err _ =>
+                        cases Result.ok_injective hs6
+                        exact ⟨(fun _ hc => by cases hc), (fun _ _ hc => by cases hc; exact ⟨G9, hp89, (by receipt)⟩)⟩
+                      | Ok b1 =>
+                        cases b1 with
+                        | false =>
+                          cases Result.ok_injective hs6
+                          exact ⟨(fun _ hc => by cases hc; exact ⟨G9, hp89⟩), (fun _ _ hc => by cases hc)⟩
+                        | true =>
+                          cases Result.ok_injective hs6
+                          have hspEv := hcsPost rfl
+                          rw [hG8x, hG8y] at hspEv
+                          exact ⟨(fun _ hc => by cases hc),
+                            (fun _ _ hc => by cases hc; exact ⟨G9, hp89, fun _ Δ' hcur hal' => .inl (.convNeutral hSH (hspEv Δ' hcur hal'))⟩)⟩
+                  cases s6 with
+                  | inr p =>
+                    rcases p with ⟨r', e9⟩
+                    obtain ⟨G9, hp9, hP⟩ := hs6Spec.2 r' e9 rfl
+                    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+                    refine ⟨G9, hp9, ?_⟩
+                    cases r' with
+                    | Err _ => receipt
+                    | Ok st => cases st with | Done _ => exact hP | Next _ _ => exact False.elim hP
+                  | inl e9 =>
+                    obtain ⟨G9, hp9⟩ := hs6Spec.1 e9 rfl
+                    -- Stage 7: `Proj` congruence or fallback `conv_cold`
+                    have hCold : ∀ {GCur eCur} (hpCur : EnginePost W G Δ en eCur GCur),
+                        Proof.Core.conv_cold fs eCur x y = ok (r, en') →
+                        ∃ G', EnginePost W G Δ en en' G' ∧
+                          ConvStepPost W G Δ en' x y ax ay r G' := by
+                      intro GCur eCur hpCur hcc
+                      have hGx := hpCur.ghost.valOrigin hxR
+                      have hGy := hpCur.ghost.valOrigin hyR
+                      obtain ⟨G', hp', hP⟩ := ih.conv_cold hpCur.inv (hxR.mono hpCur.ext) (hyR.mono hpCur.ext)
+                        (hpCur.sameD.symm ▸ haxB) (hpCur.sameD.symm ▸ hayB)
+                        (hGx.symm ▸ hxA) (hGy.symm ▸ hyA) hcc
+                      exact conv_step_post_mono hxR hyR hpCur hp' hP
+                    obtain ⟨vw6, hvw6, h⟩ := bind_eq_ok h
+                    simp only [hvw6, bind_ok] at h
+                    obtain ⟨v7, hv7, h⟩ := bind_eq_ok h
+                    obtain ⟨v8, hv8, h⟩ := bind_eq_ok h
+                    have hslotX9 := view_val_slot hvw6 hv7
+                    have hslotY9 := view_val_slot hvw6 hv8
+                    cases v7 with
+                    | Neutral hdx spx =>
+                      cases v8 with
+                      | Neutral hdy spy =>
+                        cases hdx with
+                        | Proj nx ix sx =>
+                          cases hdy with
+                          | Proj ny iy sy =>
+                            dsimp only at h
+                            split at h
+                            · rename_i hnxEq; subst hnxEq
+                              split at h
+                              · rename_i hixEq; subst hixEq
+                                obtain ⟨b6, _, h⟩ := bind_eq_ok h
+                                cases b6 with
+                                | false => exact hCold hp9 h
+                                | true =>
+                                  obtain ⟨iL1, _, h⟩ := bind_eq_ok h
+                                  obtain ⟨iL2, _, h⟩ := bind_eq_ok h
+                                  split at h
+                                  · obtain ⟨vsx, xs, rfl, hsxR, hsxUs, hsxB⟩ :=
+                                      proj_head_info_cv hp9.inv hslotX9 (hxR.mono hp9.ext)
+                                    obtain ⟨vsy, ys, rfl, hsyR, hsyUs, hsyB⟩ :=
+                                      proj_head_info_cv hp9.inv hslotY9 (hyR.mono hp9.ext)
+                                    have hG9x : G9.handles.val x = G.handles.val x := hp9.ghost.valOrigin hxR
+                                    have hG9y : G9.handles.val y = G.handles.val y := hp9.ghost.valOrigin hyR
+                                    obtain ⟨⟨r1, e10⟩, hcvS, h⟩ := bind_eq_ok h
+                                    obtain ⟨G10, hp10, hcvSPost⟩ := ih.conv hp9.inv hsxR hsyR
+                                      (hsxB (hp9.sameD.symm ▸ haxB)) (hsyB (hp9.sameD.symm ▸ hayB))
+                                      (hsxUs Δ (hG9x.symm ▸ hxA)) (hsyUs Δ (hG9y.symm ▸ hyA)) hcvS
+                                    have hp910 := hp9.trans hp10
+                                    cases r1 with
+                                    | Err _ =>
+                                      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+                                      exact ⟨G10, hp910, (by receipt)⟩
+                                    | Ok b1 =>
+                                      cases b1 with
+                                      | false => exact hCold hp910 h
+                                      | true =>
+                                        have hsConv := hcvSPost rfl
+                                        have hG10x : G10.handles.val x = G.handles.val x := hp910.ghost.valOrigin hxR
+                                        have hG10y : G10.handles.val y = G.handles.val y := hp910.ghost.valOrigin hyR
+                                        obtain ⟨⟨r2, e11⟩, hcs, h⟩ := bind_eq_ok h
+                                        obtain ⟨G11, hp11, hcsPost⟩ := ih.conv_spines hp910.inv
+                                          (hxR.mono hp910.ext) (hyR.mono hp910.ext)
+                                          (hp910.sameD.symm ▸ haxB) (hp910.sameD.symm ▸ hayB)
+                                          (hG10x.symm ▸ hxA) (hG10y.symm ▸ hyA) hcs
+                                        have hp911 := hp910.trans hp11
+                                        cases r2 with
+                                        | Err _ =>
+                                          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+                                          exact ⟨G11, hp911, (by receipt)⟩
+                                        | Ok b2 =>
+                                          cases b2 with
+                                          | false => exact hCold hp911 h
+                                          | true =>
+                                            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+                                            have hspEv := hcsPost rfl
+                                            rw [hG10x, hG10y] at hspEv
+                                            refine ⟨G11, hp911, fun _ Δ' hcur hal' => ?_⟩
+                                            have hsC' := conv_ev_mono_cv hp11.ghost.locals hsConv Δ' hcur
+                                              (usable_join_pair_cv (hsxUs.trans (hG9x.symm ▸ usable_join_left_cv))
+                                                (hsyUs.trans (hG9y.symm ▸ usable_join_right_cv hxA hyA)) Δ' hal')
+                                            have hsp' := hspEv Δ' hcur hal'
+                                            rcases hsC' with hS | hS
+                                            · exact .inl (.convProj (dir := true) (fun _ => hS) (fun hc => by cases hc) hsp')
+                                            · exact .inl (.convProj (dir := false) (fun hc => by cases hc) (fun _ => hS) hsp')
+                                  · exact hCold hp9 h
+                              · exact hCold hp9 h
+                            · exact hCold hp9 h
+                          | _ => exact hCold hp9 h
+                        | _ => exact hCold hp9 h
+                      | _ => exact hCold hp9 h
+                    | _ => exact hCold hp9 h
 
 /-! ### 3. `conv_step` -/
 

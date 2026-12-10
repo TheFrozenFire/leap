@@ -45,7 +45,7 @@ def StepSessionNonCpM6 (c : Call) (pre : HostStateM6) (ret : CallReturn c) (post
       ∃ inp', parse.Input.new threads = .ok inp' ∧ retId = pre.nextInputId ∧
         post = pre.allocInput inp'
   | .strName iid pfx s, h =>
-      ∃ inp inp' (hs : s.toUTF8.size ≤ Usize.max),
+      ∃ (inp : parse.Input) (inp' : parse.Input) (hs : s.toUTF8.size ≤ Usize.max),
         pre.inputs iid = some inp ∧
         parse.Input.str_name inp pfx (stringToStr s hs) = .ok (h, inp') ∧
         post = pre.updateInput iid inp'
@@ -70,15 +70,15 @@ def StepSessionNonCpM6 (c : Call) (pre : HostStateM6) (ret : CallReturn c) (post
         parse.Input.flush inp = .ok (r, inp') ∧
         post = pre.updateInput iid inp'
   | .whnfUnder iid ps e n, r =>
-      ∃ inp inp' (hp : ps.length ≤ Usize.max), pre.inputs iid = some inp ∧
+      ∃ (inp : _) (inp' : _) (hp : ps.length ≤ Usize.max), pre.inputs iid = some inp ∧
         parse.query.Input.whnf_under inp (listToVec ps hp) e n = .ok (r, inp') ∧
         post = pre.updateInput iid inp'
   | .inferUnder iid ps e n, r =>
-      ∃ inp inp' (hp : ps.length ≤ Usize.max), pre.inputs iid = some inp ∧
+      ∃ (inp : _) (inp' : _) (hp : ps.length ≤ Usize.max), pre.inputs iid = some inp ∧
         parse.query.Input.infer_under inp (listToVec ps hp) e n = .ok (r, inp') ∧
         post = pre.updateInput iid inp'
   | .defEqUnder iid ps a b n, r =>
-      ∃ inp inp' (hp : ps.length ≤ Usize.max), pre.inputs iid = some inp ∧
+      ∃ (inp : _) (inp' : _) (hp : ps.length ≤ Usize.max), pre.inputs iid = some inp ∧
         parse.query.Input.is_def_eq_under inp (listToVec ps hp) a b n = .ok (r, inp') ∧
         post = pre.updateInput iid inp'
   | .inspect iid op, r =>
@@ -144,12 +144,12 @@ def StepGraphM6 (st : HostStateM6) (ev : CallEventM6) : Prop :=
         ret = pre.nextInputId ∧
         post = pre.allocInput inp'
   | ⟨.nameNativeModule iid idx nm, pre, ret, post, _⟩ =>
-      ∃ inp inp' (hn : nm.toUTF8.size ≤ Usize.max),
+      ∃ (inp : parse.Input) (inp' : parse.Input) (hn : nm.toUTF8.size ≤ Usize.max),
         pre.inputs iid = some inp ∧
         parse.views.Input.name_native_module inp idx (stringToStr nm hn) = .ok (ret, inp') ∧
         post = pre.updateInput iid inp'
   | ⟨.enterRootView iid idx nm imports mask, pre, ret, post, _⟩ =>
-      ∃ inp inp' (hn : nm.toUTF8.size ≤ Usize.max)
+      ∃ (inp : parse.Input) (inp' : parse.Input) (hn : nm.toUTF8.size ≤ Usize.max)
         (hi : imports.length ≤ Usize.max) (hm : mask.length ≤ Usize.max),
         pre.inputs iid = some inp ∧
         parse.views.Input.enter_root_view inp idx (stringToStr nm hn)
@@ -187,7 +187,7 @@ def StepGraphM6 (st : HostStateM6) (ev : CallEventM6) : Prop :=
         parse.artifact.Input.rollback_module_artifact inp rawCp = .ok (ret, inp') ∧
         post = (pre.updateInput iid inp').dropModToken cp
   | ⟨.importModuleArtifact iid arg bytes hash, pre, ret, post, _⟩ =>
-      ∃ inp inp' rawArg (hb : bytes.length ≤ Usize.max) draw₁ draw₂ midOwner nextOwner' rawRet,
+      ∃ (inp : _) (inp' : _) (rawArg : _) (hb : bytes.length ≤ Usize.max) (draw₁ : _) (draw₂ : _) (midOwner : _) (nextOwner' : _) (rawRet : _),
         pre.inputs iid = some inp ∧
         arg.AtABI rawArg ∧
         DrawOwner pre.nextOwner draw₁ midOwner ∧
@@ -206,14 +206,14 @@ def StepGraphM6 (st : HostStateM6) (ev : CallEventM6) : Prop :=
         | .Ok bytes => WriteBootstrapBytes inp secs tc bytes
         | .Err _ => True
   | ⟨.loadBootstrapMapped bytes secs tc threads, pre, ret, post, _⟩ =>
-      ∃ backing rawRet,
+      ∃ (backing : Backing) (rawRet : _),
         BackingBytes backing bytes ∧
         LoadBootstrapStep false backing secs tc threads rawRet ∧
         match rawRet with
         | .Ok inp' => ret = .Ok pre.nextInputId ∧ post = pre.allocInput inp'
         | .Err e => ret = .Err e ∧ post = pre
   | ⟨.loadBootstrapMappedRoot bytes secs tc threads, pre, ret, post, _⟩ =>
-      ∃ backing rawRet,
+      ∃ (backing : Backing) (rawRet : _),
         BackingBytes backing bytes ∧
         LoadBootstrapStep true backing secs tc threads rawRet ∧
         match rawRet with
@@ -240,7 +240,8 @@ def StepGraphM6 (st : HostStateM6) (ev : CallEventM6) : Prop :=
 /-- Serial step-graph prefix pinned to build `b` (`stateful-layer-m6.md` §4.1). -/
 inductive ExecPinnedM6 (b : BuildIdentity) : List CallEventM6 → Prop where
   | nil : b.kernel = extractedImage → ExecPinnedM6 b ([] : List _)
-  | snoc : ExecPinnedM6 b p → StepGraphM6 (endStateM6 p) ev → ExecPinnedM6 b (p ++ [ev])
+  | snoc {p : List CallEventM6} {ev : CallEventM6} :
+      ExecPinnedM6 b p → StepGraphM6 (endStateM6 p) ev → ExecPinnedM6 b (p ++ [ev])
 
 /-- The transcripts of one process's runs of build `b`: the returns of a concurrent host run. -/
 def RunsM6 (b : BuildIdentity) (tr : TranscriptM6) : Prop :=
@@ -269,8 +270,8 @@ theorem held_owners_distinct {b p} (hrun : ExecPinnedM6 b p) :
 /-- Every `thaw` in a run cites a unique earlier `Ok` `freeze` in the same run. -/
 theorem thaw_in_run {b tr i fid threads iid'} (hrun : RunsM6 b tr)
     (hi : tr[i]? = some (⟨.thaw fid threads, iid'⟩ : EventM6)) :
-    ∃ j iidF, j < i ∧ tr[j]? = some (⟨.freeze iidF, .Ok fid⟩ : EventM6) ∧
-      ∀ j' iidF', tr[j']? = some (⟨.freeze iidF', .Ok fid⟩ : EventM6) → j' = j ∧ iidF' = iidF := by
+    ∃ (j : Nat) (iidF : InputId), j < i ∧ tr[j]? = some (⟨.freeze iidF, .Ok fid⟩ : EventM6) ∧
+      ∀ (j' : Nat) (iidF' : InputId), tr[j']? = some (⟨.freeze iidF', .Ok fid⟩ : EventM6) → j' = j ∧ iidF' = iidF := by
   sorry
 
 /-- The ABI entry a `CallM6` invokes (`stateful-layer-m6.md` §4.1). -/
@@ -497,8 +498,8 @@ def stepOwn (m : Meaning) (ev : EventM6) (st : AcceptedStateM6) : AcceptedStateM
       match m.readDecl raw with
       | none => st
       | some d =>
-          let existing := st.decls.flatMap fun (d', _) => Model.Decl.primaryNames d'
-          if (Model.Decl.primaryNames d).all (· ∈ existing) then st
+          let existing := st.decls.flatMap fun (d', _) => Leap.Statement.Decl.primaryNames d'
+          if (Leap.Statement.Decl.primaryNames d).all (· ∈ existing) then st
           else { st with decls := st.decls ++ [(d, false)] }
   | .session (.flush _), .Ok ()
   | .session (.whnfUnder _ _ _ _), .Ok _
@@ -541,7 +542,7 @@ def moduleDecls (stBefore : AcceptedStateM6) (cp : ModuleTokenId) : List Model.D
 /-- The `freeze` of `tr` before event `i` that returned `fid`: its index `< i` and its input. -/
 def freezeSite (tr : TranscriptM6) (i : Nat) (fid : FrozenId) : Option (Nat × InputId) :=
   (List.range i).findSome? fun j =>
-    match tr[j]? with
+    match (tr[j]? : Option EventM6) with
     | some ⟨.freeze iidF, .Ok f⟩ => if f = fid then some (j, iidF) else none
     | _ => none
 
@@ -761,19 +762,19 @@ structure HostTokensM6OK (st : HostStateM6) (g : InputId → RepGhost)
   modTokensLt : ∀ m mcp, st.modTokens m = some mcp → m < st.nextModToken
   inputMarks : ∀ iid inp, st.inputs iid = some inp →
     (cpStack iid).length = (g iid).marks.length ∧
-    (∀ pos tid m, (cpStack iid)[pos]? = some (.session tid) → (g iid).marks[pos]? = some m →
+    (∀ (pos : Nat) tid m, (cpStack iid)[pos]? = some (.session tid) → (g iid).marks[pos]? = some m →
       m.tokenId = tid ∧ ∀ cp, st.tokens tid = some cp → cp = m.cp) ∧
-    (∀ pos cp mIn mOut,
+    (∀ (pos : Nat) cp mIn mOut,
       (cpStack iid)[pos]? = some (.modInner cp) →
       (cpStack iid)[pos + 1]? = some (.modOuter cp) →
       (g iid).marks[pos]? = some mIn →
       (g iid).marks[pos + 1]? = some mOut →
       ∀ mcp, st.modTokens cp = some mcp → mcp.module = mIn.cp ∧ mcp.publication = mOut.cp)
-  openMarkSessionDisjoint : ∀ iid inp pos m tid cp,
+  openMarkSessionDisjoint : ∀ iid inp (pos : Nat) m tid cp,
     st.inputs iid = some inp → (g iid).marks[pos]? = some m →
     (cpStack iid)[pos]? ≠ some (.session tid) → st.tokens tid = some cp →
     cp.owner ≠ m.cp.owner
-  openMarkModDisjoint : ∀ iid inp pos m mId mcp,
+  openMarkModDisjoint : ∀ iid inp (pos : Nat) m mId mcp,
     st.inputs iid = some inp → (g iid).marks[pos]? = some m →
     st.modTokens mId = some mcp →
     ((cpStack iid)[pos]? ≠ some (.modInner mId) → mcp.module.owner ≠ m.cp.owner) ∧
@@ -950,7 +951,7 @@ states satisfying `ReadableDag`, `KM.Inv`, `QuotEqNameM6`, `ArtifactsCertified`,
 `AnswerHoldsM6`), and settled-prefix monotonicity across `NoRollbackBetweenM6` (for `EnvExtends`). -/
 theorem dag_trace_sim {b : BuildIdentity}
     {F : List TranscriptM6} (W : DagWiring F)
-    (hruns : ∀ k tr, F[k]? = some tr → RunsM6 b tr) :
+    (hruns : ∀ (k : Nat) tr, F[k]? = some tr → RunsM6 b tr) :
     HasBlake3CollisionM6 F ∨
     ∃ (ms : Nat → Nat → InputId → Meaning)
       (importRen : Model.DagSite → Model.Renaming)
@@ -1469,7 +1470,7 @@ theorem m6_depClosed_consistent {k : Model.KM} (hinv : Model.KM.Inv k)
 def KernelSoundDagConclusion (b : BuildIdentity) : Prop :=
   NonVacuous b ∧
   ∀ (F : List TranscriptM6) (W : DagWiring F),
-    (∀ k tr, F[k]? = some tr → RunsM6 b tr) →
+    (∀ (k : Nat) tr, F[k]? = some tr → RunsM6 b tr) →
     HasBlake3CollisionM6 F ∨
     ∃ (ms : Nat → Nat → InputId → Meaning)
       (importRen : Model.DagSite → Model.Renaming),

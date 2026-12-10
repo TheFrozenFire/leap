@@ -89,10 +89,10 @@ theorem owner_commit_lookup {before after : storage.packed.OwnerMap}
 current ordinal and consumes its current row index. -/
 theorem register_view_owner {before after : parse.views.ModuleViews} {environment : env.Environment}
     {n display current : U32}
-    {identity : alloc.sync.Arc Str} (active : before.current = some current)
+    {identity : alloc.sync.Arc Str} {flag : Bool} (active : before.current = some current)
     (native : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord before.identities
       (UScalar.cast .Usize current) = Result.ok (some identity))
-    (call : before.register n display environment = Result.ok after) :
+    (call : before.register n display environment = Result.ok (flag, after)) :
     after.current = before.current ∧ after.identities = before.identities ∧
     after.next_row.val = before.next_row.val + 1 ∧
     after.installed_blocks = before.installed_blocks ∧
@@ -134,19 +134,18 @@ theorem register_view_owner {before after : parse.views.ModuleViews} {environmen
         exact ⟨active.symm, rfl, succ, rfl, owner⟩
   · iterate 7 obtain ⟨_, _, registered⟩ := bind_eq_ok registered
     split at registered
-    · obtain ⟨_, _, registered⟩ := bind_eq_ok registered
+    · iterate 2 obtain ⟨_, _, registered⟩ := bind_eq_ok registered
       cases Result.ok_injective registered
       exact ⟨active.symm, rfl, succ, rfl, owner⟩
     · cases Result.ok_injective registered
       exact ⟨active.symm, rfl, succ, rfl, owner⟩
 
-
 /-- The order of actual registrations, including the display supplied
 to the owner map at each call. -/
 inductive OwnerRegistrations : List U32 → parse.views.ModuleViews → parse.views.ModuleViews → Prop where
   | nil {views} : OwnerRegistrations ([] : List _) views views
-  | cons {key display rest before middle after environment}
-      (write : before.register key display environment = Result.ok middle)
+  | cons {key display rest before middle after environment flag}
+      (write : before.register key display environment = Result.ok (flag, middle))
       (remaining : OwnerRegistrations rest middle after) :
       OwnerRegistrations (key :: rest) before after
 
@@ -156,8 +155,13 @@ theorem OwnerRegistrations.artifact_cons {before middle : parse.Input} {after : 
     (remaining : OwnerRegistrations rest middle.views after) :
     OwnerRegistrations (key :: rest) before.views after := by
   unfold parse.views.Input.register_artifact_declaration at write
-  obtain ⟨views, registered, write⟩ := bind_eq_ok write
-  cases Result.ok_injective write
+  obtain ⟨⟨flag, views⟩, registered, write⟩ := bind_eq_ok write
+  try simp only [Aeneas.Std.uncurry_apply_pair] at write
+  have hviews : middle.views = views := by
+    split at write
+    · rw [(refresh_context_progress write).1]
+    · cases Result.ok_injective write; rfl
+  rw [hviews] at remaining
   exact .cons registered remaining
 
 theorem OwnerRegistrations.append {left right : List U32} {before middle after : parse.views.ModuleViews}
@@ -172,8 +176,8 @@ abbrev moduleIdentityFields (views : parse.views.ModuleViews) :=
   (views.closures, views.modules, views.native_modules, views.native_indices)
 
 theorem register_view_fields {views after : parse.views.ModuleViews}
-    {key display : U32} {environment : env.Environment}
-    (call : views.register key display environment = Result.ok after) :
+    {key display : U32} {environment : env.Environment} {flag : Bool}
+    (call : views.register key display environment = Result.ok (flag, after)) :
     moduleViewFields after = moduleViewFields views ∧
       moduleIdentityFields after = moduleIdentityFields views := by
   unfold parse.views.ModuleViews.register at call
@@ -213,7 +217,7 @@ theorem OwnerRegistrations.native_rows {keys : List U32} {before after : parse.v
     refine ⟨rfl, rfl, by simp, rfl, ?_, fun _ _ => rfl⟩
     intro i key found
     simp at found
-  | @cons key display rest before middle after environment write _ ih =>
+  | @cons key display rest before middle after environment flag write _ ih =>
     obtain ⟨notRepeated, distinct⟩ := List.nodup_cons.mp distinct
     obtain ⟨currentAt, identityAt, advance, pending, owns⟩ := register_view_owner active native write
     obtain ⟨outCurrent, outIdentity, outIndex, outPending, outOwner, outside⟩ :=
@@ -250,7 +254,7 @@ theorem owner_registrations_of_block {keys : List U32} {before after : parse.Inp
     (trace : RegisterBlockRows keys before after) : OwnerRegistrations keys before.views after.views := by
   induction trace with
   | nil => exact .nil
-  | @cons key display rest input named views after displayed written _ ih =>
+  | @cons key display rest input named changed views after displayed written _ ih =>
     rw [(display_name_frame displayed).2.1] at written
     exact .cons written ih
 
@@ -342,7 +346,13 @@ theorem register_installed_native {before after : parse.Input} {names types : Sl
   obtain ⟨⟨primary, primaryKeys, endIdx⟩, primaries, call⟩ := bind_eq_ok call
   obtain ⟨first, firstAt, call⟩ := bind_eq_ok call
   obtain ⟨⟨prepared, installed⟩, auxiliaries, call⟩ := bind_eq_ok call
-  obtain ⟨registered, rows, call⟩ := bind_eq_ok call
+  obtain ⟨⟨registered, changed⟩, rows, call⟩ := bind_eq_ok call
+  try simp only [Aeneas.Std.uncurry_apply_pair] at call
+  obtain ⟨self4, refreshed, call⟩ := bind_eq_ok call
+  have hs4 : self4.views = registered.views ∧ self4.env = registered.env ∧ self4.t = registered.t := by
+    split at refreshed
+    · rw [(refresh_context_progress refreshed).1]; exact ⟨rfl, rfl, rfl⟩
+    · cases Result.ok_injective refreshed; exact ⟨rfl, rfl, rfl⟩
   obtain ⟨generated, primaryVector, _, primaryTrace⟩ :=
     Layered.Check.register_primary_recursors _ _ _ _ _ _ _ primaries
   have nonInductive (noTypes : types.val = []) : installed.val = names.val := by
@@ -375,7 +385,7 @@ theorem register_installed_native {before after : parse.Input} {names types : Sl
           exact ⟨(AuxiliaryRecursorNames.views auxTrace).trans (PrimaryRecursorNames.views primaryTrace),
             (PrimaryRecursorNames.registrationFrame primaryTrace).trans
               (AuxiliaryRecursorNames.registrationFrame auxTrace)⟩
-  have writes := Layered.Check.register_installed_rows installed _ _ _ rows
+  have writes := Layered.Check.register_installed_rows installed _ _ _ _ _ rows
   have trace := owner_registrations_of_block writes
   simp only [show (0#usize).val = 0 from rfl, List.drop_zero, preparedAt.1] at trace
   have physical := preparedAt.2.trans (RegisterBlockRows.registrationFrame writes)
@@ -395,6 +405,7 @@ theorem register_installed_native {before after : parse.Input} {names types : Sl
   obtain ⟨reported, test, call⟩ := bind_eq_ok call
   obtain ⟨regActive, regNative⟩ := nativeAt trace active native
   have taker : reported = true := by
+    rw [hs4.1] at test
     simp only [regActive, core.option.Option.is_some_and, lift, bind_ok,
       parse.views.Input.register_installed.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once,
       regNative, core.option.Option.is_some, Option.isSome] at test
@@ -403,7 +414,14 @@ theorem register_installed_native {before after : parse.Input} {names types : Sl
   simp only [↓reduceIte] at call
   obtain ⟨blocks, appended, call⟩ := bind_eq_ok call
   cases Result.ok_injective call
-  exact ⟨installed, registered.views, trace, rfl, vec_push_val appended, physical.1, physical.2.1, physical.2.2, nonInductive⟩
+  refine ⟨installed, registered.views, trace, by rw [hs4.1], (vec_push_val appended).trans (by rw [hs4.1]), ?_, ?_, ?_,
+    nonInductive⟩
+  · show Layered.Check.DeclsKept before.env self4.env
+    rw [hs4.2.1]; exact physical.1
+  · show DecoderNameSteps before.env self4.env
+    rw [hs4.2.1]; exact physical.2.1
+  · show self4.t = before.t
+    rw [hs4.2.2]; exact physical.2.2
 
 /-- The active writer's flattened block vector determines its numbered rows. -/
 def PendingOwnerRows (views : parse.views.ModuleViews) : Prop :=

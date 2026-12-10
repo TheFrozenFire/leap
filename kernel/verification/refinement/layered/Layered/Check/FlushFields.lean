@@ -23,7 +23,25 @@ private theorem dispatch_success_fields {Work : Type}
     ∀ iter (a b : parse.Input) work pending done_,
       parse.Input.dispatch_loop make iter a work pending = Result.ok (.Ok done_, b) →
       b = { a with t := b.t, stores := b.stores } := by
-  sorry
+  partial_induct parse.Input.dispatch_loop
+  intro loop ih iter a b work pending done_ run
+  beta_reduce at run
+  obtain ⟨⟨o, iter'⟩, -, run⟩ := bind_eq_ok run
+  cases o with
+  | none => cases (Prod.mk.inj (Result.ok_injective run)).2; rfl
+  | some wid =>
+    obtain ⟨⟨⟨_, _⟩, t'⟩, -, run⟩ := bind_eq_ok run
+    obtain ⟨⟨_, rest⟩, pop, run⟩ := bind_eq_ok run
+    obtain ⟨⟨_, work'⟩, -, run⟩ := bind_eq_ok run
+    obtain ⟨handle, -, run⟩ := bind_eq_ok run
+    cases handle with
+    | Err _ =>
+      iterate 3 obtain ⟨_, -, run⟩ := bind_eq_ok run
+      cases (Prod.mk.inj (Result.ok_injective run)).1
+    | Ok _ =>
+      obtain ⟨pending', -, run⟩ := bind_eq_ok run
+      rw [(pooled_store_frame pop).1] at run
+      exact ih iter' { a with t := t', stores := rest.stores } b work' pending' done_ run
 
 private def flushReaderFields (inp : parse.Input) :=
   (inp.base_verdicts, inp.recording_deps, inp.dependencies, inp.string_package, inp.context, inp.generations,

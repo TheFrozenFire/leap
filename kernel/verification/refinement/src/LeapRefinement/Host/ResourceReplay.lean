@@ -272,9 +272,6 @@ def CellEffect {A p} (s : CellState p) (l : Label A p) (pos : Nat)
     | .popScope guardId =>
         ∃ updated, s.heap.scopePop l.activation.lane guardId = some updated ∧
           t = { s with draws := t.draws, heap := updated } ∧ preds = []
-    | .bindPool pool =>
-        ∃ updated, s.heap.bindPool l.activation.lane pool = some updated ∧
-          t = { s with draws := t.draws, heap := updated } ∧ preds = []
     | .flagWrite id bit =>
         ∃ updated, s.heap.replace ⟨.flag, id, .externalFlag⟩ bit = some updated ∧
           t = { s with draws := t.draws, heap := updated } ∧ preds = []
@@ -408,8 +405,6 @@ private theorem CellStep.work_done_step {A p atom pos s t} {l : Label A p}
     rw [hobs] at eff; obtain ⟨_, _, _, _, ht, _⟩ := eff; rw [congrArg CellState.work ht] at hd; exact .inl ⟨ret', hd⟩
   | popScope _ =>
     rw [hobs] at eff; obtain ⟨_, _, ht, _⟩ := eff; rw [congrArg CellState.work ht] at hd; exact .inl ⟨ret', hd⟩
-  | bindPool _ =>
-    rw [hobs] at eff; obtain ⟨_, _, ht, _⟩ := eff; rw [congrArg CellState.work ht] at hd; exact .inl ⟨ret', hd⟩
   | flagWrite _ _ =>
     rw [hobs] at eff; obtain ⟨_, _, ht, _⟩ := eff; rw [congrArg CellState.work ht] at hd; exact .inl ⟨ret', hd⟩
   | poll loc _ _ =>
@@ -534,7 +529,7 @@ private theorem CellStep.work_capture_step {A p atom pos s t} {l : Label A p}
     rw [hobs] at eff; obtain ⟨_, _, _, ht, _⟩ := eff; rw [congrArg CellState.work ht]; exact ⟨st, ret, hs⟩
   | pushScope _ _ _ _ =>
     rw [hobs] at eff; obtain ⟨_, _, _, _, ht, _⟩ := eff; rw [congrArg CellState.work ht]; exact ⟨st, ret, hs⟩
-  | popScope _ | bindPool _ | flagWrite _ _ =>
+  | popScope _ | flagWrite _ _ =>
     rw [hobs] at eff; obtain ⟨_, _, ht, _⟩ := eff; rw [congrArg CellState.work ht]; exact ⟨st, ret, hs⟩
   | poll loc _ _ =>
     cases loc <;> (rw [hobs] at eff; simp only at eff)

@@ -331,7 +331,8 @@ private theorem directory_key_absent {input : env.Environment} {key : U32}
     (mapAt : env.Environment.impl.decls input = Result.ok map)
     (absent : storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32
       U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32) map key = Result.ok false) :
+      U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32)
+      PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord map key = Result.ok false) :
     Leap.EndStatement.lookupDeclInMap input.decls key = Result.ok none := by
   cases Result.ok_injective mapAt
   unfold storage.Map.contains_key at absent
@@ -368,7 +369,7 @@ private def DirectoryKeysAdded (before after : ReservedKeys) (keys : List U32) :
 private theorem directory_reservation_fields {before after : ReservedKeys} {key : U32}
     (call : std.collections.hash.set.HashSet.insert core.cmp.EqU32 U32.Insts.CoreHashHash
       rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher before key = Result.ok (true, after)) :
-    DirectoryKeysAdded before after [key] := by
+    DirectoryKeysAdded before after ([key]) := by
   have membership := Layered.Check.hs_insert _ _ _ Layered.Check.lawfulEq_u32 call
   unfold std.collections.hash.set.HashSet.insert at call
   obtain ⟨⟨old, table⟩, insertAt, call⟩ := bind_eq_ok call
@@ -392,7 +393,7 @@ private theorem directory_reservation_fields {before after : ReservedKeys} {key 
     · simp [membership, Function.update_of_ne same, present]
 
 private theorem DirectoryKeysAdded.cons {before middle after : ReservedKeys} {key : U32} {keys : List U32}
-    (head : DirectoryKeysAdded before middle [key]) (rest : DirectoryKeysAdded middle after keys) :
+    (head : DirectoryKeysAdded before middle ([key])) (rest : DirectoryKeysAdded middle after keys) :
     DirectoryKeysAdded before after (key :: keys) := by
   refine ⟨head.1.append rest.1 head.2.1 head.2.2, ?_, fun k old => rest.2.2 k (head.2.2 k old)⟩
   intro k present

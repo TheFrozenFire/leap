@@ -46,7 +46,6 @@ def ScopedLimits.withLimits {p : Nat} (heartbeats : U64) (depth : U32) (flag : F
 structure ThreadLocal (p : Nat) where
   limits : ScopedLimits p
   guards : List (ResourceId p .scope)
-  boundPool : Option (ResourceId p .pool)
 
 /-- A guard owns the limits to restore on the lane that installed it. -/
 structure LimitsGuard (p : Nat) where
@@ -71,13 +70,10 @@ abbrev ArenaVector.Element : ArenaVector → Type
 inductive WorkerCell : IdKind → Type where
   | fifo (type : MessageKind) : WorkerCell .channel
   | endpoint (type : MessageKind) (role : EndRole) : WorkerCell .endpoint
-  | idle : WorkerCell .mutex
   | interval : WorkerCell .mutex
-  | handle : WorkerCell .mutex
   | progress : WorkerCell .slot
   | threadLocal : WorkerCell .lane
   | restoreLimits : WorkerCell .scope
-  | pool : WorkerCell .pool
   | externalFlag : WorkerCell .flag
   | arc (k : OpeningArc) : WorkerCell .allocation
   | vector (k : ArenaVector) : WorkerCell .allocation
@@ -85,13 +81,10 @@ inductive WorkerCell : IdKind → Type where
 def WorkerCell.Value (p : Nat) : {k : IdKind} → WorkerCell k → Type
   | _, .fifo kind => Channel p (Message p kind)
   | _, .endpoint .. => ResourceId p .channel
-  | _, .idle => Mutex p (List (ResourceId p .endpoint))
   | _, .interval => Mutex p WorkInterval
-  | _, .handle => Mutex p (ResourceId p .endpoint)
   | _, .progress => ResourceId p .invocation × parse.Progress
   | _, .threadLocal => ThreadLocal p
   | _, .restoreLimits => LimitsGuard p
-  | _, .pool => ResourceId p .mutex
   | _, .externalFlag => Bool
   | _, .arc k => ArcCell p k.Value
   | _, .vector _ => Usize
@@ -152,29 +145,6 @@ noncomputable def dropEnd (h : WorkerHeap p) (kind : MessageKind) (role : EndRol
     | .receiver => c.dropReceiver id
   let out ← h'.replace (fifo kind channel) c'
   return (toDrop, out)
-
-/-- The receiver moves out of the owned mutex on either poison verdict of into_inner. -/
-noncomputable def takeHandle (h : WorkerHeap p) (handle : ResourceId p .mutex) :
-    Option (ResourceId p .endpoint × WorkerHeap p) := do
-  let (m, rest) ← h.remove ⟨.mutex, handle, .handle⟩
-  guard m.holder.isNone
-  return (m.value, rest)
-
-theorem takeHandle_cells {h rest : WorkerHeap p} {handle rx}
-    (take : h.takeHandle handle = some (rx, rest)) :
-    ∃ m : Mutex p (ResourceId p .endpoint),
-      h.read ⟨.mutex, handle, .handle⟩ = some m ∧ m.holder = none ∧ rx = m.value ∧
-      rest.read ⟨.mutex, handle, .handle⟩ = none ∧
-      rest.read (endpoint .result .receiver rx) = h.read (endpoint .result .receiver rx) := by
-  unfold takeHandle at take
-  obtain ⟨⟨m, rest'⟩, removed, take⟩ := Option.bind_eq_some_iff.mp take
-  cases held : m.holder with
-  | some holder => simp [held] at take
-  | none =>
-    simp [held] at take
-    obtain ⟨rfl, rfl⟩ := take
-    obtain ⟨was, gone, other⟩ := Heap.remove_cells removed
-    exact ⟨m, was, held, rfl, gone, other _ (.inl (by intro eq; cases eq))⟩
 
 /-- A returning receive identifies the live endpoint, its concrete FIFO and the send being read. -/
 theorem receive_cells {h rest : WorkerHeap p} {kind rx message}

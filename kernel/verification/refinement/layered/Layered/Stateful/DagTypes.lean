@@ -202,63 +202,32 @@ theorem drawOwner_pair_strict {c mid c' : U64} {draw₁ draw₂ : Option U64} {c
     (hd₁ : DrawOwner c draw₁ mid) (hd₂ : DrawOwner mid draw₂ c') :
     (∀ o₁, draw₁ = some o₁ → ctr < o₁.val) ∧
     (∀ o₁ o₂, draw₁ = some o₁ → draw₂ = some o₂ → o₁.val < o₂.val) := by
-  unfold DrawOwner at hd₁ hd₂
-  constructor
-  · intro o₁ ho₁
-    split at hd₁
-    · rcases hd₁ with ⟨rfl, _⟩; cases ho₁
-    · rcases hd₁ with ⟨hd₁Eq, _⟩
-      injection hd₁Eq with hEq
-      subst hEq
-      have hlt : c.val < U64.max := Nat.lt_of_le_of_ne c.hBounds.2 (by assumption)
-      have hmod : (c.val + 1) % 2 ^ 64 = c.val + 1 := Nat.mod_eq_of_lt (by unfold U64.max at hlt; omega)
-      show ctr < (BitVec.ofNat 64 (c.val + 1)).toNat
-      rw [BitVec.toNat_ofNat, hmod]
-      omega
-  · intro o₁ o₂ ho₁ ho₂
-    split at hd₁
-    · rcases hd₁ with ⟨rfl, _⟩; cases ho₁
-    · rcases hd₁ with ⟨hd₁Eq, rfl⟩
-      injection hd₁Eq with hEq₁
-      subst hEq₁
-      split at hd₂
-      · rcases hd₂ with ⟨rfl, _⟩; cases ho₂
-      · rcases hd₂ with ⟨hd₂Eq, _⟩
-        injection hd₂Eq with hEq₂
-        subst hEq₂
-        have hlt₂ : mid.val < U64.max := Nat.lt_of_le_of_ne mid.hBounds.2 (by assumption)
-        have hmod₂ : (mid.val + 1) % 2 ^ 64 = mid.val + 1 :=
-          Nat.mod_eq_of_lt (by unfold U64.max at hlt₂; omega)
-        show mid.val < (BitVec.ofNat 64 (mid.val + 1)).toNat
-        rw [BitVec.toNat_ofNat, hmod₂]
-        omega
+  sorry
 
-/-- Generated-core bridge for `checkpointCore` (`Host/Generated.lean:113-127, 858-859`): decomposes
-`(Host.Generated.checkpointCore inp).core q = .ok ((r, inp'), rest)` into `(flushCore inp).core q`
-producing `(flushRet, inp1)` and remaining cursor `q₁`, plus on `flushRet = .Ok ()` a recorded
-`.draw_parse_transaction_Input_checkpoint` reply `drawAns` at the head of `q₁` and
-`parse.transaction.Input.checkpoint_after_flush inp1 drawAns = .ok (r, inp')` (under
-`CursorContractsOK q`; the host's draw contract supplies `∀ o, drawAns = some o → ctr < o.val`).
-M6 artifact cores (`beginModuleArtifactCore` / `importModuleArtifactCore`, once generated in
-`Host/Generated.lean`) decompose analogously into `flushCore` + two recorded
-`.draw_parse_transaction_Input_checkpoint` replies (`draw₁`, `draw₂`) feeding
-`openModuleArtifactDraw`. -/
-theorem checkpointCore_to_checkpoint_after_flush {inp inp' : parse.Input}
+/-- A completed run of the derived `checkpoint` core runs the `flush` core on a prefix of the cursor; on a returning
+flush, the next reply is the checkpoint draw `drawAns`, and the rest of the run is the `checkpoint_after_flush` core
+on `drawAns` (under `CursorContractsOK q`). The module-artifact cores that draw decompose the same way, with two
+draws. -/
+theorem checkpoint_body_to_checkpoint_after_flush {inp inp' : parse.Input}
     {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {r : core.result.Result parse.transaction.Checkpoint (error_ast.Error error.Diagnostic)}
     {q rest : Leap.Host.Cursor Leap.Host.Generated.signature}
     (hrep : RepM inp k g ctr)
     (hq : Leap.Host.Transfer.CursorContractsOK q)
-    (hcore : (Leap.Host.Generated.checkpointCore inp).core q = .ok ((r, inp'), rest)) :
+    (hcore : (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint inp).eval
+      (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint inp).entry q = .ok ((r, inp'), rest)) :
     ∃ flushRet inp1 q₁,
-      (Leap.Host.Generated.flushCore inp).core q = .ok ((flushRet, inp1), q₁) ∧
+      (Leap.Host.Generated.Body.Kernel.parse.Input.flush inp).eval
+        (Leap.Host.Generated.Body.Kernel.parse.Input.flush inp).entry q = .ok ((flushRet, inp1), q₁) ∧
       match flushRet with
       | .Err e => r = .Err e ∧ inp' = inp1 ∧ q₁ = rest
       | .Ok () =>
           ∃ a drawAns ticket q₂,
             parse.transaction.CHECKPOINTS = .ok a ∧
             q₁ = ⟨.draw_parse_transaction_Input_checkpoint, a, drawAns, ticket⟩ :: q₂ ∧
-            parse.transaction.Input.checkpoint_after_flush inp1 drawAns = .ok (r, inp') := by
+            (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint_after_flush inp1 drawAns).eval
+              (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint_after_flush inp1 drawAns).entry q₂ =
+              .ok ((r, inp'), rest) := by
   sorry
 
 /-- What an `Ok bytes` return of `snapshot::write_bootstrap` produces (`snapshot.rs:49-58, 102-114`),

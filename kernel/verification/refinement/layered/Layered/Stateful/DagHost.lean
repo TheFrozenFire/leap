@@ -230,7 +230,7 @@ def openPublicStepM6 {p : Nat} (openActs : List (Activation p × ReceiverAccess)
 
 /-- The public activations entered in `log` and not yet left, with the receiver each borrows. -/
 def OpenPublicM6 {p : Nat} (log : List (Label m6ABI p)) : List (Activation p × ReceiverAccess) :=
-  log.foldl openPublicStepM6 []
+  log.foldl openPublicStepM6 ([] : List _)
 
 /-- Rust's aliasing discipline: at most one live public activation per lane; on each input either one exclusive
 borrow or any number of shared ones; no caller drop of a borrowed input. -/
@@ -269,7 +269,7 @@ structure ConcurrentRuntimeM6 where
   base : Resources code p
   now : Resources code p
   log : List (Label m6ABI p)
-  replay : BoundaryReplay (m6PublicOps p) atom [] base log now
+  replay : BoundaryReplay (m6PublicOps p) atom ([] : List _) base log now
   start : ProcessStart base HostStateM6.empty
   pinned : CodePinned code m6EntryCode
   disjoint : DisjointLivePublicM6 log
@@ -290,7 +290,7 @@ def RenamedContentM6 (σ : ConcurrentRuntimeM6) (owner : Activation σ.p) (front
     (i : Nat) (content : List U8),
     inner = before ++ ⟨owner, .returnSite ⟨.fsRename, (src, dest), .Ok (), ticket⟩⟩ :: after ∧
     (∀ l ∈ after, l.activation = owner → ∀ reply, l.observation = .returnSite reply → reply.site ≠ .fsRename) ∧
-    BoundaryReplay (m6PublicOps σ.p) σ.atom [] σ.base
+    BoundaryReplay (m6PublicOps σ.p) σ.atom ([] : List _) σ.base
       (front ++ before ++ [⟨owner, .returnSite ⟨.fsRename, (src, dest), .Ok (), ticket⟩⟩]) r ∧
     r.cells.files.paths dest.bytes = some i ∧ r.cells.files.inodes i = some content ∧
     bytes = bytesOfU8List content

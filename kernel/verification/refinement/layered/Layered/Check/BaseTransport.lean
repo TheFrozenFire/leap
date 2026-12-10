@@ -381,4 +381,39 @@ theorem ArenaLayout.mappedWF {T : Type} {a : verified_arena.Arena T} (h : ArenaL
   | none => simp only [BaseLenWF, hf] at hbl; omega
   | some f => simp only [BaseLenWF, hf] at hbl; simp [hbl.1]
 
+/-- The six read arenas of a term storage have the layout and the cache premise that sealing an arena takes
+(`BaseKeeps.seal_shared`). -/
+def StorageLayout (s : scope_backend.Storage) : Prop :=
+  (ArenaLayout s.packed ∧ CacheFamily Leap.EndStatement.ArenaRecord.record s.packed.base) ∧
+  (ArenaLayout s.extra ∧ CacheFamily Leap.EndStatement.ArenaRecord.record s.extra.base) ∧
+  (ArenaLayout s.level_args ∧ CacheFamily Leap.EndStatement.ArenaRecord.record s.level_args.base) ∧
+  (ArenaLayout s.wide_masks ∧ CacheFamily Leap.EndStatement.ArenaRecord.record s.wide_masks.base) ∧
+  (ArenaLayout s.nats ∧ CacheFamily Leap.EndStatement.ArenaRecord.record s.nats.base) ∧
+  (ArenaLayout s.strs ∧ CacheFamily Leap.EndStatement.ArenaRecord.record s.strs.base)
+
+/-- The reads of a term storage's six read arenas are kept in the bases of a frozen storage. -/
+structure FrozenKeeps (s : scope_backend.Storage) (fs : scope_backend.FrozenStorage) : Prop where
+  packed : BaseKeeps s.packed fs.packed
+  extra : BaseKeeps s.extra fs.extra
+  level_args : BaseKeeps s.level_args fs.level_args
+  wide_masks : BaseKeeps s.wide_masks fs.wide_masks
+  nats : BaseKeeps s.nats fs.nats
+  strs : BaseKeeps s.strs fs.strs
+
+/-- Sealing a term storage freezes bases that keep its reads. -/
+theorem FrozenKeeps.seal_shared (arc : ArcBaseGetMutLaw) {s s' : scope_backend.Storage}
+    {fs : scope_backend.FrozenStorage} (hl : StorageLayout s)
+    (h : scope_backend.Storage.seal_shared s = Result.ok (some fs, s')) : FrozenKeeps s fs := by
+  sorry
+
+/-- Renewing a frozen storage's pages keeps the reads its bases keep. -/
+theorem FrozenKeeps.renew {s : scope_backend.Storage} {fs fs' : scope_backend.FrozenStorage}
+    (h : FrozenKeeps s fs) (hr : scope_backend.FrozenStorage.renew_pages fs = Result.ok fs') : FrozenKeeps s fs' := by
+  sorry
+
+/-- A term storage thawed from a frozen one that keeps `s`'s reads extends `s`. -/
+theorem FrozenKeeps.from_frozen {s s' : scope_backend.Storage} {fs : scope_backend.FrozenStorage}
+    (h : FrozenKeeps s fs) (hf : scope_backend.Storage.from_frozen fs = Result.ok s') : TermArenasExtend s s' := by
+  sorry
+
 end Layered.Check

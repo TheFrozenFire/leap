@@ -247,7 +247,7 @@ private theorem level_loop_steps (root : U32) :
             normalize_level_write call
             obtain ⟨following, slot, rootAt⟩ := ih _ _ _ _ call
             have reads : levelNode encoder source = Result.ok node := by
-              simp only [levelNode, cast, bind_ok, read]
+              simp only [levelNode, cast, bind_ok]; exact read
             exact ⟨.cons presentAt reads fields (by simpa using index32_value counted) (vec_push_val appended)
               hParameter (vec_push_val flags) remember following, slot, rootAt⟩
         · cases rejected with
@@ -404,14 +404,17 @@ theorem LevelWriteSteps.universe_store {before after : Encoder} (steps : LevelWr
       | zero _ | succ _ _ _ | max _ _ _ _ _ | imax _ _ _ _ _ => exact localOK
     have read := sourceAt
     simp only [levelNode, lift, bind_ok] at read
-    have cell := arena_index_cell wf.mem read
+    have cell := Leap.EndStatement.arenaCell_of_index read
     have address : (UScalar.cast .Usize source).val = source.val := by scalar_tac
     rw [address] at cell
     have writtenCell : arenaCell written.input.t.u.levels source.val = some node := by rwa [writtenInput]
     have writtenWF : LevelArenaWF written.input.t.u.levels := by rwa [writtenInput]
     have writtenMemo := fields.memo_sound memo
     have entry : UniverseRowOK written.input.t.u.levels source flag :=
-      ⟨arenaCell_some_lt writtenWF.mem writtenCell, fun closed =>
+      ⟨(by
+        by_contra hge
+        rw [writtenWF.mem.past _ (Nat.le_of_not_lt hge)] at writtenCell
+        cases writtenCell), fun closed =>
         levelFlag.closed writtenMemo earlier writtenCell (closed ▸ parameter)⟩
     exact ih writtenWF (writtenMemo.append index appended flags remembered) (earlier.append appended flags entry)
 
