@@ -22,9 +22,16 @@ instance : KeepsPhys nbe.Engine.eval_memo.closure := ⟨fun t c => KeepsPhys.kee
 instance : KeepsPhys nbe.Engine.eval_memo.closure_1 := ⟨fun t c => KeepsPhys.keeps t c.2⟩
 instance : KeepsPhys nbe.Engine.eval_memo_keyed.closure := ⟨fun t c => KeepsPhys.keeps t c.2⟩
 instance : KeepsPhys nbe.reduction.Engine.scoped_eval.closure := ⟨fun t c => KeepsPhys.keeps t c.2⟩
-instance : KeepsPhys nbe.Engine.infer.closure := ⟨fun t c => KeepsPhys.keeps t c.2.2⟩
-instance : KeepsPhys nbe.Engine.infer.closure_1 := ⟨fun t c => KeepsPhys.keeps t c.2.2.2⟩
-instance : KeepsPhys nbe.Engine.infer.closure_2 := ⟨fun t c => KeepsPhys.keeps t c.2.2.2⟩
+instance : KeepsPhys nbe.Engine.infer.closure :=
+  ⟨fun t c => c.2.1.val < termLen t.scope ∧ KeepsPhys.keeps t c.2.2⟩
+instance : KeepsPhys nbe.Engine.infer.closure_1 :=
+  ⟨fun t c => c.2.2.1.val < termLen t.scope ∧ KeepsPhys.keeps t c.2.2.2⟩
+instance : KeepsPhys nbe.Engine.infer.closure_2 :=
+  ⟨fun t c => c.2.2.1.val < termLen t.scope ∧ KeepsPhys.keeps t c.2.2.2⟩
+instance : KeepsPhys nbe.Engine.infer_compound.closure_2 :=
+  ⟨fun t c => c.2.2.val < termLen t.scope⟩
+instance : KeepsPhys nbe.Engine.checked_type.closure.closure_1 :=
+  ⟨fun t c => c.2.val < termLen t.scope⟩
 instance : KeepsPhys nbe.diagnostic.Engine.diagnostic_context.closure :=
   ⟨fun t c => KeepsPhys.keeps t (c : nbe.Engine)⟩
 
@@ -111,11 +118,12 @@ def physJoinInvariant (x : Expr) : MetaM (Option Expr) := do
   unless αw.isAppOfArity ``Sum 2 do return none
   let leaves ← IO.mkRef (#[] : Array (List Expr))
   let bad ← IO.mkRef false
-  forEachExpr x fun e => do
+  let visit : IO Unit := x.forEach fun e => do
     if e.isAppOfArity ``Result.ok 2 then
       let v := e.appArg!
       if v.isAppOfArity ``Sum.inl 3 then leaves.modify (·.push (physTupleComponents v.appArg!))
       else unless v.isAppOfArity ``Sum.inr 3 do bad.set true
+  visit
   if ← bad.get then return none
   let ls ← leaves.get
   let some first := ls[0]? | return none
@@ -146,12 +154,17 @@ def physProjection (i count : Nat) (frames : Expr) : Expr :=
   let tail := (List.range i).foldl (fun p _ => mkProj ``And 1 p) frames
   if i + 1 = count then tail else mkProj ``And 0 tail
 
+/-- The frame for a component, instantiated at its getter or at the function in the
+admissibility motive. The getter selects the handle premises in both places. -/
+def corePhysFrameType (getter : Name) (fn : Expr) : MetaM Expr := do
+  let arity ← forallTelescope (← inferType fn) fun xs _ => pure xs.size
+  physFrameType getter fn (Array.replicate arity false)
+
 elab "core_phys_type " n:ident : command => liftTermElabM do
   let getter ← realizeGlobalConstNoOverloadWithInfo n
   withLocalDeclD `fs (mkConst ``Proof.Core.Functions) fun fs => do
     let fn := mkApp (mkConst getter) fs
-    let arity ← forallTelescope (← inferType fn) fun xs _ => pure xs.size
-    let pred ← physFrameType fn (Array.replicate arity false)
+    let pred ← corePhysFrameType getter fn
     let value ← mkLambdaFVars #[fs] pred
     addDecl (.defnDecl {
       «name» := getter ++ `phys_frame
@@ -166,8 +179,7 @@ def mkPhysAdm (getter : Name) : TermElabM Expr := do
   let fnType ← withLocalDeclD `fs (mkConst ``Proof.Core.Functions) fun fs =>
     inferType (mkApp (mkConst getter) fs)
   withLocalDeclD `f fnType fun f => do
-    let arity ← forallTelescope fnType fun xs _ => pure xs.size
-    let frame ← physFrameType f (Array.replicate arity false)
+    let frame ← corePhysFrameType getter f
     let pred ← mkLambdaFVars #[f] frame
     let lift := mkApp (mkConst (getter ++ `admissible)) pred
     let admTy ← inferType lift
@@ -239,20 +251,22 @@ partial def physCoreFacts (frames : Expr) (callbacks : Bool) (t ht : Expr) (skip
       physAssertFact (mkApp3 (mkAppN frame args) rhs.appArg! (.fvar h) ht)
     -- a fact lemma adds what the frame does not say: for a call without a frame, or one whose
     -- frame leaves out a handle range it returns
-    if physFactHeads.contains head && (frame.isNone || physFactWithFrameHeads.contains head) then
-      for lem in physFactLemmas do
-        let saved ← saveState
-        let applied ← try
-            let proof ← withMainContext do mkAppM lem #[t, .fvar h]
-            physAssertFact proof
-            pure true
-          catch _ => saved.restore; pure false
-        if applied then break
+    if frame.isNone || physFactWithFrameHeads.contains head then
+      physAddCallFact lhs t h
   -- a call's frame may need what a call listed after it in the context concludes (a case split
   -- moves the facts it depends on to the end), so the calls are taken in dependency order: after
   -- each call whose returned variables occur in its arguments
   let pending := hyps.filter (!skip.contains ·)
   let edges ← withMainContext do
+    -- Tuple destructuring can introduce fresh names related to a call's result by an
+    -- equation. A later call can depend on one of those names instead of the result itself.
+    let mut aliases : Array (FVarId × Array FVarId) := #[]
+    for ld in ← getLCtx do
+      let some (_, lhs, rhs) := ld.type.eq? | continue
+      if lhs.isFVar && rhs.isAppOfArity ``Prod.mk 4 then
+        aliases := aliases.push (lhs.fvarId!, (collectFVars {} rhs).fvarIds)
+      else if rhs.isFVar && lhs.isAppOfArity ``Prod.mk 4 then
+        aliases := aliases.push (rhs.fvarId!, (collectFVars {} lhs).fvarIds)
     pending.mapM fun h => do
       let some ld := (← getLCtx).find? h | return (h, #[], #[])
       let ty ← instantiateMVars ld.type
@@ -260,7 +274,14 @@ partial def physCoreFacts (frames : Expr) (callbacks : Bool) (t ht : Expr) (skip
       unless rhs.isAppOf ``Result.ok do return (h, #[], #[])
       -- the unwound remainder of the body (a `bind` chain) is no call, and has no order
       if lhs.isAppOf ``Aeneas.Std.bind then return (h, #[], #[])
-      return (h, (collectFVars {} lhs).fvarIds, (collectFVars {} rhs).fvarIds)
+      let mut defs := (collectFVars {} rhs).fvarIds
+      let mut i := 0
+      while i < defs.size do
+        for (tuple, parts) in aliases do
+          if tuple == defs[i]! then
+            defs := defs ++ parts.filter (!defs.contains ·)
+        i := i + 1
+      return (h, (collectFVars {} lhs).fvarIds, defs)
   let mut done : Array FVarId := #[]
   let mut rest := edges
   while !rest.isEmpty do
@@ -366,14 +387,23 @@ partial def runCorePhys (call : Ident) (frames : Expr) (fuel : Nat) : TacticM Un
     let lhs := lhs'
     unless lhs.isAppOf ``Aeneas.Std.bind || lhs.isAppOf ``Bind.bind do return false
     let x := (lhs.getArg! (lhs.getAppNumArgs - 2)).consumeMData
-    -- a Bool-valued match is unwound in place: its branch equations are what the continuation
-    -- needs, and joining it would keep only the trivial frame of a `Bool`
-    let boolMatch ← do
-      if ← isMatcherApp x then
-        let xty ← whnfR (← inferType x)
-        pure (xty.isAppOf ``Result && xty.appArg!.isConstOf ``Bool)
+    let matcher ← isMatcherApp x
+    unless x.isAppOf ``ite || x.isAppOf ``dite || matcher do return false
+    -- A join with an outstanding branch invariant must establish it in each nested branch.
+    unless (← getMainTarget).isAppOf ``KeepsPhys.keeps do return false
+    let ty ← whnfR (← inferType x)
+    unless ty.isAppOfArity ``Result 1 do return false
+    let value := ty.appArg!
+    -- Unwind control values and evaluator continuation tuples carrying raw term slices.
+    -- The branch equations preserve the handle bounds that their types alone do not carry.
+    let carriesTermSlice := value.find? fun e =>
+      e.isAppOfArity ``Slice 1 &&
+        (e.appArg!.isConstOf ``U32 || e.appArg!.isAppOfArity ``UScalar 1 &&
+          e.appArg!.appArg!.isConstOf ``UScalarTy.U32)
+    let optionHandle ←
+      if value.isAppOfArity ``Option 1 then isDefEq value.appArg! (mkConst ``U32)
       else pure false
-    if (x.isAppOf ``ite || x.isAppOf ``dite || (← isMatcherApp x)) && !boolMatch then
+    if !carriesTermSlice.isSome && !optionHandle && !(matcher && value.isConstOf ``Bool) then
       match ← physJoinInvariant x with
       | some p =>
         let ps ← Term.exprToSyntax p

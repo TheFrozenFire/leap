@@ -140,21 +140,21 @@ def DiagKindNamesOK (kind : nbe.diagnostic.DiagnosticKind)
   | _ => True
 
 /-- Name-blind half of `FailurePhysOK`: every `Source`/`Mismatch`/`LetTypeMismatch` expression
-handle is `< termLen sc`, and every carried error has no storage yet. -/
+handle and every binder's source expression (`source_binder`) is `< termLen sc`, and every carried
+error has no storage yet. -/
 def FailureExprPhysOK (f : nbe.Failure) (sc : scope_backend.Storage) : Prop :=
   match f with
   | .Error err => ErrorNoStorage err
-  | .Diagnostic pd => DiagKindExprPhysOK pd.kind sc
+  | .Diagnostic pd =>
+    DiagKindExprPhysOK pd.kind sc ∧ ∀ b ∈ pd.binders.val, ∀ e, b.2.2 = some e → e.val < termLen sc
 
-/-- Name-bounded half of `FailurePhysOK`: every binder and `Projection` name inside `pd` is
-interned in `names`. -/
+/-- Name-bounded half of `FailurePhysOK`: every `Projection` name inside `pd` is interned in
+`names`. -/
 def FailureNamesOK (f : nbe.Failure)
     (names : verified_arena.Arena (alloc.sync.Arc Str)) : Prop :=
   match f with
   | .Error _ => True
-  | .Diagnostic pd =>
-    (∀ b ∈ pd.binders.val, ∀ n, b.2.2 = some n → n.val < arenaLen names) ∧
-    DiagKindNamesOK pd.kind names
+  | .Diagnostic pd => DiagKindNamesOK pd.kind names
 
 /-- Full failure invariant pairing `FailureExprPhysOK` and `FailureNamesOK`. -/
 structure FailurePhysOK (f : nbe.Failure) (sc : scope_backend.Storage)
@@ -540,6 +540,15 @@ theorem SliceIn.mem {N : Nat} {s : Slice U32} {y : U32} (h : SliceIn N s) (hy : 
     y.val < N :=
   h y hy
 
+/-- Taking a prefix preserves the bounds on the slice's handles. -/
+theorem slice_prefix_in_fact (t : term.Terms) {s subslice : Slice U32} {stop : Usize}
+    (h : core.slice.index.Slice.index (core.slice.index.SliceIndexRangeToUsizeSlice U32) s
+      { «end» := stop } = .ok subslice)
+    (hs : SliceIn (termLen t.scope) s) : SliceIn (termLen t.scope) subslice := by
+  intro handle member
+  rw [(Layered.Nbe.slice_index_range_to_spec h).2] at member
+  exact hs handle (List.mem_of_mem_take member)
+
 /-- The first `n` entries of a spine buffer are term handles below `N`. -/
 def BufIn (N : Nat) (buf : Std.Array U32 16#usize) (n : Nat) : Prop :=
   ∀ j < n, ∀ y, buf.val[j]? = some y → y.val < N
@@ -607,16 +616,15 @@ theorem peelApps_spine_in {t : term.Terms} {k : nbe.Known} (ht : TermsPhysOK t) 
       exact ((packedChildrenIn_of_cell ht.store.terms hc).1 hk).2
     · exact ih y hy
 
-/-- The arguments `View::peel_apps_from` collects are term handles in range, when the buffered
-prefix it starts from is. -/
-theorem peel_args_fact (t : term.Terms) {vw : nbe.View} {e head : U32} {n : Usize}
+/-- Peeling a spine returns the head's term handle and keeps its buffered arguments in range. -/
+theorem peel_bounds_fact (t : term.Terms) {vw : nbe.View} {e head : U32} {n : Usize}
     {p : scope_backend.PackedNode} {buf : Std.Array U32 16#usize}
     {spill : alloc.vec.Vec U32} {args : Slice U32} {rest : Std.Array U32 16#usize × alloc.vec.Vec U32}
     (h : nbe.View.peel_apps_from vw e n buf spill = .ok ((head, p, args), rest))
     (hv : KeepsPhys.keeps t vw) (ht : TermsPhysOK t) (hspill : spill = alloc.vec.Vec.new U32)
     (hn : n.val ≤ 16)
     (hbuf : BufIn (termLen t.scope) buf n.val) :
-    SliceIn (termLen t.scope) args := by
+    head.val < termLen t.scope ∧ SliceIn (termLen t.scope) args := by
   have hpacked : ∀ x pn, nbe.View.impl.packed vw x = .ok pn →
       ∃ nd, (spineWorld t vw.known).node x = some nd ∧
         (pn.kind = .App → nd = .App pn.a pn.b) ∧
@@ -627,14 +635,26 @@ theorem peel_args_fact (t : term.Terms) {vw : nbe.View} {e head : U32} {n : Usiz
     · exact hk (spineShape_app hfa).1
   obtain ⟨buf1, spill1⟩ := rest
   have hspill' : spill.val = [] := by subst hspill; rfl
-  obtain ⟨extra, hargs, hpeel, -⟩ := Layered.Nbe.view_peel_apps_from_spec hpacked hspill' hn h
-  intro y hy
+  obtain ⟨extra, hargs, hpeel, hhead, -⟩ := Layered.Nbe.view_peel_apps_from_spec hpacked hspill' hn h
+  refine ⟨ArenaWF.some_lt ht.store.terms.store.packed (view_packed_cell hhead hv ht), fun y hy => ?_⟩
   rw [hargs] at hy
   rcases List.mem_append.mp hy with hy | hy
   · obtain ⟨j, hj, hjy⟩ := List.getElem_of_mem hy
     have hjn : j < n.val := by simp at hj; omega
     exact hbuf j hjn y (by rw [List.getElem?_eq_getElem (by simp at hj ⊢; omega)]; simp [← hjy])
   · exact peelApps_spine_in ht hpeel y hy
+
+/-- The arguments `View::peel_apps_from` collects are term handles in range, when the buffered
+prefix it starts from is. -/
+theorem peel_args_fact (t : term.Terms) {vw : nbe.View} {e head : U32} {n : Usize}
+    {p : scope_backend.PackedNode} {buf : Std.Array U32 16#usize}
+    {spill : alloc.vec.Vec U32} {args : Slice U32} {rest : Std.Array U32 16#usize × alloc.vec.Vec U32}
+    (h : nbe.View.peel_apps_from vw e n buf spill = .ok ((head, p, args), rest))
+    (hv : KeepsPhys.keeps t vw) (ht : TermsPhysOK t) (hspill : spill = alloc.vec.Vec.new U32)
+    (hn : n.val ≤ 16)
+    (hbuf : BufIn (termLen t.scope) buf n.val) :
+    SliceIn (termLen t.scope) args :=
+  (peel_bounds_fact t h hv ht hspill hn hbuf).2
 
 /-- An element read from a slice is a member of it. -/
 theorem slice_index_mem_fact (_t : term.Terms) {α : Type} {sl : Slice α} {i : Usize} {x : α}
@@ -722,9 +742,11 @@ def physFrameArgs (args : Array Expr) (parameters : Array Bool) : Array Expr :=
 them to be in range. -/
 def physHandleTable : List (Name × List Nat) :=
   [(``nbe.diagnostic.Engine.replace_invalid_proj, [2]),
+   (``nbe.diagnostic.Engine.source_binder, [1]),
    (`Proof.Core.source_sort_level, [3]),
    (`Proof.Core.check_argument, [1, 3]),
    (`Proof.Core.infer_compound, [3]),
+   (`Proof.Core.infer_compound_loop0, [9]),
    (`Proof.Core.infer_compound_loop1, [3, 9]),
    (`Proof.Core.infer_compound_loop1_loop1, [3, 9, 20]),
    (`Proof.Core.infer_compound_loop1_loop2, [3, 9, 20]),
@@ -734,6 +756,10 @@ def physHandleTable : List (Name × List Nat) :=
 handles: its frame concludes they are in range. -/
 def physOutHandleTable : List (Name × List Nat) :=
   [(``nbe.Engine.infer_compound_loop1_loop0, [1])]
+
+/-- The term handles returned in the continuation arm of a sum-valued frame. -/
+def physSumRightHandles : List (Name × List Nat) :=
+  [(`Proof.Core.infer_compound_loop0, [3])]
 
 /-- The `k`-th component of a right-nested tuple. -/
 def physTupleProj (e : Expr) (k : Nat) : MetaM Expr := do
@@ -757,13 +783,9 @@ def physHandlePrem (x len : Expr) : MetaM Expr := do
 
 /-- `∀ t fixed rest out, f args = ok out → TermsPhysOK t → (tracked arguments keep t) →
 (handle arguments in range) → out keeps t`. -/
-def physFrameType (fn : Expr) (parameters : Array Bool) : MetaM Expr := do
-  let handles := match fn.getAppFn.constName? with
-    | some n => (physHandleTable.lookup n).getD []
-    | none => []
-  let outHandles := match fn.getAppFn.constName? with
-    | some n => (physOutHandleTable.lookup n).getD []
-    | none => []
+def physFrameType (getter : Name) (fn : Expr) (parameters : Array Bool) : MetaM Expr := do
+  let handles := (physHandleTable.lookup getter).getD []
+  let outHandles := (physOutHandleTable.lookup getter).getD []
   forallTelescopeReducing (← inferType fn) fun xs result => do
     unless result.isAppOfArity ``Result 1 do
       throwError "expected evaluator result for {fn}, got {result}"
@@ -782,6 +804,19 @@ def physFrameType (fn : Expr) (parameters : Array Bool) : MetaM Expr := do
       for k in outHandles do
         concl ← mkAppM ``And #[concl,
           ← mkAppM ``LT.lt #[← mkAppM ``UScalar.val #[← physTupleProj out k], len]]
+      if let some positions := physSumRightHandles.lookup getter then
+        let sum ← whnfR result.appArg!
+        unless sum.isAppOfArity ``Sum 2 do throwError "expected sum result for {fn}"
+        let left ← withLocalDeclD `result (sum.getArg! 0) fun result =>
+          mkLambdaFVars #[result] (mkConst ``True)
+        let right ← withLocalDeclD `continuation (sum.getArg! 1) fun continuation => do
+          let mut pred := mkConst ``True
+          for i in positions.reverse do
+            let bounded ← physHandlePrem (← physTupleProj continuation i) len
+            pred ← if pred.isConstOf ``True then pure bounded else mkAppM ``And #[bounded, pred]
+          mkLambdaFVars #[continuation] pred
+        let bounds ← mkAppOptM ``Sum.elim #[none, none, some (mkSort .zero), some left, some right, some out]
+        concl ← mkAppM ``And #[concl, bounds]
       let body ← prems.foldrM (fun p acc => mkArrow p acc) concl
       let body ← mkArrow eq body
       mkForallFVars ((#[t] ++ physFrameArgs xs parameters).push out) body
@@ -789,7 +824,7 @@ def physFrameType (fn : Expr) (parameters : Array Bool) : MetaM Expr := do
 elab "helper_phys_type " n:ident : command => liftTermElabM do
   let getter ← realizeGlobalConstNoOverloadWithInfo n
   let levels := (← getConstInfo getter).levelParams
-  let pred ← physFrameType (mkConst getter (levels.map mkLevelParam)) (← physFrameParameters getter)
+  let pred ← physFrameType getter (mkConst getter (levels.map mkLevelParam)) (← physFrameParameters getter)
   addDecl (.defnDecl {
     «name» := getter ++ `PhysFrame
     levelParams := levels
@@ -940,11 +975,13 @@ elab "phys_arith" : tactic => do
 /-- A spine buffer prefix in range from a longer one in range. -/
 elab "phys_bufIn" : tactic => do
   unless (← getMainTarget).isAppOf ``BufIn do throwError "phys_bufIn: not a buffer prefix"
-  evalTactic (← `(tactic| (refine BufIn.mono ?_ ?_ <;> first | assumption | phys_arith)))
+  evalTactic (← `(tactic| first
+    | exact BufIn.zero
+    | (refine BufIn.mono ?_ ?_ <;> first | assumption | phys_arith)))
 
 /-- Close one part of a split carrier obligation by a fact, a store-update lemma, or a case split. -/
 macro "phys_close_leaf" : tactic =>
-  `(tactic| first | assumption | exact True.intro | rfl | exact ⟨_, by assumption⟩ | with_reducible solve_by_elim (maxDepth := 3) | with_reducible solve_by_elim (maxDepth := 5) [VecTermsIn.update, StoreTermsIn.vecTermsIn, StoreTermsIn.localsIn] | (split <;> simp only [implies_true, forall_const, true_and, and_true, KeepsPhys.keeps] <;> done) | (dsimp only; with_reducible solve_by_elim (maxDepth := 6) [vecTermsIn_index_mut_update, locals_push_in, StoreTermsIn.vecTermsIn, StoreTermsIn.localsIn]) | with_reducible solve_by_elim (maxDepth := 6) [And.left, And.right, Eq.symm, SliceIn.mem] | exact BufIn.zero | phys_bufIn | phys_arith | (intro c hc; rcases c with ⟨_, _, _, _⟩; dsimp only at hc ⊢; first | exact hc | (casesm* _ ∧ _; repeat' first | assumption | apply And.intro)))
+  `(tactic| first | assumption | exact True.intro | rfl | exact ⟨_, by assumption⟩ | with_reducible solve_by_elim (maxDepth := 3) | with_reducible solve_by_elim (maxDepth := 5) [VecTermsIn.update, StoreTermsIn.vecTermsIn, StoreTermsIn.localsIn] | (split <;> simp only [implies_true, forall_const, true_and, and_true, KeepsPhys.keeps] <;> done) | (dsimp only; with_reducible solve_by_elim (maxDepth := 6) [vecTermsIn_index_mut_update, locals_push_in, StoreTermsIn.vecTermsIn, StoreTermsIn.localsIn]) | with_reducible solve_by_elim (maxDepth := 6) [And.left, And.right, Eq.symm, SliceIn.mem] | phys_bufIn | phys_arith | (intro c hc; rcases c with ⟨_, _, _, _⟩; dsimp only at hc ⊢; first | exact hc | (casesm* _ ∧ _; repeat' first | assumption | apply And.intro)))
 
 /-- Close a carrier obligation from the facts in context: unfold carriers, split conjunctions in the
 facts and in the goal, and close each part by a fact. -/
@@ -955,7 +992,6 @@ macro "phys_close_core" : tactic =>
     | phys_bool_absurd
     | phys_arith
     | phys_bufIn
-    | exact BufIn.zero
     | with_reducible rfl
     | (phys_clear_calls
        try phys_subst_small
@@ -1008,20 +1044,34 @@ macro "phys_close" : tactic =>
 /-- The heads of framed calls whose fact lemmas add to their frames. -/
 def physFactWithFrameHeads : Array Name := #[``nbe.View.peel_apps_from]
 
-/-- The heads of the returned calls the fact lemmas apply to. -/
-def physFactHeads : Array Name :=
-  #[``core.convert.Into.into, `Aeneas.Std.core.convert.IntoFrom.into, `core.convert.IntoFrom.into,
-    ``nbe.View.impl.packed, ``alloc.vec.Vec.index,
-    ``scope_backend.PackedKind.Insts.CoreCmpPartialEqPackedKind.eq, ``core.result.Result.map,
-    ``core.slice.Slice.get, ``scope_backend.PackedNode.impl.kind, ``scope_backend.PackedNode.binary,
-    ``Aeneas.Std.Array.update, ``nbe.View.peel_apps_from, ``Aeneas.Std.Slice.index_usize]
-
-/-- Lemmas that conclude a carrier obligation from a returned call that has no frame. -/
-def physFactLemmas : Array Name := #[``failure_str_fact, ``failure_string_fact, ``failure_error_fact,
-  ``failure_same_fact, ``diagnostic_str_fact, ``diagnostic_string_fact, ``error_str_fact,
-  ``error_string_fact, ``view_packed_fact, ``slot_index_fact, ``packed_kind_eq_fact, ``result_map_ty_fact,
-  ``locals_get_fact, ``packed_kind_fact, ``packed_binary_fact, ``packed_kind_eq_or_fact,
-  ``array_update_bufIn_fact, ``peel_args_fact, ``slice_index_mem_fact]
+/-- The extra facts supported by each returned call. -/
+def physFactLemmas (call : Expr) : Array Name :=
+  match call.getAppFn.constName?.getD .anonymous with
+  | ``core.convert.Into.into | `Aeneas.Std.core.convert.IntoFrom.into | `core.convert.IntoFrom.into =>
+    #[``failure_str_fact, ``failure_string_fact, ``failure_error_fact, ``failure_same_fact,
+      ``diagnostic_str_fact, ``diagnostic_string_fact, ``error_str_fact, ``error_string_fact]
+  | ``nbe.View.impl.packed => #[``view_packed_fact]
+  | ``alloc.vec.Vec.index => #[``slot_index_fact]
+  | ``scope_backend.PackedKind.Insts.CoreCmpPartialEqPackedKind.eq =>
+    #[``packed_kind_eq_fact, ``packed_kind_eq_or_fact]
+  | ``core.result.Result.map => #[``result_map_ty_fact]
+  | ``core.slice.Slice.get => #[``locals_get_fact]
+  | ``scope_backend.PackedNode.impl.kind => #[``packed_kind_fact]
+  | ``scope_backend.PackedNode.binary => #[``packed_binary_fact]
+  | ``Aeneas.Std.Array.update => #[``array_update_bufIn_fact]
+  | ``nbe.View.peel_apps_from => #[``peel_bounds_fact]
+  | ``Aeneas.Std.Slice.index_usize => #[``slice_index_mem_fact]
+  | ``core.slice.index.Slice.index =>
+    if let some inst := call.getAppArgs[3]? then
+      if inst.isAppOfArity ``core.slice.index.SliceIndexRangeToUsizeSlice 1 then
+        let element := inst.appArg!
+        if element.isConstOf ``U32 || (element.isAppOfArity ``UScalar 1 &&
+            element.appArg!.isConstOf ``UScalarTy.U32) then
+          #[``slice_prefix_in_fact]
+        else #[]
+      else #[]
+    else #[]
+  | _ => #[]
 
 /-- The phys frame of a call: the induction hypothesis for the recursive call, or the proved frame
 of the callee. -/
@@ -1037,9 +1087,8 @@ def physFrameOf (loop ih : Option Expr) (fn : Expr) (args : Array Expr) (t : Exp
     fn.constLevels! else []
   return some (mkConst frameName lvls, #[t] ++ args)
 
-/-- Apply `proof` (a frame or fact lemma applied to a returned call) as a new fact, discharging its
-remaining premises by `phys_close`. -/
-def physAssertFact (proof : Expr) : TacticM Unit := do
+/-- Apply a frame or fact lemma to a returned call and record its conclusion. -/
+def physRecordFact (proof : Expr) (close : MVarId → TacticM Unit) : TacticM Unit := do
   let g ← getMainGoal
   let (newGoal, obligations) ← withMainContext do
     let ty ← inferType proof
@@ -1059,6 +1108,12 @@ def physAssertFact (proof : Expr) : TacticM Unit := do
   let newGoal ← getMainGoal
   for ob in obligations do
     setGoals [ob]
+    close ob
+  setGoals [newGoal]
+
+/-- Discharge the required premises of a frame, reporting the first open obligation. -/
+def physAssertFact (proof : Expr) : TacticM Unit :=
+  physRecordFact proof fun ob => do
     let saved ← saveState
     try evalTactic (← `(tactic| phys_close))
     catch _ =>
@@ -1067,7 +1122,42 @@ def physAssertFact (proof : Expr) : TacticM Unit := do
       let residue ← physResidue ob
       let decl ← Term.getDeclName?
       throwError "[{decl}] phys obligation not discharged: {shown}{residue}"
-  setGoals [newGoal]
+
+/-- Buffer and slice facts are available only when the caller's handles are already in range.
+Look for those premises among the range facts of the current branch. -/
+macro "phys_close_range" : tactic =>
+  `(tactic| first
+    | with_reducible assumption
+    | with_reducible rfl
+    | phys_arith
+    | phys_bufIn
+    | (phys_clear_calls
+       try phys_subst_small
+       try phys_split_pairs
+       phys_unfold_rel
+       try casesm* _ ∧ _, ∃ _, _
+       try phys_subst_small
+       try phys_subst_fields
+       try casesm* _ ∧ _, ∃ _, _
+       first | with_reducible assumption
+             | with_reducible solve_by_elim (maxDepth := 2)))
+
+/-- Record the first available fact about a returned call. -/
+def physAddCallFact (call : Expr) (t : Expr) (h : FVarId) : TacticM Unit := do
+  for lem in physFactLemmas call do
+    let saved ← saveState
+    let applied ← try
+      let proof ← withMainContext do mkAppM lem #[t, .fvar h]
+      physRecordFact proof fun _ => do
+        if lem == ``array_update_bufIn_fact || lem == ``peel_bounds_fact || lem == ``slice_prefix_in_fact then
+          evalTactic (← `(tactic| phys_close_range))
+        else
+          evalTactic (← `(tactic| phys_close))
+      pure true
+    catch _ =>
+      saved.restore
+      pure false
+    if applied then break
 
 /-- For a kept function `f` (a closure rebuilder) and a kept `x`, record that `f x` is kept, for each
 application `f x` in the goal. -/
@@ -1110,15 +1200,8 @@ def physHelperFacts (callName loopName ihName : Name) (recursive : Bool) (t ht :
     -- a fact lemma adds what the frame does not say: for a call without a frame, or one whose
     -- frame leaves out a handle range it returns
     let head := lhs.getAppFn.constName?.getD .anonymous
-    if physFactHeads.contains head && (frame.isNone || physFactWithFrameHeads.contains head) then
-      for lem in physFactLemmas do
-        let saved ← saveState
-        let applied ← try
-            let proof ← withMainContext do mkAppM lem #[t, .fvar h]
-            physAssertFact proof
-            pure true
-          catch _ => saved.restore; pure false
-        if applied then break
+    if frame.isNone || physFactWithFrameHeads.contains head then
+      physAddCallFact lhs t h
 
 def finishPhys (call : Ident) (loopName ihName : Name) (recursive : Bool) : TacticM Unit := do
   let impossible ← withMainContext do
@@ -1292,7 +1375,16 @@ derive_phys_frame Kernel.nbe.Engine.extend_loop
 derive_phys_frame Kernel.nbe.Engine.exact_vars_loop0
 derive_phys_frame Kernel.nbe.Engine.closed_loop_loop
 derive_phys_frame Kernel.nbe.LookupErr.into_failure
-derive_phys_frame Kernel.nbe.diagnostic.Engine.diagnostic
+helper_phys_type Kernel.nbe.diagnostic.Engine.diagnostic
+theorem Kernel.nbe.diagnostic.Engine.diagnostic.phys_kept :
+    Kernel.nbe.diagnostic.Engine.diagnostic.PhysFrame := by
+  intro t self kind out h ht hself hkind
+  unfold nbe.diagnostic.Engine.diagnostic at h
+  obtain ⟨state, -, h⟩ := bind_eq_ok h
+  exact Kernel.nbe.Engine.fail.phys_kept t _ _ _ _ h ht hself
+    (fun f hf => failure_same_fact t hf ⟨hkind, fun b hb => by
+      change b ∈ [] at hb
+      cases hb⟩)
 derive_phys_frame Kernel.nbe.Engine.fail_lookup
 derive_phys_frame Kernel.nbe.Engine.lookup
 derive_phys_frame Kernel.nbe.Engine.extend
@@ -1339,16 +1431,25 @@ theorem Kernel.nbe.diagnostic.Engine.binder_failure.phys_kept :
       exact ⟨trivial, het, hst, hloc, hp, hx, fun f' hf' => by
         simp only [Option.getD_some, Option.some.injEq] at hf'; subst hf'; exact hf _ hfo⟩
     | Diagnostic d =>
-      obtain ⟨v, -, h⟩ := bind_eq_ok h
+      obtain ⟨v, pushed, h⟩ := bind_eq_ok h
       cases Result.ok_injective h
       exact ⟨trivial, het, hst, hloc, hp, hx, fun f' hf' => by
-        simp only [Option.getD_some, Option.some.injEq] at hf'; subst hf'; have := hf _ hfo; exact this⟩
+        simp only [Option.getD_some, Option.some.injEq] at hf'
+        subst hf'
+        obtain ⟨kind, binders⟩ := hf _ hfo
+        refine ⟨kind, fun b hb => ?_⟩
+        change b ∈ v.val at hb
+        rw [vec_push_val_phys pushed, List.mem_append, List.mem_singleton] at hb
+        rcases hb with hb | rfl
+        · exact binders b hb
+        · intro e he
+          cases he⟩
 
 helper_phys_type Kernel.nbe.diagnostic.Engine.source_binder
 theorem Kernel.nbe.diagnostic.Engine.source_binder.phys_kept :
     Kernel.nbe.diagnostic.Engine.source_binder.PhysFrame := by
   unfold Kernel.nbe.diagnostic.Engine.source_binder.PhysFrame
-  intro t self binder out h _ hself
+  intro t self binder out h _ hself hbinder
   unfold nbe.diagnostic.Engine.source_binder at h
   obtain ⟨het, hst, hloc, hp, hx, hf⟩ := hself
   simp only [core.option.Option.as_mut] at h
@@ -1371,10 +1472,18 @@ theorem Kernel.nbe.diagnostic.Engine.source_binder.phys_kept :
       try dsimp only at h
       split at h
       · simp only [lift, bind_ok] at h
-        obtain ⟨⟨⟨ds, v, o⟩, back⟩, -, h⟩ := bind_eq_ok h
+        obtain ⟨⟨⟨ds, v, o⟩, back⟩, indexed, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
         exact ⟨trivial, het, hst, hloc, hp, hx, fun f' hf' => by
-          simp only [Option.getD_some, Option.some.injEq] at hf'; subst hf'; have := hf _ hfo; exact this⟩
+          simp only [Option.getD_some, Option.some.injEq] at hf'
+          subst hf'
+          obtain ⟨kind, binders⟩ := hf _ hfo
+          refine ⟨kind, fun b hb => ?_⟩
+          rcases Layered.Nbe.vec_index_mut_mem indexed _ b hb with rfl | hb
+          · intro e he
+            cases Option.some.inj he
+            exact hbinder
+          · exact binders b hb⟩
       · cases Result.ok_injective h
         exact ⟨trivial, het, hst, hloc, hp, hx, fun f' hf' => by
           simp only [Option.getD_some, Option.some.injEq] at hf'; subst hf'; exact hf _ hfo⟩
@@ -1436,14 +1545,21 @@ theorem Kernel.nbe.diagnostic.Engine.replace_invalid_proj.phys_kept :
       try dsimp only at h
       split at h
       · rename_i x e1 heqk
-        obtain ⟨v, -, h⟩ := bind_eq_ok h
+        obtain ⟨v, cleared, h⟩ := bind_eq_ok h
+        have empty : v.val = [] := by
+          unfold alloc.vec.Vec.clear at cleared
+          cases Result.ok_injective cleared
+          rfl
         cases Result.ok_injective h
         exact ⟨het, hst, hloc, hp, hx, fun f' hf' => by
           simp only [Option.getD_some, Option.some.injEq] at hf'
           subst hf'
           have h1 := hf _ hfo
           simp only [FailureExprPhysOK, heqk, DiagKindExprPhysOK] at h1
-          exact ⟨he, h1.2⟩⟩
+          exact ⟨⟨he, h1.1.2⟩, fun b hb => by
+            change b ∈ v.val at hb
+            rw [empty] at hb
+            cases hb⟩⟩
       · cases Result.ok_injective h
         exact ⟨het, hst, hloc, hp, hx, fun f' hf' => by
           simp only [Option.getD_some, Option.some.injEq] at hf'; subst hf'; exact hf _ hfo⟩
