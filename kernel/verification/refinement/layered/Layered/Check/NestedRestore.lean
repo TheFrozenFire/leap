@@ -104,15 +104,15 @@ def RestoreAllSpec
 
 /-- `restore`'s loop instantiating a container template with the restored parameter arguments. -/
 def RestoreLoopSpec
-    (fn : inductive.Nested → parse.Input → U32 → U32 → small_args.Arguments → U32 → U32 →
-      expr_ast.universe_args.UniverseArgs → U32 → U32 → U32 → U32 → Slice U32 → Slice U32 →
+    (fn : inductive.Nested → parse.Input → U32 → U32 → small_args.Arguments → U32 → Bool → U32 → Bool →
+      U32 → U32 → U32 → U32 → Slice U32 → Slice U32 →
       core.slice.iter.Iter U32 →
       Result ((core.result.Result U32 (error_ast.Error error.Diagnostic)) × parse.Input)) : Prop :=
-  ∀ {n : inductive.Nested} {inp : parse.Input} {e f : U32} {args : small_args.Arguments} {n1 n2 : U32}
-    {us : expr_ast.universe_args.UniverseArgs} {aux nf template template1 : U32} {s s1 : Slice U32}
+  ∀ {n : inductive.Nested} {inp : parse.Input} {e f : U32} {args : small_args.Arguments} {n1 : U32} {empty : Bool} {n2 : U32}
+    {empty1 : Bool} {aux nf template template1 : U32} {s s1 : Slice U32}
     {iter : core.slice.iter.Iter U32}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)} {inp' : parse.Input} {pqs : List (U32 × RawTerm)},
-    fn n inp e f args n1 n2 us aux nf template template1 s s1 iter = Result.ok (r, inp') →
+    fn n inp e f args n1 empty n2 empty1 aux nf template template1 s s1 iter = Result.ok (r, inp') →
     StoreOK inp.t.u.levels inp.t.scope → NestedRestoreAt inp.t.scope n pqs →
     ArgsOK args → (∀ x ∈ argsVal args, RawScoped inp.t.scope x (paramsF pqs)) →
     (∀ x ∈ sliceRest iter, RawScoped inp.t.scope x (paramsF pqs)) →
@@ -148,8 +148,34 @@ theorem restore_pair
         | core.result.Result.Err _ => Result.ok (r1, input2)
       | core.result.Result.Err _ => Result.ok (r, input1)) = Result.ok (r, inp')) :
     RestoreStep inp inp' ∧ ∀ v, r = .Ok v → RawScoped inp'.t.scope v (paramsF pqs) := by
-  sorry
-
+  obtain ⟨⟨r1, inp1⟩, hr1, h⟩ := bind_eq_ok h
+  obtain ⟨hst1, hv1⟩ := hr hr1 hok hn ha
+  obtain ⟨hok1, hx1, -⟩ := hst1.grow
+  cases r1 with
+  | Err _ =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨hst1, fun v hv => by cases hv⟩
+  | Ok val =>
+    obtain ⟨⟨r2, inp2⟩, hr2, h⟩ := bind_eq_ok h
+    obtain ⟨hst2, hv2⟩ := hr hr2 hok1 (hn.mono hx1) (hb.mono hx1 fun _ h => h)
+    obtain ⟨hok2, hx2, -⟩ := hst2.grow
+    cases r2 with
+    | Err _ =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨hst1.trans hst2, fun v hv => by cases hv⟩
+    | Ok val1 =>
+      obtain ⟨⟨i2, t1⟩, hnode, h⟩ := bind_eq_ok h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      obtain ⟨rv, hrv, hfv⟩ := hv1 val rfl
+      obtain ⟨rv1, hrv1, hfv1⟩ := hv2 val1 rfl
+      obtain ⟨hok3, hx3, -, hraw⟩ :=
+        terms_node_store_ok hok2 hnode
+      refine ⟨(hst1.trans hst2).trans (RestoreStep.terms ⟨hok3, hx3, terms_node_scope hnode⟩), fun v hv => ?_⟩
+      cases hv
+      refine ⟨rmk rv rv1, found_raw hraw (hmk _ _ _ _ _ (hrv.mono (hx2.trans hx3).cells) (hrv1.mono hx3.cells)), fun i hi => ?_⟩
+      rcases hfr i _ _ hi with hi | hi
+      · exact hfv i hi
+      · exact hfv1 i hi
 /-- A node copied as it is. -/
 theorem restore_leaf {inp inp' : parse.Input} {t : term.Terms} {n : expr_ast.Node} {raw : RawTerm}
     {pqs : List (U32 × RawTerm)} {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
@@ -159,8 +185,12 @@ theorem restore_leaf {inp inp' : parse.Input} {t : term.Terms} {n : expr_ast.Nod
       let (i2, t1) ← term.Terms.node t n
       Result.ok (core.result.Result.Ok i2, { inp with t := t1 })) = Result.ok (r, inp')) :
     RestoreStep inp inp' ∧ ∀ v, r = .Ok v → RawScoped inp'.t.scope v (paramsF pqs) := by
-  sorry
-
+  obtain ⟨⟨i2, t1⟩, hnode, h⟩ := bind_eq_ok h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  obtain ⟨hok1, hx1, -, hr1⟩ := terms_node_store_ok hg.1 hnode
+  refine ⟨(RestoreStep.terms hg).trans (RestoreStep.terms ⟨hok1, hx1, terms_node_scope hnode⟩), fun v hv => ?_⟩
+  cases hv
+  exact ⟨raw, found_raw hr1 (hraw.mono hx1.cells), hf⟩
 theorem restore_ok (recmap : Slice (U32 × U32)) :
     RestoreSpec fun nst inp e => inductive.Nested.restore nst inp e recmap := by
   sorry

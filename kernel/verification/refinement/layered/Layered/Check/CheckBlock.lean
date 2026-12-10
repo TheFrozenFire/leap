@@ -222,9 +222,123 @@ theorem check_block_front_generated (hRA : RecursorNamesAuthFrame)
               = some d ∧ (∀ text, arenaCell after.env.names n.val = some text → text ∈ reservedTexts →
                 d.unsafe_ = false ∧ d.«partial» = false) ∧
                 ∃ (t t' : term.Terms) (ctx : synthetic.Context), builtins.validate t after.env ctx d = Result.ok (.Ok (), t')) := by
-  sorry
+  obtain ⟨store, recorded, after, checked, htaken, hchecked, hout, henv, hnodes, hlevels, hstoreR,
+    hlevelWF, hinstR, henvR, hvert, hholder, hcache, hbase, hviews, hclosedR, input3, recnames, out4,
+    decls, recursive, reflexive, nested, res, ils, checks1, i0, used, hi0, hiClosed, hcClosed, -, hnodup, htakenNames,
+    hiMeta, hcUniform, hlen, hfresh, hterms3, hpackage3, hnames3, henv3, hknown3, hgenerate, -, htables3,
+    hgood3, hused, generated, -, hdep3, input1, _, _, _, hliterals, hreserve⟩ :=
+    check_block_front hRA vf hokI hlwI hinstI hEI hKI cached hclosed names route checks base hntI hcI hnp h
+  obtain ⟨used1, input5, hused1, hinstall, hvalidate⟩ := generated rfl
+  have literalFrame := check_block_literals_input hliterals
+  have literalRoute : SpellingRouteTotal input1 :=
+    route.of_frame (literalFrame.2.2.2.1.1.trans hviews) (fun _ _ => by rw [literalFrame.1, henv])
+  have generatedRoute := reserved_recursor_names_route literalRoute
+    (by rw [literalFrame.1, henv]; exact hntI) (by rw [literalFrame.1, henv]; exact hcI) hreserve
+  have usedAll : ∀ n, n ∈ blockNames inds.val ctors.val ([] : List _) ∨
+      n ∈ decls.val.map (·.name) → SetMem used1 n :=
+    fun n hn => (hused1 n).mpr (hn.imp (fun hx => (hused n).mpr hx) id)
+  refine ⟨store, recorded, after, checked, htaken, hchecked, hout, henv, hnodes, hlevels, hstoreR,
+    hlevelWF, hinstR, henvR, hvert, hholder, hcache, hbase, hviews, hclosedR, input3, recnames, out4,
+    decls, recursive, reflexive, nested, res, ils, checks1, i0, hi0, hiClosed, hcClosed, hnodup, htakenNames,
+    hiMeta, hcUniform, hlen, hfresh, hterms3, hpackage3, hnames3, henv3, hknown3, hgenerate,
+    ⟨input1, literalFrame, hreserve⟩, htables3, hgood3, hdep3, ⟨used1, input5, hinstall, hvalidate, usedAll⟩,
+    generatedRoute, ?_⟩
+  intro R hok hlw hinst hEnv hres hfacts
+  obtain ⟨ds, hds, hp, hn, hm, hk, hi, htables, hs, hl, hinst', hxN, hxL, hEnv', hdep, hsafe⟩ :=
+    block_tail_ok hbv hinstall hvalidate R hok hlw hinst hEnv hres hfacts
+  refine ⟨ds, hds, hp, hn, hm, hk, hi, htables, hs, hl, hinst', hxN, hxL, hEnv', ?_,
+    fun n hn => hsafe n (usedAll n hn)⟩
+  intro hclosed
+  obtain ⟨hclosed', hrecord, hstream⟩ := hdep hclosed
+  exact ⟨by rw [hout]; exact hclosed', hrecord, hstream⟩
 
 #print axioms check_block_front_generated
+
+private theorem reservedRecursorNamesTotalLoop :
+    ∀ (iter : core.slice.iter.Iter U32) (inp : parse.Input) (recnames : alloc.vec.Vec U32)
+      (out : alloc.vec.Vec U32 × parse.Input),
+      inductive.reserved_recursor_names_loop iter inp recnames = Result.ok out →
+      NameTablesOK inp.env → inp.env.compact_name_intern = none → NameMapTotal inp.env →
+      NameMapTotal out.2.env := by
+  partial_induct inductive.reserved_recursor_names_loop
+  intro loop ih iter inp names out h ht hc total
+  obtain ⟨⟨next, _⟩, -, h⟩ := bind_eq_ok h
+  cases next with
+  | none => cases Result.ok_injective h; exact total
+  | some _ =>
+    obtain ⟨⟨_, _⟩, hname, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨ht', lookup, -, -⟩ := str_name_tables ht hc hname
+    refine ih _ _ _ _ h ht' (str_name_compact hc hname) (fun text => ?_)
+    rcases lookup text with same | ⟨_, _, _, found⟩
+    · obtain ⟨o, ho⟩ := total text
+      exact ⟨o, same.trans ho⟩
+    · exact ⟨_, found⟩
+
+private theorem reserveNamesEntry {rows : U32 → Option env.Decl} {input recorded input1 input3 : parse.Input}
+    {store : nbe.Store} {names : Slice U32} {recnames : alloc.vec.Vec U32}
+    (vf : VerifierFrame)
+    (hstore : StoreOK input.t.u.levels input.t.scope) (hlevels : LevelArenaWF input.t.u.levels)
+    (hinst : InstOK input.t) (hEnv : EnvOK input.t input.env input.context rows)
+    (hcache : CachedContextOK input) (hclosed : DeclsClosed input.t input.env)
+    (total : NameMapTotal input.env) (route : SpellingRouteTotal input)
+    (checks : HolderOK input.t input.env input.package_verdicts.1 input.package_verdicts.2)
+    (base : HolderOK input.t input.env input.base_verdicts.1 input.base_verdicts.2)
+    (htables : NameTablesOK input.env) (hcompact : input.env.compact_name_intern = none)
+    (taken : parse.Input.take_package_store input = Result.ok (store, recorded))
+    (hcacheR : CachedContextOK recorded) (hbaseR : recorded.base_verdicts = input.base_verdicts)
+    (hframe : InputFrame recorded input1)
+    (hreserve : inductive.reserved_recursor_names input1 names = Result.ok (recnames, input3))
+    (ht3 : input3.t = recorded.t) (hnames : ArenaExtends input.env.names input3.env.names)
+    (hEnv3 : EnvOK recorded.t input3.env input3.context rows) :
+    CachedContextOK input3 ∧ NameMapTotal input3.env ∧
+      HolderOK input3.t input3.env store.verdict_known store.native ∧
+      HolderOK input3.t input3.env input3.base_verdicts.1 input3.base_verdicts.2 ∧
+      StoreOK input3.t.u.levels input3.t.scope ∧ LevelArenaWF input3.t.u.levels ∧ InstOK input3.t ∧
+      TermArenasExtend input.t.scope input3.t.scope ∧ ArenaExtends input.t.u.levels input3.t.u.levels ∧
+      ∃ G, StoreInv (staticWorld input3.t input3.env input3.context input3.context.known) G store input3.env := by
+  obtain ⟨envR, ctxR, -, -, frameR⟩ :=
+    take_package_store_frame vf hstore hlevels hinst hcache.1 hclosed checks base taken
+  obtain ⟨hstoreR, hlevelsR, hinstR, hEnvR, -, hLv, hreceipts, hholder, hArenas, -⟩ := frameR hEnv
+  obtain ⟨_, _, _, G, hstoreTaken⟩ := take_package_store_inv vf hstore hlevels hinst hEnv hcache hclosed
+    total route checks base taken
+  obtain ⟨env1, _, _, dep1, ctx1, gen1, base1⟩ := hframe
+  have ctxCache : CachedContextOK input1 := by
+    obtain ⟨resolved, dead, bound, spelling⟩ := hcacheR
+    refine ⟨by rw [env1, ctx1]; exact resolved, by rw [ctx1]; exact dead,
+      by rw [ctx1, gen1]; exact bound, fun text htext o ho => ?_⟩
+    rw [env1, ctx1]
+    refine spelling text htext o ?_
+    unfold parse.views.Input.spelling parse.views.Input.visible_constant at ho ⊢
+    rwa [env1, dep1.1] at ho
+  have table1 : NameTablesOK input1.env := by rw [env1, envR]; exact htables
+  have compact1 : input1.env.compact_name_intern = none := by rw [env1, envR]; exact hcompact
+  have total1 : NameMapTotal input1.env := by rw [env1, envR]; exact total
+  obtain ⟨cache3, inputEq, _, decls3, keys3⟩ := reserved_recursor_names_cached ctxCache table1 compact1 hreserve
+  have read3 : NameMapTotal input3.env := by
+    unfold inductive.reserved_recursor_names at hreserve
+    obtain ⟨_, -, hreserve⟩ := bind_eq_ok hreserve
+    exact reservedRecursorNamesTotalLoop _ input1 _ (recnames, input3) hreserve table1 compact1 total1
+  have ctx3 : input3.context = input.context := by rw [inputEq]; exact ctx1.trans ctxR
+  have hbase3 : input3.base_verdicts = input.base_verdicts := by rw [inputEq]; exact base1.trans hbaseR
+  have hKeys : ArenaExtends input.env.name_keys input3.env.name_keys := by
+    rw [← envR, ← env1]
+    exact keys3
+  have rows3 : RowsKept input.env input3.env := by
+    intro n d hd
+    exact ⟨d, by rw [decls3, env1, envR]; exact hd, RowKept.refl d⟩
+  have hxN := hArenas.symm.extends hstore.terms.store hstoreR.terms.store
+  have hxL : ArenaExtends input.t.u.levels recorded.t.u.levels := fun i l h => by rw [hLv]; exact h
+  have bridgeN : TermArenasExtend input.t.scope input3.t.scope := ht3 ▸ hxN
+  have bridgeL : ArenaExtends input.t.u.levels input3.t.u.levels := ht3 ▸ hxL
+  refine ⟨cache3, read3, ?_, ?_, ht3 ▸ hstoreR, ht3 ▸ hlevelsR, ht3 ▸ hinstR, bridgeN, bridgeL, G, ?_⟩
+  · rw [ht3]
+    exact hholder.grow (.refl _) (.refl _) (.of_extends hKeys) (.of_extends hnames) rows3
+  · rw [hbase3]
+    exact base.grow bridgeN bridgeL (.of_extends hKeys) (.of_extends hnames) rows3
+  · rw [ht3, ctx3]
+    exact storeInv_static_grow hcache.2.1 hEnvR (by rwa [ctx3] at hEnv3) hnames hKeys
+      (fun _ _ h => h) hreceipts hstoreTaken
 
 /-- `inductive::check_block` (`inductive.rs:559-602`) on a block of generated recursors. The block's
 types are closed, its names distinct and untaken, its metadata and constructor parameters uniform, and
@@ -316,7 +430,20 @@ theorem check_block_generated_ok (hRA : RecursorNamesAuthFrame)
         inductive.validate_all input5 used1 = Result.ok (.Ok (), after) ∧
         ∀ n, n ∈ blockNames inds.val ctors.val ([] : List _) ∨ n ∈ decls.val.map (·.name) → SetMem used1 n) ∧
       ∃ G, StoreInv (staticWorld input3.t input3.env input3.context input3.context.known) G store input3.env := by
-  sorry
+  obtain ⟨store, recorded, after, checked, htaken, hchecked, hout, henv, hnodes, hlevels, -, -, -, -, -,
+    _, hcacheR, hbaseR, _, _, input3, recnames, out4, decls, recursive, reflexive, nested, res, ils, checks1,
+    i0, hi0, hiClosed, hcClosed, hnodup, htakenNames, hiMeta, hcUniform, hlen, hfresh, hterms3, hpackage3,
+    hnames3, henv3, hknown3, hgenerate, ⟨input1, hframe, hreserve⟩, htables3, hgood3, hdep3, hcalls, hroute3, htail⟩ :=
+    check_block_front_generated hRA hbv vf hokI hlwI hinstI hEI hKI cached hclosed names route checks base
+      hntI hcI hnp h
+  obtain ⟨hcache3, htotal3, hholder3, hbase3, hstore3, hlevels3, hinst3, hxN, hxL, hstoreInv⟩ :=
+    reserveNamesEntry vf hokI hlwI hinstI hEI cached hclosed names route checks base hntI hcI htaken hcacheR
+      hbaseR hframe hreserve hterms3 hnames3 henv3
+  exact ⟨store, recorded, after, checked, htaken, hchecked, hout, henv, hnodes, hlevels, input3, recnames, out4,
+    decls, recursive, reflexive, nested, res, ils, checks1, i0, hi0, hiClosed, hcClosed, hnodup, htakenNames,
+    hiMeta, hcUniform, hlen, hfresh, hterms3, hpackage3, hnames3, henv3, hknown3, hcache3, htotal3, hroute3,
+    hholder3, hbase3, htables3, hgood3, hdep3, hstore3, hlevels3, hinst3, hxN, hxL, ⟨input1, hframe, hreserve⟩,
+    hgenerate, generate_nested_flat hgenerate, htail, hcalls, hstoreInv⟩
 
 #print axioms check_block_generated_ok
 
@@ -395,7 +522,27 @@ theorem check_block_export_ok (hRA : RecursorNamesAuthFrame)
         inductive.install_inductive_metadata input5 (alloc.vec.Vec.deref inds) recursive reflexive nested res
           (alloc.vec.Vec.deref ils) = Result.ok input6 ∧
         inductive.validate_all input6 used = Result.ok (.Ok (), after) := by
-  sorry
+  obtain ⟨store, recorded, after, checked, htaken, hchecked, hout, henv, hnodes, hlevels, -, -, -, -, -,
+    _, hcacheR, hbaseR, hviews, _, input3, recnames, out4, decls, recursive, reflexive, nested, res, ils, checks1,
+    i0, used, hi0, hiClosed, hcClosed, hrClosed, hnodup, htakenNames, hiMeta, hcUniform, hlen, hfresh, hterms3,
+    hpackage3, hnames3, henv3, hknown3, hgenerate, -, htables3, hgood3, hused, -, exported, hdep3,
+    input1, _, _, _, hliterals, hreserve⟩ :=
+    check_block_front hRA vf hokI hlwI hinstI hEI hKI cached hclosed names route checks base hntI hcI hnp h
+  have hframe := check_block_literals_input hliterals
+  have literalRoute : SpellingRouteTotal input1 :=
+    route.of_frame (hframe.2.2.2.1.1.trans hviews) (fun _ _ => by rw [hframe.1, henv])
+  have hroute3 := reserved_recursor_names_route literalRoute
+    (by rw [hframe.1, henv]; exact hntI) (by rw [hframe.1, henv]; exact hcI) hreserve
+  obtain ⟨hcache3, htotal3, hholder3, hbase3, hstore3, hlevels3, hinst3, hxN, hxL, -⟩ :=
+    reserveNamesEntry vf hokI hlwI hinstI hEI cached hclosed names route checks base hntI hcI htaken hcacheR
+      hbaseR hframe hreserve hterms3 hnames3 henv3
+  obtain ⟨hflags, input5, input6, hverify, hinstall, hvalidate⟩ := exported recs rfl
+  exact ⟨store, recorded, after, checked, htaken, hchecked, hout, henv, hnodes, hlevels, input3, recnames, out4,
+    decls, recursive, reflexive, nested, res, ils, checks1, i0, hi0, hiClosed, hcClosed, hrClosed, hnodup,
+    htakenNames, hiMeta, hcUniform, hlen, hfresh, hterms3, hpackage3, hnames3, henv3, hknown3, hcache3, htotal3,
+    hroute3, hholder3, hbase3, htables3, hgood3, hdep3, hstore3, hlevels3, hinst3, hxN, hxL,
+    ⟨input1, hframe, hreserve⟩, hgenerate, generate_nested_flat hgenerate, hflags, input5, input6, used, hused,
+    hverify, hinstall, hvalidate⟩
 
 #print axioms check_block_export_ok
 
