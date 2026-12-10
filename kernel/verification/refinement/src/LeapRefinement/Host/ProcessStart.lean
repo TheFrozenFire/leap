@@ -3,6 +3,7 @@ module
 public import LeapRefinement.Host.ActivationHistory
 public import LeapRefinement.Host.WorkerProgram
 public import LeapRefinement.Host.SiteCode
+import LeapRefinement.Fixpoint
 
 /-!
 # The start of a process
@@ -25,7 +26,10 @@ recursion-depth limit (its cancel token is the flag that never fires, `.never`).
 theorem ScopedLimits.initial_none {p : Nat} {l : Kernel.limits.Limits}
     (h : Kernel.limits.Limits.none = Aeneas.Std.Result.ok l) :
     (ScopedLimits.initial p).heartbeats = l.heartbeats ∧ (ScopedLimits.initial p).depth = l.max_rec_depth := by
-  sorry
+  unfold Kernel.limits.Limits.none at h
+  obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  cases Aeneas.Std.Result.ok_injective h
+  exact ⟨rfl, rfl⟩
 
 /-- The heap at a process start: each lane present holds its initial thread-local state, and there
 is no other entry. -/
