@@ -1,8 +1,6 @@
-# Evaluator Refinement Library (`Probe.*`)
+# Exploratory Evaluator Library (`Probe.*`)
 
-Standalone Lean library (`Probe.*`) for the evaluator refinement proof over the whole-crate
-Aeneas extraction of `leap-kernel` (`Kernel.nbe.*` and `Kernel.check.*`). It is not imported
-from `LeapRefinement.lean` and keeps the generated kernel image out of git.
+Standalone Lean library (`Probe.*`) of exploratory lemmas and tactics over the extracted evaluator (`Kernel.nbe.*`). The release build does not import it.
 
 ## Modules
 
@@ -12,25 +10,10 @@ from `LeapRefinement.lean` and keeps the generated kernel image out of git.
 - `Probe.Tactics`: CCPO admissibility automation (`admissible_spec`, `admissible_struct`) and
   monadic stepping tactics (`mstep`, `mstep_ok`, `mstep_skip`, `mstep_contra`, `err_done`,
   `engine_ext_refl`).
-- `Probe.Decode`: logical world `EvalWorld`, monotone world extension `WorldCompat`,
-  predecessor-scoped `EnvDeclSound`, `NoFutureRefs`, exact `MetaWF`, all-four-shape `EnvDenotes`
-  with concrete examples, `EnvIndexInv`, `RepR`, `StoreExtends`, `StoreCore` (`StoreCore.monoWorld`),
-  and the shared operation postconditions.
-- `Probe.Contracts`: `CachesInv`, `StoreInv`, `StoreInv.transport`, `EngineWF`, `EngineExtends`,
-  `TermsPrefixStable`, syntactic slice guards, the 53-component `StepOneContract` with automatic
-  admissibility `admissible_StepOneContract`, outside-mutual checker specifications, and the
-  `CheckDeclPost.toStepDeclReads` bridge to `StepDecl`.
-- `Probe.Assembly`: top-of-slice assembly assuming the contracts — `StepOneSteps`,
-  `eval_mutual_sound`, `SliceStore.transport`, concrete guard discharge for the five step-one
-  payloads, `stepOne_threeRow_assembly` (`P` → `idProp` → `D` on a threaded `Store` and `Terms`),
-  `goodTranscript_assembly`, and `badTranscript_assembly`.
+- `Probe.Unwind`: examples that exercise the `peel` tactic of `Layered.Check.Unwind` on extracted kernel loops.
 
 ## Building
 
-In a Lake workspace containing the normalized `Kernel` image under `generated/`,
-`models -> kernel/verification/refinement/models`, `src -> kernel/verification/refinement/src`,
-`metalean`, and `probe/` configured as a `[[lean_lib]]` named `Probe`:
-
 ```bash
-lake build Probe.Mutual Probe.Tactics Probe.Decode Probe.Contracts Probe.Assembly
+lake build Probe.Mutual Probe.Tactics Probe.Unwind
 ```
