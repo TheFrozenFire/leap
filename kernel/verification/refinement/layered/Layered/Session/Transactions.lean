@@ -44,7 +44,23 @@ theorem InputCore.envAgree {inp : parse.Input} {rows : U32 → Option env.Decl} 
     (hflat : ev'.names.base.flat.isNone = inp.env.names.base.flat.isNone ∧
       ev'.name_keys.base.flat.isNone = inp.env.name_keys.base.flat.isNone) :
     InputCore { inp with env := ev' } rows k := by
-  sorry
+  have keep : ∀ {β : Type} {o o' : Option β}, o'.isNone = o.isNone → o = none → o' = none := by
+    intro β o o' he ho
+    subst ho
+    simpa using he
+  obtain ⟨u1, u2, u3, u4, u5, u6, u7, u8, u9, u10, u11, u12, u13, u14⟩ := hc.unpacked
+  have hv : ViewsIdle { inp with env := ev' } k := hc.views.congr rfl rfl
+  have hkeys : NameKeysOK ev' := NameKeysOK.agree hc.keys hE hwN hwK
+  have hcellK : ∀ i, arenaCell ev'.name_keys i = arenaCell inp.env.name_keys i := fun i => by
+    rw [arenaCell_eq_vals hwK, arenaCell_eq_vals hc.keys.tables.2.1, hE.2.2.2.2.2.2.2]
+  exact ⟨hc.rows.agree hE hcc,
+    fun n d hd => hc.partialShape n d ((lookupDeclInMap_agree hE n).symm.trans hd),
+    hkeys, hc.store, hc.levels, hc.inst,
+    ⟨u1, u2, u3, u4, u5, u6, u7, u8, u9, keep hflat.1 u10, keep hflat.2 u11,
+      (by rw [hE.2.2.2.1]; exact u12), (by rw [hE.2.2.2.2.2.1]; exact u13), (by rw [hE.2.1]; exact u14)⟩,
+    hv,
+    hc.fingerprintsTo ⟨fun _ _ h => h, fun _ _ h => h, fun i x hx => (by rw [hcellK]; exact hx),
+      fun n d hd => ⟨d, (lookupDeclInMap_agree hE n).trans hd⟩⟩ rfl hv hc.store hc.levels hwK⟩
 
 /-! ### Freezing the term arenas -/
 
@@ -386,13 +402,12 @@ theorem InputCore.freeze (hArc : ArcGetMutLaw) {inp : parse.Input} {rows : U32 �
     simpa using he
   obtain ⟨u1, u2, u3, u4, u5, u6, u7, u8, u9, u10, u11, u12, u13, u14⟩ := hc.unpacked
   have hv : ViewsIdle { inp with t := t' } k := hc.views.congr rfl rfl
-  exact { rows := hc.rows, partialShape := hc.partialShape, keys := hc.keys, store := hok, levels := hlw,
-    inst := hinst,
-    unpacked := ⟨keep f1 u1, keep f2 u2, keep f3 u3, keep f4 u4, keep f5 u5, keep f6 u6, keep f7 u7, keep fL u8,
+  exact ⟨hc.rows, hc.partialShape, hc.keys, hok, hlw, hinst,
+    ⟨keep f1 u1, keep f2 u2, keep f3 u3, keep f4 u4, keep f5 u5, keep f6 u6, keep f7 u7, keep fL u8,
       keep fM u9, u10, u11, u12, u13, u14⟩,
-    views := hv,
-    fingerprints := hc.fingerprintsTo ⟨fun i x hx => by rw [hcellN]; exact hx, fun i x hx => by rw [hcellL]; exact hx,
-      fun _ _ h => h, fun _ d h => ⟨d, h⟩⟩ rfl hv hok hlw hc.keys.tables.2.1 }
+    hv,
+    hc.fingerprintsTo ⟨fun i x hx => (by rw [hcellN]; exact hx), fun i x hx => (by rw [hcellL]; exact hx),
+      fun _ _ h => h, fun _ d h => ⟨d, h⟩⟩ rfl hv hok hlw hc.keys.tables.2.1⟩
 
 /-! ### Journaling the module views -/
 
@@ -615,6 +630,7 @@ theorem InputCore.envCommit (hArc : ArcGetMutLaw) {inp : parse.Input} {rows : U3
     {snaps : List env.Environment} {e0 ev' : env.Environment} (hc : InputCore inp rows k)
     (hj : EnvJournaled inp.env (snaps ++ [e0])) (h : env.Environment.commit_transaction inp.env = Result.ok ev') :
     InputCore { inp with env := ev' } rows k := by
-  sorry
+  obtain ⟨-, hag, hn, hk, hcc⟩ := env_commit_journaled hArc hj h
+  exact hc.envAgree hag (.inr hcc) (hn ▸ hc.keys.tables.1) (hk ▸ hc.keys.tables.2.1) ⟨by rw [hn], by rw [hk]⟩
 
 end Layered.Session
