@@ -98,7 +98,7 @@ theorem worldIn_natOp_step {A : Bool} {en : nbe.Engine} {t' : term.Terms}
   cases A <;>
     (show (engineWorld { en with t := t', locals := lv, local_binders := lb }).natOp = (engineWorld en).natOp
      unfold engineWorld
-     simp only [hname])
+     rw [hname])
 
 /-- The engine's node and extra slices agree with every term store whose arenas extend its own. -/
 theorem NodeOverlayOK.extend {en : nbe.Engine} {t' : term.Terms} {lv : alloc.vec.Vec (U32 × Option U32)}

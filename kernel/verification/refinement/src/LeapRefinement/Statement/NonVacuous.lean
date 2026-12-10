@@ -124,9 +124,10 @@ theorem twoLaneSerial_nil {b : BuildIdentity} (hb : b.kernel = extractedImage) :
       bracketed := ⟨fun pre l h => absurd h (hnil pre l), fun pre l h => absurd h (hnil pre l)⟩ }
   refine ⟨σ, ⟨⟨⟨hb, rfl, fun k hk => absurd hk (Nat.not_lt_zero _)⟩,
       fun pre l h => absurd h (hnil pre l)⟩,
-      lane₀, lane₁, by decide, tls₀, tls₁, rfl, ?_, ?_, rfl, rfl,
+      lane₀, lane₁, fun h => by have := congrArg ResourceId.serial h; simp [lane₀, lane₁] at this,
+      tls₀, tls₁, rfl, ?_, ?_, rfl, rfl,
       fun _ h => (nomatch h), fun _ _ => rfl, fun _ => rfl, rfl, rfl, rfl⟩⟩
-  · have hne : lane₁.serial ≠ lane₀.serial := by decide
+  · have hne : lane₁.serial ≠ lane₀.serial := by simp [lane₀, lane₁]
     simp [σ, r, heap, Heap.read, Heap.setEntry_away _ _ _ _ _ _ (Or.inr hne), Heap.setEntry_here]
     rfl
   · simp [σ, r, heap, Heap.read, Heap.setEntry_here]
