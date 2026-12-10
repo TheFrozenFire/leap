@@ -669,7 +669,86 @@ theorem query_answer_phys_frame {rows : U32 → Option env.Decl} {ck ck' : check
     (hcall : parse.query.answer ck q n = .ok (r, ck')) :
     EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧
     (∀ res, r = .Ok (.Term res) → res.val < termLen ck'.en.t.scope) := by
-  sorry
+  have ofIndex {v : alloc.vec.Vec U32} {i : Usize} {x : U32}
+      (read : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) v i = .ok x) :
+      x ∈ v.val := List.mem_of_getElem? (vec_index_usize_val read)
+  cases q <;> simp only [parse.query.answer, lift, bind_ok] at hcall
+  case DefEq a b =>
+    peel hcall as ⟨opened, openRun⟩
+    obtain ⟨opened, ck1⟩ := opened
+    obtain ⟨hp1, pre1, bounds⟩ := query_open_phys_frame hp
+      (by
+        intro x mem
+        change x ∈ [a, b] at mem
+        rcases List.mem_cons.mp mem with rfl | mem
+        · exact hq.1
+        · cases List.mem_singleton.mp mem
+          exact hq.2) openRun
+    cases opened with
+    | Err _ =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      exact ⟨hp1, pre1, (fun _ eq => by cases eq)⟩
+    | Ok value =>
+      obtain ⟨locals, bodies⟩ := value
+      have bodiesIn := (bounds locals bodies rfl).2.2.2
+      peel hcall as ⟨a', readA⟩
+      peel hcall as ⟨b', readB⟩
+      peel hcall as ⟨answer, defeq⟩
+      obtain ⟨answer, ck2⟩ := answer
+      obtain ⟨hp2, pre2, _⟩ :=
+        checker_defeq_phys_frame hp1 (bodiesIn _ (ofIndex readA)) (bodiesIn _ (ofIndex readB)) defeq
+      cases answer <;>
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall) <;>
+        exact ⟨hp2, pre1.trans pre2, (fun _ eq => by cases eq)⟩
+  all_goals
+    peel hcall as ⟨opened, openRun⟩
+    obtain ⟨opened, ck1⟩ := opened
+    obtain ⟨hp1, pre1, bounds⟩ := query_open_phys_frame hp
+      (by
+        intro x mem
+        change x ∈ [_] at mem
+        cases List.mem_singleton.mp mem
+        exact hq) openRun
+    cases opened with
+    | Err _ =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      exact ⟨hp1, pre1, (fun _ eq => by cases eq)⟩
+    | Ok value =>
+      obtain ⟨locals, bodies⟩ := value
+      obtain ⟨_, _, localsIn, bodiesIn⟩ := bounds locals bodies rfl
+      peel hcall as ⟨body, readBody⟩
+      peel hcall as ⟨answer, answerRun⟩
+      obtain ⟨answer, ck2⟩ := answer
+      have bodyIn := bodiesIn _ (ofIndex readBody)
+      have framed := by
+        first
+        | exact checker_reduce_phys_frame hp1 bodyIn answerRun
+        | exact checker_infer_phys_frame hp1 bodyIn answerRun
+      obtain ⟨hp2, pre2, answerIn, _⟩ := framed
+      have pre12 := pre1.trans pre2
+      cases answer with
+      | Err _ =>
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+        exact ⟨hp2, pre12, (fun _ eq => by cases eq)⟩
+      | Ok v =>
+        peel hcall as ⟨levels, checkLevels⟩
+        cases levels with
+        | Err _ =>
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+          exact ⟨hp2, pre12, (fun _ eq => by cases eq)⟩
+        | Ok _ =>
+          peel hcall as ⟨empty, isEmpty⟩
+          split at hcall
+          · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+            exact ⟨hp2, pre12, (fun _ eq => by cases eq; exact answerIn _ rfl)⟩
+          · peel hcall as ⟨out, bind⟩
+            obtain ⟨result, ck3⟩ := out
+            obtain ⟨hp3, pre3, inRange⟩ := checker_bind_phys_frame (vars := alloc.vec.Vec.deref locals) hp2
+              (fun u mem => lt_of_lt_of_le (localsIn u (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using mem))
+                (termLen_le_of_prefix hp1.terms.terms.store.terms.store hp2.terms.terms.store.terms.store pre2))
+              (answerIn v rfl) bind
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+            exact ⟨hp3, pre12.trans pre3, (fun _ eq => by cases eq; exact inRange)⟩
 
 /-- Per-arm soundness of `parse.query.answer` on `.Whnf e`: `open` + `Checker.reduce` + `bind`
 establishes `Model.Answers k.entries (.whnf ps eTm n) (.term ansTm)`. Proof route: `Check.whnf_under_sound`
