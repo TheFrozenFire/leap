@@ -914,7 +914,11 @@ private theorem caches_checkpoint_fields {s s' : parse.Input} {g : RepGhost} {ow
     fun i slot h => by rw [hlenN]; exact hnm.valNames i slot h⟩⟩
 
 /-- A store invariant over the static world of one terms and environment carries to the static world of
-terms with the same cells and an agreeing environment whose cache is empty or the same. -/
+terms with the same cells and an agreeing environment whose cache is empty or the same.
+
+Route: `staticWorld_agree` (same premises) rewrites the world; `StoreInv.transport` with the same store (`s' = st`,
+every store premise from `h` itself, `hcl'` from `h.clearable`) moves the reader environment from `ev` to `ev'` across
+`hE`. -/
 theorem storeInv_staticWorld_agree {t t' : term.Terms} {ev ev' : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl} {G : Layered.Nbe.Physical.Ghost}
     {st : nbe.Store}
@@ -1275,6 +1279,12 @@ private theorem views_commit_fields {v mv : parse.views.ModuleViews} {mark : par
   cases Result.ok_injective h
   exact ⟨rfl, hcur.symm, rfl⟩
 
+/-- An idle reader map holds only its initial handles, so it satisfies any predicate they do. Route: `IndexIdle` gives
+`dense = init.drop identity` and an empty sparse map; `List.mem_of_mem_drop`. -/
+theorem indexMapOK_of_idle {P : U32 → Prop} {m : parse.IndexMap} {init : List U32} {k : Nat}
+    (hi : IndexIdle m init k) (hP : ∀ v ∈ init, P v) : IndexMapOK P m := by
+  sorry
+
 /-- `IndexMap::commit` only closes a journal frame. -/
 private theorem indexMap_commit_ok {P : U32 → Prop} {m m' : parse.IndexMap}
     (h : parse.IndexMap.commit m = Result.ok m') (hm : IndexMapOK P m) : IndexMapOK P m' := by
@@ -1390,53 +1400,17 @@ theorem rep_caches_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {re
       fun n d h => ⟨d, by rw [lookupDeclInMap_agree hag]; exact h⟩⟩ rfl hv' hp.core.terms.store
       hp.core.terms.levels hwK
 
-/-- `rollback` to the innermost mark `m` gives `m.inpC`'s physical half over `m`'s rows, and the
-restored input reads `m.inpC`'s cells both ways. -/
-theorem rep_phys_rollback {s s' : parse.Input} {k : Model.K} {m : SavedMark}
-    {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
-    (hp : RepPhysFailed s rows)
-    (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
-    (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
-    RepPhys s' m.rowsC ∧ ArenasExtend m.inpC s' ∧ ArenasExtend s' m.inpC := by
-  sorry
-
-/-- `rollback` to the innermost mark `m` restores the caches from `m`'s: the rewound terms read
-`m.inpC`'s cells, the environment agrees with `m.inpC`'s, the dependency marks are `m.inpC`'s, the
-queue and pooled stores are cleared, and `refresh_context` rebuilds the context. -/
-theorem rep_caches_rollback {s s' : parse.Input} {k : Model.K} {m : SavedMark}
-    {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
-    (hp : RepPhysFailed s rows)
-    (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
-    (hc : RepCachesFailed s)
-    (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
-    RepCaches s' ⟨m.rowsC, rest⟩ := by
-  sorry
-
-/-- `rollback` to the innermost mark `m` gives `m.inpC`'s rows over the entries before its cut. -/
-theorem repRows_rollback {s s' : parse.Input} {k : Model.K} {m : SavedMark}
-    {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
-    (hp : RepPhysFailed s rows)
-    (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
-    (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
-    RepRows s' ⟨k.entries.take cut, krest, false⟩ ⟨m.rowsC, rest⟩ := by
-  sorry
-
-/-- `rollback` to the innermost mark `m` pops it: the outer marks stay well-formed over the
-restored input, and its journal, index maps and views have one frame fewer. -/
-theorem repMarks_rollback {s s' : parse.Input} {k : Model.K} {m : SavedMark}
-    {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
-    (hp : RepPhysFailed s rows)
-    (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
-    (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
-    RepMarks s' ⟨k.entries.take cut, krest, false⟩ ⟨m.rowsC, rest⟩ ctr := by
-  sorry
-
 /-! ### `checkpoint`, `commit_checkpoint`, and `rollback` frames -/
 
 /-- `checkpoint_after_flush` on a flushed unpoisoned input (`s.jobs.val = []`) with a checkpoint
 identity above `ctr` pushes a `SavedMark` and restores `Rep` with `cp.owner` as the new counter
 (`k.entries` unchanged, `k.marks` extended by `k.entries.length`). `parse.transaction.Input.checkpoint`
-is `flush` followed by this step (`Flush.checkpoint_sim`). -/
+is `flush` followed by this step (`Flush.checkpoint_sim`).
+
+Route: `Rep`'s parts are `rep_phys_checkpoint`, `repRows_checkpoint`, `repMarks_checkpoint` and
+`rep_caches_checkpoint` (with `hrep`'s views idle); `RepJobs`: `RepJobsModel.all_checked_of_empty` on the incoming model
+with `hquiesc`, then `RepJobsModel.of_all_checked` on the output's empty jobs and unchanged entries; the
+`transaction_failed` and `failed` flags are unchanged; the two `ArenasExtend` come from `rep_phys_checkpoint`. -/
 theorem rep_checkpoint_ok {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {owner : Option U64} {cp : parse.transaction.Checkpoint} {tid : TokenId}
     (hrep : Rep s k g ctr) (hquiesc : s.jobs.val = [])
@@ -1451,7 +1425,11 @@ theorem rep_checkpoint_ok {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr
 
 /-- `commit_checkpoint` on an owned innermost checkpoint `m` (after flush succeeds) pops `m` from
 `g.marks`, closes one journal frame on `env`, `names`, `levels`, `exprs`, and `views`, preserves
-`DepUndoAt` for all remaining outer marks, and restores `Rep`. -/
+`DepUndoAt` for all remaining outer marks, and restores `Rep`.
+
+Route: `Rep`'s parts are `rep_phys_commit`, `repRows_commit`, `repMarks_commit` and `rep_caches_commit`; `RepJobs`:
+`RepJobsModel.all_checked_of_empty` on the incoming model with `hquiesc`, then `RepJobsModel.of_all_checked` on the
+output's empty jobs and unchanged entries; the flags are unchanged; `ArenasExtend` from `rep_phys_commit`. -/
 theorem rep_commit_checkpoint_ok {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr : Nat}
     {cut : Nat} {krest : List Nat}
@@ -1509,6 +1487,18 @@ theorem rollback_env_restores_rows {s : parse.Input} {e' : env.Environment}
     rw [← arenaVals_length hwN, ← arenaVals_length hT.1, hA.2.2.2.2.2.2.1]
   exact ⟨hmk.phys.core.envRows.agree hA (Or.inl hcc), Layered.Session.NameKeysOK.agree hmk.phys.core.keys hA hwN hwK,
     hlen ▸ hmk.phys.core.envNames, hA.2.2.2.2.2.2.1, hA.2.2.2.2.2.2.2⟩
+
+/-- After `rollback_transaction` to the innermost mark `m`, the environment agrees with `m.inpC`'s, has no checking
+cache, and keeps well-formed name and name-key arenas. Route: the steps of `rollback_env_restores_rows` before its last
+line (`env_rollback_journaled` with `hm.journaled`, then `hag'.trans hag.symm`). -/
+theorem rollback_env_agrees {s : parse.Input} {e' : env.Environment}
+    {m : SavedMark} {rest : List SavedMark} {rows : U32 → Option env.Decl}
+    {k : Model.K} {ctr cut : Nat} {krest : List Nat}
+    (hp : RepPhysFailed s rows)
+    (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
+    (hcall : env.Environment.rollback_transaction s.env m.cp.names = .ok e') :
+    EnvAgrees e' m.inpC.env ∧ e'.checking_cache = none ∧ ArenaWF e'.names ∧ ArenaWF e'.name_keys := by
+  sorry
 
 private theorem vec_drain_from_spec {v v' : alloc.vec.Vec Usize} {n : Usize}
     {iter : alloc.vec.drain.Drain Usize alloc.alloc.Global}
@@ -1700,11 +1690,239 @@ theorem rollback_views_idle {s : parse.Input} {t' : term.Terms} {e' : env.Enviro
     ViewsIdle { s with views := mv' } n :=
   Layered.Session.ViewsIdle.rollback hv hcur hcall
 
+/-- What a returning `rollback` on an owned checkpoint leaves: the terms rewound from the frozen terms, the
+environment rolled back, the dependency memo restored by draining the undo log, the queue and pooled stores
+cleared, the reader maps and views rolled back, the counters and flags of the checkpoint, and the context rebuilt by a
+forced refresh before the final transaction fields.
+
+Route: unfold `parse.transaction.Input.rollback` and peel the binds with `bind_eq_ok`. `clear_checking_stores` and
+`forget_fingerprints` keep `t`, `env`, `dependencies` and `dependency_undo` (unfold them as in
+`rep_caches_clear_checking_stores` and `rep_caches_forget_fingerprints`), and `refresh_context_progress` says the
+final input is the record before it with a new context and generation counter. -/
+theorem rollback_fields {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
+    (hcall : parse.transaction.Input.rollback s cp = .ok (.Ok (), s')) :
+    (∃ t, term.Terms.freeze s.t = .ok t ∧ term.Terms.rewind t cp.terms = .ok s'.t) ∧
+    env.Environment.rollback_transaction s.env cp.names = .ok s'.env ∧
+    (∃ iter nm, alloc.vec.Vec.drain alloc.alloc.Global
+        (core.ops.range.RangeFrom.Insts.CoreOpsRangeRangeBounds Usize) s.dependency_undo
+        { start := cp.dependency_undo } = .ok (iter, s'.dependency_undo) ∧
+      parse.transaction.Input.rollback_loop iter s.dependencies cp = .ok nm ∧
+      node_memo.NodeMemo.truncate core.marker.CopyBool Bool.Insts.CoreDefaultDefault nm cp.dependencies =
+        .ok s'.dependencies) ∧
+    s'.jobs.val = [] ∧ s'.stores.val = [] ∧ s'.transaction = cp.parent ∧ s'.transaction_failed = false ∧
+    s'.clique = none ∧ s'.recording_deps = false ∧ s'.string_package = cp.string_package ∧ s'.count = cp.count ∧
+    s'.base_verdicts = s.base_verdicts ∧ s'.root = s.root ∧ s'.threads = s.threads ∧
+    parse.IndexMap.rollback s.names = .ok s'.names ∧ parse.IndexMap.rollback s.levels = .ok s'.levels ∧
+    parse.IndexMap.rollback s.exprs = .ok s'.exprs ∧
+    parse.views.ModuleViews.rollback s.views s'.t s'.env cp.views = .ok s'.views ∧
+    (∃ hm, std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default U32 Bool
+        rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault = .ok hm ∧ s'.package_verdicts = (nbe.Known.NONE, hm)) ∧
+    (∃ f, declaration.identical.Fingerprints.Insts.CoreDefaultDefault.default = .ok f ∧ s'.fingerprints = f) ∧
+    (∃ pre post, parse.views.Input.refresh_context pre true = .ok post ∧ pre.env = s'.env ∧
+      s' = { post with transaction := cp.parent, transaction_failed := false, clique := none }) := by
+  sorry
+
+/-- A prefix of `b`'s arenas is a prefix of any store with `b`'s arena values. Each field rewrites with `he`'s or
+`hl`'s equation. -/
+theorem TermsPrefix.of_arenasEq {a b c : term.Terms} (h : TermsPrefix a b) (he : TermArenasEq c.scope b.scope)
+    (hl : arenaVals c.u.levels = arenaVals b.u.levels) : TermsPrefix a c := by
+  sorry
+
+/-- After `rollback` to the innermost mark `m`, the terms are `m.inpC`'s: well formed, naming only `m.inpC`'s
+names, with `m.inpC`'s arena values.
+
+Route: `rollback_fields` gives `freeze s.t = ok t` and `rewind t m.cp.terms = ok s'.t`.
+`terms_freeze_phys_frame hp.terms hp.termNames` gives `t`'s frame. Then `terms_rewind_phys_frame` with `t₀ := m.inpC.t`:
+`MarkOK` from `hm.mark 0 m rfl` gives `.phys.core.terms`, `.phys.core.termNames` and `.terms`; `hpre` is
+`TermsPrefix.of_arenasEq` on the last pair of `hm.chain`; `hbl` is `0 ≤ _`, from `hp.freshBase.2` and the base length
+`terms_freeze_backing` keeps. -/
+theorem rollback_terms_frame {s s' : parse.Input} {k : Model.K} {m : SavedMark}
+    {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
+    (hp : RepPhysFailed s rows)
+    (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
+    (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
+    TermsPhysOK s'.t ∧ TermNamesIn s'.t m.inpC.env.names ∧ TermArenasEq s'.t.scope m.inpC.t.scope ∧
+      arenaVals s'.t.u.levels = arenaVals m.inpC.t.u.levels := by
+  sorry
+
+/-- `rollback` keeps an unpacked, unleased input with a fresh term base and no compact name intern.
+
+Route: `rollback_fields`; `terms_freeze_backing` and `terms_rewind_backing` carry the term store's flat parts, leases,
+packed hints and base length from `s.t` to `s'.t`; `env_rollback_backing` carries the environment's. The other
+fields of `InputUnpacked` and `Unleased` are fields `rollback` does not write. -/
+theorem rollback_backing {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
+    (hu : InputUnpacked s) (hl : Unleased s)
+    (hf : s.t.scope.hints.packed = none ∧ s.t.scope.base_len = 0#usize)
+    (hc : s.env.compact_name_intern = none)
+    (hcall : parse.transaction.Input.rollback s cp = .ok (.Ok (), s')) :
+    InputUnpacked s' ∧ Unleased s' ∧ (s'.t.scope.hints.packed = none ∧ s'.t.scope.base_len = 0#usize) ∧
+      s'.env.compact_name_intern = none := by
+  sorry
+
+/-- `rollback` keeps the dependency memo's cells at and beyond its length clear.
+
+Route: `rollback_fields`; `rollback_loop_flags` keeps the length and only clears flags; `memo_truncate_flag` and
+`memo_truncate_len` for the truncation: at or above the length it is the identity, below it the cells from the new
+length on are clear. -/
+theorem rollback_depsTail {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
+    (htail : MemoTailClear s.dependencies)
+    (hcall : parse.transaction.Input.rollback s cp = .ok (.Ok (), s')) :
+    MemoTailClear s'.dependencies := by
+  sorry
+
+/-- After `rollback` to the innermost mark `m`, the environment keeps `m.inpC`'s partial shape and is live-checkable
+over `m`'s rows.
+
+Route: `MarkOK` (`hm.mark 0 m rfl`) gives `phys.partialShape` and `live` for `m.inpC`. `rollback_fields` gives
+`rollback_transaction s.env m.cp.names = ok s'.env`, and `rollback_env_agrees` the `EnvAgrees`, empty checking cache and
+`ArenaWF` premises of `EnvOK.agree`; `rollback_terms_frame` gives the equal term cells and level lengths. `PartialShape`
+moves by rewriting with `lookupDeclInMap_agree`. -/
+theorem rollback_env_live {s s' : parse.Input} {k : Model.K} {m : SavedMark}
+    {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
+    (hp : RepPhysFailed s rows)
+    (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
+    (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
+    PartialShape s'.env ∧ EnvOK s'.t s'.env synthetic.Context.LIVE m.rowsC := by
+  sorry
+
+/-- After `rollback`, the cached context is the one the forced refresh built. Route: `rollback_fields` gives the
+refresh and the final record; `refresh_context_forced_cached` gives `CachedContextOK post`, and the final record changes
+only fields `CachedContextOK` does not read. -/
+theorem rollback_cached {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
+    (hcall : parse.transaction.Input.rollback s cp = .ok (.Ok (), s')) :
+    Layered.Check.CachedContextOK s' := by
+  sorry
+
+/-- After `rollback`, the package verdicts are the empty map, which every holder condition accepts. Route:
+`rollback_fields` gives `s'.package_verdicts = (Known.NONE, hm)` with `hm` the default map; unfold the default as in
+`rep_caches_clear_checking_stores`: it has no entries, so `VerdictsOK` holds vacuously. -/
+theorem rollback_packageHolder {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
+    (hcall : parse.transaction.Input.rollback s cp = .ok (.Ok (), s')) :
+    HolderOK s'.t s'.env s'.package_verdicts.1 s'.package_verdicts.2 := by
+  sorry
+
+/-- After `rollback` to the innermost mark `m`, the base verdicts hold over the restored terms and environment. Route:
+`MarkOK` (`hm.mark 0 m rfl`) gives `baseHolder` for `m.inpC`; `hm.constant` and `rollback_fields` give
+`s'.base_verdicts = m.inpC.base_verdicts`; `Layered.Session.HolderOK.agree` moves it, with `TermArenasEq.extends` on
+`rollback_terms_frame`'s `TermArenasEq` (and the equal level values), `rollback_env_agrees`, and the `ArenaWF` of
+`MarkOK`'s `keys.tables`. -/
+theorem rollback_baseHolder {s s' : parse.Input} {k : Model.K} {m : SavedMark}
+    {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
+    (hp : RepPhysFailed s rows)
+    (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
+    (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
+    HolderOK s'.t s'.env s'.base_verdicts.1 s'.base_verdicts.2 := by
+  sorry
+
+/-- After `rollback` to the innermost mark `m`, the ingest tables, dependency closure and clique are those of an entry
+point. Route: `clique = none` and `recording_deps = false` from `rollback_fields`. `IngestTablesOK`: `indexIdle_rollback`
+on each of `hm.readers` (with `rollback_fields`' `IndexMap.rollback` equations) gives idle maps over `[0]`, `[0]` and
+`[]`, and `indexMapOK_of_idle` needs the name root `0` (`NameOK s'.env 0`, from the `NameKeysOK` of
+`rollback_env_restores_rows`) and level `0` (`(rollback_terms_frame hp hm hcall).1.levels.zeroAt0`); `exprs` is
+vacuous. `DepClosed` from `MarkOK`'s `entry` with `rollback_deps_restores_undo` (the dependency marks are `m.inpC`'s),
+the equal term cells, idle views (`rollback_views_idle`) and `rollback_env_agrees`. -/
+theorem rollback_entry {s s' : parse.Input} {k : Model.K} {m : SavedMark}
+    {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
+    (hp : RepPhysFailed s rows)
+    (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
+    (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
+    EntryPhys s' := by
+  sorry
+
+/-- After `rollback` to the innermost mark `m`, string literals are admitted as at `m`. Route: `MarkOK`'s `literals`
+for `m.inpC`; `rollback_fields` gives `s'.string_package = m.cp.string_package` (`MarkOK.stringFlag`); `Spelled`
+moves with `rollback_env_agrees` (`nameGet_agree`, `lookupDeclInMap_agree`, the equal name keys); `DepMarked` and
+`LiteralAt` read `m.inpC`'s dependency marks and term cells (`rollback_deps_restores_undo`, `rollback_terms_frame`). -/
+theorem rollback_literals {s s' : parse.Input} {k : Model.K} {m : SavedMark}
+    {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
+    (hp : RepPhysFailed s rows)
+    (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
+    (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
+    Layered.Session.LiteralAdmission s' := by
+  sorry
+
+/-- After `rollback`, no dependency recording is on and the environment records no write. Route:
+`rollback_fields` gives `recording_deps = false`; `rollback_transaction` does not set `written` (unfold it), so
+`s'.env.written = s.env.written = none` by `hc.constant.2`. -/
+theorem rollback_constant {s s' : parse.Input} {cp : parse.transaction.Checkpoint} (hc : RepCachesFailed s)
+    (hcall : parse.transaction.Input.rollback s cp = .ok (.Ok (), s')) :
+    s'.recording_deps = false ∧ s'.env.written = none := by
+  sorry
+
+/-- `rollback` to the innermost mark `m` gives `m.inpC`'s physical half over `m`'s rows, and the
+restored input reads `m.inpC`'s cells both ways.
+
+Route: the `RepPhysFailed` fields come from `rollback_env_restores_rows` (rows, keys, environment names),
+`rollback_terms_frame` (terms, with `termNamesIn_mono_names` for `s'.env`'s names), `envHandlesIn_mono_terms` from
+`MarkOK`'s `envHandles`, `MarkOK`'s `quotValid`, `rollback_backing` and `rollback_depsTail`; `partialShape` and `live`
+are `rollback_env_live`. The two `ArenasExtend` follow from the equal arena values (`arenasExtend_of_prefix_wf`). -/
+theorem rep_phys_rollback {s s' : parse.Input} {k : Model.K} {m : SavedMark}
+    {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
+    (hp : RepPhysFailed s rows)
+    (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
+    (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
+    RepPhys s' m.rowsC ∧ ArenasExtend m.inpC s' ∧ ArenasExtend s' m.inpC := by
+  sorry
+
+/-- `rollback` to the innermost mark `m` restores the caches from `m`'s: the rewound terms read
+`m.inpC`'s cells, the environment agrees with `m.inpC`'s, the dependency marks are `m.inpC`'s, the
+queue and pooled stores are cleared, and `refresh_context` rebuilds the context.
+
+Route: `RepCaches`' fields are `rollback_cached`, `rollback_packageHolder`, `rollback_baseHolder`; `pool` and
+`poolPhys` hold vacuously (`s'.stores.val = []` from `rollback_fields`); `rollback_entry`, `rollback_literals`;
+`fingerprints` is `FingerprintsValidFor.empty` on `rollback_fields`' default fingerprints; `rollback_constant`. -/
+theorem rep_caches_rollback {s s' : parse.Input} {k : Model.K} {m : SavedMark}
+    {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
+    (hp : RepPhysFailed s rows)
+    (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
+    (hc : RepCachesFailed s)
+    (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
+    RepCaches s' ⟨m.rowsC, rest⟩ := by
+  sorry
+
+/-- `rollback` to the innermost mark `m` gives `m.inpC`'s rows over the entries before its cut.
+
+Route: `RepMarksModel.rollback_rows rfl rfl hm.model`, with `ArenasExtend m.inpC s'` from `rep_phys_rollback` and
+`EnvRows s'.env m.rowsC` from `rollback_env_restores_rows` on `rollback_fields`' environment equation. -/
+theorem repRows_rollback {s s' : parse.Input} {k : Model.K} {m : SavedMark}
+    {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
+    (hp : RepPhysFailed s rows)
+    (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
+    (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
+    RepRows s' ⟨k.entries.take cut, krest, false⟩ ⟨m.rowsC, rest⟩ := by
+  sorry
+
+/-- `rollback` to the innermost mark `m` pops it: the outer marks stay well-formed over the
+restored input, and its journal, index maps and views have one frame fewer.
+
+Route: field by field, as `repMarks_commit` with the rollback steps of `rollback_fields`:
+- `mark`, `parents`, `owners`, `constant`: the tail of `hm`'s (`hm.mark (i + 1)`, `hm.parents (i + 1)`,
+  `List.nodup_cons`); `constant` also uses `rollback_fields`' `base_verdicts`, `root` and `threads`;
+- `views`: `rollback_views_idle` with `hm.views` and `hm.savedIdle`;
+- `readers`: `indexIdle_rollback` on each of `hm.readers`;
+- `transaction`: `rollback_fields` gives `s'.transaction = m.cp.parent`, which is `hm.parents 0 m rfl`;
+- `journaled`, `nameChain`: `env_rollback_journaled` drops `m.e0`; `chain`: drop `m.inpC.t`, then the last element is
+  `s'.t`, whose arena values are `m.inpC.t`'s (`rollback_terms_frame`);
+- `depUndo`, `outermost`, `depUndoDesc`, `outermostUndo`: `rollback_deps_restores_undo` and the tail of `hm`'s;
+- `model`: `RepMarksModel.rollback_marks rfl rfl hm.model`. -/
+theorem repMarks_rollback {s s' : parse.Input} {k : Model.K} {m : SavedMark}
+    {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
+    (hp : RepPhysFailed s rows)
+    (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
+    (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
+    RepMarks s' ⟨k.entries.take cut, krest, false⟩ ⟨m.rowsC, rest⟩ ctr := by
+  sorry
+
 /-- `rollback` on an owned innermost checkpoint `m` (from either `Rep` or `RepFailed`) composes
 `owns_checkpoint_iff`, `rep_caches_clear_checking_stores`, `terms_freeze_phys_frame`,
 `terms_rewind_phys_frame`, `rep_caches_forget_fingerprints`, `rollback_env_restores_rows`,
 `indexIdle_rollback`, `rollback_deps_restores_undo`, and `rollback_views_idle` to restore full
-unpoisoned `Rep` at `k.entries.take cut` with exact `arenaVals` of `m.inpC`. -/
+unpoisoned `Rep` at `k.entries.take cut` with exact `arenaVals` of `m.inpC`.
+
+Route: `Rep`'s parts are `rep_phys_rollback`, `repRows_rollback`, `repMarks_rollback` and `rep_caches_rollback`;
+`RepJobs` from `RepMarksModel.rollback_jobs rfl rfl hm.model` with `rollback_fields`' empty jobs;
+`transaction_failed = false` from `rollback_fields`, and the model's `failed` is `false` by construction; the two
+`ArenasExtend` from `rep_phys_rollback`. -/
 theorem rep_rollback_owned {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr : Nat}
     {cut : Nat} {krest : List Nat}
