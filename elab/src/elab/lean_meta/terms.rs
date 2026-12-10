@@ -1153,7 +1153,8 @@ pub(super) fn eq_native_lean<'b, C: Core>(rt: &mut Rt<H<C>>, ea: crate::expr::Ex
                 if !ok { return Ok(false); }
             }
             (NE::MData(kv, body), ExprView::Mdata(v)) => {
-                let lean_kv = super::handles::kv_of(&mut rt.host, v.data(rt)?.erase())?;
+                let data = v.data(rt)?;
+                let lean_kv = super::handles::kv_of(&mut rt.host, data.erase())?;
                 if !rt.elab().m.st_ref().mdata_eqv(kv, lean_kv) {
                     return Ok(false);
                 }
