@@ -1,6 +1,7 @@
 import Layered.Stateful.Query
 import Layered.Check.AddTypedFlat
 import Layered.Check.IntoDecl
+import Layered.Stateful.RepStep
 import Layered.Check.QuotientDeclareSound
 
 /-!
@@ -375,7 +376,8 @@ theorem check_universe_scope_rep_frame {s s' : parse.Input} {k : Model.K} {g : R
     (hrep : Rep s k g ctr)
     (hcall : parse.Input.check_universe_scope s root params nm = .ok (r, s')) :
     s'.t = s.t ∧ s'.env = s.env ∧ Rep s' k g ctr := by
-  sorry
+  have hs := check_universe_scope_repStep hrep.2.2.1.core.keys.tables hcall
+  exact ⟨hs.fields.t, hs.fields.env, hrep.of_repStep hs⟩
 
 /-- Deferred installation (`parse.Input.install`) for a safe constant (`Axiom false`,
 `Definition .safe`, `Theorem`, `Opaque false`), chaining `reject_copy_name`, `has_root "_nested"`,
@@ -461,7 +463,26 @@ theorem finish_package_frame {s₀ s s' : parse.Input} {k : Model.K} {g : RepGho
     (∀ rows, RepPhysFailed s rows → RepPhysFailed s' rows) ∧
     (IndFailCore s₀ k g ctr s → IndFailCore s₀ k g ctr s') ∧
     (Rep s k g ctr → Rep s' k g ctr) := by
-  sorry
+  unfold parse.Input.finish_package at hcall
+  cases res with
+  | Err e =>
+    cases Result.ok_injective hcall
+    exact ⟨rfl, (fun h => by cases h), (fun err he => by cases he; rfl), rfl, rfl, rfl,
+      (fun rows hp => hp), (fun h => h), (fun h => h)⟩
+  | Ok u =>
+    cases u
+    obtain ⟨i, hi, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    cases Result.ok_injective hi
+    cases Result.ok_injective hcall
+    have hs : RepStep s { s with count := Std.Usize.wrapping_add s.count 1#usize } :=
+      RepStep.of_count _
+    refine ⟨rfl, (fun _ => rfl), (fun err he => by cases he), rfl, rfl, rfl,
+      (fun rows hp => hp.of_repFields hs.fields), ?_, (fun h => h.of_repStep hs)⟩
+    rintro ⟨htf, hext, rows', hpf, hrf, hm, hcf⟩
+    exact ⟨hs.fields.transaction_failed.trans htf,
+      hext.trans (ArenasExtend.of_repFields hs.fields), rows',
+      hpf.of_repFields hs.fields, hrf.of_repFields hs.fields, hm.of_repFields hs.fields,
+      hcf.of_repFields hs.fields⟩
 
 /-! ### Quotient declarations (`quotient.rs`) -/
 
