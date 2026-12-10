@@ -462,7 +462,28 @@ theorem localDeclaration_import_exprs_ok {names : verified_arena.Arena (alloc.sy
     {ld ld' : error.LocalDeclaration} {i i' : error.Importer}
     (h : error.LocalDeclaration.import_exprs ld i = .ok (ld', i')) (hi : ImporterOK names src t₀ i) :
     ImporterOK names src t₀ i' := by
-  sorry
+  unfold error.LocalDeclaration.import_exprs at h
+  peel h as ⟨tyOut, hty⟩
+  obtain ⟨ty, imp1⟩ := tyOut
+  have hi1 : ImporterOK names src t₀ imp1 := importer_expr_ok hst hsn hty hi
+  peel h as ⟨z1, hz1⟩
+  · peel h as ⟨z2, hz2⟩
+    · cases Result.ok_injective h
+      exact hi1
+    · peel h as ⟨bOut, hb⟩
+      obtain ⟨bi, imp3⟩ := bOut
+      cases Result.ok_injective h
+      exact importer_expr_ok hst hsn hb hi1
+  · peel h as ⟨vOut, hv⟩
+    obtain ⟨vi, imp2⟩ := vOut
+    have hi2 : ImporterOK names src t₀ imp2 := importer_expr_ok hst hsn hv hi1
+    peel h as ⟨z3, hz3⟩
+    · cases Result.ok_injective h
+      exact hi2
+    · peel h as ⟨bOut, hb⟩
+      obtain ⟨bi, imp3⟩ := bOut
+      cases Result.ok_injective h
+      exact importer_expr_ok hst hsn hb hi2
 
 /-- `LocalContext::import_exprs` keeps `ImporterOK`. Route: unfold; `partial_induct` on
 `import_exprs_loop0` and `import_exprs_loop1` with `localDeclaration_import_exprs_ok`. -/
