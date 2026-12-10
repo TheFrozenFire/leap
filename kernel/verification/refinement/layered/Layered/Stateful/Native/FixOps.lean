@@ -308,7 +308,8 @@ theorem verifier_unfolds_to_fix_sound {v w : native.Verifier} {G : Ghost} {Δ : 
     (hheadOp : DenotesHead L op 0 hOp)
     (hgAv : ∀ i, Avoids (natFreeWorld v.en.t v.en.env v.en.known) gv i)
     (hgNF : ¬ HasFree (natFreeWorld v.en.t v.en.env v.en.known) gv)
-    (hgFoot : CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K₀ gv)
+    (hgFoot : ∀ c, CTermNames (natFreeWorld v.en.t v.en.env v.en.known).node gv c →
+      CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K₀ c)
     (hbody : VRead L v g K₀ List.nil .nil body bodyE)
     (hcall : native.Verifier.unfolds_to_fix v x f op gv body = Result.ok (some (), w)) :
     ∃ (G' : Ghost) (gE : Expr L.ζ 0 0), VState G' Δ w ∧ VExt v w ∧ UnfoldSchC P Fh Xh hOp gE bodyE := by
@@ -330,7 +331,8 @@ theorem fix_functional_closed_read {v : native.Verifier} {G : Ghost} {Δ : Layer
     (hcall : native.fix_functional v.en.t v.en.env unary false = Result.ok (some (none, gv))) :
     (∀ i, Avoids (natFreeWorld v.en.t v.en.env v.en.known) gv i) ∧
     ¬ HasFree (natFreeWorld v.en.t v.en.env v.en.known) gv ∧
-    CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K₀ gv := by
+    (∀ c, CTermNames (natFreeWorld v.en.t v.en.env v.en.known).node gv c →
+      CFootprint (natFreeWorld v.en.t v.en.env v.en.known) g K₀ c) := by
   sorry
 
 /-- Packed-store reading of `native.fix_functional` when `over_function = true` (`bitwise`)
@@ -350,7 +352,8 @@ theorem fix_functional_wrapped_read {v : native.Verifier} {G : Ghost} {Δ : Laye
     VState G Δ w ∧ VExt v w ∧
     (∀ i, Avoids (natFreeWorld w.en.t w.en.env w.en.known) wrapped i) ∧
     ¬ HasFree (natFreeWorld w.en.t w.en.env w.en.known) wrapped ∧
-    CFootprint (natFreeWorld w.en.t w.en.env w.en.known) g K₀ wrapped := by
+    (∀ c, CTermNames (natFreeWorld w.en.t w.en.env w.en.known).node wrapped c →
+      CFootprint (natFreeWorld w.en.t w.en.env w.en.known) g K₀ c) := by
   sorry
 
 /-- Packed-store reading of `native.bitwise_function` (`bitwise`): given `DeclsMapAgree`, safety,

@@ -268,13 +268,14 @@ theorem cachedContextOK_congr : CacheCongr CachedContextOK := by
 theorem cacheTracked_congr : CacheCongr CacheTracked := by
   sorry
 
-/-- A step that changes only the terms, keeping them well formed, every cell and the unpacked level map. -/
+/-- A step that changes only the terms, keeping them well formed, every cell and every arena backing. -/
 theorem StepFrame.ofTerms {C : parse.Input → Prop} {U : U32 → Prop} (hC : CacheCongr C) {inp : parse.Input}
     {t' : term.Terms}
     (h : StoreOK inp.t.u.levels inp.t.scope → LevelArenaWF inp.t.u.levels → InstOK inp.t →
       inp.t.u.map.base.flat = none →
       StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
-        TermArenasExtend inp.t.scope t'.scope ∧ ArenaExtends inp.t.u.levels t'.u.levels ∧ t'.u.map.base.flat = none) :
+        TermArenasExtend inp.t.scope t'.scope ∧ ArenaExtends inp.t.u.levels t'.u.levels ∧
+        TermsBackingKept inp.t t') :
     StepFrame C C U { inp with t := t' } inp := by
   sorry
 
@@ -282,7 +283,8 @@ theorem TypedFrame.ofTerms {inp : parse.Input} {t' : term.Terms}
     (h : StoreOK inp.t.u.levels inp.t.scope → LevelArenaWF inp.t.u.levels → InstOK inp.t →
       inp.t.u.map.base.flat = none →
       StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
-        TermArenasExtend inp.t.scope t'.scope ∧ ArenaExtends inp.t.u.levels t'.u.levels ∧ t'.u.map.base.flat = none) :
+        TermArenasExtend inp.t.scope t'.scope ∧ ArenaExtends inp.t.u.levels t'.u.levels ∧
+        TermsBackingKept inp.t t') :
     TypedFrame { inp with t := t' } inp :=
   StepFrame.ofTerms cachedContextOK_congr h
 

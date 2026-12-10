@@ -42,16 +42,19 @@ theorem denotes_restrict {keys keys' : Nat → Option env.NameKey} {L : Nat} (ha
   | str hk hu _ ih => exact .str (hagree _ hl ▸ hk) hu (ih (by have := hs _ _ _ hk; omega))
   | num hk _ ih => exact .num (hagree _ hl ▸ hk) (ih (by have := hn _ _ _ hk; omega))
 
-/-- Interning a string component under a live parent keeps the name keys consistent. -/
+/-- Interning a string component under a live parent (with no compact interner) keeps the name keys consistent. -/
 theorem NameKeysOK.strName {ev ev' : env.Environment} {pre n : U32} {part : Str} (hk : NameKeysOK ev)
+    (hcomp : ev.compact_name_intern = none)
     (hpre : pre.val < arenaLen ev.name_keys) (hutf : ∃ str, strToUTF8? part = some str)
-    (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) : NameKeysOK ev' := by
+    (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) :
+    NameKeysOK ev' ∧ ev'.compact_name_intern = none := by
   sorry
 
-/-- Interning a numeric component under a live parent keeps the name keys consistent. -/
+/-- Interning a numeric component under a live parent (with no compact interner) keeps the name keys consistent. -/
 theorem NameKeysOK.numName {ev ev' : env.Environment} {pre n : U32} {num : num_bigint.biguint.BigUint}
-    (hk : NameKeysOK ev) (hpre : pre.val < arenaLen ev.name_keys)
-    (h : env.Environment.num_name ev pre num = Result.ok (n, ev')) : NameKeysOK ev' := by
+    (hk : NameKeysOK ev) (hcomp : ev.compact_name_intern = none) (hpre : pre.val < arenaLen ev.name_keys)
+    (h : env.Environment.num_name ev pre num = Result.ok (n, ev')) :
+    NameKeysOK ev' ∧ ev'.compact_name_intern = none := by
   sorry
 
 /-- Interning a string component under a live parent keeps the physical core. -/
