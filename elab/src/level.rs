@@ -740,12 +740,13 @@ impl LevelStore {
     }
     pub fn checkpoint(&mut self) {
         self.base = (self.nodes.len(), self.lists.len(), self.list_data.len());
+        self.local_has_closed = self.base.0 > 0 || self.base.1 > 1;
     }
     /// From now on, a level without metavariables and a list of lasting levels are made in the persistent segment, so
     /// that none has a copy of the declaration's: a declaration's term and a persisted one never name the same level
     /// by two ids.
     pub fn persist_closed(&mut self) {
-        if self.nodes.len() > self.base.0 || self.lists.len() > self.base.1 {
+        if self.nodes.len() > self.base.0 || self.lists.len() > self.base.1.max(1) {
             self.local_has_closed = true;
         }
         self.closed_persisted = true;
@@ -782,7 +783,7 @@ impl LevelStore {
             self.list_data.truncate(d);
             self.invalidate_list_front();
         }
-        self.local_has_closed = false;
+        self.local_has_closed = self.base.0 > 0 || self.base.1 > 1;
     }
 
     // Normalization, after Lean's `Level.normalize`.

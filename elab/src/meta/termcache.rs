@@ -88,7 +88,7 @@ pub(crate) struct ShapeKeys<const ALPHA: bool> {
     expr_keys: FxHashMap<Expr, Expr>,
     /// Fast memo used when the store's closed terms have unique IDs: maps `Expr.0` -> `(canonical, has_special)`.
     unique_keys: super::memo::IdMemo<(Expr, bool)>,
-    unique_fvar_alias_len: usize,
+    unique_fvar_alias_ver: u64,
     /// Canonical children identify a term even if it was copied to persistent storage.
     expr_nodes: FxHashMap<Node, Expr>,
     level_keys: FxHashMap<Level, Level>,
@@ -103,7 +103,7 @@ impl<const ALPHA: bool> ShapeKeys<ALPHA> {
     pub(crate) fn clear(&mut self) {
         self.expr_keys.clear();
         self.unique_keys.clear();
-        self.unique_fvar_alias_len = 0;
+        self.unique_fvar_alias_ver = 0;
         self.expr_nodes.clear();
         self.level_keys.clear();
         self.level_nodes.clear();
@@ -117,13 +117,13 @@ impl<const ALPHA: bool> ShapeKeys<ALPHA> {
     /// promote a closed term to persistent storage while this cache is live.
     #[inline]
     pub(crate) fn key(&mut self, st: &Store, e: Expr) -> Expr {
-        if st.ex.is_unique() && st.lv.is_unique() {
+        if st.ex.is_unique() && st.lv.is_unique() && self.expr_keys.is_empty() {
             if !ALPHA {
                 return e;
             }
-            if st.fvar_alias.len() != self.unique_fvar_alias_len {
+            if st.fvar_alias_ver != self.unique_fvar_alias_ver {
                 self.unique_keys.clear();
-                self.unique_fvar_alias_len = st.fvar_alias.len();
+                self.unique_fvar_alias_ver = st.fvar_alias_ver;
             }
             return self.key_alpha_unique(st, e).0;
         }
@@ -143,8 +143,19 @@ impl<const ALPHA: bool> ShapeKeys<ALPHA> {
                     return (e, false);
                 }
                 let root = st.fvar_root(x);
-                let key = *self.expr_nodes.entry(Node::of(E::FVar(root))).or_insert(e);
-                (key, true)
+                if root == x {
+                    if let Some(&prev) = self.expr_nodes.get(&Node::of(E::FVar(root))) {
+                        (prev, true)
+                    } else {
+                        return (e, false);
+                    }
+                } else if let Some(root_expr) = st.ex.find_fvar(root) {
+                    let key = *self.expr_nodes.entry(Node::of(E::FVar(root))).or_insert(root_expr);
+                    (key, true)
+                } else {
+                    let key = *self.expr_nodes.entry(Node::of(E::FVar(root))).or_insert(e);
+                    (key, true)
+                }
             }
             E::App(f, a) => {
                 let (f2, sf) = self.key_alpha_unique(st, f);

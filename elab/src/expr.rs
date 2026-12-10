@@ -420,6 +420,15 @@ impl LocalTable {
     /// Record local index `idx` with hash `h` at the empty `slot` returned by `find`.
     #[inline]
     fn insert(&mut self, slot: usize, h: u32, idx: u32, entries: impl Iterator<Item = (u32, u32)>) {
+        // Every slot packs `(idx + 1)` into the low bits covered by `self.mask` and the hash fingerprint above it.
+        // When `App` nodes bypass `LocalTable`, `idx` can outgrow `self.mask` before `self.len * 2 > cap`; grow first
+        // so `idx + 1` never spills into the fingerprint bits.
+        if idx >= self.mask {
+            let cap = ((idx as usize) + 2).next_power_of_two().max(self.slots.len() * 2);
+            self.rebuild(cap, entries);
+            return;
+        }
+        debug_assert!(idx < self.mask);
         self.slots[slot] = (idx + 1) | (h & !self.mask);
         self.len += 1;
         // Large declarations keep the index at most 75% full, and grow it in steps of half its size or a third, so
@@ -449,6 +458,7 @@ impl LocalTable {
         let mask = self.mask as usize;
         if cap == mask + 1 {
             for (idx, hash) in entries {
+                debug_assert!(idx < self.mask);
                 let mut i = (hash & self.mask) as usize;
                 while self.slots[i] != 0 {
                     i = (i + 1) & mask;
@@ -1665,6 +1675,13 @@ impl Exprs {
         if self.nodes.len() > 0 && self.app_table_exact {
             self.spill_app_table();
         }
+        if self.nodes.len() > 0
+            || self.bignats.len() > self.checkpoint.1
+            || self.strs.len() > self.checkpoint.2
+            || self.kvs.len() > self.checkpoint.3
+        {
+            self.local_has_closed = true;
+        }
         self.closed_persisted = true;
         self.bignats.persists_new = true;
         self.strs.persists_new = true;
@@ -2363,5 +2380,22 @@ mod tests {
         assert_eq!(argument, operand);
         assert_eq!(*st.ex.proj_index_value(index), wide);
         assert_eq!(index, st.ex.proj_index(wide));
+    }
+
+    #[test]
+    fn exact_app_table_grows_local_table_before_non_app_index_overflows_mask() {
+        let lv = LevelStore::new();
+        let mut ex = Exprs::new(Base::empty(), Vec::new(), Vec::new(), Vec::new());
+        let f = ex.intern(&lv, E::FVar(1));
+        let mut cur = f;
+        for _ in 0..5000 {
+            cur = ex.intern(&lv, E::App(cur, f));
+        }
+        let late_fvar = ex.intern(&lv, E::FVar(694));
+        assert_eq!(ex.intern(&lv, E::FVar(694)), late_fvar);
+        assert_eq!(ex.find_fvar(694), Some(late_fvar));
+        let late_lam = ex.intern(&lv, E::Lam(Name(1), BI::Default, f, late_fvar));
+        assert_eq!(ex.intern(&lv, E::Lam(Name(1), BI::Default, f, late_fvar)), late_lam);
+        assert_eq!(ex.intern(&lv, E::App(cur, late_fvar)), ex.intern(&lv, E::App(cur, late_fvar)));
     }
 }
