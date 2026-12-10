@@ -604,7 +604,7 @@ pub(super) fn leave_from<C: Core>(rt: &mut Rt<H<C>>, old: EnteredMeta<'_>, roots
 }
 
 /// Advance the name generator of the Core state `cs_ref` (borrowed) by `drawn` names (`Leap.advanceNGen`).
-fn advance_ngen<C: Core>(rt: &mut Rt<H<C>>, csref: Ref<'_, StRef<lean::CoreState>>, drawn: u64) -> R<()> {
+pub(super) fn advance_ngen<C: Core>(rt: &mut Rt<H<C>>, csref: Ref<'_, StRef<lean::CoreState>>, drawn: u64) -> R<()> {
     if drawn == 0 {
         return Ok(());
     }

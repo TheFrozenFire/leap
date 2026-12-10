@@ -36,8 +36,20 @@ run_meta do
       let decl : Decl .pure := {
         name := `projectFixture, levelParams := [], type := .forallE `box box nat .default
         params := #[p], inlineAttr? := none, value := .code (.let field (.return field.fvarId)) }
+      let before ← getNGen
       let result ← (StructProjCases.visitDecl decl).run
+      unless (← getNGen).idx == before.idx + 4 do
+        throwError "expected fresh names for both constructor binders and both field parameters"
       let .code (.cases cases) := result.value | throwError "expected case split"
       let #[.alt _ fields _] := cases.alts | throwError "expected structure fields"
       unless fields.map (·.type) == #[nat, mkConst ``Bool] do
         throwError "case fields did not come from the constructor's declaration"
+
+run_meta do
+  let nat := mkConst ``Nat
+  let arrow := Expr.forallE `n nat nat .default
+  for (ty, draws) in [(nat, 0), (arrow, 1), (.forallE `x nat arrow .default, 2)] do
+    let before ← getNGen
+    let result ← toLCNFType ty
+    unless result == ty && (← getNGen).idx == before.idx + draws do
+      throwError "unexpected LCNF type or fresh names for {ty}"

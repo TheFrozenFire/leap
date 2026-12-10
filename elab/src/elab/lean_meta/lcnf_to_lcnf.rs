@@ -423,12 +423,14 @@ impl<'a> ToLcnfRunner<'a> {
         if let Some(&b) = self.is_type_former_cache.get(&ty) {
             return Ok(b);
         }
+        let mut fresh = 0;
         let b = rt
             .elab()
             .m
-            .with_transparency(Transparency::Default, |m| type_former_level(m, ty))
+            .with_transparency(Transparency::Default, |m| type_former_level(m, ty, &mut fresh))
             .ok_or(ToLcnfErr::BailToLean)?
             .is_some();
+        self.overlay.advance_fvar_ids(fresh);
         self.is_type_former_cache.insert(ty, b);
         Ok(b)
     }
@@ -505,11 +507,13 @@ impl<'a> ToLcnfRunner<'a> {
             return Ok(r);
         }
         let is_mod = self.is_module;
+        let mut fresh = 0;
         let ty1 = rt
             .elab()
             .m
-            .with_transparency(Transparency::Default, |m| to_lcnf_type_full(m, ty, is_mod))
+            .with_transparency(Transparency::Default, |m| to_lcnf_type_full(m, ty, is_mod, &mut fresh))
             .ok_or(ToLcnfErr::BailToLean)?;
+        self.overlay.advance_fvar_ids(fresh);
         let ty2 = self.apply_to_any(rt, ty1);
         self.type_cache.insert(ty, ty2);
         Ok(ty2)
@@ -2423,10 +2427,12 @@ impl<'a> ToLcnfRunner<'a> {
         let is_ind_pred = {
             let saved = rt.elab().m.lctx();
             rt.elab().m.set_lctx(Ctx(0));
+            let mut fresh = 0;
             let lv = rt
                 .elab()
                 .m
-                .with_transparency(Transparency::Default, |m| type_former_level(m, ind_ty));
+                .with_transparency(Transparency::Default, |m| type_former_level(m, ind_ty, &mut fresh));
+            self.overlay.advance_fvar_ids(fresh);
             rt.elab().m.set_lctx(saved);
             matches!(lv, Some(Some(l)) if is_zero_level(&rt.elab().m, l))
         };
@@ -2832,8 +2838,9 @@ lean_rt::prim! {
         rt.elab().m.set_lctx(Ctx(0));
         rt.elab().m.set_exporting(exporting);
 
+        let mut fresh = 0;
         let prep: ToR<(Expr, Expr)> = (|| {
-            let lcnf_ty = to_lcnf_type_full(&mut rt.elab().m, info_type, is_module)
+            let lcnf_ty = to_lcnf_type_full(&mut rt.elab().m, info_type, is_module, &mut fresh)
                 .ok_or(ToLcnfErr::BailToLean)?;
             let expanded = eta_expand_decl_value(&mut rt.elab().m, info_value)?;
             rt.elab().m.set_lctx(Ctx(0));
@@ -2854,6 +2861,8 @@ lean_rt::prim! {
             }
         };
 
+        let mut overlay = overlay;
+        overlay.advance_fvar_ids(fresh);
         let mut runner = ToLcnfRunner {
             c_ctx,
             c_st,

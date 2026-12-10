@@ -220,15 +220,18 @@ impl<'e> StructProjCasesCtx<'e> {
                         self.fvar_map.insert(decl.fvar_id().to_owned(), target);
                         return self.visit_code(rt, k);
                     }
+                    let mut fresh = 0;
                     let Some((ctor_name, fields)) = lcnf_types::struct_ctor_mono_fields(
                         rt,
                         self.checked_env,
                         self.core,
                         self.triv_ext,
                         type_name,
+                        &mut fresh,
                     )? else {
                         return Err(MonoErr::Bail);
                     };
+                    self.overlay.advance_fvar_ids(fresh);
                     if idx >= fields.len() {
                         return Err(MonoErr::Bail);
                     }

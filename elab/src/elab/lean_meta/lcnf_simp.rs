@@ -457,6 +457,12 @@ impl SimpOverlay {
         Ok(())
     }
 
+    /// Advance the Core name generator for binders opened by a compiler MetaM computation.
+    pub(super) fn advance_fvar_ids(&mut self, count: u64) {
+        self.ngen_idx += count;
+        self.ngen_dirty |= count != 0;
+    }
+
     #[inline]
     pub(super) fn mk_fresh_fvar_id(&mut self) -> Obj<FVarId> {
         let id = Obj::<Name>::num(self.ngen_prefix.clone(), Obj::of_u64(self.ngen_idx));
