@@ -2622,6 +2622,7 @@ impl<C: Core> Meta<C> {
         let module_n = rt.elab().module;
         let env0_root = env::environment(rt, module_n).map_err(tr)?;
         let epoch0 = rt.host.exts.newest_epoch();
+        let xcache_stored0 = rt.elab().m.engine().xcache_stored();
         let forwarded0 = env::forwarded_mark(rt);
         // A command starts in an empty local context. If it does not run a native declaration that
         // resets the arena, restore the caller's context and metavariable baseline afterward.
@@ -2658,7 +2659,9 @@ impl<C: Core> Meta<C> {
         // drops what it restored away (`withoutModifyingEnv`).
         let drop = |rt: &mut Rt<MetaHost<C>>, env: Ref<'_>| -> Result<(), String> {
             env::end_forwarded(rt, forwarded0, env::Env::of(env).map_err(|lean_rt::interp::Trap(t)| t)?);
-            forget_unseen(rt, epoch0, env)?;
+            if forget_unseen(rt, epoch0, env)? {
+                rt.elab().m.engine().xcache_keep_stored_by(xcache_stored0);
+            }
             // The local entries the scope stack holds now are the engine's: those its Lean frames' environments
             // brought in force for them are gone with the frames.
             let e = rt.elab();
@@ -3262,9 +3265,10 @@ fn interpreted_report<C: Core>(rt: &Rt<MetaHost<C>>) {
 /// does not see: Lean code went back to an environment before them (`withoutModifyingEnv`, as `#eval` does with its
 /// `_eval`), so they leave the module with their auxiliary declarations, and the records go with their layers
 /// (`layers`), as with the environment that had them.
-pub(super) fn forget_unseen<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, env: Ref<'_>) -> Result<(), String> {
-    forget_unseen_constants(rt, epoch0, env)?;
-    layers::select_environment(rt, env::Env::of(env).map_err(|lean_rt::interp::Trap(t)| t)?.epoch(), layers::Selection::After(epoch0))
+pub(super) fn forget_unseen<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, env: Ref<'_>) -> Result<bool, String> {
+    let rolled_back = forget_unseen_constants(rt, epoch0, env)?;
+    layers::select_environment(rt, env::Env::of(env).map_err(|lean_rt::interp::Trap(t)| t)?.epoch(), layers::Selection::After(epoch0))?;
+    Ok(rolled_back)
 }
 
 /// Native work for Lean code whose Core state reference is `state` (borrowed) begins: the engine sees the module's
@@ -3299,8 +3303,9 @@ pub(super) fn supersede_hidden<C: Core>(rt: &mut Rt<MetaHost<C>>, names: &[Name]
 }
 
 /// `forget_unseen`'s constants, with their auxiliary declarations.
-pub(super) fn forget_unseen_constants<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, env: Ref<'_>) -> Result<(), String> {
+pub(super) fn forget_unseen_constants<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, env: Ref<'_>) -> Result<bool, String> {
     let mut dropped = env::dropped_constants(rt, epoch0, env::Env::of(env).map_err(|lean_rt::interp::Trap(t)| t)?).map_err(|Trap(t)| t)?;
+    let rolled_back = !dropped.gone.is_empty() || !dropped.held.is_empty() || !dropped.superseded.is_empty();
     // A realization lives in the context of the constant it was realized for (`realizeConst`'s `forConst`): those of
     // the constants that leave go with them, held or not, as Lean's environment drops them together.
     let left = rt.elab().realizations_leaving_with(&dropped.gone);
@@ -3321,7 +3326,8 @@ pub(super) fn forget_unseen_constants<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0:
             consts.remove(last);
         }
     }
-    forget_dropped(rt, dropped.gone)
+    forget_dropped(rt, dropped.gone)?;
+    Ok(rolled_back)
 }
 
 /// Constants `dropped`, whose bindings left, leave the engine with their auxiliary declarations.

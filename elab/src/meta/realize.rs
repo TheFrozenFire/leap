@@ -294,6 +294,7 @@ impl Meta {
         self.local = saved.tables.local.environment();
         if keep_xcache {
             self.xcache.keep_older_than(self.env.len());
+            self.xcache.keep_stored_by(saved.tables.xcache.stored);
         } else {
             self.xcache = saved.tables.xcache.environment();
         }

@@ -2462,6 +2462,8 @@ impl Meta {
 
     /// Refresh the calling branch after a nested frame adds constants to its environment. Provisional
     /// declarations made by this branch still count as its own.
+    pub(crate) fn xcache_stored(&self) -> u64 { self.xcache.stored }
+    pub(crate) fn xcache_keep_stored_by(&mut self, stored: u64) { self.xcache.keep_stored_by(stored); }
     pub(crate) fn refresh_branch_view(&mut self, view: BranchView) {
         let mut saved = BranchState { view, aux_revision: self.branch_aux_revision };
         self.swap_branch_view(&mut saved);
