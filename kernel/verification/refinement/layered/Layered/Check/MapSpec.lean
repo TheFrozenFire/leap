@@ -179,6 +179,7 @@ theorem get_base_flat {K V Q : Type} (H : core.hash.Hash K) (E : core.cmp.Eq K) 
       congr 1; funext hash
       congr 1; funext s
       rw [get_base_loop_irrel H E1 B P q val slots hash fm.entries packed _ s (Slice.len slots) rfl m' m]
+
 section
 variable (H : core.hash.Hash K) (E : core.cmp.Eq K) (S : storage.StableHash K) (H1 : core.hash.Hash Q)
   (E1 : core.cmp.Eq Q) (S1 : storage.StableHash Q) {B : core.borrow.Borrow K Q} {f : K → Q}
@@ -518,6 +519,33 @@ theorem map_entry_with_key (C : core.clone.Clone K) (CV : core.clone.Clone V)
             simp at hent
     · exact hover he
   · exact hover he
+private theorem updateValue_found_eq {K V : Type} {m : KernelModel.FiniteMap K V} {p : K × V}
+    (hmem : p ∈ m.entries) : KernelModel.updateValue m p.1 p.2 = m := by
+  have hsame : (KernelModel.updateValue m p.1 p.2).entries = m.entries := by
+    unfold KernelModel.updateValue
+    simp only
+    conv_rhs => rw [← List.map_id m.entries]
+    refine List.map_congr_left fun x hx => ?_
+    by_cases hx1 : x.1 = p.1
+    · simp only [hx1, ↓reduceIte, id]
+      have hu := m.unique
+      have : x = p := by
+        rw [List.nodup_iff_injective_get] at hu
+        obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hx
+        obtain ⟨j, hj, hpj⟩ := List.getElem_of_mem hmem
+        have hij : i = j := by
+          have := @hu ⟨i, by simpa using hi⟩ ⟨j, by simpa using hj⟩ (by simp [hx1, ← hpj])
+          simpa using congrArg Fin.val this
+        subst hij; exact hpj.symm ▸ rfl
+      rw [this]
+    · simp [hx1]
+  generalize KernelModel.updateValue m p.1 p.2 = U at hsame ⊢
+  obtain ⟨es, u⟩ := U
+  obtain ⟨es', u'⟩ := m
+  simp only at hsame
+  subst hsame
+  rfl
+
 /-- `Map::insert_if_absent` (`storage.rs`): when it inserts, the key was absent and a lookup returns the
 inserted value at the key and the earlier lookup elsewhere; when it does not, the map is unchanged and
 already holds the key. -/
@@ -529,7 +557,90 @@ theorem map_get_insert_if_absent [DecidableEq K] (C : core.clone.Clone K) (hE : 
         if q = f k then Result.ok (some v) else storage.Map.get H E S H1 E1 S1 B P m q) ∧
     (b = false → m' = m ∧
       ∃ w, storage.Map.get H E S H E S (core.borrow.Borrow.Blanket K) P m k = Result.ok (some w)) := by
-  sorry
+  unfold storage.Map.insert_if_absent at h
+  obtain ⟨sm, hsm, h⟩ := bind_eq_ok h
+  have slow : sm = Sum.inl () → ((b = true → storage.Map.get H E S H E S (core.borrow.Borrow.Blanket K) P m k =
+        Result.ok none ∧ ∀ q : Q, storage.Map.get H E S H1 E1 S1 B P m' q =
+          if q = f k then Result.ok (some v) else storage.Map.get H E S H1 E1 S1 B P m q) ∧
+      (b = false → m' = m ∧
+        ∃ w, storage.Map.get H E S H E S (core.borrow.Borrow.Blanket K) P m k = Result.ok (some w))) := by
+    intro hs
+    subst hs
+    simp only at h
+    obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
+    unfold storage.Map.contains_key at hb1
+    obtain ⟨o, ho, hb1⟩ := bind_eq_ok hb1
+    cases Result.ok_injective hb1
+    cases o with
+    | some w =>
+      simp only [core.option.Option.is_some, Option.isSome_some, ↓reduceIte] at h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨(fun hb => by cases hb), fun _ => ⟨rfl, w, ho⟩⟩
+    | none =>
+      simp only [core.option.Option.is_some, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨m1, hm1, h⟩ := bind_eq_ok h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨fun _ => ⟨ho, fun q => map_get_insert H E S H1 E1 S1 P C hE hB hE1 hm1 q⟩, fun hb => by cases hb⟩
+  cases hflat : m.flat with
+  | some fl =>
+    simp only [hflat, core.option.Option.is_none, Option.isNone_some, Bool.false_eq_true, ↓reduceIte] at hsm
+    exact slow (Result.ok_injective hsm).symm
+  | none =>
+    cases hundo : m.undo with
+    | some u =>
+      simp only [hflat, hundo, core.option.Option.is_none, Option.isNone_some, Option.isNone_none,
+        Bool.false_eq_true, ↓reduceIte] at hsm
+      exact slow (Result.ok_injective hsm).symm
+    | none =>
+      simp only [hflat, hundo, core.option.Option.is_none, Option.isNone_none, ↓reduceIte] at hsm
+      obtain ⟨⟨e, eb⟩, hent, hsm⟩ := bind_eq_ok hsm
+      unfold std.collections.hash.map.HashMap.entry at hent
+      obtain ⟨found, hf, hent⟩ := bind_eq_ok hent
+      rw [search_find (B := ⟨fun k => Result.ok k⟩) (f := id) (fun _ => rfl) hE] at hf
+      have hfind := Result.ok_injective hf
+      cases found with
+      | some p =>
+        obtain ⟨he1, he2⟩ := Prod.mk.inj (Result.ok_injective hent)
+        subst he1 he2
+        cases Result.ok_injective hsm
+        simp only at h
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        have hmem : p ∈ m.«local».contents.entries := List.mem_of_find?_eq_some hfind
+        have hkey : p.1 = k := by simpa using List.find?_some hfind
+        refine ⟨(fun hb => by cases hb), fun _ => ⟨?_, p.2, ?_⟩⟩
+        · simp only [updateValue_found_eq hmem]
+          cases m
+          simp only at hflat hundo
+          subst hflat hundo
+          rfl
+        · have hl : m.«local».contents.entries.find? (fun x => decide (id x.1 = id k)) = some (k, p.2) := by
+            show List.find? (fun x : K × V => decide (id x.1 = k)) _ = _
+            rw [hfind, ← hkey]
+          exact map_get_local H E S H E S P (B := core.borrow.Borrow.Blanket K) (f := id) (fun _ => rfl) hE hl
+      | none =>
+        by_cases hsz : m.«local».contents.entries.length + 1 ≤ Usize.max
+        · simp only [hsz, ↓reduceDIte] at hent
+          obtain ⟨he1, he2⟩ := Prod.mk.inj (Result.ok_injective hent)
+          subst he1 he2
+          try simp only at hsm
+          obtain ⟨⟨t, ib⟩, hins, hsm⟩ := bind_eq_ok hsm
+          unfold std.collections.hash.map.VacantEntry.insert at hins
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hins)
+          cases Result.ok_injective hsm
+          simp only at h
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          refine ⟨fun _ => ⟨?_, fun q => ?_⟩, (fun hb => by cases hb)⟩
+          · unfold storage.Map.get
+            rw [hashmap_get _ E H (B := core.borrow.Borrow.Blanket K) (f := id) (fun _ => rfl) H hE, hfind]
+            simp [hflat, core.option.Option.is_none]
+          · by_cases hq : q = f k
+            · subst hq
+              simp only [↓reduceIte]
+              exact map_get_local H E S H1 E1 S1 P hB hE1 (by simp only; rw [find_put]; simp)
+            · simp only [hq, ↓reduceIte]
+              exact map_get_congr H E S H1 E1 S1 P hB hE1 q (by simp only; rw [find_put]; simp [hq]) rfl hflat.symm
+        · simp only [hsz, ↓reduceDIte] at hent
+          simp at hent
 
 /-- `Map::entry` reports an occupied entry with the value the map holds at the key. -/
 theorem map_get_entry_occupied_val [DecidableEq K] (C : core.clone.Clone K) (CV : core.clone.Clone V)
@@ -653,6 +764,21 @@ theorem hashset_insert_mem {K S A Hs : Type} [DecidableEq K] (E : core.cmp.Eq K)
 
 /-- The name map's `contains_key` on a shared text (`record_new_name`, through the `Arc<str>` key
 instances) answers whether `nameGet`'s lookup of that text (through the `str` borrow) finds a name. -/
+private theorem arcStr_stableHash :
+    (alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash : storage.StableHash Str) =
+      Str.Insts.Leap_kernelStorageStableHash := by
+  unfold alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash Str.Insts.Leap_kernelStorageStableHash
+  congr 1
+  funext x
+  simp [alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash.stable_hash, lift, alloc.sync.Arc.deref]
+
+private theorem map_get_stableHash_congr {K V Q : Type} (H : core.hash.Hash K) (E : core.cmp.Eq K)
+    (S : storage.StableHash K) (H1 : core.hash.Hash Q) (E1 : core.cmp.Eq Q) {S1 S1' : storage.StableHash Q}
+    (B : core.borrow.Borrow K Q) (P : storage.PageRecord (K × V)) (m : storage.Map K V) (q : Q) (hS : S1 = S1') :
+    storage.Map.get H E S H1 E1 S1 B P m q = storage.Map.get H E S H1 E1 S1' B P m q := by
+  subst hS
+  rfl
+
 theorem name_map_contains_key {ev : env.Environment} {q : alloc.sync.Arc Str} {b : Bool}
     (h : storage.Map.contains_key (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
       (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
@@ -663,6 +789,16 @@ theorem name_map_contains_key {ev : env.Environment} {q : alloc.sync.Arc Str} {b
       (core.borrow.Borrow.Blanket (alloc.sync.Arc Str))
       PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref ev.name_map) q = Result.ok b) :
     ∃ o, nameGet ev q = Result.ok o ∧ b = o.isSome := by
-  sorry
+  unfold storage.Map.contains_key at h
+  obtain ⟨o, ho, h⟩ := bind_eq_ok h
+  refine ⟨o, ?_, ?_⟩
+  · unfold nameGet
+    exact (map_get_stableHash_congr (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+      (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+      alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash Str.Insts.CoreHashHash Str.Insts.CoreCmpEq
+      (core.borrow.BorrowArc Str) PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref ev.name_map) q
+      arcStr_stableHash.symm).trans ho
+  · cases Result.ok_injective h
+    cases o <;> rfl
 
 end Layered.Check

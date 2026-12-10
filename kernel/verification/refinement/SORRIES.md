@@ -503,7 +503,6 @@ Every remaining `sorry` under `kernel/verification/refinement/{theory,src,layere
 | `layered/Layered/Check/Local.lean` | `checker_free_ok`, `checker_local_ok` | M2 | none (proof port to the packed store) | M |
 | `layered/Layered/Check/MapFlat.lean` | `interner_insert_flat`, `interner_remove_flat`, `map_remove_flat`, `terms_rewind_map_flat` | M2 | none (proof port to the packed store) | M |
 | `layered/Layered/Check/MapJournal.lean` | `journaled_insert`, `journaled_remove`, `map_entry_journaled`, `map_get_overlay`, `map_get_remove`, `map_get_snap`, `map_insert_spec`, `map_insert_undo_none` | M2 | none (proof port to the packed store) | M |
-| `layered/Layered/Check/MapSpec.lean` | `get_base_flat`, `get_base_loop_irrel`, `map_entry_with_key`, `map_get_congr`, `map_get_entry_occupied`, `map_get_entry_occupied_val`, `map_get_entry_vacant`, `map_get_entry_vacant_none`, `map_get_insert` | M2 | none (proof port to the packed store) | M |
 | `layered/Layered/Check/NameScoping.lean` | `LocalsScoped.add`, `NamesFresh.engine`, `RawNamed.mono` | M2 | none (proof port to the packed store) | M |
 | `layered/Layered/Check/NativeVerdicts.lean` | `NativeMatch.of_equal_cells`, `authorization_cells`, `authorized_verdicts`, `cells_of_values`, `record_frame_verdicts`, `record_verdicts`, `returned_of_le`, `verifier_receipts` | M2 | none (proof port to the packed store) | M |
 | `layered/Layered/Check/NdjsonBuilders.lean` | `expr_index_ok`, `expr_leaf`, `expr_record_sound`, `level_leaf`, `name_record_sound` | M2 | none (proof port to the packed store) | M |
