@@ -184,8 +184,8 @@ theorem limitsFrame_of_cellEffect {A : ABI} {p : Nat} {pos : Nat} {s t : CellSta
       rw [hh]
       exact Heap.replace_fresh (Heap.allocate_fresh fresh _ _ _) hrep
     · refine ⟨rfl, ?_, ?_⟩
-      · rw [hh, hu]; simp [Heap.setEntry, Heap.allocate]
-      · intro k hk; rw [hh, hu]; simp [Heap.setEntry, Heap.allocate, hk]
+      · rw [hh, hu]; simp [Heap.setEntry]
+      · intro k hk; rw [hh, hu]; simp [Heap.setEntry, hk]
   | popScope guardId =>
     obtain ⟨updated, hpop, ht, rfl⟩ := heff
     have hd : t.draws = s.draws := by simpa [DrawAt, Label.drawEvent] using hdraw
