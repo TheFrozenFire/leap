@@ -1751,7 +1751,8 @@ theorem inductive_add_typed_generate_inner
         inductive.install_inductive_metadata out4 (alloc.vec.Vec.deref inds) recursive reflexive nested res
           (alloc.vec.Vec.deref ils) = Result.ok input5 ∧
         inductive.validate_all input5 used1 = Result.ok (.Ok (), after) ∧
-        ∀ n, n ∈ blockNames inds.val ctors.val ([]) ∨ n ∈ decls.val.map (·.name) → SetMem used1 n) := by
+        ∀ n, n ∈ blockNames inds.val ctors.val ([]) ∨ n ∈ decls.val.map (·.name) → SetMem used1 n) ∧
+      ∃ G, StoreInv (staticWorld input3.t input3.env input3.context input3.context.known) G store input3.env := by
   sorry
 
 private theorem cast_ctx_teleWF {ζ : Sigs} {E : Env ζ} {ℓ₁ ℓ₂ n₁ n₂ m₁ m₂ : Nat}
