@@ -408,4 +408,13 @@ theorem collect_map_slice {T F B : Type} {inst : core.ops.function.FnMut F T B} 
     simpa [alloc.vec.Vec.from, alloc.vec.Vec.val] using this
   · simp at h1
 
+theorem forall₂_left_exists {α β : Type} {R : α → β → Prop} :
+    ∀ {xs : List α} {ys : List β}, List.Forall₂ R xs ys → ∀ x ∈ xs, ∃ y ∈ ys, R x y
+  | _, _, .nil, _, h => by cases h
+  | _, _, .cons hr hs, x, h => by
+    rcases List.mem_cons.mp h with rfl | h
+    · exact ⟨_, List.mem_cons_self, hr⟩
+    · obtain ⟨y, hy, hxy⟩ := forall₂_left_exists hs x h
+      exact ⟨y, List.mem_cons_of_mem _ hy, hxy⟩
+
 end Layered.Check

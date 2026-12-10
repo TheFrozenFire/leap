@@ -51,6 +51,22 @@ theorem foldl_update_eq_of_forall_ne {α : Type} (key : α → U32) (val : α �
     rw [List.foldl_cons, foldl_update_eq_of_forall_ne key val xs _ n (fun y hy => hne y (List.mem_cons_of_mem _ hy))]
     exact Function.update_of_ne (Ne.symm (hne x List.mem_cons_self)) _ _
 
+/-- A `foldl` of updates with distinct names holds each written row at its name. -/
+theorem foldl_update_nodup_get {r : U32 → Option env.Decl} :
+    ∀ (ds : List env.Decl), (ds.map (·.name)).Nodup → ∀ d ∈ ds,
+      ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) r d.name =
+        some d := by
+  intro ds hnd d hd
+  induction ds generalizing r with
+  | nil => cases hd
+  | cons x xs ih =>
+    simp only [List.map_cons, List.nodup_cons] at hnd
+    rcases List.mem_cons.mp hd with rfl | hd
+    · rw [List.foldl_cons, foldl_update_eq_of_forall_ne (·.name) (fun x => x) xs _ d.name
+        (fun y hy he => hnd.1 (he ▸ List.mem_map_of_mem hy))]
+      simp
+    · exact ih hnd.2 hd
+
 
 /-- Transports `∀ W', NativeOK W' ⟨checks, out4.env⟩ → StoreInv W' Ghost.init checks out4.env` across `install_inductive_metadata`
 (`dsMeta` replacing the `IndRow` rows `ds`) to the same guard at `out`'s environment.
