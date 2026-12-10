@@ -2765,7 +2765,40 @@ theorem error_import_phys_frame {t t' : term.Terms}
     (ht : TermsPhysOK t) (hn : TermNamesIn t names) (herr : ErrorPhysOK err names)
     (hcall : error.ErrorDiagnostic.import err t = .ok (err', t')) :
     TermsPhysOK t' ∧ TermNamesIn t' names ∧ TermsPrefix t t' := by
-  sorry
+  unfold error.ErrorDiagnostic.import at hcall
+  cases err with
+  | Invalid d | Unsupported d =>
+    simp only [error.ErrorDiagnostic.diagnostic_mut, bind_ok] at hcall
+    simp only [ErrorPhysOK, errorStorage] at herr
+    conv at hcall => lhs; whnf
+    cases hstorage : d.storage with
+    | none =>
+      simp only [hstorage] at hcall
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      exact ⟨ht, hn, TermsPrefix.refl _⟩
+    | some storage =>
+      simp only [hstorage] at hcall
+      obtain ⟨sourceOK, sourceNames⟩ := herr storage hstorage
+      obtain ⟨⟨target, _⟩, htake, hcall⟩ := bind_eq_ok hcall
+      have htarget : t = target := by
+        unfold core.mem.take at htake
+        obtain ⟨_, _, htake⟩ := bind_eq_ok htake
+        exact (Prod.mk.inj (Result.ok_injective htake)).1
+      subst target
+      obtain ⟨exprs, _, hcall⟩ := bind_eq_ok hcall
+      obtain ⟨levels, _, hcall⟩ := bind_eq_ok hcall
+      obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+      obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+      obtain ⟨⟨_, importer⟩, himport, hcall⟩ := bind_eq_ok hcall
+      have initialized : ImporterOK names storage.terms t
+          { source := storage.terms, target := t, exprs := exprs, levels := levels } :=
+        ⟨rfl, ht, hn, TermsPrefix.refl _⟩
+      have imported := kernelException_import_exprs_ok sourceOK sourceNames himport initialized
+      obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+      obtain ⟨⟨_, finished⟩, hfinish, hcall⟩ := bind_eq_ok hcall
+      have hfinished := errorDiagnostic_import_loop_ok sourceOK sourceNames _ _ _ _ hfinish imported
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      exact ⟨hfinished.target, hfinished.targetNames, hfinished.grows⟩
 
 /-! ### Step 6: `native::authorized` physical frame (preserves `arenaVals` via rewind) -/
 
