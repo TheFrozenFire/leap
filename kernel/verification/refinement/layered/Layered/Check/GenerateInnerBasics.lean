@@ -236,7 +236,7 @@ theorem foldl_update_clearRules (ds : List env.Decl) (r : U32 → Option env.Dec
 /-- Native authorization reads the environment only through its declarations and name tables. -/
 def AuthorizedEnvCongr : Prop :=
   ∀ (t : term.Terms) (ev ev' : env.Environment) (ctx : synthetic.Context) (n : U32),
-    ev'.decls = ev.decls → ev'.checking_cache = ev.checking_cache → ev'.names = ev.names →
+    (∀ m, lookupDeclInMap ev'.decls m = lookupDeclInMap ev.decls m) → ev'.checking_cache = ev.checking_cache → ev'.names = ev.names →
     ev'.name_map = ev.name_map → ev'.name_keys = ev.name_keys → ev'.name_intern = ev.name_intern →
     (NativeMatch t ev' ctx n ↔ NativeMatch t ev ctx n)
 
