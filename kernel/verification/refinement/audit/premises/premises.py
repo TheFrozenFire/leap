@@ -6,8 +6,10 @@
     premises.py probe ROOT FAILED props.tsv > Probe.lean
         A module that imports every building module holding a discharging theorem and prints its axioms.
         FAILED lists the modules a full-tree build failed on, one per line.
-    premises.py table ROOT FAILED props.tsv AXIOMS trusted-axioms.txt
-        The markdown table, with each status read from AXIOMS (the output of building Probe.lean).
+    premises.py table ROOT FAILED props.tsv AXIOMS trusted-axioms.txt library-laws.txt
+        The markdown table, with each status read from AXIOMS (the output of building Probe.lean). The premises in
+        library-laws.txt are std library laws of the trusted base (premises §0 of
+        `ideas/kernel-soundness/stateful-layer-premises.md`), which no theorem discharges.
 
 ROOT is `kernel/verification/refinement`. The trusted base is the extraction's external axioms
 (`generated/Kernel/*External.lean`), the std stand-ins (`models/KernelModel/`), and the axioms listed in
@@ -114,7 +116,7 @@ def trusted(root, listed):
     return names | {l.strip() for l in open(listed) if l.strip()}
 
 
-def table(root, failed, props_path, axioms_path, listed):
+def table(root, failed, props_path, axioms_path, listed, laws_path):
     tree = Tree(root, failed)
     log = open(axioms_path).read()
     ax = {}
@@ -123,9 +125,13 @@ def table(root, failed, props_path, axioms_path, listed):
     for m in re.finditer(r"'([^']+)' does not depend on any axioms", log):
         ax[m.group(1)] = set()
     base = trusted(root, listed)
+    laws = {l.strip() for l in open(laws_path) if l.strip()}
     print('| Prop | Defined in | Uses | Discharging theorem | Status |')
     print('|---|---|---|---|---|')
     for name, f, uses, thm in rows(props_path):
+        if name in laws:
+            print(f'| `{name}` | `{f}` | {uses} | — | library law (§0) |')
+            continue
         if not thm:
             print(f'| `{name}` | `{f}` | {uses} | — | none yet |')
             continue

@@ -68,7 +68,7 @@ theorem TermCellsExtend.trans {a b c : scope_backend.Storage}
     (h₁ : TermCellsExtend a b) (h₂ : TermCellsExtend b c) : TermCellsExtend a c :=
   fun i x h => h₂ i x (h₁ i x h)
 
-/-- Every occupied cell of each of the seven term arenas of `s` keeps its value in `t`. -/
+/-- Every occupied cell of each of the six term arenas of `s` keeps its value in `t`. -/
 structure TermArenasExtend (s t : scope_backend.Storage) : Prop where
   packed : ArenaExtends s.packed t.packed
   extra : ArenaExtends s.extra t.extra
