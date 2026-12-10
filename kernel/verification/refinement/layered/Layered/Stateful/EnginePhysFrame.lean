@@ -454,6 +454,39 @@ theorem slot_index_fact (t : term.Terms) {v : alloc.vec.Vec nbe.Slot} {i : Usize
     (hv : VecTermsIn v t.scope) : ValTermsIn (termLen t.scope) s.val :=
   hv i.val s (Layered.Nbe.vec_index h)
 
+/-- A packed kind test that answers `true` identifies the kinds. -/
+theorem packed_kind_eq_fact (_t : term.Terms) {a b : scope_backend.PackedKind}
+    (h : scope_backend.PackedKind.Insts.CoreCmpPartialEqPackedKind.eq a b = .ok true) : a = b := by
+  unfold scope_backend.PackedKind.Insts.CoreCmpPartialEqPackedKind.eq at h
+  have := Result.ok_injective h
+  cases a <;> cases b <;> first | rfl | (simp [scope_backend.PackedKind.read_discriminant] at this)
+/-- Mapping a value result into a type result carries no handles. -/
+theorem result_map_ty_fact (t : term.Terms) {a : core.result.Result nbe.V nbe.Fail}
+    {v : core.result.Result nbe.Ty nbe.Fail}
+    (h : core.result.Result.map nbe.Ty.Value.Insts.CoreOpsFunctionFnOnceTupleVTy a () = .ok v) :
+    KeepsPhys.keeps t v := by
+  unfold core.result.Result.map at h
+  cases a with
+  | Err e => cases Result.ok_injective h; trivial
+  | Ok x =>
+    obtain ⟨y, hy, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    unfold nbe.Ty.Value.Insts.CoreOpsFunctionFnOnceTupleVTy nbe.Ty.Value.Insts.CoreOpsFunctionFnOnceTupleVTy.call_once at hy
+    cases Result.ok_injective hy
+    trivial
+
+theorem keeps_pair {α β : Type} [KeepsPhys α] [KeepsPhys β] (t : term.Terms) (a : α) (b : β) :
+    KeepsPhys.keeps t (a, b) ↔ KeepsPhys.keeps t a ∧ KeepsPhys.keeps t b :=
+  Iff.rfl
+
+theorem keeps_inl {α β : Type} [KeepsPhys α] [KeepsPhys β] (t : term.Terms) (a : α) :
+    KeepsPhys.keeps t (Sum.inl a : α ⊕ β) ↔ KeepsPhys.keeps t a :=
+  Iff.rfl
+
+theorem keeps_inr {α β : Type} [KeepsPhys α] [KeepsPhys β] (t : term.Terms) (b : β) :
+    KeepsPhys.keeps t (Sum.inr b : α ⊕ β) ↔ KeepsPhys.keeps t b :=
+  Iff.rfl
+
 open Lean Elab Meta Command Tactic
 
 /-- A carrier type with an obligation of its own. -/
@@ -489,7 +522,9 @@ def physFrameArgs (args : Array Expr) (parameters : Array Bool) : Array Expr :=
 /-- The `U32` arguments, by position, that a function stores as term handles: its frame asks for
 them to be in range. -/
 def physHandleTable : List (Name × List Nat) :=
-  [(``nbe.diagnostic.Engine.replace_invalid_proj, [2])]
+  [(``nbe.diagnostic.Engine.replace_invalid_proj, [2]),
+   (`Proof.Core.source_sort_level, [3]),
+   (`Proof.Core.check_argument, [1, 3])]
 
 /-- `∀ t fixed rest out, f args = ok out → TermsPhysOK t → (tracked arguments keep t) →
 (handle arguments in range) → out keeps t`. -/
@@ -586,6 +621,64 @@ elab "phys_subst_fields" : tactic => withMainContext do
   evalTactic (← `(tactic| try simp only [$[$lemmas:term],*, reduceCtorEq, true_implies, false_implies,
     implies_true, forall_const, Option.some.injEq, forall_eq'] at $[$targets:term]* ⊢))
 
+/-- Split the facts about pairs and sum cases into facts about their components. -/
+elab "phys_split_pairs" : tactic => withMainContext do
+  let mut targets : Array Term := #[]
+  for ld in ← getLCtx do
+    if ld.isImplementationDetail then continue
+    let ty ← instantiateMVars ld.type
+    unless ty.isAppOf ``KeepsPhys.keeps do continue
+    let x := ty.appArg!
+    if x.isAppOf ``Prod.mk || x.isAppOf ``Sum.inl || x.isAppOf ``Sum.inr then
+      targets := targets.push (← Term.exprToSyntax ld.toExpr)
+  unless targets.isEmpty do
+    evalTactic (← `(tactic| try simp only [keeps_pair, keeps_inl, keeps_inr] at $[$targets:term]*))
+    evalTactic (← `(tactic| try casesm* KeepsPhys.keeps _ _ ∧ _))
+
+/-- A term small enough to substitute: a tuple or sum case built from shallow terms. -/
+partial def physSmallTerm (e : Expr) : Bool :=
+  e.isFVar ||
+  (e.isAppOfArity ``Prod.mk 4 && physSmallTerm e.appFn!.appArg! && physSmallTerm e.appArg!) ||
+  ((e.isAppOfArity ``Sum.inl 3 || e.isAppOfArity ``Sum.inr 3) && physSmallTerm e.appArg!) ||
+  e.approxDepth.toNat < 12
+
+/-- Substitute the variables that branch equations bind to small terms. -/
+elab "phys_subst_small" : tactic => withMainContext do
+  let mut picks : Array FVarId := #[]
+  for ld in ← getLCtx do
+    if ld.isImplementationDetail then continue
+    let some (_, lhs, rhs) := (← instantiateMVars ld.type).eq? | continue
+    if rhs.isAppOf ``Result.ok then continue
+    if (lhs.isFVar && physSmallTerm rhs && !rhs.containsFVar lhs.fvarId!) ||
+       (rhs.isFVar && physSmallTerm lhs && !lhs.containsFVar rhs.fvarId!) then
+      picks := picks.push ld.fvarId
+  for h in picks do
+    let still ← withMainContext do return (← getLCtx).contains h
+    unless still do continue
+    let hs ← withMainContext do Term.exprToSyntax (.fvar h)
+    evalTactic (← `(tactic| try subst $hs:term))
+
+/-- Unfold the carrier obligations of the goal and of the facts that mention one of its variables. -/
+elab "phys_unfold_rel" : tactic => withMainContext do
+  evalTactic (← `(tactic| try phys_unfold))
+  let gs ← getGoals
+  if gs.isEmpty then return
+  withMainContext do
+    let tgt ← instantiateMVars (← getMainTarget)
+    let vars := (collectFVars {} tgt).fvarIds
+    let mut targets : Array Term := #[]
+    for ld in ← getLCtx do
+      if ld.isImplementationDetail then continue
+      unless ← isProp ld.type do continue
+      let ty ← instantiateMVars ld.type
+      if (ty.find? fun e => e.isFVar && vars.contains e.fvarId!).isSome then
+        targets := targets.push (← Term.exprToSyntax ld.toExpr)
+    unless targets.isEmpty do
+      evalTactic (← `(tactic| try simp only [KeepsPhys.keeps, EngineCore, Sum.elim_inl, Sum.elim_inr,
+        true_and, and_true, forall_const, implies_true, ErrorNoStorage, errorStorage, Option.some.injEq,
+        forall_eq', FailureExprPhysOK, ValTermsIn, DiagKindExprPhysOK, DiagExprSourceIn, PackedChildrenIn,
+        reduceCtorEq, false_implies, Option.getD_some] at $[$targets:term]*))
+
 /-- Close a carrier obligation from the facts in context: unfold carriers, split conjunctions in the
 facts and in the goal, and close each part by a fact. -/
 macro "phys_close_core" : tactic =>
@@ -593,8 +686,9 @@ macro "phys_close_core" : tactic =>
     | exact True.intro
     | assumption
     | (phys_clear_calls
-       try subst_vars
-       try phys_unfold at *
+       try phys_subst_small
+       try phys_split_pairs
+       phys_unfold_rel
        try casesm* _ ∧ _, ∃ _, _
        try phys_subst_fields
        try casesm* _ ∧ _, ∃ _, _
@@ -606,7 +700,7 @@ def physResidue (g : MVarId) : TacticM MessageData := do
   let saved ← saveState
   setGoals [g]
   try
-    evalTactic (← `(tactic| try subst_vars))
+    evalTactic (← `(tactic| try phys_subst_small))
     evalTactic (← `(tactic| try phys_unfold at *))
     evalTactic (← `(tactic| try casesm* _ ∧ _, ∃ _, _))
     evalTactic (← `(tactic| try phys_subst_fields))
@@ -638,12 +732,13 @@ macro "phys_close" : tactic =>
 /-- The heads of the returned calls the fact lemmas apply to. -/
 def physFactHeads : Array Name :=
   #[``core.convert.Into.into, `Aeneas.Std.core.convert.IntoFrom.into, `core.convert.IntoFrom.into,
-    ``nbe.View.impl.packed, ``alloc.vec.Vec.index]
+    ``nbe.View.impl.packed, ``alloc.vec.Vec.index,
+    ``scope_backend.PackedKind.Insts.CoreCmpPartialEqPackedKind.eq, ``core.result.Result.map]
 
 /-- Lemmas that conclude a carrier obligation from a returned call that has no frame. -/
 def physFactLemmas : Array Name := #[``failure_str_fact, ``failure_string_fact, ``failure_error_fact,
   ``failure_same_fact, ``diagnostic_str_fact, ``diagnostic_string_fact, ``error_str_fact,
-  ``error_string_fact, ``view_packed_fact, ``slot_index_fact]
+  ``error_string_fact, ``view_packed_fact, ``slot_index_fact, ``packed_kind_eq_fact, ``result_map_ty_fact]
 
 /-- The phys frame of a call: the induction hypothesis for the recursive call, or the proved frame
 of the callee. -/
@@ -671,6 +766,14 @@ def physAssertFact (proof : Expr) : TacticM Unit := do
     let g' ← g.assert factName concl full
     let (_, g'') ← g'.intro1P
     return (g'', mvars.map Expr.mvarId!)
+  -- a fact about a pair or a sum case is recorded as facts about its components
+  setGoals [newGoal]
+  let fact ← withMainContext do return (← getLCtx).lastDecl.map (·.toExpr)
+  if let some f := fact then
+    let fs ← withMainContext do Term.exprToSyntax f
+    evalTactic (← `(tactic| try simp only [keeps_pair, keeps_inl, keeps_inr] at $fs:term))
+    evalTactic (← `(tactic| try casesm* KeepsPhys.keeps _ _ ∧ _))
+  let newGoal ← getMainGoal
   for ob in obligations do
     setGoals [ob]
     let saved ← saveState
