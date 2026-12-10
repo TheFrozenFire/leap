@@ -168,8 +168,14 @@ theorem install_rules_flags {inp out : parse.Input} {decls : Slice env.Decl} {U 
     (hU : ∀ d ∈ decls.val, d.unsafe_ = U) (hR : EnvRows inp.env R)
     {checks checks' : nbe.Store} (h : inductive.install_rules inp checks decls = Result.ok (out, checks')) :
     (∃ R', EnvRows out.env R') ∧ WritesU U inp.env out.env ∧ out.env.names = inp.env.names := by
-  sorry
-
+  unfold inductive.install_rules at h
+  obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
+  cases Result.ok_injective hiter
+  obtain ⟨input1, hloop, h⟩ := bind_eq_ok h
+  obtain ⟨checks1, -, h⟩ := bind_eq_ok h
+  obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective h)
+  exact install_rules_loop_flags U _ inp input1 hloop (fun d hd => hU d (by simpa [sliceRest] using hd)) R hR
 /-- `Recursors::declarations`' loop gives each recursor its family's flag. -/
 theorem declarations_loop_flags (self : inductive.Recursors) (inds : Slice inductive.Ind)
     (infos : Slice inductive.Info) (ctors : Slice inductive.Ctor) (ctor_args : Slice CtorArgsT) (b : Bool) (U : Bool)
