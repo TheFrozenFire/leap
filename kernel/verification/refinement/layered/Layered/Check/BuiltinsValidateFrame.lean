@@ -216,8 +216,54 @@ theorem checker_bind_priv_ext {t₀ : term.Terms} {ck ck' : check.Checker}
     (hCk : CheckerPrivExt t₀ ck) (hbod : body.val < termLen ck.en.t.scope)
     (h : check.Checker.bind ck vars body lambda = Result.ok (r, ck')) :
     CheckerPrivExt t₀ ck' ∧ r.val < termLen ck'.en.t.scope := by
-  sorry
-
+  unfold check.Checker.bind at h
+  obtain ⟨o, _, h⟩ := bind_eq_ok h
+  obtain ⟨o1, _, h⟩ := bind_eq_ok h
+  obtain ⟨sm, hsm, h⟩ := bind_eq_ok h
+  have hInr : ∀ p, sm = Sum.inr p → CheckerPrivExt t₀ p.2 ∧ p.1.val < termLen p.2.en.t.scope := by
+    intro p hEq
+    cases o with
+    | none => rw [hEq] at hsm; cases Result.ok_injective hsm
+    | some first =>
+      obtain ⟨s1, hs1, hsm⟩ := bind_eq_ok hsm
+      cases s1 with
+      | inl _ => rw [hEq] at hsm; cases Result.ok_injective hsm
+      | inr p1 =>
+        have hp1 : p1 = p := Sum.inr.inj ((Result.ok_injective hsm).trans hEq)
+        subst hp1
+        cases o1 with
+        | none => cases Result.ok_injective hs1
+        | some last =>
+          obtain ⟨b, _, hs1⟩ := bind_eq_ok hs1
+          split at hs1
+          · obtain ⟨lo, _, hs1⟩ := bind_eq_ok hs1
+            obtain ⟨i, _, hs1⟩ := bind_eq_ok hs1
+            obtain ⟨⟨body1, t1⟩, habs, hs1⟩ := bind_eq_ok hs1
+            obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+            obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+            obtain ⟨iter, _, hs1⟩ := bind_eq_ok hs1
+            obtain ⟨⟨t2, body2⟩, hlp0, hs1⟩ := bind_eq_ok hs1
+            cases Sum.inr.inj (Result.ok_injective hs1)
+            obtain ⟨hExt1, hbod1⟩ := terms_abstract_range_priv_ext
+              (TermsPrivExt.of_base hCk.1.1 hCk.1.2.1 hCk.1.2.2.1) hbod habs
+            have hle1 := arenaLen_le_of_extends hCk.1.1.terms.store.packed hExt1.1.terms.store.packed hExt1.2.2.2.2.2.1.packed
+            obtain ⟨hExt2, hbod2⟩ := bind_loop0_priv_ext (t₀ := ck.en.t)
+              _ t1 body1 _ hlp0 hExt1 hbod1 (fun q hq => Nat.lt_of_lt_of_le (hCk.2 q hq) hle1)
+            exact ⟨checkerPrivExt_set_t hCk hExt2, hbod2⟩
+          · cases Result.ok_injective hs1
+  cases sm with
+  | inl _ =>
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨iter, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨t1, body1⟩, hlp1, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    obtain ⟨hExt1, hbod1⟩ := bind_loop1_priv_ext (t₀ := ck.en.t)
+      _ ck.en.t body _ hlp1 (TermsPrivExt.of_base hCk.1.1 hCk.1.2.1 hCk.1.2.2.1) hbod hCk.2
+    exact ⟨checkerPrivExt_set_t hCk hExt1, hbod1⟩
+  | inr p =>
+    have hp := hInr p rfl
+    cases Result.ok_injective h
+    exact hp
 private theorem checker_apps_priv_ext {t₀ : term.Terms} {ck : check.Checker} {t' : term.Terms}
     {f r : U32} {args : Slice U32}
     (hCk : CheckerPrivExt t₀ ck) (hf : f.val < termLen ck.en.t.scope)
