@@ -39,10 +39,8 @@ def NestedPrefixFrame : Prop :=
     (ctors : Slice inductive.Ctor) (recnames : Slice U32) (nst nst1 nst2 : inductive.Nested) (nested : Usize)
     (auxrecnames : alloc.vec.Vec U32) (recmap : alloc.vec.Vec (U32 × U32)) (G : Ghost) (checks checks1 : nbe.Store),
     StoreOK inp.t.u.levels inp.t.scope → LevelArenaWF inp.t.u.levels → InstOK inp.t →
-    EnvOK inp.t inp.env synthetic.Context.LIVE rows →
-    inp.env.name_map.flat = none → inp.views.current = none →
-    storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash inp.views.local = Result.ok 0#usize →
+    EnvOK inp.t inp.env inp.context rows →
+    NameMapTotal inp.env → SpellingRouteTotal inp →
     CachedContextOK inp →
     HolderOK inp.t inp.env checks.verdict_known checks.native →
     HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2 →
@@ -59,10 +57,10 @@ def NestedPrefixFrame : Prop :=
     inpR = { inp with t := inpR.t, env := inpR.env } ∧
     inpR.views = inp.views ∧
     TermsGrow inp.t inpR.t ∧ ArenaExtends inp.env.names inpR.env.names ∧
-    EnvOK inpR.t inpR.env synthetic.Context.LIVE rows ∧
-    nbe.Known.new inpR.env synthetic.Context.LIVE = nbe.Known.new inp.env synthetic.Context.LIVE ∧
+    EnvOK inpR.t inpR.env inpR.context rows ∧
+    nbe.Known.new inpR.env inpR.context = nbe.Known.new inp.env inp.context ∧
     inpR.env.decls = inp.env.decls ∧
-    inpR.env.name_map.flat = none ∧ NameTablesOK inpR.env ∧
+    NameMapTotal inpR.env ∧ NameTablesOK inpR.env ∧
     NamesGrow inp.env inpR.env ∧ NamesKeep inp.env inpR.env ∧ ArenaExtends inp.env.name_keys inpR.env.name_keys ∧
     (∀ snaps, EnvJournaled inp.env snaps → EnvJournaled inpR.env snaps) ∧
     CachedContextOK inpR ∧
@@ -145,10 +143,8 @@ theorem generate_nested_nested_ok (hauth : AuthorizedMono)
     {recursive reflexive : Bool} {nested : Usize} {res : U32} {ils : alloc.vec.Vec U32}
     {nst nst1 : inductive.Nested} {G : Ghost} {checks checks1 checksOut : nbe.Store}
     (hok : StoreOK input.t.u.levels input.t.scope) (hlw : LevelArenaWF input.t.u.levels) (hinst : InstOK input.t)
-    (hE : EnvOK input.t input.env synthetic.Context.LIVE rows)
-    (unpacked : input.env.name_map.flat = none) (idle : input.views.current = none)
-    (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash input.views.local = Result.ok 0#usize)
+    (hE : EnvOK input.t input.env input.context rows)
+    (names : NameMapTotal input.env) (route : SpellingRouteTotal input)
     (cached : CachedContextOK input)
     (holder : HolderOK input.t input.env checks.verdict_known checks.native)
     (base : HolderOK input.t input.env input.base_verdicts.1 input.base_verdicts.2)
@@ -175,7 +171,7 @@ theorem generate_nested_nested_ok (hauth : AuthorizedMono)
         (alloc.vec.Vec.deref auxrecnames) = Result.ok (.Ok (generated, recursive, reflexive, res, ilsA), inpA, checksA) ∧
       t7.scope = ck5.en.t.scope ∧ ArenaExtends ck5.en.t.u.levels t7.u.levels ∧
       ∃ R : U32 → Option env.Decl, (∀ n d0, rows n = some d0 → R n = some d0) ∧
-        EnvOK out.t out.env synthetic.Context.LIVE R ∧ TermsGrow input.t out.t ∧
+        EnvOK out.t out.env out.context R ∧ TermsGrow input.t out.t ∧
         res.val < arenaLen out.t.u.levels ∧ ArenaExtends input.env.names out.env.names ∧
         NameTablesOK out.env ∧ ∀ W, NativeOK W ⟨checksOut, out.env⟩ → StoreInv W Ghost.init checksOut out.env := by
   sorry
@@ -194,12 +190,10 @@ theorem check_block_nested_ok (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsVali
     {ctors : alloc.vec.Vec inductive.Ctor} {header : inductive.BlockHeader} {kn : nbe.Known}
     (vf : VerifierFrame)
     (hokI : StoreOK input.t.u.levels input.t.scope) (hlwI : LevelArenaWF input.t.u.levels)
-    (hinstI : InstOK input.t) (hEI : EnvOK input.t input.env synthetic.Context.LIVE rows)
-    (hKI : nbe.Known.new input.env synthetic.Context.LIVE = Result.ok kn)
+    (hinstI : InstOK input.t) (hEI : EnvOK input.t input.env input.context rows)
+    (hKI : nbe.Known.new input.env input.context = Result.ok kn)
     (cached : CachedContextOK input) (hclosed : DeclsClosed input.t input.env)
-    (unpacked : input.env.name_map.flat = none) (idle : input.views.current = none)
-    (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash input.views.local = Result.ok 0#usize)
+    (names : NameMapTotal input.env) (route : SpellingRouteTotal input)
     (checks : HolderOK input.t input.env input.package_verdicts.1 input.package_verdicts.2)
     (base : HolderOK input.t input.env input.base_verdicts.1 input.base_verdicts.2)
     (hntI : NameTablesOK input.env) (hnp : header.np.val < 2 ^ 32)
@@ -235,7 +229,7 @@ theorem check_block_nested_ok (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsVali
           inductive.generate inp0 checks1 (alloc.vec.Vec.deref nst2.inds) (alloc.vec.Vec.deref nst2.ctors)
             (alloc.vec.Vec.deref auxrecnames) = Result.ok (.Ok (generated, recursive, reflexive, res, ilsA), inpA, checksA) ∧
           t7.scope = ck5.en.t.scope ∧ ArenaExtends ck5.en.t.u.levels t7.u.levels ∧
-          ∃ R : U32 → Option env.Decl, EnvOK after.t after.env synthetic.Context.LIVE R ∧ NameTablesOK after.env ∧
+          ∃ R : U32 → Option env.Decl, EnvOK after.t after.env after.context R ∧ NameTablesOK after.env ∧
             StoreOK after.t.u.levels after.t.scope ∧ LevelArenaWF after.t.u.levels ∧ InstOK after.t ∧
             TermArenasExtend input.t.scope after.t.scope ∧ ArenaExtends input.t.u.levels after.t.u.levels ∧
             ArenaExtends input.env.names after.env.names) := by

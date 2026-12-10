@@ -21,26 +21,37 @@ open Layered.Check Layered.Builtins
 
 namespace Layered.Check
 
-/-- Splitting `declaration.Input.declare` on a fresh inductive block into `inductive.add_typed`
-and `parse.Input.finish_package`, exporting the outer frame and checking-store invariants. -/
+/-- Inside a module (`parse.views.Input.in_module`), a fresh declaration's names are registered in
+the view (`parse/views.rs` `register_installed`); outside one the input is kept. -/
+def InstalledRegistered (block : declaration.InductiveBlock) (inp2 inp' : parse.Input) : Prop :=
+  (parse.views.Input.in_module inp2 = Result.ok false ∧ inp' = inp2) ∨
+  (parse.views.Input.in_module inp2 = Result.ok true ∧
+    ∃ (names types : alloc.vec.Vec U32),
+      declaration.Declaration.names (.Inductive block) = Result.ok (names, types) ∧
+      parse.views.Input.register_installed inp2 (alloc.vec.Vec.deref names) (alloc.vec.Vec.deref types) =
+        Result.ok inp')
+
+/-- Splitting `declaration.Input.declare` on a fresh inductive block into `inductive.add_typed`,
+`parse.Input.finish_package` and, inside a module, the registration of the installed names,
+exporting the outer frame and checking-store invariants. -/
 theorem inductive_declare_entry_ok
     {inp inp' : parse.Input} {block : declaration.InductiveBlock}
-    (hNoMod : inp.views.current = none)
     (hFresh : declaration.identical.Input.identical_redeclaration inp (.Inductive block) = Result.ok (.Ok false))
     (h : declaration.Input.declare inp (.Inductive block) = Result.ok (.Ok (), inp')) :
-    ∃ inp1 : parse.Input,
+    ∃ inp1 inp2 : parse.Input,
       inductive.add_typed inp block = Result.ok (.Ok (), inp1) ∧
-      parse.Input.finish_package inp1 (.Ok ()) = Result.ok (.Ok (), inp') ∧
-      inp'.t = inp1.t ∧
-      inp'.env = inp1.env ∧
-      InputOuterEq inp' inp ∧
-      inp'.transaction_failed = false ∧
-      inp'.context = inp1.context ∧
-      inp'.generations = inp1.generations ∧
-      inp'.package_verdicts.2 = inp1.package_verdicts.2 ∧
-      inp'.package_verdicts.1 = inp1.package_verdicts.1 ∧
+      parse.Input.finish_package inp1 (.Ok ()) = Result.ok (.Ok (), inp2) ∧
+      InstalledRegistered block inp2 inp' ∧
+      inp2.t = inp1.t ∧
+      inp2.env = inp1.env ∧
+      InputOuterEq inp2 inp ∧
+      inp2.transaction_failed = false ∧
+      inp2.context = inp1.context ∧
+      inp2.generations = inp1.generations ∧
+      inp2.package_verdicts.2 = inp1.package_verdicts.2 ∧
+      inp2.package_verdicts.1 = inp1.package_verdicts.1 ∧
       (HolderOK inp1.t inp1.env inp1.package_verdicts.1 inp1.package_verdicts.2 →
-        HolderOK inp'.t inp'.env inp'.package_verdicts.1 inp'.package_verdicts.2) := by
+        HolderOK inp2.t inp2.env inp2.package_verdicts.1 inp2.package_verdicts.2) := by
   sorry
 
 /-- Per-call entry-point soundness for `declaration.Input.declare` on a fresh safe inductive block,
@@ -49,45 +60,42 @@ theorem inductive_declare_entry_sound
     (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsValidateFrame)
     (hccr : ComputationRulesFrame)
     {rows : U32 → Option env.Decl} {inp inp' : parse.Input} {block : declaration.InductiveBlock}
-    {kn knOut : nbe.Known}
+    {kn : nbe.Known}
     (vf : VerifierFrame)
     (hokI : StoreOK inp.t.u.levels inp.t.scope)
     (hlwI : LevelArenaWF inp.t.u.levels)
     (hinstI : InstOK inp.t)
     (hntI : NameTablesOK inp.env)
-    (hEI : EnvOK inp.t inp.env synthetic.Context.LIVE rows)
-    (hKI : nbe.Known.new inp.env synthetic.Context.LIVE = Result.ok kn)
+    (hEI : EnvOK inp.t inp.env inp.context rows)
+    (hKI : nbe.Known.new inp.env inp.context = Result.ok kn)
     (cached : CachedContextOK inp)
     (hclosed : DeclsClosed inp.t inp.env)
-    (unpacked : inp.env.name_map.flat = none)
-    (hNoMod : inp.views.current = none)
-    (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash inp.views.local = Result.ok 0#usize)
+    (names : NameMapTotal inp.env) (route : SpellingRouteTotal inp)
     (checks : HolderOK inp.t inp.env inp.package_verdicts.1 inp.package_verdicts.2)
     (base : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
     (hSafeBlock : (∀ tyb ∈ block.types.val, tyb.unsafe_ = false) ∧
       (∀ tyb ∈ block.types.val, ∀ cb ∈ tyb.constructors.val, cb.unsafe_ = false))
     (hFresh : declaration.identical.Input.identical_redeclaration inp (.Inductive block) = Result.ok (.Ok false))
     (h : declaration.Input.declare inp (.Inductive block) = Result.ok (.Ok (), inp'))
-    (hKOut : nbe.Known.new inp'.env synthetic.Context.LIVE = Result.ok knOut)
     {g₀ : GenContextC} {K₀ : U32 → Prop} {L₀ : LogicalWorld}
-    (hL₀ : WorldAgreesC (staticWorld inp.t inp.env synthetic.Context.LIVE kn) g₀ K₀ L₀)
+    (hL₀ : WorldAgreesC (staticWorld inp.t inp.env inp.context kn) g₀ K₀ L₀)
     (hL₀nd : L₀.nodes = termCell inp.t.scope)
     (hL₀src : L₀.srcLevels = arenaCell inp.t.u.levels) :
-    ∃ inp1 : parse.Input,
+    ∃ (inp1 inp2 : parse.Input) (knOut : nbe.Known),
       inductive.add_typed inp block = Result.ok (.Ok (), inp1) ∧
-      parse.Input.finish_package inp1 (.Ok ()) = Result.ok (.Ok (), inp') ∧
-      inp'.t = inp1.t ∧
-      inp'.env = inp1.env ∧
-      InputOuterEq inp' inp ∧
-      inp'.transaction_failed = false ∧
-      inp'.context = inp1.context ∧
-      inp'.generations = inp1.generations ∧
-      inp'.package_verdicts.2 = inp1.package_verdicts.2 ∧
-      inp'.package_verdicts.1 = inp1.package_verdicts.1 ∧
+      parse.Input.finish_package inp1 (.Ok ()) = Result.ok (.Ok (), inp2) ∧
+      InstalledRegistered block inp2 inp' ∧
+      inp2.t = inp1.t ∧
+      inp2.env = inp1.env ∧
+      InputOuterEq inp2 inp ∧
+      inp2.transaction_failed = false ∧
+      inp2.context = inp1.context ∧
+      inp2.generations = inp1.generations ∧
+      inp2.package_verdicts.2 = inp1.package_verdicts.2 ∧
+      inp2.package_verdicts.1 = inp1.package_verdicts.1 ∧
       (HolderOK inp1.t inp1.env inp1.package_verdicts.1 inp1.package_verdicts.2 →
-        HolderOK inp'.t inp'.env inp'.package_verdicts.1 inp'.package_verdicts.2) ∧
-      nbe.Known.new inp1.env synthetic.Context.LIVE = Result.ok knOut ∧
+        HolderOK inp2.t inp2.env inp2.package_verdicts.1 inp2.package_verdicts.2) ∧
+      nbe.Known.new inp1.env inp1.context = Result.ok knOut ∧
           ∃ (inds : alloc.vec.Vec inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor)
             (header : inductive.BlockHeader) (input1 : parse.Input) (store : nbe.Store)
             (recorded after : parse.Input) (checked : nbe.Store) (input3 : parse.Input)
@@ -126,8 +134,8 @@ theorem inductive_declare_entry_sound
             (∀ rn ∈ recnames.val, env.Environment.taken input3.env rn = Result.ok false ∧ rn ∉ header.names.val ∧
               ∀ c ∈ ctors.val, c.d.name ≠ rn) ∧
             input3.t = recorded.t ∧ input3.package_verdicts = recorded.package_verdicts ∧ ArenaExtends input1.env.names input3.env.names ∧
-            EnvOK recorded.t input3.env synthetic.Context.LIVE rows ∧
-            nbe.Known.new input3.env synthetic.Context.LIVE = Result.ok kn ∧
+            EnvOK recorded.t input3.env input3.context rows ∧
+            nbe.Known.new input3.env input3.context = Result.ok kn ∧
             CachedContextOK input3 ∧
             input3.env.name_map.flat = none ∧ input3.views.current = none ∧
             storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
@@ -284,7 +292,7 @@ theorem inductive_declare_entry_sound
             TermArenasExtend ck8.en.t.scope out4.t.scope ∧ ArenaExtends ck8.en.t.u.levels out4.t.u.levels ∧
             ArenaExtends ck7.en.t.u.levels ck8.en.t.u.levels ∧
             ArenaExtends input3.env.names out4.env.names ∧ NameTablesOK out4.env ∧
-            nbe.Known.new out4.env synthetic.Context.LIVE = nbe.Known.new input3.env synthetic.Context.LIVE ∧
+            HeadsKept input3.env input3.context out4.env out4.context ∧
             (∀ W', NativeOK W' ⟨checks1, out4.env⟩ → StoreInv W' Ghost.init checks1 out4.env) ∧
             (∀ d ∈ decls.val, RowOK out4.t out4.env d) ∧
             (∀ (n : U32) (d0 : env.Decl), rows n = some d0 → (decls.val.foldl
@@ -294,7 +302,7 @@ theorem inductive_declare_entry_sound
                   Function.update r c.d.name (some (ctorRow i0.params c)))
                 (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
                   rows))) n = some d0) ∧
-            EnvOK out4.t out4.env synthetic.Context.LIVE (decls.val.foldl
+            EnvOK out4.t out4.env out4.context (decls.val.foldl
               (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
               (ctors.val.foldl
                 (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) =>
@@ -336,17 +344,17 @@ theorem inductive_declare_entry_sound
                           TermArenasExtend out4.t.scope inp1.t.scope ∧
                           ArenaExtends out4.t.u.levels inp1.t.u.levels ∧
                           (after.package_verdicts = out4.package_verdicts ∧
-                            nbe.Known.new inp1.env synthetic.Context.LIVE = nbe.Known.new inp.env synthetic.Context.LIVE) ∧
+                            HeadsKept inp.env inp.context inp1.env inp1.context) ∧
                           (∀ W', NativeOK W' ⟨checked, inp1.env⟩ → StoreInv W' Ghost.init checked inp1.env) ∧
                           HolderOK inp1.t inp1.env inp1.package_verdicts.1 inp1.package_verdicts.2 ∧
-                          EnvOK inp1.t inp1.env synthetic.Context.LIVE rowsFinal ∧
+                          EnvOK inp1.t inp1.env inp1.context rowsFinal ∧
                           (∀ n, n ∈ blockNames inds.val ctors.val ([]) ∨ n ∈ decls.val.map (·.name) →
                             ∃ d, rowsFinal n = some d ∧
                               (∀ text, arenaCell inp1.env.names n.val = some text → text ∈ reservedTexts →
                                 d.unsafe_ = false ∧ d.«partial» = false) ∧
                               ∃ (t t' : term.Terms) (ctx : synthetic.Context),
                                 builtins.validate t inp1.env ctx d = Result.ok (.Ok (), t')) ∧
-                          nbe.Known.new inp1.env synthetic.Context.LIVE = Result.ok knOut ∧
+                          nbe.Known.new inp1.env inp1.context = Result.ok knOut ∧
                           ∀ {g₁ g_ck1 : GenContextC} {K₁ : U32 → Prop}
                             (hnd0 : i0.d.params.val.Nodup),
                             GenKnownMatch (engineWorld ck1.en) g_ck1 →
@@ -434,62 +442,62 @@ theorem inductive_declare_entry_sound
                             (∀ n dRaw occ, rows n = some dRaw →
                               B₁.resolve n = some occ → L₀.B.resolve n = some occ) →
                             (∀ n occ, B₁.resolve n = some occ →
-                              ∃ d, (staticWorld inp1.t inp1.env synthetic.Context.LIVE knOut).decl n = some d ∧ d.Safe) →
-                            (∀ n d, CFootprint (staticWorld inp1.t inp1.env synthetic.Context.LIVE knOut) g₁ K₁ n →
-                              (staticWorld inp1.t inp1.env synthetic.Context.LIVE knOut).decl n = some d → d.Safe →
+                              ∃ d, (staticWorld inp1.t inp1.env inp1.context knOut).decl n = some d ∧ d.Safe) →
+                            (∀ n d, CFootprint (staticWorld inp1.t inp1.env inp1.context knOut) g₁ K₁ n →
+                              (staticWorld inp1.t inp1.env inp1.context knOut).decl n = some d → d.Safe →
                               ∃ occ, B₁.resolve n = some occ) →
                             (∀ sp ∈ fixedSpellings,
                               match g₁.resolve sp with
                               | none => B₁.support sp = none
                               | some n =>
-                                match (staticWorld inp1.t inp1.env synthetic.Context.LIVE knOut).decl n with
+                                match (staticWorld inp1.t inp1.env inp1.context knOut).decl n with
                                 | some d =>
                                   if d.unsafe_ = false ∧ d.partial_ = false then
                                     ∃ occ, B₁.resolve n = some occ ∧ B₁.support sp = some occ
                                   else B₁.support sp = none
                                 | none => B₁.support sp = none) →
-                            GenKnownMatch (staticWorld inp1.t inp1.env synthetic.Context.LIVE knOut) g₁ →
+                            GenKnownMatch (staticWorld inp1.t inp1.env inp1.context knOut) g₁ →
                             (∀ n d occ {ι'} (η : Head (L₀.ζ.snoc (.inductive ι)) (.inductive ι'))
                               (sSort : Fin ι'.nsorts) (c : Fin (ι'.nctors sSort)),
-                              (staticWorld inp1.t inp1.env synthetic.Context.LIVE knOut).decl n = some d →
+                              (staticWorld inp1.t inp1.env inp1.context knOut).decl n = some d →
                               B₁.resolve n = some occ → B₁.coord occ = some (.ctor η sSort c) →
-                              ¬ ((staticWorld inp.t inp.env synthetic.Context.LIVE kn).decl n = some d ∧ L₀.B.resolve n = some occ) →
+                              ¬ ((staticWorld inp.t inp.env inp.context kn).decl n = some d ∧ L₀.B.resolve n = some occ) →
                               ∃ ind np nf, d.kind = .Constructor ind np nf) →
                             (∀ n d, g₁.resolve `Nat = some n →
-                              (staticWorld inp1.t inp1.env synthetic.Context.LIVE knOut).decl n = some d → d.Safe →
-                              (g₀.resolve `Nat = some n ∧ ∃ d₀, (staticWorld inp.t inp.env synthetic.Context.LIVE kn).decl n = some d₀ ∧ d₀.Safe) ∨
+                              (staticWorld inp1.t inp1.env inp1.context knOut).decl n = some d → d.Safe →
+                              (g₀.resolve `Nat = some n ∧ ∃ d₀, (staticWorld inp.t inp.env inp.context kn).decl n = some d₀ ∧ d₀.Safe) ∨
                               ∃ natT : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
                                 litC (L₀.E.snoc (.inductive I)) B₁ `Nat List.nil = some natT ∧
                                 (∀ k : Nat, ∃ t : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
                                   litN (L₀.E.snoc (.inductive I)) B₁ k = some t ∧ ((L₀.E.snoc (.inductive I))[.nil] ⊢ t : natT))) →
                             (∀ n d, g₁.resolve `Nat.zero = some n →
-                              (staticWorld inp1.t inp1.env synthetic.Context.LIVE knOut).decl n = some d → d.Safe →
-                              (g₀.resolve `Nat.zero = some n ∧ ∃ d₀, (staticWorld inp.t inp.env synthetic.Context.LIVE kn).decl n = some d₀ ∧ d₀.Safe) ∨
+                              (staticWorld inp1.t inp1.env inp1.context knOut).decl n = some d → d.Safe →
+                              (g₀.resolve `Nat.zero = some n ∧ ∃ d₀, (staticWorld inp.t inp.env inp.context kn).decl n = some d₀ ∧ d₀.Safe) ∨
                               ∃ t : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
                                 litC (L₀.E.snoc (.inductive I)) B₁ `Nat.zero List.nil = some t) →
                             (∀ n d, g₁.resolve `Nat.succ = some n →
-                              (staticWorld inp1.t inp1.env synthetic.Context.LIVE knOut).decl n = some d → d.Safe →
-                              (g₀.resolve `Nat.succ = some n ∧ ∃ d₀, (staticWorld inp.t inp.env synthetic.Context.LIVE kn).decl n = some d₀ ∧ d₀.Safe) ∨
+                              (staticWorld inp1.t inp1.env inp1.context knOut).decl n = some d → d.Safe →
+                              (g₀.resolve `Nat.succ = some n ∧ ∃ d₀, (staticWorld inp.t inp.env inp.context kn).decl n = some d₀ ∧ d₀.Safe) ∨
                               ∃ t : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
                                 litC (L₀.E.snoc (.inductive I)) B₁ `Nat.succ List.nil = some t) →
                             (∀ n d, g₁.resolve `Bool = some n →
-                              (staticWorld inp1.t inp1.env synthetic.Context.LIVE knOut).decl n = some d → d.Safe →
-                              (g₀.resolve `Bool = some n ∧ ∃ d₀, (staticWorld inp.t inp.env synthetic.Context.LIVE kn).decl n = some d₀ ∧ d₀.Safe) ∨
+                              (staticWorld inp1.t inp1.env inp1.context knOut).decl n = some d → d.Safe →
+                              (g₀.resolve `Bool = some n ∧ ∃ d₀, (staticWorld inp.t inp.env inp.context kn).decl n = some d₀ ∧ d₀.Safe) ∨
                               ∃ boolT bt bf : Expr (L₀.ζ.snoc (.inductive ι)) 0 0,
                                 litC (L₀.E.snoc (.inductive I)) B₁ `Bool List.nil = some boolT ∧
                                 litC (L₀.E.snoc (.inductive I)) B₁ `Bool.true List.nil = some bt ∧
                                 litC (L₀.E.snoc (.inductive I)) B₁ `Bool.false List.nil = some bf ∧
                                 ((L₀.E.snoc (.inductive I))[.nil] ⊢ bt : boolT) ∧ ((L₀.E.snoc (.inductive I))[.nil] ⊢ bf : boolT)) →
                             (∀ cname op x y r occ rc,
-                              (staticWorld inp1.t inp1.env synthetic.Context.LIVE knOut).ClassIs cname .Definition →
-                              (staticWorld inp1.t inp1.env synthetic.Context.LIVE knOut).natOp cname = some op →
-                              (staticWorld inp1.t inp1.env synthetic.Context.LIVE knOut).authorized cname →
-                              NativeResult (staticWorld inp1.t inp1.env synthetic.Context.LIVE knOut) op x y r →
+                              (staticWorld inp1.t inp1.env inp1.context knOut).ClassIs cname .Definition →
+                              (staticWorld inp1.t inp1.env inp1.context knOut).natOp cname = some op →
+                              (staticWorld inp1.t inp1.env inp1.context knOut).authorized cname →
+                              NativeResult (staticWorld inp1.t inp1.env inp1.context knOut) op x y r →
                               B₁.resolve cname = some occ → B₁.coord occ = some rc →
-                              (∃ rc₀, (staticWorld inp.t inp.env synthetic.Context.LIVE kn).ClassIs cname .Definition ∧
-                                (staticWorld inp.t inp.env synthetic.Context.LIVE kn).natOp cname = some op ∧
-                                (staticWorld inp.t inp.env synthetic.Context.LIVE kn).authorized cname ∧
-                                NativeResult (staticWorld inp.t inp.env synthetic.Context.LIVE kn) op x y r ∧
+                              (∃ rc₀, (staticWorld inp.t inp.env inp.context kn).ClassIs cname .Definition ∧
+                                (staticWorld inp.t inp.env inp.context kn).natOp cname = some op ∧
+                                (staticWorld inp.t inp.env inp.context kn).authorized cname ∧
+                                NativeResult (staticWorld inp.t inp.env inp.context kn) op x y r ∧
                                 L₀.B.resolve cname = some occ ∧ L₀.B.coord occ = some rc₀ ∧ rc = rc₀.map (.step .refl)) ∨
                               ∃ (h' a' b' T r' : Expr (L₀.ζ.snoc (.inductive ι)) 0 0),
                                 denoteCoord (L₀.E.snoc (.inductive I)) B₁ rc List.nil = some h' ∧
@@ -509,8 +517,8 @@ theorem inductive_declare_entry_sound
                               GenericProjOK L₀.E η₀ (Head.here.map L₀.pre.sigs) sSort c hi ls
                                 ((((L₀.E.get η₀).block.ctors sSort c).ordinary j).level{ls}) (.inl j)) →
                             NewIndPropProjOblig B₁ →
-                            let W₀ := staticWorld inp.t inp.env synthetic.Context.LIVE kn
-                            let W₁ := staticWorld inp1.t inp1.env synthetic.Context.LIVE knOut
+                            let W₀ := staticWorld inp.t inp.env inp.context kn
+                            let W₁ := staticWorld inp1.t inp1.env inp1.context knOut
                             let L_ck1 : LogicalWorld :=
                               LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B
                                 (termCell ck1.en.t.scope) (arenaCell ck1.en.t.u.levels) i0.d.params.val hnd0 false false

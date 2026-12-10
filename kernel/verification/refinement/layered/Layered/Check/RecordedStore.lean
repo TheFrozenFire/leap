@@ -39,8 +39,8 @@ theorem storeInv_of_guard {s : nbe.Store} {ev : env.Environment}
 theorem take_package_store_inv (vf : VerifierFrame) {inp out : parse.Input} {store : nbe.Store}
     {rows : U32 → Option env.Decl}
     (hs : StoreOK inp.t.u.levels inp.t.scope) (hl : LevelArenaWF inp.t.u.levels) (hi : InstOK inp.t)
-    (live : EnvOK inp.t inp.env synthetic.Context.LIVE rows) (cached : CachedContextOK inp)
-    (closed : DeclsClosed inp.t inp.env) (unpacked : inp.env.name_map.flat = none) (route : SpellingRouteTotal inp)
+    (live : EnvOK inp.t inp.env inp.context rows) (cached : CachedContextOK inp)
+    (closed : DeclsClosed inp.t inp.env) (names : NameMapTotal inp.env) (route : SpellingRouteTotal inp)
     (checks : HolderOK inp.t inp.env inp.package_verdicts.1 inp.package_verdicts.2)
     (base : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
     (h : parse.Input.take_package_store inp = Result.ok (store, out)) :

@@ -113,9 +113,9 @@ theorem take_package_store_frame (vf : VerifierFrame) {inp out : parse.Input} {s
 block with it starting from closedness and literal support, and returns the store's verdicts to the input. -/
 theorem check_block_taken {inp out : parse.Input} {inds ctors header recs} {rows}
     (vf : VerifierFrame) (hs : StoreOK inp.t.u.levels inp.t.scope) (hl : LevelArenaWF inp.t.u.levels)
-    (hi : InstOK inp.t) (live : EnvOK inp.t inp.env synthetic.Context.LIVE rows)
+    (hi : InstOK inp.t) (live : EnvOK inp.t inp.env inp.context rows)
     (cached : CachedContextOK inp) (closed : DeclsClosed inp.t inp.env)
-    (unpacked : inp.env.name_map.flat = none) (route : SpellingRouteTotal inp)
+    (names : NameMapTotal inp.env) (route : SpellingRouteTotal inp)
     (checks : HolderOK inp.t inp.env inp.package_verdicts.1 inp.package_verdicts.2)
     (base : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
     (h : inductive.check_block inp inds ctors header recs = Result.ok (.Ok (), out)) :

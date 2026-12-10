@@ -24,7 +24,7 @@ def SpellingAgrees (inp : parse.Input) (ctx : synthetic.Context) : Prop :=
   ∀ text, SpellingText text → synthetic.resolve inp.env ctx text = parse.views.Input.spelling inp text
 
 theorem PackageCapture.spelling_agrees {entry : parse.Input} {checks : nbe.Store} (p : PackageCapture entry checks)
-    (cache : CachedContextOK entry) (unpacked : entry.env.name_map.flat = none) (route : SpellingRouteTotal entry)
+    (cache : CachedContextOK entry) (names : NameMapTotal entry.env) (route : SpellingRouteTotal entry)
     {rows : U32 → Option env.Decl} (table : EnvRows entry.env rows) : SpellingAgrees entry p.ctx := by
   sorry
 
@@ -34,7 +34,7 @@ theorem SpellingAgrees.resolve_live {inp : parse.Input} {ctx : synthetic.Context
     (agreement : SpellingAgrees inp ctx) (table : EnvRows inp.env rows)
     {text : Str} (fixed : SpellingText text) {result : Option U32}
     (captured : synthetic.resolve inp.env ctx text = Result.ok result) :
-    result = none ∨ synthetic.resolve inp.env synthetic.Context.LIVE text = Result.ok result := by
+    result = none ∨ synthetic.resolve inp.env inp.context text = Result.ok result := by
   cases result with
   | none => exact .inl rfl
   | some key =>
@@ -45,7 +45,7 @@ theorem SpellingAgrees.resolve_live {inp : parse.Input} {ctx : synthetic.Context
 /-- A positive spelling in the captured context names a present row in
 the actual view. -/
 theorem PackageCapture.resolve_present {entry : parse.Input} {checks : nbe.Store} (p : PackageCapture entry checks)
-    (cache : CachedContextOK entry) (unpacked : entry.env.name_map.flat = none) (route : SpellingRouteTotal entry)
+    (cache : CachedContextOK entry) (names : NameMapTotal entry.env) (route : SpellingRouteTotal entry)
     {rows : U32 → Option env.Decl} (table : EnvRows entry.env rows) :
     ∀ text, SpellingText text → ∀ n, synthetic.resolve entry.env p.ctx text = Result.ok (some n) → (rows n).isSome := by
   sorry

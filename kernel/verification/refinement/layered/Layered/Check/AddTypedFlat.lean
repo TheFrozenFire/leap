@@ -74,12 +74,10 @@ theorem check_block_flat_ok (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsValida
     {ctors : alloc.vec.Vec inductive.Ctor} {header : inductive.BlockHeader} {kn : nbe.Known}
     (vf : VerifierFrame)
     (hokI : StoreOK input.t.u.levels input.t.scope) (hlwI : LevelArenaWF input.t.u.levels) (hinstI : InstOK input.t)
-    (hEI : EnvOK input.t input.env synthetic.Context.LIVE rows)
-    (hKI : nbe.Known.new input.env synthetic.Context.LIVE = Result.ok kn)
+    (hEI : EnvOK input.t input.env input.context rows)
+    (hKI : nbe.Known.new input.env input.context = Result.ok kn)
     (cached : CachedContextOK input) (hclosed : DeclsClosed input.t input.env)
-    (unpacked : input.env.name_map.flat = none) (idle : input.views.current = none)
-    (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash input.views.local = Result.ok 0#usize)
+    (names : NameMapTotal input.env) (route : SpellingRouteTotal input)
     (checks : HolderOK input.t input.env input.package_verdicts.1 input.package_verdicts.2)
     (base : HolderOK input.t input.env input.base_verdicts.1 input.base_verdicts.2)
     (hntI : NameTablesOK input.env) (hnp : header.np.val < 2 ^ 32)
@@ -100,12 +98,12 @@ theorem check_block_flat_ok (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsValida
       StoreOK out.t.u.levels out.t.scope ∧ LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧
       TermArenasExtend input.t.scope out.t.scope ∧ ArenaExtends input.t.u.levels out.t.u.levels ∧
       ArenaExtends input.env.names out.env.names ∧ NameTablesOK out.env ∧
-      nbe.Known.new out.env synthetic.Context.LIVE = nbe.Known.new input.env synthetic.Context.LIVE ∧
+      HeadsKept input.env input.context out.env out.context ∧
       HolderOK out.t out.env out.package_verdicts.1 out.package_verdicts.2 ∧
       (DepClosed input → Layered.Session.LiteralAdmission out → (∀ c ∈ ctors.val, c.d.name ∈ inds.val.flatMap (·.ctors.val)) →
         (inds.val.flatMap (·.ctors.val)).length = ctors.val.length →
         (∀ c ∈ ctors.val, ∃ x ∈ inds.val, x.d.name = c.induct) → DeclsClosed out.t out.env) ∧
-      ∃ R, EnvOK out.t out.env synthetic.Context.LIVE R ∧
+      ∃ R, EnvOK out.t out.env out.context R ∧
         BlockRows rows R (blockNames inds.val ctors.val ([]) ++ recnames.val) ∧
         (DepClosed input → DepClosed out ∧ out.recording_deps = input.recording_deps ∧
           (input.recording_deps = false → out.stream_memo = input.stream_memo))) := by
@@ -120,12 +118,10 @@ theorem add_typed_flat_ok (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsValidate
     {rows : U32 → Option env.Decl} {input out : parse.Input} {block : declaration.InductiveBlock} {kn : nbe.Known}
     (vf : VerifierFrame)
     (hokI : StoreOK input.t.u.levels input.t.scope) (hlwI : LevelArenaWF input.t.u.levels) (hinstI : InstOK input.t)
-    (hEI : EnvOK input.t input.env synthetic.Context.LIVE rows)
-    (hKI : nbe.Known.new input.env synthetic.Context.LIVE = Result.ok kn)
+    (hEI : EnvOK input.t input.env input.context rows)
+    (hKI : nbe.Known.new input.env input.context = Result.ok kn)
     (cached : CachedContextOK input) (hclosed : DeclsClosed input.t input.env)
-    (unpacked : input.env.name_map.flat = none) (idle : input.views.current = none)
-    (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash input.views.local = Result.ok 0#usize)
+    (names : NameMapTotal input.env) (route : SpellingRouteTotal input)
     (checks : HolderOK input.t input.env input.package_verdicts.1 input.package_verdicts.2)
     (base : HolderOK input.t input.env input.base_verdicts.1 input.base_verdicts.2)
     (hntI : NameTablesOK input.env)
@@ -148,10 +144,10 @@ theorem add_typed_flat_ok (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsValidate
         StoreOK out.t.u.levels out.t.scope ∧ LevelArenaWF out.t.u.levels ∧ InstOK out.t ∧
         TermArenasExtend input.t.scope out.t.scope ∧ ArenaExtends input.t.u.levels out.t.u.levels ∧
         ArenaExtends input.env.names out.env.names ∧ NameTablesOK out.env ∧
-        nbe.Known.new out.env synthetic.Context.LIVE = nbe.Known.new input.env synthetic.Context.LIVE ∧
+        HeadsKept input.env input.context out.env out.context ∧
         HolderOK out.t out.env out.package_verdicts.1 out.package_verdicts.2 ∧
         (DepClosed input → Layered.Session.LiteralAdmission out → DeclsClosed out.t out.env) ∧
-        ∃ R, EnvOK out.t out.env synthetic.Context.LIVE R ∧
+        ∃ R, EnvOK out.t out.env out.context R ∧
           BlockRows rows R (blockNames inds.val ctors.val ([]) ++ recnames.val) ∧
           (DepClosed input → DepClosed out ∧ out.recording_deps = input.recording_deps ∧
             (input.recording_deps = false → out.stream_memo = input.stream_memo))) := by

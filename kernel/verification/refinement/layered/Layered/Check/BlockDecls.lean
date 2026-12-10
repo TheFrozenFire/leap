@@ -53,7 +53,7 @@ theorem block_tail_marks (hbv : BuiltinsValidateFrame) {inX input5 out : parse.I
       (alloc.vec.Vec.deref ils) = Result.ok input5)
     (hval : inductive.validate_all input5 used = Result.ok (.Ok (), out)) {R : U32 → Option env.Decl}
     (hokR : StoreOK inX.t.u.levels inX.t.scope) (hlwR : LevelArenaWF inX.t.u.levels) (hinstR : InstOK inX.t)
-    (hER : EnvOK inX.t inX.env synthetic.Context.LIVE R) (hres' : res.val < arenaLen inX.t.u.levels)
+    (hER : EnvOK inX.t inX.env inX.context R) (hres' : res.val < arenaLen inX.t.u.levels)
     (hfsR : ∀ i ∈ inds.val, DeclFacts inX.t inX.env i.d) (hdc4 : DepClosed inX) :
     ∃ ds, List.Forall₂ (MetaRow recursive reflexive nested res) (inds.val.zip ils.val) ds ∧
       EnvRows out.env (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R) ∧
@@ -129,11 +129,9 @@ def GenerateNestedOK : Prop :=
     (recnames : alloc.vec.Vec U32) (v : alloc.vec.Vec env.Decl × Bool × Bool × Usize × U32 × alloc.vec.Vec U32)
     (rows : U32 → Option env.Decl) (kn : nbe.Known) (G : Ghost) (checks checksOut : nbe.Store),
     StoreOK input3.t.u.levels input3.t.scope → LevelArenaWF input3.t.u.levels → InstOK input3.t →
-    EnvOK input3.t input3.env synthetic.Context.LIVE rows → NameTablesOK input3.env →
-    nbe.Known.new input3.env synthetic.Context.LIVE = Result.ok kn →
-    CachedContextOK input3 → input3.env.name_map.flat = none → input3.views.current = none →
-    storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-      input3.views.local = Result.ok 0#usize →
+    EnvOK input3.t input3.env input3.context rows → NameTablesOK input3.env →
+    nbe.Known.new input3.env input3.context = Result.ok kn →
+    CachedContextOK input3 → NameMapTotal input3.env → SpellingRouteTotal input3 →
     HolderOK input3.t input3.env checks.verdict_known checks.native →
     HolderOK input3.t input3.env input3.base_verdicts.1 input3.base_verdicts.2 →
     StoreInv (staticWorld input3.t input3.env input3.context input3.context.known) G checks input3.env →
@@ -160,11 +158,11 @@ def GenerateNestedOK : Prop :=
       v.2.2.2.2.1.val < arenaLen out4.t.u.levels ∧
       TermArenasExtend input3.t.scope out4.t.scope ∧ ArenaExtends input3.t.u.levels out4.t.u.levels ∧
       ArenaExtends input3.env.names out4.env.names ∧ NameTablesOK out4.env ∧
-      nbe.Known.new out4.env synthetic.Context.LIVE = nbe.Known.new input3.env synthetic.Context.LIVE ∧
+      HeadsKept input3.env input3.context out4.env out4.context ∧
       (∀ W', NativeOK W' ⟨checksOut, out4.env⟩ → StoreInv W' Ghost.init checksOut out4.env) ∧
       HolderOK out4.t out4.env checksOut.verdict_known checksOut.native ∧
       (∀ x ∈ inds.val, DeclFacts out4.t out4.env x.d) ∧
-      ∃ R, EnvOK out4.t out4.env synthetic.Context.LIVE R ∧ ∀ n d, rows n = some d → R n = some d
+      ∃ R, EnvOK out4.t out4.env out4.context R ∧ ∀ n d, rows n = some d → R n = some d
 
 theorem generateNestedOK : GenerateNestedOK := by
   sorry
@@ -222,7 +220,7 @@ theorem block_tail_declsClosed (hbv : BuiltinsValidateFrame) {input out4 input5 
     (hval : inductive.validate_all input5 used = Result.ok (.Ok (), out))
     (hused : ∀ n, n ∈ blockNames inds.val ctors.val ([]) ∨ n ∈ decls.val.map (·.name) → SetMem used n)
     (hokR : StoreOK out4.t.u.levels out4.t.scope) (hlwR : LevelArenaWF out4.t.u.levels) (hinstR : InstOK out4.t)
-    (hER : EnvOK out4.t out4.env synthetic.Context.LIVE R) (hres : res.val < arenaLen out4.t.u.levels)
+    (hER : EnvOK out4.t out4.env out4.context R) (hres : res.val < arenaLen out4.t.u.levels)
     (hfsR : ∀ i ∈ inds.val, DeclFacts out4.t out4.env i.d) (hdc4 : DepClosed out4)
     (hdepOut : DepClosed out) (hlitOut : LiteralAdmission out)
     (hkeep : ∀ n d, rows n = some d → R n = some d)
