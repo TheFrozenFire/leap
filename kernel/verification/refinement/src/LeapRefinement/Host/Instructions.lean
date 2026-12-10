@@ -200,7 +200,7 @@ def sourceCall : (k : Site) → Arg k → Result (Reply k)
   | .removeFile, p => std.fs.remove_file (Shared0T.Insts.CoreConvertAsRef std.path.PathBuf.Insts.CoreConvertAsRefPath) p
   | .mappedAligned, s => flat.mapped.aligned s
   | .channelNew k, () => std.sync.mpsc.channel k.Msg
-  | .send _, (s, v) => std.sync.mpsc.Sender.send s v
+  | .send k, (s, v) => std.sync.mpsc.Sender.send (T := k.Msg) s v
   | .recv _, r => std.sync.mpsc.Receiver.recv r
   | .senderClone _, s => std.sync.mpsc.Sender.Insts.CoreCloneClone.clone s
   | .mutexIntoInner, m => std.sync.poison.mutex.Mutex.into_inner m

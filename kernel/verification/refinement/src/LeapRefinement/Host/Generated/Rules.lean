@@ -106,7 +106,7 @@ def mappedAligned  (s : Arg .mappedAligned) : BodyImplementation (flat.mapped.al
 def channelNew (k : MessageKind) : BodyImplementation (std.sync.mpsc.channel k.Msg) :=
   BodyImplementation.read (.channelNew k) ()
 
-def send (k : MessageKind) : ∀ s v, BodyImplementation (std.sync.mpsc.Sender.send s v) :=
+def send (k : MessageKind) : ∀ s v, BodyImplementation (std.sync.mpsc.Sender.send (T := k.Msg) s v) :=
   fun s v => BodyImplementation.read (.send k) (s, v)
 
 def recv (k : MessageKind) (r : Arg (.recv k)) : BodyImplementation (std.sync.mpsc.Receiver.recv r) :=
