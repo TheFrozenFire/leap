@@ -103,8 +103,24 @@ theorem SpellTrack.cached {cap inp : parse.Input} {rows0 rows : U32 → Option e
     (cache : CachedContextOK cap) (unpacked : cap.env.name_map.flat = none)
     (hctx : inp.context = cap.context) (hv : inp.views = cap.views) (hgen : inp.generations = cap.generations) :
     CachedContextOK inp := by
-  sorry
-
+  obtain ⟨hres, hlive, hle, hspell⟩ := cache
+  refine ⟨fun i text o ht hk => ?_, by rw [hctx]; exact hlive, by rw [hctx, hgen]; exact hle,
+    fun text hst o ho => ?_⟩
+  · rw [hctx, resolve_nonlive_env hlive]
+    exact hres i text o ht (by rw [← hctx]; exact hk)
+  · obtain ⟨o', hn0⟩ := nameGet_total unpacked text
+    have hn : nameGet inp.env text = Result.ok o' := (T.names text hst).trans hn0
+    have hsp : parse.views.Input.spelling inp text = parse.views.Input.spelling cap text := by
+      rw [spelling_rows hr hn, spelling_rows hr0 hn0]
+      cases o' with
+      | none => rfl
+      | some n =>
+        have hsame : parse.views.Input.visible_constant inp n = parse.views.Input.visible_constant cap n := by
+          unfold parse.views.Input.visible_constant
+          rw [hv]
+        simp only [spellingWithRows, hsame, hv, T.rows text n hst hn0]
+    rw [hctx, resolve_nonlive_env hlive]
+    exact hspell text hst o (by rw [← hsp]; exact ho)
 /-- The cached context of `inp` is the one captured fresh at `cap`, and since then the environment only
 wrote tracked rows. -/
 structure CacheTrack (cap inp : parse.Input) : Prop where
