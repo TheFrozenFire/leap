@@ -409,6 +409,11 @@ pub(super) struct Zygote<'a> {
     /// there and the cache lacks, and the published modules' artifacts it read from their checkpoints.
     cache: Option<CacheInputs<'a>>,
     uncached: Vec<bool>,
+    /// The selected modules the user's cache has no entry of under any key (`UserCache::has_module`): built whatever
+    /// their imports' artifacts, so their imports are installed as they publish, not once the module is ready.
+    unrecorded: Vec<bool>,
+    /// The module keys of the selected modules, for the cache's lookups.
+    module_keys: Vec<Option<crate::artifact::Hash>>,
     published: Vec<Option<Option<crate::artifact::Hash>>>,
     /// Live progress stream (`progress.jsonl` in the build's output directory), written as modules publish.
     progress: fs::File,
@@ -435,10 +440,22 @@ impl<'a> Zygote<'a> {
             .open(cx.out.join("progress.jsonl")).expect("the build's progress stream");
         let n = layout.names.len();
         let needs_verify = (0..n).map(|k| lane.is_published(k)).collect();
+        let to_key: Vec<usize> = (layout.deps..n).filter(|&k| cache.is_some() && selected[k]).collect();
+        let keys = super::par::map(&to_key, |&k| {
+            let c = cache.as_ref().expect("the user's cache");
+            let settings = c.settings.get(&layout.names[k]).map_or("", |raw| raw.get());
+            let key = super::driver::module_cache_key(layout, &c.base, k, settings);
+            (key, c.cache.has_module(&key))
+        });
+        let (mut module_keys, mut unrecorded) = (vec![None; n], vec![false; n]);
+        for (&k, (key, recorded)) in to_key.iter().zip(keys) {
+            module_keys[k] = Some(key);
+            unrecorded[k] = !recorded;
+        }
         let mut zygote = Zygote { cx, layout, stripe, lane, held, settled: vec![false; n], trace, kernels: 0, root: lanes.root.clone(), restages: 0,
             simp_restages: 0, last_simp_file: None, inst_restages: 0, last_inst_file: None, installed_count: 0,
             learned: Default::default(), persisted_learned: Default::default(), prepared_since_ir_release: 0, cache,
-            uncached: vec![false; n], published: vec![None; n], parser_reports: Default::default(), lane_module: vec![None; lanes.count],
+            uncached: vec![false; n], unrecorded, module_keys, published: vec![None; n], parser_reports: Default::default(), lane_module: vec![None; lanes.count],
             ended: Vec::new(), absorbed_directory: false, uncached_count: 0, install_stamp: (u64::MAX, 0), progress, reported: vec![false; n], needs_verify, info_dirty: true };
         zygote.restage_inst();
         zygote
@@ -450,7 +467,7 @@ impl<'a> Zygote<'a> {
         let Zygote {
             cx: _, layout: _, stripe, lane, held: _, settled, trace, kernels: _, root, restages: _,
             simp_restages: _, last_simp_file, inst_restages: _, last_inst_file, installed_count: _, learned, persisted_learned, prepared_since_ir_release: _, parser_reports, cache: _,
-            lane_module, ended, absorbed_directory: _, uncached_count: _, install_stamp: _, uncached, published, progress, reported, needs_verify,
+            lane_module, ended, absorbed_directory: _, uncached_count: _, install_stamp: _, uncached, unrecorded, module_keys, published, progress, reported, needs_verify,
             info_dirty: _,
         } = self;
         drop(trace);
@@ -460,7 +477,7 @@ impl<'a> Zygote<'a> {
         drop(watch);
         std::mem::forget((
             stripe, selected, priority, importers, unpublished_imports, newly_published, newly_ready, owned, local, queue, imports, lp, claimed, gone,
-            settled, root, last_simp_file, last_inst_file, learned, persisted_learned, parser_reports, lane_module, ended, uncached, published, reported, needs_verify,
+            settled, root, last_simp_file, last_inst_file, learned, persisted_learned, parser_reports, lane_module, ended, uncached, unrecorded, module_keys, published, reported, needs_verify,
         ));
     }
 
@@ -525,10 +542,11 @@ impl<'a> Zygote<'a> {
             let imports: Vec<Vec<(usize, Option<crate::artifact::Hash>)>> = ready.iter()
                 .map(|&k| self.lane.imports[k].clone().into_iter().map(|j| (j, self.published_artifact(j))).collect()).collect();
             let (c, layout) = (self.cache.as_ref().expect("the user's cache"), self.layout);
+            let module_keys = &self.module_keys;
             let entries = super::par::map(&ready.iter().zip(&imports).collect::<Vec<_>>(), |&(&k, imports)| {
-                let settings = c.settings.get(&layout.names[k]).map_or("", |raw| raw.get());
+                let module = module_keys[k].as_ref().expect("a selected module's module key");
                 let artifact = |j| imports.iter().find(|&&(i, _)| i == j).and_then(|&(_, hash)| hash);
-                super::driver::cache_key(layout, &c.base, c.set_hashes, k, settings, artifact).and_then(|key| c.cache.lookup(&key, &layout.files[k]))
+                super::driver::cache_key(layout, module, c.set_hashes, k, artifact).and_then(|key| c.cache.lookup(&key, &layout.files[k]))
                     .filter(|entry| !c.leap_only || super::user_cache::leap_built(c.cache, entry))
             });
             for (k, entry) in ready.into_iter().zip(entries) {
@@ -576,13 +594,13 @@ impl<'a> Zygote<'a> {
         for k in self.layout.deps..n {
             if self.settled[k] || !self.lane.is_published(k) { continue; }
             let directly_needed = self.lane.importers[k].iter().any(|&d| {
-                self.lane.selected[d] && !self.lane.is_published(d) && (!has_cache || self.uncached[d])
+                self.lane.selected[d] && !self.lane.is_published(d) && (!has_cache || self.uncached[d] || self.unrecorded[d])
             });
             if !directly_needed {
                 let needed = needed_full.get_or_insert_with(|| {
                     let mut needed = vec![false; n];
                     for d in (self.layout.deps..n).rev() {
-                        let to_build = !self.lane.is_published(d) && (!has_cache || self.uncached[d]);
+                        let to_build = !self.lane.is_published(d) && (!has_cache || self.uncached[d] || self.unrecorded[d]);
                         if self.lane.selected[d] && (needed[d] || to_build) {
                             for &j in &self.lane.imports[d] { needed[j] = true; }
                         }
