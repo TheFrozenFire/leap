@@ -122,14 +122,85 @@ theorem importer_level_loop_ok {names : verified_arena.Arena (alloc.sync.Arc Str
     (hsn : TermNamesIn src names) :
     ∀ (ret : alloc.vec.Vec (U32 × Bool)) (i i' : error.Importer),
       error.Importer.level_loop ret i = .ok i' → ImporterOK names src t₀ i → ImporterOK names src t₀ i' := by
-  sorry
+  partial_induct error.Importer.level_loop
+  intro loop ih ret i i' h hi
+  obtain ⟨⟨o, ret1⟩, hpop, h⟩ := bind_eq_ok h
+  cases o with
+  | none => cases Result.ok_injective h; exact hi
+  | some p =>
+    obtain ⟨l, ready⟩ := p
+    obtain ⟨b, _, h⟩ := bind_eq_ok h
+    split at h
+    · exact ih ret1 i i' h hi
+    · simp only [lift, bind_ok] at h
+      obtain ⟨node, hnode, h⟩ := bind_eq_ok h
+      have hcell : arenaCell i.source.u.levels l.val = some node := by
+        have := arenaCell_of_index (α := level_ast.Univ) hnode
+        rwa [U32.cast_Usize_val_eq] at this
+      split at h
+      · obtain ⟨node1, hn1, h⟩ := bind_eq_ok h
+        have hunc : UnivNamesIn (arenaLen names) node1 := by
+          cases node with
+          | Zero => cases Result.ok_injective hn1; trivial
+          | Param p2 =>
+            cases Result.ok_injective hn1
+            have hc' : arenaCell src.u.levels l.val = some (.Param p2) := by
+              rw [← hi.source]; exact hcell
+            exact hsn.levels l.val _ hc'
+          | Succ a => obtain ⟨i2, _, hn1⟩ := bind_eq_ok hn1; cases Result.ok_injective hn1; trivial
+          | Max a b1 =>
+            obtain ⟨i2, _, hn1⟩ := bind_eq_ok hn1
+            obtain ⟨i3, _, hn1⟩ := bind_eq_ok hn1
+            cases Result.ok_injective hn1; trivial
+          | IMax a b1 =>
+            obtain ⟨i2, _, hn1⟩ := bind_eq_ok hn1
+            obtain ⟨i3, _, hn1⟩ := bind_eq_ok hn1
+            cases Result.ok_injective hn1; trivial
+        obtain ⟨⟨out, u⟩, hlev', h⟩ := bind_eq_ok h
+        obtain ⟨_, _, h⟩ := bind_eq_ok h
+        have hlev : term.Terms.level i.target node1 = .ok (out, { i.target with u }) := by
+          unfold term.Terms.level
+          rw [hlev']
+          simp only [bind_ok, Prod.mk.injEq, true_and]
+          rfl
+        obtain ⟨ht, hn, hpre, -⟩ := terms_level_phys_frame hi.target hi.targetNames hunc hlev
+        exact ih ret1 _ i' h ⟨hi.source, ht, hn, hi.grows.trans hpre⟩
+      · obtain ⟨ret2, _, h⟩ := bind_eq_ok h
+        obtain ⟨s', _, h⟩ := bind_eq_ok h
+        obtain ⟨todo, _, h⟩ := bind_eq_ok h
+        exact ih todo i i' h hi
 
 /-- `Importer::level` keeps `ImporterOK`. Route: unfold; `importer_level_loop_ok`. -/
 theorem importer_level_ok {names : verified_arena.Arena (alloc.sync.Arc Str)} {src t₀ : term.Terms}
     (hsn : TermNamesIn src names) {i i' : error.Importer} {root r : U32}
     (h : error.Importer.level i root = .ok (r, i')) (hi : ImporterOK names src t₀ i) :
     ImporterOK names src t₀ i' := by
-  sorry
+  unfold error.Importer.level at h
+  simp only [lift, bind_ok] at h
+  obtain ⟨i0, hloop, h⟩ := bind_eq_ok h
+  obtain ⟨i1, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact importer_level_loop_ok hsn _ i i' hloop hi
+
+/-- The constant-levels loop keeps `ImporterOK`, in the shape `partial_induct` needs. -/
+private theorem importer_expr_loop0_loop0_aux {names : verified_arena.Arena (alloc.sync.Arc Str)}
+    {src t₀ : term.Terms} (hsn : TermNamesIn src names) (root : U32)
+    (todo : alloc.vec.Vec (U32 × Bool)) (e : U32) (ready : Bool) (e1 : U32) (ready1 : Bool)
+    (n n1 : U32) (us : expr_ast.universe_args.UniverseArgs) (s : Slice U32) (t t1 : term.Terms) :
+    ∀ (iter : core.slice.iter.Iter U32) (self : error.Importer) (imported : alloc.vec.Vec U32)
+      (out : error.Importer × alloc.vec.Vec U32),
+      error.Importer.expr_loop0_loop0 iter self root todo e ready e1 ready1 n n1 us imported s t t1 =
+        .ok out →
+      ImporterOK names src t₀ self → ImporterOK names src t₀ out.1 := by
+  partial_induct error.Importer.expr_loop0_loop0
+  intro loop ih iter self imported out h hi
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  cases o with
+  | none => cases Result.ok_injective h; exact hi
+  | some level =>
+    obtain ⟨⟨i0, self1⟩, hlev, h⟩ := bind_eq_ok h
+    obtain ⟨imported1, _, h⟩ := bind_eq_ok h
+    exact ih iter1 self1 imported1 out h (importer_level_ok hsn hlev hi)
 
 /-- The loop importing a constant's levels keeps `ImporterOK`. Route: `partial_induct
 error.Importer.expr_loop0_loop0` with `importer_level_ok`. -/
@@ -142,7 +213,8 @@ theorem importer_expr_loop0_loop0_ok {names : verified_arena.Arena (alloc.sync.A
       error.Importer.expr_loop0_loop0 iter self root todo e ready e1 ready1 n n1 us imported s t t1 =
         .ok out →
       ImporterOK names src t₀ self → ImporterOK names src t₀ out.1 := by
-  sorry
+  intro iter self root todo e ready e1 ready1 n n1 us imported s t t1 out h hi
+  exact importer_expr_loop0_loop0_aux hsn root todo e ready e1 ready1 n n1 us s t t1 iter self imported out h hi
 
 /-- The expression import loop keeps `ImporterOK`. Route: `partial_induct error.Importer.expr_loop0`.
 A `ready` entry unpacks the source cell (`unpack_cellNames` with `hst.store` and
