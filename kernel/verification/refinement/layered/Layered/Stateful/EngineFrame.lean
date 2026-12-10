@@ -249,11 +249,6 @@ theorem engine_check_telescope_keeps_key {en en' : nbe.Engine} {ty : U32} {r : c
     (h : nbe.Engine.check_telescope en ty = .ok (r, en')) : NamesKey.of en' = NamesKey.of en := by
   sorry
 
-/-- `Engine.quote` keeps the engine's fixed parts. Route: the `quote` mutual block's induction (as `quote_terms_phys_frame`), with `engine_apply_keeps_key`/`engine_instantiate_keeps_key` for `quote_body`; term writes only replace `t`. -/
-theorem engine_quote_keeps_key {en en' : nbe.Engine} {v : nbe.V} {r : core.result.Result U32 nbe.Fail}
-    (h : nbe.Engine.quote en v = .ok (r, en')) : NamesKey.of en' = NamesKey.of en := by
-  sorry
-
 /-- `Engine.apply` keeps the engine's fixed parts. Route: as `engine_eval_keeps_key`. -/
 theorem engine_apply_keeps_key {en en' : nbe.Engine} {f x : nbe.V} {r : core.result.Result nbe.V nbe.Fail}
     (h : nbe.Engine.apply en f x = .ok (r, en')) : NamesKey.of en' = NamesKey.of en := by
@@ -269,12 +264,17 @@ theorem engine_export_level_keeps_key {en en' : nbe.Engine} {l l' : U32}
     (h : nbe.Engine.export_level en l = .ok (l', en')) : NamesKey.of en' = NamesKey.of en := by
   sorry
 
+/-- `Engine.quote` keeps the engine's fixed parts. Route: the `quote` mutual block's induction (as `quote_terms_phys_frame`), with `engine_apply_keeps_key`/`engine_instantiate_keeps_key` for `quote_body`; term writes only replace `t`. -/
+theorem engine_quote_keeps_key {en en' : nbe.Engine} {v : nbe.V} {r : core.result.Result U32 nbe.Fail}
+    (h : nbe.Engine.quote en v = .ok (r, en')) : NamesKey.of en' = NamesKey.of en := by
+  sorry
+
 /-- `diagnostic::exception` keeps the engine's fixed parts. Route: its loops (as `exception_terms_phys_frame`) with `engine_quote_keeps_key` and `engine_export_level_keeps_key`. -/
 theorem exception_keeps_key {en en' : nbe.Engine} {f : nbe.Failure} {err : error_ast.Error error.Diagnostic}
     (h : nbe.diagnostic.exception en f = .ok (err, en')) : NamesKey.of en' = NamesKey.of en := by
   sorry
 
-/-- `diagnostic::verdict` keeps the engine's fixed parts on every path. Route: `take_failure`, `impl.wanted` and the local-context and failure resets touch other fields; `exception_keeps_key`. -/
+/-- `diagnostic::verdict` keeps the engine's fixed parts on every path. Route: `take_failure` keeps the key (it only takes the failure) and `impl.wanted` returns no engine; `exception_keeps_key`. -/
 theorem diagnostic_verdict_keeps_key {T : Type} {en en' : nbe.Engine} {r : core.result.Result T nbe.Fail} {r' : core.result.Result T (error_ast.Error error.Diagnostic)}
     (h : nbe.diagnostic.verdict en r = .ok (r', en')) : NamesKey.of en' = NamesKey.of en := by
   sorry
@@ -901,32 +901,6 @@ theorem checker_local_terms_phys_frame {ck ck' : check.Checker}
     res.val < termLen ck'.en.t.scope := by
   sorry
 
-/-- Name-blind `Checker.checked_local`: preserves `EngineTermsPhysOK` and `TermsPrefix` across
-every `param_locals` iteration in `Nested::new_template` (zero `TermNamesIn` premise). 
-Route: `engine_infer_term_terms_phys_frame` (the type check), then `checker_local_terms_phys_frame`; `env` is kept by `engine_infer_term_keeps_key` (`congrArg NamesKey.env`) and `checker_local_terms_phys_frame`. -/
-theorem checker_checked_local_terms_phys_frame {ck ck' : check.Checker}
-    {ty : U32} {binder : Option U32}
-    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
-    (hp : EngineTermsPhysOK ck.en) (hty : ty.val < termLen ck.en.t.scope)
-    (h : check.Checker.checked_local ck ty binder = .ok (r, ck')) :
-    EngineTermsPhysOK ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
-    (∀ res, r = .Ok res → res.val < termLen ck'.en.t.scope) := by
-  sorry
-
-/-- Name-blind `Checker.pi`: preserves `EngineTermsPhysOK`, `TermsPrefix`, and output bounds
-across `param_locals` (zero `TermNamesIn` premise). 
-Route: `checker_whnf_terms_phys_frame`, with `env` kept along it by the `*_keeps_key` frames of `Checker.reduce`'s and `certify`'s steps (`engine_eval_term_keeps_key`, `engine_weak_head_keeps_key`, `engine_read_back_keeps_key`, `engine_infer_term_keeps_key`, `engine_level_of_sort_keeps_key`, `engine_export_level_keeps_key`, `engine_types_agree_keeps_key`); reading the reduct's `Pi` node and `local_context` leave the engine alone; the returned handles are the node's children (`packedChildrenIn_of_cell` on the store) or the reduct itself; the refusal builds an error with no storage. -/
-theorem checker_pi_terms_phys_frame {ck ck' : check.Checker} {e : U32}
-    {r : core.result.Result (U32 × U32 × U32) (error_ast.Error error.Diagnostic)}
-    (hp : EngineTermsPhysOK ck.en) (he : e.val < termLen ck.en.t.scope)
-    (h : check.Checker.pi ck e = .ok (r, ck')) :
-    EngineTermsPhysOK ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
-    (∀ a b c, r = .Ok (a, b, c) →
-      a.val < termLen ck'.en.t.scope ∧
-      b.val < termLen ck'.en.t.scope ∧
-      c.val < termLen ck'.en.t.scope) := by
-  sorry
-
 /-- Name-blind `Engine.eval_term`: the evaluator at the root environment, then the verdict. Route:
 `engine_eval_terms_phys_frame`, then `diagnostic_verdict_terms_phys_frame`. -/
 theorem engine_eval_term_terms_phys_frame {en en' : nbe.Engine} {e : U32}
@@ -952,6 +926,27 @@ theorem engine_level_of_sort_terms_phys_frame {en en' : nbe.Engine} {v : nbe.V}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
     (hp : EngineTermsPhysOK en) (h : nbe.Engine.level_of_sort en v = .ok (r, en')) :
     EngineTermsPhysOK en' ∧ TermsPrefix en.t en'.t := by
+  sorry
+
+/-- Name-blind `Checker.infer`: preserves `EngineTermsPhysOK` and `TermsPrefix` on both `Ok` and
+`Err` with zero `TermNamesIn` premise. Route: `engine_infer_term_terms_phys_frame`; on `Ok`,
+`engine_read_back_terms_phys_frame`. -/
+theorem checker_infer_terms_phys_frame {ck ck' : check.Checker}
+    {e : U32} {check1 : Bool} {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (hp : EngineTermsPhysOK ck.en) (he : e.val < termLen ck.en.t.scope)
+    (h : check.Checker.infer ck e check1 = .ok (r, ck')) :
+    EngineTermsPhysOK ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧
+    (∀ res, r = .Ok res → res.val < termLen ck'.en.t.scope) := by
+  sorry
+
+/-- Name-blind `Checker.defeq`. Route: `engine_eval_term_terms_phys_frame` on `a`, then on `b` (its
+bound carried along the prefix, `termLen_le_of_prefix`), then `engine_types_agree_terms_phys_frame`. -/
+theorem checker_defeq_terms_phys_frame {ck ck' : check.Checker}
+    {a b : U32} {r : core.result.Result Bool (error_ast.Error error.Diagnostic)}
+    (hp : EngineTermsPhysOK ck.en)
+    (ha : a.val < termLen ck.en.t.scope) (hb : b.val < termLen ck.en.t.scope)
+    (h : check.Checker.defeq ck a b = .ok (r, ck')) :
+    EngineTermsPhysOK ck'.en ∧ TermsPrefix ck.en.t ck'.en.t := by
   sorry
 
 /-- Name-blind `Checker.reduce`: a weak head normal form is returned as is, otherwise evaluated,
@@ -989,27 +984,6 @@ theorem checker_certify_terms_phys_frame {ck ck' : check.Checker} {e w : U32}
     EngineTermsPhysOK ck'.en ∧ TermsPrefix ck.en.t ck'.en.t := by
   sorry
 
-/-- Name-blind `Checker.infer`: preserves `EngineTermsPhysOK` and `TermsPrefix` on both `Ok` and
-`Err` with zero `TermNamesIn` premise. Route: `engine_infer_term_terms_phys_frame`; on `Ok`,
-`engine_read_back_terms_phys_frame`. -/
-theorem checker_infer_terms_phys_frame {ck ck' : check.Checker}
-    {e : U32} {check1 : Bool} {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
-    (hp : EngineTermsPhysOK ck.en) (he : e.val < termLen ck.en.t.scope)
-    (h : check.Checker.infer ck e check1 = .ok (r, ck')) :
-    EngineTermsPhysOK ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧
-    (∀ res, r = .Ok res → res.val < termLen ck'.en.t.scope) := by
-  sorry
-
-/-- Name-blind `Checker.defeq`. Route: `engine_eval_term_terms_phys_frame` on `a`, then on `b` (its
-bound carried along the prefix, `termLen_le_of_prefix`), then `engine_types_agree_terms_phys_frame`. -/
-theorem checker_defeq_terms_phys_frame {ck ck' : check.Checker}
-    {a b : U32} {r : core.result.Result Bool (error_ast.Error error.Diagnostic)}
-    (hp : EngineTermsPhysOK ck.en)
-    (ha : a.val < termLen ck.en.t.scope) (hb : b.val < termLen ck.en.t.scope)
-    (h : check.Checker.defeq ck a b = .ok (r, ck')) :
-    EngineTermsPhysOK ck'.en ∧ TermsPrefix ck.en.t ck'.en.t := by
-  sorry
-
 /-- Name-blind `Checker.whnf`. Route: `checker_reduce_terms_phys_frame`; on `Ok w`,
 `checker_certify_terms_phys_frame` with `e` (carried along the prefix) and `w`. -/
 theorem checker_whnf_terms_phys_frame {ck ck' : check.Checker}
@@ -1018,6 +992,32 @@ theorem checker_whnf_terms_phys_frame {ck ck' : check.Checker}
     (h : check.Checker.whnf ck e = .ok (r, ck')) :
     EngineTermsPhysOK ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧
     (∀ res, r = .Ok res → res.val < termLen ck'.en.t.scope) := by
+  sorry
+
+/-- Name-blind `Checker.checked_local`: preserves `EngineTermsPhysOK` and `TermsPrefix` across
+every `param_locals` iteration in `Nested::new_template` (zero `TermNamesIn` premise). 
+Route: `engine_infer_term_terms_phys_frame` (the type check), then `checker_local_terms_phys_frame`; `env` is kept by `engine_infer_term_keeps_key` (`congrArg NamesKey.env`) and `checker_local_terms_phys_frame`. -/
+theorem checker_checked_local_terms_phys_frame {ck ck' : check.Checker}
+    {ty : U32} {binder : Option U32}
+    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (hp : EngineTermsPhysOK ck.en) (hty : ty.val < termLen ck.en.t.scope)
+    (h : check.Checker.checked_local ck ty binder = .ok (r, ck')) :
+    EngineTermsPhysOK ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
+    (∀ res, r = .Ok res → res.val < termLen ck'.en.t.scope) := by
+  sorry
+
+/-- Name-blind `Checker.pi`: preserves `EngineTermsPhysOK`, `TermsPrefix`, and output bounds
+across `param_locals` (zero `TermNamesIn` premise). 
+Route: `checker_whnf_terms_phys_frame`, with `env` kept along it by the `*_keeps_key` frames of `Checker.reduce`'s and `certify`'s steps (`engine_eval_term_keeps_key`, `engine_weak_head_keeps_key`, `engine_read_back_keeps_key`, `engine_infer_term_keeps_key`, `engine_level_of_sort_keeps_key`, `engine_export_level_keeps_key`, `engine_types_agree_keeps_key`); reading the reduct's `Pi` node and `local_context` leave the engine alone; the returned handles are the node's children (`packedChildrenIn_of_cell` on the store) or the reduct itself; the refusal builds an error with no storage. -/
+theorem checker_pi_terms_phys_frame {ck ck' : check.Checker} {e : U32}
+    {r : core.result.Result (U32 × U32 × U32) (error_ast.Error error.Diagnostic)}
+    (hp : EngineTermsPhysOK ck.en) (he : e.val < termLen ck.en.t.scope)
+    (h : check.Checker.pi ck e = .ok (r, ck')) :
+    EngineTermsPhysOK ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
+    (∀ a b c, r = .Ok (a, b, c) →
+      a.val < termLen ck'.en.t.scope ∧
+      b.val < termLen ck'.en.t.scope ∧
+      c.val < termLen ck'.en.t.scope) := by
   sorry
 
 /-- Full `Checker.{infer, defeq, whnf}` preserve `EnginePhysOK`, `TermsPrefix`, and
