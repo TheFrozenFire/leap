@@ -22,7 +22,11 @@ EXPECTED = (
 
 
 def module_body(source):
-    """The text between `mod mapped {` and its matching brace."""
+    """The text between `mod mapped {` and its matching brace, with `//` comments removed first so that no brace in a
+    comment counts. Block comments are refused."""
+    if "/*" in source:
+        raise SystemExit("flat.rs has a block comment, which the brace count would not see through")
+    source = "\n".join(line.split("//")[0] for line in source.splitlines())
     start = re.search(r"^mod mapped \{", source, re.M)
     if not start:
         raise SystemExit("flat.rs has no `mod mapped`")
@@ -35,8 +39,7 @@ def module_body(source):
 
 def main(kernel):
     body = module_body(open(f"{kernel}/src/flat.rs").read())
-    code = " ".join(line.split("//")[0].strip() for line in body.splitlines())
-    code = " ".join(code.split())
+    code = " ".join(body.split())
     if code != EXPECTED:
         raise SystemExit(f"flat::mapped holds more than its handle, new, read and aligned:\n  {code}\nexpected:\n  {EXPECTED}")
     print("check-opaque-mapped: flat::mapped holds exactly Mapped, new, Clone, read and aligned")

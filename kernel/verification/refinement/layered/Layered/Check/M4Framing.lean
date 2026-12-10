@@ -83,14 +83,14 @@ namespace Layered.Check
 noncomputable abbrev mapGetU32 (m : storage.Map U32 U32) (k : U32) : Result (Option U32) :=
   storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
     U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
-    U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32) m k
+    U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32) PairU32U32.Insts.Leap_kernelStoragePageRecord m k
 
 /-- Shorthand for `storage.Map.get` on `U32 → Vec U32` maps (`views.copies`). -/
 noncomputable abbrev mapGetU32Vec (m : storage.Map U32 (alloc.vec.Vec U32)) (k : U32) :
     Result (Option (alloc.vec.Vec U32)) :=
   storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
     U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
-    U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32) m k
+    U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32) PairU32VecU32.Insts.Leap_kernelStoragePageRecord m k
 
 /-- Shorthand for `storage.Map.impl.len` on `U32 → U32` maps. -/
 noncomputable abbrev mapLenU32 (m : storage.Map U32 U32) : Result Usize :=
@@ -220,10 +220,10 @@ private theorem slice_index_get_eq_m4 {T : Type} (v : alloc.vec.Vec T) (i : Usiz
     alloc.vec.Vec.deref
   simp
 
-theorem base_push_get_mono {T : Type} {b b' : storage.Base T} {x v : T} {i : Usize}
+theorem base_push_get_mono {T : Type} {R : storage.PageRecord T} {b b' : storage.Base T} {x v : T} {i : Usize}
     (hpush : storage.Base.push b x = Result.ok b')
-    (hget : storage.Base.get b i = Result.ok (some v)) :
-    storage.Base.get b' i = Result.ok (some v) := by
+    (hget : storage.Base.get R b i = Result.ok (some v)) :
+    storage.Base.get R b' i = Result.ok (some v) := by
   unfold storage.Base.push at hpush
   simp only [lift, bind_ok] at hpush
   obtain ⟨_, _, hpush⟩ := bind_eq_ok hpush
@@ -2603,8 +2603,8 @@ theorem BasePagesAgree.trans {T : Type} {a b c : storage.Base T}
 /-- `BasePagesAgree` preserves `storage.Base.get` and `storage.Base.index` for every index `i`
 (covering BOTH mapped and unpacked bases). -/
 theorem BasePagesAgree.get_eq {T : Type} {b b' : storage.Base T}
-    (h : BasePagesAgree b b') (i : Usize) :
-    storage.Base.get b' i = storage.Base.get b i := by
+    (h : BasePagesAgree b b') (R : storage.PageRecord T) (i : Usize) :
+    storage.Base.get R b' i = storage.Base.get R b i := by
   rcases h with rfl | ⟨fl, fl', hfl, hfl', hbb, hff, p, p', hp, hp', hget⟩
   · rfl
   · unfold storage.Base.get
@@ -2635,7 +2635,7 @@ theorem BasePagesAgree.index_eq {T : Type} (r : storage.PageRecord T) {b b' : st
     storage.Base.Insts.CoreOpsIndexIndexUsizeT.index r b' i =
       storage.Base.Insts.CoreOpsIndexIndexUsizeT.index r b i := by
   unfold storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
-  rw [h.get_eq i]
+  rw [h.get_eq _ i]
 
 /-- Two `storage.Map K V` values agree except possibly for trimmed packed page caches inside
 `flat.entries`. -/
@@ -2755,8 +2755,8 @@ theorem ArenaPagesAgree.trans {T : Type} {a b c : verified_arena.Arena T}
   ⟨by rw [h2.1, h1.1], h1.2.trans h2.2⟩
 
 theorem BasePagesAgree.get_with_tail_eq {T : Type} {b b' : storage.Base T}
-    (h : BasePagesAgree b b') (i : Usize) (tail : Slice T) :
-    storage.Base.get_with_tail b' i tail = storage.Base.get_with_tail b i tail := by
+    (h : BasePagesAgree b b') (R : storage.PageRecord T) (i : Usize) (tail : Slice T) :
+    storage.Base.get_with_tail R b' i tail = storage.Base.get_with_tail R b i tail := by
   rcases h with rfl | ⟨fl, fl', hfl, hfl', hbb, hff, p, p', hp, hp', hget⟩
   · rfl
   · unfold storage.Base.get_with_tail
@@ -2795,7 +2795,7 @@ theorem ArenaPagesAgree.try_get_eq {T : Type} {a a' : verified_arena.Arena T}
   simp only [lift, alloc.sync.Arc.deref, bind_ok]
   have htl : a'.tail = a.tail := by rw [h.1]
   rw [htl]
-  exact h.2.get_with_tail_eq i _
+  exact h.2.get_with_tail_eq _ i _
 
 theorem ArenaPagesAgree.index_eq {T : Type} {a a' : verified_arena.Arena T}
     (h : ArenaPagesAgree a a') (i : Usize) :
@@ -2804,7 +2804,7 @@ theorem ArenaPagesAgree.index_eq {T : Type} {a a' : verified_arena.Arena T}
   unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record verified_arena.Arena.get
   simp only [lift, alloc.sync.Arc.deref, bind_ok]
   have htl : a'.tail = a.tail := by rw [h.1]
-  rw [htl, h.2.get_with_tail_eq i _]
+  rw [htl, h.2.get_with_tail_eq _ i _]
 
 private theorem base_pages_mut_agree {T : Type} (hTrim : PagesTrimLaw)
     {b : storage.Base T} {o : Option (storage.page_cache.Pages T)}
