@@ -377,10 +377,6 @@ theorem env_rollback_journaled (hArc : ArcGetMutLaw) {ev ev' e0 : env.Environmen
 
 /-! ### The environment's writers keep the checkpoints -/
 
-theorem arena_push_vals {α : Type} [Leap.EndStatement.ArenaRecord α] {a a' : verified_arena.Arena α} {v : α}
-    (h : verified_arena.Arena.push a v = Result.ok a') : arenaVals a' = arenaVals a ++ [v] := by
-  sorry
-
 theorem pairwise_snoc_extend {l : List env.Environment} {x y : env.Environment}
     (h : (l ++ [x]).Pairwise NamesPrefix) (hxy : NamesPrefix x y) : (l ++ [y]).Pairwise NamesPrefix := by
   obtain ⟨hl, -, hlx⟩ := List.pairwise_append.mp h
