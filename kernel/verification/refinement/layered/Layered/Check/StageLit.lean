@@ -125,7 +125,7 @@ theorem slice_next_total {α : Type} (it : core.slice.iter.Iter α) :
   unfold core.slice.iter.IteratorSliceIter.next
   split <;> exact ⟨_, rfl⟩
 
-/-- The literal check answers over an unpacked name map. -/
+/-- The literal check answers when every name lookup returns. -/
 theorem literal_has_occ_loop_total (names : Slice U32) {ev : env.Environment} (hun : NameMapTotal ev) :
     ∀ (k : Nat) (iter : core.slice.iter.Iter Str), (sliceRest iter).length = k →
       ∃ b, inductive.literal_has_occ_loop names iter ev = Result.ok b := by
