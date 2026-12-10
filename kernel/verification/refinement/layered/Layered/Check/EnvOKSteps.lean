@@ -85,8 +85,26 @@ theorem EnvOK.name (hE : EnvOK t ev ctx rows) {s : Str} {n : U32}
 theorem EnvOK.grow {t' : term.Terms} (hE : EnvOK t ev ctx rows)
     (hn : TermArenasExtend t.scope t'.scope) (hlw : ArenaWF t.u.levels)
     (hlw' : ArenaWF t'.u.levels) (hl : ArenaExtends t.u.levels t'.u.levels) :
-    EnvOK t' ev ctx rows := by
-  sorry
+    EnvOK t' ev ctx rows where
+  table := hE.table
+  tyClosed n d hd := by
+    obtain ⟨raw, hr, h0⟩ := hE.tyClosed n d hd
+    exact ⟨raw, hr.mono hn.cells, h0⟩
+  valueClosed n d val hints hd hk := by
+    obtain ⟨raw, hr, h0⟩ := hE.valueClosed n d val hints hd hk
+    exact ⟨raw, hr.mono hn.cells, h0⟩
+  rhsClosed n d np ni nm nmin rules k ind r hd hk hm := by
+    obtain ⟨raw, hr, h0⟩ := hE.rhsClosed n d np ni nm nmin rules k ind r hd hk hm
+    exact ⟨raw, hr.mono hn.cells, h0⟩
+  resLevel n d np ni ctors rec refl nst all res idx hd hk :=
+    Nat.lt_of_lt_of_le (hE.resLevel n d np ni ctors rec refl nst all res idx hd hk)
+      (arenaLen_le_of_extends hlw hlw' hl)
+  ctorFields := hE.ctorFields
+  reservedSafe := hE.reservedSafe
+  reservedNamed := hE.reservedNamed
+  rowsNamed := hE.rowsNamed
+  namesWF := hE.namesWF
+  quotKind := hE.quotKind
 
 /-- The per-row content of the environment invariant for a row `d` about to be installed in `ev`:
 its terms are closed, its result level and field count are in range, it is safe when its name is
