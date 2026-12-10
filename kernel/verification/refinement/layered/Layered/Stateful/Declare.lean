@@ -96,11 +96,46 @@ def DenotesDeclaration (s : parse.Input) : declaration.Declaration → Model.Dec
       List.Forall₂ (DenotesMutualDef s) defs.val defs' ∧ safetyOfRaw sf = sf'
   | _, _ => False
 
+theorem DenotesDeclSig.mono {s₀ s : parse.Input} (hext : ArenasExtend s₀ s)
+    {raw : declaration.Signature} {sig : Model.Signature} (h : DenotesDeclSig s₀ raw sig) :
+    DenotesDeclSig s raw sig :=
+  ⟨DenotesName.mono hext h.1, h.2.1.imp fun _ _ hr => DenotesName.mono hext hr,
+    DenotesTerm.mono hext h.2.2⟩
+
+theorem DenotesCtorDecl.mono {s₀ s : parse.Input} (hext : ArenasExtend s₀ s)
+    {raw : declaration.Constructor} {c : Model.CtorDecl} (h : DenotesCtorDecl s₀ raw c) :
+    DenotesCtorDecl s raw c :=
+  ⟨DenotesDeclSig.mono hext h.1, h.2.1, h.2.2⟩
+
+theorem DenotesIndDecl.mono {s₀ s : parse.Input} (hext : ArenasExtend s₀ s)
+    {raw : declaration.Inductive} {t : Model.IndDecl} (h : DenotesIndDecl s₀ raw t) :
+    DenotesIndDecl s raw t :=
+  ⟨DenotesDeclSig.mono hext h.1, h.2.1, h.2.2.1.imp fun _ _ hc => DenotesCtorDecl.mono hext hc,
+    h.2.2.2⟩
+
+theorem DenotesInductiveBlock.mono {s₀ s : parse.Input} (hext : ArenasExtend s₀ s)
+    {raw : declaration.InductiveBlock} {b : Model.BlockDecl} (h : DenotesInductiveBlock s₀ raw b) :
+    DenotesInductiveBlock s raw b :=
+  ⟨h.1, h.2.imp fun _ _ hi => DenotesIndDecl.mono hext hi⟩
+
+theorem DenotesMutualDef.mono {s₀ s : parse.Input} (hext : ArenasExtend s₀ s)
+    {raw : declaration.MutualDefinition} {md : Model.MutualDef} (h : DenotesMutualDef s₀ raw md) :
+    DenotesMutualDef s raw md :=
+  ⟨DenotesDeclSig.mono hext h.1, DenotesTerm.mono hext h.2.1, h.2.2⟩
+
 /-- `DenotesDeclaration` is monotone across `ArenasExtend`. -/
 theorem DenotesDeclaration.mono {s₀ s : parse.Input} {raw : declaration.Declaration}
     {d : Model.Decl} (hext : ArenasExtend s₀ s) (h : DenotesDeclaration s₀ raw d) :
     DenotesDeclaration s raw d := by
-  sorry
+  cases raw <;> cases d <;> simp only [DenotesDeclaration] at h ⊢ <;>
+    first
+    | exact h.elim
+    | exact ⟨DenotesDeclSig.mono hext h.1, h.2⟩
+    | exact ⟨DenotesDeclSig.mono hext h.1, DenotesTerm.mono hext h.2.1, h.2.2.1, h.2.2.2⟩
+    | exact ⟨DenotesDeclSig.mono hext h.1, DenotesTerm.mono hext h.2⟩
+    | exact ⟨DenotesDeclSig.mono hext h.1, DenotesTerm.mono hext h.2.1, h.2.2⟩
+    | exact DenotesInductiveBlock.mono hext h
+    | exact ⟨h.1.imp fun _ _ hm => DenotesMutualDef.mono hext hm, h.2⟩
 
 /-- Exact coupling between `(rawRow, val, isThm)` passed to `parse.Input.install` (constructed via
 `declaration.Signature.into_decl`) and the corresponding single-row `Model.Decl`. -/
@@ -214,17 +249,15 @@ theorem check_dependencies_rep_frame {s s' : parse.Input} {k : Model.K} {g : Rep
   sorry
 
 /-- `parse.Input.check_universe_scope` updates only universe-scope memo tables while keeping
-`s'.t = s.t` and `s'.env = s.env`, preserving `Rep` on both `Ok` and `Err`, and establishing
-`tm.LevelsIn ps` on `.Ok ()`. -/
+`s'.t = s.t` and `s'.env = s.env`, preserving `Rep` on both `Ok` and `Err`.
+(Object-level `TermLevelsIn` is established at the checker boundary in `check_typed`, not from
+the `expr_param_ok` memo fast path.) -/
 theorem check_universe_scope_rep_frame {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {root nm : U32} {params : Slice U32} {ps : List Model.Name} {tm : Model.Term}
+    {root nm : U32} {params : Slice U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : Rep s k g ctr)
-    (hroot : DenotesTerm s root tm)
-    (hps : List.Forall₂ (DenotesName s) params.val ps)
     (hcall : parse.Input.check_universe_scope s root params nm = .ok (r, s')) :
-    s'.t = s.t ∧ s'.env = s.env ∧ Rep s' k g ctr ∧
-    (r = .Ok () → tm.LevelsIn ps) := by
+    s'.t = s.t ∧ s'.env = s.env ∧ Rep s' k g ctr := by
   sorry
 
 /-- Deferred installation (`parse.Input.install`) for a safe constant (`Axiom false`,

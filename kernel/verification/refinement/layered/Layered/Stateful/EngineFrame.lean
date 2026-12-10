@@ -2327,7 +2327,7 @@ private theorem checker_bind_frame {ck ck' : check.Checker}
        obtain ⟨ht, hpre, hbound⟩ := terms_abstract_range_terms_frame hp.terms hbody ha
        have hloc := (hp.withTerms ht hpre).locals
        obtain ⟨ht', hpre', hbound', keep⟩ := bind_loop0_terms_frame_aux ck
-         _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+         _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
          hr ht hloc hbound
        cases Result.ok_injective h
        exact ⟨hp.withTerms ht' (hpre.trans hpre'), hpre.trans hpre', rfl, hbound',
@@ -2340,7 +2340,7 @@ private theorem checker_bind_frame {ck ck' : check.Checker}
        cases Result.ok_injective hi
        cases Result.ok_injective hrev
        obtain ⟨ht, hpre, hbound, keep⟩ := bind_loop1_terms_frame_aux ck
-         _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+         _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
          hr hp.terms hp.locals hbody hvars
        exact ⟨hp.withTerms ht hpre, hpre, rfl, hbound, keep⟩)
 

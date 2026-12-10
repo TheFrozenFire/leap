@@ -468,6 +468,7 @@ structure RepPacked (s : parse.Input) (rows : U32 → Option env.Decl) : Prop wh
   envHandles : EnvHandlesIn s.t rows
   quotValid : QuotKindValid rows
   unleased : Unleased s
+  compactNone : s.env.compact_name_intern = none
   packedNodesBase : FlatBaseOK scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord
     s.t.scope.packed.base
   extraBase : FlatBaseOK ArrayU322.Insts.Leap_kernelStoragePageRecord s.t.scope.extra.base
@@ -793,19 +794,19 @@ structure RepFrozen (fr : snapshot.thaw.Frozen) (k : Model.FrozenK) (s₀ : pars
     OwnerMapOK fr.views.owners
   verdictsHolder : HolderOK s₀.t s₀.env fr.verdicts.1 fr.verdicts.2
 
-/-- Session-mode default-registry invariant (established by `Input::new` and preserved verbatim
-across every session call and checkpoint): `s.root = false`, `s.views` is `ModuleViews::default`,
-and every saved mark records the same default `ModuleViews`. -/
-def SessionViewsDefault (s : parse.Input) (g : RepGhost) : Prop :=
+/-- Initial session-mode default-registry invariant (established by `Input::new` at depth 0,
+where `ViewsIdle.ownerUndo` is `none` and `ModuleViews::default` holds): `s.root = false` and
+`s.views` is `ModuleViews::default`. -/
+def SessionViewsDefault (s : parse.Input) : Prop :=
   s.root = false ∧
-  parse.views.ModuleViews.Insts.CoreDefaultDefault.default = .ok s.views ∧
-  ∀ m ∈ g.marks,
-    m.cp.views = parse.views.ViewsMark.mk 0#usize 0#usize 0#usize none 0#u32 0#usize
+  parse.views.ModuleViews.Insts.CoreDefaultDefault.default = .ok s.views
 
-/-- Every single-process `Rep` state with default session views embeds into `RepM` at a viewless,
-artifact-free `KM`. -/
+/-- A mark-free single-process `Rep` state with default session views (such as after `Input::new`)
+embeds into `RepM` at a viewless, artifact-free `KM`. -/
 theorem rep_to_repM {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    (hrep : Rep s k g ctr) (hinv : Model.Inv k) (hviews : SessionViewsDefault s g) :
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hmarks : k.marks = [] ∧ g.marks = [])
+    (hviews : SessionViewsDefault s) :
     ∃ km : Model.KM, km.toK = k ∧ km.isRoot = false ∧ km.view = none ∧
       km.artifacts = [] ∧ km.masked = [] ∧ RepM s km g ctr := by
   sorry
@@ -1616,8 +1617,18 @@ theorem artifact_commit_imports_sim {s : parse.Input} {k : Model.KM} {g : RepGho
     (hrep : RepM s k g ctr) (hmod : DenotesModuleArg s rawMod M)
     (hcall : parse.artifact.Input.artifact_commit_imports s rawMod = .ok (.Ok imports)) :
     k.nativeNameOf M.index = some M.name ∧
-    (∃ v, k.view = some v ∧ v.module = M.index) ∧
-    imports.direct.val.map (fun x => UInt32.ofNat x.val) = M.imports.map Prod.fst := by
+    (∃ v, k.view = some v ∧ v.module = M.index ∧ v.root = false) ∧
+    imports.direct.val.map (fun x => UInt32.ofNat x.val) = M.imports.map Prod.fst ∧
+    List.Forall₂
+      (fun (art : parse.artifact.Installed) (imp : Model.ModIdx × Model.Digest) =>
+        ∃ (idx32 : U32) (mArt : Model.Installed),
+          UInt32.ofNat idx32.val = imp.1 ∧
+          lookupArtifactMap s.views.artifacts idx32 = .ok (some art) ∧
+          k.artifactOf imp.1 = some mArt ∧
+          strToUTF8? art.«name» = some mArt.name ∧
+          digestOfArray art.hash = mArt.hash ∧ mArt.hash = imp.2 ∧
+          digestOfArray art.toolchain = mArt.toolchain ∧ mArt.toolchain = M.toolchain)
+      imports.modules.val M.imports := by
   sorry
 
 /-- Resolve one wire declaration reference `(slot, index)` against own-module handle table
@@ -1630,25 +1641,53 @@ def EncoderResolvesDecl (enc : parse.artifact.arena.Encoder) (ownNames : List U3
     storage.packed.MappedArtifactRows.declaration art.rows
       ⟨BitVec.ofNat System.Platform.numBits row.index.val⟩ = .ok (some h))
 
-/-- Semantic invariant of an artifact `arena.Encoder` building a section for module `M` from `k`
-over own-module declaration handles `ownNames` (`stateful-layer-m6.md` §5.2 W, `arena.rs:46-280`):
+/-- Every declaration reference inside `st : Model.STerm` resolves either to an own row
+`< ownNames.length` or to a currently allocated import slot `< enc.imported.val.length` and an
+existing row in that slot's `MappedArtifactRows`. Extending `enc.imported` / `deps` on fresh slots
+therefore preserves `st.inst ownFn deps`. -/
+def STermRefsAllocated (enc : parse.artifact.arena.Encoder) (ownNames : List U32) :
+    Model.STerm → Prop
+  | .bound _ | .sort _ | .natLit _ | .strLit _ => True
+  | .const r _ =>
+      match r with
+      | .self i => i < ownNames.length
+      | .dep slot row => ∃ art h, enc.imported.val[slot]? = some art ∧
+          storage.packed.MappedArtifactRows.declaration art.rows
+            ⟨BitVec.ofNat System.Platform.numBits row⟩ = .ok (some h)
+  | .app f a => STermRefsAllocated enc ownNames f ∧ STermRefsAllocated enc ownNames a
+  | .lam d b | .pi d b => STermRefsAllocated enc ownNames d ∧ STermRefsAllocated enc ownNames b
+  | .letE ty v b =>
+      STermRefsAllocated enc ownNames ty ∧ STermRefsAllocated enc ownNames v ∧
+      STermRefsAllocated enc ownNames b
+  | .proj r _ subj =>
+      (match r with
+      | .self i => i < ownNames.length
+      | .dep slot row => ∃ art h, enc.imported.val[slot]? = some art ∧
+          storage.packed.MappedArtifactRows.declaration art.rows
+            ⟨BitVec.ofNat System.Platform.numBits row⟩ = .ok (some h)) ∧
+      STermRefsAllocated enc ownNames subj
+
+/-- Semantic invariant of an artifact `arena.Encoder` building a section for module `M` from the
+post-inner-commit state `k` (`k.view = none`, after `commit_hashed_artifact` has captured imports
+and blocks and committed the inner module checkpoint) over own-module declaration handles
+`ownNames` (`stateful-layer-m6.md` §5.2 W, `arena.rs:46-280`):
 - `enc.addresses = none` (`Encoder::new`, not `Encoder::for_address`), `enc.module` matches
-  `M.index`, and `enc.input` satisfies `RepM` at `k`;
+  `M.index`, `k.view = none`, and `enc.input` satisfies `RepM` at `k`;
 - `ownNames.Nodup`, and every `ownNames[i]` is pre-seeded in `enc.declarations` at `Row.local i`;
-- `enc.imported` holds distinct installed artifacts in `closureOf' k (M.imports.map Prod.fst)`
-  matching `k.artifactOf`, and all encoder caches (`declarations`, `import_slots`, `name_ids`,
-  `level_ids`, `level_parameters`, `term_ids`, `term_keys`) agree with `ownNames`, `enc.imported`,
-  and `enc.rows`;
+- `enc.imported` holds distinct registered artifacts from `enc.input.views.artifacts` in
+  `closureOf' k (M.imports.map Prod.fst)` matching `k.artifactOf` (including their exact row
+  tables), and all encoder caches agree with `ownNames`, `enc.imported`, and `enc.rows`;
 - `enc.rows.{names,levels,terms}` and `enc.{names,levels,terms}` decode via `ModuleWire` +
   `Model.decode{Name,Level,Term}Table` (`SELF_SLOT`-only) to the exact denotations of `enc.rows`
-  under `ownFn` and `deps`. -/
+  under `ownFn` and `deps`, with every encoded term referencing only currently allocated slots. -/
 structure EncoderStateOK (enc : parse.artifact.arena.Encoder) (k : Model.KM) (M : Model.ModuleArg)
     (g : RepGhost) (ctr : Nat) (ownNames : List U32)
     (ownFn : Nat → Model.Name) (deps : Nat → Nat → Model.Name) : Prop where
   addrNone : enc.addresses = none
   modEq : UInt32.ofNat enc.module.val = M.index
-  viewMatch : ∃ v, k.view = some v ∧ v.module = M.index ∧
-    ∀ o, o ∈ v.closure ↔ o ∈ Model.closureOf k M
+  viewClosed : k.view = none
+  importsInstalled : ∀ imp ∈ M.imports,
+    ∃ mArt, k.artifactOf imp.1 = some mArt ∧ mArt.hash = imp.2 ∧ mArt.toolchain = M.toolchain
   repInput : RepM enc.input k g ctr
   ownNodup : ownNames.Nodup
   ownDen : ∀ i h, ownNames[i]? = some h → DenotesName enc.input h (ownFn i)
@@ -1660,9 +1699,10 @@ structure EncoderStateOK (enc : parse.artifact.arena.Encoder) (k : Model.KM) (M 
     EncoderResolvesDecl enc ownNames row h
   importedValid : ∀ (slot : Nat) (art : parse.artifact.Installed),
     enc.imported.val[slot]? = some art →
-    ∃ (idx : Model.ModIdx) (mArt : Model.Installed),
-      idx ∈ Model.closureOf' k (M.imports.map Prod.fst) ∧
-      k.artifactOf idx = some mArt ∧
+    ∃ (idx32 : U32) (mArt : Model.Installed),
+      UInt32.ofNat idx32.val ∈ Model.closureOf' k (M.imports.map Prod.fst) ∧
+      lookupArtifactMap enc.input.views.artifacts idx32 = .ok (some art) ∧
+      k.artifactOf (UInt32.ofNat idx32.val) = some mArt ∧
       strToUTF8? art.«name» = some mArt.name ∧
       digestOfArray art.hash = mArt.hash ∧
       digestOfArray art.toolchain = mArt.toolchain ∧
@@ -1675,12 +1715,14 @@ structure EncoderStateOK (enc : parse.artifact.arena.Encoder) (k : Model.KM) (M 
   importSlotsOK : ∀ modIdx slot,
     KernelModel.FiniteMap.lookup enc.import_slots.contents modIdx = some slot →
     ∃ art, enc.imported.val[slot.val]? = some art ∧
+      lookupArtifactMap enc.input.views.artifacts modIdx = .ok (some art) ∧
       ∃ mArt, k.artifactOf (UInt32.ofNat modIdx.val) = some mArt ∧
         strToUTF8? art.«name» = some mArt.name
   importSlotsComplete : ∀ (slot : Nat) (art : parse.artifact.Installed),
     enc.imported.val[slot]? = some art →
     ∃ modIdx : U32,
       UInt32.ofNat modIdx.val ∈ Model.closureOf' k (M.imports.map Prod.fst) ∧
+      lookupArtifactMap enc.input.views.artifacts modIdx = .ok (some art) ∧
       KernelModel.FiniteMap.lookup enc.import_slots.contents modIdx =
         some ⟨BitVec.ofNat 32 slot⟩ ∧
       ∃ mArt, k.artifactOf (UInt32.ofNat modIdx.val) = some mArt ∧
@@ -1722,6 +1764,7 @@ structure EncoderStateOK (enc : parse.artifact.arena.Encoder) (k : Model.KM) (M 
       ModuleWire.readMany enc.rows.terms.val.length ModuleWire.readTerm
         (bytesOfU8List enc.terms.bytes.val) = some (tRecs, []) ∧
       Model.decodeTermTable decLevels tRecs = some decTerms ∧
+      (∀ st ∈ decTerms.toList, STermRefsAllocated enc ownNames st) ∧
       List.Forall₂ (fun h st => DenotesTerm enc.input h (st.inst ownFn deps))
         enc.rows.terms.val decTerms.toList ∧
       (∀ h idx, KernelModel.FiniteMap.lookup enc.term_ids.contents h = some idx →
@@ -1947,7 +1990,8 @@ theorem write_block_encodes {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr
 /-- Writer helper W5 (`parse.artifact.encode`): assembles `manifest_write_encodes`,
 `encoder_tables_self_only`, `write_block_encodes`, and `encoder_terms_self_only` into a
 writer-shaped `ASection` satisfying `SectionOf k M σ`, `Encodes σ bytes`, and `blake3 bytes = h`.
-Takes the exact preconditions established by `artifact_commit_imports` and `RepViews.viewMatch`. -/
+Invoked by `commit_hashed_artifact` on the post-inner-commit state (`k.view = none`) with the
+`imports` and `blocks` captured before committing the inner module checkpoint. -/
 theorem artifact_encode_sim {H : Type} {inst : parse.artifact.SectionHasher H}
     {blake3 : List UInt8 → Model.Digest}
     {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
@@ -1960,12 +2004,14 @@ theorem artifact_encode_sim {H : Type} {inst : parse.artifact.SectionHasher H}
     (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
     (hmod : DenotesModuleArg s rawMod M)
     (hnat : k.nativeNameOf M.index = some M.name ∧ k.artifactOf M.index = none)
-    (hview : ∃ v, k.view = some v ∧ v.module = M.index ∧ v.root = false ∧
-      (∀ o, o ∈ v.closure ↔ o ∈ Model.closureOf k M))
+    (hview : k.view = none)
     (himps : imports.direct.val.map (fun x => UInt32.ofNat x.val) = M.imports.map Prod.fst ∧
       List.Forall₂
         (fun (art : parse.artifact.Installed) (imp : Model.ModIdx × Model.Digest) =>
-          ∃ mArt, k.artifactOf imp.1 = some mArt ∧
+          ∃ (idx32 : U32) (mArt : Model.Installed),
+            UInt32.ofNat idx32.val = imp.1 ∧
+            lookupArtifactMap s.views.artifacts idx32 = .ok (some art) ∧
+            k.artifactOf imp.1 = some mArt ∧
             strToUTF8? art.«name» = some mArt.name ∧
             digestOfArray art.hash = mArt.hash ∧ mArt.hash = imp.2 ∧
             digestOfArray art.toolchain = mArt.toolchain ∧ mArt.toolchain = M.toolchain)

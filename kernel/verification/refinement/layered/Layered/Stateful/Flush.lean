@@ -66,6 +66,15 @@ def NamesCellsEq (ev₁ ev₂ : env.Environment) : Prop :=
   arenaVals ev₁.names = arenaVals ev₂.names ∧
   arenaVals ev₁.name_keys = arenaVals ev₂.name_keys
 
+/-- Relation between a read-only checking snapshot `ev` (`env.Environment.snapshot_for_checking`,
+`env.rs:433-462`) and its source environment `ev₀`: identical `decls` and `name_map` maps
+(equating declaration, `nameGet`, and `synthetic.resolve` lookups despite `ev`'s fresh
+`checking_cache` and empty `name_intern`) and identical `names` / `name_keys` arena cells. -/
+def EnvSnapshotOf (ev ev₀ : env.Environment) : Prop :=
+  ev.decls = ev₀.decls ∧
+  ev.name_map = ev₀.name_map ∧
+  NamesCellsEq ev ev₀
+
 /-- Every lease counter on `t : term.Terms` (the 7 packed storage arenas, 2 hint interners,
 level arena, and level interner; `Types.lean:3668-3686`) equals `n`. -/
 def TermsLeasesEq (t : term.Terms) (n : Nat) : Prop :=
@@ -105,10 +114,12 @@ structure BatchActive (s₀ : parse.Input) (k : Model.K) (g : RepGhost) (ctr : N
   envRows : EnvRows s.env g.rows
   keys : NameKeysOK s.env
   namesEq : NamesCellsEq s.env s₀.env
+  envAgrees : EnvAgrees s.env s₀.env
   envNames : EnvNamesIn g.rows (arenaLen s.env.names)
   envHandles : EnvHandlesIn s.t g.rows
   quotValid : QuotKindValid g.rows
   journaled : EnvJournaled s.env (g.marks.reverse.map (·.e0))
+  unpacked : InputUnpacked s
   termLeases : TermsLeasesEq s.t nTermLeases
   envLeased : EnvSnapshotLeased s.env batch.snapshot
   freshBase : s.t.scope.hints.packed = none ∧ s.t.scope.base_len = 0#usize
@@ -120,7 +131,7 @@ structure BatchActive (s₀ : parse.Input) (k : Model.K) (g : RepGhost) (ctr : N
   batchJobs : batch.jobs.val = s₀.jobs.val
   batchEnvRows : EnvRows batch.env g.rows
   batchEnvKeys : FlushNameKeysOK batch.env
-  batchEnvNames : NamesCellsEq batch.env s₀.env
+  batchEnvSnap : EnvSnapshotOf batch.env s₀.env
   untouched :
     s.count = s₀.count ∧ s.views = s₀.views ∧ s.transaction = s₀.transaction ∧
     s.names = s₀.names ∧ s.levels = s₀.levels ∧ s.exprs = s₀.exprs ∧
@@ -159,11 +170,28 @@ def CoveredJobsChecked (s₀ : parse.Input) (rows : U32 → Option env.Decl)
       jobs[origIdx.val]? = some job ∧
       JobCheckedOK s₀ rows ev job
 
+/-- Return payload of a single checking worker (`parse.Work.run` / `parse.checkers.Handle.wait`). -/
+abbrev WorkerOutcome :=
+  (core.result.Result Unit (Usize × error_ast.Error error.Diagnostic)) ×
+    nbe.Store × Bool × Bool × alloc.vec.Vec (Usize × Usize)
+
+/-- Post-`check_job` store invariant at the worker fork's actual (possibly grown) terms `t'` and
+environment snapshot `ev`, before `check_one` decides whether to keep, clear, or release `st'`
+and rewind `t'`: `st'` is tagged at `ctx.generation`, its positive native verdicts are keyed
+receipts at `(t', ev)` naming cells of `ev.names`, and its cached values satisfy `StoreInv` at
+`(t', ev, ctx)` with no ambient locals. -/
+def CheckedStoreOK (t' : term.Terms) (ev : env.Environment) (ctx : synthetic.Context)
+    (st' : nbe.Store) : Prop :=
+  st'.generation = some ctx.generation ∧
+  HolderOK t' ev st'.verdict_known st'.native ∧
+  (∀ n, (n, true) ∈ st'.native.contents.entries → n.val < arenaLen ev.names) ∧
+  ∃ G, StoreInv (staticWorld t' ev ctx ctx.known) G st' ev ∧
+    (∀ lid, G.locals st'.context.val lid = none)
+
 /-- What every worker outcome delivered by `Handle.wait` satisfies (established by
 `worker_entry_phys_sound` on `σ.replay` via `StepSim` Seam C over the derived worker cores' recoveries). -/
 def WorkerOutcomeOK (s₀ : parse.Input) (rows : U32 → Option env.Decl) (batch : parse.Batch)
-    (outcome : (core.result.Result Unit (Usize × error_ast.Error error.Diagnostic)) ×
-      nbe.Store × Bool × Bool × alloc.vec.Vec (Usize × Usize)) : Prop :=
+    (outcome : WorkerOutcome) : Prop :=
   let (r, st, _, _, cov) := outcome
   StorePhysOK st s₀.t.scope batch.env.names ∧
   StorePoolEntryOK s₀ rows st ∧
@@ -173,7 +201,7 @@ def WorkerOutcomeOK (s₀ : parse.Input) (rows : U32 → Option env.Decl) (batch
 /-- Per-call worker-delivery contracts for `dispatch_batch` / `settle_batch` / `worker_entry` /
 `recheck` on a single flush of `(s₀, k, g)` (no global axioms on `checkers.run`, `Handle.wait`, or
 `catch_worker`; discharged on `σ.replay` by `StepSim` Seam C over the derived worker cores' recoveries and the
-`catch_unwind` law of the pinned `catch_worker`):
+catch sites, which evaluate their callbacks on the actual cursor):
 1. Every handle `Checkers::run` produces during `dispatch_batch` for `batch` delivers only
    `WorkerOutcomeOK s₀ g.rows batch` outcomes when `Handle.wait` returns `.Ok`.
 2. Every `.Ok res` returned by `catch_worker` on `parse.worker_run` inside `parse.worker_entry`
@@ -181,25 +209,29 @@ def WorkerOutcomeOK (s₀ : parse.Input) (rows : U32 → Option env.Decl) (batch
 3. Every `.Ok (found, st)` returned by `catch_worker` during `recheck` on `(state, prog)` comes
    from an actual `parse.recheck_run state prog` execution. -/
 structure FlushWorkerContracts (s₀ : parse.Input) (k : Model.K) (g : RepGhost) : Prop where
-  dispatchedWait : ∀ (checkers : parse.checkers.Checkers) (work : parse.Work) (h : parse.checkers.Handle ((core.result.Result Unit
-        (Usize × error_ast.Error error.Diagnostic)) × nbe.Store × Bool × Bool ×
-        alloc.vec.Vec (Usize × Usize)))
-      (batch : parse.Batch) (outcome : (core.result.Result Unit
-        (Usize × error_ast.Error error.Diagnostic)) × nbe.Store × Bool × Bool ×
-        alloc.vec.Vec (Usize × Usize)),
-      parse.checkers.Checkers.run checkers work = .ok (.Ok h) →
-      (∀ res clean, parse.Work.run work = .ok (res, clean) →
-        WorkerOutcomeOK s₀ g.rows batch res) →
+  dispatchedWait : ∀ (work : parse.Work) (h : parse.checkers.Handle WorkerOutcome)
+      (outcome : WorkerOutcome),
+      parse.checkers.Checkers.run s₀.checkers work = .ok (.Ok h) →
+      work.jobs.val = s₀.jobs.val →
       parse.checkers.Handle.wait h = .ok (.Ok outcome) →
-      WorkerOutcomeOK s₀ g.rows batch outcome
-  workerCatch : ∀ {R : Type} (inst : parse.Ranges R)
-      (ws : parse.WorkerState R) (p p' : parse.Progress) res,
+      ∃ clean, parse.Work.run work = .ok (outcome, clean)
+  workerCatchCursor : ∀ (ws : parse.WorkerState parse.Cursor) (p p' : parse.Progress) res,
+      ws.jobs.val = s₀.jobs.val → p.«at» = 0#usize →
       parse.catch_worker
-        (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize inst)
+        (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize
+          parse.Cursor.Insts.Leap_kernelParseRanges)
         ws p () = .ok (.Ok res, p') →
-      parse.worker_run inst ws p = .ok (res, p')
+      parse.worker_run parse.Cursor.Insts.Leap_kernelParseRanges ws p = .ok (res, p')
+  workerCatchShared : ∀ (ws : parse.WorkerState parse.Shared) (p p' : parse.Progress) res,
+      ws.jobs.val = s₀.jobs.val → p.«at» = 0#usize →
+      parse.catch_worker
+        (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize
+          parse.Shared.Insts.Leap_kernelParseRanges)
+        ws p () = .ok (.Ok res, p') →
+      parse.worker_run parse.Shared.Insts.Leap_kernelParseRanges ws p = .ok (res, p')
   recheckCatch : ∀ (state : parse.RecheckState) (prog prog' : parse.Progress)
       (found : Option (Usize × error_ast.Error error.Diagnostic)) (st : nbe.Store),
+      state.batch.jobs.val = s₀.jobs.val → prog.«at» = 0#usize →
       parse.catch_worker
         parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore
         state prog () = .ok (.Ok (found, st), prog') →
@@ -207,10 +239,11 @@ structure FlushWorkerContracts (s₀ : parse.Input) (k : Model.K) (g : RepGhost)
 
 /-! ### Worker job checking (`parse.check_job`, `check_one`, `check_positions`, `worker_run`, `worker_entry`) -/
 
-/-- `parse.check_job` physical frame on a worker fork `t` and environment snapshot `ev` for a queued
-job `job ∈ s₀.jobs.val` of an unpoisoned input `s₀`: preserves `TermsPhysOK`, `TermNamesIn`,
-`TermsPrefix`, `StorePhysOK`, `StorePoolEntryOK`, and establishes `ErrorPhysOK err ev.names` on
-`Err` (needed for `err.import` in `settle_batch`). -/
+/-- `parse.check_job` physical & semantic frame on a worker fork `t` and environment snapshot `ev`
+for a queued job `job ∈ s₀.jobs.val` of an unpoisoned input `s₀`: preserves `TermsPhysOK`,
+`TermNamesIn`, `TermsPrefix`, `StorePhysOK` at the fork's actual (possibly grown) terms `t'`,
+establishes `CheckedStoreOK t' ev job.context st'` (before `check_one` decides whether to keep,
+clear, or release `st'` and rewind `t'`), and establishes `ErrorPhysOK err ev.names` on `Err`. -/
 theorem check_job_phys_frame {s₀ : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {t t' : term.Terms} {ev : env.Environment} {st st' : nbe.Store} {job : parse.Job}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -218,32 +251,32 @@ theorem check_job_phys_frame {s₀ : parse.Input} {k : Model.K} {g : RepGhost} {
     (hjobMem : job ∈ s₀.jobs.val)
     (ht : TermsPhysOK t) (hn : TermNamesIn t ev.names) (htEq : TermsCellsEq t s₀.t)
     (hrows : EnvRows ev g.rows) (hen : EnvNamesIn g.rows (arenaLen ev.names))
-    (hkeys : FlushNameKeysOK ev) (hnamesEq : NamesCellsEq ev s₀.env)
+    (hkeys : FlushNameKeysOK ev) (hsnap : EnvSnapshotOf ev s₀.env)
     (hst : StorePhysOK st t.scope ev.names) (hpool : StorePoolEntryOK s₀ g.rows st)
     (hctx : ContextNamesIn job.context ev.names)
     (hjobDecl : DeclNamesIn (arenaLen ev.names) job.decl ∧ job.decl.ty.val < termLen t.scope)
     (hjobVal : ∀ v, job.value = some v → v.val < termLen t.scope)
     (hcall : parse.check_job t ev st job = .ok (t', st', r)) :
     TermsPhysOK t' ∧ TermNamesIn t' ev.names ∧ TermsPrefix t t' ∧
-    StorePhysOK st' t'.scope ev.names ∧ StorePoolEntryOK s₀ g.rows st' ∧
+    StorePhysOK st' t'.scope ev.names ∧ CheckedStoreOK t' ev job.context st' ∧
     (∀ err, r = .Err err → ErrorPhysOK err ev.names) := by
   sorry
 
 /-- Single-pass soundness of `check.check_typed` on `.Ok ()` when `wanted = none`: given the
-initial `Engine::new` invariant `Inv` (`InitEngine.lean:1282-1295`, which carries `StoreInv`,
-`en.unsafe_`, `en.known`, `en.locals = []`, `en.d = 0`, `en.decl_meta`, and `en.s.verdict_known`),
-`EnvOK`, `KnownOK`, `HolderOK`, and `Inv.refsInCone`, bridges from the flush-time environment
-`en.env` to any host `P` denoting `logical (k.entries.take idx)` and derives `Model.Checks` via
-`Layered/Nbe` soundness. Proof route: `Check.check_typed_metalean_sound` (`Check/CheckSoundness`) and
-`HostBridge.constCheckEv_of_derives`. -/
+initial `Engine::new` invariant `Inv` (`InitEngine.lean:1282-1295`), `en.locals.val = []`,
+`EnvOK`, `KnownOK`, `HolderOK`, and `EnvSnapshotOf en.env s.env` (which transfers `JobOK`'s
+`KnownResolutions` into `GenKnownMatch` and couples every resolved spelling into `e.spelled`
+via `RepJobsModel`), bridges from the flush-time environment `en.env` to any host `P` denoting
+`logical (k.entries.take idx)` and derives `Model.Checks` via `Check.check_typed_metalean_sound`
+and `HostBridge.constCheckEv_of_derives`. -/
 theorem check_typed_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {en en' : nbe.Engine} {G : Ghost} {j idx : Nat} {job : parse.Job} {e : Model.Entry}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
     (hj : s.jobs.val[j]? = some job)
     (hidx : (deferredIndices k.entries)[j]? = some idx)
     (he : k.entries[idx]? = some e)
-    (ht : TermsPhysOK en.t) (htn : TermNamesIn en.t en.env.names) (henT : TermsCellsEq en.t s.t)
-    (henE : EnvRows en.env g.rows ∧ NamesCellsEq en.env s.env ∧ FlushNameKeysOK en.env)
+    (ht : TermsPhysOK en.t) (htn : TermNamesIn en.t en.env.names) (henT : TermsPrefix s.t en.t)
+    (henE : EnvRows en.env g.rows ∧ EnvSnapshotOf en.env s.env ∧ FlushNameKeysOK en.env)
     (henCtx : en.context = job.context)
     (henKnown : en.known = job.context.known ∧ KnownOK en.env en.context en.known)
     (henEnvOK : EnvOK en.t en.env en.context g.rows)
@@ -255,6 +288,7 @@ theorem check_typed_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : 
         unsafe_ := job.decl.unsafe_
         partial_ := job.decl.«partial»
         locals := fun _ => none } en)
+    (hlocEmpty : en.locals.val = [])
     (hhold : HolderOK en.t en.env en.s.verdict_known en.s.native)
     (hcall : check.check_typed en job.decl job.value job.theorem = .ok (.Ok (), en'))
     (hwanted : nbe.Engine.impl.wanted en' = .ok none) :
@@ -275,7 +309,7 @@ theorem check_declaration_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {
     (hidx : (deferredIndices k.entries)[j]? = some idx)
     (he : k.entries[idx]? = some e)
     (hsnapT : TermsPhysOK t ∧ TermNamesIn t ev.names ∧ TermsCellsEq t s.t)
-    (hsnapE : EnvRows ev g.rows ∧ NamesCellsEq ev s.env ∧ FlushNameKeysOK ev)
+    (hsnapE : EnvRows ev g.rows ∧ EnvSnapshotOf ev s.env ∧ FlushNameKeysOK ev)
     (hst : StorePoolEntryOK s g.rows st ∧ StorePhysOK st t.scope ev.names)
     (hgen : st.generation = none ∨ st.generation = some job.context.generation)
     (hcall : check.check_declaration t ev job.context st job.decl job.value job.theorem job.limits =
@@ -293,7 +327,7 @@ theorem check_job_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Na
     (hidx : (deferredIndices k.entries)[j]? = some idx)
     (he : k.entries[idx]? = some e)
     (hsnapT : TermsPhysOK t ∧ TermNamesIn t ev.names ∧ TermsCellsEq t s.t)
-    (hsnapE : EnvRows ev g.rows ∧ NamesCellsEq ev s.env ∧ FlushNameKeysOK ev)
+    (hsnapE : EnvRows ev g.rows ∧ EnvSnapshotOf ev s.env ∧ FlushNameKeysOK ev)
     (hst : StorePoolEntryOK s g.rows st ∧ StorePhysOK st t.scope ev.names)
     (hcall : parse.check_job t ev st job = .ok (t', st', .Ok ())) :
     Model.Checks e.spelled (k.entries.take idx) e.decl e.rows := by
@@ -306,7 +340,7 @@ theorem check_job_sound_of_checkedOK {s : parse.Input} {k : Model.K} {g : RepGho
     (hj : s.jobs.val[j]? = some job)
     (hidx : (deferredIndices k.entries)[j]? = some idx)
     (he : k.entries[idx]? = some e)
-    (hsnapE : EnvRows ev g.rows ∧ NamesCellsEq ev s.env ∧ FlushNameKeysOK ev)
+    (hsnapE : EnvRows ev g.rows ∧ EnvSnapshotOf ev s.env ∧ FlushNameKeysOK ev)
     (hchk : JobCheckedOK s g.rows ev job) :
     Model.Checks e.spelled (k.entries.take idx) e.decl e.rows := by
   obtain ⟨t, t', st, st', ht, hn, hteq, hst, hpool, hcall⟩ := hchk
@@ -320,15 +354,15 @@ theorem checking_budget_decide_ok {budget budget' : parse.CheckingBudget}
     action = .Keep ∨ action = .Clear ∨ action = .Release := by
   cases action <;> simp
 
-/-- `parse.check_one` (`parse.rs:3571-3606`): runs `check_job` on a queued `job ∈ s₀.jobs.val`,
-dispatches on `CheckingBudget.decide` (`Keep` / `Clear` / `Release`; `Store::size` reads capacity
-only here, `Host/Transfer/Chains.lean:441`):
-- on `.Ok ()`, rewinds `t` back to `base : term.TermsCheckpoint` whenever `t` grew, restoring
-  `TermsCellsEq t' t` and preserving `StorePhysOK` & `StorePoolEntryOK`, and witnesses
-  `JobCheckedOK s₀ g.rows ev job`;
+/-- `parse.check_one` (`parse.rs:3612-3646`): runs `check_job` on a queued `job ∈ s₀.jobs.val`,
+dispatches on `CheckingBudget.decide` (`Keep` / `Clear` / `Release`):
+- on `.Ok ()`, keeps `st'` when `tc == base` (transporting `CheckedStoreOK` back to `s₀.t` and
+  `s₀.env` via `EnvSnapshotOf`) or clears/releases `st'` and rewinds `t'` back to `base`, restoring
+  `TermsCellsEq t' t`, `term.Terms.checkpoint t' = .ok base`, `StorePhysOK st' s₀.t.scope ev.names`,
+  `StorePoolEntryOK s₀ g.rows st'`, and `JobCheckedOK s₀ g.rows ev job`;
 - on `.Err err`, returns `(t', Store::default(), Err(err.context(...)))` WITHOUT rewinding `t'`,
-  preserving `TermsPrefix t t'`, `StorePhysOK` & `StorePoolEntryOK` on `Store::default()`, and
-  `ErrorPhysOK err ev.names`. -/
+  preserving `TermsPrefix t t'`, `StorePhysOK st' s₀.t.scope ev.names`,
+  `StorePoolEntryOK s₀ g.rows st'` (via `Store::default()`), and `ErrorPhysOK err ev.names`. -/
 theorem check_one_phys_frame {s₀ : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {t t' : term.Terms} {ev : env.Environment} {st st' : nbe.Store} {job : parse.Job}
     {base : term.TermsCheckpoint} {budget budget' : parse.CheckingBudget}
@@ -337,7 +371,7 @@ theorem check_one_phys_frame {s₀ : parse.Input} {k : Model.K} {g : RepGhost} {
     (hjobMem : job ∈ s₀.jobs.val)
     (ht : TermsPhysOK t) (hn : TermNamesIn t ev.names) (htEq : TermsCellsEq t s₀.t)
     (hrows : EnvRows ev g.rows) (hen : EnvNamesIn g.rows (arenaLen ev.names))
-    (hkeys : FlushNameKeysOK ev) (hnamesEq : NamesCellsEq ev s₀.env)
+    (hkeys : FlushNameKeysOK ev) (hsnap : EnvSnapshotOf ev s₀.env)
     (hst : StorePhysOK st t.scope ev.names) (hpool : StorePoolEntryOK s₀ g.rows st)
     (hctx : ContextNamesIn job.context ev.names)
     (hcp : term.Terms.checkpoint t = .ok base)
@@ -345,16 +379,17 @@ theorem check_one_phys_frame {s₀ : parse.Input} {k : Model.K} {g : RepGhost} {
     (hjobVal : ∀ v, job.value = some v → v.val < termLen t.scope)
     (hcall : parse.check_one t ev st job base budget = .ok ((t', st', r), budget')) :
     TermsPhysOK t' ∧ TermNamesIn t' ev.names ∧ TermsPrefix t t' ∧
-    StorePhysOK st' t'.scope ev.names ∧ StorePoolEntryOK s₀ g.rows st' ∧
-    (r = .Ok () → TermsCellsEq t' t ∧ JobCheckedOK s₀ g.rows ev job) ∧
+    StorePhysOK st' s₀.t.scope ev.names ∧ StorePoolEntryOK s₀ g.rows st' ∧
+    (r = .Ok () → TermsCellsEq t' t ∧ term.Terms.checkpoint t' = .ok base ∧
+      JobCheckedOK s₀ g.rows ev job) ∧
     (∀ err, r = .Err err → ErrorPhysOK err ev.names) := by
   sorry
 
 /-- `parse.check_positions` (`parse.rs:3544-3566`): iterates `check_one` over `order[start..end]`
 for jobs drawn from `s₀.jobs.val`, preserving `TermsPhysOK`, `TermNamesIn`, `TermsPrefix`,
-`StorePhysOK`, `StorePoolEntryOK`, restoring `TermsCellsEq t' t` on `.Ok ()`, and extending
-`CoveredJobsChecked` on every completed position (including the partial prefix before an early
-`Err`). -/
+`StorePhysOK` (at `s₀.t.scope`), `StorePoolEntryOK`, restoring `TermsCellsEq t' t` and
+`term.Terms.checkpoint t' = .ok base` on `.Ok ()`, and extending `CoveredJobsChecked` on every
+completed position (including the partial prefix before an early `Err`). -/
 theorem check_positions_phys_sound {s₀ : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {t t' : term.Terms} {ev : env.Environment} {st st' : nbe.Store}
     {jobs : Slice parse.Job} {order : Slice Usize}
@@ -365,7 +400,7 @@ theorem check_positions_phys_sound {s₀ : parse.Input} {k : Model.K} {g : RepGh
     (hjobsSub : ∀ j ∈ jobs.val, j ∈ s₀.jobs.val)
     (ht : TermsPhysOK t) (hn : TermNamesIn t ev.names) (htEq : TermsCellsEq t s₀.t)
     (hrows : EnvRows ev g.rows) (hen : EnvNamesIn g.rows (arenaLen ev.names))
-    (hkeys : FlushNameKeysOK ev) (hnamesEq : NamesCellsEq ev s₀.env)
+    (hkeys : FlushNameKeysOK ev) (hsnap : EnvSnapshotOf ev s₀.env)
     (hst : StorePhysOK st t.scope ev.names) (hpool : StorePoolEntryOK s₀ g.rows st)
     (hcp : term.Terms.checkpoint t = .ok base)
     (hjobs : ∀ j ∈ jobs.val, ContextNamesIn j.context ev.names ∧
@@ -376,9 +411,9 @@ theorem check_positions_phys_sound {s₀ : parse.Input} {k : Model.K} {g : RepGh
     (hcall : parse.check_positions t ev st jobs order seg covered base budget =
       .ok ((t', st', r), covered', budget')) :
     TermsPhysOK t' ∧ TermNamesIn t' ev.names ∧ TermsPrefix t t' ∧
-    StorePhysOK st' t'.scope ev.names ∧ StorePoolEntryOK s₀ g.rows st' ∧
+    StorePhysOK st' s₀.t.scope ev.names ∧ StorePoolEntryOK s₀ g.rows st' ∧
     CoveredJobsChecked s₀ g.rows ev jobs.val order.val covered'.val ∧
-    (r = .Ok () → TermsCellsEq t' t) ∧
+    (r = .Ok () → TermsCellsEq t' t ∧ term.Terms.checkpoint t' = .ok base) ∧
     (∀ idx err, r = .Err (idx, err) → ErrorPhysOK err ev.names) := by
   sorry
 
@@ -396,7 +431,7 @@ theorem worker_run_phys_sound {R : Type} {inst : parse.Ranges R}
     (ht : TermsPhysOK state.terms) (hn : TermNamesIn state.terms state.env.names)
     (htEq : TermsCellsEq state.terms s₀.t)
     (hrows : EnvRows state.env g.rows) (hen : EnvNamesIn g.rows (arenaLen state.env.names))
-    (hkeys : FlushNameKeysOK state.env) (hnamesEq : NamesCellsEq state.env s₀.env)
+    (hkeys : FlushNameKeysOK state.env) (hsnap : EnvSnapshotOf state.env s₀.env)
     (hst : StorePhysOK state.store state.terms.scope state.env.names)
     (hpool : StorePoolEntryOK s₀ g.rows state.store)
     (hcp : term.Terms.checkpoint state.terms = .ok state.base)
@@ -411,10 +446,9 @@ theorem worker_run_phys_sound {R : Type} {inst : parse.Ranges R}
     (∀ idx err, r = .Err (idx, err) → ErrorPhysOK err state.env.names) := by
   sorry
 
-/-- `parse.worker_entry` (`parse.rs:3521-3540`): wraps `worker_run_phys_sound` in `catch_worker`
-under the per-call `catchOk` hypothesis (discharged by `FlushWorkerContracts.workerCatch` on `σ.replay`
-through the `catch_unwind` law of the pinned `catch_worker`; a caught panic returns `Store::default()`, empty
-`covered`, and a storage-free error). -/
+/-- `parse.worker_entry` (`parse.rs:3562-3581`): wraps `worker_run_phys_sound` in `catch_worker`
+under the localized per-invocation `hcatch` hypothesis for this exact worker state and progress
+(a caught panic returns `Store::default()`, empty `covered`, and a storage-free error). -/
 theorem worker_entry_phys_sound {R : Type} {inst : parse.Ranges R}
     {s₀ : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {t : term.Terms} {ev : env.Environment} {st st' : nbe.Store}
@@ -427,17 +461,22 @@ theorem worker_entry_phys_sound {R : Type} {inst : parse.Ranges R}
     (hjobsSub : ∀ j ∈ jobs.val, j ∈ s₀.jobs.val)
     (ht : TermsPhysOK t) (hn : TermNamesIn t ev.names) (htEq : TermsCellsEq t s₀.t)
     (hrows : EnvRows ev g.rows) (hen : EnvNamesIn g.rows (arenaLen ev.names))
-    (hkeys : FlushNameKeysOK ev) (hnamesEq : NamesCellsEq ev s₀.env)
+    (hkeys : FlushNameKeysOK ev) (hsnap : EnvSnapshotOf ev s₀.env)
     (hst : StorePhysOK st t.scope ev.names) (hpool : StorePoolEntryOK s₀ g.rows st)
     (hjobs : ∀ j ∈ jobs.val, ContextNamesIn j.context ev.names ∧
       DeclNamesIn (arenaLen ev.names) j.decl ∧
       j.decl.ty.val < termLen t.scope ∧
       ∀ v, j.value = some v → v.val < termLen t.scope)
-    (hcatch : ∀ (ws : parse.WorkerState R) (p p' : parse.Progress) res,
+    (hcatch : ∀ (base : term.TermsCheckpoint) (cb : parse.CheckingBudget) (p' : parse.Progress) res,
+      term.Terms.checkpoint t = .ok base →
+      parse.CheckingBudget.new storeBudget.1 storeBudget.2 = .ok cb →
       parse.catch_worker
         (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize inst)
-        ws p () = .ok (.Ok res, p') →
-      parse.worker_run inst ws p = .ok (res, p'))
+        { terms := t, store := st, ranges, env := ev, jobs, order, base }
+        { «at» := 0#usize, budget := cb } () = .ok (.Ok res, p') →
+      parse.worker_run inst
+        { terms := t, store := st, ranges, env := ev, jobs, order, base }
+        { «at» := 0#usize, budget := cb } = .ok (res, p'))
     (hcall : parse.worker_entry inst t ev st jobs order ranges storeBudget =
       .ok ((r, st', largeRel, panicked, covered), clean)) :
     StorePhysOK st' s₀.t.scope ev.names ∧
@@ -501,19 +540,22 @@ theorem pooled_store_ok {s₀ s s' : parse.Input} {rows : U32 → Option env.Dec
     StorePhysOK st s₀.t.scope s₀.env.names ∧ StorePoolEntryOK s₀ rows st := by
   sorry
 
-/-- `parse.Input.release_batch` (`parse.rs:2846-2850`): drops `batch.env` and calls
+/-- `parse.Input.release_batch` (`parse.rs:2853-2857`): drops `batch.env` and calls
 `env.retire_snapshot`, retiring `batch.snapshot`'s leases (`Unleased` restored when term leases are
-already `0`) while preserving `s.t`, `NamesCellsEq`, `EnvRows`, `NameKeysOK`, `EnvJournaled`, and
-every untouched field of `s` and `s.env` needed to reconstruct `Rep` / `RepPhysFailed`. -/
+already `0`) while preserving `s.t`, `NamesCellsEq`, `EnvAgrees`, `EnvRows`, `NameKeysOK`,
+`EnvJournaled`, `InputUnpacked`, and every untouched field of `s` and `s.env` needed to
+reconstruct `Rep` / `RepPhysFailed`. -/
 theorem release_batch_frame {s₀ s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {batch : parse.Batch}
     (hact : BatchActive s₀ k g ctr batch s 0)
     (hcall : parse.Input.release_batch s batch = .ok s') :
     s'.t = s.t ∧
     NamesCellsEq s'.env s.env ∧
+    EnvAgrees s'.env s.env ∧
     EnvRows s'.env g.rows ∧
     NameKeysOK s'.env ∧
     EnvJournaled s'.env (g.marks.reverse.map (·.e0)) ∧
+    InputUnpacked s' ∧
     Unleased s' ∧
     s'.env.decls_ledger.holders.val = [] ∧
     s'.env.names_ledger.holders.val = [] ∧
@@ -552,8 +594,8 @@ theorem join_abandoned_frame {s₀ s s' : parse.Input} {k : Model.K} {g : RepGho
   sorry
 
 /-- `parse.recheck_run`: sequentially runs `check_one` over uncovered jobs `< before` (drawn from
-`s₀.jobs.val`), preserving `StorePhysOK` & `StorePoolEntryOK` and returning an `ErrorPhysOK` error
-if any job fails. -/
+`s₀.jobs.val`), preserving `StorePhysOK` (at `s₀.t.scope`) & `StorePoolEntryOK` and returning an
+`ErrorPhysOK` error if any job fails. -/
 theorem recheck_run_phys_frame {s₀ : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {state : parse.RecheckState} {prog prog' : parse.Progress}
     {oerr : Option (Usize × error_ast.Error error.Diagnostic)} {st' : nbe.Store}
@@ -564,7 +606,7 @@ theorem recheck_run_phys_frame {s₀ : parse.Input} {k : Model.K} {g : RepGhost}
     (hrows : EnvRows state.batch.env g.rows)
     (hen : EnvNamesIn g.rows (arenaLen state.batch.env.names))
     (hkeys : FlushNameKeysOK state.batch.env)
-    (hnamesEq : NamesCellsEq state.batch.env s₀.env)
+    (hsnap : EnvSnapshotOf state.batch.env s₀.env)
     (hst : StorePhysOK state.store state.terms.scope state.batch.env.names)
     (hpool : StorePoolEntryOK s₀ g.rows state.store)
     (hcp : term.Terms.checkpoint state.terms = .ok state.base)
@@ -579,15 +621,16 @@ theorem recheck_run_phys_frame {s₀ : parse.Input} {k : Model.K} {g : RepGhost}
   sorry
 
 /-- Cold `parse.Input.recheck` (`parse.rs:2598-2620`, run inside `settle_batch` after all worker
-leases have retired): forks `s.t` (1 lease), runs `recheck_run` in `catch_worker`, pushes the store
-back, retires that lease (returning to `BatchActive ... 0`), and returns an `ErrorPhysOK` error if
-any. -/
+leases have retired): forks `s.t` (1 lease), runs `recheck_run` in `catch_worker` under the
+localized per-invocation `hcatch` hypothesis, pushes the store back, retires that lease
+(returning to `BatchActive ... 0`), and returns an `ErrorPhysOK` error if any. -/
 theorem recheck_phys_frame {s₀ s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {batch : parse.Batch} {seen : Slice Bool} {before : Usize}
     {oerr : Option (error_ast.Error error.Diagnostic)}
     (hact : BatchActive s₀ k g ctr batch s 0)
     (hcatch : ∀ (state : parse.RecheckState) (prog prog' : parse.Progress)
       (found : Option (Usize × error_ast.Error error.Diagnostic)) (st : nbe.Store),
+      state.batch = batch → state.seen = seen → state.before = before → prog.«at» = 0#usize →
       parse.catch_worker
         parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore
         state prog () = .ok (.Ok (found, st), prog') →
@@ -655,9 +698,9 @@ theorem settle_batch_loop_phys_and_coverage {s₀ s s' : parse.Input} {k : Model
   sorry
 
 /-- `parse.Input.settle_batch` physical frame (`parse.rs:2547-2595`): joins all workers, runs cold
-`recheck` if needed, retires all term and snapshot leases (`release_batch_frame`), imports any
-worker error via `error_import_phys_frame`, and restores `Unleased` + `IndFailCore` (once `guarded`
-restores `transaction_failed := false`). -/
+`recheck` if needed under the localized `hrecheckCatch`, retires all term and snapshot leases
+(`release_batch_frame`), imports any worker error via `error_import_phys_frame`, and restores
+`Unleased` + `IndFailCore` (once `guarded` restores `transaction_failed := false`). -/
 theorem settle_batch_phys_frame {s₀ s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {dispatched : alloc.vec.Vec parse.Dispatched} {batch : parse.Batch}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -665,7 +708,13 @@ theorem settle_batch_phys_frame {s₀ s s' : parse.Input} {k : Model.K} {g : Rep
     (hwait : ∀ d ∈ dispatched.val, ∀ out,
       parse.checkers.Handle.wait d.handle = .ok (.Ok out) →
       WorkerOutcomeOK s₀ g.rows batch out)
-    (hworkers : FlushWorkerContracts s₀ k g)
+    (hrecheckCatch : ∀ (state : parse.RecheckState) (prog prog' : parse.Progress)
+      (found : Option (Usize × error_ast.Error error.Diagnostic)) (st : nbe.Store),
+      state.batch = batch → prog.«at» = 0#usize →
+      parse.catch_worker
+        parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore
+        state prog () = .ok (.Ok (found, st), prog') →
+      parse.recheck_run state prog = .ok ((found, st), prog'))
     (hcall : parse.Input.settle_batch s dispatched batch = .ok (r, s')) :
     ArenasExtend s₀ s' ∧
     s'.transaction_failed = true ∧
@@ -762,7 +811,8 @@ theorem check_queued_with_order_sim {s s' : parse.Input} {k : Model.K} {g : RepG
 /-- Uniform 3.4 simulation theorem for `parse.Input.flush_with_order`: runs
 `transaction_ready`, `check_queued_with_order`, `clique_complete`, and `transaction_result`:
 - on `.Ok ()`, establishes `k.FlushOK` (`Model.Step.flush`) and restores `Rep s' k.flushed g ctr`
-  with `s'.jobs.val = []`;
+  with the SAME ghost `g` (preserving `g.rows` and `g.marks` for `checkpoint` and `commit_checkpoint`)
+  and `s'.jobs.val = []`;
 - on `.Err _`, poisons (`k' = { k with failed := true }`, `Model.Step.flushRefused`) and
   establishes `RepFailed s' k' g' ctr`. -/
 theorem flush_with_order_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
@@ -773,8 +823,8 @@ theorem flush_with_order_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
     ∃ k' g',
       Model.Step k .flush (match r with | .Ok _ => .ok | .Err _ => .err) k' ∧
       ArenasExtend s s' ∧
-      (r = .Ok () → k' = k.flushed ∧ ArenasExtend s' s ∧
-        s'.jobs.val = [] ∧ Rep s' k' g' ctr) ∧
+      (r = .Ok () → k' = k.flushed ∧ g' = g ∧ ArenasExtend s' s ∧
+        s'.jobs.val = [] ∧ Rep s' k' g ctr) ∧
       (∀ err, r = .Err err → k' = { k with failed := true } ∧ RepFailed s' k' g' ctr) := by
   sorry
 
@@ -788,10 +838,27 @@ theorem flush_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     ∃ k' g',
       Model.Step k .flush (match r with | .Ok _ => .ok | .Err _ => .err) k' ∧
       ArenasExtend s s' ∧
-      (r = .Ok () → k' = k.flushed ∧ ArenasExtend s' s ∧
-        s'.jobs.val = [] ∧ Rep s' k' g' ctr) ∧
+      (r = .Ok () → k' = k.flushed ∧ g' = g ∧ ArenasExtend s' s ∧
+        s'.jobs.val = [] ∧ Rep s' k' g ctr) ∧
       (∀ err, r = .Err err → k' = { k with failed := true } ∧ RepFailed s' k' g' ctr) :=
   flush_with_order_sim hrep hinv hworkers (by simpa [parse.Input.flush] using hcall)
+
+/-- An unpoisoned, quiescent, clique-complete input flushes successfully to itself with zero
+worker dispatch (given that the budget constants `STORE_BASE_BYTES` and `STORE_BYTES` evaluate,
+which any prior returning flush witnesses). -/
+private theorem flush_quiescent_self {s : parse.Input} {i i1 : Usize}
+    (htf : s.transaction_failed = false) (hjobs : s.jobs.val = []) (hcl : s.clique = none)
+    (hbase : parse.STORE_BASE_BYTES = .ok i) (hmax : parse.STORE_BYTES = .ok i1) :
+    parse.Input.flush s = .ok (.Ok (), s) := by
+  unfold parse.Input.flush parse.Input.flush_with_order
+  simp only [parse.transaction.Input.transaction_ready, htf, Bool.false_eq_true, ↓reduceIte,
+    bind_ok, hbase, hmax]
+  simp only [parse.Input.check_queued_with_order, alloc.vec.Vec.is_empty, hjobs,
+    List.isEmpty_nil, ↓reduceIte, bind_ok]
+  simp [core.result.Result.and_then,
+    parse.Input.flush_with_order.closure.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once,
+    parse.Input.clique_complete, hcl,
+    parse.transaction.Input.transaction_result, core.result.Result.is_err]
 
 /-- Full `checkpoint` simulation (`flush` + `checkpoint_after_flush`) on an unpoisoned input:
 - on `.Ok cp`, flushes `k` (`Model.Step.checkpoint`), pushes `m` onto `g.marks`, preserves exact
@@ -822,7 +889,8 @@ theorem checkpoint_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : 
   sorry
 
 /-- Full `commit_checkpoint` simulation on an owned innermost checkpoint `m` of an unpoisoned
-input: combines `owns_checkpoint`, `flush_sim`, and `rep_commit_checkpoint_ok`. -/
+input: combines `owns_checkpoint_iff`, `flush_sim`, `flush_quiescent_self`, and
+`rep_commit_checkpoint_ok`. -/
 theorem commit_checkpoint_owned_sim {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -840,7 +908,89 @@ theorem commit_checkpoint_owned_sim {s s' : parse.Input} {k : Model.K} {m : Save
       (∀ err, r = .Err err →
         Model.Step { k with marks := cut :: krest } .commit .err k' ∧
         k'.failed = true ∧ RepFailed s' k' g' ctr) := by
-  sorry
+  have hm := hrep.2.2.2.2.1
+  have hcur : s.views.current = none := hm.views.current
+  have hcall0 := hcall
+  unfold parse.transaction.Input.commit_checkpoint at hcall
+  obtain ⟨rOwn, hOwn, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨hiff, -⟩ := owns_checkpoint_iff hm hOwn
+  have hrOwn : rOwn = .Ok () := hiff.mpr ⟨m, rest, rfl, rfl⟩
+  subst hrOwn
+  dsimp only at hcall
+  have hclMod : (if core.option.Option.is_none m.cp.views.current = true then parse.views.Input.in_module s else Result.ok false) = Result.ok false := by
+    split
+    · simp [parse.views.Input.in_module, hcur]
+    · rfl
+  rw [hclMod, bind_ok] at hcall
+  simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at hcall
+  obtain ⟨⟨r1, s1⟩, hfl, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  dsimp at hcall
+  obtain ⟨kFl, gFl, hstepFl, hExt1, hFlOk, hFlErr⟩ := flush_sim hrep hinv hworkers hfl
+  cases r1 with
+  | Err err =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    obtain ⟨hkFl, hrf⟩ := hFlErr err rfl
+    exact ⟨kFl, gFl, hExt1, (fun h => by cases h), fun _ _ =>
+      ⟨by rw [hkFl]; exact .refusedInFlush .commit (Or.inr (Or.inr rfl)),
+        by rw [hkFl], hrf⟩⟩
+  | Ok u =>
+    cases u
+    obtain ⟨hkFl, hgFl, _, hjobs1, hrep1⟩ := hFlOk rfl
+    have hFlOK : ({ k with marks := cut :: krest } : Model.K).FlushOK := by
+      cases hstepFl with
+      | flush _ hok => exact hok
+    have hfl0 := hfl
+    unfold parse.Input.flush parse.Input.flush_with_order at hfl0
+    obtain ⟨rTr, hTr, hfl0⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hfl0
+    have hrTr : rTr = .Ok () := by
+      simp only [parse.transaction.Input.transaction_ready, hrep.1, Bool.false_eq_true, ↓reduceIte] at hTr
+      exact (Result.ok_injective hTr).symm
+    subst hrTr
+    dsimp only at hfl0
+    obtain ⟨iBase, hBase, hfl0⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hfl0
+    obtain ⟨iMax, hMax, _⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hfl0
+    have hfl1 : parse.Input.flush s1 = .ok (.Ok (), s1) :=
+      flush_quiescent_self hrep1.1 hjobs1 hrep1.2.2.2.2.2.1.entry.2 hBase hMax
+    have hown1 : parse.transaction.Input.owns_checkpoint s1 m.cp = .ok (.Ok ()) := by
+      have hm1 := hrep1.2.2.2.2.1
+      unfold parse.transaction.Input.owns_checkpoint at hOwn ⊢
+      rw [hm1.transaction, ← hm.transaction]
+      exact hOwn
+    have hcur1 : s1.views.current = none := hrep1.2.2.2.2.1.views.current
+    have hclMod1 : (if core.option.Option.is_none m.cp.views.current = true then parse.views.Input.in_module s1 else Result.ok false) = Result.ok false := by
+      split
+      · simp [parse.views.Input.in_module, hcur1]
+      · rfl
+    have hcom1 : parse.transaction.Input.commit_checkpoint s1 m.cp = .ok (r, s') := by
+      unfold parse.transaction.Input.commit_checkpoint
+      rw [hown1, bind_ok]
+      dsimp only
+      rw [hclMod1, bind_ok]
+      simp only [Bool.false_eq_true, ↓reduceIte, bind_ok, hfl1]
+      exact hcall
+    have hrOk : r = .Ok () := by
+      obtain ⟨_, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+      obtain ⟨_, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+      obtain ⟨_, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+      obtain ⟨_, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+      obtain ⟨_, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+      cases hpar : m.cp.parent.isNone
+      · simp only [hpar, Bool.false_eq_true, ↓reduceIte] at hcall
+        exact (Prod.mk.inj (Result.ok_injective hcall)).1.symm
+      · simp only [hpar, ↓reduceIte] at hcall
+        obtain ⟨_, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+        exact (Prod.mk.inj (Result.ok_injective hcall)).1.symm
+    subst hrOk
+    have hrep1' : Rep s1 { k.flushed with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr := by
+      simpa [hkFl, Model.K.flushed] using hrep1
+    obtain ⟨hrep', hExt2⟩ := rep_commit_checkpoint_ok hrep1' hjobs1 hcom1
+    exact ⟨{ k.flushed with marks := krest }, ⟨rows, rest⟩, hExt1.trans hExt2,
+      fun _ => ⟨rfl, rfl,
+        by
+          have hst := Model.Step.commit (k := { k with marks := cut :: krest }) hrep.2.1 hFlOK rfl
+          simpa [Model.K.flushed] using hst,
+        hrep'⟩,
+      fun _ h => by cases h⟩
 
 /-! ### Top-level query entry points (`whnf_under`, `infer_under`, `is_def_eq_under`) -/
 
