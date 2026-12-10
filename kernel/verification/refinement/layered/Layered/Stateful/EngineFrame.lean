@@ -1,5 +1,6 @@
 import Layered.Stateful.EnginePhysFrame
 import Layered.Stateful.EnginePhysInduction
+import Layered.Stateful.EngineKeyFrame
 import Layered.Check.Unwind
 import Layered.Stateful.ErrorImport
 import Layered.Stateful.EnginePhysInduction
@@ -219,50 +220,56 @@ theorem engineNamesOK_iff {rows : U32 → Option env.Decl} {en : nbe.Engine} :
 What a run keeps, with no premise: these functions never write the engine's environment, known
 names, context or universe parameters. The name frames below take these equalities from here. -/
 
+private theorem namesKey_of_eq {en en' : nbe.Engine}
+    (h : (en'.env, en'.known, en'.context, en'.params) =
+      (en.env, en.known, en.context, en.params)) : NamesKey.of en' = NamesKey.of en :=
+  congrArg (fun k : env.Environment × nbe.Known × synthetic.Context × alloc.vec.Vec U32 =>
+    NamesKey.mk k.1 k.2.1 k.2.2.1 k.2.2.2) h
+
 /-- `Engine.eval` keeps the engine's fixed parts. Route: a block induction like `Layered.Nbe.Physical.EngineTermsFrame`'s `evaluator_keeps_terms`, with the engine carrier `NamesKey.of en' = NamesKey.of en`; the extracted bodies only carry these fields through `{ self with … }` updates. -/
 theorem engine_eval_keeps_key {en en' : nbe.Engine} {envId : nbe.EnvId} {e : U32} {r : core.result.Result nbe.V nbe.Fail}
     (h : nbe.Engine.eval en envId e = .ok (r, en')) : NamesKey.of en' = NamesKey.of en := by
-  sorry
+  exact namesKey_of_eq (Kernel.nbe.Engine.eval.key_kept _ _ _ _ _ h rfl).2
 
 /-- `Engine.infer` keeps the engine's fixed parts. Route: as `engine_eval_keeps_key`. -/
 theorem engine_infer_keeps_key {en en' : nbe.Engine} {ck : Bool} {envId : nbe.EnvId} {e : U32} {r : core.result.Result nbe.V nbe.Fail}
     (h : nbe.Engine.infer en ck envId e = .ok (r, en')) : NamesKey.of en' = NamesKey.of en := by
-  sorry
+  exact namesKey_of_eq (Kernel.nbe.Engine.infer.key_kept _ _ _ _ _ _ h rfl).2
 
 /-- `Engine.whnf` keeps the engine's fixed parts. Route: as `engine_eval_keeps_key`. -/
 theorem engine_whnf_keeps_key {en en' : nbe.Engine} {v : nbe.V} {r : core.result.Result nbe.V nbe.Fail}
     (h : nbe.Engine.whnf en v = .ok (r, en')) : NamesKey.of en' = NamesKey.of en := by
-  sorry
+  exact namesKey_of_eq (Kernel.nbe.Engine.whnf.key_kept _ _ _ _ h rfl).2
 
 /-- `Engine.conv_types` keeps the engine's fixed parts. Route: as `engine_eval_keeps_key`. -/
 theorem engine_conv_types_keeps_key {en en' : nbe.Engine} {x y : nbe.V} {r : core.result.Result Bool nbe.Fail}
     (h : nbe.Engine.conv_types en x y = .ok (r, en')) : NamesKey.of en' = NamesKey.of en := by
-  sorry
+  exact namesKey_of_eq (Kernel.nbe.Engine.conv_types.key_kept _ _ _ _ _ h rfl).2
 
 /-- `Engine.sort_level` keeps the engine's fixed parts. Route: as `engine_eval_keeps_key`. -/
 theorem engine_sort_level_keeps_key {en en' : nbe.Engine} {v : nbe.V} {r : core.result.Result U32 nbe.Fail}
     (h : nbe.Engine.sort_level en v = .ok (r, en')) : NamesKey.of en' = NamesKey.of en := by
-  sorry
+  exact namesKey_of_eq (Kernel.nbe.Engine.sort_level.key_kept _ _ _ _ h rfl).2
 
 /-- `Engine.check_value` keeps the engine's fixed parts. Route: as `engine_eval_keeps_key` (a helper over the block). -/
 theorem engine_check_value_keeps_key {en en' : nbe.Engine} {val ty : U32} {r : core.result.Result Bool nbe.Fail}
     (h : nbe.Engine.check_value en val ty = .ok (r, en')) : NamesKey.of en' = NamesKey.of en := by
-  sorry
+  exact namesKey_of_eq (Kernel.nbe.Engine.check_value.key_kept _ _ _ _ _ h rfl).2
 
 /-- `Engine.check_telescope` keeps the engine's fixed parts. Route: as `engine_check_value_keeps_key`. -/
 theorem engine_check_telescope_keeps_key {en en' : nbe.Engine} {ty : U32} {r : core.result.Result U32 nbe.Fail}
     (h : nbe.Engine.check_telescope en ty = .ok (r, en')) : NamesKey.of en' = NamesKey.of en := by
-  sorry
+  exact namesKey_of_eq (Kernel.nbe.Engine.check_telescope.key_kept _ _ _ _ h rfl).2
 
 /-- `Engine.apply` keeps the engine's fixed parts. Route: as `engine_eval_keeps_key`. -/
 theorem engine_apply_keeps_key {en en' : nbe.Engine} {f x : nbe.V} {r : core.result.Result nbe.V nbe.Fail}
     (h : nbe.Engine.apply en f x = .ok (r, en')) : NamesKey.of en' = NamesKey.of en := by
-  sorry
+  exact namesKey_of_eq (Kernel.nbe.Engine.apply.key_kept _ _ _ _ _ h rfl).2
 
 /-- `Engine.instantiate` keeps the engine's fixed parts. Route: as `engine_eval_keeps_key`. -/
 theorem engine_instantiate_keeps_key {en en' : nbe.Engine} {f x : nbe.V} {r : core.result.Result nbe.V nbe.Fail}
     (h : nbe.Engine.instantiate en f x = .ok (r, en')) : NamesKey.of en' = NamesKey.of en := by
-  sorry
+  exact namesKey_of_eq (Kernel.nbe.Engine.instantiate.key_kept _ _ _ _ _ h rfl).2
 
 /-- `Engine.export_level` keeps the engine's fixed parts. Route: `export_level_frame`'s `out.2 = { en with t := out.2.t }`. -/
 theorem engine_export_level_keeps_key {en en' : nbe.Engine} {l l' : U32}
@@ -272,12 +279,12 @@ theorem engine_export_level_keeps_key {en en' : nbe.Engine} {l l' : U32}
 /-- `Engine.quote` keeps the engine's fixed parts. Route: the `quote` mutual block's induction (as `quote_terms_phys_frame`), with `engine_apply_keeps_key`/`engine_instantiate_keeps_key` for `quote_body`; term writes only replace `t`. -/
 theorem engine_quote_keeps_key {en en' : nbe.Engine} {v : nbe.V} {r : core.result.Result U32 nbe.Fail}
     (h : nbe.Engine.quote en v = .ok (r, en')) : NamesKey.of en' = NamesKey.of en := by
-  sorry
+  exact namesKey_of_eq (Kernel.nbe.Engine.quote.key_kept _ _ _ _ h rfl).2
 
 /-- `diagnostic::exception` keeps the engine's fixed parts. Route: its loops (as `exception_terms_phys_frame`) with `engine_quote_keeps_key` and `engine_export_level_keeps_key`. -/
 theorem exception_keeps_key {en en' : nbe.Engine} {f : nbe.Failure} {err : error_ast.Error error.Diagnostic}
     (h : nbe.diagnostic.exception en f = .ok (err, en')) : NamesKey.of en' = NamesKey.of en := by
-  sorry
+  exact namesKey_of_eq (Kernel.nbe.diagnostic.exception.key_kept _ _ _ _ h rfl).2
 
 /-- `diagnostic::verdict` keeps the engine's fixed parts on every path. Route: `take_failure` keeps the key (it only takes the failure) and `impl.wanted` returns no engine; `exception_keeps_key`. -/
 theorem diagnostic_verdict_keeps_key {T : Type} {en en' : nbe.Engine} {r : core.result.Result T nbe.Fail} {r' : core.result.Result T (error_ast.Error error.Diagnostic)}
