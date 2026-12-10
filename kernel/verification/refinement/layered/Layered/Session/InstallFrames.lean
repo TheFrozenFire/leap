@@ -127,7 +127,9 @@ theorem CoreStep.trans {a b c : parse.Input} (h₁ : CoreStep c b) (h₂ : CoreS
 
 /-- A pass that keeps the terms, environment, views, root flag and caches keeps the core. -/
 theorem CoreStep.of_frames {a b : parse.Input} (hi : InputInstallCoreEq b a) (hr : RootFp b a) : CoreStep b a := by
-  sorry
+  obtain ⟨ht, he, -, -, -, ho⟩ := hi
+  obtain ⟨hr, hf⟩ := hr
+  exact ⟨fun _ _ hc => hc.congr he ht ho.2.2.1 hr hf⟩
 
 theorem check_dependencies_coreStep {self self' : parse.Input} {e : U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -136,8 +138,8 @@ theorem check_dependencies_coreStep {self self' : parse.Input} {e : U32}
 
 theorem check_dependencies_monotonic_coreStep {self self' : parse.Input} {e : U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (h : parse.Input.check_dependencies_monotonic self e = Result.ok (r, self')) : CoreStep self' self := by
-  sorry
+    (h : parse.Input.check_dependencies_monotonic self e = Result.ok (r, self')) : CoreStep self' self :=
+  .of_frames (check_dependencies_monotonic_install_core h) (check_dependencies_monotonic_rootFp h)
 
 theorem check_uninterpreted_expr_coreStep {self self' : parse.Input}
     {root : U32} {params : Slice U32} {scope : Slice (U32 × Usize)} {rejects_unsafe : Bool}
@@ -175,7 +177,9 @@ theorem fingerprint_of_coreStep {self self' : parse.Input} {e : U32}
 /-- Refreshing the context writes only the context and the generation counter. -/
 theorem refresh_context_coreStep {inp out : parse.Input} {force : Bool}
     (h : parse.views.Input.refresh_context inp force = Result.ok out) : CoreStep out inp := by
-  sorry
+  obtain ⟨heq, -, -, -⟩ := refresh_context_progress h
+  rw [heq]
+  exact ⟨fun _ _ hc => hc.congr rfl rfl rfl rfl rfl⟩
 
 theorem CoreStep.of_fields {a b : parse.Input} (he : b.env = a.env) (ht : b.t = a.t) (hv : b.views = a.views)
     (hr : b.root = a.root) (hf : b.fingerprints = a.fingerprints) : CoreStep b a :=
