@@ -2769,6 +2769,7 @@ theorem inductive_dependencies_check_sound {s : parse.Input} {rows : U32 → Opt
     {known : nbe.Known} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {recs : Slice env.Decl} {b : Model.BlockDecl} {sp blockHeads : List Model.Name}
     (hp : RepPhysFailed s rows) (hinv : Model.Inv k)
+    (hdisj : ∀ r ∈ Model.logical k.entries, r.name ∉ blockHeads)
     (hrows : ∀ n raw, rows n = some raw →
       (∃ r ∈ Model.logical k.entries, DenotesRow s raw r) ∨
       (∃ ind ∈ inds.val, ind.d.«name» = n ∧ raw.ty = ind.d.ty ∧
