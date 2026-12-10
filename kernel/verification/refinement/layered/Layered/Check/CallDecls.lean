@@ -90,11 +90,10 @@ theorem num_name_declsClosed {inp out : parse.Input} {pre n : U32} {part : num_b
 (`flush_owner_frame`), the dependency mode, the plain table and the string-package flag stay
 (`flush_literal_fields`), and dispatching the batch only resets the stream memo (`dispatch_dep_frame`). -/
 theorem flush_declsClosed
-    (hPool : ∀ {T F : Type} (inst : core.ops.function.FnOnce F Unit (T × Bool))
-      (f : F) (h : parse.checkers.Handle T) (res : T),
-      parse.checkers.run inst f = Result.ok (.Ok h) →
+    (hPool : ∀ (checkers : parse.checkers.Checkers) (work : parse.Work) (h : parse.checkers.Handle _) res,
+      parse.checkers.Checkers.run checkers work = Result.ok (.Ok h) →
       parse.checkers.Handle.wait h = Result.ok (.Ok res) →
-      ∃ b, inst.call_once f () = Result.ok (res, b))
+      ∃ b, parse.Work.run work = Result.ok (res, b))
     (hArc : ArcBaseGetMutLaw) {inp out : parse.Input} {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
     (hnt : NameTablesOK inp.env) (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
     (hinst : InstOK inp.t) (henv : EnvOK inp.t inp.env ctx rows)

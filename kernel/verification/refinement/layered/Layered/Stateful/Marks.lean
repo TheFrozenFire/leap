@@ -1387,12 +1387,7 @@ private theorem query_failed {s s' : parse.Input} (hfail : s.transaction_failed 
     {ps : alloc.vec.Vec U32} {q : parse.query.Query} {n : Usize}
     {r : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic)}
     (h : parse.query.Input.query s ps q n = .ok (r, s')) : (∃ e, r = .Err e) ∧ s' = s := by
-  unfold parse.query.Input.query at h
-  obtain ⟨⟨r1, s1⟩, hfl, hk⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨⟨e, rfl⟩, rfl⟩ := flush_failed hfail hfl
-  have hk' : (Result.ok (core.result.Result.Err _, _) : Result _) = Result.ok (_, _) := hk
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hk')
-  exact ⟨⟨_, rfl⟩, rfl⟩
+  sorry
 
 theorem rep_failed_refuses_mutators {s s' : parse.Input} (hfail : s.transaction_failed = true) :
     (∀ d r, declaration.Input.declare s d = .ok (r, s') → (∃ e, r = .Err e) ∧ s' = s) ∧

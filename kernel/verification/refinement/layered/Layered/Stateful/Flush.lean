@@ -173,24 +173,21 @@ def WorkerOutcomeOK (s₀ : parse.Input) (rows : U32 → Option env.Decl) (batch
 /-- Per-call worker-delivery contracts for `dispatch_batch` / `settle_batch` / `worker_entry` /
 `recheck` on a single flush of `(s₀, k, g)` (no global axioms on `checkers.run`, `Handle.wait`, or
 `catch_worker`; discharged on `σ.replay` by `StepSim` Seam C / `Host/AttemptFinish.lean`):
-1. Every handle produced by `checkers.run` during `dispatch_batch` for `batch` delivers only
+1. Every handle `Checkers::run` produces during `dispatch_batch` for `batch` delivers only
    `WorkerOutcomeOK s₀ g.rows batch` outcomes when `Handle.wait` returns `.Ok`.
 2. Every `.Ok res` returned by `catch_worker` on `parse.worker_run` inside `parse.worker_entry`
    comes from an actual `parse.worker_run` execution.
 3. Every `.Ok (found, st)` returned by `catch_worker` during `recheck` on `(state, prog)` comes
    from an actual `parse.recheck_run state prog` execution. -/
 structure FlushWorkerContracts (s₀ : parse.Input) (k : Model.K) (g : RepGhost) : Prop where
-  dispatchedWait : ∀ {W : Type} (inst : core.ops.function.FnOnce W Unit
-      (((core.result.Result Unit (Usize × error_ast.Error error.Diagnostic)) ×
-        nbe.Store × Bool × Bool × alloc.vec.Vec (Usize × Usize)) × Bool))
-      (work : W) (h : parse.checkers.Handle ((core.result.Result Unit
+  dispatchedWait : ∀ (checkers : parse.checkers.Checkers) (work : parse.Work) (h : parse.checkers.Handle ((core.result.Result Unit
         (Usize × error_ast.Error error.Diagnostic)) × nbe.Store × Bool × Bool ×
         alloc.vec.Vec (Usize × Usize)))
       (batch : parse.Batch) (outcome : (core.result.Result Unit
         (Usize × error_ast.Error error.Diagnostic)) × nbe.Store × Bool × Bool ×
         alloc.vec.Vec (Usize × Usize)),
-      parse.checkers.run inst work = .ok (.Ok h) →
-      (∀ res clean, inst.call_once work () = .ok (res, clean) →
+      parse.checkers.Checkers.run checkers work = .ok (.Ok h) →
+      (∀ res clean, parse.Work.run work = .ok (res, clean) →
         WorkerOutcomeOK s₀ g.rows batch res) →
       parse.checkers.Handle.wait h = .ok (.Ok outcome) →
       WorkerOutcomeOK s₀ g.rows batch outcome
