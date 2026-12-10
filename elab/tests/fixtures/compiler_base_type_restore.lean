@@ -133,3 +133,15 @@ run_meta withoutModifyingEnv do
   let warm ← lower
   unless cold == warm + 1 do
     throwError "lowering lost the fresh name used to compute the constructor's base type"
+
+opaque compilerPredicateArguments (_ : Prop) (_ : Nat → Prop) (_ : Type) : Nat := 7
+
+run_meta do
+  let nat := mkConst ``Nat
+  let pred := Expr.lam `n nat (mkConst ``True) .default
+  let value := mkApp3 (mkConst ``compilerPredicateArguments) (mkConst ``True) pred nat
+  CompilerM.run do
+    let .let d (.return _) ← toLCNF value nat | throwError "expected a single call"
+    let .const _ _ #[.erased, .erased, .type type] := d.value
+      | throwError "expected erased predicate arguments and a retained data type"
+    unless type == nat do throwError "expected Nat as the data type"

@@ -519,45 +519,14 @@ impl<'a> ToLcnfRunner<'a> {
         Ok(ty2)
     }
 
-    fn is_predicate_type<C: Core>(&self, rt: &mut Rt<MetaHost<C>>, ty: Expr) -> ToR<bool> {
-        let mut pred_vars: SmallVec<[bool; 8]> = SmallVec::new();
-        self.is_predicate_type_go(rt, ty, &mut pred_vars)
-    }
-
-    fn is_predicate_type_go<C: Core>(
-        &self,
-        rt: &mut Rt<MetaHost<C>>,
-        mut ty: Expr,
-        pred_vars: &mut SmallVec<[bool; 8]>,
-    ) -> ToR<bool> {
+    fn is_predicate_type<C: Core>(rt: &mut Rt<MetaHost<C>>, mut ty: Expr) -> bool {
         loop {
-            ty = head_beta(&mut rt.elab().m, ty);
-            match rt.elab().m.st_ref().get(ty) {
-                E::Const(..) => return Ok(is_lc_erased(&rt.elab().m, &self.names, ty)),
-                E::Sort(_) => return Ok(false),
-                E::MData(_, e) => ty = e,
-                E::Pi(_, _, t, b) | E::Lam(_, _, t, b) => {
-                    let pt = self.is_predicate_type_go(rt, t, pred_vars)?;
-                    pred_vars.push(pt);
-                    let r = self.is_predicate_type_go(rt, b, pred_vars);
-                    pred_vars.pop();
-                    return r;
-                }
-                E::App(f, _) => ty = f,
-                E::BVar(idx) => {
-                    let i = idx as usize;
-                    if i >= pred_vars.len() {
-                        return Err(ToLcnfErr::BailToLean);
-                    }
-                    return Ok(pred_vars[pred_vars.len() - 1 - i]);
-                }
-                E::FVar(fv) => {
-                    let Some(&ft) = self.fvar_lcnf_types.get(&fv) else {
-                        return Err(ToLcnfErr::BailToLean);
-                    };
-                    ty = ft;
-                }
-                _ => return Err(ToLcnfErr::BailToLean),
+            let m = &mut rt.elab().m;
+            ty = head_beta(m, ty);
+            match m.st_ref().get(ty) {
+                E::Pi(_, _, _, body) => ty = body,
+                E::Sort(level) => return is_zero_level(m, level),
+                _ => return false,
             }
         }
     }
@@ -1869,7 +1838,7 @@ impl<'a> ToLcnfRunner<'a> {
         }
         if self.is_type_former_type(rt, ty)? {
             let lcnf_ty = self.to_lcnf_type(rt, ty)?;
-            if self.is_predicate_type(rt, lcnf_ty)? {
+            if Self::is_predicate_type(rt, lcnf_ty) {
                 Ok(NativeArg::Erased)
             } else {
                 let lcnf_e = self.to_lcnf_type(rt, e)?;
