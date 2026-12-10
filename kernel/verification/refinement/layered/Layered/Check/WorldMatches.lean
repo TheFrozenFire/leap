@@ -91,4 +91,13 @@ theorem engineWorld_matches {en : nbe.Engine} {rows : U32 → Option env.Decl}
 
 #print axioms engineWorld_matches
 
+/-- `Engine::new` (`nbe.rs`) takes its declaration metadata from the environment's checking cache, which
+agrees with the declaration map on every class when the rows are the environment's. -/
+theorem engine_new_declMetaClass {t : term.Terms} {frozen : Option term.Frozen} {ev : env.Environment}
+    {ctx : synthetic.Context} {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ partial_ : Bool}
+    {en : nbe.Engine} {rows : U32 → Option env.Decl} (hrows : EnvRows ev rows)
+    (hnew : nbe.Engine.new t frozen ev ctx s params unsafe_ partial_ = Result.ok en) :
+    DeclMetaClassAgrees en.decl_meta en.env := by
+  sorry
+
 end Layered.Check

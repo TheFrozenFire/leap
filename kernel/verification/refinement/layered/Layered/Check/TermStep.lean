@@ -31,6 +31,7 @@ structure OuterOK (rows : U32 → Option env.Decl) (en : nbe.Engine) : Prop wher
   levels : LevelArenaWF en.t.u.levels
   inst : InstOK en.t
   nodes : NodeOverlayOK en
+  declMeta : DeclMetaClassAgrees en.decl_meta en.env
   env : EnvOK en.t en.env en.context rows
   known : KnownOK en.env en.context en.known
   nat : ∀ n, (engineWorld en).authorized n → NatReservedOK (engineWorld en)
@@ -116,11 +117,11 @@ theorem _root_.Layered.Nbe.Physical.Inv.with_budget {W : World} {G : Ghost} {Δ 
 theorem OuterOK.with_budget {rows : U32 → Option env.Decl} {en : nbe.Engine} (h : OuterOK rows en)
     (b : limits.Budget) : OuterOK rows { en with budget := b } := by
   have hW : engineWorld { en with budget := b } = engineWorld en := engineWorld_congr rfl rfl rfl rfl
-  exact ⟨h.store, h.levels, h.inst, h.nodes, h.env, h.known, by rw [hW]; exact h.nat⟩
+  exact ⟨h.store, h.levels, h.inst, h.nodes, h.declMeta, h.env, h.known, by rw [hW]; exact h.nat⟩
 
 theorem OuterOK.with_depths {rows : U32 → Option env.Decl} {en : nbe.Engine} (h : OuterOK rows en)
     (d depth : U32) : OuterOK rows { en with d := d, depth := depth } := by
   have hW : engineWorld { en with d := d, depth := depth } = engineWorld en := engineWorld_congr rfl rfl rfl rfl
-  exact ⟨h.store, h.levels, h.inst, h.nodes, h.env, h.known, by rw [hW]; exact h.nat⟩
+  exact ⟨h.store, h.levels, h.inst, h.nodes, h.declMeta, h.env, h.known, by rw [hW]; exact h.nat⟩
 
 end Layered.Check
