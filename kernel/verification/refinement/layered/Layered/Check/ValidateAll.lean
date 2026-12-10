@@ -65,14 +65,14 @@ theorem check_dependencies_monotonic_loop_frame :
 private theorem check_dependencies_loop_frame' {todo : alloc.vec.Vec U32} {self : parse.Input}
     {res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32}
     (h : parse.Input.check_dependencies_loop_loop todo self = Result.ok res) :
-    res.2.1.env = self.env ∧ res.2.1.t = self.t ∧ res.2.1.package_verdicts = self.package_verdicts := by
-  sorry
+    res.2.1.env = self.env ∧ res.2.1.t = self.t ∧ res.2.1.package_verdicts = self.package_verdicts :=
+  check_dependencies_loop_frame todo self res h
 
 private theorem check_dependencies_monotonic_loop_frame' {todo : alloc.vec.Vec U32} {self : parse.Input}
     {res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32}
     (h : parse.Input.check_dependencies_monotonic_loop_loop todo self = Result.ok res) :
-    res.2.1.env = self.env ∧ res.2.1.t = self.t ∧ res.2.1.package_verdicts = self.package_verdicts := by
-  sorry
+    res.2.1.env = self.env ∧ res.2.1.t = self.t ∧ res.2.1.package_verdicts = self.package_verdicts :=
+  check_dependencies_monotonic_loop_frame todo self res h
 
 /-- `Input::check_dependencies` keeps the environment, the terms and the package verdicts. -/
 theorem check_dependencies_frame {self self' : parse.Input} {e : U32}
