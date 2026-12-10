@@ -114,3 +114,22 @@ run_meta do
     let .let d (.return id) := f.value | throwError "expected a local let"
     unless p.binderName.getPrefix == `_y && d.binderName.getPrefix == `_x && d.fvarId == id do
       throwError "anonymous source binders need fresh compiler names"
+
+inductive CompilerFixturePayload where
+  | payload : Nat → CompilerFixturePayload
+
+run_meta withoutModifyingEnv do
+  let name := ``CompilerFixturePayload.payload
+  let value := Expr.lam `n (mkConst ``Nat) (mkApp (mkConst name) (.bvar 0)) .default
+  let type ← Meta.inferType value
+  let lower := CompilerM.run do
+    let before ← getNGen
+    discard <| toLCNF value type
+    return (← getNGen).idx - before.idx
+  modifyEnv fun env => baseTypeExt.toEnvExtension.setState env ([], {})
+  let cold ← lower
+  unless (← baseTypeExt.find? name).isSome do
+    throwError "the constructor's base type was not cached"
+  let warm ← lower
+  unless cold == warm + 1 do
+    throwError "lowering lost the fresh name used to compute the constructor's base type"
