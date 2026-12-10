@@ -368,12 +368,14 @@ theorem native_verify_verifiedClosed {t t' : term.Terms} {ev : env.Environment}
         CFootprint (natFreeWorld t ev kn) g K₀ tt ∧
         DenotesHead L b 0 B.bool ∧ DenotesHead L ff 0 B.ff ∧ DenotesHead L tt 0 B.tt)
     (hvs : ∀ m opM, (m, true) ∈ vs.contents.entries →
+      CFootprint (natFreeWorld t ev kn) g K₀ m →
       opOfSpelling ev m opM →
       (∃ d, (natFreeWorld t ev kn).decl m = some d ∧ d.Safe) →
       ∃ hM : Expr L.ζ 0 0, DenotesHead L m 0 hM ∧ VerifiedClosed P Bl (opToNatBinOp opM) hM)
     (hcall : native.verify t ev ctx vs n = Result.ok (true, t', vs')) :
     VerifiedClosed P Bl (opToNatBinOp op) hOp ∧
     (∀ m opM, (m, true) ∈ vs'.contents.entries →
+      CFootprint (natFreeWorld t' ev kn) g K₀ m →
       opOfSpelling ev m opM →
       (∃ d, (natFreeWorld t' ev kn).decl m = some d ∧ d.Safe) →
       ∃ hM : Expr L.ζ 0 0, DenotesHead L m 0 hM ∧ VerifiedClosed P Bl (opToNatBinOp opM) hM) ∧

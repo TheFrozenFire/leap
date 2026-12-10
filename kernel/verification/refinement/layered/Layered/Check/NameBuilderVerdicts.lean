@@ -23,14 +23,15 @@ private theorem HolderOK.intern {ev ev' : env.Environment} {t : term.Terms}
     (fun _ d hd => ⟨d, by rw [decls.1]; exact hd, RowKept.refl d⟩)
 
 theorem input_str_name_holder {inp out : parse.Input} {pre n : U32} {part : Str}
-    (tables : NameTablesOK inp.env) (run : parse.Input.str_name inp pre part = Result.ok (n, out))
+    (tables : NameTablesOK inp.env) (hcompact : inp.env.compact_name_intern = none)
+    (run : parse.Input.str_name inp pre part = Result.ok (n, out))
     {key : nbe.Known} {vs : NativeVerdicts} (holder : HolderOK inp.t inp.env key vs) :
     HolderOK out.t out.env key vs := by
   unfold parse.Input.str_name at run
   obtain ⟨⟨_, ev'⟩, hs, run⟩ := bind_eq_ok run
   cases Result.ok_injective run
   obtain ⟨decls, _, names, _⟩ := str_name_interns hs
-  exact holder.intern decls (str_name_tables tables hs).2.2.2 (names tables.1).2
+  exact holder.intern decls (str_name_tables tables hcompact hs).2.2.2 (names tables.1).2
 
 theorem input_num_name_holder {inp out : parse.Input} {pre n : U32} {part : num_bigint.biguint.BigUint}
     (tables : NameTablesOK inp.env) (run : parse.Input.num_name inp pre part = Result.ok (n, out))

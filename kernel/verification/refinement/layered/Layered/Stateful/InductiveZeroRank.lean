@@ -365,15 +365,60 @@ theorem nested_fresh_local_name_spec {nst nst' : inductive.Nested} {env_names_le
       ∃ next', nst'.local_names = some next' ∧ next'.val = next.val - 1) := by
   sorry
 
+/-- Non-value metadata of `term.Terms` preserved across term-building operations and required
+to transport `InputUnpacked`, `freshBase`, and `Unleased` across `Terms.rewind` (Z1). -/
+structure TermsMetaKept (t t' : term.Terms) : Prop where
+  packedFlat : t'.scope.packed.base.flat = t.scope.packed.base.flat
+  extraFlat : t'.scope.extra.base.flat = t.scope.extra.base.flat
+  levelArgsFlat : t'.scope.level_args.base.flat = t.scope.level_args.base.flat
+  wideMasksFlat : t'.scope.wide_masks.base.flat = t.scope.wide_masks.base.flat
+  natsFlat : t'.scope.nats.base.flat = t.scope.nats.base.flat
+  strsFlat : t'.scope.strs.base.flat = t.scope.strs.base.flat
+  freeBoundsFlat : t'.scope.free_bounds.base.flat = t.scope.free_bounds.base.flat
+  levelsFlat : t'.u.levels.base.flat = t.u.levels.base.flat
+  mapFlat : t'.u.map.base.flat = t.u.map.base.flat
+  hintsPacked : t'.scope.hints.packed = t.scope.hints.packed
+  baseLen : t'.scope.base_len = t.scope.base_len
+  packedLeases : t'.scope.packed.leases = t.scope.packed.leases
+  extraLeases : t'.scope.extra.leases = t.scope.extra.leases
+  levelArgsLeases : t'.scope.level_args.leases = t.scope.level_args.leases
+  wideMasksLeases : t'.scope.wide_masks.leases = t.scope.wide_masks.leases
+  natsLeases : t'.scope.nats.leases = t.scope.nats.leases
+  strsLeases : t'.scope.strs.leases = t.scope.strs.leases
+  freeBoundsLeases : t'.scope.free_bounds.leases = t.scope.free_bounds.leases
+  hintHeadsLeases : t'.scope.hints.heads.leases = t.scope.hints.heads.leases
+  hintPrevLeases : t'.scope.hints.previous.leases = t.scope.hints.previous.leases
+  levelsLeases : t'.u.levels.leases = t.u.levels.leases
+  mapLeases : t'.u.map.leases = t.u.map.leases
+
+theorem TermsMetaKept.refl (t : term.Terms) : TermsMetaKept t t :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+   rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+theorem TermsMetaKept.trans {a b c : term.Terms}
+    (h1 : TermsMetaKept a b) (h2 : TermsMetaKept b c) : TermsMetaKept a c :=
+  ⟨h2.packedFlat.trans h1.packedFlat, h2.extraFlat.trans h1.extraFlat,
+   h2.levelArgsFlat.trans h1.levelArgsFlat, h2.wideMasksFlat.trans h1.wideMasksFlat,
+   h2.natsFlat.trans h1.natsFlat, h2.strsFlat.trans h1.strsFlat,
+   h2.freeBoundsFlat.trans h1.freeBoundsFlat, h2.levelsFlat.trans h1.levelsFlat,
+   h2.mapFlat.trans h1.mapFlat, h2.hintsPacked.trans h1.hintsPacked,
+   h2.baseLen.trans h1.baseLen, h2.packedLeases.trans h1.packedLeases,
+   h2.extraLeases.trans h1.extraLeases, h2.levelArgsLeases.trans h1.levelArgsLeases,
+   h2.wideMasksLeases.trans h1.wideMasksLeases, h2.natsLeases.trans h1.natsLeases,
+   h2.strsLeases.trans h1.strsLeases, h2.freeBoundsLeases.trans h1.freeBoundsLeases,
+   h2.hintHeadsLeases.trans h1.hintHeadsLeases, h2.hintPrevLeases.trans h1.hintPrevLeases,
+   h2.levelsLeases.trans h1.levelsLeases, h2.mapLeases.trans h1.mapLeases⟩
+
 /-- Name-blind `param_locals` frame inside `Nested::new_template` (`check_zero_rank_inner`).
 Runs `Checker::pi`, `Checker::checked_local`, and `Terms::subst` under `EngineTermsPhysOK` with
-zero global `TermNamesIn` premise, preserving `EngineTermsPhysOK` and `TermsPrefix`. -/
+zero global `TermNamesIn` premise, preserving `EngineTermsPhysOK`, `TermsPrefix`, and `TermsMetaKept`. -/
 theorem zero_rank_param_locals_terms_frame {ck ck' : check.Checker}
     {ty : U32} {np : Usize}
     {r : core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic)}
     (hp : EngineTermsPhysOK ck.en) (hty : ty.val < termLen ck.en.t.scope)
     (hcall : inductive.param_locals ck ty np = .ok (r, ck')) :
-    EngineTermsPhysOK ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
+    EngineTermsPhysOK ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧
+    TermsMetaKept ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
     (∀ ps, r = .Ok ps → ∀ p ∈ ps.val, p.val < termLen ck'.en.t.scope) := by
   sorry
 
@@ -388,7 +433,8 @@ theorem nested_new_template_terms_frame {s s' : parse.Input} {checks checks' : n
     (hctors : ∀ c ∈ ctors.val, CtorHandlesIn s.t c)
     (hcall : inductive.Nested.new_template s checks inds ctors skip = .ok (r, s', checks')) :
     s' = { s with t := s'.t } ∧
-    TermsPhysOK s'.t ∧ TermsPrefix s.t s'.t ∧ StoreTermsIn checks' s'.t.scope ∧
+    TermsPhysOK s'.t ∧ TermsPrefix s.t s'.t ∧ TermsMetaKept s.t s'.t ∧
+    StoreTermsIn checks' s'.t.scope ∧
     ∀ tmpl, r = .Ok tmpl →
       NestedTermsWF tmpl s'.t ∧
       tmpl.local_names = some core.num.U32.MAX ∧
@@ -396,19 +442,19 @@ theorem nested_new_template_terms_frame {s s' : parse.Input} {checks checks' : n
   sorry
 
 /-- `Nested.bind` physical frame (name-blind half, `checker_bind_terms_phys_frame`): requires
-`NestedTermsWF nst s.t`, mutates only `s.t`, and preserves `TermsPhysOK` and `TermsPrefix` without
-global `TermNamesIn`. -/
+`NestedTermsWF nst s.t`, mutates only `s.t`, and preserves `TermsPhysOK`, `TermsPrefix`, and
+`TermsMetaKept` without global `TermNamesIn`. -/
 theorem nested_bind_terms_frame {nst : inductive.Nested} {s s' : parse.Input}
     {e e' : U32} {lambda : Bool}
     (ht : TermsPhysOK s.t) (hnst : NestedTermsWF nst s.t) (he : e.val < termLen s.t.scope)
     (hcall : inductive.Nested.bind nst s e lambda = .ok (e', s')) :
     s' = { s with t := s'.t } ∧
-    TermsPhysOK s'.t ∧ TermsPrefix s.t s'.t ∧
+    TermsPhysOK s'.t ∧ TermsPrefix s.t s'.t ∧ TermsMetaKept s.t s'.t ∧
     e'.val < termLen s'.t.scope := by
   sorry
 
 /-- `Nested.instantiate_params`: substitutes `params` into leading `Pi`s of `e`, mutating only
-`s.t` and preserving `TermsPhysOK` and `TermsPrefix` without global `TermNamesIn`. -/
+`s.t` and preserving `TermsPhysOK`, `TermsPrefix`, and `TermsMetaKept` without global `TermNamesIn`. -/
 theorem nested_instantiate_params_frame {nst : inductive.Nested} {s s' : parse.Input}
     {e : U32} {params : Slice U32}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
@@ -416,7 +462,7 @@ theorem nested_instantiate_params_frame {nst : inductive.Nested} {s s' : parse.I
     (hp : ∀ p ∈ params.val, p.val < termLen s.t.scope)
     (hcall : inductive.Nested.instantiate_params nst s e params = .ok (r, s')) :
     s' = { s with t := s'.t } ∧
-    TermsPhysOK s'.t ∧ TermsPrefix s.t s'.t ∧
+    TermsPhysOK s'.t ∧ TermsPrefix s.t s'.t ∧ TermsMetaKept s.t s'.t ∧
     ∀ e', r = .Ok e' → e'.val < termLen s'.t.scope := by
   sorry
 
@@ -431,12 +477,12 @@ theorem nested_add_auxiliary_ctor_terms_frame {nst nst' : inductive.Nested} {s s
     (hps : ∀ p ∈ params.val, p.val < termLen s.t.scope)
     (hcall : inductive.Nested.add_auxiliary_ctor nst s j aux idx cn us params = .ok (r, nst', s')) :
     s' = { s with t := s'.t } ∧
-    TermsPhysOK s'.t ∧ TermsPrefix s.t s'.t ∧
+    TermsPhysOK s'.t ∧ TermsPrefix s.t s'.t ∧ TermsMetaKept s.t s'.t ∧
     NestedTermsWF nst' s'.t ∧ nst'.local_names.isSome := by
   sorry
 
 /-- Name-blind `Nested.add_auxiliary` frame when `nst.local_names.isSome` (template run):
-never touches `s.env` and preserves `TermsPhysOK`, `TermsPrefix`, and `NestedTermsWF`. -/
+never touches `s.env` and preserves `TermsPhysOK`, `TermsPrefix`, `TermsMetaKept`, and `NestedTermsWF`. -/
 theorem nested_add_auxiliary_terms_frame {nst nst' : inductive.Nested} {s s' : parse.Input}
     {rows : U32 → Option env.Decl} {j : U32} {us params : Slice U32}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
@@ -446,7 +492,7 @@ theorem nested_add_auxiliary_terms_frame {nst nst' : inductive.Nested} {s s' : p
     (hps : ∀ p ∈ params.val, p.val < termLen s.t.scope)
     (hcall : inductive.Nested.add_auxiliary nst s j us params = .ok (r, nst', s')) :
     s' = { s with t := s'.t } ∧
-    TermsPhysOK s'.t ∧ TermsPrefix s.t s'.t ∧
+    TermsPhysOK s'.t ∧ TermsPrefix s.t s'.t ∧ TermsMetaKept s.t s'.t ∧
     NestedTermsWF nst' s'.t ∧ nst'.local_names.isSome := by
   sorry
 
@@ -459,14 +505,14 @@ theorem nested_replace_uncached_terms_frame {nst nst' : inductive.Nested} {s s' 
     (he : e.val < termLen s.t.scope)
     (hcall : inductive.Nested.replace_uncached nst s e = .ok (r, nst', s')) :
     s' = { s with t := s'.t } ∧
-    TermsPhysOK s'.t ∧ TermsPrefix s.t s'.t ∧
+    TermsPhysOK s'.t ∧ TermsPrefix s.t s'.t ∧ TermsMetaKept s.t s'.t ∧
     NestedTermsWF nst' s'.t ∧ nst'.local_names.isSome ∧
     ∀ e', r = .Ok e' → e'.val < termLen s'.t.scope := by
   sorry
 
 /-- Name-blind `Nested.replace_ctors` frame when `nst.local_names.isSome` (template run in
 `zero_rank_nested_family`): never mutates `s.env` and preserves `TermsPhysOK`, `TermsPrefix`,
-and `NestedTermsWF`. -/
+`TermsMetaKept`, and `NestedTermsWF`. -/
 theorem nested_replace_ctors_terms_frame {nst nst' : inductive.Nested} {s s' : parse.Input}
     {rows : U32 → Option env.Decl}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -474,7 +520,7 @@ theorem nested_replace_ctors_terms_frame {nst nst' : inductive.Nested} {s s' : p
     (hnst : NestedTermsWF nst s.t) (hloc : nst.local_names.isSome)
     (hcall : inductive.Nested.replace_ctors nst s = .ok (r, nst', s')) :
     s' = { s with t := s'.t } ∧
-    TermsPhysOK s'.t ∧ TermsPrefix s.t s'.t ∧
+    TermsPhysOK s'.t ∧ TermsPrefix s.t s'.t ∧ TermsMetaKept s.t s'.t ∧
     NestedTermsWF nst' s'.t ∧ nst'.local_names.isSome := by
   sorry
 
@@ -522,7 +568,7 @@ structure ZeroRankTemplateWitness (nst : inductive.Nested) (s : parse.Input)
   kIndsMatch : ∀ (idx : Nat) j ind, k_all.val[idx]? = some j → kInds.val[idx]? = some ind →
     rows j = some ind.d ∧ ind.all.val = k_all.val ∧
     ind.nested = 0#usize ∧ ind.recursive = false ∧ ind.reflexive = false ∧
-    ∃ rec refl nstC all res lv, all.val = k_all.val ∧
+    ∃ rec refl nstC all res lv,
       ind.d.kind = .Inductive ind.params ind.indices ind.ctors rec refl nstC all res lv
   kCtorsExact :
     List.Forall₂ (fun (spec : inductive.Ind × Nat × U32) (c : inductive.Ctor) =>
@@ -530,7 +576,7 @@ structure ZeroRankTemplateWitness (nst : inductive.Nested) (s : parse.Input)
       c.induct = spec.1.d.«name» ∧
       c.index.val = spec.2.1 ∧
       c.params = spec.1.params ∧
-      ∃ p, c.d.kind = .Constructor spec.1.d.«name» p c.fields)
+      ∃ indNm p, c.d.kind = .Constructor indNm p c.fields)
       (kInds.val.flatMap fun ind =>
         ind.ctors.val.zipIdx.map fun (cn, cidx) => (ind, cidx, cn))
       kCtors.val
@@ -576,8 +622,8 @@ structure ZeroRankTemplateWitness (nst : inductive.Nested) (s : parse.Input)
 /-- `Nested.zero_rank_nested_family` (R1 + R2): runs template discovery on `K`'s stored
 constructors under name-blind `TermsPhysOK` (`new_template` + `replace_ctors`), instantiates every
 template auxiliary `(t_aux, t_occ)` at `(us, p_args[..k_np])` via `copy_levels`/`bind`/
-`instantiate_params`/`find_nested_key`, and records `(t_aux, b_aux)` in `target_map'`.
-Mutates only `s.t` and `target_map`. -/
+`instantiate_params`/`find_nested_key`, and records `(t_aux, b_aux)` (with `t_aux ≥ env.names.len()`)
+into `target_map'`. Mutates only `s.t` and `target_map`. -/
 theorem zero_rank_nested_family_spec {nst : inductive.Nested} {s s' : parse.Input}
     {rows : U32 → Option env.Decl} {k_np : Usize} {k_all g_auxs us p_args : Slice U32}
     {target_map target_map' : std.collections.hash.map.HashMap U32 U32
@@ -593,14 +639,23 @@ theorem zero_rank_nested_family_spec {nst : inductive.Nested} {s s' : parse.Inpu
     (hcall : inductive.Nested.zero_rank_nested_family nst s k_np k_all g_auxs us p_args
       target_map = .ok (r, s', target_map')) :
     s' = { s with t := s'.t } ∧
-    TermsPhysOK s'.t ∧ TermsPrefix s.t s'.t ∧
+    TermsPhysOK s'.t ∧ TermsPrefix s.t s'.t ∧ TermsMetaKept s.t s'.t ∧
     ∀ family, r = .Ok family →
       ZeroRankFamilyHandlesIn s'.t family.val ∧
-      Nonempty (ZeroRankTemplateWitness nst s rows k_np k_all g_auxs us p_args s'.t
-        target_map'.contents.lookup family.val) := by
+      ∃ w : ZeroRankTemplateWitness nst s rows k_np k_all g_auxs us p_args s'.t
+        target_map'.contents.lookup family.val,
+        (∀ p ∈ w.foundPairs, arenaLen s.env.names ≤ p.1.val) ∧
+        (∀ k, target_map'.contents.lookup k =
+          (w.foundPairs.foldl (fun m (p : U32 × U32) => Function.update m p.1 (some p.2))
+            target_map.contents.lookup) k) := by
   sorry
 
 /-! ### Top-level `check_zero_rank_inner`, rewind, and `check_zero_rank` (`inductive.rs:2488-2565`) -/
+
+/-- Exact primary `target_map` built by `check_zero_rank_inner` (`inductive.rs:2553-2558`):
+inserts `(k_all[pos], g_auxs[pos])` in order (later position wins on duplicate keys). -/
+def zeroRankPrimaryMap (k_all g_auxs : List U32) : U32 → Option U32 :=
+  (k_all.zip g_auxs).foldl (fun m p => Function.update m p.1 (some p.2)) (fun _ => none)
 
 /-- R1–R4 per-group witness at rank assignment `pos : Fin nst.groups.val.length → Nat`, surviving
 the post-check `Terms.rewind` via its existential term store `t_g` extending `s.t`. -/
@@ -616,8 +671,9 @@ def ZeroRankGroupOK (nst : inductive.Nested) (s : parse.Input) (rows : U32 → O
     k_np.val ≤ p_args.length ∧
     g_auxs.val.length = k_all.val.length ∧
     (∀ (idx : Nat) j b_aux, k_all.val[idx]? = some j → g_auxs.val[idx]? = some b_aux →
-      (∃ occ', nst.mapping.val[(nst.groups.val[g.val]'g.isLt).val + idx]? = some (b_aux, occ')) ∧
-      tmap j = some b_aux) ∧
+      ∃ occ', nst.mapping.val[(nst.groups.val[g.val]'g.isLt).val + idx]? = some (b_aux, occ')) ∧
+    (∀ j, j.val < arenaLen s.env.names →
+      tmap j = zeroRankPrimaryMap k_all.val g_auxs.val j) ∧
     TermsPhysOK t_g0 ∧ TermsPrefix s.t t_g0 ∧
     TermsPhysOK t_g ∧ TermsPrefix t_g0 t_g ∧
     ZeroRankFamilyHandlesIn t_g family ∧
@@ -645,29 +701,31 @@ def ZeroRankGroupOK (nst : inductive.Nested) (s : parse.Input) (rows : U32 → O
                 pos g' < pos g
 
 /-- `Nested.check_zero_rank_inner`: runs under name-blind `TermsPhysOK` (no `TermNamesIn`),
-mutates only `s.t`, and on `.Ok ()` yields a strict group rank `pos : Fin nst.groups.val.length → Nat`
-witnessing `ZeroRankGroupOK` for every group `g`. -/
+mutates only `s.t` (preserving `TermsMetaKept`), and on `.Ok ()` yields a strict group rank
+`pos : Fin nst.groups.val.length → Nat` witnessing `ZeroRankGroupOK` for every group `g`. -/
 theorem check_zero_rank_inner_terms_frame {nst : inductive.Nested} {s s' : parse.Input}
     {rows : U32 → Option env.Decl}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (ht : TermsPhysOK s.t) (her : EnvRows s.env rows) (heh : EnvHandlesIn s.t rows)
+    (hen : EnvNamesIn rows (arenaLen s.env.names))
     (hnst : NestedTermsWF nst s.t) (hnd : (nst.mapping.val.map Prod.fst).Nodup)
     (hcall : inductive.Nested.check_zero_rank_inner nst s = .ok (r, s')) :
     s' = { s with t := s'.t } ∧
-    TermsPhysOK s'.t ∧ TermsPrefix s.t s'.t ∧
+    TermsPhysOK s'.t ∧ TermsPrefix s.t s'.t ∧ TermsMetaKept s.t s'.t ∧
     (r = .Ok () → ∃ pos : Fin nst.groups.val.length → Nat,
       ∀ g : Fin nst.groups.val.length, ZeroRankGroupOK nst s rows pos g) := by
   sorry
 
-/-- N4.3: Rewinding `t₁` to `t_cp` (taken at `s.t` via `term.Terms.checkpoint`) discards every
-synthetic `local_names` scratch node allocated by `check_zero_rank_inner` and restores full
-global `TermNamesIn`, `TermsPhysOK`, `RepPhysFailed`, and `ArenasExtend` on both `Ok` and `Err`. -/
+/-- N4.3: Rewinding `t₁` to `t_cp` (taken at `s.t` via `term.Terms.checkpoint`, with
+`TermsMetaKept s.t t₁`) discards every synthetic `local_names` scratch node allocated by
+`check_zero_rank_inner` and restores full global `TermNamesIn`, `TermsPhysOK`, `RepPhysFailed`,
+and `ArenasExtend` on both `Ok` and `Err`. -/
 theorem zero_rank_rewind_restores_phys {s₀ s : parse.Input} {rows : U32 → Option env.Decl}
     {t_cp : term.TermsCheckpoint} {t₁ t' : term.Terms}
     (hp₀ : RepPhysFailed s₀ rows) (hp : RepPhysFailed s rows)
     (hext : ArenasExtend s₀ s)
     (hcp : term.Terms.checkpoint s.t = .ok t_cp)
-    (ht₁ : TermsPhysOK t₁) (hpre : TermsPrefix s.t t₁)
+    (ht₁ : TermsPhysOK t₁) (hpre : TermsPrefix s.t t₁) (hmeta : TermsMetaKept s.t t₁)
     (hrew : term.Terms.rewind t₁ t_cp = .ok t') :
     let s' := { s with t := t' }
     TermsPhysOK t' ∧ TermNamesIn t' s.env.names ∧

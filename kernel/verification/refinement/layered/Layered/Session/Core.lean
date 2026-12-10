@@ -106,10 +106,33 @@ theorem fingerprintsAgree_of_cells {a b : parse.Input} {ka kb : Nat} (hcl : Inpu
     (hKa : ArenaWF a.env.name_keys) (hKb : ArenaWF b.env.name_keys) : FingerprintsAgree a b := by
   sorry
 
+/-- Every term, metadata, level and level-map arena keeps its backing (`base.flat`) across a terms rewrite. -/
+def TermsBackingKept (a b : term.Terms) : Prop :=
+  b.scope.packed.base.flat = a.scope.packed.base.flat ∧
+  b.scope.extra.base.flat = a.scope.extra.base.flat ∧
+  b.scope.level_args.base.flat = a.scope.level_args.base.flat ∧
+  b.scope.wide_masks.base.flat = a.scope.wide_masks.base.flat ∧
+  b.scope.nats.base.flat = a.scope.nats.base.flat ∧
+  b.scope.strs.base.flat = a.scope.strs.base.flat ∧
+  b.scope.free_bounds.base.flat = a.scope.free_bounds.base.flat ∧
+  b.u.levels.base.flat = a.u.levels.base.flat ∧
+  b.u.map.base.flat = a.u.map.base.flat
+
+theorem TermsBackingKept.refl (a : term.Terms) : TermsBackingKept a a :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+theorem TermsBackingKept.trans {a b c : term.Terms}
+    (h1 : TermsBackingKept a b) (h2 : TermsBackingKept b c) : TermsBackingKept a c :=
+  ⟨h2.1.trans h1.1, h2.2.1.trans h1.2.1, h2.2.2.1.trans h1.2.2.1,
+   h2.2.2.2.1.trans h1.2.2.2.1, h2.2.2.2.2.1.trans h1.2.2.2.2.1,
+   h2.2.2.2.2.2.1.trans h1.2.2.2.2.2.1, h2.2.2.2.2.2.2.1.trans h1.2.2.2.2.2.2.1,
+   h2.2.2.2.2.2.2.2.1.trans h1.2.2.2.2.2.2.2.1, h2.2.2.2.2.2.2.2.2.trans h1.2.2.2.2.2.2.2.2⟩
+
 structure InputCore (inp : parse.Input) (rows : U32 → Option env.Decl) (k : Nat) : Prop where
   rows : EnvRows inp.env rows
   partialShape : PartialShape inp.env
   keys : NameKeysOK inp.env
+  compactNone : inp.env.compact_name_intern = none
   store : StoreOK inp.t.u.levels inp.t.scope
   levels : LevelArenaWF inp.t.u.levels
   inst : InstOK inp.t
@@ -139,8 +162,8 @@ theorem InputCore.congr {inp inp' : parse.Input} {rows : U32 → Option env.Decl
     unfold InputUnpacked at h7 ⊢
     rw [he, ht]
     exact h7
-  obtain ⟨h1, h2, h3, h4, h5, h6, -, -, -⟩ := h
-  exact ⟨by rw [he]; exact h1, by rw [he]; exact h2, by rw [he]; exact h3, by rw [ht]; exact h4,
-    by rw [ht]; exact h5, by rw [ht]; exact h6, hu, hvi, hfp⟩
+  obtain ⟨h1, h2, h3, h3c, h4, h5, h6, -, -, -⟩ := h
+  exact ⟨by rw [he]; exact h1, by rw [he]; exact h2, by rw [he]; exact h3, by rw [he]; exact h3c,
+    by rw [ht]; exact h4, by rw [ht]; exact h5, by rw [ht]; exact h6, hu, hvi, hfp⟩
 
 end Layered.Session

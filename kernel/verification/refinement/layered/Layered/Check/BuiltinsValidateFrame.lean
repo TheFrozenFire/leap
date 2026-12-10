@@ -1431,8 +1431,58 @@ private theorem avoids_iff_of_lt {t₀ t₁ : term.Terms} {ev : env.Environment}
     (hok0 : StoreOK t₀.u.levels t₀.scope) (hxN : TermArenasExtend t₀.scope t₁.scope)
     {e : U32} {i : Nat} (he : e.val < termLen t₀.scope) :
     Avoids (staticWorld t₀ ev ctx kn) e i ↔ Avoids (staticWorld t₁ ev ctx kn) e i := by
-  sorry
-
+  constructor
+  · intro h
+    induction h with
+    | bound hc hne => exact .bound (hxN.cells _ _ hc) hne
+    | free hc => exact .free (hxN.cells _ _ hc)
+    | sort hc => exact .sort (hxN.cells _ _ hc)
+    | const hc => exact .const (hxN.cells _ _ hc)
+    | nat hc => exact .nat (hxN.cells _ _ hc)
+    | str hc => exact .str (hxN.cells _ _ hc)
+    | app hc _ _ ih1 ih2 =>
+      have hch := children_lt_of_storeOK hok0 hc
+      exact .app (hxN.cells _ _ hc) (ih1 hch.1) (ih2 hch.2)
+    | lam hc _ _ ih1 ih2 =>
+      have hch := children_lt_of_storeOK hok0 hc
+      exact .lam (hxN.cells _ _ hc) (ih1 hch.1) (ih2 hch.2)
+    | pi hc _ _ ih1 ih2 =>
+      have hch := children_lt_of_storeOK hok0 hc
+      exact .pi (hxN.cells _ _ hc) (ih1 hch.1) (ih2 hch.2)
+    | letE hc _ _ _ ih1 ih2 ih3 =>
+      have hch := children_lt_of_storeOK hok0 hc
+      exact .letE (hxN.cells _ _ hc) (ih1 hch.1) (ih2 hch.2.1) (ih3 hch.2.2)
+    | proj hc _ ih =>
+      have hch := children_lt_of_storeOK hok0 hc
+      exact .proj (hxN.cells _ _ hc) (ih hch)
+  · intro h
+    induction h with
+    | bound hc hne => exact .bound (node_down hok0.terms hxN he hc) hne
+    | free hc => exact .free (node_down hok0.terms hxN he hc)
+    | sort hc => exact .sort (node_down hok0.terms hxN he hc)
+    | const hc => exact .const (node_down hok0.terms hxN he hc)
+    | nat hc => exact .nat (node_down hok0.terms hxN he hc)
+    | str hc => exact .str (node_down hok0.terms hxN he hc)
+    | app hc _ _ ih1 ih2 =>
+      have hc0 := node_down hok0.terms hxN he hc
+      have hch := children_lt_of_storeOK hok0 hc0
+      exact .app hc0 (ih1 hch.1) (ih2 hch.2)
+    | lam hc _ _ ih1 ih2 =>
+      have hc0 := node_down hok0.terms hxN he hc
+      have hch := children_lt_of_storeOK hok0 hc0
+      exact .lam hc0 (ih1 hch.1) (ih2 hch.2)
+    | pi hc _ _ ih1 ih2 =>
+      have hc0 := node_down hok0.terms hxN he hc
+      have hch := children_lt_of_storeOK hok0 hc0
+      exact .pi hc0 (ih1 hch.1) (ih2 hch.2)
+    | letE hc _ _ _ ih1 ih2 ih3 =>
+      have hc0 := node_down hok0.terms hxN he hc
+      have hch := children_lt_of_storeOK hok0 hc0
+      exact .letE hc0 (ih1 hch.1) (ih2 hch.2.1) (ih3 hch.2.2)
+    | proj hc _ ih =>
+      have hc0 := node_down hok0.terms hxN he hc
+      have hch := children_lt_of_storeOK hok0 hc0
+      exact .proj hc0 (ih hch)
 private theorem lamsTo_down {t₀ t₁ : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known}
     (hok0 : StoreOK t₀.u.levels t₀.scope) (hxN : TermArenasExtend t₀.scope t₁.scope)
