@@ -42,7 +42,8 @@ theorem InputCore.envAgree {inp : parse.Input} {rows : U32 → Option env.Decl} 
     (hcc : ev'.checking_cache = none ∨ ev'.checking_cache = inp.env.checking_cache)
     (hwN : ArenaWF ev'.names) (hwK : ArenaWF ev'.name_keys)
     (hflat : ev'.names.base.flat.isNone = inp.env.names.base.flat.isNone ∧
-      ev'.name_keys.base.flat.isNone = inp.env.name_keys.base.flat.isNone) :
+      ev'.name_keys.base.flat.isNone = inp.env.name_keys.base.flat.isNone)
+    (hcomp : ev'.compact_name_intern = inp.env.compact_name_intern) :
     InputCore { inp with env := ev' } rows k := by
   have keep : ∀ {β : Type} {o o' : Option β}, o'.isNone = o.isNone → o = none → o' = none := by
     intro β o o' he ho
@@ -55,7 +56,7 @@ theorem InputCore.envAgree {inp : parse.Input} {rows : U32 → Option env.Decl} 
     rw [arenaCell_eq_vals hwK, arenaCell_eq_vals hc.keys.tables.2.1, hE.2.2.2.2.2.2.2]
   exact ⟨hc.rows.agree hE hcc,
     fun n d hd => hc.partialShape n d ((lookupDeclInMap_agree hE n).symm.trans hd),
-    hkeys, hc.store, hc.levels, hc.inst,
+    hkeys, by rw [hcomp]; exact hc.compactNone, hc.store, hc.levels, hc.inst,
     ⟨u1, u2, u3, u4, u5, u6, u7, u8, u9, keep hflat.1 u10, keep hflat.2 u11,
       (by rw [hE.2.2.2.1]; exact u12), (by rw [hE.2.2.2.2.2.1]; exact u13), (by rw [hE.2.1]; exact u14)⟩,
     hv,
@@ -444,7 +445,7 @@ theorem InputCore.freeze (hArc : ArcGetMutLaw) {inp : parse.Input} {rows : U32 �
     simpa using he
   obtain ⟨u1, u2, u3, u4, u5, u6, u7, u8, u9, u10, u11, u12, u13, u14⟩ := hc.unpacked
   have hv : ViewsIdle { inp with t := t' } k := hc.views.congr rfl rfl
-  exact ⟨hc.rows, hc.partialShape, hc.keys, hok, hlw, hinst,
+  exact ⟨hc.rows, hc.partialShape, hc.keys, hc.compactNone, hok, hlw, hinst,
     ⟨keep f1 u1, keep f2 u2, keep f3 u3, keep f4 u4, keep f5 u5, keep f6 u6, keep f7 u7, keep fL u8,
       keep fM u9, u10, u11, u12, u13, u14⟩,
     hv,
@@ -602,8 +603,8 @@ theorem ViewsIdle.begin {inp : parse.Input} {k : Nat} {mark : parse.views.ViewsM
 theorem InputCore.withViews {inp : parse.Input} {rows : U32 → Option env.Decl} {k k' : Nat}
     {mv : parse.views.ModuleViews} (hc : InputCore inp rows k) (hv : ViewsIdle { inp with views := mv } k') :
     InputCore { inp with views := mv } rows k' :=
-  { rows := hc.rows, partialShape := hc.partialShape, keys := hc.keys, store := hc.store, levels := hc.levels,
-    inst := hc.inst, unpacked := hc.unpacked, views := hv,
+  { rows := hc.rows, partialShape := hc.partialShape, keys := hc.keys, compactNone := hc.compactNone,
+    store := hc.store, levels := hc.levels, inst := hc.inst, unpacked := hc.unpacked, views := hv,
     fingerprints := hc.fingerprintsTo ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ d h => ⟨d, h⟩⟩ rfl hv hc.store hc.levels
       hc.keys.tables.2.1 }
 
@@ -655,7 +656,7 @@ theorem InputCore.checkpointAfterFlush (hArc : ArcGetMutLaw) {inp inp' : parse.I
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       have he := begin_transaction_err hbeg
       subst he
-      exact hf.envAgree (envAgrees_cache _) (.inl rfl) hc.keys.tables.1 hc.keys.tables.2.1 ⟨rfl, rfl⟩
+      exact hf.envAgree (envAgrees_cache _) (.inl rfl) hc.keys.tables.1 hc.keys.tables.2.1 ⟨rfl, rfl⟩ rfl
     | Ok n =>
       try simp only at h
       obtain ⟨im, -, h⟩ := bind_eq_ok h
@@ -671,7 +672,22 @@ theorem InputCore.checkpointAfterFlush (hArc : ArcGetMutLaw) {inp inp' : parse.I
       obtain ⟨-, hag, -, hwN, hwK, hcc⟩ := env_begin_journaled hArc hj hc.keys.tables.1 hc.keys.tables.2.1 hbeg
       obtain ⟨-, -, -, -, hfN, hfK⟩ :=
         Layered.Stateful.env_begin_agrees hbeg hc.keys.tables.1 hc.keys.tables.2.1
-      have he := hf.envAgree hag (.inl hcc) hwN hwK ⟨hfN, hfK⟩
+      have hcomp : e.compact_name_intern = inp.env.compact_name_intern := by
+        unfold env.Environment.begin_transaction at hbeg
+        dsimp only at hbeg
+        obtain ⟨_, -, hbeg⟩ := bind_eq_ok hbeg
+        obtain ⟨b1, -, hbeg⟩ := bind_eq_ok hbeg
+        split at hbeg
+        · obtain ⟨_, -, hbeg⟩ := bind_eq_ok hbeg
+          cases (Prod.mk.inj (Result.ok_injective hbeg)).1
+        obtain ⟨b2, -, hbeg⟩ := bind_eq_ok hbeg
+        split at hbeg
+        · obtain ⟨_, -, hbeg⟩ := bind_eq_ok hbeg
+          cases (Prod.mk.inj (Result.ok_injective hbeg)).1
+        iterate 10 obtain ⟨_, -, hbeg⟩ := bind_eq_ok hbeg
+        cases (Prod.mk.inj (Result.ok_injective hbeg)).2
+        rfl
+      have he := hf.envAgree hag (.inl hcc) hwN hwK ⟨hfN, hfK⟩ hcomp
       have hw := he.withViews (ViewsIdle.begin he.views hmv)
       exact hw.congr rfl rfl rfl rfl rfl
 
@@ -769,6 +785,11 @@ theorem InputCore.envCommit (hArc : ArcGetMutLaw) {inp : parse.Input} {rows : U3
     (hj : EnvJournaled inp.env (snaps ++ [e0])) (h : env.Environment.commit_transaction inp.env = Result.ok ev') :
     InputCore { inp with env := ev' } rows k := by
   obtain ⟨-, hag, hn, hk, hcc⟩ := env_commit_journaled hArc hj h
-  exact hc.envAgree hag (.inr hcc) (hn ▸ hc.keys.tables.1) (hk ▸ hc.keys.tables.2.1) ⟨by rw [hn], by rw [hk]⟩
+  have hcomp : ev'.compact_name_intern = inp.env.compact_name_intern := by
+    unfold env.Environment.commit_transaction at h
+    iterate 9 obtain ⟨_, -, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    rfl
+  exact hc.envAgree hag (.inr hcc) (hn ▸ hc.keys.tables.1) (hk ▸ hc.keys.tables.2.1) ⟨by rw [hn], by rw [hk]⟩ hcomp
 
 end Layered.Session

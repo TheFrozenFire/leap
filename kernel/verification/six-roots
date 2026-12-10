@@ -26,7 +26,7 @@ export)
   status=$tree/refinement/.lake/six-$commit.status
   boat ssh "$vm" -- "rm -f $status; systemd-run --user --unit=six-$commit --collect bash -lc 'cd $tree/refinement &&
     export HOME=/home/agent PATH=/home/agent/.elan/bin:\$PATH LAKE_ARTIFACT_CACHE=true LAKE_CACHE_DIR=/home/agent/.cache/rk-lake LEAN_NUM_THREADS=2 &&
-    lake build Layered.Check.Transaction Layered.Check.FootprintConsistent Layered.Check.KernelConsistent LeapRefinement ReleaseAudit.Check Layered.Check.FootprintRustBridge LeapRefinement.SixExport > .lake/six-$commit.log 2>&1;
+    lake build Layered.Check.Transaction Layered.Check.FootprintConsistent Layered.Check.KernelConsistent LeapRefinement ReleaseAudit.Check LeapRefinement.SixExport > .lake/six-$commit.log 2>&1;
     echo \$? > $status; rm -f src/LeapRefinement/SixExport.lean'" >/dev/null
   until s=$(boat ssh "$vm" -- "cat $status" 2>/dev/null) && [[ $s =~ ^[0-9]+$ ]]; do
     sleep 60

@@ -51,19 +51,28 @@ theorem check_dependencies_monotonic_loop_frame :
     ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) res,
       parse.Input.check_dependencies_monotonic_loop_loop todo self = Result.ok res →
         res.2.1.env = self.env ∧ res.2.1.t = self.t ∧ res.2.1.package_verdicts = self.package_verdicts := by
-  sorry
+  partial_induct parse.Input.check_dependencies_monotonic_loop_loop
+  intro loop ih todo self res h
+  unwind h
+  all_goals first
+    | (cases Result.ok_injective h; first | exact ⟨rfl, rfl, rfl⟩ | exact string_literal_support_frame ‹_›)
+    | (obtain ⟨e1, t1, c1⟩ := ih _ _ _ h
+       first
+         | exact ⟨e1, t1, c1⟩
+         | (obtain ⟨e2, t2, c2⟩ := string_literal_support_frame ‹_›
+            exact ⟨e1.trans e2, t1.trans t2, c1.trans c2⟩))
 
 private theorem check_dependencies_loop_frame' {todo : alloc.vec.Vec U32} {self : parse.Input}
     {res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32}
     (h : parse.Input.check_dependencies_loop_loop todo self = Result.ok res) :
     res.2.1.env = self.env ∧ res.2.1.t = self.t ∧ res.2.1.package_verdicts = self.package_verdicts := by
-  sorry
+  exact check_dependencies_loop_frame _ _ _ h
 
 private theorem check_dependencies_monotonic_loop_frame' {todo : alloc.vec.Vec U32} {self : parse.Input}
     {res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32}
     (h : parse.Input.check_dependencies_monotonic_loop_loop todo self = Result.ok res) :
     res.2.1.env = self.env ∧ res.2.1.t = self.t ∧ res.2.1.package_verdicts = self.package_verdicts := by
-  sorry
+  exact check_dependencies_monotonic_loop_frame _ _ _ h
 
 /-- `Input::check_dependencies` keeps the environment, the terms and the package verdicts. -/
 theorem check_dependencies_frame {self self' : parse.Input} {e : U32}
@@ -123,8 +132,26 @@ theorem validate_shape_safe {t t' : term.Terms} {ev : env.Environment} {ctx : sy
     (hs : builtins.reserved_shape nm = Result.ok (some p))
     (h : builtins.validate t ev ctx d = Result.ok (.Ok (), t')) :
     d.unsafe_ = false ∧ d.«partial» = false := by
-  sorry
-
+  unfold builtins.validate at h
+  have hname' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+      alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord ev.names
+      (UScalar.cast .Usize d.name) = Result.ok nm := hname
+  simp only [env.Environment.impl.names, lift, bind_ok, hname', alloc.sync.Arc.as_ref, hs] at h
+  obtain ⟨q, _, h⟩ := bind_eq_ok h
+  obtain ⟨sh, hsh, h⟩ := bind_eq_ok h
+  have : sh = Sum.inl (some p) := by
+    cases q
+    · simp only [Bool.false_eq_true, ↓reduceIte] at hsh
+      exact (Result.ok_injective hsh).symm
+    · simp only [↓reduceIte] at hsh
+      exact (Result.ok_injective hsh).symm
+  subst this
+  cases hu : d.unsafe_ <;> cases hp : d.«partial»
+  · exact ⟨rfl, rfl⟩
+  all_goals
+    simp only [hu, hp, ↓reduceIte, Bool.false_eq_true] at h
+    iterate 5 obtain ⟨_, _, h⟩ := bind_eq_ok h
+    cases (Prod.mk.inj (Result.ok_injective h)).1
 theorem validate_rules_frame {n0 : U32} {iter1 : std.collections.hash.set.IntoIter U32 alloc.alloc.Global}
     {n1 : U32} {decl : alloc.sync.Arc env.Decl} {i i1 i2 i3 : Usize} {rules : alloc.vec.Vec env.Rule} {b : Bool}
     {i4 i5 : U32} {v : alloc.vec.Vec U32} {i6 : U32} {b1 b2 : Bool} {o : Option (alloc.sync.Arc env.Identity)} :

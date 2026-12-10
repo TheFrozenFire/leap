@@ -387,7 +387,64 @@ theorem generate_nested_flat {input out : parse.Input} {checks checksOut : nbe.S
       obtain ⟨⟨rfl, rfl, rfl, -, rfl, rfl⟩, rfl, rfl⟩ := h2
       exact ⟨hb, hg⟩
   | true =>
-    sorry
+    exfalso
+    simp only [↓reduceIte] at h
+    obtain ⟨⟨created, inp1, store1⟩, -, h⟩ := bind_eq_ok h
+    cases created with
+    | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+    | Ok nst =>
+      obtain ⟨⟨replaced, nst1, inp2⟩, -, h⟩ := bind_eq_ok h
+      cases replaced with
+      | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+      | Ok _ =>
+        obtain ⟨grouped, -, h⟩ := bind_eq_ok h
+        cases grouped with
+        | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+        | Ok _ =>
+          obtain ⟨selected, hselected, h⟩ := bind_eq_ok h
+          cases selected with
+          | inr _ =>
+            cases records with
+            | Generated => cases Result.ok_injective hselected
+            | Export _ =>
+              obtain ⟨_, -, hselected⟩ := bind_eq_ok hselected
+              obtain ⟨⟨mismatch, _⟩, -, hselected⟩ := bind_eq_ok hselected
+              cases mismatch with
+              | false => cases Result.ok_injective hselected
+              | true =>
+                obtain ⟨_, -, hselected⟩ := bind_eq_ok hselected
+                cases Result.ok_injective hselected
+                cases (Prod.mk.inj (Result.ok_injective h)).1
+          | inl store2 =>
+            change (if nst1.mapping.len = 0#usize then _ else _) = _ at h
+            split at h
+            · obtain ⟨_, -, h⟩ := bind_eq_ok h
+              cases (Prod.mk.inj (Result.ok_injective h)).1
+            · rename_i nonzero
+              obtain ⟨nst2, -, h⟩ := bind_eq_ok h
+              obtain ⟨⟨named, inp3⟩, -, h⟩ := bind_eq_ok h
+              cases named with
+              | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+              | Ok named =>
+                obtain ⟨_, _⟩ := named
+                obtain ⟨⟨checked, inp4, saved⟩, -, h⟩ := bind_eq_ok h
+                obtain ⟨_, _, _, _, _, _⟩ := saved
+                cases checked with
+                | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+                | Ok checked =>
+                  obtain ⟨_, _, _, _, _⟩ := checked
+                  obtain ⟨⟨rank, _⟩, -, h⟩ := bind_eq_ok h
+                  cases rank with
+                  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+                  | Ok _ =>
+                    try dsimp only at h
+                    unwind h
+                    all_goals
+                      have returned := (Prod.mk.inj (Result.ok_injective h)).1
+                      first
+                      | (have fields := core.result.Result.Ok.inj returned
+                         exact nonzero ((congrArg (fun x => x.2.2.2.1) fields).trans flat))
+                      | cases returned
 #print axioms generate_nested_flat
 
 /-- `inductive::reserved_recursor_names` interns the structural names `X.rec` over environments whose
@@ -423,14 +480,6 @@ theorem RecGood.mono {ev ev' : env.Environment} {rn : U32} (h : RecGood ev rn) (
   obtain ⟨x, hx0⟩ := arenaCell_of_lt hw hlt
   obtain rfl := Option.some.inj (hc.symm.trans (hx _ _ hx0))
   exact hs text hx0
-
-/-- The recursor-name loop keeps the name map's flat table, on consistent name tables. -/
-theorem reserved_recursor_names_loop_fixed :
-    ∀ (iter : core.slice.iter.Iter U32) (inp : parse.Input) (recnames : alloc.vec.Vec U32)
-      (out : alloc.vec.Vec U32 × parse.Input),
-      inductive.reserved_recursor_names_loop iter inp recnames = Result.ok out → NameTablesOK inp.env →
-      out.2.env.name_map.flat = inp.env.name_map.flat := by
-  sorry
 
 /-- A spelling reads the same result in views with the same route,
 declarations and raw lookup at that text. -/
@@ -617,12 +666,29 @@ theorem reserved_recursor_names_texts {inp inp' : parse.Input} {names : Slice U3
   cases Result.ok_injective hiter
   exact (reserved_recursor_names_loop_tables _ inp _ (recnames, inp') h1 hnt hc).2.1
 
+private theorem reservedRecursorNamesLoopCompact :
+    ∀ (iter : core.slice.iter.Iter U32) (inp : parse.Input) (recnames : alloc.vec.Vec U32)
+      (out : alloc.vec.Vec U32 × parse.Input),
+      inductive.reserved_recursor_names_loop iter inp recnames = Result.ok out →
+      inp.env.compact_name_intern = none → out.2.env.compact_name_intern = none := by
+  partial_induct inductive.reserved_recursor_names_loop
+  intro loop ih iter inp names out h hc
+  obtain ⟨⟨next, _⟩, -, h⟩ := bind_eq_ok h
+  cases next with
+  | none => cases Result.ok_injective h; exact hc
+  | some _ =>
+    obtain ⟨⟨_, _⟩, hname, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    exact ih _ _ _ _ h (str_name_compact hc hname)
+
 /-- `inductive::reserved_recursor_names` interns through the legacy name tables only: the compact table stays off. -/
 theorem reserved_recursor_names_compact {inp inp' : parse.Input} {names : Slice U32} {recnames : alloc.vec.Vec U32}
     (hc : inp.env.compact_name_intern = none)
     (h : inductive.reserved_recursor_names inp names = Result.ok (recnames, inp')) :
     inp'.env.compact_name_intern = none := by
-  sorry
+  unfold inductive.reserved_recursor_names at h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  exact reservedRecursorNamesLoopCompact _ inp _ (recnames, inp') h hc
 
 /-- `inductive::reserved_recursor_names` keeps consistent name tables consistent and the known constants,
 and interns names whose texts are not reserved. -/

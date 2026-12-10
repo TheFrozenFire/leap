@@ -1,4 +1,5 @@
 import Layered.Session.Alloc
+import Layered.Check.TermsPrivExt
 
 /-!
 # The physical core across the level and node builders
@@ -14,11 +15,13 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Check
 namespace Layered.Session
 
 /-- Grown terms keep the core: the input with terms `t'` whose store, level arena and instantiation cache are well
-formed, which keep every node and level cell, and whose level map is unpacked. -/
+formed, which grow only the term/level arena tails (`TermArenaGrowth`), keep every node and level cell, and whose level
+map is unpacked. -/
 theorem InputCore.ofTerms {inp : parse.Input} {t' : term.Terms} {rows : U32 → Option env.Decl} {k : Nat}
     (hc : InputCore inp rows k) (hok : StoreOK t'.u.levels t'.scope) (hlw : LevelArenaWF t'.u.levels)
     (hinst : InstOK t') (hxN : ∀ i y, termCell inp.t.scope i = some y → termCell t'.scope i = some y)
     (hxL : ∀ i y, arenaCell inp.t.u.levels i = some y → arenaCell t'.u.levels i = some y)
+    (hgrow : TermArenaGrowth inp.t t')
     (hmap : t'.u.map.base.flat = none) : InputCore { inp with t := t' } rows k := by
   sorry
 

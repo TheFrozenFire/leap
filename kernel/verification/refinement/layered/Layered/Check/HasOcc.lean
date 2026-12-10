@@ -241,6 +241,33 @@ private theorem has_occ_loop_ok {names : Slice U32} {t : term.Terms} {natLit str
   · simp only [hb] at h
     exact finish todo1 [] h (by simp) (by simp) (.inl (hbf (by simpa using hb)))
 
+/-- A walk from an empty visited set that returns false rules out an occurrence in every decoded root. -/
+theorem has_occ_walk_false {t : term.Terms} {ev : env.Environment} {names : Slice U32}
+    {todo : alloc.vec.Vec U32}
+    {seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {out : Bool × alloc.vec.Vec U32 ×
+      std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    (hw : TermStoreWF t.scope)
+    (hs : std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default
+      U32 rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault = Result.ok seen)
+    (h : inductive.has_occ_walk t ev todo seen names = Result.ok out)
+    (hb : out.1 = false)
+    (hden : ∀ x ∈ todo.val, ∃ raw, RawTermDenotes (termCell t.scope) x raw)
+    {e : U32} (he : e ∈ todo.val) {raw : RawTerm} (hr : RawTermDenotes (termCell t.scope) e raw) :
+    ¬ Occ names.val (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = Result.ok true)
+      (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = Result.ok true) raw := by
+  have hnone : ∀ k, ¬ SetMem seen k := by
+    simp only [std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default,
+      std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default] at hs
+    unwind hs
+    all_goals (cases Result.ok_injective hs; simp [SetMem, KernelModel.FiniteMap.empty])
+  unfold inductive.has_occ_walk at h
+  simp only [lift, bind_ok] at h
+  peel h as ⟨natLit, hnat⟩
+  peel h as ⟨strLit, hstr⟩
+  obtain ⟨F, _, hF, hclean⟩ := has_occ_loop_ok hw _ _ _ h hb hden (fun x hx => absurd hx (hnone x))
+  exact fun hoc => closedClean_no_occ hclean hr (hF e he) (by simpa only [hnat, hstr, Result.ok.injEq] using hoc)
+
 /-- `inductive::has_occ` (`inductive.rs:58-83`): a walk that finds no occurrence of `names`
 certifies that the decoded term has none. -/
 theorem has_occ_false {t : term.Terms} {ev : env.Environment} {e : U32}
@@ -255,24 +282,11 @@ theorem has_occ_false {t : term.Terms} {ev : env.Environment} {e : U32}
   peel h as ⟨p, hwlk⟩
   obtain ⟨b, todo', seen'⟩ := p
   have hb : b = false := Result.ok_injective h
-  have hnone : ∀ k, ¬ SetMem seen k := by
-    simp only [std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default,
-      std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default] at hs
-    unwind hs
-    all_goals (cases Result.ok_injective hs; simp [SetMem, KernelModel.FiniteMap.empty])
-  unfold inductive.has_occ_walk at hwlk
-  simp only [lift, bind_ok] at hwlk
-  peel hwlk as ⟨natLit, hnat⟩
-  peel hwlk as ⟨strLit, hstr⟩
-  obtain ⟨F, _, hF2, hF3⟩ := has_occ_loop_ok hw _ _ _ hwlk hb
-    (by
-      intro x hx
-      change x ∈ [e] at hx
-      obtain rfl := List.mem_singleton.mp hx
-      exact ⟨raw, hr⟩)
-    (fun x hx => absurd hx (hnone x))
-  have hf : F e := hF2 e (List.mem_singleton_self e)
-  exact fun hoc => closedClean_no_occ hF3 hr hf (by simpa only [hnat, hstr, Result.ok.injEq] using hoc)
+  exact has_occ_walk_false hw hs hwlk hb (by
+    intro x hx
+    change x ∈ [e] at hx
+    obtain rfl := List.mem_singleton.mp hx
+    exact ⟨raw, hr⟩) (List.mem_singleton_self e) hr
 
 #print axioms has_occ_false
 
