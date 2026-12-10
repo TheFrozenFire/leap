@@ -122,7 +122,7 @@ theorem query_loop_entry_verdicts {inp out : parse.Input} {params q n answer}
            mid.check_string_literals b = Result.ok (.Ok (), ready)) ∧
       ready.live_known = Result.ok known ∧ ready.pooled_verdicts known = Result.ok hm ∧
       nbe.Store.with_verdicts known hm = Result.ok store ∧
-      parse.query.Input.query_loop ready params q n store = Result.ok (.Ok answer, out) ∧
+      parse.query.Input.query_loop0_loop0 ready params q n store = Result.ok (.Ok answer, out) ∧
       (HolderOK ready.t ready.env ready.base_verdicts.1 ready.base_verdicts.2 →
        (∀ s ∈ ready.stores.val, HolderOK ready.t ready.env s.verdict_known s.native) →
        VerdictsOK ready.t ready.env synthetic.Context.LIVE store.native) := by
