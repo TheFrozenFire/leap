@@ -399,7 +399,7 @@ axiom_closure_mono std.panic.catch_unwind
     Its source, pinned by check-opaque-sources, is
     `std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || f(state, out))).map_err(|_| ())`: the closure
     owns `f` and `state` and borrows `out`, and a caught panic's payload is discarded. -/
-def parse.catch_worker
+noncomputable def parse.catch_worker
   {S : Type _} {O : Type _} {R : Type _} {F : Type _}
   (coreopsfunctionFnOnceFPairSMut0ORInst : core.ops.function.FnOnce F (S × O)
   (R × O)) (state : S) (out : O) (f : F) :
