@@ -246,19 +246,16 @@ theorem Inv.setDomain {W G Δ} {en : nbe.Engine}
       extra := hinv.extra.mono hx (.refl _ _) (hvalsStr := .inr (fun u e hsv => hinv.extra.valsStr u e (hslotEq u ▸ hsv))) }
 
 theorem Inv.setInsts {W G Δ} {en : nbe.Engine}
-    {l' : table.Lossy nbe.V 16#u32} {k : U64} {p a v : nbe.V} {vp va vr : CVal}
+    {l' : table.Lossy 16#u32} {k : U64} {p a v : nbe.V} {vp va vr : CVal}
     (hinv : Inv W G Δ en)
-    (hl' : table.Lossy.insert nbe.V.Insts.CoreMarkerCopy nbe.V.Insts.CoreDefaultDefault
-      en.s.insts k v = ok l')
+    (hl' : table.Lossy.insert en.s.insts k v = ok l')
     (hkVal : k.val = p.val * 2 ^ 32 + a.val)
     (hp : ReadsVal (EngineRd en) p vp) (ha : ReadsVal (EngineRd en) a va) (hv : ReadsVal (EngineRd en) v vr)
     (hsc : ScopedBy (fun lvl => vp.Below lvl ∧ va.Below lvl) vr)
     (hu : UsableBy ((G.handles.val p).join (G.handles.val a)) (G.handles.val v))
     (hev : Evidence W G.locals ((G.handles.val p).join (G.handles.val a)) (.inst vp va vr)) :
     EnginePost W G Δ en { en with s := { en.s with insts := l' } } G := by
-  have hcloneV : ∀ x : nbe.V, nbe.V.Insts.CoreMarkerCopy.cloneInst.clone x = ok x := fun _ => rfl
-  obtain ⟨hready', hins⟩ := lossy_insert_spec nbe.V.Insts.CoreMarkerCopy
-    nbe.V.Insts.CoreDefaultDefault hcloneV hinv.clearable.insts hl'
+  obtain ⟨hready', hins⟩ := lossy_insert_spec hinv.clearable.insts hl'
   have hx : StoreExtends (EngineRd en) (EngineRd { en with s := { en.s with insts := l' } }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
   refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩

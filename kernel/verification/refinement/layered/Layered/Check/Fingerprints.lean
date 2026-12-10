@@ -312,7 +312,8 @@ theorem ConstArgsFp.det {t : term.Terms} {ev : env.Environment} {us : List U32} 
 /-- Determinism of `ExprFp`. -/
 theorem ExprFp.det {inp : parse.Input} {e : U32} {h₁ h₂ : U128}
     (h1 : ExprFp inp e h₁) (h2 : ExprFp inp e h₂) : h₁ = h₂ := by
-  sorry
+  induction h1 generalizing h₂ <;> cases h2 <;>
+    grind [ConstantFp.det, LevelFp.det, ConstArgsFp.det, Result.ok_injective]
 
 /-- Structural fingerprint agreement (works for both unpacked and mapped inputs): `inp₂` agrees
 with `inp₁` on every occupied node/level/name-key read and every defined `declaration_identity`. -/
@@ -346,7 +347,14 @@ theorem FingerprintsAgree.of_arenaExtends {inp₁ inp₂ : parse.Input}
     (hId : ∀ n d, parse.views.Input.declaration_identity inp₁ n = Result.ok (some d) →
       parse.views.Input.declaration_identity inp₂ n = Result.ok (some d)) :
     FingerprintsAgree inp₁ inp₂ := by
-  sorry
+  clear hwN1 hwN2
+  refine ⟨fun _ _ h => hN.cells _ _ h, ?_, ?_, hId⟩
+  · intro l u h
+    exact arena_index_of_cell _hwL2 (hL _ _ (Leap.EndStatement.arenaCell_of_index h))
+  · intro n k h
+    unfold env.Environment.name_key at h ⊢
+    simp only [lift, bind_ok] at h ⊢
+    exact arena_index_of_cell _hwK2 (hK _ _ (Leap.EndStatement.arenaCell_of_index h))
 
 theorem ConstantFp.mono {inp₁ inp₂ : parse.Input} {n : U32} {h : U128}
     (ha : FingerprintsAgree inp₁ inp₂) (hc : ConstantFp inp₁ n h) : ConstantFp inp₂ n h := by
@@ -831,5 +839,8 @@ theorem forget_fingerprints_valid {inp inp' : parse.Input}
   obtain ⟨f, hf, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
   exact ⟨rfl, FingerprintsValidFor.empty hf⟩
+
+#print axioms ExprFp.det
+#print axioms FingerprintsAgree.of_arenaExtends
 
 end Layered.Check

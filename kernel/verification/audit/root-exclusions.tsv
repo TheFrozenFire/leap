@@ -1,16 +1,6 @@
 module	reason	build_or_check
 Kernel.FunsExternal_Template	Extractor template for external function signatures.	check_external_templates.py checks linked names and digests. Its emitted Lean checks verify signatures when elaborated.
 Kernel.TypesExternal_Template	Extractor template for external type signatures.	check_external_templates.py checks linked names and digests. Its emitted Lean checks verify signatures when elaborated.
-Probe.Assembly	Exploratory conditional evaluator assembly for supplied checker runs.	Manual targets in probe/README.md. No release lane checks its proof.
-Probe.Contracts	Exploratory operation contracts for the evaluator slice.	Manual targets in probe/README.md. No release lane checks its proof.
-Probe.Decode	Exploratory evaluator representation and shared postconditions.	Manual targets in probe/README.md. No release lane checks its proof.
-Probe.DecodeLemmas	Representation lemmas for the exploratory evaluator slice.	Imported by the manual targets in probe/README.md. No release lane checks its proof.
-Probe.DomainTactics	Domain tactics for the exploratory evaluator slice.	Outside the documented manual targets. No release lane checks its proof.
-Probe.Mutual	Exploratory fixed-point equations for the evaluator slice.	Manual targets in probe/README.md. No release lane checks its proof.
-Probe.OutsideSpecs	Exploratory specifications for evaluator calls.	Outside the documented manual targets. No release lane checks its proof.
-Probe.StaticStore	Exploratory static-store lemmas.	Outside the documented manual targets. No release lane checks its proof.
-Probe.Tactics	Automation for the exploratory evaluator slice.	Manual targets in probe/README.md. No release lane checks its proof.
-Probe.Witnesses	Exploratory witnesses for evaluator operations.	Outside the documented manual targets. No release lane checks its proof.
 Layered.Check.GenerateInnerFrame	Parked: proposed dead.	Does not build at the port re-pin (fails to elaborate). It joins the Layered umbrella when it builds; SORRIES.md lists it under "Outside the `Layered` umbrella".
 Layered.Check.ModuleArtifactFrames	Needed-but-unwired: the packed module-artifact rows (`ModulePacked`, `ModuleTermWrites`), restated with the module-artifact work.	Does not build at the port re-pin (inherits the failure of `ModulePacked`). It joins the Layered umbrella when it builds; SORRIES.md lists it under "Outside the `Layered` umbrella".
 Layered.Check.ModuleBlockCaptures	Needed-but-unwired: the packed module-artifact rows (`ModulePacked`, `ModuleTermWrites`), restated with the module-artifact work.	Does not build at the port re-pin (inherits the failure of `ModulePacked`, `ModuleTermWrites`). It joins the Layered umbrella when it builds; SORRIES.md lists it under "Outside the `Layered` umbrella".

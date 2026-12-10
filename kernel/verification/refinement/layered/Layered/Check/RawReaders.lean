@@ -1,6 +1,7 @@
 import Layered.Check.BuiltinsValidateFrame
 import Layered.Check.PoolRelease
-import Layered.Check.PoolReaders
+import Layered.Check.StorePool
+import Layered.Check.PooledNameRows
 import Layered.Check.Transaction
 import Layered.Check.EnvOKSteps
 import Layered.Session.Reach

@@ -1,6 +1,7 @@
 import Layered.Check.QuotientDecls
 import Layered.Check.CallFacts
-import Layered.Check.FlushOwner
+import Layered.Check.FlushFrames
+import Layered.Check.PooledNameRows
 import Layered.Check.FlushBinds
 
 /-!

@@ -133,30 +133,54 @@ theorem get_base_loop_irrel {K V Q : Type} (H : core.hash.Hash K) (E : core.cmp.
       storage.Map.get_base_loop H E B P m2 key val slots hash s remaining bb sl := by
   intro n
   induction n using Nat.strong_induction_on with
-  | _ n ih =>
+  | h n ih =>
     intro s remaining hn m1 m2
-    rw [storage.Map.get_base_loop]
-    conv_rhs => rw [storage.Map.get_base_loop]
-    by_cases hpos : remaining > 0#usize
-    · have hpos' : 0 < remaining.val := by simpa using hpos
-      let r1 := Usize.wrapping_sub remaining 1#usize
-      have hr1v : r1.val = remaining.val - 1 :=
-        Leap.Refinement.Models.usize_wrapping_pred_val remaining hpos'
-      have IH : ∀ s', storage.Map.get_base_loop H E B P m1 key val slots hash s' r1 bb sl =
-          storage.Map.get_base_loop H E B P m2 key val slots hash s' r1 bb sl :=
-        fun s' => ih r1.val (by omega) s' r1 rfl m1 m2
-      simp only [hpos, ↓reduceIte, lift, bind_ok]
-      congr 1; funext entry
-      by_cases he : entry = 0#u64
-      · simp [he]
-      · simp only [he, ↓reduceIte, Aeneas.Std.bind_assoc]
-        congr 1; funext s2
-        cases s2 with
-        | inl _ =>
-          simpa only [bind_ok, Aeneas.Std.uncurry_apply_pair] using
-            IH (s.wrapping_add 1#usize &&& (Slice.len slots).wrapping_sub 1#usize)
-        | inr o => simp
-    · simp only [hpos, ↓reduceIte]
+    rw [storage.Map.get_base_loop.eq_1, storage.Map.get_base_loop.eq_1]
+    by_cases positive : remaining > 0#usize
+    · have hpos : (1#usize).val ≤ remaining.val := by
+        change 0 < remaining.val at positive
+        change 1 ≤ remaining.val
+        omega
+      have step (slot : Usize) :
+          storage.Map.get_base_loop H E B P m1 key val slots hash slot
+              (remaining.wrapping_sub 1#usize) bb sl =
+          storage.Map.get_base_loop H E B P m2 key val slots hash slot
+              (remaining.wrapping_sub 1#usize) bb sl := by
+        apply ih _ _ _ _ rfl
+        have sub := Leap.Refinement.Models.uscalar_wrapping_sub_val remaining 1#usize hpos
+        change (UScalar.wrapping_sub remaining 1#usize).val < n
+        rw [sub]
+        change remaining.val - 1 < n
+        change 1 ≤ remaining.val at hpos
+        omega
+      simp only [positive, ↓reduceIte]
+      congr 1
+      funext entry
+      by_cases empty : entry = 0#u64
+      · simp only [empty, ↓reduceIte, bind_ok]
+      · simp only [empty, ↓reduceIte, lift, bind_ok]
+        by_cases hit : UScalar.cast .U32 (UScalar.wrapping_shr_IScalar entry 32#i32) = hash
+        · simp only [hit, ↓reduceIte]
+          generalize (do
+            let id ← core.option.Option.expect (U32.checked_sub (UScalar.cast .U32 entry) 1#u32)
+              (toStr "invalid flat slot")
+            let (k, v) ← storage.Base.Insts.CoreOpsIndexIndexUsizeT.index P val.deref.entries
+              (UScalar.cast .Usize id)
+            let t ← B.borrow k
+            let eq ← core.cmp.impls.PartialEqShared.eq E.partialEqInst t key
+            if eq then .ok (.inr (some v)) else .ok (.inl ()) :
+              Result (Unit ⊕ Option V)) = found
+          simp only [Aeneas.Std.bind_assoc]
+          congr 1
+          funext out
+          cases out with
+          | inl _ =>
+            simp only [bind_ok]
+            exact step _
+          | inr _ => rfl
+        · simp only [hit, ↓reduceIte, bind_ok]
+          exact step _
+    · simp only [positive, ↓reduceIte]
 
 /-- A flat map lookup reads only the map's flat table. -/
 theorem get_base_flat {K V Q : Type} (H : core.hash.Hash K) (E : core.cmp.Eq K) (S : storage.StableHash K)
@@ -165,20 +189,14 @@ theorem get_base_flat {K V Q : Type} (H : core.hash.Hash K) (E : core.cmp.Eq K) 
     storage.Map.get_base H E S H1 E1 S1 B P m' q = storage.Map.get_base H E S H1 E1 S1 B P m q := by
   unfold storage.Map.get_base
   rw [hf]
-  congr 1; funext o
-  cases o with
-  | none => rfl
-  | some val =>
-    dsimp only
-    congr 1; funext fm
-    cases fm.lookup with
-    | MappedDense _ => rfl
-    | MappedHash packed =>
-      dsimp only
-      congr 1; funext slots
-      congr 1; funext hash
-      congr 1; funext s
-      rw [get_base_loop_irrel H E1 B P q val slots hash fm.entries packed _ s (Slice.len slots) rfl m' m]
+  cases m.flat with
+  | none => simp only [core.option.Option.as_ref, bind_ok]
+  | some flat =>
+    cases hk : flat.lookup with
+    | MappedDense _ => simp only [lift, alloc.sync.Arc.deref, bind_ok, core.option.Option.as_ref, hk]
+    | MappedHash _ =>
+      simp only [lift, alloc.sync.Arc.deref, bind_ok, core.option.Option.as_ref, hk]
+      simp only [get_base_loop_irrel H E1 B P q _ _ _ _ _ _ _ _ rfl m' m]
 
 section
 variable (H : core.hash.Hash K) (E : core.cmp.Eq K) (S : storage.StableHash K) (H1 : core.hash.Hash Q)
@@ -557,90 +575,112 @@ theorem map_get_insert_if_absent [DecidableEq K] (C : core.clone.Clone K) (hE : 
         if q = f k then Result.ok (some v) else storage.Map.get H E S H1 E1 S1 B P m q) ∧
     (b = false → m' = m ∧
       ∃ w, storage.Map.get H E S H E S (core.borrow.Borrow.Blanket K) P m k = Result.ok (some w)) := by
+  have localRead (map : storage.Map K V) (flat : map.flat = none) (q : K) :
+      storage.Map.get H E S H E S (core.borrow.Borrow.Blanket K) P map q =
+        .ok ((map.local.contents.entries.find? (fun p => decide (p.1 = q))).map Prod.snd) := by
+    unfold storage.Map.get
+    rw [hashmap_get _ E H (B := core.borrow.Borrow.Blanket K) (f := id) (fun _ => rfl) H hE,
+      bind_ok]
+    simp only [id_eq]
+    split <;> simp_all only [core.option.Option.is_none, Option.isNone, ↓reduceIte]
   unfold storage.Map.insert_if_absent at h
-  obtain ⟨sm, hsm, h⟩ := bind_eq_ok h
-  have slow : sm = Sum.inl () → ((b = true → storage.Map.get H E S H E S (core.borrow.Borrow.Blanket K) P m k =
-        Result.ok none ∧ ∀ q : Q, storage.Map.get H E S H1 E1 S1 B P m' q =
-          if q = f k then Result.ok (some v) else storage.Map.get H E S H1 E1 S1 B P m q) ∧
-      (b = false → m' = m ∧
-        ∃ w, storage.Map.get H E S H E S (core.borrow.Borrow.Blanket K) P m k = Result.ok (some w))) := by
-    intro hs
-    subst hs
-    simp only at h
-    obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
-    unfold storage.Map.contains_key at hb1
-    obtain ⟨o, ho, hb1⟩ := bind_eq_ok hb1
-    cases Result.ok_injective hb1
-    cases o with
-    | some w =>
-      simp only [core.option.Option.is_some, Option.isSome_some, ↓reduceIte] at h
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨(fun hb => by cases hb), fun _ => ⟨rfl, w, ho⟩⟩
+  obtain ⟨step, selected, h⟩ := bind_eq_ok h
+  cases step with
+  | inl _ =>
+    obtain ⟨present, read, h⟩ := bind_eq_ok h
+    unfold storage.Map.contains_key at read
+    obtain ⟨prior, priorRead, read⟩ := bind_eq_ok read
+    have presentEq : prior.isSome = present := Result.ok_injective read
+    cases prior with
     | none =>
-      simp only [core.option.Option.is_some, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at h
-      obtain ⟨m1, hm1, h⟩ := bind_eq_ok h
+      subst present
+      simp only [Option.isSome, Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨written, ins, h⟩ := bind_eq_ok h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨fun _ => ⟨ho, fun q => map_get_insert H E S H1 E1 S1 P C hE hB hE1 hm1 q⟩, fun hb => by cases hb⟩
-  cases hflat : m.flat with
-  | some fl =>
-    simp only [hflat, core.option.Option.is_none, Option.isNone_some, Bool.false_eq_true, ↓reduceIte] at hsm
-    exact slow (Result.ok_injective hsm).symm
-  | none =>
-    cases hundo : m.undo with
-    | some u =>
-      simp only [hflat, hundo, core.option.Option.is_none, Option.isNone_some, Option.isNone_none,
-        Bool.false_eq_true, ↓reduceIte] at hsm
-      exact slow (Result.ok_injective hsm).symm
-    | none =>
-      simp only [hflat, hundo, core.option.Option.is_none, Option.isNone_none, ↓reduceIte] at hsm
-      obtain ⟨⟨e, eb⟩, hent, hsm⟩ := bind_eq_ok hsm
-      unfold std.collections.hash.map.HashMap.entry at hent
-      obtain ⟨found, hf, hent⟩ := bind_eq_ok hent
-      rw [search_find (B := ⟨fun k => Result.ok k⟩) (f := id) (fun _ => rfl) hE] at hf
-      have hfind := Result.ok_injective hf
-      cases found with
-      | some p =>
-        obtain ⟨he1, he2⟩ := Prod.mk.inj (Result.ok_injective hent)
-        subst he1 he2
-        cases Result.ok_injective hsm
-        simp only at h
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        have hmem : p ∈ m.«local».contents.entries := List.mem_of_find?_eq_some hfind
-        have hkey : p.1 = k := by simpa using List.find?_some hfind
-        refine ⟨(fun hb => by cases hb), fun _ => ⟨?_, p.2, ?_⟩⟩
-        · simp only [updateValue_found_eq hmem]
-          cases m
-          simp only at hflat hundo
-          subst hflat hundo
-          rfl
-        · have hl : m.«local».contents.entries.find? (fun x => decide (id x.1 = id k)) = some (k, p.2) := by
-            show List.find? (fun x : K × V => decide (id x.1 = k)) _ = _
-            rw [hfind, ← hkey]
-          exact map_get_local H E S H E S P (B := core.borrow.Borrow.Blanket K) (f := id) (fun _ => rfl) hE hl
-      | none =>
-        by_cases hsz : m.«local».contents.entries.length + 1 ≤ Usize.max
-        · simp only [hsz, ↓reduceDIte] at hent
-          obtain ⟨he1, he2⟩ := Prod.mk.inj (Result.ok_injective hent)
-          subst he1 he2
-          try simp only at hsm
-          obtain ⟨⟨t, ib⟩, hins, hsm⟩ := bind_eq_ok hsm
-          unfold std.collections.hash.map.VacantEntry.insert at hins
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hins)
-          cases Result.ok_injective hsm
-          simp only at h
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-          refine ⟨fun _ => ⟨?_, fun q => ?_⟩, (fun hb => by cases hb)⟩
-          · unfold storage.Map.get
-            rw [hashmap_get _ E H (B := core.borrow.Borrow.Blanket K) (f := id) (fun _ => rfl) H hE, hfind]
-            simp [hflat, core.option.Option.is_none]
-          · by_cases hq : q = f k
-            · subst hq
-              simp only [↓reduceIte]
-              exact map_get_local H E S H1 E1 S1 P hB hE1 (by simp only; rw [find_put]; simp)
-            · simp only [hq, ↓reduceIte]
-              exact map_get_congr H E S H1 E1 S1 P hB hE1 q (by simp only; rw [find_put]; simp [hq]) rfl hflat.symm
-        · simp only [hsz, ↓reduceDIte] at hent
-          simp at hent
+      exact ⟨fun _ => ⟨priorRead, map_get_insert H E S H1 E1 S1 P C hE hB hE1 ins⟩, by simp⟩
+    | some old =>
+      subst present
+      simp only [Option.isSome, ↓reduceIte] at h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨by simp, fun _ => ⟨rfl, old, priorRead⟩⟩
+  | inr out =>
+    obtain ⟨rfl⟩ := Result.ok_injective h
+    cases flat : m.flat
+    · cases undo : m.undo
+      · simp only [flat, undo, core.option.Option.is_none] at selected
+        obtain ⟨⟨entry, back⟩, got, selected⟩ := bind_eq_ok selected
+        unfold std.collections.hash.map.HashMap.entry at got
+        rw [search_find (B := ⟨fun k => .ok k⟩) (f := id) (fun _ => rfl) hE, bind_ok] at got
+        split at got
+        · rename_i stored old hf
+          simp only [id_eq] at hf
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective got)
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Sum.inr.inj (Result.ok_injective selected))
+          have atKey := List.mem_of_find?_eq_some hf
+          have same : (KernelModel.updateValue m.local.contents stored old).entries =
+              m.local.contents.entries := by
+            unfold KernelModel.updateValue
+            simp only
+            conv_rhs => rw [← List.map_id m.local.contents.entries]
+            apply List.map_congr_left
+            intro x mem
+            by_cases keyEq : x.1 = stored
+            · have eq : x = (stored, old) := by
+                have unique := m.local.contents.unique
+                rw [List.nodup_iff_injective_get] at unique
+                obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem mem
+                obtain ⟨j, hj, hjv⟩ := List.getElem_of_mem atKey
+                have ij := @unique ⟨i, by simpa using hi⟩ ⟨j, by simpa using hj⟩
+                  (by simpa [hjv] using keyEq)
+                have := congrArg Fin.val ij
+                simp only at this
+                subst j
+                exact hjv
+              simp [eq]
+            · simp [keyEq]
+          have mapExt (a b : KernelModel.FiniteMap K V) (eq : a.entries = b.entries) : a = b := by
+            cases a
+            cases b
+            cases eq
+            rfl
+          have hashExt (a b : std.collections.hash.map.HashMap K V
+              rustc_hash.FxBuildHasher alloc.alloc.Global) (eq : a.contents = b.contents) : a = b := by
+            cases a
+            cases b
+            cases eq
+            rfl
+          have eq : (⟨KernelModel.updateValue m.local.contents stored old, by
+              simpa [KernelModel.updateValue] using m.local.sizeBound⟩ :
+              std.collections.hash.map.HashMap K V rustc_hash.FxBuildHasher alloc.alloc.Global) = m.local :=
+            hashExt _ _ (mapExt _ _ same)
+          refine ⟨by simp, fun _ => ⟨?_, old, ?_⟩⟩
+          · dsimp only
+            rw [eq, ← flat, ← undo]
+          · rw [localRead m flat, hf]
+            rfl
+        · rename_i hf
+          simp only [id_eq] at hf
+          split at got
+          · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective got)
+            unfold std.collections.hash.map.VacantEntry.insert at selected
+            simp only [bind_ok] at selected
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Sum.inr.inj (Result.ok_injective selected))
+            refine ⟨fun _ => ⟨by rw [localRead m flat, hf]; rfl, ?_⟩, by simp⟩
+            intro q
+            have read : (m.local.contents.put k v).entries.find? (fun p => decide (f p.1 = q)) =
+                if q = f k then some (k, v) else m.local.contents.entries.find? (fun p => decide (f p.1 = q)) :=
+              find_put _ _ _ _ _
+            by_cases hit : q = f k
+            · simp only [hit, ↓reduceIte] at read ⊢
+              apply map_get_local H E S H1 E1 S1 P hB hE1
+              exact read
+            · simp only [hit, ↓reduceIte] at read ⊢
+              exact map_get_congr H E S H1 E1 S1 P hB hE1 q read rfl flat.symm
+          · simp at got
+      · simp only [flat, undo, core.option.Option.is_none] at selected
+        cases Result.ok_injective selected
+    · simp only [flat, core.option.Option.is_none] at selected
+      cases Result.ok_injective selected
 
 /-- `Map::entry` reports an occupied entry with the value the map holds at the key. -/
 theorem map_get_entry_occupied_val [DecidableEq K] (C : core.clone.Clone K) (CV : core.clone.Clone V)
@@ -700,6 +740,7 @@ theorem map_get_entry_occupied_val [DecidableEq K] (C : core.clone.Clone K) (CV 
 end
 
 #print axioms map_get_insert
+#print axioms map_get_insert_if_absent
 #print axioms map_get_entry_occupied_val
 #print axioms map_entry_with_key
 #print axioms map_get_entry_vacant_none

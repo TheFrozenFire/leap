@@ -170,7 +170,6 @@ import Layered.Check.FingerprintSpec
 import Layered.Check.FlushFields
 import Layered.Check.PageTrim
 import Layered.Check.QueryRetry
-import Layered.Check.PoolReaders
 import Layered.Check.PoolRelease
 import Layered.Check.PoolSeed
 import Layered.Check.WorkerDiagnostic
