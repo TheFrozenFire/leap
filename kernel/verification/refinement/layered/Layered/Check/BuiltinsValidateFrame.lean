@@ -285,9 +285,8 @@ private theorem checker_app_priv_ext {t₀ : term.Terms} {ck : check.Checker} {t
 private theorem lt_of_priv_ext {t₀ t₁ : term.Terms} (hExt : TermsPrivExt t₀ t₁)
     {x : U32} (hx : x.val < termLen t₀.scope)
     (hwf0 : TermStoreWF t₀.scope) :
-    x.val < termLen t₁.scope := by
-  sorry
-
+    x.val < termLen t₁.scope :=
+  Nat.lt_of_lt_of_le hx (arenaLen_le_of_extends hwf0.packed hExt.1.terms.store.packed hExt.2.2.2.2.2.1.packed)
 private theorem checker_lt_trans {t₀ t₁ : term.Terms} {ck₁ ck₂ : check.Checker}
     (h1 : TermsPrivExt t₀ t₁) (h2 : TermsPrivExt t₁ ck₂.en.t) (h12 : ck₁.en.t = t₁)
     {x : U32} (hx : x.val < termLen ck₁.en.t.scope) :
