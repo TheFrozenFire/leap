@@ -95,7 +95,9 @@ theorem rowsKept_refl (ev : env.Environment) : RowsKept ev ev := fun _ d h => ‚ü
 
 theorem PackageCapture.live {entry : parse.Input} {checks : nbe.Store} (p : PackageCapture entry checks) (cache : CachedContextOK entry) :
     p.ctx.live = false := by
-  sorry
+  have hctx := input_context_eq p.capture
+  rw [hctx]
+  exact cache.2.1
 
 theorem PackageCapture.knownNew {entry : parse.Input} {checks : nbe.Store} (p : PackageCapture entry checks) (cache : CachedContextOK entry) :
     nbe.Known.new entry.env p.ctx = Result.ok p.ctx.known :=
