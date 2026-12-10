@@ -328,8 +328,8 @@ theorem SpellingRouteTotal.of_owner_data {inp : parse.Input}
     (closure : ∀ current, inp.views.current = some current →
       ∃ words, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord inp.views.closures
         (UScalar.cast .Usize current) = Result.ok words) :
-    SpellingRouteTotal inp := by
-  sorry
+    SpellingRouteTotal inp :=
+  .of_owner_lookup localMap (fun _ _ key _ => owner_lookup_total index key) closure
 
 theorem SpellingRouteTotal.of_frame {before after : parse.Input} (route : SpellingRouteTotal before)
     (views : after.views = before.views)

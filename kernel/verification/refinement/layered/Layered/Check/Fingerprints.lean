@@ -258,12 +258,56 @@ theorem NameFp.det {ev : env.Environment} {n : U32} {h₁ h₂ : U128}
 /-- Determinism of `LevelFp`. -/
 theorem LevelFp.det {t : term.Terms} {ev : env.Environment} {l : U32} {h₁ h₂ : U128}
     (h1 : LevelFp t ev l h₁) (h2 : LevelFp t ev l h₂) : h₁ = h₂ := by
-  sorry
+  induction h1 generalizing h₂ with
+  | zero hl hf =>
+    cases h2 with
+    | zero _ hf2 => exact Result.ok_injective (hf.symm.trans hf2)
+    | param hl2 _ _ | succ hl2 _ _ | max hl2 _ _ _ | imax hl2 _ _ _ =>
+      cases Result.ok_injective (hl.symm.trans hl2)
+  | param hl hp hf =>
+    cases h2 with
+    | param hl2 hp2 hf2 =>
+      cases Result.ok_injective (hl.symm.trans hl2)
+      rw [NameFp.det hp hp2] at hf
+      exact Result.ok_injective (hf.symm.trans hf2)
+    | zero hl2 _ | succ hl2 _ _ | max hl2 _ _ _ | imax hl2 _ _ _ =>
+      cases Result.ok_injective (hl.symm.trans hl2)
+  | succ hl _ hf ih =>
+    cases h2 with
+    | succ hl2 ha2 hf2 =>
+      cases Result.ok_injective (hl.symm.trans hl2)
+      rw [ih ha2] at hf
+      exact Result.ok_injective (hf.symm.trans hf2)
+    | zero hl2 _ | param hl2 _ _ | max hl2 _ _ _ | imax hl2 _ _ _ =>
+      cases Result.ok_injective (hl.symm.trans hl2)
+  | max hl _ _ hf iha ihb =>
+    cases h2 with
+    | max hl2 ha2 hb2 hf2 =>
+      cases Result.ok_injective (hl.symm.trans hl2)
+      rw [iha ha2, ihb hb2] at hf
+      exact Result.ok_injective (hf.symm.trans hf2)
+    | zero hl2 _ | param hl2 _ _ | succ hl2 _ _ | imax hl2 _ _ _ =>
+      cases Result.ok_injective (hl.symm.trans hl2)
+  | imax hl _ _ hf iha ihb =>
+    cases h2 with
+    | imax hl2 ha2 hb2 hf2 =>
+      cases Result.ok_injective (hl.symm.trans hl2)
+      rw [iha ha2, ihb hb2] at hf
+      exact Result.ok_injective (hf.symm.trans hf2)
+    | zero hl2 _ | param hl2 _ _ | succ hl2 _ _ | max hl2 _ _ _ =>
+      cases Result.ok_injective (hl.symm.trans hl2)
 
 /-- Determinism of `ConstArgsFp`. -/
 theorem ConstArgsFp.det {t : term.Terms} {ev : env.Environment} {us : List U32} {h₀ h₁ h₂ : U128}
     (h1 : ConstArgsFp t ev us h₀ h₁) (h2 : ConstArgsFp t ev us h₀ h₂) : h₁ = h₂ := by
-  sorry
+  induction h1 generalizing h₂ with
+  | nil => cases h2; rfl
+  | cons hl hab _ ih =>
+    cases h2 with
+    | cons hl2 hab2 hrest2 =>
+      rw [LevelFp.det hl hl2] at hab
+      cases Result.ok_injective (hab.symm.trans hab2)
+      exact ih hrest2
 
 /-- Determinism of `ExprFp`. -/
 theorem ExprFp.det {inp : parse.Input} {e : U32} {h₁ h₂ : U128}
@@ -322,18 +366,37 @@ theorem LevelFp.mono {t₁ t₂ : term.Terms} {ev₁ ev₂ : env.Environment} {l
       verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record t₂.u.levels (UScalar.cast .Usize m) = Result.ok u)
     (hK : ∀ m k, env.Environment.name_key ev₁ m = Result.ok k → env.Environment.name_key ev₂ m = Result.ok k)
     (hl : LevelFp t₁ ev₁ l h) : LevelFp t₂ ev₂ l h := by
-  sorry
+  induction hl with
+  | zero hi hf => exact .zero (hL _ _ hi) hf
+  | param hi hp hf => exact .param (hL _ _ hi) (hp.mono hK) hf
+  | succ hi _ hf ih => exact .succ (hL _ _ hi) ih hf
+  | max hi _ _ hf iha ihb => exact .max (hL _ _ hi) iha ihb hf
+  | imax hi _ _ hf iha ihb => exact .imax (hL _ _ hi) iha ihb hf
 
 theorem ConstArgsFp.mono {t₁ t₂ : term.Terms} {ev₁ ev₂ : env.Environment} {us : List U32} {h₀ h : U128}
     (hL : ∀ (m : U32) u, verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record t₁.u.levels (UScalar.cast .Usize m) = Result.ok u →
       verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record t₂.u.levels (UScalar.cast .Usize m) = Result.ok u)
     (hK : ∀ m k, env.Environment.name_key ev₁ m = Result.ok k → env.Environment.name_key ev₂ m = Result.ok k)
     (ha : ConstArgsFp t₁ ev₁ us h₀ h) : ConstArgsFp t₂ ev₂ us h₀ h := by
-  sorry
+  induction ha with
+  | nil => exact .nil
+  | cons hl hab _ ih => exact .cons (hl.mono hL hK) hab ih
 
 theorem ExprFp.mono {inp₁ inp₂ : parse.Input} {e : U32} {h : U128}
     (ha : FingerprintsAgree inp₁ inp₂) (he : ExprFp inp₁ e h) : ExprFp inp₂ e h := by
-  sorry
+  induction he with
+  | bound hn hf => exact .bound (ha.1 _ _ hn) hf
+  | free hn hf => exact .free (ha.1 _ _ hn) hf
+  | sort hn hl hf => exact .sort (ha.1 _ _ hn) (hl.mono ha.2.1 ha.2.2.1) hf
+  | const hn hsl hc hf hargs =>
+    exact .const (ha.1 _ _ hn) hsl (hc.mono ha) hf (hargs.mono ha.2.1 ha.2.2.1)
+  | app hn _ _ hf iha ihb => exact .app (ha.1 _ _ hn) iha ihb hf
+  | lam hn _ _ hf iha ihb => exact .lam (ha.1 _ _ hn) iha ihb hf
+  | pi hn _ _ hf iha ihb => exact .pi (ha.1 _ _ hn) iha ihb hf
+  | letE hn _ _ _ hf iha ihb ihc => exact .letE (ha.1 _ _ hn) iha ihb ihc hf
+  | proj hn hcn _ hf iha => exact .proj (ha.1 _ _ hn) (hcn.mono ha) iha hf
+  | nat hn hf => exact .nat (ha.1 _ _ hn) hf
+  | str hn hf => exact .str (ha.1 _ _ hn) hf
 
 /-- **Real Structural Cache Validity (`FingerprintsValidFor`):**
 every cached entry in `f.{constants, names, levels, exprs}` equals the genuine structural
@@ -374,8 +437,8 @@ theorem FingerprintsValidFor.mono {inp₁ inp₂ : parse.Input} {f : declaration
 satisfies `ExprFp inp e h`. -/
 theorem FingerprintsValidFor.elim_expr {inp : parse.Input} {f : declaration.identical.Fingerprints}
     (hf : FingerprintsValidFor inp f) {e : U32} {h : U128}
-    (hk : fxGetU32 f.exprs e = some h) : ExprFp inp e h := by
-  sorry
+    (hk : fxGetU32 f.exprs e = some h) : ExprFp inp e h :=
+  hf.2.2.2 e h hk
 
 /-- `declaration_identity` depends only on `env.decls` and `views.{owners, base, identities}`. -/
 theorem declaration_identity_congr {a b : parse.Input} (n : U32)
@@ -595,21 +658,131 @@ private theorem fingerprints_level_loop_sound {inp : parse.Input} :
       FingerprintsValidFor inp f →
       declaration.identical.Fingerprints.level_loop todo f inp.t inp.env = Result.ok f' →
       FingerprintsValidFor inp f' := by
-  sorry
+  partial_induct declaration.identical.Fingerprints.level_loop
+  intro loop ih todo f f' hf h
+  dsimp only at h
+  obtain ⟨⟨o, todo1⟩, _, h⟩ := bind_eq_ok h
+  cases o with
+  | none => cases Result.ok_injective h; exact hf
+  | some p =>
+    rcases p with ⟨l, ready⟩
+    obtain ⟨b, _, h⟩ := bind_eq_ok h
+    cases b with
+    | true => exact ih todo1 f f' hf h
+    | false =>
+      obtain ⟨i, hi, h⟩ := bind_eq_ok h
+      cases Result.ok_injective hi
+      obtain ⟨node, hnode, h⟩ := bind_eq_ok h
+      obtain ⟨⟨a, b1⟩, _, h⟩ := bind_eq_ok h
+      cases ready with
+      | false =>
+        obtain ⟨todo2, _, h⟩ := bind_eq_ok h
+        obtain ⟨todo3, _, h⟩ := bind_eq_ok h
+        cases b1 with
+        | none => exact ih todo3 f f' hf h
+        | some b2 =>
+          obtain ⟨todo4, _, h⟩ := bind_eq_ok h
+          exact ih todo4 f f' hf h
+      | true =>
+        obtain ⟨⟨f1, hv⟩, hcomp, h⟩ := bind_eq_ok h
+        obtain ⟨⟨_, hm⟩, hins, h⟩ := bind_eq_ok h
+        have hCompSpec : FingerprintsValidFor inp f1 ∧ LevelFp inp.t inp.env l hv := by
+          cases node with
+          | Zero =>
+            obtain ⟨h1, hh1, hcomp⟩ := bind_eq_ok hcomp
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcomp)
+            exact ⟨hf, .zero hnode hh1⟩
+          | Param p1 =>
+            obtain ⟨i1, hi1, hcomp⟩ := bind_eq_ok hcomp
+            obtain ⟨⟨i2, f2⟩, hnm, hcomp⟩ := bind_eq_ok hcomp
+            obtain ⟨h1, hh1, hcomp⟩ := bind_eq_ok hcomp
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcomp)
+            obtain ⟨hf2, hnfp⟩ := fingerprints_name_sound hf hnm
+            exact ⟨hf2, .param hnode hnfp (by simp only [hi1, hh1, bind_ok])⟩
+          | Succ a1 =>
+            obtain ⟨i1, hi1, hcomp⟩ := bind_eq_ok hcomp
+            obtain ⟨i2, hi2, hcomp⟩ := bind_eq_ok hcomp
+            obtain ⟨h1, hh1, hcomp⟩ := bind_eq_ok hcomp
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcomp)
+            exact ⟨hf, .succ hnode (hf.2.2.1 a1 i2 (fx_index_some hi2))
+              (by simp only [hi1, hh1, bind_ok])⟩
+          | Max a1 b2 =>
+            obtain ⟨i1, hi1, hcomp⟩ := bind_eq_ok hcomp
+            obtain ⟨i2, hi2, hcomp⟩ := bind_eq_ok hcomp
+            obtain ⟨i3, hi3, hcomp⟩ := bind_eq_ok hcomp
+            obtain ⟨i4, hi4, hcomp⟩ := bind_eq_ok hcomp
+            obtain ⟨h1, hh1, hcomp⟩ := bind_eq_ok hcomp
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcomp)
+            exact ⟨hf, .max hnode (hf.2.2.1 a1 i2 (fx_index_some hi2))
+              (hf.2.2.1 b2 i4 (fx_index_some hi4)) (by simp only [hi1, hi3, hh1, bind_ok])⟩
+          | IMax a1 b2 =>
+            obtain ⟨i1, hi1, hcomp⟩ := bind_eq_ok hcomp
+            obtain ⟨i2, hi2, hcomp⟩ := bind_eq_ok hcomp
+            obtain ⟨i3, hi3, hcomp⟩ := bind_eq_ok hcomp
+            obtain ⟨i4, hi4, hcomp⟩ := bind_eq_ok hcomp
+            obtain ⟨h1, hh1, hcomp⟩ := bind_eq_ok hcomp
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcomp)
+            exact ⟨hf, .imax hnode (hf.2.2.1 a1 i2 (fx_index_some hi2))
+              (hf.2.2.1 b2 i4 (fx_index_some hi4)) (by simp only [hi1, hi3, hh1, bind_ok])⟩
+        obtain ⟨hf1, hlfp⟩ := hCompSpec
+        exact ih todo1 { f1 with levels := hm } f'
+          ⟨hf1.1, hf1.2.1, fx_insert_preserves hf1.2.2.1 hlfp hins, hf1.2.2.2⟩ h
 
 private theorem fingerprints_level_sound {inp : parse.Input} {f f' : declaration.identical.Fingerprints}
     {root : U32} {hv : U128}
     (hf : FingerprintsValidFor inp f)
     (h : declaration.identical.Fingerprints.level f inp.t inp.env root = Result.ok (hv, f')) :
     FingerprintsValidFor inp f' ∧ LevelFp inp.t inp.env root hv := by
-  sorry
+  unfold declaration.identical.Fingerprints.level at h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨f1, hf1, h⟩ := bind_eq_ok h
+  obtain ⟨i, hi, h⟩ := bind_eq_ok h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  have hv1 := fingerprints_level_loop_sound _ f f1 hf hf1
+  exact ⟨hv1, hv1.2.2.1 root i (fx_index_some hi)⟩
 
 private theorem fingerprints_constant_expr_loop_sound {args : Slice U32} {inp : parse.Input} :
     ∀ f h0 idx f' h1,
       FingerprintsValidFor inp f →
       declaration.identical.Fingerprints.constant_expr_loop args f inp h0 idx = Result.ok (f', h1) →
       FingerprintsValidFor inp f' ∧ ConstArgsFp inp.t inp.env (args.val.drop idx.val) h0 h1 := by
-  sorry
+  partial_induct declaration.identical.Fingerprints.constant_expr_loop
+  intro loop ih f h0 idx f' h1 hf h
+  dsimp only at h
+  by_cases hlt : idx < Slice.len args
+  · simp only [hlt, ↓reduceIte] at h
+    have hltNat : idx.val < args.val.length := hlt
+    obtain ⟨u, hu, h⟩ := bind_eq_ok h
+    obtain ⟨⟨huFp, f1⟩, hlvl, h⟩ := bind_eq_ok h
+    obtain ⟨hmid, hhmid, h⟩ := bind_eq_ok h
+    obtain ⟨idx1, hidx1, h⟩ := bind_eq_ok h
+    obtain ⟨hf1, hlfp⟩ := fingerprints_level_sound hf hlvl
+    obtain ⟨hf', hrest⟩ := ih f1 hmid idx1 f' h1 hf1 h
+    have huEq : args.val[idx.val] = u := by
+      unfold Slice.index_usize at hu
+      cases hg : args[idx]? with
+      | none => rw [hg] at hu; simp at hu
+      | some y =>
+        rw [hg] at hu
+        cases Result.ok_injective hu
+        have hget : args.val[idx.val]? = some u := hg
+        rw [List.getElem?_eq_getElem hltNat] at hget
+        exact Option.some.inj hget
+    have hidx1Val : idx1.val = idx.val + 1 := by
+      cases Result.ok_injective hidx1
+      exact usize_wrapping_succ_val idx hltNat (by
+        change (Slice.len args).val ≤ Usize.max
+        scalar_tac)
+    have hdrop : args.val.drop idx.val = u :: args.val.drop idx1.val := by
+      rw [hidx1Val, ← huEq]
+      exact List.drop_eq_getElem_cons hltNat
+    rw [hdrop]
+    exact ⟨hf', .cons hlfp hhmid hrest⟩
+  · simp only [hlt, ↓reduceIte] at h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    have hge : args.val.length ≤ idx.val := Nat.le_of_not_lt hlt
+    rw [List.drop_eq_nil_of_le hge]
+    exact ⟨hf, .nil⟩
 
 theorem fingerprints_expr_loop_sound {inp : parse.Input} :
     ∀ todo f i root t ev r f',
@@ -626,7 +799,29 @@ theorem fingerprint_of_valid {inp inp' : parse.Input} {e : U32}
     inp' = { inp with fingerprints := inp'.fingerprints } ∧
     (FingerprintsValidFor inp inp.fingerprints →
       FingerprintsValidFor inp' inp'.fingerprints ∧ (∀ fp, r = .Ok fp → ExprFp inp' e fp ∧ ExprFp inp e fp)) := by
-  sorry
+  unfold declaration.identical.fingerprint_of core.mem.take at h
+  obtain ⟨⟨f0, f1⟩, htake, h⟩ := bind_eq_ok h
+  obtain ⟨fdef, _, htake⟩ := bind_eq_ok htake
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective htake)
+  obtain ⟨⟨r1, f2⟩, hexpr, h⟩ := bind_eq_ok h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  have hAgreeToDef : FingerprintsAgree inp { inp with fingerprints := fdef } :=
+    ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
+     fun n d hd => by rw [declaration_identity_congr n rfl rfl rfl rfl]; exact hd⟩
+  have hAgreeDefTo2 : FingerprintsAgree { inp with fingerprints := fdef } { inp with fingerprints := f2 } :=
+    ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
+     fun n d hd => by rw [declaration_identity_congr n rfl rfl rfl rfl]; exact hd⟩
+  have hAgreeDefTo0 : FingerprintsAgree { inp with fingerprints := fdef } inp :=
+    ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
+     fun n d hd => by rw [declaration_identity_congr n rfl rfl rfl rfl]; exact hd⟩
+  refine ⟨rfl, fun hf => ?_⟩
+  unfold declaration.identical.Fingerprints.expr at hexpr
+  obtain ⟨_, -, hexpr⟩ := bind_eq_ok hexpr
+  obtain ⟨hf2, hres⟩ :=
+    fingerprints_expr_loop_sound _ inp.fingerprints { inp with fingerprints := fdef } e inp.t inp.env r1 f2
+      rfl rfl rfl (hf.mono hAgreeToDef) hexpr
+  exact ⟨hf2.mono hAgreeDefTo2,
+    fun fp hok => ⟨(hres fp hok).mono hAgreeDefTo2, (hres fp hok).mono hAgreeDefTo0⟩⟩
 
 /-- `forget_fingerprints` resets the caches to valid empty caches. -/
 theorem forget_fingerprints_valid {inp inp' : parse.Input}
