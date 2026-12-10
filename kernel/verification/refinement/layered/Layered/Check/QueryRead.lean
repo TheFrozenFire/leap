@@ -217,16 +217,15 @@ theorem whnf_under_zero_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {ro
   obtain ⟨G', Δ, hinv, ho, -, -, ht, henv, hctx, hkn, -, hpar, -, -, -⟩ :=
     query_checker_ok (rows := rows) hq hok hlw hinst hE hK hNat hst
   have he : e.val < termLen ck.en.t.scope := by rw [ht]; exact hev
-  obtain ⟨G'', hqp, -, -, hwl, hmot⟩ := reduce_sound hF hinv ho he hred
+  obtain ⟨G'', hqp, -, -, -, hmot⟩ := reduce_sound hF hinv ho he hred
   have hT1 : inp'.t = ck'.en.t := by rw [hout]
   have hd : ck.en.d.val = 0 := by rw [hq.d]; rfl
   refine ⟨hqp.env.trans henv, hqp.context.trans hctx, hqp.known.trans hkn, ht ▸ hqp.xN, ht ▸ hqp.xL,
     hT1, by rw [hT1]; exact hqp.outer.store, by rw [hT1]; exact hqp.outer.levels,
     by rw [hT1]; exact hqp.outer.inst, { Δ with locals := G''.locals Δ.context }, ?_⟩
   intro L hL hps hus e₀ T hden hpt hty
-  obtain ⟨raw, hraw⟩ := hqp.outer.decodes hwl
   have hlvIn : TermLevelsIn (engineWorld ck'.en) Δ.params w := by
-    rw [← hqp.inv.frame.params]; exact check_levels_termLevelsIn hraw hlv
+    rw [← hqp.inv.frame.params]; exact check_levels_sound hqp.outer.store hqp.outer.levels hlv
   have hm := hmot g
   rw [hd] at hm
   let Δ' : Ctx := { Δ with locals := G''.locals Δ.context }
@@ -424,16 +423,15 @@ theorem infer_under_zero_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {r
   intro G hok hlw hinst hE hK hNat hst _
   obtain ⟨G', Δ, hinv, ho, -, -, ht, henv, hctx, hkn, hloc, hpar, hus0, -, -⟩ :=
     query_checker_ok (rows := rows) hq hok hlw hinst hE hK hNat hst
-  obtain ⟨G'', hqp, hlocs, -, hwl, hmot⟩ := infer_sound hF hinv ho hus0 hinf
+  obtain ⟨G'', hqp, hlocs, -, -, hmot⟩ := infer_sound hF hinv ho hus0 hinf
   have hT1 : inp'.t = ck'.en.t := by rw [hout]
   have hd : ck.en.d.val = 0 := by rw [hq.d]; rfl
   refine ⟨hqp.env.trans henv, hqp.context.trans hctx, hqp.known.trans hkn, ht ▸ hqp.xN, ht ▸ hqp.xL,
     hT1, by rw [hT1]; exact hqp.outer.store, by rw [hT1]; exact hqp.outer.levels,
     by rw [hT1]; exact hqp.outer.inst, { Δ with locals := G''.locals Δ.context }, ?_⟩
   intro L hL hps hus
-  obtain ⟨raw, hraw⟩ := hqp.outer.decodes hwl
   have hlvIn : TermLevelsIn (engineWorld ck'.en) Δ.params w := by
-    rw [← hqp.inv.frame.params]; exact check_levels_termLevelsIn hraw hlv
+    rw [← hqp.inv.frame.params]; exact check_levels_sound hqp.outer.store hqp.outer.levels hlv
   have hm := hmot g
   rw [hd] at hm
   let Δ' : Ctx := { Δ with locals := G''.locals Δ.context }
@@ -659,7 +657,7 @@ theorem whnf_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : 
   have hWX : WorldExtends (engineWorld ck2.en) (engineWorld ck'.en) :=
     engineWorld_extends hqp3.xN hqp3.xL hqp3.env hqp3.known hauth
   have hlvIn : TermLevelsIn (engineWorld ck'.en) Δ.params w0 := by
-    have h1 := check_levels_termLevelsIn hrw0 hlv
+    have h1 := check_levels_sound hqp2.outer.store hqp2.outer.levels hlv
     rw [hqp2.inv.frame.params] at h1
     exact h1.mono_world hWX
   have hm := hmot g
@@ -854,7 +852,7 @@ theorem infer_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows :
   have hWX : WorldExtends (engineWorld ck2.en) (engineWorld ck'.en) :=
     engineWorld_extends hqp3.xN hqp3.xL hqp3.env hqp3.known hauth
   have hlvIn : TermLevelsIn (engineWorld ck'.en) Δ.params w0 := by
-    have h1 := check_levels_termLevelsIn hrw0 hlv
+    have h1 := check_levels_sound hqp2.outer.store hqp2.outer.levels hlv
     rw [hqp2.inv.frame.params] at h1
     exact h1.mono_world hWX
   have hm := hmot g
