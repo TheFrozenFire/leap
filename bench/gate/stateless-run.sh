@@ -123,14 +123,16 @@ run_once() {
   # Subshell-scoped (not `local`) so trap cleanup_vm EXIT can always read them after run_once returns or aborts.
   # phase: the step the shard is in, recorded in its meta file, which tells the verdict a runner failure (vm, sync,
   # data, native, copy-back; and an ssh drop in the command) from the candidate's (build, command).
-  vm= vm_name= ssh_cfg= t_created= vm_sec=0 dollars=0.0000 cleaned=0 phase=vm
+  vm= vm_name= t_created= vm_sec=0 dollars=0.0000 cleaned=0 phase=vm
   t_start=$(now_ms)
-  ssh_cfg=$(mktemp "$STATE/ssh-$name.XXXXXX")
+  # The profile's input paths, which the data step writes and the input check reads.
+  inputs_file=$(mktemp "$STATE/inputs-$name.XXXXXX")
 
   cleanup_vm() {
     [ "${cleaned:-0}" = 0 ] || return 0
     cleaned=1
-    [ -z "${ssh_cfg:-}" ] || { [ -z "${vm:-}" ] || ssh -F "$ssh_cfg" -O exit "$vm" 2> /dev/null || true; rm -f "$ssh_cfg"; }
+    rm -f "${inputs_file:-}"
+    [ -z "${vm:-}" ] || [ ! -e "$R/ssh/$vm" ] || { ssh -F "$R/ssh/$vm" -O exit "$vm" 2> /dev/null || true; rm -f "$R/ssh/$vm"; }
     if [ -n "${vm:-}" ]; then
       local usage_json
       usage_json=$(timeout 30 boat usage "$vm" --json 2>/dev/null || true)
@@ -177,48 +179,16 @@ run_once() {
     printf '%s\txlarge\t%s\n' "$vm" "$vm_name" >> "$STATE/vms.tsv"
   ) 9>> "$STATE/vms.lock"
 
-  # 2. SSH ready + direct ssh config
+  # 2. SSH ready, and the VM's ssh_config (lib.sh's vm_ssh_config), which every step's vm_ssh, vm_ssh_stream and vm_rsync use
   t0=$(now_ms)
-  local ok=
-  for _ in $(seq 15); do
-    timeout 30 boat ssh "$vm" true >/dev/null 2>&1 && { ok=1; break; }
-    sleep 2
-  done
-  [ -n "$ok" ] || { echo "stateless-run: boat ssh failed for $vm" >&2; return 254; }
-
-  local info endpoint host port hkey kfile
-  info=$(bo_retry info "$vm") || return 254
-  endpoint=$(jq -r '.sandbox.sshEndpoint // empty' <<< "$info")
-  if [ -n "$endpoint" ]; then host=${endpoint%:*}; port=${endpoint##*:}; else host=$(jq -r .sandbox.ip <<< "$info"); port=22; fi
-  hkey=$(ssh-keyscan -T 10 -t ed25519 -p "$port" "$host" 2>/dev/null | awk '{print $2, $3}' | head -1)
-  kfile=$(grep -lF "$hkey" "$HOME"/.ssh/ascii_sandbox_known_hosts/* | head -1)
-  [ -n "$hkey" ] && [ -n "$kfile" ] || { echo "stateless-run: no pinned host key for $vm" >&2; return 254; }
-  cat > "$ssh_cfg" <<EOF
-Host $vm
-  HostName $host
-  Port $port
-  User user
-  IdentityFile $HOME/.ssh/ascii_box_ed25519
-  IdentitiesOnly yes
-  UserKnownHostsFile $kfile
-  HostKeyAlias $(awk '{print $1}' "$kfile")
-  BatchMode yes
-  ConnectTimeout 30
-  ServerAliveInterval 30
-  ServerAliveCountMax 6
-  ControlMaster auto
-  # A short socket path: ssh adds a random suffix while it sets the master up, and a Unix socket's path is at most
-  # 108 bytes, which the state directory and a long part name together exceed.
-  ControlPath /tmp/leap-ssh-%C
-  ControlPersist 300
-EOF
+  vm_ssh_config "$vm" || { echo "stateless-run: no ssh to $vm" >&2; return 254; }
   echo "TIMING $name ssh_ready $(sec "$t0" "$(now_ms)")s"
 
   # 3. Wait for small base snapshot disk restore (ascii-lazyfs -> local ext4) + runtime sysctl/memory cap
   t0=$(now_ms)
   local waits=0 st
   while :; do
-    st=$(ssh -F "$ssh_cfg" "$vm" '
+    st=$(vm_ssh "$vm" '
       fs=$(stat -f -c %T /home/agent 2>/dev/null || echo none)
       lazy=$(findmnt -rn -o TARGET,SOURCE | awk "\$2 ~ /^ascii-lazyfs/ && \$1 !~ /^\\/var\\/lib\\/ascii-lazy\\/retired\\// {print \$1}" | paste -sd,)
       echo "$fs|${lazy:-none}"
@@ -228,7 +198,7 @@ EOF
     [ "$waits" -lt 300 ] || { echo "stateless-run: disk restore timeout on $vm ($st)" >&2; return 254; }
     sleep 2
   done
-  ssh -F "$ssh_cfg" "$vm" "set -euo pipefail
+  vm_ssh "$vm" "set -euo pipefail
     sudo sysctl -q kernel.perf_event_paranoid=1
     sudo systemctl set-property --runtime \"user-\$(id -u).slice\" \
       MemoryMax=\"\$(( \$(awk '\$1 == \"MemTotal:\" {print \$2}' /proc/meminfo) - 3 * 1024 * 1024 ))K\" MemorySwapMax=infinity
@@ -239,17 +209,17 @@ EOF
   phase=sync
   # 4. Sync candidate SHA onto pre-built /home/agent/land (preserving mtimes of unchanged files!)
   t0=$(now_ms)
-  if ! GIT_SSH_COMMAND="ssh -F $ssh_cfg" git -C "$REPO" push -q -f "$vm:/home/agent/land" "$sha:refs/ci/head" 2>/dev/null; then
+  if ! GIT_SSH_COMMAND="ssh -F $R/ssh/$vm" git -C "$REPO" push -q -f "$vm:/home/agent/land" "$sha:refs/ci/head" 2>/dev/null; then
     # Fallback for commits outside shallow history (e.g. old bisection commit): fresh shallow clone push
     local tmp_repo
     tmp_repo=$(mktemp -d)
     git clone --quiet --depth=1 --no-local "file://$REPO" "$tmp_repo"
     git -C "$tmp_repo" fetch --quiet --depth=1 "file://$REPO" "$sha"
     git -C "$tmp_repo" checkout --quiet --detach FETCH_HEAD
-    tar -C "$tmp_repo" -cf - . | zstd -T4 -1 -q | ssh -F "$ssh_cfg" -o ControlMaster=no -o ControlPath=none "$vm" 'rm -rf /home/agent/land.new && mkdir -p /home/agent/land.new && zstd -d -T4 | tar -xf - -C /home/agent/land.new && mv /home/agent/land/elab/target /home/agent/land.new/elab/target 2>/dev/null || true; rm -rf /home/agent/land && mv /home/agent/land.new /home/agent/land'
+    tar -C "$tmp_repo" -cf - . | zstd -T4 -1 -q | vm_ssh_stream "$vm" 'rm -rf /home/agent/land.new && mkdir -p /home/agent/land.new && zstd -d -T4 | tar -xf - -C /home/agent/land.new && mv /home/agent/land/elab/target /home/agent/land.new/elab/target 2>/dev/null || true; rm -rf /home/agent/land && mv /home/agent/land.new /home/agent/land'
     rm -rf "$tmp_repo"
   else
-    ssh -F "$ssh_cfg" "$vm" 'set -euo pipefail
+    vm_ssh "$vm" 'set -euo pipefail
       git -C /home/agent/land checkout -q --detach -f refs/ci/head
       git -C /home/agent/land clean -fdq -e elab/target -e elab/lean-meta/.lake -e bench/term-elab/export/.lake
     '
@@ -260,8 +230,8 @@ EOF
     changed=$(mktemp)
     (cd "$overlay" && { git diff --name-only --no-renames -z HEAD; git ls-files -o --exclude-standard -z; } > "$changed")
     if [ -s "$changed" ]; then
-      rsync -a --from0 --files-from="$changed" -e "ssh -F $ssh_cfg" "$overlay/" "$vm:/home/agent/land/"
-      ssh -F "$ssh_cfg" "$vm" "cd /home/agent/land && xargs -0 -r touch --no-dereference" < "$changed"
+      vm_rsync "$vm" -a --from0 --files-from="$changed" "$overlay/" "$vm:/home/agent/land/"
+      vm_ssh "$vm" "cd /home/agent/land && xargs -0 -r touch --no-dereference" < "$changed"
     fi
     rm -f "$changed"
   fi
@@ -278,7 +248,7 @@ EOF
 
   (
     local tb0=$(now_ms)
-    ssh -F "$ssh_cfg" "$vm" "set -euo pipefail
+    vm_ssh "$vm" "set -euo pipefail
       . /home/agent/.remote-env
       cd /home/agent/land/elab
       t0=\$SECONDS
@@ -296,7 +266,7 @@ EOF
   local need_mathlib_cache=0 need_parser_key=
   (
     local td0=$(now_ms)
-    local ssh_data=(ssh -F "$ssh_cfg" -o ControlMaster=no -o ControlPath=none "$vm")
+    local ssh_data=(vm_ssh_stream "$vm")
     local archives
     archives=$GEN_STATE/gen-$gen-$("$HERE/inputs.sh" --key)
     case $profile in
@@ -351,7 +321,7 @@ EOF
         [ "$ref" = mathlib ] || mapfile -t -O "${#paths[@]}" paths < <("$HERE/inputs.sh" mathlib-ref ref="$ref")
         [ "$shared_ml" != 1 ] || mapfile -t -O "${#paths[@]}" paths < <("$HERE/inputs.sh" mathlib-shared)
         # Stream workspace + references excluding bulky .lake/build trees
-        printf '%s\n' "${paths[@]}" "deps/leap/$lmkey" > "$ssh_cfg.inputs"
+        printf '%s\n' "${paths[@]}" "deps/leap/$lmkey" > "$inputs_file"
         tar -C "$src" --exclude='*/.lake/build' --exclude='.lake/build' -cf - "${paths[@]}" \
           | zstd -T4 -1 -q | "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /home/agent/code/leap-scratch'
         # Restore the small pre-downloaded native inputs inside .lake/packages/*/.lake/build (cvc5, zipperposition)
@@ -409,9 +379,9 @@ EOF
   [ "$pull_ok" = 0 ] || { phase=data; echo "stateless-run: $name build=$build_ok pull=$pull_ok" >&2; return 1; }
   # Every input of the profile is on the VM before the shard's long part (inputs.txt): a missing one fails the shard in
   # seconds, in its data step, not after its build.
-  local inputs=$ssh_cfg.inputs missing
+  local inputs=$inputs_file missing
   case $profile in mathlib|mathlib:*) ;; *) "$HERE/inputs.sh" "$profile" lmkey="$lmkey" > "$inputs" ;; esac
-  missing=$(ssh -F "$ssh_cfg" "$vm" 'cd /home/agent/code/leap-scratch && while read -r p; do [ -e "$p" ] || echo "$p"; done' < "$inputs")
+  missing=$(vm_ssh "$vm" 'cd /home/agent/code/leap-scratch && while read -r p; do [ -e "$p" ] || echo "$p"; done' < "$inputs")
   rm -f "$inputs"
   [ -z "$missing" ] || { phase=data; echo "stateless-run: $name lacks its inputs on the VM: $(echo $missing)" >&2; return 1; }
   [ "$build_ok" = 0 ] || { phase=build; echo "stateless-run: $name build=$build_ok pull=$pull_ok" >&2; return 1; }
@@ -420,17 +390,17 @@ EOF
 
   # 6. Link native library from cached .o objects (touch marker first to feed back any newly compiled .o files)
   t0=$(now_ms)
-  ssh -F "$ssh_cfg" "$vm" 'touch /tmp/native-marker'
+  vm_ssh "$vm" 'touch /tmp/native-marker'
   case $profile in
     core-tests)
-      ssh -F "$ssh_cfg" "$vm" "set -euo pipefail
+      vm_ssh "$vm" "set -euo pipefail
         . /home/agent/.remote-env
         cd /home/agent/land/elab
         ./native.sh $bin_rel
       "
       ;;
     checks)
-      ssh -F "$ssh_cfg" "$vm" "set -euo pipefail
+      vm_ssh "$vm" "set -euo pipefail
         . /home/agent/.remote-env
         cd /home/agent/land/elab
         ./native.sh $bin_rel
@@ -438,7 +408,7 @@ EOF
       "
       ;;
     projects|mathlib|mathlib:*)
-      ssh -F "$ssh_cfg" "$vm" "set -euo pipefail
+      vm_ssh "$vm" "set -euo pipefail
         . /home/agent/.remote-env
         cd /home/agent/land/elab
         LEAP_TOOLCHAIN=/home/agent/code/leap-scratch/deps/leap/$lmkey ./native.sh $bin_rel
@@ -465,7 +435,7 @@ EOF
     printf '%s' "$env_lines"
     echo 'cd /home/agent/land'
     printf 'exec'; printf ' %q' "${cmd[@]}"; echo
-  } | ssh -F "$ssh_cfg" "$vm" 'cat > /tmp/run-shard.sh && bash /tmp/run-shard.sh' || shard_status=$?
+  } | vm_ssh "$vm" 'cat > /tmp/run-shard.sh && bash /tmp/run-shard.sh' || shard_status=$?
   echo "TIMING $name shard_run $(sec "$t0" "$(now_ms)")s exit=$shard_status"
   # ssh's own 255: the connection dropped under the command.
   [ "$shard_status" != 255 ] || phase=command-connection
@@ -475,26 +445,26 @@ EOF
   [ "$shard_status" != 0 ] || phase=copy-back
   t0=$(now_ms)
   mkdir -p "$out"
-  ssh -F "$ssh_cfg" -o ControlMaster=no -o ControlPath=none "$vm" "tar -C $(printf '%q' "$out") -cf - . | zstd -T4 -1 -q" | zstd -d -T4 | tar -C "$out" -xf -
+  vm_ssh_stream "$vm" "tar -C $(printf '%q' "$out") -cf - . | zstd -T4 -1 -q" | zstd -d -T4 | tar -C "$out" -xf -
   echo "TIMING $name copy_back $(sec "$t0" "$(now_ms)")s"
 
   # Feed back any newly compiled native .o objects to host cache (non-fatal)
   local new_objs
   new_objs=$(mktemp)
-  ssh -F "$ssh_cfg" "$vm" 'cd /home/agent/.cache/leap/native/objects 2>/dev/null && find . -maxdepth 1 -name "*.o" -newer /tmp/native-marker -printf "%f\n" || true' > "$new_objs" 2>/dev/null || true
+  vm_ssh "$vm" 'cd /home/agent/.cache/leap/native/objects 2>/dev/null && find . -maxdepth 1 -name "*.o" -newer /tmp/native-marker -printf "%f\n" || true' > "$new_objs" 2>/dev/null || true
   if [ -s "$new_objs" ]; then
-    rsync -a --ignore-existing --files-from="$new_objs" -e "ssh -F $ssh_cfg" "$vm:/home/agent/.cache/leap/native/objects/" "$NATIVE_OBJECTS/" 2>/dev/null || true
+    vm_rsync "$vm" -a --ignore-existing --files-from="$new_objs" "$vm:/home/agent/.cache/leap/native/objects/" "$NATIVE_OBJECTS/" 2>/dev/null || true
   fi
   rm -f "$new_objs"
 
   # Feed back any freshly built leap-stock parser cache (mathlib:* profiles)
   case $profile in
     mathlib|mathlib:*)
-      ssh -F "$ssh_cfg" "$vm" 'ls /home/agent/.cache/leap-stock/parser-*.jsonl 2>/dev/null || true' | while read -r pf; do
+      vm_ssh "$vm" 'ls /home/agent/.cache/leap-stock/parser-*.jsonl 2>/dev/null || true' | while read -r pf; do
         [ -n "$pf" ] || continue
         local bn=$(basename "$pf")
         if [ ! -s "$STATE/leap-stock/$bn" ]; then
-          ssh -F "$ssh_cfg" -o ControlMaster=no -o ControlPath=none "$vm" "cat $(printf '%q' "$pf")" > "$STATE/leap-stock/$bn.tmp.$$" \
+          vm_ssh_stream "$vm" "cat $(printf '%q' "$pf")" > "$STATE/leap-stock/$bn.tmp.$$" \
             && mv "$STATE/leap-stock/$bn.tmp.$$" "$STATE/leap-stock/$bn" || rm -f "$STATE/leap-stock/$bn.tmp.$$"
         fi
       done || true

@@ -11,7 +11,7 @@ set -euo pipefail
 
 HERE=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 REPO=${STATELESS_REPO:-$HOME/code/leap}
-R=${REMOTE_STATE:-$HOME/code/leap-scratch/remote}
+source "$HERE/../remote/lib.sh"
 STATE=$R/stateless
 SNAP=leap-ci-base
 mkdir -p "$STATE"
@@ -61,10 +61,9 @@ LEAN_TOOLCHAINS=$(bash -c 'source "$1" && echo "$LEAN_TOOLCHAINS"' _ "$HERE/../r
 HEAD_SHA=$(git -C "$REPO" rev-parse origin/main 2>/dev/null || git -C "$REPO" rev-parse HEAD)
 
 vm=
-ssh_cfg=$(mktemp "$STATE/base-ssh.XXXXXX")
 cleanup() {
-  rm -f "$ssh_cfg" "$ssh_cfg.ctl"
   if [ -n "$vm" ]; then
+    [ ! -e "$R/ssh/$vm" ] || { ssh -F "$R/ssh/$vm" -O exit "$vm" 2> /dev/null || true; rm -f "$R/ssh/$vm"; }
     echo "stateless-base: deleting builder VM $vm" >&2
     boat delete "$vm" --yes --json >/dev/null 2>&1 || true
   fi
@@ -82,41 +81,14 @@ vm=$(boat new --type xlarge --name "leap-ci-base-build-$$" --json | jq -r 'selec
   printf '%s\txlarge\tleap-ci-base-build\n' "$vm" >> "$STATE/vms.tsv"
 ) 9>> "$STATE/vms.lock"
 
-ok=
-for _ in $(seq 15); do
-  timeout 30 boat ssh "$vm" true >/dev/null 2>&1 && { ok=1; break; }
-  sleep 2
-done
-[ -n "$ok" ] || { echo "stateless-base: ssh failed for $vm" >&2; exit 1; }
-
-info=$(boat info "$vm" --json)
-endpoint=$(jq -r '.sandbox.sshEndpoint // empty' <<< "$info")
-if [ -n "$endpoint" ]; then host=${endpoint%:*}; port=${endpoint##*:}; else host=$(jq -r .sandbox.ip <<< "$info"); port=22; fi
-hkey=$(ssh-keyscan -T 10 -t ed25519 -p "$port" "$host" 2>/dev/null | awk '{print $2, $3}' | head -1)
-kfile=$(grep -lF "$hkey" "$HOME"/.ssh/ascii_sandbox_known_hosts/* | head -1)
-cat > "$ssh_cfg" <<EOF
-Host $vm
-  HostName $host
-  Port $port
-  User user
-  IdentityFile $HOME/.ssh/ascii_box_ed25519
-  IdentitiesOnly yes
-  UserKnownHostsFile $kfile
-  HostKeyAlias $(awk '{print $1}' "$kfile")
-  BatchMode yes
-  ConnectTimeout 30
-  ServerAliveInterval 30
-  ServerAliveCountMax 6
-  ControlMaster auto
-  ControlPath $ssh_cfg.ctl
-  ControlPersist 300
-EOF
+# The VM's ssh_config (lib.sh's vm_ssh_config), which every step's vm_ssh, vm_ssh_stream and vm_rsync use.
+vm_ssh_config "$vm" || { echo "stateless-base: no ssh to $vm" >&2; exit 1; }
 
 echo "stateless-base: running vm-setup.sh on $vm"
-ssh -F "$ssh_cfg" "$vm" "LEAN_TOOLCHAIN=$LEAN_TOOLCHAIN LEAN_ELAN=$LEAN_ELAN LEAN_TOOLCHAINS='$LEAN_TOOLCHAINS' bash -s" < "$HERE/../remote/vm-setup.sh"
+vm_ssh "$vm" "LEAN_TOOLCHAIN=$LEAN_TOOLCHAIN LEAN_ELAN=$LEAN_ELAN LEAN_TOOLCHAINS='$LEAN_TOOLCHAINS' bash -s" < "$HERE/../remote/vm-setup.sh"
 
 echo "stateless-base: cloning origin/main into /home/agent/land"
-ssh -F "$ssh_cfg" "$vm" 'set -euo pipefail
+vm_ssh "$vm" 'set -euo pipefail
   . /home/agent/.remote-env
   rm -rf /home/agent/land
   git clone --quiet --depth=50 https://github.com/zksecurity/leap.git /home/agent/land
@@ -125,15 +97,15 @@ ssh -F "$ssh_cfg" "$vm" 'set -euo pipefail
 '
 
 # Push exact HEAD_SHA in case origin/main moved or differs slightly, and detach there
-GIT_SSH_COMMAND="ssh -F $ssh_cfg" git -C "$REPO" push -q -f "$vm:/home/agent/land" "$HEAD_SHA:refs/ci/base"
-ssh -F "$ssh_cfg" "$vm" "set -euo pipefail
+GIT_SSH_COMMAND="ssh -F $R/ssh/$vm" git -C "$REPO" push -q -f "$vm:/home/agent/land" "$HEAD_SHA:refs/ci/base"
+vm_ssh "$vm" "set -euo pipefail
   git -C /home/agent/land checkout -q --detach -f refs/ci/base
   git -C /home/agent/land clean -fdq
   echo '$HEAD_SHA' > /home/agent/land/.stateless-base-sha
 "
 
 echo "stateless-base: precompiling release Cargo deps, lean-meta, and leapexport"
-ssh -F "$ssh_cfg" "$vm" 'set -euo pipefail
+vm_ssh "$vm" 'set -euo pipefail
   . /home/agent/.remote-env
   cd /home/agent/land/elab
   CARGO_INCREMENTAL=0 cargo build --release -q
@@ -146,7 +118,7 @@ ssh -F "$ssh_cfg" "$vm" 'set -euo pipefail
 echo "stateless-base: seeding stock-path native objects into host cache"
 NATIVE_OBJECTS=$HOME/.cache/leap/native/objects
 mkdir -p "$NATIVE_OBJECTS"
-ssh -F "$ssh_cfg" "$vm" 'set -euo pipefail
+vm_ssh "$vm" 'set -euo pipefail
   . /home/agent/.remote-env
   mkdir -p /home/agent/.cache/leap/native/objects
   touch /tmp/native-marker
@@ -155,18 +127,18 @@ ssh -F "$ssh_cfg" "$vm" 'set -euo pipefail
   rm -rf target/release/native target/release/incremental
 '
 new_objs=$(mktemp)
-ssh -F "$ssh_cfg" "$vm" 'cd /home/agent/.cache/leap/native/objects && find . -maxdepth 1 -name "*.o" -newer /tmp/native-marker -printf "%f\n" || true' > "$new_objs"
+vm_ssh "$vm" 'cd /home/agent/.cache/leap/native/objects && find . -maxdepth 1 -name "*.o" -newer /tmp/native-marker -printf "%f\n" || true' > "$new_objs"
 if [ -s "$new_objs" ]; then
   echo "stateless-base: copying $(wc -l < "$new_objs") new stock-path native .o objects back to host"
-  rsync -a --ignore-existing --files-from="$new_objs" -e "ssh -F $ssh_cfg" "$vm:/home/agent/.cache/leap/native/objects/" "$NATIVE_OBJECTS/"
+  vm_rsync "$vm" -a --ignore-existing --files-from="$new_objs" "$vm:/home/agent/.cache/leap/native/objects/" "$NATIVE_OBJECTS/"
 fi
 rm -f "$new_objs"
 
 # The pool's native objects of the last three days into the base, outside ~/.cache; base.native marks when.
 touch "$STATE/base.native.tmp"
 (cd "$NATIVE_OBJECTS" && find . -maxdepth 1 -name '*.o' \( -atime -3 -o -mtime -3 \) -printf '%f\n' | tar -cf - -T - | zstd -T4 -1 -q) |
-  ssh -F "$ssh_cfg" -o ControlMaster=no -o ControlPath=none "$vm" 'mkdir -p /home/agent/leap-native && zstd -d -T4 | tar -xf - -C /home/agent/leap-native'
-ssh -F "$ssh_cfg" "$vm" 'set -euo pipefail
+  vm_ssh_stream "$vm" 'mkdir -p /home/agent/leap-native && zstd -d -T4 | tar -xf - -C /home/agent/leap-native'
+vm_ssh "$vm" 'set -euo pipefail
   . /home/agent/.remote-env
   rustup component remove rust-docs 2>/dev/null || true
   rm -rf /home/agent/.cache/leap /tmp/native-marker

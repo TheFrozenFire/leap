@@ -472,6 +472,14 @@ vm_ssh_for() {
   [ "$status" != 124 ] || say "$id: step timed out after $t s: ${1:0:80}"
   return "$status"
 }
+# vm_ssh_stream ID ARGS...: vm_ssh on a connection of its own, not the shared master: one connection carries about
+# 40 MB/s, so a bulk stream (an archive piped in or out) takes its own.
+vm_ssh_stream() {
+  local id=$1
+  shift
+  ssh -F "$R/ssh/$id" -o ControlMaster=no -o ControlPath=none "$id" "$@"
+}
+
 # vm_rsync ID ARGS...: rsync over the VM's ssh connection; owners and groups are the VM user's.
 vm_rsync() {
   local err status=0
