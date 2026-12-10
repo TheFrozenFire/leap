@@ -64,7 +64,8 @@ theorem query_store_setup {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : 
 /-! ### `open`, `check_levels`, `answer`, and the query retry loop (`query_loop0_loop0`) -/
 
 /-- `parse.query.open` opens `n` λ/let binders from `es` into `ck`, preserving `EnginePhysOK` and
-`TermsPrefix` on both `Ok` and `Err`, with all returned locals and bodies in range of `ck'.en.t`. -/
+`TermsPrefix` on both `Ok` and `Err`, with all returned locals and bodies in range of `ck'.en.t`. On an empty `es`
+nothing is opened, whatever `n`. -/
 theorem query_open_phys_frame {rows : U32 → Option env.Decl} {ck ck' : check.Checker}
     {es : Slice U32} {n : Usize}
     {r : core.result.Result ((alloc.vec.Vec U32) × (alloc.vec.Vec U32))
@@ -74,16 +75,17 @@ theorem query_open_phys_frame {rows : U32 → Option env.Decl} {ck ck' : check.C
     (hcall : parse.query.open ck es n = .ok (r, ck')) :
     EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧
     (∀ locals bodies, r = .Ok (locals, bodies) →
-      locals.val.length = n.val ∧ bodies.val.length = es.val.length ∧
+      locals.val.length = (if es.val.isEmpty then 0 else n.val) ∧ bodies.val.length = es.val.length ∧
       (∀ v ∈ locals.val, v.val < termLen ck'.en.t.scope) ∧
       (∀ b ∈ bodies.val, b.val < termLen ck'.en.t.scope)) := by
   sorry
 
 /-- `parse.query.check_levels` succeeds only when every universe parameter occurring in the denoted
-term `tm` of `root` belongs to the query's parameter list `ps`. -/
+term `tm` of `root` belongs to the query's parameter list `ps`. Route: `Check.check_levels_sound`, whose
+`StoreOK`/`LevelArenaWF` premises come from `htp`. -/
 theorem query_check_levels_sound {s : parse.Input} {ck : check.Checker} {root : U32}
     {ps : List Model.Name} {tm : Model.Term}
-    (hckT : ck.en.t = s.t) (hckE : ck.en.env = s.env)
+    (hckT : ck.en.t = s.t) (hckE : ck.en.env = s.env) (htp : TermsPhysOK s.t)
     (hps : List.Forall₂ (DenotesName s) ck.en.params.val ps)
     (hroot : DenotesTerm s root tm)
     (hcall : parse.query.check_levels ck root = .ok (.Ok ())) :
@@ -108,14 +110,15 @@ theorem query_answer_phys_frame {rows : U32 → Option env.Decl} {ck ck' : check
 establishes `Model.Answers k.entries (.whnf ps eTm n) (.term ansTm)`. Proof route: `Check.whnf_under_sound`
 (`Check/QueryRead`) in the world `HostBridge.query_worldAgreesC_of_pred` gives. -/
 theorem query_answer_whnf_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {params : alloc.vec.Vec U32} {t : term.Terms} {st : nbe.Store} {kn : nbe.Known}
     {ck ck' : check.Checker} {e ansE : U32} {n : Usize}
     {ps : List Model.Name} {eTm ansTm : Model.Term}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k) (hquiesc : s.jobs.val = [])
-    (hckEnv : ck.en.env = s.env ∧ ck.en.context = synthetic.Context.LIVE ∧ ck.en.t = s.t)
-    (hhold : HolderOK ck.en.t ck.en.env ck.en.s.verdict_known ck.en.s.native)
-    (hp : EnginePhysOK g.rows ck.en) (hnd : ps.Nodup) (hdenE : DenotesTerm s e eTm)
-    (hcall : parse.query.answer ck (.Whnf e) n = .ok (.Ok (.Term ansE), ck'))
-    (hwanted : nbe.Engine.impl.wanted ck'.en = .ok none)
+    (hps : List.Forall₂ (DenotesName s) params.val ps) (hnd : ps.Nodup)
+    (hkn : nbe.Known.new s.env synthetic.Context.LIVE = .ok kn)
+    (hstate : QueryState g.rows s.env kn t st)
+    (hext : TermArenasExtend s.t.scope t.scope ∧ ArenaExtends s.t.u.levels t.u.levels) (hdenE : DenotesTerm s e eTm)
+    (hpass : QueryPass s.env params (.Whnf e) n t st ck (.Ok (.Term ansE)) ck' none)
     (hdenAns : DenotesTerm { s with t := ck'.en.t } ansE ansTm) :
     Model.Answers k.entries (.whnf ps eTm n.val) (.term ansTm) := by
   sorry
@@ -124,14 +127,15 @@ theorem query_answer_whnf_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {
 establishes `Model.Answers k.entries (.infer ps eTm n) (.term ansTm)`. Proof route: `Check.infer_under_sound`
 (`Check/QueryRead`) in the world `HostBridge.query_worldAgreesC_of_pred` gives. -/
 theorem query_answer_infer_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {params : alloc.vec.Vec U32} {t : term.Terms} {st : nbe.Store} {kn : nbe.Known}
     {ck ck' : check.Checker} {e ansE : U32} {n : Usize}
     {ps : List Model.Name} {eTm ansTm : Model.Term}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k) (hquiesc : s.jobs.val = [])
-    (hckEnv : ck.en.env = s.env ∧ ck.en.context = synthetic.Context.LIVE ∧ ck.en.t = s.t)
-    (hhold : HolderOK ck.en.t ck.en.env ck.en.s.verdict_known ck.en.s.native)
-    (hp : EnginePhysOK g.rows ck.en) (hnd : ps.Nodup) (hdenE : DenotesTerm s e eTm)
-    (hcall : parse.query.answer ck (.Infer e) n = .ok (.Ok (.Term ansE), ck'))
-    (hwanted : nbe.Engine.impl.wanted ck'.en = .ok none)
+    (hps : List.Forall₂ (DenotesName s) params.val ps) (hnd : ps.Nodup)
+    (hkn : nbe.Known.new s.env synthetic.Context.LIVE = .ok kn)
+    (hstate : QueryState g.rows s.env kn t st)
+    (hext : TermArenasExtend s.t.scope t.scope ∧ ArenaExtends s.t.u.levels t.u.levels) (hdenE : DenotesTerm s e eTm)
+    (hpass : QueryPass s.env params (.Infer e) n t st ck (.Ok (.Term ansE)) ck' none)
     (hdenAns : DenotesTerm { s with t := ck'.en.t } ansE ansTm) :
     Model.Answers k.entries (.infer ps eTm n.val) (.term ansTm) := by
   sorry
@@ -140,31 +144,36 @@ theorem query_answer_infer_sound {s : parse.Input} {k : Model.K} {g : RepGhost} 
 establishes `Model.Answers k.entries (.defEq ps aTm bTm n) (.flag b)`. Proof route: `Check.is_def_eq_under_sound`
 (`Check/Query`) in the world `HostBridge.query_worldAgreesC_of_pred` gives. -/
 theorem query_answer_defeq_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {params : alloc.vec.Vec U32} {t : term.Terms} {st : nbe.Store} {kn : nbe.Known}
     {ck ck' : check.Checker} {a b : U32} {n : Usize} {res : Bool}
     {ps : List Model.Name} {aTm bTm : Model.Term}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k) (hquiesc : s.jobs.val = [])
-    (hckEnv : ck.en.env = s.env ∧ ck.en.context = synthetic.Context.LIVE ∧ ck.en.t = s.t)
-    (hhold : HolderOK ck.en.t ck.en.env ck.en.s.verdict_known ck.en.s.native)
-    (hp : EnginePhysOK g.rows ck.en) (hnd : ps.Nodup)
+    (hps : List.Forall₂ (DenotesName s) params.val ps) (hnd : ps.Nodup)
+    (hkn : nbe.Known.new s.env synthetic.Context.LIVE = .ok kn)
+    (hstate : QueryState g.rows s.env kn t st)
+    (hext : TermArenasExtend s.t.scope t.scope ∧ ArenaExtends s.t.u.levels t.u.levels)
     (hdenA : DenotesTerm s a aTm) (hdenB : DenotesTerm s b bTm)
-    (hcall : parse.query.answer ck (.DefEq a b) n = .ok (.Ok (.DefEq res), ck'))
-    (hwanted : nbe.Engine.impl.wanted ck'.en = .ok none) :
+    (hpass : QueryPass s.env params (.DefEq a b) n t st ck (.Ok (.DefEq res)) ck' none) :
     Model.Answers k.entries (.defEq ps aTm bTm n.val) (.flag res) := by
   sorry
 
 /-- Soundness of `parse.query.answer` on `.Ok ans` when `wanted = none`: 3-arm dispatch to
 `query_answer_{whnf,infer,defeq}_sound`. -/
 theorem query_answer_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {params : alloc.vec.Vec U32} {t : term.Terms} {st : nbe.Store} {kn : nbe.Known}
     {ck ck' : check.Checker} {q : parse.query.Query} {n : Usize}
     {mq : Model.Query} {ans : parse.query.Answer} {mans : Model.QueryAnswer}
-    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hquiesc : s.jobs.val = [])
-    (hckEnv : ck.en.env = s.env ∧ ck.en.context = synthetic.Context.LIVE ∧ ck.en.t = s.t)
-    (hhold : HolderOK ck.en.t ck.en.env ck.en.s.verdict_known ck.en.s.native)
-    (hp : EnginePhysOK g.rows ck.en)
-    (hnd : mq.params.Nodup)
-    (hcall : parse.query.answer ck q n = .ok (.Ok ans, ck'))
-    (hwanted : nbe.Engine.impl.wanted ck'.en = .ok none)
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k) (hquiesc : s.jobs.val = [])
+    (hps : List.Forall₂ (DenotesName s) params.val mq.params) (hnd : mq.params.Nodup)
+    (hkn : nbe.Known.new s.env synthetic.Context.LIVE = .ok kn)
+    (hstate : QueryState g.rows s.env kn t st)
+    (hext : TermArenasExtend s.t.scope t.scope ∧ ArenaExtends s.t.u.levels t.u.levels)
+    (hq : match q, mq with
+      | .Whnf e, .whnf _ tm m => DenotesTerm s e tm ∧ m = n.val
+      | .Infer e, .infer _ tm m => DenotesTerm s e tm ∧ m = n.val
+      | .DefEq a b, .defEq _ ta tb m => DenotesTerm s a ta ∧ DenotesTerm s b tb ∧ m = n.val
+      | _, _ => False)
+    (hpass : QueryPass s.env params q n t st ck (.Ok ans) ck' none)
     (hdenAns : match ans, mans with
       | .Term e, .term tm => DenotesTerm { s with t := ck'.en.t } e tm
       | .DefEq b, .flag b' => b = b'
@@ -186,6 +195,9 @@ theorem query_loop_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : 
     (hps : List.Forall₂ (DenotesName s) params.val ps) (hnd : ps.Nodup)
     (hst : StorePhysOK st s.t.scope s.env.names)
     (hhold : HolderOK s.t s.env st.verdict_known st.native)
+    {kn : nbe.Known} (hkn : nbe.Known.new s.env synthetic.Context.LIVE = .ok kn)
+    (hkr : KnownResolutions s.env synthetic.Context.LIVE kn)
+    (hstate : QueryState g.rows s.env kn s.t st)
     (hq : match q with
       | .Whnf e | .Infer e => e.val < termLen s.t.scope
       | .DefEq a b => a.val < termLen s.t.scope ∧ b.val < termLen s.t.scope)

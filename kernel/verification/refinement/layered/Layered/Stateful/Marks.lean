@@ -1900,7 +1900,18 @@ theorem rollback_env_live {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
     (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
     PartialShape s'.env ∧ EnvOK s'.t s'.env synthetic.Context.LIVE m.rowsC := by
-  sorry
+  have henv := (rollback_fields hcall).2.1
+  have hmk := hm.mark 0 m rfl
+  obtain ⟨hA, hcc, hwN, -⟩ := rollback_env_agrees hp hm henv
+  obtain ⟨htP, -, hEq, hLV⟩ := rollback_terms_frame hp hm hcall
+  have hcells : termCell s'.t.scope = termCell m.inpC.t.scope :=
+    hEq.cells_eq htP.store.terms.store hmk.phys.core.terms.store.terms.store
+  have hlenL : arenaLen s'.t.u.levels = arenaLen m.inpC.t.u.levels := by
+    rw [← arenaVals_length htP.levels.mem,
+      ← arenaVals_length hmk.phys.core.terms.levels.mem, hLV]
+  refine ⟨fun n d hd hp' => ?_, EnvOK.agree hmk.live hcells hlenL hA (Or.inl hcc) hwN⟩
+  rw [lookupDeclInMap_agree hA] at hd
+  exact hmk.phys.partialShape n d hd hp'
 
 /-- After `rollback`, the cached context is the one the forced refresh built. Route: `rollback_fields` gives the
 refresh and the final record; `refresh_context_forced_cached` gives `CachedContextOK post`, and the final record changes
@@ -1916,7 +1927,14 @@ theorem rollback_cached {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
 theorem rollback_packageHolder {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
     (hcall : parse.transaction.Input.rollback s cp = .ok (.Ok (), s')) :
     HolderOK s'.t s'.env s'.package_verdicts.1 s'.package_verdicts.2 := by
-  sorry
+  have hfc := rollback_fields hcall
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, ⟨hm, hhm, hpq⟩, -, -⟩ := hfc
+  unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at hhm
+  obtain ⟨_, -, hhm⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hhm
+  cases Result.ok_injective hhm
+  refine fun ctx _ m hmem => ?_
+  rw [hpq] at hmem
+  simp [KernelModel.FiniteMap.empty] at hmem
 
 /-- After `rollback` to the innermost mark `m`, the base verdicts hold over the restored terms and environment. Route:
 `MarkOK` (`hm.mark 0 m rfl`) gives `baseHolder` for `m.inpC`; `hm.constant` and `rollback_fields` give
@@ -1929,7 +1947,20 @@ theorem rollback_baseHolder {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
     (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
     HolderOK s'.t s'.env s'.base_verdicts.1 s'.base_verdicts.2 := by
-  sorry
+  have hf := rollback_fields hcall
+  obtain ⟨htP, -, hEq, hLV⟩ := rollback_terms_frame hp hm hcall
+  obtain ⟨hA, -, hwN', hwK'⟩ := rollback_env_agrees hp hm hf.2.1
+  have hmk := hm.mark 0 m rfl
+  have hwS := hmk.phys.core.terms.store.terms.store
+  have hwT := htP.store.terms.store
+  have hfc := hf
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hbv, -, -, -, -, -, -, -, -, -⟩ := hfc
+  have hbase : s'.base_verdicts = m.inpC.base_verdicts :=
+    hbv.trans (hm.constant m (List.mem_cons_self ..)).1.symm
+  rw [hbase]
+  exact HolderOK.agree hmk.baseHolder (hEq.symm.extends hwS hwT)
+    (arenaExtends_of_vals hmk.phys.core.terms.levels.mem htP.levels.mem hLV.symm) hA
+    hmk.phys.core.keys.tables.1 hwN' hmk.phys.core.keys.tables.2.1 hwK'
 
 /-- After `rollback` to the innermost mark `m`, the ingest tables, dependency closure and clique are those of an entry
 point. Route: `clique = none` and `recording_deps = false` from `rollback_fields`. `IngestTablesOK`: `indexIdle_rollback`
@@ -1964,7 +1995,13 @@ theorem rollback_literals {s s' : parse.Input} {k : Model.K} {m : SavedMark}
 theorem rollback_constant {s s' : parse.Input} {cp : parse.transaction.Checkpoint} (hc : RepCachesFailed s)
     (hcall : parse.transaction.Input.rollback s cp = .ok (.Ok (), s')) :
     s'.recording_deps = false ∧ s'.env.written = none := by
-  sorry
+  have hf := rollback_fields hcall
+  have henv := hf.2.1
+  have hfc := hf
+  obtain ⟨-, -, -, -, -, -, -, -, hrec, -, -, -, -, -, -, -, -, -, -, -, -⟩ := hfc
+  have hEc := env_rollback_backing henv
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hW⟩ := hEc
+  exact ⟨hrec, hW.trans hc.constant.2⟩
 
 /-- `rollback` to the innermost mark `m` gives `m.inpC`'s physical half over `m`'s rows, and the
 restored input reads `m.inpC`'s cells both ways.
@@ -1979,7 +2016,36 @@ theorem rep_phys_rollback {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
     (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
     RepPhys s' m.rowsC ∧ ArenasExtend m.inpC s' ∧ ArenasExtend s' m.inpC := by
-  sorry
+  have henv := (rollback_fields hcall).2.1
+  obtain ⟨hrows, hkeys, henvNames, hvalsN, hvalsK⟩ := rollback_env_restores_rows hp hm henv
+  obtain ⟨htP, htN, hEq, hLV⟩ := rollback_terms_frame hp hm hcall
+  obtain ⟨hunp, hunl, hfb, hci⟩ :=
+    rollback_backing hp.unpacked hp.unleased hp.freshBase hp.compactNone hcall
+  have hdeps := rollback_depsTail hp.depsTail hcall
+  obtain ⟨hps, hlive⟩ := rollback_env_live hp hm hcall
+  have hmk := hm.mark 0 m rfl
+  have hwS := hp.terms.store.terms.store
+  have hwT := htP.store.terms.store
+  have hwN := hmk.phys.core.keys.tables.1
+  have hwN' := hkeys.tables.1
+  have hpreN : NamesPrefix m.inpC.env s'.env :=
+    ⟨hvalsN.symm ▸ List.prefix_refl _, hvalsK.symm ▸ List.prefix_refl _⟩
+  have hpreN' : NamesPrefix s'.env m.inpC.env :=
+    ⟨hvalsN ▸ List.prefix_refl _, hvalsK ▸ List.prefix_refl _⟩
+  have hpreT : TermsPrefix m.inpC.t s'.t :=
+    TermsPrefix.of_arenasEq (Layered.Check.TermsPrefix.refl _) hEq hLV
+  have hpreT' : TermsPrefix s'.t m.inpC.t :=
+    TermsPrefix.of_arenasEq (Layered.Check.TermsPrefix.refl _) hEq.symm hLV.symm
+  have hnames' : TermNamesIn s'.t s'.env.names :=
+    termNamesIn_mono_names hwN hwN' htN hpreN
+  have hhandles : EnvHandlesIn s'.t m.rowsC :=
+    envHandlesIn_mono_terms hmk.phys.core.terms.store.terms.store hwT
+      hmk.phys.core.terms.levels.mem htP.levels.mem hmk.phys.core.envHandles hpreT
+  have hpF : RepPhysFailed s' m.rowsC :=
+    ⟨hrows, hkeys, htP, hnames', henvNames, hhandles, hmk.phys.core.quotValid,
+      hunp, hfb, hci, hunl, hdeps⟩
+  exact ⟨⟨hpF, hps, hlive⟩, arenasExtend_of_prefix_wf hmk.phys.core hpF hpreT hpreN,
+    arenasExtend_of_prefix_wf hpF hmk.phys.core hpreT' hpreN'⟩
 
 /-- `rollback` to the innermost mark `m` restores the caches from `m`'s: the rewound terms read
 `m.inpC`'s cells, the environment agrees with `m.inpC`'s, the dependency marks are `m.inpC`'s, the
