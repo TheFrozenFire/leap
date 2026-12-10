@@ -397,9 +397,9 @@ private theorem recordNewNameTables {ev ev' : env.Environment} {n n' : U32}
       · cases Result.ok_injective h
         exact ⟨rfl, rfl, rfl⟩
 
-private theorem ordinaryStrNameTables {ev ev' : env.Environment} {pre n : U32} {part : alloc.sync.Arc Str}
-    {buf buf' : String} {track : Bool}
-    (h : env.Environment.intern_name_in ev (.Str pre part) buf track = Result.ok (n, ev', buf')) :
+private theorem ordinaryNameTables {ev ev' : env.Environment} {key : env.NameKey} {n : U32}
+    {buf buf' : String} {track : Bool} (nonroot : key ≠ .Root)
+    (h : env.Environment.intern_name_in ev key buf track = Result.ok (n, ev', buf')) :
     (ev'.name_intern.flat = ev.name_intern.flat ∧ ev'.name_map.flat = ev.name_map.flat) ∧
       ev'.compact_name_intern = ev.compact_name_intern := by
   unfold env.Environment.intern_name_in at h
@@ -414,17 +414,20 @@ private theorem ordinaryStrNameTables {ev ev' : env.Environment} {pre n : U32} {
   | Vacant _ =>
     obtain ⟨⟨⟨partKey, entry⟩, withKey⟩, hkey, h⟩ := bind_eq_ok h
     cases map_entry_with_key (hC := nameKey_clone) (he := hentry) (hwk := hkey)
-    obtain ⟨s, hs, h⟩ := bind_eq_ok h
-    obtain ⟨⟨_, _⟩, -, hs⟩ := bind_eq_ok hs
-    cases Result.ok_injective hs
-    simp only [lift, bind_ok] at h
-    obtain ⟨_, -, h⟩ := bind_eq_ok h
-    obtain ⟨_, hinsert, h⟩ := bind_eq_ok h
-    obtain ⟨⟨_, _⟩, hrecord, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h
-    obtain ⟨hIntern, hMap, hCompact⟩ := recordNewNameTables hrecord
-    exact ⟨⟨(congrArg storage.Map.flat hIntern).trans
-      (map_entry_vacant_flat hentry hkey hinsert), hMap⟩, hCompact⟩
+    cases key
+    case Root => exact (nonroot rfl).elim
+    all_goals
+      obtain ⟨s, hs, h⟩ := bind_eq_ok h
+      obtain ⟨⟨_, _⟩, -, hs⟩ := bind_eq_ok hs
+      cases Result.ok_injective hs
+      simp only [lift, bind_ok] at h
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      obtain ⟨_, hinsert, h⟩ := bind_eq_ok h
+      obtain ⟨⟨_, _⟩, hrecord, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      obtain ⟨hIntern, hMap, hCompact⟩ := recordNewNameTables hrecord
+      exact ⟨⟨(congrArg storage.Map.flat hIntern).trans
+        (map_entry_vacant_flat hentry hkey hinsert), hMap⟩, hCompact⟩
 
 private theorem compactStrNameLoopTables (part : Str)
     (back : Option env.CompactNameIntern → Option env.CompactNameIntern) :
@@ -457,7 +460,7 @@ private theorem strNameFlat {ev ev' : env.Environment} {pre n : U32} {part : Str
   | none =>
     simp only [hc, bind_ok] at run
     obtain ⟨_, -, run⟩ := bind_eq_ok run
-    exact (ordinaryStrNameTables run).1
+    exact (ordinaryNameTables (by intro h; cases h) run).1
   | some compact =>
     simp only [hc, lift, bind_ok] at run
     obtain ⟨_, -, run⟩ := bind_eq_ok run
@@ -481,7 +484,7 @@ theorem str_name_compact {ev ev' : env.Environment} {pre n : U32} {part : Str} (
   unfold env.Environment.str_name_in core.option.Option.as_mut at run
   simp only [hc, bind_ok] at run
   obtain ⟨_, -, run⟩ := bind_eq_ok run
-  exact (ordinaryStrNameTables run).2
+  exact (ordinaryNameTables (by intro h; cases h) run).2
 
 private theorem reservedRecursorNamesLoopFlat :
     ∀ (iter : core.slice.iter.Iter U32) (inp : parse.Input) (recnames : alloc.vec.Vec U32)
@@ -512,7 +515,13 @@ theorem reserved_recursor_names_loop_fixed :
 theorem num_name_compact {ev ev' : env.Environment} {pre n : U32} {num : num_bigint.biguint.BigUint}
     (hc : ev.compact_name_intern = none)
     (h : env.Environment.num_name ev pre num = Result.ok (n, ev')) : ev'.compact_name_intern = none := by
-  sorry
+  unfold env.Environment.num_name at h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨_, _, _⟩, run, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  unfold env.Environment.num_name_in core.option.Option.as_mut at run
+  simp only [hc, bind_ok] at run
+  exact (ordinaryNameTables (by intro h; cases h) run).2
 
 /-- A name interned under a recursor key has a display text that is not reserved. -/
 theorem rec_name_unreserved {ev : env.Environment} {pre n : U32} (hnt : NameTablesOK ev)
@@ -532,6 +541,10 @@ theorem rec_name_unreserved {ev : env.Environment} {pre n : U32} (hnt : NameTabl
   obtain ⟨K, hK, hKe⟩ := hr
   exact recDisplay_safe hd (List.mem_append_right _ hK) hKe.symm
 
+#print axioms str_name_flat
+#print axioms str_name_compact
+#print axioms num_name_compact
+#print axioms reserved_recursor_names_loop_fixed
 #print axioms rec_name_unreserved
 
 end Layered.Check
