@@ -34,7 +34,7 @@ theorem PackageCapture.checker_native {entry : parse.Input} {checks : nbe.Store}
 
 /-- At an input with a clean cache, the live environment invariant holds at the captured context, over any terms. -/
 theorem PackageCapture.envCtx {entry : parse.Input} {checks : nbe.Store} (p : PackageCapture entry checks)
-    (cache : CachedContextOK entry) (unpacked : entry.env.name_map.flat = none) (route : SpellingRouteTotal entry) :
+    (cache : CachedContextOK entry) (names : NameMapTotal entry.env) (route : SpellingRouteTotal entry) :
     ∀ (t' : term.Terms) (rows' : U32 → Option env.Decl),
       EnvOK t' entry.env synthetic.Context.LIVE rows' → EnvOK t' entry.env p.ctx rows' := by
   sorry

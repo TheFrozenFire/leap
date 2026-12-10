@@ -86,7 +86,7 @@ theorem generate_phase2 {ctxW : synthetic.Context} {rows1 : U32 → Option env.D
       EnvOK ck3.en.t inp2.env ctx (ctors.val.foldl
         (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow np c)))
           rows1) ∧
-      EnvOK ck3.en.t inp2.env synthetic.Context.LIVE (ctors.val.foldl
+      EnvOK ck3.en.t inp2.env ctxW (ctors.val.foldl
         (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow np c)))
           rows1) ∧ ck3.en.s.generation = s.generation ∧ ck3.en.s.native = ck2.en.s.native ∧
       ck3.en.s.verdict_known = ck2.en.s.verdict_known := by
@@ -496,7 +496,7 @@ theorem generate_inner_ok {ctx : synthetic.Context} (hauth : AuthorizedMono) (hc
       TermArenasExtend ck8.en.t.scope out.t.scope ∧ ArenaExtends ck8.en.t.u.levels out.t.u.levels ∧
       ArenaExtends ck7.en.t.u.levels ck8.en.t.u.levels ∧
       ArenaExtends inp.env.names out.env.names ∧ NameTablesOK out.env ∧
-      nbe.Known.new out.env synthetic.Context.LIVE = nbe.Known.new inp.env synthetic.Context.LIVE ∧
+      nbe.Known.new out.env ctx = nbe.Known.new inp.env ctx ∧
       (∀ W', NativeOK W' ⟨checksOut, out.env⟩ → StoreInv W' Ghost.init checksOut out.env) ∧
       (∀ d ∈ decls.val, RowOK out.t out.env d) ∧
       (∀ (n : U32) (d0 : env.Decl), rows n = some d0 → (decls.val.foldl
@@ -506,7 +506,7 @@ theorem generate_inner_ok {ctx : synthetic.Context} (hauth : AuthorizedMono) (hc
             Function.update r c.d.name (some (ctorRow i0.params c)))
           (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
             rows))) n = some d0) ∧
-      EnvOK out.t out.env synthetic.Context.LIVE (decls.val.foldl
+      EnvOK out.t out.env ctx (decls.val.foldl
         (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
         (ctors.val.foldl
           (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) =>

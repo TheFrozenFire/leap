@@ -547,8 +547,8 @@ theorem add_typed_block_ok {ctx : synthetic.Context} (hF : NativeAuthorizedFrame
       input1 = { input with t := input1.t } ∧
       TermArenasExtend input.t.scope input1.t.scope ∧ ArenaExtends input.t.u.levels input1.t.u.levels ∧
       StoreOK input1.t.u.levels input1.t.scope ∧ LevelArenaWF input1.t.u.levels ∧ InstOK input1.t ∧
-      EnvOK input1.t input1.env synthetic.Context.LIVE rows ∧
-      nbe.Known.new input1.env synthetic.Context.LIVE = Result.ok kn ∧
+      EnvOK input1.t input1.env ctx rows ∧
+      nbe.Known.new input1.env ctx = Result.ok kn ∧
       NameTablesOK input1.env := by
   sorry
 
