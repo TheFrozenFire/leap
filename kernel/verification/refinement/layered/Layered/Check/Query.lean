@@ -475,6 +475,12 @@ theorem rtd_let_of_cell {nodes : Nat → Option expr_ast.Node} {e t v b : U32} {
       RawTermDenotes nodes b rb := by
   cases h <;> simp_all
 
+private theorem forall2_snoc {α β : Type} {R : α → β → Prop} {l1 : List α} {l2 : List β} {a : α} {b : β}
+    (h : List.Forall₂ R l1 l2) (hab : R a b) : List.Forall₂ R (l1 ++ [a]) (l2 ++ [b]) := by
+  induction h with
+  | nil => exact .cons hab .nil
+  | cons h _ ih => exact .cons h ih
+
 open Layered.Nbe Layered.Nbe.Physical in
 /-- `open`'s binder steps keep the checker invariants, leave the gadgets alone and give the body and the
 opened locals raw readings in the final term store. -/
@@ -489,7 +495,54 @@ theorem openSteps_post (hF : NativeAuthorizedFrame) {rows : U32 → Option env.D
         (ls'.val ≠ [] → c'.en.locals.val ≠ []) ∧
         ∃ tb fs', RawTermDenotes (termCell c'.en.t.scope) body tb ∧
           List.Forall₂ (RawTermDenotes (termCell c'.en.t.scope)) ls'.val fs' := by
-  sorry
+  induction hs with
+  | done =>
+    intro te fs hinv ho hte hls hloc
+    exact ⟨QuotePost.refl hinv ho, rfl, hloc, te, fs, hte, hls⟩
+  | @lamFirst c ls e ty b ty1 t1 x c1 ls1 k c' ls' body hq hcell hsub hloc' hpush _ ih =>
+    intro te fs hinv ho hte hls hlne
+    have hdv : (alloc.vec.Vec.deref ls).val = ls.val := by simp [alloc.vec.Vec.deref, Slice.from_val]
+    have hlne' : (alloc.vec.Vec.deref ls).val ≠ [] → c.en.locals.val ≠ [] := by rw [hdv]; exact hlne
+    have hls' : List.Forall₂ (RawTermDenotes (termCell c.en.t.scope)) (alloc.vec.Vec.deref ls).val fs := by
+      rw [hdv]; exact hls
+    obtain ⟨rt, rb, rfl, hty, hb⟩ := rtd_lam_of_cell hcell hte
+    obtain ⟨hq1, -⟩ := subst_many_post hF (values := alloc.vec.Vec.deref ls) hinv ho hlne' hty hls' hsub
+    obtain ⟨xv, -, hlv, hxc, hgad, hq2⟩ :=
+      checker_local_post (ck := { c with en := { c.en with t := t1 } }) hq1.inv hq1.outer hloc'
+    have hx12 := hq1.xN.trans hq2.xN
+    have hls1 := Leap.Refinement.Models.vec_push_val hpush
+    obtain ⟨hpost, hg, hl', tb, fs', hb', hfs'⟩ := ih (te := rb) (fs := fs ++ [.free xv]) hq2.inv hq2.outer
+      (hb.mono hx12.cells)
+      (by rw [hls1]; exact forall2_snoc (hls.imp fun _ _ h => h.mono hx12.cells) (.free hxc))
+      (fun _ => by rw [hlv]; simp)
+    exact ⟨hq1.trans (hq2.trans hpost), by rw [hg, hgad], hl', tb, fs', hb', hfs'⟩
+  | @letFirst c ls e ty v b ty1 t1 v1 t2 x c1 ls1 k c' ls' body hq hcell hsub hsub2 hloc' hpush _ ih =>
+    intro te fs hinv ho hte hls hlne
+    have hdv : (alloc.vec.Vec.deref ls).val = ls.val := by simp [alloc.vec.Vec.deref, Slice.from_val]
+    have hlne' : (alloc.vec.Vec.deref ls).val ≠ [] → c.en.locals.val ≠ [] := by rw [hdv]; exact hlne
+    have hls' : List.Forall₂ (RawTermDenotes (termCell c.en.t.scope)) (alloc.vec.Vec.deref ls).val fs := by
+      rw [hdv]; exact hls
+    obtain ⟨rt, rv, rb, rfl, hty, hv, hb⟩ := rtd_let_of_cell hcell hte
+    obtain ⟨hq1, -⟩ := subst_many_post hF (values := alloc.vec.Vec.deref ls) hinv ho hlne' hty hls' hsub
+    obtain ⟨hq1b, -⟩ := subst_many_post hF (en := { c.en with t := t1 }) (values := alloc.vec.Vec.deref ls)
+      hq1.inv hq1.outer hlne' (hv.mono hq1.xN.cells) (hls'.imp fun _ _ h => h.mono hq1.xN.cells) hsub2
+    obtain ⟨xv, -, hlv, hxc, hgad, hq2⟩ :=
+      checker_local_post (ck := { c with en := { c.en with t := t2 } }) hq1b.inv hq1b.outer hloc'
+    have hx12 := (hq1.xN.trans hq1b.xN).trans hq2.xN
+    have hls1 := Leap.Refinement.Models.vec_push_val hpush
+    obtain ⟨hpost, hg, hl', tb, fs', hb', hfs'⟩ := ih (te := rb) (fs := fs ++ [.free xv]) hq2.inv hq2.outer
+      (hb.mono hx12.cells)
+      (by rw [hls1]; exact forall2_snoc (hls.imp fun _ _ h => h.mono hx12.cells) (.free hxc))
+      (fun _ => by rw [hlv]; simp)
+    exact ⟨hq1.trans (hq1b.trans (hq2.trans hpost)), by rw [hg, hgad], hl', tb, fs', hb', hfs'⟩
+  | lamLater hq hcell _ ih =>
+    intro te fs hinv ho hte hls hlne
+    obtain ⟨rt, rb, rfl, -, hb⟩ := rtd_lam_of_cell hcell hte
+    exact ih hinv ho hb hls hlne
+  | letLater hq hcell _ ih =>
+    intro te fs hinv ho hte hls hlne
+    obtain ⟨rt, rv, rb, rfl, -, -, hb⟩ := rtd_let_of_cell hcell hte
+    exact ih hinv ho hb hls hlne
 
 #print axioms openSteps_post
 
