@@ -471,57 +471,6 @@ private theorem equal_try_view {s : scope_backend.Storage} {e : U32} {nv : scope
     simp only [lift, bind_ok] at read ⊢
     simpa only [read, bind_ok, core.option.Option.expect, ofOption] using hv
 
-private theorem equal_const_view {s : scope_backend.Storage} {e nm : U32} {empty : Bool}
-    (h : scope_backend.Storage.view_node s e = .ok (.Const nm empty)) :
-    ∃ p, arenaCell s.packed e.val = some p ∧ p.kind = .Const ∧ p.a = nm ∧
-      (empty = true → p.b = 0#u32) := by
-  unfold scope_backend.Storage.view_node scope_backend.Storage.view_packed
-    scope_backend.PackedNode.decode_view at h
-  simp only [lift, bind_ok] at h
-  obtain ⟨p, read, h⟩ := bind_eq_ok h
-  cases kind : p.kind <;> simp only [kind] at h
-  case Const =>
-    obtain ⟨rfl, he⟩ := scope_backend.NodeView.Const.inj (Result.ok_injective h)
-    exact ⟨p, by simpa only [cast_usize_val] using arenaCell_of_index (a := s.packed) read,
-      kind, rfl, fun yes => of_decide_eq_true (he.trans yes)⟩
-  all_goals
-    unwind h
-    cases Result.ok_injective h
-
-private theorem equal_const_empty {s : scope_backend.Storage} {e nm : U32}
-    (h : scope_backend.Storage.view_node s e = .ok (.Const nm true)) :
-    termCell s e.val = some (.Const nm none) := by
-  obtain ⟨p, read, kind, hn, empty⟩ := equal_const_view h
-  simp only [termCell_eq, read, Option.bind_some, packedTerm, kind, hn, constLevels, empty rfl,
-    ↓reduceIte, universeArgsOfList]
-  rfl
-
-private theorem equal_const_args {s : scope_backend.Storage} {e nm : U32} {empty : Bool}
-    {us : smallvec.SmallVec (Array U32 4#usize) U32}
-    (wf : TermStoreWF s) (h : scope_backend.Storage.view_node s e = .ok (.Const nm empty))
-    (read : scope_backend.Storage.const_universe_args s e = .ok us) :
-    ∃ args, termCell s e.val = some (.Const nm args) ∧ UniverseArgs.toList args = us.data.val := by
-  obtain ⟨p, hp, kind, hn, _⟩ := equal_const_view h
-  unfold scope_backend.Storage.const_universe_args at read
-  simp only [lift, bind_ok] at read
-  obtain ⟨q, hq, read⟩ := bind_eq_ok read
-  have cell : arenaCell s.packed e.val = some q := by
-    simpa only [cast_usize_val] using arenaCell_of_index (a := s.packed) hq
-  rw [hp] at cell
-  cases cell
-  have decode := const_universe_args_of_ok wf.level_args wf.levelArgsBound read
-  have bounded := us.data.property
-  by_cases nil : us.data.val = []
-  · refine ⟨none, ?_, ?_⟩
-    · simp [termCell_eq, hp, packedTerm, kind, hn, decode, universeArgsOfList, nil]
-    · simp [UniverseArgs.toList, nil]
-  · obtain ⟨args, hargs⟩ : ∃ args, universeArgsOfList us.data.val = some args := by
-      exact ⟨some ⟨Slice.from us.data.val bounded⟩, by
-        simp only [universeArgsOfList, nil, ↓reduceIte, dif_pos bounded]⟩
-    refine ⟨args, ?_, universeArgsOfList_toList hargs⟩
-    simp only [termCell_eq, hp, Option.bind_some, packedTerm, kind, hn, decode]
-    simp only [Option.bind_eq_bind, Option.bind_some, hargs]
-
 private theorem equal_nat_view {s : scope_backend.Storage} {e : U32}
     (h : scope_backend.Storage.view_node s e = .ok .Nat)
     {v : num_bigint.biguint.BigUint} (read : scope_backend.Storage.nat_literal s e = .ok v) :
@@ -712,7 +661,7 @@ private theorem equal_expr_loop_checked :
                     unwind h
                     obtain ⟨hl, hm, walk⟩ := ih _ _ _ _ _ _ h wf hinv
                     exact ⟨hl, hm, walk.visit inserted (fun _ hq => hq) (.inr (.inr
-                      ⟨_, _, equal_const_empty viewA, equal_const_empty viewB, rfl, List.Forall₂.nil⟩))⟩
+                      ⟨_, _, const_view_empty viewA, const_view_empty viewB, rfl, List.Forall₂.nil⟩))⟩
                   | false =>
                     simp only [Bool.false_eq_true, ↓reduceIte] at h
                     peel h as ⟨us, argsA⟩
@@ -729,8 +678,8 @@ private theorem equal_expr_loop_checked :
                         obtain ⟨certified, exprs, grew, pairs⟩ :=
                           equal_args_loop_start leng (eq := { eq with exprs := seen }) hinv checked
                         obtain ⟨hl, hm, walk⟩ := ih _ _ _ _ _ _ h wf certified
-                        obtain ⟨as₁, ca, la⟩ := equal_const_args wf viewA argsA
-                        obtain ⟨as₂, cb, lb⟩ := equal_const_args wf viewB argsB
+                        obtain ⟨as₁, ca, la⟩ := const_view_args wf viewA argsA
+                        obtain ⟨as₂, cb, lb⟩ := const_view_args wf viewB argsB
                         refine ⟨hl, fun x y h => hm x y (grew x y h), ?_⟩
                         refine walk.visit (by simpa only [exprs] using inserted) (fun _ he => he) (.inr ?_)
                         refine .inr ⟨_, _, ca, cb, rfl, ?_⟩
