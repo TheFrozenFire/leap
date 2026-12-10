@@ -939,7 +939,8 @@ theorem ExecToSerial.nil {b : BuildIdentity} (hb : b.kernel = extractedImage) :
     simp at this
   let σ : ConcurrentRuntime :=
     { p := 0, code := code, atom := atom, base := r, now := r, log := [],
-      replay := .nil _ _, start := ⟨rfl, rfl, HeapAtStart.empty, rfl, rfl, rfl, rfl⟩,
+      replay := .nil _ _,
+      start := ⟨rfl, rfl, HeapAtStart.empty, rfl, rfl, rfl, rfl, ⟨FileState.empty_fresh, fun _ => rfl, fun _ => rfl⟩⟩,
       pinned := ⟨fun _ _ => rfl, fun _ => rfl, fun _ _ => rfl⟩,
       disjoint := ⟨fun pre l h => absurd h (hnil pre l), fun pre l h => absurd h (hnil pre l)⟩,
       bracketed := ⟨fun pre l h => absurd h (hnil pre l), fun pre l h => absurd h (hnil pre l)⟩ }

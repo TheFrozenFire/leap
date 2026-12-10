@@ -38,6 +38,20 @@ structure FileState where
 
 namespace FileState
 
+/-- No path, inode, handle or buffer. -/
+def empty : FileState := ⟨fun _ => none, fun _ => none, fun _ => none, fun _ => none, 0, 0, 0⟩
+
+/-- The counters are fresh: no inode, handle or buffer at or above its counter exists, and every path, handle and
+buffer refers to an inode or handle below its counter. So an allocation at a counter never meets a live number. -/
+def Fresh (fs : FileState) : Prop :=
+  (∀ i, fs.nextInode ≤ i → fs.inodes i = none) ∧ (∀ h, fs.nextHandle ≤ h → fs.handles h = none) ∧
+  (∀ b, fs.nextBuffer ≤ b → fs.buffers b = none) ∧ (∀ p i, fs.paths p = some i → i < fs.nextInode) ∧
+  (∀ h fh, fs.handles h = some fh → fh.inode < fs.nextInode) ∧
+  (∀ b h pending, fs.buffers b = some (h, pending) → h < fs.nextHandle)
+
+theorem empty_fresh : empty.Fresh := by
+  refine ⟨fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, ?_, ?_, ?_⟩ <;> intros <;> simp_all [empty]
+
 /-- `data` written at `pos` of `content`: the gap past the end is zeros, later bytes are overwritten or kept. -/
 def writeAt (content : List U8) (pos : Nat) (data : List U8) : List U8 :=
   let padded := content ++ List.replicate (pos - content.length) 0#u8
@@ -80,8 +94,8 @@ end FileState
 
 open Generated FileState
 
-/-- The row of a file site: the reply, and the files before and after. -/
-def FileRow : (k : Site) → Arg k → Reply k → FileState → FileState → Prop
+/-- The effect of a file site: the reply, and the files before and after. -/
+def FileEffect : (k : Site) → Arg k → Reply k → FileState → FileState → Prop
   | .processId, _, _, fs, fs' => fs' = fs
   | .fileOpen, (p, o), .Ok f, fs, fs' =>
       ∃ inode bound content,
@@ -100,8 +114,9 @@ def FileRow : (k : Site) → Arg k → Reply k → FileState → FileState → P
   | .fileSyncAll, _, .Ok (), fs, fs' => fs' = fs
   | .fileSyncAll, f, .Err _, fs, fs' => agreeExcept fs fs' [] (fs.inodeOf f.handle) [f.handle] []
   | .fsRename, (a, b), .Ok (), fs, fs' =>
+      -- POSIX `rename`: two names of one file (the same name, or two links to the same inode) is a successful no-op.
       ∃ i, fs.paths a.bytes = some i ∧
-        fs' = if a.bytes = b.bytes then fs else
+        fs' = if fs.paths b.bytes = some i then fs else
           { fs with paths := fun q => if q = b.bytes then some i else if q = a.bytes then none else fs.paths q }
   | .fsRename, (a, b), .Err _, fs, fs' => agreeExcept fs fs' [a.bytes, b.bytes] [] [] []
   | .bufNew, (_, f), w, fs, fs' =>
@@ -130,6 +145,10 @@ def FileRow : (k : Site) → Arg k → Reply k → FileState → FileState → P
   | .bufIntoInner, w, .Err _, fs, fs' =>
       agreeExcept fs fs' [] (fs.inodeOf w.inner.handle) [w.inner.handle] [w.buffer]
   | _, _, _, _, _ => False
+
+/-- The row of a file site: its effect, after which the counters are still fresh. -/
+def FileRow (k : Site) (a : Arg k) (r : Reply k) (fs fs' : FileState) : Prop :=
+  FileEffect k a r fs fs' ∧ fs'.Fresh
 
 /-- The file sites. -/
 def isFileSite : Site → Bool

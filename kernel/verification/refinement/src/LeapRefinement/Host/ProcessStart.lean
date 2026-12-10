@@ -66,6 +66,8 @@ structure ProcessStart {A : ABI} {code : CodeTable A} {p : Nat} (base : Resource
   work : base.cells.work = WorkState.empty
   onceLocks : base.cells.onceLocks = OnceLockState.empty
   stdMutexes : base.cells.stdMutexes = StdMutexState.empty
+  /-- The files the process finds: any paths and contents, with fresh counters, and no open handle or buffer. -/
+  files : base.cells.files.Fresh ∧ (∀ h, base.cells.files.handles h = none) ∧ (∀ b, base.cells.files.buffers b = none)
 
 /-- The code a process runs: `entry` at the ABI, the generated worker entry for each submitted
 closure, and the generated code of every site. -/

@@ -102,7 +102,7 @@ structure CellState (p : Nat) where
 /-- The cells at session start: no heap cell, draw, work entry, `OnceLock` or `Mutex` exists yet. -/
 def CellState.empty (p : Nat) : CellState p :=
   ⟨Heap.empty, DrawState.initial p, WorkState.empty, OnceLockState.empty, StdMutexState.empty,
-    ⟨fun _ => none, fun _ => none, fun _ => none, fun _ => none, 0, 0, 0⟩⟩
+    FileState.empty⟩
 
 /-- Only the linearization and its matched return change the checkpoint component. -/
 def DrawAt {A p} (s : DrawState p) (l : Label A p) (t : DrawState p) : Prop :=
