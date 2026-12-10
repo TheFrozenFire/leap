@@ -449,7 +449,11 @@ theorem importer_expr_ok {names : verified_arena.Arena (alloc.sync.Arc Str)} {sr
     (hst : TermsPhysOK src) (hsn : TermNamesIn src names) {i i' : error.Importer} {root r : U32}
     (h : error.Importer.expr i root = .ok (r, i')) (hi : ImporterOK names src t₀ i) :
     ImporterOK names src t₀ i' := by
-  sorry
+  unfold error.Importer.expr at h
+  peel h as ⟨i0, hloop⟩
+  peel h as ⟨i1, hix⟩
+  cases Result.ok_injective h
+  exact importer_expr_loop0_ok hst hsn _ _ _ _ _ hloop hi
 
 /-- `LocalDeclaration::import_exprs` keeps `ImporterOK`. Route: unfold; `importer_expr_ok` on each
 imported expression. -/
