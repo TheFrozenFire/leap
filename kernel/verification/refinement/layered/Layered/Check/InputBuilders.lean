@@ -1,6 +1,7 @@
 import Layered.Check.InputNewWorld
 import Layered.Check.InternName
 import Layered.Check.EnvOps
+import Layered.Check.Unwind
 import Layered.Terms.Abstract
 import LeapRefinement.Models.Host
 
@@ -366,7 +367,26 @@ default is two binds (the map and its `FxBuildHasher` default): `peel` each. The
 `instance_levels` needs `v1.val = []` from the `Vec.new` step first (then `List.Forall₂.nil`); `CacheInst` holds over
 the empty `instantiated` map, read through `KernelModel.FiniteMap.lookup` in `simp`. -/
 theorem instOK_terms_new {t : term.Terms} (ht : term.Terms.new = Result.ok t) : InstOK t := by
-  sorry
+  unfold term.Terms.new at ht
+  unfold term.Terms.Insts.CoreDefaultDefault.default at ht
+  peel ht as ⟨s, hs⟩
+  peel ht as ⟨u, hu⟩
+  peel ht as ⟨hm, hhm⟩
+  peel ht as ⟨v, hv⟩
+  peel ht as ⟨v1, hv1⟩
+  unfold alloc.vec.Vec.Insts.CoreDefaultDefault.default at hv1
+  try peel hv1 as ⟨w0, hw0⟩
+  cases Result.ok_injective hv1
+  unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at hhm
+  try peel hhm as ⟨h1, hh1⟩
+  try peel hhm as ⟨h2, hh2⟩
+  cases Result.ok_injective hhm
+  cases Result.ok_injective ht
+  unfold InstOK
+  refine ⟨[], ?_, ?_⟩
+  · exact List.Forall₂.nil
+  · intro e r hl
+    simp [KernelModel.FiniteMap.lookup, KernelModel.FiniteMap.empty] at hl
 
 /-- Fresh terms: a well-formed empty store over the initial level arena. Route: unfold `term.Terms.new` at `ht` and
 `peel` it into `hu : term.Universes.Insts.CoreDefaultDefault.default = ok u` and
