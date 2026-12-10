@@ -115,7 +115,17 @@ impl Meta {
                     journal.base_xcache.is_none() && !journal.base_xcache_dirty
                 };
                 if stash {
-                    let env = self.xcache.environment();
+                    // A status change of a constant leaves in force the answers found before the constant existed, as
+                    // Lean's declaration change log does (`checkDeclChangeLog`); other changes start the layer afresh.
+                    let env = match &t {
+                        Take::Entry(Record::Reducibility { name, .. }) => {
+                            let cut = self.env.index_of(*name).unwrap_or_else(|| self.env.len());
+                            let mut kept = self.xcache.clone();
+                            kept.keep_older_than(cut);
+                            kept
+                        }
+                        _ => self.xcache.environment(),
+                    };
                     let prev = std::mem::replace(&mut self.xcache, env);
                     self.entry_journals.last_mut().expect("the overlay depth's journal").base_xcache = Some(prev);
                 }

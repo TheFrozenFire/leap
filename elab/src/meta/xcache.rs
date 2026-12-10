@@ -57,7 +57,7 @@ impl LayeredSet {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct XCache {
     /// Answers by key, with the class-head mask of subgoals touched in its subtree (`u64::MAX` if not reusable as a
     /// subgoal inside a larger search), the constants looked up by the declaration that found each, and the number of
@@ -150,6 +150,7 @@ struct Shaped {
 }
 
 /// Of a shape: its tree's number of tokens, and where in it the last subterm starts.
+#[derive(Clone)]
 struct ShapeInfo {
     len: u64,
     last: u64,

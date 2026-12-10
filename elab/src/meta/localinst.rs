@@ -74,8 +74,10 @@ impl Meta {
             self.synth.clear_scope_caches();
             return;
         }
-        let keep_xcache = scope.iter().filter(|e| matches!(e.action, InstanceScopeAction::View(_)))
-            .eq(prev_scope.iter().filter(|e| matches!(e.action, InstanceScopeAction::View(_))));
+        // Lean's activation of a namespace's scoped instances, and its end with the scope, change the instance extension
+        // and so drop the persistent instance cache; a local instance or an erasure (`classical`) does not.
+        let kept = |e: &&InstanceScopeEvent| matches!(e.action, InstanceScopeAction::View(_) | InstanceScopeAction::Open(_));
+        let keep_xcache = scope.iter().filter(kept).eq(prev_scope.iter().filter(kept));
         self.rebuild_instance_view_inner(keep_xcache);
         self.synth.change_view(&**scope);
     }
