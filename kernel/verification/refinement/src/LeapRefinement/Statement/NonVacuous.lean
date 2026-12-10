@@ -282,10 +282,12 @@ def IsOneThread (threads : NonZeroUsize) : Prop :=
     Usize.Insts.CoreNumNonzeroZeroablePrimitiveNonZeroUsizeInner threads = Result.ok 1#usize
 
 /-- Extracted `Str` for `"D"`. -/
+theorem strD_fits : ("D" : String).toUTF8.size ≤ Usize.max := by
+  have : ("D" : String).toUTF8.size = 1 := by decide
+  rw [this]; scalar_tac
+
 def strD : Str :=
-  stringToStr "D" (by
-    have : ("D" : String).toUTF8.size = 1 := by decide
-    rw [this]; scalar_tac)
+  stringToStr "D" strD_fits
 
 /-- Convenience abbreviation: `sessionEntryCode c args` evaluates on `q` to `(ret, out)` with
 `QuietCursorOK h tls q`. Uniform across both `Body.lift` (`q = []`) and generated cores. -/
@@ -336,7 +338,7 @@ theorem step_strName_D {b : BuildIdentity} (host : ExtractionAndHostPremises b)
     (hdecls : ∀ n, ∃ err, parse.Input.get_decl inp₀ n = Result.ok (.Err err)) :
     ∃ (nD : U32) (inp₁ : parse.Input),
       QuietEntryEval h tls₀ (.strName 0 0#u32 "D")
-        ⟨inp₀, by have : ("D" : String).toUTF8.size = 1 := by decide; rw [this]; scalar_tac⟩
+        ⟨inp₀, strD_fits⟩
         nD inp₁ ∧
       WitnessCore inp₁ ∧
       inp₁.jobs.val = [] ∧
