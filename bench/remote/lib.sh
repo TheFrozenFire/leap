@@ -970,7 +970,12 @@ vm_tree() {
   vm_ssh "$id" bash -s -- "$tree" "$ref" "$target" "$sha" <<'SH'
 set -euo pipefail
 tree=$1 ref=$2 target=$3 sha=$4
-[ -e "$tree/.git" ] || git -C /home/agent/code/leap worktree add -q --detach "$tree" "$ref"
+# A directory at TREE that is no worktree any more (its .git gone, a disk trim's or a lost VM's leftover) is made again.
+if [ ! -e "$tree/.git" ]; then
+  rm -rf "$tree"
+  git -C /home/agent/code/leap worktree prune
+  git -C /home/agent/code/leap worktree add -q --detach "$tree" "$ref"
+fi
 git -C "$tree" checkout -q --detach -f "$ref"
 git -C "$tree" clean -fdq
 head=$(git -C "$tree" rev-parse HEAD)
