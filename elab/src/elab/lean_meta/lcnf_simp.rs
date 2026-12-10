@@ -951,6 +951,14 @@ fn one_exit_point_quick(mut code: Ref<'_, LcnfCode>) -> bool {
     }
 }
 
+fn alt_code<'b>(alt: Ref<'b, LcnfAlt>) -> Ref<'b, LcnfCode> {
+    match alt.view() {
+        LcnfAltView::Alt(a) => a.code(),
+        LcnfAltView::Default(a) => a.code(),
+        LcnfAltView::CtorAlt(a) => a.code(),
+    }
+}
+
 fn code_is_return_of(code: Ref<'_, LcnfCode>, fv: Ref<'_, FVarId>) -> bool {
     match code.view() {
         LcnfCodeView::Return(r) => r.fvar_id().same(fv) || lean_rt::name::eq(r.fvar_id(), fv),
@@ -2613,6 +2621,9 @@ impl<'a> SimpRunner<'a> {
     // ---- DiscrM helpers: findCtor?, withDiscrCtor, simpCtorDiscr? ----
 
     fn find_ctor<C: Core>(&self, rt: &mut Rt<MetaHost<C>>, fv: Ref<'_, FVarId>) -> SimpR<Option<RustCtorInfo>> {
+        if let Some(ctor) = self.discr_ctor.get(fv) {
+            return Ok(Some(ctor.clone()));
+        }
         if let Some(ld) = self.overlay.find_let(fv) {
             match ld.value().view() {
                 LcnfLetValueView::Lit(l) => {
@@ -2637,7 +2648,7 @@ impl<'a> SimpRunner<'a> {
                 _ => {}
             }
         }
-        Ok(self.discr_ctor.get(fv).cloned())
+        Ok(None)
     }
 
     fn push_discr_ctor<C: Core>(
@@ -3295,13 +3306,6 @@ impl<'a> SimpRunner<'a> {
     ) -> SimpR<Obj<Expr>> {
         if alts.len() == 0 {
             return Err(SimpErr::BailToLean);
-        }
-        fn alt_code<'b>(alt: Ref<'b, LcnfAlt>) -> Ref<'b, LcnfCode> {
-            match alt.view() {
-                LcnfAltView::Alt(a) => a.code(),
-                LcnfAltView::Default(a) => a.code(),
-                LcnfAltView::CtorAlt(a) => a.code(),
-            }
         }
         let mut res = self.code_infer_type_lean(rt, alt_code(alts.get(0).unwrap()))?;
         for i in 1..alts.len() {
@@ -4073,64 +4077,48 @@ impl<'a> SimpRunner<'a> {
         rt: &mut Rt<MetaHost<C>>,
         alts: SmallVec<[Obj<LcnfAlt>; 8]>,
     ) -> R<SmallVec<[Obj<LcnfAlt>; 8]>> {
-        if alts.len() <= 1 || alts.iter().any(|a| matches!(a.borrow().view(), LcnfAltView::Default(_))) {
+        if alts.len() <= 1 {
             return Ok(alts);
         }
-        let mut max_idx = 0usize;
-        let mut max_occs = 1usize;
-        for i in 0..alts.len() {
-            let code_i = match alts[i].borrow().view() {
-                LcnfAltView::Alt(a) => a.code(),
-                LcnfAltView::Default(a) => a.code(),
-                LcnfAltView::CtorAlt(a) => a.code(),
-            };
-            let mut occs = 1usize;
-            for j in (i + 1)..alts.len() {
-                let code_j = match alts[j].borrow().view() {
-                    LcnfAltView::Alt(a) => a.code(),
-                    LcnfAltView::Default(a) => a.code(),
-                    LcnfAltView::CtorAlt(a) => a.code(),
-                };
-                if code_alpha_eqv(rt, code_j, code_i)? {
-                    occs += 1;
-                }
-            }
-            if occs > max_occs {
-                max_occs = occs;
-                max_idx = i;
+        let has_no_used_params = |alt: Ref<'_, LcnfAlt>| match alt.view() {
+            LcnfAltView::Alt(a) => a.params().iter().all(|p| !self.used.contains(p.fvar_id())),
+            LcnfAltView::Default(_) => true,
+            LcnfAltView::CtorAlt(_) => unreachable!("a pure alternative"),
+        };
+        let root = alts.iter().position(|a| matches!(a.borrow().view(), LcnfAltView::Default(_)))
+            .or_else(|| alts.iter().position(|a| has_no_used_params(a.borrow())));
+        let Some(root) = root else { return Ok(alts) };
+        let root_code = alt_code(alts[root].borrow()).to_owned();
+        let mut equivalent = SmallVec::<[usize; 8]>::new();
+        for (i, alt) in alts.iter().enumerate() {
+            if i != root && has_no_used_params(alt.borrow())
+                && code_alpha_eqv(rt, alt_code(alt.borrow()), root_code.borrow())?
+            {
+                equivalent.push(i);
             }
         }
-        if max_occs == 1 {
+        if equivalent.is_empty() {
             return Ok(alts);
         }
         self.mark_simplified();
-        let max_code = match alts[max_idx].borrow().view() {
-            LcnfAltView::Alt(a) => a.code().to_owned(),
-            LcnfAltView::Default(a) => a.code().to_owned(),
-            LcnfAltView::CtorAlt(a) => a.code().to_owned(),
-        };
-        let mut alts_new: SmallVec<[Obj<LcnfAlt>; 8]> = SmallVec::with_capacity(alts.len());
-        let mut first = true;
-        for alt in alts {
-            let k = match alt.borrow().view() {
-                LcnfAltView::Alt(a) => a.code().to_owned(),
-                LcnfAltView::Default(a) => a.code().to_owned(),
-                LcnfAltView::CtorAlt(a) => a.code().to_owned(),
-            };
-            if code_alpha_eqv(rt, k.borrow(), max_code.borrow())? {
+        let mut equivalents = equivalent.into_iter().peekable();
+        let mut result = SmallVec::with_capacity(alts.len());
+        for (i, alt) in alts.into_iter().enumerate() {
+            if i == root {
                 if let LcnfAltView::Alt(a) = alt.borrow().view() {
                     self.overlay.erase_params(a.params());
-                    if !first {
-                        self.overlay.erase_code(a.code());
-                    }
-                    first = false;
                 }
+            } else if equivalents.next_if_eq(&i).is_some() {
+                if let LcnfAltView::Alt(a) = alt.borrow().view() {
+                    self.overlay.erase_params(a.params());
+                }
+                self.overlay.erase_code(alt_code(alt.borrow()));
             } else {
-                alts_new.push(alt);
+                result.push(alt);
             }
         }
-        alts_new.push(Obj::<LcnfAlt>::default(max_code));
-        Ok(alts_new)
+        result.push(Obj::<LcnfAlt>::default(root_code));
+        Ok(result)
     }
 
     // ---- Main mutual recursive simpFunDecl & simp ----
