@@ -388,8 +388,335 @@ theorem ctor_step_ok
                 RawTermDenotes (termCell ck'.en.t.scope) fam rfam ∧
                 RawTermDenotes (termCell ck'.en.t.scope) i3 (bindRaw false (qs ++ pps) rfam)))) ∧
         StepBacks np ps ctor opened rl f inds lvls rf names refl shapes k0 k1 k2 k3 := by
-  sorry
-
+  unfold inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut13CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut at h
+  change (if count < np then _ else _) = _ at h
+  split at h
+  · -- a parameter
+    rename_i hlt
+    have hlt' : count.val < np.val := hlt
+    obtain ⟨p, hp, h⟩ := bind_eq_ok h
+    obtain ⟨pt, hpt, h⟩ := bind_eq_ok h
+    obtain ⟨s4, hs4, h⟩ := bind_eq_ok h
+    cases s4 with
+    | inr t =>
+      split at hs4
+      · obtain ⟨⟨r0, ck1⟩, hi, hs4⟩ := bind_eq_ok hs4
+        cases r0 with
+        | Ok _ => cases Result.ok_injective hs4
+        | Err _ =>
+          cases Result.ok_injective hs4
+          ctor_err h hro
+      · cases Result.ok_injective hs4
+    | inl ckA =>
+      have hA : ∃ GA, QuotePost rows G Δ ck.en ckA.en GA ∧ ckA.gadgets = ck.gadgets := by
+        split at hs4
+        · obtain ⟨⟨r0, ck1⟩, hi, hs4⟩ := bind_eq_ok hs4
+          cases r0 with
+          | Ok l =>
+            cases Result.ok_injective hs4
+            obtain ⟨G1, hq, hck1, -⟩ := infer_sort_post hF hinv ho hi
+            exact ⟨G1, hq, (congrArg check.Checker.gadgets hck1).trans rfl⟩
+          | Err _ => cases Result.ok_injective hs4
+        · cases Result.ok_injective hs4
+          exact ⟨G, QuotePost.refl hinv ho, rfl⟩
+      obtain ⟨GA, hqA, hgA⟩ := hA
+      obtain ⟨⟨rd, ckB⟩, hd, h⟩ := bind_eq_ok h
+      try simp only [Aeneas.Std.uncurry_apply_pair] at h
+      cases rd with
+      | Err _ => ctor_err h hro
+      | Ok val =>
+        cases val with
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte] at h
+          unwind h
+          all_goals ctor_err h hro
+        | true =>
+          simp only [↓reduceIte] at h
+          obtain ⟨v3, hv3, h⟩ := bind_eq_ok h
+          have h' := Result.ok_injective h
+          simp only [Prod.mk.injEq] at h'
+          obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := h'
+          cases hro
+          obtain ⟨G2, va, vb, hpB, hckB, hRa, hRb, hconv⟩ :=
+            checker_defeq_true (engineWorld ckA.en) hqA.inv hd
+          have hgB : ckB.gadgets = ck.gadgets := ((congrArg check.Checker.gadgets hckB).trans rfl).trans hgA
+          have hqAB := QuotePost.of_engine hqA.outer hpB
+          have hqB := hqA.trans hqAB
+          have hpv := slice_index_usize_eq hp
+          obtain ⟨i, o', hcellp, hlocp⟩ := annotation_ok ho.store.terms.store hpt
+          obtain ⟨q, hvq, hgt⟩ := hpar hlt' p hpv
+          obtain ⟨added, hadd⟩ := hqB.locals
+          refine ⟨p, G2, q, rfl, hqB, hgI.of_eq hgB hqB.xN hqB.xL,
+            (hopen.push hvq hgt).grow hqB.xN hqB.locals, _, rf, refl, shapes, rfl, Layered.Nbe.vec_push hv3,
+            fun _ => ⟨hpv, rfl, rfl, i, pt, o', va, vb, hqB.xN.cells _ _ hcellp, ?_,
+              hRa.mono hqAB.wx (fun _ _ _ h => h), hRb.mono hqAB.wx (fun _ _ _ h => h),
+              hconv.mono hqAB.wx (fun _ _ _ h => h)⟩,
+            fun hge => absurd hge (Nat.not_le.mpr hlt'),
+            fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl, fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl,
+            fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl, fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl⟩
+          rw [hadd, List.getElem?_append_left (List.getElem?_eq_some_iff.mp hlocp).1]
+          exact hlocp
+  · -- a field
+    rename_i hlt
+    have hge : np.val ≤ count.val := Nat.le_of_not_lt hlt
+    obtain ⟨⟨r0, ckA⟩, hi, h⟩ := bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    cases r0 with
+    | Err _ => ctor_err h hro
+    | Ok val =>
+      obtain ⟨GA, hqA, hckA, τ, u, hlu, hRinf, hRwh⟩ := infer_sort_post hF hinv ho hi
+      have hgIA : GadgetsInv ckA.en.t rows ckA.gadgets :=
+        hgI.of_eq ((congrArg check.Checker.gadgets hckA).trans rfl) hqA.xN hqA.xL
+      have hulA := hqA.lvl hrl
+      obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
+      obtain ⟨s4, hs4, h⟩ := bind_eq_ok h
+      cases s4 with
+      | inr t =>
+        cases b1 with
+        | true =>
+          simp only [↓reduceIte] at hs4
+          cases Result.ok_injective hs4
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte] at hs4
+          obtain ⟨b2, hb2, hs4⟩ := bind_eq_ok hs4
+          cases b2 with
+          | true =>
+            simp only [↓reduceIte] at hs4
+            cases Result.ok_injective hs4
+          | false =>
+            simp only [Bool.false_eq_true, ↓reduceIte] at hs4
+            unwind hs4
+            all_goals
+              cases Result.ok_injective hs4
+              ctor_err h hro
+      | inl _ =>
+        have hL : ul = Lvl.zero ∨ ∀ ρ, u ρ ≤ ul ρ := by
+          cases b1 with
+          | true =>
+            left
+            unfold universe.Terms.level_eq term.Universes.level_eq at hb1
+            exact verified_universe_equivalent_sound_lvlEval hqA.outer.levels.mem hulA
+              (LvlEval.zero (l := 0#u32) (by simpa using hqA.outer.levels.zeroAt0)) hb1
+          | false =>
+            right
+            simp only [Bool.false_eq_true, ↓reduceIte] at hs4
+            obtain ⟨b2, hb2, hs4⟩ := bind_eq_ok hs4
+            cases b2 with
+            | true =>
+              unfold universe.Terms.level_le term.Universes.level_le at hb2
+              exact verified_universe_less_or_equal_sound_lvlEval hqA.outer.levels.mem hlu hulA hb2
+            | false =>
+              simp only [Bool.false_eq_true, ↓reduceIte] at hs4
+              unwind hs4
+              all_goals cases Result.ok_injective hs4
+        obtain ⟨s5, hs5, h⟩ := bind_eq_ok h
+        have hS5 : ∀ c3 f1 (ckB : check.Checker) shape, s5 = .inl (c3, f1, ckB, shape) → c3 = ctor ∧ f1 = f ∧
+            ∃ GB, QuotePost rows GA Δ ckA.en ckB.en GB ∧
+              (GadgetsInv ckA.en.t rows ckA.gadgets → GadgetsInv ckB.en.t rows ckB.gadgets) ∧
+              (f = .Restored → shape = none) ∧
+            (f = .Positive → ∃ nm : alloc.vec.Vec U32, nm.val = inds.val.map (·.d.name) ∧
+              (Δ.unsafe_ = false → PosOutcome ckA ckB rows (PosAvoid ckA.en.env nm)
+                (PosIndep ckA.en.t.scope (alloc.vec.Vec.deref rf)) inds ps lvls a ra (alloc.vec.Vec.new U32)
+                shape) ∧
+              RecOutcome ckA ckB (alloc.vec.Vec.new U32) shape ∧ ShapeScope ckB qs ra shape ∧
+              PosState ckA ckB rows) := by
+          intro c3 f1 ckB shape hs
+          subst hs
+          cases f with
+          | Positive =>
+            cases hcu : ctor.d.unsafe_ with
+            | false =>
+              simp only [hcu, Bool.false_eq_true, ↓reduceIte] at hs5
+              obtain ⟨⟨r1, ckB'⟩, hpos, hs5⟩ := bind_eq_ok hs5
+              cases r1 with
+              | Err _ => cases Result.ok_injective hs5
+              | Ok po =>
+                cases Result.ok_injective hs5
+                obtain ⟨⟨GB, hqB⟩, hst, nm, hnm, hout⟩ := positive_ok hF hpos rfl hqA.outer.store
+                  hqA.outer.levels hqA.outer.inst hqA.outer.env hqA.inv hqA.outer (ha.mono hqA.xN.cells)
+                exact ⟨rfl, rfl, GB, hqB, hst.2.2.2.2.2.2.2.2.2.1, fun hf => (by cases hf),
+                  fun _ => ⟨nm, hnm, fun _ => hout, RecOutcome.of_pos hout, ShapeScope.of_pos hst hout, hst⟩⟩
+            | true =>
+              simp only [hcu, ↓reduceIte] at hs5
+              obtain ⟨⟨r1, ckB'⟩, hrec, hs5⟩ := bind_eq_ok hs5
+              cases r1 with
+              | Err _ => cases Result.ok_injective hs5
+              | Ok po =>
+                cases Result.ok_injective hs5
+                have hla : a.val < termLen ckA.en.t.scope := by
+                  obtain ⟨_, hc⟩ := rawTermDenotes_cell (ha.mono hqA.xN.cells)
+                  exact termCell_some_lt hqA.outer.store.terms.store.packed hc
+                obtain ⟨⟨GB, hqB⟩, hgB, hout⟩ := recursive_argument_ok hF hrec rfl hqA.inv hqA.outer hla
+                exact ⟨rfl, rfl, GB, hqB, hgB, fun hf => (by cases hf),
+                  fun _ => ⟨alloc.vec.Vec.from (inds.val.map (·.d.name)) (by simp), by simp [alloc.vec.Vec.from_val],
+                    fun hΔ => absurd (hcu.symm.trans (hflag.trans hΔ)) (by decide), hout,
+                    recursive_argument_scope hF hrec rfl hqA.inv hqA.outer hla (ha.mono hqA.xN.cells)
+                      (hopen.grow hqA.xN hqA.locals) (hvf.grow' hopen hqA.locals), PosState.of_quotePost hqB hgB⟩⟩
+          | Restored =>
+            cases Result.ok_injective hs5
+            exact ⟨rfl, rfl, GA, QuotePost.refl hqA.inv hqA.outer, fun hg => hg, fun _ => rfl,
+              fun hf => by cases hf⟩
+        have hS5e : ∀ t, s5 = .inr t → ∃ e, t.1 = .Err e := by
+          intro t hs
+          subst hs
+          cases f with
+          | Positive =>
+            cases hcu : ctor.d.unsafe_ <;> simp only [hcu, Bool.false_eq_true, ↓reduceIte] at hs5 <;>
+            · obtain ⟨⟨r1, ckB'⟩, -, hs5⟩ := bind_eq_ok hs5
+              cases r1 with
+              | Err e =>
+                cases Result.ok_injective hs5
+                exact ⟨e, rfl⟩
+              | Ok _ => cases Result.ok_injective hs5
+          | Restored => cases Result.ok_injective hs5
+        cases s5 with
+        | inr t =>
+          obtain ⟨e, he⟩ := hS5e t rfl
+          have ht := Result.ok_injective h
+          subst ht
+          rw [show r = .Err e from he] at hro
+          cases hro
+        | inl p5 =>
+          obtain ⟨c3, f1, ckB, shape⟩ := p5
+          obtain ⟨hc3, hf1, GB, hqAB, hgAB, hRes, hPosC⟩ := hS5 c3 f1 ckB shape rfl
+          subst c3 f1
+          have hqB := hqA.trans hqAB
+          obtain ⟨s6, hs6, h⟩ := bind_eq_ok h
+          obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
+          obtain ⟨b2, hb2, h⟩ := bind_eq_ok h
+          obtain ⟨b3, hb3, h⟩ := bind_eq_ok h
+          obtain ⟨⟨a1, ckC⟩, hun, h⟩ := bind_eq_ok h
+          try simp only [Aeneas.Std.uncurry_apply_pair] at h
+          obtain ⟨g, rfl, hsomeg, hnoneg, hunr⟩ := unannotated_ok hqB.outer.store.terms.store hun
+          have hgg : GadgetsInv ckB.en.t rows (some g) := gadgets_after hqB.outer.env.table
+            hqB.outer.store.terms.store hqB.outer.levels.mem (hgAB hgIA) hsomeg hnoneg
+          obtain ⟨⟨x, ckD⟩, hloc, h⟩ := bind_eq_ok h
+          try simp only [Aeneas.Std.uncurry_apply_pair] at h
+          obtain ⟨ra1, hra1, hUn⟩ := hunr ra (ha.mono hqB.xN.cells)
+          obtain ⟨xi, hxi, hlocD, hcellx, hgadD, hqD⟩ :=
+            checker_local_post (ck := { ckB with gadgets := some g }) hqB.inv hqB.outer hloc
+          have hxi' : xi.val = ckB.en.locals.val.length := hxi
+          have hlocD' : ckD.en.locals.val = ckB.en.locals.val ++ [(a1, none)] := hlocD
+          have hqBD : QuotePost rows GB Δ ckB.en ckD.en GB := hqD
+          have hqAD := hqAB.trans hqBD
+          have hqCD := hqA.trans hqAD
+          have hlA : ck.en.locals.val.length ≤ ckA.en.locals.val.length := by
+            obtain ⟨ad, had⟩ := hqA.locals
+            rw [had]; simp
+          have hlB : ckA.en.locals.val.length ≤ ckB.en.locals.val.length := by
+            obtain ⟨ad, had⟩ := hqAB.locals
+            rw [had]; simp
+          have hqs_lt : ∀ p ∈ qs, p.1.val < ck.en.locals.val.length := fun p hp => by
+            obtain ⟨v, hv⟩ := forall₂_mem_right hopen.1 hp
+            exact hv.lt_len
+          have hlocx : ckD.en.locals.val[xi.val]? = some (a1, none) := by rw [hlocD', hxi']; simp
+          have hvx : VarOK ckD.en.t.scope ckD.en.locals x (xi, ra1) :=
+            ⟨a1, none, hcellx, hlocx, hra1.mono hqBD.xN.cells⟩
+          have hrunD : OpenedRun ckD.en.t.scope ckD.en.locals (opened.val ++ [x]) (qs ++ [(xi, ra1)]) :=
+            (hopen.grow hqCD.xN hqCD.locals).push hvx (fun p hp => by have := hqs_lt p hp; simp only; omega)
+          have hlenx : ck.en.locals.val.length ≤ xi.val := by omega
+          have hFC : ∀ {en' : nbe.Engine} {G' : Ghost}, QuotePost rows GB Δ ckD.en en' G' →
+              FieldCert (engineWorld en') G'.locals Δ a ul := fun hq =>
+            ⟨τ, u, hRinf.mono (hqAD.trans hq).wx (hqAD.trans hq).ghost.locals,
+              hRwh.mono (hqAD.trans hq).wx (hqAD.trans hq).ghost.locals, hL⟩
+          have hT := h
+          clear h
+          cases shape with
+          | none =>
+            obtain ⟨v3, hv3, hT⟩ := bind_eq_ok hT
+            obtain ⟨v4, hv4, hT⟩ := bind_eq_ok hT
+            have h' := Result.ok_injective hT
+            simp only [Prod.mk.injEq] at h'
+            obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := h'
+            cases hro
+            refine ⟨x, GB, (xi, ra1), rfl, hqCD, hgg.of_eq hgadD hqBD.xN hqBD.xL, hrunD, v4, rf, b3, v3, rfl,
+              Layered.Nbe.vec_push hv4, fun hlt' => absurd hge (Nat.not_le.mpr hlt'),
+              fun _ => ⟨hFC (QuotePost.refl hqD.inv hqD.outer), hlenx, ⟨a1, hlocx⟩,
+                ⟨g, (hgg g rfl).mono hqBD.xN hqBD.xL, hUn⟩,
+                fun _ => ⟨Layered.Nbe.vec_push hv3, rfl⟩, fun hP => ?_⟩,
+              fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl, fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl,
+              fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl, fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl⟩
+            obtain ⟨nm, hnm, hpos, -, hscope, hst⟩ := hPosC hP
+            exact ⟨ckA, ckB, nm, none, hnm, hst, hgIA, ha.mono hqA.xN.cells, hqA.env, hqA.context, hqA.xN, hxi', hqA.locals, hqBD.xN, hqBD.xL, hqBD.locals, ⟨hpos, hscope⟩,
+              .inl ⟨rfl, Layered.Nbe.vec_push hv3, rfl⟩⟩
+          | some pr =>
+            obtain ⟨fam, xs⟩ := pr
+            cases f with
+            | Restored => cases hRes rfl
+            | Positive =>
+            obtain ⟨nm, hnm, hpos, hrecO, hscope, hst⟩ := hPosC rfl
+            obtain ⟨pps, hpwR, hgeR, hsome⟩ := hrecO
+            obtain ⟨⟨rfam, hfam⟩, -, hfor⟩ := hsome fam xs rfl
+            have hfor' : List.Forall₂ (VarOK ckB.en.t.scope ckB.en.locals) xs.val pps := by
+              simpa using hfor
+            obtain ⟨binders, hbin, hT⟩ := bind_eq_ok hT
+            rw [vec_clone_ok (inst := core.clone.CloneU32) (fun _ => rfl)] at hbin
+            cases Result.ok_injective hbin
+            obtain ⟨iter, hiter, hT⟩ := bind_eq_ok hT
+            unfold SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter
+              core.slice.Slice.iter at hiter
+            cases Result.ok_injective hiter
+            obtain ⟨binders1, hb1, hT⟩ := bind_eq_ok hT
+            have hb1v : (alloc.vec.Vec.deref binders1).val = opened.val ++ xs.val := by
+              have := ctor_binders_loop_ok _ _ _ hb1
+              simp only [sliceRest, List.drop_zero] at this
+              have hsl : xs.slice.val = xs.val := rfl
+              rw [← hsl, ← this]
+              simp [alloc.vec.Vec.deref]
+            obtain ⟨⟨i3, ckE⟩, hbind, hT⟩ := bind_eq_ok hT
+            try simp only [Aeneas.Std.uncurry_apply_pair] at hT
+            obtain ⟨v3, hv3, hT⟩ := bind_eq_ok hT
+            obtain ⟨v4, hv4, hT⟩ := bind_eq_ok hT
+            obtain ⟨v5, hv5, hT⟩ := bind_eq_ok hT
+            have hvars : List.Forall₂ (VarOK ckD.en.t.scope ckD.en.locals)
+                (alloc.vec.Vec.deref binders1).val (qs ++ pps) := by
+              rw [hb1v]
+              exact forall₂_append' (hopen.1.imp (fun _ _ hv => hv.grow hqCD.xN hqCD.locals))
+                (hfor'.imp (fun _ _ hv => hv.grow hqBD.xN hqBD.locals))
+            have hpw : ((qs ++ pps).map (fun p : U32 × RawTerm => p.1.val)).Pairwise (· < ·) := by
+              rw [List.pairwise_map, List.pairwise_append]
+              refine ⟨hopen.2, List.pairwise_map.mp hpwR, fun p hp p' hp' => ?_⟩
+              have h1 := hqs_lt p hp
+              have h2 := hgeR p' hp'
+              have h3 : ck.en.locals.val.length ≤ ckA.en.locals.val.length := by
+                obtain ⟨added, hadded⟩ := hqA.locals
+                rw [hadded]; simp
+              omega
+            have hbd : ∀ n ∈ (qs ++ pps).map (fun p : U32 × RawTerm => p.1.val), n < ckB.en.locals.val.length := by
+              intro n hn
+              simp only [List.map_append, List.mem_append, List.mem_map] at hn
+              rcases hn with ⟨p, hp, rfl⟩ | ⟨p, hp, rfl⟩
+              · have := hqs_lt p hp
+                omega
+              · obtain ⟨v, hv⟩ := forall₂_mem_right hfor' hp
+                exact hv.lt_len
+            have hlen := pairwise_lt_length_le hpw hbd
+            simp only [List.length_map] at hlen
+            have hxb : xi.val < 2 ^ 32 := xi.hBounds
+            have hsmall : (alloc.vec.Vec.deref binders1).val.length < 2 ^ 32 := by
+              rw [hvars.length_eq]
+              omega
+            obtain ⟨hqE, hri3⟩ := checker_bind_post hqD.inv hqD.outer (by rw [hlocD']; simp)
+              hvars hsmall (hfam.mono hqBD.xN.cells) hbind
+            have hgadE := (checker_bind_gadgets hbind).trans hgadD
+            have hqDE := hqCD.trans hqE
+            obtain ⟨adE, hadE⟩ := hqE.locals
+            have h' := Result.ok_injective hT
+            simp only [Prod.mk.injEq] at h'
+            obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := h'
+            cases hro
+            refine ⟨x, GB, (xi, ra1), rfl, hqDE, hgg.of_eq hgadE (hqBD.xN.trans hqE.xN) (hqBD.xL.trans hqE.xL),
+              hrunD.grow hqE.xN hqE.locals, v5, v4, b3, v3, rfl,
+              Layered.Nbe.vec_push hv5, fun hlt' => absurd hge (Nat.not_le.mpr hlt'),
+              fun _ => ⟨hFC hqE, hlenx, ⟨a1, by rw [hadE, List.getElem?_append_left (List.getElem?_eq_some_iff.mp hlocx).1]; exact hlocx⟩,
+                ⟨g, (hgg g rfl).mono (hqBD.xN.trans hqE.xN) (hqBD.xL.trans hqE.xL), hUn⟩, fun hf => (by cases hf),
+                fun _ => ⟨ckA, ckB, nm, some (fam, xs), hnm, hst, hgIA,
+                  ha.mono hqA.xN.cells, hqA.env, hqA.context, hqA.xN, hxi', hqA.locals, hqBD.xN.trans hqE.xN, hqBD.xL.trans hqE.xL,
+                  (hqBD.trans hqE).locals, ⟨hpos, hscope⟩, .inr ⟨fam, xs, i3, pps, rfam, rfl, Layered.Nbe.vec_push hv3,
+                    Layered.Nbe.vec_push hv4, hfor'.imp (fun _ _ hv => hv.grow (hqBD.xN.trans hqE.xN)
+                      (hqBD.trans hqE).locals), hfam.mono (hqBD.xN.trans hqE.xN).cells, hri3⟩⟩⟩,
+              fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl, fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl,
+              fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl, fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl⟩
 /-! ### The telescope walk -/
 
 theorem varOK_args {nodes : scope_backend.Storage} {locals : alloc.vec.Vec (U32 × Option U32)} :
@@ -846,7 +1173,26 @@ theorem check_ctor_loop_err (inds : Slice inductive.Ind) :
       inductive.check_ctor_loop inds ck c result fields np reflexive rf opened shapes values ty count idx
         indices iter i s s1 s2 e c1 s3 s4 s5 e1 c2 = Result.ok out →
       ∀ r ck', out = .inl (r, ck') → ∃ err, r = .Err err := by
-  sorry
+  partial_induct inductive.check_ctor_loop
+  intro loop ih ck c result fields np reflexive rf opened shapes values ty count idx indices iter i s s1 s2 e c1
+    s3 s4 s5 e1 c2 out h0 r ck' hout
+  obtain ⟨⟨o, iter1⟩, hnext, hA⟩ := bind_eq_ok h0
+  obtain ⟨m4, hm4, hB⟩ := bind_eq_ok hA
+  cases m4 with
+  | inl r0 =>
+    cases Result.ok_injective hB
+    cases hout
+    unwind hm4
+    all_goals
+      cases Result.ok_injective hm4
+      try exact ⟨_, rfl⟩
+  | inr m5 =>
+    cases m5 with
+    | inl t =>
+      exact ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hB r ck' hout
+    | inr p =>
+      cases Result.ok_injective hB
+      cases hout
 
 /-- `inductive::check_ctor` (`inductive.rs:1293-1376`): its type is a type; the
 telescope walks its binders, binding the block's parameters and then fresh locals for the fields; the

@@ -233,26 +233,29 @@ noncomputable def lookupNameKeyMap (m : storage.Map env.NameKey U32) (key : env.
     (core.borrow.Borrow.Blanket env.NameKey)
     PairNameKeyU32.Insts.Leap_kernelStoragePageRecord m key
 
-/-- Exact partial-axiom pair coupling (`views.rs:226-245`): `rawPair = (modIdx, display)` maps to
-`mPair = (modIdx, actualName)` where `select_partial_axioms` resolves `(modIdx, display)` through
-`views.copies[display]` to the candidate `actual` owned by `modIdx` (preserving relocated copy
-names when multiple modules declare the same display), or uses `display` directly when uncopied
-(or on refusal when `modIdx` owns no matching declaration). -/
-def DenotesPartialAxiom (s : parse.Input) (rawPair : U32 × U32)
-    (mPair : Model.ModIdx × Model.Name) : Prop :=
-  UInt32.ofNat rawPair.1.val = mPair.1 ∧
-  ((∃ ord cs actual,
-      lookupModU32 s.views.modules rawPair.1 = .ok (some ord) ∧
-      lookupCopiesMap s.views.copies rawPair.2 = .ok (some cs) ∧
-      actual ∈ cs.val ∧
-      storage.packed.OwnerMap.owner s.views.owners actual = .ok (some ord) ∧
-      DenotesName s actual mPair.2) ∨
-   ((∀ ord cs actual,
-      lookupModU32 s.views.modules rawPair.1 = .ok (some ord) →
-      lookupCopiesMap s.views.copies rawPair.2 = .ok (some cs) →
-      actual ∈ cs.val →
-      storage.packed.OwnerMap.owner s.views.owners actual ≠ .ok (some ord)) ∧
-    DenotesName s rawPair.2 mPair.2))
+/-- First owner-matching handle selected by `ModuleViews.select_partial_axioms` (`views.rs:226-245`):
+for `(modIdx, display)`, resolves `modIdx` to its ordinal `ord` and either takes `display` itself
+when no copy bucket exists, or takes the first candidate `h` in `views.copies[display]` owned by
+`ord` (with every preceding candidate in the bucket having a defined owner `≠ some ord`). -/
+def SelectedPartialHandle (mv : parse.views.ModuleViews) (p : U32 × U32)
+    (h : U32) : Prop :=
+  ∃ ord, lookupModU32 mv.modules p.1 = .ok (some ord) ∧
+    storage.packed.OwnerMap.owner mv.owners h = .ok (some ord) ∧
+    ((lookupCopiesMap mv.copies p.2 = .ok none ∧ h = p.2) ∨
+     ∃ cs, ∃ pre post : List U32,
+       lookupCopiesMap mv.copies p.2 = .ok (some cs) ∧
+       cs.val = pre ++ (h :: post) ∧
+       ∀ x ∈ pre, ∃ o, storage.packed.OwnerMap.owner mv.owners x = .ok o ∧
+         o ≠ some ord)
+
+/-- Exact partial-axiom pair coupling (`views.rs:226-245`): `p = (modIdx, display)` maps to
+`q = (modIdx, actualName)` via `SelectedPartialHandle` when `select_partial_axioms` finds a
+candidate, or falls back to `display` on a refused call when no candidate is selected. -/
+def DenotesPartialAxiom (s : parse.Input) (p : U32 × U32)
+    (q : Model.ModIdx × Model.Name) : Prop :=
+  UInt32.ofNat p.1.val = q.1 ∧
+    ((∃ h, SelectedPartialHandle s.views p h ∧ DenotesName s h q.2) ∨
+     ((¬ ∃ h, SelectedPartialHandle s.views p h) ∧ DenotesName s p.2 q.2))
 
 /-- A raw `parse.artifact.Module` denotes `M : Model.ModuleArg` in input `s`:
 `partial_axioms` entries `(ownerMod, displayName)` resolve in `s`'s view to `(ownerMod, actualName)`
@@ -518,6 +521,18 @@ structure RepPacked (s : parse.Input) (rows : U32 → Option env.Decl) : Prop wh
   ownerMapOK : OwnerMapOK s.views.owners
   hintsOK : HintIndexOK s.t.scope.hints s.t.scope s.env.names
 
+/-- Structural copy placement relation (`views.rs:736-797`): relates a display name `d` to an
+installed/minted copy `a` obtained by zero or more `_leap_copy.k` markers and/or preserving string
+or numeric suffixes after prefix relocation (e.g., `I.mk` placed at `I._leap_copy.1.mk`). -/
+inductive ViewNamePlacement : Model.Name → Model.Name → Prop where
+  | same (n) : ViewNamePlacement n n
+  | copy {d a} (p : ViewNamePlacement d a) (i : Nat) :
+      ViewNamePlacement d (.num (.str a "_leap_copy") i)
+  | str {d a} (p : ViewNamePlacement d a) (s : String) :
+      ViewNamePlacement (.str d s) (.str a s)
+  | num {d a} (p : ViewNamePlacement d a) (i : Nat) :
+      ViewNamePlacement (.num d i) (.num a i)
+
 /-- Full view-layer simulation invariant replacing `ViewsIdle` (`stateful-layer-m6.md` §5.1):
 ties `s.root` and all 23 fields of `s.views` (`ModuleViews`, `OwnerMap`, `MappedArtifactRows`,
 module registry, `native_modules`/`native_indices`, `artifacts`, `owners`, active view & closures,
@@ -548,10 +563,16 @@ structure RepViews (s : parse.Input) (k : Model.KM) (rows : U32 → Option env.D
           rawArt.direct.val.map (fun x => UInt32.ofNat x.val) = art.direct ∧
           ∃ cnt, storage.packed.MappedArtifactRows.declaration_count rawArt.rows = .ok cnt ∧
             cnt.val = art.rows.length ∧
-            ∀ (i : Usize) (nm : Model.Name), i.val < art.rows.length →
+            (∀ (i : Usize) (nm : Model.Name), i.val < art.rows.length →
               art.rows[i.val]? = some nm →
               ∃ h, storage.packed.MappedArtifactRows.declaration rawArt.rows i = .ok (some h) ∧
-                DenotesName s h nm
+                DenotesName s h nm) ∧
+            (∀ (i : Usize) h, storage.packed.MappedArtifactRows.declaration rawArt.rows i = .ok (some h) →
+              ∃ nm, art.rows[i.val]? = some nm ∧ DenotesName s h nm ∧ h.val < arenaLen s.env.names) ∧
+            (∀ (i : Usize) h, storage.packed.MappedArtifactRows.name rawArt.rows i = .ok (some h) →
+              h.val < arenaLen s.env.names) ∧
+            (∀ (i : Usize) h poly, storage.packed.MappedArtifactRows.level rawArt.rows i = .ok (some (h, poly)) →
+              h.val < arenaLen s.t.u.levels)
   registryMatch :
     s.views.names.len = s.views.closures.len ∧
     s.views.parents.len = s.views.closures.len ∧
@@ -585,6 +606,8 @@ structure RepViews (s : parse.Input) (k : Model.KM) (rows : U32 → Option env.D
             k.ownerOf r.name = some (UInt32.ofNat idx.val))
   viewMatch :
     (s.views.current = none ↔ k.view = none) ∧
+    (k.view = none →
+      s.views.direct_imports.val = [] ∧ s.views.installed_blocks.val = []) ∧
     (∀ v, k.view = some v →
       ∃ curOrd idx : U32,
         s.views.current = some curOrd ∧
@@ -594,9 +617,11 @@ structure RepViews (s : parse.Input) (k : Model.KM) (rows : U32 → Option env.D
           ∃ mIdx : U32, lookupModU32 s.views.modules mIdx = .ok (some ord) ∧
             UInt32.ofNat mIdx.val ∈ v.closure) ∧
         (∀ imp ∈ s.views.direct_imports.val, (k.artifactOf (UInt32.ofNat imp.val)).isSome) ∧
-        (∀ o, o ∈ v.closure ↔ o = v.module ∨
-          o ∈ Model.closureOf' k (s.views.direct_imports.val.map fun x => UInt32.ofNat x.val)) ∧
-        (v.root = false →
+        ((k.nativeNameOf v.module).isSome →
+          ∀ o, o ∈ v.closure ↔ o = v.module ∨
+            o ∈ Model.closureOf' k
+              (s.views.direct_imports.val.map fun x => UInt32.ofNat x.val)) ∧
+        ((k.nativeNameOf v.module).isSome →
           (s.views.installed_blocks.val.map fun blk => blk.val.length) =
             (k.entries.filter (·.owner == some v.module)).map (·.wireRows.length) ∧
           List.Forall₂
@@ -608,14 +633,15 @@ structure RepViews (s : parse.Input) (k : Model.KM) (rows : U32 → Option env.D
   displayRouting :
     (∀ c disp, lookupModU32 s.views.copy_of c = .ok (some disp) →
       c.val < arenaLen s.env.names ∧ disp.val < arenaLen s.env.names ∧
-      ∃ cn dn, DenotesName s c cn ∧ DenotesName s disp dn ∧ (cn = dn ∨ Model.IsCopyOf dn cn)) ∧
+      ∃ cn dn, DenotesName s c cn ∧ DenotesName s disp dn ∧ ViewNamePlacement dn cn) ∧
     (∀ disp actual, lookupModU32 s.views.«local» disp = .ok (some actual) →
       actual.val < arenaLen s.env.names ∧
       (actual = disp ∨ lookupModU32 s.views.copy_of actual = .ok (some disp) ∨
         lookupModU32 s.views.minted actual = .ok (some disp)) ∧
       ((rows actual).isSome → parse.views.ModuleViews.visible s.views actual = .ok true)) ∧
     (∀ c disp, lookupModU32 s.views.minted c = .ok (some disp) →
-      c.val < arenaLen s.env.names ∧ disp.val < arenaLen s.env.names) ∧
+      c.val < arenaLen s.env.names ∧ disp.val < arenaLen s.env.names ∧
+      ∃ cn dn, DenotesName s c cn ∧ DenotesName s disp dn ∧ ViewNamePlacement dn cn) ∧
     (∀ disp cs, lookupCopiesMap s.views.copies disp = .ok (some cs) →
       ∀ c ∈ cs.val, c.val < arenaLen s.env.names)
   quotientDisplay : ∀ h raw r qk fam eqName,
@@ -632,6 +658,8 @@ structure RepViews (s : parse.Input) (k : Model.KM) (rows : U32 → Option env.D
       ∃ d', rows raw.«name» = some d' ∧ DenotesName s raw.«name» m.actualName ∧
         d'.kind = .Axiom ∧ d'.unsafe_ = true)
     s.views.partial_definitions.val k.masked
+  maskOwners : ∀ v, k.view = some v →
+    ∀ m ∈ k.masked, k.ownerOf m.actualName ≠ some v.module
   fixedUnrelocated : Model.FixedNamesUnrelocated k
 
 /-- Checkpoint mark invariant for module-layer inputs (`RepM` / `RepMFailed`): identical to
@@ -892,7 +920,12 @@ theorem select_partial_axioms_sim {mv mv' : parse.views.ModuleViews}
     ∃ rows', EnvRows ev' rows' ∧ EnvNamesIn rows' (arenaLen ev'.names) ∧
       (∀ h, (∀ d ∈ mv'.partial_definitions.val, d.«name» ≠ h) → rows' h = rows h) ∧
       (∀ d ∈ mv'.partial_definitions.val, rows d.«name» = some d ∧
-        ∃ d', rows' d.«name» = some d' ∧ d'.kind = .Axiom ∧ d'.unsafe_ = true) := by
+        ∃ d', rows' d.«name» = some d' ∧ d'.kind = .Axiom ∧ d'.unsafe_ = true) ∧
+      (r = .Ok () →
+        List.Forall₂
+          (fun p d => SelectedPartialHandle mv p d.«name» ∧
+            rows d.«name» = some d ∧ d.«partial» = true)
+          axioms.val mv'.partial_definitions.val) := by
   sorry
 
 /-- View helper V2b (`ModuleViews.restore_partial_definitions`): drains `partial_definitions` and
@@ -1657,7 +1690,12 @@ theorem commit_artifact_checkpoint_sim {s s' : parse.Input} {k : Model.KM} {g : 
 theorem artifact_commit_imports_sim {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
     {imports : parse.artifact.ResolvedImports}
-    (hrep : RepM s k g ctr) (hmod : DenotesModuleArg s rawMod M)
+    (hrep : RepM s k g ctr)
+    (hidx : UInt32.ofNat rawMod.index.val = M.index)
+    (hname : strToUTF8? rawMod.«name» = some M.name)
+    (htool : digestOfArray rawMod.toolchain = M.toolchain)
+    (himpEq : rawMod.imports.val.map (fun imp => (UInt32.ofNat imp.module.val, digestOfArray imp.hash)) =
+      M.imports)
     (hcall : parse.artifact.Input.artifact_commit_imports s rawMod = .ok (.Ok imports)) :
     k.nativeNameOf M.index = some M.name ∧
     (∃ v, k.view = some v ∧ v.module = M.index) ∧
@@ -1741,10 +1779,16 @@ structure RepViewsPrePublish (s : parse.Input) (k : Model.KM) (M : Model.ModuleA
         rawArt.direct.val.map (fun x => UInt32.ofNat x.val) = art.direct ∧
         ∃ cnt, storage.packed.MappedArtifactRows.declaration_count rawArt.rows = .ok cnt ∧
           cnt.val = art.rows.length ∧
-          ∀ (i : Usize) (nm : Model.Name), i.val < art.rows.length →
+          (∀ (i : Usize) (nm : Model.Name), i.val < art.rows.length →
             art.rows[i.val]? = some nm →
             ∃ h, storage.packed.MappedArtifactRows.declaration rawArt.rows i = .ok (some h) ∧
-              DenotesName s h nm)
+              DenotesName s h nm) ∧
+          (∀ (i : Usize) h, storage.packed.MappedArtifactRows.declaration rawArt.rows i = .ok (some h) →
+            ∃ nm, art.rows[i.val]? = some nm ∧ DenotesName s h nm ∧ h.val < arenaLen s.env.names) ∧
+          (∀ (i : Usize) h, storage.packed.MappedArtifactRows.name rawArt.rows i = .ok (some h) →
+            h.val < arenaLen s.env.names) ∧
+          (∀ (i : Usize) h poly, storage.packed.MappedArtifactRows.level rawArt.rows i = .ok (some (h, poly)) →
+            h.val < arenaLen s.t.u.levels))
   registryMatch :
     s.views.names.len = s.views.closures.len ∧
     s.views.parents.len = s.views.closures.len ∧
@@ -1850,27 +1894,44 @@ theorem commit_module_inner_for_encode_sim {s s' : parse.Input} {k : Model.KM} {
       ∃ g',
         k.toK.FlushOK ∧
         ArenasExtend s s' ∧
-        g'.rows = g.rows ∧
+        (∀ h, (∀ d ∈ s.views.partial_definitions.val, d.«name» ≠ h) →
+          g'.rows h = g.rows h) ∧
+        (∀ d ∈ s.views.partial_definitions.val, g'.rows d.«name» = some d) ∧
+        (∀ blk ∈ s.views.installed_blocks.val, ∀ h ∈ blk.val, g'.rows h = g.rows h) ∧
         g'.marks = smOut :: srest ∧
-        s'.views.artifacts = s.views.artifacts ∧
+        (∀ i : U32, lookupArtifactMap s'.views.artifacts i =
+          lookupArtifactMap s.views.artifacts i) ∧
         PrePublishInv k' M ∧
         RepMPrePublish s' k' M g' ctr ∧
         List.Forall₂
           (fun blk e => List.Forall₂ (fun h r => DenotesName s' h r.name) blk.val e.wireRows)
-          s.views.installed_blocks.val (k'.entries.filter (·.owner == some M.index))) ∧
+          s.views.installed_blocks.val (k'.entries.filter (·.owner == some M.index)) ∧
+        (∀ (sf : parse.Input) (rr : core.result.Result Unit (error_ast.Error error.Diagnostic)),
+          parse.transaction.Input.rollback s' mcp.publication = .ok (rr, sf) →
+          rr = .Ok () ∧
+          ∃ gf, gf.marks = srest ∧
+            RepM sf
+              { k with
+                entries := k.entries.take mOut.len
+                marks := ms
+                artifacts := k.artifacts.filter (fun p => p.2.1 ≤ mOut.len)
+                failed := false
+                view := mOut.view
+                masked := mOut.masked } gf ctr)) ∧
     (∀ err, r = .Err err →
-      let kErr : Model.KM :=
-        { k with
-          entries := k.entries.take mIn.len
-          artifacts := k.artifacts.filter (fun p => p.2.1 ≤ mIn.len)
-          view := mIn.view
-          masked := mIn.masked
-          marks := mOut :: ms
-          failed := false }
-      ∃ gErr,
-        s'.transaction_failed = false ∧
-        gErr.marks = smOut :: srest ∧
-        RepM s' kErr gErr ctr) := by
+      s'.transaction_failed = false ∧
+      ∀ (sf : parse.Input) (rr : core.result.Result Unit (error_ast.Error error.Diagnostic)),
+        parse.transaction.Input.rollback s' mcp.publication = .ok (rr, sf) →
+        rr = .Ok () ∧
+        ∃ gf, gf.marks = srest ∧
+          RepM sf
+            { k with
+              entries := k.entries.take mOut.len
+              marks := ms
+              artifacts := k.artifacts.filter (fun p => p.2.1 ≤ mOut.len)
+              failed := false
+              view := mOut.view
+              masked := mOut.masked } gf ctr) := by
   sorry
 
 /-- Semantic invariant of an artifact `arena.Encoder` building a section for module `M` from the
@@ -1912,10 +1973,9 @@ structure EncoderStateOK (enc : parse.artifact.arena.Encoder) (k : Model.KM) (M 
       strToUTF8? art.«name» = some mArt.name ∧
       digestOfArray art.hash = mArt.hash ∧
       digestOfArray art.toolchain = mArt.toolchain ∧
-      ∀ (rowIdx : Nat) (h : U32),
-        storage.packed.MappedArtifactRows.declaration art.rows
-          ⟨BitVec.ofNat System.Platform.numBits rowIdx⟩ = .ok (some h) →
-        DenotesName enc.input h (deps slot rowIdx)
+      ∀ (i : Usize) (h : U32),
+        storage.packed.MappedArtifactRows.declaration art.rows i = .ok (some h) →
+        DenotesName enc.input h (deps slot i.val)
   importedNodup :
     (enc.imported.val.filterMap fun art => strToUTF8? art.«name»).Nodup
   importSlotsOK : ∀ modIdx slot,
@@ -2190,7 +2250,8 @@ theorem write_block_encodes {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr
         ModuleWire.readDirBlock (wireProvenanceOfRaw prov) dirSuffix = some (blk, []) ∧
         blk.digest = digestOfArray addr ∧
         blk.members.length = names.val.length ∧
-        ModuleWire.readMany names.val.length ModuleWire.readPayload paySuffix = some (pls, []) := by
+        ModuleWire.readMany names.val.length ModuleWire.readPayload paySuffix = some (pls, []) ∧
+        ∀ r ∈ e.rows, ∀ fn ∈ Model.fixedNames, ¬ Model.IsCopyOf fn r.name := by
   sorry
 
 /-- Writer helper W5 (`parse.artifact.encode`): assembles `manifest_write_encodes`,
@@ -2208,7 +2269,9 @@ theorem artifact_encode_sim {H : Type} {inst : parse.artifact.SectionHasher H}
     {sec : parse.artifact.Section} {rows : parse.artifact.arena.Rows}
     {addrs : alloc.vec.Vec (Array Std.U8 32#usize × U32)}
     (hrep : RepMPrePublish s k M g ctr) (hinv : PrePublishInv k M)
-    (hmod : DenotesModuleArg s rawMod M)
+    (hidx : UInt32.ofNat rawMod.index.val = M.index)
+    (hname : strToUTF8? rawMod.«name» = some M.name)
+    (htool : digestOfArray rawMod.toolchain = M.toolchain)
     (hnat : k.nativeNameOf M.index = some M.name ∧ k.artifactOf M.index = none)
     (hview : k.view = none)
     (himps : imports.direct.val.map (fun x => UInt32.ofNat x.val) = M.imports.map Prod.fst ∧
@@ -2234,7 +2297,15 @@ theorem artifact_encode_sim {H : Type} {inst : parse.artifact.SectionHasher H}
     ∃ σ : Model.ASection,
       Model.SectionOf k M σ ∧
       Model.Encodes σ (bytesOfU8List sec.bytes.val) ∧
-      blake3 (bytesOfU8List sec.bytes.val) = digestOfArray sec.hash := by
+      blake3 (bytesOfU8List sec.bytes.val) = digestOfArray sec.hash ∧
+      (∀ e ∈ k.entries, e.owner = some M.index →
+        ∀ r ∈ e.rows, ∀ fn ∈ Model.fixedNames, ¬ Model.IsCopyOf fn r.name) ∧
+      List.Forall₂ (fun h r => DenotesName s h r.name) rows.declarations.val
+        ((k.entries.filter (·.owner == some M.index)).flatMap (·.wireRows)) ∧
+      addrs.val.length = rows.declarations.val.length ∧
+      (∀ h ∈ rows.declarations.val, h.val < arenaLen s.env.names) ∧
+      (∀ h ∈ rows.names.val, h.val < arenaLen s.env.names) ∧
+      (∀ h ∈ rows.levels.val, h.val < arenaLen s.t.u.levels) := by
   sorry
 
 /-- Writer helper W6 (`Input.commit_hashed_artifact`): owns-check, `commit_artifact_checkpoint`
