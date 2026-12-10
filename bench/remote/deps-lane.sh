@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # deps-lane.sh TREE OUT PART...: build the dependency board of parts PART... (toolchain, core, lean, small, mathlib,
-# mathlib-all, compstark-deps) for checkout TREE, resuming incomplete parts in OUT. The parts chain through dependency
+# mathlib-all, compstark-deps, strata-deps, veil-deps) for checkout TREE, resuming incomplete parts in OUT. The parts chain through dependency
 # sets: toolchain stands in Lean core (Init, Std, Lean, Lake), stock's, over none, as Lake builds projects over the
 # toolchain's prebuilt modules; small and mathlib-all build over toolchain's set, mathlib over our own complete Lean core,
-# the artifact toolchain set the revision reads (deps/leap/DIR), and compstark-deps (CompStark's own packages) over
-# mathlib's. core (Init and Std, over none) and lean (Lean and Lake, over core's set) build our own Lean core, and leap
+# the artifact toolchain set the revision reads (deps/leap/DIR), compstark-deps (CompStark's own packages) over
+# mathlib's, and strata-deps and veil-deps (Strata's and Veil's own packages, no Mathlib among them) over that toolchain
+# set, each after stock's build of the project on its VM (bench/stock-deps.sh), which stock's export of it reads. core (Init and Std, over none) and lean (Lean and Lake, over core's set) build our own Lean core, and leap
 # the artifact toolchain set over it (deps-part.sh), which the run's later parts build on and which is published as the
 # revision's deps/leap/DIR together with the sets over it (deps-publish.sh). A part takes its input part's set from this run when the run
 # has that part, and the published one (deps-lib.sh's `part`) otherwise. Each complete part's set (OUT/PART/set) comes
@@ -51,6 +52,8 @@ for p in "${parts[@]}"; do
     mathlib) part mathlib leap REMOTE_TYPE=xlarge REMOTE_PRIORITY=1 "REMOTE_DEPS_CHECKPOINT=$out/checkpoints/mathlib" & ;;
     mathlib-all) part mathlib-all toolchain REMOTE_TYPE=xlarge "REMOTE_DEPS_CHECKPOINT=$out/checkpoints/mathlib-all" & ;;
     compstark-deps) part compstark-deps mathlib REMOTE_TYPE=xlarge & ;;
+    strata-deps) part strata-deps leap REMOTE_TYPE=xlarge & ;;
+    veil-deps) part veil-deps leap REMOTE_TYPE=xlarge & ;;
     *) echo "deps-lane.sh: no part $p" >&2; exit 2 ;;
   esac
 done

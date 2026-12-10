@@ -847,7 +847,7 @@ impl Meta {
             return false;
         }
         let mut seen = self.take_set();
-        let mut pending = vec![root];
+        let mut pending: smallvec::SmallVec<[Expr; 32]> = smallvec::smallvec![root];
         let mut found = false;
         while let Some(e) = pending.pop() {
             if !self.st.has_mvar(e) || !seen.insert(e) {
@@ -1285,10 +1285,12 @@ impl Meta {
     }
     /// Type-check `e` (Lean's `Meta.check`, at its default transparency `all`).
     pub fn check(&mut self, e: Expr) -> R<()> {
-        let mut seen = rustc_hash::FxHashSet::default();
-        self.with_transparency(super::Transparency::All, |m| m.check_go(e, &mut seen))
+        let mut seen = self.take_set();
+        let r = self.with_transparency(super::Transparency::All, |m| m.check_go(e, &mut seen));
+        self.give_set(seen);
+        r
     }
-    fn check_go(&mut self, e: Expr, seen: &mut rustc_hash::FxHashSet<Expr>) -> R<()> {
+    fn check_go(&mut self, e: Expr, seen: &mut super::mpool::ExprSet) -> R<()> {
         if !seen.insert(e) {
             return Ok(());
         }
@@ -1386,7 +1388,7 @@ impl Meta {
             let body = self.st.instantiate_rev(body, &locals);
             (locals, body)
         };
-        let mut seen = rustc_hash::FxHashSet::default();
+        let mut seen = super::mpool::ExprSet::new();
         for x in locals {
             let decl = &self.fvars[self.fvar_id(x) as usize];
             let (ty, value) = (decl.ty, decl.val);
@@ -1520,8 +1522,8 @@ impl Meta {
     /// The `let` variables after position `start` that `e` mentions, added to `set` (`collectLetDeclsFrom`).
     fn collect_let_decls(&mut self, e: Expr, start: usize, pos: &FxHashMap<u32, usize>, set: &mut rustc_hash::FxHashSet<u32>) {
         let e = self.instantiate_mvars(e);
-        let mut seen = rustc_hash::FxHashSet::default();
-        let mut todo = vec![e];
+        let mut seen = self.take_set();
+        let mut todo: smallvec::SmallVec<[Expr; 32]> = smallvec::smallvec![e];
         while let Some(e) = todo.pop() {
             if !self.st.has_fvar(e) || !seen.insert(e) {
                 continue;
@@ -1539,6 +1541,7 @@ impl Meta {
                 _ => {}
             }
         }
+        self.give_set(seen);
     }
 
     /// `fun xs => v`, eta-reduced at each binder that is not a `let` (`mkBinding`'s `etaReduce`): after the
@@ -2415,13 +2418,14 @@ impl Meta {
     }
 
     fn proj_delta(&mut self, t: Expr, s: Expr, i: u32) -> R<bool> {
-        let mut t = self.whnf_core_defeq(t)?;
-        let mut s = self.whnf_core_defeq(s)?;
+        let mut t = if self.opts.diagnostics { self.whnf_core(t)? } else { self.whnf_core_defeq(t)? };
+        let mut s = if self.opts.diagnostics { self.whnf_core(s)? } else { self.whnf_core_defeq(s)? };
         if self.quick(t, s)? == LB::True {
             return Ok(true);
         }
         loop {
-            if let (E::Proj(m1, j1, _), E::Proj(m2, j2, _)) = (self.st.get(t), self.st.get(s))
+            if !self.opts.diagnostics
+                && let (E::Proj(m1, j1, _), E::Proj(m2, j2, _)) = (self.st.get(t), self.st.get(s))
                 && m1 == m2
                 && self.st.ex.proj_index_eq(j1, j2)
                 && self.checkpoint_defeq(true, |me| me.defeq(t, s))?
