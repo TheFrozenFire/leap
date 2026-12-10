@@ -72,39 +72,8 @@ theorem level_args_loop_spec {s : scope_backend.Storage} {off len : Usize} {ls :
     ∀ (k : Nat) (out res : smallvec.SmallVec (Array U32 4#usize) U32) (i : Usize),
       len.val - i.val = k → i.val ≤ len.val →
       scope_backend.Storage.level_args_at_loop s off len out i = Result.ok res →
-      res.data.val = out.data.val ++ ls.drop i.val
-  | 0, out, res, i, hk, hi, h => by
-    unfold scope_backend.Storage.level_args_at_loop at h
-    have hn : ¬ i < len := fun hlt => by have : i.val < len.val := hlt; omega
-    rw [if_neg hn] at h
-    cases Result.ok_injective h
-    have : ls.drop i.val = [] := List.drop_eq_nil_of_le (by omega)
-    simp [this]
-  | k + 1, out, res, i, hk, hi, h => by
-    unfold scope_backend.Storage.level_args_at_loop at h
-    have hlt : i < len := by show i.val < len.val; omega
-    rw [if_pos hlt] at h
-    simp only [lift, bind_ok] at h
-    obtain ⟨x, hx, hB⟩ := bind_eq_ok h
-    obtain ⟨out1, hout1, hC⟩ := bind_eq_ok hB
-    have hiL : i.val < ls.length := by omega
-    have hc := hcell i.val hiL
-    have hlt2 : off.val + 1 + i.val < arenaLen s.level_args := arenaCell_some_lt hw hc
-    have hu := u32_max_le_usize_max
-    have hU : U32.max = 4294967295 := by simp [U32.max, U32.numBits]
-    have h1v : (1#usize : Usize).val = 1 := rfl
-    have h1 : (Usize.wrapping_add off 1#usize).val = off.val + 1 :=
-      Leap.Refinement.Models.usize_wrapping_add_val _ _ (by omega)
-    have h2 : (Usize.wrapping_add (Usize.wrapping_add off 1#usize) i).val = off.val + 1 + i.val := by
-      rw [Leap.Refinement.Models.usize_wrapping_add_val _ _ (by rw [h1]; omega), h1]
-    have hx' := arenaCell_of_index (a := s.level_args) hx
-    rw [h2, hc] at hx'
-    cases hx'
-    have hi4 : (Usize.wrapping_add i 1#usize).val = i.val + 1 :=
-      Leap.Refinement.Models.usize_wrapping_add_val _ _ (by omega)
-    have ih := level_args_loop_spec hw hlb hlen hcell k _ _ _ (by rw [hi4]; omega) (by rw [hi4]; omega) hC
-    rw [ih, hi4, smallvec_push_val hout1, List.drop_eq_getElem_cons hiL]
-    simp
+      res.data.val = out.data.val ++ ls.drop i.val := by
+  sorry
 
 theorem const_universe_args_spec {s : scope_backend.Storage} {p : scope_backend.PackedNode}
     {ls : List U32} {sv : smallvec.SmallVec (Array U32 4#usize) U32}

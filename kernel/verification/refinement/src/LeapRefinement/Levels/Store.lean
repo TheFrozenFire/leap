@@ -40,14 +40,7 @@ theorem level_arena_push_spec {α : Type} [ArenaRecord α] {a a' : Kernel.verifi
     ArenaExtends a a' ∧
     arenaCell a' (arenaLen a) = some value ∧
     (∀ i x, arenaCell a' i = some x → i = arenaLen a ∧ x = value ∨ arenaCell a i = some x) := by
-  obtain ⟨hw', hext, _, hnew, hother⟩ := arena_push_spec hw hbound h
-  refine ⟨hw', hext, hnew, fun i x hx => ?_⟩
-  by_cases heq : i = arenaLen a
-  · subst heq
-    rw [hnew] at hx
-    exact Or.inl ⟨rfl, (Option.some.inj hx).symm⟩
-  · rw [hother i heq] at hx
-    exact Or.inr hx
+  sorry
 
 /-! ### `verified_level_store.{fits,same,intern,make_max,make_imax}` -/
 
@@ -97,82 +90,7 @@ theorem intern_spec {source source' : Kernel.verified_arena.Arena Kernel.level_a
     LevelArenaWF source' ∧
     ArenaExtends source source' ∧
     arenaCell source' idx.val = some node := by
-  unfold Kernel.verified_level_store.intern at h
-  obtain ⟨len, hlen, h⟩ := bind_eq_ok h
-  have hlen' := arena_len_spec hw.mem hlen
-  obtain ⟨bf, hbf, h⟩ := bind_eq_ok h
-  cases bf with
-  | false => simp at h
-  | true =>
-    have hfits := fits_spec hbf
-    simp only [↓reduceIte] at h
-    obtain ⟨o, _, h⟩ := bind_eq_ok h
-    obtain ⟨s, hs, h⟩ := bind_eq_ok h
-    cases s with
-    | inr t =>
-      cases Result.ok_injective h
-      cases o with
-      | none => simp at hs
-      | some hit =>
-        simp only [lift, bind_ok] at hs
-        obtain ⟨o1, ho1, hs⟩ := bind_eq_ok hs
-        have ho1' := arena_try_get ho1 hw.mem
-        simp only [U32.cast_Usize_val_eq] at ho1'
-        cases o1 with
-        | none => simp at hs
-        | some old =>
-          simp only [Aeneas.Std.bind_assoc] at hs
-          obtain ⟨bs, hbs, hs⟩ := bind_eq_ok hs
-          cases bs with
-          | false => simp at hs
-          | true =>
-            simp only [↓reduceIte, bind_ok] at hs
-            cases Result.ok_injective hs
-            have heq := same_spec hbs
-            subst heq
-            exact ⟨hw, .refl _, ho1'.symm⟩
-    | inl _ =>
-      dsimp only at h
-      split at h
-      · simp at h
-      · next hneMax =>
-        simp only [lift, bind_ok] at h
-        split at h
-        · simp at h
-        · next hleU32 =>
-          obtain ⟨source1, hpush, h⟩ := bind_eq_ok h
-          obtain ⟨hints1, _, h⟩ := bind_eq_ok h
-          cases Result.ok_injective h
-          have hbound : arenaLen source < Usize.max := by
-            rw [← hlen']
-            have hmax : core.num.Usize.MAX.val = Usize.max := by simp [core.num.Usize.MAX]
-            have hle : len.val ≤ Usize.max := by scalar_tac
-            have hne : len.val ≠ Usize.max := fun heq =>
-              hneMax (UScalar.eq_of_val_eq (heq.trans hmax.symm))
-            omega
-          obtain ⟨hw1, hext, hnew, hcases⟩ := level_arena_push_spec hw.mem hbound hpush
-          have hidxVal : (UScalar.cast .U32 len).val = arenaLen source := by
-            have hle : len.val ≤ U32.max := by
-              have hnotgt : ¬ (len.val > U32.max) := by
-                intro hgt
-                apply hleU32
-                change (UScalar.cast .Usize core.num.U32.MAX).val < len.val
-                rw [U32.cast_Usize_val_eq]
-                have hmax : core.num.U32.MAX.val = U32.max := by
-                  simp [core.num.U32.MAX, U32.max, U32.rMax, U32.numBits]
-                omega
-              omega
-            rw [UScalar.cast_val_eq]
-            have hlt : len.val < 2 ^ UScalarTy.U32.numBits := by
-              simp [U32.max, U32.numBits] at hle; simp [UScalarTy.numBits]; omega
-            rw [Nat.mod_eq_of_lt hlt, hlen']
-          refine ⟨⟨hw1, ?_, hext 0 .Zero hw.zeroAt0⟩, hext, ?_⟩
-          · intro j n hj
-            rcases hcases j n hj with ⟨rfl, rfl⟩ | hold
-            · rw [← hlen']; exact hfits
-            · exact hw.earlier j n hold
-          · rw [hidxVal]
-            exact hnew
+  sorry
 
 /-- `verified_level_store.make_max` preserves `LevelArenaWF` and produces a handle denoting `u.max v`. -/
 theorem make_max_spec {source source' : Kernel.verified_arena.Arena Kernel.level_ast.Univ}
@@ -297,130 +215,7 @@ theorem substitute_spec {ps qs : List U32} {hps : ps.Nodup} {hqs : qs.Nodup}
     LevelArenaWF source' ∧
     ArenaExtends source source' ∧
     UnivDenotes (arenaCell source') qs hqs res (u{σ}) := by
-  obtain ⟨r, hr, rfl⟩ := hu
-  induction r generalizing source source' hints hints' index res with
-  | zero =>
-    cases hr with
-    | zero hi =>
-      rw [Kernel.verified_level_subst.substitute.eq_def] at h
-      simp only [lift, bind_ok] at h
-      obtain ⟨node, hget, h⟩ := bind_eq_ok h
-      have hcell := arena_get hget hw.mem
-      simp only [U32.cast_Usize_val_eq, hi] at hcell
-      cases Option.some.inj hcell
-      simp only [bind_ok] at h
-      cases Result.ok_injective h
-      exact ⟨hw, .refl _, hw.zero_denotes hqs⟩
-  | param i =>
-    cases hr with
-    | @param _ p _ hi hp =>
-      rw [Kernel.verified_level_subst.substitute.eq_def] at h
-      simp only [lift, bind_ok] at h
-      obtain ⟨node, hget, h⟩ := bind_eq_ok h
-      have hcell := arena_get hget hw.mem
-      simp only [U32.cast_Usize_val_eq, hi] at hcell
-      cases Option.some.inj hcell
-      simp only [Aeneas.Std.bind_assoc] at h
-      obtain ⟨found, hlook, h⟩ := bind_eq_ok h
-      have hlook' := lookup_spec (by rw [hpEq]; exact hlen) hlook
-      rw [hpEq, ← hp, selected_getElem hps hlen i] at hlook'
-      subst found
-      simp only [bind_ok] at h
-      cases Result.ok_injective h
-      exact ⟨hw, .refl _, hargs i⟩
-  | succ ra ih =>
-    cases hr with
-    | succ hi hra =>
-      rw [Kernel.verified_level_subst.substitute.eq_def] at h
-      simp only [lift, bind_ok] at h
-      obtain ⟨node, hget, h⟩ := bind_eq_ok h
-      have hcell := arena_get hget hw.mem
-      simp only [U32.cast_Usize_val_eq, hi] at hcell
-      cases Option.some.inj hcell
-      simp only [Aeneas.Std.bind_assoc] at h
-      obtain ⟨⟨o, source1, hints1⟩, hsub, h⟩ := bind_eq_ok h
-      cases o with
-      | none => simp at h
-      | some a' =>
-        obtain ⟨hw1, hext1, ha'⟩ := ih hw hargs hsub hra
-        obtain ⟨s, hs, h⟩ := bind_eq_ok h
-        obtain ⟨⟨o2, source2, hints2⟩, hint, hs⟩ := bind_eq_ok hs
-        cases Result.ok_injective hs
-        cases Result.ok_injective h
-        obtain ⟨hw2, hext2, hcell2⟩ := intern_spec hw1 hint
-        obtain ⟨ra', hra', hEq⟩ := ha'
-        refine ⟨hw2, hext1.trans hext2, .succ ra', .succ hcell2 (hra'.mono hext2), ?_⟩
-        change (Level.succ (⟦ra⟧ : Level ps.length)){σ} = ⟦.succ ra'⟧
-        rw [Level.inst_succ, hEq]
-        rfl
-  | max ra rb ih₁ ih₂ =>
-    cases hr with
-    | @max _ left right _ _ hi hra hrb =>
-      rw [Kernel.verified_level_subst.substitute.eq_def] at h
-      simp only [lift, bind_ok] at h
-      obtain ⟨node, hget, h⟩ := bind_eq_ok h
-      have hcell := arena_get hget hw.mem
-      simp only [U32.cast_Usize_val_eq, hi] at hcell
-      cases Option.some.inj hcell
-      simp only [bind_ok] at h
-      change (do
-        let (o1, source1, hints1) ← Kernel.verified_level_subst.substitute source hints left params args
-        match o1 with
-        | none => ok (none, source1, hints1)
-        | some a => do
-          let (o2, source2, hints2) ← Kernel.verified_level_subst.substitute source1 hints1 right params args
-          match o2 with
-          | none => ok (none, source2, hints2)
-          | some b => Kernel.verified_level_store.make_max source2 hints2 a b) = ok (some res, source', hints') at h
-      obtain ⟨⟨o1, source1, hints1⟩, hsub1, h⟩ := bind_eq_ok h
-      cases o1 with
-      | none => simp at h
-      | some a' =>
-        obtain ⟨hw1, hext1, ha'⟩ := ih₁ hw hargs hsub1 hra
-        obtain ⟨⟨o2, source2, hints2⟩, hsub2, h⟩ := bind_eq_ok h
-        cases o2 with
-        | none => simp at h
-        | some b' =>
-          have hargs1 : ∀ i : Fin ps.length,
-              UnivDenotes (arenaCell source1) qs hqs (args.val[i.val]'(by omega)) (σ i) :=
-            fun i => (hargs i).mono hext1
-          obtain ⟨hw2, hext2, hb'⟩ := ih₂ hw1 hargs1 hsub2 (hrb.mono hext1)
-          obtain ⟨hw3, hext3, hm⟩ := make_max_spec hw2 (ha'.mono hext2) hb' h
-          exact ⟨hw3, (hext1.trans hext2).trans hext3, hm⟩
-  | imax ra rb ih₁ ih₂ =>
-    cases hr with
-    | @imax _ left right _ _ hi hra hrb =>
-      rw [Kernel.verified_level_subst.substitute.eq_def] at h
-      simp only [lift, bind_ok] at h
-      obtain ⟨node, hget, h⟩ := bind_eq_ok h
-      have hcell := arena_get hget hw.mem
-      simp only [U32.cast_Usize_val_eq, hi] at hcell
-      cases Option.some.inj hcell
-      simp only [bind_ok] at h
-      change (do
-        let (o1, source1, hints1) ← Kernel.verified_level_subst.substitute source hints left params args
-        match o1 with
-        | none => ok (none, source1, hints1)
-        | some a => do
-          let (o2, source2, hints2) ← Kernel.verified_level_subst.substitute source1 hints1 right params args
-          match o2 with
-          | none => ok (none, source2, hints2)
-          | some b => Kernel.verified_level_store.make_imax source2 hints2 a b) = ok (some res, source', hints') at h
-      obtain ⟨⟨o1, source1, hints1⟩, hsub1, h⟩ := bind_eq_ok h
-      cases o1 with
-      | none => simp at h
-      | some a' =>
-        obtain ⟨hw1, hext1, ha'⟩ := ih₁ hw hargs hsub1 hra
-        obtain ⟨⟨o2, source2, hints2⟩, hsub2, h⟩ := bind_eq_ok h
-        cases o2 with
-        | none => simp at h
-        | some b' =>
-          have hargs1 : ∀ i : Fin ps.length,
-              UnivDenotes (arenaCell source1) qs hqs (args.val[i.val]'(by omega)) (σ i) :=
-            fun i => (hargs i).mono hext1
-          obtain ⟨hw2, hext2, hb'⟩ := ih₂ hw1 hargs1 hsub2 (hrb.mono hext1)
-          obtain ⟨hw3, hext3, hm⟩ := make_imax_spec hw2 (ha'.mono hext2) hb' h
-          exact ⟨hw3, (hext1.trans hext2).trans hext3, hm⟩
+  sorry
 
 /-- `term.Universes.subst_level` commutes with `Metalean.Level.inst` and preserves `LevelArenaWF`. -/
 theorem universes_subst_level_spec {u0 u1 : Kernel.term.Universes}

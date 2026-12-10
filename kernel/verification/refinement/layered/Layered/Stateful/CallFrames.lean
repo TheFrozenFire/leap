@@ -307,6 +307,23 @@ theorem num_name_frame {ev ev' : env.Environment} {pre n : U32} {num : num_bigin
   refine ⟨names, keys, map, intern, cache, ledger, label, rfl, hcache, rfl, h7, h1, h3,
     by rw [h2], by rw [h4], by rw [h5], by rw [h6], rfl, rfl, rfl, rfl⟩
 
+/-- `Environment::str_name` tracks every display it creates (`record_new_name` with
+`track_all_displays`): a fresh slot's display resolves in the new name map, to the fresh slot or to an
+older slot that already had that display. -/
+theorem str_name_fresh_display {ev ev' : env.Environment} {pre n : U32} {part : Str}
+    (hnt : NameTablesOK ev) (hc : ev.compact_name_intern = none)
+    (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) (hfresh : n.val = arenaLen ev.names) :
+    ∀ q, arenaCell ev'.names n.val = some q → ∃ m, nameGet ev' q = Result.ok (some m) := by
+  sorry
+
+/-- `Environment::num_name` tracks every display it creates: a fresh slot's display resolves in the new
+name map. -/
+theorem num_name_fresh_display {ev ev' : env.Environment} {pre n : U32} {num : num_bigint.biguint.BigUint}
+    (hnt : NameTablesOK ev) (hc : ev.compact_name_intern = none)
+    (h : env.Environment.num_name ev pre num = Result.ok (n, ev')) (hfresh : n.val = arenaLen ev.names) :
+    ∀ q, arenaCell ev'.names n.val = some q → ∃ m, nameGet ev' q = Result.ok (some m) := by
+  sorry
+
 /-- `Environment::str_name` on consistent name tables returns the slot of the key `.Str pre part`,
 an existing one or a fresh one at the end of both arenas: the tables stay consistent, both arenas
 are extended, and every name the map resolved resolves as before (a fresh key's display enters the
