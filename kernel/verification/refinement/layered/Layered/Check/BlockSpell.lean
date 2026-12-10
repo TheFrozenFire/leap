@@ -105,6 +105,7 @@ theorem check_block_spelled {input recorded input1' input3 inp2 out4 input5 out 
   have sp3 : Spelled input3.env nm := st.spelled hnt1 hnm (by rw [he1]; exact sp)
   have hP := cacheTrackedAt_trackPred inp2.env
   have T4 := generate_inner_trackP hP hgi ⟨inp2, T, fun _ _ => rfl⟩
+    (by rw [he2]; exact reserved_recursor_names_compact (by rw [he1]; exact hc) hrrn)
   have T5 := install_inductive_metadata_trackP hP hmeta T4 hp
   have T6 := validate_all_trackP hP hval T5
   exact Spelled.of_spellings hnm (fun text hs => (T6.names text hs).trans (by rw [he2])) keys rows sp3
