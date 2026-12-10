@@ -92,7 +92,7 @@ theorem unannotated_loop_ok :
         rw [Array.val_to_slice] at hmem
         simp only [↓reduceIte, bind_ok] at h
         unwind h
-        obtain ⟨raw', hr', hu⟩ := ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h hw _ ha
+        obtain ⟨raw', hr', hu⟩ := ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h hw _ ha
         exact ⟨raw', hr', .unary hmem hu⟩
     case App g1 arg1 =>
       subst nf
@@ -117,7 +117,7 @@ theorem unannotated_loop_ok :
           rw [Array.val_to_slice] at hmem
           simp only [↓reduceIte, bind_ok] at h
           unwind h
-          obtain ⟨raw', hr', hu⟩ := ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h hw _ hb
+          obtain ⟨raw', hr', hu⟩ := ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h hw _ hb
           exact ⟨raw', hr', .binary hmem hu⟩
 
 /-- `inductive::unannotated` (`inductive.rs:403-425`): the result strips gadget annotations off the
@@ -147,7 +147,7 @@ theorem unannotated_ok {ck ck' : check.Checker} {ty e : U32} (hw : TermStoreWF c
   obtain ⟨r, hr, h⟩ := bind_eq_ok h
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
   exact ⟨gadgets, rfl, hsome, hnone, fun raw hraw =>
-    unannotated_loop_ok _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr hw raw hraw⟩
+    unannotated_loop_ok _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr hw raw hraw⟩
 
 #print axioms unannotated_ok
 
