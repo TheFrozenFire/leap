@@ -183,8 +183,6 @@ struct SpecialNames {
     lc_unreachable: NativeName,
     with_ptr_eq: NativeName,
     with_ptr_eq_unsafe: NativeName,
-    name_alt: NativeName,
-    name_k: NativeName,
 }
 
 impl SpecialNames {
@@ -211,8 +209,6 @@ impl SpecialNames {
         let lc_unreachable = st.names.of("lcUnreachable");
         let with_ptr_eq = st.names.of("withPtrEq");
         let with_ptr_eq_unsafe = st.names.of("withPtrEqUnsafe");
-        let name_alt = st.names.of("_alt");
-        let name_k = st.names.of("_k");
         Self {
             lc_proof,
             lc_proof_const,
@@ -235,8 +231,6 @@ impl SpecialNames {
             lc_unreachable,
             with_ptr_eq,
             with_ptr_eq_unsafe,
-            name_alt,
-            name_k,
         }
     }
 }
@@ -661,16 +655,6 @@ impl<'a> ToLcnfRunner<'a> {
         }
         env::to_lcnf_flags_insert(rt, decl_name, flags);
         Ok(flags)
-    }
-
-    fn fresh_user_name<C: Core>(&self, rt: &mut Rt<MetaHost<C>>, base: NativeName) -> ToR<NativeName> {
-        let base = syntax::lean_name_owned(&mut rt.host, base);
-        // Core.mkFreshUserName advances nextMacroScope in the active Core.State.
-        // The LCNF overlay owns ngen and leaves the macro-scope counter in that state.
-        let name = unwrap_est(lean_rt::calls::core_mk_fresh_user_name(
-            rt, base, self.core_ctx, self.core_st, Erased,
-        )?)?;
-        Ok(syntax::native_name_ref(&mut rt.host, name.borrow()))
     }
 
     fn cleanup_binder_name<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, bn: NativeName) -> Obj<Name> {
@@ -1539,63 +1523,6 @@ impl<'a> ToLcnfRunner<'a> {
         Ok((flags & (FLAG_CASES_ON_LIKE | FLAG_NO_CONFUSION)) != 0)
     }
 
-    fn normalize_alt<C: Core>(
-        &mut self,
-        rt: &mut Rt<MetaHost<C>>,
-        e: Expr,
-        num_params: usize,
-    ) -> ToR<Expr> {
-        let saved_lctx = rt.elab().m.lctx();
-        let res = (|| -> ToR<Expr> {
-            let mut cur = e;
-            let mut xs: SmallVec<[Expr; 8]> = SmallVec::new();
-            while let E::Lam(bn, bi, d, b) = rt.elab().m.st_ref().get(cur) {
-                let d_inst = if xs.is_empty() { d } else { rt.elab().m.st().instantiate_rev(d, &xs) };
-                let fv = self.open_meta_local(rt, bn, d_inst, None, bi);
-                xs.push(fv);
-                cur = b;
-            }
-            if xs.len() == num_params {
-                return Ok(e);
-            }
-            let body = if xs.is_empty() { cur } else { rt.elab().m.st().instantiate_rev(cur, &xs) };
-            if xs.len() > num_params {
-                let tail_lam = rt.elab().m.mk_lambda(&xs[num_params..], body).map_err(|_| ToLcnfErr::BailToLean)?;
-                let k_name = self.fresh_user_name(rt, self.special.name_k)?;
-                let tail_ty = self.infer_type(rt, tail_lam)?;
-                let let_fv = self.open_meta_local(rt, k_name, tail_ty, Some(tail_lam), BI::Default);
-                let let_e = rt.elab().m.mk_lambda(&[let_fv], let_fv).map_err(|_| ToLcnfErr::BailToLean)?;
-                rt.elab().m.mk_lambda(&xs[..num_params], let_e).map_err(|_| ToLcnfErr::BailToLean)
-            } else {
-                let need = num_params - xs.len();
-                let mut e_ty = self.infer_type(rt, e)?;
-                let mut ys: SmallVec<[Expr; 8]> = SmallVec::with_capacity(need);
-                for _ in 0..need {
-                    e_ty = rt
-                        .elab()
-                        .m
-                        .with_transparency(Transparency::Default, |m| m.whnf(e_ty))
-                        .map_err(|_| ToLcnfErr::BailToLean)?;
-                    match rt.elab().m.st_ref().get(e_ty) {
-                        E::Pi(bn, bi, d, b) => {
-                            let fv = self.open_meta_local(rt, bn, d, None, bi);
-                            ys.push(fv);
-                            e_ty = rt.elab().m.st().instantiate1(b, fv);
-                        }
-                        _ => break,
-                    }
-                }
-                let mut all: SmallVec<[Expr; 8]> = SmallVec::with_capacity(xs.len() + ys.len());
-                all.extend_from_slice(&xs);
-                all.extend_from_slice(&ys);
-                let app = rt.elab().m.st().apps(e, &ys);
-                rt.elab().m.mk_lambda(&all, app).map_err(|_| ToLcnfErr::BailToLean)
-            }
-        })();
-        rt.elab().m.set_lctx(saved_lctx);
-        res
-    }
-
     fn constant_replacer<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, e: Expr) -> ToR<Option<Expr>> {
         let (fn_e, args) = rt.elab().m.st().app_args(e);
         let E::Const(decl_name, us_id) = rt.elab().m.st_ref().get(fn_e) else {
@@ -1621,37 +1548,30 @@ impl<'a> ToLcnfRunner<'a> {
             if args.len() < arity {
                 return Ok(Some(self.eta_expand_n(rt, e, arity - args.len())?));
             }
-            let first_alt = (mi.num_params + 1 + mi.num_discrs) as usize;
-            let overapplied = &args[arity..];
-            let mut call_args: SmallVec<[Expr; 16]> = args[..arity].iter().copied().collect();
-            let saved_lctx = rt.elab().m.lctx();
-            let inlined = (|| -> ToR<Expr> {
-                let mut let_fvars: SmallVec<[Expr; 8]> = SmallVec::with_capacity(mi.alt_num_params.len());
-                for (i, &nparams) in mi.alt_num_params.iter().enumerate() {
-                    let alt_idx = first_alt + i;
-                    let alt = self.normalize_alt(rt, call_args[alt_idx], nparams as usize)?;
-                    let alt_name = self.fresh_user_name(rt, self.special.name_alt)?;
-                    let alt_ty = self.infer_type(rt, alt)?;
-                    let fv = self.open_meta_local(rt, alt_name, alt_ty, Some(alt), BI::Default);
-                    call_args[alt_idx] = fv;
-                    let_fvars.push(fv);
-                }
-                let (lparams, val) = {
-                    let c = rt.elab().m.find(decl_name).ok_or(ToLcnfErr::BailToLean)?;
-                    let v = match &c.kind {
-                        ConstKind::Def { value, .. } | ConstKind::Opaque { value, .. } => *value,
-                        _ => return Err(ToLcnfErr::BailToLean),
-                    };
-                    (c.lparams.clone(), v)
-                };
-                let us: SmallVec<[Level; 4]> = rt.elab().m.st_ref().lv.list_get(us_id).iter().copied().collect();
-                let inst_val = rt.elab().m.st().instantiate_lparams(val, &lparams, &us);
-                let beta_val = rt.elab().m.st().beta(inst_val, &call_args);
-                rt.elab().m.mk_lambda(&let_fvars, beta_val).map_err(|_| ToLcnfErr::BailToLean)
-            })();
-            rt.elab().m.set_lctx(saved_lctx);
-            let inlined = inlined?;
-            return Ok(Some(rt.elab().m.st().apps(inlined, overapplied)));
+            // Lean's matcher expansion opens the alternatives as local lets. Classifying their
+            // types can itself open binders, which share the compiler's Core name generator.
+            let name = syntax::lean_name_owned(&mut rt.host, decl_name);
+            let us: SmallVec<[Level; 4]> = rt.elab().m.st_ref().lv.list_get(us_id).iter().copied().collect();
+            let levels = Obj::list_of(us.iter().map(|&u| handles::level(&mut rt.host, u)));
+            let info = super::records::matcher_info(rt, &mi)?;
+            let alt_params = Obj::array_of(mi.alt_num_params.iter().map(|&n| Obj::of_u64(n.into())));
+            let matcher_args = Obj::array_of(args[..arity].iter().map(|&a| boundary::lean_expr(&mut rt.host, a)));
+            let source_ctx = rt.elab().m.lctx();
+            let lctx = super::state::lean_lctx(rt, source_ctx)?;
+            let mut ctx = lean_rt::calls::fresh_meta_context(rt, Obj::scalar(0))?.into_mut();
+            ctx.set_lctx(lctx);
+            let ctx = ctx.into_obj();
+            let state = lean_rt::calls::meta_state_default(rt)?;
+            let state = rt.new_ref(state);
+            let inlined = self.overlay.with_core(rt, self.core_st, ToLcnfErr::BailToLean, |rt| {
+                unwrap_est(lean_rt::calls::lcnf_inline_matcher_alts(
+                    rt, name, levels, info, alt_params, Obj::small(0), matcher_args, Obj::empty(),
+                    ctx.borrow(), state.borrow(), self.core_ctx, self.core_st, Erased,
+                )?)
+            })?;
+            self.env = self.core_st.with_value(rt, |st| st.env().to_owned());
+            let inlined = boundary::to_expr_here(rt, inlined.borrow())?;
+            return Ok(Some(rt.elab().m.st().apps(inlined, &args[arity..])));
         }
         let flags = self.const_flags(rt, decl_name)?;
         if (flags & FLAG_MATCHER_LIKE) != 0 {

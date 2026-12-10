@@ -3249,10 +3249,10 @@ pub fn lcnf_infer_const_type<H: Host>(rt: &mut Rt<H>, decl_name: Obj<Name>, us: 
     rt.call_stub(539, (decl_name, us, a, a3, a4, a5, field6, ))
 }
 
-/// `Lean.Core.mkFreshUserName : Lean.Name → Lean.Core.CoreM Lean.Name`
+/// `_private.Lean.Compiler.LCNF.ToLCNF.0.Lean.Compiler.LCNF.ToLCNF.constantReplacer.inlineMatcher.aux : Lean.Name → List Lean.Level → Lean.Meta.Match.MatcherInfo → Array Nat → Nat → Array Lean.Expr → Array Lean.Expr → Lean.Meta.MetaM Lean.Expr`
 #[inline(always)]
-pub fn core_mk_fresh_user_name<H: Host>(rt: &mut Rt<H>, n: Obj<Name>, a: Ref<'_, CoreContext>, a2: Ref<'_, StRef<CoreState>>, field3: Erased) -> R<Obj<EstOut<Any, Any, Name>>> {
-    rt.call_stub(540, (n, a, a2, field3, ))
+pub fn lcnf_inline_matcher_alts<H: Host>(rt: &mut Rt<H>, decl_name: Obj<Name>, us: Obj<List<Level>>, info: Obj<MatcherInfo>, alt_num_params: Obj<Array<Nat>>, i: Obj<Nat>, args: Obj<Array<Expr>>, let_f_vars: Obj<Array<Expr>>, a: Ref<'_, MetaContext>, a8: Ref<'_, StRef<MetaState>>, a9: Ref<'_, CoreContext>, a10: Ref<'_, StRef<CoreState>>, field11: Erased) -> R<Obj<EstOut<Any, Any, Expr>>> {
+    rt.call_stub(540, (decl_name, us, info, alt_num_params, i, args, let_f_vars, a, a8, a9, a10, field11, ))
 }
 
 /// `Lean.Name.append : Lean.Name → Lean.Name → Lean.Name`
@@ -3809,7 +3809,7 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Lean.Compiler.LCNF.getOtherDeclBaseType", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<List<Level>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Expr>> as Param>::PASS }),
     ("Lean.Compiler.LCNF.getOtherDeclMonoType", Sig { params: &[<Obj<Name> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Expr>> as Param>::PASS }),
     ("Lean.Compiler.LCNF.InferType.Pure.inferConstType", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<List<Level>> as Param>::PASS, <Ref<'static, LcnfCompilerContext> as Param>::PASS, <Ref<'static, StRef<CompilerMState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Expr>> as Param>::PASS }),
-    ("Lean.Core.mkFreshUserName", Sig { params: &[<Obj<Name> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Name>> as Param>::PASS }),
+    ("_private.Lean.Compiler.LCNF.ToLCNF.0.Lean.Compiler.LCNF.ToLCNF.constantReplacer.inlineMatcher.aux", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<List<Level>> as Param>::PASS, <Obj<MatcherInfo> as Param>::PASS, <Obj<Array<Nat>> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Array<Expr>> as Param>::PASS, <Obj<Array<Expr>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Expr>> as Param>::PASS }),
     ("Lean.Name.append", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <Obj<Name> as Param>::PASS }),
     ("Lean.Compiler.LCNF.checkWithPtrEqType", Sig { params: &[<Obj<Expr> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
 ];
