@@ -424,14 +424,14 @@ theorem check_block_front (hRA : RecursorNamesAuthFrame)
         obtain ⟨⟨rVal, input6⟩, hvalidate, hbody⟩ := bind_eq_ok hbody
         obtain ⟨mapped, hmap, hbody⟩ := bind_eq_ok hbody
         obtain ⟨hmapped, hp⟩ := Prod.mk.inj (Result.ok_injective hbody)
-        have hafter := (Prod.mk.inj hp).1
+        obtain ⟨hafter, hchecks⟩ := Prod.mk.inj hp
         have hval := blockMapErrOk (hmap.trans (congrArg Result.ok hmapped))
         subst rVal input6
         have hm := check_block_with_store_loop_mem _ _ _ hused1
         unfold SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter
           core.slice.Slice.iter at hiter
         cases Result.ok_injective hiter
-        exact ⟨used1, input5, by simpa only [sliceRest, List.drop_zero, alloc.vec.Vec.val] using hm, hinstall, hvalidate⟩
+        exact ⟨used1, input5, by simpa only [sliceRest, List.drop_zero, alloc.vec.Vec.val] using hm, hinstall, hvalidate, hchecks.symm⟩
       case supplied =>
         intro recs hRecursors
         subst recursors

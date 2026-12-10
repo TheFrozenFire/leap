@@ -669,6 +669,29 @@ theorem reserved_recursor_names_texts {inp inp' : parse.Input} {names : Slice U3
   cases Result.ok_injective hiter
   exact (reserved_recursor_names_loop_tables _ inp _ (recnames, inp') h1 hnt hc).2.1
 
+private theorem reservedNamesLoopCompact :
+    ∀ (it : core.slice.iter.Iter U32) (inp : parse.Input) (names : alloc.vec.Vec U32)
+      (out : alloc.vec.Vec U32 × parse.Input),
+      inductive.reserved_recursor_names_loop it inp names = Result.ok out →
+      inp.env.compact_name_intern = none → out.2.env.compact_name_intern = none := by
+  partial_induct inductive.reserved_recursor_names_loop
+  intro loop ih it inp names out h hc
+  obtain ⟨⟨next, _⟩, -, h⟩ := bind_eq_ok h
+  cases next with
+  | none => cases Result.ok_injective h; exact hc
+  | some _ =>
+    obtain ⟨⟨_, _⟩, hname, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    exact ih _ _ _ _ h (str_name_compact hc hname)
+
+/-- The reserved recursor names are interned without enabling the compact name table. -/
+theorem reserved_recursor_names_compact {inp out : parse.Input} {names : Slice U32} {ns : alloc.vec.Vec U32}
+    (hc : inp.env.compact_name_intern = none)
+    (h : inductive.reserved_recursor_names inp names = Result.ok (ns, out)) : out.env.compact_name_intern = none := by
+  unfold inductive.reserved_recursor_names at h
+  obtain ⟨it, -, h⟩ := bind_eq_ok h
+  exact reservedNamesLoopCompact it inp _ _ h hc
+
 /-- `inductive::reserved_recursor_names` keeps consistent name tables consistent and the known constants,
 and interns names whose texts are not reserved. -/
 theorem recursorNamesFrame_of (hRA : RecursorNamesAuthFrame) : RecursorNamesFrame := by

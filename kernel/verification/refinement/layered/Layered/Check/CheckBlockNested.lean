@@ -143,28 +143,6 @@ theorem generate_nested_nested_ok (hauth : AuthorizedMono)
 
 #print axioms generate_nested_nested_ok
 
-private theorem reservedNamesLoopCompact :
-    ∀ (it : core.slice.iter.Iter U32) (inp : parse.Input) (names : alloc.vec.Vec U32)
-      (out : alloc.vec.Vec U32 × parse.Input),
-      inductive.reserved_recursor_names_loop it inp names = Result.ok out →
-      inp.env.compact_name_intern = none → out.2.env.compact_name_intern = none := by
-  partial_induct inductive.reserved_recursor_names_loop
-  intro loop ih it inp names out h hc
-  obtain ⟨⟨next, _⟩, -, h⟩ := bind_eq_ok h
-  cases next with
-  | none => cases Result.ok_injective h; exact hc
-  | some _ =>
-    obtain ⟨⟨_, _⟩, hname, h⟩ := bind_eq_ok h
-    obtain ⟨_, -, h⟩ := bind_eq_ok h
-    exact ih _ _ _ _ h (str_name_compact hc hname)
-
-private theorem reservedNamesCompact {inp out : parse.Input} {names : Slice U32} {ns : alloc.vec.Vec U32}
-    (h : inductive.reserved_recursor_names inp names = Result.ok (ns, out))
-    (hc : inp.env.compact_name_intern = none) : out.env.compact_name_intern = none := by
-  unfold inductive.reserved_recursor_names at h
-  obtain ⟨it, -, h⟩ := bind_eq_ok h
-  exact reservedNamesLoopCompact it inp _ _ h hc
-
 private theorem installMetadataLoopCompact (rec refl : Bool) (nested : Usize) (res : U32) :
     ∀ (it : core.iter.adapters.zip.Zip (core.slice.iter.Iter inductive.Ind) (core.slice.iter.Iter U32))
       (inp out : parse.Input),
@@ -253,7 +231,7 @@ theorem check_block_nested_ok (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsVali
   obtain ⟨store, taken, after, checked, htake, hafter, hout, henv, _, _, input3, recnames, out4,
     decls, recursive, reflexive, nested, res, ils, checks4, i0, hi0, _, _, _, _, _, _, hlen, _,
     ht3, _, hnames3, henv3, _, hcache3, htotal3, hroute3, hholder3, hbase3, hnt3, hgood3, _,
-    hok3, hlw3, hinst3, hxN3, hxL3, ⟨input1, hframe, hreserve⟩, hgen, hflat, htail, ⟨used, metadata, hmeta, hval, _⟩, G, hinv⟩ :=
+    hok3, hlw3, hinst3, hxN3, hxL3, ⟨input1, hframe, hreserve⟩, hgen, hflat, htail, ⟨used, metadata, hmeta, hval, _⟩, ⟨G, hinv⟩, _⟩ :=
     check_block_generated_ok hRA hbv vf hokI hlwI hinstI hEI hKI cached hclosed names route
       checks base hntI hcI hnp h
   have screenResult : ∃ screen, inductive.may_have_nested input3 (alloc.vec.Vec.deref inds)
@@ -273,7 +251,7 @@ theorem check_block_nested_ok (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsVali
     _, _, hnew, hreplace, _⟩ := generate_nested_split hgen hnested
   refine ⟨nst, inp1, checks1, nst1, inp2, hnew, hreplace, fun hmap => ?_⟩
   have hEnv3 : EnvOK input3.t input3.env input3.context rows := ht3.symm ▸ henv3
-  have hCompact3 := reservedNamesCompact hreserve (by rw [hframe.1, henv]; exact hcI)
+  have hCompact3 := reserved_recursor_names_compact (by rw [hframe.1, henv]; exact hcI) hreserve
   have ihfacts (i : inductive.Ind) (hi : i ∈ inds.val) : DeclFacts input3.t input3.env i.d :=
     (hfsI i hi).grow hxN3 hEI.namesWF hnt3.1 hnames3
   obtain ⟨nst2, auxrecnames, recmap, inputR, inp0, inpA, generated, ilsA, checksA, ck5, t7, hcount,
