@@ -67,6 +67,14 @@ theorem OuterOKIn.with_depths {A : Bool} {rows : U32 → Option env.Decl} {en : 
     (h : OuterOKIn A rows en) (d depth : U32) : OuterOKIn A rows { en with d := d, depth := depth } :=
   { h with nat := by cases A <;> exact h.nat }
 
+/-- Without native authorization, the world of an engine whose term arenas extend `M`'s, over the same
+environment and known constants, extends the world of `M`. -/
+theorem natFree_engineWorld_extends {M F : nbe.Engine}
+    (hxN : TermArenasExtend M.t.scope F.t.scope) (hxL : ArenaExtends M.t.u.levels F.t.u.levels)
+    (henv : F.env = M.env) (hkn : F.known = M.known) :
+    WorldExtends (natFree (engineWorld M)) (natFree (engineWorld F)) := by
+  sorry
+
 /-- The world of an engine whose term arenas extend `M`'s, over the same environment and known constants,
 extends the world of `M` under a mode; with native authorization on, authorization must persist. -/
 theorem worldIn_extends {A : Bool} {M F : nbe.Engine}
@@ -75,16 +83,16 @@ theorem worldIn_extends {A : Bool} {M F : nbe.Engine}
     WorldExtends (worldIn A M) (worldIn A F) := by
   sorry
 
-/-- The engine invariant does not read the term store beyond the world it is stated over, nor the
-locals past those its ghost records, nor the local binders: it carries to an engine with extended terms
-and appended locals that the world still matches. -/
-theorem _root_.Layered.Nbe.Physical.Inv.with_terms_locals {W : World} {G : Ghost} {Δ : Ctx}
+/-- The engine invariant does not read the locals past those its ghost records, nor the local binders:
+it carries along a world extension that reflects native operations to an engine with extended terms and
+appended locals that the extended world matches. -/
+theorem _root_.Layered.Nbe.Physical.Inv.with_terms_locals {W W' : World} {G : Ghost} {Δ : Ctx}
     {en : nbe.Engine} {t' : term.Terms} {lv : alloc.vec.Vec (U32 × Option U32)}
     {lb : alloc.vec.Vec (U32 × U32)} {xs : List (U32 × Option U32)} (h : Inv W G Δ en)
-    (hw : WorldMatches W { en with t := t', locals := lv, local_binders := lb })
-    (hxN : TermArenasExtend en.t.scope t'.scope) (hxL : ArenaExtends en.t.u.levels t'.u.levels)
+    (hX : WorldExtends W W') (href : ∀ n op, W'.natOp n = some op → W.natOp n = some op)
+    (hw : WorldMatches W' { en with t := t', locals := lv, local_binders := lb })
     (hlv : lv.val = en.locals.val ++ xs) :
-    Inv W G Δ { en with t := t', locals := lv, local_binders := lb } := by
+    Inv W' G Δ { en with t := t', locals := lv, local_binders := lb } := by
   sorry
 
 /-- The recognized native operations of an engine's world read the environment's names, not the term
