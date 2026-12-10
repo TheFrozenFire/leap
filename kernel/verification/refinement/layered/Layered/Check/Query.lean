@@ -181,7 +181,36 @@ theorem query_checker_ok {rows : U32 → Option env.Decl} {ev : env.Environment}
       ck.en.context = synthetic.Context.LIVE ∧ ck.en.known = kn ∧ ck.en.locals.val = [] ∧
       Δ.params = params.val ∧ Δ.unsafe_ = false ∧ Δ.partial_ = false ∧
       ck.gadgets = none := by
-  sorry
+  obtain ⟨v, ck0, hv, hck0, rfl⟩ := hq
+  unfold check.Checker.new check.Checker.with_safety at hck0
+  obtain ⟨store1, hs1, hck0⟩ := bind_eq_ok hck0
+  obtain ⟨en, hnew, hck0⟩ := bind_eq_ok hck0
+  cases Result.ok_injective hck0
+  obtain ⟨het, heenv, hectx, hekn, hpk, hex, hloc, -, -, -, -, -⟩ := engine_new_fields hnew
+  have hkn : en.known = kn := (Result.ok_injective (hekn.symm.trans hK))
+  have hvv : v.val = params.val := clone_u32_val hv
+  obtain ⟨hsinv1, hctx1, -⟩ := store_new_local_context_inv hstore hs1
+  have hfresh1 : ∀ lid, G.locals store1.context.val lid = none := fun lid =>
+    hstore.localsContextBound _ lid (by omega)
+  have hW : engineWorld en = staticWorld t ev synthetic.Context.LIVE kn :=
+    engineWorld_eq_staticWorld het heenv hectx hkn
+  have hWo : engineWorld { en with native := .OnDemand } = staticWorld t ev synthetic.Context.LIVE kn :=
+    engineWorld_eq_staticWorld het heenv hectx hkn
+  have hnb : ∀ e' : nbe.Engine, e'.packed = en.packed → e'.extra = en.extra → e'.t = en.t → NodeOverlayOK e' :=
+    fun e' hp hx _ => ⟨fun k x h => by rw [hp, hpk] at h; cases h, fun k x h => by rw [hx, hex] at h; cases h⟩
+  have hKO : KnownOK ev synthetic.Context.LIVE kn :=
+    knownOK_of_context (fun h => by simp [synthetic.Context.LIVE] at h) hK
+  have hw : WorldMatches (engineWorld en) en :=
+    engineWorld_matches (rows := rows) (by rw [het]; exact hok) (by rw [het]; exact hlw)
+      (hnb en rfl rfl rfl) (engine_new_declMetaClass hE.table hnew)
+      (by rw [het, heenv, hectx]; exact hE) (by rw [heenv, hectx, hkn]; exact hKO)
+      (fun n hn => by rw [hW] at hn ⊢; exact hNat n hn)
+  rw [hW] at hw
+  obtain ⟨G', hinv, hsinv', -, -, -⟩ := engine_new_of_store_inv hsinv1 hfresh1 hnew hw
+  refine ⟨G', _, by rw [hWo]; exact inv_on_demand hinv, ⟨by rw [het]; exact hok, by rw [het]; exact hlw,
+    by rw [het]; exact hinst, hnb _ rfl rfl rfl, by rw [het, heenv, hectx]; exact hE,
+    by rw [heenv, hectx, hkn]; exact hKO, fun n hn => by rw [hWo] at hn ⊢; exact hNat n hn⟩,
+    hWo, hsinv', het, heenv, hectx, hkn, hloc, hvv, rfl, rfl, rfl⟩
 
 #print axioms query_checker_ok
 
