@@ -129,7 +129,10 @@ theorem PackageCapture.spellings {entry : parse.Input} {checks : nbe.Store} (p :
     {rows : U32 → Option env.Decl} (table : EnvRows entry.env rows) :
     ∀ (i : Nat) (text : Str) (o : Option U32), (knownTexts.map toStr)[i]? = some text →
       (knownOptions p.ctx.known)[i]? = some o → parse.views.Input.spelling entry text = Result.ok o := by
-  sorry
+  intro i text o ht hi
+  have scope := p.spelling_agrees T.cached (NameMapTotal.of_unpacked T.flat) T.route table
+  rw [← scope text (known_spelling (List.mem_of_getElem? ht))]
+  exact p.resolutions T.cached.1 i text o ht hi
 
 /-- A positive known slot has the raw spelling key of a present row. -/
 theorem slot_of_spelling {inp : parse.Input} {rows : U32 → Option env.Decl} {k : nbe.Known}
