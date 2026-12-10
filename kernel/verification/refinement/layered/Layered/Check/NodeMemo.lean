@@ -438,8 +438,43 @@ directly. -/
 theorem memo_truncate_len {memo memo' : node_memo.NodeMemo Bool} {len : Usize}
     (h : node_memo.NodeMemo.truncate core.marker.CopyBool Bool.Insts.CoreDefaultDefault memo len = Result.ok memo') :
     memo'.len.val = min memo.len.val len.val := by
-  sorry
+  unfold node_memo.NodeMemo.truncate at h
+  split at h
+  · rename_i hge
+    cases Result.ok_injective h
+    rw [Nat.min_eq_left (by scalar_tac : memo.len.val ≤ len.val)]
+  · rename_i hlt0
+    have hlt : len.val < memo.len.val := by scalar_tac
+    obtain ⟨at_, -, h⟩ := bind_eq_ok h
+    obtain ⟨i, -, h⟩ := bind_eq_ok h
+    obtain ⟨keep, -, h⟩ := bind_eq_ok h
+    obtain ⟨v, -, h⟩ := bind_eq_ok h
+    obtain ⟨i1, -, h⟩ := bind_eq_ok h
+    split at h
+    · obtain ⟨⟨sl, back⟩, hdm, h⟩ := bind_eq_ok h
+      simp only [lift, alloc.vec.Vec.deref_mut] at hdm
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hdm)
+      obtain ⟨⟨o, gback⟩, hgm, h⟩ := bind_eq_ok h
+      cases o with
+      | none =>
+        simp only at h
+        cases Result.ok_injective h
+        rw [Nat.min_eq_right (le_of_lt hlt)]
+      | some o1 =>
+        cases o1 with
+        | none =>
+          simp only at h
+          cases Result.ok_injective h
+          rw [Nat.min_eq_right (le_of_lt hlt)]
+        | some page =>
+          obtain ⟨k, -, h⟩ := bind_eq_ok h
+          obtain ⟨page1, -, h⟩ := bind_eq_ok h
+          cases Result.ok_injective h
+          rw [Nat.min_eq_right (le_of_lt hlt)]
+    · cases Result.ok_injective h
+      rw [Nat.min_eq_right (le_of_lt hlt)]
 
+#print axioms memo_truncate_len
 #print axioms memo_cover_tail
 #print axioms memo_get_flag
 #print axioms memo_replace_tail
