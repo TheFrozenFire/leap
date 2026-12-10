@@ -458,159 +458,6 @@ inductive OpenRun (n : Usize) :
       OpenRun n { c1 with en := { c1.en with t := t1 } } ls1 bs1 es q' c' ls' bs' →
       OpenRun n c ls bs (e :: es) q c' ls' bs'
 
-private theorem nat_nodup_bound : ∀ (M : Nat) (l : List Nat), l.Nodup → (∀ x ∈ l, x < M) → l.length ≤ M
-  | 0, [], _, _ => Nat.le_refl _
-  | 0, x :: _, _, h => absurd (h x (List.mem_cons_self ..)) (Nat.not_lt_zero _)
-  | M + 1, l, hnd, h => by
-    by_cases hm : M ∈ l
-    · have h1 := nat_nodup_bound M (l.erase M) (hnd.erase M) (fun x hx => by
-        have hx' := (hnd.mem_erase_iff).mp hx
-        have := h x hx'.2
-        omega)
-      have := List.length_erase_of_mem hm
-      omega
-    · have h1 := nat_nodup_bound M l hnd (fun x hx => by
-        have := h x hx
-        have : x ≠ M := fun e => hm (e ▸ hx)
-        omega)
-      omega
-
-open Layered.Nbe Layered.Nbe.Physical in
-/-- The binders `open` steps under form a chain of nodes of the final store whose readings are strictly
-nested. -/
-private theorem openSteps_chain (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl} {G : Ghost}
-    {Δ : Ctx} {q : Usize} {c c' : check.Checker} {ls ls' : alloc.vec.Vec U32} {e body : U32} {k : Nat}
-    (hs : OpenSteps q c ls e k c' ls' body) :
-    ∀ {te : RawTerm} {fs : List RawTerm},
-      Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → RawTermDenotes (termCell c.en.t.scope) e te →
-      List.Forall₂ (RawTermDenotes (termCell c.en.t.scope)) ls.val fs →
-      (ls.val ≠ [] → c.en.locals.val ≠ []) →
-      ∃ L : List (U32 × RawTerm), L.length = k ∧
-        (∀ x ∈ (e, te) :: L, RawTermDenotes (termCell c'.en.t.scope) x.1 x.2) ∧
-        ((e, te) :: L).Pairwise (fun a b => sizeOf b.2 < sizeOf a.2) := by
-  induction hs with
-  | done =>
-    intro te fs _ _ hte _ _
-    exact ⟨[], rfl, by simpa using hte, List.pairwise_singleton _ _⟩
-  | @lamFirst c ls e ty b ty1 t1 x c1 ls1 k c' ls' body hq hcell hsub hloc' hpush hrest ih =>
-    intro te fs hinv ho hte hls hlne
-    have hdv : (alloc.vec.Vec.deref ls).val = ls.val := by simp [alloc.vec.Vec.deref, Slice.from_val]
-    have hlne' : (alloc.vec.Vec.deref ls).val ≠ [] → c.en.locals.val ≠ [] := by rw [hdv]; exact hlne
-    have hls' : List.Forall₂ (RawTermDenotes (termCell c.en.t.scope)) (alloc.vec.Vec.deref ls).val fs := by
-      rw [hdv]; exact hls
-    obtain ⟨rt, rb, rfl, hty, hb⟩ := rtd_lam_of_cell hcell hte
-    obtain ⟨hq1, -⟩ := subst_many_post hF (values := alloc.vec.Vec.deref ls) hinv ho hlne' hty hls' hsub
-    obtain ⟨xv, -, hlv, hxc, -, hq2⟩ :=
-      checker_local_post (ck := { c with en := { c.en with t := t1 } }) hq1.inv hq1.outer hloc'
-    have hx12 := hq1.xN.trans hq2.xN
-    have hls1 := Leap.Refinement.Models.vec_push_val hpush
-    have hls1d : List.Forall₂ (RawTermDenotes (termCell c1.en.t.scope)) ls1.val (fs ++ [.free xv]) := by
-      rw [hls1]; exact forall2_snoc (hls.imp fun _ _ h => h.mono hx12.cells) (.free hxc)
-    have hl1 : ls1.val ≠ [] → c1.en.locals.val ≠ [] := fun _ => by rw [hlv]; simp
-    obtain ⟨hpost, -⟩ := openSteps_post hF hrest hq2.inv hq2.outer (hb.mono hx12.cells) hls1d hl1
-    obtain ⟨L, hL, hden, hpw⟩ := ih hq2.inv hq2.outer (hb.mono hx12.cells) hls1d hl1
-    refine ⟨(b, rb) :: L, by simp [hL], ?_, ?_⟩
-    · intro y hy
-      rcases List.mem_cons.mp hy with rfl | hy
-      · exact (RawTermDenotes.lam hcell hty hb).mono (hx12.trans hpost.xN).cells
-      · exact hden y hy
-    · refine List.pairwise_cons.mpr ⟨fun y hy => ?_, hpw⟩
-      have hlt : sizeOf rb < sizeOf (RawTerm.lam rt rb) := by simp only [RawTerm.lam.sizeOf_spec]; omega
-      rcases List.mem_cons.mp hy with rfl | hy
-      · exact hlt
-      · exact Nat.lt_trans ((List.pairwise_cons.mp hpw).1 y hy) hlt
-  | @letFirst c ls e ty v b ty1 t1 v1 t2 x c1 ls1 k c' ls' body hq hcell hsub hsub2 hloc' hpush hrest ih =>
-    intro te fs hinv ho hte hls hlne
-    have hdv : (alloc.vec.Vec.deref ls).val = ls.val := by simp [alloc.vec.Vec.deref, Slice.from_val]
-    have hlne' : (alloc.vec.Vec.deref ls).val ≠ [] → c.en.locals.val ≠ [] := by rw [hdv]; exact hlne
-    have hls' : List.Forall₂ (RawTermDenotes (termCell c.en.t.scope)) (alloc.vec.Vec.deref ls).val fs := by
-      rw [hdv]; exact hls
-    obtain ⟨rt, rv, rb, rfl, hty, hv, hb⟩ := rtd_let_of_cell hcell hte
-    obtain ⟨hq1, -⟩ := subst_many_post hF (values := alloc.vec.Vec.deref ls) hinv ho hlne' hty hls' hsub
-    obtain ⟨hq1b, -⟩ := subst_many_post hF (en := { c.en with t := t1 }) (values := alloc.vec.Vec.deref ls)
-      hq1.inv hq1.outer hlne' (hv.mono hq1.xN.cells) (hls'.imp fun _ _ h => h.mono hq1.xN.cells) hsub2
-    obtain ⟨xv, -, hlv, hxc, -, hq2⟩ :=
-      checker_local_post (ck := { c with en := { c.en with t := t2 } }) hq1b.inv hq1b.outer hloc'
-    have hx12 := (hq1.xN.trans hq1b.xN).trans hq2.xN
-    have hls1 := Leap.Refinement.Models.vec_push_val hpush
-    have hls1d : List.Forall₂ (RawTermDenotes (termCell c1.en.t.scope)) ls1.val (fs ++ [.free xv]) := by
-      rw [hls1]; exact forall2_snoc (hls.imp fun _ _ h => h.mono hx12.cells) (.free hxc)
-    have hl1 : ls1.val ≠ [] → c1.en.locals.val ≠ [] := fun _ => by rw [hlv]; simp
-    obtain ⟨hpost, -⟩ := openSteps_post hF hrest hq2.inv hq2.outer (hb.mono hx12.cells) hls1d hl1
-    obtain ⟨L, hL, hden, hpw⟩ := ih hq2.inv hq2.outer (hb.mono hx12.cells) hls1d hl1
-    refine ⟨(b, rb) :: L, by simp [hL], ?_, ?_⟩
-    · intro y hy
-      rcases List.mem_cons.mp hy with rfl | hy
-      · exact (RawTermDenotes.letE hcell hty hv hb).mono (hx12.trans hpost.xN).cells
-      · exact hden y hy
-    · refine List.pairwise_cons.mpr ⟨fun y hy => ?_, hpw⟩
-      have hlt : sizeOf rb < sizeOf (RawTerm.letE rt rv rb) := by simp only [RawTerm.letE.sizeOf_spec]; omega
-      rcases List.mem_cons.mp hy with rfl | hy
-      · exact hlt
-      · exact Nat.lt_trans ((List.pairwise_cons.mp hpw).1 y hy) hlt
-  | @lamLater c ls e ty b k c' ls' body hq hcell hrest ih =>
-    intro te fs hinv ho hte hls hlne
-    obtain ⟨rt, rb, rfl, hty, hb⟩ := rtd_lam_of_cell hcell hte
-    obtain ⟨hpost, -⟩ := openSteps_post hF hrest hinv ho hb hls hlne
-    obtain ⟨L, hL, hden, hpw⟩ := ih hinv ho hb hls hlne
-    refine ⟨(b, rb) :: L, by simp [hL], ?_, ?_⟩
-    · intro y hy
-      rcases List.mem_cons.mp hy with rfl | hy
-      · exact (RawTermDenotes.lam hcell hty hb).mono hpost.xN.cells
-      · exact hden y hy
-    · refine List.pairwise_cons.mpr ⟨fun y hy => ?_, hpw⟩
-      have hlt : sizeOf rb < sizeOf (RawTerm.lam rt rb) := by simp only [RawTerm.lam.sizeOf_spec]; omega
-      rcases List.mem_cons.mp hy with rfl | hy
-      · exact hlt
-      · exact Nat.lt_trans ((List.pairwise_cons.mp hpw).1 y hy) hlt
-  | @letLater c ls e ty v b k c' ls' body hq hcell hrest ih =>
-    intro te fs hinv ho hte hls hlne
-    obtain ⟨rt, rv, rb, rfl, hty, hv, hb⟩ := rtd_let_of_cell hcell hte
-    obtain ⟨hpost, -⟩ := openSteps_post hF hrest hinv ho hb hls hlne
-    obtain ⟨L, hL, hden, hpw⟩ := ih hinv ho hb hls hlne
-    refine ⟨(b, rb) :: L, by simp [hL], ?_, ?_⟩
-    · intro y hy
-      rcases List.mem_cons.mp hy with rfl | hy
-      · exact (RawTermDenotes.letE hcell hty hv hb).mono hpost.xN.cells
-      · exact hden y hy
-    · refine List.pairwise_cons.mpr ⟨fun y hy => ?_, hpw⟩
-      have hlt : sizeOf rb < sizeOf (RawTerm.letE rt rv rb) := by simp only [RawTerm.letE.sizeOf_spec]; omega
-      rcases List.mem_cons.mp hy with rfl | hy
-      · exact hlt
-      · exact Nat.lt_trans ((List.pairwise_cons.mp hpw).1 y hy) hlt
-
-/-- A strictly nested chain of readings in one store has distinct handles, so fewer than `2 ^ 32` of them follow
-its head. -/
-private theorem chain_length_lt {nodes : Nat → Option expr_ast.Node} {e : U32} {te : RawTerm}
-    {L : List (U32 × RawTerm)} (hden : ∀ x ∈ (e, te) :: L, RawTermDenotes nodes x.1 x.2)
-    (hpw : ((e, te) :: L).Pairwise (fun a b => sizeOf b.2 < sizeOf a.2)) : L.length < 2 ^ 32 := by
-  have hne : ((e, te) :: L).Pairwise (fun a b => a.1.val ≠ b.1.val) := by
-    refine List.Pairwise.imp_of_mem (fun {a b} ha hb hab heq => ?_) hpw
-    have hh : a.1 = b.1 := UScalar.eq_of_val_eq heq
-    have := RawTermDenotes.functional (hden a ha) (hh ▸ hden b hb)
-    rw [this] at hab
-    exact Nat.lt_irrefl _ hab
-  have hnd : (((e, te) :: L).map (fun x => x.1.val)).Nodup := List.pairwise_map.mpr hne
-  have hb := nat_nodup_bound (2 ^ 32) _ hnd (fun x hx => by
-    obtain ⟨y, -, rfl⟩ := List.mem_map.mp hx
-    exact y.1.hBounds)
-  simp at hb
-  omega
-
-open Layered.Nbe Layered.Nbe.Physical in
-/-- Opening the binders of a term in a query pass opens fewer than `2 ^ 32` of them: the term denotes a
-raw term, so its nested binders have strictly smaller denotations and are distinct nodes of the term
-store (kept through the run by the checker invariants), which `U32` handles address, and the term
-itself is one more. -/
-theorem OpenRun.count_lt (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx}
-    {n : Usize} {c c' : check.Checker} {bs ls' bs' : alloc.vec.Vec U32}
-    {e : U32} {es : List U32} {q : Usize} {ta : RawTerm}
-    (hinv : Inv (engineWorld c.en) G Δ c.en) (ho : OuterOK rows c.en)
-    (hta : RawTermDenotes (termCell c.en.t.scope) e ta)
-    (hrun : OpenRun n c (alloc.vec.Vec.new U32) bs (e :: es) q c' ls' bs') :
-    n.val < 2 ^ 32 := by
-  sorry
-
 theorem open_loop0_ok (n : Usize) :
     ∀ (iter : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter U32)) (c : check.Checker)
       (locals bodies : alloc.vec.Vec U32) out,
@@ -945,6 +792,163 @@ theorem openSteps_first (hF : NativeAuthorizedFrame) {rows : U32 → Option env.
     exact hob
   | lamLater hq0 => intro _ _ _ _ _ _ _ hq; exact absurd hq hq0
   | letLater hq0 => intro _ _ _ _ _ _ _ hq; exact absurd hq hq0
+
+private theorem nat_nodup_bound : ∀ (M : Nat) (l : List Nat), l.Nodup → (∀ x ∈ l, x < M) → l.length ≤ M
+  | 0, [], _, _ => Nat.le_refl _
+  | 0, x :: _, _, h => absurd (h x (List.mem_cons_self ..)) (Nat.not_lt_zero _)
+  | M + 1, l, hnd, h => by
+    by_cases hm : M ∈ l
+    · have h1 := nat_nodup_bound M (l.erase M) (hnd.erase M) (fun x hx => by
+        have hx' := (hnd.mem_erase_iff).mp hx
+        have := h x hx'.2
+        omega)
+      have := List.length_erase_of_mem hm
+      omega
+    · have h1 := nat_nodup_bound M l hnd (fun x hx => by
+        have := h x hx
+        have : x ≠ M := fun e => hm (e ▸ hx)
+        omega)
+      omega
+
+open Layered.Nbe Layered.Nbe.Physical in
+/-- The binders `open` steps under form a chain of nodes of the final store whose readings are strictly
+nested. -/
+private theorem openSteps_chain (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl} {G : Ghost}
+    {Δ : Ctx} {q : Usize} {c c' : check.Checker} {ls ls' : alloc.vec.Vec U32} {e body : U32} {k : Nat}
+    (hs : OpenSteps q c ls e k c' ls' body) :
+    ∀ {te : RawTerm} {fs : List RawTerm},
+      Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en → RawTermDenotes (termCell c.en.t.scope) e te →
+      List.Forall₂ (RawTermDenotes (termCell c.en.t.scope)) ls.val fs →
+      (ls.val ≠ [] → c.en.locals.val ≠ []) →
+      ∃ L : List (U32 × RawTerm), L.length = k ∧
+        (∀ x ∈ (e, te) :: L, RawTermDenotes (termCell c'.en.t.scope) x.1 x.2) ∧
+        ((e, te) :: L).Pairwise (fun a b => sizeOf b.2 < sizeOf a.2) := by
+  induction hs with
+  | done =>
+    intro te fs _ _ hte _ _
+    exact ⟨[], rfl, by simpa using hte, List.pairwise_singleton _ _⟩
+  | @lamFirst c ls e ty b ty1 t1 x c1 ls1 k c' ls' body hq hcell hsub hloc' hpush hrest ih =>
+    intro te fs hinv ho hte hls hlne
+    have hdv : (alloc.vec.Vec.deref ls).val = ls.val := by simp [alloc.vec.Vec.deref, Slice.from_val]
+    have hlne' : (alloc.vec.Vec.deref ls).val ≠ [] → c.en.locals.val ≠ [] := by rw [hdv]; exact hlne
+    have hls' : List.Forall₂ (RawTermDenotes (termCell c.en.t.scope)) (alloc.vec.Vec.deref ls).val fs := by
+      rw [hdv]; exact hls
+    obtain ⟨rt, rb, rfl, hty, hb⟩ := rtd_lam_of_cell hcell hte
+    obtain ⟨hq1, -⟩ := subst_many_post hF (values := alloc.vec.Vec.deref ls) hinv ho hlne' hty hls' hsub
+    obtain ⟨xv, -, hlv, hxc, -, hq2⟩ :=
+      checker_local_post (ck := { c with en := { c.en with t := t1 } }) hq1.inv hq1.outer hloc'
+    have hx12 := hq1.xN.trans hq2.xN
+    have hls1 := Leap.Refinement.Models.vec_push_val hpush
+    have hls1d : List.Forall₂ (RawTermDenotes (termCell c1.en.t.scope)) ls1.val (fs ++ [.free xv]) := by
+      rw [hls1]; exact forall2_snoc (hls.imp fun _ _ h => h.mono hx12.cells) (.free hxc)
+    have hl1 : ls1.val ≠ [] → c1.en.locals.val ≠ [] := fun _ => by rw [hlv]; simp
+    obtain ⟨hpost, -⟩ := openSteps_post hF hrest hq2.inv hq2.outer (hb.mono hx12.cells) hls1d hl1
+    obtain ⟨L, hL, hden, hpw⟩ := ih hq2.inv hq2.outer (hb.mono hx12.cells) hls1d hl1
+    refine ⟨(b, rb) :: L, by simp [hL], ?_, ?_⟩
+    · intro y hy
+      rcases List.mem_cons.mp hy with rfl | hy
+      · exact (RawTermDenotes.lam hcell hty hb).mono (hx12.trans hpost.xN).cells
+      · exact hden y hy
+    · refine List.pairwise_cons.mpr ⟨fun y hy => ?_, hpw⟩
+      have hlt : sizeOf rb < sizeOf (RawTerm.lam rt rb) := by simp only [RawTerm.lam.sizeOf_spec]; omega
+      rcases List.mem_cons.mp hy with rfl | hy
+      · exact hlt
+      · exact Nat.lt_trans ((List.pairwise_cons.mp hpw).1 y hy) hlt
+  | @letFirst c ls e ty v b ty1 t1 v1 t2 x c1 ls1 k c' ls' body hq hcell hsub hsub2 hloc' hpush hrest ih =>
+    intro te fs hinv ho hte hls hlne
+    have hdv : (alloc.vec.Vec.deref ls).val = ls.val := by simp [alloc.vec.Vec.deref, Slice.from_val]
+    have hlne' : (alloc.vec.Vec.deref ls).val ≠ [] → c.en.locals.val ≠ [] := by rw [hdv]; exact hlne
+    have hls' : List.Forall₂ (RawTermDenotes (termCell c.en.t.scope)) (alloc.vec.Vec.deref ls).val fs := by
+      rw [hdv]; exact hls
+    obtain ⟨rt, rv, rb, rfl, hty, hv, hb⟩ := rtd_let_of_cell hcell hte
+    obtain ⟨hq1, -⟩ := subst_many_post hF (values := alloc.vec.Vec.deref ls) hinv ho hlne' hty hls' hsub
+    obtain ⟨hq1b, -⟩ := subst_many_post hF (en := { c.en with t := t1 }) (values := alloc.vec.Vec.deref ls)
+      hq1.inv hq1.outer hlne' (hv.mono hq1.xN.cells) (hls'.imp fun _ _ h => h.mono hq1.xN.cells) hsub2
+    obtain ⟨xv, -, hlv, hxc, -, hq2⟩ :=
+      checker_local_post (ck := { c with en := { c.en with t := t2 } }) hq1b.inv hq1b.outer hloc'
+    have hx12 := (hq1.xN.trans hq1b.xN).trans hq2.xN
+    have hls1 := Leap.Refinement.Models.vec_push_val hpush
+    have hls1d : List.Forall₂ (RawTermDenotes (termCell c1.en.t.scope)) ls1.val (fs ++ [.free xv]) := by
+      rw [hls1]; exact forall2_snoc (hls.imp fun _ _ h => h.mono hx12.cells) (.free hxc)
+    have hl1 : ls1.val ≠ [] → c1.en.locals.val ≠ [] := fun _ => by rw [hlv]; simp
+    obtain ⟨hpost, -⟩ := openSteps_post hF hrest hq2.inv hq2.outer (hb.mono hx12.cells) hls1d hl1
+    obtain ⟨L, hL, hden, hpw⟩ := ih hq2.inv hq2.outer (hb.mono hx12.cells) hls1d hl1
+    refine ⟨(b, rb) :: L, by simp [hL], ?_, ?_⟩
+    · intro y hy
+      rcases List.mem_cons.mp hy with rfl | hy
+      · exact (RawTermDenotes.letE hcell hty hv hb).mono (hx12.trans hpost.xN).cells
+      · exact hden y hy
+    · refine List.pairwise_cons.mpr ⟨fun y hy => ?_, hpw⟩
+      have hlt : sizeOf rb < sizeOf (RawTerm.letE rt rv rb) := by simp only [RawTerm.letE.sizeOf_spec]; omega
+      rcases List.mem_cons.mp hy with rfl | hy
+      · exact hlt
+      · exact Nat.lt_trans ((List.pairwise_cons.mp hpw).1 y hy) hlt
+  | @lamLater c ls e ty b k c' ls' body hq hcell hrest ih =>
+    intro te fs hinv ho hte hls hlne
+    obtain ⟨rt, rb, rfl, hty, hb⟩ := rtd_lam_of_cell hcell hte
+    obtain ⟨hpost, -⟩ := openSteps_post hF hrest hinv ho hb hls hlne
+    obtain ⟨L, hL, hden, hpw⟩ := ih hinv ho hb hls hlne
+    refine ⟨(b, rb) :: L, by simp [hL], ?_, ?_⟩
+    · intro y hy
+      rcases List.mem_cons.mp hy with rfl | hy
+      · exact (RawTermDenotes.lam hcell hty hb).mono hpost.xN.cells
+      · exact hden y hy
+    · refine List.pairwise_cons.mpr ⟨fun y hy => ?_, hpw⟩
+      have hlt : sizeOf rb < sizeOf (RawTerm.lam rt rb) := by simp only [RawTerm.lam.sizeOf_spec]; omega
+      rcases List.mem_cons.mp hy with rfl | hy
+      · exact hlt
+      · exact Nat.lt_trans ((List.pairwise_cons.mp hpw).1 y hy) hlt
+  | @letLater c ls e ty v b k c' ls' body hq hcell hrest ih =>
+    intro te fs hinv ho hte hls hlne
+    obtain ⟨rt, rv, rb, rfl, hty, hv, hb⟩ := rtd_let_of_cell hcell hte
+    obtain ⟨hpost, -⟩ := openSteps_post hF hrest hinv ho hb hls hlne
+    obtain ⟨L, hL, hden, hpw⟩ := ih hinv ho hb hls hlne
+    refine ⟨(b, rb) :: L, by simp [hL], ?_, ?_⟩
+    · intro y hy
+      rcases List.mem_cons.mp hy with rfl | hy
+      · exact (RawTermDenotes.letE hcell hty hv hb).mono hpost.xN.cells
+      · exact hden y hy
+    · refine List.pairwise_cons.mpr ⟨fun y hy => ?_, hpw⟩
+      have hlt : sizeOf rb < sizeOf (RawTerm.letE rt rv rb) := by simp only [RawTerm.letE.sizeOf_spec]; omega
+      rcases List.mem_cons.mp hy with rfl | hy
+      · exact hlt
+      · exact Nat.lt_trans ((List.pairwise_cons.mp hpw).1 y hy) hlt
+
+/-- A strictly nested chain of readings in one store has distinct handles, so fewer than `2 ^ 32` of them follow
+its head. -/
+private theorem chain_length_lt {nodes : Nat → Option expr_ast.Node} {e : U32} {te : RawTerm}
+    {L : List (U32 × RawTerm)} (hden : ∀ x ∈ (e, te) :: L, RawTermDenotes nodes x.1 x.2)
+    (hpw : ((e, te) :: L).Pairwise (fun a b => sizeOf b.2 < sizeOf a.2)) : L.length < 2 ^ 32 := by
+  have hne : ((e, te) :: L).Pairwise (fun a b => a.1.val ≠ b.1.val) := by
+    refine List.Pairwise.imp_of_mem (fun {a b} ha hb hab heq => ?_) hpw
+    have hh : a.1 = b.1 := UScalar.eq_of_val_eq heq
+    have := RawTermDenotes.functional (hden a ha) (hh ▸ hden b hb)
+    rw [this] at hab
+    exact Nat.lt_irrefl _ hab
+  have hnd : (((e, te) :: L).map (fun x => x.1.val)).Nodup := List.pairwise_map.mpr hne
+  have hb := nat_nodup_bound (2 ^ 32) _ hnd (fun x hx => by
+    obtain ⟨y, -, rfl⟩ := List.mem_map.mp hx
+    exact y.1.hBounds)
+  simp at hb
+  omega
+
+open Layered.Nbe Layered.Nbe.Physical in
+/-- Opening the binders of a term in a query pass opens fewer than `2 ^ 32` of them: the term denotes a
+raw term, so its nested binders have strictly smaller denotations and are distinct nodes of the term
+store (kept through the run by the checker invariants), which `U32` handles address, and the term
+itself is one more. -/
+theorem OpenRun.count_lt (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx}
+    {n : Usize} {c c' : check.Checker} {bs ls' bs' : alloc.vec.Vec U32}
+    {e : U32} {es : List U32} {q : Usize} {ta : RawTerm}
+    (hinv : Inv (engineWorld c.en) G Δ c.en) (ho : OuterOK rows c.en)
+    (hta : RawTermDenotes (termCell c.en.t.scope) e ta)
+    (hrun : OpenRun n c (alloc.vec.Vec.new U32) bs (e :: es) q c' ls' bs') :
+    n.val < 2 ^ 32 := by
+  cases hrun with
+  | cons hs _ _ _ _ =>
+    obtain ⟨L, hL, hden, hpw⟩ := openSteps_chain hF hs hinv ho hta (fs := []) .nil (fun h => absurd rfl h)
+    have := chain_length_lt hden hpw
+    omega
 
 #print axioms openSteps_first
 
