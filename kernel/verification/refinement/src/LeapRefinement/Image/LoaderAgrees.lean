@@ -1894,6 +1894,10 @@ theorem iterToList_of_runs {I T : Type _} {inst : core.iter.traits.iterator.Iter
     rw [alloc.vec.FromIteratorVec.iterToList, next]
     simp [ih]
 
+/-- The end-of-input rejection becomes the error `read_exact` gives on an empty input. -/
+theorem into_io_eof : ∃ e, Kernel.flat.Rejection.into_io .Eof = ok e :=
+  ⟨_, rfl⟩
+
 /-- An observation of a backing reads the backing's bytes. -/
 theorem observe_read {mapped : _root_.flat.mapped.Mapped} {all : Slice U8} {aligned : Bool}
     (hobs : Kernel.flat.observe mapped = ok (all, aligned)) : _root_.flat.mapped.Mapped.read mapped = ok all := by
@@ -1969,7 +1973,11 @@ theorem from_mapped_spec (mapped : _root_.flat.mapped.Mapped) (source : U64 × U
     simp only [core.result.Result.map_err_err,
       Kernel.flat.Rejection.into_io.Insts.CoreOpsFunctionFnOnceTupleRejectionError,
       Kernel.flat.Rejection.into_io.Insts.CoreOpsFunctionFnOnceTupleRejectionError.call_once]
-    cases e <;> simp [Kernel.flat.Rejection.into_io, _root_.flat.bad, WP.spec_ok, ImageOf]
+    cases e
+    case Eof =>
+      obtain ⟨err, h⟩ := into_io_eof
+      simp [h, WP.spec_ok, ImageOf]
+    all_goals simp [Kernel.flat.Rejection.into_io, _root_.flat.bad, WP.spec_ok, ImageOf]
   · -- an acceptance
     obtain ⟨hcount, hcl, hol, hrange⟩ := hr
     have hs : l.starts.val.length = l.ends.val.length := by

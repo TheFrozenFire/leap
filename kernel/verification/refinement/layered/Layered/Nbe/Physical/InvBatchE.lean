@@ -1767,12 +1767,12 @@ private theorem absent_arguments_loop1_spec {W G Δ} {en : nbe.Engine}
     partial_induct nbe.Engine.absent_arguments_loop1
     · intro loop ih t e c s v v1 v2 t1 t2 v3 i b k o b1 mode wanted i1 i2 i3 b2 a b3 i4 v4 o1 b4
         fo n0 i5 v5 ty0 val0 h0 b5 b6 o2 val1 bd ar us ty1 absent iter i6 s1 s2 s3 e1 absent'
-        h ht he hc hs hv hv1 hv2 ht1 ht2 hv3 hi hb hk ho hb1 hnxo hmode hwanted hi1 hi2 hi3 hb2 ha hb3
+        h ht he hc hs hv hv1 hv2 ht1 ht2 hv3 hi hb hk ho hb1 hmode hwanted hi1 hi2 hi3 hb2 ha hb3
         hi4 hv4 ho1 hb4 hfo hn0 hval0 hh0 hval1 hbd har hus hs1 hs2 hs3 he1
         hge hend hpis habs
       dsimp only at h
       subst ht; subst he; subst hc; subst hs; subst hv; subst hv1; subst hv2
-      subst ht1; subst ht2; subst hv3; subst hi; subst hb; subst hk; subst ho; subst hb1; subst hnxo; subst hmode; subst hwanted
+      subst ht1; subst ht2; subst hv3; subst hi; subst hb; subst hk; subst ho; subst hb1; subst hmode; subst hwanted
       subst hi1; subst hi2; subst hi3; subst hb2; subst ha; subst hb3; subst hi4; subst hv4
       subst ho1; subst hb4; subst hfo; subst n0; subst val0; subst h0; subst val1; subst bd
       subst ar; subst us; subst hs1; subst hs2; subst hs3; subst he1
@@ -1891,7 +1891,7 @@ private theorem absent_arguments_loop1_spec {W G Δ} {en : nbe.Engine}
               n i5 v5 ty0 value hints b5 b6 o2 value body arity used rest absent iter1 i6
               en.packed en.extra en.decl_meta en.env absent' h
               rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-              rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+              rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
               (by omega) (hend1.trans hend) hpis' habs
   intro ty1 absent absent' iter i5 v5 ty b5 b6 o2 i6 hge hend hpis habs h
   exact hP en.t en.env en.context en.s en.params en.locals en.local_binders en.local_infer
@@ -1900,7 +1900,7 @@ private theorem absent_arguments_loop1_spec {W G Δ} {en : nbe.Engine}
     en.trial_evals en.probe en.aborted en.failure n i5 v5 ty value hints b5 b6 o2 value body arity used
     ty1 absent iter i6 en.packed en.extra en.decl_meta en.env absent' h
     rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-    rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hge hend hpis habs
+    rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hge hend hpis habs
 
 theorem Inv.of_absent_arguments {W G Δ} {en en' : nbe.Engine} {n : U32} {mask : U64}
     (hinv : Inv W G Δ en) (h : nbe.Engine.absent_arguments en n = ok (mask, en')) :
