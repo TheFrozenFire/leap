@@ -141,8 +141,15 @@ theorem ParamsAhead.grow {a b : scope_backend.Storage} {L L' : alloc.vec.Vec (U3
 
 theorem ParamsAhead.mono {nodes : scope_backend.Storage} {locals : alloc.vec.Vec (U32 × Option U32)}
     {S : U32 → Bool} : ∀ {F F' : Nat → Prop} {hs : List U32}, (∀ i, F i → F' i) →
-      ParamsAhead nodes locals S F hs → ParamsAhead nodes locals S F' hs := by
-  sorry
+      ParamsAhead nodes locals S F hs → ParamsAhead nodes locals S F' hs
+  | _, _, [], _, _ => trivial
+  | _, _, _ :: _, hF, ⟨q, hv, hty, hrest⟩ =>
+    ⟨q, hv, fun ty val hk => by
+      obtain ⟨h1, h2, h3⟩ := hty ty val hk
+      have hm : ∀ i, (_ ∧ i < q.1.val) → _ ∧ i < q.1.val := fun i hi => ⟨hF i hi.1, hi.2⟩
+      exact ⟨h1.mono (TermArenasExtend.refl _) hm, h2, fun e he =>
+        ⟨(h3 e he).1.mono (TermArenasExtend.refl _) hm, (h3 e he).2⟩⟩,
+      ParamsAhead.mono (fun i hi => hi.imp (hF i) id) hrest⟩
 
 /-- Parameters opened in order, whose locals are scoped and avoid `S` as binders of a telescope, are
 bound in order. -/
