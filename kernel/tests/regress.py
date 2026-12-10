@@ -141,7 +141,7 @@ def known_limit_cases():
         if line and not line.startswith("#"):
             name, _reason = line.split("\t")
             listed.add(name)
-    present = {path.name for path in folder.glob("*.ndjson.gz")}
+    present = {path.name for path in folder.iterdir()}
     if listed != present:
         sys.exit(f"known limits listed without a fixture: {sorted(listed - present)}; fixtures not listed: {sorted(present - listed)}")
     for name in sorted(listed):
