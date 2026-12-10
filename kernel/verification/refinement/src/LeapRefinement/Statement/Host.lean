@@ -70,7 +70,8 @@ def ReturnPairing (log : List (Label A p)) : Prop :=
       l'.activation.lane = l.activation.lane)
 
 /-- The caller respects Rust's ownership discipline on its handles and enters and leaves each call as a matched pair
-on one lane. -/
+on one lane: every return has a matching entry. A call may still be open at the end of the log; it then keeps what it
+uses, so a call that never returns holds its `exclusive` and `moved` handles for good. -/
 def WellBehavedCaller (D : HandleDiscipline A) (log : List (Label A p)) : Prop :=
   Borrowing D log ∧ ReturnPairing log
 

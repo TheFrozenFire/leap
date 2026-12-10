@@ -34,7 +34,8 @@ FILES = {
     "src/LeapRefinement/Statement/Soundness.lean": {"LeapRefinement.Statement.Reading",
                                                     "LeapRefinement.Statement.AnswerHolds", "Model.Host"},
     "src/LeapRefinement/Statement/Runs.lean": {"LeapRefinement.Statement.KernelAPI",
-                                               "LeapRefinement.Host.Concurrent"},
+                                               "LeapRefinement.Host.Concurrent", "LeapRefinement.Statement.Host"},
+    "src/LeapRefinement/Statement/Host.lean": {"LeapRefinement.Host.Occurrence"},
 }
 
 # Modules outside the statement files that they import, and what each one is.
@@ -45,6 +46,7 @@ BOUNDARY = {
     "Model.Reads": "the Metalean model of names, levels and terms",
     "Model.Host": "the Metalean model of declarations",
     "LeapRefinement.Host.Concurrent": "the interim execution model under Runs",
+    "LeapRefinement.Host.Occurrence": "the ABI and the process log's labels",
 }
 
 KERNEL_SOUND = """theorem kernel_sound (b : BuildIdentity) (host : ExtractionAndHostPremises b) :

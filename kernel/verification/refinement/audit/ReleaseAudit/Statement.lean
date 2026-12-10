@@ -17,7 +17,7 @@ open Leap.Statement Leap.EndStatement
   Leap.Statement.kernel_sound := Layered.Stateful.kernel_sound_assembled
   Layered.Theorem LeapRefinement.Statement.KernelAPI LeapRefinement.Statement.Reads
   LeapRefinement.Statement.Realizes LeapRefinement.Statement.Reading LeapRefinement.Statement.AnswerHolds
-  LeapRefinement.Statement.Soundness LeapRefinement.Statement.Runs
+  LeapRefinement.Statement.Soundness LeapRefinement.Statement.Runs LeapRefinement.Statement.Host
 
 #audit_contracts "audit/contracts/statement.tsv"
 
