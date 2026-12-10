@@ -102,8 +102,8 @@ theorem twoLaneSerial_nil {b : BuildIdentity} (hb : b.kernel = extractedImage) :
     { event := fun _ => none, initial := fun _ => none,
       source := fun _ => .initial, modificationBefore := fun _ _ _ => False }
   let heap : WorkerHeap 0 :=
-    (Heap.empty.setEntry .lane lane₀ (some ⟨.threadLocal, tls₀⟩)).setEntry
-      .lane lane₁ (some ⟨.threadLocal, tls₁⟩)
+    (Heap.empty.setEntry .lane lane₀ (some ⟨Leap.Host.WorkerCell.threadLocal, tls₀⟩)).setEntry
+      .lane lane₁ (some ⟨Leap.Host.WorkerCell.threadLocal, tls₁⟩)
   let r : Resources code 0 :=
     { «public» := HostState.empty
       cells := ⟨heap, DrawState.initial 0, WorkState.empty, OnceLockState.empty, StdMutexState.empty⟩
@@ -223,7 +223,7 @@ unchanged, with `preds = []`, `drawEvent = none`, `isOnceLockGetOrInit = false`,
 theorem quietCursorOK_cellEffect {p : Nat} {cells : CellState p} {tls : ThreadLocal p}
     {owner : Activation p} (hreg : cells.heap.read ⟨.lane, owner.lane, .threadLocal⟩ = some tls)
     {k : Generated.Site} {a : Generated.Arg k} {v : Generated.Reply k} {t t' : Nat}
-    (hok : QuietCursorOK cells.heap tls ([⟨k, a, v, t⟩])) (pos : Nat) :
+    (hok : QuietCursorOK cells.heap tls [⟨k, a, v, t⟩]) (pos : Nat) :
     CellEffect (A := sessionABI) cells ⟨owner, .returnSite ⟨k, a, v, t'⟩⟩ pos cells [] ∧
     (⟨owner, .returnSite ⟨k, a, v, t'⟩⟩ : Label sessionABI p).drawEvent = none ∧
     isOnceLockGetOrInit k = false ∧
@@ -251,7 +251,7 @@ theorem quiet_pairs_replay {p : Nat} {code : CodeTable sessionABI}
       labels.length = 2 * q.length ∧
       (∀ l ∈ labels, l.activation = owner ∧ l.isABI = false ∧
         ∀ d, l.observation ≠ .dropPublic d) ∧
-      BodyPrefix (code e).body s' ([]) s_end ∧
+      BodyPrefix (code e).body s' [] s_end ∧
       BoundaryReplay (sessionPublicOps p) atom hist
         { R with stack := Function.update R.stack lane (⟨owner, parent, e, s⟩ :: restStack),
           nextTicket := j }
