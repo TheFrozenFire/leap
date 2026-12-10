@@ -2464,7 +2464,7 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Expr> {
 }
 
 /// A Lean `KVMap` (a list of `(Name × DataValue)` pairs) as the store's.
-fn kv_of<C: Core>(h: &mut MetaHost<C>, mut l: Ref) -> R<KV> {
+pub(super) fn kv_of<C: Core>(h: &mut MetaHost<C>, mut l: Ref) -> R<KV> {
     let mut es = Vec::new();
     while !l.is_scalar() {
         let p = l.field(0);

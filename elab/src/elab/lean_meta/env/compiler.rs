@@ -695,23 +695,24 @@ mod tests {
                     let init = super::super::super::fun(rt, &format!("Lean.Compiler.LCNF.{ext_name}"));
                     let ext = rt.call_values(init, Vec::new()).unwrap();
                     let envext = ext.borrow().field(0);
-                    let ir = { let module = rt.elab().module; ir_state(rt, module, envext).unwrap() };
                     let exts_ref = super::Env::of(env.borrow()).unwrap().exts();
                     let exported = state(rt, envext, exts_version(exts_ref).unwrap()).unwrap();
+                    // Each import's IR and exported entries as the lookups read them (the states of these extensions
+                    // hold no imported entries in a file build).
+                    let module = rt.elab().module;
                     let mut names: Vec<(Obj, Option<Obj>)> = Vec::new();
-                    for s in [ir.ref_handle(), exported.ref_handle()] {
-                        let modules = s.field(0);
-                        for (i, (src, _)) in sources.iter().enumerate() {
-                            let Src::Image(image) = src else { continue };
-                            let entries = modules.array_get(i);
+                    for (i, (src, _)) in sources.iter().enumerate() {
+                        let Src::Image(image) = src else { continue };
+                        let Some((ir_entries, exported_entries)) = single_module_imported_entries(rt, module, envext, i).unwrap() else { continue };
+                        for entries in [ir_entries, exported_entries].into_iter().flatten() {
                             if entries.array_size() == 0 { continue; }
                             let entry = entries.array_get(0);
                             let signature = if sig { entry } else { entry.field(0) };
                             let name = signature.field(0);
                             rt.host.exts.extra_owners.insert(NameKey::from_any(name), *image as usize);
                             names.push((name.to_owned(), Some(entry.to_owned())));
-                            if names.len() >= 40 { break; }
                         }
+                        if names.len() >= 40 { break; }
                     }
                     assert!(!names.is_empty(), "{ext_name}");
                     let local = Obj::<lean::Name>::of_str("CompilerLookup.local").erase();
