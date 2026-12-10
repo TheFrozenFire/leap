@@ -1390,6 +1390,12 @@ impl<'a> ToLcnfRunner<'a> {
         res
     }
 
+    /// A temporary MetaM binder in the source expression. LCNF parameters allocate their own IDs in the overlay.
+    fn open_meta_local<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, name: NativeName, ty: Expr, value: Option<Expr>, bi: BI) -> Expr {
+        self.overlay.advance_fvar_ids(1);
+        rt.elab().m.push_local(name, ty, value, bi, false)
+    }
+
     fn eta_expand_n<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, e: Expr, n: usize) -> ToR<Expr> {
         if n == 0 {
             return Ok(e);
@@ -1406,7 +1412,7 @@ impl<'a> ToLcnfRunner<'a> {
                     .map_err(|_| ToLcnfErr::BailToLean)?;
                 match rt.elab().m.st_ref().get(ty) {
                     E::Pi(bn, bi, d, b) => {
-                        let fv = rt.elab().m.push_local_raw(bn, d, None, bi);
+                        let fv = self.open_meta_local(rt, bn, d, None, bi);
                         xs.push(fv);
                         ty = rt.elab().m.st().instantiate1(b, fv);
                     }
@@ -1426,29 +1432,25 @@ impl<'a> ToLcnfRunner<'a> {
         mut motive: Expr,
         max_args: usize,
     ) -> ToR<usize> {
-        if max_args == 0 {
-            return Ok(0);
-        }
         let saved_lctx = rt.elab().m.lctx();
         let res = (|| -> ToR<usize> {
             let mut lam_xs: SmallVec<[Expr; 8]> = SmallVec::new();
             while let E::Lam(bn, bi, d, b) = rt.elab().m.st_ref().get(motive) {
                 let d_inst = if lam_xs.is_empty() { d } else { rt.elab().m.st().instantiate_rev(d, &lam_xs) };
-                let fv = rt.elab().m.push_local_raw(bn, d_inst, None, bi);
+                let fv = self.open_meta_local(rt, bn, d_inst, None, bi);
                 lam_xs.push(fv);
                 motive = b;
             }
             let mut body = if lam_xs.is_empty() { motive } else { rt.elab().m.st().instantiate_rev(motive, &lam_xs) };
-            let mut count = 0usize;
-            while count < max_args {
-                let E::Pi(bn, bi, d, b) = rt.elab().m.st_ref().get(body) else {
-                    break;
-                };
-                if !self.is_prop(rt, d)? {
-                    break;
-                }
-                let fv = rt.elab().m.push_local_raw(bn, d, None, bi);
+            let mut domains: SmallVec<[Expr; 8]> = SmallVec::new();
+            while let E::Pi(bn, bi, d, b) = rt.elab().m.st_ref().get(body) {
+                let fv = self.open_meta_local(rt, bn, d, None, bi);
+                domains.push(d);
                 body = rt.elab().m.st().instantiate1(b, fv);
+            }
+            let mut count = 0;
+            for d in domains.into_iter().take(max_args) {
+                if !self.is_prop(rt, d)? { break; }
                 count += 1;
             }
             Ok(count)
@@ -1483,7 +1485,7 @@ impl<'a> ToLcnfRunner<'a> {
                         .map_err(|_| ToLcnfErr::BailToLean)?;
                     match rt.elab().m.st_ref().get(cur) {
                         E::Pi(bn, bi, d, b) => {
-                            let fv = rt.elab().m.push_local_raw(bn, d, None, bi);
+                            let fv = self.open_meta_local(rt, bn, d, None, bi);
                             xs.push(fv);
                             cur = rt.elab().m.st().instantiate1(b, fv);
                         }
@@ -1567,7 +1569,7 @@ impl<'a> ToLcnfRunner<'a> {
             let mut xs: SmallVec<[Expr; 8]> = SmallVec::new();
             while let E::Lam(bn, bi, d, b) = rt.elab().m.st_ref().get(cur) {
                 let d_inst = if xs.is_empty() { d } else { rt.elab().m.st().instantiate_rev(d, &xs) };
-                let fv = rt.elab().m.push_local_raw(bn, d_inst, None, bi);
+                let fv = self.open_meta_local(rt, bn, d_inst, None, bi);
                 xs.push(fv);
                 cur = b;
             }
@@ -1579,7 +1581,7 @@ impl<'a> ToLcnfRunner<'a> {
                 let tail_lam = rt.elab().m.mk_lambda(&xs[num_params..], body).map_err(|_| ToLcnfErr::BailToLean)?;
                 let k_name = self.fresh_user_name(rt, self.special.name_k)?;
                 let tail_ty = self.infer_type(rt, tail_lam)?;
-                let let_fv = rt.elab().m.push_local_raw(k_name, tail_ty, Some(tail_lam), BI::Default);
+                let let_fv = self.open_meta_local(rt, k_name, tail_ty, Some(tail_lam), BI::Default);
                 let let_e = rt.elab().m.mk_lambda(&[let_fv], let_fv).map_err(|_| ToLcnfErr::BailToLean)?;
                 rt.elab().m.mk_lambda(&xs[..num_params], let_e).map_err(|_| ToLcnfErr::BailToLean)
             } else {
@@ -1594,7 +1596,7 @@ impl<'a> ToLcnfRunner<'a> {
                         .map_err(|_| ToLcnfErr::BailToLean)?;
                     match rt.elab().m.st_ref().get(e_ty) {
                         E::Pi(bn, bi, d, b) => {
-                            let fv = rt.elab().m.push_local_raw(bn, d, None, bi);
+                            let fv = self.open_meta_local(rt, bn, d, None, bi);
                             ys.push(fv);
                             e_ty = rt.elab().m.st().instantiate1(b, fv);
                         }
@@ -1648,7 +1650,7 @@ impl<'a> ToLcnfRunner<'a> {
                     let alt = self.normalize_alt(rt, call_args[alt_idx], nparams as usize)?;
                     let alt_name = self.fresh_user_name(rt, self.special.name_alt)?;
                     let alt_ty = self.infer_type(rt, alt)?;
-                    let fv = rt.elab().m.push_local_raw(alt_name, alt_ty, Some(alt), BI::Default);
+                    let fv = self.open_meta_local(rt, alt_name, alt_ty, Some(alt), BI::Default);
                     call_args[alt_idx] = fv;
                     let_fvars.push(fv);
                 }
@@ -2690,12 +2692,13 @@ lean_rt::prim! {
 
 
 /// Native port of `Meta.lambdaTelescope value fun xs body => Meta.mkLambdaFVars xs (← Meta.etaExpand body)`.
-fn eta_expand_decl_value<C: Core>(m: &mut C, value: Expr) -> ToR<Expr> {
+fn eta_expand_decl_value<C: Core>(m: &mut C, value: Expr, fresh: &mut u64) -> ToR<Expr> {
     let mut xs: SmallVec<[Expr; 16]> = SmallVec::new();
     let mut cur = value;
     while let E::Lam(bn, bi, dom, body) = m.st_ref().get(cur) {
         let dom_inst = if xs.is_empty() { dom } else { m.st().instantiate_rev(dom, &xs) };
-        let fv = m.push_local_raw(bn, dom_inst, None, bi);
+        *fresh += 1;
+        let fv = m.push_local(bn, dom_inst, None, bi, false);
         xs.push(fv);
         cur = body;
     }
@@ -2710,7 +2713,8 @@ fn eta_expand_decl_value<C: Core>(m: &mut C, value: Expr) -> ToR<Expr> {
             .with_transparency(Transparency::Default, |m| m.whnf(ty_cur))
             .map_err(|_| ToLcnfErr::BailToLean)?;
         if let E::Pi(bn, bi, dom, b) = m.st_ref().get(ty_w) {
-            let fv = m.push_local_raw(bn, dom, None, bi);
+            *fresh += 1;
+            let fv = m.push_local(bn, dom, None, bi, false);
             ys.push(fv);
             ty_cur = m.st().instantiate1(b, fv);
         } else {
@@ -2842,7 +2846,7 @@ lean_rt::prim! {
         let prep: ToR<(Expr, Expr)> = (|| {
             let lcnf_ty = to_lcnf_type_full(&mut rt.elab().m, info_type, is_module, &mut fresh)
                 .ok_or(ToLcnfErr::BailToLean)?;
-            let expanded = eta_expand_decl_value(&mut rt.elab().m, info_value)?;
+            let expanded = eta_expand_decl_value(&mut rt.elab().m, info_value, &mut fresh)?;
             rt.elab().m.set_lctx(Ctx(0));
             Ok((lcnf_ty, expanded))
         })();
