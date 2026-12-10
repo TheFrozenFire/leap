@@ -231,33 +231,6 @@ theorem M1InputFacts.baseHolder {inp : parse.Input} (h : M1InputFacts inp) :
   rw [h.2.2.2.1] at hm
   cases hm
 
-private theorem map_default_flat {K V : Type} {m : storage.Map K V}
-    (h : storage.Map.Insts.CoreDefaultDefault.default K V = Result.ok m) : m.flat = none := by
-  unfold storage.Map.Insts.CoreDefaultDefault.default at h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  rfl
-
-/-- `Environment::new` builds its name map unpacked. -/
-theorem env_new_nameMapFlat {ev : env.Environment} (he : env.Environment.new = Result.ok ev) :
-    ev.name_map.flat = none := by
-  sorry
-
-private theorem input_new_parts {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
-    {inp : parse.Input} (hnew : parse.Input.new threads = Result.ok inp) :
-    ∃ (ev : env.Environment) (c : synthetic.Context) (gen : U64) (names : Array (Option U32) 25#usize),
-      env.Environment.new = Result.ok ev ∧ synthetic.Context.new gen names = Result.ok c ∧
-      inp.env = ev ∧ inp.context = c ∧
-      inp.base_verdicts.2.contents.entries = [] ∧ inp.recording_deps = false ∧ inp.string_package = false ∧
-      (∀ u, memoFlag inp.dependencies u = false) ∧ inp.jobs.val = [] := by
-  sorry
-
-/-- `parse.Input.new` starts with the facts the declaration entries read. -/
-theorem input_new_facts {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
-    {inp : parse.Input} (hnew : parse.Input.new threads = Result.ok inp) : M1InputFacts inp := by
-  sorry
-
 /-! ### The base verdicts
 
 Only `Input::new` and `thaw` write `base_verdicts`, so every call below returns them unchanged. -/
@@ -374,90 +347,6 @@ theorem refresh_context_base {inp out : parse.Input} {force : Bool}
 theorem install_base {inp : parse.Input} {d : env.Decl} {value : Option U32} {thm fp : Bool} {r inp'}
     (h : parse.Input.install inp d value thm fp = Result.ok (r, inp')) : inp'.base_verdicts = inp.base_verdicts := by
   sorry
-
-theorem display_name_base {inp : parse.Input} {n : U32} {p : U32 × parse.Input}
-    (h : parse.views.Input.display_name inp n = Result.ok p) : p.2.base_verdicts = inp.base_verdicts := by
-  obtain ⟨_, _⟩ := p
-  exact (display_name_outer_tables h).1.1.base
-
-private theorem register_installed_loop0_base (types : Slice U32) :
-    ∀ (inp : parse.Input) installed i p,
-      parse.views.Input.register_installed_loop0 types inp installed i = Result.ok p →
-      p.1.base_verdicts = inp.base_verdicts := by
-  partial_induct parse.views.Input.register_installed_loop0
-  intro loop ih inp installed i p h
-  unwind h
-  all_goals first
-    | (cases Result.ok_injective h; rfl)
-    | (have := ih _ _ _ _ h; clear_steps; simp_all only [])
-
-private theorem register_installed_loop1_base (i1 : Usize) (first first1 : U32) (nested : Usize) :
-    ∀ (inp : parse.Input) installed k p,
-      parse.views.Input.register_installed_loop1 inp installed i1 first first1 nested k = Result.ok p →
-      p.1.base_verdicts = inp.base_verdicts := by
-  partial_induct parse.views.Input.register_installed_loop1
-  intro loop ih inp installed k p h
-  unwind h
-  all_goals first
-    | (cases Result.ok_injective h; rfl)
-    | (have := ih _ _ _ _ h; clear_steps; simp_all only [])
-
-private theorem register_installed_loop2_base (installed : alloc.vec.Vec U32) :
-    ∀ (inp : parse.Input) changed i out,
-      parse.views.Input.register_installed_loop2 inp installed changed i = Result.ok out →
-      out.1.base_verdicts = inp.base_verdicts := by
-  sorry
-
-private theorem register_installed_loop0_base' {types inp installed i p}
-    (h : parse.views.Input.register_installed_loop0 types inp installed i = Result.ok p) :
-    p.1.base_verdicts = inp.base_verdicts := by
-  apply register_installed_loop0_base; exact h
-
-private theorem register_installed_loop1_base' {inp installed i1 first first1 nested k p}
-    (h : parse.views.Input.register_installed_loop1 inp installed i1 first first1 nested k = Result.ok p) :
-    p.1.base_verdicts = inp.base_verdicts := by
-  apply register_installed_loop1_base; exact h
-
-private theorem register_installed_loop2_base' {inp installed changed i out}
-    (h : parse.views.Input.register_installed_loop2 inp installed changed i = Result.ok out) :
-    out.1.base_verdicts = inp.base_verdicts := by
-  sorry
-
-theorem register_installed_base {inp out : parse.Input} {names types : Slice U32}
-    (h : parse.views.Input.register_installed inp names types = Result.ok out) :
-    out.base_verdicts = inp.base_verdicts := by
-  sorry
-
-theorem declare_base {inp inp' : parse.Input} {d : declaration.Declaration}
-    (h : declaration.Input.declare inp d = Result.ok (.Ok (), inp')) : inp'.base_verdicts = inp.base_verdicts := by
-  obtain ⟨checked, -, inner, registration⟩ := declare_success_calls h
-  have hc : checked.base_verdicts = inp.base_verdicts := by
-    rcases declare_inner_arms inner with ⟨-, rfl⟩ | ⟨-, arm⟩
-    · rfl
-    · cases d with
-      | Axiom sig uns =>
-        obtain ⟨_, -, hi⟩ := arm
-        exact install_base hi
-      | Definition sig val hints safety =>
-        obtain ⟨-, _, -, hi⟩ := arm
-        exact install_base hi
-      | Theorem sig val =>
-        obtain ⟨-, _, -, hi⟩ := arm
-        exact install_base hi
-      | Opaque sig val uns =>
-        obtain ⟨-, _, -, hi⟩ := arm
-        exact install_base hi
-      | Inductive block =>
-        obtain ⟨inp1, ha, hf⟩ := arm
-        exact (finish_package_base hf).trans (inductive_add_typed_outer_eq ha).base
-      | Quotient sig kind =>
-        obtain ⟨_, _, _, inp1, -, -, -, hq, hf⟩ := arm
-        exact (finish_package_base hf).trans (quotient_declare_outer_tables hq).1.1.base
-      | MutualDefinitions defs safety =>
-        exact (mutual_definition_block_outer_eq arm).1.base
-  rcases registration with rfl | ⟨_, _, -, -, hreg⟩
-  · exact hc
-  · exact (register_installed_base hreg).trans hc
 
 /-! ### The name map
 

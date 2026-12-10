@@ -1,5 +1,9 @@
 import Layered.Check.BuiltinsValidateFrame
-import Layered.Check.WorkerCertificate
+import Layered.Check.WorkerCalls
+import Layered.Check.CheckSoundness
+import Layered.Check.TermStep
+import Layered.Check.VerdictProvenance
+import Layered.Check.DeclDerivesCert
 import Layered.Check.ParseSoundness
 
 /-! Metalean typing and environment extension for the derivations returned by a worker. -/

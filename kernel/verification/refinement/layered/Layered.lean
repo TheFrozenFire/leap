@@ -173,7 +173,6 @@ import Layered.Check.QueryRetry
 import Layered.Check.PoolReaders
 import Layered.Check.PoolRelease
 import Layered.Check.PoolSeed
-import Layered.Check.SavedBatch
 import Layered.Check.WorkerDiagnostic
 import Layered.Check.WorkerJobSound
 import Layered.Check.WorkerRetry
