@@ -21,7 +21,7 @@ def ScopeGrow (t t' : term.Terms) : Prop :=
   StoreOK t'.u.levels t'.scope ∧ TermArenasExtend t.scope t'.scope ∧ ScopeOnly t t'
 
 theorem ScopeGrow.refl {t : term.Terms} (hok : StoreOK t.u.levels t.scope) : ScopeGrow t t := by
-  sorry
+  exact ⟨hok, TermArenasExtend.refl _, ScopeOnly.refl _⟩
 
 theorem ScopeGrow.trans {a b c : term.Terms} (h1 : ScopeGrow a b) (h2 : ScopeGrow b c) : ScopeGrow a c :=
   ⟨h2.1, h1.2.1.trans h2.2.1, h1.2.2.trans h2.2.2⟩

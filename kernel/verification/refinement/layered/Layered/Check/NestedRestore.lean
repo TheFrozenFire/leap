@@ -196,7 +196,38 @@ theorem restore_recursor_loop_ok (recmap : Slice (U32 × U32)) (self : inductive
       match out with
       | .inl (_, input2, newrules') => RestoreStep input input2 ∧ ∀ rule ∈ newrules'.val, TermClosed input2.t rule.rhs
       | .inr (r, input2) => RestoreStep input input2 ∧ ∀ d, r ≠ .Ok d := by
-  sorry
+  partial_induct inductive.Nested.restore_recursor_loop
+  intro loop ih iter input newrules out h hok hn hit hnew
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  rcases intoIter_next_cases hnext with ⟨rfl, -⟩ | ⟨rule, rfl, hval⟩
+  · cases Result.ok_injective h
+    exact ⟨RestoreStep.refl hok, hnew⟩
+  · obtain ⟨i, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨o1, it1⟩, -, h⟩ := bind_eq_ok h
+    obtain ⟨ctor, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨r, input1⟩, hr, h⟩ := bind_eq_ok h
+    have hmem : rule ∈ iter.val := by rw [hval]; exact List.mem_cons_self
+    obtain ⟨hst1, hv1⟩ := restore_binders_ok hr hok hn (RawScoped.of_closed (hit rule hmem) (TermArenasExtend.refl _))
+    obtain ⟨hok1, hx1, -⟩ := hst1.grow
+    cases r with
+    | Ok val =>
+      obtain ⟨nr1, hpush, h⟩ := bind_eq_ok h
+      have hnr := vec_push_val hpush
+      have hrec := ih _ _ _ _ h hok1 (hn.mono hx1)
+        (fun rl hrl => termClosed_mono (hit rl (by rw [hval]; exact List.mem_cons_of_mem _ hrl)) hx1)
+        (fun rl hrl => by
+          rw [hnr] at hrl
+          rcases List.mem_append.mp hrl with hrl | hrl
+          · exact termClosed_mono (hnew rl hrl) hx1
+          · rw [List.mem_singleton.mp hrl]; exact termClosed_of_scoped (hv1 val rfl))
+      rcases out with ⟨_, inp2, nr2⟩ | ⟨r2, inp2⟩
+      · obtain ⟨hst2, hnr2⟩ := hrec
+        exact ⟨hst1.trans hst2, hnr2⟩
+      · obtain ⟨hst2, hne⟩ := hrec
+        exact ⟨hst1.trans hst2, hne⟩
+    | Err e =>
+      cases Result.ok_injective h
+      exact ⟨hst1, fun d hd => by cases hd⟩
 
 /-- `Nested::restore_recursor` (`inductive.rs:2759-2825`) restores an admissible generated recursor to an
 admissible recursor over the grown terms, renamed to an unreserved interned name. -/
@@ -206,7 +237,63 @@ theorem restore_recursor_ok {nst : inductive.Nested} {inp inp' : parse.Input} {d
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hn : NestedRestoreAt inp.t.scope nst pqs)
     (hrecmap : ∀ p ∈ recmap.val, RecGood inp.env p.2) (hd : RowOK inp.t inp.env d) :
     RestoreStep inp inp' ∧ ∀ d', r = .Ok d' → RowOK inp'.t inp.env d' := by
-  sorry
+  unfold inductive.Nested.restore_recursor at h
+  obtain ⟨i, hi, h⟩ := bind_eq_ok h
+  obtain ⟨⟨o, it⟩, hfind, h⟩ := bind_eq_ok h
+  obtain ⟨nm, hname, h⟩ := bind_eq_ok h
+  have hnm : nm = d.name ∨ ∃ p ∈ recmap.val, nm = p.2 := by
+    cases o with
+    | none => exact .inl (Result.ok_injective hname).symm
+    | some p =>
+      have hp := slice_find_mem hfind
+      unfold core.slice.Slice.iter at hi
+      cases Result.ok_injective hi
+      obtain ⟨k, new⟩ := p
+      exact .inr ⟨(k, new), by simpa [sliceRest] using hp, (Result.ok_injective hname).symm⟩
+  obtain ⟨⟨r1, inp1⟩, hr1, h⟩ := bind_eq_ok h
+  obtain ⟨hst1, hv1⟩ := restore_binders_ok hr1 hok hn (RawScoped.of_closed hd.1 (TermArenasExtend.refl _))
+  obtain ⟨hok1, hx1, -⟩ := hst1.grow
+  cases r1 with
+  | Err e =>
+    cases Result.ok_injective h
+    exact ⟨hst1, fun d hd => by cases hd⟩
+  | Ok val =>
+    cases hk : d.kind with
+    | Recursor params indices motives minors rules k induct =>
+      rw [hk] at h
+      obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
+      unfold alloc.vec.IntoIteratorVec.into_iter at hiter
+      cases Result.ok_injective hiter
+      obtain ⟨s, hs, h⟩ := bind_eq_ok h
+      have hloop := restore_recursor_loop_ok recmap nst pqs _ _ _ _ hs hok1 (hn.mono hx1)
+        (fun rl hrl => termClosed_mono (hd.2.2.1 params indices motives minors rules k induct rl hk hrl) hx1)
+        (fun rl hrl => by simp [alloc.vec.Vec.new] at hrl)
+      rcases s with ⟨self1, inp2, newrules⟩ | ⟨r2, inp2⟩
+      · obtain ⟨hst2, hnr⟩ := hloop
+        obtain ⟨hok2, hx2, -⟩ := hst2.grow
+        obtain ⟨i1, -, h⟩ := bind_eq_ok h
+        obtain ⟨⟨o1, it1⟩, -, h⟩ := bind_eq_ok h
+        obtain ⟨induct1, -, h⟩ := bind_eq_ok h
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        refine ⟨hst1.trans hst2, fun d' hd' => ?_⟩
+        cases hd'
+        refine ⟨termClosed_of_scoped ((hv1 val rfl).mono hx2 fun _ h => h), fun val hints hk' => (by cases hk'),
+          fun np ni nm' nmin rls k' ind rl hk' hrl => ?_, fun np ni ctors rec refl nst' all res idx hk' => (by cases hk'),
+          fun parent cparams fields hk' => (by cases hk'), fun text htext hres => ?_, ?_, fun q hk' => (by cases hk')⟩
+        · cases hk'
+          exact hnr rl hrl
+        · rcases hnm with rfl | ⟨p, hp, rfl⟩
+          · exact ⟨(hd.2.2.2.2.2.1 text htext hres).1, rfl⟩
+          · exact absurd hres ((hrecmap p hp).2 text htext)
+        · rcases hnm with rfl | ⟨p, hp, rfl⟩
+          · exact hd.2.2.2.2.2.2.1
+          · exact (hrecmap p hp).1
+      · obtain ⟨hst2, hne⟩ := hloop
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact ⟨hst1.trans hst2, fun d' hd' => absurd hd' (hne d')⟩
+    | _ =>
+      rw [hk] at h
+      simp at h
 
 /-- `Nested::restore_recursors`' loop (`inductive.rs:2337-2341`). -/
 theorem restore_recursors_loop_ok (recmap : Slice (U32 × U32)) (self : inductive.Nested)
