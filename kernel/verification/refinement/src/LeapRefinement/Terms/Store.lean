@@ -14,7 +14,7 @@ the store's length, in-memory well-formedness and cell-wise extension:
 - `termLen`, `TermStoreWF` (in memory, with the bounds `Storage` keeps), `termCell_none_of_ge`,
   `termCell_some_lt`;
 - `TermCellsExtend` (every node read at a handle survives) and `TermArenasExtend` (every cell of
-  each of the seven arenas survives), with `TermArenasExtend.cells`.
+  each of the six read arenas survives; `free_bounds` is not read), with `TermArenasExtend.cells`.
 -/
 
 @[expose] public section

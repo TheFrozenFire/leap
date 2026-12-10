@@ -237,7 +237,7 @@ theorem freeze_thaw_base_holder (arc : ArcBaseGetMutLaw) {input : parse.Input} {
         KnownResolutions input.env c c.known ∧ DeclsClosed input.t input.env ∧
         HolderOK input.t input.env input.base_verdicts.1 input.base_verdicts.2 ∧
         (∀ s ∈ input.stores.val, HolderOK input.t input.env s.verdict_known s.native) ∧
-        InMemoryArenaWF input.env.name_keys ∧ input.env.decls.flat = none)
+        ArenaWF input.env.name_keys ∧ input.env.decls.flat = none)
     (hf : snapshot.thaw.freeze_within input budget = Result.ok (.Ok fr))
     (ht : snapshot.thaw.thaw fr threads = Result.ok inp) :
     HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2 := by
