@@ -304,6 +304,8 @@ The stage rows are: after S3, or after N5's `declare_inductives`, the formers as
 
 **The zero-rank template run holds names outside the table.** `Nested::new_template` names its auxiliaries by ids counted down from `u32::MAX` (`inductive.rs:2376-2384, 2432-2442`), which no row and no entry of the name table has, and `replace_ctors` stores constants with them in `input.t`. Between that and the rewind at `:2513` the clause `TermNamesIn` of part 1 is false, while `tmpl.bind` and the next group's `new_template` (whose `param_locals` runs the engine) still execute. The frames of N4 inside `check_zero_rank_inner` therefore use only the name-blind half of the engine frame (`EngineTermsPhysOK`, [stateful-layer-frame.md](stateful-layer-frame.md) §3): `TermsPhysOK`, the handle bounds and `TermsPrefix`, none of which mentions a name. The rewind restores the arenas of the state before the run exactly, and with them `TermNamesIn`, on `Ok` and on `Err`; the run's store is local and dropped, and an error it returns is not imported into any input.
 
+At reservation, use the loop’s name-key equation for each primary recursor: its key has the corresponding former as parent and the component `rec`. With distinct formers and compact interning disabled, `reserved_recursor_names_nodup` gives distinct primary recursor handles. For a stage that installs a list of rows with distinct names, `foldl_update_nodup_get` gives the lookup of each member in the resulting map. Use `stage_store_generation` when handing a checker its store. At recursor generation, `recursor_declarations_counts` supplies `CountsBelow` for the generated rows; carry those bounds through `restore_recursors_counts` on the nested route. During auxiliary construction, use the frames of `instantiate_params` and `bind` at their calls inside `add_auxiliary_ctor` and retain the context and generation changes allowed by §1.5.
+
 ### 2.5 The evidence at every host
 
 `Checks` asks `BlockCheckEv P (b.rename ν) (rs.map (·.rename ν))` at every host `(P, ν)` of the cone with `RecStable ν rs`. For a safe block, under the antecedent that the renamed row names are unbound at `P`:
@@ -322,6 +324,8 @@ theorem stage_world_agrees (hmid : Mid s stage cur checks) (hhost : Hosts P ν (
 ### 2.6 Unsafe blocks
 
 `BlockUnsafeLayout` has no lookups and `BlockCheckEv` is vacuous. The run is the same code with `unsafe_ = true`: `check_ctor` classifies fields by `recursive_argument` (`:536-554`), which uses the engine's `whnf`, and nothing of its result enters the layout. Owed: the row positions, kinds and flags, the recursor names `T.rec` and `T₀.rec_{a+1}`, the count `nst` (`Nested.mapping.len()`, and `0` on the flat route), and `ReservedOK`, which refuses every reserved name for an unsafe row. No `BlockSyn` is built.
+
+The header checks each former and constructor against the first former’s unsafe flag. At a successful `generate_inner`, apply `generate_inner_flags` with that common flag and the input declaration lookups. Its `WritesU` conclusion says that every resulting row is either the very same row at the same input key or has the common flag. Freshness excludes the first alternative for new block rows. The constructor and recursor declaration lemmas give the flags of the generated members, and `install_inductive_metadata_flags` carries the result through metadata installation. The nested case also needs the flag of each restored row, and both routes need the independent positions and kinds required by `BlockUnsafeLayout`.
 
 ### 2.7 What this milestone needs changed in milestone 1c
 
