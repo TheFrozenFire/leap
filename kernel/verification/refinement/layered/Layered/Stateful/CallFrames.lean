@@ -475,13 +475,184 @@ theorem input_level_frame {s s' : parse.Input} {u : level_ast.Univ} {l : U32}
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact ⟨t, ht, rfl, aux t ht⟩
 
+/-! ### Appending a node keeps the storage's representation -/
+
+/-- The parts of an expression storage that appending a node keeps: each arena's leases and base, the
+hint index's leases and packed index, and the base length. -/
+private def scopeKey (s : scope_backend.Storage) :=
+  ((s.packed.leases, s.packed.base), (s.extra.leases, s.extra.base),
+    (s.level_args.leases, s.level_args.base), (s.wide_masks.leases, s.wide_masks.base),
+    (s.nats.leases, s.nats.base), (s.strs.leases, s.strs.base),
+    (s.free_bounds.leases, s.free_bounds.base),
+    s.hints.heads.leases, s.hints.previous.leases, s.hints.packed, s.base_len)
+
+/-- Close `scopeKey r = scopeKey s` for each return `h : Result.ok x = Result.ok r` of an unwound
+call, from the recorded facts of its sub-calls. -/
+macro "key_close " h:ident : tactic => `(tactic| (
+  subst_pairs
+  cases Result.ok_injective $h:ident
+  (simp only [scopeKey, Prod.mk.injEq] at *) <;> simp only [*, and_self]))
+
+private theorem termHints_insert_key {th th' : scope_backend.TermHints} {tag id : U32}
+    (h : scope_backend.TermHints.insert th tag id = Result.ok th') :
+    th'.heads.leases = th.heads.leases ∧ th'.previous.leases = th.previous.leases ∧
+      th'.packed = th.packed := by
+  unfold scope_backend.TermHints.insert at h
+  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨o, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  split at h
+  · obtain ⟨i1, hi1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases Result.ok_injective h
+    exact ⟨(interner_insert_backing hi1).1, rfl, rfl⟩
+  · obtain ⟨i1, hi1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨i2, hi2, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases Result.ok_injective h
+    exact ⟨(interner_insert_backing hi2).1, (interner_insert_backing hi1).1, rfl⟩
+
+private theorem record_free_bound_key {s s' : scope_backend.Storage} {index free : U32}
+    (h : scope_backend.Storage.record_free_bound s index free = Result.ok s') : scopeKey s' = scopeKey s := by
+  unfold scope_backend.Storage.record_free_bound at h
+  unwind h
+  all_goals first
+    | (cases Result.ok_injective h; rfl)
+    | (unfold scope_backend.Storage.record_free_bound_grow at h
+       unwind h
+       all_goals (cases Result.ok_injective h; rfl))
+
+private theorem storage_free_variable_key {s s' : scope_backend.Storage} {var : U32}
+    {o : Option U32} (h : scope_backend.Storage.free_variable s var = Result.ok (o, s')) :
+    scopeKey s' = scopeKey s := by
+  unfold scope_backend.Storage.free_variable at h
+  unwind h using [arena_push_backing, record_free_bound_key]
+  all_goals key_close h
+
+private theorem pack_and_push_loop_key {mt : scope_backend.Meta} {index : U32}
+    {kind : scope_backend.PackedKind} {a b : U32} {pe : Option (Array U32 2#usize)}
+    {pnat : Option (alloc.sync.Arc num_bigint.biguint.BigUint)} {pstr : Option (alloc.sync.Arc String)}
+    {rng : U16} {u : U32} {pw : Option U64} {us : expr_ast.universe_args.UniverseArgs}
+    {sl : Slice U32} {i1 : U16} :
+    ∀ (k : Nat) (s s' : scope_backend.Storage) (i : Usize), sl.val.length - i.val = k →
+      scope_backend.Storage.pack_and_push_loop s mt index kind a b pe pnat pstr rng u pw us sl i i1 =
+        Result.ok s' → scopeKey s' = scopeKey s
+  | 0, s, s', i, hk, h => by
+    unfold scope_backend.Storage.pack_and_push_loop at h
+    have hn : ¬ i < Slice.len sl := by simp [Slice.len]; scalar_tac
+    simp only [hn, ↓reduceIte] at h
+    cases Result.ok_injective h
+    rfl
+  | k + 1, s, s', i, hk, h => by
+    unfold scope_backend.Storage.pack_and_push_loop at h
+    have hlt : i < Slice.len sl := by simp [Slice.len]; scalar_tac
+    simp only [hlt, ↓reduceIte, lift, bind_ok] at h
+    obtain ⟨x, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨a1, ha1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    have hi1 : (Usize.wrapping_add i 1#usize).val = i.val + 1 := by
+      have : i.val + 1 ≤ Usize.max := by have := sl.property; simp [Slice.len] at hlt; scalar_tac
+      exact Leap.Refinement.Models.usize_wrapping_add_val i 1#usize (by simpa using this)
+    have g := pack_and_push_loop_key k { s with level_args := a1 } s' _ (by rw [hi1]; omega) h
+    obtain ⟨hl, hb⟩ := arena_push_backing ha1
+    rw [g]
+    simp only [scopeKey, hl, hb]
+
+private theorem pack_and_push_loop_key' {s : scope_backend.Storage} {mt : scope_backend.Meta}
+    {index : U32} {kind : scope_backend.PackedKind} {a b : U32} {pe : Option (Array U32 2#usize)}
+    {pnat : Option (alloc.sync.Arc num_bigint.biguint.BigUint)} {pstr : Option (alloc.sync.Arc String)}
+    {rng : U16} {u : U32} {pw : Option U64} {us : expr_ast.universe_args.UniverseArgs}
+    {sl : Slice U32} {i : Usize} {i1 : U16} {s' : scope_backend.Storage}
+    (h : scope_backend.Storage.pack_and_push_loop s mt index kind a b pe pnat pstr rng u pw us sl i i1 =
+      Result.ok s') : scopeKey s' = scopeKey s :=
+  pack_and_push_loop_key _ s s' i rfl h
+
+set_option maxHeartbeats 4000000 in
+private theorem push_binary_inline_key {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
+    {binder : Bool} {a b : U32} {r : Option (Option U32) × scope_backend.Storage}
+    (h : scope_backend.Storage.push_binary_inline s kind binder a b = Result.ok r) :
+    scopeKey r.2 = scopeKey s := by
+  unfold scope_backend.Storage.push_binary_inline at h
+  wind_using h [arena_push_backing, record_free_bound_key]
+  all_goals key_close h
+
+set_option maxHeartbeats 4000000 in
+private theorem try_push_inline_key {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
+    {r : Option (Option U32) × scope_backend.Storage}
+    (h : scope_backend.Storage.try_push_inline s node leaf = Result.ok r) : scopeKey r.2 = scopeKey s := by
+  unfold scope_backend.Storage.try_push_inline at h
+  wind_using h [arena_push_backing, record_free_bound_key, push_binary_inline_key]
+  all_goals key_close h
+
+set_option maxHeartbeats 4000000 in
+private theorem pack_and_push_key {s : scope_backend.Storage} {node : expr_ast.Node}
+    {mt : scope_backend.Meta} {r : Option U32 × scope_backend.Storage}
+    (h : scope_backend.Storage.pack_and_push s node mt = Result.ok r) : scopeKey r.2 = scopeKey s := by
+  unfold scope_backend.Storage.pack_and_push at h
+  wind_using h [arena_push_backing, record_free_bound_key, pack_and_push_loop_key', termHints_insert_key]
+  all_goals key_close h
+
+private theorem push_node_slow_key {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
+    {r : Option U32 × scope_backend.Storage}
+    (h : scope_backend.Storage.push_node_slow s node leaf = Result.ok r) : scopeKey r.2 = scopeKey s := by
+  unfold scope_backend.Storage.push_node_slow at h
+  wind_using h [pack_and_push_key]
+  all_goals first | exact pack_and_push_key h | key_close h
+
+set_option maxHeartbeats 4000000 in
+private theorem storage_node_key {s s' : scope_backend.Storage} {nd : expr_ast.Node}
+    {leaf useHints : Bool} {o : Option U32}
+    (h : scope_backend.Storage.node s nd leaf useHints = Result.ok (o, s')) :
+    scopeKey s' = scopeKey s := by
+  unfold scope_backend.Storage.node at h
+  wind_using h [try_push_inline_key, push_node_slow_key, termHints_insert_key]
+  all_goals first | exact storage_free_variable_key h | key_close h
+
+private theorem construct_key {s s' : scope_backend.Storage} {nd : expr_ast.Node}
+    {levels : verified_arena.Arena level_ast.Univ} {o : Option U32}
+    (h : scope_backend.Storage.construct s nd levels = Result.ok (o, s')) : scopeKey s' = scopeKey s := by
+  unfold scope_backend.Storage.construct at h
+  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  split at h
+  · obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    exact storage_node_key h
+  · cases Result.ok_injective h; rfl
+
+private theorem terms_node_backing {t t' : term.Terms} {nd : expr_ast.Node} {e : U32}
+    (h : term.Terms.node t nd = Result.ok (e, t')) : t'.u = t.u ∧ TermsBackingKept t t' := by
+  unfold term.Terms.node at h
+  obtain ⟨⟨o, sc⟩, hc, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  have hk := construct_key hc
+  simp only [scopeKey, Prod.mk.injEq] at hk
+  obtain ⟨⟨l0, b0⟩, ⟨l1, b1⟩, ⟨l2, b2⟩, ⟨l3, b3⟩, ⟨l4, b4⟩, ⟨l5, b5⟩, ⟨l6, b6⟩, hh, hp, hpk, hbl⟩ := hk
+  exact ⟨rfl, l0, l1, l2, l3, l4, l5, l6, by rw [b0], by rw [b1], by rw [b2], by rw [b3], by rw [b4],
+    by rw [b5], by rw [b6], hh, hp, hpk, hbl, rfl, rfl, rfl, rfl⟩
+
 /-- `Input::node` (`parse.rs:794-799`) changes only the term store's expression storage, keeping
 the representation. -/
 theorem input_node_frame {s s' : parse.Input} {nd : expr_ast.Node} {e : U32}
     (h : parse.Input.node s nd = Result.ok (e, s')) :
     ∃ t', term.Terms.node s.t nd = Result.ok (e, t') ∧ s' = { s with t := t' } ∧
       t'.u = s.t.u ∧ TermsBackingKept s.t t' := by
-  sorry
+  unfold parse.Input.node at h
+  obtain ⟨sm, hsm, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  split at hsm
+  · cases Result.ok_injective hsm
+    simp only at h
+    iterate 3 obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨⟨i2, t⟩, ht, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨t, ht, rfl, terms_node_backing ht⟩
+  · cases Result.ok_injective hsm
+    simp only at h
+    iterate 3 obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨⟨i2, t⟩, ht, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨t, ht, rfl, terms_node_backing ht⟩
+  · obtain ⟨⟨i, t⟩, ht, hsm⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hsm
+    cases Result.ok_injective hsm
+    simp only at h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨t, ht, rfl, terms_node_backing ht⟩
 
 private theorem arena_default_rep {α : Type} {a : verified_arena.Arena α}
     (h : verified_arena.Arena.Insts.CoreDefaultDefault.default α = Result.ok a) :
