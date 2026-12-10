@@ -73,6 +73,11 @@ def refusal(extra):
     """`refuse_in_cores` over the module's definitions and `extra`."""
     return "\nrefuse_in_cores [" + ", ".join(refused_present()) + "] with [" + ", ".join(sorted(set(extra))) + "]"
 
+
+def core_gates():
+    """The gates of a fine core module: the refusal gate and the site-set gate."""
+    return refusal([]) + "\n\ncheck_core_sites Generated within @id Leap.Host.Generated.Site"
+
 def check_inputs():
     stamp = (ROOT / "inventory/m1-closure.stamp").read_text()
     image = stamp.split("[generated_stamp]\n", 1)[1].split("\n\n", 1)[0]
@@ -1339,7 +1344,7 @@ namespace Leap.Host.Generated.Rule""")
                   f"  BodyImplementation.read {site_expr} {pattern}")
     print("\nend Leap.Host.Generated.Rule")
     # The write-back's reply is the back function an `onceLockGetMut` reply handed out, confined by the core check.
-    print("\ncheck_host_rules\n\ncheck_site_heads except [Leap.Host.Generated.Site.onceLockGetMutBack]")
+    print("\ncheck_host_rules Generated\n\ncheck_site_heads Generated except [Leap.Host.Generated.Site.onceLockGetMutBack]")
 
 
 # The entry points of the multi-module ABI (`m6EntryCode`): module views, module artifacts, the bootstrap snapshot, and
@@ -1496,15 +1501,15 @@ def emit_bodies(out):
         core += [f"public import LeapRefinement.Host.Generated.Bodies.{m}" for m in imports]
         core += [LIBRARY_FIXPOINTS, "public meta import LeapRefinement.Host.DeriveBodies",
                  "public meta import LeapRefinement.Host.Refused"]
-        core += options + [f"derive_host_bodies {refused}", functions]
-        (out / f"{name}.lean").write_text("\n".join(core) + "\n" + refusal([]) + "\n")
+        core += options + [f"derive_host_bodies Generated {refused}", functions]
+        (out / f"{name}.lean").write_text("\n".join(core) + "\n" + core_gates() + "\n")
         spec = header + [f"public import LeapRefinement.Host.Generated.Bodies.{name}"]
         spec += [f"public import LeapRefinement.Host.Generated.Recovers.{m}" for m in imports]
         spec += [LIBRARY_FIXPOINTS, "public meta import LeapRefinement.Host.DeriveBodies",
                  "public meta import LeapRefinement.Host.ReadCheck"]
-        spec += options + [f"derive_host_recovers {refused}", functions, "", "set_option maxHeartbeats 0 in",
+        spec += options + [f"derive_host_recovers Generated {refused}", functions, "", "set_option maxHeartbeats 0 in",
                            "-- The walk is linear in the module's recoveries, which the nbe block makes large.",
-                           "check_host_reads"]
+                           "check_host_reads Generated"]
         (recovers / f"{name}.lean").write_text("\n".join(spec) + "\n")
     (out.parent / "Equations.lean").write_text("\n".join(header + [
         "public import Kernel", LIBRARY_FIXPOINTS, "public meta import LeapRefinement.Host.DeriveBodies", "",
@@ -1564,14 +1569,14 @@ def emit_site_code(header, options, refused):
     core = header + ["public import LeapRefinement.Host.Generated.Bodies", "public import LeapRefinement.Host.SiteSources",
                      LIBRARY_FIXPOINTS, "public meta import LeapRefinement.Host.DeriveBodies",
                      "public meta import LeapRefinement.Host.Refused"]
-    core += options + [f"derive_host_bodies {refused}", functions]
+    core += options + [f"derive_host_bodies Generated {refused}", functions]
     out = ROOT / "src/LeapRefinement/Host/Generated"
-    (out / "Bodies/Sites.lean").write_text("\n".join(core) + "\n" + refusal([]) + "\n")
+    (out / "Bodies/Sites.lean").write_text("\n".join(core) + "\n" + core_gates() + "\n")
     spec = header + ["public import LeapRefinement.Host.Generated.Bodies.Sites",
                      "public import LeapRefinement.Host.Generated.Recovers", LIBRARY_FIXPOINTS,
                      "public meta import LeapRefinement.Host.DeriveBodies", "public meta import LeapRefinement.Host.ReadCheck"]
-    spec += options + [f"derive_host_recovers {refused}", functions, "", "set_option maxHeartbeats 0 in",
-                       "-- The walk is linear in the module's recoveries.", "check_host_reads"]
+    spec += options + [f"derive_host_recovers Generated {refused}", functions, "", "set_option maxHeartbeats 0 in",
+                       "-- The walk is linear in the module's recoveries.", "check_host_reads Generated"]
     (out / "Recovers/Sites.lean").write_text("\n".join(spec) + "\n")
     body = "Leap.Host.Generated.Body.SiteSource"
     init = "\n".join(f"  | .{k}, .{l}, f => {body}.onceLockInit_{k}_{l} f" for k in kinds for l in levels)
@@ -1662,7 +1667,7 @@ def emit_boundary():
     # The functions with a derived core: every site-reaching monomorphic function the body modules list.
     derived = set()
     for module in sorted((ROOT / "src/LeapRefinement/Host/Generated/Bodies").glob("L*.lean")):
-        listed = re.search(r"^derive_host_bodies \[.*?\]\n(.*?)\n", module.read_text(), re.M | re.S)
+        listed = re.search(r"^derive_host_bodies Generated \[.*?\]\n(.*?)\n", module.read_text(), re.M | re.S)
         derived |= set(listed[1].split())
     # An arm calling `op.run` takes one equation per operation, so each operation's function gets its own core.
     operations = {}

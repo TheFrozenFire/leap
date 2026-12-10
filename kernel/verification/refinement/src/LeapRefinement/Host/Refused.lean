@@ -20,6 +20,13 @@ Every refused symbol is an axiom, an opaque constant, or a definition sealed by 
 is projection 0 of an opaque constant applied to its own binders. The kernel cannot unfold any of them, so a core
 cannot type against a source occurrence of one without a read. The opaque constant and the `source` definition of a
 sealed symbol are refused with it.
+
+`check_core_sites I within emb`, at the end of every core module of the host instance `I` (`Generated`, the fine
+host, or `Pure`), checks that the cores of `I` read only `I`'s sites: the closure of every constant the module
+declares, through the values of definitions, opaque constants and recursor rules, names no site constructor outside
+the image of `emb : S → Site` and no constant of another instance's core, recovery or rule modules. A site is data, so
+a core computes a site it reads only from a constructor named in some value; types name constructors without
+computing a site, and the closure does not follow them.
 -/
 
 public meta section
@@ -51,9 +58,9 @@ def edges (info : ConstantInfo) : MetaM NameSet := do
   | _ => pure ()
   return out
 
-/-- The path from `root` to the first refused constant its closure reaches. Constants whose closure is known to reach
-no refused symbol are not followed again, and a closure that reaches none joins them. -/
-def reachesRefused (refused : NameSet) (safe : IO.Ref NameSet) (root : Name) : MetaM (Option (List Name)) := do
+/-- The path from `root` to the first refused constant its closure under `edges` reaches. Constants whose closure is
+known to reach no refused symbol are not followed again, and a closure that reaches none joins them. -/
+def reachesRefused (edges : ConstantInfo → MetaM NameSet) (refused : Name → Bool) (safe : IO.Ref NameSet) (root : Name) : MetaM (Option (List Name)) := do
   let env ← getEnv
   let mut parent : Std.HashMap Name Name := {}
   let mut seen : NameSet := ({} : NameSet).insert root
@@ -63,7 +70,7 @@ def reachesRefused (refused : NameSet) (safe : IO.Ref NameSet) (root : Name) : M
   while h : head < queue.size do
     let n := queue[head]
     head := head + 1
-    if refused.contains n then
+    if refused n then
       let mut path := [n]
       let mut cur := n
       while cur != root do
@@ -121,7 +128,7 @@ def checkRoots (names : Array Name) (roots : Array Name) : CommandElabM Unit := 
     | .error e => throwError e
   let safe ← IO.mkRef ({} : NameSet)
   for n in roots do
-    if let some path ← liftTermElabM (reachesRefused refused safe n) then
+    if let some path ← liftTermElabM (reachesRefused edges refused.contains safe n) then
       throwError "{n} reaches the refused symbol {path.getLast!}: {path}"
   logInfo m!"{roots.size} constants reach no refused symbol"
 
@@ -194,7 +201,7 @@ elab "refuse_in_arms " "[" names:ident,* "]" " at " arms:ident : command => do
       let body := (← argNamed arm `body).headBeta
       if body.isAppOf `Leap.Host.Implementation.lift then
         for c in (← exprConsts (← argNamed body `f)) do
-          if let some path ← reachesRefused refused safe c then
+          if let some path ← reachesRefused edges refused.contains safe c then
             throwError "a lifted arm reaches the refused symbol {path.getLast!}: {path}"
       else if body.isAppOf `Leap.Host.Occurrence.BodyImplementation.implementation then
         let impl := (← argNamed body `b).headBeta
@@ -205,12 +212,87 @@ elab "refuse_in_arms " "[" names:ident,* "]" " at " arms:ident : command => do
         unless ← declaredUnder `LeapRefinement.Host.Generated.Bodies core do
           throwError "the arm core {core} is not declared by a gated core module"
         for c in (← exprConsts (mkAppN (mkConst `Unit) (← argNamed impl `body).getAppArgs)) do
-          if let some path ← reachesRefused refused safe c then
+          if let some path ← reachesRefused edges refused.contains safe c then
             throwError "an argument of the arm core {core} reaches the refused symbol {path.getLast!}: {path}"
         unless recovery == core ++ `recovers && (← declaredUnder `LeapRefinement.Host.Generated.Recovers recovery) do
           throwError "the arm recovery {recovery} is not {core}'s from a walked recovery module"
       else throwError "an arm body that is neither a lifted source nor a derived core: {body}"
     return found.size
   logInfo m!"{count} arm equations lift only device-free sources or use derived cores"
+
+/-- The site type every host instance reads. -/
+def siteType : Name := `Leap.Host.Generated.Site
+
+/-- The site constructors in the image of `emb : S → Site`, for an inductive `S` without parameters or indices: each
+of `S`'s constructors at fresh arguments, mapped by `emb` and reduced with the kernel's full transparency, must be a
+site constructor's application. -/
+def siteImage (emb : Expr) : MetaM NameSet := do
+  let .forallE _ dom cod _ ← whnf (← inferType emb) | throwError "{emb} is not a function"
+  unless (← whnf cod).isConstOf siteType do throwError "{emb} does not map into {siteType}"
+  let .const d _ := (← whnf dom).getAppFn | throwError "the domain of {emb} is not an inductive type"
+  let .inductInfo ind ← getConstInfo d | throwError "the domain {d} of {emb} is not an inductive type"
+  unless ind.numParams == 0 && ind.numIndices == 0 && ind.levelParams.isEmpty do
+    throwError "the domain {d} of {emb} has parameters or indices"
+  let .inductInfo site ← getConstInfo siteType | throwError "no site type {siteType}"
+  let mut out : NameSet := {}
+  for c in ind.ctors do
+    let image ← forallTelescope (← getConstInfo c).type fun xs _ => do
+      let v ← withTransparency .all <| whnf (mkApp emb (mkAppN (.const c []) xs))
+      let some h := v.getAppFn.constName? | throwError "{emb} maps {c} to {v}, which is no site"
+      unless site.ctors.contains h do throwError "{emb} maps {c} to {v}, which is no site"
+      return h
+    out := out.insert image
+  return out
+
+/-- Whether `c` is declared by a core, recovery or rule module of a host instance other than `inst`. -/
+def ofOtherInstance (env : Environment) (inst c : Name) : Bool :=
+  match env.getModuleIdxFor? c with
+  | none => false
+  | some idx => match env.allImportedModuleNames[idx.toNat]!.components with
+    | `LeapRefinement :: `Host :: other :: kind :: _ => other != inst && [`Bodies, `Recovers, `Rules].contains kind
+    | _ => false
+
+/-- The constants the value of one declaration names: a definition's or opaque constant's value and the right-hand
+sides of a recursor's rules. A site is data, so a term computes one only by naming its constructor in a value; types
+name constructors without computing a site. A matcher or `casesOn` returns only the alternatives its caller passes,
+so its value, whose motive names every constructor of the type it matches, is not followed. -/
+def valueEdges (info : ConstantInfo) : MetaM NameSet := do
+  let env ← getEnv
+  if isMatcherCore env info.name || isCasesOnRecursor env info.name then return {}
+  match info with
+  | .defnInfo d => exprConsts d.value
+  | .opaqueInfo o => exprConsts o.value
+  | .recInfo r => r.rules.foldlM (fun out rule => do return out.append (← exprConsts rule.rhs)) {}
+  | _ => return {}
+
+/-- Fail on the first root whose closure through values names a site constructor outside `allowed` or a constant of a
+host instance other than `inst`. -/
+def checkSites (inst : Name) (allowed : NameSet) (roots : Array Name) : MetaM Unit := do
+  let .inductInfo site ← getConstInfo siteType | throwError "no site type {siteType}"
+  let env ← getEnv
+  let refused (n : Name) := (site.ctors.contains n && !allowed.contains n) || ofOtherInstance env inst n
+  let safe ← IO.mkRef ({} : NameSet)
+  for n in roots do
+    if let some path ← reachesRefused valueEdges refused safe n then
+      throwError "{n} reaches {path.getLast!}, which is neither a site of {inst} nor its own: {path}"
+
+/-- The cores and every other constant this module declares name only the sites in the image of `emb`, and no core,
+recovery or rule of another host instance: the cores of the host instance `I` read only its sites. -/
+elab "check_core_sites " inst:ident " within " emb:term : command => do
+  let inst := inst.getId
+  let roots := (← getEnv).constants.map₂.toList.map (·.1) |>.toArray
+  let allowed ← liftTermElabM do
+    let allowed ← siteImage (← instantiateMVars (← Term.elabTermAndSynthesize emb none))
+    checkSites inst allowed roots
+    return allowed
+  let cores := roots.filter fun n => (`Leap.Host ++ inst ++ `Body).isPrefixOf n && !n.isInternal
+  logInfo m!"{cores.size} cores of {inst} read only the sites {allowed.toList}"
+
+/-- The named constants name only the sites in the image of `emb` and no constant of a host instance other than `I`
+(the controls). -/
+elab "check_sites_of " inst:ident " within " emb:term " at " "[" roots:ident,* "]" : command => liftTermElabM do
+  let roots ← roots.getElems.mapM fun id => realizeGlobalConstNoOverload id
+  checkSites inst.getId (← siteImage (← instantiateMVars (← Term.elabTermAndSynthesize emb none))) roots
+  logInfo m!"the constants read only sites of {inst.getId}"
 
 end Leap.Host.Refused

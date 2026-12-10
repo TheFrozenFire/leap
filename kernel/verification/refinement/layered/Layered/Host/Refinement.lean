@@ -533,22 +533,20 @@ theorem checkpointAfterFlush_body_rep_sim {s s' : parse.Input} {k : Model.K} {g 
     (∀ err, r = .Err err → Rep s' k g ctr ∧ ArenasExtend s' s) := by
   sorry
 
-/-- The `commit_checkpoint` core simulation after `owns_checkpoint` and the `flush` core: on a poisoned or
-unowned input, and on a checkpoint that would close a module in an import root's view (`transaction.rs:546-552`),
-refuses before flushing without mutating `s`; otherwise, on an owned innermost mark `m`, flushes via the `flush` core
-and closes the journal frame under `CursorContractsOK`, restoring `Rep` at `krest`. -/
+/-- The `commit_checkpoint` core simulation after `owns_checkpoint` and the `flush` core: on an unowned input it
+refuses at `owns_checkpoint`, and on a poisoned one inside `flush` at `transaction_ready`, both without mutating `s`;
+otherwise, on an owned innermost mark `m`, flushes via the
+`flush` core and closes the journal frame under `CursorContractsOK`, restoring `Rep` at `krest`. With no view open the
+module-closing check reads only `views.current` and does not refuse. -/
 theorem commit_body_decompose {inp inp' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {cp : parse.transaction.Checkpoint}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     {q rest : Leap.Host.Cursor Leap.Host.Generated.signature}
+    (hview : inp.views.current = none)
     (hcore : (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.commit_checkpoint inp cp).run q = .ok ((r, inp'), rest)) :
-    ((inp.transaction_failed = true ∨ inp.transaction ≠ some cp.owner ∨
-        (cp.views.current = none ∧ parse.views.Input.in_module inp = .ok true ∧
-          parse.Input.in_root_view inp = .ok true)) ∧
+    ((inp.transaction_failed = true ∨ inp.transaction ≠ some cp.owner) ∧
       (∃ err, r = .Err err) ∧ inp' = inp ∧ rest = q) ∨
     (inp.transaction_failed = false ∧ inp.transaction = some cp.owner ∧
-      ¬ (cp.views.current = none ∧ parse.views.Input.in_module inp = .ok true ∧
-        parse.Input.in_root_view inp = .ok true) ∧
       ∃ rFlush inp₁ q₁,
         (Leap.Host.Generated.Body.Kernel.parse.Input.flush inp).run q = .ok ((rFlush, inp₁), q₁) ∧
         match rFlush with
