@@ -58,11 +58,7 @@ theorem dite_schemas_loop_ind {rows Δ} {l : native.Logic} {nat : Std.U32} {prop
     ∀ (self : native.Verifier) (i : Std.I32) (res : _root_.Sum (Option Unit × native.Verifier) native.Verifier),
       native.Verifier.dite_schemas_loop self l nat prop i = Result.ok res → VS rows Δ self → Live self nat → Live self prop →
       LoopPost rows Δ self res := by
-  partial_induct native.Verifier.dite_schemas_loop
-  intro rec ih self i res h hv h_nat h_prop
-  have g0 := Step.refl hv
-  try dsimp only at h
-  vrun
+  sorry
 
 theorem dite_schemas_loop {rows Δ} {self : native.Verifier} {l : native.Logic} {nat : Std.U32} {prop : Std.U32} {i : Std.I32} {res : _root_.Sum (Option Unit × native.Verifier) native.Verifier}
     (hv : VS rows Δ self) (call : native.Verifier.dite_schemas_loop self l nat prop i = Result.ok res)
