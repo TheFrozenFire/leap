@@ -617,7 +617,7 @@ The end theorem's import closure (`Layered.Stateful.{KernelSound, DagSim, Module
 
 ## Outside the `Layered` umbrella until they build
 
-`layered/Layered.lean` and `src/LeapRefinement.lean` import every module that builds. The modules below do not build at the port re-pin; each is an exemption in `kernel/verification/audit/root-exclusions.tsv` with the same category, so `audit/check-imports.py` fails only on a new unlisted module. Grouped by category and by the module whose failure they inherit:
+`layered/Layered.lean` and `src/LeapRefinement.lean` import every unreached module that was built as a candidate at the port re-pin and builds. The modules below do not build there; each is an exemption in `kernel/verification/audit/root-exclusions.tsv` with the same category. `audit/check-imports.py` rejects an unreached module without an exemption, an exemption that became reachable or left the tree, a module-system import of a plain file, and, with `--oleans`, a reached module without build output. It does not discover an exempted module that starts building: its owner wires it into a root and removes its row. Grouped by category and by the module whose failure they inherit:
 - parked, the NDJSON reader (`ExportAdmission`, `NdjsonFastLine`): `Check.ExportAdmission`, `Check.ExportMetalean`, `Check.ExportWorld`, `Check.NdjsonFacts`, `Check.NdjsonFastLine`;
 - parked, the legacy block chain (`BlockCheck`): `Session.BlockAddTyped`, `Session.BlockCheck`, `Session.BlockLiterals`, `Session.BlockOk`, `Session.BlockRecord`;
 - parked, `M4InputCoupled` (`M4Framing`): `Check.M4Framing`, `Check.M4Views`;
@@ -628,7 +628,9 @@ The end theorem's import closure (`Layered.Stateful.{KernelSound, DagSim, Module
 
 None of them is in the end theorem's import closure. Each joins its root when it builds.
 
-The pre-S1 flush frames `Check.FlushIdle`, `Check.PoolGrowth` and `Check.WorkerSignatureFrame` also fail, and `ReleaseAudit.Claims` reaches them through `Check.FootprintRustBridge` → `Check.FlushWorkers` (and `Check.WorkerAttempts`). `ReleaseAudit.Claims` marks `rust_input_footprint_sound_and_consistent` as not currently backed, so `lake build Layered` fails there until those frames are restated. The `LeapRefinement` root fails at the old `Host.Generated` (`Site.tailCapacity`/`baseCapacity` no longer exist), which W3's host retirement removes.
+At the milestone audit the pre-S1 deferred and needed-but-unwired categories are empty: the module artifacts are entry points of leap's elaborator and CLI. For the parked groups: the NDJSON reader is revived with its consumer; the legacy block chain and `M4InputCoupled` are open (revive or delete is Gregor's decision); `GenerateInnerFrame` stays proposed dead until decided.
+
+The pre-S1 flush frames `Check.FlushIdle`, `Check.PoolGrowth` and `Check.WorkerSignatureFrame` also fail, and `ReleaseAudit.Claims` reaches them through `Check.FootprintRustBridge` → `Check.FlushWorkers` (and `Check.WorkerAttempts`). `ReleaseAudit.Claims` marks `rust_input_footprint_sound_and_consistent` as not currently backed, so `lake build Layered` fails there until those frames are restated. The `LeapRefinement` root fails at the old `Host.Generated` (`Site.tailCapacity`/`baseCapacity` no longer exist), which W3's host retirement removes. `Layered.lean` importing `ReleaseAudit.Claims` makes the proof umbrella depend on an audit module whose claim is not currently backed; that import goes when the frames are restated.
 
 ## Premises discharged by theorems
 
