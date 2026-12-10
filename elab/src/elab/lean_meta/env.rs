@@ -1067,7 +1067,7 @@ pub struct Exts {
     /// environments are values).
     epochs: epochs::EpochTree,
     /// The epoch of the environment in force in the native elaborator.
-    current_epoch: usize,
+    pub(super) current_epoch: usize,
     /// Published native declarations already visible to frames of the current forwarded command.
     forwarded_prefix: Option<usize>,
     /// The explicit extension states of the current forwarded command's Lean environment.

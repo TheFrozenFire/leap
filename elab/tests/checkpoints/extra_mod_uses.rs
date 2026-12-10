@@ -297,3 +297,15 @@ fn extra_mod_uses_of_simp_lemmas_on_an_if_condition_in_decreasing_by() {
 fn extra_mod_uses_of_simp_lemmas_in_match_arms_of_decreasing_by() {
     check_project(&[("CompPoly", include_str!("../fixtures/extra_mod_uses_wf_match_arms.lean"))]);
 }
+
+/// A snapshot linter sees its simp dependencies in its own Core state. Reporting its messages returns to the
+/// command's environment, where an ordinary simp call can still record the same dependency.
+#[test]
+fn detached_linter_simp_uses_follow_its_environment() {
+    let project = check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("../fixtures/snapshot_linter_simp_rule.lean")),
+        ("CompPoly", include_str!("../fixtures/snapshot_linter_mod_uses.lean")),
+    ]);
+    let messages = std::fs::read_to_string(project.0.join("out/CompPoly.messages")).unwrap();
+    assert!(messages.contains("simp ran in the detached environment"), "{messages}");
+}
