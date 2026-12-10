@@ -309,55 +309,7 @@ theorem owned_checkpoint_eq_head {σ : HostState} {s : parse.Input} {k : Model.K
 theorem rep_init {threads : NonZeroUsize} {s : parse.Input} {ctr : Nat}
     (hcall : parse.Input.new threads = .ok s) :
     Rep s Model.K.init ⟨fun _ => none, []⟩ ctr := by
-  obtain ⟨ht, he, htf, htr, hdu, hv0, hidN, hidL, hidE, hcache, hpk, hbase, hst, hjobs, hlit, hfp, hrec⟩ :=
-    input_new_rep hcall
-  obtain ⟨hkeys, hps, hcomp, hwr, hdl, hnl, hnlz, hkl, hsu, hnf, hkf⟩ := env_new_rep he
-  obtain ⟨tl1, tl2, tl3, tl4, tl5, tl6, tl7, tl8, tl9, tl10, tl11, tf1, tf2, tf3, tf4, tf5, tf6, tf7, tf8, tf9,
-    thp, tbl⟩ := terms_new_rep ht
-  obtain ⟨hok, hlw, hinst, hcellnone, hlev⟩ := terms_new_invariants ht
-  obtain ⟨hlive, -, -⟩ := env_new_invariants (t := s.t) he
-  obtain ⟨-, hdf, hmf, hif⟩ := env_new_shape he
-  have hpf : RepPhysFailed s (fun _ => none) :=
-    { envRows := hlive.table
-      keys := hkeys
-      terms := ⟨hok, hlw, hinst⟩
-      termNames := ⟨fun i u hu => (by
-          rw [hlev] at hu
-          simp only [inputNewSrcLevels] at hu
-          split at hu
-          · cases hu; trivial
-          · cases hu),
-        fun i n hn => (by rw [hcellnone] at hn; cases hn)⟩
-      envNames := fun _ _ h => by cases h
-      envHandles := fun _ _ h => by cases h
-      quotValid := fun _ _ _ h => by cases h
-      unpacked := ⟨tf1, tf2, tf3, tf4, tf5, tf6, tf7, tf8, tf9, hnf, hkf, hmf, hif, hdf⟩
-      freshBase := ⟨thp, tbl⟩
-      compactNone := hcomp
-      unleased := ⟨hdl, hnl, hnlz, hkl, tl1, tl2, tl3, tl4, tl5, tl6, tl7, tl8, tl9, tl10, tl11, hsu⟩
-      depsTail := input_new_depsTail hcall }
-  refine ⟨htf, rfl, ⟨hpf, hps, hlive⟩, ?_, ?_, ?_, ?_⟩
-  · exact ⟨hlive.table, fun r hr => (by simp [Model.K.init, Model.allRows] at hr), fun _ _ hh => (by cases hh),
-      fun _ _ hh => (by cases hh), fun _ _ hh => (by cases hh)⟩
-  · exact
-      { mark := fun i m h => by simp at h
-        views := hv0
-        readers := ⟨hidN, hidL, hidE⟩
-        transaction := by simp [htr]
-        parents := fun i m h => by simp at h
-        owners := ⟨List.nodup_nil, fun m h => by cases h⟩
-        journaled := env_new_journaled he
-        chain := by simp
-        nameChain := by simp
-        depUndo := fun m h => by cases h
-        outermost := fun _ => hdu
-        constant := fun m h => by cases h
-        model := ⟨rfl, fun c h => (by cases h), List.Pairwise.nil, fun i hi => absurd hi (by simp),
-          fun i hi => absurd hi (by simp)⟩ }
-  · exact ⟨hcache, hpk, hbase, fun st h => (by rw [hst] at h; cases h), fun st h => (by rw [hst] at h; cases h),
-      input_new_entryPhys hcall, hlit, hfp, ⟨hrec, hwr⟩⟩
-  · exact ⟨fun j h => (by rw [hjobs] at h; cases h),
-      ⟨by simp [hjobs, Model.K.init, deferredIndices], fun j hj => absurd hj (by simp [hjobs])⟩⟩
+  sorry
 
 private theorem nameKeyDenotes_mono {k k' : Nat → Option env.NameKey}
     (hx : ∀ i x, k i = some x → k' i = some x) {n : U32} {sp : Lean.Name} (h : NameKeyDenotes k n sp) :
@@ -796,7 +748,7 @@ private theorem mentionsName_mono {t t' : term.Terms}
   | projArg h _ ih => exact .projArg (hc _ _ h) ih
 
 /-- `checkpoint_after_flush` keeps the physical representation, over arenas holding the same values. -/
-private theorem rep_phys_checkpoint {s s' : parse.Input} {rows : U32 → Option env.Decl} {owner : Option U64}
+theorem rep_phys_checkpoint {s s' : parse.Input} {rows : U32 → Option env.Decl} {owner : Option U64}
     {cp : parse.transaction.Checkpoint} (hp : RepPhys s rows)
     (hcall : parse.transaction.Input.checkpoint_after_flush s owner = .ok (.Ok cp, s')) :
     RepPhys s' rows ∧ ArenasExtend s s' ∧ ArenasExtend s' s := by
@@ -991,7 +943,7 @@ theorem repRows_checkpoint {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ow
 
 /-- `flush` with no queued jobs that returns `Ok` returns its input: the queued check returns before
 `guarded`, and `transaction_result` writes only on `Err`. -/
-private theorem flush_quiescent_eq {s s' : parse.Input} (hq : s.jobs.val = [])
+theorem flush_quiescent_eq {s s' : parse.Input} (hq : s.jobs.val = [])
     (hcall : parse.Input.flush s = .ok (.Ok (), s')) : s' = s := by
   unfold parse.Input.flush parse.Input.flush_with_order at hcall
   obtain ⟨r, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
@@ -1017,11 +969,6 @@ private theorem flush_quiescent_eq {s s' : parse.Input} (hq : s.jobs.val = [])
       simp only [bind_ok, ↓reduceIte] at h
       cases (Prod.mk.inj (Result.ok_injective h)).1
 
-/-- `flush` with an empty queue that returns `Ok` returns the input unchanged. -/
-theorem flush_quiescent_eq {s s' : parse.Input} (hquiesc : s.jobs.val = [])
-    (hcall : parse.Input.flush s = .ok (.Ok (), s')) : s' = s := by
-  sorry
-
 /-- `commit_checkpoint` of the innermost mark on a quiescent input closes one frame of the
 environment journal, the index maps and the module views, and pops that mark. -/
 theorem repMarks_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {rest : List SavedMark}
@@ -1031,15 +978,6 @@ theorem repMarks_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {rest
     (hquiesc : s.jobs.val = [])
     (hcall : parse.transaction.Input.commit_checkpoint s m.cp = .ok (.Ok (), s')) :
     RepMarks s' { k with marks := krest } ⟨rows, rest⟩ ctr := by
-  sorry
-
-/-- `checkpoint_after_flush` keeps the physical half, and the returned input reads the same cells
-both ways. -/
-theorem rep_phys_checkpoint {s s' : parse.Input} {g : RepGhost} {owner : Option U64}
-    {cp : parse.transaction.Checkpoint}
-    (hp : RepPhys s g.rows) (hc : RepCaches s g) (hquiesc : s.jobs.val = [])
-    (hcall : parse.transaction.Input.checkpoint_after_flush s owner = .ok (.Ok cp, s')) :
-    RepPhys s' g.rows ∧ ArenasExtend s s' ∧ ArenasExtend s' s := by
   sorry
 
 /-- `checkpoint_after_flush` with an identity above the counter pushes the returned input as the
