@@ -1823,7 +1823,26 @@ theorem rollback_depsTail {s s' : parse.Input} {cp : parse.transaction.Checkpoin
     (htail : MemoTailClear s.dependencies)
     (hcall : parse.transaction.Input.rollback s cp = .ok (.Ok (), s')) :
     MemoTailClear s'.dependencies := by
-  sorry
+  obtain ⟨iter, nm, -, hlp, htr⟩ := (rollback_fields hcall).2.2.1
+  obtain ⟨hlenN, hN⟩ := rollback_loop_flags cp iter.remaining s.dependencies nm hlp
+  obtain ⟨ht1, ht2⟩ := memo_truncate_flag htr
+  have hlen := memo_truncate_len htr
+  intro j hj
+  rw [hlen] at hj
+  by_cases hlt : cp.dependencies.val < nm.len.val
+  · rw [Nat.min_eq_right (le_of_lt hlt)] at hj
+    rw [ht2 hlt j, if_neg (by omega)]
+  · have hle : nm.len.val ≤ cp.dependencies.val := by omega
+    rw [ht1 hle]
+    have hslen : s.dependencies.len.val ≤ j := by
+      have : nm.len.val ≤ j := by rw [Nat.min_eq_left hle] at hj; exact hj
+      rw [← hlenN]; exact this
+    have hfalse := htail j hslen
+    apply Bool.eq_false_iff.mpr
+    intro htrue
+    have hq := (hN j).mp htrue
+    rw [hfalse] at hq
+    exact Bool.false_ne_true hq.1
 
 /-- After `rollback` to the innermost mark `m`, the environment keeps `m.inpC`'s partial shape and is live-checkable
 over `m`'s rows.
