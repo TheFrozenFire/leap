@@ -117,7 +117,41 @@ theorem check_ctor_param_domains_loop_ok (params : Slice U32) (np : Usize) :
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld ck.en) G Δ ck.en → OuterOK rows ck.en → (∀ c ∈ sliceRest iter, c.d.ty.val < termLen ck.en.t.scope) →
       ∀ pqs, List.Forall₂ (VarOK ck.en.t.scope ck.en.locals) params.val pqs →
       ck'.gadgets = ck.gadgets ∧ ∃ G', QuotePost rows G Δ ck.en ck'.en G' := by
-  sorry
+
+  partial_induct inductive.check_ctor_param_domains_loop
+  intro loop ih iter ck out h ck' hout G Δ hinv ho htys pqs hps
+  subst hout
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  obtain ⟨ho1, hrest⟩ := slice_next_rest hnext
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases o with
+  | none =>
+    simp only at h
+    cases (Prod.mk.inj (Result.ok_injective h)).2
+    exact ⟨rfl, G, QuotePost.refl hinv ho⟩
+  | some c =>
+    simp only at h
+    obtain ⟨⟨r, ck1⟩, htel, h⟩ := bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    cases r with
+    | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+    | Ok val =>
+      obtain ⟨vs, rest⟩ := val
+      simp only at h
+      have hc : c ∈ sliceRest iter := by
+        cases hr : sliceRest iter with
+        | nil => rw [hr] at ho1; simp at ho1
+        | cons x xs => rw [hr] at ho1; simp at ho1; rw [ho1]; exact List.mem_cons_self
+      obtain ⟨rc, hrc⟩ := ho.decodes (htys c hc)
+      unfold check.Checker.telescope at htel
+      obtain ⟨hg1, G1, hq1⟩ := param_domains_tele_loop_ok nativeAuthorizedFrame np params c ck _ _ _ _ htel rfl vs rest ck1 rfl G Δ hinv ho
+        rc hrc pqs hps 0 (Nat.zero_le _) (by simp [alloc.vec.Vec.new])
+      obtain ⟨hg', G', hq'⟩ := ih iter1 ck1 _ h ck' rfl G1 Δ hq1.inv hq1.outer
+        (fun c' hc' => lt_of_lt_of_le (htys c' (by rw [hrest] at hc'; exact List.mem_of_mem_tail hc'))
+          (arenaLen_le_of_extends ho.store.terms.store.packed hq1.outer.store.terms.store.packed hq1.xN.packed))
+        pqs (hps.imp fun _ _ hv => hv.grow hq1.xN hq1.locals)
+      exact ⟨hg'.trans hg1, G', hq1.trans hq'⟩
+
 
 /-- `inductive::check_ctor_param_domains` (`inductive.rs:1131-1150`) keeps the checker invariant. -/
 theorem check_ctor_param_domains_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ctors : Slice inductive.Ctor}
@@ -127,7 +161,12 @@ theorem check_ctor_param_domains_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Check
     (htys : ∀ c ∈ ctors.val, c.d.ty.val < termLen ck.en.t.scope)
     {pqs : List (U32 × RawTerm)} (hps : List.Forall₂ (VarOK ck.en.t.scope ck.en.locals) params.val pqs) :
     ck'.gadgets = ck.gadgets ∧ ∃ G', QuotePost rows G Δ ck.en ck'.en G' := by
-  sorry
+  unfold inductive.check_ctor_param_domains at h
+  obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
+  cases Result.ok_injective hiter
+  exact check_ctor_param_domains_loop_ok params np _ ck _ h ck' rfl G Δ hinv ho
+    (by simpa [sliceRest] using htys) pqs hps
 
 #print axioms param_domains_tele_loop_ok
 #print axioms check_ctor_param_domains_ok
@@ -166,7 +205,41 @@ theorem check_formers_and_domains_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker}
               ∀ ty val, out.2.1.en.locals.val[xi.val]? = some (ty, val) → val = none) ∧
             ∀ k (hk : k < xs.length), BinderPolarity (engineWorld out.2.1.en) G'.locals Δ out.2.1.en out.2.1.gadgets
               (decide (s = 0)) np.val k (xs[k]'hk) := by
-  sorry
+
+  intro res ils hout
+  unfold inductive.check_formers_and_domains at h
+  obtain ⟨⟨r, ck1, params1⟩, htf, h⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases r with
+  | Err _ => cases Result.ok_injective h; cases hout
+  | Ok v =>
+    simp only at h
+    obtain ⟨⟨r1, ck2⟩, hpd, h⟩ := bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    cases r1 with
+    | Err _ => cases Result.ok_injective h; cases hout
+    | Ok _ =>
+      cases Result.ok_injective h
+      obtain ⟨G1, ul, hq1, hres, hall, ⟨pqs, hrun, hTP, hlitP, hvfP⟩, hgI1, hmono1, hlen, hils, hallC⟩ :=
+        check_type_formers_ok nativeAuthorizedFrame hinv ho htys hcls hparams hgI htf res ils hout
+      have hq01 := hq1
+      obtain ⟨hg2, G2, hq2⟩ := check_ctor_param_domains_ok hpd hq1.inv hq1.outer
+        (fun c hc => lt_of_lt_of_le (hctys c hc)
+          (arenaLen_le_of_extends ho.store.terms.store.packed hq1.outer.store.terms.store.packed hq1.xN.packed))
+        (by simpa [alloc.vec.Vec.deref] using hrun.1)
+      refine ⟨G2, ul, hq1.trans hq2, LvlEval.mono hq2.xL hres, fun ind hind => (hall ind hind).mono hq2.wx
+        hq2.ghost.locals hq2.xN hq2.xL hq2.locals (List.prefix_refl _) (fun g0 h0 => hg2.trans h0),
+        ⟨pqs, hrun.grow hq2.xN hq2.locals, hTP, hlitP, fun hne => (hvfP hne).grow hq2.locals fun q hq => by
+          obtain ⟨v, hv⟩ := forall₂_mem_right hrun.1 hq
+          exact hv.lt_len⟩, by rw [hg2]; exact hgI1.mono hq2.xN hq2.xL,
+        fun g0 h0 => hg2.trans (hmono1 g0 h0), hlen, hils, fun S hfr hN s hs => ?_⟩
+      obtain ⟨xs, hl, hc, hvf, hpol⟩ := hallC S hfr hN s hs
+      exact ⟨xs, hl, hc.mono hq2.wx hq2.ghost.locals hq2.xN hq2.xL hq2.locals (List.prefix_refl _)
+        (fun g0 h0 => hg2.trans h0) hq1.outer.store, binders_valueFree_grow hvf hc.binder_cells hq2.xN hq2.locals,
+        fun k hk => (hpol k hk).mono hq2.wx hq2.ghost.locals hq2.xN hq2.locals (fun g0 h0 => hg2.trans h0)⟩
+
+#print axioms check_formers_and_domains_ok
+
 
 #print axioms check_formers_and_domains_ok
 
@@ -794,7 +867,68 @@ theorem checker_is_prop_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e : 
     ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck' = { ck with en := ck'.en } ∧
       (b = true → ∃ τ, Replays (engineWorld ck'.en) G'.locals Δ (.infer .io CEnv.empty e τ) ∧
         Replays (engineWorld ck'.en) G'.locals Δ (.whnf τ (.sort .zero))) := by
-  sorry
+
+  have hroot : EnvRep (EngineRd ck.en) nbe.ROOT CEnv.empty := envRep_root_id hinv.cache.substRoots
+  have hrootA : (G.handles.env nbe.ROOT).Allows Δ := by rw [hinv.cache.substRootsOrigin.1]; trivial
+  unfold check.Checker.is_prop at h
+  obtain ⟨⟨r, en⟩, hit, h⟩ := bind_eq_ok h
+  unfold nbe.Engine.infer_term at hit
+  obtain ⟨⟨ri, eni⟩, hinf, hit⟩ := bind_eq_ok hit
+  obtain ⟨G1, hp1, hinfOut⟩ := engine_infer_sound (engineWorld ck.en) hinv hroot CEnv.Below.root hrootA hinf
+  cases ri with
+  | Err err =>
+    obtain ⟨_, rfl⟩ := verdict_err (f := err) hit
+    cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok val =>
+    obtain ⟨rfl, rfl⟩ := verdict_ok hit
+    obtain ⟨τ, hvR, hvSc, hvUs, hvEv⟩ := hinfOut
+    have hvEv' : Evidence (engineWorld ck.en) G1.locals (evalOrigin (engineWorld ck.en) Δ G.handles nbe.ROOT e)
+        (.infer .io CEnv.empty e τ) := hvEv
+    have heA : (evalOrigin (engineWorld ck.en) Δ G.handles nbe.ROOT e).Allows Δ := evalOrigin_allows_of_env hrootA
+    obtain ⟨⟨r1, en1⟩, hsz, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    unfold nbe.Engine.is_sort_zero at hsz
+    obtain ⟨⟨rw, enw⟩, hwh, hsz⟩ := bind_eq_ok hsz
+    obtain ⟨G2, hp2, hwOut⟩ := engine_whnf_sound (engineWorld ck.en) hp1.inv hvR (hvSc _ CEnv.Below.root)
+      (hvUs Δ heA) hwh
+    cases rw with
+    | Err _ =>
+      obtain ⟨⟨r2, en2⟩, hver, hsz⟩ := bind_eq_ok hsz
+      obtain ⟨_, rfl⟩ := verdict_err hver
+      cases Result.ok_injective hsz
+    | Ok w =>
+      obtain ⟨⟨r2, en2⟩, hver, hz2⟩ := bind_eq_ok hsz
+      obtain ⟨rfl, rfl⟩ := verdict_ok hver
+      obtain ⟨bv, hbR, -, hbUs, hbEv⟩ := hwOut
+      obtain ⟨vw, hvw, hz3⟩ := bind_eq_ok hz2
+      obtain ⟨v2, hv2, hz4⟩ := bind_eq_ok hz3
+      obtain ⟨_, _, _, hsv⟩ := view_val_spec hvw hv2
+      have hp12 := hp1.trans hp2
+      cases v2 with
+      | «Sort» l =>
+        try simp only at hz4
+        obtain ⟨⟨bb, en3⟩, hleq, hz5⟩ := bind_eq_ok hz4
+        obtain ⟨u, rfl, hl⟩ := readsVal_sort_inv hsv hbR
+        have hzero : (EngineRd en2).LvlReads 0#u32 Lvl.zero := LvlEval.zero_of_wf hp2.inv.levels
+        obtain ⟨hp3, hsound, -⟩ := Inv.of_level_eq hp2.inv hl hzero hleq
+        have hq := QuotePost.of_engine ho (hp12.trans hp3)
+        cases bb with
+        | true =>
+          cases Result.ok_injective hz5
+          refine ⟨G2, hq, rfl, fun _ => ⟨τ, ?_, ?_⟩⟩
+          · exact (Replays.of_frames (fun Δ' hf => Evidence.oreplay hvEv' (fun _ h => h) hp2.ghost.locals Δ' hf)
+              heA).mono hq.wx (fun _ _ _ h => h)
+          · rw [← hsound rfl]
+            exact (Replays.of_frames (fun Δ' hf => Evidence.oreplay hbEv hvUs (fun _ _ _ h => h) Δ' hf)
+              heA).mono hq.wx (fun _ _ _ h => h)
+        | false =>
+          cases Result.ok_injective hz5
+          exact ⟨G2, hq, rfl, fun h => by cases h⟩
+      | _ =>
+        all_goals
+          cases Result.ok_injective hz4
+          exact ⟨G2, QuotePost.of_engine ho hp12, rfl, fun h => by cases h⟩
+
 
 /-- A field handle whose local's type is a proposition: it infers to a type whose weak head is
 `Prop`. -/
@@ -966,7 +1100,41 @@ theorem has_unfixed_data_field_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker
     {pqs : List (U32 × RawTerm)} (hps : List.Forall₂ (VarOK ck.en.t.scope ck.en.locals) params.val pqs) :
     ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧
       (b = false → FieldsFixedOrProp (engineWorld ck'.en) G'.locals Δ ck'.en rc params.val.length pqs) := by
-  sorry
+  unfold inductive.has_unfixed_data_field at h
+  obtain ⟨⟨r, ck1⟩, hcf, h⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases r with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok val =>
+    obtain ⟨fields, ret⟩ := val
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨⟨hd, ra⟩, hsp, h⟩ := bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
+    unfold alloc.vec.IntoIteratorVec.into_iter at hiter
+    cases Result.ok_injective hiter
+    obtain ⟨sres, hs, h⟩ := bind_eq_ok h
+    obtain ⟨G1, rbP, fqs, rbF, hq1, -, -, hpeel, -, hrun, hfresh, hfp, hnpi, hret⟩ :=
+      ctor_fields_ok hF hcf hinv ho hrc hps
+    obtain ⟨hraOK, -, hraR⟩ := terms_spine_spec hret hsp
+    cases sres with
+    | inr p =>
+      cases Result.ok_injective h
+      obtain ⟨e, he⟩ := has_unfixed_data_field_loop_err ra _ ck1 false _ hs _ _ rfl
+      cases he
+    | inl p =>
+      obtain ⟨c1, found⟩ := p
+      simp only at h
+      cases Result.ok_injective h
+      obtain ⟨G', hq', hres⟩ := has_unfixed_data_field_loop_ok ra hraOK _ ck1 false _ hs ck' b rfl G1 Δ
+        hq1.inv hq1.outer
+      refine ⟨G', hq1.trans hq', fun hb => ?_⟩
+      obtain ⟨-, hall⟩ := hres hb
+      refine ⟨fields, ret, rbP, rbF, fqs, _, hpeel, hrun.grow hq'.xN hq'.locals, hfp, hnpi, fun p hp q hq => ?_,
+        hret.mono hq'.xN.cells, fun f hf =>
+        (hall f hf).imp (fun hm => ⟨ra, hraOK, hraR.imp fun _ _ h => h.mono hq'.xN.cells, hm⟩) id⟩
+      obtain ⟨v, hv⟩ := forall₂_mem_right hps hp
+      exact Nat.lt_of_lt_of_le hv.lt_len (hfresh q hq)
 
 /-- `inductive::eliminates_only_into_prop` (`inductive.rs:1078-1093`): the recursor may eliminate into
 any universe when the block's universe is never zero, or the block is a single type with no
@@ -982,8 +1150,48 @@ theorem eliminates_only_into_prop_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Chec
       (b = false → term.Terms.positive ck.en.t result = Result.ok true ∨ (inds.val.length = 1 ∧ ctors.val = []) ∨
         (inds.val.length = 1 ∧ ∃ c0 rc, ctors.val = [c0] ∧ RawTermDenotes (termCell ck.en.t.scope) c0.d.ty rc ∧
           FieldsFixedOrProp (engineWorld ck'.en) G'.locals Δ ck'.en rc params.val.length pqs)) := by
-  sorry
-
+  unfold inductive.eliminates_only_into_prop at h
+  obtain ⟨bp, hbp, h⟩ := bind_eq_ok h
+  cases bp with
+  | true =>
+    simp only [not_true_eq_false, ↓reduceIte] at h
+    have h' := Result.ok_injective h
+    simp only [Prod.mk.injEq] at h'
+    obtain ⟨-, rfl⟩ := h'
+    exact ⟨G, QuotePost.refl hinv ho, fun _ => .inl hbp⟩
+  | false =>
+    simp only [Bool.false_eq_true, not_false_eq_true, ↓reduceIte] at h
+    split at h
+    · rename_i hi1
+      have hil : inds.val.length = 1 := by
+        have := congrArg UScalar.val hi1
+        simpa [Slice.len] using this
+      split at h
+      · rename_i hc1
+        have hcl : ctors.val.length = 1 := by
+          have := congrArg UScalar.val hc1
+          simpa [Slice.len] using this
+        obtain ⟨c0, hc0, h⟩ := bind_eq_ok h
+        have hc0v := Layered.Nbe.slice_index_usize_eq hc0
+        have hctors : ctors.val = [c0] := by
+          match hcs : ctors.val, hcl, hc0v with
+          | [x], _, hx => simp at hx; rw [hx]
+        obtain ⟨rc, hrc⟩ := ho.decodes (hctys c0 (by rw [hctors]; simp))
+        obtain ⟨G', hq', hfix⟩ := has_unfixed_data_field_ok nativeAuthorizedFrame h hinv ho hrc hps
+        exact ⟨G', hq', fun hb => .inr (.inr ⟨hil, c0, rc, hctors, hrc, hfix hb⟩)⟩
+      · rename_i hc1
+        have h' := Result.ok_injective h
+        simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
+        obtain ⟨rfl, rfl⟩ := h'
+        refine ⟨G, QuotePost.refl hinv ho, fun hb => .inr (.inl ⟨hil, ?_⟩)⟩
+        have hle : ctors.val.length ≤ 1 := by simpa using hb
+        have hne : ctors.val.length ≠ 1 := fun heq => hc1 (UScalar.eq_of_val_eq (by simpa [Slice.len] using heq))
+        have : ctors.val.length = 0 := by omega
+        exact List.eq_nil_of_length_eq_zero this
+    · have h' := Result.ok_injective h
+      simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
+      obtain ⟨rfl, rfl⟩ := h'
+      exact ⟨G, QuotePost.refl hinv ho, fun hb => by simp at hb⟩
 #print axioms has_unfixed_data_field_ok
 #print axioms eliminates_only_into_prop_ok
 
@@ -1220,7 +1428,18 @@ theorem install_rules_ok {t : term.Terms} {ctx : synthetic.Context} {inp inp' : 
       (∀ W ev, NativeOK W ⟨checks', ev⟩ → StoreInv W Ghost.init checks' ev) ∧
       EnvOK t inp'.env ctx (recs.val.foldl (fun r d => Function.update r d.name (some d)) rows) ∧
       inp' = { inp with env := inp'.env } := by
-  sorry
+
+  unfold inductive.install_rules at h
+  obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
+  cases Result.ok_injective hiter
+  obtain ⟨inp1, hloop, h⟩ := bind_eq_ok h
+  obtain ⟨hres, hn, hm, hk, hi, hE2⟩ := install_rules_loop_ok _ inp inp1 hloop rows hE (by simpa [sliceRest] using hrows)
+  obtain ⟨st, hst, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  obtain ⟨fields, guarded⟩ := reset_keeping_verdicts_spec hst
+  exact ⟨by rw [hres], hn, hm, hk, hi, fields, guarded, by simpa [sliceRest] using hE2, by rw [hres]⟩
+
 
 theorem declare_loop_frame :
     ∀ (iter : core.slice.iter.Iter env.Decl) (inp : parse.Input)

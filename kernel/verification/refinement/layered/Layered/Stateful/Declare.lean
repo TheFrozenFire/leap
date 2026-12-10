@@ -227,7 +227,28 @@ theorem valid_expr_denotes {s : parse.Input} {rows : U32 → Option env.Decl} {e
     (hp : RepPhysFailed s rows)
     (hcall : declaration.Input.valid_expr s e = .ok (.Ok ())) :
     ∃ tm, DenotesTerm s e tm := by
-  sorry
+  unfold declaration.Input.valid_expr at hcall
+  simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at hcall
+  obtain ⟨o, ho, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases o with
+  | none =>
+    simp only [core.option.Option.is_none, ↓reduceIte] at hcall
+    obtain ⟨err, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    cases Result.ok_injective hcall
+  | some v =>
+    unfold scope_backend.Storage.try_view_node at ho
+    simp only [lift, bind_ok] at ho
+    obtain ⟨p, hp0, ho⟩ := Leap.Refinement.Fixpoint.bind_eq_ok ho
+    cases p with
+    | none =>
+      simp only [core.option.Option.map] at ho
+      cases Result.ok_injective ho
+    | some pn =>
+      have hcell : Leap.EndStatement.arenaCell s.t.scope.packed e.val = some pn := by
+        rw [← arenaCell_of_try_get hp0]
+        simp [U32.cast_Usize_val_eq]
+      exact denotesTerm_total_of_wf hp
+        (lt_arenaLen_of_cell hp.terms.store.terms.store.packed hcell)
 
 /-- `declaration.Signature.into_decl` validates the declaration name, every universe parameter name
 (requiring no duplicates), and the type expression handle, producing a `Model.Signature` denoted by
