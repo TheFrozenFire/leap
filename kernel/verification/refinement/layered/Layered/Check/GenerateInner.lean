@@ -127,7 +127,12 @@ theorem check_ctor_param_domains_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Check
     (htys : ∀ c ∈ ctors.val, c.d.ty.val < termLen ck.en.t.scope)
     {pqs : List (U32 × RawTerm)} (hps : List.Forall₂ (VarOK ck.en.t.scope ck.en.locals) params.val pqs) :
     ck'.gadgets = ck.gadgets ∧ ∃ G', QuotePost rows G Δ ck.en ck'.en G' := by
-  sorry
+  unfold inductive.check_ctor_param_domains at h
+  obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
+  cases Result.ok_injective hiter
+  exact check_ctor_param_domains_loop_ok params np _ ck _ h ck' rfl G Δ hinv ho
+    (by simpa [sliceRest] using htys) pqs hps
 
 #print axioms param_domains_tele_loop_ok
 #print axioms check_ctor_param_domains_ok
