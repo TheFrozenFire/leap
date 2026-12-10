@@ -113,11 +113,23 @@ theorem _root_.Layered.Check.ReadbackPostIn.atState {A : Bool} {G G' : Ghost} {�
     ReadbackPostIn A rows G Δ (ctl st en) (ctl st en') G' := by
   sorry
 
-/-- Growth of the term arenas between stores that keep their invariants, as private growth. -/
+/-- Growth of the term arenas between stores that keep their invariants and the store's base length, as private
+growth. -/
 theorem PrivGrow.of_growth {a b : term.Terms} (hg : TermArenaGrowth a b) (ha : StoreOK a.u.levels a.scope)
     (hla : LevelArenaWF a.u.levels) (hb : StoreOK b.u.levels b.scope) (hlb : LevelArenaWF b.u.levels)
-    (hib : InstOK b) : PrivGrow a b := by
-  sorry
+    (hib : InstOK b) (hbl : b.scope.base_len = a.scope.base_len) : PrivGrow a b :=
+  have wa := ha.terms.store
+  have wb := hb.terms.store
+  have keep : ∀ {α : Type} {x y : verified_arena.Arena α}, ArenaGrowth x y → ArenaForkKeep x y :=
+    fun g => ⟨g.base, g.privacy⟩
+  ⟨hb, hlb, hib,
+    ⟨keep hg.scope.packed, keep hg.scope.extra, keep hg.scope.level_args, keep hg.scope.wide_masks,
+      keep hg.scope.nats, keep hg.scope.strs, keep hg.scope.free_bounds⟩,
+    keep hg.levels,
+    ⟨hg.scope.packed.cells wa.packed wb.packed, hg.scope.extra.cells wa.extra wb.extra,
+      hg.scope.level_args.cells wa.level_args wb.level_args, hg.scope.wide_masks.cells wa.wide_masks wb.wide_masks,
+      hg.scope.nats.cells wa.nats wb.nats, hg.scope.strs.cells wa.strs wb.strs⟩,
+    hg.levels.cells hla.mem hlb.mem, hbl⟩
 
 /-- `quote` on a value that reads in the current frame, as a readback step with its refusal receipt. -/
 theorem quote_readback {A : Bool} {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {v : nbe.V} {a : CVal}
