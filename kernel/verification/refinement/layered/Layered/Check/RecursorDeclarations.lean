@@ -168,8 +168,12 @@ theorem binder_locals_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty : U
             RawScoped ck'.en.t.scope e' (addQs F qs) ∧
             LocalsScoped ck'.en.t.scope ck'.en.locals.val (addQs F qs)) ∧
       qs.length = n.val := by
-  sorry
+  unfold inductive.binder_locals at h
+  obtain ⟨G', qs, hq, hgR, hstR, hrun, hfr, hpeel, hlen⟩ :=
+    binder_locals_loop_ok hF _ _ _ _ _ h vs ck' rfl G Δ hinv ho hty hgI ([] : List _) ⟨by simp [alloc.vec.Vec.new], .nil⟩
+  exact ⟨G', qs, hq, hgR, hstR, by simpa using hrun, hfr, hpeel, by simpa using hlen⟩
 
+include hF in
 /-- `inductive::motive_infos` (`inductive.rs:1520-1531`): each family of the block gets its motive
 certificate; all their handles are fresh locals in order. -/
 theorem motive_infos_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {inds : Slice inductive.Ind}
