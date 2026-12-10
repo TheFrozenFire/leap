@@ -17,7 +17,24 @@ namespace Layered.Session
 theorem arena_default_empty {α : Type} [Leap.EndStatement.ArenaRecord α] {a : verified_arena.Arena α}
     (h : verified_arena.Arena.Insts.CoreDefaultDefault.default α = Result.ok a) :
     ArenaWF a ∧ arenaLen a = 0 ∧ ∀ i, arenaCell a i = none := by
-  sorry
+  unfold verified_arena.Arena.Insts.CoreDefaultDefault.default storage.Base.new at h
+  simp only [lift, bind_ok] at h
+  cases Result.ok_injective h
+  have hlen : arenaLen {
+      base := alloc.sync.Arc.new { values := alloc.vec.Vec.new α, len := 0#usize, flat := none }
+      tail := alloc.vec.Vec.new α
+      «private» := false
+      leases := 0#usize } = 0 := by
+    simp [arenaLen, alloc.sync.Arc.new, alloc.vec.Vec.new]
+  have hwf : InMemoryArenaWF {
+      base := alloc.sync.Arc.new { values := alloc.vec.Vec.new α, len := 0#usize, flat := none }
+      tail := alloc.vec.Vec.new α
+      «private» := false
+      leases := 0#usize } :=
+    ⟨rfl, by simp [alloc.sync.Arc.new, alloc.vec.Vec.new], by rw [hlen]; omega⟩
+  refine ⟨ArenaWF.of_inMemory hwf, hlen, fun i => ?_⟩
+  rw [arenaCell_eq_append hwf]
+  simp [alloc.sync.Arc.new, alloc.vec.Vec.new]
 
 theorem terms_new_map_flat (hArc : ArcGetMutLaw) {t : term.Terms} (ht : term.Terms.new = Result.ok t) :
     t.u.map.base.flat = none := by

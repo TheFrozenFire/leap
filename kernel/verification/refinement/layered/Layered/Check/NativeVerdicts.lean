@@ -14,7 +14,8 @@ namespace Layered.Check
 private theorem cells_of_values {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α}
     (ha : ArenaWF a) (hb : ArenaWF b) (h : arenaVals a = arenaVals b) :
     arenaCell a = arenaCell b := by
-  sorry
+  funext i
+  rw [arenaCell_eq_vals ha, arenaCell_eq_vals hb, h]
 
 theorem TermArenasEq.refl (a : scope_backend.Storage) : TermArenasEq a a :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
@@ -76,12 +77,24 @@ private theorem authorization_cells (vf : VerifierFrame) {t ev ctx rows kn vs n 
     EnvOK t' ev ctx rows ∧ DeclsClosed t' ev ∧
     termCell t'.scope = termCell t.scope ∧ arenaCell t'.u.levels = arenaCell t.u.levels ∧
     TermArenasEq t'.scope t.scope ∧ PackingKeep t t' := by
-  sorry
+  obtain ⟨hs', hl', hi', hx, hlevels, -, pk⟩ := vf _ _ _ _ _ _ _ _ _ _ hs hl hi he hk hr hc hv ha
+  have hn' := hx.cells_eq hs'.terms.store hs.terms.store
+  have hl'len := congrArg List.length hlevels
+  rw [arenaVals_length hl'.mem, arenaVals_length hl.mem] at hl'len
+  exact ⟨hs', hl', hi', env_at_cells he hn' hl'len, hc.of_cells hn', hn', cells_of_values hl'.mem hl.mem hlevels,
+    hx, pk⟩
 
+unseal Result in
 /-- An approximation that returns a value agrees with the fixed point at that call. -/
 private theorem returned_of_le {α : Type} {x y : Result α} {out : α}
     (h : x ⊑ y) (hx : x = Result.ok out) : y = Result.ok out := by
-  sorry
+  subst x
+  change Data.Coinductive.ITree.ret out ⊑ y at h
+  rcases (Data.Coinductive.ITree.le_unfold _ _).mp h with h | ⟨r, h, hy⟩ | ⟨i, a, b, h, hy, hr⟩
+  · exact (div_not_ok h.symm).elim
+  · exact (Result.ok_injective h) ▸ hy
+  · exact (vis_not_ok h.symm).elim
+
 
 private theorem induct_below {α : Type} [CCPO α] {f : α → α} {hf : monotone f}
     (P : α → Prop) (hadm : admissible P)

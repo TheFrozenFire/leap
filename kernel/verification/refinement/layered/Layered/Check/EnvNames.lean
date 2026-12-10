@@ -166,8 +166,11 @@ private theorem names_push_keep {ev ev' : env.Environment} {i : Usize} {x : allo
     {a2 : verified_arena.Arena (alloc.sync.Arc Str)}
     (hi : verified_arena.Arena.len ev.names = Result.ok i) (hroom : i.val < Usize.max)
     (ha2 : verified_arena.Arena.push ev.names x = Result.ok a2)
-    (hn : ev'.names = a2) : NamesKeep ev ev' := by
-  sorry
+    (hn : ev'.names = a2) : NamesKeep ev ev' := fun hw => by
+  have hb : arenaLen ev.names < Usize.max := (arena_len_of_bounded hw.bounded hi) ▸ hroom
+  obtain ⟨hw', hx, -⟩ := arena_push_wf hw hb ha2
+  rw [hn]
+  exact ⟨hw', hx⟩
 
 theorem intern_name_keep {ev ev' : env.Environment} {key : env.NameKey} {n : U32} {buf buf' : String} {track : Bool}
     (h : env.Environment.intern_name_in ev key buf track = Result.ok (n, ev', buf')) : NamesKeep ev ev' := by

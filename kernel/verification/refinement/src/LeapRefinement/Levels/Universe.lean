@@ -210,7 +210,68 @@ theorem definitely_positive_sound {source : Kernel.verified_arena.Arena Kernel.l
     (hu : UnivDenotes (arenaCell source) ps hnodup a u)
     (h : Kernel.verified_universe.definitely_positive source a = ok true) :
     ∀ ν, 0 < u.eval ν := by
-  sorry
+  obtain ⟨r, hr, rfl⟩ := hu
+  induction hr with
+  | zero hi =>
+    rw [Kernel.verified_universe.definitely_positive.eq_def] at h
+    simp only [lift, bind_ok] at h
+    obtain ⟨o, ho, h⟩ := bind_eq_ok h
+    have hn := (arenaCell_of_try_get ho).symm
+    simp only [U32.cast_Usize_val_eq, hi] at hn
+    rw [hn] at h
+    simp at h
+  | param hi _ =>
+    rw [Kernel.verified_universe.definitely_positive.eq_def] at h
+    simp only [lift, bind_ok] at h
+    obtain ⟨o, ho, h⟩ := bind_eq_ok h
+    have hn := (arenaCell_of_try_get ho).symm
+    simp only [U32.cast_Usize_val_eq, hi] at hn
+    rw [hn] at h
+    simp at h
+  | succ _ _ _ =>
+    intro ν
+    exact Nat.succ_pos _
+  | @max l a b ra rb hi _ _ ih₁ ih₂ =>
+    rw [Kernel.verified_universe.definitely_positive.eq_def] at h
+    simp only [lift, bind_ok] at h
+    obtain ⟨o, ho, h⟩ := bind_eq_ok h
+    have hn := (arenaCell_of_try_get ho).symm
+    simp only [U32.cast_Usize_val_eq, hi] at hn
+    rw [hn] at h
+    dsimp only at h
+    split at h <;> try (simp at h)
+    split at h <;> try (simp at h)
+    obtain ⟨left, hl, h⟩ := bind_eq_ok h
+    cases left
+    · simp only [Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨right, hh, h⟩ := bind_eq_ok h
+      have he := Result.ok_injective h
+      subst right
+      intro ν
+      have hpos : 0 < rb.eval ν := ih₂ hh ν
+      change 0 < max (ra.eval ν) (rb.eval ν)
+      omega
+    · intro ν
+      have hpos : 0 < ra.eval ν := ih₁ hl ν
+      change 0 < max (ra.eval ν) (rb.eval ν)
+      omega
+  | @imax l a b ra rb hi _ _ _ ih₂ =>
+    rw [Kernel.verified_universe.definitely_positive.eq_def] at h
+    simp only [lift, bind_ok] at h
+    obtain ⟨o, ho, h⟩ := bind_eq_ok h
+    have hn := (arenaCell_of_try_get ho).symm
+    simp only [U32.cast_Usize_val_eq, hi] at hn
+    rw [hn] at h
+    dsimp only at h
+    split at h <;> try (simp at h)
+    split at h <;> try (simp at h)
+    intro ν
+    have hp : 0 < rb.eval ν := ih₂ h ν
+    change 0 < Nat.imax (ra.eval ν) (rb.eval ν)
+    simp only [Nat.imax]
+    split
+    · omega
+    · change 0 < max (ra.eval ν) (rb.eval ν); omega
 
 /-- In a topologically ordered universe arena, `definitely_positive = ok false` implies `u` vanishes
 at the all-zero valuation, refuting universal positivity. -/
@@ -220,7 +281,63 @@ theorem definitely_not_positive_zero {source : Kernel.verified_arena.Arena Kerne
     (hu : UnivDenotes (arenaCell source) ps hnodup a u)
     (h : Kernel.verified_universe.definitely_positive source a = ok false) :
     u.eval (fun _ => 0) = 0 := by
-  sorry
+  obtain ⟨r, hr, rfl⟩ := hu
+  induction hr with
+  | zero _ => rfl
+  | param _ _ => rfl
+  | @succ parent child _ hi _ _ =>
+    have hearlier := hearl _ _ hi
+    dsimp only [UnivNodeEarlier] at hearlier
+    have hfwd : ¬ child ≥ parent := by scalar_tac
+    rw [Kernel.verified_universe.definitely_positive.eq_def] at h
+    simp only [lift, bind_ok] at h
+    obtain ⟨o, ho, h⟩ := bind_eq_ok h
+    have hn := (arenaCell_of_try_get ho).symm
+    simp only [U32.cast_Usize_val_eq, hi] at hn
+    rw [hn] at h
+    simp [hfwd] at h
+  | @max l a b ra rb hi _ _ ih₁ ih₂ =>
+    have hearlier := hearl _ _ hi
+    dsimp only [UnivNodeEarlier] at hearlier
+    rw [Kernel.verified_universe.definitely_positive.eq_def] at h
+    simp only [lift, bind_ok] at h
+    obtain ⟨o, ho, h⟩ := bind_eq_ok h
+    have hn := (arenaCell_of_try_get ho).symm
+    simp only [U32.cast_Usize_val_eq, hi] at hn
+    rw [hn] at h
+    dsimp only at h
+    split at h
+    · scalar_tac
+    · split at h
+      · scalar_tac
+      · obtain ⟨ans, hl, h⟩ := bind_eq_ok h
+        cases ans with
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte] at h
+          obtain ⟨ans', hr', h⟩ := bind_eq_ok h
+          cases Result.ok_injective h
+          have h1 : ra.eval (fun _ => 0) = 0 := ih₁ hl
+          have h2 : rb.eval (fun _ => 0) = 0 := ih₂ hr'
+          change max (ra.eval (fun _ => 0)) (rb.eval (fun _ => 0)) = 0
+          omega
+        | true => simp at h
+  | @imax l a b ra rb hi _ _ _ ih₂ =>
+    have hearlier := hearl _ _ hi
+    dsimp only [UnivNodeEarlier] at hearlier
+    rw [Kernel.verified_universe.definitely_positive.eq_def] at h
+    simp only [lift, bind_ok] at h
+    obtain ⟨o, ho, h⟩ := bind_eq_ok h
+    have hn := (arenaCell_of_try_get ho).symm
+    simp only [U32.cast_Usize_val_eq, hi] at hn
+    rw [hn] at h
+    dsimp only at h
+    split at h
+    · scalar_tac
+    · split at h
+      · scalar_tac
+      · have h2 : rb.eval (fun _ => 0) = 0 := ih₂ h
+        change Nat.imax (ra.eval (fun _ => 0)) (rb.eval (fun _ => 0)) = 0
+        simp [Nat.imax, h2]
 
 /-- A `Metalean.Level` is `.zero` iff it evaluates to `0` at the all-one valuation. -/
 theorem level_eq_zero_iff_eval_one {ℓ : Nat} (u : Level ℓ) :
@@ -275,7 +392,49 @@ theorem allowed_safe_scoped (source : Kernel.verified_arena.Arena Kernel.level_a
     (ps : Slice U32) (hw : ArenaWF source) :
     ∀ index, Kernel.verified_level_scope.allowed source index ps = ok true →
       SafeScopedUniv (arenaCell source) ps.val index := by
-  sorry
+  partial_induct Kernel.verified_level_scope.allowed
+  intro f ih index h
+  dsimp only at h
+  simp only [lift, bind_ok] at h
+  obtain ⟨o, ho, h⟩ := bind_eq_ok h
+  have he := (arenaCell_of_try_get ho).symm
+  simp only [U32.cast_Usize_val_eq] at he
+  cases o with
+  | none => simp at h
+  | some level =>
+    cases level with
+    | Zero => exact .zero he.symm
+    | Param nm =>
+      simp only [slice_contains_u32_spec, bind_ok] at h
+      have hmem := of_decide_eq_true (Result.ok_injective h)
+      exact .param he.symm hmem
+    | Succ a =>
+      simp only at h
+      split at h
+      · simp only [Aeneas.Std.bind_assoc, bind_ok] at h
+        obtain ⟨b, hb, h⟩ := bind_eq_ok h
+        have hbt := Result.ok_injective h
+        subst b
+        exact .succ he.symm (ih a hb)
+      · simp at h
+    | Max a b =>
+      simp only [bind_ok] at h
+      change (if a < index then if b < index then do let b1 ← f a; if b1 = true then f b else ok false else ok false else ok false) = ok true at h
+      split at h <;> try (simp at h)
+      split at h <;> try (simp at h)
+      obtain ⟨b₁, hb₁, h⟩ := bind_eq_ok h
+      cases b₁
+      · simp at h
+      · exact .max he.symm (ih a hb₁) (ih b h)
+    | IMax a b =>
+      simp only [bind_ok] at h
+      change (if a < index then if b < index then do let b1 ← f a; if b1 = true then f b else ok false else ok false else ok false) = ok true at h
+      split at h <;> try (simp at h)
+      split at h <;> try (simp at h)
+      obtain ⟨b₁, hb₁, h⟩ := bind_eq_ok h
+      cases b₁
+      · simp at h
+      · exact .imax he.symm (ih a hb₁) (ih b h)
 
 /-- Every `SafeScopedUniv` handle under a duplicate-free parameter list has a unique `RawUnivDenotes`
 and `UnivDenotes` reading. -/
@@ -380,7 +539,54 @@ theorem identity_loop_spec (params args : Slice U32)
     ∀ i, Kernel.verified_level_subst.identity_loop params args source i = ok (Sum.inr ()) →
       ∀ (k : Nat) (hk : k < params.val.length), i.val ≤ k →
         arenaCell source (args.val[k]'(by omega)).val = some (.Param (params.val[k]'hk)) := by
-  sorry
+  partial_induct Kernel.verified_level_subst.identity_loop
+  intro loop ih i h
+  dsimp only at h
+  split at h
+  · obtain ⟨argId, harg, h⟩ := bind_eq_ok h
+    have harg' := slice_index_val harg
+    simp only [harg, lift, bind_ok] at h
+    obtain ⟨len, hlenA, h⟩ := bind_eq_ok h
+    obtain ⟨s, hs, h⟩ := bind_eq_ok h
+    cases s with
+    | inl _ => simp at h
+    | inr p =>
+      obtain ⟨a', j⟩ := p
+      split at hs
+      · simp at hs
+      · obtain ⟨u, hu, hs⟩ := bind_eq_ok hs
+        have hu' := arenaCell_of_get hu
+        simp only [U32.cast_Usize_val_eq] at hu'
+        cases u with
+        | Param nm =>
+          dsimp only at hs
+          simp only [Aeneas.Std.bind_assoc] at hs
+          obtain ⟨pId, hpId, hs⟩ := bind_eq_ok hs
+          have hpId' := slice_index_val hpId
+          split at hs
+          · simp at hs
+          · simp only [bind_ok] at hs
+            cases Result.ok_injective hs
+            have hadd := Models.usize_wrapping_succ_val i
+              (List.getElem?_eq_some_iff.mp hpId').1 (Slice.length_ineq params)
+            have hrest := ih (Usize.wrapping_add i 1#usize) h
+            intro k hk hik
+            by_cases hki : k = i.val
+            · subst k
+              have haeq : args.val[i.val]'(by omega) = argId := by
+                simpa [List.getElem?_eq_getElem (by omega : i.val < args.val.length)] using harg'
+              have hpeq : params.val[i.val]'hk = pId := by
+                simpa [List.getElem?_eq_getElem hk] using hpId'
+              have hne : nm = pId := by
+                have hnotne : ¬ (nm != pId) = true := ‹_›
+                exact UScalar.eq_of_val_eq (by simpa using hnotne)
+              rw [haeq, hpeq, ← hne]
+              exact hu'
+            · exact hrest k hk (by omega)
+        | Zero | Succ _ | Max _ _ | IMax _ _ => simp at hs
+  · intro k hk hik
+    have hge : params.val.length ≤ i.val := by scalar_tac
+    omega
 
 /-- `verified_level_subst.identity` returning `true` certifies exact length match and that every
 argument handle `args[i]` reads as `RawLevel.param i` (and `Level.param i`). -/

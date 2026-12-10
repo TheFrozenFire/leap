@@ -34,7 +34,82 @@ theorem arena_drain_from_vals {α : Type} [Leap.EndStatement.ArenaRecord α] (hA
     {rem : alloc.vec.Vec α} (hwf : ArenaWF a)
     (h : verified_arena.Arena.drain_from a n = Result.ok (some rem, a')) :
     ArenaWF a' ∧ arenaVals a' = (arenaVals a).take n.val := by
-  sorry
+  have hbd := hwf.bounded
+  have hlenA : arenaLen a = a.base.len.val + a.tail.val.length := rfl
+  have hvl := Leap.Refinement.Terms.arenaVals_length hwf
+  unfold verified_arena.Arena.drain_from at h
+  simp only [lift, alloc.sync.Arc.deref, bind_ok, storage.Base.impl.len] at h
+  split at h
+  · rename_i hge
+    have hge' : a.base.len.val ≤ n.val := by simpa [GE.ge, UScalar.le_equiv] using hge
+    have hsub : (n.wrapping_sub a.base.len).val = n.val - a.base.len.val :=
+      Leap.Refinement.Models.uscalar_wrapping_sub_val n a.base.len hge'
+    obtain ⟨⟨v, v1⟩, hsp, h⟩ := bind_eq_ok h
+    obtain ⟨-, ha'⟩ := Prod.mk.inj (Result.ok_injective h)
+    unfold alloc.vec.Vec.split_off at hsp
+    split at hsp
+    · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hsp)
+      have hbase : a'.base = a.base := by rw [← ha']
+      have ht : a'.tail.val = a.tail.val.take (n.val - a.base.len.val) := by
+        rw [← ha']; simp [hsub]
+      have hlen : arenaLen a' = min n.val (arenaLen a) := by
+        show a'.base.len.val + a'.tail.val.length = _
+        rw [hbase, ht, List.length_take]
+        omega
+      obtain ⟨hw', hv'⟩ := arena_wf_of_cells hwf (by rw [hbase]; exact hwf.base) (by omega)
+        (arena_tail_cut_cells hwf hbase ht)
+      exact ⟨hw', by rw [hv', take_min_len _ _ _ (by rw [hvl]; exact hlen)]⟩
+    · simp at hsp
+  · rename_i hlt
+    have hlt' : n.val < a.base.len.val := by simpa [GE.ge, UScalar.le_equiv] using hlt
+    split at h
+    · cases Result.ok_injective h
+    · obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
+      simp only [alloc.vec.Vec.is_empty] at hb1
+      cases Result.ok_injective hb1
+      split at h
+      · rename_i hemp
+        have htail : a.tail.val = [] := List.isEmpty_iff.mp hemp
+        split at h
+        · cases Result.ok_injective h
+        · obtain ⟨⟨base, back⟩, hex, h⟩ := bind_eq_ok h
+          obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok hArc hex
+          obtain ⟨b2, hb2, h⟩ := bind_eq_ok h
+          split at h
+          · rename_i hb2t
+            subst hb2t
+            obtain ⟨⟨v, base1⟩, hsp, h⟩ := bind_eq_ok h
+            obtain ⟨-, ha'⟩ := Prod.mk.inj (Result.ok_injective h)
+            have hbase' : a'.base = base1 := by rw [← ha', hback]
+            have ht' : a'.tail.val = [] := by rw [← ha']; exact htail
+            obtain ⟨hl', hshape⟩ := base_cut_shape (b' := base1) hb2 (by omega) ⟨fun hf => by
+                simp only [storage.Base.split_off, hf] at hsp
+                obtain ⟨⟨r, v'⟩, hvs, hsp⟩ := bind_eq_ok hsp
+                obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hsp)
+                unfold alloc.vec.Vec.split_off at hvs
+                split at hvs
+                · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hvs)
+                  exact ⟨by simp, rfl, by simp only; omega⟩
+                · simp at hvs,
+              fun fl hf i hi => by
+                simp only [storage.Base.split_off, hf, bind_ok, lift, hi, core.option.Option.expect,
+                  ofOption] at hsp
+                obtain ⟨⟨r, v'⟩, hvs, hsp⟩ := bind_eq_ok hsp
+                obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hsp)
+                unfold alloc.vec.Vec.split_off at hvs
+                split at hvs
+                · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hvs)
+                  exact ⟨rfl, _, rfl, by simp, by simp only; omega⟩
+                · simp at hvs⟩
+            rw [← hbase'] at hl' hshape
+            obtain ⟨hb', hc⟩ := arena_base_cut_cells hwf htail ht' (by omega) hl' hshape
+            have hlen : arenaLen a' = n.val := by
+              show a'.base.len.val + a'.tail.val.length = _
+              rw [hl', ht']; rfl
+            obtain ⟨hw', hv'⟩ := arena_wf_of_cells hwf hb' (by omega) hc
+            exact ⟨hw', by rw [hv', hlen]⟩
+          · cases (Prod.mk.inj (Result.ok_injective h)).1
+      · cases Result.ok_injective h
 
 /-- `Storage::rewind_loop` only pops term hints. -/
 theorem rewind_loop_frame : ∀ (s : scope_backend.Storage) (sc : scope_backend.StorageCheckpoint) (keep id : Usize) out,

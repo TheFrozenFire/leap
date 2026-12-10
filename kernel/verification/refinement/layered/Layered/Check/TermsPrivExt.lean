@@ -186,7 +186,71 @@ theorem terms_succ_priv_ext {t₀ t₁ t₂ : term.Terms} {a r : U32}
 
 theorem ArenaGrowth.cells {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α}
     (h : ArenaGrowth a b) (wa : ArenaWF a) (wb : ArenaWF b) : ArenaExtends a b := by
-  sorry
+  intro i x hx
+  have hi := wa.some_lt hx
+  have hm : UScalar.size .Usize = Usize.max + 1 := by
+    simp only [UScalar.size_UScalarTyUsize, Usize.size, Usize.max]
+    have hpos : 0 < 2 ^ Usize.numBits := by positivity
+    omega
+  have hbl : arenaLen b ≤ Usize.max + 1 := by
+    by_contra hc
+    obtain ⟨y, hy⟩ := wb.cells (Usize.max + 1) (by omega)
+    rw [arenaCell_of_gt_max b (by omega)] at hy
+    cases hy
+  have himax : i ≤ Usize.max := by
+    by_contra hc
+    rw [arenaCell_of_gt_max a hc] at hx
+    cases hx
+  have hlt : i < 2 ^ UScalarTy.Usize.numBits := by
+    have : Usize.max < 2 ^ UScalarTy.Usize.numBits := by
+      simp only [Usize.max, UScalarTy.numBits, Usize.numBits]
+      have : 0 < 2 ^ System.Platform.numBits := by positivity
+      omega
+    omega
+  have hv := Usize.ofNatCore_val_eq hlt
+  obtain ⟨o, ho⟩ : ∃ o, verified_arena.Arena.try_get Leap.EndStatement.ArenaRecord.record a
+      (Usize.ofNatCore i hlt) = Result.ok o := by
+    unfold arenaCell at hx
+    rw [dif_pos himax] at hx
+    dsimp only at hx
+    split at hx
+    · next hex => exact hex
+    · cases hx
+  have hox : o = some x := by
+    have := arenaCell_of_try_get ho
+    rw [hv, hx] at this
+    exact this.symm
+  subst hox
+  have hc := arenaCell_of_try_get (a := b) (i := Usize.ofNatCore i hlt) (o := some x) ?_
+  · rwa [hv] at hc
+  obtain ⟨t, ht⟩ := h.tail
+  have hlen : a.base.len.val ≤ Usize.max := by scalar_tac
+  have hlenA : arenaLen a = a.base.len.val + a.tail.val.length := rfl
+  have hlenB : arenaLen b = a.base.len.val + (a.tail.val ++ t).length := by
+    show b.base.len.val + b.tail.val.length = _
+    rw [h.base, ht]
+  unfold verified_arena.Arena.try_get storage.Base.get_with_tail at ho ⊢
+  simp only [alloc.sync.Arc.deref, lift, bind_ok, Leap.Refinement.Models.slice_get_usize_spec, alloc.vec.Vec.deref,
+    Slice.from_val, h.base, ← ht] at ho ⊢
+  revert ho
+  cases hval : a.base.values.val[(Usize.ofNatCore i hlt).val]? with
+  | some y => exact id
+  | none =>
+    simp only
+    have hw := core.num.Usize.wrapping_sub_val_eq (Usize.ofNatCore i hlt) a.base.len
+    rw [hv] at hw
+    by_cases hge : a.base.len.val ≤ i
+    · have hj : (core.num.Usize.wrapping_sub (Usize.ofNatCore i hlt) a.base.len).val = i - a.base.len.val := by
+        rw [hw, show i + (UScalar.size .Usize - a.base.len.val) = (i - a.base.len.val) + UScalar.size .Usize by omega,
+          Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)]
+      rw [hj, List.getElem?_append_left (by omega)]
+      exact id
+    · have hj : (core.num.Usize.wrapping_sub (Usize.ofNatCore i hlt) a.base.len).val =
+          i + (UScalar.size .Usize - a.base.len.val) := by
+        rw [hw, Nat.mod_eq_of_lt (by omega)]
+      rw [hj, List.getElem?_eq_none (show (a.tail.val ++ t).length ≤ _ by omega),
+        List.getElem?_eq_none (show a.tail.val.length ≤ _ by simp at hlenB; omega)]
+      exact id
 
 private theorem storage_free_variable_growth {s s' : scope_backend.Storage} {var : U32}
     {o : Option U32} (h : scope_backend.Storage.free_variable s var = Result.ok (o, s')) :

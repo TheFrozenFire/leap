@@ -930,7 +930,70 @@ private theorem identity_levels_loop_spec {s : nbe.Store} (hw : ArenaWF s.u.leve
       List.Forall₂ (LvlEval (arenaCell s.u.levels)) ls us →
       nbe.View.identity_levels_loop iter s = ok (Sum.inl ()) →
       us = ps.map Lvl.param := by
-  sorry
+  partial_induct nbe.View.identity_levels_loop
+  intro loop ih ps ls us iter ha hb hlen hfor h
+  dsimp only at h
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  unfold core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair.next at hnext
+  dsimp only [core.iter.traits.iterator.IteratorSliceIter] at hnext
+  unfold core.slice.iter.IteratorSliceIter.next at hnext
+  cases ps with
+  | nil =>
+    cases ls with
+    | nil =>
+      cases hfor; rfl
+    | cons _ _ => simp at hlen
+  | cons p ps' =>
+    cases ls with
+    | nil => simp at hlen
+    | cons l ls' =>
+      cases hfor with
+      | @cons _ u _ us' hl hfor' =>
+        have hltA : iter.fst.i < iter.fst.slice.val.length := by
+          have := congrArg List.length ha; simp at this; omega
+        have hltB : iter.snd.i < iter.snd.slice.val.length := by
+          have := congrArg List.length hb; simp at this; omega
+        have hltAl : iter.fst.i < iter.fst.slice.len := by simpa [Slice.len] using hltA
+        have hltBl : iter.snd.i < iter.snd.slice.len := by simpa [Slice.len] using hltB
+        simp only [hltAl, hltBl, ↓reduceDIte, bind_ok] at hnext
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+        have hgetA : iter.fst.slice[iter.fst.i] = p := by
+          have h0 : (iter.fst.slice.val.drop iter.fst.i)[0]? = some p := by rw [ha]; rfl
+          rw [List.getElem?_drop, Nat.add_zero, List.getElem?_eq_getElem hltA] at h0
+          exact Option.some.inj h0
+        have hgetB : iter.snd.slice[iter.snd.i] = l := by
+          have h0 : (iter.snd.slice.val.drop iter.snd.i)[0]? = some l := by rw [hb]; rfl
+          rw [List.getElem?_drop, Nat.add_zero, List.getElem?_eq_getElem hltB] at h0
+          exact Option.some.inj h0
+        rw [hgetA, hgetB] at h
+        simp only [lift, bind_ok] at h
+        obtain ⟨u0, hu0, h1⟩ := bind_eq_ok h
+        obtain ⟨b0, hb0, h2⟩ := bind_eq_ok h1
+        have hcell : arenaCell s.u.levels l.val = some u0 := by
+          unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index at hu0
+          have hg := arenaCell_of_get hu0
+          rw [cast_u32_usize_val] at hg; exact hg
+        cases b0 with
+        | false => simp at h2
+        | true =>
+          simp only [↓reduceIte] at h2
+          have huParam : u0 = .Param p := by
+            cases u0 with
+            | Param q =>
+              simp only at hb0
+              split at hb0
+              · rename_i hqp; subst hqp; rfl
+              · cases Result.ok_injective hb0
+            | Zero | Succ _ | Max _ _ | IMax _ _ => cases Result.ok_injective hb0
+          have hcell' : arenaCell s.u.levels l.val = some (.Param p) := huParam ▸ hcell
+          have huEq : u = Lvl.param p := hl.functional (.param hcell')
+          have hdropA : iter.fst.slice.val.drop (iter.fst.i + 1) = ps' := by
+            rw [← List.drop_drop, ha]; rfl
+          have hdropB : iter.snd.slice.val.drop (iter.snd.i + 1) = ls' := by
+            rw [← List.drop_drop, hb]; rfl
+          have htail := ih ⟨⟨iter.fst.slice, iter.fst.i + 1⟩, ⟨iter.snd.slice, iter.snd.i + 1⟩⟩
+            hdropA hdropB (by simpa using hlen) hfor' h2
+          rw [huEq, htail]; rfl
 
 theorem identity_levels_spec {W G Δ} {en : nbe.Engine} {vw : nbe.View}
     {params : Slice U32} {levels : nbe.List} {us : List Lvl}
