@@ -5382,6 +5382,15 @@ impl<C: Core> Elab<C> {
     /// Fold scoped extension `ext_name`'s imported state through `layer` in the zygote, in the view of the current module
     /// ([`env::lifetimes::warm_scoped_prefix`]). A warm-up that fails leaves the prefix to the lanes' own folds, which
     /// meet its error where stock does.
+    /// Every scoped extension's import setup, made once in the zygote for its lanes
+    /// ([`env::lifetimes::warm_scoped_setups`]).
+    pub(crate) fn lean_meta_warm_scoped_setups(&mut self) {
+        let Some(mut meta) = Meta::enter(self) else { return };
+        let r = env::lifetimes::warm_scoped_setups(&mut meta.rt);
+        drop(meta);
+        if let Err(Trap(t)) = r { eprintln!("the lanes' scoped extension setups: {t}"); }
+    }
+
     pub(crate) fn lean_meta_warm_scoped_prefix(&mut self, ext_name: &str, layer: usize) {
         let Some(mut meta) = Meta::enter(self) else { return };
         let r = env::lifetimes::warm_scoped_prefix(&mut meta.rt, ext_name, layer);

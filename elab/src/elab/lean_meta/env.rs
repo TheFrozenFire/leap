@@ -7539,6 +7539,35 @@ fn scoped_ext<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<Option<State>> {
 }
 
 
+/// Scoped extension `i`'s import setup, once per process: its initial state from `mkInitial`, which Lean's
+/// `ScopedEnvExtension.addImportedFn` starts its fold from, and whether its closures are immutable.
+fn ensure_scoped_imports<C: Core>(rt: &mut Rt<H<C>>, i: usize, p: Ref<'_>, descr: Ref<'_>) -> R<()> {
+    if rt.host.exts.scoped_imports.contains_key(&i) {
+        return Ok(());
+    }
+    let out = lean_rt::calls::scoped_env_extension_mk_initial(rt, Erased, Erased, Erased, descr.to_owned(), Erased)?;
+    let template = State::from(est_value_obj(rt, out.erase(), "scoped extension initial state")?);
+    let t = template.ref_handle();
+    let (state, scoped) = (State::of(t.field(0).field(0).field(0)), State::of(t.field(1)));
+    let active = State::of(t.field(0).field(0).field(1));
+    let pure_closures = realize::is_immutable_graph(rt, state.ref_handle())
+        && realize::is_immutable_graph(rt, scoped.ref_handle())
+        && realize::is_immutable_graph(rt, active.ref_handle())
+        && realize::is_immutable_graph(rt, descr.field(4))
+        && realize::is_immutable_graph(rt, descr.field(5));
+    let insert = rt.find_str("Lean.ScopedEnvExtension.ScopedEntries.insert").expect("scoped entry insertion");
+    let mut states = FxHashMap::default();
+    states.insert(0, (state, scoped));
+    let mut simp_inv1 = FxHashMap::default();
+    simp_inv1.insert(0, rustc_hash::FxHashSet::default());
+    rt.host.exts.scoped_imports.insert(i, ScopedImports { descr: State::of(descr), template, insert, pure_closures, states, simp_inv1, finalized: FxHashMap::default(), published_layer: None, lifetime: lifetimes::ScopedPlan::default() });
+    if !crate::build::recovery::in_lane() {
+        lifetimes::plan_scoped(rt, i, p)?;
+    }
+
+    Ok(())
+}
+
 /// Lean's `ScopedEnvExtension.addImportedFn`: decode each entry against the accumulated state, add global
 /// entries, retain scoped entries, and finalize only the completed import view. Both α and β may differ.
 fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref<'_>, target: usize, do_finalize: bool, mut image: impl FnMut(&mut Rt<H<C>>, usize, bool) -> R<Ref<'static>>) -> R<(State, bool)> {
@@ -7547,27 +7576,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
         let pure = realize::is_certified(rt, state.ref_handle());
         return Ok((state, pure));
     }
-    if !rt.host.exts.scoped_imports.contains_key(&i) {
-        let out = lean_rt::calls::scoped_env_extension_mk_initial(rt, Erased, Erased, Erased, descr.to_owned(), Erased)?;
-        let template = State::from(est_value_obj(rt, out.erase(), "scoped extension initial state")?);
-        let t = template.ref_handle();
-        let (state, scoped) = (State::of(t.field(0).field(0).field(0)), State::of(t.field(1)));
-        let active = State::of(t.field(0).field(0).field(1));
-        let pure_closures = realize::is_immutable_graph(rt, state.ref_handle())
-            && realize::is_immutable_graph(rt, scoped.ref_handle())
-            && realize::is_immutable_graph(rt, active.ref_handle())
-            && realize::is_immutable_graph(rt, descr.field(4))
-            && realize::is_immutable_graph(rt, descr.field(5));
-        let insert = rt.find_str("Lean.ScopedEnvExtension.ScopedEntries.insert").expect("scoped entry insertion");
-        let mut states = FxHashMap::default();
-        states.insert(0, (state, scoped));
-        let mut simp_inv1 = FxHashMap::default();
-        simp_inv1.insert(0, rustc_hash::FxHashSet::default());
-        rt.host.exts.scoped_imports.insert(i, ScopedImports { descr: State::of(descr), template, insert, pure_closures, states, simp_inv1, finalized: FxHashMap::default(), published_layer: None, lifetime: lifetimes::ScopedPlan::default() });
-        if !crate::build::recovery::in_lane() {
-            lifetimes::plan_scoped(rt, i, p)?;
-        }
-    }
+    ensure_scoped_imports(rt, i, p, descr)?;
     let in_lane = rt.host.exts.lane_mode || crate::build::recovery::in_lane();
     let is_parser = if let Some(pi) = rt.host.exts.parser_ext_idx {
         pi == i
