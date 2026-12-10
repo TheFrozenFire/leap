@@ -1900,7 +1900,18 @@ theorem rollback_env_live {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
     (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
     PartialShape s'.env ∧ EnvOK s'.t s'.env synthetic.Context.LIVE m.rowsC := by
-  sorry
+  have henv := (rollback_fields hcall).2.1
+  have hmk := hm.mark 0 m rfl
+  obtain ⟨hA, hcc, hwN, -⟩ := rollback_env_agrees hp hm henv
+  obtain ⟨htP, -, hEq, hLV⟩ := rollback_terms_frame hp hm hcall
+  have hcells : termCell s'.t.scope = termCell m.inpC.t.scope :=
+    hEq.cells_eq htP.store.terms.store hmk.phys.core.terms.store.terms.store
+  have hlenL : arenaLen s'.t.u.levels = arenaLen m.inpC.t.u.levels := by
+    rw [← arenaVals_length htP.levels.mem,
+      ← arenaVals_length hmk.phys.core.terms.levels.mem, hLV]
+  refine ⟨fun n d hd hp' => ?_, EnvOK.agree hmk.live hcells hlenL hA (Or.inl hcc) hwN⟩
+  rw [lookupDeclInMap_agree hA] at hd
+  exact hmk.phys.partialShape n d hd hp'
 
 /-- After `rollback`, the cached context is the one the forced refresh built. Route: `rollback_fields` gives the
 refresh and the final record; `refresh_context_forced_cached` gives `CachedContextOK post`, and the final record changes
