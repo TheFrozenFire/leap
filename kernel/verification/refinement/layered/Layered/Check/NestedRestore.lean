@@ -168,11 +168,11 @@ theorem restore_pair
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       obtain ⟨rv, hrv, hfv⟩ := hv1 val rfl
       obtain ⟨rv1, hrv1, hfv1⟩ := hv2 val1 rfl
-      obtain ⟨hok3, hx3, -, hraw⟩ :=
-        terms_node_store_ok hok2 hnode
+      obtain ⟨hok3, hx3, -, hfound⟩ := terms_node_store_ok hok2 hnode
+      have hraw := found_raw hfound ((hmk _ _ _ _ _ (hrv.mono hx2.cells) hrv1).mono hx3.cells)
       refine ⟨(hst1.trans hst2).trans (RestoreStep.terms ⟨hok3, hx3, terms_node_scope hnode⟩), fun v hv => ?_⟩
       cases hv
-      refine ⟨rmk rv rv1, found_raw hraw (hmk _ _ _ _ _ (hrv.mono (hx2.trans hx3).cells) (hrv1.mono hx3.cells)), fun i hi => ?_⟩
+      refine ⟨_, hraw, fun i hi => ?_⟩
       rcases hfr i _ _ hi with hi | hi
       · exact hfv i hi
       · exact hfv1 i hi
@@ -188,10 +188,11 @@ theorem restore_leaf {inp inp' : parse.Input} {t : term.Terms} {n : expr_ast.Nod
     RestoreStep inp inp' ∧ ∀ v, r = .Ok v → RawScoped inp'.t.scope v (paramsF pqs) := by
   obtain ⟨⟨i2, t1⟩, hnode, h⟩ := bind_eq_ok h
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-  obtain ⟨hok1, hx1, -, hr1⟩ := terms_node_store_ok hg.1 hnode
+  obtain ⟨hok1, hx1, -, hfound⟩ := terms_node_store_ok hg.1 hnode
+  have hr1 := found_raw hfound (hraw.mono hx1.cells)
   refine ⟨(RestoreStep.terms hg).trans (RestoreStep.terms ⟨hok1, hx1, terms_node_scope hnode⟩), fun v hv => ?_⟩
   cases hv
-  exact ⟨raw, found_raw hr1 (hraw.mono hx1.cells), hf⟩
+  exact ⟨raw, hr1, hf⟩
 
 theorem restore_ok (recmap : Slice (U32 × U32)) :
     RestoreSpec fun nst inp e => inductive.Nested.restore nst inp e recmap := by
