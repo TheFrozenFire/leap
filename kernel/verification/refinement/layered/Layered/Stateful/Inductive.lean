@@ -4,6 +4,7 @@ import Model.Module.Cone
 import Layered.Check.InductiveDeclareEntry
 import Layered.Check.CheckBlockNested
 import Layered.Check.NestedSetSupported
+import Layered.Check.InputShape
 
 /-!
 # Milestone 3 inductive block decomposition (`inductive.rs`, `stateful-layer-m3-inductive.md`)
@@ -1132,6 +1133,133 @@ theorem check_computation_rules_phys_frame {s s' : parse.Input} {checks checks' 
       HolderOK s'.t s'.env checks'.verdict_known checks'.native) := by
   sorry
 
+section
+
+open Leap.Refinement.Fixpoint
+
+private theorem replaceDeclsFlat {inp inp' : parse.Input} {d : env.Decl}
+    (h : inductive.replace inp d = Result.ok inp') (flat : inp.env.decls.flat = none) :
+    inp'.env.decls.flat = none := by
+  unfold inductive.replace at h
+  simp only [lift, alloc.sync.Arc.new, bind_ok] at h
+  obtain ⟨evOut, put, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  unfold env.Environment.put at put
+  split at put
+  · obtain ⟨⟨map, back⟩, take, put⟩ := bind_eq_ok put
+    obtain ⟨_, _, put⟩ := bind_eq_ok put
+    obtain ⟨map', insert, put⟩ := bind_eq_ok put
+    cases Result.ok_injective put
+    obtain ⟨hm, restored, -⟩ := decls_mut_back take map'
+    rw [restored, map_insert_flat insert, hm]
+    exact flat
+  · obtain ⟨_, _, put⟩ := bind_eq_ok put
+    obtain ⟨_, _, put⟩ := bind_eq_ok put
+    obtain ⟨⟨map, back⟩, take, put⟩ := bind_eq_ok put
+    obtain ⟨_, _, put⟩ := bind_eq_ok put
+    obtain ⟨map', insert, put⟩ := bind_eq_ok put
+    cases Result.ok_injective put
+    obtain ⟨hm, restored, -⟩ := decls_mut_back take map'
+    rw [restored, map_insert_flat insert, hm]
+    exact flat
+
+/-- A row replacement keeps the term and name arenas and the physical bounds on their uses. -/
+private theorem replacePhys {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {d : env.Decl}
+    (hp : RepPhysFailed inp rows)
+    (hd : DeclHandlesIn inp.t d) (hn : DeclNamesIn (arenaLen inp.env.names) d)
+    (hq : ∀ str, d.kind ≠ .Quot str)
+    (hrep : inductive.replace inp d = Result.ok inp') :
+    RepPhysFailed inp' (Function.update rows d.name (some d)) ∧ inp'.t = inp.t ∧
+      inp'.env.names = inp.env.names ∧ inp'.env.name_keys = inp.env.name_keys := by
+  obtain ⟨envRows, names, nameMap, nameKeys, intern, terms⟩ := replace_rows hp.envRows hrep
+  obtain ⟨holders, ledger, undo, compact⟩ := replace_env_fields hrep
+  have deps : inp'.dependencies = inp.dependencies := by
+    have h := hrep
+    unfold inductive.replace at h
+    simp only [lift, alloc.sync.Arc.new, bind_ok] at h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    rfl
+  refine ⟨⟨envRows, Layered.Session.NameKeysOK.congr_names hp.keys names nameMap nameKeys intern, terms.symm ▸ hp.terms, ?_, ?_, ?_, ?_, ?_,
+    terms.symm ▸ hp.freshBase, compact.symm ▸ hp.compactNone, ?_, deps.symm ▸ hp.depsTail⟩, terms, names, nameKeys⟩
+  · rw [terms, names]
+    exact hp.termNames
+  · rw [names]
+    intro n raw hit
+    by_cases atNew : n = d.name
+    · subst n
+      rw [Function.update_self] at hit
+      cases Option.some.inj hit
+      exact hn
+    · rw [Function.update_of_ne atNew] at hit
+      exact hp.envNames n raw hit
+  · rw [terms]
+    intro n raw hit
+    by_cases atNew : n = d.name
+    · subst n
+      rw [Function.update_self] at hit
+      cases Option.some.inj hit
+      exact hd
+    · rw [Function.update_of_ne atNew] at hit
+      exact hp.envHandles n raw hit
+  · intro n raw str hit kind
+    by_cases atNew : n = d.name
+    · subst n
+      rw [Function.update_self] at hit
+      cases Option.some.inj hit
+      exact (hq str kind).elim
+    · rw [Function.update_of_ne atNew] at hit
+      exact hp.quotValid n raw str hit kind
+  · have unpacked := hp.unpacked
+    unfold InputUnpacked at unpacked ⊢
+    simp only [terms, names, nameKeys, nameMap, intern]
+    obtain ⟨a, b, c, d, e, f, g, h, i, j, k, l, m, n⟩ := unpacked
+    exact ⟨a, b, c, d, e, f, g, h, i, j, k, l, m, replaceDeclsFlat hrep n⟩
+  · simpa only [Unleased, terms, names, nameKeys, holders, ledger, undo] using hp.unleased
+
+private theorem installRulesLoopFrame :
+    ∀ (iter : core.slice.iter.Iter env.Decl) (inp out : parse.Input),
+      inductive.install_rules_loop iter inp = Result.ok out →
+      ∀ rows, RepPhysFailed inp rows →
+      (∀ d ∈ sliceRest iter, DeclHandlesIn inp.t d ∧ DeclNamesIn (arenaLen inp.env.names) d ∧
+        ∀ str, d.kind ≠ .Quot str) →
+      ∃ rows', ArenasExtend inp out ∧ out.t = inp.t ∧ RepPhysFailed out rows' ∧
+        ∀ n d, rows n = some d → n ∉ (sliceRest iter).map (·.name) → rows' n = some d := by
+  partial_induct inductive.install_rules_loop
+  intro loop ih iter inp out run rows hp hrows
+  obtain ⟨⟨o, next⟩, step, run⟩ := bind_eq_ok run
+  obtain ⟨head, tail⟩ := slice_next_rest step
+  cases o with
+  | none =>
+    cases Result.ok_injective run
+    exact ⟨rows, ArenasExtend.refl inp, rfl, hp, fun _ _ hit _ => hit⟩
+  | some d =>
+    have remaining : sliceRest iter = d :: sliceRest next := by
+      cases hrest : sliceRest iter with
+      | nil => simp [hrest] at head
+      | cons x xs =>
+        rw [hrest] at head tail
+        cases Option.some.inj head
+        exact congrArg (List.cons d) tail.symm
+    obtain ⟨clone, copied, run⟩ := bind_eq_ok run
+    have eq := decl_clone_eq copied
+    subst clone
+    obtain ⟨inp1, replaced, run⟩ := bind_eq_ok run
+    obtain ⟨hd, hn, hq⟩ := hrows d (by simp [remaining])
+    obtain ⟨hp1, terms1, names1, keys1⟩ := replacePhys hp hd hn hq replaced
+    have hx : ArenasExtend inp inp1 := arenasExtend_of_prefix_wf hp hp1
+      (terms1.symm ▸ Check.TermsPrefix.refl inp.t) ⟨by rw [names1],
+        by rw [keys1]⟩
+    obtain ⟨rows', tailExtends, termsOut, physOut, keepsRows⟩ := ih next inp1 out run _ hp1 (by
+      intro row mem
+      rw [terms1, names1]
+      exact hrows row (remaining.symm ▸ List.mem_cons_of_mem _ mem))
+    refine ⟨rows', hx.trans tailExtends, termsOut.trans terms1, physOut, fun n raw hit fresh => ?_⟩
+    simp only [remaining, List.map_cons, List.mem_cons, not_or] at fresh
+    apply keepsRows n raw _ fresh.2
+    rw [Function.update_of_ne fresh.1]
+    exact hit
+
 /-- S6.9 `install_rules`: replaces rule-free recursor rows by rule-bearing `recs` and resets
 `checks` keeping native verdicts, preserving `RepPhysFailed` and `ArenasExtend`.
 
@@ -1146,7 +1274,20 @@ theorem install_rules_frame {s s' : parse.Input} {checks checks' : nbe.Store}
       (∀ n d, rows n = some d → n ∉ recs.val.map (·.«name») → rows' n = some d) ∧
       StorePhysOK checks' s'.t.scope s'.env.names ∧
       checks'.native = checks.native ∧ checks'.verdict_known = checks.verdict_known := by
-  sorry
+  unfold inductive.install_rules at hcall
+  peel hcall as ⟨iter, hiter⟩
+  peel hcall as ⟨out, run⟩
+  peel hcall as ⟨store, reset⟩
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
+  cases Result.ok_injective hiter
+  obtain ⟨rows', hx, terms, phys, kept⟩ := installRulesLoopFrame _ _ _ run rows hp
+    (fun d hd => hrecs d (by simpa [sliceRest] using hd))
+  obtain ⟨fresh, _, eq⟩ := (reset_keeping_verdicts_spec reset).1
+  exact ⟨rows', hx, terms, phys, fun n d hit keep => kept n d hit (by simpa [sliceRest] using keep),
+    storePhysOK_reset_keeping_verdicts reset, by rw [eq], by rw [eq]⟩
+
+end
 
 /-! ### §2.2 N1–N3: Nested discovery, group order, auxiliary generation, and restoration -/
 
