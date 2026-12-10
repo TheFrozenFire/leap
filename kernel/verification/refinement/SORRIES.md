@@ -406,7 +406,7 @@ Every remaining `sorry` under `kernel/verification/refinement/{theory,src,layere
 | `src/LeapRefinement/Statement/NonVacuous.lean` | `step_node_prop` | M5 | `c34cd01426` re-extraction; other sorry (`singleLaneSerial_snoc_pure`) | S |
 | `src/LeapRefinement/Statement/NonVacuous.lean` | `step_node_type` | M5 | `c34cd01426` re-extraction; other sorry (`singleLaneSerial_snoc_pure`) | S |
 | `src/LeapRefinement/Statement/NonVacuous.lean` | `step_strName_D` | M5 | `c34cd01426` re-extraction; other sorry (`singleLaneSerial_snoc_pure`) | S |
-| `src/LeapRefinement/Statement/Theorem.lean` | `kernel_sound` | M5 | other sorry (`StepSim.kernel_sound_assembled`, `AnswerSim.kernel_sound_of_trace_sim`, `NonVacuous.non_vacuous_{good,bad}`) | S |
+| `layered/Layered/Theorem.lean` | `kernel_sound` | M5 | other sorry (`KernelSound.kernel_sound_assembled`) | S |
 | `layered/Layered/Stateful/Native/Core.lean` | `cfootprint_of_vext` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
 | `layered/Layered/Stateful/Native/Core.lean` | `worldAgreesC_of_vext` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
 | `layered/Layered/Stateful/Native/Core.lean` | `denotesHead_of_safe_footprint` | M4 | native verifier bridge (`Layered/Stateful/Native`) | S |
@@ -582,7 +582,7 @@ Every remaining `sorry` under `kernel/verification/refinement/{theory,src,layere
 
 ## End-to-end chain (`kernel_sound_assembled`)
 
-`lake build Layered.Stateful.KernelSound Layered.Stateful.DagSim Layered.Stateful.ModuleImport Layered.Stateful.HostBridge` on the port branch elaborates every `Layered.Check`, `Layered.Session` and `Layered.Stateful` module on the way, with the reopened proofs as `sorry`, and builds. `kernel_sound_assembled` is in `Layered.Stateful.KernelSound`; the concurrent run against the derived kernel cores (StepSim §4) is `Layered.Host.Refinement`, which reaches no retired host module.
+`lake build Layered.Theorem Layered.Stateful.DagSim Layered.Stateful.ModuleImport Layered.Stateful.HostBridge` on the port branch elaborates every `Layered.Check`, `Layered.Session` and `Layered.Stateful` module on the way, with the reopened proofs as `sorry`, and builds. `kernel_sound` is in `Layered.Theorem`, over `kernel_sound_assembled` in `Layered.Stateful.KernelSound`; the concurrent run against the derived kernel cores (StepSim §4) is `Layered.Host.Refinement`, which reaches no retired host module.
 
 ## Modules outside `kernel_sound_assembled`'s import closure
 

@@ -293,10 +293,20 @@ theorem storage_default_empty {s : scope_backend.Storage}
     by rw [hla]; exact Nat.zero_le _, by rw [hl1, hla], by rw [hl4, hla], by rw [hl5, hla],
     by rw [hl2]; decide, by rw [hl3]; decide⟩
 
-/-- The default term storage satisfies `StoreOK` over any well-formed level arena. Route: `storage_default_empty`;
-`decodes`, `cells` and `levelsIn` hold vacuously (no cells, length 0), `tailBase` vacuously (empty tail), the four
-cache invariants by `cache_has_of_empty`, `ValuesOK` with no values, `FreeBoundsOK` over the empty `free_bounds` and `base_len = 0` (the `MAX` free-tail base
-matters only for a nonempty tail). -/
+/-- The default term storage satisfies `StoreOK` over any well-formed level arena. Route, field by field, from
+`storage_default_empty`'s facts:
+- `terms.levelsWF`: `hL`; `terms.store`: its `TermStoreWF`;
+- `terms.decodes`: vacuous, `e.val < termLen s = 0`;
+- `terms.cells`: no packed cell (`termLen s = arenaLen s.packed = 0`, cells past the length are absent by
+  `TermStoreWF`'s `packed.past`);
+- `terms.levelsIn`: vacuous, every `termCell s e` is `none`;
+- `terms.tailBase`: vacuous, `s.free_tail.val = []`;
+- `terms.freeBounds` (`FreeBoundsOK`): `sorted`, `inStore`, `belowTail` are vacuous because `free_bounds` has no cell
+  (`arenaLen s.free_bounds = 0` and `TermStoreWF`'s `free_bounds.past`); `tailEnd`, `tailSat` and the remaining tail
+  clauses are vacuous because `s.free_tail.val = []`;
+- `freeNames`: `sound` by `cache_has_of_empty`, `complete` vacuous (no cells); `abstracts`, `substs`, `blocks`:
+  `cache_has_of_empty` with the empty caches;
+- `values` (`ValuesOK`): vacuous, `s.values.val = []`. -/
 theorem storeOK_of_storage_default {L : verified_arena.Arena level_ast.Univ} {s : scope_backend.Storage}
     (hL : ArenaWF L) (h : scope_backend.Storage.Insts.CoreDefaultDefault.default = Result.ok s) :
     StoreOK L s := by
@@ -310,7 +320,9 @@ theorem instOK_terms_new {t : term.Terms} (ht : term.Terms.new = Result.ok t) : 
 
 /-- Fresh terms: a well-formed empty store over the initial level arena. Route: unfold `term.Terms.new` and the
 `Terms` default; `storeOK_of_storage_default` with `universes_default_wf`, `instOK_terms_new`,
-`storage_default_empty`'s empty cells, and `universes_default_cells` for the level cells. -/
+`storage_default_empty`'s empty cells; the level arena's well-formedness is `universes_default_wf`
+(`Nbe/Physical/InitEngine`) and its cells are `universes_default_cells` (`Check/InputNewWorld`, itself still open:
+unfold the `Universes` default, whose level arena holds `zero` at index 0). -/
 theorem terms_new_invariants {t : term.Terms}
     (ht : term.Terms.new = Result.ok t) :
     StoreOK t.u.levels t.scope ∧ LevelArenaWF t.u.levels ∧ InstOK t ∧

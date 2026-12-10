@@ -1,6 +1,6 @@
 module
 
-public import LeapRefinement.Statement.Transcript
+public import LeapRefinement.Statement.Reading
 
 /-!
 # End-statement `QueryAnswerHolds`, `InspectAnswerHolds`, `RowMatchesE`, and `OrientedRuleRhs` (milestone 5.0, `kernel-end-statement-leap.md` §1.10)
