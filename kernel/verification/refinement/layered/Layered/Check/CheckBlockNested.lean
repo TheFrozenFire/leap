@@ -2,6 +2,7 @@ import Layered.Check.CheckBlock
 import Layered.Check.CheckSoundness
 import Layered.Check.GenerateNested
 import Layered.Check.GenerateInnerOk
+import Layered.Check.NestedPrefix
 
 /-!
 # `check_block` on a Nested Block
@@ -20,63 +21,6 @@ open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Fixpoint
 open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Layered.Nbe.Physical
 
 namespace Layered.Check
-
-/-- The nested pass of `generate_nested` on a block it finds nested occurrences in, from a clean idle input
-at its captured context (`inductive.rs:2132-2168`, `2171-2187`, `2310-2343`, `2410-2425`): `Nested::new`
-opens the block's parameters in a checker at the input's captured context, `replace_ctors` rebuilds the
-constructors' types around auxiliary types, `set_nested_count` records their count and
-`Nested::recursor_names` names the auxiliary recursors. The environment changes by name interning only: `name`,
-`replace_prefix` and `append_after` in `auxiliary_name` (`inductive.rs:2649-2661`), `replace_prefix` in
-`add_auxiliary_ctor` (`inductive.rs:2665-2705`) and the two `str_name` calls of `recursor_names`
-(`inductive.rs:2326-2343`). So only the terms, which grow and keep their invariants, the checking store handed
-to the pass, whose verdict map keeps its receipts and whose values keep the store invariant at the captured context,
-and the name tables, which stay consistent, keep the known constants and the rows and are journaled,
-change. The auxiliary block is one `generate_inner` admits over the result, its recursor names and the
-names it renames them to are unreserved interned names, and its parameters and container applications are
-scoped as `NestedRestoreOK` states. -/
-def NestedPrefixFrame : Prop :=
-  ∀ (rows : U32 → Option env.Decl) (inp inp1 inp2 inpR : parse.Input) (inds : Slice inductive.Ind)
-    (ctors : Slice inductive.Ctor) (recnames : Slice U32) (nst nst1 nst2 : inductive.Nested) (nested : Usize)
-    (auxrecnames : alloc.vec.Vec U32) (recmap : alloc.vec.Vec (U32 × U32)) (G : Ghost) (checks checks1 : nbe.Store),
-    StoreOK inp.t.u.levels inp.t.scope → LevelArenaWF inp.t.u.levels → InstOK inp.t →
-    EnvOK inp.t inp.env inp.context rows →
-    NameMapTotal inp.env → SpellingRouteTotal inp →
-    CachedContextOK inp →
-    HolderOK inp.t inp.env checks.verdict_known checks.native →
-    HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2 →
-    StoreInv (staticWorld inp.t inp.env inp.context inp.context.known) G checks inp.env →
-    NameTablesOK inp.env → inp.env.compact_name_intern = none →
-    (∀ i ∈ inds.val, DeclFacts inp.t inp.env i.d) →
-    (∀ c ∈ ctors.val, DeclFacts inp.t inp.env c.d ∧ c.fields.val ≤ 2 ^ 32) →
-    (∀ i ∈ inds.val, i.d.unsafe_ = false) → (∀ c ∈ ctors.val, c.d.unsafe_ = false) →
-    inds.val.length ≤ recnames.val.length → (∀ rn ∈ recnames.val, RecGood inp.env rn) →
-    inductive.Nested.new inp checks inds ctors = Result.ok (.Ok nst, inp1, checks1) →
-    inductive.Nested.replace_ctors nst inp1 = Result.ok (.Ok (), nst1, inp2) → nst1.mapping.val ≠ [] →
-    inductive.Nested.set_nested_count nst1 nested = Result.ok nst2 →
-    inductive.Nested.recursor_names nst2 inp2 inds recnames = Result.ok (.Ok (auxrecnames, recmap), inpR) →
-    inpR = { inp with t := inpR.t, env := inpR.env } ∧
-    inpR.views = inp.views ∧
-    TermsGrow inp.t inpR.t ∧ ArenaExtends inp.env.names inpR.env.names ∧
-    EnvOK inpR.t inpR.env inpR.context rows ∧
-    nbe.Known.new inpR.env inpR.context = nbe.Known.new inp.env inp.context ∧
-    inpR.env.decls = inp.env.decls ∧
-    NameMapTotal inpR.env ∧ NameTablesOK inpR.env ∧
-    NamesGrow inp.env inpR.env ∧ NamesKeep inp.env inpR.env ∧ ArenaExtends inp.env.name_keys inpR.env.name_keys ∧
-    (∀ snaps, EnvJournaled inp.env snaps → EnvJournaled inpR.env snaps) ∧
-    CachedContextOK inpR ∧
-    HolderOK inpR.t inpR.env checks1.verdict_known checks1.native ∧
-    HolderOK inpR.t inpR.env inpR.base_verdicts.1 inpR.base_verdicts.2 ∧
-    (∃ G', StoreInv (staticWorld inpR.t inpR.env inp.context inp.context.known) G' checks1 inpR.env) ∧
-    (∀ i ∈ nst2.inds.val, i.d.ty.val < termLen inpR.t.scope ∧ DeclFacts inpR.t inpR.env i.d ∧
-      i.d.unsafe_ = false) ∧
-    (∀ c ∈ nst2.ctors.val, c.d.ty.val < termLen inpR.t.scope ∧
-      (DeclFacts inpR.t inpR.env c.d ∧ c.fields.val ≤ 2 ^ 32) ∧ c.d.unsafe_ = false) ∧
-    nst2.inds.val.length ≤ auxrecnames.val.length ∧ (∀ n ∈ auxrecnames.val, RecGood inpR.env n) ∧
-    NestedRestoreOK inpR.t nst2 ∧ (∀ p ∈ recmap.val, RecGood inpR.env p.2) ∧
-    SpellingRouteTotal inpR ∧ inpR.env.compact_name_intern = none
-
-theorem nestedPrefixFrame : NestedPrefixFrame := by
-  sorry
 
 /-! ### Environments agreeing on declarations, cache and name tables -/
 
