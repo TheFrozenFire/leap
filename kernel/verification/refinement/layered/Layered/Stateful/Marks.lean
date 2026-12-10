@@ -1990,7 +1990,36 @@ theorem rep_phys_rollback {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
     (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
     RepPhys s' m.rowsC ∧ ArenasExtend m.inpC s' ∧ ArenasExtend s' m.inpC := by
-  sorry
+  have henv := (rollback_fields hcall).2.1
+  obtain ⟨hrows, hkeys, henvNames, hvalsN, hvalsK⟩ := rollback_env_restores_rows hp hm henv
+  obtain ⟨htP, htN, hEq, hLV⟩ := rollback_terms_frame hp hm hcall
+  obtain ⟨hunp, hunl, hfb, hci⟩ :=
+    rollback_backing hp.unpacked hp.unleased hp.freshBase hp.compactNone hcall
+  have hdeps := rollback_depsTail hp.depsTail hcall
+  obtain ⟨hps, hlive⟩ := rollback_env_live hp hm hcall
+  have hmk := hm.mark 0 m rfl
+  have hwS := hp.terms.store.terms.store
+  have hwT := htP.store.terms.store
+  have hwN := hmk.phys.core.keys.tables.1
+  have hwN' := hkeys.tables.1
+  have hpreN : NamesPrefix m.inpC.env s'.env :=
+    ⟨hvalsN.symm ▸ List.prefix_refl _, hvalsK.symm ▸ List.prefix_refl _⟩
+  have hpreN' : NamesPrefix s'.env m.inpC.env :=
+    ⟨hvalsN ▸ List.prefix_refl _, hvalsK ▸ List.prefix_refl _⟩
+  have hpreT : TermsPrefix m.inpC.t s'.t :=
+    TermsPrefix.of_arenasEq (Layered.Check.TermsPrefix.refl _) hEq hLV
+  have hpreT' : TermsPrefix s'.t m.inpC.t :=
+    TermsPrefix.of_arenasEq (Layered.Check.TermsPrefix.refl _) hEq.symm hLV.symm
+  have hnames' : TermNamesIn s'.t s'.env.names :=
+    termNamesIn_mono_names hwN hwN' htN hpreN
+  have hhandles : EnvHandlesIn s'.t m.rowsC :=
+    envHandlesIn_mono_terms hmk.phys.core.terms.store.terms.store hwT
+      hmk.phys.core.terms.levels.mem htP.levels.mem hmk.phys.core.envHandles hpreT
+  have hpF : RepPhysFailed s' m.rowsC :=
+    ⟨hrows, hkeys, htP, hnames', henvNames, hhandles, hmk.phys.core.quotValid,
+      hunp, hfb, hci, hunl, hdeps⟩
+  exact ⟨⟨hpF, hps, hlive⟩, arenasExtend_of_prefix_wf hmk.phys.core hpF hpreT hpreN,
+    arenasExtend_of_prefix_wf hpF hmk.phys.core hpreT' hpreN'⟩
 
 /-- `rollback` to the innermost mark `m` restores the caches from `m`'s: the rewound terms read
 `m.inpC`'s cells, the environment agrees with `m.inpC`'s, the dependency marks are `m.inpC`'s, the
