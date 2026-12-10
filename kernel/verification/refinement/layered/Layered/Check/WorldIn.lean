@@ -84,7 +84,26 @@ theorem natFree_engineWorld_extends {M F : nbe.Engine}
     (hxN : TermArenasExtend M.t.scope F.t.scope) (hxL : ArenaExtends M.t.u.levels F.t.u.levels)
     (henv : F.env = M.env) (hkn : F.known = M.known) :
     WorldExtends (natFree (engineWorld M)) (natFree (engineWorld F)) := by
-  sorry
+  have hname : nbe.View.name (engineView F) = nbe.View.name (engineView M) :=
+    funext fun _ => view_name_env (show (engineView F).env = (engineView M).env from henv)
+  have hnat : (engineWorld F).natOp = (engineWorld M).natOp := by
+    unfold engineWorld
+    rw [hname]
+  refine ⟨fun e n h => hxN.cells _ _ h, fun l u h => hxL _ _ h, fun l u h => ?_, fun n d h => ?_, ?_,
+    fun n op h => ?_, fun n h => h.elim⟩
+  · change (engineWorld F).level l = some u
+    change (engineWorld M).level l = some u at h
+    rw [engineWorld_level] at h ⊢
+    exact h.mono (fun i x hx => hxL i x hx)
+  · change (engineWorld F).decl n = some d
+    rw [engineWorld_decl_env henv]
+    exact h
+  · change (engineWorld F).known = (engineWorld M).known
+    unfold engineWorld
+    exact hkn
+  · change (engineWorld F).natOp n = some op
+    rw [hnat]
+    exact h
 
 /-- The world of an engine whose term arenas extend `M`'s, over the same environment and known constants,
 extends the world of `M` under a mode; with native authorization on, authorization must persist. -/
@@ -106,7 +125,26 @@ theorem _root_.Layered.Nbe.Physical.Inv.with_terms_locals {W W' : World} {G : Gh
     (hw : WorldMatches W' { en with t := t', locals := lv, local_binders := lb })
     (hlv : lv.val = en.locals.val ++ xs) :
     Inv W' G Δ { en with t := t', locals := lv, local_binders := lb } := by
-  sorry
+  have hex := h.extra.mono_world hX href
+  have hopen : OpenLocalsOK W' G Δ { en with t := t', locals := lv, local_binders := lb } := by
+    intro lid l hl
+    obtain ⟨ty, hget, hev⟩ := hex.openLocals lid l hl
+    refine ⟨ty, ?_, hev⟩
+    have hlt : l.index < en.locals.val.length := by
+      by_contra hge
+      rw [List.getElem?_eq_none (by omega)] at hget
+      cases hget
+    show lv.val[l.index]? = _
+    rw [hlv, List.getElem?_append_left hlt]
+    exact hget
+  exact { h with
+    world := hw
+    cache := h.cache.mono_world hX
+    valsClass := h.valsClass.mono_world hX
+    closureOrigin := h.closureOrigin.mono_world hX
+    localEval := h.localEval.mono_world hX
+    trialEvals := h.trialEvals.mono_world hX
+    extra := { hex with openLocals := hopen } }
 
 /-- The recognized native operations of an engine's world read the environment's names, not the term
 store, the locals or the local binders. -/
