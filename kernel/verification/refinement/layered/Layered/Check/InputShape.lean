@@ -19,8 +19,34 @@ theorem map_insert_flat {K V : Type} {P : storage.PageRecord (K × V)}
     {hC : core.clone.Clone K} {m m' : storage.Map K V} {k : K} {v : V}
     (h : storage.Map.insert hH hE hSH hC P m k v = Result.ok m') :
     m'.flat = m.flat := by
-  sorry
-
+  unfold storage.Map.insert at h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  cases s with
+  | inr m1 =>
+    cases Result.ok_injective h
+    cases h1 : core.option.Option.is_none m.flat <;>
+      cases h2 : core.option.Option.is_none m.undo <;>
+      simp only [h1, h2, Bool.false_eq_true, ↓reduceIte] at hs
+    · cases Result.ok_injective hs
+    · cases Result.ok_injective hs
+    · cases Result.ok_injective hs
+    · obtain ⟨⟨_, _⟩, _, hs⟩ := bind_eq_ok hs
+      cases Sum.inr.inj (Result.ok_injective hs)
+      rfl
+  | inl _ =>
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨u, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+    cases u with
+    | none => cases Result.ok_injective h; rfl
+    | some _ =>
+      obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+      obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      rfl
 /-- Pure lookup in a `U32 → U128` `FxHashMap`. -/
 def fxGetU32 (m : std.collections.hash.map.HashMap U32 U128 rustc_hash.FxBuildHasher alloc.alloc.Global)
     (k : U32) : Option U128 :=
