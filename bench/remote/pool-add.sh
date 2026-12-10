@@ -10,24 +10,14 @@ shift
 type=large
 case $role in worker-xl | validate | deps | daily-xl | closure) type=xlarge ;; esac
 add() {
-  local id=$1 r
+  local id=$1
   if [ "$id" = new ]; then
-    r=$(boat new --from leap-vm-large --type "$type" --ttl 2592000 --name "leap-$role-$(date +%m%d%H%M%S)-$RANDOM" --json 2>&1 | grep -E '"event":"(created|error)"' | head -1)
-    id=$(jq -r '.id // empty' <<< "$r" 2>/dev/null)
-    [ -n "$id" ] || { echo "creating a $role VM failed: $r"; return 1; }
+    id=$(vm_new "$type" "leap-$role-$(date +%m%d%H%M%S)-$RANDOM" 2592000) || return 1
     echo "created $id"
   else
     boat resume "$id" --ttl 2592000 --json > /dev/null 2>&1
+    vm_wait_disk "$id" || return 1
   fi
-  local up=
-  for _ in $(seq 180); do
-    if vm_ssh_config "$id" > /dev/null 2>&1 && [ "$(vm_ssh_for 30 "$id" 'stat -f -c %T /home/agent' 2>/dev/null)" = ext2/ext3 ]; then
-      up=1
-      break
-    fi
-    sleep 20
-  done
-  [ -n "$up" ] || { echo "$id did not come up within an hour"; return 1; }
   bo extend "$id" --hours 720 > /dev/null
   # Held like a lease while it is set up: a job of the role reading pool.tsv meanwhile does not take it.
   local fd
