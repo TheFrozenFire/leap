@@ -2,6 +2,10 @@ import Layered.Stateful.Rep
 import Layered.Check.SameTerm
 import Layered.Check.MapJournal
 import Layered.Check.Uniform
+import Layered.Check.GenerateInner
+import Layered.Check.Iter
+import Layered.Check.VerifyRecs
+import Layered.Check.IntoDecl
 import Layered.Session.Spelling
 
 /-!
@@ -903,6 +907,64 @@ theorem fingerprints_expr_denotes {s : parse.Input} {rows : U32 → Option env.D
 /-! ### 3. Per-declaration identical helpers (`identical_constructor`, `identical_type`,
 `identical_block`, `identical_mutual_definitions`) -/
 
+private theorem equal_decl_index {ev : env.Environment} {rows : U32 → Option env.Decl}
+    {n : U32} {d : env.Decl} (hrows : EnvRows ev rows)
+    (h : storage.Map.Insts.CoreOpsIndexIndexShared0QV.index U32.Insts.CoreHashHash
+      core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32)
+      PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord ev.decls n = .ok d) : rows n = some d := by
+  unfold storage.Map.Insts.CoreOpsIndexIndexShared0QV.index at h
+  have found := hrows.map n
+  unfold lookupDeclInMap at found
+  cases hr : rows n <;> simp only [hr] at found
+  · rw [found, bind_ok] at h
+    simp [core.option.Option.expect, ofOption] at h
+  · rw [found, bind_ok] at h
+    cases Result.ok_injective h
+    rfl
+
+private theorem equal_model_row {s : parse.Input} {k : Model.K} {g : RepGhost}
+    (hrows : RepRows s k g) (keys : NameKeysOK s.env) {n : U32} {d : env.Decl}
+    (hd : g.rows n = some d) : ∃ r, Model.findRow k.entries r.name = some r ∧ DenotesRow s d r := by
+  obtain ⟨r, mem, den⟩ := hrows.sound n d hd
+  cases hit : Model.findRow k.entries r.name with
+  | none =>
+    unfold Model.findRow at hit
+    have no := List.find?_eq_none.mp hit r mem
+    simp at no
+  | some found =>
+    have foundHit := hit
+    unfold Model.findRow at foundHit
+    have equalNames : (found.name == r.name) = true := List.find?_some (p := fun row : Model.Row => row.name == r.name) foundHit
+    have eqName := beq_iff_eq.mp equalNames
+    have inRows := List.mem_of_find?_eq_some foundHit
+    obtain ⟨m, row, hm, hden⟩ := hrows.complete found inRows
+    have readName : DenotesName s row.name r.name := by simpa only [eqName] using hden.name
+    have same := DenotesName.inj keys readName den.name
+    have slot := (hrows.envRows.names m row hm).symm.trans (same.trans (hrows.envRows.names n d hd))
+    subst m
+    rw [hd] at hm
+    cases hm
+    exact ⟨found, by rw [eqName]; exact hit, hden⟩
+
+private theorem row_signature {s : parse.Input} {d : env.Decl} {r : Model.Row}
+    (h : DenotesRow s d r) : DenotesSig s d ⟨r.name, r.params, r.type⟩ := ⟨h.name, h.params, h.type⟩
+
+private theorem equal_guard {T : Type} [BEq T] [LawfulBEq T] {a b : T}
+    (h : ¬ (a != b) = true) : a = b := by
+  by_contra hn
+  exact h (bne_iff_ne.mpr hn)
+
+private theorem equal_ctor_fields {old : env.Decl} {parent blockParams : U32}
+    {c : declaration.Constructor} {ind : U32} {np nf : Usize} {sf : Bool}
+    (kind : old.kind = .Constructor ind np nf) (unsafeEq : old.unsafe_ = sf)
+    (hind : ¬ (ind != parent) = true) (hnp : ¬ (np != UScalar.cast .Usize blockParams) = true)
+    (hnf : ¬ (nf != UScalar.cast .Usize c.fields) = true) (hsf : ¬ (sf != c.unsafe_) = true) :
+    old.kind = .Constructor parent (UScalar.cast .Usize blockParams) (UScalar.cast .Usize c.fields) ∧
+      old.unsafe_ = c.unsafe_ := by
+  rw [kind, equal_guard hind, equal_guard hnp, equal_guard hnf, unsafeEq, equal_guard hsf]
+  exact ⟨rfl, rfl⟩
+
 /-- `identical_constructor` succeeding preserves `EqualInv` and produces the matching installed
 constructor row `rc` in `k.entries`. -/
 theorem identical_constructor_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
@@ -922,7 +984,146 @@ theorem identical_constructor_sound {s : parse.Input} {k : Model.K} {g : RepGhos
       rc.partialFlag = false ∧
       rc.unsafeFlag = c.unsafe_ ∧
       rc.kind = .ctor pNm blockParams.val c.fields.val := by
-  sorry
+  obtain ⟨_, _, hp, hrows, _⟩ := hrep
+  unfold declaration.identical.Input.identical_constructor at hcall
+  simp only [env.Environment.impl.decls, lift, bind_ok, alloc.sync.Arc.deref] at hcall
+  obtain ⟨old, hindex, hcall⟩ := bind_eq_ok hcall
+  have hold := equal_decl_index hrows.envRows hindex
+  obtain ⟨⟨b, q⟩, signature, hcall⟩ := bind_eq_ok hcall
+  simp only [Aeneas.Std.uncurry_apply_pair] at hcall
+  cases b with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at hcall
+    unwind hcall
+    cases Result.ok_injective hcall
+  | true =>
+    simp only [↓reduceIte] at hcall
+    by_cases partialFlag : old.partial = true
+    · rw [ite_eq_left partialFlag] at hcall
+      unwind hcall
+      cases Result.ok_injective hcall
+    · rw [ite_eq_right partialFlag] at hcall
+      have partialOff : old.partial = false := Bool.eq_false_of_not_eq_true partialFlag
+      have fields : old.kind = .Constructor parent (UScalar.cast .Usize blockParams) (UScalar.cast .Usize c.fields) ∧
+          old.unsafe_ = c.unsafe_ ∧ q = eq' := by
+        have identOK := hrows.identityOK _ old hold
+        simp only [core.option.Option.as_deref, core.ops.deref.DerefArc, core.option.Option.map,
+          alloc.sync.Arc.deref, bind_ok] at hcall
+        cases hIdentity : old.identity <;> simp only [hIdentity, bind_ok] at hcall identOK
+        all_goals unwind hcall
+        all_goals subst_vars
+        all_goals cases Result.ok_injective hcall
+        all_goals
+          have verified : old.kind = .Constructor parent (UScalar.cast .Usize blockParams)
+              (UScalar.cast .Usize c.fields) ∧ old.unsafe_ = c.unsafe_ := by
+            first
+            | obtain ⟨ctor, safety⟩ := identOK
+              exact equal_ctor_fields (c := c) ctor safety (by assumption) (by assumption)
+                (by assumption) (by assumption)
+            | exact equal_ctor_fields (old := old) (c := c) (by assumption) rfl (by assumption)
+                (by assumption) (by assumption) (by assumption)
+          exact ⟨verified.1, verified.2, rfl⟩
+      obtain ⟨kind, unsafeEq, rfl⟩ := fields
+      obtain ⟨r, find, den⟩ := equal_model_row hrows hp.core.keys hold
+      obtain ⟨valid, _, _, transfer⟩ := equal_signature_sound hp.core hinv signature
+      have submit := transfer _ (row_signature den)
+      have knd := den.kind
+      rw [kind] at knd
+      cases hk : r.kind <;> simp only [hk, DenotesKind] at knd
+      case ctor pNm np' nf' =>
+        obtain ⟨hpNm, npVal, nfVal⟩ := knd
+        refine ⟨valid, ⟨r.name, r.params, r.type⟩, r, pNm, submit.1, submit.2.1, submit.2.2,
+          hpNm, find, ⟨rfl, rfl, rfl⟩, den.partialEq.symm.trans partialOff, den.unsafeEq.symm.trans unsafeEq, ?_⟩
+        rw [hk, ← npVal, U32.cast_Usize_val_eq, ← nfVal, U32.cast_Usize_val_eq]
+
+private def CtorMatches (s : parse.Input) (raw : declaration.Constructor) (c : Model.CtorDecl) : Prop :=
+  DenotesName s raw.signature.«name» c.sig.name ∧
+  List.Forall₂ (DenotesName s) raw.signature.params.val c.sig.params ∧
+  DenotesTerm s raw.signature.ty c.sig.type ∧ raw.fields.val = c.fields ∧ raw.unsafe_ = c.unsafeFlag
+
+private def CtorInstalled (k : Model.K) (p : Model.Name) (n : Nat) (c : Model.CtorDecl) : Prop :=
+  ∃ r, Model.findRow k.entries c.sig.name = some r ∧ Model.SigEq c.sig r ∧
+    r.partialFlag = false ∧ r.unsafeFlag = c.unsafeFlag ∧ r.kind = .ctor p n c.fields
+
+private theorem equal_type_loop (k : Model.K) (g : RepGhost) (ctr : Nat) (parent : Model.Name) :
+    ∀ s eq i (blockParams : U32) old m np ni (tags names : alloc.vec.Vec U32) u
+      (index : Usize) n params ty kind uns part id depth rec nonempty out eq',
+      declaration.identical.Input.identical_type_loop s eq i blockParams old m np ni tags names u index
+        n params ty kind uns part id depth rec nonempty = .ok out →
+      (out = .inr eq' ∨ out = .inl (.Ok (), eq')) →
+      Rep s k g ctr → EqualInv s.t eq → DenotesName s i.signature.«name» parent →
+      tags.val.length = i.constructors.val.length →
+      EqualInv s.t eq' ∧ ∃ ctors : List Model.CtorDecl,
+        List.Forall₂ (CtorMatches s) (i.constructors.val.drop index.val) ctors ∧
+        List.Forall₂ (DenotesName s) (tags.val.drop index.val) (ctors.map (·.sig.name)) ∧
+        ∀ c ∈ ctors, CtorInstalled k parent blockParams.val c := by
+  partial_induct declaration.identical.Input.identical_type_loop
+  intro loop ih s eq i blockParams old m np ni tags names u index n params ty kind uns part id depth rec nonempty out eq' h accepted hrep hinv hparent hlen
+  by_cases more : index < i.constructors.len
+  · simp only [more, ↓reduceIte] at h
+    peel h as ⟨ctor, readCtor⟩
+    peel h as ⟨tag, readTag⟩
+    by_cases hn : tag = ctor.signature.«name»
+    · simp only [hn, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at h
+      peel h as ⟨step, call⟩
+      obtain ⟨verdict, next⟩ := step
+      cases verdict with
+      | Err e =>
+        unwind h
+        cases Result.ok_injective h
+        rcases accepted with bad | bad <;> cases bad
+      | Ok result =>
+        cases result
+        simp only [Aeneas.Std.uncurry_apply_pair, lift, bind_ok] at h
+        obtain ⟨valid, sig, row, p, dn, dp, dt, parentRead, found, sigEq, npart, safe, knd⟩ :=
+          identical_constructor_sound hrep hinv call
+        have sameParent := DenotesName.functional parentRead hparent
+        subst p
+        let c : Model.CtorDecl := ⟨sig, ctor.fields.val, ctor.unsafe_⟩
+        have ci : CtorMatches s ctor c := ⟨dn, dp, dt, rfl, rfl⟩
+        have installed : CtorInstalled k parent blockParams.val c := ⟨row, found, sigEq, npart, safe, knd⟩
+        obtain ⟨final, ctors, matched, readNames, ir⟩ := ih s next i blockParams old m np ni tags names u _ n params ty kind uns part id depth rec nonempty out eq' h accepted
+          hrep valid hparent hlen
+        have ai : index.val < i.constructors.val.length := more
+        have bi : index.val < tags.val.length := by omega
+        obtain ⟨_, readA⟩ := Leap.Refinement.Models.vec_index_val readCtor
+        obtain ⟨_, readB⟩ := Leap.Refinement.Models.vec_index_val readTag
+        have headA : i.constructors.val[index.val] = ctor := readA.symm
+        have headB : tags.val[index.val] = tag := readB.symm
+        have succ := Leap.Refinement.Models.usize_wrapping_succ_val index ai i.constructors.property
+        rw [succ] at matched readNames
+        rw [← List.cons_getElem_drop_succ (h := ai), ← List.cons_getElem_drop_succ (h := bi), headA, headB]
+        refine ⟨final, c :: ctors, .cons ci matched, .cons (hn.symm ▸ dn) readNames, ?_⟩
+        intro x hx
+        rcases List.mem_cons.mp hx with rfl | hx
+        · exact installed
+        · exact ir _ hx
+    · rw [ite_eq_left (bne_iff_ne.mpr hn)] at h
+      unwind h
+      cases Result.ok_injective h
+      rcases accepted with bad | bad <;> cases bad
+  · simp only [more, ↓reduceIte] at h
+    cases Result.ok_injective h
+    rcases accepted with eqOut | bad
+    · cases Sum.inr.inj eqOut
+      have hn : i.constructors.val.length ≤ index.val := Nat.le_of_not_gt more
+      refine ⟨hinv, [], ?_, ?_, by simp⟩
+      · rw [List.drop_eq_nil_of_le hn]; exact .nil
+      · rw [List.drop_eq_nil_of_le (by omega)]; exact .nil
+    · cases bad
+
+private theorem equal_vec_ne_false {a b : alloc.vec.Vec U32}
+    (h : core.cmp.impls.PartialEqShared.ne (core.cmp.PartialEqVec core.cmp.PartialEqU32) a b = .ok false) :
+    a.val = b.val := by
+  exact vec_u32_ne_false h
+
+private theorem names_forall₂_functional {s : parse.Input} {raw : List U32} {names names' : List Model.Name}
+    (h : List.Forall₂ (DenotesName s) raw names) (h' : List.Forall₂ (DenotesName s) raw names') : names = names' := by
+  induction h generalizing names' with
+  | nil => cases h'; rfl
+  | cons h ht ih =>
+    cases h' with
+    | cons h' ht' => rw [DenotesName.functional h h', ih ht']
 
 /-- `identical_type` succeeding preserves `EqualInv` and produces the matching installed former
 row and constructor rows in `k.entries`. -/
@@ -952,7 +1153,364 @@ theorem identical_type_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr
       ∀ c ∈ ctors, ∃ rc, Model.findRow k.entries c.sig.name = some rc ∧
         Model.SigEq c.sig rc ∧ rc.partialFlag = false ∧ rc.unsafeFlag = c.unsafeFlag ∧
         rc.kind = .ctor sig.name blockParams.val c.fields := by
-  sorry
+  have rep := hrep
+  obtain ⟨_, _, hp, hrows, _⟩ := hrep
+  unfold declaration.identical.Input.identical_type at hcall
+  simp only [env.Environment.impl.decls, lift, bind_ok, alloc.sync.Arc.deref] at hcall
+  obtain ⟨old, hindex, hcall⟩ := bind_eq_ok hcall
+  have hold := equal_decl_index hrows.envRows hindex
+  obtain ⟨⟨b, q⟩, signature, hcall⟩ := bind_eq_ok hcall
+  simp only [Aeneas.Std.uncurry_apply_pair] at hcall
+  cases b with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at hcall
+    unwind hcall
+    cases Result.ok_injective hcall
+  | true =>
+    simp only [↓reduceIte] at hcall
+    by_cases partialFlag : old.partial = true
+    · rw [ite_eq_left partialFlag] at hcall
+      unwind hcall
+      cases Result.ok_injective hcall
+    · rw [ite_eq_right partialFlag] at hcall
+      have partialOff : old.partial = false := Bool.eq_false_of_not_eq_true partialFlag
+      have ident := hrows.identityOK _ old hold
+      simp only [core.option.Option.as_deref, core.ops.deref.DerefArc, core.option.Option.map,
+        alloc.sync.Arc.deref, bind_ok] at hcall
+      cases hid : old.identity with
+      | none =>
+        simp only [hid, bind_ok] at hcall
+        unwind hcall
+        cases Result.ok_injective hcall
+      | some shape =>
+        cases shape <;> simp only [hid, bind_ok] at hcall ident
+        case Inductive =>
+          rename_i np ni tags all n x y uns
+          obtain ⟨rec, refl, nst, res, idx, kind, unsafeEq⟩ := ident
+          have accepted : ∃ checked,
+              declaration.identical.Input.identical_type_loop s q i blockParams old s.env.decls np ni
+                tags all uns 0#usize old.name old.params old.ty old.kind old.unsafe_ old.partial old.identity
+                n x y = .ok checked ∧ (checked = .inr eq' ∨ checked = .inl (.Ok (), eq')) ∧
+              np = UScalar.cast .Usize blockParams ∧ ni = UScalar.cast .Usize i.indices ∧
+              all.val = names.val ∧ uns = i.unsafe_ ∧ tags.val.length = i.constructors.val.length := by
+            unwind hcall
+            all_goals try (cases Result.ok_injective hcall; done)
+            all_goals
+              cases Result.ok_injective hcall
+              refine ⟨_, by rw [hid]; assumption, ?_, equal_guard (by assumption), equal_guard (by assumption),
+                ?_, equal_guard (by assumption), ?_⟩
+              · first | exact .inl rfl | exact .inr rfl
+              · apply equal_vec_ne_false
+                simp only [Bool.not_eq_true] at *
+                subst_vars
+                assumption
+              · exact congrArg UScalar.val (equal_guard (by assumption) : tags.len = i.constructors.len)
+          obtain ⟨checked, run, done_, npEq, niEq, allEq, unsEq, ctorsLen⟩ := accepted
+          obtain ⟨row, found, den⟩ := equal_model_row hrows hp.core.keys hold
+          obtain ⟨valid, _, _, transfer⟩ := equal_signature_sound hp.core hinv signature
+          have submit := transfer _ (row_signature den)
+          let sig : Model.Signature := ⟨row.name, row.params, row.type⟩
+          obtain ⟨eqFinal, ctors, ctorDen, ctorNames, ctorRows⟩ := equal_type_loop k g ctr sig.name
+            s q i blockParams old s.env.decls np ni tags all uns 0#usize old.name old.params old.ty
+            old.kind old.unsafe_ old.partial old.identity n x y checked eq' run done_ rep valid submit.1 ctorsLen
+          have hkind := den.kind
+          rw [kind] at hkind
+          cases hmk : row.kind <;> simp only [hmk, DenotesKind] at hkind
+          case former p j mc recM reflM nstM namesM resM idxM =>
+            obtain ⟨pn, jj, hc, _, _, _, hall, _, _⟩ := hkind
+            simp only [show (0#usize).val = 0 from rfl, List.drop_zero] at ctorDen ctorNames
+            have formerNames := names_forall₂_functional (allEq ▸ hall) hnames
+            have ctorsEq := names_forall₂_functional hc ctorNames
+            refine ⟨eqFinal, sig, ctors, row, submit.1, submit.2.1, submit.2.2, ctorDen, found,
+              ⟨rfl, rfl, rfl⟩, den.partialEq.symm.trans partialOff, den.unsafeEq.symm.trans (unsafeEq.trans unsEq),
+              ⟨recM, reflM, nstM, resM, idxM, ?_⟩, ctorRows⟩
+            rw [hmk, ← pn, npEq, U32.cast_Usize_val_eq, ← jj, niEq, U32.cast_Usize_val_eq, ctorsEq, formerNames]
+
+
+        all_goals unwind hcall
+        all_goals cases Result.ok_injective hcall
+
+private abbrev NameSet := std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global
+
+private def ctorName (c : declaration.Constructor) : U32 := c.signature.«name»
+private def formerName (i : declaration.Inductive) : U32 := i.signature.«name»
+private def blockNames (is : List declaration.Inductive) : List U32 :=
+  is.flatMap (fun i => formerName i :: i.constructors.val.map ctorName)
+
+private theorem equal_vec_iter {T : Type} {v : alloc.vec.Vec T} {it : core.slice.iter.Iter T}
+    (h : SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter alloc.alloc.Global v = .ok it) :
+    sliceRest it = v.val := by
+  unfold SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter at h
+  unfold core.slice.Slice.iter at h
+  cases Result.ok_injective h
+  rfl
+
+private theorem equal_next_nil {T : Type} {it it' : core.slice.iter.Iter T}
+    (h : core.slice.iter.IteratorSliceIter.next it = .ok (none, it')) : sliceRest it = [] :=
+  List.head?_eq_none_iff.mp (slice_next_rest h).1.symm
+
+private theorem equal_next_cons {T : Type} {it it' : core.slice.iter.Iter T} {x : T}
+    (h : core.slice.iter.IteratorSliceIter.next it = .ok (some x, it')) : sliceRest it = x :: sliceRest it' := by
+  obtain ⟨head, tail⟩ := slice_next_rest h
+  cases hs : sliceRest it with
+  | nil => simp [hs] at head
+  | cons y ys => simp only [hs, List.head?_cons, Option.some.injEq, List.tail_cons] at head tail; rw [head, tail]
+
+private theorem equal_ctor_scan (s : parse.Input) (block : declaration.InductiveBlock) :
+    ∀ iter (used : NameSet) occupied missing s' block' (after : NameSet) occupied' missing',
+      declaration.identical.Input.identical_block_loop0_loop1 iter s block used occupied missing =
+        .ok (.inl (s', block', after, occupied', missing')) →
+      s' = s ∧ block' = block ∧
+      let names := (sliceRest iter).map ctorName
+      names.Nodup ∧ (∀ nm ∈ names, ¬ SetMem used nm) ∧
+      ∀ nm, SetMem after nm ↔ SetMem used nm ∨ nm ∈ names := by
+  partial_induct declaration.identical.Input.identical_block_loop0_loop1
+  intro loop ih iter used occupied missing s' block' after occupied' missing' h
+  peel h as ⟨next, read⟩
+  obtain ⟨item, it⟩ := next
+  cases item with
+  | none =>
+    cases Result.ok_injective h
+    simp only [equal_next_nil read, List.map_nil, List.nodup_nil, List.not_mem_nil, or_false,
+      forall_const, false_implies, implies_true, and_true, and_self, iff_self]
+  | some c =>
+    have rest := equal_next_cons read
+    peel h as ⟨step, insert⟩
+    obtain ⟨fresh, used'⟩ := step
+    obtain ⟨new, _, inserted⟩ := hashset_insert_mem _ _ _ lawfulEq_u32 insert
+    cases fresh with
+    | false =>
+      simp only [Aeneas.Std.uncurry_apply_pair, Bool.false_eq_true, ↓reduceIte] at h
+      unwind h
+      cases Result.ok_injective h
+    | true =>
+      simp only [Aeneas.Std.uncurry_apply_pair, ↓reduceIte] at h
+      unwind h
+      all_goals
+        obtain ⟨rfl, rfl, noDup, disjoint, union⟩ := ih _ _ _ _ _ _ _ _ _ h
+        simp only [rest, List.map_cons]
+        refine ⟨True.intro, True.intro, List.nodup_cons.mpr ⟨?_, noDup⟩, ?_, ?_⟩
+        · intro duplicate
+          exact disjoint _ duplicate ((inserted _).mpr (.inl rfl))
+        · intro nm mem prior
+          rcases List.mem_cons.mp mem with rfl | mem
+          · exact new rfl prior
+          · exact disjoint _ mem ((inserted _).mpr (.inr prior))
+        · intro nm
+          rw [union, inserted, List.mem_cons]
+          tauto
+
+private inductive TypesChecked (s : parse.Input) (block : declaration.InductiveBlock)
+    (names : alloc.vec.Vec U32) : declaration.identical.Equal → List declaration.Inductive → Prop
+  | nil (eq : declaration.identical.Equal) : TypesChecked s block names eq (List.nil : List declaration.Inductive)
+  | cons {eq eq' i rest} :
+      declaration.identical.Input.identical_type s eq i block.params names = .ok (.Ok (), eq') →
+      TypesChecked s block names eq' rest → TypesChecked s block names eq (i :: rest)
+
+private theorem equal_types_pass (s : parse.Input) (block : declaration.InductiveBlock)
+    (names : alloc.vec.Vec U32) :
+    ∀ iter eq out, declaration.identical.Input.identical_block_loop0_loop0 iter s block names eq = .ok out →
+      (out = .inl () ∨ out = .inr (.Ok true)) → TypesChecked s block names eq (sliceRest iter) := by
+  partial_induct declaration.identical.Input.identical_block_loop0_loop0
+  intro loop ih iter eq out h accepted
+  peel h as ⟨next, read⟩
+  obtain ⟨item, it⟩ := next
+  cases item with
+  | none => rw [equal_next_nil read]; exact .nil eq
+  | some i =>
+    peel h as ⟨step, call⟩
+    obtain ⟨r, eq'⟩ := step
+    cases r with
+    | Err e =>
+      cases Result.ok_injective h
+      rcases accepted with bad | bad <;> cases bad
+    | Ok unit =>
+      cases unit
+      rw [equal_next_cons read]
+      exact .cons call (ih _ _ _ h accepted)
+
+private theorem equal_block_scan :
+    ∀ iter s block names (used : NameSet) occupied missing,
+      declaration.identical.Input.identical_block_loop0 iter s block names used occupied missing = .ok (.Ok true) →
+      (blockNames (sliceRest iter)).Nodup ∧
+      (∀ nm ∈ blockNames (sliceRest iter), ¬ SetMem used nm) ∧
+      ∃ (all : alloc.vec.Vec U32) (eq : declaration.identical.Equal),
+        all.val = names.val ++ (sliceRest iter).map formerName ∧
+        EqualInv s.t eq ∧ TypesChecked s block all eq block.types.val := by
+  partial_induct declaration.identical.Input.identical_block_loop0
+  intro loop ih iter s block names used occupied missing h
+  peel h as ⟨next, read⟩
+  obtain ⟨item, it⟩ := next
+  cases item with
+  | none =>
+    have nil := equal_next_nil read
+    cases occupied <;> cases missing <;> simp only [↓reduceIte, Bool.false_eq_true] at h
+    all_goals try (unwind h; cases Result.ok_injective h; done)
+    peel h as ⟨eq, fresh⟩
+    peel h as ⟨pass, start⟩
+    peel h as ⟨out, solve⟩
+    have accepted : out = .inl () ∨ out = .inr (.Ok true) := by
+      cases out with
+      | inl u => exact .inl (by cases u; rfl)
+      | inr r => cases Result.ok_injective h; exact .inr rfl
+    have checked := equal_types_pass s block names _ _ _ solve accepted
+    rw [equal_vec_iter start] at checked
+    simp only [nil, blockNames, List.flatMap_nil, List.nodup_nil, List.not_mem_nil, List.map_nil,
+      List.append_nil, false_implies, implies_true, forall_const, and_true, true_and]
+    exact ⟨names, eq, rfl, equal_default_inv fresh, checked⟩
+  | some i =>
+    have rest := equal_next_cons read
+    peel h as ⟨names', pushed⟩
+    peel h as ⟨step, insert⟩
+    obtain ⟨fresh, used'⟩ := step
+    obtain ⟨new, _, inserted⟩ := hashset_insert_mem _ _ _ lawfulEq_u32 insert
+    cases fresh with
+    | false =>
+      simp only [Aeneas.Std.uncurry_apply_pair, Bool.false_eq_true, ↓reduceIte] at h
+      unwind h
+      cases Result.ok_injective h
+    | true =>
+      simp only [Aeneas.Std.uncurry_apply_pair, ↓reduceIte] at h
+      peel h as ⟨mapping, _ignored⟩
+      peel h as ⟨hasRow, _ignored⟩
+      obtain ⟨⟨occ, miss⟩, _, h⟩ := bind_eq_ok h
+      simp only [Aeneas.Std.uncurry_apply_pair] at h
+      peel h as ⟨ci, started⟩
+      peel h as ⟨scan, scanned⟩
+      cases scan with
+      | inr e => cases Result.ok_injective h
+      | inl state =>
+        obtain ⟨s', b', after, occ', miss'⟩ := state
+        obtain ⟨sameS, sameB, ctorsUnique, ctorNew, visited⟩ :=
+          equal_ctor_scan s block ci used' occ miss s' b' after occ' miss' scanned
+        subst s'
+        subst b'
+        rw [equal_vec_iter started] at ctorsUnique ctorNew visited
+        obtain ⟨tailUnique, tailNew, all, eq, allNames, valid, checked⟩ := ih it s block names' after occ' miss' h
+        have start := Leap.Refinement.Models.vec_push_val pushed
+        rw [rest]
+        simp only [blockNames, List.flatMap_cons, List.cons_append, List.map_cons]
+        refine ⟨List.nodup_cons.mpr ⟨?_, ?_⟩, ?_, all, eq, ?_, valid, checked⟩
+        · intro mem
+          rcases List.mem_append.mp mem with mem | mem
+          · exact ctorNew _ mem ((inserted _).mpr (.inl rfl))
+          · exact tailNew _ mem ((visited _).mpr (.inl ((inserted _).mpr (.inl rfl))))
+        · refine List.pairwise_append.mpr ⟨ctorsUnique, tailUnique, fun a ha b hb eq => ?_⟩
+          subst b
+          exact tailNew _ hb ((visited _).mpr (.inr ha))
+        · intro nm mem prior
+          rcases List.mem_cons.mp mem with rfl | mem
+          · exact new rfl prior
+          · rcases List.mem_append.mp mem with mem | mem
+            · exact ctorNew _ mem ((inserted _).mpr (.inr prior))
+            · exact tailNew _ mem ((visited _).mpr (.inl ((inserted _).mpr (.inr prior))))
+        · simpa only [start, List.append_assoc, List.singleton_append, formerName] using allNames
+
+private theorem TypesChecked.names_denote {s : parse.Input} {block : declaration.InductiveBlock}
+    {names : alloc.vec.Vec U32} {eq : declaration.identical.Equal} {is : List declaration.Inductive}
+    {k : Model.K} {g : RepGhost} {ctr : Nat} (hrep : Rep s k g ctr)
+    (checked : TypesChecked s block names eq is) :
+    ∃ ms, List.Forall₂ (DenotesName s) (is.map formerName) ms := by
+  induction checked with
+  | nil => exact ⟨[], .nil⟩
+  | @cons eq eq' i rest call tail ih =>
+    obtain ⟨_, _, hp, hrows, _⟩ := hrep
+    unfold declaration.identical.Input.identical_type at call
+    simp only [env.Environment.impl.decls, lift, bind_ok, alloc.sync.Arc.deref] at call
+    obtain ⟨old, hindex, _⟩ := bind_eq_ok call
+    have read := equal_decl_index hrows.envRows hindex
+    obtain ⟨row, _, den⟩ := equal_model_row hrows hp.core.keys read
+    obtain ⟨ms, hms⟩ := ih
+    have dn : DenotesName s (formerName i) row.name := by
+      simpa only [formerName, hrows.envRows.names _ _ read] using den.name
+    exact ⟨row.name :: ms, .cons dn hms⟩
+
+private def TypeMatches (s : parse.Input) (raw : declaration.Inductive) (i : Model.IndDecl) : Prop :=
+  DenotesName s raw.signature.«name» i.sig.name ∧
+  List.Forall₂ (DenotesName s) raw.signature.params.val i.sig.params ∧
+  DenotesTerm s raw.signature.ty i.sig.type ∧ raw.indices.val = i.indices ∧
+  List.Forall₂ (CtorMatches s) raw.constructors.val i.ctors ∧ raw.unsafe_ = i.unsafeFlag
+
+private def TypeInstalled (k : Model.K) (p : Nat) (members : List Model.Name) (i : Model.IndDecl) : Prop :=
+  ∃ r, Model.findRow k.entries i.sig.name = some r ∧ Model.SigEq i.sig r ∧
+    r.partialFlag = false ∧ r.unsafeFlag = i.unsafeFlag ∧
+    (∃ rec refl nst res idx,
+      r.kind = .former p i.indices (i.ctors.map (·.sig.name)) rec refl nst members res idx) ∧
+    ∀ c ∈ i.ctors, CtorInstalled k i.sig.name p c
+
+private theorem TypesChecked.denotes {s : parse.Input} {block : declaration.InductiveBlock}
+    {names : alloc.vec.Vec U32} {eq : declaration.identical.Equal} {is : List declaration.Inductive}
+    {k : Model.K} {g : RepGhost} {ctr : Nat} (hrep : Rep s k g ctr) {ms : List Model.Name}
+    (checked : TypesChecked s block names eq is) (hnames : List.Forall₂ (DenotesName s) names.val ms) :
+    EqualInv s.t eq → ∃ types, List.Forall₂ (TypeMatches s) is types ∧
+      ∀ i ∈ types, TypeInstalled k block.params.val ms i := by
+  induction checked with
+  | nil => intro _; exact ⟨[], .nil, by simp⟩
+  | @cons eq eq' raw rest call tail ih =>
+    intro hi
+    obtain ⟨next, sig, ctors, row, ds, dp, dt, dc, found, sigEq, safe, dflag, hk, ctorRows⟩ :=
+      identical_type_sound hrep hi hnames call
+    obtain ⟨types, den, installed⟩ := ih next
+    let i : Model.IndDecl := ⟨sig, raw.indices.val, ctors, raw.unsafe_⟩
+    have matchesType : TypeMatches s raw i := ⟨ds, dp, dt, rfl, dc, rfl⟩
+    have installedType : TypeInstalled k block.params.val ms i :=
+      ⟨row, found, sigEq, safe, dflag, hk, ctorRows⟩
+    refine ⟨i :: types, .cons matchesType den, ?_⟩
+    intro x h
+    rcases List.mem_cons.mp h with rfl | h
+    · exact installedType
+    · exact installed _ h
+
+private theorem type_names_match {s : parse.Input} {raw : List declaration.Inductive} {model : List Model.IndDecl}
+    (h : List.Forall₂ (TypeMatches s) raw model) :
+    List.Forall₂ (DenotesName s) (raw.map formerName) (model.map (·.sig.name)) := by
+  induction h with
+  | nil => exact .nil
+  | cons h ht ih => exact .cons h.1 ih
+
+private theorem block_names_match {s : parse.Input} {raw : List declaration.Inductive} {model : List Model.IndDecl}
+    (h : List.Forall₂ (TypeMatches s) raw model) :
+    List.Forall₂ (DenotesName s) (blockNames raw)
+      (model.flatMap fun i => i.sig.name :: i.ctors.map (·.sig.name)) := by
+  induction h with
+  | nil => exact .nil
+  | cons h ht ih =>
+    have ctors {r : List declaration.Constructor} {m : List Model.CtorDecl}
+        (h : List.Forall₂ (CtorMatches s) r m) :
+        List.Forall₂ (DenotesName s) (r.map ctorName) (m.map (·.sig.name)) := by
+      induction h with
+      | nil => exact .nil
+      | cons h ht ih => exact .cons h.1 ih
+    have cat {xs ys : List U32} {ns ms : List Model.Name}
+        (h₁ : List.Forall₂ (DenotesName s) xs ns) (h₂ : List.Forall₂ (DenotesName s) ys ms) :
+        List.Forall₂ (DenotesName s) (xs ++ ys) (ns ++ ms) := by
+      induction h₁ with
+      | nil => exact h₂
+      | cons h ht step => exact .cons h step
+    exact .cons h.1 (cat (ctors h.2.2.2.2.1) ih)
+
+private theorem name_mem_raw {s : parse.Input} {raw : List U32} {model : List Model.Name}
+    (h : List.Forall₂ (DenotesName s) raw model) {nm : Model.Name} (member : nm ∈ model) :
+    ∃ h ∈ raw, DenotesName s h nm := by
+  induction h with
+  | nil => simp at member
+  | @cons x y xs ys d rest ih =>
+    rcases List.mem_cons.mp member with rfl | member
+    · exact ⟨x, List.mem_cons_self, d⟩
+    · obtain ⟨w, hw, hnm⟩ := ih member
+      exact ⟨w, List.mem_cons_of_mem _ hw, hnm⟩
+
+private theorem names_nodup_of_denotes {s : parse.Input} (keys : NameKeysOK s.env)
+    {raw : List U32} {model : List Model.Name} (h : List.Forall₂ (DenotesName s) raw model)
+    (unique : raw.Nodup) : model.Nodup := by
+  induction h with
+  | nil => exact List.nodup_nil
+  | @cons a nm as_ ns ha tail ih =>
+    obtain ⟨none, rest⟩ := List.nodup_cons.mp unique
+    refine List.nodup_cons.mpr ⟨?_, ih rest⟩
+    intro duplicate
+    obtain ⟨w, hw, hnm⟩ := name_mem_raw tail duplicate
+    exact none (DenotesName.inj keys ha hnm ▸ hw)
 
 /-- `identical_block` returning `.Ok true` certifies that `block` denotes a `Model.BlockDecl`
 satisfying `Model.Identical k.entries (.inductive block.params.val types)`. -/
@@ -975,7 +1533,336 @@ theorem identical_block_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ct
         ri.unsafe_ = mi.unsafeFlag)
         block.types.val types ∧
       Model.Identical k.entries (.inductive block.params.val types) := by
-  sorry
+  unfold declaration.identical.Input.identical_block at hcall
+  peel hcall as ⟨used, _ignored⟩
+  peel hcall as ⟨iter, start⟩
+  have rest := equal_vec_iter start
+  have nonempty : block.types.val ≠ [] := by
+    intro empty
+    rw [declaration.identical.Input.identical_block_loop0.eq_def] at hcall
+    peel hcall as ⟨step, read⟩
+    obtain ⟨item, it⟩ := step
+    have none : item = none := by rw [(slice_next_rest read).1, rest, empty]; rfl
+    rw [none] at hcall
+    simp only [Bool.false_eq_true, ↓reduceIte] at hcall
+    cases Result.ok_injective hcall
+  obtain ⟨unique, _, names, eq, named, valid, checked⟩ := equal_block_scan _ _ _ _ _ _ _ hcall
+  rw [rest] at unique named
+  simp only [alloc.vec.Vec.new, List.nil_append] at named
+  obtain ⟨ms, denNames⟩ := checked.names_denote hrep
+  have namesOK : List.Forall₂ (DenotesName s) names.val ms := named.symm ▸ denNames
+  obtain ⟨types, den, installed⟩ := checked.denotes hrep namesOK valid
+  have memberNames := names_forall₂_functional denNames (type_names_match den)
+  have allNames := block_names_match den
+  obtain ⟨_, _, hp, _⟩ := hrep
+  have nodup := names_nodup_of_denotes hp.core.keys allNames unique
+  have someType : types ≠ [] := by
+    intro nil
+    have len := den.length_eq
+    rw [nil, List.length_nil] at len
+    exact nonempty (List.length_eq_zero_iff.mp len)
+  have nonemptyNames : (types.flatMap fun i => i.sig.name :: i.ctors.map (·.sig.name)) ≠ [] := by
+    cases types with
+    | nil => exact (someType rfl).elim
+    | cons hd tl => simp
+  refine ⟨types, den, nonemptyNames, nodup, ?_⟩
+  intro t ht
+  rw [← memberNames]
+  exact installed t ht
+
+private theorem equal_slice_iter {T : Type} {v : Slice T} {it : core.slice.iter.Iter T}
+    (h : core.slice.Slice.iter v = .ok it) : sliceRest it = v.val := by
+  unfold core.slice.Slice.iter at h
+  cases Result.ok_injective h
+  rfl
+
+private theorem equal_slice_into_iter {T : Type} {v : Slice T} {it : core.slice.iter.Iter T}
+    (h : SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter v = .ok it) : sliceRest it = v.val :=
+  equal_slice_iter h
+
+private theorem count_remaining {I T : Type} {it : core.iter.traits.iterator.Iterator I T}
+    {rest : I → List T} (pops : NextPops it.next rest) :
+    ∀ x acc n, StdModel.countLoop it x acc = .ok n →
+      acc.val + (rest x).length ≤ Usize.max → n.val = acc.val + (rest x).length := by
+  partial_induct StdModel.countLoop
+  intro loop ih x acc n h bound
+  peel h as ⟨step, call⟩
+  obtain ⟨item, x'⟩ := step
+  obtain ⟨head, tail⟩ := pops _ _ _ call
+  cases hs : rest x with
+  | nil =>
+    rw [hs] at head
+    cases head
+    cases Result.ok_injective h
+    simp
+  | cons y ys =>
+    rw [hs] at head tail bound
+    cases head
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    have noWrap : (acc.wrapping_add 1#usize).val = acc.val + 1 :=
+      Leap.Refinement.Models.usize_wrapping_add_val _ _ (by
+        have one : (1#usize).val = 1 := rfl
+        simp only [List.length_cons] at bound
+        omega)
+    have res := ih _ _ _ h (by rw [noWrap, tail]; simp only [List.tail_cons, List.length_cons] at *; omega)
+    rw [noWrap, tail] at res
+    simp only [List.tail_cons, List.length_cons] at *
+    omega
+
+private noncomputable abbrev MutualPredicate :=
+  declaration.identical.Input.identical_mutual_definitions.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0MutualDefinitionBool
+
+private def mutualPresent (rows : U32 → Option env.Decl) (d : declaration.MutualDefinition) : Bool :=
+  (rows d.signature.«name»).isSome
+
+private noncomputable def mutualPresentPhysical (inp : parse.Input) (d : declaration.MutualDefinition) : Bool :=
+  open Classical in decide (∃ row, lookupDeclInMap inp.env.decls d.signature.«name» = .ok (some row))
+
+private theorem mutual_keep : ∀ (input : parse.Input) d b input',
+    MutualPredicate.call_mut input d = .ok (b, input') →
+    b = mutualPresentPhysical input d ∧ input' = input := by
+  intro inp d b out h
+  change declaration.identical.Input.identical_mutual_definitions.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0MutualDefinitionBool.call_mut
+    inp d = .ok (b, out) at h
+  unfold declaration.identical.Input.identical_mutual_definitions.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0MutualDefinitionBool.call_mut at h
+  simp only [env.Environment.impl.decls, alloc.sync.Arc.deref, bind_ok] at h
+  obtain ⟨hit, check, h⟩ := bind_eq_ok h
+  unfold storage.Map.contains_key at check
+  obtain ⟨entry, read, check⟩ := bind_eq_ok check
+  change lookupDeclInMap inp.env.decls d.signature.«name» = .ok entry at read
+  cases Result.ok_injective h
+  cases Result.ok_injective check
+  unfold mutualPresentPhysical
+  rw [read]
+  cases entry <;> simp [core.option.Option.is_some]
+
+private theorem count_mutual_present {rows : U32 → Option env.Decl} {s : parse.Input}
+    {it : core.slice.iter.Iter declaration.MutualDefinition} {out : Usize} (hrows : EnvRows s.env rows)
+    (h : core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.count
+      (core.iter.traits.iterator.IteratorSliceIter declaration.MutualDefinition) MutualPredicate
+      { iter := it, predicate := s } = .ok out) :
+    out.val = ((sliceRest it).filter (mutualPresent rows)).length := by
+  have pops := filter_pops (it := core.iter.traits.iterator.IteratorSliceIter declaration.MutualDefinition)
+    (rest := sliceRest) (p := MutualPredicate) (q := mutualPresentPhysical) slice_pops mutual_keep
+  have exactCount := count_remaining pops _ 0#usize _ h (by
+    simp only [show (0#usize).val = 0 from rfl, Nat.zero_add]
+    refine (List.length_filter_le _ _).trans ?_
+    unfold sliceRest
+    rw [List.length_drop]
+    exact (Nat.sub_le _ _).trans it.slice.property)
+  have predEq : mutualPresentPhysical s = mutualPresent rows := by
+    funext d
+    unfold mutualPresentPhysical mutualPresent
+    rw [hrows.map]
+    cases rows d.signature.«name» <;> simp
+  simpa only [predEq, show (0#usize).val = 0 from rfl, Nat.zero_add] using exactCount
+
+private def modelSafety : declaration.Safety → Model.Safety
+  | .Safe => .safe
+  | .Unsafe => .unsafe
+  | .Partial => .partial
+
+private def MutualMatches (s : parse.Input) (raw : declaration.MutualDefinition) (d : Model.MutualDef) : Prop :=
+  DenotesName s raw.signature.«name» d.sig.name ∧
+  List.Forall₂ (DenotesName s) raw.signature.params.val d.sig.params ∧
+  DenotesTerm s raw.signature.ty d.sig.type ∧ DenotesTerm s raw.value d.value ∧ hintsOfRaw raw.hints = d.hints
+
+private theorem equal_clone_signature {sig sig' : declaration.Signature}
+    (h : declaration.Signature.Insts.CoreCloneClone.clone sig = .ok sig') : sig' = sig := by
+  unfold declaration.Signature.Insts.CoreCloneClone.clone at h
+  simp only [lift, core.clone.impls.CloneU32.clone, bind_ok] at h
+  obtain ⟨v, hclone, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  have same : v.val = sig.params.val := by
+    unfold alloc.vec.CloneVec.clone at hclone
+    obtain ⟨sl, read, hclone⟩ := bind_eq_ok hclone
+    cases Result.ok_injective hclone
+    have spec := Slice.clone_spec (s := sig.params.slice) (clone := core.clone.CloneU32.clone) (fun _ _ => rfl)
+    rw [read, WP.spec_ok] at spec
+    exact (congrArg Slice.val spec).symm
+  have hv : v = sig.params :=
+    congrArg (fun sl : Slice U32 => (⟨sl⟩ : alloc.vec.Vec U32)) (Slice.ext _ _ same)
+  rw [hv]
+
+private theorem equal_present_definition {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {raw : declaration.MutualDefinition} {sf : declaration.Safety} {ans : Bool}
+    (hrep : Rep s k g ctr) (present : mutualPresent g.rows raw = true)
+    (h : declaration.identical.Input.identical_redeclaration s
+      (.Definition raw.signature raw.value raw.hints sf) = .ok (.Ok ans)) :
+    ∃ d : Model.MutualDef, MutualMatches s raw d ∧
+      ∃ r, Model.findRow k.entries d.sig.name = some r ∧
+        Model.SingleIdentical k.entries (.definition d.sig d.value d.hints (modelSafety sf)) r := by
+  obtain ⟨_, _, hp, hrows, _⟩ := hrep
+  rw [declaration.identical.Input.identical_redeclaration.eq_def] at h
+  simp only [env.Environment.impl.decls, lift, bind_ok, alloc.sync.Arc.deref] at h
+  peel h as ⟨entry, read⟩
+  change lookupDeclInMap s.env.decls raw.signature.«name» = .ok entry at read
+  rw [hrows.envRows.map] at read
+  have slot := Result.ok_injective read
+  rw [mutualPresent, slot] at present
+  cases entry with
+  | none => cases present
+  | some old =>
+    peel h as ⟨eq, fresh⟩
+    peel h as ⟨step, signature⟩
+    obtain ⟨same, eq'⟩ := step
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨⟨ret, answer⟩, decideCall, h⟩ := bind_eq_ok h
+    have yes : answer = true := by
+      by_contra no
+      simp only [Aeneas.Std.uncurry_apply_pair, no, ↓reduceIte] at h
+      unwind h
+      cases Result.ok_injective h
+    subst answer
+    have success : ∃ value hints other,
+        same = true ∧ old.kind = .Definition value hints ∧
+        old.unsafe_ = (modelSafety sf == .unsafe) ∧ old.partial = (modelSafety sf == .partial) ∧
+        declaration.identical.hints_equal raw.hints hints = .ok true ∧
+        declaration.identical.Equal.expr eq' s.t raw.value value = .ok (true, other) := by
+      cases sf <;> simp only [modelSafety] at decideCall ⊢
+      all_goals unwind decideCall
+      all_goals cases (Prod.mk.inj (Result.ok_injective decideCall)).2
+      all_goals subst_vars
+      all_goals exact ⟨_, _, _, rfl, by assumption, by first | assumption | rfl,
+        by first | assumption | rfl, by assumption, by assumption⟩
+    obtain ⟨value, hints, other, same, kind, unsafeEq, partialEq, hintEq, compare⟩ := success
+    obtain ⟨r, found, den⟩ := equal_model_row hrows hp.core.keys slot
+    obtain ⟨valid, _, _, transfer⟩ := equal_signature_sound hp.core (equal_default_inv fresh) (same ▸ signature)
+    obtain ⟨valid', _, _, pair⟩ := equal_expr_sound hp.core.terms.levels.mem hp.core.terms.store.terms.store valid compare
+    have dkind := den.kind
+    rw [kind] at dkind
+    cases hk : r.kind <;> simp only [hk, DenotesKind] at dkind
+    case definition mv mh =>
+      obtain ⟨dv, dh⟩ := dkind
+      let sig : Model.Signature := ⟨r.name, r.params, r.type⟩
+      let d : Model.MutualDef := ⟨sig, mv, mh⟩
+      obtain ⟨nameRead, paramsRead, tyRead⟩ := transfer sig (row_signature den)
+      exact ⟨d, ⟨nameRead, paramsRead, tyRead, valid'.denotesTerm dv _ pair,
+        (hints_equal_sound hintEq).trans dh⟩, r, found, ⟨rfl, rfl, rfl⟩, hk,
+        den.unsafeEq.symm.trans unsafeEq, den.partialEq.symm.trans partialEq⟩
+
+private theorem mutual_run_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    (hrep : Rep s k g ctr) (sf : declaration.Safety)
+    (iter : core.slice.iter.Iter declaration.MutualDefinition)
+    (out : Unit ⊕ core.result.Result Bool (error_ast.Error error.Diagnostic))
+    (h : declaration.identical.Input.identical_mutual_definitions_loop iter s sf = .ok out)
+    (accepted : out = .inl () ∨ out = .inr (.Ok true))
+    (hp : ∀ d ∈ sliceRest iter, mutualPresent g.rows d = true) :
+      ∃ defs : List Model.MutualDef, List.Forall₂ (MutualMatches s) (sliceRest iter) defs ∧
+        ∀ d ∈ defs, ∃ r, Model.findRow k.entries d.sig.name = some r ∧
+          Model.SingleIdentical k.entries (.definition d.sig d.value d.hints (modelSafety sf)) r := by
+  rw [declaration.identical.Input.identical_mutual_definitions_loop.eq_def] at h
+  peel h as ⟨step, read⟩
+  obtain ⟨item, it⟩ := step
+  cases item with
+  | none => rw [equal_next_nil read]; exact ⟨[], .nil, by simp⟩
+  | some raw =>
+    have rest := equal_next_cons read
+    rw [rest] at hp ⊢
+    peel h as ⟨copied, clone⟩
+    obtain rfl := equal_clone_signature clone
+    peel h as ⟨b, substantive⟩
+    cases b with
+    | Err e =>
+      cases Result.ok_injective h
+      rcases accepted with bad | bad <;> cases bad
+    | Ok yes =>
+      obtain ⟨d, den, row⟩ := equal_present_definition hrep (hp raw List.mem_cons_self) substantive
+      obtain ⟨tail, tailDen, tailRows⟩ := mutual_run_sound hrep sf it _ h accepted (fun x hx => hp x (List.mem_cons_of_mem _ hx))
+      refine ⟨d :: tail, .cons den tailDen, fun x hx => ?_⟩
+      rcases List.mem_cons.mp hx with rfl | hx
+      · exact row
+      · exact tailRows _ hx
+termination_by (sliceRest iter).length
+decreasing_by rw [rest]; simp
+
+private theorem mutual_names_match {s : parse.Input}
+    {raw : List declaration.MutualDefinition} {model : List Model.MutualDef}
+    (h : List.Forall₂ (MutualMatches s) raw model) :
+    List.Forall₂ (DenotesName s) (raw.map (·.signature.«name»)) (model.map (·.sig.name)) := by
+  induction h with
+  | nil => exact .nil
+  | cons h ht ih => exact .cons h.1 ih
+
+private theorem identical_mutual_definitions_checked {s : parse.Input} {k : Model.K} {g : RepGhost}
+    {ctr : Nat} {defs : Slice declaration.MutualDefinition} {rawSf : declaration.Safety}
+    (hrep : Rep s k g ctr)
+    (hcall : declaration.identical.Input.identical_mutual_definitions s defs rawSf =
+      .ok (.Ok true)) :
+    ∃ mDefs : List Model.MutualDef, List.Forall₂ (MutualMatches s) defs.val mDefs ∧
+      Model.Identical k.entries (.mutualDefs mDefs (modelSafety rawSf)) := by
+  rw [declaration.identical.Input.identical_mutual_definitions.eq_def] at hcall
+  peel hcall as ⟨index, inNames⟩
+  peel hcall as ⟨mapped, map⟩
+  peel hcall as ⟨names, collect⟩
+  have exactNames := collect_map_slice (g := fun d : declaration.MutualDefinition => d.signature.«name»)
+    (fun c d => ⟨c, rfl⟩) collect
+  have mappedIndex : mapped.iter = index := by
+    unfold core.iter.traits.iterator.Iterator.map.default at map
+    cases Result.ok_injective map
+    rfl
+  rw [mappedIndex, equal_slice_iter inNames] at exactNames
+  peel hcall as ⟨hasDup, checkDup⟩
+  cases hasDup with
+  | true =>
+    simp only [↓reduceIte] at hcall
+    peel hcall as ⟨err, _ignored⟩
+    cases Result.ok_injective hcall
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at hcall
+    have noDup := has_duplicates_false checkDup
+    peel hcall as ⟨scan, scanRead⟩
+    peel hcall as ⟨filtered, filterRead⟩
+    peel hcall as ⟨count, counted⟩
+    have f : filtered = ⟨scan, s⟩ := by
+      unfold core.iter.traits.iterator.Iterator.filter.default at filterRead
+      exact (Result.ok_injective filterRead).symm
+    subst filtered
+    try simp only [counted, bind_ok] at hcall
+    have rep := hrep
+    obtain ⟨_, _, hp, hrows, _⟩ := hrep
+    have size := count_mutual_present hrows.envRows counted
+    rw [equal_slice_iter scanRead] at size
+    by_cases zero : count = 0#usize
+    · rw [ite_eq_left zero] at hcall
+      cases Result.ok_injective hcall
+    · rw [ite_eq_right zero] at hcall
+      by_cases missing : count < Slice.len defs
+      · rw [ite_eq_left missing] at hcall
+        peel hcall as ⟨err, _ignored⟩
+        cases Result.ok_injective hcall
+      · rw [ite_eq_right missing] at hcall
+        peel hcall as ⟨iter, start⟩
+        peel hcall as ⟨result, settled⟩
+        have accepted : result = .inl () ∨ result = .inr (.Ok true) := by
+          cases result with
+          | inl u => exact .inl (by cases u; rfl)
+          | inr r => cases Result.ok_injective hcall; exact .inr rfl
+        have ge : defs.val.length ≤ count.val := Nat.le_of_not_gt missing
+        have hfilter : defs.val.filter (mutualPresent g.rows) = defs.val :=
+          List.Sublist.eq_of_length_le List.filter_sublist (size ▸ ge)
+        have all : ∀ d ∈ sliceRest iter, mutualPresent g.rows d = true := by
+          rw [equal_slice_into_iter start]
+          intro d hd
+          exact (List.mem_filter.mp (show d ∈ defs.val.filter (mutualPresent g.rows) by rwa [hfilter])).2
+        obtain ⟨model, den, rows⟩ := mutual_run_sound rep rawSf _ _ settled accepted all
+        rw [equal_slice_into_iter start] at den
+        have related := mutual_names_match den
+        have rawUnique : (defs.val.map (·.signature.«name»)).Nodup := by
+          rw [← exactNames]
+          simpa only [alloc.vec.Vec.deref, Slice.from_val] using noDup
+        have rawNonempty : defs.val ≠ [] := by
+          intro nil
+          apply zero
+          apply UScalar.eq_of_val_eq
+          simp [nil] at size
+          exact size
+        have modelNonempty : model ≠ [] := by
+          intro nil
+          have len := den.length_eq
+          rw [nil, List.length_nil] at len
+          exact rawNonempty (List.length_eq_zero_iff.mp len)
+        exact ⟨model, den, modelNonempty, names_nodup_of_denotes hp.core.keys related rawUnique, rows⟩
 
 /-- `identical_mutual_definitions` returning `.Ok true` certifies that `defs` denotes a
 `List Model.MutualDef` satisfying `Model.Identical k.entries (.mutualDefs mDefs sf)`. -/
@@ -995,6 +1882,7 @@ theorem identical_mutual_definitions_sound {s : parse.Input} {k : Model.K} {g : 
         hintsOfRaw rd.hints = md.hints)
         defs.val mDefs ∧
       Model.Identical k.entries (.mutualDefs mDefs sf) := by
-  sorry
+  have checked := identical_mutual_definitions_checked hrep hcall
+  cases rawSf <;> exact checked
 
 end Layered.Stateful

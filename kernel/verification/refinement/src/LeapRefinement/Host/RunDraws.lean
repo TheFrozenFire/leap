@@ -372,4 +372,26 @@ theorem Run.sameInput_owner_lt (hH : WellBehavedHost H) (r : Run b H) (hc : r.We
       simp at he₂
   exact run.linearize_owner_lt (by omega : L₁ < L₂) hL₁ hL₂ ha hb
 
+/-- Every owner a run's draw returns is nonzero: the counter starts at zero and a successful draw issues a value above
+it. -/
+theorem Run.returned_owner_pos (hH : WellBehavedHost H) (r : Run b H) {d : Nat} {rec : DrawRecord r.p} {o : UInt64}
+    (hd : (r.log.map Label.drawEvent)[d]? = some (some (.returned rec))) (ho : rec.answer = some o) :
+    0 < o.toNat := by
+  have run := r.drawReplay hH
+  obtain ⟨L, -, hL⟩ := run.returned_has_linearization hd
+  have bounds := (run.checkpointDraws 0).bounds
+  have mem := drawProjection_mem hL 0
+  exact (bounds.2 _ mem o ho).1
+
+/-- Draws a run returns at two different positions issue different owners. -/
+theorem Run.returned_owners_ne (hH : WellBehavedHost H) (r : Run b H) {d₁ d₂ : Nat} (hne : d₁ ≠ d₂)
+    {rec₁ rec₂ : DrawRecord r.p} {o₁ o₂ : UInt64}
+    (h₁ : (r.log.map Label.drawEvent)[d₁]? = some (some (.returned rec₁)))
+    (h₂ : (r.log.map Label.drawEvent)[d₂]? = some (some (.returned rec₂)))
+    (ho₁ : rec₁.answer = some o₁) (ho₂ : rec₂.answer = some o₂) : o₁ ≠ o₂ := by
+  have run := r.drawReplay hH
+  rcases Nat.lt_or_gt_of_ne hne with h | h
+  · exact run.ordered_return_owners_ne h h₁ h₂ ho₁ ho₂
+  · exact (run.ordered_return_owners_ne h h₂ h₁ ho₂ ho₁).symm
+
 end Leap.EndStatement
