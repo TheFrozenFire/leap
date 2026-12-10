@@ -200,7 +200,6 @@ import Layered.Check.WorkerSignatureFrame
 import Layered.Session.FlushReady
 import Layered.Session.FingerprintBridge
 import Layered.Session.ReachGrow
-import Layered.Session.ReachNames
 import Layered.Session.ReachLocal
 import Layered.Session.ReachFlush
 import Layered.Session.DeclsCut
