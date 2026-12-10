@@ -170,7 +170,8 @@ names, context and universe parameters, and every name handle it stores (a neutr
 count, given that every source of names it reads is bounded: the term cells, the declaration rows,
 the known names, the context and the parameters. The public name frames below are the projections
 of a second induction over the evaluator's mutual fixpoint, alongside the term-handle frames of
-`Layered.Stateful.EnginePhysInduction`; the term half of each run is the matching `phys_kept`. -/
+`Layered.Stateful.EnginePhysInduction`; the term half of each run is the matching `phys_kept`, and
+the fixed parts of `EngineNamesCore` are the matching `*_keeps_key`. -/
 
 /-- The parts of an engine an evaluator run keeps fixed. -/
 structure NamesKey where
@@ -182,8 +183,9 @@ structure NamesKey where
 /-- The fixed parts of an engine. -/
 def NamesKey.of (en : nbe.Engine) : NamesKey := ⟨en.env, en.known, en.context, en.params⟩
 
-/-- Every source of names an evaluator run reads is bounded by the environment's name count: the
-term cells of `t`, the declaration rows, the known names, the context and the parameters. -/
+/-- Every source of the names an evaluator run can store, in a value, a level or the pending failure,
+is bounded by the environment's name count: the term cells of `t`, the declaration rows, the known
+names, the context and the parameters. -/
 structure NamesKeyOK (rows : U32 → Option env.Decl) (t : term.Terms) (k : NamesKey) : Prop where
   terms : TermNamesIn t k.env.names
   envRows : EnvRows k.env rows
@@ -192,11 +194,6 @@ structure NamesKeyOK (rows : U32 → Option env.Decl) (t : term.Terms) (k : Name
   known : KnownNamesIn k.known k.env.names
   context : ContextNamesIn k.context k.env.names
   params : ∀ p ∈ k.params.val, p.val < arenaLen k.env.names
-
-/-- The name handle a value's head holds is below `N`. -/
-def ValNamesIn (N : Nat) : nbe.Val → Prop
-  | .Neutral (.Const n _ _) _ | .Neutral (.Proj n _ _) _ => n.val < N
-  | _ => True
 
 /-- The name half of an engine at key `k`: its fixed parts are `k`'s, and every name handle in its
 store and pending failure is below `k`'s name count. -/
@@ -210,6 +207,106 @@ unfold both structures and `NamesKey.of`; the fields match one for one (`tNames`
 `NamesKeyOK`'s). -/
 theorem engineNamesOK_iff {rows : U32 → Option env.Decl} {en : nbe.Engine} :
     EngineNamesOK rows en ↔ NamesKeyOK rows en.t (NamesKey.of en) ∧ EngineNamesCore (NamesKey.of en) en := by
+  sorry
+
+/-! ### The fixed parts across a run
+
+What a run keeps, with no premise: these functions never write the engine's environment, known
+names, context or universe parameters. The name frames below take these equalities from here. -/
+
+/-- `Engine.eval` keeps the engine's fixed parts. Route: a block induction like `Layered.Nbe.Physical.EngineTermsFrame`'s `evaluator_keeps_terms`, with the engine carrier `NamesKey.of en' = NamesKey.of en`; the extracted bodies only carry these fields through `{ self with … }` updates. -/
+theorem engine_eval_keeps_key {en en' : nbe.Engine} {envId : nbe.EnvId} {e : U32} {r : core.result.Result nbe.V nbe.Fail}
+    (h : nbe.Engine.eval en envId e = .ok (r, en')) : NamesKey.of en' = NamesKey.of en := by
+  sorry
+
+/-- `Engine.infer` keeps the engine's fixed parts. Route: as `engine_eval_keeps_key`. -/
+theorem engine_infer_keeps_key {en en' : nbe.Engine} {ck : Bool} {envId : nbe.EnvId} {e : U32} {r : core.result.Result nbe.V nbe.Fail}
+    (h : nbe.Engine.infer en ck envId e = .ok (r, en')) : NamesKey.of en' = NamesKey.of en := by
+  sorry
+
+/-- `Engine.whnf` keeps the engine's fixed parts. Route: as `engine_eval_keeps_key`. -/
+theorem engine_whnf_keeps_key {en en' : nbe.Engine} {v : nbe.V} {r : core.result.Result nbe.V nbe.Fail}
+    (h : nbe.Engine.whnf en v = .ok (r, en')) : NamesKey.of en' = NamesKey.of en := by
+  sorry
+
+/-- `Engine.conv_types` keeps the engine's fixed parts. Route: as `engine_eval_keeps_key`. -/
+theorem engine_conv_types_keeps_key {en en' : nbe.Engine} {x y : nbe.V} {r : core.result.Result Bool nbe.Fail}
+    (h : nbe.Engine.conv_types en x y = .ok (r, en')) : NamesKey.of en' = NamesKey.of en := by
+  sorry
+
+/-- `Engine.sort_level` keeps the engine's fixed parts. Route: as `engine_eval_keeps_key`. -/
+theorem engine_sort_level_keeps_key {en en' : nbe.Engine} {v : nbe.V} {r : core.result.Result U32 nbe.Fail}
+    (h : nbe.Engine.sort_level en v = .ok (r, en')) : NamesKey.of en' = NamesKey.of en := by
+  sorry
+
+/-- `Engine.check_value` keeps the engine's fixed parts. Route: as `engine_eval_keeps_key` (a helper over the block). -/
+theorem engine_check_value_keeps_key {en en' : nbe.Engine} {val ty : U32} {r : core.result.Result Bool nbe.Fail}
+    (h : nbe.Engine.check_value en val ty = .ok (r, en')) : NamesKey.of en' = NamesKey.of en := by
+  sorry
+
+/-- `Engine.check_telescope` keeps the engine's fixed parts. Route: as `engine_check_value_keeps_key`. -/
+theorem engine_check_telescope_keeps_key {en en' : nbe.Engine} {ty : U32} {r : core.result.Result U32 nbe.Fail}
+    (h : nbe.Engine.check_telescope en ty = .ok (r, en')) : NamesKey.of en' = NamesKey.of en := by
+  sorry
+
+/-- `Engine.quote` keeps the engine's fixed parts. Route: the `quote` mutual block's induction (as `quote_terms_phys_frame`), with `engine_apply_keeps_key`/`engine_instantiate_keeps_key` for `quote_body`; term writes only replace `t`. -/
+theorem engine_quote_keeps_key {en en' : nbe.Engine} {v : nbe.V} {r : core.result.Result U32 nbe.Fail}
+    (h : nbe.Engine.quote en v = .ok (r, en')) : NamesKey.of en' = NamesKey.of en := by
+  sorry
+
+/-- `Engine.apply` keeps the engine's fixed parts. Route: as `engine_eval_keeps_key`. -/
+theorem engine_apply_keeps_key {en en' : nbe.Engine} {f x : nbe.V} {r : core.result.Result nbe.V nbe.Fail}
+    (h : nbe.Engine.apply en f x = .ok (r, en')) : NamesKey.of en' = NamesKey.of en := by
+  sorry
+
+/-- `Engine.instantiate` keeps the engine's fixed parts. Route: as `engine_eval_keeps_key`. -/
+theorem engine_instantiate_keeps_key {en en' : nbe.Engine} {f x : nbe.V} {r : core.result.Result nbe.V nbe.Fail}
+    (h : nbe.Engine.instantiate en f x = .ok (r, en')) : NamesKey.of en' = NamesKey.of en := by
+  sorry
+
+/-- `Engine.export_level` keeps the engine's fixed parts. Route: `export_level_frame`'s `out.2 = { en with t := out.2.t }`. -/
+theorem engine_export_level_keeps_key {en en' : nbe.Engine} {l l' : U32}
+    (h : nbe.Engine.export_level en l = .ok (l', en')) : NamesKey.of en' = NamesKey.of en := by
+  sorry
+
+/-- `diagnostic::exception` keeps the engine's fixed parts. Route: its loops (as `exception_terms_phys_frame`) with `engine_quote_keeps_key` and `engine_export_level_keeps_key`. -/
+theorem exception_keeps_key {en en' : nbe.Engine} {f : nbe.Failure} {err : error_ast.Error error.Diagnostic}
+    (h : nbe.diagnostic.exception en f = .ok (err, en')) : NamesKey.of en' = NamesKey.of en := by
+  sorry
+
+/-- `diagnostic::verdict` keeps the engine's fixed parts on every path. Route: `take_failure`, `impl.wanted` and the local-context and failure resets touch other fields; `exception_keeps_key`. -/
+theorem diagnostic_verdict_keeps_key {T : Type} {en en' : nbe.Engine} {r : core.result.Result T nbe.Fail} {r' : core.result.Result T (error_ast.Error error.Diagnostic)}
+    (h : nbe.diagnostic.verdict en r = .ok (r', en')) : NamesKey.of en' = NamesKey.of en := by
+  sorry
+
+/-- `Engine.read_back` keeps the engine's fixed parts. Route: `engine_quote_keeps_key`, `diagnostic_verdict_keeps_key`. -/
+theorem engine_read_back_keeps_key {en en' : nbe.Engine} {v : nbe.V} {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (h : nbe.Engine.read_back en v = .ok (r, en')) : NamesKey.of en' = NamesKey.of en := by
+  sorry
+
+/-- `Engine.weak_head` keeps the engine's fixed parts. Route: `engine_whnf_keeps_key`, `diagnostic_verdict_keeps_key`. -/
+theorem engine_weak_head_keeps_key {en en' : nbe.Engine} {v : nbe.V} {r : core.result.Result nbe.V (error_ast.Error error.Diagnostic)}
+    (h : nbe.Engine.weak_head en v = .ok (r, en')) : NamesKey.of en' = NamesKey.of en := by
+  sorry
+
+/-- `Engine.types_agree` keeps the engine's fixed parts. Route: `engine_conv_types_keeps_key`, `diagnostic_verdict_keeps_key`. -/
+theorem engine_types_agree_keeps_key {en en' : nbe.Engine} {x y : nbe.V} {r : core.result.Result Bool (error_ast.Error error.Diagnostic)}
+    (h : nbe.Engine.types_agree en x y = .ok (r, en')) : NamesKey.of en' = NamesKey.of en := by
+  sorry
+
+/-- `Engine.eval_term` keeps the engine's fixed parts. Route: `engine_eval_keeps_key`, `diagnostic_verdict_keeps_key`. -/
+theorem engine_eval_term_keeps_key {en en' : nbe.Engine} {e : U32} {r : core.result.Result nbe.V (error_ast.Error error.Diagnostic)}
+    (h : nbe.Engine.eval_term en e = .ok (r, en')) : NamesKey.of en' = NamesKey.of en := by
+  sorry
+
+/-- `Engine.infer_term` keeps the engine's fixed parts. Route: `engine_infer_keeps_key`, `diagnostic_verdict_keeps_key`. -/
+theorem engine_infer_term_keeps_key {en en' : nbe.Engine} {ck : Bool} {e : U32} {r : core.result.Result nbe.V (error_ast.Error error.Diagnostic)}
+    (h : nbe.Engine.infer_term en ck e = .ok (r, en')) : NamesKey.of en' = NamesKey.of en := by
+  sorry
+
+/-- `Engine.level_of_sort` keeps the engine's fixed parts. Route: `engine_sort_level_keeps_key`, `diagnostic_verdict_keeps_key`. -/
+theorem engine_level_of_sort_keeps_key {en en' : nbe.Engine} {v : nbe.V} {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (h : nbe.Engine.level_of_sort en v = .ok (r, en')) : NamesKey.of en' = NamesKey.of en := by
   sorry
 
 /-- The name frame of `Engine.eval`. -/
@@ -448,10 +545,8 @@ theorem quote_phys_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine} 
   sorry
 
 /-- Step 1 (name-blind half): core evaluator calls preserve `EngineTermsPhysOK` (`en'.t = en.t`,
-`StoreTermsIn`, and `FailureExprPhysOK` on `Err`) with zero `TermNamesIn`/`EnvOK`/`StoreInv` premises. 
-Route: `Kernel.nbe.Engine.eval.phys_kept` (`Layered.Stateful.EnginePhysInduction`) at `t := en.t` with `hp.keeps`, then `EngineTermsPhysOK.of_keeps hp.terms` on the output engine; `en'.t = en.t` is the output carrier's first conjunct. The handle premise is `he`. 
-Route: `Kernel.nbe.Engine.infer.phys_kept` (`Layered.Stateful.EnginePhysInduction`) at `t := en.t` with `hp.keeps`, then `EngineTermsPhysOK.of_keeps hp.terms` on the output engine; `en'.t = en.t` is the output carrier's first conjunct. The handle premise is `he`. 
-Route: `Kernel.nbe.Engine.whnf.phys_kept` (`Layered.Stateful.EnginePhysInduction`) at `t := en.t` with `hp.keeps`, then `EngineTermsPhysOK.of_keeps hp.terms` on the output engine; `en'.t = en.t` is the output carrier's first conjunct. -/
+`StoreTermsIn`, and `FailureExprPhysOK` on `Err`) with zero `TermNamesIn`/`EnvOK`/`StoreInv` premises.
+Route: `Kernel.nbe.Engine.eval.phys_kept` (`Layered.Stateful.EnginePhysInduction`) at `t := en.t` with `hp.keeps`, then `EngineTermsPhysOK.of_keeps hp.terms` on the output engine; `en'.t = en.t` is the output carrier's first conjunct. -/
 theorem engine_eval_terms_phys_frame {en en' : nbe.Engine}
     {envId : nbe.EnvId} {e : U32} {r : core.result.Result nbe.V nbe.Fail}
     (hp : EngineTermsPhysOK en) (he : e.val < termLen en.t.scope)
@@ -459,6 +554,7 @@ theorem engine_eval_terms_phys_frame {en en' : nbe.Engine}
     EngineTermsPhysOK en' ∧ en'.t = en.t := by
   sorry
 
+/-- Name-blind `Engine.infer`. Route: `Kernel.nbe.Engine.infer.phys_kept` (`Layered.Stateful.EnginePhysInduction`) at `t := en.t` with `hp.keeps`, then `EngineTermsPhysOK.of_keeps hp.terms` on the output engine; `en'.t = en.t` is the output carrier's first conjunct. -/
 theorem engine_infer_terms_phys_frame {en en' : nbe.Engine}
     {ck : Bool} {envId : nbe.EnvId} {e : U32} {r : core.result.Result nbe.V nbe.Fail}
     (hp : EngineTermsPhysOK en) (he : e.val < termLen en.t.scope)
@@ -466,6 +562,7 @@ theorem engine_infer_terms_phys_frame {en en' : nbe.Engine}
     EngineTermsPhysOK en' ∧ en'.t = en.t := by
   sorry
 
+/-- Name-blind `Engine.whnf`. Route: `Kernel.nbe.Engine.whnf.phys_kept` (`Layered.Stateful.EnginePhysInduction`) at `t := en.t` with `hp.keeps`, then `EngineTermsPhysOK.of_keeps hp.terms` on the output engine; `en'.t = en.t` is the output carrier's first conjunct. -/
 theorem engine_whnf_terms_phys_frame {en en' : nbe.Engine}
     {v : nbe.V} {r : core.result.Result nbe.V nbe.Fail}
     (hp : EngineTermsPhysOK en) (h : nbe.Engine.whnf en v = .ok (r, en')) :
@@ -806,7 +903,7 @@ theorem checker_local_terms_phys_frame {ck ck' : check.Checker}
 
 /-- Name-blind `Checker.checked_local`: preserves `EngineTermsPhysOK` and `TermsPrefix` across
 every `param_locals` iteration in `Nested::new_template` (zero `TermNamesIn` premise). 
-Route: `engine_infer_term_terms_phys_frame` (the type check), then `checker_local_terms_phys_frame`. -/
+Route: `engine_infer_term_terms_phys_frame` (the type check), then `checker_local_terms_phys_frame`; `env` is kept by `engine_infer_term_keeps_key` (`congrArg NamesKey.env`) and `checker_local_terms_phys_frame`. -/
 theorem checker_checked_local_terms_phys_frame {ck ck' : check.Checker}
     {ty : U32} {binder : Option U32}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
@@ -818,7 +915,7 @@ theorem checker_checked_local_terms_phys_frame {ck ck' : check.Checker}
 
 /-- Name-blind `Checker.pi`: preserves `EngineTermsPhysOK`, `TermsPrefix`, and output bounds
 across `param_locals` (zero `TermNamesIn` premise). 
-Route: `checker_whnf_terms_phys_frame`; reading the reduct's `Pi` node and `local_context` leave the engine alone; the returned handles are the node's children (`packedChildrenIn_of_cell` on the store) or the reduct itself; the refusal builds an error with no storage. -/
+Route: `checker_whnf_terms_phys_frame`, with `env` kept along it by the `*_keeps_key` frames of `Checker.reduce`'s and `certify`'s steps (`engine_eval_term_keeps_key`, `engine_weak_head_keeps_key`, `engine_read_back_keeps_key`, `engine_infer_term_keeps_key`, `engine_level_of_sort_keeps_key`, `engine_export_level_keeps_key`, `engine_types_agree_keeps_key`); reading the reduct's `Pi` node and `local_context` leave the engine alone; the returned handles are the node's children (`packedChildrenIn_of_cell` on the store) or the reduct itself; the refusal builds an error with no storage. -/
 theorem checker_pi_terms_phys_frame {ck ck' : check.Checker} {e : U32}
     {r : core.result.Result (U32 × U32 × U32) (error_ast.Error error.Diagnostic)}
     (hp : EngineTermsPhysOK ck.en) (he : e.val < termLen ck.en.t.scope)
@@ -879,9 +976,11 @@ theorem checker_infer_sort_terms_phys_frame {ck ck' : check.Checker} {e : U32} {
     EngineTermsPhysOK ck'.en ∧ TermsPrefix ck.en.t ck'.en.t := by
   sorry
 
-/-- Name-blind `Checker.certify`: both sides' sorts, then their conversion. Route:
-`checker_infer_sort_terms_phys_frame` on `e`, then on `w`, then `checker_defeq_terms_phys_frame`;
-the bounds of `e` and `w` are carried along each prefix (`termLen_le_of_prefix`). -/
+/-- Name-blind `Checker.certify`: both sides' sorts, then their conversion. Route: `w = e`
+returns the checker unchanged; otherwise `checker_infer_sort_terms_phys_frame` on `e`, then on `w`,
+then `checker_defeq_terms_phys_frame`, the bounds of `e` and `w` carried along each prefix
+(`termLen_le_of_prefix`); every refusal, including a false conversion, builds an error with no
+storage and leaves the engine as the last step returned it. -/
 theorem checker_certify_terms_phys_frame {ck ck' : check.Checker} {e w : U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hp : EngineTermsPhysOK ck.en)
@@ -890,11 +989,9 @@ theorem checker_certify_terms_phys_frame {ck ck' : check.Checker} {e w : U32}
     EngineTermsPhysOK ck'.en ∧ TermsPrefix ck.en.t ck'.en.t := by
   sorry
 
-/-- Name-blind `Checker.{infer, defeq, whnf}`: preserve `EngineTermsPhysOK` and `TermsPrefix`
-on both `Ok` and `Err` outcomes with zero `TermNamesIn` premise. 
-Route: `engine_infer_term_terms_phys_frame`; on `Ok`, `engine_read_back_terms_phys_frame`. 
-Route: `engine_eval_term_terms_phys_frame` on `a`, then on `b` (its bound carried along the prefix, `termLen_le_of_prefix`), then `engine_types_agree_terms_phys_frame`. 
-Route: `checker_reduce_terms_phys_frame`; on `Ok w`, `checker_certify_terms_phys_frame` with `e` (carried along the prefix) and `w`. -/
+/-- Name-blind `Checker.infer`: preserves `EngineTermsPhysOK` and `TermsPrefix` on both `Ok` and
+`Err` with zero `TermNamesIn` premise. Route: `engine_infer_term_terms_phys_frame`; on `Ok`,
+`engine_read_back_terms_phys_frame`. -/
 theorem checker_infer_terms_phys_frame {ck ck' : check.Checker}
     {e : U32} {check1 : Bool} {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
     (hp : EngineTermsPhysOK ck.en) (he : e.val < termLen ck.en.t.scope)
@@ -903,6 +1000,8 @@ theorem checker_infer_terms_phys_frame {ck ck' : check.Checker}
     (∀ res, r = .Ok res → res.val < termLen ck'.en.t.scope) := by
   sorry
 
+/-- Name-blind `Checker.defeq`. Route: `engine_eval_term_terms_phys_frame` on `a`, then on `b` (its
+bound carried along the prefix, `termLen_le_of_prefix`), then `engine_types_agree_terms_phys_frame`. -/
 theorem checker_defeq_terms_phys_frame {ck ck' : check.Checker}
     {a b : U32} {r : core.result.Result Bool (error_ast.Error error.Diagnostic)}
     (hp : EngineTermsPhysOK ck.en)
@@ -911,6 +1010,8 @@ theorem checker_defeq_terms_phys_frame {ck ck' : check.Checker}
     EngineTermsPhysOK ck'.en ∧ TermsPrefix ck.en.t ck'.en.t := by
   sorry
 
+/-- Name-blind `Checker.whnf`. Route: `checker_reduce_terms_phys_frame`; on `Ok w`,
+`checker_certify_terms_phys_frame` with `e` (carried along the prefix) and `w`. -/
 theorem checker_whnf_terms_phys_frame {ck ck' : check.Checker}
     {e : U32} {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
     (hp : EngineTermsPhysOK ck.en) (he : e.val < termLen ck.en.t.scope)
