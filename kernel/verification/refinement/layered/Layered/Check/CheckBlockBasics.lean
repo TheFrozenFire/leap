@@ -709,8 +709,27 @@ theorem check_block_with_store_loop_mem :
       (used used' : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global),
       inductive.check_block_with_store_loop iter used = Result.ok used' →
       ∀ q, SetMem used' q ↔ SetMem used q ∨ q ∈ (sliceRest iter).map (·.name) := by
-  sorry
-
+  partial_induct inductive.check_block_with_store_loop
+  intro loop ih iter used used' h q
+  obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
+  obtain ⟨ho, hrest⟩ := slice_next_rest hnext
+  cases o with
+  | none =>
+    cases Result.ok_injective h1
+    have hnil : sliceRest iter = [] := by
+      cases hr : sliceRest iter with
+      | nil => rfl
+      | cons _ _ => rw [hr] at ho; simp at ho
+    simp [hnil]
+  | some d =>
+    obtain ⟨⟨b, used1⟩, hins, h2⟩ := bind_eq_ok h1
+    have hm := (hashset_insert_mem _ _ _ lawfulEq_u32 hins).2.2
+    have hcons : sliceRest iter = d :: sliceRest iter1 := by
+      cases hr : sliceRest iter with
+      | nil => rw [hr] at ho; simp at ho
+      | cons x xs => rw [hr] at ho hrest; simp at ho; rw [ho, hrest]; rfl
+    rw [ih _ _ _ h2 q, hm q, hcons, List.map_cons, List.mem_cons]
+    tauto
 /-- The world of an engine over grown terms extends the world of the same engine over the terms before. -/
 theorem terms_grow_world {ctx : synthetic.Context} (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl} {t t' : term.Terms}
     {ev : env.Environment} (hok : StoreOK t.u.levels t.scope) (hlw : LevelArenaWF t.u.levels)
