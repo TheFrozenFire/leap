@@ -1990,14 +1990,14 @@ private theorem bind_loop0_terms_frame_aux (self : check.Checker) (e : env.Envir
     (c : synthetic.Context) (s : nbe.Store) (v : alloc.vec.Vec U32)
     (v1 : alloc.vec.Vec (U32 × Option U32)) (v2 : alloc.vec.Vec (U32 × U32))
     (t1 t2 : table.Table nbe.V) (v3 : alloc.vec.Vec (Option nbe.V)) (i : U32) (b : Bool)
-    (k : nbe.Known) (o : Option Bool) (b1 : Bool) (i1 : U32) (n : nbe.Native) (o1 : Option U32)
+    (k : nbe.Known) (o : Option Bool) (b1 : Bool) (n : nbe.Native) (o1 : Option U32)
     (i2 i3 i4 : U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool) (i5 : U32)
     (v4 : alloc.vec.Vec nbe.reduction.Evaluation) (o2 : Option U32) (b4 : Bool)
     (o3 : Option nbe.Failure) (o4 : Option inductive.Gadgets) (lambda : Bool)
     (first last first1 last1 lo : U32) :
     ∀ (iter : core.iter.adapters.rev.Rev (core.ops.range.Range U32)) (t : term.Terms) (body : U32)
       (out : term.Terms × U32),
-      check.Checker.bind_loop0 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 i1 n o1 i2 i3 i4 b2 a b3
+      check.Checker.bind_loop0 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i2 i3 i4 b2 a b3
         i5 v4 o2 b4 o3 o4 body lambda first last first1 last1 lo = Result.ok out →
       TermsPhysOK t → LocalsIn v1 t.scope → body.val < termLen t.scope →
       TermsPhysOK out.1 ∧ TermsPrefix t out.1 ∧ out.2.val < termLen out.1.scope := by
@@ -2046,15 +2046,15 @@ check.Checker.bind_loop0`, step by step as `Check.bind_loop0_ok` (`Check/Bind.le
 `v1`), in range by `hloc` carried along the prefix (`termLen_le_of_prefix`);
 `terms_abstract_range_terms_frame` and `terms_node_terms_frame`. -/
 theorem checker_bind_loop0_terms_frame (self : check.Checker) :
-    ∀ iter t e c s v v1 v2 t1 t2 v3 i b k o b1 i1 n o1 i2 i3 i4 b2 a b3 i5 v4 o2 b4 o3 o4 body lambda
+    ∀ iter t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i2 i3 i4 b2 a b3 i5 v4 o2 b4 o3 o4 body lambda
       first last first1 last1 lo (out : term.Terms × U32),
-      check.Checker.bind_loop0 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 i1 n o1 i2 i3 i4 b2 a b3
+      check.Checker.bind_loop0 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i2 i3 i4 b2 a b3
         i5 v4 o2 b4 o3 o4 body lambda first last first1 last1 lo = .ok out →
       TermsPhysOK t → LocalsIn v1 t.scope → body.val < termLen t.scope →
       TermsPhysOK out.1 ∧ TermsPrefix t out.1 ∧ out.2.val < termLen out.1.scope := by
-  intro iter t e c s v v1 v2 t1 t2 v3 i b k o b1 i1 n o1 i2 i3 i4 b2 a b3 i5 v4 o2 b4 o3 o4
+  intro iter t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i2 i3 i4 b2 a b3 i5 v4 o2 b4 o3 o4
     body lambda first last first1 last1 lo out h ht hloc hbody
-  exact bind_loop0_terms_frame_aux self e c s v v1 v2 t1 t2 v3 i b k o b1 i1 n o1 i2 i3 i4 b2 a b3
+  exact bind_loop0_terms_frame_aux self e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i2 i3 i4 b2 a b3
     i5 v4 o2 b4 o3 o4 lambda first last first1 last1 lo iter t body out h ht hloc hbody
 
 /-- The `Checker::bind` variable loop keeps `TermsPhysOK`, the prefix and the body's bound, in the
@@ -2063,13 +2063,13 @@ private theorem bind_loop1_terms_frame_aux (self : check.Checker) (e : env.Envir
     (c : synthetic.Context) (s : nbe.Store) (v : alloc.vec.Vec U32)
     (v1 : alloc.vec.Vec (U32 × Option U32)) (v2 : alloc.vec.Vec (U32 × U32))
     (t1 t2 : table.Table nbe.V) (v3 : alloc.vec.Vec (Option nbe.V)) (i : U32) (b : Bool)
-    (k : nbe.Known) (o : Option Bool) (b1 : Bool) (i1 : U32) (n : nbe.Native) (o1 : Option U32)
+    (k : nbe.Known) (o : Option Bool) (b1 : Bool) (n : nbe.Native) (o1 : Option U32)
     (i2 i3 i4 : U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool) (i5 : U32)
     (v4 : alloc.vec.Vec nbe.reduction.Evaluation) (o2 : Option U32) (b4 : Bool)
     (o3 : Option nbe.Failure) (lambda : Bool) :
     ∀ (iter : core.iter.adapters.rev.Rev (core.slice.iter.Iter U32)) (t : term.Terms) (body : U32)
       (out : term.Terms × U32),
-      check.Checker.bind_loop1 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 i1 n o1 i2 i3 i4 b2 a b3
+      check.Checker.bind_loop1 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i2 i3 i4 b2 a b3
         i5 v4 o2 b4 o3 body lambda = Result.ok out →
       TermsPhysOK t → LocalsIn v1 t.scope → body.val < termLen t.scope →
       (∀ x ∈ iter.iter.slice.val, x.val < termLen t.scope) →
@@ -2146,16 +2146,16 @@ check.Checker.bind_loop1`, step by step as `Check.bind_loop1_ok` (`Check/Bind.le
 `view_node` reads a cell; `terms_abstract_free_terms_frame` and `terms_node_terms_frame`, local types
 from `hloc` as in `checker_bind_loop0_terms_frame`. -/
 theorem checker_bind_loop1_terms_frame (self : check.Checker) :
-    ∀ iter t e c s v v1 v2 t1 t2 v3 i b k o b1 i1 n o1 i2 i3 i4 b2 a b3 i5 v4 o2 b4 o3 body lambda
+    ∀ iter t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i2 i3 i4 b2 a b3 i5 v4 o2 b4 o3 body lambda
       (out : term.Terms × U32),
-      check.Checker.bind_loop1 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 i1 n o1 i2 i3 i4 b2 a b3
+      check.Checker.bind_loop1 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i2 i3 i4 b2 a b3
         i5 v4 o2 b4 o3 body lambda = .ok out →
       TermsPhysOK t → LocalsIn v1 t.scope → body.val < termLen t.scope →
       (∀ x ∈ iter.iter.slice.val, x.val < termLen t.scope) →
       TermsPhysOK out.1 ∧ TermsPrefix t out.1 ∧ out.2.val < termLen out.1.scope := by
-  intro iter t e c s v v1 v2 t1 t2 v3 i b k o b1 i1 n o1 i2 i3 i4 b2 a b3 i5 v4 o2 b4 o3 body lambda
+  intro iter t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i2 i3 i4 b2 a b3 i5 v4 o2 b4 o3 body lambda
     out h ht hloc hbody hvars
-  exact bind_loop1_terms_frame_aux self e c s v v1 v2 t1 t2 v3 i b k o b1 i1 n o1 i2 i3 i4 b2 a b3
+  exact bind_loop1_terms_frame_aux self e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i2 i3 i4 b2 a b3
     i5 v4 o2 b4 o3 lambda iter t body out h ht hloc hbody hvars
 
 open Lean Elab Tactic Meta in
@@ -2195,7 +2195,7 @@ theorem checker_bind_terms_phys_frame {ck ck' : check.Checker}
        obtain ⟨ht, hpre, hbound⟩ := terms_abstract_range_terms_frame hp.terms hbody ha
        have hloc := (hp.withTerms ht hpre).locals
        obtain ⟨ht', hpre', hbound'⟩ := checker_bind_loop0_terms_frame ck
-         _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+         _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
          hr ht hloc hbound
        cases Result.ok_injective h
        exact ⟨hp.withTerms ht' (hpre.trans hpre'), hpre.trans hpre', rfl, hbound'⟩)
@@ -2207,7 +2207,7 @@ theorem checker_bind_terms_phys_frame {ck ck' : check.Checker}
        cases Result.ok_injective hi
        cases Result.ok_injective hrev
        obtain ⟨ht, hpre, hbound⟩ := checker_bind_loop1_terms_frame ck
-         _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+         _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
          hr hp.terms hp.locals hbody hvars
        exact ⟨hp.withTerms ht hpre, hpre, rfl, hbound⟩)
 
