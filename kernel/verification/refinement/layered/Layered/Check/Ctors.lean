@@ -483,7 +483,163 @@ theorem ctor_tele_loop_ok :
           RawTermDenotes (termCell ckF.en.t.scope) rest
             (rbF.substBlock (qsF.map fun q => RawTerm.free q.1) 0) ∧
           ProjBacks k0 k1 k2 k3 := by
-  sorry
+  partial_induct check.Checker.telescope01check_ctorclosure_loop
+  intro loop ih back back1 back2 back3 self next values body out h np ps ctor opened rl f inds lvls rf names refl
+    shapes hnext hov hB G Δ hsafe hinv ho rb hrb ul hrl qs pqs hopen hps hvf hvfp hpre hrfv hgI vs rest ckF nextF k0 k1
+    k2 k3 hout
+  subst hnext hout
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
+  obtain ⟨nv, hview, h⟩ := bind_eq_ok h
+  obtain ⟨n, hcell⟩ := rawTermDenotes_cell hrb
+  have hnv := view_node_cell hview hcell
+  have hdv : (alloc.vec.Vec.deref values).val = values.val := by simp [alloc.vec.Vec.deref]
+  have hvargs : List.Forall₂ (RawTermDenotes (termCell self.en.t.scope)) (alloc.vec.Vec.deref values).val
+      (qs.map fun q => RawTerm.free q.1) := by
+    rw [hdv]; exact varOK_args hopen.1
+  have hloc : (alloc.vec.Vec.deref values).val ≠ [] → self.en.locals.val ≠ [] := by
+    intro hne hnil
+    rw [hdv] at hne
+    have hl : 0 < qs.length := by
+      rw [← hopen.1.length_eq]
+      exact Nat.pos_of_ne_zero (fun h0 => hne (List.eq_nil_of_length_eq_zero h0))
+    obtain ⟨v, hv⟩ := forall₂_mem_right hopen.1 (List.getElem_mem hl)
+    have := hv.lt_len
+    rw [hnil] at this
+    simp at this
+  cases nv with
+  | Pi a b1 =>
+    subst n
+    obtain ⟨ra, rb1, rfl, hra, hrb1⟩ := raw_inv hcell hrb
+    obtain ⟨⟨d, t⟩, hsm, h⟩ := bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨hqS, hrd⟩ := subst_many_post hF hinv ho hloc hra hvargs hsm
+    obtain ⟨⟨r, self1, next1, cm0, cm1, cm2, cm3⟩, hcm, h⟩ := bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    have hlenv : (alloc.vec.Vec.len values).val = values.val.length := by simp [alloc.vec.Vec.len]
+    have hcq : values.val.length = qs.length := hopen.1.length_eq
+    have hpq : ps.val.length = pqs.length := hps.1.length_eq
+    cases r with
+    | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+    | Ok val =>
+      obtain ⟨x, G1, q, rfl, hq1, hgI1, hrun1, opened', rf', refl', shapes', rfl, hop', hpar1, hfld1, hbk⟩ :=
+        ctor_step_ok hF hcm rfl hsafe hqS.inv hqS.outer hrd (hqS.lvl hrl)
+          (by rw [hov]; exact hopen.grow hqS.xN hqS.locals) (hvf.grow' hopen hqS.locals)
+          (fun hlt p hp => by
+            rw [hlenv] at hlt hp
+            have hqe := hpre (Nat.le_of_lt hlt)
+            have hlp : values.val.length < pqs.length := by
+              rw [← hpq]; exact (List.getElem?_eq_some_iff.mp hp).1
+            obtain ⟨hlt', hpv⟩ := List.getElem?_eq_some_iff.mp hp
+            refine ⟨pqs[values.val.length], ?_, fun t ht => ?_⟩
+            · have := hps.1.get (i := values.val.length) hlt' hlp
+              simp only [List.get_eq_getElem] at this
+              rw [hpv] at this
+              exact this.grow hqS.xN hqS.locals
+            · rw [hqe] at ht
+              obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem ht
+              simp only [List.length_take] at hj
+              rw [List.getElem_take]
+              exact List.pairwise_iff_getElem.mp hps.2 j values.val.length (by omega) hlp (by omega))
+          (hgI.of_eq rfl hqS.xN hqS.xL)
+      rw [hlenv, hcq] at hpar1 hfld1
+      obtain ⟨values1, hv1, h⟩ := bind_eq_ok h
+      have hv1v := Layered.Nbe.vec_push hv1
+      have hpre1 : values1.val.length ≤ np.val → qs ++ [q] = pqs.take values1.val.length := by
+        intro hle
+        rw [hv1v, List.length_append, List.length_singleton] at hle ⊢
+        have hlt : qs.length < np.val := by omega
+        obtain ⟨hpx, -, -, -⟩ := hpar1 hlt
+        have hqe := hpre (by omega)
+        rw [hcq] at hqe
+        obtain ⟨hlt', hpv⟩ := List.getElem?_eq_some_iff.mp hpx
+        have hlp : qs.length < pqs.length := by rw [← hpq]; exact hlt'
+        have h1 : VarOK self1.en.t.scope self1.en.locals x pqs[qs.length] := by
+          have := hps.1.get (i := qs.length) hlt' hlp
+          simp only [List.get_eq_getElem] at this
+          rw [hpv] at this
+          exact this.grow (hqS.xN.trans hq1.xN) (hqS.trans hq1).locals
+        have h2 := VarOK.functional (forall₂_last hrun1.1) h1
+        rw [h2, List.take_add_one, hcq, List.getElem?_eq_getElem hlp, ← hqe]
+        simp
+      have hvf1 : ValueFree self1.en.locals (qs ++ [q]) := by
+        intro q' hq' ty val hk
+        rcases List.mem_append.mp hq' with hq' | hq'
+        · exact hvf.grow' hopen (hqS.trans hq1).locals q' hq' ty val hk
+        · rw [List.mem_singleton] at hq'
+          subst hq'
+          by_cases hlt : qs.length < np.val
+          · obtain ⟨hpx, -, -, -⟩ := hpar1 hlt
+            obtain ⟨hlt', hpv⟩ := List.getElem?_eq_some_iff.mp hpx
+            have hlp : qs.length < pqs.length := by rw [← hpq]; exact hlt'
+            have h1 : VarOK self1.en.t.scope self1.en.locals x pqs[qs.length] := by
+              have := hps.1.get (i := qs.length) hlt' hlp
+              simp only [List.get_eq_getElem] at this
+              rw [hpv] at this
+              exact this.grow (hqS.xN.trans hq1.xN) (hqS.trans hq1).locals
+            rw [VarOK.functional (forall₂_last hrun1.1) h1] at hk
+            exact hvfp.grow' hps (hqS.trans hq1).locals _ (List.getElem_mem hlp) ty val hk
+          · obtain ⟨-, -, ⟨a1, hloc1⟩, -⟩ := hfld1 (Nat.le_of_not_lt hlt)
+            rw [hloc1] at hk
+            cases hk
+            rfl
+      obtain ⟨GF, xs, qsF, rfF, reflF, shF, bodyF, rbF, hqR, hgIF, hnF, hvsF, hrunF, htele, hbF, hrestF, hbkF⟩ :=
+        ih _ _ _ _ self1 _ values1 b1 _ h np ps ctor opened' rl f inds lvls rf' names refl' shapes' rfl
+          (by rw [hop', hov, hv1v])
+          (by
+            refine ⟨?_, ?_, ?_, ?_⟩ <;> intro a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 <;>
+              simp only [hbk.1, hbk.2.1, hbk.2.2.1, hbk.2.2.2]
+            · exact hB.1 _ _ _ _ _ _ _ _ _ _ _ _
+            · exact hB.2.1 _ _ _ _ _ _ _ _ _ _ _ _
+            · exact hB.2.2.1 _ _ _ _ _ _ _ _ _ _ _ _
+            · exact hB.2.2.2 _ _ _ _ _ _ _ _ _ _ _ _)
+          G1 Δ hsafe hq1.inv hq1.outer rb1 (hrb1.mono (hqS.xN.trans hq1.xN).cells) ul (hq1.lvl (hqS.lvl hrl))
+          (qs ++ [q]) pqs (by rw [hv1v, ← hov]; exact hrun1)
+          (hps.grow (hqS.xN.trans hq1.xN) (hqS.trans hq1).locals) hvf1
+          (hvfp.grow' hps (hqS.trans hq1).locals) hpre1
+          (fun y hy => by
+            rw [hv1v]
+            rcases CtorArg.rf_sub (rows := rows) (W := engineWorld self1.en) (T := G1.locals) (Δ := Δ)
+                ⟨hpar1, hfld1⟩ y hy with h1 | rfl
+            · exact List.mem_append_left _ (hov ▸ hrfv y h1)
+            · exact List.mem_append_right _ (List.mem_singleton_self _))
+          hgI1 vs rest ckF nextF k0 k1 k2 k3 rfl
+      have hxF : TermArenasExtend self.en.t.scope ckF.en.t.scope := hqS.xN.trans (hq1.xN.trans hqR.xN)
+      have hstep : CtorStep rows (engineWorld ckF.en) GF.locals Δ ckF np ps ul f inds lvls (qs, rf, shapes) a x
+          (qs ++ [q], rf', shapes') :=
+        ⟨{ self with en := { self.en with t := t } }, q, ra, d, rfl,
+          (fun y hy => by
+            obtain ⟨qy, hqy⟩ := forall₂_mem_left hopen.1 (hrfv y hy)
+            obtain ⟨_, _, hcy, _, _⟩ := hqy
+            exact ⟨_, hqS.xN.cells _ _ hcy⟩),
+          ((hqS.trans hq1).trans hqR).env.symm, ((hqS.trans hq1).trans hqR).context.symm,
+          (fun p hp => by
+            obtain ⟨v, hv⟩ := forall₂_mem_right hopen.1 hp
+            exact hv.lt_len),
+          hra.mono hxF.cells, hrd.mono (hq1.xN.trans hqR.xN).cells,
+          CtorArg.mono (ck' := self1) ⟨hpar1, hfld1⟩ hqR.wx hqR.ghost.locals hqR.xN hqR.xL hqR.locals⟩
+      refine ⟨GF, x :: xs, qsF, rfF, reflF, shF, bodyF, rbF, (hqS.trans hq1).trans hqR, hgIF, hnF, ?_, hrunF,
+        .pi (hxF.cells _ _ hcell) hstep htele, hbF, hrestF, hbkF⟩
+      rw [hvsF, hv1v]
+      simp
+  | _ =>
+    all_goals
+      obtain rfl : opened = values := alloc.vec.Vec.ext _ _ hov
+      obtain ⟨⟨rest0, t⟩, hsm, h⟩ := bind_eq_ok h
+      have h' := Result.ok_injective h
+      simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
+      obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl⟩ := h'
+      obtain ⟨hqS, hrS⟩ := subst_many_post hF hinv ho hloc hrb hvargs hsm
+      exact ⟨G, [], qs, rf, refl, shapes, body, rb, hqS, hgI.of_eq rfl hqS.xN hqS.xL,
+        rfl, by simp,
+        hopen.grow hqS.xN hqS.locals, .stop (hqS.xN.cells _ _ hcell) (fun a b hp => by
+          rw [hp] at hnv
+          simp only [reduceCtorEq, and_false, false_and, exists_false] at hnv), hrb.mono hqS.xN.cells,
+        hrS,
+        fun _ _ _ _ _ _ _ _ _ _ _ _ => hB.1 _ _ _ _ _ _ _ _ _ _ _ _,
+        fun _ _ _ _ _ _ _ _ _ _ _ _ => hB.2.1 _ _ _ _ _ _ _ _ _ _ _ _,
+        fun _ _ _ _ _ _ _ _ _ _ _ _ => hB.2.2.1 _ _ _ _ _ _ _ _ _ _ _ _,
+        fun _ _ _ _ _ _ _ _ _ _ _ _ => hB.2.2.2 _ _ _ _ _ _ _ _ _ _ _ _⟩
 
 theorem CtorTele.mono {σ : Type} {nodes nodes' : Nat → Option expr_ast.Node} {P P' : σ → U32 → U32 → σ → Prop}
     (hn : ∀ i n, nodes i = some n → nodes' i = some n) (hP : ∀ s a x s', P s a x s' → P' s a x s')
@@ -602,7 +758,6 @@ theorem check_ctor_loop_err (inds : Slice inductive.Ind) :
       ∀ r ck', out = .inl (r, ck') → ∃ err, r = .Err err := by
   sorry
 
-include hF in
 /-- `inductive::check_ctor` (`inductive.rs:1293-1376`): its type is a type; the
 telescope walks its binders, binding the block's parameters and then fresh locals for the fields; the
 residual applies a member of the block to the parameters and to indices that avoid the block and are
