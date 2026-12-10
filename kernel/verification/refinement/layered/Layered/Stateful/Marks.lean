@@ -2427,7 +2427,15 @@ theorem rep_rollback_owned {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
     Rep s' ⟨k.entries.take cut, krest, false⟩ ⟨m.rowsC, rest⟩ ctr ∧
     ArenasExtend m.inpC s' ∧ ArenasExtend s' m.inpC := by
-  sorry
+  obtain ⟨-, -, -, hjobs, -, -, hfail, -, -, -, -, -, -, -, -, -, -, -, -, -, -⟩ :=
+    rollback_fields hcall
+  obtain ⟨hphys, hext, hext'⟩ := rep_phys_rollback hp hm hcall
+  exact ⟨⟨hfail, rfl, hphys, repRows_rollback hp hm hcall, repMarks_rollback hp hm hcall,
+      rep_caches_rollback hp hm hc hcall,
+      ⟨fun _ h => by rw [hjobs] at h; simp at h,
+        RepMarksModel.rollback_jobs (g := ⟨rows, m :: rest⟩) (k := { k with marks := cut :: krest })
+          rfl rfl hm.model hjobs⟩⟩,
+    hext, hext'⟩
 
 /-- `rollback` on a non-owned (stale or wrong-input) checkpoint returns `.Err` and leaves `s`
 completely untouched (`s' = s`). -/
