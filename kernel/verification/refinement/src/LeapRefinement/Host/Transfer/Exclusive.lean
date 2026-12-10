@@ -79,7 +79,7 @@ def HasTransfer {α : Type} (core : Core signature α) (source : Result α) : Pr
 
 /-- Pure lifts transfer immediately. -/
 theorem hasTransfer_lift {α : Type} (source : Result α) :
-    HasTransfer (BodyImplementation.lift source).implementation.core source := by
+    HasTransfer (BodyImplementation.lift (source := Generated.sourceCall) source).implementation.core source := by
   intro q out rest h _
   replace h := (Body.MatchesCore.lift source q out rest).1 h
   obtain ⟨v, hv, heq⟩ := bind_eq_ok h

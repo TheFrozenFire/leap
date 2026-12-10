@@ -1351,7 +1351,7 @@ public import LeapRefinement.Statement.PureHost
 noncomputable section
 namespace Leap.Host.Pure
 
-open Leap.Statement
+open Aeneas.Std Leap.Statement
 
 abbrev Site := PureSite
 abbrev Arg := PureSite.Arg
