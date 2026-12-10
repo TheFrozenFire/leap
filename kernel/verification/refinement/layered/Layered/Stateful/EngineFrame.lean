@@ -1705,7 +1705,33 @@ theorem diagnostic_verdict_terms_phys_frame {T : Type}
     (hp : EngineTermsPhysOK en)
     (h : nbe.diagnostic.verdict en r = .ok (r', en')) :
     EngineTermsPhysOK en' ∧ TermsPrefix en.t en'.t := by
-  sorry
+  unfold nbe.diagnostic.verdict at h
+  cases r with
+  | Ok _ =>
+    cases Result.ok_injective h
+    exact ⟨hp, TermsPrefix.refl _⟩
+  | Err _ =>
+    peel h as ⟨failure, hfailure⟩
+    obtain ⟨f, out⟩ := failure
+    have hkept := nbe.Engine.take_failure.phys_kept en.t _ _ hfailure hp.terms hp.keeps
+    have hout := EngineTermsPhysOK.of_keeps hp.terms hkept.2
+    have hpre : TermsPrefix en.t out.t := by
+      rw [hkept.2.1]
+      exact TermsPrefix.refl _
+    peel h as ⟨wanted, hwanted⟩
+    by_cases hw : core.option.Option.is_some wanted = true
+    · rw [ite_eq_left hw] at h
+      peel h as ⟨diagnostic, hdiagnostic⟩
+      cases Result.ok_injective h
+      exact ⟨hout, hpre⟩
+    · rw [ite_eq_right hw] at h
+      peel h as ⟨failure, hexception⟩
+      obtain ⟨err, out'⟩ := failure
+      have hf : FailureExprPhysOK f out.t.scope := hkept.2.1.symm ▸ hkept.1
+      obtain ⟨hout', hpre', _⟩ := exception_terms_phys_frame hout hf hexception
+      peel h as ⟨lcBack, hlcBack⟩
+      obtain ⟨lc, back⟩ := lcBack
+      cases lc <;> (unwind h; cases Result.ok_injective h; exact ⟨hout', hpre.trans hpre'⟩)
 
 /-- Step 4 (full): `nbe.diagnostic.verdict` preserves `EnginePhysOK`, `TermsPrefix`, and establishes
 `ErrorPhysOK` on `Err` from `FailurePhysOK`.
@@ -2065,6 +2091,18 @@ theorem checker_bind_loop1_terms_frame (self : check.Checker) :
   exact bind_loop1_terms_frame_aux self e c s v v1 v2 t1 t2 v3 i b k o b1 i1 n o1 i2 i3 i4 b2 a b3
     i5 v4 o2 b4 o3 lambda iter t body out h ht hloc hbody hvars
 
+open Lean Elab Tactic Meta in
+local elab "name_bind_call " h:ident " for " fn:ident : tactic => withMainContext do
+  let head ← realizeGlobalConstNoOverloadWithInfo fn
+  let decl := (← getLCtx).findDeclRev? fun ld => do
+    let (_, lhs, rhs) ← ld.type.eq?
+    if lhs.consumeMData.getAppFn.isConstOf head && rhs.consumeMData.isAppOf ``Result.ok then
+      some ld
+    else
+      none
+  let some decl := decl | throwError "expected successful {head} call"
+  replaceMainGoal [← (← getMainGoal).rename decl.fvarId h.getId]
+
 /-- Name-blind `Checker.bind`: uses only `abstract_range`/`abstract_free`/`Terms::node(Lam/Pi)`,
 preserving `EngineTermsPhysOK`, `TermsPrefix`, and output bound with zero `TermNamesIn` premise
 (covers `Nested.bind` inside `check_zero_rank_inner`).
@@ -2080,7 +2118,31 @@ theorem checker_bind_terms_phys_frame {ck ck' : check.Checker}
     (h : check.Checker.bind ck vars body lam = .ok (res, ck')) :
     EngineTermsPhysOK ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
     res.val < termLen ck'.en.t.scope := by
-  sorry
+  unfold check.Checker.bind at h
+  simp only [lift, bind_ok] at h
+  unwind h
+  all_goals
+    first
+    | (name_bind_call ha for term.Terms.abstract_range
+       name_bind_call hr for check.Checker.bind_loop0
+       obtain ⟨ht, hpre, hbound⟩ := terms_abstract_range_terms_frame hp.terms hbody ha
+       have hloc := (hp.withTerms ht hpre).locals
+       obtain ⟨ht', hpre', hbound'⟩ := checker_bind_loop0_terms_frame ck
+         _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+         hr ht hloc hbound
+       cases Result.ok_injective h
+       exact ⟨hp.withTerms ht' (hpre.trans hpre'), hpre.trans hpre', rfl, hbound'⟩)
+    | (name_bind_call hi for core.slice.Slice.iter
+       name_bind_call hrev for core.iter.traits.iterator.Iterator.rev.trait_default
+       name_bind_call hr for check.Checker.bind_loop1
+       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+       simp only [core.slice.Slice.iter] at hi
+       cases Result.ok_injective hi
+       cases Result.ok_injective hrev
+       obtain ⟨ht, hpre, hbound⟩ := checker_bind_loop1_terms_frame ck
+         _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+         hr hp.terms hp.locals hbody hvars
+       exact ⟨hp.withTerms ht hpre, hpre, rfl, hbound⟩)
 
 private theorem vec_push_mem_ef {α : Type} {v v' : alloc.vec.Vec α} {x : α}
     (h : alloc.vec.Vec.push v x = Result.ok v') : ∀ y, y ∈ v'.val ↔ y ∈ v.val ∨ y = x := by
