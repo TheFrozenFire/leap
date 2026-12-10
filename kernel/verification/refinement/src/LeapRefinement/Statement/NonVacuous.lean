@@ -185,7 +185,7 @@ theorem quietCursorOK_cellEffect {p : Nat} {cells : CellState p} {tls : ThreadLo
     {owner : Activation p} (hreg : cells.heap.read ⟨.lane, owner.lane, .threadLocal⟩ = some tls)
     {k : Generated.Site} {a : Generated.Arg k} {v : Generated.Reply k} {t t' : Nat}
     (hok : QuietCursorOK cells.heap tls (List.cons ⟨k, a, v, t⟩ List.nil)) (pos : Nat) :
-    CellEffect (A := sessionABI) cells ⟨owner, .returnSite ⟨k, a, v, t'⟩⟩ pos cells [] ∧
+    CellEffect (A := sessionABI) cells ⟨owner, .returnSite ⟨k, a, v, t'⟩⟩ pos cells List.nil ∧
     (⟨owner, .returnSite ⟨k, a, v, t'⟩⟩ : Label sessionABI p).drawEvent = none ∧
     isOnceLockGetOrInit k = false ∧
     isCatchErr ⟨k, a, v, t'⟩ = false := by
@@ -214,7 +214,8 @@ theorem quiet_pairs_replay {p : Nat} {code : CodeTable sessionABI}
         ∀ d, l.observation ≠ .dropPublic d) ∧
       BodyPrefix (code e).body s' List.nil s_end ∧
       BoundaryReplay (sessionPublicOps p) atom hist
-        { R with stack := Function.update R.stack lane (⟨owner, parent, e, s⟩ :: restStack),
+        { R with
+          stack := Function.update R.stack lane (⟨owner, parent, e, s⟩ :: restStack)
           nextTicket := j }
         labels
         { R with stack := Function.update R.stack lane (⟨owner, parent, e, s'⟩ :: restStack),
