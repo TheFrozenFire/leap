@@ -644,6 +644,17 @@ fn name_eq(x: Ref<lean::Name>, y: Ref<lean::Name>) -> bool {
     lean_rt::name::eq(x, y)
 }
 
+/// Stock's `mdata_data(a) == mdata_data(b)` on Lean's metadata maps, as the store compares its own
+/// ([`crate::env::Store::mdata_eqv`]).
+fn kvmap_eq<C: Core>(rt: &mut Rt<H<C>>, a: Ref<lean::KVMap>, b: Ref<lean::KVMap>) -> R<bool> {
+    if a.same(b) {
+        return Ok(true);
+    }
+    let ka = super::handles::kv_of(&mut rt.host, a.erase())?;
+    let kb = super::handles::kv_of(&mut rt.host, b.erase())?;
+    Ok(rt.elab().m.st_ref().mdata_eqv(ka, kb))
+}
+
 /// Structural equality of terms on Lean objects: `Expr.equal` with `binders`, `Expr.eqv` (binder names and
 /// infos ignored) without.
 pub fn eq<'a, 'b, C: Core>(rt: &mut Rt<H<C>>, a: E<'a>, b: E<'b>, binders: bool) -> R<bool> {
@@ -803,6 +814,10 @@ pub fn eq<'a, 'b, C: Core>(rt: &mut Rt<H<C>>, a: E<'a>, b: E<'b>, binders: bool)
                     continue;
                 }
                 (ExprView::Mdata(x), ExprView::Mdata(y)) => {
+                    let (da, db) = (x.data(rt)?, y.data(rt)?);
+                    if !kvmap_eq(rt, da, db)? {
+                        return Ok(false);
+                    }
                     let (ba, bb) = (x.expr(rt)?, y.expr(rt)?);
                     if !ba.same(bb) { todo.push((ba, bb)); }
                     continue;
@@ -924,7 +939,13 @@ pub fn eq<'a, 'b, C: Core>(rt: &mut Rt<H<C>>, a: E<'a>, b: E<'b>, binders: bool)
                 }
                 todo.extend([(x.type_(rt)?, y.type_(rt)?), (x.value(rt)?, y.value(rt)?), (x.body(rt)?, y.body(rt)?)]);
             }
-            (ExprView::Mdata(x), ExprView::Mdata(y)) => todo.push((x.expr(rt)?, y.expr(rt)?)),
+            (ExprView::Mdata(x), ExprView::Mdata(y)) => {
+                let (da, db) = (x.data(rt)?, y.data(rt)?);
+                if !kvmap_eq(rt, da, db)? {
+                    return Ok(false);
+                }
+                todo.push((x.expr(rt)?, y.expr(rt)?));
+            }
             (ExprView::Proj(x), ExprView::Proj(y)) => {
                 if !name_eq(x.type_name(rt)?, y.type_name(rt)?) || !x.idx(rt)?.eq(y.idx(rt)?) {
                     return Ok(false);
@@ -1131,7 +1152,11 @@ pub(super) fn eq_native_lean<'b, C: Core>(rt: &mut Rt<H<C>>, ea: crate::expr::Ex
                 };
                 if !ok { return Ok(false); }
             }
-            (NE::MData(_, body), ExprView::Mdata(v)) => {
+            (NE::MData(kv, body), ExprView::Mdata(v)) => {
+                let lean_kv = super::handles::kv_of(&mut rt.host, v.data(rt)?.erase())?;
+                if !rt.elab().m.st_ref().mdata_eqv(kv, lean_kv) {
+                    return Ok(false);
+                }
                 todo.push((body, v.expr(rt)?));
             }
             (NE::Proj(s, idx, body), ExprView::Proj(v)) => {
