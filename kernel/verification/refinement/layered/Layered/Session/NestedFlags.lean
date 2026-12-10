@@ -1,4 +1,4 @@
-import Layered.Session.BlockReserved
+import Layered.Session.BlockPhys
 import Layered.Check.NestedDecls
 
 /-!
@@ -17,6 +17,24 @@ open Aeneas Aeneas.Std Result Kernel KernelModel Leap.EndStatement Leap.Refineme
 open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Check
 
 namespace Layered.Session
+
+/-- `generate_nested` on acceptance, called as `check_block` calls it (the members share one flag `U`, the input's rows
+are `rows`, the members' names are not taken, and the reserved recursor names avoid them), leaves at each member's name
+only a row with flag `U`.
+It does not assert that the row is present: the refusal of unsafe reserved members takes presence from
+`validate_all`, which finds the row. The refusal of unsafe reserved members takes this as a hypothesis. -/
+def GenerateNestedFlags : Prop :=
+  ∀ (inds : alloc.vec.Vec inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor) (i4 o : parse.Input)
+    (recn : Slice U32) (U : Bool) v (rows : U32 → Option env.Decl),
+    (∀ i ∈ inds.val, i.d.unsafe_ = U) → (∀ c ∈ ctors.val, c.d.unsafe_ = U) →
+    EnvRows i4.env rows →
+    (∀ n ∈ inds.val.map (·.d.name) ++ ctors.val.map (·.d.name), lookupDeclInMap i4.env.decls n = Result.ok none) →
+    (∀ n ∈ recn.val, n ∉ inds.val.map (·.d.name) ++ ctors.val.map (·.d.name)) →
+    ∀ (checks checks' : nbe.Store),
+    inductive.generate_nested i4 checks (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) recn .Generated =
+      Result.ok (.Ok v, o, checks') →
+    ∀ n ∈ inds.val.map (·.d.name) ++ ctors.val.map (·.d.name), ∀ d,
+      lookupDeclInMap o.env.decls n = Result.ok (some d) → d.unsafe_ = U
 
 theorem update_keeps {R : U32 → Option env.Decl} {k : U32} {v : Option env.Decl} (hk : R k = none) :
     ∀ n x, R n = some x → Function.update R k v n = some x := by

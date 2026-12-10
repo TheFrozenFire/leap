@@ -160,7 +160,6 @@ import Layered.Session.BlockMeta
 import Layered.Session.BlockOk
 import Layered.Session.BlockPhys
 import Layered.Session.BlockRecord
-import Layered.Session.BlockReserved
 import Layered.Session.NestedFlags
 import Layered.Session.BlockSteps
 import Layered.Session.BlockValidate
