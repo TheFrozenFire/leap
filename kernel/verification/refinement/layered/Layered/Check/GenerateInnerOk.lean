@@ -96,7 +96,49 @@ theorem generate_phase2 {ctxW : synthetic.Context} {rows1 : U32 → Option env.D
             rows1)) ∧
       ck3.en.s.generation = s.generation ∧ ck3.en.s.native = ck2.en.s.native ∧
       ck3.en.s.verdict_known = ck2.en.s.verdict_known := by
-  sorry
+  have hk2 : ck2.en.known = kn2 := Result.ok_injective ((checker_continuing_fields hc2).2.2.2.symm.trans hkn)
+  obtain ⟨G2, Δ2', hinv2, hX2, ho2, hloc2, ht2, hev2, hctx2, hpar2, huns2, hpart2⟩ :
+      ∃ G2 Δ2', Inv (engineWorld ck2.en) G2 Δ2' ck2.en ∧
+        ((ck1.en.s.generation = none ∨ ck1.en.s.generation = some ctx.generation) →
+          WorldExtends (engineWorld ck1.en) (engineWorld ck2.en)) ∧ OuterOK rows1 ck2.en ∧ ck2.en.locals = ck1.en.locals ∧
+        ck2.en.t = ck1.en.t ∧ ck2.en.env = inp.env ∧ ck2.en.context = ctx ∧ Δ2'.params = v.val ∧ Δ2'.unsafe_ = unsafe_ ∧ Δ2'.partial_ = false := by
+    by_cases hr : ck1.en.s.generation = none ∨ ck1.en.s.generation = some ctx.generation
+    · obtain ⟨rfl, hauth⟩ := hreuse hr
+      obtain ⟨G2, Δ2', hinv2, ho2, hX, -, hloc2, -, ht2, hev2, hctx2, -, hpar2, huns2, hpart2⟩ :=
+        phase_selected hinv1 ho1 hE1 hsub1 hnames hkn hKO hauth hsel native nativeOld hNat hc2
+      exact ⟨G2, Δ2', hinv2, fun _ => hX, ho2, hloc2, ht2, hev2, hctx2, hpar2, huns2, hpart2⟩
+    · obtain ⟨g, hg, hne⟩ : ∃ g, ck1.en.s.generation = some g ∧ g ≠ ctx.generation := by
+        cases hgen : ck1.en.s.generation with
+        | none => exact absurd (.inl hgen) hr
+        | some g => exact ⟨g, rfl, fun e => hr (.inr (by rw [hgen, e]))⟩
+      obtain ⟨G2, Δ2', hinv2, ho2, -, hloc2, -, ht2, hev2, hctx2, -, -, hpar2, huns2, hpart2⟩ :=
+        phase_selected_reset ho1 hE1 hkn hKO hg hne hsel native nativeOld hNat hc2
+      exact ⟨G2, Δ2', hinv2, fun h => absurd h hr, ho2, hloc2, ht2, hev2, hctx2, hpar2, huns2, hpart2⟩
+  obtain ⟨G3, hq3, -, hcerts⟩ := check_ctors_ok hcc
+    (fun x hx => ⟨(hsafe x hx).trans huns2.symm, ho2.decodes (by rw [ht2]; exact hctys x hx)⟩) hinv2 ho2
+    (by rw [ht2]; exact hrl) (by rw [ht2, hloc2]; exact hps) (by rw [hloc2]; exact hvfp)
+    (fun g hg => by rw [checker_continuing_gadgets hc2] at hg; cases hg)
+  have hev3 : ck3.en.env = inp.env := by rw [hq3.env, hev2]
+  have hctx3 : ck3.en.context = ctx := by rw [hq3.context, hctx2]
+  have hE3 : EnvOK ck3.en.t inp.env ctx rows1 := by
+    have := hq3.outer.env; rw [hev3, hctx3] at this; exact this
+  have hxN3 : TermArenasExtend ck1.en.t.scope ck3.en.t.scope := by
+    have := hq3.xN; rw [ht2] at this; exact this
+  have hxL3 : ArenaExtends ck1.en.t.u.levels ck3.en.t.u.levels := by
+    have := hq3.xL; rw [ht2] at this; exact this
+  have hEL3 : EnvOK ck3.en.t inp.env ctxW rows1 :=
+    hEL.grow hxN3 ho1.levels.mem hq3.outer.levels.mem hxL3
+  have hcs : ∀ c ∈ ctors.val, DeclFacts ck3.en.t inp.env c.d ∧ c.fields.val ≤ 2 ^ 32 := fun c hc => by
+    obtain ⟨⟨⟨raw, hr, h0⟩, h2, h3⟩, h4⟩ := hfs c hc
+    exact ⟨⟨⟨raw, hr.mono hxN3.cells, h0⟩, h2, h3⟩, h4⟩
+  obtain ⟨hinp2, hprogress, hn2, hm2', hk2', hi2', hsub2, hE2, hnext⟩ := declare_constructors_ok hdc hE3 hcs
+  obtain ⟨-, -, -, -, -, -, -, hEL2, -⟩ := declare_constructors_ok hdc hEL3 hcs
+  obtain ⟨added, hadd⟩ := hq3.locals
+  refine ⟨G3, Δ2', hq3.inv, hq3.outer, fun h => (hX2 h).trans hq3.wx, hev3, hctx3, by rw [hq3.known]; exact hk2,
+    hpar2, huns2, hpart2, hxN3, hxL3, ⟨added, by rw [hadd, hloc2]⟩,
+    hcerts.imp fun _ _ ⟨ck0, he, hc, hcert⟩ => ⟨ck0, by rw [he, hev2], by rw [hc, hctx2], hcert⟩,
+    hinp2, hprogress, hn2, hm2', hk2', hi2', hsub2, hE2, hEL2, hnext,
+    hq3.generation.trans (checker_continuing_generation hc2), hq3.native, hq3.verdictKnown⟩
 
 #print axioms generate_phase2
 
