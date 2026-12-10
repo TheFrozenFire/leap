@@ -6,6 +6,7 @@ import Layered.Check.Instantiate
 import Layered.Check.PooledVerdicts
 import Layered.Check.RawReaders
 import Layered.Stateful.CallFrames
+import Layered.Session.ValidateMap
 
 /-!
 # Milestone 3 simulation blueprint: queries and inspections (`parse/query.rs`, `parse.rs`)
@@ -2468,6 +2469,72 @@ private theorem verifierSuccBacking {t t' : term.Terms} {l out : U32}
   have kept := (terms_level_backing leveled).2
   cases Result.ok_injective h
   exact kept
+
+private theorem validation_named_const_backing {ck : check.Checker} {nm : Str} {us : Slice U32}
+    {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × check.Checker}
+    (h : check.Checker.named_const ck nm us = .ok out) : TermsBackingKept ck.en.t out.2.en.t := by
+  unfold check.Checker.named_const at h
+  unwind h using [verifierConstBacking]
+  all_goals query_backing_return h
+
+private theorem validation_local_backing {ck : check.Checker} {ty : U32} {value binder : Option U32}
+    {out : U32 × check.Checker} (h : check.Checker.local ck ty value binder = .ok out) :
+    TermsBackingKept ck.en.t out.2.en.t := queryCheckerLocalBacking (e := out.1) h
+
+private theorem validation_succ_backing {t : term.Terms} {l : U32} {out : U32 × term.Terms}
+    (h : term.Terms.succ t l = .ok out) : TermsBackingKept t out.2 :=
+  verifierSuccBacking (out := out.1) h
+
+set_option maxHeartbeats 3000000 in
+-- The expected type branches on every reserved name.
+private theorem validation_expected_type_backing {ck : check.Checker} {nm : Str} {u : U32}
+    {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × check.Checker}
+    (h : builtins.expected_type ck nm u = .ok out) : TermsBackingKept ck.en.t out.2.en.t := by
+  unfold builtins.expected_type at h
+  repeat' (first
+    | ite_split h
+    | unwind_step h validation_succ_backing queryNodeBacking validation_named_const_backing
+        validation_local_backing queryBindBacking verifierAppsBacking queryAppBacking verifierConstBacking)
+  all_goals first
+    | query_backing_return h
+    | (have := validation_named_const_backing h; chain_term_backing)
+
+private theorem validation_check_signature_backing {ck : check.Checker} {nm : Str} {u ty : U32}
+    {out : core.result.Result Unit (error_ast.Error error.Diagnostic) × check.Checker}
+    (h : builtins.check_signature ck nm u ty = .ok out) : TermsBackingKept ck.en.t out.2.en.t := by
+  unfold builtins.check_signature at h
+  unwind h using [validation_expected_type_backing]
+  all_goals query_backing_return h
+
+private theorem validate_level_backing {t : term.Terms} {u : level_ast.Univ} {out : U32 × term.Terms}
+    (h : term.Terms.level t u = .ok out) : TermsBackingKept t out.2 :=
+  (terms_level_backing (l := out.1) h).2
+
+private theorem validate_checker_backing {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+    {s : nbe.Store} {ps : alloc.vec.Vec U32} {ck : check.Checker}
+    (h : check.Checker.new t ev ctx s ps = .ok ck) : TermsBackingKept t ck.en.t :=
+  queryBackingOfEqual (checker_new_terms h)
+
+private theorem validate_into_parts_backing {ck : check.Checker} {out : term.Terms × nbe.Store}
+    (h : check.Checker.into_parts ck = .ok out) : TermsBackingKept ck.en.t out.1 :=
+  queryBackingOfEqual (Layered.Session.into_parts_terms (s := out.2) h)
+
+private theorem validate_take_backing {t : term.Terms} {out : term.Terms × term.Terms}
+    (h : core.mem.take term.Terms.Insts.CoreDefaultDefault t = .ok out) : TermsBackingKept t out.1 :=
+  queryBackingOfEqual (Layered.Session.mem_take_terms (z := out.2) h)
+
+set_option maxHeartbeats 3000000 in
+-- The validator branches on the declaration kind and reserved shape.
+/-- Built-in signature validation preserves the leases and backing of the caller's term store. -/
+theorem builtins_validate_backing {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+    {d : env.Decl} {out : core.result.Result Unit (error_ast.Error error.Diagnostic) × term.Terms}
+    (h : builtins.validate t ev ctx d = .ok out) : TermsBackingKept t out.2 := by
+  unfold builtins.validate at h
+  repeat' (first
+    | ite_split h
+    | unwind_step h validate_level_backing validation_check_signature_backing validate_checker_backing
+        validate_into_parts_backing validate_take_backing)
+  all_goals query_backing_return h
 
 private theorem verifierStartTerms {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {budget : U64} {depth : U32} {en : nbe.Engine}

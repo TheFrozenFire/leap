@@ -203,7 +203,35 @@ theorem drawOwner_pair_strict {c mid c' : U64} {draw₁ draw₂ : Option U64} {c
     (hd₁ : DrawOwner c draw₁ mid) (hd₂ : DrawOwner mid draw₂ c') :
     (∀ o₁, draw₁ = some o₁ → ctr < o₁.val) ∧
     (∀ o₁ o₂, draw₁ = some o₁ → draw₂ = some o₂ → o₁.val < o₂.val) := by
-  sorry
+  unfold DrawOwner at hd₁ hd₂
+  split at hd₁
+  · obtain ⟨rfl, -⟩ := hd₁
+    refine ⟨?_, ?_⟩
+    · intro _ h; cases h
+    · intro _ _ h _; cases h
+  · rename_i hlt₁
+    obtain ⟨rfl, rfl⟩ := hd₁
+    have hmax : U64.max = 2 ^ 64 - 1 := by scalar_tac
+    have hc1 : c.val < U64.max := Nat.lt_of_le_of_ne (by scalar_tac) hlt₁
+    have hval₁ : (⟨BitVec.ofNat 64 (c.val + 1)⟩ : U64).val = c.val + 1 := by
+      change (BitVec.ofNat 64 (c.val + 1)).toNat = c.val + 1
+      rw [BitVec.toNat_ofNat]
+      exact Nat.mod_eq_of_lt (by omega)
+    refine ⟨fun o₁ ho₁ => ?_, fun o₁ o₂ ho₁ ho₂ => ?_⟩
+    · cases ho₁; omega
+    · cases ho₁
+      split at hd₂
+      · obtain ⟨rfl, -⟩ := hd₂; cases ho₂
+      · rename_i hlt₂
+        obtain ⟨rfl, -⟩ := hd₂; cases ho₂
+        have hc2 : (⟨BitVec.ofNat 64 (c.val + 1)⟩ : U64).val < U64.max :=
+          Nat.lt_of_le_of_ne (by scalar_tac) hlt₂
+        have hval₂ : (⟨BitVec.ofNat 64 ((⟨BitVec.ofNat 64 (c.val + 1)⟩ : U64).val + 1)⟩ : U64).val =
+            (⟨BitVec.ofNat 64 (c.val + 1)⟩ : U64).val + 1 := by
+          change (BitVec.ofNat 64 ((⟨BitVec.ofNat 64 (c.val + 1)⟩ : U64).val + 1)).toNat = _
+          rw [BitVec.toNat_ofNat]
+          exact Nat.mod_eq_of_lt (by omega)
+        omega
 
 /-- A completed run of the derived `checkpoint` core runs the `flush` core on a prefix of the cursor; on a returning
 flush, the next reply is the checkpoint draw `drawAns`, and the rest of the run is the `checkpoint_after_flush` core

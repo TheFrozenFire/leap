@@ -1,5 +1,6 @@
-import Layered.Stateful.Rep
-import Layered.Stateful.CallFrames
+import Layered.Stateful.Query
+import Layered.Check.WorkerCalls
+import Layered.Check.BuiltinsValidateFrame
 import Layered.Check.InstallFrame
 import Layered.Check.RawReaders
 import Layered.Check.ValidateAllLits
@@ -151,7 +152,7 @@ theorem RepPhys.of_repFields {s s' : parse.Input} {rows : U32 → Option env.Dec
 theorem ArenasExtend.of_repFields {s s' : parse.Input} (hf : RepFieldsEq s s') :
     ArenasExtend s s' := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
-  · rw [hf.t]; exact TermsPrefix.refl _
+  · rw [hf.t]; exact Layered.Check.TermsPrefix.refl _
   · rw [hf.env]; exact ⟨List.prefix_refl _, List.prefix_refl _⟩
   · rw [hf.t]; exact TermArenasExtend.refl _
   · rw [hf.t]; exact fun _ _ h => h
@@ -415,10 +416,112 @@ theorem check_universe_scope_repStep {s s' : parse.Input}
        have h2 := check_uninterpreted_expr_repStep (by rw [h1.fields.env]; exact hnt) ‹_›
        exact h1.trans h2)
 
+private theorem string_literal_support_fields {s s' : parse.Input}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : parse.Input.string_literal_support s = .ok (r, s')) : RepFieldsEq s s' := by
+  unfold parse.Input.string_literal_support at h
+  unwind h
+  all_goals
+    cases Result.ok_injective h
+    exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+      rfl, rfl, rfl, rfl⟩
+
+private structure DependencyFields (s s' : parse.Input) : Prop where
+  fields : ∀ deps undo, RepFieldsEq { s with dependencies := deps, dependency_undo := undo }
+    { s' with dependencies := deps, dependency_undo := undo }
+  tail : MemoTailClear s.dependencies → MemoTailClear s'.dependencies
+  undo : s.transaction = none → s'.dependency_undo = s.dependency_undo
+
+private theorem DependencyFields.of_fields {s s' : parse.Input} (h : RepFieldsEq s s') :
+    DependencyFields s s' :=
+  ⟨fun _ _ => ⟨h.t, h.env, h.names, h.levels, h.exprs, h.threads, h.jobs, h.recording_deps,
+    h.stores, h.package_verdicts, h.base_verdicts, h.context, h.generations, rfl, h.transaction,
+    rfl, h.transaction_failed, h.clique, h.views, h.fingerprints, h.root⟩,
+    fun ht => h.dependencies.symm ▸ ht, fun _ => h.dependency_undo⟩
+
+private theorem DependencyFields.trans {s m s' : parse.Input}
+    (h₁ : DependencyFields s m) (h₂ : DependencyFields m s') : DependencyFields s s' :=
+  ⟨fun deps undo => (h₁.fields deps undo).trans (h₂.fields deps undo), h₂.tail ∘ h₁.tail,
+    fun ht => (h₂.undo ((h₁.fields _ _).transaction.trans ht)).trans (h₁.undo ht)⟩
+
+private theorem DependencyFields.update (s : parse.Input) (deps : node_memo.NodeMemo Bool)
+    (undo : alloc.vec.Vec Usize) (todo : alloc.vec.Vec U32)
+    (htail : MemoTailClear s.dependencies → MemoTailClear deps)
+    (hundo : s.transaction = none → undo = s.dependency_undo) :
+    DependencyFields s { s with dependencies := deps, dependency_undo := undo, dep_todo := todo } :=
+  ⟨fun _ _ => ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    rfl, rfl, rfl, rfl, rfl⟩, htail, hundo⟩
+
+private theorem dependency_transaction_present {s : parse.Input}
+    (flag : core.option.Option.is_some s.transaction = true) (h : s.transaction = none) : False := by
+  simp [h, core.option.Option.is_some] at flag
+
+private theorem dep_loop_fields : ∀ (todo : alloc.vec.Vec U32) (s : parse.Input) out,
+    parse.Input.check_dependencies_loop_loop todo s = .ok out → DependencyFields s out.2.1 := by
+  partial_induct parse.Input.check_dependencies_loop_loop
+  intro loop ih todo s out h
+  unwind h using [string_literal_support_fields]
+  all_goals first
+    | (cases Result.ok_injective h
+       first
+       | exact .of_fields ‹RepFieldsEq _ _›
+       | exact .of_fields (.refl _)
+       | (refine DependencyFields.update s _ _ _ (fun ht => ?_) (fun ht => ?_)
+          · repeat' first | exact ht | apply memo_replace_tail (by assumption)
+          · first | rfl | exact (dependency_transaction_present (s := s) (by assumption) ht).elim))
+    | exact ih _ _ _ h
+    | exact (DependencyFields.of_fields ‹RepFieldsEq _ _›).trans (ih _ _ _ h)
+    | (have rest := ih _ _ _ h
+       refine DependencyFields.trans ?_ rest
+       refine DependencyFields.update s _ _ _ (fun ht => ?_) (fun ht => ?_)
+       · repeat' first | exact ht | apply memo_replace_tail (by assumption)
+       · first | rfl | exact (dependency_transaction_present (s := s) (by assumption) ht).elim)
+
+private theorem mark_dependency_dep_fields {s s' : parse.Input} {e : U32} {old : Bool}
+    (h : parse.Input.mark_dependency s e = .ok (old, s')) : DependencyFields s s' := by
+  unfold parse.Input.mark_dependency at h
+  simp only [lift, bind_ok] at h
+  obtain ⟨⟨flag, deps⟩, replaced, h⟩ := bind_eq_ok h
+  unwind h
+  all_goals
+    cases Result.ok_injective h
+    exact DependencyFields.update s deps _ _ (memo_replace_tail replaced) (fun ht => by
+      first | rfl | exact (dependency_transaction_present (s := s) (by assumption) ht).elim)
+
+private theorem check_dependencies_fields {s s' : parse.Input} {e : U32}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrec : s.recording_deps = false)
+    (hcall : parse.Input.check_dependencies s e = .ok (r, s')) : DependencyFields s s' := by
+  unfold parse.Input.check_dependencies at hcall
+  rw [ite_eq_right (by rw [hrec]; decide)] at hcall
+  simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at hcall
+  peel hcall as ⟨unused, _ignored⟩
+  peel hcall as ⟨deps, hcover⟩
+  peel hcall as ⟨product, hmark⟩
+  obtain ⟨old, marked⟩ := product
+  have hf := (DependencyFields.update s deps s.dependency_undo s.dep_todo
+    (memo_cover_tail hcover) (fun _ => rfl)).trans (mark_dependency_dep_fields hmark)
+  try dsimp only at hcall
+  cases old with
+  | true =>
+    cases Result.ok_injective hcall
+    exact hf
+  | false =>
+    try simp only [Aeneas.Std.uncurry_apply_pair, Bool.false_eq_true, ↓reduceIte] at hcall
+    peel hcall as ⟨product, _ignored⟩
+    obtain ⟨todo, rest⟩ := product
+    peel hcall as ⟨cleared, _ignored⟩
+    peel hcall as ⟨todo', _ignored⟩
+    peel hcall as ⟨product, hwalk⟩
+    obtain ⟨verdict, visited, remaining⟩ := product
+    cases Result.ok_injective hcall
+    exact hf.trans ((DependencyFields.update marked _ _ rest id (fun _ => rfl)).trans
+      ((dep_loop_fields _ _ _ hwalk).trans (DependencyFields.update visited _ _ remaining id (fun _ => rfl))))
+
 /-- `check_dependencies` in non-recording mode (`s.recording_deps = false`) leaves every `Rep`
 field except `dependencies`, `dependency_undo`, and `string_package` identically equal, preserves
-`MemoTailClear`, keeps `dependency_undo` empty outside a transaction, and preserves
-`DepUndoAt` for every open mark. -/
+`MemoTailClear`, and keeps `dependency_undo` empty outside a transaction. (`DepUndoAt` for open
+marks is supplied separately by `Marks.depUndoAt_check_dependencies` / `Session.check_dependencies_undo`.) -/
 theorem check_dependencies_rep_fields {s s' : parse.Input} {e : U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrec : s.recording_deps = false) (htail : MemoTailClear s.dependencies)
@@ -433,7 +536,61 @@ theorem check_dependencies_rep_fields {s s' : parse.Input} {e : U32}
     s'.root = s.root ∧
     MemoTailClear s'.dependencies ∧
     (s.transaction = none → s'.dependency_undo = s.dependency_undo) := by
-  sorry
+  have step := check_dependencies_fields hrec hcall
+  have hf := step.fields s.dependencies s.dependency_undo
+  exact ⟨hf.t, hf.env, hf.names, hf.levels, hf.exprs, hf.threads, hf.jobs,
+    hf.recording_deps.trans hrec, hf.stores, hf.package_verdicts, hf.base_verdicts, hf.context,
+    hf.generations, hf.transaction, hf.transaction_failed, hf.clique, hf.views, hf.fingerprints,
+    hf.root, step.tail htail, step.undo⟩
+
+private theorem validation_checkpoint_lengths {t : term.Terms} {cp : term.TermsCheckpoint}
+    (ht : TermsPhysOK t) (h : term.Terms.checkpoint t = .ok cp) :
+    cp.storage.packed.val = arenaLen t.scope.packed ∧
+    cp.storage.extra.val = arenaLen t.scope.extra ∧
+    cp.storage.level_args.val = arenaLen t.scope.level_args ∧
+    cp.storage.wide_masks.val = arenaLen t.scope.wide_masks ∧
+    cp.storage.nats.val = arenaLen t.scope.nats ∧
+    cp.storage.strs.val = arenaLen t.scope.strs ∧ cp.levels.val = arenaLen t.u.levels := by
+  unfold term.Terms.checkpoint at h
+  peel h as ⟨mark, hm⟩
+  peel h as ⟨levels, hl⟩
+  cases Result.ok_injective h
+  unfold scope_backend.Storage.checkpoint at hm
+  peel hm as ⟨packed, hp⟩
+  peel hm as ⟨extra, he⟩
+  peel hm as ⟨args, ha⟩
+  peel hm as ⟨wide, hw⟩
+  peel hm as ⟨nats, hn⟩
+  peel hm as ⟨strs, hs⟩
+  cases Result.ok_injective hm
+  let w := ht.store.terms.store
+  exact ⟨arena_len_of_bounded w.packed.bounded hp, arena_len_of_bounded w.extra.bounded he,
+    arena_len_of_bounded w.level_args.bounded ha, arena_len_of_bounded w.wide_masks.bounded hw,
+    arena_len_of_bounded w.nats.bounded hn, arena_len_of_bounded w.strs.bounded hs,
+    arena_len_of_bounded ht.levels.mem.bounded hl⟩
+
+private theorem validation_same_checkpoint {t t' : term.Terms} {cp : term.TermsCheckpoint}
+    (ht : TermsPhysOK t) (ht' : TermsPhysOK t') (pre : TermsPrefix t t')
+    (ha : term.Terms.checkpoint t = .ok cp) (hb : term.Terms.checkpoint t' = .ok cp) :
+    TermArenasEq t'.scope t.scope ∧ arenaVals t'.u.levels = arenaVals t.u.levels := by
+  have restore {T : Type} [ArenaRecord T] {a b : verified_arena.Arena T}
+      (wa : ArenaWF a) (wb : ArenaWF b) (p : arenaVals a <+: arenaVals b)
+      (len : arenaLen a = arenaLen b) : arenaVals b = arenaVals a := by
+    obtain ⟨extra, parts⟩ := p
+    have hl := congrArg List.length parts
+    rw [List.length_append, arenaVals_length wa, arenaVals_length wb, len] at hl
+    have nil : extra = [] := List.length_eq_zero_iff.mp (by omega)
+    simpa only [nil, List.append_nil] using parts.symm
+  obtain ⟨ap, ae, aa, aw, an, astr, al⟩ := validation_checkpoint_lengths ht ha
+  obtain ⟨bp, be, ba, bw, bn, bs, bl⟩ := validation_checkpoint_lengths ht' hb
+  let w := ht.store.terms.store
+  let w' := ht'.store.terms.store
+  exact ⟨⟨restore w.packed w'.packed pre.packed (ap.symm.trans bp),
+    restore w.extra w'.extra pre.extra (ae.symm.trans be),
+    restore w.level_args w'.level_args pre.level_args (aa.symm.trans ba),
+    restore w.wide_masks w'.wide_masks pre.wide_masks (aw.symm.trans bw),
+    restore w.nats w'.nats pre.nats (an.symm.trans bn), restore w.strs w'.strs pre.strs (astr.symm.trans bs)⟩,
+    restore ht.levels.mem ht'.levels.mem pre.levels (al.symm.trans bl)⟩
 
 /-- `parse.validate_signature` (`parse.rs:3717-3724`): runs `builtins::validate` and rewinds `t`
 back to its pre-call checkpoint on every verdict (`Ok` or `Err`), keeping all arena values,
@@ -448,7 +605,61 @@ theorem validate_signature_rep_frame {s : parse.Input} {k : Model.K} {g : RepGho
     ArenasExtend { s with t := t' } s ∧
     Rep { s with t := t' } k g ctr ∧
     (r = .Ok () → ∃ t₁, builtins.validate s.t s.env ctx d = .ok (.Ok (), t₁)) := by
-  sorry
+  obtain ⟨base, checked, mark, baseCall, validate, markCall, finish⟩ := validate_signature_calls hcall
+  obtain ⟨htf, hkf, hp, hr, hm, hc, hj⟩ := hrep
+  let orig := hp.core.terms
+  have grow := builtins_validate_priv_ext orig.store orig.levels orig.inst validate
+  let ht : TermsPhysOK checked := ⟨grow.1, grow.2.1, grow.2.2.1⟩
+  let w := orig.store.terms.store
+  let w' := ht.store.terms.store
+  have pre : TermsPrefix s.t checked :=
+    ⟨arenaVals_prefix_of_extends w.packed w'.packed grow.nodesExt.packed,
+     arenaVals_prefix_of_extends w.extra w'.extra grow.nodesExt.extra,
+     arenaVals_prefix_of_extends w.level_args w'.level_args grow.nodesExt.level_args,
+     arenaVals_prefix_of_extends w.wide_masks w'.wide_masks grow.nodesExt.wide_masks,
+     arenaVals_prefix_of_extends w.nats w'.nats grow.nodesExt.nats,
+     arenaVals_prefix_of_extends w.strs w'.strs grow.nodesExt.strs,
+     arenaVals_prefix_of_extends orig.levels.mem ht.levels.mem grow.levelsExt⟩
+  have keep := builtins_validate_backing validate
+  have baseLen : checked.scope.base_len.val ≤ termLen s.t.scope := by
+    have h := grow.2.2.2.2.2.2.2.trans hp.core.freshBase.2
+    rw [h]
+    exact Nat.zero_le _
+  have result : TermsPhysOK t' ∧ TermArenasEq t'.scope s.t.scope ∧
+      arenaVals t'.u.levels = arenaVals s.t.u.levels ∧ TermsBackingKept s.t t' := by
+    rcases finish with ⟨rfl, rfl⟩ | ⟨_, rewind⟩
+    · obtain ⟨eq, lev⟩ := validation_same_checkpoint orig ht pre baseCall markCall
+      exact ⟨ht, eq, lev, keep⟩
+    · obtain ⟨store, eq, lev⟩ := terms_rewind_store_frame orig ht pre baseLen baseCall rewind
+      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, hd, pv, _⟩ := keep
+      have hd0 := hd.trans hp.core.unleased.2.2.2.2.2.2.2.2.2.2.2.1
+      have pv0 := pv.trans hp.core.unleased.2.2.2.2.2.2.2.2.2.2.2.2.1
+      exact ⟨store, eq, lev, (builtins_validate_backing validate).trans (terms_rewind_backing_kept hd0 pv0 rewind)⟩
+  obtain ⟨ht', eq, levels, kept⟩ := result
+  have sameNodes := eq.cells_eq ht'.store.terms.store w
+  have sameLevels : ∀ i, arenaCell t'.u.levels i = arenaCell s.t.u.levels i := fun i => by
+    rw [arenaCell_eq_vals ht'.levels.mem, arenaCell_eq_vals orig.levels.mem, levels]
+  have names : TermNamesIn t' s.env.names :=
+    ⟨fun i u hu => hp.core.termNames.levels i u (sameLevels i ▸ hu),
+      fun i x hx => hp.core.termNames.nodes i x (sameNodes ▸ hx)⟩
+  have fwd := TermsPrefix.of_arenasEq (Layered.Check.TermsPrefix.refl s.t) eq levels
+  have rev : TermsPrefix t' s.t :=
+    ⟨eq.packed.symm ▸ List.prefix_refl _, eq.extra.symm ▸ List.prefix_refl _,
+     eq.level_args.symm ▸ List.prefix_refl _, eq.wide_masks.symm ▸ List.prefix_refl _,
+     eq.nats.symm ▸ List.prefix_refl _, eq.strs.symm ▸ List.prefix_refl _,
+     levels.symm ▸ List.prefix_refl _⟩
+  have eb : EnvBackingKept s.env ({ s with t := t' } : parse.Input).env := by simp [EnvBackingKept]
+  have unpack := InputUnpacked.of_backing hp.core.unpacked eb kept
+  have unlease := Unleased.of_backing hp.core.unleased eb kept
+  have fresh : t'.scope.hints.packed = none ∧ t'.scope.base_len = 0#usize := by
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hint, len, _⟩ := kept
+    exact ⟨hint.trans hp.core.freshBase.1, len.trans hp.core.freshBase.2⟩
+  obtain ⟨hp', hm', hc', hj'⟩ := rep_phys_after_refused_query hp hm hc hj ht' names fwd unpack fresh unlease
+  have namesPre : NamesPrefix s.env s.env := ⟨List.prefix_refl _, List.prefix_refl _⟩
+  have fwdExt := arenasExtend_of_prefix_wf hp.core hp'.core fwd namesPre
+  have revExt := arenasExtend_of_prefix_wf hp'.core hp.core rev namesPre
+  exact ⟨fwdExt, revExt, ⟨htf, hkf, hp', hr.of_arenasExtend fwdExt hp'.core.envRows, hm', hc', hj'⟩,
+    fun successful => ⟨checked, successful ▸ validate⟩⟩
 
 /-! ### 3. `Input::new` and `Input::new_root` fresh physical invariants -/
 

@@ -125,25 +125,83 @@ theorem concurrentDrawTracking_mono {σ : ConcurrentRuntime} {idx idx' : Nat}
     · exact Or.inl hz
     · exact Or.inr ⟨oid, hnte.symm ▸ hoid, hdi, by rw [hown oid hoid]; exact hcw⟩
 
-/-- The `checkpoint` core decomposition: splits the `checkpoint` core into `transaction_ready`,
-the `flush` core on a prefix of `q`, a single checkpoint counter update (`.atomicUpdate`) drawing `drawAns`,
-and the `checkpoint_after_flush` core. -/
+/-- A returning consuming bind returns through both halves. -/
+theorem bindCore_ok {α β : Type} {f : Leap.Host.Core Leap.Host.Generated.signature α}
+    {g : α → Leap.Host.Core Leap.Host.Generated.signature β} {q rest : Leap.Host.Cursor Leap.Host.Generated.signature}
+    {v : β} (h : Leap.Host.bindCore f g q = .ok (v, rest)) : ∃ x mid, f q = .ok (x, mid) ∧ g x mid = .ok (v, rest) := by
+  unfold Leap.Host.bindCore at h
+  obtain ⟨⟨x, mid⟩, h1, h2⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  exact ⟨x, mid, h1, h2⟩
+
+/-- A lifted body returns its value and reads no reply. -/
+theorem body_lift_ok {α : Type} {v : Result α} {q rest : Leap.Host.Cursor Leap.Host.Generated.signature} {x : α}
+    (h : (Leap.Host.Occurrence.Body.lift v).eval (Leap.Host.Occurrence.Body.lift v).entry q = .ok (x, rest)) :
+    v = .ok x ∧ rest = q := by
+  have h' : Leap.Host.liftCore (σ := Leap.Host.Generated.signature) v q = .ok (x, rest) := by
+    rw [← Leap.Host.Occurrence.Body.lift_eval]; exact h
+  unfold Leap.Host.liftCore at h'
+  obtain ⟨y, hy, he⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h'
+  cases Prod.mk.inj (Result.ok_injective he) with
+  | intro h1 h2 => subst h1; subst h2; exact ⟨hy, rfl⟩
+
+/-- A read body takes exactly the next reply, at its site and argument. -/
+theorem body_read_ok {k : Leap.Host.Generated.Site} {arg : Leap.Host.Generated.Arg k}
+    {q rest : Leap.Host.Cursor Leap.Host.Generated.signature} {v : Leap.Host.Generated.Reply k}
+    (h : (Leap.Host.Occurrence.Body.read k arg).eval (Leap.Host.Occurrence.Body.read k arg).entry q = .ok (v, rest)) :
+    ∃ t, q = ⟨k, arg, v, t⟩ :: rest := by
+  have h' : Leap.Host.takeReply (σ := Leap.Host.Generated.signature) k arg q = .ok (v, rest) := by
+    rw [← Leap.Host.Occurrence.Body.read_eval]; exact h
+  exact (Leap.Host.takeReply_ok_iff k arg v q rest).1 h'
+
+/-- The `checkpoint` core decomposition: the `flush` core on a prefix of `q`, then on `Ok` one checkpoint counter
+update (`.atomicUpdate`) whose reply denotes the drawn identity `drawAns`, then the `checkpoint_after_flush` core. -/
 theorem checkpoint_body_decompose {inp inp' : parse.Input}
     {r : core.result.Result parse.transaction.Checkpoint (error_ast.Error error.Diagnostic)}
     {q rest : Leap.Host.Cursor Leap.Host.Generated.signature}
     (hcore : (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint inp).run q = .ok ((r, inp'), rest)) :
-    (inp.transaction_failed = true ∧ (∃ err, r = .Err err) ∧ inp' = inp ∧ rest = q) ∨
-    (inp.transaction_failed = false ∧
-      ∃ rFlush inp₁ q₁,
-        (Leap.Host.Generated.Body.Kernel.parse.Input.flush inp).run q = .ok ((rFlush, inp₁), q₁) ∧
-        match rFlush with
-        | .Err err => r = .Err err ∧ inp' = inp₁ ∧ rest = q₁
-        | .Ok () =>
-            ∃ a drawAns ticket q₂,
-              q₁ = ⟨.atomicUpdate, a, Leap.Host.drawReply (drawAns.map fun v => ⟨v.bv⟩), ticket⟩ :: q₂ ∧
-              (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint_after_flush inp₁ drawAns).run q₂ =
-                .ok ((r, inp'), rest)) := by
-  sorry
+    ∃ rFlush inp₁ q₁,
+      (Leap.Host.Generated.Body.Kernel.parse.Input.flush inp).run q = .ok ((rFlush, inp₁), q₁) ∧
+      match rFlush with
+      | .Err err => r = .Err err ∧ inp' = inp₁ ∧ rest = q₁
+      | .Ok () =>
+          ∃ a v ticket q₂ drawAns,
+            q₁ = ⟨.atomicUpdate, a, v, ticket⟩ :: q₂ ∧
+            Leap.Host.replyDraw v = drawAns.map (fun o : U64 => (⟨o.bv⟩ : UInt64)) ∧
+            (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint_after_flush inp₁ drawAns).run q₂ =
+              .ok ((r, inp'), rest) := by
+  unfold Leap.Host.Occurrence.Body.run at hcore
+  unfold Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint at hcore
+  rw [Leap.Host.Occurrence.Body.bind_eval_ok_iff] at hcore
+  obtain ⟨⟨rFlush, inp₁⟩, q₁, hflush, hcont⟩ := bindCore_ok hcore
+  refine ⟨rFlush, inp₁, q₁, hflush, ?_⟩
+  cases rFlush with
+  | Ok u =>
+    dsimp only at hcont
+    rw [Leap.Host.Occurrence.Body.bind_eval_ok_iff] at hcont
+    obtain ⟨a2, m1, hcp, h2⟩ := bindCore_ok hcont
+    obtain ⟨-, rfl⟩ := body_lift_ok hcp
+    rw [Leap.Host.Occurrence.Body.bind_eval_ok_iff] at h2
+    obtain ⟨a3, m2, hnext, haf⟩ := bindCore_ok h2
+    obtain ⟨v, m3, hread, hmap⟩ := bindCore_ok ((Leap.Host.Occurrence.Body.bind_eval_ok_iff _ _).mp hnext)
+    obtain ⟨ticket, rfl⟩ := body_read_ok hread
+    obtain ⟨hval, rfl⟩ := body_lift_ok hmap
+    refine ⟨_, v, ticket, _, a3, rfl, ?_, haf⟩
+    cases v with
+    | Ok x =>
+      simp [core.result.Result.ok, core.option.Option.map,
+        parse.transaction.next_checkpoint.closure_1.Insts.CoreOpsFunctionFnOnceTupleU64U64.call_once] at hval
+      subst hval
+      simp only [Leap.Host.replyDraw, Option.map_some]
+      congr 1
+    | Err y =>
+      simp [core.result.Result.ok, core.option.Option.map] at hval
+      subst hval
+      rfl
+  | Err err =>
+    dsimp only at hcont
+    obtain ⟨hv, rfl⟩ := body_lift_ok hcont
+    cases Prod.mk.inj (Result.ok_injective hv) with
+    | intro h1 h2 => exact ⟨h1.symm, h2.symm, rfl⟩
 
 /-- A successful `checkpoint_after_flush` core returns the drawn identity as the checkpoint's owner. -/
 theorem checkpointAfterFlush_ok_owner {s s' : parse.Input} {drawAns : Option U64}
@@ -151,12 +209,49 @@ theorem checkpointAfterFlush_ok_owner {s s' : parse.Input} {drawAns : Option U64
     (hcore : (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint_after_flush s drawAns).run q =
       .ok ((.Ok cp, s'), rest)) :
     drawAns = some cp.owner := by
-  sorry
-
-theorem replyDraw_drawReply (o : Option UInt64) : Leap.Host.replyDraw (Leap.Host.drawReply o) = o := by
-  cases o with
-  | none => rfl
-  | some x => simp [Leap.Host.replyDraw, Leap.Host.drawReply]
+  unfold Leap.Host.Occurrence.Body.run at hcore
+  unfold Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint_after_flush at hcore
+  rw [Leap.Host.Occurrence.Body.bind_eval_ok_iff] at hcore
+  obtain ⟨a, mid, h1, h2⟩ := bindCore_ok hcore
+  have hor := (body_lift_ok h1).1
+  cases a with
+  | Ok val =>
+    have hdraw : drawAns = some val := by
+      cases drawAns with
+      | none => simp [core.option.Option.ok_or] at hor
+      | some v => simp [core.option.Option.ok_or] at hor; rw [hor]
+    rw [hdraw]
+    dsimp only at h2
+    rw [Leap.Host.Occurrence.Body.bind_eval_ok_iff] at h2
+    obtain ⟨t, m2, -, h3⟩ := bindCore_ok h2
+    rw [Leap.Host.Occurrence.Body.bind_eval_ok_iff] at h3
+    obtain ⟨⟨r1, e⟩, m3, -, h4⟩ := bindCore_ok h3
+    have h5 := (body_lift_ok h4).1
+    have owner_of : ∀ {x : core.result.Result parse.transaction.Checkpoint
+        (error_ast.Error error.Diagnostic) × parse.Input}, Result.ok x = Result.ok (.Ok cp, s') →
+        (match x.1 with | .Ok c => some c.owner | .Err _ => none) = some cp.owner :=
+      fun h => by rw [Result.ok_injective h]
+    cases r1 with
+    | Ok val1 =>
+      obtain ⟨_, -, h5⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h5
+      obtain ⟨_, -, h5⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h5
+      obtain ⟨_, -, h5⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h5
+      obtain ⟨⟨_, _⟩, -, h5⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h5
+      obtain ⟨⟨_, _⟩, -, h5⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h5
+      obtain ⟨_, -, h5⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h5
+      obtain ⟨_, -, h5⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h5
+      simpa using owner_of h5
+    | Err err =>
+      have h6 := owner_of h5
+      simp at h6
+  | Err err =>
+    dsimp only at h2
+    have h3 := (body_lift_ok h2).1
+    obtain ⟨_, -, h4⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h3
+    have h6 := congrArg (fun x : core.result.Result parse.transaction.Checkpoint
+        (error_ast.Error error.Diagnostic) × parse.Input =>
+        match x.1 with | .Ok _ => true | .Err _ => false) (Result.ok_injective h4)
+    simp at h6
 
 theorem u64_toUInt64 (v : U64) : (⟨v.bv⟩ : UInt64) = UInt64.ofNat v.val := by
   apply UInt64.toBitVec_inj.mp
@@ -206,15 +301,14 @@ theorem checkpoint_bodyEq_extract_draw {b : BuildIdentity} {pref : RustPrefix}
   subst hcp
   have hcore : (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint args).run
       (Leap.Host.Occurrence.cursorFor owner inner) = .ok ((.Ok cp', inp'), []) := hbody
-  rcases checkpoint_body_decompose hcore with ⟨-, ⟨err, herr⟩, -⟩ | ⟨-, rFlush, inp₁, q₁, hflush, hm⟩
-  · cases herr
+  obtain ⟨rFlush, inp₁, q₁, hflush, hm⟩ := checkpoint_body_decompose hcore
   rcases rFlush with u | err
   rotate_left
   · cases hm.1
-  obtain ⟨a, drawAns, ticket, q₂, hq₁, haf⟩ := hm
+  obtain ⟨a, v, ticket, q₂, drawAns, hq₁, hrd, haf⟩ := hm
   have hown := checkpointAfterFlush_ok_owner haf
   obtain ⟨used, hq, -⟩ := Leap.Host.Generated.Body.Kernel.parse.Input.flush.recovers args _ _ _ hflush
-  have hmem : (⟨.atomicUpdate, a, Leap.Host.drawReply (drawAns.map fun v => ⟨v.bv⟩), ticket⟩ :
+  have hmem : (⟨.atomicUpdate, a, v, ticket⟩ :
       Leap.Host.ReplyAt Leap.Host.Generated.signature) ∈ Leap.Host.Occurrence.cursorFor owner inner := by
     rw [hq, hq₁]
     exact List.mem_append_right _ (List.mem_cons_self ..)
@@ -231,7 +325,7 @@ theorem checkpoint_bodyEq_extract_draw {b : BuildIdentity} {pref : RustPrefix}
       subst hact
       refine ⟨prior.length + 1 + j, prior.length + 1 + inner.length, lact,
         ⟨⟨lact.lane, lact.ticket, ⟨ticket⟩, a⟩,
-          Leap.Host.replyDraw (Leap.Host.drawReply (drawAns.map fun v => ⟨v.bv⟩))⟩,
+          Leap.Host.replyDraw v⟩,
         args, (inp', .Ok cp'), ?_, rfl, ?_, ?_, ?_, by omega, ?_⟩
       · rw [hlog, List.map_append, List.map_cons, List.map_append,
           List.getElem?_append_right (by simp only [List.length_map]; omega),
@@ -239,8 +333,8 @@ theorem checkpoint_bodyEq_extract_draw {b : BuildIdentity} {pref : RustPrefix}
           List.getElem?_cons_succ, List.getElem?_append_left (by simpa using hj), List.getElem?_map,
           List.getElem?_eq_getElem hj, hjl]
         rfl
-      · change Leap.Host.replyDraw (Leap.Host.drawReply _) = _
-        rw [replyDraw_drawReply, hown, Option.map_some, u64_toUInt64]
+      · change Leap.Host.replyDraw v = _
+        rw [hrd, hown, Option.map_some, u64_toUInt64]
       · rw [hlog, List.getElem?_append_right (by omega), show prior.length + 1 + inner.length - prior.length =
           inner.length + 1 by omega, List.getElem?_cons_succ, List.getElem?_append_right (by omega),
           Nat.sub_self, List.getElem?_cons_zero]

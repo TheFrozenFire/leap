@@ -217,7 +217,9 @@ theorem receiverAccessM6_argsAt (st : HostStateM6) (c : CallM6) (args : ArgsM6 c
         match receiverAccessM6 c with
         | .none => none
         | .shared i | .exclusive i => if j = i then st.inputs i else none } c args := by
-  sorry
+  cases c with
+  | session sc => cases sc <;> simp [m6ArgsAt, sessionArgsAtM6, receiverAccessM6, receiverAccess]
+  | _ => simp [m6ArgsAt, receiverAccessM6]
 
 /-! ### Aliasing discipline at the public boundary -/
 
