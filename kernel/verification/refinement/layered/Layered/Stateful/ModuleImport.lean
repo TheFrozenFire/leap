@@ -15,6 +15,7 @@ namespace Layered.Stateful
 
 open Aeneas Aeneas.Std Result Kernel
 open Leap.EndStatement Leap.SessionTheory Leap.Refinement.Terms
+open Layered.Sim Layered.Check Layered.Session
 
 /-! ### Reader helpers R2–R8 (`manifest`, `arena`, `decls`) -/
 
@@ -229,7 +230,7 @@ theorem import_block_reader_declaration_sim {br : parse.artifact.decls.BlockRead
     (hterms : List.Forall₂ (fun h st => DenotesTerm s h (st.inst ν deps))
       br.rows.terms.val decTerms.toList)
     (hdecls : ∀ i h, br.rows.declarations.val[i]? = some h → DenotesName s h (ν i))
-    (hdeps : ∀ slot ir i h, br.imported.val[slot]? = some ir →
+    (hdeps : ∀ (slot : Nat) (ir : parse.artifact.InstalledRows) (i : Nat) (h : U32), br.imported.val[slot]? = some ir →
       storage.packed.MappedArtifactRows.declaration ir
         ⟨BitVec.ofNat System.Platform.numBits i⟩ = .ok (some h) →
       DenotesName s h (deps slot i))
@@ -237,7 +238,7 @@ theorem import_block_reader_declaration_sim {br : parse.artifact.decls.BlockRead
       (∀ h ∈ br.rows.declarations.val, h.val < arenaLen s.env.names) ∧
       (∀ h ∈ br.rows.levels.val, h.val < arenaLen s.t.u.levels) ∧
       (∀ h ∈ br.rows.terms.val, h.val < termLen s.t.scope) ∧
-      (∀ slot ir i h, br.imported.val[slot]? = some ir →
+      (∀ (slot : Nat) (ir : parse.artifact.InstalledRows) (i : Nat) (h : U32), br.imported.val[slot]? = some ir →
         storage.packed.MappedArtifactRows.declaration ir
           ⟨BitVec.ofNat System.Platform.numBits i⟩ = .ok (some h) →
         h.val < arenaLen s.env.names))
@@ -264,7 +265,7 @@ theorem import_read_block_sim {br : parse.artifact.decls.BlockReader}
       (∀ h ∈ br.rows.declarations.val, h.val < arenaLen s.env.names) ∧
       (∀ h ∈ br.rows.levels.val, h.val < arenaLen s.t.u.levels) ∧
       (∀ h ∈ br.rows.terms.val, h.val < termLen s.t.scope) ∧
-      (∀ slot ir i h, br.imported.val[slot]? = some ir →
+      (∀ (slot : Nat) (ir : parse.artifact.InstalledRows) (i : Nat) (h : U32), br.imported.val[slot]? = some ir →
         storage.packed.MappedArtifactRows.declaration ir
           ⟨BitVec.ofNat System.Platform.numBits i⟩ = .ok (some h) →
         h.val < arenaLen s.env.names))
@@ -293,7 +294,7 @@ theorem import_read_blocks_sim {s s' : parse.Input} {rows : U32 → Option env.D
       (∀ h ∈ arows.declarations.val, h.val < arenaLen s.env.names) ∧
       (∀ h ∈ arows.levels.val, h.val < arenaLen s.t.u.levels) ∧
       (∀ h ∈ arows.terms.val, h.val < termLen s.t.scope) ∧
-      (∀ slot ir i h, imported.val[slot]? = some ir →
+      (∀ (slot : Nat) (ir : parse.artifact.InstalledRows) (i : Nat) (h : U32), imported.val[slot]? = some ir →
         storage.packed.MappedArtifactRows.declaration ir
           ⟨BitVec.ofNat System.Platform.numBits i⟩ = .ok (some h) →
         h.val < arenaLen s.env.names))
