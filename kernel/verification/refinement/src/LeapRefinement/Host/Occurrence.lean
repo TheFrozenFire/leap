@@ -39,7 +39,6 @@ inductive Observation (A : ABI) (p : Nat) where
   | pushScope (heartbeats : Aeneas.Std.U64) (depth : Aeneas.Std.U32)
       (flag : Flag p) (guardId : ResourceId p .scope)
   | popScope (guardId : ResourceId p .scope)
-  | bindPool (pool : ResourceId p .pool)
   | flagWrite (flag : ResourceId p .flag) (value : Bool)
   | poll (flag : Flag p) (source : WriteId) (value : Bool)
   | registerWork (handle : Kernel.parse.checkers.Handle WorkerValue) (capture : Kernel.parse.Work)

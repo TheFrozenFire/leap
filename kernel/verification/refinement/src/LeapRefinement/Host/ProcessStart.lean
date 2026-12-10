@@ -19,7 +19,7 @@ session and module runtimes.
 namespace Leap.Host.Occurrence
 
 /-- A lane's thread-local state when the lane starts: default limits, no scope guard, no bound pool. -/
-def ThreadLocal.initial (p : Nat) : ThreadLocal p := ⟨ScopedLimits.initial p, [], none⟩
+def ThreadLocal.initial (p : Nat) : ThreadLocal p := ⟨ScopedLimits.initial p, []⟩
 
 /-- A lane's initial limits are the kernel's `Limits::none()` (`limits.rs`): unbounded heartbeats and no
 recursion-depth limit (its cancel token is the flag that never fires, `.never`). -/
