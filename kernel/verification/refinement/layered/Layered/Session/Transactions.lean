@@ -130,7 +130,17 @@ theorem map_begin_frame {K V : Type} {H : core.hash.Hash K} {E : core.cmp.Eq K} 
 theorem MapIdle.begin {V : Type} [Leap.EndStatement.MapRecord (U32 × V)] {m m' : storage.Map U32 V} {k : Nat} (h : MapIdle m k)
     (hb : storage.Map.begin U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash m =
       Result.ok m') : MapIdle m' (k + 1) := by
-  sorry
+  obtain ⟨hlen, hlook, hj⟩ := h
+  obtain ⟨hj', hsnap, hflat⟩ := journaled_begin _ _ _ hj hb
+  have hfr := map_begin_frame hb
+  refine ⟨?_, fun n => ?_, ?_⟩
+  · rw [hfr]; exact hlen
+  · have hget : lookupU32Key m' n = lookupU32Key m n :=
+      map_get_snap _ _ _ _ _ _ (B := core.borrow.Borrow.Blanket U32) (fun _ => rfl) lawfulEq_u32
+        (congrArg Prod.fst hsnap) hflat n
+    rw [hget]; exact hlook n
+  · rw [List.replicate_succ', hsnap]
+    exact hj'
 
 theorem owner_begin_frame {o o' : storage.packed.OwnerMap} (h : storage.packed.OwnerMap.begin o = Result.ok o') :
     o' = { o with undo := o'.undo } ∧
@@ -245,7 +255,18 @@ theorem map_commit_frame {K V : Type} {H : core.hash.Hash K} {E : core.cmp.Eq K}
 theorem MapIdle.commit {V : Type} [Leap.EndStatement.MapRecord (U32 × V)] {m m' : storage.Map U32 V} {k : Nat} (h : MapIdle m (k + 1))
     (hb : storage.Map.commit U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash m =
       Result.ok m') : MapIdle m' k := by
-  sorry
+  obtain ⟨hlen, hlook, hj⟩ := h
+  rw [List.replicate_succ'] at hj
+  obtain ⟨hj', hsnap, hflat⟩ := journaled_commit _ _ _ hj hb
+  have hfr := map_commit_frame hb
+  refine ⟨?_, fun n => ?_, ?_⟩
+  · rw [hfr]; exact hlen
+  · have hget : lookupU32Key m' n = lookupU32Key m n :=
+      map_get_snap _ _ _ _ _ _ (B := core.borrow.Borrow.Blanket U32) (fun _ => rfl) lawfulEq_u32
+        (congrArg Prod.fst hsnap) hflat n
+    rw [hget]; exact hlook n
+  · rw [hsnap]
+    exact hj'
 
 theorem owner_commit_frame {o o' : storage.packed.OwnerMap} (h : storage.packed.OwnerMap.commit o = Result.ok o') :
     o' = { o with undo := o'.undo } ∧ ∃ u, o.undo = some u ∧
