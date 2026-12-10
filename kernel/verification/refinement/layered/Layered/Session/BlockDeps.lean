@@ -190,10 +190,4 @@ theorem UndoStep.step {C : parse.Input → Prop} {U : U32 → Prop} (hC : CacheC
     (h : UndoStep b a) : StepFrame C C U b a := by
   sorry
 
-/-- Reading the input's context keeps the frame, starting a track at the input. -/
-theorem context_step {C : parse.Input → Prop} {U : U32 → Prop} {inp : parse.Input} {ctx : synthetic.Context}
-    (h : parse.views.Input.context inp = Result.ok ctx) (hC : C inp → CacheTracked inp) :
-    StepFrame C CacheTracked U inp inp := by
-  sorry
-
 end Layered.Session
