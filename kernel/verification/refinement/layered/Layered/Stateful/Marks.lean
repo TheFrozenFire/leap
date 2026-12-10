@@ -669,7 +669,7 @@ theorem rep_phys_after_refused_query {s : parse.Input} {t' : term.Terms}
   have hpf : RepPhysFailed s' g.rows :=
     ⟨hp.core.envRows, hp.core.keys, ht', hn', hp.core.envNames,
       envHandlesIn_mono_terms hwS.store hwT.store hwS.levelsWF hwT.levelsWF hp.core.envHandles hpre,
-      hp.core.quotValid, hunp, hfb, hp.core.compactNone, hunl⟩
+      hp.core.quotValid, hunp, hfb, hp.core.compactNone, hunl, hp.core.depsTail⟩
   have hext : ArenasExtend s s' := arenasExtend_of_prefix_wf hp.core hpf hpre ⟨List.prefix_refl _, List.prefix_refl _⟩
   have hlen : termLen s.t.scope ≤ termLen t'.scope := termLen_le_of_prefix hwS.store hwT.store hpre
   have hcells : ∀ i x, termCell s.t.scope i = some x → termCell t'.scope i = some x := hext.2.2.1.cells
