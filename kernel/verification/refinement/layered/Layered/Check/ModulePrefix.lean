@@ -1514,7 +1514,7 @@ theorem ModuleJournalsAt.str_name {before after : parse.Input} {stack : List Mod
     (call : parse.Input.str_name before pre part = Result.ok (key, after)) :
     ModuleJournalsAt after stack := by
   obtain ⟨intern, returned⟩ := input_str_name_call call
-  have kept := intern_name_journaled journal.environment hwN hwK intern
+  have kept := str_name_journaled journal.environment hwN hwK intern
   rw [returned]
   exact ⟨kept, journal.owners, journal.modules, journal.artifacts, journal.transaction⟩
 
@@ -1525,7 +1525,7 @@ theorem ModuleJournalsAt.num_name {before after : parse.Input} {stack : List Mod
     (call : parse.Input.num_name before pre part = Result.ok (key, after)) :
     ModuleJournalsAt after stack := by
   obtain ⟨intern, returned⟩ := input_num_name_call call
-  have kept := intern_name_journaled journal.environment hwN hwK intern
+  have kept := num_name_journaled journal.environment hwN hwK intern
   rw [returned]
   exact ⟨kept, journal.owners, journal.modules, journal.artifacts, journal.transaction⟩
 
