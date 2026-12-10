@@ -101,7 +101,7 @@ name it validates exists and is safe when its name is reserved. -/
 theorem validate_all_loop_safe {rows : U32 → Option env.Decl} :
     ∀ (it : std.collections.hash.set.IntoIter U32 alloc.alloc.Global) (inp : parse.Input) res,
       inductive.validate_all_loop0 it inp = Result.ok res → res.1 = .Ok () →
-      EnvRows inp.env rows → InMemoryArenaWF inp.env.names →
+      EnvRows inp.env rows → ArenaWF inp.env.names →
       res.2.env = inp.env ∧ res.2.package_verdicts = inp.package_verdicts ∧ ValidateChain inp.t res.2.t ∧
       (∀ n ∈ it.remaining, ∃ d, rows n = some d ∧
         ∀ text, arenaCell inp.env.names n.val = some text → text ∈ reservedTexts →
@@ -115,7 +115,7 @@ theorem validate_all_loop_safe {rows : U32 → Option env.Decl} :
 theorem validate_all_safe {inp inp' : parse.Input} {rows : U32 → Option env.Decl}
     {used : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
     (h : inductive.validate_all inp used = Result.ok (.Ok (), inp')) (hrows : EnvRows inp.env rows)
-    (hnw : InMemoryArenaWF inp.env.names) :
+    (hnw : ArenaWF inp.env.names) :
     inp'.env = inp.env ∧ inp'.package_verdicts = inp.package_verdicts ∧ ValidateChain inp.t inp'.t ∧
       (∀ n ∈ used.map.contents.entries.map Prod.fst, ∃ d, rows n = some d ∧
       ∀ text, arenaCell inp.env.names n.val = some text → text ∈ reservedTexts →

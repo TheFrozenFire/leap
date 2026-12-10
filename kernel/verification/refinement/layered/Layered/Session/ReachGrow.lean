@@ -41,7 +41,7 @@ theorem capture_grow (hxN : TermArenasExtend inp.t.scope t'.scope)
 
 theorem StorePoolEntryOK.ofTerms {rows : U32 → Option env.Decl} {s : nbe.Store}
     (hxN : TermArenasExtend inp.t.scope t'.scope) (hxL : ArenaExtends inp.t.u.levels t'.u.levels)
-    (hlw : InMemoryArenaWF inp.t.u.levels) (hlw' : InMemoryArenaWF t'.u.levels)
+    (hlw : ArenaWF inp.t.u.levels) (hlw' : ArenaWF t'.u.levels)
     (entry : StorePoolEntryOK inp rows s) : StorePoolEntryOK { inp with t := t' } rows s := by
   have rk : RowsKept inp.env inp.env := fun _ d hd => ⟨d, hd, RowKept.refl d⟩
   have hold : ∀ {k : nbe.Known} {vs : NativeVerdicts}, HolderOK inp.t inp.env k vs → HolderOK t' inp.env k vs :=
@@ -66,13 +66,13 @@ theorem StorePoolEntryOK.ofTerms {rows : U32 → Option env.Decl} {s : nbe.Store
 
 theorem JobOf.ofTerms {H : HistoryCut} {Q : List SubmittedRecord} {rows : U32 → Option env.Decl} {s : JobSlot}
     (h : JobOf H Q inp rows s) (hxN : TermArenasExtend inp.t.scope t'.scope)
-    (hxL : ArenaExtends inp.t.u.levels t'.u.levels) (hlw : InMemoryArenaWF inp.t.u.levels)
-    (hlw' : InMemoryArenaWF t'.u.levels) : JobOf H Q { inp with t := t' } rows s :=
+    (hxL : ArenaExtends inp.t.u.levels t'.u.levels) (hlw : ArenaWF inp.t.u.levels)
+    (hlw' : ArenaWF t'.u.levels) : JobOf H Q { inp with t := t' } rows s :=
   { h with
     env := h.env.grow hxN hlw hlw' hxL
     closed := jobClosed_grow h.closed hxN }
 
-theorem _root_.Layered.Check.ArenaGrowth.valsPrefix {α : Type} {a b : verified_arena.Arena α} (h : ArenaGrowth a b) :
+theorem _root_.Layered.Check.ArenaGrowth.valsPrefix {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α} (h : ArenaGrowth a b) :
     arenaVals a <+: arenaVals b := by
   unfold arenaVals
   rw [h.base]

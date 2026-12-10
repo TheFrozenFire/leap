@@ -822,7 +822,7 @@ theorem BaseKeeps.from_base {T : Type} {a a' : verified_arena.Arena T} {b : stor
   · exact index_iff_try_get.mpr (by rw [from_base_get hf]; exact h.reads i x (index_iff_try_get.mp hx))
 
 /-- An in-memory arena has the layout and no cache. -/
-theorem InMemoryArenaWF.layout {T : Type} {a : verified_arena.Arena T} (h : InMemoryArenaWF a) :
+theorem ArenaWF.layout {T : Type} {a : verified_arena.Arena T} (h : ArenaWF a) :
     ArenaLayout a ∧ CacheFamily a.base := by
   refine ⟨⟨⟨by simp only [BaseLenWF, h.unpacked]; exact h.baseLen, fun _ hf => by simp [h.unpacked] at hf⟩,
     by simpa [Leap.EndStatement.arenaLen] using h.bounded⟩, CacheFamily.of_none h.unpacked⟩

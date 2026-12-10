@@ -188,7 +188,7 @@ theorem str_display_root_plain {names : verified_arena.Arena (alloc.sync.Arc Str
 /-- Under a nonroot prefix the display text of a component that needs no escape is the prefix's text, a dot and
 the component. -/
 theorem str_display_bytes {names : verified_arena.Arena (alloc.sync.Arc Str)} {pre : U32}
-    {part d : alloc.sync.Arc Str} {buf buf' : String} (hwf : InMemoryArenaWF names) (hpre : pre ≠ 0#u32)
+    {part d : alloc.sync.Arc Str} {buf buf' : String} (hwf : ArenaWF names) (hpre : pre ≠ 0#u32)
     (hesc : env.needs_escape part = Result.ok false)
     (h : env.format_str_display names pre part buf = Result.ok (d, buf')) :
     ∃ p, arenaCell names pre.val = some p ∧ bv d = bv p ++ 46 :: bv part := by
@@ -251,7 +251,7 @@ theorem push_big_decimal_prefix {text out : String} {n : num_bigint.biguint.BigU
 
 /-- A numeral's display text is its prefix's text and a dot, or nothing at the root, followed by a number sign. -/
 theorem num_display_bytes {names : verified_arena.Arena (alloc.sync.Arc Str)} {pre : U32}
-    {i : num_bigint.biguint.BigUint} {d : alloc.sync.Arc Str} {buf buf' : String} (hwf : InMemoryArenaWF names)
+    {i : num_bigint.biguint.BigUint} {d : alloc.sync.Arc Str} {buf buf' : String} (hwf : ArenaWF names)
     (h : env.format_num_display names pre i buf = Result.ok (d, buf')) :
     ∃ D, (pre = 0#u32 → bv d = 35 :: D) ∧
       (pre ≠ 0#u32 → ∃ p, arenaCell names pre.val = some p ∧ bv d = bv p ++ 46 :: 35 :: D) := by

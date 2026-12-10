@@ -29,7 +29,7 @@ theorem NameKeysOK.congr_names {ev ev' : env.Environment} (h : NameKeysOK ev) (h
     (hm : ev'.name_map = ev.name_map) (hk : ev'.name_keys = ev.name_keys) (hi : ev'.name_intern = ev.name_intern) :
     NameKeysOK ev' := by
   obtain ⟨⟨hwN, hwK, hlen, hk0, hn0, hname, hintern, hkeys, hdisp⟩, hstr, hnum, hutf, hspell⟩ := h
-  have hwN' : InMemoryArenaWF ev'.names := by rw [hn]; exact hwN
+  have hwN' : ArenaWF ev'.names := by rw [hn]; exact hwN
   have hdispEq : ∀ k, keyDisplay ev' k = keyDisplay ev k :=
     fun k => keyDisplay_agree hwN hwN' (by rw [hn]) k
   refine ⟨⟨hwN', by rw [hk]; exact hwK, by rw [hn, hk]; exact hlen, by rw [hk]; exact hk0, by rw [hn]; exact hn0,

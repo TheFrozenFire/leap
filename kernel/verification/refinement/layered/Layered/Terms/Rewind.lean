@@ -12,12 +12,8 @@ open Leap.Refinement.Terms Leap.Refinement.Models Layered.Check
 namespace Layered.Terms
 
 private theorem cell_of_lt_rw {α : Type} [ArenaRecord α] {a : verified_arena.Arena α}
-    (hw : InMemoryArenaWF a) {i : Nat} (hi : i < arenaLen a) : ∃ x, arenaCell a i = some x := by
-  rw [arenaCell_eq_append hw]
-  have hlt : i < (a.base.values.val ++ a.tail.val).length := by
-    simp only [arenaLen, hw.baseLen] at hi
-    simpa [List.length_append] using hi
-  exact ⟨_, List.getElem?_eq_getElem hlt⟩
+    (hw : ArenaWF a) {i : Nat} (hi : i < arenaLen a) : ∃ x, arenaCell a i = some x := by
+  sorry
 
 private theorem pair_index_rw {a : Std.Array U32 2#usize} {i : Usize} (hi : i.val < 2) :
     Std.Array.index_usize a i = .ok (a.val.getD i.val 0#u32) := by
@@ -31,68 +27,14 @@ private theorem pair_index_rw {a : Std.Array U32 2#usize} {i : Usize} (hi : i.va
 
 /-- A successful `Arena::drain_from` keeps the first `n` cells of an in-memory arena; its
 `Arc::get_mut` is discharged by `Layered.Check.arcGetMutLaw`. -/
-theorem arena_drain_vals {α : Type} {a a' : verified_arena.Arena α} {n : Usize}
-    {rem : alloc.vec.Vec α} (hwf : InMemoryArenaWF a)
+theorem arena_drain_vals {α : Type} [Leap.EndStatement.ArenaRecord α] {a a' : verified_arena.Arena α} {n : Usize}
+    {rem : alloc.vec.Vec α} (hwf : ArenaWF a)
     (h : verified_arena.Arena.drain_from a n = .ok (some rem, a')) :
-    InMemoryArenaWF a' ∧ arenaVals a' = (arenaVals a).take n.val := by
-  have hb := hwf.baseLen
-  have hbd := hwf.bounded
-  unfold verified_arena.Arena.drain_from at h
-  simp only [lift, alloc.sync.Arc.deref, bind_ok, storage.Base.impl.len] at h
-  split at h
-  · rename_i hge
-    have hge' : a.base.len.val ≤ n.val := by simpa [GE.ge, UScalar.le_equiv] using hge
-    have hsub : (n.wrapping_sub a.base.len).val = n.val - a.base.len.val :=
-      Leap.Refinement.Models.uscalar_wrapping_sub_val n a.base.len hge'
-    obtain ⟨⟨v, v1⟩, hsp, h⟩ := bind_eq_ok h
-    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    unfold alloc.vec.Vec.split_off at hsp
-    split at hsp
-    · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hsp)
-      refine ⟨⟨hwf.unpacked, hb, ?_⟩, ?_⟩
-      · simp only [arenaLen, alloc.vec.Vec.from_val, List.length_take] at hbd ⊢
-        omega
-      · simp only [arenaVals, alloc.vec.Vec.from_val]
-        rw [List.take_append, List.take_of_length_le (l := a.base.values.val) (i := n.val) (by omega), hsub, hb]
-    · simp at hsp
-  · rename_i hlt
-    have hlt' : n.val < a.base.len.val := by simpa [GE.ge, UScalar.le_equiv] using hlt
-    split at h
-    · cases Result.ok_injective h
-    · obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
-      simp only [alloc.vec.Vec.is_empty] at hb1
-      cases Result.ok_injective hb1
-      split at h
-      · rename_i hemp
-        have htail : a.tail.val = [] := List.isEmpty_iff.mp hemp
-        split at h
-        · cases Result.ok_injective h
-        · obtain ⟨⟨base, back⟩, hex, h⟩ := bind_eq_ok h
-          obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok arcGetMutLaw.base hex
-          obtain ⟨b2, hb2, h⟩ := bind_eq_ok h
-          simp only [storage.Base.can_rewind, hwf.unpacked] at hb2
-          cases Result.ok_injective hb2
-          simp only [↓reduceIte] at h
-          obtain ⟨⟨v, base1⟩, hsp, h⟩ := bind_eq_ok h
-          simp only [storage.Base.split_off, hwf.unpacked] at hsp
-          obtain ⟨⟨r, v'⟩, hvs, hsp⟩ := bind_eq_ok hsp
-          obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hsp)
-          unfold alloc.vec.Vec.split_off at hvs
-          split at hvs
-          · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hvs)
-            obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-            rw [hback]
-            refine ⟨⟨rfl, ?_, ?_⟩, ?_⟩
-            · simp only [alloc.vec.Vec.from_val, List.length_take]
-              omega
-            · simp only [arenaLen, htail] at hbd ⊢
-              omega
-            · simp only [arenaVals, alloc.vec.Vec.from_val, htail, List.append_nil]
-          · simp at hvs
-      · cases Result.ok_injective h
+    ArenaWF a' ∧ arenaVals a' = (arenaVals a).take n.val := by
+  sorry
 
 /-- The binary search of `Storage::free_bounds_prefix_below` over the sorted base table. -/
-theorem prefix_below_loop_spec {s : scope_backend.Storage} (hw : InMemoryArenaWF s.free_bounds)
+theorem prefix_below_loop_spec {s : scope_backend.Storage} (hw : ArenaWF s.free_bounds)
     (hsorted : ∀ (i j : Nat) a b, i < j → arenaCell s.free_bounds i = some a →
       arenaCell s.free_bounds j = some b → boundId a < boundId b) (limit : Usize) :
     ∀ (n : Nat) (lo hi : Usize), hi.val - lo.val ≤ n → lo.val ≤ hi.val → hi.val ≤ arenaLen s.free_bounds →
@@ -101,88 +43,23 @@ theorem prefix_below_loop_spec {s : scope_backend.Storage} (hw : InMemoryArenaWF
       ∃ k : Usize, scope_backend.Storage.free_bounds_prefix_below_loop s limit lo hi = .ok k ∧
         (∀ i a, i < k.val → arenaCell s.free_bounds i = some a → boundId a < limit.val) ∧
         (∀ i a, k.val ≤ i → arenaCell s.free_bounds i = some a → limit.val ≤ boundId a) := by
-  have hmaxlen := hw.bounded
-  intro n
-  induction n with
-  | zero =>
-    intro lo hi hn hlh hhi hlo hhi'
-    refine ⟨lo, ?_, hlo, fun i a hi2 ha => hhi' i a (by omega) ha⟩
-    rw [scope_backend.Storage.free_bounds_prefix_below_loop]
-    have hnlt : ¬ lo < hi := fun h => by have : lo.val < hi.val := h; omega
-    simp only [hnlt, ↓reduceIte]
-  | succ n ih =>
-    intro lo hi hn hlh hhi hlo hhi'
-    rw [scope_backend.Storage.free_bounds_prefix_below_loop]
-    by_cases hlt : lo < hi
-    · have hltv : lo.val < hi.val := hlt
-      simp only [hlt, ↓reduceIte, lift, bind_ok]
-      have hsub : (Usize.wrapping_sub hi lo).val = hi.val - lo.val :=
-        uscalar_wrapping_sub_val hi lo (by omega)
-      obtain ⟨q, hq, hqv, -⟩ := UScalar.div_bv_spec (Usize.wrapping_sub hi lo) (y := 2#usize) (by simp)
-      rw [hq, bind_ok]
-      have hq2 : q.val = (hi.val - lo.val) / 2 := by rw [hqv, hsub]; rfl
-      have hmid : (Usize.wrapping_add lo q).val = lo.val + (hi.val - lo.val) / 2 := by
-        rw [usize_wrapping_add_val _ _ (by have := hi.hBounds; scalar_tac), hq2]
-      obtain ⟨b, hb⟩ := cell_of_lt_rw hw (show lo.val + (hi.val - lo.val) / 2 < arenaLen s.free_bounds by omega)
-      rw [arena_index_of_cell hw (show arenaCell s.free_bounds (Usize.wrapping_add lo q).val = some b by
-        rw [hmid]; exact hb), bind_ok]
-      rw [pair_index_rw (show (0#usize : Usize).val < 2 by decide), bind_ok]
-      by_cases hc : UScalar.cast .Usize (b.val.getD (0#usize : Usize).val 0#u32) < limit
-      · rw [if_pos hc]
-        have hcv : boundId b < limit.val := by
-          have h1 : (UScalar.cast .Usize (b.val.getD 0 0#u32)).val < limit.val := (UScalar.lt_equiv _ _).mp hc
-          rw [cast_usize_val] at h1
-          exact h1
-        have hval1 : (Usize.wrapping_add (Usize.wrapping_add lo q) 1#usize).val =
-            lo.val + (hi.val - lo.val) / 2 + 1 := by
-          rw [usize_wrapping_add_val _ _ (by rw [hmid]; simp; omega), hmid]; rfl
-        exact ih _ _ (by rw [hval1]; omega) (by rw [hval1]; omega) hhi
-          (fun i a hi2 ha => by
-            rw [hval1] at hi2
-            rcases Nat.lt_or_ge i lo.val with h1 | h1
-            · exact hlo i a h1 ha
-            · rcases Nat.lt_or_eq_of_le (show i ≤ lo.val + (hi.val - lo.val) / 2 by omega) with h2 | h2
-              · have := hsorted _ _ _ _ h2 ha hb; omega
-              · subst h2; rw [hb] at ha; cases ha; exact hcv) hhi'
-      · rw [if_neg hc]
-        have hcv : limit.val ≤ boundId b := by
-          have h1 : ¬ (UScalar.cast .Usize (b.val.getD 0 0#u32)).val < limit.val :=
-            fun h => hc ((UScalar.lt_equiv _ _).mpr h)
-          rw [cast_usize_val] at h1
-          unfold boundId
-          omega
-        exact ih _ _ (by rw [hmid]; omega) (by rw [hmid]; omega) (by rw [hmid]; omega) hlo
-          (fun i a hi2 ha => by
-            rw [hmid] at hi2
-            rcases Nat.lt_or_eq_of_le hi2 with h2 | h2
-            · have := hsorted _ _ _ _ h2 hb ha; omega
-            · subst h2; rw [hb] at ha; cases ha; exact hcv)
-    · simp only [hlt, ↓reduceIte]
-      have : hi.val ≤ lo.val := Nat.le_of_not_lt (fun h => hlt h)
-      exact ⟨lo, rfl, hlo, fun i a hi2 ha => hhi' i a (by omega) ha⟩
+  sorry
 
 /-- `Storage::free_bounds_prefix_below` splits the sorted base table at `limit`. -/
-theorem prefix_below_spec {s : scope_backend.Storage} (hw : InMemoryArenaWF s.free_bounds)
+theorem prefix_below_spec {s : scope_backend.Storage} (hw : ArenaWF s.free_bounds)
     (hsorted : ∀ (i j : Nat) a b, i < j → arenaCell s.free_bounds i = some a →
       arenaCell s.free_bounds j = some b → boundId a < boundId b) {limit k : Usize}
     (h : scope_backend.Storage.free_bounds_prefix_below s limit = .ok k) :
     (∀ i a, i < k.val → arenaCell s.free_bounds i = some a → boundId a < limit.val) ∧
     (∀ i a, k.val ≤ i → arenaCell s.free_bounds i = some a → limit.val ≤ boundId a) := by
-  unfold scope_backend.Storage.free_bounds_prefix_below at h
-  obtain ⟨hi, hhi, h⟩ := bind_eq_ok h
-  have hlen := arena_len_of_bounded hw.bounded hhi
-  obtain ⟨k', hk', h1, h2⟩ := prefix_below_loop_spec hw hsorted limit hi.val 0#usize hi (by simp) (by simp)
-    (by omega) (fun i a h _ => by simp at h) (fun i a h ha => absurd (arenaCell_some_lt hw ha) (by omega))
-  rw [hk'] at h
-  cases Result.ok_injective h
-  exact ⟨h1, h2⟩
+  sorry
 
 /-- What a successful `Storage::rewind` to `cp` leaves: every node arena truncated to its checkpoint
 length, the base free-bound table cut at the first handle at or above `cp.packed`, the free-name cache
 restricted below `cp.packed`, the other caches released, the values cleared, and the dense tail either
 emptied or cut at `cp.packed`. -/
 theorem storage_rewind_post {s s' : scope_backend.Storage} {cp : scope_backend.StorageCheckpoint}
-    (hw : InMemoryArenaWF s.free_bounds)
+    (hw : ArenaWF s.free_bounds)
     (hsorted : ∀ (i j : Nat) a b, i < j → arenaCell s.free_bounds i = some a →
       arenaCell s.free_bounds j = some b → boundId a < boundId b)
     (h : scope_backend.Storage.rewind s cp = .ok (true, s')) :

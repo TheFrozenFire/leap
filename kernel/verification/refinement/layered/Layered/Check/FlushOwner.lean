@@ -39,7 +39,7 @@ theorem FlushOwnerFrame.trans {a b c rows ownerCtx}
 
 theorem FlushOwnerFrame.reader {a b rows ownerCtx} (frame : FlushOwnerFrame a b rows ownerCtx) {ctx}
     (start : EnvOK a.t a.env ctx rows) (levels : LevelArenaWF a.t.u.levels) : EnvOK b.t b.env ctx rows := by
-  have length {α : Type} [Leap.EndStatement.ArenaRecord α] {x y : verified_arena.Arena α} (wx : InMemoryArenaWF x) (wy : InMemoryArenaWF y)
+  have length {α : Type} [Leap.EndStatement.ArenaRecord α] {x y : verified_arena.Arena α} (wx : ArenaWF x) (wy : ArenaWF y)
       (cells : ∀ k, arenaCell y k = arenaCell x k) : arenaLen y = arenaLen x :=
     Nat.le_antisymm (arenaLen_le_of_extends wy wx (arenaExtends_of_cells (fun k => (cells k).symm)))
       (arenaLen_le_of_extends wx wy (arenaExtends_of_cells cells))
@@ -71,7 +71,7 @@ theorem flush_owner_frame
       parse.checkers.run inst f = Result.ok (.Ok h) →
       parse.checkers.Handle.wait h = Result.ok (.Ok res) →
       ∃ b, inst.call_once f () = Result.ok (res, b))
-    (hArcGetMut : ∀ {α : Type} (x : storage.Base α) (o : Option (storage.Base α))
+    (hArcGetMut : ∀ {α : Type} [Leap.EndStatement.ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
       (back : Option (storage.Base α) → storage.Base α),
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
       (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y))

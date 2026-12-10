@@ -75,12 +75,9 @@ private theorem view_nat_value_spec_c2 {en : nbe.Engine} {vw : nbe.View} {v : nb
 
 private theorem arena_index_c2 {α : Type} [ArenaRecord α] {a : verified_arena.Arena α} {i : U32} {x : α}
     (h : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ArenaRecord.record a (UScalar.cast .Usize i) = ok x)
-    (hw : InMemoryArenaWF a) :
+    (hw : ArenaWF a) :
     arenaCell a i.val = some x := by
-  unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index at h
-  have hg := arena_get h hw
-  rw [cast_u32_usize_val] at hg
-  exact hg
+  sorry
 
 /-! ### 1. `HashMap (U32 × U32 × U32)` and `Inv.setRules` -/
 

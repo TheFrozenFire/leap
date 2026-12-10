@@ -99,7 +99,7 @@ theorem GadgetOK.mono {t t' : term.Terms} {rows rows' : U32 → Option env.Decl}
 /-- One lookup of `Gadgets::find` (`inductive.rs:363-391`): a found gadget has its canonical definition. -/
 theorem gadget_find_call_ok {e : env.Environment} {ctx : synthetic.Context} {t : term.Terms}
     {rows : U32 → Option env.Decl} {nm : Str} {binary : Bool} {n : U32} (hrows : EnvRows e rows)
-    (hwn : TermStoreWF t.scope) (hwl : InMemoryArenaWF t.u.levels)
+    (hwn : TermStoreWF t.scope) (hwl : ArenaWF t.u.levels)
     (h : inductive.Gadgets.find.closure.Insts.CoreOpsFunctionFnPairShared3StrBoolOptionU32.call (e, ctx, t)
       (nm, binary) = Result.ok (some n)) : GadgetOK t rows binary n := by
   sorry
@@ -109,7 +109,7 @@ theorem gadget_find_call_ok {e : env.Environment} {ctx : synthetic.Context} {t :
 /-- `Gadgets::find` (`inductive.rs:363-395`) finds only gadgets with Lean's canonical definitions. -/
 theorem gadgets_find_ok {e : env.Environment} {ctx : synthetic.Context} {t : term.Terms}
     {rows : U32 → Option env.Decl} {g : inductive.Gadgets} (hrows : EnvRows e rows)
-    (hwn : TermStoreWF t.scope) (hwl : InMemoryArenaWF t.u.levels)
+    (hwn : TermStoreWF t.scope) (hwl : ArenaWF t.u.levels)
     (h : inductive.Gadgets.find t e ctx = Result.ok g) : GadgetsOK t rows g := by
   unfold inductive.Gadgets.find at h
   obtain ⟨o, ho, h1⟩ := bind_eq_ok h
@@ -153,7 +153,7 @@ theorem GadgetsInv.of_eq {t t' : term.Terms} {rows : U32 → Option env.Decl} {g
 returns over the checker's rows. -/
 theorem gadgets_after {ck : check.Checker} {g : inductive.Gadgets} {rows : U32 → Option env.Decl}
     (hrows : EnvRows ck.en.env rows) (hwn : TermStoreWF ck.en.t.scope)
-    (hwl : InMemoryArenaWF ck.en.t.u.levels) (hg : GadgetsInv ck.en.t rows ck.gadgets)
+    (hwl : ArenaWF ck.en.t.u.levels) (hg : GadgetsInv ck.en.t rows ck.gadgets)
     (hsome : ∀ g0, ck.gadgets = some g0 → g = g0)
     (hnone : ck.gadgets = none → inductive.Gadgets.find ck.en.t ck.en.env ck.en.context = Result.ok g) :
     GadgetsInv ck.en.t rows (some g) := fun g' hg' => by
@@ -166,7 +166,7 @@ theorem gadgets_after {ck : check.Checker} {g : inductive.Gadgets} {rows : U32 �
 missing one is found by `Gadgets::find` over the checker's rows. -/
 theorem unannotated_gadgets {ck ck' : check.Checker} {ty e : U32} {rows : U32 → Option env.Decl}
     (hrows : EnvRows ck.en.env rows) (hwn : TermStoreWF ck.en.t.scope)
-    (hwl : InMemoryArenaWF ck.en.t.u.levels) (hg : GadgetsInv ck.en.t rows ck.gadgets)
+    (hwl : ArenaWF ck.en.t.u.levels) (hg : GadgetsInv ck.en.t rows ck.gadgets)
     (h : inductive.unannotated ck ty = Result.ok (e, ck')) :
     ∃ g, ck' = { ck with gadgets := some g } ∧ (∀ g0, ck.gadgets = some g0 → g = g0) ∧
       GadgetsInv ck.en.t rows (some g) ∧

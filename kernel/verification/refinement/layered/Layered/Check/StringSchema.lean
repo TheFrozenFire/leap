@@ -27,7 +27,7 @@ private theorem syn_node (hwf : TermStoreWF t.scope) {e : U32} {n : expr_ast.Nod
     termCell t.scope e.val = some n := by
   sorry
 
-private theorem syn_level (hwf : InMemoryArenaWF t.u.levels) {l : U32} {u : level_ast.Univ}
+private theorem syn_level (hwf : ArenaWF t.u.levels) {l : U32} {u : level_ast.Univ}
     (h : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record t.u.levels (UScalar.cast .Usize l) = Result.ok u) :
     arenaCell t.u.levels l.val = some u := by
   sorry
@@ -65,12 +65,12 @@ theorem syn_sort {T1 : Type} {I : core.ops.function.FnOnce T1 U32 Bool}
   sorry
 
 theorem syn_succ {T1 : Type} {I : core.ops.function.FnOnce T1 U32 Bool}
-    (hwf : InMemoryArenaWF t.u.levels) {l : U32} {f : T1}
+    (hwf : ArenaWF t.u.levels) {l : U32} {f : T1}
     (h : nbe.string_schema.Syntax.succ I t l f = Result.ok true) :
     ∃ a, arenaCell t.u.levels l.val = some (.Succ a) ∧ I.call_once f a = Result.ok true := by
   sorry
 
-theorem syn_zero (hwf : InMemoryArenaWF t.u.levels) {l : U32}
+theorem syn_zero (hwf : ArenaWF t.u.levels) {l : U32}
     (h : nbe.string_schema.Syntax.zero t l = Result.ok true) :
     arenaCell t.u.levels l.val = some .Zero := by
   sorry
@@ -107,7 +107,7 @@ private theorem slice_one {sl : Slice U32} {l : List U32} (hsl : sl.val = l) {x 
 open nbe.string_schema.matches_schema
 
 section
-variable (hn : TermStoreWF t.scope) (hl : InMemoryArenaWF t.u.levels)
+variable (hn : TermStoreWF t.scope) (hl : ArenaWF t.u.levels)
 include hn hl
 
 theorem c5_ok {e u : U32}
@@ -177,7 +177,7 @@ theorem is_some_and_true {T F : Type} {I : core.ops.function.FnOnce F T Bool} {o
   | some x => exact ⟨x, rfl, h⟩
 
 section
-variable (hn : TermStoreWF t.scope) (hl : InMemoryArenaWF t.u.levels)
+variable (hn : TermStoreWF t.scope) (hl : ArenaWF t.u.levels)
 include hn hl
 
 theorem c_typeOne {d : env.Decl}
@@ -316,7 +316,7 @@ private theorem bool_all {xs : List Bool} {r : core.array.iter.IntoIter Bool 7#u
   exact (Prod.mk.inj (Result.ok_injective hc)).1
 
 section
-variable (hn : TermStoreWF t.scope) (hl : InMemoryArenaWF t.u.levels)
+variable (hn : TermStoreWF t.scope) (hl : ArenaWF t.u.levels)
 include hn hl
 
 /-- An accepted `matches_schema` (`nbe/string_schema.rs:108-208`): all ten bindings are safe rows of

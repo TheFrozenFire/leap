@@ -45,8 +45,8 @@ theorem HolderOK.of_provenance {t t' : term.Terms} {ev ev' : env.Environment} {s
   · exact HolderOK.grow hb hxN hxL hkeys hnames hrows ctx (hk ▸ heads) m hm0
 
 /-- In well-formed arenas, index lookups that carry over carry every cell over. -/
-theorem ArenaExtends.of_index {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α} (ha : InMemoryArenaWF a)
-    (hb : InMemoryArenaWF b) (h : IndexExtends a b) : ArenaExtends a b := by
+theorem ArenaExtends.of_index {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α} (ha : ArenaWF a)
+    (hb : ArenaWF b) (h : IndexExtends a b) : ArenaExtends a b := by
   sorry
 
 /-- Every type has a row among the inductive rows `generate_inner` folds. -/

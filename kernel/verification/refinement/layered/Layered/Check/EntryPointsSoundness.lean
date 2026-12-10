@@ -1745,10 +1745,10 @@ theorem quot_type_step {inp inp1 inp' : parse.Input} {decl : env.Decl} {s : Stri
     have hxK : ArenaExtends inp.env.name_keys inp'.env.name_keys := by
       obtain ⟨hnw, hkw, hle, -⟩ := hnt
       have stepK : ∀ {a b : env.Environment} {q : Str} {n : U32}, env.Environment.name a q = Result.ok (n, b) →
-          InMemoryArenaWF a.names → InMemoryArenaWF a.name_keys → arenaLen a.name_keys = arenaLen a.names →
-          InMemoryArenaWF b.names ∧ InMemoryArenaWF b.name_keys ∧ arenaLen b.name_keys = arenaLen b.names ∧
+          ArenaWF a.names → ArenaWF a.name_keys → arenaLen a.name_keys = arenaLen a.names →
+          ArenaWF b.names ∧ ArenaWF b.name_keys ∧ arenaLen b.name_keys = arenaLen b.names ∧
             ArenaExtends a.name_keys b.name_keys := fun h => (name_frame h).keys
-      have hA : InMemoryArenaWF eA.names ∧ InMemoryArenaWF eA.name_keys ∧
+      have hA : ArenaWF eA.names ∧ ArenaWF eA.name_keys ∧
           arenaLen eA.name_keys = arenaLen eA.names ∧ ArenaExtends inp.env.name_keys eA.name_keys := by
         rcases hQ with ⟨_, _, he⟩ | ⟨_, hq⟩
         · subst he; exact ⟨hnw, hkw, hle.symm, ArenaExtends.refl _⟩
@@ -2041,10 +2041,10 @@ theorem quot_member_step {inp inp1 inp' : parse.Input} {dName : U32} {dParams : 
     have hxK : ArenaExtends inp.env.name_keys inp'.env.name_keys := by
       obtain ⟨hnw, hkw, hle, -⟩ := hnt
       have stepK : ∀ {a b : env.Environment} {q : Str} {n : U32}, env.Environment.name a q = Result.ok (n, b) →
-          InMemoryArenaWF a.names → InMemoryArenaWF a.name_keys → arenaLen a.name_keys = arenaLen a.names →
-          InMemoryArenaWF b.names ∧ InMemoryArenaWF b.name_keys ∧ arenaLen b.name_keys = arenaLen b.names ∧
+          ArenaWF a.names → ArenaWF a.name_keys → arenaLen a.name_keys = arenaLen a.names →
+          ArenaWF b.names ∧ ArenaWF b.name_keys ∧ arenaLen b.name_keys = arenaLen b.names ∧
             ArenaExtends a.name_keys b.name_keys := fun h => (name_frame h).keys
-      have hA : InMemoryArenaWF eA.names ∧ InMemoryArenaWF eA.name_keys ∧
+      have hA : ArenaWF eA.names ∧ ArenaWF eA.name_keys ∧
           arenaLen eA.name_keys = arenaLen eA.names ∧ ArenaExtends inp.env.name_keys eA.name_keys := by
         rcases hQ with ⟨_, _, he⟩ | ⟨_, hq⟩
         · subst he; exact ⟨hnw, hkw, hle.symm, ArenaExtends.refl _⟩

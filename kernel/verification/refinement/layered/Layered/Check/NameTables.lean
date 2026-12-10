@@ -39,7 +39,7 @@ noncomputable def keyDisplay (ev : env.Environment) : env.NameKey → Result (Op
 root at `0`; every name the name map answers for a text has that text; the interning table and the key
 arena are inverse; and each non-root name's text is its key's display text. -/
 def NameTablesOK (ev : env.Environment) : Prop :=
-  InMemoryArenaWF ev.names ∧ InMemoryArenaWF ev.name_keys ∧ arenaLen ev.names = arenaLen ev.name_keys ∧
+  ArenaWF ev.names ∧ ArenaWF ev.name_keys ∧ arenaLen ev.names = arenaLen ev.name_keys ∧
     arenaCell ev.name_keys 0 = some .Root ∧ arenaCell ev.names 0 = some (toStr "") ∧
     (∀ q n, nameGet ev q = Result.ok (some n) → arenaCell ev.names n.val = some q) ∧
     (∀ k n, internGet ev k = Result.ok (some n) → arenaCell ev.name_keys n.val = some k) ∧
@@ -50,7 +50,7 @@ def NameTablesOK (ev : env.Environment) : Prop :=
 /-- The name tables a flush keeps once the ingest tables are released: `NameTablesOK` without the interning
 table, which a flush never reads. -/
 def FlushNameTablesOK (ev : env.Environment) : Prop :=
-  InMemoryArenaWF ev.names ∧ InMemoryArenaWF ev.name_keys ∧ arenaLen ev.names = arenaLen ev.name_keys ∧
+  ArenaWF ev.names ∧ ArenaWF ev.name_keys ∧ arenaLen ev.names = arenaLen ev.name_keys ∧
     arenaCell ev.name_keys 0 = some .Root ∧ arenaCell ev.names 0 = some (toStr "") ∧
     (∀ q n, nameGet ev q = Result.ok (some n) → arenaCell ev.names n.val = some q) ∧
     (∀ (i : Nat) k, 0 < i → arenaCell ev.name_keys i = some k →

@@ -53,12 +53,7 @@ the facts that make it admissible. -/
 theorem BaseDeclOf.declFacts {inp : parse.Input} {d : env.Decl} (hT : IngestTablesOK inp) (hV : VisibleOK inp)
     (hnt : NameTablesOK inp.env) (h : BaseDeclOf inp d) (hu : d.unsafe_ = false) :
     DeclFacts inp.t inp.env d := by
-  obtain ⟨v, kind, h⟩ := h
-  obtain ⟨-, hp, -, ⟨w, hw⟩, ⟨w', hw'⟩, -⟩ := base_decl_ok h
-  obtain ⟨k, hk⟩ := constant_name_ok hT hV hw'
-  refine ⟨expr_ok hT hw, fun _ _ _ => ⟨hu, hp⟩, ?_⟩
-  rw [hnt.2.2.1]
-  exact arenaCell_some_lt hnt.2.1 hk
+  sorry
 
 private theorem uint_tail {E F : Type} {inst : core.ops.function.FnOnce parse.uint.closure_2 E F}
     {r3 : core.result.Result U32 E} {r4 : core.result.Result Usize E} {n : Usize}

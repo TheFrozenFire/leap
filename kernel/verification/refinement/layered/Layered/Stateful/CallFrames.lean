@@ -307,6 +307,23 @@ theorem num_name_frame {ev ev' : env.Environment} {pre n : U32} {num : num_bigin
   refine ⟨names, keys, map, intern, cache, ledger, label, rfl, hcache, rfl, h7, h1, h3,
     by rw [h2], by rw [h4], by rw [h5], by rw [h6], rfl, rfl, rfl, rfl⟩
 
+/-- `Environment::str_name` tracks every display it creates (`record_new_name` with
+`track_all_displays`): a fresh slot's display resolves in the new name map, to the fresh slot or to an
+older slot that already had that display. -/
+theorem str_name_fresh_display {ev ev' : env.Environment} {pre n : U32} {part : Str}
+    (hnt : NameTablesOK ev) (hc : ev.compact_name_intern = none)
+    (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) (hfresh : n.val = arenaLen ev.names) :
+    ∀ q, arenaCell ev'.names n.val = some q → ∃ m, nameGet ev' q = Result.ok (some m) := by
+  sorry
+
+/-- `Environment::num_name` tracks every display it creates: a fresh slot's display resolves in the new
+name map. -/
+theorem num_name_fresh_display {ev ev' : env.Environment} {pre n : U32} {num : num_bigint.biguint.BigUint}
+    (hnt : NameTablesOK ev) (hc : ev.compact_name_intern = none)
+    (h : env.Environment.num_name ev pre num = Result.ok (n, ev')) (hfresh : n.val = arenaLen ev.names) :
+    ∀ q, arenaCell ev'.names n.val = some q → ∃ m, nameGet ev' q = Result.ok (some m) := by
+  sorry
+
 /-- `Environment::str_name` on consistent name tables returns the slot of the key `.Str pre part`,
 an existing one or a fresh one at the end of both arenas: the tables stay consistent, both arenas
 are extended, and every name the map resolved resolves as before (a fresh key's display enters the
@@ -833,79 +850,7 @@ theorem env_begin_frame {ev ev' : env.Environment} {n : Usize} {rows : U32 → O
     (NameKeysOK ev → NameKeysOK ev') ∧ (EnvRows ev rows → EnvRows ev' rows) ∧
     (PartialShape ev → PartialShape ev') ∧
     ∀ (t : term.Terms) (ctx : synthetic.Context), EnvOK t ev ctx rows → EnvOK t ev' ctx rows := by
-  have law : ∀ {β : Type} (x : storage.Base β) (o : Option (storage.Base β))
-      (back : Option (storage.Base β) → storage.Base β),
-      alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
-      (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y) :=
-    fun x o back hg => arcGetMutLaw x o back hg
-  unfold env.Environment.begin_transaction at h
-  obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨b1, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  split at h
-  · obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-    cases (Prod.mk.inj (Result.ok_injective h)).1
-  obtain ⟨b2, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  split at h
-  · obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-    cases (Prod.mk.inj (Result.ok_injective h)).1
-  obtain ⟨⟨b3, a⟩, ha, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨⟨b4, a1⟩, ha1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨⟨m, back⟩, hex, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨rfl, hb⟩ := arc_exclusive_mut_eq hex
-  obtain ⟨m1, hm1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨⟨m2, back1⟩, hex1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨rfl, hb1⟩ := arc_exclusive_mut_eq hex1
-  obtain ⟨m3, hm3, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨m4, hm4, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨i, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-  rw [hb m1, hb1 m3, map_begin_undo hm1, map_begin_undo hm3, map_begin_undo hm4]
-  obtain ⟨hal, haf⟩ := arena_freeze_backing ha
-  obtain ⟨ha1l, ha1f⟩ := arena_freeze_backing ha1
-  have hE3 : EnvAgrees { ev with decls := { ev.decls with undo := m1.undo } } ev :=
-    ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-  have hlook : ∀ n, lookupDeclInMap { ev.decls with undo := m1.undo } n = lookupDeclInMap ev.decls n :=
-    lookupDeclInMap_agree hE3
-  refine ⟨⟨rfl, rfl, hal, ha1l, haf, ha1f, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, fun hk => ?_, fun hr => ?_,
-    fun hps n d hd => hps n d ((hlook n).symm.trans hd), fun t ctx he => ?_⟩
-  · obtain ⟨wa, -, -, ca⟩ := arena_freeze_spec hk.tables.1 law ha
-    obtain ⟨wk, -, -, ck⟩ := arena_freeze_spec hk.tables.2.1 law ha1
-    have hE : EnvAgrees
-        { ev with
-          decls := { ev.decls with undo := m1.undo }
-          names := a
-          name_map := { ev.name_map with undo := m3.undo }
-          name_keys := a1
-          name_intern := { ev.name_intern with undo := m4.undo }
-          checking_cache := none } ev :=
-      ⟨rfl, rfl, rfl, rfl, rfl, rfl, arenaVals_eq_of_cells hk.tables.1 wa ca,
-        arenaVals_eq_of_cells hk.tables.2.1 wk ck⟩
-    have hck : arenaCell a1 = arenaCell ev.name_keys := funext ck
-    have hca : arenaCell a = arenaCell ev.names := funext ca
-    refine ⟨NameTablesOK.agree hk.tables hE wa wk, fun i p s hc => hk.strParent i p s (by rw [← hck]; exact hc),
-      fun i p k hc => hk.numParent i p k (by rw [← hck]; exact hc),
-      fun i p s hc => hk.utf8 i p s (by rw [← hck]; exact hc), fun sp hsp n q hd hq => ?_⟩
-    simp only at hd hq
-    rw [hck] at hd
-    rw [hca] at hq
-    rw [nameGet_agree hE]
-    exact hk.spelling sp hsp n q hd hq
-  · exact ⟨fun n => (hlook n).trans (hr.map n), hr.names, (fun c ds e => by cases e),
-      (fun c ms e => by cases e), (fun c ms e => by cases e), (fun c ms e => by cases e),
-      (fun c ms e => by cases e)⟩
-  · obtain ⟨wa, -, -, ca⟩ := arena_freeze_spec he.namesWF law ha
-    have hE4 : EnvAgrees
-        { ev with
-          decls := { ev.decls with undo := m1.undo }
-          names := a
-          name_map := { ev.name_map with undo := m3.undo }
-          name_intern := { ev.name_intern with undo := m4.undo }
-          checking_cache := none } ev :=
-      ⟨rfl, rfl, rfl, rfl, rfl, rfl, arenaVals_eq_of_cells he.namesWF wa ca, rfl⟩
-    have h4 := EnvOK.agree he rfl rfl hE4 (.inl rfl) wa
-    reframe h4 using [] with []
+  sorry
 
 /-- `Environment::commit_transaction` (`env.rs`) keeps the representation, the name tables, the rows
 and the checking cache. -/

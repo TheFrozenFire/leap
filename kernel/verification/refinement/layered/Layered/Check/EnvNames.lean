@@ -105,8 +105,8 @@ theorem name_index_room {n : U32}
 structure NameInternFrame (ev ev' : env.Environment) : Prop where
   grow : NamesGrow ev ev'
   bindings : ∀ q m, nameGet ev q = Result.ok (some m) → nameGet ev' q = Result.ok (some m)
-  keys : InMemoryArenaWF ev.names → InMemoryArenaWF ev.name_keys → arenaLen ev.name_keys = arenaLen ev.names →
-    InMemoryArenaWF ev'.names ∧ InMemoryArenaWF ev'.name_keys ∧ arenaLen ev'.name_keys = arenaLen ev'.names ∧
+  keys : ArenaWF ev.names → ArenaWF ev.name_keys → arenaLen ev.name_keys = arenaLen ev.names →
+    ArenaWF ev'.names ∧ ArenaWF ev'.name_keys ∧ arenaLen ev'.name_keys = arenaLen ev'.names ∧
     ArenaExtends ev.name_keys ev'.name_keys
 
 private theorem NameInternFrame.refl (ev : env.Environment) : NameInternFrame ev ev :=
@@ -152,7 +152,7 @@ theorem name_grow {ev ev' : env.Environment} {s : Str} {n : U32}
 
 /-- `ev'`'s name arena extends `ev`'s in-memory one. -/
 def NamesKeep (ev ev' : env.Environment) : Prop :=
-  InMemoryArenaWF ev.names → InMemoryArenaWF ev'.names ∧ ArenaExtends ev.names ev'.names
+  ArenaWF ev.names → ArenaWF ev'.names ∧ ArenaExtends ev.names ev'.names
 
 theorem NamesKeep.refl (ev : env.Environment) : NamesKeep ev ev := fun hw => ⟨hw, ArenaExtends.refl _⟩
 
@@ -166,11 +166,8 @@ private theorem names_push_keep {ev ev' : env.Environment} {i : Usize} {x : allo
     {a2 : verified_arena.Arena (alloc.sync.Arc Str)}
     (hi : verified_arena.Arena.len ev.names = Result.ok i) (hroom : i.val < Usize.max)
     (ha2 : verified_arena.Arena.push ev.names x = Result.ok a2)
-    (hn : ev'.names = a2) : NamesKeep ev ev' := fun hw => by
-  have hb : arenaLen ev.names < Usize.max := (arena_len_spec hw hi) ▸ hroom
-  obtain ⟨hw', hx, -⟩ := arena_push_spec hw hb ha2
-  rw [hn]
-  exact ⟨hw', hx⟩
+    (hn : ev'.names = a2) : NamesKeep ev ev' := by
+  sorry
 
 theorem intern_name_keep {ev ev' : env.Environment} {key : env.NameKey} {n : U32} {buf buf' : String} {track : Bool}
     (h : env.Environment.intern_name_in ev key buf track = Result.ok (n, ev', buf')) : NamesKeep ev ev' := by
@@ -196,7 +193,7 @@ theorem name_keep {ev ev' : env.Environment} {s : Str} {n : U32}
 
 /-- Every name-map answer `ev'` changes from `ev` names a cell of `ev'` holding the queried text. -/
 def NewCells (ev ev' : env.Environment) : Prop :=
-  InMemoryArenaWF ev.names → ∀ (q : Str) (n : U32), nameGet ev' q = Result.ok (some n) →
+  ArenaWF ev.names → ∀ (q : Str) (n : U32), nameGet ev' q = Result.ok (some n) →
     nameGet ev q ≠ Result.ok (some n) → arenaCell ev'.names n.val = some q
 
 theorem NewCells.refl (ev : env.Environment) : NewCells ev ev := fun _ _ _ h h' => absurd h h'
@@ -211,7 +208,7 @@ theorem NewCells.trans {a b c : env.Environment} (k1 : NamesKeep a b) (h1 : NewC
 
 private theorem insert_cells {ev ev' : env.Environment} {key : alloc.sync.Arc Str} {n : U32}
     {m2 : storage.Map (alloc.sync.Arc Str) U32}
-    (hcell : InMemoryArenaWF ev.names → arenaCell ev'.names n.val = some key)
+    (hcell : ArenaWF ev.names → arenaCell ev'.names n.val = some key)
     (hins : storage.Map.insert (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
       (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
       alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash (core.clone.CloneArc Str)

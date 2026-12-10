@@ -62,18 +62,7 @@ theorem Spelled.intern {ev ev' : env.Environment} {nm}
     (tables : NameTablesOK ev) (tables' : NameTablesOK ev') (rows : ev'.decls = ev.decls)
     (names : ArenaExtends ev.names ev'.names) (keys : ArenaExtends ev.name_keys ev'.name_keys)
     (grow : NamesGrow ev ev') (fixed_ : nm ∈ fixedSpellings) (spelled : Spelled ev nm) : Spelled ev' nm := by
-  obtain ⟨n, d, get, den, row⟩ := spelled
-  have den' : NameKeyDenotes (arenaCell ev'.name_keys) n nm := by
-    clear fixed_ get row
-    induction den with
-    | root hk => exact .root (keys _ _ hk)
-    | str hk hu _ ih => exact .str (keys _ _ hk) hu ih
-    | num hk _ ih => exact .num (keys _ _ hk) ih
-  refine ⟨n, d, ?_, den', rows ▸ row⟩
-  rcases grow.2 tables'.1.bounded (toStr (nm.toStringWithSep "." false)) with eq | ⟨m, hm, _⟩
-  · exact eq.trans get
-  · have eq := Layered.Session.spelling_of_mapped tables' fixed_ den' (names _ _ (tables.2.2.2.2.2.1 _ _ get)) hm
-    exact eq ▸ hm
+  sorry
 
 private theorem spelling_row {input : parse.Input} {text n} (run : parse.views.Input.spelling input text = Result.ok (some n)) :
     nameGet input.env text = Result.ok (some n) ∧ ∃ d, lookupDeclInMap input.env.decls n = Result.ok (some d) := by

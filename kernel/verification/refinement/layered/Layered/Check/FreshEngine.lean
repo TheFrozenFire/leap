@@ -75,8 +75,8 @@ theorem checker_continuing_ok {rows : U32 → Option env.Decl} {t : term.Terms} 
       Δ.params = params.val ∧ Δ.unsafe_ = unsafe_ ∧ Δ.partial_ = false := by
   sorry
 
-theorem view_name_grow {vw1 vw2 : nbe.View} (hw1 : InMemoryArenaWF vw1.env.names)
-    (hw2 : InMemoryArenaWF vw2.env.names) (hx : ArenaExtends vw1.env.names vw2.env.names) {n : U32} {s : Str}
+theorem view_name_grow {vw1 vw2 : nbe.View} (hw1 : ArenaWF vw1.env.names)
+    (hw2 : ArenaWF vw2.env.names) (hx : ArenaExtends vw1.env.names vw2.env.names) {n : U32} {s : Str}
     (h : nbe.View.name vw1 n = Result.ok s) : nbe.View.name vw2 n = Result.ok s := by
   sorry
 
@@ -107,7 +107,7 @@ world of an engine over the earlier environment. -/
 theorem engineWorld_extends_grow {M F : nbe.Engine} {rows rows' : U32 → Option env.Decl}
     (hxN : TermArenasExtend M.t.scope F.t.scope) (hxL : ArenaExtends M.t.u.levels F.t.u.levels)
     (hE : EnvRows M.env rows) (hE' : EnvRows F.env rows') (hsub : ∀ n d, rows n = some d → rows' n = some d)
-    (hw : InMemoryArenaWF M.env.names) (hw' : InMemoryArenaWF F.env.names)
+    (hw : ArenaWF M.env.names) (hw' : ArenaWF F.env.names)
     (hnames : ArenaExtends M.env.names F.env.names) (hkn : F.known = M.known) (hauth : NativeAuthorizedPersists M F) :
     WorldExtends (engineWorld M) (engineWorld F) := by
   sorry

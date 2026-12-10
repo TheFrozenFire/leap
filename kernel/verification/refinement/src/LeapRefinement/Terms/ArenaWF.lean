@@ -9,7 +9,7 @@ public import LeapRefinement.Host.Transfer.PageCache
 `arenaCell` reads an arena through the extracted `Arena.try_get`, which serves a materialised value
 or decodes a paged prefix of a mapped image. `ArenaWF` is the well-formedness that holds for both
 representations: every cell below the arena's length reads, none past it, and a mapped base decodes
-its prefix consistently. `cellVals` lists the cells in order; for an in-memory arena it is the
+its prefix consistently. `arenaVals` lists the cells in order; for an in-memory arena it is the
 base's values followed by the tail.
 -/
 
@@ -20,12 +20,13 @@ namespace Leap.Refinement.Terms
 open Aeneas Aeneas.Std Kernel Leap.EndStatement Leap.Refinement.Fixpoint Leap.Refinement.Models
 
 /-- Flat-backed `storage.Base T` well-formedness (`storage.rs`, `storage/page_cache.rs`):
-materialized values fit within `b.len`; a flat base holds no materialized values, its prefix and
+materialized values fit within `b.len` and fill it when the base is not flat; a flat base holds no materialized values, its prefix and
 sealed bounds are ordered, its tail holds exactly the records from `sealed_len` to `len`, a non-empty
 prefix has pages, every paged prefix index decodes cleanly via `inst.decode` and agrees with
 `storage.Base.get`, and every index between the prefix and `sealed_len` reads from the chunks. -/
 structure FlatBaseOK {T : Type} (inst : storage.PageRecord T) (b : storage.Base T) : Prop where
   valuesLe : b.values.val.length ≤ b.len.val
+  memLen : b.flat = none → b.values.val.length = b.len.val
   flatOK : ∀ fl, b.flat = some fl →
     fl.prefix_len.val ≤ fl.sealed_len.val ∧
     fl.sealed_len.val ≤ b.len.val ∧
@@ -88,7 +89,7 @@ theorem FlatBaseOK.thaw_base {T : Type} {inst : storage.PageRecord T} {image : a
     refine ⟨f i.val, hf i hi, Leap.Host.Transfer.pages_get_of_decode inst hlay (by rw [hl]; exact hi)
       (hrep i hi) (fun idx _ h2 => by rw [him]; exact hf idx (by rw [hl] at h2; omega))
       (by rw [him]; exact hbytes)⟩
-  refine ⟨by simp [alloc.vec.Vec.new], fun fl hfl => ?_⟩
+  refine ⟨by simp [alloc.vec.Vec.new], (by intro h; cases h), fun fl hfl => ?_⟩
   cases hfl
   refine ⟨Nat.le_refl _, Nat.le_refl _, by simp [alloc.vec.Vec.new], rfl, fun _ => rfl,
     fun pg hpg => ?_, fun i h1 h2 => by simp only at h1 h2; exact absurd h2 (by omega)⟩
@@ -110,7 +111,7 @@ structure ArenaWF {α : Type} [ArenaRecord α] (a : verified_arena.Arena α) : P
   base : FlatBaseOK ArenaRecord.record a.base
 
 /-- The arena's cells, in order. -/
-noncomputable def cellVals {α : Type} [ArenaRecord α] (a : verified_arena.Arena α) : List α :=
+noncomputable def arenaVals {α : Type} [ArenaRecord α] (a : verified_arena.Arena α) : List α :=
   (List.range (arenaLen a)).filterMap (arenaCell a)
 
 private theorem usize_max_lt : Usize.max < 2 ^ UScalarTy.Usize.numBits := by
@@ -213,27 +214,32 @@ theorem ArenaWF.of_inMemory {α : Type} [ArenaRecord α] {a : verified_arena.Are
     have hlen : (a.base.values.val ++ a.tail.val).length = arenaLen a := by simp [arenaLen, h.baseLen]
     exact ⟨_, List.getElem?_eq_getElem (by omega)⟩
   past _ hi := arenaCell_none_of_ge h hi
-  base := ⟨by rw [h.baseLen], fun fl hfl => by rw [h.unpacked] at hfl; cases hfl⟩
+  base := ⟨by rw [h.baseLen], fun _ => h.baseLen.symm, fun fl hfl => by rw [h.unpacked] at hfl; cases hfl⟩
 
-theorem cellVals_length {α : Type} [ArenaRecord α] {a : verified_arena.Arena α}
-    (h : ArenaWF a) : (cellVals a).length = arenaLen a :=
+theorem arenaVals_length {α : Type} [ArenaRecord α] {a : verified_arena.Arena α}
+    (h : ArenaWF a) : (arenaVals a).length = arenaLen a :=
   (filterMap_range (arenaCell a) (arenaLen a) fun i hi => by
     obtain ⟨x, hx⟩ := h.cells i hi
     simp [hx]).1
 
-theorem arenaCell_eq_cellVals {α : Type} [ArenaRecord α] {a : verified_arena.Arena α}
-    (h : ArenaWF a) (i : Nat) : arenaCell a i = (cellVals a)[i]? := by
+theorem arenaCell_eq_vals {α : Type} [ArenaRecord α] {a : verified_arena.Arena α}
+    (h : ArenaWF a) (i : Nat) : arenaCell a i = (arenaVals a)[i]? := by
   by_cases hi : i < arenaLen a
   · exact ((filterMap_range (arenaCell a) (arenaLen a) fun i hi => by
       obtain ⟨x, hx⟩ := h.cells i hi
       simp [hx]).2 i hi).symm
-  · rw [h.past i (by omega), List.getElem?_eq_none (by rw [cellVals_length h]; omega)]
+  · rw [h.past i (by omega), List.getElem?_eq_none (by rw [arenaVals_length h]; omega)]
 
-theorem cellVals_of_inMemory {α : Type} [ArenaRecord α] {a : verified_arena.Arena α}
-    (h : InMemoryArenaWF a) : cellVals a = a.base.values.val ++ a.tail.val := by
+theorem arenaVals_of_inMemory {α : Type} [ArenaRecord α] {a : verified_arena.Arena α}
+    (h : InMemoryArenaWF a) : arenaVals a = a.base.values.val ++ a.tail.val := by
   apply List.ext_getElem?
   intro j
-  rw [← arenaCell_eq_cellVals (ArenaWF.of_inMemory h), arenaCell_eq_append h]
+  rw [← arenaCell_eq_vals (ArenaWF.of_inMemory h), arenaCell_eq_append h]
+
+/-- A well-formed arena with no mapped prefix and a representable length is in memory. -/
+theorem InMemoryArenaWF.of_wf {α : Type} [ArenaRecord α] {a : verified_arena.Arena α} (h : ArenaWF a)
+    (hflat : a.base.flat = none) (hbound : arenaLen a ≤ Usize.max) : InMemoryArenaWF a := by
+  sorry
 
 /-- `verified_arena.Arena.push` on a well-formed arena, in memory or mapped: it stays well formed,
 extends the arena by one cell holding `value`, and keeps every other cell. -/

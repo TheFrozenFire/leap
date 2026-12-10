@@ -51,7 +51,7 @@ theorem diag_levels_frame (i e len : U32) (vars : alloc.vec.Vec U32) (mentioned 
         s s1 s2 e1 c s3 s4 s5 e2 c1 = Result.ok out →
       ∀ us : List Lvl, List.Forall₂ (LvlEval (arenaCell engine.s.u.levels)) (iter.slice.val.drop iter.i) us →
       StoreOK engine.t.u.levels engine.t.scope → LevelArenaWF engine.t.u.levels → InstOK engine.t →
-      InMemoryArenaWF engine.s.u.levels →
+      ArenaWF engine.s.u.levels →
       ∃ t' xs, out.1 = { engine with t := t' } ∧ LevelSteps engine.t t' ∧
         List.Forall₂ (LvlEval (arenaCell t'.u.levels)) xs us ∧
         ∀ K : core.slice.iter.IterMut U32 → Prop,
