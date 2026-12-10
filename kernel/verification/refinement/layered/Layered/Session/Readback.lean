@@ -254,11 +254,4 @@ theorem quote_val {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {v : nbe.V}
     ∃ G', ReadbackPost rows G Δ en en' G' ∧ QuoteOut r en' ∧ ∀ f, r = .Err f → FailureAt G' Δ en' f := by
   sorry
 
-/-- `verdict` on a refusal, with native authorization. -/
-theorem verdict_frame {G : Ghost} {Δ : Ctx}
-    {en en' : nbe.Engine} {T : Type} {f : nbe.Fail} {r : core.result.Result T (error_ast.Error error.Diagnostic)}
-    (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en) (hf : FailureAt G Δ en f)
-    (h : nbe.diagnostic.verdict en (.Err f) = Result.ok (r, en')) : ∃ G', ReadbackPost rows G Δ en en' G' := by
-  sorry
-
 end Layered.Session

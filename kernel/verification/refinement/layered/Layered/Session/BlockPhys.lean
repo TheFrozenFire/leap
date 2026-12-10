@@ -115,25 +115,6 @@ theorem declare_inner_inductive_route {inp mid : parse.Input} {blk : declaration
   obtain ⟨⟨r0, temp⟩, ha, h⟩ := bind_eq_ok h
   exact ⟨r0, temp, ha, h⟩
 
-/-- `finish_package` returns its result and counts a returned package. -/
-theorem finish_package_shape {inp out : parse.Input} {r r' : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (h : parse.Input.finish_package inp r = Result.ok (r', out)) :
-    r' = r ∧ ∃ c, out = { inp with count := c } := by
-  sorry
-
-/-- The route of `declare` on a fresh inductive block, from an input that is no import root and has no current
-view, with an unfailed transaction: the returned input is the input itself on a screening or visibility error,
-or the finished package of `add_typed`'s run, with the failure flag set exactly on an error. -/
-theorem declare_inductive_route {inp inp' : parse.Input} {blk : declaration.InductiveBlock}
-    {res : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hroot : inp.root = false) (hcur : inp.views.current = none) (htf : inp.transaction_failed = false)
-    (hfresh : declaration.identical.Input.identical_redeclaration inp (.Inductive blk) = Result.ok (.Ok false))
-    (h : declaration.Input.declare inp (.Inductive blk) = Result.ok (res, inp')) :
-    ∃ mid, ((mid = inp ∧ ∃ e, res = .Err e) ∨
-      ∃ r0 temp, inductive.add_typed inp blk = Result.ok (r0, temp) ∧ parse.Input.finish_package temp r0 = Result.ok (res, mid)) ∧
-      inp' = failOn res mid := by
-  sorry
-
 /-! ### What the returned input keeps of `add_typed`'s output -/
 
 theorem spelling_congr {a b : parse.Input} (he : b.env = a.env) (hv : b.views = a.views) (text : Str) :
@@ -265,9 +246,6 @@ def CacheCongr (C : parse.Input → Prop) : Prop :=
 theorem cachedContextOK_congr : CacheCongr CachedContextOK := by
   sorry
 
-theorem cacheTracked_congr : CacheCongr CacheTracked := by
-  sorry
-
 /-- A step that changes only the terms, keeping them well formed, every cell and every arena backing. -/
 theorem StepFrame.ofTerms {C : parse.Input → Prop} {U : U32 → Prop} (hC : CacheCongr C) {inp : parse.Input}
     {t' : term.Terms}
@@ -287,51 +265,5 @@ theorem TypedFrame.ofTerms {inp : parse.Input} {t' : term.Terms}
         TermsBackingKept inp.t t') :
     TypedFrame { inp with t := t' } inp :=
   StepFrame.ofTerms cachedContextOK_congr h
-
-/-- The core of an input carries to one with the same body. -/
-theorem InputCore.sameBody {a b : parse.Input} {rows : U32 → Option env.Decl} {k : Nat} (hc : InputCore a rows k)
-    (hb : SameBody a b) : InputCore b rows k := by
-  sorry
-
-/-- The frame conjuncts of a returned block call that hold on every outcome. -/
-structure ReturnFrame (inp inp' : parse.Input) (frames : List SavedFrame) : Prop where
-  terms : TermsPrefix inp.t inp'.t
-  names : NamesPrefix inp.env inp'.env
-  keeps : MapKeeps inp inp'
-  journaled : EnvJournaled inp'.env (frames.reverse.map (·.e0))
-  depUndo : ∀ s ∈ frames, DepUndoOK inp' s
-  transaction : inp'.transaction = inp.transaction
-  jobs : inp'.jobs = inp.jobs
-  stores : inp'.stores = inp.stores
-  base : inp'.base_verdicts = inp.base_verdicts
-  generations : inp.generations.val ≤ inp'.generations.val
-  cached : CachedContextOK inp'
-  context : inp'.context = inp.context ∨ inp.generations.val < inp'.context.generation.val
-
-theorem ReturnFrame.of_body {inp mid : parse.Input} {frames : List SavedFrame}
-    (hj : EnvJournaled inp.env (frames.reverse.map (·.e0))) (hdu : ∀ s ∈ frames, DepUndoOK inp s)
-    (hcached : CachedContextOK inp) (hb : SameBody inp mid) : ReturnFrame inp mid frames := by
-  sorry
-
-theorem ReturnFrame.of_typed {inp temp mid : parse.Input} {frames : List SavedFrame}
-    (hj : EnvJournaled inp.env (frames.reverse.map (·.e0))) (hdu : ∀ s ∈ frames, DepUndoOK inp s)
-    (hcached : CachedContextOK inp) (htrs : frames ≠ [] → core.option.Option.is_some inp.transaction = true) {k : Nat}
-    (tf : StepPost CachedContextOK CachedContextOK (fun _ => False) temp inp k) (hb : SameBody temp mid) :
-    ReturnFrame inp mid frames := by
-  sorry
-
-/-- Every-outcome frame of `declare` on a fresh inductive block, from the frame of each `add_typed` run. -/
-theorem declare_inductive_frame {inp inp' : parse.Input} {blk : declaration.InductiveBlock}
-    {res : core.result.Result Unit (error_ast.Error error.Diagnostic)} {frames : List SavedFrame}
-    (hroot : inp.root = false) (hcur : inp.views.current = none) (htf : inp.transaction_failed = false)
-    (hfresh : declaration.identical.Input.identical_redeclaration inp (.Inductive blk) = Result.ok (.Ok false))
-    (hj : EnvJournaled inp.env (frames.reverse.map (·.e0))) (hdu : ∀ s ∈ frames, DepUndoOK inp s)
-    (hcached : CachedContextOK inp) (htrs : frames ≠ [] → core.option.Option.is_some inp.transaction = true)
-    {rows : U32 → Option env.Decl} {k : Nat} (hc : InputCore inp rows k)
-    (hTF : ∀ r0 temp, inductive.add_typed inp blk = Result.ok (r0, temp) → TypedFrame temp inp)
-    (h : declaration.Input.declare inp (.Inductive blk) = Result.ok (res, inp')) :
-    (∃ rows', InputCore inp' rows' k) ∧ ReturnFrame inp inp' frames ∧
-      inp'.transaction_failed = (match res with | .Ok _ => false | .Err _ => true) := by
-  sorry
 
 end Layered.Session
