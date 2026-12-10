@@ -975,6 +975,34 @@ theorem repRows_checkpoint {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ow
     @DenotesTerm.mono, @DenotesLevel.mono, @DenotesName.mono, @ExprFp.mono, @List.Forall₂.imp, @hmn]
     with [hx, hp'.core.envRows]
 
+/-- `flush` with no queued jobs that returns `Ok` returns its input: the queued check returns before
+`guarded`, and `transaction_result` writes only on `Err`. -/
+private theorem flush_quiescent_eq {s s' : parse.Input} (hq : s.jobs.val = [])
+    (hcall : parse.Input.flush s = .ok (.Ok (), s')) : s' = s := by
+  unfold parse.Input.flush parse.Input.flush_with_order at hcall
+  obtain ⟨r, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases r with
+  | Err e => cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok u =>
+    dsimp only at h
+    obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨⟨r1, s1⟩, hq1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    try dsimp only at h
+    unfold parse.Input.check_queued_with_order alloc.vec.Vec.is_empty at hq1
+    simp only [hq, List.isEmpty_nil, bind_ok, ↓reduceIte] at hq1
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hq1)
+    obtain ⟨result, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    unfold parse.transaction.Input.transaction_result core.result.Result.is_err at h
+    cases result with
+    | Ok _ =>
+      simp only [bind_ok, Bool.false_eq_true, ↓reduceIte] at h
+      exact (Prod.mk.inj (Result.ok_injective h)).2.symm
+    | Err _ =>
+      simp only [bind_ok, ↓reduceIte] at h
+      cases (Prod.mk.inj (Result.ok_injective h)).1
+
 /-- `flush` on a quiescent input that returns `Ok` keeps `Rep`, both arenas ways, and an empty queue. -/
 theorem rep_flush_quiescent {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     (hrep : Rep s k g ctr) (hquiesc : s.jobs.val = [])
