@@ -19,6 +19,8 @@ def m1EntryPoints : List Name :=
   , `Kernel.check.check_declaration
   , `Kernel.check.check_typed
   , `Kernel.native.authorized
+  -- The work the checking pool runs: called only from the opaque pool.
+  , `Kernel.parse.Work.run
   ]
 
 /-- Additional M2–M3 statement entry points (transactions + queries). -/

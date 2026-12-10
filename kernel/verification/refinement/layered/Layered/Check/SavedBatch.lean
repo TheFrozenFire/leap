@@ -266,9 +266,10 @@ theorem saved_store_of_dispatch {inp : parse.Input} {child : term.Terms} {pb : p
 /-- A waited dispatch starts on its actual fork of the frozen terms with a store valid in the saved
 batch. Dispatch may pop a pooled store or seed a fresh one with the owner's base receipts. -/
 theorem submitted_worker_start
-    (pool : ∀ {T F : Type} (inst : core.ops.function.FnOnce F Unit (T × Bool)) (f : F)
-      (h : parse.checkers.Handle T) (r : T), parse.checkers.run inst f = Result.ok (.Ok h) →
-      h.wait = Result.ok (.Ok r) → ∃ b, inst.call_once f () = Result.ok (r, b))
+    (pool : ∀ (checkers : parse.checkers.Checkers) (work : parse.Work) (h : parse.checkers.Handle _) res,
+      parse.checkers.Checkers.run checkers work = Result.ok (.Ok h) →
+      parse.checkers.Handle.wait h = Result.ok (.Ok res) →
+      ∃ b, parse.Work.run work = Result.ok (res, b))
     (arc : ArcGetMutLaw) {inp out : parse.Input} {budgets : Usize × Usize} {useNsLex : Bool} {rows}
     {dispatched : alloc.vec.Vec parse.Dispatched} {pb : parse.Batch} {d : parse.Dispatched} {result}
     (store : StoreOK inp.t.u.levels inp.t.scope) (levels : LevelArenaWF inp.t.u.levels) (inst : InstOK inp.t)
@@ -276,15 +277,17 @@ theorem submitted_worker_start
     (holder : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
     (tail : inp.t.scope.free_tail.val = [])
     (dispatch : inp.dispatch_batch budgets useNsLex = Result.ok (.Ok (dispatched, pb), out))
-    (member : d ∈ dispatched.val) (waited : d.handle.wait = Result.ok (.Ok result)) :
-    ∃ (R : Type) (rangesInst : parse.Ranges R) (t : term.Terms) (s : nbe.Store) (ranges : R) (okFlag : Bool),
+    (member : d ∈ dispatched.val) (waited : parse.checkers.Handle.wait d.handle = Result.ok (.Ok result)) :
+    ∃ (work : parse.Work) (okFlag : Bool),
+      let t := work.terms
+      let s := work.store
       SavedStore t pb s ∧ StoreOK t.u.levels t.scope ∧ LevelArenaWF t.u.levels ∧ InstOK t ∧
       TermArenasEq t.scope inp.t.scope ∧ arenaVals t.u.levels = arenaVals inp.t.u.levels ∧
       t.scope.free_tail.val = [] ∧
       (∀ k, termCell t.scope k = termCell inp.t.scope k) ∧
       (∀ k, arenaCell t.u.levels k = arenaCell inp.t.u.levels k) ∧
-      parse.worker_entry rangesInst t pb.env s (alloc.vec.Vec.deref pb.jobs) (alloc.vec.Vec.deref pb.order) ranges
-        budgets = Result.ok (result, okFlag) := by
+      work.env = pb.env ∧ work.jobs = pb.jobs ∧ work.order = pb.order ∧
+      parse.Work.run work = Result.ok (result, okFlag) := by
   sorry
 
 /-- Selection for a real member of the saved batch, after a physical freeze and fork. -/

@@ -117,11 +117,10 @@ theorem finish_journaled
 
 /-- `parse.Input.submit_jobs` preserves `EnvJournaled`, `NameTablesOK`, `EnvOK`, and term invariants. -/
 theorem submit_jobs_journaled
-    (hPool : ∀ {T F : Type} (inst : core.ops.function.FnOnce F Unit (T × Bool))
-      (f : F) (h : parse.checkers.Handle T) (res : T),
-      parse.checkers.run inst f = Result.ok (.Ok h) →
+    (hPool : ∀ (checkers : parse.checkers.Checkers) (work : parse.Work) (h : parse.checkers.Handle _) res,
+      parse.checkers.Checkers.run checkers work = Result.ok (.Ok h) →
       parse.checkers.Handle.wait h = Result.ok (.Ok res) →
-      ∃ b, inst.call_once f () = Result.ok (res, b))
+      ∃ b, parse.Work.run work = Result.ok (res, b))
     (hArcGetMut : ∀ {α : Type} [Leap.EndStatement.ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
       (back : Option (storage.Base α) → storage.Base α),
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
@@ -146,11 +145,10 @@ theorem submit_jobs_journaled
 
 /-- `parse.Input.submit` preserves `EnvJournaled`, `NameTablesOK`, `EnvOK`, and term invariants. -/
 theorem submit_journaled
-    (hPool : ∀ {T F : Type} (inst : core.ops.function.FnOnce F Unit (T × Bool))
-      (f : F) (h : parse.checkers.Handle T) (res : T),
-      parse.checkers.run inst f = Result.ok (.Ok h) →
+    (hPool : ∀ (checkers : parse.checkers.Checkers) (work : parse.Work) (h : parse.checkers.Handle _) res,
+      parse.checkers.Checkers.run checkers work = Result.ok (.Ok h) →
       parse.checkers.Handle.wait h = Result.ok (.Ok res) →
-      ∃ b, inst.call_once f () = Result.ok (res, b))
+      ∃ b, parse.Work.run work = Result.ok (res, b))
     (hArcGetMut : ∀ {α : Type} [Leap.EndStatement.ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
       (back : Option (storage.Base α) → storage.Base α),
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
@@ -180,11 +178,10 @@ theorem submit_journaled
 
 /-- `parse.Input.flush` preserves `EnvJournaled`, `NameTablesOK`, `EnvOK`, and term invariants. -/
 theorem flush_journaled
-    (hPool : ∀ {T F : Type} (inst : core.ops.function.FnOnce F Unit (T × Bool))
-      (f : F) (h : parse.checkers.Handle T) (res : T),
-      parse.checkers.run inst f = Result.ok (.Ok h) →
+    (hPool : ∀ (checkers : parse.checkers.Checkers) (work : parse.Work) (h : parse.checkers.Handle _) res,
+      parse.checkers.Checkers.run checkers work = Result.ok (.Ok h) →
       parse.checkers.Handle.wait h = Result.ok (.Ok res) →
-      ∃ b, inst.call_once f () = Result.ok (res, b))
+      ∃ b, parse.Work.run work = Result.ok (res, b))
     (hArcGetMut : ∀ {α : Type} [Leap.EndStatement.ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
       (back : Option (storage.Base α) → storage.Base α),
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
@@ -238,11 +235,10 @@ private theorem env_insert_arc_nameTables {ev ev' : env.Environment} {d : env.De
 /-- `parse.Input.install` on a safe declaration preserves `EnvJournaled`, including when
 auto-submit triggers. -/
 theorem input_install_safe_journaled
-    (hPool : ∀ {T F : Type} (inst : core.ops.function.FnOnce F Unit (T × Bool))
-      (f : F) (h : parse.checkers.Handle T) (res : T),
-      parse.checkers.run inst f = Result.ok (.Ok h) →
+    (hPool : ∀ (checkers : parse.checkers.Checkers) (work : parse.Work) (h : parse.checkers.Handle _) res,
+      parse.checkers.Checkers.run checkers work = Result.ok (.Ok h) →
       parse.checkers.Handle.wait h = Result.ok (.Ok res) →
-      ∃ b, inst.call_once f () = Result.ok (res, b))
+      ∃ b, parse.Work.run work = Result.ok (res, b))
     (hArcGetMut : ∀ {α : Type} [Leap.EndStatement.ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
       (back : Option (storage.Base α) → storage.Base α),
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
@@ -623,11 +619,10 @@ theorem quotient_declare_journaled {inp inp' : parse.Input} {d : env.Decl} {kind
 /-- `declaration.Input.declare` preserves `EnvJournaled` on identical redeclarations,
 safe `Axiom`/`Definition`/`Theorem`/`Opaque` declarations, and `Quotient` declarations. -/
 theorem declare_safe_ordinary_or_quot_journaled
-    (hPool : ∀ {T F : Type} (inst : core.ops.function.FnOnce F Unit (T × Bool))
-      (f : F) (h : parse.checkers.Handle T) (res : T),
-      parse.checkers.run inst f = Result.ok (.Ok h) →
+    (hPool : ∀ (checkers : parse.checkers.Checkers) (work : parse.Work) (h : parse.checkers.Handle _) res,
+      parse.checkers.Checkers.run checkers work = Result.ok (.Ok h) →
       parse.checkers.Handle.wait h = Result.ok (.Ok res) →
-      ∃ b, inst.call_once f () = Result.ok (res, b))
+      ∃ b, parse.Work.run work = Result.ok (res, b))
     (hArcGetMut : ∀ {α : Type} [Leap.EndStatement.ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
       (back : Option (storage.Base α) → storage.Base α),
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →

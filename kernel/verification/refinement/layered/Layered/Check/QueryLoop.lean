@@ -48,10 +48,10 @@ def QueryStart (inp : parse.Input) (q : parse.query.Query) (ready : parse.Input)
 
 /-- The loop runs passes until one requests nothing, and returns that pass's answer with its terms. -/
 theorem query_loop_passes (params : alloc.vec.Vec U32) (q : parse.query.Query) (n : Usize) :
-    ∀ self store r out, parse.query.Input.query_loop self params q n store = Result.ok (r, out) →
+    ∀ self store r out, parse.query.Input.query_loop0_loop0 self params q n store = Result.ok (r, out) →
       ∃ t s ck ck', QueryPasses self.env params q n self.t store (t, s) ∧
         QueryPass self.env params q n t s ck r ck' none ∧ out = { self with t := ck'.en.t } := by
-  partial_induct parse.query.Input.query_loop
+  partial_induct parse.query.Input.query_loop0_loop0
   intro loop ih self store r out run
   obtain ⟨⟨t, td⟩, ht, run⟩ := bind_eq_ok run
   have htt : t = self.t := by

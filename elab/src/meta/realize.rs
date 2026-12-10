@@ -123,6 +123,7 @@ pub struct Checkpoint {
     exporting: bool,
     revision: usize,
     generation: u64,
+    entries_version: u64,
     tables: std::rc::Rc<Tables>,
     active: Vec<Name>,
     unification_hint_scope: UnificationHintScopes,
@@ -162,6 +163,42 @@ pub(super) struct Tables {
 pub(super) type TablesKey = (usize, u64, bool, u64, usize);
 
 impl Meta {
+    /// A kernel process of its own holding what the build's kernel holds: the dependencies' image and every section
+    /// installed since, with their partial axioms ([`crate::kernel::worker::BuildKernel::from_sources`]).
+    pub(crate) fn kernel_from_sources(&self) -> Result<crate::kernel::worker::BuildKernel, String> {
+        let modules = self.modules.as_ref().expect("the build's modules");
+        let sources = &self.root_kernels.sources;
+        let imported = sources.imported.iter().map(|(module, at)| {
+            let partial_axioms = crate::build::artifacts::module_partial_axioms(&sources.partial_axioms, modules, module.index);
+            (crate::kernel::worker::NativeModule { partial_axioms, ..module.clone() }, at.clone())
+        }).collect();
+        crate::kernel::worker::BuildKernel::from_sources(sources, imported)
+    }
+
+    /// `f` on the build's kernel (none without one). A kernel process that ended, found before `f` or by it
+    /// ([`crate::kernel::worker::LOST_IDLE`], [`crate::kernel::worker::LOST_IN_REQUEST`]), is replaced by one from its
+    /// sources ([`Self::kernel_from_sources`]) and `f` runs again on it.
+    pub(crate) fn with_live_kernel<T>(&mut self, mut f: impl FnMut(&mut crate::kernel::worker::BuildKernel) -> Result<T, String>) -> Option<Result<T, String>> {
+        use crate::kernel::worker::{LOST_IDLE, LOST_IN_REQUEST};
+        let lost = |e: &String| e.starts_with(LOST_IDLE) || e.starts_with(LOST_IN_REQUEST);
+        // A lane's kernel is its session, whose loss ends the lane's process: its zygote builds its module again.
+        if crate::build::recovery::in_lane() { return Some(f(self.kernel.as_mut()?)); }
+        if !self.kernel.as_mut()?.alive() { self.revive_kernel("found ended"); }
+        Some(match f(self.kernel.as_mut()?) {
+            Err(e) if lost(&e) => {
+                self.revive_kernel(&e);
+                f(self.kernel.as_mut()?)
+            }
+            result => result,
+        })
+    }
+
+    fn revive_kernel(&mut self, why: &str) {
+        eprintln!("kernel process {why}: starting one from its sources");
+        let new = self.kernel_from_sources().unwrap_or_else(|e| panic!("restarting the build's kernel: {e}"));
+        self.kernel.as_mut().expect("the build's kernel").replace_lost(new);
+    }
+
     pub fn environment_checkpoint(&self) -> Checkpoint {
         let key = (self.env.revision(), self.environment_generation, self.exporting, self.entries_version, self.info.big_lits.len());
         let mut memo = self.checkpoint_tables.borrow_mut();
@@ -178,7 +215,8 @@ impl Meta {
             }
         };
         Checkpoint {
-            exporting: self.exporting, revision: self.env.revision(), generation: self.environment_generation, tables,
+            exporting: self.exporting, revision: self.env.revision(), generation: self.environment_generation,
+            entries_version: self.entries_version, tables,
             active: self.active_ns.clone(), instances: self.local_insts.clone(), erased: self.erased_insts.clone(),
             unification_hint_scope: self.unification_hint_scope.clone(),
             hint_overlay: self.hint_overlay.clone(),
@@ -232,7 +270,9 @@ impl Meta {
         if !crate::shared::Shared::ptr_eq(&self.entry_journals, &saved.journals) {
             self.entry_journals = saved.journals.clone();
         }
-        if self.env.revision() == saved.revision && self.environment_generation == saved.generation && self.exporting == saved.exporting {
+        if self.env.revision() == saved.revision && self.environment_generation == saved.generation
+            && self.entries_version == saved.entries_version && self.exporting == saved.exporting
+        {
             return false;
         }
         self.env.select(saved.revision);
@@ -253,9 +293,12 @@ impl Meta {
         self.erased_insts = saved.erased.clone();
         self.environment_limit = saved.limit;
         self.caches.clear();
+        self.syntactic.clear();
+        self.closed_let_to_have.clear();
+        self.clear_config_stash();
         self.dq.transient.clear();
         self.dq.fun_info.clear();
-        self.synth.cache.clear();
+        self.synth.clear_answers();
         self.synth.clear_scope_caches();
         self.environment_generation += 1;
         true
@@ -351,13 +394,15 @@ impl Meta {
     }
 
     /// An engine of this one's known constants that holds nothing else ([`crate::core::Core::vacant`]).
+    /// Swap-only placeholder shell: skips allocating the 1.15 MiB reduction memo tables.
     pub fn vacant(&self) -> Meta {
-        Meta::with_known(Store::empty(), Env::new(Vec::new()), crate::info::Info::default(), self.k.clone())
+        Meta::with_known_memos(Store::empty(), Env::new(Vec::new()), crate::info::Info::default(), self.k.clone(), None, true)
     }
 
     pub fn fork_realization(&mut self, env: &Environment) -> Meta {
         let empty = self.realization_stores.pop().unwrap_or_else(Store::empty);
-        let mut inner = Meta::with_known(empty, Env::new(Vec::new()), env.info.clone(), self.k.clone());
+        let memos = self.realization_memos.pop();
+        let mut inner = Meta::with_known_memos(empty, Env::new(Vec::new()), env.info.clone(), self.k.clone(), memos, false);
         Self::swap_realization_data(self, &mut inner);
         // An import root's environment checks with the root's kernel, the others with the module's.
         let (from, to) = (inner.root_kernels.key(self.modules.as_ref()), inner.root_kernels.key(env.modules.as_ref()));
@@ -369,6 +414,8 @@ impl Meta {
         });
         // The fork shares the parent's variables, so their aliases too.
         inner.st.fvar_alias.clone_from(&self.st.fvar_alias);
+        inner.st.aliased_roots.clone_from(&self.st.aliased_roots);
+        inner.st.fvar_alias_ver = self.st.fvar_alias_ver;
         // A cleared table of an earlier realization, if any.
         if let Some(m) = inner.membership_pool.pop() {
             inner.ctx_membership = m;
@@ -397,7 +444,8 @@ impl Meta {
         let wf = std::mem::replace(&mut inner.env.wf, env.wf.clone());
         let structural = std::mem::replace(&mut inner.env.structural, env.structural.clone());
         inner.realization_parent = Some(Parent { kernels, walk, wf, structural });
-        inner.hb.counted = inner.st.ex.local_len();
+        inner.hb.units = self.hb.units;
+        inner.hb.remainder = self.hb.remainder;
         inner.hb.core_init = lean_rt::obj::heartbeats();
         inner.environment_limit = env.constants;
         inner.xcache = env.xcache.environment();
@@ -423,18 +471,30 @@ impl Meta {
         inner.membership_pool.push(membership);
         Self::swap_realization_data(self, &mut inner);
         // The fork's aliases go with it: a later fork reuses the store, and variable IDs are reused.
-        crate::shared::clear_map(&mut inner.st.fvar_alias);
+        inner.st.clear_fvar_aliases();
         if let Some(modules) = &mut self.modules { modules.reserve_constants(self.env.len()); }
-        self.hb.counted = self.st.ex.local_len();
+        self.hb.units = inner.hb.units;
+        self.hb.remainder = inner.hb.remainder;
         self.realization_stores.push(inner.st);
+        if self.realization_memos.len() < 2 {
+            self.realization_memos.push(super::RealizationMemos {
+                imv_memo: inner.imv_memo,
+                assign_epoch: inner.assign_epoch,
+                undo_epoch: inner.undo_epoch,
+                whnf_memo: inner.whnf_memo,
+                infer_memo: inner.infer_memo,
+            });
+        }
     }
 
     fn swap_realization_data(a: &mut Meta, b: &mut Meta) {
         macro_rules! shared { ($($field:ident),* $(,)?) => { $(std::mem::swap(&mut a.$field, &mut b.$field);)* } }
         // Native variable IDs are unique within the shared term store. Each fresh context allocates after
         // the existing IDs, while the Lean name maps determine which of them its context can reach.
-        shared!(st, env, kernel, root_kernels, fvars, ctx_nodes, mvars, massign, dassign, lmvars, lassign, realization_stores, membership_pool);
+        shared!(st, env, kernel, root_kernels, fvars, ctx_nodes, mvars, massign, dassign, lmvars, lassign, realization_stores, realization_memos, membership_pool);
         std::mem::swap(&mut a.st.fvar_alias, &mut b.st.fvar_alias);
+        std::mem::swap(&mut a.st.aliased_roots, &mut b.st.aliased_roots);
+        std::mem::swap(&mut a.st.fvar_alias_ver, &mut b.st.fvar_alias_ver);
     }
 }
 
@@ -646,5 +706,34 @@ mod tests {
         let inner = m.fork_realization(&saved);
         assert!(inner.st.fvar_alias.is_empty());
         m.restore_realization(inner);
+    }
+
+    #[test]
+    fn fork_realization_recycles_memos_without_stale_entries() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let prop = m.st.prop();
+        let mv = m.new_mvar(prop, super::super::MKind::Natural);
+        let crate::expr::E::MVar(mv_id) = m.st.get(mv) else { panic!("expected mvar") };
+        let env = m.realization_environment(false);
+        let mut inner = m.fork_realization(&env);
+        // Populate memos in first realization so their lazily allocated buffers exist before recycling.
+        let r1 = inner.instantiate_mvars(mv);
+        assert_eq!(r1, mv);
+        inner.whnf_memo.put(0, (0, 0));
+        inner.infer_memo.put(0, (0, 0));
+        let imv_ptr = inner.imv_memo.slots_ptr();
+        let whnf_ptr = inner.whnf_memo.slots_ptr();
+        let infer_ptr = inner.infer_memo.slots_ptr();
+        m.restore_realization(inner);
+        assert_eq!(m.realization_memos.len(), 1);
+        // Assign mv before second realization; recycled imv_memo must not return stale uninstantiated mv.
+        m.assign(mv_id, prop);
+        let env2 = m.realization_environment(false);
+        let mut inner2 = m.fork_realization(&env2);
+        assert_eq!(inner2.imv_memo.slots_ptr(), imv_ptr);
+        assert_eq!(inner2.whnf_memo.slots_ptr(), whnf_ptr);
+        assert_eq!(inner2.infer_memo.slots_ptr(), infer_ptr);
+        assert_eq!(inner2.instantiate_mvars(mv), prop);
+        m.restore_realization(inner2);
     }
 }

@@ -25,25 +25,101 @@ impl Meta {
     pub fn visible_entry(&self, m: u32, n: Name) -> bool {
         m == ALWAYS || self.visible.as_ref().is_none_or(|v| self.modules.as_ref().expect("modules").sees_entry(v, m, || self.st.names.is_private(n)))
     }
-    /// The constant named `n` as the current declaration sees it (with `--module-env`, as a build of its module
-    /// does: maybe not at all, or as an axiom), without noting the lookup as `find` does.
+    /// Which constant named `n` the current declaration sees (with `--module-env`, as a build of its module does: maybe
+    /// none, or its axiom form) and whether as its axiom form, without decoding it or noting the lookup as `find` does;
+    /// a decision that needs the constant's kind reads it from its record.
     #[inline]
-    pub(crate) fn seen<const KERNEL: bool>(&self, n: Name) -> Option<&crate::env::Const> {
-        let (i, c) = self.env.get_indexed(&self.st, n)?;
+    pub(crate) fn seen_form<const KERNEL: bool>(&self, n: Name) -> Option<(usize, bool)> {
+        if !KERNEL {
+            return self.seen_form_with_kind::<false>(n).map(|(i, _, axiom)| (i, axiom));
+        }
+        self.seen_form_slow::<KERNEL>(n)
+    }
+
+    #[inline]
+    pub(crate) fn seen_form_with_kind<const KERNEL: bool>(&self, n: Name) -> Option<(usize, u8, bool)> {
+        if !KERNEL {
+            let stamp = (
+                self.env.revision(),
+                self.env.len(),
+                self.env.kernel_only_len(),
+                self.modules.as_ref().map_or(0, |m| m.seen_stamp()),
+                self.visible_constants.as_ref().map_or(0, |v| v.unique_id()),
+                (self.exported_lookup as u8) | ((self.view as u8) << 1),
+            );
+            let mut epoch = self.seen_cache_gen.get();
+            if self.seen_cache_stamp.get() != stamp {
+                self.seen_cache_stamp.set(stamp);
+                epoch = epoch.wrapping_add(1);
+                if epoch == 0 {
+                    for slot in self.seen_cache.iter() { slot.set((0, 0, 0)); }
+                    epoch = 1;
+                }
+                self.seen_cache_gen.set(epoch);
+            }
+            let idx = (n.0.wrapping_mul(0x9E37_79B9) >> 20) as usize;
+            let slot = &self.seen_cache[idx];
+            let (k, g, packed) = slot.get();
+            if k == n.0 && g == epoch {
+                return if packed == u32::MAX {
+                    None
+                } else {
+                    Some(((packed >> 4) as usize, ((packed >> 1) & 7) as u8, (packed & 1) != 0))
+                };
+            }
+            let res = self.seen_form_slow::<false>(n);
+            match res {
+                Some((i, axiom)) => {
+                    let tag = if axiom { Kind::AXIOM } else { self.env.kind_tag(&self.st, i) };
+                    if i < ((1 << 28) - 1) {
+                        slot.set((n.0, epoch, ((i as u32) << 4) | (((tag & 7) as u32) << 1) | (axiom as u32)));
+                    }
+                    return Some((i, tag, axiom));
+                }
+                None => {
+                    slot.set((n.0, epoch, u32::MAX));
+                    return None;
+                }
+            }
+        }
+        let (i, axiom) = self.seen_form_slow::<KERNEL>(n)?;
+        let tag = if axiom { Kind::AXIOM } else { self.env.kind_tag(&self.st, i) };
+        Some((i, tag, axiom))
+    }
+
+    #[inline(never)]
+    fn seen_form_slow<const KERNEL: bool>(&self, n: Name) -> Option<(usize, bool)> {
+        let i = self.env.index_of(n)?;
         if self.is_kernel_only(i) {
-            return KERNEL.then_some(c);
+            return KERNEL.then_some((i, false));
         }
+        let modules = || self.modules.as_ref().expect("modules");
         if self.exported_lookup {
-            return self.modules.as_ref().expect("a module's exported view").as_public(self.visible_constants.as_ref(), i, c);
+            return match modules().public_form(i, self.visible_constants.as_ref()) {
+                Exported::AsIs => Some((i, false)),
+                Exported::Axiom => Some((i, true)),
+                Exported::Absent => None,
+            };
         }
-        let seen = match &self.visible_constants {
-            None => Some(c),
-            Some(v) => self.module_seen(v, i, c),
+        let axiom = match &self.visible_constants {
+            None => false,
+            Some(v) => modules().seen_as(v, i, || self.env.kind_tag(&self.st, i) == Kind::AXIOM)?,
         };
-        if self.view == super::View::Public && seen.is_some_and(|c| matches!(c.kind, Kind::Def { .. })) {
-            return self.public_scope_seen(i, seen);
+        // A definition in the native public scope: its axiom when its module exports it as one.
+        if self.view == super::View::Public && !axiom
+            && modules().public_form(i, self.visible_constants.as_ref()) == Exported::Axiom
+            && self.env.kind_tag(&self.st, i) == Kind::DEFINITION
+        {
+            return Some((i, true));
         }
-        seen
+        Some((i, axiom))
+    }
+    /// The `i`-th constant, or its axiom form.
+    #[inline]
+    pub(crate) fn materialized(&self, i: usize, axiom: bool) -> &crate::env::Const {
+        let c = self.env.at(&self.st, i);
+        if !axiom { return c; }
+        self.modules.as_ref().expect("modules").axiom_form(i, c).expect("an axiom export's constant")
     }
 
     /// The declaring module adds only `Declaration.getNames` to its elaboration environment. After import, its
@@ -51,21 +127,6 @@ impl Meta {
     pub(crate) fn is_kernel_only(&self, i: usize) -> bool {
         self.env.is_kernel_only(i)
             && self.modules.as_ref().is_none_or(|modules| modules.current == Some(modules.of_const(i)))
-    }
-    /// A definition in the native public scope: its axiom when its module exports it as one. Out of line, as
-    /// `module_seen`.
-    #[inline(never)]
-    fn public_scope_seen<'a>(&'a self, i: usize, seen: Option<&'a crate::env::Const>) -> Option<&'a crate::env::Const> {
-        let modules = self.modules.as_ref().expect("a module's public scope");
-        match modules.hidden_body_axiom(self.visible_constants.as_ref(), i, seen?) {
-            Some(axiom) => Some(axiom),
-            None => seen,
-        }
-    }
-    /// Out of line, so that `find` stays small where every caller inlines it.
-    #[inline(never)]
-    fn module_seen<'a>(&'a self, v: &crate::modules::ModuleSet, i: usize, c: &'a crate::env::Const) -> Option<&'a crate::env::Const> {
-        self.modules.as_ref().expect("modules").as_seen(v, i, c)
     }
     /// The modules the current declaration sees (after `enter_module`), each with whether it sees the module's private
     /// part: Lean code run for it sees their entries at that level.
@@ -120,7 +181,7 @@ impl Meta {
     /// constant the current declaration added (not indexed until it ends) is public unless private, as `addDecl`
     /// exports it.
     pub fn contains_public(&self, n: Name) -> bool {
-        if self.find(n).is_none() {
+        if !self.contains(n) {
             return false;
         }
         if let Some(entry) = self.aux.entry(n) {
@@ -151,7 +212,7 @@ impl Meta {
         let before: Vec<Const> = self.kernel_pending.iter().filter_map(|&n| self.env.get(&self.st, n).cloned()).collect();
         kernel.check(&self.st, &self.env, &before.iter().collect::<Vec<_>>())?;
         // Raw inductive blocks take addDecl’s synchronous path and retain their kernel form in the export.
-        let mut checked = kernel.inductive(&mut self.st, block)?;
+        let mut checked = kernel.inductive(&mut self.st, &self.env, block)?;
         self.name_inductive_recursors(&mut checked)?;
         for c in checked {
             let kernel_only = nested == NestedRecursors::Kernel && matches!(c.kind, Kind::Rec { .. })
@@ -346,6 +407,14 @@ impl Meta {
     pub fn add_held_entry(&mut self, r: &crate::record::Record) {
         self.take_entry(self.record_layer, r);
     }
+    /// `add_held_entry` of a record of a finished module being installed. Its `extraModUses` entry is left out:
+    /// only the module itself reads it while it is elaborated, as an import's state starts empty
+    /// (`addImportedFn _ := {}`).
+    pub fn install_entry(&mut self, r: &crate::record::Record) {
+        if !matches!(r, crate::record::Record::ExtraModUse { .. }) {
+            self.add_held_entry(r);
+        }
+    }
     /// Record `r` in force (`add_held_entry`), whatever layer takes it.
     pub(crate) fn apply_entry(&mut self, r: &crate::record::Record) {
         self.environment_generation += 1;
@@ -358,10 +427,11 @@ impl Meta {
         // A dependency new to the module's `extraModUses` is Lean's `modifyEnv` in `MetaM`, which drops the
         // `synthInstance` cache.
         if let crate::record::Record::ExtraModUse { module: dep, exported, meta } = *r
-            && !self.info.extra_mod_uses.contains(&(module, dep, exported, meta))
+            && !self.info.extra_mod_uses.contains_key(&(module, dep, exported, meta))
         {
             self.synth.change_view(("extraModUses", dep, exported, meta));
         }
+        let red_before = self.info.red.version();
         let first = self.info.instances.len();
         if self.info.add_record(&mut self.st.names, r, module) {
             for index in first..self.info.instances.len() {
@@ -375,7 +445,15 @@ impl Meta {
             if scope.is_none() && crate::core::Core::module_of(self, *name).is_some() {
                 self.info.red.add_extra(None, *name, crate::info::Red::from_record(status));
             }
-            self.reducibility_view_changed();
+            // An answer found before the constant existed is still valid; others may have unfolded it, or not.
+            match self.env.index_of(*name) {
+                Some(i) if self.xcache.red_version == red_before => self.xcache.keep_older_than(i),
+                _ => self.xcache.clear_answers(),
+            }
+            self.xcache.red_version = self.info.red.version();
+            self.xcands.clear();
+            self.synth.clear_scope_caches();
+            self.synth.change_view(self.info.red.version());
         }
         if matches!(r, crate::record::Record::UnificationHint { .. }) {
             self.unification_hints_changed();
@@ -384,24 +462,38 @@ impl Meta {
 
     /// Apply the records of an entry of Lean code's environment (`enter_entries`): those that add to the simp sets as
     /// an earlier entry that added the same to the same sets made them (`Info::entered_simp`), the others one by one.
-    pub(crate) fn apply_entered_records(&mut self, records: &[crate::record::Record]) {
-        use crate::record::Record;
-        let is_simp = |r: &&Record| matches!(r, Record::SimpThm { .. } | Record::SimpUnfold { .. } | Record::SimpUnfoldThms { .. });
-        let simp: Vec<crate::record::Record> = records.iter().filter(is_simp).cloned().collect();
-        let from = self.info.simp_identity();
-        let entered = !simp.is_empty() && self.info.entered_simp(&simp);
-        self.info.enter_simp(true);
-        for r in records {
-            if entered && is_simp(&r) {
-                self.environment_generation += 1;
-                continue;
+    pub(crate) fn apply_entered_records(
+        &mut self,
+        simp: &std::rc::Rc<[crate::record::Record]>,
+        defeq_tags: &std::rc::Rc<[(bool, Name)]>,
+        other: &[crate::record::Record],
+    ) {
+        if !simp.is_empty() || !defeq_tags.is_empty() {
+            let from = self.info.simp_identity();
+            let entered = self.info.entered_simp(simp, defeq_tags);
+            self.info.enter_simp(true);
+            if !entered {
+                if !simp.is_empty() {
+                    let module = self.modules.as_ref().and_then(|m| m.current).expect("add_entry outside a module");
+                    for r in simp.iter() {
+                        self.info.add_record(&mut self.st.names, r, module);
+                    }
+                }
+                for &(backward, name) in defeq_tags.iter() {
+                    if backward {
+                        self.info.backward_defeq.insert(name);
+                    } else {
+                        self.info.defeq.insert(name);
+                    }
+                }
+                self.info.keep_entered_simp(from, simp.clone(), defeq_tags.clone());
             }
+            self.entries_changed();
+            self.info.enter_simp(false);
+        }
+        for r in other {
             self.apply_entry(r);
         }
-        if !entered && !simp.is_empty() {
-            self.info.keep_entered_simp(from, simp);
-        }
-        self.info.enter_simp(false);
     }
 
     pub(crate) fn reducibility_view_changed(&mut self) {
@@ -460,21 +552,24 @@ impl Meta {
         self.kernel_pending.clear();
         let rank = modules.import_rank(m);
         let visible = modules.visible(m);
-        if rank.as_slice() != &*self.import_rank {
-            // Instance candidates come in the import order: what was found for another module may be in another order.
-            self.import_rank = rank.into();
-            self.xcache.clear_answers();
-            self.xcands.clear();
-        }
+        // Instance answers and candidates and constant instantiations start empty in each module: a module's count
+        // depends on its own source and imports, not on the modules a lane elaborated before it (ideas/heartbeats.md,
+        // rule 6).
+        self.import_rank = rank.into();
+        self.xcache.clear_answers();
+        self.xcands.clear();
+        self.lasting.begin_module();
+        self.hb.units = crate::units::cost();
+        self.hb.remainder = 0;
         // Each name more than one module defines: the constant this module sees, through its own module or a module
-        // that adopted it (`Modules::seen_form`), never another module's. Lean's import adds the modules in import order
+        // that adopted it (`Modules::seen_as`), never another module's. Lean's import adds the modules in import order
         // and a copy replaces an earlier one it subsumes: a copy seen whole replaces its axiom view (`subsumesInfo`),
         // and of equal forms the one latest in the import order stands, whatever order the build loaded them in.
         let ranked = |i: usize| self.import_rank.get(modules.of_const(i) as usize).map_or(0, |&r| r.wrapping_add(1));
         let repeated: Vec<usize> = self.env.repeated()
             .filter_map(|(_, is)| {
                 let latest = |whole: bool| is.iter().map(|&i| i as usize)
-                    .filter(|&i| modules.seen_form(&visible, i).is_some_and(|w| w || !whole))
+                    .filter(|&i| modules.seen_as(&visible, i, || false).is_some_and(|axiom| !axiom || !whole))
                     .max_by_key(|&i| ranked(i));
                 latest(true).or_else(|| latest(false))
             })
@@ -484,22 +579,50 @@ impl Meta {
         }
         self.import_revision = Some((self.env.revision(), self.env.len()));
         self.loaded = Some(modules.loaded(m));
-        if self.visible.as_ref() == Some(&visible) {
+        if !self.restore_view_only && self.visible.as_ref() == Some(&visible) {
             return;
         }
+        self.restore_view_only = false;
         // The view is over the environment's instances: the scope's local ones go first, and the next declaration
         // sets its own.
         self.clear_local_instance_suffix();
         let modules = self.modules.as_ref().expect("modules");
         self.import_all_modules = modules.view(&visible).into_iter()
             .filter_map(|(n, _)| (n != module && visible.private(modules.index(n).expect("visible module"))).then_some(n)).collect();
-        self.info.module_view(&self.st.names, modules, &visible);
+        self.info.module_view_with_rank(&self.st.names, modules, &visible, Some(&self.import_rank), true);
         self.environment_generation += 1;
         self.visible_constants = Some(visible.clone());
         self.visible = Some(visible);
         self.initialize_instance_view();
         self.synth.view = 0;
         self.synth.change_view(m);
+    }
+
+    /// Lightweight `enter_module` used when the build zygote restores a finished artifact: updates
+    /// `modules.current`, `loaded`, `visible`, and warms `info.views.project_views` for forked lanes,
+    /// while skipping elaboration-only work (`import_rank`, repeated-constant resolution, `import_all_modules`,
+    /// `set_instance_view`, `initialize_instance_view`, and `synth`).
+    pub fn enter_module_for_restore(&mut self, module: Name) {
+        self.settle_record_layers();
+        self.root_kernels.close();
+        self.entries_changed();
+        let modules = self.modules.as_mut().expect("enter_module_for_restore without the snapshot's modules");
+        let m = modules.index(module).unwrap_or_else(|| panic!("module {} not in the environment", self.st.names.display(module)));
+        modules.current = Some(m);
+        self.kernel_pending.clear();
+        self.xcache.clear_answers();
+        self.xcands.clear();
+        self.lasting.begin_module();
+        let visible = modules.visible(m);
+        self.import_revision = Some((self.env.revision(), self.env.len()));
+        self.loaded = Some(modules.loaded(m));
+        self.clear_local_instance_suffix();
+        let modules = self.modules.as_ref().expect("modules");
+        self.info.module_view_with_rank(&self.st.names, modules, &visible, None, false);
+        self.environment_generation += 1;
+        self.visible_constants = Some(visible.clone());
+        self.visible = Some(visible);
+        self.restore_view_only = true;
     }
 
     /// The view of the current module's stand-in (`Modules::stand_in`, current), entered after its module: the module's
@@ -522,7 +645,7 @@ impl Meta {
         let modules = self.modules.as_ref().expect("import_conflict without the snapshot's modules");
         let m = modules.current.expect("import_conflict before enter_module");
         let visible = self.visible.as_ref().expect("import_conflict before enter_module");
-        let rank = modules.import_rank(m);
+        let rank = &self.import_rank;
         let mut conflicts = Vec::new();
         for (name, is) in self.env.repeated() {
             let mut copies: Vec<(u32, u32, &Const)> = is.iter().filter_map(|&i| {

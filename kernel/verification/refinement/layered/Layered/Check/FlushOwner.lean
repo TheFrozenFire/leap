@@ -66,11 +66,10 @@ private theorem settle_owner_frame
 /-- A successful flush drains the queues and preserves the owner's readable cells,
 including when it dispatches jobs and settles the observed worker handles. -/
 theorem flush_owner_frame
-    (hPool : ∀ {T F : Type} (inst : core.ops.function.FnOnce F Unit (T × Bool))
-      (f : F) (h : parse.checkers.Handle T) (res : T),
-      parse.checkers.run inst f = Result.ok (.Ok h) →
+    (hPool : ∀ (checkers : parse.checkers.Checkers) (work : parse.Work) (h : parse.checkers.Handle _) res,
+      parse.checkers.Checkers.run checkers work = Result.ok (.Ok h) →
       parse.checkers.Handle.wait h = Result.ok (.Ok res) →
-      ∃ b, inst.call_once f () = Result.ok (res, b))
+      ∃ b, parse.Work.run work = Result.ok (res, b))
     (hArcGetMut : ∀ {α : Type} [Leap.EndStatement.ArenaRecord α] (x : storage.Base α) (o : Option (storage.Base α))
       (back : Option (storage.Base α) → storage.Base α),
       alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →

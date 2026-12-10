@@ -4,7 +4,8 @@
 # /home/agent/.elan, Rust 1.99.1 with llvm-tools in /home/agent/.cargo and .rustup, perf counters readable
 # (perf_event_paranoid 1), and the job environment /home/agent/.remote-env, which puts no-op stand-ins for
 # systemd-run and heavy-run first on PATH: a job has the whole VM, so leap.slice and the heavy slot do not apply.
-# LEAN_TOOLCHAIN and LEAN_ELAN name the Lean toolchain it installs as elan's default (lib.sh's, main's version).
+# LEAN_TOOLCHAIN and LEAN_ELAN name the Lean toolchain it installs as elan's default (lib.sh's, main's version);
+# LEAN_TOOLCHAINS the toolchains it installs besides (lib.sh's: the version branches').
 # SHARED_ROOTS names the shared data's top-level entries under ~/code/leap-scratch, CACHED_PACKAGES the Lake packages
 # whose builds it leaves out (lib.sh's vm_setup).
 set -euo pipefail
@@ -54,13 +55,17 @@ echo -900 | sudo tee "/proc/$(systemctl show -p MainPID --value ascii-agent)/oom
 [ "$(stat -c %U $H)" = user ] || sudo chown user:user $H
 export HOME=$H ELAN_HOME=$H/.elan CARGO_HOME=$H/.cargo RUSTUP_HOME=$H/.rustup
 # libc++, which the Lake projects' C++ FFI builds with (veil's lean-cvc5: clang -stdlib=libc++), stock's builds alike;
-# the VM image has none.
+# the VM image has none (and may have no package lists: fetched first then).
 [ "$(dpkg-query -W -f='${Status}\n' libc++-18-dev libc++abi-18-dev 2> /dev/null | grep -c '^install ok installed$')" = 2 ] ||
-  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libc++-18-dev libc++abi-18-dev > /dev/null
+  { { [ -n "$(ls /var/lib/apt/lists 2> /dev/null)" ] || sudo apt-get update -qq > /dev/null; } &&
+    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libc++-18-dev libc++abi-18-dev > /dev/null; }
 if [ ! -x $H/.elan/bin/elan ]; then
   curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none --no-modify-path
 fi
 [ -d $H/.elan/toolchains/$LEAN_ELAN ] || $H/.elan/bin/elan toolchain install $LEAN_TOOLCHAIN
+for t in $LEAN_TOOLCHAINS; do
+  [ -d $H/.elan/toolchains/leanprover--lean4---v${t#leanprover/lean4:v} ] || $H/.elan/bin/elan toolchain install $t
+done
 # The default for a Lean process run outside a directory with a lean-toolchain file (one Lake spawns, say). A full disk
 # can leave elan's settings empty, which elan then refuses to read; it writes them anew when they are missing.
 [ -s $H/.elan/settings.toml ] || rm -f $H/.elan/settings.toml
@@ -120,7 +125,7 @@ chmod +x $H/.local/remote-bin/systemd-run $H/code/leap-scratch/heavy-run
 cat > $H/.remote-env <<SH
 export HOME=$H ELAN_HOME=$H/.elan CARGO_HOME=$H/.cargo RUSTUP_HOME=$H/.rustup
 export PATH=$H/.local/remote-bin:$H/.elan/bin:$H/.cargo/bin:/usr/local/bin:/usr/bin:/bin
-# Every build on a VM is for one target, whichever processor the VM runs on (elab/build.sh sets the same).
+# Every build on a VM is for one target, whichever processor the VM runs on (validate-build.sh and probe.sh set the same).
 export RUSTFLAGS=-Ctarget-cpu=x86-64-v3
 SH
 # A worker's own VM (OWN=1, remote-run's REMOTE_VM; marked by $H/.worker-vm) keeps its disk as the worker keeps it,
@@ -135,11 +140,19 @@ SH
   # projects' packages at the same revisions, so that the disk holds one copy (a symbolic link survives a restore); a
   # project package at another revision keeps a build of its own, fetched the same way.
   export PATH=$H/.elan/bin:$PATH
-  # A kernel VM has no shared data, so no ml-check.
-  [ ! -d $s/ml-check ] || [ -e $s/ml-check/.lake/build/lib/lean/Mathlib.olean ] || (cd $s/ml-check && lake exe cache get > /dev/null 2>&1)
-  for d in projects/CompPoly projects/CompStark aeneas-lib/backends/lean; do
-    [ -d "$s/$d" ] || continue
-    CACHED_PACKAGES=${CACHED_PACKAGES:-} python3 - "$s/ml-check" "$s/$d" "$(git -C $s/ml-check rev-parse HEAD)" <<'PY'
+  # A kernel VM or a worker VM with partial shared-roots may have no ml-check.
+  if [ -f "$s/ml-check/lake-manifest.json" ]; then
+    ml_rev=$(git -C "$s/ml-check" rev-parse HEAD)
+    if [ ! -e "$s/ml-check/.lake/build/lib/lean/Mathlib.olean" ] ||
+        [ "$(cat "$s/ml-check/.lake/build/.cache-rev" 2>/dev/null)" != "$ml_rev" ]; then
+      rm -rf "$s/ml-check/.lake/build" "$s/ml-check/.lake/packages"/*/.lake/build
+      (cd "$s/ml-check" && lake exe cache get > /dev/null 2>&1)
+      [ ! -e "$s/ml-check/.lake/build/lib/lean/Mathlib.olean" ] ||
+        printf '%s\n' "$ml_rev" > "$s/ml-check/.lake/build/.cache-rev"
+    fi
+    for d in projects/CompPoly projects/CompStark aeneas-lib/backends/lean; do
+      [ -f "$s/$d/lake-manifest.json" ] || continue
+      CACHED_PACKAGES=${CACHED_PACKAGES:-} python3 - "$s/ml-check" "$s/$d" "$ml_rev" <<'PY'
 import json, os, shutil, sys
 ml, project, ml_rev = sys.argv[1:]
 cached = set(os.environ['CACHED_PACKAGES'].split())
@@ -159,8 +172,17 @@ for p in json.load(open(f'{project}/lake-manifest.json'))['packages']:
         shutil.rmtree(own)
     os.symlink(common, own)
 PY
-    [ -e "$s/$d/.lake/packages/mathlib/.lake/build/lib/lean/Mathlib.olean" ] || (cd "$s/$d" && lake exe cache get > /dev/null 2>&1)
-  done
+      d_ml_rev=$(python3 -c "import json,sys; print(next((p['rev'] for p in json.load(open(sys.argv[1]))['packages'] if p['name']=='mathlib'), ''))" "$s/$d/lake-manifest.json" 2>/dev/null || true)
+      d_ml_build="$s/$d/.lake/packages/mathlib/.lake/build"
+      if [ ! -L "$d_ml_build" ] && { [ ! -e "$d_ml_build/lib/lean/Mathlib.olean" ] ||
+          { [ -n "$d_ml_rev" ] && [ "$(cat "$d_ml_build/.cache-rev" 2>/dev/null)" != "$d_ml_rev" ]; }; }; then
+        rm -rf "$d_ml_build"
+        (cd "$s/$d" && lake exe cache get > /dev/null 2>&1)
+        [ ! -e "$d_ml_build/lib/lean/Mathlib.olean" ] || [ -z "$d_ml_rev" ] ||
+          printf '%s\n' "$d_ml_rev" > "$d_ml_build/.cache-rev"
+      fi
+    done
+  fi
 ) || true
 [ ! -e $H/.worker-vm ] || exit 0
 # Disk, so that the shared data fits a `large` VM's 147 GB: the kernel's base files of older kernel ABIs untouched for
@@ -174,9 +196,9 @@ PY
   find $H/.cache/leap/projects -mindepth 2 -maxdepth 2 -type d -mtime +2 -exec rm -rf {} + 2>/dev/null || true
 ) || true
 # Disk: a job needs room (FLOOR, lib.sh's lease_min_gb: a validation lane's builds and parts take about 25 GB, a
-# shared VM's slot less). Below 45 GB free, what is made again when missing goes, least recently used first, until
-# 45 GB are free (a large VM's shared data, toolchains and system leave about 50); what was used in the last six hours
-# goes only while below FLOOR. On a kernel VM first Lake's cache artifacts outside the host's
+# shared VM's slot less). Below TARGET free (45 GB, or FLOOR where a lease needs more), what is made again when missing
+# goes, least recently used first, until TARGET is free (a large VM's shared data, toolchains and system leave about 50);
+# what was used in the last six hours goes only while below FLOOR. On a kernel VM first Lake's cache artifacts outside the host's
 # working set (rk-lake/.keep, from rk-keep.py, and the kernel worktrees' builds). The candidates: kernel base files (the
 # gate rebuilds a missing one), leap-elab's cache files (~/.cache/leap; its native objects last, since everything else in
 # it is made from them in seconds, and their compilation takes minutes), the build directories of the clone's
@@ -184,6 +206,7 @@ PY
 # ~/code/leap-scratch's entries outside the shared data (job outputs, which remote-run copied back to the host, and
 # caches), ~/validate's outputs and this user's files in /tmp.
 free_gb() { df -BG --output=avail $H | tail -1 | tr -dc 0-9; }
+TARGET=$(( ${FLOOR:-35} > 45 ? ${FLOOR:-35} : 45 ))
 # Dependency term indexes of the LEXIDX02 format, which older binaries write and nothing removes, outlive the
 # snapshots they index (about 366 MB for each of a fixture build's); one is safe to remove while jobs run (a reader
 # keeps its mapping, a miss makes it again). Later formats' publishers remove their own stale indexes.
@@ -192,7 +215,7 @@ printf LEXIDX02 > $magic
 find $H/.cache/leap/term-index -maxdepth 1 -type f -mmin +20 -exec cmp -s -n 8 {} $magic \; -delete 2> /dev/null || true
 rm -f $magic
 # Not while another slot's job runs: its build reads cache artifacts nothing pins yet.
-if [ "$(free_gb)" -lt 45 ] && [ -d $H/rk-lake/artifacts ] && [ "${BUSY:-0}" != 1 ]; then
+if [ "$(free_gb)" -lt $TARGET ] && [ -d $H/rk-lake/artifacts ] && [ "${BUSY:-0}" != 1 ]; then
   (
     set +e
     keep=$(mktemp)
@@ -202,11 +225,11 @@ if [ "$(free_gb)" -lt 45 ] && [ -d $H/rk-lake/artifacts ] && [ "${BUSY:-0}" != 1
     rm -f $keep
   ) || true
 fi
-[ "$(free_gb)" -ge 45 ] || SHARED_ROOTS=${SHARED_ROOTS:-} python3 - <<'EOF' || true
+[ "$(free_gb)" -ge $TARGET ] || TARGET=$TARGET SHARED_ROOTS=${SHARED_ROOTS:-} python3 - <<'EOF' || true
 import glob, os, shutil, subprocess, time
 H = '/home/agent'
 S = f'{H}/code/leap-scratch'
-TARGET = 45
+TARGET = int(os.environ['TARGET'])
 
 
 def free():
@@ -289,6 +312,9 @@ protect = set(os.environ['SHARED_ROOTS'].split()) | {'heavy-run', 'kernel-data'}
 CACHES = ('env-cache',)  # the verification board's environment snapshots, one entry per key
 if os.path.isdir(PROJECTS):
     cands.extend((newest(f'{PROJECTS}/{e}'), f'{PROJECTS}/{e}') for e in os.listdir(PROJECTS))
+ARENA = f'{H}/.cache/kernel-arena'  # the daily Kernel Arena run's cache (bench/kernel-arena), one entry per top-level name
+if os.path.isdir(ARENA):
+    cands.extend((newest(f'{ARENA}/{e}'), f'{ARENA}/{e}') for e in os.listdir(ARENA))
 for n in os.listdir(S):
     p = f'{S}/{n}'
     if n in CACHES and os.path.isdir(p):
@@ -298,7 +324,7 @@ for n in os.listdir(S):
 if os.path.isdir(f'{H}/validate'):
     for n in os.listdir(f'{H}/validate'):
         p = f'{H}/validate/{n}'
-        if p not in worktrees and n != 'validate-part.sh':
+        if p not in worktrees and n not in ('validate-part.sh', 'validate-builds.sh', 'project-set.sh', 'leap-toolchain.sh'):
             cands.append((newest(p), p))
 # This user's files in /tmp unused for six hours (a job's work directories there may be in use until then).
 for n in os.listdir('/tmp'):
@@ -319,8 +345,8 @@ if os.path.isdir(f'{H}/scratch'):
         except OSError:
             pass
 # The candidates by what removing them costs: left-over work directories, job outputs, /tmp, ~/scratch, ~/validate and stale
-# build targets first (tier 0), leap-elab's other cache files (1); kernel bases, dependency snapshots and native
-# objects (2) cost minutes of compute each time a job finds them gone. Tier 2 goes only when the disk would otherwise
+# build targets first (tier 0), leap-elab's other cache files (1); kernel bases, dependency snapshots, native objects
+# and the Kernel Arena run's cache (2) cost minutes of compute each time a job finds them gone. Tier 2 goes only when the disk would otherwise
 # stay below what a lease needs (FLOOR), entries unused for six hours first; those used since go last, least recently
 # used first, and only while no other job runs on the VM (a lease refused for want of disk costs more than the next job
 # making one again). Entries of tiers 0 and 1 used in the last six hours go likewise only below the floor; while
@@ -366,7 +392,8 @@ def in_use(p):
 
 
 def tier(p):
-    if '.kernelbase' in p or p.startswith(OBJECTS) or p.startswith(PROJECTS + '/') or any(p.startswith(f'{S}/{c}/') for c in CACHES):
+    if '.kernelbase' in p or p.startswith(OBJECTS) or p.startswith(PROJECTS + '/') or p.startswith(ARENA + '/') or \
+            any(p.startswith(f'{S}/{c}/') for c in CACHES):
         return 2
     if p.startswith(f'{H}/.cache/leap/') and not p.startswith(WORK):
         return 1

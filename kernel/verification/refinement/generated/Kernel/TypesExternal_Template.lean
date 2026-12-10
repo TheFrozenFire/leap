@@ -128,6 +128,13 @@ axiom num_bigint.biguint.BigUint : Type
     Source: 'src/limits.rs', lines 36:0-36:51 -/
 axiom limits.CancelToken : Type
 
+/-- [std::sync::mpsc::Sender]
+    Source: '/rustc/library/std/src/sync/mpsc.rs', lines 340:0-340:20
+    Name pattern: [std::sync::mpsc::Sender]
+    Visibility: public -/
+@[rust_type "std::sync::mpsc::Sender"]
+axiom std.sync.mpsc.Sender (T : Type _) : Type
+
 /-- [core::num::nonzero::NonZero]
     Source: '/rustc/library/core/src/num/nonzero.rs', lines 112:0-112:40
     Name pattern: [core::num::nonzero::NonZero]
@@ -360,8 +367,4 @@ axiom alloc.io.buffered.IntoInnerError (W : Type _) : Type
     Visibility: public -/
 @[rust_type "num_bigint::ParseBigIntError"]
 axiom num_bigint.ParseBigIntError : Type
-
-/-- [leap_kernel::parse::checkers::Handle]
-    Source: 'src/parse/checkers.rs', lines 10:0-10:48 -/
-axiom parse.checkers.Handle (T : Type _) : Type
 

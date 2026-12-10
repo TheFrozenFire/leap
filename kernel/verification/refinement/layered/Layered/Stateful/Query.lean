@@ -15,7 +15,7 @@ read-only inspections (`get_decl`, `get_level`, `get_node`) into routine lemmas 
 - `parse.query.open` opening `n` λ/let binders and preserving `EnginePhysOK` + `TermsPrefix`;
 - `parse.query.check_levels` guaranteeing universe-parameter membership;
 - `parse.query.answer` physical frame (on `Ok` and `Err`) and soundness (`Model.Answers` on `Ok`);
-- `parse.query.Input.query_loop` on-demand native-verdict loop (combining `answer` with
+- `parse.query.Input.query_loop0_loop0` on-demand native-verdict loop (combining `answer` with
   `native_authorized_phys_frame` and `rep_phys_after_refused_query`);
 - `get_decl`, `get_level`, and `get_node`.
 
@@ -61,7 +61,7 @@ theorem query_store_setup {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : 
     KnownNamesIn known s.env.names := by
   sorry
 
-/-! ### `open`, `check_levels`, `answer`, and `query_loop` -/
+/-! ### `open`, `check_levels`, `answer`, and the query retry loop (`query_loop0_loop0`) -/
 
 /-- `parse.query.open` opens `n` λ/let binders from `es` into `ck`, preserving `EnginePhysOK` and
 `TermsPrefix` on both `Ok` and `Err`, with all returned locals and bodies in range of `ck'.en.t`. -/
@@ -172,7 +172,7 @@ theorem query_answer_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr :
     Model.Answers k.entries mq mans := by
   sorry
 
-/-- `parse.query.Input.query_loop` preserves full `Rep` (never poisoning, even on `Err`, via
+/-- `parse.query.Input.query_loop0_loop0` preserves full `Rep` (never poisoning, even on `Err`, via
 `EngineFrame` + `native_authorized_phys_frame` + `rep_phys_after_refused_query`), grows `s.t`
 monotonically (`TermsPrefix`), leaves `s.env` unchanged, and on `.Ok ans` establishes
 `Model.Answers k.entries`. Proof route: the authorization rounds by `Check.query_last_pass_state`
@@ -189,7 +189,7 @@ theorem query_loop_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : 
     (hq : match q with
       | .Whnf e | .Infer e => e.val < termLen s.t.scope
       | .DefEq a b => a.val < termLen s.t.scope ∧ b.val < termLen s.t.scope)
-    (hcall : parse.query.Input.query_loop s params q n st = .ok (r, s')) :
+    (hcall : parse.query.Input.query_loop0_loop0 s params q n st = .ok (r, s')) :
     Rep s' k g ctr ∧ ArenasExtend s s' ∧ s'.env = s.env ∧
     (∀ res, r = .Ok (.Term res) → res.val < termLen s'.t.scope) ∧
     (∀ ans, r = .Ok ans → ∀ (mq : Model.Query) (mans : Model.QueryAnswer),

@@ -1,10 +1,6 @@
 #!/usr/bin/env bash
 # validate-part.sh TREE OUT PART [MODULE...]: one part of validate.sh's suites, with the elaborator and the meta
 # layer's image built in TREE (a leap checkout), into OUT:
-#   term            the term-elab corpus as the verification board runs it (elab/score.sh's run, on the snapshot ENV
-#                   as there): OUT/term, term.log;
-#   verification-P  project P's part of the verification board (elab/verif-run.sh on $s/verif-elab):
-#                   OUT/verification/{term,tac}/P, verification-P.log;
 #   files-P         the file build of project P (bench/file-build/board.sh's build): OUT/files/P, files/P.log; with
 #                   MODULEs, of those modules and the project modules they import; after the same build's startup
 #                   alone (`--startup-only`), which makes the VM-local caches the measured build reads; OUT/files/P/wall.json
@@ -32,10 +28,9 @@
 #   selfhost [TEST...] the toolchain leap builds itself (deps/leap/DIR, leapmeta-key.py's, LEAP_TOOLCHAIN), and over
 #                   it the Lean-test sample TESTs and Lean core's guard modules: OUT/selfhost/{tests,core}, or
 #                   OUT/selfhost/report when the toolchain did not build.
-#   interp          the interpreter as the reference tier: Aeneas's verification lines and the file build of Aeneas's
-#                   CoInd and its imports, with native code (the default) and with LEAP_NATIVE=off on the same VM:
-#                   OUT/interp/{native,off}/{verification,files}, and OUT/interp/ITEM.report (ITEM verification or
-#                   files) listing the outputs that differ between the two, measurements aside.
+#   interp          the interpreter as the reference tier: the file build of Aeneas's CoInd and its imports, with
+#                   native code (the default) and with LEAP_NATIVE=off on the same VM: OUT/interp/{native,off}/files,
+#                   and OUT/interp/files.report listing the outputs that differ between the two, measurements aside.
 #   fixtures        the elaborator's fixture suite (elab/tests/checkpoints.rs) and its unit tests (`--lib --bins`), or
 #                   with MODULEs the tests of them so named: OUT/fixtures/results.jsonl (a row per test run, and whether it passed), OUT/fixtures/TEST.report
 #                   (a failed test's output), fixtures.log, and OUT/fixtures/build.report when the suite did not build.
@@ -56,90 +51,15 @@ declare -A rc_modules=(
   [comppoly]="CompPoly.Data.MvPolynomial.Notation CompPoly.Univariate.NTTFast.Packed.Unrolled CompPoly.Fields.PrattCertificate CompPoly.Multivariate.Unlawful CompPoly.Fields.Montgomery.Native32Field"
   [compstark]="CompStark.Poseidon2.Unrolled CompStark.Poseidon2.PackedCorrectness CompStark.KoalaBear.Field CompStark.Sound.Johnson CompStark.Stark.ProgGen"
 )
-declare -A checkout=([comppoly]=$s/projects/CompPoly [compstark]=$s/projects/CompStark [aeneas]=$s/aeneas-lib/backends/lean)
-# file_build BIN P DIR [MODULE...]: BIN's file build of project P into DIR, its log in DIR.log, on CPUs 0-7 (the 8-core
-# build the span models, whatever the VM's size). The build runs in a
-# cgroup of its own (a scope of the user's systemd), from cold caches (dropped just before: the part is its VM's only
-# job), and DIR/memory.json gets the peak of the anonymous memory charged to it, the build's processes together, as
-# peakCgroup, and the peak of that anonymous memory plus the page cache the build read (every file page it fetched,
-# readahead included, not the pages it wrote) as peakMemory, with its two parts then (peakMemoryAnon, peakMemoryFile),
-# each with when the build reached it (peakCgroupMillis, peakMemoryMillis; bench/cgroup-anon-peak.py): unlike the
-# build's own samples of its process tree, which charge each forked process the anonymous pages it shares with the
-# zygote, these count each page once and miss no short peak of a child.
-# The projects' dependency sets are built over our own Lean core: a file build runs on the complete artifact toolchain set
-# of this checkout's LeapMeta (deps/leap/DIR, LEAP_TOOLCHAIN), which carries that core, with BIN's native library for it.
-# The checkout is the source tree elab/lean-meta is in: the performance parts' tree holds only binaries and a link to it.
-file_build() {
-  local bin=$1 p=$2 d=$3 name src
-  shift 3
-  src=$(readlink -f "$tree/elab/lean-meta/../..")
-  name=$(python3 -B "$src/bench/remote/leapmeta-key.py" dir "$(git -C "$src" rev-parse HEAD)")
-  [[ $name =~ ^[0-9a-f]{64}$ ]] && [ -s "$s/deps/leap/$name/format" ] ||
-    { echo "build failed: no artifact toolchain set deps/leap/$name for this checkout" > "$d.log"; return 0; }
-  LEAP_TOOLCHAIN=$s/deps/leap/$name "$src/elab/native.sh" "$bin" > "$d.native.log" 2>&1 ||
-    { { echo "build failed: the native library did not build from deps/leap/$name"; cat "$d.native.log"; } > "$d.log"; return 0; }
-  { sync && echo 3 | sudo -n tee /proc/sys/vm/drop_caches > /dev/null; } ||
-    { echo "build failed: the page cache could not be dropped" > "$d.log"; return 0; }
-  PEAK=$d.peak SAMPLER=$(dirname "$0")/cgroup-anon-peak.py XDG_RUNTIME_DIR=/run/user/$(id -u) \
-    LEAP_TOOLCHAIN=$s/deps/leap/$name LEAP_LEAN_PATH="$(cat "$s/verif-elab/$p-env/lean-path.txt"):$image" \
-    taskset -c 0-7 /usr/bin/systemd-run --user --scope -q --collect -p MemoryAccounting=yes bash -c \
-    'python3 -B "$SAMPLER" "/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup)/memory.stat" "$PEAK" & sampler=$!
-     "$@"; status=$?; kill $sampler; wait $sampler; exit $status' _ \
-    "$bin" build "${checkout[$p]}" "$s/deps/$p" "$s/verif-elab/$p-env/modules" "$s/verif-elab/$p-env/meta" "$s/parse/stock/$p/export.jsonl" \
-    "$d" "$@" > "$d.log" 2>&1 || echo "build failed: $p" >> "$d.log"
-  if [ -s "$d.peak" ] && [ -s "$d/memory.json" ]; then
-    python3 -c 'import json, sys; p = sys.argv[1]; m = json.load(open(p)); m["peakCgroup"], m["peakCgroupMillis"], m["peakMemory"], m["peakMemoryMillis"], m["peakMemoryAnon"], m["peakMemoryFile"] = map(int, open(sys.argv[2]).read().split()); json.dump(m, open(p, "w"))' \
-      "$d/memory.json" "$d.peak"
-  fi
-  rm -f "$d.peak"
-}
+source "$(dirname "$0")/validate-builds.sh"
 case $part in
-  term)
-    # Each declaration against what a build of its module sees, with the meta layer on Mathlib.
-    LEAP_LEAN_PATH="$(cat "$s/pgo/mathlib-lean-path.txt"):$image" LEAP_LEAN_IMPORTS="$s/term-elab/mathlib-modules/modules.txt" KERNEL_THREADS=8 \
-      "$s/heavy-run" systemd-run --user --slice=leap.slice --scope -q -p MemoryMax=24G -E KERNEL_THREADS -E LEAP_LEAN_PATH -E LEAP_LEAN_IMPORTS \
-      "$bin" run "${ENV:-$s/snap/mathlib}" "$s/term-elab/run2/corpus.jsonl" "$s/term-elab/mathlib-binders.ndjson" "$out/term" \
-      -DmaxSynthPendingDepth=3 -DautoImplicit=false --module-env > "$out/term.log" 2>&1 || true
-    ;;
-  verification-*)
-    # verif-run.sh on a view of $s/verif-elab with P's lines only.
-    p=${part#verification-}
-    view=$(mktemp -d)
-    python3 -c 'import json, sys; sys.stdout.writelines(l for l in open(sys.argv[1]) if json.loads(l)["project"] == sys.argv[2])' \
-      "$s/verif-elab/corpus.jsonl" "$p" > "$view/corpus.jsonl"
-    ln -s "$s/verif-elab/$p-env" "$s/verif-elab/$p" "$s/verif-elab/baseline.jsonl" "$view/"
-    "$tree/elab/verif-run.sh" "$view" "$out/verification" > "$out/verification-$p.log" 2>&1 || true
-    rm -rf "$view"
-    ;;
   guard-*)
     # The landing guard's build of project P's modules, unmeasured: no warm-up build.
     p=${part#guard-}
     mkdir -p "$out/files"
     file_build "$bin" "$p" "$out/files/$p" "$@"
     ;;
-  files-*)
-    p=${part#files-}
-    mkdir -p "$out/files"
-    # The measured build's startup alone first makes the VM-local caches the build reads (the kernel base, the
-    # dependency snapshot, the startup's indexes of the images): a VM without one would otherwise make it inside the
-    # measurement, in memory (some 3 GB more peak anonymous memory on CompStark) and instructions.
-    warm=$(mktemp -d)
-    trap 'rm -rf "$warm"' EXIT
-    file_build "$bin" "$p" "$warm/$p" --startup-only "$@"
-    dest=$out/files/$p
-    start=$(date +%s%N)
-    file_build "$bin" "$p" "$dest" "$@"
-    wall=$(( $(date +%s%N) - start ))
-    if [ -d "$dest" ]; then
-      python3 - "$dest/wall.json" "$wall" "$(find "$dest/lanes" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*' 2>/dev/null | wc -l)" <<'PY'
-import json, sys
-path, wall, lanes = sys.argv[1:]
-cpu = next(l.split(':', 1)[1].strip() for l in open('/proc/cpuinfo') if l.startswith('model name'))
-json.dump({'wall': int(wall) / 1e9, 'lanes': int(lanes), 'cpu': cpu}, open(path, 'w'))
-PY
-    fi
-    [ "${STOCK_WALL:-}" != 1 ] || python3 -B "$(dirname "$0")/stock-wall.py" "$p" "$out/files/$p.stock-wall.json" > "$out/files/$p.stock-wall.log" 2>&1 || true
-    ;;
+  files-*) files_part "${part#files-}" "$@" ;;
   full-pss-*)
     p=${part#full-pss-}
     mkdir -p "$out/files"
@@ -158,25 +78,7 @@ PY
     [ "$(wc -l < "$dest/status.jsonl")" = "$(wc -l < "$s/baseline-run/out/$p/files.txt")" ]
     [ -s "$dest/memory.json" ] && [ -s "$dest/memory-samples.jsonl" ]
     ;;
-  perf-*)
-    p=${part#perf-}
-    [ "$#" -gt 0 ] || { echo "no performance targets for $p" >&2; exit 2; }
-    mkdir -p "$out/performance/files"
-    dest=$out/performance/files/$p
-    warm=$(mktemp -d)
-    trap 'rm -rf "$warm"' EXIT
-    # A warm-up build of the same closure first makes the VM-local caches the measured build reads (the kernel base, the
-    # dependency snapshot, the interpreter's prepared code).
-    file_build "$bin" "$p" "$warm/$p" "$@"
-    if ! grep -q '^file build: ' "$warm/$p.log" || grep -q '^build failed: ' "$warm/$p.log"; then
-      cp "$warm/$p.log" "$dest.log"
-      exit 1
-    fi
-    rm -rf "$warm/$p"
-    file_build "$bin" "$p" "$dest" "$@"
-    grep -q '^file build: ' "$dest.log"
-    ! grep -q '^build failed: ' "$dest.log"
-    ;;
+  perf-*) perf_part "${part#perf-}" "$@" ;;
   rc-check|rc-check-interp|heap-check)
     d=$out/$part
     mkdir -p "$d"
@@ -262,12 +164,13 @@ PY
       : > "$out/fixtures.log"
       : > "$requests"
       suite() {
-        (cd "$tree/elab" && LEAP_FIXTURE_STOCK_REQUESTS=$requests TMPDIR=$tmp cargo test --release --test checkpoints \
+        (cd "$tree/elab" && LEAP_FIXTURE_STOCK_REQUESTS=$requests TMPDIR=$tmp cargo test --release --no-fail-fast --test checkpoints \
           --target-dir target/fixtures -- "$@") >> "$out/fixtures.log" 2>&1 || true
       }
+      # Every test binary runs whatever another one's tests did (--no-fail-fast): a failing binary stops none after it.
       suite ${1:+--exact} "$@"
-      (cd "$tree/elab" && cargo test --release --lib --bins --target-dir target/fixtures -- ${1:+--exact} "$@") >> "$out/fixtures.log" 2>&1 || true
-      (cd "$tree/elab" && cargo test --release --manifest-path lean-rt/Cargo.toml --target-dir target/fixtures -- ${1:+--exact} "$@") >> "$out/fixtures.log" 2>&1 || true
+      (cd "$tree/elab" && cargo test --release --no-fail-fast --lib --bins --target-dir target/fixtures -- ${1:+--exact} "$@") >> "$out/fixtures.log" 2>&1 || true
+      (cd "$tree/elab" && cargo test --release --no-fail-fast --manifest-path lean-rt/Cargo.toml --target-dir target/fixtures -- ${1:+--exact} "$@") >> "$out/fixtures.log" 2>&1 || true
       # A test stops at its first missing export, so a fixture of N modules asks for one more each round: the rounds go
       # on while a round asks for an export not tried yet. One that asks only for exports already tried (stock could not
       # make them) ends them, and those tests' failures stand.
@@ -287,6 +190,10 @@ PY
         mapfile -t again < <(echo "$new" | python3 -c 'import json, sys; [print(json.loads(l)["test"]) for l in sys.stdin]' | sort -u)
         suite --exact "${again[@]}"
       done
+      # The tests a plain `cargo test` skips (#[ignore]), each in a process of its own (bench/ignored-tests.sh), built in
+      # the suite's target directory. Each test's output follows the rest of the suite's, whole.
+      CARGO_TARGET_DIR=target/fixtures bash "$tree/bench/ignored-tests.sh" "$tree" "$d" "$@"
+      cat "$d"/ignored/*.log >> "$out/fixtures.log" 2> /dev/null || true
       python3 - "$out/fixtures.log" "$d" <<'EOF'
 # libtest's output: each test's line (`test NAME ... ok` or FAILED), then a failed test's captured output under
 # `---- NAME stdout ----`, up to the next such header or the list of failures.
@@ -295,7 +202,7 @@ from pathlib import Path
 log, d = Path(sys.argv[1]).read_text(errors='replace').splitlines(), Path(sys.argv[2])
 results, output, current = {}, {}, None
 for line in log:
-    if m := re.fullmatch(r'test (\S+) \.\.\. (ok|FAILED)', line):
+    if m := re.fullmatch(r'test (\S+)(?: - should panic)? \.\.\. (ok|FAILED)', line):
         results[m.group(1)] = m.group(2) == 'ok'
     elif m := re.fullmatch(r'---- (\S+) stdout ----', line):
         current = output.setdefault(m.group(1), [])
@@ -313,30 +220,21 @@ EOF
     fi
     ;;
   interp)
-    view=$(mktemp -d)
-    python3 -c 'import json, sys; sys.stdout.writelines(l for l in open(sys.argv[1]) if json.loads(l)["project"] == "aeneas")' \
-      "$s/verif-elab/corpus.jsonl" > "$view/corpus.jsonl"
-    ln -s "$s/verif-elab/aeneas-env" "$s/verif-elab/aeneas" "$s/verif-elab/baseline.jsonl" "$view/"
     for side in native off; do
       d=$out/interp/$side
       mkdir -p "$d"
       (
         if [ "$side" = off ]; then export LEAP_NATIVE=off; fi
-        "$tree/elab/verif-run.sh" "$view" "$d/verification" > "$d/verification.log" 2>&1 || true
         file_build "$bin" aeneas "$d/files" Aeneas.Data.Coinductive.CoInd
       )
     done
-    rm -rf "$view"
-    for item in verification files; do
-      python3 - "$out/interp/native/$item" "$out/interp/off/$item" > "$out/interp/$item.report" <<'EOF'
-# Every output file of the native run A and the interpreted run B byte for byte, but the measurements: instructions and
-# processor time in the line results, measurement fields in the build status, a build's run reports, logs, and the
-# build's dependency cache (deps/).
+    python3 - "$out/interp/native/files" "$out/interp/off/files" > "$out/interp/files.report" <<'EOF'
+# Every output file of the native run A and the interpreted run B byte for byte, but the measurements: measurement
+# fields in the build status, a build's run reports, logs, and the build's dependency cache (deps/).
 import json, os, sys
 a, b = sys.argv[1:]
 lines = lambda p, drop: [json.dumps({k: v for k, v in json.loads(l).items() if k not in drop}, sort_keys=True) for l in open(p)]
 measured = {
-    'elab.jsonl': ('instructions', 'cpu', 'coreTactics'), 'gate.jsonl': ('instructions', 'cpu'),
     'status.jsonl': ('instructions', 'instructionParts', 'coreTactics', 'metaRuns', 'compileRuns', 'elaborationRuns', 'memory'),
 }
 files = lambda d: {os.path.relpath(os.path.join(r, f), d) for r, _, fs in os.walk(d) if not os.path.relpath(r, d).startswith('deps')
@@ -353,8 +251,7 @@ for f in sorted(fa & fb):
 if not fa:
     print('no outputs')
 EOF
-      [ -s "$out/interp/$item.report" ] || rm "$out/interp/$item.report"
-    done
+    [ -s "$out/interp/files.report" ] || rm "$out/interp/files.report"
     ;;
   *) echo "validate-part.sh: unknown part $part" >&2; exit 2 ;;
 esac

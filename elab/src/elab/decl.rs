@@ -546,6 +546,15 @@ impl<C: Core> Elab<C> {
         self.m.module_of(owner).is_none() && !self.m.st_ref().names.is_private(key)
     }
 
+    /// Run `f` as a realization for `owner` (`realizeConst`'s action): in the environment `owner`'s context holds
+    /// ([`Elab::can_realize_for`]).
+    pub(in crate::elab) fn as_realization_of<T>(&mut self, owner: Name, f: impl FnOnce(&mut Self) -> T) -> T {
+        self.realizing.push(owner);
+        let r = f(self);
+        self.realizing.pop();
+        r
+    }
+
     /// Lean's `realizeConst` keyed on `key`: `realize` runs with a declaration name generator of its own under `key`,
     /// re-privatized under this module when private (`withDeclNameForAuxNaming`) and the context's options; unless the branch has `key` already (`realizes`), it
     /// runs on a branch (`wrapAsyncAsSnapshot`), which forks the caller's generator (`mkChild`), its index moving past
@@ -567,9 +576,7 @@ impl<C: Core> Elab<C> {
         // A private constant's auxiliary declarations are named under the realizing module, as Lean re-privatizes the
         // prefix: two modules that realize it independently declare distinct auxiliaries, which an importer of both takes.
         let base = if self.m.st_ref().names.is_private(key) { self.mk_private_name(key) } else { key };
-        self.realization_depth += 1;
-        let r = self.in_task_log(|me| me.with_realization_quot_context(|me| me.with_aux_name_base(base, realize)));
-        self.realization_depth -= 1;
+        let r = self.as_realization_of(owner, |me| me.in_task_log(|me| me.with_realization_quot_context(|me| me.with_aux_name_base(base, realize))));
         if fresh && r.is_ok() {
             self.memoize_realization(key, start);
             let made = self.realized_by[&key].consts.clone();
@@ -1150,7 +1157,7 @@ impl<C: Core> Elab<C> {
             if !self.is_simproc_decl(name)? {
                 let text = format!("Unknown constant `{}`", self.m.st_ref().names.display(name));
                 let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::UnknownConstant(name), args: Vec::new() };
-                return self.with_ref(ident, |me| Err(Ex::Error(me.structured_message(text, msg))));
+                return self.with_ref(ident, |me| Err(Ex::error(me.structured_message(text, msg))));
             }
             vec![name]
         };
@@ -1177,7 +1184,9 @@ impl<C: Core> Elab<C> {
                     }
                 } else {
                     let (simp, depth) = (self.m.n("simp"), self.scopes.len());
-                    if self.m.erase_simp(simp, decl, depth) {
+                    let origins = self.with_simp_scope(|scope| self.m.simp_set(simp).and_then(|s| s.erase_origins(decl, scope)));
+                    if let Some(origins) = origins {
+                        self.m.erase_simp(simp, origins, depth);
                         // Lean code's `getSimpTheorems` reads the extension state the attribute's `erase` modifies.
                         self.lean_meta_erase_local_simp(simp, decl)?;
                     } else {
@@ -1332,9 +1341,10 @@ impl<C: Core> Elab<C> {
                                 self.m.set_lctx(lctx);
                                 if let Err(e) = r {
                                     self.restore_elab(&saved);
-                                    let cause = match e {
-                                        crate::meta::Ex::Error(msg) => MsgData::Captured(msg),
-                                        _ => self.ex_text(&e).into(),
+                                    let cause = match e.into_error() {
+                                        Ok(msg) => MsgData::Captured(msg),
+                                        Err(e) if e.is_runtime() => return Err(e),
+                                        Err(e) => self.ex_text(&e).into(),
                                     };
                                     return self.with_ref(binder, |me| me.throw_msg(error(cause)));
                                 }
@@ -1638,10 +1648,10 @@ impl<C: Core> Elab<C> {
     /// logged, and each value becomes a `sorry` of its header at its name; runtime errors and the other exceptions
     /// propagate.
     pub(super) fn log_fun_values_failure(&mut self, ex: crate::meta::Ex) -> R<()> {
-        use crate::meta::Ex;
-        match ex {
-            Ex::Error(_) | Ex::Abort | Ex::AbortTerm | Ex::AbortTactic if !ex.is_runtime() => self.log_exception(&ex),
-            ex => Err(ex),
+        if ex.is_error() || ex.is_abort() || ex.is_abort_term() || ex.is_abort_tactic() {
+            self.log_exception(ex)
+        } else {
+            Err(ex)
         }
     }
 
@@ -1923,8 +1933,8 @@ impl<C: Core> Elab<C> {
             self.in_task_log(|me| me.elaborate_decl_body(inputs).and_then(|proof| {
                 me.commit_async_decl_body(proof, commit)
             }).or_else(|ex| {
-                me.log_exception(&ex)?;
-                Err(Ex::Abort)
+                me.log_exception(ex)?;
+                Err(Ex::abort())
             }))
         } else {
             self.elaborate_decl_body(inputs)
@@ -1936,7 +1946,7 @@ impl<C: Core> Elab<C> {
             // The proof's tree retains the options in force while its enclosing declaration elaborates.
             let context = match self.lean_meta_command_info_context() {
                 Some(Ok(context)) => Context::SavedCommand(context),
-                Some(Err(message)) => return Err(Ex::Error(message.into())),
+                Some(Err(message)) => return Err(Ex::error(message)),
                 None => Context::Command,
             };
             self.info.trees.push(Tree::Context(context, Box::new(body)));
@@ -1968,7 +1978,7 @@ impl<C: Core> Elab<C> {
                 else { unreachable!("a constant binder is not postponed") };
             let context = match self.lean_meta_command_info_context() {
                 Some(Ok(context)) => Context::SavedCommand(context),
-                Some(Err(message)) => return Err(Ex::Error(message.into())),
+                Some(Err(message)) => return Err(Ex::error(message)),
                 None => Context::Command,
             };
             self.info.trees.push(Tree::Context(context, Box::new(Tree::Node(binder, Vec::new()))));
@@ -1993,6 +2003,7 @@ impl<C: Core> Elab<C> {
         // The body under `withDeclName`: a fresh name generator, whose child the branch takes (`mkChild` of index 1).
         let aux_lemmas = self.module_aux_lemmas.len();
         let matchers = self.module_matchers.len();
+        let lean_aux_lemmas = if fork { self.aux_lemma_cache_mark() } else { None };
         if fork {
             self.proof_branch_starts.insert(decl_name, self.effects.consts.len());
         }
@@ -2022,6 +2033,9 @@ impl<C: Core> Elab<C> {
         let branch = fork.then_some(branch_idx);
         if fork {
             self.truncate_module_lists(self.aux_decls.len(), aux_lemmas, matchers);
+            if let Some(mark) = lean_aux_lemmas {
+                self.restore_aux_lemma_cache(mark);
+            }
         }
         let outer = self.m.ctx_erase(saved, &header_ids);
         self.m.set_lctx(outer);
@@ -2322,16 +2336,13 @@ impl<C: Core> Elab<C> {
             depth += 1;
             let s = self.save_elab();
             let lctx = self.m.lctx();
-            match k(self) {
-                Err(Ex::AutoBound(n)) => {
-                    self.restore_elab(&s);
-                    self.m.set_lctx(lctx);
-                    let t = self.m.new_type_mvar();
-                    let x = self.m.push_local(n, t, None, BI::Implicit, false);
-                    self.auto_bound.as_mut().unwrap().push(x);
-                }
-                r => break r,
-            }
+            let r = k(self);
+            let Some(n) = r.as_ref().err().and_then(Ex::auto_bound_name) else { break r };
+            self.restore_elab(&s);
+            self.m.set_lctx(lctx);
+            let t = self.m.new_type_mvar();
+            let x = self.m.push_local(n, t, None, BI::Implicit, false);
+            self.auto_bound.as_mut().unwrap().push(x);
         };
         for _ in 0..depth {
             self.m.dec_rec_depth();

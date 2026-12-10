@@ -167,15 +167,12 @@ theorem join_abandoned_loop_frame :
   sorry
 
 /-- Dispatching workers forks the terms for each one and, when a spawn fails, joins those already running: on either verdict a settlement step. -/
-theorem dispatch_loop_frame {W T1 : Type}
-    (iO : core.ops.function.FnOnce W Unit
-      (((core.result.Result Unit (Usize × error_ast.Error error.Diagnostic)) ×
-        nbe.Store × Bool × Bool × alloc.vec.Vec (Usize × Usize)) × Bool))
-    (iM : core.ops.function.FnMut T1 (Usize × term.Terms × nbe.Store) W) :
+theorem dispatch_loop_frame {T1 : Type}
+    (iM : core.ops.function.FnMut T1 (Usize × term.Terms × nbe.Store) parse.Work) :
     ∀ (it : core.ops.range.Range Usize) (a b : parse.Input) (wk : T1) (d : alloc.vec.Vec parse.Dispatched)
       (r : core.result.Result (alloc.vec.Vec parse.Dispatched) String),
       StoreOK a.t.u.levels a.t.scope → LevelArenaWF a.t.u.levels → InstOK a.t → FlushNameTablesOK a.env →
-      parse.Input.dispatch_loop iO iM it a wk d = Result.ok (r, b) → SettleFrame a b := by
+      parse.Input.dispatch_loop iM it a wk d = Result.ok (r, b) → SettleFrame a b := by
   sorry
 
 /-- Dispatching the queued jobs as a batch is a settlement step on either verdict. -/

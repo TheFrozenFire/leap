@@ -1,10 +1,9 @@
 module
 
-public import LeapRefinement.Host.Generated
+public import LeapRefinement.Host.Generated.Bodies
 public import LeapRefinement.Host.Runtime
 
-/-! Entry code for the two closures submitted to the checking pool. The capture
-selects the generated worker entry and the matching catch instruction. -/
+/-! Entry code for work submitted to the checking pool: the derived core of `Work::run`. -/
 
 @[expose] public section
 
@@ -12,10 +11,7 @@ namespace Leap.Host.Occurrence
 
 open Leap.Host.Generated
 
-noncomputable def workerEntryCode {A : ABI} (capture : WorkerClosure) :
-    EntryCode (Entry.work (A := A) capture) :=
-  match capture with
-  | .cursor c => ⟨_, (runClosureProgram_0 c ()).body, id⟩
-  | .shared c => ⟨_, (runClosureProgram_1 c ()).body, id⟩
+noncomputable def workerEntryCode {A : ABI} (work : Kernel.parse.Work) : EntryCode (Entry.work (A := A) work) :=
+  ⟨_, Body.Kernel.parse.Work.run work, id⟩
 
 end Leap.Host.Occurrence

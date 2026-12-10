@@ -69,16 +69,11 @@ inductive BracketStep {A p} (code : CodeTable A) (owner : Activation p) :
         (⟨⟨owner.lane,t⟩, some owner, .site (.onceLockGetOrInit k l) (c, fn), child⟩ :: stack)
         (some (.onceLockInit t k l c val))
         n (⟨⟨owner.lane,t⟩, some owner, .site (.onceLockGetOrInit k l) (c, fn), child⟩ :: stack)
-  | registerWorkCursor {n t c h child stack} :
+  | registerWork {n t c w h child stack} :
       BracketStep code owner n
-        (⟨⟨owner.lane,t⟩, some owner, .site .run_parse_Input_dispatch_loop_0 c, child⟩ :: stack)
-        (some (.registerWork h (.cursor c)))
-        n (⟨⟨owner.lane,t⟩, some owner, .site .run_parse_Input_dispatch_loop_0 c, child⟩ :: stack)
-  | registerWorkShared {n t c h child stack} :
-      BracketStep code owner n
-        (⟨⟨owner.lane,t⟩, some owner, .site .run_parse_Input_dispatch_loop_1 c, child⟩ :: stack)
-        (some (.registerWork h (.shared c)))
-        n (⟨⟨owner.lane,t⟩, some owner, .site .run_parse_Input_dispatch_loop_1 c, child⟩ :: stack)
+        (⟨⟨owner.lane,t⟩, some owner, .site .run_parse_Input_dispatch_loop (c, w), child⟩ :: stack)
+        (some (.registerWork h w))
+        n (⟨⟨owner.lane,t⟩, some owner, .site .run_parse_Input_dispatch_loop (c, w), child⟩ :: stack)
   | enterWork {n h cap} (fresh : owner.ticket.serial = n) :
       BracketStep code owner n [] (some (.enterWork h cap)) (n+1)
         [Saved.start code owner none (.work cap)]

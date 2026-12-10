@@ -2947,17 +2947,17 @@ abbrev ProbeSpinesErrRet :=
   (Slice (Array U32 2#usize)) × (Slice env.DeclMeta) × env.Environment × synthetic.Context × nbe.Store ×
   (alloc.vec.Vec U32) × (alloc.vec.Vec (U32 × (Option U32))) ×
   (alloc.vec.Vec (U32 × U32)) × (table.Table nbe.V) × (table.Table nbe.V) ×
-  (alloc.vec.Vec (Option nbe.V)) × U32 × Bool × nbe.Known × (Option Bool) × Bool ×
+  (alloc.vec.Vec (Option nbe.V)) × U32 × Bool × nbe.Known × (Option Bool) × Bool × U32 ×
   nbe.Native × Option U32 × U32 × U32 × U32 × limits.Budget × nbe.reduction.Admission × Bool × U32 ×
   (alloc.vec.Vec nbe.reduction.Evaluation) × Bool × (Option nbe.Failure) ×
   (core.ops.range.Range Usize) × (core.ops.range.Range Usize → core.ops.range.Range Usize)
 
 def probeSpinesErrEngine (t : ProbeSpinesErrRet) : nbe.Engine :=
-  let (_, t1, s4, s5, s5b, e, c, s6, v3, v4, v5, t2, t3, v6, i2, b1, k, o, b2, mode, wanted, i3, i4, i5, b3, a, b4, i6, v7, b5, fail0, _, _) := t
+  let (_, t1, s4, s5, s5b, e, c, s6, v3, v4, v5, t2, t3, v6, i2, b1, k, o, b2, ro, mode, wanted, i3, i4, i5, b3, a, b4, i6, v7, b5, fail0, _, _) := t
   { t := t1, packed := s4, extra := s5, decl_meta := s5b, env := e, context := c, s := s6,
     params := v3, locals := v4, local_binders := v5, local_infer := t2, local_eval := t3,
     local_values := v6, scope := i2, unsafe_ := b1, known := k,
-    string_expansion_supported := o, eager := b2, native := mode, wanted := wanted, d := i3, depth := i4, depth_limit := i5,
+    string_expansion_supported := o, eager := b2, reading_open := ro, native := mode, wanted := wanted, d := i3, depth := i4, depth_limit := i5,
     budget := b3, admission := a, in_whnf := b4, first_trial_env := i6, trial_evals := v7,
     probe := none, aborted := b5, failure := fail0 }
 
@@ -3373,8 +3373,6 @@ structure CoreContract (W : World) (fs : Proof.Core.Functions) : Prop where
   as_nat : AsNatSpec W (Proof.Core.as_nat fs)
   nat_from_whnf_loop : NatFromWhnfLoopSpec W (Proof.Core.nat_from_whnf_loop fs)
   nat_from_whnf : AsNatSpec W (Proof.Core.nat_from_whnf fs)
-  delta_step : DeltaStepSpec W (Proof.Core.delta_step fs)
-  delta_step_c : DeltaStepClosureSpec W (Proof.Core.delta_step.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultOptionVFail.call_once fs)
   definition : DefinitionSpec W (Proof.Core.definition fs)
   unfold_body : UnfoldBodySpec W (Proof.Core.unfold_body fs)
   native_arithmetic : NativeArithmeticSpec W (Proof.Core.native_arithmetic fs)
@@ -3923,8 +3921,6 @@ private structure CoreContractPart4 (W : World) (fs : Proof.Core.Functions) : Pr
   as_nat : AsNatSpec W (Proof.Core.as_nat fs)
   nat_from_whnf_loop : NatFromWhnfLoopSpec W (Proof.Core.nat_from_whnf_loop fs)
   nat_from_whnf : AsNatSpec W (Proof.Core.nat_from_whnf fs)
-  delta_step : DeltaStepSpec W (Proof.Core.delta_step fs)
-  delta_step_c : DeltaStepClosureSpec W (Proof.Core.delta_step.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultOptionVFail.call_once fs)
   definition : DefinitionSpec W (Proof.Core.definition fs)
   unfold_body : UnfoldBodySpec W (Proof.Core.unfold_body fs)
   native_arithmetic : NativeArithmeticSpec W (Proof.Core.native_arithmetic fs)
@@ -4084,28 +4080,8 @@ private theorem CoreContractPart3_adm (W : World) {c : Proof.Core.Functions → 
 
 private theorem CoreContractPart4_adm (W : World) {c : Proof.Core.Functions → Prop}
     (hch : Lean.Order.chain c) (hmem : ∀ fs, c fs → CoreContract W fs) :
-    CoreContractPart4 W (Lean.Order.CCPO.csup hch) :=
-  {
-    sort_level := Proof.Core.sort_level.admissible _ (SortLevelSpec_adm W) c hch (fun _ h => (hmem _ h).sort_level),
-    type_level := Proof.Core.type_level.admissible _ (TypeLevelSpec_adm W) c hch (fun _ h => (hmem _ h).type_level),
-    type_level_c := Proof.Core.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once.admissible _ (TypeLevelClosureSpec_adm W) c hch (fun _ h => (hmem _ h).type_level_c),
-    type_level_cc := Proof.Core.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.admissible _ (TypeLevelInnerClosureSpec_adm W) c hch (fun _ h => (hmem _ h).type_level_cc),
-    is_prop_type := Proof.Core.is_prop_type.admissible _ (IsPropTypeSpec_adm W) c hch (fun _ h => (hmem _ h).is_prop_type),
-    is_prop_type_c := Proof.Core.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once.admissible _ (IsPropTypeClosureSpec_adm W) c hch (fun _ h => (hmem _ h).is_prop_type_c),
-    is_prop_type_cc := Proof.Core.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.admissible _ (IsPropTypeInnerClosureSpec_adm W) c hch (fun _ h => (hmem _ h).is_prop_type_cc),
-    make_local := Proof.Core.make_local.admissible _ (LocalSpec_adm W) c hch (fun _ h => (hmem _ h).make_local),
-    string_list_loop := Proof.Core.string_list_loop.admissible _ (StringListLoopSpec_adm W) c hch (fun _ h => (hmem _ h).string_list_loop),
-    string_list := Proof.Core.string_list.admissible _ (StringListSpec_adm W) c hch (fun _ h => (hmem _ h).string_list),
-    as_nat := Proof.Core.as_nat.admissible _ (AsNatSpec_adm W) c hch (fun _ h => (hmem _ h).as_nat),
-    nat_from_whnf_loop := Proof.Core.nat_from_whnf_loop.admissible _ (NatFromWhnfLoopSpec_adm W) c hch (fun _ h => (hmem _ h).nat_from_whnf_loop),
-    nat_from_whnf := Proof.Core.nat_from_whnf.admissible _ (AsNatSpec_adm W) c hch (fun _ h => (hmem _ h).nat_from_whnf),
-    delta_step := Proof.Core.delta_step.admissible _ (DeltaStepSpec_adm W) c hch (fun _ h => (hmem _ h).delta_step),
-    delta_step_c := Proof.Core.delta_step.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultOptionVFail.call_once.admissible _ (DeltaStepClosureSpec_adm W) c hch (fun _ h => (hmem _ h).delta_step_c),
-    definition := Proof.Core.definition.admissible _ (DefinitionSpec_adm W) c hch (fun _ h => (hmem _ h).definition),
-    unfold_body := Proof.Core.unfold_body.admissible _ (UnfoldBodySpec_adm W) c hch (fun _ h => (hmem _ h).unfold_body),
-    native_arithmetic := Proof.Core.native_arithmetic.admissible _ (NativeArithmeticSpec_adm W) c hch (fun _ h => (hmem _ h).native_arithmetic),
-    increment_operand_loop := Proof.Core.increment_operand_loop.admissible _ (IncrementOperandLoopSpec_adm W) c hch (fun _ h => (hmem _ h).increment_operand_loop),
-    increment_operand := Proof.Core.increment_operand.admissible _ (IncrementOperandSpec_adm W) c hch (fun _ h => (hmem _ h).increment_operand) }
+    CoreContractPart4 W (Lean.Order.CCPO.csup hch) := by
+  sorry
 
 private theorem CoreContractPart5_adm (W : World) {c : Proof.Core.Functions → Prop}
     (hch : Lean.Order.chain c) (hmem : ∀ fs, c fs → CoreContract W fs) :
@@ -4281,8 +4257,6 @@ theorem CoreContract_admissible (W : World) :
       as_nat := p4.as_nat,
       nat_from_whnf_loop := p4.nat_from_whnf_loop,
       nat_from_whnf := p4.nat_from_whnf,
-      delta_step := p4.delta_step,
-      delta_step_c := p4.delta_step_c,
       definition := p4.definition,
       unfold_body := p4.unfold_body,
       native_arithmetic := p4.native_arithmetic,

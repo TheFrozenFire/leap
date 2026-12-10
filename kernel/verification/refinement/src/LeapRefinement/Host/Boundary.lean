@@ -2,13 +2,14 @@
 module
 
 public import LeapRefinement.EndStatement.Calls
-public import LeapRefinement.Host.Generated
+public import LeapRefinement.Host.Generated.Recovers
+public meta import LeapRefinement.Host.Refused
 
 @[expose] public section
 noncomputable section
 namespace Leap.EndStatement
 
-open Aeneas Aeneas.Std Leap.Host Leap.Host.Generated
+open Aeneas Aeneas.Std Leap.Host Leap.Host.Generated Leap.Host.Occurrence
 
 def ArmWitness : Call → Type
   | .newInput _ => Kernel.parse.Input
@@ -145,37 +146,59 @@ structure ArmEquation where
 
 def armEquation : (ev : CallEvent) → ArmWitness ev.call → ArmEquation
   | ⟨.newInput threads, _, _, _, _⟩, inp' =>
-    ⟨_, inp', Kernel.parse.Input.new threads, inputNewCore threads⟩
+    ⟨_, inp', Kernel.parse.Input.new threads, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.Input.new threads) (Leap.Host.Generated.Body.Kernel.parse.Input.new.recovers threads)).implementation⟩
   | ⟨.strName _ pfx s, _, ret, _, _⟩, ⟨⟨inp, inp'⟩, hs⟩ =>
-    ⟨_, (ret, inp'), Kernel.parse.Input.str_name inp pfx (stringToStr s hs), Implementation.lift (σ := signature) (call := sourceCall) (Kernel.parse.Input.str_name inp pfx (stringToStr s hs))⟩
+    ⟨_, (ret, inp'), Kernel.parse.Input.str_name inp pfx (stringToStr s hs), (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.Input.str_name inp pfx (stringToStr s hs)) (Leap.Host.Generated.Body.Kernel.parse.Input.str_name.recovers inp pfx (stringToStr s hs))).implementation⟩
   | ⟨.numName _ pfx k, _, ret, _, _⟩, ⟨inp, inp'⟩ =>
-    ⟨_, (ret, inp'), Kernel.parse.Input.num_name inp pfx k, Implementation.lift (σ := signature) (call := sourceCall) (Kernel.parse.Input.num_name inp pfx k)⟩
+    ⟨_, (ret, inp'), Kernel.parse.Input.num_name inp pfx k, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.Input.num_name inp pfx k) (Leap.Host.Generated.Body.Kernel.parse.Input.num_name.recovers inp pfx k)).implementation⟩
   | ⟨.level _ u, _, ret, _, _⟩, ⟨inp, inp'⟩ =>
-    ⟨_, (ret, inp'), Kernel.parse.Input.level inp u, Implementation.lift (σ := signature) (call := sourceCall) (Kernel.parse.Input.level inp u)⟩
+    ⟨_, (ret, inp'), Kernel.parse.Input.level inp u, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.Input.level inp u) (Leap.Host.Generated.Body.Kernel.parse.Input.level.recovers inp u)).implementation⟩
   | ⟨.node _ e, _, ret, _, _⟩, ⟨inp, inp'⟩ =>
-    ⟨_, (ret, inp'), Kernel.parse.Input.node inp e, Implementation.lift (σ := signature) (call := sourceCall) (Kernel.parse.Input.node inp e)⟩
+    ⟨_, (ret, inp'), Kernel.parse.Input.node inp e, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.Input.node inp e) (Leap.Host.Generated.Body.Kernel.parse.Input.node.recovers inp e)).implementation⟩
   | ⟨.declare _ d, _, ret, _, _⟩, ⟨inp, inp'⟩ =>
-    ⟨_, (ret, inp'), Kernel.declaration.Input.declare inp d, declareCore inp d⟩
+    ⟨_, (ret, inp'), Kernel.declaration.Input.declare inp d, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.declaration.Input.declare inp d) (Leap.Host.Generated.Body.Kernel.declaration.Input.declare.recovers inp d)).implementation⟩
   | ⟨.flush _, _, ret, _, _⟩, ⟨inp, inp'⟩ =>
-    ⟨_, (ret, inp'), Kernel.parse.Input.flush inp, flushCore inp⟩
+    ⟨_, (ret, inp'), Kernel.parse.Input.flush inp, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.Input.flush inp) (Leap.Host.Generated.Body.Kernel.parse.Input.flush.recovers inp)).implementation⟩
   | ⟨.checkpoint _, _, _, _, _⟩, ⟨inp, inp', rawRet⟩ =>
-    ⟨_, (rawRet, inp'), Kernel.parse.transaction.Input.checkpoint inp, ⟨(checkpointCore inp).core, checkpointCore_factors inp⟩⟩
+    ⟨_, (rawRet, inp'), Kernel.parse.transaction.Input.checkpoint inp, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint inp) (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint.recovers inp)).implementation⟩
   | ⟨.commitCp _ _, _, ret, _, _⟩, ⟨inp, inp', cp⟩ =>
-    ⟨_, (ret, inp'), Kernel.parse.transaction.Input.commit_checkpoint inp cp, commitCore inp cp⟩
+    ⟨_, (ret, inp'), Kernel.parse.transaction.Input.commit_checkpoint inp cp, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.commit_checkpoint inp cp) (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.commit_checkpoint.recovers inp cp)).implementation⟩
   | ⟨.rollbackCp _ _, _, ret, _, _⟩, ⟨inp, inp', cp⟩ =>
-    ⟨_, (ret, inp'), Kernel.parse.transaction.Input.rollback inp cp, rollbackCore inp cp⟩
+    ⟨_, (ret, inp'), Kernel.parse.transaction.Input.rollback inp cp, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.rollback inp cp) (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.rollback.recovers inp cp)).implementation⟩
   | ⟨.whnfUnder _ params e n, _, ret, _, _⟩, ⟨⟨inp, inp'⟩, hp⟩ =>
-    ⟨_, (ret, inp'), Kernel.parse.query.Input.whnf_under inp (listToVec params hp) e n, whnfCore inp (listToVec params hp) e n⟩
+    ⟨_, (ret, inp'), Kernel.parse.query.Input.whnf_under inp (listToVec params hp) e n, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.query.Input.whnf_under inp (listToVec params hp) e n) (Leap.Host.Generated.Body.Kernel.parse.query.Input.whnf_under.recovers inp (listToVec params hp) e n)).implementation⟩
   | ⟨.inferUnder _ params e n, _, ret, _, _⟩, ⟨⟨inp, inp'⟩, hp⟩ =>
-    ⟨_, (ret, inp'), Kernel.parse.query.Input.infer_under inp (listToVec params hp) e n, inferCore inp (listToVec params hp) e n⟩
+    ⟨_, (ret, inp'), Kernel.parse.query.Input.infer_under inp (listToVec params hp) e n, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.query.Input.infer_under inp (listToVec params hp) e n) (Leap.Host.Generated.Body.Kernel.parse.query.Input.infer_under.recovers inp (listToVec params hp) e n)).implementation⟩
   | ⟨.defEqUnder _ params a b n, _, ret, _, _⟩, ⟨⟨inp, inp'⟩, hp⟩ =>
-    ⟨_, (ret, inp'), Kernel.parse.query.Input.is_def_eq_under inp (listToVec params hp) a b n, defEqCore inp (listToVec params hp) a b n⟩
-  | ⟨.inspect _ op, _, ret, _, _⟩, inp =>
-    ⟨_, ret, op.run inp, Implementation.lift (σ := signature) (call := sourceCall) (op.run inp)⟩
-  | ⟨.viewOp _ op, _, ret, _, _⟩, ⟨inp, inp'⟩ =>
-    ⟨_, (ret, inp'), op.run inp, Implementation.lift (σ := signature) (call := sourceCall) (op.run inp)⟩
+    ⟨_, (ret, inp'), Kernel.parse.query.Input.is_def_eq_under inp (listToVec params hp) a b n, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.query.Input.is_def_eq_under inp (listToVec params hp) a b n) (Leap.Host.Generated.Body.Kernel.parse.query.Input.is_def_eq_under.recovers inp (listToVec params hp) a b n)).implementation⟩
+  | ⟨.inspect _ (.getDecl n), _, ret, _, _⟩, inp =>
+    ⟨_, ret, Kernel.parse.Input.get_decl inp n, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.Input.get_decl inp n) (Leap.Host.Generated.Body.Kernel.parse.Input.get_decl.recovers inp n)).implementation⟩
+  | ⟨.inspect _ (.nameKey n), _, ret, _, _⟩, inp =>
+    ⟨_, ret, Kernel.parse.Input.name_key inp n, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.Input.name_key inp n) (Leap.Host.Generated.Body.Kernel.parse.Input.name_key.recovers inp n)).implementation⟩
+  | ⟨.inspect _ (.nameText n), _, ret, _, _⟩, inp =>
+    ⟨_, ret, Kernel.parse.Input.name_text inp n, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.Input.name_text inp n) (Leap.Host.Generated.Body.Kernel.parse.Input.name_text.recovers inp n)).implementation⟩
+  | ⟨.inspect _ (.nameCount), _, ret, _, _⟩, inp =>
+    ⟨_, ret, Kernel.parse.Input.name_count inp, Implementation.lift (σ := signature) (call := sourceCall) (Kernel.parse.Input.name_count inp)⟩
+  | ⟨.inspect _ (.getLevel l), _, ret, _, _⟩, inp =>
+    ⟨_, ret, Kernel.parse.Input.get_level inp l, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.Input.get_level inp l) (Leap.Host.Generated.Body.Kernel.parse.Input.get_level.recovers inp l)).implementation⟩
+  | ⟨.inspect _ (.getNode e), _, ret, _, _⟩, inp =>
+    ⟨_, ret, Kernel.parse.Input.get_node inp e, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.Input.get_node inp e) (Leap.Host.Generated.Body.Kernel.parse.Input.get_node.recovers inp e)).implementation⟩
+  | ⟨.inspect _ (.termCounts), _, ret, _, _⟩, inp =>
+    ⟨_, ret, Kernel.parse.Input.term_counts inp, Implementation.lift (σ := signature) (call := sourceCall) (Kernel.parse.Input.term_counts inp)⟩
+  | ⟨.inspect _ (.visibleConstant n), _, ret, _, _⟩, inp =>
+    ⟨_, ret, Kernel.parse.views.Input.visible_constant inp n, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.views.Input.visible_constant inp n) (Leap.Host.Generated.Body.Kernel.parse.views.Input.visible_constant.recovers inp n)).implementation⟩
+  | ⟨.inspect _ (.declared n), _, ret, _, _⟩, inp =>
+    ⟨_, ret, Kernel.parse.views.Input.declared inp n, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.views.Input.declared inp n) (Leap.Host.Generated.Body.Kernel.parse.views.Input.declared.recovers inp n)).implementation⟩
+  | ⟨.inspect _ (.repeated n), _, ret, _, _⟩, inp =>
+    ⟨_, ret, Kernel.parse.views.Input.repeated inp n, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.views.Input.repeated inp n) (Leap.Host.Generated.Body.Kernel.parse.views.Input.repeated.recovers inp n)).implementation⟩
+  | ⟨.inspect _ (.viewGeneration), _, ret, _, _⟩, inp =>
+    ⟨_, ret, Kernel.parse.views.Input.view_generation inp, Implementation.lift (σ := signature) (call := sourceCall) (Kernel.parse.views.Input.view_generation inp)⟩
+  | ⟨.viewOp _ (.declarationName n), _, ret, _, _⟩, ⟨inp, inp'⟩ =>
+    ⟨_, (ret, inp'), Kernel.parse.views.Input.declaration_name inp n, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.views.Input.declaration_name inp n) (Leap.Host.Generated.Body.Kernel.parse.views.Input.declaration_name.recovers inp n)).implementation⟩
+  | ⟨.viewOp _ (.displayName n), _, ret, _, _⟩, ⟨inp, inp'⟩ =>
+    ⟨_, (ret, inp'), Kernel.parse.views.Input.display_name inp n, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.views.Input.display_name inp n) (Leap.Host.Generated.Body.Kernel.parse.views.Input.display_name.recovers inp n)).implementation⟩
   | ⟨.releaseMem _, _, ret, _, _⟩, ⟨inp, inp'⟩ =>
-    ⟨_, (ret, inp'), Kernel.parse.Input.release_checking_memory inp, Implementation.lift (σ := signature) (call := sourceCall) (Kernel.parse.Input.release_checking_memory inp)⟩
+    ⟨_, (ret, inp'), Kernel.parse.Input.release_checking_memory inp, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.Input.release_checking_memory inp) (Leap.Host.Generated.Body.Kernel.parse.Input.release_checking_memory.recovers inp)).implementation⟩
   | ⟨.takeRelease _, _, ret, _, _⟩, ⟨inp, inp'⟩ =>
     ⟨_, (ret, inp'), Kernel.parse.Input.take_large_checking_release inp, Implementation.lift (σ := signature) (call := sourceCall) (Kernel.parse.Input.take_large_checking_release inp)⟩
 
@@ -283,20 +306,24 @@ theorem stepGraph_iff_retained (st : HostState) (ev : CallEvent) :
       exact ⟨⟨⟨inp, inp'⟩, hp⟩, ⟨h0, rest⟩, eq⟩
     · rintro ⟨⟨⟨inp, inp'⟩, hp⟩, ⟨h0, rest⟩, eq⟩
       exact ⟨inp, inp', hp, h0, eq, rest⟩
-  | inspect =>
-    apply and_congr_right; intro _
-    constructor
-    · rintro ⟨inp, h0, eq, rest⟩
-      exact ⟨inp, ⟨h0, rest⟩, eq⟩
-    · rintro ⟨inp, ⟨h0, rest⟩, eq⟩
-      exact ⟨inp, h0, eq, rest⟩
-  | viewOp =>
-    apply and_congr_right; intro _
-    constructor
-    · rintro ⟨inp, inp', h0, eq, rest⟩
-      exact ⟨⟨inp, inp'⟩, ⟨h0, rest⟩, eq⟩
-    · rintro ⟨⟨inp, inp'⟩, ⟨h0, rest⟩, eq⟩
-      exact ⟨inp, inp', h0, eq, rest⟩
+  | inspect _ op =>
+    cases op
+    all_goals
+      apply and_congr_right; intro _
+      constructor
+      · rintro ⟨inp, h0, eq, rest⟩
+        exact ⟨inp, ⟨h0, rest⟩, eq⟩
+      · rintro ⟨inp, ⟨h0, rest⟩, eq⟩
+        exact ⟨inp, h0, eq, rest⟩
+  | viewOp _ op =>
+    cases op
+    all_goals
+      apply and_congr_right; intro _
+      constructor
+      · rintro ⟨inp, inp', h0, eq, rest⟩
+        exact ⟨⟨inp, inp'⟩, ⟨h0, rest⟩, eq⟩
+      · rintro ⟨⟨inp, inp'⟩, ⟨h0, rest⟩, eq⟩
+        exact ⟨inp, inp', h0, eq, rest⟩
   | releaseMem =>
     apply and_congr_right; intro _
     constructor
@@ -312,12 +339,13 @@ theorem stepGraph_iff_retained (st : HostState) (ev : CallEvent) :
     · rintro ⟨⟨inp, inp'⟩, ⟨h0, rest⟩, eq⟩
       exact ⟨inp, inp', h0, eq, rest⟩
 
-theorem sourceEq_of_bodyEq (ev : CallEvent) (w : ArmWitness ev.call)
-    {received : Cursor signature} (hm : Matches sourceCall received)
-    (h : BodyEq ev w received) : SourceEq ev w := by
+/-- A body run whose replies are the stand-ins' answers recovers the source's return. -/
+theorem sourceEq_of_bodyEq (ev : CallEvent) (w : ArmWitness ev.call) (received : Cursor signature)
+    (hm : Matches sourceCall received) (h : BodyEq ev w received) : SourceEq ev w := by
   let arm := armEquation ev w
   obtain ⟨used, eq, recover⟩ := arm.body.recovers received arm.value [] h
-  apply recover
-  simpa [eq] using hm
+  exact recover fun r hr => hm r (by rw [eq, List.append_nil]; exact hr)
+
+refuse_in_arms [alloc.io.buffered.bufwriter.BufWriter.Insts.CoreIoSeekSeek.seek, alloc.io.buffered.bufwriter.BufWriter.Insts.CoreIoSeekSeek.stream_position, alloc.io.buffered.bufwriter.BufWriter.Insts.CoreIoWriteWrite.flush, alloc.io.buffered.bufwriter.BufWriter.Insts.CoreIoWriteWrite.write, alloc.io.buffered.bufwriter.BufWriter.Insts.CoreIoWriteWrite.write_all, alloc.io.buffered.bufwriter.BufWriter.into_inner, alloc.io.buffered.bufwriter.BufWriter.with_capacity, alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, Kernel.nbe.Store.size, Kernel.snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.fs.File.Insts.CoreIoSeekSeek.seek, std.fs.File.Insts.CoreIoSeekSeek.stream_position, std.fs.File.Insts.CoreIoWriteWrite.flush, std.fs.File.Insts.CoreIoWriteWrite.write, std.fs.File.Insts.CoreIoWriteWrite.write_all, std.fs.File.sync_all, std.fs.OpenOptions.open, std.fs.remove_file, std.fs.rename, std.process.id, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, Kernel.storage.page_cache.unlock] at armEquation
 
 end Leap.EndStatement

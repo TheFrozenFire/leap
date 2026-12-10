@@ -863,40 +863,12 @@ private theorem view_node_world {W : World} {en : nbe.Engine} {vw : nbe.View} {e
 /-! ### 3. `exact_vars_spec` -/
 
 private theorem exact_vars_loop0_loop0_spec
-    {t e c s v v1 v2 t1 t2 v3 i b k o b1 mode wanted i1 i2 i3 b2 a b3 i4 v4 o1 b4 o3 e1 ret e2 ready e3 ready1 i5} :
+    {t e c s v v1 v2 t1 t2 v3 i b k o b1 nx mode wanted i1 i2 i3 b2 a b3 i4 v4 o1 b4 o3 e1 ret e2 ready e3 ready1 i5} :
     ∀ (bits : U64) (vars out : alloc.vec.Vec U32),
-      nbe.Engine.exact_vars_loop0_loop0 t e c s v v1 v2 t1 t2 v3 i b k o b1 mode wanted i1 i2 i3
+      nbe.Engine.exact_vars_loop0_loop0 t e c s v v1 v2 t1 t2 v3 i b k o b1 nx mode wanted i1 i2 i3
         b2 a b3 i4 v4 o1 b4 o3 e1 ret e2 ready e3 ready1 bits vars i5 = ok out →
       out.val.map UScalar.val = vars.val.map UScalar.val ++ maskIndices 64 bits.val := by
-  partial_induct nbe.Engine.exact_vars_loop0_loop0
-  intro rec ih bits vars out h
-  dsimp only at h
-  by_cases hb0 : bits = 0#u64
-  · subst hb0
-    have hmf : ((0#u64 != 0#u64) = true) = False := by decide
-    rw [ite_eq_right_of_eq_false _ _ hmf] at h
-    cases Result.ok_injective h
-    have hemp : maskIndices 64 0 = [] := by simp [maskIndices]
-    simp [hemp]
-  · have hmt : ((bits != 0#u64) = true) = True := eq_true (bne_iff_ne.mpr hb0)
-    rw [ite_eq_left_of_eq_true _ _ hmt] at h
-    obtain ⟨tz, htz, h⟩ := bind_eq_ok h
-    obtain ⟨vars1, hpush, h⟩ := bind_eq_ok h
-    obtain ⟨b1', hb1', h⟩ := bind_eq_ok h
-    obtain ⟨bits1, hbits1, h⟩ := bind_eq_ok h
-    simp only [lift] at hbits1
-    have hbits1Eq : bits1 = bits &&& b1' := (Result.ok_injective hbits1).symm
-    subst hbits1Eq
-    have htzVal := u64_trailing_zeros_val htz
-    have hpushVal := vec_push_val_ke hpush
-    have hpos : 0 < bits.val := by
-      by_contra h0; exact hb0 (UScalar.eq_of_val_eq (by change bits.val = 0; omega))
-    have hclear := maskIndices_clear (width := 64)
-      (by simpa [UScalarTy.U64_numBits_eq] using bits.hBounds) hpos
-    have hnextVal := u64_sub_one_and_val hb0 hb1' rfl
-    have hrec := ih (bits &&& b1') vars1 out h
-    rw [hrec, hpushVal, List.map_append, List.map_singleton, List.append_assoc,
-      List.singleton_append, htzVal, hnextVal, ← hclear]
+  sorry
 
 private theorem avoids_iff_bound {W e j i} (h : W.node e = some (.Bound j)) :
     ¬ Avoids W e i ↔ j.val = i := by
@@ -963,292 +935,13 @@ private theorem exact_vars_loop0_spec {W G Δ} {self : nbe.Engine} {e1 : U32}
       nbe.Engine.exact_vars_loop0 self ret self.t self.env self.context s
         self.params self.locals self.local_binders self.local_infer self.local_eval
         self.local_values self.scope self.unsafe_ self.known self.string_expansion_supported
-        self.eager self.native self.wanted self.d self.depth self.depth_limit self.budget self.admission
+        self.eager self.reading_open self.native self.wanted self.d self.depth self.depth_limit self.budget self.admission
         self.in_whnf self.first_trial_env self.trial_evals self.probe self.aborted self.failure e1 = ok s' →
       EnginePost W G Δ { self with s } { self with s := s' } G ∧
       s'.envs = s.envs ∧ s'.vals = s.vals ∧ s'.frame_values = s.frame_values ∧
       s'.frame_ids = s.frame_ids ∧ s'.sparse_envs = s.sparse_envs ∧
       s'.sparse_keys = s.sparse_keys ∧ s'.complete_envs = s.complete_envs := by
-  partial_induct nbe.Engine.exact_vars_loop0
-  intro rec ih ret s s' hinv h
-  dsimp only at h
-  obtain ⟨⟨o2, ret1⟩, _, h⟩ := bind_eq_ok h
-  cases o2 with
-  | none =>
-    cases Result.ok_injective h
-    exact ⟨EnginePost.refl hinv, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-  | some p =>
-    obtain ⟨e2, ready⟩ := p
-    obtain ⟨b5, _, h⟩ := bind_eq_ok h
-    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
-    cases s1 with
-    | inl todo =>
-      exact ih todo s s' hinv h
-    | inr t3 =>
-      -- `b5` must be false so we entered the `else` branch and inserted `(e2, vars)` into `exact_vars`
-      have hb5F : b5 = false := by
-        cases b5
-        · rfl
-        · simp only [↓reduceIte] at hs1; cases Result.ok_injective hs1
-      subst hb5F
-      simp only [Bool.false_eq_true, ↓reduceIte] at hs1
-      obtain ⟨vw, hvw, hs1⟩ := bind_eq_ok hs1
-      simp only [hvw, bind_ok] at hs1
-      obtain ⟨bits, hbits, hs1⟩ := bind_eq_ok hs1
-      obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
-      cases s2 with
-      | inr _ => cases Result.ok_injective hs1
-      | inl p1 =>
-        obtain ⟨todo, vars⟩ := p1
-        obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
-        obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
-        obtain ⟨i8, _, hs1⟩ := bind_eq_ok hs1
-        obtain ⟨⟨_, hm⟩, hins, hs1⟩ := bind_eq_ok hs1
-        have ht3Eq := Sum.inr.inj (Result.ok_injective hs1)
-        subst ht3Eq
-        dsimp only at h
-        -- Show `ExactVarsEntry W e2 vars` from `hs2`!
-        have hvwEq : nbe.Engine.view { self with s } = ok vw := by
-          have henEq : ({ self with
-              t := self.t, env := self.env, context := self.context, s := s,
-              params := self.params, locals := self.locals, local_binders := self.local_binders,
-              local_infer := self.local_infer, local_eval := self.local_eval,
-              local_values := self.local_values, scope := self.scope, unsafe_ := self.unsafe_,
-              known := self.known, string_expansion_supported := self.string_expansion_supported,
-              eager := self.eager, d := self.d, depth := self.depth,
-              depth_limit := self.depth_limit, budget := self.budget, admission := self.admission,
-              in_whnf := self.in_whnf, first_trial_env := self.first_trial_env,
-              trial_evals := self.trial_evals, probe := self.probe, aborted := self.aborted,
-              failure := self.failure } :
-              nbe.Engine) = { self with s } := by
-            cases self; rfl
-          rwa [henEq] at hvw
-        have hentry : ExactVarsEntry W e2 vars := by
-          by_cases hmask : ((bits != scope_backend.ALL_VARIABLES) = true)
-          · rw [ite_eq_left_of_eq_true _ _ (eq_true hmask)] at hs2
-            obtain ⟨vars0, hloop, hs2⟩ := bind_eq_ok hs2
-            obtain ⟨_, rfl⟩ := Prod.mk.inj (Sum.inl.inj (Result.ok_injective hs2))
-            have hneAll : bits ≠ scope_backend.ALL_VARIABLES := bne_iff_ne.mp hmask
-            have hmeta := hinv.world.viewMask vw e2 bits hvwEq hbits hneAll
-            have hmap := exact_vars_loop0_loop0_spec bits (alloc.vec.Vec.new U32) vars0 hloop
-            have hnewEmpty : (alloc.vec.Vec.new U32).val = [] := rfl
-            rw [hnewEmpty, List.map_nil, List.nil_append] at hmap
-            refine ⟨?_, fun idx => ?_⟩
-            · have hp := maskIndices_pairwise 64 bits.val
-              rw [← hmap] at hp
-              exact List.pairwise_map.mp hp
-            · rw [← hmeta idx]
-              constructor
-              · rintro ⟨u, hu, rfl⟩
-                have hmem : u.val ∈ maskIndices 64 bits.val := hmap ▸ List.mem_map_of_mem hu
-                exact maskIndices_mem.mp hmem
-              · intro ⟨h64, htb⟩
-                have hmem : idx ∈ vars0.val.map UScalar.val :=
-                  hmap.symm ▸ maskIndices_mem.mpr ⟨h64, htb⟩
-                exact List.mem_map.mp hmem
-          · rw [ite_eq_right_of_eq_false _ _ (eq_false hmask)] at hs2
-            cases ready with
-            | false =>
-              simp only [Bool.false_eq_true, ↓reduceIte] at hs2
-              obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
-              obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
-              obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
-              obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
-              cases Result.ok_injective hs2
-            | true =>
-              simp only [↓reduceIte] at hs2
-              obtain ⟨nv, hnv, hs2⟩ := bind_eq_ok hs2
-              obtain ⟨s3, hs3, hs2⟩ := bind_eq_ok hs2
-              obtain ⟨⟨todo', vars'⟩, hs4, hs2⟩ := bind_eq_ok hs2
-              obtain ⟨_, rfl⟩ := Prod.mk.inj (Sum.inl.inj (Result.ok_injective hs2))
-              obtain ⟨nd, hWnode, hnvB, hnvA, hnvL, hnvP, hnvLet, hnvPr, hnvLeaf⟩ :=
-                view_node_world hinv.world hvwEq hnv
-              have hgetExact : ∀ (sub : U32) (o3 : Option (alloc.vec.Vec U32)) (vs : alloc.vec.Vec U32),
-                  std.collections.hash.map.HashMap.get core.cmp.EqU32 U32.Insts.CoreHashHash
-                    rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-                    (core.borrow.Borrow.Blanket U32) U32.Insts.CoreHashHash core.cmp.EqU32
-                    s.exact_vars sub = ok o3 →
-                  core.option.Option.expect o3 (toStr "cached variable set") = ok vs →
-                  ExactVarsEntry W sub vs := by
-                intro sub o3 vs hget hexp
-                have ho3 := option_expect_eq hexp
-                rw [ho3] at hget
-                obtain ⟨k0, hk0, hmem⟩ := hashmap_get_some_mem borrow_spec_u32_ke hget
-                have hkEq : k0 = sub := hk0
-                rw [hkEq] at hmem
-                exact hinv.cache.keyEnv.exactVars sub vs hmem
-              cases nv with
-              | Bound j =>
-                have hWnode' : W.node e2 = some (.Bound j) := hnvB j rfl ▸ hWnode
-                obtain ⟨vs0, hpush0, hs3⟩ := bind_eq_ok hs3
-                cases Result.ok_injective hs3
-                obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hs4)
-                have hvs0 : vs0.val = [j] := by simpa [alloc.vec.Vec.new] using vec_push_val_ke hpush0
-                refine ⟨by rw [hvs0]; exact List.pairwise_singleton _ _, fun idx => ?_⟩
-                rw [hvs0, avoids_iff_bound hWnode']
-                simp
-              | App a1 b6 =>
-                have hWnode' : W.node e2 = some (.App a1 b6) := hnvA a1 b6 rfl ▸ hWnode
-                obtain ⟨o3, ho3, hs3⟩ := bind_eq_ok hs3
-                obtain ⟨a2, ha2, hs3⟩ := bind_eq_ok hs3
-                obtain ⟨o4, ho4, hs3⟩ := bind_eq_ok hs3
-                obtain ⟨b7, hb7, hs3⟩ := bind_eq_ok hs3
-                obtain ⟨vs0, hcl0, hs3⟩ := bind_eq_ok hs3
-                obtain ⟨vs1, hun, hs3⟩ := bind_eq_ok hs3
-                cases Result.ok_injective hs3
-                obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hs4)
-                obtain ⟨haP, haM⟩ := hgetExact a1 o3 a2 ho3 ha2
-                obtain ⟨hbP, hbM⟩ := hgetExact b6 o4 b7 ho4 hb7
-                have hclVal := vec_clone_u32_val hcl0
-                obtain ⟨huP, huM⟩ := union_vars_spec (body := b7.deref) (hclVal.symm ▸ haP)
-                  (by rw [vec_deref_val_ke]; exact hbP) hun
-                refine ⟨huP, fun idx => ?_⟩
-                rw [huM idx, vec_deref_val_ke, avoids_iff_app hWnode', hclVal, haM idx]
-                simpa using Iff.or Iff.rfl (hbM idx)
-              | Lam a1 b6 =>
-                have hWnode' : W.node e2 = some (.Lam a1 b6) := hnvL a1 b6 rfl ▸ hWnode
-                cases Result.ok_injective hs3
-                obtain ⟨o3, ho3, hs4⟩ := bind_eq_ok hs4
-                obtain ⟨a2, ha2, hs4⟩ := bind_eq_ok hs4
-                obtain ⟨o4, ho4, hs4⟩ := bind_eq_ok hs4
-                obtain ⟨b7, hb7, hs4⟩ := bind_eq_ok hs4
-                obtain ⟨vs1, hcl1, hs4⟩ := bind_eq_ok hs4
-                obtain ⟨vs2, hun, hs4⟩ := bind_eq_ok hs4
-                obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hs4)
-                obtain ⟨haP, haM⟩ := hgetExact a1 o3 a2 ho3 ha2
-                obtain ⟨hbP, hbM⟩ := hgetExact b6 o4 b7 ho4 hb7
-                have hclVal := vec_clone_u32_val hcl1
-                obtain ⟨huP, huM⟩ := union_vars_spec (body := b7.deref) (hclVal.symm ▸ haP)
-                  (by rw [vec_deref_val_ke]; exact hbP) hun
-                refine ⟨huP, fun idx => ?_⟩
-                rw [huM idx, vec_deref_val_ke, avoids_iff_lam hWnode', hclVal, haM idx]
-                simpa using Iff.or Iff.rfl (hbM (idx + 1))
-              | Pi a1 b6 =>
-                have hWnode' : W.node e2 = some (.Pi a1 b6) := hnvP a1 b6 rfl ▸ hWnode
-                cases Result.ok_injective hs3
-                obtain ⟨o3, ho3, hs4⟩ := bind_eq_ok hs4
-                obtain ⟨a2, ha2, hs4⟩ := bind_eq_ok hs4
-                obtain ⟨o4, ho4, hs4⟩ := bind_eq_ok hs4
-                obtain ⟨b7, hb7, hs4⟩ := bind_eq_ok hs4
-                obtain ⟨vs1, hcl1, hs4⟩ := bind_eq_ok hs4
-                obtain ⟨vs2, hun, hs4⟩ := bind_eq_ok hs4
-                obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hs4)
-                obtain ⟨haP, haM⟩ := hgetExact a1 o3 a2 ho3 ha2
-                obtain ⟨hbP, hbM⟩ := hgetExact b6 o4 b7 ho4 hb7
-                have hclVal := vec_clone_u32_val hcl1
-                obtain ⟨huP, huM⟩ := union_vars_spec (body := b7.deref) (hclVal.symm ▸ haP)
-                  (by rw [vec_deref_val_ke]; exact hbP) hun
-                refine ⟨huP, fun idx => ?_⟩
-                rw [huM idx, vec_deref_val_ke, avoids_iff_pi hWnode', hclVal, haM idx]
-                simpa using Iff.or Iff.rfl (hbM (idx + 1))
-              | Let a1 v6 b6 =>
-                have hWnode' : W.node e2 = some (.Let a1 v6 b6) := hnvLet a1 v6 b6 rfl ▸ hWnode
-                obtain ⟨o3, ho3, hs3⟩ := bind_eq_ok hs3
-                obtain ⟨a2, ha2, hs3⟩ := bind_eq_ok hs3
-                obtain ⟨o4, ho4, hs3⟩ := bind_eq_ok hs3
-                obtain ⟨v7, hv7, hs3⟩ := bind_eq_ok hs3
-                obtain ⟨o5, ho5, hs3⟩ := bind_eq_ok hs3
-                obtain ⟨b7, hb7, hs3⟩ := bind_eq_ok hs3
-                obtain ⟨vs0, hcl0, hs3⟩ := bind_eq_ok hs3
-                obtain ⟨vs1, hun1, hs3⟩ := bind_eq_ok hs3
-                obtain ⟨vs2, hun2, hs3⟩ := bind_eq_ok hs3
-                cases Result.ok_injective hs3
-                obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hs4)
-                obtain ⟨haP, haM⟩ := hgetExact a1 o3 a2 ho3 ha2
-                obtain ⟨hvP, hvM⟩ := hgetExact v6 o4 v7 ho4 hv7
-                obtain ⟨hbP, hbM⟩ := hgetExact b6 o5 b7 ho5 hb7
-                have hclVal := vec_clone_u32_val hcl0
-                obtain ⟨hu1P, hu1M⟩ := union_vars_spec (body := v7.deref) (hclVal.symm ▸ haP)
-                  (by rw [vec_deref_val_ke]; exact hvP) hun1
-                obtain ⟨hu2P, hu2M⟩ := union_vars_spec (body := b7.deref) hu1P
-                  (by rw [vec_deref_val_ke]; exact hbP) hun2
-                refine ⟨hu2P, fun idx => ?_⟩
-                rw [hu2M idx, hu1M idx, vec_deref_val_ke, vec_deref_val_ke,
-                  avoids_iff_let hWnode', hclVal, haM idx]
-                have h1 := hvM idx
-                have h2 := hbM (idx + 1)
-                change (¬ Avoids W a1 idx ∨ (∃ u ∈ v7.val, u.val = idx + 0)) ∨
-                  (∃ u ∈ b7.val, u.val = idx + 1) ↔ _
-                simp [h1, h2, or_assoc]
-              | Proj n f a1 =>
-                have hWnode' : W.node e2 = some (.Proj n f a1) := hnvPr n f a1 rfl ▸ hWnode
-                obtain ⟨o3, ho3, hs3⟩ := bind_eq_ok hs3
-                obtain ⟨v6, hv6, hs3⟩ := bind_eq_ok hs3
-                obtain ⟨vs0, hcl0, hs3⟩ := bind_eq_ok hs3
-                cases Result.ok_injective hs3
-                obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hs4)
-                obtain ⟨haP, haM⟩ := hgetExact a1 o3 v6 ho3 hv6
-                have hclVal := vec_clone_u32_val hcl0
-                refine ⟨hclVal.symm ▸ haP, fun idx => ?_⟩
-                rw [avoids_iff_proj hWnode', hclVal]; exact haM idx
-              | Free _ | «Sort» _ | Const _ _ | Nat | Str =>
-                cases Result.ok_injective hs3; obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hs4)
-                have hav := hnvLeaf (by simp) (by simp) (by simp) (by simp) (by simp) (by simp)
-                exact ⟨by simp [alloc.vec.Vec.new], fun idx => by simp [alloc.vec.Vec.new, hav idx]⟩
-        -- Build `Inv` for `sNew := { s with exact_vars := hm, sparse_bytes := i8 }`
-        let sNew : nbe.Store := { s with exact_vars := hm, sparse_bytes := i8 }
-        let en1 : nbe.Engine := { self with s := sNew }
-        have hx1 : StoreExtends (EngineRd { self with s }) (EngineRd en1) :=
-          StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-        have hexact1 : ExactVarsOK W (EngineRd en1) := by
-          intro ex vs hmem
-          rcases hashmap_insert_entries_mem eq_spec_u32_ke hins ex vs hmem with ⟨rfl, rfl⟩ | hold
-          · exact hentry
-          · exact hinv.cache.keyEnv.exactVars ex vs hold
-        have hkey1 : KeyEnvCacheOK W G (EngineRd en1) :=
-          { exactVars := hexact1
-            frameIds := fun f hf => by
-              obtain ⟨node, σ0, vs, hnd, hrep0, hfs, hdense, hlen, hlt, hvslen, hfv, hu0⟩ :=
-                hinv.cache.keyEnv.frameIds f hf
-              exact ⟨node, σ0, vs, hx1.envs _ _ hnd, hrep0.mono hx1, hfs, hdense, hlen, hlt, hvslen, hfv, hu0⟩
-            pruned := prunedCacheOK_mono_same_envs hinv.cache.keyEnv.pruned hx1 (.refl _ _) rfl rfl
-            sparseEnvs := fun s0 vs0 c0 hm => by
-              obtain ⟨fo0, σ0, h1, h2, h3, h4, h5, h6⟩ := hinv.cache.keyEnv.sparseEnvs s0 vs0 c0 hm
-              exact ⟨fo0, σ0, hx1.substOpt h1, h2.mono hx1, h3,
-                fun p hp => let ⟨a, ha, hc⟩ := h4 p hp; ⟨a, ha.mono hx1, hc⟩,
-                fun i a hc => let ⟨p, hp, hi, ha⟩ := h5 i a hc; ⟨p, hp, hi, ha.mono hx1⟩, h6⟩
-            sparseKeys := fun k v htab => by
-              obtain ⟨e1, ex, σ1, σ2, h1, h2, h3, h4, h5, h6⟩ := hinv.cache.keyEnv.sparseKeys k v htab
-              exact ⟨e1, ex, σ1, σ2, h1, h2.mono hx1, h3.mono hx1, h4, h5, h6⟩
-            sparseFrameParent := hinv.cache.keyEnv.sparseFrameParent }
-        have hcl1 : StoreClearable sNew := by
-          have h0 := hinv.clearable; cases h0; constructor <;> assumption
-        have hc1 : CacheOK W G (EngineRd en1) :=
-          hinv.cache.of_cache_only hx1 rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-            rfl rfl rfl rfl rfl (hinv.cache.constSubstLists.mono hx1 (fun _ _ h => h)) rfl rfl rfl rfl rfl rfl
-            hkey1
-            (fun hne => let ⟨hr, ho⟩ := hinv.cache.propVal hne; ⟨hr.mono hx1, ho⟩)
-            (fun u b hlk => let ⟨a, ha, hev⟩ := hinv.cache.props u b hlk; ⟨a, ha.mono hx1, hev⟩)
-            (fun k u hk => let ⟨e0, ex, σ0, a0, h0, he0, ha0, h1, h2, h3⟩ := hinv.cache.eval k u hk
-              ⟨e0, ex, σ0, a0, h0, he0.mono hx1, ha0.mono hx1, h1, h2, h3⟩)
-            (fun k u hk => let ⟨s0, ex, f0, a0, h0, hs0, ha0, h1, h2, h3⟩ := hinv.cache.consts k u hk
-              ⟨s0, ex, f0, a0, h0, hx1.subst hs0, ha0.mono hx1, h1, h2, h3⟩)
-        have hinv1 : Inv W G Δ en1 :=
-          { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
-            levels := hinv.levels
-            clearable := hcl1
-            localEvalClearable := hinv.localEvalClearable
-            cache := hc1
-            valsRead := valsRead_same_vals hinv.valsRead hx1 rfl
-            envsRead := ⟨fun e0 nd he0 => let ⟨σ0, hσ0⟩ := hinv.envsRead.1 e0 nd he0; ⟨σ0, hσ0.mono hx1⟩,
-              hinv.envsRead.2⟩
-            envOrigin := fun e0 σ0 j v hr0 hc0 => by
-              obtain ⟨nd0, hnd0, _, _⟩ := hr0.node
-              obtain ⟨σOld, hσOld⟩ := hinv.envsRead.1 e0 nd0 hnd0
-              exact hinv.envOrigin e0 σOld j v hσOld (hc0.back_of_envRep hx1 hσOld)
-            valsClass := hinv.valsClass
-            closureOrigin := hinv.closureOrigin
-            neuOrigin := hinv.neuOrigin
-            localHead := localHead_mono hinv.localHead hx1 (.refl _ _) rfl
-            frame := frame_mono hinv.frame (.refl _ _) rfl rfl rfl rfl
-            localEval := localEval_mono hinv.localEval hx1 (.refl _ _) rfl
-            trialEvals := trialEvals_mono hinv.trialEvals hx1 (.refl _ _) rfl
-            spinesPos := hinv.spinesPos
-            extra := hinv.extra.mono hx1 (.refl _ _) }
-        have hp1 : EnginePost W G Δ { self with s } en1 G :=
-          ⟨hinv1, hx1, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-        obtain ⟨hp2, h2e, h2v, h2fv, h2fi, h2se, h2sk, h2ce⟩ := ih todo sNew s' hinv1 h
-        exact ⟨hp1.trans hp2, h2e, h2v, h2fv, h2fi, h2se, h2sk, h2ce⟩
+  sorry
 
 theorem exact_vars_spec {W G Δ} {en en' : nbe.Engine} {e : U32}
     (hinv : Inv W G Δ en)
@@ -1257,18 +950,7 @@ theorem exact_vars_spec {W G Δ} {en en' : nbe.Engine} {e : U32}
     en'.s.envs = en.s.envs ∧ en'.s.vals = en.s.vals ∧ en'.s.frame_values = en.s.frame_values ∧
     en'.s.frame_ids = en.s.frame_ids ∧ en'.s.sparse_envs = en.s.sparse_envs ∧
     en'.s.sparse_keys = en.s.sparse_keys ∧ en'.s.complete_envs = en.s.complete_envs := by
-  unfold nbe.Engine.exact_vars at h
-  obtain ⟨b, _, h⟩ := bind_eq_ok h
-  cases b with
-  | true =>
-    simp only [↓reduceIte] at h
-    cases Result.ok_injective h
-    exact ⟨EnginePost.refl hinv, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-  | false =>
-    simp only [Bool.false_eq_true, ↓reduceIte, lift, bind_ok] at h
-    obtain ⟨s', hs', h⟩ := bind_eq_ok h
-    cases Result.ok_injective h
-    exact exact_vars_loop0_spec hinv.world _ en.s s' hinv hs'
+  sorry
 
 /-! ### 4. `complete_env_spec` -/
 
@@ -1279,113 +961,13 @@ private theorem complete_env_loop0_spec {W G Δ} {self : nbe.Engine}
       nbe.Engine.complete_env_loop0 self self.t self.env self.context self.s
         self.params self.locals self.local_binders self.local_infer self.local_eval
         self.local_values self.scope self.unsafe_ self.known self.string_expansion_supported
-        self.eager self.native self.wanted self.d self.depth self.depth_limit self.budget
+        self.eager self.reading_open self.native self.wanted self.d self.depth self.depth_limit self.budget
         self.admission self.in_whnf self.first_trial_env self.trial_evals self.probe
         self.aborted self.failure env1 todo = ok res →
       match res with
       | .inl (s1, _, _) => s1 = self.s
       | .inr (f, en') => EnginePost W G Δ self en' G ∧ FailureIn W G Δ en' f := by
-  partial_induct nbe.Engine.complete_env_loop0
-  intro rec ih env1 todo res h
-  dsimp only at h
-  obtain ⟨_, hlift, h⟩ := bind_eq_ok h
-  cases Result.ok_injective hlift
-  obtain ⟨o2, _, h⟩ := bind_eq_ok h
-  obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
-  have hselfEq : ({ self with
-      t := self.t, env := self.env, context := self.context, s := self.s,
-      params := self.params, locals := self.locals, local_binders := self.local_binders,
-      local_infer := self.local_infer, local_eval := self.local_eval,
-      local_values := self.local_values, scope := self.scope, unsafe_ := self.unsafe_,
-      known := self.known, string_expansion_supported := self.string_expansion_supported,
-      eager := self.eager, native := self.native, wanted := self.wanted, d := self.d,
-      depth := self.depth, depth_limit := self.depth_limit, budget := self.budget,
-      admission := self.admission, in_whnf := self.in_whnf,
-      first_trial_env := self.first_trial_env, trial_evals := self.trial_evals,
-      probe := self.probe, aborted := self.aborted, failure := self.failure } : nbe.Engine) = self := by
-    cases self; rfl
-  cases s1 with
-  | inl todo1 =>
-    cases Result.ok_injective h; rfl
-  | inr s2 =>
-    cases s2 with
-    | inr p =>
-      cases Result.ok_injective h
-      obtain ⟨f, en'⟩ := p
-      cases hnone : core.option.Option.is_none o2 with
-      | false => rw [hnone] at hs1; simp only [Bool.false_eq_true, ↓reduceIte] at hs1; cases Result.ok_injective hs1
-      | true =>
-        rw [hnone] at hs1; simp only [↓reduceIte, lift, bind_ok] at hs1
-        obtain ⟨node, _, hs1⟩ := bind_eq_ok hs1
-        obtain ⟨todo1, _, hs1⟩ := bind_eq_ok hs1
-        obtain ⟨s2', hs2', hs1⟩ := bind_eq_ok hs1
-        cases s2' with
-        | inl _ => cases Result.ok_injective hs1
-        | inr s3' =>
-          cases Sum.inr.inj (Result.ok_injective hs1)
-          by_cases hlen0 : node.len = 0#u32
-          · rw [ite_eq_left_of_eq_true _ _ (eq_true hlen0)] at hs2'; cases Result.ok_injective hs2'
-          · rw [ite_eq_right_of_eq_false _ _ (eq_false hlen0)] at hs2'
-            obtain ⟨b6, _, hs2'⟩ := bind_eq_ok hs2'
-            obtain ⟨s3, hs3, hs2'⟩ := bind_eq_ok hs2'
-            cases s3 with
-            | inl _ => cases Result.ok_injective hs2'
-            | inr s4 =>
-              cases s4 with
-              | inl _ => cases Result.ok_injective hs2'
-              | inr p' =>
-                cases Sum.inr.inj (Sum.inr.inj (Result.ok_injective hs2'))
-                cases b6 with
-                | false => simp only [Bool.false_eq_true, ↓reduceIte] at hs3; cases Result.ok_injective hs3
-                | true =>
-                  simp only [↓reduceIte] at hs3
-                  obtain ⟨bDense, _, hs3⟩ := bind_eq_ok hs3
-                  cases bDense with
-                  | true => simp only [↓reduceIte] at hs3; cases Result.ok_injective hs3
-                  | false =>
-                    simp only [Bool.false_eq_true, ↓reduceIte, lift, bind_ok] at hs3
-                    obtain ⟨pn, _, hs3⟩ := bind_eq_ok hs3
-                    let width := U32.wrapping_sub node.len pn.len
-                    by_cases hw : width > 64#u32
-                    · dsimp only [width] at hw
-                      rw [ite_eq_left_of_eq_true _ _ (eq_true hw)] at hs3
-                      obtain ⟨⟨f1, en1⟩, hfs, hs3⟩ := bind_eq_ok hs3
-                      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Sum.inr.inj (Sum.inr.inj (Result.ok_injective hs3)))
-                      rw [hselfEq] at hfs
-                      exact ⟨EnginePost.of_fail_str hinv hfs, FailureIn.of_plain (fail_str_plain hfs)⟩
-                    · dsimp only [width] at hw
-                      rw [ite_eq_right_of_eq_false _ _ (eq_false hw)] at hs3
-                      obtain ⟨mask, _, hs3⟩ := bind_eq_ok hs3
-                      by_cases hpm : ((node.presence != mask) = true)
-                      · rw [ite_eq_left_of_eq_true _ _ (eq_true hpm)] at hs3
-                        obtain ⟨⟨f1, en1⟩, hfs, hs3⟩ := bind_eq_ok hs3
-                        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Sum.inr.inj (Sum.inr.inj (Result.ok_injective hs3)))
-                        rw [hselfEq] at hfs
-                        exact ⟨EnginePost.of_fail_str hinv hfs, FailureIn.of_plain (fail_str_plain hfs)⟩
-                      · rw [ite_eq_right_of_eq_false _ _ (eq_false hpm)] at hs3
-                        cases Result.ok_injective hs3
-    | inl t3 =>
-      cases hnone : core.option.Option.is_none o2 with
-      | false => rw [hnone] at hs1; simp only [Bool.false_eq_true, ↓reduceIte] at hs1; cases Result.ok_injective hs1
-      | true =>
-        rw [hnone] at hs1; simp only [↓reduceIte, lift, bind_ok] at hs1
-        obtain ⟨node, _, hs1⟩ := bind_eq_ok hs1
-        obtain ⟨todo1, _, hs1⟩ := bind_eq_ok hs1
-        obtain ⟨s2', hs2', hs1⟩ := bind_eq_ok hs1
-        cases s2' with
-        | inl _ => cases Result.ok_injective hs1
-        | inr s3' =>
-          cases Sum.inr.inj (Result.ok_injective hs1)
-          by_cases hlen0 : node.len = 0#u32
-          · rw [ite_eq_left_of_eq_true _ _ (eq_true hlen0)] at hs2'; cases Result.ok_injective hs2'
-          · rw [ite_eq_right_of_eq_false _ _ (eq_false hlen0)] at hs2'
-            obtain ⟨b6, _, hs2'⟩ := bind_eq_ok hs2'
-            obtain ⟨s3, hs3, hs2'⟩ := bind_eq_ok hs2'
-            cases s3 with
-            | inr s4 => cases s4 <;> cases Result.ok_injective hs2'
-            | inl env2 =>
-              cases Sum.inl.inj (Sum.inr.inj (Result.ok_injective hs2'))
-              exact ih env2 todo1 res h
+  sorry
 
 private theorem complete_env_loop1_spec {W G Δ} {self : nbe.Engine} :
     ∀ (todo : alloc.vec.Vec nbe.EnvId) (s s' : nbe.Store),

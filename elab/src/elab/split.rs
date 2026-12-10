@@ -110,7 +110,7 @@ impl<C: Core> Elab<C> {
             let suggestion = HintSuggestion::syntax(self.m.n("tactic"), replacement);
             message = self.with_message_hint(message, stx.clone(), hint, vec![suggestion]);
         }
-        Err(Ex::Error(message))
+        Err(Ex::error(message))
     }
 
     fn split_trace_hint(&self) -> MsgData {
@@ -179,7 +179,7 @@ impl<C: Core> Elab<C> {
                             if self.m.opts().trace_meta.enabled(TraceClass::SplitFailure) {
                                 match &ex {
                                     SplitMatchError::DiscrGeneralization => {
-                                        let ex = Ex::Error(self.msg(Self::split_discr_error(m)));
+                                        let ex = Ex::error(self.msg(Self::split_discr_error(m)));
                                         self.capture_trace("split.failure", &[TracePart::Exception(&ex)])?;
                                     }
                                     SplitMatchError::Elaboration(ex) => self.capture_trace("split.failure", &[
@@ -383,6 +383,10 @@ impl<C: Core> Elab<C> {
         let dependent = n == self.m.k().dite;
         if !dependent && n != self.m.k().ite { return Ok(Step::Continue(None)); }
         let [alpha, cond, inst, yes, no] = args[..] else { return Ok(Step::Continue(None)) };
+        // Lean's `simprocCore` records the simproc it applied, whatever it returns: `recordSimpUses` makes its
+        // module, `Lean.Meta.Tactic.SplitIf`, a dependency when the private declaration is in the environment.
+        let simproc = self.split_if_simproc(if dependent { "reduceDIte'" } else { "reduceIte'" });
+        self.record_simp_theorem(ctx, super::simp_stats::Origin::Decl { name: simproc, post: false, inv: false });
         let u = self.m.st_ref().lv.list_get(us)[0];
         let neg = self.mk_const_app("Not", &[], &[cond]);
         for (prop, branch, lemma) in [
@@ -420,6 +424,17 @@ impl<C: Core> Elab<C> {
         let expr = self.m.st().apps(f, &[alpha, new_cond, new_inst, new_yes, new_no]);
         let proof = self.mk_const_app(lemma, &[u], &[alpha, cond, new_cond, inst, new_inst, yes, no, h]);
         Ok(Step::Done(SRes::new(expr, Some(proof))))
+    }
+
+    /// `SplitIf`'s private simproc `name`: `_private.Lean.Meta.Tactic.SplitIf.0.Lean.Meta.SplitIf.<name>`.
+    fn split_if_simproc(&mut self, name: &str) -> crate::name::Name {
+        let names = &mut self.m.st().names;
+        let module = names.of("_private.Lean.Meta.Tactic.SplitIf");
+        let private = names.num(module, 0);
+        let decl = names.str(private, "Lean");
+        let decl = names.str(decl, "Meta");
+        let decl = names.str(decl, "SplitIf");
+        names.str(decl, name)
     }
 
     fn discharge_split_cond(&mut self, ctx: &mut SimpCtx, prop: Expr, use_decide: bool) -> R<Option<Expr>> {

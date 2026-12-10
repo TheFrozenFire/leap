@@ -1,4 +1,5 @@
 //! Re-entry for source-defined functional principles. Imported recursion metadata stays in Lean's extension states.
+#![forbid(unsafe_code)]
 use crate::elab::lean_meta::lend::Lend as _;
 use super::{MetaHost, env};
 use super::syntax::{lean_name_owned, native_name_ref};
@@ -13,17 +14,17 @@ use lean_rt::views as lean;
 
 // `getFunInduct? (unfolding) (cases) (declName)` and the Core context, state reference and world.
 fn get_fun_induct_in<C: Core>(
-    rt: &mut Rt<MetaHost<C>>, unfolding: u8, cases: u8, name: Obj<lean::Name>,
+    rt: &mut Rt<MetaHost<C>>, unfolding: bool, cases: bool, name: Obj<lean::Name>,
     cctx: Ref<lean::CoreContext>, csref: Ref<StRef<lean::CoreState>>, world: Erased,
 ) -> R<Obj<IoResult<Opt<lean::Name>>>> {
     let native_name = native_name_ref(&mut rt.host, name.borrow());
     let state = csref.get_owned();
-    let hidden = env::hidden(rt, state.borrow().env().raw(), native_name);
+    let hidden = env::hidden(rt, super::env::Env::of(state.borrow().env())?, native_name);
     drop(state);
     if hidden {
         return Ok(Obj::<IoResult<Opt<lean::Name>>>::ok(Obj::none()));
     }
-    let cases_enabled = cases != 0;
+    let cases_enabled = cases;
     let native = {
         let e = rt.elab();
         e.m.find(native_name).is_some_and(|c| !c.unsafe_ && matches!(c.kind, Kind::Def { .. }))
@@ -33,13 +34,13 @@ fn get_fun_induct_in<C: Core>(
         // Lean's imported extension lookup also performs reserved-name actions.
         return rt.fallback_fn((unfolding, cases, name, cctx, csref, world));
     }
-    let suffix = match (cases_enabled, unfolding != 0) {
+    let suffix = match (cases_enabled, unfolding) {
         (false, false) => "induct",
         (false, true) => "induct_unfolding",
         (true, false) => "fun_cases",
         (true, true) => "fun_cases_unfolding",
     };
-    let (principle, added, replays, success) = super::boundary::for_core_state(rt, csref.raw(), |rt| {
+    let (principle, added, replays, success) = super::boundary::for_core_state(rt, csref, |rt| {
         let e = rt.elab();
         let principle = e.m.st().names.str(native_name, suffix);
         let consts = e.effects.consts.len();
@@ -59,20 +60,19 @@ fn get_fun_induct_in<C: Core>(
         let replays: Vec<_> = { let at = replayed.min(e.replayed.len()); e.replayed.drain(at..).collect() };
         (principle, added, replays, result.is_ok() && e.m.find(principle).is_some())
     })?;
-    env::added_constants(rt, &added, csref.raw());
-    env::replayed_constants(rt, &replays, csref.raw());
+    env::added_constants(rt, &added, csref)?;
+    env::replayed_constants(rt, &replays, csref)?;
     let result = if success { Obj::some(lean_name_owned(&mut rt.host, principle)) } else { Obj::none() };
     Ok(Obj::<IoResult<Opt<lean::Name>>>::ok(result))
 }
 
 lean_rt::prim! {
     /// `getFunInduct? (unfolding) (cases) (declName)` in `CoreM`.
-    fn get_fun_induct[C: Core](rt: MetaHost<C>, unfolding: u8, cases: u8, name: Obj<lean::Name>,
-        cctx: Ref<lean::CoreContext>, csref: Ref<StRef<lean::CoreState>>, world: Erased) -> Obj<IoResult<Opt<lean::Name>>> {
+    fn get_fun_induct[C: Core](rt: MetaHost<C>) for lean_rt::overrides::GetFunInduct => (unfolding, cases, name, cctx, csref, world) -> Obj<IoResult<Opt<lean::Name>>> {
         get_fun_induct_in(rt, unfolding, cases, name, cctx, csref, world)
     }
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
-    rt.over_typed("Lean.Meta.getFunInduct?", get_fun_induct::<C>());
+    rt.over_sig(get_fun_induct::<C>());
 }

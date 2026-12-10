@@ -65,7 +65,7 @@ theorem pagesHandle_image {T : Type} {inst : Kernel.storage.PageRecord T}
     exact ih
   | trim _ hq ih =>
     unfold Kernel.storage.page_cache.Pages.trim at hq
-    simp only [alloc.sync.Arc.get_mut, Std.bind_ok] at hq
+    simp only [alloc.sync.Arc.get_mut.eq_source, alloc.sync.Arc.get_mut.source, Std.bind_ok] at hq
     obtain ⟨c1, hc1, hq⟩ := bind_eq_ok hq
     cases Result.ok_injective hq
     unfold Kernel.storage.page_cache.Cache.trim at hc1

@@ -302,20 +302,22 @@ impl Closure {
                 if !exprs.insert(e) {
                     continue;
                 }
-                match &t.nodes[e as usize] {
-                    Node::Const(c, _) => todo.push(*c),
-                    Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
-                        terms.push(*a);
-                        terms.push(*b);
+                match t.view_node(e) {
+                    crate::term::NodeView::Const(c, _) => todo.push(c),
+                    crate::term::NodeView::App(a, b)
+                    | crate::term::NodeView::Lam(a, b)
+                    | crate::term::NodeView::Pi(a, b) => {
+                        terms.push(a);
+                        terms.push(b);
                     }
-                    Node::Let(a, b, c) => {
-                        terms.push(*a);
-                        terms.push(*b);
-                        terms.push(*c);
+                    crate::term::NodeView::Let(a, b, c) => {
+                        terms.push(a);
+                        terms.push(b);
+                        terms.push(c);
                     }
-                    Node::Proj(s, _, a) => {
-                        todo.push(*s);
-                        terms.push(*a);
+                    crate::term::NodeView::Proj(s, _, a) => {
+                        todo.push(s);
+                        terms.push(a);
                     }
                     _ => {}
                 }
@@ -2010,7 +2012,7 @@ fn fix_functional(t: &Terms, env: &Environment, unary: Name, over_function: bool
     let mut domain = None;
     let mut body = value;
     if over_function {
-        let Node::Lam(d, b) = t.nodes[value as usize] else {
+        let crate::term::NodeView::Lam(d, b) = t.view_node(value) else {
             return None;
         };
         domain = Some(d);
@@ -2028,11 +2030,11 @@ fn bitwise_function(t: &Terms, env: &Environment, op: Name, bitwise: Name) -> Op
     let Kind::Definition { value, .. } = env.decls().get(&op)?.kind else {
         return None;
     };
-    let Node::App(head, f) = t.nodes[value as usize] else {
+    let crate::term::NodeView::App(head, f) = t.view_node(value) else {
         return None;
     };
-    match &t.nodes[head as usize] {
-        Node::Const(c, _) if *c == bitwise => Some(f),
+    match t.view_node(head) {
+        crate::term::NodeView::Const(c, _) if c == bitwise => Some(f),
         _ => None,
     }
 }
@@ -2088,7 +2090,7 @@ mod tests {
     fn constant_body(t: &mut Terms, decl: &mut crate::env::Decl, body: Expr) {
         let mut domains = Vec::new();
         let mut ty = decl.ty;
-        while let Node::Pi(d, b) = t.nodes[ty as usize] {
+        while let crate::term::NodeView::Pi(d, b) = t.view_node(ty) {
             domains.push(d);
             ty = b;
         }
@@ -2104,9 +2106,9 @@ mod tests {
     fn every_operation_of_lean_init_is_native() {
         let mut input = init();
         assert_eq!(native(&mut input), OPERATIONS);
-        let nodes = input.t.nodes.len();
+        let nodes = input.t.node_len();
         native(&mut input);
-        assert_eq!(input.t.nodes.len(), nodes, "the schema terms are removed");
+        assert_eq!(input.t.node_len(), nodes, "the schema terms are removed");
     }
 
     /// A verdict records those of the operations its schemas build on, and is not checked again.
@@ -2153,9 +2155,9 @@ mod tests {
         let mut input = init();
         replace(&mut input, "Nat.gcd", |t, d| {
             let Kind::Definition { value, hints } = d.kind else { panic!() };
-            let Node::Lam(a, inner) = t.nodes[value as usize] else { panic!() };
-            let Node::Lam(b, body) = t.nodes[inner as usize] else { panic!() };
-            let Node::App(unary, pair) = t.nodes[body as usize] else { panic!() };
+            let crate::term::NodeView::Lam(a, inner) = t.view_node(value) else { panic!() };
+            let crate::term::NodeView::Lam(b, body) = t.view_node(inner) else { panic!() };
+            let crate::term::NodeView::App(unary, pair) = t.view_node(body) else { panic!() };
             let (mk, args) = t.spine(pair);
             let args: Vec<Expr> = args.to_vec();
             let x = t.node(Node::Bound(1));
@@ -2197,9 +2199,10 @@ mod tests {
     fn a_package_checks_schemas_only_at_its_front() {
         use crate::term::Node;
         let mut input = init();
-        input.record_package_verdicts();
-        let front = input.checks.verdict_known();
-        assert_eq!(input.checks.recorded_verdicts().len(), OPERATIONS.len());
+        let store = input.take_package_store();
+        input.return_package_verdicts(store);
+        let front = input.package_verdicts.0;
+        assert_eq!(input.package_verdicts.1.len(), OPERATIONS.len());
         VERIFICATIONS.with(|c| c.set(0));
         let one = input.t.succ(0);
         let type_ = input.t.node(Node::Sort(one));
@@ -2208,9 +2211,9 @@ mod tests {
         let cons = input.t.node(Node::Pi(lt, lt));
         block(&mut input, "List", 0, type_, &[("nil", lt, 0), ("cons", cons, 1)]).unwrap();
         assert_eq!(schema_checks(), 0);
-        assert_ne!(input.checks.verdict_known(), front);
-        assert_eq!(input.checks.verdict_known().list, Some(list));
-        assert!(input.checks.recorded_verdicts().is_empty());
+        assert_ne!(input.package_verdicts.0, front);
+        assert_eq!(input.package_verdicts.0.list, Some(list));
+        assert!(input.package_verdicts.1.is_empty());
     }
 
     /// A block that declares no engine-known spelling keeps its front's verdicts through its stages, the nested pass
@@ -2230,8 +2233,9 @@ mod tests {
         let field = input.t.node(Node::Pi(b0, box_b1));
         let mk = input.t.node(Node::Pi(type_, field));
         block(&mut input, "Box", 1, family, &[("mk", mk, 1)]).unwrap();
-        input.record_package_verdicts();
-        let (front_known, front) = (input.checks.verdict_known(), input.checks.recorded_verdicts().clone());
+        let store = input.take_package_store();
+        input.return_package_verdicts(store);
+        let (front_known, front) = (input.package_verdicts.0, input.package_verdicts.1.clone());
         assert_eq!(front.len(), OPERATIONS.len());
         VERIFICATIONS.with(|c| c.set(0));
         let tree = input.env.name("Tree");
@@ -2240,8 +2244,8 @@ mod tests {
         let node = input.t.node(Node::Pi(children, tt));
         block(&mut input, "Tree", 0, type_, &[("leaf", tt, 0), ("node", node, 1)]).unwrap();
         assert_eq!(schema_checks(), 0);
-        assert_eq!(input.checks.verdict_known(), front_known);
-        assert_eq!(input.checks.recorded_verdicts(), &front);
+        assert_eq!(input.package_verdicts.0, front_known);
+        assert_eq!(input.package_verdicts.1, front);
     }
 
     /// `Nat.mod` is named in Init well before its definition, with inductive types checked in between: those checks
@@ -2249,10 +2253,11 @@ mod tests {
     #[test]
     fn a_spelling_named_before_its_declaration_gets_no_early_verdict() {
         let mut input = init();
-        input.record_package_verdicts();
+        let store = input.take_package_store();
+        input.return_package_verdicts(store);
         for op in OPERATIONS {
             let n = input.env.name_map()[format!("Nat.{op}").as_str()];
-            assert_eq!(input.checks.recorded_verdicts().get(&n), Some(&true), "Nat.{op}");
+            assert_eq!(input.package_verdicts.1.get(&n), Some(&true), "Nat.{op}");
         }
     }
 

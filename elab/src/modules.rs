@@ -3,6 +3,7 @@
 //!
 //! `importModulesCore` loads private data throughout the import graph of a legacy file. A module-system file
 //! sees an import's private declarations only through an uninterrupted chain of `import all` edges.
+#![forbid(unsafe_code)]
 use crate::env::{Const, Env, Kind};
 use crate::name::{Name, Names, NameDelta};
 use rustc_hash::FxHashMap;
@@ -10,15 +11,31 @@ use serde_json::Value;
 use std::path::Path;
 
 /// The modules a declaration sees, with private access and public re-export reachability tracked separately.
-#[derive(Clone, PartialEq, Eq, Debug)]
+fn next_module_id() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+#[derive(Clone, Debug)]
 pub struct ModuleSet {
     /// Two bits per module: whether its data and its private part are visible.
     access: crate::shared::Shared<Vec<u64>>,
     /// Modules reached entirely through public imports, including the current module.
     exported: crate::shared::Shared<Vec<u64>>,
+    id: u64,
 }
 
+impl PartialEq for ModuleSet {
+    fn eq(&self, other: &Self) -> bool {
+        self.access == other.access && self.exported == other.exported
+    }
+}
+
+impl Eq for ModuleSet {}
+
 impl ModuleSet {
+    #[inline(always)]
+    pub(crate) fn unique_id(&self) -> u64 { self.id }
     /// A fingerprint of the modules it holds and how: equal sets have equal identities.
     pub fn identity(&self) -> u64 {
         use std::hash::{Hash, Hasher};
@@ -45,7 +62,7 @@ mod tests {
                 random >> 32
             };
             let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), server: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
-                is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
+                is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into(), adopted_bits: Vec::new().into(), state_gen: next_module_id() };
             for m in 0..16u32 {
                 let mut imports = Vec::new();
                 for dep in 0..m {
@@ -96,7 +113,7 @@ mod tests {
             m.env.push(Const { name, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false });
         }
         let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), server: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
-            is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
+            is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into(), adopted_bits: Vec::new().into(), state_gen: next_module_id() };
         let dependency = modules.add_module(m.st.names.of("Dependency"), &[], true);
         let current = m.st.names.of("Current");
         modules.add_module(current, &[(dependency, true, false, false)], true);
@@ -127,21 +144,16 @@ mod tests {
     fn axiom_exports_share_dependencies_and_isolate_realization_branches() {
         let constant = |i| Const { name: Name(i), lparams: vec![Name(10)], ty: crate::expr::Expr(i),
             kind: Kind::Axiom, unsafe_: false };
-        let mut current: Axioms = [(0, constant(0))].into_iter().collect::<FxHashMap<_, _>>().into();
-        current.insert(1, constant(1));
-        let mut saved = current.clone();
+        let current: Axioms = [(0, constant(0))].into_iter().collect::<FxHashMap<_, _>>().into();
+        let saved = current.clone();
         let dependency = current.get(&0, &constant(0)).unwrap() as *const Const;
-        let inherited = current.get(&1, &constant(1)).unwrap() as *const Const;
-        current.insert(2, constant(2));
-        saved.insert(3, constant(3));
+        let cached = current.get(&1, &constant(1)).unwrap() as *const Const;
         assert_eq!(saved.get(&0, &constant(0)).unwrap() as *const Const, dependency);
         assert_eq!(current.get(&0, &constant(0)).unwrap() as *const Const, dependency);
-        assert_eq!(saved.get(&1, &constant(1)).unwrap() as *const Const, inherited);
-        assert_eq!(current.get(&1, &constant(1)).unwrap() as *const Const, inherited);
-        assert!(current.get(&3, &constant(3)).is_none());
-        assert!(saved.get(&2, &constant(2)).is_none());
-        assert_eq!(current.keys().count(), 3);
-        assert_eq!(saved.keys().count(), 3);
+        assert_eq!(saved.get(&1, &constant(1)).unwrap() as *const Const, cached);
+        assert_eq!(current.get(&1, &constant(1)).unwrap() as *const Const, cached);
+        assert_eq!(current.keys().count(), 1);
+        assert_eq!(saved.keys().count(), 1);
     }
 
     #[test]
@@ -149,18 +161,15 @@ mod tests {
         let original = Const { name: Name(7), lparams: vec![Name(8)], ty: crate::expr::Expr(9),
             kind: Kind::Def { value: crate::expr::Expr(10), hints: crate::env::Hints::Opaque,
                 all: crate::env::Block::Alone, partial: true }, unsafe_: false };
-        let mut current = Axioms::from_indices([0]);
+        let current = Axioms::from_indices([0]);
         let saved = current.clone();
-        assert!(current.contains_key(&0));
         assert!(current.deferred.as_ref().unwrap().get(&0).unwrap().get().is_none());
         assert!(saved.deferred.as_ref().unwrap().get(&0).unwrap().get().is_none());
-        current.insert(1, Const { name: Name(11), ..original.clone() });
         let view = current.get(&0, &original).unwrap();
         assert!(matches!(view.kind, Kind::Axiom));
         assert_eq!((view.name, view.ty, &view.lparams), (original.name, original.ty, &original.lparams));
         assert!(view.unsafe_);
         assert!(std::ptr::eq(view, saved.get(&0, &original).unwrap()));
-        assert!(!saved.contains_key(&1));
         assert!(matches!(original.kind, Kind::Def { partial: true, .. }));
         assert!(!original.unsafe_);
 
@@ -232,7 +241,7 @@ mod tests {
     fn stand_in_retains_unaffected_closures_across_bitset_growth() {
         let mut st = Store::empty();
         let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), server: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
-            is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
+            is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into(), adopted_bits: Vec::new().into(), state_gen: next_module_id() };
         let dependency = modules.add_module(st.names.of("Dependency"), &[], true);
         let source = modules.add_module(st.names.of("Source"), &[(dependency, true, true, false)], true);
         let importer = modules.add_module(st.names.of("Importer"), &[(source, true, false, false)], true);
@@ -278,7 +287,7 @@ mod tests {
     fn effective_imports_follow_lean_import_rules() {
         let mut st = Store::empty();
         let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), server: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
-            is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
+            is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into(), adopted_bits: Vec::new().into(), state_gen: next_module_id() };
         let dep = modules.add_module(st.names.of("Dep"), &[], true);
         let lib = modules.add_module(st.names.of("Lib"), &[(dep, false, false, false)], true);
         let tac = modules.add_module(st.names.of("Tac"), &[(dep, true, false, false)], true);
@@ -306,7 +315,7 @@ mod tests {
     fn a_module_reached_again_passes_on_its_own_import_flags() {
         let mut st = Store::empty();
         let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), server: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
-            is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
+            is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into(), adopted_bits: Vec::new().into(), state_gen: next_module_id() };
         let dep = modules.add_module(st.names.of("Dep"), &[], true);
         let mid = modules.add_module(st.names.of("Mid"), &[(dep, true, false, false)], true);
         // `public meta import Mid`, then `public import Mid`: `Dep` is needed at run time too.
@@ -319,7 +328,7 @@ mod tests {
     fn import_order_and_rank_follow_the_modules_import_loads() {
         let mut st = Store::empty();
         let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), server: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
-            is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
+            is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into(), adopted_bits: Vec::new().into(), state_gen: next_module_id() };
         let dep = modules.add_module(st.names.of("Dep"), &[], true);
         let lib = modules.add_module(st.names.of("Lib"), &[(dep, false, false, false)], true);
         let other = modules.add_module(st.names.of("Other"), &[(dep, true, false, false)], true);
@@ -335,7 +344,7 @@ mod tests {
     fn access_levels_survive_word_boundaries_and_removal_of_the_root() {
         let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), server: Default::default(), by_module: Default::default(),
             names: vec![].into(), by_name: Default::default(), imports: vec![].into(), is_module: vec![].into(),
-            of_const: vec![].into(), form: vec![].into(), axioms: Default::default(), adopted: Default::default() };
+            of_const: vec![].into(), form: vec![].into(), axioms: Default::default(), adopted: Default::default(), adopted_bits: Default::default(), state_gen: next_module_id() };
         for m in 0..96 { modules.add_module(Name(m + 1), &[], true); }
         let imports = [(31, true, false, false), (32, false, true, false), (64, true, true, false)];
         let root = modules.add_module(Name(97), &imports, true);
@@ -357,7 +366,7 @@ mod tests {
         use crate::info::{Info, ALWAYS};
         let mut st = Store::empty();
         let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), server: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
-            is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
+            is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into(), adopted_bits: Vec::new().into(), state_gen: next_module_id() };
         let a = modules.add_module(st.names.of("A"), &[], true);
         let mut chain = a;
         let mut pads = Vec::new();
@@ -475,7 +484,7 @@ mod tests {
         let c = Const { name: st.names.of("Origin.realized"), lparams: vec![], ty: st.prop(),
             kind: Kind::Thm { value: st.prop().into(), all: crate::env::Block::Alone }, unsafe_: false };
         let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), server: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
-            is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
+            is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into(), adopted_bits: Vec::new().into(), state_gen: next_module_id() };
         let a = modules.add_module(origin, &[], true);
         let b = modules.add_module(realizing, &[(a, true, false, false)], true);
         let d = modules.add_module(importer, &[(a, true, false, false), (b, true, false, false)], true);
@@ -509,7 +518,7 @@ mod tests {
         let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), server: Default::default(), by_module: Default::default(),
             names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
             is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(),
-            axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
+            axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into(), adopted_bits: Vec::new().into(), state_gen: next_module_id() };
         let dependency = modules.add_module(dependency_name, &[], true);
         let current = modules.add_module(current_name, &[(dependency, false, false, false)], true);
         modules.add_module(legacy_name, &[(current, true, true, false)], false);
@@ -556,7 +565,7 @@ mod tests {
         let c = Const { name: st.names.of("Origin.realized"), lparams: vec![], ty: st.prop(),
             kind: Kind::Thm { value: st.prop().into(), all: crate::env::Block::Alone }, unsafe_: false };
         let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), server: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
-            is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
+            is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into(), adopted_bits: Vec::new().into(), state_gen: next_module_id() };
         let origin = modules.add_module(st.names.of("Origin"), &[], true);
         let realizing = modules.add_module(st.names.of("Realizing"), &[], true);
         let only_origin = modules.add_module(st.names.of("OnlyOrigin"), &[(origin, true, false, false)], true);
@@ -584,7 +593,7 @@ mod tests {
         let current = meta.st.names.of("Current");
         let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), server: Default::default(), by_module: Default::default(), names: vec![].into(),
             by_name: FxHashMap::default().into(), imports: vec![].into(), is_module: vec![].into(), of_const: vec![].into(),
-            form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
+            form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into(), adopted_bits: Vec::new().into(), state_gen: next_module_id() };
         let origin_index = modules.add_module(origin, &[], true);
         modules.add_module(current, &[(origin_index, true, false, false)], true);
         meta.modules = Some(modules);
@@ -627,7 +636,7 @@ mod tests {
         let second = meta.st.names.of("Second");
         let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), server: Default::default(), by_module: Default::default(), names: vec![].into(),
             by_name: FxHashMap::default().into(), imports: vec![].into(), is_module: vec![].into(),
-            of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
+            of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into(), adopted_bits: Vec::new().into(), state_gen: next_module_id() };
         modules.add_module(first, &[], true);
         modules.add_module(second, &[], true);
         meta.modules = Some(modules);
@@ -658,7 +667,7 @@ mod tests {
         let current = meta.st.names.of("Current");
         let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), server: Default::default(), by_module: Default::default(), names: vec![].into(),
             by_name: FxHashMap::default().into(), imports: vec![].into(), is_module: vec![].into(),
-            of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
+            of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into(), adopted_bits: Vec::new().into(), state_gen: next_module_id() };
         let f = modules.add_module(first, &[], true);
         let m = modules.add_module(middle, &[(f, false, false, false)], true);
         modules.add_module(current, &[(m, true, false, false)], true);
@@ -688,7 +697,7 @@ mod tests {
         let importer = meta.st.names.of("Importer");
         let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), server: Default::default(), by_module: Default::default(), names: vec![].into(),
             by_name: FxHashMap::default().into(), imports: vec![].into(), is_module: vec![].into(),
-            of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
+            of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into(), adopted_bits: Vec::new().into(), state_gen: next_module_id() };
         modules.add_module(origin, &[], true);
         let a = modules.add_module(adopter, &[], true);
         modules.add_module(importer, &[(a, true, false, false)], true);
@@ -716,7 +725,7 @@ mod tests {
         let direct = meta.st.names.of("Direct");
         let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), server: Default::default(), by_module: Default::default(), names: vec![].into(),
             by_name: FxHashMap::default().into(), imports: vec![].into(), is_module: vec![].into(),
-            of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
+            of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into(), adopted_bits: Vec::new().into(), state_gen: next_module_id() };
         let f = modules.add_module(first, &[], true);
         let m = modules.add_module(middle, &[(f, false, false, false)], true);
         modules.add_module(current, &[(m, true, false, false)], true);
@@ -742,7 +751,7 @@ mod tests {
         let c = Const { name: st.names.of("Origin.realized"), lparams: vec![], ty,
             kind: Kind::Def { value: st.nat_lit(0), hints: crate::env::Hints::Abbrev, all: crate::env::Block::Alone, partial: false }, unsafe_: false };
         let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), server: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
-            is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
+            is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into(), adopted_bits: Vec::new().into(), state_gen: next_module_id() };
         let origin = modules.add_module(st.names.of("Origin"), &[], true);
         let realizing = modules.add_module(st.names.of("Realizing"), &[], true);
         let public = modules.add_module(st.names.of("Public"), &[(origin, true, false, false)], true);
@@ -779,7 +788,7 @@ mod tests {
         let current = meta.st.names.of("Current");
         let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), server: Default::default(), by_module: Default::default(), names: vec![].into(),
             by_name: FxHashMap::default().into(), imports: vec![].into(), is_module: vec![].into(), of_const: vec![].into(),
-            form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
+            form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into(), adopted_bits: Vec::new().into(), state_gen: next_module_id() };
         modules.add_module(current, &[], true);
         meta.modules = Some(modules);
         meta.enter_module(current);
@@ -793,6 +802,56 @@ mod tests {
         assert_eq!(meta.is_class(class).unwrap(), Some(foo));
         meta.restore_environment(&before);
         assert_eq!(meta.is_class(class).unwrap(), None);
+    }
+
+    #[test]
+    fn lazy_axiom_cache_handles_sibling_reuse_and_lane_isolation() {
+        let mut st = Store::empty();
+        let a_mod = st.names.of("ModA");
+        let b_mod = st.names.of("ModB");
+        let foo = st.names.of("foo");
+        let bar = st.names.of("bar");
+        let prop = st.prop();
+        let ty_bar = crate::expr::Expr(99);
+        let c_foo = Const { name: foo, lparams: vec![], ty: prop, kind: Kind::Def { value: prop, hints: crate::env::Hints::Abbrev, all: crate::env::Block::Alone, partial: true }, unsafe_: false };
+        let c_bar = Const { name: bar, lparams: vec![], ty: ty_bar, kind: Kind::Def { value: prop, hints: crate::env::Hints::Opaque, all: crate::env::Block::Alone, partial: false }, unsafe_: false };
+
+        let mut base = Modules {
+            current: None, closures: Default::default(), headers: Default::default(), server: Default::default(),
+            by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(),
+            imports: vec![].into(), is_module: vec![].into(), of_const: vec![].into(),
+            form: vec![].into(), axioms: Default::default(), adopted: FxHashMap::default().into(),
+            adopted_bits: Vec::new().into(),
+            state_gen: next_module_id(),
+        };
+        let ma = base.add_module(a_mod, &[], true);
+        let mb = base.add_module(b_mod, &[(ma, true, false, false)], true);
+
+        // Sibling clones push distinct constants at the same index 0.
+        let mut left = base.clone();
+        let mut right = base.clone();
+        left.push_lazy_const(ma, 0, Exported::Axiom);
+        right.push_lazy_const(ma, 0, Exported::Axiom);
+
+        let view = left.visible(mb);
+        let ax_foo = left.as_seen(&view, 0, &c_foo).expect("foo axiom");
+        assert_eq!(ax_foo.name, foo);
+        assert!(matches!(ax_foo.kind, Kind::Axiom));
+        assert!(ax_foo.unsafe_, "partial def exported as unsafe axiom");
+
+        let ax_bar = right.as_seen(&view, 0, &c_bar).expect("bar axiom");
+        assert_eq!(ax_bar.name, bar);
+        assert_eq!(ax_bar.ty, ty_bar);
+        assert!(matches!(ax_bar.kind, Kind::Axiom));
+        assert!(!ax_bar.unsafe_, "theorem exported as safe axiom");
+
+        // Forked lane materializes new indices into `lane` without mutating inherited `cache`.
+        let mut lane = left.clone();
+        lane.layer_for_lane();
+        lane.push_lazy_const(ma, 1, Exported::Axiom);
+        let ax_lane = lane.as_seen(&view, 1, &c_bar).expect("lane axiom");
+        assert_eq!(ax_lane.name, bar);
+        assert!(left.axioms.cache.by_idx.borrow().get(&1).is_none());
     }
 }
 
@@ -902,15 +961,62 @@ pub enum Exported {
     Absent,
 }
 
-/// Axiom exports of the dependency snapshot, materialized on first read, with persistent additions from build
-/// modules. Saved realization environments share the dependency views and the branches they inherit.
+/// Append-only cache of materialized axiom views. Entries are keyed by constant index; if sibling branches
+/// reuse the same index for distinct constants, mismatches fall back to `overflow` rather than returning
+/// another branch's axiom view.
+#[derive(Default)]
+struct AxiomCache {
+    entries: crate::expr::ChunkedArena<Const, 8>,
+    by_idx: std::cell::RefCell<FxHashMap<u32, usize>>,
+    overflow: std::cell::RefCell<Vec<usize>>,
+}
+
+impl AxiomCache {
+    #[inline]
+    fn matches(cached: &Const, c: &Const) -> bool {
+        cached.name == c.name && cached.ty == c.ty && cached.unsafe_ == c.exported_axiom_unsafe()
+            && cached.lparams == c.lparams
+    }
+    #[inline]
+    fn get_matching(&self, i: u32, c: &Const) -> Option<&Const> {
+        if let Some(&slot) = self.by_idx.borrow().get(&i) {
+            let entry = self.entries.get(slot);
+            if Self::matches(entry, c) {
+                return Some(entry);
+            }
+        }
+        let slot = self.overflow.borrow().iter().copied().find(|&slot| Self::matches(self.entries.get(slot), c))?;
+        Some(self.entries.get(slot))
+    }
+    fn get_or_insert(&self, i: u32, c: &Const) -> &Const {
+        if let Some(entry) = self.get_matching(i, c) {
+            return entry;
+        }
+        let slot = self.entries.push_shared(c.exported_axiom());
+        let mut by_idx = self.by_idx.borrow_mut();
+        match by_idx.entry(i) {
+            std::collections::hash_map::Entry::Vacant(e) => {
+                e.insert(slot);
+            }
+            std::collections::hash_map::Entry::Occupied(_) => {
+                drop(by_idx);
+                self.overflow.borrow_mut().push(slot);
+            }
+        }
+        self.entries.get(slot)
+    }
+}
+
+/// Axiom exports of the dependency snapshot and build modules, materialized on first read.
+/// Dependency positions live in `deferred` (`AxiomViews`); build-module axiom exports are identified
+/// by `Modules.form` / `Modules.adopted` and materialized lazily into `cache` (or `lane` after `fork()`).
 #[derive(Clone, Default)]
 struct Axioms {
     base: crate::shared::Shared<FxHashMap<u32, Const>>,
-    added: im::HashMap<u32, std::rc::Rc<std::cell::OnceCell<Box<Const>>>, rustc_hash::FxBuildHasher>,
     deferred: Option<crate::shared::Shared<AxiomViews>>,
-    /// Per-lane side cache for deferred axiom views so forked lanes do not write into inherited `OnceCell` pages.
-    lane: Option<std::rc::Rc<std::cell::RefCell<FxHashMap<u32, Box<Const>>>>>,
+    cache: std::rc::Rc<AxiomCache>,
+    /// Per-lane side cache for deferred axiom views so forked lanes do not write into inherited pages.
+    lane: Option<std::rc::Rc<AxiomCache>>,
 }
 
 /// Dependency constant positions are dense; the index holds only positions exported as axioms.
@@ -948,7 +1054,7 @@ impl AxiomViews {
 
 impl From<FxHashMap<u32, Const>> for Axioms {
     fn from(base: FxHashMap<u32, Const>) -> Self {
-        Self { base: base.into(), added: Default::default(), deferred: None, lane: None }
+        Self { base: base.into(), deferred: None, cache: Default::default(), lane: None }
     }
 }
 
@@ -959,44 +1065,69 @@ impl Axioms {
     fn layer_for_lane(&mut self) {
         self.lane = Some(Default::default());
     }
-    /// Dependency positions identify immutable constants, independently of the branch's name index.
+    /// Return the cached axiom view of constant `i`, or materialize `c.exported_axiom()` lazily without
+    /// mutating inherited zygote pages in a forked lane. Callers must already have confirmed `Exported::Axiom`.
     #[inline]
     fn get(&self, i: &u32, c: &Const) -> Option<&Const> {
-        self.base.get(i).or_else(|| self.deferred.as_ref()?.get(i).map(|cell| match cell.get() {
-            Some(view) => view.as_ref(),
-            None => self.materialize(*i, cell, c),
-        })).or_else(|| self.added.get(i).map(|cell| match cell.get() {
-            Some(view) => view.as_ref(),
-            None => self.materialize(*i, cell, c),
-        }))
+        if let Some(v) = self.base.get(i) {
+            return Some(v);
+        }
+        if let Some(cell) = self.deferred.as_ref().and_then(|views| views.get(i)) {
+            return Some(match cell.get() {
+                Some(view) => view.as_ref(),
+                None => self.materialize_cell(*i, cell, c),
+            });
+        }
+        Some(self.materialize_cached(*i, c))
     }
     #[cold]
     #[inline(never)]
-    fn materialize<'a>(&'a self, i: u32, cell: &'a std::cell::OnceCell<Box<Const>>, c: &Const) -> &'a Const {
-        if let Some(lane) = &self.lane {
-            let mut map = lane.borrow_mut();
-            let entry = map.entry(i).or_insert_with(|| Box::new(c.exported_axiom()));
-            let ptr: *const Const = &**entry;
-            // SAFETY: `Box<Const>` has a stable heap address and entries are never removed or replaced while `self` lives.
-            return unsafe { &*ptr };
+    fn materialize_cell<'a>(&'a self, i: u32, cell: &'a std::cell::OnceCell<Box<Const>>, c: &Const) -> &'a Const {
+        if self.lane.is_some() {
+            return self.materialize_cached(i, c);
         }
         cell.get_or_init(|| Box::new(c.exported_axiom())).as_ref()
     }
-    fn contains_key(&self, i: &u32) -> bool {
-        self.base.contains_key(i) || self.deferred.as_ref().is_some_and(|views| views.contains_key(i)) || self.added.contains_key(i)
-    }
-    fn insert(&mut self, i: u32, c: Const) {
-        assert!(!self.base.contains_key(&i) && self.deferred.as_ref().is_none_or(|views| !views.contains_key(&i)), "a dependency axiom export is immutable");
-        let cell = std::cell::OnceCell::new();
-        let _ = cell.set(Box::new(c));
-        self.added.insert(i, std::rc::Rc::new(cell));
-    }
-    fn insert_deferred(&mut self, i: u32) {
-        assert!(!self.base.contains_key(&i) && self.deferred.as_ref().is_none_or(|views| !views.contains_key(&i)), "a dependency axiom export is immutable");
-        self.added.insert(i, std::rc::Rc::new(std::cell::OnceCell::new()));
+    #[cold]
+    #[inline(never)]
+    fn materialize_cached(&self, i: u32, c: &Const) -> &Const {
+        if let Some(lane) = &self.lane {
+            if let Some(v) = self.cache.get_matching(i, c) {
+                return v;
+            }
+            lane.get_or_insert(i, c)
+        } else {
+            self.cache.get_or_insert(i, c)
+        }
     }
     fn keys(&self) -> impl Iterator<Item = u32> {
-        self.base.keys().copied().chain(self.deferred.iter().flat_map(|views| views.keys())).chain(self.added.keys().copied())
+        self.base.keys().copied().chain(self.deferred.iter().flat_map(|views| views.keys()))
+    }
+}
+
+fn build_adopted_bits(adopted: &FxHashMap<u32, Vec<(u32, Exported)>>) -> crate::shared::Shared<Vec<u64>> {
+    let Some(&max_id) = adopted.keys().max() else {
+        return Vec::new().into();
+    };
+    let mut bits = vec![0u64; (max_id as usize >> 6) + 1];
+    for &id in adopted.keys() {
+        bits[id as usize >> 6] |= 1u64 << (id & 63);
+    }
+    bits.into()
+}
+
+fn set_adopted_bit(bits: &mut Vec<u64>, i: usize) {
+    let w = i >> 6;
+    if w >= bits.len() {
+        bits.resize(w + 1, 0);
+    }
+    bits[w] |= 1u64 << (i & 63);
+}
+
+fn clear_adopted_bit(bits: &mut Vec<u64>, i: usize) {
+    let w = i >> 6;
+    if let Some(slot) = bits.get_mut(w) {
+        *slot &= !(1u64 << (i & 63));
     }
 }
 
@@ -1025,6 +1156,9 @@ pub struct Modules {
     /// Constants other modules took up as their own (`adopt`), by position: each taking module and how it exports
     /// the constant.
     adopted: crate::shared::Shared<FxHashMap<u32, Vec<(u32, Exported)>>>,
+    adopted_bits: crate::shared::Shared<Vec<u64>>,
+    /// Monotonic generation bumped on every constant/form/adoption mutation, for O(1) `seen_form` cache validation.
+    state_gen: u64,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -1069,8 +1203,9 @@ impl Modules {
                 let by_name = saved.names.iter().enumerate().map(|(i, &n)| (n, i as u32)).collect();
                 let axioms = Axioms::from_indices(saved.axioms);
                 let by_module = Self::index_constants(saved.of_const.iter().copied());
+                let adopted_bits = build_adopted_bits(&saved.adopted);
                 Modules { current: None, closures: Default::default(), headers: Default::default(), server: Default::default(), names: saved.names, by_name, imports: saved.imports,
-                    is_module: saved.is_module, of_const: saved.of_const, by_module, form: saved.form, axioms, adopted: saved.adopted }
+                    is_module: saved.is_module, of_const: saved.of_const, by_module, form: saved.form, axioms, adopted: saved.adopted, adopted_bits, state_gen: next_module_id() }
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let first = names.len();
@@ -1084,7 +1219,7 @@ impl Modules {
                     r => r.unwrap_or_else(|e| panic!("{}: {e}", path.display())),
                 }
                 Modules { names: saved.names, imports: saved.imports, is_module: saved.is_module, of_const: saved.of_const,
-                    form: saved.form, adopted: saved.adopted, ..modules }
+                    adopted_bits: build_adopted_bits(&saved.adopted), form: saved.form, adopted: saved.adopted, state_gen: next_module_id(), ..modules }
             }
             Err(e) => panic!("{}: {e}", path.display()),
         }
@@ -1147,7 +1282,7 @@ impl Modules {
         }
         assert_eq!(is_module.len(), imports.len(), "visibility.jsonl and imports.txt of different exports");
         let by_module = Self::index_constants(of_const.iter().copied());
-        Modules { current: None, closures: Default::default(), headers: Default::default(), server: Default::default(), names: module_names.into(), by_name, imports: imports.into(), is_module: is_module.into(), of_const: of_const.into(), by_module, form: form.into(), axioms: Axioms::from_indices(deferred_axioms), adopted: adopted.into() }
+        Modules { current: None, closures: Default::default(), headers: Default::default(), server: Default::default(), names: module_names.into(), by_name, imports: imports.into(), is_module: is_module.into(), of_const: of_const.into(), by_module, form: form.into(), axioms: Axioms::from_indices(deferred_axioms), adopted_bits: build_adopted_bits(&adopted), adopted: adopted.into(), state_gen: next_module_id() }
     }
     fn index_constants(owners: impl Iterator<Item = u32>) -> im::HashMap<u32, crate::shared::AppendVec<u32>, rustc_hash::FxBuildHasher> {
         let mut by_module = FxHashMap::<u32, Vec<u32>>::default();
@@ -1207,15 +1342,17 @@ impl Modules {
     }
     /// Note the environment's `i`-th constant, `c`, just added, as a constant of module `m` that importers not
     /// seeing `m`'s private part see as `export` says.
-    pub fn push_const(&mut self, m: u32, i: usize, c: &Const, export: Exported) {
+    #[inline(always)]
+    pub(crate) fn seen_stamp(&self) -> u64 {
+        (self.state_gen << 24) ^ u64::from(self.current.unwrap_or(u32::MAX))
+    }
+    pub fn push_const(&mut self, m: u32, i: usize, _c: &Const, export: Exported) {
         assert!(i >= self.of_const.len(), "constants noted out of order");
         self.reserve_constants(i);
         self.of_const.push(m);
         self.by_module.entry(m).or_default().push(i as u32);
         self.form.push(export);
-        if export == Exported::Axiom {
-            self.axioms.insert(i as u32, c.exported_axiom());
-        }
+        self.state_gen = next_module_id();
     }
     /// Note a lazy artifact-backed constant `i` of module `m` without decoding its `Const` (its axiom view is
     /// materialized on first read).
@@ -1225,9 +1362,7 @@ impl Modules {
         self.of_const.push(m);
         self.by_module.entry(m).or_default().push(i as u32);
         self.form.push(export);
-        if export == Exported::Axiom {
-            self.axioms.insert_deferred(i as u32);
-        }
+        self.state_gen = next_module_id();
     }
     /// The environment's `i`-th constant, `c`, just added, is the `old`-th constant's module's in its place, exported
     /// as that one is: the `old`-th is none of the module's constants.
@@ -1243,9 +1378,12 @@ impl Modules {
     }
     /// Slots allocated on other environment branches have no declaration in this branch.
     pub(crate) fn reserve_constants(&mut self, len: usize) {
-        while self.of_const.len() < len {
-            self.of_const.push(crate::info::ALWAYS);
-            self.form.push(Exported::Absent);
+        if self.of_const.len() < len {
+            while self.of_const.len() < len {
+                self.of_const.push(crate::info::ALWAYS);
+                self.form.push(Exported::Absent);
+            }
+            self.state_gen = next_module_id();
         }
     }
     /// The name of module `m`.
@@ -1254,10 +1392,7 @@ impl Modules {
     }
     /// Set module `m`'s export view of the environment's `i`-th constant, `c`. Realization replay updates that
     /// owner's view; independently realizing modules retain their own views, which import merges.
-    pub fn adopt(&mut self, m: u32, i: usize, c: &Const, export: Exported) {
-        if export == Exported::Axiom && !self.axioms.contains_key(&(i as u32)) {
-            self.axioms.insert(i as u32, c.exported_axiom());
-        }
+    pub fn adopt(&mut self, m: u32, i: usize, _c: &Const, export: Exported) {
         if self.of_const[i] == m {
             self.form[i] = export;
         } else {
@@ -1267,13 +1402,12 @@ impl Modules {
             } else {
                 owners.push((m, export));
             }
+            set_adopted_bit(&mut self.adopted_bits, i);
         }
+        self.state_gen = next_module_id();
     }
     /// Lazy variant of [`Modules::adopt`] that defers axiom-view creation until first read.
     pub(crate) fn adopt_lazy(&mut self, m: u32, i: usize, export: Exported) {
-        if export == Exported::Axiom && !self.axioms.contains_key(&(i as u32)) {
-            self.axioms.insert_deferred(i as u32);
-        }
         if self.of_const[i] == m {
             self.form[i] = export;
         } else {
@@ -1283,7 +1417,9 @@ impl Modules {
             } else {
                 owners.push((m, export));
             }
+            set_adopted_bit(&mut self.adopted_bits, i);
         }
+        self.state_gen = next_module_id();
     }
     /// Remove module `m`'s adopted view of constant `i`, preserving the other owners' views.
     pub(crate) fn remove_adoption(&mut self, m: u32, i: usize) -> bool {
@@ -1292,9 +1428,11 @@ impl Modules {
         let Some(position) = owners.iter().position(|(owner, _)| *owner == m) else { return false };
         if owners.len() == 1 {
             self.adopted.remove(&key);
+            clear_adopted_bit(&mut self.adopted_bits, i);
         } else {
             self.adopted.get_mut(&key).unwrap().remove(position);
         }
+        self.state_gen = next_module_id();
         true
     }
 
@@ -1441,25 +1579,12 @@ impl Modules {
         self.public_form(i, view) != Exported::Absent
     }
 
-    /// The axiom a module exports for the `i`-th constant, `c`, when the public environment has it as one: a
-    /// definition whose body is not exposed.
-    pub(crate) fn hidden_body_axiom<'a>(&'a self, view: Option<&ModuleSet>, i: usize, c: &'a Const) -> Option<&'a Const> {
-        match self.public_form(i, view) {
-            Exported::Axiom => self.axioms.get(&(i as u32), c),
-            Exported::AsIs | Exported::Absent => None,
-        }
+    #[inline(always)]
+    fn has_adopted(&self, i: usize) -> bool {
+        self.adopted_bits.get(i >> 6).is_some_and(|&w| (w & (1u64 << (i & 63))) != 0)
     }
 
-    /// The constant in the public environment, merging the views of independently realizing owners.
-    pub(crate) fn as_public<'a>(&'a self, view: Option<&ModuleSet>, i: usize, c: &'a Const) -> Option<&'a Const> {
-        match self.public_form(i, view) {
-            Exported::AsIs => Some(c),
-            Exported::Axiom => self.axioms.get(&(i as u32), c),
-            Exported::Absent => None,
-        }
-    }
-
-    fn public_form(&self, i: usize, view: Option<&ModuleSet>) -> Exported {
+    pub(crate) fn public_form(&self, i: usize, view: Option<&ModuleSet>) -> Exported {
         let public = |m: u32, f: Exported| {
             if m == crate::info::ALWAYS || view.is_some_and(|v| !has(&v.exported, m)) {
                 Exported::Absent
@@ -1470,7 +1595,7 @@ impl Modules {
             }
         };
         let mut form = public(self.of_const[i], self.form[i]);
-        if form != Exported::AsIs {
+        if form != Exported::AsIs && self.has_adopted(i) {
             for &(m, exported) in self.adopted.get(&(i as u32)).into_iter().flatten() {
                 match public(m, exported) {
                     Exported::AsIs => return Exported::AsIs,
@@ -1503,18 +1628,14 @@ impl Modules {
         };
         Some(if self.is_module[m as usize] { form } else { Exported::AsIs })
     }
-    /// Whether module `m`'s `.olean` part of level `private` holds constant `i`, without decoding the constant.
-    pub fn has_part_constant(&self, m: u32, i: usize, private: bool) -> bool {
-        if private || !self.is_module[m as usize] { return true; }
-        matches!(self.exported_form(m, i), Some(Exported::AsIs | Exported::Axiom))
-    }
-    /// Module `m`'s constant `i`, `c`, as its `.olean` part of level `private` holds it: itself at the private level;
-    /// at an exported one, as the module exports it (its axiom form, or nothing for a private declaration).
-    pub fn part_constant<'a>(&'a self, m: u32, i: usize, c: &'a Const, private: bool) -> Option<&'a Const> {
-        if private || !self.is_module[m as usize] { return Some(c); }
+    /// How module `m`'s `.olean` part of level `private` holds its `i`-th constant: itself at the private level
+    /// (`Some(false)`); at an exported one, as the module exports it (`Some(true)` its axiom form, `None` nothing for a
+    /// private declaration).
+    pub fn part_form(&self, m: u32, i: usize, private: bool) -> Option<bool> {
+        if private || !self.is_module[m as usize] { return Some(false); }
         match self.exported_form(m, i)? {
-            Exported::AsIs => Some(c),
-            Exported::Axiom => Some(self.axioms.get(&(i as u32), c).expect("an axiom export's constant")),
+            Exported::AsIs => Some(false),
+            Exported::Axiom => Some(true),
             Exported::Absent => None,
         }
     }
@@ -1523,40 +1644,50 @@ impl Modules {
     pub fn as_seen<'a>(&'a self, v: &ModuleSet, i: usize, c: &'a Const) -> Option<&'a Const> {
         let m = self.of_const[i];
         let seen = self.seen_through(v, m, || self.form[i], i, c);
-        if seen.is_some_and(|k| !matches!(k.kind, Kind::Axiom)) {
+        if !self.has_adopted(i) || seen.is_some_and(|k| !matches!(k.kind, Kind::Axiom)) {
             return seen;
         }
         self.seen_with_adopters(v, i, c, seen)
     }
 
-    /// How a declaration seeing `v` sees the `i`-th constant, from its exporting modules' forms alone: whole
-    /// (`Some(true)`), as an axiom (`Some(false)`) or not at all, through its own module or an adopter, as `as_seen`
-    /// resolves it.
-    pub fn seen_form(&self, v: &ModuleSet, i: usize) -> Option<bool> {
+    /// The form [`Modules::as_seen`] gives the `i`-th constant for a declaration seeing `v`, without the constant:
+    /// `Some(false)` itself, `Some(true)` its axiom form, `None` not at all; `is_axiom` says whether the constant is an
+    /// axiom, which `as_seen` reads to decide whether a form it found ends its search.
+    pub fn seen_as(&self, v: &ModuleSet, i: usize, is_axiom: impl Fn() -> bool) -> Option<bool> {
         let through = |m: u32, form: Exported| match v.access(m) {
             0 => None,
-            3 => Some(true),
-            _ if !self.is_module[m as usize] => Some(true),
+            3 => Some(false),
             _ => match form {
-                Exported::AsIs => Some(true),
-                Exported::Axiom => Some(false),
+                Exported::AsIs => Some(false),
+                _ if !self.is_module[m as usize] => Some(false),
+                Exported::Axiom => Some(true),
                 Exported::Absent => None,
             },
         };
         let mut seen = through(self.of_const[i], self.form[i]);
-        if seen == Some(true) {
+        if !self.has_adopted(i) {
             return seen;
         }
-        for &(a, f) in self.adopted.get(&(i as u32)).into_iter().flatten() {
-            match through(a, f) {
-                Some(true) => return Some(true),
-                Some(false) => seen = Some(false),
-                None => {}
+        let Some(adopters) = self.adopted.get(&(i as u32)) else {
+            return seen;
+        };
+        if seen == Some(false) && !is_axiom() {
+            return seen;
+        }
+        for &(a, f) in adopters {
+            if let Some(axiom) = through(a, f) {
+                if !axiom && !is_axiom() {
+                    return Some(false);
+                }
+                seen = Some(axiom);
             }
         }
         seen
     }
-
+    /// The axiom form of the `i`-th constant, `c`, as [`Modules::as_seen`] gives it.
+    pub(crate) fn axiom_form<'a>(&'a self, i: usize, c: &'a Const) -> Option<&'a Const> {
+        self.axioms.get(&(i as u32), c)
+    }
     fn seen_with_adopters<'a>(&'a self, v: &ModuleSet, i: usize, c: &'a Const, mut seen: Option<&'a Const>) -> Option<&'a Const> {
         for &(a, f) in self.adopted.get(&(i as u32)).into_iter().flatten() {
             if let Some(k) = self.seen_through(v, a, || f, i, c) {
@@ -1591,8 +1722,8 @@ impl Modules {
     /// Isolate deferred axiom-view materialization and closure cache in a forked lane to avoid CoW.
     pub fn layer_for_lane(&mut self) {
         self.axioms.layer_for_lane();
-        self.closures = Default::default();
-        self.headers = Default::default();
+        std::mem::forget(std::mem::take(&mut self.closures));
+        std::mem::forget(std::mem::take(&mut self.headers));
     }
     /// The declaration view of a file, including the declarations added by the file itself.
     pub fn visible(&self, m: u32) -> ModuleSet {
@@ -1669,6 +1800,6 @@ impl Modules {
                 set(&mut public, u);
             }
         }
-        ModuleSet { access: access.into(), exported: public.into() }
+        ModuleSet { access: access.into(), exported: public.into(), id: next_module_id() }
     }
 }

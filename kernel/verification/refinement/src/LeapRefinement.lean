@@ -32,6 +32,8 @@ public import LeapRefinement.Host.ArenaCapacity
 public import LeapRefinement.Host.AttemptFinish
 public import LeapRefinement.Host.WorkerEvents
 public import LeapRefinement.Host.WorkerProgram
+public import LeapRefinement.Host.ProcessStart
+public import LeapRefinement.Host.RunSlice
 public import LeapRefinement.EndStatement.ModuleCalls
 public import LeapRefinement.EndStatement.ModulePinned
 public import LeapRefinement.EndStatement.ModulePlans
@@ -46,5 +48,7 @@ public import LeapRefinement.EndStatement.ModuleJournalSession
 public import LeapRefinement.EndStatement.ModuleStatement
 public import LeapRefinement.Host.Transfer.MapClone
 public import LeapRefinement.Host.Transfer.Exclusive
+public import LeapRefinement.Host.Transfer.Arms
+public import LeapRefinement.Host.SiteCode
 public import LeapRefinement.Host.Transfer.PageCache
 public import LeapRefinement.Host.Transfer.DecodedBytes

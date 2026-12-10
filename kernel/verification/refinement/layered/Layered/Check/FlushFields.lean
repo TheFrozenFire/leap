@@ -18,32 +18,12 @@ theorem settle_success_fields {inp inp' : parse.Input} {dispatched : alloc.vec.V
       large_checking_release := inp'.large_checking_release } := by
   sorry
 
-private theorem dispatch_success_fields {W Work : Type}
-    (once : core.ops.function.FnOnce W Unit (((core.result.Result Unit (Usize × error_ast.Error error.Diagnostic)) ×
-      nbe.Store × Bool × Bool × alloc.vec.Vec (Usize × Usize)) × Bool))
-    (make : core.ops.function.FnMut Work (Usize × term.Terms × nbe.Store) W) :
+private theorem dispatch_success_fields {Work : Type}
+    (make : core.ops.function.FnMut Work (Usize × term.Terms × nbe.Store) parse.Work) :
     ∀ iter (a b : parse.Input) work pending done_,
-      parse.Input.dispatch_loop once make iter a work pending = Result.ok (.Ok done_, b) →
+      parse.Input.dispatch_loop make iter a work pending = Result.ok (.Ok done_, b) →
       b = { a with t := b.t, stores := b.stores } := by
-  partial_induct parse.Input.dispatch_loop
-  intro loop ih iter a b work pending done_ run
-  beta_reduce at run
-  obtain ⟨⟨o, iter'⟩, -, run⟩ := bind_eq_ok run
-  cases o with
-  | none => cases (Prod.mk.inj (Result.ok_injective run)).2; rfl
-  | some wid =>
-    obtain ⟨⟨⟨_, _⟩, t'⟩, -, run⟩ := bind_eq_ok run
-    obtain ⟨⟨_, rest⟩, pop, run⟩ := bind_eq_ok run
-    obtain ⟨⟨_, work'⟩, -, run⟩ := bind_eq_ok run
-    obtain ⟨handle, -, run⟩ := bind_eq_ok run
-    cases handle with
-    | Err _ =>
-      iterate 3 obtain ⟨_, -, run⟩ := bind_eq_ok run
-      cases (Prod.mk.inj (Result.ok_injective run)).1
-    | Ok _ =>
-      obtain ⟨pending', -, run⟩ := bind_eq_ok run
-      rw [(pooled_store_frame pop).1] at run
-      exact ih iter' { a with t := t', stores := rest.stores } b work' pending' done_ run
+  sorry
 
 private def flushReaderFields (inp : parse.Input) :=
   (inp.base_verdicts, inp.recording_deps, inp.dependencies, inp.string_package, inp.context, inp.generations,

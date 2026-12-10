@@ -2,8 +2,8 @@
 # hand (the infra agent adds and deletes VMs with `boat` from the queue waits and the VMs' use), and its VMs keep
 # running. State lives in $R = ~/code/leap-scratch/remote: pool.tsv (one line per VM: id, role, and the roles it also
 # serves while no priority lease of its own role waits), lock/ID or lock/ID.SLOT
-# (held for the length of a lease), ssh/ID (the ssh_config of the VM's current machine), shared/ID (the generation of
-# the shared data last synced to it), affinity/ (the VM a checkout last ran on), failures/ID (what failed on it) and
+# (held for the length of a lease), ssh/ID (the ssh_config of the VM's current machine), shared/ID (the series and
+# generation of the shared data last synced to it), affinity/ (the VM a checkout last ran on), failures/ID (what failed on it) and
 # leases.log.
 R=${REMOTE_STATE:-$HOME/code/leap-scratch/remote}
 REMOTE_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -11,6 +11,10 @@ REMOTE_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # one source), as LEAN_TOOLCHAIN (leanprover/lean4:vX.Y.Z) and LEAN_ELAN (elan's directory name of the toolchain).
 LEAN_TOOLCHAIN=$(cat "$HOME/code/leap/elab/lean-meta/lean-toolchain")
 LEAN_ELAN=leanprover--lean4---v${LEAN_TOOLCHAIN#leanprover/lean4:v}
+# The Lean toolchains the VMs carry, space-separated: main's, then each version branch's (the lean-toolchain at the head
+# of origin/next and origin/lean-*), so that a job on such a branch runs its own (vm-setup.sh installs them all).
+LEAN_TOOLCHAINS=$( { echo "$LEAN_TOOLCHAIN"; git -C "$HOME/code/leap" for-each-ref --format='%(refname)' refs/remotes/origin/next 'refs/remotes/origin/lean-*' |
+  while read -r ref; do git -C "$HOME/code/leap" show "$ref:elab/lean-meta/lean-toolchain"; done; } | awk '!seen[$0]++' | paste -sd' ')
 mkdir -p "$R/lock" "$R/ssh" "$R/shared" "$R/affinity"
 
 # Leases are refused once the compute credit left (the plan's included compute plus purchased credit packs) falls
@@ -21,11 +25,12 @@ BUDGET_WARN=30
 
 say() { echo "remote: $*" >&2; }
 
-# bo ARGS...: `boat ARGS... --json`, retried while the API fails (it has bursts of errors and timeouts).
+# bo ARGS...: `boat ARGS... --json`, retried while the API fails (it has bursts of errors and timeouts); each call
+# has two minutes.
 bo() {
   local i r
   for i in $(seq 20); do
-    if r=$(boat "$@" --json 2>&1) && ! jq -e 'select(type == "object" and .event == "error")' <<< "$r" > /dev/null 2>&1; then
+    if r=$(timeout 120 boat "$@" --json 2>&1) && ! jq -e 'select(type == "object" and .event == "error")' <<< "$r" > /dev/null 2>&1; then
       printf '%s\n' "$r"
       return 0
     fi
@@ -65,30 +70,6 @@ role_slots() { case $1 in shared) echo 1 2 ;; *) echo 0 ;; esac; }
 # (a validation xlarge serving shared jobs) runs that role's jobs one at a time, in its own slots.
 vm_slots() { role_slots "$(awk -v id="$1" '$1 == id {print $2; exit}' "$R/pool.tsv")"; }
 
-# The host's slots in the pool (ids host-*): each runs one job in place on the host, in a slice with a memory cap, so
-# that the host's own sessions keep room: host-1 and host-2 for compile checks (role `check`, remote-run's
-# REMOTE_BUILD=check) in leap.slice, host-k1 and host-k2 for the kernel session's in kp.slice. A lease takes a free host
-# slot before any VM. Jobs that read the shared data run on VMs: a job in place reads the host's working copy of it,
-# which a regeneration changes under it, not a published generation (shared_pin).
-is_host() { [[ $1 == host-* ]]; }
-host_slice() { case $1 in host-k*) echo kp.slice ;; *) echo leap.slice ;; esac; }
-host_memory() { case $1 in host-k*) echo 10G ;; *) echo 14G ;; esac; }
-# host_jobs SLOT: parallel Lean and cargo jobs, matching kp.slice's 6-CPU quota so throttled jobs don't pile onto the load.
-host_jobs() { case $1 in host-k*) echo 6 ;; *) nproc ;; esac; }
-
-# host_run SLOT CMD...: CMD in the slot's slice and memory cap, at the slices' normal CPU weight; inside, heavy-run and
-# systemd-run run their command directly (the slot is the job's budget), and builds are for the one target.
-host_run() {
-  local slot=$1
-  shift
-  # The scope is named after the slot and the calling process (remote-$slot-$$-…), so that the caller can stop it: a
-  # scope outlives the process that started it.
-  REMOTE_HOST_SLOT=$slot PATH="$REMOTE_DIR/host-bin:$PATH" RUSTFLAGS=${RUSTFLAGS:--Ctarget-cpu=x86-64-v3} \
-    LEAN_NUM_THREADS="$(host_jobs "$slot")" CARGO_BUILD_JOBS="$(host_jobs "$slot")" \
-    /usr/bin/systemd-run --user --scope -q --collect --unit="remote-$slot-$$-$(date +%s%N)" --slice="$(host_slice "$slot")" -p MemoryMax="$(host_memory "$slot")" \
-    -p MemorySwapMax=0 "$@"
-}
-
 # shared_roots ID: what of the shared data (paths under ~/code/leap-scratch) VM ID gets: every top-level directory
 # shared.filter names, or the entries $R/shared-roots/ID lists under those (a worker's VM, whose land reads a few of
 # them, and whose disk has no room for the rest): a top-level directory, or a path below one, synced alone.
@@ -122,6 +103,25 @@ of_roots() {
   done
 }
 
+# of_series ID: of the paths on stdin, those the series of the shared data VM ID holds (its last sync's, $R/shared/ID)
+# has: a path in its copy of the shared data (two levels down, as a project's checkout) only when the series' working
+# copy has it. A series that has not got a project yet (a new Lean version's) leaves the VM without it.
+of_series() {
+  local series
+  read -r _ series _ < "$R/shared/$1" 2> /dev/null || series=
+  while read -r p; do
+    [ -n "$p" ] || continue
+    case $p in
+      /home/agent/code/leap-scratch/kernel-data/*) echo "$p" ;;
+      /home/agent/code/leap-scratch/*/*)
+        local r=${p#/home/agent/code/leap-scratch/}
+        local a=${r%%/*} rest=${r#*/}
+        [[ $series != /* ]] || [ -e "$series/$a/${rest%%/*}" ] && echo "$p" ;;
+      *) echo "$p" ;;
+    esac
+  done
+}
+
 # seeded_paths: of the seed paths on stdin, those a VM must have before its job: on a worker's own VM (REMOTE_VM) not the
 # shared data's, which the job's sync brings back when the worker removed them to free its disk (the kernel data is not
 # shared data).
@@ -131,16 +131,15 @@ seeded_paths() {
 
 # seed_paths ROLE: what a VM of ROLE must have on its disk: the leap clone and the toolchains, and the shared data
 # (with Mathlib's build) or, for the kernel role, kernel-vm.sh's seed (kernel-vm.sh itself brings a VM up as
-# `kernel-seed`). The regress suite's data (KERNEL_DATA) is not part of it: every kernel job syncs it first.
+# `kernel-seed`; a commit's compile check, role `commit`, needs the clone and the toolchains alone). The regress suite's data (KERNEL_DATA) is not part of it: every kernel job syncs it first.
 seed_paths() {
   echo /home/agent/code/leap/.git /home/agent/.elan/toolchains/$LEAN_ELAN /home/agent/.cargo/bin/cargo
   case $1 in
-    kernel-seed) ;;
+    kernel-seed | commit | check) ;;
     kernel) echo /home/agent/rk-lake/artifacts /home/agent/code/aeneas-pp/bin/aeneas /home/agent/code/aeneas-pp/charon/bin/charon \
       /home/agent/code/con-leche \
       /home/agent/code/leap-scratch/kernel-data/arena/_build/tests/mathlib.ndjson ;;
-    *) echo /home/agent/code/leap-scratch/term-elab/run2/corpus.jsonl /home/agent/code/leap-scratch/verif-elab/corpus.jsonl \
-      /home/agent/code/leap-scratch/snap/mathlib /home/agent/code/leap-scratch/ml-check/.lake/build/lib/lean/Mathlib.olean ;;
+    *) echo /home/agent/code/leap-scratch/snap/comppoly /home/agent/code/leap-scratch/ml-check/.lake/build/lib/lean/Mathlib.olean ;;
   esac
 }
 
@@ -148,7 +147,7 @@ seed_paths() {
 # build in the term-elab checkout and in each of the three projects.
 ready_paths() {
   case $1 in
-    kernel|kernel-seed) ;;
+    kernel | kernel-seed | commit | check) ;;
     *) local s=/home/agent/code/leap-scratch
       echo $s/ml-check/.lake/build/lib/lean/Mathlib.olean $s/projects/CompPoly/.lake/packages/mathlib/.lake/build/lib/lean/Mathlib.olean \
         $s/projects/CompStark/.lake/packages/mathlib/.lake/build/lib/lean/Mathlib.olean \
@@ -179,7 +178,7 @@ vm_up() {
   # yet retired under /var/lib/ascii-lazy/retired) it takes no job.
   missing=$(vm_ssh "$id" "[ \$(stat -f -c %T /home/agent) = ext2/ext3 ] || echo 'its disk (still downloading)'
     findmnt -rn -o TARGET,SOURCE | awk '\$2 ~ /^ascii-lazyfs/ && \$1 !~ /^\\/var\\/lib\\/ascii-lazy\\/retired\\// {f = 1} END {if (f) print \"its disk (still restoring)\"}'
-    for f in $(seed_paths "$role" | of_roots "$id" | seeded_paths | tr '\n' ' '); do [ -e \$f ] || echo \$f; done") ||
+    for f in $(seed_paths "$role" | of_roots "$id" | of_series "$id" | seeded_paths | tr '\n' ' '); do [ -e \$f ] || echo \$f; done") ||
     { say "$id: no ssh for the seed check"; return 1; }
   [ -z "$missing" ] || { say "$id is not seeded: missing $(echo $missing)"; return 1; }
   # A build or job a lease left running (its remote-run went away, or lost the connection) stops first, on this slot and
@@ -198,17 +197,18 @@ vm_up() {
     { say "$id: no ssh to stop the slots' previous jobs"; for fd in "${held[@]}"; do exec {fd}>&-; done; return 1; }
   for fd in "${held[@]}"; do exec {fd}>&-; done
   # A shared VM's other slots may be setting it up too. A worker's own VM (REMOTE_VM) gets the job environment only: its
-  # disk and checkouts are the worker's, except remote-run's copies of checkouts deleted on the host.
-  if [ -n "${REMOTE_VM:-}" ]; then
+  # disk and checkouts are the worker's, except remote-run's copies of checkouts deleted on the host. A pool VM named
+  # by REMOTE_VM stays the pool's, whose setup trims its disk.
+  if [ -n "${REMOTE_VM:-}" ] && ! awk -v id="$id" '$1 == id {f = 1} END {exit !f}' "$R/pool.tsv"; then
     vm_prune_synced "$id" || return 1
-    vm_ssh "$id" "OWN=1 LEAN_TOOLCHAIN=$LEAN_TOOLCHAIN LEAN_ELAN=$LEAN_ELAN CACHED_PACKAGES='$(sed -n 's|^- .lake/packages/\([^/]*\)/.lake/build$|\1|p' "$REMOTE_DIR/shared.filter" | tr '\n' ' ')' bash -s" < "$REMOTE_DIR/vm-setup.sh" >&2 ||
+    vm_ssh "$id" "OWN=1 LEAN_TOOLCHAIN=$LEAN_TOOLCHAIN LEAN_ELAN=$LEAN_ELAN LEAN_TOOLCHAINS='$LEAN_TOOLCHAINS' CACHED_PACKAGES='$(sed -n 's|^- .lake/packages/\([^/]*\)/.lake/build$|\1|p' "$REMOTE_DIR/shared.filter" | tr '\n' ' ')' bash -s" < "$REMOTE_DIR/vm-setup.sh" >&2 ||
       { say "$id: vm-setup.sh failed"; return 1; }
   else
     (flock 9 && vm_prepare_disk "$id" "$role") 9>> "$R/lock/$id.setup" || return 1
   fi
   # What a job runs must run: the toolchains' commands, and for the roles with the shared data Mathlib's builds.
   missing=$(vm_ssh "$id" ". /home/agent/.remote-env && cd /home/agent/code/leap/elab/lean-meta && for c in lake lean cargo rustc; do \$c --version > /dev/null 2>&1 || echo \$c; done
-    for f in $(ready_paths "$role" | of_roots "$id" | tr '\n' ' '); do [ -e \$f ] || echo \$f; done") || { say "$id: no ssh for the check after setup"; return 1; }
+    for f in $(ready_paths "$role" | of_roots "$id" | of_series "$id" | tr '\n' ' '); do [ -e \$f ] || echo \$f; done") || { say "$id: no ssh for the check after setup"; return 1; }
   [ -z "$missing" ] || { say "$id is not ready after setup: $(echo $missing)"; return 1; }
 }
 
@@ -223,7 +223,7 @@ vm_prune_worktrees() {
   checkouts=$(vm_ssh "$id" 'git -C /home/agent/code/leap worktree list --porcelain | sed -n "s/^worktree //p"
       ls -d /home/agent/kp-wt/*/ 2> /dev/null | sed "s|/\$||"') || { say "$id: could not list its checkouts"; return 1; }
   for p in $checkouts; do
-    case $p in /home/agent/code/leap | /home/agent/validate/tree) ;; /home/agent/?* | /tmp/?*) [ -e "$p" ] || gone+=("$p") ;; esac
+    case $p in /home/agent/code/leap | /home/agent/validate/tree | /home/agent/land) ;; /home/agent/?* | /tmp/?*) [ -e "$p" ] || gone+=("$p") ;; esac
   done
   [ "${#gone[@]}" = 0 ] || vm_ssh "$id" "rm -rf -- $(printf '%q ' "${gone[@]}") && git -C /home/agent/code/leap worktree prune" ||
     { say "$id: could not remove its checkouts of deleted worktrees"; return 1; }
@@ -231,7 +231,8 @@ vm_prune_worktrees() {
 
 # vm_prune_synced ID: on a worker's own VM, remove the checkouts remote-run made there (worktrees of the clone with
 # remote-run's ref for their path, refs/remote-run/KEY) whose path no longer exists on the host, with their builds and
-# refs; the worker's own checkouts and everything else on the VM stay. Only while no other job uses the VM.
+# refs; the worker's own checkouts, the commit-mode tree /home/agent/land (REMOTE_COMMIT, never on the host) and
+# everything else on the VM stay. Only while no other job uses the VM.
 vm_prune_synced() {
   local id=$1 synced p gone=() refs=()
   ! vm_busy "$id" || return 0
@@ -239,7 +240,7 @@ vm_prune_synced() {
       ! git -C /home/agent/code/leap show-ref -q --verify "refs/remote-run/$(echo "$p" | sha256sum | cut -c1-16)" || echo "$p"; done') ||
     { say "$id: could not list its checkouts"; return 1; }
   for p in $synced; do
-    case $p in /home/agent/code/leap) ;; /home/agent/?*) [ -e "$p" ] || { gone+=("$p"); refs+=("refs/remote-run/$(echo "$p" | sha256sum | cut -c1-16)"); } ;; esac
+    case $p in /home/agent/code/leap | /home/agent/land) ;; /home/agent/?*) [ -e "$p" ] || { gone+=("$p"); refs+=("refs/remote-run/$(echo "$p" | sha256sum | cut -c1-16)"); } ;; esac
   done
   [ "${#gone[@]}" = 0 ] && return 0
   say "$id: removing remote-run's copies of $(printf '%s ' "${gone[@]}")(deleted on the host)"
@@ -288,7 +289,7 @@ vm_setup() {
   # On a VM of several slots, another slot's job may be running: the trim then leaves what its lease uses (vm-setup.sh,
   # from the slots' lease marks).
   ! vm_busy "$id" || busy=1
-  vm_ssh "$id" "LEAN_TOOLCHAIN=$LEAN_TOOLCHAIN LEAN_ELAN=$LEAN_ELAN BUSY=$busy SLOT=${LEASE_SLOT:-0} FLOOR=$(lease_min_gb "$id") SHARED_ROOTS='$(shared_roots "$id" | tr '\n' ' ')' CACHED_PACKAGES='$(sed -n 's|^- .lake/packages/\([^/]*\)/.lake/build$|\1|p' "$REMOTE_DIR/shared.filter" | tr '\n' ' ')' bash -s" < "$REMOTE_DIR/vm-setup.sh" >&2 ||
+  vm_ssh "$id" "LEAN_TOOLCHAIN=$LEAN_TOOLCHAIN LEAN_ELAN=$LEAN_ELAN LEAN_TOOLCHAINS='$LEAN_TOOLCHAINS' BUSY=$busy SLOT=${LEASE_SLOT:-0} FLOOR=$(lease_min_gb "$id") SHARED_ROOTS='$(shared_roots "$id" | tr '\n' ' ')' CACHED_PACKAGES='$(sed -n 's|^- .lake/packages/\([^/]*\)/.lake/build$|\1|p' "$REMOTE_DIR/shared.filter" | tr '\n' ' ')' bash -s" < "$REMOTE_DIR/vm-setup.sh" >&2 ||
     { say "$id: vm-setup.sh failed"; return 1; }
   vm_disk_has_room "$id"
 }
@@ -296,7 +297,7 @@ vm_setup() {
 # lease_min_gb ID: the disk a lease of VM ID needs free, in GB: a whole-VM job's builds and outputs (a validation
 # lane's take about 25 GB), a slot's on a shared VM, whose other slot's job writes its outputs meanwhile, or a kernel
 # job's (a focused Lake build of the proof; the kernel session's cache and checkouts fill the rest of the disk).
-lease_min_gb() { case $(awk -v id="$1" '$1 == id {print $2; exit}' "$R/pool.tsv") in shared|kernel) echo 25 ;; gate) echo 80 ;; worker-xl|validate) echo 60 ;; *) echo 40 ;; esac; }
+lease_min_gb() { case $(awk -v id="$1" '$1 == id {print $2; exit}' "$R/pool.tsv") in shared|kernel) echo 25 ;; worker-xl|validate) echo 60 ;; *) echo 40 ;; esac; }
 
 vm_disk_has_room() {
   local id=$1 free min
@@ -313,7 +314,6 @@ vm_disk_has_room() {
 NATIVE_OBJECTS=$HOME/.cache/leap/native/objects
 native_objects_get() {
   local id=$1 sig list
-  ! is_host "$id" || return 0
   mkdir -p "$NATIVE_OBJECTS"
   sig="$(ls "$NATIVE_OBJECTS" | wc -l) $(find "$NATIVE_OBJECTS" -maxdepth 1 -name '*.o' -printf '%T@\n' | sort -n | tail -1)"
   [ "$(cat "$R/shared/$id-native" 2>/dev/null)" != "$sig" ] || return 0
@@ -327,7 +327,6 @@ native_objects_get() {
 # native_objects_put ID MARKER: the objects VM ID made since its file MARKER (a path there), into the host's store.
 native_objects_put() {
   local id=$1 marker=$2 list
-  ! is_host "$id" || return 0
   list=$(mktemp)
   vm_ssh "$id" "cd /home/agent/.cache/leap/native/objects 2> /dev/null && find . -maxdepth 1 -name '*.o' -newer $marker -printf '%f\n' || true" > "$list" &&
     { [ ! -s "$list" ] || vm_rsync "$id" -a --ignore-existing --files-from="$list" "$id:/home/agent/.cache/leap/native/objects/" "$NATIVE_OBJECTS/"; } ||
@@ -338,7 +337,6 @@ native_objects_put() {
 # vm_failed ID REASON: record that VM ID failed a job through no fault of the job (a dropped connection, a failed
 # preparation, a crash), in failures/ID, which the infra agent reads to repair or delete a broken VM.
 vm_failed() {
-  ! is_host "$1" || return 0
   mkdir -p "$R/failures"
   echo "$(date +%s) $2" >> "$R/failures/$1"
 }
@@ -355,7 +353,6 @@ lease_up() {
   done
   while :; do
     lease "$1" "$2" || return 1
-    ! is_host "$LEASED" || return 0
     local status=0
     vm_up "$LEASED" "$1" || status=$?
     [ "$status" != 0 ] || return 0
@@ -466,7 +463,6 @@ vm_rsync() {
 # vm_release ID: end the lease of VM ID (its lock goes with the lease's process). A job that left the disk below the
 # lease minimum leaves it trimmed (vm-setup.sh removes what can be made again).
 vm_release() {
-  ! is_host "$1" || return 0
   rm -f "$R/reading/$1.${LEASE_SLOT:-0}"
   lease_log release "$1" "${LEASE_SLOT:-0}"
   vm_ssh "$1" "rm -f /home/agent/.remote-jobs/slot-${LEASE_SLOT:-0}/lease" 2> /dev/null || true
@@ -497,32 +493,53 @@ pool_keepalive() {
 # The VMs outside the pool that stop_idle stops too: the kernel team's own VMs, one ID per line. Their workers wake one
 # with vm-wake before working on it over ssh; remote-run's REMOTE_VM jobs resume it themselves (vm_up).
 IDLE_STOP=$R/idle-stop.txt
+# The VMs outside the pool, a line each: the VM, its owner (a worker's name, or `kernel` for the kernel team's) and its
+# thread (the T3 thread that last ran remote-run with it as REMOTE_VM, vm_thread_note), tab-separated.
+VMS=$R/vms.tsv
 
 # stop_idle: stop each pool VM, each VM of $IDLE_STOP and each worker's own VM (worker_vms) that is idle, and record it
 # in $R/stopped/ID; a lease takes a stopped VM only when no running one is free, and vm_up resumes it (a worker wakes
 # its own with vm-wake ID before working on it over ssh). Idle means no slot locked, its last lease or release that long
 # ago, and no work outside the leases on the VM (vm-busy.sh: no ssh session, job, systemd-run unit or build process
-# running, a 5-minute load of at most 1). How long: 3 minutes on a gate VM while more than $GATE_WARM gate VMs run (the
-# CI's: a lease resumes its trimmed disk in minutes that add to the CI's time, so the last $GATE_WARM, one CI slot's shards,
-# keep the 10 minutes), 10 on the pool's other VMs, 30 on the validation's VMs, whose resume would delay the next main
-# head's results, and on the others, whose workers also work on them over ssh; and after a resume 15 on a gate VM
-# (gate_wake's, while land merges and checks ahead of its CI), 30 on the others. It is checked over ssh (at most once per that time and every 10 minutes per VM, $R/idle-check/ID) with the VM's
-# slots' locks held so that no lease takes it meanwhile. Before the stop the check leaves a file with two hard links,
+# running, a 1-minute load of at most 1). How long: 2 minutes on a pool VM, whatever its role (a lease resumes a
+# stopped one in minutes, which costs less than the idle time between leases: the pool's VMs leased 55 to 87% of their
+# hours, and the CI's shards took no longer cold), 30 on the others, whose workers also work on them over ssh; and
+# after a resume 30. It is checked over ssh (at most once per that time and every 10 minutes per VM, $R/idle-check/ID)
+# with the VM's slots' locks held so that no lease takes it meanwhile. Before the stop the check leaves a file with two hard links,
 # /home/agent/.link-probe, for vm_resume to tell whether the restored disk kept hard links.
-GATE_WARM=4
 stop_idle() {
-  local id g lock last event fd fds status quiet
+  local id lock last event fd fds status quiet resumed floor role running
   mkdir -p "$R/stopped" "$R/idle-check"
+  # A VM resumed other than through vm_resume (Boat, a worker's own `boat ssh`, a vm_resume stopped halfway) keeps its
+  # marker though it runs, its disk restored: the marker goes, with a resume line in leases.log, so that it is stopped
+  # again once idle for that long (a VM whose disk still restores is some vm_resume's, which removes the marker itself).
+  running=$(bo list | jq -r '.sandboxes[] | select((.state == "idle" or .state == "ready" or .state == "running") and .hydrated) | .id') || return 0
+  for id in $(ls "$R/stopped"); do
+    grep -qx "$id" <<< "$running" || continue
+    rm -f "$R/stopped/$id"
+    lease_log resume "$id"
+    say "$id runs though stopped while idle (resumed elsewhere): it is stopped again when idle"
+  done
   for id in $( { awk '$1 ~ /^bx_/ {print $1}' "$R/pool.tsv"; cat "$IDLE_STOP"; worker_vms; } | awk '!seen[$0]++'); do
     [ ! -e "$R/stopped/$id" ] || continue
     read -r last event < <(tail -n 50000 "$R/leases.log" | awk -v id="$id" '$3 == id {t = $1; e = $2} END {print t + 0, e}')
-    case $(awk -v id="$id" '$1 == id {print $2; exit}' "$R/pool.tsv") in
-      gate) [ "$(for g in $(pool gate); do [ -e "$R/stopped/$g" ] || echo "$g"; done | wc -l)" -gt "$GATE_WARM" ] && quiet=180 || quiet=600 ;;
-      '' | validate) quiet=1800 ;;
-      *) quiet=600 ;;
+    role=$(awk -v id="$id" '$1 == id {print $2; exit}' "$R/pool.tsv")
+    case $role in
+      '') quiet=1800 ;;
+      *) quiet=120 ;;
     esac
-    if [ "$event" = resume ]; then
-      [ "$(awk -v id="$id" '$1 == id {print $2; exit}' "$R/pool.tsv")" = gate ] && quiet=900 || quiet=1800
+    [ "$event" != resume ] || quiet=1800
+    # Until $R/idle-short-until (Unix seconds, for a day's spend), every VM it stops stops after 2 minutes idle: the
+    # pool's, the kernel team's and the workers' own (a job resumes its VM in minutes, on the same machine).
+    [ "$(date +%s)" -ge "$(cat "$R/idle-short-until" 2>/dev/null || echo 0)" ] || quiet=120
+    # A VM outside the pool (a worker's own, the kernel team's) stops for no less idle time than four times its last
+    # resume took (vm_resume's R/resume-seconds/ID), up to an hour: the restore of a disk of many files runs (and is
+    # paid) for longer than the idle time a stop would save, and its owner's next job, often minutes after the last,
+    # waits for it. A pool VM's lease waits out its restore.
+    if [ -z "$role" ]; then
+      resumed=$(cat "$R/resume-seconds/$id" 2> /dev/null || echo 0)
+      floor=$((4 * resumed > 3600 ? 3600 : 4 * resumed))
+      [ "$quiet" -ge "$floor" ] || quiet=$floor
     fi
     [ $(( $(date +%s) - last )) -ge "$quiet" ] || continue
     [ -z "$(find "$R/idle-check/$id" -mmin -$((quiet < 600 ? quiet / 60 : 10)) 2>/dev/null)" ] || continue
@@ -547,9 +564,9 @@ stop_idle() {
   done
 }
 
-# worker_vms: the workers' own VMs (WORKER-RULES.md's 'VMs:' line), one per line.
+# worker_vms: the workers' own VMs ($VMS's VMs of an owner other than the kernel team), one per line.
 worker_vms() {
-  grep -m1 '^VMs:' "$HOME/code/leap/agents/WORKER-RULES.md" | grep -o 'bx_[0-9a-z]*'
+  awk -F'\t' '$2 != "kernel" {print $1}' "$VMS"
 }
 
 # busy_sample: whether each worker VM and each VM of $IDLE_STOP is busy now (vm-busy.sh), one line of $R/busy.log
@@ -575,52 +592,56 @@ busy_sample() {
   wait
 }
 
-# vm_resume ID: resume VM ID, stopped while idle, and wait (20 minutes at most) until it runs with its disk local and
-# restored (no lazily restored mount still live, which vm_up's seed check would refuse). When
+# vm_resume ID: resume VM ID, stopped while idle, and wait until it runs with its disk local and restored (no lazily
+# restored mount still live, which vm_up's seed check would refuse): an hour at most, and on while Boat's restore of its
+# disk reports progress (a disk of many files takes longer; a restore's sysdelta phase runs for tens of minutes without
+# moving its counters), until 20 minutes pass without any. How long the resume took goes to R/resume-seconds/ID, for
+# stop_idle. When
 # the restored disk lost hard links (/home/agent/.link-probe has one link), it drops the VM's Lake artifact cache
 # (rk-lake), whose hard links into the builds a restore without them would turn into stale copies. Its resume line in
 # leases.log gives the VM 30 minutes before stop_idle may stop it again.
 vm_resume() {
-  local id=$1 i status
+  local id=$1 i=0 status start=$SECONDS end=$((SECONDS + 3600)) restored last=
   say "resuming $id, stopped while idle"
   bo resume "$id" --ttl 2592000 > /dev/null 2>&1 || true
-  for i in $(seq 60); do
-    case $(vm_state "$id") in ready|idle|running)
+  while [ "$SECONDS" -lt "$end" ]; do
+    i=$((i + 1))
+    case $(vm_state "$id") in
+    # A resume request the API refused leaves the VM stopped: it is asked again, every two minutes.
+    stopped) [ $((i % 6)) != 0 ] || bo resume "$id" --ttl 2592000 > /dev/null 2>&1 || true ;;
+    ready|idle|running)
       if vm_ssh_config "$id" > /dev/null 2>&1 && [ "$(vm_ssh_for 30 "$id" "stat -f -c %T /home/agent
           findmnt -rn -o TARGET,SOURCE | awk '\$2 ~ /^ascii-lazyfs/ && \$1 !~ /^\\/var\\/lib\\/ascii-lazy\\/retired\\// {print \"restoring\"; exit}'" 2>/dev/null)" = ext2/ext3 ]; then
         status=0
         vm_ssh_for 600 "$id" 'p=/home/agent/.link-probe; [ ! -e $p ] || [ "$(stat -c %h $p)" = 2 ] && exit 0
-          rm -rf /home/agent/rk-lake/artifacts /home/agent/rk-lake/outputs; exit 3' || status=$?
+          rm -rf /home/agent/rk-lake/artifacts /home/agent/rk-lake/outputs; mkdir -p /home/agent/rk-lake/artifacts; exit 3' || status=$?
         case $status in
           0) ;;
           3) say "$id: its restored disk lost hard links; dropped its Lake artifact cache (rk-lake)" ;;
           *) say "$id: checking its restored disk's hard links failed"; return 1 ;;
         esac
+        # A restore can leave files empty: in the clone, an empty ref or object file is never valid (a broken pack fails
+        # every push to the VM, and each job on it fails fast), so they go, and pushes send those objects again.
+        local emptied
+        emptied=$(vm_ssh_for 120 "$id" 'g=/home/agent/code/leap/.git; find $g/refs $g/objects -type f -size 0 -print -delete 2>/dev/null | wc -l') ||
+          { say "$id: checking its restored clone failed"; return 1; }
+        [ "${emptied:-0}" = 0 ] || say "$id: its restored clone had $emptied empty ref or object files; removed them"
         rm -f "$R/stopped/$id"
+        mkdir -p "$R/resume-seconds"
+        echo $((SECONDS - start)) > "$R/resume-seconds/$id"
         lease_log resume "$id"
         return 0
       fi ;;
     esac
+    restored=$(bo info "$id" 2> /dev/null | jq -r '.sandbox.hydration | select(.) | "\(.phase) \(.entriesDone) \(.percent)"')
+    if [ -n "$restored" ] && [ "$restored" != "$last" ]; then
+      last=$restored
+      [ "$end" -ge $((SECONDS + 1200)) ] || end=$((SECONDS + 1200))
+    fi
     sleep 20
   done
-  say "$id did not come back within 20 minutes"
+  say "$id did not come back within $(( (SECONDS - start) / 60 )) minutes (its disk's restore: ${last:-no progress reported})"
   return 1
-}
-
-# gate_wake N: resume stopped gate VMs (pool role gate) until N run, at once, for a CI about to start (land wakes them
-# while it merges and checks, so that their resumes of minutes overlap that). Each resume's line in leases.log keeps
-# its VM from stop_idle for 30 minutes.
-gate_wake() {
-  local want=$1 id running=0 stopped=()
-  for id in $(pool gate); do
-    if [ -e "$R/stopped/$id" ]; then stopped+=("$id"); else running=$((running + 1)); fi
-  done
-  for id in "${stopped[@]}"; do
-    [ "$running" -lt "$want" ] || break
-    vm_resume "$id" > /dev/null 2>&1 &
-    running=$((running + 1))
-  done
-  wait
 }
 
 # Full-project file builds run in FULL_LANES lanes, the parallel build as it runs on 8 cores, and the other parts in one,
@@ -632,10 +653,13 @@ part_lanes() { case $1 in files-* | full-pss-*) echo "$FULL_LANES" ;; *) echo 1 
 # pool ROLE: the VMs of ROLE, one per line.
 pool() { awk -v r="$1" '{for (i = 2; i <= NF; i++) if ($i == r) {print $1; next}}' "$R/pool.tsv"; }
 
-# homes ROLE: the VMs of ROLE, each after the number of keys that have it as their home, fewest first.
+# homes ROLE: the VMs of ROLE, those whose own role (pool.tsv's first) it is before those that also serve it, each after
+# the number of keys that have it as their home, fewest first.
 homes() {
   local id
-  for id in $(pool "$1"); do echo "$(grep -lx "$id" "$R"/affinity/* 2>/dev/null | wc -l) $id"; done | sort -n -s -k1,1 | cut -d' ' -f2
+  for id in $(pool "$1"); do
+    echo "$(awk -v id="$id" -v r="$1" '$1 == id {print ($2 == r ? 0 : 1); exit}' "$R/pool.tsv") $(grep -lx "$id" "$R"/affinity/* 2>/dev/null | wc -l) $id"
+  done | sort -n -s -k1,2 | cut -d' ' -f3
 }
 
 # priority_waiting ROLE: whether a live priority lease waits for a VM of ROLE (markers of exited ones are removed).
@@ -655,15 +679,6 @@ writer_waiting() {
   local role
   for role in $(awk -v id="$1" '$1 == id {for (i = 2; i <= NF; i++) print $i; exit}' "$R/pool.tsv"); do
     priority_waiting "writer-$role" && return 0
-  done
-  return 1
-}
-
-# A priority lease may reserve a host slot shared with its role.
-priority_waiting_for_slot() {
-  local role
-  for role in $(awk -v id="$1" '$1 == id {print $2}' "$R/pool.tsv"); do
-    priority_waiting "$role" && return 0
   done
   return 1
 }
@@ -765,8 +780,7 @@ lease_own() {
 lease() {
   local role=$1 key=$2 home id ids waited= mark= since=$SECONDS wait_said= wait_told=
   LEASE_KEY_FD=
-  # A compile check runs on a host slot whatever VM the job's other runs use.
-  [ -z "${REMOTE_VM:-}" ] || [ "$role" = check ] || { lease_own "$key"; return; }
+  [ -z "${REMOTE_VM:-}" ] || { lease_own "$key"; return; }
   # A priority lease (REMOTE_PRIORITY=1, for jobs others wait on, such as shared-data regeneration) marks itself as
   # waiting; ordinary leases of the role hold back while a live one waits, and one that has waited an hour becomes a
   # priority lease itself, so that a steady stream of priority jobs cannot hold it back for ever. A regeneration's
@@ -783,6 +797,16 @@ lease() {
     writer=$R/priority/writer-$role.$$
     touch "$writer"
   fi
+  # An ordinary lease of a worker or worker-xl VM waits in order (lease-order.py): jobs whose script's last runs took
+  # under an hour first, then those of the threads holding the fewest of the role's VMs, then the longest waiting. It
+  # leaves a free VM to a lease ahead of it for at most a minute (one that cannot use it, its checkout leased there,
+  # does not hold it back), and the hour's wait that makes any lease a priority one bounds a long job's wait.
+  local waiter= yielding= ahead=
+  if [ -z "$mark" ] && [ -z "$writer" ] && [[ $role == worker || $role == worker-xl ]]; then
+    mkdir -p "$R/waiters"
+    waiter=$R/waiters/$role.$$
+    echo "$(date +%s) ${REMOTE_JOB:-} $([ -z "${REMOTE_JOB:-}" ] || python3 -B "$REMOTE_DIR/expected-run.py" "$REMOTE_JOB")" > "$waiter"
+  fi
   local held_until
   while :; do
     # A role held to save spend ($R/held/ROLE: the epoch until which its leases wait; the infra agent writes it).
@@ -797,6 +821,8 @@ lease() {
       mkdir -p "$R/priority"
       mark=$R/priority/$role.$$
       touch "$mark"
+      rm -f ${waiter:+"$waiter"}
+      waiter=
     fi
     if [ -z "$mark" ] && priority_waiting "$role"; then
       lease_wait "a $role VM" "priority jobs get the role's next free VM first: $(priority_commands "$role")" $(pool "$role")
@@ -808,7 +834,7 @@ lease() {
     if [ -z "$home" ] || ! pool "$role" | grep -qx "$home"; then
       home=$(homes "$role" | grep -v '^host-' | head -1 || true)
       [ -n "$home" ] || home=$(pool "$role" | head -1)
-      [ -n "$home" ] || { say "no VM of role $role in $R/pool.tsv: the pool serves the lanes; run your jobs on your own VM with REMOTE_VM=ID (WORKER-RULES.md, 'Your VM')"; return 1; }
+      [ -n "$home" ] || { say "no VM of role $role in $R/pool.tsv: the pool serves the lanes; run your jobs on your own VM with REMOTE_VM=ID ($VMS lists it)"; return 1; }
       echo "$home" > "$R/affinity/$key"
     fi
     # The host's slots first (no VM to pay for or wait on), then the key's home VM, then the others.
@@ -825,34 +851,29 @@ lease() {
     # A VM stopped while idle comes after the running ones: it is resumed only when they are all leased.
     ids="$(for id in $ids; do [ -e "$R/stopped/$id" ] || echo "$id"; done) $(for id in $ids; do [ ! -e "$R/stopped/$id" ] || echo "$id"; done)"
     local slot lock
+    ahead=
     for id in $ids; do
-      if [[ $id == host-* ]] && [ -z "$mark" ] && priority_waiting_for_slot "$id"; then
-        continue
-      fi
-      if [ -z "$writer" ] && [[ $id != host-* ]] && writer_waiting "$id"; then
+      if [ -z "$writer" ] && writer_waiting "$id"; then
         continue
       fi
       # A VM serving ROLE besides its own role (a validation xlarge serving worker-xl jobs) is kept for its own role's
       # priority leases while one waits.
-      if [ "$(awk -v id="$id" '$1 == id {print $2; exit}' "$R/pool.tsv")" != "$role" ] && [[ $id != host-* ]] &&
+      if [ "$(awk -v id="$id" '$1 == id {print $2; exit}' "$R/pool.tsv")" != "$role" ] &&
         priority_waiting "$(awk -v id="$id" '$1 == id {print $2; exit}' "$R/pool.tsv")"; then
         continue
       fi
       # An ordinary lease leaves a VM of several roles to a priority lease waiting for any of them (the daily Lean tests'
       # shards over the daily dependency parts on the lanes' xlarge).
-      if [ -z "$mark" ] && [[ $id != host-* ]]; then
+      if [ -z "$mark" ]; then
         local other waiting=
         for other in $(awk -v id="$id" '$1 == id {for (i = 2; i <= NF; i++) print $i; exit}' "$R/pool.tsv"); do
           [ "$other" = "$role" ] || ! priority_waiting "$other" || waiting=1
         done
         [ -z "$waiting" ] || continue
       fi
-      # A host slot runs in the caller's checkout itself.
-      if ! is_host "$id"; then
-        mkdir -p "$R/lock/checkout"
-        exec {LEASE_KEY_FD}>> "$R/lock/checkout/$id.$key"
-        flock -n "$LEASE_KEY_FD" || { lease_key_release; continue; }
-      fi
+      mkdir -p "$R/lock/checkout"
+      exec {LEASE_KEY_FD}>> "$R/lock/checkout/$id.$key"
+      flock -n "$LEASE_KEY_FD" || { lease_key_release; continue; }
       for slot in $(vm_slots "$id"); do
         lock=$R/lock/$id
         [ "$slot" = 0 ] || lock+=.$slot
@@ -860,9 +881,16 @@ lease() {
         if flock -n "$LEASE_FD"; then
           # A VM taken out of the pool between reading the pool and taking its lock is not leased.
           if pool "$role" | grep -qx "$id"; then
+            if [ -n "$waiter" ] && ! ahead=$(python3 -B "$REMOTE_DIR/lease-order.py" "$R" "$role" $$) &&
+              [ $((SECONDS - ${yielding:=$SECONDS})) -lt 60 ]; then
+              exec {LEASE_FD}>&-
+              lease_key_release
+              break 2
+            fi
+            ahead=
             LEASED=$id LEASE_SLOT=$slot
-            rm -f ${mark:+"$mark"} ${writer:+"$writer"}
-            is_host "$id" || lease_log lease "$id" "$slot" "$role" "$key"
+            rm -f ${mark:+"$mark"} ${writer:+"$writer"} ${waiter:+"$waiter"}
+            lease_log lease "$id" "$slot" "$role" "$key"
             [ -z "${REMOTE_JOB:-}" ] || rm -f "$REMOTE_JOB/waiting"
             [ -z "$waited" ] || say "waited $((SECONDS - since)) s for a $role VM"
             return 0
@@ -872,36 +900,46 @@ lease() {
       done
       lease_key_release
     done
-    lease_wait "a $role VM" "all are leased" $(pool "$role")
+    if [ -n "$ahead" ]; then
+      lease_wait "a $role VM" "a job ahead in the role's order goes first: $ahead" $(pool "$role")
+    else
+      yielding=
+      lease_wait "a $role VM" "all are leased" $(pool "$role")
+    fi
     sleep 10
   done
 }
 
-# sync_shared ID GENERATION: the VM's copy of the shared data (its shared_roots) made generation GENERATION's (a no-op
-# when it is already),
-# or with GENERATION `live` the host's working copy's (a regeneration's own jobs read what it has written so far).
+# sync_shared ID GENERATION: the VM's copy of the shared data (its shared_roots) made generation GENERATION's of the
+# selected series (shared_series; a no-op when it is already), or with GENERATION `live` the series' working copy's (a
+# regeneration's own jobs read what it has written so far). Every series syncs into the VM's
+# /home/agent/code/leap-scratch, so a VM switching series syncs again.
 sync_shared() {
-  local id=$1 gen=$2 src synced
-  # A VM's copy is of a generation through a filter: a checkout whose shared.filter names other roots syncs again.
-  synced="$gen $(sha256sum < "$REMOTE_DIR/shared.filter" | cut -c1-16) $(shared_roots "$id" | paste -sd,)"
-  if [ "$gen" = live ]; then src=$HOME/code/leap-scratch; else
-    # Synced, unless one of the VM's roots went since (a worker freeing its disk).
-    if [ "$(cat "$R/shared/$id" 2>/dev/null)" = "$synced" ] &&
-      vm_ssh "$id" "cd /home/agent/code/leap-scratch && for e in $(shared_roots "$id" | tr '\n' ' '); do [ -e \$e ] || exit 1; done"; then
-      return 0
-    fi
-    src=$GENERATIONS/$gen
+  local id=$1 gen=$2 src synced present absent
+  # A VM's copy is of a generation of a series through a filter: a checkout whose shared.filter names other roots syncs
+  # again.
+  synced="$gen $SHARED $(sha256sum < "$REMOTE_DIR/shared.filter" | cut -c1-16) $(shared_roots "$id" | paste -sd,)"
+  if [ "$gen" = live ]; then src=$SHARED; else src=$GENERATIONS/$gen; fi
+  # Every top-level root is in every generation (shared_prepare); a root below one (a worker VM's) that the series has
+  # not got goes from the VM.
+  present=$(shared_roots "$id" | while read -r root; do [ ! -e "$src/$root" ] || echo "$root"; done)
+  absent=$(shared_roots "$id" | while read -r root; do [ -e "$src/$root" ] || echo "$root"; done)
+  [ -z "$(grep -v / <<< "$absent")" ] ||
+    { say "generation $gen has no $(grep -v / <<< "$absent" | paste -sd' '), which this checkout's shared.filter names: merge main"; return 1; }
+  # Synced, unless one of the VM's roots went since (a worker freeing its disk).
+  if [ "$gen" != live ] && [ "$(cat "$R/shared/$id" 2>/dev/null)" = "$synced" ] &&
+    vm_ssh "$id" "cd /home/agent/code/leap-scratch && for e in $(tr '\n' ' ' <<< "$present"); do [ -e \$e ] || exit 1; done"; then
+    return 0
   fi
-  say "syncing shared data (generation $gen) to $id"
+  say "syncing shared data (generation $gen of $SHARED) to $id"
   # One rsync per top-level directory, each on a connection of its own (one ssh connection carries ~40 MB/s), six at a
   # time: sshd drops new connections at random beyond ten being set up at once.
   rm -f "$R/shared/$id"
-  local missing
-  missing=$(shared_roots "$id" | while read -r root; do [ -e "$src/$root" ] || echo "$root"; done)
-  [ -z "$missing" ] || { say "generation $gen has no $(echo $missing), which this checkout's shared.filter names: merge main"; return 1; }
-  shared_roots "$id" |
-    (cd "$src" && xargs -P 6 -I{} rsync -e "ssh -F $R/ssh/$id -o ControlPath=none" -aHR --chmod=u+w --delete --no-owner \
-      --no-group --filter="merge $REMOTE_DIR/shared.filter" "./{}" "$id:/home/agent/code/leap-scratch/") || return 1
+  [ -z "$absent" ] || vm_ssh "$id" "cd /home/agent/code/leap-scratch && chmod -R u+w $(tr '\n' ' ' <<< "$absent") 2> /dev/null; rm -rf $(tr '\n' ' ' <<< "$absent")" || return 1
+  [ -z "$present" ] || (cd "$src" && xargs -P 6 -I{} rsync -e "ssh -F $R/ssh/$id -o ControlPath=none" -aHR --chmod=u+w --delete --no-owner \
+      --no-group --filter="merge $REMOTE_DIR/shared.filter" "./{}" "$id:/home/agent/code/leap-scratch/" <<< "$present") || return 1
+  # Refresh Mathlib's cached builds and project symlinks after syncing shared data (e.g. across Lean version series).
+  vm_setup "$id" || return 1
   echo "$synced" > "$R/shared/$id"
 }
 
@@ -922,17 +960,21 @@ sync_packages() {
 }
 
 # vm_tree ID REPO SHA TREE TARGET: commit SHA of REPO checked out at TREE on the VM (a worktree of its clone, cleaned),
-# with elab/target a link to TARGET, where the builds' artifacts persist across checkouts.
+# with elab/target a link to TARGET, where the builds' artifacts persist across checkouts. Fails unless TREE ends at
+# SHA (a push that failed would leave the clone's ref at an older revision).
 vm_tree() {
   local id=$1 repo=$2 sha=$3 tree=$4 target=$5 ref
   ref=refs/remote-run/$(basename "$tree")
-  GIT_SSH_COMMAND="ssh -F $R/ssh/$id" git -C "$repo" push -q -f "$id:/home/agent/code/leap" "$sha:$ref"
-  vm_ssh "$id" bash -s -- "$tree" "$ref" "$target" <<'SH'
+  sha=$(git -C "$repo" rev-parse --verify "$sha^{commit}") || return 1
+  GIT_SSH_COMMAND="ssh -F $R/ssh/$id" git -C "$repo" push -q -f "$id:/home/agent/code/leap" "$sha:$ref" || return 1
+  vm_ssh "$id" bash -s -- "$tree" "$ref" "$target" "$sha" <<'SH'
 set -euo pipefail
-tree=$1 ref=$2 target=$3
+tree=$1 ref=$2 target=$3 sha=$4
 [ -e "$tree/.git" ] || git -C /home/agent/code/leap worktree add -q --detach "$tree" "$ref"
 git -C "$tree" checkout -q --detach -f "$ref"
 git -C "$tree" clean -fdq
+head=$(git -C "$tree" rev-parse HEAD)
+[ "$head" = "$sha" ] || { echo "vm_tree: $tree is at $head, not $sha" >&2; exit 1; }
 mkdir -p "$target"
 ln -sfn "$target" "$tree/elab/target"
 SH
@@ -959,26 +1001,51 @@ sync_kernel_data() {
   echo "$sig" > "$R/shared/$id-kernel-data"
 }
 
-# The shared data comes in generations. Regenerations (shared-write, one at a time) work on the host's working copy,
-# ~/code/leap-scratch; each one that succeeds publishes it as the next generation: its shared part (the files
-# shared.filter selects) hard-linked into GENERATIONS/N and made read-only (shared_publish), and then points
-# $R/shared-generation at N. A reader (a job, a validation, a bisection) pins the current generation when it
-# starts and syncs that one to its VMs however long it runs, so that it reads one generation and no regeneration waits
-# for it, nor it for a regeneration. A generation goes once it is older than the current one and not pinned by a live process.
-GENERATIONS=$HOME/code/leap-scratch/generations
+# The shared data comes in series, one per Lean version, and each series in generations. Regenerations (shared-write,
+# one at a time per series) work on the series' host working copy, SHARED; each one that succeeds publishes it as the
+# next generation: its shared part (the files shared.filter selects) hard-linked into GENERATIONS/N and made read-only
+# (shared_publish), and then points $SR/shared-generation at N. A reader (a job, a validation, a bisection) pins the
+# current generation when it starts and syncs that one to its VMs however long it runs, so that it reads one
+# generation and no regeneration waits for it, nor it for a regeneration. A generation goes once it is older than the
+# current one and not pinned by a live process.
 
-shared_generation() { cat "$R/shared-generation" 2>/dev/null || echo 0; }
+# shared_root TOOLCHAIN: the host working copy of the shared-data series for Lean toolchain TOOLCHAIN
+# (leanprover/lean4:vX.Y.Z): main's (LEAN_TOOLCHAIN) ~/code/leap-scratch, next's (origin/next's) ~/code/leap-scratch-next,
+# and an earlier version's, kept after main moved on, ~/code/leap-scratch-X.Y. Fails, saying so, for any other.
+shared_root() {
+  local old=$HOME/code/leap-scratch-$(sed -n 's/.*:v\([0-9]*\.[0-9]*\)\..*/\1/p' <<< "$1")
+  if [ "$1" = "$LEAN_TOOLCHAIN" ]; then echo "$HOME/code/leap-scratch"
+  elif [ "$1" = "$(git -C "$HOME/code/leap" show origin/next:elab/lean-meta/lean-toolchain 2> /dev/null)" ]; then echo "$HOME/code/leap-scratch-next"
+  elif [ -d "$old" ]; then echo "$old"
+  else say "no shared-data series for Lean toolchain '$1' (main's is $LEAN_TOOLCHAIN)"; return 1
+  fi
+}
+
+# shared_series REPO REV: select the series commit REV of repository REPO reads, by its elab/lean-meta/lean-toolchain
+# (shared_root): SHARED (its working copy), SR (its state: shared-generation, pins/, generations.lock, generations.log,
+# shared-write.lock, deps-pending/, stateless/), GENERATIONS, and SHARED_REV (REV's commit).
+shared_series() {
+  local root
+  SHARED_REV=$(git -C "$1" rev-parse --verify "$2^{commit}") &&
+    root=$(shared_root "$(git -C "$1" show "$SHARED_REV:elab/lean-meta/lean-toolchain")") || return 1
+  SHARED=$root SR=$root/remote GENERATIONS=$root/generations
+  mkdir -p "$SR"
+}
+# Main's series, unless the caller selects another.
+shared_series "$HOME/code/leap" HEAD
+
+shared_generation() { cat "$SR/shared-generation" 2>/dev/null || echo 0; }
 
 # shared_pin: pin a generation of the shared data for this process (SHARED_PINNED): the one a reader that started this
 # process pinned (REMOTE_SHARED_GENERATION, which it hands on), or the current one. Fails when it is not published.
 shared_pin() {
   local fd gen
-  mkdir -p "$R/pins" "$GENERATIONS"
-  exec {fd}>> "$R/generations.lock"
+  mkdir -p "$SR/pins" "$GENERATIONS"
+  exec {fd}>> "$SR/generations.lock"
   flock "$fd"
   gen=${REMOTE_SHARED_GENERATION:-}
   [[ $gen =~ ^[0-9]+$ ]] || gen=$(shared_generation)
-  if [ -d "$GENERATIONS/$gen" ]; then echo "$gen" > "$R/pins/$$"; fi
+  if [ -d "$GENERATIONS/$gen" ]; then echo "$gen" > "$SR/pins/$$"; fi
   exec {fd}>&-
   [ -d "$GENERATIONS/$gen" ] || { say "generation $gen of the shared data is not published (in $GENERATIONS)"; return 1; }
   SHARED_PINNED=$gen
@@ -1017,24 +1084,24 @@ vm_readers() {
 }
 
 shared_adopt() {
-  local id=$1 sha=$2 onvm was fd since=$SECONDS wait_said= wait_told= waited=
+  local id=$1 sha=$2 onvm onseries was fd since=$SECONDS wait_said= wait_told= waited=
   while vm_readers "$id"; do
-    onvm=$(awk '{print $1}' "$R/shared/$id" 2> /dev/null)
-    [ -n "$onvm" ] && [ "$onvm" != "$SHARED_PINNED" ] || return 0
-    if [ -z "${REMOTE_SHARED_GENERATION:-}" ] && [[ $onvm =~ ^[0-9]+$ ]] && [[ $SHARED_PINNED =~ ^[0-9]+$ ]]; then
+    read -r onvm onseries _ < "$R/shared/$id" 2> /dev/null || onvm= onseries=
+    [ -n "$onvm" ] && { [ "$onvm" != "$SHARED_PINNED" ] || [ "$onseries" != "$SHARED" ]; } || return 0
+    if [ -z "${REMOTE_SHARED_GENERATION:-}" ] && [ "$onseries" = "$SHARED" ] && [[ $onvm =~ ^[0-9]+$ ]] && [[ $SHARED_PINNED =~ ^[0-9]+$ ]]; then
       was=$SHARED_PINNED
-      exec {fd}>> "$R/generations.lock"
+      exec {fd}>> "$SR/generations.lock"
       flock "$fd"
-      if [ -d "$GENERATIONS/$onvm" ]; then echo "$onvm" > "$R/pins/$$"; SHARED_PINNED=$onvm; fi
+      if [ -d "$GENERATIONS/$onvm" ]; then echo "$onvm" > "$SR/pins/$$"; SHARED_PINNED=$onvm; fi
       exec {fd}>&-
       if [ "$SHARED_PINNED" = "$onvm" ] && shared_read_check "$sha" 2> /dev/null; then
         say "reading generation $onvm of the shared data, which another job on $id reads"
         return 0
       fi
       SHARED_PINNED=$was
-      echo "$was" > "$R/pins/$$"
+      echo "$was" > "$SR/pins/$$"
     fi
-    lease_wait "$id's copy of the shared data" "another job there reads generation $onvm, which ${sha:0:12} cannot read (or this job's pin was handed down); waiting for it to end" "$id"
+    lease_wait "$id's copy of the shared data" "another job there reads generation $onvm of $onseries, which ${sha:0:12} cannot read (or this job's pin was handed down); waiting for it to end" "$id"
     sleep 30
   done
 }
@@ -1059,14 +1126,15 @@ shared_restore() {
   local cur
   cur=$(shared_generation)
   (cd "$GENERATIONS/$cur" && rsync -aH --delete --filter="merge $REMOTE_DIR/shared.filter" --link-dest="$GENERATIONS/$cur/" \
-    ./ "$HOME/code/leap-scratch/")
+    ./ "$SHARED/")
 }
 
 # shared_generation_for SHA: the generation a probe of SHA, an older commit of main's last day, reads: the newest one
 # published by SHA's commit time that SHA's builds can read (shared_build_check), else the oldest later one that they
-# can (a landing publishes the data it changes right after its push).
+# can (a landing publishes the data it changes right after its push). Selects SHA's series (shared_series).
 shared_generation_for() {
   local t n when later= SHARED_PINNED
+  shared_series "$HOME/code/leap" "$1" || return 1
   t=$(git -C "$REMOTE_DIR" show -s --format=%ct "$1")
   for n in $(ls "$GENERATIONS" | grep -E '^[0-9]+$' | sort -rn); do
     SHARED_PINNED=$n
@@ -1076,6 +1144,20 @@ shared_generation_for() {
     later=$n
   done
   [ -n "$later" ] && { echo "$later"; return 0; }
+  say "no kept generation is one ${1:0:12} reads"
+  return 1
+}
+
+# shared_newest_for SHA: the newest kept generation SHA's builds can read (shared_build_check): the current one, unless
+# a landing changed the formats after SHA merged main (SHA's CI then reads the generation of its own formats). Selects
+# SHA's series (shared_series).
+shared_newest_for() {
+  local n SHARED_PINNED
+  shared_series "$HOME/code/leap" "$1" || return 1
+  for n in $(ls "$GENERATIONS" | grep -E '^[0-9]+$' | sort -rn); do
+    SHARED_PINNED=$n
+    shared_build_check "$1" 2> /dev/null && { echo "$n"; return 0; }
+  done
   say "no kept generation is one ${1:0:12} reads"
   return 1
 }
@@ -1106,36 +1188,44 @@ shared_build_check() {
 }
 
 # shared_regenerating: whether a regeneration of the shared data runs (shared-write holds its lock).
-shared_regenerating() { ! flock -n "$R/shared-write.lock" true; }
+shared_regenerating() { ! flock -n "$SR/shared-write.lock" true; }
 
 # shared_unpin: let go of this process's pin, and remove the generations no one needs any longer.
-shared_unpin() { rm -f "$R/pins/$$"; shared_gc; }
+shared_unpin() { rm -f "$SR/pins/$$"; shared_gc; }
 
-# shared_gc: remove the generations older than the current one that no live process pins (and dead processes' pins) and
-# that were published more than a day ago: a bisection's probe of a commit of the last day reads the generation that
-# commit read (shared_generation_for).
+# shared_gc: remove the generations older than the current one that no live process pins (and dead processes' pins),
+# but for those of the last day that end an era: a bisection's probe of a commit of the last day reads a generation of
+# its formats (shared_generation_for), and the formats change only with a landing's publication (generations.log's
+# `land` lines), so of each era of the last day before the current one its last generation stays, the one before a
+# landing's.
 shared_gc() {
   local fd f pid cur keep d n pending
-  mkdir -p "$R/pins" "$GENERATIONS"
-  exec {fd}>> "$R/generations.lock"
+  mkdir -p "$SR/pins" "$GENERATIONS"
+  exec {fd}>> "$SR/generations.lock"
   flock "$fd"
   # Only generations older than the current one go: a newer one is being published.
   cur=$(shared_generation)
   keep=" "
-  for f in "$R"/deps-pending/*; do
+  # A pending dependency run of the last day (deps-run.sh resumes only those) keeps its generation.
+  for f in "$SR"/deps-pending/*; do
     pending=$(cat "$f" 2>/dev/null || true)
-    if [ -n "$pending" ] && [ -f "$pending/generation" ]; then keep+="$(cat "$pending/generation") "; fi
+    if [ -n "$pending" ] && [ -f "$pending/generation" ] && [ -n "$(find "$pending/generation" -mmin -1440)" ]; then
+      keep+="$(cat "$pending/generation") "
+    fi
   done
-  for f in "$R"/pins/*; do
+  for f in "$SR"/pins/*; do
     [ -e "$f" ] || continue
     pid=${f##*/}
     # A pin goes when its process unpins, which may be between the two lines.
     if kill -0 "$pid" 2> /dev/null; then keep+="$(cat "$f" 2> /dev/null || true) "; else rm -f "$f"; fi
   done
+  # The generations of the last day whose successor a landing published.
+  for n in $(awk -F'\t' '$3 ~ /^land / {print $1 - 1}' "$SR/generations.log" 2> /dev/null); do
+    [ -d "$GENERATIONS/$n" ] && [ -n "$(find "$GENERATIONS/$n" -maxdepth 0 -mmin -1440)" ] && keep+="$n "
+  done
   for d in "$GENERATIONS"/*; do
     n=${d##*/}
-    [ -d "$d" ] && [[ $n =~ ^[0-9]+$ ]] && [ "$n" -lt "$cur" ] && [[ $keep != *" $n "* ]] &&
-      [ -z "$(find "$d" -maxdepth 0 -mmin -1440)" ] || continue
+    [ -d "$d" ] && [[ $n =~ ^[0-9]+$ ]] && [ "$n" -lt "$cur" ] && [[ $keep != *" $n "* ]] || continue
     mv "$d" "$(mktemp -d "$GENERATIONS/.trash.XXXXXX")/"
   done
   exec {fd}>&-
@@ -1149,29 +1239,46 @@ shared_gc() {
 }
 
 # shared_publish CMD: publish the working copy's shared part as the next generation (see above), made by CMD.
-shared_publish() {
-  local cur new fd copied
+shared_publish() { shared_prepare && shared_commit "$1"; }
+
+# shared_discard: remove the prepared next generation (GENERATIONS/N.tmp, N the current one's successor), if any: its
+# directories made writable first, since some were copied read-only from an older generation (cp -al).
+shared_discard() {
+  local t
+  t=$GENERATIONS/$(( $(shared_generation) + 1 )).tmp
+  [ -e "$t" ] || return 0
+  find "$t" -type d -exec chmod u+w {} + 2> /dev/null
+  rm -rf "$t"
+}
+
+# shared_prepare: the working copy's shared part as the next generation's directory, GENERATIONS/N.tmp (its files that
+# differ from the current generation's in GENERATIONS/N.copied), not yet published: shared_commit publishes it. A
+# landing prepares before its push, so that only the rename and the pointer follow the push.
+shared_prepare() {
+  local cur new copied
   mkdir -p "$GENERATIONS"
   cur=$(shared_generation)
   new=$(( cur + 1 ))
-  rm -rf "$GENERATIONS/$new.tmp"
-  copied=$(mktemp)
-  # The files that differ from the previous generation's (for the log below).
-  [ ! -d "$GENERATIONS/$cur" ] || (cd "$HOME/code/leap-scratch" && rsync -anH --out-format='%n' \
-    --filter="merge $REMOTE_DIR/shared.filter" ./ "$GENERATIONS/$cur/") > "$copied"
+  shared_discard
+  copied=$GENERATIONS/$new.copied
+  # The files that differ from the previous generation's (for the log below; none for a series' first).
+  : > "$copied"
+  [ ! -d "$GENERATIONS/$cur" ] || (cd "$SHARED" && rsync -anH --out-format='%n' \
+    --filter="merge $REMOTE_DIR/shared.filter" ./ "$GENERATIONS/$cur/") > "$copied" || return 1
   # The generation's files are the working copy's, hard-linked: one copy on disk. They are made read-only (on the
   # shared inode, so in the working copy too): a regeneration replaces a file (a new file renamed into place, as rsync,
   # mv and remote-run's copy-back do), which leaves the published one as it is; writing one in place, which would
   # change every generation holding it, fails instead.
-  (cd "$HOME/code/leap-scratch" && rsync -aH --filter="merge $REMOTE_DIR/shared.filter" \
-    --link-dest="$HOME/code/leap-scratch/" ./ "$GENERATIONS/$new.tmp/")
+  # Each step is checked: callers run it as a condition, where set -e does not apply.
+  (cd "$SHARED" && rsync -aH --filter="merge $REMOTE_DIR/shared.filter" \
+    --link-dest="$SHARED/" ./ "$GENERATIONS/$new.tmp/") || { shared_discard; return 1; }
   # A top-level directory of the previous generation that this checkout's shared.filter does not name (one another
   # branch's filter adds) carries over as it is, hard-linked: a publication through one filter keeps the others' data.
   local d root
   for d in "$GENERATIONS/$cur"/*/; do
     [ -d "$d" ] || continue
     d=${d%/}
-    [ -e "$GENERATIONS/$new.tmp/${d##*/}" ] || cp -al "$d" "$GENERATIONS/$new.tmp/"
+    [ -e "$GENERATIONS/$new.tmp/${d##*/}" ] || cp -al "$d" "$GENERATIONS/$new.tmp/" || { shared_discard; return 1; }
   done
   # So does a directory two levels down that the working copy has and this filter does not name (another branch's
   # filter's /projects/NAME/***); one the working copy no longer has goes.
@@ -1180,28 +1287,47 @@ shared_publish() {
     [ -d "$d" ] || continue
     d=${d%/}
     rel=${d#"$GENERATIONS/$cur/"}
-    [ ! -e "$GENERATIONS/$new.tmp/$rel" ] && [ -e "$HOME/code/leap-scratch/$rel" ] && [ -d "$GENERATIONS/$new.tmp/${rel%%/*}" ] &&
-      cp -al "$d" "$GENERATIONS/$new.tmp/$rel"
+    if [ ! -e "$GENERATIONS/$new.tmp/$rel" ] && [ -e "$SHARED/$rel" ] && [ -d "$GENERATIONS/$new.tmp/${rel%%/*}" ]; then
+      cp -al "$d" "$GENERATIONS/$new.tmp/$rel" || { shared_discard; return 1; }
+    fi
   done
   for root in $(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u); do
     [ -e "$GENERATIONS/$new.tmp/$root" ] && continue
     say "the working copy has no $root, which shared.filter names; generation $new is not published"
-    rm -rf "$GENERATIONS/$new.tmp" "$copied"
+    shared_discard; rm -f "$copied"
     return 1
   done
-  find "$GENERATIONS/$new.tmp" -type f -perm /222 -exec chmod a-w {} +
-  # $R/generations.log: per generation, when, the regeneration that made it, and its files that differ from the
+  find "$GENERATIONS/$new.tmp" -type f -perm /222 -exec chmod a-w {} + || { shared_discard; return 1; }
+}
+
+# shared_commit CMD: publish the generation shared_prepare made (GENERATIONS/N.tmp, N the current one's successor) as
+# made by CMD. A GENERATIONS/N that the pointer never named (a publication killed between its rename and the pointer)
+# is abandoned and goes first.
+shared_commit() {
+  local cur new fd copied
+  cur=$(shared_generation)
+  new=$(( cur + 1 ))
+  copied=$GENERATIONS/$new.copied
+  [ -d "$GENERATIONS/$new.tmp" ] || { say "no prepared generation $new to publish"; return 1; }
+  if [ -e "$GENERATIONS/$new" ]; then
+    find "$GENERATIONS/$new" -type d -exec chmod u+w {} + && rm -rf "$GENERATIONS/$new" || return 1
+  fi
+  # $SR/generations.log: per generation, when, the regeneration that made it, and its files that differ from the
   # previous generation's, counted per directory two levels down.
   printf '%s\t%s\t%s\t%s\n' "$new" "$(date -Is)" "$1" \
-    "$(grep -v '/$' "$copied" | awk -F/ '{print $1 "/" $2}' | sort | uniq -c | awk '{printf "%s%s %s", sep, $2, $1; sep=", "}')" >> "$R/generations.log"
+    "$(grep -v '/$' "$copied" | awk -F/ '{print $1 "/" $2}' | sort | uniq -c | awk '{printf "%s%s %s", sep, $2, $1; sep=", "}')" >> "$SR/generations.log"
   rm -f "$copied"
   # Under the lock, with the pointer: a collection reads both under it.
-  exec {fd}>> "$R/generations.lock"
+  exec {fd}>> "$SR/generations.lock"
   flock "$fd"
-  mv "$GENERATIONS/$new.tmp" "$GENERATIONS/$new"
-  echo "$new" > "$R/shared-generation.tmp" && mv "$R/shared-generation.tmp" "$R/shared-generation"
+  mv -T "$GENERATIONS/$new.tmp" "$GENERATIONS/$new" &&
+    echo "$new" > "$SR/shared-generation.tmp" && mv "$SR/shared-generation.tmp" "$SR/shared-generation" || { exec {fd}>&-; return 1; }
   exec {fd}>&-
   shared_gc
+  # Pre-pack the stateless CI shard archives for this generation in the background.
+  if [ -x "$HOME/code/leap/bench/gate/stateless-archives.sh" ]; then
+    ( "$HOME/code/leap/bench/gate/stateless-archives.sh" "$SHARED_REV" "$new" >/dev/null 2>&1 & )
+  fi
 }
 
 # budget_warn: when the compute credit left is below BUDGET_WARN, one line to stderr and to $R/budget-warning (written
@@ -1223,29 +1349,37 @@ budget_warn() {
 # hard links: it left cache files with the content of another version of the build file they had been linked to,
 # under the old name, which Lake then served. So every artifact whose content does not hash to its name is removed
 # (Lake builds what it was for again), and every build output whose content does not hash to its .hash is removed with
-# its module's other outputs and trace (lake-hashes.lean checks both, with Lake's hash).
+# its module's other outputs and trace (lake-hashes.lean checks both, with Lake's hash, run by the pinned toolchain's
+# lean). Each check runs whole before anything is removed or marked: a check that fails marks nothing and fails the
+# job's preparation. A marker holds the restore it covers and the toolchain that checked it.
 kernel_verify_build() {
   local id=$1 project=$2 r
   vm_rsync "$id" "$REMOTE_DIR/lake-hashes.lean" "$id:/home/agent/.local/lake-hashes.lean" ||
     { say "$id: could not copy lake-hashes.lean for the cache check"; return 1; }
-  r=$(vm_ssh "$id" bash -s -- "$project" <<'SH'
-p=$1 A=/home/agent/rk-lake/artifacts
-check() { /home/agent/.elan/toolchains/$LEAN_ELAN/bin/lean --run /home/agent/.local/lake-hashes.lean "$@"; }
-restore="$(cat /proc/sys/kernel/random/boot_id) $(stat -c %Y /var/lib/ascii-lazy/boot-epoch 2>/dev/null)"
+  r=$(vm_ssh "$id" bash -s -- "$project" "$LEAN_ELAN" <<'SH'
+set -o pipefail
+p=$1 elan=$2 A=/home/agent/rk-lake/artifacts
+lean=/home/agent/.elan/toolchains/$elan/bin/lean
+[ -n "$elan" ] && [ -x "$lean" ] || { echo "no lean at $lean" >&2; exit 1; }
+check() { "$lean" --run /home/agent/.local/lake-hashes.lean "$@"; }
+restore="$(cat /proc/sys/kernel/random/boot_id) $(stat -c %Y /var/lib/ascii-lazy/boot-epoch 2>/dev/null) $elan"
 bad=0 outs=0
 if [ -d $A ] && [ "$(cat $A/../.remote-verified 2>/dev/null)" != "$restore" ]; then
-  while IFS= read -r a; do rm -f "$a"; bad=$((bad + 1)); done < <(check artifacts $A)
+  stale=$(check artifacts $A) || { echo "the artifact check failed" >&2; exit 1; }
+  while IFS= read -r a; do [ -z "$a" ] || { rm -f "$a"; bad=$((bad + 1)); }; done <<< "$stale"
   echo "$restore" > $A/../.remote-verified
 fi
 m=$p/.lake/.remote-verified
 if [ -d $p/.lake/build ] && [ "$(cat $m 2>/dev/null)" != "$restore" ]; then
+  stale=$(check outputs $p/.lake/build) || { echo "the build output check failed" >&2; exit 1; }
   while IFS= read -r o; do
+    [ -n "$o" ] || continue
     rel=${o#$p/.lake/build/}
     case $rel in ir/*) stem=$p/.lake/build/lib/lean/${rel#ir/} ;; *) stem=$p/.lake/build/$rel ;; esac
     stem=${stem%.*}
     rm -f "$o" "$o.hash" "$stem".{olean,olean.hash,ilean,ilean.hash,trace} "${stem/\/lib\/lean\//\/ir\/}".{c,c.hash}
     outs=$((outs + 1))
-  done < <(check outputs $p/.lake/build)
+  done <<< "$stale"
 fi
 [ ! -d $p/.lake ] || echo "$restore" > $m
 echo "$bad $outs"
@@ -1259,26 +1393,48 @@ SH
 # job_state STATE: a submitted job's state (remote-job), when this remote-run runs one (REMOTE_JOB).
 job_state() { [ -z "${REMOTE_JOB:-}" ] || echo "$1" > "$REMOTE_JOB/state"; }
 
-# job_event JOB NAME JSON: an event of the submitted job JOB, the JSON object JSON, to its thread's inbox as NAME.json,
-# and a wake-up of the thread (job_wake).
-job_event() {
-  local thread inbox
-  thread=$(cat "$1/thread")
-  inbox=$R/jobs/inbox/$thread
+# job_event JOB NAME JSON: an event of the submitted job JOB to its thread (thread_event).
+job_event() { thread_event "$(cat "$1/thread")" "$2" "$3"; }
+
+# thread_event THREAD NAME JSON: the event JSON (an object) to thread THREAD's inbox as NAME.json, and a wake-up of the
+# thread (job_wake).
+thread_event() {
+  local inbox=$R/jobs/inbox/$1
   mkdir -p "$inbox"
   printf '%s\n' "$3" > "$inbox/.$2.json" && mv "$inbox/.$2.json" "$inbox/$2.json"
-  job_wake "$thread" || true
+  job_wake "$1" || true
+}
+
+# vm_thread_note VM THREAD: record THREAD as the thread of VM ($VMS's third column: the thread a unit's end on the VM
+# wakes, unit-watch.sh), when VM is one of $VMS's and its thread is another.
+vm_thread_note() {
+  awk -F'\t' -v id="$1" -v t="$2" '$1 == id && $3 != t {f = 1} END {exit !f}' "$VMS" || return 0
+  (
+    flock 9
+    awk -F'\t' -v OFS='\t' -v id="$1" -v t="$2" '$1 == id {$3 = t} {print}' "$VMS" > "$VMS.tmp" && mv "$VMS.tmp" "$VMS"
+  ) 9>> "$R/lock/vms"
 }
 
 # job_wake THREAD: wake the thread THREAD through its webhook (~/.config/leap-jobs/hooks/THREAD), in up to three tries
 # a minute apart; each try is a line of $R/jobs/wake.log (when, the thread's id, the HTTP status, and the relay's
 # delivery or curl's error), and an accepted one (2xx) marks the thread's inbox (.woken). Fails when no try is accepted
-# or the thread has no webhook. A woken thread whose events stay unread is woken again (remote-job wake).
+# or the thread has no webhook. A woken thread whose events stay unread is woken again (remote-job wake). A thread with
+# a turn already queued is not woken again: that turn reads the whole inbox, and T3 would queue each wake as a turn.
 job_wake() {
   local hook=$HOME/.config/leap-jobs/hooks/$1 try code body
   if [ ! -s "$hook" ]; then
     echo "$(date -u +%FT%TZ) $1 no webhook" >> "$R/jobs/wake.log"
     return 1
+  fi
+  if "$HOME/.n/bin/node" -e '
+    const db = new (require("node:sqlite").DatabaseSync)(process.env.HOME + "/.t3/userdata/statev2.sqlite", { readOnly: true });
+    db.exec("pragma busy_timeout = 10000");
+    process.exit(db.prepare("select 1 from orchestration_v2_projection_runs where thread_id = ? and status = ? limit 1").get(process.argv[1], "queued") ? 0 : 1);
+  ' "$1"; then
+    echo "$(date -u +%FT%TZ) $1 a turn is already queued" >> "$R/jobs/wake.log"
+    mkdir -p "$R/jobs/inbox/$1"
+    touch "$R/jobs/inbox/$1/.woken"
+    return 0
   fi
   body=$(mktemp)
   for try in 1 2 3; do

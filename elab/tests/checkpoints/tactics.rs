@@ -550,3 +550,49 @@ fn simp_arg_erases_its_converse() {
 fn simp_prop_theorem_matches_as_stated() {
     check_project(&[("CompPoly", include_str!("../fixtures/simp_prop_theorem_as_stated.lean"))]);
 }
+
+#[test]
+fn dsimp_assigned_mvars_are_no_progress() {
+    check_project(&[("CompPoly", include_str!("../fixtures/dsimp_assigned_mvars_no_progress.lean"))]);
+}
+
+#[test]
+fn size_of_fields_in_exported_view() {
+    check_project(&[("CompPoly", include_str!("../fixtures/size_of_fields_in_exported_view.lean"))]);
+}
+
+#[test]
+fn simp_arg_nested_simp_unfolds_listed_let() {
+    check_project(&[("CompPoly", include_str!("../fixtures/simp_arg_nested_simp_unfolds_listed_let.lean"))]);
+}
+
+/// A postponed term and a tactic block resume in their metavariable's local context (`mvarId.withContext`), not the one
+/// they were postponed in: `grw`'s rule matching under a binder extends it with the bound variable.
+#[test]
+fn grw_postponed_rule_resumes_in_its_mvar_context() {
+    check_project(&[("CompPoly", include_str!("../fixtures/grw_postponed_rule_context.lean"))]);
+}
+
+#[test]
+fn simp_arg_nested_simp_unfolds_listed_let_argument() {
+    check_project(&[("CompPoly", include_str!("../fixtures/simp_arg_nested_simp_unfolds_listed_let_argument.lean"))]);
+}
+
+#[test]
+fn a_scoped_backward_simp_lemma_erases_the_forward_one_only_where_its_namespace_is_open() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/scoped_simp_backward_producer.lean")),
+        ("CompPoly", include_str!("../fixtures/scoped_simp_backward_consumer.lean")),
+    ]);
+}
+
+#[test]
+fn norm_cast_configuration_reaches_its_simp_passes() {
+    check_project(&[("CompPoly", include_str!("../fixtures/norm_cast_config.lean"))]);
+}
+
+/// `cases` on an equation about a variable whose declaration `convert` replaced builds its `HEq` over that one variable.
+#[test]
+fn cases_after_convert_replaces_a_local() {
+    check_project(&[("CompPoly", include_str!("../fixtures/convert_replaced_local_cases.lean"))]);
+}
