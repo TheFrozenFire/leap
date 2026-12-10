@@ -335,7 +335,25 @@ theorem rep_phys_level {s s' : parse.Input} {rows : U32 → Option env.Decl}
     RepPhysFailed s' rows ∧ ArenasExtend s s' ∧ s'.env = s.env ∧
     res.val < arenaLen s'.t.u.levels ∧
     (RepPhys s rows → RepPhys s' rows) := by
-  sorry
+  obtain ⟨t', ht, rfl, hsc, hbk⟩ := input_level_frame hcall
+  obtain ⟨hpo, hnm, hpre, hlt⟩ := terms_level_phys_frame hp.terms hp.termNames hu ht
+  obtain ⟨u', rfl⟩ : ∃ u', t' = { s.t with u := u' } := by
+    unfold term.Terms.level at ht
+    obtain ⟨⟨i, u'⟩, -, ht⟩ := Leap.Refinement.Fixpoint.bind_eq_ok ht
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective ht)
+    exact ⟨u', rfl⟩
+  have hlen : arenaLen s.t.u.levels ≤ arenaLen u'.levels := by
+    rw [← arenaVals_length hp.terms.levels.mem, ← arenaVals_length hpo.levels.mem]
+    exact hpre.levels.length_le
+  have hun : InputUnpacked { s with t := { s.t with u := u' } } :=
+    InputUnpacked.of_backing hp.unpacked ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ hbk
+  have hul : Unleased { s with t := { s.t with u := u' } } :=
+    Unleased.of_backing hp.unleased ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ hbk
+  have hpf : RepPhysFailed { s with t := { s.t with u := u' } } rows := by
+    reframe hp using [@Nat.lt_of_lt_of_le] with [hpo, hnm, hun, hul, hlen]
+  have hext := arenasExtend_of_prefix_wf hp hpf hpre ⟨List.prefix_refl _, List.prefix_refl _⟩
+  refine ⟨hpf, hext, rfl, hlt, fun hr => ?_⟩
+  reframe hr using [@Nat.lt_of_lt_of_le] with [hpf, hlen]
 
 /-- `node` preserves `RepPhysFailed`/`RepPhys` and grows `s.t` monotonically. -/
 theorem rep_phys_node {s s' : parse.Input} {rows : U32 → Option env.Decl}
@@ -345,7 +363,30 @@ theorem rep_phys_node {s s' : parse.Input} {rows : U32 → Option env.Decl}
     RepPhysFailed s' rows ∧ ArenasExtend s s' ∧ s'.env = s.env ∧
     res.val < termLen s'.t.scope ∧
     (RepPhys s rows → RepPhys s' rows) := by
-  sorry
+  obtain ⟨t', ht, rfl, hu', hbk⟩ := input_node_frame hcall
+  obtain ⟨hpo, hnm, hpre, hlt⟩ := terms_node_phys_frame hp.terms hp.termNames hnd ht
+  obtain ⟨-, hx, -, -⟩ := terms_node_store_ok hp.terms.store ht
+  obtain ⟨sc, rfl⟩ : ∃ sc, t' = { s.t with scope := sc } := by
+    unfold term.Terms.node at ht
+    obtain ⟨⟨o, sc⟩, -, ht⟩ := Leap.Refinement.Fixpoint.bind_eq_ok ht
+    obtain ⟨_, _, ht⟩ := Leap.Refinement.Fixpoint.bind_eq_ok ht
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective ht)
+    exact ⟨sc, rfl⟩
+  have hlen : termLen s.t.scope ≤ termLen sc :=
+    termLen_le_of_prefix hp.terms.store.terms.store hpo.store.terms.store hpre
+  have hcells : ∀ i x, termCell s.t.scope i = some x → termCell sc i = some x := hx.cells
+  have hun : InputUnpacked { s with t := { s.t with scope := sc } } :=
+    InputUnpacked.of_backing hp.unpacked ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ hbk
+  have hul : Unleased { s with t := { s.t with scope := sc } } :=
+    Unleased.of_backing hp.unleased ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ hbk
+  have hfb : sc.hints.packed = none ∧ sc.base_len = 0#usize := by
+    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hpk, hbl, -⟩ := hbk
+    exact ⟨hpk.trans hp.freshBase.1, hbl.trans hp.freshBase.2⟩
+  have hpf : RepPhysFailed { s with t := { s.t with scope := sc } } rows := by
+    reframe hp using [@Nat.lt_of_lt_of_le, @RawTermDenotes.mono] with [hpo, hnm, hun, hul, hlen, hcells, hfb]
+  have hext := arenasExtend_of_prefix_wf hp hpf hpre ⟨List.prefix_refl _, List.prefix_refl _⟩
+  refine ⟨hpf, hext, rfl, hlt, fun hr => ?_⟩
+  reframe hr using [@Nat.lt_of_lt_of_le, @RawTermDenotes.mono] with [hpf, hlen, hcells]
 
 /-! ### Cache maintenance and non-poisoning refused-query frames -/
 
