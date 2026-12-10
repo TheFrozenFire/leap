@@ -208,7 +208,19 @@ theorem knownOK_of_context_new {ev : env.Environment} {gen : U64}
 private theorem arena_default_wf_local {α : Type} [Leap.EndStatement.ArenaRecord α] {a : verified_arena.Arena α}
     (h : verified_arena.Arena.Insts.CoreDefaultDefault.default α = Result.ok a) :
     ArenaWF a ∧ arenaLen a = 0 ∧ (∀ k, arenaCell a k = none) := by
-  sorry
+  unfold verified_arena.Arena.Insts.CoreDefaultDefault.default at h
+  obtain ⟨b, hb, h⟩ := bind_eq_ok h
+  simp only [lift, alloc.sync.Arc.new, bind_ok] at h
+  cases Result.ok_injective h
+  unfold storage.Base.new at hb
+  cases Result.ok_injective hb
+  have hwf : InMemoryArenaWF
+      { base := { flat := none, values := alloc.vec.Vec.new α, len := 0#usize },
+        tail := alloc.vec.Vec.new α, «private» := false, leases := 0#usize } :=
+    ⟨rfl, rfl, by simp [arenaLen, alloc.vec.Vec.new]⟩
+  refine ⟨hwf, rfl, fun k => ?_⟩
+  rw [arenaCell_eq_append hwf]
+  simp [alloc.vec.Vec.new]
 
 private theorem cache_default_empty {c : verified_cache.Cache}
     (h : verified_cache.Cache.Insts.CoreDefaultDefault.default = Result.ok c) :

@@ -57,7 +57,46 @@ theorem intern_fresh_tables {ev ev' : env.Environment} (hnt : NameTablesOK ev) {
     (hng : ∀ q, nameGet ev' q = nameGet ev q ∨ q = display ∧ nameGet ev' q = Result.ok (some n)) :
     NameTablesOK ev' ∧ (∀ q, nameGet ev' q = nameGet ev q ∨ ∃ d, keyDisplay ev key = Result.ok (some d) ∧ q = d ∧ nameGet ev' q = Result.ok (some n)) ∧
       arenaCell ev'.name_keys n.val = some key ∧ ArenaExtends ev.name_keys ev'.name_keys := by
-  sorry
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := hnt
+  obtain ⟨wN, xN, lN, cN, oN⟩ := arena_push_wf h1 hb ha2
+  obtain ⟨wK, xK, lK, cK, oK⟩ := arena_push_wf h2 (by rw [← h3]; exact hb) ha
+  refine ⟨⟨by rw [hn']; exact wN, by rw [hk']; exact wK, by rw [hn', hk', lN, lK, h3],
+    by rw [hk']; exact xK _ _ h4, by rw [hn']; exact xN _ _ h5, fun q m hq => ?_, fun k m hq => ?_,
+    fun i k hc => ?_, fun i k hi0 hc => ?_⟩, fun q => ?_, by rw [hk', hfresh, h3, cK], by rw [hk']; exact xK⟩
+  · rw [hn']
+    rcases hng q with same | ⟨rfl, fresh⟩
+    · exact xN _ _ (h6 q m (same.symm.trans hq))
+    · rw [fresh] at hq
+      cases Option.some.inj (Result.ok_injective hq)
+      rw [hfresh, cN]
+  · rw [hig] at hq
+    rw [hk']
+    split_ifs at hq with hkk
+    · cases Result.ok_injective hq
+      rw [hfresh, h3, cK, hkk]
+    · exact xK _ _ (h7 k m hq)
+  · rw [hk'] at hc
+    by_cases hi : i = arenaLen ev.name_keys
+    · subst hi
+      rw [cK] at hc
+      cases hc
+      exact ⟨n, by rw [hfresh, h3], by rw [hig, ite_eq_left_of_eq_true _ _ (eq_self _)]⟩
+    · rw [oK i hi] at hc
+      obtain ⟨m, hmv, hm⟩ := h8 i k hc
+      have hne : k ≠ key := fun he => by rw [he, hnone] at hm; simp at hm
+      exact ⟨m, hmv, by rw [hig, ite_eq_right_of_eq_false _ _ (eq_false hne)]; exact hm⟩
+  · rw [hk'] at hc
+    by_cases hi : i = arenaLen ev.name_keys
+    · subst hi
+      rw [cK] at hc
+      cases hc
+      refine ⟨display, keyDisplay_extend h1 (by rw [hn']; exact wN) (by rw [hn']; exact xN) hkd, ?_⟩
+      rw [hn', ← h3, cN]
+    · rw [oK i hi] at hc
+      obtain ⟨d, hd, hcd⟩ := h9 i k hi0 hc
+      exact ⟨d, keyDisplay_extend h1 (by rw [hn']; exact wN) (by rw [hn']; exact xN) hd,
+        by rw [hn']; exact xN _ _ hcd⟩
+  · exact (hng q).imp_right fun ⟨eq, hm⟩ => ⟨display, hkd, eq, hm⟩
 
 #print axioms intern_fresh_tables
 
@@ -260,7 +299,19 @@ theorem str_name_tables {ev ev' : env.Environment} {pre n : U32} {part : Str} (h
 theorem rec_name_unreserved {ev : env.Environment} {pre n : U32} (hnt : NameTablesOK ev)
     (hk : arenaCell ev.name_keys n.val = some (.Str pre (toStr "rec"))) :
     n.val < arenaLen ev.names ∧ ∀ text, arenaCell ev.names n.val = some text → text ∉ reservedTexts := by
-  sorry
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := hnt
+  have hlt : n.val < arenaLen ev.names := by rw [h3]; exact arenaCell_some_lt h2 hk
+  refine ⟨hlt, fun text hc hr => ?_⟩
+  have hpos : 0 < n.val := by
+    rcases Nat.eq_zero_or_pos n.val with h0 | h0
+    · rw [h0, h4] at hk; cases hk
+    · exact h0
+  obtain ⟨d, hd, hcd⟩ := h9 n.val _ hpos hk
+  rw [hc] at hcd
+  cases hcd
+  rw [reservedTexts_eq, List.mem_map] at hr
+  obtain ⟨K, hK, hKe⟩ := hr
+  exact recDisplay_safe hd (List.mem_append_right _ hK) hKe.symm
 
 #print axioms rec_name_unreserved
 

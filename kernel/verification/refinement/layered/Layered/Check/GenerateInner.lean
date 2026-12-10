@@ -462,7 +462,43 @@ theorem declare_checked_inductives_ok {ctx : synthetic.Context} {inp inp' : pars
         (∀ (n : U32) (d0 : env.Decl), rows n = some d0 →
           (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) n = some d0) ∧
         EnvOK inp.t inp'.env ctx (ds.foldl (fun r d => Function.update r d.name (some d)) rows) := by
-  sorry
+  unfold inductive.declare_checked_inductives at h
+  obtain ⟨i, hi, h⟩ := bind_eq_ok h
+  simp only [lift] at hi
+  cases Result.ok_injective hi
+  obtain ⟨o, ho, h⟩ := bind_eq_ok h
+  change (if core.option.Option.is_none o then _ else _) = _ at h
+  split at h
+  · obtain ⟨e, -, h⟩ := bind_eq_ok h
+    cases (Prod.mk.inj (Result.ok_injective h)).1
+  rename_i hnone
+  obtain ⟨x, rfl⟩ : ∃ x, o = some x := by
+    cases o with
+    | none => simp [core.option.Option.is_none] at hnone
+    | some x => exact ⟨x, rfl⟩
+  have hres : result.val < arenaLen inp.t.u.levels := by
+    have := arenaCell_some_lt hlw (try_get_cell ho)
+    rwa [cast_usize_val] at this
+  obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
+  unfold core.slice.Slice.iter at hi1
+  cases Result.ok_injective hi1
+  obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
+  simp only [core.iter.traits.iterator.Iterator.zip.trait_default, core.iter.traits.iterator.Iterator.zip.default,
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter, bind_ok] at hiter
+  cases Result.ok_injective hiter
+  obtain ⟨sres, hs, h⟩ := bind_eq_ok h
+  cases sres with
+  | inr p =>
+    cases Result.ok_injective h
+    obtain ⟨e, he⟩ := declare_checked_inductives_loop_err inds ctors names _ _ _ _ _ hs _ _ rfl
+    cases he
+  | inl inp2 =>
+    have h' := Result.ok_injective h
+    simp only [Prod.mk.injEq] at h'
+    obtain ⟨-, rfl⟩ := h'
+    obtain ⟨hinp, hn, hm, hk, hi, hcs, ds, hds, hsub, hE2⟩ := declare_checked_inductives_loop_ok inds ctors names recursive result hi0 _ inp _
+      hs inp2 rfl rows hE hres (by simpa [sliceRest] using hfs)
+    exact ⟨hinp, hn, hm, hk, hi, hres, by simpa [sliceRest] using hcs, ds, by simpa [sliceRest] using hds, hsub, hE2⟩
 
 #print axioms declare_checked_inductives_ok
 

@@ -17,6 +17,28 @@ Pin-independent and `EndStatement`-independent proofs for `Kernel.verified_unive
 
 open Aeneas Aeneas.Std Result Leap.EndStatement Leap.Refinement.Fixpoint Leap.Refinement.Terms
 
+namespace Leap.Refinement.Terms
+
+open Kernel in
+/-- A successful `verified_arena.Arena.get` at `i` reads the arena's cell at `i`. -/
+theorem arenaCell_of_get {α : Type} [ArenaRecord α] {a : Kernel.verified_arena.Arena α}
+    {i : Usize} {x : α} (h : Kernel.verified_arena.Arena.get ArenaRecord.record a i = ok x) :
+    arenaCell a i.val = some x := by
+  unfold Kernel.verified_arena.Arena.get at h
+  simp only [alloc.sync.Arc.deref, lift, bind_ok] at h
+  obtain ⟨o, ho, h⟩ := bind_eq_ok h
+  have ho' : arenaCell a i.val = o := arenaCell_of_try_get (by
+    unfold Kernel.verified_arena.Arena.try_get
+    simpa [alloc.sync.Arc.deref, lift] using ho)
+  cases o with
+  | none => simp [core.option.Option.expect] at h
+  | some v =>
+    simp [core.option.Option.expect] at h
+    cases h
+    exact ho'
+
+end Leap.Refinement.Terms
+
 namespace Leap.Refinement.Levels
 
 /-! ### Monomials, domination, and polynomial comparison -/
@@ -775,6 +797,174 @@ theorem normalize_spec (source : Kernel.verified_arena.Arena Kernel.level_ast.Un
     (cs : Slice (U32 × Bool)) (hw : ArenaWF source) :
     ∀ id out, Kernel.verified_universe.normalize source id cs = ok out →
       NormalizePost source id cs.val out := by
-  sorry
+  partial_induct Kernel.verified_universe.normalize
+  intro f ih id out h
+  dsimp only at h
+  simp only [lift, bind_ok] at h
+  obtain ⟨node, hn, h⟩ := bind_eq_ok h
+  have hn' := (arenaCell_of_try_get hn).symm
+  simp only [U32.cast_Usize_val_eq] at hn'
+  cases node with
+  | none => cases Result.ok_injective h; trivial
+  | some node =>
+    simp only at h
+    cases node with
+    | Zero =>
+      simp only at h
+      cases Result.ok_injective h
+      refine ⟨by simp [alloc.slice.Slice.into_vec, Std.Array.to_slice, Std.Array.make, alloc.vec.Vec.val], ?_, ?_⟩
+      · simp [PolyChoices, alloc.slice.Slice.into_vec, Std.Array.to_slice, Std.Array.make, alloc.vec.Vec.val]
+      · intro ρ n hr
+        have hv := value_node hr hn'.symm
+        simpa [NodeValue, polyEval, monoEval, alloc.slice.Slice.into_vec, Std.Array.to_slice,
+          Std.Array.make, alloc.vec.Vec.val] using hv.symm
+    | Param p =>
+      simp only at h
+      obtain ⟨d, hd, h⟩ := bind_eq_ok h
+      have hd' : d = decision cs.val p := by simpa using choice_lookup_spec cs p 0#usize d hd
+      cases d with
+      | none =>
+        obtain ⟨poly, hp, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        have hp' := vec_push_val hp
+        simp only [alloc.vec.Vec.new, alloc.vec.Vec.from_val, List.nil_append] at hp'
+        refine ⟨by simp [hp'], ?_, ?_⟩
+        · intro q hq
+          simp only [hp', List.mem_singleton, Prod.mk.injEq, Option.some.injEq, and_true] at hq
+          subst q
+          exact hd'.symm
+        · intro ρ n hr
+          have hv := value_node hr hn'.symm
+          simpa [NodeValue, hp', polyEval, monoEval, assignment, ← hd'] using hv.symm
+      | some bit =>
+        cases bit <;> simp only [Bool.false_eq_true, ↓reduceIte] at h
+        all_goals
+          obtain ⟨poly, hp, h⟩ := bind_eq_ok h
+          cases Result.ok_injective h
+          have hp' := vec_push_val hp
+          simp only [alloc.vec.Vec.new, alloc.vec.Vec.from_val, List.nil_append] at hp'
+          refine ⟨by simp [hp'], ?_, ?_⟩
+        all_goals first
+          | (solve | simp [PolyChoices, hp'])
+          | intro ρ n hr
+            have hv := value_node hr hn'.symm
+            simpa [NodeValue, hp', polyEval, monoEval, assignment, ← hd'] using hv.symm
+    | Succ child =>
+      simp only at h
+      split at h
+      · cases Result.ok_injective h; trivial
+      · obtain ⟨r, hr, h⟩ := bind_eq_ok h
+        have hi := ih child r hr
+        cases r with
+        | none => cases Result.ok_injective h; trivial
+        | some r =>
+          cases r with
+          | Err p => cases Result.ok_injective h; exact hi
+          | Ok poly =>
+            simp only at h
+            obtain ⟨⟨o, s⟩, hs, h⟩ := bind_eq_ok h
+            cases o with
+            | none => cases Result.ok_injective h; trivial
+            | some u =>
+              cases Result.ok_injective h
+              have hi' := increment_spec hi.1 hs
+              refine ⟨hi'.1, ?_, ?_⟩
+              · intro p hp
+                have := hi'.2.1 _ hp
+                simp at this
+              · intro ρ n hr
+                obtain ⟨m, hm, rfl⟩ := value_node hr hn'.symm
+                simpa only [alloc.vec.Vec.val] using
+                  (hi'.2.2 ρ).trans (congrArg (· + 1) (hi.2.2 ρ m hm))
+    | Max a b =>
+      simp only at h
+      split at h
+      · cases Result.ok_injective h; trivial
+      · split at h
+        · cases Result.ok_injective h; trivial
+        · obtain ⟨r, hr, h⟩ := bind_eq_ok h
+          have hi := ih a r hr
+          cases r with
+          | none => cases Result.ok_injective h; trivial
+          | some r =>
+            cases r with
+            | Err p => cases Result.ok_injective h; exact hi
+            | Ok left =>
+              obtain ⟨r, hr, h⟩ := bind_eq_ok h
+              have hi' := ih b r hr
+              cases r with
+              | none => cases Result.ok_injective h; trivial
+              | some r =>
+                cases r with
+                | Err p => cases Result.ok_injective h; exact hi'
+                | Ok right =>
+                  obtain ⟨⟨o, result⟩, hm, h⟩ := bind_eq_ok h
+                  cases o with
+                  | none => cases Result.ok_injective h; trivial
+                  | some u =>
+                    cases Result.ok_injective h
+                    have hm' := merge_loop_spec _ _ 0#usize _ hm
+                    refine ⟨hm'.2.1 hi.1,
+                      merge_choices hi.2.1 (by simpa [alloc.vec.Vec.deref] using hi'.2.1) hm, ?_⟩
+                    intro ρ n hr
+                    obtain ⟨x, y, hx, hy, rfl⟩ := value_node hr hn'.symm
+                    simpa [alloc.vec.Vec.deref, hi.2.2 ρ x hx, hi'.2.2 ρ y hy] using hm'.2.2 ρ
+    | IMax a b =>
+      simp only at h
+      split at h
+      · cases Result.ok_injective h; trivial
+      · split at h
+        · cases Result.ok_injective h; trivial
+        · obtain ⟨r, hr, h⟩ := bind_eq_ok h
+          have hi := ih b r hr
+          cases r with
+          | none => cases Result.ok_injective h; trivial
+          | some r =>
+            cases r with
+            | Err p => cases Result.ok_injective h; exact hi
+            | Ok right =>
+              obtain ⟨c, hc, h⟩ := bind_eq_ok h
+              have hc' := classify_spec hc
+              cases c with
+              | Variable p =>
+                cases Result.ok_injective h
+                exact hi.2.1 p (by simpa [alloc.vec.Vec.deref] using hc')
+              | Zero =>
+                simp only at h
+                cases Result.ok_injective h
+                refine ⟨by simp [alloc.slice.Slice.into_vec, Std.Array.to_slice, Std.Array.make, alloc.vec.Vec.val],
+                  by simp [PolyChoices, alloc.slice.Slice.into_vec, Std.Array.to_slice, Std.Array.make, alloc.vec.Vec.val], ?_⟩
+                intro ρ n hr
+                obtain ⟨x, y, hx, hy, rfl⟩ := value_node hr hn'.symm
+                have hy' := hi.2.2 ρ y hy
+                have hz := hc' ρ
+                simp [alloc.vec.Vec.deref] at hz
+                have : y = 0 := hy'.symm.trans hz
+                simp [this, polyEval, monoEval, alloc.slice.Slice.into_vec, Std.Array.to_slice,
+                  Std.Array.make, alloc.vec.Vec.val]
+              | Positive =>
+                obtain ⟨r, hr, h⟩ := bind_eq_ok h
+                have hi' := ih a r hr
+                cases r with
+                | none => cases Result.ok_injective h; trivial
+                | some r =>
+                  cases r with
+                  | Err p => cases Result.ok_injective h; exact hi'
+                  | Ok left =>
+                    obtain ⟨⟨o, result⟩, hm, h⟩ := bind_eq_ok h
+                    cases o with
+                    | none => cases Result.ok_injective h; trivial
+                    | some u =>
+                      cases Result.ok_injective h
+                      have hm' := merge_loop_spec _ _ 0#usize _ hm
+                      refine ⟨hm'.2.1 hi'.1,
+                        merge_choices hi'.2.1 (by simpa [alloc.vec.Vec.deref] using hi.2.1) hm, ?_⟩
+                      intro ρ n hr
+                      obtain ⟨x, y, hx, hy, rfl⟩ := value_node hr hn'.symm
+                      have hy' := hi.2.2 ρ y hy
+                      have hz := hc' ρ
+                      simp [alloc.vec.Vec.deref, hy'] at hz
+                      simp only [show y ≠ 0 by omega, ↓reduceIte]
+                      simpa [alloc.vec.Vec.deref, hi'.2.2 ρ x hx, hy'] using hm'.2.2 ρ
 
 end Leap.Refinement.Levels
