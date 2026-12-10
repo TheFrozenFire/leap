@@ -352,6 +352,25 @@ theorem exprDenotes_open {L : LogicalWorld} {n m : Nat} {Ξ : LocalTele L.ζ L.p
       ExprProjTeleOK L.E L.B L.nodes b b' := by
   sorry
 
+/-- Reclosing inverts opening: substituting the distinct free variables `ids`, none of which occurs in
+`rb`, for the `ids.length` outermost loose bound variables of `rb` and closing them again in the stack
+order (innermost binder, the last of `ids`, first) gives back `rb`. -/
+theorem closeStack_substBlock_free {ids : List U32} {rb : RawTerm} (hb : rb.maxBound ≤ ids.length)
+    (hfresh : ∀ x ∈ ids, ¬ FreeIn x rb) (hnd : ids.Nodup) :
+    closeStack (rb.substBlock (ids.map .free) 0) ids.reverse 0 = rb := by
+  sorry
+
+/-- A term denoted with no free variable in scope (`φ = fun _ => none`) reads as a raw term with no
+free variable. -/
+theorem exprDenotes_none_noFree {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
+    {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
+    {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
+    {ps : List U32} {hnodup : ps.Nodup} {n m : Nat} {Ξ : LocalTele ζ ps.length n m}
+    {e : U32} {e' : Expr ζ ps.length n}
+    (h : ExprDenotes E K B nodes levels ps hnodup Ξ (fun _ => none) e e') :
+    ∀ {r : RawTerm}, RawTermDenotes nodes e r → ∀ i, ¬ FreeIn i r := by
+  sorry
+
 open Layered.Nbe in
 /-- A term whose raw reading has no loose bound variable avoids every de Bruijn index. -/
 theorem avoids_of_closed {W : Layered.Nbe.World} {nodes : Nat → Option expr_ast.Node}
