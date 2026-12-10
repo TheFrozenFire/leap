@@ -20,7 +20,8 @@ structure RegistryBinds (before after : parse.Input) (cp : parse.transaction.Che
   pack : parse.artifact.InstalledRows.from_owned before rows addresses.deref = Result.ok packed
   ownName : alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from arg.name = Result.ok moduleName
   insert : storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32
-    U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 before.views.artifacts arg.index
+    U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord
+    before.views.artifacts arg.index
     (alloc.sync.Arc.new ⟨moduleName, hash, arg.toolchain, tag, imports.direct, packed⟩) = Result.ok registry
   close : parse.artifact.Input.commit_artifact_checkpoint
     { before with views := { before.views with artifacts := registry } } cp = Result.ok (.Ok (), after)

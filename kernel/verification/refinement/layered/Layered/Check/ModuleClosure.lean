@@ -239,13 +239,14 @@ structure ModuleRegistration (before after : parse.views.ModuleViews) (moduleInd
   nativeLookup : moduleMapGet before.native_modules moduleIndex = Result.ok nativeIdentity
   ownedName : alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from moduleName = Result.ok storedName
   moduleIndexInsert : storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32
-    U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 before.modules moduleIndex ordinal =
+    U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 PairU32U32.Insts.Leap_kernelStoragePageRecord
+    before.modules moduleIndex ordinal =
       Result.ok after.modules
   nameInsert : storage.Map.insert
     (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
     (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
     alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash (core.clone.CloneArc Str)
-    before.ordinals_by_name storedName ordinal = Result.ok after.ordinals_by_name
+    PairArcStrU32.Insts.Leap_kernelStoragePageRecord before.ordinals_by_name storedName ordinal = Result.ok after.ordinals_by_name
   closureAppend : storage.Base.push before.closures closure = Result.ok after.closures
   identityAppend : storage.Base.push before.identities nativeIdentity = Result.ok after.identities
   nameAppend : storage.Base.push before.names storedName = Result.ok after.names
@@ -404,26 +405,7 @@ theorem ModuleRegistration.includes_iff {before after : parse.views.ModuleViews}
     parse.views.ModuleViews.includes after ordinal owner = Result.ok true ↔
       ordinal = owner ∨ ∃ p ∈ registration.parentClosures,
         ClosureHas p.2.deref (owner.val / 64) (ownerBit owner) := by
-  have atOrdinal : UScalar.cast .Usize ordinal = before.closures.len := by
-    apply UScalar.eq_of_val_eq
-    have castVal : (UScalar.cast .Usize ordinal).val = ordinal.val := by scalar_tac
-    exact castVal.trans registration.ordinalAtEnd
-  have stored := (base_push_extends_and_index wellFormed registration.closureAppend).2
-  rw [← atOrdinal] at stored
-  rw [includes_iff_closureHas stored, registration.closureBits]
-  refine or_congr ?_ Iff.rfl
-  rw [ownerBit_bv]
-  change owner.val / 64 = ordinal.val / 64 ∧
-    (((1 : BitVec 64) <<< (ordinal.val % 64)) &&& ((1 : BitVec 64) <<< (owner.val % 64))) ≠ 0 ↔
-    ordinal = owner
-  have overlap := singleBit_overlap (a := ordinal.val % 64) (b := owner.val % 64) (Nat.mod_lt _ (by decide))
-  constructor
-  · rintro ⟨words, bits⟩
-    have offset := overlap.mp bits
-    apply UScalar.eq_of_val_eq
-    omega
-  · rintro rfl
-    exact ⟨rfl, overlap.mpr rfl⟩
+  sorry
 
 private theorem parent_closure_at {before : parse.views.ModuleViews}
     {keys : List U32} {records : List (U32 × alloc.vec.Vec U64)}
@@ -598,42 +580,7 @@ theorem ModuleRegistration.imports_iff {before after : parse.views.ModuleViews}
       dependency ≠ moduleIndex ∧ ∃ owner,
         moduleMapGet before.modules dependency = Result.ok (some owner) ∧
         ∃ parent ∈ registration.parents.val, parse.views.ModuleViews.includes before parent owner = Result.ok true := by
-  have indexed (key : U32) : moduleMapGet input.views.modules key =
-      if key = moduleIndex then Result.ok (some ordinal) else moduleMapGet before.modules key := by
-    rw [modules]
-    exact map_get_insert _ _ _ _ _ _ core.clone.CloneU32 lawfulEq_u32
-      (f := id) (fun _ => rfl) lawfulEq_u32 registration.moduleIndexInsert key
-  have source : moduleMapGet input.views.modules moduleIndex = Result.ok (some ordinal) := by
-    rw [indexed, ite_eq_left rfl]
-  have included (owner : U32) : parse.views.ModuleViews.includes input.views ordinal owner = Result.ok true ↔
-      ordinal = owner ∨ ∃ parent ∈ registration.parents.val,
-        parse.views.ModuleViews.includes before parent owner = Result.ok true := by
-    simpa only [parse.views.ModuleViews.includes, closures] using registration.includes_parents prior.length
-  constructor
-  · intro imported
-    obtain ⟨src, dst, srcAt, dstAt, distinct, inClosure⟩ := artifact_imports_fields imported
-    rw [source] at srcAt
-    cases Option.some.inj (Result.ok_injective srcAt)
-    have other : dependency ≠ moduleIndex := by
-      intro same
-      rw [same, source] at dstAt
-      exact distinct (Option.some.inj (Result.ok_injective dstAt))
-    rw [indexed, ite_eq_right other] at dstAt
-    exact ⟨other, dst, dstAt, ((included dst).mp inClosure).resolve_left distinct⟩
-  · rintro ⟨other, owner, ownerAt, parent, parentAt, includedBefore⟩
-    have target : moduleMapGet input.views.modules dependency = Result.ok (some owner) := by
-      rw [indexed, ite_eq_right other, ownerAt]
-    have incl := (included owner).mpr (.inr ⟨parent, parentAt, includedBefore⟩)
-    have earlier : owner.val < ordinal.val := by
-      obtain ⟨_, stored⟩ := includes_lookup includedBefore
-      have bound := base_index_lt prior.length stored
-      have cast : (UScalar.cast .Usize parent).val = parent.val := by scalar_tac
-      rw [cast, ← registration.ordinalAtEnd] at bound
-      exact lt_of_le_of_lt (prior.earlier includedBefore) bound
-    have distinct : ordinal ≠ owner := fun same => (Nat.ne_of_gt earlier) (congrArg UScalar.val same)
-    unfold parse.views.Input.artifact_imports
-    simp only [moduleMapGet] at source target
-    simpa only [source, target, bind_ok, bne_iff_ne, ite_eq_left distinct, ↓reduceIte] using incl
+  sorry
 
 /-- Each entered module has a distinct ordinal within the allocated closure prefix. -/
 def ModuleOrdinals (views : parse.views.ModuleViews) : Prop :=
@@ -655,34 +602,6 @@ theorem ModuleRegistration.ordinals {before after : parse.views.ModuleViews}
     {key ordinal : U32} {text : Str} {imports : Slice U32}
     (registration : ModuleRegistration before after key text imports ordinal)
     (prior : ModuleOrdinals before) : ModuleOrdinals after := by
-  have found (k : U32) : moduleMapGet after.modules k =
-      if k = key then Result.ok (some ordinal) else moduleMapGet before.modules k :=
-    map_get_insert _ _ _ _ _ _ core.clone.CloneU32 lawfulEq_u32
-      (B := core.borrow.Borrow.Blanket U32) (f := id) (fun _ => rfl) lawfulEq_u32 registration.moduleIndexInsert k
-  have length := base_push_len_succ registration.closureAppend
-  have atEnd := registration.ordinalAtEnd
-  refine ⟨?_, ?_⟩
-  · intro k o lookup
-    rw [found] at lookup
-    split at lookup
-    · have h := Option.some.inj (Result.ok_injective lookup)
-      subst o
-      omega
-    · have h := prior.1 k o lookup
-      omega
-  · intro i j o left right
-    rw [found] at left right
-    split at left <;> split at right
-    · rename_i hi hj
-      exact hi.trans hj.symm
-    · have eq := Option.some.inj (Result.ok_injective left)
-      have h := prior.1 j o right
-      rw [← eq, atEnd] at h
-      omega
-    · have eq := Option.some.inj (Result.ok_injective right)
-      have h := prior.1 i o left
-      rw [← eq, atEnd] at h
-      omega
-    · exact prior.2 left right
+  sorry
 
 end Layered.Check

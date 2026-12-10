@@ -84,7 +84,7 @@ theorem op_step_frame (arc : ArcBaseGetMutLaw) {rows : U32 → Option env.Decl} 
   rw [het] at ext1 hsucc
   have ext : TermsPrivExt t v.en.t := ext1.trans step.ext
   obtain ⟨hs, hw, hi, heq, hvals, ⟨f1, f2, f3, f4, f5, f6, f7⟩, fl⟩ :=
-    verifier_rewind_frame arc hin.store hin.levels hcp ext hrw
+    verifier_rewind_frame arc hin.store hin.levels hin.inst hcp ext hrw
   have sf : ∀ {α : Type} {a b : verified_arena.Arena α}, ArenaForkKeep a b → SameFork a b :=
     fun k p => ⟨k.2 ▸ p, k.1⟩
   refine ⟨hs, hw, hi, heq, hvals, ⟨sf f1, sf f2, sf f3, sf f4, sf f5, sf f6, sf f7, sf fl⟩,

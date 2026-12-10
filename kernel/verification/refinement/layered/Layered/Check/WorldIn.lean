@@ -40,18 +40,19 @@ structure OuterOKIn (A : Bool) (rows : U32 → Option env.Decl) (en : nbe.Engine
   levels : LevelArenaWF en.t.u.levels
   inst : InstOK en.t
   nodes : NodeOverlayOK en
+  declMeta : DeclMetaClassAgrees en.decl_meta en.env
   env : EnvOK en.t en.env en.context rows
   known : KnownOK en.env en.context en.known
   nat : NatIn A en
 
 theorem OuterOK.toIn {rows : U32 → Option env.Decl} {en : nbe.Engine} (h : OuterOK rows en) :
     ∀ A, OuterOKIn A rows en
-  | true => ⟨h.store, h.levels, h.inst, h.nodes, h.env, h.known, h.nat⟩
-  | false => ⟨h.store, h.levels, h.inst, h.nodes, h.env, h.known, trivial⟩
+  | true => ⟨h.store, h.levels, h.inst, h.nodes, h.declMeta, h.env, h.known, h.nat⟩
+  | false => ⟨h.store, h.levels, h.inst, h.nodes, h.declMeta, h.env, h.known, trivial⟩
 
 theorem OuterOKIn.toOuter {rows : U32 → Option env.Decl} {en : nbe.Engine} (h : OuterOKIn true rows en) :
     OuterOK rows en := by
-  exact ⟨h.store, h.levels, h.inst, h.nodes, h.env, h.known, h.nat⟩
+  exact ⟨h.store, h.levels, h.inst, h.nodes, h.declMeta, h.env, h.known, h.nat⟩
 
 theorem OuterOKIn.world {A : Bool} {rows : U32 → Option env.Decl} {en : nbe.Engine} (h : OuterOKIn A rows en) :
     WorldMatches (worldIn A en) en := by
