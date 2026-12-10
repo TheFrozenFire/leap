@@ -38,15 +38,34 @@ namespace Layered.Stateful
 /-! ### Query pre-checks and store setup -/
 
 /-- `check_string_literals` mutates at most `s.string_package` (flipping `false → true` only when
-the string literal package is admitted in `s.env`), preserving full `Rep` and leaving `t`/`env`
-unchanged on both `Ok` and `Err`. -/
+the string literal package is admitted in `s.env`), preserving full `Rep`, leaving `t`/`env`
+unchanged on both `Ok` and `Err`, and on `.Ok ()` ensuring any string literal in `e` implies
+`s'.string_package = true`. -/
 theorem check_string_literals_rep_frame {s s' : parse.Input} {k : Model.K} {g : RepGhost}
     {ctr : Nat} {e : U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : Rep s k g ctr) (he : e.val < termLen s.t.scope)
     (hcall : parse.Input.check_string_literals s e = .ok (r, s')) :
-    Rep s' k g ctr ∧ s'.t = s.t ∧ s'.env = s.env := by
+    Rep s' k g ctr ∧ s'.t = s.t ∧ s'.env = s.env ∧
+    (r = .Ok () → HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) e →
+      s'.string_package = true) := by
   sorry
+
+/-- `scope_backend.Storage.has_free_at` is preserved across any `TermArenasExtend` onto a
+well-formed packed arena (transports the original-operand no-free guard across query retries). -/
+theorem has_free_at_of_extends {s₁ s₂ : scope_backend.Storage} {e : U32} {b : Bool}
+    (hw₂ : ArenaWF s₂.packed) (hx : TermArenasExtend s₁ s₂)
+    (h : scope_backend.Storage.has_free_at s₁ e = .ok b) :
+    scope_backend.Storage.has_free_at s₂ e = .ok b := by
+  unfold scope_backend.Storage.has_free_at at h ⊢
+  simp only [lift, bind_ok] at h ⊢
+  obtain ⟨pn, hpn, hf⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  have hcell : arenaCell s₂.packed (UScalar.cast .Usize e).val = some pn :=
+    hx.packed _ _ (arenaCell_of_index hpn)
+  rw [show verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+        scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord s₂.packed (UScalar.cast UScalarTy.Usize e) = .ok pn
+      from Check.arena_index_of_cell hw₂ hcell, bind_ok]
+  exact hf
 
 /-- `live_known` and `pooled_verdicts` produce a `Store` satisfying `StorePhysOK`, `HolderOK`,
 and `KnownNamesIn` against `s.env` at `Context::LIVE`. -/
@@ -434,13 +453,16 @@ theorem query_answer_whnf_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {
     (hkn : nbe.Known.new s.env synthetic.Context.LIVE = .ok kn)
     (hstate : QueryState g.rows s.env kn t st)
     (hext : TermArenasExtend s.t.scope t.scope ∧ ArenaExtends s.t.u.levels t.u.levels) (hdenE : DenotesTerm s e eTm)
+    (hnoFree : scope_backend.Storage.has_free_at s.t.scope e = .ok false)
+    (hlit : HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) e → s.string_package = true)
     (hpass : QueryPass s.env params (.Whnf e) n t st ck (.Ok (.Term ansE)) ck' none)
     (hdenAns : DenotesTerm { s with t := ck'.en.t } ansE ansTm) :
     Model.Answers k.entries (.whnf ps eTm n.val) (.term ansTm) := by
   sorry
 
-/-- Per-arm soundness of `parse.query.answer` on `.Infer e`: `open` + `Checker.infer` + `bind`
-establishes `Model.Answers k.entries (.infer ps eTm n) (.term ansTm)`. Proof route: `Check.infer_under_sound`
+/-- Per-arm soundness of `parse.query.answer` on `.Infer e`: given the public query's original-operand
+no-free check and string-literal admission guard, `open` + `Checker.infer` + `bind` establishes
+`Model.Answers k.entries (.infer ps eTm n) (.term ansTm)`. Proof route: `Check.infer_under_sound`
 (`Check/QueryRead`) in the world `HostBridge.query_worldAgreesC_of_pred` gives. -/
 theorem query_answer_infer_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {params : alloc.vec.Vec U32} {t : term.Terms} {st : nbe.Store} {kn : nbe.Known}
@@ -451,6 +473,8 @@ theorem query_answer_infer_sound {s : parse.Input} {k : Model.K} {g : RepGhost} 
     (hkn : nbe.Known.new s.env synthetic.Context.LIVE = .ok kn)
     (hstate : QueryState g.rows s.env kn t st)
     (hext : TermArenasExtend s.t.scope t.scope ∧ ArenaExtends s.t.u.levels t.u.levels) (hdenE : DenotesTerm s e eTm)
+    (hnoFree : scope_backend.Storage.has_free_at s.t.scope e = .ok false)
+    (hlit : HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) e → s.string_package = true)
     (hpass : QueryPass s.env params (.Infer e) n t st ck (.Ok (.Term ansE)) ck' none)
     (hdenAns : DenotesTerm { s with t := ck'.en.t } ansE ansTm) :
     Model.Answers k.entries (.infer ps eTm n.val) (.term ansTm) := by
@@ -469,6 +493,10 @@ theorem query_answer_defeq_sound {s : parse.Input} {k : Model.K} {g : RepGhost} 
     (hstate : QueryState g.rows s.env kn t st)
     (hext : TermArenasExtend s.t.scope t.scope ∧ ArenaExtends s.t.u.levels t.u.levels)
     (hdenA : DenotesTerm s a aTm) (hdenB : DenotesTerm s b bTm)
+    (hnoFreeA : scope_backend.Storage.has_free_at s.t.scope a = .ok false)
+    (hnoFreeB : scope_backend.Storage.has_free_at s.t.scope b = .ok false)
+    (hlit : (HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) a ∨
+      HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) b) → s.string_package = true)
     (hpass : QueryPass s.env params (.DefEq a b) n t st ck (.Ok (.DefEq res)) ck' none) :
     Model.Answers k.entries (.defEq ps aTm bTm n.val) (.flag res) := by
   sorry
@@ -489,6 +517,17 @@ theorem query_answer_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr :
       | .Infer e, .infer _ tm m => DenotesTerm s e tm ∧ m = n.val
       | .DefEq a b, .defEq _ ta tb m => DenotesTerm s a ta ∧ DenotesTerm s b tb ∧ m = n.val
       | _, _ => False)
+    (hnoFree : match q with
+      | .Whnf e | .Infer e => scope_backend.Storage.has_free_at s.t.scope e = .ok false
+      | .DefEq a b =>
+          scope_backend.Storage.has_free_at s.t.scope a = .ok false ∧
+          scope_backend.Storage.has_free_at s.t.scope b = .ok false)
+    (hlit : match q with
+      | .Whnf e | .Infer e =>
+          HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) e → s.string_package = true
+      | .DefEq a b =>
+          (HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) a ∨
+           HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) b) → s.string_package = true)
     (hpass : QueryPass s.env params q n t st ck (.Ok ans) ck' none)
     (hdenAns : match ans, mans with
       | .Term e, .term tm => DenotesTerm { s with t := ck'.en.t } e tm
@@ -517,6 +556,17 @@ theorem query_loop_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : 
     (hq : match q with
       | .Whnf e | .Infer e => e.val < termLen s.t.scope
       | .DefEq a b => a.val < termLen s.t.scope ∧ b.val < termLen s.t.scope)
+    (hnoFree : match q with
+      | .Whnf e | .Infer e => scope_backend.Storage.has_free_at s.t.scope e = .ok false
+      | .DefEq a b =>
+          scope_backend.Storage.has_free_at s.t.scope a = .ok false ∧
+          scope_backend.Storage.has_free_at s.t.scope b = .ok false)
+    (hlit : match q with
+      | .Whnf e | .Infer e =>
+          HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) e → s.string_package = true
+      | .DefEq a b =>
+          (HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) a ∨
+           HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) b) → s.string_package = true)
     (hcall : parse.query.Input.query_loop0_loop0 s params q n st = .ok (r, s')) :
     Rep s' k g ctr ∧ ArenasExtend s s' ∧ s'.env = s.env ∧
     (∀ res, r = .Ok (.Term res) → res.val < termLen s'.t.scope) ∧
