@@ -7,6 +7,8 @@ import Layered.Check.EntryPhysNew
 import Layered.Check.HolderTransport
 import Layered.Check.RecordedStore
 import Layered.Session.Transactions
+import Layered.Session.ReachLocal
+import Layered.Session.Rollback
 
 /-!
 # Milestone 2 transaction, builder, and cache physical frames (`stateful-layer-rep.md`, `stateful-layer-frame.md`)
@@ -877,8 +879,8 @@ theorem rollback_views_idle {s : parse.Input} {t' : term.Terms} {e' : env.Enviro
     {mv' : parse.views.ModuleViews} {m : SavedMark} {n : Nat}
     (hv : ViewsIdle s (n + 1)) (hcur : m.cp.views.current = none)
     (hcall : parse.views.ModuleViews.rollback s.views t' e' m.cp.views = .ok mv') :
-    ViewsIdle { s with views := mv' } n := by
-  sorry
+    ViewsIdle { s with views := mv' } n :=
+  Layered.Session.ViewsIdle.rollback hv hcur hcall
 
 /-- `rollback` on an owned innermost checkpoint `m` (from either `Rep` or `RepFailed`) composes
 `owns_checkpoint_iff`, `rep_caches_clear_checking_stores`, `terms_freeze_phys_frame`,
@@ -920,8 +922,8 @@ theorem rep_rollback_wrong_owner {s s' : parse.Input} {k : Model.K} {g : RepGhos
 entire `parse.Input` untouched (`s' = s`). -/
 theorem rep_view_op_idle {s s' : parse.Input} {n : Nat} {op : ViewCallOp} {ret : U32}
     (hv : ViewsIdle s n) (hcall : op.run s = .ok (ret, s')) :
-    s' = s := by
-  sorry
+    s' = s :=
+  Layered.Session.ViewCallOp.run_idle hv hcall
 
 private theorem transaction_ready_failed {s : parse.Input} (hfail : s.transaction_failed = true)
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
