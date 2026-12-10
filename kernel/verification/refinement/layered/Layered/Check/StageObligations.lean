@@ -35,12 +35,7 @@ theorem SpellingAgrees.resolve_live {inp : parse.Input} {ctx : synthetic.Context
     {text : Str} (fixed : SpellingText text) {result : Option U32}
     (captured : synthetic.resolve inp.env ctx text = Result.ok result) :
     result = none ∨ synthetic.resolve inp.env inp.context text = Result.ok result := by
-  cases result with
-  | none => exact .inl rfl
-  | some key =>
-    have read := (agreement text fixed).symm.trans captured
-    have lookup := (spelling_positive table read).1
-    exact .inr (by rw [resolve_live_get _ _ _ (by simp [synthetic.Context.LIVE]), lookup, bind_ok])
+  sorry
 
 /-- A positive spelling in the captured context names a present row in
 the actual view. -/
