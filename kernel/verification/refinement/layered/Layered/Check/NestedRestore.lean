@@ -185,8 +185,12 @@ theorem restore_leaf {inp inp' : parse.Input} {t : term.Terms} {n : expr_ast.Nod
       let (i2, t1) ← term.Terms.node t n
       Result.ok (core.result.Result.Ok i2, { inp with t := t1 })) = Result.ok (r, inp')) :
     RestoreStep inp inp' ∧ ∀ v, r = .Ok v → RawScoped inp'.t.scope v (paramsF pqs) := by
-  sorry
-
+  obtain ⟨⟨i2, t1⟩, hnode, h⟩ := bind_eq_ok h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  obtain ⟨hok1, hx1, -, hr1⟩ := terms_node_store_ok hg.1 hnode
+  refine ⟨(RestoreStep.terms hg).trans (RestoreStep.terms ⟨hok1, hx1, terms_node_scope hnode⟩), fun v hv => ?_⟩
+  cases hv
+  exact ⟨raw, found_raw hr1 (hraw.mono hx1.cells), hf⟩
 theorem restore_ok (recmap : Slice (U32 × U32)) :
     RestoreSpec fun nst inp e => inductive.Nested.restore nst inp e recmap := by
   sorry
