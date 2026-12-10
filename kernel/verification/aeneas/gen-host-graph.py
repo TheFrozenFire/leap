@@ -56,6 +56,7 @@ REFUSED = {
     "std.thread.builder.Builder.spawn",
     "core.sync.atomic.AtomicU64Align8U64.fetch_update",
     "limits.CancelToken.poll",
+    "flat.mapped.aligned",
     "std.process.id",
     "alloc.io.buffered.bufwriter.BufWriter.with_capacity",
     "alloc.io.buffered.bufwriter.BufWriter.into_inner",
@@ -536,6 +537,8 @@ def emit_instructions(bodies, sites):
          f"w => {buf}.into_inner {write} w"),
         # A base's temporary file, removed on every error after it is created (`Staged::discard`).
         ("removeFile", "std.path.PathBuf", f"core.result.Result Unit {err}", f"p => std.fs.remove_file {pathbuf} p"),
+        # The alignment of a caller's image backing (`flat::mapped::aligned`): equal bytes at two addresses can differ.
+        ("mappedAligned", "Slice Std.U8", "Bool", "s => flat.mapped.aligned s"),
     ):
         ctors.append("  | " + ctor)
         args.append(f"  | .{ctor} => {arg}")

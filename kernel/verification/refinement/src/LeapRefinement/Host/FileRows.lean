@@ -57,9 +57,11 @@ def writeAt (content : List U8) (pos : Nat) (data : List U8) : List U8 :=
   let padded := content ++ List.replicate (pos - content.length) 0#u8
   padded.take pos ++ data ++ padded.drop (pos + data.length)
 
-/-- `data` written through handle `h`: at its position, or at the end of an appending handle. -/
+/-- `data` written through handle `h`: at its position, or at the end of an appending handle. Writing no bytes changes
+nothing, past the end or on an appending handle alike. -/
 def write (fs fs' : FileState) (h : Nat) (data : List U8) : Prop :=
   ∃ fh content, fs.handles h = some fh ∧ fs.inodes fh.inode = some content ∧
+    if data = [] then fs' = fs else
     let at_ := if fh.append then content.length else fh.pos
     fs' = { fs with
       inodes := fun i => if i = fh.inode then some (writeAt content at_ data) else fs.inodes i
@@ -88,7 +90,10 @@ theorem Fresh.buffer_lt {fs : FileState} (hf : fs.Fresh) {b : Nat} {x : Nat × L
 
 theorem write_fresh {fs fs' : FileState} {h : Nat} {data : List U8} (hf : fs.Fresh) (w : write fs fs' h data) :
     fs'.Fresh := by
-  obtain ⟨fh, content, hh, hc, rfl⟩ := w
+  obtain ⟨fh, content, hh, hc, e⟩ := w
+  split at e
+  · subst e; exact hf
+  subst e
   have hfi : fh.inode < fs.nextInode := hf.2.2.2.2.1 h fh hh
   have hlt := hf.handle_lt hh
   refine ⟨fun i le => ?_, fun j le => ?_, hf.2.2.1, hf.2.2.2.1, fun j fh' e => ?_, hf.2.2.2.2.2⟩
@@ -105,19 +110,27 @@ theorem write_fresh {fs fs' : FileState} {h : Nat} {data : List U8} (hf : fs.Fre
     · cases e; exact hfi
     · exact hf.2.2.2.2.1 j fh' e
 
+/-- A write moves no counter. -/
+theorem write_counters {fs fs' : FileState} {h : Nat} {data : List U8} (w : write fs fs' h data) :
+    fs'.nextHandle = fs.nextHandle ∧ fs'.nextBuffer = fs.nextBuffer := by
+  obtain ⟨_, _, _, _, e⟩ := w
+  split at e <;> subst e <;> exact ⟨rfl, rfl⟩
+
 theorem flushPrefix_fresh {fs fs' : FileState} {b k : Nat} (hf : fs.Fresh) (f : flushPrefix fs fs' b k) :
     fs'.Fresh := by
   obtain ⟨h, pending, mid, hb, _, w, rfl⟩ := f
   have hm := write_fresh hf w
-  obtain ⟨fh, content, hh, _, rfl⟩ := w
+  obtain ⟨sameHandle, sameBuffer⟩ := write_counters w
   have hbl := hf.buffer_lt hb
   have hhl := hf.2.2.2.2.2 b h pending hb
   refine ⟨hm.1, hm.2.1, fun c le => ?_, hm.2.2.2.1, hm.2.2.2.2.1, fun c h' pending' e => ?_⟩
   · dsimp only at le ⊢
+    rw [sameBuffer] at le
     split
     · omega
     · exact hf.2.2.1 c le
   · dsimp only at e ⊢
+    rw [sameHandle]
     split at e
     · cases e; exact hhl
     · exact hf.2.2.2.2.2 c h' pending' e

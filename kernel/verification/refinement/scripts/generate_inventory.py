@@ -174,8 +174,8 @@ def classify_axiom(kind: str, name: str, defined_in: str, reachable_m3: bool) ->
     ):
         return ("O", "unproved-dead-trait-slot")
 
-    # The caller's image backing: the opaque `flat::mapped` handle, its read and the alignment test.
-    if name.startswith("flat.mapped."):
+    # The alignment of the caller's image backing (the `mappedAligned` site).
+    if name == "flat.mapped.aligned":
         return ("H", "host-mapped-backing")
 
     # M4 flat-image branches (behind `flat = some _`; open until proved dead).
@@ -186,11 +186,11 @@ def classify_axiom(kind: str, name: str, defined_in: str, reachable_m3: bool) ->
     if name in ("parse.claim_range", "parse.catch_worker"):
         return ("I", "in-house-pool-catch")
 
-    # Host / atomic / TLS cancellation & checkpoint counter primitives.
+    # A check's cancellation flag (opaque), its polls and the token no one sets, and the declaring lane's limits.
     if name in (
-        "limits.NEVER",
-        "limits.DECLARING",
-        "limits.with_limits",
+        "limits.CancelToken",
+        "limits.CancelToken.poll",
+        "limits.CancelToken.never",
         "limits.Limits.declaring",
     ):
         return ("H", "host-limits-cancel-tls")

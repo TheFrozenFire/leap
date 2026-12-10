@@ -7,7 +7,8 @@ public import LeapRefinement.Host.FileRows
 
 POSIX `rename`: when the two names already name the same file, the call succeeds and does nothing else; otherwise the
 new name takes the old name's file, the old name goes, and open handles are untouched. POSIX `unlink`: the name goes,
-and its file and the handles open on it stay; a name that is not bound is no success.
+and its file and the handles open on it stay; a name that is not bound is no success. Writing no bytes changes
+nothing: not through a handle past the end of its file, nor through an appending handle.
 -/
 
 noncomputable section
@@ -77,5 +78,23 @@ example : ¬ FileEffect .removeFile ⟨[99#u8, 99#u8, 99#u8]⟩ (core.result.Res
   unfold FileEffect
   rintro ⟨bound, -⟩
   simp [apart] at bound
+
+/-- An empty file under one handle at offset 3, past its end, and another, appending, at offset 0. -/
+def past : FileState :=
+  ⟨fun _ => none, fun i => if i = 0 then some [] else none,
+    fun h => if h = 0 then some ⟨0, 3, false⟩ else if h = 1 then some ⟨0, 0, true⟩ else none, fun _ => none, 1, 2, 0⟩
+
+-- No bytes written past the end: nothing changes.
+example : FileState.write past past 0 [] := ⟨_, _, rfl, rfl, if_pos rfl⟩
+
+-- No bytes written past the end pads no zeros.
+example : ¬ FileState.write past { past with inodes := fun i => if i = 0 then some [0#u8, 0#u8, 0#u8] else none } 0 [] := by
+  rintro ⟨fh, content, hh, hc, e⟩
+  rw [if_pos rfl] at e
+  have := congrArg (fun fs => fs.inodes 0) e
+  simp [past] at this
+
+-- No bytes written through the appending handle: its offset stays.
+example : FileState.write past past 1 [] := ⟨_, _, rfl, rfl, if_pos rfl⟩
 
 end Leap.Host.FileRowsControls

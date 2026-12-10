@@ -120,6 +120,8 @@ def SiteEffect {p : Nat} (owner : Activation p) (tls : ThreadLocal p) (pos : Nat
       t = { s with draws := t.draws } ∧ preds = []
   | ⟨.cancelPoll, _, _, _⟩ =>
       t = { s with draws := t.draws } ∧ preds = []
+  | ⟨.mappedAligned, _, _, _⟩ =>
+      t = { s with draws := t.draws } ∧ preds = []
   | ⟨.exclusive _, arg, reply, _⟩ =>
       ArcReplyOK arg reply ∧ t = { s with draws := t.draws } ∧ preds = []
   | ⟨.vecCapacity _, arg, reply, _⟩ =>

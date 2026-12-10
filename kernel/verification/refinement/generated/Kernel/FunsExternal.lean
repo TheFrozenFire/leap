@@ -438,13 +438,13 @@ def num_traits.cast.ToPrimitive.to_u32.default
 axiom alloc.fmt.format : core.fmt.Arguments → Result String
 
 /-- [leap_kernel::limits::{leap_kernel::limits::CancelToken}::poll]:
-    Source: 'src/limits.rs', lines 44:4-46:5 -/
-/-- `CancelToken::poll`: the host's read of the flag, which a signal handler may set between any two reads. -/
+    Source: 'src/limits.rs', lines 44:4-46:5
+    `CancelToken::poll`: the host's read of the flag, which a signal handler may set between any two reads. -/
 axiom limits.CancelToken.poll : limits.CancelToken → Result (Bool × limits.CancelToken)
 
 /-- [leap_kernel::limits::{leap_kernel::limits::CancelToken}::never]:
-    Source: 'src/limits.rs', lines 40:4-42:5 -/
-/-- `CancelToken::never`: the token on the flag no one sets, with nothing assumed of its polls. -/
+    Source: 'src/limits.rs', lines 40:4-42:5
+    `CancelToken::never`: the token on the flag no one sets, with nothing assumed of its polls. -/
 axiom limits.CancelToken.never : Result limits.CancelToken
 
 /-- [core::str::traits::{impl core::slice::index::SliceIndex<str, str> for core::ops::range::RangeFrom<usize>}::get_unchecked_mut]:
@@ -1539,15 +1539,19 @@ it. -/
 axiom alloc.io.read.Read.read_exact.default {Self : Type _} (ReadInst : alloc.io.read.Read Self) :
   Self → Slice Std.U8 → Result ((core.result.Result Unit core.io.error.Error) × Self × (Slice Std.U8))
 
-/-- `Mapped::new`: a handle on the caller's backing, with nothing assumed. -/
-axiom flat.mapped.Mapped.new :
-  alloc.sync.Arc (Dyn (fun _dyn => core.convert.AsRef _dyn (Slice Std.U8))) → Result flat.mapped.Mapped
+/-- `Mapped::new`: the handle holds the bytes the caller's backing gives through its `AsRef`. -/
+def flat.mapped.Mapped.new
+    (backing : alloc.sync.Arc (Dyn (fun _dyn => core.convert.AsRef _dyn (Slice Std.U8)))) :
+    Result flat.mapped.Mapped := do
+  let s ← (alloc.sync.Arc.deref backing).inst.as_ref (alloc.sync.Arc.deref backing).value
+  ok ⟨s⟩
 
 /-- `Mapped`'s `Clone`: the same handle (the std `Arc` clone). -/
 def flat.mapped.Mapped.Insts.CoreCloneClone.clone (m : flat.mapped.Mapped) : Result flat.mapped.Mapped := ok m
 
-/-- `Mapped::read`: the bytes of the handle's backing, with nothing assumed. -/
-axiom flat.mapped.Mapped.read : flat.mapped.Mapped → Result (Slice Std.U8)
+/-- `Mapped::read`: the bytes of the handle's backing. -/
+def flat.mapped.Mapped.read (m : flat.mapped.Mapped) : Result (Slice Std.U8) := ok m.bytes
 
-/-- `mapped::aligned`: any answer; an unaligned image is only refused. -/
+/-- `mapped::aligned`: the host's answer (the `mappedAligned` site); equal bytes at two addresses can differ in
+alignment, and an unaligned image is only refused. -/
 axiom flat.mapped.aligned : Slice Std.U8 → Result Bool

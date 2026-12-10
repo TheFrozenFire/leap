@@ -139,6 +139,25 @@ def BackingBytes (backing : Backing) (bytes : List UInt8) : Prop :=
   ∃ s : Slice Std.U8, (alloc.sync.Arc.deref backing).inst.as_ref (alloc.sync.Arc.deref backing).value = .ok s ∧
     bytesOfU8List s.val = bytes
 
+/-- `backing` exposes `bytes` exactly when a handle on it (`Mapped::new`) reads them back (`Mapped::read`). -/
+theorem backingBytes_iff_mapped (backing : Backing) (bytes : List UInt8) :
+    BackingBytes backing bytes ↔
+      ∃ m s, _root_.flat.mapped.Mapped.new backing = .ok m ∧ _root_.flat.mapped.Mapped.read m = .ok s ∧
+        bytesOfU8List s.val = bytes := by
+  constructor
+  · rintro ⟨s, as, hb⟩
+    exact ⟨⟨s⟩, s, by simp only [_root_.flat.mapped.Mapped.new, as, Std.bind_ok], rfl, hb⟩
+  · rintro ⟨m, s, hn, hr, hb⟩
+    unfold _root_.flat.mapped.Mapped.new at hn
+    cases as : (alloc.sync.Arc.deref backing).inst.as_ref (alloc.sync.Arc.deref backing).value with
+    | ok s' =>
+      rw [as, Std.bind_ok] at hn
+      cases hn
+      cases hr
+      exact ⟨s, as, hb⟩
+    | fail _ => rw [as] at hn; cases hn
+    | div => rw [as] at hn; cases hn
+
 /-- Convert an Aeneas `parse.artifact.manifest.Provenance` into `Model.Provenance`. -/
 def provenanceOfRaw : parse.artifact.manifest.Provenance → Model.Provenance
   | .Source => .source
