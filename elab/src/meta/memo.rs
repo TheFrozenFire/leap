@@ -32,6 +32,8 @@ impl<V: Copy + Default> IdMemo<V> {
     pub(crate) fn new() -> Self {
         IdMemo { slots: Box::new([]), shift: 64, generation: 1, len: 0 }
     }
+    #[inline]
+    pub(crate) fn len(&self) -> usize { self.len }
     #[cfg(test)]
     pub(crate) fn slots_ptr(&self) -> *const () {
         self.slots.as_ptr().cast()

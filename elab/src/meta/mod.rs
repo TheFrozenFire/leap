@@ -27,7 +27,7 @@ pub(crate) mod unification_hint;
 mod eval;
 pub mod whnf;
 pub mod xcache;
-mod memo;
+pub(crate) mod memo;
 pub mod xcands;
 pub mod lasting;
 pub mod localinst;
