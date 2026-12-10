@@ -56,3 +56,4 @@ public import LeapRefinement.Host.FileRowsControls
 public import LeapRefinement.Statement.PureHost
 public import LeapRefinement.Host.WellBehaved
 public import LeapRefinement.Host.RunDraws
+public import LeapRefinement.Host.RunCells
