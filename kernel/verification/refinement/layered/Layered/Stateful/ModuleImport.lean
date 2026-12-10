@@ -98,6 +98,35 @@ theorem import_read_tables_sim {s s' : parse.Input} {rows : U32 → Option env.D
     (∀ h ∈ arows'.levels.val, h.val < arenaLen s'.t.u.levels) := by
   sorry
 
+/-- The tag consumed by Group.read for each wire directory group. -/
+def directoryGroup : ModuleWire.BlockGroup → parse.artifact.decls.Group
+  | .single => .Single
+  | .inductive => .Inductive
+  | .unsafe => .Unsafe
+  | .partial => .Partial
+  | .bootstrapInductive => .BootstrapInductive
+
+/-- Block addresses pair the wire digest with a zero-based index local to that block. -/
+def BlockAddressesAt (addresses : List (Array Std.U8 32#usize × U32)) (off : Nat)
+    (blk : ModuleWire.DirBlock) : Prop :=
+  ∀ j < blk.members.length, ∃ hash i, addresses[off + j]? = some (hash, i) ∧
+    digestOfArray hash = blk.digest ∧ i.val = j
+
+/-- The entries appended by one successful directory read. Display rows use the same local
+name table and imported tables as the physical reader. -/
+def DirectoryBlockAt (dir : parse.artifact.decls.Directory) (groupIdx off blockNo : Nat)
+    (arows : parse.artifact.arena.Rows) (imported : Slice parse.artifact.InstalledRows)
+    (blk : ModuleWire.DirBlock) : Prop :=
+  dir.groups.val[groupIdx]? = some (directoryGroup blk.group) ∧
+  BlockAddressesAt dir.addresses.val off blk ∧
+  ∀ j dm, blk.members[j]? = some dm →
+    ∃ (wr : parse.artifact.wire.Row) (h b : U32) (a : Usize),
+      wr.slot.val = dm.display.slot.toNat ∧ wr.index.val = dm.display.index.toNat ∧
+      parse.artifact.arena.resolve wr arows imported .Names = .ok (.Ok h) ∧
+      dir.display.val[off + j]? = some h ∧ dir.generated.val[off + j]? = some dm.parent.isSome ∧
+      dir.blocks.val[off + j]? = some b ∧ b.val = blockNo ∧
+      dir.arities.val[off + j]? = some a ∧ a.val = dm.arity
+
 /-- Reader helper R4b (`Directory.read_block`, `artifact/decls.rs:299-362`): consumes one
 `ModuleWire.readDirBlock` from `rd`, appending one group/size entry to `dir` and
 `blk.members.length` fresh, duplicate-free, in-bounds handles to `arows.declarations` (extending
@@ -115,7 +144,7 @@ theorem import_directory_read_block_sim {dir dir' : parse.artifact.decls.Directo
       dir.arities.val.length = arows.declarations.val.length ∧
       dir.addresses.val.length = arows.declarations.val.length)
     (hlocal : ∀ n h, lookupModU32 s.views.«local» n = .ok (some h) →
-      h.val < arenaLen s.env.names ∧
+      n.val < arenaLen s.env.names ∧ h.val < arenaLen s.env.names ∧
       ∀ dn, DenotesName s n dn → ∃ hn, DenotesName s h hn ∧ ViewNamePlacement dn hn)
     (hminted : ∀ c disp, lookupModU32 s.views.minted c = .ok (some disp) →
       c.val < arenaLen s.env.names ∧ disp.val < arenaLen s.env.names ∧
@@ -126,6 +155,7 @@ theorem import_directory_read_block_sim {dir dir' : parse.artifact.decls.Directo
     ∃ blk : ModuleWire.DirBlock,
       ModuleWire.readDirBlock (wireProvenanceOfRaw prov) (bytesOfU8List rd.remaining.val) =
         some (blk, bytesOfU8List rd'.remaining.val) ∧
+      DirectoryBlockAt dir' dir.groups.val.length arows.declarations.val.length blkIdx.val arows imported blk ∧
       dir'.groups.val.take dir.groups.val.length = dir.groups.val ∧
       dir'.groups.val.length = dir.groups.val.length + 1 ∧
       dir'.sizes.val.take dir.sizes.val.length = dir.sizes.val ∧
@@ -149,7 +179,7 @@ theorem import_directory_read_block_sim {dir dir' : parse.artifact.decls.Directo
       arows'.names = arows.names ∧ arows'.levels = arows.levels ∧
       arows'.level_parameters = arows.level_parameters ∧ arows'.terms = arows.terms ∧
       (∀ n h, lookupModU32 s'.views.«local» n = .ok (some h) →
-        h.val < arenaLen s'.env.names ∧
+        n.val < arenaLen s'.env.names ∧ h.val < arenaLen s'.env.names ∧
         ∀ dn, DenotesName s' n dn → ∃ hn, DenotesName s' h hn ∧ ViewNamePlacement dn hn) ∧
       (∀ c disp, lookupModU32 s'.views.minted c = .ok (some disp) →
         c.val < arenaLen s'.env.names ∧ disp.val < arenaLen s'.env.names ∧
@@ -206,6 +236,13 @@ theorem import_read_directory_sim {s s' : parse.Input} {rows : U32 → Option en
       ModuleWire.readVec 37 (ModuleWire.readDirBlock (wireProvenanceOfRaw prov))
         (bytesOfU8List rd.remaining.val) =
         some (dirBlocks, bytesOfU8List rd'.remaining.val) ∧
+      (∀ b blk, dirBlocks[b]? = some blk →
+        DirectoryBlockAt dir b ((dirBlocks.take b).map (·.members.length)).sum (b + 1)
+          arows imported blk) ∧
+      dir.display.val.length = arows'.declarations.val.length ∧
+      dir.generated.val.length = arows'.declarations.val.length ∧
+      dir.blocks.val.length = arows'.declarations.val.length ∧
+      dir.arities.val.length = arows'.declarations.val.length ∧
       dir.groups.val.length = dirBlocks.length ∧
       dir.sizes.val.length = dirBlocks.length ∧
       List.Forall₂ (fun sz blk => sz.val = blk.members.length) dir.sizes.val dirBlocks ∧
@@ -494,6 +531,9 @@ theorem import_replay_sim {s s' : parse.Input} {k₀ k : Model.KM} {g : RepGhost
       (∀ e ∈ new, ∀ r ∈ e.rows,
         ∃ h d, DenotesName s' h r.name ∧ rows' h = some d ∧ DenotesRow s' d r) ∧
       arows.declarations.val.length = (new.flatMap (·.wireRows)).length ∧
+      (∃ recs, ModuleWire.decodeSection (manifestPrefix ++ bytesOfU8List rd.remaining.val) = some recs ∧
+        ∀ b blk, recs.directory[b]? = some blk →
+          BlockAddressesAt addrs.val ((recs.directory.take b).map (·.members.length)).sum blk) ∧
       addrs.val.length = arows.declarations.val.length ∧
       (∀ i h, arows.declarations.val[i]? = some h →
         DenotesName s' h (ν i) ∧ (rows' h).isSome) := by
