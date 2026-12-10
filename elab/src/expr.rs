@@ -2407,18 +2407,17 @@ mod tests {
 
     #[test]
     fn exact_app_table_grows_local_table_before_non_app_index_overflows_mask() {
-        let lv = LevelStore::new();
-        let mut ex = Exprs::new(Base::empty(), Vec::new(), Vec::new(), Vec::new());
-        let f = ex.intern(&lv, E::FVar(1));
+        let mut st = crate::env::Store::empty();
+        let f = st.mk(E::FVar(1));
         let mut cur = f;
         for _ in 0..5000 {
-            cur = ex.intern(&lv, E::App(cur, f));
+            cur = st.app(cur, f);
         }
-        let late_fvar = ex.intern(&lv, E::FVar(694));
-        assert_eq!(ex.intern(&lv, E::FVar(694)), late_fvar);
-        assert_eq!(ex.find_fvar(694), Some(late_fvar));
-        let late_lam = ex.intern(&lv, E::Lam(Name(1), BI::Default, f, late_fvar));
-        assert_eq!(ex.intern(&lv, E::Lam(Name(1), BI::Default, f, late_fvar)), late_lam);
-        assert_eq!(ex.intern(&lv, E::App(cur, late_fvar)), ex.intern(&lv, E::App(cur, late_fvar)));
+        let late_fvar = st.mk(E::FVar(694));
+        assert_eq!(st.mk(E::FVar(694)), late_fvar);
+        assert_eq!(st.ex.find_fvar(694), Some(late_fvar));
+        let late_lam = st.mk(E::Lam(Name(1), BI::Default, f, late_fvar));
+        assert_eq!(st.mk(E::Lam(Name(1), BI::Default, f, late_fvar)), late_lam);
+        assert_eq!(st.app(cur, late_fvar), st.app(cur, late_fvar));
     }
 }
