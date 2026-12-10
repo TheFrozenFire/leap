@@ -105,20 +105,6 @@ theorem verifier_c1_term {v w : native.Verifier} {n i : U32} {k : Usize}
   cases Result.ok_injective call
   exact ⟨rfl, by simpa only [alloc.vec.Vec.deref, Slice.from_val, copies.1] using built_constant base build⟩
 
-theorem verifier_app2_term {v w : native.Verifier} {n a b i : U32} {ra rb : RawTerm}
-    (base : TermsPrivExt v.en.t v.en.t)
-    (left : RawTermDenotes (termCell v.en.t.scope) a ra)
-    (right : RawTermDenotes (termCell v.en.t.scope) b rb)
-    (call : native.Verifier.app2 v n a b = Result.ok (i, w)) :
-    w = {v with en := {v.en with t := w.en.t}} ∧ BuiltTerm v.en.t w.en.t i (.app (.app (.const n ([] : List _)) ra) rb) := by
-  sorry
-
-theorem verifier_succ_term {v w : native.Verifier} {a i : U32} {ra : RawTerm}
-    (base : TermsPrivExt v.en.t v.en.t) (arg : RawTermDenotes (termCell v.en.t.scope) a ra)
-    (call : native.Verifier.impl.succ v a = Result.ok (i, w)) :
-    w = {v with en := {v.en with t := w.en.t}} ∧ BuiltTerm v.en.t w.en.t i (.app (.const v.succ ([] : List _)) ra) := by
-  sorry
-
 theorem verifier_bool_lit_term {v w : native.Verifier} {bit : Bool} {i : U32}
     (base : TermsPrivExt v.en.t v.en.t) (call : native.Verifier.bool_lit v bit = Result.ok (some i, w)) :
     ∃ b no yes, v.boolean = some (b, no, yes) ∧ w = {v with en := {v.en with t := w.en.t}} ∧

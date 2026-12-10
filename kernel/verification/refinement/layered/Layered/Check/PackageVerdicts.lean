@@ -109,30 +109,6 @@ theorem take_package_store_frame (vf : VerifierFrame) {inp out : parse.Input} {s
         TermArenasEq out.t.scope inp.t.scope ∧ PackingKeep inp.t out.t) := by
   sorry
 
-/-- `inductive::check_block` (`inductive.rs:762-773`): a successful block takes the package store, checks the
-block with it starting from closedness and literal support, and returns the store's verdicts to the input. -/
-theorem check_block_taken {inp out : parse.Input} {inds ctors header recs} {rows}
-    (vf : VerifierFrame) (hs : StoreOK inp.t.u.levels inp.t.scope) (hl : LevelArenaWF inp.t.u.levels)
-    (hi : InstOK inp.t) (live : EnvOK inp.t inp.env inp.context rows)
-    (cached : CachedContextOK inp) (closed : DeclsClosed inp.t inp.env)
-    (names : NameMapTotal inp.env) (route : SpellingRouteTotal inp)
-    (checks : HolderOK inp.t inp.env inp.package_verdicts.1 inp.package_verdicts.2)
-    (base : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
-    (h : inductive.check_block inp inds ctors header recs = Result.ok (.Ok (), out)) :
-    ∃ store taken checked after afterLiterals,
-      parse.Input.take_package_store inp = Result.ok (store, taken) ∧
-      inductive.check_block_with_store taken store inds ctors header recs = Result.ok (.Ok (), after, checked) ∧
-      out = { after with package_verdicts := (checked.verdict_known, checked.native) } ∧
-      store.verdict_known = inp.context.known ∧
-      StoreOK taken.t.u.levels taken.t.scope ∧ LevelArenaWF taken.t.u.levels ∧ InstOK taken.t ∧
-      EnvOK taken.t inp.env inp.context rows ∧ termCell taken.t.scope = termCell inp.t.scope ∧
-      arenaCell taken.t.u.levels = arenaCell inp.t.u.levels ∧ VerdictsOK taken.t inp.env inp.context store.native ∧
-      HolderOK taken.t inp.env store.verdict_known store.native ∧
-      inductive.check_block_closed taken (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) recs = Result.ok (.Ok ()) ∧
-      inductive.check_block_literals taken (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) recs =
-        Result.ok (.Ok (), afterLiterals) := by
-  sorry
-
 /-- Every engine at the context `ctx` over the terms `t`, the environment `ev` and the known names `kn` has a ghost under
 which the store `s` satisfies the store invariant in the engine's world. -/
 def StoreInvAt (ctx : synthetic.Context) (t : term.Terms) (ev : env.Environment) (kn : nbe.Known) (s : nbe.Store) : Prop :=

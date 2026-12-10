@@ -1,4 +1,11 @@
-import Layered.Check.SavedBatch
+import Layered.Check.BuiltinsValidateFrame
+import Layered.Check.PoolRelease
+import Layered.Check.PoolReaders
+import Layered.Check.Transaction
+import Layered.Check.EnvOKSteps
+import Layered.Session.Reach
+import Layered.Check.GenerateInner
+import Layered.Check.FlushFrames
 import Layered.Check.InputBuilders
 import Layered.Session.DeclsCut
 import Layered.Check.Iter
@@ -253,15 +260,6 @@ private theorem literalAdmission_of_pending {inp : parse.Input} (ready : Pending
   rcases needs with ⟨⟨k, cell⟩, mem⟩ | ⟨⟨x, cell⟩, mem⟩
   · exact ready.2 e _ hit cell List.not_mem_nil nm mem
   · exact ready.2 e _ hit cell List.not_mem_nil nm mem
-
-/-- A raw builder preserves both literal receipts when existing cells, marks and literal spellings survive. -/
-theorem raw_literals_grow {a b : parse.Input}
-    (plain : a.recording_deps = false) (plain' : b.recording_deps = false)
-    (closed : DepClosed a) (closed' : DepClosed b) (lit : LiteralAdmission a)
-    (nodes : TermArenasExtend a.t.scope b.t.scope) (deps : b.dependencies = a.dependencies)
-    (flag : b.string_package = a.string_package)
-    (spell : ∀ nm ∈ strLitNames, Spelled a.env nm → Spelled b.env nm) : LiteralAdmission b := by
-  sorry
 
 private theorem mark_dependency_fields {a b e flag} (call : parse.Input.mark_dependency a e = Result.ok (flag, b)) :
     b.string_package = a.string_package ∧ b.base_verdicts = a.base_verdicts := by
