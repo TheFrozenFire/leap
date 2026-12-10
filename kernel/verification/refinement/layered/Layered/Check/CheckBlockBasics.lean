@@ -534,7 +534,26 @@ def RecursorNamesAuthFrame : Prop :=
       NativeMatch t' inp'.env ctx m
 
 theorem recursorNamesAuthFrame : RecursorNamesAuthFrame := by
-  sorry
+  intro ctx inp inp' names recnames hnt h t t' rs rs' m _ _ hE hE' hxN hxL hrows hn
+  unfold inductive.reserved_recursor_names at h
+  obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
+  cases Result.ok_injective hiter
+  obtain ⟨_, _, _, _, hkeep, _⟩ := reserved_recursor_names_loop_ok _ inp _ (recnames, inp') h
+  obtain ⟨_, hlookup, hkeys, _⟩ := reserved_recursor_names_loop_tables _ inp _ (recnames, inp') h hnt
+  refine NativeMatch.grow hxN hxL (.of_extends hkeys)
+    (.of_extends (hkeep hE.namesWF).2) ?_ ?_ hn
+  · intro text htext n hread
+    obtain ⟨key, hkey, rfl⟩ := List.mem_map.mp htext
+    cases hl : ctx.live
+    · rw [resolve_dead inp.env inp'.env ctx (toStr key) hl]
+      exact hread
+    · rw [resolve_live_get inp'.env ctx (toStr key) hl, hlookup key hkey,
+        ← resolve_live_get inp.env ctx (toStr key) hl]
+      exact hread
+  · intro n d hread
+    have hr := Result.ok_injective ((hE.table.map n).symm.trans hread)
+    exact ⟨d, (hE'.table.map n).trans (congrArg Result.ok (hrows n d hr)), .refl d⟩
 
 /-- `inductive::reserved_recursor_names` keeps the lookups of the known texts. -/
 theorem reserved_recursor_names_texts {inp inp' : parse.Input} {names : Slice U32} {recnames : alloc.vec.Vec U32}
