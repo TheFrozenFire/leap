@@ -26,7 +26,7 @@ from the public or worker activation to which its return is projected. -/
 inductive Entry (A : ABI) where
   | abi (call : A.Call) (args : A.Args call)
   | site (k : Generated.Site) (arg : Generated.Arg k)
-  | work (capture : WorkerClosure)
+  | work (capture : Kernel.parse.Work)
 
 def Entry.Return {A} : Entry A → Type
   | .abi c args => (ret : A.Return c) × A.Writeback c args ret
@@ -64,9 +64,9 @@ inductive Bracket (A : ABI) (p : Nat) where
   | beginSite (ticket : ResourceId p .invocation) (site : Generated.Site) (arg : Generated.Arg site)
   | returnSite (reply : ReplyAt Generated.signature)
   | draw (ticket : ResourceId p .invocation) (arg : Generated.Arg DrawSite) (answer : Option UInt64)
-  | registerWork (handle : parse.checkers.Handle WorkerValue) (capture : WorkerClosure)
-  | enterWork (handle : parse.checkers.Handle WorkerValue) (capture : WorkerClosure)
-  | leaveWork (handle : parse.checkers.Handle WorkerValue) (capture : WorkerClosure)
+  | registerWork (handle : Kernel.parse.checkers.Handle WorkerValue) (capture : Kernel.parse.Work)
+  | enterWork (handle : Kernel.parse.checkers.Handle WorkerValue) (capture : Kernel.parse.Work)
+  | leaveWork (handle : Kernel.parse.checkers.Handle WorkerValue) (capture : Kernel.parse.Work)
       (val : WorkerValue) (keep : Bool)
   | onceLockInit (ticket : ResourceId p .invocation)
       (k : Generated.PageRecordKind) (l : Generated.OnceLockLevel)

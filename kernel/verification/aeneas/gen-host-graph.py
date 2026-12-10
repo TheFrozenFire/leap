@@ -20,7 +20,7 @@ BOUNDARIES = {
     "parse.claim_range": "claim",
     "parse.transaction.next_checkpoint": "draw",
     "parse.checkers.Handle.wait": "wait",
-    "parse.checkers.run": "run",
+    "parse.checkers.Checkers.run": "run",
     "parse.catch_worker": "catchWorker",
 }
 
@@ -297,10 +297,6 @@ def concrete_arguments(bodies, callee):
 
 
 def callback_instances(target, caller, body, bodies):
-    if target == "parse.checkers.run":
-        if caller != "parse.Input.dispatch_loop":
-            raise ValueError(f"unexpected run in {caller}")
-        return [("run", inst) for inst in concrete_arguments(bodies, "parse.Input.dispatch")]
     if target == "parse.catch_worker":
         m = re.search(r"parse\.catch_worker\s+(?:\(([\w.]+)\s+(\w+)\)|([\w.]+))", body)
         if not m:
@@ -694,23 +690,13 @@ def emit_instructions(bodies, sites):
                 label = f"{tag}_{index}"
                 closure, inputs, output = fnonce(bodies, inst)
                 ctors.append("  | " + label)
-                if kind == "run":
-                    *value, flag = top_split(output, " × ")
-                    if flag.strip() != "Bool":
-                        raise ValueError(f"{inst}: run closure does not return a flag: {output}")
-                    handled = " × ".join(value)
-                    args.append(f"  | .{label} => {closure}")
-                    replies.append(f"  | .{label} => core.result.Result (parse.checkers.Handle ({handled})) "
-                                   "core.io.error.Error")
-                    calls.append(f"  | .{label}, f => parse.checkers.run {inst} f")
-                else:
-                    state, carried = top_split(inputs, " × ")
-                    result, back = top_split(output, " × ")
-                    if carried.strip() != back.strip():
-                        raise ValueError(f"{inst}: catch closure does not return its carried state: {output}")
-                    args.append(f"  | .{label} => {state} × {carried} × {closure}")
-                    replies.append(f"  | .{label} => core.result.Result {result} Unit × {carried}")
-                    calls.append(f"  | .{label}, (s, o, f) => parse.catch_worker {inst} s o f")
+                state, carried = top_split(inputs, " × ")
+                result, back = top_split(output, " × ")
+                if carried.strip() != back.strip():
+                    raise ValueError(f"{inst}: catch closure does not return its carried state: {output}")
+                args.append(f"  | .{label} => {state} × {carried} × {closure}")
+                replies.append(f"  | .{label} => core.result.Result {result} Unit × {carried}")
+                calls.append(f"  | .{label}, (s, o, f) => parse.catch_worker {inst} s o f")
             continue
         parameters, result = split_signature(signatures[target])
         ctors.append("  | " + tag)
@@ -1310,7 +1296,8 @@ def site_reaching(bodies):
     """The functions on `Call` paths that reach a host site, below the whole-function sites, and the call graph."""
     graph = callees(bodies)
     calls = (ROOT / "src/LeapRefinement/EndStatement/Calls.lean").read_text()
-    roots = sorted(n for n in set(re.findall(r"Kernel\.([\w.]+)", calls)) if n in bodies)
+    # The work the checking pool runs (`workerEntryCode`) is called only by the opaque pool.
+    roots = sorted(n for n in set(re.findall(r"Kernel\.([\w.]+)", calls)) | {"parse.Work.run"} if n in bodies)
     barrier = {"nbe.Store.size", "snapshot.pages.decoded_bytes", "storage.page_cache.unlock"}
     reach, stack = set(), list(roots)
     while stack:

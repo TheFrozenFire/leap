@@ -11,16 +11,12 @@ open Aeneas Aeneas.Std Kernel
 
 namespace Leap.Host
 
-inductive WorkerClosure where
-  | cursor (capture : parse.Input.dispatch_batch.closure_1.closure)
-  | shared (capture : parse.Input.dispatch_batch.closure_3.closure)
-
 abbrev WorkerValue := core.result.Result Unit (Usize × error_ast.Error error.Diagnostic) ×
   nbe.Store × Bool × Bool × alloc.vec.Vec (Usize × Usize)
 
 structure Delivery (p : Nat) where
   ticket : ResourceId p .invocation
-  work : WorkerClosure
+  work : Kernel.parse.Work
   sender : ResourceId p .endpoint
 
 inductive MessageKind where

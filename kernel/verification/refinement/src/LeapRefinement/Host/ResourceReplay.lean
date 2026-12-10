@@ -21,17 +21,17 @@ inductive DeliveryStatus where
   | waited
 
 structure WorkEntry where
-  capture : WorkerClosure
+  capture : Kernel.parse.Work
   status : DeliveryStatus
   returned : Bool
 
 /-- Worker-pool handle table keyed by the submitted `Handle WorkerValue`. -/
 structure WorkState where
-  entries : parse.checkers.Handle WorkerValue → Option WorkEntry
+  entries : Kernel.parse.checkers.Handle WorkerValue → Option WorkEntry
 
 def WorkState.empty : WorkState := ⟨fun _ => none⟩
 
-noncomputable def WorkState.set (w : WorkState) (h : parse.checkers.Handle WorkerValue)
+noncomputable def WorkState.set (w : WorkState) (h : Kernel.parse.checkers.Handle WorkerValue)
     (v : Option WorkEntry) : WorkState := by
   classical
   exact ⟨fun h' => if h' = h then v else w.entries h'⟩
@@ -158,19 +158,11 @@ def SiteEffect {p : Nat} (owner : Activation p) (tls : ThreadLocal p) (pos : Nat
       t = { s with draws := t.draws } ∧ preds = []
   | ⟨.claim_parse_Shared_Insts_Leap_kernelParseRanges_next_range, _, _, _⟩ =>
       t = { s with draws := t.draws } ∧ preds = []
-  | ⟨.run_parse_Input_dispatch_loop_0, cap, reply, _⟩ =>
+  | ⟨.run_parse_Input_dispatch_loop, (_, work), reply, _⟩ =>
       match reply with
       | .Ok h =>
-          ∃ st, s.work.entries h = some ⟨.cursor cap, st, false⟩ ∧
-            t = { s with draws := t.draws, work := s.work.set h (some ⟨.cursor cap, st, true⟩) } ∧
-            preds = []
-      | .Err _ =>
-          t = { s with draws := t.draws } ∧ preds = []
-  | ⟨.run_parse_Input_dispatch_loop_1, cap, reply, _⟩ =>
-      match reply with
-      | .Ok h =>
-          ∃ st, s.work.entries h = some ⟨.shared cap, st, false⟩ ∧
-            t = { s with draws := t.draws, work := s.work.set h (some ⟨.shared cap, st, true⟩) } ∧
+          ∃ st, s.work.entries h = some ⟨work, st, false⟩ ∧
+            t = { s with draws := t.draws, work := s.work.set h (some ⟨work, st, true⟩) } ∧
             preds = []
       | .Err _ =>
           t = { s with draws := t.draws } ∧ preds = []
@@ -369,18 +361,18 @@ theorem CellReplay.drawReplay {A p atom pos s t} {ls : List (Label A p)}
       simpa only [List.map_cons, e] using DrawReplay.cons one tail
 
 
-private theorem WorkState.entries_set_eq (w : WorkState) (h : parse.checkers.Handle WorkerValue)
+private theorem WorkState.entries_set_eq (w : WorkState) (h : Kernel.parse.checkers.Handle WorkerValue)
     (v : Option WorkEntry) : (w.set h v).entries h = v := by
   classical
   simp [WorkState.set]
 
-private theorem WorkState.entries_set_ne (w : WorkState) {h h' : parse.checkers.Handle WorkerValue}
+private theorem WorkState.entries_set_ne (w : WorkState) {h h' : Kernel.parse.checkers.Handle WorkerValue}
     (v : Option WorkEntry) (hne : h' ≠ h) : (w.set h v).entries h' = w.entries h' := by
   classical
   simp [WorkState.set, hne]
 
 private theorem CellStep.work_done_step {A p atom pos s t} {l : Label A p}
-    {h : parse.checkers.Handle WorkerValue} {cap val sentAt ret'}
+    {h : Kernel.parse.checkers.Handle WorkerValue} {cap val sentAt ret'}
     (step : CellStep (A := A) atom pos s l t)
     (hd : t.work.entries h = some ⟨cap, .done val sentAt, ret'⟩) :
     (∃ ret, s.work.entries h = some ⟨cap, .done val sentAt, ret⟩) ∨
@@ -432,17 +424,7 @@ private theorem CellStep.work_done_step {A p atom pos s t} {l : Label A p}
     rw [hobs] at eff
     rcases r with ⟨site, arg, reply, ticket⟩
     cases site with
-    | run_parse_Input_dispatch_loop_0 =>
-      cases reply with
-      | Err _ =>
-        obtain ⟨ht, _⟩ := eff; rw [congrArg CellState.work ht] at hd; exact .inl ⟨ret', hd⟩
-      | Ok h0 =>
-        obtain ⟨st, hprev, ht, _⟩ := eff; rw [congrArg CellState.work ht] at hd
-        by_cases heq : h = h0
-        · subst heq; rw [WorkState.entries_set_eq] at hd
-          cases hd; exact .inl ⟨false, hprev⟩
-        · rw [WorkState.entries_set_ne _ _ heq] at hd; exact .inl ⟨ret', hd⟩
-    | run_parse_Input_dispatch_loop_1 =>
+    | run_parse_Input_dispatch_loop =>
       cases reply with
       | Err _ =>
         obtain ⟨ht, _⟩ := eff; rw [congrArg CellState.work ht] at hd; exact .inl ⟨ret', hd⟩
@@ -487,7 +469,7 @@ private theorem CellStep.work_done_step {A p atom pos s t} {l : Label A p}
 earlier `leaveWork h cap val keep` label in the replayed log at position `sentAt`. -/
 theorem CellReplay.work_done_has_leave {A p atom pos s t} {ls : List (Label A p)}
     (run : CellReplay atom pos s ls t) (hinit : s.work = WorkState.empty)
-    {h : parse.checkers.Handle WorkerValue} {cap val sentAt ret}
+    {h : Kernel.parse.checkers.Handle WorkerValue} {cap val sentAt ret}
     (hd : t.work.entries h = some ⟨cap, .done val sentAt, ret⟩) :
     ∃ pre post owner keep, ls = pre ++ ⟨owner, .leaveWork h cap val keep⟩ :: post ∧
       pos + pre.length = sentAt := by
@@ -516,7 +498,7 @@ theorem CellReplay.work_done_has_leave {A p atom pos s t} {ls : List (Label A p)
 
 
 private theorem CellStep.work_capture_step {A p atom pos s t} {l : Label A p}
-    {h : parse.checkers.Handle WorkerValue} {cap st ret}
+    {h : Kernel.parse.checkers.Handle WorkerValue} {cap st ret}
     (step : CellStep (A := A) atom pos s l t)
     (hs : s.work.entries h = some ⟨cap, st, ret⟩) :
     ∃ st' ret', t.work.entries h = some ⟨cap, st', ret'⟩ := by
@@ -565,17 +547,7 @@ private theorem CellStep.work_capture_step {A p atom pos s t} {l : Label A p}
     rw [hobs] at eff
     rcases r with ⟨site, arg, reply, ticket⟩
     cases site with
-    | run_parse_Input_dispatch_loop_0 =>
-      cases reply with
-      | Err _ =>
-        obtain ⟨ht, _⟩ := eff; rw [congrArg CellState.work ht]; exact ⟨st, ret, hs⟩
-      | Ok h0 =>
-        obtain ⟨st0, hprev, ht, _⟩ := eff; rw [congrArg CellState.work ht]
-        by_cases heq : h = h0
-        · subst heq; rw [hs] at hprev; cases hprev
-          rw [WorkState.entries_set_eq]; exact ⟨st, true, rfl⟩
-        · rw [WorkState.entries_set_ne _ _ heq]; exact ⟨st, ret, hs⟩
-    | run_parse_Input_dispatch_loop_1 =>
+    | run_parse_Input_dispatch_loop =>
       cases reply with
       | Err _ =>
         obtain ⟨ht, _⟩ := eff; rw [congrArg CellState.work ht]; exact ⟨st, ret, hs⟩
@@ -622,7 +594,7 @@ private theorem CellStep.work_capture_step {A p atom pos s t} {l : Label A p}
 state in the `CellReplay` preserves `capture = cap`. -/
 theorem CellReplay.work_capture_stable {A p atom pos s t} {ls : List (Label A p)}
     (run : CellReplay atom pos s ls t)
-    {h : parse.checkers.Handle WorkerValue} {cap st ret}
+    {h : Kernel.parse.checkers.Handle WorkerValue} {cap st ret}
     (hs : s.work.entries h = some ⟨cap, st, ret⟩) :
     ∃ st' ret', t.work.entries h = some ⟨cap, st', ret'⟩ := by
   induction run generalizing st ret with

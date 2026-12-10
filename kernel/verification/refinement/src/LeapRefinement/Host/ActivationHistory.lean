@@ -120,7 +120,7 @@ private theorem current_history {A p} {code : CodeTable A} {history n stack op n
     (fresh : ∀ (a : Activation p) (e : Entry A), n ≤ a.ticket.serial → e.events a history = []) :
     StackHistory (history ++ [l]) l.activation.lane next after := by
   cases step with
-  | other | onceLockInit | registerWorkCursor | registerWorkShared =>
+  | other | onceLockInit | registerWork =>
     exact frames.skip fun a e _ _ => by rw [singletonEvents, br]; simp [bracketInputs]
   | callerDrop | leave | leaveWork => exact .nil
   | enter h | enterWork h =>
@@ -436,13 +436,13 @@ starting from empty activations and empty `WorkState` is backed by a completed w
 `.work cap` in the prefix. -/
 theorem BoundaryReplay.wait_ok_finished_work {A p} {code : CodeTable A} {ops : PublicOps A p}
     {atom s t before later} {owner : Activation p}
-    {h : parse.checkers.Handle WorkerValue} {val : WorkerValue} {ticket : Nat}
+    {h : Kernel.parse.checkers.Handle WorkerValue} {val : WorkerValue} {ticket : Nat}
     (run : BoundaryReplay ops atom [] s
       (before ++ ⟨owner, .returnSite
         ⟨.wait, h, .Ok val, ticket⟩⟩ :: later) t)
     (initAct : s.activations = Activations.empty code)
     (initWork : s.cells.work = WorkState.empty) :
-    ∃ (cap : WorkerClosure) (worker : Activation p) (keep : Bool) (pre : List (Label A p)),
+    ∃ (cap : Kernel.parse.Work) (worker : Activation p) (keep : Bool) (pre : List (Label A p)),
       pre <+: before ∧ FinishedAt code worker (.work cap) (val, keep) pre := by
   obtain ⟨_, _, front, step, _⟩ := run.stepAt
   obtain ⟨cap, _, hwork⟩ := step.cells.wait_ok

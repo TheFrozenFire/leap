@@ -306,7 +306,7 @@ theorem twoLaneSerial_snoc_oneCursorWorker {b : BuildIdentity} {pref : RustPrefi
     {σ : ConcurrentRuntime} (hs : TwoLaneSerial b pref σ) {ev : CallEvent}
     {args : SessionArgs ev.call} {out : SessionWriteback ev.call args ev.ret}
     {cap : parse.Input.dispatch_batch.closure_1.closure}
-    {hnd : parse.checkers.Handle WorkerValue} {val : WorkerValue} {keep : Bool}
+    {hnd : Kernel.parse.checkers.Handle WorkerValue} {val : WorkerValue} {keep : Bool}
     {tRun tWait : Nat}
     {qBefore qMid qAfter qW : Cursor Generated.signature}
     (hframe : HostFrameBetween (endState pref) ev.hostObs ev.pre)
@@ -495,7 +495,7 @@ theorem step_flush_good {b : BuildIdentity} (host : ExtractionAndHostPremises b)
     (hprop : parse.Input.get_node inp₅ eProp = Result.ok (.«Sort» 0#u32))
     (htype : parse.Input.get_node inp₅ eType = Result.ok (.«Sort» l1)) :
     ∃ (inp₆ : parse.Input) (cap : parse.Input.dispatch_batch.closure_1.closure)
-      (hnd : parse.checkers.Handle WorkerValue) (val : WorkerValue) (keep : Bool)
+      (hnd : Kernel.parse.checkers.Handle WorkerValue) (val : WorkerValue) (keep : Bool)
       (tRun tWait : Nat) (qBefore qMid qAfter qW : Cursor Generated.signature),
       let entry := sessionEntryCode (.flush 0) inp₅
       let wEntry := workerEntryCode (A := sessionABI) (.cursor cap)
@@ -522,7 +522,7 @@ theorem step_flush_bad {b : BuildIdentity} (host : ExtractionAndHostPremises b)
     (hzero : parse.Input.get_level inp₃ 0#u32 = Result.ok .Zero)
     (hprop : parse.Input.get_node inp₃ eProp = Result.ok (.«Sort» 0#u32)) :
     ∃ (err : KernelError) (inp₄ : parse.Input) (cap : parse.Input.dispatch_batch.closure_1.closure)
-      (hnd : parse.checkers.Handle WorkerValue) (val : WorkerValue) (keep : Bool)
+      (hnd : Kernel.parse.checkers.Handle WorkerValue) (val : WorkerValue) (keep : Bool)
       (tRun tWait : Nat) (qBefore qMid qAfter qW : Cursor Generated.signature),
       let entry := sessionEntryCode (.flush 0) inp₃
       let wEntry := workerEntryCode (A := sessionABI) (.cursor cap)

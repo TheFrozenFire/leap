@@ -178,8 +178,8 @@ def classify_axiom(kind: str, name: str, defined_in: str, reachable_m3: bool) ->
     if name.startswith("flat."):
         return ("O", "unproved-flat-m4-only")
 
-    # In-house concurrent shell boundary: ONLY pool delivery and catch.
-    if name.startswith("parse.checkers."):
+    # In-house concurrent shell boundary: ONLY pool delivery (with the channels its handles and tasks hold) and catch.
+    if name.startswith("parse.checkers.") or name.startswith("std.sync.mpsc."):
         return ("I", "in-house-pool-delivery")
     if name in ("parse.claim_range", "parse.catch_worker"):
         return ("I", "in-house-pool-catch")

@@ -21,20 +21,17 @@ def claim_parse_Shared_Insts_Leap_kernelParseRanges_next_range  : ∀ a0 a1, Bod
 def draw_parse_transaction_Input_checkpoint  (a0 : Arg .draw_parse_transaction_Input_checkpoint) : BodyImplementation (parse.transaction.next_checkpoint a0) :=
   BodyImplementation.read .draw_parse_transaction_Input_checkpoint a0
 
-def run_parse_Input_dispatch_loop_0  (f : Arg .run_parse_Input_dispatch_loop_0) : BodyImplementation (parse.checkers.run parse.Input.dispatch_batch.closure_1.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool f) :=
-  BodyImplementation.read .run_parse_Input_dispatch_loop_0 f
-
-def run_parse_Input_dispatch_loop_1  (f : Arg .run_parse_Input_dispatch_loop_1) : BodyImplementation (parse.checkers.run parse.Input.dispatch_batch.closure_3.closure.Insts.CoreOpsFunctionFnOnceTuplePairTupleResultTuplePairUsizeErrorDiagnosticStoreBoolBoolVecPairUsizeUsizeBool f) :=
-  BodyImplementation.read .run_parse_Input_dispatch_loop_1 f
-
-def catchWorker_parse_worker_entry_0  : ∀ s o f, BodyImplementation (parse.catch_worker (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Shared.Insts.Leap_kernelParseRanges) s o f) :=
-  fun s o f => BodyImplementation.read .catchWorker_parse_worker_entry_0 (s, o, f)
-
-def catchWorker_parse_worker_entry_1  : ∀ s o f, BodyImplementation (parse.catch_worker (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Cursor.Insts.Leap_kernelParseRanges) s o f) :=
-  fun s o f => BodyImplementation.read .catchWorker_parse_worker_entry_1 (s, o, f)
+def run_parse_Input_dispatch_loop  : ∀ a0 a1, BodyImplementation (parse.checkers.Checkers.run a0 a1) :=
+  fun a0 a1 => BodyImplementation.read .run_parse_Input_dispatch_loop (a0, a1)
 
 def catchWorker_parse_Input_recheck_0  : ∀ s o f, BodyImplementation (parse.catch_worker parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore s o f) :=
   fun s o f => BodyImplementation.read .catchWorker_parse_Input_recheck_0 (s, o, f)
+
+def catchWorker_parse_worker_entry_0  : ∀ s o f, BodyImplementation (parse.catch_worker (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Cursor.Insts.Leap_kernelParseRanges) s o f) :=
+  fun s o f => BodyImplementation.read .catchWorker_parse_worker_entry_0 (s, o, f)
+
+def catchWorker_parse_worker_entry_1  : ∀ s o f, BodyImplementation (parse.catch_worker (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Shared.Insts.Leap_kernelParseRanges) s o f) :=
+  fun s o f => BodyImplementation.read .catchWorker_parse_worker_entry_1 (s, o, f)
 
 def exclusive (k : OpeningArc) (arc : Arg (.exclusive k)) : BodyImplementation (alloc.sync.Arc.get_mut alloc.alloc.Global arc) :=
   BodyImplementation.read (.exclusive k) arc
