@@ -139,8 +139,53 @@ theorem infer_sort_sound (W : World)
       ck' = { ck with en := { en1 with t := t' } } ∧ ∃ τ u, LvlEval (arenaCell t'.u.levels) l u ∧
         ∀ Δ', OFrame G'.locals Δ (evalOrigin W Δ G.handles nbe.ROOT e) Δ' →
         Derives W Δ' (.infer .full CEnv.empty e τ) ∧ Derives W Δ' (.whnf τ (.sort u)) := by
-  sorry
-
+  have hInfer : InferSpec W nbe.Engine.infer := engine_infer_sound W
+  have hSL : SortLevelSpec W nbe.Engine.sort_level := engine_sort_level_sound W
+  have hroot : EnvRep (EngineRd ck.en) nbe.ROOT CEnv.empty := envRep_root_id hinv.cache.substRoots
+  have hrootA : (G.handles.env nbe.ROOT).Allows Δ := by
+    rw [hinv.cache.substRootsOrigin.1]; trivial
+  unfold check.Checker.infer_sort at h
+  obtain ⟨⟨r, en⟩, hit, h⟩ := bind_eq_ok h
+  unfold nbe.Engine.infer_term at hit
+  obtain ⟨⟨ri, eni⟩, hinf, hit⟩ := bind_eq_ok hit
+  obtain ⟨G1, hp1, hinfOut⟩ := hInfer hinv hroot CEnv.Below.root hrootA hinf
+  cases ri with
+  | Err f =>
+    obtain ⟨_, rfl⟩ := verdict_err (f := f) hit
+    cases Result.ok_injective h
+  | Ok val =>
+    obtain ⟨rfl, rfl⟩ := verdict_ok hit
+    obtain ⟨τ, hvR, hvSc, hvUs, hvEv⟩ := hinfOut
+    have hvEv' : ScopedEvidence W G1 (evalOrigin W Δ G.handles nbe.ROOT e) Δ.scope
+        (.infer .full CEnv.empty e τ) := hvEv
+    have heA : (evalOrigin W Δ G.handles nbe.ROOT e).Allows Δ := evalOrigin_allows_of_env hrootA
+    obtain ⟨⟨r1, en1⟩, hlos, h⟩ := bind_eq_ok h
+    unfold nbe.Engine.level_of_sort at hlos
+    obtain ⟨⟨rs, ens⟩, hsl, hlos⟩ := bind_eq_ok hlos
+    obtain ⟨G2, hp2, hslOut⟩ := hSL hp1.inv hvR (hvSc _ CEnv.Below.root) (hvUs Δ heA) hsl
+    obtain ⟨r2, hme, h⟩ := bind_eq_ok h
+    cases rs with
+    | Err f =>
+      obtain ⟨_, rfl⟩ := verdict_err (f := f) hlos
+      unfold core.result.Result.map_err at hme
+      obtain ⟨_, _, hme⟩ := bind_eq_ok hme
+      cases Result.ok_injective hme
+      cases Result.ok_injective h
+    | Ok lv =>
+      obtain ⟨rfl, rfl⟩ := verdict_ok hlos
+      unfold core.result.Result.map_err at hme
+      cases Result.ok_injective hme
+      obtain ⟨⟨i, e1⟩, hex, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      obtain ⟨t', ht', hls⟩ := export_level_frame _ _ _ hex
+      simp only at ht'
+      obtain ⟨u, hlr, hwh⟩ := hslOut
+      have hlv := export_level_eval _ _ _ hex u hp2.inv.world.srcLevelArenaWF hp2.inv.levels.mem hlr
+      rw [ht'] at hlv
+      refine ⟨G2, en1, t', hp1.trans hp2, hls, by rw [ht'], τ, u, hlv.2.2.2, fun Δ' hf => ⟨?_, ?_⟩⟩
+      · exact ScopedEvidence.oreplay hp1.inv.frame.scopeEntry hvEv' (.refl _)
+          (fun c i l h => hp2.ghost.locals c i l h) Δ' hf
+      · exact Evidence.oreplay hwh hvUs (fun _ _ _ h => h) Δ' hf
 private theorem le_sum_of_mem' : ∀ {l : List Nat} {c : Nat}, c ∈ l → c ≤ l.sum
   | x :: xs, c, hc => by
     simp only [List.sum_cons]

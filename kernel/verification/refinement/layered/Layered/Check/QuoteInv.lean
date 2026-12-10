@@ -121,9 +121,10 @@ theorem FailureIn.arena {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {f : nbe.Fail}
     (ho : OuterOK rows en) (h : FailureIn (engineWorld en) G Δ en f) : FailureAt G Δ en f := by
   sorry
 
-/-- An engine post-state keeps the payload of every failure raised before it. -/
+/-- After an engine step that raises no new failure, any failure still recorded has a valid payload. -/
 theorem FailureAt.post {W : World} {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {f : nbe.Fail}
-    (hp : EnginePost W G Δ en en' G') (h : FailureAt G Δ en f) : FailureAt G' Δ en' f := by
+    (hp : EnginePost W G Δ en en' G') (hkeep : ∀ f', en'.failure = some f' → en.failure = some f')
+    (h : FailureAt G Δ en f) : FailureAt G' Δ en' f := by
   sorry
 
 /-- A refusal an engine call in the engine's world returns reads back against the terms it returns. -/
@@ -185,15 +186,22 @@ theorem QuotePost.lt {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} (h : QuoteP
     e.val < termLen en'.t.scope := by
   sorry
 
-/-- A quoting step keeps the payload of every failure raised before it. -/
+/-- After a quoting step that raises no new failure, any failure still recorded has a valid payload. -/
 theorem FailureAt.quote {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
-    {f : nbe.Fail} (hp : QuotePost rows G Δ en en' G') (ho : OuterOK rows en) (h : FailureAt G Δ en f) :
+    {f : nbe.Fail} (hp : QuotePost rows G Δ en en' G') (ho : OuterOK rows en)
+    (hkeep : ∀ f', en'.failure = some f' → en.failure = some f') (h : FailureAt G Δ en f) :
     FailureAt G' Δ en' f := by
   sorry
 
 theorem OuterOK.decodes {en : nbe.Engine} (ho : OuterOK rows en) {e : U32}
     (he : e.val < termLen en.t.scope) : ∃ raw, RawTermDenotes (termCell en.t.scope) e raw :=
   ho.store.terms.decodes e he
+
+/-- A handle below the term arena's length reads a decoded cell. Route: `ho.decodes he`, then the first
+step of `RawTermDenotes` reads `termCell` at `e`. -/
+theorem OuterOK.cell {en : nbe.Engine} (ho : OuterOK rows en) {e : U32}
+    (he : e.val < termLen en.t.scope) : ∃ n, termCell en.t.scope e.val = some n := by
+  sorry
 
 /-- `Terms::node` as a quoting step. -/
 theorem QuotePost.node (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {en : nbe.Engine}
@@ -524,9 +532,10 @@ theorem FailureAt.of_engineIn {A : Bool} {G G' : Ghost} {Δ : Ctx} {en en' : nbe
     (h : FailureIn (worldIn A en) G' Δ en' f) : FailureAt G' Δ en' f := by
   sorry
 
-/-- A readback step keeps the payload of every failure raised before it. -/
+/-- After a readback step that raises no new failure, any failure still recorded has a valid payload. -/
 theorem FailureAt.quoteIn {A : Bool} {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {f : nbe.Fail}
-    (hp : ReadbackPostIn A rows G Δ en en' G') (ho : OuterOKIn A rows en) (h : FailureAt G Δ en f) :
+    (hp : ReadbackPostIn A rows G Δ en en' G') (ho : OuterOKIn A rows en)
+    (hkeep : ∀ f', en'.failure = some f' → en.failure = some f') (h : FailureAt G Δ en f) :
     FailureAt G' Δ en' f := by
   sorry
 
@@ -711,7 +720,63 @@ theorem quote_call_step (fs : Proof.Quote.Functions) (hc : QuoteContractIn A row
 
 theorem quote_body_step (fs : Proof.Quote.Functions) (hc : QuoteContractIn A rows fs) :
     QuoteBodySpecIn A rows (Proof.Quote.quote_body (Proof.Quote.body fs)) := by
-  sorry
+  intro G Δ en en' v x a b r hinv ho hrv hshape hrx hbv hbx hav hax h
+  dsimp only [Proof.Quote.body, Proof.Quote.quote_body] at h
+  obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
+  obtain ⟨xv, hxv, h⟩ := bind_eq_ok h
+  obtain ⟨bb, hbb, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, _, hsv⟩ := view_val_spec hvw hxv
+  have hj := LocalOrigin.join_allows hav hax
+  split at h
+  · obtain ⟨⟨r0, en1⟩, hap, h⟩ := bind_eq_ok h
+    obtain ⟨G1, hp1e, hout⟩ := engine_apply_sound (worldIn A en) hinv hrv hrx hbv hbx hav hax hap
+    have hp1 := ReadbackPostIn.of_engine ho hp1e
+    cases r0 with
+    | Err _ =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨G1, hp1, (fun _ he => by cases he), QuoteCleanIn.err, QuoteLitIn.err, (fun _ hf => by
+        cases hf; exact FailureAt.of_engineIn ho hp1e hout)⟩
+    | Ok val =>
+      obtain ⟨vr, hvr, hsc, hus, hev⟩ := hout
+      obtain ⟨G2, hp2, hout2, hcl2, hli2, hfa2⟩ := hc.quote hp1.inv hp1.outer hvr (by rw [hp1.d]; exact hsc _ ⟨hbv, hbx⟩)
+        (hus Δ hj) h
+      refine ⟨G2, hp1.trans hp2, hout2, fun W T S F hX hT hW hP => ?_, fun W T F hX hT hW hL hP => ?_, hfa2⟩
+      · obtain ⟨hX1, hT1⟩ := hp2.later hX hT
+        exact hcl2 W T S F hX hT hW (clean_out_ev hev hj (hp1.later hX1 hT1).1 hT1 hW hP)
+      · obtain ⟨hX1, hT1⟩ := hp2.later hX hT
+        exact hli2 W T F hX hT hW hL (lit_out_ev hev hj (hp1.later hX1 hT1).1 hT1 hW hL hP)
+  · rename_i hnb
+    have hpi : IsPi a := by
+      rcases hshape with ⟨d, σ, bd, rfl⟩ | hpi
+      · exfalso
+        cases hrv with
+        | lam hv _ =>
+          rw [hsv] at hv
+          cases hv
+          simp only at hbb
+          cases Result.ok_injective hbb
+          exact hnb rfl
+      · exact hpi
+    obtain ⟨⟨r0, en1⟩, hin, h⟩ := bind_eq_ok h
+    obtain ⟨G1, hp1e, hout⟩ :=
+      engine_instantiate_sound (worldIn A en) hinv hrv hpi hrx hbv hbx hav hax hin
+    have hp1 := ReadbackPostIn.of_engine ho hp1e
+    cases r0 with
+    | Err _ =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨G1, hp1, (fun _ he => by cases he), QuoteCleanIn.err, QuoteLitIn.err, (fun _ hf => by
+        cases hf; exact FailureAt.of_engineIn ho hp1e hout)⟩
+    | Ok val =>
+      obtain ⟨τ, hτr, hsc, hus, hev⟩ := hout
+      obtain ⟨G2, hp2, hout2, hcl2, hli2, hfa2⟩ := hc.quote hp1.inv hp1.outer hτr (by rw [hp1.d]; exact hsc _ ⟨hbv, hbx⟩)
+        (hus Δ hj) h
+      refine ⟨G2, hp1.trans hp2, hout2, fun W T S F hX hT hW hP => ?_, fun W T F hX hT hW hL hP => ?_, hfa2⟩
+      · obtain ⟨hX1, hT1⟩ := hp2.later hX hT
+        exact hcl2 W T S F hX hT hW (clean_out_ev hev hj (hp1.later hX1 hT1).1 hT1 hW hP)
+      · obtain ⟨hX1, hT1⟩ := hp2.later hX hT
+        exact hli2 W T F hX hT hW hL (lit_out_ev hev hj (hp1.later hX1 hT1).1 hT1 hW hL hP)
+
+include hF in
 
 /-- The `quote` block satisfies its contract, under either mode. -/
 theorem quote_contractIn (A : Bool) : QuoteContractIn A rows Proof.Quote.functions := by

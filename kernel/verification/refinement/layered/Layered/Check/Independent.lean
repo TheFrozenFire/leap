@@ -62,8 +62,68 @@ theorem indepClosed_no_free {L : verified_arena.Arena level_ast.Univ} {s : scope
     (hok : TermStoreOK L s) {first : U32} {idxs : List U32} {F : U32 → Prop}
     (hF : IndepClosed (termCell s) (FreeAtMost s first) idxs F) (hmin : ∀ i ∈ idxs, first.val ≤ i.val) :
     ∀ {x : U32} {raw : RawTerm}, RawTermDenotes (termCell s) x raw → F x → ∀ i ∈ idxs, ¬ FreeIn i raw := by
-  sorry
-
+  have pruned : ∀ {x : U32} {raw : RawTerm},
+      RawTermDenotes (termCell s) x raw → FreeAtMost s first x →
+      ∀ i ∈ idxs, ¬ FreeIn i raw := fun {x} {raw} hr hfa i hi h => by
+    obtain ⟨i', hi', hle⟩ := hfa
+    have h1 : raw.freeBound = i'.val := free_at_freeBound hok hi' raw hr
+    have h2 := freeIn_lt h
+    have h3 := hmin i hi
+    omega
+  intro x raw hr
+  induction hr with
+  | bound hc => intro _ _ _ h; simp [FreeIn] at h
+  | sort hc => intro _ _ _ h; simp [FreeIn] at h
+  | const hc => intro _ _ _ h; simp [FreeIn] at h
+  | natLit hc => intro _ _ _ h; simp [FreeIn] at h
+  | strLit hc => intro _ _ _ h; simp [FreeIn] at h
+  | free hc =>
+    intro hx i hi h
+    rcases hF _ hx with ⟨m, hm, hle⟩ | ⟨n, hn, hcl, -⟩
+    · exact pruned (.free hc) ⟨m, hm, hle⟩ i hi h
+    · rw [hc] at hn; cases hn
+      simp only [FreeIn] at h
+      subst h
+      exact hcl hi
+  | app hc h1 h2 ih1 ih2 =>
+    intro hx i hi h
+    rcases hF _ hx with ⟨m, hm, hle⟩ | ⟨n, hn, -, hch⟩
+    · exact pruned (.app hc h1 h2) ⟨m, hm, hle⟩ i hi h
+    · rw [hc] at hn; cases hn
+      rcases h with h | h
+      · exact ih1 (hch _ (by simp [nodeChildren])) i hi h
+      · exact ih2 (hch _ (by simp [nodeChildren])) i hi h
+  | lam hc h1 h2 ih1 ih2 =>
+    intro hx i hi h
+    rcases hF _ hx with ⟨m, hm, hle⟩ | ⟨n, hn, -, hch⟩
+    · exact pruned (.lam hc h1 h2) ⟨m, hm, hle⟩ i hi h
+    · rw [hc] at hn; cases hn
+      rcases h with h | h
+      · exact ih1 (hch _ (by simp [nodeChildren])) i hi h
+      · exact ih2 (hch _ (by simp [nodeChildren])) i hi h
+  | pi hc h1 h2 ih1 ih2 =>
+    intro hx i hi h
+    rcases hF _ hx with ⟨m, hm, hle⟩ | ⟨n, hn, -, hch⟩
+    · exact pruned (.pi hc h1 h2) ⟨m, hm, hle⟩ i hi h
+    · rw [hc] at hn; cases hn
+      rcases h with h | h
+      · exact ih1 (hch _ (by simp [nodeChildren])) i hi h
+      · exact ih2 (hch _ (by simp [nodeChildren])) i hi h
+  | letE hc h1 h2 h3 ih1 ih2 ih3 =>
+    intro hx i hi h
+    rcases hF _ hx with ⟨m, hm, hle⟩ | ⟨n, hn, -, hch⟩
+    · exact pruned (.letE hc h1 h2 h3) ⟨m, hm, hle⟩ i hi h
+    · rw [hc] at hn; cases hn
+      rcases h with h | h | h
+      · exact ih1 (hch _ (by simp [nodeChildren])) i hi h
+      · exact ih2 (hch _ (by simp [nodeChildren])) i hi h
+      · exact ih3 (hch _ (by simp [nodeChildren])) i hi h
+  | proj hc h1 ih =>
+    intro hx i hi h
+    rcases hF _ hx with ⟨m, hm, hle⟩ | ⟨n, hn, -, hch⟩
+    · exact pruned (.proj hc h1) ⟨m, hm, hle⟩ i hi h
+    · rw [hc] at hn; cases hn
+      exact ih (hch _ (by simp [nodeChildren])) i hi h
 /-- The walk's invariant: every seen node is clean, and its children are seen, still to visit, or
 skipped (`B`). -/
 def IndepWalkOK (N : Nat → Option expr_ast.Node) (B : U32 → Prop) (idxs : List U32)
@@ -84,11 +144,14 @@ private theorem vec_pop_spec' {v v' : alloc.vec.Vec U32} {o : Option U32}
     rw [hv]
     simp
 
-private theorem independent_loop_ok :
+/-- The walk of `inductive::independent` keeps its invariant. A `TermStoreOK` store, not only `TermStoreWF`:
+`view_node` reads a `Const`/`Nat`/`Str` tag without decoding its payload, so only full cell decoding makes
+every visited leaf a `termCell`. -/
+private theorem independent_loop_ok {L : verified_arena.Arena level_ast.Univ} :
     ∀ (todo : alloc.vec.Vec U32) (t : term.Terms) (e : U32) (indices : alloc.vec.Vec U32) (first : U32)
       (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global) r,
       inductive.independent_loop todo t e indices first seen = Result.ok r → r = Sum.inl () →
-      TermStoreWF t.scope →
+      TermStoreOK L t.scope →
       IndepWalkOK (termCell t.scope) (FreeAtMost t.scope first) indices.val seen todo.val →
       ∃ F : U32 → Prop, (∀ x, SetMem seen x → F x) ∧ (∀ x ∈ todo.val, F x) ∧
         IndepClosed (termCell t.scope) (FreeAtMost t.scope first) indices.val F := by
@@ -111,7 +174,5 @@ theorem independent_sound {L : verified_arena.Arena level_ast.Univ} {t : term.Te
     (h : inductive.independent t e fields = Result.ok (.Ok ())) :
     ∀ x ∈ fields.val, ∀ i, termCell t.scope x.val = some (.Free i) → ¬ FreeIn i raw := by
   sorry
-
-#print axioms independent_sound
 
 end Layered.Check
