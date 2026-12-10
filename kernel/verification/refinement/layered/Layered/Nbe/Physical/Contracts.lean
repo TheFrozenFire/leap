@@ -1685,6 +1685,27 @@ def UnfoldBodySpec (W : World)
           Evidence W G'.locals (LocalOrigin.joinList (vs.map G.handles.val))
             (.step (.neutral (.const n us .Definition) args) b)
 
+/-- A successful native operand extraction converts both operands to natural numbers. The left
+operand may use evidence from the right operand on the addition-by-one path. -/
+def NativeOperandsSpec (W : World)
+    (fn : nbe.Engine → native.Op → U32 → nbe.V → nbe.V → Bool →
+      Result (core.result.Result (Option (num_bigint.biguint.BigUint ×
+        num_bigint.biguint.BigUint)) nbe.Fail × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {op : native.Op} {n : U32}
+    {v0 v1 : nbe.V} {a0 a1 : CVal} {whnfFlag : Bool} {r},
+    Inv W G Δ en →
+    W.ClassIs n .Definition → W.natOp n = some op → W.authorized n →
+    ReadsVal (EngineRd en) v0 a0 → a0.Below en.d.val → (G.handles.val v0).Allows Δ →
+    ReadsVal (EngineRd en) v1 a1 → a1.Below en.d.val → (G.handles.val v1).Allows Δ →
+    fn en op n v0 v1 whnfFlag = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err f => FailureIn W G' Δ en' f
+      | .Ok none => True
+      | .Ok (some (x, y)) =>
+        Evidence W G'.locals ((G.handles.val v0).join (G.handles.val v1)) (.asNat a0 x.val) ∧
+        Evidence W G'.locals (G.handles.val v1) (.asNat a1 y.val)
+
 def NativeArithmeticSpec (W : World)
     (fn : nbe.Engine → U32 → U32 → Bool →
       Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)) : Prop :=
@@ -3375,6 +3396,7 @@ structure CoreContract (W : World) (fs : Proof.Core.Functions) : Prop where
   nat_from_whnf : AsNatSpec W (Proof.Core.nat_from_whnf fs)
   definition : DefinitionSpec W (Proof.Core.definition fs)
   unfold_body : UnfoldBodySpec W (Proof.Core.unfold_body fs)
+  native_operands : NativeOperandsSpec W (Proof.Core.native_operands fs)
   native_arithmetic : NativeArithmeticSpec W (Proof.Core.native_arithmetic fs)
   increment_operand_loop : IncrementOperandLoopSpec W (Proof.Core.increment_operand_loop fs)
   increment_operand : IncrementOperandSpec W (Proof.Core.increment_operand fs)
@@ -3658,6 +3680,9 @@ private theorem DefinitionSpec_adm (W : World) : @Lean.Order.admissible _ (by mk
 private theorem UnfoldBodySpec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (UnfoldBodySpec W) := by
   unfold UnfoldBodySpec; admissible_call_eq_ok
 
+private theorem NativeOperandsSpec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (NativeOperandsSpec W) := by
+  unfold NativeOperandsSpec; admissible_call_eq_ok
+
 private theorem NativeArithmeticSpec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (NativeArithmeticSpec W) := by
   unfold NativeArithmeticSpec; admissible_call_eq_ok
 
@@ -3923,6 +3948,7 @@ private structure CoreContractPart4 (W : World) (fs : Proof.Core.Functions) : Pr
   nat_from_whnf : AsNatSpec W (Proof.Core.nat_from_whnf fs)
   definition : DefinitionSpec W (Proof.Core.definition fs)
   unfold_body : UnfoldBodySpec W (Proof.Core.unfold_body fs)
+  native_operands : NativeOperandsSpec W (Proof.Core.native_operands fs)
   native_arithmetic : NativeArithmeticSpec W (Proof.Core.native_arithmetic fs)
   increment_operand_loop : IncrementOperandLoopSpec W (Proof.Core.increment_operand_loop fs)
   increment_operand : IncrementOperandSpec W (Proof.Core.increment_operand fs)
@@ -4097,6 +4123,7 @@ private theorem CoreContractPart4_adm (W : World) {c : Proof.Core.Functions → 
     nat_from_whnf := Proof.Core.nat_from_whnf.admissible _ (AsNatSpec_adm W) c hch (fun _ h => (hmem _ h).nat_from_whnf),
     definition := Proof.Core.definition.admissible _ (DefinitionSpec_adm W) c hch (fun _ h => (hmem _ h).definition),
     unfold_body := Proof.Core.unfold_body.admissible _ (UnfoldBodySpec_adm W) c hch (fun _ h => (hmem _ h).unfold_body),
+    native_operands := Proof.Core.native_operands.admissible _ (NativeOperandsSpec_adm W) c hch (fun _ h => (hmem _ h).native_operands),
     native_arithmetic := Proof.Core.native_arithmetic.admissible _ (NativeArithmeticSpec_adm W) c hch (fun _ h => (hmem _ h).native_arithmetic),
     increment_operand_loop := Proof.Core.increment_operand_loop.admissible _ (IncrementOperandLoopSpec_adm W) c hch (fun _ h => (hmem _ h).increment_operand_loop),
     increment_operand := Proof.Core.increment_operand.admissible _ (IncrementOperandSpec_adm W) c hch (fun _ h => (hmem _ h).increment_operand) }
@@ -4277,6 +4304,7 @@ theorem CoreContract_admissible (W : World) :
       nat_from_whnf := p4.nat_from_whnf,
       definition := p4.definition,
       unfold_body := p4.unfold_body,
+      native_operands := p4.native_operands,
       native_arithmetic := p4.native_arithmetic,
       increment_operand_loop := p4.increment_operand_loop,
       increment_operand := p4.increment_operand,
