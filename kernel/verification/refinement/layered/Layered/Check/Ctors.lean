@@ -347,7 +347,25 @@ theorem CtorArg.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {ck ck' ck'' 
     (hl : ArenaExtends ck'.en.t.u.levels ck''.en.t.u.levels)
     (hloc : ∃ added, ck''.en.locals.val = ck'.en.locals.val ++ added) :
     CtorArg rows W' T' Δ ck ck'' np ps ul f inds lvls count ra a x q qs rf rf' shapes shapes' := by
-  sorry
+  obtain ⟨added, hadd⟩ := hloc
+  have hlk : ∀ {i : Nat} {y : U32 × Option U32}, ck'.en.locals.val[i]? = some y →
+      ck''.en.locals.val[i]? = some y := fun hy => by
+    rw [hadd, List.getElem?_append_left (List.getElem?_eq_some_iff.mp hy).1]
+    exact hy
+  obtain ⟨hP, hFd⟩ := h
+  refine ⟨fun hlt => ?_, fun hge => ?_⟩
+  · obtain ⟨h1, h2, h3, i, pt, o, va, vb, hc, hl', hRa, hRb, hcv⟩ := hP hlt
+    exact ⟨h1, h2, h3, i, pt, o, va, vb, hn.cells _ _ hc, hlk hl', hRa.mono hX hg, hRb.mono hX hg, hcv.mono hX hg⟩
+  · obtain ⟨⟨τ, u, hR1, hR2, hL⟩, hlen, ⟨a1, ha1⟩, hun, hres, hpos⟩ := hFd hge
+    refine ⟨⟨τ, u, hR1.mono hX hg, hR2.mono hX hg, hL⟩, hlen, ⟨a1, hlk ha1⟩,
+      hun.imp fun _ ⟨hgo, hu⟩ => ⟨hgo.mono hn hl, hu⟩, hres, fun hf => ?_⟩
+    obtain ⟨cA, cB, nm, po, hnm, hst, hgA, hra, hE0, hC0, hX0, hq0, hlA, hxN, hxL, ⟨ad2, had2⟩, hout, hsh⟩ := hpos hf
+    refine ⟨cA, cB, nm, po, hnm, hst, hgA, hra, hE0, hC0, hX0, hq0, hlA, hxN.trans hn, hxL.trans hl,
+      ⟨ad2 ++ added, by rw [hadd, had2, List.append_assoc]⟩, hout, ?_⟩
+    rcases hsh with h0 | ⟨fam, xs, i3, pps, rfam, h1, h2, h3, hfor, hfam, hi3⟩
+    · exact .inl h0
+    · exact .inr ⟨fam, xs, i3, pps, rfam, h1, h2, h3, hfor.imp (fun _ _ hv => hv.grow hn ⟨added, hadd⟩),
+        hfam.mono hn.cells, hi3.mono hn.cells⟩
 
 /-- A telescope step keeps the recursive fields or appends its own handle. -/
 theorem CtorArg.rf_sub {W : World} {T : LocalTable} {Δ : Ctx} {ck ck' : check.Checker}
@@ -471,7 +489,9 @@ theorem CtorStep.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {ckF ckF' : 
     (hloc : ∃ added, ckF'.en.locals.val = ckF.en.locals.val ++ added)
     (he : ckF'.en.env = ckF.en.env) (hc : ckF'.en.context = ckF.en.context) :
     CtorStep rows W' T' Δ ckF' np ps ul f inds lvls s a x s' := by
-  sorry
+  obtain ⟨ck0, q, ra, d, h1, hrfc, he0, hc0, hql, h2, h3, h4⟩ := h
+  exact ⟨ck0, q, ra, d, h1, hrfc, he0.trans he.symm, hc0.trans hc.symm, hql, h2.mono hn.cells, h3.mono hn.cells,
+    h4.mono hX hg hn hl hloc⟩
 
 /-- The recursive fields of a telescope walk are earlier recursive fields or handles it bound. -/
 theorem CtorTele.rf_sub {nodes : Nat → Option expr_ast.Node} {W : World} {T : LocalTable} {Δ : Ctx}

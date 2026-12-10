@@ -95,7 +95,11 @@ theorem PiPeel.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {a b : scope_b
     (hX : WorldExtends W W') (hg : LocalTable.Grows T T') (hn : TermArenasExtend a b)
     (hgs : ∀ g, gs = some g → gs' = some g) :
     PiPeel W' T' Δ (termCell b) gs' e ps e' := by
-  sorry
+  induction h with
+  | nil => exact .nil
+  | cons hw hc hra hun hrb he1 _ ih =>
+    obtain ⟨g, hg0, hU⟩ := hun
+    exact .cons (hw.mono hX hg hn) (hn.cells _ _ hc) (hra.mono hn.cells) ⟨g, hgs g hg0, hU⟩ (hrb.mono hn.cells) (he1.mono hn.cells) ih
 
 /-- How a walk instantiates Π binders at given locals: each step reduces the current term to a Π node
 (`PiStep`) and instantiates the body at the local `q`. -/
@@ -111,7 +115,12 @@ theorem InstPis.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {a b : scope_
     {e e' : U32} {ps : List (U32 × RawTerm)} (h : InstPis W T Δ (termCell a) e ps e')
     (hX : WorldExtends W W') (hg : LocalTable.Grows T T') (hn : TermArenasExtend a b) :
     InstPis W' T' Δ (termCell b) e ps e' := by
-  sorry
+  induction h with
+  | nil => exact .nil
+  | cons hw hc hrb he1 _ ih =>
+    exact .cons (hw.mono hX hg hn) (hn.cells _ _ hc) (hrb.mono hn.cells) (he1.mono hn.cells) ih
+
+include hF in
 
 /-- `inductive::binder_locals` loop (`inductive.rs:1461-1469`): an accepted walk opens one checked
 local per peeled Π binder, at the binder's domain stripped of gadget annotations, and instantiates the
@@ -284,7 +293,9 @@ theorem MotiveCert.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {en en' : 
     (hn : TermArenasExtend en.t.scope en'.t.scope)
     (hloc : ∃ added, en'.locals.val = en.locals.val ++ added) (hgs : ∀ g, gs = some g → gs' = some g) :
     MotiveCert W' T' Δ en' gs' n0 pqs levels elim i info := by
-  sorry
+  obtain ⟨tyI, eI, qsI, xM, xMo, h1, h2, h3, ⟨wF, nF, hw, hc, hnp⟩, h5, h6, h7⟩ := h
+  exact ⟨tyI, eI, qsI, xM, xMo, h1, h2.mono hX hg hn, h3.mono hX hg hn hgs,
+    ⟨wF, nF, hw.imp id (·.mono hX hg), hn.cells _ _ hc, hnp⟩, h5.grow hn hloc, h6, h7⟩
 
 /-- The handles a motive info opens, in order. -/
 def infoHandles (info : inductive.Info) : List U32 := info.indices.val ++ [info.major, info.motive]

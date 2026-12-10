@@ -308,7 +308,11 @@ theorem EnvOK.restored {t : term.Terms} {ev ev' : env.Environment} {ctx : synthe
 theorem DeclFacts.grow {t t' : term.Terms} {ev ev' : env.Environment} {d : env.Decl} (h : DeclFacts t ev d)
     (hn : TermArenasExtend t.scope t'.scope) (hwf : ArenaWF ev.names)
     (hwf' : ArenaWF ev'.names) (hx : ArenaExtends ev.names ev'.names) : DeclFacts t' ev' d := by
-  sorry
+  obtain ⟨⟨raw, hr, h0⟩, hs, hl⟩ := h
+  refine ⟨⟨raw, hr.mono hn.cells, h0⟩, fun text hc ht => ?_, Nat.lt_of_lt_of_le hl (arenaLen_le_of_extends hwf hwf' hx)⟩
+  obtain ⟨x, hx0⟩ := arenaCell_of_lt hwf hl
+  obtain rfl := Option.some.inj (hc.symm.trans (hx _ _ hx0))
+  exact hs text hx0 ht
 
 /-- `inductive::generate_nested` on a nested block after the auxiliary generation (`inductive.rs:2912-2934`):
 the auxiliary run grows the terms and the consistent name tables and restores recursors whose rows are

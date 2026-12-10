@@ -38,7 +38,10 @@ theorem VarOK.lt_len {nodes : scope_backend.Storage} {locals : alloc.vec.Vec (U3
 theorem VarOK.grow {a b : scope_backend.Storage} {locals locals' : alloc.vec.Vec (U32 × Option U32)}
     {v : U32} {q : U32 × RawTerm} (h : VarOK a locals v q) (hx : TermArenasExtend a b)
     (hl : ∃ added, locals'.val = locals.val ++ added) : VarOK b locals' v q := by
-  sorry
+  obtain ⟨added, hl⟩ := hl
+  have hlt := h.lt_len
+  obtain ⟨ty, val, hc, hloc, hr⟩ := h
+  exact ⟨ty, val, hx.cells _ _ hc, by rw [hl, List.getElem?_append_left hlt]; exact hloc, hr.mono hx.cells⟩
 
 theorem VarOK.functional {nodes : scope_backend.Storage} {locals : alloc.vec.Vec (U32 × Option U32)}
     {v : U32} {q q' : U32 × RawTerm} (h1 : VarOK nodes locals v q) (h2 : VarOK nodes locals v q') : q = q' := by
@@ -375,7 +378,10 @@ theorem TeleSteps.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx}
     {a b : scope_backend.Storage} {e ef : U32} {xs : List (U32 × U32)}
     (h : TeleSteps W T Δ (termCell a) e xs ef) (hX : WorldExtends W W') (hg : LocalTable.Grows T T')
     (hn : TermArenasExtend a b) : TeleSteps W' T' Δ (termCell b) e xs ef := by
-  sorry
+  induction h with
+  | stop hc hnp => exact .stop (hn.cells _ _ hc) hnp
+  | pi hc hb hx he2 hw _ ih =>
+    exact .pi (hn.cells _ _ hc) (hb.mono hn.cells) (hx.mono hn.cells) (he2.mono hn.cells) (hw.imp id (·.mono hX hg)) ih
 
 /-- `Checker::annotation` (`check.rs`): the term `p` is a checker local's free variable, and the
 annotation is that local's type. -/
@@ -405,13 +411,21 @@ theorem ParamCert.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {en en' : n
     (h : ParamCert W T Δ en d p) (hX : WorldExtends W W') (hg : LocalTable.Grows T T')
     (hn : TermArenasExtend en.t.scope en'.t.scope)
     (hloc : ∃ added, en'.locals.val = en.locals.val ++ added) : ParamCert W' T' Δ en' d p := by
-  sorry
+  obtain ⟨added, hadd⟩ := hloc
+  obtain ⟨i, pt, o, va, vb, hc, hl, hRa, hRb, hcv⟩ := h
+  refine ⟨i, pt, o, va, vb, hn.cells _ _ hc, ?_, hRa.mono hX hg, hRb.mono hX hg, hcv.mono hX hg⟩
+  rw [hadd, List.getElem?_append_left (List.getElem?_eq_some_iff.mp hl).1]
+  exact hl
 
 /-- Two certified handles of the same node name the same local. -/
 theorem VarOK.idx_eq {a b : scope_backend.Storage} {l l' : alloc.vec.Vec (U32 × Option U32)}
     {v : U32} {q q' : U32 × RawTerm} (h : VarOK a l v q) (h' : VarOK b l' v q') (hx : TermArenasExtend a b) :
     q.1 = q'.1 := by
-  sorry
+  obtain ⟨_, _, hc, -, -⟩ := h
+  obtain ⟨_, _, hc', -, -⟩ := h'
+  have := hx.cells _ _ hc
+  rw [hc'] at this
+  simpa using this.symm
 
 /-- What a type former's telescope binds for the binder `xa = (x, a)` at position `k`: a checker local
 `x`, which is the block's `k`-th parameter when `k < np`, either opened fresh at the domain `a`
@@ -430,7 +444,17 @@ theorem BinderFact.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {en en' : 
     (hloc : ∃ added, en'.locals.val = en.locals.val ++ added) (hp : params.val <+: params'.val)
     (hgs : ∀ g, gs = some g → gs' = some g) :
     BinderFact W' T' Δ en' gs' params' np k xa := by
-  sorry
+  obtain ⟨q, hv, hk, hor⟩ := h
+  refine ⟨q, hv.grow hn hloc, fun hlt => ?_, ?_⟩
+  · obtain ⟨tl, htl⟩ := hp
+    rw [← htl, List.getElem?_append_left (List.getElem?_eq_some_iff.mp (hk hlt)).1]
+    exact hk hlt
+  · rcases hor with ⟨ra, g, ty, hgs0, hr, hu, hl⟩ | hpc
+    · obtain ⟨added, hadd⟩ := hloc
+      refine .inl ⟨ra, g, ty, hgs g hgs0, hr.mono hn.cells, hu, ?_⟩
+      rw [hadd, List.getElem?_append_left (List.getElem?_eq_some_iff.mp hl).1]
+      exact hl
+    · exact .inr (hpc.mono hX hg hn hloc)
 
 /-- Which way a type former's binder `xa` at position `k` is bound: opened fresh at its domain stripped
 of gadget annotations, except at a parameter position of a family other than the first, where it is the
@@ -448,7 +472,15 @@ theorem BinderPolarity.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {en en
     (hn : TermArenasExtend en.t.scope en'.t.scope)
     (hloc : ∃ added, en'.locals.val = en.locals.val ++ added) (hgs : ∀ g, gs = some g → gs' = some g) :
     BinderPolarity W' T' Δ en' gs' first np k xa := by
-  sorry
+  obtain ⟨h1, h2⟩ := h
+  refine ⟨fun hc => ?_, fun hc => (h2 hc).mono hX hg hn hloc⟩
+  obtain ⟨q, hv, ra, g, ty, hgs0, hr, hu, hl⟩ := h1 hc
+  obtain ⟨added, hadd⟩ := hloc
+  refine ⟨q, hv.grow hn ⟨added, hadd⟩, ra, g, ty, hgs g hgs0, hr.mono hn.cells, hu, ?_⟩
+  rw [hadd, List.getElem?_append_left (List.getElem?_eq_some_iff.mp hl).1]
+  exact hl
+
+include hF in
 
 /-- `inductive::type_former_telescope` loop (`inductive.rs:1417-1451`): an accepted walk peels Π
 binders off the reduct of a type former, binding the parameters (fresh checked locals for the first
@@ -587,7 +619,10 @@ theorem FormerCert.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {en en' : 
     (hloc : ∃ added, en'.locals.val = en.locals.val ++ added) (hp : params.val <+: params'.val)
     (hgs : ∀ g, gs = some g → gs' = some g) :
     FormerCert W' T' Δ en' gs' params' np ty n ul := by
-  sorry
+  obtain ⟨τ, u, w, xs, tyF, s, l, h1, h2, h3, h4, h5, h6, h7, h8, h9, qs, hqs, hpw⟩ := h
+  exact ⟨τ, u, w, xs, tyF, s, l, h1.mono hX hg, h2.mono hX hg, h3.imp id (·.mono hX hg), h4.mono hX hg hn, h5,
+    h6.imp id (·.mono hX hg), hn.cells _ _ h7, LvlEval.mono hl h8, fun k hk => (h9 k hk).mono hX hg hn hloc hp hgs,
+    qs, hqs.imp fun _ _ hv => hv.grow hn hloc, hpw⟩
 
 /-- Clean type-former certificate mirroring `FormerCert`: pairs the checker's actual
 chosen WHNF reducts `(w, s)` and `TeleStepsClean` walk on binder list `xs` with their step-local
@@ -663,7 +698,13 @@ theorem binders_valueFree_grow {a b : scope_backend.Storage} {L L' : alloc.vec.V
     (hx : TermArenasExtend a b) (hl : ∃ added, L'.val = L.val ++ added) :
     ∀ k (hk : k < xs.length) xi, termCell b (xs[k]'hk).1.val = some (.Free xi) →
       ∀ ty val, L'.val[xi.val]? = some (ty, val) → val = none := by
-  sorry
+  intro k hk xi hc ty val hlk
+  obtain ⟨xi', hc', hlt⟩ := hcells k hk
+  rw [hx.cells _ _ hc'] at hc
+  cases hc
+  obtain ⟨added, hadd⟩ := hl
+  rw [hadd, List.getElem?_append_left hlt] at hlk
+  exact h k hk _ hc' ty val hlk
 
 /-- A ghost local has a closed type, and carries no value when its engine local carries none. -/
 theorem _root_.Layered.Nbe.Physical.Inv.ghost_local {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine}

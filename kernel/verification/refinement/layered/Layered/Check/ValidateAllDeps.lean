@@ -78,7 +78,11 @@ theorem decode_child {nodes : Nat → Option expr_ast.Node} {c : U32} {rc : RawT
 theorem decodes_childClosed {a b : scope_backend.Storage} (hx : TermArenasExtend a b) :
     ∀ (u : U32) (x : expr_ast.Node), (∃ raw, RawTermDenotes (termCell a) u raw) →
       termCell b u.val = some x → ∀ c ∈ nodeChildren x, ∃ raw, RawTermDenotes (termCell a) c raw := by
-  sorry
+  rintro u x ⟨raw, hr⟩ hxb c hc
+  obtain ⟨y, hy⟩ := rawTermDenotes_cell hr
+  rw [hx.cells _ _ hy] at hxb
+  cases hxb
+  exact decode_child hr hy hc
 
 /-- Every node the dependency table in use marks is below `N`. -/
 def MarksBelow (inp : parse.Input) (N : Nat) : Prop :=
@@ -162,7 +166,9 @@ theorem DepClosed.grow {a b : parse.Input} (h : DepClosed b) (hok : StoreOK b.t.
 
 theorem ConstReach.mono {a b : scope_backend.Storage} (hx : TermArenasExtend a b) {c n : U32}
     (h : ConstReach (termCell a) c n) : ConstReach (termCell b) c n := by
-  sorry
+  induction h with
+  | here hxa hn => exact .here (hx.cells _ _ hxa) hn
+  | child hxa hc _ ih => exact .child (hx.cells _ _ hxa) hc ih
 
 /-- `inductive::validate_all`'s loop (`inductive.rs:820-836`): the type of every name it revisits, and every
 rule right-hand side of a recursor among them, names only constants declared in the input it starts from. -/
