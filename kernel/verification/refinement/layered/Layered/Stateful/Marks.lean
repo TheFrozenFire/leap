@@ -401,11 +401,127 @@ private theorem universes_default_leases {u : term.Universes}
   obtain ⟨h1, h2⟩ := intern_leases hi1
   exact ⟨by rw [h1, arena_default_leases ha], by rw [h2, interner_default_leases hi]⟩
 
+private theorem initMapFlat {K V : Type} {m : storage.Map K V}
+    (h : storage.Map.Insts.CoreDefaultDefault.default K V = .ok m) : m.flat = none := by
+  unfold storage.Map.Insts.CoreDefaultDefault.default at h
+  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  cases Result.ok_injective h
+  rfl
+
+private theorem initDeclMap {m : storage.Map U32 (alloc.sync.Arc env.Decl)}
+    (h : storage.Map.Insts.CoreDefaultDefault.default U32 (alloc.sync.Arc env.Decl) = .ok m)
+    (n : U32) : lookupDeclInMap m n = .ok none := by
+  unfold storage.Map.Insts.CoreDefaultDefault.default at h
+  obtain ⟨hm, hhm, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  cases Result.ok_injective h
+  unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at hhm
+  obtain ⟨_, -, hhm⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hhm
+  cases Result.ok_injective hhm
+  unfold lookupDeclInMap storage.Map.get
+  rw [hashmap_get _ _ _ (f := id) (fun _ => rfl) _ lawfulEq_u32]
+  simp [KernelModel.FiniteMap.empty, core.option.Option.is_none]
+
+private theorem initEnvMaps {ev : env.Environment} (h : env.Environment.new = .ok ev) :
+    (∀ n, lookupDeclInMap ev.decls n = .ok none) ∧ ev.name_map.flat = none ∧
+    ev.name_intern.flat = none ∧ ev.decls.flat = none := by
+  unfold env.Environment.new at h
+  obtain ⟨ev0, newRun, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  simp only [alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from, bind_ok] at h
+  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, intern, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨⟨_, back⟩, mapMut, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, names, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  cases (Result.ok_injective h).symm
+  unfold env.Environment.name_map_mut alloc.sync.Arc.make_mut at mapMut
+  obtain ⟨⟨_, _⟩, _, mapMut⟩ := Leap.Refinement.Fixpoint.bind_eq_ok mapMut
+  simp only [bind_ok] at mapMut
+  rcases Prod.mk.inj (Result.ok_injective mapMut) with ⟨rfl, rfl⟩
+  unfold env.Environment.Insts.CoreDefaultDefault.default at newRun
+  obtain ⟨decls, declsRun, newRun⟩ := Leap.Refinement.Fixpoint.bind_eq_ok newRun
+  obtain ⟨_, _, newRun⟩ := Leap.Refinement.Fixpoint.bind_eq_ok newRun
+  obtain ⟨nameMap, mapRun, newRun⟩ := Leap.Refinement.Fixpoint.bind_eq_ok newRun
+  obtain ⟨_, _, newRun⟩ := Leap.Refinement.Fixpoint.bind_eq_ok newRun
+  obtain ⟨_, internRun, newRun⟩ := Leap.Refinement.Fixpoint.bind_eq_ok newRun
+  iterate 5 obtain ⟨_, _, newRun⟩ := Leap.Refinement.Fixpoint.bind_eq_ok newRun
+  cases (Result.ok_injective newRun).symm
+  unfold alloc.sync.Arc.default at declsRun mapRun
+  exact ⟨initDeclMap declsRun, (map_insert_flat names).trans (initMapFlat mapRun),
+    (map_insert_flat intern).trans (initMapFlat internRun), initMapFlat declsRun⟩
+
+private theorem initLiveEnv {t : term.Terms} {ev : env.Environment}
+    (h : env.Environment.new = .ok ev) (tables : NameTablesOK ev)
+    (decls : ∀ n, lookupDeclInMap ev.decls n = .ok none) :
+    EnvOK t ev synthetic.Context.LIVE (fun _ => none) := by
+  have emptyRows : EnvRows ev (fun _ => none) := by
+    constructor
+    · exact decls
+    all_goals simp [env_new_cache h]
+  refine ⟨emptyRows, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, tables.1, ?_⟩
+  all_goals
+    first
+    | simp
+    | (intro text n _ hr
+       rw [resolve_live_get _ _ _ (by simp [synthetic.Context.LIVE])] at hr
+       obtain ⟨o, ho, hr⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hr
+       cases Result.ok_injective hr
+       exact tables.2.2.2.2.2.1 text n ho)
+
 /-- `Input::new` establishes full `Rep` at `K.init` with empty ghost rows and marks. -/
 theorem rep_init {threads : NonZeroUsize} {s : parse.Input} {ctr : Nat}
     (hcall : parse.Input.new threads = .ok s) :
     Rep s Model.K.init ⟨fun _ => none, []⟩ ctr := by
-  sorry
+  obtain ⟨terms, env, notFailed, noTx, noUndo, views, nameMap, levelMap, exprMap, cached, packageHolder,
+    baseHolder, noStores, noJobs, literals, fingerprints, notRecording⟩ := input_new_rep hcall
+  obtain ⟨keys, shape, compact, notWriting, noDeclsLedger, noNamesLedger, nameLease, keyLease,
+    savedUndo, nameFlat, keyFlat⟩ := env_new_rep env
+  obtain ⟨store, levelWF, inst, noTerms, onlyZero⟩ := terms_new_invariants terms
+  obtain ⟨packedLease, extraLease, argsLease, maskLease, natsLease, strsLease, freeLease,
+    headsLease, prevLease, levelsLease, mapLease, packedFlat, extraFlat, argsFlat, maskFlat,
+    natsFlat, strsFlat, freeFlat, levelsFlat, mapFlat, hints, base⟩ := terms_new_rep terms
+  obtain ⟨decls, nameMapFlat, internFlat, declsFlat⟩ := initEnvMaps env
+  have live := initLiveEnv (t := s.t) env keys.tables decls
+  have names : TermNamesIn s.t s.env.names := by
+    constructor
+    · intro i u read
+      rw [onlyZero i] at read
+      by_cases zero : i = 0
+      · simp only [inputNewSrcLevels, zero, ↓reduceIte] at read
+        cases read
+        trivial
+      · simp [inputNewSrcLevels, zero] at read
+    · intro i term read
+      rw [noTerms i] at read
+      cases read
+  have phys : RepPhys s (fun _ => none) := by
+    refine ⟨⟨live.table, keys, ⟨store, levelWF, inst⟩, names, ?_, ?_, ?_,
+      ⟨packedFlat, extraFlat, argsFlat, maskFlat, natsFlat, strsFlat, freeFlat, levelsFlat,
+        mapFlat, nameFlat, keyFlat, nameMapFlat, internFlat, declsFlat⟩,
+      ⟨hints, base⟩, compact,
+      ⟨noDeclsLedger, noNamesLedger, nameLease, keyLease, packedLease, extraLease, argsLease,
+        maskLease, natsLease, strsLease, freeLease, headsLease, prevLease, levelsLease, mapLease, savedUndo⟩,
+      input_new_depsTail hcall⟩, shape, live⟩
+    all_goals simp [EnvNamesIn, EnvHandlesIn, QuotKindValid]
+  have rows : RepRows s Model.K.init ⟨fun _ => none, []⟩ := by
+    refine ⟨live.table, ?_, ?_, ?_, ?_⟩
+    all_goals simp [Model.K.init, Model.allRows, DeclIdentityOK, SafeBlockRefs]
+  have marks : RepMarks s Model.K.init ⟨fun _ => none, []⟩ ctr := by
+    refine ⟨?_, views, ⟨nameMap, levelMap, exprMap⟩, noTx, ?_, ?_, env_new_journaled env,
+      ?_, ?_, ?_, fun _ => noUndo, ?_, ?_, ?_, ?_⟩
+    all_goals
+      first
+      | (simp [Model.K.init]; done)
+      | (constructor <;> simp [Model.K.init])
+  have caches : RepCaches s ⟨fun _ => none, []⟩ := by
+    refine ⟨cached, packageHolder, baseHolder, ?_, ?_, input_new_entryPhys hcall, literals, fingerprints,
+      ⟨notRecording, notWriting⟩⟩
+    all_goals simp [noStores]
+  have jobs : RepJobs s Model.K.init ⟨fun _ => none, []⟩ := by
+    refine ⟨?_, ⟨?_, ?_⟩⟩
+    all_goals simp [noJobs, Model.K.init, deferredIndices]
+  exact ⟨notFailed, rfl, phys, rows, marks, caches, jobs⟩
 
 private theorem nameKeyDenotes_mono {k k' : Nat → Option env.NameKey}
     (hx : ∀ i x, k i = some x → k' i = some x) {n : U32} {sp : Lean.Name} (h : NameKeyDenotes k n sp) :

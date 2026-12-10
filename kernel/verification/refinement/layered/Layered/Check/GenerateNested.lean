@@ -854,7 +854,53 @@ theorem generate_auxiliary_split {inp out : parse.Input} {checks checksOut : nbe
       inductive.Nested.check_container_levels nst inpA res (alloc.vec.Vec.deref ilsA) = Result.ok (.Ok (), inpB) ∧
       ils.val = ilsA.val.take inds.val.length ∧ ils.val.length = inds.val.length ∧
       inductive.Nested.restore_recursors nst inpB generated recmap = Result.ok (.Ok restored, out) := by
-  sorry
+  unfold inductive.generate_auxiliary at h
+  obtain ⟨⟨ra, inpA, checks1⟩, hgen, g1⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at g1
+  obtain ⟨ra1, hmeA, g2⟩ := bind_eq_ok g1
+  cases ra1 with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective g2)).1
+  | Ok valA =>
+  obtain ⟨generated, rec1, refl1, res1, ilsA⟩ := valA
+  have hra := map_err_eq hmeA _ rfl
+  subst hra
+  try simp only at g2
+  obtain ⟨⟨rb, inpB⟩, hccl, g3⟩ := bind_eq_ok g2
+  try simp only [Aeneas.Std.uncurry_apply_pair] at g3
+  cases rb with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective g3)).1
+  | Ok ub =>
+  cases ub
+  try simp only at g3
+  obtain ⟨s3, hs3, g4⟩ := bind_eq_ok g3
+  obtain ⟨ils1, hils1, g5⟩ := bind_eq_ok g4
+  obtain ⟨⟨rc, inpC⟩, hrr, g6⟩ := bind_eq_ok g5
+  try simp only [Aeneas.Std.uncurry_apply_pair] at g6
+  obtain ⟨rc1, hmeC, g7⟩ := bind_eq_ok g6
+  cases rc1 with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective g7)).1
+  | Ok val1 =>
+  have hrc := map_err_eq hmeC _ rfl
+  subst hrc
+  try simp only at g7
+  have g8 := Result.ok_injective g7
+  simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at g8
+  obtain ⟨⟨rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl⟩ := g8
+  have hs3v : s3.val = ilsA.val.take inds.val.length ∧ inds.val.length ≤ ilsA.val.length := by
+    simp only [alloc.vec.Vec.index, core.slice.index.SliceIndexRangeToUsizeSlice.index] at hs3
+    split at hs3
+    · rename_i hc
+      cases Result.ok_injective hs3
+      refine ⟨by simp [List.slice, Slice.len]; rfl, ?_⟩
+      have hc' : inds.val.length ≤ ilsA.slice.val.length := by simpa [Slice.len, alloc.vec.Vec.deref] using hc
+      exact hc'
+    · simp at hs3
+  have hilsv : ils1.val = s3.val := by
+    have hsp := alloc.slice.Slice.to_vec_spec core.clone.CloneU32 s3 (fun _ _ => rfl)
+    rw [hils1, WP.spec_ok] at hsp
+    rw [hsp]; rfl
+  exact ⟨inpA, inpB, generated, ilsA, hgen, hccl, by rw [hilsv, hs3v.1],
+    by rw [hilsv, hs3v.1, List.length_take, Nat.min_eq_left hs3v.2], hrr⟩
 
 #print axioms generate_auxiliary_split
 
@@ -924,7 +970,116 @@ theorem generate_nested_split {input out : parse.Input} {checks checksOut : nbe.
       inductive.check_computation_rules input11 checks7 (alloc.vec.Vec.deref decls) =
         Result.ok (.Ok (), input12, checks8) ∧
       inductive.install_rules input12 checks8 (alloc.vec.Vec.deref decls) = Result.ok (out, checksOut) := by
-  sorry
+  unfold inductive.generate_nested at h
+  obtain ⟨mayNest, hmay, h⟩ := bind_eq_ok h
+  cases mayNest with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    obtain ⟨⟨r, _, _⟩, -, h⟩ := bind_eq_ok h
+    cases r with
+    | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+    | Ok val =>
+      obtain ⟨_, _, _, _, _⟩ := val
+      have fields := core.result.Result.Ok.inj (Prod.mk.inj (Result.ok_injective h)).1
+      exact (hnz (congrArg (fun x => x.2.2.2.1) fields).symm).elim
+  | true =>
+    simp only [↓reduceIte] at h
+    obtain ⟨⟨created, inp1, checks1⟩, hnew, h⟩ := bind_eq_ok h
+    rcases created with nst | err
+    swap
+    · cases (Prod.mk.inj (Result.ok_injective h)).1
+    obtain ⟨⟨replaced, nst1, inp2⟩, hreplace, h⟩ := bind_eq_ok h
+    rcases replaced with ⟨⟩ | err
+    swap
+    · cases (Prod.mk.inj (Result.ok_injective h)).1
+    obtain ⟨grouped, hgroup, h⟩ := bind_eq_ok h
+    rcases grouped with order | err
+    swap
+    · cases (Prod.mk.inj (Result.ok_injective h)).1
+    try simp only [bind_ok] at h
+    split at h
+    · obtain ⟨_, -, h⟩ := bind_eq_ok h
+      cases (Prod.mk.inj (Result.ok_injective h)).1
+    · obtain ⟨nst2, hset, h⟩ := bind_eq_ok h
+      obtain ⟨⟨naming, inp3⟩, hnames, h⟩ := bind_eq_ok h
+      rcases naming with names | err
+      swap
+      · cases (Prod.mk.inj (Result.ok_injective h)).1
+      obtain ⟨auxrecnames, recmap⟩ := names
+      obtain ⟨⟨aux, inp4, saved⟩, haux, h⟩ := bind_eq_ok h
+      rcases aux with aux | err
+      swap
+      · cases (Prod.mk.inj (Result.ok_injective h)).1
+      obtain ⟨rec, refl, level, idxLevels, restored⟩ := aux
+      obtain ⟨⟨rank, inp5⟩, hrank, h⟩ := bind_eq_ok h
+      rcases rank with ⟨⟩ | err
+      swap
+      · cases (Prod.mk.inj (Result.ok_injective h)).1
+      obtain ⟨checks4, hreset, h⟩ := bind_eq_ok h
+      obtain ⟨⟨d, inp6⟩, hdeclare, h⟩ := bind_eq_ok h
+      obtain ⟨status, hm, h⟩ := bind_eq_ok h
+      rcases status with ⟨⟩ | err
+      swap
+      · cases (Prod.mk.inj (Result.ok_injective h)).1
+      have hdeclareOk := map_err_eq hm () rfl
+      obtain ⟨⟨oc, inp7, checks5⟩, horig, h⟩ := bind_eq_ok h
+      obtain ⟨status, hm, h⟩ := bind_eq_ok h
+      rcases status with ⟨⟩ | err
+      swap
+      · cases (Prod.mk.inj (Result.ok_injective h)).1
+      have horigOk := map_err_eq hm () rfl
+      obtain ⟨⟨occ, inp8, checks6⟩, hocc, h⟩ := bind_eq_ok h
+      obtain ⟨status, hm, h⟩ := bind_eq_ok h
+      rcases status with ⟨⟩ | err
+      swap
+      · cases (Prod.mk.inj (Result.ok_injective h)).1
+      have hoccOk := map_err_eq hm () rfl
+      obtain ⟨i0, hi0, h⟩ := bind_eq_ok h
+      obtain ⟨⟨cs, inp9⟩, hctors, h⟩ := bind_eq_ok h
+      obtain ⟨status, hm, h⟩ := bind_eq_ok h
+      rcases status with ⟨⟩ | err
+      swap
+      · cases (Prod.mk.inj (Result.ok_injective h)).1
+      have hctorsOk := map_err_eq hm () rfl
+      obtain ⟨depCtx, hctx, h⟩ := bind_eq_ok h
+      simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
+      obtain ⟨known, hknown, h⟩ := bind_eq_ok h
+      obtain ⟨deps, hdeps, h⟩ := bind_eq_ok h
+      obtain ⟨status, hm, h⟩ := bind_eq_ok h
+      rcases status with ⟨⟩ | err
+      swap
+      · cases (Prod.mk.inj (Result.ok_injective h)).1
+      have hdepsOk := map_err_eq hm () rfl
+      obtain ⟨without, hwithout, h⟩ := bind_eq_ok h
+      obtain ⟨⟨d2, inp10⟩, hdecl, h⟩ := bind_eq_ok h
+      obtain ⟨status, hm, h⟩ := bind_eq_ok h
+      rcases status with ⟨⟩ | err
+      swap
+      · cases (Prod.mk.inj (Result.ok_injective h)).1
+      have hdeclOk := map_err_eq hm () rfl
+      obtain ⟨⟨rest, inp11, checks7⟩, hrest, h⟩ := bind_eq_ok h
+      obtain ⟨status, hm, h⟩ := bind_eq_ok h
+      rcases status with ⟨⟩ | err
+      swap
+      · cases (Prod.mk.inj (Result.ok_injective h)).1
+      have hrestOk := map_err_eq hm () rfl
+      obtain ⟨⟨rules, inp12, checks8⟩, hrules, h⟩ := bind_eq_ok h
+      obtain ⟨status, hm, h⟩ := bind_eq_ok h
+      rcases status with ⟨⟩ | err
+      swap
+      · cases (Prod.mk.inj (Result.ok_injective h)).1
+      have hrulesOk := map_err_eq hm () rfl
+      obtain ⟨⟨finished, finalChecks⟩, hinstall, h⟩ := bind_eq_ok h
+      have fields := Result.ok_injective h
+      simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at fields
+      obtain ⟨⟨rfl, rfl, rfl, hcount, rfl, rfl⟩, rfl, rfl⟩ := fields
+      cases hcount
+      exact ⟨nst, nst1, nst2, inp1, inp2, inp3, inp4, inp5, inp6, inp7, inp8, inp9, inp10, inp11, inp12,
+        checks1, checks4, checks5, checks6, checks7, checks8, saved, auxrecnames, recmap, without, i0, depCtx, known,
+        hmay, hnew, hreplace, rfl, ⟨order, hgroup⟩, hset, hnames, haux, hrank, hreset,
+        by simpa only [hdeclareOk] using hdeclare, by simpa only [horigOk] using horig,
+        by simpa only [hoccOk] using hocc, slice_index_usize_eq hi0, by simpa only [hctorsOk] using hctors,
+        hctx, hknown, hdepsOk ▸ hdeps, hwithout, hdeclOk ▸ hdecl, hrestOk ▸ hrest, hrulesOk ▸ hrules, hinstall⟩
 
 #print axioms generate_nested_split
 
@@ -1074,8 +1229,31 @@ theorem subst_level_grow {t t1 : term.Terms} {l r : U32} {ps us : Slice U32}
     (h : term.Terms.subst_level t l ps us = Result.ok (r, t1))
     (hus : StoreOK t.u.levels t.scope → ∀ x ∈ us.val, x.val < arenaLen t.u.levels) :
     t1 = { t with u := t1.u } ∧ TermsGrow t t1 := by
-  sorry
-
+  unfold term.Terms.subst_level at h
+  obtain ⟨⟨r0, u1⟩, hsu, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  refine ⟨rfl, fun hok hw hinst => ?_⟩
+  -- the substitution reads the level first, so it is in the arena
+  have hl : l.val < arenaLen t.u.levels := by
+    have hsu' := hsu
+    unfold term.Universes.subst_level at hsu'
+    dsimp only at hsu'
+    split at hsu'
+    · obtain ⟨⟨o, a, i⟩, hsub, -⟩ := bind_eq_ok hsu'
+      unfold verified_level_subst.substitute at hsub
+      obtain ⟨i0, hi0, hsub⟩ := bind_eq_ok hsub
+      simp only [lift] at hi0
+      cases Result.ok_injective hi0
+      obtain ⟨node, hget, -⟩ := bind_eq_ok hsub
+      have hc := index_cell_iff.mp hget
+      rw [cast_usize_val] at hc
+      exact ArenaWF.some_lt hw.mem hc
+    · obtain ⟨_, _, h'⟩ := bind_eq_ok hsu'
+      simp at h'
+  obtain ⟨lv, hlv⟩ := lvlEval_exists hw _ l rfl hl
+  obtain ⟨vals, hvals⟩ := lvlEval_list hw us.val (hus hok)
+  obtain ⟨hw1, hx1, -⟩ := universes_subst_level_lvlEval hw hvals hlv hsu
+  exact ⟨hok.mono_levels hx1 hw1.mem, hw1, hinst.level_grow hx1, TermArenasExtend.refl _, hx1⟩
 /-- `Nested::check_container_levels`'s loop (`inductive.rs:2601-2626`) substitutes and compares levels:
 only the terms change, and they grow. -/
 theorem check_container_levels_loop_ok (index_levels : Slice U32) (n : inductive.Nested) (result : U32) :
@@ -1083,7 +1261,104 @@ theorem check_container_levels_loop_ok (index_levels : Slice U32) (n : inductive
       (out : (core.result.Result Unit (error_ast.Error error.Diagnostic)) × parse.Input),
       inductive.Nested.check_container_levels_loop0 index_levels iter n inp result = Result.ok out →
       out.2 = { inp with t := out.2.t } ∧ TermsGrow inp.t out.2.t := by
-  sorry
+  partial_induct inductive.Nested.check_container_levels_loop0
+  intro loop ih iter inp out h
+  obtain ⟨⟨entry, next⟩, -, h⟩ := bind_eq_ok h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases entry with
+  | none =>
+    cases Result.ok_injective h
+    exact ⟨rfl, TermsGrow.refl _⟩
+  | some entry =>
+    obtain ⟨aux, occ⟩ := entry
+    simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
+    obtain ⟨head, -, h⟩ := bind_eq_ok h
+    obtain ⟨view, hv, h⟩ := bind_eq_ok h
+    cases view with
+    | Const container empty =>
+      try simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
+      obtain ⟨args, hargs, h⟩ := bind_eq_ok h
+      have argsBound (t : term.Terms) (scopeEq : t.scope = inp.t.scope)
+          (hok : StoreOK t.u.levels t.scope) : ∀ l ∈ args.data.val, l.val < arenaLen t.u.levels := by
+        cases empty
+        · simp only [Bool.false_eq_true, ↓reduceIte] at hargs
+          have viewRead := hv
+          unfold scope_backend.Storage.view_node at viewRead
+          simp only [lift, bind_ok] at viewRead
+          obtain ⟨_, hp, _⟩ := bind_eq_ok viewRead
+          have packed := arenaCell_of_index (α := scope_backend.PackedNode) hp
+          rw [cast_usize_val] at packed
+          rw [← scopeEq] at packed hv hargs
+          obtain ⟨raw, hraw⟩ := hok.terms.decodes head (hok.terms.store.packed.some_lt packed)
+          obtain ⟨node, cell⟩ := rawTermDenotes_cell hraw
+          obtain ⟨p, ls, us, hpc, hcl, hus, rfl, _⟩ := view_node_cell hv cell
+          unfold scope_backend.Storage.const_universe_args at hargs
+          simp only [lift, bind_ok] at hargs
+          obtain ⟨p', hp', hargs⟩ := bind_eq_ok hargs
+          have packed' := arenaCell_of_index (α := scope_backend.PackedNode) hp'
+          rw [cast_usize_val, hpc] at packed'
+          cases Option.some.inj packed'
+          have argsVal := const_universe_args_spec hok.terms.store.level_args hok.terms.store.levelArgsBound hcl hargs
+          have usVal := universeArgsOfList_toList hus
+          rw [argsVal, ← usVal]
+          exact hok.terms.levelsIn _ _ cell
+        · simp only [↓reduceIte] at hargs
+          rw [smallvec_new_val hargs]
+          simp
+      obtain ⟨r, -, h⟩ := bind_eq_ok h
+      cases r with
+      | Err _ =>
+        cases Result.ok_injective h
+        exact ⟨rfl, TermsGrow.refl _⟩
+      | Ok d =>
+        simp only at h
+        split at h
+        · obtain ⟨params, -, h⟩ := bind_eq_ok h
+          obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+          have hs2v : s2.val = args.data.val := by
+            unfold smallvec.SmallVec.as_slice at hs2
+            cases Result.ok_injective hs2
+            rfl
+          obtain ⟨⟨level, t0⟩, hsl, h⟩ := bind_eq_ok h
+          obtain ⟨ht0, hg0⟩ := subst_level_grow hsl fun hok x hx =>
+            argsBound inp.t rfl hok x (by rwa [← hs2v])
+          obtain ⟨b, -, h⟩ := bind_eq_ok h
+          split at h
+          · obtain ⟨i1, -, h⟩ := bind_eq_ok h
+            obtain ⟨⟨o1, it2⟩, -, h⟩ := bind_eq_ok h
+            try simp only [Aeneas.Std.uncurry_apply_pair] at h
+            obtain ⟨r1, -, h⟩ := bind_eq_ok h
+            cases r1 with
+            | Err _ =>
+              obtain ⟨e1, -, h⟩ := bind_eq_ok h
+              cases Result.ok_injective h
+              exact ⟨rfl, hg0⟩
+            | Ok val1 =>
+              obtain ⟨s5, hs5, h⟩ := bind_eq_ok h
+              rw [hs2] at hs5
+              cases Result.ok_injective hs5
+              obtain ⟨⟨index1, t1⟩, hsl1, h⟩ := bind_eq_ok h
+              obtain ⟨ht1, hg1⟩ := subst_level_grow hsl1 fun hok x hx =>
+                argsBound t0 (by rw [ht0]) hok x (by rwa [← hs2v])
+              obtain ⟨i2, -, h⟩ := bind_eq_ok h
+              obtain ⟨b1, -, h⟩ := bind_eq_ok h
+              split at h
+              · obtain ⟨hrec, hgrec⟩ := ih _ _ _ h
+                exact ⟨by rw [hrec], (hg0.trans hg1).trans hgrec⟩
+              · obtain ⟨e, -, h⟩ := bind_eq_ok h
+                cases Result.ok_injective h
+                exact ⟨rfl, hg0.trans hg1⟩
+          · obtain ⟨e, -, h⟩ := bind_eq_ok h
+            cases Result.ok_injective h
+            exact ⟨rfl, hg0⟩
+        · obtain ⟨e, -, h⟩ := bind_eq_ok h
+          cases Result.ok_injective h
+          exact ⟨rfl, TermsGrow.refl _⟩
+    | _ =>
+      all_goals
+        obtain ⟨e, -, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        exact ⟨rfl, TermsGrow.refl _⟩
 
 /-- `Nested::check_container_levels` (`inductive.rs:2600-2627`) compares the auxiliary types' index
 levels with their containers' universe levels: only the terms, which grow and keep their invariants,

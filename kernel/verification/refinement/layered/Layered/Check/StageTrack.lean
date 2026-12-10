@@ -389,7 +389,53 @@ theorem fresh_universe_spell {ev ev' : env.Environment} {ps : Slice U32} {n : U3
     NameTablesOK ev' ∧ (∀ K ∈ spellingStrings, nameGet ev' (toStr K) = nameGet ev (toStr K)) ∧
       ev'.name_map.flat = ev.name_map.flat ∧
       ArenaExtends ev.name_keys ev'.name_keys := by
-  sorry
+  unfold inductive.fresh_universe at h
+  obtain ⟨s0, hs0, h⟩ := bind_eq_ok h
+  have hs0' : s0 = "u" := stringOfStr_toStr (lit_fits _ (by decide)) hs0
+  subst hs0'
+  obtain ⟨out, hout, h⟩ := bind_eq_ok h
+  obtain ⟨hU, -⟩ := fresh_universe_loop_ok ps ev hnt.1 _ _ _ hout (.inl rfl)
+  obtain ⟨enc, henc, h⟩ := bind_eq_ok h
+  simp only [alloc.string.String.Insts.CoreOpsDerefDerefStr.deref] at henc
+  obtain ⟨hhead, hchars⟩ := universeText_chars hU
+  have hmap := strOfString_ascii henc fun c hc => (hchars c hc).1
+  have hencHead : (enc.val.map (·.val)).head? = some 117 := by
+    rw [hmap, List.head?_map, hhead]; rfl
+  have hne : enc.val ≠ [] := fun he => by rw [he] at hencHead; simp at hencHead
+  have h35 : ∀ x, enc.val.head? = some x → x.val ≠ 35 := fun x hx => by
+    rw [List.head?_map, hx] at hencHead
+    simp at hencHead
+    omega
+  have hb : ∀ x ∈ enc.val, x.val ≠ 46 ∧ x.val ≠ 194 := fun x hx => by
+    have hm : x.val ∈ out.toList.map Char.toNat := by rw [← hmap]; exact List.mem_map_of_mem hx
+    obtain ⟨c, hc, hcx⟩ := List.mem_map.mp hm
+    have := hchars c hc
+    omega
+  unfold env.Environment.name at h
+  obtain ⟨m0, hm0, h⟩ := bind_eq_ok h
+  simp only [lift] at hm0
+  cases Result.ok_injective hm0
+  obtain ⟨o, -, h⟩ := bind_eq_ok h
+  cases o with
+  | some n0 =>
+    cases Result.ok_injective h
+    exact ⟨hnt, fun _ _ => rfl, rfl, ArenaExtends.refl _⟩
+  | none =>
+    obtain ⟨bytes, hbytes, h⟩ := bind_eq_ok h
+    simp only [core.str.Str.as_bytes] at hbytes
+    cases Result.ok_injective hbytes
+    have hpos : 0 < enc.val.length := List.length_pos_iff.mpr hne
+    have hstr := (name_loop_plain enc enc ev 0#u32 0#usize 0#usize (n, ev') h rfl (fun x hx => (hb x hx).1)
+      hpos).2 (Nat.zero_le _) rfl rfl
+    obtain ⟨hnt', hgets, -, hxk⟩ := str_name_tables hnt hc hstr
+    have hflat := (str_name_flat hnt hstr).2
+    have hdisp : ∀ ev0 d, keyDisplay ev0 (.Str 0#u32 enc) = Result.ok (some d) → d = enc :=
+      fun _ _ hd => keyDisplay_root_plain hd hne h35 hb
+    refine ⟨hnt', fun K hK => ?_, hflat, hxk⟩
+    rcases hgets (toStr K) with h1 | ⟨d, hd, hdq, -⟩
+    · exact h1
+    · have hk : toStr K = enc := hdq.trans (hdisp _ _ hd)
+      exact absurd (by rw [hk]; exact hencHead) (spellingStrings_head hK)
 
 theorem CacheTrack.fresh_universe {cap inp : parse.Input} {ev' : env.Environment} {ps : Slice U32} {n : U32}
     (T : CacheTrack cap inp) (hc : inp.env.compact_name_intern = none)
@@ -435,12 +481,24 @@ theorem check_recursor_rules_trackP {P : parse.Input → Prop} (hP : TrackPred P
 theorem check_computation_rules_loop_trackP {P : parse.Input → Prop} (hP : TrackPred P) : ∀ (iter : core.slice.iter.Iter env.Decl) (inp : parse.Input)
     (checks : nbe.Store) (res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × nbe.Store),
     inductive.check_computation_rules_loop iter inp checks = Result.ok res → P inp → P res.2.1 := by
-  sorry
+  partial_induct inductive.check_computation_rules_loop
+  intro loop ih iter inp checks res h T
+  obtain ⟨⟨o, iter1⟩, -, h⟩ := bind_eq_ok h
+  cases o with
+  | none => cases Result.ok_injective h; exact T
+  | some d =>
+    obtain ⟨⟨r, i1, ch1⟩, hc, h⟩ := bind_eq_ok h
+    have T' := check_recursor_rules_trackP hP hc T
+    cases r with
+    | Ok _ => exact ih _ _ _ _ h T'
+    | Err _ => cases Result.ok_injective h; exact T'
 
 theorem check_computation_rules_trackP {P : parse.Input → Prop} (hP : TrackPred P) {inp out : parse.Input} {decls : Slice env.Decl}
     {checks checks' : nbe.Store} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : inductive.check_computation_rules inp checks decls = Result.ok (r, out, checks')) (T : P inp) : P out := by
-  sorry
+  unfold inductive.check_computation_rules at h
+  obtain ⟨iter, -, h⟩ := bind_eq_ok h
+  exact check_computation_rules_loop_trackP hP _ _ _ _ h T
 
 theorem install_rules_trackP {P : parse.Input → Prop} (hP : TrackPred P) {inp out : parse.Input} {decls : Slice env.Decl}
     {checks checks' : nbe.Store} (h : inductive.install_rules inp checks decls = Result.ok (out, checks')) (T : P inp)

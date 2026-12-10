@@ -1,6 +1,7 @@
 import Layered.Stateful.StepSim
 import LeapRefinement.Host.Generated.Bodies
 import LeapRefinement.Host.Transfer.Exclusive
+import LeapRefinement.Host.RunDraws
 
 /-!
 # The concurrent run against the derived kernel cores
@@ -150,7 +151,61 @@ theorem checkpointAfterFlush_ok_owner {s s' : parse.Input} {drawAns : Option U64
     (hcore : (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint_after_flush s drawAns).run q =
       .ok ((.Ok cp, s'), rest)) :
     drawAns = some cp.owner := by
-  sorry
+  have bind_ok : ∀ {α β : Type} {f : Leap.Host.Core Leap.Host.Generated.signature α}
+      {g : α → Leap.Host.Core Leap.Host.Generated.signature β} {q rest : Leap.Host.Cursor Leap.Host.Generated.signature}
+      {v : β}, Leap.Host.bindCore f g q = .ok (v, rest) → ∃ x mid, f q = .ok (x, mid) ∧ g x mid = .ok (v, rest) := by
+    intro α β f g q rest v h
+    unfold Leap.Host.bindCore at h
+    obtain ⟨⟨x, mid⟩, h1, h2⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    exact ⟨x, mid, h1, h2⟩
+  have lift_ok : ∀ {α : Type} {v : Result α} {q rest : Leap.Host.Cursor Leap.Host.Generated.signature} {x : α},
+      (Leap.Host.Occurrence.Body.lift v).eval (Leap.Host.Occurrence.Body.lift v).entry q = .ok (x, rest) → v = .ok x :=
+    fun h => liftCore_ok (by rw [← Leap.Host.Occurrence.Body.lift_eval]; exact h)
+  unfold Leap.Host.Occurrence.Body.run at hcore
+  unfold Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint_after_flush at hcore
+  rw [Leap.Host.Occurrence.Body.bind_eval_ok_iff] at hcore
+  obtain ⟨a, mid, h1, h2⟩ := bind_ok hcore
+  have hor := lift_ok h1
+  cases a with
+  | Ok val =>
+    have hdraw : drawAns = some val := by
+      cases drawAns with
+      | none => simp [core.option.Option.ok_or] at hor
+      | some v => simp [core.option.Option.ok_or] at hor; rw [hor]
+    rw [hdraw]
+    dsimp only at h2
+    rw [Leap.Host.Occurrence.Body.bind_eval_ok_iff] at h2
+    obtain ⟨t, m2, -, h3⟩ := bind_ok h2
+    rw [Leap.Host.Occurrence.Body.bind_eval_ok_iff] at h3
+    obtain ⟨⟨r1, e⟩, m3, -, h4⟩ := bind_ok h3
+    have h5 := lift_ok h4
+    have owner_of : ∀ {x : core.result.Result parse.transaction.Checkpoint
+        (error_ast.Error error.Diagnostic) × parse.Input}, Result.ok x = Result.ok (.Ok cp, s') →
+        (match x.1 with | .Ok c => some c.owner | .Err _ => none) = some cp.owner :=
+      fun h => by rw [Result.ok_injective h]
+    cases r1 with
+    | Ok val1 =>
+      try dsimp only at h5
+      obtain ⟨_, -, h5⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h5
+      obtain ⟨_, -, h5⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h5
+      obtain ⟨_, -, h5⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h5
+      obtain ⟨⟨_, _⟩, -, h5⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h5
+      obtain ⟨⟨_, _⟩, -, h5⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h5
+      obtain ⟨_, -, h5⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h5
+      obtain ⟨_, -, h5⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h5
+      simpa using owner_of h5
+    | Err err =>
+      try dsimp only at h5
+      have h6 := owner_of h5
+      simp at h6
+  | Err err =>
+    dsimp only at h2
+    have h3 := lift_ok h2
+    obtain ⟨_, -, h4⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h3
+    have h6 := congrArg (fun x : core.result.Result parse.transaction.Checkpoint
+        (error_ast.Error error.Diagnostic) × parse.Input =>
+        match x.1 with | .Ok _ => true | .Err _ => false) (Result.ok_injective h4)
+    simp at h6
 
 theorem replyDraw_drawReply (o : Option UInt64) : Leap.Host.replyDraw (Leap.Host.drawReply o) = o := by
   cases o with
@@ -271,74 +326,6 @@ theorem concurrent_owner_fresh {σ : ConcurrentRuntime} {idx : Nat} {st : HostSt
   rcases Nat.lt_or_gt_of_ne (hfresh oid hoid) with h | h
   · exact Leap.Host.DrawReplay.ordered_return_owners_ne run h hr' hret hans' hans (by rw [heq])
   · exact Leap.Host.DrawReplay.ordered_return_owners_ne run h hret hr' hans hans' (by rw [heq])
-
-/-- Two distinct members of a pairwise-related list are related one way or the other. -/
-theorem pairwise_mem_order {α : Type} {R : α → α → Prop} {l : List α} (h : l.Pairwise R) {a b : α}
-    (ha : a ∈ l) (hb : b ∈ l) (hne : a ≠ b) : R a b ∨ R b a := by
-  induction h with
-  | nil => cases ha
-  | @cons x xs hx _ ih =>
-    rcases List.mem_cons.mp ha with rfl | ha'
-    · rcases List.mem_cons.mp hb with rfl | hb'
-      · exact absurd rfl hne
-      · exact .inl (hx b hb')
-    · rcases List.mem_cons.mp hb with rfl | hb'
-      · exact .inr (hx a ha')
-      · exact ih ha' hb'
-
-theorem drawProjection_position_ge {p : Nat} (start : Nat) (log : List (Option (Leap.Host.DrawEvent p))) :
-    ∀ d ∈ Leap.Host.drawProjection start log, start ≤ d.position := by
-  induction log generalizing start with
-  | nil => simp [Leap.Host.drawProjection]
-  | cons e log ih =>
-    intro d hd
-    rcases e with _ | ⟨r⟩ | ⟨r⟩
-    · exact Nat.le_of_succ_le (ih (start + 1) d hd)
-    · rcases List.mem_cons.mp hd with rfl | hd'
-      · exact Nat.le_refl _
-      · exact Nat.le_of_succ_le (ih (start + 1) d hd')
-    · exact Nat.le_of_succ_le (ih (start + 1) d hd)
-
-theorem drawProjection_pairwise {p : Nat} (start : Nat) (log : List (Option (Leap.Host.DrawEvent p))) :
-    (Leap.Host.drawProjection start log).Pairwise (fun a b => a.position < b.position) := by
-  induction log generalizing start with
-  | nil => exact .nil
-  | cons e log ih =>
-    rcases e with _ | ⟨r⟩ | ⟨r⟩
-    · exact ih (start + 1)
-    · refine List.Pairwise.cons (fun d hd => ?_) (ih (start + 1))
-      exact Nat.lt_of_lt_of_le (Nat.lt_succ_self start) (drawProjection_position_ge (start + 1) log d hd)
-    · exact ih (start + 1)
-
-theorem checkpointDraws_pairwise {n last : UInt64} {xs : List Leap.Host.CheckpointDraw}
-    (run : Leap.Host.CheckpointDraws n xs last) :
-    xs.Pairwise (fun a b => ∀ x y, a.reply = some x → b.reply = some y → x.toNat < y.toNat) := by
-  induction run with
-  | nil => exact .nil
-  | @cons n event mid later last call tail ih =>
-    refine List.Pairwise.cons (fun d hd x y hx hy => ?_) ih
-    rw [hx] at call
-    obtain ⟨rfl, _⟩ := Leap.Host.drawCheckpoint_success call
-    exact (tail.bounds.2 d hd y hy).1
-
-/-- Along the draw replay from the initial counter, a later linearized draw issues a larger owner. -/
-theorem DrawReplay.linearize_owner_lt {p : Nat} {s : Leap.Host.DrawState p}
-    {log : List (Option (Leap.Host.DrawEvent p))} (run : Leap.Host.DrawReplay (Leap.Host.DrawState.initial p) log s)
-    {i j : Nat} (hij : i < j) {r₁ r₂ : Leap.Host.DrawRecord p}
-    (h₁ : log[i]? = some (some (.linearize r₁))) (h₂ : log[j]? = some (some (.linearize r₂)))
-    {a b : UInt64} (ha : r₁.answer = some a) (hb : r₂.answer = some b) : a.toNat < b.toNat := by
-  have m₁ := Leap.Host.drawProjection_mem h₁ 0
-  have m₂ := Leap.Host.drawProjection_mem h₂ 0
-  have pw := (drawProjection_pairwise 0 log).and (checkpointDraws_pairwise (run.checkpointDraws 0))
-  have hne : (⟨0 + i, r₁.answer⟩ : Leap.Host.CheckpointDraw) ≠ ⟨0 + j, r₂.answer⟩ := by
-    intro h
-    have := congrArg Leap.Host.CheckpointDraw.position h
-    simp at this
-    omega
-  rcases pairwise_mem_order pw m₁ m₂ hne with ⟨-, h⟩ | ⟨hpos, -⟩
-  · exact h a b ha hb
-  · simp at hpos
-    omega
 
 /-- Seam A3: per-input strict owner monotonicity (`ctr iid < cp.owner.val`) from
 `DisjointLivePublic` (`Host/Concurrent.lean`) + `DrawHistory` (linearization inside call brackets)
