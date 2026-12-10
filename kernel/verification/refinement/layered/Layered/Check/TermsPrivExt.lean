@@ -51,7 +51,14 @@ theorem TermsPrivExt.levelsExt {t₀ t₁ : term.Terms} (h : TermsPrivExt t₀ t
 
 theorem TermsPrivExt.trans {t₀ t₁ t₂ : term.Terms}
     (h1 : TermsPrivExt t₀ t₁) (h2 : TermsPrivExt t₁ t₂) : TermsPrivExt t₀ t₂ := by
-  sorry
+  obtain ⟨-, -, -, k1, l1, n1, v1, b1⟩ := h1
+  obtain ⟨hok, lw, inst, k2, l2, n2, v2, b2⟩ := h2
+  have fk : ∀ {α : Type} {a b c : verified_arena.Arena α}, ArenaForkKeep a b → ArenaForkKeep b c →
+      ArenaForkKeep a c := fun h k => ⟨k.1.trans h.1, k.2.trans h.2⟩
+  exact ⟨hok, lw, inst, ⟨fk k1.packed k2.packed, fk k1.extra k2.extra, fk k1.level_args k2.level_args,
+    fk k1.wide_masks k2.wide_masks, fk k1.nats k2.nats, fk k1.strs k2.strs,
+    fk k1.free_bounds k2.free_bounds⟩, fk l1 l2, TermArenasExtend.trans n1 n2,
+    ArenaExtends.trans v1 v2, b2.trans b1⟩
 
 structure ArenaGrowth {α : Type} (a b : verified_arena.Arena α) : Prop where
   base : b.base = a.base
@@ -724,7 +731,7 @@ private theorem level_substitute_growth (ps us : Slice U32) : ∀ a h i out,
       | none => cases Result.ok_injective call; exact both
       | some v => first | exact both.trans (max_level_growth call) | exact both.trans (imax_level_growth call)
 
-private theorem subst_level_growth {t b e ps us i} (call : term.Terms.subst_level t e ps us = Result.ok (i, b)) :
+theorem subst_level_growth {t b e ps us i} (call : term.Terms.subst_level t e ps us = Result.ok (i, b)) :
     TermArenaGrowth t b := by
   unfold term.Terms.subst_level at call
   obtain ⟨⟨_, _⟩, sub, call⟩ := bind_eq_ok call
@@ -757,7 +764,7 @@ private theorem subst_levels_loop_growth (ps us : Slice U32) :
     obtain ⟨v', _, call⟩ := bind_eq_ok call
     exact (subst_level_growth sub).trans (ih next t' v' out call)
 
-private theorem subst_levels_growth {t : term.Terms} {ls ps us : Slice U32}
+theorem subst_levels_growth {t : term.Terms} {ls ps us : Slice U32}
     {r : expr_ast.universe_args.UniverseArgs × term.Terms}
     (call : term.Terms.instantiate_levels.subst_levels t ls ps us = Result.ok r) : TermArenaGrowth t r.2 := by
   unfold term.Terms.instantiate_levels.subst_levels at call

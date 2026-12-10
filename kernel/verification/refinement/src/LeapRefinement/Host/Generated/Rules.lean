@@ -9,29 +9,20 @@ noncomputable section
 open Aeneas Aeneas.Std Result Kernel Leap.Host.Generated Leap.Host.Occurrence
 namespace Leap.Host.Generated.Rule
 
-def wait  (a0 : Arg .wait) : BodyImplementation (parse.checkers.Handle.wait a0) :=
-  BodyImplementation.read .wait a0
-
 def declaring_parse_Input_install  : BodyImplementation (limits.Limits.declaring) :=
   BodyImplementation.read .declaring_parse_Input_install ()
 
 def claim_parse_Shared_Insts_Leap_kernelParseRanges_next_range  : ∀ a0 a1, BodyImplementation (parse.claim_range a0 a1) :=
   fun a0 a1 => BodyImplementation.read .claim_parse_Shared_Insts_Leap_kernelParseRanges_next_range (a0, a1)
 
-def draw_parse_transaction_Input_checkpoint  (a0 : Arg .draw_parse_transaction_Input_checkpoint) : BodyImplementation (parse.transaction.next_checkpoint a0) :=
-  BodyImplementation.read .draw_parse_transaction_Input_checkpoint a0
-
-def run_parse_Input_dispatch_loop  : ∀ a0 a1, BodyImplementation (parse.checkers.Checkers.run a0 a1) :=
-  fun a0 a1 => BodyImplementation.read .run_parse_Input_dispatch_loop (a0, a1)
-
-def catchWorker_parse_Input_recheck_0  : ∀ s o f, BodyImplementation (parse.catch_worker parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore s o f) :=
-  fun s o f => BodyImplementation.read .catchWorker_parse_Input_recheck_0 (s, o, f)
-
 def catchWorker_parse_worker_entry_0  : ∀ s o f, BodyImplementation (parse.catch_worker (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Cursor.Insts.Leap_kernelParseRanges) s o f) :=
   fun s o f => BodyImplementation.read .catchWorker_parse_worker_entry_0 (s, o, f)
 
 def catchWorker_parse_worker_entry_1  : ∀ s o f, BodyImplementation (parse.catch_worker (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Shared.Insts.Leap_kernelParseRanges) s o f) :=
   fun s o f => BodyImplementation.read .catchWorker_parse_worker_entry_1 (s, o, f)
+
+def catchWorker_parse_Input_recheck_0  : ∀ s o f, BodyImplementation (parse.catch_worker parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore s o f) :=
+  fun s o f => BodyImplementation.read .catchWorker_parse_Input_recheck_0 (s, o, f)
 
 def exclusive (k : OpeningArc) (arc : Arg (.exclusive k)) : BodyImplementation (alloc.sync.Arc.get_mut alloc.alloc.Global arc) :=
   BodyImplementation.read (.exclusive k) arc
@@ -73,8 +64,8 @@ def mutexNew (m : MutexKind) (v : Arg (.mutexNew m)) : BodyImplementation (std.s
 def mutexLock (m : MutexKind) (x : Arg (.mutexLock m)) : BodyImplementation (std.sync.poison.mutex.Mutex.lock x) :=
   BodyImplementation.read (.mutexLock m) x
 
-def mutexUnlock (k : PageRecordKind) (g : Arg (.mutexUnlock k)) : BodyImplementation (storage.page_cache.unlock g) :=
-  BodyImplementation.read (.mutexUnlock k) g
+def mutexUnlock (m : MutexKind) (g : Arg (.mutexUnlock m)) : BodyImplementation (storage.page_cache.unlock g) :=
+  BodyImplementation.read (.mutexUnlock m) g
 
 def processId  : BodyImplementation (std.process.id) :=
   BodyImplementation.read .processId ()
@@ -105,6 +96,36 @@ def bufStreamPosition  (w : Arg .bufStreamPosition) : BodyImplementation (alloc.
 
 def bufIntoInner  (w : Arg .bufIntoInner) : BodyImplementation (alloc.io.buffered.bufwriter.BufWriter.into_inner std.fs.File.Insts.CoreIoWriteWrite w) :=
   BodyImplementation.read .bufIntoInner w
+
+def removeFile  (p : Arg .removeFile) : BodyImplementation (std.fs.remove_file (Shared0T.Insts.CoreConvertAsRef std.path.PathBuf.Insts.CoreConvertAsRefPath) p) :=
+  BodyImplementation.read .removeFile p
+
+def mappedAligned  (s : Arg .mappedAligned) : BodyImplementation (flat.mapped.aligned s) :=
+  BodyImplementation.read .mappedAligned s
+
+def channelNew (k : MessageKind) : BodyImplementation (std.sync.mpsc.channel k.Msg) :=
+  BodyImplementation.read (.channelNew k) ()
+
+def send (k : MessageKind) : ∀ s v, BodyImplementation (std.sync.mpsc.Sender.send (T := k.Msg) s v) :=
+  fun s v => BodyImplementation.read (.send k) (s, v)
+
+def recv (k : MessageKind) (r : Arg (.recv k)) : BodyImplementation (std.sync.mpsc.Receiver.recv r) :=
+  BodyImplementation.read (.recv k) r
+
+def senderClone (k : MessageKind) (s : Arg (.senderClone k)) : BodyImplementation (std.sync.mpsc.Sender.Insts.CoreCloneClone.clone s) :=
+  BodyImplementation.read (.senderClone k) s
+
+def mutexIntoInner  (m : Arg .mutexIntoInner) : BodyImplementation (std.sync.poison.mutex.Mutex.into_inner m) :=
+  BodyImplementation.read .mutexIntoInner m
+
+def spawn  : ∀ b f, BodyImplementation (std.thread.builder.Builder.spawn (parse.checkers.spawn.closure_1.Insts.CoreOpsFunctionFnOnceTupleTuple parse.checkers.Checkers.start.closure.Insts.CoreOpsFunctionFnOnceTupleCheckersTuple) b f) :=
+  fun b f => BodyImplementation.read .spawn (b, f)
+
+def atomicUpdate  : ∀ a set fetch f, BodyImplementation (core.sync.atomic.AtomicU64Align8U64.fetch_update parse.transaction.next_checkpoint.closure.Insts.CoreOpsFunctionFnMutTupleU64OptionU64 a set fetch f) :=
+  fun a set fetch f => BodyImplementation.read .atomicUpdate (a, set, fetch, f)
+
+def cancelPoll  (t : Arg .cancelPoll) : BodyImplementation (limits.CancelToken.poll t) :=
+  BodyImplementation.read .cancelPoll t
 
 end Leap.Host.Generated.Rule
 

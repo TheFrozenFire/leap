@@ -5,12 +5,14 @@ The statement files are `Layered/Theorem.lean` and the `LeapRefinement.Statement
 under their imports inside `LeapRefinement.Statement`. Each must be listed in `FILES` with the exact set of modules it
 imports; imports outside the statement files are the boundary in `BOUNDARY`. Every top-level command must be a
 namespace or section command, an `open`, or a declaration listed with its kind in `statement-files.tsv`, and every
-listed declaration must be present. Declarations carry no attributes, and `axiom`, `opaque` and the other commands
-outside this grammar are rejected. The only theorem is `kernel_sound`, public, with the reviewed statement and a proof
+listed declaration must be present; no command is indented. Declarations carry no attributes, and `axiom`, `opaque`
+and the other commands outside this grammar are rejected. Each file's git blob id must be the one the manifest records
+at sign-off, so any change to a statement file needs a reviewed manifest change. The only theorem is `kernel_sound`, public, with the reviewed statement and a proof
 that names the assembled proof. No statement file mentions `sorry` or `native_decide`.
 """
 import argparse
 import csv
+import hashlib
 from pathlib import Path
 import re
 import subprocess
@@ -32,7 +34,8 @@ FILES = {
     "src/LeapRefinement/Statement/Soundness.lean": {"LeapRefinement.Statement.Reading",
                                                     "LeapRefinement.Statement.AnswerHolds", "Model.Host"},
     "src/LeapRefinement/Statement/Runs.lean": {"LeapRefinement.Statement.KernelAPI",
-                                               "LeapRefinement.Host.Concurrent"},
+                                               "LeapRefinement.Host.Concurrent", "LeapRefinement.Statement.Host"},
+    "src/LeapRefinement/Statement/Host.lean": {"LeapRefinement.Host.Occurrence"},
 }
 
 # Modules outside the statement files that they import, and what each one is.
@@ -43,6 +46,7 @@ BOUNDARY = {
     "Model.Reads": "the Metalean model of names, levels and terms",
     "Model.Host": "the Metalean model of declarations",
     "LeapRefinement.Host.Concurrent": "the interim execution model under Runs",
+    "LeapRefinement.Host.Occurrence": "the ABI and the process log's labels",
 }
 
 KERNEL_SOUND = """theorem kernel_sound (b : BuildIdentity) (host : ExtractionAndHostPremises b) :
@@ -50,6 +54,10 @@ KERNEL_SOUND = """theorem kernel_sound (b : BuildIdentity) (host : ExtractionAnd
   Layered.Stateful.kernel_sound_assembled b host"""
 
 FORBIDDEN = ("sorry", "native_decide")
+INDENTED = re.compile(r"(?m)^[ \t]+(?:(?:private|protected|noncomputable|partial|local|scoped) )*"
+                      r"(theorem|lemma|axiom|def|abbrev|instance|example|opaque|structure|inductive|class|notation|"
+                      r"infix|infixl|infixr|prefix|postfix|macro|macro_rules|syntax|elab|attribute|set_option|namespace|"
+                      r"open|export|universe|variable|mutual|initialize)\b")
 STRUCTURAL = re.compile(r"(module|(public |meta )*import|namespace|end|open|section|public section|"
                         r"@\[expose\] public section|noncomputable section|universe|variable)\b")
 DECL = re.compile(r"((?:(?:private|protected|noncomputable|partial) )*)"
@@ -119,20 +127,26 @@ def declarations(path, code):
     return found
 
 
+def blob_id(data):
+    """The git blob id of a file whose bytes are `data`."""
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
 def check(read):
-    """`read(path)` returns the text of a file under the refinement root."""
-    manifest_rows = list(csv.reader(read("../audit/statement-files.tsv").splitlines(), delimiter="\t"))
+    """`read(path)` returns the bytes of a file under the refinement root."""
+    manifest_rows = list(csv.reader(read("../audit/statement-files.tsv").decode().splitlines(), delimiter="\t"))
     if manifest_rows[0] != ["file", "kind", "name"]:
         raise ValueError("expected file, kind and name in the statement-file manifest")
     reviewed = {tuple(row) for row in manifest_rows[1:]}
-    present, theorem = set(), None
+    present, theorem, blobs = set(), None, {}
     todo, seen = [THEOREM], set()
     while todo:
         path = todo.pop()
         if path in seen:
             continue
         seen.add(path)
-        text = read(path)
+        data = read(path)
+        text = data.decode()
         code = strip_comments(text)
         imports = set(re.findall(r"(?m)^(?:public )?(?:meta )?import\s+(\S+)", code))
         if imports != FILES[path]:
@@ -148,6 +162,8 @@ def check(read):
         for word in FORBIDDEN:
             if re.search(r"\b" + word + r"\b", code):
                 raise ValueError(f"{path}: contains {word}")
+        if m := INDENTED.search(code):
+            raise ValueError(f"{path}: indented command {m[1]}")
         for file, kind, name, cmd in declarations(path, code):
             if (file, kind, name) not in reviewed:
                 raise ValueError(f"{file}: unreviewed declaration {kind} {name}")
@@ -156,12 +172,20 @@ def check(read):
                     raise ValueError(f"{file}: theorem {name} in a statement file")
                 theorem = cmd
             present.add((file, kind, name))
+        blobs[path] = blob_id(data)
     if seen != set(FILES):
         raise ValueError(f"statement files not reached from {THEOREM}: {sorted(set(FILES) - seen)}")
-    if missing := reviewed - present:
+    if missing := {row for row in reviewed if row[1] != "blob"} - present:
         raise ValueError(f"missing reviewed declarations: {sorted(missing)}")
     if theorem is None or " ".join(theorem.split()) != " ".join(KERNEL_SOUND.split()):
         raise ValueError("kernel_sound differs from the reviewed statement and forwarding proof")
+    blob_rows = [(row[0], row[2]) for row in manifest_rows[1:] if row[1] == "blob"]
+    reviewed_blobs = dict(blob_rows)
+    if len(blob_rows) != len(reviewed_blobs) or set(reviewed_blobs) != set(FILES):
+        raise ValueError("the manifest must hold exactly one blob row for each statement file")
+    for path, blob in sorted(blobs.items()):
+        if reviewed_blobs.get(path) != blob:
+            raise ValueError(f"{path}: blob {blob} differs from the reviewed blob {reviewed_blobs.get(path)}")
     return len(present)
 
 
@@ -172,6 +196,6 @@ if __name__ == "__main__":
 
     def read(path):
         full = str(Path(REFINEMENT) / path).replace(f"{REFINEMENT}/../", "kernel/verification/")
-        return subprocess.check_output(["git", "show", f"{revision}:{full}"], text=True)
+        return subprocess.check_output(["git", "cat-file", "blob", f"{revision}:{full}"])
 
     print(f"{check(read)} reviewed declarations in {len(FILES)} statement files")

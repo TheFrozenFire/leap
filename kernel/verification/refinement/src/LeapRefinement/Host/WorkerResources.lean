@@ -14,18 +14,18 @@ namespace Leap.Host
 abbrev WorkerValue := core.result.Result Unit (Usize × error_ast.Error error.Diagnostic) ×
   nbe.Store × Bool × Bool × alloc.vec.Vec (Usize × Usize)
 
-structure Delivery (p : Nat) where
-  ticket : ResourceId p .invocation
-  work : Kernel.parse.Work
-  sender : ResourceId p .endpoint
-
+/-- The pool's two channels: tasks to a checking thread, and a work's result back to its handle. -/
 inductive MessageKind where
   | task | result
   deriving DecidableEq
 
-def Message (p : Nat) : MessageKind → Type
-  | .task => Delivery p
+/-- The Rust value a channel of each kind carries. -/
+abbrev MessageKind.Msg : MessageKind → Type
+  | .task => Kernel.parse.checkers.Task
   | .result => WorkerValue
+
+/-- What a checking thread runs: the start closure `spawn` moves to it, and the pool it serves. -/
+abbrev ThreadStart := Kernel.parse.checkers.Checkers.start.closure × Kernel.parse.checkers.Checkers
 
 inductive EndRole where
   | sender | receiver
@@ -79,7 +79,7 @@ inductive WorkerCell : IdKind → Type where
   | vector (k : ArenaVector) : WorkerCell .allocation
 
 def WorkerCell.Value (p : Nat) : {k : IdKind} → WorkerCell k → Type
-  | _, .fifo kind => Channel p (Message p kind)
+  | _, .fifo kind => Channel p kind.Msg
   | _, .endpoint .. => ResourceId p .channel
   | _, .interval => Mutex p WorkInterval
   | _, .progress => ResourceId p .invocation × parse.Progress
@@ -121,7 +121,7 @@ noncomputable def cloneSender (h : WorkerHeap p) (kind : MessageKind) (sender : 
   return (fresh, updated)
 
 noncomputable def send (h : WorkerHeap p) (kind : MessageKind) (sender : ResourceId p .endpoint)
-    (position : Nat) (value : Message p kind) : Option (Except (Message p kind) Unit × WorkerHeap p) := do
+    (position : Nat) (value : kind.Msg) : Option (Except kind.Msg Unit × WorkerHeap p) := do
   let channel ← h.read (endpoint kind .sender sender)
   let c ← h.read (fifo kind channel)
   let (reply, c') ← c.send sender position value
@@ -129,7 +129,7 @@ noncomputable def send (h : WorkerHeap p) (kind : MessageKind) (sender : Resourc
   return (reply, h')
 
 noncomputable def receive (h : WorkerHeap p) (kind : MessageKind) (receiver : ResourceId p .endpoint) :
-    Option (Option (Sent (Message p kind)) × WorkerHeap p) := do
+    Option (Option (Sent kind.Msg) × WorkerHeap p) := do
   let channel ← h.read (endpoint kind .receiver receiver)
   let c ← h.read (fifo kind channel)
   let (reply, c') ← c.receive receiver
@@ -137,7 +137,7 @@ noncomputable def receive (h : WorkerHeap p) (kind : MessageKind) (receiver : Re
   return (reply, h')
 
 noncomputable def dropEnd (h : WorkerHeap p) (kind : MessageKind) (role : EndRole)
-    (id : ResourceId p .endpoint) : Option (List (Sent (Message p kind)) × WorkerHeap p) := do
+    (id : ResourceId p .endpoint) : Option (List (Sent kind.Msg) × WorkerHeap p) := do
   let (channel, h') ← h.remove (endpoint kind role id)
   let c ← h'.read (fifo kind channel)
   let (toDrop, c') ← match role with

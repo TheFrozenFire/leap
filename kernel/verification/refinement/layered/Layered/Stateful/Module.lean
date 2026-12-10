@@ -89,11 +89,18 @@ structure ByteBuf where
 def ByteBuf.empty : ByteBuf := ⟨[], 0⟩
 
 /-- Write `src` at `buf.pos`, zero-extending if `buf.pos > buf.bytes.length`, overwriting any bytes
-in `[buf.pos, buf.pos + src.length)`, and advancing `pos` by `src.length`. -/
+in `[buf.pos, buf.pos + src.length)`, and advancing `pos` by `src.length`. A zero-length write is
+a no-op matching `FileSink.put` (does not zero-pad when `buf.pos > buf.bytes.length`). -/
 def ByteBuf.writeBytes (buf : ByteBuf) (src : List UInt8) : ByteBuf :=
-  let padded := buf.bytes ++ List.replicate (buf.pos - buf.bytes.length) 0
-  let out := padded.take buf.pos ++ src ++ padded.drop (buf.pos + src.length)
-  ⟨out, buf.pos + src.length⟩
+  if src.isEmpty then buf
+  else
+    let padded := buf.bytes ++ List.replicate (buf.pos - buf.bytes.length) 0
+    let out := padded.take buf.pos ++ src ++ padded.drop (buf.pos + src.length)
+    ⟨out, buf.pos + src.length⟩
+
+-- No bytes written past the end pad no zeros.
+example : ByteBuf.writeBytes { bytes := [], pos := 3 } ([] : List UInt8) = { bytes := [], pos := 3 } := by
+  simp [ByteBuf.writeBytes]
 
 /-- `core::io::Write` on `ByteBuf` (`Types.lean:85-90`), parameterized by an `IoError` for position
 overflow (never hit on the `.Ok` path). -/
@@ -138,6 +145,19 @@ abbrev Backing :=
 def BackingBytes (backing : Backing) (bytes : List UInt8) : Prop :=
   ∃ s : Slice Std.U8, (alloc.sync.Arc.deref backing).inst.as_ref (alloc.sync.Arc.deref backing).value = .ok s ∧
     bytesOfU8List s.val = bytes
+
+/-- `backing` exposes `bytes` exactly when the handle on it (`Mapped::new`) reads them back (`Mapped::read`). -/
+theorem backingBytes_iff_mapped (backing : Backing) (bytes : List UInt8) :
+    BackingBytes backing bytes ↔
+      ∃ m s, _root_.flat.mapped.Mapped.new backing = .ok m ∧ _root_.flat.mapped.Mapped.read m = .ok s ∧
+        bytesOfU8List s.val = bytes := by
+  constructor
+  · rintro ⟨s, h, hb⟩
+    exact ⟨_, s, rfl, h, hb⟩
+  · rintro ⟨m, s, hn, hr, hb⟩
+    simp only [_root_.flat.mapped.Mapped.new] at hn
+    cases Result.ok_injective hn
+    exact ⟨s, hr, hb⟩
 
 /-- Convert an Aeneas `parse.artifact.manifest.Provenance` into `Model.Provenance`. -/
 def provenanceOfRaw : parse.artifact.manifest.Provenance → Model.Provenance
@@ -264,24 +284,42 @@ def HintIndexOK (h : scope_backend.TermHints) (sc : scope_backend.Storage)
     hi.names.val ≤ arenaLen names ∧
     hi.image.sections.val.length = 20
 
-/-- Flat-aware name-table invariant of `RepPacked`: `names` and `name_keys` have equal length with root `0`,
-all display strings are valid UTF-8, and `name_map` / `name_intern` invert `names` / `name_keys`
-through `arenaCell` (valid for both `flat = none` and `flat = some _`). -/
+/-- Flat-aware name-table invariant of `RepPacked`: carries the shared two-way
+`Layered.Check.NameKeysOK` invariant (`Check/NameTables.lean` — already flat-aware through
+`ArenaWF`, giving `name_intern ↔ name_keys` in both directions, `name_keys ↔ keyDisplay/names`
+at every non-root slot, `name_map → names`, parent acyclicity, `Str` UTF-8, and fixed-spelling
+`name_map` completeness) plus UTF-8 validity of every display cell. -/
 structure PackedNameKeysOK (ev : env.Environment) : Prop where
-  lenEq : arenaLen ev.names = arenaLen ev.name_keys
-  rootPos : 0 < arenaLen ev.names
-  rootName : ∃ s0, arenaCell ev.names 0 = some s0 ∧ strToUTF8? s0 = some ""
-  rootKey : arenaCell ev.name_keys 0 = some .Root
-  entriesOK : ∀ (i : Nat), i < arenaLen ev.names →
-    ∃ (nm : alloc.sync.Arc Str) (nk : env.NameKey) (idx : U32),
-      idx.val = i ∧
-      arenaCell ev.names i = some nm ∧
-      arenaCell ev.name_keys i = some nk ∧
-      (strToUTF8? nm).isSome ∧
-      lookupNameKeyMap ev.name_intern nk = .ok (some idx)
-  nameMapOK : ∀ (nm : alloc.sync.Arc Str) (idx : U32),
-    lookupStrU32 ev.name_map nm = .ok (some idx) →
-    idx.val < arenaLen ev.names ∧ arenaCell ev.names idx.val = some nm
+  keys : NameKeysOK ev
+  displayUtf8 : ∀ (i : Nat) (nm : alloc.sync.Arc Str),
+    arenaCell ev.names i = some nm → (strToUTF8? nm).isSome
+
+theorem PackedNameKeysOK.lenEq {ev : env.Environment} (h : PackedNameKeysOK ev) :
+    arenaLen ev.names = arenaLen ev.name_keys :=
+  h.keys.tables.2.2.1
+
+theorem PackedNameKeysOK.rootKey {ev : env.Environment} (h : PackedNameKeysOK ev) :
+    arenaCell ev.name_keys 0 = some .Root :=
+  h.keys.tables.2.2.2.1
+
+theorem PackedNameKeysOK.nameMapOK {ev : env.Environment} (h : PackedNameKeysOK ev)
+    {nm : alloc.sync.Arc Str} {idx : U32}
+    (hl : lookupStrU32 ev.name_map nm = .ok (some idx)) :
+    idx.val < arenaLen ev.names ∧ arenaCell ev.names idx.val = some nm := by
+  have hc := h.keys.tables.2.2.2.2.2.1 nm idx hl
+  exact ⟨Nat.lt_of_not_ge (fun hge => by rw [h.keys.tables.1.past _ hge] at hc; cases hc), hc⟩
+
+theorem PackedNameKeysOK.internMapOK {ev : env.Environment} (h : PackedNameKeysOK ev)
+    {nk : env.NameKey} {idx : U32}
+    (hl : lookupNameKeyMap ev.name_intern nk = .ok (some idx)) :
+    idx.val < arenaLen ev.name_keys ∧ arenaCell ev.name_keys idx.val = some nk := by
+  have hc := h.keys.tables.2.2.2.2.2.2.1 nk idx hl
+  exact ⟨Nat.lt_of_not_ge (fun hge => by rw [h.keys.tables.2.1.past _ hge] at hc; cases hc), hc⟩
+
+theorem PackedNameKeysOK.keyDisplayOK {ev : env.Environment} (h : PackedNameKeysOK ev)
+    {i : Nat} {nk : env.NameKey} (hi : 0 < i) (hc : arenaCell ev.name_keys i = some nk) :
+    ∃ d, keyDisplay ev nk = .ok (some d) ∧ arenaCell ev.names i = some d :=
+  h.keys.tables.2.2.2.2.2.2.2.2 i nk hi hc
 
 /-- Flat-aware terms/levels invariant of `RepPacked`: `u.levels` has root `.Zero` and valid level references,
 every packed term cell `< termLen t.scope` decodes cleanly, and every string literal in
@@ -631,11 +669,15 @@ structure RepM (s : parse.Input) (k : Model.KM) (g : RepGhost) (ctr : Nat) : Pro
   caches : RepCaches s g
   jobs : RepJobs s k.toK g
 
-/-- Module-layer simulation relation for a poisoned input (`KM`, Flag 2a-4 forward `effectiveRows`). -/
+/-- Module-layer simulation relation for a poisoned input (`KM`, Flag 2a-4 forward `effectiveRows`,
+preserving current routing bounds through failure so `visible_constant` stays in-bounds). -/
 structure RepMFailed (s : parse.Input) (k : Model.KM) (g : RepGhost) (ctr : Nat) : Prop where
   failed : s.transaction_failed = true ∧ k.failed = true
   packed : RepPacked s g.rows
   effectiveForward : ∀ r ∈ k.effectiveRows, ∃ h raw, g.rows h = some raw ∧ DenotesRow s raw r
+  routingBounds :
+    (∀ n h, lookupModU32 s.views.local n = .ok (some h) → h.val < arenaLen s.env.names) ∧
+    (∀ d cs, lookupCopiesMap s.views.copies d = .ok (some cs) → ∀ h ∈ cs.val, h.val < arenaLen s.env.names)
   marks : RepMarksM s k g ctr
   caches : RepCachesFailed s
 
@@ -751,9 +793,19 @@ structure RepFrozen (fr : snapshot.thaw.Frozen) (k : Model.FrozenK) (s₀ : pars
     OwnerMapOK fr.views.owners
   verdictsHolder : HolderOK s₀.t s₀.env fr.verdicts.1 fr.verdicts.2
 
-/-- Every single-process `Rep` state embeds into `RepM` at a viewless, artifact-free `KM`. -/
+/-- Session-mode default-registry invariant (established by `Input::new` and preserved verbatim
+across every session call and checkpoint): `s.root = false`, `s.views` is `ModuleViews::default`,
+and every saved mark records the same default `ModuleViews`. -/
+def SessionViewsDefault (s : parse.Input) (g : RepGhost) : Prop :=
+  s.root = false ∧
+  parse.views.ModuleViews.Insts.CoreDefaultDefault.default = .ok s.views ∧
+  ∀ m ∈ g.marks,
+    m.cp.views = parse.views.ViewsMark.mk 0#usize 0#usize 0#usize none 0#u32 0#usize
+
+/-- Every single-process `Rep` state with default session views embeds into `RepM` at a viewless,
+artifact-free `KM`. -/
 theorem rep_to_repM {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    (hrep : Rep s k g ctr) (hinv : Model.Inv k) :
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k) (hviews : SessionViewsDefault s g) :
     ∃ km : Model.KM, km.toK = k ∧ km.isRoot = false ∧ km.view = none ∧
       km.artifacts = [] ∧ km.masked = [] ∧ RepM s km g ctr := by
   sorry
@@ -842,10 +894,13 @@ theorem canonical_ranks_total {mv : parse.views.ModuleViews}
   sorry
 
 /-- View helper V3c (`ModuleViews.select`): read-only deterministic selection of the visible copy
-for one repeated display name `display`, using `subsumes` and `canonical_ranks`. -/
+for one repeated display name `display`, using `subsumes` and `canonical_ranks`, preserving the
+copy-membership arena bound from `RepViews.displayRouting`. -/
 theorem select_one_sim {mv : parse.views.ModuleViews} {t : term.Terms} {ev : env.Environment}
     {display : U32} {ranks ranks' : Option (alloc.vec.Vec Usize)}
     {r : core.result.Result (Option U32) (error_ast.Error error.Diagnostic)}
+    (hcopies : ∀ d cs, lookupCopiesMap mv.copies d = .ok (some cs) →
+      ∀ h ∈ cs.val, h.val < arenaLen ev.names)
     (hcall : parse.views.ModuleViews.select mv t ev display ranks = .ok (r, ranks')) :
     ∀ chosen, r = .Ok (some chosen) → chosen.val < arenaLen ev.names := by
   sorry
@@ -958,15 +1013,16 @@ theorem display_name_repM_sim {s s' : parse.Input} {k : Model.KM} {g : RepGhost}
 
 /-- Read-only view queries (`visible_constant`, `declared`, `repeated`, `view_generation`):
 valid on both `RepM` and `RepMFailed`, do not mutate `s`, and reflect `RepPacked`/`RepViews`
-(`declared` returns `contains_key(c) && visible(c)`, `views.rs:826-829`). -/
+(`declared` short-circuits to `false` when `g.rows vis = none`, otherwise evaluates `visible`,
+`views.rs:826-829`). -/
 theorem view_queries_repM_sim {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     (hrep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr) :
     (∀ n ret, parse.views.Input.visible_constant s n = .ok ret →
       n.val < arenaLen s.env.names → ret.val < arenaLen s.env.names) ∧
     (∀ n b, parse.views.Input.declared s n = .ok b →
-      ∃ vis v, parse.views.Input.visible_constant s n = .ok vis ∧
-        parse.views.ModuleViews.visible s.views vis = .ok v ∧
-        ((g.rows vis).isSome && v) = b) := by
+      ∃ vis, parse.views.Input.visible_constant s n = .ok vis ∧
+        ((g.rows vis = none ∧ b = false) ∨
+         ((g.rows vis).isSome ∧ parse.views.ModuleViews.visible s.views vis = .ok b))) := by
   sorry
 
 /-- View helper V6a (`Input.check_quotient_member`): read-only verification that a quotient
@@ -1537,13 +1593,15 @@ theorem rollback_module_artifact_sim {blake3 : List UInt8 → Model.Digest}
         Model.KM.Step blake3 k .rollbackModule .err k' ∧ s' = s) := by
   sorry
 
-/-- Commit-side helper: `commit_artifact_checkpoint` flushes (via `hwork`) and commits one
-checkpoint, or on error rolls back that checkpoint cleanly without leaving the input poisoned. -/
+/-- Commit-side helper: `commit_artifact_checkpoint` on the active owned checkpoint `cp` flushes
+(via `hwork`) and commits `cp`, or on error rolls back `cp` cleanly without leaving the input
+poisoned. -/
 theorem commit_artifact_checkpoint_sim {s s' : parse.Input} {k : Model.KM} {g : RepGhost}
     {ctr : Nat} {cp : parse.transaction.Checkpoint}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr)
     (hinv : Model.KM.Inv k)
+    (hown : ∃ m, g.marks.head? = some m ∧ m.cp = cp)
     (hwork : k.failed = false → FlushWorkerContracts s k.toK g)
     (hcall : parse.artifact.Input.commit_artifact_checkpoint s cp = .ok (r, s')) :
     (r = .Ok () → ArenasExtend s s' ∧ k.toK.FlushOK) ∧
@@ -1589,6 +1647,8 @@ structure EncoderStateOK (enc : parse.artifact.arena.Encoder) (k : Model.KM) (M 
     (ownFn : Nat → Model.Name) (deps : Nat → Nat → Model.Name) : Prop where
   addrNone : enc.addresses = none
   modEq : UInt32.ofNat enc.module.val = M.index
+  viewMatch : ∃ v, k.view = some v ∧ v.module = M.index ∧
+    ∀ o, o ∈ v.closure ↔ o ∈ Model.closureOf k M
   repInput : RepM enc.input k g ctr
   ownNodup : ownNames.Nodup
   ownDen : ∀ i h, ownNames[i]? = some h → DenotesName enc.input h (ownFn i)
@@ -1615,6 +1675,14 @@ structure EncoderStateOK (enc : parse.artifact.arena.Encoder) (k : Model.KM) (M 
   importSlotsOK : ∀ modIdx slot,
     KernelModel.FiniteMap.lookup enc.import_slots.contents modIdx = some slot →
     ∃ art, enc.imported.val[slot.val]? = some art ∧
+      ∃ mArt, k.artifactOf (UInt32.ofNat modIdx.val) = some mArt ∧
+        strToUTF8? art.«name» = some mArt.name
+  importSlotsComplete : ∀ (slot : Nat) (art : parse.artifact.Installed),
+    enc.imported.val[slot]? = some art →
+    ∃ modIdx : U32,
+      UInt32.ofNat modIdx.val ∈ Model.closureOf' k (M.imports.map Prod.fst) ∧
+      KernelModel.FiniteMap.lookup enc.import_slots.contents modIdx =
+        some ⟨BitVec.ofNat 32 slot⟩ ∧
       ∃ mArt, k.artifactOf (UInt32.ofNat modIdx.val) = some mArt ∧
         strToUTF8? art.«name» = some mArt.name
   nameIdsOK : ∀ h idx,
@@ -1664,9 +1732,9 @@ structure EncoderStateOK (enc : parse.artifact.arena.Encoder) (k : Model.KM) (M 
           parse.artifact.arena.Encoder.term_key enc h' view = .ok key)
 
 /-- Writer helper W1 (`writer_decl_ref_exact`, `Encoder.declaration`): preserves `EncoderStateOK`
-and maps every in-module declaration to `SELF_SLOT` (`ownNames[index] = n`) and every imported
-declaration in `closure(M) \ {M}` to `(slot, rowIdx)` in `enc'.imported[slot]` matching
-`Model.depRowOf`. -/
+at an extended slot interpretation `deps'` (agreeing with `deps` on all previously allocated slots
+`< enc.imported.val.length`) and maps every in-module declaration to `SELF_SLOT` and every imported
+declaration in `closure(M) \ {M}` to `(slot, rowIdx)` in `enc'.imported[slot]`. -/
 theorem encoder_declaration_exact {enc enc' : parse.artifact.arena.Encoder}
     {k : Model.KM} {M : Model.ModuleArg} {g : RepGhost} {ctr : Nat}
     {ownNames : List U32} {ownFn : Nat → Model.Name} {deps : Nat → Nat → Model.Name}
@@ -1674,8 +1742,11 @@ theorem encoder_declaration_exact {enc enc' : parse.artifact.arena.Encoder}
     (henc : EncoderStateOK enc k M g ctr ownNames ownFn deps)
     (hcall : parse.artifact.arena.Encoder.declaration enc n = .ok (r, enc')) :
     enc'.input = enc.input ∧
-    EncoderStateOK enc' k M g ctr ownNames ownFn deps ∧
-    ∀ row, r = .Ok row → EncoderResolvesDecl enc' ownNames row n := by
+    enc.imported.val <+: enc'.imported.val ∧
+    ∃ deps',
+      (∀ slot < enc.imported.val.length, ∀ rowIdx, deps' slot rowIdx = deps slot rowIdx) ∧
+      EncoderStateOK enc' k M g ctr ownNames ownFn deps' ∧
+      ∀ row, r = .Ok row → EncoderResolvesDecl enc' ownNames row n := by
   sorry
 
 /-- Writer helper W1a (`Encoder.name`): encodes a name tree into `enc`'s local name table,
@@ -1710,8 +1781,8 @@ theorem encoder_level_self_only {enc enc' : parse.artifact.arena.Encoder}
 
 /-- Writer helper W1c (`Encoder.term`): encodes a term DAG in post-order into `enc`'s local term
 table (deduplicating structurally equal `Node` keys via `term_keys`, `arena.rs:261-270`), returning
-a `SELF_SLOT` wire row whose decoded `STerm` denotes `root` under `(ownFn, deps)` and preserving
-`EncoderStateOK`. -/
+a `SELF_SLOT` wire row whose decoded `STerm` denotes `root` under `(ownFn, deps')` at an extended
+slot interpretation `deps'` preserving all earlier slots `< enc.imported.val.length`. -/
 theorem encoder_term_self_only {enc enc' : parse.artifact.arena.Encoder}
     {k : Model.KM} {M : Model.ModuleArg} {g : RepGhost} {ctr : Nat}
     {ownNames : List U32} {ownFn : Nat → Model.Name} {deps : Nat → Nat → Model.Name}
@@ -1719,20 +1790,23 @@ theorem encoder_term_self_only {enc enc' : parse.artifact.arena.Encoder}
     (henc : EncoderStateOK enc k M g ctr ownNames ownFn deps)
     (hcall : parse.artifact.arena.Encoder.term enc root = .ok (.Ok row, enc')) :
     enc'.input = enc.input ∧
-    EncoderStateOK enc' k M g ctr ownNames ownFn deps ∧
-    row.slot = parse.artifact.wire.SELF_SLOT ∧
-    ∃ nRecs decNames lRecs decLevels tRecs decTerms st,
-      ModuleWire.readMany enc'.rows.names.val.length ModuleWire.readName
-        (bytesOfU8List enc'.names.bytes.val) = some (nRecs, []) ∧
-      Model.decodeNameTable nRecs = some decNames ∧
-      ModuleWire.readMany enc'.rows.levels.val.length ModuleWire.readLevel
-        (bytesOfU8List enc'.levels.bytes.val) = some (lRecs, []) ∧
-      Model.decodeLevelTable decNames lRecs = some decLevels ∧
-      ModuleWire.readMany enc'.rows.terms.val.length ModuleWire.readTerm
-        (bytesOfU8List enc'.terms.bytes.val) = some (tRecs, []) ∧
-      Model.decodeTermTable decLevels tRecs = some decTerms ∧
-      decTerms[row.index.val]? = some st ∧
-      DenotesTerm enc'.input root (st.inst ownFn deps) := by
+    enc.imported.val <+: enc'.imported.val ∧
+    ∃ deps',
+      (∀ slot < enc.imported.val.length, ∀ rowIdx, deps' slot rowIdx = deps slot rowIdx) ∧
+      EncoderStateOK enc' k M g ctr ownNames ownFn deps' ∧
+      row.slot = parse.artifact.wire.SELF_SLOT ∧
+      ∃ nRecs decNames lRecs decLevels tRecs decTerms st,
+        ModuleWire.readMany enc'.rows.names.val.length ModuleWire.readName
+          (bytesOfU8List enc'.names.bytes.val) = some (nRecs, []) ∧
+        Model.decodeNameTable nRecs = some decNames ∧
+        ModuleWire.readMany enc'.rows.levels.val.length ModuleWire.readLevel
+          (bytesOfU8List enc'.levels.bytes.val) = some (lRecs, []) ∧
+        Model.decodeLevelTable decNames lRecs = some decLevels ∧
+        ModuleWire.readMany enc'.rows.terms.val.length ModuleWire.readTerm
+          (bytesOfU8List enc'.terms.bytes.val) = some (tRecs, []) ∧
+        Model.decodeTermTable decLevels tRecs = some decTerms ∧
+        decTerms[row.index.val]? = some st ∧
+        DenotesTerm enc'.input root (st.inst ownFn deps') := by
   sorry
 
 /-- Writer helper W2 (`encoder_tables` / `writer_tables_self_only`, `Encoder.write_tables` —
@@ -1797,13 +1871,16 @@ theorem write_decl_encodes {enc enc' : parse.artifact.arena.Encoder}
     (hden : DenotesRow enc.input d r)
     (hcall : parse.artifact.decls.write_decl enc w d = .ok (.Ok (), enc', w')) :
     enc'.input = enc.input ∧
-    EncoderStateOK enc' k M g ctr ownNames ownFn deps ∧
-    ∃ suffix pl,
-      bytesOfU8List w'.bytes.val = bytesOfU8List w.bytes.val ++ suffix ∧
-      ModuleWire.readPayload suffix = some (pl, []) ∧
-      pl.unsafeFlag = r.unsafeFlag ∧
-      pl.partialFlag = r.partialFlag ∧
-      pl.params.length = r.params.length := by
+    enc.imported.val <+: enc'.imported.val ∧
+    ∃ deps',
+      (∀ slot < enc.imported.val.length, ∀ rowIdx, deps' slot rowIdx = deps slot rowIdx) ∧
+      EncoderStateOK enc' k M g ctr ownNames ownFn deps' ∧
+      ∃ suffix pl,
+        bytesOfU8List w'.bytes.val = bytesOfU8List w.bytes.val ++ suffix ∧
+        ModuleWire.readPayload suffix = some (pl, []) ∧
+        pl.unsafeFlag = r.unsafeFlag ∧
+        pl.partialFlag = r.partialFlag ∧
+        pl.params.length = r.params.length := by
   sorry
 
 /-- Writer helper W4b (`manifest_written`, `manifest.write`): appends `MAGIC`, `VERSION`,
@@ -1854,14 +1931,17 @@ theorem write_block_encodes {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr
     (hcall : parse.artifact.decls.write_block s names addr enc dir pay =
       .ok (.Ok (), enc', dir', pay')) :
     enc'.input = s ∧
-    EncoderStateOK enc' k M g ctr ownNames ownFn deps ∧
-    ∃ dirSuffix paySuffix blk pls,
-      bytesOfU8List dir'.bytes.val = bytesOfU8List dir.bytes.val ++ dirSuffix ∧
-      bytesOfU8List pay'.bytes.val = bytesOfU8List pay.bytes.val ++ paySuffix ∧
-      ModuleWire.readDirBlock (wireProvenanceOfRaw prov) dirSuffix = some (blk, []) ∧
-      blk.digest = digestOfArray addr ∧
-      blk.members.length = names.val.length ∧
-      ModuleWire.readMany names.val.length ModuleWire.readPayload paySuffix = some (pls, []) := by
+    enc.imported.val <+: enc'.imported.val ∧
+    ∃ deps',
+      (∀ slot < enc.imported.val.length, ∀ rowIdx, deps' slot rowIdx = deps slot rowIdx) ∧
+      EncoderStateOK enc' k M g ctr ownNames ownFn deps' ∧
+      ∃ dirSuffix paySuffix blk pls,
+        bytesOfU8List dir'.bytes.val = bytesOfU8List dir.bytes.val ++ dirSuffix ∧
+        bytesOfU8List pay'.bytes.val = bytesOfU8List pay.bytes.val ++ paySuffix ∧
+        ModuleWire.readDirBlock (wireProvenanceOfRaw prov) dirSuffix = some (blk, []) ∧
+        blk.digest = digestOfArray addr ∧
+        blk.members.length = names.val.length ∧
+        ModuleWire.readMany names.val.length ModuleWire.readPayload paySuffix = some (pls, []) := by
   sorry
 
 /-- Writer helper W5 (`parse.artifact.encode`): assembles `manifest_write_encodes`,
@@ -2075,6 +2155,7 @@ theorem env_from_loaded_ok {names : verified_arena.Arena (alloc.sync.Arc Str)}
     {decls : storage.Map U32 (alloc.sync.Arc env.Decl)}
     {ev : env.Environment} {rows : U32 → Option env.Decl}
     (hdecls : ∀ n, lookupDeclInMap decls n = .ok (rows n))
+    (hkeyName : ∀ n d, rows n = some d → d.«name» = n)
     (hcall : env.Environment.from_loaded names nameKeys nameMap nameIntern decls = .ok ev) :
     EnvRows ev rows ∧ ev.names = names ∧ ev.name_keys = nameKeys := by
   sorry
@@ -2245,7 +2326,7 @@ mutating `s`, establishing `Model.NoUnowned k ∧ Model.SectionsMatch k secs tc`
 theorem encode_bootstrap_registry_sim {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {rawSecs : Slice (U32 × Array Std.U8 32#usize)} {rawTc : Array Std.U8 32#usize}
     {reg : alloc.vec.Vec Std.U8}
-    (hrep : RepM s k g ctr) (hq : k.Quiescent)
+    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k) (hq : k.Quiescent)
     (hcall : parse.artifact.io.bootstrap.encode_bootstrap_registry s rawSecs rawTc = .ok (.Ok reg)) :
     Model.NoUnowned k ∧
     Model.SectionsMatch k

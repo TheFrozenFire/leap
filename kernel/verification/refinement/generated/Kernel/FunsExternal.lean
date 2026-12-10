@@ -387,14 +387,27 @@ theorem alloc.vec.Vec.capacity.eq_source : @alloc.vec.Vec.capacity = @alloc.vec.
   funext T A v
   exact (@alloc.vec.Vec.capacity.sealed T A v).2
 
+/-- `std::panic::catch_unwind` on a closure given one mutably borrowed value: the closure's return, or a caught panic
+(`Err`, its payload, which no caller reads, as `()`). After a normal return the value is as the closure left it. After
+a caught panic Rust keeps the mutations the closure made before it panicked; the model leaves that value free, which
+admits every such state and more. -/
+axiom std.panic.catch_unwind {F : Type _} {A : Type _} {R : Type _}
+  (inst : core.ops.function.FnOnce F A (R × A)) :
+  F → A → Result ((core.result.Result R Unit) × A)
+axiom_closure_mono std.panic.catch_unwind
+
 /-- [leap_kernel::parse::catch_worker]:
-    Source: 'src/parse.rs', lines 2533:0-2535:1 -/
-axiom parse.catch_worker
+    Source: 'src/parse.rs', lines 3502:0-3504:1
+    Its source, pinned by check-opaque-sources, is
+    `std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || f(state, out))).map_err(|_| ())`: the closure
+    owns `f` and `state` and borrows `out`, and a caught panic's payload is discarded. -/
+noncomputable def parse.catch_worker
   {S : Type _} {O : Type _} {R : Type _} {F : Type _}
   (coreopsfunctionFnOnceFPairSMut0ORInst : core.ops.function.FnOnce F (S × O)
-  (R × O)) :
-  S → O → F → Result ((core.result.Result R Unit) × O)
-axiom_closure_mono parse.catch_worker
+  (R × O)) (state : S) (out : O) (f : F) :
+  Result ((core.result.Result R Unit) × O) :=
+  std.panic.catch_unwind
+    ⟨fun (c : F × S) o => coreopsfunctionFnOnceFPairSMut0ORInst.call_once c.1 (c.2, o)⟩ (f, state) out
 
 /-- [core::str::traits::{impl core::slice::index::SliceIndex<str, str> for core::ops::range::Range<usize>}::get_unchecked_mut]:
     Source: '/rustc/library/core/src/str/traits.rs', lines 227:4-227:75
@@ -438,12 +451,14 @@ def num_traits.cast.ToPrimitive.to_u32.default
 axiom alloc.fmt.format : core.fmt.Arguments → Result String
 
 /-- [leap_kernel::limits::{leap_kernel::limits::CancelToken}::poll]:
-    Source: 'src/limits.rs', lines 44:4-46:5 -/
-def limits.CancelToken.poll (t : limits.CancelToken) : Result (Bool × limits.CancelToken) := ok (KernelModel.PollToken.poll t)
+    Source: 'src/limits.rs', lines 44:4-46:5
+    `CancelToken::poll`: the host's read of the flag, which a signal handler may set between any two reads. -/
+axiom limits.CancelToken.poll : limits.CancelToken → Result (Bool × limits.CancelToken)
 
 /-- [leap_kernel::limits::{leap_kernel::limits::CancelToken}::never]:
-    Source: 'src/limits.rs', lines 40:4-42:5 -/
-def limits.CancelToken.never : Result limits.CancelToken := ok KernelModel.PollToken.never
+    Source: 'src/limits.rs', lines 40:4-42:5
+    `CancelToken::never`: the token on the flag no one sets, with nothing assumed of its polls. -/
+axiom limits.CancelToken.never : Result limits.CancelToken
 
 /-- [core::str::traits::{impl core::slice::index::SliceIndex<str, str> for core::ops::range::RangeFrom<usize>}::get_unchecked_mut]:
     Source: '/rustc/library/core/src/str/traits.rs', lines 518:4-518:75
@@ -848,7 +863,7 @@ axiom alloc.sync.Arc.strong_count
   {T : Type _} (A : Type _) : alloc.sync.Arc T → Result Std.Usize
 
 /-- The ABI emitted by the stamped kernel's build script. -/
-def flat.fingerprint : Result Std.U64 := ok 0x5f3cafb697a12543#u64
+def flat.fingerprint : Result Std.U64 := ok 0x371d9da460dacf33#u64
 
 axiom flat.invalidDataError : Str → core.io.error.Error
 
@@ -1537,16 +1552,18 @@ it. -/
 axiom alloc.io.read.Read.read_exact.default {Self : Type _} (ReadInst : alloc.io.read.Read Self) :
   Self → Slice Std.U8 → Result ((core.result.Result Unit core.io.error.Error) × Self × (Slice Std.U8))
 
-/-- `Mapped::new`: a handle on the caller's backing, with nothing assumed. -/
-axiom flat.mapped.Mapped.new :
-  alloc.sync.Arc (Dyn (fun _dyn => core.convert.AsRef _dyn (Slice Std.U8))) → Result flat.mapped.Mapped
+/-- `Mapped::new`: the handle holds what the caller's backing gives through its `AsRef`. -/
+def flat.mapped.Mapped.new
+    (backing : alloc.sync.Arc (Dyn (fun _dyn => core.convert.AsRef _dyn (Slice Std.U8)))) :
+    Result flat.mapped.Mapped :=
+  ok ⟨(alloc.sync.Arc.deref backing).inst.as_ref (alloc.sync.Arc.deref backing).value⟩
 
 /-- `Mapped`'s `Clone`: the same handle (the std `Arc` clone). -/
 def flat.mapped.Mapped.Insts.CoreCloneClone.clone (m : flat.mapped.Mapped) : Result flat.mapped.Mapped := ok m
 
-/-- `Mapped::read`: the backing's bytes, which the end statement's premise on the caller's backing (`BackingBytes`)
-fixes. -/
-axiom flat.mapped.Mapped.read : flat.mapped.Mapped → Result (Slice Std.U8)
+/-- `Mapped::read`: the bytes of the handle's backing. -/
+def flat.mapped.Mapped.read (m : flat.mapped.Mapped) : Result (Slice Std.U8) := m.bytes
 
-/-- `mapped::aligned`: any answer; an unaligned image is only refused. -/
+/-- `mapped::aligned`: the host's answer (the `mappedAligned` site); equal bytes at two addresses can differ in
+alignment, and an unaligned image is only refused. -/
 axiom flat.mapped.aligned : Slice Std.U8 → Result Bool

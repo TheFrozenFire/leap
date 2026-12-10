@@ -51,7 +51,31 @@ theorem cRowEdge_back_engine {e₀ e₁ : nbe.Engine} {ctx : synthetic.Context} 
     (hE₀ : EnvOK e₀.t e₀.env ctx rows) (hxN : TermArenasExtend e₀.t.scope e₁.t.scope)
     {n m : U32} (hdecl : (engineWorld e₁).decl n = (engineWorld e₀).decl n)
     (he : CRowEdge (engineWorld e₁) n m) : CRowEdge (engineWorld e₀) n m := by
-  sorry
+  have hxNode.cells : ∀ e nd, (engineWorld e₀).node e = some nd → (engineWorld e₁).node e = some nd :=
+    fun e nd h => hxN.cells e.val nd h
+  have hRowOf : ∀ d, (engineWorld e₀).decl n = some d → ∃ dRaw, rows n = some dRaw ∧ d = declInfo dRaw :=
+    fun d hd => engineWorld_decl_some hE₀.table hd
+  cases he with
+  | ty hd htm =>
+    have hd₀ := hdecl.symm.trans hd
+    obtain ⟨dRaw, hr, rfl⟩ := hRowOf _ hd₀
+    obtain ⟨raw, hraw, _⟩ := hE₀.tyClosed n dRaw hr
+    exact .ty hd₀ (cTermNames_back hxNode.cells (fun _ => rfl) htm hraw)
+  | defVal hd hs hk htm =>
+    have hd₀ := hdecl.symm.trans hd
+    obtain ⟨dRaw, hr, rfl⟩ := hRowOf _ hd₀
+    obtain ⟨raw, hraw, _⟩ := hE₀.valueClosed n dRaw _ _ hr hk
+    exact .defVal hd₀ hs hk (cTermNames_back hxNode.cells (fun _ => rfl) htm hraw)
+  | recRuleCtor hd hk hmem => exact .recRuleCtor (hdecl.symm.trans hd) hk hmem
+  | recRuleRhs hd hk hmem htm =>
+    have hd₀ := hdecl.symm.trans hd
+    obtain ⟨dRaw, hr, rfl⟩ := hRowOf _ hd₀
+    obtain ⟨raw, hraw, _⟩ := hE₀.rhsClosed n dRaw _ _ _ _ _ _ _ _ hr hk hmem
+    exact .recRuleRhs hd₀ hk hmem (cTermNames_back hxNode.cells (fun _ => rfl) htm hraw)
+  | ctorInduct hd hk => exact .ctorInduct (hdecl.symm.trans hd) hk
+  | recInduct hd hk => exact .recInduct (hdecl.symm.trans hd) hk
+  | indCtor hd hk hmem => exact .indCtor (hdecl.symm.trans hd) hk hmem
+  | indAll hd hk hmem => exact .indAll (hdecl.symm.trans hd) hk hmem
 
 theorem engineWorld_natOp_of_names {e₀ e₁ : nbe.Engine} (h : e₁.env.names = e₀.env.names) :
     (engineWorld e₁).natOp = (engineWorld e₀).natOp := by
@@ -110,7 +134,40 @@ theorem ctorWorld_masked {e₀ e₁ : nbe.Engine} {rows rows₁ : U32 → Option
       WorldAgreesC (maskWorld (engineWorld e₁) S) g (fun c => S c = false)
         (LogicalWorld.mk L.ζ L.E L.hE L.pre L.B (termCell e₁.t.scope) (arenaCell e₁.t.u.levels)
           L.ps L.hnodup L.unsafe_ L.partial_) := by
-  sorry
+  have hDeclClean : ∀ n, S n = false → (engineWorld e₁).decl n = (engineWorld e₀).decl n :=
+    fun n => (maskWorld_decl_eq_of_rows hE₀ hE₁ hrows hFresh n).1
+  have hDeclEq : ∀ n, (maskWorld (engineWorld e₁) S).decl n = (maskWorld (engineWorld e₀) S).decl n :=
+    fun n => (maskWorld_decl_eq_of_rows hE₀ hE₁ hrows hFresh n).2
+  have hK : (engineWorld e₁).known = (engineWorld e₀).known := engineWorld_known_eq hkn
+  have hKn₁ : KnownClean (engineWorld e₁) S := by unfold KnownClean; rw [hK]; exact hKn
+  have hStr₁ : StringKnownClean (engineWorld e₁) S := by unfold StringKnownClean; rw [hK]; exact hStr
+  have hkm₁ : GenKnownMatch (engineWorld e₁) g := genKnownMatch_of_known hK hkm
+  have hFr := NamesFresh.of_closed (worldSubClosed_engine hE₁)
+    (fun n d m hd hsn he => hClosed n d m (by rw [← hDeclClean n hsn]; exact hd) hsn
+      (cRowEdge_back_engine hE₀ hxN (hDeclClean n hsn) he)) hKn₁ hStr₁
+  have hNatOp : (engineWorld e₁).natOp = (engineWorld e₀).natOp := engineWorld_natOp_of_names hnames
+  refine ⟨hFr.1, hKn₁, hStr₁, hkm₁, worldAgreesC_retarget hL (termCell e₁.t.scope)
+    (arenaCell e₁.t.u.levels) L.ps L.hnodup L.unsafe_ L.partial_
+    (fun e nd h => hxN.cells e nd (by rw [← hLnd]; exact h)) (fun l v h => hxL l v (by rw [← hLsrc]; exact h))
+    (fun n d _ hd _ => by rw [← hDeclEq n]; exact hd)
+    (fun n occ hres => by
+      obtain ⟨d, hd, hs⟩ := hL.resolveSafe n occ hres
+      exact ⟨d, by rw [hDeclEq n]; exact hd, hs⟩)
+    (fun n d _ hd hs => hL.resolvesSafeFoot n d (.ofKey (maskWorld_decl_some hd).1)
+      (by rw [← hDeclEq n]; exact hd) hs)
+    (by
+      intro sp hsp
+      have hfun : (maskWorld (engineWorld e₁) S).decl = (maskWorld (engineWorld e₀) S).decl := funext hDeclEq
+      rw [hfun]
+      exact hL.spellingsAgree sp hsp)
+    (GenKnownMatch.maskWorld S hkm₁) (fun _ _ h => h) (fun _ _ h => h) (fun _ _ h => h)
+    (fun l v h => rawUnivEval_of_lvlEval (engineWorld_level.mp h))
+    ⟨fun n d hg hd _ => ⟨hg, by rw [← hDeclEq n]; exact hd⟩, fun n d hg hd _ => ⟨hg, by rw [← hDeclEq n]; exact hd⟩,
+      fun n d hg hd _ => ⟨hg, by rw [← hDeclEq n]; exact hd⟩, fun n d hg hd _ => ⟨hg, by rw [← hDeclEq n]; exact hd⟩⟩
+    (fun cname op x y r occ _ _ hnop hauth hnr hres _ =>
+      ⟨by rw [maskWorld_natOp, hNatOp] at hnop; rw [maskWorld_natOp]; exact hnop,
+       by rw [maskWorld_authorized]; exact hAuthBack cname occ hres (by rw [maskWorld_authorized] at hauth; exact hauth),
+       nativeResult_congr hDeclEq (by rw [maskWorld_known, maskWorld_known]; exact hK) hnr⟩)⟩
 
 #print axioms ctorWorld_masked
 

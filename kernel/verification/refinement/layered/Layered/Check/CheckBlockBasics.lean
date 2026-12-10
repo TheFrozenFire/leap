@@ -210,7 +210,9 @@ theorem InputFrame.trans {a b c : parse.Input} (h1 : InputFrame a b) (h2 : Input
 theorem string_literal_support_input {self self' : parse.Input}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : parse.Input.string_literal_support self = Result.ok (r, self')) : InputFrame self self' := by
-  sorry
+  unfold parse.Input.string_literal_support at h
+  unwind h
+  all_goals (cases Result.ok_injective h; exact InputFrame.refl _)
 
 theorem check_string_literals_loop_input (i : parse.Input) :
     ∀ (ret : alloc.vec.Vec U32)
@@ -534,7 +536,26 @@ def RecursorNamesAuthFrame : Prop :=
       NativeMatch t' inp'.env ctx m
 
 theorem recursorNamesAuthFrame : RecursorNamesAuthFrame := by
-  sorry
+  intro ctx inp inp' names recnames hnt h t t' rs rs' m _ _ hE hE' hxN hxL hrows hn
+  unfold inductive.reserved_recursor_names at h
+  obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
+  cases Result.ok_injective hiter
+  obtain ⟨_, _, _, _, hkeep, _⟩ := reserved_recursor_names_loop_ok _ inp _ (recnames, inp') h
+  obtain ⟨_, hlookup, hkeys, _⟩ := reserved_recursor_names_loop_tables _ inp _ (recnames, inp') h hnt
+  refine NativeMatch.grow hxN hxL (.of_extends hkeys)
+    (.of_extends (hkeep hE.namesWF).2) ?_ ?_ hn
+  · intro text htext n hread
+    obtain ⟨key, hkey, rfl⟩ := List.mem_map.mp htext
+    cases hl : ctx.live
+    · rw [resolve_dead inp.env inp'.env ctx (toStr key) hl]
+      exact hread
+    · rw [resolve_live_get inp'.env ctx (toStr key) hl, hlookup key hkey,
+        ← resolve_live_get inp.env ctx (toStr key) hl]
+      exact hread
+  · intro n d hread
+    have hr := Result.ok_injective ((hE.table.map n).symm.trans hread)
+    exact ⟨d, (hE'.table.map n).trans (congrArg Result.ok (hrows n d hr)), .refl d⟩
 
 /-- `inductive::reserved_recursor_names` keeps the lookups of the known texts. -/
 theorem reserved_recursor_names_texts {inp inp' : parse.Input} {names : Slice U32} {recnames : alloc.vec.Vec U32}
@@ -604,7 +625,8 @@ def TermsGrow (t t' : term.Terms) : Prop :=
       TermArenasExtend t.scope t'.scope ∧ ArenaExtends t.u.levels t'.u.levels
 
 theorem TermsGrow.refl (t : term.Terms) : TermsGrow t t := by
-  sorry
+  intro hok hlw hinst
+  exact ⟨hok, hlw, hinst, TermArenasExtend.refl _, ArenaExtends.refl _⟩
 
 theorem TermsGrow.trans {a b c : term.Terms} (h1 : TermsGrow a b) (h2 : TermsGrow b c) : TermsGrow a c :=
   fun hok hlw hinst =>

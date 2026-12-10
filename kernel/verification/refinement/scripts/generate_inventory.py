@@ -174,23 +174,23 @@ def classify_axiom(kind: str, name: str, defined_in: str, reachable_m3: bool) ->
     ):
         return ("O", "unproved-dead-trait-slot")
 
-    # The caller's image backing: the opaque `flat::mapped` handle, its read and the alignment test.
-    if name.startswith("flat.mapped."):
+    # The alignment of the caller's image backing (the `mappedAligned` site).
+    if name == "flat.mapped.aligned":
         return ("H", "host-mapped-backing")
 
     # M4 flat-image branches (behind `flat = some _`; open until proved dead).
     if name.startswith("flat."):
         return ("O", "unproved-flat-m4-only")
 
-    # In-house opaque sites: the work-queue claim and the panic catch around a worker (pinned by check-opaque-sources).
-    if name in ("parse.claim_range", "parse.catch_worker"):
-        return ("I", "in-house-pool-catch")
+    # The in-house opaque site: the work-queue claim (pinned by check-opaque-sources).
+    if name == "parse.claim_range":
+        return ("I", "in-house-claim")
 
-    # Host / atomic / TLS cancellation & checkpoint counter primitives.
+    # A check's cancellation flag (opaque), its polls and the token no one sets, and the declaring lane's limits.
     if name in (
-        "limits.NEVER",
-        "limits.DECLARING",
-        "limits.with_limits",
+        "limits.CancelToken",
+        "limits.CancelToken.poll",
+        "limits.CancelToken.never",
         "limits.Limits.declaring",
     ):
         return ("H", "host-limits-cancel-tls")
@@ -313,6 +313,15 @@ def main() -> int:
             raise SystemExit(f"Missing template fun: {f}")
         decl_kind, rel = fun_impl[f]
         add_item("fun", f, decl_kind != "axiom", rel)
+
+    # The externals' own std primitives, which no template names (`catch_unwind`, `read_exact`'s end-of-input error).
+    externals = cet.strip_lean_comments((ROOT / "generated/Kernel/FunsExternal.lean").read_text())
+    for name in re.findall(r"^axiom\s+([A-Za-z0-9_.\u00ab\u00bb']+)", externals, re.M):
+        if name not in seen_names:
+            add_item("fun", name, False, "generated/Kernel/FunsExternal.lean")
+    for name in re.findall(r"^axiom_closure_mono\s+([A-Za-z0-9_.\u00ab\u00bb']+)", externals, re.M):
+        if name not in fun_monos:
+            add_item("closure_mono", f"{name}.closure_mono", False, "generated/Kernel/FunsExternal.lean")
 
     for m in fun_monos:
         add_item("closure_mono", f"{m}.closure_mono", False, "generated/Kernel/FunsExternal.lean")

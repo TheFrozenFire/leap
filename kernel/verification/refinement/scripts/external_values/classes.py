@@ -51,16 +51,16 @@ DELEGATIONS = {
     "Shared0T.Insts.CoreHashHash.hash": "ref_hash",
     "rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher.hash_one": "fx_hash_one",
     "core.hash.BuildHasher.hash_one.default": "hash_one_default",
-    "flat.Mapped.new": "mapped_new",
+    "flat.mapped.Mapped.new": "mapped_new",
+    "parse.catch_worker": "catch_worker",
     "std.path.Path.Insts.CoreConvertAsRefPath.as_ref": "path_as_ref",
 }
 # Each key names its row in host-refinement.md. The loader gate checks the linked
 # equation and the observable Rust delegation under the indicated interpretation.
 HOST_ROWS = {
-    "flat.Mapped.Insts.CoreCloneClone.clone": "carrier identity; Stable backing across the original and its clones",
-    "flat.mapped_bytes": "bytes of a returning observe; the fixture observes one moment under Stable backing",
+    "flat.mapped.Mapped.Insts.CoreCloneClone.clone": "carrier identity; Stable backing across the original and its clones",
+    "flat.mapped.Mapped.read": "the backing's AsRef result the handle holds; Stable backing",
     "flat.bad": "arbitrary message relative to invalidDataError; Rust InvalidData and display",
-    "flat.Rejection.into_io": "all fourteen Rust kind/display observations, including the EOF constructor",
     "snapshot.thaw.refused": "arbitrary message relative to otherError; both generated literals and Rust kind/display",
     "parse.artifact.io.section_hash": "exact slice and 32-byte result of blake3Digest; Rust delegates to locked BLAKE3",
 }
@@ -338,7 +338,7 @@ def check(output, inventory, direct, templates, fixtures, delegations, host, typ
     if missing := missing_host_evidence(HOST_ROWS, references, plan_rows):
         errors.append(f"signed host rows missing a checked equation or stamped plan row: {sorted(missing)}")
     # Removing either side of the relation must make a real row fail.
-    control = "flat.Rejection.into_io"
+    control = "flat.bad"
     for checks, plan_names in ((references - {control}, plan_rows), (references, plan_rows - {control})):
         if control not in missing_host_evidence(HOST_ROWS, checks, plan_names):
             errors.append(f"host-row control accepted {control} without its equation or plan entry")

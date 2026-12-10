@@ -575,35 +575,25 @@ theorem nodes_eq_of_agrees {W : Nbe.World} {g : GenContextC} {K : U32 → Prop} 
 
 open Metalean Metalean.Checker.Value CategoryTheory Layered.Nbe Layered.Nbe.Sound Layered.Nbe.Physical
   Leap.Refinement.Levels in
-/-- `Input::is_def_eq_under` answering `true` (`parse/query.rs:46-51`): at the last pass of its query, over
-terms satisfying the term-store and environment invariants and any store invariant of the pass's store, for
-every well-formed telescope read from the first operand's peeled binders, any two readings of the peeled
-bodies typed at a common type are definitionally equal in the telescope's context, in every logical world
-agreeing with the opened checker's world on the opened bodies, the opened locals' types and the materialized
-local frame. The opened checker keeps the pass's environment, context and known constants and extends its
-terms, which the returned input keeps with their invariants. The store invariant's native field
-is the receipt for the store's verdict map; `VerdictsOK` of that map at the pass's terms gives it
-(`VerdictsOK.nativeOK_static`). -/
-theorem is_def_eq_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : U32 → Option env.Decl}
-    {kn : nbe.Known} {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {a b : U32} {n : Usize}
-    (h : parse.query.Input.is_def_eq_under inp params a b n = Result.ok (.Ok true, inp')) :
-    ∃ (ready : parse.Input) (store s : nbe.Store) (t : term.Terms) (ck ck1 ck' : check.Checker)
-      (ls bs : alloc.vec.Vec U32) (ra rb : U32),
-      QueryStart inp (.DefEq a b) ready store ∧ QueryPasses ready.env params (.DefEq a b) n ready.t store (t, s) ∧
-      QueryChecker ready.env params t s ck ∧
+/-- Soundness of the final defeq pass over the checker's input world. -/
+theorem defeq_pass_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : U32 → Option env.Decl}
+    {kn : nbe.Known} {ev : env.Environment} {params : alloc.vec.Vec U32}
+    {t : term.Terms} {s : nbe.Store} {ck ck' : check.Checker} {a b : U32} {n : Usize}
+    (pass : QueryPass ev params (.DefEq a b) n t s ck (.Ok (.DefEq true)) ck' none) :
+    ∃ (ck1 : check.Checker) (ls bs : alloc.vec.Vec U32) (ra rb : U32),
       OpenRun n ck (alloc.vec.Vec.new U32) (alloc.vec.Vec.new U32) (a :: b :: List.nil) 0#usize ck1 ls bs ∧
-      bs.val = [ra, rb] ∧ check.Checker.defeq ck1 ra rb = Result.ok (.Ok true, ck') ∧ ck'.en.wanted = none ∧
-      inp' = { ready with t := ck'.en.t } ∧
+      bs.val = [ra, rb] ∧ check.Checker.defeq ck1 ra rb = Result.ok (.Ok true, ck') ∧
       ∀ G, (StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → InstOK t →
-        EnvOK t ready.env synthetic.Context.LIVE rows →
-        nbe.Known.new ready.env synthetic.Context.LIVE = Result.ok kn →
-        (∀ m, (staticWorld t ready.env synthetic.Context.LIVE kn).authorized m →
-          NatReservedOK (staticWorld t ready.env synthetic.Context.LIVE kn)) →
-        StoreInv (staticWorld t ready.env synthetic.Context.LIVE kn) G s ready.env →
+        EnvOK t ev synthetic.Context.LIVE rows →
+        nbe.Known.new ev synthetic.Context.LIVE = Result.ok kn →
+        (∀ m, (staticWorld t ev synthetic.Context.LIVE kn).authorized m →
+          NatReservedOK (staticWorld t ev synthetic.Context.LIVE kn)) →
+        StoreInv (staticWorld t ev synthetic.Context.LIVE kn) G s ev →
         a.val < termLen t.scope → b.val < termLen t.scope →
-        ck1.en.env = ready.env ∧ ck1.en.context = synthetic.Context.LIVE ∧ ck1.en.known = kn ∧
+        ck1.en.env = ev ∧ ck1.en.context = synthetic.Context.LIVE ∧ ck1.en.known = kn ∧
         TermArenasExtend t.scope ck1.en.t.scope ∧ ArenaExtends t.u.levels ck1.en.t.u.levels ∧
-        inp'.t = ck1.en.t ∧ StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
+        ck'.en.t = ck1.en.t ∧ StoreOK ck1.en.t.u.levels ck1.en.t.scope ∧
+        LevelArenaWF ck1.en.t.u.levels ∧ InstOK ck1.en.t ∧
         ∃ Δfin : Ctx, ∀ (L : LogicalWorld),
           WorldAgreesC (engineWorld ck1.en) g (fun c => OpenPairNames (engineWorld ck1.en) Δfin ra rb c ∨
             ∃ z ∈ ck1.en.locals.val, CTermNames (engineWorld ck1.en).node z.1 c) L →
@@ -619,9 +609,9 @@ theorem is_def_eq_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {ro
             ExprProjTeleOK L.E L.B L.nodes body₂ e₂ →
             (L.E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst : T) → (L.E[Ξ.toCtx] ⊢ e₂.subst Ξ.letSubst : T) →
             L.E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst ≡ e₂.subst Ξ.letSubst : T) := by
-  obtain ⟨ready, store, t, s, ck, ck1, ls, bs, ra, rb, ck', start, passes, hq, hrun, hbs, hdef, hw, hout⟩ :=
-    is_def_eq_under_frame h
-  refine ⟨ready, store, s, t, ck, ck1, ck', ls, bs, ra, rb, start, passes, hq, hrun, hbs, hdef, hw, hout, ?_⟩
+  obtain ⟨hq, answer, _⟩ := pass
+  obtain ⟨ck1, ls, bs, ra, rb, hrun, hbs, hdef⟩ := answer_defeq answer
+  refine ⟨ck1, ls, bs, ra, rb, hrun, hbs, hdef, ?_⟩
   intro G hok hlw hinst hE hK hNat hst hav hbv
   obtain ⟨G', Δ, hinv, ho, -, -, ht, henv, hctx, hkn, hloc, -, -, -, -⟩ :=
     query_checker_ok (rows := rows) hq hok hlw hinst hE hK hNat hst
@@ -629,10 +619,8 @@ theorem is_def_eq_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {ro
   obtain ⟨tb, htb⟩ := ho.decodes (by rw [ht]; exact hbv)
   obtain ⟨hpost, -⟩ := openRun_post hF hrun hinv ho (.cons hta (.cons htb .nil)) .nil .nil (fun h => absurd rfl h)
   obtain ⟨G'', va, vb, hep, -, hEvA, hEvB, hConv⟩ := checker_defeq_true _ hpost.inv hdef
-  have hT1 : inp'.t = ck1.en.t := by rw [hout]; exact hep.sameT
   refine ⟨hpost.env.trans henv, hpost.context.trans hctx, hpost.known.trans hkn, ht ▸ hpost.xN, ht ▸ hpost.xL,
-    hT1, by rw [hT1]; exact hpost.outer.store, by rw [hT1]; exact hpost.outer.levels,
-    by rw [hT1]; exact hpost.outer.inst, { Δ with locals := G''.locals Δ.context }, ?_⟩
+    hep.sameT, hpost.outer.store, hpost.outer.levels, hpost.outer.inst, { Δ with locals := G''.locals Δ.context }, ?_⟩
   intro L hL bs₁ body₁ hpeel1 m Ξ hP hWF bs₂ body₂ hpeel2 e₁ e₂ T hdenA hptA hdenB hptB htyA htyB
   have hnd := nodes_eq_of_agrees hL
   have hnil : (alloc.vec.Vec.new U32).val = [] := rfl
@@ -712,6 +700,63 @@ theorem is_def_eq_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {ro
     (fun i _ => avoids_of_closed (nodes := termCell t2.scope) (fun _ => rfl) (hrawA.mono hxB.cells) hclA i)
     (fun i _ => avoids_of_closed (nodes := termCell t2.scope) (fun _ => rfl) hrawB hclB i)
     hdenA' hptA' hdenB' hptB' htyA htyB).1
+
+open Metalean Metalean.Checker.Value CategoryTheory Layered.Nbe Layered.Nbe.Sound Layered.Nbe.Physical
+  Leap.Refinement.Levels in
+/-- `Input::is_def_eq_under` answering `true` (`parse/query.rs:46-51`): at the last pass of its query, over
+terms satisfying the term-store and environment invariants and any store invariant of the pass's store, for
+every well-formed telescope read from the first operand's peeled binders, any two readings of the peeled
+bodies typed at a common type are definitionally equal in the telescope's context, in every logical world
+agreeing with the opened checker's world on the opened bodies, the opened locals' types and the materialized
+local frame. The opened checker keeps the pass's environment, context and known constants and extends its
+terms, which the returned input keeps with their invariants. The store invariant's native field
+is the receipt for the store's verdict map; `VerdictsOK` of that map at the pass's terms gives it
+(`VerdictsOK.nativeOK_static`). -/
+theorem is_def_eq_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : U32 → Option env.Decl}
+    {kn : nbe.Known} {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {a b : U32} {n : Usize}
+    (h : parse.query.Input.is_def_eq_under inp params a b n = Result.ok (.Ok true, inp')) :
+    ∃ (ready : parse.Input) (store s : nbe.Store) (t : term.Terms) (ck ck1 ck' : check.Checker)
+      (ls bs : alloc.vec.Vec U32) (ra rb : U32),
+      QueryStart inp (.DefEq a b) ready store ∧ QueryPasses ready.env params (.DefEq a b) n ready.t store (t, s) ∧
+      QueryChecker ready.env params t s ck ∧
+      OpenRun n ck (alloc.vec.Vec.new U32) (alloc.vec.Vec.new U32) (a :: b :: List.nil) 0#usize ck1 ls bs ∧
+      bs.val = [ra, rb] ∧ check.Checker.defeq ck1 ra rb = Result.ok (.Ok true, ck') ∧ ck'.en.wanted = none ∧
+      inp' = { ready with t := ck'.en.t } ∧
+      ∀ G, (StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → InstOK t →
+        EnvOK t ready.env synthetic.Context.LIVE rows →
+        nbe.Known.new ready.env synthetic.Context.LIVE = Result.ok kn →
+        (∀ m, (staticWorld t ready.env synthetic.Context.LIVE kn).authorized m →
+          NatReservedOK (staticWorld t ready.env synthetic.Context.LIVE kn)) →
+        StoreInv (staticWorld t ready.env synthetic.Context.LIVE kn) G s ready.env →
+        a.val < termLen t.scope → b.val < termLen t.scope →
+        ck1.en.env = ready.env ∧ ck1.en.context = synthetic.Context.LIVE ∧ ck1.en.known = kn ∧
+        TermArenasExtend t.scope ck1.en.t.scope ∧ ArenaExtends t.u.levels ck1.en.t.u.levels ∧
+        inp'.t = ck1.en.t ∧ StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
+        ∃ Δfin : Ctx, ∀ (L : LogicalWorld),
+          WorldAgreesC (engineWorld ck1.en) g (fun c => OpenPairNames (engineWorld ck1.en) Δfin ra rb c ∨
+            ∃ z ∈ ck1.en.locals.val, CTermNames (engineWorld ck1.en).node z.1 c) L →
+          ∀ (bs₁ : List (U32 ⊕ (U32 × U32))) (body₁ : U32),
+            peelWrittenBinders L.nodes n.val a = some (bs₁, body₁) →
+          ∀ (m : Nat) (Ξ : LocalTele L.ζ L.ps.length n.val m), PeelTeleReads L bs₁ Ξ → LocalTeleWF L.E Ξ →
+          ∀ (bs₂ : List (U32 ⊕ (U32 × U32))) (body₂ : U32),
+            peelWrittenBinders L.nodes n.val b = some (bs₂, body₂) →
+          ∀ (e₁ e₂ : Expr L.ζ L.ps.length n.val) (T : Expr L.ζ L.ps.length m),
+            ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) body₁ e₁ →
+            ExprProjTeleOK L.E L.B L.nodes body₁ e₁ →
+            ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) body₂ e₂ →
+            ExprProjTeleOK L.E L.B L.nodes body₂ e₂ →
+            (L.E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst : T) → (L.E[Ξ.toCtx] ⊢ e₂.subst Ξ.letSubst : T) →
+            L.E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst ≡ e₂.subst Ξ.letSubst : T) := by
+  obtain ⟨ready, store, t, s, ck, ck', start, passes, pass, hout⟩ :=
+    query_last_pass (is_def_eq_under_query h)
+  obtain ⟨ck1, ls, bs, ra, rb, hrun, hbs, hdef, sound⟩ := defeq_pass_sound hF pass (g := g) (rows := rows) (kn := kn)
+  refine ⟨ready, store, s, t, ck, ck1, ck', ls, bs, ra, rb, start, passes, pass.1, hrun, hbs, hdef, pass.2.2, hout, ?_⟩
+  intro G hok hlw hinst hE hK hNat hst ha hb
+  obtain ⟨env, ctx, known, nodes, levels, terms, storeOK, levelWF, inst, semantics⟩ :=
+    sound G hok hlw hinst hE hK hNat hst ha hb
+  have outTerms : inp'.t = ck1.en.t := (congrArg parse.Input.t hout).trans terms
+  exact ⟨env, ctx, known, nodes, levels, outTerms, outTerms.symm ▸ storeOK, outTerms.symm ▸ levelWF,
+    outTerms.symm ▸ inst, semantics⟩
 
 #print axioms is_def_eq_under_sound
 

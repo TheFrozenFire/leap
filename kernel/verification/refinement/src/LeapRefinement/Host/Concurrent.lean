@@ -2,12 +2,13 @@ module
 
 public import LeapRefinement.Host.SessionProgram
 public import LeapRefinement.Host.ProcessStart
+public import LeapRefinement.Statement.Host
 
 /-!
 # Concurrent host layer over `Leap.Host.Occurrence` (milestone 5.0b, `host-interface.md`)
 
 Extends the serial session host graph to overlapping public spans on distinct receivers under
-Rust's aliasing discipline (`DisjointLivePublic`, `PublicWellBracketed`), instantiating
+the caller's discipline (`Leap.Statement.WellBehavedCaller sessionDiscipline`), instantiating
 `PublicOps sessionABI`, `ConcurrentRuntime`, `ExecToConcurrent`, `ExecPinnedConcurrent`, and
 proving the concurrent adequacy / projection bridges (`ExecToConcurrent.to_bodyEq`,
 `ExecToSerial`, `ExecToSerial.toConcurrent`, and serial replay helpers for `NonVacuous`).
@@ -41,6 +42,28 @@ def receiverAccess : Call → ReceiverAccess
   | .whnfUnder iid _ _ _ | .inferUnder iid _ _ _ | .defEqUnder iid _ _ _ _
   | .viewOp iid _ | .releaseMem iid | .takeRelease iid => .exclusive iid
 
+/-! ### The session caller's handles -/
+
+/-- The handles a session call uses: its receiver input (`&Input` for inspections, `&mut Input` otherwise), and the
+checkpoint token that `commit_checkpoint` borrows (`&Checkpoint`) and `rollback` consumes. -/
+def sessionUses : Call → List (SessionDrop × Leap.Statement.Use)
+  | .newInput _ => []
+  | .inspect iid _ => [(.input iid, .shared)]
+  | .commitCp iid tid => [(.input iid, .exclusive), (.token tid, .shared)]
+  | .rollbackCp iid tid => [(.input iid, .exclusive), (.token tid, .moved)]
+  | .strName iid _ _ | .numName iid _ _ | .level iid _ | .node iid _
+  | .declare iid _ | .flush iid | .checkpoint iid
+  | .whnfUnder iid _ _ _ | .inferUnder iid _ _ _ | .defEqUnder iid _ _ _ _
+  | .viewOp iid _ | .releaseMem iid | .takeRelease iid => [(.input iid, .exclusive)]
+
+/-- The handles a session return makes live: `newInput`'s input and an `Ok` checkpoint's token. -/
+def sessionReturned : (c : Call) → CallReturn c → List SessionDrop
+  | .newInput _, iid => [.input iid]
+  | .checkpoint _, .Ok tid => [.token tid]
+  | _, _ => []
+
+def sessionDiscipline : Leap.Statement.HandleDiscipline sessionABI := ⟨sessionUses, sessionReturned⟩
+
 /-- Update the list of open public activations on one log label. -/
 def openPublicStep {p : Nat} (openActs : List (Activation p × ReceiverAccess))
     (l : Label sessionABI p) : List (Activation p × ReceiverAccess) :=
@@ -55,7 +78,7 @@ def OpenPublic {p : Nat} (log : List (Label sessionABI p)) :
     List (Activation p × ReceiverAccess) :=
   log.foldl openPublicStep []
 
-/-- Rust aliasing discipline at the public boundary (`host-interface.md:135-144`):
+/-- The input part of the caller's discipline (`host-interface.md:135-144`), which the replay proofs use:
 - at most one live public activation per caller lane;
 - on each `InputId`, either at most one exclusive activation or any number of shared activations,
   never both;
@@ -181,8 +204,7 @@ noncomputable def sessionPublicOps (p : Nat) : PublicOps sessionABI p where
 /-! ### Concurrent runtime, log projection, and `ExecToConcurrent` -/
 
 /-- A replayed concurrent process log over `Leap.Host.Occurrence` for `sessionABI`, allowing
-overlapping public spans on distinct receivers under `DisjointLivePublic` and
-`PublicWellBracketed`. -/
+overlapping public spans whose caller is well behaved (`Leap.Statement.WellBehavedCaller sessionDiscipline`). -/
 structure ConcurrentRuntime where
   p : Nat
   code : CodeTable sessionABI
@@ -193,8 +215,238 @@ structure ConcurrentRuntime where
   replay : BoundaryReplay (sessionPublicOps p) atom [] base log now
   start : ProcessStart base HostState.empty
   pinned : CodePinned code sessionEntryCode
-  disjoint : DisjointLivePublic log
-  bracketed : PublicWellBracketed log
+  caller : Leap.Statement.WellBehavedCaller sessionDiscipline log
+
+/-- One step of `Leap.Statement.OpenCalls`, through its own compiled matcher so that the fold below
+is `rfl`-equal to `OpenCalls`. -/
+private def ocStep {p : Nat} (acc : List (Activation p × Call)) (l : Label sessionABI p) :
+    List (Activation p × Call) :=
+  Leap.Statement.OpenCalls.match_1 (p := p) (motive := fun _ => List (Activation p × Call))
+    l.observation
+    (fun c args => (l.activation, c) :: acc)
+    (fun call args ret outputs => acc.filter fun x => decide (x.1 ≠ l.activation))
+    (fun x => acc)
+
+private theorem openCalls_eq {p : Nat} (l : List (Label sessionABI p)) :
+    Leap.Statement.OpenCalls l = l.foldl ocStep [] := rfl
+
+private theorem openPublicStep_map {p : Nat} (acc : List (Activation p × Call))
+    (l : Label sessionABI p) :
+    openPublicStep (acc.map (fun x => (x.1, receiverAccess x.2))) l
+      = (ocStep acc l).map (fun x => (x.1, receiverAccess x.2)) := by
+  cases l with
+  | mk act obs =>
+    cases obs <;> simp only [openPublicStep, ocStep] <;> try rfl
+    simp only [List.filter_map]
+    congr 2
+
+private theorem foldl_openPublic_map {p : Nat} (l : List (Label sessionABI p))
+    (acc : List (Activation p × Call)) :
+    l.foldl (fun a l => openPublicStep a l) (acc.map (fun x => (x.1, receiverAccess x.2)))
+      = (l.foldl ocStep acc).map (fun x => (x.1, receiverAccess x.2)) := by
+  induction l generalizing acc with
+  | nil => rfl
+  | cons l ls ih =>
+    rw [List.foldl_cons, List.foldl_cons]
+    rw [openPublicStep_map, ih]
+
+theorem openPublic_eq_map {p : Nat} (log : List (Label sessionABI p)) :
+    OpenPublic log = (Leap.Statement.OpenCalls log).map (fun x => (x.1, receiverAccess x.2)) := by
+  rw [openCalls_eq]
+  exact foldl_openPublic_map log []
+
+theorem mem_openPublic {p : Nat} {log : List (Label sessionABI p)} {a : Activation p}
+    {r : ReceiverAccess} :
+    (a, r) ∈ OpenPublic log ↔ ∃ c, (a, c) ∈ Leap.Statement.OpenCalls log ∧ receiverAccess c = r := by
+  rw [openPublic_eq_map, List.mem_map]
+  constructor
+  · rintro ⟨x, hx, hf⟩
+    obtain ⟨h1, h2⟩ := Prod.mk.inj hf
+    subst h1
+    exact ⟨x.2, by simpa using hx, h2⟩
+  · rintro ⟨c, hc, hr⟩
+    exact ⟨(a, c), hc, by simp [hr]⟩
+
+theorem uses_input_exclusive_of {c : Call} {i : InputId}
+    (h : receiverAccess c = .exclusive i) :
+    (SessionDrop.input i, Leap.Statement.Use.exclusive) ∈ sessionUses c := by
+  cases c <;> simp_all [sessionUses, receiverAccess]
+
+theorem uses_input_shared_of {c : Call} {i : InputId}
+    (h : receiverAccess c = .shared i) :
+    (SessionDrop.input i, Leap.Statement.Use.shared) ∈ sessionUses c := by
+  cases c <;> simp_all [sessionUses, receiverAccess]
+
+/-- A well-behaved session caller respects the input discipline and the entry/return pairing the replay proofs use.
+
+Route: by induction on `log` (`List.foldl`), `OpenPublic pre = (OpenCalls pre).map fun x => (x.1, receiverAccess x.2)`.
+`sessionUses c` contains `(.input i, .exclusive)` iff `receiverAccess c = .exclusive i`, and `(.input i, .shared)` iff
+`receiverAccess c = .shared i` (`cases c`). Then `Borrowing`'s lane clause and per-handle clause give
+`DisjointLivePublic`'s entry clause, its drop clause gives the drop clause for `.input id`, and `ReturnPairing` is
+`PublicWellBracketed` through the map. -/
+theorem wellBehavedCaller_session {p : Nat} {log : List (Label sessionABI p)}
+    (h : Leap.Statement.WellBehavedCaller sessionDiscipline log) :
+    DisjointLivePublic log ∧ PublicWellBracketed log := by
+  obtain ⟨⟨hbor1, hbor2⟩, hret1, hret2⟩ := h
+  refine ⟨⟨?_, ?_⟩, ?_, hret2⟩
+  · intro pre l hpre c args hobs
+    obtain ⟨hlane, huses⟩ := hbor1 pre l hpre c args hobs
+    refine ⟨?_, ?_⟩
+    · intro t' a' hmem
+      obtain ⟨c', hc', -⟩ := mem_openPublic.1 hmem
+      exact hlane ⟨l.activation.lane, t'⟩ c' hc' rfl
+    · cases hra : receiverAccess c with
+      | none => trivial
+      | shared id =>
+        show ∀ act', (act', ReceiverAccess.exclusive id) ∉ OpenPublic pre
+        intro act' hmem
+        obtain ⟨c', hc', hr⟩ := mem_openPublic.1 hmem
+        obtain ⟨-, hall⟩ := huses (SessionDrop.input id) Leap.Statement.Use.shared
+          (uses_input_shared_of hra)
+        exact absurd (hall act' c' hc' Leap.Statement.Use.exclusive
+          (uses_input_exclusive_of hr)).2 (by simp)
+      | exclusive id =>
+        show ∀ act', (act', ReceiverAccess.exclusive id) ∉ OpenPublic pre ∧
+          (act', ReceiverAccess.shared id) ∉ OpenPublic pre
+        intro act'
+        constructor
+        · intro hmem
+          obtain ⟨c', hc', hr⟩ := mem_openPublic.1 hmem
+          obtain ⟨-, hall⟩ := huses (SessionDrop.input id) Leap.Statement.Use.exclusive
+            (uses_input_exclusive_of hra)
+          exact absurd (hall act' c' hc' Leap.Statement.Use.exclusive
+            (uses_input_exclusive_of hr)).1 (by simp)
+        · intro hmem
+          obtain ⟨c', hc', hr⟩ := mem_openPublic.1 hmem
+          obtain ⟨-, hall⟩ := huses (SessionDrop.input id) Leap.Statement.Use.exclusive
+            (uses_input_exclusive_of hra)
+          exact absurd (hall act' c' hc' Leap.Statement.Use.shared
+            (uses_input_shared_of hr)).1 (by simp)
+  · intro pre l hpre id hobs act'
+    obtain ⟨-, hall⟩ := hbor2 pre l hpre (SessionDrop.input id) hobs
+    constructor
+    · intro hmem
+      obtain ⟨c', hc', hr⟩ := mem_openPublic.1 hmem
+      exact hall act' c' hc' Leap.Statement.Use.exclusive (uses_input_exclusive_of hr)
+    · intro hmem
+      obtain ⟨c', hc', hr⟩ := mem_openPublic.1 hmem
+      exact hall act' c' hc' Leap.Statement.Use.shared (uses_input_shared_of hr)
+  · intro pre l hpre c args ret out hobs
+    obtain ⟨hmem, hpair⟩ := hret1 pre l hpre c args ret out hobs
+    exact ⟨mem_openPublic.2 ⟨c, hmem, rfl⟩, hpair⟩
+
+
+
+
+theorem ConcurrentRuntime.disjoint (σ : ConcurrentRuntime) : DisjointLivePublic σ.log :=
+  (wellBehavedCaller_session σ.caller).1
+
+theorem ConcurrentRuntime.bracketed (σ : ConcurrentRuntime) : PublicWellBracketed σ.log :=
+  (wellBehavedCaller_session σ.caller).2
+
+/-- A one-label prefix `pre ++ [l]` of a singleton log forces `pre = []` and `l` to be that label. -/
+private theorem prefix_singleton {p : Nat} {pre : List (Label sessionABI p)} {l x : Label sessionABI p}
+    (h : pre ++ [l] <+: [x]) : pre = [] ∧ l = x := by
+  have hlen : (pre ++ [l]).length ≤ ([x] : List (Label sessionABI p)).length := List.IsPrefix.length_le h
+  simp only [List.length_append, List.length_singleton, List.length_cons, List.length_nil] at hlen
+  have h2 : pre.length = 0 := by omega
+  have h3 : pre = [] := List.eq_nil_of_length_eq_zero h2
+  subst h3
+  have hl : [l] = [x] := by simpa using h
+  exact ⟨rfl, by simpa using hl⟩
+
+/-- Regression witness about the caller predicates only (not a replay): a caller drop of a token that no return issued is
+rejected by the caller discipline, and was accepted by the input discipline alone.
+
+Route: `Borrowing`'s drop clause needs `Live sessionDiscipline [] (.token t)`, and `Live` over `[]` has no witness
+(`List.nil_eq_append_iff`/`List.cons_ne_nil`). The old pair holds by `simp` on the one-label log: no entry, no return,
+and the drop clause asks only that no open call borrows input `id`, where the drop is of a token. -/
+theorem ghost_token_drop {p : Nat} (act : Activation p) (t : TokenId) :
+    ¬ Leap.Statement.WellBehavedCaller sessionDiscipline
+        [(⟨act, .dropPublic (SessionDrop.token t)⟩ : Label sessionABI p)] ∧
+      DisjointLivePublic [(⟨act, .dropPublic (SessionDrop.token t)⟩ : Label sessionABI p)] ∧
+      PublicWellBracketed [(⟨act, .dropPublic (SessionDrop.token t)⟩ : Label sessionABI p)] := by
+  have hne : ¬ Leap.Statement.WellBehavedCaller sessionDiscipline
+      [(⟨act, .dropPublic (SessionDrop.token t)⟩ : Label sessionABI p)] := by
+    rintro ⟨hbor, -⟩
+    obtain ⟨hlive, -⟩ :=
+      hbor.2 [] ⟨act, .dropPublic (SessionDrop.token t)⟩ (by simp) (SessionDrop.token t) rfl
+    obtain ⟨pre, l, post, heq, -⟩ := hlive
+    revert heq
+    cases pre <;> simp
+  refine ⟨hne, ?_, ?_⟩
+  · simp only [DisjointLivePublic]
+    refine ⟨?_, ?_⟩
+    · intro pre l hpre c args hobs
+      obtain ⟨rfl, rfl⟩ := prefix_singleton hpre
+      exact absurd hobs (by simp)
+    · intro pre l hpre id hobs act'
+      obtain ⟨rfl, rfl⟩ := prefix_singleton hpre
+      simp [OpenPublic]
+  · simp only [PublicWellBracketed]
+    refine ⟨?_, ?_⟩
+    · intro pre l hpre c args ret out hobs
+      obtain ⟨rfl, rfl⟩ := prefix_singleton hpre
+      exact absurd hobs (by simp)
+    · intro pre l hpre habi pre' l' hpre' htk
+      obtain ⟨rfl, rfl⟩ := prefix_singleton hpre
+      simp [Label.isABI] at habi
+
+/-- Regression witness about the caller predicates (not a replay: one activation `a₀` for every setup call never
+replays, since each entry takes a fresh ticket): on lane `a₀`, returning calls issue inputs `i` and `j` and token `t`
+(a checkpoint on `i`); then `commitCp i t` enters on `a₁`. That caller-valid prefix is well behaved. A `rollbackCp j t`
+entering on another lane while the commit is open is rejected by the caller discipline, because the token would be borrowed shared and moved at once;
+the extended log was accepted by the input discipline alone.
+
+Route: the well-behaved prefix: every entry's handles are made live by an earlier return (`Live` with the issuing
+`leaveABI`), and the open calls are on other lanes or closed. The rejection applies `Borrowing`'s entry clause at the
+last label against the open `commitCp`: `(token t, .moved)` against `(token t, .shared)`, and `Use.moved ≠ .shared`.
+The old pair unfolds over the labels, using `i ≠ j`, the distinct lanes of the two open calls and the distinct
+tickets. -/
+theorem open_token_conflict {p : Nat} (a₀ a₁ a₂ : Activation p) (th : NonZeroUsize) {i j : InputId} (t : TokenId)
+    (outᵢ : SessionWriteback (Call.newInput th) () i) (outⱼ : SessionWriteback (Call.newInput th) () j)
+    (args₀ : SessionArgs (Call.checkpoint i))
+    (out₀ : SessionWriteback (Call.checkpoint i) args₀ (core.result.Result.Ok t))
+    (args₁ : SessionArgs (Call.commitCp i t)) (args₂ : SessionArgs (Call.rollbackCp j t))
+    (hij : i ≠ j) (hlane : a₁.lane ≠ a₂.lane) (h₀₁ : a₀.ticket ≠ a₁.ticket) (h₀₂ : a₀.ticket ≠ a₂.ticket)
+    (h₁₂ : a₁.ticket ≠ a₂.ticket) :
+    let pre : List (Label sessionABI p) :=
+      [⟨a₀, .enterABI (Call.newInput th) ()⟩, ⟨a₀, .leaveABI (Call.newInput th) () i outᵢ⟩,
+       ⟨a₀, .enterABI (Call.newInput th) ()⟩, ⟨a₀, .leaveABI (Call.newInput th) () j outⱼ⟩,
+       ⟨a₀, .enterABI (Call.checkpoint i) args₀⟩,
+       ⟨a₀, .leaveABI (Call.checkpoint i) args₀ (core.result.Result.Ok t) out₀⟩,
+       ⟨a₁, .enterABI (Call.commitCp i t) args₁⟩]
+    let log := pre ++ [⟨a₂, .enterABI (Call.rollbackCp j t) args₂⟩]
+    Leap.Statement.WellBehavedCaller sessionDiscipline pre ∧
+      ¬ Leap.Statement.WellBehavedCaller sessionDiscipline log ∧ DisjointLivePublic log ∧ PublicWellBracketed log := by
+  sorry
+
+/-- Positive control for `open_token_conflict`, about the caller predicates (not a replay, as there): with a second
+checkpoint on `j` issuing a token `t' ≠ t`, the `rollbackCp j t'` entering on another lane while `commitCp i t` is
+open is well behaved.
+
+Route: as the prefix of `open_token_conflict`; at the last entry, the open `commitCp` uses `(input i, .exclusive)` and
+`(token t, .shared)`, neither of which is a handle of `rollbackCp j t'` (`i ≠ j`, `t ≠ t'`). -/
+theorem distinct_token_rollback {p : Nat} (a₀ a₁ a₂ : Activation p) (th : NonZeroUsize) {i j : InputId}
+    {t t' : TokenId} (outᵢ : SessionWriteback (Call.newInput th) () i)
+    (outⱼ : SessionWriteback (Call.newInput th) () j)
+    (args₀ : SessionArgs (Call.checkpoint i))
+    (out₀ : SessionWriteback (Call.checkpoint i) args₀ (core.result.Result.Ok t))
+    (args₀' : SessionArgs (Call.checkpoint j))
+    (out₀' : SessionWriteback (Call.checkpoint j) args₀' (core.result.Result.Ok t'))
+    (args₁ : SessionArgs (Call.commitCp i t)) (args₂ : SessionArgs (Call.rollbackCp j t'))
+    (hij : i ≠ j) (htt : t ≠ t') (hlane : a₁.lane ≠ a₂.lane) (h₀₁ : a₀.ticket ≠ a₁.ticket)
+    (h₀₂ : a₀.ticket ≠ a₂.ticket) (h₁₂ : a₁.ticket ≠ a₂.ticket) :
+    Leap.Statement.WellBehavedCaller sessionDiscipline
+      ([⟨a₀, .enterABI (Call.newInput th) ()⟩, ⟨a₀, .leaveABI (Call.newInput th) () i outᵢ⟩,
+        ⟨a₀, .enterABI (Call.newInput th) ()⟩, ⟨a₀, .leaveABI (Call.newInput th) () j outⱼ⟩,
+        ⟨a₀, .enterABI (Call.checkpoint i) args₀⟩,
+        ⟨a₀, .leaveABI (Call.checkpoint i) args₀ (core.result.Result.Ok t) out₀⟩,
+        ⟨a₀, .enterABI (Call.checkpoint j) args₀'⟩,
+        ⟨a₀, .leaveABI (Call.checkpoint j) args₀' (core.result.Result.Ok t') out₀'⟩,
+        ⟨a₁, .enterABI (Call.commitCp i t) args₁⟩, ⟨a₂, .enterABI (Call.rollbackCp j t') args₂⟩] :
+        List (Label sessionABI p)) := by
+  sorry
 
 /-- Returned `(call, ret)` pairs extracted from `log` in chronological `leaveABI` order. -/
 def projectLeaveReturns {p : Nat} (log : List (Label sessionABI p)) :
@@ -926,7 +1178,7 @@ theorem ExecToSerial.nil {b : BuildIdentity} (hb : b.kernel = extractedImage) :
     match e with
     | .abi c args => sessionEntryCode c args
     | .site k a => siteEntryCode k a
-    | .work cap => workerEntryCode cap
+    | .thread start => threadEntryCode start
   let atom : AtomicExecution 0 :=
     { event := fun _ => none, initial := fun _ => none, source := fun _ => .initial,
       modificationBefore := fun _ _ _ => False }
@@ -942,8 +1194,8 @@ theorem ExecToSerial.nil {b : BuildIdentity} (hb : b.kernel = extractedImage) :
       replay := .nil _ _,
       start := ⟨rfl, rfl, HeapAtStart.empty, rfl, rfl, rfl, rfl, FileState.empty_fresh⟩,
       pinned := ⟨fun _ _ => rfl, fun _ => rfl, fun _ _ => rfl⟩,
-      disjoint := ⟨fun pre l h => absurd h (hnil pre l), fun pre l h => absurd h (hnil pre l)⟩,
-      bracketed := ⟨fun pre l h => absurd h (hnil pre l), fun pre l h => absurd h (hnil pre l)⟩ }
+      caller := ⟨⟨fun pre l h => absurd h (hnil pre l), fun pre l h => absurd h (hnil pre l)⟩,
+        ⟨fun pre l h => absurd h (hnil pre l), fun pre l h => absurd h (hnil pre l)⟩⟩ }
   exact ⟨σ, ⟨⟨hb, rfl, fun k hk => absurd hk (Nat.not_lt_zero _)⟩,
     fun pre l h => absurd h (hnil pre l)⟩, rfl, rfl⟩
 
