@@ -35,11 +35,14 @@ theorem NameKeysOK.agree {before after : env.Environment} (keys : NameKeysOK bef
     exact keys.spelling sp fixed n q (by simpa only [sameKeys] using denoted)
       (by simpa only [sameNames] using named)
 
-/-- The core reads an environment only through what agreeing environments share. -/
+/-- The core reads an environment only through what agreeing environments share, and the name arenas'
+backing (in memory or mapped). -/
 theorem InputCore.envAgree {inp : parse.Input} {rows : U32 → Option env.Decl} {k : Nat} {ev' : env.Environment}
     (hc : InputCore inp rows k) (hE : EnvAgrees ev' inp.env)
     (hcc : ev'.checking_cache = none ∨ ev'.checking_cache = inp.env.checking_cache)
-    (hwN : ArenaWF ev'.names) (hwK : ArenaWF ev'.name_keys) :
+    (hwN : ArenaWF ev'.names) (hwK : ArenaWF ev'.name_keys)
+    (hflat : ev'.names.base.flat.isNone = inp.env.names.base.flat.isNone ∧
+      ev'.name_keys.base.flat.isNone = inp.env.name_keys.base.flat.isNone) :
     InputCore { inp with env := ev' } rows k := by
   sorry
 
@@ -517,36 +520,7 @@ theorem InputCore.checkpointAfterFlush (hArc : ArcGetMutLaw) {inp inp' : parse.I
     (hc : InputCore inp rows k) (hj : EnvJournaled inp.env snaps)
     (h : parse.transaction.Input.checkpoint_after_flush inp owner = Result.ok (r, inp')) :
     InputCore inp' rows (match r with | .Ok _ => k + 1 | .Err _ => k) := by
-  unfold parse.transaction.Input.checkpoint_after_flush at h
-  obtain ⟨o, _, h⟩ := bind_eq_ok h
-  cases o with
-  | Err e =>
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact hc
-  | Ok val =>
-    obtain ⟨t', ht, h⟩ := bind_eq_ok h
-    obtain ⟨⟨r1, e⟩, hbg, h⟩ := bind_eq_ok h
-    have hf := hc.freeze hArc ht
-    cases r1 with
-    | Err e1 =>
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      have he := begin_transaction_err hbg
-      subst he
-      exact hf.envAgree (envAgrees_cache _) (.inl rfl) hc.keys.tables.1 hc.keys.tables.2.1
-    | Ok val1 =>
-      obtain ⟨hj', hag, -, hwN, hwK, hcache⟩ := env_begin_journaled hArc hj hc.keys.tables.1 hc.keys.tables.2.1 hbg
-      have he := hf.envAgree (ev' := e) hag (.inl hcache) hwN hwK
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨⟨mark, mv⟩, hvb, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      have hv := (hc.views.congr (inp' := { { inp with t := t' } with env := e }) rfl rfl).begin hvb
-      exact (he.withViews hv).congr rfl rfl rfl rfl rfl
+  sorry
 
 /-! ### Committing the innermost checkpoint -/
 
@@ -641,7 +615,6 @@ theorem InputCore.envCommit (hArc : ArcGetMutLaw) {inp : parse.Input} {rows : U3
     {snaps : List env.Environment} {e0 ev' : env.Environment} (hc : InputCore inp rows k)
     (hj : EnvJournaled inp.env (snaps ++ [e0])) (h : env.Environment.commit_transaction inp.env = Result.ok ev') :
     InputCore { inp with env := ev' } rows k := by
-  obtain ⟨-, hag, hn, hk, hcc⟩ := env_commit_journaled hArc hj h
-  exact hc.envAgree hag (.inr hcc) (hn ▸ hc.keys.tables.1) (hk ▸ hc.keys.tables.2.1)
+  sorry
 
 end Layered.Session

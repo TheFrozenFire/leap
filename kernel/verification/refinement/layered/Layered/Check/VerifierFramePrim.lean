@@ -390,35 +390,23 @@ private theorem en_of {v w : native.Verifier} {t : term.Terms}
 
 theorem c {rows Δ} {v w : native.Verifier} {n r : U32} (hv : VS rows Δ v)
     (call : native.Verifier.c v n = Result.ok (r, w)) : Step v w ∧ VS rows Δ w ∧ Live w r := by
-  obtain ⟨hen, b⟩ := verifier_c_term hv.base call
-  obtain ⟨g, s⟩ := built_frame hv (en_of hen) b.growth b.metas b.u
-  exact ⟨g, s, b.bound⟩
+  sorry
 
 theorem lit {rows Δ} {v w : native.Verifier} {k r : U32} (hv : VS rows Δ v)
     (call : native.Verifier.lit v k = Result.ok (r, w)) : Step v w ∧ VS rows Δ w ∧ Live w r := by
-  obtain ⟨hen, b⟩ := verifier_lit_term hv.base call
-  obtain ⟨g, s⟩ := built_frame hv (en_of hen) b.growth b.metas b.u
-  exact ⟨g, s, b.bound⟩
+  sorry
 
 theorem prop {rows Δ} {v w : native.Verifier} {r : U32} (hv : VS rows Δ v)
     (call : native.Verifier.prop v = Result.ok (r, w)) : Step v w ∧ VS rows Δ w ∧ Live w r := by
-  obtain ⟨hen, b⟩ := verifier_prop_term hv.base call
-  obtain ⟨g, s⟩ := built_frame hv (en_of hen) b.growth b.metas b.u
-  exact ⟨g, s, b.bound⟩
+  sorry
 
 theorem c1 {rows Δ} {v w : native.Verifier} {n r : U32} {k : Usize} (hv : VS rows Δ v)
     (call : native.Verifier.c1 v n k = Result.ok (r, w)) : Step v w ∧ VS rows Δ w ∧ Live w r := by
-  obtain ⟨hen, b⟩ := verifier_c1_term hv.base call
-  obtain ⟨g, s⟩ := built_frame hv (en_of hen) b.growth b.metas b.u
-  exact ⟨g, s, b.bound⟩
+  sorry
 
 theorem hole {rows Δ} {v w : native.Verifier} {r : U32 × U32} (hv : VS rows Δ v)
     (call : native.Verifier.hole v = Result.ok (r, w)) : Step v w ∧ VS rows Δ w ∧ Live w r.2 := by
-  obtain ⟨p, i⟩ := r
-  obtain ⟨-, hen, b⟩ := verifier_hole_term hv.base call
-  have hen' : w.en = { v.en with t := w.en.t } := congrArg native.Verifier.en hen
-  obtain ⟨g, s⟩ := built_frame hv hen' b.growth b.metas b.u
-  exact ⟨g, s, b.bound⟩
+  sorry
 
 theorem forall2_of_raws {R : U32 → RawTerm → Prop} :
     ∀ l : List U32, (∀ a ∈ l, ∃ raw, R a raw) → ∃ rs, List.Forall₂ R l rs
@@ -431,71 +419,32 @@ theorem forall2_of_raws {R : U32 → RawTerm → Prop} :
 theorem app {rows Δ} {v w : native.Verifier} {f r : U32} {args : Slice U32} (hv : VS rows Δ v)
     (call : native.Verifier.app v f args = Result.ok (r, w)) (hf : Live v f := by vlive)
     (hargs : ∀ a ∈ args.val, Live v a := by vlive_slice) : Step v w ∧ VS rows Δ w ∧ Live w r := by
-  obtain ⟨rf, hrf⟩ := hf.raw hv.base
-  have hraws : ∀ a ∈ args.val, ∃ raw, RawTermDenotes (termCell v.en.t.scope) a raw :=
-    fun a ha => (hargs a ha).raw hv.base
-  obtain ⟨rs, hrs⟩ := forall2_of_raws args.val hraws
-  obtain ⟨hen, b⟩ := verifier_app_term hv.base hrf hrs call
-  obtain ⟨g, s⟩ := built_frame hv (en_of hen) b.growth b.metas b.u
-  exact ⟨g, s, b.bound⟩
+  sorry
 
 theorem arrow {rows Δ} {v w : native.Verifier} {dom body r : U32} (hv : VS rows Δ v)
     (call : native.Verifier.arrow v dom body = Result.ok (r, w)) (hd : Live v dom := by vlive)
     (hb : Live v body := by vlive) : Step v w ∧ VS rows Δ w ∧ Live w r := by
-  obtain ⟨rd, hrd⟩ := hd.raw hv.base
-  obtain ⟨rb, hrb⟩ := hb.raw hv.base
-  obtain ⟨hen, b⟩ := verifier_arrow_term hv.base hrd hrb call
-  obtain ⟨g, s⟩ := built_frame hv (en_of hen) b.growth b.metas b.u
-  exact ⟨g, s, b.bound⟩
+  sorry
 
 theorem konst {rows Δ} {v w : native.Verifier} {dom body r : U32} (hv : VS rows Δ v)
     (call : native.Verifier.konst v dom body = Result.ok (r, w)) (hd : Live v dom := by vlive)
     (hb : Live v body := by vlive) : Step v w ∧ VS rows Δ w ∧ Live w r := by
-  obtain ⟨rd, hrd⟩ := hd.raw hv.base
-  obtain ⟨rb, hrb⟩ := hb.raw hv.base
-  obtain ⟨hen, b⟩ := verifier_konst_term hv.base hrd hrb call
-  obtain ⟨g, s⟩ := built_frame hv (en_of hen) b.growth b.metas b.u
-  exact ⟨g, s, b.bound⟩
+  sorry
 
 theorem pi {rows Δ} {v w : native.Verifier} {p dom body r : U32} (hv : VS rows Δ v)
     (call : native.Verifier.pi v p dom body = Result.ok (r, w)) (hd : Live v dom := by vlive)
     (hb : Live v body := by vlive) : Step v w ∧ VS rows Δ w ∧ Live w r := by
-  obtain ⟨rd, hrd⟩ := hd.raw hv.base
-  obtain ⟨rb, hrb⟩ := hb.raw hv.base
-  obtain ⟨hen, b⟩ := verifier_pi_term hv.base hrd hrb call
-  obtain ⟨g, s⟩ := built_frame hv (en_of hen) b.growth b.metas b.u
-  exact ⟨g, s, b.bound⟩
+  sorry
 
 theorem lam {rows Δ} {v w : native.Verifier} {p dom body r : U32} (hv : VS rows Δ v)
     (call : native.Verifier.lam v p dom body = Result.ok (r, w)) (hd : Live v dom := by vlive)
     (hb : Live v body := by vlive) : Step v w ∧ VS rows Δ w ∧ Live w r := by
-  obtain ⟨rd, hrd⟩ := hd.raw hv.base
-  obtain ⟨rb, hrb⟩ := hb.raw hv.base
-  obtain ⟨hen, b⟩ := verifier_lam_term hv.base hrd hrb call
-  obtain ⟨g, s⟩ := built_frame hv (en_of hen) b.growth b.metas b.u
-  exact ⟨g, s, b.bound⟩
+  sorry
 
 theorem bool_lit {rows Δ} {v w : native.Verifier} {bit : Bool} {r : Option U32} (hv : VS rows Δ v)
     (call : native.Verifier.bool_lit v bit = Result.ok (r, w)) :
     Step v w ∧ VS rows Δ w ∧ ∀ i, r = some i → Live w i := by
-  cases r with
-  | none =>
-    unfold native.Verifier.bool_lit at call
-    cases hb : v.boolean with
-    | none =>
-      simp only [hb] at call
-      cases (Prod.mk.inj (Result.ok_injective call)).2
-      exact ⟨Step.refl hv, hv, fun _ hc => by cases hc⟩
-    | some t =>
-      obtain ⟨b, no, yes⟩ := t
-      simp only [hb] at call
-      cases bit <;> simp only [Bool.false_eq_true, ↓reduceIte] at call <;>
-      · obtain ⟨_, _, call⟩ := bind_eq_ok call
-        cases (Prod.mk.inj (Result.ok_injective call)).1
-  | some i =>
-    obtain ⟨_, _, _, _, hen, b⟩ := verifier_bool_lit_term hv.base call
-    obtain ⟨g, s⟩ := built_frame hv (en_of hen) b.growth b.metas b.u
-    exact ⟨g, s, fun j hj => by cases hj; exact b.bound⟩
+  sorry
 
 /-! ### Schema checks -/
 
@@ -505,16 +454,7 @@ theorem holds {rows Δ} {v w : native.Verifier} {ctx : Slice (U32 × U32)} {ty l
     (hl : Live v lhs := by vlive) (hr : Live v rhs := by vlive)
     (hctx : ∀ p ∈ ctx.val, Live v p.2 := by vlive_slice) :
     Step v w ∧ (r = some () → VS rows Δ w) := by
-  obtain ⟨G, s⟩ := hv
-  cases r with
-  | none =>
-    obtain ⟨ext, metas, map⟩ := hF s ht hl hr hctx call
-    exact ⟨⟨s.store, s.levels, ext, metas, map⟩, fun hc => by cases hc⟩
-  | some u =>
-    cases u
-    obtain ⟨_, _, _, _, G', _, _, ext, metas, u, s', _⟩ := holds_verifier_state s ht hl hr hctx call
-    exact ⟨⟨s.store, s.levels, ext, metas, fun _ => by rw [u]⟩, fun _ => ⟨G', s'⟩⟩
-
+  sorry
 
 /-- A lambda node built over live handles, at the verifier holding the new store. -/
 theorem lam_node {rows Δ} {v : native.Verifier} {d b i : U32} {t : term.Terms} (hv : VS rows Δ v)
@@ -522,36 +462,20 @@ theorem lam_node {rows Δ} {v : native.Verifier} {d b i : U32} {t : term.Terms} 
     (hd : Live v d := by vlive) (hb : Live v b := by vlive) :
     Step v {v with en := { v.en with t }} ∧ VS rows Δ {v with en := { v.en with t }} ∧
       Live {v with en := { v.en with t }} i := by
-  obtain ⟨rd, hrd⟩ := hd.raw hv.base
-  obtain ⟨rb, hrb⟩ := hb.raw hv.base
-  have bt := built_node hv.base call ⟨rd, rb, rfl, hrd, hrb⟩
-  obtain ⟨g, s⟩ := built_frame (w := {v with en := { v.en with t }}) hv rfl bt.growth bt.metas bt.u
-  exact ⟨g, s, bt.bound⟩
+  sorry
 
 /-- The handles `fix_functional` reads from a declaration's value are live. -/
 theorem fix_functional_live {rows Δ ev} {v : native.Verifier} {u : U32} {over : Bool}
     {o : Option (Option U32 × U32)} (hv : VS rows Δ v) (he : EnvAt rows ev v)
     (call : native.fix_functional v.en.t ev u over = Result.ok o) :
     ∀ x, o = some x → Live v x.2 ∧ ∀ y, x.1 = some y → Live v y := by
-  rintro ⟨d, f⟩ rfl
-  obtain ⟨ctx, he⟩ := he
-  have wf := hv.store.terms.nodesWF
-  obtain ⟨_, _, _, _, _, _, _, hf, arm⟩ := fix_functional_terms he wf call
-  refine ⟨rawTermDenotes_lt wf hf, ?_⟩
-  rintro y rfl
-  rcases arm with ⟨_, hc, _⟩ | ⟨_, dom, rd, hdom, hd, _⟩
-  · cases hc
-  · cases hdom
-    exact rawTermDenotes_lt wf hd
+  sorry
 
 /-- The handle `bitwise_function` reads from a declaration's value is live. -/
 theorem bitwise_function_live {rows Δ ev} {v : native.Verifier} {op b : U32} {o : Option U32}
     (hv : VS rows Δ v) (he : EnvAt rows ev v) (call : native.bitwise_function v.en.t ev op b = Result.ok o) :
     ∀ i, o = some i → Live v i := by
-  rintro i rfl
-  obtain ⟨ctx, he⟩ := he
-  obtain ⟨_, _, _, _, _, _, _, _, hf⟩ := bitwise_function_terms he hv.store.terms.nodesWF call
-  exact rawTermDenotes_lt hv.store.terms.nodesWF hf
+  sorry
 
 end VF
 

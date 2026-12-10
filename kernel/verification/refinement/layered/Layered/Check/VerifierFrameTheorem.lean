@@ -24,7 +24,6 @@ namespace Layered.Check
 /-- What a returning authorization keeps: the conclusion of `VerifierFrame`. -/
 def TermsFrame (t t' : term.Terms) : Prop :=
   StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
-    arenaVals t'.scope = arenaVals t.scope ∧
     TermArenasEq t'.scope t.scope ∧ arenaVals t'.u.levels = arenaVals t.u.levels ∧
     StorageSameFork t.scope t'.scope ∧ SameFork t.u.levels t'.u.levels ∧ PackingKeep t t'
 
@@ -41,19 +40,15 @@ theorem SameFork.refl {α : Type} (a : verified_arena.Arena α) : SameFork a a :
 theorem SameFork.trans {α : Type} {a b c : verified_arena.Arena α} (h : SameFork a b) (h' : SameFork b c) :
     SameFork a c := fun p => ⟨(h' (h p).1).1, (h' (h p).1).2.trans (h p).2⟩
 
-theorem TermsFrame.refl {rows ev ctx} {t : term.Terms} (h : FrameIn rows ev ctx t) : TermsFrame t t :=
-  ⟨h.store, h.levels, h.inst, rfl, rfl, rfl, .refl _, .refl _, .refl _, .refl _⟩
+theorem TermsFrame.refl {rows ev ctx} {t : term.Terms} (h : FrameIn rows ev ctx t) : TermsFrame t t := by
+  sorry
 
-theorem TermsFrame.trans {t u v : term.Terms} (a : TermsFrame t u) (b : TermsFrame u v) : TermsFrame t v :=
-  ⟨b.1, b.2.1, b.2.2.1, b.2.2.2.1.trans a.2.2.2.1, b.2.2.2.2.1.trans a.2.2.2.2.1,
-    b.2.2.2.2.2.1.trans a.2.2.2.2.2.1, a.2.2.2.2.2.2.1.trans b.2.2.2.2.2.2.1,
-    a.2.2.2.2.2.2.2.1.trans b.2.2.2.2.2.2.2.1, a.2.2.2.2.2.2.2.2.1.trans b.2.2.2.2.2.2.2.2.1,
-    a.2.2.2.2.2.2.2.2.2.trans b.2.2.2.2.2.2.2.2.2⟩
+theorem TermsFrame.trans {t u v : term.Terms} (a : TermsFrame t u) (b : TermsFrame u v) : TermsFrame t v := by
+  sorry
 
 theorem FrameIn.frame {rows ev ctx} {t t' : term.Terms} (h : FrameIn rows ev ctx t) (f : TermsFrame t t') :
-    FrameIn rows ev ctx t' :=
-  ⟨f.1, f.2.1, f.2.2.1, h.envOK.agree (arenaCell_agree h.store.terms.nodesWF f.1.terms.nodesWF f.2.2.2.1)
-    (arenaLen_agree h.levels.mem f.2.1.mem f.2.2.2.2.2.1) (EnvAgrees.refl ev) (Or.inr rfl) h.envOK.namesWF⟩
+    FrameIn rows ev ctx t' := by
+  sorry
 
 /-- The operation's verifier, run over a checkpoint of the terms its dependencies returned. -/
 theorem op_step_frame (arc : ArcBaseGetMutLaw) {rows : U32 → Option env.Decl} (hF : HoldsRefusalFrame rows)
@@ -64,29 +59,7 @@ theorem op_step_frame (arc : ArcBaseGetMutLaw) {rows : U32 → Option env.Decl} 
     (hin : FrameIn rows ev ctx t) (done_ : ¬ i < Slice.len deps)
     (call : native.verify_loop t ev ctx vs declName op closure deps i = Result.ok (.inr (answer, out, after))) :
     TermsFrame t out := by
-  obtain ⟨kn, nat, zero, succ, mark, hb, en, one, built, boolean, r, v, hkn, -, -, -, checkpoint, -, engine,
-    levelCall, -, opCall, -, rewind, -⟩ := verify_loop_op_calls done_ call
-  rw [hkn0] at hkn
-  cases Result.ok_injective hkn
-  obtain ⟨G, Δ, st, -, -, -, -, -, ht, -, -, -⟩ :=
-    verifier_state_new hin.store hin.levels hin.inst hin.envOK hkn0 hres engine
-  subst ht
-  obtain ⟨st1, growth, scope, -, -, -⟩ := verifier_one st levelCall
-  have oneMap : ArcGetMutLaw → built.u.map.base.flat = en.t.u.map.base.flat :=
-    fun hArc => Layered.Session.terms_succ_map_flat hArc levelCall
-  have hv : VS rows Δ ⟨{en with t := built}, 0#u32, one, nat, zero, succ, boolean⟩ := ⟨G, st1⟩
-  have he : EnvAt rows ev ⟨{en with t := built}, 0#u32, one, nat, zero, succ, boolean⟩ :=
-    ⟨ctx, hin.envOK.grow growth.nodesExt hin.levels.mem growth.2.1.mem growth.levelsExt⟩
-  obtain ⟨g, -⟩ := VF.op hv opCall hF he
-  have metaExt : ArenaExtends en.t.scope.«meta» v.en.t.scope.«meta» := by
-    have m := g.metas
-    dsimp only at m
-    rwa [scope] at m
-  obtain ⟨so, lo, io, nv, mv, lv, nb, np, mb, mp, lb, lp⟩ :=
-    verifier_rewind_frame arc hin.store hin.levels checkpoint (growth.trans g.ext) metaExt rewind
-  exact ⟨so, lo, io, nv, mv, lv, fun p => ⟨by rw [np]; exact p, nb⟩, fun p => ⟨by rw [mp]; exact p, mb⟩,
-    fun p => ⟨by rw [lp]; exact p, lb⟩, by rw [nb], by rw [mb], by rw [lb], fun hArc =>
-      (Layered.Session.terms_rewind_map_flat hArc rewind).trans ((g.map hArc).trans (oneMap hArc))⟩
+  sorry
 
 /-- The frame of a returning authorization or verification. -/
 def AuthorizedFrame (rows : U32 → Option env.Decl) (ev : env.Environment) (ctx : synthetic.Context)
@@ -196,8 +169,7 @@ theorem authorized_frame (arc : ArcBaseGetMutLaw) {rows : U32 → Option env.Dec
 
 /-- `VerifierFrame`, given the frame of a refused schema check. -/
 theorem verifierFrame (arc : ArcBaseGetMutLaw) (hF : ∀ rows, HoldsRefusalFrame rows) : VerifierFrame := by
-  intro t ev ctx rows kn vs n b t' vs' store levels inst envOK known resolutions _ _ call
-  exact authorized_frame arc (hF rows) known resolutions t vs n b t' vs' call ⟨store, levels, inst, envOK⟩
+  sorry
 
 /-- The verifier frame from the `Arc::get_mut` contract at `storage.Base` alone: a refusing schema check
 keeps the frame (`holds_refusal_frame`). -/

@@ -78,7 +78,7 @@ theorem settle_loop_terms (batch : parse.Batch) :
 
 /-! ### Steps of a settlement -/
 
-/-- `b` keeps what the core reads of `a`: the views, root flag and fingerprint caches, every term cell with the terms' well-formedness and level-interner base, and an agreeing environment with the same checking cache and in-memory name arenas. -/
+/-- `b` keeps what the core reads of `a`: the views, root flag and fingerprint caches, every term cell with the terms' well-formedness and level-interner base, and an agreeing environment with the same checking cache and name arenas with the same backing. -/
 structure SettleFrame (a b : parse.Input) : Prop where
   views : b.views = a.views
   root : b.root = a.root
@@ -93,6 +93,8 @@ structure SettleFrame (a b : parse.Input) : Prop where
   cache : b.env.checking_cache = a.env.checking_cache
   namesWF : ArenaWF b.env.names
   keysWF : ArenaWF b.env.name_keys
+  backing : b.env.names.base.flat.isNone = a.env.names.base.flat.isNone ∧
+    b.env.name_keys.base.flat.isNone = a.env.name_keys.base.flat.isNone
 
 theorem SettleFrame.trans {a b c : parse.Input} (h₁ : SettleFrame a b) (h₂ : SettleFrame b c) : SettleFrame a c := by
   sorry
@@ -100,7 +102,7 @@ theorem SettleFrame.trans {a b c : parse.Input} (h₁ : SettleFrame a b) (h₂ :
 /-- The core moves along a settlement frame. -/
 theorem InputCore.settle {a b : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}
     (hc : InputCore a rows k) (hf : SettleFrame a b) : InputCore b rows k := by
-  have h1 := hc.envAgree hf.env (.inr hf.cache) hf.namesWF hf.keysWF
+  have h1 := hc.envAgree hf.env (.inr hf.cache) hf.namesWF hf.keysWF hf.backing
   have h2 := h1.terms (t' := b.t) hf.store hf.levels hf.inst hf.nodes hf.levelCells hf.map
   exact h2.congr rfl rfl hf.views hf.root hf.fingerprints
 
