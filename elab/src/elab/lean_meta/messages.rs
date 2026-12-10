@@ -569,10 +569,11 @@ impl<C: Core> Elab<C> {
         let reported = (|| {
             // SnapshotTree.runAndReport returns messages. The Core environments used to produce them
             // belong to the tasks, including when a native callback runs while forcing a snapshot.
+            let module = rt.elab().module;
+            let caller = env::environment(rt, module)?;
             let before = rt.host.exts.newest_epoch();
-            let seen = rt.host.exts.current_epoch;
             let messages = lean_rt::calls::snapshot_messages(rt, tasks.0, Erased);
-            layers::select_environment(rt, seen, layers::Selection::After(before)).map_err(Trap)?;
+            forget_unseen(rt, before, caller.ref_handle()).map_err(Trap)?;
             let messages = messages?;
             if messages.borrow().len() == 0 { return Ok(()); }
             let mut log = current(rt)?;
