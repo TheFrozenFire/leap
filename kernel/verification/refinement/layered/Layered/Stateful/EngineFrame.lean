@@ -29,7 +29,7 @@ and subsequent groups' `Nested::new_template` (`param_locals`) still execute und
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel KernelModel
-open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels
+open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels Leap.Refinement.Fixpoint
 open Layered.Terms Layered.Check
 
 namespace Layered.Stateful
@@ -1779,6 +1779,34 @@ theorem exception_phys_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engi
     EnginePhysOK rows en' ∧ TermsPrefix en.t en'.t ∧ ErrorNoStorage err := by
   sorry
 
+private theorem diagnosticAttachStoragePhys {t : term.Terms} {ev : env.Environment}
+    {d d' : error.Diagnostic}
+    (ht : TermsPhysOK t) (hn : TermNamesIn t ev.names) (hno : d.storage = none)
+    (h : error.Diagnostic.attach d t ev = .ok d') :
+    ∀ st, d'.storage = some st → TermsPhysOK st.terms ∧ TermNamesIn st.terms ev.names := by
+  unfold error.Diagnostic.attach at h
+  simp only [hno, core.option.Option.is_some] at h
+  obtain ⟨target, hnew, h⟩ := bind_eq_ok h
+  obtain ⟨exprs, _, h⟩ := bind_eq_ok h
+  obtain ⟨levels, _, h⟩ := bind_eq_ok h
+  obtain ⟨exception, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨_, importer⟩, himport, h⟩ := bind_eq_ok h
+  obtain ⟨targetOK, targetNames⟩ := terms_new_phys_ok (names := ev.names) hnew
+  have initialized : ImporterOK ev.names t target
+      { source := t, target := target, exprs := exprs, levels := levels } :=
+    ⟨rfl, targetOK, targetNames, TermsPrefix.refl _⟩
+  have imported := kernelException_import_exprs_ok ht hn himport initialized
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨finished, _, _⟩, hfinish, h⟩ := bind_eq_ok h
+  have finishedOK := diagnostic_attach_loop0_ok ht hn _ _ _ _ hfinish imported
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+  iterate 4 obtain ⟨_, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  intro st hs
+  cases Option.some.inj hs
+  exact ⟨finishedOK.target, finishedOK.targetNames⟩
+
 /-- Step 4e: `Error::attach` builds a private `Terms` satisfying `ErrorPhysOK`, leaving `t` untouched.
 Route: `Error::attach` runs `Diagnostic::attach` on the error's diagnostic. With storage already
 attached it returns the diagnostic unchanged, contradicting `hno`. Otherwise the importer starts at
@@ -1792,7 +1820,12 @@ theorem error_attach_phys_ok {t : term.Terms} {ev : env.Environment}
     (hno : ErrorNoStorage err)
     (hcall : error.ErrorDiagnostic.attach err t ev = .ok err') :
     ErrorPhysOK err' ev.names := by
-  sorry
+  cases err <;>
+    simp only [ErrorNoStorage, errorStorage] at hno <;>
+    simp only [error.ErrorDiagnostic.attach, error.ErrorDiagnostic.diagnostic_mut, bind_ok] at hcall <;>
+    obtain ⟨d', hAttach, hcall⟩ := bind_eq_ok hcall <;>
+    cases Result.ok_injective hcall <;>
+    exact diagnosticAttachStoragePhys ht hn hno hAttach
 
 /-- Step 4 (name-blind half): `nbe.diagnostic.verdict` preserves `EngineTermsPhysOK` and
 `TermsPrefix` on both `Ok` and `Err` without any `TermNamesIn` premise (`Diagnostic::attach`
