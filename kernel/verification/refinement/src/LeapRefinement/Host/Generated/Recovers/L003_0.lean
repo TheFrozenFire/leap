@@ -2,7 +2,7 @@
 module
 
 public import LeapRefinement.Host.Generated.Bodies.L003_0
-public import LeapRefinement.Host.Generated.Recovers.L000_10
+public import LeapRefinement.Host.Generated.Recovers.L000_11
 public import LeapRefinement.Host.Generated.Recovers.L000_3
 public import LeapRefinement.Host.Generated.Recovers.L001_0
 public import LeapRefinement.Host.Generated.Recovers.L001_2
@@ -20,7 +20,7 @@ open Aeneas Aeneas.Std Result Kernel
 set_option maxHeartbeats 0 in
 -- Deriving a body unfolds its whole source and every instance it reaches.
 set_option maxRecDepth 100000 in
-derive_host_recovers [alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock]
+derive_host_recovers [alloc.io.buffered.bufwriter.BufWriter.Insts.CoreIoSeekSeek.seek, alloc.io.buffered.bufwriter.BufWriter.Insts.CoreIoSeekSeek.stream_position, alloc.io.buffered.bufwriter.BufWriter.Insts.CoreIoWriteWrite.flush, alloc.io.buffered.bufwriter.BufWriter.Insts.CoreIoWriteWrite.write, alloc.io.buffered.bufwriter.BufWriter.Insts.CoreIoWriteWrite.write_all, alloc.io.buffered.bufwriter.BufWriter.into_inner, alloc.io.buffered.bufwriter.BufWriter.with_capacity, alloc.string.String.capacity, alloc.sync.Arc.get_mut, alloc.vec.Vec.capacity, core.mem.size_of_val, nbe.Store.size, snapshot.pages.decoded_bytes, std.collections.hash.map.HashMap.capacity, std.fs.File.Insts.CoreIoSeekSeek.seek, std.fs.File.Insts.CoreIoSeekSeek.stream_position, std.fs.File.Insts.CoreIoWriteWrite.flush, std.fs.File.Insts.CoreIoWriteWrite.write, std.fs.File.Insts.CoreIoWriteWrite.write_all, std.fs.File.sync_all, std.fs.OpenOptions.open, std.fs.remove_file, std.fs.rename, std.process.id, std.sync.once_lock.OnceLock.get_mut, std.sync.once_lock.OnceLock.get_or_init, std.sync.once_lock.OnceLock.new, std.sync.once_lock.OnceLock.take, std.sync.poison.mutex.Mutex.lock, std.sync.poison.mutex.Mutex.new, storage.page_cache.unlock]
   Kernel.check.Checker.free Kernel.declaration.Input.root_declaration Kernel.declaration.identical.Fingerprints.level_loop Kernel.env.Environment.num_name Kernel.env.Environment.str_name Kernel.error.Importer.level Kernel.inductive.Gadgets.find.closure.Insts.CoreOpsFunctionFnPairShared3StrBoolOptionU32.call Kernel.inductive.LevelCopy.mk_max Kernel.inductive.Nested.check_container_levels_loop0_loop0 Kernel.inductive.Nested.group_order_loop0_loop1_loop0 Kernel.inductive.Nested.zero_rank_nested_family_loop0_loop1 Kernel.inductive.Nested.zero_rank_ordinary_family_loop0_loop0
 
 set_option maxHeartbeats 0 in

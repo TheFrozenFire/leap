@@ -76,6 +76,36 @@ def mutexLock (m : MutexKind) (x : Arg (.mutexLock m)) : BodyImplementation (std
 def mutexUnlock (k : PageRecordKind) (g : Arg (.mutexUnlock k)) : BodyImplementation (storage.page_cache.unlock g) :=
   BodyImplementation.read (.mutexUnlock k) g
 
+def processId  : BodyImplementation (std.process.id) :=
+  BodyImplementation.read .processId ()
+
+def fileOpen  : ∀ p o, BodyImplementation (std.fs.OpenOptions.open (Shared0T.Insts.CoreConvertAsRef std.path.PathBuf.Insts.CoreConvertAsRefPath) o p) :=
+  fun p o => BodyImplementation.read .fileOpen (p, o)
+
+def fileSyncAll  (f : Arg .fileSyncAll) : BodyImplementation (std.fs.File.sync_all f) :=
+  BodyImplementation.read .fileSyncAll f
+
+def fsRename  : ∀ a b, BodyImplementation (std.fs.rename (Shared0T.Insts.CoreConvertAsRef std.path.PathBuf.Insts.CoreConvertAsRefPath) (Shared0T.Insts.CoreConvertAsRef std.path.Path.Insts.CoreConvertAsRefPath) a b) :=
+  fun a b => BodyImplementation.read .fsRename (a, b)
+
+def bufNew  : ∀ n f, BodyImplementation (alloc.io.buffered.bufwriter.BufWriter.with_capacity std.fs.File.Insts.CoreIoWriteWrite n f) :=
+  fun n f => BodyImplementation.read .bufNew (n, f)
+
+def bufWriteAll  : ∀ w b, BodyImplementation (alloc.io.buffered.bufwriter.BufWriter.Insts.CoreIoWriteWrite.write_all std.fs.File.Insts.CoreIoWriteWrite w b) :=
+  fun w b => BodyImplementation.read .bufWriteAll (w, b)
+
+def bufFlush  (w : Arg .bufFlush) : BodyImplementation (alloc.io.buffered.bufwriter.BufWriter.Insts.CoreIoWriteWrite.flush std.fs.File.Insts.CoreIoWriteWrite w) :=
+  BodyImplementation.read .bufFlush w
+
+def bufSeek  : ∀ w s, BodyImplementation (alloc.io.buffered.bufwriter.BufWriter.Insts.CoreIoSeekSeek.seek std.fs.File.Insts.CoreIoWriteWrite std.fs.File.Insts.CoreIoSeekSeek w s) :=
+  fun w s => BodyImplementation.read .bufSeek (w, s)
+
+def bufStreamPosition  (w : Arg .bufStreamPosition) : BodyImplementation (alloc.io.buffered.bufwriter.BufWriter.Insts.CoreIoSeekSeek.stream_position std.fs.File.Insts.CoreIoWriteWrite std.fs.File.Insts.CoreIoSeekSeek w) :=
+  BodyImplementation.read .bufStreamPosition w
+
+def bufIntoInner  (w : Arg .bufIntoInner) : BodyImplementation (alloc.io.buffered.bufwriter.BufWriter.into_inner std.fs.File.Insts.CoreIoWriteWrite w) :=
+  BodyImplementation.read .bufIntoInner w
+
 end Leap.Host.Generated.Rule
 
 check_host_rules

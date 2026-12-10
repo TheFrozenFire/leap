@@ -129,16 +129,37 @@ axiom std.thread.local.LocalKey (T : Type _) : Type
 /-- Identity of a shared image backing, retained with every loaded section. -/
 axiom flat.Mapped : Type
 
-axiom std.path.Path : Type
+/-- A Unix path is its bytes. -/
+@[rust_type "std::path::Path"]
+structure std.path.Path where
+  bytes : List Std.U8
 
-axiom std.fs.File : Type
+@[rust_type "std::path::PathBuf"]
+structure std.path.PathBuf where
+  bytes : List Std.U8
 
-axiom std.path.PathBuf : Type
+/-- An open file, named by the host's handle (`CellState.files`). -/
+@[rust_type "std::fs::File"]
+structure std.fs.File where
+  handle : Nat
 
-axiom alloc.io.buffered.bufwriter.BufWriter (W : Type _) : Type
+/-- A buffered writer over `inner`, whose pending bytes the host keeps under `buffer` (`CellState.files`). -/
+@[rust_type "alloc::io::buffered::bufwriter::BufWriter"]
+structure alloc.io.buffered.bufwriter.BufWriter (W : Type _) where
+  inner : W
+  buffer : Nat
 
 @[rust_type "alloc::io::buffered::IntoInnerError"]
-axiom alloc.io.buffered.IntoInnerError (W : Type _) : Type
+structure alloc.io.buffered.IntoInnerError (W : Type _) where
+  writer : W
+  error : core.io.error.Error
 
+/-- The flags of `std::fs::OpenOptions`. -/
 @[rust_type "std::fs::OpenOptions"]
-axiom std.fs.OpenOptions : Type
+structure std.fs.OpenOptions where
+  readFlag : Bool
+  writeFlag : Bool
+  appendFlag : Bool
+  truncateFlag : Bool
+  createFlag : Bool
+  createNewFlag : Bool
