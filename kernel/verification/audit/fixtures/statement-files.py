@@ -76,4 +76,15 @@ reject("commented kernel_sound", {THEOREM: lambda t: t.replace("theorem kernel_s
        "missing reviewed declarations")
 reject("attribute", {SOUNDNESS: replaced("def SoundTranscript", "@[implemented_by id] def SoundTranscript")},
        "command outside the statement grammar")
+reject("changed body", {SOUNDNESS: replaced("def SoundTranscript (tr : Transcript) : Prop :=\n",
+                                          "def SoundTranscript (tr : Transcript) : Prop :=\n  True ∨\n")},
+       "differs from the reviewed blob")
+reject("changed namespace", {SOUNDNESS: lambda t: end_of(t)(
+    "end Leap.Statement\nnamespace Other\ndef Consistent : Prop := True\nend Other\nopen Other\n"
+    "namespace Leap.Statement\n")},
+       "differs from the reviewed blob")
+reject("indented declaration", {SOUNDNESS: replaced("def SoundTranscript (tr : Transcript) : Prop :=\n",
+                                                    "def SoundTranscript (tr : Transcript) : Prop :=\n"
+                                                    "  theorem hidden : True := trivial\n")},
+       "indented command theorem")
 print("all planted changes rejected")
