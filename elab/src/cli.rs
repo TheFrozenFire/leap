@@ -2312,6 +2312,27 @@ struct Workspace {
     plan_entry: std::cell::RefCell<Option<PathBuf>>,
     /// Whether the last plan's resolver run already built native inputs inline into `.lake/leap/natives-built.json`.
     inline_natives_done: std::cell::Cell<bool>,
+    /// In-flight background `plan_cache::store_bytes` thread, joined before refreshing the entry or exiting.
+    plan_store: std::cell::RefCell<JoinOnDrop>,
+    /// In-flight background region-pack prewarm started alongside the resolver, joined before spawning the build.
+    pack_prewarm: std::cell::RefCell<JoinOnDrop>,
+}
+
+#[derive(Default)]
+struct JoinOnDrop(Option<std::thread::JoinHandle<()>>);
+
+impl JoinOnDrop {
+    fn join(&mut self) {
+        if let Some(h) = self.0.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+impl Drop for JoinOnDrop {
+    fn drop(&mut self) {
+        self.join();
+    }
 }
 
 impl Workspace {
@@ -2321,7 +2342,44 @@ impl Workspace {
         use_toolchain(&base);
         let state = dir.join(".lake/leap");
         std::fs::create_dir_all(&state).unwrap_or_else(|e| fail(&format!("{}: {e}", state.display())));
-        Workspace { dir, prefix, base, state, cached_plan: std::cell::Cell::new(false), plan_entry: Default::default(), inline_natives_done: std::cell::Cell::new(false) }
+        Workspace {
+            dir,
+            prefix,
+            base,
+            state,
+            cached_plan: std::cell::Cell::new(false),
+            plan_entry: Default::default(),
+            inline_natives_done: std::cell::Cell::new(false),
+            plan_store: Default::default(),
+            pack_prewarm: Default::default(),
+        }
+    }
+
+    fn flush_plan_store(&self) {
+        self.plan_store.borrow_mut().join();
+    }
+
+    fn join_pack_prewarm(&self) {
+        self.pack_prewarm.borrow_mut().join();
+    }
+
+    fn start_pack_prewarm(&self) {
+        if self.pack_prewarm.borrow().0.is_some() || std::env::var_os("LEAP_NO_REGION_PACK").is_some() {
+            return;
+        }
+        // Only prewarm the 1.4 GiB toolchain region pack on cold runs for multi-package workspaces.
+        let has_deps = std::fs::read_to_string(self.dir.join("lake-manifest.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .is_some_and(|m| m["packages"].as_array().is_some_and(|ps| !ps.is_empty()));
+        if !has_deps {
+            return;
+        }
+        let base_dir = self.base.clone();
+        self.pack_prewarm.borrow_mut().0 = Some(std::thread::spawn(move || {
+            let set = crate::build::deps::DependencySet::load(&base_dir);
+            crate::elab::lean_meta::prewarm_startup_pack_from_set(&set);
+        }));
     }
 
     /// Look up an already-cached plan for `targets` without invoking the resolver or logging progress.
@@ -2379,6 +2437,7 @@ impl Workspace {
         // finds the workspace as it left it, is, so that the next build takes the plan from the cache.
         let githash = resolver_githash(&resolver);
         self.seed_lake_configs(&githash);
+        self.start_pack_prewarm();
         for again in [false, true] {
             let _ = std::fs::remove_file(&meta_out);
             let _ = std::fs::remove_file(format!("{}.tmp", meta_out.display()));
@@ -2450,21 +2509,31 @@ impl Workspace {
             }
             let (plan, scanned_files) = match resolved {
                 Some(Ok(r)) => r,
-                Some(Err(msg)) => return Err(PlanError::Failed(format!("{msg}
-").into_bytes())),
-                None => return Err(PlanError::Failed(b"resolver produced no workspace metadata
-".to_vec())),
+                Some(Err(msg)) => return Err(PlanError::Failed(format!("{msg}\n").into_bytes())),
+                None => return Err(PlanError::Failed(b"resolver produced no workspace metadata\n".to_vec())),
             };
             if inline_natives_sent && natives_out.is_file() {
                 self.inline_natives_done.set(true);
             }
-            let Some(ref mut obs) = observed else { return Ok(plan) };
+            let Some(mut observed) = observed else { return Ok(plan) };
             for file in scanned_files {
-                obs.read.insert(file.clone());
-                obs.real.insert(file);
+                observed.read.insert(file.clone());
+                observed.real.insert(file);
             }
             std::fs::create_dir_all(entry.parent().expect("the plans' directory")).expect("create the plans' directory");
-            if plan_cache::store(&entry, &path, &plan, obs, &resolver_given(&resolver)) {
+            if plan_cache::can_cache(&observed) {
+                let plan_bytes = std::fs::read(&path).unwrap_or_else(|e| fail(&format!("{}: {e}", path.display())));
+                self.flush_plan_store();
+                let entry_bg = entry.clone();
+                let sources: Vec<PathBuf> = plan.modules.iter().map(|m| m.file.clone()).collect();
+                let given_bg: Vec<(String, String)> = resolver_given(&resolver)
+                    .into_iter()
+                    .map(|(k, v)| (k.to_owned(), v))
+                    .collect();
+                self.plan_store.borrow_mut().0 = Some(std::thread::spawn(move || {
+                    let given_ref: Vec<(&str, String)> = given_bg.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+                    let _ = plan_cache::store_bytes(&entry_bg, &plan_bytes, &sources, &observed, &given_ref);
+                }));
                 *self.plan_entry.borrow_mut() = Some(entry);
                 return Ok(plan);
             }
@@ -2696,6 +2765,7 @@ impl Workspace {
             drop(cache);
             release_loaded_sets();
             crate::elab::return_freed_memory();
+            self.join_pack_prewarm();
             let failed = run_build_streaming(
                 build.current_dir(&self.dir).stdin(Stdio::null()),
                 out,
@@ -2980,6 +3050,7 @@ impl Workspace {
         if write_kept_dependencies(&self.kept(), dependencies) {
             // The plan's resolver run read the list before it: the plan of the new list is the same plan, whose
             // dependency modules the list now names.
+            self.flush_plan_store();
             if let Some(entry) = self.plan_entry.borrow().as_ref() { plan_cache::refresh(entry, &resolver_given(&resolver(&self.base, &[]))); }
         }
     }
@@ -3851,7 +3922,7 @@ pub(crate) fn lsp_workspace_modules(file: &Path, workspace_dir: &Path, lake_mode
     let Ok(prefix) = try_toolchain_prefix() else { return Vec::new() };
     let state = dir.join(".lake/leap");
     let path = state.join("plan-workspace.json");
-    let ws = Workspace { dir, prefix, base, state, cached_plan: std::cell::Cell::new(false), plan_entry: Default::default(), inline_natives_done: std::cell::Cell::new(false) };
+    let ws = Workspace { dir, prefix, base, state, cached_plan: std::cell::Cell::new(false), plan_entry: Default::default(), inline_natives_done: std::cell::Cell::new(false), plan_store: Default::default(), pack_prewarm: Default::default() };
     try_workspace_plan_with_progress(&ws, &[], &path, &mut |_| {}).map_or_else(|_| Vec::new(), |plan| workspace_module_infos(&plan))
 }
 
@@ -5073,7 +5144,7 @@ pub(crate) fn resolve_lsp_document_with_progress(
         };
     }
     let ws = Workspace {
-        dir: ws_dir.clone(), prefix, base: base_toolchain.clone(), state, cached_plan: std::cell::Cell::new(false), plan_entry: Default::default(), inline_natives_done: std::cell::Cell::new(false),
+        dir: ws_dir.clone(), prefix, base: base_toolchain.clone(), state, cached_plan: std::cell::Cell::new(false), plan_entry: Default::default(), inline_natives_done: std::cell::Cell::new(false), plan_store: Default::default(), pack_prewarm: Default::default(),
     };
 
     let rel_mod = file_path
