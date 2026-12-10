@@ -932,8 +932,330 @@ theorem check_type_formers_loop_ok (np : Usize) :
                   ∀ ty val, out.2.1.en.locals.val[xi.val]? = some (ty, val) → val = none) ∧
                 ∀ k (hk : k < xs.length), BinderPolarity (engineWorld out.2.1.en) G'.locals Δ out.2.1.en
                   out.2.1.gadgets (decide (iter.count.val + j = 0)) np.val k (xs[k]'hk) := by
-  sorry
+  partial_induct inductive.check_type_formers_loop
+  intro loop ih iter ck params result ils out h0 G Δ ul hinv ho htys pqs hparams hTP hvf0 hcls hp0 hpn hres hgI res ils'
+    hout
+  obtain ⟨⟨o, iter1⟩, hnext, hA⟩ := bind_eq_ok h0
+  rcases enumerate_next_cases' hnext with ⟨hge, rfl⟩ | ⟨hlt, rfl, hsl, hi1, hc1⟩
+  · cases Result.ok_injective hA
+    simp only [core.result.Result.Ok.injEq, Prod.mk.injEq] at hout
+    obtain ⟨rfl, rfl⟩ := hout
+    refine ⟨G, ul, QuotePost.refl hinv ho, fun _ => rfl, hres, fun ind hind => ?_, ⟨pqs, hparams, hTP, fun h _ _ => h,
+      fun h => h.elim hvf0 (fun hne => absurd (List.drop_eq_nil_of_le hge) hne)⟩,
+      List.prefix_refl _, hgI, fun _ h => h, fun h => ?_, by rw [List.drop_eq_nil_of_le hge]; rfl,
+      fun _ _ _ _ j hj => absurd hj (by omega)⟩
+    · rw [List.drop_eq_nil_of_le hge] at hind
+      cases hind
+    · rcases h with h | h
+      · exact hpn h
+      · exact absurd (List.drop_eq_nil_of_le hge) h
+  · have hrem : iter.iter.slice.val.drop iter.iter.i =
+        iter.iter.slice.val[iter.iter.i] :: iter.iter.slice.val.drop (iter.iter.i + 1) :=
+      List.drop_eq_getElem_cons hlt
+    have hrem1 : iter1.iter.slice.val.drop iter1.iter.i = iter.iter.slice.val.drop (iter.iter.i + 1) := by
+      rw [hsl, hi1]
+    have hind : iter.iter.slice.val[iter.iter.i] ∈ iter.iter.slice.val.drop iter.iter.i := by
+      rw [hrem]; exact List.mem_cons_self
+    have htail : ∀ ind ∈ iter1.iter.slice.val.drop iter1.iter.i, ind ∈ iter.iter.slice.val.drop iter.iter.i := by
+      intro ind hm; rw [hrem1] at hm; rw [hrem]; exact List.mem_cons_of_mem _ hm
+    obtain ⟨⟨r, ck1⟩, hinf, hB⟩ := bind_eq_ok hA
+    cases r with
+    | Err _ =>
+      cases Result.ok_injective hB
+      cases hout
+    | Ok _ =>
+      obtain ⟨G1, hq1, hck1, τ, u, -, hre1, hre2⟩ := infer_sort_post hF hinv ho hinf
+      have hg1 : ck1.gadgets = ck.gadgets := (congrArg check.Checker.gadgets hck1).trans rfl
+      obtain ⟨⟨r1, ck2, params1⟩, htel, hC⟩ := bind_eq_ok hB
+      cases r1 with
+      | Err _ =>
+        cases Result.ok_injective hC
+        cases hout
+      | Ok val =>
+        obtain ⟨cnt, tyF, il⟩ := val
+        obtain ⟨G2, w, xs, hq2, hcw, hts, hcnt, -, ⟨pqs2, hp2, hsc2, hvf2, hlit2⟩, hkeep2, hlen2, hpre2, hgI2, hmono2, hbfs2, hpols2, qsF, hqsF,
+            hpwF, hvfF, hclean2⟩ :=
+          former_tele_ok hF
+          hq1.inv hq1.outer (hq1.lt ho (htys _ hind)) (hparams.grow hq1.xN hq1.locals)
+          (fun hf => hp0 (by simp only [decide_eq_true_eq] at hf; rw [hf]; rfl))
+          (fun hf => (hvf0 (by
+            simp only [decide_eq_false_iff_not] at hf
+            exact Nat.pos_of_ne_zero fun h => hf (UScalar.eq_of_val_eq (by simp [h])))).grow hq1.locals fun q hq => by
+              obtain ⟨v, hv⟩ := forall₂_mem_right hparams.1 hq
+              exact hv.lt_len)
+          (by rw [hg1]; exact hgI.mono hq1.xN hq1.xL) htel
+        obtain ⟨ils1, hpush, hD⟩ := bind_eq_ok hC
+        have hils : ∀ (o : alloc.vec.Vec U32),
+            o.val.length = ils1.val.length + (iter1.iter.slice.val.drop iter1.iter.i).length →
+            o.val.length = ils.val.length + (iter.iter.slice.val.drop iter.iter.i).length := fun o ho' => by
+          rw [ho', hrem1, Layered.Nbe.vec_push hpush, hrem]
+          simp only [List.length_append, List.length_cons, List.length_nil]
+          omega
+        split at hD
+        · obtain ⟨_, _, hD'⟩ := bind_eq_ok hD
+          cases Result.ok_injective hD'
+          cases hout
+        · rename_i hcge
+          obtain ⟨i1, hsub, hE⟩ := bind_eq_ok hD
+          split at hE
+          · obtain ⟨_, _, hE'⟩ := bind_eq_ok hE
+            cases Result.ok_injective hE'
+            cases hout
+          · rename_i hidx
+            obtain ⟨⟨r2, ck3⟩, hens, hG⟩ := bind_eq_ok hE
+            cases r2 with
+            | Err _ =>
+              cases Result.ok_injective hG
+              cases hout
+            | Ok l =>
+              obtain ⟨n0, hc0, -⟩ := hts.last_cell
+              obtain ⟨G3, s, hq3, hck3, hcs, hscert, hslt, hsclw⟩ := ensure_sort_ok hq2.inv hq2.outer
+                (termCell_some_lt hq2.outer.store.terms.store.packed hc0) hens
+              obtain ⟨ul1, hul1⟩ : ∃ ul1, LvlEval (arenaCell ck3.en.t.u.levels) l ul1 := by
+                obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp (hq3.inv.world.levelDefined s l hcs)
+                exact ⟨x, engineWorld_level.mp hx⟩
+              have hq13 := (hq1.trans hq2).trans hq3
+              have hg3 : ck3.gadgets = ck2.gadgets := (congrArg check.Checker.gadgets hck3).trans rfl
+              have hgI3 : GadgetsInv ck3.en.t rows ck3.gadgets := by rw [hg3]; exact hgI2.mono hq3.xN hq3.xL
+              have hmono3 : ∀ g, ck.gadgets = some g → ck3.gadgets = some g := fun g0 h0 =>
+                hg3.trans (hmono2 g0 (hg1.trans h0))
+              have hge : np.val ≤ cnt.val := Nat.le_of_not_lt hcge
+              have hlen : xs.length = np.val + (iter.iter.slice.val[iter.iter.i]).indices.val := by
+                have hi1v := usize_sub_val hsub hge
+                simp only [bne_iff_ne, ne_eq, Decidable.not_not] at hidx
+                rw [hidx] at hi1v
+                omega
+              have hcert3 : FormerCert (engineWorld ck3.en) G3.locals Δ ck3.en ck3.gadgets params1 np.val
+                  (iter.iter.slice.val[iter.iter.i]).d.ty (np.val + (iter.iter.slice.val[iter.iter.i]).indices.val) ul1 :=
+                ⟨τ, u, w, xs, tyF, s, l, hre1.mono (hq2.trans hq3).wx (hq2.trans hq3).ghost.locals,
+                  hre2.mono (hq2.trans hq3).wx (hq2.trans hq3).ghost.locals,
+                  hcw.imp id (·.mono hq3.wx hq3.ghost.locals), hts.mono hq3.wx hq3.ghost.locals hq3.xN, hlen,
+                  hscert, hcs, hul1, fun k hk => (hbfs2 k hk).mono hq3.wx hq3.ghost.locals hq3.xN hq3.locals
+                    (List.prefix_refl _) (fun g0 h0 => hg3.trans h0), qsF, hqsF.imp fun _ _ hv => hv.grow hq3.xN hq3.locals, hpwF⟩
+              have hfirst : decide (iter.count = 0#usize) = decide (iter.count.val = 0) :=
+                decide_eq_decide.mpr ⟨fun h => by rw [h]; rfl, fun h => UScalar.eq_of_val_eq (by simp [h])⟩
+              have hpos : decide (iter.count = 0#usize) = false → 0 < iter.count.val := fun hf => by
+                simp only [decide_eq_false_iff_not] at hf
+                exact Nat.pos_of_ne_zero fun h => hf (UScalar.eq_of_val_eq (by simp [h]))
+              have hclean3 : ∀ S, NamesFresh (engineWorld ck.en) S →
+                  RawNamed ck.en.t.scope (iter.iter.slice.val[iter.iter.i]).d.ty S →
+                  (0 < iter.count.val → ParamsAhead ck.en.t.scope ck.en.locals S (fun _ => False) params.val) →
+                  FormerCertClean (engineWorld ck3.en) G3.locals Δ ck3.en ck3.gadgets params1 (fun c => S c = false)
+                    (iter.iter.slice.val[iter.iter.i]).d.ty np.val xs ul1 ∧
+                  ParamsAhead ck3.en.t.scope ck3.en.locals S (fun _ => False) params1.val := by
+                intro S hfr hN hPA
+                have hfr1 := hfr.engine ho.env hq1.env hq1.known hq1.xN
+                obtain ⟨hwc, hTSC, hRF, hNF, hLF, hLNF, hPA2⟩ := hclean2 S hfr1
+                  ((hcls _ hind).mono hq1.xN fun _ h => h) (hN.mono hq1.xN)
+                  (fun hf => (hpn (hpos hf)).le) (fun hf => (hPA (hpos hf)).grow hq1.xN hq1.locals)
+                have hfr2 := hfr1.engine hq1.outer.env hq2.env hq2.known hq2.xN
+                have hFlt : ∀ i, addQs (fun _ => False) qsF i → i < ck2.en.locals.val.length := fun i hi => by
+                  rcases hi with hi | ⟨q, hq, rfl⟩
+                  · exact hi.elim
+                  · obtain ⟨v, hv⟩ := forall₂_mem_right hqsF hq
+                    exact hv.lt_len
+                obtain ⟨rs, hrs, hns⟩ := hq3.named hsclw hslt hq2.outer hfr2 hFlt hLF hLNF hRF hNF
+                obtain ⟨rf, hrf, hnf⟩ := hNF.mono hq3.xN
+                have hok2 := hq2.outer.store
+                have hxW : ∀ e n, (engineWorld ck2.en).node e = some n → (engineWorld ck3.en).node e = some n :=
+                  fun e n h => hq3.xN.cells _ _ h
+                refine ⟨⟨τ, u, w, tyF, s, l, hre1.mono (hq2.trans hq3).wx (hq2.trans hq3).ghost.locals,
+                  hre2.mono (hq2.trans hq3).wx (hq2.trans hq3).ghost.locals, ?_,
+                  TeleStepsClean.mono hq3.wx hq3.ghost.locals hq3.xN (fun _ => rfl) (fun _ => rfl) hok2.terms.store
+                    hok2.terms.decodes hTSC,
+                  hscert.imp id fun h => ⟨h, fun c hc => hc.elim
+                    (fun hc => hnf c (constIn_of_cTermNames (fun _ => rfl) hc hrf))
+                    (fun hc => hns c (constIn_of_cTermNames (fun _ => rfl) hc hrs))⟩,
+                  hcs, hul1, fun k hk => (hbfs2 k hk).mono hq3.wx hq3.ghost.locals hq3.xN hq3.locals
+                    (List.prefix_refl _) (fun g0 h0 => hg3.trans h0),
+                  ⟨qsF, hqsF.imp fun _ _ hv => hv.grow hq3.xN hq3.locals, hpwF⟩, fun k hk => ?_⟩, ?_⟩
+                · rcases hwc with h | ⟨hc, hf, hnm⟩
+                  · exact .inl h
+                  · obtain ⟨nw, hcw⟩ := hTSC.start_cell
+                    obtain ⟨rw, hrw⟩ := hok2.terms.decodes w (termCell_some_lt hok2.terms.store.packed hcw)
+                    exact .inr ⟨hc.mono hq3.wx hq3.ghost.locals, fun i hi => hf i (cTermFrees_back hxW (fun _ => rfl) hi hrw),
+                      fun c hc' => hnm c (cTermNames_back hxW (fun _ => rfl) hc' hrw)⟩
+                · have hlen' : (xs.map (·.1)).length = qsF.length := hqsF.length_eq
+                  have hget : ∀ j (hj : j < xs.length), termCell ck3.en.t.scope (xs[j]'hj).1.val =
+                      some (.Free (qsF[j]'(by rw [← hlen']; simpa using hj)).1) := fun j hj => by
+                    obtain ⟨_, _, hc, -, -⟩ := hqsF.get (i := j) (by simpa using hj) (by rw [← hlen']; simpa using hj)
+                    simpa using hq3.xN.cells _ _ hc
+                  refine ⟨_, hget k hk, fun j hj xj hcj => ?_⟩
+                  rw [hget j (Nat.lt_trans hj hk)] at hcj
+                  cases hcj
+                  exact fun h => absurd (hpwF j k _ _ hj) (by rw [h]; exact Nat.lt_irrefl _)
+                · by_cases h0 : iter.count.val = 0
+                  · have hf : decide (iter.count = 0#usize) = true := by
+                      simp only [decide_eq_true_eq]; exact UScalar.eq_of_val_eq (by simp [h0])
+                    exact (hPA2 hf).grow hq3.xN hq3.locals
+                  · have hf : decide (iter.count = 0#usize) = false := by
+                      simp only [decide_eq_false_iff_not]
+                      intro h; apply h0; rw [h]; rfl
+                    rw [hkeep2 hf]
+                    exact (((hPA (by omega)).grow hq1.xN hq1.locals).grow hq2.xN hq2.locals).grow hq3.xN hq3.locals
+              have hltF : ∀ q ∈ qsF, q.1.val < ck2.en.locals.val.length := fun q hq => by
+                obtain ⟨v, hv⟩ := forall₂_mem_right hqsF hq
+                exact hv.lt_len
+              have hvfF3 : ValueFree ck3.en.locals qsF := hvfF.grow hq3.locals hltF
+              have hvf3 : ValueFree ck3.en.locals pqs2 := by
+                have hlt2 : ∀ q ∈ pqs2, q.1.val < ck2.en.locals.val.length := fun q hq => by
+                  obtain ⟨v, hv⟩ := forall₂_mem_right hp2.1 hq
+                  exact hv.lt_len
+                by_cases h0 : iter.count.val = 0
+                · have hf : decide (iter.count = 0#usize) = true := by
+                    simp only [decide_eq_true_eq]; exact UScalar.eq_of_val_eq (by simp [h0])
+                  exact (hvf2 hf).grow hq3.locals hlt2
+                · have hf : decide (iter.count = 0#usize) = false := by
+                    simp only [decide_eq_false_iff_not]
+                    intro h; apply h0; rw [h]; rfl
+                  have hpq : pqs2 = pqs := by
+                    rw [hkeep2 hf] at hp2
+                    exact forall₂_varOK_functional hp2.1 (hparams.grow (hq1.xN.trans hq2.xN) (hq1.trans hq2).locals).1
+                  rw [hpq]
+                  exact (hvf0 (by omega)).grow (hq13.locals) fun q hq => by
+                    obtain ⟨v, hv⟩ := forall₂_mem_right hparams.1 hq
+                    exact hv.lt_len
+              have hcount1 : 0 < iter1.count.val := by rw [hc1]; omega
+              have hlenP : params1.val.length = np.val := by
+                by_cases h0 : iter.count.val = 0
+                · have hf : decide (iter.count = 0#usize) = true := by
+                    simp only [decide_eq_true_eq]; exact UScalar.eq_of_val_eq (by simp [h0])
+                  rw [hlen2 hf, hp0 h0]
+                  simp only [List.length_nil, Nat.zero_add]
+                  omega
+                · have hf : decide (iter.count = 0#usize) = false := by
+                    simp only [decide_eq_false_iff_not]
+                    intro h; apply h0; rw [h]; rfl
+                  rw [hkeep2 hf]
+                  exact hpn (by omega)
+              have hTP2 : TeleScoped (fun _ => False) pqs2 := by
+                by_cases h0 : iter.count.val = 0
+                · have hf : decide (iter.count = 0#usize) = true := by
+                    simp only [decide_eq_true_eq]; exact UScalar.eq_of_val_eq (by simp [h0])
+                  exact hsc2 hf ((hcls _ hind).mono hq1.xN fun _ h => h)
+                · have hf : decide (iter.count = 0#usize) = false := by
+                    simp only [decide_eq_false_iff_not]
+                    intro h; apply h0; rw [h]; rfl
+                  have hpq : pqs2 = pqs := by
+                    rw [hkeep2 hf] at hp2
+                    exact forall₂_varOK_functional hp2.1 (hparams.grow (hq1.xN.trans hq2.xN) (hq1.trans hq2).locals).1
+                  rw [hpq]
+                  exact hTP
+              have hLP2 : (∀ q ∈ pqs, ¬ RawHasLit strGate q.2) →
+                  (∀ ind ∈ iter.iter.slice.val.drop iter.iter.i, RawLit ck.en.t.scope ind.d.ty) →
+                  (∀ n d, rows n = some d → ∀ root ∈ declRoots d, RawLit ck.en.t.scope root) →
+                  ∀ q ∈ pqs2, ¬ RawHasLit strGate q.2 := fun hP hT hR => by
+                by_cases h0 : iter.count.val = 0
+                · have hf : decide (iter.count = 0#usize) = true := by
+                    simp only [decide_eq_true_eq]; exact UScalar.eq_of_val_eq (by simp [h0])
+                  exact hlit2 hf ((hcls _ hind).mono hq1.xN fun _ h => h) ((hT _ hind).mono hq1.xN)
+                    fun n d hd r hr => (hR n d hd r hr).mono hq1.xN
+                · have hf : decide (iter.count = 0#usize) = false := by
+                    simp only [decide_eq_false_iff_not]
+                    intro h; apply h0; rw [h]; rfl
+                  have hpq : pqs2 = pqs := by
+                    rw [hkeep2 hf] at hp2
+                    exact forall₂_varOK_functional hp2.1 (hparams.grow (hq1.xN.trans hq2.xN) (hq1.trans hq2).locals).1
+                  rw [hpq]
+                  exact hP
+              split at hG
+              · rename_i h0c
+                obtain ⟨G4, ul', hq4, hul', hres', hall, ⟨pqsF, hpFo, hTPF, hlitF, hvfF⟩, hpreF, hgIF, hmonoF, hlenF, hilsF, hallC⟩ :=
+                  ih iter1 ck3 params1 l ils1 out hG G3 Δ ul1 hq3.inv hq3.outer
+                    (fun ind hm => hq13.lt ho (htys ind (htail ind hm))) pqs2 (hp2.grow hq3.xN hq3.locals) hTP2
+                    (fun _ => hvf3)
+                    (fun ind hm => (hcls ind (htail ind hm)).mono hq13.xN fun _ h => h)
+                    (fun h => absurd h (by omega)) (fun _ => hlenP) hul1 hgI3 res ils' hout
+                have hu := hul' hcount1
+                subst hu
+                refine ⟨G4, ul', hq13.trans hq4, fun hc => ?_, hres', fun ind hm => ?_, ⟨pqsF, hpFo, hTPF, fun hP hT hR => hlitF (hLP2 hP hT hR)
+                  (fun ind hm => (hT ind (htail ind hm)).mono hq13.xN) (fun n d hd r hr => (hR n d hd r hr).mono hq13.xN),
+                  fun _ => hvfF (.inl hcount1)⟩,
+                  hpre2.trans hpreF,
+                  hgIF, fun g0 h0 => hmonoF g0 (hmono3 g0 h0), fun _ => hlenF (.inl hcount1), hils _ hilsF,
+                  fun S hfr hNs hPA j hj => ?_⟩
+                · rw [h0c] at hc; simp at hc
+                · rw [hrem] at hm
+                  rcases List.mem_cons.mp hm with rfl | hm
+                  · exact hcert3.mono hq4.wx hq4.ghost.locals hq4.xN hq4.xL hq4.locals hpreF hmonoF
+                  · exact hall ind (by rw [hrem1]; exact hm)
+                · obtain ⟨hcc, hPA3⟩ := hclean3 S hfr (hNs _ hind) hPA
+                  cases j with
+                  | zero =>
+                    simp only [Nat.add_zero]
+                    rw [← hfirst]
+                    exact ⟨xs, hlen, hcc.mono hq4.wx hq4.ghost.locals hq4.xN hq4.xL hq4.locals hpreF hmonoF hq3.outer.store,
+                      binders_valueFree (hqsF.imp fun _ _ hv => (hv.grow hq3.xN hq3.locals).grow hq4.xN hq4.locals)
+                        (hvfF3.grow hq4.locals fun q hq => lt_of_lt_of_le (hltF q hq) hq3.locals_le),
+                      fun k hk => ((hpols2 k hk).mono hq3.wx hq3.ghost.locals hq3.xN hq3.locals
+                        (fun g0 h0 => hg3.trans h0)).mono hq4.wx hq4.ghost.locals hq4.xN hq4.locals hmonoF⟩
+                  | succ j =>
+                    have hj1 : iter1.iter.i + j < iter1.iter.slice.val.length := by rw [hsl, hi1]; omega
+                    obtain ⟨xs', hl', hc', hv', hp'⟩ := hallC S (hfr.engine ho.env hq13.env hq13.known hq13.xN)
+                      (fun ind' hm' => (hNs ind' (htail ind' hm')).mono hq13.xN) (fun _ => hPA3) j hj1
+                    have hidx : iter1.iter.i + j = iter.iter.i + (j + 1) := by rw [hi1]; omega
+                    have he : iter1.iter.slice.val[iter1.iter.i + j]'hj1 =
+                        iter.iter.slice.val[iter.iter.i + (j + 1)]'hj := by simp only [hsl, hidx]
+                    have hfe : iter1.count.val + j = iter.count.val + (j + 1) := by rw [hc1]; omega
+                    rw [he] at hl' hc'
+                    rw [hfe] at hp'
+                    exact ⟨xs', hl', hc', hv', hp'⟩
+              · obtain ⟨b, hle, hH⟩ := bind_eq_ok hG
+                cases b with
+                | false =>
+                  simp only [Bool.false_eq_true, ↓reduceIte] at hH
+                  obtain ⟨_, _, hH'⟩ := bind_eq_ok hH
+                  cases Result.ok_injective hH'
+                  cases hout
+                | true =>
+                  simp only [↓reduceIte] at hH
+                  have hresM := hq13.lvl hres
+                  have hu1 : ul1 = ul := by
+                    unfold universe.Terms.level_eq term.Universes.level_eq at hle
+                    exact verified_universe_equivalent_sound_lvlEval hq3.outer.levels.mem hul1 hresM hle
+                  subst hu1
+                  obtain ⟨G4, ul', hq4, hul', hres', hall, ⟨pqsF, hpFo, hTPF, hlitF, hvfF⟩, hpreF, hgIF, hmonoF, hlenF, hilsF, hallC⟩ :=
+                    ih iter1 ck3 params1 result ils1 out hH G3 Δ ul1 hq3.inv hq3.outer
+                      (fun ind hm => hq13.lt ho (htys ind (htail ind hm))) pqs2 (hp2.grow hq3.xN hq3.locals) hTP2
+                    (fun _ => hvf3)
+                      (fun ind hm => (hcls ind (htail ind hm)).mono hq13.xN fun _ h => h)
+                      (fun h => absurd h (by omega)) (fun _ => hlenP) hresM hgI3 res ils' hout
+                  have hu := hul' hcount1
+                  subst hu
+                  refine ⟨G4, ul', hq13.trans hq4, fun _ => rfl, hres', fun ind hm => ?_, ⟨pqsF, hpFo, hTPF, fun hP hT hR => hlitF (hLP2 hP hT hR)
+                  (fun ind hm => (hT ind (htail ind hm)).mono hq13.xN) (fun n d hd r hr => (hR n d hd r hr).mono hq13.xN),
+                  fun _ => hvfF (.inl hcount1)⟩,
+                  hpre2.trans hpreF,
+                    hgIF, fun g0 h0 => hmonoF g0 (hmono3 g0 h0), fun _ => hlenF (.inl hcount1), hils _ hilsF,
+                    fun S hfr hNs hPA j hj => ?_⟩
+                  · rw [hrem] at hm
+                    rcases List.mem_cons.mp hm with rfl | hm
+                    · exact hcert3.mono hq4.wx hq4.ghost.locals hq4.xN hq4.xL hq4.locals hpreF hmonoF
+                    · exact hall ind (by rw [hrem1]; exact hm)
+                  · obtain ⟨hcc, hPA3⟩ := hclean3 S hfr (hNs _ hind) hPA
+                    cases j with
+                    | zero =>
+                      simp only [Nat.add_zero]
+                      rw [← hfirst]
+                      exact ⟨xs, hlen, hcc.mono hq4.wx hq4.ghost.locals hq4.xN hq4.xL hq4.locals hpreF hmonoF hq3.outer.store,
+                        binders_valueFree (hqsF.imp fun _ _ hv => (hv.grow hq3.xN hq3.locals).grow hq4.xN hq4.locals)
+                          (hvfF3.grow hq4.locals fun q hq => lt_of_lt_of_le (hltF q hq) hq3.locals_le),
+                        fun k hk => ((hpols2 k hk).mono hq3.wx hq3.ghost.locals hq3.xN hq3.locals
+                          (fun g0 h0 => hg3.trans h0)).mono hq4.wx hq4.ghost.locals hq4.xN hq4.locals hmonoF⟩
+                    | succ j =>
+                      have hj1 : iter1.iter.i + j < iter1.iter.slice.val.length := by rw [hsl, hi1]; omega
+                      obtain ⟨xs', hl', hc', hv', hp'⟩ := hallC S (hfr.engine ho.env hq13.env hq13.known hq13.xN)
+                        (fun ind' hm' => (hNs ind' (htail ind' hm')).mono hq13.xN) (fun _ => hPA3) j hj1
+                      have hidx : iter1.iter.i + j = iter.iter.i + (j + 1) := by rw [hi1]; omega
+                      have he : iter1.iter.slice.val[iter1.iter.i + j]'hj1 =
+                          iter.iter.slice.val[iter.iter.i + (j + 1)]'hj := by simp only [hsl, hidx]
+                      have hfe : iter1.count.val + j = iter.count.val + (j + 1) := by rw [hc1]; omega
+                      rw [he] at hl' hc'
+                      rw [hfe] at hp'
+                      exact ⟨xs', hl', hc', hv', hp'⟩
 
+
+include hF in
 include hF in
 /-- `inductive::check_type_formers` (`inductive.rs:1453-1490`): every type former of the block is
 certified, all with the sort level the result denotes. -/
