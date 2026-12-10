@@ -55,52 +55,8 @@ theorem node_declsClosed {inp out : parse.Input} {nd : expr_ast.Node} {idx : U32
     DeclsClosed out.t out.env ∧ DepClosed out ∧ LiteralAdmission out :=
   store_grow_facts hok henv hdc hdep hlit (node_frame h) (node_baseFrame hok h).2.1
 
-theorem NameStep.of_str_name {ev ev' : env.Environment} {pre n : U32} {part : Str} (hnt : NameTablesOK ev)
-    (hc : ev.compact_name_intern = none) (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) : NameStep ev ev' := by
-  sorry
-
 theorem NameStep.of_num_name {ev ev' : env.Environment} {pre n : U32} {num : num_bigint.biguint.BigUint}
     (hnt : NameTablesOK ev) (hc : ev.compact_name_intern = none) (h : env.Environment.num_name ev pre num = Result.ok (n, ev')) : NameStep ev ev' := by
-  sorry
-
-/-- Interning a name into the environment keeps the three facts. -/
-theorem intern_facts {a : parse.Input} {ev' : env.Environment} {ctx : synthetic.Context}
-    {rows : U32 → Option env.Decl} (hnt : NameTablesOK a.env) (hok : StoreOK a.t.u.levels a.t.scope)
-    (henv : EnvOK a.t a.env ctx rows) (hdc : DeclsClosed a.t a.env) (hdep : DepClosed a)
-    (hlit : LiteralAdmission a) (hs : NameStep a.env ev') :
-    DeclsClosed a.t ev' ∧ DepClosed ({ a with env := ev' } : parse.Input) ∧
-      LiteralAdmission ({ a with env := ev' } : parse.Input) := by
-  sorry
-
-theorem str_name_declsClosed {inp out : parse.Input} {pre n : U32} {part : Str} {ctx : synthetic.Context}
-    {rows : U32 → Option env.Decl} (hnt : NameTablesOK inp.env) (hok : StoreOK inp.t.u.levels inp.t.scope)
-    (henv : EnvOK inp.t inp.env ctx rows) (hdc : DeclsClosed inp.t inp.env) (hdep : DepClosed inp)
-    (hlit : LiteralAdmission inp) (h : parse.Input.str_name inp pre part = Result.ok (n, out)) :
-    DeclsClosed out.t out.env ∧ DepClosed out ∧ LiteralAdmission out := by
-  sorry
-
-theorem num_name_declsClosed {inp out : parse.Input} {pre n : U32} {part : num_bigint.biguint.BigUint}
-    {ctx : synthetic.Context} {rows : U32 → Option env.Decl} (hnt : NameTablesOK inp.env)
-    (hok : StoreOK inp.t.u.levels inp.t.scope) (henv : EnvOK inp.t inp.env ctx rows)
-    (hdc : DeclsClosed inp.t inp.env) (hdep : DepClosed inp) (hlit : LiteralAdmission inp)
-    (h : parse.Input.num_name inp pre part = Result.ok (n, out)) :
-    DeclsClosed out.t out.env ∧ DepClosed out ∧ LiteralAdmission out := by
-  sorry
-
-/-- `flush` (`parse.rs`) keeps the three facts: the cells, the declarations and the name tables stay,
-the dependency mode, the plain table and the string-package flag stay
-(`flush_literal_fields`), and dispatching the batch only resets the stream memo (`dispatch_dep_frame`). -/
-theorem flush_declsClosed
-    (hPool : ∀ (checkers : parse.checkers.Checkers) (work : parse.Work) (h : parse.checkers.Handle _) res,
-      parse.checkers.Checkers.run checkers work = Result.ok (.Ok h) →
-      parse.checkers.Handle.wait h = Result.ok (.Ok res) →
-      ∃ b, parse.Work.run work = Result.ok (res, b))
-    (hArc : ArcBaseGetMutLaw) {inp out : parse.Input} {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
-    (hnt : NameTablesOK inp.env) (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
-    (hinst : InstOK inp.t) (henv : EnvOK inp.t inp.env ctx rows)
-    (hdc : DeclsClosed inp.t inp.env) (hdep : DepClosed inp) (hlit : LiteralAdmission inp)
-    (h : parse.Input.flush inp = Result.ok (.Ok (), out)) :
-    DeclsClosed out.t out.env ∧ DepClosed out ∧ LiteralAdmission out := by
   sorry
 
 end Layered.Check
