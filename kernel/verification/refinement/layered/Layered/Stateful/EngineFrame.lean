@@ -2755,7 +2755,18 @@ theorem native_authorized_phys_frame {rows : U32 → Option env.Decl}
     TermsPhysOK t' ∧ TermNamesIn t' ev.names ∧
     TermArenasEq t'.scope t.scope ∧
     arenaVals t'.u.levels = arenaVals t.u.levels := by
-  sorry
+  have refusal : HoldsRefusalFrame rows := by
+    intro _ _ _ _ _ _ _ _ state hs hl he hc call
+    exact holds_refusal_frame state hs hl he hc call
+  obtain ⟨store, levels, inst, scope, levelVals, _, _⟩ :=
+    authorized_frame arcGetMutLaw.base refusal hkn hres t vs n b t' vs' hcall
+      ⟨ht.store, ht.levels, ht.inst, henv⟩
+  have nodes := scope.cells_eq store.terms.store ht.store.terms.store
+  have lev : ∀ i, arenaCell t'.u.levels i = arenaCell t.u.levels i := fun i => by
+    rw [arenaCell_eq_vals store.terms.levelsWF, arenaCell_eq_vals ht.store.terms.levelsWF, levelVals]
+  exact ⟨⟨store, levels, inst⟩,
+    ⟨fun i u hu => hn.levels i u (lev i ▸ hu),
+      fun i x hx => hn.nodes i x (nodes ▸ hx)⟩, scope, levelVals⟩
 
 /-! ### Step 7: `StorePhysOK` / `StoreTermsIn` lifecycle and `Engine::new` establishment -/
 
