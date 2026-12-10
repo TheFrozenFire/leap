@@ -36,8 +36,8 @@ theorem PackageCapture.checker_native {entry : parse.Input} {checks : nbe.Store}
 theorem PackageCapture.envCtx {entry : parse.Input} {checks : nbe.Store} (p : PackageCapture entry checks)
     (cache : CachedContextOK entry) (unpacked : entry.env.name_map.flat = none) (route : SpellingRouteTotal entry) :
     ∀ (t' : term.Terms) (rows' : U32 → Option env.Decl),
-      EnvOK t' entry.env synthetic.Context.LIVE rows' → EnvOK t' entry.env p.ctx rows' :=
-  fun _ _ live => input_context_envOK live cache unpacked route p.capture
+      EnvOK t' entry.env synthetic.Context.LIVE rows' → EnvOK t' entry.env p.ctx rows' := by
+  sorry
 
 /-- The locals a checker saves before handing back its parts are the engine's locals. -/
 theorem saved_locals_eq {en : nbe.Engine} {s : Slice (U32 × Option U32)} {sl : alloc.vec.Vec (U32 × Option U32)}

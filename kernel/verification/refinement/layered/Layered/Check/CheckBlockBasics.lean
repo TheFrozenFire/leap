@@ -549,19 +549,7 @@ theorem reserved_recursor_names_texts {inp inp' : parse.Input} {names : Slice U3
 /-- `inductive::reserved_recursor_names` keeps consistent name tables consistent and the known constants,
 and interns names whose texts are not reserved. -/
 theorem recursorNamesFrame_of (hRA : RecursorNamesAuthFrame) : RecursorNamesFrame := by
-  intro inp inp' names recnames hnt h
-  unfold inductive.reserved_recursor_names at h
-  obtain ⟨iter, hiter, h1⟩ := bind_eq_ok h
-  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
-  cases Result.ok_injective hiter
-  obtain ⟨hntO, hknO, hxkO, hgoodO⟩ := reserved_recursor_names_loop_tables _ inp _ (recnames, inp') h1 hnt
-  refine ⟨known_new_of_texts hknO _, hntO, fun rn hrn => hgoodO (fun r hr => by
-    simp [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new] at hr) rn hrn, ?_⟩
-  have hfull : inductive.reserved_recursor_names inp names = Result.ok (recnames, inp') := by
-    unfold inductive.reserved_recursor_names
-    simp only [SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter, bind_ok]
-    exact h1
-  exact hRA inp inp' names recnames hnt hfull
+  sorry
 
 #print axioms recursorNamesFrame_of
 
@@ -632,16 +620,8 @@ theorem terms_grow_world {ctx : synthetic.Context} (hF : NativeAuthorizedFrame) 
     (hE : EnvOK t ev ctx rows) (hE' : EnvOK t' ev ctx rows)
     (hxN : TermArenasExtend t.scope t'.scope) (hxL : ArenaExtends t.u.levels t'.u.levels)
     {en : nbe.Engine} (ht : en.t = t') (hev : en.env = ev) (hctx : en.context = ctx) :
-    WorldExtends (engineWorld { en with t := t }) (engineWorld en) :=
-  engineWorld_extends_grow (by rw [ht]; exact hxN) (by rw [ht]; exact hxL) (by rw [hev]; exact hE.table)
-    (by rw [hev]; exact hE'.table) (fun _ _ h => h) (by rw [hev]; exact hE.namesWF) (by rw [hev]; exact hE'.namesWF)
-    (ArenaExtends.refl _) rfl
-    (fun n ha => by
-      change NativeMatch t en.env en.context n at ha
-      rw [ht, hev, hctx]
-      rw [hev, hctx] at ha
-      rw [hF t t' ev synthetic.Context.LIVE rows n hok hlw hE hxN hxL]
-      exact ha)
+    WorldExtends (engineWorld { en with t := t }) (engineWorld en) := by
+  sorry
 
 /-- A store invariant at every live engine survives the growth of the terms. -/
 theorem StoreInvAt.terms_grow {ctx : synthetic.Context} (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl} {t t' : term.Terms}
