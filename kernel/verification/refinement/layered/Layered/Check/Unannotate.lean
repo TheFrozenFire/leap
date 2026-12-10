@@ -59,7 +59,66 @@ theorem unannotated_loop_ok :
       TermStoreWF t.scope → ∀ raw, RawTermDenotes (termCell t.scope) e1 raw →
         ∃ raw', RawTermDenotes (termCell t.scope) r raw' ∧
           Unannotates gadgets.unary.val gadgets.binary.val raw raw' := by
-  sorry
+  partial_induct inductive.unannotated_loop
+  intro loop ih t e c s v v1 v2 t1 t2 v3 i b k o b1 nx nativeMode wanted i1 i2 i3 b2 a b3 i4
+    v4 o1 b4 fl g ty gadgets e1 r h hw raw hr
+  have hstop : e1 = r → ∃ raw', RawTermDenotes (termCell t.scope) r raw' ∧
+      Unannotates gadgets.unary.val gadgets.binary.val raw raw' := fun h => ⟨raw, h ▸ hr, .refl⟩
+  simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
+  peel h as ⟨nv, hview⟩
+  obtain ⟨n, hc⟩ := rawTermDenotes_cell hr
+  have hv := view_node_cell hview hc
+  cases nv <;> try (simp only [bind_ok] at h; exact hstop (Result.ok_injective h))
+  case App f arg =>
+    subst n
+    obtain ⟨rf, ra, rfl, hf, ha⟩ := raw_inv hc hr
+    simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok, Aeneas.Std.bind_assoc] at h
+    peel h as ⟨vf, hviewF⟩
+    obtain ⟨nf, hcf⟩ := rawTermDenotes_cell hf
+    have hvf := view_node_cell hviewF hcf
+    cases vf <;> try (simp only [bind_ok] at h; exact hstop (Result.ok_injective h))
+    case Const owner empty =>
+      obtain ⟨_, _, us, _, _, _, rfl, _⟩ := hvf
+      have he := raw_inv hcf hf
+      change rf = .const owner (UniverseArgs.toList us) at he
+      subst rf
+      peel h as ⟨hit, hhit⟩
+      cases hit with
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at h
+        exact hstop (Result.ok_injective h)
+      | true =>
+        have hmem := contains_option_u32 hhit
+        rw [Array.val_to_slice] at hmem
+        simp only [↓reduceIte, bind_ok] at h
+        unwind h
+        obtain ⟨raw', hr', hu⟩ := ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h hw _ ha
+        exact ⟨raw', hr', .unary hmem hu⟩
+    case App g1 arg1 =>
+      subst nf
+      obtain ⟨rg, rb, rfl, hg, hb⟩ := raw_inv hcf hf
+      simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok, Aeneas.Std.bind_assoc] at h
+      peel h as ⟨vg, hviewG⟩
+      obtain ⟨ng, hcg⟩ := rawTermDenotes_cell hg
+      have hvg := view_node_cell hviewG hcg
+      cases vg <;> try (simp only [bind_ok] at h; exact hstop (Result.ok_injective h))
+      case Const owner empty =>
+        obtain ⟨_, _, us, _, _, _, rfl, _⟩ := hvg
+        have he := raw_inv hcg hg
+        change rg = .const owner (UniverseArgs.toList us) at he
+        subst rg
+        peel h as ⟨hit, hhit⟩
+        cases hit with
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at h
+          exact hstop (Result.ok_injective h)
+        | true =>
+          have hmem := contains_option_u32 hhit
+          rw [Array.val_to_slice] at hmem
+          simp only [↓reduceIte, bind_ok] at h
+          unwind h
+          obtain ⟨raw', hr', hu⟩ := ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h hw _ hb
+          exact ⟨raw', hr', .binary hmem hu⟩
 
 /-- `inductive::unannotated` (`inductive.rs:403-425`): the result strips gadget annotations off the
 domain, and only the checker's gadget cache changes. -/
@@ -70,7 +129,25 @@ theorem unannotated_ok {ck ck' : check.Checker} {ty e : U32} (hw : TermStoreWF c
       ∀ raw, RawTermDenotes (termCell ck.en.t.scope) ty raw →
         ∃ raw', RawTermDenotes (termCell ck.en.t.scope) e raw' ∧
           Unannotates g.unary.val g.binary.val raw raw' := by
-  sorry
+  unfold inductive.unannotated at h
+  obtain ⟨⟨g, gadgets⟩, hg, h⟩ := bind_eq_ok h
+  have hgg : gadgets = g ∧ (∀ g0, ck.gadgets = some g0 → g = g0) ∧
+      (ck.gadgets = none → inductive.Gadgets.find ck.en.t ck.en.env ck.en.context = ok g) := by
+    split at hg
+    · rename_i hn
+      obtain ⟨g1, hf, hg⟩ := bind_eq_ok hg
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hg)
+      exact ⟨rfl, fun g0 h0 => (by rw [hn] at h0; cases h0), fun _ => hf⟩
+    · rename_i g1 hs
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hg)
+      exact ⟨rfl, fun g0 h0 => (by rw [hs] at h0; exact Option.some.inj h0), fun h0 => (by rw [hs] at h0; cases h0)⟩
+  obtain ⟨hgg, hsome, hnone⟩ := hgg
+  subst hgg
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  obtain ⟨r, hr, h⟩ := bind_eq_ok h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  exact ⟨gadgets, rfl, hsome, hnone, fun raw hraw =>
+    unannotated_loop_ok _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr hw raw hraw⟩
 
 #print axioms unannotated_ok
 
@@ -94,7 +171,9 @@ theorem GadgetOK.mono {t t' : term.Terms} {rows rows' : U32 → Option env.Decl}
     (h : GadgetOK t rows binary n) (hn : TermArenasExtend t.scope t'.scope)
     (hl : ArenaExtends t.u.levels t'.u.levels) (hsub : ∀ m d, rows m = some d → rows' m = some d) :
     GadgetOK t' rows' binary n := by
-  sorry
+  obtain ⟨d, value, hints, sort, body, l, p, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩ := h
+  exact ⟨d, value, hints, sort, body, l, p, hsub _ _ h1, h2, h3, h4, h5, hn.cells _ _ h6, hn.cells _ _ h7, hl _ _ h8,
+    fun hb => hn.cells _ _ (h9 hb), fun hb => (h10 hb).imp fun _ ⟨b, hb1, hb2⟩ => ⟨b, hn.cells _ _ hb1, hn.cells _ _ hb2⟩⟩
 
 /-- One lookup of `Gadgets::find` (`inductive.rs:363-391`): a found gadget has its canonical definition. -/
 theorem gadget_find_call_ok {e : env.Environment} {ctx : synthetic.Context} {t : term.Terms}
@@ -102,7 +181,118 @@ theorem gadget_find_call_ok {e : env.Environment} {ctx : synthetic.Context} {t :
     (hwn : TermStoreWF t.scope) (hwl : ArenaWF t.u.levels)
     (h : inductive.Gadgets.find.closure.Insts.CoreOpsFunctionFnPairShared3StrBoolOptionU32.call (e, ctx, t)
       (nm, binary) = Result.ok (some n)) : GadgetOK t rows binary n := by
-  sorry
+  unfold inductive.Gadgets.find.closure.Insts.CoreOpsFunctionFnPairShared3StrBoolOptionU32.call at h
+  obtain ⟨o, -, h1⟩ := bind_eq_ok h
+  cases o with
+  | none => cases Result.ok_injective h1
+  | some val =>
+  simp only [env.Environment.impl.decls, bind_ok] at h1
+  obtain ⟨o1, ho1, h2⟩ := bind_eq_ok h1
+  have hm := hrows.map val
+  unfold lookupDeclInMap at hm
+  rw [show alloc.sync.Arc.deref e.decls = e.decls from rfl, hm] at ho1
+  cases Result.ok_injective ho1
+  cases hr : rows val with
+  | none => rw [hr] at h2; cases Result.ok_injective h2
+  | some d =>
+  rw [hr] at h2
+  simp only [lift, alloc.sync.Arc.deref, bind_ok] at h2
+  cases hk : d.kind with
+  | Definition value hints =>
+    rw [hk] at h2
+    simp only at h2
+    cases hu : d.unsafe_
+    · cases hp : d.«partial»
+      · simp only [hu, hp, Bool.false_eq_true, ↓reduceIte] at h2
+        split at h2
+        · cases Result.ok_injective h2
+        rename_i hlen
+        have hlen1 : d.params.val.length = 1 := by
+          simp only [bne_iff_ne, ne_eq, Decidable.not_not] at hlen
+          have := congrArg UScalar.val hlen
+          simpa using this
+        obtain ⟨p, hpv⟩ := List.length_eq_one_iff.mp hlen1
+        unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at h2
+        simp only [bind_ok] at h2
+        obtain ⟨nv, hnv, h3⟩ := bind_eq_ok h2
+        have hcv := view_node_spec hnv
+        cases nv with
+        | Lam sort body =>
+          simp only at h3
+          obtain ⟨ns, hns, h4⟩ := bind_eq_ok h3
+          have hcs := view_node_scalar_cell hns
+          cases ns with
+          | «Sort» l =>
+            simp only at h4
+            obtain ⟨u, hu', h5⟩ := bind_eq_ok h4
+            have hcl := arenaCell_of_index (α := level_ast.Univ) hu'
+            rw [cast_usize_val] at hcl
+            obtain ⟨b, hb, h6⟩ := bind_eq_ok h5
+            have hbp : b = true → u = .Param p := by
+              intro hbt
+              subst hbt
+              cases u with
+              | Param p' =>
+                simp only at hb
+                obtain ⟨i4, hi4, hb'⟩ := bind_eq_ok hb
+                have h0 := Layered.Nbe.vec_index hi4
+                rw [hpv] at h0
+                have this : ([p] : List U32)[0]? = some i4 := h0
+                simp only [List.getElem?_cons_zero, Option.some.injEq] at this
+                split at hb'
+                · rename_i hpp; rw [hpp, this]
+                · cases Result.ok_injective hb'
+              | _ => cases Result.ok_injective hb
+            cases b with
+            | false => cases Result.ok_injective h6
+            | true =>
+              have hup := hbp rfl
+              subst hup
+              simp only [↓reduceIte] at h6
+              obtain ⟨s1, hs1, h7⟩ := bind_eq_ok h6
+              -- the body's final bound variable
+              have hfin : ∀ body1 : U32, s1 = .inl body1 → val = n ∧
+                  termCell t.scope body1.val = some (.Bound (core.convert.num.FromU32Bool.from binary)) := by
+                intro body1 hs1e
+                subst hs1e
+                simp only [lift, bind_ok] at h7
+                obtain ⟨n2, hn2, h8⟩ := bind_eq_ok h7
+                have hc2 := view_node_scalar_cell hn2
+                cases n2 with
+                | Bound i5 =>
+                  simp only at h8
+                  by_cases hi5 : i5 = core.convert.num.FromU32Bool.from binary
+                  · simp only [hi5, ↓reduceIte, core.bool.Bool.then_some] at h8
+                    exact ⟨Option.some.inj (Result.ok_injective h8), by rw [hc2, hi5]⟩
+                  · simp [hi5, core.bool.Bool.then_some] at h8
+                | _ => all_goals (simp [core.bool.Bool.then_some] at h8)
+              cases binary with
+              | false =>
+                simp only [Bool.false_eq_true, ↓reduceIte] at hs1
+                have hs1e := (Result.ok_injective hs1).symm
+                obtain ⟨rfl, hb0⟩ := hfin body hs1e
+                exact ⟨d, value, hints, sort, body, l, p, hr, hk, hu, hp, hpv, hcv, hcs, hcl,
+                  fun _ => by rw [hb0]; rfl, (fun h => by cases h)⟩
+              | true =>
+                simp only [↓reduceIte] at hs1
+                obtain ⟨nb, hnb, hs2⟩ := bind_eq_ok hs1
+                have hcb := view_node_spec hnb
+                cases nb with
+                | Lam a1 b1 =>
+                  have hs1e := (Result.ok_injective hs2).symm
+                  obtain ⟨rfl, hb1⟩ := hfin b1 hs1e
+                  exact ⟨d, value, hints, sort, body, l, p, hr, hk, hu, hp, hpv, hcv, hcs, hcl,
+                    (fun h => by cases h), fun _ => ⟨a1, b1, hcb, by rw [hb1]; rfl⟩⟩
+                | _ =>
+                  all_goals
+                    have hs1e := (Result.ok_injective hs2).symm
+                    subst hs1e
+                    cases Result.ok_injective h7
+          | _ => cases Result.ok_injective h4
+        | _ => cases Result.ok_injective h3
+      · simp [hu, hp] at h2
+    · simp [hu] at h2
+  | _ => rw [hk] at h2; simp at h2
 
 #print axioms gadget_find_call_ok
 

@@ -84,7 +84,9 @@ theorem dep_marks {a b : parse.Input} {root : U32} (wf : TermStoreWF a.t.scope) 
 
 theorem RootMarked.mono {a b : parse.Input} {r : U32} (h : RootMarked a r) (hm : ∀ u, DepMarked a u → DepMarked b u)
     (hx : TermArenasExtend a.t.scope b.t.scope) : RootMarked b r := by
-  sorry
+  rcases h with h | ⟨x, hx', hc, hn, hs, hk⟩
+  · exact .inl (hm r h)
+  · exact .inr ⟨x, hx.cells _ _ hx', hc, hn, hs, hk⟩
 
 /-- `validate_all`'s walk over a recursor's rules (`inductive.rs:988-992`): every rule right-hand side ends marked
 or a quiet leaf, and every mark stays. -/

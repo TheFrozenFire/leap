@@ -39,7 +39,12 @@ theorem ExposeStep.mono {a b : scope_backend.Storage} {la lb : verified_arena.Ar
     (hn : TermArenasExtend a b) (hl : ArenaExtends la lb)
     (h : ExposeStep (termCell a) (arenaCell la) rows raw raw') :
     ExposeStep (termCell b) (arenaCell lb) rows raw raw' := by
-  sorry
+  rcases h with h | h | ⟨n, us, d, value, hints, vals, V, V', h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩
+  · exact .inl h
+  · exact .inr (.inl h)
+  · refine .inr (.inr ⟨n, us, d, value, hints, vals, V, V', h1, h2, h3, h4, h5,
+      h6.imp (fun _ _ hv => hv.mono hl), h7, ?_, h9.mono (fun _ _ hs => hs.mono hl), h10⟩)
+    exact h8.mono hn.cells
 
 /-- How `positive` walks a field type from `raw` to the residual `raw'`, binding checker locals in
 order: head contractions, and Π peels whose domains avoid the block and are independent of the
@@ -89,7 +94,13 @@ theorem PosWalk.mono {t t' : term.Terms} {rows : U32 → Option env.Decl} {Avoid
     (hn : TermArenasExtend t.scope t'.scope) (hl : ArenaExtends t.u.levels t'.u.levels) :
     ∀ {e ef : U32} {r rf : RawTerm} {qs : List (U32 × RawTerm)},
       PosWalk t rows Avoid Indep e r qs ef rf → PosWalk t' rows Avoid Indep e r qs ef rf := by
-  sorry
+  intro e ef r rf qs h
+  induction h with
+  | refl hr => exact .refl (hr.mono hn.cells)
+  | expose h1 h2 hexp _ ih => exact .expose (h1.mono hn.cells) (h2.mono hn.cells) (hexp.mono hn hl) ih
+  | peel hc ha hb ho hAv hInd hg _ ih =>
+    obtain ⟨g, hgOK, hUn⟩ := hg
+    exact .peel (hn.cells _ _ hc) (ha.mono hn.cells) (hb.mono hn.cells) (ho.mono hn.cells) hAv hInd ⟨g, hgOK.mono hn hl, hUn⟩ ih
 
 /-- `Checker::checked_local` (`check.rs:240-243`): an accepted call infers the local's type in the
 world of the checker's engine and appends the local; the engine invariant moves to the world of the

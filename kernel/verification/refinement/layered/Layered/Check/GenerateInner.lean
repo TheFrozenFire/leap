@@ -607,7 +607,11 @@ theorem PropField.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {en en' : n
     (h : PropField W T Δ en f) (hX : WorldExtends W W') (hg : LocalTable.Grows T T')
     (hn : TermArenasExtend en.t.scope en'.t.scope)
     (hloc : ∃ added, en'.locals.val = en.locals.val ++ added) : PropField W' T' Δ en' f := by
-  sorry
+  obtain ⟨i, ft, o, τ, hc, hl, h1, h2⟩ := h
+  obtain ⟨added, hadd⟩ := hloc
+  refine ⟨i, ft, o, τ, hn.cells _ _ hc, ?_, h1.mono hX hg, h2.mono hX hg⟩
+  rw [hadd, List.getElem?_append_left (List.getElem?_eq_some_iff.mp hl).1]
+  exact hl
 
 theorem intoIter_next_cases {α : Type} {it it' : alloc.vec.into_iter.IntoIter α} {o : Option α}
     (h : alloc.vec.into_iter.IteratorIntoIter.next it = Result.ok (o, it')) :
@@ -633,7 +637,72 @@ theorem has_unfixed_data_field_loop_ok (ra : small_args.Arguments) (hra : ArgsOK
       ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧
         (found' = false → found = false ∧ ∀ f ∈ iter.val, f ∈ argsVal ra ∨
           PropField (engineWorld ck'.en) G'.locals Δ ck'.en f) := by
-  sorry
+  partial_induct inductive.has_unfixed_data_field_loop
+  intro loop ih iter ck found out h ck' found' hout G Δ hinv ho
+  subst hout
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  rcases intoIter_next_cases hnext with ⟨rfl, hnil⟩ | ⟨f, rfl, hcons⟩
+  · simp only at h
+    have h' := Result.ok_injective h
+    simp only [Sum.inl.injEq, Prod.mk.injEq] at h'
+    obtain ⟨rfl, rfl⟩ := h'
+    exact ⟨G, QuotePost.refl hinv ho, fun hf => ⟨hf, by rw [hnil]; simp⟩⟩
+  · simp only at h
+    obtain ⟨ft, hft, h⟩ := bind_eq_ok h
+    obtain ⟨⟨r, ck1⟩, hip, h⟩ := bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨i, lo, hcf, hlf⟩ := annotation_ok ho.store.terms.store hft
+    cases r with
+    | Err _ => cases Result.ok_injective h
+    | Ok val =>
+      obtain ⟨G1, hq1, -, hprop⟩ := checker_is_prop_ok hinv ho hip
+      have hf1 : f ∈ argsVal ra ∨ (val = true ∧ PropField (engineWorld ck1.en) G1.locals Δ ck1.en f) ∨ val = false := by
+        cases val with
+        | true =>
+          obtain ⟨τ, h1, h2⟩ := hprop rfl
+          obtain ⟨ad, had⟩ := hq1.locals
+          exact .inr (.inl ⟨rfl, i, ft, lo, τ, hq1.xN.cells _ _ hcf,
+            by rw [had, List.getElem?_append_left (List.getElem?_eq_some_iff.mp hlf).1]; exact hlf, h1, h2⟩)
+        | false => exact .inr (.inr rfl)
+      cases val with
+      | true =>
+        simp only [↓reduceIte] at h
+        obtain ⟨G', hq', hres⟩ := ih iter1 ck1 found _ h ck' found' rfl G1 Δ hq1.inv hq1.outer
+        refine ⟨G', hq1.trans hq', fun hf => ?_⟩
+        obtain ⟨hfd, hrest⟩ := hres hf
+        refine ⟨hfd, fun g hg => ?_⟩
+        rw [hcons] at hg
+        rcases List.mem_cons.mp hg with rfl | hg
+        · rcases hf1 with hf1 | ⟨-, hpf⟩ | hf1
+          · exact .inl hf1
+          · exact .inr (hpf.mono hq'.wx hq'.ghost.locals hq'.xN hq'.locals)
+          · cases hf1
+        · exact hrest g hg
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at h
+        obtain ⟨sl, hsl, h⟩ := bind_eq_ok h
+        obtain ⟨bc, hbc, h⟩ := bind_eq_ok h
+        have hslv := args_deref hra hsl
+        have hbcv := contains_val hbc
+        cases bc with
+        | true =>
+          simp only [↓reduceIte] at h
+          obtain ⟨G', hq', hres⟩ := ih iter1 ck1 found _ h ck' found' rfl G1 Δ hq1.inv hq1.outer
+          refine ⟨G', hq1.trans hq', fun hf => ?_⟩
+          obtain ⟨hfd, hrest⟩ := hres hf
+          refine ⟨hfd, fun g hg => ?_⟩
+          rw [hcons] at hg
+          rcases List.mem_cons.mp hg with rfl | hg
+          · left
+            rw [← hslv]
+            simpa using hbcv.symm
+          · exact hrest g hg
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte] at h
+          obtain ⟨G', hq', hres⟩ := ih iter1 ck1 true _ h ck' found' rfl G1 Δ hq1.inv hq1.outer
+          refine ⟨G', hq1.trans hq', fun hf => ?_⟩
+          exact absurd (hres hf).1 (by simp)
 
 /-- `has_unfixed_data_field`'s loop stops early only with an error. -/
 theorem has_unfixed_data_field_loop_err (ra : small_args.Arguments) :

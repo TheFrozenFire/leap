@@ -60,7 +60,186 @@ theorem expose_head_ok {ck ck' : check.Checker} {e : U32} {o : Option U32} {raw 
       StoreOK ck'.en.t.u.levels ck'.en.t.scope ∧ LevelArenaWF ck'.en.t.u.levels ∧ InstOK ck'.en.t ∧
       ∀ i, o = some i → ∃ raw', RawTermDenotes (termCell ck'.en.t.scope) i raw' ∧
         ExposeStep (termCell ck'.en.t.scope) (arenaCell ck'.en.t.u.levels) rows raw raw' := by
-  sorry
+  have hnone : (none, ck) = (o, ck') → ck' = { ck with en := { ck.en with t := ck'.en.t } } ∧
+      TermArenasExtend ck.en.t.scope ck'.en.t.scope ∧
+      ArenaExtends ck.en.t.u.levels ck'.en.t.u.levels ∧
+      StoreOK ck'.en.t.u.levels ck'.en.t.scope ∧ LevelArenaWF ck'.en.t.u.levels ∧ InstOK ck'.en.t ∧
+      ∀ i, o = some i → ∃ raw', RawTermDenotes (termCell ck'.en.t.scope) i raw' ∧
+        ExposeStep (termCell ck'.en.t.scope) (arenaCell ck'.en.t.u.levels) rows raw raw' := by
+    intro heq
+    cases heq
+    exact ⟨rfl, TermArenasExtend.refl _, ArenaExtends.refl _, hok, hw, hinst, fun _ hi => by cases hi⟩
+  -- The tail shared by the three contractions: the head applied to the remaining arguments.
+  have finish : ∀ (t1 t2 : term.Terms) (head i : U32) (rest : Slice U32) (H : RawTerm) (ras : List RawTerm),
+      TermArenasExtend ck.en.t.scope t1.scope → ArenaExtends ck.en.t.u.levels t1.u.levels →
+      StoreOK t1.u.levels t1.scope → LevelArenaWF t1.u.levels → InstOK t1 →
+      RawTermDenotes (termCell t1.scope) head H →
+      List.Forall₂ (RawTermDenotes (termCell ck.en.t.scope)) rest.val ras →
+      term.Terms.apps t1 head rest = ok (i, t2) →
+      TermArenasExtend ck.en.t.scope t2.scope ∧ ArenaExtends ck.en.t.u.levels t2.u.levels ∧
+        StoreOK t2.u.levels t2.scope ∧ LevelArenaWF t2.u.levels ∧ InstOK t2 ∧
+        TermArenasExtend t1.scope t2.scope ∧ t2.u = t1.u ∧
+        RawTermDenotes (termCell t2.scope) i (ras.foldl .app H) := by
+    intro t1 t2 head i rest H ras hx1 hl1 hok1 hw1 hi1 hH hras happ
+    obtain ⟨hok2, hx2, hu2, hi⟩ :=
+      apps_store_ok hok1 hH (hras.imp (fun _ _ hr' => hr'.mono hx1.cells)) happ
+    refine ⟨hx1.trans hx2, by rw [hu2]; exact hl1, hok2, by rw [hu2]; exact hw1,
+      hi1.scope_grow (apps_scope happ) hx2, hx2, hu2, hi⟩
+  unfold inductive.expose_head at h
+  obtain ⟨⟨f, args⟩, hsp, h⟩ := bind_eq_ok h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  obtain ⟨hargsOK, hf, hargs⟩ := terms_spine_spec hr hsp
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs
+  cases Result.ok_injective hs
+  simp only [lift, bind_ok] at h
+  obtain ⟨view, hView, h⟩ := bind_eq_ok h
+  generalize hS : RawTerm.spine raw = S at hf hargs
+  obtain ⟨S1, S2⟩ := S
+  dsimp only at hf hargs
+  obtain ⟨n, hCell⟩ : ∃ n, termCell ck.en.t.scope f.val = some n := by
+    cases hf <;> exact ⟨_, ‹_›⟩
+  have hfields := view_node_cell hView hCell
+  cases view <;> dsimp only at hfields h
+  all_goals try exact hnone (Result.ok_injective h)
+  case Const n2 empty =>
+    obtain ⟨packed, ls, us, hPacked, hLevels, hUS, rfl, hEmpty⟩ := hfields
+    have hraw := raw_inv hCell hf
+    have hus : UniverseArgs.toList us = ls := universeArgsOfList_toList hUS
+    have hmap := hE.table.map n2
+    unfold lookupDeclInMap at hmap
+    simp only [env.Environment.impl.decls, alloc.sync.Arc.deref, bind_ok, hmap] at h
+    cases hrow : rows n2 with
+    | none => rw [hrow] at h; exact hnone (Result.ok_injective h)
+    | some d =>
+      rw [hrow] at h
+      dsimp only at h
+      split at h
+      · rename_i value hints hkind
+        obtain ⟨argsL, hArgsL, h⟩ := bind_eq_ok h
+        have hArgLevels : argsL.data.val = ls := by
+          by_cases he : empty = true
+          · simp only [he] at hArgsL
+            rw [hEmpty he]
+            unfold smallvec.SmallVec.new at hArgsL
+            cases Result.ok_injective hArgsL
+            rfl
+          · simp only [he] at hArgsL
+            simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at hArgsL
+            unfold scope_backend.Storage.const_universe_args at hArgsL
+            simp only [lift, bind_ok] at hArgsL
+            obtain ⟨packed', hPacked', hArgsL⟩ := bind_eq_ok hArgsL
+            have hRead := arenaCell_of_index (α := scope_backend.PackedNode) hPacked'
+            rw [cast_usize_val, hPacked] at hRead
+            cases hRead
+            exact const_universe_args_spec hok.terms.store.level_args hok.terms.store.levelArgsBound hLevels hArgsL
+        try simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
+        by_cases hunsafe : d.unsafe_ = true
+        · simp only [hunsafe, ↓reduceIte] at h; exact hnone (Result.ok_injective h)
+        have hunsafe' : d.unsafe_ = false := Bool.eq_false_iff.mpr hunsafe
+        simp only [hunsafe', Bool.false_eq_true, ↓reduceIte] at h
+        by_cases hpartial : d.«partial» = true
+        · simp only [hpartial, ↓reduceIte] at h; exact hnone (Result.ok_injective h)
+        have hpartial' : d.«partial» = false := Bool.eq_false_iff.mpr hpartial
+        simp only [hpartial', Bool.false_eq_true, ↓reduceIte] at h
+        obtain ⟨len, hLen, h⟩ := bind_eq_ok h
+        rw [Leap.Refinement.Models.smallvec_len_spec] at hLen
+        cases Result.ok_injective hLen
+        by_cases hlen : (alloc.vec.Vec.len d.params != alloc.vec.Vec.len argsL.data) = true
+        · simp only [hlen, ↓reduceIte] at h; exact hnone (Result.ok_injective h)
+        simp only [hlen] at h
+        have hlenv : d.params.val.length = (UniverseArgs.toList us).length := by
+          simpa [hus, hArgLevels] using hlen
+        obtain ⟨levels, hReadLevels, h⟩ := bind_eq_ok h
+        have hLevelVals : levels.val = UniverseArgs.toList us := by
+          unfold smallvec.SmallVec.Insts.CoreOpsDerefDerefSlice.deref at hReadLevels
+          cases Result.ok_injective hReadLevels
+          exact hArgLevels.trans hus.symm
+        obtain ⟨⟨head, t1⟩, hinstl, h⟩ := bind_eq_ok h
+        simp only [Aeneas.Std.uncurry_apply_pair] at h
+        have hin : ∀ l ∈ UniverseArgs.toList us, l.val < arenaLen ck.en.t.u.levels :=
+          hok.terms.levelsIn _ _ hCell
+        obtain ⟨vals, hvals⟩ := lvlEval_list hw _ hin
+        have hvals' : List.Forall₂ (LvlEval (arenaCell ck.en.t.u.levels)) levels.val vals := by
+          rw [hLevelVals]; exact hvals
+        obtain ⟨hx1, hl1, hok1, hw1, hi1, hden⟩ := instantiate_levels_ok hok hw hvals' hinst hinstl
+        obtain ⟨V, hV, _⟩ := hE.valueClosed n2 d value hints hrow hkind
+        obtain ⟨V', hV', hmapV⟩ := hden V hV
+        obtain ⟨s4, hs4, h⟩ := bind_eq_ok h
+        have hs4v := args_deref hargsOK hs4
+        obtain ⟨rest, hrest, h⟩ := bind_eq_ok h
+        simp only [core.slice.index.Slice.index, core.slice.index.SliceIndexRangeFullSlice.index] at hrest
+        cases Result.ok_injective hrest
+        obtain ⟨⟨i3, t2⟩, happ, h⟩ := bind_eq_ok h
+        simp only [Aeneas.Std.uncurry_apply_pair] at h
+        cases Result.ok_injective h
+        obtain ⟨hx, hl, hok2, hw2, hi2, hx2, hu2, hres⟩ :=
+          finish t1 t2 head i3 s4 V' S2 hx1 hl1 hok1 hw1 hi1 hV' (by rw [hs4v]; exact hargs) happ
+        refine ⟨rfl, hx, hl, hok2, hw2, hi2, fun i hi => ?_⟩
+        cases hi
+        refine ⟨_, hres, .inr (.inr ⟨n2, _, d, value, hints, vals, V, V', by rw [hS]; exact hraw, hrow,
+          hkind, hunsafe', hpartial', ?_, hlenv, ?_, ?_, by rw [hS]⟩)⟩
+        · rw [hu2]; exact hvals.imp (fun _ _ hv => hv.mono hl1)
+        · exact hV.mono (hx1.trans hx2).cells
+        · rw [hu2]
+          rw [hLevelVals] at hmapV
+          simpa only [alloc.vec.Vec.deref, alloc.vec.Vec.val, Slice.from_val] using hmapV
+      · exact hnone (Result.ok_injective h)
+  case Lam ty body =>
+    rw [hfields] at hCell
+    have hraw := raw_inv hCell hf
+    simp only [RawOfNode] at hraw
+    obtain ⟨rty, rb, rfl, _, hbody⟩ := hraw
+    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+    have hs1v := args_deref hargsOK hs1
+    obtain ⟨o1, ho1, h⟩ := bind_eq_ok h
+    cases o1 with
+    | none => exact hnone (Result.ok_injective h)
+    | some p =>
+      obtain ⟨arg, rest⟩ := p
+      dsimp only at h
+      have hsplit := split_first_some ho1
+      rw [← hs1v, hsplit] at hargs
+      cases hargs with
+      | cons harg hrest =>
+        rename_i ta ras
+        obtain ⟨⟨head, t1⟩, hsub, h⟩ := bind_eq_ok h
+        simp only [Aeneas.Std.uncurry_apply_pair] at h
+        obtain ⟨hso, hok1, hx1, hhead⟩ := terms_subst_ok hok hbody harg hsub
+        have hu1 : t1.u = ck.en.t.u := by rw [hso]
+        obtain ⟨⟨i1, t2⟩, happ, h⟩ := bind_eq_ok h
+        simp only [Aeneas.Std.uncurry_apply_pair] at h
+        cases Result.ok_injective h
+        obtain ⟨hx, hl, hok2, hw2, hi2, -, -, hres⟩ :=
+          finish t1 t2 head i1 rest _ ras hx1 (by rw [hu1]; exact ArenaExtends.refl _) hok1
+            (by rw [hu1]; exact hw) (hinst.scope_grow hso hx1) hhead hrest happ
+        refine ⟨rfl, hx, hl, hok2, hw2, hi2, fun i hi => ?_⟩
+        cases hi
+        exact ⟨_, hres, .inl ⟨rty, rb, ta, ras, hS, rfl⟩⟩
+  case Let ty value body =>
+    rw [hfields] at hCell
+    have hraw := raw_inv hCell hf
+    simp only [RawOfNode] at hraw
+    obtain ⟨rty, rv, rb, rfl, _, hvalue, hbody⟩ := hraw
+    obtain ⟨⟨head, t1⟩, hsub, h⟩ := bind_eq_ok h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨hso, hok1, hx1, hhead⟩ := terms_subst_ok hok hbody hvalue hsub
+    have hu1 : t1.u = ck.en.t.u := by rw [hso]
+    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+    have hs1v := args_deref hargsOK hs1
+    obtain ⟨rest, hrest, h⟩ := bind_eq_ok h
+    simp only [core.slice.index.Slice.index, core.slice.index.SliceIndexRangeFullSlice.index] at hrest
+    cases Result.ok_injective hrest
+    obtain ⟨⟨i1, t2⟩, happ, h⟩ := bind_eq_ok h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    cases Result.ok_injective h
+    obtain ⟨hx, hl, hok2, hw2, hi2, -, -, hres⟩ :=
+      finish t1 t2 head i1 s1 _ S2 hx1 (by rw [hu1]; exact ArenaExtends.refl _) hok1
+        (by rw [hu1]; exact hw) (hinst.scope_grow hso hx1) hhead (by rw [hs1v]; exact hargs) happ
+    refine ⟨rfl, hx, hl, hok2, hw2, hi2, fun i hi => ?_⟩
+    cases hi
+    exact ⟨_, hres, .inr (.inl ⟨rty, rv, rb, by rw [hS], by rw [hS]⟩)⟩
+
 
 #print axioms expose_head_ok
 

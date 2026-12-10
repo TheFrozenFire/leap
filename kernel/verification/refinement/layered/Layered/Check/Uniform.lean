@@ -128,13 +128,25 @@ private theorem node_ne_bound {n : expr_ast.Node} {i : U32} {b : Bool}
   unfold expr_ast.Node.Insts.CoreCmpPartialEqNode.eq at hc
   cases n <;> simp_all [expr_ast.Node.read_discriminant, lift, core.cmp.impls.PartialEqU32.eq]
 
+private theorem nodeView_ne_bound {n : scope_backend.NodeView} {i : U32} {b : Bool}
+    (h : core.cmp.PartialEq.ne.trait_default scope_backend.NodeView.Insts.CoreCmpPartialEqNodeView
+      n (.Bound i) = Result.ok b) (hb : b = false) : n = .Bound i := by
+  subst hb
+  unfold core.cmp.PartialEq.ne.trait_default core.cmp.PartialEq.ne.default at h
+  obtain ⟨c, hc, h⟩ := bind_eq_ok h
+  have hc' : c = true := by simpa using Result.ok_injective h
+  subst hc'
+  change scope_backend.NodeView.Insts.CoreCmpPartialEqNodeView.eq n (.Bound i) = Result.ok true at hc
+  unfold scope_backend.NodeView.Insts.CoreCmpPartialEqNodeView.eq at hc
+  cases n <;> simp_all [scope_backend.NodeView.read_discriminant, lift, core.cmp.impls.PartialEqU32.eq]
+
 /-- The argument loop of `uniform` (`inductive.rs:171-176`) checks that the argument at each
 remaining position `j` is the bound variable `depth - 1 - j`. -/
 private theorem uniform_loop_ok {t : term.Terms} {ev : env.Environment}
     {e : U32} {np : Usize} {depth : U32}
     {seen : std.collections.hash.set.HashSet (U32 × U32) rustc_hash.FxBuildHasher alloc.alloc.Global}
     {f : U32} {args : small_args.Arguments} {n : U32} {empty : Bool}
-    {s : scope_backend.Storage} {n1 : U32} {empty1 levelsMatch : Bool} {sl : Slice U32} (hw : TermStoreWF t.scope)
+    {s : scope_backend.Storage} {n1 : U32} {empty1 levelsMatch : Bool} {sl : Slice U32} (_hw : TermStoreWF t.scope)
     (hlen : sl.val.length < 2 ^ 32) (hdepth : sl.val.length ≤ depth.val) :
     ∀ (it : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter U32))
       (r : core.result.Result Unit (error_ast.Error error.Diagnostic)),
@@ -142,8 +154,59 @@ private theorem uniform_loop_ok {t : term.Terms} {ev : env.Environment}
       it.iter.slice = sl → it.count.val = it.iter.i →
       ∀ j (hj : j < sl.val.length), it.iter.i ≤ j → j < depth.val ∧
         ∃ b : U32, b.val = depth.val - 1 - j ∧ termCell t.scope (sl.val[j]).val = some (.Bound b) := by
-  sorry
-
+  partial_induct inductive.uniform_loop
+  intro loop ih it r h hr hsl hcnt j hj hij
+  beta_reduce at h
+  obtain ⟨⟨o, it1⟩, hnext, h⟩ := bind_eq_ok h
+  unfold core.iter.adapters.enumerate.IteratorEnumerate.next at hnext
+  obtain ⟨⟨opt, iter'⟩, hn, hnext⟩ := bind_eq_ok hnext
+  change core.slice.iter.IteratorSliceIter.next it.iter = ok (opt, iter') at hn
+  unfold core.slice.iter.IteratorSliceIter.next at hn
+  split at hn
+  · rename_i hlt
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hn)
+    simp only [Aeneas.Std.uncurry_apply_pair] at hnext
+    obtain ⟨c1, hc1, hnext⟩ := bind_eq_ok hnext
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+    have hc1' : c1.val = it.count.val + 1 := by
+      have hadd : UScalar.add it.count 1#usize = ok c1 := hc1
+      unfold UScalar.add UScalar.tryMk UScalar.tryMkOpt at hadd
+      split at hadd
+      · cases Result.ok_injective hadd; rfl
+      · simp at hadd
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+    unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs2
+    cases Result.ok_injective hs2
+    simp only [lift, bind_ok] at h
+    obtain ⟨n1, hn1, h⟩ := bind_eq_ok h
+    obtain ⟨b, hb, h⟩ := bind_eq_ok h
+    have hi_lt : it.iter.i < sl.val.length := by
+      rw [← hsl]; simpa [Slice.len] using hlt
+    split at h
+    · unwind h
+      all_goals (cases Result.ok_injective h; cases hr)
+    · rename_i hbf
+      have hbf' : b = false := by simpa using hbf
+      have hnode := nodeView_ne_bound hb hbf'
+      have hcast : (UScalar.cast .U32 it.count).val = it.iter.i := by
+        rw [usize_cast_u32 (by omega)]; exact hcnt
+      rcases Nat.lt_or_ge it.iter.i j with hgt | heq
+      · exact ih _ _ h hr hsl (by simp; rw [hc1', hcnt]) j hj (by simp; omega)
+      · have hji : j = it.iter.i := by omega
+        subst hji
+        rw [hnode] at hn1
+        have hcell := view_node_scalar_cell hn1
+        let pred := depth.wrapping_sub 1#u32
+        have hpred : pred.val = depth.val - 1 :=
+          Leap.Refinement.Models.uscalar_wrapping_sub_val depth 1#u32 (by change 1 ≤ depth.val; omega)
+        have hle : (UScalar.cast .U32 it.count).val ≤ pred.val := by rw [hpred, hcast]; omega
+        refine ⟨by omega, pred.wrapping_sub (UScalar.cast .U32 it.count), ?_, ?_⟩
+        · exact (Leap.Refinement.Models.uscalar_wrapping_sub_val pred _ hle).trans (by rw [hpred, hcast])
+        · subst hsl; exact hcell
+  · rename_i hge
+    have : sl.val.length ≤ it.iter.i := by rw [← hsl]; simpa [Slice.len] using hge
+    omega
 /-- Every pair in the seen set is certified, or is one of the enclosing walks `S`. -/
 def SeenOK (N : Nat → Option expr_ast.Node) (P : Nat → RawTerm → Prop)
     (seen : std.collections.hash.set.HashSet (U32 × U32) rustc_hash.FxBuildHasher alloc.alloc.Global)
@@ -242,8 +305,427 @@ theorem uniform_sound {t : term.Terms} {ev : env.Environment}
       SeenOK (termCell t.scope) (Uniform names.val levels.val np.val
         (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = Result.ok false)
         (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = Result.ok false)) res.2 S := by
-  sorry
-
+  partial_induct inductive.uniform
+  intro loop ih e depth seen res h hres raw S hr hseen hS hdepth
+  have hpushed := stackIds_push (d := depth) (stackId_absent hr hS)
+  have childDepth : ∀ {i child}, RawTermDenotes (termCell t.scope) i child →
+      sizeOf child < sizeOf raw → depth.val + 1 < 2 ^ 32 := by
+    intro i child hchild hsize
+    have room := stackIds_lt (stackId_absent hchild (stack_push (d := depth) hr hS hsize))
+    omega
+  beta_reduce at h
+  obtain ⟨⟨b, seen1⟩, hins, h⟩ := bind_eq_ok h
+  obtain ⟨hbt, hbf, hmem⟩ := seen_insert hins
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  split at h
+  · rename_i hb
+    have hnew : SeenOK (termCell t.scope) (Uniform names.val levels.val np.val
+        (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok false)
+        (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok false))
+        seen1 ((e, depth) :: S) := seenOK_insert hseen hmem
+    obtain ⟨⟨f, args⟩, hsp, h⟩ := bind_eq_ok h
+    obtain ⟨hargsOK, hfh, hfargs⟩ := terms_spine_spec hr hsp
+    simp only [Aeneas.Std.uncurry_apply_pair, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift,
+      bind_ok] at h
+    obtain ⟨nf, hnf, h⟩ := bind_eq_ok h
+    generalize hSpine : (RawTerm.spine raw).1 = root at hfh
+    obtain ⟨cell, hcf⟩ : ∃ cell, termCell t.scope f.val = some cell := by
+      cases hfh <;> exact ⟨_, ‹_›⟩
+    have hView := view_node_cell hnf hcf
+    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+    -- the head: a block type applied to at most `np` arguments is checked here
+    have hhead : (∃ q, s1 = Sum.inr q ∧ q.2 = seen1 ∧ (q.1 = .Ok () →
+          Uniform names.val levels.val np.val
+            (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok false)
+            (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok false)
+            depth.val raw)) ∨
+        (s1 = Sum.inl seen1 ∧ NotHit names.val np.val raw) := by
+      have hlen : (argsVal args).length = (RawTerm.spine raw).2.length := hfargs.length_eq
+      cases nf with
+      | Const n1 empty =>
+        obtain ⟨packed, ls, us, hPacked, hLevels, hUS, rfl, hEmpty⟩ := hView
+        have hus : UniverseArgs.toList us = ls := universeArgsOfList_toList hUS
+        have hsh : (RawTerm.spine raw).1 = .const n1 (UniverseArgs.toList us) := hSpine.trans (raw_inv hcf hfh)
+        dsimp only at hs1
+        rw [Leap.Refinement.Levels.slice_contains_u32_spec, bind_ok] at hs1
+        by_cases hn1 : n1 ∈ names.val
+        · simp only [hn1, decide_true, ↓reduceIte] at hs1
+          obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
+          have hs2v := args_deref hargsOK hs2
+          split at hs1
+          · rename_i hle
+            have hle' : (RawTerm.spine raw).2.length ≤ np.val := by
+              rw [← hlen, ← hs2v]; simpa [Slice.len] using hle
+            obtain ⟨levelsMatch, hlevelsMatch, hs1⟩ := bind_eq_ok hs1
+            obtain ⟨s3, hs3, hs1⟩ := bind_eq_ok hs1
+            have hs3v := args_deref hargsOK hs3
+            split at hs1
+            · unwind hs1
+              all_goals (cases Result.ok_injective hs1; exact .inl ⟨_, rfl, rfl, fun h => by cases h⟩)
+            · rename_i hlenEq
+              have hlenEq' : (RawTerm.spine raw).2.length = np.val := by
+                have : s3.val.length = np.val := by simpa using hlenEq
+                rw [← hlen, ← hs3v]; exact this
+              by_cases hmatch : levelsMatch = true
+              · simp only [hmatch, ↓reduceIte, lift, bind_ok] at hs1
+                have hlv : UniverseArgs.toList us = levels.val := by
+                  rw [hus]
+                  rw [hmatch] at hlevelsMatch
+                  by_cases he : empty = true
+                  · simp only [he, ↓reduceIte, core.slice.Slice.is_empty] at hlevelsMatch
+                    rw [hEmpty he]
+                    have hlen : levels.val.length = 0 := by
+                      simpa [Slice.length] using Result.ok_injective hlevelsMatch
+                    exact (List.length_eq_zero_iff.mp hlen).symm
+                  · simp only [he, ↓reduceIte, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at hlevelsMatch
+                    obtain ⟨source, hsource, hcmp⟩ := with_const_universe_args_spec hw hPacked hLevels hlevelsMatch
+                    rw [← hsource]
+                    apply slice_u32_ne_false
+                    change core.slice.cmp.PartialEqSlice.eq core.cmp.PartialEqU32 source levels = Result.ok true at hcmp
+                    change (do
+                      let b ← core.slice.cmp.PartialEqSlice.eq core.cmp.PartialEqU32 source levels
+                      Result.ok (!b)) = Result.ok false
+                    simp only [hcmp, bind_ok, Bool.not_true]
+                split at hs1
+                · unwind hs1
+                  all_goals (cases Result.ok_injective hs1; exact .inl ⟨_, rfl, rfl, fun h => by cases h⟩)
+                · rename_i hdep
+                  have hdep' : np.val ≤ depth.val := by
+                    have : ¬ depth.val < (UScalar.cast .U32 np).val := hdep
+                    rw [usize_cast_u32 hnp] at this
+                    omega
+                  obtain ⟨s4, hs4, hs1⟩ := bind_eq_ok hs1
+                  have hs4v := args_deref hargsOK hs4
+                  obtain ⟨i4, hi4, hs1⟩ := bind_eq_ok hs1
+                  obtain ⟨iter, hiter, hs1⟩ := bind_eq_ok hs1
+                  obtain ⟨r, hloop, hs1⟩ := bind_eq_ok hs1
+                  cases Result.ok_injective hs1
+                  refine .inl ⟨_, rfl, rfl, fun hr0 => ?_⟩
+                  simp only at hr0
+                  subst hr0
+                  have hiter' : iter.iter.slice = s4 ∧ iter.count.val = 0 ∧ iter.iter.i = 0 := by
+                    simp only [core.slice.Slice.iter] at hi4
+                    cases Result.ok_injective hi4
+                    simp only [core.iter.traits.iterator.Iterator.enumerate.trait_default,
+                      core.iter.traits.iterator.Iterator.enumerate.default] at hiter
+                    cases Result.ok_injective hiter
+                    exact ⟨rfl, rfl, rfl⟩
+                  have hslen : s4.val.length < 2 ^ 32 := by rw [hs4v, hlen, hlenEq']; exact hnp
+                  refine Uniform.hit hsh hn1 hlenEq' hlv hdep' (fun i hi => ?_)
+                  have hi' : i < s4.val.length := by rw [hs4v, hlen, hlenEq']; exact hi
+                  obtain ⟨-, bv, hbv, hcell⟩ := uniform_loop_ok hw hslen (by rw [hs4v, hlen, hlenEq']; exact hdep') _ _ hloop rfl hiter'.1
+                    (by rw [hiter'.2.1, hiter'.2.2]) i hi' (by rw [hiter'.2.2]; omega)
+                  have hx : (argsVal args)[i]? = some (s4.val[i]'hi') := by
+                    rw [← hs4v]; exact List.getElem?_eq_getElem hi'
+                  obtain ⟨y, hy, hry⟩ := forall2_getElem? hfargs hx
+                  rw [hy]
+                  cases hry with
+                  | bound hc => rw [hcell] at hc; cases hc; rw [hbv]
+                  | _ => rename_i hc; rw [hcell] at hc; cases hc
+              · have hfalse : levelsMatch = false := Bool.eq_false_iff.mpr hmatch
+                simp only [hfalse, Bool.false_eq_true, ↓reduceIte] at hs1
+                unwind hs1
+                all_goals (cases Result.ok_injective hs1; exact .inl ⟨_, rfl, rfl, fun h => by cases h⟩)
+          · rename_i hgt
+            cases Result.ok_injective hs1
+            refine .inr ⟨rfl, fun n us' hh hn => ?_⟩
+            rw [hsh] at hh
+            cases hh
+            rw [← hlen, ← hs2v]
+            simpa [Slice.len] using hgt
+        · simp only [hn1, decide_false, Bool.false_eq_true, ↓reduceIte] at hs1
+          cases Result.ok_injective hs1
+          refine .inr ⟨rfl, fun n us' hh hn => ?_⟩
+          rw [hsh] at hh
+          cases hh
+          exact absurd hn hn1
+      | _ =>
+        dsimp only at hs1 hView
+        cases Result.ok_injective hs1
+        refine .inr ⟨rfl, fun n us' hh _ => ?_⟩
+        have hh' : root = .const n us' := hSpine.symm.trans hh
+        rw [hh'] at hfh
+        cases hfh with
+        | const hc =>
+          have hConst := Option.some.inj (hcf.symm.trans hc)
+          first
+          | cases hConst.symm.trans hView
+          | obtain ⟨_, hEq⟩ := hView
+            cases hConst.symm.trans hEq
+    rcases hhead with ⟨q, rfl, hq2, hq1⟩ | ⟨rfl, hnh⟩
+    · simp only at h
+      cases Result.ok_injective h
+      have hp := hq1 hres
+      refine ⟨hp, ?_⟩
+      rw [hq2]
+      exact seenOK_close hnew hr hp
+    simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
+    obtain ⟨ne, hne, h⟩ := bind_eq_ok h
+    obtain ⟨cell, hc⟩ : ∃ cell, termCell t.scope e.val = some cell := by
+      cases hr <;> exact ⟨_, ‹_›⟩
+    have hView := view_node_cell hne hc
+    obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+    cases ne with
+    | App a b1 =>
+      have hce := hc.trans (congrArg some hView)
+      obtain ⟨ra, rb, rfl, hra, hrb⟩ : ∃ ra rb, raw = .app ra rb ∧
+          RawTermDenotes (termCell t.scope) a ra ∧ RawTermDenotes (termCell t.scope) b1 rb := by
+        cases hr with
+        | app hc h1 h2 => rw [hce] at hc; cases hc; exact ⟨_, _, rfl, h1, h2⟩
+        | _ => rename_i hc; rw [hce] at hc; cases hc
+      dsimp only at hs2
+      obtain ⟨⟨r, seen3⟩, h1, hs2⟩ := bind_eq_ok hs2
+      simp only [Aeneas.Std.uncurry_apply_pair] at hs2
+      cases r with
+      | Err _ => cases Result.ok_injective hs2; cases Result.ok_injective h; cases hres
+      | Ok _ =>
+      obtain ⟨ua, ka⟩ := ih _ _ _ _ h1 rfl ra _ hra hnew (stack_push hr hS (by simp; omega)) (by omega)
+      dsimp only at hs2
+      obtain ⟨⟨r1, seen4⟩, h2, hs2⟩ := bind_eq_ok hs2
+      simp only [Aeneas.Std.uncurry_apply_pair] at hs2
+      cases r1 with
+      | Err _ => cases Result.ok_injective hs2; cases Result.ok_injective h; cases hres
+      | Ok _ =>
+      obtain ⟨ub, kb⟩ := ih _ _ _ _ h2 rfl rb _ hrb ka (stack_push hr hS (by simp)) (by omega)
+      cases Result.ok_injective hs2
+      cases Result.ok_injective h
+      have hp := Uniform.app hnh ua ub
+      exact ⟨hp, seenOK_close kb hr hp⟩
+    | Lam a b1 =>
+      have hce := hc.trans (congrArg some hView)
+      obtain ⟨ra, rb, hraw, hra, hrb⟩ : ∃ ra rb, raw = .lam ra rb ∧
+          RawTermDenotes (termCell t.scope) a ra ∧ RawTermDenotes (termCell t.scope) b1 rb := by
+        cases hr with
+        | lam hc h1 h2 => rw [hce] at hc; cases hc; exact ⟨_, _, rfl, h1, h2⟩
+        | _ => rename_i hc; rw [hce] at hc; cases hc
+      subst hraw
+      dsimp only at hs2
+      cases Result.ok_injective hs2
+      simp only [Aeneas.Std.uncurry_apply_pair] at h
+      obtain ⟨⟨r, seen3⟩, h1, h⟩ := bind_eq_ok h
+      simp only [Aeneas.Std.uncurry_apply_pair] at h
+      cases r with
+      | Err _ => cases Result.ok_injective h; cases hres
+      | Ok _ =>
+      obtain ⟨ua, ka⟩ := ih _ _ _ _ h1 rfl ra _ hra hnew (stack_push hr hS (by simp; omega)) (by omega)
+      dsimp only at h
+      have hd1' : (depth.wrapping_add 1#u32).val = depth.val + 1 :=
+        Leap.Refinement.Models.u32_wrapping_add_val depth 1#u32 (childDepth hrb (by simp))
+      obtain ⟨⟨r1, seen4⟩, h2, h⟩ := bind_eq_ok h
+      simp only [Aeneas.Std.uncurry_apply_pair] at h
+      cases r1 with
+      | Err _ => cases Result.ok_injective h; cases hres
+      | Ok _ =>
+      obtain ⟨ub, kb⟩ := ih _ _ _ _ h2 rfl rb _ hrb ka (stack_push hr hS (by simp)) (by omega)
+      cases Result.ok_injective h
+      rw [hd1'] at ub
+      have hp := Uniform.lam ua ub
+      exact ⟨hp, seenOK_close kb hr hp⟩
+    | Pi a b1 =>
+      have hce := hc.trans (congrArg some hView)
+      obtain ⟨ra, rb, hraw, hra, hrb⟩ : ∃ ra rb, raw = .pi ra rb ∧
+          RawTermDenotes (termCell t.scope) a ra ∧ RawTermDenotes (termCell t.scope) b1 rb := by
+        cases hr with
+        | pi hc h1 h2 => rw [hce] at hc; cases hc; exact ⟨_, _, rfl, h1, h2⟩
+        | _ => rename_i hc; rw [hce] at hc; cases hc
+      subst hraw
+      dsimp only at hs2
+      cases Result.ok_injective hs2
+      simp only [Aeneas.Std.uncurry_apply_pair] at h
+      obtain ⟨⟨r, seen3⟩, h1, h⟩ := bind_eq_ok h
+      simp only [Aeneas.Std.uncurry_apply_pair] at h
+      cases r with
+      | Err _ => cases Result.ok_injective h; cases hres
+      | Ok _ =>
+      obtain ⟨ua, ka⟩ := ih _ _ _ _ h1 rfl ra _ hra hnew (stack_push hr hS (by simp; omega)) (by omega)
+      dsimp only at h
+      have hd1' : (depth.wrapping_add 1#u32).val = depth.val + 1 :=
+        Leap.Refinement.Models.u32_wrapping_add_val depth 1#u32 (childDepth hrb (by simp))
+      obtain ⟨⟨r1, seen4⟩, h2, h⟩ := bind_eq_ok h
+      simp only [Aeneas.Std.uncurry_apply_pair] at h
+      cases r1 with
+      | Err _ => cases Result.ok_injective h; cases hres
+      | Ok _ =>
+      obtain ⟨ub, kb⟩ := ih _ _ _ _ h2 rfl rb _ hrb ka (stack_push hr hS (by simp)) (by omega)
+      cases Result.ok_injective h
+      rw [hd1'] at ub
+      have hp := Uniform.pi ua ub
+      exact ⟨hp, seenOK_close kb hr hp⟩
+    | Bound x =>
+      have hce := hc.trans (congrArg some hView)
+      have hraw : raw = .bound x.val := by
+        cases hr with
+        | bound hc => rw [hce] at hc; cases hc; rfl
+        | _ => rename_i hc; rw [hce] at hc; cases hc
+      subst hraw
+      dsimp only at hs2
+      cases Result.ok_injective hs2
+      simp only at h
+      cases Result.ok_injective h
+      exact ⟨Uniform.bound, seenOK_close hnew hr Uniform.bound⟩
+    | Free x =>
+      have hce := hc.trans (congrArg some hView)
+      have hraw : raw = .free x := by
+        cases hr with
+        | free hc => rw [hce] at hc; cases hc; rfl
+        | _ => rename_i hc; rw [hce] at hc; cases hc
+      subst hraw
+      dsimp only at hs2
+      cases Result.ok_injective hs2
+      simp only at h
+      cases Result.ok_injective h
+      exact ⟨Uniform.free, seenOK_close hnew hr Uniform.free⟩
+    | «Sort» x =>
+      have hce := hc.trans (congrArg some hView)
+      have hraw : raw = .sort x := by
+        cases hr with
+        | sort hc => rw [hce] at hc; cases hc; rfl
+        | _ => rename_i hc; rw [hce] at hc; cases hc
+      subst hraw
+      dsimp only at hs2
+      cases Result.ok_injective hs2
+      simp only at h
+      cases Result.ok_injective h
+      exact ⟨Uniform.sort, seenOK_close hnew hr Uniform.sort⟩
+    | Const n _ =>
+      obtain ⟨_, _, us, _, _, _, hEq, _⟩ := hView
+      have hce := hc.trans (congrArg some hEq)
+      have hraw : raw = .const n (UniverseArgs.toList us) := by
+        cases hr with
+        | const hc => rw [hce] at hc; cases hc; rfl
+        | _ => rename_i hc; rw [hce] at hc; cases hc
+      subst hraw
+      dsimp only at hs2
+      cases Result.ok_injective hs2
+      simp only at h
+      cases Result.ok_injective h
+      have hp : Uniform names.val levels.val np.val
+          (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok false)
+          (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok false)
+          depth.val (.const n (UniverseArgs.toList us)) :=
+        Uniform.const fun hn => by
+          have := hnh n (UniverseArgs.toList us) (by simp [RawTerm.spine]) hn
+          simp [RawTerm.spine] at this
+      exact ⟨hp, seenOK_close hnew hr hp⟩
+    | Let a b1 c =>
+      have hce := hc.trans (congrArg some hView)
+      obtain ⟨ra, rb, rc, rfl, hra, hrb, hrc⟩ : ∃ ra rb rc, raw = .letE ra rb rc ∧
+          RawTermDenotes (termCell t.scope) a ra ∧ RawTermDenotes (termCell t.scope) b1 rb ∧
+          RawTermDenotes (termCell t.scope) c rc := by
+        cases hr with
+        | letE hc h1 h2 h3 => rw [hce] at hc; cases hc; exact ⟨_, _, _, rfl, h1, h2, h3⟩
+        | _ => rename_i hc; rw [hce] at hc; cases hc
+      dsimp only at hs2
+      obtain ⟨⟨r, seen3⟩, h1, hs2⟩ := bind_eq_ok hs2
+      simp only [Aeneas.Std.uncurry_apply_pair] at hs2
+      cases r with
+      | Err _ => cases Result.ok_injective hs2; cases Result.ok_injective h; cases hres
+      | Ok _ =>
+      obtain ⟨ua, ka⟩ := ih _ _ _ _ h1 rfl ra _ hra hnew (stack_push hr hS (by simp; omega)) (by omega)
+      dsimp only at hs2
+      obtain ⟨⟨r1, seen4⟩, h2, hs2⟩ := bind_eq_ok hs2
+      simp only [Aeneas.Std.uncurry_apply_pair] at hs2
+      cases r1 with
+      | Err _ => cases Result.ok_injective hs2; cases Result.ok_injective h; cases hres
+      | Ok _ =>
+      obtain ⟨ub, kb⟩ := ih _ _ _ _ h2 rfl rb _ hrb ka (stack_push hr hS (by simp; omega)) (by omega)
+      dsimp only at hs2
+      have hd1' : (depth.wrapping_add 1#u32).val = depth.val + 1 :=
+        Leap.Refinement.Models.u32_wrapping_add_val depth 1#u32 (childDepth hrc (by simp))
+      obtain ⟨⟨r2, seen5⟩, h3, hs2⟩ := bind_eq_ok hs2
+      simp only [Aeneas.Std.uncurry_apply_pair] at hs2
+      cases r2 with
+      | Err _ => cases Result.ok_injective hs2; cases Result.ok_injective h; cases hres
+      | Ok _ =>
+      obtain ⟨uc, kc⟩ := ih _ _ _ _ h3 rfl rc _ hrc kb (stack_push hr hS (by simp)) (by omega)
+      cases Result.ok_injective hs2
+      cases Result.ok_injective h
+      rw [hd1'] at uc
+      have hp := Uniform.letE ua ub uc
+      exact ⟨hp, seenOK_close kc hr hp⟩
+    | Proj n2 i2 a =>
+      have hce := hc.trans (congrArg some hView)
+      obtain ⟨ra, rfl, hra⟩ : ∃ ra, raw = .proj n2 i2 ra ∧ RawTermDenotes (termCell t.scope) a ra := by
+        cases hr with
+        | proj hc h1 => rw [hce] at hc; cases hc; exact ⟨_, rfl, h1⟩
+        | _ => rename_i hc; rw [hce] at hc; cases hc
+      dsimp only at hs2
+      rw [Leap.Refinement.Levels.slice_contains_u32_spec, bind_ok] at hs2
+      by_cases hn2 : n2 ∈ names.val
+      · simp only [hn2, decide_true, ↓reduceIte] at hs2
+        obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
+        cases Result.ok_injective hs2; cases Result.ok_injective h; cases hres
+      · simp only [hn2, decide_false, Bool.false_eq_true, ↓reduceIte] at hs2
+        obtain ⟨⟨r, seen3⟩, h1, hs2⟩ := bind_eq_ok hs2
+        simp only [Aeneas.Std.uncurry_apply_pair] at hs2
+        cases r with
+        | Err _ => cases Result.ok_injective hs2; cases Result.ok_injective h; cases hres
+        | Ok _ =>
+        obtain ⟨ua, ka⟩ := ih _ _ _ _ h1 rfl ra _ hra hnew (stack_push hr hS (by simp)) (by omega)
+        cases Result.ok_injective hs2
+        cases Result.ok_injective h
+        have hp := Uniform.proj (i := i2) hn2 ua
+        exact ⟨hp, seenOK_close ka hr hp⟩
+    | Nat =>
+      obtain ⟨k, hEq⟩ := hView
+      have hce := hc.trans (congrArg some hEq)
+      have hraw : ∃ m, raw = .natLit m := by
+        cases hr with
+        | natLit hc => exact ⟨_, rfl⟩
+        | _ => rename_i hc; rw [hce] at hc; cases hc
+      obtain ⟨m, rfl⟩ := hraw
+      dsimp only at hs2
+      obtain ⟨b1, hb1, hs2⟩ := bind_eq_ok hs2
+      cases b1 with
+      | true =>
+        simp only [↓reduceIte] at hs2
+        obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
+        cases Result.ok_injective hs2; cases Result.ok_injective h; cases hres
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at hs2
+        cases Result.ok_injective hs2
+        cases Result.ok_injective h
+        have hp := Uniform.natLit (d := depth.val) (k := m) (names := names.val) (levels := levels.val)
+          (np := np.val) (strOK := inductive.literal_has_occ ev
+            (Array.to_slice term.STRING_LITERAL_NAMES) names = ok false) hb1
+        exact ⟨hp, seenOK_close hnew hr hp⟩
+    | Str =>
+      obtain ⟨k, hEq⟩ := hView
+      have hce := hc.trans (congrArg some hEq)
+      have hraw : ∃ m, raw = .strLit m := by
+        cases hr with
+        | strLit hc => exact ⟨_, rfl⟩
+        | _ => rename_i hc; rw [hce] at hc; cases hc
+      obtain ⟨m, rfl⟩ := hraw
+      dsimp only at hs2
+      obtain ⟨b1, hb1, hs2⟩ := bind_eq_ok hs2
+      cases b1 with
+      | true =>
+        simp only [↓reduceIte] at hs2
+        obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
+        cases Result.ok_injective hs2; cases Result.ok_injective h; cases hres
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at hs2
+        cases Result.ok_injective hs2
+        cases Result.ok_injective h
+        have hp := Uniform.strLit (d := depth.val) (s := m) (names := names.val) (levels := levels.val)
+          (np := np.val) (natOK := inductive.literal_has_occ ev
+            (Array.to_slice term.NAT_LITERAL_NAMES) names = ok false) hb1
+        exact ⟨hp, seenOK_close hnew hr hp⟩
+  · rename_i hb
+    cases Result.ok_injective h
+    have hin := hbf (by simpa using hb)
+    have hcert : Uniform names.val levels.val np.val
+        (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = ok false)
+        (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok false)
+        depth.val raw := by
+      rcases hseen _ hin with ⟨r, hr', hp⟩ | hS'
+      · rw [RawTermDenotes.functional hr hr']; exact hp
+      · exact absurd (hS _ hS' raw hr) (Nat.lt_irrefl _)
+    refine ⟨hcert, fun q hq => ?_⟩
+    rcases (hmem q).mp hq with rfl | hq
+    · exact hseen _ hin
+    · exact hseen q hq
 private theorem check_ctor_params_loop_ok {ps names levels : Slice U32} {inp : parse.Input} {np : Usize}
     {unsafe_ : Bool} (hw : TermStoreWF inp.t.scope) (hnp : np.val < 2 ^ 32) :
     ∀ (iter : core.slice.iter.Iter inductive.Ctor)
