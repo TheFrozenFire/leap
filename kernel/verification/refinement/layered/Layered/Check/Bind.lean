@@ -456,7 +456,7 @@ theorem checker_bind_ok {ck ck' : check.Checker} {vars : Slice U32} {body r : U3
               exact ⟨hcons j hj, ty, val, hloc, hty.mono hx1.cells⟩
             have hrb1 := hr1 rb hrb
             rw [hlast', show (xs[0]'hpos).1.val + (xs.length - 1) + 1 = i3.val by omega] at hrb1
-            obtain ⟨hok2, hx2, hu2, hr2⟩ := bind_loop0_ok _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hl0' rfl
+            obtain ⟨hok2, hx2, hu2, hr2⟩ := bind_loop0_ok _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hl0' rfl
               (show (xs[0]'hpos).1.val ≤ i3.val by omega) hok1 xs
               (show xs.length = i3.val - (xs[0]'hpos).1.val by omega) hrv rb hrb1
             exact ⟨t1, rfl, hok2, hx1.trans hx2, hu2.trans hu1, hr2⟩

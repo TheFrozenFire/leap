@@ -111,8 +111,6 @@ theorem query_store_verdicts {inp : parse.Input} {known hm s}
   have valid := pooled_verdicts_ok res.headsAt base pool hp
   exact ⟨rfl, valid, valid.holder res⟩
 
-/-- On a successful query the retry loop receives receipts from the input returned by the
-last operand guard. A definitional equality query checks the left operand before the right. -/
 /-- `query_loop0` validates the parameters, then each operand, and on a successful run reaches
 the flush and the retry loop. -/
 private theorem query_loop0_entry {inp : parse.Input} {params : alloc.vec.Vec U32} {q : parse.query.Query}
@@ -253,6 +251,8 @@ private theorem query_loop0_entry {inp : parse.Input} {params : alloc.vec.Vec U3
     · dsimp only at run
       cases (Prod.mk.inj (Result.ok_injective run)).1
 
+/-- On a successful query the retry loop receives receipts from the input returned by the
+last operand guard. A definitional equality query checks the left operand before the right. -/
 theorem query_loop_entry_verdicts {inp out : parse.Input} {params q n answer}
     (run : parse.query.Input.query inp params q n = Result.ok (.Ok answer, out)) :
     ∃ flushed ready known hm store, inp.flush = Result.ok (.Ok (), flushed) ∧

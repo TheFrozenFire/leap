@@ -92,13 +92,19 @@ store, the locals or the local binders. -/
 theorem worldIn_natOp_step {A : Bool} {en : nbe.Engine} {t' : term.Terms}
     {lv : alloc.vec.Vec (U32 × Option U32)} {lb : alloc.vec.Vec (U32 × U32)} :
     (worldIn A { en with t := t', locals := lv, local_binders := lb }).natOp = (worldIn A en).natOp := by
-  sorry
+  have hname : nbe.View.name (engineView { en with t := t', locals := lv, local_binders := lb }) =
+      nbe.View.name (engineView en) :=
+    funext fun _ => view_name_env (show (engineView _).env = (engineView en).env from rfl)
+  cases A <;>
+    (show (engineWorld { en with t := t', locals := lv, local_binders := lb }).natOp = (engineWorld en).natOp
+     unfold engineWorld
+     simp only [hname])
 
 /-- The engine's node and extra slices agree with every term store whose arenas extend its own. -/
 theorem NodeOverlayOK.extend {en : nbe.Engine} {t' : term.Terms} {lv : alloc.vec.Vec (U32 × Option U32)}
     {lb : alloc.vec.Vec (U32 × U32)} (h : NodeOverlayOK en) (hxN : TermArenasExtend en.t.scope t'.scope) :
     NodeOverlayOK { en with t := t', locals := lv, local_binders := lb } := by
-  sorry
+  exact ⟨fun k x hk => hxN.packed _ _ (h.1 k x hk), fun k x hk => hxN.extra _ _ (h.2 k x hk)⟩
 
 /-- A term store write that extends the arenas, together with appending checker locals, keeps `OuterOKIn` and
 carries `Inv` to the world of the written engine under the same mode, which extends the world of the original one. -/
