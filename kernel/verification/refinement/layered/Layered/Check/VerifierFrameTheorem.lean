@@ -25,7 +25,7 @@ namespace Layered.Check
 def TermsFrame (t t' : term.Terms) : Prop :=
   StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
     TermArenasEq t'.scope t.scope ∧ arenaVals t'.u.levels = arenaVals t.u.levels ∧
-    StorageSameFork t.scope t'.scope ∧ SameFork t.u.levels t'.u.levels ∧ PackingKeep t t'
+    TermsSameFork t t' ∧ PackingKeep t t'
 
 /-- The store and environment an authorization starts from. -/
 structure FrameIn (rows : U32 → Option env.Decl) (ev : env.Environment) (ctx : synthetic.Context)
