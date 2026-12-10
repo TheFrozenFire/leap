@@ -634,13 +634,18 @@ private theorem nested_auxiliary_name_loop_outer_eq (j : U32) :
     ∀ (self : inductive.Nested) (input : parse.Input) (out : inductive.Nested × parse.Input × U32),
       inductive.Nested.auxiliary_name_loop self input j = Result.ok out →
       GenFrame out.2.1 input := by
-  sorry
+  partial_induct inductive.Nested.auxiliary_name_loop
+  intro loop ih self input out h
+  unwind h
+  all_goals first
+    | (cases Result.ok_injective h; exact GenFrame.refl _)
+    | exact (ih _ _ _ h).trans (GenFrame.refl _)
 
 private theorem nested_auxiliary_name_loop_outer_eq' {self : inductive.Nested} {input : parse.Input}
     {j : U32} {out : inductive.Nested × parse.Input × U32}
     (h : inductive.Nested.auxiliary_name_loop self input j = Result.ok out) :
     GenFrame out.2.1 input := by
-  sorry
+  exact nested_auxiliary_name_loop_outer_eq j self input out h
 
 private theorem nested_instantiate_params_outer_eq {ns : inductive.Nested} {s s' : parse.Input}
     {e : U32} {ps : Slice U32} {r0}
@@ -662,7 +667,9 @@ private theorem nested_bind_outer_eq {ns : inductive.Nested} {s s' : parse.Input
     {b : Bool} {r0}
     (hb : inductive.Nested.bind ns s e b = Result.ok (r0, s')) :
     GenFrame s' s := by
-  sorry
+  unfold inductive.Nested.bind at hb
+  unwind hb
+  all_goals (cases Result.ok_injective hb; exact GenFrame.refl _)
 
 private theorem nested_add_auxiliary_ctor_outer_eq {self : inductive.Nested} {input : parse.Input}
     {j aux : U32} {idx : Usize} {cn : U32} {us params : Slice U32}
@@ -705,7 +712,16 @@ private theorem nested_add_auxiliary_outer_eq {ns0 ns1 : inductive.Nested} {s0 s
     {j : U32} {us params : Slice U32} {r0 : core.result.Result U32 (error_ast.Error error.Diagnostic)}
     (ha : inductive.Nested.add_auxiliary ns0 s0 j us params = Result.ok (r0, ns1, s1)) :
     GenFrame s1 s0 := by
-  sorry
+  have nameFrame {n : inductive.Nested} {i : parse.Input} {j : U32}
+      {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × inductive.Nested × parse.Input}
+      (h : inductive.Nested.auxiliary_name n i j = Result.ok out) : GenFrame out.2.2 i := by
+    unfold inductive.Nested.auxiliary_name at h
+    unwind h using [nested_auxiliary_name_loop_outer_eq']
+    all_goals (cases Result.ok_injective h; clear_steps; simp_all only [GenFrame, InputOuterEq, DepFields, and_self])
+  unfold inductive.Nested.add_auxiliary at ha
+  unwind ha using [nameFrame, nested_instantiate_params_outer_eq, nested_bind_outer_eq,
+    nested_add_auxiliary_loop_outer_eq']
+  all_goals (cases Result.ok_injective ha; clear_steps; simp_all only [GenFrame, InputOuterEq, DepFields, addAuxOut, and_self])
 
 private theorem replace_uncached_loop_outer_eq (e f n : U32) (empty : Bool) (np : Usize) (f1 n1 : U32)
     (empty1 : Bool) (np1 : Usize) (args : small_args.Arguments) (d : alloc.sync.Arc env.Decl)
@@ -717,7 +733,12 @@ private theorem replace_uncached_loop_outer_eq (e f n : U32) (empty : Bool) (np 
       inductive.Nested.replace_uncached_loop self input e f n empty np f1 n1 empty1 np1 args d all i v i1 i2 i3 v1
         b b1 i4 i5 i6 b2 b3 o us nested result «at» = Result.ok out →
       GenFrame out.2.2 input := by
-  sorry
+  partial_induct inductive.Nested.replace_uncached_loop
+  intro loop ih self input result atIndex out h
+  unwind h using [nested_add_auxiliary_outer_eq]
+  all_goals first
+    | (cases Result.ok_injective h; clear_steps; simp_all only [GenFrame, InputOuterEq, DepFields, and_self])
+    | (have step := ih _ _ _ _ _ h; clear_steps; simp_all only [GenFrame, InputOuterEq, DepFields, and_self])
 
 private theorem replace_uncached_loop_outer_eq' {self : inductive.Nested} {input : parse.Input}
     {e f n : U32} {empty : Bool} {np : Usize} {f1 n1 : U32} {empty1 : Bool} {np1 : Usize}
@@ -729,19 +750,59 @@ private theorem replace_uncached_loop_outer_eq' {self : inductive.Nested} {input
     (h : inductive.Nested.replace_uncached_loop self input e f n empty np f1 n1 empty1 np1 args d all i v i1 i2 i3 v1
         b b1 i4 i5 i6 b2 b3 o us nested result «at» = Result.ok out) :
     GenFrame out.2.2 input := by
-  sorry
+  exact replace_uncached_loop_outer_eq e f n empty np f1 n1 empty1 np1 args d all i v i1 i2 i3 v1
+    b b1 i4 i5 i6 b2 b3 o us nested self input result «at» out h
 
 private theorem nested_new_outer_eq {s s' : parse.Input} {is0 : Slice inductive.Ind}
     {cs0 : Slice inductive.Ctor} {r0} {c c' : nbe.Store}
     (hn : inductive.Nested.new s c is0 cs0 = Result.ok (r0, s', c')) :
     GenFrame s' s := by
-  sorry
+  unfold inductive.Nested.new inductive.Nested.new_inner at hn
+  unwind hn
+  all_goals (cases Result.ok_injective hn; exact GenFrame.refl _)
+
+open Lean Elab Tactic Meta in
+/-- Record frame facts for the recursive calls exposed by `unwind`. -/
+local elab "recursive_frames " fn:ident ih:ident : tactic => withMainContext do
+  let function ← getLocalDeclFromUserName fn.getId
+  let inductionHypothesis ← getLocalDeclFromUserName ih.getId
+  for decl in (← getLCtx) do
+    if let some (_, lhs, rhs) := decl.type.eq? then
+      if lhs.getAppFn == function.toExpr && rhs.isAppOf ``Result.ok then
+        let args := lhs.getAppArgs.push rhs.appArg!
+        let frame := mkAppN inductionHypothesis.toExpr (args.push decl.toExpr)
+        let frameType ← inferType frame
+        let frameName ← mkFreshUserName (Name.mkSimple "frame")
+        liftMetaTactic1 fun goal => do
+          let (_, goal) ← (← goal.assert frameName frameType frame).intro1P
+          return goal
 
 private theorem nested_replace_outer_eq {ns ns' : inductive.Nested} {s s' : parse.Input}
     {e : U32} {r0}
     (hr : inductive.Nested.replace ns s e = Result.ok (r0, ns', s')) :
     GenFrame s' s := by
-  sorry
+  let P (f : inductive.Nested → parse.Input → U32 →
+      Result (core.result.Result U32 (error_ast.Error error.Diagnostic) × inductive.Nested × parse.Input)) : Prop :=
+    ∀ n i e out, f n i e = Result.ok out → GenFrame out.2.2 i
+  have preserve : P inductive.Nested.replace := by
+    apply inductive.Nested.replace.fixpoint_induct P P
+    · unfold P
+      admissible_ok_imp
+    · unfold P
+      admissible_ok_imp
+    · intro replace ih n i e out h
+      unwind h
+      all_goals recursive_frames replace ih
+      all_goals (cases Result.ok_injective h; clear_steps; simp_all only [GenFrame, InputOuterEq, DepFields, and_self])
+    · intro replace ih n i e out h
+      unwind h using [replace_uncached_loop_outer_eq']
+      all_goals recursive_frames replace ih
+      all_goals first
+        | (simp at h; done)
+        | (have frame := replace_uncached_loop_outer_eq' h; clear_steps;
+           simp_all only [GenFrame, InputOuterEq, DepFields, and_self])
+        | (cases Result.ok_injective h; clear_steps; simp_all only [GenFrame, InputOuterEq, DepFields, and_self])
+  exact preserve ns s e (r0, ns', s') hr
 
 private theorem nested_replace_ctors_outer_eq {ns ns' : inductive.Nested} {s s' : parse.Input} {r0}
     (hr : inductive.Nested.replace_ctors ns s = Result.ok (r0, ns', s')) :
@@ -773,11 +834,27 @@ private theorem nested_recursor_names_outer_eq {ns : inductive.Nested} {s s' : p
   unwind hr
   exact hLoop _ s _ _ (r0, s') hr
 
+private theorem insert_gen_frame {i i' : parse.Input} {d : env.Decl} {r}
+    (h : parse.Input.insert_decl i d = Result.ok (r, i')) : GenFrame i' i := by
+  rw [(insert_decl_frame h).1]
+  exact GenFrame.refl _
+
 private theorem declare_inductives_outer_eq {s s' : parse.Input} {is0 : Slice inductive.Ind}
     {rec : Bool} {res0 : U32} {ils : Slice U32} {r0}
     (hd : inductive.declare_inductives s is0 rec res0 ils = Result.ok (r0, s')) :
     GenFrame s' s := by
-  sorry
+  have loopFrame (names : alloc.vec.Vec U32) : ∀ iter i r,
+      inductive.declare_inductives_loop is0 iter i rec res0 names = Result.ok r →
+      GenFrame r.2 i := by
+    partial_induct inductive.declare_inductives_loop
+    intro loop ih iter i r h
+    unwind h using [insert_gen_frame]
+    all_goals first
+      | (cases Result.ok_injective h; clear_steps; simp_all only [GenFrame, InputOuterEq, DepFields, and_self])
+      | exact (ih _ _ _ h).trans (insert_gen_frame ‹_›)
+  unfold inductive.declare_inductives at hd
+  unwind hd
+  exact loopFrame _ _ s (r0, s') hd
 
 /-- Provisional former installation writes the environment over the fixed
 module view. The generated loop puts rows without invoking view naming. -/
@@ -785,7 +862,28 @@ theorem declare_checked_inductives_outer_eq {s s' : parse.Input} {is0 : Slice in
     {cs0 : Slice inductive.Ctor} {names : Slice U32} {rec : Bool} {res0 : U32} {ils : Slice U32} {r0}
     (hd : inductive.declare_checked_inductives s is0 cs0 names rec res0 ils = Result.ok (r0, s')) :
     GenFrame s' s := by
-  sorry
+  have checkedLoop (inds : Slice inductive.Ind) (cs : Slice inductive.Ctor) (names : Slice U32) :
+      ∀ (iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter inductive.Ind)
+        (core.slice.iter.Iter U32)) (i : parse.Input) (rec : Bool) (res : U32) out,
+      inductive.declare_checked_inductives_loop inds cs names iter i rec res = Result.ok out →
+        GenFrame (litOut out) i := by
+    partial_induct inductive.declare_checked_inductives_loop
+    intro loop ih iter i rec res out h
+    unwind h using [insert_gen_frame]
+    all_goals first
+      | (cases Result.ok_injective h; clear_steps; simp_all only [litOut, GenFrame, InputOuterEq, DepFields, and_self])
+      | exact (ih _ _ _ _ _ h).trans (insert_gen_frame ‹_›)
+  have checked {i i' : parse.Input} {inds : Slice inductive.Ind}
+      {cs : Slice inductive.Ctor} {names : Slice U32} {rec : Bool} {res : U32} {ls : Slice U32} {r}
+      (h : inductive.declare_checked_inductives i inds cs names rec res ls = Result.ok (r, i')) :
+      GenFrame i' i := by
+    unfold inductive.declare_checked_inductives at h
+    have checkedStep {iter sum}
+        (h : inductive.declare_checked_inductives_loop inds cs names iter i rec res = Result.ok sum) :
+        GenFrame (litOut sum) i := checkedLoop _ _ _ _ _ _ _ _ h
+    unwind h using [checkedStep]
+    all_goals (cases Result.ok_injective h; clear_steps; simp_all only [litOut, GenFrame, InputOuterEq, DepFields, and_self])
+  exact checked hd
 
 /-- Constructor installation writes the same provisional environment with
 the routing and visibility fields in force at entry. -/
@@ -793,32 +891,89 @@ theorem declare_constructors_outer_eq {s s' : parse.Input} {cs0 : Slice inductiv
     {np : Usize} {r0}
     (hd : inductive.declare_constructors s cs0 np = Result.ok (r0, s')) :
     GenFrame s' s := by
-  sorry
+  have ctorLoop (np : Usize) : ∀ (iter : core.slice.iter.Iter inductive.Ctor) (i : parse.Input)
+      (res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input),
+      inductive.declare_constructors_loop iter i np = Result.ok res → GenFrame res.2 i := by
+    partial_induct inductive.declare_constructors_loop
+    intro loop ih iter i res h
+    unwind h using [insert_gen_frame]
+    all_goals first
+      | (cases Result.ok_injective h; clear_steps; simp_all only [GenFrame, InputOuterEq, DepFields, and_self])
+      | exact (ih _ _ _ h).trans (insert_gen_frame ‹_›)
+  have ctors {i i' : parse.Input} {cs : Slice inductive.Ctor} {np : Usize} {r}
+      (h : inductive.declare_constructors i cs np = Result.ok (r, i')) : GenFrame i' i := by
+    unfold inductive.declare_constructors at h
+    obtain ⟨iter, _, h⟩ := bind_eq_ok h
+    exact ctorLoop np iter i (r, i') h
+  exact ctors hd
 
 private theorem inductive_declare_outer_eq {s s' : parse.Input} {ds : Slice env.Decl} {r0}
     (hd : inductive.declare s ds = Result.ok (r0, s')) :
     GenFrame s' s := by
-  sorry
+  have declareLoop : ∀ (iter : core.slice.iter.Iter env.Decl) (i : parse.Input)
+      (res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input),
+      inductive.declare_loop iter i = Result.ok res → GenFrame res.2 i := by
+    partial_induct inductive.declare_loop
+    intro loop ih iter i res h
+    unwind h using [insert_gen_frame]
+    all_goals first
+      | (cases Result.ok_injective h; clear_steps; simp_all only [GenFrame, InputOuterEq, DepFields, and_self])
+      | exact (ih _ _ _ h).trans (insert_gen_frame ‹_›)
+  have declare {i i' : parse.Input} {ds : Slice env.Decl} {r}
+      (h : inductive.declare i ds = Result.ok (r, i')) : GenFrame i' i := by
+    unfold inductive.declare at h
+    obtain ⟨iter, _, h⟩ := bind_eq_ok h
+    exact declareLoop iter i (r, i') h
+  exact declare hd
 
 private theorem check_restored_outer_eq {s s' : parse.Input} {d : env.Decl} {r0} {c c' : nbe.Store}
     (hc : inductive.check_restored s c d = Result.ok (r0, s', c')) :
     GenFrame s' s := by
-  sorry
+  unfold inductive.check_restored at hc
+  unwind hc
+  all_goals (cases Result.ok_injective hc; exact GenFrame.refl _)
 
 private theorem check_all_restored_outer_eq {s s' : parse.Input} {ds : Slice env.Decl} {r0} {c c' : nbe.Store}
     (hc : inductive.check_all_restored s c ds = Result.ok (r0, s', c')) :
     GenFrame s' s := by
-  sorry
+  have loopFrame : ∀ iter i c res,
+      inductive.check_all_restored_loop iter i c = Result.ok res → GenFrame res.2.1 i := by
+    partial_induct inductive.check_all_restored_loop
+    intro loop ih iter i c res h
+    unwind h using [check_restored_outer_eq]
+    all_goals first
+      | (cases Result.ok_injective h; clear_steps; simp_all only [GenFrame, InputOuterEq, DepFields, and_self])
+      | exact (ih _ _ _ _ h).trans (check_restored_outer_eq ‹_›)
+  unfold inductive.check_all_restored at hc
+  obtain ⟨iter, _, hc⟩ := bind_eq_ok hc
+  exact loopFrame iter s c (r0, s', c') hc
 
 private theorem check_recursor_rules_outer_eq {s s' : parse.Input} {d : env.Decl} {r0} {c c' : nbe.Store}
     (hc : inductive.check_recursor_rules s c d = Result.ok (r0, s', c')) :
     GenFrame s' s := by
-  sorry
+  unfold inductive.check_recursor_rules at hc
+  unwind hc
+  cases Result.ok_injective hc
+  exact GenFrame.refl _
 
 private theorem check_computation_rules_outer_eq {s s' : parse.Input} {ds : Slice env.Decl} {r0} {c c' : nbe.Store}
     (hc : inductive.check_computation_rules s c ds = Result.ok (r0, s', c')) :
     GenFrame s' s := by
-  sorry
+  have ruleLoop : ∀ (iter : core.slice.iter.Iter env.Decl) (i : parse.Input) (a : nbe.Store)
+      (r : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × nbe.Store),
+      inductive.check_computation_rules_loop iter i a = Result.ok r → GenFrame r.2.1 i := by
+    partial_induct inductive.check_computation_rules_loop
+    intro loop ih iter i a r h
+    unwind h using [check_recursor_rules_outer_eq]
+    all_goals first
+      | (cases Result.ok_injective h; clear_steps; simp_all only [GenFrame, InputOuterEq, DepFields, and_self])
+      | exact (ih _ _ _ _ h).trans (check_recursor_rules_outer_eq ‹_›)
+  have rules {i i' : parse.Input} {ds : Slice env.Decl} {a b : nbe.Store} {r}
+      (h : inductive.check_computation_rules i a ds = Result.ok (r, i', b)) : GenFrame i' i := by
+    unfold inductive.check_computation_rules at h
+    obtain ⟨iter, _, h⟩ := bind_eq_ok h
+    exact ruleLoop iter i a (r, i', b) h
+  exact rules hc
 
 private theorem inductive_replace_outer_eq {s s' : parse.Input} {d : env.Decl}
     (hr : inductive.replace s d = Result.ok s') :
@@ -840,102 +995,18 @@ private theorem install_rules_loop_outer_eq :
 private theorem install_rules_outer_eq {s s' : parse.Input} {ds : Slice env.Decl} {c c' : nbe.Store}
     (hi : inductive.install_rules s c ds = Result.ok (s', c')) :
     GenFrame s' s := by
-  sorry
+  unfold inductive.install_rules at hi
+  obtain ⟨iter, _, hi⟩ := bind_eq_ok hi
+  obtain ⟨_, replaced, hi⟩ := bind_eq_ok hi
+  obtain ⟨_, _, hi⟩ := bind_eq_ok hi
+  cases Result.ok_injective hi
+  exact install_rules_loop_outer_eq iter s _ replaced
 
 set_option maxHeartbeats 1300000 in
 theorem generate_inner_outer_eq {s s' : parse.Input} {is0 : Slice inductive.Ind}
     {cs0 : Slice inductive.Ctor} {rn : Slice U32} {r0} {c c' : nbe.Store}
     (hg : inductive.generate_inner s c is0 cs0 rn = Result.ok (r0, s', c')) :
     GenFrame s' s := by
-  have insert {i i' : parse.Input} {d : env.Decl} {r}
-      (h : parse.Input.insert_decl i d = Result.ok (r, i')) : GenFrame i' i := by
-    rw [(insert_decl_frame h).1]
-    exact GenFrame.refl _
-  have declareLoop : ∀ (iter : core.slice.iter.Iter env.Decl) (i : parse.Input)
-      (res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input),
-      inductive.declare_loop iter i = Result.ok res → GenFrame res.2 i := by
-    partial_induct inductive.declare_loop
-    intro loop ih iter i res h
-    unwind h using [insert]
-    all_goals first
-      | (cases Result.ok_injective h; clear_steps; simp_all only [GenFrame, InputOuterEq, DepFields, and_self])
-      | exact (ih _ _ _ h).trans (insert ‹_›)
-  have declare {i i' : parse.Input} {ds : Slice env.Decl} {r}
-      (h : inductive.declare i ds = Result.ok (r, i')) : GenFrame i' i := by
-    unfold inductive.declare at h
-    obtain ⟨iter, _, h⟩ := bind_eq_ok h
-    exact declareLoop iter i (r, i') h
-  have ctorLoop (np : Usize) : ∀ (iter : core.slice.iter.Iter inductive.Ctor) (i : parse.Input)
-      (res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input),
-      inductive.declare_constructors_loop iter i np = Result.ok res → GenFrame res.2 i := by
-    partial_induct inductive.declare_constructors_loop
-    intro loop ih iter i res h
-    unwind h using [insert]
-    all_goals first
-      | (cases Result.ok_injective h; clear_steps; simp_all only [GenFrame, InputOuterEq, DepFields, and_self])
-      | exact (ih _ _ _ h).trans (insert ‹_›)
-  have ctors {i i' : parse.Input} {cs : Slice inductive.Ctor} {np : Usize} {r}
-      (h : inductive.declare_constructors i cs np = Result.ok (r, i')) : GenFrame i' i := by
-    unfold inductive.declare_constructors at h
-    obtain ⟨iter, _, h⟩ := bind_eq_ok h
-    exact ctorLoop np iter i (r, i') h
-  have checkedLoop (inds : Slice inductive.Ind) (cs : Slice inductive.Ctor) (names : Slice U32) :
-      ∀ (iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter inductive.Ind)
-        (core.slice.iter.Iter U32)) (i : parse.Input) (rec : Bool) (res : U32) out,
-      inductive.declare_checked_inductives_loop inds cs names iter i rec res = Result.ok out →
-        GenFrame (litOut out) i := by
-    partial_induct inductive.declare_checked_inductives_loop
-    intro loop ih iter i rec res out h
-    unwind h using [insert]
-    all_goals first
-      | (cases Result.ok_injective h; clear_steps; simp_all only [litOut, GenFrame, InputOuterEq, DepFields, and_self])
-      | exact (ih _ _ _ _ _ h).trans (insert ‹_›)
-  have checked {i i' : parse.Input} {inds : Slice inductive.Ind}
-      {cs : Slice inductive.Ctor} {names : Slice U32} {rec : Bool} {res : U32} {ls : Slice U32} {r}
-      (h : inductive.declare_checked_inductives i inds cs names rec res ls = Result.ok (r, i')) :
-      GenFrame i' i := by
-    unfold inductive.declare_checked_inductives at h
-    have checkedStep {iter sum}
-        (h : inductive.declare_checked_inductives_loop inds cs names iter i rec res = Result.ok sum) :
-        GenFrame (litOut sum) i := checkedLoop _ _ _ _ _ _ _ _ h
-    unwind h using [checkedStep]
-    all_goals (cases Result.ok_injective h; clear_steps; simp_all only [litOut, GenFrame, InputOuterEq, DepFields, and_self])
-  have checkRule {i i' : parse.Input} {d : env.Decl} {a b : nbe.Store} {r}
-      (h : inductive.check_recursor_rules i a d = Result.ok (r, i', b)) : GenFrame i' i := by
-    unfold inductive.check_recursor_rules at h
-    unwind h
-    cases Result.ok_injective h
-    exact GenFrame.refl _
-  have ruleLoop : ∀ (iter : core.slice.iter.Iter env.Decl) (i : parse.Input) (a : nbe.Store)
-      (r : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × nbe.Store),
-      inductive.check_computation_rules_loop iter i a = Result.ok r → GenFrame r.2.1 i := by
-    partial_induct inductive.check_computation_rules_loop
-    intro loop ih iter i a r h
-    unwind h using [checkRule]
-    all_goals first
-      | (cases Result.ok_injective h; clear_steps; simp_all only [GenFrame, InputOuterEq, DepFields, and_self])
-      | exact (ih _ _ _ _ h).trans (checkRule ‹_›)
-  have rules {i i' : parse.Input} {ds : Slice env.Decl} {a b : nbe.Store} {r}
-      (h : inductive.check_computation_rules i a ds = Result.ok (r, i', b)) : GenFrame i' i := by
-    unfold inductive.check_computation_rules at h
-    obtain ⟨iter, _, h⟩ := bind_eq_ok h
-    exact ruleLoop iter i a (r, i', b) h
-  have installLoop : ∀ (iter : core.slice.iter.Iter env.Decl) (i i' : parse.Input),
-      inductive.install_rules_loop iter i = Result.ok i' → GenFrame i' i := by
-    partial_induct inductive.install_rules_loop
-    intro loop ih iter i i' h
-    unwind h using [inductive_replace_outer_eq]
-    all_goals first
-      | (cases Result.ok_injective h; exact GenFrame.refl _)
-      | exact (ih _ _ _ h).trans (inductive_replace_outer_eq ‹_›)
-  have install {i i' : parse.Input} {ds : Slice env.Decl} {a b : nbe.Store}
-      (h : inductive.install_rules i a ds = Result.ok (i', b)) : GenFrame i' i := by
-    unfold inductive.install_rules at h
-    obtain ⟨iter, _, h⟩ := bind_eq_ok h
-    obtain ⟨next, hnext, h⟩ := bind_eq_ok h
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h
-    exact installLoop iter i _ hnext
   unfold inductive.generate_inner at hg
   simp only [lift, alloc.sync.Arc.deref, bind_ok, core.slice.Slice.iter,
     core.iter.traits.iterator.Iterator.map.default] at hg
@@ -953,7 +1024,7 @@ theorem generate_inner_outer_eq {s s' : parse.Input} {is0 : Slice inductive.Ind}
   rcases v with ⟨_, _⟩
   obtain ⟨_, _, hg⟩ := bind_eq_ok hg
   obtain ⟨⟨d2, input1⟩, hd2, hg⟩ := bind_eq_ok hg
-  have f1 := checked hd2
+  have f1 := declare_checked_inductives_outer_eq hd2
   cases d2 with
   | Err _ =>
     cases Result.ok_injective hg
@@ -969,7 +1040,7 @@ theorem generate_inner_outer_eq {s s' : parse.Input} {is0 : Slice inductive.Ind}
   | Ok v =>
   rcases v with ⟨_, _⟩
   obtain ⟨⟨d3, input2⟩, hd3, hg⟩ := bind_eq_ok hg
-  have step2 := ctors hd3
+  have step2 := declare_constructors_outer_eq hd3
   have f2 : GenFrame input2 s := (show GenFrame input2 input1 from step2).trans f1
   cases d3 with
   | Err _ =>
@@ -1003,7 +1074,7 @@ theorem generate_inner_outer_eq {s s' : parse.Input} {is0 : Slice inductive.Ind}
   | Ok _ =>
   obtain ⟨_, _, hg⟩ := bind_eq_ok hg
   obtain ⟨⟨d4, input3⟩, hd4, hg⟩ := bind_eq_ok hg
-  have step3 := declare hd4
+  have step3 := inductive_declare_outer_eq hd4
   have f3 : GenFrame input3 s := (show GenFrame input3 input2 from step3).trans f2
   cases d4 with
   | Err _ =>
@@ -1011,7 +1082,7 @@ theorem generate_inner_outer_eq {s s' : parse.Input} {is0 : Slice inductive.Ind}
     exact f3
   | Ok _ =>
   obtain ⟨⟨cr, input4, _⟩, hcr, hg⟩ := bind_eq_ok hg
-  have f4 := (rules hcr).trans f3
+  have f4 := (check_computation_rules_outer_eq hcr).trans f3
   cases cr with
   | Err _ =>
     cases Result.ok_injective hg
@@ -1019,18 +1090,37 @@ theorem generate_inner_outer_eq {s s' : parse.Input} {is0 : Slice inductive.Ind}
   | Ok _ =>
     obtain ⟨⟨last, _⟩, hlast, hg⟩ := bind_eq_ok hg
     cases Result.ok_injective hg
-    exact (install hlast).trans f4
+    exact (install_rules_outer_eq hlast).trans f4
 
 private theorem nested_check_original_ctors_outer_eq {ns : inductive.Nested} {s s' : parse.Input}
     {is0 : Slice inductive.Ind} {cs0 : Slice inductive.Ctor} {res0 : U32} {r0} {c c' : nbe.Store}
     (hc : inductive.Nested.check_original_ctors ns s c is0 cs0 res0 = Result.ok (r0, s', c')) :
     GenFrame s' s := by
-  sorry
+  unfold inductive.Nested.check_original_ctors at hc
+  unwind hc
+  all_goals (cases Result.ok_injective hc; exact GenFrame.refl _)
 
 private theorem nested_check_occurrences_outer_eq {ns : inductive.Nested} {s s' : parse.Input} {r0} {c c' : nbe.Store}
     (hc : inductive.Nested.check_occurrences ns s c = Result.ok (r0, s', c')) :
     GenFrame s' s := by
-  sorry
+  have loopInput {checks ctx cc s0 s1 s2 e c0 s3 s4 s5 e1 c1} :
+      ∀ i ck iter res,
+        inductive.Nested.check_occurrences_loop ns i checks ctx ck iter cc s0 s1 s2 e c0 s3 s4 s5 e1 c1
+          = Result.ok res → res.1 = i := by
+    partial_induct inductive.Nested.check_occurrences_loop
+    intro loop ih i ck iter res h
+    unwind h
+    all_goals first
+      | (cases Result.ok_injective h; rfl)
+      | exact ih _ _ _ _ h
+  have loopStep {i checks ctx ck iter cc s0 s1 s2 e c0 s3 s4 s5 e1 c1 res}
+      (h : inductive.Nested.check_occurrences_loop ns i checks ctx ck iter cc s0 s1 s2 e c0 s3 s4 s5 e1 c1
+        = Result.ok res) : res.1 = i := loopInput i ck iter res h
+  unfold inductive.Nested.check_occurrences at hc
+  unwind hc using [loopStep]
+  cases Result.ok_injective hc
+  clear_steps
+  simp_all only [GenFrame, InputOuterEq, DepFields, and_self]
 
 private theorem nested_check_container_levels_outer_eq {ns : inductive.Nested} {s s' : parse.Input}
     {res0 : U32} {ils : Slice U32} {r0}
@@ -1048,11 +1138,59 @@ private theorem nested_check_container_levels_outer_eq {ns : inductive.Nested} {
   unwind hc
   exact hLoop _ s (r0, s') hc
 
+set_option maxHeartbeats 2600000 in
 private theorem nested_restore_outer_eq {ns : inductive.Nested} {s s' : parse.Input}
     {e : U32} {rm : Slice (U32 × U32)} {r0}
     (hr : inductive.Nested.restore ns s e rm = Result.ok (r0, s')) :
     GenFrame s' s := by
-  sorry
+  let P1 (f : core.slice.iter.Iter U32 → inductive.Nested → parse.Input → alloc.vec.Vec U32 →
+      Result (core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic) × parse.Input)) : Prop :=
+    ∀ it n i es out, f it n i es = Result.ok out → GenFrame out.2 i
+  let P2 (f : inductive.Nested → parse.Input → U32 →
+      Result (core.result.Result U32 (error_ast.Error error.Diagnostic) × parse.Input)) : Prop :=
+    ∀ n i e out, f n i e = Result.ok out → GenFrame out.2 i
+  let P3 (f : inductive.Nested → parse.Input → Slice U32 →
+      Result (core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic) × parse.Input)) : Prop :=
+    ∀ n i es out, f n i es = Result.ok out → GenFrame out.2 i
+  let P4 (f : inductive.Nested → parse.Input → U32 → U32 → small_args.Arguments →
+      U32 → Bool → U32 → Bool → U32 → U32 → U32 → U32 → Slice U32 → Slice U32 → core.slice.iter.Iter U32 →
+      Result (core.result.Result U32 (error_ast.Error error.Diagnostic) × parse.Input)) : Prop :=
+    ∀ n i e f0 args a b c d aux nf tm tm' us ps it out,
+      f n i e f0 args a b c d aux nf tm tm' us ps it = Result.ok out → GenFrame out.2 i
+  have preserve : P2 (fun n i x => inductive.Nested.restore n i x rm) := by
+    apply inductive.Nested.restore.fixpoint_induct rm P1 P2 P3 P4
+    · unfold P1; admissible_ok_imp
+    · unfold P2; admissible_ok_imp
+    · unfold P3; admissible_ok_imp
+    · unfold P4; admissible_ok_imp
+    · intro allLoop restore allFrame restoreFrame it n i es out h
+      unwind h
+      all_goals recursive_frames restore restoreFrame
+      all_goals first
+        | (have frame := allFrame _ _ _ _ _ h; clear_steps;
+           simp_all only [GenFrame, InputOuterEq, DepFields, and_self])
+        | (cases Result.ok_injective h; clear_steps; simp_all only [GenFrame, InputOuterEq, DepFields, and_self])
+    · intro restore restoreAll restoreLoop oneFrame allFrame loopFrame n i e out h
+      unwind h using [nested_bind_outer_eq]
+      all_goals recursive_frames restore oneFrame
+      all_goals recursive_frames restoreAll allFrame
+      all_goals recursive_frames restoreLoop loopFrame
+      all_goals first
+        | (simp at h; done)
+        | (exfalso; apply vis_not_ok; assumption)
+        | (cases Result.ok_injective h; clear_steps; simp_all only [GenFrame, InputOuterEq, DepFields, and_self])
+    · intro allLoop loopFrame n i es out h
+      unwind h
+      exact loopFrame _ _ _ _ _ h
+    · intro restore restoreAll restoreLoop oneFrame allFrame loopFrame n i x f args a b c d aux nf tm tm' us ps it out h
+      unwind h
+      all_goals recursive_frames restore oneFrame
+      all_goals recursive_frames restoreAll allFrame
+      all_goals first
+        | (have frame := loopFrame _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h; clear_steps;
+           simp_all only [GenFrame, InputOuterEq, DepFields, and_self])
+        | (cases Result.ok_injective h; clear_steps; simp_all only [GenFrame, InputOuterEq, DepFields, and_self])
+  exact preserve ns s e (r0, s') hr
 
 private theorem nested_restore_binders_outer_eq {n0 : inductive.Nested} {s0 s1 : parse.Input}
     {e0 : U32} {rm : Slice (U32 × U32)} {r1}
@@ -1134,7 +1272,10 @@ private theorem generate_outer_eq {s s' : parse.Input} {is0 : Slice inductive.In
     {cs0 : Slice inductive.Ctor} {rn : Slice U32} {r0} {c c' : nbe.Store}
     (hg : inductive.generate s c is0 cs0 rn = Result.ok (r0, s', c')) :
     GenFrame s' s := by
-  sorry
+  unfold inductive.generate at hg
+  unwind hg using [generate_inner_outer_eq]
+  cases Result.ok_injective hg
+  assumption
 
 private theorem generate_nested_aux_outer_eq {s0 s1 : parse.Input} {ns : inductive.Nested}
     {is0 : Slice inductive.Ind} {cs0 : Slice inductive.Ctor}
@@ -1143,8 +1284,149 @@ private theorem generate_nested_aux_outer_eq {s0 s1 : parse.Input} {ns : inducti
     (hw : parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1
       s0 (c, ns, is0, cs0, rn, rm) = Result.ok (r0, s1, f')) :
     GenFrame s1 s0 := by
-  sorry
+  have auxiliary {i o a b n inds ctors recnames recmap r}
+      (h : inductive.generate_auxiliary i a n inds ctors recnames recmap = Result.ok (r, o, b)) :
+      GenFrame o i := by
+    unfold inductive.generate_auxiliary at h
+    unwind h using [generate_outer_eq, nested_check_container_levels_outer_eq, nested_restore_recursors_outer_eq]
+    all_goals (cases Result.ok_injective h; clear_steps; simp_all only [GenFrame, InputOuterEq, DepFields, and_self])
+  have refresh {i o force} (h : parse.views.Input.refresh_context i force = Result.ok o) : GenFrame o i := by
+    rw [(refresh_context_progress h).1]
+    exact GenFrame.refl _
+  unfold parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1 at hw
+  obtain ⟨⟨saved, envSaved⟩, _, hw⟩ := bind_eq_ok hw
+  obtain ⟨⟨r, mid, c0⟩, guarded, hw⟩ := bind_eq_ok hw
+  have midFrame : GenFrame mid s0 := by
+    unfold parse.Input.guarded0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1 at guarded
+    simp only [core.mem.replace] at guarded
+    obtain ⟨⟨_, returned, _⟩, called, guarded⟩ := bind_eq_ok guarded
+    unfold inductive.generate_nested.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6InputResultTupleBoolBoolU32VecU32VecDeclErrorDiagnostic.call_once at called
+    dsimp only at called
+    obtain ⟨⟨_, _, _⟩, generated, called⟩ := bind_eq_ok called
+    have frame := auxiliary generated
+    rcases returned with ⟨_, _, _, _, _, _⟩
+    cases Result.ok_injective called
+    cases Result.ok_injective guarded
+    clear_steps
+    simp_all only [GenFrame, InputOuterEq, DepFields, and_self]
+  rcases c0 with ⟨_, _, _, _, _, _⟩
+  cases r with
+  | Ok _ =>
+    obtain ⟨_, _, hw⟩ := bind_eq_ok hw
+    obtain ⟨_, refreshed, hw⟩ := bind_eq_ok hw
+    cases Result.ok_injective hw
+    exact (refresh refreshed).trans midFrame
+  | Err _ =>
+    obtain ⟨_, _, hw⟩ := bind_eq_ok hw
+    cases Result.ok_injective hw
+    exact midFrame
 
+private abbrev ZeroRankTargets := std.collections.hash.map.HashMap U32 U32
+  rustc_hash.FxBuildHasher alloc.alloc.Global
+
+private abbrev ZeroRankFamilies := alloc.vec.Vec (Usize × alloc.vec.Vec U32 × alloc.vec.Vec inductive.Ctor)
+
+private theorem zero_rank_template_outer_eq {i o a b inds ctors skip r}
+    (h : inductive.Nested.new_template i a inds ctors skip = Result.ok (r, o, b)) :
+    GenFrame o i := by
+  unfold inductive.Nested.new_template inductive.Nested.new_inner at h
+  unwind h
+  all_goals (cases Result.ok_injective h; exact GenFrame.refl _)
+
+private abbrev zeroRankFindInput (out : _root_.Sum (ZeroRankFamilies × parse.Input × ZeroRankTargets)
+    (core.result.Result ZeroRankFamilies (error_ast.Error error.Diagnostic) × parse.Input × ZeroRankTargets)) :
+    parse.Input := match out with
+  | .inl (_, input, _) | .inr (_, input, _) => input
+
+private theorem zero_rank_find_outer_eq {all aux us ps k_np inds ctors}
+    (n : inductive.Nested) :
+    ∀ it input target store template found out,
+      inductive.Nested.zero_rank_nested_family_loop0_loop0 all aux us ps it n input k_np target inds ctors
+        store template found = Result.ok out → GenFrame (zeroRankFindInput out) input := by
+  partial_induct inductive.Nested.zero_rank_nested_family_loop0_loop0
+  intro loop ih it input target store template found out h
+  unwind h using [nested_bind_outer_eq, nested_instantiate_params_outer_eq]
+  all_goals first
+    | (have frame := ih _ _ _ _ _ _ _ h; clear_steps; simp_all only [GenFrame, InputOuterEq, DepFields, and_self])
+    | (cases Result.ok_injective h; clear_steps; simp_all only [zeroRankFindInput, GenFrame, InputOuterEq, DepFields, and_self])
+
+private abbrev zeroRankCtorInput (out : _root_.Sum
+    (parse.Input × alloc.vec.Vec inductive.Ind × alloc.vec.Vec inductive.Ctor)
+    (core.result.Result ZeroRankFamilies (error_ast.Error error.Diagnostic) × parse.Input)) :
+    parse.Input := match out with
+  | .inl (input, _, _) | .inr (_, input) => input
+
+private theorem zero_rank_ctor_input {all input n np target inds j it j' key ps ty nps ni cs rec refl nest names ret il safe partial_ id nps' ni' cs'} :
+    ∀ iter ctors out,
+      inductive.Nested.zero_rank_nested_family_loop0_loop1 all iter n input np target inds ctors j it j'
+        key ps ty nps ni cs rec refl nest names ret il safe partial_ id nps' ni' cs' = Result.ok out →
+      zeroRankCtorInput out = input := by
+  partial_induct inductive.Nested.zero_rank_nested_family_loop0_loop1
+  intro loop ih iter ctors out h
+  unwind h
+  all_goals first
+    | exact ih _ _ _ h
+    | (cases Result.ok_injective h; rfl)
+
+private theorem zero_rank_family_outer_eq {i o n np all aux us ps target target' r}
+    (h : inductive.Nested.zero_rank_nested_family n i np all aux us ps target = Result.ok (r, o, target')) :
+    GenFrame o i := by
+  have found {it input target store template pairs out inds ctors}
+      (h : inductive.Nested.zero_rank_nested_family_loop0_loop0 all aux us ps it n input np target inds ctors
+        store template pairs = Result.ok out) : GenFrame (zeroRankFindInput out) input :=
+    zero_rank_find_outer_eq n _ _ _ _ _ _ _ h
+  have ctorFrame {iter input target inds ctors j it j' key ps ty nps ni cs rec refl nest names ret il safe partial_ id nps' ni' cs' out}
+      (h : inductive.Nested.zero_rank_nested_family_loop0_loop1 all iter n input np target inds ctors j it j'
+        key ps ty nps ni cs rec refl nest names ret il safe partial_ id nps' ni' cs' = Result.ok out) :
+      zeroRankCtorInput out = input := zero_rank_ctor_input _ _ _ h
+  have loopFrame : ∀ it input (inds : alloc.vec.Vec inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor) out,
+      inductive.Nested.zero_rank_nested_family_loop0 all aux us ps it n input np target inds ctors = Result.ok out →
+      GenFrame out.2.1 input := by
+    partial_induct inductive.Nested.zero_rank_nested_family_loop0
+    intro loop ih it input inds ctors out h0
+    unwind h0 using [zero_rank_template_outer_eq, nested_replace_ctors_outer_eq, found, ctorFrame]
+    all_goals first
+      | (have frame := ih _ _ _ _ _ h0; clear_steps; simp_all only [zeroRankCtorInput, GenFrame, InputOuterEq, DepFields, and_self])
+      | (cases Result.ok_injective h0; clear_steps; simp_all only [zeroRankCtorInput, zeroRankFindInput, GenFrame, InputOuterEq, DepFields, and_self])
+  unfold inductive.Nested.zero_rank_nested_family at h
+  unwind h
+  exact loopFrame _ _ _ _ _ h
+
+set_option maxHeartbeats 1300000 in
+private theorem check_zero_rank_outer_eq {i o n result r}
+    (h : inductive.Nested.check_zero_rank n i result = Result.ok (r, o)) : GenFrame o i := by
+  have containerLoop (result : U32) : ∀ n i g out,
+      inductive.Nested.check_zero_rank_loop n i result g = Result.ok out → out.2.1 = i := by
+    partial_induct inductive.Nested.check_zero_rank_loop
+    intro loop ih n i g out h
+    unwind h
+    all_goals first
+      | exact ih _ _ _ _ h
+      | (cases Result.ok_injective h; rfl)
+  have container {n i result g out}
+      (h : inductive.Nested.check_zero_rank_loop n i result g = Result.ok out) : out.2.1 = i :=
+    containerLoop result _ _ _ _ h
+  have rankLoop (ngroups : Usize) (groupOf : std.collections.hash.map.HashMap U32 Usize
+      rustc_hash.FxBuildHasher alloc.alloc.Global) (n : inductive.Nested) :
+      ∀ it input edges out,
+        inductive.Nested.check_zero_rank_inner_loop1 it n input ngroups groupOf edges = Result.ok out →
+        GenFrame out.2 input := by
+    partial_induct inductive.Nested.check_zero_rank_inner_loop1
+    intro loop ih it input edges out h
+    unwind h using [zero_rank_family_outer_eq]
+    all_goals first
+      | (have frame := ih _ _ _ _ h; clear_steps; simp_all only [GenFrame, InputOuterEq, DepFields, and_self])
+      | (cases Result.ok_injective h; clear_steps; simp_all only [GenFrame, InputOuterEq, DepFields, and_self])
+  have inner {n i r}
+      (h : inductive.Nested.check_zero_rank_inner n i = Result.ok r) : GenFrame r.2 i := by
+    unfold inductive.Nested.check_zero_rank_inner at h
+    unwind h
+    exact rankLoop _ _ _ _ _ _ _ h
+  unfold inductive.Nested.check_zero_rank at h
+  unwind h using [container, inner]
+  all_goals (cases Result.ok_injective h; clear_steps; simp_all only [GenFrame, InputOuterEq, DepFields, and_self])
+
+set_option maxHeartbeats 1300000 in
 theorem generate_nested_outer_eq {inp inp' : parse.Input}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {recnames : Slice U32} {recs : inductive.BlockRecords}
@@ -1152,7 +1434,24 @@ theorem generate_nested_outer_eq {inp inp' : parse.Input}
       (error_ast.Error error.Diagnostic)}
     {c c' : nbe.Store} (h : inductive.generate_nested inp c inds ctors recnames recs = Result.ok (r, inp', c')) :
     GenFrame inp' inp := by
-  sorry
+  unfold inductive.generate_nested at h
+  unwind h using [nested_new_outer_eq, nested_replace_ctors_outer_eq, nested_recursor_names_outer_eq,
+    generate_nested_aux_outer_eq, check_zero_rank_outer_eq, declare_inductives_outer_eq,
+    nested_check_original_ctors_outer_eq, nested_check_occurrences_outer_eq, declare_constructors_outer_eq,
+    inductive_declare_outer_eq, check_all_restored_outer_eq, check_computation_rules_outer_eq, install_rules_outer_eq,
+    generate_outer_eq]
+  all_goals
+    run_tac Lean.Elab.Tactic.withMainContext do
+      for decl in (← Lean.getLCtx) do
+        if decl.type.isConstOf ``inductive.generate_nested.closure_1 then
+          let state := Lean.mkIdent decl.userName
+          Lean.Elab.Tactic.evalTactic (← `(tactic| rcases $state:ident with ⟨_, _, _, _, _, _⟩))
+    unwind h using [nested_new_outer_eq, nested_replace_ctors_outer_eq, nested_recursor_names_outer_eq,
+      generate_nested_aux_outer_eq, check_zero_rank_outer_eq, declare_inductives_outer_eq,
+      nested_check_original_ctors_outer_eq, nested_check_occurrences_outer_eq, declare_constructors_outer_eq,
+      inductive_declare_outer_eq, check_all_restored_outer_eq, check_computation_rules_outer_eq, install_rules_outer_eq,
+      generate_outer_eq]
+  all_goals (cases Result.ok_injective h; clear_steps; simp_all only [GenFrame, InputOuterEq, DepFields, and_self])
 
 theorem reserved_recursor_names_outer_eq {s s' : parse.Input} {ns : Slice U32}
     {rn : alloc.vec.Vec U32}
@@ -1185,7 +1484,10 @@ theorem install_inductive_metadata_outer_eq {s s' : parse.Input} {is0 : Slice in
 
 private theorem take_package_store_outer_eq {inp out : parse.Input} {store : nbe.Store}
     (h : parse.Input.take_package_store inp = Result.ok (store, out)) : InputOuterEq out inp := by
-  sorry
+  unfold parse.Input.take_package_store at h
+  unwind h
+  cases Result.ok_injective h
+  exact InputOuterEq.refl _
 
 private theorem verify_rec_loop0_loop0_outer_eq (v us : alloc.vec.Vec U32) :
     ∀ iter (i : parse.Input) rhss p, inductive.verify_rec_loop0_loop0 iter i v us rhss = Result.ok p →
@@ -1310,11 +1612,30 @@ theorem block_header_outer_eq {s s' : parse.Input} {inds : Slice inductive.Ind} 
   unwind hb
   all_goals (cases Result.ok_injective hb; clear_steps; simp_all only [InputOuterEq, and_self])
 
+set_option maxHeartbeats 1300000 in
 /-- Unconditional outer framing of `inductive::check_block`, for generated and supplied recursors. -/
 theorem check_block_outer_eq {s s' : parse.Input} {is0 : alloc.vec.Vec inductive.Ind}
     {cs0 : alloc.vec.Vec inductive.Ctor} {hd : inductive.BlockHeader} {recs : inductive.BlockRecords} {r}
     (hc : inductive.check_block s is0 cs0 hd recs = Result.ok (r, s')) : InputOuterEq s' s := by
-  sorry
+  have nested {i o a b inds ctors recnames recs r}
+      (h : inductive.generate_nested i a inds ctors recnames recs = Result.ok (r, o, b)) :
+      InputOuterEq o i := (generate_nested_outer_eq h).1
+  have run {i o checks checks' r}
+      (h : inductive.check_block_with_store i checks is0 cs0 hd recs = Result.ok (r, o, checks')) :
+      InputOuterEq o i := by
+    unfold inductive.check_block_with_store at h
+    unwind h using [check_block_literals_outer_eq, reserved_recursor_names_outer_eq, nested,
+      install_inductive_metadata_outer_eq, validate_all_outer_eq, verify_recs_outer_eq]
+    all_goals (cases Result.ok_injective h; clear_steps; simp_all only [InputOuterEq, and_self])
+  unfold inductive.check_block at hc
+  obtain ⟨⟨checks, input⟩, takeStore, hc⟩ := bind_eq_ok hc
+  obtain ⟨⟨_, output, checks'⟩, checked, hc⟩ := bind_eq_ok hc
+  obtain ⟨_, returned, hc⟩ := bind_eq_ok hc
+  cases Result.ok_injective hc
+  unfold parse.Input.return_package_verdicts at returned
+  obtain ⟨_, _, returned⟩ := bind_eq_ok returned
+  cases Result.ok_injective returned
+  exact (run checked).trans (take_package_store_outer_eq takeStore)
 
 private theorem add_typed_loop_outer_eq (input : parse.Input) (i : U32) (names : alloc.vec.Vec U32) :
     ∀ iter inds ctors res, inductive.add_typed_loop0 iter input i names inds ctors = Result.ok res →
