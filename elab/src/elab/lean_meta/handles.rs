@@ -1274,8 +1274,12 @@ pub fn case_tag<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<usize> {
         return trap("use of an engine term from an earlier declaration");
     }
     match k {
-        // `ModuleData`'s one constructor, and a lazy simp trie's.
-        super::env::K_MODULE_DATA | super::simp::trie::lazy::K_LAZY_TRIE | super::simp::trie::lazy::K_LAZY_INST_TRIE => Ok(0),
+        // `ModuleData`'s one constructor.
+        super::env::K_MODULE_DATA => Ok(0),
+        // `DiscrTree.Trie` has two constructors (`chain` = 0, `node` = 1).
+        super::simp::trie::lazy::K_LAZY_TRIE | super::simp::trie::lazy::K_LAZY_INST_TRIE => {
+            super::simp::trie::lazy::tag(rt, o)
+        }
         _ => trap(format!("case on an external object of kind {k}")),
     }
 }
@@ -2451,7 +2455,7 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Expr> {
 }
 
 /// A Lean `KVMap` (a list of `(Name × DataValue)` pairs) as the store's.
-fn kv_of<C: Core>(h: &mut MetaHost<C>, mut l: Ref) -> R<KV> {
+pub(super) fn kv_of<C: Core>(h: &mut MetaHost<C>, mut l: Ref) -> R<KV> {
     let mut es = Vec::new();
     while !l.is_scalar() {
         let p = l.field(0);

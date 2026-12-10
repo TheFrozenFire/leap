@@ -8,8 +8,8 @@
 #     [--gen GEN] [--build release|measure] [--overlay DIR] [--meta FILE] [--env K=V]... -- CMD...
 #
 # PROFILE is one of:
-#   core-tests          pre-packed gen-GEN/core-tests.tar.zst (CI & nightly core + Lean tests)
-#   projects            pre-packed gen-GEN/projects.tar.zst (CI CompPoly/CompStark/Aeneas guards)
+#   core-tests          pre-packed gen-GEN-KEY/core-tests.tar.zst (CI & nightly core + Lean tests)
+#   projects            pre-packed gen-GEN-KEY/projects.tar.zst (CI CompPoly/CompStark/Aeneas guards)
 #   checks              deps/leap + fixture-stock + ml-check (+ lake exe cache get) for shard-checks.sh
 #   mathlib[:WORKSPACE] on-the-fly stream for shard-mathlib.sh (cold Mathlib/project build + stock compare)
 #   milestone           deps/leap + ml-check + CompPoly packages (no .lake/build) for memory-milestone/run.sh
@@ -297,16 +297,18 @@ EOF
   (
     local td0=$(now_ms)
     local ssh_data=(ssh -F "$ssh_cfg" -o ControlMaster=no -o ControlPath=none "$vm")
+    local archives
+    archives=$GEN_STATE/gen-$gen-$("$HERE/inputs.sh" --key)
     case $profile in
       core-tests)
-        "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /home/agent/code/leap-scratch' < "$GEN_STATE/gen-$gen/core-tests.tar.zst"
-        if [ "$(cat "$GEN_STATE/gen-$gen/lmkey" 2>/dev/null || true)" != "$lmkey" ] && [ -d "$lm_root/deps/leap/$lmkey" ]; then
+        "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /home/agent/code/leap-scratch' < "$archives/core-tests.tar.zst"
+        if [ "$(cat "$archives/lmkey" 2>/dev/null || true)" != "$lmkey" ] && [ -d "$lm_root/deps/leap/$lmkey" ]; then
           tar -C "$lm_root" -cf - "deps/leap/$lmkey" | zstd -T4 -1 -q | "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /home/agent/code/leap-scratch'
         fi
         ;;
       projects)
-        "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /home/agent/code/leap-scratch' < "$GEN_STATE/gen-$gen/projects.tar.zst"
-        if [ "$(cat "$GEN_STATE/gen-$gen/lmkey" 2>/dev/null || true)" != "$lmkey" ] && [ -d "$lm_root/deps/leap/$lmkey" ]; then
+        "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /home/agent/code/leap-scratch' < "$archives/projects.tar.zst"
+        if [ "$(cat "$archives/lmkey" 2>/dev/null || true)" != "$lmkey" ] && [ -d "$lm_root/deps/leap/$lmkey" ]; then
           tar -C "$lm_root" -cf - "deps/leap/$lmkey" | zstd -T4 -1 -q | "${ssh_data[@]}" 'zstd -d -T4 | tar -xf - -C /home/agent/code/leap-scratch'
         fi
         # If candidate's core-id needs deps/by-core/<core>/P, stream it too.
