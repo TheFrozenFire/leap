@@ -353,7 +353,7 @@ theorem exprDenotes_open {L : LogicalWorld} {n m : Nat} {Ξ : LocalTele L.ζ L.p
 
 open Layered.Nbe in
 /-- A term whose raw reading has no loose bound variable avoids every de Bruijn index. -/
-theorem avoids_of_closed {W : World} {nodes : Nat → Option expr_ast.Node}
+theorem avoids_of_closed {W : Layered.Nbe.World} {nodes : Nat → Option expr_ast.Node}
     (hnodes : ∀ k : U32, nodes k.val = W.node k) {e : U32} {r : RawTerm}
     (hden : RawTermDenotes nodes e r) (hcl : r.maxBound = 0) : ∀ i, Avoids W e i := by
   sorry
