@@ -3179,7 +3179,7 @@ theorem constCheckEv_of_derives {P : Model.Pred} {ν : Model.Renaming} {W : Laye
     change P.E[.nil] ⊢ (hlen ▸ ty' : Expr P.ζ sig.params.length 0).subst (LocalTele.nil).letSubst ≡
       r'.subst (LocalTele.nil).letSubst : .sort (hlen ▸ lv)
     rw [subst_nil_tele]; erw [subst_nil_tele]
-    have hd2 := reads_to_exprDenotes (Ξ := .nil) (hndN := hndN) hc hHosts hClosed hps hty hmentT hlvT
+    have hd2 := reads_to_exprDenotes (Ξ := .nil) (hndH := hndH) (hndN := hndN) hc hHosts hClosed hps hty hmentT hlvT
       (fun hn => hnatTy (tree_hasNat hty hn)) (fun hs => hstrTy (tree_hasStr hty hs)) (reads_cast_nil hlen hr')
     exact defeq_cast_sort_cancel hlen (huniq _ hd2)
   · intro ht
@@ -3210,7 +3210,7 @@ theorem constCheckEv_of_derives {P : Model.Pred} {ν : Model.Renaming} {W : Laye
         change P.E[.nil] ⊢ (hlen ▸ v' : Expr P.ζ sig.params.length 0).subst (LocalTele.nil).letSubst ≡
           r'.subst (LocalTele.nil).letSubst : (hlen ▸ ty' : Expr P.ζ sig.params.length 0)
         rw [subst_nil_tele]; erw [subst_nil_tele]
-        have hd2 := reads_to_exprDenotes (Ξ := .nil) (hndN := hndN) hc hHosts hClosed hps hpt hmentV hlvV
+        have hd2 := reads_to_exprDenotes (Ξ := .nil) (hndH := hndH) (hndN := hndN) hc hHosts hClosed hps hpt hmentV hlvV
           (fun hn => hnat (tree_hasNat hpt hn)) (fun hs => hstr (tree_hasStr hpt hs)) (reads_cast_nil hlen hr')
         exact defeq_cast_cancel hlen (huniqV _ hd2)
 

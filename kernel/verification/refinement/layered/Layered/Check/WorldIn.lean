@@ -81,7 +81,9 @@ theorem worldIn_extends {A : Bool} {M F : nbe.Engine}
     (hxN : TermArenasExtend M.t.scope F.t.scope) (hxL : ArenaExtends M.t.u.levels F.t.u.levels)
     (henv : F.env = M.env) (hkn : F.known = M.known) (hauth : A = true → NativeAuthorizedPersists M F) :
     WorldExtends (worldIn A M) (worldIn A F) := by
-  sorry
+  cases A
+  · exact natFree_engineWorld_extends hxN hxL henv hkn
+  · exact engineWorld_extends hxN hxL henv hkn (hauth rfl)
 
 /-- The engine invariant does not read the locals past those its ghost records, nor the local binders:
 it carries along a world extension that reflects native operations to an engine with extended terms and
@@ -126,7 +128,25 @@ theorem _root_.Layered.Nbe.Physical.Inv.term_stepIn {A : Bool} (hF : A = true �
         { en with t := t', locals := lv, local_binders := lb } ∧
       OuterOKIn A rows { en with t := t', locals := lv, local_binders := lb } ∧
       WorldExtends (worldIn A en) (worldIn A { en with t := t', locals := lv, local_binders := lb }) := by
-  sorry
+  have hxw : WorldExtends (worldIn A en) (worldIn A { en with t := t', locals := lv, local_binders := lb }) :=
+    worldIn_extends hxN hxL rfl rfl (fun hA n hm =>
+      ((hF hA) en.t t' en.env en.context rows n ho.store ho.levels ho.env hxN hxL).mpr hm)
+  have hnat : NatIn A { en with t := t', locals := lv, local_binders := lb } := by
+    cases A
+    · trivial
+    · have hold : ∀ n, (engineWorld en).authorized n → NatReservedOK (engineWorld en) := ho.nat
+      intro n hauth
+      obtain ⟨⟨op, s, hn, hop⟩, hm⟩ := hauth
+      have hn' : nbe.View.name (engineView en) n = Result.ok s := by
+        rw [← view_name_env (show (engineView { en with t := t', locals := lv, local_binders := lb }).env =
+          (engineView en).env from rfl)]
+        exact hn
+      exact NatReservedOK.mono_world hxw (hold n ⟨⟨op, s, hn', hop⟩,
+        ((hF rfl) en.t t' en.env en.context rows n ho.store ho.levels ho.env hxN hxL).mp hm⟩)
+  have ho' : OuterOKIn A rows { en with t := t', locals := lv, local_binders := lb } :=
+    ⟨hok, hlw, hinst, ho.nodes.extend hxN, ho.env.grow hxN ho.levels.mem hlw.mem hxL, ho.known, hnat⟩
+  exact ⟨Inv.with_terms_locals hinv hxw (fun n op h => by rwa [worldIn_natOp_step] at h) ho'.world hlv,
+    ho', hxw⟩
 
 /-- `Terms::node` on an engine's terms, under a mode. -/
 theorem _root_.Layered.Nbe.Physical.Inv.node_stepIn {A : Bool} (hF : A = true → NativeAuthorizedFrame)
@@ -137,7 +157,13 @@ theorem _root_.Layered.Nbe.Physical.Inv.node_stepIn {A : Bool} (hF : A = true �
       WorldExtends (worldIn A en) (worldIn A { en with t := t' }) ∧
       TermArenasExtend en.t.scope t'.scope ∧ ArenaExtends en.t.u.levels t'.u.levels ∧
       RawTermDenotes (termCell t'.scope) i r := by
-  sorry
+  obtain ⟨hok', hxN, hu, hf⟩ := terms_node_store_ok ho.store h
+  have hlw' : LevelArenaWF t'.u.levels := by rw [hu]; exact ho.levels
+  have hxL : ArenaExtends en.t.u.levels t'.u.levels := fun i x hx => by rw [hu]; exact hx
+  have hinst' : InstOK t' := ho.inst.scope_grow (terms_node_scopeOnly h) hxN
+  obtain ⟨hinv', ho', hxw⟩ := Inv.term_stepIn (lv := en.locals) (lb := en.local_binders) (xs := [])
+    hF hinv ho (List.append_nil _).symm hok' hlw' hinst' hxN hxL
+  exact ⟨hinv', ho', hxw, hxN, hxL, found_raw hf (hr.mono hxN.cells)⟩
 
 /-- Interning levels into an engine's terms, under a mode. -/
 theorem _root_.Layered.Nbe.Physical.Inv.level_stepIn {A : Bool} (hF : A = true → NativeAuthorizedFrame)
@@ -146,6 +172,10 @@ theorem _root_.Layered.Nbe.Physical.Inv.level_stepIn {A : Bool} (hF : A = true �
     Inv (worldIn A { en with t := t' }) G Δ { en with t := t' } ∧ OuterOKIn A rows { en with t := t' } ∧
       WorldExtends (worldIn A en) (worldIn A { en with t := t' }) ∧
       t'.scope = en.t.scope ∧ ArenaExtends en.t.u.levels t'.u.levels := by
-  sorry
+  obtain ⟨hsc, hok', hlw', hinst', hxL⟩ := h.ok ho.store ho.levels ho.inst
+  have hxN : TermArenasExtend en.t.scope t'.scope := by rw [hsc]; exact TermArenasExtend.refl _
+  obtain ⟨hinv', ho', hxw⟩ := Inv.term_stepIn (lv := en.locals) (lb := en.local_binders) (xs := [])
+    hF hinv ho (List.append_nil _).symm hok' hlw' hinst' hxN hxL
+  exact ⟨hinv', ho', hxw, hsc, hxL⟩
 
 end Layered.Check
