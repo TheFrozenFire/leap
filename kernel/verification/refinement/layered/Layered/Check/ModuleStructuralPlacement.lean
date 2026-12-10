@@ -27,6 +27,7 @@ theorem written_name_cell_placed {ρ : Reloc}
       target.val = ρ.name source.val)
     {before after : parse.Input} {record : NameRec} {key : env.NameKey} {target : U32}
     (tables : NameTablesOK before.env)
+    (hcompact : before.env.compact_name_intern = none)
     (written : NameRecordWritten encoder key record)
     (read : NameRecordAt rows imports before after target record) :
     ∃ cell, arenaCell after.env.name_keys target.val = some cell ∧ NameKeyPlaced ρ key cell := by
@@ -38,7 +39,7 @@ theorem written_name_cell_placed {ρ : Reloc}
     obtain ⟨index, memoized, selected, utf8⟩ := written
     obtain ⟨ref, receiver, text, environment, operand, resolved, decoded, interned, rfl⟩ := read
     have same := Layered.Session.strToUTF8_inj utf8 decoded
-    exact ⟨.Str receiver text, (str_name_tables tables interned).2.2.1,
+    exact ⟨.Str receiver text, (str_name_tables tables hcompact interned).2.2.1,
       names _ _ _ _ memoized (selected.trans operand.symm) resolved, same⟩
   case num.Num parent part =>
     obtain ⟨index, memoized, selected, digits⟩ := written

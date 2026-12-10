@@ -73,7 +73,8 @@ theorem check_block_front (hRA : RecursorNamesAuthFrame)
     (names : NameMapTotal input.env) (route : SpellingRouteTotal input)
     (checks : HolderOK input.t input.env input.package_verdicts.1 input.package_verdicts.2)
     (base : HolderOK input.t input.env input.base_verdicts.1 input.base_verdicts.2)
-    (hntI : NameTablesOK input.env) (hnp : header.np.val < 2 ^ 32)
+    (hntI : NameTablesOK input.env) (hcI : input.env.compact_name_intern = none)
+    (hnp : header.np.val < 2 ^ 32)
     (h : inductive.check_block input inds ctors header recursors = Result.ok (.Ok (), out)) :
     ∃ (store : nbe.Store) (recorded after : parse.Input) (checked : nbe.Store),
       parse.Input.take_package_store input = Result.ok (store, recorded) ∧
@@ -156,7 +157,8 @@ theorem check_block_front_generated (hRA : RecursorNamesAuthFrame)
     (names : NameMapTotal input.env) (route : SpellingRouteTotal input)
     (checks : HolderOK input.t input.env input.package_verdicts.1 input.package_verdicts.2)
     (base : HolderOK input.t input.env input.base_verdicts.1 input.base_verdicts.2)
-    (hntI : NameTablesOK input.env) (hnp : header.np.val < 2 ^ 32)
+    (hntI : NameTablesOK input.env) (hcI : input.env.compact_name_intern = none)
+    (hnp : header.np.val < 2 ^ 32)
     (h : inductive.check_block input inds ctors header .Generated = Result.ok (.Ok (), out)) :
     ∃ (store : nbe.Store) (recorded after : parse.Input) (checked : nbe.Store),
       parse.Input.take_package_store input = Result.ok (store, recorded) ∧
@@ -244,7 +246,8 @@ theorem check_block_generated_ok (hRA : RecursorNamesAuthFrame)
     (names : NameMapTotal input.env) (route : SpellingRouteTotal input)
     (checks : HolderOK input.t input.env input.package_verdicts.1 input.package_verdicts.2)
     (base : HolderOK input.t input.env input.base_verdicts.1 input.base_verdicts.2)
-    (hntI : NameTablesOK input.env) (hnp : header.np.val < 2 ^ 32)
+    (hntI : NameTablesOK input.env) (hcI : input.env.compact_name_intern = none)
+    (hnp : header.np.val < 2 ^ 32)
     (h : inductive.check_block input inds ctors header .Generated = Result.ok (.Ok (), out)) :
     ∃ (store : nbe.Store) (recorded after : parse.Input) (checked : nbe.Store),
       parse.Input.take_package_store input = Result.ok (store, recorded) ∧
@@ -334,7 +337,8 @@ theorem check_block_export_ok (hRA : RecursorNamesAuthFrame)
     (names : NameMapTotal input.env) (route : SpellingRouteTotal input)
     (checks : HolderOK input.t input.env input.package_verdicts.1 input.package_verdicts.2)
     (base : HolderOK input.t input.env input.base_verdicts.1 input.base_verdicts.2)
-    (hntI : NameTablesOK input.env) (hnp : header.np.val < 2 ^ 32)
+    (hntI : NameTablesOK input.env) (hcI : input.env.compact_name_intern = none)
+    (hnp : header.np.val < 2 ^ 32)
     (h : inductive.check_block input inds ctors header (.Export recs) = Result.ok (.Ok (), out)) :
     ∃ (store : nbe.Store) (recorded after : parse.Input) (checked : nbe.Store),
       parse.Input.take_package_store input = Result.ok (store, recorded) ∧

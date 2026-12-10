@@ -1,3 +1,4 @@
+import Layered.Session.Core
 import Layered.Session.MapKeep
 import Layered.Check.CheckEq
 import Layered.Check.Checker
@@ -6,7 +7,7 @@ import Layered.Check.TermStep
 /-!
 # What a checker run keeps of its terms
 
-A checker grows its terms by scope writes, locals and level interning, and an engine call leaves them alone (`EnginePost.sameT`). `TermsRun t t'` collects what such growth keeps: terms whose store, level arena and instantiation cache are well formed, which keep every older term and level cell, and whose level map stays unpacked.
+A checker grows its terms by scope writes, locals and level interning, and an engine call leaves them alone (`EnginePost.sameT`). `TermsRun t t'` collects what such growth keeps: terms whose store, level arena and instantiation cache are well formed, which keep every older term and level cell, and whose term, level and level-map arenas keep their backing.
 -/
 
 set_option autoImplicit false
@@ -24,6 +25,7 @@ structure TermsRun (t t' : term.Terms) : Prop where
   xN : TermArenasExtend t.scope t'.scope
   xL : ArenaExtends t.u.levels t'.u.levels
   map : MapKeep t t'
+  backing : TermsBackingKept t t'
 
 theorem TermsRun.trans {a b c : term.Terms} (h₁ : TermsRun a b) (h₂ : TermsRun b c) : TermsRun a c := by
   sorry

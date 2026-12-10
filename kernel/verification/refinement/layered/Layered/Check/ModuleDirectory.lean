@@ -577,7 +577,7 @@ private theorem directory_members_read (imported : Slice parse.artifact.Installe
       have count : remaining = 0 := by
         have bound : size.val ≤ index.val := Nat.le_of_not_gt done
         omega
-      refine ⟨[], [], count.symm, ?_, ?_, by simp, by simp, by simp, by simp, by simp, by simp, by simp, rfl, rfl, rfl, ⟨⟨by simp, by simp⟩, by simp, fun _ old => old⟩, by simp, rfl, by simp [DirectoryReserveFrame, DirectoryRowFrame, DeclarationFrame, DeclsKept, DecoderNameSteps.refl]⟩
+      refine ⟨[], [], count.symm, ?_, ?_, by simp, by simp, by simp, by simp, by simp, by simp, by simp, rfl, rfl, rfl, ⟨⟨by simp, by simp⟩, by simp, fun _ old => old⟩, by simp, rfl, ⟨⟨DeclarationFrame.refl _, by simp⟩, rfl, rfl, rfl, rfl, rfl⟩⟩
       · rw [count]; rfl
       · rw [count]; rfl
 
@@ -805,7 +805,7 @@ private theorem directory_blocks_read (imported : Slice parse.artifact.Installed
       have empty : remaining = 0 := by
         have bound : count.val ≤ block.val := Nat.le_of_not_gt done
         omega
-      refine ⟨[], ?_, ?_, by simp [DirectoryMembersAligned], by simp [DirectoryColumns], by simp [DirectoryKeysFresh], by simp, rfl, by simp [DirectoryReserveFrame, DirectoryRowFrame, DeclarationFrame, DeclsKept, DecoderNameSteps.refl]⟩
+      refine ⟨[], ?_, ?_, by simp [DirectoryMembersAligned], by simp [DirectoryColumns], by simp [DirectoryKeysFresh], by simp, rfl, ⟨⟨DeclarationFrame.refl _, by simp⟩, rfl, rfl, rfl, rfl, rfl⟩⟩
       · rw [empty]; rfl
       · rw [empty]; rfl
 

@@ -55,11 +55,11 @@ theorem node_declsClosed {inp out : parse.Input} {nd : expr_ast.Node} {idx : U32
   store_grow_facts hok henv hdc hdep hlit (node_frame h) (node_baseFrame hok h).2.1
 
 theorem NameStep.of_str_name {ev ev' : env.Environment} {pre n : U32} {part : Str} (hnt : NameTablesOK ev)
-    (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) : NameStep ev ev' := by
+    (hc : ev.compact_name_intern = none) (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) : NameStep ev ev' := by
   sorry
 
 theorem NameStep.of_num_name {ev ev' : env.Environment} {pre n : U32} {num : num_bigint.biguint.BigUint}
-    (hnt : NameTablesOK ev) (h : env.Environment.num_name ev pre num = Result.ok (n, ev')) : NameStep ev ev' := by
+    (hnt : NameTablesOK ev) (hc : ev.compact_name_intern = none) (h : env.Environment.num_name ev pre num = Result.ok (n, ev')) : NameStep ev ev' := by
   sorry
 
 /-- Interning a name into the environment keeps the three facts. -/
