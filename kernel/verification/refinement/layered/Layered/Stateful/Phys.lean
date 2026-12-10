@@ -1404,7 +1404,12 @@ theorem go_subst_level_step {names : verified_arena.Arena (alloc.sync.Arc Str)} 
     (hok : StoreOK t.u.levels t.scope) (hw : LevelArenaWF t.u.levels) (hn : TermNamesIn t names)
     (h : term.Terms.subst_level t l ps us = .ok (i, t1)) :
     StoreOK t1.u.levels t1.scope ∧ LevelArenaWF t1.u.levels ∧ TermNamesIn t1 names := by
-  sorry
+  obtain ⟨heq, hw1, hn1⟩ := terms_subst_level_names (N := arenaLen names) hw hn.levels h
+  have hx : ArenaExtends t.u.levels t1.u.levels :=
+    (Layered.Check.subst_level_growth h).levels.cells hw.mem hw1.mem
+  refine ⟨by rw [heq]; exact hok.mono_levels hx hw1.mem, hw1, ?_⟩
+  rw [heq]
+  exact ⟨hn1, hn.nodes⟩
 
 /-- `instantiate_levels.subst_levels` keeps `StoreOK`, `LevelArenaWF` and the terms' names. Route:
 as `go_subst_level_step`, with `subst_levels_names` and `Layered.Check.subst_levels_growth`. -/
@@ -1413,7 +1418,12 @@ theorem go_subst_levels_step {names : verified_arena.Arena (alloc.sync.Arc Str)}
     (hok : StoreOK t.u.levels t.scope) (hw : LevelArenaWF t.u.levels) (hn : TermNamesIn t names)
     (h : term.Terms.instantiate_levels.subst_levels t ls ps us = .ok (ua, t1)) :
     StoreOK t1.u.levels t1.scope ∧ LevelArenaWF t1.u.levels ∧ TermNamesIn t1 names := by
-  sorry
+  obtain ⟨heq, hw1, hn1⟩ := subst_levels_names (N := arenaLen names) hw hn.levels h
+  have hx : ArenaExtends t.u.levels t1.u.levels :=
+    (Layered.Check.subst_levels_growth h).levels.cells hw.mem hw1.mem
+  refine ⟨by rw [heq]; exact hok.mono_levels hx hw1.mem, hw1, ?_⟩
+  rw [heq]
+  exact ⟨hn1, hn.nodes⟩
 
 /-- The names a `Storage::view_node` view carries are those of the viewed cell. Route: `view_node`
 reads the packed cell at `e` (`arenaCell_of_index`), so `e` is in range and `termCell t.scope e` is
@@ -1427,7 +1437,26 @@ theorem go_view_names {names : verified_arena.Arena (alloc.sync.Arc Str)} {t : t
     | .Const c _ => c.val < arenaLen names
     | .Proj n _ _ => n.val < arenaLen names
     | _ => True := by
-  sorry
+  have h0 := h
+  unfold scope_backend.Storage.view_node at h
+  simp only [lift, bind_ok] at h
+  obtain ⟨pn, hpn, h⟩ := bind_eq_ok h
+  have hcellp : arenaCell t.scope.packed e.val = some pn := by
+    have := arenaCell_of_index (α := scope_backend.PackedNode) hpn
+    rwa [cast_usize_val] at this
+  have hlt : e.val < termLen t.scope := hok.terms.store.packed.some_lt hcellp
+  obtain ⟨n, hcell⟩ : ∃ n, termCell t.scope e.val = some n := by
+    obtain ⟨raw, hraw⟩ := hok.terms.decodes e hlt
+    cases hraw <;> exact ⟨_, ‹termCell t.scope e.val = some _›⟩
+  have hv := view_node_cell h0 hcell
+  cases nv <;> simp only at hv ⊢
+  case «Const» c empty =>
+    obtain ⟨p, ls, us, -, -, -, hn', -⟩ := hv
+    have := hn.nodes e.val n hcell
+    rwa [hn'] at this
+  case «Proj» n' i s =>
+    obtain rfl := hv
+    exact hn.nodes e.val _ hcell
 
 /-- Writing a name-bounded node keeps `StoreOK`, `LevelArenaWF` and the terms' names. Route:
 `terms_node_store_ok` (`StoreOK`, levels unchanged), `terms_node_spec` with `node_push_names_ph`. -/
@@ -1436,7 +1465,10 @@ theorem go_write_names {names : verified_arena.Arena (alloc.sync.Arc Str)} {t t'
     (hok : StoreOK t.u.levels t.scope) (hw : LevelArenaWF t.u.levels) (hn : TermNamesIn t names)
     (hnd : NodeNamesIn (arenaLen names) nd) (h : term.Terms.node t nd = .ok (r, t')) :
     StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ TermNamesIn t' names := by
-  sorry
+  obtain ⟨hok', -, hu, ⟨old, hold, -⟩⟩ := terms_node_store_ok hok h
+  obtain ⟨-, hspec⟩ := terms_node_spec hok.terms.store h
+  exact ⟨hok', by rw [hu]; exact hw,
+    ⟨by rw [hu]; exact hn.levels, node_push_names_ph hok hspec hn.nodes hnd⟩⟩
 
 /-- `instantiate_levels.go` keeps `StoreOK`, `LevelArenaWF` and every name handle of the terms below
 `arenaLen names`. Route: `partial_induct term.Terms.instantiate_levels.go`. The memo reads and

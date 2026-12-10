@@ -1,7 +1,8 @@
 module
 
 public import LeapRefinement.Statement.RealizesStep
-public import LeapRefinement.Statement.Theorem
+public import LeapRefinement.Statement.Soundness
+public import LeapRefinement.Statement.TranscriptFacts
 public import Model.Consistency
 
 /-!

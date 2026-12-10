@@ -1976,6 +1976,37 @@ theorem terms_rewind_backing {t t' : term.Terms} {cp : term.TermsCheckpoint}
   obtain ⟨l1, l2, l3, l4⟩ := level_store_rewind_backing hl
   exact ⟨s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15, s16, s17, s18, l1, l2, l3, l4⟩
 
+/-- `Terms::rewind` keeps the term store's backing in the sense of `TermsBackingKept`, when the hint interners are
+unleased before it.
+
+Route: name the 22 facts of `terms_rewind_backing h` in its order,
+`obtain ⟨bl, pk, hd, pv, pL, pF, eL, eF, aL, aF, wL, wF, nL, nF, sL, sF, fL, fF, vL, vF, mL, mF⟩`, then give
+`TermsBackingKept`'s fields in its order:
+`exact ⟨pL, eL, aL, wL, nL, sL, fL, pF, eF, aF, wF, nF, sF, fF, (hd hh).trans hh.symm, (pv hp).trans hp.symm, pk, bl,
+vL, vF, mL, mF⟩`. -/
+theorem terms_rewind_backing_kept {t t' : term.Terms} {cp : term.TermsCheckpoint}
+    (hh : t.scope.hints.heads.leases = 0#usize) (hp : t.scope.hints.previous.leases = 0#usize)
+    (h : term.Terms.rewind t cp = Result.ok t') : TermsBackingKept t t' := by
+  obtain ⟨bl, pk, hd, pv, pL, pF, eL, eF, aL, aF, wL, wF, nL, nF, sL, sF, fL, fF, vL, vF, mL, mF⟩ :=
+    terms_rewind_backing h
+  exact ⟨pL, eL, aL, wL, nL, sL, fL, pF, eF, aF, wF, nF, sF, fF, (hd hh).trans hh.symm,
+    (pv hp).trans hp.symm, pk, bl, vL, vF, mL, mF⟩
+
+/-- `TermsBackingKept` composes along two steps.
+
+Route: `obtain ⟨a1, …, a22⟩ := h₁` and `obtain ⟨b1, …, b22⟩ := h₂` (22 names each, in `TermsBackingKept`'s order;
+every field is an equation `t₂.x = t₁.x`, resp. `t₃.x = t₂.x`), then `exact ⟨b1.trans a1, …, b22.trans a22⟩`. -/
+theorem TermsBackingKept.trans {t₁ t₂ t₃ : term.Terms} (h₁ : TermsBackingKept t₁ t₂) (h₂ : TermsBackingKept t₂ t₃) :
+    TermsBackingKept t₁ t₃ := by
+  obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20,
+    a21, a22⟩ := h₁
+  obtain ⟨b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15, b16, b17, b18, b19, b20,
+    b21, b22⟩ := h₂
+  exact ⟨b1.trans a1, b2.trans a2, b3.trans a3, b4.trans a4, b5.trans a5, b6.trans a6, b7.trans a7,
+    b8.trans a8, b9.trans a9, b10.trans a10, b11.trans a11, b12.trans a12, b13.trans a13,
+    b14.trans a14, b15.trans a15, b16.trans a16, b17.trans a17, b18.trans a18, b19.trans a19,
+    b20.trans a20, b21.trans a21, b22.trans a22⟩
+
 /-- `ModuleViews::begin` (`parse/views.rs`) on idle views opens one more frame and records that no
 view is current. -/
 theorem viewsIdle_begin {s : parse.Input} {k : Nat} {mark : parse.views.ViewsMark}

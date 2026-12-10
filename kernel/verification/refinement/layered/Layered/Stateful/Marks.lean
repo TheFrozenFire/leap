@@ -1794,9 +1794,17 @@ theorem rollback_terms_frame {s s' : parse.Input} {k : Model.K} {m : SavedMark}
 
 /-- `rollback` keeps an unpacked, unleased input with a fresh term base and no compact name intern.
 
-Route: `rollback_fields`; `terms_freeze_backing` and `terms_rewind_backing` carry the term store's flat parts, leases,
-packed hints and base length from `s.t` to `s'.t`; `env_rollback_backing` carries the environment's. The other
-fields of `InputUnpacked` and `Unleased` are fields `rollback` does not write. -/
+Route: from `rollback_fields hcall` take only its first two conjuncts,
+`obtain ⟨⟨t, hfz, hrw⟩, henv, -⟩ := rollback_fields hcall`.
+- `hT1 : TermsBackingKept s.t t := terms_freeze_backing hfz`.
+- `hT2 : TermsBackingKept t s'.t := terms_rewind_backing_kept hh hp hrw`, where `hh`/`hp` say `t`'s hint `heads`/
+  `previous` leases are `0`. Get them by rewriting with `hT1`'s 15th and 16th fields
+  (`t.scope.hints.heads.leases = s.t.scope.hints.heads.leases` and the same for `previous`) into the 12th and 13th
+  fields of `hl : Unleased s` (`s.t.scope.hints.heads.leases = 0#usize`, `… previous … = 0#usize`).
+- `hT := hT1.trans hT2 : TermsBackingKept s.t s'.t`, and `hE := env_rollback_backing henv : EnvBackingKept s.env s'.env`.
+- Then: `InputUnpacked.of_backing hu hE hT`; `Unleased.of_backing hl hE hT`; the hints `packed` and `base_len` from
+  `hT`'s 17th and 18th fields (`s'.… = s.…`) rewritten into `hf`; `compact_name_intern` from `hE`'s 10th field
+  (`ev'.compact_name_intern = ev.compact_name_intern`) rewritten into `hc`. -/
 theorem rollback_backing {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
     (hu : InputUnpacked s) (hl : Unleased s)
     (hf : s.t.scope.hints.packed = none ∧ s.t.scope.base_len = 0#usize)
@@ -1804,7 +1812,21 @@ theorem rollback_backing {s s' : parse.Input} {cp : parse.transaction.Checkpoint
     (hcall : parse.transaction.Input.rollback s cp = .ok (.Ok (), s')) :
     InputUnpacked s' ∧ Unleased s' ∧ (s'.t.scope.hints.packed = none ∧ s'.t.scope.base_len = 0#usize) ∧
       s'.env.compact_name_intern = none := by
-  sorry
+  obtain ⟨⟨t, hfz, hrw⟩, henv, -⟩ := rollback_fields hcall
+  have hT1 : TermsBackingKept s.t t := terms_freeze_backing hfz
+  have hT1c := hT1
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, h15, h16, -, -, -, -, -, -⟩ := hT1c
+  have hlc := hl
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hh, hp, -, -, -⟩ := hlc
+  have hT2 : TermsBackingKept t s'.t := terms_rewind_backing_kept (h15.trans hh) (h16.trans hp) hrw
+  have hT := hT1.trans hT2
+  have hTc := hT
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, h17, h18, -, -, -, -⟩ := hTc
+  have hE := env_rollback_backing henv
+  have hEc := hE
+  obtain ⟨-, -, -, -, -, -, -, -, -, h10, -, -⟩ := hEc
+  exact ⟨InputUnpacked.of_backing hu hE hT, Unleased.of_backing hl hE hT,
+    ⟨h17.trans hf.1, h18.trans hf.2⟩, h10.trans hc⟩
 
 /-- `rollback` keeps the dependency memo's cells at and beyond its length clear.
 
@@ -1815,7 +1837,26 @@ theorem rollback_depsTail {s s' : parse.Input} {cp : parse.transaction.Checkpoin
     (htail : MemoTailClear s.dependencies)
     (hcall : parse.transaction.Input.rollback s cp = .ok (.Ok (), s')) :
     MemoTailClear s'.dependencies := by
-  sorry
+  obtain ⟨iter, nm, -, hlp, htr⟩ := (rollback_fields hcall).2.2.1
+  obtain ⟨hlenN, hN⟩ := rollback_loop_flags cp iter.remaining s.dependencies nm hlp
+  obtain ⟨ht1, ht2⟩ := memo_truncate_flag htr
+  have hlen := memo_truncate_len htr
+  intro j hj
+  rw [hlen] at hj
+  by_cases hlt : cp.dependencies.val < nm.len.val
+  · rw [Nat.min_eq_right (le_of_lt hlt)] at hj
+    rw [ht2 hlt j, if_neg (by omega)]
+  · have hle : nm.len.val ≤ cp.dependencies.val := by omega
+    rw [ht1 hle]
+    have hslen : s.dependencies.len.val ≤ j := by
+      have : nm.len.val ≤ j := by rw [Nat.min_eq_left hle] at hj; exact hj
+      rw [← hlenN]; exact this
+    have hfalse := htail j hslen
+    apply Bool.eq_false_iff.mpr
+    intro htrue
+    have hq := (hN j).mp htrue
+    rw [hfalse] at hq
+    exact Bool.false_ne_true hq.1
 
 /-- After `rollback` to the innermost mark `m`, the environment keeps `m.inpC`'s partial shape and is live-checkable
 over `m`'s rows.
