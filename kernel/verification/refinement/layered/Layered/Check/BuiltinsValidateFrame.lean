@@ -209,7 +209,44 @@ private theorem bind_loop1_priv_ext {self : check.Checker}
       body.val < termLen t.scope →
       (∀ p ∈ v1.val, p.1.val < termLen t.scope) →
       TermsPrivExt t₀ res.1 ∧ res.2.val < termLen res.1.scope := by
-  sorry
+  partial_induct check.Checker.bind_loop1
+  intro loop ih iter t body res h hExt hbod hloc
+  obtain ⟨⟨next, iter1⟩, -, h⟩ := bind_eq_ok h
+  cases next with
+  | none => cases Result.ok_injective h; exact ⟨hExt, hbod⟩
+  | some _ =>
+    obtain ⟨store, hstore, h⟩ := bind_eq_ok h
+    obtain ⟨view, _, h⟩ := bind_eq_ok h
+    cases view <;> try (simp at h; done)
+    case Free f =>
+      obtain ⟨⟨body1, t3⟩, habs, h⟩ := bind_eq_ok h
+      obtain ⟨hExt3, hbod1⟩ := terms_abstract_free_priv_ext
+        (TermsPrivExt.of_base hExt.1 hExt.2.1 hExt.2.2.1) hbod habs
+      have hle3 := arenaLen_le_of_extends hExt.1.terms.store.packed hExt3.1.terms.store.packed
+        hExt3.2.2.2.2.2.1.packed
+      obtain ⟨sl, hsl, h⟩ := bind_eq_ok h
+      unfold nbe.Engine.impl.locals at hsl
+      cases Result.ok_injective hsl
+      obtain ⟨idx, -, h⟩ := bind_eq_ok h
+      obtain ⟨⟨ty, binding⟩, hidx, h⟩ := bind_eq_ok h
+      have hty3 : ty.val < termLen t3.scope :=
+        (hloc (ty, binding) (by simpa [alloc.vec.Vec.deref] using slice_index_mem hidx)).trans_le hle3
+      obtain ⟨node, hkind, h⟩ := bind_eq_ok h
+      obtain ⟨⟨body2, t4⟩, hnode, h⟩ := bind_eq_ok h
+      obtain ⟨rty, hrty⟩ := hExt3.1.terms.decodes ty hty3
+      obtain ⟨rbody, hrbody⟩ := hExt3.1.terms.decodes body1 hbod1
+      have hraw : ∃ raw, RawOfNode (termCell t3.scope) node raw := by
+        split at hkind
+        · cases Result.ok_injective hkind
+          exact ⟨.lam rty rbody, rty, rbody, rfl, hrty, hrbody⟩
+        · cases Result.ok_injective hkind
+          exact ⟨.pi rty rbody, rty, rbody, rfl, hrty, hrbody⟩
+      obtain ⟨raw, hraw⟩ := hraw
+      obtain ⟨hExt4, hbod2⟩ := terms_node_priv_ext hExt3 hnode hraw
+      have hle4 := arenaLen_le_of_extends hExt.1.terms.store.packed hExt4.1.terms.store.packed
+        hExt4.2.2.2.2.2.1.packed
+      exact ih iter1 t4 body2 res h (hExt.trans hExt4) hbod2
+        (fun p hp => (hloc p hp).trans_le hle4)
 
 theorem checker_bind_priv_ext {t₀ : term.Terms} {ck ck' : check.Checker}
     {vars : Slice U32} {body r : U32} {lambda : Bool}
