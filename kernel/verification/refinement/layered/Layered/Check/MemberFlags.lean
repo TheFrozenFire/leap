@@ -73,7 +73,43 @@ theorem declare_checked_inductives_loop_flags (inds : Slice inductive.Ind) (ctor
       (∀ i ∈ sliceRest iter.fst, i.d.unsafe_ = U) → ∀ R, EnvRows inp.env R →
       (∀ i, out = .inl i → (∃ R', EnvRows i.env R') ∧ WritesU U inp.env i.env ∧ i.env.names = inp.env.names) ∧
         ∀ p, out = .inr p → ∃ e, p.1 = .Err e := by
-  sorry
+  partial_induct inductive.declare_checked_inductives_loop
+  intro loop ih iter inp out h hU R hR
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  rcases zip_slice_next hnext with ⟨rfl, -⟩ | ⟨i1, index, rfl, hfst, -⟩
+  · cases Result.ok_injective h
+    exact ⟨fun i hi => by cases hi; exact ⟨⟨R, hR⟩, WritesU.refl _ _, rfl⟩, fun p hp => (by cases hp)⟩
+  · try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨v, -, h⟩ := bind_eq_ok h
+    obtain ⟨b, -, h⟩ := bind_eq_ok h
+    obtain ⟨sres, hs, h⟩ := bind_eq_ok h
+    cases b with
+    | true =>
+      simp only [↓reduceIte] at hs
+      obtain ⟨e, -, hs⟩ := bind_eq_ok hs
+      cases Result.ok_injective hs
+      cases Result.ok_injective h
+      exact ⟨fun i hi => (by cases hi), fun p hp => by cases hp; exact ⟨e, rfl⟩⟩
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at hs
+      obtain ⟨d, hd, hs⟩ := bind_eq_ok hs
+      have hdd := decl_clone_eq hd
+      subst hdd
+      iterate 6 obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+      obtain ⟨⟨r, input1⟩, hins, hs⟩ := bind_eq_ok hs
+      cases r with
+      | Ok _ =>
+        have hins' := insert_decl_env hins
+        cases Result.ok_injective hs
+        obtain ⟨hw, hR', hn⟩ := WritesU.insert hR hins' (hU i1 (by rw [hfst]; exact List.mem_cons_self))
+        obtain ⟨hin, hout⟩ :=
+          ih _ _ _ h (fun i hi => hU i (by rw [hfst]; exact List.mem_cons_of_mem _ hi)) _ hR'
+        exact ⟨fun i hi => ⟨(hin i hi).1, hw.trans (hin i hi).2.1, (hin i hi).2.2.trans hn⟩, hout⟩
+      | Err err =>
+        cases Result.ok_injective hs
+        cases Result.ok_injective h
+        exact ⟨fun i hi => (by cases hi), fun p hp => by cases hp; exact ⟨err, rfl⟩⟩
 
 theorem declare_checked_inductives_flags {inp out : parse.Input} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {names : Slice U32} {recursive : Bool} {result : U32} {index_levels : Slice U32}
