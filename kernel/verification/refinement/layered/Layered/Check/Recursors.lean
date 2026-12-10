@@ -886,8 +886,75 @@ theorem motive_infos_loop_ok (params levels : Slice U32) (elim : U32) :
           (sliceRest iter) rest ∧
         OpenedRun ck'.en.t.scope ck'.en.locals (infos'.val.flatMap infoHandles) (qs ++ qs') ∧
         ∀ q ∈ qs', ck.en.locals.val.length ≤ q.1.val := by
-  sorry
-
+  partial_induct inductive.motive_infos_loop
+  intro loop ih iter ck infos out h infos' ck' hout G Δ hinv ho htys pqs hps qs hopen hpl hL hcls hgI
+  subst hout
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  obtain ⟨ho1, hrest⟩ := slice_next_rest hnext
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases o with
+  | none =>
+    have h' := Result.ok_injective h
+    simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
+    obtain ⟨rfl, rfl⟩ := h'
+    have hnil : sliceRest iter = [] := by
+      cases hr : sliceRest iter with
+      | nil => rfl
+      | cons _ _ => rw [hr] at ho1; simp at ho1
+    rw [hnil]
+    exact ⟨G, [], [], QuotePost.refl hinv ho, hgI, fun _ h => h, by simp, .nil, by simpa using hopen,
+      fun _ hq => by cases hq⟩
+  | some i =>
+    have hcons : sliceRest iter = i :: sliceRest iter1 := by
+      cases hr : sliceRest iter with
+      | nil => rw [hr] at ho1; simp at ho1
+      | cons y ys => rw [hr] at ho1 hrest; simp at ho1 hrest; rw [ho1, hrest]
+    obtain ⟨⟨r, ck1⟩, hmi, h⟩ := bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    cases r with
+    | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+    | Ok info =>
+      obtain ⟨G1, tyI, eI, qsI, xM, xMo, hq1, hgI1, hstab1, h1, h2, h3, h4, h5, h6, h7⟩ :=
+        motive_info_ok hF hmi hinv ho (htys i (by rw [hcons]; exact List.mem_cons_self)) hps hL
+          (hcls i (by rw [hcons]; exact List.mem_cons_self)) hgI
+      obtain ⟨infos1, hpush, h⟩ := bind_eq_ok h
+      have hiv := Layered.Nbe.vec_push hpush
+      have hl1 : ck.en.locals.val.length ≤ ck1.en.locals.val.length := by
+        obtain ⟨ad, had⟩ := hq1.locals; rw [had]; simp
+      have hopen1 : OpenedRun ck1.en.t.scope ck1.en.locals (infos1.val.flatMap infoHandles)
+          (qs ++ (qsI ++ [(xM, majorRaw i.d.name levels.val pqs qsI),
+            (xMo, motiveRaw qsI xM (majorRaw i.d.name levels.val pqs qsI) elim)])) := by
+        rw [hiv, List.flatMap_append]
+        refine (hopen.grow hq1.xN hq1.locals).append (by simpa [infoHandles] using h5) (fun q hq r hr => ?_)
+        obtain ⟨v, hv⟩ := forall₂_mem_right hopen.1 hq
+        have := hv.lt_len
+        have := h6 r hr
+        omega
+      obtain ⟨G', rest, qs', hqR, hgIR, hstabR, hinfR, hforR, hopenR, hfreshR⟩ :=
+        ih _ _ _ _ h infos' ck' rfl G1 Δ hq1.inv hq1.outer
+          (fun j hj => hq1.lt ho (htys j (by rw [hcons]; exact List.mem_cons_of_mem _ hj)))
+          pqs (hps.imp (fun _ _ hv => hv.grow hq1.xN hq1.locals)) _ hopen1
+          (fun q hq => by
+            obtain ⟨v, hv⟩ := forall₂_mem_right hps hq
+            have := hv.lt_len
+            omega)
+          (hL.grow hq1.xN hq1.locals fun j hj => by
+            obtain ⟨q, hq, rfl⟩ := hj.resolve_left id
+            exact hpl q hq)
+          (fun j hj => (hcls j (by rw [hcons]; exact List.mem_cons_of_mem _ hj)).mono hq1.xN fun _ h => h) hgI1
+      refine ⟨G', info :: rest, (qsI ++ [(xM, majorRaw i.d.name levels.val pqs qsI),
+          (xMo, motiveRaw qsI xM (majorRaw i.d.name levels.val pqs qsI) elim)]) ++ qs', hq1.trans hqR,
+        hgIR, fun g hg => hstabR g (hstab1 g hg),
+        by rw [hinfR, hiv]; simp, ?_, by simpa using hopenR, fun q hq => ?_⟩
+      · rw [hcons]
+        refine .cons ⟨ck.en.locals.val.length, le_refl _,
+          MotiveCert.mono (⟨tyI, eI, qsI, xM, xMo, h1, h2, h3, h4, h5, h6, h7⟩ : MotiveCert (engineWorld ck1.en)
+            G1.locals Δ ck1.en ck1.gadgets ck.en.locals.val.length pqs levels elim i info) hqR.wx hqR.ghost.locals
+            hqR.xN hqR.locals hstabR⟩
+          (hforR.imp fun _ _ ⟨n0, hn0, hc⟩ => ⟨n0, Nat.le_trans hl1 hn0, hc⟩)
+      · rcases List.mem_append.mp hq with hq | hq
+        · exact h6 q hq
+        · have := hfreshR q hq; omega
 /-! ### Constructor fields -/
 
 /-- `rb` peels `m` Π binders to reach `rbF`. -/

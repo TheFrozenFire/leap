@@ -889,8 +889,52 @@ theorem check_ctors_loop_ok (inds : Slice inductive.Ind)
         List.Forall₂ (fun x sh => ∃ ck0 : check.Checker, ck0.en.env = c.en.env ∧ ck0.en.context = c.en.context ∧
           CtorCert rows (engineWorld ck'.en) G'.locals Δ ck0 ck' x inds params levels ul fields sh)
           (sliceRest iter) shs := by
-  sorry
+  partial_induct inductive.check_ctors_loop
+  intro loop ih iter c reflexive shapes out h refl' shapes' ck' hout G Δ hall hinv ho ul hrl pqs hps hvfp hgI
+  subst hout
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  obtain ⟨ho1, hrest⟩ := slice_next_rest hnext
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases o with
+  | none =>
+    have hnil : sliceRest iter = [] := by
+      cases hr : sliceRest iter with
+      | nil => rfl
+      | cons _ _ => rw [hr] at ho1; simp at ho1
+    have h' := Result.ok_injective h
+    simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
+    obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h'
+    exact ⟨G, [], QuotePost.refl hinv ho, hgI, by simp, by rw [hnil]; exact .nil⟩
+  | some c1 =>
+    have hcons : sliceRest iter = c1 :: sliceRest iter1 := by
+      cases hr : sliceRest iter with
+      | nil => rw [hr] at ho1; simp at ho1
+      | cons y ys => rw [hr] at ho1 hrest; simp at ho1 hrest; rw [ho1, hrest]
+    obtain ⟨⟨r, ck⟩, hcc, h⟩ := bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    cases r with
+    | Err e =>
+      obtain ⟨e2, -, h⟩ := bind_eq_ok h
+      cases (Prod.mk.inj (Result.ok_injective h)).1
+    | Ok checked =>
+      obtain ⟨r1, sh⟩ := checked
+      obtain ⟨rx, hrx, h⟩ := bind_eq_ok h
+      obtain ⟨sh1, hsh1, h⟩ := bind_eq_ok h
+      obtain ⟨hs1, rty, hrty⟩ := hall c1 (by rw [hcons]; exact List.mem_cons_self)
+      obtain ⟨n, hc⟩ := rtd_cell hrty
+      obtain ⟨G1, hq1, hgI1, hcert⟩ := check_ctor_ok hF hcc hs1 hinv ho
+        (termCell_some_lt ho.store.terms.store.packed hc) hrl hps hvfp hgI
+      obtain ⟨G', shs, hq, hgIF, hshv, hfor⟩ := ih _ _ _ _ _ h _ _ _ rfl G1 Δ
+        (fun x hx => by
+          obtain ⟨hs, r, hr⟩ := hall x (by rw [hcons]; exact List.mem_cons_of_mem _ hx)
+          exact ⟨hs, r, hr.mono hq1.xN.cells⟩)
+        hq1.inv hq1.outer ul (hq1.lvl hrl) pqs (hps.grow hq1.xN hq1.locals) (hvfp.grow' hps hq1.locals) hgI1
+      refine ⟨G', sh :: shs, hq1.trans hq, hgIF, by rw [hshv, Layered.Nbe.vec_push hsh1]; simp, ?_⟩
+      rw [hcons]
+      exact .cons ⟨c, rfl, rfl, hcert.mono hq.wx hq.ghost.locals hq.xN hq.xL hq.locals hq.env hq.context⟩
+        (hfor.imp fun _ _ ⟨ck0, he, hc, hct⟩ => ⟨ck0, he.trans hq1.env, hc.trans hq1.context, hct⟩)
 
+include hF in
 include hF in
 /-- `inductive::check_ctors` (`inductive.rs:1262-1288`): every constructor of the
 block passes `check_ctor`, and the shapes of their recursive fields are collected in order. -/
