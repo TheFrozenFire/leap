@@ -1549,6 +1549,7 @@ impl<'a> SimpRunner<'a> {
         if !self.overlay.reload(rt, self.c_st, self.core_st) {
             return Err(SimpErr::BailToLean);
         }
+        self.env = self.core_st.with_value(rt, |st| st.env().to_owned());
         Ok(out)
     }
 
@@ -3849,9 +3850,14 @@ impl<'a> SimpRunner<'a> {
         if !is_cls {
             return Ok(None);
         }
-        let checked_env = Env::resolve(rt, self.env.borrow())?;
-        let core = super::metam::CoreArgs { ctx: self.core_ctx, state: self.core_st };
-        match proj_field_is_class(rt, checked_env, core, s_ty.borrow(), idx_u, self.phase != 0)? {
+        let mono = self.phase != 0;
+        let field_is_class = self.flush_and_reload(rt, |rt, _, _, ctx, state| {
+            let env = state.with_value(rt, |s| s.env().to_owned());
+            let checked_env = Env::resolve(rt, env.borrow())?;
+            let core = super::metam::CoreArgs { ctx, state };
+            Ok(proj_field_is_class(rt, checked_env, core, s_ty.borrow(), idx_u, mono)?)
+        })?;
+        match field_is_class {
             Some(true) => return Ok(None),
             Some(false) => {}
             None => return Err(SimpErr::BailToLean),

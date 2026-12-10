@@ -802,7 +802,7 @@ impl<'a> ToLcnfRunner<'a> {
     }
 
     fn infer_let_value_type<C: Core>(
-        &self,
+        &mut self,
         rt: &mut Rt<MetaHost<C>>,
         lv: &NativeLetValue,
     ) -> ToR<Expr> {
@@ -817,19 +817,22 @@ impl<'a> ToLcnfRunner<'a> {
             NativeLetValue::Const(decl_name, us, args) => {
                 let name = syntax::lean_name_owned(&mut rt.host, *decl_name);
                 let levels = Obj::list_of(us.iter().map(|&u| handles::level(&mut rt.host, u)));
-                let result = lean_rt::calls::lcnf_infer_const_type(
-                    rt, name, levels, self.c_ctx, self.c_st, self.core_ctx, self.core_st, Erased,
-                )?;
-                let fty = boundary::to_expr_here(rt, unwrap_est(result)?.borrow())?;
+                let ty = self.flush_and_reload(rt, |rt, cc, cs, ctx, state| {
+                    unwrap_est(lean_rt::calls::lcnf_infer_const_type(rt, name, levels, cc, cs, ctx, state, Erased)?)
+                })?;
+                let fty = boundary::to_expr_here(rt, ty.borrow())?;
                 Ok(self.infer_app_type_core(rt, fty, args))
             }
             NativeLetValue::Proj(_, idx, _, s_lean) => {
                 let Some(s_ty_lean) = self.overlay.get_type(s_lean.borrow()) else {
                     return Err(ToLcnfErr::BailToLean);
                 };
-                let checked_env = Env::resolve(rt, self.env.borrow())?;
-                infer_proj_type_native(rt, checked_env, super::metam::CoreArgs { ctx: self.core_ctx, state: self.core_st }, s_ty_lean.borrow(), *idx, false)?
-                    .ok_or(ToLcnfErr::BailToLean)
+                self.flush_and_reload(rt, |rt, _, _, ctx, state| {
+                    let env = state.with_value(rt, |s| s.env().to_owned());
+                    let checked_env = Env::resolve(rt, env.borrow())?;
+                    infer_proj_type_native(rt, checked_env, super::metam::CoreArgs { ctx, state }, s_ty_lean.borrow(), *idx, false)?
+                        .ok_or(ToLcnfErr::BailToLean)
+                })
             }
         }
     }
