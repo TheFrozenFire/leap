@@ -309,11 +309,29 @@ theorem input_flush_preserves (P : parse.Input → Prop)
     (poison : ∀ {a}, P a → ∀ value, P { a with transaction_failed := value })
     {a out : parse.Input} {verdict : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hc : P a) (h : parse.Input.flush a = Result.ok (verdict, out)) : P out := by
-  sorry
+  unfold parse.Input.flush parse.Input.flush_with_order at h
+  obtain ⟨r, -, h⟩ := bind_eq_ok h
+  cases r with
+  | Err _ =>
+    cases (Prod.mk.inj (Result.ok_injective h)).2
+    exact hc
+  | Ok _ =>
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨_, self1⟩, hq, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    unfold parse.transaction.Input.transaction_result at h
+    obtain ⟨b, -, h⟩ := bind_eq_ok h
+    have h1 := checkQueued hc hq
+    cases b <;> simp only [Bool.false_eq_true, ↓reduceIte] at h
+    · cases (Prod.mk.inj (Result.ok_injective h)).2; exact h1
+    · cases (Prod.mk.inj (Result.ok_injective h)).2; exact poison h1 true
 
 theorem flush_base {inp : parse.Input} {p}
     (h : parse.Input.flush inp = Result.ok p) : p.2.base_verdicts = inp.base_verdicts := by
-  sorry
+  obtain ⟨verdict, out⟩ := p
+  exact input_flush_preserves (fun s => s.base_verdicts = inp.base_verdicts)
+    (fun ha hq => (check_queued_base hq).trans ha) (fun ha _ => ha) rfl h
 
 theorem InputOuterEq.base {a b : parse.Input} (h : InputOuterEq a b) : a.base_verdicts = b.base_verdicts := by
   sorry
@@ -452,7 +470,9 @@ theorem check_queued_nameMap {inp : parse.Input} {budgets : Usize × Usize} {use
 
 theorem flush_nameMap {inp : parse.Input} {p}
     (h : parse.Input.flush inp = Result.ok p) : p.2.env.name_map = inp.env.name_map := by
-  sorry
+  obtain ⟨verdict, out⟩ := p
+  exact input_flush_preserves (fun s => s.env.name_map = inp.env.name_map)
+    (fun ha hq => (check_queued_nameMap hq).trans ha) (fun ha _ => ha) rfl h
 
 theorem refresh_context_nameMap {inp out : parse.Input} {force : Bool}
     (h : parse.views.Input.refresh_context inp force = Result.ok out) : out.env.name_map = inp.env.name_map := by
