@@ -783,7 +783,7 @@ def PositionalInductiveOnlySound (b : BuildIdentity) (A : Call → Prop) : Prop 
     (∀ o ∈ observations p, PhysicalAt p o) ∧
     ∀ (J : Selection p), ∃ D : WorldFamily p J, FamilyOKCore false D
 
-/-! ### §5 Premises by kind: `ExtractionAndHostPremises` and `InHouseShellOps` -/
+/-! ### §5 Premises: `ExtractionAndHostPremises` -/
 
 /-- Lawfulness of a Rust `PartialEq` instance against Lean's `DecidableEq`, scoping
 `hashMapLaws`, `hashSetLaws`, and `Option.eq` to structural comparators. -/
@@ -840,6 +840,12 @@ def SortUnstableByLaw : Prop :=
     (∀ a b : T, fnInst.call_mut f (a, b) = Result.ok (cmp a b, f)) →
     _root_.core.slice.Slice.sort_unstable_by fnInst s f = Result.ok out →
     out.val.Perm s.val ∧ out.val.Pairwise (fun a b => cmp a b ≠ .gt)
+
+/-- `std::panic::catch_unwind`, on a closure given one mutably borrowed value: a normal return is the closure's
+return, with the value as the closure left it. -/
+def CatchUnwindLaw : Prop :=
+  ∀ {F A R : Type} (inst : core.ops.function.FnOnce F A (R × A)) (f : F) (a a' : A) (r : R),
+    _root_.std.panic.catch_unwind inst f a = Result.ok (.Ok r, a') → inst.call_once f a = Result.ok (r, a')
 
 /-- Closed set of operational laws for the fixed Aeneas translation and Rust/host primitive
 implementations (`ideas/kernel-end-statement.md` §5).
@@ -955,19 +961,8 @@ structure ExtractionAndHostPremises (b : BuildIdentity) : Prop where
   sortUnstableByKeyLaw : SortUnstableByKeyLaw
   /-- Assumes `slice::sort_unstable_by` sorts into a permutation, non-descending by comparator. -/
   sortUnstableByLaw : SortUnstableByLaw
-
-/-! ### Interim concurrent shell operational contract (`InHouseShellOps`) -/
-
-/-- Separate interim operational contract for the in-house concurrent shell
-(`ideas/kernel-end-statement.md` §5): the catch interface only.
-Contains no `EnvWF`, typed-batch, or accepted-prefix premise. -/
-structure InHouseShellOps (b : BuildIdentity) (A : Call → Prop) : Prop where
-  /-- Assumes a normal return from `parse::catch_worker` came from executing `f (s, o)`. -/
-  catchWorkerLaw :
-    ∀ {S O R F : Type} (inst : core.ops.function.FnOnce F (S × O) (R × O))
-      (s : S) (o o' : O) (f : F) (r : R),
-      _root_.parse.catch_worker inst s o f = Result.ok (.Ok r, o') →
-      inst.call_once f (s, o) = Result.ok (r, o')
+  /-- Assumes `panic::catch_unwind` returns normally only with its closure's return. -/
+  catchUnwindLaw : CatchUnwindLaw
 
 /-! ### §7 Consistency corollary (`Support`, `Extend`, `ModeledPrefix`, `KernelConsistentStmt`) -/
 
@@ -1000,7 +995,7 @@ inductive ModeledPrefix (S : Support) (ext : Extend S)
 
 /-- Exact statement type of `kernel_entry_points_sound_interim` for an M1–M3 alphabet `A` (§5). -/
 def KernelEntryPointsSoundInterimStmt (b : BuildIdentity) (A : Call → Prop) : Prop :=
-  (host : ExtractionAndHostPremises b) → (ops : InHouseShellOps b A) → KernelSound b A
+  (host : ExtractionAndHostPremises b) → KernelSound b A
 
 /-- Exact statement type of `kernel_entry_points_sound` (§4.2) over the consumer alphabet of `b`:
 every entry the two inventories name is modeled by a call, and the build is sound on them. -/

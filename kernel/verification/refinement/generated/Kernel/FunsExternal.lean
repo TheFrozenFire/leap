@@ -387,14 +387,25 @@ theorem alloc.vec.Vec.capacity.eq_source : @alloc.vec.Vec.capacity = @alloc.vec.
   funext T A v
   exact (@alloc.vec.Vec.capacity.sealed T A v).2
 
+/-- `std::panic::catch_unwind` on a closure given one mutably borrowed value: the closure's return, or a caught
+panic (`Err`, its payload, which no caller reads, as `()`); either way the value as the closure left it. -/
+axiom std.panic.catch_unwind {F : Type _} {A : Type _} {R : Type _}
+  (inst : core.ops.function.FnOnce F A (R × A)) :
+  F → A → Result ((core.result.Result R Unit) × A)
+axiom_closure_mono std.panic.catch_unwind
+
 /-- [leap_kernel::parse::catch_worker]:
-    Source: 'src/parse.rs', lines 2533:0-2535:1 -/
-axiom parse.catch_worker
+    Source: 'src/parse.rs', lines 3502:0-3504:1
+    Its source, pinned by check-opaque-sources, is
+    `std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || f(state, out))).map_err(|_| ())`: the closure
+    owns `f` and `state` and borrows `out`, and a caught panic's payload is discarded. -/
+def parse.catch_worker
   {S : Type _} {O : Type _} {R : Type _} {F : Type _}
   (coreopsfunctionFnOnceFPairSMut0ORInst : core.ops.function.FnOnce F (S × O)
-  (R × O)) :
-  S → O → F → Result ((core.result.Result R Unit) × O)
-axiom_closure_mono parse.catch_worker
+  (R × O)) (state : S) (out : O) (f : F) :
+  Result ((core.result.Result R Unit) × O) :=
+  std.panic.catch_unwind
+    ⟨fun (c : F × S) o => coreopsfunctionFnOnceFPairSMut0ORInst.call_once c.1 (c.2, o)⟩ (f, state) out
 
 /-- [core::str::traits::{impl core::slice::index::SliceIndex<str, str> for core::ops::range::Range<usize>}::get_unchecked_mut]:
     Source: '/rustc/library/core/src/str/traits.rs', lines 227:4-227:75

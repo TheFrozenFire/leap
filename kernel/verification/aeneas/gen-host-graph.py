@@ -57,6 +57,7 @@ REFUSED = {
     "core.sync.atomic.AtomicU64Align8U64.fetch_update",
     "limits.CancelToken.poll",
     "flat.mapped.aligned",
+    "std.panic.catch_unwind",
     "std.process.id",
     "alloc.io.buffered.bufwriter.BufWriter.with_capacity",
     "alloc.io.buffered.bufwriter.BufWriter.into_inner",

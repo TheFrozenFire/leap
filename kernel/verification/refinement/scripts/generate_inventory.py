@@ -182,9 +182,9 @@ def classify_axiom(kind: str, name: str, defined_in: str, reachable_m3: bool) ->
     if name.startswith("flat."):
         return ("O", "unproved-flat-m4-only")
 
-    # In-house opaque sites: the work-queue claim and the panic catch around a worker (pinned by check-opaque-sources).
-    if name in ("parse.claim_range", "parse.catch_worker"):
-        return ("I", "in-house-pool-catch")
+    # The in-house opaque site: the work-queue claim (pinned by check-opaque-sources).
+    if name == "parse.claim_range":
+        return ("I", "in-house-claim")
 
     # A check's cancellation flag (opaque), its polls and the token no one sets, and the declaring lane's limits.
     if name in (
