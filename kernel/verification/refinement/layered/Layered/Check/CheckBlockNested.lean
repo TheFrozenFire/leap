@@ -85,12 +85,6 @@ theorem DeclFacts.env_congr {t : term.Terms} {ev ev' : env.Environment} {d : env
   rw [hn]
   exact h
 
-/-- The static world reads the environment only through its declarations, its checking cache and its
-name tables. -/
-private theorem get_opt_congr {ev ev' : env.Environment} (hc : ev'.checking_cache = ev.checking_cache)
-    (hd : ev'.decls = ev.decls) (n : U32) : env.Environment.get_opt ev' n = env.Environment.get_opt ev n := by
-  unfold env.Environment.get_opt env.Environment.impl.checking_cache; rw [hc, hd]
-
 theorem staticWorld_env_congr (hAC : AuthorizedEnvCongr) {t : term.Terms} {ev ev' : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known} (hd : ev'.decls = ev.decls)
     (hc : ev'.checking_cache = ev.checking_cache) (hn : ev'.names = ev.names) (hm : ev'.name_map = ev.name_map)
