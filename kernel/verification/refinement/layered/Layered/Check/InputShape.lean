@@ -61,14 +61,77 @@ theorem map_entry_vacant_flat {K V : Type} {P : storage.PageRecord (K × V)} {H 
     (hwk : storage.VacantEntry.with_key H E S C ve = Result.ok ((kk, ve1), wkb))
     (hins : storage.VacantEntry.insert H E S C P ve1 v = Result.ok ve2) :
     (back (.Vacant (wkb ve2))).flat = m.flat := by
-  sorry
-
+  have hover : storage.Map.overlay_entry H E S C CV P m k = Result.ok (.Vacant ve, back) →
+      (back (.Vacant (wkb ve2))).flat = m.flat := by
+    intro hov
+    unfold storage.Map.overlay_entry at hov
+    obtain ⟨o, -, hov⟩ := bind_eq_ok hov
+    cases o with
+    | some x =>
+      obtain ⟨_, _, hov⟩ := bind_eq_ok hov
+      cases (Prod.mk.inj (Result.ok_injective hov)).1
+    | none =>
+      obtain ⟨hv, hb⟩ := Prod.mk.inj (Result.ok_injective hov)
+      cases hv
+      subst hb
+      unfold storage.VacantEntry.with_key at hwk
+      obtain ⟨t, _, hwk⟩ := bind_eq_ok hwk
+      obtain ⟨hk1, hw1⟩ := Prod.mk.inj (Result.ok_injective hwk)
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj hk1
+      subst hw1
+      unfold storage.VacantEntry.insert at hins
+      obtain ⟨map1, hmi, hins⟩ := bind_eq_ok hins
+      cases Result.ok_injective hins
+      exact map_insert_flat hmi
+  unfold storage.Map.entry at he
+  dsimp only at he
+  split at he
+  · split at he
+    · unfold storage.Map.local_entry at he
+      obtain ⟨⟨e, eb⟩, _, he⟩ := bind_eq_ok he
+      cases e with
+      | Occupied o =>
+        obtain ⟨_, _, he⟩ := bind_eq_ok he
+        obtain ⟨_, _, he⟩ := bind_eq_ok he
+        cases (Prod.mk.inj (Result.ok_injective he)).1
+      | Vacant ent =>
+        obtain ⟨_, hb⟩ := Prod.mk.inj (Result.ok_injective he)
+        subst hb
+        rfl
+    · exact hover he
+  · exact hover he
 /-- Returning an occupied entry keeps a map's flat table. -/
 theorem map_entry_occupied_flat {K V : Type} {P : storage.PageRecord (K × V)} {H : core.hash.Hash K} {E : core.cmp.Eq K}
     {S : storage.StableHash K} {C : core.clone.Clone K} {CV : core.clone.Clone V} {m : storage.Map K V}
     {k : K} {x : V} {back : storage.Entry K V → storage.Map K V}
     (he : storage.Map.entry H E S C CV P m k = Result.ok (.Occupied x, back)) :
     (back (.Occupied x)).flat = m.flat := by
-  sorry
-
+  have hover : storage.Map.overlay_entry H E S C CV P m k = Result.ok (.Occupied x, back) →
+      (back (.Occupied x)).flat = m.flat := by
+    intro hov
+    unfold storage.Map.overlay_entry at hov
+    obtain ⟨o, -, hov⟩ := bind_eq_ok hov
+    cases o with
+    | none => cases (Prod.mk.inj (Result.ok_injective hov)).1
+    | some y =>
+      obtain ⟨_, _, hov⟩ := bind_eq_ok hov
+      obtain ⟨_, hb⟩ := Prod.mk.inj (Result.ok_injective hov)
+      subst hb
+      rfl
+  unfold storage.Map.entry at he
+  dsimp only at he
+  split at he
+  · split at he
+    · unfold storage.Map.local_entry at he
+      obtain ⟨⟨e, eb⟩, _, he⟩ := bind_eq_ok he
+      cases e with
+      | Occupied o =>
+        obtain ⟨_, _, he⟩ := bind_eq_ok he
+        obtain ⟨_, _, he⟩ := bind_eq_ok he
+        obtain ⟨_, hb⟩ := Prod.mk.inj (Result.ok_injective he)
+        subst hb
+        rfl
+      | Vacant ent => cases (Prod.mk.inj (Result.ok_injective he)).1
+    · exact hover he
+  · exact hover he
 end Layered.Check
