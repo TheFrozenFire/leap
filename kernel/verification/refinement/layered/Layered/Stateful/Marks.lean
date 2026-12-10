@@ -1720,7 +1720,50 @@ theorem rollback_fields {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
     (∃ f, declaration.identical.Fingerprints.Insts.CoreDefaultDefault.default = .ok f ∧ s'.fingerprints = f) ∧
     (∃ pre post, parse.views.Input.refresh_context pre true = .ok post ∧
       (s' = { post with transaction := cp.parent, transaction_failed := false, clique := none })) := by
-  sorry
+  unfold parse.transaction.Input.rollback at hcall
+  obtain ⟨r, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases r with
+  | Err e =>
+    obtain ⟨h1, -⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    cases h1
+  | Ok u =>
+    obtain ⟨v, hv, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    unfold alloc.vec.Vec.clear at hv
+    cases Result.ok_injective hv
+    obtain ⟨self1, hs1, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨t, hfz, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨t1, hrw, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨self2, hfg, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨ev, henv, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨im, him, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨im1, him1, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨im2, him2, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨⟨iter, v1⟩, hdr, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨nm, hlp, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨nm1, htr, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨nm2, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨v2, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨v3, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨nm3, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨mv, hmv, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨self3, hrc, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    unfold parse.transaction.Input.clear_checking_stores at hs1
+    obtain ⟨sv, hsv, hs1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs1
+    unfold alloc.vec.Vec.clear at hsv
+    cases Result.ok_injective hsv
+    obtain ⟨pv, hpv, hs1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs1
+    cases Result.ok_injective hs1
+    unfold declaration.identical.Input.forget_fingerprints at hfg
+    obtain ⟨fp, hfp, hfg⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hfg
+    cases Result.ok_injective hfg
+    rw [(refresh_context_progress hrc).1]
+    refine ⟨⟨t, hfz, hrw⟩, henv, ⟨iter, nm, hdr, hlp, htr⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+      rfl, rfl, him, him1, him2, hmv, ⟨pv, hpv, rfl⟩, ⟨fp, hfp, rfl⟩, ?_⟩
+    refine ⟨_, self3, hrc, ?_⟩
+    rw [(refresh_context_progress hrc).1]
+
+#print axioms rollback_fields
 
 /-- A prefix of `b`'s arenas is a prefix of any store with `b`'s arena values. Each field rewrites with `he`'s or
 `hl`'s equation. -/
@@ -1751,9 +1794,17 @@ theorem rollback_terms_frame {s s' : parse.Input} {k : Model.K} {m : SavedMark}
 
 /-- `rollback` keeps an unpacked, unleased input with a fresh term base and no compact name intern.
 
-Route: `rollback_fields`; `terms_freeze_backing` and `terms_rewind_backing` carry the term store's flat parts, leases,
-packed hints and base length from `s.t` to `s'.t`; `env_rollback_backing` carries the environment's. The other
-fields of `InputUnpacked` and `Unleased` are fields `rollback` does not write. -/
+Route: from `rollback_fields hcall` take only its first two conjuncts,
+`obtain ⟨⟨t, hfz, hrw⟩, henv, -⟩ := rollback_fields hcall`.
+- `hT1 : TermsBackingKept s.t t := terms_freeze_backing hfz`.
+- `hT2 : TermsBackingKept t s'.t := terms_rewind_backing_kept hh hp hrw`, where `hh`/`hp` say `t`'s hint `heads`/
+  `previous` leases are `0`. Get them by rewriting with `hT1`'s 15th and 16th fields
+  (`t.scope.hints.heads.leases = s.t.scope.hints.heads.leases` and the same for `previous`) into the 12th and 13th
+  fields of `hl : Unleased s` (`s.t.scope.hints.heads.leases = 0#usize`, `… previous … = 0#usize`).
+- `hT := hT1.trans hT2 : TermsBackingKept s.t s'.t`, and `hE := env_rollback_backing henv : EnvBackingKept s.env s'.env`.
+- Then: `InputUnpacked.of_backing hu hE hT`; `Unleased.of_backing hl hE hT`; the hints `packed` and `base_len` from
+  `hT`'s 17th and 18th fields (`s'.… = s.…`) rewritten into `hf`; `compact_name_intern` from `hE`'s 10th field
+  (`ev'.compact_name_intern = ev.compact_name_intern`) rewritten into `hc`. -/
 theorem rollback_backing {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
     (hu : InputUnpacked s) (hl : Unleased s)
     (hf : s.t.scope.hints.packed = none ∧ s.t.scope.base_len = 0#usize)

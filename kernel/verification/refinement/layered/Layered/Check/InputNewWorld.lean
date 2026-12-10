@@ -15,14 +15,27 @@ open Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 
 namespace Layered.Check
 
-private theorem arena_default_wf' {α : Type} [Leap.EndStatement.ArenaRecord α] {a : verified_arena.Arena α}
+/-- A default arena is well-formed, empty and has no cells. -/
+theorem arena_default_wf_empty {α : Type} [Leap.EndStatement.ArenaRecord α] {a : verified_arena.Arena α}
     (h : verified_arena.Arena.Insts.CoreDefaultDefault.default α = Result.ok a) :
-    ArenaWF a ∧ Leap.EndStatement.arenaLen a = 0 ∧
-      ∀ i, Leap.EndStatement.arenaCell a i = none := by
-  sorry
+    ArenaWF a ∧ Leap.EndStatement.arenaLen a = 0 ∧ (∀ k, Leap.EndStatement.arenaCell a k = none) := by
+  unfold verified_arena.Arena.Insts.CoreDefaultDefault.default at h
+  obtain ⟨b, hb, h⟩ := bind_eq_ok h
+  simp only [lift, alloc.sync.Arc.new, bind_ok] at h
+  cases Result.ok_injective h
+  unfold storage.Base.new at hb
+  cases Result.ok_injective hb
+  have hwf : InMemoryArenaWF
+      { base := { flat := none, values := alloc.vec.Vec.new α, len := 0#usize },
+        tail := alloc.vec.Vec.new α, «private» := false, leases := 0#usize } :=
+    ⟨rfl, rfl, by simp [Leap.EndStatement.arenaLen, alloc.vec.Vec.new]⟩
+  refine ⟨ArenaWF.of_inMemory hwf, rfl, fun k => ?_⟩
+  rw [arenaCell_eq_append hwf]
+  simp [alloc.vec.Vec.new]
 
 /-- Exact cell characterization of `term.Universes.default`: slot `0` holds `Univ::Zero` and all
-other slots are `none`. -/
+other slots are `none`. Route: `universes_default_spec h` gives `LevelArenaWF` (its `zeroAt0` is slot `0`) and
+`arenaLen u.levels = 1`; cells at `k ≥ 1` are `none` by `ArenaWF.past` of `.mem`; unfold `inputNewSrcLevels`. -/
 theorem universes_default_cells {u : term.Universes}
     (h : term.Universes.Insts.CoreDefaultDefault.default = Result.ok u) :
     ∀ k : Nat, Leap.EndStatement.arenaCell u.levels k = inputNewSrcLevels k := by

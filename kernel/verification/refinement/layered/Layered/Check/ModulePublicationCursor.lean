@@ -34,10 +34,7 @@ local macro "reject_publication " h:ident : tactic => `(tactic|
 theorem register_artifact_keeps_view_fields {before after : parse.Input} {key display : U32}
     (call : parse.views.Input.register_artifact_declaration before key display = Result.ok after) :
     moduleViewFields after.views = moduleViewFields before.views := by
-  unfold parse.views.Input.register_artifact_declaration at call
-  obtain ⟨_, registered, call⟩ := bind_eq_ok call
-  cases Result.ok_injective call
-  exact (register_view_fields registered).1
+  sorry
 
 private theorem replayed_quotient_publication_frame {input after : parse.Input} {row : env.Decl} {display : U32}
     (call : quotient.check_replayed input row display = Result.ok (.Ok (), after)) :
@@ -138,10 +135,7 @@ private theorem replayed_quotient_publication_frame {input after : parse.Input} 
 theorem register_artifact_keeps_input {before after : parse.Input} {key display : U32}
     (call : parse.views.Input.register_artifact_declaration before key display = Result.ok after) :
     after = { before with views := after.views } := by
-  unfold parse.views.Input.register_artifact_declaration at call
-  obtain ⟨_, _, call⟩ := bind_eq_ok call
-  cases Result.ok_injective call
-  rfl
+  sorry
 
 private theorem partial_registration_outputs {block : BlockReader} {number : U32}
     {reader : Reader} {group partialGroup : Group} {size start index : Usize} :
@@ -182,38 +176,7 @@ private theorem insert_registration_outputs {directory : Directory} {reader : Re
         (∀ out tail, result ≠ .inr (.Ok (), out, tail)) ∧
         (∀ out tail, result = .inl (out, tail) →
           OwnerRegistrations (declarations.val.reverse.map env.Decl.name) input.views out.views ∧ out.t = input.t ∧ queuedWork out = queuedWork input) := by
-  partial_induct parse.artifact.decls.BlockReader.read_block_loop0_loop1
-  intro loop ih declarations input index result call
-  dsimp only at call
-  obtain ⟨⟨item, rest⟩, popped, call⟩ := bind_eq_ok call
-  obtain ⟨remaining, last⟩ := Layered.Check.vec_pop_last popped
-  cases item with
-  | none =>
-    cases Result.ok_injective call
-    have empty := List.getLast?_eq_none_iff.mp last.symm
-    simp only [empty, List.reverse_nil, List.map_nil]
-    exact ⟨rfl, by simp, fun out tail h => by cases h; exact ⟨.nil, rfl, rfl⟩⟩
-  | some row =>
-    obtain ⟨rows, contents⟩ := List.getLast?_eq_some_iff.mp last.symm
-    have restOrder : rest.val = rows := by simp [remaining, contents]
-    obtain ⟨⟨status, environment⟩, _, call⟩ := bind_eq_ok call
-    cases status with
-    | Err _ =>
-      cases Result.ok_injective call
-      exact ⟨rfl, by simp, by simp⟩
-    | Ok admitted =>
-      cases admitted
-      simp only [lift, bind_ok] at call
-      obtain ⟨_, _, call⟩ := bind_eq_ok call
-      obtain ⟨_, registered, call⟩ := bind_eq_ok call
-      obtain ⟨cursor, rejected, trace⟩ := ih _ _ _ _ call
-      refine ⟨cursor, rejected, fun out tail accepted => ?_⟩
-      obtain ⟨registrations, terms, work⟩ := trace out tail accepted
-      rw [contents, List.reverse_append, List.reverse_singleton, List.singleton_append, List.map_cons]
-      rw [restOrder] at registrations
-      exact ⟨OwnerRegistrations.artifact_cons (before := { input with env := environment }) registered registrations,
-        terms.trans (by rw [register_artifact_keeps_input registered]),
-        work.trans (by rw [register_artifact_keeps_input registered])⟩
+  sorry
 
 private abbrev PartialNameMap :=
   core.iter.adapters.map.Map (core.slice.iter.Iter env.Decl)

@@ -69,10 +69,10 @@ private theorem arena_default_wf {α : Type} [ArenaRecord α] {a : verified_aren
   obtain ⟨hw, hlen, hcell⟩ := arena_default_mem h
   exact ⟨ArenaWF.of_inMemory hw, hlen, hcell⟩
 
-/-- `term.Universes.default` produces a well-formed universe arena holding only `.Zero`. -/
+/-- `term.Universes.default` produces a well-formed universe arena of length `1` holding only `.Zero`. -/
 theorem universes_default_spec {u : term.Universes}
     (h : term.Universes.Insts.CoreDefaultDefault.default = ok u) :
-    LevelArenaWF u.levels ∧ ∀ i nd, arenaCell u.levels i = some nd → nd = .Zero := by
+    LevelArenaWF u.levels ∧ (∀ i nd, arenaCell u.levels i = some nd → nd = .Zero) ∧ arenaLen u.levels = 1 := by
   unfold term.Universes.Insts.CoreDefaultDefault.default at h
   obtain ⟨a, ha, h⟩ := bind_eq_ok h
   obtain ⟨m, _, h⟩ := bind_eq_ok h
@@ -133,7 +133,8 @@ theorem universes_default_spec {u : term.Universes}
           obtain ⟨_, rfl, _⟩ := Prod.mk.inj (Result.ok_injective hint)
           have hbound : arenaLen a < Usize.max := by rw [hlenA]; scalar_tac
           obtain ⟨hw2, _, hzero, hother⟩ := level_arena_push_spec hwA hbound hpush
-          refine ⟨⟨hw2, ?_, by simpa [hlenA] using hzero⟩, fun i nd hnd => ?_⟩
+          have hlen2 := (arena_push_wf hwA hbound hpush).2.2.1
+          refine ⟨⟨hw2, ?_, by simpa [hlenA] using hzero⟩, fun i nd hnd => ?_, by rw [hlen2, hlenA]⟩
           · intro i nd hnd
             rcases hother i nd hnd with ⟨_, rfl⟩ | hprev
             · trivial
@@ -159,7 +160,7 @@ theorem store_default_levels_spec {s : nbe.Store}
   iterate 4 obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  exact universes_default_spec hu
+  exact ⟨(universes_default_spec hu).1, (universes_default_spec hu).2.1⟩
 
 theorem store_default_levels {s : nbe.Store}
     (h : nbe.Store.Insts.CoreDefaultDefault.default = ok s) :

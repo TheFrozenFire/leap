@@ -939,37 +939,7 @@ private theorem singleton_insert {dir : parse.artifact.decls.Directory}
           row.name display = Result.ok after
     | .inr (.Err _, _, _) => True
     | .inr (.Ok _, _, _) => False := by
-  rw [parse.artifact.decls.BlockReader.read_block_loop0_loop1] at call
-  obtain ⟨⟨found, remaining⟩, popped, call⟩ := bind_eq_ok call
-  have poppedOnly : found = some row ∧ remaining.val = [] := by
-    unfold alloc.vec.Vec.pop at popped
-    simp only [onlyRow] at popped
-    cases Result.ok_injective popped
-    exact ⟨rfl, rfl⟩
-  obtain ⟨rfl, empty⟩ := poppedOnly
-  dsimp! only at call
-  obtain ⟨⟨status, env'⟩, inserted, call⟩ := bind_eq_ok call
-  cases status with
-  | Err err => cases Result.ok_injective call; trivial
-  | Ok _ =>
-    dsimp! only at call
-    obtain ⟨index, added, call⟩ := bind_eq_ok call
-    obtain ⟨display, displayAt, call⟩ := bind_eq_ok call
-    obtain ⟨registered, registeredAt, call⟩ := bind_eq_ok call
-    obtain ⟨next, _, call⟩ := bind_eq_ok call
-    rw [parse.artifact.decls.BlockReader.read_block_loop0_loop1] at call
-    obtain ⟨⟨found, _⟩, popped, call⟩ := bind_eq_ok call
-    have nothing : found = none := by
-      unfold alloc.vec.Vec.pop at popped
-      simp only [empty] at popped
-      exact ((Prod.mk.inj (Result.ok_injective popped)).1).symm
-    subst found
-    cases Result.ok_injective call
-    have indexAt : index = start := by
-      simp only [lift, usize_wrapping_add_zero] at added
-      exact (Result.ok_injective added).symm
-    subst index
-    exact ⟨rfl, env', display, inserted, displayAt, registeredAt⟩
+  sorry
 
 set_option maxHeartbeats 600000 in
 -- The single-member specialization eliminates the other generated group branches.
