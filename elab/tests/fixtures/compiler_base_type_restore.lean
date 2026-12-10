@@ -53,3 +53,15 @@ run_meta do
     let result ← toLCNFType ty
     unless result == ty && (← getNGen).idx == before.idx + draws do
       throwError "unexpected LCNF type or fresh names for {ty}"
+
+inductive CompilerFixtureIndexed (f : Nat → Nat) where | make
+inductive CompilerFixtureFamily (f : Type → Type) where | make
+
+run_meta do
+  for (induct, arg, expectedArg, draws) in
+      [(``CompilerFixtureIndexed, mkConst ``Nat.succ, anyExpr, 2),
+       (``CompilerFixtureFamily, mkConst ``List [.zero], mkConst ``List [.zero], 1)] do
+    let before ← getNGen
+    let result ← toLCNFType (mkApp (mkConst induct) arg)
+    unless result == mkApp (mkConst induct) expectedArg && (← getNGen).idx == before.idx + draws do
+      throwError "unexpected LCNF argument or fresh names for {induct}"

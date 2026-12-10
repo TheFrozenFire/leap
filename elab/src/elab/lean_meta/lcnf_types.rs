@@ -147,12 +147,27 @@ pub(super) fn type_former_level<C: Core>(m: &mut C, ty: Expr, fresh: &mut u64) -
         return Some(Some(l));
     }
     let saved = m.lctx();
-    let res = type_former_level_go(m, ty, fresh);
+    let res = type_former_level_go(m, ty, fresh, FormerQuery::Type);
     m.set_lctx(saved);
     res
 }
 
-fn type_former_level_go<C: Core>(m: &mut C, mut ty: Expr, fresh: &mut u64) -> Option<Option<Level>> {
+/// The compiler's prop-former check registers local instances under binders. Meta's type-former check opens
+/// the same telescope without updating local instances.
+#[derive(Clone, Copy)]
+enum FormerQuery { Prop, Type }
+
+fn is_prop_former_type<C: Core>(m: &mut C, ty: Expr, fresh: &mut u64) -> Option<bool> {
+    if type_former_level_quick(m, ty).is_some_and(|l| is_zero_level(m, l)) {
+        return Some(true);
+    }
+    let saved = m.lctx();
+    let level = type_former_level_go(m, ty, fresh, FormerQuery::Prop);
+    m.set_lctx(saved);
+    Some(level?.is_some_and(|l| is_zero_level(m, l)))
+}
+
+fn type_former_level_go<C: Core>(m: &mut C, mut ty: Expr, fresh: &mut u64, query: FormerQuery) -> Option<Option<Level>> {
     let mut xs: SmallVec<[Expr; 8]> = SmallVec::new();
     loop {
         match m.st_ref().get(ty) {
@@ -160,7 +175,10 @@ fn type_former_level_go<C: Core>(m: &mut C, mut ty: Expr, fresh: &mut u64) -> Op
             E::Pi(n, bi, d, b) => {
                 let d_inst = if xs.is_empty() { d } else { m.st().instantiate_rev(d, &xs) };
                 *fresh += 1;
-                let fv = m.push_local_raw(n, d_inst, None, bi);
+                let fv = match query {
+                    FormerQuery::Prop => m.push_local(n, d_inst, None, bi, false),
+                    FormerQuery::Type => m.push_local_raw(n, d_inst, None, bi),
+                };
                 xs.push(fv);
                 ty = b;
             }
@@ -297,17 +315,16 @@ fn to_lcnf_visit_app<C: Core>(
         _ => return Some(names.any_expr),
     };
     for &arg in args {
-        let arg_ty = m.infer(arg).ok()?;
-        let level_opt = type_former_level(m, arg_ty, fresh)?;
-        let mapped = match level_opt {
-            Some(lvl) if is_zero_level(m, lvl) => names.erased_expr,
-            Some(_) => to_lcnf_type_go(m, names, arg, fresh)?,
-            None => {
-                if m.is_prop(arg).ok()? {
-                    names.erased_expr
-                } else {
-                    names.any_expr
-                }
+        let mapped = if m.is_prop(arg).ok()? {
+            names.erased_expr
+        } else {
+            let arg_ty = m.infer(arg).ok()?;
+            if is_prop_former_type(m, arg_ty, fresh)? {
+                names.erased_expr
+            } else if type_former_level(m, arg_ty, fresh)?.is_some() {
+                to_lcnf_type_go(m, names, arg, fresh)?
+            } else {
+                names.any_expr
             }
         };
         result = m.st().app(result, mapped);
