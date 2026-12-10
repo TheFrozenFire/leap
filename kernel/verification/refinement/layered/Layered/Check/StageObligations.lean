@@ -98,8 +98,8 @@ theorem PackageCapture.live {entry : parse.Input} {checks : nbe.Store} (p : Pack
   sorry
 
 theorem PackageCapture.knownNew {entry : parse.Input} {checks : nbe.Store} (p : PackageCapture entry checks) (cache : CachedContextOK entry) :
-    nbe.Known.new entry.env p.ctx = Result.ok p.ctx.known := by
-  sorry
+    nbe.Known.new entry.env p.ctx = Result.ok p.ctx.known :=
+  known_new_nonlive (p.live cache)
 
 theorem PackageCapture.resolutions {entry : parse.Input} {checks : nbe.Store} (p : PackageCapture entry checks)
     (cache : KnownResolutions entry.env entry.context entry.context.known) :
@@ -108,8 +108,8 @@ theorem PackageCapture.resolutions {entry : parse.Input} {checks : nbe.Store} (p
 
 theorem PackageCapture.knownOK {entry : parse.Input} {checks : nbe.Store} (p : PackageCapture entry checks)
     (cache : KnownResolutions entry.env entry.context entry.context.known) :
-    KnownOK entry.env p.ctx p.ctx.known := by
-  sorry
+    KnownOK entry.env p.ctx p.ctx.known :=
+  (p.resolutions cache).knownOK
 
 /-- A capture whose context shares the generation of the entry's cached context returns that context. -/
 theorem PackageCapture.same_of_generation {entry : parse.Input} {checks : nbe.Store} (p : PackageCapture entry checks)

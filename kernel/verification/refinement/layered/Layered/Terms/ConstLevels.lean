@@ -151,4 +151,66 @@ theorem const_universe_args_spec {s : scope_backend.Storage} {p : scope_backend.
     rw [hres, smallvec_with_capacity_val hout]
     simp
 
+/-- The packed reader passes the decoded level arguments to its continuation. -/
+theorem with_const_universe_args_spec {R F : Type} {inst : core.ops.function.FnOnce F (Slice U32) R}
+    {s : scope_backend.Storage} {e : U32} {f : F} {r : R} {p : scope_backend.PackedNode} {ls : List U32}
+    (hw : TermStoreWF s) (hp : arenaCell s.packed e.val = some p) (hls : constLevels s p = some ls)
+    (h : scope_backend.Storage.with_const_universe_args inst s e f = Result.ok r) :
+    ∃ args, args.val = ls ∧ inst.call_once f args = Result.ok r := by
+  unfold scope_backend.Storage.with_const_universe_args at h
+  simp only [lift, bind_ok] at h
+  obtain ⟨p', hp', h⟩ := bind_eq_ok h
+  have hPacked := arenaCell_of_index (α := scope_backend.PackedNode) hp'
+  rw [cast_usize_val, hp] at hPacked
+  cases hPacked
+  unfold scope_backend.Storage.with_const_universe_args_from_packed at h
+  obtain ⟨tag, htag, h⟩ := bind_eq_ok h
+  cases tag with
+  | Empty =>
+    simp only [constLevels, dcl_empty htag, ↓reduceIte, Option.some.injEq] at hls
+    subst ls
+    refine ⟨(Std.Array.empty U32).to_slice, rfl, ?_⟩
+    simpa only [lift, bind_ok] using h
+  | Single l =>
+    obtain ⟨hn, hw, hl⟩ := dcl_single htag
+    simp only [constLevels, hn, hw, ↓reduceIte, ne_eq, not_false_eq_true, Option.some.injEq] at hls
+    subst ls; subst hl
+    refine ⟨(Array.make 1#usize [p.b &&& 2147483647#u32] (by simp)).to_slice, rfl, ?_⟩
+    simpa only [lift, bind_ok] using h
+  | Pooled offset =>
+    obtain ⟨v, hv, h⟩ := bind_eq_ok h
+    obtain ⟨args, hargs, h⟩ := bind_eq_ok h
+    have hv' : scope_backend.Storage.const_universe_args_from_packed s p = Result.ok v := by
+      unfold scope_backend.Storage.const_universe_args_from_packed
+      rw [htag, bind_ok]
+      exact hv
+    unfold smallvec.SmallVec.Insts.CoreOpsDerefDerefSlice.deref at hargs
+    cases Result.ok_injective hargs
+    exact ⟨_, const_universe_args_spec hw.level_args hw.levelArgsBound hls hv', h⟩
+
+/-- Scalar views decode without reading a side arena. -/
+theorem view_node_scalar_cell {s : scope_backend.Storage} {e : U32} {view : scope_backend.NodeView}
+    (h : scope_backend.Storage.view_node s e = Result.ok view) :
+    match view with
+    | .Bound i => termCell s e.val = some (.Bound i)
+    | .Free i => termCell s e.val = some (.Free i)
+    | .«Sort» i => termCell s e.val = some (.«Sort» i)
+    | _ => True := by
+  unfold scope_backend.Storage.view_node scope_backend.Storage.view_packed scope_backend.PackedNode.decode_view at h
+  simp only [lift, bind_ok] at h
+  obtain ⟨p, hp, h⟩ := bind_eq_ok h
+  have hcell := arenaCell_of_index (α := scope_backend.PackedNode) hp
+  rw [cast_usize_val] at hcell
+  cases hk : p.kind <;> simp only [hk] at h
+  case Bound | Free | «Sort» =>
+    cases Result.ok_injective h
+    simp only [termCell_eq, hcell, Option.bind_some, packedTerm, hk]
+  case Let | Proj =>
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    trivial
+  all_goals cases Result.ok_injective h; trivial
+
 end Layered.Check
