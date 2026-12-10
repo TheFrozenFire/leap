@@ -115,16 +115,16 @@ theorem intern_name_tables {ev ev' : env.Environment} {key : env.NameKey} {n : U
     {buf buf' : String} {track : Bool}
     (h : env.Environment.intern_name_in ev key buf track = Result.ok (n, ev', buf')) :
     NameTablesOK ev' ∧ (∀ q, nameGet ev' q = nameGet ev q ∨ ∃ d, keyDisplay ev key = Result.ok (some d) ∧ q = d ∧ nameGet ev' q = Result.ok (some n)) ∧
-      arenaCell ev'.name_keys n.val = some key ∧ ArenaExtends ev.name_keys ev'.name_keys := by
-  sorry
+      arenaCell ev'.name_keys n.val = some key ∧ ArenaExtends ev.name_keys ev'.name_keys :=
+  (intern_name_spec hnt h).1
 
 /-- Interning either reads an existing key or builds a display in the
 predecessor arena. In the latter case the display reads its actual prefix. -/
 theorem intern_name_old_or_display {ev ev' : env.Environment} {key : env.NameKey} {n : U32}
     (tables : NameTablesOK ev) {buf buf' : String} {track : Bool}
     (run : env.Environment.intern_name_in ev key buf track = Result.ok (n, ev', buf')) :
-    arenaCell ev.name_keys n.val = some key ∨ ∃ display, keyDisplay ev key = Result.ok (some display) := by
-  sorry
+    arenaCell ev.name_keys n.val = some key ∨ ∃ display, keyDisplay ev key = Result.ok (some display) :=
+  (intern_name_spec tables run).2
 
 #print axioms intern_name_tables
 
@@ -146,7 +146,11 @@ theorem intern_name_facts {ev ev' : env.Environment} {key : env.NameKey} {n : U3
     {buf buf' : String} {track : Bool}
     (h : env.Environment.intern_name_in ev key buf track = Result.ok (n, ev', buf')) :
     internGet ev' key = Result.ok (some n) ∧ ArenaExtends ev.names ev'.names ∧ DeclsKept ev ev' := by
-  sorry
+  obtain ⟨hnt', -, hcell, -⟩ := intern_name_tables hnt h
+  obtain ⟨m, hmv, hm⟩ := hnt'.2.2.2.2.2.2.2.1 n.val key hcell
+  have hmn : m = n := UScalar.eq_of_val_eq hmv
+  rw [hmn] at hm
+  exact ⟨hm, (intern_name_keep h hnt.1).2, intern_name_kept h⟩
 
 #print axioms intern_name_facts
 #print axioms nameKey_clone

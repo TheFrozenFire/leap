@@ -21,7 +21,31 @@ private theorem includes_total {views : parse.views.ModuleViews} {cur owner : U3
     (hClosure : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord views.closures
       (UScalar.cast .Usize cur) = Result.ok closure) :
     ∃ b, parse.views.ModuleViews.includes views cur owner = Result.ok b := by
-  sorry
+  unfold parse.views.ModuleViews.includes
+  simp only [lift, bind_ok, hClosure]
+  obtain ⟨q, hq, _⟩ := UScalar.div_spec (UScalar.cast .Usize owner) (y := 64#usize) (by decide)
+  rw [hq, bind_ok]
+  unfold core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
+  simp only [bind_ok]
+  cases hWord : (alloc.vec.Vec.deref closure).val[q.val]? with
+  | none => exact ⟨false, rfl⟩
+  | some word =>
+    unfold core.option.Option.is_some_and
+      parse.views.ModuleViews.includes.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U64Bool
+      parse.views.ModuleViews.includes.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U64Bool.call_once
+    dsimp only
+    have hRem : ∃ r, owner % 64#u32 = ok r := by
+      change ∃ r, UScalar.rem owner 64#u32 = ok r
+      unfold UScalar.rem
+      have h64 : (64#u32).val = 64 := rfl
+      split
+      · exact ⟨_, rfl⟩
+      · rename_i h; simp [h64] at h
+    obtain ⟨r, hr⟩ := hRem
+    simp only [hr, lift, bind_ok]
+    unfold Shared0U64.Insts.CoreOpsBitBitAndU64U64.bitand
+    simp only [bind_ok]
+    exact ⟨_, rfl⟩
 
 theorem visible_total {views : parse.views.ModuleViews} {n : U32}
     (ownerLookup : ∃ entry, storage.packed.OwnerMap.lookup_entry views.owners n = Result.ok entry)
@@ -29,7 +53,20 @@ theorem visible_total {views : parse.views.ModuleViews} {n : U32}
       ∃ closure, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord views.closures
         (UScalar.cast .Usize cur) = Result.ok closure) :
     ∃ b, parse.views.ModuleViews.visible views n = Result.ok b := by
-  sorry
+  cases hCurrent : views.current with
+  | none => exact ⟨true, by simp [parse.views.ModuleViews.visible, hCurrent]⟩
+  | some cur =>
+    obtain ⟨entry, hOwner⟩ := ownerLookup
+    cases entry with
+    | none =>
+      exact ⟨true, by
+        simp [parse.views.ModuleViews.visible, hCurrent, storage.packed.OwnerMap.owner, hOwner,
+          core.option.Option.map]⟩
+    | some pair =>
+      obtain ⟨owner, row⟩ := pair
+      rw [visible_owned hCurrent hOwner]
+      obtain ⟨_, hCl⟩ := hClosure cur hCurrent
+      exact includes_total (owner := owner) hCl
 
 /-- The unpacked local map supplies a returning route for any raw key,
 including one whose declaration is still absent. -/

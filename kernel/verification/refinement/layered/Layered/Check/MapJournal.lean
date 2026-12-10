@@ -269,7 +269,41 @@ theorem map_insert_spec (hK : LawfulKey E C) {m m' : storage.Map K V} {k : K} {v
     overlay m' = (Function.update (overlay m).1 k (some v), Function.update (overlay m).2 k false) ∧
       m'.flat = m.flat ∧ ∃ es, m'.undo = some { u with entries := es } ∧
         es.val = u.entries.val ++ [(k, (overlay m).1 k, (overlay m).2 k)] := by
-  sorry
+  unfold storage.Map.insert at h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  have hs' : s = .inl () := by
+    split at hs
+    · rw [hu] at hs
+      simp only [core.option.Option.is_none, Option.isNone_some, Bool.false_eq_true, ↓reduceIte] at hs
+      exact (Result.ok_injective hs).symm
+    · exact (Result.ok_injective hs).symm
+  subst hs'
+  simp only at h
+  obtain ⟨i, -, h⟩ := bind_eq_ok h
+  obtain ⟨o, ho, h⟩ := bind_eq_ok h
+  rw [hu] at ho
+  simp only [core.option.Option.as_ref] at ho
+  cases Result.ok_injective ho
+  obtain ⟨uk, huk, h⟩ := bind_eq_ok h
+  simp only [core.option.Option.map,
+    storage.Map.insert.closure.Insts.CoreOpsFunctionFnOnceTupleShared0MapUndoK.call_once, hK.2, bind_tc_ok] at huk
+  cases Result.ok_injective huk
+  obtain ⟨⟨removed, hs1⟩, hrem, h⟩ := bind_eq_ok h
+  obtain ⟨⟨old, hm1⟩, hins, h⟩ := bind_eq_ok h
+  obtain ⟨hr1, hr2⟩ := hs_remove _ E H hK.1 hrem
+  obtain ⟨hl1, hl2⟩ := hm_insert _ E H hK.1 hins
+  obtain ⟨⟨o1, back⟩, ho1, h⟩ := bind_eq_ok h
+  rw [hu] at ho1
+  simp only [core.option.Option.as_mut] at ho1
+  cases Result.ok_injective ho1
+  obtain ⟨⟨mu, ub⟩, hmu, h⟩ := bind_eq_ok h
+  simp only [core.option.Option.unwrapMut0T0] at hmu
+  cases Result.ok_injective hmu
+  obtain ⟨es, hes, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  refine ⟨by simp only [overlay, hl1, hr1], rfl, es, rfl, ?_⟩
+  rw [Leap.Refinement.Models.vec_push_val hes, hl2, hr2]
+  rfl
 
 /-- `Map::commit` (`storage.rs:525-530`) closes the innermost checkpoint, keeping the log for the
 enclosing one. -/
@@ -368,7 +402,32 @@ omit [DecidableEq K] in
 /-- `Map::insert` outside a transaction leaves it outside one, and never writes the flat base. -/
 theorem map_insert_undo_none {m m' : storage.Map K V} {k : K} {v : V} (hu : m.undo = none)
     (h : storage.Map.insert H E SH C P m k v = Result.ok m') : m'.undo = none ∧ m'.flat = m.flat := by
-  sorry
+  unfold storage.Map.insert at h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  cases s with
+  | inr m1 =>
+    cases Result.ok_injective h
+    split at hs
+    · rw [hu] at hs
+      simp only [core.option.Option.is_none, Option.isNone_none, ↓reduceIte] at hs
+      obtain ⟨⟨_, hm⟩, -, hs⟩ := bind_eq_ok hs
+      cases Result.ok_injective hs
+      exact ⟨rfl, rfl⟩
+    · cases Result.ok_injective hs
+  | inl _ =>
+    simp only at h
+    obtain ⟨i, -, h⟩ := bind_eq_ok h
+    obtain ⟨o, ho, h⟩ := bind_eq_ok h
+    rw [hu] at ho
+    simp only [core.option.Option.as_ref] at ho
+    cases Result.ok_injective ho
+    obtain ⟨uk, huk, h⟩ := bind_eq_ok h
+    simp only [core.option.Option.map] at huk
+    cases Result.ok_injective huk
+    obtain ⟨⟨removed, hs1⟩, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨old, hm1⟩, -, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact ⟨hu, rfl⟩
 
 end
 
@@ -504,7 +563,19 @@ theorem journaled_begin {m m' : storage.Map K V} {snaps : List (MapSnap K V)} (h
 theorem journaled_insert (hK : LawfulKey E C) {m m' : storage.Map K V} {k : K} {v : V}
     {snaps : List (MapSnap K V)} (hj : Journaled m snaps) (h : storage.Map.insert H E SH C P m k v = Result.ok m') :
     Journaled m' snaps ∧ m'.flat = m.flat := by
-  sorry
+  cases hu : m.undo with
+  | none =>
+    obtain ⟨hu', hf⟩ := map_insert_undo_none H E SH C hu h
+    exact ⟨(journaled_none hu').mpr ((journaled_none hu).mp hj), hf⟩
+  | some u =>
+    obtain ⟨ho, hf, es, hu', hes⟩ := map_insert_spec H E SH C hK hu h
+    obtain ⟨hp, hF⟩ := (journaled_some hu).mp hj
+    refine ⟨(journaled_some hu').mpr ⟨hp, hF.imp fun lv s hr => ⟨?_, ?_⟩⟩, hf⟩
+    · change lv.2.val ≤ es.val.length
+      rw [hes, List.length_append]
+      exact Nat.le_add_right_of_le hr.1
+    · change (replay (es.val.drop lv.2.val) (overlay m'), lv.1) = s
+      rw [← hr.2, hes, List.drop_append_of_le_length hr.1, replay_append, ho, replay_undo_update]
 
 /-- `Map::commit` closes the innermost checkpoint and keeps the map's state. -/
 theorem journaled_commit {m m' : storage.Map K V} {snaps : List (MapSnap K V)} {s : MapSnap K V}
@@ -612,7 +683,84 @@ transaction it records the key's earlier overlay value and tombstone. -/
 theorem journaled_remove (hK : LawfulKey E C) {m m' : storage.Map K V} {k : K} {b : Bool}
     {snaps : List (MapSnap K V)} (hj : Journaled m snaps) (h : storage.Map.remove H E SH C P m k = Result.ok (b, m')) :
     Journaled m' snaps ∧ m'.flat = m.flat := by
-  sorry
+  unfold storage.Map.remove at h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  cases s with
+  | inr p =>
+    by_cases hf : m.flat = none
+    · by_cases hu : m.undo = none
+      · simp only [core.option.Option.is_none, hf, hu, Option.isNone_none, ↓reduceIte] at hs
+        obtain ⟨⟨o, hm⟩, -, hs1⟩ := bind_eq_ok hs
+        cases Result.ok_injective hs1
+        cases Result.ok_injective h
+        exact ⟨(journaled_none (by rfl)).mpr ((journaled_none hu).mp hj), hf.symm⟩
+      · have hu' : m.undo.isNone = false := by
+          cases hx : m.undo with
+          | none => exact absurd hx hu
+          | some _ => rfl
+        simp only [core.option.Option.is_none, hf, hu', Option.isNone_none, Bool.false_eq_true, ↓reduceIte] at hs
+        cases Result.ok_injective hs
+    · have hf' : m.flat.isNone = false := by
+        cases hx : m.flat with
+        | none => exact absurd hx hf
+        | some _ => rfl
+      simp only [core.option.Option.is_none, hf', Bool.false_eq_true, ↓reduceIte] at hs
+      cases Result.ok_injective hs
+  | inl _ =>
+    simp only at h
+    obtain ⟨b1, -, h1⟩ := bind_eq_ok h
+    cases b1 with
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h1
+      cases Result.ok_injective h1
+      exact ⟨hj, rfl⟩
+    | true =>
+      simp only [↓reduceIte] at h1
+      obtain ⟨rem, hrem, h2⟩ := bind_eq_ok h1
+      obtain ⟨o, -, h3⟩ := bind_eq_ok h2
+      obtain ⟨hs1, hhs1, h4⟩ := bind_eq_ok h3
+      have hset : ∃ bb, setMem hs1 = Function.update (setMem m.removed) k bb := by
+        split at hhs1
+        · obtain ⟨t, ht, hh⟩ := bind_eq_ok hhs1
+          rw [hK.2] at ht
+          cases Result.ok_injective ht
+          obtain ⟨⟨_, hs2⟩, hins, hh2⟩ := bind_eq_ok hh
+          cases Result.ok_injective hh2
+          exact ⟨true, hs_insert _ E H hK.1 hins⟩
+        · cases Result.ok_injective hhs1
+          exact ⟨setMem m.removed k, (Function.update_eq_self _ _).symm⟩
+      have hremv : rem = setMem m.removed k := by
+        rw [hashset_contains _ E H (B := core.borrow.Borrow.Blanket K) (f := id) (fun _ => rfl) H hK.1] at hrem
+        cases Result.ok_injective hrem
+        simp [setMem, fmLook]
+      obtain ⟨⟨old, hm1⟩, hrm, h5⟩ := bind_eq_ok h4
+      obtain ⟨hl1, hl2⟩ := hm_remove _ E H hK.1 hrm
+      obtain ⟨i, -, h6⟩ := bind_eq_ok h5
+      obtain ⟨bb, hbb⟩ := hset
+      cases hu : m.undo with
+      | none =>
+        rw [hu] at h6
+        cases Result.ok_injective h6
+        exact ⟨(journaled_none (by rfl)).mpr ((journaled_none hu).mp hj), rfl⟩
+      | some u =>
+        rw [hu] at h6
+        obtain ⟨t, ht, h7⟩ := bind_eq_ok h6
+        rw [hK.2] at ht
+        cases Result.ok_injective ht
+        obtain ⟨v, hv, h8⟩ := bind_eq_ok h7
+        cases Result.ok_injective h8
+        obtain ⟨hp, hF⟩ := (journaled_some hu).mp hj
+        have ho : (fmLook hm1.contents, setMem hs1) =
+            (Function.update (overlay m).1 k none, Function.update (overlay m).2 k bb) := by
+          rw [hl1, hbb]
+          rfl
+        refine ⟨(journaled_some (u := { u with entries := v }) (by rfl)).mpr ⟨hp, hF.imp fun lv s hr => ⟨?_, ?_⟩⟩, rfl⟩
+        · change lv.2.val ≤ v.val.length
+          rw [Leap.Refinement.Models.vec_push_val hv, List.length_append]
+          exact Nat.le_add_right_of_le hr.1
+        · change (replay (v.val.drop lv.2.val) (fmLook hm1.contents, setMem hs1), lv.1) = s
+          rw [ho, ← hr.2, Leap.Refinement.Models.vec_push_val hv, List.drop_append_of_le_length hr.1, replay_append,
+            replay_undo_restore (overlay m) k none bb hl2 hremv]
 
 end
 
@@ -628,7 +776,20 @@ theorem map_get_overlay (hE : LawfulEq E) (m : storage.Map K V) (q : K) :
       | some v => Result.ok (some v)
       | none => if m.flat.isNone then Result.ok none else if setMem m.removed q then Result.ok none
         else storage.Map.get_base H E SH H E SH (core.borrow.Borrow.Blanket K) P m q := by
-  sorry
+  unfold storage.Map.get
+  rw [hashmap_get _ E H (f := id) (fun _ => rfl) H hE, bind_ok]
+  simp only [id_eq, find_eq_fmLook, Option.map_map]
+  cases fmLook m.«local».contents q with
+  | some v => rfl
+  | none =>
+    simp only [Option.map_none, core.option.Option.is_none]
+    by_cases hfl : m.flat.isNone = true
+    · simp only [hfl, ↓reduceIte]
+    · simp only [Bool.not_eq_true] at hfl
+      simp only [hfl, Bool.false_eq_true, ↓reduceIte]
+      rw [hashset_contains _ E H (f := id) (fun _ => rfl) H hE, bind_ok]
+      simp only [id_eq, find_eq_fmLook, setMem, Option.isSome_map]
+      by_cases hc : (fmLook m.removed.map.contents q).isSome = true <;> simp only [hc, ↓reduceIte]
 
 /-- A lookup after `Map::remove` (`storage.rs:497-517`) finds nothing at the removed key and the earlier
 lookup elsewhere. -/

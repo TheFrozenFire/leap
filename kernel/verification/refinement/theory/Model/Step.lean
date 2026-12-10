@@ -808,7 +808,7 @@ private theorem cone_refs_mem {sp : List Name} {before : List Entry} {d : Decl} 
         (d.mentions ++ sp ++ rs.flatMap Row.refs)).contains r.name) (logical before)
     omega
 
-private theorem reads_mentions_in_dom {ζ : Metalean.Sigs} {E : Metalean.Env ζ}
+theorem reads_mentions_in_dom {ζ : Metalean.Sigs} {E : Metalean.Env ζ}
     {R : Metalean.HeadRuleSet ζ}
     {pre : Quiver.Hom Metalean.Checker.Value.punitEnv.as E.as}
     {ρ : Roles E pre} {ps : List Name} {hnd : ps.Nodup}

@@ -253,7 +253,12 @@ theorem checker_with_safety_fields {t : term.Terms} {ev : env.Environment} {ctx 
     (h : check.Checker.with_safety t ev ctx s params unsafe_ = Result.ok ck) :
     ck.en.t = t ∧ ck.en.env = ev ∧ ck.en.context = ctx ∧ nbe.Known.new ev ctx = Result.ok ck.en.known ∧
       ck.en.packed.val = [] ∧ ck.en.extra.val = [] ∧ ck.en.locals.val = [] ∧ ck.gadgets = none := by
-  sorry
+  unfold check.Checker.with_safety at h
+  obtain ⟨store1, -, h⟩ := bind_eq_ok h
+  obtain ⟨en, hnew, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, -⟩ := engine_new_fields hnew
+  exact ⟨h1, h2, h3, h4, h5, h6, h7, rfl⟩
 
 /-- `Checker::with_safety` after earlier work on an engine `M`: over terms and an environment that
 extend `M`'s, the checker's engine satisfies `Inv` and `OuterOK` in a world extending `M`'s. -/

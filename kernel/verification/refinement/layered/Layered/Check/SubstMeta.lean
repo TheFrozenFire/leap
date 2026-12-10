@@ -66,13 +66,48 @@ private theorem single_growth {L : verified_arena.Arena level_ast.Univ} {a b : s
     te tv ⟨hok, hargs⟩ he hv
   exact result.2.1.2
 
+private theorem set_arguments_growth {a b : scope_backend.Storage} {vs : alloc.vec.Vec U32}
+    (h : scope_backend.Storage.set_arguments a vs = Result.ok b) : StorageGrowth a b := by
+  unfold scope_backend.Storage.set_arguments at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  split at h
+  · cases Result.ok_injective h
+    exact .refl _
+  · obtain ⟨_, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩
+
 private theorem many_growth {L : verified_arena.Arena level_ast.Univ} {a b : scope_backend.Storage}
     {e : U32} {vs : alloc.vec.Vec U32} {o : Option U32} {te : RawTerm} {args : List RawTerm}
     (hok : StoreOK L a) (he : RawTermDenotes (termCell a) e te)
     (hv : List.Forall₂ (RawTermDenotes (termCell a)) vs.val args)
     (call : scope_backend.Storage.many a e vs = Result.ok (o, b)) :
     StorageGrowth a b := by
-  sorry
+  unfold scope_backend.Storage.many at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  split at call
+  · cases Result.ok_injective call
+    exact .refl _
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  split at call
+  · cases Result.ok_injective call
+    exact .refl _
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  split at call
+  · obtain ⟨_, _, call⟩ := bind_eq_ok call
+    obtain ⟨v, atIndex, call⟩ := bind_eq_ok call
+    obtain ⟨raw, den⟩ := forall2_mem_left hv v (List.mem_of_getElem? (Layered.Nbe.vec_index atIndex))
+    exact single_growth hok he den call
+  · obtain ⟨a', setArgs, call⟩ := bind_eq_ok call
+    obtain ⟨hok', hframes, hvalues⟩ := set_arguments_ok hok (forall2_mem_left hv) setArgs
+    have hargs : List.Forall₂ (RawTermDenotes (termCell a')) a'.values.val args := by
+      rw [hvalues]
+      exact hv.imp (fun _ _ h => h.mono hframes.cells)
+    have result := scope_engine_block_sound (growthStoreContract L args) a' e 0#u32 o b call te
+      ⟨hok', hargs⟩ (he.mono hframes.cells)
+    exact (set_arguments_growth setArgs).trans result.2.1.2
 
 theorem terms_subst_many_growth {a b : term.Terms} {e i : U32} {vs : Slice U32}
     {te : RawTerm} {args : List RawTerm} (hok : StoreOK a.u.levels a.scope)
