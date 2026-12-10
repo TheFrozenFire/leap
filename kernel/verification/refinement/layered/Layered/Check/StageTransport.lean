@@ -197,7 +197,45 @@ theorem block_families_validated {inds : List inductive.Ind} {ils : List U32} {d
     (∀ n ∈ inds.map (·.d.name), arenaCell ev.names n.val = some (toStr "Nat") →
       ∃ ind ∈ inds, ind.params = 0#usize ∧ ∃ z s, ind.ctors.val = [z, s] ∧
         arenaCell ev.names z.val = some (toStr "Nat.zero") ∧ arenaCell ev.names s.val = some (toStr "Nat.succ")) := by
-  sorry
+  -- the row of each family is its metadata row
+  have hrow : ∀ n ∈ inds.map (·.d.name), ∃ ik ∈ inds.zip ils, ∃ ident d, ik.1.d.name = n ∧
+      d = { ik.1.d with
+        kind := (env.Kind.Inductive ik.1.params ik.1.indices ik.1.ctors recursive reflexive 0#usize ik.1.all res ik.2),
+        identity := some ident } ∧
+      ∃ (t t' : term.Terms) (ctx : synthetic.Context), builtins.validate t ev ctx d = Result.ok (.Ok (), t') := by
+    intro n hn
+    obtain ⟨d, hd, t, t', ctx, hv⟩ := hval n hn
+    obtain ⟨ind, hind, rfl⟩ := List.mem_map.mp hn
+    rcases foldl_update_mem_or (·.name) (fun x => x) dsMeta base _ d hd with ⟨x, hx, hxn, rfl⟩ | ⟨-, hne⟩
+    · obtain ⟨ik, hik, ident, rfl⟩ := forall₂_mem_right' hMeta hx
+      exact ⟨ik, hik, ident, _, hxn, rfl, t, t', ctx, hv⟩
+    · exfalso
+      obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hind
+      have hj' : j < ils.length := by rw [hils]; exact hj
+      have hmem : (inds[j], ils[j]) ∈ inds.zip ils := by
+        have := List.getElem_mem (l := inds.zip ils) (n := j) (by simp only [List.length_zip]; omega)
+        simpa using this
+      obtain ⟨y, hy, ident, rfl⟩ := forall₂_mem_left_mem hMeta hmem
+      exact hne _ hy rfl
+  refine ⟨fun n hn text htx => ?_, fun n hn htx => ?_⟩
+  · obtain ⟨ik, -, ident, d, hikn, rfl, t, t', ctx, hv⟩ := hrow n hn
+    refine family_text_not_ctor (d := { ik.1.d with
+        kind := (env.Kind.Inductive ik.1.params ik.1.indices ik.1.ctors recursive reflexive 0#usize ik.1.all res ik.2),
+        identity := some ident })
+      (Layered.Terms.arena_index_of_cell hw (by rw [Layered.Terms.cast_usize_val]; simp only; rw [hikn]; exact htx)) hv
+      ⟨_, _, _, _, _, _, _, _, _, rfl⟩
+  · obtain ⟨ik, hik, ident, d, hikn, rfl, t, t', ctx, hv⟩ := hrow n hn
+    obtain ⟨cs, r1, r2, r3, all, r4, r5, hk, z, s, hzs, hz, hs⟩ :=
+      nat_family_shape (Layered.Terms.arena_index_of_cell hw (by rw [Layered.Terms.cast_usize_val]; simp only; rw [hikn]; exact htx)) hv
+    simp only [env.Kind.Inductive.injEq] at hk
+    obtain ⟨hp, -, hc, -⟩ := hk
+    refine ⟨ik.1, (List.of_mem_zip hik).1, hp, z, s, ?_, ?_, ?_⟩
+    · rw [hc]
+      simpa only [alloc.vec.Vec.deref, alloc.vec.Vec.val, Slice.from_val] using hzs
+    · have hc := Layered.Terms.arenaCell_of_index (α := alloc.sync.Arc Str) hz
+      simpa only [Layered.Terms.cast_usize_val] using hc
+    · have hc := Layered.Terms.arenaCell_of_index (α := alloc.sync.Arc Str) hs
+      simpa only [Layered.Terms.cast_usize_val] using hc
 
 theorem ascii_of {s : String} (h : s.toList.all (fun c => decide (c.toNat < 128)) = true) :
     ∀ c ∈ s.toList, c.toNat < 128 := fun c hc => by
