@@ -87,19 +87,18 @@ private theorem ruleRank_eq {nodes : scope_backend.Storage}
   rw [selected.functional read]
 
 /-- A physical cell is decoded at its numeric handle in the same store. -/
-theorem ArenasOK.decodeAt {L : verified_arena.Arena level_ast.Univ}
+theorem StoreOK.decodeAt {L : verified_arena.Arena level_ast.Univ}
     {nodes : scope_backend.Storage}
-    {metas : verified_arena.Arena scope_backend.Meta}
-    (store : ArenasOK L nodes metas) {i : Nat} {n : expr_ast.Node}
+    (store : StoreOK L nodes) {i : Nat} {n : expr_ast.Node}
     (atSlot : termCell nodes i = some n) :
     ∃ (key : U32) (tree : RawTerm), key.val = i ∧ RawTermDenotes (termCell nodes) key tree := by
   sorry
 
 /-- Every occupied slot has bounded rank, with strict descent at the actual
 function and lambda-body cells. This uses the store's decodings. -/
-theorem ArenasOK.ruleRank_spec {L : verified_arena.Arena level_ast.Univ}
-    {nodes : scope_backend.Storage} {metas : verified_arena.Arena scope_backend.Meta}
-    (store : ArenasOK L nodes metas) :
+theorem StoreOK.ruleRank_spec {L : verified_arena.Arena level_ast.Univ}
+    {nodes : scope_backend.Storage}
+    (store : StoreOK L nodes) :
     (∀ {i f x}, termCell nodes i = some (.App f x) →
       ruleRank nodes f.val < ruleRank nodes i ∧ (termCell nodes f.val).isSome) ∧
     (∀ {i ty b}, termCell nodes i = some (.Lam ty b) →
@@ -162,9 +161,9 @@ private theorem physicalChild {nodes : Nat → Option expr_ast.Node} {key : U32}
 /-- Supplies the occupied descendants, spine ranks and arena bound for the
 physical specialization of rule placement. The virtual case uses its own
 section-table traversal order. -/
-theorem ArenasOK.physicalRuleRanks {L : verified_arena.Arena level_ast.Univ}
-    {nodes : scope_backend.Storage} {metas : verified_arena.Arena scope_backend.Meta}
-    (store : ArenasOK L nodes metas) (cells : Cells Nat)
+theorem StoreOK.physicalRuleRanks {L : verified_arena.Arena level_ast.Univ}
+    {nodes : scope_backend.Storage}
+    (store : StoreOK L nodes) (cells : Cells Nat)
     (nodeView : ∀ i, cells.node i = (termCell nodes i).map physicalNodeV)
     (nodeBound : cells.nodeCount = termLen nodes) {rhs : Nat}
     (root : (cells.node rhs).isSome) :

@@ -76,25 +76,15 @@ abbrev addAuxInput
 macro "decls_close" : tactic =>
   `(tactic| (clear_steps; (try simp only [DeclsKept, addAuxInput] at *); (try casesm* _ ∧ _); (try casesm* _ ∨ _) <;> simp_all))
 
-/-- A capture of the input's context keeps its environment. -/
-theorem input_context_env {inp out : parse.Input} {ctx : synthetic.Context}
-    (h : parse.views.Input.context inp = Result.ok (ctx, out)) : out.env = inp.env := by
-  sorry
-
-/-- Selecting a package store keeps the environment. -/
-theorem package_store_env {inp taken : parse.Input} {ctx : synthetic.Context} {store : nbe.Store}
-    (h : parse.Input.package_store inp ctx = Result.ok (store, taken)) : taken.env = inp.env := by
-  sorry
-
 theorem nested_auxiliary_name_loop_decls (j : U32) :
-    ∀ (self : inductive.Nested) (input : parse.Input) (out : U32 × inductive.Nested × parse.Input),
-      inductive.Nested.auxiliary_name_loop self input j = Result.ok out → DeclsKept input.env out.2.2.env := by
+    ∀ (self : inductive.Nested) (input : parse.Input) (out : inductive.Nested × parse.Input × U32),
+      inductive.Nested.auxiliary_name_loop self input j = Result.ok out → DeclsKept input.env out.2.1.env := by
   sorry
 
 theorem nested_auxiliary_name_loop_decls' {self : inductive.Nested} {input : parse.Input}
-    {j : U32} {out : U32 × inductive.Nested × parse.Input}
+    {j : U32} {out : inductive.Nested × parse.Input × U32}
     (h : inductive.Nested.auxiliary_name_loop self input j = Result.ok out) :
-    DeclsKept input.env out.2.2.env := by
+    DeclsKept input.env out.2.1.env := by
   sorry
 
 theorem nested_instantiate_params_decls {ns : inductive.Nested} {s s' : parse.Input}
@@ -116,7 +106,7 @@ theorem nested_instantiate_params_decls {ns : inductive.Nested} {s s' : parse.In
 theorem nested_bind_decls {ns : inductive.Nested} {s s' : parse.Input} {e : U32} {b : Bool} {r0}
     (hb : inductive.Nested.bind ns s e b = Result.ok (r0, s')) : DeclsKept s.env s'.env := by
   unfold inductive.Nested.bind at hb
-  unwind hb using [input_context_env, package_store_env]
+  unwind hb using []
   all_goals (cases Result.ok_injective hb; decls_close)
 
 theorem nested_add_auxiliary_ctor_decls {self : inductive.Nested} {input : parse.Input}
@@ -157,28 +147,27 @@ theorem nested_add_auxiliary_decls {ns0 ns1 : inductive.Nested} {s0 s1 : parse.I
     DeclsKept s0.env s1.env := by
   sorry
 
-theorem replace_uncached_loop_decls (e f : U32) (args : small_args.Arguments)
-    (n n1 : U32) (us : expr_ast.universe_args.UniverseArgs) (d : alloc.sync.Arc env.Decl)
-    (params i : Usize) (v : alloc.vec.Vec U32) (b b1 : Bool) (i1 : Usize)
-    (all : alloc.vec.Vec U32) (i2 i3 i4 : U32) (v1 : alloc.vec.Vec U32) (i5 : U32)
-    (b2 b3 : Bool) (o : Option (alloc.sync.Arc env.Identity)) (np : Usize)
-    (names : alloc.vec.Vec U32) (nested : U32) :
+theorem replace_uncached_loop_decls (e f n : U32) (empty : Bool) (np : Usize) (f1 n1 : U32) (empty1 : Bool)
+    (np1 : Usize) (args : small_args.Arguments) (d : alloc.sync.Arc env.Decl) (all : alloc.vec.Vec U32) (i : U32)
+    (v : alloc.vec.Vec U32) (i1 : U32) (i2 i3 : Usize) (v1 : alloc.vec.Vec U32) (b b1 : Bool) (i4 : Usize)
+    (i5 i6 : U32) (b2 b3 : Bool) (o : Option (alloc.sync.Arc env.Identity))
+    (us : smallvec.SmallVec (Array U32 4#usize) U32) (nested : U32) :
     ∀ (self : inductive.Nested) (input : parse.Input) (result : Option U32) («at» : Usize)
       (out : core.result.Result U32 (error_ast.Error error.Diagnostic) × inductive.Nested × parse.Input),
-      inductive.Nested.replace_uncached_loop self input e f args n n1 us d params i v b b1 i1
-        all i2 i3 i4 v1 i5 b2 b3 o np names nested result «at» = Result.ok out →
+      inductive.Nested.replace_uncached_loop self input e f n empty np f1 n1 empty1 np1 args d all i v i1 i2 i3
+        v1 b b1 i4 i5 i6 b2 b3 o us nested result «at» = Result.ok out →
       DeclsKept input.env out.2.2.env := by
   sorry
 
 theorem replace_uncached_loop_decls' {self : inductive.Nested} {input : parse.Input}
-    {e f : U32} {args : small_args.Arguments} {n n1 : U32} {us : expr_ast.universe_args.UniverseArgs}
-    {d : alloc.sync.Arc env.Decl} {params i : Usize} {v : alloc.vec.Vec U32} {b b1 : Bool}
-    {i1 : Usize} {all : alloc.vec.Vec U32} {i2 i3 i4 : U32} {v1 : alloc.vec.Vec U32} {i5 : U32}
-    {b2 b3 : Bool} {o : Option (alloc.sync.Arc env.Identity)} {np : Usize}
-    {names : alloc.vec.Vec U32} {nested : U32} {result : Option U32} {«at» : Usize}
+    {e f n : U32} {empty : Bool} {np : Usize} {f1 n1 : U32} {empty1 : Bool} {np1 : Usize}
+    {args : small_args.Arguments} {d : alloc.sync.Arc env.Decl} {all : alloc.vec.Vec U32} {i : U32}
+    {v : alloc.vec.Vec U32} {i1 : U32} {i2 i3 : Usize} {v1 : alloc.vec.Vec U32} {b b1 : Bool} {i4 : Usize}
+    {i5 i6 : U32} {b2 b3 : Bool} {o : Option (alloc.sync.Arc env.Identity)}
+    {us : smallvec.SmallVec (Array U32 4#usize) U32} {nested : U32} {result : Option U32} {«at» : Usize}
     {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × inductive.Nested × parse.Input}
-    (h : inductive.Nested.replace_uncached_loop self input e f args n n1 us d params i v b b1 i1
-        all i2 i3 i4 v1 i5 b2 b3 o np names nested result «at» = Result.ok out) :
+    (h : inductive.Nested.replace_uncached_loop self input e f n empty np f1 n1 empty1 np1 args d all i v i1 i2 i3
+        v1 b b1 i4 i5 i6 b2 b3 o us nested result «at» = Result.ok out) :
     DeclsKept input.env out.2.2.env := by
   sorry
 

@@ -90,7 +90,7 @@ theorem Kept.flag (a : parse.Input) (b : Bool) : Kept a { a with string_package 
 theorem Kept.typed {a b : parse.Input} (h : Kept a b) : TypedFrame b a := fun rows _ hc =>
   have hb := h.1
   ⟨⟨rows, hc.sameBody hb⟩, h.2, hb.base, ContextProgress.of_eq hb.context hb.generations,
-    fun c => c.congr hb.env hb.context hb.generations hb.contextReset hb.contextSource hb.views,
+    fun c => c.congr hb.env hb.context hb.generations hb.views,
     by rw [hb.t]; exact TermsPrefix.refl _, by rw [hb.env]; exact NamesPrefix.refl _,
     fun _ _ hd _ => by rw [hb.env]; exact hd, fun _ hj => by rw [hb.env]; exact hj,
     fun _ s hs => by unfold DepUndoOK at hs ⊢; rw [hb.dependencies, hb.dependencyUndo]; exact hs⟩
