@@ -1752,7 +1752,45 @@ theorem inductive_add_typed_generate_inner
           (alloc.vec.Vec.deref ils) = Result.ok input5 ∧
         inductive.validate_all input5 used1 = Result.ok (.Ok (), after) ∧
         ∀ n, n ∈ blockNames inds.val ctors.val ([]) ∨ n ∈ decls.val.map (·.name) → SetMem used1 n) := by
-  sorry
+  obtain ⟨inds, ctors, header, input1, hcheck, his, hcs, hnames, hnp, heq, hxN, hxL, hs1, hl1, hi1,
+    hEnv1, hKnown1, hnt1⟩ :=
+    add_typed_block_ok nativeAuthorizedFrame hokI hlwI hinstI hEI hKI hntI h
+  have env1 : input1.env = input.env := by rw [heq]
+  have ctx1 : input1.context = input.context := by rw [heq]
+  have views1 : input1.views = input.views := by rw [heq]
+  have hc1 : input1.env.compact_name_intern = none := env1.symm ▸ hcI
+  have map1 : NameMapTotal input1.env := env1.symm ▸ names
+  have route1 := route.of_frame views1 (fun text _ => by rw [env1])
+  have cache1 : CachedContextOK input1 := by
+    obtain ⟨resolved, dead, hgen, spelled⟩ := cached
+    rw [heq]
+    refine ⟨resolved, dead, hgen, fun text htext o ho => ?_⟩
+    exact spelled text htext o ho
+  have closed1 : DeclsClosed input1.t input1.env := env1.symm ▸ hclosed.grow hEI hxN
+  have rowsKept : RowsKept input.env input.env := fun _ d hd => ⟨d, hd, RowKept.refl d⟩
+  have check1 : HolderOK input1.t input1.env input1.package_verdicts.1 input1.package_verdicts.2 := by
+    rw [heq]
+    exact checks.grow hxN hxL (IndexExtends.refl _) (IndexExtends.refl _) rowsKept
+  have base1 : HolderOK input1.t input1.env input1.base_verdicts.1 input1.base_verdicts.2 := by
+    rw [heq]
+    exact base.grow hxN hxL (IndexExtends.refl _) (IndexExtends.refl _) rowsKept
+  rw [← ctx1] at hEnv1 hKnown1
+  obtain ⟨store, recorded, after, checked, htake, hwith, hout, henvRec, hnodesRec, hlevelsRec,
+    input3, recnames, out4, decls, recursive, reflexive, nested, res, ils, checks1, i0, hi0, hic, hcc,
+    hnodup, hfresh, him, hcm, hlen, hrecf, ht3, hp3, hn3, he3, hk3, hcache3, hmap3, hroute3, hholder3,
+    hbase3, hnt3, hgood3, hdep3, hs3, hl3, hi3, hxN3, hxL3, hreserve, hgenerate, hflat, htail, calls, _⟩ :=
+    check_block_generated_ok hRA hbv vf hs1 hl1 hi1 hEnv1 hKnown1 cache1 closed1 map1 route1 check1 base1
+      hnt1 hc1 hnp hcheck
+  have hreserve' : ∃ input1' : parse.Input, input1'.t = recorded.t ∧ input1'.env = input1.env ∧
+      input1'.package_verdicts = recorded.package_verdicts ∧
+      inductive.reserved_recursor_names input1' (alloc.vec.Vec.deref header.names) = Result.ok (recnames, input3) := by
+    obtain ⟨inp, hframe, hres⟩ := hreserve
+    exact ⟨inp, hframe.2.1, hframe.1.trans henvRec, hframe.2.2.1, hres⟩
+  exact ⟨inds, ctors, header, input1, store, recorded, after, checked, input3, recnames, out4,
+    decls, recursive, reflexive, nested, res, ils, checks1, i0, hcheck, his, hcs, hnames, hnp, heq,
+    hxN, hxL, htake, hwith, hout, henvRec, hnodesRec, hlevelsRec, hi0, hic, hcc, hnodup, hfresh,
+    him, hcm, hlen, hrecf, ht3, hp3, hn3, he3, hk3, hcache3, hmap3, hroute3, hholder3, hbase3, hnt3,
+    hgood3, hdep3, hs3, hl3, hi3, hxN3, hxL3, hreserve', hgenerate, hflat, htail, calls⟩
 
 private theorem cast_ctx_teleWF {ζ : Sigs} {E : Env ζ} {ℓ₁ ℓ₂ n₁ n₂ m₁ m₂ : Nat}
     {P : Level ℓ₁ → Prop} {Q : Level ℓ₂ → Prop}
