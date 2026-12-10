@@ -134,7 +134,9 @@ theorem replace {inp out : parse.Input} {d : env.Decl} (T : P inp)
 theorem insert_decl {inp out : parse.Input} {d : env.Decl}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} (T : P inp)
     (h : parse.Input.insert_decl inp d = Result.ok (r, out)) : P out := by
-  sorry
+  unfold parse.Input.insert_decl at h
+  obtain ⟨arc, -, h⟩ := bind_eq_ok h
+  exact hP.insertDecl T h
 
 end TrackPred
 
