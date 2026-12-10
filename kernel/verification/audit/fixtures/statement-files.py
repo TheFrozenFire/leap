@@ -13,6 +13,7 @@ SOUNDNESS = "src/LeapRefinement/Statement/Soundness.lean"
 READS = "src/LeapRefinement/Statement/Reads.lean"
 READING = "src/LeapRefinement/Statement/Reading.lean"
 KERNEL_API = "src/LeapRefinement/Statement/KernelAPI.lean"
+HOST = "src/LeapRefinement/Statement/Host.lean"
 
 
 def reader(edits):
@@ -94,4 +95,6 @@ reject("identical blob row twice", {MANIFEST: lambda t: t + next(
     line for line in t.splitlines() if line.startswith(THEOREM + "\tblob\t")) + "\n"},
        "exactly one blob row for each statement file")
 reject("line endings", {THEOREM: lambda t: t.replace("\n", "\r\n")}, "differs from the reviewed blob")
+reject("caller premise weakened", {HOST: replaced("Borrowing D log ∧ ReturnPairing log", "ReturnPairing log")},
+       "differs from the reviewed blob")
 print("all planted changes rejected")
