@@ -25,14 +25,31 @@ private theorem schema_type {W G Δ en en' pi level} (inv : Inv W G Δ en)
     (call : nbe.Engine.check_decl_type en pi = Result.ok (.Ok level, en')) :
     ∃ G', EnginePost W G Δ en en' G' ∧ ∃ τ u, ∀ Δ', ScopeFrame G'.locals Δ Δ' →
       Derives W Δ' (.infer .full CEnv.empty pi τ) ∧ Derives W Δ' (.whnf τ (.sort u)) := by
-  sorry
-
+  unfold nbe.Engine.check_decl_type at call
+  obtain ⟨⟨verdict, next⟩, run, diag⟩ := bind_eq_ok call
+  cases verdict with
+  | Err err => obtain ⟨_, impossible⟩ := verdict_err (f := err) diag; cases impossible
+  | Ok result =>
+    obtain ⟨ident, rfl⟩ := verdict_ok diag
+    obtain ⟨G', post, evidence, -⟩ := check_telescope_sound W inv run
+    obtain ⟨τ, u, _, infers, normalizes⟩ := evidence result rfl
+    have allowed : (evalOrigin W Δ G.handles nbe.ROOT pi).Allows Δ :=
+      evalOrigin_allows_of_env (by rw [inv.cache.substRootsOrigin.1]; trivial)
+    exact ⟨G', post, τ, u, fun frame scope => ⟨ScopedEvidence.replay post.inv.frame.scopeEntry
+      infers allowed frame scope, Evidence.replay normalizes allowed frame scope⟩⟩
 private theorem schema_value {W G Δ en en' l pi} (inv : Inv W G Δ en)
     (call : nbe.Engine.check_decl_value en l pi = Result.ok (.Ok true, en')) :
     ∃ G', EnginePost W G Δ en en' G' ∧
       ∀ Δ', ScopeFrame G'.locals Δ Δ' → Derives W Δ' (.checkValue true CEnv.empty l pi) := by
-  sorry
-
+  unfold nbe.Engine.check_decl_value at call
+  obtain ⟨⟨verdict, next⟩, run, diag⟩ := bind_eq_ok call
+  cases verdict with
+  | Err err => obtain ⟨_, impossible⟩ := verdict_err (f := err) diag; cases impossible
+  | Ok b =>
+    obtain ⟨ident, rfl⟩ := verdict_ok diag
+    cases ident
+    obtain ⟨G', post, checked, -⟩ := check_value_sound W inv run
+    exact ⟨G', post, ScopedEvidence.replay post.inv.frame.scopeEntry (checked rfl) rfl⟩
 /-- All checks after the builders preserve their terms, with a certificate in the returned local table. -/
 theorem holds_certificate {v out : native.Verifier} {ctx : Slice (U32 × U32)} {ty lhs rhs : U32}
     (call : native.Verifier.holds v ctx ty lhs rhs = Result.ok (some (), out)) :

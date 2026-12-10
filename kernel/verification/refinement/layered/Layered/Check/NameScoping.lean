@@ -156,8 +156,8 @@ def NamesFresh (W : World) (S : U32 → Bool) : Prop :=
 
 theorem RawNamed.mono {nodes nodes' : scope_backend.Storage} {e : U32} {S : U32 → Bool}
     (h : RawNamed nodes e S) (hx : TermArenasExtend nodes nodes') : RawNamed nodes' e S := by
-  sorry
-
+  obtain ⟨raw, hr, hn⟩ := h
+  exact ⟨raw, hr.mono hx.cells, hn⟩
 theorem RawNamed.of_raw {nodes : scope_backend.Storage} {e : U32} {raw : RawTerm} {S : U32 → Bool}
     (h : RawNamed nodes e S) (hr : RawTermDenotes (termCell nodes) e raw) : ∀ c, ConstIn c raw → S c = false := by
   obtain ⟨raw', hr', hn⟩ := h
@@ -210,8 +210,16 @@ theorem LocalsScoped.add {nodes : scope_backend.Storage} {L : List (U32 × Optio
     (hk : L[k]? = some (ty, val)) (hty : RawScoped nodes ty (fun i => F i ∧ i < k))
     (hval : ∀ e, val = some e → RawScoped nodes e (fun i => F i ∧ i < k)) :
     LocalsScoped nodes L (fun i => F i ∨ i = k) := by
-  sorry
-
+  intro k' ty' val' hk' hF'
+  by_cases hFk : F k'
+  · obtain ⟨h1, h2⟩ := h k' ty' val' hk' hFk
+    have hm : ∀ i, (F i ∧ i < k') → (F i ∨ i = k) ∧ i < k' := fun i hi => ⟨.inl hi.1, hi.2⟩
+    exact ⟨h1.mono (TermArenasExtend.refl _) hm, fun e he => (h2 e he).mono (TermArenasExtend.refl _) hm⟩
+  · obtain rfl := hF'.resolve_left hFk
+    rw [hk] at hk'
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hk')
+    have hm : ∀ i, (F i ∧ i < k') → (F i ∨ i = k') ∧ i < k' := fun i hi => ⟨.inl hi.1, hi.2⟩
+    exact ⟨hty.mono (TermArenasExtend.refl _) hm, fun e he => (hval e he).mono (TermArenasExtend.refl _) hm⟩
 theorem LocalsNamed.mono {nodes : scope_backend.Storage} {L : List (U32 × Option U32)}
     {S : U32 → Bool} {F F' : Nat → Prop} (h : LocalsNamed nodes L S F) (hF : ∀ i, F' i → F i) :
     LocalsNamed nodes L S F' := fun k ty val hk hFk => h k ty val hk (hF k hFk)
