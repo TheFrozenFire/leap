@@ -1216,27 +1216,26 @@ axiom std.fs.File.Insts.CoreIoSeekSeek.seek
     Name pattern: [std::fs::{std::fs::OpenOptions}::new]
     Visibility: public -/
 @[rust_fun "std::fs::{std::fs::OpenOptions}::new"]
-axiom std.fs.OpenOptions.new : Result std.fs.OpenOptions
+def std.fs.OpenOptions.new : Result std.fs.OpenOptions :=
+  ok ⟨false, false, false, false, false, false⟩
 
 /-- [std::fs::{std::fs::OpenOptions}::write]:
     Source: '/rustc/library/std/src/fs.rs', lines 1952:4-1952:53
     Name pattern: [std::fs::{std::fs::OpenOptions}::write]
     Visibility: public -/
 @[rust_fun "std::fs::{std::fs::OpenOptions}::write"]
-axiom std.fs.OpenOptions.write
-  :
-  std.fs.OpenOptions → Bool → Result (std.fs.OpenOptions × (std.fs.OpenOptions
-    → std.fs.OpenOptions))
+def std.fs.OpenOptions.write (o : std.fs.OpenOptions) (b : Bool) :
+    Result (std.fs.OpenOptions × (std.fs.OpenOptions → std.fs.OpenOptions)) :=
+  ok ({ o with writeFlag := b }, fun o' => o')
 
 /-- [std::fs::{std::fs::OpenOptions}::create_new]:
     Source: '/rustc/library/std/src/fs.rs', lines 2088:4-2088:63
     Name pattern: [std::fs::{std::fs::OpenOptions}::create_new]
     Visibility: public -/
 @[rust_fun "std::fs::{std::fs::OpenOptions}::create_new"]
-axiom std.fs.OpenOptions.create_new
-  :
-  std.fs.OpenOptions → Bool → Result (std.fs.OpenOptions × (std.fs.OpenOptions
-    → std.fs.OpenOptions))
+def std.fs.OpenOptions.create_new (o : std.fs.OpenOptions) (b : Bool) :
+    Result (std.fs.OpenOptions × (std.fs.OpenOptions → std.fs.OpenOptions)) :=
+  ok ({ o with createNewFlag := b }, fun o' => o')
 
 /-- [std::fs::{std::fs::OpenOptions}::open]:
     Source: '/rustc/library/std/src/fs.rs', lines 2137:4-2137:67
@@ -1276,15 +1275,16 @@ axiom std.fs.rename
     Visibility: public -/
 @[rust_fun
   "std::path::{core::convert::From<std::path::PathBuf, std::ffi::os_str::OsString>}::from"]
-axiom std.path.PathBuf.Insts.CoreConvertFromOsString.from
-  : std.ffi.os_str.OsString → Result std.path.PathBuf
+def std.path.PathBuf.Insts.CoreConvertFromOsString.from (s : std.ffi.os_str.OsString) : Result std.path.PathBuf :=
+  ok ⟨s.bytes⟩
 
 /-- [std::path::{std::path::Path}::as_os_str]:
     Source: '/rustc/library/std/src/path.rs', lines 2436:4-2436:37
     Name pattern: [std::path::{std::path::Path}::as_os_str]
     Visibility: public -/
 @[rust_fun "std::path::{std::path::Path}::as_os_str"]
-axiom std.path.Path.as_os_str : std.path.Path → Result std.ffi.os_str.OsStr
+def std.path.Path.as_os_str (p : std.path.Path) : Result std.ffi.os_str.OsStr :=
+  ok ⟨p.bytes⟩
 
 /-- [std::path::{impl core::convert::AsRef<std::path::Path> for std::path::Path}::as_ref]:
     Source: '/rustc/library/std/src/path.rs', lines 3877:4-3877:29
@@ -1301,8 +1301,8 @@ def std.path.Path.Insts.CoreConvertAsRefPath.as_ref (p : std.path.Path) : Result
     Visibility: public -/
 @[rust_fun
   "std::path::{core::convert::AsRef<std::path::PathBuf, std::path::Path>}::as_ref"]
-axiom std.path.PathBuf.Insts.CoreConvertAsRefPath.as_ref
-  : std.path.PathBuf → Result std.path.Path
+def std.path.PathBuf.Insts.CoreConvertAsRefPath.as_ref (p : std.path.PathBuf) : Result std.path.Path :=
+  ok ⟨p.bytes⟩
 
 /-- [alloc::io::buffered::bufwriter::{alloc::io::buffered::bufwriter::BufWriter<W>}::with_capacity]:
     Source: '/rustc/library/alloc/src/io/buffered/bufwriter.rs', lines 131:4-131:67
@@ -1392,9 +1392,9 @@ axiom
     Visibility: public -/
 @[rust_fun
   "alloc::io::buffered::{alloc::io::buffered::IntoInnerError<@W>}::into_error"]
-axiom alloc.io.buffered.IntoInnerError.into_error
-  {W : Type _} :
-  alloc.io.buffered.IntoInnerError W → Result core.io.error.Error
+def alloc.io.buffered.IntoInnerError.into_error {W : Type _} (e : alloc.io.buffered.IntoInnerError W) :
+    Result core.io.error.Error :=
+  ok e.error
 
 /-- [core::iter::traits::exact_size::ExactSizeIterator::len]:
     Source: '/rustc/library/core/src/iter/traits/exact_size.rs', lines 116:4-116:26

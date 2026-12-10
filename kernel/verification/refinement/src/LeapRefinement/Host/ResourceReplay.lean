@@ -1,6 +1,7 @@
 module
 
 public import LeapRefinement.Host.BodyPrefix
+public import LeapRefinement.Host.FileRows
 
 /-! Replay of the checkpoint, FIFO, mutex, slot, scope, pool, flag, worker-delivery,
 `OnceLock`, and `Mutex` components of a common log. Every `Generated.Site` return
@@ -96,10 +97,12 @@ structure CellState (p : Nat) where
   work : WorkState
   onceLocks : OnceLockState p
   stdMutexes : StdMutexState p
+  files : FileState
 
 /-- The cells at session start: no heap cell, draw, work entry, `OnceLock` or `Mutex` exists yet. -/
 def CellState.empty (p : Nat) : CellState p :=
-  ⟨Heap.empty, DrawState.initial p, WorkState.empty, OnceLockState.empty, StdMutexState.empty⟩
+  ⟨Heap.empty, DrawState.initial p, WorkState.empty, OnceLockState.empty, StdMutexState.empty,
+    ⟨fun _ => none, fun _ => none, fun _ => none, fun _ => none, 0, 0, 0⟩⟩
 
 /-- Only the linearization and its matched return change the checkpoint component. -/
 def DrawAt {A p} (s : DrawState p) (l : Label A p) (t : DrawState p) : Prop :=
@@ -230,6 +233,26 @@ def SiteEffect {p : Nat} (owner : Activation p) (tls : ThreadLocal p) (pos : Nat
           draws := t.draws
           stdMutexes := s.stdMutexes.set (.residents k) arg.cell (some cell') } ∧
         preds = []
+  | ⟨.processId, arg, reply, _⟩ =>
+      ∃ files', FileRow .processId arg reply s.files files' ∧ t = { s with draws := t.draws, files := files' } ∧ preds = []
+  | ⟨.fileOpen, arg, reply, _⟩ =>
+      ∃ files', FileRow .fileOpen arg reply s.files files' ∧ t = { s with draws := t.draws, files := files' } ∧ preds = []
+  | ⟨.fileSyncAll, arg, reply, _⟩ =>
+      ∃ files', FileRow .fileSyncAll arg reply s.files files' ∧ t = { s with draws := t.draws, files := files' } ∧ preds = []
+  | ⟨.fsRename, arg, reply, _⟩ =>
+      ∃ files', FileRow .fsRename arg reply s.files files' ∧ t = { s with draws := t.draws, files := files' } ∧ preds = []
+  | ⟨.bufNew, arg, reply, _⟩ =>
+      ∃ files', FileRow .bufNew arg reply s.files files' ∧ t = { s with draws := t.draws, files := files' } ∧ preds = []
+  | ⟨.bufWriteAll, arg, reply, _⟩ =>
+      ∃ files', FileRow .bufWriteAll arg reply s.files files' ∧ t = { s with draws := t.draws, files := files' } ∧ preds = []
+  | ⟨.bufFlush, arg, reply, _⟩ =>
+      ∃ files', FileRow .bufFlush arg reply s.files files' ∧ t = { s with draws := t.draws, files := files' } ∧ preds = []
+  | ⟨.bufSeek, arg, reply, _⟩ =>
+      ∃ files', FileRow .bufSeek arg reply s.files files' ∧ t = { s with draws := t.draws, files := files' } ∧ preds = []
+  | ⟨.bufStreamPosition, arg, reply, _⟩ =>
+      ∃ files', FileRow .bufStreamPosition arg reply s.files files' ∧ t = { s with draws := t.draws, files := files' } ∧ preds = []
+  | ⟨.bufIntoInner, arg, reply, _⟩ =>
+      ∃ files', FileRow .bufIntoInner arg reply s.files files' ∧ t = { s with draws := t.draws, files := files' } ∧ preds = []
 
 /-- Replay the named heap, worker-delivery, `OnceLock`, and `Mutex` cells. Every observation
 and every `Generated.Site` return has an explicit clause; `draws` and call stacks are checked
@@ -464,6 +487,9 @@ private theorem CellStep.work_done_step {A p atom pos s t} {l : Label A p}
       obtain ⟨_, _, _, _, _, _, _, ht, _⟩ := eff; rw [congrArg CellState.work ht] at hd; exact .inl ⟨ret', hd⟩
     | mutexUnlock _ =>
       obtain ⟨_, _, _, _, ht, _⟩ := eff; rw [congrArg CellState.work ht] at hd; exact .inl ⟨ret', hd⟩
+    | processId | fileOpen | fileSyncAll | fsRename | bufNew | bufWriteAll | bufFlush | bufSeek | bufStreamPosition
+      | bufIntoInner =>
+      obtain ⟨_, _, ht, _⟩ := eff; rw [congrArg CellState.work ht] at hd; exact .inl ⟨ret', hd⟩
 
 /-- Starting from `WorkState.empty`, any `.done val sentAt` entry in `t.work` was produced by an
 earlier `leaveWork h cap val keep` label in the replayed log at position `sentAt`. -/
@@ -589,6 +615,9 @@ private theorem CellStep.work_capture_step {A p atom pos s t} {l : Label A p}
       obtain ⟨_, _, _, _, _, _, _, ht, _⟩ := eff; rw [congrArg CellState.work ht]; exact ⟨st, ret, hs⟩
     | mutexUnlock _ =>
       obtain ⟨_, _, _, _, ht, _⟩ := eff; rw [congrArg CellState.work ht]; exact ⟨st, ret, hs⟩
+    | processId | fileOpen | fileSyncAll | fsRename | bufNew | bufWriteAll | bufFlush | bufSeek | bufStreamPosition
+      | bufIntoInner =>
+      obtain ⟨_, _, ht, _⟩ := eff; rw [congrArg CellState.work ht]; exact ⟨st, ret, hs⟩
 
 /-- Once a handle `h` is registered in `WorkState` with `capture = cap`, every subsequent
 state in the `CellReplay` preserves `capture = cap`. -/

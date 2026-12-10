@@ -61,6 +61,16 @@ inductive Site where
   | mutexNew (m : MutexKind)
   | mutexLock (m : MutexKind)
   | mutexUnlock (k : PageRecordKind)
+  | processId
+  | fileOpen
+  | fileSyncAll
+  | fsRename
+  | bufNew
+  | bufWriteAll
+  | bufFlush
+  | bufSeek
+  | bufStreamPosition
+  | bufIntoInner
 
 def Arg : Site → Type
   | .wait => parse.checkers.Handle ((core.result.Result Unit (Std.Usize × (error_ast.Error error.Diagnostic))) × nbe.Store × Bool × Bool × (alloc.vec.Vec (Std.Usize × Std.Usize)))
@@ -86,6 +96,16 @@ def Arg : Site → Type
   | .mutexNew m => m.Value
   | .mutexLock m => std.sync.poison.mutex.Mutex m.Value
   | .mutexUnlock k => std.sync.poison.mutex.MutexGuard (storage.page_cache.Residents k.Elem)
+  | .processId => Unit
+  | .fileOpen => std.path.PathBuf × std.fs.OpenOptions
+  | .fileSyncAll => std.fs.File
+  | .fsRename => std.path.PathBuf × std.path.Path
+  | .bufNew => Std.Usize × std.fs.File
+  | .bufWriteAll => (alloc.io.buffered.bufwriter.BufWriter std.fs.File) × Slice Std.U8
+  | .bufFlush => (alloc.io.buffered.bufwriter.BufWriter std.fs.File)
+  | .bufSeek => (alloc.io.buffered.bufwriter.BufWriter std.fs.File) × core.io.seek.SeekFrom
+  | .bufStreamPosition => (alloc.io.buffered.bufwriter.BufWriter std.fs.File)
+  | .bufIntoInner => (alloc.io.buffered.bufwriter.BufWriter std.fs.File)
 
 def Reply : Site → Type
   | .wait => (core.result.Result ((core.result.Result Unit (Std.Usize × (error_ast.Error error.Diagnostic))) × nbe.Store × Bool × Bool × (alloc.vec.Vec (Std.Usize × Std.Usize))) std.sync.mpsc.RecvError)
@@ -111,6 +131,16 @@ def Reply : Site → Type
   | .mutexNew m => std.sync.poison.mutex.Mutex m.Value
   | .mutexLock m => core.result.Result (std.sync.poison.mutex.MutexGuard m.Value) (std.sync.poison.PoisonError (std.sync.poison.mutex.MutexGuard m.Value))
   | .mutexUnlock _ => Unit
+  | .processId => Std.U32
+  | .fileOpen => core.result.Result std.fs.File core.io.error.Error
+  | .fileSyncAll => core.result.Result Unit core.io.error.Error
+  | .fsRename => core.result.Result Unit core.io.error.Error
+  | .bufNew => (alloc.io.buffered.bufwriter.BufWriter std.fs.File)
+  | .bufWriteAll => (core.result.Result Unit core.io.error.Error) × (alloc.io.buffered.bufwriter.BufWriter std.fs.File)
+  | .bufFlush => (core.result.Result Unit core.io.error.Error) × (alloc.io.buffered.bufwriter.BufWriter std.fs.File)
+  | .bufSeek => (core.result.Result Std.U64 core.io.error.Error) × (alloc.io.buffered.bufwriter.BufWriter std.fs.File)
+  | .bufStreamPosition => (core.result.Result Std.U64 core.io.error.Error) × (alloc.io.buffered.bufwriter.BufWriter std.fs.File)
+  | .bufIntoInner => core.result.Result std.fs.File (alloc.io.buffered.IntoInnerError (alloc.io.buffered.bufwriter.BufWriter std.fs.File))
 
 abbrev signature : Signature := ⟨Site, Arg, Reply⟩
 
@@ -138,5 +168,15 @@ def sourceCall : (k : Site) → Arg k → Result (Reply k)
   | .mutexNew _, v => std.sync.poison.mutex.Mutex.new v
   | .mutexLock _, m => std.sync.poison.mutex.Mutex.lock m
   | .mutexUnlock _, g => storage.page_cache.unlock g
+  | .processId, () => std.process.id
+  | .fileOpen, (p, o) => std.fs.OpenOptions.open (Shared0T.Insts.CoreConvertAsRef std.path.PathBuf.Insts.CoreConvertAsRefPath) o p
+  | .fileSyncAll, f => std.fs.File.sync_all f
+  | .fsRename, (a, b) => std.fs.rename (Shared0T.Insts.CoreConvertAsRef std.path.PathBuf.Insts.CoreConvertAsRefPath) (Shared0T.Insts.CoreConvertAsRef std.path.Path.Insts.CoreConvertAsRefPath) a b
+  | .bufNew, (n, f) => alloc.io.buffered.bufwriter.BufWriter.with_capacity std.fs.File.Insts.CoreIoWriteWrite n f
+  | .bufWriteAll, (w, b) => alloc.io.buffered.bufwriter.BufWriter.Insts.CoreIoWriteWrite.write_all std.fs.File.Insts.CoreIoWriteWrite w b
+  | .bufFlush, w => alloc.io.buffered.bufwriter.BufWriter.Insts.CoreIoWriteWrite.flush std.fs.File.Insts.CoreIoWriteWrite w
+  | .bufSeek, (w, s) => alloc.io.buffered.bufwriter.BufWriter.Insts.CoreIoSeekSeek.seek std.fs.File.Insts.CoreIoWriteWrite std.fs.File.Insts.CoreIoSeekSeek w s
+  | .bufStreamPosition, w => alloc.io.buffered.bufwriter.BufWriter.Insts.CoreIoSeekSeek.stream_position std.fs.File.Insts.CoreIoWriteWrite std.fs.File.Insts.CoreIoSeekSeek w
+  | .bufIntoInner, w => alloc.io.buffered.bufwriter.BufWriter.into_inner std.fs.File.Insts.CoreIoWriteWrite w
 
 end Leap.Host.Generated

@@ -931,8 +931,7 @@ theorem ExecToSerial.nil {b : BuildIdentity} (hb : b.kernel = extractedImage) :
     { event := fun _ => none, initial := fun _ => none, source := fun _ => .initial,
       modificationBefore := fun _ _ _ => False }
   let r : Resources code 0 :=
-    { «public» := HostState.empty, cells := ⟨Heap.empty, DrawState.initial 0, WorkState.empty, OnceLockState.empty,
-        StdMutexState.empty⟩,
+    { «public» := HostState.empty, cells := CellState.empty 0,
       stack := fun _ => [], nextTicket := 0 }
   have hnil : ∀ {α : Type} (pre : List α) (l : α), ¬ (pre ++ [l] <+: []) := by
     intro α pre l h
