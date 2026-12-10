@@ -905,6 +905,8 @@ theorem storeInv_staticWorld_agree {t t' : term.Terms} {ev ev' : env.Environment
     (hcN : termCell t'.scope = termCell t.scope)
     (hcL : arenaCell t'.u.levels = arenaCell t.u.levels) (hE : EnvAgrees ev' ev)
     (hc : ev'.checking_cache = none ∨ ev'.checking_cache = ev.checking_cache) (hrows : EnvRows ev rows)
+    (hwN : ArenaWF ev.names) (hwN' : ArenaWF ev'.names)
+    (hwK : ArenaWF ev.name_keys) (hwK' : ArenaWF ev'.name_keys)
     (h : Layered.Nbe.Physical.StoreInv (staticWorld t ev ctx kn) G st ev) :
     Layered.Nbe.Physical.StoreInv (staticWorld t' ev' ctx kn) G st ev' := by
   sorry
