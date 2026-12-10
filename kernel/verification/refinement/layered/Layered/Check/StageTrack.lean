@@ -38,7 +38,23 @@ theorem CacheTracked.insertAny {inp : parse.Input} {d : env.Decl} {e : env.Envir
 theorem CacheTrack.replace {cap inp out : parse.Input} {d : env.Decl} (T : CacheTrack cap inp)
     (hp : ∃ x, lookupDeclInMap inp.env.decls d.name = Result.ok (some x)) (h : inductive.replace inp d = Result.ok out) :
     CacheTrack cap out := by
-  sorry
+  unfold inductive.replace at h
+  simp only [lift, alloc.sync.Arc.new, bind_ok] at h
+  obtain ⟨e, hpu, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  obtain ⟨rows0, rows, hr0, hrw, S⟩ := T.track
+  obtain ⟨hrw', hn, hm, hk, hint⟩ := env_put_rows hrw hpu rfl rfl rfl rfl rfl
+  obtain ⟨x, hx⟩ := hp
+  have hpres : ∀ n, (Function.update rows d.name (some d) n).isSome = (rows n).isSome := fun n => by
+    by_cases hn' : n = d.name
+    · rw [hn']
+      have := hrw.map d.name
+      rw [hx] at this
+      rw [Function.update_self, ← Result.ok_injective this]; rfl
+    · rw [Function.update_of_ne hn']
+  have S' := (S.keep (fun text _ => by unfold nameGet; rw [hm])).rowsPresent hpres
+  exact ⟨T.cache, T.route, T.unpacked, ⟨rows0, _, hr0, hrw', S'⟩,
+    T.tables.congr hn hm hk hint, by rw [hm]; exact T.flat, T.context, T.views, T.generations⟩
 
 /-- A tracking predicate: it follows every step that keeps the track from the same capture, and gives a track. The
 stages below hold for every tracking predicate. -/
