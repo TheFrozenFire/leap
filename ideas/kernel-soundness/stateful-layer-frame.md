@@ -2,14 +2,14 @@
 
 This file is the second half of the Milestone 2 paper plan of the [stateful layer plan](stateful-layer-plan.md) (paired with [stateful-layer-rep.md](stateful-layer-rep.md), which gives parts 2 to 4 of `Rep` and `RepFailed`). It contains:
 1. **Findings at the top (§0):** the three Rust-verified facts at frozen `origin/main` `5871502385` (`kernel/` = `fd7185ea7f`) that determine the exact minimal premises of the pure physical `Engine` frame lemma (where Rust checks handles itself and where a purely syntactic range invariant is required).
-2. **Part 1, physical half (§1):** exact Lean text (not yet compiled) of `RepPhys`, `RepPhysFailed`, `TermsPhysOK`, `TermNamesIn`, `EnvNamesIn`, handle-to-tree denotation (`StructLevel`, `StructExpr`, `DenotesName`, `DenotesLevel`, `DenotesTerm`), the agreed interface `ArenasExtend` and `Denotes.mono` / `Denotes.restrict`, and the growth/rewind lemmas.
+2. **Part 1, physical half (§1):** exact Lean text of `RepPhys`, `RepPhysFailed`, `TermsPhysOK`, `TermNamesIn`, `EnvNamesIn`, handle-to-tree denotation (`StructLevel`, `StructExpr`, `DenotesName`, `DenotesLevel`, `DenotesTerm`), the agreed interface `ArenasExtend` and `Denotes.mono` / `Denotes.restrict`, and the growth/rewind lemmas.
 3. **Exhaustive term-store operation inventory (§2):** every term-store mutator called by `nbe::Engine`, `nbe::diagnostic`, `check::Checker`, and `error::Error::import`, with the exact Rust lines that check its arguments and its named Lean frame lemma.
 4. **Paper proof of the pure physical `Engine` & `Checker` frame lemma (§3):** down to named lemmas, for **every outcome** (including panic-free `Err` runs and non-poisoning refused queries), with **no** premise on `EnvOK`, `StoreInv`, or `Context` resolution semantics.
 5. **Worker forks (§4):** the same lemma on a worker's fork (`base_len > 0`) and its exact role in Milestone 4 (`Error::attach` → `Error::import`).
 
 Existing Lean definitions and theorems are cited with their file and line on proof trunk `4a07cef17c` under `kernel/verification/refinement/`. Rust references are to the frozen `kernel/src` at `fd7185ea7f` (where `Store::for_context` at `nbe.rs:878-885` checks `generation.is_some_and(|g| g != context.generation)`).
 
-**Status: re-pinned to frozen `fd7185ea7f` by Astra (pending Fable co-sign on the `fd7185ea7f` re-pin).**
+State and Lean location: [stateful-layer-plan.md](stateful-layer-plan.md) §4.
 
 ---
 

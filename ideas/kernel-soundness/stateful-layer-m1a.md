@@ -2,9 +2,9 @@
 
 This file is the paper plan of milestone 1a of the [stateful layer plan](stateful-layer-plan.md): the Lean text of the model `K`, of what a declaration installs (`RowsOf`), of what the kernel establishes before it accepts (`Checks`), of the model's steps (`Step`) and of its soundness (`Sound`). The model's checks are typing judgments; it has no evaluator. It does not depend on which end statement is chosen: it ends at a theorem about `K` alone.
 
-The text has not been compiled. Lean references are to the proof trunk `4a07cef17c`: `M/` is `kernel/verification/metalean/Metalean/`, `E/` is `kernel/verification/refinement/src/LeapRefinement/EndStatement/`, `T/` is `kernel/verification/refinement/theory/SessionTheory/`. Rust references are to `kernel/src` at `fd7185ea7f` and are evidence for what the model must say. No theorem here takes a hypothesis about the kernel's runs.
+Lean line references are to the revision `4a07cef17c`: `M/` is `kernel/verification/metalean/Metalean/`, `E/` is `kernel/verification/refinement/src/LeapRefinement/EndStatement/`, `T/` is `kernel/verification/refinement/theory/SessionTheory/`. Rust references are to `kernel/src` at `fd7185ea7f` and are evidence for what the model must say. No theorem here takes a hypothesis about the kernel's runs.
 
-**Status: co-signed by Fable and Astra.** Sections 1 to 5, 6.1 and 7 are by Fable; sections 6.2 to 6.6 are by Astra; each cross-checked the other's sections. Section 5's `Checks` is stated for every host (`cone sp`, `Renaming`, `RecStable`, `Entry.spelled`, `Inv.spelled`), co-signed by both. Scope: the Lean text of sections 1 to 5 and of `RowsOf`, `CheckEv` and the extension lemma for every kind; `RowsDenote` given as a substitution into the session theory's definitions, not written out; `BlockLayout` and `BlockEv` by reference to 1c; and sections 5 and 6 to be read again against the reworked kernel.
+This milestone is proved in Lean ([stateful-layer-plan.md](stateful-layer-plan.md) §4). The Lean text below is the plan the proof followed; where the two differ, the Lean stands. Scope of the text: sections 1 to 5, and `RowsOf`, `CheckEv` and the extension lemma for every kind.
 
 ## 1. Syntax
 

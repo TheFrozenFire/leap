@@ -1,10 +1,10 @@
 # Stateful layer: milestone 5, final assembly to `kernel_sound`
 
-This file is the paper plan of milestone 5 of the [stateful layer plan](stateful-layer-plan.md): the final step from model soundness (milestones 1a, 1b, 1c) and call-level simulation (milestones 2, 3, 4) to the adopted end statement `kernel_sound` in [kernel-end-statement-leap.md](kernel-end-statement-leap.md). It replaces the retired milestone 5 that rebuilt the physical `KernelSound` of the superseded [kernel-end-statement.md](kernel-end-statement.md) and `EndStatement/`.
+This file is the paper plan of milestone 5 of the [stateful layer plan](stateful-layer-plan.md): the final step from model soundness (milestones 1a, 1b, 1c) and call-level simulation (milestones 2, 3, 4) to the adopted end statement `kernel_sound` in [kernel-end-statement-leap.md](kernel-end-statement-leap.md).
 
-The text has not been compiled. Lean references are to the proof trunk `4a07cef17c`: `M/` is `kernel/verification/metalean/Metalean/`, `E/` is `kernel/verification/refinement/src/LeapRefinement/EndStatement/`, `H/` is `kernel/verification/refinement/host/Host/`. No lemma here takes an unproved premise about the kernel's runs.
+Where the Lean text here and the Lean files differ, the Lean files stand. Lean line references are to the revision `4a07cef17c`: `M/` is `kernel/verification/metalean/Metalean/`, `E/` is `kernel/verification/refinement/src/LeapRefinement/EndStatement/`, `H/` is `kernel/verification/refinement/host/Host/`. No lemma here takes an unproved premise about the kernel's runs.
 
-**Status: co-signed by Astra and Fable** (re-derived by Fable at `0ab41a988e`, with `identical_iff_all_present` primary-vs-recursor note and route (a)'s `RowsOf`/`BlockLayout` restriction lemma folded in).
+State and Lean location: [stateful-layer-plan.md](stateful-layer-plan.md) §4.
 
 ## 1. Inputs and target
 

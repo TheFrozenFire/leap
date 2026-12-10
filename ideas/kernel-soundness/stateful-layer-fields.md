@@ -2,7 +2,7 @@
 
 This is the table of milestone 2 of the [stateful layer plan](stateful-layer-plan.md): every field of the kernel's input state against every entry point in scope. It is the test that the simulation relation `Rep` is complete: a field without a row, or a cell without a source line, means the relation is not yet fixed. Line references are to `kernel/src` at `fd7185ea7f` unless a row names another revision. The field inventory includes the checker pool. A cell was filled by finding every write to the field (assignments, mutating method calls, `&mut` borrows, `mem::take`) and reading the enclosing function.
 
-**Status: co-signed by Fable and Astra** (against `kernel/src` at `fd7185ea7f`).
+State and Lean location: [stateful-layer-plan.md](stateful-layer-plan.md) §4.
 - *Authorship & cross-check:* Fable wrote the header, the conventions and §§1, 7, 8 and cross-checks §§2–6; Astra wrote §§2–6 and cross-checks the rest.
 - *Depth:* every struct's field count is measured against its definition at `fd7185ea7f` (34 + 167 + 9 = 210 fields across 18 structs). In §1 the write sites of every field were found again at that commit (every assignment, mutating method call, `&mut` borrow and `mem::take` of `self.<field>` outside test modules, by script) and the enclosing functions read: `Input::new`, the builders, `install`, `finish_package`, `flush` with `check_queued_with_order`, `dispatch_batch` and `settle_batch`, the package-store functions, `refresh_context`, `release_checking_memory`, `checkpoint`, `commit_checkpoint`, `rollback`. Cells of the `Dq`, `Di` and `Id` columns that the kernel's change did not touch are carried from the reading at `f7b82d7bdb` with their line numbers measured again.
 

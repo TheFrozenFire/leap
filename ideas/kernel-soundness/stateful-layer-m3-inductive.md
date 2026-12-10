@@ -2,7 +2,7 @@
 
 This document gives the high-level Lean statements and proof sketches for simulating `Input::declare(Declaration::Inductive(block))` under the [stateful layer plan](stateful-layer-plan.md) (§3.4, Milestone 3). Rust references are to `kernel/src` at `fd7185ea7f` (the `kernel/` tree of `origin/main` `5871502385`). Model interfaces are [stateful-layer-m1a.md](stateful-layer-m1a.md), [stateful-layer-m1b.md](stateful-layer-m1b.md), and [stateful-layer-m1c.md](stateful-layer-m1c.md); simulation relations are [stateful-layer-frame.md](stateful-layer-frame.md) and [stateful-layer-rep.md](stateful-layer-rep.md).
 
-**Status:** §1 (`declaration.rs` / `parse.rs` wrapper, `finish_package`, identical redeclaration, package store, `with_saved_decls`, and `RepFailed`) authored by Astra and re-derived by Fable; §2 (`inductive.rs` flat and nested runs against `BlockLayoutPos` / `BlockEv` / `GenRestoreOK`) authored by Fable and re-derived by Astra (both derived independently before comparison; §2.7's F1 + F2 interface updates are co-signed and landed in [stateful-layer-m1c.md](stateful-layer-m1c.md)).
+State and Lean location: [stateful-layer-plan.md](stateful-layer-plan.md) §4.
 
 ---
 
