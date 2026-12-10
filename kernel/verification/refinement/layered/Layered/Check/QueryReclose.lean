@@ -336,6 +336,28 @@ theorem exprDenotes_reclose {L : LogicalWorld} {n m : Nat} {Ξ : LocalTele L.ζ 
 
 #print axioms exprDenotes_reclose
 
+/-- The opening direction of `exprDenotes_reclose`: a written body that denotes `b'` under the
+telescope, with no free variable, denotes the same expression once its binders are opened to the
+free variables `ids`, read through the stack that maps them back to the telescope's variables. -/
+theorem exprDenotes_open {L : LogicalWorld} {n m : Nat} {Ξ : LocalTele L.ζ L.ps.length n m}
+    {ids : List U32} (hlen : ids.length = n) (hnd : ids.Nodup) {b eCl : U32}
+    {b' : Expr L.ζ L.ps.length n} {rb : RawTerm}
+    (hden : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) eCl b')
+    (hpt : ExprProjTeleOK L.E L.B L.nodes eCl b') (hrb : RawTermDenotes L.nodes b rb)
+    (heCl : RawTermDenotes L.nodes eCl (closeStack rb ids.reverse 0)) :
+    ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ
+      (fun fv => (extendFreeStack (fun _ => (none : Option (Var 0))) ids.reverse fv).map
+        (fun v => (⟨v.val, by have := v.isLt; have := revLen ids; omega⟩ : Var n))) b b' ∧
+      ExprProjTeleOK L.E L.B L.nodes b b' := by
+  sorry
+
+open Layered.Nbe in
+/-- A term whose raw reading has no loose bound variable avoids every de Bruijn index. -/
+theorem avoids_of_closed {W : World} {nodes : Nat → Option expr_ast.Node}
+    (hnodes : ∀ k : U32, nodes k.val = W.node k) {e : U32} {r : RawTerm}
+    (hden : RawTermDenotes nodes e r) (hcl : r.maxBound = 0) : ∀ i, Avoids W e i := by
+  sorry
+
 /-- The domains `ds` of reclosed binders read, each in the entries of `Ξ` before it, as the type of
 the corresponding entry of `Ξ`. -/
 inductive DomainsRead (L : LogicalWorld) :
