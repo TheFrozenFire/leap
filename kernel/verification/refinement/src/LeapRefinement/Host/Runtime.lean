@@ -84,7 +84,7 @@ def Label.bracket {A p} (l : Label A p) : Option (Bracket A p) :=
   | .enterWork h cap => some (.enterWork h cap)
   | .leaveWork h cap val keep => some (.leaveWork h cap val keep)
   | .onceLockInit t k lv cell val => some (.onceLockInit t k lv cell val)
-  | .worker .. | .pushScope .. | .popScope .. | .bindPool .. | .flagWrite .. | .poll ..
+  | .worker .. | .pushScope .. | .popScope .. | .flagWrite .. | .poll ..
   | .disconnectWork .. | .unwindMutex .. => none
 
 /-- The typed input consumed by the draw leaf at its atomic operation. These are the

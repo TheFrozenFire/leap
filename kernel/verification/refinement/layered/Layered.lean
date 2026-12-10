@@ -185,6 +185,7 @@ import Layered.Check.FingerprintSpec
 import Layered.Check.FlushFields
 import Layered.Check.FlushWorkers
 import Layered.Check.M4Framing
+import Layered.Check.PageTrim
 import Layered.Check.M4Views
 import Layered.Check.QueryRetry
 import Layered.Check.WorkerAttempts

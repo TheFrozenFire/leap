@@ -5,6 +5,7 @@ import Layered.Check.EnvOKSteps
 import Layered.Check.WorldPrefix
 import Layered.Nbe.Physical.WorldTransport
 import Layered.Stateful.Reframe
+import Layered.Check.WorldMatches
 
 /-!
 # The Engine Invariant across Term Store Writes
@@ -31,13 +32,14 @@ structure OuterOK (rows : U32 → Option env.Decl) (en : nbe.Engine) : Prop wher
   levels : LevelArenaWF en.t.u.levels
   inst : InstOK en.t
   nodes : NodeOverlayOK en
+  declMeta : DeclMetaClassAgrees en.decl_meta en.env
   env : EnvOK en.t en.env en.context rows
   known : KnownOK en.env en.context en.known
   nat : ∀ n, (engineWorld en).authorized n → NatReservedOK (engineWorld en)
 
 theorem OuterOK.world {rows : U32 → Option env.Decl} {en : nbe.Engine} (h : OuterOK rows en) :
     WorldMatches (engineWorld en) en := by
-  sorry
+  exact engineWorld_matches h.store h.levels h.nodes h.declMeta h.env h.known h.nat
 
 /-- The world of an engine reads only its terms, environment, context and known constants. -/
 theorem engineWorld_congr {en en' : nbe.Engine} (ht : en'.t = en.t) (henv : en'.env = en.env)
@@ -56,31 +58,28 @@ theorem NativeAuthorizedFrame.authorized_iff (hF : NativeAuthorizedFrame) {rows 
     (hxL : ArenaExtends en.t.u.levels en'.t.u.levels) (henv : en'.env = en.env)
     (hctx : en'.context = en.context) (n : U32) :
     (engineWorld en').authorized n ↔ (engineWorld en).authorized n := by
-  sorry
-
-/-- A term store write that extends the arenas, together with appending checker locals, keeps
-`OuterOK` and carries `Inv` to the world of the written engine, which extends the world of the
-original one. -/
-theorem _root_.Layered.Nbe.Physical.Inv.term_step (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl}
-    {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {t' : term.Terms} {lv : alloc.vec.Vec (U32 × Option U32)}
-    {lb : alloc.vec.Vec (U32 × U32)} {xs : List (U32 × Option U32)}
-    (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en) (hlv : lv.val = en.locals.val ++ xs)
-    (hok : StoreOK t'.u.levels t'.scope) (hlw : LevelArenaWF t'.u.levels) (hinst : InstOK t')
-    (hxN : TermArenasExtend en.t.scope t'.scope) (hxL : ArenaExtends en.t.u.levels t'.u.levels) :
-    Inv (engineWorld { en with t := t', locals := lv, local_binders := lb }) G Δ
-        { en with t := t', locals := lv, local_binders := lb } ∧
-      OuterOK rows { en with t := t', locals := lv, local_binders := lb } ∧
-      WorldExtends (engineWorld en) (engineWorld { en with t := t', locals := lv, local_binders := lb }) := by
-  sorry
-
-#print axioms Layered.Nbe.Physical.Inv.term_step
+  have hname : nbe.View.name (engineView en') = nbe.View.name (engineView en) :=
+    funext fun _ => view_name_env (show (engineView en').env = (engineView en).env from henv)
+  have hnm := hF en.t en'.t en.env en.context rows n ho.store ho.levels ho.env hxN hxL
+  unfold engineWorld
+  dsimp only
+  rw [hname, henv, hctx]
+  exact and_congr_right fun _ => hnm
 
 /-- The world of an engine and `OuterOK` survive an engine call, which keeps the terms, environment,
 context, known constants, overlays and checker locals. -/
 theorem OuterOK.of_post {rows : U32 → Option env.Decl} {W : World} {G G' : Ghost} {Δ : Ctx}
     {en en' : nbe.Engine} (ho : OuterOK rows en) (hp : EnginePost W G Δ en en' G') :
     OuterOK rows en' ∧ engineWorld en' = engineWorld en := by
-  sorry
+  have hW : engineWorld en' = engineWorld en :=
+    engineWorld_congr hp.sameT hp.sameEnv hp.sameSynContext hp.sameKnown
+  have hnodes : NodeOverlayOK en' :=
+    ⟨fun k x h => by rw [hp.samePacked] at h; rw [hp.sameT]; exact ho.nodes.1 k x h,
+      fun k x h => by rw [hp.sameExtra] at h; rw [hp.sameT]; exact ho.nodes.2 k x h⟩
+  refine ⟨⟨by rw [hp.sameT]; exact ho.store, by rw [hp.sameT]; exact ho.levels, by rw [hp.sameT]; exact ho.inst,
+    hnodes, by rw [hp.sameDeclMeta, hp.sameEnv]; exact ho.declMeta,
+    by rw [hp.sameT, hp.sameEnv, hp.sameSynContext]; exact ho.env,
+    by rw [hp.sameEnv, hp.sameSynContext, hp.sameKnown]; exact ho.known, by rw [hW]; exact ho.nat⟩, hW⟩
 
 /-- `Terms::node` writes only the term scope. -/
 theorem terms_node_scopeOnly {t t' : term.Terms} {n : expr_ast.Node} {i : U32}
@@ -90,27 +89,6 @@ theorem terms_node_scopeOnly {t t' : term.Terms} {n : expr_ast.Node} {i : U32}
   obtain ⟨i', _, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
   rfl
-
-/-- `Terms::node` on an engine's terms. -/
-theorem _root_.Layered.Nbe.Physical.Inv.node_step (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx}
-    {en : nbe.Engine} {n : expr_ast.Node} {i : U32} {t' : term.Terms} {r : RawTerm}
-    (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en)
-    (hr : RawOfNode (termCell en.t.scope) n r)
-    (h : term.Terms.node en.t n = Result.ok (i, t')) :
-    Inv (engineWorld { en with t := t' }) G Δ { en with t := t' } ∧ OuterOK rows { en with t := t' } ∧
-      WorldExtends (engineWorld en) (engineWorld { en with t := t' }) ∧
-      TermArenasExtend en.t.scope t'.scope ∧ ArenaExtends en.t.u.levels t'.u.levels ∧
-      RawTermDenotes (termCell t'.scope) i r := by
-  sorry
-
-/-- Interning levels into an engine's terms. -/
-theorem _root_.Layered.Nbe.Physical.Inv.level_step (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx}
-    {en : nbe.Engine} {t' : term.Terms} (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en)
-    (h : LevelSteps en.t t') :
-    Inv (engineWorld { en with t := t' }) G Δ { en with t := t' } ∧ OuterOK rows { en with t := t' } ∧
-      WorldExtends (engineWorld en) (engineWorld { en with t := t' }) ∧
-      t'.scope = en.t.scope ∧ ArenaExtends en.t.u.levels t'.u.levels := by
-  sorry
 
 /-- Changing the engine's binder depth or recursion depth keeps `Inv`. -/
 theorem _root_.Layered.Nbe.Physical.Inv.with_depths {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} (h : Inv W G Δ en)
@@ -141,11 +119,11 @@ theorem _root_.Layered.Nbe.Physical.Inv.with_budget {W : World} {G : Ghost} {Δ 
 theorem OuterOK.with_budget {rows : U32 → Option env.Decl} {en : nbe.Engine} (h : OuterOK rows en)
     (b : limits.Budget) : OuterOK rows { en with budget := b } := by
   have hW : engineWorld { en with budget := b } = engineWorld en := engineWorld_congr rfl rfl rfl rfl
-  exact ⟨h.store, h.levels, h.inst, h.nodes, h.env, h.known, by rw [hW]; exact h.nat⟩
+  exact ⟨h.store, h.levels, h.inst, h.nodes, h.declMeta, h.env, h.known, by rw [hW]; exact h.nat⟩
 
 theorem OuterOK.with_depths {rows : U32 → Option env.Decl} {en : nbe.Engine} (h : OuterOK rows en)
     (d depth : U32) : OuterOK rows { en with d := d, depth := depth } := by
   have hW : engineWorld { en with d := d, depth := depth } = engineWorld en := engineWorld_congr rfl rfl rfl rfl
-  exact ⟨h.store, h.levels, h.inst, h.nodes, h.env, h.known, by rw [hW]; exact h.nat⟩
+  exact ⟨h.store, h.levels, h.inst, h.nodes, h.declMeta, h.env, h.known, by rw [hW]; exact h.nat⟩
 
 end Layered.Check

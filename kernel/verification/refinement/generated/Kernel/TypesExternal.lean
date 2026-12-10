@@ -101,16 +101,20 @@ axiom core.sync.atomic.Atomic (T : Type _) (Clause0_Storage : Type _) : Type
 /-- [std::sync::mpsc::Sender]
     Source: '/rustc/library/std/src/sync/mpsc.rs', lines 340:0-340:20
     Name pattern: [std::sync::mpsc::Sender]
-    Visibility: public -/
+    Visibility: public
+    A channel end is named by the host's endpoint (`WorkerHeap`); the values sent live in the channel's cell. -/
 @[rust_type "std::sync::mpsc::Sender"]
-axiom std.sync.mpsc.Sender (T : Type _) : Type
+structure std.sync.mpsc.Sender (T : Type _) : Type where
+  endpoint : Nat
 
 /-- [std::sync::mpsc::Receiver]
     Source: '/rustc/library/std/src/sync/mpsc.rs', lines 181:0-181:22
     Name pattern: [std::sync::mpsc::Receiver]
-    Visibility: public -/
+    Visibility: public
+    A channel end is named by the host's endpoint (`WorkerHeap`); the values sent live in the channel's cell. -/
 @[rust_type "std::sync::mpsc::Receiver"]
-axiom std.sync.mpsc.Receiver (T : Type _) : Type
+structure std.sync.mpsc.Receiver (T : Type _) : Type where
+  endpoint : Nat
 
 /-- [std::sync::mpsc::SyncSender]
     Source: '/rustc/library/std/src/sync/mpsc.rs', lines 399:0-399:24

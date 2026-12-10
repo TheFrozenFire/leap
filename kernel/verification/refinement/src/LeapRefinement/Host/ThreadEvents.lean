@@ -2,7 +2,7 @@ module
 
 public import LeapRefinement.Host.WorkerResources
 
-/-! Thread-local limits and checking-pool selection. Scope guards survive until their drop on the owning lane. -/
+/-! Thread-local limits. Scope guards survive until their drop on the owning lane. -/
 
 @[expose] public section
 
@@ -12,26 +12,8 @@ namespace Leap.Host.WorkerHeap
 
 variable {p : Nat}
 
-def createPool (h : WorkerHeap p) : ResourceId p .pool × WorkerHeap p :=
-  let (lock, allocated) := h.allocate .mutex .idle ⟨[], none, false, none⟩
-  allocated.allocate .pool .pool lock
-
 def createLane (h : WorkerHeap p) : ResourceId p .lane × WorkerHeap p :=
-  h.allocate .lane .threadLocal ⟨ScopedLimits.initial p, [], none⟩
-
-noncomputable def bindPool (h : WorkerHeap p) (lane : ResourceId p .lane) (pool : ResourceId p .pool) :
-    Option (WorkerHeap p) := do
-  let loc := (⟨.lane, lane, .threadLocal⟩ : CellKey p (workerCells p))
-  let tls ← h.read loc
-  let _ ← h.read ⟨.pool, pool, .pool⟩
-  h.replace loc { tls with boundPool := some pool }
-
-noncomputable def selectedPool (h : WorkerHeap p) (lane : ResourceId p .lane) (processPool : ResourceId p .pool) :
-    Option (ResourceId p .pool × ResourceId p .mutex) := do
-  let tls ← h.read ⟨.lane, lane, .threadLocal⟩
-  let pool := tls.boundPool.getD processPool
-  let idle ← h.read ⟨.pool, pool, .pool⟩
-  return (pool, idle)
+  h.allocate .lane .threadLocal ⟨ScopedLimits.initial p, []⟩
 
 noncomputable def requireFlag (h : WorkerHeap p) : Flag p → Option Unit
   | .never => some ()
@@ -63,7 +45,7 @@ noncomputable def declaring (h : WorkerHeap p) (lane : ResourceId p .lane) : Opt
 theorem createLane_declaring (h : WorkerHeap p) :
     (createLane h).2.declaring (createLane h).1 = some (ScopedLimits.initial p) := by
   unfold createLane declaring
-  rw [Heap.read_allocated h .lane .threadLocal ⟨ScopedLimits.initial p, [], none⟩]
+  rw [Heap.read_allocated h .lane .threadLocal ⟨ScopedLimits.initial p, []⟩]
   rfl
 
 theorem scopePush_declaring {h updated : WorkerHeap p} {lane heartbeats depth flag guardId}

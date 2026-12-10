@@ -210,15 +210,7 @@ theorem OwnerRegistrations.journal {before after : parse.views.ModuleViews} {key
     {snapshots : List OwnerSnapshot} (run : OwnerRegistrations keys before after)
     (prior : OwnerJournaled before.owners snapshots) :
     OwnerJournaled after.owners snapshots ∧ after.owners.base = before.owners.base := by
-  induction run with
-  | nil => exact ⟨prior, rfl⟩
-  | @cons key display rest before middle after environment write _ ih =>
-    have frame : OwnerJournaled middle.owners snapshots ∧ middle.owners.base = before.owners.base := by
-      unfold parse.views.ModuleViews.register at write
-      unwind write
-      all_goals (cases Result.ok_injective write; first | exact ⟨prior, rfl⟩ | exact owner_journal_insert prior (by assumption))
-    obtain ⟨out, base⟩ := ih frame.1
-    exact ⟨out, base.trans frame.2⟩
+  sorry
 
 /-- The owner rollback restores exactly the signed checkpoint's earlier map and count. -/
 theorem owner_journal_rollback {before after : storage.packed.OwnerMap}

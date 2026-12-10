@@ -180,6 +180,8 @@ theorem literal_dependencies_in_imports {inp : parse.Input} {names : Slice Str} 
     spelling_in_imports hRows hCurrent hOwned found
   exact ⟨key, d, owner, index, found, hRow, hOwner, hIncluded⟩
 
+noncomputable instance : MapRecord (U32 × alloc.sync.Arc Str) := ⟨PairU32ArcStr.Insts.Leap_kernelStoragePageRecord⟩
+
 noncomputable abbrev moduleMapGet {α : Type} [MapRecord (U32 × α)] (m : storage.Map U32 α) (key : U32) :
     Result (Option α) :=
   storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash

@@ -166,7 +166,12 @@ theorem arena_push_backing {α : Type} {a a' : verified_arena.Arena α} {x : α}
 
 theorem arc_exclusive_mut_eq {T : Type} {a : alloc.sync.Arc T} {t : T} {back : T → alloc.sync.Arc T}
     (h : verified_exclusive.arc_exclusive_mut a = Result.ok (t, back)) : t = a ∧ ∀ y, back y = y := by
-  sorry
+  unfold verified_exclusive.arc_exclusive_mut at h
+  rw [alloc.sync.Arc.get_mut.eq_source] at h
+  simp only [alloc.sync.Arc.get_mut.source, bind_ok, core.option.Option.expect0Mut1T0,
+    core.option.Option.unwrapMut0T0, Aeneas.Std.uncurry_apply_pair] at h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  exact ⟨rfl, fun _ => rfl⟩
 
 theorem base_append_isNone {α : Type} {b b' : storage.Base α} {tail tail' : alloc.vec.Vec α}
     (h : storage.Base.append b tail = Result.ok (b', tail')) : b'.flat.isNone = b.flat.isNone := by
@@ -200,6 +205,46 @@ theorem base_append_isNone {α : Type} {b b' : storage.Base α} {tail tail' : al
       obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective h); rfl
 
 /-- Freezing an arena keeps its leases and whether its base is mapped. -/
+theorem base_truncate_isNone {α : Type} {b b' : storage.Base α} {n : Usize}
+    (h : storage.Base.truncate b n = Result.ok b') : b'.flat.isNone = b.flat.isNone := by
+  unfold storage.Base.truncate at h
+  cases hf : b.flat with
+  | none =>
+    simp only [hf] at h
+    iterate 2 obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases Result.ok_injective h; rfl
+  | some f =>
+    simp only [hf] at h
+    iterate 4 obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases Result.ok_injective h; rfl
+
+theorem arena_truncate_backing {α : Type} {a a' : verified_arena.Arena α} {n : Usize} {b : Bool}
+    (h : verified_arena.Arena.truncate a n = Result.ok (b, a')) :
+    a'.leases = a.leases ∧ a'.base.flat.isNone = a.base.flat.isNone := by
+  unfold verified_arena.Arena.truncate at h
+  iterate 2 obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  split at h
+  · iterate 4 obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact ⟨rfl, rfl⟩
+  split at h
+  · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact ⟨rfl, rfl⟩
+  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  split at h
+  · split at h
+    · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact ⟨rfl, rfl⟩
+    obtain ⟨⟨base0, back⟩, hex, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨rfl, hback⟩ := arc_exclusive_mut_eq hex
+    obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    split at h
+    · obtain ⟨base1, hb1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      try dsimp only at h
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨rfl, by simp only [hback]; exact base_truncate_isNone hb1⟩
+    · try dsimp only at h
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨rfl, by simp only [hback]⟩
+  · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact ⟨rfl, rfl⟩
+
 theorem arena_freeze_backing {α : Type} {a a' : verified_arena.Arena α} {b : Bool}
     (h : verified_arena.Arena.freeze a = Result.ok (b, a')) :
     a'.leases = a.leases ∧ a'.base.flat.isNone = a.base.flat.isNone := by
