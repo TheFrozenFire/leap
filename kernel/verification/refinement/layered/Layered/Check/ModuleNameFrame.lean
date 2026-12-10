@@ -50,11 +50,13 @@ def DeclarationFrame (before after : parse.Input) : Prop :=
   DeclsKept before.env after.env ∧
   ((moduleViewFields after.views, decodeOwnerFields after.views) =
     (moduleViewFields before.views, decodeOwnerFields before.views)) ∧
-  (NameTablesOK before.env → NameTablesOK after.env) ∧ queuedWork after = queuedWork before ∧
+  (NameTablesOK before.env → before.env.compact_name_intern = none →
+    NameTablesOK after.env ∧ after.env.compact_name_intern = none) ∧
+  queuedWork after = queuedWork before ∧
   DecoderNameSteps before.env after.env
 
 theorem DeclarationFrame.refl (input : parse.Input) : DeclarationFrame input input :=
-  ⟨DeclsKept.refl _, rfl, id, rfl, .refl _⟩
+  ⟨DeclsKept.refl _, rfl, fun hnt hc => ⟨hnt, hc⟩, rfl, .refl _⟩
 
 theorem DeclarationFrame.views {before after : parse.Input} (frame : DeclarationFrame before after) :
     moduleViewFields after.views = moduleViewFields before.views := congrArg Prod.fst frame.2.1
@@ -65,7 +67,8 @@ theorem DeclarationFrame.owners {before after : parse.Input} (frame : Declaratio
 theorem DeclarationFrame.trans {a b c : parse.Input}
     (first : DeclarationFrame a b) (second : DeclarationFrame b c) : DeclarationFrame a c :=
   ⟨first.1.trans second.1, second.2.1.trans first.2.1,
-    fun tables => second.2.2.1 (first.2.2.1 tables), second.2.2.2.1.trans first.2.2.2.1, first.2.2.2.2.trans second.2.2.2.2⟩
+    fun tables hc => let ⟨t1, c1⟩ := first.2.2.1 tables hc; second.2.2.1 t1 c1,
+    second.2.2.2.1.trans first.2.2.2.1, first.2.2.2.2.trans second.2.2.2.2⟩
 
 theorem str_name_decl_frame {before after : env.Environment} {pre key : U32} {text : Str}
     (call : env.Environment.str_name before pre text = Result.ok (key, after)) :
@@ -83,8 +86,10 @@ private theorem DeclarationFrame.str_after {input next : parse.Input} {after : e
     (call : env.Environment.str_name next.env pre text = Result.ok (key, after))
     (origin : DecoderNameText input.env text) :
     DeclarationFrame input { next with env := after } :=
-  ⟨frame.1.trans (str_name_decl_frame call), frame.2.1, fun tables =>
-    (str_name_tables (frame.2.2.1 tables) call).1, frame.2.2.2.1,
+  ⟨frame.1.trans (str_name_decl_frame call), frame.2.1, fun tables hc =>
+    let ⟨t1, c1⟩ := frame.2.2.1 tables hc
+    ⟨(str_name_tables t1 c1 call).1, str_name_compact c1 call⟩,
+    frame.2.2.2.1,
     .str frame.2.2.2.2 origin call⟩
 
 theorem DeclarationFrame.str {input : parse.Input} {after : env.Environment} {pre key : U32}
