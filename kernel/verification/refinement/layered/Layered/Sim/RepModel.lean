@@ -168,7 +168,9 @@ def DeclIdentityOK (s : parse.Input) (es : List Entry) (rows : U32 → Option en
           d.unsafe_ = unsafe_
     | some (.Constructor induct params fields unsafe_) =>
         d.kind = .Constructor induct params fields ∧ d.unsafe_ = unsafe_
-    | some (.Body _ true) | some (.Theorem _) =>
+    | some (.Body val true) =>
+        ∃ e ∈ es, ∃ sig v, e.decl = .theorem sig v ∧ DenotesSig s d sig ∧ DenotesTerm s val v
+    | some (.Theorem _) =>
         ∃ e ∈ es, ∃ sig v, e.decl = .theorem sig v ∧ DenotesSig s d sig
     | some (.Body val false) =>
         ∃ e ∈ es, ∃ sig v u, e.decl = .opaque sig v u ∧
@@ -661,6 +663,8 @@ theorem DeclIdentityOK.of_arenasExtend {s₀ s : parse.Input} {es : List Entry}
   split <;> intro hid
   all_goals first
     | exact hid
+    | (obtain ⟨e, he, sig, v, hde, hsig, hv⟩ := hid
+       exact ⟨e, he, sig, v, hde, DenotesSig.mono hext hsig, DenotesTerm.mono hext hv⟩)
     | (obtain ⟨e, he, sig, v, hde, hsig⟩ := hid
        exact ⟨e, he, sig, v, hde, DenotesSig.mono hext hsig⟩)
     | (obtain ⟨e, he, sig, v, u, hde, hsig, hv, hu⟩ := hid
