@@ -1,6 +1,7 @@
 import Layered.Check.InputNewWorld
 import Layered.Check.InternName
 import Layered.Check.EnvOps
+import Layered.Check.Unwind
 import Layered.Terms.Abstract
 import LeapRefinement.Models.Host
 
@@ -354,7 +355,26 @@ theorem storeOK_of_storage_default {L : verified_arena.Arena level_ast.Univ} {s 
 vector, and `CacheInst` holds over the empty default `instantiated` map (unfold the default as in
 `storage_map_default_empty`). -/
 theorem instOK_terms_new {t : term.Terms} (ht : term.Terms.new = Result.ok t) : InstOK t := by
-  sorry
+  unfold term.Terms.new at ht
+  unfold term.Terms.Insts.CoreDefaultDefault.default at ht
+  peel ht as ⟨s, hs⟩
+  peel ht as ⟨u, hu⟩
+  peel ht as ⟨hm, hhm⟩
+  peel ht as ⟨v, hv⟩
+  peel ht as ⟨v1, hv1⟩
+  unfold alloc.vec.Vec.Insts.CoreDefaultDefault.default at hv1
+  try peel hv1 as ⟨w0, hw0⟩
+  cases Result.ok_injective hv1
+  unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at hhm
+  try peel hhm as ⟨h1, hh1⟩
+  try peel hhm as ⟨h2, hh2⟩
+  cases Result.ok_injective hhm
+  cases Result.ok_injective ht
+  unfold InstOK
+  refine ⟨[], ?_, ?_⟩
+  · exact List.Forall₂.nil
+  · intro e r hl
+    simp [KernelModel.FiniteMap.lookup, KernelModel.FiniteMap.empty] at hl
 
 /-- Fresh terms: a well-formed empty store over the initial level arena. Route: unfold `term.Terms.new` and the
 `Terms` default; `storeOK_of_storage_default` with `universes_default_wf`, `instOK_terms_new`,
