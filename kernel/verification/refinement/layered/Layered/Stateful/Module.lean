@@ -89,11 +89,16 @@ structure ByteBuf where
 def ByteBuf.empty : ByteBuf := ⟨[], 0⟩
 
 /-- Write `src` at `buf.pos`, zero-extending if `buf.pos > buf.bytes.length`, overwriting any bytes
-in `[buf.pos, buf.pos + src.length)`, and advancing `pos` by `src.length`. -/
+in `[buf.pos, buf.pos + src.length)`, and advancing `pos` by `src.length`. Writing no bytes changes nothing, past the
+end too. -/
 def ByteBuf.writeBytes (buf : ByteBuf) (src : List UInt8) : ByteBuf :=
+  if src = [] then buf else
   let padded := buf.bytes ++ List.replicate (buf.pos - buf.bytes.length) 0
   let out := padded.take buf.pos ++ src ++ padded.drop (buf.pos + src.length)
   ⟨out, buf.pos + src.length⟩
+
+-- No bytes written past the end pad no zeros.
+example : ByteBuf.writeBytes ⟨[], 3⟩ [] = ⟨[], 3⟩ := rfl
 
 /-- `core::io::Write` on `ByteBuf` (`Types.lean:85-90`), parameterized by an `IoError` for position
 overflow (never hit on the `.Ok` path). -/
