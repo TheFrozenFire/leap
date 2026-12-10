@@ -89,7 +89,44 @@ instantiating 5-field `CellState` (`heap`, `DrawState.initial`, `WorkState.empty
 `workerEntryCode` for worker activations. -/
 theorem twoLaneSerial_nil {b : BuildIdentity} (hb : b.kernel = extractedImage) :
     ∃ σ : ConcurrentRuntime, Nonempty (TwoLaneSerial b List.nil σ) := by
-  sorry
+  let code : CodeTable sessionABI := fun e =>
+    match e with
+    | .abi c args => sessionEntryCode c args
+    | .site k a => witnessSiteCode k a
+    | .work cap => workerEntryCode cap
+  let lane₀ : ResourceId 0 .lane := ⟨0⟩
+  let lane₁ : ResourceId 0 .lane := ⟨1⟩
+  let tls₀ : ThreadLocal 0 := ⟨ScopedLimits.initial 0, [], none⟩
+  let tls₁ : ThreadLocal 0 := ⟨ScopedLimits.initial 0, [], none⟩
+  let atom : AtomicExecution 0 :=
+    { event := fun _ => none, initial := fun _ => none,
+      source := fun _ => .initial, modificationBefore := fun _ _ _ => False }
+  let heap : WorkerHeap 0 :=
+    (Heap.empty.setEntry .lane lane₀ (some ⟨.threadLocal, tls₀⟩)).setEntry
+      .lane lane₁ (some ⟨.threadLocal, tls₁⟩)
+  let r : Resources code 0 :=
+    { «public» := HostState.empty
+      cells := ⟨heap, DrawState.initial 0, WorkState.empty, OnceLockState.empty, StdMutexState.empty⟩
+      stack := fun _ => []
+      nextTicket := 0 }
+  have hnil : ∀ {α : Type} (pre : List α) (l : α), ¬ (pre ++ [l] <+: []) := by
+    intro α pre l h
+    have := h.length_le
+    simp at this
+  let σ : ConcurrentRuntime :=
+    { p := 0, code := code, atom := atom, base := r, now := r, log := [],
+      replay := .nil _ _, initAct := rfl, initPub := rfl, initDraws := rfl, codeAbi := fun _ _ => rfl,
+      disjoint := ⟨fun pre l h => absurd h (hnil pre l), fun pre l h => absurd h (hnil pre l)⟩,
+      bracketed := ⟨fun pre l h => absurd h (hnil pre l), fun pre l h => absurd h (hnil pre l)⟩ }
+  refine ⟨σ, ⟨⟨⟨hb, rfl, fun k hk => absurd hk (Nat.not_lt_zero _)⟩,
+      fun pre l h => absurd h (hnil pre l)⟩,
+      lane₀, lane₁, by decide, tls₀, tls₁, ?_, ?_, rfl, rfl,
+      fun _ h => (nomatch h), fun _ _ => rfl, fun _ => rfl, rfl, rfl, rfl⟩⟩
+  · have hne : lane₀ ≠ lane₁ := by decide
+    simp [σ, r, heap, Heap.read, Heap.setEntry_other _ _ _ _ _ (Or.inr hne), Heap.setEntry_here]
+    rfl
+  · simp [σ, r, heap, Heap.read, Heap.setEntry_here]
+    rfl
 
 /-! #### Serial and two-lane replay infrastructure -/
 

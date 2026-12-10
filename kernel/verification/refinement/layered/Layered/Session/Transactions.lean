@@ -166,7 +166,12 @@ theorem arena_push_backing {α : Type} {a a' : verified_arena.Arena α} {x : α}
 
 theorem arc_exclusive_mut_eq {T : Type} {a : alloc.sync.Arc T} {t : T} {back : T → alloc.sync.Arc T}
     (h : verified_exclusive.arc_exclusive_mut a = Result.ok (t, back)) : t = a ∧ ∀ y, back y = y := by
-  sorry
+  unfold verified_exclusive.arc_exclusive_mut at h
+  rw [alloc.sync.Arc.get_mut.eq_source] at h
+  simp only [alloc.sync.Arc.get_mut.source, bind_ok, core.option.Option.expect0Mut1T0,
+    core.option.Option.unwrapMut0T0, Aeneas.Std.uncurry_apply_pair] at h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  exact ⟨rfl, fun _ => rfl⟩
 
 theorem base_append_isNone {α : Type} {b b' : storage.Base α} {tail tail' : alloc.vec.Vec α}
     (h : storage.Base.append b tail = Result.ok (b', tail')) : b'.flat.isNone = b.flat.isNone := by

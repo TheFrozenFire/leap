@@ -1383,11 +1383,76 @@ private theorem flush_failed {s s' : parse.Input} (hfail : s.transaction_failed 
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hk')
   exact ⟨⟨_, rfl⟩, rfl⟩
 
+/-- `query_loop0` on a failed input refuses without writing: a parameter or expression check refuses
+before `flush`, and `flush` refuses on a failed input. -/
+private theorem query_loop0_failed :
+    ∀ (iter : core.slice.iter.Iter U32) (s : parse.Input) (ps : alloc.vec.Vec U32) (q : parse.query.Query)
+      (n : Usize) (r : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic))
+      (s' : parse.Input),
+      parse.query.Input.query_loop0 iter s ps q n = .ok (r, s') → s.transaction_failed = true →
+        (∃ e, r = .Err e) ∧ s' = s := by
+  partial_induct parse.query.Input.query_loop0
+  intro rec ih iter s ps q n r s' h hfail
+  obtain ⟨⟨o, iter1⟩, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases o with
+  | some param =>
+    dsimp only at h
+    obtain ⟨rv, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases rv with
+    | Ok _ => exact ih _ _ _ _ _ _ _ h hfail
+    | Err e =>
+      dsimp only at h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨⟨_, rfl⟩, rfl⟩
+  | none =>
+    dsimp only at h
+    obtain ⟨s0, hs0, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨s1, hs1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    have hA : (∃ p, s0 = Sum.inl p) ∨ (∃ q', s0 = Sum.inr (Sum.inl q')) ∨
+        ∃ e, s0 = Sum.inr (Sum.inr (.Err e, s)) := by
+      cases q with
+      | Whnf e => dsimp only at hs0; exact .inl ⟨_, (Result.ok_injective hs0).symm⟩
+      | Infer e => dsimp only at hs0; exact .inl ⟨_, (Result.ok_injective hs0).symm⟩
+      | DefEq a b =>
+        dsimp only at hs0
+        obtain ⟨ra, -, hs0⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs0
+        cases ra with
+        | Err e => dsimp only at hs0; exact .inr (.inr ⟨e, (Result.ok_injective hs0).symm⟩)
+        | Ok _ =>
+          dsimp only at hs0
+          obtain ⟨rb, -, hs0⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs0
+          cases rb with
+          | Err e => dsimp only at hs0; exact .inr (.inr ⟨e, (Result.ok_injective hs0).symm⟩)
+          | Ok _ => dsimp only at hs0; exact .inr (.inl ⟨_, (Result.ok_injective hs0).symm⟩)
+    have hB : (∃ q', s1 = Sum.inl q') ∨ ∃ e, s1 = Sum.inr (.Err e, s) := by
+      rcases hA with ⟨⟨q1, e⟩, rfl⟩ | ⟨q', rfl⟩ | ⟨e, rfl⟩
+      · dsimp only at hs1
+        obtain ⟨rv, -, hs1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs1
+        cases rv with
+        | Ok _ => dsimp only at hs1; exact .inl ⟨_, (Result.ok_injective hs1).symm⟩
+        | Err e1 => dsimp only at hs1; exact .inr ⟨e1, (Result.ok_injective hs1).symm⟩
+      · dsimp only at hs1; exact .inl ⟨_, (Result.ok_injective hs1).symm⟩
+      · dsimp only at hs1; exact .inr ⟨e, (Result.ok_injective hs1).symm⟩
+    rcases hB with ⟨q1, rfl⟩ | ⟨e, rfl⟩
+    · dsimp only at h
+      obtain ⟨⟨rf, sf⟩, hfl, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨⟨e, rfl⟩, rfl⟩ := flush_failed hfail hfl
+      try simp only [Aeneas.Std.uncurry_apply_pair] at h
+      dsimp only at h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨⟨_, rfl⟩, rfl⟩
+    · dsimp only at h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨⟨_, rfl⟩, rfl⟩
+
 private theorem query_failed {s s' : parse.Input} (hfail : s.transaction_failed = true)
     {ps : alloc.vec.Vec U32} {q : parse.query.Query} {n : Usize}
     {r : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic)}
     (h : parse.query.Input.query s ps q n = .ok (r, s')) : (∃ e, r = .Err e) ∧ s' = s := by
-  sorry
+  unfold parse.query.Input.query at h
+  obtain ⟨iter, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  exact query_loop0_failed iter s ps q n r s' h hfail
 
 theorem rep_failed_refuses_mutators {s s' : parse.Input} (hfail : s.transaction_failed = true) :
     (∀ d r, declaration.Input.declare s d = .ok (r, s') → (∃ e, r = .Err e) ∧ s' = s) ∧
