@@ -409,14 +409,23 @@ impl<C: Core> Elab<C> {
         self.effects.entries.truncate(s.effects.1);
         self.effects.parser.truncate(s.effects.2);
         self.effects.commands.truncate(s.effects.3);
+        let mut undone = Vec::new();
         while self.realized_undo.len() > s.realized {
             let (n, branch, asynchronous) = self.realized_undo.pop().expect("a realization mark past the checkpoint");
             if branch { self.branch_realized.insert(n); } else { self.branch_realized.remove(&n); }
             if asynchronous { self.async_realized.insert(n); } else { self.async_realized.remove(&n); }
-            self.dropped_realized.insert(n);
+            undone.push(n);
         }
         let aux = self.m.aux_len();
         let native_restored = self.m.restore_environment(&s.environment);
+        // A realization the restore took back with its constant is realized again by the next request. One whose
+        // constant the engine keeps (an asynchronous proof's, made in its realization context) stays memoized, as
+        // Lean's realization context outlives the environment's restore: the next request replays it.
+        for n in undone {
+            if self.m.find(n).is_none() {
+                self.dropped_realized.insert(n);
+            }
+        }
         if native_restored {
             self.simp_const_thms.clear();
             self.simp_const_thms_decl.clear();
