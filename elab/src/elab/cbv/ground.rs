@@ -1160,17 +1160,33 @@ impl<C: Core> Elab<C> {
                 let v = nat(self, *v)? % &n;
                 (n, v)
             }
-            ("Fin.last", [n]) => { let n = nat(self, *n)?; (&n + 1u32, n) }
+            ("Fin.last", [n]) => {
+                let n = nat(self, *n)?;
+                (&n + 1u32, n)
+            }
             ("Fin.val", [_, a]) => return Some(Val::Nat(fin(self, *a)?.1)),
-            ("Fin.succ", [_, a]) => { let (n, v) = fin(self, *a)?; (n + 1u32, v + 1u32) }
-            ("Fin.castSucc", [_, a]) => { let (n, v) = fin(self, *a)?; (n + 1u32, v) }
-            ("Fin.rev", [_, a]) => { let (n, v) = fin(self, *a)?; let rev = &n - 1u32 - v; (n, rev) }
+            ("Fin.succ", [_, a]) => {
+                let (n, v) = fin(self, *a)?;
+                (n + 1u32, v + 1u32)
+            }
+            ("Fin.castSucc", [_, a]) => {
+                let (n, v) = fin(self, *a)?;
+                (n + 1u32, v)
+            }
+            ("Fin.rev", [_, a]) => {
+                let (n, v) = fin(self, *a)?;
+                let rev = &n - 1u32 - v;
+                (n, rev)
+            }
             ("Fin.pred", [_, a, _]) => {
                 let (n, v) = fin(self, *a)?;
                 if v.is_zero() { return None; }
                 (n - 1u32, v - 1u32)
             }
-            ("Fin.castAdd", [_, m, a]) => { let (n, v) = fin(self, *a)?; (n + nat(self, *m)?, v) }
+            ("Fin.castAdd", [_, m, a]) => {
+                let (n, v) = fin(self, *a)?;
+                (n + nat(self, *m)?, v)
+            }
             ("Fin.addNat", [_, a, m]) | ("Fin.natAdd", [_, m, a]) => {
                 let (n, v) = fin(self, *a)?;
                 let m = nat(self, *m)?;
@@ -1248,7 +1264,10 @@ impl<C: Core> Elab<C> {
                     "Char.isAlphanum" => Val::Bool(c.is_ascii_alphanumeric()),
                     _ => Val::Str(c.to_string()),
                 };
-                self.ground_val(cx, None, &v)
+                match v {
+                    Val::Bool(b) => self.ground_bool(cx, b),
+                    _ => self.ground_val(cx, None, &v),
+                }
             }
             ("ToString.toString", 3) if self.ground_type(args[0]) == Some(Ty::Char) => {
                 let Some(c) = self.sym_char_value(cx.sym, args[2]).and_then(char::from_u32) else { return Ok(SymRes::RFL) };
