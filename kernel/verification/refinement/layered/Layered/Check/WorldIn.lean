@@ -51,7 +51,7 @@ theorem OuterOK.toIn {rows : U32 → Option env.Decl} {en : nbe.Engine} (h : Out
 
 theorem OuterOKIn.toOuter {rows : U32 → Option env.Decl} {en : nbe.Engine} (h : OuterOKIn true rows en) :
     OuterOK rows en := by
-  sorry
+  exact ⟨h.store, h.levels, h.inst, h.nodes, h.env, h.known, h.nat⟩
 
 theorem OuterOKIn.world {A : Bool} {rows : U32 → Option env.Decl} {en : nbe.Engine} (h : OuterOKIn A rows en) :
     WorldMatches (worldIn A en) en := by
