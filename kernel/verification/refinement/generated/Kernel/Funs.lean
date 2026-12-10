@@ -877,7 +877,7 @@ def rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault : core.default.Default
 }
 
 /-- [leap_kernel::storage::{impl core::default::Default for leap_kernel::storage::Map<K, V>}::default]:
-    Source: 'src/storage.rs', lines 398:4-406:5
+    Source: 'src/storage.rs', lines 399:4-407:5
     Visibility: public -/
 def storage.Map.Insts.CoreDefaultDefault.default
   (K : Type _) (V : Type _) : Result (storage.Map K V) := do
@@ -1004,7 +1004,7 @@ def verified_exclusive.arc_exclusive_mut
   ok (t, back)
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::insert::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::storage::MapUndo<K, V>,), K> for leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::insert::{closure}<'_0, '_1, K, V>}::call_once]:
-    Source: 'src/storage.rs', lines 657:46-657:61 -/
+    Source: 'src/storage.rs', lines 658:46-658:61 -/
 def
   storage.Map.insert.closure.Insts.CoreOpsFunctionFnOnceTupleShared0MapUndoK.call_once
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
@@ -1017,7 +1017,7 @@ def
   corecloneCloneInst.clone c
 
 /-- Trait implementation: [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::insert::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::storage::MapUndo<K, V>,), K> for leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::insert::{closure}<'_0, '_1, K, V>}]
-    Source: 'src/storage.rs', lines 657:46-657:61 -/
+    Source: 'src/storage.rs', lines 658:46-658:61 -/
 @[reducible]
 def storage.Map.insert.closure.Insts.CoreOpsFunctionFnOnceTupleShared0MapUndoK
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
@@ -1032,7 +1032,7 @@ def storage.Map.insert.closure.Insts.CoreOpsFunctionFnOnceTupleShared0MapUndoK
 }
 
 /-- [leap_kernel::storage::slot]:
-    Source: 'src/storage.rs', lines 350:0-352:1 -/
+    Source: 'src/storage.rs', lines 351:0-353:1 -/
 def storage.slot (hash : Std.U32) (len : Std.Usize) : Result Std.Usize := do
   let i ← lift (UScalar.cast .U64 hash)
   let i1 ← lift (core.num.U64.wrapping_mul i 11400714819323198485#u64)
@@ -1042,7 +1042,7 @@ def storage.slot (hash : Std.U32) (len : Std.Usize) : Result Std.Usize := do
   ok (i3 &&& i4)
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::get_packed::{impl core::ops::function::FnMut<(&'_1 leap_kernel::storage::Chunk<T>,), bool> for leap_kernel::storage::{leap_kernel::storage::Base<T>}::get_packed::{closure}<'_0, T>}::call_mut]:
-    Source: 'src/storage.rs', lines 199:45-199:61 -/
+    Source: 'src/storage.rs', lines 200:45-200:61 -/
 def
   storage.Base.get_packed.closure.Insts.CoreOpsFunctionFnMutTupleShared1ChunkBool.call_mut
   {T : Type _} (PageRecordInst : storage.PageRecord T)
@@ -1052,7 +1052,7 @@ def
   ok (decide (tupled_args.start <= c), c)
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::get_packed::{impl core::ops::function::FnOnce<(&'_1 leap_kernel::storage::Chunk<T>,), bool> for leap_kernel::storage::{leap_kernel::storage::Base<T>}::get_packed::{closure}<'_0, T>}::call_once]:
-    Source: 'src/storage.rs', lines 199:45-199:61 -/
+    Source: 'src/storage.rs', lines 200:45-200:61 -/
 def
   storage.Base.get_packed.closure.Insts.CoreOpsFunctionFnOnceTupleShared1ChunkBool.call_once
   {T : Type _} (PageRecordInst : storage.PageRecord T)
@@ -1065,7 +1065,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::storage::{leap_kernel::storage::Base<T>}::get_packed::{impl core::ops::function::FnOnce<(&'_1 leap_kernel::storage::Chunk<T>,), bool> for leap_kernel::storage::{leap_kernel::storage::Base<T>}::get_packed::{closure}<'_0, T>}]
-    Source: 'src/storage.rs', lines 199:45-199:61 -/
+    Source: 'src/storage.rs', lines 200:45-200:61 -/
 @[reducible]
 def
   storage.Base.get_packed.closure.Insts.CoreOpsFunctionFnOnceTupleShared1ChunkBool
@@ -1078,7 +1078,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::storage::{leap_kernel::storage::Base<T>}::get_packed::{impl core::ops::function::FnMut<(&'_1 leap_kernel::storage::Chunk<T>,), bool> for leap_kernel::storage::{leap_kernel::storage::Base<T>}::get_packed::{closure}<'_0, T>}]
-    Source: 'src/storage.rs', lines 199:45-199:61 -/
+    Source: 'src/storage.rs', lines 200:45-200:61 -/
 @[reducible]
 def
   storage.Base.get_packed.closure.Insts.CoreOpsFunctionFnMutTupleShared1ChunkBool
@@ -1394,7 +1394,7 @@ def storage.page_cache.Pages.get
   storage.page_cache.Cache.get PageRecordInst c i
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::get_packed]:
-    Source: 'src/storage.rs', lines 191:4-202:5 -/
+    Source: 'src/storage.rs', lines 192:4-203:5 -/
 def storage.Base.get_packed
   {T : Type _} (PageRecordInst : storage.PageRecord T) (self : storage.Base T)
   (i : Std.Usize) :
@@ -1454,7 +1454,7 @@ def storage.Base.get
   | some _ => ok o
 
 /-- [leap_kernel::storage::{impl core::ops::index::Index<usize, T> for leap_kernel::storage::Base<T>}::index]:
-    Source: 'src/storage.rs', lines 295:4-297:5
+    Source: 'src/storage.rs', lines 296:4-298:5
     Visibility: public -/
 def storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
   {T : Type _} (PageRecordInst : storage.PageRecord T) (self : storage.Base T)
@@ -1585,7 +1585,7 @@ def storage.packed.HashSlots.as_slice
     U64.Insts.BytemuckPodPod) s
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::get_base]: loop 0:
-    Source: 'src/storage.rs', lines 620:8-636:5 -/
+    Source: 'src/storage.rs', lines 621:8-637:5 -/
 @[rust_loop]
 def storage.Map.get_base_loop
   {K : Type _} {V : Type _} {Q : Type _} (corehashHashInst : core.hash.Hash K)
@@ -1646,7 +1646,7 @@ def storage.Map.get_base_loop
 partial_fixpoint
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::get_base]:
-    Source: 'src/storage.rs', lines 599:4-636:5 -/
+    Source: 'src/storage.rs', lines 600:4-637:5 -/
 def storage.Map.get_base
   {K : Type _} {V : Type _} {Q : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -1705,7 +1705,7 @@ def storage.Map.get_base
   | none => ok none
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::get]:
-    Source: 'src/storage.rs', lines 585:4-597:5 -/
+    Source: 'src/storage.rs', lines 586:4-598:5 -/
 def storage.Map.get
   {K : Type _} {V : Type _} {Q : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -1740,7 +1740,7 @@ def storage.Map.get
   | some _ => ok o
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::contains_key]:
-    Source: 'src/storage.rs', lines 637:4-643:5 -/
+    Source: 'src/storage.rs', lines 638:4-644:5 -/
 def storage.Map.contains_key
   {K : Type _} {V : Type _} {Q : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -1757,7 +1757,7 @@ def storage.Map.contains_key
   ok (core.option.Option.is_some o)
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::insert]:
-    Source: 'src/storage.rs', lines 645:4-663:5 -/
+    Source: 'src/storage.rs', lines 646:4-664:5 -/
 def storage.Map.insert
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -1961,7 +1961,7 @@ def term.level_record
   | level_ast.Univ.IMax a b => ok (Array.make 3#usize [ 4#u32, a, b ])
 
 /-- [leap_kernel::storage::mix]:
-    Source: 'src/storage.rs', lines 308:0-315:1 -/
+    Source: 'src/storage.rs', lines 309:0-316:1 -/
 def storage.mix (h : Std.U64) (word : Std.U64) : Result Std.U64 := do
   let h1 ← lift (h ^^^ word)
   let h2 ← lift (core.num.U64.wrapping_mul h1 11400714819323198485#u64)
@@ -1973,7 +1973,7 @@ def storage.mix (h : Std.U64) (word : Std.U64) : Result Std.U64 := do
   ok (core.num.U64.wrapping_mul h5 10723151780598845931#u64)
 
 /-- [leap_kernel::storage::words_hash]: loop 0:
-    Source: 'src/storage.rs', lines 318:4-320:5 -/
+    Source: 'src/storage.rs', lines 319:4-321:5 -/
 @[rust_loop]
 def storage.words_hash_loop
   (iter : core.slice.iter.Iter Std.U32) (h : Std.U64) : Result Std.U64 := do
@@ -1987,7 +1987,7 @@ def storage.words_hash_loop
 partial_fixpoint
 
 /-- [leap_kernel::storage::words_hash]:
-    Source: 'src/storage.rs', lines 316:0-322:1 -/
+    Source: 'src/storage.rs', lines 317:0-323:1 -/
 def storage.words_hash (words : Slice Std.U32) : Result Std.U32 := do
   let iter ←
     SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
@@ -2005,7 +2005,7 @@ def level_ast.Univ.Insts.Leap_kernelStorageStableHash.stable_hash
   storage.words_hash s
 
 /-- [leap_kernel::storage::StableHash::dense_id]:
-    Source: 'src/storage.rs', lines 304:4-306:5 -/
+    Source: 'src/storage.rs', lines 305:4-307:5 -/
 @[trait_default]
 def storage.StableHash.dense_id.default
   {Self : Type _} (self : Self) : Result (Option Std.Usize) := do
@@ -5229,14 +5229,14 @@ def verified_interner.Interner.get_local
     (core.borrow.Borrow.Blanket K) corehashHashInst corecmpEqInst self.tail key
 
 /-- [leap_kernel::storage::{impl leap_kernel::storage::StableHash for u32}::dense_id]:
-    Source: 'src/storage.rs', lines 332:4-334:5 -/
+    Source: 'src/storage.rs', lines 333:4-335:5 -/
 def U32.Insts.Leap_kernelStorageStableHash.dense_id
   (self : Std.U32) : Result (Option Std.Usize) := do
   let i ← lift (UScalar.cast .Usize self)
   ok (some i)
 
 /-- [leap_kernel::storage::{impl leap_kernel::storage::StableHash for u64}::stable_hash]:
-    Source: 'src/storage.rs', lines 324:4-326:5 -/
+    Source: 'src/storage.rs', lines 325:4-327:5 -/
 def U64.Insts.Leap_kernelStorageStableHash.stable_hash
   (self : Std.U64) : Result Std.U32 := do
   let i ← storage.mix 0#u64 self
@@ -5244,14 +5244,14 @@ def U64.Insts.Leap_kernelStorageStableHash.stable_hash
   ok (UScalar.cast .U32 i1)
 
 /-- [leap_kernel::storage::{impl leap_kernel::storage::StableHash for u32}::stable_hash]:
-    Source: 'src/storage.rs', lines 329:4-331:5 -/
+    Source: 'src/storage.rs', lines 330:4-332:5 -/
 def U32.Insts.Leap_kernelStorageStableHash.stable_hash
   (self : Std.U32) : Result Std.U32 := do
   let i ← lift (UScalar.cast .U64 self)
   U64.Insts.Leap_kernelStorageStableHash.stable_hash i
 
 /-- Trait implementation: [leap_kernel::storage::{impl leap_kernel::storage::StableHash for u32}]
-    Source: 'src/storage.rs', lines 328:0-335:1 -/
+    Source: 'src/storage.rs', lines 329:0-336:1 -/
 @[reducible]
 def U32.Insts.Leap_kernelStorageStableHash : storage.StableHash Std.U32 := {
   stable_hash := U32.Insts.Leap_kernelStorageStableHash.stable_hash
@@ -7926,7 +7926,7 @@ def parse.Input.is_root (self : parse.Input) : Result Bool := do
   ok self.root
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::len]:
-    Source: 'src/storage.rs', lines 563:4-565:5 -/
+    Source: 'src/storage.rs', lines 564:4-566:5 -/
 def storage.Map.impl.len
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -7959,7 +7959,7 @@ def parse.views.Input.visible_constant
     ok (core.option.Option.unwrap_or o1 n)
 
 /-- [leap_kernel::storage::{impl leap_kernel::storage::StableHash for str}::stable_hash]: loop 0:
-    Source: 'src/storage.rs', lines 339:8-341:9 -/
+    Source: 'src/storage.rs', lines 340:8-342:9 -/
 @[rust_loop]
 def Str.Insts.Leap_kernelStorageStableHash.stable_hash_loop
   (iter : core.slice.iter.Iter Std.U8) (h : Std.U64) : Result Std.U64 := do
@@ -7973,7 +7973,7 @@ def Str.Insts.Leap_kernelStorageStableHash.stable_hash_loop
 partial_fixpoint
 
 /-- [leap_kernel::storage::{impl leap_kernel::storage::StableHash for str}::stable_hash]:
-    Source: 'src/storage.rs', lines 337:4-343:5 -/
+    Source: 'src/storage.rs', lines 338:4-344:5 -/
 def Str.Insts.Leap_kernelStorageStableHash.stable_hash
   (self : Str) : Result Std.U32 := do
   let s ← core.str.Str.as_bytes self
@@ -7984,14 +7984,14 @@ def Str.Insts.Leap_kernelStorageStableHash.stable_hash
   ok (UScalar.cast .U32 i)
 
 /-- [leap_kernel::storage::{impl leap_kernel::storage::StableHash for alloc::sync::Arc<str>}::stable_hash]:
-    Source: 'src/storage.rs', lines 346:4-348:5 -/
+    Source: 'src/storage.rs', lines 347:4-349:5 -/
 def alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash.stable_hash
   (self : alloc.sync.Arc Str) : Result Std.U32 := do
   let s ← lift (alloc.sync.Arc.deref self)
   Str.Insts.Leap_kernelStorageStableHash.stable_hash s
 
 /-- Trait implementation: [leap_kernel::storage::{impl leap_kernel::storage::StableHash for alloc::sync::Arc<str>}]
-    Source: 'src/storage.rs', lines 345:0-349:1 -/
+    Source: 'src/storage.rs', lines 346:0-350:1 -/
 @[reducible]
 def alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash : storage.StableHash
   (alloc.sync.Arc Str) := {
@@ -8001,7 +8001,7 @@ def alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash : storage.StableHash
 }
 
 /-- Trait implementation: [leap_kernel::storage::{impl leap_kernel::storage::StableHash for str}]
-    Source: 'src/storage.rs', lines 336:0-344:1 -/
+    Source: 'src/storage.rs', lines 337:0-345:1 -/
 @[reducible]
 def Str.Insts.Leap_kernelStorageStableHash : storage.StableHash Str := {
   stable_hash := Str.Insts.Leap_kernelStorageStableHash.stable_hash
@@ -8045,7 +8045,7 @@ def PairArcStrU32.Insts.Leap_kernelStoragePageRecord : storage.PageRecord
 }
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::is_empty]:
-    Source: 'src/storage.rs', lines 210:4-210:59 -/
+    Source: 'src/storage.rs', lines 211:4-211:59 -/
 def storage.Base.is_empty
   {T : Type _} (self : storage.Base T) : Result Bool := do
   ok (decide (self.len = 0#usize))
@@ -8258,7 +8258,7 @@ def env.format_str_display
       ok (a, buf4)
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::overlay_entry]:
-    Source: 'src/storage.rs', lines 516:4-521:5 -/
+    Source: 'src/storage.rs', lines 517:4-522:5 -/
 def storage.Map.overlay_entry
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -8285,7 +8285,7 @@ def storage.Map.overlay_entry
     ok (storage.Entry.Occupied t, back)
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::local_entry]:
-    Source: 'src/storage.rs', lines 509:4-514:5 -/
+    Source: 'src/storage.rs', lines 510:4-515:5 -/
 def storage.Map.local_entry
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -8316,7 +8316,7 @@ def storage.Map.local_entry
     ok (storage.Entry.Vacant (storage.VacantEntry.Local entry), back)
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::entry]:
-    Source: 'src/storage.rs', lines 501:4-507:5 -/
+    Source: 'src/storage.rs', lines 502:4-508:5 -/
 def storage.Map.entry
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -8341,7 +8341,7 @@ def storage.Map.entry
       corecloneCloneInst corecloneCloneInst1 PageRecordPairInst self key
 
 /-- [leap_kernel::storage::{leap_kernel::storage::VacantEntry<'_0, K, V>}::insert]:
-    Source: 'src/storage.rs', lines 486:4-494:5 -/
+    Source: 'src/storage.rs', lines 487:4-495:5 -/
 def storage.VacantEntry.insert
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -8362,7 +8362,7 @@ def storage.VacantEntry.insert
     ok (storage.VacantEntry.Overlay map1 key)
 
 /-- [leap_kernel::storage::{leap_kernel::storage::VacantEntry<'_0, K, V>}::with_key]:
-    Source: 'src/storage.rs', lines 477:4-485:5 -/
+    Source: 'src/storage.rs', lines 478:4-486:5 -/
 def storage.VacantEntry.with_key
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -9133,7 +9133,7 @@ def synthetic.is_tracked_display (text : Str) : Result Bool := do
   else ok false
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::insert_if_absent]:
-    Source: 'src/storage.rs', lines 667:4-686:5 -/
+    Source: 'src/storage.rs', lines 668:4-687:5 -/
 def storage.Map.insert_if_absent
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -9188,7 +9188,7 @@ def env.fresh_label (last : Std.U64) : Result (Std.U64 × Std.U64) := do
   ok (last1, last1)
 
 /-- [leap_kernel::storage::{impl core::clone::Clone for leap_kernel::storage::MapUndo<K, V>}::clone]:
-    Source: 'src/storage.rs', lines 391:9-391:14
+    Source: 'src/storage.rs', lines 392:9-392:14
     Visibility: public -/
 def storage.MapUndo.Insts.CoreCloneClone.clone
   {K : Type _} {V : Type _} (corecloneCloneInst : core.clone.Clone K)
@@ -9205,7 +9205,7 @@ def storage.MapUndo.Insts.CoreCloneClone.clone
   ok { len := i, entries := v, checkpoints := v1 }
 
 /-- Trait implementation: [leap_kernel::storage::{impl core::clone::Clone for leap_kernel::storage::MapUndo<K, V>}]
-    Source: 'src/storage.rs', lines 391:9-391:14 -/
+    Source: 'src/storage.rs', lines 392:9-392:14 -/
 @[reducible]
 def storage.MapUndo.Insts.CoreCloneClone {K : Type _} {V : Type _}
   (corecloneCloneInst : core.clone.Clone K) (corecloneCloneInst1 :
@@ -9224,7 +9224,7 @@ def rustc_hash.FxBuildHasher.Insts.CoreCloneClone : core.clone.Clone
 }
 
 /-- [leap_kernel::storage::{impl core::clone::Clone for leap_kernel::storage::Map<K, V>}::clone]:
-    Source: 'src/storage.rs', lines 409:4-417:5
+    Source: 'src/storage.rs', lines 410:4-418:5
     Visibility: public -/
 def storage.Map.Insts.CoreCloneClone.clone
   {K : Type _} {V : Type _} (corecloneCloneInst : core.clone.Clone K)
@@ -9250,7 +9250,7 @@ def storage.Map.Insts.CoreCloneClone.clone
   ok { self with flat := o, «local» := hm, removed := hs, undo := o1 }
 
 /-- Trait implementation: [leap_kernel::storage::{impl core::clone::Clone for leap_kernel::storage::Map<K, V>}]
-    Source: 'src/storage.rs', lines 408:0-418:1 -/
+    Source: 'src/storage.rs', lines 409:0-419:1 -/
 @[reducible]
 def storage.Map.Insts.CoreCloneClone {K : Type _} {V : Type _}
   (corecloneCloneInst : core.clone.Clone K) (corecloneCloneInst1 :
@@ -11206,104 +11206,122 @@ def term.Universes.param_levels
 def term.Terms.positive (self : term.Terms) (a : Std.U32) : Result Bool := do
   term.Universes.positive self.u a
 
-/-- [leap_kernel::table::{impl core::clone::Clone for leap_kernel::table::LossySlot<T>}::clone]:
-    Source: 'src/table.rs', lines 204:9-204:14
-    Visibility: public -/
-def table.LossySlot.Insts.CoreCloneClone.clone
-  {T : Type _} (corecloneCloneInst : core.clone.Clone T) (coremarkerCopyInst :
-  core.marker.Copy T) (self : table.LossySlot T) :
-  Result (table.LossySlot T)
-  := do
-  let i ← lift (core.clone.impls.CloneU64.clone self.key)
-  let i1 ← lift (core.clone.impls.CloneU32.clone self.epoch)
-  let t ← corecloneCloneInst.clone self.value
-  ok { key := i, epoch := i1, value := t }
+/-- [leap_kernel::table::FIRST_BITS]
+    Source: 'src/table.rs', lines 217:0-217:27 -/
+@[global_simps, irreducible] def table.FIRST_BITS : Std.U32 := 10#u32
 
-/-- Trait implementation: [leap_kernel::table::{impl core::clone::Clone for leap_kernel::table::LossySlot<T>}]
-    Source: 'src/table.rs', lines 204:9-204:14 -/
-@[reducible]
-def table.LossySlot.Insts.CoreCloneClone {T : Type _} (corecloneCloneInst :
-  core.clone.Clone T) (coremarkerCopyInst : core.marker.Copy T) :
-  core.clone.Clone (table.LossySlot T) := {
-  clone := table.LossySlot.Insts.CoreCloneClone.clone corecloneCloneInst
-    coremarkerCopyInst
-}
-
-/-- [leap_kernel::table::{leap_kernel::table::Lossy<T, BITS>}::alloc]:
-    Source: 'src/table.rs', lines 260:4-269:5 -/
-def table.Lossy.alloc
-  {T : Type _} {BITS : Std.U32} (coremarkerCopyInst : core.marker.Copy T)
-  (coredefaultDefaultInst : core.default.Default T) (self : table.Lossy T BITS)
-  :
-  Result (table.Lossy T BITS)
-  := do
-  let t ← coredefaultDefaultInst.default
-  let i ← lift (Std.Usize.wrapping_shl 1#usize BITS)
-  let v ←
-    alloc.vec.from_elem (table.LossySlot.Insts.CoreCloneClone
-      coremarkerCopyInst.cloneInst coremarkerCopyInst)
-      { key := 0#u64, epoch := 0#u32, value := t } i
-  ok { self with slots := v }
-
-/-- [leap_kernel::table::{leap_kernel::table::Lossy<T, BITS>}::idx]:
-    Source: 'src/table.rs', lines 228:4-230:5 -/
-def table.Lossy.idx
-  {T : Type _} (BITS : Std.U32) (coremarkerCopyInst : core.marker.Copy T)
-  (coredefaultDefaultInst : core.default.Default T) (key : Std.U64) :
-  Result Std.Usize
-  := do
-  let i ← lift (core.num.U64.wrapping_mul key 11400714819323198485#u64)
-  let i1 ← lift (Std.U32.wrapping_sub 64#u32 BITS)
-  let i2 ← lift (Std.U64.wrapping_shr i i1)
-  ok (UScalar.cast .Usize i2)
-
-/-- [leap_kernel::table::{leap_kernel::table::Lossy<T, BITS>}::insert]:
-    Source: 'src/table.rs', lines 246:4-256:5 -/
-def table.Lossy.insert
-  {T : Type _} {BITS : Std.U32} (coremarkerCopyInst : core.marker.Copy T)
-  (coredefaultDefaultInst : core.default.Default T) (self : table.Lossy T BITS)
-  (key : Std.U64) (value : T) :
-  Result (table.Lossy T BITS)
-  := do
+/-- [leap_kernel::table::{leap_kernel::table::Lossy<BITS>}::grow]:
+    Source: 'src/table.rs', lines 263:4-268:5 -/
+def table.Lossy.grow
+  {BITS : Std.U32} (self : table.Lossy BITS) : Result (table.Lossy BITS) := do
   let b ← alloc.vec.Vec.is_empty alloc.alloc.Global self.slots
   if b
   then
-    let self1 ←
-      table.Lossy.alloc coremarkerCopyInst coredefaultDefaultInst self
-    let i ← table.Lossy.idx BITS coremarkerCopyInst coredefaultDefaultInst key
-    let (_, index_mut_back) ←
-      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-        (table.LossySlot T)) self1.slots i
-    let v := index_mut_back { key, epoch := self1.epoch, value }
-    ok { self1 with slots := v }
+    let bits ← lift (core.cmp.impls.OrdU32.min table.FIRST_BITS BITS)
+    let a := Array.repeat 2#usize 0#u64
+    let i ← lift (Std.Usize.wrapping_shl 1#usize bits)
+    let v ←
+      alloc.vec.from_elem (core.clone.CloneArray 2#usize core.clone.CloneU64) a
+        i
+    let i1 ← lift (Std.U32.wrapping_sub 64#u32 bits)
+    ok { self with slots := v, shift := i1, inserted := 0#usize }
   else
-    let i ← table.Lossy.idx BITS coremarkerCopyInst coredefaultDefaultInst key
+    let i ← lift (Std.U32.wrapping_sub 64#u32 self.shift)
+    let i1 ← lift (Std.U32.wrapping_add i 2#u32)
+    let bits ← lift (core.cmp.impls.OrdU32.min i1 BITS)
+    let a := Array.repeat 2#usize 0#u64
+    let i2 ← lift (Std.Usize.wrapping_shl 1#usize bits)
+    let v ←
+      alloc.vec.from_elem (core.clone.CloneArray 2#usize core.clone.CloneU64) a
+        i2
+    let i3 ← lift (Std.U32.wrapping_sub 64#u32 bits)
+    ok { self with slots := v, shift := i3, inserted := 0#usize }
+
+/-- [leap_kernel::table::{leap_kernel::table::Lossy<BITS>}::idx]:
+    Source: 'src/table.rs', lines 232:4-234:5 -/
+def table.Lossy.idx
+  {BITS : Std.U32} (self : table.Lossy BITS) (key : Std.U64) :
+  Result Std.Usize
+  := do
+  let i ← lift (core.num.U64.wrapping_mul key 11400714819323198485#u64)
+  let i1 ← lift (Std.U64.wrapping_shr i self.shift)
+  ok (UScalar.cast .Usize i1)
+
+/-- [leap_kernel::table::{leap_kernel::table::Lossy<BITS>}::insert]:
+    Source: 'src/table.rs', lines 250:4-259:5 -/
+def table.Lossy.insert
+  {BITS : Std.U32} (self : table.Lossy BITS) (key : Std.U64) (value : Std.U32)
+  :
+  Result (table.Lossy BITS)
+  := do
+  let i := alloc.vec.Vec.len self.slots
+  let i1 ← lift (Std.Usize.wrapping_shl 1#usize BITS)
+  if i < i1
+  then
+    let i2 := alloc.vec.Vec.len self.slots
+    let i3 ← i2 / 2#usize
+    if self.inserted >= i3
+    then
+      let self1 ← table.Lossy.grow self
+      let i4 ← lift (Std.Usize.wrapping_add self1.inserted 1#usize)
+      let i5 ← table.Lossy.idx { self1 with inserted := i4 } key
+      let i6 ← lift (core.convert.num.FromU64U32.from self1.epoch)
+      let i7 ← lift (Std.UScalar.wrapping_shl_IScalar i6 32#i32)
+      let i8 ← lift (core.convert.num.FromU64U32.from value)
+      let i9 ← lift (i7 ||| i8)
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice (Array
+          Std.U64 2#usize)) self1.slots i5
+      let v := index_mut_back (Array.make 2#usize [ key, i9 ])
+      ok { self1 with slots := v, inserted := i4 }
+    else
+      let i4 ← lift (Std.Usize.wrapping_add self.inserted 1#usize)
+      let i5 ← table.Lossy.idx { self with inserted := i4 } key
+      let i6 ← lift (core.convert.num.FromU64U32.from self.epoch)
+      let i7 ← lift (Std.UScalar.wrapping_shl_IScalar i6 32#i32)
+      let i8 ← lift (core.convert.num.FromU64U32.from value)
+      let i9 ← lift (i7 ||| i8)
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice (Array
+          Std.U64 2#usize)) self.slots i5
+      let v := index_mut_back (Array.make 2#usize [ key, i9 ])
+      ok { self with slots := v, inserted := i4 }
+  else
+    let i2 ← table.Lossy.idx self key
+    let i3 ← lift (core.convert.num.FromU64U32.from self.epoch)
+    let i4 ← lift (Std.UScalar.wrapping_shl_IScalar i3 32#i32)
+    let i5 ← lift (core.convert.num.FromU64U32.from value)
+    let i6 ← lift (i4 ||| i5)
     let (_, index_mut_back) ←
-      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-        (table.LossySlot T)) self.slots i
-    let v := index_mut_back { key, epoch := self.epoch, value }
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice (Array
+        Std.U64 2#usize)) self.slots i2
+    let v := index_mut_back (Array.make 2#usize [ key, i6 ])
     ok { self with slots := v }
 
-/-- [leap_kernel::table::{leap_kernel::table::Lossy<T, BITS>}::get]:
-    Source: 'src/table.rs', lines 233:4-243:5 -/
+/-- [leap_kernel::table::{leap_kernel::table::Lossy<BITS>}::get]:
+    Source: 'src/table.rs', lines 237:4-247:5 -/
 def table.Lossy.get
-  {T : Type _} {BITS : Std.U32} (coremarkerCopyInst : core.marker.Copy T)
-  (coredefaultDefaultInst : core.default.Default T) (self : table.Lossy T BITS)
-  (key : Std.U64) :
-  Result (Option T)
+  {BITS : Std.U32} (self : table.Lossy BITS) (key : Std.U64) :
+  Result (Option Std.U32)
   := do
   let b ← alloc.vec.Vec.is_empty alloc.alloc.Global self.slots
   if b
   then ok none
   else
-    let i ← table.Lossy.idx BITS coremarkerCopyInst coredefaultDefaultInst key
-    let slot ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-        (table.LossySlot T)) self.slots i
-    if slot.epoch = self.epoch
-    then if slot.key = key
-         then ok (some slot.value)
-         else ok none
+    let i ← table.Lossy.idx self key
+    let a ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Array Std.U64
+        2#usize)) self.slots i
+    let slot_key ← Array.index_usize a 0#usize
+    let packed ← Array.index_usize a 1#usize
+    let i1 ← lift (Std.UScalar.wrapping_shr_IScalar packed 32#i32)
+    let i2 ← lift (UScalar.cast .U32 i1)
+    if i2 = self.epoch
+    then
+      if slot_key = key
+      then let i3 ← lift (UScalar.cast .U32 packed)
+           ok (some i3)
+      else ok none
     else ok none
 
 /-- [leap_kernel::table::EMPTY]
@@ -22708,34 +22726,35 @@ def nbe.add_arity (a : Std.Usize) (b : Std.Usize) : Result Std.Usize := do
   let o ← lift (Usize.checked_add a b)
   core.option.Option.expect o (toStr "declaration arity overflow")
 
-/-- [leap_kernel::table::{leap_kernel::table::Lossy<T, BITS>}::clear]: loop 0:
-    Source: 'src/table.rs', lines 278:12-280:13 -/
+/-- [leap_kernel::table::{leap_kernel::table::Lossy<BITS>}::clear]: loop 0:
+    Source: 'src/table.rs', lines 277:12-279:13 -/
 @[rust_loop]
 def table.Lossy.clear_loop
-  {T : Type _} (iter : core.slice.iter.IterMut (table.LossySlot T))
-  (back : core.slice.iter.IterMut (table.LossySlot T) → core.slice.iter.IterMut
-  (table.LossySlot T)) :
-  Result (core.slice.iter.IterMut (table.LossySlot T))
+  (iter : core.slice.iter.IterMut (Array Std.U64 2#usize))
+  (back : core.slice.iter.IterMut (Array Std.U64 2#usize) →
+  core.slice.iter.IterMut (Array Std.U64 2#usize)) :
+  Result (core.slice.iter.IterMut (Array Std.U64 2#usize))
   := do
   let (o, iter1, next_back) ← core.slice.iter.IteratorIterMut.next iter
   match o with
   | none => ok (let im := next_back iter1 none
                 back im)
   | some slot =>
+    let i ← lift (core.convert.num.FromU64U32.from core.num.U32.MAX)
+    let i1 ← Array.index_usize slot 1#usize
+    let i2 ← lift (i1 &&& i)
+    let (_, index_mut_back) ← Array.index_mut_usize slot 1#usize
     table.Lossy.clear_loop iter1
       (fun im =>
-        let im1 := next_back im (some { slot with epoch := 0#u32 })
+        let a := index_mut_back i2
+        let im1 := next_back im (some a)
         back im1)
 partial_fixpoint
 
-/-- [leap_kernel::table::{leap_kernel::table::Lossy<T, BITS>}::clear]:
-    Source: 'src/table.rs', lines 272:4-283:5 -/
+/-- [leap_kernel::table::{leap_kernel::table::Lossy<BITS>}::clear]:
+    Source: 'src/table.rs', lines 271:4-282:5 -/
 def table.Lossy.clear
-  {T : Type _} {BITS : Std.U32} (coremarkerCopyInst : core.marker.Copy T)
-  (coredefaultDefaultInst : core.default.Default T) (self : table.Lossy T BITS)
-  :
-  Result (table.Lossy T BITS)
-  := do
+  {BITS : Std.U32} (self : table.Lossy BITS) : Result (table.Lossy BITS) := do
   let b ← alloc.vec.Vec.is_empty alloc.alloc.Global self.slots
   if b
   then ok self
@@ -22748,7 +22767,7 @@ def table.Lossy.clear
           alloc.alloc.Global self.slots
       let back ← table.Lossy.clear_loop iter (fun im => im)
       let v := into_iter_back back
-      ok { slots := v, epoch := 1#u32 }
+      ok { self with slots := v, epoch := 1#u32 }
     else ok { self with epoch := i }
 
 /-- [leap_kernel::table::{leap_kernel::table::Table<T>}::match_capacity]: loop 0:
@@ -23145,9 +23164,7 @@ def nbe.reduction.ReductionCheckpoint.restore
   let v5 ← alloc.vec.Vec.truncate alloc.alloc.Global en.s.nats self.nats
   let v6 ← alloc.vec.Vec.truncate alloc.alloc.Global en.s.substs self.substs
   let v7 ← alloc.vec.Vec.truncate alloc.alloc.Global en.s.locals self.locals
-  let l ←
-    table.Lossy.clear nbe.V.Insts.CoreMarkerCopy nbe.V.Insts.CoreDefaultDefault
-      en.s.insts
+  let l ← table.Lossy.clear en.s.insts
   let v8 := deref_mut_back s2
   let i2 ← lift (UScalar.cast .Usize input)
   let (s6, index_mut_back) ←
@@ -26641,19 +26658,16 @@ theorem nbe.evaluatorMono41 {recursionDomain : Type} [Lean.Order.PartialOrder re
   match v1 with
   | nbe.Val.Pi _ env1 body =>
     let key ← table.pack p a
-    let o ←
-      table.Lossy.get nbe.V.Insts.CoreMarkerCopy nbe.V.Insts.CoreDefaultDefault
-        self.s.insts key
+    let o ← table.Lossy.get self.s.insts key
     match o with
     | none =>
       let s ← lift (Array.to_slice (Array.make nbe.evaluatorUsize1 [ a ]))
       let (r, self1) ← (call12 recursion) self env1 s body
       match r with
       | core.result.Result.Ok val =>
-        let l ←
-          table.Lossy.insert nbe.V.Insts.CoreMarkerCopy
-            nbe.V.Insts.CoreDefaultDefault self1.s.insts key val
-        ok (r, { self1 with s := { self1.s with insts := l } })
+        let l ← table.Lossy.insert self1.s.insts key val
+        ok (core.result.Result.Ok val,
+          { self1 with s := { self1.s with insts := l } })
       | core.result.Result.Err _ => ok (r, self1)
     | some v2 => ok (core.result.Result.Ok v2, self)
   | nbe.Val.LamType _ env1 body =>
@@ -38280,19 +38294,16 @@ def nbe.Engine.instantiate
   match v1 with
   | nbe.Val.Pi _ env1 body =>
     let key ← table.pack p a
-    let o ←
-      table.Lossy.get nbe.V.Insts.CoreMarkerCopy nbe.V.Insts.CoreDefaultDefault
-        self.s.insts key
+    let o ← table.Lossy.get self.s.insts key
     match o with
     | none =>
       let s ← lift (Array.to_slice (Array.make 1#usize [ a ]))
       let (r, self1) ← nbe.Engine.eval_under_args self env1 s body
       match r with
       | core.result.Result.Ok val =>
-        let l ←
-          table.Lossy.insert nbe.V.Insts.CoreMarkerCopy
-            nbe.V.Insts.CoreDefaultDefault self1.s.insts key val
-        ok (r, { self1 with s := { self1.s with insts := l } })
+        let l ← table.Lossy.insert self1.s.insts key val
+        ok (core.result.Result.Ok val,
+          { self1 with s := { self1.s with insts := l } })
       | core.result.Result.Err _ => ok (r, self1)
     | some v2 => ok (core.result.Result.Ok v2, self)
   | nbe.Val.LamType _ env1 body =>
@@ -50723,15 +50734,18 @@ def synthetic.Context.LIVE : synthetic.Context :=
   let a := Array.repeat 25#usize none
   { generation := 0#u64, names := a, known := nbe.Known.NONE, live := true }
 
-/-- [leap_kernel::table::{impl core::default::Default for leap_kernel::table::Lossy<T, BITS>}::default]:
-    Source: 'src/table.rs', lines 218:4-223:5
+/-- [leap_kernel::table::{impl core::default::Default for leap_kernel::table::Lossy<BITS>}::default]:
+    Source: 'src/table.rs', lines 220:4-227:5
     Visibility: public -/
 def table.Lossy.Insts.CoreDefaultDefault.default
-  {T : Type _} (BITS : Std.U32) (coremarkerCopyInst : core.marker.Copy T)
-  (coredefaultDefaultInst : core.default.Default T) :
-  Result (table.Lossy T BITS)
-  := do
-  ok { slots := (alloc.vec.Vec.new (table.LossySlot T)), epoch := 1#u32 }
+  (BITS : Std.U32) : Result (table.Lossy BITS) := do
+  ok
+    {
+      slots := (alloc.vec.Vec.new (Array Std.U64 2#usize)),
+      shift := 64#u32,
+      inserted := 0#usize,
+      epoch := 1#u32
+    }
 
 /-- [leap_kernel::table::{impl core::default::Default for leap_kernel::table::Table<T>}::default]:
     Source: 'src/table.rs', lines 46:4-54:5
@@ -50888,9 +50902,7 @@ def nbe.Store.Insts.CoreDefaultDefault.default : Result nbe.Store := do
   let t6 ←
     table.Table.Insts.CoreDefaultDefault.default nbe.V.Insts.CoreMarkerCopy
       nbe.V.Insts.CoreDefaultDefault
-  let l ←
-    table.Lossy.Insts.CoreDefaultDefault.default 16#u32
-      nbe.V.Insts.CoreMarkerCopy nbe.V.Insts.CoreDefaultDefault
+  let l ← table.Lossy.Insts.CoreDefaultDefault.default 16#u32
   let t7 ←
     table.Table.Insts.CoreDefaultDefault.default nbe.V.Insts.CoreMarkerCopy
       nbe.V.Insts.CoreDefaultDefault
@@ -51582,9 +51594,7 @@ def nbe.Engine.new
 def nbe.Store.new_local_context (self : nbe.Store) : Result nbe.Store := do
   let o ← lift (U32.checked_add self.context 1#u32)
   let i ← core.option.Option.expect o (toStr "local context overflow")
-  let l ←
-    table.Lossy.clear nbe.V.Insts.CoreMarkerCopy nbe.V.Insts.CoreDefaultDefault
-      self.insts
+  let l ← table.Lossy.clear self.insts
   ok { self with insts := l, context := i }
 
 /-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::with_safety]:
@@ -54398,7 +54408,7 @@ def quotient.declare
   | core.result.Result.Err _ => ok (r, input)
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::remove]:
-    Source: 'src/storage.rs', lines 687:4-708:5 -/
+    Source: 'src/storage.rs', lines 688:4-709:5 -/
 def storage.Map.remove
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -54518,7 +54528,7 @@ def verified_interner.Interner.remove
         ok (true, { self with base := a, tail := hm })
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::split_off]:
-    Source: 'src/storage.rs', lines 260:4-267:5 -/
+    Source: 'src/storage.rs', lines 261:4-268:5 -/
 def storage.Base.split_off
   {T : Type _} (self : storage.Base T) (n : Std.Usize) :
   Result ((alloc.vec.Vec T) × (storage.Base T))
@@ -54537,7 +54547,7 @@ def storage.Base.split_off
       { self with len := n, flat := (some { flat1 with tail := v }) })
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::can_rewind]:
-    Source: 'src/storage.rs', lines 247:4-252:5 -/
+    Source: 'src/storage.rs', lines 248:4-253:5 -/
 def storage.Base.can_rewind
   {T : Type _} (self : storage.Base T) (n : Std.Usize) : Result Bool := do
   match self.flat with
@@ -54732,7 +54742,7 @@ def verified_cache.Cache.retain_below
   ok { data := retained1 }
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::truncate]:
-    Source: 'src/storage.rs', lines 253:4-259:5 -/
+    Source: 'src/storage.rs', lines 254:4-260:5 -/
 def storage.Base.truncate
   {T : Type _} (self : storage.Base T) (n : Std.Usize) :
   Result (storage.Base T)
@@ -64556,11 +64566,9 @@ def native.spelling_loop0
     | env.NameKey.Root => ok (Sum.inr (n, parts))
     | env.NameKey.Str p s1 =>
       do
-      let s2 ←
-        alloc.string.ToString.Blanket.to_string
-          (alloc.sync.Arc.Insts.CoreFmtDisplay alloc.alloc.Global
-          Str.Insts.CoreFmtDisplay) s1
-      let parts1 ← alloc.vec.Vec.push parts (false, s2)
+      let s2 ← lift (alloc.sync.Arc.as_ref s1)
+      let s3 ← alloc.string.String.Insts.CoreConvertFromShared0Str.from s2
+      let parts1 ← alloc.vec.Vec.push parts (false, s3)
       ok (Sum.inl (p, parts1))
     | env.NameKey.Num p k =>
       do
@@ -74064,7 +74072,7 @@ def parse.Input.guarded0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1
   ok (r, { self1 with transaction_failed := failed }, (s2, n, s, s1, v, v1))
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::commit]:
-    Source: 'src/storage.rs', lines 716:4-721:5 -/
+    Source: 'src/storage.rs', lines 717:4-722:5 -/
 def storage.Map.commit
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -74129,7 +74137,7 @@ def env.Environment.discard_decls
     ok { self with decls_ledger := ml }
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::rollback]: loop 0:
-    Source: 'src/storage.rs', lines 726:8-734:9 -/
+    Source: 'src/storage.rs', lines 727:8-735:9 -/
 @[rust_loop]
 def storage.Map.rollback_loop
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
@@ -74191,7 +74199,7 @@ def storage.Map.rollback_loop
 partial_fixpoint
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::rollback]:
-    Source: 'src/storage.rs', lines 722:4-739:5 -/
+    Source: 'src/storage.rs', lines 723:4-740:5 -/
 def storage.Map.rollback
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -74250,7 +74258,7 @@ def env.Environment.restore_decls
     ok { self with decls := map, checking_cache := none, decls_ledger := ml }
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::begin]:
-    Source: 'src/storage.rs', lines 709:4-715:5 -/
+    Source: 'src/storage.rs', lines 710:4-716:5 -/
 def storage.Map.begin
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -84914,7 +84922,7 @@ def declaration.QuotientKind.as_str
   | declaration.QuotientKind.Induction => ok (toStr "ind")
 
 /-- [leap_kernel::storage::{impl core::ops::index::Index<&'_0 Q, V> for leap_kernel::storage::Map<K, V>}::index]:
-    Source: 'src/storage.rs', lines 748:4-750:5
+    Source: 'src/storage.rs', lines 749:4-751:5
     Visibility: public -/
 def storage.Map.Insts.CoreOpsIndexIndexShared0QV.index
   {K : Type _} {Q : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
@@ -94317,7 +94325,7 @@ def quotient.check_replayed
   | _ => fail panic
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::push]:
-    Source: 'src/storage.rs', lines 227:4-234:5 -/
+    Source: 'src/storage.rs', lines 228:4-235:5 -/
 def storage.Base.push
   {T : Type _} (self : storage.Base T) (value : T) :
   Result (storage.Base T)
@@ -98049,7 +98057,7 @@ def verified_interner.Interner.freeze
         ok (true, { self with base := a, tail := hm })
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::append]:
-    Source: 'src/storage.rs', lines 217:4-226:5 -/
+    Source: 'src/storage.rs', lines 218:4-227:5 -/
 def storage.Base.append
   {T : Type _} (self : storage.Base T) (tail : alloc.vec.Vec T) :
   Result ((storage.Base T) × (alloc.vec.Vec T))
@@ -101981,7 +101989,7 @@ def parse.CheckingBudget.decide
         })
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::capacity::{impl core::ops::function::FnOnce<(&'_0 alloc::sync::Arc<leap_kernel::storage::FlatMap<K, V>>,), usize> for leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::capacity::{closure}<'_0, K, V>}::call_once]:
-    Source: 'src/storage.rs', lines 579:43-582:13 -/
+    Source: 'src/storage.rs', lines 580:43-583:13 -/
 def
   storage.Map.capacity.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcFlatMapUsize.call_once
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
@@ -102000,7 +102008,7 @@ def
     ok (Slice.len s1)
 
 /-- Trait implementation: [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::capacity::{impl core::ops::function::FnOnce<(&'_0 alloc::sync::Arc<leap_kernel::storage::FlatMap<K, V>>,), usize> for leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::capacity::{closure}<'_0, K, V>}]
-    Source: 'src/storage.rs', lines 579:43-582:13 -/
+    Source: 'src/storage.rs', lines 580:43-583:13 -/
 @[reducible]
 def
   storage.Map.capacity.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcFlatMapUsize
@@ -102014,7 +102022,7 @@ def
 }
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::capacity]:
-    Source: 'src/storage.rs', lines 577:4-583:5 -/
+    Source: 'src/storage.rs', lines 578:4-584:5 -/
 def storage.Map.capacity
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -102050,7 +102058,7 @@ def verified_interner.Interner.allocation_counts
   ok (i, i1, i2, i3)
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::capacity]:
-    Source: 'src/storage.rs', lines 203:4-208:5 -/
+    Source: 'src/storage.rs', lines 204:4-209:5 -/
 def storage.Base.capacity
   {T : Type _} (self : storage.Base T) : Result Std.Usize := do
   match self.flat with
@@ -102071,16 +102079,12 @@ def verified_arena.Arena.allocation_counts
   let i1 ← alloc.vec.Vec.capacity alloc.alloc.Global self.tail
   ok (i, i1)
 
-/-- [leap_kernel::table::{leap_kernel::table::Lossy<T, BITS>}::size]:
-    Source: 'src/table.rs', lines 285:4-287:5 -/
+/-- [leap_kernel::table::{leap_kernel::table::Lossy<BITS>}::size]:
+    Source: 'src/table.rs', lines 284:4-286:5 -/
 def table.Lossy.size
-  {T : Type _} {BITS : Std.U32} (coremarkerCopyInst : core.marker.Copy T)
-  (coredefaultDefaultInst : core.default.Default T) (self : table.Lossy T BITS)
-  :
-  Result Std.Usize
-  := do
+  {BITS : Std.U32} (self : table.Lossy BITS) : Result Std.Usize := do
   let i ← alloc.vec.Vec.capacity alloc.alloc.Global self.slots
-  let i1 ← core.mem.size_of (table.LossySlot T)
+  let i1 ← core.mem.size_of (Array Std.U64 2#usize)
   ok (Std.Usize.wrapping_mul i i1)
 
 /-- [leap_kernel::table::{leap_kernel::table::Table<T>}::size]:
@@ -102290,9 +102294,7 @@ def nbe.Store.size.source (self : nbe.Store) : Result Std.Usize := do
     nbe.Store.size.table nbe.V.Insts.CoreMarkerCopy
       nbe.V.Insts.CoreDefaultDefault self.vars
   let i56 ← lift (Std.Usize.wrapping_add i54 i55)
-  let i57 ←
-    table.Lossy.size nbe.V.Insts.CoreMarkerCopy nbe.V.Insts.CoreDefaultDefault
-      self.insts
+  let i57 ← table.Lossy.size self.insts
   let i58 ← lift (Std.Usize.wrapping_add i56 i57)
   let i59 ←
     nbe.Store.size.table nbe.V.Insts.CoreMarkerCopy
@@ -102557,9 +102559,7 @@ def nbe.Store.clear (self : nbe.Store) : Result nbe.Store := do
   let vars ←
     table.Table.clear nbe.V.Insts.CoreMarkerCopy nbe.V.Insts.CoreDefaultDefault
       self.vars
-  let insts ←
-    table.Lossy.clear nbe.V.Insts.CoreMarkerCopy nbe.V.Insts.CoreDefaultDefault
-      self.insts
+  let insts ← table.Lossy.clear self.insts
   let sorts ←
     table.Table.clear nbe.V.Insts.CoreMarkerCopy nbe.V.Insts.CoreDefaultDefault
       self.sorts
@@ -103513,7 +103513,7 @@ def parse.StreamMemo.Insts.CoreDefaultDefault.default
   ok { param_ok := v, deps_ok := v1 }
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::local_entries]:
-    Source: 'src/storage.rs', lines 573:4-576:5 -/
+    Source: 'src/storage.rs', lines 574:4-577:5 -/
 def storage.Map.local_entries
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -103525,7 +103525,7 @@ def storage.Map.local_entries
   std.collections.hash.map.HashMap.iter self.local
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::is_local_only]:
-    Source: 'src/storage.rs', lines 569:4-571:5 -/
+    Source: 'src/storage.rs', lines 570:4-572:5 -/
 def storage.Map.is_local_only
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -105767,7 +105767,7 @@ def parse.views.ModuleViews.select_partial_axioms
     (toStr "an entered module")
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::pop]:
-    Source: 'src/storage.rs', lines 236:4-246:5 -/
+    Source: 'src/storage.rs', lines 237:4-247:5 -/
 def storage.Base.pop
   {T : Type _} (self : storage.Base T) :
   Result ((Option T) × (storage.Base T))
@@ -107695,7 +107695,7 @@ def env.CompactNameIntern.with_capacity
   env.CompactNameIntern.insert_raw { slots := v, len := 0#usize } 0#u32 0#u32
 
 /-- Trait implementation: [leap_kernel::storage::{impl core::default::Default for leap_kernel::storage::Map<K, V>}]
-    Source: 'src/storage.rs', lines 397:0-407:1 -/
+    Source: 'src/storage.rs', lines 398:0-408:1 -/
 @[reducible]
 def storage.Map.Insts.CoreDefaultDefault (K : Type _) (V : Type _) :
   core.default.Default (storage.Map K V) := {
@@ -107766,7 +107766,7 @@ def env.MapLedger.Insts.CoreDefaultDefault : core.default.Default env.MapLedger
 }
 
 /-- [leap_kernel::storage::{impl leap_kernel::storage::PageCache<Clause0_Record> for alloc::sync::Arc<C>}::pages_mut]:
-    Source: 'src/storage.rs', lines 459:4-464:5 -/
+    Source: 'src/storage.rs', lines 460:4-465:5 -/
 def alloc.sync.Arc.Insts.Leap_kernelStoragePageCache.pages_mut
   {C : Type _} {Clause0_Record : Type _} (PageCacheInst : storage.PageCache C
   Clause0_Record) (self : alloc.sync.Arc C) :
@@ -107785,7 +107785,7 @@ def alloc.sync.Arc.Insts.Leap_kernelStoragePageCache.pages_mut
     ok (o1, back)
 
 /-- [leap_kernel::storage::{impl leap_kernel::storage::PageCache<T> for leap_kernel::storage::Base<T>}::pages_mut]:
-    Source: 'src/storage.rs', lines 432:4-437:5 -/
+    Source: 'src/storage.rs', lines 433:4-438:5 -/
 def storage.Base.Insts.Leap_kernelStoragePageCache.pages_mut
   {T : Type _} (self : storage.Base T) :
   Result ((Option (storage.page_cache.Pages T)) × (Option
@@ -107803,7 +107803,7 @@ def storage.Base.Insts.Leap_kernelStoragePageCache.pages_mut
     ok (o, back)
 
 /-- [leap_kernel::storage::{impl leap_kernel::storage::PageCache<T> for leap_kernel::storage::Base<T>}::pages]:
-    Source: 'src/storage.rs', lines 429:4-431:5 -/
+    Source: 'src/storage.rs', lines 430:4-432:5 -/
 def storage.Base.Insts.Leap_kernelStoragePageCache.pages
   {T : Type _} (self : storage.Base T) :
   Result (Option (storage.page_cache.Pages T))
@@ -107814,7 +107814,7 @@ def storage.Base.Insts.Leap_kernelStoragePageCache.pages
   | none => ok none
 
 /-- Trait implementation: [leap_kernel::storage::{impl leap_kernel::storage::PageCache<T> for leap_kernel::storage::Base<T>}]
-    Source: 'src/storage.rs', lines 427:0-438:1 -/
+    Source: 'src/storage.rs', lines 428:0-439:1 -/
 @[reducible]
 def storage.Base.Insts.Leap_kernelStoragePageCache (T : Type _) :
   storage.PageCache (storage.Base T) T := {
@@ -107837,7 +107837,7 @@ def verified_arena.Arena.Insts.Leap_kernelStoragePageCache.pages_mut
   ok (o, back)
 
 /-- [leap_kernel::storage::{impl leap_kernel::storage::PageCache<Clause0_Record> for alloc::sync::Arc<C>}::pages]:
-    Source: 'src/storage.rs', lines 456:4-458:5 -/
+    Source: 'src/storage.rs', lines 457:4-459:5 -/
 def alloc.sync.Arc.Insts.Leap_kernelStoragePageCache.pages
   {C : Type _} {Clause0_Record : Type _} (PageCacheInst : storage.PageCache C
   Clause0_Record) (self : alloc.sync.Arc C) :
@@ -107865,7 +107865,7 @@ def verified_arena.Arena.Insts.Leap_kernelStoragePageCache (T : Type _) :
 }
 
 /-- Trait implementation: [leap_kernel::storage::{impl leap_kernel::storage::PageCache<Clause0_Record> for alloc::sync::Arc<C>}]
-    Source: 'src/storage.rs', lines 454:0-465:1 -/
+    Source: 'src/storage.rs', lines 455:0-466:1 -/
 @[reducible]
 def alloc.sync.Arc.Insts.Leap_kernelStoragePageCache {C : Type _}
   {Clause0_Record : Type _} (PageCacheInst : storage.PageCache C
@@ -107876,7 +107876,7 @@ def alloc.sync.Arc.Insts.Leap_kernelStoragePageCache {C : Type _}
 }
 
 /-- [leap_kernel::storage::{impl leap_kernel::storage::PageCache<(K, V)> for leap_kernel::storage::Map<K, V>}::pages_mut]:
-    Source: 'src/storage.rs', lines 445:4-451:5 -/
+    Source: 'src/storage.rs', lines 446:4-452:5 -/
 def storage.Map.Insts.Leap_kernelStoragePageCachePair.pages_mut
   {K : Type _} {V : Type _} (self : storage.Map K V) :
   Result ((Option (storage.page_cache.Pages (K × V))) × (Option
@@ -107905,7 +107905,7 @@ def storage.Map.Insts.Leap_kernelStoragePageCachePair.pages_mut
       ok (o1, back)
 
 /-- [leap_kernel::storage::{impl leap_kernel::storage::PageCache<(K, V)> for leap_kernel::storage::Map<K, V>}::pages]:
-    Source: 'src/storage.rs', lines 442:4-444:5 -/
+    Source: 'src/storage.rs', lines 443:4-445:5 -/
 def storage.Map.Insts.Leap_kernelStoragePageCachePair.pages
   {K : Type _} {V : Type _} (self : storage.Map K V) :
   Result (Option (storage.page_cache.Pages (K × V)))
@@ -107918,7 +107918,7 @@ def storage.Map.Insts.Leap_kernelStoragePageCachePair.pages
   | none => ok none
 
 /-- Trait implementation: [leap_kernel::storage::{impl leap_kernel::storage::PageCache<(K, V)> for leap_kernel::storage::Map<K, V>}]
-    Source: 'src/storage.rs', lines 440:0-452:1 -/
+    Source: 'src/storage.rs', lines 441:0-453:1 -/
 @[reducible]
 def storage.Map.Insts.Leap_kernelStoragePageCachePair (K : Type _) (V : Type _)
   : storage.PageCache (storage.Map K V) (K × V) := {
@@ -108542,7 +108542,7 @@ def env.Environment.enable_compact_name_intern
   else ok self
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::reserve]:
-    Source: 'src/storage.rs', lines 211:4-216:5 -/
+    Source: 'src/storage.rs', lines 212:4-217:5 -/
 def storage.Base.reserve
   {T : Type _} (self : storage.Base T) (n : Std.Usize) :
   Result (storage.Base T)
@@ -108586,7 +108586,7 @@ def verified_arena.Arena.reserve
     else ok self
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::reserve]:
-    Source: 'src/storage.rs', lines 566:4-568:5 -/
+    Source: 'src/storage.rs', lines 567:4-569:5 -/
 def storage.Map.reserve
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -125990,7 +125990,7 @@ def snapshot.encode.stream_hint_table0T0write_hints_freshclosure_3
   ok (r, out1, (back, v))
 
 /-- [leap_kernel::storage::table]: loop 1:
-    Source: 'src/storage.rs', lines 367:8-369:9 -/
+    Source: 'src/storage.rs', lines 368:8-370:9 -/
 @[rust_loop]
 def storage.table_loop0_loop0
   (cap : Std.Usize) (slots : alloc.vec.Vec Std.U64) (s : Std.Usize) :
@@ -126008,7 +126008,7 @@ def storage.table_loop0_loop0
 partial_fixpoint
 
 /-- [leap_kernel::storage::table]: loop 0:
-    Source: 'src/storage.rs', lines 361:4-371:5 -/
+    Source: 'src/storage.rs', lines 362:4-372:5 -/
 @[rust_loop]
 def storage.table_loop0
   (iter : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter
@@ -126043,7 +126043,7 @@ def storage.table_loop0
 partial_fixpoint
 
 /-- [leap_kernel::storage::table]:
-    Source: 'src/storage.rs', lines 353:0-373:1 -/
+    Source: 'src/storage.rs', lines 354:0-374:1 -/
 def storage.table
   (hashes : Slice Std.U32) : Result (alloc.vec.Vec Std.U64) := do
   let i := Slice.len hashes
@@ -128755,7 +128755,7 @@ def storage.packed.HashSlots.Insts.CoreCloneClone.clone
   ok d
 
 /-- [leap_kernel::storage::{impl core::clone::Clone for leap_kernel::storage::Lookup}::clone]:
-    Source: 'src/storage.rs', lines 375:9-375:14
+    Source: 'src/storage.rs', lines 376:9-376:14
     Visibility: public -/
 def storage.Lookup.Insts.CoreCloneClone.clone
   (self : storage.Lookup) : Result storage.Lookup := do
@@ -128768,7 +128768,7 @@ def storage.Lookup.Insts.CoreCloneClone.clone
     ok (storage.Lookup.MappedDense di)
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::renew_pages]:
-    Source: 'src/storage.rs', lines 536:4-546:5 -/
+    Source: 'src/storage.rs', lines 537:4-547:5 -/
 def storage.Map.renew_pages
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -128833,7 +128833,7 @@ def snapshot.thaw.Frozen.renew_pages
     }
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::shared_page_bytes::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::storage::page_cache::Pages<(K, V)>,), usize> for leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::shared_page_bytes::{closure}<'_0, K, V>}::call_once]:
-    Source: 'src/storage.rs', lines 529:88-529:109 -/
+    Source: 'src/storage.rs', lines 530:88-530:109 -/
 def
   storage.Map.shared_page_bytes.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PagesPairUsize.call_once
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
@@ -128845,7 +128845,7 @@ def
   storage.page_cache.Pages.bytes tupled_args
 
 /-- Trait implementation: [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::shared_page_bytes::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::storage::page_cache::Pages<(K, V)>,), usize> for leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::shared_page_bytes::{closure}<'_0, K, V>}]
-    Source: 'src/storage.rs', lines 529:88-529:109 -/
+    Source: 'src/storage.rs', lines 530:88-530:109 -/
 @[reducible]
 def
   storage.Map.shared_page_bytes.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PagesPairUsize
@@ -128859,7 +128859,7 @@ def
 }
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::shared_page_bytes]:
-    Source: 'src/storage.rs', lines 526:4-533:5 -/
+    Source: 'src/storage.rs', lines 527:4-534:5 -/
 def storage.Map.shared_page_bytes
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -129184,7 +129184,7 @@ def snapshot.thaw.thaw
   parse.views.Input.refresh_context { input1 with base_verdicts := p } false
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::from_lookup]:
-    Source: 'src/storage.rs', lines 553:4-562:5 -/
+    Source: 'src/storage.rs', lines 554:4-563:5 -/
 def storage.Map.from_lookup
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -129202,7 +129202,7 @@ def storage.Map.from_lookup
   ok { flat := (some a), «local» := hm, removed := hs, len, undo := none }
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::from_mapped_dense]:
-    Source: 'src/storage.rs', lines 550:4-552:5 -/
+    Source: 'src/storage.rs', lines 551:4-553:5 -/
 def storage.Map.from_mapped_dense
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -129213,7 +129213,7 @@ def storage.Map.from_mapped_dense
     (storage.Lookup.MappedDense index)
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Map<K, V>}::from_mapped_hash]:
-    Source: 'src/storage.rs', lines 547:4-549:5 -/
+    Source: 'src/storage.rs', lines 548:4-550:5 -/
 def storage.Map.from_mapped_hash
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -129706,7 +129706,7 @@ def storage.Base.Insts.CoreDefaultDefault (T : Type _) : core.default.Default
 }
 
 /-- Trait implementation: [leap_kernel::storage::{impl core::ops::index::Index<usize, T> for leap_kernel::storage::Base<T>}]
-    Source: 'src/storage.rs', lines 292:0-298:1 -/
+    Source: 'src/storage.rs', lines 293:0-299:1 -/
 @[reducible]
 def storage.Base.Insts.CoreOpsIndexIndexUsizeT {T : Type _} (PageRecordInst :
   storage.PageRecord T) : core.ops.index.Index (storage.Base T) Std.Usize T
@@ -129715,7 +129715,7 @@ def storage.Base.Insts.CoreOpsIndexIndexUsizeT {T : Type _} (PageRecordInst :
 }
 
 /-- Trait implementation: [leap_kernel::storage::{impl leap_kernel::storage::StableHash for u64}]
-    Source: 'src/storage.rs', lines 323:0-327:1 -/
+    Source: 'src/storage.rs', lines 324:0-328:1 -/
 @[reducible]
 def U64.Insts.Leap_kernelStorageStableHash : storage.StableHash Std.U64 := {
   stable_hash := U64.Insts.Leap_kernelStorageStableHash.stable_hash
@@ -129723,14 +129723,14 @@ def U64.Insts.Leap_kernelStorageStableHash : storage.StableHash Std.U64 := {
 }
 
 /-- Trait implementation: [leap_kernel::storage::{impl core::clone::Clone for leap_kernel::storage::Lookup}]
-    Source: 'src/storage.rs', lines 375:9-375:14 -/
+    Source: 'src/storage.rs', lines 376:9-376:14 -/
 @[reducible]
 def storage.Lookup.Insts.CoreCloneClone : core.clone.Clone storage.Lookup := {
   clone := storage.Lookup.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [leap_kernel::storage::{impl core::ops::index::Index<&'_0 Q, V> for leap_kernel::storage::Map<K, V>}]
-    Source: 'src/storage.rs', lines 742:0-751:1 -/
+    Source: 'src/storage.rs', lines 743:0-752:1 -/
 @[reducible]
 def storage.Map.Insts.CoreOpsIndexIndexShared0QV {K : Type _} {Q : Type _} {V :
   Type _} (corehashHashInst : core.hash.Hash K) (corecmpEqInst : core.cmp.Eq K)
@@ -129744,7 +129744,7 @@ def storage.Map.Insts.CoreOpsIndexIndexShared0QV {K : Type _} {Q : Type _} {V :
 }
 
 /-- [leap_kernel::storage::{impl core::iter::traits::collect::FromIterator<(K, V)> for leap_kernel::storage::Map<K, V>}::from_iter]: loop 0:
-    Source: 'src/storage.rs', lines 758:8-760:9
+    Source: 'src/storage.rs', lines 759:8-761:9
     Visibility: public -/
 @[rust_loop]
 def storage.Map.Insts.CoreIterTraitsCollectFromIteratorPair.from_iter_loop
@@ -129774,7 +129774,7 @@ def storage.Map.Insts.CoreIterTraitsCollectFromIteratorPair.from_iter_loop
 partial_fixpoint
 
 /-- [leap_kernel::storage::{impl core::iter::traits::collect::FromIterator<(K, V)> for leap_kernel::storage::Map<K, V>}::from_iter]:
-    Source: 'src/storage.rs', lines 756:4-762:5
+    Source: 'src/storage.rs', lines 757:4-763:5
     Visibility: public -/
 def storage.Map.Insts.CoreIterTraitsCollectFromIteratorPair.from_iter
   {K : Type _} {V : Type _} {I : Type _} {Clause5_IntoIter : Type _}
@@ -129796,7 +129796,7 @@ def storage.Map.Insts.CoreIterTraitsCollectFromIteratorPair.from_iter
     coreitertraitscollectIntoIteratorIPairClause5_IntoIterInst iter map
 
 /-- Trait implementation: [leap_kernel::storage::{impl core::iter::traits::collect::FromIterator<(K, V)> for leap_kernel::storage::Map<K, V>}]
-    Source: 'src/storage.rs', lines 752:0-763:1 -/
+    Source: 'src/storage.rs', lines 753:0-764:1 -/
 @[reducible]
 def storage.Map.Insts.CoreIterTraitsCollectFromIteratorPair {K : Type _} {V :
   Type _} (corehashHashInst : core.hash.Hash K) (corecmpEqInst : core.cmp.Eq K)
@@ -129828,48 +129828,33 @@ def table.Table.impl.len
   := do
   ok self.len
 
-/-- Trait implementation: [leap_kernel::table::{impl core::marker::Copy for leap_kernel::table::LossySlot<T>}]
-    Source: 'src/table.rs', lines 204:16-204:20 -/
-@[reducible]
-def table.LossySlot.Insts.CoreMarkerCopy {T : Type _} (coremarkerCopyInst :
-  core.marker.Copy T) (coremarkerCopyInst1 : core.marker.Copy T) :
-  core.marker.Copy (table.LossySlot T) := {
-  cloneInst := table.LossySlot.Insts.CoreCloneClone
-    coremarkerCopyInst.cloneInst coremarkerCopyInst
-}
-
-/-- [leap_kernel::table::{impl core::clone::Clone for leap_kernel::table::Lossy<T, BITS>}::clone]:
-    Source: 'src/table.rs', lines 211:9-211:14
+/-- [leap_kernel::table::{impl core::clone::Clone for leap_kernel::table::Lossy<BITS>}::clone]:
+    Source: 'src/table.rs', lines 207:9-207:14
     Visibility: public -/
 def table.Lossy.Insts.CoreCloneClone.clone
-  {T : Type _} {BITS : Std.U32} (corecloneCloneInst : core.clone.Clone T)
-  (coremarkerCopyInst : core.marker.Copy T) (self : table.Lossy T BITS) :
-  Result (table.Lossy T BITS)
-  := do
+  {BITS : Std.U32} (self : table.Lossy BITS) : Result (table.Lossy BITS) := do
   let v ←
-    alloc.vec.CloneVec.clone (table.LossySlot.Insts.CoreCloneClone
-      corecloneCloneInst coremarkerCopyInst) self.slots
-  let i ← lift (core.clone.impls.CloneU32.clone self.epoch)
-  ok { slots := v, epoch := i }
+    alloc.vec.CloneVec.clone (core.clone.CloneArray 2#usize
+      core.clone.CloneU64) self.slots
+  let i ← lift (core.clone.impls.CloneU32.clone self.shift)
+  let i1 ← lift (core.clone.impls.CloneUsize.clone self.inserted)
+  let i2 ← lift (core.clone.impls.CloneU32.clone self.epoch)
+  ok { slots := v, shift := i, inserted := i1, epoch := i2 }
 
-/-- Trait implementation: [leap_kernel::table::{impl core::clone::Clone for leap_kernel::table::Lossy<T, BITS>}]
-    Source: 'src/table.rs', lines 211:9-211:14 -/
+/-- Trait implementation: [leap_kernel::table::{impl core::clone::Clone for leap_kernel::table::Lossy<BITS>}]
+    Source: 'src/table.rs', lines 207:9-207:14 -/
 @[reducible]
-def table.Lossy.Insts.CoreCloneClone {T : Type _} (BITS : Std.U32)
-  (corecloneCloneInst : core.clone.Clone T) (coremarkerCopyInst :
-  core.marker.Copy T) : core.clone.Clone (table.Lossy T BITS) := {
-  clone := table.Lossy.Insts.CoreCloneClone.clone corecloneCloneInst
-    coremarkerCopyInst
+def table.Lossy.Insts.CoreCloneClone (BITS : Std.U32) : core.clone.Clone
+  (table.Lossy BITS) := {
+  clone := table.Lossy.Insts.CoreCloneClone.clone
 }
 
-/-- Trait implementation: [leap_kernel::table::{impl core::default::Default for leap_kernel::table::Lossy<T, BITS>}]
-    Source: 'src/table.rs', lines 217:0-224:1 -/
+/-- Trait implementation: [leap_kernel::table::{impl core::default::Default for leap_kernel::table::Lossy<BITS>}]
+    Source: 'src/table.rs', lines 219:0-228:1 -/
 @[reducible]
-def table.Lossy.Insts.CoreDefaultDefault {T : Type _} (BITS : Std.U32)
-  (coremarkerCopyInst : core.marker.Copy T) (coredefaultDefaultInst :
-  core.default.Default T) : core.default.Default (table.Lossy T BITS) := {
+def table.Lossy.Insts.CoreDefaultDefault (BITS : Std.U32) :
+  core.default.Default (table.Lossy BITS) := {
   default := table.Lossy.Insts.CoreDefaultDefault.default BITS
-    coremarkerCopyInst coredefaultDefaultInst
 }
 
 /-- [leap_kernel::term::{impl core::clone::Clone for leap_kernel::term::TermsCheckpoint}::clone]:
