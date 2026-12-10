@@ -216,8 +216,21 @@ theorem phase_selected {rows rows' : U32 → Option env.Decl} {ck ck2 : check.Ch
       ck2.en.locals = ck.en.locals ∧ ck2.en.local_binders = ck.en.local_binders ∧ ck2.en.t = ck.en.t ∧
       ck2.en.env = ev' ∧ ck2.en.context = ctx' ∧ ck2.gadgets = none ∧
       Δ'.params = params.val ∧ Δ'.unsafe_ = unsafe_ ∧ Δ'.partial_ = false := by
-  sorry
-
+  have hX := continuing_extends ho hE' hsub hnames hkn hauth h
+  obtain ⟨G', hst, hcase⟩ :=
+    stage_store_inv (ev := ev') hX (StoreInv.env_grow hinv.toStoreInv ho.env hE' hsub) hsel native nativeOld
+  have hopen : ∀ (lid : Nat) (l : LocalCode), G'.locals s'.context.val lid = some l →
+      ∃ tyExpr, ck.en.locals.val[l.index]? = some (tyExpr, l.value) ∧
+        Evidence (engineWorld ck2.en) G'.locals (.dependent s'.context.val) (.eval CEnv.empty tyExpr l.ty) := by
+    rcases hcase with ⟨rfl, hc⟩ | ⟨rfl, -⟩
+    · rw [hc]; exact hinv.openLocals_mono hX
+    · intro _ _ hl; cases hl
+  obtain ⟨G'', Δ', hinv2, ho2, -, hGl, rest⟩ :=
+    phase_continuing ho hE' hsub hnames hkn hKO hauth hst hopen hNat h
+  refine ⟨G'', Δ', hinv2, ho2, hX, ?_, rest⟩
+  rcases hcase with ⟨rfl, -⟩ | ⟨rfl, -⟩
+  · exact .inl hGl
+  · exact .inr hGl
 /-- A stage's fresh checker over the store `stage_store` selected from the previous checker's store,
 at grown terms: its engine satisfies `Inv` and `OuterOK` in a world extending the previous checker's. -/
 theorem phase_selected_fresh {rows rows' : U32 → Option env.Decl} {ck ck2 : check.Checker} {G : Ghost} {Δ : Ctx}
