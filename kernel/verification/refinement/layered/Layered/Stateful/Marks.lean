@@ -12,6 +12,7 @@ import Layered.Session.Rollback
 import Layered.Session.BlockDeps
 import Layered.Session.ReadyRows
 import Layered.Check.ValidateAllDeps
+import Layered.Check.NdjsonTrace
 
 /-!
 # Milestone 2 transaction, builder, and cache physical frames (`stateful-layer-rep.md`, `stateful-layer-frame.md`)
@@ -1084,7 +1085,7 @@ theorem repMarks_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {rest
     fun m' hlast => ?_, fun m' hm' => hm.constant m' (List.mem_cons_of_mem _ hm'),
     RepMarksModel.tail rfl rfl hm.model⟩
   · have := hm.mark (i + 1) m' hi
-    rw [show (m :: rest).length - 1 - (i + 1) = rest.length - 1 - i by simp] at this
+    rw [show (m :: rest).length - 1 - (i + 1) = rest.length - 1 - i by simp only [List.length_cons]; omega] at this
     exact this
   · have hne : rest ≠ [] := List.ne_nil_of_mem hm'
     show DepUndoAt { s1 with env := e, names := im, levels := im1, exprs := im2, views := mv, transaction := m.cp.parent, dependency_undo := undo, transaction_failed := false } m'
@@ -1097,6 +1098,16 @@ theorem repMarks_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {rest
     | nil => cases hlast
     | cons a rest' =>
       exact hm.outermostUndo m' (by rw [List.getLast?_cons_cons]; exact hlast)
+
+private theorem pairwise_drop_last_mid {α : Type} {R : α → α → Prop} {L : List α} {x y z : α}
+    (h : (L ++ [x] ++ [y]).Pairwise R) (htrans : ∀ a, R a y → R a z) : (L ++ [z]).Pairwise R := by
+  rw [List.append_assoc, List.pairwise_append] at h
+  obtain ⟨hL, -, hLy⟩ := h
+  rw [List.pairwise_append]
+  refine ⟨hL, List.pairwise_singleton _ _, fun a ha b hb => ?_⟩
+  simp only [List.mem_singleton] at hb
+  subst hb
+  exact htrans a (hLy a ha y (by simp))
 
 private theorem pairwise_snoc_dup {α : Type} {R : α → α → Prop} {L : List α} {x y : α}
     (h : (L ++ [x]).Pairwise R) (hrefl : R y y) (htrans : ∀ a, R a x → R a y) :
@@ -1155,7 +1166,7 @@ theorem repMarks_checkpoint {s s' : parse.Input} {k : Model.K} {g : RepGhost} {c
     ⟨indexIdle_begin (by simp) hm.readers.1 hbn, indexIdle_begin (by simp) hm.readers.2.1 hbl,
       indexIdle_begin (by simp) hm.readers.2.2 hbx⟩, rfl, fun i m' hi => ?_, ⟨?_, ?_⟩, ?_, ?_, ?_,
     fun m' hm' => ?_, fun h => (by cases h), ?_, ?_, fun m' hm' => ?_,
-    RepMarksModel.cons hm.model (let ⟨a, b⟩ := hrows; ⟨a, b⟩) (checked_of_deferred_nil hdefer)⟩
+    RepMarksModel.cons hm.model (let ⟨a, b, c, d, e⟩ := hrows; ⟨a, b, c, d, e⟩) (checked_of_deferred_nil hdefer)⟩
   · cases i with
     | zero =>
       cases hi
@@ -1235,8 +1246,8 @@ theorem rep_phys_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {rest
   have hTB : TermsBackingKept s1.t s1.t := by simp [TermsBackingKept]
   have hphys : RepPhys { s1 with env := e, names := im, levels := im1, exprs := im2, views := mv, transaction := m.cp.parent, dependency_undo := undo, transaction_failed := false } rows :=
     ⟨⟨hrF hp.core.envRows, hkF hp.core.keys, hp.core.terms,
-      by show TermNamesIn s1.t e.names; rw [hnames]; exact hp.core.termNames,
-      by show EnvNamesIn rows (arenaLen e.names); rw [hnames]; exact hp.core.envNames,
+      by show TermNamesIn s1.t e.names; rw [hnames]; try exact hp.core.termNames,
+      by show EnvNamesIn rows (arenaLen e.names); rw [hnames]; try exact hp.core.envNames,
       hp.core.envHandles, hp.core.quotValid, InputUnpacked.of_backing hp.core.unpacked hbk hTB,
       hp.core.freshBase, hbk.2.2.2.2.2.2.2.2.2.1.trans hp.core.compactNone,
       Unleased.of_backing hp.core.unleased hbk hTB, hp.core.depsTail⟩,
@@ -1276,16 +1287,6 @@ private theorem owner_idle {a : parse.Input} {k : Nat} (hv : ViewsIdle a k) (n :
   rw [hv.ownerGet n]
   simp only [bind_ok]
   rfl
-
-private theorem pairwise_drop_last_mid {α : Type} {R : α → α → Prop} {L : List α} {x y z : α}
-    (h : (L ++ [x] ++ [y]).Pairwise R) (htrans : ∀ a, R a y → R a z) : (L ++ [z]).Pairwise R := by
-  rw [List.append_assoc, List.pairwise_append] at h
-  obtain ⟨hL, -, hLy⟩ := h
-  rw [List.pairwise_append]
-  refine ⟨hL, List.pairwise_singleton _ _, fun a ha b hb => ?_⟩
-  simp only [List.mem_singleton] at hb
-  subst hb
-  exact htrans a (hLy a ha y (by simp))
 
 /-- `commit_checkpoint` of the innermost mark keeps the rows and what they denote. -/
 theorem repRows_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {rest : List SavedMark}
@@ -1372,8 +1373,8 @@ theorem rep_caches_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {re
       | captured =>
         obtain ⟨htag', jobRows, G, hjr, hkn, henv, hsi, hlocs⟩ := hread s1.env s1.context .captured htag
         obtain rfl := hjr rfl
-        refine ⟨htag', rows, G, fun _ => rfl, fun slot text hmem => ?_,
-          (env_commit_frame (rows := rows) hcom).2.2.2.2.2 _ _ henv,
+        refine ⟨htag', jobRows, G, fun _ => rfl, fun slot text hmem => ?_,
+          (env_commit_frame (rows := jobRows) hcom).2.2.2.2.2 _ _ henv,
           storeInv_staticWorld_agree hp.core.terms.store hp.core.terms.store hp.core.terms.levels
             hp.core.terms.levels rfl rfl hag (.inr hcc) hp.core.envRows hp.core.keys.tables.1 hwN hp.core.keys.tables.2.1 hwK hsi, hlocs⟩
         rw [resolve_agree hag]; exact hkn slot text hmem
@@ -1807,8 +1808,10 @@ private theorem query_loop0_failed {s : parse.Input} {ps : alloc.vec.Vec U32} {q
       · try dsimp only at hs1; exact .inr ⟨e, (Result.ok_injective hs1).symm⟩
     rcases hB with ⟨q1, rfl⟩ | ⟨e, rfl⟩
     · try dsimp only at h
+      trace_state
       obtain ⟨⟨rf, sf⟩, hfl, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
       obtain ⟨⟨e, rfl⟩, rfl⟩ := flush_failed hfail hfl
+      trace_state
       try simp only [Aeneas.Std.uncurry_apply_pair] at h
       try dsimp only at h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
