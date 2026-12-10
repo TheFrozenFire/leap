@@ -1,6 +1,7 @@
 import Layered.Check.QuotientDecls
 import Layered.Check.CallFacts
-import Layered.Check.FlushOwner
+import Layered.Check.FlushFrames
+import Layered.Check.PooledNameRows
 import Layered.Check.FlushBinds
 
 /-!
@@ -86,8 +87,8 @@ theorem num_name_declsClosed {inp out : parse.Input} {pre n : U32} {part : num_b
     DeclsClosed out.t out.env ∧ DepClosed out ∧ LiteralAdmission out := by
   sorry
 
-/-- `flush` (`parse.rs`) keeps the three facts: the cells, the declarations and the name tables stay
-(`flush_owner_frame`), the dependency mode, the plain table and the string-package flag stay
+/-- `flush` (`parse.rs`) keeps the three facts: the cells, the declarations and the name tables stay,
+the dependency mode, the plain table and the string-package flag stay
 (`flush_literal_fields`), and dispatching the batch only resets the stream memo (`dispatch_dep_frame`). -/
 theorem flush_declsClosed
     (hPool : ∀ (checkers : parse.checkers.Checkers) (work : parse.Work) (h : parse.checkers.Handle _) res,
