@@ -10,6 +10,7 @@ import Layered.Session.Transactions
 import Layered.Session.ReachLocal
 import Layered.Session.Rollback
 import Layered.Session.BlockDeps
+import Layered.Session.ReadyRows
 
 /-!
 # Milestone 2 transaction, builder, and cache physical frames (`stateful-layer-rep.md`, `stateful-layer-frame.md`)
@@ -838,6 +839,109 @@ private theorem rep_phys_checkpoint {s s' : parse.Input} {rows : U32 → Option 
   exact ⟨⟨hpf, hpsF hp.partialShape, hlive⟩, arenasExtend_of_prefix_wf hp.core hpf hpreT hpreN,
     arenasExtend_of_prefix_wf hpf hp.core hpreT' hpreN'⟩
 
+/-- `ModuleViews::begin` keeps the local views, the current view, the closures and every owner. -/
+private theorem views_begin_fields {v mv : parse.views.ModuleViews} {mark : parse.views.ViewsMark}
+    (h : parse.views.ModuleViews.begin v = Result.ok (mark, mv)) :
+    mv.local = v.local ∧ mv.current = v.current ∧ mv.closures = v.closures ∧
+      ∀ n, storage.packed.OwnerMap.owner mv.owners n = storage.packed.OwnerMap.owner v.owners n := by
+  unfold parse.views.ModuleViews.begin at h
+  obtain ⟨m, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨m1, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨m2, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨om, hom, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨m3, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨m4, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  obtain ⟨hfr, -⟩ := owner_begin_frame hom
+  refine ⟨rfl, rfl, rfl, fun n => ?_⟩
+  show storage.packed.OwnerMap.owner om n = _
+  rw [hfr]
+  rfl
+
+/-- Spelling reads the environment's name map and declarations through lookups, and the views'
+local map, current view, closures and owners. -/
+private theorem spelling_agree {a b : parse.Input} (hE : EnvAgrees b.env a.env)
+    (hloc : b.views.local = a.views.local) (hcur : b.views.current = a.views.current)
+    (hcl : b.views.closures = a.views.closures)
+    (how : ∀ n, storage.packed.OwnerMap.owner b.views.owners n = storage.packed.OwnerMap.owner a.views.owners n)
+    (text : Str) : parse.views.Input.spelling b text = parse.views.Input.spelling a text := by
+  have h1 := nameGet_agree hE text
+  have h2 : ∀ n, storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+      U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32)
+      PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref b.env.decls) n =
+    storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+      U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32)
+      PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref a.env.decls) n :=
+    fun n => lookupDeclInMap_agree hE n
+  unfold nameGet at h1
+  unfold parse.views.Input.spelling parse.views.Input.visible_constant env.Environment.impl.name_map
+    env.Environment.impl.decls parse.views.ModuleViews.visible parse.views.ModuleViews.includes
+    storage.Map.contains_key
+  simp only [bind_ok, h1, h2, hloc, hcur, hcl, how]
+
+/-- `IndexMap::begin` only opens a journal frame. -/
+private theorem indexMap_begin_ok {P : U32 → Prop} {m m' : parse.IndexMap}
+    (h : parse.IndexMap.begin m = Result.ok m') (hm : IndexMapOK P m) : IndexMapOK P m' := by
+  unfold parse.IndexMap.begin at h
+  obtain ⟨len, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  split at h
+  · obtain ⟨iu, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases Result.ok_injective h; exact hm
+  · try dsimp only at h
+    obtain ⟨v, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases Result.ok_injective h; exact hm
+
+/-- The caches `checkpoint_after_flush` keeps without reading the pool's readers or the fingerprints: the cached
+context, the verdict holders, the pooled stores' handles, literal admission and the constant flags. -/
+private theorem caches_checkpoint_fields {s s' : parse.Input} {g : RepGhost} {owner : Option U64}
+    {cp : parse.transaction.Checkpoint} (hp : RepPhys s g.rows) (hc : RepCaches s g)
+    (hcall : parse.transaction.Input.checkpoint_after_flush s owner = .ok (.Ok cp, s')) :
+    Layered.Check.CachedContextOK s' ∧ HolderOK s'.t s'.env s'.package_verdicts.1 s'.package_verdicts.2 ∧
+      HolderOK s'.t s'.env s'.base_verdicts.1 s'.base_verdicts.2 ∧
+      (∀ st ∈ s'.stores.val, StorePhysOK st s'.t.scope s'.env.names) ∧ LiteralAdmission s' ∧
+      (s'.recording_deps = false ∧ s'.env.written = none) := by
+  obtain ⟨o, t, e, n, im, im1, im2, mark, mv, tc, deps, rfl, hfz, hbeg, -, -, -, hvb, -, -, rfl, -⟩ :=
+    checkpoint_after_flush_steps hcall
+  obtain ⟨htP, -, hTE, hLV, -⟩ := terms_freeze_phys_frame hp.core.terms hp.core.termNames hfz
+  obtain ⟨hbk, -⟩ := env_begin_frame (rows := g.rows) hbeg
+  obtain ⟨hag, hwN, hwK, -, -, -⟩ := env_begin_agrees hbeg hp.core.keys.tables.1 hp.core.keys.tables.2.1
+  obtain ⟨hloc, hcur, hcl, how⟩ := views_begin_fields hvb
+  have hwS := hp.core.terms.store.terms
+  have hwT := htP.store.terms
+  have hxN : TermArenasExtend s.t.scope t.scope := hTE.symm.extends hwS.store hwT.store
+  have hxL : ArenaExtends s.t.u.levels t.u.levels := fun i x hx => by
+    rw [arenaCell_eq_vals hwT.levelsWF, hLV, ← arenaCell_eq_vals hwS.levelsWF]; exact hx
+  have hcells : termCell t.scope = termCell s.t.scope := hTE.cells_eq hwT.store hwS.store
+  have hkeys : arenaCell e.name_keys = arenaCell s.env.name_keys := by
+    funext i
+    rw [arenaCell_eq_vals hwK, hag.2.2.2.2.2.2.2, ← arenaCell_eq_vals hp.core.keys.tables.2.1]
+  have hlenN : arenaLen e.names = arenaLen s.env.names := by
+    rw [← arenaVals_length hwN, ← arenaVals_length hp.core.keys.tables.1, hag.2.2.2.2.2.2.1]
+  have hpreT : TermsPrefix s.t t :=
+    ⟨by simp only [hTE.packed, List.prefix_refl], by simp only [hTE.extra, List.prefix_refl],
+      by simp only [hTE.level_args, List.prefix_refl], by simp only [hTE.wide_masks, List.prefix_refl],
+      by simp only [hTE.nats, List.prefix_refl], by simp only [hTE.strs, List.prefix_refl],
+      by simp only [hLV, List.prefix_refl]⟩
+  have hlen : termLen s.t.scope ≤ termLen t.scope := termLen_le_of_prefix hwS.store hwT.store hpreT
+  have hspelled : ∀ nm, Spelled s.env nm → Spelled e nm := fun nm ⟨k, d, h1, h2, h3⟩ =>
+    ⟨k, d, by rw [nameGet_agree hag]; exact h1, by rw [hkeys]; exact h2,
+      by rw [lookupDeclInMap_agree hag]; exact h3⟩
+  obtain ⟨hk, hlive, hgen, hsp⟩ := hc.cached
+  refine ⟨⟨fun i text o h1 h2 => by rw [resolve_agree hag]; exact hk i text o h1 h2, hlive, hgen,
+      fun text ht o hs => by
+        rw [spelling_agree (a := s) hag hloc hcur hcl how] at hs
+        rw [resolve_agree hag]; exact hsp text ht o hs⟩,
+    Layered.Session.HolderOK.agree hc.packageHolder hxN hxL hag hp.core.keys.tables.1 hwN hp.core.keys.tables.2.1 hwK,
+    Layered.Session.HolderOK.agree hc.baseHolder hxN hxL hag hp.core.keys.tables.1 hwN hp.core.keys.tables.2.1 hwK,
+    fun st hst => ?_, ⟨fun hpk nm hm => hspelled nm (hc.literals.cached hpk nm hm),
+      fun root nm hd hl => hspelled nm (hc.literals.memo root nm hd (by rw [← hcells]; exact hl))⟩,
+    hc.constant.1, hbk.2.2.2.2.2.2.2.2.2.2.2.trans hc.constant.2⟩
+  obtain ⟨hin, hnm⟩ := hc.poolPhys st hst
+  exact ⟨hin.mono hlen, ⟨fun i u h => by rw [hlenN]; exact hnm.lvlNames i u h,
+    fun i slot h => by rw [hlenN]; exact hnm.valNames i slot h⟩⟩
+
 /-- `checkpoint_after_flush` on a quiescent input keeps the caches: the terms are a frozen copy with
 the same cells, the environment opens a journal frame on an agreeing copy, and the index maps and
 module views begin a frame. -/
@@ -870,6 +974,34 @@ theorem repRows_checkpoint {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ow
   reframe hr using [@DenotesRow.mono, @DenotesSig.mono, @DenotesRule.mono, @DenotesKind.mono,
     @DenotesTerm.mono, @DenotesLevel.mono, @DenotesName.mono, @ExprFp.mono, @List.Forall₂.imp, @hmn]
     with [hx, hp'.core.envRows]
+
+/-- `flush` with no queued jobs that returns `Ok` returns its input: the queued check returns before
+`guarded`, and `transaction_result` writes only on `Err`. -/
+private theorem flush_quiescent_eq {s s' : parse.Input} (hq : s.jobs.val = [])
+    (hcall : parse.Input.flush s = .ok (.Ok (), s')) : s' = s := by
+  unfold parse.Input.flush parse.Input.flush_with_order at hcall
+  obtain ⟨r, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases r with
+  | Err e => cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok u =>
+    dsimp only at h
+    obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨⟨r1, s1⟩, hq1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    try dsimp only at h
+    unfold parse.Input.check_queued_with_order alloc.vec.Vec.is_empty at hq1
+    simp only [hq, List.isEmpty_nil, bind_ok, ↓reduceIte] at hq1
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hq1)
+    obtain ⟨result, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    unfold parse.transaction.Input.transaction_result core.result.Result.is_err at h
+    cases result with
+    | Ok _ =>
+      simp only [bind_ok, Bool.false_eq_true, ↓reduceIte] at h
+      exact (Prod.mk.inj (Result.ok_injective h)).2.symm
+    | Err _ =>
+      simp only [bind_ok, ↓reduceIte] at h
+      cases (Prod.mk.inj (Result.ok_injective h)).1
 
 /-- `flush` on a quiescent input that returns `Ok` keeps `Rep`, both arenas ways, and an empty queue. -/
 theorem rep_flush_quiescent {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
