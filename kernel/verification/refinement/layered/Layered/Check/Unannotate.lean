@@ -59,7 +59,66 @@ theorem unannotated_loop_ok :
       TermStoreWF t.scope → ∀ raw, RawTermDenotes (termCell t.scope) e1 raw →
         ∃ raw', RawTermDenotes (termCell t.scope) r raw' ∧
           Unannotates gadgets.unary.val gadgets.binary.val raw raw' := by
-  sorry
+  partial_induct inductive.unannotated_loop
+  intro loop ih t e c s v v1 v2 t1 t2 v3 i b k o b1 nx nativeMode wanted i1 i2 i3 b2 a b3 i4
+    v4 o1 b4 fl g ty gadgets e1 r h hw raw hr
+  have hstop : e1 = r → ∃ raw', RawTermDenotes (termCell t.scope) r raw' ∧
+      Unannotates gadgets.unary.val gadgets.binary.val raw raw' := fun h => ⟨raw, h ▸ hr, .refl⟩
+  simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
+  peel h as ⟨nv, hview⟩
+  obtain ⟨n, hc⟩ := rawTermDenotes_cell hr
+  have hv := view_node_cell hview hc
+  cases nv <;> try (simp only [bind_ok] at h; exact hstop (Result.ok_injective h))
+  case App f arg =>
+    subst n
+    obtain ⟨rf, ra, rfl, hf, ha⟩ := raw_inv hc hr
+    simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok, Aeneas.Std.bind_assoc] at h
+    peel h as ⟨vf, hviewF⟩
+    obtain ⟨nf, hcf⟩ := rawTermDenotes_cell hf
+    have hvf := view_node_cell hviewF hcf
+    cases vf <;> try (simp only [bind_ok] at h; exact hstop (Result.ok_injective h))
+    case Const owner empty =>
+      obtain ⟨_, _, us, _, _, _, rfl, _⟩ := hvf
+      have he := raw_inv hcf hf
+      change rf = .const owner (UniverseArgs.toList us) at he
+      subst rf
+      peel h as ⟨hit, hhit⟩
+      cases hit with
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at h
+        exact hstop (Result.ok_injective h)
+      | true =>
+        have hmem := contains_option_u32 hhit
+        rw [Array.val_to_slice] at hmem
+        simp only [↓reduceIte, bind_ok] at h
+        unwind h
+        obtain ⟨raw', hr', hu⟩ := ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h hw _ ha
+        exact ⟨raw', hr', .unary hmem hu⟩
+    case App g1 arg1 =>
+      subst nf
+      obtain ⟨rg, rb, rfl, hg, hb⟩ := raw_inv hcf hf
+      simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok, Aeneas.Std.bind_assoc] at h
+      peel h as ⟨vg, hviewG⟩
+      obtain ⟨ng, hcg⟩ := rawTermDenotes_cell hg
+      have hvg := view_node_cell hviewG hcg
+      cases vg <;> try (simp only [bind_ok] at h; exact hstop (Result.ok_injective h))
+      case Const owner empty =>
+        obtain ⟨_, _, us, _, _, _, rfl, _⟩ := hvg
+        have he := raw_inv hcg hg
+        change rg = .const owner (UniverseArgs.toList us) at he
+        subst rg
+        peel h as ⟨hit, hhit⟩
+        cases hit with
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at h
+          exact hstop (Result.ok_injective h)
+        | true =>
+          have hmem := contains_option_u32 hhit
+          rw [Array.val_to_slice] at hmem
+          simp only [↓reduceIte, bind_ok] at h
+          unwind h
+          obtain ⟨raw', hr', hu⟩ := ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h hw _ hb
+          exact ⟨raw', hr', .binary hmem hu⟩
 
 /-- `inductive::unannotated` (`inductive.rs:403-425`): the result strips gadget annotations off the
 domain, and only the checker's gadget cache changes. -/
@@ -70,7 +129,25 @@ theorem unannotated_ok {ck ck' : check.Checker} {ty e : U32} (hw : TermStoreWF c
       ∀ raw, RawTermDenotes (termCell ck.en.t.scope) ty raw →
         ∃ raw', RawTermDenotes (termCell ck.en.t.scope) e raw' ∧
           Unannotates g.unary.val g.binary.val raw raw' := by
-  sorry
+  unfold inductive.unannotated at h
+  obtain ⟨⟨g, gadgets⟩, hg, h⟩ := bind_eq_ok h
+  have hgg : gadgets = g ∧ (∀ g0, ck.gadgets = some g0 → g = g0) ∧
+      (ck.gadgets = none → inductive.Gadgets.find ck.en.t ck.en.env ck.en.context = ok g) := by
+    split at hg
+    · rename_i hn
+      obtain ⟨g1, hf, hg⟩ := bind_eq_ok hg
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hg)
+      exact ⟨rfl, fun g0 h0 => (by rw [hn] at h0; cases h0), fun _ => hf⟩
+    · rename_i g1 hs
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hg)
+      exact ⟨rfl, fun g0 h0 => (by rw [hs] at h0; exact Option.some.inj h0), fun h0 => (by rw [hs] at h0; cases h0)⟩
+  obtain ⟨hgg, hsome, hnone⟩ := hgg
+  subst hgg
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  obtain ⟨r, hr, h⟩ := bind_eq_ok h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  exact ⟨gadgets, rfl, hsome, hnone, fun raw hraw =>
+    unannotated_loop_ok _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr hw raw hraw⟩
 
 #print axioms unannotated_ok
 
@@ -94,7 +171,9 @@ theorem GadgetOK.mono {t t' : term.Terms} {rows rows' : U32 → Option env.Decl}
     (h : GadgetOK t rows binary n) (hn : TermArenasExtend t.scope t'.scope)
     (hl : ArenaExtends t.u.levels t'.u.levels) (hsub : ∀ m d, rows m = some d → rows' m = some d) :
     GadgetOK t' rows' binary n := by
-  sorry
+  obtain ⟨d, value, hints, sort, body, l, p, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩ := h
+  exact ⟨d, value, hints, sort, body, l, p, hsub _ _ h1, h2, h3, h4, h5, hn.cells _ _ h6, hn.cells _ _ h7, hl _ _ h8,
+    fun hb => hn.cells _ _ (h9 hb), fun hb => (h10 hb).imp fun _ ⟨b, hb1, hb2⟩ => ⟨b, hn.cells _ _ hb1, hn.cells _ _ hb2⟩⟩
 
 /-- One lookup of `Gadgets::find` (`inductive.rs:363-391`): a found gadget has its canonical definition. -/
 theorem gadget_find_call_ok {e : env.Environment} {ctx : synthetic.Context} {t : term.Terms}
