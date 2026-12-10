@@ -1498,7 +1498,20 @@ theorem rollback_env_agrees {s : parse.Input} {e' : env.Environment}
     (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
     (hcall : env.Environment.rollback_transaction s.env m.cp.names = .ok e') :
     EnvAgrees e' m.inpC.env ∧ e'.checking_cache = none ∧ ArenaWF e'.names ∧ ArenaWF e'.name_keys := by
-  sorry
+  have hmk := hm.mark 0 m rfl
+  have hj : EnvJournaled s.env ((rest.reverse.map (·.e0)) ++ [m.e0]) := by
+    simpa only [List.reverse_cons, List.map_append, List.map_cons, List.map_nil] using hm.journaled
+  have hT := hmk.phys.core.keys.tables
+  have hTs := hp.keys.tables
+  have hag := hmk.agrees
+  have hlenN : m.cp.names.val = (arenaVals m.e0.names).length := by
+    rw [hmk.names, ← hag.2.2.2.2.2.2.1, arenaVals_length hT.1]
+  have hlenK : m.cp.names.val = (arenaVals m.e0.name_keys).length := by
+    rw [hmk.names, hT.2.2.1, ← hag.2.2.2.2.2.2.2, arenaVals_length hT.2.1]
+  obtain ⟨-, hag', hwN, hwK, hcc⟩ :=
+    env_rollback_journaled arcGetMutLaw hj hTs.1 hTs.2.1 hlenN hlenK hcall
+  have hA : EnvAgrees e' m.inpC.env := hag'.trans hag.symm
+  exact ⟨hA, hcc, hwN, hwK⟩
 
 private theorem vec_drain_from_spec {v v' : alloc.vec.Vec Usize} {n : Usize}
     {iter : alloc.vec.drain.Drain Usize alloc.alloc.Global}
@@ -1887,7 +1900,18 @@ theorem rollback_env_live {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
     (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
     PartialShape s'.env ∧ EnvOK s'.t s'.env synthetic.Context.LIVE m.rowsC := by
-  sorry
+  have henv := (rollback_fields hcall).2.1
+  have hmk := hm.mark 0 m rfl
+  obtain ⟨hA, hcc, hwN, -⟩ := rollback_env_agrees hp hm henv
+  obtain ⟨htP, -, hEq, hLV⟩ := rollback_terms_frame hp hm hcall
+  have hcells : termCell s'.t.scope = termCell m.inpC.t.scope :=
+    hEq.cells_eq htP.store.terms.store hmk.phys.core.terms.store.terms.store
+  have hlenL : arenaLen s'.t.u.levels = arenaLen m.inpC.t.u.levels := by
+    rw [← arenaVals_length htP.levels.mem,
+      ← arenaVals_length hmk.phys.core.terms.levels.mem, hLV]
+  refine ⟨fun n d hd hp' => ?_, EnvOK.agree hmk.live hcells hlenL hA (Or.inl hcc) hwN⟩
+  rw [lookupDeclInMap_agree hA] at hd
+  exact hmk.phys.partialShape n d hd hp'
 
 /-- After `rollback`, the cached context is the one the forced refresh built. Route: `rollback_fields` gives the
 refresh and the final record; `refresh_context_forced_cached` gives `CachedContextOK post`, and the final record changes
