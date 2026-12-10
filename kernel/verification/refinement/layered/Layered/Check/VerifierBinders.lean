@@ -145,7 +145,7 @@ theorem holds_verifier_state {v out : native.Verifier} {ctx : Slice (U32 × U32)
   have nodes : NodeOverlayOK v.en :=
     ⟨fun k x h => (by rw [state.noNodes.1] at h; cases h), fun k x h => (by rw [state.noNodes.2] at h; cases h)⟩
   obtain ⟨inv1, wx⟩ := verifier_term_step state.inv state.store state.levels state.envOK state.known nodes
-    ext.1 ext.2.1 ext.nodesExt ext.levelsExt
+    ext.1 ext.2.1 ext.nodesExt ext.levelsExt state.inst ext.2.2.1
   have st1 : VerifierState rows G Δ { v.en with t := built.en.t } :=
     ⟨inv1, ext.1, ext.2.1, ext.2.2.1, state.envOK.grow ext.nodesExt state.levels.mem ext.2.1.mem ext.levelsExt,
       state.known, state.noNodes, state.noLocals⟩

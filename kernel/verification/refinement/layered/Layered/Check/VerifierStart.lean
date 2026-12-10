@@ -16,7 +16,7 @@ theorem VerifierState.terms {rows G Δ en t} (state : VerifierState rows G Δ en
   have nodes : NodeOverlayOK en :=
     ⟨fun k x h => (by rw [state.noNodes.1] at h; cases h), fun k x h => (by rw [state.noNodes.2] at h; cases h)⟩
   obtain ⟨inv, ext⟩ := verifier_term_step state.inv state.store state.levels state.envOK state.known nodes
-    growth.1 growth.2.1 growth.nodesExt growth.levelsExt
+    growth.1 growth.2.1 growth.nodesExt growth.levelsExt state.inst growth.2.2.1
   exact ⟨⟨inv, growth.1, growth.2.1, growth.2.2.1,
     state.envOK.grow growth.nodesExt state.levels.mem growth.2.1.mem growth.levelsExt, state.known, state.noNodes,
     state.noLocals⟩, ext⟩

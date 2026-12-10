@@ -67,9 +67,42 @@ theorem OuterOKIn.with_depths {A : Bool} {rows : U32 → Option env.Decl} {en : 
     (h : OuterOKIn A rows en) (d depth : U32) : OuterOKIn A rows { en with d := d, depth := depth } :=
   { h with nat := by cases A <;> exact h.nat }
 
+/-- The world of an engine whose term arenas extend `M`'s, over the same environment and known constants,
+extends the world of `M` under a mode; with native authorization on, authorization must persist. -/
+theorem worldIn_extends {A : Bool} {M F : nbe.Engine}
+    (hxN : TermArenasExtend M.t.scope F.t.scope) (hxL : ArenaExtends M.t.u.levels F.t.u.levels)
+    (henv : F.env = M.env) (hkn : F.known = M.known) (hauth : A = true → NativeAuthorizedPersists M F) :
+    WorldExtends (worldIn A M) (worldIn A F) := by
+  sorry
+
+/-- The engine invariant does not read the term store beyond the world it is stated over, nor the
+locals past those its ghost records, nor the local binders: it carries to an engine with extended terms
+and appended locals that the world still matches. -/
+theorem _root_.Layered.Nbe.Physical.Inv.with_terms_locals {W : World} {G : Ghost} {Δ : Ctx}
+    {en : nbe.Engine} {t' : term.Terms} {lv : alloc.vec.Vec (U32 × Option U32)}
+    {lb : alloc.vec.Vec (U32 × U32)} {xs : List (U32 × Option U32)} (h : Inv W G Δ en)
+    (hw : WorldMatches W { en with t := t', locals := lv, local_binders := lb })
+    (hxN : TermArenasExtend en.t.scope t'.scope) (hxL : ArenaExtends en.t.u.levels t'.u.levels)
+    (hlv : lv.val = en.locals.val ++ xs) :
+    Inv W G Δ { en with t := t', locals := lv, local_binders := lb } := by
+  sorry
+
+/-- The recognized native operations of an engine's world read the environment's names, not the term
+store, the locals or the local binders. -/
+theorem worldIn_natOp_step {A : Bool} {en : nbe.Engine} {t' : term.Terms}
+    {lv : alloc.vec.Vec (U32 × Option U32)} {lb : alloc.vec.Vec (U32 × U32)} :
+    (worldIn A { en with t := t', locals := lv, local_binders := lb }).natOp = (worldIn A en).natOp := by
+  sorry
+
+/-- The engine's node and extra slices agree with every term store whose arenas extend its own. -/
+theorem NodeOverlayOK.extend {en : nbe.Engine} {t' : term.Terms} {lv : alloc.vec.Vec (U32 × Option U32)}
+    {lb : alloc.vec.Vec (U32 × U32)} (h : NodeOverlayOK en) (hxN : TermArenasExtend en.t.scope t'.scope) :
+    NodeOverlayOK { en with t := t', locals := lv, local_binders := lb } := by
+  sorry
+
 /-- A term store write that extends the arenas, together with appending checker locals, keeps `OuterOKIn` and
 carries `Inv` to the world of the written engine under the same mode, which extends the world of the original one. -/
-theorem _root_.Layered.Nbe.Physical.Inv.term_stepIn (hF : NativeAuthorizedFrame) {A : Bool}
+theorem _root_.Layered.Nbe.Physical.Inv.term_stepIn {A : Bool} (hF : A = true → NativeAuthorizedFrame)
     {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {t' : term.Terms}
     {lv : alloc.vec.Vec (U32 × Option U32)} {lb : alloc.vec.Vec (U32 × U32)} {xs : List (U32 × Option U32)}
     (hinv : Inv (worldIn A en) G Δ en) (ho : OuterOKIn A rows en) (hlv : lv.val = en.locals.val ++ xs)
@@ -82,7 +115,7 @@ theorem _root_.Layered.Nbe.Physical.Inv.term_stepIn (hF : NativeAuthorizedFrame)
   sorry
 
 /-- `Terms::node` on an engine's terms, under a mode. -/
-theorem _root_.Layered.Nbe.Physical.Inv.node_stepIn (hF : NativeAuthorizedFrame) {A : Bool}
+theorem _root_.Layered.Nbe.Physical.Inv.node_stepIn {A : Bool} (hF : A = true → NativeAuthorizedFrame)
     {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {n : expr_ast.Node} {i : U32}
     {t' : term.Terms} {r : RawTerm} (hinv : Inv (worldIn A en) G Δ en) (ho : OuterOKIn A rows en)
     (hr : RawOfNode (termCell en.t.scope) n r) (h : term.Terms.node en.t n = Result.ok (i, t')) :
@@ -93,7 +126,7 @@ theorem _root_.Layered.Nbe.Physical.Inv.node_stepIn (hF : NativeAuthorizedFrame)
   sorry
 
 /-- Interning levels into an engine's terms, under a mode. -/
-theorem _root_.Layered.Nbe.Physical.Inv.level_stepIn (hF : NativeAuthorizedFrame) {A : Bool}
+theorem _root_.Layered.Nbe.Physical.Inv.level_stepIn {A : Bool} (hF : A = true → NativeAuthorizedFrame)
     {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {t' : term.Terms}
     (hinv : Inv (worldIn A en) G Δ en) (ho : OuterOKIn A rows en) (h : LevelSteps en.t t') :
     Inv (worldIn A { en with t := t' }) G Δ { en with t := t' } ∧ OuterOKIn A rows { en with t := t' } ∧

@@ -37,7 +37,7 @@ private theorem drain_keeps_base {α : Type} {a b : verified_arena.Arena α} {n 
 every fork field. -/
 theorem verifier_rewind_frame (arc : ArcBaseGetMutLaw) {entry built out : term.Terms} {cp : term.TermsCheckpoint}
     (store : StoreOK entry.u.levels entry.scope) (levels : LevelArenaWF entry.u.levels)
-    (checkpoint : term.Terms.checkpoint entry = Result.ok cp) (ext : TermsPrivExt entry built)
+    (inst : InstOK entry) (checkpoint : term.Terms.checkpoint entry = Result.ok cp) (ext : TermsPrivExt entry built)
     (call : term.Terms.rewind built cp = Result.ok out) :
     StoreOK out.u.levels out.scope ∧ LevelArenaWF out.u.levels ∧ InstOK out ∧
     TermArenasEq out.scope entry.scope ∧ arenaVals out.u.levels = arenaVals entry.u.levels ∧
