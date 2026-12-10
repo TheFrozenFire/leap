@@ -91,6 +91,8 @@ structure RepMarks (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) : 
   nameChain : (g.marks.reverse.map (·.inpC.env) ++ [s.env]).Pairwise NamesPrefix
   depUndo : ∀ m ∈ g.marks, DepUndoAt s m
   outermost : g.marks = [] → s.dependency_undo.val = []
+  depUndoDesc : (g.marks.map (·.cp.dependency_undo.val)).Pairwise (· ≥ ·)
+  outermostUndo : ∀ m, g.marks.getLast? = some m → m.cp.dependency_undo.val = 0
   constant : ∀ m ∈ g.marks, m.inpC.base_verdicts = s.base_verdicts ∧
     m.inpC.root = s.root ∧ m.inpC.threads = s.threads
   model : RepMarksModel k g

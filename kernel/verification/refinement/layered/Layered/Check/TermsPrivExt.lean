@@ -24,7 +24,7 @@ structure StorageForkKeep (s t : scope_backend.Storage) : Prop where
   free_bounds : ArenaForkKeep s.free_bounds t.free_bounds
 
 /-- `t₁` privately extends `t₀`: preserves `StoreOK`, `LevelArenaWF`, `InstOK`, the `.base` and
-`.private` fields of the term arenas and `levels`, and monotonically extends them. -/
+`.private` fields of the term arenas and `levels`, monotonically extends them, and keeps the store's base length. -/
 def TermsPrivExt (t₀ t₁ : term.Terms) : Prop :=
   StoreOK t₁.u.levels t₁.scope ∧
   LevelArenaWF t₁.u.levels ∧
@@ -32,13 +32,14 @@ def TermsPrivExt (t₀ t₁ : term.Terms) : Prop :=
   StorageForkKeep t₀.scope t₁.scope ∧
   ArenaForkKeep t₀.u.levels t₁.u.levels ∧
   TermArenasExtend t₀.scope t₁.scope ∧
-  ArenaExtends t₀.u.levels t₁.u.levels
+  ArenaExtends t₀.u.levels t₁.u.levels ∧
+  t₁.scope.base_len = t₀.scope.base_len
 
 theorem TermsPrivExt.of_base {t : term.Terms}
     (hok : StoreOK t.u.levels t.scope) (hlw : LevelArenaWF t.u.levels) (hinst : InstOK t) :
     TermsPrivExt t t :=
   ⟨hok, hlw, hinst, ⟨⟨rfl, rfl⟩, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩⟩,
-    ⟨rfl, rfl⟩, .refl _, .refl _⟩
+    ⟨rfl, rfl⟩, .refl _, .refl _, rfl⟩
 
 theorem TermsPrivExt.nodesExt {t₀ t₁ : term.Terms} (h : TermsPrivExt t₀ t₁) :
     TermArenasExtend t₀.scope t₁.scope :=
@@ -46,7 +47,7 @@ theorem TermsPrivExt.nodesExt {t₀ t₁ : term.Terms} (h : TermsPrivExt t₀ t�
 
 theorem TermsPrivExt.levelsExt {t₀ t₁ : term.Terms} (h : TermsPrivExt t₀ t₁) :
     ArenaExtends t₀.u.levels t₁.u.levels :=
-  h.2.2.2.2.2.2
+  h.2.2.2.2.2.2.1
 
 theorem TermsPrivExt.trans {t₀ t₁ t₂ : term.Terms}
     (h1 : TermsPrivExt t₀ t₁) (h2 : TermsPrivExt t₁ t₂) : TermsPrivExt t₀ t₂ := by

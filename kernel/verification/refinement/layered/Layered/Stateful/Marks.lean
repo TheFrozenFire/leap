@@ -942,12 +942,26 @@ private theorem caches_checkpoint_fields {s s' : parse.Input} {g : RepGhost} {ow
   exact ⟨hin.mono hlen, ⟨fun i u h => by rw [hlenN]; exact hnm.lvlNames i u h,
     fun i slot h => by rw [hlenN]; exact hnm.valNames i slot h⟩⟩
 
+/-- A store invariant over the static world of one terms and environment carries to the static world of
+terms with the same cells and an agreeing environment whose cache is empty or the same. -/
+theorem storeInv_staticWorld_agree {t t' : term.Terms} {ev ev' : env.Environment}
+    {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl} {G : Layered.Nbe.Physical.Ghost}
+    {st : nbe.Store}
+    (hok : StoreOK t.u.levels t.scope) (hok' : StoreOK t'.u.levels t'.scope)
+    (hlw : LevelArenaWF t.u.levels) (hlw' : LevelArenaWF t'.u.levels)
+    (hcN : termCell t'.scope = termCell t.scope)
+    (hcL : arenaCell t'.u.levels = arenaCell t.u.levels) (hE : EnvAgrees ev' ev)
+    (hc : ev'.checking_cache = none ∨ ev'.checking_cache = ev.checking_cache) (hrows : EnvRows ev rows)
+    (h : Layered.Nbe.Physical.StoreInv (staticWorld t ev ctx kn) G st ev) :
+    Layered.Nbe.Physical.StoreInv (staticWorld t' ev' ctx kn) G st ev' := by
+  sorry
+
 /-- `checkpoint_after_flush` on a quiescent input keeps the caches: the terms are a frozen copy with
 the same cells, the environment opens a journal frame on an agreeing copy, and the index maps and
 module views begin a frame. -/
-theorem rep_caches_checkpoint {s s' : parse.Input} {g : RepGhost} {owner : Option U64}
+theorem rep_caches_checkpoint {s s' : parse.Input} {g : RepGhost} {n : Nat} {owner : Option U64}
     {cp : parse.transaction.Checkpoint}
-    (hp : RepPhys s g.rows) (hc : RepCaches s g) (hquiesc : s.jobs.val = [])
+    (hp : RepPhys s g.rows) (hc : RepCaches s g) (hv : ViewsIdle s n) (hquiesc : s.jobs.val = [])
     (hcall : parse.transaction.Input.checkpoint_after_flush s owner = .ok (.Ok cp, s')) :
     RepCaches s' g := by
   sorry
@@ -1003,11 +1017,9 @@ private theorem flush_quiescent_eq {s s' : parse.Input} (hq : s.jobs.val = [])
       simp only [bind_ok, ↓reduceIte] at h
       cases (Prod.mk.inj (Result.ok_injective h)).1
 
-/-- `flush` on a quiescent input that returns `Ok` keeps `Rep`, both arenas ways, and an empty queue. -/
-theorem rep_flush_quiescent {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    (hrep : Rep s k g ctr) (hquiesc : s.jobs.val = [])
-    (hcall : parse.Input.flush s = .ok (.Ok (), s')) :
-    Rep s' k g ctr ∧ ArenasExtend s s' ∧ ArenasExtend s' s ∧ s'.jobs.val = [] := by
+/-- `flush` with an empty queue that returns `Ok` returns the input unchanged. -/
+theorem flush_quiescent_eq {s s' : parse.Input} (hquiesc : s.jobs.val = [])
+    (hcall : parse.Input.flush s = .ok (.Ok (), s')) : s' = s := by
   sorry
 
 /-- `commit_checkpoint` of the innermost mark on a quiescent input closes one frame of the
@@ -1019,6 +1031,67 @@ theorem repMarks_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {rest
     (hquiesc : s.jobs.val = [])
     (hcall : parse.transaction.Input.commit_checkpoint s m.cp = .ok (.Ok (), s')) :
     RepMarks s' { k with marks := krest } ⟨rows, rest⟩ ctr := by
+  sorry
+
+/-- `checkpoint_after_flush` keeps the physical half, and the returned input reads the same cells
+both ways. -/
+theorem rep_phys_checkpoint {s s' : parse.Input} {g : RepGhost} {owner : Option U64}
+    {cp : parse.transaction.Checkpoint}
+    (hp : RepPhys s g.rows) (hc : RepCaches s g) (hquiesc : s.jobs.val = [])
+    (hcall : parse.transaction.Input.checkpoint_after_flush s owner = .ok (.Ok cp, s')) :
+    RepPhys s' g.rows ∧ ArenasExtend s s' ∧ ArenasExtend s' s := by
+  sorry
+
+/-- `checkpoint_after_flush` with an identity above the counter pushes the returned input as the
+innermost mark: one more frame on the views, index maps and environment journal, the chains
+extended by the frozen copy, the dependency marks kept, and the model's cut at `k.entries.length`. -/
+theorem repMarks_checkpoint {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {owner : Option U64} {cp : parse.transaction.Checkpoint} {tid : TokenId}
+    (hrep : Rep s k g ctr) (hquiesc : s.jobs.val = []) (hown : ctr < cp.owner.val)
+    (hcall : parse.transaction.Input.checkpoint_after_flush s owner = .ok (.Ok cp, s')) :
+    RepMarks s' { k with marks := k.entries.length :: k.marks }
+      { g with marks := ⟨s', cp, tid, s.env, g.rows⟩ :: g.marks } cp.owner.val := by
+  sorry
+
+/-- `commit_checkpoint` of the innermost mark on a quiescent input keeps the physical half, and the
+returned input extends the input's cells. -/
+theorem rep_phys_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {rest : List SavedMark}
+    {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
+    (hp : RepPhys s rows)
+    (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
+    (hquiesc : s.jobs.val = [])
+    (hcall : parse.transaction.Input.commit_checkpoint s m.cp = .ok (.Ok (), s')) :
+    RepPhys s' rows ∧ ArenasExtend s s' := by
+  sorry
+
+/-- `commit_checkpoint` of the innermost mark keeps the rows and what they denote. -/
+theorem repRows_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {rest : List SavedMark}
+    {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
+    (hp : RepPhys s rows) (hr : RepRows s { k with marks := cut :: krest } ⟨rows, m :: rest⟩)
+    (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
+    (hquiesc : s.jobs.val = [])
+    (hcall : parse.transaction.Input.commit_checkpoint s m.cp = .ok (.Ok (), s')) :
+    RepRows s' { k with marks := krest } ⟨rows, rest⟩ := by
+  sorry
+
+/-- `commit_checkpoint` of the innermost mark on a quiescent input keeps the caches. -/
+theorem rep_caches_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {rest : List SavedMark}
+    {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
+    (hp : RepPhys s rows) (hc : RepCaches s ⟨rows, m :: rest⟩)
+    (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
+    (hquiesc : s.jobs.val = [])
+    (hcall : parse.transaction.Input.commit_checkpoint s m.cp = .ok (.Ok (), s')) :
+    RepCaches s' ⟨rows, rest⟩ := by
+  sorry
+
+/-- `rollback` to the innermost mark `m` gives `m.inpC`'s physical half over `m`'s rows, and the
+restored input reads `m.inpC`'s cells both ways. -/
+theorem rep_phys_rollback {s s' : parse.Input} {k : Model.K} {m : SavedMark}
+    {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
+    (hp : RepPhysFailed s rows)
+    (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
+    (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
+    RepPhys s' m.rowsC ∧ ArenasExtend m.inpC s' ∧ ArenasExtend s' m.inpC := by
   sorry
 
 /-- `rollback` to the innermost mark `m` restores the caches from `m`'s: the rewound terms read
