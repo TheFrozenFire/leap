@@ -1096,6 +1096,7 @@ def emit_boundary():
     """Split the existential witnesses and returning equation of each StepGraph arm."""
     check_inputs()
     calls = (ROOT / "src/LeapRefinement/EndStatement/Calls.lean").read_text()
+    api = (ROOT / "src/LeapRefinement/Statement/KernelAPI.lean").read_text()
     graph = calls.split("def StepGraph ", 1)[1].split("\n/-!", 1)[0]
     entry = re.compile(r"^  \| ⟨\.(\w+)([^,]*), pre, ret, post, (obs|_)⟩ =>\n", re.M)
     arms = list(entry.finditer(graph))
@@ -1151,7 +1152,7 @@ def emit_boundary():
         if original.startswith("op.run "):
             if original != "op.run inp" or arg_names[-1] != "op":
                 raise ValueError(f"{arm}: unexpected operation call {original}")
-            kind = re.search(r"\(op : (\w+)\)", calls[calls.index(f"  | {arm} "):].split("\n", 1)[0])[1]
+            kind = re.search(r"\(op : (\w+)\)", api[api.index(f"  | {arm} "):].split("\n", 1)[0])[1]
             cases = [(" ".join(arg_names[:-1] + [f"({op})"]), run, op.split()[1:]) for op, run in operations[kind]]
         else:
             cases = [(" ".join(arg_names), original, [])]

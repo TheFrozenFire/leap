@@ -135,10 +135,10 @@ axiom std.sync.mpsc.SyncSender (T : Type _) : Type
 @[rust_type "std::thread::local::LocalKey"]
 axiom std.thread.local.LocalKey (T : Type _) : Type
 
-/-- The handle of a caller's image backing (`flat::mapped::Mapped`, opaque): the bytes the backing's `AsRef` gives,
-which do not change while the handle lives. -/
+/-- The handle of a caller's image backing (`flat::mapped::Mapped`, opaque): what the backing's `AsRef` gives, which
+does not change while the handle lives. -/
 structure flat.mapped.Mapped where
-  bytes : Slice Std.U8
+  bytes : Result (Slice Std.U8)
 
 /-- [std::thread::builder::Builder]: a thread's name and stack size, if set. -/
 @[rust_type "std::thread::builder::Builder"]

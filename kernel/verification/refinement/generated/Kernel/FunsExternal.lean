@@ -1539,18 +1539,17 @@ it. -/
 axiom alloc.io.read.Read.read_exact.default {Self : Type _} (ReadInst : alloc.io.read.Read Self) :
   Self → Slice Std.U8 → Result ((core.result.Result Unit core.io.error.Error) × Self × (Slice Std.U8))
 
-/-- `Mapped::new`: the handle holds the bytes the caller's backing gives through its `AsRef`. -/
+/-- `Mapped::new`: the handle holds what the caller's backing gives through its `AsRef`. -/
 def flat.mapped.Mapped.new
     (backing : alloc.sync.Arc (Dyn (fun _dyn => core.convert.AsRef _dyn (Slice Std.U8)))) :
-    Result flat.mapped.Mapped := do
-  let s ← (alloc.sync.Arc.deref backing).inst.as_ref (alloc.sync.Arc.deref backing).value
-  ok ⟨s⟩
+    Result flat.mapped.Mapped :=
+  ok ⟨(alloc.sync.Arc.deref backing).inst.as_ref (alloc.sync.Arc.deref backing).value⟩
 
 /-- `Mapped`'s `Clone`: the same handle (the std `Arc` clone). -/
 def flat.mapped.Mapped.Insts.CoreCloneClone.clone (m : flat.mapped.Mapped) : Result flat.mapped.Mapped := ok m
 
 /-- `Mapped::read`: the bytes of the handle's backing. -/
-def flat.mapped.Mapped.read (m : flat.mapped.Mapped) : Result (Slice Std.U8) := ok m.bytes
+def flat.mapped.Mapped.read (m : flat.mapped.Mapped) : Result (Slice Std.U8) := m.bytes
 
 /-- `mapped::aligned`: the host's answer (the `mappedAligned` site); equal bytes at two addresses can differ in
 alignment, and an unaligned image is only refused. -/
