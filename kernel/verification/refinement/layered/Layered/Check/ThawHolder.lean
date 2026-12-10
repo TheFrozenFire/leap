@@ -241,7 +241,58 @@ theorem freeze_thaw_base_holder (arc : ArcBaseGetMutLaw) {input : parse.Input} {
     (hf : snapshot.thaw.freeze_within input budget = Result.ok (.Ok fr))
     (ht : snapshot.thaw.thaw fr threads = Result.ok inp) :
     HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2 := by
-  sorry
+  obtain ⟨c, known, verdicts, ops, t, verdicts1, fr0, hfr, hc, hk, hp, hrec, ⟨s1, hno⟩, ⟨a2, hlv⟩,
+    ⟨an, hnm⟩, ⟨ak, hky⟩, hver⟩ := freeze_within_parts hf
+  obtain ⟨rows, hs, hl, hi, he, hkn, hr, hcl, hbase, hpool, hkw, hdf⟩ := hctx c hc
+  cases known_of_impl hk
+  have hv := pooled_verdicts_ok hr.headsAt hbase hpool hp
+  obtain ⟨hs', hl', -, -, -, -, hv', -, -⟩ :=
+    record_frame_verdicts (verifierFrame_of_base arc) hs hl hi he hkn hr hcl hv hrec
+  have hold : HolderOK t input.env c.known verdicts1 := hv'.holder hr
+  have hsel : ∀ {T : Type} (sel : snapshot.thaw.Frozen → storage.Base T), (∀ x y,
+      snapshot.thaw.Frozen.renew_pages x = Result.ok y → storage.Base.renew_pages (sel x) = Result.ok (sel y)) →
+      sel fr = sel fr0 ∨ storage.Base.renew_pages (sel fr0) = Result.ok (sel fr) := by
+    intro T sel hs0
+    rcases hfr with rfl | hren
+    · exact .inl rfl
+    · exact .inr (hs0 _ _ hren)
+  have wfT := hs'.terms.store
+  have kn0 := FrozenKeeps.seal_shared arc ⟨ArenaWF.layout wfT.packed, ArenaWF.layout wfT.extra,
+    ArenaWF.layout wfT.level_args, ArenaWF.layout wfT.wide_masks, ArenaWF.layout wfT.nats,
+    ArenaWF.layout wfT.strs⟩ hno
+  have kn : FrozenKeeps t.scope fr.storage := by
+    rcases hfr with rfl | hren
+    · exact kn0
+    · exact kn0.renew (frozen_renew_bases hren).1
+  have kl := (BaseKeeps.seal_shared arc (ArenaWF.layout hl'.mem).1 (ArenaWF.layout hl'.mem).2 hlv).frozen
+    (hsel (·.levels) fun _ _ h => (frozen_renew_bases h).2.1)
+  have kN := (BaseKeeps.seal_shared arc (ArenaWF.layout he.namesWF).1 (ArenaWF.layout he.namesWF).2 hnm).frozen
+    (hsel (·.names) fun _ _ h => (frozen_renew_bases h).2.2.1)
+  have kK := (BaseKeeps.seal_shared arc (ArenaWF.layout hkw).1 (ArenaWF.layout hkw).2 hky).frozen
+    (hsel (·.name_keys) fun _ _ h => (frozen_renew_bases h).2.2.2.1)
+  obtain ⟨hfs, ⟨bl, hbl, hal⟩, ⟨bN, hbN, haN⟩, ⟨bK, hbK, haK⟩, hbv⟩ := thaw_parts ht
+  have enodes := kn.from_frozen hfs
+  have elevels := ((kl.share hbl).from_base hal).1
+  have enames := ((kN.share hbN).from_base haN).2
+  have ekeys := ((kK.share hbK).from_base haK).2
+  have hfd : fr.decls = input.env.decls := by
+    rcases Leap.Image.freeze_decls hf with h | h
+    · exact h
+    · unfold Leap.Image.renewDecls storage.Map.renew_pages at h
+      rw [hdf] at h
+      exact (Result.ok_injective h).symm
+  have hrows : RowsKept input.env inp.env := by
+    intro m d hd
+    refine ⟨d, ?_, RowKept.refl d⟩
+    rw [Leap.Image.thaw_decls ht, hfd]
+    exact hd
+  have hverd : inp.base_verdicts = (c.known, verdicts1) := by
+    rw [hbv, ← hver]
+    rcases hfr with rfl | hren
+    · rfl
+    · exact (frozen_renew_bases hren).2.2.2.2
+  rw [hverd]
+  exact hold.grow enodes elevels ekeys enames hrows
 
 #print axioms freeze_thaw_base_holder
 
