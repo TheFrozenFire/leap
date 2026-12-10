@@ -105,7 +105,82 @@ theorem param_domains_tele_loop_ok (np : Usize) (params : Slice U32) (c0 : induc
       ∀ pqs, List.Forall₂ (VarOK self.en.t.scope self.en.locals) params.val pqs →
       ∀ m, m ≤ params.val.length → values.val = params.val.take m →
       ck'.gadgets = self.gadgets ∧ ∃ G', QuotePost rows G Δ self.en ck'.en G' := by
-  sorry
+  partial_induct check.Checker.telescope_loop
+  intro loop ih self next values body out h hnext vs rest ck' hout G Δ hinv ho rb hrb pqs hps m hm hvals
+  subst next hout
+  simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
+  obtain ⟨nv, hview, h⟩ := bind_eq_ok h
+  obtain ⟨n, hcell⟩ := rawTermDenotes_cell hrb
+  have node := view_node_cell hview hcell
+  have hdv : (alloc.vec.Vec.deref values).val = params.val.take m := by
+    rw [← hvals]; simp [alloc.vec.Vec.deref]
+  have hlen : values.val.length = m := by rw [hvals]; simp; omega
+  have hargs : List.Forall₂ (RawTermDenotes (termCell self.en.t.scope)) (alloc.vec.Vec.deref values).val
+      ((pqs.take m).map fun q => RawTerm.free q.1) := by
+    rw [hdv]; exact varOK_args (forall₂_take' m hps)
+  have hloc : (alloc.vec.Vec.deref values).val ≠ [] → self.en.locals.val ≠ [] := by
+    intro hne hnil
+    rw [hdv] at hne
+    obtain ⟨p, ps', hp⟩ := List.exists_cons_of_ne_nil hne
+    obtain ⟨q, hq⟩ := forall₂_mem_left hps (List.mem_of_mem_take (by rw [hp]; exact List.mem_cons_self))
+    have := hq.lt_len
+    rw [hnil] at this
+    simp at this
+  cases nv with
+  | Pi a b =>
+    change n = .Pi a b at node
+    subst n
+    obtain ⟨ra, rb1, rfl, hra, hrb1⟩ := raw_inv hcell hrb
+    obtain ⟨⟨d, t⟩, hsm, h⟩ := bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨hqS, -⟩ := subst_many_post nativeAuthorizedFrame hinv ho hloc hra hargs hsm
+    obtain ⟨⟨⟨r, self1⟩, next1⟩, hcm, h⟩ := bind_eq_ok h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨⟨r3, ck3, s3⟩, ho3c, hcm⟩ := bind_eq_ok hcm
+    have hcm' := Result.ok_injective hcm
+    simp only [Prod.mk.injEq] at hcm'
+    obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hcm'
+    cases r3 with
+    | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+    | Ok o =>
+      obtain ⟨rfl, hg3, G1, hq1, hnone, hsome⟩ := param_domains_closure_ok nativeAuthorizedFrame ho3c hqS.inv hqS.outer
+      cases o with
+      | none =>
+        simp only at h
+        obtain ⟨⟨rest0, t1⟩, hsm2, h⟩ := bind_eq_ok h
+        try simp only [Aeneas.Std.uncurry_apply_pair] at h
+        have h' := Result.ok_injective h
+        simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
+        obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h'
+        have hq01 := hqS.trans hq1
+        obtain ⟨hqS2, -⟩ := subst_many_post nativeAuthorizedFrame hq1.inv hq1.outer
+          (fun hne => by obtain ⟨ad, had⟩ := hq01.locals; rw [had]; simp [hloc hne])
+          (hrb.mono hq01.xN.cells) (hargs.imp fun _ _ h => h.mono hq01.xN.cells) hsm2
+        exact ⟨hg3, G1, hq01.trans hqS2⟩
+      | some v =>
+        simp only at h
+        obtain ⟨values1, hv1, h⟩ := bind_eq_ok h
+        have hv1v := Layered.Nbe.vec_push hv1
+        have hcnt : alloc.vec.Vec.len values ≠ np := fun heq => by cases hnone heq
+        obtain ⟨p, hp, hpv⟩ := hsome hcnt
+        cases hpv
+        have hlv : (alloc.vec.Vec.len values).val = m := by simp [alloc.vec.Vec.len, hlen]
+        rw [hlv] at hp
+        obtain ⟨hlt, hpe⟩ := List.getElem?_eq_some_iff.mp hp
+        have hq01 := hqS.trans hq1
+        obtain ⟨hg', G', hq'⟩ := ih _ _ _ _ _ h rfl vs rest ck' rfl G1 Δ hq1.inv hq1.outer rb1
+          (hrb1.mono hq01.xN.cells) pqs (hps.imp fun _ _ hv => hv.grow hq01.xN hq01.locals) (m + 1) (by omega)
+          (by rw [hv1v, hvals, List.take_add_one, List.getElem?_eq_getElem hlt, hpe]; rfl)
+        exact ⟨hg'.trans hg3, G', hq01.trans hq'⟩
+  | _ =>
+    all_goals
+      obtain ⟨⟨rest0, t⟩, hsm, h⟩ := bind_eq_ok h
+      try simp only [Aeneas.Std.uncurry_apply_pair] at h
+      have h' := Result.ok_injective h
+      simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
+      obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h'
+      obtain ⟨hqS, -⟩ := subst_many_post nativeAuthorizedFrame hinv ho hloc hrb hargs hsm
+      exact ⟨rfl, G, hqS⟩
 
 /-- `inductive::check_ctor_param_domains` loop (`inductive.rs:1131-1150`): every constructor's walk
 keeps the checker invariant. -/

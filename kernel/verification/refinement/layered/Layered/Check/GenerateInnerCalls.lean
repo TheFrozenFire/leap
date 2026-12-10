@@ -119,7 +119,151 @@ theorem generate_inner_calls {inp out : parse.Input} {checks checksOut : nbe.Sto
       inductive.check_computation_rules declared checks4 (alloc.vec.Vec.deref decls) =
         Result.ok (.Ok (), checked, rulesChecks) ∧
       inductive.install_rules checked rulesChecks (alloc.vec.Vec.deref decls) = Result.ok (out, checksOut) := by
-  sorry
+  unfold inductive.generate_inner at run
+  simp only [lift, alloc.sync.Arc.deref, bind_ok, core.slice.Slice.iter,
+    core.iter.traits.iterator.Iterator.map.default] at run
+  obtain ⟨table, collectEq, run⟩ := bind_eq_ok run
+  obtain ⟨i, at0, run⟩ := bind_eq_ok run
+  simp only [at0, bind_ok] at run
+  obtain ⟨ps, clone0, run⟩ := bind_eq_ok run
+  obtain ⟨⟨levels, t⟩, paramsEq, run⟩ := bind_eq_ok run
+  obtain ⟨ctx1, capEq1, run⟩ := bind_eq_ok run
+  obtain ⟨⟨store1, take1⟩, sel1, run⟩ := bind_eq_ok run
+  obtain ⟨⟨terms1, empty1⟩, termsEq1, run⟩ := bind_eq_ok run
+  have termsSame1 := take_terms termsEq1
+  subst terms1
+  obtain ⟨vp1, clone1, run⟩ := bind_eq_ok run
+  obtain ⟨ck1, open1, run⟩ := bind_eq_ok run
+  obtain ⟨⟨r1, end1, params⟩, formers, run⟩ := bind_eq_ok run
+  obtain ⟨ls, lsEq1, run⟩ := bind_eq_ok run
+  obtain ⟨local1, localEq1, run⟩ := bind_eq_ok run
+  obtain ⟨bs1, bsEq1, run⟩ := bind_eq_ok run
+  obtain ⟨⟨t2, checks1⟩, partsEq1, run⟩ := bind_eq_ok run
+  cases r1 with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
+  | Ok v =>
+  rcases v with ⟨res, ils⟩
+  dsimp only at run
+  obtain ⟨rec, recursiveEq, run⟩ := bind_eq_ok run
+  obtain ⟨⟨d2, before2⟩, declare2, run⟩ := bind_eq_ok run
+  cases d2 with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
+  | Ok _ =>
+  obtain ⟨ctx2, capEq2, run⟩ := bind_eq_ok run
+  obtain ⟨⟨store2, take2⟩, sel2, run⟩ := bind_eq_ok run
+  obtain ⟨⟨terms2, empty2⟩, termsEq2, run⟩ := bind_eq_ok run
+  have termsSame2 := take_terms termsEq2
+  subst terms2
+  obtain ⟨vp2, clone2, run⟩ := bind_eq_ok run
+  obtain ⟨ck2, open2, run⟩ := bind_eq_ok run
+  obtain ⟨⟨r2, end2⟩, ctorsEq, run⟩ := bind_eq_ok run
+  obtain ⟨ls2, lsEq2, run⟩ := bind_eq_ok run
+  obtain ⟨local2, localEq2, run⟩ := bind_eq_ok run
+  obtain ⟨bs2, bsEq2, run⟩ := bind_eq_ok run
+  obtain ⟨⟨t4, checks2⟩, partsEq2, run⟩ := bind_eq_ok run
+  cases r2 with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
+  | Ok v =>
+  rcases v with ⟨refl, shapes⟩
+  dsimp only at run
+  obtain ⟨⟨d3, before3⟩, declare3, run⟩ := bind_eq_ok run
+  cases d3 with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
+  | Ok _ =>
+  obtain ⟨ctx3, capEq3, run⟩ := bind_eq_ok run
+  obtain ⟨⟨store3, take3⟩, sel3, run⟩ := bind_eq_ok run
+  obtain ⟨⟨terms3, empty3⟩, termsEq3, run⟩ := bind_eq_ok run
+  have termsSame3 := take_terms termsEq3
+  subst terms3
+  obtain ⟨vp3, clone3, run⟩ := bind_eq_ok run
+  obtain ⟨ck3, open3, run⟩ := bind_eq_ok run
+  obtain ⟨⟨r3, end3⟩, elimProp, run⟩ := bind_eq_ok run
+  obtain ⟨⟨post3, k⟩, flag, run⟩ := bind_eq_ok run
+  have peer : post3 = end3 := by
+    split at flag
+    · obtain ⟨b, _, flag⟩ := bind_eq_ok flag
+      split at flag
+      · split at flag
+        · obtain ⟨c, _, flag⟩ := bind_eq_ok flag
+          exact (Prod.mk.inj (Result.ok_injective flag)).1.symm
+        · exact (Prod.mk.inj (Result.ok_injective flag)).1.symm
+      · exact (Prod.mk.inj (Result.ok_injective flag)).1.symm
+    · exact (Prod.mk.inj (Result.ok_injective flag)).1.symm
+  subst post3
+  obtain ⟨⟨t6, checks3⟩, partsEq3, run⟩ := bind_eq_ok run
+  cases r3 with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
+  | Ok prop =>
+  obtain ⟨rp0, cloneRps, run⟩ := bind_eq_ok run
+  obtain ⟨⟨t7, e7, rps, elim⟩, branch, run⟩ := bind_eq_ok run
+  obtain ⟨ctx4, capEq4, run⟩ := bind_eq_ok run
+  obtain ⟨⟨store4, take4⟩, sel4, run⟩ := bind_eq_ok run
+  obtain ⟨⟨terms4, empty4⟩, termsEq4, run⟩ := bind_eq_ok run
+  have termsSame4 := take_terms termsEq4
+  subst terms4
+  obtain ⟨vp4, clone4, run⟩ := bind_eq_ok run
+  obtain ⟨ck4, open4, run⟩ := bind_eq_ok run
+  obtain ⟨⟨r4, end4⟩, recs, run⟩ := bind_eq_ok run
+  obtain ⟨⟨t9, checks4⟩, partsEq4, run⟩ := bind_eq_ok run
+  cases r4 with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
+  | Ok ds =>
+  obtain ⟨depCtx, depCapture, run⟩ := bind_eq_ok run
+  obtain ⟨known, key, run⟩ := bind_eq_ok run
+  obtain ⟨dep, deps, run⟩ := bind_eq_ok run
+  cases dep with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
+  | Ok _ =>
+  obtain ⟨without, withoutEq, run⟩ := bind_eq_ok run
+  obtain ⟨⟨d, declared⟩, declareD, run⟩ := bind_eq_ok run
+  cases d with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
+  | Ok _ =>
+  obtain ⟨⟨cr, checked, rulesChecks⟩, checkD, run⟩ := bind_eq_ok run
+  cases cr with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
+  | Ok _ =>
+  obtain ⟨⟨last, finalChecks⟩, install, run⟩ := bind_eq_ok run
+  obtain ⟨ret, tail⟩ := Prod.mk.inj (Result.ok_injective run)
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj tail
+  have fields := core.result.Result.Ok.inj ret
+  simp only [Prod.mk.injEq] at fields
+  obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := fields
+  rw [vec_clone_ok (fun _ => rfl) rps] at clone4
+  cases Result.ok_injective clone4
+  rw [vec_clone_ok (fun _ => rfl) ps] at clone1 clone2 clone3 cloneRps
+  cases Result.ok_injective clone1
+  cases Result.ok_injective clone2
+  cases Result.ok_injective clone3
+  cases Result.ok_injective cloneRps
+  rw [vec_clone_ok (fun _ => rfl) i.d.params] at clone0
+  rw [vec_clone_ok (fun _ => rfl) end1.en.local_binders] at bsEq1
+  rw [vec_clone_ok (fun _ => rfl) end2.en.local_binders] at bsEq2
+  have namesEq : table.val = inds.val.map (·.d.name) := by
+    unfold core.iter.traits.iterator.Iterator.collect.default core.iter.traits.collect.FromIteratorVec
+      alloc.vec.FromIteratorVec.from_iter at collectEq
+    simp only [core.iter.traits.collect.IntoIterator.Blanket.into_iter, bind_ok] at collectEq
+    obtain ⟨l, hl, collectEq⟩ := bind_eq_ok collectEq
+    have hl' := iterToList_spec (map_pops
+      (f := inductive.generate_inner.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32) slice_pops
+      (g := fun _ (x : inductive.Ind) => x.d.name)
+      (fun _ _ _ _ hc => ⟨(Prod.mk.inj (Result.ok_injective hc)).1.symm,
+        (Prod.mk.inj (Result.ok_injective hc)).2.symm⟩)) _ _ _ hl
+    split at collectEq
+    · cases Result.ok_injective collectEq
+      rw [alloc.vec.Vec.from_val, hl']
+      simp [sliceRest]
+    · simp at collectEq
+  exact ⟨t, i, ps, levels, params, local1, bs1, local2, bs2, table, shapes, prop, k, rps, elim,
+    ⟨ctx1, store1, take1, capEq1, sel1⟩, ck1, end1, t2, checks1, before2,
+    ⟨ctx2, store2, take2, capEq2, sel2⟩, ck2, end2, t4, checks2, before3,
+    ⟨ctx3, store3, take3, capEq3, sel3⟩, ck3, end3, t6, checks3, t7, e7,
+    ⟨ctx4, store4, take4, capEq4, sel4⟩, ck4, end4, t9, checks4, depCtx, known, without, declared,
+    checked, rulesChecks, at0, (Result.ok_injective clone0).symm, namesEq,
+    saved_locals_eq lsEq1 localEq1, (Result.ok_injective bsEq1).symm, saved_locals_eq lsEq2 localEq2,
+    (Result.ok_injective bsEq2).symm, paramsEq, open1, formers, partsEq1, recursiveEq, declare2, open2, ctorsEq,
+    partsEq2, declare3, open3, elimProp, flag, partsEq3, branch, open4, recs, partsEq4, depCapture, key, deps,
+    withoutEq, declareD, checkD, install⟩
 
 /-- Checking a recursor's computation rules changes only the input's terms. -/
 theorem check_recursor_rules_frame {entry out : parse.Input} {checks checks' : nbe.Store} {d r}
