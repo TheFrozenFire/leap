@@ -114,7 +114,7 @@ theorem generate_phase2 {ctxW : synthetic.Context} {rows1 : U32 → Option env.D
       obtain ⟨G2, Δ2', hinv2, ho2, -, hloc2, -, ht2, hev2, hctx2, -, -, hpar2, huns2, hpart2⟩ :=
         phase_selected_reset ho1 hE1 hkn hKO hg hne hsel native nativeOld hNat hc2
       exact ⟨G2, Δ2', hinv2, fun h => absurd h hr, ho2, hloc2, ht2, hev2, hctx2, hpar2, huns2, hpart2⟩
-  obtain ⟨G3, hq3, -, hcerts⟩ := check_ctors_ok hcc
+  obtain ⟨G3, hq3, -, hcerts⟩ := check_ctors_ok hF hcc
     (fun x hx => ⟨(hsafe x hx).trans huns2.symm, ho2.decodes (by rw [ht2]; exact hctys x hx)⟩) hinv2 ho2
     (by rw [ht2]; exact hrl) (by rw [ht2, hloc2]; exact hps) (by rw [hloc2]; exact hvfp)
     (fun g hg => by rw [checker_continuing_gadgets hc2] at hg; cases hg)

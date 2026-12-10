@@ -295,7 +295,27 @@ theorem has_recursive_ctor_false {t : term.Terms} {ev : env.Environment}
     ∀ c ∈ ctors.val, ∀ raw, RawTermDenotes (termCell t.scope) c.d.ty raw → ∀ a ∈ piDoms raw,
       ¬ Occ names.val (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = Result.ok true)
           (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = Result.ok true) a := by
-  sorry
+  unfold inductive.has_recursive_ctor at h
+  obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
+  cases Result.ok_injective hiter
+  obtain ⟨todo, hcollect, h⟩ := bind_eq_ok h
+  obtain ⟨-, hdoms, hdecoded⟩ := has_recursive_ctor_domains_decoded t _ _ _ hcollect hw
+  obtain ⟨empty, hempty, h⟩ := bind_eq_ok h
+  intro c hc raw hr a ha
+  obtain ⟨e, he, hre⟩ := hdoms c (by simpa [sliceRest] using hc) raw hr a ha
+  cases empty
+  · have den : ∀ x ∈ todo.val, ∃ raw, RawTermDenotes (termCell t.scope) x raw :=
+      hdecoded (by simp [alloc.vec.Vec.new]) (by simpa [sliceRest] using hden)
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    obtain ⟨seen, hs, h⟩ := bind_eq_ok h
+    obtain ⟨⟨b, todo', seen'⟩, hwalk, h⟩ := bind_eq_ok h
+    have hb : b = false := Result.ok_injective h
+    exact has_occ_walk_false hw hs hwalk hb den he hre
+  · have hn : todo.val = [] := by
+      unfold alloc.vec.Vec.is_empty at hempty
+      simpa using Result.ok_injective hempty
+    simp [hn] at he
 
 #print axioms has_recursive_ctor_false
 
