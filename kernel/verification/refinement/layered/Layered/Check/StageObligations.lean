@@ -165,26 +165,6 @@ theorem PackageCapture.nativeOld {entry : parse.Input} {checks : nbe.Store} (p :
     exact holder entry.context ((Result.ok_injective hk) ▸ cache.headsAt)
   exact valid.nativeOK_for
 
-/-- A fresh checker over a store whose key is the context's known constants keeps its verdict map. -/
-theorem checker_with_safety_store {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
-    {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ : Bool} {ck : check.Checker}
-    (h : check.Checker.with_safety t ev ctx s params unsafe_ = Result.ok ck) (hk : nbe.Known.new ev ctx = Result.ok s.verdict_known) :
-    ck.en.s.native = s.native ∧ ck.en.s.verdict_known = s.verdict_known := by
-  unfold check.Checker.with_safety at h
-  obtain ⟨store1, hs1, h⟩ := bind_eq_ok h
-  obtain ⟨en, hnew, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  obtain ⟨-, -, -, hkn, -, -, -, -, hvk, hkeep, -⟩ := engine_new_fields hnew
-  have hkk : en.known = s.verdict_known := Result.ok_injective (hkn.symm.trans hk)
-  have h1 : store1.verdict_known = s.verdict_known ∧ store1.native = s.native := by
-    unfold nbe.Store.new_local_context at hs1
-    simp only [lift, bind_ok] at hs1
-    obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
-    obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
-    cases Result.ok_injective hs1
-    exact ⟨rfl, rfl⟩
-  exact ⟨(hkeep (h1.1.trans hkk.symm)).trans h1.2, hvk.trans hkk⟩
-
 /-- A continuing checker over a store whose key is the context's known constants keeps its verdict map. -/
 theorem checker_continuing_store {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ : Bool} {ck : check.Checker}
