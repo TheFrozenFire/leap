@@ -39,7 +39,14 @@ other slots are `none`. Route: `universes_default_spec h` gives `LevelArenaWF` (
 theorem universes_default_cells {u : term.Universes}
     (h : term.Universes.Insts.CoreDefaultDefault.default = Result.ok u) :
     ∀ k : Nat, Leap.EndStatement.arenaCell u.levels k = inputNewSrcLevels k := by
-  sorry
+  obtain ⟨hw, -, hlen⟩ := universes_default_spec h
+  intro k
+  by_cases hk : k = 0
+  · subst hk
+    rw [hw.zeroAt0]
+    simp [inputNewSrcLevels]
+  · rw [hw.mem.past k (by rw [hlen]; omega)]
+    simp [inputNewSrcLevels, hk]
 
 private theorem array_repeat_index_usize {α : Type} {n idx : Usize} {x res : α}
     (h : Array.index_usize (Array.repeat n x) idx = Result.ok res) :

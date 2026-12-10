@@ -125,15 +125,14 @@ def declarations(path, code):
     return found
 
 
-def blob_id(text):
-    """The git blob id of a file with content `text`."""
-    data = text.encode()
+def blob_id(data):
+    """The git blob id of a file whose bytes are `data`."""
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
 
 def check(read):
-    """`read(path)` returns the text of a file under the refinement root."""
-    manifest_rows = list(csv.reader(read("../audit/statement-files.tsv").splitlines(), delimiter="\t"))
+    """`read(path)` returns the bytes of a file under the refinement root."""
+    manifest_rows = list(csv.reader(read("../audit/statement-files.tsv").decode().splitlines(), delimiter="\t"))
     if manifest_rows[0] != ["file", "kind", "name"]:
         raise ValueError("expected file, kind and name in the statement-file manifest")
     reviewed = {tuple(row) for row in manifest_rows[1:]}
@@ -144,7 +143,8 @@ def check(read):
         if path in seen:
             continue
         seen.add(path)
-        text = read(path)
+        data = read(path)
+        text = data.decode()
         code = strip_comments(text)
         imports = set(re.findall(r"(?m)^(?:public )?(?:meta )?import\s+(\S+)", code))
         if imports != FILES[path]:
@@ -170,14 +170,17 @@ def check(read):
                     raise ValueError(f"{file}: theorem {name} in a statement file")
                 theorem = cmd
             present.add((file, kind, name))
-        blobs[path] = blob_id(text)
+        blobs[path] = blob_id(data)
     if seen != set(FILES):
         raise ValueError(f"statement files not reached from {THEOREM}: {sorted(set(FILES) - seen)}")
     if missing := {row for row in reviewed if row[1] != "blob"} - present:
         raise ValueError(f"missing reviewed declarations: {sorted(missing)}")
     if theorem is None or " ".join(theorem.split()) != " ".join(KERNEL_SOUND.split()):
         raise ValueError("kernel_sound differs from the reviewed statement and forwarding proof")
-    reviewed_blobs = {file: name for file, kind, name in reviewed if kind == "blob"}
+    blob_rows = [(row[0], row[2]) for row in manifest_rows[1:] if row[1] == "blob"]
+    reviewed_blobs = dict(blob_rows)
+    if len(blob_rows) != len(reviewed_blobs) or set(reviewed_blobs) != set(FILES):
+        raise ValueError("the manifest must hold exactly one blob row for each statement file")
     for path, blob in sorted(blobs.items()):
         if reviewed_blobs.get(path) != blob:
             raise ValueError(f"{path}: blob {blob} differs from the reviewed blob {reviewed_blobs.get(path)}")
@@ -191,6 +194,6 @@ if __name__ == "__main__":
 
     def read(path):
         full = str(Path(REFINEMENT) / path).replace(f"{REFINEMENT}/../", "kernel/verification/")
-        return subprocess.check_output(["git", "show", f"{revision}:{full}"], text=True)
+        return subprocess.check_output(["git", "cat-file", "blob", f"{revision}:{full}"])
 
     print(f"{check(read)} reviewed declarations in {len(FILES)} statement files")
