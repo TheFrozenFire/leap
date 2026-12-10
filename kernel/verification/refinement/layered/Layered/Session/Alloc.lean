@@ -32,7 +32,7 @@ theorem arena_default_empty {α : Type} [Leap.EndStatement.ArenaRecord α] {a : 
       «private» := false
       leases := 0#usize } :=
     ⟨rfl, by simp [alloc.sync.Arc.new, alloc.vec.Vec.new], by rw [hlen]; omega⟩
-  refine ⟨hwf, hlen, fun i => ?_⟩
+  refine ⟨ArenaWF.of_inMemory hwf, hlen, fun i => ?_⟩
   rw [arenaCell_eq_append hwf]
   simp [alloc.sync.Arc.new, alloc.vec.Vec.new]
 

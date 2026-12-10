@@ -27,11 +27,7 @@ theorem lvlMatchesSrc_self {en : nbe.Engine} (hw : LevelArenaWF en.t.u.levels) :
   | _ n ih =>
     intro l hn hlt
     obtain ⟨node, hnode⟩ : ∃ node, arenaCell en.t.u.levels l.val = some node := by
-      rw [arenaCell_eq_append hw.mem]
-      refine ⟨_, List.getElem?_eq_getElem ?_⟩
-      unfold arenaLen at hlt
-      simp only [List.length_append, ← hw.mem.baseLen]
-      exact hlt
+      exact hw.mem.cells _ (by omega)
     have hsrc : (engineWorld en).srcLevel l = some node := hnode
     have hear := hw.earlier _ _ hnode
     cases node with

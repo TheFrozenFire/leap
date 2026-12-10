@@ -477,7 +477,7 @@ theorem declare_checked_inductives_ok {ctx : synthetic.Context} {inp inp' : pars
     | none => simp [core.option.Option.is_none] at hnone
     | some x => exact ⟨x, rfl⟩
   have hres : result.val < arenaLen inp.t.u.levels := by
-    have := arenaCell_some_lt hlw (try_get_cell ho)
+    have := hlw.some_lt (try_get_cell ho)
     rwa [cast_usize_val] at this
   obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
   unfold core.slice.Slice.iter at hi1

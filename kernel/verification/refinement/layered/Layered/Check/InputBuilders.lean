@@ -218,7 +218,7 @@ private theorem arena_default_wf_local {α : Type} [Leap.EndStatement.ArenaRecor
       { base := { flat := none, values := alloc.vec.Vec.new α, len := 0#usize },
         tail := alloc.vec.Vec.new α, «private» := false, leases := 0#usize } :=
     ⟨rfl, rfl, by simp [arenaLen, alloc.vec.Vec.new]⟩
-  refine ⟨hwf, rfl, fun k => ?_⟩
+  refine ⟨ArenaWF.of_inMemory hwf, rfl, fun k => ?_⟩
   rw [arenaCell_eq_append hwf]
   simp [alloc.vec.Vec.new]
 

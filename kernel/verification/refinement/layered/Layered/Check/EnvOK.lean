@@ -29,9 +29,8 @@ theorem EnvOK.reservedResolved {t : term.Terms} {ev : env.Environment} {ctx : sy
 
 /-- Every position below the length of an in-memory arena holds a cell. -/
 theorem arenaCell_of_lt {α : Type} [Leap.EndStatement.ArenaRecord α] {a : verified_arena.Arena α} (hwf : ArenaWF a) {i : Nat}
-    (h : i < arenaLen a) : ∃ x, arenaCell a i = some x := by
-  rw [arenaCell_eq_append hwf]
-  exact ⟨_, List.getElem?_eq_getElem (by simp only [List.length_append, ← hwf.baseLen]; exact h)⟩
+    (h : i < arenaLen a) : ∃ x, arenaCell a i = some x :=
+  hwf.cells i h
 
 /-! ### Reading rows -/
 

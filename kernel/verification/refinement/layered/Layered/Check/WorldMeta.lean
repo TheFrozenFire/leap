@@ -210,7 +210,7 @@ theorem view_packed_cell {en : nbe.Engine} (hok : TermStoreOK en.t.u.levels en.t
       simp only [lift, bind_ok] at hp
       have hc := arenaCell_of_index (a := en.t.scope.packed) hp
       rwa [cast_usize_val] at hc
-  exact ⟨hcell, hok.decodes e (arenaCell_some_lt hok.store.packed hcell)⟩
+  exact ⟨hcell, hok.decodes e (hok.store.packed.some_lt hcell)⟩
 
 variable {en : nbe.Engine}
 

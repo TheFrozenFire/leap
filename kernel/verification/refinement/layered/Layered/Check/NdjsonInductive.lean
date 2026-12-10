@@ -58,7 +58,7 @@ theorem BaseDeclOf.declFacts {inp : parse.Input} {d : env.Decl} (hT : IngestTabl
   obtain ⟨k, hk⟩ := constant_name_ok hT hV hw'
   refine ⟨expr_ok hT hw, fun _ _ _ => ⟨hu, hp⟩, ?_⟩
   rw [hnt.2.2.1]
-  exact arenaCell_some_lt hnt.2.1 hk
+  exact hnt.2.1.some_lt hk
 
 private theorem uint_tail {E F : Type} {inst : core.ops.function.FnOnce parse.uint.closure_2 E F}
     {r3 : core.result.Result U32 E} {r4 : core.result.Result Usize E} {n : Usize}

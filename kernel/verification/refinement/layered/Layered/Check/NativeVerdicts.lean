@@ -15,8 +15,7 @@ private theorem cells_of_values {α : Type} [Leap.EndStatement.ArenaRecord α] {
     (ha : ArenaWF a) (hb : ArenaWF b) (h : arenaVals a = arenaVals b) :
     arenaCell a = arenaCell b := by
   funext i
-  rw [arenaCell_eq_append ha, arenaCell_eq_append hb]
-  exact congrArg (fun (xs : List α) => xs[i]?) h
+  rw [arenaCell_eq_vals ha, arenaCell_eq_vals hb, h]
 
 theorem TermArenasEq.refl (a : scope_backend.Storage) : TermArenasEq a a :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
@@ -81,7 +80,7 @@ private theorem authorization_cells (vf : VerifierFrame) {t ev ctx rows kn vs n 
   obtain ⟨hs', hl', hi', hx, hlevels, -, pk⟩ := vf _ _ _ _ _ _ _ _ _ _ hs hl hi he hk hr hc hv ha
   have hn' := hx.cells_eq hs'.terms.store hs.terms.store
   have hl'len := congrArg List.length hlevels
-  simp only [arenaVals, List.length_append, ← hl'.mem.baseLen, ← hl.mem.baseLen] at hl'len
+  rw [arenaVals_length hl'.mem, arenaVals_length hl.mem] at hl'len
   exact ⟨hs', hl', hi', env_at_cells he hn' hl'len, hc.of_cells hn', hn', cells_of_values hl'.mem hl.mem hlevels,
     hx, pk⟩
 

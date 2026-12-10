@@ -300,7 +300,7 @@ theorem rec_name_unreserved {ev : env.Environment} {pre n : U32} (hnt : NameTabl
     (hk : arenaCell ev.name_keys n.val = some (.Str pre (toStr "rec"))) :
     n.val < arenaLen ev.names ∧ ∀ text, arenaCell ev.names n.val = some text → text ∉ reservedTexts := by
   obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := hnt
-  have hlt : n.val < arenaLen ev.names := by rw [h3]; exact arenaCell_some_lt h2 hk
+  have hlt : n.val < arenaLen ev.names := by rw [h3]; exact h2.some_lt hk
   refine ⟨hlt, fun text hc hr => ?_⟩
   have hpos : 0 < n.val := by
     rcases Nat.eq_zero_or_pos n.val with h0 | h0

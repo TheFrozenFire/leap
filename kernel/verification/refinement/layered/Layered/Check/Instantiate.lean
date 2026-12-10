@@ -44,11 +44,7 @@ theorem rawUnivDenotes_down {A : verified_arena.Arena level_ast.Univ} (hw : Leve
   have cell : ∀ (l : U32) (c : level_ast.Univ), levels l.val = some c → l.val < arenaLen A →
       arenaCell A l.val = some c := fun l c hc hl => by
     obtain ⟨x, hx0⟩ : ∃ x, arenaCell A l.val = some x := by
-      rw [arenaCell_eq_append hw.mem]
-      refine ⟨_, List.getElem?_eq_getElem ?_⟩
-      unfold arenaLen at hl
-      simp only [List.length_append, ← hw.mem.baseLen]
-      exact hl
+      exact hw.mem.cells _ (by omega)
     have := hx _ _ hx0
     rw [hc] at this
     cases this
@@ -251,11 +247,7 @@ theorem lvlEval_exists {L : verified_arena.Arena level_ast.Univ} (hw : LevelAren
   | _ n ih =>
     intro l hn hlt
     obtain ⟨node, hnode⟩ : ∃ node, arenaCell L l.val = some node := by
-      rw [arenaCell_eq_append hw.mem]
-      refine ⟨_, List.getElem?_eq_getElem ?_⟩
-      unfold arenaLen at hlt
-      simp only [List.length_append, ← hw.mem.baseLen]
-      exact hlt
+      exact hw.mem.cells _ (by omega)
     have hear := hw.earlier _ _ hnode
     cases node with
     | Zero => exact ⟨_, .zero hnode⟩
@@ -277,7 +269,7 @@ theorem lvlEval_exists {L : verified_arena.Arena level_ast.Univ} (hw : LevelAren
 
 theorem lvlEval_lt {L : verified_arena.Arena level_ast.Univ} (hw : ArenaWF L) {l : U32} {u : Lvl}
     (h : LvlEval (arenaCell L) l u) : l.val < arenaLen L := by
-  cases h <;> exact arenaCell_some_lt hw ‹_›
+  cases h <;> exact hw.some_lt ‹_›
 
 theorem forall2_lvlEval_lt {L : verified_arena.Arena level_ast.Univ} (hw : ArenaWF L) :
     ∀ {us : List U32} {vals : List Lvl}, List.Forall₂ (LvlEval (arenaCell L)) us vals →
@@ -369,13 +361,8 @@ theorem arenaLen_le_of_extends {α : Type} [Leap.EndStatement.ArenaRecord α] {a
   rcases Nat.eq_zero_or_pos (arenaLen a) with h0 | hpos
   · omega
   · obtain ⟨x, hxc⟩ : ∃ x, arenaCell a (arenaLen a - 1) = some x := by
-      rw [arenaCell_eq_append ha]
-      refine ⟨_, List.getElem?_eq_getElem ?_⟩
-      have := hpos
-      unfold arenaLen at this ⊢
-      simp only [List.length_append, ← ha.baseLen]
-      omega
-    have := arenaCell_some_lt hb (hx _ _ hxc)
+      exact ha.cells _ (by omega)
+    have := hb.some_lt (hx _ _ hxc)
     omega
 
 /-- The term store invariant transfers to an extended level arena. -/
@@ -717,7 +704,7 @@ theorem inst_go_ok (ps us : Slice U32) (vals : List Lvl) :
         obtain ⟨p, hp, -⟩ := bind_eq_ok hnv
         have hc' := arenaCell_of_index (α := scope_backend.PackedNode) hp
         rw [cast_usize_val] at hc'
-        exact arenaCell_some_lt hok.terms.store.packed hc'
+        exact hok.terms.store.packed.some_lt hc'
       obtain ⟨raw0, hraw0⟩ := hok.terms.decodes e hlt
       obtain ⟨n, hcell⟩ : ∃ n, termCell t.scope e.val = some n := by
         cases hraw0 <;> exact ⟨_, ‹termCell t.scope e.val = some _›⟩
@@ -1142,7 +1129,7 @@ theorem identity_loop_cells (params args : Slice U32) :
       split at hsm
       · rename_i hge
         exfalso
-        have h1 := arenaCell_some_lt hw hc
+        have h1 := hw.some_lt hc
         have h2 : (UScalar.cast .Usize (args.val[i.val]'hka)).val ≥ i4.val := hge
         rw [cast_usize_val] at h2
         omega
