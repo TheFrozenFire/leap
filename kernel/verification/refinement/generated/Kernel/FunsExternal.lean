@@ -541,13 +541,82 @@ axiom alloc.vec.drain.Drain.Insts.CoreIterTraitsIteratorIterator.min
 axiom alloc.string.ToString.Blanket.to_string
   {T : Type _} (corefmtDisplayInst : core.fmt.Display T) : T → Result String
 
-/-- [leap_kernel::parse::checkers::run]:
-    Source: 'src/parse/checkers.rs', lines 69:0-73:1 -/
-axiom parse.checkers.run
-  {T : Type _} {T1 : Type _} (coreopsfunctionFnOnceT1TuplePairTBoolInst :
-  core.ops.function.FnOnce T1 Unit (T × Bool)) :
-  T1 → Result (core.result.Result (parse.checkers.Handle T)
+/-- [leap_kernel::parse::checkers::{leap_kernel::parse::checkers::Checkers}::run]:
+    Source: 'src/parse/checkers.rs', lines 113:4-117:5 -/
+axiom parse.checkers.Checkers.run
+  :
+  parse.checkers.Checkers → parse.Work → Result (core.result.Result
+    (parse.checkers.Handle ((core.result.Result Unit (Std.Usize ×
+    (error_ast.Error error.Diagnostic))) × nbe.Store × Bool × Bool ×
+    (alloc.vec.Vec (Std.Usize × Std.Usize)))) core.io.error.Error)
+
+/-- [leap_kernel::parse::checkers::{leap_kernel::parse::checkers::Checkers}::start]:
+    Source: 'src/parse/checkers.rs', lines 132:4-154:5 -/
+axiom parse.checkers.Checkers.start
+  :
+  parse.checkers.Checkers → parse.checkers.Task → Result (core.result.Result
+    Unit core.io.error.Error)
+
+/-- [leap_kernel::parse::checkers::{leap_kernel::parse::checkers::Checkers}::pool]:
+    Source: 'src/parse/checkers.rs', lines 97:4-102:5 -/
+axiom parse.checkers.Checkers.pool
+  : parse.checkers.Checkers → Result parse.checkers.Pool
+
+/-- [leap_kernel::parse::checkers::deliver]:
+    Source: 'src/parse/checkers.rs', lines 35:0-41:1 -/
+axiom parse.checkers.deliver
+  :
+  parse.checkers.Task → parse.checkers.Checkers → parse.checkers.Thread →
+    Result Bool
+
+/-- [leap_kernel::parse::checkers::send]:
+    Source: 'src/parse/checkers.rs', lines 46:0-54:1 -/
+axiom parse.checkers.send
+  {T : Type _} :
+  (T × Bool) → std.sync.mpsc.Sender T → parse.checkers.Pool →
+    parse.checkers.Thread → Result Bool
+
+/-- [leap_kernel::parse::checkers::serve]:
+    Source: 'src/parse/checkers.rs', lines 159:0-170:1 -/
+axiom parse.checkers.serve
+  :
+  std.sync.mpsc.Receiver parse.checkers.Task → parse.checkers.Checkers →
+    parse.checkers.Thread → Result Unit
+
+/-- [leap_kernel::parse::checkers::spawn]:
+    Source: 'src/parse/checkers.rs', lines 173:0-181:1 -/
+axiom parse.checkers.spawn
+  {T0 : Type _} (coreopsfunctionFnOnceT0TupleCheckersTupleInst :
+  core.ops.function.FnOnce T0 parse.checkers.Checkers Unit) :
+  parse.checkers.Checkers → T0 → Result (core.result.Result Unit
     core.io.error.Error)
+
+/-- [leap_kernel::parse::checkers::pool]:
+    Source: 'src/parse/checkers.rs', lines 82:0-84:1
+    Visibility: public -/
+axiom parse.checkers.pool : String → Result parse.checkers.Checkers
+
+/-- [leap_kernel::parse::checkers::CHECKERS]
+    Source: 'src/parse/checkers.rs', lines 69:0-69:36 -/
+axiom parse.checkers.CHECKERS : Result parse.checkers.Pool
+
+/-- [leap_kernel::parse::checkers::{leap_kernel::parse::checkers::Pool}::new]:
+    Source: 'src/parse/checkers.rs', lines 87:4-89:5 -/
+axiom parse.checkers.Pool.new : Result parse.checkers.Pool
+
+/-- [leap_kernel::parse::checkers::{leap_kernel::parse::checkers::Pool}::idle]:
+    Source: 'src/parse/checkers.rs', lines 91:4-93:5 -/
+axiom parse.checkers.Pool.impl.idle
+  : parse.checkers.Pool → parse.checkers.Thread → Result Unit
+
+/-- [std::sync::mpsc::{impl core::clone::Clone for std::sync::mpsc::Sender<T>}::clone]:
+    Source: '/rustc/library/std/src/sync/mpsc.rs', lines 652:4-652:32
+    Name pattern: [std::sync::mpsc::{core::clone::Clone<std::sync::mpsc::Sender<@T>>}::clone]
+    Visibility: public -/
+@[rust_fun
+  "std::sync::mpsc::{core::clone::Clone<std::sync::mpsc::Sender<@T>>}::clone"]
+axiom std.sync.mpsc.Sender.Insts.CoreCloneClone.clone
+  {T : Type _} : std.sync.mpsc.Sender T → Result (std.sync.mpsc.Sender T)
 
 /-- [leap_kernel::parse::claim_range]:
     Source: 'src/parse.rs', lines 2449:0-2488:1 -/
@@ -879,7 +948,7 @@ noncomputable def flat.mapped_bytes (backing : flat.Mapped) : Result (Slice Std.
   ok bytes
 
 /-- The ABI emitted by the stamped kernel's build script. -/
-def flat.fingerprint : Result Std.U64 := ok 0x8cfd15811a8dfb2e#u64
+def flat.fingerprint : Result Std.U64 := ok 0x4da252d04c1d192b#u64
 
 axiom flat.invalidDataError : Str → core.io.error.Error
 

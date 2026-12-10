@@ -40,13 +40,6 @@ axiom core.cell.Cell (T : Type _) : Type
     Source: 'src/limits.rs', lines 36:0-36:51 -/
 abbrev limits.CancelToken := KernelModel.PollToken
 
-/-- [leap_kernel::parse::checkers::Handle]
-    Source: 'src/parse/checkers.rs', lines 10:0-10:41
-    Visibility: public
-    A worker handle is named by the host's worker; the outcome it delivers is not part of the value. -/
-structure parse.checkers.Handle (T : Type _) : Type where
-  id : Nat
-
 /-- [std::sync::once_lock::OnceLock]
     Source: '/rustc/library/std/src/sync/once_lock.rs', lines 109:0-109:22
     Name pattern: [std::sync::once_lock::OnceLock]
@@ -104,6 +97,13 @@ axiom core.sync.atomic.private.Align8 (T : Type _) : Type
     Visibility: public -/
 @[rust_type "core::sync::atomic::Atomic"]
 axiom core.sync.atomic.Atomic (T : Type _) (Clause0_Storage : Type _) : Type
+
+/-- [std::sync::mpsc::Sender]
+    Source: '/rustc/library/std/src/sync/mpsc.rs', lines 340:0-340:20
+    Name pattern: [std::sync::mpsc::Sender]
+    Visibility: public -/
+@[rust_type "std::sync::mpsc::Sender"]
+axiom std.sync.mpsc.Sender (T : Type _) : Type
 
 /-- [std::sync::mpsc::Receiver]
     Source: '/rustc/library/std/src/sync/mpsc.rs', lines 181:0-181:22
