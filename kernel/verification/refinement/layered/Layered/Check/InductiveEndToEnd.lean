@@ -1673,7 +1673,7 @@ theorem inductive_add_typed_generate_inner
     (names : NameMapTotal input.env) (route : SpellingRouteTotal input)
     (checks : HolderOK input.t input.env input.package_verdicts.1 input.package_verdicts.2)
     (base : HolderOK input.t input.env input.base_verdicts.1 input.base_verdicts.2)
-    (hntI : NameTablesOK input.env)
+    (hntI : NameTablesOK input.env) (hcI : input.env.compact_name_intern = none)
     (h : inductive.add_typed input block = Result.ok (.Ok (), out)) :
     ∃ (inds : alloc.vec.Vec inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor)
       (header : inductive.BlockHeader) (input1 : parse.Input) (store : nbe.Store)
@@ -2968,7 +2968,7 @@ theorem inductive_add_typed_metalean_sound
     (names : NameMapTotal input.env) (route : SpellingRouteTotal input)
     (checks : HolderOK input.t input.env input.package_verdicts.1 input.package_verdicts.2)
     (base : HolderOK input.t input.env input.base_verdicts.1 input.base_verdicts.2)
-    (hntI : NameTablesOK input.env)
+    (hntI : NameTablesOK input.env) (hcI : input.env.compact_name_intern = none)
     (hsafeB : (∀ tyb ∈ block.types.val, tyb.unsafe_ = false) ∧
       ∀ tyb ∈ block.types.val, ∀ cb ∈ tyb.constructors.val, cb.unsafe_ = false)
     (h : inductive.add_typed input block = Result.ok (.Ok (), out))
