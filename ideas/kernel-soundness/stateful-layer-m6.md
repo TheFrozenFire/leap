@@ -1284,7 +1284,7 @@ For local wire and placement facts, use the hypotheses supplied by the actual wr
 
 ## 6. Resolution of W2's findings A–C
 
-All three findings from [stateful-layer-plan.md](stateful-layer-plan.md) §1.4 (audit of batch-2b `84f9fc8adc`) dissolve cleanly:
+The three gaps an audit found in the earlier module statement do not arise here:
 
 | Finding | Old batch-2b failure | Resolution in Milestone 6 |
 |---|---|---|
