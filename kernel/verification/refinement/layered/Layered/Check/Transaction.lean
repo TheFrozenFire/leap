@@ -481,7 +481,13 @@ theorem dite_exists_congr {α β : Type} {P Q : α → Prop} (h : ∀ a, P a ↔
   rfl
 
 /-- Terms with the same node and level cells and an agreeing environment whose checking cache is empty or the same
-read the same world, given that the names matching a reference package agree. -/
+read the same world, given that the names matching a reference package agree.
+
+Route: declarations: where `ev` has a dense slice, `get_opt` reads it and `hrows.dense` gives `rows n`; the target map
+gives `rows n` by `hrows.agree hE hc`; without a dense slice both read their maps. `authorized`: clearing only the
+checking cache keeps `NativeMatch` both ways at fixed terms (`.grow`, with unchanged arenas, raw rows and
+resolutions); apply that on each side, then `authorizedAgrees` (both caches empty) for the change of terms.
+`resolve_agree` gives `HeadsKept`. -/
 theorem staticWorld_agree {t t' : term.Terms} {ev ev' : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl}
     (hok : StoreOK t.u.levels t.scope) (hok' : StoreOK t'.u.levels t'.scope)
