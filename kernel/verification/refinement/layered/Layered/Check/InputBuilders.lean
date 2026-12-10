@@ -399,7 +399,18 @@ theorem terms_new_invariants {t : term.Terms}
     StoreOK t.u.levels t.scope ∧ LevelArenaWF t.u.levels ∧ InstOK t ∧
     (∀ k, termCell t.scope k = none) ∧
     (∀ k, arenaCell t.u.levels k = inputNewSrcLevels k) := by
-  sorry
+  have hinst := instOK_terms_new ht
+  unfold term.Terms.new at ht
+  unfold term.Terms.Insts.CoreDefaultDefault.default at ht
+  peel ht as ⟨s, hs⟩
+  peel ht as ⟨u, hu⟩
+  peel ht as ⟨hm, hhm⟩
+  peel ht as ⟨v, hv⟩
+  peel ht as ⟨v1, hv1⟩
+  cases Result.ok_injective ht
+  exact ⟨storeOK_of_storage_default (universes_default_wf hu).mem hs,
+    universes_default_wf hu, hinst, (storage_default_empty hs).1,
+    universes_default_cells hu⟩
 
 private theorem storage_map_default_empty {K V : Type}
     {m : storage.Map K V}
