@@ -459,10 +459,35 @@ theorem forall2_of_raws {R : U32 → RawTerm → Prop} :
     obtain ⟨rl, hrl⟩ := forall2_of_raws l (fun x hx => h x (by simp [hx]))
     exact ⟨ra :: rl, .cons hra hrl⟩
 
+private theorem apps_loop_u :
+    ∀ (iter : core.slice.iter.Iter U32) (t : term.Terms) (f : U32) (res : U32 × term.Terms),
+      term.Terms.apps_loop iter t f = Result.ok res → res.2.u = t.u := by
+  partial_induct term.Terms.apps_loop
+  intro loop ih iter t f res h
+  obtain ⟨⟨o, iter1⟩, -, h⟩ := bind_eq_ok h
+  cases o with
+  | none =>
+    cases Result.ok_injective h
+    rfl
+  | some a =>
+    obtain ⟨⟨f1, t2⟩, happ, h⟩ := bind_eq_ok h
+    unfold term.Terms.app at happ
+    have hs := terms_node_scopeOnly happ
+    rw [ih _ _ _ _ h, hs]
+
 theorem app {rows Δ} {v w : native.Verifier} {f r : U32} {args : Slice U32} (hv : VS rows Δ v)
     (call : native.Verifier.app v f args = Result.ok (r, w)) (hf : Live v f := by vlive)
     (hargs : ∀ a ∈ args.val, Live v a := by vlive_slice) : Step v w ∧ VS rows Δ w ∧ Live w r := by
-  sorry
+  unfold native.Verifier.app at call
+  obtain ⟨⟨i, t⟩, ha, call⟩ := bind_eq_ok call
+  simp only [Aeneas.Std.uncurry_apply_pair] at call
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+  obtain ⟨ext, hi⟩ := terms_apps_priv_ext hv.base hf hargs ha
+  have hu : t.u = v.en.t.u := by
+    unfold term.Terms.apps at ha
+    obtain ⟨iter, -, ha⟩ := bind_eq_ok ha
+    exact apps_loop_u _ _ _ _ ha
+  exact built_finish hv rfl ext hi hu
 
 theorem arrow {rows Δ} {v w : native.Verifier} {dom body r : U32} (hv : VS rows Δ v)
     (call : native.Verifier.arrow v dom body = Result.ok (r, w)) (hd : Live v dom := by vlive)
@@ -576,13 +601,63 @@ theorem fix_functional_live {rows Δ ev} {v : native.Verifier} {u : U32} {over :
     {o : Option (Option U32 × U32)} (hv : VS rows Δ v) (he : EnvAt rows ev v)
     (call : native.fix_functional v.en.t ev u over = Result.ok o) :
     ∀ x, o = some x → Live v x.2 ∧ ∀ y, x.1 = some y → Live v y := by
-  sorry
+  intro x hx
+  subst hx
+  obtain ⟨dm, f⟩ := x
+  obtain ⟨ctx, hE⟩ := he
+  obtain ⟨d, val, hints, left, right, -, -, hf, arm⟩ := fix_functional_terms hE hv.store.terms.store call
+  refine ⟨rawTermDenotes_lt hv.store.terms.store hf, fun y hy => ?_⟩
+  rcases arm with ⟨-, hn, -⟩ | ⟨-, dom, rd, hd, hrd, -⟩
+  · rw [hn] at hy; cases hy
+  · rw [hd] at hy
+    cases hy
+    exact rawTermDenotes_lt hv.store.terms.store hrd
 
 /-- The handle `bitwise_function` reads from a declaration's value is live. -/
 theorem bitwise_function_live {rows Δ ev} {v : native.Verifier} {op b : U32} {o : Option U32}
     (hv : VS rows Δ v) (he : EnvAt rows ev v) (call : native.bitwise_function v.en.t ev op b = Result.ok o) :
     ∀ i, o = some i → Live v i := by
-  sorry
+  intro i hi
+  obtain ⟨ctx, hE⟩ := he
+  unfold native.bitwise_function at call
+  obtain ⟨m, hm, call⟩ := bind_eq_ok call
+  obtain ⟨o0, ho, call⟩ := bind_eq_ok call
+  simp only [env.Environment.impl.decls] at hm
+  cases Result.ok_injective hm
+  have hrow : o0 = rows op := Result.ok_injective (ho.symm.trans (hE.table.map op))
+  cases o0 with
+  | none => cases Result.ok_injective call; cases hi
+  | some val =>
+    simp only at call
+    obtain ⟨d, hd, call⟩ := bind_eq_ok call
+    simp only [lift, alloc.sync.Arc.deref] at hd
+    cases Result.ok_injective hd
+    split at call
+    · rename_i value hints hk
+      obtain ⟨s0, hs0, call⟩ := bind_eq_ok call
+      simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref] at hs0
+      cases Result.ok_injective hs0
+      obtain ⟨nv, hnv, call⟩ := bind_eq_ok call
+      obtain ⟨raw, hraw, -⟩ := hE.valueClosed op val value hints hrow.symm hk
+      obtain ⟨x, hx⟩ := rawTermDenotes_cell hraw
+      have hc := view_node_cell hnv hx
+      split at call
+      · rename_i head f
+        simp only at hc
+        subst hc
+        obtain ⟨rx, ry, -, -, hry⟩ := raw_inv hx hraw
+        obtain ⟨_, -, call⟩ := bind_eq_ok call
+        obtain ⟨_, -, call⟩ := bind_eq_ok call
+        have key : f = i := by
+          split at call
+          · split at call
+            · cases Result.ok_injective call; exact Option.some.inj hi
+            · cases Result.ok_injective call; cases hi
+          · cases Result.ok_injective call; cases hi
+        subst key
+        exact rawTermDenotes_lt hv.store.terms.store hry
+      · cases Result.ok_injective call; cases hi
+    · cases Result.ok_injective call; cases hi
 
 end VF
 
