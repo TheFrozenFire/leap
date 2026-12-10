@@ -352,14 +352,6 @@ theorem exprDenotes_open {L : LogicalWorld} {n m : Nat} {Ξ : LocalTele L.ζ L.p
       ExprProjTeleOK L.E L.B L.nodes b b' := by
   sorry
 
-/-- Reclosing inverts opening: substituting the distinct free variables `ids`, none of which occurs in
-`rb`, for the `ids.length` outermost loose bound variables of `rb` and closing them again in the stack
-order (innermost binder, the last of `ids`, first) gives back `rb`. -/
-theorem closeStack_substBlock_free {ids : List U32} {rb : RawTerm} (hb : rb.maxBound ≤ ids.length)
-    (hfresh : ∀ x ∈ ids, ¬ FreeIn x rb) (hnd : ids.Nodup) :
-    closeStack (rb.substBlock (ids.map .free) 0) ids.reverse 0 = rb := by
-  sorry
-
 /-- A term denoted with no free variable in scope (`φ = fun _ => none`) reads as a raw term with no
 free variable. -/
 theorem exprDenotes_none_noFree {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
