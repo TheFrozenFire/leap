@@ -3,6 +3,7 @@ import Layered.Check.AddTypedFlat
 import Layered.Check.IntoDecl
 import Layered.Stateful.RepStep
 import Layered.Check.QuotientDeclareSound
+import Layered.Check.ModuleScope
 
 /-!
 # Milestone 3 declaration building blocks (`declaration.rs`, `quotient.rs`, `parse.rs`)
@@ -350,6 +351,42 @@ theorem check_closed_sound {s : parse.Input} {rows : U32 → Option env.Decl}
   have hclosed := check_closed_ok hp.terms.store hcall
   exact ⟨hclosed, TermClosed.lt hclosed (TermArenasExtend.refl s.t.scope) hp.terms.store.terms.store⟩
 
+private theorem denotes_mentions_reach {s : parse.Input} {root : U32} {tm : Model.Term}
+    (den : DenotesTerm s root tm) {nm : Model.Name} (member : nm ∈ tm.mentions) :
+    ∃ n, DenotesName s n nm ∧ ConstReach (termCell s.t.scope) root n := by
+  have below {u r : U32} {nd : expr_ast.Node}
+      (cell : termCell s.t.scope u.val = some nd) (child : r ∈ nodeChildren nd)
+      (h : ∃ n, DenotesName s n nm ∧ ConstReach (termCell s.t.scope) r n) :
+      ∃ n, DenotesName s n nm ∧ ConstReach (termCell s.t.scope) u n := by
+    obtain ⟨n, den, reach⟩ := h
+    exact ⟨n, den, .child cell child reach⟩
+  induction den with
+  | bound _ | free _ | sort _ _ | natLit _ | strLit _ => simp [Model.Term.mentions] at member
+  | const cell named _ =>
+    simp only [Model.Term.mentions, List.mem_singleton] at member
+    subst nm
+    exact ⟨_, named, .here cell (by simp [nodeConsts])⟩
+  | app cell _ _ ihL ihR | lam cell _ _ ihL ihR | pi cell _ _ ihL ihR =>
+    rcases List.mem_append.mp member with left | right
+    · exact below cell (by simp [nodeChildren]) (ihL left)
+    · exact below cell (by simp [nodeChildren]) (ihR right)
+  | letE cell _ _ _ ihT ihV ihB =>
+    simp only [Model.Term.mentions, List.mem_append] at member
+    rcases member with (left | mid) | right
+    · exact below cell (by simp [nodeChildren]) (ihT left)
+    · exact below cell (by simp [nodeChildren]) (ihV mid)
+    · exact below cell (by simp [nodeChildren]) (ihB right)
+  | proj cell named _ ih =>
+    rcases List.mem_cons.mp member with rfl | child
+    · exact ⟨_, named, .here cell (by simp [nodeConsts])⟩
+    · exact below cell (by simp [nodeChildren]) (ih child)
+
+private theorem fields_reverse {s s' : parse.Input} (h : RepFieldsEq s s') : RepFieldsEq s' s :=
+  ⟨h.t.symm, h.env.symm, h.names.symm, h.levels.symm, h.exprs.symm, h.threads.symm, h.jobs.symm,
+    h.recording_deps.symm, h.stores.symm, h.package_verdicts.symm, h.base_verdicts.symm, h.context.symm,
+    h.generations.symm, h.dependencies.symm, h.transaction.symm, h.dependency_undo.symm,
+    h.transaction_failed.symm, h.clique.symm, h.views.symm, h.fingerprints.symm, h.root.symm⟩
+
 /-- `parse.Input.check_dependencies` marks every constant reached by `e` in `s.dependencies`
 (recording `dependency_undo`), verifying every mentioned constant is installed and visible in
 `s.env`, while preserving `Rep` on `Ok`, `IndFailCore` on `Err`, and exact arenas
@@ -364,7 +401,101 @@ theorem check_dependencies_rep_frame {s s' : parse.Input} {k : Model.K} {g : Rep
       (∀ n ∈ tm.mentions, ∃ r0 ∈ Model.allRows k.entries, r0.name = n) ∧
       Rep s' k g ctr) ∧
     (∀ err, r = .Err err → IndFailCore s k g ctr s') := by
-  sorry
+  obtain ⟨failed, kf, hp, hr, hm, hc, hj⟩ := hrep
+  have plain := hc.constant.1
+  obtain ⟨ht, he, hn, hl, hx, th, jobs, plain', st, pk, base, ctx, gen, tx, tf, cl, views, fp, rt, tail, undo⟩ :=
+    check_dependencies_rep_fields plain hp.core.depsTail hcall
+  let mid : parse.Input := { s with
+    dependencies := s'.dependencies
+    dependency_undo := s'.dependency_undo
+    string_package := s'.string_package }
+  have fields : RepFieldsEq mid s' := ⟨ht, he, hn, hl, hx, th, jobs, plain'.trans plain.symm,
+    st, pk, base, ctx, gen, rfl, tx, rfl, tf, cl, views, fp, rt⟩
+  have reframe : RepStep mid s' := RepStep.of_fields_string fields rfl
+  have core : RepPhysFailed mid g.rows :=
+    { hp.core with depsTail := tail }
+  have live : RepPhys mid g.rows := ⟨core, hp.partialShape, hp.live⟩
+  have grow : ArenasExtend s mid := ArenasExtend.refl s
+  have rows := hr.of_arenasExtend grow hr.envRows
+  have marks : RepMarks mid k g ctr := by
+    refine ⟨hm.mark, hm.views.congr rfl rfl, hm.readers, hm.transaction, hm.parents, hm.owners, hm.journaled,
+      hm.chain, hm.nameChain, ?_, ?_, hm.depUndoDesc, hm.outermostUndo, hm.constant, hm.model⟩
+    · intro m mem
+      have present : s.transaction.isSome = true := by
+        rw [hm.transaction]
+        cases hs : g.marks with
+        | nil => simp [hs] at mem
+        | cons h t => rfl
+      exact depUndoAt_check_dependencies (s' := s') plain present (hm.depUndo m mem) hcall
+    · intro empty
+      have htx : s.transaction = none := by rw [hm.transaction, empty]; rfl
+      change s'.dependency_undo.val = []
+      rw [undo htx]
+      exact hm.outermost empty
+  refine ⟨ht, he, ?_, ?_⟩
+  · intro accepted
+    have success := accepted ▸ hcall
+    have dep := dep_ok hp.core.terms.store.terms.store hc.entry.1.2.2 success
+    have literals := (plain_dependencies_literals plain hp.core.keys.tables hp.core.terms.store.terms.store
+      hc.entry.1.2.2 hc.literals success).2.1
+    have midClosed : DepClosed mid := by
+      have closed := dep.2.2.2.2.1
+      simp only [DepClosed, plain', Bool.false_eq_true, ↓reduceIte] at closed
+      simp only [DepClosed, show mid.recording_deps = false from plain, Bool.false_eq_true, ↓reduceIte]
+      rw [ht] at closed
+      refine ⟨fun u x hu hx => ?_, closed.present, closed.tail⟩
+      rcases closed.closed u x hu hx with pending | ⟨found, child⟩
+      · exact .inl pending
+      · exact .inr ⟨fun n hn => (declared_congr (inp := mid) views he).mp (found n hn), child⟩
+    have lit := (RepStep.of_fields_string (fields_reverse fields) rfl).lit plain' literals
+    have caches : RepCaches mid g := by
+      refine ⟨hc.cached, hc.packageHolder, hc.baseHolder, ?_, hc.poolPhys,
+        ⟨⟨hc.entry.1.1, plain, midClosed⟩, hc.entry.2⟩, lit, ?_, hc.constant⟩
+      · intro st mem
+        rcases hc.pool st mem with pool | ⟨tag, gen, hlive, le, hold, dom, all⟩
+        · exact .inl pool
+        · refine .inr ⟨tag, gen, hlive, le, hold, dom, fun reader ctx eligible num => ?_⟩
+          cases eligible with
+          | captured => exact all _ _ .captured num
+          | queued hj => exact all _ _ (.queued hj) num
+      · exact hc.fingerprints.mono ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩
+    have j : RepJobs mid k g := by
+      refine ⟨fun job mem => ?_, hj.model.1, ?_⟩
+      · have checked := hj.jobs job mem
+        exact ⟨checked.row, checked.safe, checked.params, checked.dead, checked.known, checked.env, checked.closed⟩
+      · intro i bounded
+        obtain ⟨ent, index, checked, ⟨row, mem, slot, den⟩, body, mentions, spec, spelled⟩ := hj.model.2 i bounded
+        refine ⟨ent, index, checked, ⟨row, mem, slot, den.mono grow⟩, ?_, mentions, ?_, ?_⟩
+        · cases decl : ent.decl
+          all_goals rw [decl] at body
+          case' «axiom» _ u => cases u
+          case' definition _ _ _ safety => cases safety
+          case' «opaque» _ _ u => cases u
+          all_goals simp only [JobBodyMatches] at body ⊢
+          all_goals
+            first
+            | exact body
+            | obtain ⟨e, he, read, kind⟩ := body; exact ⟨e, he, read.mono grow, kind⟩
+        · intro text mem has
+          exact (spec text mem has).trans ⟨fun ⟨nm, den, rest⟩ => ⟨nm, den.mono grow, rest⟩,
+            fun ⟨nm, den, rest⟩ => ⟨nm, den.mono (show ArenasExtend mid s from ArenasExtend.refl s), rest⟩⟩
+        · intro nm
+          exact (spelled nm).trans ⟨fun ⟨text, h, read, slot, den⟩ => ⟨text, h, read, slot, den.mono grow⟩,
+            fun ⟨text, h, read, slot, den⟩ =>
+              ⟨text, h, read, slot, den.mono (show ArenasExtend mid s from ArenasExtend.refl s)⟩⟩
+    refine ⟨?_, (show Rep mid k g ctr from ⟨failed, kf, live, rows, marks, caches, j⟩).of_repStep reframe⟩
+    intro nm mem
+    obtain ⟨n, den, reach⟩ := denotes_mentions_reach hden mem
+    obtain ⟨raw, run⟩ := dep.2.2.2.2.2.1 n reach
+    have slot := (env_get_rows hp.core.envRows n raw).mp (get_dependency_fields run).2
+    obtain ⟨row, mem, named⟩ := hr.sound n raw slot
+    have coord := hr.envRows.names n raw slot
+    exact ⟨row, mem, DenotesName.functional (coord ▸ named.name) den⟩
+  · intro _ _
+    have extend := grow.trans (ArenasExtend.of_repFields fields)
+    exact ⟨tf.trans failed, extend,
+      g.rows, RepPhysFailed.of_repFields core fields, (RepRows.of_repFields rows fields).complete,
+      RepMarks.of_repFields marks fields, RepCachesFailed.of_repFields (s := mid) ⟨hc.baseHolder, hc.constant⟩ fields⟩
 
 /-- `parse.Input.check_universe_scope` updates only universe-scope memo tables while keeping
 `s'.t = s.t` and `s'.env = s.env`, preserving `Rep` on both `Ok` and `Err`.
