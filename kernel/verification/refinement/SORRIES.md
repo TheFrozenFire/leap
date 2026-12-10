@@ -617,16 +617,18 @@ The end theorem's import closure (`Layered.Stateful.{KernelSound, DagSim, Module
 
 ## Outside the `Layered` umbrella until they build
 
-`layered/Layered.lean` imports only modules that build, so that a failing umbrella shows new breakage. These modules
-are left out, grouped by the module whose failure they inherit (each group is described above):
-- pre-S1 flush frames (`FlushIdle`, `FlushPhys`, `PoolGrowth`, `WorkerSignatureFrame`): `Check.ConcreteWitnesses`, `Check.FlushWorkers`, `Check.FootprintRustBridge`, `Check.M2EnvJournaled`, `Check.WorkerAttempts`, `Check.WorkerSignatureFrame`, `Session.ReachGrow`, `Session.ReachFlush`;
-- `M4InputCoupled` (`M4Framing`): `Check.M4Framing`, `Check.M4Views`;
-- the parked NDJSON reader (`ExportAdmission`, `NdjsonFastLine`): `Check.ExportAdmission`, `Check.ExportMetalean`, `Check.ExportWorld`, `Check.NdjsonFacts`, `Check.NdjsonFastLine`;
-- proposed dead: `Check.GenerateInnerFrame`;
-- the legacy block chain (`BlockCheck`): `Session.BlockAddTyped`, `Session.BlockCheck`, `Session.BlockLiterals`, `Session.BlockOk`, `Session.BlockRecord`;
-- the packed artifact rows (`ModulePacked`, `ModuleTermWrites`, restated with the module-artifact work): `Check.ModuleBlockCaptures`, `Check.ModuleCellPlacement`, `Check.ModuleDeclareFacts`, `Check.ModuleEvidencePlans`, `Check.ModuleImportBridge`, `Check.ModuleInstallRows`, `Check.ModulePacked`, `Check.ModulePayloadPlacement`, `Check.ModulePayloadReads`, `Check.ModulePayloadWrites`, `Check.ModulePrefix`, `Check.ModuleReplayEq`, `Check.ModuleReturnsAssembly`, `Check.ModuleStructuralPlacement`, `Check.ModuleTermFields`, `Check.ModuleTermWrites`, `Check.ModuleWireView`.
+`layered/Layered.lean` and `src/LeapRefinement.lean` import every module that builds. The modules below do not build at the port re-pin; each is an exemption in `kernel/verification/audit/root-exclusions.tsv` with the same category, so `audit/check-imports.py` fails only on a new unlisted module. Grouped by category and by the module whose failure they inherit:
+- parked, the NDJSON reader (`ExportAdmission`, `NdjsonFastLine`): `Check.ExportAdmission`, `Check.ExportMetalean`, `Check.ExportWorld`, `Check.NdjsonFacts`, `Check.NdjsonFastLine`;
+- parked, the legacy block chain (`BlockCheck`): `Session.BlockAddTyped`, `Session.BlockCheck`, `Session.BlockLiterals`, `Session.BlockOk`, `Session.BlockRecord`;
+- parked, `M4InputCoupled` (`M4Framing`): `Check.M4Framing`, `Check.M4Views`;
+- parked, proposed dead: `Check.GenerateInnerFrame`;
+- pre-S1 deferred, the pre-S1 flush frames (`FlushIdle`, `FlushPhys`, `PoolGrowth`, `WorkerSignatureFrame`): `Check.ConcreteWitnesses`, `Check.FlushBatchPrep`, `Check.FlushPhys`, `Check.M2EnvJournaled`, `Session.ReachFlush`, `Session.ReachGrow`;
+- needed-but-unwired, the packed module-artifact rows (`ModulePacked`, `ModuleTermWrites`), restated with the module-artifact work: `Check.ModuleArtifactFrames`, `Check.ModuleBlockCaptures`, `Check.ModuleCellPlacement`, `Check.ModuleCommit`, `Check.ModuleDeclareFacts`, `Check.ModuleEvidencePlans`, `Check.ModuleImportBridge`, `Check.ModuleInstallRows`, `Check.ModuleLocalPlacement`, `Check.ModulePacked`, `Check.ModulePayloadPlacement`, `Check.ModulePayloadReads`, `Check.ModulePayloadStore`, `Check.ModulePayloadWrites`, `Check.ModulePrefix`, `Check.ModuleReceiverPlacement`, `Check.ModuleReceiverRows`, `Check.ModuleRegistryPlacement`, `Check.ModuleReplayEq`, `Check.ModuleReplayNames`, `Check.ModuleReturns`, `Check.ModuleReturnsAssembly`, `Check.ModuleSectionWrites`, `Check.ModuleStructuralPlacement`, `Check.ModuleTableWrites`, `Check.ModuleTermFields`, `Check.ModuleTermPlacement`, `Check.ModuleTermWrites`, `Check.ModuleWireView`;
+- needed-but-unwired, the host body chains and branch transfers (`Transfer.EnvBranches`): `Host.Transfer.Chains`, `Host.Transfer.EnvBranches`.
 
-None of them is in the end theorem's import closure. Each returns to the umbrella when it builds.
+None of them is in the end theorem's import closure. Each joins its root when it builds.
+
+The pre-S1 flush frames `Check.FlushIdle`, `Check.PoolGrowth` and `Check.WorkerSignatureFrame` also fail, and `ReleaseAudit.Claims` reaches them through `Check.FootprintRustBridge` → `Check.FlushWorkers` (and `Check.WorkerAttempts`). `ReleaseAudit.Claims` marks `rust_input_footprint_sound_and_consistent` as not currently backed, so `lake build Layered` fails there until those frames are restated.
 
 ## Premises discharged by theorems
 
