@@ -16,23 +16,23 @@ EXCLUSION	M1_CALLBACKS	Kernel.native.reference	Kernel.native.Reference	Kernel.na
 EXCLUSION	M1_M3_CALLBACKS	Kernel.native.reference	Kernel.native.Reference	Kernel.native.authorized.mutual -> Kernel.native.Verifier.op
 
 [counts]
-template.types=50  template.funs=588  template.closure_mono=0  model.internal_axioms=2  model.internal_opaques=4  m1_m3.callsites=4239  unclassified=0
-callsites.m1_m3: total=4239  D=3965  H=247  I=12  O=15  U=0
+template.types=52  template.funs=589  template.closure_mono=0  model.internal_axioms=2  model.internal_opaques=4  m1_m3.callsites=4339  unclassified=0
+callsites.m1_m3: total=4339  D=4064  H=265  I=3  O=7  U=0
 closure.m1_public:
-  type          reachable= 30  D= 27  H=  0  I=  2  O=  1  U=  0
-  fun           reachable=308  D=276  H= 22  I=  4  O=  6  U=  0
+  type          reachable= 32  D= 31  H=  1  I=  0  O=  0  U=  0
+  fun           reachable=317  D=281  H= 29  I=  2  O=  5  U=  0
   model_axiom   reachable=  1  D=  0  H=  1  I=  0  O=  0  U=  0
   model_opaque  reachable=  4  D=  1  H=  3  I=  0  O=  0  U=  0
   lib_opaque    reachable= 50  D= 11  H= 37  I=  0  O=  2  U=  0
 closure.m1_callbacks:
-  type          reachable= 30  D= 27  H=  0  I=  2  O=  1  U=  0
-  fun           reachable=308  D=276  H= 22  I=  4  O=  6  U=  0
+  type          reachable= 32  D= 31  H=  1  I=  0  O=  0  U=  0
+  fun           reachable=317  D=281  H= 29  I=  2  O=  5  U=  0
   model_axiom   reachable=  1  D=  0  H=  1  I=  0  O=  0  U=  0
   model_opaque  reachable=  4  D=  1  H=  3  I=  0  O=  0  U=  0
   lib_opaque    reachable= 50  D= 11  H= 37  I=  0  O=  2  U=  0
 closure.m1_m3_callbacks:
-  type          reachable= 32  D= 27  H=  2  I=  2  O=  1  U=  0
-  fun           reachable=318  D=281  H= 27  I=  4  O=  6  U=  0
+  type          reachable= 34  D= 32  H=  2  I=  0  O=  0  U=  0
+  fun           reachable=326  D=286  H= 33  I=  2  O=  5  U=  0
   model_axiom   reachable=  1  D=  0  H=  1  I=  0  O=  0  U=  0
   model_opaque  reachable=  4  D=  1  H=  3  I=  0  O=  0  U=  0
   lib_opaque    reachable= 50  D= 11  H= 37  I=  0  O=  2  U=  0
@@ -44,16 +44,16 @@ ca875dec4a88e3674d7a596dc4f9e5b19f32f08904a9d5dd43b42b5a8a4f4fcf  ../aeneas/patc
 081d640af1167226cb54c41353e27a2231b31f73aeeddf783d821b3fe572e2d9  ../aeneas/patches/06-aeneas-pp-vec-into-iter-next-back.patch
 5fc3f170ce45613fecf79a7bf693c111d40e2bf5c20f4a668e0866ab30530cd3  ../aeneas/patches/07-aeneas-pp-dyn-monomorphic-u0.patch
 31d930bfd5bef7151abd2f2e4b7a60aa7dad5649a81ca3dff8501fb2335b06d6  ../aeneas/patches/08-aeneas-pp-chars-next.patch
-66217f5d8ad1a16347df8babc70c478356724e3091f4dd7fb5d4d7613764a045  generated/Kernel/Funs.lean
-526c890cb938de06424cd1d81e712a78b6acaaf3c16f106edbf0cb0eb342e4c4  generated/Kernel/FunsExternal.lean
-be0aac3d28b74a4fac91f171082534c4a9cae4da895d2e5ee676eaf3d27786c0  generated/Kernel/FunsExternal_Template.lean
+6330e0bc4091843d4e4afca8f929296602e2c62fb503898961a436d8868f1fc5  generated/Kernel/Funs.lean
+26bf8d8ede92f5d5a8d9b8c603b5ddd6b6b407eea40b4bef36eedf818096d3dc  generated/Kernel/FunsExternal.lean
+878e9e14b9125517c50597b28d84cd0b187ad05a8cc545b3d129de4fdcc4abbf  generated/Kernel/FunsExternal_Template.lean
 48e67156ced84e82c49dee0a282e02c0f17be3ccdf93735119ff78f6031feeb4  generated/Kernel/Generated.stamp
 469cfaad001e3d70ba02fce93f46b5338646c5bd9e1050cfbae7cb9c66386da5  generated/Kernel/Monotonicity.lean
-12eb6109a623853d9b1462881013c37b3acf692cc231daaad8c1bb055b510858  generated/Kernel/Types.lean
-cd64e9769b6e05b8fdb64d3d8c517f213f8a7d159b4c55f43a20e22af136301f  generated/Kernel/TypesExternal.lean
-6b3d6a368305d58725f99f7332d933f3795e8798eb696103b5a15f30b16f80e5  generated/Kernel/TypesExternal_Template.lean
-580f2e815200ffc9efa608f6e43bfa4f4d7515b8e68fd9d3a189211e7ad6e488  inventory/m1-callsites.tsv
-7b7282f6777c8dbfea59eb33ce14c65e6e2f673c425a09a1854e55d5e6d69369  inventory/m1-closure.tsv
+aa943c4302c88324400a3125515713cab5f85c38e6c4c70ff81fd2b123db0161  generated/Kernel/Types.lean
+52e35364665a9e9ab71542f14ae329db4ac7b2a18183d2c12c6dff87d91cf040  generated/Kernel/TypesExternal.lean
+42b635a9a8522782e0ba462e47afc9f35a2d1af20c2a6bc7ea197c8766426bc7  generated/Kernel/TypesExternal_Template.lean
+f3a35e175a8f3b38d35c102e32a293b15d1b996f65fa9ea800e3db6e20c3eac1  inventory/m1-callsites.tsv
+7e731ca0293c21973cd9e7f01a656aa398954a62f523eda9f40fcb5e04e853b3  inventory/m1-closure.tsv
 e3351cf4496ea718f62955f0392477a96291f76fc0eb6dd5139341f9c748a7d3  models/KernelModel/BigUint.lean
 129662aa592dddef1709a9f78ae56fc1a1811826b4c1394c47dd7c4ff8fda90b  models/KernelModel/BigUintTypes.lean
 8a9328d8fccbd03c2635b101d01ad9c36f6bdaf8b0e562851d8e0ec507d76af1  models/KernelModel/Collections.lean

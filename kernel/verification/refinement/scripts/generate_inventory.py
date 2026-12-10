@@ -174,13 +174,15 @@ def classify_axiom(kind: str, name: str, defined_in: str, reachable_m3: bool) ->
     ):
         return ("O", "unproved-dead-trait-slot")
 
+    # The caller's image backing: the opaque `flat::mapped` handle, its read and the alignment test.
+    if name.startswith("flat.mapped."):
+        return ("H", "host-mapped-backing")
+
     # M4 flat-image branches (behind `flat = some _`; open until proved dead).
     if name.startswith("flat."):
         return ("O", "unproved-flat-m4-only")
 
-    # In-house concurrent shell boundary: ONLY pool delivery (with the channels its handles and tasks hold) and catch.
-    if name.startswith("parse.checkers.") or name.startswith("std.sync.mpsc."):
-        return ("I", "in-house-pool-delivery")
+    # In-house opaque sites: the work-queue claim and the panic catch around a worker (pinned by check-opaque-sources).
     if name in ("parse.claim_range", "parse.catch_worker"):
         return ("I", "in-house-pool-catch")
 
@@ -192,8 +194,6 @@ def classify_axiom(kind: str, name: str, defined_in: str, reachable_m3: bool) ->
         "limits.Limits.declaring",
     ):
         return ("H", "host-limits-cancel-tls")
-    if name in ("parse.transaction.CHECKPOINTS", "parse.transaction.next_checkpoint"):
-        return ("H", "host-checkpoint-counter")
     if name.startswith("core.result.Result.map_err"):
         return ("H", "host-monomorphized-map-err")
 
@@ -212,6 +212,12 @@ def classify_axiom(kind: str, name: str, defined_in: str, reachable_m3: bool) ->
         return ("H", "host-atomic")
     if name.startswith("std.sync.poison.mutex."):
         return ("H", "host-mutex")
+    if name.startswith("std.sync.mpsc."):
+        return ("H", "host-channel")
+    if name == "std.thread.builder.Builder.spawn":
+        return ("H", "host-thread-spawn")
+    if name.startswith("alloc.io.read."):
+        return ("H", "host-io-read")
     if name.startswith("std.sync.once_lock."):
         return ("H", "host-oncelock")
     if name.startswith("std.panic.catch_unwind"):
