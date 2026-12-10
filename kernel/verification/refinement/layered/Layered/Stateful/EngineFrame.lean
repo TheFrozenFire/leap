@@ -715,6 +715,89 @@ theorem checker_bind_loop0_terms_frame (self : check.Checker) :
   exact bind_loop0_terms_frame_aux self e c s v v1 v2 t1 t2 v3 i b k o b1 i1 n o1 i2 i3 i4 b2 a b3
     i5 v4 o2 b4 o3 o4 lambda first last first1 last1 lo iter t body out h ht hloc hbody
 
+/-- The `Checker::bind` variable loop keeps `TermsPhysOK`, the prefix and the body's bound, in the
+shape `partial_induct` needs. -/
+private theorem bind_loop1_terms_frame_aux (self : check.Checker) (e : env.Environment)
+    (c : synthetic.Context) (s : nbe.Store) (v : alloc.vec.Vec U32)
+    (v1 : alloc.vec.Vec (U32 × Option U32)) (v2 : alloc.vec.Vec (U32 × U32))
+    (t1 t2 : table.Table nbe.V) (v3 : alloc.vec.Vec (Option nbe.V)) (i : U32) (b : Bool)
+    (k : nbe.Known) (o : Option Bool) (b1 : Bool) (i1 : U32) (n : nbe.Native) (o1 : Option U32)
+    (i2 i3 i4 : U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool) (i5 : U32)
+    (v4 : alloc.vec.Vec nbe.reduction.Evaluation) (o2 : Option U32) (b4 : Bool)
+    (o3 : Option nbe.Failure) (lambda : Bool) :
+    ∀ (iter : core.iter.adapters.rev.Rev (core.slice.iter.Iter U32)) (t : term.Terms) (body : U32)
+      (out : term.Terms × U32),
+      check.Checker.bind_loop1 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 i1 n o1 i2 i3 i4 b2 a b3
+        i5 v4 o2 b4 o3 body lambda = Result.ok out →
+      TermsPhysOK t → LocalsIn v1 t.scope → body.val < termLen t.scope →
+      (∀ x ∈ iter.iter.slice.val, x.val < termLen t.scope) →
+      TermsPhysOK out.1 ∧ TermsPrefix t out.1 ∧ out.2.val < termLen out.1.scope := by
+  partial_induct check.Checker.bind_loop1
+  intro loop ih iter t body out h ht hloc hbody hvars
+  obtain ⟨⟨o4, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  unfold core.iter.adapters.rev.Rev.Insts.CoreIterTraitsIteratorIterator.next at hnext
+  dsimp only [core.slice.iter.Iter.Insts.CoreIterTraitsDouble_endedDoubleEndedIteratorSharedT] at hnext
+  obtain ⟨⟨o5, it1⟩, hnb, hnext⟩ := bind_eq_ok hnext
+  cases Result.ok_injective hnext
+  unfold core.slice.iter.IteratorSliceIter.next_back at hnb
+  by_cases hlt : iter.iter.i < iter.iter.slice.val.length
+  · simp only [hlt, ↓reduceDIte] at hnb
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnb)
+    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+    unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs1
+    cases Result.ok_injective hs1
+    obtain ⟨nv, hnv, h⟩ := bind_eq_ok h
+    revert h
+    cases nv with
+    | Free i6 =>
+      intro h
+      dsimp only at h
+      unfold term.Terms.abstract_free at h
+      obtain ⟨sc0, hsc0, h⟩ := bind_eq_ok h
+      obtain ⟨body1, t3⟩ := sc0
+      have haf : term.Terms.abstract_free t body i6 0#u32 = .ok (body1, t3) := by
+        unfold term.Terms.abstract_free
+        exact hsc0
+      have hf := terms_abstract_free_terms_frame ht hbody haf
+      have ht3 : TermsPhysOK t3 := hf.1
+      have hpre3 : TermsPrefix t t3 := hf.2.1
+      unfold nbe.Engine.impl.locals at h
+      simp only [lift, bind_ok] at h
+      obtain ⟨⟨ty, val⟩, hix, h⟩ := bind_eq_ok h
+      have hmem : (ty, val) ∈ v1.val := by
+        have h1 := slice_index_usize_eq_ef hix
+        simp only [alloc.vec.Vec.deref, Slice.from_val] at h1
+        exact List.mem_iff_getElem?.mpr ⟨_, h1⟩
+      have hty : ty.val < termLen t3.scope := by
+        have h0 : ty.val < termLen t.scope := (hloc (ty, val) hmem).1
+        have h1 : termLen t.scope ≤ termLen t3.scope :=
+          termLen_le_of_prefix ht.store.terms.store ht3.store.terms.store hpre3
+        omega
+      obtain ⟨n1, hn1, h⟩ := bind_eq_ok h
+      obtain ⟨⟨body2, t4⟩, hnode, h⟩ := bind_eq_ok h
+      obtain ⟨ht4, hpre4, hbound, -⟩ := terms_node_terms_frame ht3 hnode
+      have hle : termLen t.scope ≤ termLen t4.scope := by
+        have h1 := termLen_le_of_prefix ht.store.terms.store ht3.store.terms.store hpre3
+        have h2 := termLen_le_of_prefix ht3.store.terms.store ht4.store.terms.store hpre4
+        omega
+      have hloc4 : LocalsIn v1 t4.scope := fun p hp => by
+        obtain ⟨h1, h2⟩ := hloc p hp
+        exact ⟨by omega, fun v hv => by have := h2 v hv; omega⟩
+      have hvars4 : ∀ x ∈ iter.iter.slice.val.take (iter.iter.slice.val.length - 1),
+          x.val < termLen t4.scope := by
+        intro x hx
+        have hx' : x ∈ iter.iter.slice.val := List.mem_of_mem_take hx
+        have := hvars x hx'
+        omega
+      obtain ⟨ht', hpre', hbound'⟩ := ih _ _ _ _ h ht4 hloc4 hbound
+        (by simpa [Slice.from_val] using hvars4)
+      exact ⟨ht', hpre3.trans (hpre4.trans hpre'), hbound'⟩
+    | _ => intro h; simp at h
+  · simp only [hlt, ↓reduceDIte] at hnb
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnb)
+    cases Result.ok_injective h
+    exact ⟨ht, TermsPrefix.refl t, hbody⟩
+
 /-- `Checker::bind`'s loop over arbitrary variables: each `Free` variable is abstracted out of the
 body and its local's type and binder node are written. Route: `partial_induct
 check.Checker.bind_loop1`, step by step as `Check.bind_loop1_ok` (`Check/Bind.lean`); the variables are in range (`hvars`, carried along the prefix), so
@@ -728,7 +811,10 @@ theorem checker_bind_loop1_terms_frame (self : check.Checker) :
       TermsPhysOK t → LocalsIn v1 t.scope → body.val < termLen t.scope →
       (∀ x ∈ iter.iter.slice.val, x.val < termLen t.scope) →
       TermsPhysOK out.1 ∧ TermsPrefix t out.1 ∧ out.2.val < termLen out.1.scope := by
-  sorry
+  intro iter t e c s v v1 v2 t1 t2 v3 i b k o b1 i1 n o1 i2 i3 i4 b2 a b3 i5 v4 o2 b4 o3 body lambda
+    out h ht hloc hbody hvars
+  exact bind_loop1_terms_frame_aux self e c s v v1 v2 t1 t2 v3 i b k o b1 i1 n o1 i2 i3 i4 b2 a b3
+    i5 v4 o2 b4 o3 lambda iter t body out h ht hloc hbody hvars
 
 /-- Name-blind `Checker.bind`: uses only `abstract_range`/`abstract_free`/`Terms::node(Lam/Pi)`,
 preserving `EngineTermsPhysOK`, `TermsPrefix`, and output bound with zero `TermNamesIn` premise
