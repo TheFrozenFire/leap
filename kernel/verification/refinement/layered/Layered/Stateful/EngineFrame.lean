@@ -1231,7 +1231,50 @@ theorem diagnostic_term_terms_phys_frame {en en' : nbe.Engine}
     (h : nbe.diagnostic.diagnostic_term en de = .ok (r, en')) :
     EngineTermsPhysOK en' ∧ TermsPrefix en.t en'.t ∧
     (∀ out, r = .Ok out → out.val < termLen en'.t.scope) := by
-  sorry
+  unfold nbe.diagnostic.diagnostic_term at h
+  cases de with
+  | Value v => exact quote_terms_phys_frame hp h
+  | Source envId e => exact diagnostic_expr_terms_phys_frame hp hde h
+  | Application fn arg =>
+    peel h as ⟨fnOut, hfn⟩
+    obtain ⟨r1, en1⟩ := fnOut
+    obtain ⟨ht1, hpre1, hb1⟩ := quote_terms_phys_frame hp hfn
+    cases r1 with
+    | Err f =>
+      cases Result.ok_injective h
+      exact ⟨ht1, hpre1, fun out ho => nomatch ho⟩
+    | Ok f =>
+      peel h as ⟨argOut, harg⟩
+      obtain ⟨r2, en2⟩ := argOut
+      obtain ⟨ht2, hpre2, hb2⟩ := quote_terms_phys_frame ht1 harg
+      cases r2 with
+      | Err e =>
+        cases Result.ok_injective h
+        exact ⟨ht2, hpre1.trans hpre2, fun out ho => nomatch ho⟩
+      | Ok a =>
+        peel h as ⟨built, happ⟩
+        obtain ⟨out, t⟩ := built
+        cases Result.ok_injective h
+        have happ' : term.Terms.node en2.t (.App f a) = .ok (out, t) := by
+          unfold term.Terms.app at happ
+          exact happ
+        obtain ⟨htT, hpre3, hb3, -⟩ := terms_node_terms_frame ht2.terms happ'
+        exact ⟨EngineTermsPhysOK.withTerms ht2 htT hpre3, hpre1.trans (hpre2.trans hpre3),
+          fun o ho => by cases ho; exact hb3⟩
+  | Projection v ctorName idx =>
+    peel h as ⟨q, hq⟩
+    obtain ⟨r, en1⟩ := q
+    obtain ⟨ht1, hpre1, hb1⟩ := quote_terms_phys_frame hp hq
+    cases r with
+    | Err f =>
+      cases Result.ok_injective h
+      exact ⟨ht1, hpre1, fun out ho => nomatch ho⟩
+    | Ok e =>
+      peel h as ⟨built, hnode⟩
+      obtain ⟨out, t⟩ := built
+      cases Result.ok_injective h
+      obtain ⟨htT, hpre2, hb2, -⟩ := terms_node_terms_frame ht1.terms hnode
+      exact ⟨EngineTermsPhysOK.withTerms ht1 htT hpre2, hpre1.trans hpre2, fun o ho => by cases ho; exact hb2⟩
 
 /-- Step 4b (full): `nbe.diagnostic.diagnostic_term` preserves `EnginePhysOK`, `TermsPrefix`,
 output bound on `Ok`, and `FailurePhysOK` on `Err`. -/
