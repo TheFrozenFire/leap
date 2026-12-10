@@ -52,7 +52,51 @@ private theorem err_ne_ok {α : Type} {x : Result α} {d : env.Decl}
 /-- `Environment::get` reads the rows. -/
 theorem env_get_rows (h : EnvRows ev rows) (n : U32) (d : env.Decl) :
     env.Environment.get ev n = Result.ok (.Ok d) ↔ rows n = some d := by
-  sorry
+  have hm := h.map n
+  unfold lookupDeclInMap at hm
+  have getOpt : env.Environment.get_opt ev n = ok (rows n) := by
+    unfold env.Environment.get_opt env.Environment.impl.checking_cache
+    have lookup :
+        (do
+          let m ← lift (alloc.sync.Arc.deref ev.decls)
+          let o ← storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
+            U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
+            U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32)
+            PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord m n
+          core.option.Option.map
+            (alloc.sync.AsRefArcT.as_ref.Insts.CoreOpsFunctionFnOnceTupleShared0ArcShared0T env.Decl
+              alloc.alloc.Global) o ()) = ok (rows n) := by
+      simp only [lift, bind_ok, alloc.sync.Arc.deref, hm]
+      cases rows n <;>
+        simp [core.option.Option.map, alloc.sync.AsRefArcT.as_ref.Insts.CoreOpsFunctionFnOnceTupleShared0ArcShared0T.call_once]
+    cases hc : ev.checking_cache with
+    | none =>
+      simpa only [core.option.Option.as_deref, core.option.Option.and_then, bind_ok] using lookup
+    | some c =>
+      simp only [core.option.Option.as_deref, bind_ok, core.option.Option.and_then,
+        env.Environment.get_opt.closure.Insts.CoreOpsFunctionFnOnceTupleShared0CheckingCacheOptionShared1SliceOptionArcDecl.call_once]
+      cases hd : (alloc.sync.Arc.deref c).dense_decls with
+      | none => simpa only [hd, core.option.Option.as_deref, bind_ok] using lookup
+      | some ds =>
+        have hrow := h.dense c ds hc hd n
+        simp only [bind_ok, lift]
+        have hg : core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice (Option (alloc.sync.Arc env.Decl)))
+            (alloc.vec.Vec.deref ds) (UScalar.cast .Usize n) = ok (ds.val[n.val]?) := by
+          unfold core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
+          simp [alloc.vec.Vec.deref, Slice.from_val]
+        rw [hg, bind_ok, ← hrow]
+        rcases ds.val[n.val]? with _ | x
+        · rfl
+        · cases x <;> simp [env.Environment.get_opt.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0OptionArcDeclOptionShared1Decl.call_once, core.option.Option.as_deref, alloc.sync.Arc.deref]
+  unfold env.Environment.get
+  rw [getOpt, bind_ok]
+  cases hr : rows n with
+  | none =>
+    simp only [core.option.Option.ok_or_else, reduceCtorEq, iff_false]
+    intro bad
+    obtain ⟨_, _, bad⟩ := bind_eq_ok bad
+    cases Result.ok_injective bad
+  | some raw => simp [core.option.Option.ok_or_else]
 
 /-! ### The engine world's declarations -/
 
