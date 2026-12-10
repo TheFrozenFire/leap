@@ -23,14 +23,47 @@ theorem InputCore.ofTerms {inp : parse.Input} {t' : term.Terms} {rows : U32 → 
     (hxL : ∀ i y, arenaCell inp.t.u.levels i = some y → arenaCell t'.u.levels i = some y)
     (hgrow : TermArenaGrowth inp.t t')
     (hmap : t'.u.map.base.flat = none) : InputCore { inp with t := t' } rows k := by
-  sorry
+  have hcl : InputCellsLe inp { inp with t := t' } :=
+    ⟨fun i y hy => hxN i y hy, fun i y hy => hxL i y hy, fun _ _ h => h, fun _ d hd => ⟨d, hd⟩⟩
+  obtain ⟨u1, u2, u3, u4, u5, u6, u7, u8, -, u10, u11, u12, u13, u14⟩ := hc.unpacked
+  exact
+    { rows := hc.rows
+      partialShape := hc.partialShape
+      keys := hc.keys
+      compactNone := hc.compactNone
+      store := hok
+      levels := hlw
+      inst := hinst
+      unpacked := ⟨by rw [hgrow.scope.packed.base]; exact u1,
+        by rw [hgrow.scope.extra.base]; exact u2,
+        by rw [hgrow.scope.level_args.base]; exact u3,
+        by rw [hgrow.scope.wide_masks.base]; exact u4,
+        by rw [hgrow.scope.nats.base]; exact u5,
+        by rw [hgrow.scope.strs.base]; exact u6,
+        by rw [hgrow.scope.free_bounds.base]; exact u7,
+        by rw [hgrow.levels.base]; exact u8, hmap, u10, u11, u12, u13, u14⟩
+      views := hc.views.congr rfl rfl
+      fingerprints := hc.fingerprintsTo hcl rfl (hc.views.congr rfl rfl) hok hlw hc.keys.tables.2.1 }
 
 /-- The term-level level builder keeps the physical core of an input. -/
 theorem InputCore.termsLevel (hArc : ArcGetMutLaw) {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}
     {lv : level_ast.Univ} {idx : U32} (hc : InputCore inp rows k)
     (hl : term.Terms.level inp.t lv = Result.ok (idx, inp'.t)) (hinp' : inp' = { inp with t := inp'.t }) :
     InputCore inp' rows k := by
-  sorry
+  obtain ⟨ht', hok', hlw', hinst', hxL, -⟩ := terms_level_ok hc.store hc.levels hc.inst hl
+  have hu : term.Universes.level inp.t.u lv = Result.ok (idx, inp'.t.u) := by
+    unfold term.Terms.level at hl
+    obtain ⟨⟨i, u⟩, hu, hl⟩ := bind_eq_ok hl
+    obtain ⟨h1, h2⟩ := Prod.mk.inj (Result.ok_injective hl)
+    subst h1
+    rw [← h2]
+    exact hu
+  have hmap : inp'.t.u.map.base.flat = none := by
+    rw [universes_level_flat hArc hu]
+    exact hc.unpacked.2.2.2.2.2.2.2.2.1
+  rw [hinp']
+  exact hc.ofTerms hok' hlw' hinst' (fun i y hy => by rw [ht']; exact hy) hxL
+    (term_level_arena_growth hl) hmap
 
 theorem input_level_call {inp inp' : parse.Input} {lv : level_ast.Univ} {idx : U32}
     (h : parse.Input.level inp lv = Result.ok (idx, inp')) :
@@ -98,7 +131,18 @@ theorem InputCore.termsNode {inp inp' : parse.Input} {rows : U32 → Option env.
     (hlive : NodeHandlesLive nc lc (termLen inp.t.scope) nd)
     (hn : term.Terms.node inp.t nd = Result.ok (idx, inp'.t)) (hinp' : inp' = { inp with t := inp'.t }) :
     InputCore inp' rows k := by
-  sorry
+  obtain ⟨hok', hxN, huEq, -⟩ := terms_node_store_ok hc.store hn
+  have hsc : inp'.t = { inp.t with scope := inp'.t.scope } := terms_node_scope hn
+  have hinst' : InstOK inp'.t := by
+    obtain ⟨vals, hv, hcc⟩ := hc.inst
+    refine ⟨vals, ?_, ?_⟩
+    · rw [hsc]; exact hv
+    · rw [hsc]; exact hcc.mono hxN (ArenaExtends.refl _)
+  have hmap : inp'.t.u.map.base.flat = none := by
+    rw [huEq]; exact hc.unpacked.2.2.2.2.2.2.2.2.1
+  rw [hinp']
+  exact hc.ofTerms hok' (by rw [huEq]; exact hc.levels) hinst' hxN.cells
+    (fun i y hy => by rw [huEq]; exact hy) (term_node_arena_growth hn) hmap
 
 theorem input_node_call {inp inp' : parse.Input} {nd : expr_ast.Node} {idx : U32}
     (h : parse.Input.node inp nd = Result.ok (idx, inp')) :

@@ -36,8 +36,10 @@ theorem fresh_engine_outer {rows : U32 → Option env.Decl} {en : nbe.Engine} {t
     (hE : EnvOK t ev ctx rows) (hKO : KnownOK ev ctx kn)
     (hW : WorldOf t ev ctx kn W) (hNat : ∀ n, W.authorized n → NatReservedOK W) :
     OuterOK rows en ∧ engineWorld en = W := by
-  sorry
-
+  have hWe : engineWorld en = W := hW en ht hev hctx hkn
+  subst ht hev hkn hctx
+  exact ⟨⟨hok, hlw, hinst, ⟨fun k x hp => by simp [hn] at hp, fun k x he => by simp [hx] at he⟩,
+    hdm, hE, hKO, by rw [hWe]; exact hNat⟩, hWe⟩
 /-- `Checker::with_safety` (`check.rs:160-177`) over an input: the checker's engine satisfies `Inv` in a
 root frame and `OuterOK`, its world is the input's, and its store keeps `StoreInv`. -/
 theorem checker_with_safety_ok {rows : U32 → Option env.Decl} {t : term.Terms} {ev : env.Environment}
@@ -78,7 +80,14 @@ theorem checker_continuing_ok {rows : U32 → Option env.Decl} {t : term.Terms} 
 theorem view_name_grow {vw1 vw2 : nbe.View} (hw1 : ArenaWF vw1.env.names)
     (hw2 : ArenaWF vw2.env.names) (hx : ArenaExtends vw1.env.names vw2.env.names) {n : U32} {s : Str}
     (h : nbe.View.name vw1 n = Result.ok s) : nbe.View.name vw2 n = Result.ok s := by
-  sorry
+  unfold nbe.View.name env.Environment.impl.names at h ⊢
+  simp only [lift, bind_ok] at h ⊢
+  obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
+  have hg : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+      alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord vw2.env.names (UScalar.cast .Usize n) = Result.ok a1 :=
+    index_cell_iff.mpr (hx _ _ (index_cell_iff.mp ha1))
+  rw [hg]
+  simpa using h
 
 theorem nat_op_choose_eq {M F : nbe.Engine} {n : U32}
     (hgrow : ∀ s, nbe.View.name (engineView M) n = Result.ok s → nbe.View.name (engineView F) n = Result.ok s)
@@ -211,7 +220,11 @@ theorem continuing_extends {rows rows' : U32 → Option env.Decl} {ck ck2 : chec
     (h : check.Checker.continuing ck.en.t ev' ctx' s' params unsafe_ ck.en.locals
       ck.en.local_binders = Result.ok ck2) :
     WorldExtends (engineWorld ck.en) (engineWorld ck2.en) := by
-  sorry
+  obtain ⟨ht2, hev2, hctx2, hkn2⟩ := checker_continuing_fields h
+  have hkn2' : ck2.en.known = ck.en.known := Result.ok_injective (hkn2.symm.trans hkn)
+  exact engineWorld_extends_grow (by rw [ht2]; exact TermArenasExtend.refl _) (by rw [ht2]; exact ArenaExtends.refl _)
+    ho.env.table (by rw [hev2]; exact hE'.table) hsub ho.env.namesWF (by rw [hev2]; exact hE'.namesWF)
+    (by rw [hev2]; exact hnames) hkn2' (fun n ha => by rw [ht2, hev2, hctx2]; exact hauth n ha)
 
 /-- After a phase of `generate_inner`: the phase's checker is taken apart, the environment gains rows
 and names, and a continuing checker with the phase's locals satisfies `Inv` and `OuterOK` in a world
@@ -235,7 +248,15 @@ theorem phase_continuing {rows rows' : U32 → Option env.Decl} {ck ck2 : check.
       ck2.en.locals = ck.en.locals ∧ ck2.en.local_binders = ck.en.local_binders ∧ ck2.en.t = ck.en.t ∧
       ck2.en.env = ev' ∧ ck2.en.context = ctx' ∧ ck2.gadgets = none ∧
       Δ'.params = params.val ∧ Δ'.unsafe_ = unsafe_ ∧ Δ'.partial_ = false := by
-  sorry
+  obtain ⟨ht2, hev2, hctx2, hkn2⟩ := checker_continuing_fields h
+  have hkn2' : ck2.en.known = ck.en.known := Result.ok_injective (hkn2.symm.trans hkn)
+  have hW : WorldOf ck.en.t ev' ctx' ck.en.known (engineWorld ck2.en) := fun en ht hev hc hk =>
+    engineWorld_congr (ht.trans ht2.symm) (hev.trans hev2.symm) (hc.trans hctx2.symm) (hk.trans hkn2'.symm)
+  have hX := continuing_extends ho hE' hsub hnames hkn hauth h
+  obtain ⟨G'', Δ', hinv2, ho2, -, -, hGl, -, -, -, hloc, hlb, hte, heve, hgad, hpar, huns, hpart⟩ :=
+    checker_continuing_ok (rows := rows') h ho.store ho.levels ho.inst
+      hE' hkn hKO hW hNat hst hopen
+  exact ⟨G'', Δ', hinv2, ho2, hX, hGl, hloc, hlb, hte, heve, hctx2, hgad, hpar, huns, hpart⟩
 
 /-- The previous checker's opened locals, read in a world extending its own. -/
 theorem _root_.Layered.Nbe.Physical.Inv.openLocals_mono {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} (hinv : Inv W G Δ en) {W' : World}

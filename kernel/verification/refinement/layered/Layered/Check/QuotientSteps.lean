@@ -85,7 +85,40 @@ theorem bind_loop0_scope (self : check.Checker) (e : env.Environment) (c : synth
 theorem checker_bind_scope {ck ck' : check.Checker} {vars : Slice U32} {body r : U32} {lambda : Bool}
     (h : check.Checker.bind ck vars body lambda = Result.ok (r, ck')) :
     ∃ t' : term.Terms, ck' = { ck with en := { ck.en with t := t' } } ∧ ScopeOnly ck.en.t t' := by
-  sorry
+  unfold check.Checker.bind at h
+  obtain ⟨o, _, h⟩ := bind_eq_ok h
+  obtain ⟨o1, _, h⟩ := bind_eq_ok h
+  obtain ⟨sm, hsm, h⟩ := bind_eq_ok h
+  cases sm with
+  | inr p =>
+    cases Result.ok_injective h
+    split at hsm
+    · simp at hsm
+    · obtain ⟨s1, hs1, hsm⟩ := bind_eq_ok hsm
+      split at hsm
+      · simp at hsm
+      · cases Result.ok_injective hsm
+        split at hs1
+        · simp at hs1
+        · obtain ⟨bc, _, hs1⟩ := bind_eq_ok hs1
+          split at hs1
+          · simp only [lift, bind_ok] at hs1
+            obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+            obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+            obtain ⟨⟨body1, t⟩, har, hs1⟩ := bind_eq_ok hs1
+            obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+            obtain ⟨⟨t1, body2⟩, hl0, hs1⟩ := bind_eq_ok hs1
+            cases Result.ok_injective hs1
+            exact ⟨t1, rfl, (abstract_range_scope har).trans
+              (bind_loop0_scope _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+                hl0)⟩
+          · simp at hs1
+  | inl _ =>
+    obtain ⟨it, hit, h⟩ := bind_eq_ok h
+    obtain ⟨rv, hrv, h⟩ := bind_eq_ok h
+    obtain ⟨⟨t, body1⟩, hl1, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact ⟨t, rfl, bind_loop1_scope _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hl1⟩
 
 theorem checker_local_scope {ck ck' : check.Checker} {ty h : U32} {val binder : Option U32}
     (hl : check.Checker.local ck ty val binder = Result.ok (h, ck')) : ScopeOnly ck.en.t ck'.en.t := by
@@ -123,14 +156,23 @@ structure QS (t0 t : term.Terms) (locals : alloc.vec.Vec (U32 × Option U32))
 theorem QS.extend {t0 t t' : term.Terms} {locals : alloc.vec.Vec (U32 × Option U32)}
     {rs : List (U32 × RawTerm)} {vs : List (U32 × (U32 × RawTerm))} {i : U32} {r : RawTerm}
     (hq : QS t0 t locals rs vs) (hok : StoreOK t'.u.levels t'.scope) (hx : TermArenasExtend t.scope t'.scope)
-    (hs : ScopeOnly t t') (hr : RawTermDenotes (termCell t'.scope) i r) : QS t0 t' locals ((i, r) :: rs) vs := by
-  sorry
+    (hs : ScopeOnly t t') (hr : RawTermDenotes (termCell t'.scope) i r) : QS t0 t' locals ((i, r) :: rs) vs where
+  ok := hok
+  raws := fun p hp => by
+    cases hp with
+    | head => exact hr
+    | tail _ hp => exact (hq.raws p hp).mono hx.cells
+  vars := fun p hp => (hq.vars p hp).mono hx
+  ext := hq.ext.trans hx
+  scope := hq.scope.trans hs
 
 theorem qs_node {t0 t t' : term.Terms} {locals : alloc.vec.Vec (U32 × Option U32)}
     {rs : List (U32 × RawTerm)} {vs : List (U32 × (U32 × RawTerm))} {n : expr_ast.Node} {i : U32}
     {r : RawTerm} (hq : QS t0 t locals rs vs) (hn : RawOfNode (termCell t.scope) n r)
     (h : term.Terms.node t n = Result.ok (i, t')) : QS t0 t' locals ((i, r) :: rs) vs := by
-  sorry
+  obtain ⟨hok, hx, -, -⟩ := terms_node_store_ok hq.ok h
+  obtain ⟨-, -, -, hr⟩ := node_raw hq.ok.terms.store hn h
+  exact hq.extend hok hx (terms_node_scope h) hr
 
 theorem qs_app {t0 t t' : term.Terms} {locals : alloc.vec.Vec (U32 × Option U32)}
     {rs : List (U32 × RawTerm)} {vs : List (U32 × (U32 × RawTerm))} {f a i : U32} {rf ra : RawTerm}
@@ -183,7 +225,23 @@ theorem qs_local {t0 : term.Terms} {ck ck' : check.Checker} {ty h : U32} {T : Ra
       ck'.en.locals.val.length = ck.en.locals.val.length + 1 ∧
       QS t0 ck'.en.t ck'.en.locals ((h, .free x) :: rs) ((h, (x, T)) :: vs) ∧ Grown ck ck' ∧
       TermArenasExtend ck.en.t.scope ck'.en.t.scope := by
-  sorry
+  have hsc := checker_local_scope hl
+  obtain ⟨x, t', lv, lb, rfl, hx, hlv, hok, hext, _, hcell⟩ := checker_local_ok hq.ok hl
+  refine ⟨x, hx, by simp [hlv], ⟨hok, fun p hp => ?_, fun p hp => ?_, hq.ext.trans hext, hq.scope.trans hsc⟩,
+    ⟨t', lv, lb, _, rfl, hlv⟩, hext⟩
+  · cases hp with
+    | head => exact .free hcell
+    | tail _ hp => exact (hq.raws p hp).mono hext.cells
+  · cases hp with
+    | head =>
+      exact ⟨ty, none, hcell, by rw [hlv, hx]; simp, (hq.raws _ hty).mono hext.cells⟩
+    | tail _ hp =>
+      obtain ⟨t0', val0, hfc, hget, hr⟩ := hq.vars p hp
+      have hlt : p.2.1.val < ck.en.locals.val.length := by
+        cases hlt' : ck.en.locals.val[p.2.1.val]? with
+        | none => rw [hlt'] at hget; cases hget
+        | some _ => exact (List.getElem?_eq_some_iff.mp hlt').1
+      exact ⟨t0', val0, hext.cells _ _ hfc, by rw [hlv, List.getElem?_append_left hlt]; exact hget, hr.mono hext.cells⟩
 
 theorem qs_bind {t0 : term.Terms} {ck ck' : check.Checker} {vars : Slice U32} {body r : U32} {lam : Bool}
     {rb : RawTerm} {xs : List (U32 × RawTerm)} {rs : List (U32 × RawTerm)}

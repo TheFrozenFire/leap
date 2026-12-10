@@ -19,14 +19,101 @@ namespace Layered.Session
 /-- `Environment::put` keeps the environment's journal. -/
 theorem env_put_journaled {ev ev' : env.Environment} {d : alloc.sync.Arc env.Decl} {snaps : List env.Environment}
     (hj : EnvJournaled ev snaps) (hpu : env.Environment.put ev d = Result.ok ev') : EnvJournaled ev' snaps := by
-  sorry
+  have hmut : ∀ (m1 m2 : storage.Map U32 (alloc.sync.Arc env.Decl))
+      (back : storage.Map U32 (alloc.sync.Arc env.Decl) → env.Environment) (ev0 : env.Environment),
+      env.Environment.decls_mut ev0 = Result.ok (m1, back) → ev0.decls = ev.decls → ev0.names = ev.names →
+      ev0.name_map = ev.name_map → ev0.name_keys = ev.name_keys → ev0.name_intern = ev.name_intern →
+      storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+        core.clone.CloneU32 PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord m1
+        (alloc.sync.Arc.deref d).name d = Result.ok m2 → EnvJournaled (back m2) snaps := by
+    intro m1 m2 back ev0 hdm hd hn hm hk hint hins
+    obtain ⟨hm1, hdecls, -, hnames, hmap, hkeys, hint'⟩ := decls_mut_back hdm m2
+    rw [hd] at hm1
+    subst hm1
+    obtain ⟨hjd, hfd, hjn, hfn, hji, hfi, hpw⟩ := hj
+    obtain ⟨hjd', hfd'⟩ := journaled_insert _ _ _ _ lawfulKey_u32 hjd hins
+    unfold EnvJournaled
+    rw [hdecls, hmap.trans hm, hint'.trans hint]
+    exact ⟨hjd', fun e he => (hfd e he).trans hfd'.symm, hjn, hfn, hji, hfi,
+      pairwise_snoc_replace hpw (by rw [hnames, hn]) (by rw [hkeys, hk])⟩
+  unfold env.Environment.put at hpu
+  cases hw : ev.written with
+  | none =>
+    rw [hw] at hpu; dsimp only at hpu
+    obtain ⟨⟨m1, back⟩, hdm, hpu⟩ := bind_eq_ok hpu
+    simp only [lift, bind_ok] at hpu
+    obtain ⟨m2, hins, hpu⟩ := bind_eq_ok hpu
+    cases Result.ok_injective hpu
+    exact hmut m1 m2 back ev hdm rfl rfl rfl rfl rfl hins
+  | some w =>
+    rw [hw] at hpu; dsimp only at hpu
+    simp only [lift, bind_ok] at hpu
+    obtain ⟨w1, _, hpu⟩ := bind_eq_ok hpu
+    obtain ⟨⟨m1, back⟩, hdm, hpu⟩ := bind_eq_ok hpu
+    obtain ⟨m2, hins, hpu⟩ := bind_eq_ok hpu
+    cases Result.ok_injective hpu
+    exact hmut m1 m2 back _ hdm rfl rfl rfl rfl rfl hins
+private theorem env_put_compact {ev0 ev' : env.Environment} {d : alloc.sync.Arc env.Decl}
+    (h : env.Environment.put ev0 d = Result.ok ev') :
+    ev'.compact_name_intern = ev0.compact_name_intern := by
+  unfold env.Environment.put at h
+  split at h
+  · obtain ⟨⟨m1, back⟩, hdm, h⟩ := bind_eq_ok h
+    simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
+    obtain ⟨m2, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact (decls_mut_back_fields hdm m2).2.2.2.1
+  · simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
+    obtain ⟨w1, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨m1, back⟩, hdm, h⟩ := bind_eq_ok h
+    obtain ⟨m2, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact (decls_mut_back_fields hdm m2).2.2.2.1
 
 /-- Replacing a present row keeps the core with the row function updated at its name. -/
 theorem InputCore.replace {inp out : parse.Input} {rows : U32 → Option env.Decl} {k : Nat} {d : env.Decl}
     (hc : InputCore inp rows k) (h : inductive.replace inp d = Result.ok out)
     (hpart : d.«partial» = true → plainKind d.kind) :
     InputCore out (Function.update rows d.name (some d)) k := by
-  sorry
+  unfold inductive.replace at h
+  simp only [lift, alloc.sync.Arc.new, bind_ok] at h
+  obtain ⟨e, hpu, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  obtain ⟨hrows, hn, hm, hk, hi⟩ := env_put_rows hc.rows hpu rfl rfl rfl rfl rfl
+  have hkeys := Layered.Session.NameKeysOK.congr_names hc.keys hn hm hk hi
+  have hcl : InputCellsLe inp { inp with env := e } :=
+    ⟨fun _ _ h => h, fun _ _ h => h, fun i y hy => by change arenaCell e.name_keys i = _; rw [hk]; exact hy,
+      fun n x hx => by
+        by_cases hnd : n = d.name
+        · subst hnd; exact ⟨d, by change lookupDeclInMap e.decls _ = _; rw [hrows.map, Function.update_self]⟩
+        · have hrx : rows n = some x := Result.ok_injective ((hc.rows.map n).symm.trans hx)
+          exact ⟨x, by change lookupDeclInMap e.decls n = _; rw [hrows.map n, Function.update_of_ne hnd, hrx]⟩⟩
+  obtain ⟨u1, u2, u3, u4, u5, u6, u7, u8, u9, u10, u11, u12, u13, u14⟩ := hc.unpacked
+  refine
+    { rows := hrows
+      partialShape := fun n x hx hpx => ?_
+      keys := hkeys
+      compactNone := by change e.compact_name_intern = none; rw [env_put_compact hpu]; exact hc.compactNone
+      store := hc.store
+      levels := hc.levels
+      inst := hc.inst
+      unpacked := ⟨u1, u2, u3, u4, u5, u6, u7, u8, u9,
+        by change e.names.base.flat = none; rw [hn]; exact u10,
+        by change e.name_keys.base.flat = none; rw [hk]; exact u11,
+        by change e.name_map.flat = none; rw [hm]; exact u12,
+        by change e.name_intern.flat = none; rw [hi]; exact u13,
+        by change e.decls.flat = none; rw [env_put_decls_flat hpu]; exact u14⟩
+      views := hc.views.congr rfl rfl
+      fingerprints := hc.fingerprintsTo hcl rfl (hc.views.congr rfl rfl) hc.store hc.levels hkeys.tables.2.1 }
+  change lookupDeclInMap e.decls n = _ at hx
+  rw [hrows.map n] at hx
+  by_cases hnd : n = d.name
+  · subst hnd
+    simp only [Function.update_self] at hx
+    cases Result.ok_injective hx
+    exact hpart hpx
+  · rw [Function.update_of_ne hnd] at hx
+    exact hc.partialShape n x (by rw [hc.rows.map]; exact hx) hpx
 
 /-- Replacing a present row is a step that writes only its name. -/
 theorem replace_step {U : U32 → Prop} {inp out : parse.Input} {d : env.Decl}

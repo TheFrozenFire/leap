@@ -205,13 +205,6 @@ theorem owner_journal_insert {before after : storage.packed.OwnerMap} {key : U32
       rw [entriesAt, List.drop_append_of_le_length restores.1, undoOwners_append, mapAt]
       simpa [undoOwners] using restores.2
 
-/-- A registration sequence inside a transaction keeps all open owner snapshots. -/
-theorem OwnerRegistrations.journal {before after : parse.views.ModuleViews} {keys : List U32}
-    {snapshots : List OwnerSnapshot} (run : OwnerRegistrations keys before after)
-    (prior : OwnerJournaled before.owners snapshots) :
-    OwnerJournaled after.owners snapshots ∧ after.owners.base = before.owners.base := by
-  sorry
-
 /-- The owner rollback restores exactly the signed checkpoint's earlier map and count. -/
 theorem owner_journal_rollback {before after : storage.packed.OwnerMap}
     {snapshots : List OwnerSnapshot} {saved : OwnerSnapshot}

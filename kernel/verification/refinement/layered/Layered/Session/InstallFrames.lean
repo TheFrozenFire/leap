@@ -51,22 +51,64 @@ theorem check_dependencies_loop_rootFp :
 theorem check_dependencies_monotonic_loop_rootFp :
     ∀ (self : parse.Input) (todo : alloc.vec.Vec U32) res,
       parse.Input.check_dependencies_monotonic_loop self todo = Result.ok res → RootFp res.2.1 self := by
-  sorry
+  unfold parse.Input.check_dependencies_monotonic_loop
+  partial_induct parse.Input.check_dependencies_monotonic_loop_loop
+  intro loop ih todo self res h
+  unwind h
+  all_goals first
+    | (cases Result.ok_injective h; first | exact ⟨rfl, rfl⟩ | exact string_literal_support_rootFp ‹_›)
+    | (have h1 := ih _ _ _ h
+       first
+         | exact h1
+         | exact h1.trans (string_literal_support_rootFp ‹_›))
 
 theorem check_dependencies_loop_rootFp' {todo : alloc.vec.Vec U32} {self : parse.Input}
     {res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32}
     (h : parse.Input.check_dependencies_loop_loop todo self = Result.ok res) : RootFp res.2.1 self :=
   check_dependencies_loop_rootFp _ _ _ h
 
-theorem check_dependencies_rootFp {self self' : parse.Input} {e : U32}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (h : parse.Input.check_dependencies self e = Result.ok (r, self')) : RootFp self' self := by
-  sorry
-
 theorem check_dependencies_monotonic_rootFp {self self' : parse.Input} {e : U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : parse.Input.check_dependencies_monotonic self e = Result.ok (r, self')) : RootFp self' self := by
-  sorry
+  unfold parse.Input.check_dependencies_monotonic at h
+  obtain ⟨⟨todo, v⟩, _, h⟩ := bind_eq_ok h
+  obtain ⟨todo1, _, h⟩ := bind_eq_ok h
+  obtain ⟨sm, _, h⟩ := bind_eq_ok h
+  obtain ⟨todo2, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨res, out, todo3⟩, hloop, h⟩ := bind_eq_ok h
+  have hf := check_dependencies_monotonic_loop_rootFp _ _ _ hloop
+  unwind h
+  all_goals (cases Result.ok_injective h; exact hf)
+
+theorem check_dependencies_rootFp {self self' : parse.Input} {e : U32}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : parse.Input.check_dependencies self e = Result.ok (r, self')) : RootFp self' self := by
+  unfold parse.Input.check_dependencies at h
+  by_cases hrec : self.recording_deps = true
+  · simp only [hrec, ↓reduceIte] at h
+    obtain ⟨b, _, h⟩ := bind_eq_ok h
+    cases b
+    · simp only [Bool.false_eq_true, ↓reduceIte] at h
+      exact check_dependencies_monotonic_rootFp h
+    · cases Result.ok_injective h
+      exact ⟨rfl, rfl⟩
+  · simp only [hrec, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
+    obtain ⟨len, _, h⟩ := bind_eq_ok h
+    obtain ⟨memo, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨b, marked⟩, hmarked, h⟩ := bind_eq_ok h
+    have hm := mark_dependency_rootFp hmarked
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    cases b
+    · simp only [Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨⟨todo, v⟩, _, h⟩ := bind_eq_ok h
+      obtain ⟨todo1, _, h⟩ := bind_eq_ok h
+      obtain ⟨todo2, _, h⟩ := bind_eq_ok h
+      obtain ⟨⟨res, self2, todo3⟩, hloop, h⟩ := bind_eq_ok h
+      have hf := check_dependencies_loop_rootFp' hloop
+      cases Result.ok_injective h
+      exact hf.trans hm
+    · cases Result.ok_injective h
+      exact hm
 
 theorem check_uninterpreted_expr_loop0_rootFp (params : Slice U32)
     (scope : Slice (U32 × Usize)) (root : U32) (rejects_unsafe : Bool) (m : scope_backend.Meta) :
@@ -112,7 +154,9 @@ theorem check_universe_scope_rootFp {self self' : parse.Input}
 
 theorem refresh_context_rootFp {inp out : parse.Input} {force : Bool}
     (h : parse.views.Input.refresh_context inp force = Result.ok out) : RootFp out inp := by
-  sorry
+  obtain ⟨heq, -, -, -⟩ := refresh_context_progress h
+  rw [heq]
+  exact ⟨rfl, rfl⟩
 
 /-! ### The core across a checking pass -/
 
@@ -160,7 +204,7 @@ theorem fingerprint_of_coreStep {self self' : parse.Input} {e : U32}
     (h : declaration.identical.fingerprint_of self e = Result.ok (r, self')) : CoreStep self' self := by
   obtain ⟨hshape, hvalid⟩ := fingerprint_of_valid h
   refine ⟨fun rows k hc => ?_⟩
-  have hfp := (hvalid hc.fingerprints).1
+  have hfp := (hvalid hc.store.terms.store hc.fingerprints).1
   have he : self'.env = self.env := by rw [hshape]
   have ht : self'.t = self.t := by rw [hshape]
   have hv : self'.views = self.views := by rw [hshape]
