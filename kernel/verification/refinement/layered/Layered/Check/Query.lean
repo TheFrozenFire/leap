@@ -603,10 +603,11 @@ raw term, so its nested binders have strictly smaller denotations and are distin
 store (kept through the run by the checker invariants), which `U32` handles address, and the term
 itself is one more. -/
 theorem OpenRun.count_lt (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx}
-    {n : Usize} {c c' : check.Checker} {ls bs ls' bs' : alloc.vec.Vec U32}
+    {n : Usize} {c c' : check.Checker} {bs ls' bs' : alloc.vec.Vec U32}
     {e : U32} {es : List U32} {q : Usize} {ta : RawTerm}
     (hinv : Inv (engineWorld c.en) G Δ c.en) (ho : OuterOK rows c.en)
-    (hta : RawTermDenotes (termCell c.en.t.scope) e ta) (hrun : OpenRun n c ls bs (e :: es) q c' ls' bs') :
+    (hta : RawTermDenotes (termCell c.en.t.scope) e ta)
+    (hrun : OpenRun n c (alloc.vec.Vec.new U32) bs (e :: es) q c' ls' bs') :
     n.val < 2 ^ 32 := by
   sorry
 
