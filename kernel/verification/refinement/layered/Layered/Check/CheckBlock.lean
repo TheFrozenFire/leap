@@ -126,7 +126,7 @@ theorem check_block_front (hRA : RecursorNamesAuthFrame)
           (∀ q, SetMem used1 q ↔ SetMem used q ∨ q ∈ decls.val.map (·.name)) ∧
           inductive.install_inductive_metadata out4 (alloc.vec.Vec.deref inds) recursive reflexive nested res
             (alloc.vec.Vec.deref ils) = Result.ok input5 ∧
-          inductive.validate_all input5 used1 = Result.ok (.Ok (), after)) ∧
+          inductive.validate_all input5 used1 = Result.ok (.Ok (), after) ∧ checked = checks1) ∧
       (∀ recs, recursors = .Export recs →
         (∀ i ∈ inds.val, i.recursive = recursive ∧ i.reflexive = reflexive) ∧
         ∃ input5 input6 : parse.Input,
@@ -221,14 +221,15 @@ theorem check_block_front_generated (hRA : RecursorNamesAuthFrame)
             ∃ d, (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R) n
               = some d ∧ (∀ text, arenaCell after.env.names n.val = some text → text ∈ reservedTexts →
                 d.unsafe_ = false ∧ d.«partial» = false) ∧
-                ∃ (t t' : term.Terms) (ctx : synthetic.Context), builtins.validate t after.env ctx d = Result.ok (.Ok (), t')) := by
+                ∃ (t t' : term.Terms) (ctx : synthetic.Context), builtins.validate t after.env ctx d = Result.ok (.Ok (), t')) ∧
+      checked = checks1 := by
   obtain ⟨store, recorded, after, checked, htaken, hchecked, hout, henv, hnodes, hlevels, hstoreR,
     hlevelWF, hinstR, henvR, hvert, hholder, hcache, hbase, hviews, hclosedR, input3, recnames, out4,
     decls, recursive, reflexive, nested, res, ils, checks1, i0, used, hi0, hiClosed, hcClosed, -, hnodup, htakenNames,
     hiMeta, hcUniform, hlen, hfresh, hterms3, hpackage3, hnames3, henv3, hknown3, hgenerate, -, htables3,
     hgood3, hused, generated, -, hdep3, input1, _, _, _, hliterals, hreserve⟩ :=
     check_block_front hRA vf hokI hlwI hinstI hEI hKI cached hclosed names route checks base hntI hcI hnp h
-  obtain ⟨used1, input5, hused1, hinstall, hvalidate⟩ := generated rfl
+  obtain ⟨used1, input5, hused1, hinstall, hvalidate, hchecks⟩ := generated rfl
   have literalFrame := check_block_literals_input hliterals
   have literalRoute : SpellingRouteTotal input1 :=
     route.of_frame (literalFrame.2.2.2.1.1.trans hviews) (fun _ _ => by rw [literalFrame.1, henv])
@@ -242,7 +243,7 @@ theorem check_block_front_generated (hRA : RecursorNamesAuthFrame)
     decls, recursive, reflexive, nested, res, ils, checks1, i0, hi0, hiClosed, hcClosed, hnodup, htakenNames,
     hiMeta, hcUniform, hlen, hfresh, hterms3, hpackage3, hnames3, henv3, hknown3, hgenerate,
     ⟨input1, literalFrame, hreserve⟩, htables3, hgood3, hdep3, ⟨used1, input5, hinstall, hvalidate, usedAll⟩,
-    generatedRoute, ?_⟩
+    generatedRoute, ?_, hchecks⟩
   intro R hok hlw hinst hEnv hres hfacts
   obtain ⟨ds, hds, hp, hn, hm, hk, hi, htables, hs, hl, hinst', hxN, hxL, hEnv', hdep, hsafe⟩ :=
     block_tail_ok hbv hinstall hvalidate R hok hlw hinst hEnv hres hfacts
@@ -429,11 +430,12 @@ theorem check_block_generated_ok (hRA : RecursorNamesAuthFrame)
           (alloc.vec.Vec.deref ils) = Result.ok input5 ∧
         inductive.validate_all input5 used1 = Result.ok (.Ok (), after) ∧
         ∀ n, n ∈ blockNames inds.val ctors.val ([] : List _) ∨ n ∈ decls.val.map (·.name) → SetMem used1 n) ∧
-      ∃ G, StoreInv (staticWorld input3.t input3.env input3.context input3.context.known) G store input3.env := by
+      (∃ G, StoreInv (staticWorld input3.t input3.env input3.context input3.context.known) G store input3.env) ∧
+      checked = checks1 := by
   obtain ⟨store, recorded, after, checked, htaken, hchecked, hout, henv, hnodes, hlevels, -, -, -, -, -,
     _, hcacheR, hbaseR, _, _, input3, recnames, out4, decls, recursive, reflexive, nested, res, ils, checks1,
     i0, hi0, hiClosed, hcClosed, hnodup, htakenNames, hiMeta, hcUniform, hlen, hfresh, hterms3, hpackage3,
-    hnames3, henv3, hknown3, hgenerate, ⟨input1, hframe, hreserve⟩, htables3, hgood3, hdep3, hcalls, hroute3, htail⟩ :=
+    hnames3, henv3, hknown3, hgenerate, ⟨input1, hframe, hreserve⟩, htables3, hgood3, hdep3, hcalls, hroute3, htail, hchecks⟩ :=
     check_block_front_generated hRA hbv vf hokI hlwI hinstI hEI hKI cached hclosed names route checks base
       hntI hcI hnp h
   obtain ⟨hcache3, htotal3, hholder3, hbase3, hstore3, hlevels3, hinst3, hxN, hxL, hstoreInv⟩ :=
@@ -443,7 +445,7 @@ theorem check_block_generated_ok (hRA : RecursorNamesAuthFrame)
     decls, recursive, reflexive, nested, res, ils, checks1, i0, hi0, hiClosed, hcClosed, hnodup, htakenNames,
     hiMeta, hcUniform, hlen, hfresh, hterms3, hpackage3, hnames3, henv3, hknown3, hcache3, htotal3, hroute3,
     hholder3, hbase3, htables3, hgood3, hdep3, hstore3, hlevels3, hinst3, hxN, hxL, ⟨input1, hframe, hreserve⟩,
-    hgenerate, generate_nested_flat hgenerate, htail, hcalls, hstoreInv⟩
+    hgenerate, generate_nested_flat hgenerate, htail, hcalls, hstoreInv, hchecks⟩
 
 #print axioms check_block_generated_ok
 
