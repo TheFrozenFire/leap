@@ -391,17 +391,12 @@ impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
         }) else {
             return false;
         };
-        let Some((ngen_prefix, ngen_idx)) = core_st.with_value(rt, |st| {
-            Some((st.ngen().name_prefix().to_owned(), st.ngen().idx().to_machine::<u64>()?))
-        }) else {
+        if !self.reload_ngen(rt, core_st) {
             return false;
-        };
+        }
         self.base_lctx = base_lctx;
         self.next_idx = next_idx;
         self.next_idx_dirty = false;
-        self.ngen_prefix = ngen_prefix;
-        self.ngen_idx = ngen_idx;
-        self.ngen_dirty = false;
         self.params.clear();
         self.lets.clear();
         self.funs.clear();
@@ -460,6 +455,14 @@ impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
             self.base_lctx = new_lctx;
             self.next_idx_dirty = false;
         }
+        self.flush_ngen(rt, core_st)
+    }
+
+    fn flush_ngen<C: Core>(
+        &mut self,
+        rt: &mut Rt<MetaHost<C>>,
+        core_st: Ref<'_, StRef<CoreState>>,
+    ) -> R<()> {
         if self.ngen_dirty {
             let new_idx = self.ngen_idx;
             core_st.modify(rt, |st| {
@@ -474,6 +477,38 @@ impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
             self.ngen_dirty = false;
         }
         Ok(())
+    }
+
+    fn reload_ngen<C: Core>(
+        &mut self,
+        rt: &Rt<MetaHost<C>>,
+        core_st: Ref<'_, StRef<CoreState>>,
+    ) -> bool {
+        let Some((ngen_prefix, ngen_idx)) = core_st.with_value(rt, |st| {
+            Some((st.ngen().name_prefix().to_owned(), st.ngen().idx().to_machine::<u64>()?))
+        }) else {
+            return false;
+        };
+        self.ngen_prefix = ngen_prefix;
+        self.ngen_idx = ngen_idx;
+        self.ngen_dirty = false;
+        true
+    }
+
+    /// Core callbacks share the name generator without accessing the compiler's local declarations.
+    pub(super) fn with_core<C: Core, T, E: From<lean_rt::interp::Trap>>(
+        &mut self,
+        rt: &mut Rt<MetaHost<C>>,
+        core_st: Ref<'_, StRef<CoreState>>,
+        overflow: E,
+        f: impl FnOnce(&mut Rt<MetaHost<C>>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        self.flush_ngen(rt, core_st)?;
+        let result = f(rt);
+        if !self.reload_ngen(rt, core_st) {
+            return Err(overflow);
+        }
+        result
     }
 
     /// Advance the Core name generator for binders opened by a compiler MetaM computation.
@@ -1553,12 +1588,12 @@ impl<'a> SimpRunner<'a> {
         ) -> SimpR<T>,
     ) -> SimpR<T> {
         self.overlay.flush(rt, self.c_st, self.core_st)?;
-        let out = f(rt, self.c_ctx, self.c_st, self.core_ctx, self.core_st)?;
+        let out = f(rt, self.c_ctx, self.c_st, self.core_ctx, self.core_st);
         if !self.overlay.reload(rt, self.c_st, self.core_st) {
             return Err(SimpErr::BailToLean);
         }
         self.env = self.core_st.with_value(rt, |st| st.env().to_owned());
-        Ok(out)
+        out
     }
 
     // ---- FunDeclInfoMap.update ----
@@ -3855,12 +3890,13 @@ impl<'a> SimpRunner<'a> {
             return Ok(None);
         }
         let mono = self.phase != 0;
-        let field_is_class = self.flush_and_reload(rt, |rt, _, _, ctx, state| {
-            let env = state.with_value(rt, |s| s.env().to_owned());
+        let core = super::metam::CoreArgs { ctx: self.core_ctx, state: self.core_st };
+        let field_is_class = self.overlay.with_core(rt, core.state, SimpErr::BailToLean, |rt| {
+            let env = core.state.with_value(rt, |s| s.env().to_owned());
             let checked_env = Env::resolve(rt, env.borrow())?;
-            let core = super::metam::CoreArgs { ctx, state };
             Ok(proj_field_is_class(rt, checked_env, core, s_ty.borrow(), idx_u, mono)?)
         })?;
+        self.env = self.core_st.with_value(rt, |st| st.env().to_owned());
         match field_is_class {
             Some(true) => return Ok(None),
             Some(false) => {}

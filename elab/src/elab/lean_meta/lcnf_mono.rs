@@ -80,6 +80,20 @@ fn is_erased_const<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, Expr>) -> R<bool> {
     }
 }
 
+fn mono_type_in_overlay<C: Core>(
+    rt: &mut Rt<H<C>>,
+    overlay: &mut PureOverlay,
+    core: CoreArgs<'_>,
+    triv_ext: Ref<'_>,
+    ty: Ref<'_, Expr>,
+) -> MonoR<Obj<Expr>> {
+    overlay.with_core(rt, core.state, MonoErr::Bail, |rt| {
+        let env = core.state.with_value(rt, |s| s.env().to_owned());
+        let checked = Env::resolve(rt, env.borrow())?;
+        lcnf_types::to_mono_type_lean(rt, checked, core, triv_ext, ty)?.ok_or(MonoErr::Bail)
+    })
+}
+
 /// Native port of `Lean.Compiler.LCNF.isTypeFormerType`.
 fn is_type_former_type_lean<C: Core>(rt: &mut Rt<H<C>>, mut ty: Obj<Expr>) -> R<bool> {
     loop {
@@ -113,7 +127,6 @@ fn is_type_former_type_lean<C: Core>(rt: &mut Rt<H<C>>, mut ty: Obj<Expr>) -> R<
 
 struct StructProjCasesCtx<'e> {
     overlay: PureOverlay,
-    checked_env: Env<'e>,
     core: CoreArgs<'e>,
     triv_ext: Ref<'static>,
     proj_map: FVarMap<SmallVec<[Obj<FVarId>; 6]>>,
@@ -221,16 +234,13 @@ impl<'e> StructProjCasesCtx<'e> {
                         return self.visit_code(rt, k);
                     }
                     let mut fresh = 0;
-                    let Some((ctor_name, fields)) = lcnf_types::struct_ctor_mono_fields(
-                        rt,
-                        self.checked_env,
-                        self.core,
-                        self.triv_ext,
-                        type_name,
-                        &mut fresh,
-                    )? else {
-                        return Err(MonoErr::Bail);
-                    };
+                    let core = self.core;
+                    let (ctor_name, fields) = self.overlay.with_core(rt, core.state, MonoErr::Bail, |rt| {
+                        let env = core.state.with_value(rt, |s| s.env().to_owned());
+                        let checked = Env::resolve(rt, env.borrow())?;
+                        lcnf_types::struct_ctor_mono_fields(rt, checked, core, self.triv_ext, type_name, &mut fresh)?
+                            .ok_or(MonoErr::Bail)
+                    })?;
                     self.overlay.advance_fvar_ids(fresh);
                     if idx >= fields.len() {
                         return Err(MonoErr::Bail);
@@ -252,15 +262,7 @@ impl<'e> StructProjCasesCtx<'e> {
                     let Some(k_ty) = self.overlay.code_infer_type_lean(rt, new_k.borrow())? else {
                         return Err(MonoErr::Bail);
                     };
-                    let Some(result_type) = lcnf_types::to_mono_type_lean(
-                        rt,
-                        self.checked_env,
-                        self.core,
-                        self.triv_ext,
-                        k_ty.borrow(),
-                    )? else {
-                        return Err(MonoErr::Bail);
-                    };
+                    let result_type = mono_type_in_overlay(rt, &mut self.overlay, self.core, self.triv_ext, k_ty.borrow())?;
                     let alt =
                         Obj::<LcnfAlt>::alt(ctor_name, Obj::array_of(params.into_iter()), new_k);
                     let cases = Obj::<LcnfCases>::new(
@@ -464,9 +466,9 @@ lean_rt::prim! {
         let Some(overlay) = PureOverlay::from_state(rt, compiler_st, core_st) else {
             return rt.fallback_fn((decl, state_ref, compiler_ctx, compiler_st, core_ctx, core_st, w));
         };
+        let saved_core = core_st.with_value(rt, |st| st.to_owned());
         let mut ctx = StructProjCasesCtx {
             overlay,
-            checked_env,
             core: CoreArgs { ctx: core_ctx, state: core_st },
             triv_ext,
             proj_map: FVarMap::new(),
@@ -475,6 +477,7 @@ lean_rt::prim! {
         let new_code = match ctx.visit_code(rt, code_obj.borrow()) {
             Ok(c) => c,
             Err(MonoErr::Bail) => {
+                core_st.modify(rt, |_| (saved_core, ()))?;
                 return rt.fallback_fn((decl, state_ref, compiler_ctx, compiler_st, core_ctx, core_st, w));
             }
             Err(MonoErr::Trap(t)) => return Err(t),
@@ -559,10 +562,7 @@ impl<'e> ToMonoCtx<'e> {
             }
             _ => {}
         }
-        match lcnf_types::to_mono_type_lean(rt, self.checked_env, self.core, self.triv_ext, ty)? {
-            Some(e) => Ok(e),
-            None => Err(MonoErr::Bail),
-        }
+        mono_type_in_overlay(rt, &mut self.overlay, self.core, self.triv_ext, ty)
     }
 
     fn bool_expr<C: Core>(&mut self, rt: &mut Rt<H<C>>) -> R<Obj<Expr>> {
@@ -1606,6 +1606,7 @@ lean_rt::prim! {
         let Some(overlay) = PureOverlay::from_state(rt, compiler_st, core_st) else {
             return rt.fallback_fn((decl, compiler_ctx, compiler_st, core_ctx, core_st, w));
         };
+        let saved_core = core_st.with_value(rt, |st| st.to_owned());
         let mut ctx = ToMonoCtx {
             overlay,
             env_obj: env_obj.clone(),
@@ -1638,6 +1639,7 @@ lean_rt::prim! {
         let (new_type, new_params, new_val) = match res {
             Ok(v) => v,
             Err(MonoErr::Bail) => {
+                core_st.modify(rt, |_| (saved_core, ()))?;
                 return rt.fallback_fn((decl, compiler_ctx, compiler_st, core_ctx, core_st, w));
             }
             Err(MonoErr::Trap(t)) => return Err(t),

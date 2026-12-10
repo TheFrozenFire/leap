@@ -11,7 +11,7 @@ use super::env::{self, Env};
 use super::handles;
 use super::lcnf_simp::{get_arrow_arity, smap_contains_name, PureOverlay};
 use super::lcnf_types::{
-    head_beta, infer_proj_type_native, is_lc_erased,
+    head_beta, infer_app_result, infer_proj_type_native, is_lc_erased,
     is_runtime_builtin_native, is_zero_level, to_lcnf_type_full, type_former_level, LcnfTypeNames,
 };
 use super::lend::Lend as _;
@@ -272,6 +272,22 @@ impl VisitKey {
     }
 }
 
+/// The lowering caches use Lean expression equality, which ignores binder names and binder info.
+#[derive(Default)]
+struct TypeCache<V> {
+    entries: hashbrown::HashTable<(u32, Expr, V)>,
+}
+
+impl<V: Copy> TypeCache<V> {
+    fn get(&self, store: &crate::env::Store, hash: u32, ty: Expr) -> Option<V> {
+        self.entries.find(u64::from(hash), |entry| store.expr_eqv(entry.1, ty)).map(|entry| entry.2)
+    }
+
+    fn insert(&mut self, hash: u32, ty: Expr, value: V) {
+        self.entries.insert_unique(u64::from(hash), (hash, ty, value), |entry| u64::from(entry.0));
+    }
+}
+
 struct ToLcnfRunner<'a> {
     c_ctx: Ref<'a, LcnfCompilerContext>,
     c_st: Ref<'a, StRef<CompilerMState>>,
@@ -292,8 +308,8 @@ struct ToLcnfRunner<'a> {
     visit_cache: hashbrown::HashTable<(VisitKey, NativeArg)>,
     infer_cache: FxHashMap<(Ctx, Expr), Expr>,
     is_prop_cache: FxHashMap<(Ctx, Expr), bool>,
-    type_cache: FxHashMap<Expr, Expr>,
-    is_type_former_cache: FxHashMap<Expr, bool>,
+    type_cache: TypeCache<Expr>,
+    is_type_former_cache: TypeCache<bool>,
     cases_info_cache: FxHashMap<NativeName, (CasesInfo, u64)>,
     /// Maps native FVar ID (`u32`) to its LCNF type (`Expr`), for `LetValue.inferType` / `isPredicateType` / `Code.inferType`.
     fvar_lcnf_types: FxHashMap<u32, Expr>,
@@ -341,13 +357,13 @@ impl<'a> ToLcnfRunner<'a> {
         ) -> ToR<T>,
     ) -> ToR<T> {
         self.overlay.flush(rt, self.c_st, self.core_st)?;
-        let out = f(rt, self.c_ctx, self.c_st, self.core_ctx, self.core_st)?;
+        let out = f(rt, self.c_ctx, self.c_st, self.core_ctx, self.core_st);
         if !self.overlay.reload(rt, self.c_st, self.core_st) {
             return Err(ToLcnfErr::BailToLean);
         }
         // Reload env in case Lean helper (e.g. CSimp.replaceConstant?) updated extraModUses.
         self.env = self.core_st.with_value(rt, |st| st.env().to_owned());
-        Ok(out)
+        out
     }
 
     fn bind_fvar<C: Core>(
@@ -426,7 +442,8 @@ impl<'a> ToLcnfRunner<'a> {
         if let Some(b) = quick {
             return Ok(b);
         }
-        if let Some(&b) = self.is_type_former_cache.get(&ty) {
+        let hash = handles::native_expr_hash(rt, ty)?;
+        if let Some(b) = self.is_type_former_cache.get(rt.elab().m.st_ref(), hash, ty) {
             return Ok(b);
         }
         let mut fresh = 0;
@@ -437,7 +454,7 @@ impl<'a> ToLcnfRunner<'a> {
             .ok_or(ToLcnfErr::BailToLean)?
             .is_some();
         self.overlay.advance_fvar_ids(fresh);
-        self.is_type_former_cache.insert(ty, b);
+        self.is_type_former_cache.insert(hash, ty, b);
         Ok(b)
     }
 
@@ -509,7 +526,8 @@ impl<'a> ToLcnfRunner<'a> {
     }
 
     fn to_lcnf_type<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, ty: Expr) -> ToR<Expr> {
-        if let Some(&r) = self.type_cache.get(&ty) {
+        let hash = handles::native_expr_hash(rt, ty)?;
+        if let Some(r) = self.type_cache.get(rt.elab().m.st_ref(), hash, ty) {
             return Ok(r);
         }
         let is_mod = self.is_module;
@@ -521,49 +539,18 @@ impl<'a> ToLcnfRunner<'a> {
             .ok_or(ToLcnfErr::BailToLean)?;
         self.overlay.advance_fvar_ids(fresh);
         let ty2 = self.apply_to_any(rt, ty1);
-        self.type_cache.insert(ty, ty2);
+        self.type_cache.insert(hash, ty, ty2);
         Ok(ty2)
     }
 
-    fn is_predicate_type<C: Core>(&self, rt: &mut Rt<MetaHost<C>>, ty: Expr) -> ToR<bool> {
-        let mut pred_vars: SmallVec<[bool; 8]> = SmallVec::new();
-        self.is_predicate_type_go(rt, ty, &mut pred_vars)
-    }
-
-    fn is_predicate_type_go<C: Core>(
-        &self,
-        rt: &mut Rt<MetaHost<C>>,
-        mut ty: Expr,
-        pred_vars: &mut SmallVec<[bool; 8]>,
-    ) -> ToR<bool> {
+    fn is_predicate_type<C: Core>(rt: &mut Rt<MetaHost<C>>, mut ty: Expr) -> bool {
         loop {
-            ty = head_beta(&mut rt.elab().m, ty);
-            match rt.elab().m.st_ref().get(ty) {
-                E::Const(..) => return Ok(is_lc_erased(&rt.elab().m, &self.names, ty)),
-                E::Sort(_) => return Ok(false),
-                E::MData(_, e) => ty = e,
-                E::Pi(_, _, t, b) | E::Lam(_, _, t, b) => {
-                    let pt = self.is_predicate_type_go(rt, t, pred_vars)?;
-                    pred_vars.push(pt);
-                    let r = self.is_predicate_type_go(rt, b, pred_vars);
-                    pred_vars.pop();
-                    return r;
-                }
-                E::App(f, _) => ty = f,
-                E::BVar(idx) => {
-                    let i = idx as usize;
-                    if i >= pred_vars.len() {
-                        return Err(ToLcnfErr::BailToLean);
-                    }
-                    return Ok(pred_vars[pred_vars.len() - 1 - i]);
-                }
-                E::FVar(fv) => {
-                    let Some(&ft) = self.fvar_lcnf_types.get(&fv) else {
-                        return Err(ToLcnfErr::BailToLean);
-                    };
-                    ty = ft;
-                }
-                _ => return Err(ToLcnfErr::BailToLean),
+            let m = &mut rt.elab().m;
+            ty = head_beta(m, ty);
+            match m.st_ref().get(ty) {
+                E::Pi(_, _, _, body) => ty = body,
+                E::Sort(level) => return is_zero_level(m, level),
+                _ => return false,
             }
         }
     }
@@ -771,7 +758,7 @@ impl<'a> ToLcnfRunner<'a> {
     fn infer_app_type_core<C: Core>(
         &self,
         rt: &mut Rt<MetaHost<C>>,
-        mut f_type: Expr,
+        f_type: Expr,
         args: &[NativeArg],
     ) -> Expr {
         let mut arg_exprs: SmallVec<[Expr; 8]> = SmallVec::with_capacity(args.len());
@@ -783,29 +770,7 @@ impl<'a> ToLcnfRunner<'a> {
             };
             arg_exprs.push(ae);
         }
-        let mut j = 0usize;
-        for i in 0..arg_exprs.len() {
-            f_type = head_beta(&mut rt.elab().m, f_type);
-            match rt.elab().m.st_ref().get(f_type) {
-                E::Pi(_, _, _, b) => f_type = b,
-                _ => {
-                    f_type = rt.elab().m.st().instantiate_rev(f_type, &arg_exprs[j..i]);
-                    f_type = head_beta(&mut rt.elab().m, f_type);
-                    match rt.elab().m.st_ref().get(f_type) {
-                        E::Pi(_, _, _, b) => {
-                            j = i;
-                            f_type = b;
-                        }
-                        _ => return self.names.any_expr,
-                    }
-                }
-            }
-        }
-        if j < arg_exprs.len() {
-            f_type = rt.elab().m.st().instantiate_rev(f_type, &arg_exprs[j..]);
-            f_type = head_beta(&mut rt.elab().m, f_type);
-        }
-        f_type
+        infer_app_result(&mut rt.elab().m, f_type, &arg_exprs, self.names.any_expr)
     }
 
     fn infer_let_value_type<C: Core>(
@@ -824,9 +789,12 @@ impl<'a> ToLcnfRunner<'a> {
             NativeLetValue::Const(decl_name, us, args) => {
                 let name = syntax::lean_name_owned(&mut rt.host, *decl_name);
                 let levels = Obj::list_of(us.iter().map(|&u| handles::level(&mut rt.host, u)));
-                let ty = self.flush_and_reload(rt, |rt, cc, cs, ctx, state| {
-                    unwrap_est(lean_rt::calls::lcnf_infer_const_type(rt, name, levels, cc, cs, ctx, state, Erased)?)
+                let ty = self.overlay.with_core(rt, self.core_st, ToLcnfErr::BailToLean, |rt| {
+                    unwrap_est(lean_rt::calls::lcnf_infer_const_type(
+                        rt, name, levels, self.c_ctx, self.c_st, self.core_ctx, self.core_st, Erased,
+                    )?)
                 })?;
+                self.env = self.core_st.with_value(rt, |st| st.env().to_owned());
                 let fty = boundary::to_expr_here(rt, ty.borrow())?;
                 Ok(self.infer_app_type_core(rt, fty, args))
             }
@@ -834,12 +802,15 @@ impl<'a> ToLcnfRunner<'a> {
                 let Some(s_ty_lean) = self.overlay.get_type(s_lean.borrow()) else {
                     return Err(ToLcnfErr::BailToLean);
                 };
-                self.flush_and_reload(rt, |rt, _, _, ctx, state| {
-                    let env = state.with_value(rt, |s| s.env().to_owned());
+                let core = super::metam::CoreArgs { ctx: self.core_ctx, state: self.core_st };
+                let result = self.overlay.with_core(rt, self.core_st, ToLcnfErr::BailToLean, |rt| {
+                    let env = core.state.with_value(rt, |s| s.env().to_owned());
                     let checked_env = Env::resolve(rt, env.borrow())?;
-                    infer_proj_type_native(rt, checked_env, super::metam::CoreArgs { ctx, state }, s_ty_lean.borrow(), *idx, false)?
+                    infer_proj_type_native(rt, checked_env, core, s_ty_lean.borrow(), *idx, false)?
                         .ok_or(ToLcnfErr::BailToLean)
-                })
+                });
+                self.env = self.core_st.with_value(rt, |st| st.env().to_owned());
+                result
             }
         }
     }
@@ -1870,7 +1841,7 @@ impl<'a> ToLcnfRunner<'a> {
         }
         if self.is_type_former_type(rt, ty)? {
             let lcnf_ty = self.to_lcnf_type(rt, ty)?;
-            if self.is_predicate_type(rt, lcnf_ty)? {
+            if Self::is_predicate_type(rt, lcnf_ty) {
                 Ok(NativeArg::Erased)
             } else {
                 let lcnf_e = self.to_lcnf_type(rt, e)?;
@@ -2698,8 +2669,8 @@ lean_rt::prim! {
             visit_cache: hashbrown::HashTable::new(),
             infer_cache: FxHashMap::default(),
             is_prop_cache: FxHashMap::default(),
-            type_cache: FxHashMap::default(),
-            is_type_former_cache: FxHashMap::default(),
+            type_cache: TypeCache::default(),
+            is_type_former_cache: TypeCache::default(),
             cases_info_cache: FxHashMap::default(),
             fvar_lcnf_types: FxHashMap::default(),
             lean_to_native_fv: FxHashMap::default(),
@@ -2918,8 +2889,8 @@ lean_rt::prim! {
             visit_cache: hashbrown::HashTable::new(),
             infer_cache: FxHashMap::default(),
             is_prop_cache: FxHashMap::default(),
-            type_cache: FxHashMap::default(),
-            is_type_former_cache: FxHashMap::default(),
+            type_cache: TypeCache::default(),
+            is_type_former_cache: TypeCache::default(),
             cases_info_cache: FxHashMap::default(),
             fvar_lcnf_types: FxHashMap::default(),
             lean_to_native_fv: FxHashMap::default(),
