@@ -1283,7 +1283,13 @@ private theorem views_commit_fields {v mv : parse.views.ModuleViews} {mark : par
 `dense = init.drop identity` and an empty sparse map; `List.mem_of_mem_drop`. -/
 theorem indexMapOK_of_idle {P : U32 → Prop} {m : parse.IndexMap} {init : List U32} {k : Nat}
     (hi : IndexIdle m init k) (hP : ∀ v ∈ init, P v) : IndexMapOK P m := by
-  sorry
+  refine ⟨fun v hv => hP v ?_, fun k v hk => ?_⟩
+  · rw [hi.2.2.1] at hv
+    exact List.mem_of_mem_drop hv
+  · have h0 := hi.2.2.2.1 k
+    simp only [fmLook, KernelModel.FiniteMap.lookup] at hk h0
+    rw [h0] at hk
+    cases hk
 
 /-- `IndexMap::commit` only closes a journal frame. -/
 private theorem indexMap_commit_ok {P : U32 → Prop} {m m' : parse.IndexMap}
