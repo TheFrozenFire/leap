@@ -2296,7 +2296,12 @@ theorem rep_caches_rollback {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     (hc : RepCachesFailed s)
     (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
     RepCaches s' ⟨m.rowsC, rest⟩ := by
-  sorry
+  obtain ⟨-, -, -, hjobs, hstores, -, -, -, -, -, -, -, -, -, -, -, -, -, -, ⟨fp, hfp, rfl⟩, -⟩ :=
+    rollback_fields hcall
+  exact ⟨rollback_cached hcall, rollback_packageHolder hcall, rollback_baseHolder hp hm hcall,
+    fun st hst => by rw [hstores] at hst; simp at hst,
+    fun st hst => by rw [hstores] at hst; simp at hst, rollback_entry hp hm hcall,
+    rollback_literals hp hm hcall, FingerprintsValidFor.empty hfp, rollback_constant hc hcall⟩
 
 /-- `rollback` to the innermost mark `m` gives `m.inpC`'s rows over the entries before its cut.
 
