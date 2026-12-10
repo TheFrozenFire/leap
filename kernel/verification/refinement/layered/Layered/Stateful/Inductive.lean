@@ -106,12 +106,12 @@ def DenotesBlockInputs (s : parse.Input) (inds : List inductive.Ind)
   List.Forall₂ (fun (ind : inductive.Ind) (t : Model.IndDecl) =>
     DenotesSig s ind.d t.sig ∧
     ind.d.params.val.Nodup ∧
-    ind.d.partial_ = false ∧
+    ind.d.«partial» = false ∧
     ind.all.val = hdr.names.val ∧
     ind.ctors.val = (ctors.filter (fun c => c.induct == ind.d.«name»)).map (·.d.«name») ∧
     ind.params.val = b.params ∧ ind.indices.val = t.indices ∧ ind.d.unsafe_ = t.unsafeFlag ∧
     List.Forall₂ (fun (p : inductive.Ctor × Nat) (cd : Model.CtorDecl) =>
-      DenotesSig s p.1.d cd.sig ∧ p.1.d.params.val.Nodup ∧ p.1.d.partial_ = false ∧
+      DenotesSig s p.1.d cd.sig ∧ p.1.d.params.val.Nodup ∧ p.1.d.«partial» = false ∧
       p.1.induct = ind.d.«name» ∧ p.1.index.val = p.2 ∧
       p.1.params.val = b.params ∧ p.1.fields.val = cd.fields ∧ p.1.d.unsafe_ = cd.unsafeFlag)
       ((ctors.filter (fun c => c.induct == ind.d.«name»)).zipIdx) t.ctors)
