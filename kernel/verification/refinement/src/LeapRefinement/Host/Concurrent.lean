@@ -651,13 +651,13 @@ private theorem sessionDropState_preserves_input {st st' : HostState} {d : Sessi
   | token _ =>
     cases h; rfl
 
-private theorem openPublic_mem_of_enter {p : Nat} {pre : List (Label sessionABI p)}
+theorem openPublic_mem_of_enter {p : Nat} {pre : List (Label sessionABI p)}
     {owner : Activation p} {c : Call} {args : SessionArgs c} :
     (owner, receiverAccess c) ∈ OpenPublic (pre ++ [⟨owner, .enterABI c args⟩]) := by
   rw [OpenPublic_append]
   simp [openPublicStep]
 
-private theorem openPublic_mem_preserved {p : Nat} {xs : List (Label sessionABI p)}
+theorem openPublic_mem_preserved {p : Nat} {xs : List (Label sessionABI p)}
     {acc : List (Activation p × ReceiverAccess)} {owner : Activation p} {a : ReceiverAccess}
     (hmem : (owner, a) ∈ acc)
     (hno : ∀ l ∈ xs, l.activation = owner → l.isABI = false) :
@@ -680,14 +680,14 @@ private theorem openPublic_mem_preserved {p : Nat} {xs : List (Label sessionABI 
       simp only [openPublicStep, hobs]
       exact hmem
 
-private theorem activationReplay_nextTicket_le {A p} {code : CodeTable A}
+theorem activationReplay_nextTicket_le {A p} {code : CodeTable A}
     {s t : Activations code p} {ls : List (Label A p)}
     (h : ActivationReplay s ls t) : s.nextTicket ≤ t.nextTicket := by
   induction h with
   | nil => exact Nat.le_refl _
   | cons hstep _ ih => exact Nat.le_trans hstep.current.monotone ih
 
-private theorem activationReplay_split {A p} {code : CodeTable A}
+theorem activationReplay_split {A p} {code : CodeTable A}
     {s u : Activations code p} {xs ys : List (Label A p)}
     (h : ActivationReplay s (xs ++ ys) u) :
     ∃ t, ActivationReplay s xs t ∧ ActivationReplay t ys u := by
@@ -699,7 +699,7 @@ private theorem activationReplay_split {A p} {code : CodeTable A}
       obtain ⟨t, h1, h2⟩ := ih htail
       exact ⟨t, .cons hstep h1, h2⟩
 
-private theorem no_enter_same_owner_after {A p} {code : CodeTable A}
+theorem no_enter_same_owner_after {A p} {code : CodeTable A}
     {s u : Activations code p} {prior rest : List (Label A p)}
     {owner : Activation p} {c : A.Call} {args : A.Args c}
     (h : ActivationReplay s (prior ++ ⟨owner, .enterABI c args⟩ :: rest) u) :
@@ -732,17 +732,19 @@ private theorem no_enter_same_owner_after {A p} {code : CodeTable A}
       have hle := activationReplay_nextTicket_le hPre
       omega
 
-private theorem inner_no_owner_abi {σ : ConcurrentRuntime}
-    {owner : Activation σ.p} {prior inner later : List (Label sessionABI σ.p)}
+/-- Between a public call's entry and its return, its activation logs no other public entry or return. -/
+theorem inner_no_owner_abi {p : Nat} {code : CodeTable sessionABI} {s u : Activations code p}
+    {log : List (Label sessionABI p)} (hbr : PublicWellBracketed log) (hreplay : ActivationReplay s log u)
+    {owner : Activation p} {prior inner later : List (Label sessionABI p)}
     {c : Call} {args : SessionArgs c} {ret : CallReturn c} {out : SessionWriteback c args ret}
-    (hlog : σ.log = prior ++ ⟨owner, .enterABI c args⟩ ::
+    (hlog : log = prior ++ ⟨owner, .enterABI c args⟩ ::
       (inner ++ ⟨owner, .leaveABI c args ret out⟩ :: later)) :
     ∀ l' ∈ inner, l'.activation = owner → l'.isABI = false := by
   have hLeavePref :
-      (prior ++ ⟨owner, .enterABI c args⟩ :: inner) ++ [⟨owner, .leaveABI c args ret out⟩] <+: σ.log := by
+      (prior ++ ⟨owner, .enterABI c args⟩ :: inner) ++ [⟨owner, .leaveABI c args ret out⟩] <+: log := by
     rw [hlog]; refine ⟨later, ?_⟩; simp [List.append_assoc]
-  obtain ⟨_, prior', inner', heq, hno'⟩ := σ.bracketed.1 _ _ hLeavePref c args ret out rfl
-  have hact := (hlog ▸ σ.replay).activations
+  obtain ⟨_, prior', inner', heq, hno'⟩ := hbr.1 _ _ hLeavePref c args ret out rfl
+  have hact := hlog ▸ hreplay
   by_cases hlen : prior'.length ≤ prior.length
   · intro l' hl' hown
     have hmem : l' ∈ inner' := by
@@ -783,27 +785,30 @@ private theorem inner_no_owner_abi {σ : ConcurrentRuntime}
     exact no_enter_same_owner_after hact ⟨owner, .enterABI c args⟩
       (List.mem_append_left _ hmemIn) c args rfl
 
-private theorem openPublic_no_exclusive_while_held {σ : ConcurrentRuntime}
-    {owner : Activation σ.p} {prior inner later : List (Label sessionABI σ.p)}
+/-- While a call holds input `iid`, the only exclusive holder of `iid` among the open public calls is that call. -/
+theorem openPublic_no_exclusive_while_held {p : Nat} {code : CodeTable sessionABI} {s u : Activations code p}
+    {log : List (Label sessionABI p)} (hbr : PublicWellBracketed log) (hdisj : DisjointLivePublic log)
+    (hreplay : ActivationReplay s log u)
+    {owner : Activation p} {prior inner later : List (Label sessionABI p)}
     {c : Call} {args : SessionArgs c} {ret : CallReturn c} {out : SessionWriteback c args ret}
     {iid : InputId}
-    (hlog : σ.log = prior ++ ⟨owner, .enterABI c args⟩ ::
+    (hlog : log = prior ++ ⟨owner, .enterABI c args⟩ ::
       (inner ++ ⟨owner, .leaveABI c args ret out⟩ :: later))
     (hacc : receiverAccess c = .exclusive iid ∨ receiverAccess c = .shared iid) :
     ∀ innerPre, innerPre <+: inner →
       ∀ act', (act', .exclusive iid) ∈ OpenPublic (prior ++ ⟨owner, .enterABI c args⟩ :: innerPre) →
         act' = owner := by
-  have hnoInner := inner_no_owner_abi hlog
+  have hnoInner := inner_no_owner_abi hbr hreplay hlog
   intro innerPre
   induction innerPre using List.reverseRecOn with
   | nil =>
     intro hpref act' hmem
     rcases hpref with ⟨innerRest, rfl⟩
-    have hEnterPref : prior ++ [⟨owner, .enterABI c args⟩] <+: σ.log := by
+    have hEnterPref : prior ++ [⟨owner, .enterABI c args⟩] <+: log := by
       rw [hlog]
       refine ⟨innerRest ++ ⟨owner, .leaveABI c args ret out⟩ :: later, ?_⟩
       simp [List.append_assoc]
-    have hdisjEnter := σ.disjoint.1 prior ⟨owner, .enterABI c args⟩ hEnterPref c args rfl
+    have hdisjEnter := hdisj.1 prior ⟨owner, .enterABI c args⟩ hEnterPref c args rfl
     have hmem' : (act', .exclusive iid) ∈
         (owner, receiverAccess c) :: OpenPublic prior := by
       simpa [OpenPublic, List.foldl_append, openPublicStep] using hmem
@@ -818,7 +823,7 @@ private theorem openPublic_no_exclusive_while_held {σ : ConcurrentRuntime}
     intro hpref act' hmem
     rcases hpref with ⟨innerRest, hinnerEq⟩
     have hxsPref : xs <+: inner := ⟨l :: innerRest, by simpa [List.append_assoc] using hinnerEq⟩
-    have hPrefL : (prior ++ ⟨owner, .enterABI c args⟩ :: xs) ++ [l] <+: σ.log := by
+    have hPrefL : (prior ++ ⟨owner, .enterABI c args⟩ :: xs) ++ [l] <+: log := by
       rw [hlog, ← hinnerEq]
       refine ⟨innerRest ++ ⟨owner, .leaveABI c args ret out⟩ :: later, ?_⟩
       simp [List.append_assoc]
@@ -838,7 +843,7 @@ private theorem openPublic_no_exclusive_while_held {σ : ConcurrentRuntime}
       simp only [openPublicStep, hobs, List.mem_cons] at hmem
       rcases hmem with heq | hprev
       · have hacc' : receiverAccess c' = .exclusive iid := (congrArg Prod.snd heq).symm
-        have hd := σ.disjoint.1 _ l hPrefL c' args' hobs
+        have hd := hdisj.1 _ l hPrefL c' args' hobs
         rw [hacc'] at hd
         rcases hacc with he | hs
         · rw [he] at hOwnerIn
@@ -1018,8 +1023,8 @@ private theorem input_preserved_during_span {σ : ConcurrentRuntime}
       BoundaryReplay (sessionPublicOps σ.p) σ.atom
         (prior ++ [⟨owner, .enterABI c args⟩]) s₁ inner s₂ →
       s₂.public.inputs iid = s₁.public.inputs iid := by
-  have hnoInner := inner_no_owner_abi hlog
-  have hnoExcl := openPublic_no_exclusive_while_held hlog hacc
+  have hnoInner := inner_no_owner_abi σ.bracketed σ.replay.activations hlog
+  have hnoExcl := openPublic_no_exclusive_while_held σ.bracketed σ.disjoint σ.replay.activations hlog hacc
   intro s₁ s₂ hprior hinner
   obtain ⟨sBefore, sAfter, hRepBefore, hEnterStep, _⟩ := (hlog ▸ σ.replay).stepAt
   have hEnterPub := hEnterStep.publicEffect

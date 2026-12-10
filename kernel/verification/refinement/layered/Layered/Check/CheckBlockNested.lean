@@ -45,7 +45,7 @@ def NestedPrefixFrame : Prop :=
     HolderOK inp.t inp.env checks.verdict_known checks.native →
     HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2 →
     StoreInv (staticWorld inp.t inp.env inp.context inp.context.known) G checks inp.env →
-    NameTablesOK inp.env →
+    NameTablesOK inp.env → inp.env.compact_name_intern = none →
     (∀ i ∈ inds.val, DeclFacts inp.t inp.env i.d) →
     (∀ c ∈ ctors.val, DeclFacts inp.t inp.env c.d ∧ c.fields.val ≤ 2 ^ 32) →
     (∀ i ∈ inds.val, i.d.unsafe_ = false) → (∀ c ∈ ctors.val, c.d.unsafe_ = false) →
@@ -87,13 +87,22 @@ theorem DeclFacts.env_congr {t : term.Terms} {ev ev' : env.Environment} {d : env
 
 /-- The static world reads the environment only through its declarations, its checking cache and its
 name tables. -/
+private theorem get_opt_congr {ev ev' : env.Environment} (hc : ev'.checking_cache = ev.checking_cache)
+    (hd : ev'.decls = ev.decls) (n : U32) : env.Environment.get_opt ev' n = env.Environment.get_opt ev n := by
+  unfold env.Environment.get_opt env.Environment.impl.checking_cache; rw [hc, hd]
+
 theorem staticWorld_env_congr (hAC : AuthorizedEnvCongr) {t : term.Terms} {ev ev' : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known} (hd : ev'.decls = ev.decls)
     (hc : ev'.checking_cache = ev.checking_cache) (hn : ev'.names = ev.names) (hm : ev'.name_map = ev.name_map)
     (hk : ev'.name_keys = ev.name_keys) (hi : ev'.name_intern = ev.name_intern) :
     staticWorld t ev' ctx kn = staticWorld t ev ctx kn := by
-  sorry
-
+  have e1 : env.Environment.get_opt ev' = env.Environment.get_opt ev := funext (get_opt_congr hc hd)
+  have e2 : env.Environment.impl.names ev' = env.Environment.impl.names ev := by
+    unfold env.Environment.impl.names; rw [hn]
+  have e3 : NativeMatch t ev' ctx = NativeMatch t ev ctx :=
+    funext fun n => propext (hAC t ev ev' ctx n hd hc hn hm hk hi)
+  unfold staticWorld
+  rw [e1, e2, e3]
 theorem generate_inner_engine {inp out : parse.Input} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {recnames : Slice U32} {decls : alloc.vec.Vec env.Decl}
     {recursive reflexive : Bool} {res : U32} {ils : alloc.vec.Vec U32}
@@ -156,7 +165,7 @@ theorem generate_nested_nested_ok (hauth : AuthorizedMono)
     (holder : HolderOK input.t input.env checks.verdict_known checks.native)
     (base : HolderOK input.t input.env input.base_verdicts.1 input.base_verdicts.2)
     (hst : StoreInv (staticWorld input.t input.env input.context input.context.known) G checks input.env)
-    (hnt : NameTablesOK input.env)
+    (hnt : NameTablesOK input.env) (hc : input.env.compact_name_intern = none)
     (hfs : ∀ i ∈ inds.val, DeclFacts input.t input.env i.d)
     (hcfs : ∀ c ∈ ctors.val, DeclFacts input.t input.env c.d ∧ c.fields.val ≤ 2 ^ 32)
     (hsI : ∀ i ∈ inds.val, i.d.unsafe_ = false) (hsC : ∀ c ∈ ctors.val, c.d.unsafe_ = false)
@@ -203,7 +212,8 @@ theorem check_block_nested_ok (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsVali
     (names : NameMapTotal input.env) (route : SpellingRouteTotal input)
     (checks : HolderOK input.t input.env input.package_verdicts.1 input.package_verdicts.2)
     (base : HolderOK input.t input.env input.base_verdicts.1 input.base_verdicts.2)
-    (hntI : NameTablesOK input.env) (hnp : header.np.val < 2 ^ 32)
+    (hntI : NameTablesOK input.env) (hcI : input.env.compact_name_intern = none)
+    (hnp : header.np.val < 2 ^ 32)
     (hfsI : ∀ i ∈ inds.val, DeclFacts input.t input.env i.d)
     (hcfsI : ∀ c ∈ ctors.val, DeclFacts input.t input.env c.d ∧ c.fields.val ≤ 2 ^ 32)
     (hsI : ∀ i ∈ inds.val, i.d.unsafe_ = false) (hsC : ∀ c ∈ ctors.val, c.d.unsafe_ = false)
@@ -239,7 +249,7 @@ theorem check_block_nested_ok (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsVali
           ∃ R : U32 → Option env.Decl, EnvOK after.t after.env after.context R ∧ NameTablesOK after.env ∧
             StoreOK after.t.u.levels after.t.scope ∧ LevelArenaWF after.t.u.levels ∧ InstOK after.t ∧
             TermArenasExtend input.t.scope after.t.scope ∧ ArenaExtends input.t.u.levels after.t.u.levels ∧
-            ArenaExtends input.env.names after.env.names) := by
+            ArenaExtends input.env.names after.env.names ∧ after.env.compact_name_intern = none) := by
   sorry
 
 #print axioms check_block_nested_ok

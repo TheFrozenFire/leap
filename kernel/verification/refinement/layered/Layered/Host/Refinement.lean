@@ -124,6 +124,43 @@ theorem concurrentDrawTracking_mono {σ : ConcurrentRuntime} {idx idx' : Nat}
     · exact Or.inl hz
     · exact Or.inr ⟨oid, hnte.symm ▸ hoid, hdi, by rw [hown oid hoid]; exact hcw⟩
 
+/-- The `checkpoint` core decomposition: splits the `checkpoint` core into `transaction_ready`,
+the `flush` core on a prefix of `q`, a single checkpoint counter update (`.atomicUpdate`) drawing `drawAns`,
+and the `checkpoint_after_flush` core. -/
+theorem checkpoint_body_decompose {inp inp' : parse.Input}
+    {r : core.result.Result parse.transaction.Checkpoint (error_ast.Error error.Diagnostic)}
+    {q rest : Leap.Host.Cursor Leap.Host.Generated.signature}
+    (hcore : (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint inp).run q = .ok ((r, inp'), rest)) :
+    (inp.transaction_failed = true ∧ (∃ err, r = .Err err) ∧ inp' = inp ∧ rest = q) ∨
+    (inp.transaction_failed = false ∧
+      ∃ rFlush inp₁ q₁,
+        (Leap.Host.Generated.Body.Kernel.parse.Input.flush inp).run q = .ok ((rFlush, inp₁), q₁) ∧
+        match rFlush with
+        | .Err err => r = .Err err ∧ inp' = inp₁ ∧ rest = q₁
+        | .Ok () =>
+            ∃ a drawAns ticket q₂,
+              q₁ = ⟨.atomicUpdate, a, Leap.Host.drawReply (drawAns.map fun v => ⟨v.bv⟩), ticket⟩ :: q₂ ∧
+              (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint_after_flush inp₁ drawAns).run q₂ =
+                .ok ((r, inp'), rest)) := by
+  sorry
+
+/-- A successful `checkpoint_after_flush` core returns the drawn identity as the checkpoint's owner. -/
+theorem checkpointAfterFlush_ok_owner {s s' : parse.Input} {drawAns : Option U64}
+    {cp : parse.transaction.Checkpoint} {q rest : Leap.Host.Cursor Leap.Host.Generated.signature}
+    (hcore : (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint_after_flush s drawAns).run q =
+      .ok ((.Ok cp, s'), rest)) :
+    drawAns = some cp.owner := by
+  sorry
+
+theorem replyDraw_drawReply (o : Option UInt64) : Leap.Host.replyDraw (Leap.Host.drawReply o) = o := by
+  cases o with
+  | none => rfl
+  | some x => simp [Leap.Host.replyDraw, Leap.Host.drawReply]
+
+theorem u64_toUInt64 (v : U64) : (⟨v.bv⟩ : UInt64) = UInt64.ofNat v.val := by
+  apply UInt64.toBitVec_inj.mp
+  simp [UInt64.ofNat]
+
 /-- Seam A1: a returned `Ok` `checkpoint` event at index `idx` of `ExecToConcurrent b pref σ`
 contains a `.returned` `DrawRecord` inside its `[enterABI, leaveABI]` span whose `parent` is its
 `owner.ticket` and whose `answer` equals `some cp.owner`, with `projectLeaveReturns` rank `idx`. -/
@@ -143,7 +180,77 @@ theorem checkpoint_bodyEq_extract_draw {b : BuildIdentity} {pref : RustPrefix}
       σ.log[lPos]? = some ⟨owner, .leaveABI (pref[idx]'hidx).call args (pref[idx]'hidx).ret out⟩ ∧
       (projectLeaveReturns (σ.log.take lPos)).length = idx ∧
       dPos < lPos ∧ lPos < σ.log.length := by
-  sorry
+  obtain ⟨-, -, hstep⟩ := hconc
+  obtain ⟨-, owner, prior, inner, later, args, out, hlog, hlen, hret'⟩ := hstep idx hidx
+  have hbody := sessionEntry_replay_bodyEq (pref[idx]'hidx) args out (σ.pinned.abi _ _)
+    (hlog ▸ σ.replay) σ.start.act
+  generalize pref[idx]'hidx = ev at hcall hret htok args out hbody hret' hlog hlen ⊢
+  obtain ⟨c, pre, ret, post, obs⟩ := ev
+  change c = .checkpoint iid at hcall
+  subst hcall
+  change ret = .Ok tid at hret
+  subst hret
+  obtain ⟨inp', raw⟩ := out
+  obtain ⟨-, hm⟩ := hret'
+  rcases raw with cp' | e
+  rotate_left
+  · exact hm.elim
+  obtain ⟨-, -, -, htoks, -⟩ := hm
+  have hcp : cp' = cp := by
+    have h := htoks tid
+    simp only [↓reduceIte] at h
+    change post.tokens tid = some cp at htok
+    rw [htok] at h
+    exact (Option.some.inj h).symm
+  subst hcp
+  have hcore : (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint args).run
+      (Leap.Host.Occurrence.cursorFor owner inner) = .ok ((.Ok cp', inp'), []) := hbody
+  rcases checkpoint_body_decompose hcore with ⟨-, ⟨err, herr⟩, -⟩ | ⟨-, rFlush, inp₁, q₁, hflush, hm⟩
+  · cases herr
+  rcases rFlush with u | err
+  rotate_left
+  · cases hm.1
+  obtain ⟨a, drawAns, ticket, q₂, hq₁, haf⟩ := hm
+  have hown := checkpointAfterFlush_ok_owner haf
+  obtain ⟨used, hq, -⟩ := Leap.Host.Generated.Body.Kernel.parse.Input.flush.recovers args _ _ _ hflush
+  have hmem : (⟨.atomicUpdate, a, Leap.Host.drawReply (drawAns.map fun v => ⟨v.bv⟩), ticket⟩ :
+      Leap.Host.ReplyAt Leap.Host.Generated.signature) ∈ Leap.Host.Occurrence.cursorFor owner inner := by
+    rw [hq, hq₁]
+    exact List.mem_append_right _ (List.mem_cons_self ..)
+  obtain ⟨l, hl, hdir⟩ := List.mem_filterMap.mp hmem
+  obtain ⟨j, hj, hjl⟩ := List.mem_iff_getElem.mp hl
+  obtain ⟨lact, lobs⟩ := l
+  unfold Leap.Host.Occurrence.directReply at hdir
+  cases lobs with
+  | returnSite rr =>
+    simp only at hdir
+    split at hdir
+    · rename_i hact
+      obtain rfl := Option.some.inj hdir
+      subst hact
+      refine ⟨prior.length + 1 + j, prior.length + 1 + inner.length, lact,
+        ⟨⟨lact.lane, lact.ticket, ⟨ticket⟩, a⟩,
+          Leap.Host.replyDraw (Leap.Host.drawReply (drawAns.map fun v => ⟨v.bv⟩))⟩,
+        args, (inp', .Ok cp'), ?_, rfl, ?_, ?_, ?_, by omega, ?_⟩
+      · rw [hlog, List.map_append, List.map_cons, List.map_append,
+          List.getElem?_append_right (by simp only [List.length_map]; omega),
+          List.length_map, show prior.length + 1 + j - prior.length = j + 1 by omega,
+          List.getElem?_cons_succ, List.getElem?_append_left (by simpa using hj), List.getElem?_map,
+          List.getElem?_eq_getElem hj, hjl]
+        rfl
+      · change Leap.Host.replyDraw (Leap.Host.drawReply _) = _
+        rw [replyDraw_drawReply, hown, Option.map_some, u64_toUInt64]
+      · rw [hlog, List.getElem?_append_right (by omega), show prior.length + 1 + inner.length - prior.length =
+          inner.length + 1 by omega, List.getElem?_cons_succ, List.getElem?_append_right (by omega),
+          Nat.sub_self, List.getElem?_cons_zero]
+      · have hsplit := hlog
+        rw [show ∀ (x y : Leap.Host.Occurrence.Label sessionABI σ.p) (l₁ l₂ : List (Leap.Host.Occurrence.Label sessionABI σ.p)),
+            prior ++ x :: (l₁ ++ y :: l₂) = (prior ++ x :: l₁) ++ y :: l₂ from fun _ _ _ _ => by simp] at hsplit
+        rw [hsplit, List.take_left' (by simp; omega)]
+        exact hlen
+      · rw [hlog]; simp; omega
+    · cases hdir
+  | _ => cases hdir
 
 /-- Seam A2: cross-input owner freshness directly from `BoundaryReplay.draws σ.replay` +
 `DrawReplay.ordered_return_owners_ne` (`Host/CheckpointLog.lean:236`). Works even when concurrent
@@ -164,6 +271,74 @@ theorem concurrent_owner_fresh {σ : ConcurrentRuntime} {idx : Nat} {st : HostSt
   rcases Nat.lt_or_gt_of_ne (hfresh oid hoid) with h | h
   · exact Leap.Host.DrawReplay.ordered_return_owners_ne run h hr' hret hans' hans (by rw [heq])
   · exact Leap.Host.DrawReplay.ordered_return_owners_ne run h hret hr' hans hans' (by rw [heq])
+
+/-- Two distinct members of a pairwise-related list are related one way or the other. -/
+theorem pairwise_mem_order {α : Type} {R : α → α → Prop} {l : List α} (h : l.Pairwise R) {a b : α}
+    (ha : a ∈ l) (hb : b ∈ l) (hne : a ≠ b) : R a b ∨ R b a := by
+  induction h with
+  | nil => cases ha
+  | @cons x xs hx _ ih =>
+    rcases List.mem_cons.mp ha with rfl | ha'
+    · rcases List.mem_cons.mp hb with rfl | hb'
+      · exact absurd rfl hne
+      · exact .inl (hx b hb')
+    · rcases List.mem_cons.mp hb with rfl | hb'
+      · exact .inr (hx a ha')
+      · exact ih ha' hb'
+
+theorem drawProjection_position_ge {p : Nat} (start : Nat) (log : List (Option (Leap.Host.DrawEvent p))) :
+    ∀ d ∈ Leap.Host.drawProjection start log, start ≤ d.position := by
+  induction log generalizing start with
+  | nil => simp [Leap.Host.drawProjection]
+  | cons e log ih =>
+    intro d hd
+    rcases e with _ | ⟨r⟩ | ⟨r⟩
+    · exact Nat.le_of_succ_le (ih (start + 1) d hd)
+    · rcases List.mem_cons.mp hd with rfl | hd'
+      · exact Nat.le_refl _
+      · exact Nat.le_of_succ_le (ih (start + 1) d hd')
+    · exact Nat.le_of_succ_le (ih (start + 1) d hd)
+
+theorem drawProjection_pairwise {p : Nat} (start : Nat) (log : List (Option (Leap.Host.DrawEvent p))) :
+    (Leap.Host.drawProjection start log).Pairwise (fun a b => a.position < b.position) := by
+  induction log generalizing start with
+  | nil => exact .nil
+  | cons e log ih =>
+    rcases e with _ | ⟨r⟩ | ⟨r⟩
+    · exact ih (start + 1)
+    · refine List.Pairwise.cons (fun d hd => ?_) (ih (start + 1))
+      exact Nat.lt_of_lt_of_le (Nat.lt_succ_self start) (drawProjection_position_ge (start + 1) log d hd)
+    · exact ih (start + 1)
+
+theorem checkpointDraws_pairwise {n last : UInt64} {xs : List Leap.Host.CheckpointDraw}
+    (run : Leap.Host.CheckpointDraws n xs last) :
+    xs.Pairwise (fun a b => ∀ x y, a.reply = some x → b.reply = some y → x.toNat < y.toNat) := by
+  induction run with
+  | nil => exact .nil
+  | @cons n event mid later last call tail ih =>
+    refine List.Pairwise.cons (fun d hd x y hx hy => ?_) ih
+    rw [hx] at call
+    obtain ⟨rfl, _⟩ := Leap.Host.drawCheckpoint_success call
+    exact (tail.bounds.2 d hd y hy).1
+
+/-- Along the draw replay from the initial counter, a later linearized draw issues a larger owner. -/
+theorem DrawReplay.linearize_owner_lt {p : Nat} {s : Leap.Host.DrawState p}
+    {log : List (Option (Leap.Host.DrawEvent p))} (run : Leap.Host.DrawReplay (Leap.Host.DrawState.initial p) log s)
+    {i j : Nat} (hij : i < j) {r₁ r₂ : Leap.Host.DrawRecord p}
+    (h₁ : log[i]? = some (some (.linearize r₁))) (h₂ : log[j]? = some (some (.linearize r₂)))
+    {a b : UInt64} (ha : r₁.answer = some a) (hb : r₂.answer = some b) : a.toNat < b.toNat := by
+  have m₁ := Leap.Host.drawProjection_mem h₁ 0
+  have m₂ := Leap.Host.drawProjection_mem h₂ 0
+  have pw := (drawProjection_pairwise 0 log).and (checkpointDraws_pairwise (run.checkpointDraws 0))
+  have hne : (⟨0 + i, r₁.answer⟩ : Leap.Host.CheckpointDraw) ≠ ⟨0 + j, r₂.answer⟩ := by
+    intro h
+    have := congrArg Leap.Host.CheckpointDraw.position h
+    simp at this
+    omega
+  rcases pairwise_mem_order pw m₁ m₂ hne with ⟨-, h⟩ | ⟨hpos, -⟩
+  · exact h a b ha hb
+  · simp at hpos
+    omega
 
 /-- Seam A3: per-input strict owner monotonicity (`ctr iid < cp.owner.val`) from
 `DisjointLivePublic` (`Host/Concurrent.lean`) + `DrawHistory` (linearization inside call brackets)
@@ -379,7 +554,7 @@ theorem work_run_outcome {s₀ : parse.Input} {k : Model.K} {g : RepGhost} {ctr 
 
 /-- Seam C0b: combines `work_run_outcome` (C0a), `Seam B`, `Flush.dispatch_batch_phys_frame`,
 `Flush.settle_batch_sound`, and `Flush.clique_complete_sound` to discharge `k.FlushOK` and exact
-arena preservation on `.Ok ()` for the derived `flush` core on any slice `q₂` of `cursorFor owner inner` with
+arena preservation on `.Ok ()` for the derived `flush` core on any slice `q₂` of `Leap.Host.Occurrence.cursorFor owner inner` with
 arbitrary suffix `rest` (covering `flush`, `checkpoint`, `commitCp`, and all three query arms). -/
 theorem dispatch_bodyEq_worker_entries {b : BuildIdentity} {pref : RustPrefix}
     {σ : ConcurrentRuntime} {idx : Nat} (hidx : idx < pref.length)
@@ -400,7 +575,7 @@ theorem dispatch_bodyEq_worker_entries {b : BuildIdentity} {pref : RustPrefix}
   sorry
 
 /-- Seam C1: combines `dispatch_bodyEq_worker_entries` with `Flush.settle_batch_phys_frame` and
-`Flush.settle_batch_sound` to lift the `flush` core on any slice `q₂` of `cursorFor owner inner` (with
+`Flush.settle_batch_sound` to lift the `flush` core on any slice `q₂` of `Leap.Host.Occurrence.cursorFor owner inner` (with
 arbitrary suffix `rest`) to `Model.Step.flush` / `flushRefused` and `Rep` / `RepFailed`. -/
 theorem flush_bodyEq_worker_deliveries {b : BuildIdentity} {pref : RustPrefix}
     {σ : ConcurrentRuntime} {idx : Nat} (hidx : idx < pref.length)
@@ -521,26 +696,6 @@ theorem declare_body_nonInductive_sim {inp inp' : parse.Input} {k : Model.K} {g 
       ∃ k' g', (∃ d, Model.Step k (.declare d) .err k') ∧
         (k'.failed = false → Rep inp' k' g' ctr) ∧
         (k'.failed = true → RepFailed inp' k' g' ctr)) := by
-  sorry
-
-/-- The `checkpoint` core decomposition: splits the `checkpoint` core into `transaction_ready`,
-the `flush` core on a prefix of `q`, a single checkpoint counter update (`.atomicUpdate`) drawing `drawAns`,
-and the `checkpoint_after_flush` core. -/
-theorem checkpoint_body_decompose {inp inp' : parse.Input}
-    {r : core.result.Result parse.transaction.Checkpoint (error_ast.Error error.Diagnostic)}
-    {q rest : Leap.Host.Cursor Leap.Host.Generated.signature}
-    (hcore : (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint inp).run q = .ok ((r, inp'), rest)) :
-    (inp.transaction_failed = true ∧ (∃ err, r = .Err err) ∧ inp' = inp ∧ rest = q) ∨
-    (inp.transaction_failed = false ∧
-      ∃ rFlush inp₁ q₁,
-        (Leap.Host.Generated.Body.Kernel.parse.Input.flush inp).run q = .ok ((rFlush, inp₁), q₁) ∧
-        match rFlush with
-        | .Err err => r = .Err err ∧ inp' = inp₁ ∧ rest = q₁
-        | .Ok () =>
-            ∃ a drawAns ticket q₂,
-              q₁ = ⟨.atomicUpdate, a, Leap.Host.drawReply (drawAns.map fun v => ⟨v.bv⟩), ticket⟩ :: q₂ ∧
-              (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint_after_flush inp₁ drawAns).run q₂ =
-                .ok ((r, inp'), rest)) := by
   sorry
 
 /-- The `checkpoint_after_flush` core simulation on a flushed unpoisoned input (`s.jobs.val = []`) under

@@ -42,7 +42,18 @@ theorem inductive_declare_entry_ok
       inp2.package_verdicts.1 = inp1.package_verdicts.1 ∧
       (HolderOK inp1.t inp1.env inp1.package_verdicts.1 inp1.package_verdicts.2 →
         HolderOK inp2.t inp2.env inp2.package_verdicts.1 inp2.package_verdicts.2) := by
-  sorry
+  obtain ⟨checked, htf, hdi, hcases⟩ := declare_ok_cases h
+  rcases hcases with ⟨hid, -, -⟩ | ⟨hid, harm, hreg⟩
+  · rw [hFresh] at hid
+    cases Result.ok_injective hid
+  · obtain ⟨inp1, hadd, hfp⟩ :
+        ∃ inp1, inductive.add_typed inp block = Result.ok (.Ok (), inp1) ∧
+          parse.Input.finish_package inp1 (.Ok ()) = Result.ok (.Ok (), checked) := harm
+    obtain ⟨-, -, -, -, hcnt⟩ := finish_package_ok hfp
+    have hO := inductive_add_typed_outer_eq hadd
+    rw [hcnt] at hfp hreg
+    exact ⟨inp1, { inp1 with count := checked.count }, hadd, hfp, hreg, rfl, rfl, hO,
+      hO.vtf.2.2.trans htf, rfl, rfl, rfl, rfl, fun hh => hh⟩
 
 /-- Per-call entry-point soundness for `declaration.Input.declare` on a fresh safe inductive block,
 composing `inductive_declare_entry_ok` with `inductive_add_typed_metalean_sound`. -/
@@ -55,7 +66,7 @@ theorem inductive_declare_entry_sound
     (hokI : StoreOK inp.t.u.levels inp.t.scope)
     (hlwI : LevelArenaWF inp.t.u.levels)
     (hinstI : InstOK inp.t)
-    (hntI : NameTablesOK inp.env)
+    (hntI : NameTablesOK inp.env) (hcI : inp.env.compact_name_intern = none)
     (hEI : EnvOK inp.t inp.env inp.context rows)
     (hKI : nbe.Known.new inp.env inp.context = Result.ok kn)
     (cached : CachedContextOK inp)
