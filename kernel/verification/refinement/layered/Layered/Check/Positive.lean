@@ -244,8 +244,28 @@ theorem positive_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl
             (alloc.vec.Vec.deref names) = Result.ok true) a)
         (fun a => ∀ x ∈ earlier.val, ∀ i, termCell ck.en.t.scope x.val = some (.Free i) → ¬ FreeIn i a)
         inds params levels e raw xs o := by
-  sorry
-
+  unfold inductive.positive at h
+  simp only [core.slice.Slice.iter, core.iter.traits.iterator.Iterator.map.default, bind_ok] at h
+  obtain ⟨names, hnames, h⟩ := bind_eq_ok h
+  have hnv : names.val = inds.val.map (·.d.name) := by
+    unfold core.iter.traits.iterator.Iterator.collect.default core.iter.traits.collect.FromIteratorVec
+      alloc.vec.FromIteratorVec.from_iter at hnames
+    simp only [core.iter.traits.collect.IntoIterator.Blanket.into_iter, bind_ok] at hnames
+    obtain ⟨l, hl, hnames⟩ := bind_eq_ok hnames
+    have hl' := iterToList_spec (map_pops
+      (f := inductive.positive.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32) slice_pops
+      (g := fun _ (x : inductive.Ind) => x.d.name)
+      (fun _ _ _ _ hc => ⟨(Prod.mk.inj (Result.ok_injective hc)).1.symm,
+        (Prod.mk.inj (Result.ok_injective hc)).2.symm⟩)) _ _ _ hl
+    split at hnames
+    · cases Result.ok_injective hnames
+      rw [alloc.vec.Vec.from_val, hl']
+      simp [sliceRest]
+    · simp at hnames
+  obtain ⟨hInv, hst, hout⟩ := positive_loop_ok hF rows ck.en.env ck.en.context ck.en.t.scope inds
+    params levels earlier argument names hnv ck e xs r ck' h o hro rfl rfl hok hlw hinst hE (TermArenasExtend.refl _)
+    G Δ hinv ho raw hr
+  exact ⟨hInv, hst, names, hnv, hout⟩
 #print axioms positive_ok
 
 end Layered.Check
