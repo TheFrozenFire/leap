@@ -54,7 +54,7 @@ For work that needs a pool VM (large A/Bs, the lanes), submit it: `~/code/leap/b
 
 ## Host
 
-The host is shared: in your own shell it's for editing, git and light scripts. Never run `cargo build`, `leap-elab`, `lean` or `lake` on it. Compare instruction counts only within one CPU model. Kill only PIDs you started, never by name. Shared files under `~/code/leap-scratch` are replaced by atomic rename, never rewritten in place; regenerations run under `bench/remote/shared-write`. Read projects from the pinned copies (`~/code/leap-scratch/projects/…`, `~/code/leap-scratch/aeneas-lib`). All Boat VMs together cost at most $65 a day.
+The host is shared: in your own shell it's for editing, git and light scripts. Never run `cargo build`, `leap-elab`, `lean` or `lake` on it. Compare instruction counts only within one CPU model. Kill only PIDs you started, never by name. Shared files under `~/code/leap-scratch` are replaced by atomic rename, never rewritten in place; regenerations run under `bench/remote/shared-write`. Read projects from the pinned copies (`~/code/leap-scratch/projects/…`, `~/code/leap-scratch/aeneas-lib`). All Boat VMs together cost at most $80 a day.
 
 ## Messages
 
