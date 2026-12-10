@@ -199,6 +199,7 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
   · rw [hrf] at hrec
     exact has_recursive_ctor_false hq1.outer.store.terms.store
       (fun c hc => (hokI.terms.decodes c.d.ty (hctys c hc)).imp fun raw hr => hr.mono hxN1.cells) hrec
+
 #print axioms generate_phase1
 
 /-- Transport a store's invariant along a world extension while replacing its verdict map, given that
@@ -222,14 +223,6 @@ theorem _root_.Layered.Nbe.Physical.StoreInv.mono_world_with_native {W W' : Worl
     h0.mono_world_of_native hX (fun _ _ hm => by simp [hent] at hm)
   exact h1.transport (by cases h1.clearable; constructor <;> assumption) (fun _ _ h => h) rfl rfl (fun _ _ h => h)
     h1.cache.scopes h1.scopesValid h1.scopesBound h1.lastScopeValid (hnat := hn)
-
-/-- The store `stage_store` selects carries the context's generation. -/
-theorem stage_store_generation {inp : parse.Input} {checks : nbe.Store} {ctx : synthetic.Context}
-    {s rest : nbe.Store} (h : parse.Input.stage_store inp checks ctx = Result.ok (s, rest)) :
-    s.generation = some ctx.generation := by
-  obtain ⟨selected, -, hsel, hs⟩ := stage_store_fields h
-  rw [hs]
-  simpa using for_context_generation hsel
 
 /-- A store tagged with one context's generation is retained for another only at the same generation. -/
 theorem retained_generation {g : Option U64} {a b : U64} (hg : g = some a) (h : g = none ∨ g = some b) : a = b := by
@@ -337,6 +330,7 @@ theorem phase_selected {rows rows' : U32 → Option env.Decl} {ck ck2 : check.Ch
   rcases hcase with ⟨rfl, -⟩ | ⟨rfl, -⟩
   · exact .inl hGl
   · exact .inr hGl
+
 /-- A stage's fresh checker over the store `stage_store` selected from the previous checker's store,
 at grown terms: its engine satisfies `Inv` and `OuterOK` in a world extending the previous checker's. -/
 theorem phase_selected_fresh {rows rows' : U32 → Option env.Decl} {ck ck2 : check.Checker} {G : Ghost} {Δ : Ctx}
@@ -373,6 +367,7 @@ theorem phase_selected_fresh {rows rows' : U32 → Option env.Decl} {ck ck2 : ch
   obtain ⟨G'', Δ', hinv2, ho2, -, hst2, ht2, hev2, hctx2, hkn2, hl, hpar, huns, hpart, hgad⟩ :=
     checker_with_safety_ok (rows := rows') h hok hlw hinst hE' hkn hKO hW hNat hst
   exact ⟨G'', Δ', hinv2, ho2, hX, hst2, ht2, hev2, hctx2, hkn2, hl, hpar, huns, hpart, hgad⟩
+
 /-- The store `stage_store` selects at a context of a new generation, from a store of an older one: its
 values start afresh, so it satisfies the store invariant under the initial ghost in any world that
 authorizes its verdicts, with no relation to the previous store's world. -/
@@ -426,6 +421,7 @@ theorem phase_selected_reset {rows rows' : U32 → Option env.Decl} {ck ck2 : ch
     checker_continuing_ok (rows := rows') h ho.store ho.levels ho.inst hE' hkn hKO hW hNat hst
       (fun _ _ hl => by simp [Ghost.init] at hl)
   exact ⟨G'', Δ', hinv2, ho2, hGl, hloc, hlb, hte, heve, hctx2, hkn2', hgad, hpar, huns, hpart⟩
+
 /-- A stage's fresh checker over the store `stage_store` selected at a context of a new generation: its
 engine satisfies `Inv` and `OuterOK` in its own world, at the context's known record, under the initial
 ghost. -/
@@ -454,4 +450,5 @@ theorem phase_selected_fresh_reset {rows' : U32 → Option env.Decl} {ck ck2 : c
   obtain ⟨G'', Δ', hinv2, ho2, -, hst2, ht2, hev2, hctx2, hkn2, hl, hpar, huns, hpart, hgad⟩ :=
     checker_with_safety_ok (rows := rows') h hok hlw hinst hE' hkn hKO hW hNat hst
   exact ⟨G'', Δ', hinv2, ho2, hst2, ht2, hev2, hctx2, hkn2, hl, hpar, huns, hpart, hgad⟩
+
 end Layered.Check

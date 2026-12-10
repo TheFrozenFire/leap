@@ -301,34 +301,13 @@ theorem checker_bind_priv_ext {t₀ : term.Terms} {ck ck' : check.Checker}
     have hp := hInr p rfl
     cases Result.ok_injective h
     exact hp
-private theorem checker_apps_priv_ext {t₀ : term.Terms} {ck : check.Checker} {t' : term.Terms}
-    {f r : U32} {args : Slice U32}
-    (hCk : CheckerPrivExt t₀ ck) (hf : f.val < termLen ck.en.t.scope)
-    (hargs : ∀ a ∈ args.val, a.val < termLen ck.en.t.scope)
-    (h : term.Terms.apps ck.en.t f args = Result.ok (r, t')) :
-    CheckerPrivExt t₀ { ck with en := { ck.en with t := t' } } ∧ r.val < termLen t'.scope := by
-  obtain ⟨hExt, hr⟩ := terms_apps_priv_ext (TermsPrivExt.of_base hCk.1.1 hCk.1.2.1 hCk.1.2.2.1) hf hargs h
-  exact ⟨checkerPrivExt_set_t hCk hExt, hr⟩
-
-private theorem checker_app_priv_ext {t₀ : term.Terms} {ck : check.Checker} {t' : term.Terms}
-    {f a r : U32}
-    (hCk : CheckerPrivExt t₀ ck) (hf : f.val < termLen ck.en.t.scope)
-    (ha : a.val < termLen ck.en.t.scope)
-    (h : term.Terms.app ck.en.t f a = Result.ok (r, t')) :
-    CheckerPrivExt t₀ { ck with en := { ck.en with t := t' } } ∧ r.val < termLen t'.scope := by
-  obtain ⟨hExt, hr⟩ := terms_app_priv_ext (TermsPrivExt.of_base hCk.1.1 hCk.1.2.1 hCk.1.2.2.1) hf ha h
-  exact ⟨checkerPrivExt_set_t hCk hExt, hr⟩
 
 private theorem lt_of_priv_ext {t₀ t₁ : term.Terms} (hExt : TermsPrivExt t₀ t₁)
     {x : U32} (hx : x.val < termLen t₀.scope)
     (hwf0 : TermStoreWF t₀.scope) :
     x.val < termLen t₁.scope :=
   Nat.lt_of_lt_of_le hx (arenaLen_le_of_extends hwf0.packed hExt.1.terms.store.packed hExt.2.2.2.2.2.1.packed)
-private theorem checker_lt_trans {t₀ t₁ : term.Terms} {ck₁ ck₂ : check.Checker}
-    (h1 : TermsPrivExt t₀ t₁) (h2 : TermsPrivExt t₁ ck₂.en.t) (h12 : ck₁.en.t = t₁)
-    {x : U32} (hx : x.val < termLen ck₁.en.t.scope) :
-    x.val < termLen ck₂.en.t.scope :=
-  lt_of_priv_ext h2 (h12 ▸ hx) h1.1.terms.store
+
 /-- `builtins.expected_type` preserves `CheckerPrivExt` on every return. A refusal comes from a failed `named_const`
 lookup, which returns its input checker. -/
 theorem builtins_expected_type_priv_ext {t₀ : term.Terms} {ck ck' : check.Checker}
@@ -1414,6 +1393,7 @@ private theorem children_lt_of_storeOK {t : term.Terms} (hok : StoreOK t.u.level
     exact ⟨rawTermDenotes_lt hok.terms.store ht, rawTermDenotes_lt hok.terms.store hv, rawTermDenotes_lt hok.terms.store hb⟩
   | proj hc' hs => rw [hc] at hc'; cases hc'; exact rawTermDenotes_lt hok.terms.store hs
   | bound hc' | free hc' | sort hc' | const hc' | natLit hc' | strLit hc' => rw [hc] at hc'; cases hc'; trivial
+
 /-- A node read at the extended store below the old store's length is the old store's node. The old store decodes:
 `TermStoreWF` alone does not make a packed cell decode against its side arenas. Route: `hok0.decodes e he` gives the
 cell at `t₀`, `hxN.cells` carries it to `t₁`, and `h1` fixes it. -/
@@ -1554,6 +1534,7 @@ private theorem avoids_iff_of_lt {t₀ t₁ : term.Terms} {ev : env.Environment}
       have hc0 := node_down hok0.terms hxN he hc
       have hch := children_lt_of_storeOK hok0 hc0
       exact .proj hc0 (ih hch)
+
 private theorem lamsTo_down {t₀ t₁ : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known}
     (hok0 : StoreOK t₀.u.levels t₀.scope) (hxN : TermArenasExtend t₀.scope t₁.scope)
@@ -2764,6 +2745,7 @@ theorem store_clear_restrict_arenas {t₀ t₁ : term.Terms} {ev : env.Environme
       (nativeOK_restrict_arenas hok0 hlw0 hE0 hxN hxL hinv1.native)
       (signaturesOK_init_restrict_arenas hok0 hlw0 hE0 hxN hxL hinv1.signatures),
     hctx, hsig, hnat, hgen⟩
+
 /-- `Store::release_values` restricts `StoreInv` from an extended arena `t₁` back to the base
 arena `t₀` while keeping `signatures`, `native`, and `generation`. -/
 theorem store_release_values_restrict_arenas {t₀ t₁ : term.Terms} {ev : env.Environment}
@@ -2794,6 +2776,7 @@ theorem store_release_values_restrict_arenas {t₀ t₁ : term.Terms} {ev : env.
       (nativeOK_restrict_arenas hok0 hlw0 hE0 hxN hxL hinv1.native)
       (signaturesOK_init_restrict_arenas hok0 hlw0 hE0 hxN hxL hinv1.signatures),
     hctx, hsig, hnat, hgen⟩
+
 #print axioms builtins_validate_priv_ext
 #print axioms staticWorld_extends_of_priv_ext
 #print axioms derives_restrict_arenas

@@ -152,7 +152,6 @@ theorem check_ctor_param_domains_loop_ok (params : Slice U32) (np : Usize) :
         pqs (hps.imp fun _ _ hv => hv.grow hq1.xN hq1.locals)
       exact ⟨hg'.trans hg1, G', hq1.trans hq'⟩
 
-
 /-- `inductive::check_ctor_param_domains` (`inductive.rs:1131-1150`) keeps the checker invariant. -/
 theorem check_ctor_param_domains_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ctors : Slice inductive.Ctor}
     {params : Slice U32} {np : Usize}
@@ -240,7 +239,6 @@ theorem check_formers_and_domains_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker}
 
 #print axioms check_formers_and_domains_ok
 
-
 #print axioms check_formers_and_domains_ok
 
 /-! ### `has_recursive_ctor` -/
@@ -299,18 +297,6 @@ private theorem has_recursive_ctor_binders_decoded (t : term.Terms) :
     have hn := view_node_cell hview ‹_›
     simp only [reduceCtorEq, and_false, false_and, exists_false] at hn
 
-/-- The binder loop of `inductive::has_recursive_ctor` (`inductive.rs`) pushes a handle for every leading Π domain
-of the type it starts from, and keeps what it was given. -/
-theorem has_recursive_ctor_binders (t : term.Terms) :
-    ∀ (todo : alloc.vec.Vec U32) (ty : U32) (out : alloc.vec.Vec U32),
-      inductive.has_recursive_ctor_loop0_loop0 t todo ty = Result.ok out → TermStoreWF t.scope →
-      (∀ h ∈ todo.val, h ∈ out.val) ∧
-      ∀ raw, RawTermDenotes (termCell t.scope) ty raw → ∀ a ∈ piDoms raw,
-        ∃ h ∈ out.val, RawTermDenotes (termCell t.scope) h a := by
-  intro todo ty out h hw
-  obtain ⟨hkeep, hdoms, -⟩ := has_recursive_ctor_binders_decoded t todo ty out h hw
-  exact ⟨hkeep, hdoms⟩
-
 private theorem has_recursive_ctor_domains_decoded (t : term.Terms) :
     ∀ (iter : core.slice.iter.Iter inductive.Ctor) (todo out : alloc.vec.Vec U32),
       inductive.has_recursive_ctor_loop0 iter t todo = Result.ok out → TermStoreWF t.scope →
@@ -345,18 +331,6 @@ private theorem has_recursive_ctor_domains_decoded (t : term.Terms) :
     · intro htodo hctors
       exact hdecoded' (hdecoded htodo (hctors _ List.mem_cons_self)) (fun c' hc' =>
         hctors c' (List.mem_cons_of_mem _ (by rwa [htail] at hc')))
-
-/-- The constructor loop of `inductive::has_recursive_ctor` (`inductive.rs`) collects a handle for every leading Π
-domain of every remaining constructor type. -/
-theorem has_recursive_ctor_domains (t : term.Terms) :
-    ∀ (iter : core.slice.iter.Iter inductive.Ctor) (todo out : alloc.vec.Vec U32),
-      inductive.has_recursive_ctor_loop0 iter t todo = Result.ok out → TermStoreWF t.scope →
-      (∀ h ∈ todo.val, h ∈ out.val) ∧
-      ∀ c ∈ sliceRest iter, ∀ raw, RawTermDenotes (termCell t.scope) c.d.ty raw → ∀ a ∈ piDoms raw,
-        ∃ h ∈ out.val, RawTermDenotes (termCell t.scope) h a := by
-  intro iter todo out h hw
-  obtain ⟨hkeep, hdoms, -⟩ := has_recursive_ctor_domains_decoded t iter todo out h hw
-  exact ⟨hkeep, hdoms⟩
 
 /-- `inductive::has_recursive_ctor` (`inductive.rs:1179-1186`): when it reports no recursive
 constructor, no leading Π domain of any constructor type has an occurrence of `names`. Every constructor type denotes
@@ -929,7 +903,6 @@ theorem checker_is_prop_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e : 
           cases Result.ok_injective hz4
           exact ⟨G2, QuotePost.of_engine ho hp12, rfl, fun h => by cases h⟩
 
-
 /-- A field handle whose local's type is a proposition: it infers to a type whose weak head is
 `Prop`. -/
 def PropField (W : World) (T : LocalTable) (Δ : Ctx) (en : nbe.Engine) (f : U32) : Prop :=
@@ -1192,6 +1165,7 @@ theorem eliminates_only_into_prop_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Chec
       simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
       obtain ⟨rfl, rfl⟩ := h'
       exact ⟨G, QuotePost.refl hinv ho, fun hb => by simp at hb⟩
+
 #print axioms has_unfixed_data_field_ok
 #print axioms eliminates_only_into_prop_ok
 
@@ -1440,7 +1414,6 @@ theorem install_rules_ok {t : term.Terms} {ctx : synthetic.Context} {inp inp' : 
   obtain ⟨fields, guarded⟩ := reset_keeping_verdicts_spec hst
   exact ⟨by rw [hres], hn, hm, hk, hi, fields, guarded, by simpa [sliceRest] using hE2, by rw [hres]⟩
 
-
 theorem declare_loop_frame :
     ∀ (iter : core.slice.iter.Iter env.Decl) (inp : parse.Input)
       (res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input),
@@ -1490,6 +1463,7 @@ theorem declare_loop_frame :
       have hne : n ≠ d.name := fun he => by rw [he, hnone] at hn0; cases hn0
       rw [hcons, List.map_cons, List.mem_cons, not_or]
       exact ⟨hne, h7 n d0 ((Function.update_of_ne hne _ rows).trans hn0)⟩
+
 /-- `inductive::declare` (`inductive.rs:3014-3019`) at the input's own context: when an inserted name is a
 spelling, `insert_decl_arc` refreshes the context, and the invariant holds at the refreshed one, given that
 the name map's reserved lookups are sound (`EnvOK` at `LIVE`). Only `reservedNamed` reads the context.

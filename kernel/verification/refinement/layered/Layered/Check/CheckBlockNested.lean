@@ -85,60 +85,6 @@ theorem DeclFacts.env_congr {t : term.Terms} {ev ev' : env.Environment} {d : env
   rw [hn]
   exact h
 
-/-- The static world reads the environment only through its declarations, its checking cache and its
-name tables. -/
-private theorem get_opt_congr {ev ev' : env.Environment} (hc : ev'.checking_cache = ev.checking_cache)
-    (hd : ev'.decls = ev.decls) (n : U32) : env.Environment.get_opt ev' n = env.Environment.get_opt ev n := by
-  unfold env.Environment.get_opt env.Environment.impl.checking_cache; rw [hc, hd]
-
-theorem staticWorld_env_congr (hAC : AuthorizedEnvCongr) {t : term.Terms} {ev ev' : env.Environment}
-    {ctx : synthetic.Context} {kn : nbe.Known} (hd : ev'.decls = ev.decls)
-    (hc : ev'.checking_cache = ev.checking_cache) (hn : ev'.names = ev.names) (hm : ev'.name_map = ev.name_map)
-    (hk : ev'.name_keys = ev.name_keys) (hi : ev'.name_intern = ev.name_intern) :
-    staticWorld t ev' ctx kn = staticWorld t ev ctx kn := by
-  have e1 : env.Environment.get_opt ev' = env.Environment.get_opt ev := funext (get_opt_congr hc hd)
-  have e2 : env.Environment.impl.names ev' = env.Environment.impl.names ev := by
-    unfold env.Environment.impl.names; rw [hn]
-  have e3 : NativeMatch t ev' ctx = NativeMatch t ev ctx :=
-    funext fun n => propext (hAC t ev ev' ctx n hd hc hn hm hk hi)
-  unfold staticWorld
-  rw [e1, e2, e3]
-theorem generate_inner_engine {inp out : parse.Input} {inds : Slice inductive.Ind}
-    {ctors : Slice inductive.Ctor} {recnames : Slice U32} {decls : alloc.vec.Vec env.Decl}
-    {recursive reflexive : Bool} {res : U32} {ils : alloc.vec.Vec U32}
-    {checks checks' : nbe.Store}
-    (h : inductive.generate_inner inp checks inds ctors recnames =
-      Result.ok (.Ok (decls, recursive, reflexive, res, ils), out, checks')) :
-    Nonempty nbe.Engine := by
-  unfold inductive.generate_inner at h
-  iterate 14 obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨ck, -, _⟩ := bind_eq_ok h
-  exact ⟨ck.en⟩
-
-private theorem synthetic_resolve_env_congr {ev1 ev2 : env.Environment} {ctx : synthetic.Context} {text : Str}
-    (hm : ev1.name_map = ev2.name_map) :
-    synthetic.resolve ev1 ctx text = synthetic.resolve ev2 ctx text := by
-  unfold synthetic.resolve env.Environment.impl.name_map
-  rw [hm]
-
-private theorem input_spelling_congr {a b : parse.Input} {text : Str}
-    (hd : a.env.decls = b.env.decls) (hm : a.env.name_map = b.env.name_map) (hv : a.views = b.views) :
-    parse.views.Input.spelling a text = parse.views.Input.spelling b text := by
-  unfold parse.views.Input.spelling parse.views.Input.visible_constant
-    env.Environment.impl.name_map env.Environment.impl.decls
-  rw [hd, hm, hv]
-
-private theorem holderOK_env_congr {t : term.Terms} {ev1 ev2 : env.Environment} {hs : nbe.Known} {vs : NativeVerdicts}
-    (h : HolderOK t ev1 hs vs) (hd : ev2.decls = ev1.decls) (hn : ev2.names = ev1.names)
-    (hm : ev2.name_map = ev1.name_map) (hk : ev2.name_keys = ev1.name_keys) :
-    HolderOK t ev2 hs vs := by
-  intro ctx hAt
-  have hAt1 : HeadsAt ev1 ctx hs := fun i text m ht hopt => by
-    rw [← synthetic_resolve_env_congr hm]; exact hAt i text m ht hopt
-  exact (h ctx hAt1).grow (.refl _) (.refl _) (by rw [hk]; exact .refl _) (by rw [hn]; exact .refl _)
-    (fun text _ m hr => by rw [synthetic_resolve_env_congr hm]; exact hr)
-    (fun n d hd1 => ⟨d, by rw [hd]; exact hd1, .refl d⟩)
-
 /-! ### The nested path -/
 
 variable (hF : NativeAuthorizedFrame)
