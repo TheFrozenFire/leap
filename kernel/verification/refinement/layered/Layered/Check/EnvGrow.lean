@@ -31,7 +31,26 @@ theorem engineWorld_extends_rows {M F : nbe.Engine} {rows rows' : U32 → Option
     (hE : EnvRows M.env rows) (hE' : EnvRows F.env rows') (hsub : ∀ n d, rows n = some d → rows' n = some d)
     (hnames : F.env.names = M.env.names) (hkn : F.known = M.known) (hauth : NativeAuthorizedPersists M F) :
     WorldExtends (engineWorld M) (engineWorld F) := by
-  sorry
+  refine
+    { node := fun _ _ h => hxN.cells _ _ h
+      srcLevel := fun _ _ h => hxL _ _ h
+      level := fun _ _ h => engineWorld_level.mpr (LvlEval.mono hxL (engineWorld_level.mp h))
+      decl := fun n d h => ?_
+      known := hkn
+      natOp := fun n op h => ?_
+      authorized := fun n h => ?_ }
+  · rw [engineWorld_decl_rows hE] at h
+    rw [engineWorld_decl_rows hE']
+    obtain ⟨d0, h0, rfl⟩ := Option.map_eq_some_iff.mp h
+    rw [hsub n d0 h0]
+    rfl
+  · have hname : nbe.View.name (engineView F) = nbe.View.name (engineView M) := view_name_names hnames
+    have hop : (engineWorld F).natOp = (engineWorld M).natOp := by
+      funext n; simp only [engineWorld]; rw [hname]
+    rw [hop]; exact h
+  · have hname : nbe.View.name (engineView F) = nbe.View.name (engineView M) := view_name_names hnames
+    simp only [engineWorld, hname] at h ⊢
+    exact ⟨h.1, hauth n h.2⟩
 
 /-- A store's invariant over an environment that gains rows: only the interned constant heads read the
 environment. -/
@@ -50,18 +69,25 @@ theorem unknown_constant_congr {ev ev' : env.Environment} (hn : ev'.names = ev.n
 
 theorem get_closure_congr {ev ev' : env.Environment} (hn : ev'.names = ev.names) (n : U32) :
     env.Environment.get.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once (ev', n) () =
-      env.Environment.get.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once (ev, n) () := by
-  sorry
+      env.Environment.get.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once (ev, n) () :=
+  unknown_constant_congr hn n
+
+/-- The cached-row read depends only on the checking cache and the declarations. -/
+theorem get_opt_congr {ev ev' : env.Environment} (hc : ev'.checking_cache = ev.checking_cache)
+    (hd : ev'.decls = ev.decls) (n : U32) : ev'.get_opt n = ev.get_opt n := by
+  simp only [env.Environment.get_opt, env.Environment.impl.checking_cache, env.Environment.impl.decls, hc, hd]
 
 theorem env_get_congr {ev ev' : env.Environment} (hc : ev'.checking_cache = ev.checking_cache)
     (hd : ev'.decls = ev.decls) (hn : ev'.names = ev.names) (n : U32) :
     env.Environment.get ev' n = env.Environment.get ev n := by
-  sorry
+  simp only [env.Environment.get, env.Environment.impl.checking_cache, hc, hd, core.option.Option.ok_or_else,
+    get_opt_congr hc hd, get_closure_congr hn]
 
 theorem view_decl_congr {vw vw' : nbe.View} (hc : vw'.env.checking_cache = vw.env.checking_cache)
     (hd : vw'.env.decls = vw.env.decls) (hn : vw'.env.names = vw.env.names) (n : U32) :
     nbe.View.decl vw' n = nbe.View.decl vw n := by
-  sorry
+  unfold nbe.View.decl
+  rw [get_opt_congr hc hd]
 
 theorem view_class_congr {vw vw' : nbe.View} (hc : vw'.env.checking_cache = vw.env.checking_cache)
     (hd : vw'.env.decls = vw.env.decls) (n : U32) : nbe.View.class vw' n = nbe.View.class vw n := by
