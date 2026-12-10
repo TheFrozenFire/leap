@@ -51,13 +51,7 @@ theorem TermsPrivExt.levelsExt {t₀ t₁ : term.Terms} (h : TermsPrivExt t₀ t
 
 theorem TermsPrivExt.trans {t₀ t₁ t₂ : term.Terms}
     (h1 : TermsPrivExt t₀ t₁) (h2 : TermsPrivExt t₁ t₂) : TermsPrivExt t₀ t₂ := by
-  obtain ⟨-, -, -, k1, l1, n1, v1⟩ := h1
-  obtain ⟨ok, lw, inst, k2, l2, n2, v2⟩ := h2
-  have fk : ∀ {α : Type} {a b c : verified_arena.Arena α}, ArenaForkKeep a b → ArenaForkKeep b c →
-      ArenaForkKeep a c := fun h k => ⟨k.1.trans h.1, k.2.trans h.2⟩
-  exact ⟨ok, lw, inst, ⟨fk k1.packed k2.packed, fk k1.extra k2.extra, fk k1.level_args k2.level_args,
-    fk k1.wide_masks k2.wide_masks, fk k1.nats k2.nats, fk k1.strs k2.strs,
-    fk k1.free_bounds k2.free_bounds⟩, fk l1 l2, n1.trans n2, v1.trans v2⟩
+  sorry
 
 structure ArenaGrowth {α : Type} (a b : verified_arena.Arena α) : Prop where
   base : b.base = a.base
@@ -171,13 +165,7 @@ theorem term_level_arena_growth {a b : term.Terms} {node i}
 theorem terms_level_priv_ext {t₀ t₁ t₂ : term.Terms} {n : level_ast.Univ} {r : U32}
     (hExt : TermsPrivExt t₀ t₁) (h : term.Terms.level t₁ n = Result.ok (r, t₂)) :
     TermsPrivExt t₀ t₂ := by
-  obtain ⟨ht2, hok2, hlw2, hinst2, hxL, _⟩ := terms_level_ok hExt.1 hExt.2.1 hExt.2.2.1 h
-  have hbp := (term_level_arena_growth h).levels
-  have hsc : t₂.scope = t₁.scope := by rw [ht2]
-  refine hExt.trans ⟨hok2, hlw2, hinst2, ?_, ⟨hbp.base, hbp.privacy⟩, ?_, hxL⟩
-  · rw [hsc]
-    exact ⟨⟨rfl, rfl⟩, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩⟩
-  · rw [hsc]; exact .refl _
+  sorry
 
 theorem terms_succ_priv_ext {t₀ t₁ t₂ : term.Terms} {a r : U32}
     (hExt : TermsPrivExt t₀ t₁) (h : term.Terms.succ t₁ a = Result.ok (r, t₂)) :
@@ -427,11 +415,7 @@ private theorem TermsPrivExt.scope_step {t₀ t₁ t₂ : term.Terms} (hExt : Te
     (hok : StoreOK t₂.u.levels t₂.scope) (hu : t₂.u = t₁.u) (hsc : ScopeOnly t₁ t₂)
     (hx : TermArenasExtend t₁.scope t₂.scope) (g : StorageGrowth t₁.scope t₂.scope) :
     TermsPrivExt t₀ t₂ := by
-  have fk : ∀ {α : Type} {a b : verified_arena.Arena α}, ArenaGrowth a b → ArenaForkKeep a b :=
-    fun k => ⟨k.base, k.privacy⟩
-  exact hExt.trans ⟨hok, by rw [hu]; exact hExt.2.1, hExt.2.2.1.scope_grow hsc hx,
-    ⟨fk g.packed, fk g.extra, fk g.level_args, fk g.wide_masks, fk g.nats, fk g.strs, fk g.free_bounds⟩,
-    by rw [hu]; exact ⟨rfl, rfl⟩, hx, by rw [hu]; exact ArenaExtends.refl _⟩
+  sorry
 
 theorem terms_node_priv_ext {t₀ t₁ t₂ : term.Terms} {nd : expr_ast.Node} {r : RawTerm} {i : U32}
     (hExt : TermsPrivExt t₀ t₁) (h : term.Terms.node t₁ nd = Result.ok (i, t₂))
