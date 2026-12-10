@@ -103,12 +103,13 @@ theorem FlatBaseOK.thaw_base {T : Type} {inst : storage.PageRecord T} {image : a
     core.option.Option.as_ref, core.option.Option.is_none, hpv,
     show ¬ len.val ≤ i.val by omega, hi]
 
-/-- An arena whose cells below its length read, in memory or from a mapped prefix, and whose
-cells past it are empty. -/
+/-- An arena whose cells below its length read, in memory or from a mapped prefix, whose cells
+past it are empty, and whose length is representable. -/
 structure ArenaWF {α : Type} [ArenaRecord α] (a : verified_arena.Arena α) : Prop where
   cells : ∀ i < arenaLen a, ∃ x, arenaCell a i = some x
   past : ∀ i, arenaLen a ≤ i → arenaCell a i = none
   base : FlatBaseOK ArenaRecord.record a.base
+  bounded : arenaLen a ≤ Usize.max
 
 /-- The arena's cells, in order. -/
 noncomputable def arenaVals {α : Type} [ArenaRecord α] (a : verified_arena.Arena α) : List α :=
@@ -214,6 +215,7 @@ theorem ArenaWF.of_inMemory {α : Type} [ArenaRecord α] {a : verified_arena.Are
     have hlen : (a.base.values.val ++ a.tail.val).length = arenaLen a := by simp [arenaLen, h.baseLen]
     exact ⟨_, List.getElem?_eq_getElem (by omega)⟩
   past _ hi := arenaCell_none_of_ge h hi
+  bounded := h.bounded
   base := ⟨by rw [h.baseLen], fun _ => h.baseLen.symm, fun fl hfl => by rw [h.unpacked] at hfl; cases hfl⟩
 
 theorem arenaVals_length {α : Type} [ArenaRecord α] {a : verified_arena.Arena α}
@@ -236,10 +238,10 @@ theorem arenaVals_of_inMemory {α : Type} [ArenaRecord α] {a : verified_arena.A
   intro j
   rw [← arenaCell_eq_vals (ArenaWF.of_inMemory h), arenaCell_eq_append h]
 
-/-- A well-formed arena with no mapped prefix and a representable length is in memory. -/
+/-- A well-formed arena with no mapped prefix is in memory. -/
 theorem InMemoryArenaWF.of_wf {α : Type} [ArenaRecord α] {a : verified_arena.Arena α} (h : ArenaWF a)
-    (hflat : a.base.flat = none) (hbound : arenaLen a ≤ Usize.max) : InMemoryArenaWF a :=
-  ⟨hflat, (h.base.memLen hflat).symm, hbound⟩
+    (hflat : a.base.flat = none) : InMemoryArenaWF a :=
+  ⟨hflat, (h.base.memLen hflat).symm, h.bounded⟩
 
 /-- `verified_arena.Arena.push` on a well-formed arena, in memory or mapped: it stays well formed,
 extends the arena by one cell holding `value`, and keeps every other cell. -/
@@ -314,7 +316,7 @@ theorem arena_push_wf {α : Type} [ArenaRecord α] {a a' : verified_arena.Arena 
     rwa [hv] at hc
   have hlen' : arenaLen { a with tail := v } = arenaLen a + 1 := by
     simp [arenaLen, hval]; omega
-  refine ⟨⟨fun i hi => ?_, fun i hi => ?_, hwf.base⟩, fun i x hx => ?_, hlen', hnew, hother⟩
+  refine ⟨⟨fun i hi => ?_, fun i hi => ?_, hwf.base, by rw [hlen']; omega⟩, fun i x hx => ?_, hlen', hnew, hother⟩
   · by_cases he : i = arenaLen a
     · exact ⟨_, he ▸ hnew⟩
     · rw [hother i he]; exact hwf.cells i (by omega)

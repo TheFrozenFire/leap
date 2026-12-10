@@ -22,6 +22,7 @@ theorem RepPacked.levelsWF {s : parse.Input} {rows : U32 → Option env.Decl} (h
   cells i hi := Option.isSome_iff_exists.mp (h.terms.levelsOK i hi)
   past _ hi := Leap.Refinement.Terms.arenaCell_past h.levelsBase hi
   base := h.levelsBase
+  bounded := h.bounded.levels
 
 /-- The name map of a packed input answers every lookup. -/
 theorem RepPacked.nameMapTotal {s : parse.Input} {rows : U32 → Option env.Decl} (h : RepPacked s rows) :

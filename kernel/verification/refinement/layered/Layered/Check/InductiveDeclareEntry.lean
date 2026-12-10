@@ -137,9 +137,7 @@ theorem inductive_declare_entry_sound
             EnvOK recorded.t input3.env input3.context rows ∧
             nbe.Known.new input3.env input3.context = Result.ok kn ∧
             CachedContextOK input3 ∧
-            input3.env.name_map.flat = none ∧ input3.views.current = none ∧
-            storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-              U32.Insts.Leap_kernelStorageStableHash input3.views.local = Result.ok 0#usize ∧
+            NameMapTotal input3.env ∧ SpellingRouteTotal input3 ∧
             HolderOK input3.t input3.env store.verdict_known store.native ∧
             HolderOK input3.t input3.env input3.base_verdicts.1 input3.base_verdicts.2 ∧
             NameTablesOK input3.env ∧ (∀ rn ∈ recnames.val, RecGood input3.env rn) ∧

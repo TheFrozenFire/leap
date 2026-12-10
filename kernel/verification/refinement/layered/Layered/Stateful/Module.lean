@@ -259,8 +259,7 @@ def HintIndexOK (h : scope_backend.TermHints) (sc : scope_backend.Storage)
     hi.names.val ≤ arenaLen names ∧
     hi.image.sections.val.length = 20
 
-/-- Flat-aware name-table invariant replacing `NameKeysOK` (which requires `ArenaWF` /
-`base.flat = none`) inside `RepPacked`: `names` and `name_keys` have equal length with root `0`,
+/-- Flat-aware name-table invariant of `RepPacked`: `names` and `name_keys` have equal length with root `0`,
 all display strings are valid UTF-8, and `name_map` / `name_intern` invert `names` / `name_keys`
 through `arenaCell` (valid for both `flat = none` and `flat = some _`). -/
 structure PackedNameKeysOK (ev : env.Environment) : Prop where
@@ -279,8 +278,7 @@ structure PackedNameKeysOK (ev : env.Environment) : Prop where
     lookupStrU32 ev.name_map nm = .ok (some idx) →
     idx.val < arenaLen ev.names ∧ arenaCell ev.names idx.val = some nm
 
-/-- Flat-aware terms/levels invariant replacing `TermsPhysOK` (which requires `ArenaWF` /
-`base.flat = none`) inside `RepPacked`: `u.levels` has root `.Zero` and valid level references,
+/-- Flat-aware terms/levels invariant of `RepPacked`: `u.levels` has root `.Zero` and valid level references,
 every packed term cell `< termLen t.scope` decodes cleanly, and every string literal in
 `t.scope.strs` is valid UTF-8 (`snapshot/decode.rs:132`). -/
 structure PackedTermsPhysOK (t : term.Terms) : Prop where
@@ -399,14 +397,28 @@ structure BaseImageOK (img : flat.Image) (s : parse.Input) : Prop where
             hashes.val[i]? = some h) ∧
     (∃ di, storage.packed.DenseIndex.new img flat.DECL_INDEX = .ok di)
 
+/-- The arenas of a packed input have representable lengths: a loaded image's counts fit, and every
+push checks its room. -/
+structure ArenasBounded (s : parse.Input) : Prop where
+  packed : arenaLen s.t.scope.packed ≤ Usize.max
+  extra : arenaLen s.t.scope.extra ≤ Usize.max
+  levelArgs : arenaLen s.t.scope.level_args ≤ Usize.max
+  wideMasks : arenaLen s.t.scope.wide_masks ≤ Usize.max
+  nats : arenaLen s.t.scope.nats ≤ Usize.max
+  strs : arenaLen s.t.scope.strs ≤ Usize.max
+  freeBounds : arenaLen s.t.scope.free_bounds ≤ Usize.max
+  levels : arenaLen s.t.u.levels ≤ Usize.max
+  names : arenaLen s.env.names ≤ Usize.max
+  nameKeys : arenaLen s.env.name_keys ≤ Usize.max
+
 /-- Packed / flat-backed physical invariant generalizing `InputUnpacked` (`stateful-layer-m6.md`
-§5.1): uses flat-aware `PackedNameKeysOK` and `PackedTermsPhysOK` (no `ArenaWF` /
-`base.flat = none` restriction), covers flat-backed `storage::Base` across all 10 storage arenas,
+§5.1): uses flat-aware `PackedNameKeysOK` and `PackedTermsPhysOK`, bounds the arenas' lengths, covers flat-backed `storage::Base` across all 10 storage arenas,
 flat-backed `storage::Map` across `u.map`, `name_map`, `name_intern`, and `decls`, single-base-
 image coherence (`SingleBaseImage` + `BaseImageOK`), `OwnerMapOK`, and `HintIndexOK`. -/
 structure RepPacked (s : parse.Input) (rows : U32 → Option env.Decl) : Prop where
   envRows : EnvRows s.env rows
   keys : PackedNameKeysOK s.env
+  bounded : ArenasBounded s
   terms : PackedTermsPhysOK s.t
   termNames : TermNamesIn s.t s.env.names
   envNames : EnvNamesIn rows (arenaLen s.env.names)
