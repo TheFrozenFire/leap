@@ -1344,7 +1344,7 @@ namespace Leap.Host.Generated.Rule""")
                   f"  BodyImplementation.read {site_expr} {pattern}")
     print("\nend Leap.Host.Generated.Rule")
     # The write-back's reply is the back function an `onceLockGetMut` reply handed out, confined by the core check.
-    print("\ncheck_host_rules Generated\n\ncheck_site_heads Generated except [Leap.Host.Generated.Site.onceLockGetMutBack]")
+    print("\ncheck_host_rules Generated within @id Leap.Host.Generated.Site\n\ncheck_site_heads Generated except [Leap.Host.Generated.Site.onceLockGetMutBack]")
 
 
 # The entry points of the multi-module ABI (`m6EntryCode`): module views, module artifacts, the bootstrap snapshot, and
@@ -1521,6 +1521,29 @@ def emit_bodies(out):
     print(f"{len(mono)} monomorphic site-reaching functions in {len(groups)} groups, {len(modules)} modules, "
           f"{max(layer.values()) + 1} layers", file=sys.stderr)
     emit_site_code(header, options, refused)
+    emit_unreached(header, bodies)
+
+
+# The opaque in-house items the statement does not use (w3-opaque-inventory #1–#9).
+UNUSED = ["main", "ingest.blocks", "parse.Input.fast_lines_block", "parse.Input.fast_line_other", "snapshot.path",
+          "limits.with_limits", "limits.NEVER", "limits.DECLARING", "limits.CancelToken.Insts.CoreCloneClone.clone"]
+
+
+def emit_unreached(header, bodies):
+    """`unreached` over the statement's roots (every `Kernel.*` name of `Calls.lean`, the pool's work and the module
+    entries), with a control root that reaches one of the items."""
+    calls = (ROOT / "src/LeapRefinement/EndStatement/Calls.lean").read_text()
+    roots = sorted(n for n in set(re.findall(r"Kernel\.([\w.]+)", calls)) | {"parse.Work.run"} | set(MODULE_ENTRIES)
+                   if n in bodies)
+    # The opaque items are FunsExternal's, which declares them at the root.
+    unused = ", ".join(UNUSED)
+    (ROOT / "src/LeapRefinement/Host/Unreached.lean").write_text("\n".join(header + [
+        "public import Kernel", "public meta import LeapRefinement.Host.Refused", "public meta import LeapRefinement.Host.ReadCheck", "",
+        "/-! The opaque in-house items the statement does not use: no constant the statement's roots reach names one. -/", "",
+        f"unreached [{unused}] from [{', '.join(f'Kernel.{n}' for n in roots)}]", "",
+        "-- A root that reaches one: the export-text reader's line loop calls the fast path.",
+        "fails_closed \"reaches the unused\"",
+        f"unreached [{unused}] from [Kernel.parse.Input.read_inner.closure.Insts.CoreOpsFunctionFnMutTupleShared6SliceU8ResultTupleErrorDiagnostic.call_mut_loop]"]) + "\n")
 
 
 # The closures a body-executing site runs: the two worker loops' `catch_worker` closures, at the ranges instance each

@@ -12,7 +12,7 @@ in the shape of the recovery proofs instead.
 
 Each check is of one host instance `I` (`Generated`, the fine host, or `Pure`): its cores `Leap.Host.I.Body.*`, its
 rules `Leap.Host.I.Rule.*` from the module `LeapRefinement.Host.I.Rules`, and its recovery modules
-`LeapRefinement.Host.I.Recovers.*`.
+`LeapRefinement.Host.I.Recovers.*`. A check runs only in a module of its instance and fails when it checks nothing.
 
 * `check_host_reads I` walks every recovery the current module declares. A recovery must be a tree of the
   combinators `lift`, `bind`, `dite`, `fix`, `ofBody`, `call`, the instance's rules (a core reads a site only through
@@ -21,7 +21,8 @@ rules `Leap.Host.I.Rule.*` from the module `LeapRefinement.Host.I.Rules`, and it
   `eqRec_const`, `eqRec_const_apply` (dropping a cast whose motive ignores its index), `(bind_ok v k).symm` and the
   unfolding equation of the recovery's own source function. Any other term where a
   combinator is expected is an error.
-* `check_host_rules I` checks that every rule is one `read` of the site it is named for.
+* `check_host_rules I within emb` checks that every rule is one `read` of the site it is named for, in a site family
+  `I`'s embedding `emb` covers whole.
 * `check_site_heads I` checks that every site a rule reads has a `sourceCall` that, unfolded with the kernel's full
   transparency, is an application of an axiom or opaque constant or projection 0 of one (a sealed stand-in), `fail`
   or `div` (a source with no reply to recover), or a `bind` whose first action is one of these. The one exception is
@@ -67,6 +68,13 @@ def argNamed (e : Expr) (n : Name) : MetaM Expr := do
   unless e.getAppNumArgs == names.size do throwError "{c} is not fully applied in {e}"
   let some i := names.findIdx? (· == n) | throwError "{c} has no binder {n}"
   return e.getAppArgs[i]!
+
+/-- Fail unless the current module is one of the host instance `inst`'s modules of `kind` (`Bodies`, `Recovers` or
+`Rules`): a check of one instance never runs over another's declarations. -/
+def requireModule (inst kind : Name) : MetaM Unit := do
+  let m := (← getEnv).mainModule
+  unless (`LeapRefinement.Host ++ inst ++ kind).isPrefixOf m do
+    throwError "this command checks the {kind} of {inst}, but runs in {m}"
 
 /-- Whether `c` is a recovery of the host instance `inst` declared by one of its recovery modules: this one, or an
 imported one. -/
@@ -280,32 +288,19 @@ def checkRecovery (inst n : Name) : MetaM Unit := do
 /-- Walk every recovery of the host instance `I` this module declares. -/
 elab "check_host_reads " inst:ident : command => liftTermElabM do
   let inst := inst.getId
+  requireModule inst `Recovers
   let mut count : Nat := 0
   for (n, info) in (← getEnv).constants.map₂ do
     if (bodyNs inst).isPrefixOf n && !n.isInternal && n.getString! == "recovers" then
       unless info matches .thmInfo _ do throwError "{n} is not a theorem"
       checkRecovery inst n
       count := count + 1
+  if count == 0 then throwError "this module declares no recovery of {inst}"
   logInfo m!"{count} recoveries of {inst} are combinator trees"
 
 /-- Walk one named recovery of the host instance `I` (the controls). -/
 elab "check_host_read " inst:ident n:ident : command => liftTermElabM do
   checkRecovery inst.getId (← realizeGlobalConstNoOverload n)
-
-/-- Every rule of the host instance `I` is one `read` of the site it is named for. -/
-elab "check_host_rules " inst:ident : command => liftTermElabM do
-  let inst := inst.getId
-  let mut count : Nat := 0
-  for (n, info) in (← getEnv).constants.map₂ do
-    unless (ruleNs inst).isPrefixOf n && !n.isInternal do continue
-    let .defnInfo d := info | throwError "the rule {n} is not a definition"
-    let v := (stripLams d.value).headBeta
-    unless v.isAppOf ``BodyImplementation.read do throwError "the rule {n} is not one read: {v}"
-    let site := (← argNamed v `site).headBeta.getAppFn
-    unless site.isConstOf (`Leap.Host.Generated.Site ++ .mkSimple n.getString!) do
-      throwError "the rule {n} reads the site {site}"
-    count := count + 1
-  logInfo m!"{count} rules of {inst} are one read of their own site"
 
 /-- A term the kernel cannot reduce further: an application of an axiom or opaque constant, or projection 0 of one. -/
 def stuckOnSealed (e : Expr) : MetaM Bool := do
@@ -348,6 +343,77 @@ partial def values (ty : Expr) : MetaM (Option (Array Expr)) := do
       | return none
     out := out ++ vs
   return some out
+
+/-- The site constructors whose whole family `emb : S → Site` covers, for an inductive `S` without parameters or
+indices: a constructor of `S` that `emb` maps, at fresh arguments and with the kernel's full transparency, to a site
+constructor applied to exactly those arguments in order covers that constructor's family; and a site constructor whose
+parameters are all of finite types is covered when every one of its instances is the image of an instance of `S`. -/
+def coveredFamilies (emb : Expr) : MetaM NameSet := do
+  let .forallE _ dom _ _ ← whnf (← inferType emb) | throwError "{emb} is not a function"
+  let .const d _ := (← whnf dom).getAppFn | throwError "the domain of {emb} is not an inductive type"
+  let .inductInfo ind ← getConstInfo d | throwError "the domain {d} of {emb} is not an inductive type"
+  unless ind.numParams == 0 && ind.numIndices == 0 && ind.levelParams.isEmpty do
+    throwError "the domain {d} of {emb} has parameters or indices"
+  let mut covered : NameSet := {}
+  let mut images : Array Expr := #[]
+  for c in ind.ctors do
+    let parametric ← forallTelescope (← getConstInfo c).type fun xs _ => do
+      let v ← withTransparency .all <| whnf (mkApp emb (mkAppN (.const c []) xs))
+      return if v.getAppArgs == xs then v.getAppFn.constName? else none
+    if let some site := parametric then covered := covered.insert site
+    let some instances ← forallTelescope (← getConstInfo c).type fun xs _ => do
+        let mut acc : Array (Array Expr) := #[#[]]
+        for x in xs do
+          let some vs ← values (← inferType x) | return none
+          acc := acc.flatMap fun pre => vs.map pre.push
+        return some acc
+      | continue
+    for args in instances do
+      images := images.push (← withTransparency .all <| whnf (mkApp emb (mkAppN (.const c []) args)))
+  let .inductInfo site ← getConstInfo `Leap.Host.Generated.Site | throwError "no site type"
+  for c in site.ctors do
+    if covered.contains c then continue
+    let some instances ← forallTelescope (← getConstInfo c).type fun xs _ => do
+        let mut acc : Array (Array Expr) := #[#[]]
+        for x in xs do
+          let some vs ← values (← inferType x) | return none
+          acc := acc.flatMap fun pre => vs.map pre.push
+        return some acc
+      | continue
+    let mut all := true
+    for args in instances do
+      unless ← images.anyM fun i => isDefEq i (mkAppN (.const c []) args) do all := false
+    if all then covered := covered.insert c
+  return covered
+
+/-- Every rule of the host instance `I` is one `read` of the site it is named for, a site whose whole family the
+instance's embedding `emb` covers: each read of a core of `I`, which the walk confines to `I`'s rules, is of a site of
+`I`. -/
+elab "check_host_rules " inst:ident " within " emb:term : command => liftTermElabM do
+  let inst := inst.getId
+  requireModule inst `Rules
+  let covered ← coveredFamilies (← instantiateMVars (← Term.elabTermAndSynthesize emb none))
+  let mut count : Nat := 0
+  for (n, info) in (← getEnv).constants.map₂ do
+    unless (ruleNs inst).isPrefixOf n && !n.isInternal do continue
+    let .defnInfo d := info | throwError "the rule {n} is not a definition"
+    let v := (stripLams d.value).headBeta
+    unless v.isAppOf ``BodyImplementation.read do throwError "the rule {n} is not one read: {v}"
+    let site := (← argNamed v `site).headBeta.getAppFn
+    unless site.isConstOf (`Leap.Host.Generated.Site ++ .mkSimple n.getString!) do
+      throwError "the rule {n} reads the site {site}"
+    unless covered.contains site.constName! do
+      throwError "the rule {n} reads the site {site}, whose family the embedding of {inst} does not cover"
+    count := count + 1
+  if count == 0 then throwError "the module declares no rule of {inst}"
+  logInfo m!"{count} rules of {inst} are one read of their own site, in a family the embedding covers"
+
+/-- Whether `emb` covers the whole family of the site constructor `site` (the controls). -/
+elab "check_family_covered " emb:term " at " site:ident : command => liftTermElabM do
+  let covered ← coveredFamilies (← instantiateMVars (← Term.elabTermAndSynthesize emb none))
+  let s ← realizeGlobalConstNoOverload site
+  unless covered.contains s do throwError "the embedding does not cover the family {s}"
+  logInfo m!"the embedding covers the family {s}"
 
 /-- The site constructors the rules of the host instance `inst` read. -/
 def ruleSites (inst : Name) : MetaM (Array Name) := do
@@ -404,6 +470,7 @@ def collidingSites : MetaM (Option (Expr × Expr)) := do
 a sealed stand-in, except the listed sites, whose functions are confined. A site no rule reads is read by no core. -/
 elab "check_site_heads " inst:ident " except " "[" confined:ident,* "]" : command => liftTermElabM do
   let inst := inst.getId
+  requireModule inst `Rules
   let confined ← confined.getElems.mapM fun id => realizeGlobalConstNoOverload id
   let open_ ← transparentSites inst
   for (s, call) in open_ do
