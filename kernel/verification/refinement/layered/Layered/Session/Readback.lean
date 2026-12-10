@@ -58,8 +58,47 @@ theorem diag_levels_frame (i e len : U32) (vars : alloc.vec.Vec U32) (mentioned 
           (∀ final : core.slice.iter.IterMut U32, final.slice.val.length = iter.slice.val.length →
             (∀ j (hj : j < xs.length), final.slice.val[iter.i + j]? = some xs[j]) → K (back final)) →
           K (out.2.2 out.2.1) := by
-  sorry
-
+  partial_induct nbe.diagnostic.diagnostic_expr_loop0_loop0
+  intro loop ih iter back engine out h us hus hok hlw hinst hsw
+  unfold core.slice.iter.IteratorIterMut.next at h
+  dsimp only at h
+  split at h
+  · rename_i hlt
+    try simp only [bind_ok] at h
+    try dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
+    obtain ⟨⟨level1, engine1⟩, hex, h⟩ := bind_eq_ok h
+    have hlt' : iter.i < iter.slice.val.length := by simpa [Slice.len] using hlt
+    rw [List.drop_eq_getElem_cons hlt'] at hus
+    obtain ⟨u0, us', hu0, hus', rfl⟩ := List.forall₂_cons_left_iff.mp hus
+    have hfr := export_level_frame _ _ _ hex
+    obtain ⟨t1, ht1, hls1⟩ := hfr
+    obtain ⟨-, hlw1, hxL1, hev1⟩ := export_level_eval _ _ _ hex u0 hlw hsw hu0
+    simp only at ht1 hlw1 hxL1 hev1
+    subst ht1
+    obtain ⟨-, hok1, -, hinst1, -⟩ := hls1.ok hok hlw hinst
+    obtain ⟨t', xs', hout, hls', hxs', hK⟩ := ih _ _ _ out h us' (by simpa using hus') hok1 hlw1 hinst1 hsw
+    obtain ⟨-, -, -, -, hxL'⟩ := hls'.ok hok1 hlw1 hinst1
+    refine ⟨t', level1 :: xs', by rw [hout], hls1.trans hls', .cons (LvlEval.mono (fun _ _ hc => hxL' _ _ hc) hev1) hxs',
+      fun K hk => hK K fun final hlen hfin => ?_⟩
+    apply hk
+    · simp [Slice.setAtNat, Slice.from_val, hlen]
+    · intro j hj
+      cases j with
+      | zero =>
+        simp only [Slice.setAtNat, Slice.from_val, Nat.add_zero, List.getElem_cons_zero]
+        rw [List.getElem?_set_self (by rw [hlen]; exact hlt')]
+      | succ j =>
+        simp only [Slice.setAtNat, Slice.from_val, List.getElem_cons_succ]
+        rw [List.getElem?_set_ne (by omega)]
+        have := hfin j (by simpa using hj)
+        rwa [show iter.i + 1 + j = iter.i + (j + 1) by omega] at this
+  · rename_i hge
+    try simp only [bind_ok] at h
+    cases Result.ok_injective h
+    have hnil : iter.slice.val.drop iter.i = [] := List.drop_eq_nil_of_le (by simpa [Slice.len] using hge)
+    rw [hnil] at hus
+    cases hus
+    exact ⟨engine.t, [], rfl, .refl, .nil, fun K hk => hk iter rfl (fun j hj => absurd hj (Nat.not_lt_zero _))⟩
 /-! ### Term writes of the readback -/
 
 /-- What reading a refusal back keeps, with native authorization. -/
@@ -178,16 +217,24 @@ theorem quote_valIn {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {v : nbe.V}
     {r : core.result.Result U32 nbe.Fail} (hinv : Inv (worldIn A en) G Δ en) (ho : OuterOKIn A rows en)
     (hv : ValAt G Δ (EngineRd en) en.d v) (h : nbe.Engine.quote en v = Result.ok (r, en')) :
     ∃ G', ReadbackPostIn A rows G Δ en en' G' ∧ QuoteOut r en' ∧ ∀ f, r = .Err f → FailureAt G' Δ en' f := by
-  sorry
-
+  obtain ⟨a, hr, hb, ha⟩ := hv
+  obtain ⟨G', hp, hout, -, hf⟩ := quote_readback hinv ho hr hb ha h
+  exact ⟨G', hp, hout, hf⟩
 /-- Evaluating a recorded type. -/
 theorem ty_value_step {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {t : nbe.Ty}
     {r : core.result.Result nbe.V nbe.Fail} (hinv : Inv (worldIn A en) G Δ en) (ho : OuterOKIn A rows en)
     (ht : TyAt G Δ (EngineRd en) en.d t) (h : nbe.Engine.ty_value en t = Result.ok (r, en')) :
     ∃ G', ReadbackPostIn A rows G Δ en en' G' ∧ (∀ v, r = .Ok v → ValAt G' Δ (EngineRd en') en'.d v) ∧
       ∀ f, r = .Err f → FailureAt G' Δ en' f := by
-  sorry
-
+  have hrep : ∃ tc, TyRep (EngineRd en) t tc ∧ tc.Below en.d.val ∧ tyAllows G.handles Δ t := by
+    cases t with
+    | Value v => obtain ⟨a, hr, hb, ha⟩ := ht; exact ⟨.val a, .val hr, hb, ha⟩
+    | Term env1 e => obtain ⟨σ, hr, hb, ha⟩ := ht; exact ⟨.term σ e, .term hr, hb, ha⟩
+  obtain ⟨tc, hr, hb, ha⟩ := hrep
+  obtain ⟨G', hp, hok, hf⟩ := ty_value_receipt hinv hr hb ha h
+  refine ⟨G', ReadbackPostIn.of_engine ho hp, fun v hv => ?_, fun f hf' => FailureAt.of_engineIn ho hp (hf f hf')⟩
+  obtain ⟨b, hrb, hsc, hus⟩ := hok v hv
+  exact ⟨b, hrb, by rw [hp.sameD]; exact hsc _ hb, hus Δ (tyOrigin_allows ha)⟩
 /-- `diagnostic_term` (`diagnostic.rs:168-182`) on a recorded expression. -/
 theorem diagnostic_term_frame {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
     {x : nbe.diagnostic.DiagnosticExpr} {r : core.result.Result U32 nbe.Fail}
@@ -196,8 +243,41 @@ theorem diagnostic_term_frame {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
     (h : nbe.diagnostic.diagnostic_term en x = Result.ok (r, en')) :
     ∃ G', ReadbackPostIn A rows G Δ en en' G' ∧ (∀ y, r = .Ok y → y.val < termLen en'.t.scope) ∧
       ∀ f, r = .Err f → FailureAt G' Δ en' f := by
-  sorry
-
+  unfold nbe.diagnostic.diagnostic_term at h
+  cases x with
+  | Value v => exact quote_valIn hinv ho hx h
+  | Source env1 e => exact diagnostic_expr_frame hinv ho hx.1 hx.2 h
+  | Application f a =>
+    obtain ⟨⟨r1, engine1⟩, hq1, h⟩ := bind_eq_ok h
+    obtain ⟨G1, hp1, hout1, hf1⟩ := quote_valIn hinv ho hx.1 hq1
+    cases r1 with
+    | Err _ => cases Result.ok_injective h; exact ⟨G1, hp1, fun _ hy => (by cases hy), hf1⟩
+    | Ok val =>
+      obtain ⟨⟨r2, engine2⟩, hq2, h⟩ := bind_eq_ok h
+      obtain ⟨G2, hp2, hout2, hf2⟩ := quote_valIn hp1.inv hp1.outer (valAt_post hp1 hx.2) hq2
+      cases r2 with
+      | Err _ => cases Result.ok_injective h; exact ⟨G2, hp1.trans hp2, fun _ hy => (by cases hy), hf2⟩
+      | Ok val1 =>
+        obtain ⟨⟨i, t⟩, happ, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        unfold term.Terms.app at happ
+        obtain ⟨rv, hrv⟩ := hp2.outer.decodes (hp2.lt hp1.outer (hout1 val rfl))
+        obtain ⟨rv1, hrv1⟩ := hp2.outer.decodes (hout2 val1 rfl)
+        obtain ⟨hp3, hlt, -⟩ := ReadbackPostIn.node nativeAuthorizedFrame hp2.inv hp2.outer (n := .App val val1)
+          ⟨rv, rv1, rfl, hrv, hrv1⟩ (fun _ hv => by cases hv) happ
+        exact ⟨G2, (hp1.trans hp2).trans hp3, fun y hy => (by cases hy; exact hlt), fun _ hf => (by cases hf)⟩
+  | Projection v n i =>
+    obtain ⟨⟨r1, engine1⟩, hq1, h⟩ := bind_eq_ok h
+    obtain ⟨G1, hp1, hout1, hf1⟩ := quote_valIn hinv ho hx hq1
+    cases r1 with
+    | Err _ => cases Result.ok_injective h; exact ⟨G1, hp1, fun _ hy => (by cases hy), hf1⟩
+    | Ok val =>
+      obtain ⟨⟨i', t⟩, hnode, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      obtain ⟨rv, hrv⟩ := hp1.outer.decodes (hout1 val rfl)
+      obtain ⟨hp2, hlt, -⟩ := ReadbackPostIn.node nativeAuthorizedFrame hp1.inv hp1.outer (n := .Proj n i val)
+        ⟨rv, rfl, hrv⟩ (fun _ hv => by cases hv) hnode
+      exact ⟨G1, hp1.trans hp2, fun y hy => (by cases hy; exact hlt), fun _ hf => (by cases hf)⟩
 /-- `build_diagnostic` (`diagnostic.rs:184-282`) on a kind whose payload reads at the engine's state. -/
 theorem build_frame {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
     {kind : nbe.diagnostic.DiagnosticKind} {r : core.result.Result (error_ast.Error error.Diagnostic) nbe.Fail}
@@ -251,7 +331,6 @@ theorem verdict_frameIn {G : Ghost} {Δ : Ctx}
 theorem quote_val {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {v : nbe.V}
     {r : core.result.Result U32 nbe.Fail} (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en)
     (hv : ValAt G Δ (EngineRd en) en.d v) (h : nbe.Engine.quote en v = Result.ok (r, en')) :
-    ∃ G', ReadbackPost rows G Δ en en' G' ∧ QuoteOut r en' ∧ ∀ f, r = .Err f → FailureAt G' Δ en' f := by
-  sorry
-
+    ∃ G', ReadbackPost rows G Δ en en' G' ∧ QuoteOut r en' ∧ ∀ f, r = .Err f → FailureAt G' Δ en' f :=
+  quote_valIn (A := true) hinv (ho.toIn true) hv h
 end Layered.Session
