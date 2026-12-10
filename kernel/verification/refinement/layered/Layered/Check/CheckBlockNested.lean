@@ -179,7 +179,7 @@ theorem generate_nested_nested_ok (hauth : AuthorizedMono)
       (checksA : nbe.Store) (ck5 : check.Checker) (t7 : term.Terms),
       inductive.Nested.set_nested_count nst1 nested = Result.ok nst2 ∧
       inductive.Nested.recursor_names nst2 inp2 inds recnames = Result.ok (.Ok (auxrecnames, recmap), inputR) ∧
-      inp0.env.decls = inputR.env.decls ∧ inp0.env.checking_cache = inputR.env.checking_cache ∧
+      (∀ n, lookupDeclInMap inp0.env.decls n = lookupDeclInMap inputR.env.decls n) ∧ inp0.env.checking_cache = inputR.env.checking_cache ∧
       inp0.env.names = inputR.env.names ∧ inp0.env.name_map = inputR.env.name_map ∧
       inp0.env.name_keys = inputR.env.name_keys ∧ inp0.env.name_intern = inputR.env.name_intern ∧
       inp0 = { inputR with env := inp0.env, transaction_failed := true } ∧
@@ -243,7 +243,7 @@ theorem check_block_nested_ok (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsVali
           (checksA : nbe.Store) (ck5 : check.Checker) (t7 : term.Terms),
           inductive.Nested.set_nested_count nst1 nested = Result.ok nst2 ∧
           inductive.Nested.recursor_names nst2 inp2 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref recnames) = Result.ok (.Ok (auxrecnames, recmap), inputR) ∧
-          inp0.env.decls = inputR.env.decls ∧ inp0.env.checking_cache = inputR.env.checking_cache ∧
+          (∀ n, lookupDeclInMap inp0.env.decls n = lookupDeclInMap inputR.env.decls n) ∧ inp0.env.checking_cache = inputR.env.checking_cache ∧
           inp0.env.names = inputR.env.names ∧ inp0.env.name_map = inputR.env.name_map ∧
           inp0.env.name_keys = inputR.env.name_keys ∧ inp0.env.name_intern = inputR.env.name_intern ∧
           inp0 = { inputR with env := inp0.env, transaction_failed := true } ∧
