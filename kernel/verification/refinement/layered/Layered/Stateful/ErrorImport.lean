@@ -442,14 +442,82 @@ theorem importer_expr_loop0_ok {names : verified_arena.Arena (alloc.sync.Arc Str
       (i' : error.Importer),
       error.Importer.expr_loop0 ret i root t = .ok i' →
       ImporterOK names src t₀ i → ImporterOK names src t₀ i' := by
-  sorry
+  partial_induct error.Importer.expr_loop0
+  intro loop ih ret i root t i' h hi
+  obtain ⟨⟨o, todo⟩, _, h⟩ := bind_eq_ok h
+  cases o with
+  | none =>
+    cases Result.ok_injective h
+    exact hi
+  | some entry =>
+    obtain ⟨e, ready⟩ := entry
+    obtain ⟨cached, _, h⟩ := bind_eq_ok h
+    obtain ⟨next, hnext, h⟩ := bind_eq_ok h
+    have hnextOK : match next with
+        | .inl (imp, _) => ImporterOK names src t₀ imp
+        | .inr (imp, _, _, _) => ImporterOK names src t₀ imp := by
+      by_cases hc : cached = true
+      · rw [ite_eq_left hc] at hnext
+        cases Result.ok_injective hnext
+        exact hi
+      · rw [ite_eq_right hc] at hnext
+        unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hnext
+        simp only [bind_ok] at hnext
+        obtain ⟨node, read, hnext⟩ := bind_eq_ok hnext
+        have hcell := unpack_cellNames hst.store (allCellNames_of_termNamesIn hsn)
+          (show scope_backend.Storage.unpack src.scope e = .ok node by simpa only [hi.source] using read)
+        obtain ⟨step, hstep, hnext⟩ := bind_eq_ok hnext
+        have hstepOK : match step with
+            | .inl (imp, _) => ImporterOK names src t₀ imp
+            | .inr (imp, _, _, _) => ImporterOK names src t₀ imp := by
+          by_cases hr : ready = true
+          · rw [ite_eq_left hr] at hstep
+            obtain ⟨selected, hselected, hstep⟩ := bind_eq_ok hstep
+            have hselectedOK : ImporterReadyOK names src t₀ selected := by
+              cases node <;>
+                first
+                | exact importer_ready_sort_ok hsn hi hselected
+                | exact importer_ready_const_ok hsn hi hcell hselected
+                | exact importer_ready_app_ok hi hselected
+                | exact importer_ready_lam_ok hi hselected
+                | exact importer_ready_pi_ok hi hselected
+                | exact importer_ready_let_ok hi hselected
+                | exact importer_ready_proj_ok hi hcell hselected
+                | (cases Result.ok_injective hselected; exact ⟨hi, hcell⟩)
+            cases selected with
+            | inl pair =>
+              obtain ⟨imp, rest, nd⟩ := pair
+              obtain ⟨imp', root', rest', t', rfl, hok⟩ := importer_ready_write_ok hselectedOK hstep
+              exact hok
+            | inr pair =>
+              obtain ⟨imp, rest⟩ := pair
+              cases Result.ok_injective hstep
+              exact hselectedOK
+          · rw [ite_eq_right hr] at hstep
+            obtain ⟨_, _, hstep⟩ := bind_eq_ok hstep
+            obtain ⟨_, _, hstep⟩ := bind_eq_ok hstep
+            obtain ⟨_, _, hstep⟩ := bind_eq_ok hstep
+            cases Result.ok_injective hstep
+            exact hi
+        cases step <;> (cases Result.ok_injective hnext; exact hstepOK)
+    cases next with
+    | inl pair =>
+      obtain ⟨imp, rest⟩ := pair
+      exact ih rest imp root t i' h hnextOK
+    | inr pair =>
+      obtain ⟨imp, root', rest, t'⟩ := pair
+      exact ih rest imp root' t' i' h hnextOK
 
 /-- `Importer::expr` keeps `ImporterOK`. Route: unfold; `importer_expr_loop0_ok`. -/
 theorem importer_expr_ok {names : verified_arena.Arena (alloc.sync.Arc Str)} {src t₀ : term.Terms}
     (hst : TermsPhysOK src) (hsn : TermNamesIn src names) {i i' : error.Importer} {root r : U32}
     (h : error.Importer.expr i root = .ok (r, i')) (hi : ImporterOK names src t₀ i) :
     ImporterOK names src t₀ i' := by
-  sorry
+  unfold error.Importer.expr at h
+  peel h as ⟨i0, hloop⟩
+  peel h as ⟨i1, hix⟩
+  cases Result.ok_injective h
+  exact importer_expr_loop0_ok hst hsn _ _ _ _ _ hloop hi
 
 /-- `LocalDeclaration::import_exprs` keeps `ImporterOK`. Route: unfold; `importer_expr_ok` on each
 imported expression. -/
@@ -458,7 +526,68 @@ theorem localDeclaration_import_exprs_ok {names : verified_arena.Arena (alloc.sy
     {ld ld' : error.LocalDeclaration} {i i' : error.Importer}
     (h : error.LocalDeclaration.import_exprs ld i = .ok (ld', i')) (hi : ImporterOK names src t₀ i) :
     ImporterOK names src t₀ i' := by
-  sorry
+  unfold error.LocalDeclaration.import_exprs at h
+  peel h as ⟨tyOut, hty⟩
+  obtain ⟨ty, imp1⟩ := tyOut
+  have hi1 : ImporterOK names src t₀ imp1 := importer_expr_ok hst hsn hty hi
+  peel h as ⟨z1, hz1⟩
+  · peel h as ⟨z2, hz2⟩
+    · cases Result.ok_injective h
+      exact hi1
+    · peel h as ⟨bOut, hb⟩
+      obtain ⟨bi, imp3⟩ := bOut
+      cases Result.ok_injective h
+      exact importer_expr_ok hst hsn hb hi1
+  · peel h as ⟨vOut, hv⟩
+    obtain ⟨vi, imp2⟩ := vOut
+    have hi2 : ImporterOK names src t₀ imp2 := importer_expr_ok hst hsn hv hi1
+    peel h as ⟨z3, hz3⟩
+    · cases Result.ok_injective h
+      exact hi2
+    · peel h as ⟨bOut, hb⟩
+      obtain ⟨bi, imp3⟩ := bOut
+      cases Result.ok_injective h
+      exact importer_expr_ok hst hsn hb hi2
+
+private theorem import_exprs_loop0_ok {names : verified_arena.Arena (alloc.sync.Arc Str)}
+    {src t₀ : term.Terms} (hst : TermsPhysOK src) (hsn : TermNamesIn src names) :
+    ∀ (iter : alloc.vec.into_iter.IntoIter error.LocalDeclaration) (importer : error.Importer)
+      (locals : alloc.vec.Vec error.LocalDeclaration)
+      (out : error.Importer × alloc.vec.Vec error.LocalDeclaration),
+      error.LocalContext.import_exprs_loop0 iter importer locals = .ok out →
+      ImporterOK names src t₀ importer → ImporterOK names src t₀ out.1 := by
+  partial_induct error.LocalContext.import_exprs_loop0
+  intro loop ih iter importer locals out h hi
+  peel h as ⟨nxt, hnxt⟩
+  obtain ⟨o, iter1⟩ := nxt
+  cases o with
+  | none => cases Result.ok_injective h; exact hi
+  | some ld0 =>
+    peel h as ⟨ldOut, hld⟩
+    obtain ⟨ld, imp1⟩ := ldOut
+    have hi1 : ImporterOK names src t₀ imp1 := localDeclaration_import_exprs_ok hst hsn hld hi
+    peel h as ⟨locals1, hpush⟩
+    exact ih _ _ _ _ h hi1
+
+private theorem import_exprs_loop1_ok {names : verified_arena.Arena (alloc.sync.Arc Str)}
+    {src t₀ : term.Terms} (hst : TermsPhysOK src) (hsn : TermNamesIn src names) :
+    ∀ (iter : alloc.vec.into_iter.IntoIter error.LocalDeclaration) (importer : error.Importer)
+      (bound : alloc.vec.Vec error.LocalDeclaration)
+      (out : error.Importer × alloc.vec.Vec error.LocalDeclaration),
+      error.LocalContext.import_exprs_loop1 iter importer bound = .ok out →
+      ImporterOK names src t₀ importer → ImporterOK names src t₀ out.1 := by
+  partial_induct error.LocalContext.import_exprs_loop1
+  intro loop ih iter importer bound out h hi
+  peel h as ⟨nxt, hnxt⟩
+  obtain ⟨o, iter1⟩ := nxt
+  cases o with
+  | none => cases Result.ok_injective h; exact hi
+  | some ld0 =>
+    peel h as ⟨ldOut, hld⟩
+    obtain ⟨ld, imp1⟩ := ldOut
+    have hi1 : ImporterOK names src t₀ imp1 := localDeclaration_import_exprs_ok hst hsn hld hi
+    peel h as ⟨bound1, hpush⟩
+    exact ih _ _ _ _ h hi1
 
 /-- `LocalContext::import_exprs` keeps `ImporterOK`. Route: unfold; `partial_induct` on
 `import_exprs_loop0` and `import_exprs_loop1` with `localDeclaration_import_exprs_ok`. -/
@@ -467,7 +596,16 @@ theorem localContext_import_exprs_ok {names : verified_arena.Arena (alloc.sync.A
     {lc lc' : error.LocalContext} {i i' : error.Importer}
     (h : error.LocalContext.import_exprs lc i = .ok (lc', i')) (hi : ImporterOK names src t₀ i) :
     ImporterOK names src t₀ i' := by
-  sorry
+  unfold error.LocalContext.import_exprs at h
+  peel h as ⟨iter0, hiter0⟩
+  peel h as ⟨l0Out, hl0⟩
+  obtain ⟨i1, locals1⟩ := l0Out
+  have hi1 : ImporterOK names src t₀ i1 := import_exprs_loop0_ok hst hsn _ _ _ _ hl0 hi
+  peel h as ⟨iter1, hiter1⟩
+  peel h as ⟨l1Out, hl1⟩
+  obtain ⟨i3, bound1⟩ := l1Out
+  cases Result.ok_injective h
+  exact import_exprs_loop1_ok hst hsn _ _ _ _ hl1 hi1
 
 /-- `KernelException::import_exprs` keeps `ImporterOK`. Route: unfold and split on the exception;
 each arm chains `importer_expr_ok` and `localContext_import_exprs_ok`. -/
@@ -486,7 +624,21 @@ theorem errorDiagnostic_import_loop_ok {names : verified_arena.Arena (alloc.sync
       (out : alloc.vec.Vec declaration.Signature × error.Importer),
       error.ErrorDiagnostic.import_loop v i index = .ok out →
       ImporterOK names src t₀ i → ImporterOK names src t₀ out.2 := by
-  sorry
+  partial_induct error.ErrorDiagnostic.import_loop
+  intro loop ih v importer index out h hi
+  by_cases hidx : index < alloc.vec.Vec.len v
+  · simp only [hidx, ↓reduceIte] at h
+    peel h as ⟨sx, hsx⟩
+    obtain ⟨s, _⟩ := sx
+    peel h as ⟨tyOut, hty⟩
+    obtain ⟨i1, imp1⟩ := tyOut
+    have hi1 : ImporterOK names src t₀ imp1 := importer_expr_ok hst hsn hty hi
+    peel h as ⟨s1x, hs1x⟩
+    obtain ⟨s1, _⟩ := s1x
+    exact ih _ _ _ _ h hi1
+  · simp only [hidx, ↓reduceIte] at h
+    cases Result.ok_injective h
+    exact hi
 
 /-- `Diagnostic::attach`'s loop over the provisional constants keeps `ImporterOK`. Route:
 `partial_induct error.Diagnostic.attach_loop0` with `importer_expr_ok`. -/
@@ -496,7 +648,20 @@ theorem diagnostic_attach_loop0_ok {names : verified_arena.Arena (alloc.sync.Arc
       (out : error.Importer × alloc.vec.Vec declaration.Signature × Usize),
       error.Diagnostic.attach_loop0 i pcs index = .ok out →
       ImporterOK names src t₀ i → ImporterOK names src t₀ out.1 := by
-  sorry
+  partial_induct error.Diagnostic.attach_loop0
+  intro loop ih importer pcs index out h hi
+  by_cases hidx : index < alloc.vec.Vec.len pcs
+  · simp only [hidx, ↓reduceIte] at h
+    peel h as ⟨sx, hsx⟩
+    obtain ⟨s, _⟩ := sx
+    peel h as ⟨tyOut, hty⟩
+    obtain ⟨i1, imp1⟩ := tyOut
+    have hi1 : ImporterOK names src t₀ imp1 := importer_expr_ok hst hsn hty hi
+    peel h as ⟨s1x, hs1x⟩
+    exact ih _ _ _ _ h hi1
+  · simp only [hidx, ↓reduceIte] at h
+    cases Result.ok_injective h
+    exact hi
 
 /-- A fresh `Terms` is sound and holds no name. Route: `Check.terms_new_invariants` (no cells, so
 `TermNamesIn` is vacuous; its level cells are `inputNewSrcLevels`, whose only cell is `Zero`). -/

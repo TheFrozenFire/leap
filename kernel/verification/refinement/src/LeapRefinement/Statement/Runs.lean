@@ -2,12 +2,14 @@ module
 
 public import LeapRefinement.Statement.KernelAPI
 public import LeapRefinement.Host.Concurrent
+public import LeapRefinement.Statement.Host
 
 /-!
 # Runs of a build
 
 The transcripts a process running build `b` can show. This is the interim definition over the concurrent host
-runtime (`ExecPinnedConcurrent`, a `RustPrefix` of call events), which the layered host statement replaces.
+runtime (`ExecPinnedConcurrent`, a `RustPrefix` of call events), whose caller is well behaved
+(`Leap.Statement.WellBehavedCaller`, `LeapRefinement.Statement.Host`); the layered host statement replaces it.
 -/
 
 @[expose] public section

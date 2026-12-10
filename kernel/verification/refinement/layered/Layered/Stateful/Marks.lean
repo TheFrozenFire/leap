@@ -1498,7 +1498,20 @@ theorem rollback_env_agrees {s : parse.Input} {e' : env.Environment}
     (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
     (hcall : env.Environment.rollback_transaction s.env m.cp.names = .ok e') :
     EnvAgrees e' m.inpC.env ∧ e'.checking_cache = none ∧ ArenaWF e'.names ∧ ArenaWF e'.name_keys := by
-  sorry
+  have hmk := hm.mark 0 m rfl
+  have hj : EnvJournaled s.env ((rest.reverse.map (·.e0)) ++ [m.e0]) := by
+    simpa only [List.reverse_cons, List.map_append, List.map_cons, List.map_nil] using hm.journaled
+  have hT := hmk.phys.core.keys.tables
+  have hTs := hp.keys.tables
+  have hag := hmk.agrees
+  have hlenN : m.cp.names.val = (arenaVals m.e0.names).length := by
+    rw [hmk.names, ← hag.2.2.2.2.2.2.1, arenaVals_length hT.1]
+  have hlenK : m.cp.names.val = (arenaVals m.e0.name_keys).length := by
+    rw [hmk.names, hT.2.2.1, ← hag.2.2.2.2.2.2.2, arenaVals_length hT.2.1]
+  obtain ⟨-, hag', hwN, hwK, hcc⟩ :=
+    env_rollback_journaled arcGetMutLaw hj hTs.1 hTs.2.1 hlenN hlenK hcall
+  have hA : EnvAgrees e' m.inpC.env := hag'.trans hag.symm
+  exact ⟨hA, hcc, hwN, hwK⟩
 
 private theorem vec_drain_from_spec {v v' : alloc.vec.Vec Usize} {n : Usize}
     {iter : alloc.vec.drain.Drain Usize alloc.alloc.Global}
@@ -1790,7 +1803,23 @@ theorem rollback_terms_frame {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
     TermsPhysOK s'.t ∧ TermNamesIn s'.t m.inpC.env.names ∧ TermArenasEq s'.t.scope m.inpC.t.scope ∧
       arenaVals s'.t.u.levels = arenaVals m.inpC.t.u.levels := by
-  sorry
+  obtain ⟨⟨t, hfz, hrw⟩, -, -⟩ := rollback_fields hcall
+  have hmk := hm.mark 0 m rfl
+  obtain ⟨htP, -, hTE, hLV, -⟩ := terms_freeze_phys_frame hp.terms hp.termNames hfz
+  have hpre0 : TermsPrefix m.inpC.t s.t := by
+    have hch := hm.chain
+    -- No `List.append_assoc` here: it would put `m.inpC.t` into `l₂` of `pairwise_append` and turn the
+    -- membership below into a false-looking `∃ a ∈ rest, a.inpC.t = m.inpC.t`.
+    simp only [List.reverse_cons, List.map_append, List.map_cons, List.map_nil] at hch
+    rw [List.pairwise_append] at hch
+    exact hch.2.2 m.inpC.t (by simp) s.t (by simp)
+  have hblc := terms_freeze_backing hfz
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, h18, -, -, -, -⟩ := hblc
+  have hbl0 : t.scope.base_len.val ≤ termLen m.inpC.t.scope := by
+    rw [h18, hp.freshBase.2]
+    simp
+  exact terms_rewind_phys_frame hmk.phys.core.terms hmk.phys.core.termNames htP
+    (TermsPrefix.of_arenasEq hpre0 hTE hLV) hbl0 hmk.terms hrw
 
 /-- `rollback` keeps an unpacked, unleased input with a fresh term base and no compact name intern.
 
@@ -1812,7 +1841,21 @@ theorem rollback_backing {s s' : parse.Input} {cp : parse.transaction.Checkpoint
     (hcall : parse.transaction.Input.rollback s cp = .ok (.Ok (), s')) :
     InputUnpacked s' ∧ Unleased s' ∧ (s'.t.scope.hints.packed = none ∧ s'.t.scope.base_len = 0#usize) ∧
       s'.env.compact_name_intern = none := by
-  sorry
+  obtain ⟨⟨t, hfz, hrw⟩, henv, -⟩ := rollback_fields hcall
+  have hT1 : TermsBackingKept s.t t := terms_freeze_backing hfz
+  have hT1c := hT1
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, h15, h16, -, -, -, -, -, -⟩ := hT1c
+  have hlc := hl
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hh, hp, -, -, -⟩ := hlc
+  have hT2 : TermsBackingKept t s'.t := terms_rewind_backing_kept (h15.trans hh) (h16.trans hp) hrw
+  have hT := hT1.trans hT2
+  have hTc := hT
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, h17, h18, -, -, -, -⟩ := hTc
+  have hE := env_rollback_backing henv
+  have hEc := hE
+  obtain ⟨-, -, -, -, -, -, -, -, -, h10, -, -⟩ := hEc
+  exact ⟨InputUnpacked.of_backing hu hE hT, Unleased.of_backing hl hE hT,
+    ⟨h17.trans hf.1, h18.trans hf.2⟩, h10.trans hc⟩
 
 /-- `rollback` keeps the dependency memo's cells at and beyond its length clear.
 
