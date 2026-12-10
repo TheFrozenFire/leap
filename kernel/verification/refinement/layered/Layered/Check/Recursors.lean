@@ -31,12 +31,46 @@ theorem checker_pi_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w a b :
       (w = e ∨ WhnfCert (engineWorld ck'.en) G'.locals Δ e w) ∧
       ∀ F, (∀ i, F i → i < ck.en.locals.val.length) → LocalsScoped ck.en.t.scope ck.en.locals.val F →
         RawScoped ck.en.t.scope e F → RawScoped ck'.en.t.scope w F := by
-  sorry
+  unfold check.Checker.pi at h
+  obtain ⟨⟨r0, ck1⟩, hw, h⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases r0 with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok w0 =>
+    obtain ⟨G1, hq, hck, hlt, hc, hcl, -⟩ := checker_whnf_ok hinv ho he hw
+    simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
+    peel h as ⟨n, hn⟩
+    cases n with
+    | Pi a0 b0 =>
+      have h' := Result.ok_injective h
+      simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
+      obtain ⟨⟨rfl, rfl, rfl⟩, rfl⟩ := h'
+      obtain ⟨raw, hraw⟩ := hq.outer.store.terms.decodes _ hlt
+      obtain ⟨node, hcell⟩ := rawTermDenotes_cell hraw
+      exact ⟨G1, hq, hck, (view_node_cell hn hcell) ▸ hcell, hc, fun F hF hL hR => hq.scoped hcl hlt hF hL hR⟩
+    | _ =>
+      all_goals
+        unwind h
+        all_goals cases (Prod.mk.inj (Result.ok_injective h)).1
 
 /-- `Checker::is_whnf` accepts a Π node. -/
 theorem is_whnf_pi {ck : check.Checker} {e a b : U32} (hw : TermStoreWF ck.en.t.scope)
     (hc : termCell ck.en.t.scope e.val = some (.Pi a b)) : check.Checker.is_whnf ck e = Result.ok true := by
-  sorry
+  obtain ⟨p, hp⟩ := termCell_packed hc
+  have hidx := arena_index_of_cell hw.packed (i := UScalar.cast .Usize e) (by rwa [cast_usize_val])
+  change verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+    scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord ck.en.t.scope.packed
+    (UScalar.cast .Usize e) = Result.ok p at hidx
+  have hview : scope_backend.Storage.view_node ck.en.t.scope e = Result.ok (.Pi a b) := by
+    rw [termCell_eq, hp, Option.bind_some] at hc
+    unfold packedTerm at hc
+    unfold scope_backend.Storage.view_node scope_backend.Storage.view_packed
+      scope_backend.PackedNode.decode_view
+    simp only [lift, bind_ok, hidx]
+    cases hk : p.kind <;> simp only [hk] at hc ⊢
+    case Pi => cases hc; rfl
+    all_goals simp [Option.bind_eq_some_iff] at hc
+  simp only [check.Checker.is_whnf, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok, hview]
 
 /-- `Checker::whnf` keeps a Π node: `Checker::reduce` returns a term `is_whnf` accepts unchanged. -/
 theorem checker_whnf_pi {ck ck' : check.Checker} {e w a b : U32} (hw : TermStoreWF ck.en.t.scope)
@@ -55,7 +89,23 @@ theorem checker_whnf_pi {ck ck' : check.Checker} {e w a b : U32} (hw : TermStore
 theorem checker_pi_literal {ck ck' : check.Checker} {e w a b a' b' : U32}
     (hw : TermStoreWF ck.en.t.scope) (hc : termCell ck.en.t.scope e.val = some (.Pi a' b'))
     (h : check.Checker.pi ck e = Result.ok (.Ok (w, a, b), ck')) : w = e := by
-  sorry
+  unfold check.Checker.pi at h
+  obtain ⟨⟨r, ck1⟩, hwh, h⟩ := bind_eq_ok h
+  cases r with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok val =>
+    rw [← checker_whnf_pi hw hc hwh]
+    simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
+    peel h as ⟨n, hn⟩
+    cases n with
+    | Pi a0 b0 =>
+      have h' := Result.ok_injective h
+      simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
+      exact h'.1.1.symm
+    | _ =>
+      all_goals
+        unwind h
+        all_goals cases (Prod.mk.inj (Result.ok_injective h)).1
 
 /-- A Π peel step reduces `e` to the Π node `w`: `e` itself when it is a Π node, otherwise a certified
 reduct. -/
@@ -152,7 +202,12 @@ theorem scope_write_post {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {t' : term.Ter
     (hsc : ScopeOnly en.t t') (hok' : StoreOK t'.u.levels t'.scope)
     (hx : TermArenasExtend en.t.scope t'.scope) :
     QuotePost rows G Δ en { en with t := t' } G := by
-  sorry
+  have hu : t'.u = en.t.u := ScopeOnly.u hsc
+  have hl : ArenaExtends en.t.u.levels t'.u.levels := by rw [hu]; exact .refl _
+  obtain ⟨hinv', ho', hX⟩ := hinv.term_step hF ho
+    (lv := en.locals) (lb := en.local_binders) (xs := []) (by simp) hok'
+    (by rw [hu]; exact ho.levels) (ho.inst.scope_grow hsc hx) hx hl
+  exact QuotePost.of_terms hinv' ho' hx hl hX
 
 theorem apps_nil {t t' : term.Terms} {f i : U32} {args : Slice U32} (hargs : args.val = [])
     (h : term.Terms.apps t f args = Result.ok (i, t')) : t' = t ∧ i = f := by

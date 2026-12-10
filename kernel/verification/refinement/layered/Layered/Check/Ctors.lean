@@ -119,7 +119,13 @@ theorem subst_many_post {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {e r : U32} {va
     (h : term.Terms.subst_many en.t e values = Result.ok (r, t')) :
     QuotePost rows G Δ en { en with t := t' } G ∧
       RawTermDenotes (termCell t'.scope) r (te.substBlock args 0) := by
-  sorry
+  obtain ⟨hsc, hok', hx, hr⟩ := terms_subst_many_ok ho.store he hv h
+  have hu : t'.u = en.t.u := ScopeOnly.u hsc
+  have hl : ArenaExtends en.t.u.levels t'.u.levels := by rw [hu]; exact .refl _
+  obtain ⟨hinv', ho', hX⟩ := hinv.term_step hF ho
+    (lv := en.locals) (lb := en.local_binders) (xs := []) (by simp) hok'
+    (by rw [hu]; exact ho.levels) (ho.inst.scope_grow hsc hx) hx hl
+  exact ⟨QuotePost.of_terms hinv' ho' hx hl hX, hr⟩
 
 /-- `Checker::bind` as a checker step, while the checker has locals. -/
 theorem checker_bind_post {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {vars : Slice U32} {body r : U32}
@@ -130,7 +136,15 @@ theorem checker_bind_post {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {vars 
     (hrb : RawTermDenotes (termCell ck.en.t.scope) body rb)
     (h : check.Checker.bind ck vars body lambda = Result.ok (r, ck')) :
     QuotePost rows G Δ ck.en ck'.en G ∧ RawTermDenotes (termCell ck'.en.t.scope) r (bindRaw lambda xs rb) := by
-  sorry
+  obtain ⟨tb, hck, hsc⟩ := checker_bind_scope h
+  obtain ⟨t', rfl, hok', hx, hu, hr⟩ := checker_bind_ok ho.store hfor hsmall hrb h
+  have htb : tb = t' := (congrArg (fun c : check.Checker => c.en.t) hck).symm
+  subst tb
+  have hl : ArenaExtends ck.en.t.u.levels t'.u.levels := by rw [hu]; exact .refl _
+  obtain ⟨hinv', ho', hX⟩ := hinv.term_step nativeAuthorizedFrame ho
+    (lv := ck.en.locals) (lb := ck.en.local_binders) (xs := []) (by simp) hok'
+    (by rw [hu]; exact ho.levels) (ho.inst.scope_grow hsc hx) hx hl
+  exact ⟨QuotePost.of_terms hinv' ho' hx hl hX, hr⟩
 
 theorem checker_bind_gadgets {ck ck' : check.Checker} {vars : Slice U32} {body r : U32} {lambda : Bool}
     (h : check.Checker.bind ck vars body lambda = Result.ok (r, ck')) : ck'.gadgets = ck.gadgets := by
@@ -554,7 +568,21 @@ theorem CtorCert.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {ck0 ck' ck'
     (hloc : ∃ added, ck''.en.locals.val = ck'.en.locals.val ++ added)
     (he : ck''.en.env = ck'.en.env) (hc : ck''.en.context = ck'.en.context) :
     CtorCert rows W' T' Δ ck0 ck'' c inds params levels ul fields shapes := by
-  sorry
+  obtain ⟨i0, xs, qsF, rfF, bodyF, rbF, hi0, ⟨τ, u, hR1, hR2⟩, hrun, hsub, htele, hbF, idx, indices, ind, rr,
+    hrr, hind, hname, hhead, hlen, hpar, hidx, havoid, hindep, hge, hcnt, hctor⟩ := h
+  refine ⟨i0, xs, qsF, rfF, bodyF, rbF, hi0, ⟨τ, u, hR1.mono hX hg, hR2.mono hX hg⟩, hrun.grow hn hloc, hsub,
+    htele.mono hn.cells (fun _ _ _ _ hp => hp.mono hX hg hn hl hloc he hc), hbF.mono hn.cells, idx, indices, ind, rr, hrr, hind,
+    hname, hhead, hlen, hpar.imp (fun _ _ h => h.mono hn.cells), hidx.imp (fun _ _ h => h.mono hn.cells), havoid, ?_, hge,
+    hcnt, hctor⟩
+  intro x hx raw hraw y hy j hj
+  obtain ⟨r0, hr0⟩ := forall₂_mem_left hidx hx
+  obtain rfl := RawTermDenotes.functional hraw (hr0.mono hn.cells)
+  obtain ⟨q, hq⟩ := forall₂_mem_left hrun.1 (hsub y hy)
+  obtain ⟨_, _, hcy, _, _⟩ := hq
+  have hj' := hn.cells _ _ hcy
+  rw [hj] at hj'
+  cases hj'
+  exact hindep x hx raw hr0 y hy _ hcy
 
 /-! ### The constructor -/
 
