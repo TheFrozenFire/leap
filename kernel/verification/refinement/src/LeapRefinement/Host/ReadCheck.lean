@@ -344,16 +344,16 @@ partial def values (ty : Expr) : MetaM (Option (Array Expr)) := do
     out := out ++ vs
   return some out
 
-/-- The site constructors whose whole family `emb : S → Site` covers, for an inductive `S` without parameters or
-indices: a constructor of `S` that `emb` maps, at fresh arguments and with the kernel's full transparency, to a site
-constructor applied to exactly those arguments in order covers that constructor's family; and a site constructor whose
-parameters are all of finite types is covered when every one of its instances is the image of an instance of `S`. -/
 /-- The site type of the host instance `inst`: the inductive `Leap.Host.I.Site` names, through its abbreviations. -/
 def instSiteType (inst : Name) : MetaM Name := do
   let t ← withTransparency .all <| whnf (mkConst (`Leap.Host ++ inst ++ `Site))
   let some n := t.constName? | throwError "the site type of {inst} is no inductive: {t}"
   return n
 
+/-- The site constructors whose whole family `emb : S → Site` covers, for an inductive `S` without parameters or
+indices: a constructor of `S` that `emb` maps, at fresh arguments and with the kernel's full transparency, to a site
+constructor applied to exactly those arguments in order covers that constructor's family; and a site constructor whose
+parameters are all of finite types is covered when every one of its instances is the image of an instance of `S`. -/
 def coveredFamilies (inst : Name) (emb : Expr) : MetaM NameSet := do
   let .forallE _ dom _ _ ← whnf (← inferType emb) | throwError "{emb} is not a function"
   let .const d _ := (← whnf dom).getAppFn | throwError "the domain of {emb} is not an inductive type"
