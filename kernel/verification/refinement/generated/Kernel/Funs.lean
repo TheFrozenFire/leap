@@ -11264,7 +11264,7 @@ def table.Lossy.insert
     then
       let self1 ← table.Lossy.grow self
       let i4 ← lift (Std.Usize.wrapping_add self1.inserted 1#usize)
-      let i5 ← table.Lossy.idx { self1 with inserted := i4 } key
+      let i5 ← table.Lossy.idx ({ self1 with inserted := i4 } : table.Lossy BITS) key
       let i6 ← lift (core.convert.num.FromU64U32.from self1.epoch)
       let i7 ← lift (Std.UScalar.wrapping_shl_IScalar i6 32#i32)
       let i8 ← lift (core.convert.num.FromU64U32.from value)
@@ -11276,7 +11276,7 @@ def table.Lossy.insert
       ok { self1 with slots := v, inserted := i4 }
     else
       let i4 ← lift (Std.Usize.wrapping_add self.inserted 1#usize)
-      let i5 ← table.Lossy.idx { self with inserted := i4 } key
+      let i5 ← table.Lossy.idx ({ self with inserted := i4 } : table.Lossy BITS) key
       let i6 ← lift (core.convert.num.FromU64U32.from self.epoch)
       let i7 ← lift (Std.UScalar.wrapping_shl_IScalar i6 32#i32)
       let i8 ← lift (core.convert.num.FromU64U32.from value)

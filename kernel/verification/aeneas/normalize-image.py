@@ -200,6 +200,9 @@ if args.fix_codegen:
         '  next_back :=\n    alloc.vec.into_iter.IntoIter.Insts.CoreIterTraitsDouble_endedDoubleEndedIterator.next_back\n}',
         '  next_back :=\n    @alloc.vec.into_iter.IntoIter.Insts.CoreIterTraitsDouble_endedDoubleEndedIterator.next_back T A\n}',
     )
+    # A structure update passed straight to `Lossy::idx` (the table whose `inserted` an insert just counted) leaves the
+    # update's type parameter unknown; the update names its type.
+    f = re.sub(r'table\.Lossy\.idx \{ (\w+) with ([^}]*) \}', r'table.Lossy.idx ({ \1 with \2 } : table.Lossy BITS)', f)
     funs_path.write_text(f)
 
     for ext_name in ('FunsExternal.lean', 'FunsExternal_Template.lean'):
