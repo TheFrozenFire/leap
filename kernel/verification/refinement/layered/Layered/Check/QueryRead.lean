@@ -419,7 +419,52 @@ theorem infer_under_zero_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {r
               L.E[.nil] ⊢ e₀ ≡ e₂ : T) ∧
             ∀ T₂, ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) w T₂ →
               L.E[.nil] ⊢ T ≡ T₂ : .sort u) := by
-  sorry
+  obtain ⟨ready, store, t, s, ck, ck', start, passes, hq, hinf, hlv, hw, hout⟩ := infer_under_zero_frame hn h
+  refine ⟨ready, store, s, t, ck, ck', start, passes, hq, hinf, hw, hout, ?_⟩
+  intro G hok hlw hinst hE hK hNat hst _
+  obtain ⟨G', Δ, hinv, ho, -, -, ht, henv, hctx, hkn, hloc, hpar, hus0, -, -⟩ :=
+    query_checker_ok (rows := rows) hq hok hlw hinst hE hK hNat hst
+  obtain ⟨G'', hqp, hlocs, -, hwl, hmot⟩ := infer_sound hF hinv ho hus0 hinf
+  have hT1 : inp'.t = ck'.en.t := by rw [hout]
+  have hd : ck.en.d.val = 0 := by rw [hq.d]; rfl
+  refine ⟨hqp.env.trans henv, hqp.context.trans hctx, hqp.known.trans hkn, ht ▸ hqp.xN, ht ▸ hqp.xL,
+    hT1, by rw [hT1]; exact hqp.outer.store, by rw [hT1]; exact hqp.outer.levels,
+    by rw [hT1]; exact hqp.outer.inst, { Δ with locals := G''.locals Δ.context }, ?_⟩
+  intro L hL hps hus
+  obtain ⟨raw, hraw⟩ := hqp.outer.decodes hwl
+  have hlvIn : TermLevelsIn (engineWorld ck'.en) Δ.params w := by
+    rw [← hqp.inv.frame.params]; exact check_levels_termLevelsIn hraw hlv
+  have hm := hmot g
+  rw [hd] at hm
+  let Δ' : Ctx := { Δ with locals := G''.locals Δ.context }
+  have hFree0 : FreeMapAgrees (VarMap.empty : VarMap L.ζ L.ps.length 0).loc (fun _ => none) Subst.id :=
+    ⟨(fun _ _ h => by cases h), (fun _ _ h => by cases h)⟩
+  have hPart0 : LocalsPartialOK (engineWorld ck'.en) L .nil (VarMap.empty : VarMap L.ζ L.ps.length 0) Δ'.locals :=
+    fun _ _ _ _ h => by cases h
+  have hβ0 : RigidDomBelow (VarMap.empty : VarMap L.ζ L.ps.length 0).rigid 0 := fun _ h => absurd rfl h
+  have hfr : QuoteFrame (engineWorld ck'.en) L Δ' 0
+      (.nil : Metalean.Ctx L.ζ L.ps.length 0 0) VarMap.empty .nil (fun _ => none) Subst.id :=
+    ⟨.nil, .nil, fun v => v.elim0, hFree0, hPart0, hβ0, ⟨Nat.le_refl 0, fun _ _ hj => absurd hj (by omega)⟩⟩
+  have hLoc0 : LocalsOK (engineWorld ck'.en) L .nil (VarMap.empty : VarMap L.ζ L.ps.length 0) Δ'.locals := by
+    refine ⟨fun lid l hl => ?_, hPart0⟩
+    obtain ⟨_, hget, -⟩ := hqp.inv.extra.openLocals lid l hl
+    rw [hlocs, hloc] at hget
+    simp at hget
+  obtain ⟨e', T', hde, hpte, hty, hun, r', hdr, hptr, hEq, huniq⟩ := hm (engineWorld ck'.en) G''.locals Δ' L
+    (WorldExtends.refl _) (fun _ _ _ h => h) ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl⟩ hL (hps.trans hpar.symm) hus
+    hlvIn .nil VarMap.empty .nil (fun _ => none) Subst.id hfr hLoc0 (fun v => v.elim0)
+    (fun i hi => absurd hi (Nat.not_lt_zero _))
+  rw [Expr.subst_id] at hty
+  obtain ⟨u, hTu⟩ := Defeq.regular hty
+  have hTr := hEq _ hTu
+  rw [Expr.subst_id] at hTr
+  refine ⟨e', r', u, hde, hpte, hdr, hptr, Defeq.defeqDF hTr hty, Defeq.right hTr, fun e₂ he₂ => ?_,
+    fun T₂ hT₂ => ?_⟩
+  · have h1 := hun e₂ he₂
+    rw [Expr.subst_id, Expr.subst_id] at h1
+    exact Defeq.defeqDF hTr h1
+  · have h1 := huniq T₂ hT₂ _ hTu
+    rwa [Expr.subst_id, Expr.subst_id] at h1
 
 #print axioms infer_under_zero_sound
 
