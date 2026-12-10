@@ -286,9 +286,11 @@ theorem has_recursive_ctor_domains (t : term.Terms) :
   exact ⟨hkeep, hdoms⟩
 
 /-- `inductive::has_recursive_ctor` (`inductive.rs:1179-1186`): when it reports no recursive
-constructor, no leading Π domain of any constructor type has an occurrence of `names`. -/
+constructor, no leading Π domain of any constructor type has an occurrence of `names`. Every constructor type denotes
+a term: the walk starts from all of them, and `view_node` reads a literal or constant tag without decoding it. -/
 theorem has_recursive_ctor_false {t : term.Terms} {ev : env.Environment}
     {ctors : Slice inductive.Ctor} {names : Slice U32} (hw : TermStoreWF t.scope)
+    (hden : ∀ c ∈ ctors.val, ∃ raw, RawTermDenotes (termCell t.scope) c.d.ty raw)
     (h : inductive.has_recursive_ctor t ev ctors names = Result.ok false) :
     ∀ c ∈ ctors.val, ∀ raw, RawTermDenotes (termCell t.scope) c.d.ty raw → ∀ a ∈ piDoms raw,
       ¬ Occ names.val (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = Result.ok true)

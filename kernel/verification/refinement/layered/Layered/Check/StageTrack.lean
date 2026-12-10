@@ -59,14 +59,6 @@ theorem CacheTrack.replace {cap inp out : parse.Input} {d : env.Decl} (T : Cache
   exact ⟨T.cache, T.route, T.unpacked, ⟨rows0, _, hr0, hrw', S'⟩,
     T.tables.congr hn hm hk hint, by rw [hm]; exact T.flat, T.context, T.views, T.generations⟩
 
-/-- An accepted `Input::insert_decl` is an accepted `Environment::insert` of the same row: both wrap the row in an `Arc`
-and call `insert_arc`, and the refresh after a spelling does not change the environment. Route: unfold both sides to
-`insert_arc`; `refresh_context_progress` for the spelling branch's record. -/
-theorem insert_decl_env {inp out : parse.Input} {d : env.Decl}
-    (h : parse.Input.insert_decl inp d = Result.ok (.Ok (), out)) :
-    env.Environment.insert inp.env d = Result.ok (.Ok (), out.env) := by
-  sorry
-
 /-- `Input::insert_decl_arc` (`parse.rs`) keeps the cache tracked, from the same capture or, when it refreshes the
 context after inserting a spelling, from a fresh capture at its output with the same spelling lookups. Route: split on
 the insert's verdict and `is_spelling` (it reads only `names`, which the insert keeps). A refused insert leaves the
@@ -473,7 +465,47 @@ theorem declare_loop_present : ∀ (iter : core.slice.iter.Iter env.Decl) (inp :
     inductive.declare_loop iter inp = Result.ok res → res.1 = .Ok () → ∀ rows, EnvRows inp.env rows →
     ∃ rows', EnvRows res.2.env rows' ∧ (∀ n, (rows n).isSome → (rows' n).isSome) ∧
       ∀ d ∈ sliceRest iter, (rows' d.name).isSome := by
-  sorry
+  partial_induct inductive.declare_loop
+  intro loop ih iter inp res h hok rows hrows
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  obtain ⟨hnx, hrest⟩ := slice_next_rest hnext
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases o with
+  | none =>
+    cases Result.ok_injective h
+    have hnil : sliceRest iter = [] := by
+      cases hr : sliceRest iter with
+      | nil => rfl
+      | cons _ _ => rw [hr] at hnx; simp at hnx
+    rw [hnil]
+    exact ⟨rows, hrows, fun _ h => h, fun _ h => by cases h⟩
+  | some d =>
+    simp only at h
+    obtain ⟨d1, hd1, hA⟩ := bind_eq_ok h
+    obtain ⟨⟨r, input1⟩, hins, hB⟩ := bind_eq_ok hA
+    try simp only [Aeneas.Std.uncurry_apply_pair] at hB
+    have := decl_clone_eq hd1
+    subst d1
+    cases r with
+    | Err _ => cases Result.ok_injective hB; cases hok
+    | Ok u =>
+      cases u
+      have hins' := insert_decl_env hins
+      obtain ⟨-, htab, -⟩ := env_insert_rows hrows hins'
+      obtain ⟨rows', h1, h2, h3⟩ := ih iter1 input1 res hB hok _ htab
+      have hcons : sliceRest iter = d :: sliceRest iter1 := by
+        cases hr : sliceRest iter with
+        | nil => rw [hr] at hnx; simp at hnx
+        | cons x xs => rw [hr] at hnx hrest; simp at hnx; rw [hnx, hrest]; rfl
+      have hgrow : ∀ n, (rows n).isSome → (Function.update rows d.name (some d) n).isSome := fun n hn => by
+        by_cases he : n = d.name
+        · rw [he, Function.update_self]; rfl
+        · rw [Function.update_of_ne he]; exact hn
+      refine ⟨rows', h1, fun n hn => h2 n (hgrow n hn), fun x hx => ?_⟩
+      rw [hcons] at hx
+      rcases List.mem_cons.mp hx with rfl | hx
+      · exact h2 _ (by rw [Function.update_self]; rfl)
+      · exact h3 x hx
 
 /-- After `inductive::declare` every declared row is present. -/
 theorem declare_present {inp out : parse.Input} {decls : Slice env.Decl} {rows : U32 → Option env.Decl}
