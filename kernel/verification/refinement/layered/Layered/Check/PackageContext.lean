@@ -266,7 +266,7 @@ theorem spelling_returns {inp : parse.Input} {rows : U32 → Option env.Decl}
 /-- At the input's context, positive reserved slots have the same names as in the live environment. -/
 theorem input_context_envOK {inp : parse.Input} {ctx : synthetic.Context} {t : term.Terms} {rows}
     (live : EnvOK t inp.env synthetic.Context.LIVE rows) (cache : CachedContextOK inp)
-    (unpacked : inp.env.name_map.flat = none) (route : SpellingRouteTotal inp)
+    (names : NameMapTotal inp.env) (route : SpellingRouteTotal inp)
     (capture : parse.views.Input.context inp = Result.ok ctx) : EnvOK t inp.env ctx rows := by
   sorry
 

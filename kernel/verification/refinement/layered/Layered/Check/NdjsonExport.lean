@@ -30,7 +30,7 @@ theorem inductive_add_export_step
     (hokI : StoreOK input.t.u.levels input.t.scope) (hlwI : LevelArenaWF input.t.u.levels)
     (hinstI : InstOK input.t) (hEI : EnvOK input.t input.env synthetic.Context.LIVE rows)
     (hKI : nbe.Known.new input.env synthetic.Context.LIVE = Result.ok kn)
-    (hstI : StoreInvAt input.t input.env kn input.checks) (hntI : NameTablesOK input.env)
+    (hstI : StoreInvAt synthetic.Context.LIVE input.t input.env kn input.checks) (hntI : NameTablesOK input.env)
     (hT : IngestTablesOK input) (hV : VisibleOK input)
     (hdcI : DepClosed input) (h : inductive.add input v = Result.ok (.Ok (), out))
     (hKOut : nbe.Known.new out.env synthetic.Context.LIVE = Result.ok knOut)

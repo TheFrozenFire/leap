@@ -366,19 +366,20 @@ new one gets a fresh name and its display text, which is none of the known const
 name tables stay consistent, the known constants are unchanged, native authorization persists, and the
 recursor names are interned names whose texts are not reserved. -/
 def RecursorNamesFrame : Prop :=
+  ∀ (ctx : synthetic.Context),
   ∀ (inp inp' : parse.Input) (names : Slice U32) (recnames : alloc.vec.Vec U32), NameTablesOK inp.env →
     inductive.reserved_recursor_names inp names = Result.ok (recnames, inp') →
-    nbe.Known.new inp'.env synthetic.Context.LIVE = nbe.Known.new inp.env synthetic.Context.LIVE ∧
+    nbe.Known.new inp'.env ctx = nbe.Known.new inp.env ctx ∧
     NameTablesOK inp'.env ∧
     (∀ rn ∈ recnames.val, rn.val < arenaLen inp'.env.names ∧
       ∀ text, arenaCell inp'.env.names rn.val = some text → text ∉ reservedTexts) ∧
     ∀ (t t' : term.Terms) (rs rs' : U32 → Option env.Decl) (m : U32),
-      StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → EnvOK t inp.env synthetic.Context.LIVE rs →
-      EnvOK t' inp'.env synthetic.Context.LIVE rs' →
+      StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → EnvOK t inp.env ctx rs →
+      EnvOK t' inp'.env ctx rs' →
       TermArenasExtend t.scope t'.scope → ArenaExtends t.u.levels t'.u.levels →
       (∀ m d, rs m = some d → rs' m = some d) →
-      NativeMatch t inp.env synthetic.Context.LIVE m →
-      NativeMatch t' inp'.env synthetic.Context.LIVE m
+      NativeMatch t inp.env ctx m →
+      NativeMatch t' inp'.env ctx m
 
 /-- A recursor name: an interned name whose text is not reserved. -/
 def RecGood (ev : env.Environment) (rn : U32) : Prop :=
@@ -521,15 +522,16 @@ theorem reserved_recursor_names_route {inp inp' : parse.Input} {names : Slice U3
 /-- `inductive::reserved_recursor_names` keeps native authorization: interning the recursor names over
 consistent name tables leaves an authorized name authorized over grown terms and rows. -/
 def RecursorNamesAuthFrame : Prop :=
+  ∀ (ctx : synthetic.Context),
   ∀ (inp inp' : parse.Input) (names : Slice U32) (recnames : alloc.vec.Vec U32), NameTablesOK inp.env →
     inductive.reserved_recursor_names inp names = Result.ok (recnames, inp') →
     ∀ (t t' : term.Terms) (rs rs' : U32 → Option env.Decl) (m : U32),
-      StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → EnvOK t inp.env synthetic.Context.LIVE rs →
-      EnvOK t' inp'.env synthetic.Context.LIVE rs' →
+      StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → EnvOK t inp.env ctx rs →
+      EnvOK t' inp'.env ctx rs' →
       TermArenasExtend t.scope t'.scope → ArenaExtends t.u.levels t'.u.levels →
       (∀ m d, rs m = some d → rs' m = some d) →
-      NativeMatch t inp.env synthetic.Context.LIVE m →
-      NativeMatch t' inp'.env synthetic.Context.LIVE m
+      NativeMatch t inp.env ctx m →
+      NativeMatch t' inp'.env ctx m
 
 theorem recursorNamesAuthFrame : RecursorNamesAuthFrame := by
   sorry
@@ -565,24 +567,24 @@ theorem recursorNamesFrame_of (hRA : RecursorNamesAuthFrame) : RecursorNamesFram
 
 /-- The world of an engine over the environment with the recursor names interned extends the world of
 the same engine over the environment before. -/
-theorem recursor_names_world (hRN : RecursorNamesFrame) {rows : U32 → Option env.Decl}
+theorem recursor_names_world {ctx : synthetic.Context} (hRN : RecursorNamesFrame) {rows : U32 → Option env.Decl}
     {inp inp' : parse.Input} {names : Slice U32} {recnames : alloc.vec.Vec U32}
     (hnt : NameTablesOK inp.env) (h : inductive.reserved_recursor_names inp names = Result.ok (recnames, inp'))
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
-    (hE : EnvOK inp.t inp.env synthetic.Context.LIVE rows) {en : nbe.Engine} (ht : en.t = inp.t)
-    (hev : en.env = inp'.env) (hctx : en.context = synthetic.Context.LIVE) :
+    (hE : EnvOK inp.t inp.env ctx rows) {en : nbe.Engine} (ht : en.t = inp.t)
+    (hev : en.env = inp'.env) (hctx : en.context = ctx) :
     WorldExtends (engineWorld { en with env := inp.env }) (engineWorld en) := by
   sorry
 
 /-- The store invariant carries across the interning of the recursor names. -/
-theorem StoreInvAt.recursor_names (hRN : RecursorNamesFrame) {rows : U32 → Option env.Decl}
+theorem StoreInvAt.recursor_names {ctx : synthetic.Context} (hRN : RecursorNamesFrame) {rows : U32 → Option env.Decl}
     {inp inp' : parse.Input} {names : Slice U32} {recnames : alloc.vec.Vec U32} {kn : nbe.Known} {s : nbe.Store}
     (hnt : NameTablesOK inp.env) (h : inductive.reserved_recursor_names inp names = Result.ok (recnames, inp'))
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
-    (hE : EnvOK inp.t inp.env synthetic.Context.LIVE rows) (hst : StoreInvAt inp.t inp.env kn s)
-    (hv : VerdictsOK inp.t inp.env synthetic.Context.LIVE inp.package_verdicts.2) :
-    VerdictsOK inp.t inp'.env synthetic.Context.LIVE inp.package_verdicts.2 ∧
-    StoreInvAt inp.t inp'.env kn s := by
+    (hE : EnvOK inp.t inp.env ctx rows) (hst : StoreInvAt ctx inp.t inp.env kn s)
+    (hv : VerdictsOK inp.t inp.env ctx inp.package_verdicts.2) :
+    VerdictsOK inp.t inp'.env ctx inp.package_verdicts.2 ∧
+    StoreInvAt ctx inp.t inp'.env kn s := by
   sorry
 
 /-- `builtins::validate` (`builtins.rs:68-137`) grows the term store, keeping its invariants: it checks a
@@ -625,11 +627,11 @@ theorem check_block_with_store_loop_mem :
   sorry
 
 /-- The world of an engine over grown terms extends the world of the same engine over the terms before. -/
-theorem terms_grow_world (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl} {t t' : term.Terms}
+theorem terms_grow_world {ctx : synthetic.Context} (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl} {t t' : term.Terms}
     {ev : env.Environment} (hok : StoreOK t.u.levels t.scope) (hlw : LevelArenaWF t.u.levels)
-    (hE : EnvOK t ev synthetic.Context.LIVE rows) (hE' : EnvOK t' ev synthetic.Context.LIVE rows)
+    (hE : EnvOK t ev ctx rows) (hE' : EnvOK t' ev ctx rows)
     (hxN : TermArenasExtend t.scope t'.scope) (hxL : ArenaExtends t.u.levels t'.u.levels)
-    {en : nbe.Engine} (ht : en.t = t') (hev : en.env = ev) (hctx : en.context = synthetic.Context.LIVE) :
+    {en : nbe.Engine} (ht : en.t = t') (hev : en.env = ev) (hctx : en.context = ctx) :
     WorldExtends (engineWorld { en with t := t }) (engineWorld en) :=
   engineWorld_extends_grow (by rw [ht]; exact hxN) (by rw [ht]; exact hxL) (by rw [hev]; exact hE.table)
     (by rw [hev]; exact hE'.table) (fun _ _ h => h) (by rw [hev]; exact hE.namesWF) (by rw [hev]; exact hE'.namesWF)
@@ -642,11 +644,11 @@ theorem terms_grow_world (hF : NativeAuthorizedFrame) {rows : U32 → Option env
       exact ha)
 
 /-- A store invariant at every live engine survives the growth of the terms. -/
-theorem StoreInvAt.terms_grow (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl} {t t' : term.Terms}
+theorem StoreInvAt.terms_grow {ctx : synthetic.Context} (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl} {t t' : term.Terms}
     {ev : env.Environment} {kn : nbe.Known} {s : nbe.Store} (hok : StoreOK t.u.levels t.scope)
-    (hlw : LevelArenaWF t.u.levels) (hE : EnvOK t ev synthetic.Context.LIVE rows)
-    (hE' : EnvOK t' ev synthetic.Context.LIVE rows) (hxN : TermArenasExtend t.scope t'.scope)
-    (hxL : ArenaExtends t.u.levels t'.u.levels) (h : StoreInvAt t ev kn s) : StoreInvAt t' ev kn s := by
+    (hlw : LevelArenaWF t.u.levels) (hE : EnvOK t ev ctx rows)
+    (hE' : EnvOK t' ev ctx rows) (hxN : TermArenasExtend t.scope t'.scope)
+    (hxL : ArenaExtends t.u.levels t'.u.levels) (h : StoreInvAt ctx t ev kn s) : StoreInvAt ctx t' ev kn s := by
   intro en ht hev hctx hkn
   obtain ⟨G, hG⟩ := h { en with t := t } rfl hev hctx hkn
   have hfun : nbe.View.name (engineView en) = nbe.View.name (engineView { en with t := t }) := funext fun n => by

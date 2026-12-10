@@ -39,13 +39,13 @@ include hF in
 /-- The second phase of `generate_inner` (`inductive.rs:1020-1035`): a checker continuing from the first
 phase's locals over the environment with the formers, at the captured context `ctx` and the selected store
 `s`, checks the constructors, which are declared. -/
-theorem generate_phase2 {rows1 : U32 → Option env.Decl}
+theorem generate_phase2 {ctxW : synthetic.Context} {rows1 : U32 → Option env.Decl}
     {ck1 : check.Checker} {G1 : Ghost} {Δ1 : Ctx} {inp : parse.Input} {rest : nbe.Store} {ctx : synthetic.Context}
     {s : nbe.Store} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {params levels names : Slice U32} {np : Usize} {v : alloc.vec.Vec U32}
     {unsafe_ : Bool}
     (hinv1 : Inv (engineWorld ck1.en) G1 Δ1 ck1.en) (ho1 : OuterOK rows ck1.en)
-    (hEL : EnvOK ck1.en.t inp.env synthetic.Context.LIVE rows1) (hE1 : EnvOK ck1.en.t inp.env ctx rows1)
+    (hEL : EnvOK ck1.en.t inp.env ctxW rows1) (hE1 : EnvOK ck1.en.t inp.env ctx rows1)
     (hsub1 : ∀ n d, rows n = some d → rows1 n = some d)
     (hnames : ArenaExtends ck1.en.env.names inp.env.names)
     {kn2 : nbe.Known} (hkn : nbe.Known.new inp.env ctx = Result.ok kn2) (hKO : KnownOK inp.env ctx kn2)
@@ -198,14 +198,14 @@ theorem ctorRaw_of_certs {W : World} {T : LocalTable} {Δ : Ctx} {ck' : check.Ch
 
 /-- The eliminator universe of a family that may eliminate into any sort (`inductive.rs:1049-1056`):
 a fresh universe name, interned into the environment, and its level, interned into the term store. -/
-theorem elim_universe_ok {rows' : U32 → Option env.Decl} {t t' : term.Terms} {ev ev' : env.Environment}
+theorem elim_universe_ok {ctx : synthetic.Context} {rows' : U32 → Option env.Decl} {t t' : term.Terms} {ev ev' : env.Environment}
     {ps : Slice U32} {n elim : U32}
     (hok : StoreOK t.u.levels t.scope) (hlw : LevelArenaWF t.u.levels) (hinst : InstOK t)
-    (hE : EnvOK t ev synthetic.Context.LIVE rows') (hfu : inductive.fresh_universe ev ps = Result.ok (n, ev'))
+    (hE : EnvOK t ev ctx rows') (hfu : inductive.fresh_universe ev ps = Result.ok (n, ev'))
     (hl : term.Terms.level t (level_ast.Univ.Param n) = Result.ok (elim, t')) :
     StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧ t'.scope = t.scope ∧
       ArenaExtends t.u.levels t'.u.levels ∧ arenaCell t'.u.levels elim.val = some (level_ast.Univ.Param n) ∧
-      EnvOK t' ev' synthetic.Context.LIVE rows' ∧ ArenaExtends ev.names ev'.names := by
+      EnvOK t' ev' ctx rows' ∧ ArenaExtends ev.names ev'.names := by
   sorry
 
 /-- The fourth phase of `generate_inner` (`inductive.rs:1057-1060`): a fresh checker over the term store
@@ -244,11 +244,11 @@ theorem generate_phase4 {rows2 : U32 → Option env.Decl} {ck5 : check.Checker} 
 without their rules, the computation rules are checked, and the rules are installed, resetting the
 checking store but its verdict map and key, whose positive entries come from the store handed to the phase or
 the input's base verdicts. -/
-theorem generate_phase5 (hccr : ComputationRulesFrame) {rows2 : U32 → Option env.Decl} {inpD : parse.Input}
+theorem generate_phase5 {ctx : synthetic.Context} (hccr : ComputationRulesFrame) {rows2 : U32 → Option env.Decl} {inpD : parse.Input}
     {t9 : term.Terms} {e : env.Environment} {decls : Slice env.Decl}
     {v2 : alloc.vec.Vec env.Decl} {inp3 inp4 inp5 : parse.Input}
     (hok9 : StoreOK t9.u.levels t9.scope) (hlw9 : LevelArenaWF t9.u.levels) (hinst9 : InstOK t9)
-    (hE9 : EnvOK t9 e synthetic.Context.LIVE rows2) (hrows : ∀ d ∈ decls.val, RowOK t9 e d)
+    (hE9 : EnvOK t9 e ctx rows2) (hrows : ∀ d ∈ decls.val, RowOK t9 e d)
     (hwr : inductive.without_rules decls = Result.ok v2)
     (htD : inpD.t = t9) (heD : inpD.env = e)
     (hdc : inductive.declare inpD (alloc.vec.Vec.deref v2) = Result.ok (.Ok (), inp3))
@@ -263,7 +263,7 @@ theorem generate_phase5 (hccr : ComputationRulesFrame) {rows2 : U32 → Option e
       (∀ (n : U32) (d0 : env.Decl), rows2 n = some d0 →
         (decls.val.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows2) n
           = some d0) ∧
-      EnvOK inp5.t inp5.env synthetic.Context.LIVE
+      EnvOK inp5.t inp5.env ctx
         (decls.val.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows2) ∧
       VerdictsFrom checks5 checks inpD.base_verdicts ∧
       inp5 = { inpD with t := inp5.t, env := inp5.env } := by
@@ -332,11 +332,11 @@ theorem declOut_rowOK {self : inductive.Recursors} {inds : List inductive.Ind}
 
 include hF in
 /-- `inductive::generate_inner` (`inductive.rs:991-1085`) on a non-nested block, along the calls of its run (`generate_inner_calls`). The input's cached context was captured fresh (`T`), its checking store and base verdicts hold their receipts, and its checking store satisfies the store invariant at the cached context. Each stage captures the context: the first capture returns the cached one, and every stage entry keeps a clean cache (`CacheTracked`), so each stage checker runs at a captured context whose known constants resolve as recorded and whose reserved `Nat` constructors are safe rows. A stage reuses the previous checker's store exactly when the two contexts share a generation, which makes them one context; otherwise its store starts afresh in its own world. Over an input whose term store and environment satisfy the invariants, the formers are checked and declared (phase 1), the constructors are checked and declared (phase 2), and whether the family eliminates only into `Prop` is decided (phase 3), with their certificates. The recursors' checker satisfies the premises of `recursor_declarations_ok` and runs `recursor_declarations` to the generated rows, whose types and rule right-hand sides are closed; the output's term store and environment satisfy the invariants, the positive verdicts of its checking store come from the input's checking store or its base verdicts, each under a key equal to the output's (`VerdictsFrom`), its name keys extend the input's, and its environment holds exactly the input's rows, the formers', the constructors' and the generated recursors'. -/
-theorem generate_inner_ok (hauth : AuthorizedMono) (hccr : ComputationRulesFrame)
+theorem generate_inner_ok {ctx : synthetic.Context} (hauth : AuthorizedMono) (hccr : ComputationRulesFrame)
     {inp : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice U32}
     {G : Ghost}
     (hokI : StoreOK inp.t.u.levels inp.t.scope) (hlwI : LevelArenaWF inp.t.u.levels) (hinstI : InstOK inp.t)
-    (hEI : EnvOK inp.t inp.env synthetic.Context.LIVE rows)
+    (hEI : EnvOK inp.t inp.env ctx rows)
     (hntI : NameTablesOK inp.env)
     (htys : ∀ i ∈ inds.val, i.d.ty.val < termLen inp.t.scope)
     (hctys : ∀ c ∈ ctors.val, c.d.ty.val < termLen inp.t.scope)
