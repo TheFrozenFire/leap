@@ -18,6 +18,8 @@ open Layered.Terms Layered.Check
 
 namespace Layered.Stateful
 
+open Leap.Refinement.Fixpoint
+
 /-- The importer reads `src` and its target is a sound, name-bounded extension of `t₀`. -/
 structure ImporterOK (names : verified_arena.Arena (alloc.sync.Arc Str)) (src t₀ : term.Terms)
     (imp : error.Importer) : Prop where
@@ -25,6 +27,15 @@ structure ImporterOK (names : verified_arena.Arena (alloc.sync.Arc Str)) (src t�
   target : TermsPhysOK imp.target
   targetNames : TermNamesIn imp.target names
   grows : TermsPrefix t₀ imp.target
+
+private theorem array_index_usize_eq {α : Type} {n : Usize} {a : Array α n} {i : Usize} {x : α}
+    (h : a.index_usize i = Result.ok x) : a.val[i.val]? = some x := by
+  unfold Array.index_usize at h
+  split at h
+  · exact (vis_not_ok h).elim
+  · rename_i y hy
+    cases Result.ok_injective h
+    simpa using hy
 
 /-- A node `Storage::unpack` returns keeps the names of the store's cells. Route: `unpack` reads the
 packed cell at `e` (`arenaCell_of_index`), so `e` is in range and `termCell sc e` is some `m`
@@ -35,7 +46,72 @@ theorem unpack_cellNames {N : Nat} {L : verified_arena.Arena level_ast.Univ}
     {sc : scope_backend.Storage} {e : U32} {n : expr_ast.Node}
     (hok : StoreOK L sc) (hn : AllCellNames N sc)
     (h : scope_backend.Storage.unpack sc e = .ok n) : CellNamesIn N n := by
-  sorry
+  unfold scope_backend.Storage.unpack at h
+  simp only [lift, bind_ok] at h
+  obtain ⟨p, hp, h⟩ := bind_eq_ok h
+  have hcell : arenaCell sc.packed e.val = some p := by
+    have := arenaCell_of_index (α := scope_backend.PackedNode) hp
+    rwa [cast_usize_val] at this
+  have hlt : e.val < termLen sc := hok.terms.store.packed.some_lt hcell
+  obtain ⟨raw, hraw⟩ := hok.terms.decodes e hlt
+  obtain ⟨m, hm⟩ : ∃ m, termCell sc e.val = some m := by
+    cases hraw <;> exact ⟨_, ‹termCell sc e.val = some _›⟩
+  have hnm : CellNamesIn N m := hn e.val m hm
+  unfold termCell at hm
+  simp only [hcell, Option.bind_eq_bind, Option.bind_some] at hm
+  unfold scope_backend.Storage.unpack_packed scope_backend.PackedNode.decode_view at h
+  cases hk : p.kind <;> simp only [hk, bind_ok] at h hm ⊢
+  case Bound | Free | «Sort» | App | Lam | Pi =>
+    cases Result.ok_injective h
+    trivial
+  case Const =>
+    obtain ⟨us, _, h⟩ := bind_eq_ok h
+    simp only [smallvec.SmallVec.into_vec, bind_ok] at h
+    obtain ⟨ua, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    obtain ⟨ls, -, hm⟩ := Option.bind_eq_some_iff.mp hm
+    obtain ⟨us', -, hm⟩ := Option.bind_eq_some_iff.mp hm
+    cases Option.some.inj hm
+    exact hnm
+  case Let =>
+    obtain ⟨nv, hnv, h⟩ := bind_eq_ok h
+    obtain ⟨a, _, hnv⟩ := bind_eq_ok hnv
+    obtain ⟨v, _, hnv⟩ := bind_eq_ok hnv
+    obtain ⟨b, _, hnv⟩ := bind_eq_ok hnv
+    cases Result.ok_injective hnv
+    cases Result.ok_injective h
+    trivial
+  case Proj =>
+    obtain ⟨nv, hnv, h⟩ := bind_eq_ok h
+    obtain ⟨a, ha, hnv⟩ := bind_eq_ok hnv
+    obtain ⟨v, hv, hnv⟩ := bind_eq_ok hnv
+    obtain ⟨b, hb, hnv⟩ := bind_eq_ok hnv
+    cases Result.ok_injective hnv
+    cases Result.ok_injective h
+    unfold scope_backend.Storage.unpack_packed.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once at ha
+    simp only [lift, bind_ok] at ha
+    have hx := arenaCell_of_index (a := sc.extra) ha
+    rw [cast_usize_val] at hx
+    have h0 := array_index_usize_eq hv
+    have h1 := array_index_usize_eq hb
+    have hz0 : (0#usize).val = 0 := rfl
+    have hz1 : (1#usize).val = 1 := rfl
+    rw [hz0] at h0
+    rw [hz1] at h1
+    rw [hx] at hm
+    dsimp only [Option.bind] at hm
+    rw [h0] at hm
+    dsimp only [Option.bind] at hm
+    rw [h1] at hm
+    simp only [Option.bind_some] at hm
+    cases Option.some.inj hm
+    exact hnm
+  case Nat | Str =>
+    obtain ⟨a, _, h⟩ := bind_eq_ok h
+    obtain ⟨a1, _, h⟩ := bind_eq_ok h
+    obtain ⟨a2, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    trivial
 
 /-- The level import loop keeps `ImporterOK`. Route: `partial_induct error.Importer.level_loop`; a
 `ready` entry writes `node1` with `term.Universes.level` into the target (as `terms_level_phys_frame`
