@@ -28,13 +28,14 @@ The text has not been compiled. Lean references are to the proof trunk `4a07cef1
    - The universal proof is over a run of the simple host. At each prefix index `i ≤ tr.length`, `σ_i.inputs iid : Option Input` is the state of `iid` in the simple host's state after the first `i` steps. A step whose call targets another input leaves `σ_i.inputs iid` unchanged, the caller may drop handles between two steps (`AfterDrops`), and `InputId`s are allocated monotonically (never reused after drop). That the calls of a real, concurrent run, taken in the order they return, form such a run is layer (B) of 1.3 and no part of this file.
    - Inventory coverage (`InventoryModeled`, `E/Calls.lean:831`: every kernel entry leap's elaborator and CLI invoke belongs to the call alphabet) is not part of this theorem: it is a decidable property of the release build, checked at milestone 6's alphabet.
 
-4. **Witnesses:** concrete runs on the reference host of the two 4-call transcripts of `NonVacuous` (building `D : Type := Prop`, accepted on flush; building `D : Prop := Prop`, refused on flush). They belong to `kernel_non_vacuous` (1.3 (C)) and are not an output of the per-call simulation.
+4. **Witnesses:** concrete runs on the reference host of the two transcripts of `NonVacuous` (`Statement/Soundness.lean`): seven events that build `D : Type := Prop`, declare it and flush `Ok`, and five events that build `D : Prop := Prop`, declare it `Ok` and get `Err` from `flush`. They belong to `kernel_non_vacuous` (1.3 (C)) and are not an output of the per-call simulation.
 
 ### 1.2 Target theorem
 
 The universal statement is `SoundTranscript tr` ([kernel-end-statement-leap.md](kernel-end-statement-leap.md) §1.4; `Statement/Soundness.lean`). This file proves it for every run `tr` of the simple host, under the standard-library laws `lib : StdLibraryLaws` (`pure_kernel_sound`, layer (A) of 1.3); layers (B) and (C) carry it to real runs. Unfolded, it asks for an `ms : Nat → InputId → Meaning` satisfying `Readable tr ms` and an `envAt : (i : Nat) → i ≤ tr.length → InputId → Σ ζ, Σ E : Env ζ, Roles E` such that:
-1. At every `i ≤ tr.length` and `iid`: `EnvWF`, `Realizes (E i hi iid) (ρ i hi iid) (accepted (tr.take i) ms iid)`, `AnswerHolds` for every prior event `j < i` on `iid` with `SinceLastRollback tr j i`, and per-part consistency (`∀ ds', ds'.Sublist (accepted …) → DepClosed (accepted …) ds' → StandardAxioms ds' → ∃ E' ρ', EnvWF E' ∧ Realizes E' ρ' ds' ∧ Consistent E'`).
-2. Between any `i₀ ≤ i` with `NoRollbackBetween tr iid i₀ i`: `EnvExtends (E i₀ hi₀ iid) (ρ i₀ hi₀ iid) (E i hi iid) (ρ i hi iid)`.
+1. At every `i ≤ tr.length` and `iid`: `EnvWF`, `Realizes (E i hi iid) (ρ i hi iid) (accepted (tr.take i) ms iid)`, `InspectAnswerHolds` at that environment for every earlier event `j < i` on `iid` with `SinceLastRollback tr j i`, and per-part consistency (`∀ ds', ds'.Sublist (accepted …) → DepClosed (accepted …) ds' → StandardAxioms ds' → ∃ E' ρ', EnvWF E' ∧ Realizes E' ρ' ds' ∧ Consistent E'`).
+2. For every event `j < tr.length`: `QueryAnswerHolds` at the environment of prefix `j + 1` of the event's input. Each query is answered at the state right after it, independently of later prefixes.
+3. Between any `i₀ ≤ i` with `NoRollbackBetween tr iid i₀ i`: `EnvExtends (E i₀ hi₀ iid) (ρ i₀ hi₀ iid) (E i hi iid) (ρ i hi iid)`.
 
 ### 1.3 The three layers
 
