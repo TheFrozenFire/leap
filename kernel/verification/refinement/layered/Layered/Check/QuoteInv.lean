@@ -197,6 +197,12 @@ theorem OuterOK.decodes {en : nbe.Engine} (ho : OuterOK rows en) {e : U32}
     (he : e.val < termLen en.t.scope) : ∃ raw, RawTermDenotes (termCell en.t.scope) e raw :=
   ho.store.terms.decodes e he
 
+/-- A handle below the term arena's length reads a decoded cell. Route: `ho.decodes he`, then the first
+step of `RawTermDenotes` reads `termCell` at `e`. -/
+theorem OuterOK.cell {en : nbe.Engine} (ho : OuterOK rows en) {e : U32}
+    (he : e.val < termLen en.t.scope) : ∃ n, termCell en.t.scope e.val = some n := by
+  sorry
+
 /-- `Terms::node` as a quoting step. -/
 theorem QuotePost.node (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {en : nbe.Engine}
     {n : expr_ast.Node} {i : U32} {t' : term.Terms} {r : RawTerm}
