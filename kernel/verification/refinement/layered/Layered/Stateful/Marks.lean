@@ -775,6 +775,85 @@ theorem rep_phys_after_refused_query {s : parse.Input} {t' : term.Terms}
       @DenotesTerm.mono, @DenotesLevel.mono, @DenotesName.mono, @ExprFp.mono, @List.Forall₂.imp,
       @RawTermDenotes.mono, @hNM, @hLv] with [hext, hFpa, hcells']
 
+/-! ### What each component of `Rep` becomes across a checkpoint, a commit and a rollback -/
+
+/-- `checkpoint_after_flush` on a quiescent input keeps the caches: the terms are a frozen copy with
+the same cells, the environment opens a journal frame on an agreeing copy, and the index maps and
+module views begin a frame. -/
+theorem rep_caches_checkpoint {s s' : parse.Input} {g : RepGhost} {owner : Option U64}
+    {cp : parse.transaction.Checkpoint}
+    (hp : RepPhys s g.rows) (hc : RepCaches s g) (hquiesc : s.jobs.val = [])
+    (hcall : parse.transaction.Input.checkpoint_after_flush s owner = .ok (.Ok cp, s')) :
+    RepCaches s' g := by
+  sorry
+
+/-- The input `checkpoint_after_flush` returns, with the checkpoint it records and the environment
+before the call, is a well-formed mark `n` frames deep. -/
+theorem markOK_checkpoint {s s' : parse.Input} {g : RepGhost} {n : Nat} {owner : Option U64}
+    {cp : parse.transaction.Checkpoint} {tid : TokenId}
+    (hp : RepPhys s g.rows) (hc : RepCaches s g) (hv : ViewsIdle s n) (hquiesc : s.jobs.val = [])
+    (htf : s.transaction_failed = false)
+    (hcall : parse.transaction.Input.checkpoint_after_flush s owner = .ok (.Ok cp, s')) :
+    MarkOK n ⟨s', cp, tid, s.env, g.rows⟩ := by
+  sorry
+
+/-- `checkpoint_after_flush` keeps the rows and what they denote. -/
+theorem repRows_checkpoint {s s' : parse.Input} {k : Model.K} {g : RepGhost} {owner : Option U64}
+    {cp : parse.transaction.Checkpoint}
+    (hp : RepPhys s g.rows) (hr : RepRows s k g)
+    (hcall : parse.transaction.Input.checkpoint_after_flush s owner = .ok (.Ok cp, s')) :
+    RepRows s' k g := by
+  sorry
+
+/-- `flush` on a quiescent input that returns `Ok` keeps `Rep`, both arenas ways, and an empty queue. -/
+theorem rep_flush_quiescent {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    (hrep : Rep s k g ctr) (hquiesc : s.jobs.val = [])
+    (hcall : parse.Input.flush s = .ok (.Ok (), s')) :
+    Rep s' k g ctr ∧ ArenasExtend s s' ∧ ArenasExtend s' s ∧ s'.jobs.val = [] := by
+  sorry
+
+/-- `commit_checkpoint` of the innermost mark on a quiescent input closes one frame of the
+environment journal, the index maps and the module views, and pops that mark. -/
+theorem repMarks_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {rest : List SavedMark}
+    {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
+    (hp : RepPhys s rows)
+    (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
+    (hquiesc : s.jobs.val = [])
+    (hcall : parse.transaction.Input.commit_checkpoint s m.cp = .ok (.Ok (), s')) :
+    RepMarks s' { k with marks := krest } ⟨rows, rest⟩ ctr := by
+  sorry
+
+/-- `rollback` to the innermost mark `m` restores the caches from `m`'s: the rewound terms read
+`m.inpC`'s cells, the environment agrees with `m.inpC`'s, the dependency marks are `m.inpC`'s, the
+queue and pooled stores are cleared, and `refresh_context` rebuilds the context. -/
+theorem rep_caches_rollback {s s' : parse.Input} {k : Model.K} {m : SavedMark}
+    {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
+    (hp : RepPhysFailed s rows)
+    (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
+    (hc : RepCachesFailed s)
+    (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
+    RepCaches s' ⟨m.rowsC, rest⟩ := by
+  sorry
+
+/-- `rollback` to the innermost mark `m` gives `m.inpC`'s rows over the entries before its cut. -/
+theorem repRows_rollback {s s' : parse.Input} {k : Model.K} {m : SavedMark}
+    {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
+    (hp : RepPhysFailed s rows)
+    (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
+    (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
+    RepRows s' ⟨k.entries.take cut, krest, false⟩ ⟨m.rowsC, rest⟩ := by
+  sorry
+
+/-- `rollback` to the innermost mark `m` pops it: the outer marks stay well-formed over the
+restored input, and its journal, index maps and views have one frame fewer. -/
+theorem repMarks_rollback {s s' : parse.Input} {k : Model.K} {m : SavedMark}
+    {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
+    (hp : RepPhysFailed s rows)
+    (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
+    (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
+    RepMarks s' ⟨k.entries.take cut, krest, false⟩ ⟨m.rowsC, rest⟩ ctr := by
+  sorry
+
 /-! ### `checkpoint`, `commit_checkpoint`, and `rollback` frames -/
 
 /-- `checkpoint_after_flush` on a flushed unpoisoned input (`s.jobs.val = []`) with a checkpoint
