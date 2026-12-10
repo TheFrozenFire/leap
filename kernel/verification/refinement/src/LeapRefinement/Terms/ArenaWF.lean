@@ -238,8 +238,8 @@ theorem arenaVals_of_inMemory {α : Type} [ArenaRecord α] {a : verified_arena.A
 
 /-- A well-formed arena with no mapped prefix and a representable length is in memory. -/
 theorem InMemoryArenaWF.of_wf {α : Type} [ArenaRecord α] {a : verified_arena.Arena α} (h : ArenaWF a)
-    (hflat : a.base.flat = none) (hbound : arenaLen a ≤ Usize.max) : InMemoryArenaWF a := by
-  sorry
+    (hflat : a.base.flat = none) (hbound : arenaLen a ≤ Usize.max) : InMemoryArenaWF a :=
+  ⟨hflat, (h.base.memLen hflat).symm, hbound⟩
 
 /-- `verified_arena.Arena.push` on a well-formed arena, in memory or mapped: it stays well formed,
 extends the arena by one cell holding `value`, and keeps every other cell. -/
@@ -330,5 +330,12 @@ theorem arenaLen_le_of_extends_wf {α : Type} [ArenaRecord α] {a b : verified_a
   have hxb := hx _ _ hxa
   rw [hb.past _ (Nat.le_refl _)] at hxb
   cases hxb
+
+/-- A cell that reads lies below the arena's length. -/
+theorem ArenaWF.some_lt {α : Type} [ArenaRecord α] {a : verified_arena.Arena α} (h : ArenaWF a)
+    {i : Nat} {x : α} (hx : arenaCell a i = some x) : i < arenaLen a := by
+  by_contra hge
+  rw [h.past i (Nat.le_of_not_lt hge)] at hx
+  cases hx
 
 end Leap.Refinement.Terms
