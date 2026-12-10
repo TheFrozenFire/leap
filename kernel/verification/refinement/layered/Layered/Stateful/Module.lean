@@ -533,6 +533,13 @@ inductive ViewNamePlacement : Model.Name → Model.Name → Prop where
   | num {d a} (p : ViewNamePlacement d a) (i : Nat) :
       ViewNamePlacement (.num d i) (.num a i)
 
+/-- The committed display for a writer-owned direct copy of a fixed name. -/
+def WriterFixedCopyDisplay (s : parse.Input) (k : Model.KM) (modIdx : Model.ModIdx)
+    (rows : U32 → Option env.Decl) : Prop :=
+  ∀ h d cn, rows h = some d → DenotesName s h cn → k.ownerOf cn = some modIdx →
+    ∀ fn ∈ Model.fixedNames, Model.IsCopyOf fn cn →
+      ∃ disp, lookupModU32 s.views.copy_of h = .ok (some disp) ∧ DenotesName s disp fn
+
 /-- Full view-layer simulation invariant replacing `ViewsIdle` (`stateful-layer-m6.md` §5.1):
 ties `s.root` and all 23 fields of `s.views` (`ModuleViews`, `OwnerMap`, `MappedArtifactRows`,
 module registry, `native_modules`/`native_indices`, `artifacts`, `owners`, active view & closures,
@@ -661,6 +668,8 @@ structure RepViews (s : parse.Input) (k : Model.KM) (rows : U32 → Option env.D
   maskOwners : ∀ v, k.view = some v →
     ∀ m ∈ k.masked, k.ownerOf m.actualName ≠ some v.module
   fixedUnrelocated : Model.FixedNamesUnrelocated k
+  writerDisplay : ∀ v, k.view = some v → (k.nativeNameOf v.module).isSome →
+    WriterFixedCopyDisplay s k v.module rows
 
 /-- Checkpoint mark invariant for module-layer inputs (`RepM` / `RepMFailed`): identical to
 `MarkOK` in `Rep.lean` except that it uses `RepPacked` (allowing flat-backed storage) and drops
@@ -686,6 +695,44 @@ structure MarkOKM (depth : Nat) (m : SavedMark) : Prop where
     m.cp.views.next_row = m.inpC.views.next_row ∧
     m.cp.views.blocks.val = m.inpC.views.installed_blocks.val.length
 
+/-- The live overlay journal restores the saved maps, in checkpoint order, over one flat base. -/
+def ViewMapJournaled {K V : Type} [DecidableEq K]
+    (field : parse.views.ModuleViews → storage.Map K V)
+    (mv : parse.views.ModuleViews) (marks : List SavedMark) : Prop :=
+  Journaled (field mv) (marks.reverse.map fun m => mapSnap (field m.inpC.views)) ∧
+  ∀ m ∈ marks, (field mv).flat = (field m.inpC.views).flat
+
+/-- Each pop of the packed owner journal restores the owner and declaration-row lookups
+of the corresponding checkpoint. Marks are innermost first. -/
+def OwnerJournaled (owners : storage.packed.OwnerMap) : List SavedMark → Prop
+  | [] => owners.undo = none
+  | m :: rest =>
+    ∃ restored, storage.packed.OwnerMap.rollback owners = .ok restored ∧
+      restored.base = m.inpC.views.owners.base ∧ restored.len = m.inpC.views.owners.len ∧
+      (∀ h, storage.packed.OwnerMap.lookup_entry restored h =
+        storage.packed.OwnerMap.lookup_entry m.inpC.views.owners h) ∧
+      OwnerJournaled restored rest
+
+/-- Reads in the saved prefix agree for both local and mapped view arrays. -/
+def ViewArrayPrefix {T : Type} (inst : storage.PageRecord T)
+    (saved live : storage.Base T) : Prop :=
+  saved.len.val ≤ live.len.val ∧ ∀ i : Usize, i.val < saved.len.val →
+    storage.Base.get inst live i = storage.Base.get inst saved i
+
+/-- Checkpointed view data used by the truncations and retained fields in ModuleViews.rollback. -/
+structure ViewPrefixes (saved live : parse.views.ModuleViews) : Prop where
+  lengths : saved.names.len = saved.closures.len ∧ saved.parents.len = saved.closures.len ∧
+    saved.identities.len = saved.closures.len
+  closures : ViewArrayPrefix alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord saved.closures live.closures
+  names : ViewArrayPrefix alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord saved.names live.names
+  parents : ViewArrayPrefix alloc.vec.VecU32.Insts.Leap_kernelStoragePageRecord saved.parents live.parents
+  identities : ViewArrayPrefix core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord
+    saved.identities live.identities
+  repeated : ViewArrayPrefix U32.Insts.Leap_kernelStoragePageRecord saved.repeated live.repeated
+  blocks : live.installed_blocks.val.take saved.installed_blocks.val.length = saved.installed_blocks.val
+  active : saved.current.isSome → live.direct_imports = saved.direct_imports ∧
+    live.partial_definitions = saved.partial_definitions
+
 /-- Module-layer transaction and checkpoint-mark invariant replacing `RepMarks` inside `RepM` /
 `RepMFailed`: omits `ViewsIdle` (replaced by `RepViews`) and uses `MarkOKM` so root inputs and
 active module views are satisfiable. -/
@@ -698,6 +745,13 @@ structure RepMarksM (s : parse.Input) (k : Model.KM) (g : RepGhost) (ctr : Nat) 
   parents : ∀ i m, g.marks[i]? = some m → m.cp.parent = g.marks[i + 1]?.map (·.cp.owner)
   owners : (g.marks.map (·.cp.owner)).Nodup ∧ ∀ m ∈ g.marks, m.cp.owner.val ≤ ctr
   journaled : EnvJournaled s.env (g.marks.reverse.map (·.e0))
+  modules : ViewMapJournaled (·.modules) s.views g.marks
+  ordinals : ViewMapJournaled (·.ordinals_by_name) s.views g.marks
+  artifacts : ViewMapJournaled (·.artifacts) s.views g.marks
+  copies : ViewMapJournaled (·.copies) s.views g.marks
+  copyOf : ViewMapJournaled (·.copy_of) s.views g.marks
+  ownerUndo : OwnerJournaled s.views.owners g.marks
+  viewChain : (g.marks.reverse.map (·.inpC.views) ++ [s.views]).Pairwise ViewPrefixes
   chain : (g.marks.reverse.map (·.inpC.t) ++ [s.t]).Pairwise TermsPrefix
   nameChain : (g.marks.reverse.map (·.inpC.env) ++ [s.env]).Pairwise NamesPrefix
   depUndo : ∀ m ∈ g.marks, DepUndoAt s m
@@ -1733,9 +1787,8 @@ def STermRefsAllocated (enc : parse.artifact.arena.Encoder) (ownNames : List U32
   | .const r _ =>
       match r with
       | .self i => i < ownNames.length
-      | .dep slot row => ∃ art h, enc.imported.val[slot]? = some art ∧
-          storage.packed.MappedArtifactRows.declaration art.rows
-            ⟨BitVec.ofNat System.Platform.numBits row⟩ = .ok (some h)
+      | .dep slot row => ∃ art h, ∃ i : Usize, enc.imported.val[slot]? = some art ∧
+          i.val = row ∧ storage.packed.MappedArtifactRows.declaration art.rows i = .ok (some h)
   | .app f a => STermRefsAllocated enc ownNames f ∧ STermRefsAllocated enc ownNames a
   | .lam d b | .pi d b => STermRefsAllocated enc ownNames d ∧ STermRefsAllocated enc ownNames b
   | .letE ty v b =>
@@ -1744,9 +1797,8 @@ def STermRefsAllocated (enc : parse.artifact.arena.Encoder) (ownNames : List U32
   | .proj r _ subj =>
       (match r with
       | .self i => i < ownNames.length
-      | .dep slot row => ∃ art h, enc.imported.val[slot]? = some art ∧
-          storage.packed.MappedArtifactRows.declaration art.rows
-            ⟨BitVec.ofNat System.Platform.numBits row⟩ = .ok (some h)) ∧
+      | .dep slot row => ∃ art h, ∃ i : Usize, enc.imported.val[slot]? = some art ∧
+          i.val = row ∧ storage.packed.MappedArtifactRows.declaration art.rows i = .ok (some h)) ∧
       STermRefsAllocated enc ownNames subj
 
 /-- Post-inner-commit, pre-publication view invariant for encoding module `M`:
@@ -1828,6 +1880,7 @@ structure RepViewsPrePublish (s : parse.Input) (k : Model.KM) (M : Model.ModuleA
   effectiveBackward : ∀ r ∈ k.effectiveRows,
     ∃ h raw, DenotesName s h r.name ∧ rows h = some raw ∧ DenotesRow s raw r
   fixedUnrelocated : Model.FixedNamesUnrelocated k
+  writerDisplay : WriterFixedCopyDisplay s k M.index rows
 
 /-- Model-level pre-publication state relation: `k` is the post-inner-commit state obtained from a
 valid (`KM.Inv`) pre-commit state `kPre` whose active view is `M` and whose top two marks are
@@ -1861,18 +1914,10 @@ structure RepMPrePublish (s : parse.Input) (k : Model.KM) (M : Model.ModuleArg)
   caches : RepCaches s g
   jobs : RepJobs s k.toK g
 
-/-- Writer pre-encode transition (`artifact/mod.rs:276-280`): from a represented pre-commit state
-`RepM s k g ctr` with `Model.KM.Inv k`, active view `M`, and top `(modInner, modOuter)` marks
-matching `mcp`, taking `s.views.installed_blocks` and committing the inner `mcp.module`
-checkpoint via `commit_artifact_checkpoint` produces either:
-- on `.Ok ()`: `k' = { k.flushed with view := none, masked := [], marks := mOut :: ms }`
-  (explicitly tied to the caller's `k` so `SectionOf k' M σ` = `SectionOf k.flushed M σ` and
-  `nativeNameOf`/`artifactOf` are preserved), `ArenasExtend s s'`, `PrePublishInv k' M`,
-  `RepMPrePublish s' k' M g' ctr` with `g'.rows = g.rows` and `s'.views.artifacts = s.views.artifacts`,
-  the surviving outer `mcp.publication` mark, and exact block-handle alignment for
-  `s.views.installed_blocks`, directly supplying all premises of `artifact_encode_sim`;
-- on `.Err err`: `s'.transaction_failed = false`, with `mcp.module` rolled back and the outer
-  `mcp.publication` mark valid (`RepM s' kErr gErr ctr`) for `rollback s' mcp.publication`. -/
+/-- Taking the writer's blocks and committing its inner checkpoint preserves artifact lookups and
+the captured block rows. Masked rows are restored to their saved declarations. On success the
+encoder receives the pre-publication representation. On either result, rolling back the outer
+publication checkpoint restores the represented input. -/
 theorem commit_module_inner_for_encode_sim {s s' : parse.Input} {k : Model.KM} {g : RepGhost}
     {ctr : Nat} {M : Model.ModuleArg} {mcp : parse.artifact.ModuleCheckpoint}
     {mIn mOut : Model.Mark} {ms : List Model.Mark}
@@ -1880,6 +1925,7 @@ theorem commit_module_inner_for_encode_sim {s s' : parse.Input} {k : Model.KM} {
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
     (hwork : FlushWorkerContracts s k.toK g)
+    (hnative : k.nativeNameOf M.index = some M.name)
     (hview : ∃ v, k.view = some v ∧ v.module = M.index ∧ v.root = false ∧
       (∀ o, o ∈ v.closure ↔ o ∈ Model.closureOf k M))
     (hmarks : k.marks = mIn :: mOut :: ms ∧ g.marks = smIn :: smOut :: srest ∧
