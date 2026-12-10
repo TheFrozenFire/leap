@@ -22,7 +22,7 @@ variable {t : term.Terms}
 /-! ### Reading nodes and levels -/
 
 /-- A `Const` view names the packed node it decoded. -/
-private theorem const_view_node {s : scope_backend.Storage} {e nm : U32} {empty : Bool}
+theorem const_view_node {s : scope_backend.Storage} {e nm : U32} {empty : Bool}
     (h : scope_backend.Storage.view_node s e = .ok (.Const nm empty)) :
     ∃ p, arenaCell s.packed e.val = some p ∧ p.kind = .Const ∧ p.a = nm ∧
       (empty = true → p.b = 0#u32) := by
@@ -40,7 +40,7 @@ private theorem const_view_node {s : scope_backend.Storage} {e nm : U32} {empty 
     cases Result.ok_injective h
 
 /-- A `Const` view with no universe arguments names a constant cell with none. -/
-private theorem const_view_empty {s : scope_backend.Storage} {e nm : U32}
+theorem const_view_empty {s : scope_backend.Storage} {e nm : U32}
     (h : scope_backend.Storage.view_node s e = .ok (.Const nm true)) :
     termCell s e.val = some (.Const nm none) := by
   obtain ⟨p, read, kind, hn, empty⟩ := const_view_node h
@@ -49,7 +49,7 @@ private theorem const_view_empty {s : scope_backend.Storage} {e nm : U32}
   rfl
 
 /-- A constant-argument read names the term cell's constant and its arguments. -/
-private theorem const_view_args {s : scope_backend.Storage} {e nm : U32} {empty : Bool}
+theorem const_view_args {s : scope_backend.Storage} {e nm : U32} {empty : Bool}
     {us : smallvec.SmallVec (Array U32 4#usize) U32}
     (wf : TermStoreWF s) (h : scope_backend.Storage.view_node s e = .ok (.Const nm empty))
     (read : scope_backend.Storage.const_universe_args s e = .ok us) :
