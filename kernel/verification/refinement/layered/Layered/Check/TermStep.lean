@@ -5,6 +5,7 @@ import Layered.Check.EnvOKSteps
 import Layered.Check.WorldPrefix
 import Layered.Nbe.Physical.WorldTransport
 import Layered.Stateful.Reframe
+import Layered.Check.WorldMatches
 
 /-!
 # The Engine Invariant across Term Store Writes
@@ -38,7 +39,7 @@ structure OuterOK (rows : U32 → Option env.Decl) (en : nbe.Engine) : Prop wher
 
 theorem OuterOK.world {rows : U32 → Option env.Decl} {en : nbe.Engine} (h : OuterOK rows en) :
     WorldMatches (engineWorld en) en := by
-  sorry
+  exact engineWorld_matches h.store h.levels h.nodes h.declMeta h.env h.known h.nat
 
 /-- The world of an engine reads only its terms, environment, context and known constants. -/
 theorem engineWorld_congr {en en' : nbe.Engine} (ht : en'.t = en.t) (henv : en'.env = en.env)
@@ -57,14 +58,28 @@ theorem NativeAuthorizedFrame.authorized_iff (hF : NativeAuthorizedFrame) {rows 
     (hxL : ArenaExtends en.t.u.levels en'.t.u.levels) (henv : en'.env = en.env)
     (hctx : en'.context = en.context) (n : U32) :
     (engineWorld en').authorized n ↔ (engineWorld en).authorized n := by
-  sorry
+  have hname : nbe.View.name (engineView en') = nbe.View.name (engineView en) :=
+    funext fun _ => view_name_env (show (engineView en').env = (engineView en).env from henv)
+  have hnm := hF en.t en'.t en.env en.context rows n ho.store ho.levels ho.env hxN hxL
+  unfold engineWorld
+  dsimp only
+  rw [hname, henv, hctx]
+  exact and_congr_right fun _ => hnm
 
 /-- The world of an engine and `OuterOK` survive an engine call, which keeps the terms, environment,
 context, known constants, overlays and checker locals. -/
 theorem OuterOK.of_post {rows : U32 → Option env.Decl} {W : World} {G G' : Ghost} {Δ : Ctx}
     {en en' : nbe.Engine} (ho : OuterOK rows en) (hp : EnginePost W G Δ en en' G') :
     OuterOK rows en' ∧ engineWorld en' = engineWorld en := by
-  sorry
+  have hW : engineWorld en' = engineWorld en :=
+    engineWorld_congr hp.sameT hp.sameEnv hp.sameSynContext hp.sameKnown
+  have hnodes : NodeOverlayOK en' :=
+    ⟨fun k x h => by rw [hp.samePacked] at h; rw [hp.sameT]; exact ho.nodes.1 k x h,
+      fun k x h => by rw [hp.sameExtra] at h; rw [hp.sameT]; exact ho.nodes.2 k x h⟩
+  refine ⟨⟨by rw [hp.sameT]; exact ho.store, by rw [hp.sameT]; exact ho.levels, by rw [hp.sameT]; exact ho.inst,
+    hnodes, by rw [hp.sameDeclMeta, hp.sameEnv]; exact ho.declMeta,
+    by rw [hp.sameT, hp.sameEnv, hp.sameSynContext]; exact ho.env,
+    by rw [hp.sameEnv, hp.sameSynContext, hp.sameKnown]; exact ho.known, by rw [hW]; exact ho.nat⟩, hW⟩
 
 /-- `Terms::node` writes only the term scope. -/
 theorem terms_node_scopeOnly {t t' : term.Terms} {n : expr_ast.Node} {i : U32}

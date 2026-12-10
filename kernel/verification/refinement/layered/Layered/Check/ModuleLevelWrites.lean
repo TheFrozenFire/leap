@@ -133,7 +133,128 @@ private theorem level_loop_steps (root : U32) :
       parse.artifact.arena.Encoder.level_loop pending encoder root = Result.ok (.Ok row, final) →
       LevelWriteSteps encoder final ∧ row.slot = parse.artifact.wire.SELF_SLOT ∧
         levelRowIndex final root = Result.ok row.index := by
-  sorry
+  partial_induct parse.artifact.arena.Encoder.level_loop
+  intro rec ih pending encoder row final call
+  dsimp only at call
+  obtain ⟨⟨item, stack⟩, _, call⟩ := bind_eq_ok call
+  cases item with
+  | none =>
+    obtain ⟨_, found, call⟩ := bind_eq_ok call
+    normalize_level_write call
+    cases Result.ok_injective call
+    exact ⟨.nil, rfl, found⟩
+  | some todo =>
+    rcases todo with ⟨source, ready⟩
+    obtain ⟨present, presentAt, call⟩ := bind_eq_ok call
+    cases present
+    case true =>
+      simp only [ite_true] at call
+      exact ih _ _ _ _ call
+    case false =>
+      simp only [Bool.false_eq_true, ite_false] at call
+      obtain ⟨index, cast, call⟩ := bind_eq_ok call
+      obtain ⟨node, read, call⟩ := bind_eq_ok call
+      cases ready
+      case false =>
+        simp only [Bool.false_eq_true, ite_false] at call
+        obtain ⟨_, _, call⟩ := bind_eq_ok call
+        cases node
+        all_goals normalize_level_write call
+        all_goals try exact ih _ _ _ _ call
+        case Succ =>
+          obtain ⟨_, _, call⟩ := bind_eq_ok call
+          exact ih _ _ _ _ call
+        all_goals
+          obtain ⟨_, _, call⟩ := bind_eq_ok call
+          obtain ⟨_, _, call⟩ := bind_eq_ok call
+          exact ih _ _ _ _ call
+      case true =>
+        simp only [ite_true] at call
+        obtain ⟨raw, fieldCall, call⟩ := bind_eq_ok call
+        obtain ⟨emitted, normalized, call⟩ := bind_eq_ok call
+        have fields : LevelFieldResult encoder node stack emitted := by
+          cases node
+          all_goals normalize_level_write fieldCall
+          case Zero =>
+            obtain ⟨_, tag, fieldCall⟩ := bind_eq_ok fieldCall
+            cases Result.ok_injective fieldCall
+            normalize_level_write normalized
+            cases Result.ok_injective normalized
+            exact ⟨rfl, rfl, .zero tag⟩
+          case Param =>
+            obtain ⟨⟨status, _⟩, nameCall, fieldCall⟩ := bind_eq_ok fieldCall
+            cases status with
+            | Err error =>
+              normalize_level_write fieldCall
+              cases Result.ok_injective fieldCall
+              normalize_level_write normalized
+              cases Result.ok_injective normalized
+              trivial
+            | Ok ref =>
+              normalize_level_write fieldCall
+              obtain ⟨_, tag, fieldCall⟩ := bind_eq_ok fieldCall
+              obtain ⟨_, field, fieldCall⟩ := bind_eq_ok fieldCall
+              cases Result.ok_injective fieldCall
+              normalize_level_write normalized
+              cases Result.ok_injective normalized
+              exact ⟨rfl, rfl, .param nameCall tag field⟩
+          case Succ =>
+            obtain ⟨_, tag, fieldCall⟩ := bind_eq_ok fieldCall
+            obtain ⟨_, indexed, fieldCall⟩ := bind_eq_ok fieldCall
+            obtain ⟨_, field, fieldCall⟩ := bind_eq_ok fieldCall
+            cases Result.ok_injective fieldCall
+            normalize_level_write normalized
+            cases Result.ok_injective normalized
+            exact ⟨rfl, rfl, .succ tag indexed field⟩
+          all_goals
+            cases Result.ok_injective fieldCall
+            normalize_level_write normalized
+            obtain ⟨_, tag, normalized⟩ := bind_eq_ok normalized
+            obtain ⟨_, leftIndex, normalized⟩ := bind_eq_ok normalized
+            obtain ⟨_, leftField, normalized⟩ := bind_eq_ok normalized
+            obtain ⟨_, rightIndex, normalized⟩ := bind_eq_ok normalized
+            obtain ⟨_, rightField, normalized⟩ := bind_eq_ok normalized
+            cases Result.ok_injective normalized
+            first
+            | exact ⟨rfl, rfl, .max tag leftIndex leftField rightIndex rightField⟩
+            | exact ⟨rfl, rfl, .imax tag leftIndex leftField rightIndex rightField⟩
+        rcases emitted with ⟨written, remaining, decodedNode⟩ | ⟨rejected, output⟩
+        · obtain ⟨hStack, hNode, fields⟩ := fields
+          subst decodedNode
+          subst remaining
+          normalize_level_write call
+          obtain ⟨status, counted, call⟩ := bind_eq_ok call
+          cases status with
+          | Err error =>
+            normalize_level_write call
+            cases congrArg Prod.fst (Result.ok_injective call)
+          | Ok id =>
+            try dsimp! only at call
+            obtain ⟨branch, hBranch, call⟩ := bind_eq_ok call
+            obtain ⟨flag, hFlag, call⟩ := bind_eq_ok call
+            have hParameter : levelFlag written node = Result.ok flag := by
+              have selected : levelFlagBranch written node = Result.ok branch := by
+                cases node <;> simpa [levelFlagBranch, levelChildFlag, levelRowIndex, lift,
+                  bind_ok, Aeneas.Std.bind_assoc] using hBranch
+              unfold levelFlag
+              rw [selected, bind_ok]
+              rcases branch with ⟨left, right⟩ | accepted
+              · simpa [levelChildFlag, levelRowIndex, lift, bind_ok, Aeneas.Std.bind_assoc] using hFlag
+              · exact hFlag
+            obtain ⟨parameters, flags, call⟩ := bind_eq_ok call
+            obtain ⟨levels, appended, call⟩ := bind_eq_ok call
+            obtain ⟨⟨previous, memo⟩, remember, call⟩ := bind_eq_ok call
+            normalize_level_write call
+            obtain ⟨following, slot, rootAt⟩ := ih _ _ _ _ call
+            have reads : levelNode encoder source = Result.ok node := by
+              simp only [levelNode, cast, bind_ok]; exact read
+            exact ⟨.cons presentAt reads fields (by simpa using index32_value counted) (vec_push_val appended)
+              hParameter (vec_push_val flags) remember following, slot, rootAt⟩
+        · cases rejected with
+          | Err error =>
+            normalize_level_write call
+            cases congrArg Prod.fst (Result.ok_injective call)
+          | Ok impossible => exact fields.elim
 
 /-- Successful level encoding returns the local index of its source level and
 retains the exact component writes. -/
@@ -265,7 +386,37 @@ theorem LevelWriteSteps.universe_store {before after : Encoder} (steps : LevelWr
     (wf : LevelArenaWF before.input.t.u.levels) (memo : LevelMemoSound before)
     (localOK : LocalUniversesOK before.input.t.u.levels before.rows) :
     LevelMemoSound after ∧ LocalUniversesOK after.input.t.u.levels after.rows := by
-  sorry
+  induction steps with
+  | nil => exact ⟨memo, localOK⟩
+  | @cons before written final source node id flag levels parameters previous table
+      _ sourceAt fields index appended parameter flags remembered _ ih =>
+    have writtenInput : written.input = before.input := by
+      cases fields with
+      | param named _ _ => exact (name_write_steps named).1.term_frame.1
+      | zero _ | succ _ _ _ | max _ _ _ _ _ | imax _ _ _ _ _ => rfl
+    have earlier : LocalUniversesOK written.input.t.u.levels written.rows := by
+      cases fields with
+      | param named _ _ =>
+        obtain ⟨writes, _, _⟩ := name_write_steps named
+        obtain ⟨levelAt, flagsAt, _⟩ := writes.level_frame
+        have inputAt := writes.term_frame.1
+        simpa only [LocalUniversesOK, inputAt, levelAt, flagsAt] using localOK
+      | zero _ | succ _ _ _ | max _ _ _ _ _ | imax _ _ _ _ _ => exact localOK
+    have read := sourceAt
+    simp only [levelNode, lift, bind_ok] at read
+    have cell := Leap.EndStatement.arenaCell_of_index read
+    have address : (UScalar.cast .Usize source).val = source.val := by scalar_tac
+    rw [address] at cell
+    have writtenCell : arenaCell written.input.t.u.levels source.val = some node := by rwa [writtenInput]
+    have writtenWF : LevelArenaWF written.input.t.u.levels := by rwa [writtenInput]
+    have writtenMemo := fields.memo_sound memo
+    have entry : UniverseRowOK written.input.t.u.levels source flag :=
+      ⟨(by
+        by_contra hge
+        rw [writtenWF.mem.past _ (Nat.le_of_not_lt hge)] at writtenCell
+        cases writtenCell), fun closed =>
+        levelFlag.closed writtenMemo earlier writtenCell (closed ▸ parameter)⟩
+    exact ih writtenWF (writtenMemo.append index appended flags remembered) (earlier.append appended flags entry)
 
 end
 

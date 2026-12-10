@@ -3,6 +3,8 @@ import LeapRefinement.Terms.ArenaWF
 import Layered.Stateful.Flush
 import Layered.Check.WriterDecodes
 import Model.Module.Dag
+import LeapRefinement.Image.Writer
+import LeapRefinement.Host.Transfer.Exclusive
 
 /-!
 # Milestone 6 module-views, artifact, and freeze/thaw simulation outline (`Layered.Stateful.Module`)
@@ -46,11 +48,14 @@ in `Kernel.Funs`:
      `from_image_sim`, and `load_bootstrap_mapped_sim`.
 -/
 
+noncomputable section
+
 namespace Layered.Stateful
 
-open Aeneas Aeneas.Std Kernel Leap.EndStatement Layered.Sim Layered.Check
-open Leap.Refinement.Terms (FlatBaseOK)
-  Layered.Session
+open Aeneas Aeneas.Std Kernel Leap.EndStatement Layered.Sim Layered.Check Layered.Session
+open Leap.Refinement.Terms (FlatBaseOK termLen)
+open Leap.Image (FileSink SinkFollows)
+open Leap.Host.Transfer (ArcReplyOK)
 
 /-! ### 1. M6 ABI decoding helpers -/
 
@@ -127,12 +132,12 @@ def ByteBuf.seekInst (ioErr : core.io.error.Error) : core.io.seek.Seek ByteBuf w
 
 /-- Immutable `Backing` trait object carrying a mapped flat-image byte slice. -/
 abbrev Backing :=
-  alloc.sync.Arc (Dyn (fun _dyn => core.convert.AsRef _dyn (Slice Std.U8)))
+  alloc.sync.Arc (Dyn (fun (_dyn : Type) => core.convert.AsRef _dyn (Slice Std.U8)))
 
 /-- `backing` exposes the byte slice `bytes` via its pure `AsRef<[u8]>` trait object. -/
 def BackingBytes (backing : Backing) (bytes : List UInt8) : Prop :=
-  ∃ d, alloc.sync.Arc.deref backing = .ok d ∧
-    ∃ s : Slice Std.U8, d.inst.as_ref d.value = .ok s ∧ bytesOfU8List s.val = bytes
+  ∃ s : Slice Std.U8, (alloc.sync.Arc.deref backing).inst.as_ref (alloc.sync.Arc.deref backing).value = .ok s ∧
+    bytesOfU8List s.val = bytes
 
 /-- Convert an Aeneas `parse.artifact.manifest.Provenance` into `Model.Provenance`. -/
 def provenanceOfRaw : parse.artifact.manifest.Provenance → Model.Provenance
@@ -239,7 +244,7 @@ structure FlatMapOK {K V : Type} (inst : storage.PageRecord (K × V))
       (entries.map Prod.fst).Nodup ∧
       (∀ k v, (k, v) ∈ entries →
         KernelModel.FiniteMap.lookup m.«local».contents k = none →
-        KernelModel.FiniteMap.lookup m.removed.contents k = none →
+        KernelModel.FiniteMap.lookup m.removed.map.contents k = none →
         lookup m k = .ok (some v))
   total : ∀ k, ∃ o, lookup m k = .ok o
 
@@ -604,7 +609,7 @@ structure RepMarksM (s : parse.Input) (k : Model.KM) (g : RepGhost) (ctr : Nat) 
   constant : ∀ m ∈ g.marks, m.inpC.base_verdicts = s.base_verdicts ∧
     m.inpC.root = s.root ∧ m.inpC.threads = s.threads
   model : RepMarksModel k.toK g
-  markViews : ∀ i m mk, g.marks[i]? = some m → k.marks[i]? = some mk →
+  markViews : ∀ (i : Nat) (m : SavedMark) (mk : Model.Mark), g.marks[i]? = some m → k.marks[i]? = some mk →
     m.cp.views.current.isSome = mk.view.isSome ∧
     RepViews m.inpC
       { k with
