@@ -344,6 +344,17 @@ theorem ConcurrentRuntime.disjoint (σ : ConcurrentRuntime) : DisjointLivePublic
 theorem ConcurrentRuntime.bracketed (σ : ConcurrentRuntime) : PublicWellBracketed σ.log :=
   (wellBehavedCaller_session σ.caller).2
 
+/-- A one-label prefix `pre ++ [l]` of a singleton log forces `pre = []` and `l` to be that label. -/
+private theorem prefix_singleton {p : Nat} {pre : List (Label sessionABI p)} {l x : Label sessionABI p}
+    (h : pre ++ [l] <+: [x]) : pre = [] ∧ l = x := by
+  have hlen : (pre ++ [l]).length ≤ ([x] : List (Label sessionABI p)).length := List.IsPrefix.length_le h
+  simp only [List.length_append, List.length_singleton, List.length_cons, List.length_nil] at hlen
+  have h2 : pre.length = 0 := by omega
+  have h3 : pre = [] := List.eq_nil_of_length_eq_zero h2
+  subst h3
+  have hl : [l] = [x] := by simpa using h
+  exact ⟨rfl, by simpa using hl⟩
+
 /-- Regression witness about the caller predicates only (not a replay): a caller drop of a token that no return issued is
 rejected by the caller discipline, and was accepted by the input discipline alone.
 
@@ -355,7 +366,31 @@ theorem ghost_token_drop {p : Nat} (act : Activation p) (t : TokenId) :
         [(⟨act, .dropPublic (SessionDrop.token t)⟩ : Label sessionABI p)] ∧
       DisjointLivePublic [(⟨act, .dropPublic (SessionDrop.token t)⟩ : Label sessionABI p)] ∧
       PublicWellBracketed [(⟨act, .dropPublic (SessionDrop.token t)⟩ : Label sessionABI p)] := by
-  sorry
+  have hne : ¬ Leap.Statement.WellBehavedCaller sessionDiscipline
+      [(⟨act, .dropPublic (SessionDrop.token t)⟩ : Label sessionABI p)] := by
+    rintro ⟨hbor, -⟩
+    obtain ⟨hlive, -⟩ :=
+      hbor.2 [] ⟨act, .dropPublic (SessionDrop.token t)⟩ (by simp) (SessionDrop.token t) rfl
+    obtain ⟨pre, l, post, heq, -⟩ := hlive
+    revert heq
+    cases pre <;> simp
+  refine ⟨hne, ?_, ?_⟩
+  · simp only [DisjointLivePublic]
+    refine ⟨?_, ?_⟩
+    · intro pre l hpre c args hobs
+      obtain ⟨rfl, rfl⟩ := prefix_singleton hpre
+      exact absurd hobs (by simp)
+    · intro pre l hpre id hobs act'
+      obtain ⟨rfl, rfl⟩ := prefix_singleton hpre
+      simp [OpenPublic]
+  · simp only [PublicWellBracketed]
+    refine ⟨?_, ?_⟩
+    · intro pre l hpre c args ret out hobs
+      obtain ⟨rfl, rfl⟩ := prefix_singleton hpre
+      exact absurd hobs (by simp)
+    · intro pre l hpre habi pre' l' hpre' htk
+      obtain ⟨rfl, rfl⟩ := prefix_singleton hpre
+      simp [Label.isABI] at habi
 
 /-- Regression witness about the caller predicates (not a replay: one activation `a₀` for every setup call never
 replays, since each entry takes a fresh ticket): on lane `a₀`, returning calls issue inputs `i` and `j` and token `t`
