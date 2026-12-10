@@ -1627,14 +1627,11 @@ theorem env_rollback_backing {ev ev' : env.Environment} {n : Usize}
 
 /-! ### Backing frames of the rollback steps -/
 
-theorem interner_insert_backing {K V : Type} {hh : core.hash.Hash K} {he : core.cmp.Eq K}
-    {hs : storage.StableHash K} {hc : core.clone.Clone K} {pr : storage.PageRecord (K × V)}
-    {I I' : verified_interner.Interner K V} {k : K} {v : V}
-    (h : verified_interner.Interner.insert hh he hs hc pr I k v = Result.ok I') :
-    I'.leases = I.leases ∧ I'.base.flat.isNone = I.base.flat.isNone := by
-  unfold verified_interner.Interner.insert at h
-  unwind h using [arc_exclusive_mut_eq, Leap.Image.map_insert_flat]
-  all_goals (cases Result.ok_injective h; simp_all)
+theorem interner_default_leases {K V : Type} {I : verified_interner.Interner K V}
+    (h : verified_interner.Interner.Insts.CoreDefaultDefault.default K V = Result.ok I) : I.leases = 0#usize := by
+  unfold verified_interner.Interner.Insts.CoreDefaultDefault.default at h
+  unwind h
+  all_goals (cases Result.ok_injective h; rfl)
 
 theorem interner_remove_backing {K V : Type} {hh : core.hash.Hash K} {he : core.cmp.Eq K}
     {hs : storage.StableHash K} {hc : core.clone.Clone K} {pr : storage.PageRecord (K × V)}
@@ -1666,12 +1663,83 @@ theorem termHints_clear_backing {th th' : scope_backend.TermHints} {n : Usize} {
     th'.packed = th.packed ∧ (th.heads.leases = 0#usize → th'.heads.leases = 0#usize) ∧
       (th.previous.leases = 0#usize → th'.previous.leases = 0#usize) := by
   unfold scope_backend.TermHints.clear_all_if_above at h
+  unwind h using [interner_default_leases]
+  all_goals (cases Result.ok_injective h; simp_all)
+
+theorem interner_clear_local_leases {K V : Type} {hh : core.hash.Hash K} {he : core.cmp.Eq K}
+    {hs : storage.StableHash K} {hc : core.clone.Clone K} {I I' : verified_interner.Interner K V}
+    (h : verified_interner.Interner.clear_local hh he hs hc I = Result.ok I') : I'.leases = I.leases := by
+  unfold verified_interner.Interner.clear_local at h
   unwind h
+  all_goals (cases Result.ok_injective h; rfl)
+
+theorem base_split_off_isNone {α : Type} {b b' : storage.Base α} {n : Usize} {v : alloc.vec.Vec α}
+    (h : storage.Base.split_off b n = Result.ok (v, b')) : b'.flat.isNone = b.flat.isNone := by
+  unfold storage.Base.split_off at h
+  unwind h
+  all_goals (cases Result.ok_injective h; simp_all)
+
+theorem arena_drain_from_backing {α : Type} {a a' : verified_arena.Arena α} {n : Usize}
+    {o : Option (alloc.vec.Vec α)} (h : verified_arena.Arena.drain_from a n = Result.ok (o, a')) :
+    a'.leases = a.leases ∧ a'.base.flat.isNone = a.base.flat.isNone := by
+  unfold verified_arena.Arena.drain_from at h
+  unwind h using [arc_exclusive_mut_eq, base_split_off_isNone]
+  all_goals (cases Result.ok_injective h; simp_all)
+
+theorem level_rewind_loop_backing :
+    ∀ (hints : verified_interner.Interner level_ast.Univ U32) (removed : alloc.vec.Vec level_ast.Univ)
+      (out : verified_interner.Interner level_ast.Univ U32),
+      verified_level_store.rewind_loop hints removed = Result.ok out →
+        out.leases = hints.leases ∧ out.base.flat.isNone = hints.base.flat.isNone := by
+  partial_induct verified_level_store.rewind_loop
+  intro rec ih hints removed out h
+  unwind h using [interner_remove_backing]
   all_goals first
     | (cases Result.ok_injective h; simp_all)
-    | (obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); simp_all)
-    | skip
-  all_goals (simp only [verified_interner.Interner.Insts.CoreDefaultDefault.default, lift, bind_ok] at *; simp_all)
+    | (obtain ⟨h1, h2⟩ := ih _ _ _ h; simp_all)
+
+theorem level_store_rewind_backing {src src' : verified_arena.Arena level_ast.Univ}
+    {hints hints' : verified_interner.Interner level_ast.Univ U32} {n : Usize} {b : Bool}
+    (h : verified_level_store.rewind src hints n = Result.ok (b, src', hints')) :
+    src'.leases = src.leases ∧ src'.base.flat.isNone = src.base.flat.isNone ∧
+      hints'.leases = hints.leases ∧ hints'.base.flat.isNone = hints.base.flat.isNone := by
+  unfold verified_level_store.rewind at h
+  unwind h using [arena_drain_from_backing, level_rewind_loop_backing]
+  all_goals (cases Result.ok_injective h; simp_all)
+
+theorem storage_rewind_loop_backing (sc : scope_backend.StorageCheckpoint) (k : Usize) :
+    ∀ (s : scope_backend.Storage) (id : Usize) (r : _root_.Sum scope_backend.Storage scope_backend.Storage),
+      scope_backend.Storage.rewind_loop s sc k id = Result.ok r → ∀ s', r = Sum.inr s' →
+        s'.hints.packed = s.hints.packed ∧ s'.hints.heads.leases = s.hints.heads.leases ∧
+          s'.hints.previous.leases = s.hints.previous.leases := by
+  partial_induct scope_backend.Storage.rewind_loop
+  intro rec ih s id r h s' hr
+  subst hr
+  unwind h using [termHints_pop_backing]
+  all_goals first
+    | (cases Result.ok_injective h; simp_all)
+    | (obtain ⟨h1, h2, h3⟩ := ih _ _ _ h s' rfl; simp_all)
+
+theorem storage_rewind_backing {s s' : scope_backend.Storage} {cp : scope_backend.StorageCheckpoint}
+    (h : scope_backend.Storage.rewind s cp = Result.ok (true, s')) :
+    s'.base_len = s.base_len ∧ s'.hints.packed = s.hints.packed ∧
+      (s.hints.heads.leases = 0#usize → s'.hints.heads.leases = 0#usize) ∧
+      (s.hints.previous.leases = 0#usize → s'.hints.previous.leases = 0#usize) ∧
+      s'.packed.leases = s.packed.leases ∧ s'.packed.base.flat.isNone = s.packed.base.flat.isNone ∧
+      s'.extra.leases = s.extra.leases ∧ s'.extra.base.flat.isNone = s.extra.base.flat.isNone ∧
+      s'.level_args.leases = s.level_args.leases ∧ s'.level_args.base.flat.isNone = s.level_args.base.flat.isNone ∧
+      s'.wide_masks.leases = s.wide_masks.leases ∧ s'.wide_masks.base.flat.isNone = s.wide_masks.base.flat.isNone ∧
+      s'.nats.leases = s.nats.leases ∧ s'.nats.base.flat.isNone = s.nats.base.flat.isNone ∧
+      s'.strs.leases = s.strs.leases ∧ s'.strs.base.flat.isNone = s.strs.base.flat.isNone ∧
+      s'.free_bounds.leases = s.free_bounds.leases ∧
+        s'.free_bounds.base.flat.isNone = s.free_bounds.base.flat.isNone := by
+  unfold scope_backend.Storage.rewind at h
+  unwind h using [arena_truncate_backing, termHints_clear_backing, interner_clear_local_leases,
+    storage_rewind_loop_backing]
+  all_goals first
+    | (cases Result.ok_injective h; simp_all)
+    | (obtain ⟨h1, h2, h3⟩ := ‹∀ s', _ = Sum.inr s' → _› _ rfl; cases Result.ok_injective h; simp_all)
+    | simp_all
 
 /-- `ModuleViews::begin` (`parse/views.rs`) on idle views opens one more frame and records that no
 view is current. -/
