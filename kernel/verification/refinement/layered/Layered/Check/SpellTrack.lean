@@ -24,8 +24,22 @@ theorem resolve_nonlive_env {ev ev' : env.Environment} {ctx : synthetic.Context}
 /-- A name that is not a spelling has a text that is not a kernel spelling. -/
 theorem is_spelling_false {ev : env.Environment} {n : U32} (h : synthetic.is_spelling ev n = Result.ok false) :
     ∀ text, arenaCell ev.names n.val = some text → ¬ SpellingText text := by
-  sorry
-
+  intro text hc hs
+  have hcv : (UScalar.cast .Usize n).val = n.val := by simp
+  unfold synthetic.is_spelling at h
+  simp only [env.Environment.impl.names, lift, bind_ok] at h
+  obtain ⟨o, ho, h⟩ := bind_eq_ok h
+  have hsome : o = some text := by
+    rw [← hcv] at hc
+    rw [arena_cell_try_get] at hc
+    exact Result.ok_injective (ho.symm.trans hc)
+  cases hsome
+  simp only [core.option.Option.is_some_and,
+    synthetic.is_spelling.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcStrBool.call_once, lift,
+    alloc.sync.Arc.deref, bind_ok] at h
+  obtain ⟨i, hi, -⟩ := spelling_position hs
+  rw [hi] at h
+  simp [core.option.Option.is_some] at h
 /-- Under idle views a spelling is the named row when it is present. -/
 theorem spelling_idle_rows {inp : parse.Input} {rows : U32 → Option env.Decl} (hr : EnvRows inp.env rows)
     (idle : inp.views.current = none)
@@ -33,8 +47,18 @@ theorem spelling_idle_rows {inp : parse.Input} {rows : U32 → Option env.Decl} 
       U32.Insts.Leap_kernelStorageStableHash inp.views.local = Result.ok 0#usize)
     {text : Str} {o : Option U32} (hn : nameGet inp.env text = Result.ok o) :
     parse.views.Input.spelling inp text = Result.ok (o.bind fun n => if (rows n).isSome then some n else none) := by
-  sorry
-
+  unfold parse.views.Input.spelling
+  simp only [env.Environment.impl.name_map, bind_ok]
+  rw [show storage.Map.get _ _ _ _ _ _ _ _ _ _ = Result.ok o from hn, bind_ok]
+  cases o with
+  | none => rfl
+  | some val =>
+    simp only [parse.views.Input.visible_constant, localLen, bind_ok, ↓reduceIte,
+      env.Environment.impl.decls, storage.Map.contains_key, alloc.sync.Arc.deref]
+    have row := hr.map val
+    unfold lookupDeclInMap at row
+    rw [row, bind_ok]
+    cases hrv : rows val <;> simp [hrv, parse.views.ModuleViews.visible, idle, core.bool.Bool.then_some]
 /-- Since a capture at `e0` with rows `rows0`, the environment `e` with rows `rows` keeps every spelling: the
 spelling texts name the same slots, and the row of every spelling slot is present exactly when it was. -/
 structure SpellTrack (e0 e : env.Environment) (rows0 rows : U32 → Option env.Decl) : Prop where
