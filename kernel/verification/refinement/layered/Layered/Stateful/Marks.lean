@@ -777,6 +777,67 @@ theorem rep_phys_after_refused_query {s : parse.Input} {t' : term.Terms}
 
 /-! ### What each component of `Rep` becomes across a checkpoint, a commit and a rollback -/
 
+private theorem mentionsName_mono {t t' : term.Terms}
+    (hc : ∀ i x, termCell t.scope i = some x → termCell t'.scope i = some x) {e m : U32}
+    (h : MentionsName t e m) : MentionsName t' e m := by
+  induction h with
+  | const h => exact .const (hc _ _ h)
+  | appL h _ ih => exact .appL (hc _ _ h) ih
+  | appR h _ ih => exact .appR (hc _ _ h) ih
+  | lamT h _ ih => exact .lamT (hc _ _ h) ih
+  | lamB h _ ih => exact .lamB (hc _ _ h) ih
+  | piT h _ ih => exact .piT (hc _ _ h) ih
+  | piB h _ ih => exact .piB (hc _ _ h) ih
+  | letT h _ ih => exact .letT (hc _ _ h) ih
+  | letV h _ ih => exact .letV (hc _ _ h) ih
+  | letB h _ ih => exact .letB (hc _ _ h) ih
+  | projOwner h => exact .projOwner (hc _ _ h)
+  | projArg h _ ih => exact .projArg (hc _ _ h) ih
+
+/-- `checkpoint_after_flush` keeps the physical representation, over arenas holding the same values. -/
+private theorem rep_phys_checkpoint {s s' : parse.Input} {rows : U32 → Option env.Decl} {owner : Option U64}
+    {cp : parse.transaction.Checkpoint} (hp : RepPhys s rows)
+    (hcall : parse.transaction.Input.checkpoint_after_flush s owner = .ok (.Ok cp, s')) :
+    RepPhys s' rows ∧ ArenasExtend s s' ∧ ArenasExtend s' s := by
+  obtain ⟨o, t, e, n, im, im1, im2, mark, mv, tc, deps, rfl, hfz, hbeg, -, -, -, -, -, -, rfl, rfl⟩ :=
+    checkpoint_after_flush_steps hcall
+  obtain ⟨htP, htN, hTE, hLV, -⟩ := terms_freeze_phys_frame hp.core.terms hp.core.termNames hfz
+  obtain ⟨hbk, -, hkF, hrF, hpsF, heF⟩ := env_begin_frame (rows := rows) hbeg
+  obtain ⟨hag, hwN, hwK, -⟩ := env_begin_agrees hbeg hp.core.keys.tables.1 hp.core.keys.tables.2.1
+  have hTB := terms_freeze_backing hfz
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hhp, hbl, -, -, -, -⟩ := hTB
+  have hwS := hp.core.terms.store.terms
+  have hwT := htP.store.terms
+  have hlenN : arenaLen e.names = arenaLen s.env.names := by
+    rw [← arenaVals_length hwN, ← arenaVals_length hp.core.keys.tables.1, hag.2.2.2.2.2.2.1]
+  have hpreT : TermsPrefix s.t t :=
+    ⟨by simp only [hTE.packed, List.prefix_refl], by simp only [hTE.extra, List.prefix_refl],
+      by simp only [hTE.level_args, List.prefix_refl], by simp only [hTE.wide_masks, List.prefix_refl],
+      by simp only [hTE.nats, List.prefix_refl], by simp only [hTE.strs, List.prefix_refl],
+      by simp only [hLV, List.prefix_refl]⟩
+  have hpreT' : TermsPrefix t s.t :=
+    ⟨by simp only [hTE.packed, List.prefix_refl], by simp only [hTE.extra, List.prefix_refl],
+      by simp only [hTE.level_args, List.prefix_refl], by simp only [hTE.wide_masks, List.prefix_refl],
+      by simp only [hTE.nats, List.prefix_refl], by simp only [hTE.strs, List.prefix_refl],
+      by simp only [hLV, List.prefix_refl]⟩
+  have hpreN : NamesPrefix s.env e :=
+    ⟨by simp only [hag.2.2.2.2.2.2.1, List.prefix_refl], by simp only [hag.2.2.2.2.2.2.2, List.prefix_refl]⟩
+  have hpreN' : NamesPrefix e s.env :=
+    ⟨by simp only [hag.2.2.2.2.2.2.1, List.prefix_refl], by simp only [hag.2.2.2.2.2.2.2, List.prefix_refl]⟩
+  have hpf : RepPhysFailed { s with t := t, env := e, names := im, levels := im1, exprs := im2, transaction := some o, views := mv } rows :=
+    ⟨hrF hp.core.envRows, hkF hp.core.keys, htP,
+      ⟨fun i u hu => by rw [hlenN]; exact htN.levels i u hu, fun i nd hc => by rw [hlenN]; exact htN.nodes i nd hc⟩,
+      by show EnvNamesIn rows (arenaLen e.names); rw [hlenN]; exact hp.core.envNames,
+      envHandlesIn_mono_terms hwS.store hwT.store hwS.levelsWF hwT.levelsWF hp.core.envHandles hpreT,
+      hp.core.quotValid, InputUnpacked.of_backing hp.core.unpacked hbk (terms_freeze_backing hfz),
+      ⟨hhp.trans hp.core.freshBase.1, hbl.trans hp.core.freshBase.2⟩, hbk.2.2.2.2.2.2.2.2.2.1.trans hp.core.compactNone,
+      Unleased.of_backing hp.core.unleased hbk (terms_freeze_backing hfz), hp.core.depsTail⟩
+  have hlive : EnvOK t e synthetic.Context.LIVE rows :=
+    heF t _ (hp.live.grow (hTE.symm.extends hwS.store hwT.store) hwS.levelsWF hwT.levelsWF
+      (fun i x hx => (by rw [arenaCell_eq_vals hwT.levelsWF, hLV, ← arenaCell_eq_vals hwS.levelsWF]; exact hx)))
+  exact ⟨⟨hpf, hpsF hp.partialShape, hlive⟩, arenasExtend_of_prefix_wf hp.core hpf hpreT hpreN,
+    arenasExtend_of_prefix_wf hpf hp.core hpreT' hpreN'⟩
+
 /-- `checkpoint_after_flush` on a quiescent input keeps the caches: the terms are a frozen copy with
 the same cells, the environment opens a journal frame on an agreeing copy, and the index maps and
 module views begin a frame. -/
@@ -803,7 +864,12 @@ theorem repRows_checkpoint {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ow
     (hp : RepPhys s g.rows) (hr : RepRows s k g)
     (hcall : parse.transaction.Input.checkpoint_after_flush s owner = .ok (.Ok cp, s')) :
     RepRows s' k g := by
-  sorry
+  obtain ⟨hp', hx, hx'⟩ := rep_phys_checkpoint hp hcall
+  have hmn : ∀ {e m : U32}, MentionsName s'.t e m → MentionsName s.t e m :=
+    fun h => mentionsName_mono (fun i x hc => hx'.2.2.1.node hc) h
+  reframe hr using [@DenotesRow.mono, @DenotesSig.mono, @DenotesRule.mono, @DenotesKind.mono,
+    @DenotesTerm.mono, @DenotesLevel.mono, @DenotesName.mono, @ExprFp.mono, @List.Forall₂.imp, @hmn]
+    with [hx, hp'.core.envRows]
 
 /-- `flush` on a quiescent input that returns `Ok` keeps `Rep`, both arenas ways, and an empty queue. -/
 theorem rep_flush_quiescent {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}

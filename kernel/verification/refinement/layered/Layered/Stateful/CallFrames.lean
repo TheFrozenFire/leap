@@ -1546,6 +1546,49 @@ theorem env_begin_frame {ev ev' : env.Environment} {n : Usize} {rows : U32 → O
       rw [lenN]
       exact he''.rowsNamed n d hd
 
+/-- `Environment::begin_transaction` on an accepted begin agrees with the environment it began from,
+with well-formed name arenas and the name count as its result. -/
+theorem env_begin_agrees {ev ev' : env.Environment} {n : Usize}
+    (h : env.Environment.begin_transaction ev = Result.ok (.Ok n, ev'))
+    (hwN : ArenaWF ev.names) (hwK : ArenaWF ev.name_keys) :
+    EnvAgrees ev' ev ∧ ArenaWF ev'.names ∧ ArenaWF ev'.name_keys ∧ n.val = arenaLen ev.names := by
+  unfold env.Environment.begin_transaction at h
+  dsimp only at h
+  obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨b1, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  split at h
+  · obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases (Prod.mk.inj (Result.ok_injective h)).1
+  obtain ⟨b2, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  split at h
+  · obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases (Prod.mk.inj (Result.ok_injective h)).1
+  obtain ⟨⟨b3, a⟩, ha, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, hb3, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  have hb3t : b3 = true := massert_ok hb3
+  rw [hb3t] at ha
+  obtain ⟨⟨b4, a1⟩, ha1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, hb4, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  have hb4t : b4 = true := massert_ok hb4
+  rw [hb4t] at ha1
+  obtain ⟨⟨m, back⟩, hex, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨rfl, hb⟩ := arc_exclusive_mut_eq hex
+  obtain ⟨m1, hm1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨⟨m2, back1⟩, hex1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨rfl, hb1⟩ := arc_exclusive_mut_eq hex1
+  obtain ⟨m3, hm3, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨m4, hm4, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨i, hi, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨hn, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  rw [hb m1, hb1 m3, map_begin_frame hm1, map_begin_frame hm3, map_begin_frame hm4]
+  obtain ⟨wfN', valsN⟩ := arena_freeze_vals Layered.Check.arcGetMutLaw hwN ha
+  obtain ⟨wfK', valsK⟩ := arena_freeze_vals Layered.Check.arcGetMutLaw hwK ha1
+  obtain ⟨-, lenN, -⟩ := arena_freeze_wf Layered.Check.arcGetMutLaw hwN ha
+  refine ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, valsN, valsK⟩, wfN', wfK', ?_⟩
+  cases hn
+  rw [← lenN]
+  exact arena_len_of_bounded wfN'.bounded hi
+
 /-- `Environment::commit_transaction` (`env.rs`) keeps the representation, the name tables, the rows
 and the checking cache. -/
 theorem env_commit_frame {ev ev' : env.Environment} {rows : U32 → Option env.Decl}
