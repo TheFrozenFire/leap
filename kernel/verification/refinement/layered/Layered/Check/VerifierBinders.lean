@@ -95,7 +95,26 @@ theorem verifier_state_new {t : term.Terms} {ev : env.Environment} {ctx : synthe
     (resolutions : KnownResolutions ev ctx kn) (call : nbe.Engine.without_native t ev ctx hb depth = Result.ok en) :
     ∃ G Δ, VerifierState rows G Δ en ∧ Δ.params = [] ∧ Δ.unsafe_ = false ∧ Δ.partial_ = false ∧
       Δ.depth = 0 ∧ Δ.context = 0 ∧ en.t = t ∧ en.env = ev ∧ en.context = ctx ∧ en.known = kn := by
-  sorry
+  obtain ⟨G, Δ, inv, hp, hu, hpa, -, -, -, hdep, hctx0, -, -⟩ :=
+    verifier_engine_inv store levels inst envOK known resolutions call
+  unfold nbe.Engine.without_native at call
+  obtain ⟨s, -, call⟩ := bind_eq_ok call
+  obtain ⟨en1, hnew, call⟩ := bind_eq_ok call
+  obtain ⟨b, -, call⟩ := bind_eq_ok call
+  cases Result.ok_injective call
+  obtain ⟨het, heenv, hectx, hkn, hpk, hex, hloc, -⟩ := engine_new_fields hnew
+  have hkn' : en1.known = kn := Result.ok_injective (hkn.symm.trans known)
+  refine ⟨G, Δ, ⟨inv, ?_, ?_, ?_, ?_, ?_, ⟨hpk, hex⟩, hloc⟩, hp, hu, hpa, hdep, hctx0, het, heenv, hectx, hkn'⟩
+  · show StoreOK en1.t.u.levels en1.t.scope
+    rw [het]; exact store
+  · show LevelArenaWF en1.t.u.levels
+    rw [het]; exact levels
+  · show InstOK en1.t
+    rw [het]; exact inst
+  · show EnvOK en1.t en1.env en1.context rows
+    rw [het, heenv, hectx]; exact envOK
+  · show KnownOK en1.env en1.context en1.known
+    rw [heenv, hectx, hkn']; exact resolutions.knownOK
 
 theorem VerifierState.empty_table {rows G Δ en} (state : VerifierState rows G Δ en) :
     ∀ lid, G.locals Δ.context lid = none := by
