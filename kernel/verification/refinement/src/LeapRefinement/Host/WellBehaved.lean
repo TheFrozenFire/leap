@@ -77,7 +77,7 @@ def _root_.Leap.Host.Occurrence.Label.group {A : ABI} {p : Nat} (l : Label A p) 
 /-- A heap entry holding limit state for a label on lane `lane`: a scope guard, an external flag, or `lane`'s own
 thread-local cell. Another lane's thread-local cell is not one. -/
 def LimitEntry {p : Nat} (lane : ResourceId p .lane) (k : IdKind) (id : ResourceId p k) : Prop :=
-  k = .scope ∨ k = .flag ∨ (∃ h : k = .lane, h ▸ id = lane)
+  k = .scope ∨ k = .flag ∨ (k = .lane ∧ id.serial = lane.serial)
 
 /-- A limits label changes nothing but limit state, constrains no limit value, and synchronizes with nothing. Draws,
 threads, `OnceLock`s, mutexes, files and every other heap entry stay. Every allocation counter stays, except that a
@@ -122,11 +122,125 @@ structure WellBehavedHost {A : ABI} (H : Host A) : Prop where
 /-- The reference host: today's rows. -/
 def refHost (A : ABI) : Host A := ⟨fun atom pos s l t => CellStep atom pos s l t⟩
 
+namespace LimitsFrameProof
+
+variable {p : Nat}
+
+theorem replace_eq {h u : WorkerHeap p} {key : CellKey p (workerCells p)} {v : (workerCells p).Value key.tag}
+    (hr : h.replace key v = some u) : u = h.setEntry key.kind key.id (some ⟨key.tag, v⟩) := by
+  unfold Heap.replace at hr
+  cases found : h.read key with
+  | none => simp [found] at hr
+  | some _ => simp [found] at hr; exact hr.symm
+
+theorem remove_eq {h u : WorkerHeap p} {key : CellKey p (workerCells p)} {o : (workerCells p).Value key.tag}
+    (hr : h.remove key = some (o, u)) : u = h.setEntry key.kind key.id none := by
+  unfold Heap.remove at hr
+  cases found : h.read key with
+  | none => simp [found] at hr
+  | some _ => simp [found] at hr; exact hr.2.symm
+
+/-- A write at a limit entry leaves every other entry. -/
+theorem setEntry_frame {h : WorkerHeap p} {lane : ResourceId p .lane} {k : IdKind} {id : ResourceId p k} {v}
+    (hl : LimitEntry lane k id) (k' : IdKind) (id' : ResourceId p k') (hn : ¬ LimitEntry lane k' id') :
+    (h.setEntry k id v).entry k' id' = h.entry k' id' := by
+  apply Heap.setEntry_away
+  by_cases hk : k = k'
+  · subst hk
+    right
+    intro hs
+    apply hn
+    rcases hl with h1 | h1 | ⟨h1, h2⟩
+    · exact Or.inl h1
+    · exact Or.inr (Or.inl h1)
+    · exact Or.inr (Or.inr ⟨h1, hs ▸ h2⟩)
+  · exact Or.inl hk
+
+end LimitsFrameProof
+
+open LimitsFrameProof in
 /-- `CellStep`'s rows for the scoped-limits labels keep the limits frame. -/
 theorem limitsFrame_of_cellEffect {A : ABI} {p : Nat} {pos : Nat} {s t : CellState p} {l : Label A p}
     {preds : List Nat} (hdraw : DrawAt s.draws l t.draws) (hg : l.group = .limits)
     (heff : CellEffect s l pos t preds) : LimitsFrame s l t preds := by
-  sorry
+  obtain ⟨act, obs⟩ := l
+  obtain ⟨tls, -, heff⟩ := heff
+  cases obs with
+  | pushScope heart depth flag guardId =>
+    obtain ⟨id, updated, hpush, rfl, ht, rfl⟩ := heff
+    have hd : t.draws = s.draws := by simpa [DrawAt, Label.drawEvent] using hdraw
+    have hh : t.heap = updated := congrArg CellState.heap ht
+    unfold WorkerHeap.scopePush at hpush
+    obtain ⟨tls', htls, hpush⟩ := Option.bind_eq_some_iff.mp hpush
+    obtain ⟨_, _, hpush⟩ := Option.bind_eq_some_iff.mp hpush
+    obtain ⟨post, hrep, hpush⟩ := Option.bind_eq_some_iff.mp hpush
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hpush)
+    have hu := replace_eq hrep
+    refine ⟨hd, by rw [ht], by rw [ht], by rw [ht], by rw [ht], rfl, ?_, ?_, ?_⟩
+    · intro k id hn
+      rw [hh, hu, setEntry_frame (Or.inr (Or.inr ⟨rfl, rfl⟩)) k id hn]
+      exact setEntry_frame (Or.inl rfl) k id hn
+    · intro fresh
+      rw [hh]
+      exact Heap.replace_fresh (Heap.allocate_fresh fresh _ _ _) hrep
+    · refine ⟨rfl, ?_, ?_⟩
+      · rw [hh, hu]; simp [Heap.setEntry, Heap.allocate]
+      · intro k hk; rw [hh, hu]; simp [Heap.setEntry, Heap.allocate, hk]
+  | popScope guardId =>
+    obtain ⟨updated, hpop, ht, rfl⟩ := heff
+    have hd : t.draws = s.draws := by simpa [DrawAt, Label.drawEvent] using hdraw
+    have hh : t.heap = updated := congrArg CellState.heap ht
+    unfold WorkerHeap.scopePop at hpop
+    obtain ⟨tls', htls, hpop⟩ := Option.bind_eq_some_iff.mp hpop
+    cases hgd : tls'.guards with
+    | nil => simp [hgd] at hpop
+    | cons current remaining =>
+      simp only [hgd] at hpop
+      obtain ⟨_, _, hpop⟩ := Option.bind_eq_some_iff.mp hpop
+      obtain ⟨⟨restore, released⟩, hrem, hpop⟩ := Option.bind_eq_some_iff.mp hpop
+      obtain ⟨_, _, hpop⟩ := Option.bind_eq_some_iff.mp hpop
+      have hr := remove_eq hrem
+      have hu := replace_eq hpop
+      refine ⟨hd, by rw [ht], by rw [ht], by rw [ht], by rw [ht], rfl, ?_, ?_, ?_⟩
+      · intro k id hn
+        rw [hh, hu, setEntry_frame (Or.inr (Or.inr ⟨rfl, rfl⟩)) k id hn, hr]
+        exact setEntry_frame (Or.inl rfl) k id hn
+      · intro fresh
+        rw [hh]
+        exact Heap.replace_fresh (Heap.remove_fresh fresh hrem) hpop
+      · intro k; rw [hh, hu, hr]; rfl
+  | flagWrite id bit =>
+    obtain ⟨updated, hrep, ht, rfl⟩ := heff
+    have hd : t.draws = s.draws := by simpa [DrawAt, Label.drawEvent] using hdraw
+    have hh : t.heap = updated := congrArg CellState.heap ht
+    have hu := replace_eq hrep
+    refine ⟨hd, by rw [ht], by rw [ht], by rw [ht], by rw [ht], rfl, ?_, ?_, ?_⟩
+    · intro k id' hn
+      rw [hh, hu]
+      exact setEntry_frame (Or.inr (Or.inl rfl)) k id' hn
+    · intro fresh
+      rw [hh]
+      exact Heap.replace_fresh fresh hrep
+    · intro k; rw [hh, hu]; rfl
+  | poll flag src bit =>
+    have hd : t.draws = s.draws := by simpa [DrawAt, Label.drawEvent] using hdraw
+    have key : t = { s with draws := t.draws } ∧ preds = [] := by
+      cases flag with
+      | never => exact heff
+      | allocated id => exact heff.2
+    obtain ⟨ht, rfl⟩ := key
+    have hts : t = s := by rw [ht, hd]
+    subst hts
+    exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ _ _ => rfl, id, fun _ => rfl⟩
+  | returnSite r =>
+    obtain ⟨site, arg, val, ticket⟩ := r
+    cases site <;> simp only [Label.group, Site.group, reduceCtorEq] at hg <;>
+    · have hd : t.draws = s.draws := by simpa [DrawAt, Label.drawEvent] using hdraw
+      obtain ⟨ht, rfl⟩ := heff
+      have hts : t = s := by rw [ht, hd]
+      subst hts
+      exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ _ _ => rfl, id, fun _ => rfl⟩
+  | _ => simp [Label.group] at hg
 
 /-- Every `CellStep` transition satisfies the reference row. -/
 theorem refStep_of_cellStep {A : ABI} {p : Nat} {atom : AtomicExecution p} {pos : Nat} {s t : CellState p}
