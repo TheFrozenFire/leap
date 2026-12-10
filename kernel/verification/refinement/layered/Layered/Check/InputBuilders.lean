@@ -360,17 +360,20 @@ theorem storeOK_of_storage_default {L : verified_arena.Arena level_ast.Univ} {s 
     rw [hval] at hh
     cases hh
 
-/-- Fresh terms instantiate nothing. Route: unfold `InstOK` with `vals := []`; `instance_levels` is the empty default
-vector, and `CacheInst` holds over the empty default `instantiated` map (unfold the default as in
-`storage_map_default_empty`). -/
+/-- Fresh terms instantiate nothing. Route: unfold `term.Terms.new` at `ht` and take it apart with `peel` (from
+`Layered.Check.Unwind`) before any `cases Result.ok_injective ht`, which would leave the components opaque. The hash map
+default is two binds (the map and its `FxBuildHasher` default): `peel` each. Then unfold `InstOK` with `vals := []`:
+`instance_levels` needs `v1.val = []` from the `Vec.new` step first (then `List.Forall₂.nil`); `CacheInst` holds over
+the empty `instantiated` map, read through `KernelModel.FiniteMap.lookup` in `simp`. -/
 theorem instOK_terms_new {t : term.Terms} (ht : term.Terms.new = Result.ok t) : InstOK t := by
   sorry
 
-/-- Fresh terms: a well-formed empty store over the initial level arena. Route: unfold `term.Terms.new` and the
-`Terms` default; `storeOK_of_storage_default` with `universes_default_wf`, `instOK_terms_new`,
-`storage_default_empty`'s empty cells; the level arena's well-formedness is `universes_default_wf`
-(`Nbe/Physical/InitEngine`) and its cells are `universes_default_cells` (`Check/InputNewWorld`, itself still open:
-unfold the `Universes` default, whose level arena holds `zero` at index 0). -/
+/-- Fresh terms: a well-formed empty store over the initial level arena. Route: unfold `term.Terms.new` at `ht` and
+`peel` it into `hu : term.Universes.Insts.CoreDefaultDefault.default = ok u` and
+`hs : scope_backend.Storage.Insts.CoreDefaultDefault.default = ok s` with `t.u = u`, `t.scope = s`. Then the conjuncts
+are, in order: `storeOK_of_storage_default (universes_default_wf hu).mem hs`; `universes_default_wf hu`
+(`Nbe/Physical/InitEngine`); `instOK_terms_new ht`; the `termCell` conjunct of `storage_default_empty hs`;
+`universes_default_cells hu` (`Check/InputNewWorld`). -/
 theorem terms_new_invariants {t : term.Terms}
     (ht : term.Terms.new = Result.ok t) :
     StoreOK t.u.levels t.scope ∧ LevelArenaWF t.u.levels ∧ InstOK t ∧
