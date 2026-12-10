@@ -1,5 +1,6 @@
 import Layered.Stateful.Rep
 import Layered.Session.Transactions
+import Layered.Stateful.Reframe
 
 /-!
 # Per-call frames of the session builders and transaction steps
@@ -506,6 +507,83 @@ theorem input_new_rep {threads : NonZeroUsize} {s : parse.Input}
     s.recording_deps = false := by
   sorry
 
+/-! ### Helpers for the transaction steps -/
+
+private theorem map_begin_undo {K V : Type} {H : core.hash.Hash K} {E : core.cmp.Eq K} {SH : storage.StableHash K}
+    {m m' : storage.Map K V} (h : storage.Map.begin H E SH m = Result.ok m') : m' = { m with undo := m'.undo } := by
+  unfold storage.Map.begin at h
+  split at h
+  · cases Result.ok_injective h; rfl
+  · obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases Result.ok_injective h; rfl
+
+private theorem map_commit_undo {K V : Type} {H : core.hash.Hash K} {E : core.cmp.Eq K} {SH : storage.StableHash K}
+    {m m' : storage.Map K V} (h : storage.Map.commit H E SH m = Result.ok m') : m' = { m with undo := m'.undo } := by
+  unfold storage.Map.commit at h
+  obtain ⟨⟨o, back⟩, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨⟨un, eb⟩, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨⟨o1, v⟩, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  split at h <;> (cases Result.ok_injective h; rfl)
+
+private theorem arc_exclusive_mut_eq {T : Type} {a : alloc.sync.Arc T} {t : T} {back : T → alloc.sync.Arc T}
+    (h : verified_exclusive.arc_exclusive_mut a = Result.ok (t, back)) : t = a ∧ ∀ y, back y = y := by
+  unfold verified_exclusive.arc_exclusive_mut at h
+  simp only [alloc.sync.Arc.get_mut, bind_ok, core.option.Option.expect0Mut1T0,
+    core.option.Option.unwrapMut0T0, Aeneas.Std.uncurry_apply_pair] at h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  exact ⟨rfl, fun _ => rfl⟩
+
+private theorem base_append_isNone {α : Type} {b b' : storage.Base α} {tail tail' : alloc.vec.Vec α}
+    (h : storage.Base.append b tail = Result.ok (b', tail')) : b'.flat.isNone = b.flat.isNone := by
+  unfold storage.Base.append at h
+  cases hf : b.flat with
+  | none =>
+    simp only [hf, lift, bind_ok] at h
+    obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    split at h
+    · obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      split at h
+      · simp only [core.mem.swap] at h
+        obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective h); rfl
+      · obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective h); rfl
+    · obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective h); rfl
+  | some fl =>
+    simp only [hf, lift, bind_ok] at h
+    obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    split at h
+    · obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      split at h
+      · simp only [core.mem.swap] at h
+        obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective h); rfl
+      · obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective h); rfl
+    · obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective h); rfl
+
+/-- Freezing an arena keeps its leases and whether its base is mapped. -/
+private theorem arena_freeze_backing {α : Type} {a a' : verified_arena.Arena α} {b : Bool}
+    (h : verified_arena.Arena.freeze a = Result.ok (b, a')) :
+    a'.leases = a.leases ∧ a'.base.flat.isNone = a.base.flat.isNone := by
+  unfold verified_arena.Arena.freeze at h
+  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  split at h
+  · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact ⟨rfl, rfl⟩
+  split at h
+  · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact ⟨rfl, rfl⟩
+  split at h
+  · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact ⟨rfl, rfl⟩
+  obtain ⟨⟨base0, back⟩, hex, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨rfl, hback⟩ := arc_exclusive_mut_eq hex
+  obtain ⟨⟨b1, v1⟩, happ, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  simp only at h
+  obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  exact ⟨rfl, by simp only [hback]; exact base_append_isNone happ⟩
+
 /-! ### Transaction steps on idle views -/
 
 /-- `Environment::begin_transaction` (`env.rs`) on an accepted begin keeps the representation, the
@@ -516,7 +594,79 @@ theorem env_begin_frame {ev ev' : env.Environment} {n : Usize} {rows : U32 → O
     (NameKeysOK ev → NameKeysOK ev') ∧ (EnvRows ev rows → EnvRows ev' rows) ∧
     (PartialShape ev → PartialShape ev') ∧
     ∀ (t : term.Terms) (ctx : synthetic.Context), EnvOK t ev ctx rows → EnvOK t ev' ctx rows := by
-  sorry
+  have law : ∀ {β : Type} (x : storage.Base β) (o : Option (storage.Base β))
+      (back : Option (storage.Base β) → storage.Base β),
+      alloc.sync.Arc.get_mut alloc.alloc.Global x = Result.ok (o, back) →
+      (o = none ∧ back none = x) ∨ (o = some x ∧ ∀ y, back (some y) = y) :=
+    fun x o back hg => arcGetMutLaw x o back hg
+  unfold env.Environment.begin_transaction at h
+  obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨b1, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  split at h
+  · obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases (Prod.mk.inj (Result.ok_injective h)).1
+  obtain ⟨b2, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  split at h
+  · obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases (Prod.mk.inj (Result.ok_injective h)).1
+  obtain ⟨⟨b3, a⟩, ha, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨⟨b4, a1⟩, ha1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨⟨m, back⟩, hex, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨rfl, hb⟩ := arc_exclusive_mut_eq hex
+  obtain ⟨m1, hm1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨⟨m2, back1⟩, hex1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨rfl, hb1⟩ := arc_exclusive_mut_eq hex1
+  obtain ⟨m3, hm3, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨m4, hm4, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨i, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  rw [hb m1, hb1 m3, map_begin_undo hm1, map_begin_undo hm3, map_begin_undo hm4]
+  obtain ⟨hal, haf⟩ := arena_freeze_backing ha
+  obtain ⟨ha1l, ha1f⟩ := arena_freeze_backing ha1
+  have hE3 : EnvAgrees { ev with decls := { ev.decls with undo := m1.undo } } ev :=
+    ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  have hlook : ∀ n, lookupDeclInMap { ev.decls with undo := m1.undo } n = lookupDeclInMap ev.decls n :=
+    lookupDeclInMap_agree hE3
+  refine ⟨⟨rfl, rfl, hal, ha1l, haf, ha1f, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, fun hk => ?_, fun hr => ?_,
+    fun hps n d hd => hps n d ((hlook n).symm.trans hd), fun t ctx he => ?_⟩
+  · obtain ⟨wa, -, -, ca⟩ := arena_freeze_spec hk.tables.1 law ha
+    obtain ⟨wk, -, -, ck⟩ := arena_freeze_spec hk.tables.2.1 law ha1
+    have hE : EnvAgrees
+        { ev with
+          decls := { ev.decls with undo := m1.undo }
+          names := a
+          name_map := { ev.name_map with undo := m3.undo }
+          name_keys := a1
+          name_intern := { ev.name_intern with undo := m4.undo }
+          checking_cache := none } ev :=
+      ⟨rfl, rfl, rfl, rfl, rfl, rfl, arenaVals_eq_of_cells hk.tables.1 wa ca,
+        arenaVals_eq_of_cells hk.tables.2.1 wk ck⟩
+    have hck : arenaCell a1 = arenaCell ev.name_keys := funext ck
+    have hca : arenaCell a = arenaCell ev.names := funext ca
+    refine ⟨NameTablesOK.agree hk.tables hE wa wk, fun i p s hc => hk.strParent i p s (by rw [← hck]; exact hc),
+      fun i p k hc => hk.numParent i p k (by rw [← hck]; exact hc),
+      fun i p s hc => hk.utf8 i p s (by rw [← hck]; exact hc), fun sp hsp n q hd hq => ?_⟩
+    simp only at hd hq
+    rw [hck] at hd
+    rw [hca] at hq
+    rw [nameGet_agree hE]
+    exact hk.spelling sp hsp n q hd hq
+  · exact ⟨fun n => (hlook n).trans (hr.map n), hr.names, (fun c ds e => by cases e),
+      (fun c ms e => by cases e), (fun c ms e => by cases e), (fun c ms e => by cases e),
+      (fun c ms e => by cases e)⟩
+  · obtain ⟨wa, -, -, ca⟩ := arena_freeze_spec he.namesWF law ha
+    have hE4 : EnvAgrees
+        { ev with
+          decls := { ev.decls with undo := m1.undo }
+          names := a
+          name_map := { ev.name_map with undo := m3.undo }
+          name_intern := { ev.name_intern with undo := m4.undo }
+          checking_cache := none } ev :=
+      ⟨rfl, rfl, rfl, rfl, rfl, rfl, arenaVals_eq_of_cells he.namesWF wa ca, rfl⟩
+    have h4 := EnvOK.agree he rfl rfl hE4 (.inl rfl) wa
+    reframe h4 using [] with []
 
 /-- `Environment::commit_transaction` (`env.rs`) keeps the representation, the name tables, the rows
 and the checking cache. -/
@@ -526,7 +676,31 @@ theorem env_commit_frame {ev ev' : env.Environment} {rows : U32 → Option env.D
     (NameKeysOK ev → NameKeysOK ev') ∧ (EnvRows ev rows → EnvRows ev' rows) ∧
     (PartialShape ev → PartialShape ev') ∧
     ∀ (t : term.Terms) (ctx : synthetic.Context), EnvOK t ev ctx rows → EnvOK t ev' ctx rows := by
-  sorry
+  unfold env.Environment.commit_transaction at h
+  obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨⟨m, back⟩, hex, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨rfl, hb⟩ := arc_exclusive_mut_eq hex
+  obtain ⟨m1, hm1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨⟨m2, back1⟩, hex1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨rfl, hb1⟩ := arc_exclusive_mut_eq hex1
+  obtain ⟨m3, hm3, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨m4, hm4, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  cases Result.ok_injective h
+  rw [hb m1, hb1 m3, map_commit_undo hm1, map_commit_undo hm3, map_commit_undo hm4]
+  have hE : EnvAgrees
+      { ev with
+        decls := { ev.decls with undo := m1.undo }
+        name_map := { ev.name_map with undo := m3.undo }
+        name_intern := { ev.name_intern with undo := m4.undo } } ev :=
+    ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, fun hk => ?_,
+    fun hr => EnvRows.agree hr hE (.inr rfl), fun hps n d hd => hps n d (by rw [← lookupDeclInMap_agree hE]; exact hd),
+    fun t ctx he => EnvOK.agree he rfl rfl hE (.inr rfl) he.namesWF⟩
+  exact ⟨NameTablesOK.agree hk.tables hE hk.tables.1 hk.tables.2.1, hk.strParent, hk.numParent, hk.utf8,
+    fun sp hsp n q hd hq => by rw [nameGet_agree hE]; exact hk.spelling sp hsp n q hd hq⟩
 
 /-- `ModuleViews::begin` (`parse/views.rs`) on idle views opens one more frame and records that no
 view is current. -/
