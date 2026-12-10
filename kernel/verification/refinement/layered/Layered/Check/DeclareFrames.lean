@@ -1317,6 +1317,17 @@ def DeclRegistered (d : declaration.Declaration) (checked inp' : parse.Input) : 
     ∃ (names types : alloc.vec.Vec U32), d.names = Result.ok (names, types) ∧
       parse.views.Input.register_installed checked names.deref types.deref = Result.ok inp')
 
+/-- A declaration that is not an identical redeclaration is accepted by the inner checker only when none
+of its names is declared yet: each arm (`install` for axioms, definitions, theorems and opaques,
+`add_typed`, `quotient::declare`, the mutual block) refuses a name already in the declaration map. -/
+theorem declare_inner_fresh_names {inp checked : parse.Input} {d : declaration.Declaration}
+    {names types : alloc.vec.Vec U32}
+    (hid : declaration.identical.Input.identical_redeclaration inp d = Result.ok (.Ok false))
+    (hdi : declaration.Input.declare_inner inp d = Result.ok (.Ok (), checked))
+    (hn : d.names = Result.ok (names, types)) :
+    ∀ key ∈ names.val, lookupDeclInMap inp.env.decls key = Result.ok none := by
+  sorry
+
 /-- `declaration.Input.declare` on acceptance (`declaration.rs:223-246`): the transaction is live and the inner
 checker accepts into `checked`; an identical redeclaration leaves the input as it was, and a fresh
 declaration takes the Rust arm and registers its names when a module is active. -/
