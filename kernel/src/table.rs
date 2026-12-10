@@ -209,7 +209,7 @@ pub(crate) struct Lossy<const BITS: u32> {
     slots: Vec<[u64; 2]>,
     /// `64 - log2(slots.len())`: the shift that maps a key's hash to a slot.
     shift: u32,
-    /// Insertions at the current size.
+    /// Insertions at the current size, counted while it can still grow (at most half its slots).
     inserted: usize,
     epoch: u32,
 }
@@ -248,10 +248,12 @@ impl<const BITS: u32> Lossy<BITS> {
 
     #[inline(always)]
     pub(crate) fn insert(&mut self, key: u64, value: u32) {
-        if self.inserted >= self.slots.len() / 2 && self.slots.len() < 1 << BITS {
-            self.grow();
+        if self.slots.len() < 1 << BITS {
+            if self.inserted >= self.slots.len() / 2 {
+                self.grow();
+            }
+            self.inserted += 1;
         }
-        self.inserted += 1;
         let i = self.idx(key);
         self.slots[i] = [key, (u64::from(self.epoch) << 32) | u64::from(value)];
     }
