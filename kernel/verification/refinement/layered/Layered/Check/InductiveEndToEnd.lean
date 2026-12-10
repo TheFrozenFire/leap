@@ -1751,7 +1751,8 @@ theorem inductive_add_typed_generate_inner
         inductive.install_inductive_metadata out4 (alloc.vec.Vec.deref inds) recursive reflexive nested res
           (alloc.vec.Vec.deref ils) = Result.ok input5 ∧
         inductive.validate_all input5 used1 = Result.ok (.Ok (), after) ∧
-        ∀ n, n ∈ blockNames inds.val ctors.val ([]) ∨ n ∈ decls.val.map (·.name) → SetMem used1 n) := by
+        ∀ n, n ∈ blockNames inds.val ctors.val ([]) ∨ n ∈ decls.val.map (·.name) → SetMem used1 n) ∧
+      ∃ G, StoreInv (staticWorld input3.t input3.env input3.context input3.context.known) G store input3.env := by
   obtain ⟨inds, ctors, header, input1, hcheck, his, hcs, hnames, hnp, heq, hxN, hxL, hs1, hl1, hi1,
     hEnv1, hKnown1, hnt1⟩ :=
     add_typed_block_ok nativeAuthorizedFrame hokI hlwI hinstI hEI hKI hntI h
@@ -1778,7 +1779,7 @@ theorem inductive_add_typed_generate_inner
   obtain ⟨store, recorded, after, checked, htake, hwith, hout, henvRec, hnodesRec, hlevelsRec,
     input3, recnames, out4, decls, recursive, reflexive, nested, res, ils, checks1, i0, hi0, hic, hcc,
     hnodup, hfresh, him, hcm, hlen, hrecf, ht3, hp3, hn3, he3, hk3, hcache3, hmap3, hroute3, hholder3,
-    hbase3, hnt3, hgood3, hdep3, hs3, hl3, hi3, hxN3, hxL3, hreserve, hgenerate, hflat, htail, calls, _⟩ :=
+    hbase3, hnt3, hgood3, hdep3, hs3, hl3, hi3, hxN3, hxL3, hreserve, hgenerate, hflat, htail, calls, storeInv⟩ :=
     check_block_generated_ok hRA hbv vf hs1 hl1 hi1 hEnv1 hKnown1 cache1 closed1 map1 route1 check1 base1
       hnt1 hc1 hnp hcheck
   have hreserve' : ∃ input1' : parse.Input, input1'.t = recorded.t ∧ input1'.env = input1.env ∧
@@ -1790,7 +1791,7 @@ theorem inductive_add_typed_generate_inner
     decls, recursive, reflexive, nested, res, ils, checks1, i0, hcheck, his, hcs, hnames, hnp, heq,
     hxN, hxL, htake, hwith, hout, henvRec, hnodesRec, hlevelsRec, hi0, hic, hcc, hnodup, hfresh,
     him, hcm, hlen, hrecf, ht3, hp3, hn3, he3, hk3, hcache3, hmap3, hroute3, hholder3, hbase3, hnt3,
-    hgood3, hdep3, hs3, hl3, hi3, hxN3, hxL3, hreserve', hgenerate, hflat, htail, calls⟩
+    hgood3, hdep3, hs3, hl3, hi3, hxN3, hxL3, hreserve', hgenerate, hflat, htail, calls, storeInv⟩
 
 private theorem cast_ctx_teleWF {ζ : Sigs} {E : Env ζ} {ℓ₁ ℓ₂ n₁ n₂ m₁ m₂ : Nat}
     {P : Level ℓ₁ → Prop} {Q : Level ℓ₂ → Prop}
