@@ -2483,8 +2483,66 @@ theorem checker_pi_terms_phys_frame {ck ck' : check.Checker} {e : U32}
       c.val < termLen ck'.en.t.scope) := by
   sorry
 
-/-- Full `Checker.{infer, defeq, whnf}` preserve `EnginePhysOK`, `TermsPrefix`, and
-`ErrorPhysOK` on both `Ok` and `Err` outcomes (enabling non-poisoning refused queries). -/
+private theorem evalTermPhysFrame {rows : U32 → Option env.Decl} {en en' : nbe.Engine} {e : U32}
+    {r : core.result.Result nbe.V (error_ast.Error error.Diagnostic)}
+    (hp : EnginePhysOK rows en) (he : e.val < termLen en.t.scope)
+    (h : nbe.Engine.eval_term en e = .ok (r, en')) :
+    EnginePhysOK rows en' ∧ TermsPrefix en.t en'.t ∧
+    (∀ err, r = .Err err → ErrorPhysOK err en'.env.names) := by
+  unfold nbe.Engine.eval_term at h
+  obtain ⟨⟨_, en1⟩, eval, h⟩ := bind_eq_ok h
+  obtain ⟨hp1, terms⟩ := engine_eval_phys_frame hp he eval
+  obtain ⟨hp', pre, err⟩ := diagnostic_verdict_phys_frame hp1 h
+  exact ⟨hp', terms ▸ pre, err⟩
+
+private theorem inferTermPhysFrame {rows : U32 → Option env.Decl} {en en' : nbe.Engine} {e : U32}
+    {ck : Bool} {r : core.result.Result nbe.V (error_ast.Error error.Diagnostic)}
+    (hp : EnginePhysOK rows en) (he : e.val < termLen en.t.scope)
+    (h : nbe.Engine.infer_term en ck e = .ok (r, en')) :
+    EnginePhysOK rows en' ∧ TermsPrefix en.t en'.t ∧
+    (∀ err, r = .Err err → ErrorPhysOK err en'.env.names) := by
+  unfold nbe.Engine.infer_term at h
+  obtain ⟨⟨_, en1⟩, infer, h⟩ := bind_eq_ok h
+  obtain ⟨hp1, terms⟩ := engine_infer_phys_frame hp he infer
+  obtain ⟨hp', pre, err⟩ := diagnostic_verdict_phys_frame hp1 h
+  exact ⟨hp', terms ▸ pre, err⟩
+
+/-- Reduction preserves the physical engine frame and bounds its result or diagnostic. -/
+theorem checker_reduce_phys_frame {rows : U32 → Option env.Decl} {ck ck' : check.Checker}
+    {e : U32} {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (hp : EnginePhysOK rows ck.en) (he : e.val < termLen ck.en.t.scope)
+    (h : check.Checker.reduce ck e = .ok (r, ck')) :
+    EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧
+    (∀ res, r = .Ok res → res.val < termLen ck'.en.t.scope) ∧
+    (∀ err, r = .Err err → ErrorPhysOK err ck'.en.env.names) := by
+  unfold check.Checker.reduce at h
+  peel h as ⟨head, hhead⟩
+  split at h
+  · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨hp, Check.TermsPrefix.refl ck.en.t, (fun _ eq => by cases eq; exact he), (fun _ eq => by cases eq)⟩
+  · peel h as ⟨out, eval⟩
+    obtain ⟨ev, en1⟩ := out
+    obtain ⟨hp1, pre1, err1⟩ := evalTermPhysFrame hp he eval
+    cases ev with
+    | Err _ =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨hp1, pre1, (fun _ eq => by cases eq), (fun err eq => by cases eq; exact err1 _ rfl)⟩
+    | Ok val =>
+      peel h as ⟨out, whnf⟩
+      obtain ⟨red, en2⟩ := out
+      obtain ⟨hp2, pre2, err2⟩ := engine_weak_head_phys_frame hp1 whnf
+      cases red with
+      | Err _ =>
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact ⟨hp2, pre1.trans pre2, (fun _ eq => by cases eq), (fun err eq => by cases eq; exact err2 _ rfl)⟩
+      | Ok val =>
+        peel h as ⟨out, quote⟩
+        obtain ⟨red, en3⟩ := out
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        obtain ⟨hp3, pre3, bound, err3⟩ := engine_read_back_phys_frame hp2 quote
+        exact ⟨hp3, (pre1.trans pre2).trans pre3, bound, err3⟩
+
+/-- Inference and conversion preserve the physical engine frame and the bounds on returned diagnostics. -/
 theorem checker_infer_phys_frame {rows : U32 → Option env.Decl} {ck ck' : check.Checker}
     {e : U32} {check1 : Bool} {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
     (hp : EnginePhysOK rows ck.en) (he : e.val < termLen ck.en.t.scope)
@@ -2492,7 +2550,20 @@ theorem checker_infer_phys_frame {rows : U32 → Option env.Decl} {ck ck' : chec
     EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧
     (∀ res, r = .Ok res → res.val < termLen ck'.en.t.scope) ∧
     (∀ err, r = .Err err → ErrorPhysOK err ck'.en.env.names) := by
-  sorry
+  unfold check.Checker.infer at h
+  peel h as ⟨out, infer⟩
+  obtain ⟨inferred, en1⟩ := out
+  obtain ⟨hp1, pre1, err1⟩ := inferTermPhysFrame hp he infer
+  cases inferred with
+  | Err _ =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨hp1, pre1, (fun _ eq => by cases eq), (fun err eq => by cases eq; exact err1 _ rfl)⟩
+  | Ok val =>
+    peel h as ⟨out, quote⟩
+    obtain ⟨res, en2⟩ := out
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    obtain ⟨hp2, pre2, bound, err2⟩ := engine_read_back_phys_frame hp1 quote
+    exact ⟨hp2, pre1.trans pre2, bound, err2⟩
 
 theorem checker_defeq_phys_frame {rows : U32 → Option env.Decl} {ck ck' : check.Checker}
     {a b : U32} {r : core.result.Result Bool (error_ast.Error error.Diagnostic)}
@@ -2501,7 +2572,28 @@ theorem checker_defeq_phys_frame {rows : U32 → Option env.Decl} {ck ck' : chec
     (h : check.Checker.defeq ck a b = .ok (r, ck')) :
     EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧
     (∀ err, r = .Err err → ErrorPhysOK err ck'.en.env.names) := by
-  sorry
+  unfold check.Checker.defeq at h
+  peel h as ⟨out, evalA⟩
+  obtain ⟨left, en1⟩ := out
+  obtain ⟨hp1, pre1, err1⟩ := evalTermPhysFrame hp ha evalA
+  cases left with
+  | Err _ =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨hp1, pre1, (fun err eq => by cases eq; exact err1 _ rfl)⟩
+  | Ok valA =>
+    peel h as ⟨out, evalB⟩
+    obtain ⟨right, en2⟩ := out
+    obtain ⟨hp2, pre2, err2⟩ := evalTermPhysFrame hp1 (lt_of_lt_of_le hb (termLen_le_of_prefix hp.terms.terms.store.terms.store hp1.terms.terms.store.terms.store pre1)) evalB
+    cases right with
+    | Err _ =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨hp2, pre1.trans pre2, (fun err eq => by cases eq; exact err2 _ rfl)⟩
+    | Ok valB =>
+      peel h as ⟨out, agree⟩
+      obtain ⟨res, en3⟩ := out
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      obtain ⟨hp3, pre3, err3⟩ := engine_types_agree_phys_frame hp2 agree
+      exact ⟨hp3, (pre1.trans pre2).trans pre3, err3⟩
 
 theorem checker_whnf_phys_frame {rows : U32 → Option env.Decl} {ck ck' : check.Checker}
     {e : U32} {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
