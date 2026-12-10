@@ -635,6 +635,69 @@ theorem terms_abstract_free_terms_frame {t t' : term.Terms} {e var depth res : U
   obtain ⟨x, hxc⟩ := rawTermDenotes_cell hr
   exact termCell_some_lt hok'.terms.store.packed hxc
 
+private theorem slice_index_usize_eq_ef {α : Type} {s : Slice α} {i : Usize} {x : α}
+    (h : Slice.index_usize s i = Result.ok x) : s.val[i.val]? = some x := by
+  unfold Slice.index_usize at h
+  cases hg : s[i]? with
+  | none => rw [hg] at h; exact absurd h (by simp)
+  | some y => rw [hg] at h; cases Result.ok_injective h; rfl
+
+/-- The `Checker::bind` consecutive loop keeps `TermsPhysOK`, the prefix and the body's bound, in the
+shape `partial_induct` needs (the loop's varying arguments are `iter`, `t`, `body`). -/
+private theorem bind_loop0_terms_frame_aux (self : check.Checker) (e : env.Environment)
+    (c : synthetic.Context) (s : nbe.Store) (v : alloc.vec.Vec U32)
+    (v1 : alloc.vec.Vec (U32 × Option U32)) (v2 : alloc.vec.Vec (U32 × U32))
+    (t1 t2 : table.Table nbe.V) (v3 : alloc.vec.Vec (Option nbe.V)) (i : U32) (b : Bool)
+    (k : nbe.Known) (o : Option Bool) (b1 : Bool) (i1 : U32) (n : nbe.Native) (o1 : Option U32)
+    (i2 i3 i4 : U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool) (i5 : U32)
+    (v4 : alloc.vec.Vec nbe.reduction.Evaluation) (o2 : Option U32) (b4 : Bool)
+    (o3 : Option nbe.Failure) (o4 : Option inductive.Gadgets) (lambda : Bool)
+    (first last first1 last1 lo : U32) :
+    ∀ (iter : core.iter.adapters.rev.Rev (core.ops.range.Range U32)) (t : term.Terms) (body : U32)
+      (out : term.Terms × U32),
+      check.Checker.bind_loop0 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 i1 n o1 i2 i3 i4 b2 a b3
+        i5 v4 o2 b4 o3 o4 body lambda first last first1 last1 lo = Result.ok out →
+      TermsPhysOK t → LocalsIn v1 t.scope → body.val < termLen t.scope →
+      TermsPhysOK out.1 ∧ TermsPrefix t out.1 ∧ out.2.val < termLen out.1.scope := by
+  partial_induct check.Checker.bind_loop0
+  intro loop ih iter t body out h ht hloc hbody
+  obtain ⟨⟨o5, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  cases o5 with
+  | none =>
+    cases Result.ok_injective h
+    exact ⟨ht, TermsPrefix.refl t, hbody⟩
+  | some i6 =>
+    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+    unfold nbe.Engine.impl.locals at hs1
+    cases Result.ok_injective hs1
+    simp only [lift, bind_ok] at h
+    obtain ⟨⟨ty, val⟩, hix, h⟩ := bind_eq_ok h
+    have hmem : (ty, val) ∈ v1.val := by
+      have h1 := slice_index_usize_eq_ef hix
+      simp only [alloc.vec.Vec.deref, Slice.from_val] at h1
+      exact List.mem_iff_getElem?.mpr ⟨_, h1⟩
+    have hty : ty.val < termLen t.scope := (hloc (ty, val) hmem).1
+    obtain ⟨⟨t3, ty1⟩, hty1, h⟩ := bind_eq_ok h
+    have key : TermsPhysOK t3 ∧ TermsPrefix t t3 ∧ ty1.val < termLen t3.scope := by
+      split at hty1
+      · obtain ⟨⟨t4, ty2⟩, har, hty1⟩ := bind_eq_ok hty1
+        cases Result.ok_injective hty1
+        exact terms_abstract_range_terms_frame ht hty har
+      · cases Result.ok_injective hty1
+        exact ⟨ht, TermsPrefix.refl t, hty⟩
+    obtain ⟨n1, hn1, h⟩ := bind_eq_ok h
+    obtain ⟨⟨body1, t5⟩, hnode, h⟩ := bind_eq_ok h
+    obtain ⟨ht5, hpre5, hbound, -⟩ := terms_node_terms_frame key.1 hnode
+    have hle : termLen t.scope ≤ termLen t5.scope := by
+      have h1 := termLen_le_of_prefix ht.store.terms.store key.1.store.terms.store key.2.1
+      have h2 := termLen_le_of_prefix key.1.store.terms.store ht5.store.terms.store hpre5
+      omega
+    have hloc5 : LocalsIn v1 t5.scope := fun p hp => by
+      obtain ⟨h1, h2⟩ := hloc p hp
+      exact ⟨by omega, fun v hv => by have := h2 v hv; omega⟩
+    obtain ⟨ht', hpre', hbound'⟩ := ih _ _ _ _ h ht5 hloc5 hbound
+    exact ⟨ht', key.2.1.trans (hpre5.trans hpre'), hbound'⟩
+
 /-- `Checker::bind`'s loop over a consecutive range of locals: each step abstracts the local's type
 (when it is not the first) and writes a `Lam`/`Pi` node. Route: `partial_induct
 check.Checker.bind_loop0`, step by step as `Check.bind_loop0_ok` (`Check/Bind.lean`); the local's type comes from `locals` (`nbe.Engine.impl.locals` returns
@@ -647,7 +710,10 @@ theorem checker_bind_loop0_terms_frame (self : check.Checker) :
         i5 v4 o2 b4 o3 o4 body lambda first last first1 last1 lo = .ok out →
       TermsPhysOK t → LocalsIn v1 t.scope → body.val < termLen t.scope →
       TermsPhysOK out.1 ∧ TermsPrefix t out.1 ∧ out.2.val < termLen out.1.scope := by
-  sorry
+  intro iter t e c s v v1 v2 t1 t2 v3 i b k o b1 i1 n o1 i2 i3 i4 b2 a b3 i5 v4 o2 b4 o3 o4
+    body lambda first last first1 last1 lo out h ht hloc hbody
+  exact bind_loop0_terms_frame_aux self e c s v v1 v2 t1 t2 v3 i b k o b1 i1 n o1 i2 i3 i4 b2 a b3
+    i5 v4 o2 b4 o3 o4 lambda first last first1 last1 lo iter t body out h ht hloc hbody
 
 /-- `Checker::bind`'s loop over arbitrary variables: each `Free` variable is abstracted out of the
 body and its local's type and binder node are written. Route: `partial_induct
