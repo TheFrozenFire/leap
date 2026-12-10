@@ -118,6 +118,7 @@ theorem generate_nested_nested_ok (hauth : AuthorizedMono)
     (hlenI : inds.val.length ≤ recnames.val.length) (hrec : ∀ rn ∈ recnames.val, RecGood input.env rn)
     (h : inductive.generate_nested input checks inds ctors recnames .Generated =
       Result.ok (.Ok (decls, recursive, reflexive, nested, res, ils), out, checksOut))
+    (hscreen : inductive.may_have_nested input inds ctors .Generated = Result.ok true)
     (hnew : inductive.Nested.new input checks inds ctors = Result.ok (.Ok nst, inp1, checks1))
     (hrc : inductive.Nested.replace_ctors nst inp1 = Result.ok (.Ok (), nst1, inp2)) (hmap : nst1.mapping.val ≠ []) :
     ∃ (nst2 : inductive.Nested) (auxrecnames : alloc.vec.Vec U32) (recmap : alloc.vec.Vec (U32 × U32))
@@ -135,7 +136,8 @@ theorem generate_nested_nested_ok (hauth : AuthorizedMono)
       ∃ R : U32 → Option env.Decl, (∀ n d0, rows n = some d0 → R n = some d0) ∧
         EnvOK out.t out.env out.context R ∧ TermsGrow input.t out.t ∧
         res.val < arenaLen out.t.u.levels ∧ ArenaExtends input.env.names out.env.names ∧
-        NameTablesOK out.env ∧ ∀ W, NativeOK W ⟨checksOut, out.env⟩ → StoreInv W Ghost.init checksOut out.env := by
+        NameTablesOK out.env ∧ out.env.compact_name_intern = none ∧
+        ∀ W, NativeOK W ⟨checksOut, out.env⟩ → StoreInv W Ghost.init checksOut out.env := by
   sorry
 
 #print axioms generate_nested_nested_ok
