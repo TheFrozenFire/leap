@@ -1,6 +1,8 @@
 import Layered.Stateful.EnginePhysFrame
+import Layered.Stateful.ErrorImport
 import Layered.Nbe.Physical.EngineTermsFrame
 import Layered.Check.VerdictProvenance
+import Layered.Check.VerifierFrameTheorem
 import Layered.Nbe.Physical.InitEngine
 
 /-!
@@ -435,7 +437,13 @@ theorem exception_phys_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engi
     EnginePhysOK rows en' ∧ TermsPrefix en.t en'.t ∧ ErrorNoStorage err := by
   sorry
 
-/-- Step 4e: `Error::attach` builds a private `Terms` satisfying `ErrorPhysOK`, leaving `t` untouched. -/
+/-- Step 4e: `Error::attach` builds a private `Terms` satisfying `ErrorPhysOK`, leaving `t` untouched.
+Route: `Error::attach` runs `Diagnostic::attach` on the error's diagnostic. With storage already
+attached it returns the diagnostic unchanged, contradicting `hno`. Otherwise the importer starts at
+source `t` and target `Terms::new` (`terms_new_phys_ok`, `TermsPrefix.refl`), and
+`kernelException_import_exprs_ok` and `diagnostic_attach_loop0_ok` keep `ImporterOK ev.names t t0`
+up to the importer whose target becomes the storage's terms; `attach_loop1` and the name list touch
+no terms. -/
 theorem error_attach_phys_ok {t : term.Terms} {ev : env.Environment}
     {err err' : error_ast.Error error.Diagnostic}
     (ht : TermsPhysOK t) (hn : TermNamesIn t ev.names)
@@ -555,9 +563,58 @@ theorem engine_types_agree_phys_frame {rows : U32 → Option env.Decl} {en en' :
     (∀ err, r = .Err err → ErrorPhysOK err en'.env.names) := by
   sorry
 
+/-- Name-blind `Terms.abstract_range`. Route: the name-free half of `terms_abstract_range_phys_frame`'s
+proof (`abstract_range_ok`, `abstract_range_scope`, `termsPrefix_of_extend_ph`, the bound from
+`rawTermDenotes_cell`). -/
+theorem terms_abstract_range_terms_frame {t t' : term.Terms} {e lo hi res : U32}
+    (ht : TermsPhysOK t) (he : e.val < termLen t.scope)
+    (hcall : term.Terms.abstract_range t e lo hi = .ok (res, t')) :
+    TermsPhysOK t' ∧ TermsPrefix t t' ∧ res.val < termLen t'.scope := by
+  sorry
+
+/-- Name-blind `Terms.abstract_free`. Route: as `terms_abstract_range_terms_frame`, from
+`Layered.Terms.abstract_free_ok` (template: `Check.terms_abstract_free_priv_ext`). -/
+theorem terms_abstract_free_terms_frame {t t' : term.Terms} {e var depth res : U32}
+    (ht : TermsPhysOK t) (he : e.val < termLen t.scope)
+    (hcall : term.Terms.abstract_free t e var depth = .ok (res, t')) :
+    TermsPhysOK t' ∧ TermsPrefix t t' ∧ res.val < termLen t'.scope := by
+  sorry
+
+/-- `Checker::bind`'s loop over a consecutive range of locals: each step abstracts the local's type
+(when it is not the first) and writes a `Lam`/`Pi` node. Route: `partial_induct
+check.Checker.bind_loop0`, step by step as `Check.bind_loop0_ok` (`Check/Bind.lean`); the local's type comes from `locals` (`nbe.Engine.impl.locals` returns
+`v1`), in range by `hloc` carried along the prefix (`termLen_le_of_prefix`);
+`terms_abstract_range_terms_frame` and `terms_node_terms_frame`. -/
+theorem checker_bind_loop0_terms_frame (self : check.Checker) :
+    ∀ iter t e c s v v1 v2 t1 t2 v3 i b k o b1 i1 n o1 i2 i3 i4 b2 a b3 i5 v4 o2 b4 o3 o4 body lambda
+      first last first1 last1 lo (out : term.Terms × U32),
+      check.Checker.bind_loop0 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 i1 n o1 i2 i3 i4 b2 a b3
+        i5 v4 o2 b4 o3 o4 body lambda first last first1 last1 lo = .ok out →
+      TermsPhysOK t → LocalsIn v1 t.scope → body.val < termLen t.scope →
+      TermsPhysOK out.1 ∧ TermsPrefix t out.1 ∧ out.2.val < termLen out.1.scope := by
+  sorry
+
+/-- `Checker::bind`'s loop over arbitrary variables: each `Free` variable is abstracted out of the
+body and its local's type and binder node are written. Route: `partial_induct
+check.Checker.bind_loop1`, step by step as `Check.bind_loop1_ok` (`Check/Bind.lean`); the variables are in range (`hvars`, carried along the prefix), so
+`view_node` reads a cell; `terms_abstract_free_terms_frame` and `terms_node_terms_frame`, local types
+from `hloc` as in `checker_bind_loop0_terms_frame`. -/
+theorem checker_bind_loop1_terms_frame (self : check.Checker) :
+    ∀ iter t e c s v v1 v2 t1 t2 v3 i b k o b1 i1 n o1 i2 i3 i4 b2 a b3 i5 v4 o2 b4 o3 body lambda
+      (out : term.Terms × U32),
+      check.Checker.bind_loop1 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 i1 n o1 i2 i3 i4 b2 a b3
+        i5 v4 o2 b4 o3 body lambda = .ok out →
+      TermsPhysOK t → LocalsIn v1 t.scope → body.val < termLen t.scope →
+      (∀ x ∈ iter.iter.slice.val, x.val < termLen t.scope) →
+      TermsPhysOK out.1 ∧ TermsPrefix t out.1 ∧ out.2.val < termLen out.1.scope := by
+  sorry
+
 /-- Name-blind `Checker.with_safety`: establishes `EngineTermsPhysOK` from `TermsPhysOK` and
 `StoreTermsIn` alone (zero `TermNamesIn` premise — used by `Nested::new_template` inside
-`check_zero_rank_inner`). -/
+`check_zero_rank_inner`).
+Route: move below `engine_new_terms_phys_ok`. `Store::new_local_context` changes only `insts` and
+`context`, so `StoreTermsIn` is kept (unfold `StoreTermsIn`); `engine_new_terms_phys_ok` with
+`frozen = none`; `Engine::new` stores `t` and `ev` (unfold). -/
 theorem checker_with_safety_terms_phys_ok {t : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {st : nbe.Store} {params : alloc.vec.Vec U32}
     {u : Bool} {ck : check.Checker}
@@ -568,7 +625,11 @@ theorem checker_with_safety_terms_phys_ok {t : term.Terms} {ev : env.Environment
 
 /-- Name-blind `Checker.bind`: uses only `abstract_range`/`abstract_free`/`Terms::node(Lam/Pi)`,
 preserving `EngineTermsPhysOK`, `TermsPrefix`, and output bound with zero `TermNamesIn` premise
-(covers `Nested.bind` inside `check_zero_rank_inner`). -/
+(covers `Nested.bind` inside `check_zero_rank_inner`).
+Route: unfold; `consecutive` and `free` read only. The consecutive branch runs
+`terms_abstract_range_terms_frame` then `checker_bind_loop0_terms_frame`, the other
+`checker_bind_loop1_terms_frame` (the reversed iterator's slice is `vars`); `hp.locals` gives
+`LocalsIn`, and `EngineTermsPhysOK.withTerms` puts the new terms back into the engine. -/
 theorem checker_bind_terms_phys_frame {ck ck' : check.Checker}
     {vars : Slice U32} {body res : U32} {lam : Bool}
     (hp : EngineTermsPhysOK ck.en)
@@ -580,7 +641,10 @@ theorem checker_bind_terms_phys_frame {ck ck' : check.Checker}
   sorry
 
 /-- Name-blind `Checker.local`: pushes a local and allocates `Node::Free`, preserving
-`EngineTermsPhysOK` and `TermsPrefix`. -/
+`EngineTermsPhysOK` and `TermsPrefix`.
+Route: unfold `check.Checker.local` and `nbe.Engine.push_local`; the pushed local `(ty, val)` is in
+range (`hty`, `hval`), so `LocalsIn` holds after the push; `terms_node_terms_frame` for the `Free`
+node and `EngineTermsPhysOK.withTerms`. -/
 theorem checker_local_terms_phys_frame {ck ck' : check.Checker}
     {ty res : U32} {val binder : Option U32}
     (hp : EngineTermsPhysOK ck.en)
@@ -671,7 +735,12 @@ theorem checker_whnf_phys_frame {rows : U32 → Option env.Decl} {ck ck' : check
   sorry
 
 /-- `Error::import` into a caller's `Terms` preserves `TermsPhysOK`, `TermNamesIn`, and
-`TermsPrefix` whenever `ErrorPhysOK err names` holds (`parse.rs:1844`, worker error import). -/
+`TermsPrefix` whenever `ErrorPhysOK err names` holds (`parse.rs:1844`, worker error import).
+Route: without storage the terms come back unchanged. With storage `st`, `herr` gives
+`TermsPhysOK st.terms` and `TermNamesIn st.terms names`; `core.mem.take` hands `t` itself to the
+importer as its target (`ImporterOK names st.terms t` holds by `TermsPrefix.refl`), and
+`kernelException_import_exprs_ok` then `errorDiagnostic_import_loop_ok` keep it up to the returned
+target. -/
 theorem error_import_phys_frame {t t' : term.Terms}
     {names : verified_arena.Arena (alloc.sync.Arc Str)}
     {err err' : error_ast.Error error.Diagnostic}
@@ -684,13 +753,19 @@ theorem error_import_phys_frame {t t' : term.Terms}
 
 /-- `native::authorized` builds schema terms on a temporary checkpoint of `t` and rewinds back to
 the exact pre-call arena lengths, preserving `TermsPhysOK`, `TermNamesIn`, and exact `arenaVals`
-(so caller `StoreTermsIn` survives intact). -/
+(so caller `StoreTermsIn` survives intact). The premises are what `Check.authorized_frame`, the
+verifier's term frame through the rewind, takes.
+Route: `Check.authorized_frame (ArcGetMutLaw.base arcGetMutLaw)` with the refusal frame as in
+`Check.verifierFrame_of_base` (`holds_refusal_frame`), applied to `FrameIn` built from `ht`'s fields
+and `henv`, gives `StoreOK`, `LevelArenaWF`, `InstOK` of `t'` (so `TermsPhysOK t'`),
+`TermArenasEq t'.scope t.scope` and equal level values; `TermNamesIn t' ev.names` from `hn` because
+the cells are equal (`TermArenasEq.cells_eq`, `arenaCell_eq_vals`, as in `terms_rewind_phys_frame`). -/
 theorem native_authorized_phys_frame {rows : U32 → Option env.Decl}
-    {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+    {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context} {kn : nbe.Known}
     {vs vs' : NativeVerdicts} {n : U32} {b : Bool}
     (ht : TermsPhysOK t) (hn : TermNamesIn t ev.names)
-    (hrows : EnvRows ev rows) (hen : EnvNamesIn rows (arenaLen ev.names))
-    (hkeys : NameKeysOK ev) (hctx : ContextNamesIn ctx ev.names)
+    (henv : EnvOK t ev ctx rows) (hkn : nbe.Known.new ev ctx = .ok kn)
+    (hres : KnownResolutions ev ctx kn)
     (hcall : native.authorized t ev ctx vs n = .ok (b, t', vs')) :
     TermsPhysOK t' ∧ TermNamesIn t' ev.names ∧
     TermArenasEq t'.scope t.scope ∧

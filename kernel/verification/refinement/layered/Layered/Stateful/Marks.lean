@@ -914,7 +914,11 @@ private theorem caches_checkpoint_fields {s s' : parse.Input} {g : RepGhost} {ow
     fun i slot h => by rw [hlenN]; exact hnm.valNames i slot h⟩⟩
 
 /-- A store invariant over the static world of one terms and environment carries to the static world of
-terms with the same cells and an agreeing environment whose cache is empty or the same. -/
+terms with the same cells and an agreeing environment whose cache is empty or the same.
+
+Route: `staticWorld_agree` (same premises) rewrites the world; `StoreInv.transport` with the same store (`s' = st`,
+every store premise from `h` itself, `hcl'` from `h.clearable`) moves the reader environment from `ev` to `ev'` across
+`hE`. -/
 theorem storeInv_staticWorld_agree {t t' : term.Terms} {ev ev' : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl} {G : Layered.Nbe.Physical.Ghost}
     {st : nbe.Store}
@@ -1275,10 +1279,10 @@ private theorem views_commit_fields {v mv : parse.views.ModuleViews} {mark : par
   cases Result.ok_injective h
   exact ⟨rfl, hcur.symm, rfl⟩
 
-/-- `IndexMap::rollback` keeps the reader map's predicate: it only drops the entries added since the checkpoint.
-Route: as `indexMap_commit_ok`, unfolding `parse.IndexMap.rollback`. -/
-theorem indexMap_rollback_ok {P : U32 → Prop} {m m' : parse.IndexMap}
-    (h : parse.IndexMap.rollback m = Result.ok m') (hm : IndexMapOK P m) : IndexMapOK P m' := by
+/-- An idle reader map holds only its initial handles, so it satisfies any predicate they do. Route: `IndexIdle` gives
+`dense = init.drop identity` and an empty sparse map; `List.mem_of_mem_drop`. -/
+theorem indexMapOK_of_idle {P : U32 → Prop} {m : parse.IndexMap} {init : List U32} {k : Nat}
+    (hi : IndexIdle m init k) (hP : ∀ v ∈ init, P v) : IndexMapOK P m := by
   sorry
 
 /-- `IndexMap::commit` only closes a journal frame. -/
@@ -1401,7 +1405,12 @@ theorem rep_caches_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {re
 /-- `checkpoint_after_flush` on a flushed unpoisoned input (`s.jobs.val = []`) with a checkpoint
 identity above `ctr` pushes a `SavedMark` and restores `Rep` with `cp.owner` as the new counter
 (`k.entries` unchanged, `k.marks` extended by `k.entries.length`). `parse.transaction.Input.checkpoint`
-is `flush` followed by this step (`Flush.checkpoint_sim`). -/
+is `flush` followed by this step (`Flush.checkpoint_sim`).
+
+Route: `Rep`'s parts are `rep_phys_checkpoint`, `repRows_checkpoint`, `repMarks_checkpoint` and
+`rep_caches_checkpoint` (with `hrep`'s views idle); `RepJobs`: `RepJobsModel.all_checked_of_empty` on the incoming model
+with `hquiesc`, then `RepJobsModel.of_all_checked` on the output's empty jobs and unchanged entries; the
+`transaction_failed` and `failed` flags are unchanged; the two `ArenasExtend` come from `rep_phys_checkpoint`. -/
 theorem rep_checkpoint_ok {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {owner : Option U64} {cp : parse.transaction.Checkpoint} {tid : TokenId}
     (hrep : Rep s k g ctr) (hquiesc : s.jobs.val = [])
@@ -1416,7 +1425,11 @@ theorem rep_checkpoint_ok {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr
 
 /-- `commit_checkpoint` on an owned innermost checkpoint `m` (after flush succeeds) pops `m` from
 `g.marks`, closes one journal frame on `env`, `names`, `levels`, `exprs`, and `views`, preserves
-`DepUndoAt` for all remaining outer marks, and restores `Rep`. -/
+`DepUndoAt` for all remaining outer marks, and restores `Rep`.
+
+Route: `Rep`'s parts are `rep_phys_commit`, `repRows_commit`, `repMarks_commit` and `rep_caches_commit`; `RepJobs`:
+`RepJobsModel.all_checked_of_empty` on the incoming model with `hquiesc`, then `RepJobsModel.of_all_checked` on the
+output's empty jobs and unchanged entries; the flags are unchanged; `ArenasExtend` from `rep_phys_commit`. -/
 theorem rep_commit_checkpoint_ok {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr : Nat}
     {cut : Nat} {krest : List Nat}
@@ -1698,22 +1711,26 @@ theorem rollback_fields {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
         .ok s'.dependencies) ∧
     s'.jobs.val = [] ∧ s'.stores.val = [] ∧ s'.transaction = cp.parent ∧ s'.transaction_failed = false ∧
     s'.clique = none ∧ s'.recording_deps = false ∧ s'.string_package = cp.string_package ∧ s'.count = cp.count ∧
-    s'.base_verdicts = s.base_verdicts ∧
+    s'.base_verdicts = s.base_verdicts ∧ s'.root = s.root ∧ s'.threads = s.threads ∧
     parse.IndexMap.rollback s.names = .ok s'.names ∧ parse.IndexMap.rollback s.levels = .ok s'.levels ∧
     parse.IndexMap.rollback s.exprs = .ok s'.exprs ∧
     parse.views.ModuleViews.rollback s.views s'.t s'.env cp.views = .ok s'.views ∧
     (∃ hm, std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default U32 Bool
         rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault = .ok hm ∧ s'.package_verdicts = (nbe.Known.NONE, hm)) ∧
     (∃ f, declaration.identical.Fingerprints.Insts.CoreDefaultDefault.default = .ok f ∧ s'.fingerprints = f) ∧
-    (∃ pre post, parse.views.Input.refresh_context pre true = .ok post ∧ pre.env = s'.env ∧
-      s' = { post with transaction := cp.parent, transaction_failed := false, clique := none }) := by
+    (∃ pre post, parse.views.Input.refresh_context pre true = .ok post ∧
+      (s' = { post with transaction := cp.parent, transaction_failed := false, clique := none })) := by
   sorry
 
 /-- A prefix of `b`'s arenas is a prefix of any store with `b`'s arena values. Each field rewrites with `he`'s or
 `hl`'s equation. -/
 theorem TermsPrefix.of_arenasEq {a b c : term.Terms} (h : TermsPrefix a b) (he : TermArenasEq c.scope b.scope)
-    (hl : arenaVals c.u.levels = arenaVals b.u.levels) : TermsPrefix a c := by
-  sorry
+    (hl : arenaVals c.u.levels = arenaVals b.u.levels) : TermsPrefix a c :=
+  ⟨by rw [he.packed]; exact h.packed, by rw [he.extra]; exact h.extra,
+    by rw [he.level_args]; exact h.level_args, by rw [he.wide_masks]; exact h.wide_masks,
+    by rw [he.nats]; exact h.nats, by rw [he.strs]; exact h.strs, by rw [hl]; exact h.levels⟩
+
+#print axioms TermsPrefix.of_arenasEq
 
 /-- After `rollback` to the innermost mark `m`, the terms are `m.inpC`'s: well formed, naming only `m.inpC`'s
 names, with `m.inpC`'s arena values.
@@ -1802,15 +1819,17 @@ theorem rollback_baseHolder {s s' : parse.Input} {k : Model.K} {m : SavedMark}
   sorry
 
 /-- After `rollback` to the innermost mark `m`, the ingest tables, dependency closure and clique are those of an entry
-point. Route: `clique = none` and `recording_deps = false` from `rollback_fields`; `IngestTablesOK` from
-`indexMap_rollback_ok` on the three reader maps of `hp`'s ingest tables (moved to `s'`'s names, levels and terms by
-`rollback_env_restores_rows` and `rollback_terms_frame`); `DepClosed` from `MarkOK`'s `entry` with
-`rollback_deps_restores_undo` (the dependency marks are `m.inpC`'s) and the equal term cells. -/
+point. Route: `clique = none` and `recording_deps = false` from `rollback_fields`. `IngestTablesOK`: `indexIdle_rollback`
+on each of `hm.readers` (with `rollback_fields`' `IndexMap.rollback` equations) gives idle maps over `[0]`, `[0]` and
+`[]`, and `indexMapOK_of_idle` needs the name root `0` (`NameOK s'.env 0`, from the `NameKeysOK` of
+`rollback_env_restores_rows`) and level `0` (`(rollback_terms_frame hp hm hcall).1.levels.zeroAt0`); `exprs` is
+vacuous. `DepClosed` from `MarkOK`'s `entry` with `rollback_deps_restores_undo` (the dependency marks are `m.inpC`'s),
+the equal term cells, idle views (`rollback_views_idle`) and `rollback_env_agrees`. -/
 theorem rollback_entry {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
     (hp : RepPhysFailed s rows)
     (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
-    (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) (hc : RepCachesFailed s) :
+    (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
     EntryPhys s' := by
   sorry
 
@@ -1882,7 +1901,7 @@ restored input, and its journal, index maps and views have one frame fewer.
 
 Route: field by field, as `repMarks_commit` with the rollback steps of `rollback_fields`:
 - `mark`, `parents`, `owners`, `constant`: the tail of `hm`'s (`hm.mark (i + 1)`, `hm.parents (i + 1)`,
-  `List.nodup_cons`); `constant` also uses `rollback_fields`' `base_verdicts`;
+  `List.nodup_cons`); `constant` also uses `rollback_fields`' `base_verdicts`, `root` and `threads`;
 - `views`: `rollback_views_idle` with `hm.views` and `hm.savedIdle`;
 - `readers`: `indexIdle_rollback` on each of `hm.readers`;
 - `transaction`: `rollback_fields` gives `s'.transaction = m.cp.parent`, which is `hm.parents 0 m rfl`;
@@ -1902,7 +1921,12 @@ theorem repMarks_rollback {s s' : parse.Input} {k : Model.K} {m : SavedMark}
 `owns_checkpoint_iff`, `rep_caches_clear_checking_stores`, `terms_freeze_phys_frame`,
 `terms_rewind_phys_frame`, `rep_caches_forget_fingerprints`, `rollback_env_restores_rows`,
 `indexIdle_rollback`, `rollback_deps_restores_undo`, and `rollback_views_idle` to restore full
-unpoisoned `Rep` at `k.entries.take cut` with exact `arenaVals` of `m.inpC`. -/
+unpoisoned `Rep` at `k.entries.take cut` with exact `arenaVals` of `m.inpC`.
+
+Route: `Rep`'s parts are `rep_phys_rollback`, `repRows_rollback`, `repMarks_rollback` and `rep_caches_rollback`;
+`RepJobs` from `RepMarksModel.rollback_jobs rfl rfl hm.model` with `rollback_fields`' empty jobs;
+`transaction_failed = false` from `rollback_fields`, and the model's `failed` is `false` by construction; the two
+`ArenasExtend` from `rep_phys_rollback`. -/
 theorem rep_rollback_owned {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr : Nat}
     {cut : Nat} {krest : List Nat}

@@ -478,7 +478,7 @@ private theorem termCell_some_of_lt_ph {L : verified_arena.Arena level_ast.Univ}
   rwa [hval] at this
 
 /-- A single node push keeps every cell's names in range when the pushed node's are. -/
-private theorem node_push_names_ph {L : verified_arena.Arena level_ast.Univ}
+theorem node_push_names_ph {L : verified_arena.Arena level_ast.Univ}
     {sc sc' : scope_backend.Storage} {N : Nat} {nd : expr_ast.Node} {i : U32}
     (hok : StoreOK L sc) (hspec : NodeSpec sc nd (some i, sc'))
     (hn : ∀ k x, termCell sc k = some x → NodeNamesIn N x) (hnd : NodeNamesIn N nd) :
@@ -497,7 +497,7 @@ private theorem node_push_names_ph {L : verified_arena.Arena level_ast.Univ}
     exact nodeNamesIn_of_same_ph hsame hnd
 
 /-- `verified_level_store.intern` adds no level cell other than the interned node. -/
-private theorem intern_cells_ph {source source' : verified_arena.Arena level_ast.Univ}
+theorem intern_cells_ph {source source' : verified_arena.Arena level_ast.Univ}
     {hints hints' : verified_interner.Interner level_ast.Univ U32}
     {node : level_ast.Univ} {o : Option U32} (hw : LevelArenaWF source)
     (h : verified_level_store.intern source hints node = .ok (o, source', hints')) :
@@ -945,7 +945,7 @@ private theorem cache_default_none {c : verified_cache.Cache}
   rintro ⟨k, -, hl⟩
   simp [KernelModel.FiniteMap.lookup, KernelModel.FiniteMap.empty] at hl
 
-private theorem allCellNames_of_termNamesIn {t : term.Terms}
+theorem allCellNames_of_termNamesIn {t : term.Terms}
     {names : verified_arena.Arena (alloc.sync.Arc Str)} (hn : TermNamesIn t names) :
     AllCellNames (arenaLen names) t.scope := fun k x hk => by
   have := hn.nodes k x hk
@@ -1157,8 +1157,266 @@ theorem terms_subst_many_phys_frame {t t' : term.Terms}
   obtain ⟨x, hxc⟩ := rawTermDenotes_cell hr
   exact termCell_some_lt hst.terms.store.packed hxc
 
+/-! #### Name handles through level substitution and `instantiate_levels`
+
+Level substitution never interns a `Param` node: a substituted parameter becomes a handle from `us`,
+which is already a cell, and the nodes it interns are `Succ`, `Max` and `IMax`. A node `go` writes
+keeps the name of the cell it was read from. So every name handle stays below `arenaLen names`. -/
+
+/-- Every `Param` name of a level arena is below `N`. -/
+def LevelNamesIn (N : Nat) (A : verified_arena.Arena level_ast.Univ) : Prop :=
+  ∀ i u, arenaCell A i = some u → UnivNamesIn N u
+
+/-- Interning keeps the level arena well formed, for either result: a cache hit and a miss without
+room leave the arena alone, and the push branch is `intern_spec`'s. -/
+private theorem intern_arena_wf_ph {source source' : verified_arena.Arena level_ast.Univ}
+    {hints hints' : verified_interner.Interner level_ast.Univ U32} {node : level_ast.Univ}
+    {o : Option U32} (hw : LevelArenaWF source)
+    (h : verified_level_store.intern source hints node = .ok (o, source', hints')) :
+    LevelArenaWF source' := by
+  unfold verified_level_store.intern at h
+  obtain ⟨len, hlen, h⟩ := bind_eq_ok h
+  have hlen' := arena_len_of_bounded hw.mem.bounded hlen
+  obtain ⟨bf, hbf, h⟩ := bind_eq_ok h
+  cases bf with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    cases Result.ok_injective h
+    exact hw
+  | true =>
+    have hfits := fits_spec hbf
+    simp only [↓reduceIte] at h
+    obtain ⟨o0, _, h⟩ := bind_eq_ok h
+    obtain ⟨s, hs, h⟩ := bind_eq_ok h
+    cases s with
+    | inr t =>
+      cases Result.ok_injective h
+      cases o0 with
+      | none => simp at hs
+      | some hit =>
+        simp only [lift, bind_ok] at hs
+        obtain ⟨o1, _, hs⟩ := bind_eq_ok hs
+        cases o1 with
+        | none => simp at hs
+        | some old =>
+          simp only [Aeneas.Std.bind_assoc] at hs
+          obtain ⟨bs, hbs, hs⟩ := bind_eq_ok hs
+          cases bs with
+          | false => simp at hs
+          | true =>
+            simp only [↓reduceIte, bind_ok] at hs
+            cases Result.ok_injective hs
+            exact hw
+    | inl _ =>
+      dsimp only at h
+      split at h
+      · cases Result.ok_injective h
+        exact hw
+      · next hneMax =>
+        simp only [lift, bind_ok] at h
+        split at h
+        · cases Result.ok_injective h
+          exact hw
+        · next hleU32 =>
+          obtain ⟨source1, hpush, h⟩ := bind_eq_ok h
+          obtain ⟨hints1, _, h⟩ := bind_eq_ok h
+          cases Result.ok_injective h
+          have hbound : arenaLen source < Usize.max := by
+            rw [← hlen']
+            have hmax : core.num.Usize.MAX.val = Usize.max := by simp [core.num.Usize.MAX]
+            have hle : len.val ≤ Usize.max := by scalar_tac
+            have hne : len.val ≠ Usize.max := fun heq =>
+              hneMax (UScalar.eq_of_val_eq (heq.trans hmax.symm))
+            omega
+          obtain ⟨hw1, hext, hnew, hcases⟩ := level_arena_push_spec hw.mem hbound hpush
+          refine ⟨hw1, ?_, hext 0 .Zero hw.zeroAt0⟩
+          intro j n hj
+          rcases hcases j n hj with ⟨rfl, rfl⟩ | hold
+          · rw [← hlen']; exact hfits
+          · exact hw.earlier j n hold
+
+/-- Interning a level node keeps the arena well formed, and its `Param` names below `N` when the
+node's are. Route: `intern_arena_wf_ph` (well-formedness for either result) and `intern_cells_ph`
+(every cell of the result is the node or an old cell). -/
+theorem level_intern_names {N : Nat} {source source' : verified_arena.Arena level_ast.Univ}
+    {hints hints' : verified_interner.Interner level_ast.Univ U32} {node : level_ast.Univ}
+    {o : Option U32} (hw : LevelArenaWF source) (hn : LevelNamesIn N source)
+    (hnode : UnivNamesIn N node)
+    (h : verified_level_store.intern source hints node = .ok (o, source', hints')) :
+    LevelArenaWF source' ∧ LevelNamesIn N source' := by
+  refine ⟨intern_arena_wf_ph hw h, fun i u hu => ?_⟩
+  rcases intern_cells_ph hw h i u hu with rfl | hold
+  · exact hnode
+  · exact hn i u hold
+
+/-- `make_max` keeps the level arena well formed and its names below `N`. Route: unfold and split
+as `Check.TermsPrivExt.max_level_growth`; the returning branches keep the arena, the last interns
+`.Max a b` (`level_intern_names`, `UnivNamesIn` of a `Max` is `True`). -/
+theorem make_max_names {N : Nat} {source source' : verified_arena.Arena level_ast.Univ}
+    {hints hints' : verified_interner.Interner level_ast.Univ U32} {a b : U32} {o : Option U32}
+    (hw : LevelArenaWF source) (hn : LevelNamesIn N source)
+    (h : verified_level_store.make_max source hints a b = .ok (o, source', hints')) :
+    LevelArenaWF source' ∧ LevelNamesIn N source' := by
+  unfold verified_level_store.make_max at h
+  repeat' split at h
+  all_goals first
+    | exact level_intern_names hw hn (by trivial) h
+    | (cases Result.ok_injective h; exact ⟨hw, hn⟩)
+
+/-- `make_imax` keeps the level arena well formed and its names below `N`. Route: as
+`Check.TermsPrivExt.imax_level_growth`: `make_max_names` or `level_intern_names` on `.IMax a b`;
+`definitely_positive` leaves the arena alone. -/
+theorem make_imax_names {N : Nat} {source source' : verified_arena.Arena level_ast.Univ}
+    {hints hints' : verified_interner.Interner level_ast.Univ U32} {a b : U32} {o : Option U32}
+    (hw : LevelArenaWF source) (hn : LevelNamesIn N source)
+    (h : verified_level_store.make_imax source hints a b = .ok (o, source', hints')) :
+    LevelArenaWF source' ∧ LevelNamesIn N source' := by
+  unfold verified_level_store.make_imax at h
+  repeat' split at h
+  all_goals try (cases Result.ok_injective h; exact ⟨hw, hn⟩)
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  split at h
+  · exact make_max_names hw hn h
+  · exact level_intern_names hw hn (by trivial) h
+
+/-- `verified_level_subst.substitute` keeps the level arena well formed and its names below `N`.
+Route: `partial_induct verified_level_subst.substitute`, arm by arm as
+`Check.TermsPrivExt.level_substitute_growth`: `Zero` and `Param` return the arena unchanged, `Succ`
+interns `.Succ a` (`level_intern_names`), `Max`/`IMax` end in `make_max_names`/`make_imax_names`. -/
+theorem level_substitute_names (N : Nat) (ps us : Slice U32) :
+    ∀ (a : verified_arena.Arena level_ast.Univ) (h : verified_interner.Interner level_ast.Univ U32)
+      (i : U32) (out : Option U32 × verified_arena.Arena level_ast.Univ ×
+        verified_interner.Interner level_ast.Univ U32),
+      verified_level_subst.substitute a h i ps us = .ok out →
+      LevelArenaWF a → LevelNamesIn N a → LevelArenaWF out.2.1 ∧ LevelNamesIn N out.2.1 := by
+  partial_induct verified_level_subst.substitute
+  intro sub ih a h i out call hw hn
+  rcases out with ⟨o, b, k⟩
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨node, _, call⟩ := bind_eq_ok call
+  obtain ⟨path, choose, call⟩ := bind_eq_ok call
+  cases node with
+  | Zero => cases Result.ok_injective choose; cases Result.ok_injective call; exact ⟨hw, hn⟩
+  | Param n =>
+    obtain ⟨v, _, choose⟩ := bind_eq_ok choose
+    cases v <;> cases Result.ok_injective choose <;> cases Result.ok_injective call <;> exact ⟨hw, hn⟩
+  | Succ j =>
+    obtain ⟨⟨idx, a1, h1⟩, left, choose⟩ := bind_eq_ok choose
+    cases idx with
+    | none => cases Result.ok_injective choose; cases Result.ok_injective call; exact ih _ _ _ _ left hw hn
+    | some v =>
+      obtain ⟨⟨_, _, _⟩, intern, choose⟩ := bind_eq_ok choose
+      cases Result.ok_injective choose
+      cases Result.ok_injective call
+      obtain ⟨hwa, hna⟩ := ih _ _ _ _ left hw hn
+      exact level_intern_names hwa hna (by trivial) intern
+  | Max x y | IMax x y =>
+    cases Result.ok_injective choose
+    obtain ⟨⟨v, a1, h1⟩, left, call⟩ := bind_eq_ok call
+    obtain ⟨hwa1, hna1⟩ := ih _ _ _ _ left hw hn
+    cases v with
+    | none => cases Result.ok_injective call; exact ⟨hwa1, hna1⟩
+    | some u =>
+      obtain ⟨⟨w, a2, h2⟩, right, call⟩ := bind_eq_ok call
+      obtain ⟨hwa2, hna2⟩ := ih _ _ _ _ right hwa1 hna1
+      cases w with
+      | none => cases Result.ok_injective call; exact ⟨hwa2, hna2⟩
+      | some v =>
+        first
+          | exact make_max_names hwa2 hna2 call
+          | exact make_imax_names hwa2 hna2 call
+
+/-- `Terms.subst_level` writes only the level arena, keeping it well formed and its names below
+`N`. Route: unfold `term.Terms.subst_level` and `term.Universes.subst_level` (as
+`Check.TermsPrivExt.subst_level_growth`), then `level_substitute_names`. -/
+theorem terms_subst_level_names {N : Nat} {t t1 : term.Terms} {l i : U32} {ps us : Slice U32}
+    (hw : LevelArenaWF t.u.levels) (hn : LevelNamesIn N t.u.levels)
+    (h : term.Terms.subst_level t l ps us = .ok (i, t1)) :
+    t1 = { t with u := t1.u } ∧ LevelArenaWF t1.u.levels ∧ LevelNamesIn N t1.u.levels := by
+  unfold term.Terms.subst_level at h
+  obtain ⟨⟨_, _⟩, sub, h⟩ := bind_eq_ok h
+  unfold term.Universes.subst_level at sub
+  dsimp only at sub
+  split at sub
+  · obtain ⟨⟨_, _, _⟩, run, sub⟩ := bind_eq_ok sub
+    obtain ⟨_, _, sub⟩ := bind_eq_ok sub
+    cases Result.ok_injective sub
+    cases Result.ok_injective h
+    exact ⟨rfl, level_substitute_names N ps us _ _ _ _ run hw hn⟩
+  · obtain ⟨_, _, sub⟩ := bind_eq_ok sub
+    exact (fail_not_ok sub).elim
+
+/-- A `u`-only update of a terms record whose base differs only in `u` from another gives the same
+record with that base. -/
+private theorem terms_update_u_congr {t t' : term.Terms} {x : term.Universes}
+    (h : t' = { t with u := t'.u }) : { t' with u := x } = { t with u := x } := by
+  have h1 : t'.scope = t.scope := by rw [h]
+  have h2 : t'.instantiated = t.instantiated := by rw [h]
+  have h3 : t'.instance_params = t.instance_params := by rw [h]
+  have h4 : t'.instance_levels = t.instance_levels := by rw [h]
+  obtain ⟨s, u, i, p, l⟩ := t
+  obtain ⟨s', u', i', p', l'⟩ := t'
+  simp_all
+
+/-- The `subst_levels` loop writes only the level arena, keeping it well formed and its names below
+`N`. Route: `partial_induct term.Terms.instantiate_levels.subst_levels_loop` (template
+`Check.TermsPrivExt.subst_levels_loop_growth`) with `terms_subst_level_names`. -/
+theorem subst_levels_loop_names (N : Nat) (ps us : Slice U32) :
+    ∀ (iter : core.slice.iter.Iter U32) (t : term.Terms) (out : alloc.vec.Vec U32)
+      (res : term.Terms × alloc.vec.Vec U32),
+      term.Terms.instantiate_levels.subst_levels_loop ps us iter t out = .ok res →
+      LevelArenaWF t.u.levels → LevelNamesIn N t.u.levels →
+      res.1 = { t with u := res.1.u } ∧ LevelArenaWF res.1.u.levels ∧
+        LevelNamesIn N res.1.u.levels := by
+  partial_induct term.Terms.instantiate_levels.subst_levels_loop
+  intro loop ih iter t v out call hw hn
+  obtain ⟨⟨arg, next⟩, _, call⟩ := bind_eq_ok call
+  cases arg with
+  | none => cases Result.ok_injective call; exact ⟨rfl, hw, hn⟩
+  | some l =>
+    obtain ⟨⟨i, t'⟩, sub, call⟩ := bind_eq_ok call
+    obtain ⟨v', _, call⟩ := bind_eq_ok call
+    obtain ⟨h1, hw1, hn1⟩ := terms_subst_level_names hw hn sub
+    obtain ⟨h2, hw2, hn2⟩ := ih next t' v' out call hw1 hn1
+    exact ⟨h2.trans (terms_update_u_congr (x := out.1.u) h1), hw2, hn2⟩
+
+/-- `subst_levels` writes only the level arena, keeping its names below `N`. Route: unfold as
+`Check.subst_levels_ok`, then `subst_levels_loop_names`. -/
+theorem subst_levels_names {N : Nat} {t t1 : term.Terms} {ls ps us : Slice U32}
+    {ua : expr_ast.universe_args.UniverseArgs}
+    (hw : LevelArenaWF t.u.levels) (hn : LevelNamesIn N t.u.levels)
+    (h : term.Terms.instantiate_levels.subst_levels t ls ps us = .ok (ua, t1)) :
+    t1 = { t with u := t1.u } ∧ LevelArenaWF t1.u.levels ∧ LevelNamesIn N t1.u.levels := by
+  unfold term.Terms.instantiate_levels.subst_levels at h
+  obtain ⟨iter, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨t1, v1⟩, loop, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact subst_levels_loop_names N ps us iter t _ (t1, v1) loop hw hn
+
+/-- `instantiate_levels.go` keeps every name handle of the terms below `arenaLen names`. Route:
+`partial_induct term.Terms.instantiate_levels.go`, arm by arm as `Check.inst_go_ok`, taking
+`StoreOK`, `LevelArenaWF`, the `LvlEval` of `us` and `CacheInst` of each intermediate state from
+`Check.inst_go_ok` itself. `Sort` uses `terms_subst_level_names`, `Const` with arguments
+`subst_levels_names`; a `Const c` or `Proj n` view keeps the name of the cell it was read from
+(`Check.view_node_cell` with `hn.nodes`), so the written node has `NodeNamesIn`, and
+`terms_node_spec` with `node_push_names_ph` (make it public) keeps the cells' names; the scope is
+unchanged on every other step. -/
+theorem inst_go_names {names : verified_arena.Arena (alloc.sync.Arc Str)} (ps us : Slice U32)
+    (vals : List Layered.Nbe.Lvl) :
+    ∀ (t : term.Terms) (e : U32) (cache : InstMap) (out : U32 × term.Terms × InstMap),
+      term.Terms.instantiate_levels.go t e ps us cache = .ok out →
+      StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels →
+      List.Forall₂ (Layered.Nbe.LvlEval (arenaCell t.u.levels)) us.val vals → CacheInst t ps.val us.val vals cache →
+      TermNamesIn t names → TermNamesIn out.2.1 names := by
+  sorry
+
 /-- `Terms.instantiate_levels` preserves `TermsPhysOK`, `TermNamesIn`, and `TermsPrefix` when `e`
-and all `us` are in range (`stateful-layer-frame.md` §2 `instance_levels` bound). -/
+and all `us` are in range (`stateful-layer-frame.md` §2 `instance_levels` bound).
+Route: `TermsPhysOK t'`, the prefix and the result bound from `Check.instantiate_levels_ok`
+(`LvlEval` of `us` from `lvlEval_exists` with `hus`; `termsPrefix_of_extend_ph`;
+`rawTermDenotes_cell` for the bound). `TermNamesIn t'`: the empty-parameter and identity branches
+return `t`, the `go` branches only swap the instantiation memo around `inst_go_names`. -/
 theorem terms_instantiate_levels_phys_frame {t t' : term.Terms}
     {names : verified_arena.Arena (alloc.sync.Arc Str)} {e res : U32} {ps us : Slice U32}
     (ht : TermsPhysOK t) (hn : TermNamesIn t names)
