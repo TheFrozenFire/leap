@@ -123,7 +123,9 @@ theorem _root_.Layered.Nbe.Physical.StoreInv.mono_world_with_native {W W' : Worl
 theorem stage_store_generation {inp : parse.Input} {checks : nbe.Store} {ctx : synthetic.Context}
     {s rest : nbe.Store} (h : parse.Input.stage_store inp checks ctx = Result.ok (s, rest)) :
     s.generation = some ctx.generation := by
-  sorry
+  obtain ⟨selected, -, hsel, hs⟩ := stage_store_fields h
+  rw [hs]
+  simpa using for_context_generation hsel
 
 /-- A store tagged with one context's generation is retained for another only at the same generation. -/
 theorem retained_generation {g : Option U64} {a b : U64} (hg : g = some a) (h : g = none ∨ g = some b) : a = b := by
