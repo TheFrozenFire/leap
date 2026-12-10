@@ -2698,8 +2698,23 @@ theorem store_release_values_restrict_arenas {t₀ t₁ : term.Terms} {ev : env.
     (h : nbe.Store.release_values s = Result.ok s') :
     StoreInv (staticWorld t₀ ev ctx kn) Ghost.init s' ev ∧ s'.context = 0#u32 ∧
       s'.signatures = s.signatures ∧ s'.native = s.native ∧ s'.generation = s.generation := by
-  sorry
-
+  obtain ⟨hinv1, hctx, hsig, hnat, hgen⟩ := store_release_values_inv hinv h
+  unfold nbe.Store.release_values core.mem.take at h
+  obtain ⟨hm, _, h⟩ := bind_eq_ok h
+  obtain ⟨hm1, _, h⟩ := bind_eq_ok h
+  obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  obtain ⟨hpost, _, _, _⟩ := store_default_spec hs1
+  have hpost' : StorePostInit { s1 with native := hm.1, signatures := hm1.1, generation := s.generation, verdict_known := s.verdict_known } := by
+    cases hpost with
+    | mk hcl hemp hvals hspines hsa henvs hfv hlists hnats hsubsts hlocals hlids =>
+      exact ⟨by cases hcl; constructor <;> assumption,
+        by cases hemp; constructor <;> assumption,
+        hvals, hspines, hsa, henvs, hfv, hlists, hnats, hsubsts, hlocals, hlids⟩
+  exact ⟨storeInv_of_post_init hpost' (fun sl hsl => store_default_pruned_root hs1 sl hsl) hinv1.levels
+      (nativeOK_restrict_arenas hok0 hlw0 hE0 hxN hxL hinv1.native)
+      (signaturesOK_init_restrict_arenas hok0 hlw0 hE0 hxN hxL hinv1.signatures),
+    hctx, hsig, hnat, hgen⟩
 #print axioms builtins_validate_priv_ext
 #print axioms staticWorld_extends_of_priv_ext
 #print axioms derives_restrict_arenas
