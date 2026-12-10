@@ -204,7 +204,7 @@ theorem fingerprint_of_coreStep {self self' : parse.Input} {e : U32}
     (h : declaration.identical.fingerprint_of self e = Result.ok (r, self')) : CoreStep self' self := by
   obtain ⟨hshape, hvalid⟩ := fingerprint_of_valid h
   refine ⟨fun rows k hc => ?_⟩
-  have hfp := (hvalid hc.fingerprints).1
+  have hfp := (hvalid hc.store.terms.store hc.fingerprints).1
   have he : self'.env = self.env := by rw [hshape]
   have ht : self'.t = self.t := by rw [hshape]
   have hv : self'.views = self.views := by rw [hshape]

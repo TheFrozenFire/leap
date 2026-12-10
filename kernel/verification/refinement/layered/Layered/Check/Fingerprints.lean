@@ -1,3 +1,5 @@
+import Layered.Check.StringSchema
+import Layered.Check.Unwind
 import Layered.Check.InputShape
 import Layered.Check.MapSpec
 import Layered.Check.EnvInsert
@@ -15,7 +17,7 @@ set_option autoImplicit false
 open CategoryTheory
 open Aeneas Aeneas.Std Result Kernel KernelModel
 open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels Leap.Refinement.Models
-open Leap.EndStatement (arenaCell arenaLen termCell)
+open Leap.EndStatement
 open Layered.Terms Layered.Check
 
 namespace Layered.Check
@@ -792,20 +794,326 @@ private theorem fingerprints_constant_expr_loop_sound {args : Slice U32} {inp : 
     rw [List.drop_eq_nil_of_le hge]
     exact ⟨hf, .nil⟩
 
-theorem fingerprints_expr_loop_sound {inp : parse.Input} :
+private theorem fp_try_view {s : scope_backend.Storage} {e : U32} {nv : scope_backend.NodeView}
+    (h : scope_backend.Storage.try_view_node s e = .ok (some nv)) :
+    scope_backend.Storage.view_node s e = .ok nv := by
+  unfold scope_backend.Storage.try_view_node at h
+  simp only [lift, bind_ok] at h
+  obtain ⟨o, read, h⟩ := bind_eq_ok h
+  cases o with
+  | none => cases Result.ok_injective h
+  | some p =>
+    simp only [core.option.Option.map,
+      scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PackedNodeNodeView,
+      scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PackedNodeNodeView.call_once] at h
+    obtain ⟨view, hv, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    unfold scope_backend.Storage.view_node verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+      verified_arena.Arena.get
+    unfold verified_arena.Arena.try_get at read
+    simp only [lift, bind_ok] at read ⊢
+    simpa only [read, bind_ok, core.option.Option.expect, ofOption] using hv
+
+private theorem fp_nat_view {s : scope_backend.Storage} {e : U32}
+    (h : scope_backend.Storage.view_node s e = .ok .Nat)
+    {v : num_bigint.biguint.BigUint} (read : scope_backend.Storage.nat_literal s e = .ok v) :
+    termCell s e.val = some (.Nat v) := by
+  unfold scope_backend.Storage.view_node scope_backend.Storage.view_packed
+    scope_backend.PackedNode.decode_view at h
+  unfold scope_backend.Storage.nat_literal at read
+  simp only [lift, bind_ok] at h read
+  obtain ⟨p, hp, h⟩ := bind_eq_ok h
+  rw [hp, bind_ok] at read
+  obtain ⟨n, hn, read⟩ := bind_eq_ok read
+  cases Result.ok_injective read
+  have packed : arenaCell s.packed e.val = some p := by
+    simpa only [cast_usize_val] using arenaCell_of_index (a := s.packed) hp
+  have value : arenaCell s.nats p.a.val = some n := by
+    simpa only [cast_usize_val] using arenaCell_of_index (a := s.nats) hn
+  cases kind : p.kind <;> simp only [kind] at h
+  case Nat => simp only [termCell_eq, packed, Option.bind_some, packedTerm, kind, value, alloc.sync.Arc.deref]; rfl
+  all_goals unwind h; cases Result.ok_injective h
+
+private theorem fp_str_view {s : scope_backend.Storage} {e : U32}
+    (h : scope_backend.Storage.view_node s e = .ok .Str)
+    {v : Str} (read : scope_backend.Storage.str_literal s e = .ok v) :
+    ∃ text, termCell s e.val = some (.Str text) ∧
+      alloc.string.String.Insts.CoreOpsDerefDerefStr.deref (alloc.sync.Arc.deref text) = .ok v := by
+  unfold scope_backend.Storage.view_node scope_backend.Storage.view_packed
+    scope_backend.PackedNode.decode_view at h
+  unfold scope_backend.Storage.str_literal at read
+  simp only [lift, bind_ok] at h read
+  obtain ⟨p, hp, h⟩ := bind_eq_ok h
+  rw [hp, bind_ok] at read
+  obtain ⟨text, htext, read⟩ := bind_eq_ok read
+  have packed : arenaCell s.packed e.val = some p := by
+    simpa only [cast_usize_val] using arenaCell_of_index (a := s.packed) hp
+  have value : arenaCell s.strs p.a.val = some text := by
+    simpa only [cast_usize_val] using arenaCell_of_index (a := s.strs) htext
+  cases kind : p.kind <;> simp only [kind] at h
+  case Str =>
+    exact ⟨text, by simp only [termCell_eq, packed, Option.bind_some, packedTerm, kind, value]; rfl, read⟩
+  all_goals unwind h; cases Result.ok_injective h
+
+private theorem fingerprints_constant_expr_sound {inp : parse.Input}
+    {f f' : declaration.identical.Fingerprints} {n : U32} {sl : Slice U32}
+    {r : core.result.Result U128 (error_ast.Error error.Diagnostic)}
+    (inv : FingerprintsValidFor inp f)
+    (call : declaration.identical.Fingerprints.constant_expr f inp n sl = Result.ok (r, f')) :
+    FingerprintsValidFor inp f' ∧
+      ∀ value, r = .Ok value →
+        ∃ hc h₀, ConstantFp inp n hc ∧
+          (do
+            let i ← declaration.identical.absorb declaration.identical.SEED 13#u64
+            let i1 ← declaration.identical.absorb_wide i hc
+            let i3 ← lift (UScalar.cast .U64 (Slice.len sl))
+            declaration.identical.absorb i1 i3) = Result.ok h₀ ∧
+          ConstArgsFp inp.t inp.env sl.val h₀ value := by
+  unfold declaration.identical.Fingerprints.constant_expr at call
+  obtain ⟨⟨c, next⟩, constant, call⟩ := bind_eq_ok call
+  obtain ⟨known, sound⟩ := fingerprints_constant_sound inv constant
+  cases c with
+  | Err err =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+    exact ⟨known, fun _ notOk => by cases notOk⟩
+  | Ok hc =>
+    obtain ⟨seed, seedRun, call⟩ := bind_eq_ok call
+    obtain ⟨fold, foldRun, call⟩ := bind_eq_ok call
+    simp only [lift, bind_ok] at call
+    obtain ⟨h₀, lenRun, call⟩ := bind_eq_ok call
+    obtain ⟨⟨endF, value⟩, args, call⟩ := bind_eq_ok call
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+    obtain ⟨valid, reads⟩ := fingerprints_constant_expr_loop_sound _ _ _ _ _ known args
+    refine ⟨valid, fun v verdict => ?_⟩
+    cases core.result.Result.Ok.inj verdict
+    exact ⟨hc, h₀, sound hc rfl, by simp only [seedRun, foldRun, lenRun, lift, bind_ok],
+      by simpa using reads⟩
+
+private theorem fp_args_slice {us : expr_ast.universe_args.UniverseArgs} {sl : Slice U32}
+    (vals : sl.val = UniverseArgs.toList us) :
+    expr_ast.universe_args.UniverseArgs.as_slice us = Result.ok sl := by
+  unfold expr_ast.universe_args.UniverseArgs.as_slice
+  cases us with
+  | none =>
+    apply congrArg Result.ok
+    exact Slice.ext _ _ vals.symm
+  | some xs =>
+    simp only [lift, alloc.sync.Arc.deref, bind_ok, alloc.vec.Vec.as_slice]
+    apply congrArg Result.ok
+    exact Slice.ext _ _ vals.symm
+
+set_option maxHeartbeats 900000 in
+-- `expr_loop` unwinds across all 12 node constructors with packed-storage decoding
+theorem fingerprints_expr_loop_sound {inp : parse.Input} (wf : TermStoreWF inp.t.scope) :
     ∀ todo f i root t ev r f',
       i = inp → t = inp.t → ev = inp.env →
       FingerprintsValidFor inp f →
       declaration.identical.Fingerprints.expr_loop todo f i root t ev = Result.ok (r, f') →
       FingerprintsValidFor inp f' ∧ (∀ hv, r = .Ok hv → ExprFp inp root hv) := by
-  sorry
+  partial_induct declaration.identical.Fingerprints.expr_loop
+  intro loop ih todo f i root t ev r f' hi ht he inv call
+  subst i t ev
+  peel call as ⟨step, pop⟩
+  obtain ⟨next, rest⟩ := step
+  cases next with
+  | none =>
+    peel call as ⟨value, read⟩
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+    refine ⟨inv, fun value' accepted => ?_⟩
+    cases core.result.Result.Ok.inj accepted
+    exact inv.elim_expr (fx_index_some read)
+  | some p =>
+    obtain ⟨e, ready⟩ := p
+    peel call as ⟨hit, _contains⟩
+    cases hit with
+    | true =>
+      simp only [↓reduceIte, bind_ok] at call
+      exact ih _ _ _ _ _ _ _ _ rfl rfl rfl inv call
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte, term.Terms.Insts.CoreOpsDerefDerefStorage.deref,
+        bind_ok] at call
+      peel call as ⟨viewed, viewRun⟩
+      cases viewed with
+      | none =>
+        unwind call
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+        exact ⟨inv, fun _ accepted => by cases accepted⟩
+      | some view =>
+        have cellView := fp_try_view viewRun
+        cases ready with
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte] at call
+          cases view <;> (unwind call; exact ih _ _ _ _ _ _ _ _ rfl rfl rfl inv call)
+        | true =>
+          simp only [↓reduceIte] at call
+          have finish {mid : declaration.identical.Fingerprints}
+              {v : U128} {q : alloc.vec.Vec (U32 × Bool)} {old : Option U128}
+              {hm : std.collections.hash.map.HashMap U32 U128 rustc_hash.FxBuildHasher alloc.alloc.Global}
+              (valid : FingerprintsValidFor inp mid) (sound : ExprFp inp e v)
+              (ins : std.collections.hash.map.HashMap.insert core.cmp.EqU32 U32.Insts.CoreHashHash
+                rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher mid.exprs e v = Result.ok (old, hm))
+              (restRun : loop q { mid with exprs := hm } inp root inp.t inp.env = Result.ok (r, f')) :
+              FingerprintsValidFor inp f' ∧ (∀ hv, r = .Ok hv → ExprFp inp root hv) :=
+            ih q { mid with exprs := hm } _ _ _ _ _ _ rfl rfl rfl
+              ⟨valid.1, valid.2.1, valid.2.2.1, fx_insert_preserves valid.2.2.2 sound ins⟩ restRun
+          cases view with
+          | Bound idx =>
+            peel call as ⟨seed, hs⟩
+            peel call as ⟨value, hv⟩
+            have sound : ExprFp inp e value :=
+              .bound (view_node_scalar_cell cellView) (by simp only [hs, hv, lift, bind_ok])
+            unwind call
+            exact finish inv sound (by assumption) call
+          | Free idx =>
+            peel call as ⟨seed, hs⟩
+            peel call as ⟨value, hv⟩
+            have sound : ExprFp inp e value :=
+              .free (view_node_scalar_cell cellView) (by simp only [hs, hv, lift, bind_ok])
+            unwind call
+            exact finish inv sound (by assumption) call
+          | «Sort» level =>
+            peel call as ⟨seed, hs⟩
+            peel call as ⟨leveled, hl⟩
+            obtain ⟨lv, fm⟩ := leveled
+            obtain ⟨okFm, soundL⟩ := fingerprints_level_sound inv hl
+            peel call as ⟨value, hv⟩
+            have sound : ExprFp inp e value :=
+              .sort (view_node_scalar_cell cellView) soundL (by simp only [hs, hv, bind_ok])
+            unwind call
+            exact finish okFm sound (by assumption) call
+          | Const nm empty =>
+            cases empty with
+            | true =>
+              simp only [↓reduceIte, lift, bind_ok] at call
+              peel call as ⟨computed, hc⟩
+              obtain ⟨verdict, fm⟩ := computed
+              obtain ⟨okFm, soundC⟩ := fingerprints_constant_expr_sound inv hc
+              cases verdict with
+              | Err err =>
+                unwind call
+                obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+                exact ⟨okFm, fun _ accepted => by cases accepted⟩
+              | Ok value =>
+                obtain ⟨ch, init, fpHead, hash, fpArgs⟩ := soundC value rfl
+                have sound : ExprFp inp e value :=
+                  .const (const_view_empty cellView) rfl fpHead hash fpArgs
+                unwind call
+                exact finish okFm sound (by assumption) call
+            | false =>
+              simp only [Bool.false_eq_true, ↓reduceIte] at call
+              peel call as ⟨args, ha⟩
+              peel call as ⟨sl, hsl⟩
+              peel call as ⟨computed, hc⟩
+              obtain ⟨verdict, fm⟩ := computed
+              obtain ⟨okFm, soundC⟩ := fingerprints_constant_expr_sound inv hc
+              cases verdict with
+              | Err err =>
+                unwind call
+                obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+                exact ⟨okFm, fun _ accepted => by cases accepted⟩
+              | Ok value =>
+                obtain ⟨ch, init, fpHead, hash, fpArgs⟩ := soundC value rfl
+                obtain ⟨us, cell, vals⟩ := const_view_args wf cellView ha
+                have slVals : sl.val = UniverseArgs.toList us := by
+                  unfold smallvec.SmallVec.Insts.CoreOpsDerefDerefSlice.deref at hsl
+                  cases Result.ok_injective hsl
+                  exact vals.symm
+                have sound : ExprFp inp e value := .const cell (fp_args_slice slVals) fpHead hash fpArgs
+                unwind call
+                exact finish okFm sound (by assumption) call
+          | App a b =>
+            peel call as ⟨seed, hs⟩
+            peel call as ⟨fa, ha⟩
+            peel call as ⟨mid, hm⟩
+            peel call as ⟨fb, hb⟩
+            peel call as ⟨value, hv⟩
+            have sound : ExprFp inp e value := .app (view_node_spec cellView)
+              (inv.elim_expr (fx_index_some ha)) (inv.elim_expr (fx_index_some hb))
+              (by simp only [hs, hm, hv, bind_ok])
+            unwind call
+            exact finish inv sound (by assumption) call
+          | Lam a b =>
+            peel call as ⟨seed, hs⟩
+            peel call as ⟨fa, ha⟩
+            peel call as ⟨mid, hm⟩
+            peel call as ⟨fb, hb⟩
+            peel call as ⟨value, hv⟩
+            have sound : ExprFp inp e value := .lam (view_node_spec cellView)
+              (inv.elim_expr (fx_index_some ha)) (inv.elim_expr (fx_index_some hb))
+              (by simp only [hs, hm, hv, bind_ok])
+            unwind call
+            exact finish inv sound (by assumption) call
+          | Pi a b =>
+            peel call as ⟨seed, hs⟩
+            peel call as ⟨fa, ha⟩
+            peel call as ⟨mid, hm⟩
+            peel call as ⟨fb, hb⟩
+            peel call as ⟨value, hv⟩
+            have sound : ExprFp inp e value := .pi (view_node_spec cellView)
+              (inv.elim_expr (fx_index_some ha)) (inv.elim_expr (fx_index_some hb))
+              (by simp only [hs, hm, hv, bind_ok])
+            unwind call
+            exact finish inv sound (by assumption) call
+          | Let a b c =>
+            peel call as ⟨seed, hs⟩
+            peel call as ⟨fa, ha⟩
+            peel call as ⟨mid, hm⟩
+            peel call as ⟨fb, hb⟩
+            peel call as ⟨mid₂, hm₂⟩
+            peel call as ⟨fc, hc⟩
+            peel call as ⟨value, hv⟩
+            have sound : ExprFp inp e value := .letE (view_node_spec cellView)
+              (inv.elim_expr (fx_index_some ha)) (inv.elim_expr (fx_index_some hb))
+              (inv.elim_expr (fx_index_some hc)) (by simp only [hs, hm, hm₂, hv, bind_ok])
+            unwind call
+            exact finish inv sound (by assumption) call
+          | Proj n idx a =>
+            peel call as ⟨seed, hs⟩
+            peel call as ⟨computed, hc⟩
+            obtain ⟨verdict, fm⟩ := computed
+            obtain ⟨okFm, soundC⟩ := fingerprints_constant_sound inv hc
+            cases verdict with
+            | Err err =>
+              unwind call
+              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+              exact ⟨okFm, fun _ accepted => by cases accepted⟩
+            | Ok ch =>
+              peel call as ⟨mid, hm⟩
+              peel call as ⟨indexed, hi⟩
+              peel call as ⟨fa, ha⟩
+              peel call as ⟨value, hv⟩
+              have sound : ExprFp inp e value :=
+                .proj (view_node_spec cellView) (soundC ch rfl)
+                  (okFm.elim_expr (fx_index_some ha)) (by simp only [hs, hm, hi, hv, lift, bind_ok])
+              unwind call
+              exact finish okFm sound (by assumption) call
+          | Nat =>
+            peel call as ⟨seed, hs⟩
+            peel call as ⟨n, hn⟩
+            peel call as ⟨value, hv⟩
+            have sound : ExprFp inp e value :=
+              .nat (fp_nat_view cellView hn) (by simp only [hs, hv, lift, bind_ok, alloc.sync.Arc.deref])
+            unwind call
+            exact finish inv sound (by assumption) call
+          | Str =>
+            peel call as ⟨seed, hs⟩
+            peel call as ⟨s, hstr⟩
+            peel call as ⟨bytes, hb⟩
+            peel call as ⟨value, hv⟩
+            obtain ⟨str, hcell, deref⟩ := fp_str_view cellView hstr
+            have asStr : alloc.string.String.as_str (alloc.sync.Arc.deref str) = .ok s := deref
+            have sound : ExprFp inp e value :=
+              .str hcell (by simp only [hs, asStr, hb, hv, lift, bind_ok])
+            unwind call
+            exact finish inv sound (by assumption) call
 
-/-- `fingerprint_of` writes only the fingerprint caches; from a valid entry cache it returns a valid cache on either verdict, and a returned value is the expression's fingerprint at both inputs. -/
+
+/-- `fingerprint_of` writes only the fingerprint caches; on a well-formed term store, from a valid entry cache it returns a valid cache on either verdict, and a returned value is the expression's fingerprint at both inputs. -/
 theorem fingerprint_of_valid {inp inp' : parse.Input} {e : U32}
     {r : core.result.Result U128 (error_ast.Error error.Diagnostic)}
     (h : declaration.identical.fingerprint_of inp e = Result.ok (r, inp')) :
     inp' = { inp with fingerprints := inp'.fingerprints } ∧
-    (FingerprintsValidFor inp inp.fingerprints →
+    (TermStoreWF inp.t.scope → FingerprintsValidFor inp inp.fingerprints →
       FingerprintsValidFor inp' inp'.fingerprints ∧ (∀ fp, r = .Ok fp → ExprFp inp' e fp ∧ ExprFp inp e fp)) := by
   unfold declaration.identical.fingerprint_of core.mem.take at h
   obtain ⟨⟨f0, f1⟩, htake, h⟩ := bind_eq_ok h
@@ -822,11 +1130,12 @@ theorem fingerprint_of_valid {inp inp' : parse.Input} {e : U32}
   have hAgreeDefTo0 : FingerprintsAgree { inp with fingerprints := fdef } inp :=
     ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
      fun n d hd => by rw [declaration_identity_congr n rfl rfl rfl rfl]; exact hd⟩
-  refine ⟨rfl, fun hf => ?_⟩
+  refine ⟨rfl, fun hwf hf => ?_⟩
   unfold declaration.identical.Fingerprints.expr at hexpr
   obtain ⟨_, -, hexpr⟩ := bind_eq_ok hexpr
   obtain ⟨hf2, hres⟩ :=
-    fingerprints_expr_loop_sound _ inp.fingerprints { inp with fingerprints := fdef } e inp.t inp.env r1 f2
+    fingerprints_expr_loop_sound (inp := { inp with fingerprints := fdef }) hwf _ inp.fingerprints
+      { inp with fingerprints := fdef } e inp.t inp.env r1 f2
       rfl rfl rfl (hf.mono hAgreeToDef) hexpr
   exact ⟨hf2.mono hAgreeDefTo2,
     fun fp hok => ⟨(hres fp hok).mono hAgreeDefTo2, (hres fp hok).mono hAgreeDefTo0⟩⟩
@@ -842,5 +1151,7 @@ theorem forget_fingerprints_valid {inp inp' : parse.Input}
 
 #print axioms ExprFp.det
 #print axioms FingerprintsAgree.of_arenaExtends
+#print axioms fingerprints_expr_loop_sound
+#print axioms fingerprint_of_valid
 
 end Layered.Check
