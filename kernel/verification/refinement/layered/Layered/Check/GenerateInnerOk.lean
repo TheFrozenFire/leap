@@ -132,7 +132,37 @@ theorem generate_phase3 {rows1 rows2 : U32 → Option env.Decl} {ck3 : check.Che
           FieldsFixedOrProp (engineWorld ck5.en) G5.locals Δ4 ck5.en rc params.val.length pqs)) ∧
       ck5.en.s.generation = s.generation ∧ ck5.en.s.native = ck4.en.s.native ∧
       ck5.en.s.verdict_known = ck4.en.s.verdict_known := by
-  sorry
+  have hk4 : ck4.en.known = kn4 := Result.ok_injective ((checker_continuing_fields hc4).2.2.2.symm.trans hkn)
+  obtain ⟨G4, Δ4, hinv4, hX4, ho4, hloc4, ht4, hev4, hctx4, hpar4, huns4, hpart4⟩ :
+      ∃ G4 Δ4, Inv (engineWorld ck4.en) G4 Δ4 ck4.en ∧
+        ((ck3.en.s.generation = none ∨ ck3.en.s.generation = some ctx.generation) →
+          WorldExtends (engineWorld ck3.en) (engineWorld ck4.en)) ∧ OuterOK rows2 ck4.en ∧ ck4.en.locals = ck3.en.locals ∧
+        ck4.en.t = ck3.en.t ∧ ck4.en.env = inp.env ∧ ck4.en.context = ctx ∧ Δ4.params = v.val ∧ Δ4.unsafe_ = unsafe_ ∧ Δ4.partial_ = false := by
+    by_cases hr : ck3.en.s.generation = none ∨ ck3.en.s.generation = some ctx.generation
+    · obtain ⟨rfl, hauth⟩ := hreuse hr
+      obtain ⟨G4, Δ4, hinv4, ho4, hX, -, hloc4, -, ht4, hev4, hctx4, -, hpar4, huns4, hpart4⟩ :=
+        phase_selected hinv3 ho3 hE2 hsub2 hnames hkn hKO hauth hsel native nativeOld hNat hc4
+      exact ⟨G4, Δ4, hinv4, fun _ => hX, ho4, hloc4, ht4, hev4, hctx4, hpar4, huns4, hpart4⟩
+    · obtain ⟨g, hg, hne⟩ : ∃ g, ck3.en.s.generation = some g ∧ g ≠ ctx.generation := by
+        cases hgen : ck3.en.s.generation with
+        | none => exact absurd (.inl hgen) hr
+        | some g => exact ⟨g, rfl, fun e => hr (.inr (by rw [hgen, e]))⟩
+      obtain ⟨G4, Δ4, hinv4, ho4, -, hloc4, -, ht4, hev4, hctx4, -, -, hpar4, huns4, hpart4⟩ :=
+        phase_selected_reset ho3 hE2 hkn hKO hg hne hsel native nativeOld hNat hc4
+      exact ⟨G4, Δ4, hinv4, fun h => absurd h hr, ho4, hloc4, ht4, hev4, hctx4, hpar4, huns4, hpart4⟩
+  obtain ⟨G5, hq5, hb⟩ := eliminates_only_into_prop_ok heo hinv4 ho4
+    (fun c hc => by rw [ht4]; exact hctys c hc) (by rw [ht4, hloc4]; exact hps)
+  have hxN : TermArenasExtend ck3.en.t.scope ck5.en.t.scope := by
+    have := hq5.xN; rw [ht4] at this; exact this
+  have hxL : ArenaExtends ck3.en.t.u.levels ck5.en.t.u.levels := by
+    have := hq5.xL; rw [ht4] at this; exact this
+  refine ⟨G5, Δ4, hq5.inv, hq5.outer, fun h => (hX4 h).trans hq5.wx, by rw [hq5.env, hev4], by rw [hq5.context, hctx4],
+    by rw [hq5.known]; exact hk4, hpar4, huns4, hpart4, hxN, hxL,
+    fun hb0 => ?_, hq5.generation.trans (checker_continuing_generation hc4), hq5.native, hq5.verdictKnown⟩
+  rcases hb hb0 with h | h | ⟨h1, c0, rc, hc0, hr, hf⟩
+  · left; rw [ht4] at h; exact h
+  · exact .inr (.inl h)
+  · exact .inr (.inr ⟨h1, c0, rc, hc0, by rw [ht4] at hr; exact hr, hf⟩)
 
 #print axioms generate_phase3
 
