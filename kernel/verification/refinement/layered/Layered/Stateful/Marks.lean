@@ -1730,6 +1730,8 @@ theorem TermsPrefix.of_arenasEq {a b c : term.Terms} (h : TermsPrefix a b) (he :
     by rw [he.level_args]; exact h.level_args, by rw [he.wide_masks]; exact h.wide_masks,
     by rw [he.nats]; exact h.nats, by rw [he.strs]; exact h.strs, by rw [hl]; exact h.levels⟩
 
+#print axioms TermsPrefix.of_arenasEq
+
 /-- After `rollback` to the innermost mark `m`, the terms are `m.inpC`'s: well formed, naming only `m.inpC`'s
 names, with `m.inpC`'s arena values.
 
