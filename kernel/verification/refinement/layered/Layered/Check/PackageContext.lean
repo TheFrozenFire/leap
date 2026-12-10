@@ -113,6 +113,18 @@ theorem refresh_context_cached {inp out : parse.Input} {force : Bool} (built : C
       inp.generations.val ≤ out.generations.val ∧ ContextBuilt out ∧ CachedContextOK out := by
   sorry
 
+/-- `refresh_context` (`parse/views.rs`) leaves a clean cache whenever the input's context is well formed apart from
+the environment: its known resolutions hold at every environment, it is not live, and its generation has been issued.
+The environment it reads may be newer than the one the context was built for. Route: `refresh_context_progress` for
+the record. A reused context (`resolves_as` true) has the scanned slots, so `refresh_context_loop_spellings` and
+`resolve_from_slots` give the spelling agreement, and `hkr out.env` the known resolutions. A rebuilt one is as in
+`refresh_context_cached`. -/
+theorem refresh_context_cached_of_wf {inp out : parse.Input} {force : Bool}
+    (hkr : ∀ ev, KnownResolutions ev inp.context inp.context.known) (hlive : inp.context.live = false)
+    (hgen : inp.context.generation.val ≤ inp.generations.val)
+    (h : parse.views.Input.refresh_context inp force = Result.ok out) : CachedContextOK out := by
+  sorry
+
 /-- A forced refresh (`refresh_context(true)`) always builds a fresh context, which resolves the current spellings.
 Route: as the fresh branch of `refresh_context_cached`; with `force = true` the reuse branch is not taken. -/
 theorem refresh_context_forced_cached {inp out : parse.Input}

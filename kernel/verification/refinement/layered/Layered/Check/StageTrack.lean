@@ -59,14 +59,32 @@ theorem CacheTrack.replace {cap inp out : parse.Input} {d : env.Decl} (T : Cache
   exact ⟨T.cache, T.route, T.unpacked, ⟨rows0, _, hr0, hrw', S'⟩,
     T.tables.congr hn hm hk hint, by rw [hm]; exact T.flat, T.context, T.views, T.generations⟩
 
-/-- A tracking predicate: it follows every step that keeps the track from the same capture, and gives a track. The
-stages below hold for every tracking predicate. -/
+/-- `Input::insert_decl_arc` (`parse.rs`) keeps the cache tracked, from the same capture or, when it refreshes the
+context after inserting a spelling, from a fresh capture at its output with the same spelling lookups. Route: split on
+the insert's verdict and `is_spelling` (it reads only `names`, which the insert keeps). A refused insert leaves the
+environment (`env_insert_err`): `cap`. A non-spelling insert: `cap`, by `CacheTrack.insert`. A spelling insert:
+`CacheTrack.start` at the output, with `refresh_context_cached_of_wf` for the cache (its three premises are those of
+`T.cached`, which do not read the environment), `SpellingRouteTotal.of_frame T.route`, and the post-insert rows and
+name tables of `env_insert_rows`; the insert keeps `name_map`, so the spelling lookups are `cap`'s. -/
+theorem CacheTrack.insert_decl_arc {cap inp out : parse.Input} {d : alloc.sync.Arc env.Decl}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} (T : CacheTrack cap inp)
+    (h : parse.Input.insert_decl_arc inp d = Result.ok (r, out)) :
+    ∃ cap', CacheTrack cap' out ∧ ∀ text, SpellingText text → nameGet cap'.env text = nameGet cap.env text := by
+  sorry
+
+/-- A tracking predicate: it follows every step that keeps the track from the same capture and every declaration
+insert, which may restart the track at a fresh capture, and gives a track. The stages below hold for every tracking
+predicate. -/
 structure TrackPred (P : parse.Input → Prop) : Prop where
   keep : ∀ {inp out : parse.Input}, P inp → (∀ cap, CacheTrack cap inp → CacheTrack cap out) → P out
+  insertDecl : ∀ {inp out : parse.Input} {d : alloc.sync.Arc env.Decl}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)},
+    P inp → parse.Input.insert_decl_arc inp d = Result.ok (r, out) → P out
   tracked : ∀ {inp : parse.Input}, P inp → CacheTracked inp
 
 theorem cacheTracked_trackPred : TrackPred CacheTracked :=
-  ⟨fun T f => T.elim fun cap Tc => ⟨cap, f cap Tc⟩, id⟩
+  ⟨fun T f => T.elim fun cap Tc => ⟨cap, f cap Tc⟩,
+    fun T h => T.elim fun _ Tc => (Tc.insert_decl_arc h).elim fun cap' ⟨T', _⟩ => ⟨cap', T'⟩, id⟩
 
 /-- The input's cached context is tracked from a fresh capture whose spellings are those of `e0`. -/
 def CacheTrackedAt (e0 : env.Environment) (inp : parse.Input) : Prop :=
@@ -87,6 +105,8 @@ theorem CacheTracked.at {inp : parse.Input} (T : CacheTracked inp) : CacheTracke
 
 theorem cacheTrackedAt_trackPred (e0 : env.Environment) : TrackPred (CacheTrackedAt e0) where
   keep T f := T.elim fun cap ⟨Tc, ha⟩ => ⟨cap, f cap Tc, ha⟩
+  insertDecl T h := T.elim fun _ ⟨Tc, ha⟩ => (Tc.insert_decl_arc h).elim fun cap' ⟨T', hn⟩ =>
+    ⟨cap', T', fun text hs => (hn text hs).trans (ha text hs)⟩
   tracked T := T.elim fun cap ⟨Tc, _⟩ => ⟨cap, Tc⟩
 
 namespace TrackPred
@@ -109,6 +129,12 @@ theorem insertAny {inp : parse.Input} {d : env.Decl} {e : env.Environment}
 theorem replace {inp out : parse.Input} {d : env.Decl} (T : P inp)
     (hp : ∃ x, lookupDeclInMap inp.env.decls d.name = Result.ok (some x)) (h : inductive.replace inp d = Result.ok out) : P out :=
   hP.keep T fun _ Tc => Tc.replace hp h
+
+/-- `Input::insert_decl` keeps `P`. Route: unfold to `Arc.new` and `insert_decl_arc`, then `hP.insertDecl`. -/
+theorem insert_decl {inp out : parse.Input} {d : env.Decl}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} (T : P inp)
+    (h : parse.Input.insert_decl inp d = Result.ok (r, out)) : P out := by
+  sorry
 
 end TrackPred
 
@@ -151,43 +177,26 @@ theorem declare_constructors_track {inp out : parse.Input} {ctors : Slice induct
     (h : inductive.declare_constructors inp ctors np = Result.ok (r, out)) (T : CacheTracked inp) : CacheTracked out :=
   declare_constructors_trackP cacheTracked_trackPred h T
 
-theorem declare_checked_inductives_loop_track (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor)
-    (names : Slice U32) (recursive : Bool) (result : U32) :
+/-- The declaration loop of `inductive::declare_checked_inductives` keeps every tracking predicate. Route: induction
+on the loop; each family's row goes in through `Input::insert_decl` (`TrackPred.insert_decl`). -/
+theorem declare_checked_inductives_loop_trackP {P : parse.Input → Prop} (hP : TrackPred P) (inds : Slice inductive.Ind)
+    (ctors : Slice inductive.Ctor) (names : Slice U32) (recursive : Bool) (result : U32) :
     ∀ (iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter inductive.Ind) (core.slice.iter.Iter U32))
       (inp : parse.Input) (out : _root_.Sum parse.Input ((core.result.Result Unit (error_ast.Error
         error.Diagnostic)) × parse.Input)),
       inductive.declare_checked_inductives_loop inds ctors names iter inp recursive result = Result.ok out →
-      ∀ cap, CacheTrack cap inp → CacheTrack cap (match out with | .inl i => i | .inr p => p.2) := by
+      P inp → P (match out with | .inl i => i | .inr p => p.2) := by
   sorry
 
-/-- Declaring the checked inductive types keeps the cache tracked from the same capture. -/
-theorem declare_checked_inductives_trackAt {cap inp out : parse.Input} {inds : Slice inductive.Ind}
-    {ctors : Slice inductive.Ctor} {names : Slice U32} {recursive : Bool} {result : U32} {index_levels : Slice U32}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (h : inductive.declare_checked_inductives inp inds ctors names recursive result index_levels = Result.ok (r, out))
-    (T : CacheTrack cap inp) : CacheTrack cap out := by
-  unfold inductive.declare_checked_inductives at h
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨o, -, h⟩ := bind_eq_ok h
-  change (if core.option.Option.is_none o then _ else _) = _ at h
-  split at h
-  · obtain ⟨_, -, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h
-    exact T
-  · obtain ⟨_, -, h⟩ := bind_eq_ok h
-    obtain ⟨_, -, h⟩ := bind_eq_ok h
-    obtain ⟨s, hs, h⟩ := bind_eq_ok h
-    have T' := declare_checked_inductives_loop_track _ _ _ _ _ _ _ _ hs cap T
-    cases s with
-    | inl i => cases Result.ok_injective h; exact T'
-    | inr p => cases Result.ok_injective h; exact T'
-
+/-- Reopened: it went through a fixed-capture loop lemma, which a spelling refresh breaks; old proof:
+a1d2d80717:kernel/verification/refinement/layered/Layered/Check/StageTrack.lean (`declare_checked_inductives_trackAt`). Route: the same unfolding, with
+`declare_checked_inductives_loop_trackP hP` in place of the fixed-capture loop. -/
 theorem declare_checked_inductives_trackP {P : parse.Input → Prop} (hP : TrackPred P) {inp out : parse.Input} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {names : Slice U32} {recursive : Bool} {result : U32} {index_levels : Slice U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : inductive.declare_checked_inductives inp inds ctors names recursive result index_levels = Result.ok (r, out))
-    (T : P inp) : P out :=
-  hP.keep T fun _ Tc => declare_checked_inductives_trackAt h Tc
+    (T : P inp) : P out := by
+  sorry
 
 theorem declare_checked_inductives_track {inp out : parse.Input} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {names : Slice U32} {recursive : Bool} {result : U32} {index_levels : Slice U32}
