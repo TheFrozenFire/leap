@@ -115,13 +115,14 @@ structure CallerSerial (b : BuildIdentity) (pref : RustPrefix) (σ : ConcurrentR
   lane₀Idle : σ.now.stack lane₀ = []
 
 /-- The heap of the base runtime: the caller's lane, allocated, so the lanes `spawn` starts come after it. -/
-def callerHeap : WorkerHeap 0 := (Heap.empty : WorkerHeap 0).createLane.2
+def callerHeap : WorkerHeap 0 := (WorkerHeap.createLane Heap.empty).2
 
 /-- The caller's lane in the base runtime. -/
-def callerLane : ResourceId 0 .lane := (Heap.empty : WorkerHeap 0).createLane.1
+def callerLane : ResourceId 0 .lane := (WorkerHeap.createLane Heap.empty).1
 
 -- The first lane `spawn` starts from the base runtime is not the caller's.
-example : callerHeap.createLane.1 ≠ callerLane := fun h => absurd (congrArg ResourceId.serial h) (by decide)
+example : (WorkerHeap.createLane callerHeap).1 ≠ callerLane := by
+  simp [callerHeap, callerLane, WorkerHeap.createLane, Heap.allocate, Heap.empty]
 
 -- A lane started from a process start with lanes already present is none of them.
 example {h : WorkerHeap 0} (start : HeapAtStart h) {id : ResourceId 0 .lane} (present : h.entry .lane id ≠ none) :
@@ -153,7 +154,7 @@ theorem callerSerial_nil {b : BuildIdentity} (hb : b.kernel = extractedImage) :
   let σ : ConcurrentRuntime :=
     { p := 0, code := code, atom := atom, base := r, now := r, log := [],
       replay := .nil _ _,
-      start := ⟨rfl, rfl, HeapAtStart.empty.createLane, rfl, rfl, rfl, rfl, FileState.empty_fresh⟩,
+      start := ⟨rfl, rfl, (HeapAtStart.empty.createLane : HeapAtStart callerHeap), rfl, rfl, rfl, rfl, FileState.empty_fresh⟩,
       pinned := ⟨fun _ _ => rfl, fun _ => rfl, fun _ _ => rfl⟩,
       caller := ⟨⟨fun pre l h => absurd h (hnil pre l), fun pre l h => absurd h (hnil pre l)⟩,
         ⟨fun pre l h => absurd h (hnil pre l), fun pre l h => absurd h (hnil pre l)⟩⟩ }
@@ -161,6 +162,7 @@ theorem callerSerial_nil {b : BuildIdentity} (hb : b.kernel = extractedImage) :
       fun pre l h => absurd h (hnil pre l)⟩,
       callerLane, tls₀, rfl, ?_, rfl, rfl,
       fun _ h => (nomatch h), fun _ _ => rfl, fun _ => rfl, rfl⟩⟩
+  show callerHeap.read ⟨.lane, callerLane, .threadLocal⟩ = some (ThreadLocal.initial 0)
   exact Heap.read_allocated _ _ _ _
 
 /-! #### Serial replay infrastructure -/
