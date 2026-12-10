@@ -425,7 +425,7 @@ theorem coupled_mutual_block {inp inp' : parse.Input} {T : M1Target} {hE₀ : En
   obtain ⟨rows, hok, hlw, hinst, hnt, hE, hlive, hgenLe, hknOK, hvwCur, hvwLoc,
     htf, hNoPb, hStores, hChkInv, hJobsInv, hJobsGenUniq, hCov⟩ := hC
   have hfr := mutual_definition_block_frame hok hE h
-  obtain ⟨u, p, decls, -, hup, hF, -, -, -, hE2, hnm, hmap, hkeys, hint, hSubRows⟩ :=
+  obtain ⟨u, p, decls, -, hup, hF, -, -, -, hE2, -, hnm, hmap, hkeys, hint, hSubRows⟩ :=
     mutual_definition_block_ok hok hE h
   have hfl : ∀ q ∈ decls.val, q.1.unsafe_ = true ∨ q.1.«partial» = true := by
     intro q hq

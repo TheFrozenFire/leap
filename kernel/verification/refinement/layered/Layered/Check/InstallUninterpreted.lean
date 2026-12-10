@@ -114,8 +114,11 @@ theorem mutual_insert_loop_ok {t : term.Terms} {ctx : synthetic.Context} (names 
       parse.Input.mutual_definitions_loop0_loop0 iter self names scope = Result.ok out →
       ∀ rows, EnvOK t self.env ctx rows → (∀ p ∈ iter.val, RowOK t self.env p.1) →
       ∀ inp', out = .inl inp' →
-        inp' = { self with env := inp'.env, count := inp'.count } ∧
+        inp' = { self with env := inp'.env, count := inp'.count, context := inp'.context,
+                           generations := inp'.generations } ∧
         EnvOK t inp'.env ctx (iter.val.foldl (fun r p => Function.update r p.1.name (some p.1)) rows) ∧
+        (EnvOK t self.env self.context rows → EnvOK t inp'.env inp'.context
+          (iter.val.foldl (fun r p => Function.update r p.1.name (some p.1)) rows)) ∧
         inp'.env.names = self.env.names ∧ inp'.env.name_map = self.env.name_map ∧
         inp'.env.name_keys = self.env.name_keys ∧ inp'.env.name_intern = self.env.name_intern ∧
         ∀ (n : U32) (d : env.Decl), rows n = some d → (iter.val.foldl (fun (r : U32 → Option env.Decl) p => Function.update r p.1.name (some p.1)) rows) n = some d := by
@@ -234,8 +237,11 @@ theorem mutual_definitions_ok {inp inp' : parse.Input} {decls : alloc.vec.Vec (e
     (hdecl : ∀ p ∈ decls.val, (∃ hints, p.1.kind = .Definition p.2 hints) ∧ p.1.name.val < arenaLen inp.env.names)
     (h : parse.Input.mutual_definitions inp decls = Result.ok (.Ok (), inp')) :
     ∃ selfE : parse.Input, SPCapture selfE inp ∧
-      inp' = { selfE with env := inp'.env, count := inp'.count } ∧
+      inp' = { selfE with env := inp'.env, count := inp'.count, context := inp'.context,
+                          generations := inp'.generations } ∧
       EnvOK inp.t inp'.env ctx (decls.val.foldl (fun r p => Function.update r p.1.name (some p.1)) rows) ∧
+      (EnvOK inp.t inp.env inp.context rows → EnvOK inp.t inp'.env inp'.context
+        (decls.val.foldl (fun r p => Function.update r p.1.name (some p.1)) rows)) ∧
       inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
       inp'.env.name_keys = inp.env.name_keys ∧ inp'.env.name_intern = inp.env.name_intern ∧
       ∀ (n : U32) (d : env.Decl), rows n = some d → (decls.val.foldl (fun (r : U32 → Option env.Decl) p => Function.update r p.1.name (some p.1)) rows) n = some d := by
@@ -321,8 +327,11 @@ theorem mutual_definition_block_ok {inp inp' : parse.Input} {defs : alloc.vec.Ve
     ∃ (u p : Bool) (decls : alloc.vec.Vec (env.Decl × U32)) (selfE : parse.Input),
       ((sf = .Unsafe ∧ u = true ∧ p = false) ∨ (sf = .Partial ∧ u = false ∧ p = true)) ∧
       List.Forall₂ (FromDef inp.env u p) defs.val decls.val ∧
-      SPCapture selfE inp ∧ inp' = { selfE with env := inp'.env, count := inp'.count } ∧
+      SPCapture selfE inp ∧ inp' = { selfE with env := inp'.env, count := inp'.count, context := inp'.context,
+                                                generations := inp'.generations } ∧
       EnvOK inp'.t inp'.env ctx (decls.val.foldl (fun r q => Function.update r q.1.name (some q.1)) rows) ∧
+      (EnvOK inp.t inp.env inp.context rows → EnvOK inp'.t inp'.env inp'.context
+        (decls.val.foldl (fun r q => Function.update r q.1.name (some q.1)) rows)) ∧
       inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
       inp'.env.name_keys = inp.env.name_keys ∧ inp'.env.name_intern = inp.env.name_intern ∧
       ∀ (n : U32) (d : env.Decl), rows n = some d → (decls.val.foldl (fun (r : U32 → Option env.Decl) q => Function.update r q.1.name (some q.1)) rows) n = some d := by

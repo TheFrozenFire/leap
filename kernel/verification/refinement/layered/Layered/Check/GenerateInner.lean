@@ -241,14 +241,17 @@ theorem declare_constructors_loop_ok (np : Usize) {t : term.Terms} {ctx : synthe
       inductive.declare_constructors_loop iter inp np = Result.ok res → res.1 = .Ok () →
       ∀ rows, EnvOK t inp.env ctx rows →
       (∀ c ∈ sliceRest iter, DeclFacts t inp.env c.d ∧ c.fields.val ≤ 2 ^ 32) →
-      res.2 = { inp with env := res.2.env } ∧ res.2.env.names = inp.env.names ∧
+      res.2 = { inp with env := res.2.env, context := res.2.context, generations := res.2.generations } ∧
+      ContextProgress res.2 inp ∧ res.2.env.names = inp.env.names ∧
         res.2.env.name_map = inp.env.name_map ∧ res.2.env.name_keys = inp.env.name_keys ∧
         res.2.env.name_intern = inp.env.name_intern ∧
         (∀ (n : U32) (d : env.Decl), rows n = some d → ((sliceRest iter).foldl
           (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name
           (some (ctorRow np c))) rows) n = some d) ∧
         EnvOK t res.2.env ctx ((sliceRest iter).foldl (fun r c => Function.update r c.d.name
-          (some (ctorRow np c))) rows) := by
+          (some (ctorRow np c))) rows) ∧
+        (EnvOK t inp.env inp.context rows → EnvOK t res.2.env res.2.context ((sliceRest iter).foldl
+          (fun r c => Function.update r c.d.name (some (ctorRow np c))) rows)) := by
   sorry
 
 /-- `inductive::declare_constructors` (`inductive.rs:3002-3013`). -/
@@ -256,12 +259,15 @@ theorem declare_constructors_ok {t : term.Terms} {ctx : synthetic.Context} {inp 
     {ctors : Slice inductive.Ctor} {np : Usize} {rows : U32 → Option env.Decl}
     (h : inductive.declare_constructors inp ctors np = Result.ok (.Ok (), inp')) (hE : EnvOK t inp.env ctx rows)
     (hcs : ∀ c ∈ ctors.val, DeclFacts t inp.env c.d ∧ c.fields.val ≤ 2 ^ 32) :
-    inp' = { inp with env := inp'.env } ∧ inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
+    inp' = { inp with env := inp'.env, context := inp'.context, generations := inp'.generations } ∧
+      ContextProgress inp' inp ∧ inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
       inp'.env.name_keys = inp.env.name_keys ∧ inp'.env.name_intern = inp.env.name_intern ∧
       (∀ (n : U32) (d : env.Decl), rows n = some d → (ctors.val.foldl
         (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow np c))) rows) n
         = some d) ∧
-      EnvOK t inp'.env ctx (ctors.val.foldl (fun r c => Function.update r c.d.name (some (ctorRow np c))) rows) := by
+      EnvOK t inp'.env ctx (ctors.val.foldl (fun r c => Function.update r c.d.name (some (ctorRow np c))) rows) ∧
+        (EnvOK t inp.env inp.context rows → EnvOK t inp'.env inp'.context
+          (ctors.val.foldl (fun r c => Function.update r c.d.name (some (ctorRow np c))) rows)) := by
   unfold inductive.declare_constructors at h
   obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
   unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
@@ -397,14 +403,17 @@ theorem declare_checked_inductives_loop_ok (inds : Slice inductive.Ind) (ctors :
       ∀ inp', out = .inl inp' →
       ∀ rows, EnvOK t inp.env ctx rows → result.val < arenaLen t.u.levels →
       (∀ i ∈ sliceRest iter.fst, DeclFacts t inp.env i.d) →
-      inp' = { inp with env := inp'.env } ∧ inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
+      inp' = { inp with env := inp'.env, context := inp'.context, generations := inp'.generations } ∧
+      ContextProgress inp' inp ∧ inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
       inp'.env.name_keys = inp.env.name_keys ∧ inp'.env.name_intern = inp.env.name_intern ∧
       (∀ i ∈ (sliceRest iter.fst).take (sliceRest iter.snd).length,
         i.ctors.val = (ctors.val.filter fun c => decide (c.induct = i.d.name)).map (·.d.name)) ∧
       ∃ ds, List.Forall₂ (IndRow i0.params recursive names result) ((sliceRest iter.fst).zip (sliceRest iter.snd)) ds ∧
         (∀ (n : U32) (d0 : env.Decl), rows n = some d0 →
           (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) n = some d0) ∧
-        EnvOK t inp'.env ctx (ds.foldl (fun r d => Function.update r d.name (some d)) rows) := by
+        EnvOK t inp'.env ctx (ds.foldl (fun r d => Function.update r d.name (some d)) rows) ∧
+        (EnvOK t inp.env inp.context rows → EnvOK t inp'.env inp'.context
+          (ds.foldl (fun r d => Function.update r d.name (some d)) rows)) := by
   sorry
 
 #print axioms declare_checked_inductives_loop_ok
@@ -446,14 +455,15 @@ theorem declare_checked_inductives_loop_err (inds : Slice inductive.Ind) (ctors 
 
 /-- `inductive::declare_checked_inductives` (`inductive.rs:1198-1233`): the result universe exists,
 each family's constructor list is the block's constructors of that family, and the families' rows
-are installed, keeping the environment invariant. -/
+are installed, keeping the environment invariant. Reopened: the statement gained the context fields, `ContextProgress` and the `EnvOK` at the continuing context, so the old destructuring no longer applies; old proof: c5154368e0:kernel/verification/refinement/layered/Layered/Check/GenerateInner.lean. Route: the old body, with the two new conjuncts of `declare_checked_inductives_loop_ok` passed through. -/
 theorem declare_checked_inductives_ok {ctx : synthetic.Context} {inp inp' : parse.Input}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {names : Slice U32} {recursive : Bool}
     {result : U32} {index_levels : Slice U32} {rows : U32 → Option env.Decl} {i0 : inductive.Ind}
     (h : inductive.declare_checked_inductives inp inds ctors names recursive result index_levels = Result.ok (.Ok (), inp'))
     (hE : EnvOK inp.t inp.env ctx rows) (hlw : ArenaWF inp.t.u.levels) (hi0 : inds.val[0]? = some i0)
     (hfs : ∀ i ∈ inds.val, DeclFacts inp.t inp.env i.d) :
-    inp' = { inp with env := inp'.env } ∧ inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
+    inp' = { inp with env := inp'.env, context := inp'.context, generations := inp'.generations } ∧
+      ContextProgress inp' inp ∧ inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
       inp'.env.name_keys = inp.env.name_keys ∧ inp'.env.name_intern = inp.env.name_intern ∧
       result.val < arenaLen inp.t.u.levels ∧
       (∀ i ∈ inds.val.take index_levels.val.length,
@@ -461,44 +471,10 @@ theorem declare_checked_inductives_ok {ctx : synthetic.Context} {inp inp' : pars
       ∃ ds, List.Forall₂ (IndRow i0.params recursive names result) (inds.val.zip index_levels.val) ds ∧
         (∀ (n : U32) (d0 : env.Decl), rows n = some d0 →
           (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows) n = some d0) ∧
-        EnvOK inp.t inp'.env ctx (ds.foldl (fun r d => Function.update r d.name (some d)) rows) := by
-  unfold inductive.declare_checked_inductives at h
-  obtain ⟨i, hi, h⟩ := bind_eq_ok h
-  simp only [lift] at hi
-  cases Result.ok_injective hi
-  obtain ⟨o, ho, h⟩ := bind_eq_ok h
-  change (if core.option.Option.is_none o then _ else _) = _ at h
-  split at h
-  · obtain ⟨e, -, h⟩ := bind_eq_ok h
-    cases (Prod.mk.inj (Result.ok_injective h)).1
-  rename_i hnone
-  obtain ⟨x, rfl⟩ : ∃ x, o = some x := by
-    cases o with
-    | none => simp [core.option.Option.is_none] at hnone
-    | some x => exact ⟨x, rfl⟩
-  have hres : result.val < arenaLen inp.t.u.levels := by
-    have := hlw.some_lt (try_get_cell ho)
-    rwa [cast_usize_val] at this
-  obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
-  unfold core.slice.Slice.iter at hi1
-  cases Result.ok_injective hi1
-  obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
-  simp only [core.iter.traits.iterator.Iterator.zip.trait_default, core.iter.traits.iterator.Iterator.zip.default,
-    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter, bind_ok] at hiter
-  cases Result.ok_injective hiter
-  obtain ⟨sres, hs, h⟩ := bind_eq_ok h
-  cases sres with
-  | inr p =>
-    cases Result.ok_injective h
-    obtain ⟨e, he⟩ := declare_checked_inductives_loop_err inds ctors names _ _ _ _ _ hs _ _ rfl
-    cases he
-  | inl inp2 =>
-    have h' := Result.ok_injective h
-    simp only [Prod.mk.injEq] at h'
-    obtain ⟨-, rfl⟩ := h'
-    obtain ⟨hinp, hn, hm, hk, hi, hcs, ds, hds, hsub, hE2⟩ := declare_checked_inductives_loop_ok inds ctors names recursive result hi0 _ inp _
-      hs inp2 rfl rows hE hres (by simpa [sliceRest] using hfs)
-    exact ⟨hinp, hn, hm, hk, hi, hres, by simpa [sliceRest] using hcs, ds, by simpa [sliceRest] using hds, hsub, hE2⟩
+        EnvOK inp.t inp'.env ctx (ds.foldl (fun r d => Function.update r d.name (some d)) rows) ∧
+        (EnvOK inp.t inp.env inp.context rows → EnvOK inp.t inp'.env inp'.context
+          (ds.foldl (fun r d => Function.update r d.name (some d)) rows)) := by
+  sorry
 
 #print axioms declare_checked_inductives_ok
 
@@ -887,28 +863,41 @@ theorem declare_loop_frame :
     ∀ (iter : core.slice.iter.Iter env.Decl) (inp : parse.Input)
       (res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input),
       inductive.declare_loop iter inp = Result.ok res → res.1 = .Ok () → ∀ rows, EnvRows inp.env rows →
-        res.2 = { inp with env := res.2.env } ∧ res.2.env.names = inp.env.names ∧
+        res.2 = { inp with env := res.2.env, context := res.2.context, generations := res.2.generations } ∧
+          ContextProgress res.2 inp ∧ res.2.env.names = inp.env.names ∧
           res.2.env.name_map = inp.env.name_map ∧ res.2.env.name_keys = inp.env.name_keys ∧
           res.2.env.name_intern = inp.env.name_intern ∧
           ∀ (n : U32) (d0 : env.Decl), rows n = some d0 → n ∉ (sliceRest iter).map (·.name) := by
   sorry
 
+/-- `inductive::declare` (`inductive.rs:3014-3019`) at the input's own context: when an inserted name is a
+spelling, `insert_decl_arc` refreshes the context, and the invariant holds at the refreshed one. Only
+`reservedNamed` reads the context. Route: induction as `declare_loop_envOK`; at a refresh,
+`PackageContext.refresh_context_cached` gives `CachedContextOK` of the output, so a reserved text resolves
+as `spelling` does, to a name with a row. -/
+theorem declare_loop_envOK_context {t : term.Terms} :
+    ∀ (iter : core.slice.iter.Iter env.Decl) (inp : parse.Input) (res : core.result.Result Unit
+      (error_ast.Error error.Diagnostic) × parse.Input),
+      inductive.declare_loop iter inp = Result.ok res → res.1 = .Ok () →
+      ∀ rows, EnvOK t inp.env inp.context rows → (∀ d ∈ iter.slice.val.drop iter.i, RowOK t inp.env d) →
+        EnvOK t res.2.env res.2.context ((iter.slice.val.drop iter.i).foldl
+          (fun r d => Function.update r d.name (some d)) rows) := by
+  sorry
+
 /-- `inductive::declare` (`inductive.rs:3014-3019`): admissible rows are installed in order, keeping
-the environment invariant, and only the environment changes. -/
+the environment invariant, and only the environment and the context fields change. Reopened for the same statement change; old proof: c5154368e0:kernel/verification/refinement/layered/Layered/Check/GenerateInner.lean. Route: the old body; `ContextProgress` from `declare_loop_frame`, and the new last conjunct from `declare_loop_envOK_context`. -/
 theorem declare_ok {t : term.Terms} {ctx : synthetic.Context} {inp inp' : parse.Input} {decls : Slice env.Decl}
     {rows : U32 → Option env.Decl}
     (h : inductive.declare inp decls = Result.ok (.Ok (), inp')) (hE : EnvOK t inp.env ctx rows)
     (hrows : ∀ d ∈ decls.val, RowOK t inp.env d) :
-    inp' = { inp with env := inp'.env } ∧ inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
+    inp' = { inp with env := inp'.env, context := inp'.context, generations := inp'.generations } ∧
+      ContextProgress inp' inp ∧ inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
       inp'.env.name_keys = inp.env.name_keys ∧ inp'.env.name_intern = inp.env.name_intern ∧
       (∀ (n : U32) (d0 : env.Decl), rows n = some d0 → n ∉ decls.val.map (·.name)) ∧
-      EnvOK t inp'.env ctx (decls.val.foldl (fun r d => Function.update r d.name (some d)) rows) := by
-  unfold inductive.declare at h
-  obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
-  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
-  cases Result.ok_injective hiter
-  obtain ⟨h1, h2, h3, h4, h4', h5⟩ := declare_loop_frame _ inp _ h rfl rows hE.table
-  exact ⟨h1, h2, h3, h4, h4', by simpa [sliceRest] using h5, by simpa using declare_loop_envOK _ inp _ h rfl rows hE (by simpa using hrows)⟩
+      EnvOK t inp'.env ctx (decls.val.foldl (fun r d => Function.update r d.name (some d)) rows) ∧
+        (EnvOK t inp.env inp.context rows → EnvOK t inp'.env inp'.context
+          (decls.val.foldl (fun r d => Function.update r d.name (some d)) rows)) := by
+  sorry
 
 #print axioms declare_ok
 
