@@ -12,7 +12,6 @@ import Layered.Session.Rollback
 import Layered.Session.BlockDeps
 import Layered.Session.ReadyRows
 import Layered.Check.ValidateAllDeps
-import Layered.Check.NdjsonTrace
 
 /-!
 # Milestone 2 transaction, builder, and cache physical frames (`stateful-layer-rep.md`, `stateful-layer-frame.md`)
@@ -792,6 +791,13 @@ theorem rep_phys_checkpoint {s s' : parse.Input} {rows : U32 → Option env.Decl
       (fun i x hx => (by rw [arenaCell_eq_vals hwT.levelsWF, hLV, ← arenaCell_eq_vals hwS.levelsWF]; exact hx)))
   exact ⟨⟨hpf, hpsF hp.partialShape, hlive⟩, arenasExtend_of_prefix_wf hp.core hpf hpreT hpreN,
     arenasExtend_of_prefix_wf hpf hp.core hpreT' hpreN'⟩
+
+/-- With no view current, a name is declared exactly when the environment has its row. -/
+private theorem declared_iff_get {inp : parse.Input} (hc : inp.views.current = none) (n : U32) :
+    Declared inp n ↔ ∃ d, env.Environment.get inp.env n = Result.ok (.Ok d) := by
+  unfold Declared parse.views.Input.get_dependency parse.views.Input.check_dependency_visibility
+    parse.views.ModuleViews.visible
+  simp only [hc, bind_ok, ↓reduceIte]
 
 /-- `ModuleViews::begin` keeps the local views, the current view, the closures and every owner. -/
 private theorem views_begin_fields {v mv : parse.views.ModuleViews} {mark : parse.views.ViewsMark}
