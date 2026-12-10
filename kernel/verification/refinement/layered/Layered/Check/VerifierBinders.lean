@@ -85,6 +85,7 @@ structure VerifierState (rows : U32 → Option env.Decl) (G : Ghost) (Δ : Ctx) 
   inst : InstOK en.t
   envOK : EnvOK en.t en.env en.context rows
   known : KnownOK en.env en.context en.known
+  declMeta : DeclMetaClassAgrees en.decl_meta en.env
   noNodes : en.packed.val = [] ∧ en.extra.val = []
   noLocals : en.locals.val = []
 
@@ -104,7 +105,8 @@ theorem verifier_state_new {t : term.Terms} {ev : env.Environment} {ctx : synthe
   cases Result.ok_injective call
   obtain ⟨het, heenv, hectx, hkn, hpk, hex, hloc, -⟩ := engine_new_fields hnew
   have hkn' : en1.known = kn := Result.ok_injective (hkn.symm.trans known)
-  refine ⟨G, Δ, ⟨inv, ?_, ?_, ?_, ?_, ?_, ⟨hpk, hex⟩, hloc⟩, hp, hu, hpa, hdep, hctx0, het, heenv, hectx, hkn'⟩
+  refine ⟨G, Δ, ⟨inv, ?_, ?_, ?_, ?_, ?_,
+    (engine_new_declMetaClass envOK.table hnew : DeclMetaClassAgrees en1.decl_meta en1.env), ⟨hpk, hex⟩, hloc⟩, hp, hu, hpa, hdep, hctx0, het, heenv, hectx, hkn'⟩
   · show StoreOK en1.t.u.levels en1.t.scope
     rw [het]; exact store
   · show LevelArenaWF en1.t.u.levels
@@ -144,23 +146,24 @@ theorem holds_verifier_state {v out : native.Verifier} {ctx : Slice (U32 × U32)
   have hen : built.en = { v.en with t := built.en.t } := congrArg (·.en) hb
   have nodes : NodeOverlayOK v.en :=
     ⟨fun k x h => (by rw [state.noNodes.1] at h; cases h), fun k x h => (by rw [state.noNodes.2] at h; cases h)⟩
-  obtain ⟨inv1, wx⟩ := verifier_term_step state.inv state.store state.levels state.envOK state.known nodes
+  obtain ⟨inv1, wx⟩ := verifier_term_step state.inv state.store state.levels state.envOK state.known nodes state.declMeta
     ext.1 ext.2.1 ext.nodesExt ext.levelsExt state.inst ext.2.2.1
   have st1 : VerifierState rows G Δ { v.en with t := built.en.t } :=
     ⟨inv1, ext.1, ext.2.1, ext.2.2.1, state.envOK.grow ext.nodesExt state.levels.mem ext.2.1.mem ext.levelsExt,
-      state.known, state.noNodes, state.noLocals⟩
+      state.known, state.declMeta, state.noNodes, state.noLocals⟩
   rw [← hen] at st1 wx
   obtain ⟨G', post, sc⟩ := cert _ G Δ st1.inv
   have hW : engineWorld out.en = engineWorld built.en := by
     rw [engineWorld_eq_staticWorld post.sameT post.sameEnv post.sameSynContext post.sameKnown,
       engineWorld_eq_staticWorld rfl rfl rfl rfl]
   have st2 : VerifierState rows G' Δ out.en := by
-    refine ⟨by rw [hW]; exact post.inv, ?_, ?_, ?_, ?_, ?_, ⟨?_, ?_⟩, ?_⟩
+    refine ⟨by rw [hW]; exact post.inv, ?_, ?_, ?_, ?_, ?_, ?_, ⟨?_, ?_⟩, ?_⟩
     · rw [post.sameT]; exact st1.store
     · rw [post.sameT]; exact st1.levels
     · rw [post.sameT]; exact st1.inst
     · rw [post.sameT, post.sameEnv, post.sameSynContext]; exact st1.envOK
     · rw [post.sameEnv, post.sameSynContext, post.sameKnown]; exact st1.known
+    · rw [post.sameDeclMeta, post.sameEnv]; exact st1.declMeta
     · rw [post.samePacked]; exact st1.noNodes.1
     · rw [post.sameExtra]; exact st1.noNodes.2
     · rw [post.sameLocalsVec]; exact st1.noLocals
