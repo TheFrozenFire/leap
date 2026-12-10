@@ -66,7 +66,7 @@ theorem inductive_declare_entry_sound
     (hokI : StoreOK inp.t.u.levels inp.t.scope)
     (hlwI : LevelArenaWF inp.t.u.levels)
     (hinstI : InstOK inp.t)
-    (hntI : NameTablesOK inp.env)
+    (hntI : NameTablesOK inp.env) (hcI : inp.env.compact_name_intern = none)
     (hEI : EnvOK inp.t inp.env inp.context rows)
     (hKI : nbe.Known.new inp.env inp.context = Result.ok kn)
     (cached : CachedContextOK inp)
