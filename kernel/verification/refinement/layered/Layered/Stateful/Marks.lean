@@ -1997,7 +1997,34 @@ theorem rollback_literals {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
     (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
     Layered.Session.LiteralAdmission s' := by
-  sorry
+  have mark := hm.mark 0 m rfl
+  obtain ⟨-, henv, ⟨iter, memo, drain, replay, truncate⟩, -, -, -, -, -, recording, stringFlag, -⟩ :=
+    rollback_fields hcall
+  obtain ⟨envAgrees, -, -, keysWF⟩ := rollback_env_agrees hp hm henv
+  have keys : arenaCell s'.env.name_keys = arenaCell m.inpC.env.name_keys := by
+    funext j
+    rw [arenaCell_eq_vals keysWF, arenaCell_eq_vals mark.phys.core.keys.tables.2.1, envAgrees.2.2.2.2.2.2.2]
+  have transport (nm : Lean.Name) : Spelled m.inpC.env nm → Spelled s'.env nm := by
+    rintro ⟨h, d, lookup, key, row⟩
+    exact ⟨h, d, (nameGet_agree envAgrees _).trans lookup, keys.symm ▸ key,
+      (lookupDeclInMap_agree envAgrees _).trans row⟩
+  refine ⟨?_, ?_⟩
+  · intro flag nm mem
+    have savedFlag : m.inpC.string_package = true := (stringFlag.trans mark.stringFlag).symm.trans flag
+    exact transport nm (mark.literals.cached savedFlag nm mem)
+  · obtain ⟨terms, -, arenas, -⟩ := rollback_terms_frame hp hm hcall
+    have cells := arenas.cells_eq terms.store.terms.store mark.phys.core.terms.store.terms.store
+    have undo := rollback_deps_restores_undo hm hp.depsTail drain replay truncate
+    have drop : s'.dependency_undo.val.drop m.cp.dependency_undo.val = [] := by
+      rw [(vec_drain_from_spec drain).2, List.drop_take_self]
+    have memoEq (j : Nat) : memoFlag m.inpC.dependencies j = memoFlag s'.dependencies j := by
+      simpa only [drop, List.any_nil, Bool.not_false, Bool.and_true] using undo.2 j
+    intro root nm marked literal
+    have markedAtSave : DepMarked m.inpC root := by
+      have savedRecording := mark.entry.1.2.1
+      simp only [DepMarked, savedRecording, recording, Bool.false_eq_true, ↓reduceIte, MarkedB] at marked ⊢
+      exact (memoEq root.val).trans marked
+    exact transport nm (mark.literals.memo root nm markedAtSave (cells ▸ literal))
 
 /-- After `rollback`, no dependency recording is on and the environment records no write. Route:
 `rollback_fields` gives `recording_deps = false`; `rollback_transaction` does not set `written` (unfold it), so

@@ -769,19 +769,67 @@ theorem bodyEq_query_sim {b : BuildIdentity} {pref : RustPrefix} {σ : Concurren
       k g tids ownerOf ctr := by
   sorry
 
-/-- Direct non-effectful arms whose generated cores use only `CursorContractsOK` host sites
-(`exclusive`, capacity, decoded-bytes, store-size) reduce from `BodyEq` to `SourceEq` via
-`Host.Transfer.Exclusive` (`strName`, `numName`, `level`, `node`, non-pure `inspect` ops,
-`viewOp`, `releaseMem`). -/
-theorem bodyEq_direct_to_sourceEq {ev : CallEvent} {w : ArmWitness ev.call}
-    {q : Leap.Host.Cursor Leap.Host.Generated.signature}
-    (hdir : match ev.call with
-      | .strName .. | .numName .. | .level .. | .node ..
-      | .inspect .. | .viewOp .. | .releaseMem _ => True
+/-- Concurrent core-lifting lemma for the four builder arms (`strName`, `numName`, `level`, `node`)
+directly on `σ.replay` (preserving replay and page-cell provenance; superseded by `SimpleStep` once
+W3's pure tables land). -/
+theorem bodyEq_builders_sim {b : BuildIdentity} {pref : RustPrefix} {σ : ConcurrentRuntime}
+    {idx : Nat} (hidx : idx < pref.length)
+    {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
+    {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat}
+    (hconc : ExecToConcurrent b pref σ)
+    (hcall : match (pref[idx]'hidx).call with
+      | .strName .. | .numName .. | .level .. | .node .. => True
       | _ => False)
-    (hq : Leap.Host.Transfer.CursorContractsOK q)
-    (hbody : BodyEq ev w q) :
-    SourceEq ev w := by
+    (hsim : HostSim (endState (pref.take idx)) k g tids ownerOf ctr)
+    (hms : MeaningMatchesState (endState (pref.take idx)) msPre) :
+    let ev := pref[idx]'hidx
+    StepSimPost (endState (pref.take idx)) ev msPre (stepMeaningPost msPre ev.post)
+      k g tids ownerOf ctr := by
+  sorry
+
+/-- Concurrent core-lifting lemma for the inspection arm (`inspect`) directly on `σ.replay`
+(preserving replay and page-cell provenance; superseded by `SimpleStep` once W3's pure tables land). -/
+theorem bodyEq_inspect_sim {b : BuildIdentity} {pref : RustPrefix} {σ : ConcurrentRuntime}
+    {idx : Nat} (hidx : idx < pref.length)
+    {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
+    {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat}
+    (hconc : ExecToConcurrent b pref σ)
+    {iid : InputId} {op : InspectOp} (hcall : (pref[idx]'hidx).call = .inspect iid op)
+    (hsim : HostSim (endState (pref.take idx)) k g tids ownerOf ctr)
+    (hms : MeaningMatchesState (endState (pref.take idx)) msPre) :
+    let ev := pref[idx]'hidx
+    StepSimPost (endState (pref.take idx)) ev msPre (stepMeaningPost msPre ev.post)
+      k g tids ownerOf ctr := by
+  sorry
+
+/-- Concurrent core-lifting lemma for the view-op arm (`viewOp`) directly on `σ.replay`
+(preserving replay and page-cell provenance; superseded by `SimpleStep` once W3's pure tables land). -/
+theorem bodyEq_viewOp_sim {b : BuildIdentity} {pref : RustPrefix} {σ : ConcurrentRuntime}
+    {idx : Nat} (hidx : idx < pref.length)
+    {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
+    {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat}
+    (hconc : ExecToConcurrent b pref σ)
+    {iid : InputId} {op : ViewCallOp} (hcall : (pref[idx]'hidx).call = .viewOp iid op)
+    (hsim : HostSim (endState (pref.take idx)) k g tids ownerOf ctr)
+    (hms : MeaningMatchesState (endState (pref.take idx)) msPre) :
+    let ev := pref[idx]'hidx
+    StepSimPost (endState (pref.take idx)) ev msPre (stepMeaningPost msPre ev.post)
+      k g tids ownerOf ctr := by
+  sorry
+
+/-- Concurrent core-lifting lemma for `releaseMem` directly on `σ.replay`
+(preserving replay and page-cell provenance; superseded by `SimpleStep` once W3's pure tables land). -/
+theorem bodyEq_releaseMem_sim {b : BuildIdentity} {pref : RustPrefix} {σ : ConcurrentRuntime}
+    {idx : Nat} (hidx : idx < pref.length)
+    {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
+    {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat}
+    (hconc : ExecToConcurrent b pref σ)
+    {iid : InputId} (hcall : (pref[idx]'hidx).call = .releaseMem iid)
+    (hsim : HostSim (endState (pref.take idx)) k g tids ownerOf ctr)
+    (hms : MeaningMatchesState (endState (pref.take idx)) msPre) :
+    let ev := pref[idx]'hidx
+    StepSimPost (endState (pref.take idx)) ev msPre (stepMeaningPost msPre ev.post)
+      k g tids ownerOf ctr := by
   sorry
 
 /-- Every non-checkpoint retained frame keeps the host's checkpoint event counter unchanged. -/
@@ -803,8 +851,8 @@ theorem retainedFrame_nextTokenEvent_eq {ev : CallEvent} {w : ArmWitness ev.call
   | checkpoint iid => exact absurd rfl (hnotCp iid)
 
 /-- Full single-step concurrent simulation at index `idx < pref.length` of `ExecToConcurrent b pref σ`:
-dispatches the 8 non-effectful arms via `ExecToConcurrent` + `bodyEq_{pure,direct}_to_sourceEq` +
-`stepGraph_sim`, and the 9 effectful arms via `bodyEq_*_sim`, carrying `ConcurrentDrawTracking`
+dispatches the pure `takeRelease` arm through `bodyEq_pure_to_sourceEq` + `stepGraph_sim_memory`, and
+every other arm directly to its replay-preserving `bodyEq_*_sim` leaf, carrying `ConcurrentDrawTracking`
 forward to `idx + 1`. -/
 theorem execToConcurrent_step_sim {b : BuildIdentity} {pref : RustPrefix} {σ : ConcurrentRuntime}
     {idx : Nat} (hidx : idx < pref.length)
@@ -836,29 +884,6 @@ theorem execToConcurrent_step_sim {b : BuildIdentity} {pref : RustPrefix} {σ : 
     subst hctrEq
     exact ⟨k', g', tids', ownerOf', ctr', drawPos, leavePos, drawInput, hstep,
       concurrentDrawTracking_mono htrack (Nat.le_succ idx) (hnte_eq hnotCp) hstep.2.2.2.1⟩
-  have hStepGraph :
-      (match (pref[idx]'hidx).call with
-        | .strName .. | .numName .. | .level .. | .node ..
-        | .inspect .. | .viewOp .. | .releaseMem _ | .takeRelease _ => True
-        | _ => False) →
-      StepGraph (endState (pref.take idx)) (pref[idx]'hidx) := by
-    intro hpure
-    obtain ⟨_, _, hcon⟩ := hconc
-    obtain ⟨hframe, owner, prior, inner, later, args, out, hlog, _, hret⟩ := hcon idx hidx
-    have hbody := Leap.EndStatement.sessionEntry_replay_bodyEq (pref[idx]'hidx) args out
-      (σ.pinned.abi _ _) (hlog ▸ σ.replay) σ.start.act
-    have hlog' : σ.log = (prior ++ [⟨owner, .enterABI (pref[idx]'hidx).call args⟩]) ++
-        inner ++ ⟨owner, .leaveABI (pref[idx]'hidx).call args (pref[idx]'hidx).ret out⟩ :: later := by
-      simpa [List.append_assoc] using hlog
-    have hcur := boundaryReplay_cursorContractsOK (owner := owner) hlog'
-    rw [stepGraph_iff_retained]
-    refine ⟨hframe, sessionArmWitness (pref[idx]'hidx).call args (pref[idx]'hidx).ret out, hret, ?_⟩
-    by_cases htr : ∃ iid, (pref[idx]'hidx).call = .takeRelease iid
-    · obtain ⟨iid, hc⟩ := htr
-      exact bodyEq_pure_to_sourceEq (by rw [hc]; trivial) hbody
-    · refine bodyEq_direct_to_sourceEq ?_ hcur hbody
-      generalize hc : (pref[idx]'hidx).call = c at hpure htr ⊢
-      cases c <;> simp_all
   match hc : (pref[idx]'hidx).call with
   | .newInput threads =>
     exact liftPost (fun _ h => by rw [hc] at h; cases h) (bodyEq_newInput_sim hidx hconc hc hsim hms)
@@ -875,13 +900,22 @@ theorem execToConcurrent_step_sim {b : BuildIdentity} {pref : RustPrefix} {σ : 
   | .whnfUnder .. | .inferUnder .. | .defEqUnder .. =>
     exact liftPost (fun _ h => by rw [hc] at h; cases h)
       (bodyEq_query_sim hidx hconc (by rw [hc]; trivial) hsim hms)
-  | .strName .. | .numName .. | .level .. | .node .. | .inspect .. | .viewOp .. | .releaseMem _ | .takeRelease _ =>
-    have hp : match (pref[idx]'hidx).call with
-        | .strName .. | .numName .. | .level .. | .node ..
-        | .inspect .. | .viewOp .. | .releaseMem _ | .takeRelease _ => True
-        | _ => False := by rw [hc]; trivial
+  | .strName .. | .numName .. | .level .. | .node .. =>
     exact liftPost (fun _ h => by rw [hc] at h; cases h)
-      (stepGraph_sim hp hsim hms (hStepGraph hp))
+      (bodyEq_builders_sim hidx hconc (by rw [hc]; trivial) hsim hms)
+  | .inspect iid op =>
+    exact liftPost (fun _ h => by rw [hc] at h; cases h) (bodyEq_inspect_sim hidx hconc hc hsim hms)
+  | .viewOp iid op =>
+    exact liftPost (fun _ h => by rw [hc] at h; cases h) (bodyEq_viewOp_sim hidx hconc hc hsim hms)
+  | .releaseMem iid =>
+    exact liftPost (fun _ h => by rw [hc] at h; cases h) (bodyEq_releaseMem_sim hidx hconc hc hsim hms)
+  | .takeRelease iid =>
+    have hStepGraph : StepGraph (endState (pref.take idx)) (pref[idx]'hidx) := by
+      obtain ⟨w, q, hframe, hret, hbody⟩ := hconc.to_bodyEq hidx
+      rw [stepGraph_iff_retained]
+      exact ⟨hframe, w, hret, bodyEq_pure_to_sourceEq (by rw [hc]; trivial) hbody⟩
+    exact liftPost (fun _ h => by rw [hc] at h; cases h)
+      (stepGraph_sim_memory (by rw [hc]; trivial) hsim hms hStepGraph)
 
 /-! #### Checkpoint-history tracking for `Readable.restored` -/
 
