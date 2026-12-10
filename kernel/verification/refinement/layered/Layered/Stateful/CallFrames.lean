@@ -2,6 +2,7 @@ import Layered.Stateful.Rep
 import Layered.Session.Transactions
 import Layered.Stateful.Reframe
 import Layered.Check.EntryPhysNew
+import Layered.Check.Unwind
 
 /-!
 # Per-call frames of the session builders and transaction steps
@@ -1623,6 +1624,54 @@ theorem env_rollback_backing {ev ev' : env.Environment} {n : Usize}
   · rw [hb1, Leap.Image.map_rollback_flat hm3]
   · rw [Leap.Image.map_rollback_flat hm4]
   · rw [hb, Leap.Image.map_rollback_flat hm1]
+
+/-! ### Backing frames of the rollback steps -/
+
+theorem interner_insert_backing {K V : Type} {hh : core.hash.Hash K} {he : core.cmp.Eq K}
+    {hs : storage.StableHash K} {hc : core.clone.Clone K} {pr : storage.PageRecord (K × V)}
+    {I I' : verified_interner.Interner K V} {k : K} {v : V}
+    (h : verified_interner.Interner.insert hh he hs hc pr I k v = Result.ok I') :
+    I'.leases = I.leases ∧ I'.base.flat.isNone = I.base.flat.isNone := by
+  unfold verified_interner.Interner.insert at h
+  unwind h using [arc_exclusive_mut_eq, Leap.Image.map_insert_flat]
+  all_goals (cases Result.ok_injective h; simp_all)
+
+theorem interner_remove_backing {K V : Type} {hh : core.hash.Hash K} {he : core.cmp.Eq K}
+    {hs : storage.StableHash K} {hc : core.clone.Clone K} {pr : storage.PageRecord (K × V)}
+    {I I' : verified_interner.Interner K V} {k : K} {b : Bool}
+    (h : verified_interner.Interner.remove hh he hs hc pr I k = Result.ok (b, I')) :
+    I'.leases = I.leases ∧ I'.base.flat.isNone = I.base.flat.isNone := by
+  unfold verified_interner.Interner.remove at h
+  unwind h using [arc_exclusive_mut_eq, Leap.Image.map_remove_flat]
+  all_goals (cases Result.ok_injective h; simp_all)
+
+theorem interner_remove_exact_backing {K V : Type} {hh : core.hash.Hash K} {he : core.cmp.Eq K}
+    {hs : storage.StableHash K} {hc : core.clone.Clone K} {pr : storage.PageRecord (K × V)}
+    {I I' : verified_interner.Interner K V} {k : K} {b : Bool}
+    (h : verified_interner.Interner.remove_exact hh he hs hc pr I k = Result.ok (b, I')) :
+    I'.leases = I.leases ∧ I'.base.flat.isNone = I.base.flat.isNone := by
+  unfold verified_interner.Interner.remove_exact at h
+  unwind h using [arc_exclusive_mut_eq, Leap.Image.map_remove_flat]
+  all_goals (cases Result.ok_injective h; simp_all)
+
+theorem termHints_pop_backing {th th' : scope_backend.TermHints} {tag id : U32} {b : Bool}
+    (h : scope_backend.TermHints.pop th tag id = Result.ok (b, th')) :
+    th'.packed = th.packed ∧ th'.heads.leases = th.heads.leases ∧ th'.previous.leases = th.previous.leases := by
+  unfold scope_backend.TermHints.pop at h
+  unwind h using [interner_insert_backing, interner_remove_exact_backing]
+  all_goals (cases Result.ok_injective h; simp_all)
+
+theorem termHints_clear_backing {th th' : scope_backend.TermHints} {n : Usize} {b : Bool}
+    (h : scope_backend.TermHints.clear_all_if_above th n = Result.ok (b, th')) :
+    th'.packed = th.packed ∧ (th.heads.leases = 0#usize → th'.heads.leases = 0#usize) ∧
+      (th.previous.leases = 0#usize → th'.previous.leases = 0#usize) := by
+  unfold scope_backend.TermHints.clear_all_if_above at h
+  unwind h
+  all_goals first
+    | (cases Result.ok_injective h; simp_all)
+    | (obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); simp_all)
+    | skip
+  all_goals (simp only [verified_interner.Interner.Insts.CoreDefaultDefault.default, lift, bind_ok] at *; simp_all)
 
 /-- `ModuleViews::begin` (`parse/views.rs`) on idle views opens one more frame and records that no
 view is current. -/
