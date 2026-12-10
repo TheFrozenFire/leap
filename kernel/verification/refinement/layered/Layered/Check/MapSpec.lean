@@ -211,6 +211,15 @@ theorem map_entry_with_key (C : core.clone.Clone K) (CV : core.clone.Clone V)
   sorry
 
 /-- `Map::entry` reports an occupied entry with the value the map holds at the key. -/
+/-- A lookup after `Map::insert_if_absent` (`storage.rs`) finds a value at the key, present before or
+inserted, and the earlier lookup elsewhere. -/
+theorem map_get_insert_if_absent [DecidableEq K] (C : core.clone.Clone K) (hE : LawfulEq E)
+    (hB : ∀ x, B.borrow x = Result.ok (f x)) (hE1 : LawfulEq E1) {m m' : storage.Map K V} {k : K} {v : V}
+    {b : Bool} (h : storage.Map.insert_if_absent H E S C P m k v = Result.ok (b, m')) (q : Q) :
+    (q = f k → ∃ w, storage.Map.get H E S H1 E1 S1 B P m' q = Result.ok (some w)) ∧
+    (q ≠ f k → storage.Map.get H E S H1 E1 S1 B P m' q = storage.Map.get H E S H1 E1 S1 B P m q) := by
+  sorry
+
 theorem map_get_entry_occupied_val [DecidableEq K] (C : core.clone.Clone K) (CV : core.clone.Clone V)
     (hCV : ∀ x, CV.clone x = Result.ok x) (hE : LawfulEq E)
     {m : storage.Map K V} {k : K} {t : V} {back : storage.Entry K V → storage.Map K V}
@@ -282,5 +291,19 @@ theorem hashset_insert_mem {K S A Hs : Type} [DecidableEq K] (E : core.cmp.Eq K)
     refine ⟨fun hb => by simp at hb, fun _ => hmem.mpr rfl, fun q => ?_⟩
     simp only [SetMem, hc, hp]
     exact put_mem _ _ _ _
+
+/-- The name map's `contains_key` on a shared text (`record_new_name`, through the `Arc<str>` key
+instances) answers whether `nameGet`'s lookup of that text (through the `str` borrow) finds a name. -/
+theorem name_map_contains_key {ev : env.Environment} {q : alloc.sync.Arc Str} {b : Bool}
+    (h : storage.Map.contains_key (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+      (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+      alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash
+      (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+      (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+      alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash
+      (core.borrow.Borrow.Blanket (alloc.sync.Arc Str))
+      PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref ev.name_map) q = Result.ok b) :
+    ∃ o, nameGet ev q = Result.ok o ∧ b = o.isSome := by
+  sorry
 
 end Layered.Check
