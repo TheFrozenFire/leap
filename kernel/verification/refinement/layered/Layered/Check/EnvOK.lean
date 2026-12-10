@@ -329,17 +329,78 @@ private theorem kind_class_total (k : env.Kind)
 /-- `View::class` answers on every name of an environment with the invariant. -/
 theorem view_class_total {t : term.Terms} {ctx : synthetic.Context} (h : EnvOK t ev ctx rows) {vw : nbe.View}
     (hvw : vw.env = ev) (n : U32) : ∃ c, nbe.View.class vw n = Result.ok c := by
-  sorry
+  have lookup := h.table.map n
+  unfold lookupDeclInMap at lookup
+  unfold nbe.View.class
+  simp only [core.slice.Slice.is_empty, Slice.length, List.length_eq_zero_iff, bind_ok, decide_eq_true_eq]
+  by_cases empty : vw.decl_meta.val = []
+  · simp only [empty, ↓reduceIte, env.Environment.impl.decls, hvw, bind_ok, alloc.sync.Arc.deref, lookup]
+    cases row : rows n with
+    | none =>
+      simp only [core.option.Option.map, bind_ok]
+      exact ⟨.Opaque, rfl⟩
+    | some d =>
+      simp only [core.option.Option.map,
+        nbe.View.class.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared2ArcDeclShared3Kind.call_once,
+        alloc.sync.Arc.deref, lift, bind_ok]
+      simp only [bind_ok, bind_tc_ok]
+      exact kind_class_total d.kind (fun q hkind => h.quotKind n d q row hkind)
+  · simp only [empty, ↓reduceIte, lift, bind_ok,
+      core.slice.Slice.get, core.slice.index.Usize.get]
+    cases read : vw.decl_meta.val[(UScalar.cast .Usize n).val]? with
+    | none =>
+      simp only [core.option.Option.map_or, bind_ok]
+      exact ⟨.Opaque, rfl⟩
+    | some m =>
+      simp only [core.option.Option.map_or,
+        nbe.View.class.closure.Insts.CoreOpsFunctionFnOnceTupleShared2DeclMetaU8.call_once, bind_ok]
+      split <;> exact ⟨_, rfl⟩
+
+private theorem containsDeclExact {ev : env.Environment} (h : EnvRows ev rows) (n : U32) :
+    env.Environment.contains_decl ev n = Result.ok (rows n).isSome := by
+  have lookup := h.map n
+  unfold lookupDeclInMap at lookup
+  unfold env.Environment.contains_decl env.Environment.impl.checking_cache
+  cases hCache : ev.checking_cache with
+  | none =>
+    simp [core.option.Option.as_deref, core.option.Option.and_then, bind_ok, lift,
+      alloc.sync.Arc.deref, storage.Map.contains_key, lookup, core.option.Option.is_some]
+  | some cache =>
+    cases hMeta : cache.decl_meta with
+    | none =>
+      simp [core.option.Option.as_deref, core.option.Option.and_then, bind_ok, lift,
+        env.Environment.contains_decl.closure.Insts.CoreOpsFunctionFnOnceTupleShared0CheckingCacheOptionShared1SliceDeclMeta.call_once,
+        alloc.sync.Arc.deref, hMeta, storage.Map.contains_key, lookup, core.option.Option.is_some]
+    | some metadata =>
+      simp only [core.option.Option.as_deref, core.option.Option.and_then, bind_ok, lift,
+        env.Environment.contains_decl.closure.Insts.CoreOpsFunctionFnOnceTupleShared0CheckingCacheOptionShared1SliceDeclMeta.call_once,
+        alloc.sync.Arc.deref, hMeta]
+      have read : core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice env.DeclMeta)
+          (alloc.vec.Vec.deref metadata) (UScalar.cast .Usize n) = Result.ok metadata.val[n.val]? := by
+        unfold core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
+        simp [alloc.vec.Vec.deref, Slice.from_val]
+      rw [read, bind_ok]
+      cases cell : metadata.val[n.val]? with
+      | none =>
+        rw [h.metaAbsent cache metadata hCache hMeta n cell]
+        rfl
+      | some m =>
+        have flag := h.metaPresent cache metadata hCache hMeta n m cell
+        simp only [core.option.Option.is_some_and, lift, bind_ok,
+          env.Environment.contains_decl.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0DeclMetaBool.call_once]
+        exact congrArg Result.ok (Bool.eq_iff_iff.mpr flag)
 
 /-- `Environment::contains_decl` answers whether the name has a row. -/
 theorem contains_decl_rows {ev : env.Environment} (h : EnvRows ev rows) {n : U32} {b : Bool}
     (hc : env.Environment.contains_decl ev n = Result.ok b) : b = true ↔ (rows n).isSome := by
-  sorry
+  rw [containsDeclExact h n] at hc
+  cases Result.ok_injective hc
+  rfl
 
 /-- `Environment::contains_decl` answers on every name. -/
 theorem contains_decl_total {ev : env.Environment} (h : EnvRows ev rows) (n : U32) :
     ∃ b, env.Environment.contains_decl ev n = Result.ok b := by
-  sorry
+  exact ⟨_, containsDeclExact h n⟩
 
 /-- The interned constant heads of a store stay valid when the environment gains rows: their names
 keep their rows and so their classes. -/
