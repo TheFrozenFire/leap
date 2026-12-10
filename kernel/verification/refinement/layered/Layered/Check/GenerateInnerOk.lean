@@ -557,7 +557,7 @@ theorem generate_inner_ok {ctx : synthetic.Context} (hauth : AuthorizedMono) (hc
     {G : Ghost}
     (hokI : StoreOK inp.t.u.levels inp.t.scope) (hlwI : LevelArenaWF inp.t.u.levels) (hinstI : InstOK inp.t)
     (hEI : EnvOK inp.t inp.env ctx rows)
-    (hntI : NameTablesOK inp.env)
+    (hntI : NameTablesOK inp.env) (hcI : inp.env.compact_name_intern = none)
     (htys : ∀ i ∈ inds.val, i.d.ty.val < termLen inp.t.scope)
     (hctys : ∀ c ∈ ctors.val, c.d.ty.val < termLen inp.t.scope)
     (hfs : ∀ i ∈ inds.val, DeclFacts inp.t inp.env i.d)

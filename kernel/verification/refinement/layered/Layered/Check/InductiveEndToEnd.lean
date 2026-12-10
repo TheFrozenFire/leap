@@ -3984,7 +3984,8 @@ theorem inductive_add_typed_metalean_sound
       (∀ (j : Nat) (hj : j < decls.val.length), recnames.val[j]? = some (decls.val[j]'hj).name) ∧
       VerdictsFrom checks1 store input3.base_verdicts ∧
       IndexExtends input3.env.name_keys out4.env.name_keys ∧
-      out4 = { before3 with t := out4.t, env := out4.env }) ∧
+      out4 = { before3 with t := out4.t, env := out4.env, context := out4.context, generations := out4.generations } ∧
+      ContextProgress out4 before3) ∧
       (∃ (selfRec : inductive.Recursors) (Pv Mv Miv : List (U32 × RawTerm))
           (Rs : List (inductive.Ctor × List RawTerm × List (U32 × RawTerm) × List RecDec))
           (Is : List (List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm))),
@@ -4262,8 +4263,11 @@ theorem inductive_add_typed_metalean_sound
       (_ : alloc.vec.Vec U32) (_ : List env.Decl) (_ : check.Checker) (_ : alloc.vec.Vec U32) : Prop :=
     GenFrame mid input3 ∧ HolderOK mid.t mid.env checks1.verdict_known checks1.native ∧
       ∀ i ∈ inds.val, DeclFacts mid.t mid.env i.d
+  have hc3 : input3.env.compact_name_intern = none := by
+    obtain ⟨reservedInput, -, henv, -, run⟩ := hreserve
+    exact reserved_recursor_names_compact (by rw [henv, env1]; exact hcI) run
   have front := inductive_generate_inner_of_front (rows := rows) (input := input1) hauth hccr Tail hnames hi0 hlen ht3
-    hn3 he3 hcache3 hmap3 hroute3 hbase3 hnt3 hgood3 hl3 hxN3 hxL3 hgi rfl
+    hn3 he3 hcache3 hmap3 hroute3 hbase3 hnt3 hc3 hgood3 hl3 hxN3 hxL3 hgi rfl
     (TermArenasExtend.refl _) (ArenaExtends.refl _) hs3 hl3 hi3 hholder3 ⟨G, hStoreInv⟩ hfs hcfs
     (fun c hc i hi => (hsafeCtor c hc).trans (hsafeInd i hi).symm)
     (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ holder _ _ _ frame _ _ facts _ => ⟨frame, holder, facts⟩)
@@ -4277,7 +4281,7 @@ theorem inductive_add_typed_metalean_sound
     hX57, ho7, ht7, hev7, hctx7, hbt7, hbf7, hp7, htys7, hcls7, hcrs7, hlen7, hkEq, hbt, hbf,
     hokO, hlwO, hinstO, hresO, hxNO, hxLO, hxN5O, hxL5O, hxN8O, hxL8O, hxL78, hnmO, hntO, hknO, hstO,
     hRowO, hkeepO, hEO, hDeclRec, hDeclNames, hfromO, hkeysO, hOutEq, hRecsEx, hTail, hlitP, hKS, hnt3k,
-    hX13k, hxNi1, hTP1, hvf1, _, _, _, _⟩ := front
+    hX13k, hxNi1, hTP1, hvf1, _, _, _, _, hProgress⟩ := front
   obtain ⟨frame, holder, hfO⟩ := hTail
   obtain ⟨dsMeta, hMeta, hpA, hnA, hmA, hkA, hiA, hntA, hokA, hlwA, hinstA, hxNA, hxLA, hEA, hdepA, hsafeA⟩ :=
     htail _ hokO hlwO hinstO hEO hresO hfO
@@ -4361,7 +4365,7 @@ theorem inductive_add_typed_metalean_sound
   · exact ⟨ht7, hev7, hctx7, hbt7, hbf7,
       hp7, htys7, hcls7, hcrs7, hlen7, hkEq, hbt, hbf, hokO, hlwO, hinstO, hresO, hxNO,
       hxLO, hxN5O, hxL5O, hxN8O, hxL8O, hxL78, hnmO, hntO, hknO, hstO, hRowO, hkeepO,
-      hEO, hDeclRec, hDeclNames, hfromO, hkeysO, hOutEq⟩
+      hEO, hDeclRec, hDeclNames, hfromO, hkeysO, hOutEq, hProgress⟩
   refine ⟨selfRec, Pv, Mv, Miv, Rs, Is, hsn, hsu, hsk, hRecs, hDeclOut, dsMeta, depFinal, ?_,
     hokA, hlwA, hinstA, hntA, hxNOut, hxLOut, hnF, hxNA, hxLA, ⟨hpA, hheadIA⟩,
     hinvA, hholdA, hEA, hsafeA, knownA, ?_⟩
