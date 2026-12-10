@@ -1427,7 +1427,25 @@ theorem rep_checkpoint_ok {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr
       let k' : Model.K := { k with marks := k.entries.length :: k.marks }
       let g' : RepGhost := { g with marks := m :: g.marks }
       Rep s' k' g' cp.owner.val ∧ ArenasExtend s s' ∧ ArenasExtend s' s := by
-  sorry
+  obtain ⟨htf, hkf, hp, hr, hm, hc, hj⟩ := hrep
+  refine ⟨s.env, ?_⟩
+  obtain ⟨o, t, e, n, im, im1, im2, mark, mv, tc, deps, hon, hfz, hbeg, hbn, hbl, hbx, hvb, htc,
+    hdeps, hs', hcp⟩ := checkpoint_after_flush_steps hcall
+  have hjobs' : s'.jobs.val = [] := by rw [hs']; exact hquiesc
+  subst hs'
+  obtain ⟨hphys, hext, hext'⟩ := rep_phys_checkpoint (s := s) hp hcall
+  have hchk : ∀ e ∈ k.entries, e.checked = true :=
+    RepJobsModel.all_checked_of_empty hj.model hquiesc
+  have hr' := repRows_checkpoint (k := k) (g := g) hp hr hcall
+  have hc' := rep_caches_checkpoint (g := g) hp hc hm.views hquiesc hcall
+  exact ⟨⟨htf, hkf, hphys,
+      ⟨hr'.envRows, hr'.complete, hr'.sound, hr'.identityOK, hr'.safeBlockRefs⟩,
+      repMarks_checkpoint ⟨htf, hkf, hp, hr, hm, hc, hj⟩ hquiesc hown hcall,
+      ⟨hc'.cached, hc'.packageHolder, hc'.baseHolder, hc'.pool, hc'.poolPhys, hc'.entry,
+        hc'.literals, hc'.fingerprints, hc'.constant⟩,
+      ⟨fun job hjob => by rw [hjobs'] at hjob; simp at hjob,
+        RepJobsModel.of_all_checked hjobs' hchk⟩⟩,
+    hext, hext'⟩
 
 /-- `commit_checkpoint` on an owned innermost checkpoint `m` (after flush succeeds) pops `m` from
 `g.marks`, closes one journal frame on `env`, `names`, `levels`, `exprs`, and `views`, preserves
