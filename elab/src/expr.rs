@@ -813,8 +813,6 @@ pub struct Exprs {
     closed_persisted: bool,
     /// Whether `local` may contain a closed term (made before `persist_closed` or before the checkpoint).
     local_has_closed: bool,
-    /// Whether a closed term or literal was made post-checkpoint while `!closed_persisted` (so a persisted copy may duplicate it).
-    local_has_unpersisted_closed: bool,
 }
 
 impl Exprs {
@@ -865,7 +863,6 @@ impl Exprs {
             owned_words: Vec::new(),
             closed_persisted: false,
             local_has_closed: false,
-            local_has_unpersisted_closed: false,
         };
         e.checkpoint = (0, e.bignats.len(), e.strs.len(), e.kvs.len());
         e
@@ -1203,12 +1200,6 @@ impl Exprs {
     #[inline]
     pub fn next_local_id(&self) -> u32 {
         self.base_len + self.nodes.len() as u32
-    }
-
-    /// Whether closed terms have a single canonical ID (no duplicate between local and persistent segments).
-    #[inline(always)]
-    pub(crate) fn is_unique(&self) -> bool {
-        self.closed_persisted && !self.local_has_unpersisted_closed
     }
 
     #[inline(always)]
@@ -1581,7 +1572,6 @@ impl Exprs {
             Insert::LocalAppExact => {
                 if !self.closed_persisted {
                     self.local_has_closed = true;
-                    self.local_has_unpersisted_closed = true;
                 }
                 let (f, a) = (Expr(n.a), Expr(n.b));
                 let (x, y) = (self.properties(f), self.properties(a));
@@ -1598,7 +1588,6 @@ impl Exprs {
             Insert::LocalApp(slot) => {
                 if !self.closed_persisted {
                     self.local_has_closed = true;
-                    self.local_has_unpersisted_closed = true;
                 }
                 let (f, a) = (Expr(n.a), Expr(n.b));
                 let (x, y) = (self.properties(f), self.properties(a));
@@ -1631,7 +1620,6 @@ impl Exprs {
             Insert::Local(slot) => {
                 if !self.closed_persisted {
                     self.local_has_closed = true;
-                    self.local_has_unpersisted_closed = true;
                 }
                 let properties = self.compute_properties(lv, &n);
                 let idx = self.nodes.len() as u32;
@@ -1714,7 +1702,6 @@ impl Exprs {
             || self.kvs.len() > self.checkpoint.3
         {
             self.local_has_closed = true;
-            self.local_has_unpersisted_closed = true;
         }
         self.closed_persisted = true;
         self.bignats.persists_new = true;
@@ -1937,7 +1924,6 @@ impl Exprs {
         }
         self.checkpoint = (self.nodes.len(), self.bignats.len(), self.strs.len(), self.kvs.len());
         self.local_has_closed = self.checkpoint.0 > 0;
-        self.local_has_unpersisted_closed = false;
         self.clear_front();
         self.clear_app_table();
     }
@@ -1948,7 +1934,6 @@ impl Exprs {
         }
         let (n, b, s, k) = self.checkpoint;
         self.local_has_closed = n > 0;
-        self.local_has_unpersisted_closed = false;
         self.nodes.truncate(n);
         self.properties.truncate(n);
         self.local_hashes.truncate(n);

@@ -42,10 +42,12 @@ before=$(cat "$J/state")
 echo "$state" > "$J/state"
 # The event, to the submitting thread. Its stderrTail: the last 15 lines of the job's stderr (remote-run's last lines say
 # the VM's peak memory and disk), after, for a failed job, its first error (a compiler's `error[...]:` or `error:`) and
-# up to 29 lines after it, which a build's warnings would push out of the last lines.
-tail=$(tail -n 15 "$J/err")
+# up to 29 lines after it, which a build's warnings would push out of the last lines. Each line is cut to 2000 bytes
+# (lines): the excerpt is one argument, which Linux caps at 128 KiB.
+lines() { LC_ALL=C awk '{ if (length($0) > 2000) print substr($0, 1, 2000) " … (" length($0) " bytes)"; else print }'; }
+tail=$(tail -n 15 "$J/err" | lines)
 if [ "$status" != 0 ] && first=$(grep -n -m1 -E '^error(\[[A-Z0-9]+\])?:' "$J/err" | cut -d: -f1) && [ -n "$first" ]; then
-  tail="$(sed -n "${first},$((first + 29))p" "$J/err")
+  tail="$(sed -n "${first},$((first + 29))p" "$J/err" | lines)
 ...
 $tail"
 fi
