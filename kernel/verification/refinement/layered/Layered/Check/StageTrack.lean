@@ -525,7 +525,135 @@ theorem generate_inner_trackP {P : parse.Input → Prop} (hP : TrackPred P) {inp
       (error_ast.Error error.Diagnostic)}
     {checks checks' : nbe.Store} (run : inductive.generate_inner inp checks inds ctors recnames = Result.ok (r, out, checks')) (T : P inp) :
     P out := by
-  sorry
+  have withTerms {i : parse.Input} (Ti : P i) (t : term.Terms) : P { i with t } :=
+    hP.congr Ti rfl rfl rfl rfl
+  unfold inductive.generate_inner at run
+  simp only [lift, alloc.sync.Arc.deref, bind_ok, core.slice.Slice.iter,
+    core.iter.traits.iterator.Iterator.map.default, check.Checker.into_parts, nbe.Engine.into_parts] at run
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  obtain ⟨⟨_, t⟩, -, run⟩ := bind_eq_ok run
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  obtain ⟨⟨r1, _, _⟩, -, run⟩ := bind_eq_ok run
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  cases r1 with
+  | Err err =>
+    cases (Prod.mk.inj (Prod.mk.inj (Result.ok_injective run)).2).1
+    exact withTerms T _
+  | Ok v =>
+  obtain ⟨res, ils⟩ := v
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  obtain ⟨⟨d2, before2⟩, declare2, run⟩ := bind_eq_ok run
+  have T2 := declare_checked_inductives_trackP hP declare2 (withTerms T _)
+  cases d2 with
+  | Err err =>
+    cases (Prod.mk.inj (Prod.mk.inj (Result.ok_injective run)).2).1
+    exact T2
+  | Ok u =>
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  obtain ⟨⟨r2, _⟩, -, run⟩ := bind_eq_ok run
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  cases r2 with
+  | Err err =>
+    cases (Prod.mk.inj (Prod.mk.inj (Result.ok_injective run)).2).1
+    exact withTerms T2 _
+  | Ok v =>
+  obtain ⟨refl, shapes⟩ := v
+  obtain ⟨⟨d3, before3⟩, declare3, run⟩ := bind_eq_ok run
+  have T3 := declare_constructors_trackP hP declare3 (withTerms T2 _)
+  cases d3 with
+  | Err err =>
+    cases (Prod.mk.inj (Prod.mk.inj (Result.ok_injective run)).2).1
+    exact T3
+  | Ok u =>
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  obtain ⟨⟨r3, _⟩, -, run⟩ := bind_eq_ok run
+  obtain ⟨⟨_, _⟩, -, run⟩ := bind_eq_ok run
+  cases r3 with
+  | Err err =>
+    cases (Prod.mk.inj (Prod.mk.inj (Result.ok_injective run)).2).1
+    exact withTerms T3 _
+  | Ok prop =>
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  obtain ⟨⟨t4, e4, rps, elim⟩, branch, run⟩ := bind_eq_ok run
+  have T4 : P { before3 with t := t4, env := e4 } := by
+    split at branch
+    · cases Result.ok_injective branch
+      exact withTerms T3 _
+    · obtain ⟨⟨n, e1⟩, hfu, branch⟩ := bind_eq_ok branch
+      obtain ⟨_, -, branch⟩ := bind_eq_ok branch
+      obtain ⟨⟨_, _⟩, -, branch⟩ := bind_eq_ok branch
+      cases Result.ok_injective branch
+      exact withTerms (hP.fresh_universe T3 hfu) _
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  obtain ⟨⟨r4, _⟩, -, run⟩ := bind_eq_ok run
+  cases r4 with
+  | Err err =>
+    cases (Prod.mk.inj (Prod.mk.inj (Result.ok_injective run)).2).1
+    exact withTerms T4 _
+  | Ok ds =>
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  obtain ⟨dep, -, run⟩ := bind_eq_ok run
+  cases dep with
+  | Err err =>
+    cases (Prod.mk.inj (Prod.mk.inj (Result.ok_injective run)).2).1
+    exact withTerms T4 _
+  | Ok u =>
+  obtain ⟨without, withoutEq, run⟩ := bind_eq_ok run
+  obtain ⟨⟨d, declared⟩, declareD, run⟩ := bind_eq_ok run
+  have T5 := declare_trackP hP declareD (withTerms T4 _)
+  cases d with
+  | Err err =>
+    cases (Prod.mk.inj (Prod.mk.inj (Result.ok_injective run)).2).1
+    exact T5
+  | Ok u =>
+  obtain ⟨⟨cr, checked, checks5⟩, checkD, run⟩ := bind_eq_ok run
+  have T6 := check_computation_rules_trackP hP checkD T5
+  cases cr with
+  | Err err =>
+    cases (Prod.mk.inj (Prod.mk.inj (Result.ok_injective run)).2).1
+    exact T6
+  | Ok u =>
+  obtain ⟨⟨last, checks6⟩, install, run⟩ := bind_eq_ok run
+  cases (Prod.mk.inj (Prod.mk.inj (Result.ok_injective run)).2).1
+  refine install_rules_trackP hP install T6 fun x hx => ?_
+  obtain ⟨rows4, hr4⟩ := (hP.tracked T4).rows
+  obtain ⟨rows', hr', hp'⟩ := declare_present declareD hr4
+  have henv : checked.env = declared.env := by
+    rw [check_computation_rules_frame checkD]
+  have hx' : clearRules x ∈ without.val := by
+    rw [without_rules_val withoutEq]
+    exact List.mem_map_of_mem hx
+  have hpx := hp' _ (by simpa [vec_deref_val] using hx')
+  rw [clearRules_name] at hpx
+  rw [henv, hr'.map]
+  cases hrx : rows' x.name with
+  | none => rw [hrx] at hpx; cases hpx
+  | some y => exact ⟨y, rfl⟩
 
 theorem generate_inner_track {inp out : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {recnames : Slice U32}
