@@ -118,6 +118,7 @@ theorem generate_nested_nested_ok (hauth : AuthorizedMono)
     (hlenI : inds.val.length ≤ recnames.val.length) (hrec : ∀ rn ∈ recnames.val, RecGood input.env rn)
     (h : inductive.generate_nested input checks inds ctors recnames .Generated =
       Result.ok (.Ok (decls, recursive, reflexive, nested, res, ils), out, checksOut))
+    (hscreen : inductive.may_have_nested input inds ctors .Generated = Result.ok true)
     (hnew : inductive.Nested.new input checks inds ctors = Result.ok (.Ok nst, inp1, checks1))
     (hrc : inductive.Nested.replace_ctors nst inp1 = Result.ok (.Ok (), nst1, inp2)) (hmap : nst1.mapping.val ≠ []) :
     ∃ (nst2 : inductive.Nested) (auxrecnames : alloc.vec.Vec U32) (recmap : alloc.vec.Vec (U32 × U32))
@@ -135,10 +136,58 @@ theorem generate_nested_nested_ok (hauth : AuthorizedMono)
       ∃ R : U32 → Option env.Decl, (∀ n d0, rows n = some d0 → R n = some d0) ∧
         EnvOK out.t out.env out.context R ∧ TermsGrow input.t out.t ∧
         res.val < arenaLen out.t.u.levels ∧ ArenaExtends input.env.names out.env.names ∧
-        NameTablesOK out.env ∧ ∀ W, NativeOK W ⟨checksOut, out.env⟩ → StoreInv W Ghost.init checksOut out.env := by
+        NameTablesOK out.env ∧ out.env.compact_name_intern = none ∧
+        ∀ W, NativeOK W ⟨checksOut, out.env⟩ → StoreInv W Ghost.init checksOut out.env := by
   sorry
 
 #print axioms generate_nested_nested_ok
+
+private theorem reservedNamesLoopCompact :
+    ∀ (it : core.slice.iter.Iter U32) (inp : parse.Input) (names : alloc.vec.Vec U32)
+      (out : alloc.vec.Vec U32 × parse.Input),
+      inductive.reserved_recursor_names_loop it inp names = Result.ok out →
+      inp.env.compact_name_intern = none → out.2.env.compact_name_intern = none := by
+  partial_induct inductive.reserved_recursor_names_loop
+  intro loop ih it inp names out h hc
+  obtain ⟨⟨next, _⟩, -, h⟩ := bind_eq_ok h
+  cases next with
+  | none => cases Result.ok_injective h; exact hc
+  | some _ =>
+    obtain ⟨⟨_, _⟩, hname, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    exact ih _ _ _ _ h (str_name_compact hc hname)
+
+private theorem reservedNamesCompact {inp out : parse.Input} {names : Slice U32} {ns : alloc.vec.Vec U32}
+    (h : inductive.reserved_recursor_names inp names = Result.ok (ns, out))
+    (hc : inp.env.compact_name_intern = none) : out.env.compact_name_intern = none := by
+  unfold inductive.reserved_recursor_names at h
+  obtain ⟨it, -, h⟩ := bind_eq_ok h
+  exact reservedNamesLoopCompact it inp _ _ h hc
+
+private theorem installMetadataLoopCompact (rec refl : Bool) (nested : Usize) (res : U32) :
+    ∀ (it : core.iter.adapters.zip.Zip (core.slice.iter.Iter inductive.Ind) (core.slice.iter.Iter U32))
+      (inp out : parse.Input),
+      inductive.install_inductive_metadata_loop it inp rec refl nested res = Result.ok out →
+      out.env.compact_name_intern = inp.env.compact_name_intern := by
+  partial_induct inductive.install_inductive_metadata_loop
+  intro loop ih it inp out h
+  obtain ⟨⟨next, _⟩, -, h⟩ := bind_eq_ok h
+  cases next with
+  | none => cases Result.ok_injective h; rfl
+  | some p =>
+    obtain ⟨_, _⟩ := p
+    iterate 6 obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨_, hreplace, h⟩ := bind_eq_ok h
+    exact (ih _ _ _ h).trans (replace_env_fields hreplace).2.2.2
+
+private theorem installMetadataCompact {inp out : parse.Input} {inds : Slice inductive.Ind}
+    {rec refl : Bool} {nested : Usize} {res : U32} {levels : Slice U32}
+    (h : inductive.install_inductive_metadata inp inds rec refl nested res levels = Result.ok out) :
+    out.env.compact_name_intern = inp.env.compact_name_intern := by
+  unfold inductive.install_inductive_metadata at h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  exact installMetadataLoopCompact _ _ _ _ _ _ _ h
 
 include hF in
 /-- `inductive::check_block` (`inductive.rs:559-602`) on a block of generated recursors, on a safe block whose
@@ -200,7 +249,59 @@ theorem check_block_nested_ok (hRA : RecursorNamesAuthFrame) (hbv : BuiltinsVali
             StoreOK after.t.u.levels after.t.scope ∧ LevelArenaWF after.t.u.levels ∧ InstOK after.t ∧
             TermArenasExtend input.t.scope after.t.scope ∧ ArenaExtends input.t.u.levels after.t.u.levels ∧
             ArenaExtends input.env.names after.env.names ∧ after.env.compact_name_intern = none)) := by
-  sorry
+  obtain ⟨store, taken, after, checked, htake, hafter, hout, henv, _, _, input3, recnames, out4,
+    decls, recursive, reflexive, nested, res, ils, checks4, i0, hi0, _, _, _, _, _, _, hlen, _,
+    ht3, _, hnames3, henv3, _, hcache3, htotal3, hroute3, hholder3, hbase3, hnt3, hgood3, _,
+    hok3, hlw3, hinst3, hxN3, hxL3, ⟨input1, hframe, hreserve⟩, hgen, hflat, htail, ⟨used, metadata, hmeta, hval, _⟩, G, hinv⟩ :=
+    check_block_generated_ok hRA hbv vf hokI hlwI hinstI hEI hKI cached hclosed names route
+      checks base hntI hcI hnp h
+  have screenResult : ∃ screen, inductive.may_have_nested input3 (alloc.vec.Vec.deref inds)
+      (alloc.vec.Vec.deref ctors) .Generated = Result.ok screen := by
+    unfold inductive.generate_nested at hgen
+    obtain ⟨screen, hscreen, _⟩ := bind_eq_ok hgen
+    exact ⟨screen, hscreen⟩
+  obtain ⟨screen, hscreen⟩ := screenResult
+  refine ⟨store, taken, after, checked, htake, hafter, hout, input3, recnames, out4, decls,
+    recursive, reflexive, nested, res, ils, checks4, i0, screen, hi0, hxN3, hxL3, hgen, hscreen, ?_⟩
+  rintro rfl
+  have hnested : nested ≠ 0#usize := by
+    intro hz
+    have impossible := (hflat hz).1.symm.trans hscreen
+    cases Result.ok_injective impossible
+  obtain ⟨nst, nst1, _, inp1, inp2, _, _, _, _, _, _, _, _, _, _, checks1, _, _, _, _, _, _, _, _, _, _, _,
+    _, _, hnew, hreplace, _⟩ := generate_nested_split hgen hnested
+  refine ⟨nst, inp1, checks1, nst1, inp2, hnew, hreplace, fun hmap => ?_⟩
+  have hEnv3 : EnvOK input3.t input3.env input3.context rows := ht3.symm ▸ henv3
+  have hCompact3 := reservedNamesCompact hreserve (by rw [hframe.1, henv]; exact hcI)
+  have ihfacts (i : inductive.Ind) (hi : i ∈ inds.val) : DeclFacts input3.t input3.env i.d :=
+    (hfsI i hi).grow hxN3 hEI.namesWF hnt3.1 hnames3
+  obtain ⟨nst2, auxrecnames, recmap, inputR, inp0, inpA, generated, ilsA, checksA, ck5, t7, hcount,
+    hrecnames, hd, hc, hn, hm, hk, hi, hentry, haux, hscope, hlevels, R, _, hEnv4, hg4, hres4,
+    hnames4, hnt4, hcompact4, _⟩ :=
+    generate_nested_nested_ok hF hauth hccr hAC hNPre hOC hOcc hRS hok3 hlw3 hinst3
+      hEnv3 htotal3 hroute3 hcache3 hholder3 hbase3 hinv hnt3 hCompact3
+      (fun i hi => ihfacts i (by simpa only [vec_deref_val] using hi))
+      (fun c hc => by
+        have src := hcfsI c (by simpa only [vec_deref_val] using hc)
+        exact ⟨src.1.grow hxN3 hEI.namesWF hnt3.1 hnames3, src.2⟩)
+      (fun i hi => hsI i (by simpa only [vec_deref_val] using hi))
+      (fun c hc => hsC c (by simpa only [vec_deref_val] using hc))
+      (by rw [vec_deref_val, vec_deref_val, hlen, hnames, List.length_map])
+      (fun n hn => hgood3 n (by simpa only [vec_deref_val] using hn)) hgen hscreen hnew hreplace hmap
+  obtain ⟨hok4, hlw4, hinst4, hxN4, hxL4⟩ := hg4 hok3 hlw3 hinst3
+  obtain ⟨_, _, _, hnamesAfter, _, _, _, hntAfter, hokAfter, hlwAfter, hinstAfter, hxNAfter, hxLAfter,
+    hEnvAfter, _⟩ :=
+    htail R hok4 hlw4 hinst4 hEnv4 hres4 (fun i hi => (ihfacts i hi).grow hxN4 hnt3.1 hnt4.1 hnames4)
+  refine ⟨nst2, auxrecnames, recmap, inputR, inp0, inpA, generated, ilsA, checksA, ck5, t7, hcount, hrecnames,
+    hd, hc, hn, hm, hk, hi, hentry, haux, hscope, hlevels, _, hEnvAfter, hntAfter hnt4, hokAfter, hlwAfter,
+    hinstAfter, (hxN3.trans hxN4).trans hxNAfter, (hxL3.trans hxL4).trans hxLAfter, ?_, ?_⟩
+  · rw [hnamesAfter]
+    exact hnames3.trans hnames4
+  · obtain ⟨_, hnamesMeta, _, _, _, _, _, henvMeta⟩ := install_inductive_metadata_ok hmeta hEnv4 hres4
+      (fun i hi => (ihfacts i (by simpa only [vec_deref_val] using hi)).grow hxN4 hnt3.1 hnt4.1 hnames4)
+    have hvalid := validate_all_safe hval henvMeta.table (by rw [hnamesMeta]; exact hnt4.1)
+    rw [hvalid.1, installMetadataCompact hmeta]
+    exact hcompact4
 
 #print axioms check_block_nested_ok
 
