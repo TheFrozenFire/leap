@@ -38,7 +38,10 @@ theorem VarOK.lt_len {nodes : scope_backend.Storage} {locals : alloc.vec.Vec (U3
 theorem VarOK.grow {a b : scope_backend.Storage} {locals locals' : alloc.vec.Vec (U32 × Option U32)}
     {v : U32} {q : U32 × RawTerm} (h : VarOK a locals v q) (hx : TermArenasExtend a b)
     (hl : ∃ added, locals'.val = locals.val ++ added) : VarOK b locals' v q := by
-  sorry
+  obtain ⟨added, hl⟩ := hl
+  have hlt := h.lt_len
+  obtain ⟨ty, val, hc, hloc, hr⟩ := h
+  exact ⟨ty, val, hx.cells _ _ hc, by rw [hl, List.getElem?_append_left hlt]; exact hloc, hr.mono hx.cells⟩
 
 theorem VarOK.functional {nodes : scope_backend.Storage} {locals : alloc.vec.Vec (U32 × Option U32)}
     {v : U32} {q q' : U32 × RawTerm} (h1 : VarOK nodes locals v q) (h2 : VarOK nodes locals v q') : q = q' := by
@@ -212,7 +215,9 @@ theorem forall₂_mem_left {α β : Type} {R : α → β → Prop} {l1 : List α
 theorem OpenedRun.lt_arena {nodes : scope_backend.Storage} {locals : alloc.vec.Vec (U32 × Option U32)}
     {vs : List U32} {qs : List (U32 × RawTerm)} (h : OpenedRun nodes locals vs qs) (hw : TermStoreWF nodes) :
     ∀ v ∈ vs, v.val < termLen nodes := by
-  sorry
+  intro v hv
+  obtain ⟨q, _, _, hc, _, _⟩ := forall₂_mem_left h.1 hv
+  exact termCell_some_lt hw.packed hc
 
 /-- `Checker::ensure_sort` (`check.rs:340-351`): the weak head normal form of `e` is a sort node, and
 either `e` itself or a certified reduct of it. -/
@@ -225,7 +230,26 @@ theorem ensure_sort_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e l : U3
       w.val < termLen ck'.en.t.scope ∧
       ∀ W T S F, WorldExtends (engineWorld ck'.en) W → LocalTable.Grows G'.locals T →
         CleanWorld W T Δ.context S F → CleanTerm W S F e → CleanTerm W S F w := by
-  sorry
+  unfold check.Checker.ensure_sort at h
+  obtain ⟨⟨answer, ck1⟩, hw, h⟩ := bind_eq_ok h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases answer with
+  | Err err => cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok w =>
+    obtain ⟨G1, hq, hck, hlt, hwc, hclean, _⟩ := checker_whnf_ok hinv ho he hw
+    simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
+    peel h as ⟨nv, hview⟩
+    cases nv with
+    | «Sort» k =>
+      obtain ⟨hl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      cases hl
+      obtain ⟨raw, hraw⟩ := hq.outer.store.terms.decodes w hlt
+      obtain ⟨n, hn⟩ := rawTermDenotes_cell hraw
+      exact ⟨G1, w, hq, hck, (view_node_cell hview hn) ▸ hn, hwc, hlt, hclean⟩
+    | _ =>
+      all_goals
+        unwind h
+        cases (Prod.mk.inj (Result.ok_injective h)).1
 
 /-- `Checker::local` (`check.rs`): appending a checker local writes its free variable; the engine
 invariant moves to the world of the written engine. -/
@@ -238,7 +262,11 @@ theorem checker_local_inv {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty r 
       termCell ck'.en.t.scope r.val = some (.Free x) ∧
       ck' = { ck with en := { ck.en with t := ck'.en.t, locals := ck'.en.locals, local_binders := ck'.en.local_binders } } ∧
       Inv (engineWorld ck'.en) G Δ ck'.en ∧ OuterOK rows ck'.en := by
-  sorry
+  have hsc := checker_local_scope h
+  obtain ⟨x, t', lv, lb, rfl, hx, hlv, hst, hxt, hu, hcell⟩ := checker_local_ok ho.store h
+  obtain ⟨hinv', ho', _⟩ := hinv.term_step nativeAuthorizedFrame ho hlv hst (by rw [hu]; exact ho.levels)
+    (ho.inst.scope_grow hsc hxt) hxt (by rw [hu]; exact ArenaExtends.refl _)
+  exact ⟨x, hx, hlv, hxt, hsc, hcell, rfl, hinv', ho'⟩
 
 /-- `Terms::max` (`term.rs`) interns the maximum of two levels. -/
 theorem terms_max_ok {t t' : term.Terms} {a b i : U32} {u v : Lvl} (hw : LevelArenaWF t.u.levels)
@@ -269,7 +297,11 @@ theorem _root_.Layered.Nbe.Physical.Inv.levels_step {G : Ghost} {Δ : Ctx} {en :
     (hx : ArenaExtends en.t.u.levels t'.u.levels) (hinst : InstOK t') :
     Inv (engineWorld { en with t := t' }) G Δ { en with t := t' } ∧ OuterOK rows { en with t := t' } ∧
       WorldExtends (engineWorld en) (engineWorld { en with t := t' }) := by
-  sorry
+  have hok : StoreOK t'.u.levels t'.scope := by
+    rw [hs]
+    exact ho.store.mono_levels hx hw.mem
+  exact hinv.term_step hF ho (lv := en.locals) (lb := en.local_binders) (xs := []) (by simp) hok hw hinst
+    (by rw [hs]; exact TermArenasExtend.refl _) hx
 
 /-- `Checker::local` as a checker step. -/
 theorem checker_local_post {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty r : U32}
@@ -279,7 +311,13 @@ theorem checker_local_post {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty r
     ∃ x : U32, x.val = ck.en.locals.val.length ∧ ck'.en.locals.val = ck.en.locals.val ++ [(ty, val)] ∧
       termCell ck'.en.t.scope r.val = some (.Free x) ∧ ck'.gadgets = ck.gadgets ∧
       QuotePost rows G Δ ck.en ck'.en G := by
-  sorry
+  have hsc := checker_local_scope h
+  obtain ⟨x, t', lv, lb, rfl, hx, hlv, hst, hxt, hu, hcell⟩ := checker_local_ok ho.store h
+  have hl : ArenaExtends ck.en.t.u.levels t'.u.levels := by rw [hu]; exact .refl _
+  obtain ⟨hinv', ho', hX⟩ := hinv.term_step nativeAuthorizedFrame ho hlv hst (by rw [hu]; exact ho.levels)
+    (ho.inst.scope_grow hsc hxt) hxt hl
+  exact ⟨x, hx, hlv, hcell, rfl, ⟨hinv', ho', .refl _, .refl _ _, hxt, hl,
+    rfl, rfl, rfl, ⟨_, hlv⟩, rfl, hX, rfl, rfl, rfl⟩⟩
 
 /-- `Terms::subst` on the engine's terms as a checker step, while the checker has locals. -/
 theorem subst_post {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {e v r : U32} {t' : term.Terms}
@@ -288,7 +326,13 @@ theorem subst_post {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {e v r : U32} {t' : 
     (h : term.Terms.subst en.t e v = Result.ok (r, t')) :
     QuotePost rows G Δ en { en with t := t' } G ∧
       RawTermDenotes (termCell t'.scope) r (te.substOne tv 0) := by
-  sorry
+  obtain ⟨hsc, hok', hx, hr⟩ := terms_subst_ok ho.store he hv h
+  have hu : t'.u = en.t.u := ScopeOnly.u hsc
+  have hl : ArenaExtends en.t.u.levels t'.u.levels := by rw [hu]; exact .refl _
+  obtain ⟨hinv', ho', hX⟩ := hinv.term_step nativeAuthorizedFrame ho
+    (lv := en.locals) (lb := en.local_binders) (xs := []) (by simp) hok'
+    (by rw [hu]; exact ho.levels) (ho.inst.scope_grow hsc hx) hx hl
+  exact ⟨QuotePost.of_terms hinv' ho' hx hl hX, hr⟩
 
 theorem WhnfCert.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {e w : U32} (h : WhnfCert W T Δ e w)
     (hX : WorldExtends W W') (hg : LocalTable.Grows T T') : WhnfCert W' T' Δ e w := by
@@ -364,7 +408,30 @@ theorem TeleStepsClean.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {a b :
     (hwf : TermStoreWF a) (hdec : ∀ e : U32, e.val < termLen a → ∃ raw, RawTermDenotes (termCell a) e raw) :
     ∀ {F : Nat → Prop} {e ef : U32} {xs : List (U32 × U32)},
       TeleStepsClean W T Δ (termCell a) K F e xs ef → TeleStepsClean W' T' Δ (termCell b) K F e xs ef := by
-  sorry
+  have hxW : ∀ e n, W.node e = some n → W'.node e = some n := fun e n h => by
+    rw [hn] at h; rw [hn']; exact hx.cells _ _ h
+  intro F e ef xs h
+  induction h with
+  | stop hc hnp => exact .stop (hx.cells _ _ hc) hnp
+  | @pi F e a' b' x e2 e3 ef xs rb rx hc hrb hrx he2 hstep hrest ih =>
+    obtain ⟨n0, hc0⟩ : ∃ n, termCell a x.val = some n := by cases hrx <;> exact ⟨_, ‹_›⟩
+    have hxe : ∀ xi, termCell b x.val = some (.Free xi) ↔ termCell a x.val = some (.Free xi) := fun xi => by
+      rw [hx.cells _ _ hc0, hc0]
+    have hF : (fun idx => F idx ∨ ∃ xi : U32, termCell b x.val = some (.Free xi) ∧ idx = xi.val) =
+        (fun idx => F idx ∨ ∃ xi : U32, termCell a x.val = some (.Free xi) ∧ idx = xi.val) :=
+      funext fun idx => by simp only [hxe]
+    refine .pi (hx.cells _ _ hc) (hrb.mono hx.cells) (hrx.mono hx.cells) (he2.mono hx.cells) ?_ (by rw [hF]; exact ih)
+    rcases hstep with h | ⟨hw, hfr, hnm⟩
+    · exact .inl h
+    · obtain ⟨n3, hc3⟩ := hrest.start_cell
+      obtain ⟨r3, hr3⟩ := hdec e3 (termCell_some_lt hwf.packed hc3)
+      refine .inr ⟨hw.mono hX hg, fun i hi => ?_, fun c hc' => ?_⟩
+      · rcases hfr i (cTermFrees_back hxW hn hi hr3) with h | ⟨xi, hxi, he⟩
+        · exact .inl h
+        · exact .inr ⟨xi, (hxe xi).mpr hxi, he⟩
+      · rcases hc' with hc' | hc'
+        · exact hnm c (.inl (cTermNames_back hxW hn hc' he2))
+        · exact hnm c (.inr (cTermNames_back hxW hn hc' hr3))
 
 theorem usize_sub_val {a b c : Usize} (h : lift (a.wrapping_sub b) = Result.ok c) (hle : b.val ≤ a.val) :
     c.val = a.val - b.val := by
@@ -375,7 +442,10 @@ theorem TeleSteps.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx}
     {a b : scope_backend.Storage} {e ef : U32} {xs : List (U32 × U32)}
     (h : TeleSteps W T Δ (termCell a) e xs ef) (hX : WorldExtends W W') (hg : LocalTable.Grows T T')
     (hn : TermArenasExtend a b) : TeleSteps W' T' Δ (termCell b) e xs ef := by
-  sorry
+  induction h with
+  | stop hc hnp => exact .stop (hn.cells _ _ hc) hnp
+  | pi hc hb hx he2 hw _ ih =>
+    exact .pi (hn.cells _ _ hc) (hb.mono hn.cells) (hx.mono hn.cells) (he2.mono hn.cells) (hw.imp id (·.mono hX hg)) ih
 
 /-- `Checker::annotation` (`check.rs`): the term `p` is a checker local's free variable, and the
 annotation is that local's type. -/
@@ -383,7 +453,41 @@ theorem annotation_ok {ck : check.Checker} {p pt : U32} (hwf : TermStoreWF ck.en
     (h : check.Checker.annotation ck p = Result.ok pt) :
     ∃ (i : U32) (o : Option U32), termCell ck.en.t.scope p.val = some (.Free i) ∧
       ck.en.locals.val[i.val]? = some (pt, o) := by
-  sorry
+  unfold check.Checker.annotation at h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  obtain ⟨i, hi, h⟩ := bind_eq_ok h
+  obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
+  obtain ⟨⟨i2, o⟩, hidx, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  unfold nbe.Engine.impl.locals at hs
+  cases Result.ok_injective hs
+  simp only [lift] at hi1
+  cases Result.ok_injective hi1
+  have hl := slice_index_usize_eq hidx
+  rw [cast_usize_val] at hl
+  unfold check.Checker.free at hi
+  simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at hi
+  peel hi as ⟨nv, hview⟩
+  cases nv <;> try simp at hi
+  case Free v =>
+    subst v
+    unfold scope_backend.Storage.view_node scope_backend.Storage.view_packed
+      scope_backend.PackedNode.decode_view at hview
+    simp only [lift, bind_ok] at hview
+    obtain ⟨node, hpacked, hview⟩ := bind_eq_ok hview
+    have hc := arenaCell_of_index (α := scope_backend.PackedNode) hpacked
+    rw [cast_usize_val] at hc
+    cases hk : node.kind <;> simp only [hk] at hview
+    case Free =>
+      cases Result.ok_injective hview
+      refine ⟨_, o, ?_, by simpa [alloc.vec.Vec.deref] using hl⟩
+      simp only [termCell_eq, hc, Option.bind_some, packedTerm, hk]
+    case Let | Proj =>
+      obtain ⟨_, _, hview⟩ := bind_eq_ok hview
+      obtain ⟨_, _, hview⟩ := bind_eq_ok hview
+      obtain ⟨_, _, hview⟩ := bind_eq_ok hview
+      cases Result.ok_injective hview
+    all_goals cases Result.ok_injective hview
 
 theorem rtd_cell {nodes : Nat → Option expr_ast.Node} {e : U32} {r : RawTerm}
     (h : RawTermDenotes nodes e r) : ∃ n, nodes e.val = some n := by
@@ -405,13 +509,21 @@ theorem ParamCert.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {en en' : n
     (h : ParamCert W T Δ en d p) (hX : WorldExtends W W') (hg : LocalTable.Grows T T')
     (hn : TermArenasExtend en.t.scope en'.t.scope)
     (hloc : ∃ added, en'.locals.val = en.locals.val ++ added) : ParamCert W' T' Δ en' d p := by
-  sorry
+  obtain ⟨added, hadd⟩ := hloc
+  obtain ⟨i, pt, o, va, vb, hc, hl, hRa, hRb, hcv⟩ := h
+  refine ⟨i, pt, o, va, vb, hn.cells _ _ hc, ?_, hRa.mono hX hg, hRb.mono hX hg, hcv.mono hX hg⟩
+  rw [hadd, List.getElem?_append_left (List.getElem?_eq_some_iff.mp hl).1]
+  exact hl
 
 /-- Two certified handles of the same node name the same local. -/
 theorem VarOK.idx_eq {a b : scope_backend.Storage} {l l' : alloc.vec.Vec (U32 × Option U32)}
     {v : U32} {q q' : U32 × RawTerm} (h : VarOK a l v q) (h' : VarOK b l' v q') (hx : TermArenasExtend a b) :
     q.1 = q'.1 := by
-  sorry
+  obtain ⟨_, _, hc, -, -⟩ := h
+  obtain ⟨_, _, hc', -, -⟩ := h'
+  have := hx.cells _ _ hc
+  rw [hc'] at this
+  simpa using this.symm
 
 /-- What a type former's telescope binds for the binder `xa = (x, a)` at position `k`: a checker local
 `x`, which is the block's `k`-th parameter when `k < np`, either opened fresh at the domain `a`
@@ -430,7 +542,17 @@ theorem BinderFact.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {en en' : 
     (hloc : ∃ added, en'.locals.val = en.locals.val ++ added) (hp : params.val <+: params'.val)
     (hgs : ∀ g, gs = some g → gs' = some g) :
     BinderFact W' T' Δ en' gs' params' np k xa := by
-  sorry
+  obtain ⟨q, hv, hk, hor⟩ := h
+  refine ⟨q, hv.grow hn hloc, fun hlt => ?_, ?_⟩
+  · obtain ⟨tl, htl⟩ := hp
+    rw [← htl, List.getElem?_append_left (List.getElem?_eq_some_iff.mp (hk hlt)).1]
+    exact hk hlt
+  · rcases hor with ⟨ra, g, ty, hgs0, hr, hu, hl⟩ | hpc
+    · obtain ⟨added, hadd⟩ := hloc
+      refine .inl ⟨ra, g, ty, hgs g hgs0, hr.mono hn.cells, hu, ?_⟩
+      rw [hadd, List.getElem?_append_left (List.getElem?_eq_some_iff.mp hl).1]
+      exact hl
+    · exact .inr (hpc.mono hX hg hn hloc)
 
 /-- Which way a type former's binder `xa` at position `k` is bound: opened fresh at its domain stripped
 of gadget annotations, except at a parameter position of a family other than the first, where it is the
@@ -448,7 +570,15 @@ theorem BinderPolarity.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {en en
     (hn : TermArenasExtend en.t.scope en'.t.scope)
     (hloc : ∃ added, en'.locals.val = en.locals.val ++ added) (hgs : ∀ g, gs = some g → gs' = some g) :
     BinderPolarity W' T' Δ en' gs' first np k xa := by
-  sorry
+  obtain ⟨h1, h2⟩ := h
+  refine ⟨fun hc => ?_, fun hc => (h2 hc).mono hX hg hn hloc⟩
+  obtain ⟨q, hv, ra, g, ty, hgs0, hr, hu, hl⟩ := h1 hc
+  obtain ⟨added, hadd⟩ := hloc
+  refine ⟨q, hv.grow hn ⟨added, hadd⟩, ra, g, ty, hgs g hgs0, hr.mono hn.cells, hu, ?_⟩
+  rw [hadd, List.getElem?_append_left (List.getElem?_eq_some_iff.mp hl).1]
+  exact hl
+
+include hF in
 
 /-- `inductive::type_former_telescope` loop (`inductive.rs:1417-1451`): an accepted walk peels Π
 binders off the reduct of a type former, binding the parameters (fresh checked locals for the first
@@ -519,7 +649,34 @@ theorem former_pairwise {W : World} {T : LocalTable} {Δ : Ctx} {en : nbe.Engine
     (hpw : ∀ k k' (hk : k < qs.length) (hk' : k' < qs.length), np ≤ k' → k < k' →
       (qs[k]'hk).1.val < (qs[k']'hk').1.val) :
     ∀ k k' (hk : k < qs.length) (hk' : k' < qs.length), k < k' → (qs[k]'hk).1.val < (qs[k']'hk').1.val := by
-  sorry
+  intro k k' hk hk' hkk
+  by_cases hn : np ≤ k'
+  · exact hpw k k' hk hk' hn hkk
+  have hlen : qs.length = xs.length := by simpa using hqs.length_eq.symm
+  have hpar : ∀ j (hj : j < qs.length), j < np → ∃ (hjp : j < pqs.length), (qs[j]'hj).1 = (pqs[j]'hjp).1 := by
+    intro j hj hjn
+    have hjx : j < xs.length := hlen ▸ hj
+    obtain ⟨q, -, hpk, -⟩ := hbfs j hjx
+    have hpj := hpk hjn
+    have hjl : j < params.val.length := (List.getElem?_eq_some_iff.mp hpj).1
+    have hpl : params.val.length = pqs.length := hp.1.length_eq
+    have hjp : j < pqs.length := hpl ▸ hjl
+    have hv1 : VarOK en.t.scope en.locals (xs[j]'hjx).1 (qs[j]'hj) := by
+      have := (List.forall₂_iff_get.mp hqs).2 j (by simpa using hjx) hj
+      simpa using this
+    have hv2 : VarOK en.t.scope en.locals (params.val[j]'hjl) (pqs[j]'hjp) := by
+      have := (List.forall₂_iff_get.mp hp.1).2 j hjl hjp
+      simpa using this
+    have hpe : params.val[j]'hjl = (xs[j]'hjx).1 := by
+      rw [List.getElem?_eq_getElem hjl] at hpj; exact Option.some.inj hpj
+    rw [hpe] at hv2
+    exact ⟨hjp, VarOK.idx_eq hv1 hv2 (TermArenasExtend.refl _)⟩
+  obtain ⟨hkp, hq⟩ := hpar k hk (by omega)
+  obtain ⟨hkp', hq'⟩ := hpar k' hk' (by omega)
+  rw [hq, hq']
+  exact List.pairwise_iff_getElem.mp hp.2 k k' hkp hkp' hkk
+
+include hF in
 
 /-- `inductive::type_former_telescope` (`inductive.rs:1407-1451`): the type former reduces to a
 reduct whose telescope walk ends at a non-Π reduct after `cnt` peels. -/
@@ -587,7 +744,10 @@ theorem FormerCert.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {en en' : 
     (hloc : ∃ added, en'.locals.val = en.locals.val ++ added) (hp : params.val <+: params'.val)
     (hgs : ∀ g, gs = some g → gs' = some g) :
     FormerCert W' T' Δ en' gs' params' np ty n ul := by
-  sorry
+  obtain ⟨τ, u, w, xs, tyF, s, l, h1, h2, h3, h4, h5, h6, h7, h8, h9, qs, hqs, hpw⟩ := h
+  exact ⟨τ, u, w, xs, tyF, s, l, h1.mono hX hg, h2.mono hX hg, h3.imp id (·.mono hX hg), h4.mono hX hg hn, h5,
+    h6.imp id (·.mono hX hg), hn.cells _ _ h7, LvlEval.mono hl h8, fun k hk => (h9 k hk).mono hX hg hn hloc hp hgs,
+    qs, hqs.imp fun _ _ hv => hv.grow hn hloc, hpw⟩
 
 /-- Clean type-former certificate mirroring `FormerCert`: pairs the checker's actual
 chosen WHNF reducts `(w, s)` and `TeleStepsClean` walk on binder list `xs` with their step-local
@@ -637,7 +797,30 @@ theorem FormerCertClean.mono {T T' : LocalTable} {Δ : Ctx} {en en' : nbe.Engine
     (hloc : ∃ added, en'.locals.val = en.locals.val ++ added) (hp : params.val <+: params'.val)
     (hgs : ∀ g, gs = some g → gs' = some g) (hok : StoreOK en.t.u.levels en.t.scope) :
     FormerCertClean (engineWorld en') T' Δ en' gs' params' K ty np xs ul := by
-  sorry
+  obtain ⟨τ, u, w, tyF, s, l, hInf, hWh, hW, hTS, hS, hCs, hLv, hBfs, ⟨qs, hqs, hpw⟩, hdist⟩ := h
+  have hwf := hok.terms.store
+  have hxW : ∀ e n, (engineWorld en).node e = some n → (engineWorld en').node e = some n := fun e n h => hn.cells _ _ h
+  have hdec := hok.terms.decodes
+  obtain ⟨nw, hcw⟩ := hTS.start_cell
+  obtain ⟨rw, hrw⟩ := hdec w (termCell_some_lt hwf.packed hcw)
+  obtain ⟨nf, hcf, -⟩ := hTS.toTeleSteps.last_cell
+  obtain ⟨rf, hrf⟩ := hdec tyF (termCell_some_lt hwf.packed hcf)
+  obtain ⟨rs, hrs⟩ := hdec s (termCell_some_lt hwf.packed hCs)
+  refine ⟨τ, u, w, tyF, s, l, hInf.mono hX hg, hWh.mono hX hg,
+    hW.imp id fun ⟨hc, hf, hnm⟩ => ⟨hc.mono hX hg, fun i hi => hf i (cTermFrees_back hxW (fun _ => rfl) hi hrw),
+      fun c hc' => hnm c (cTermNames_back hxW (fun _ => rfl) hc' hrw)⟩,
+    TeleStepsClean.mono hX hg hn (fun _ => rfl) (fun _ => rfl) hwf hdec hTS,
+    hS.imp id fun ⟨hc, hnm⟩ => ⟨hc.mono hX hg, fun c hc' => hnm c (hc'.imp
+      (fun h => cTermNames_back hxW (fun _ => rfl) h hrf) (fun h => cTermNames_back hxW (fun _ => rfl) h hrs))⟩,
+    hn.cells _ _ hCs, LvlEval.mono hl hLv, fun k hk => (hBfs k hk).mono hX hg hn hloc hp hgs,
+    ⟨qs, hqs.imp fun _ _ hv => hv.grow hn hloc, hpw⟩, fun k hk => ?_⟩
+  obtain ⟨xi, hc, hne⟩ := hdist k hk
+  refine ⟨xi, hn.cells _ _ hc, fun j hj xj hcj => ?_⟩
+  obtain ⟨xj', hcj', -⟩ := hdist j (Nat.lt_trans hj hk)
+  have h' := hn.cells _ _ hcj'
+  rw [hcj] at h'
+  cases h'
+  exact hne j hj xj hcj'
 
 /-- The binders of a clean former certificate are locals of the engine. -/
 theorem FormerCertClean.binder_cells {W : World} {T : LocalTable} {Δ : Ctx} {en : nbe.Engine}
@@ -663,7 +846,13 @@ theorem binders_valueFree_grow {a b : scope_backend.Storage} {L L' : alloc.vec.V
     (hx : TermArenasExtend a b) (hl : ∃ added, L'.val = L.val ++ added) :
     ∀ k (hk : k < xs.length) xi, termCell b (xs[k]'hk).1.val = some (.Free xi) →
       ∀ ty val, L'.val[xi.val]? = some (ty, val) → val = none := by
-  sorry
+  intro k hk xi hc ty val hlk
+  obtain ⟨xi', hc', hlt⟩ := hcells k hk
+  rw [hx.cells _ _ hc'] at hc
+  cases hc
+  obtain ⟨added, hadd⟩ := hl
+  rw [hadd, List.getElem?_append_left hlt] at hlk
+  exact h k hk _ hc' ty val hlk
 
 /-- A ghost local has a closed type, and carries no value when its engine local carries none. -/
 theorem _root_.Layered.Nbe.Physical.Inv.ghost_local {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine}
@@ -745,6 +934,7 @@ theorem check_type_formers_loop_ok (np : Usize) :
                   out.2.1.gadgets (decide (iter.count.val + j = 0)) np.val k (xs[k]'hk) := by
   sorry
 
+include hF in
 /-- `inductive::check_type_formers` (`inductive.rs:1453-1490`): every type former of the block is
 certified, all with the sort level the result denotes. -/
 theorem check_type_formers_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker} {inds : Slice inductive.Ind}
@@ -776,8 +966,27 @@ theorem check_type_formers_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker} {inds 
               ∀ ty val, out.2.1.en.locals.val[xi.val]? = some (ty, val) → val = none) ∧
             ∀ k (hk : k < xs.length), BinderPolarity (engineWorld out.2.1.en) G'.locals Δ out.2.1.en out.2.1.gadgets
               (decide (s = 0)) np.val k (xs[k]'hk) := by
-  sorry
-
+  intro res ils hout
+  unfold inductive.check_type_formers at h
+  obtain ⟨it, hit, hA⟩ := bind_eq_ok h
+  obtain ⟨it2, hit2, hB⟩ := bind_eq_ok hA
+  simp only [core.slice.Slice.iter] at hit
+  cases Result.ok_injective hit
+  simp only [core.iter.traits.iterator.Iterator.enumerate.trait_default,
+    core.iter.traits.iterator.Iterator.enumerate.default] at hit2
+  cases Result.ok_injective hit2
+  obtain ⟨G', ul', hq, -, hres, hall, ⟨pqsF, hpFo, hTPF, hlitF, hvfF⟩, -, hgIF, hmonoF, hlenF, hilsF, hallC⟩ :=
+    check_type_formers_loop_ok hF np _ ck params 0#u32 _ out hB
+    G Δ Lvl.zero hinv ho (fun ind hm => htys ind (by simpa using hm)) ([] : List _) (by rw [hparams]; exact ⟨.nil, .nil⟩)
+    trivial (fun h => by simp at h) (fun ind hm => hcls ind (by simpa using hm)) (fun _ => hparams) (fun h => by simp at h) (.zero ho.levels.zeroAt0) hgI res ils hout
+  exact ⟨G', ul', hq, hres, fun ind hm => hall ind (by simpa using hm),
+    ⟨pqsF, hpFo, hTPF, fun hT hR => hlitF (fun _ h => by cases h) (fun ind hm => hT ind (by simpa using hm)) hR,
+      fun hne => hvfF (.inr (by simpa using hne))⟩,
+    hgIF, hmonoF,
+    fun hne => hlenF (.inr (by simpa using hne)), by simpa [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new] using hilsF,
+    fun S hfr hN s hs => by
+      simpa using hallC S hfr (fun ind' hm' => hN ind' (by simpa using hm')) (fun h => by simp at h) s
+        (by simpa using hs)⟩
 #print axioms check_type_formers_ok
 
 #print axioms ensure_sort_ok

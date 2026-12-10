@@ -1427,7 +1427,25 @@ theorem rep_checkpoint_ok {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr
       let k' : Model.K := { k with marks := k.entries.length :: k.marks }
       let g' : RepGhost := { g with marks := m :: g.marks }
       Rep s' k' g' cp.owner.val ∧ ArenasExtend s s' ∧ ArenasExtend s' s := by
-  sorry
+  obtain ⟨htf, hkf, hp, hr, hm, hc, hj⟩ := hrep
+  refine ⟨s.env, ?_⟩
+  obtain ⟨o, t, e, n, im, im1, im2, mark, mv, tc, deps, hon, hfz, hbeg, hbn, hbl, hbx, hvb, htc,
+    hdeps, hs', hcp⟩ := checkpoint_after_flush_steps hcall
+  have hjobs' : s'.jobs.val = [] := by rw [hs']; exact hquiesc
+  subst hs'
+  obtain ⟨hphys, hext, hext'⟩ := rep_phys_checkpoint (s := s) hp hcall
+  have hchk : ∀ e ∈ k.entries, e.checked = true :=
+    RepJobsModel.all_checked_of_empty hj.model hquiesc
+  have hr' := repRows_checkpoint (k := k) (g := g) hp hr hcall
+  have hc' := rep_caches_checkpoint (g := g) hp hc hm.views hquiesc hcall
+  exact ⟨⟨htf, hkf, hphys,
+      ⟨hr'.envRows, hr'.complete, hr'.sound, hr'.identityOK, hr'.safeBlockRefs⟩,
+      repMarks_checkpoint ⟨htf, hkf, hp, hr, hm, hc, hj⟩ hquiesc hown hcall,
+      ⟨hc'.cached, hc'.packageHolder, hc'.baseHolder, hc'.pool, hc'.poolPhys, hc'.entry,
+        hc'.literals, hc'.fingerprints, hc'.constant⟩,
+      ⟨fun job hjob => by rw [hjobs'] at hjob; simp at hjob,
+        RepJobsModel.of_all_checked hjobs' hchk⟩⟩,
+    hext, hext'⟩
 
 /-- `commit_checkpoint` on an owned innermost checkpoint `m` (after flush succeeds) pops `m` from
 `g.marks`, closes one journal frame on `env`, `names`, `levels`, `exprs`, and `views`, preserves
@@ -1444,7 +1462,20 @@ theorem rep_commit_checkpoint_ok {s s' : parse.Input} {k : Model.K} {m : SavedMa
     (hcall : parse.transaction.Input.commit_checkpoint s m.cp = .ok (.Ok (), s')) :
     Rep s' { k with marks := krest } ⟨rows, rest⟩ ctr ∧
     ArenasExtend s s' := by
-  sorry
+  obtain ⟨htf, hkf, hp, hr, hm, hc, hj⟩ := hrep
+  obtain ⟨s1, e, im, im1, im2, mv, undo, hown, hfl, hcom, hbn, hbl, hbx, hvc, hundo, hs'⟩ :=
+    commit_checkpoint_idle_steps (cp := m.cp) hm.views.current hcall
+  have hchk : ∀ e ∈ k.entries, e.checked = true :=
+    RepJobsModel.all_checked_of_empty (k := { k with marks := cut :: krest }) hj.model hquiesc
+  obtain rfl := flush_quiescent_eq hquiesc hfl
+  have hjobs' : s'.jobs.val = [] := by rw [hs']; exact hquiesc
+  subst hs'
+  obtain ⟨hphys, hext⟩ := rep_phys_commit hp hm hquiesc hcall
+  exact ⟨⟨rfl, hkf, hphys, repRows_commit hp hr hm hquiesc hcall,
+      repMarks_commit hp hm hquiesc hcall, rep_caches_commit hp hc hm hquiesc hcall,
+      ⟨fun job hjob => by rw [hjobs'] at hjob; simp at hjob,
+        RepJobsModel.of_all_checked hjobs' hchk⟩⟩,
+    hext⟩
 
 /-- `commit_checkpoint` on a non-owned (stale or wrong-input) checkpoint returns `.Err` and leaves
 `s` completely untouched (`s' = s`). -/
@@ -1519,7 +1550,7 @@ theorem rollback_env_agrees {s : parse.Input} {e' : env.Environment}
   have hA : EnvAgrees e' m.inpC.env := hag'.trans hag.symm
   exact ⟨hA, hcc, hwN, hwK⟩
 
-private theorem vec_drain_from_spec {v v' : alloc.vec.Vec Usize} {n : Usize}
+theorem vec_drain_from_spec {v v' : alloc.vec.Vec Usize} {n : Usize}
     {iter : alloc.vec.drain.Drain Usize alloc.alloc.Global}
     (h : alloc.vec.Vec.drain alloc.alloc.Global (core.ops.range.RangeFrom.Insts.CoreOpsRangeRangeBounds Usize)
       v { start := n } = .ok (iter, v')) :
@@ -1560,7 +1591,7 @@ private theorem rollback_loop_cons (x : Usize) (xs : List Usize) (nm : node_memo
     StdModel.drainNext, bind_ok]
   rfl
 
-private theorem rollback_loop_flags (c : parse.transaction.Checkpoint) :
+theorem rollback_loop_flags (c : parse.transaction.Checkpoint) :
     ∀ (rem : List Usize) (nm nm' : node_memo.NodeMemo Bool),
       parse.transaction.Input.rollback_loop ⟨rem⟩ nm c = .ok nm' →
       nm'.len = nm.len ∧ ∀ j, (memoFlag nm' j = true ↔
@@ -1698,6 +1729,121 @@ theorem rollback_deps_restores_undo {s : parse.Input} {deps' : node_memo.NodeMem
         rw [htail j (by omega)] at hnm
         exact Bool.false_ne_true hnm.1
     rw [hd0, hm0]
+
+/-- `p && !(q || r) = (p && !r) && !q`. -/
+private theorem bool_and_not_or (p q r : Bool) : (p && !(q || r)) = ((p && !r) && !q) := by
+  cases p <;> cases q <;> cases r <;> rfl
+
+/-- `DepUndoAt` for a mark saved before `m` survives rollback to `m`: the undo entries drained from
+`m.cp.dependency_undo` on only clear flags that `m` had not set, and the entries below it are kept. -/
+theorem depUndoAt_rollback_outer {s : parse.Input} {m m' : SavedMark}
+    {deps' : node_memo.NodeMemo Bool} {nm : node_memo.NodeMemo Bool} {undo' : alloc.vec.Vec Usize}
+    {iter : alloc.vec.drain.Drain Usize alloc.alloc.Global}
+    (hd : DepUndoAt s m') (hdM : DepUndoAt s m)
+    (hdesc : m'.cp.dependency_undo.val ≤ m.cp.dependency_undo.val)
+    (hmLen : m.cp.dependencies.val = m.inpC.dependencies.len.val)
+    (hmTail : MemoTailClear m.inpC.dependencies)
+    (hmTail' : MemoTailClear m'.inpC.dependencies)
+    (htail : MemoTailClear s.dependencies)
+    (hdrain : alloc.vec.Vec.drain alloc.alloc.Global
+      (core.ops.range.RangeFrom.Insts.CoreOpsRangeRangeBounds Usize)
+      s.dependency_undo { start := m.cp.dependency_undo } = .ok (iter, undo'))
+    (hloop : parse.transaction.Input.rollback_loop iter s.dependencies m.cp = .ok nm)
+    (htrunc : node_memo.NodeMemo.truncate core.marker.CopyBool Bool.Insts.CoreDefaultDefault
+      nm m.cp.dependencies = .ok deps') :
+    (m'.cp.dependency_undo.val ≤ undo'.val.length ∧
+      ∀ j : Nat, memoFlag m'.inpC.dependencies j =
+        (memoFlag deps' j && !(undo'.val.drop m'.cp.dependency_undo.val).any
+          (fun e => e.val == j))) := by
+  obtain ⟨hle, hflag⟩ := hd
+  obtain ⟨hleM, hflagM⟩ := hdM
+  obtain ⟨hrem, hundo⟩ := vec_drain_from_spec hdrain
+  obtain ⟨hlenN, hN⟩ := rollback_loop_flags m.cp iter.remaining s.dependencies nm hloop
+  obtain ⟨hT1, hT2⟩ := memo_truncate_flag htrunc
+  have hlv : nm.len.val = s.dependencies.len.val := by rw [hlenN]
+  -- the kept undo entries are those between `m'`'s and `m`'s undo points
+  have hsplit : ∀ j, (s.dependency_undo.val.drop m'.cp.dependency_undo.val).any
+        (fun e => e.val == j) =
+      (((s.dependency_undo.val.drop m'.cp.dependency_undo.val).take
+        (m.cp.dependency_undo.val - m'.cp.dependency_undo.val)).any (fun e => e.val == j) ||
+      (s.dependency_undo.val.drop m.cp.dependency_undo.val).any (fun e => e.val == j)) := by
+    intro j
+    have h1 : (s.dependency_undo.val.drop m'.cp.dependency_undo.val) =
+        (s.dependency_undo.val.drop m'.cp.dependency_undo.val).take
+            (m.cp.dependency_undo.val - m'.cp.dependency_undo.val) ++
+          (s.dependency_undo.val.drop m.cp.dependency_undo.val) := by
+      conv_lhs =>
+        rw [← List.take_append_drop (m.cp.dependency_undo.val - m'.cp.dependency_undo.val)
+          (s.dependency_undo.val.drop m'.cp.dependency_undo.val)]
+      rw [List.drop_drop, Nat.add_sub_cancel' hdesc]
+    conv_lhs => rw [h1]
+    rw [List.any_append]
+  refine ⟨by simp only [hundo, List.length_take]; omega, fun j => ?_⟩
+  simp only [hundo, List.drop_take]
+  have hdeps' : j < m.cp.dependencies.val → memoFlag deps' j = memoFlag nm j := by
+    intro hj
+    by_cases hlt : m.cp.dependencies.val < nm.len.val
+    · rw [hT2 hlt j, if_pos hj]
+    · rw [hT1 (by omega)]
+  rw [hflag j]
+  by_cases hj : j < m.cp.dependencies.val
+  · rw [hdeps' hj]
+    by_cases hjn : j < nm.len.val
+    · -- both flags live below `nm`'s length, so the row equations compose
+      have hboth : memoFlag nm j = (memoFlag s.dependencies j &&
+          !(s.dependency_undo.val.drop m.cp.dependency_undo.val).any (fun e => e.val == j)) := by
+        have hlt : j < s.dependencies.len.val := by omega
+        have hiff := hN j
+        rw [hrem] at hiff
+        cases hnm : memoFlag nm j <;>
+          cases hA : memoFlag s.dependencies j <;>
+          cases hany : (s.dependency_undo.val.drop m.cp.dependency_undo.val).any
+            (fun e => e.val == j) <;>
+          simp_all [hj, hlt, List.any_eq_true, beq_iff_eq, not_exists, not_forall, not_not,
+            exists_prop] <;> grind
+      rw [hboth, hsplit j, bool_and_not_or]
+    · -- beyond `nm`'s length both flags are clear
+      have hlen : s.dependencies.len.val ≤ j := by omega
+      have hA0 : memoFlag s.dependencies j = false := htail j hlen
+      have hnm0 : memoFlag nm j = false := by
+        apply Bool.eq_false_iff.mpr
+        intro h
+        rw [hN j, hrem] at h
+        rw [hA0] at h
+        exact Bool.false_ne_true h.1
+      rw [hnm0, hA0]
+      simp
+  · -- above `m`'s saved length both sides are clear: `m.inpC` cleared the flag, and `m'` was saved
+    -- before that flag was set
+    have hd0 : memoFlag deps' j = false := by
+      by_cases hlt : m.cp.dependencies.val < nm.len.val
+      · rw [hT2 hlt j, if_neg hj]
+      · rw [hT1 (by omega)]
+        apply Bool.eq_false_iff.mpr
+        intro hnm
+        rw [hN j] at hnm
+        rw [htail j (by omega)] at hnm
+        exact Bool.false_ne_true hnm.1
+    have hm0 : memoFlag m.inpC.dependencies j = false := hmTail j (by omega)
+    rw [hflagM j] at hm0
+    rw [hd0, Bool.false_and, hsplit j, bool_and_not_or, hm0, Bool.false_and]
+
+/-- `NamesPrefix` is transitive. -/
+theorem NamesPrefix.trans {a b c : env.Environment} (h1 : NamesPrefix a b) (h2 : NamesPrefix b c) :
+    NamesPrefix a c :=
+  ⟨h1.1.trans h2.1, h1.2.trans h2.2⟩
+
+/-- Dropping the middle element of a `Pairwise` chain whose last element is replaced by any `z` that
+everything before it relates to through the middle element. -/
+private theorem pairwise_snoc_of_mid {α : Type} {R : α → α → Prop} {L : List α} {x y z : α}
+    (h : (L ++ [x] ++ [y]).Pairwise R) (hsub : ∀ a ∈ L, R a x → R a z) : (L ++ [z]).Pairwise R := by
+  rw [List.append_assoc, List.pairwise_append] at h
+  obtain ⟨hL, -, hLy⟩ := h
+  rw [List.pairwise_append]
+  refine ⟨hL, List.pairwise_singleton _ _, fun a ha b hb => ?_⟩
+  simp only [List.mem_singleton] at hb
+  subst hb
+  exact hsub a ha (hLy a ha x (by simp))
 
 /-- Rollback helper 3 (`parse.views.ModuleViews.rollback`): under `ViewsIdle` at depth
 `rest.length + 1`, rolling back to a mark saved with no view current restores `ViewsIdle` at depth
@@ -1985,7 +2131,90 @@ theorem rollback_entry {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
     (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
     EntryPhys s' := by
-  sorry
+  obtain ⟨-, henv, ⟨iter, nm, hdr, hlp, htr⟩, -, -, -, -, hclique, hrec, -, -, -, hroot, -, himN, himL,
+    himE, hmv, -, -, -⟩ := rollback_fields hcall
+  obtain ⟨htP, -, hTE, hLV⟩ := rollback_terms_frame hp hm hcall
+  obtain ⟨-, hkeys, -, hvalsN, hvalsK⟩ := rollback_env_restores_rows hp hm henv
+  have hmk := hm.mark 0 m rfl
+  have hcurS : s'.views.current = none :=
+    (rollback_views_idle (s := s) (n := rest.length) (mv' := s'.views) (m := m) hm.views
+      (hm.savedIdle m (List.mem_cons_self ..)) hmv).current
+  -- the ingest maps hold only their initial handles
+  have hname : NameOK s'.env 0#u32 := ⟨.Root, hkeys.tables.2.2.2.1⟩
+  have hlevel : ∃ u, arenaCell s'.t.u.levels 0 = some u := ⟨.Zero, htP.levels.zeroAt0⟩
+  have hT : IngestTablesOK s' :=
+    ⟨indexMapOK_of_idle (init := [0#u32]) (indexIdle_rollback hm.readers.1 himN)
+        (by intro v hv; rw [List.mem_singleton] at hv; subst hv; exact hname),
+      indexMapOK_of_idle (init := [0#u32]) (indexIdle_rollback hm.readers.2.1 himL)
+        (by intro v hv; rw [List.mem_singleton] at hv; subst hv; exact hlevel),
+      indexMapOK_of_idle (init := []) (indexIdle_rollback hm.readers.2.2 himE)
+        (by intro v hv; simp at hv)⟩
+  -- the term cells and the dependency flags are `m.inpC`'s
+  have hcells : termCell s'.t.scope = termCell m.inpC.t.scope :=
+    hTE.cells_eq htP.store.terms.store hmk.phys.core.terms.store.terms.store
+  have hlive := rollback_env_live hp hm hcall
+  have hdecl : ∀ n, Declared s' n ↔ Declared m.inpC n := by
+    intro n
+    rw [declared_iff_get hcurS, declared_iff_get hmk.views.current]
+    refine ⟨fun ⟨d, hd⟩ => ⟨d, ?_⟩, fun ⟨d, hd⟩ => ⟨d, ?_⟩⟩
+    · rw [env_get_rows hmk.live.table n d]
+      exact (env_get_rows hlive.2.table n d).mp hd
+    · rw [env_get_rows hlive.2.table n d]
+      exact (env_get_rows hmk.live.table n d).mp hd
+  -- the dependency table is `m.inpC`'s, whose closure is `DepClosed` reduced past recording
+  have hcb : ClosedB (Declared m.inpC) (termCell m.inpC.t.scope) m.inpC.dependencies ([] : List U32) := by
+    have h := hmk.entry.1.2.2
+    simp only [DepClosed, hmk.entry.1.2.1, Bool.false_eq_true, ↓reduceIte] at h
+    exact h
+  have undo := rollback_deps_restores_undo hm hp.depsTail hdr hlp htr
+  have hdrop : s'.dependency_undo.val.drop m.cp.dependency_undo.val = [] := by
+    rw [(vec_drain_from_spec hdr).2, List.drop_take_self]
+  -- past the popped mark's cut the undo log is empty, so the flags are `m.inpC`'s exactly
+  have hmemo (j : Nat) : memoFlag m.inpC.dependencies j = memoFlag s'.dependencies j := by
+    simpa only [hdrop, List.any_nil, Bool.not_false, Bool.and_true] using undo.2 j
+  have hlenN : nm.len.val = s.dependencies.len.val := by
+    rw [(rollback_loop_flags m.cp iter.remaining s.dependencies nm hlp).1]
+  have hlen' := memo_truncate_len htr
+  have htail' : MemoTailClear s'.dependencies := by
+    intro j hj
+    obtain ⟨hT1, hT2⟩ := memo_truncate_flag htr
+    by_cases hlt : m.cp.dependencies.val < nm.len.val
+    · have hcut : s'.dependencies.len.val = m.cp.dependencies.val := by
+        rw [hlen']
+        exact min_eq_right (by omega)
+      rw [hT2 hlt j, if_neg (by omega)]
+    · have hcut : s'.dependencies.len.val = nm.len.val := by
+        rw [hlen']
+        exact min_eq_left (by omega)
+      rw [hT1 (by omega)]
+      apply Bool.eq_false_iff.mpr
+      intro h
+      rw [(rollback_loop_flags m.cp iter.remaining s.dependencies nm hlp).2 j] at h
+      rw [hp.depsTail j (by rw [← hlenN]; omega)] at h
+      exact Bool.false_ne_true h.1
+  have hdc : DepClosed s' := by
+    simp only [DepClosed, hrec, Bool.false_eq_true, ↓reduceIte]
+    refine ⟨?_, ?_, htail'⟩
+    · intro u x hmarked hcell
+      rw [hcells] at hcell
+      have hm' : MarkedB m.inpC.dependencies u := by
+        unfold MarkedB at hmarked ⊢
+        rw [hmemo u.val]; exact hmarked
+      rcases hcb.closed u x hm' hcell with hmem | ⟨hdecls, hchildren⟩
+      · cases hmem
+      · refine Or.inr ⟨fun n hn => (hdecl n).mpr (hdecls n hn), fun c hc => ?_⟩
+        have hmem := hchildren c hc
+        unfold MarkedB at hmem ⊢
+        rw [← hmemo c.val]
+        exact hmem
+    · intro u hmarked
+      have hm' : MarkedB m.inpC.dependencies u := by
+        unfold MarkedB at hmarked ⊢
+        rw [hmemo u.val]; exact hmarked
+      rcases hcb.present u hm' with hmem | ⟨x, hx⟩
+      · cases hmem
+      · exact Or.inr ⟨x, by rw [hcells]; exact hx⟩
+  exact ⟨⟨hT, hrec, hdc⟩, hclique⟩
 
 /-- After `rollback` to the innermost mark `m`, string literals are admitted as at `m`. Route: `MarkOK`'s `literals`
 for `m.inpC`; `rollback_fields` gives `s'.string_package = m.cp.string_package` (`MarkOK.stringFlag`); `Spelled`
@@ -2098,7 +2327,12 @@ theorem rep_caches_rollback {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     (hc : RepCachesFailed s)
     (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
     RepCaches s' ⟨m.rowsC, rest⟩ := by
-  sorry
+  obtain ⟨-, -, -, hjobs, hstores, -, -, -, -, -, -, -, -, -, -, -, -, -, -, ⟨fp, hfp, rfl⟩, -⟩ :=
+    rollback_fields hcall
+  exact ⟨rollback_cached hcall, rollback_packageHolder hcall, rollback_baseHolder hp hm hcall,
+    fun st hst => by rw [hstores] at hst; simp at hst,
+    fun st hst => by rw [hstores] at hst; simp at hst, rollback_entry hp hm hcall,
+    rollback_literals hp hm hcall, FingerprintsValidFor.empty hfp, rollback_constant hc hcall⟩
 
 /-- `rollback` to the innermost mark `m` gives `m.inpC`'s rows over the entries before its cut.
 
@@ -2136,7 +2370,74 @@ theorem repMarks_rollback {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
     (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
     RepMarks s' ⟨k.entries.take cut, krest, false⟩ ⟨m.rowsC, rest⟩ ctr := by
-  sorry
+  obtain ⟨-, henv, ⟨iter, nm, hdr, hlp, htr⟩, -, -, htx, -, -, -, -, -, hbv, hroot, hthreads,
+    himN, himL, himE, hmv, -, -, ⟨pre, post, hrc, hs'⟩⟩ := rollback_fields hcall
+  obtain ⟨-, -, hTE, hLV⟩ := rollback_terms_frame hp hm hcall
+  obtain ⟨-, -, -, hvalsN, hvalsK⟩ := rollback_env_restores_rows hp hm henv
+  have hmk := hm.mark 0 m rfl
+  have hcur : m.cp.views.current = none := hm.savedIdle m (List.mem_cons_self ..)
+  have hdesc : ∀ m' ∈ rest, m'.cp.dependency_undo.val ≤ m.cp.dependency_undo.val := by
+    intro m' hm'
+    have := (List.pairwise_cons.mp hm.depUndoDesc).1 _ (List.mem_map_of_mem hm')
+    simpa using this
+  have hpar : m.cp.parent = rest.head?.map (·.cp.owner) := by
+    have := hm.parents 0 m rfl
+    rw [this]; cases rest <;> rfl
+  have hj : EnvJournaled s.env (rest.reverse.map (·.e0) ++ [m.e0]) := by
+    simpa only [List.reverse_cons, List.map_append, List.map_cons, List.map_nil] using hm.journaled
+  have hTs := hp.keys.tables
+  have hlenN : m.cp.names.val = (arenaVals m.e0.names).length := by
+    rw [hmk.names, ← hmk.agrees.2.2.2.2.2.2.1, arenaVals_length hmk.phys.core.keys.tables.1]
+  have hlenK : m.cp.names.val = (arenaVals m.e0.name_keys).length := by
+    rw [hmk.names, hmk.phys.core.keys.tables.2.2.1, ← hmk.agrees.2.2.2.2.2.2.2,
+      arenaVals_length hmk.phys.core.keys.tables.2.1]
+  have hjour := (env_rollback_journaled arcGetMutLaw hj hTs.1 hTs.2.1 hlenN hlenK henv).1
+  have hchain : (rest.reverse.map (·.inpC.t) ++ [m.inpC.t] ++ [s.t]).Pairwise TermsPrefix := by
+    simpa only [List.reverse_cons, List.map_append, List.map_cons, List.map_nil, List.append_assoc,
+      List.singleton_append] using hm.chain
+  have hnchain : (rest.reverse.map (·.inpC.env) ++ [m.inpC.env] ++ [s.env]).Pairwise NamesPrefix := by
+    simpa only [List.reverse_cons, List.map_append, List.map_cons, List.map_nil, List.append_assoc,
+      List.singleton_append] using hm.nameChain
+  have hpreT : TermsPrefix m.inpC.t s'.t :=
+    TermsPrefix.of_arenasEq (Layered.Check.TermsPrefix.refl m.inpC.t) hTE hLV
+  have hpreN : NamesPrefix m.inpC.env s'.env :=
+    ⟨hvalsN.symm ▸ List.prefix_refl _, hvalsK.symm ▸ List.prefix_refl _⟩
+  refine ⟨fun i m' hi => ?_,
+    (rollback_views_idle (s := s) (n := rest.length) (mv' := s'.views) (m := m) hm.views hcur
+      hmv).congr rfl hroot,
+    ⟨indexIdle_rollback hm.readers.1 himN, indexIdle_rollback hm.readers.2.1 himL,
+      indexIdle_rollback hm.readers.2.2 himE⟩,
+    htx.trans hpar, fun i m' hi => hm.parents (i + 1) m' hi,
+    ⟨(List.nodup_cons.mp hm.owners.1).2, fun m' hm' => hm.owners.2 m' (List.mem_cons_of_mem _ hm')⟩,
+    hjour, pairwise_snoc_of_mid hchain (fun a _ h => TermsPrefix.trans h hpreT),
+    pairwise_snoc_of_mid hnchain (fun a _ h => NamesPrefix.trans h hpreN),
+    fun m' hm' => ?_, fun hnil => ?_, (List.pairwise_cons.mp hm.depUndoDesc).2,
+    fun m' hlast => hm.outermostUndo m' (by cases rest with
+      | nil => simp at hlast
+      | cons a rest' => simpa using hlast),
+    fun m' hm' => ?_, RepMarksModel.rollback_marks (g := ⟨rows, m :: rest⟩)
+      (k := { k with marks := cut :: krest }) rfl rfl hm.model⟩
+  · -- `mark`: the tail of `hm`'s, at the same depth
+    have hm' := hm.mark (i + 1) m' hi
+    rw [show (m :: rest).length - 1 - (i + 1) = rest.length - 1 - i by
+      simp only [List.length_cons]; omega] at hm'
+    exact hm'
+  · -- `depUndo`: an outer mark's undo point is below `m`'s, so its undo log survives
+    obtain ⟨j, hj'⟩ := List.mem_iff_getElem?.mp hm'
+    have hmk' := hm.mark (j + 1) m' hj'
+    exact depUndoAt_rollback_outer (deps' := s'.dependencies) (undo' := s'.dependency_undo)
+      (hm.depUndo m' (List.mem_cons_of_mem _ hm')) (hm.depUndo m (List.mem_cons_self ..))
+      (hdesc m' hm') hmk.memoLen hmk.phys.core.depsTail hmk'.phys.core.depsTail hp.depsTail
+      hdr hlp htr
+  · -- `outermost`: with no outer marks left, `m` is the last mark and its undo point is `0`
+    subst hnil
+    have h0 : m.cp.dependency_undo.val = 0 := hm.outermostUndo m (by simp)
+    obtain ⟨-, hundo⟩ := vec_drain_from_spec hdr
+    rw [hundo, h0]
+    simp
+  · -- `constant`: `rollback` restores the counters and flags of the mark's input
+    obtain ⟨h1, h2, h3⟩ := hm.constant m' (List.mem_cons_of_mem _ hm')
+    exact ⟨h1.trans hbv.symm, h2.trans hroot.symm, h3.trans hthreads.symm⟩
 
 /-- `rollback` on an owned innermost checkpoint `m` (from either `Rep` or `RepFailed`) composes
 `owns_checkpoint_iff`, `rep_caches_clear_checking_stores`, `terms_freeze_phys_frame`,
@@ -2157,7 +2458,15 @@ theorem rep_rollback_owned {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     (hcall : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s')) :
     Rep s' ⟨k.entries.take cut, krest, false⟩ ⟨m.rowsC, rest⟩ ctr ∧
     ArenasExtend m.inpC s' ∧ ArenasExtend s' m.inpC := by
-  sorry
+  obtain ⟨-, -, -, hjobs, -, -, hfail, -, -, -, -, -, -, -, -, -, -, -, -, -, -⟩ :=
+    rollback_fields hcall
+  obtain ⟨hphys, hext, hext'⟩ := rep_phys_rollback hp hm hcall
+  exact ⟨⟨hfail, rfl, hphys, repRows_rollback hp hm hcall, repMarks_rollback hp hm hcall,
+      rep_caches_rollback hp hm hc hcall,
+      ⟨fun _ h => by rw [hjobs] at h; simp at h,
+        RepMarksModel.rollback_jobs (g := ⟨rows, m :: rest⟩) (k := { k with marks := cut :: krest })
+          rfl rfl hm.model hjobs⟩⟩,
+    hext, hext'⟩
 
 /-- `rollback` on a non-owned (stale or wrong-input) checkpoint returns `.Err` and leaves `s`
 completely untouched (`s' = s`). -/

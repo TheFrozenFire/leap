@@ -169,7 +169,81 @@ theorem ctorTele_shapes {W : World} {T : LocalTable} {Δ : Ctx}
         (∀ rsh n, some (rsh, n) ∈ rs → ∀ i, ¬ FreeIn i rsh) →
         ∃ rs', List.Forall₂ (ShapeDen ckF.en.t.scope) s''.2.2.val rs' ∧
           ∀ rsh n, some (rsh, n) ∈ rs' → ∀ i, ¬ FreeIn i rsh := by
-  sorry
+  induction h with
+  | stop => exact fun _ _ _ _ _ _ rs h hc => ⟨rs, h, hc⟩
+  | @pi s s' s'' e a b x ef xs hc hp ht ih =>
+    intro re hre hcl hTs hpre hrest rs hrs hrsc
+    obtain ⟨ck0, q, ra, d, hs', -, -, -, -, hra, -, hP, hFd⟩ := hp
+    obtain ⟨ra0, rb0, hre0, hra0, hrb0⟩ := raw_inv hc hre
+    subst hre0
+    obtain rfl := RawTermDenotes.functional hra hra0
+    -- the bound handle's local
+    obtain ⟨r', hr'⟩ := ctorTele_grow ht
+    have hvq : VarOK ckF.en.t.scope ckF.en.locals x q ∧
+        ∀ rest, s''.1 = s'.1 ++ rest → List.Forall₂ (VarOK ckF.en.t.scope ckF.en.locals) xs rest := by
+      have h1 := hrest (q :: r') (by rw [hr', hs']; simp)
+      cases h1 with
+      | cons hx hxs =>
+        refine ⟨hx, fun rest hrs' => ?_⟩
+        have : rest = r' := by
+          rw [hr'] at hrs'
+          exact (List.append_cancel_left hrs').symm
+        rw [this]
+        exact hxs
+    have hraS : ∀ i, FreeIn i (ra.substBlock (s.1.map fun q => RawTerm.free q.1) 0) →
+        addQs (fun _ => False) s.1 i.val := fun i hi => by
+      rcases freeIn_substBlock hi with h | ⟨y, hy, h⟩
+      · exact (hcl i (.inl h)).elim
+      · obtain ⟨p, hp, rfl⟩ := freeIn_frees hy h
+        exact .inr ⟨p, hp, rfl⟩
+    have hrb0c : ∀ i, ¬ FreeIn i rb0 := fun i hi => hcl i (.inr hi)
+    by_cases hlt : s.1.length < np.val
+    · -- a parameter: the block's next parameter
+      obtain ⟨hpx, -, hsh, -⟩ := hP hlt
+      have hpl : s.1.length < pqs.length := by
+        rw [← hps.length_eq]; exact (List.getElem?_eq_some_iff.mp hpx).1
+      obtain ⟨qp, hqp, hvp⟩ := forall₂_getElem?_some hps hpx
+      obtain rfl := VarOK.functional hvq.1 hvp
+      have hs1 : s'.1 = pqs.take s'.1.length := by
+        rw [hs', hpre (Nat.le_of_lt hlt), List.length_append, List.length_take, List.length_singleton,
+          Nat.min_eq_left (Nat.le_of_lt hpl), List.take_add_one, hqp]
+        simp
+      exact ih rb0 hrb0 hrb0c (by rw [hs1]; exact hTP.take _) (fun _ => hs1) hvq.2 rs (by rw [hsh]; exact hrs)
+        hrsc
+    · obtain ⟨-, -, -, ⟨g, -, hUn⟩, -, hpos⟩ := hFd (Nat.le_of_not_lt hlt)
+      have hqS : ∀ i, FreeIn i q.2 → addQs (fun _ => False) s.1 i.val := fun i hi =>
+        hraS i (freeIn_unannotates hUn hi)
+      have hTs' : TeleScoped (fun _ => False) s'.1 := by
+        rw [hs']; exact hTs.append ⟨hqS, trivial⟩
+      have hpre' : s'.1.length ≤ np.val → s'.1 = pqs.take s'.1.length := fun hle => by
+        rw [hs', List.length_append, List.length_singleton] at hle
+        omega
+      obtain ⟨cA, cB, nm, po, -, -, -, -, -, -, -, -, -, hxN, -, hlB, ⟨-, hscope⟩, hsh⟩ := hpos rfl
+      rcases hsh with ⟨-, hsh, -⟩ | ⟨fam, xs', i3, pps, rfam, hpo, hsh, -, hpps, hfam, hi3⟩
+      · exact ih rb0 hrb0 hrb0c hTs' hpre' hvq.2 (rs ++ [none])
+          (by rw [hsh]; exact List.rel_append hrs (.cons trivial .nil))
+          (fun rsh n hm i => by
+            rcases List.mem_append.mp hm with hm | hm
+            · exact hrsc rsh n hm i
+            · simp at hm)
+      · -- a recursive field: its shape is closed
+        obtain ⟨ps', raw', hxs', hfam', hT, hR⟩ := hscope hTs hraS fam xs' hpo
+        obtain rfl := RawTermDenotes.functional hfam (hfam'.mono hxN.cells)
+        have hpq : pps = ps' :=
+          forall₂_varOK_functional hpps (by simpa using hxs'.imp fun _ _ hv => hv.grow hxN hlB)
+        subst hpq
+        have hclosed : ∀ i, ¬ FreeIn i (bindRaw false (s.1 ++ pps) rfam) := by
+          intro i hi
+          rw [bindRaw_append] at hi
+          exact bindRaw_scoped hTs (fun j hj => bindRaw_scoped hT hR j hj) i hi
+        exact ih rb0 hrb0 hrb0c hTs' hpre' hvq.2 (rs ++ [some (bindRaw false (s.1 ++ pps) rfam, xs'.len.val)])
+          (by rw [hsh]; exact List.rel_append hrs (.cons ⟨hi3, rfl⟩ .nil))
+          (fun rsh n hm i => by
+            rcases List.mem_append.mp hm with hm | hm
+            · exact hrsc rsh n hm i
+            · simp only [List.mem_singleton, Option.some.injEq, Prod.mk.injEq] at hm
+              obtain ⟨rfl, -⟩ := hm
+              exact hclosed i)
 
 /-- The constructors' certificates of `check_ctors` over closed constructor types, after the block's
 scoped parameters, give the raw constructors `recursor_declarations` reads, with closed types and
