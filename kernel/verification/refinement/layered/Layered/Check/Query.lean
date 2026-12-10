@@ -458,10 +458,12 @@ inductive OpenRun (n : Usize) :
       OpenRun n { c1 with en := { c1.en with t := t1 } } ls1 bs1 es q' c' ls' bs' →
       OpenRun n c ls bs (e :: es) q c' ls' bs'
 
-/-- Opening the binders of a term in a query pass opens fewer than `2 ^ 32` of them: each binder is a
-node of the term store, which `U32` handles address, and the term itself is one more. -/
+/-- Opening the binders of a term in a query pass opens fewer than `2 ^ 32` of them: the term denotes a
+raw term, so its nested binders have strictly smaller denotations and are distinct nodes of the term
+store, which `U32` handles address, and the term itself is one more. -/
 theorem OpenRun.count_lt {n : Usize} {c c' : check.Checker} {ls bs ls' bs' : alloc.vec.Vec U32}
-    {e : U32} {es : List U32} {q : Usize} (hrun : OpenRun n c ls bs (e :: es) q c' ls' bs') :
+    {e : U32} {es : List U32} {q : Usize} {ta : RawTerm}
+    (hta : RawTermDenotes (termCell c.en.t.scope) e ta) (hrun : OpenRun n c ls bs (e :: es) q c' ls' bs') :
     n.val < 2 ^ 32 := by
   sorry
 
