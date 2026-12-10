@@ -743,13 +743,15 @@ theorem rollback_env_restores_rows {s : parse.Input} {e' : env.Environment}
     hlen ▸ hmk.phys.core.envNames, hA.2.2.2.2.2.2.1, hA.2.2.2.2.2.2.2⟩
 
 /-- Rollback helper 2 (`rollback_loop` + `dependencies.truncate`): undoes every dependency mark
-recorded after `m.cp.dependency_undo`, restoring `DepUndoAt` for `m.inpC` and all outer marks. -/
+recorded after `m.cp.dependency_undo`, restoring `DepUndoAt` for `m.inpC` and all outer marks.
+The live memo's cells past its length read `false` (`RepPhysFailed.depsTail`). -/
 theorem rollback_deps_restores_undo {s : parse.Input} {deps' : node_memo.NodeMemo Bool}
     {m : SavedMark} {rest : List SavedMark} {rows : U32 → Option env.Decl}
     {k : Model.K} {ctr cut : Nat} {krest : List Nat}
     {iter : alloc.vec.drain.Drain Usize alloc.alloc.Global}
     {undo' : alloc.vec.Vec Usize} {nm : node_memo.NodeMemo Bool}
     (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
+    (htail : MemoTailClear s.dependencies)
     (hdrain : alloc.vec.Vec.drain alloc.alloc.Global
       (core.ops.range.RangeFrom.Insts.CoreOpsRangeRangeBounds Usize)
       s.dependency_undo { start := m.cp.dependency_undo } = .ok (iter, undo'))
