@@ -1,6 +1,7 @@
 import Layered.Stateful.Rep
 import Layered.Session.Transactions
 import Layered.Stateful.Reframe
+import Layered.Check.EntryPhysNew
 
 /-!
 # Per-call frames of the session builders and transaction steps
@@ -1375,7 +1376,10 @@ private theorem env_new_decls_none {e : env.Environment} (he : env.Environment.n
 /-- `Input::new` (`parse.rs`) starts with a dependency memo whose cells past its length read `false`. -/
 theorem input_new_depsTail {threads : NonZeroUsize} {s : parse.Input}
     (hnew : parse.Input.new threads = Result.ok s) : MemoTailClear s.dependencies := by
-  sorry
+  obtain ⟨⟨-, hrec, hdc⟩, -⟩ := input_new_entryPhys hnew
+  unfold DepClosed at hdc
+  rw [hrec] at hdc
+  exact hdc.tail
 
 /-- `Input::new` (`parse.rs`): built from `Terms::new` and `Environment::new`, with idle views and
 index maps, no transaction, a clean spelling context, empty package and base verdicts, no pooled
