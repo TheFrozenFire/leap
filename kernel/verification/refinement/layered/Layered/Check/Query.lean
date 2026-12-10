@@ -1,6 +1,7 @@
 import Layered.Check.Transaction
 import Layered.Check.CheckSoundness
 import Layered.Check.QueryLoop
+import Layered.Stateful.Reframe
 
 /-!
 # Queries (`parse/query.rs`)
@@ -144,7 +145,15 @@ private theorem clone_u32_val {v v' : alloc.vec.Vec U32}
 open Layered.Nbe Layered.Nbe.Physical in
 private theorem inv_on_demand {W : Layered.Nbe.World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} (hinv : Inv W G Δ en) :
     Inv W G Δ { en with native := .OnDemand } := by
-  sorry
+  have hw : WorldMatches W { en with native := .OnDemand } :=
+    { hinv.world with
+      knownReserved := fun k what n en' hc hk => by
+        obtain ⟨e1, he1⟩ := engine_known_ok_of_fields (en1 := { en with native := .OnDemand }) (en2 := en) rfl rfl hk
+        exact hinv.world.knownReserved k what n e1 hc he1
+      knownDecl := fun k what n en' hc hk => by
+        obtain ⟨e1, he1⟩ := engine_known_ok_of_fields (en1 := { en with native := .OnDemand }) (en2 := en) rfl rfl hk
+        exact hinv.world.knownDecl k what n e1 hc he1 }
+  reframe hinv using [] with [hw]
 
 open Layered.Nbe Layered.Nbe.Physical Leap.Refinement.Levels in
 /-- The checker of a query pass starts with the invariants of a fresh checker over the pass's terms, under every store invariant of the store passed to it. -/
