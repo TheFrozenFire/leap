@@ -959,17 +959,9 @@ structure ExtractionAndHostPremises (b : BuildIdentity) : Prop where
 /-! ### Interim concurrent shell operational contract (`InHouseShellOps`) -/
 
 /-- Separate interim operational contract for the in-house concurrent shell
-(`ideas/kernel-end-statement.md` §5): the pool and catch interfaces only.
+(`ideas/kernel-end-statement.md` §5): the catch interface only.
 Contains no `EnvWF`, typed-batch, or accepted-prefix premise. -/
 structure InHouseShellOps (b : BuildIdentity) (A : Call → Prop) : Prop where
-  /-- Assumes a worker handle created by `Checkers::run` and joined via `Handle::wait` delivers an actual return
-  value of the submitted work's `Work::run` (never fabricating a completion). -/
-  poolRunAndWaitLaw :
-    ∀ (checkers : Kernel.parse.checkers.Checkers) (work : Kernel.parse.Work)
-      (h : Kernel.parse.checkers.Handle _) (res),
-      _root_.parse.checkers.Checkers.run checkers work = Result.ok (.Ok h) →
-      _root_.parse.checkers.Handle.wait h = Result.ok (.Ok res) →
-      ∃ b, Kernel.parse.Work.run work = Result.ok (res, b)
   /-- Assumes a normal return from `parse::catch_worker` came from executing `f (s, o)`. -/
   catchWorkerLaw :
     ∀ {S O R F : Type} (inst : core.ops.function.FnOnce F (S × O) (R × O))

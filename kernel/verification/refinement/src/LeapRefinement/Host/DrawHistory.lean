@@ -127,14 +127,14 @@ theorem BoundaryReplay.draw_between {A p} {code : CodeTable A} {ops : PublicOps 
       (prior ++ ⟨owner, .beginSite ticket DrawSite arg⟩ ::
         (inner ++ ⟨owner, .returnSite ⟨DrawSite, arg, answer, ticket.serial⟩⟩ :: later)) t)
     (emptyStacks : s.activations = Activations.empty code) (counter : s.cells.draws = DrawState.initial p) :
-    ∃ i < inner.length, inner[i]? = some ⟨owner, .draw ticket arg (answer.map (fun x => ⟨x.bv⟩))⟩ := by
+    ∃ i < inner.length, inner[i]? = some ⟨owner, .draw ticket arg (replyDraw answer)⟩ := by
   obtain ⟨before, after, front, enterStep, tail⟩ := run.stepAt
   have start : ActivationHistory [] s.activations := emptyStacks ▸ ActivationHistory.empty code
   have initial : UnissuedFrom s.cells.draws s.nextTicket := by rw [counter]; exact fun _ _ => rfl
   have absent := replay_bound front start initial ticket (begin_ticket enterStep.stack).ge
   have same : after.cells.draws = before.cells.draws := enterStep.cells.draw
   rw [← same] at absent
-  let record : DrawRecord p := ⟨⟨owner.lane, owner.ticket, ticket, arg⟩, answer.map (fun x => ⟨x.bv⟩)⟩
+  let record : DrawRecord p := ⟨⟨owner.lane, owner.ticket, ticket, arg⟩, replyDraw answer⟩
   have atReturn : ((inner ++ ⟨owner, .returnSite ⟨DrawSite, arg, answer, ticket.serial⟩⟩ :: later).map (Label.drawEvent (A := A) (p := p)))[inner.length]? =
       some (some (.returned record)) := by
     rw [List.map_append, List.getElem?_append_right (by simp)]

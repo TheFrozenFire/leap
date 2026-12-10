@@ -15,15 +15,13 @@ Decomposes both concrete witness runs of `NonVacuous (Runs b)` — the 7-call ac
 `RetainedFrame`) via `ExecToSerial` (`Host/Concurrent.lean`), with zero extra premises beyond
 `(host : ExtractionAndHostPremises b)`.
 
-Even with `threads = 1` (`workers = 1`), `parse.Input.dispatch_batch` dispatches a cursor worker
-through `Checkers::run` (`run_parse_Input_dispatch_loop`) and collects it via
-`Handle::wait` (`wait`). Accordingly, this module builds a two-lane
-serial runtime (`TwoLaneSerial`: caller `lane₀` + worker `lane₁` running `workerEntryCode`) over
-wildcard-free `QuietCursorOK` (matching `Host/ResourceReplay.lean`'s `SiteEffect`) and
-`twoLaneSerial_snoc_oneCursorWorker` (replaying `registerWork`, `enterWork`, worker binds,
-`leaveWork`, and the synchronized `wait` return with `preds = [sentAt]`). All non-flush steps are
-stated uniformly over `sessionEntryCode` with a `QuietCursorOK` cursor, so they hold identically
-whether `str_name`/`level`/`node` use `Body.lift` (`q = []`) or generated cores.
+Even with `threads = 1` (`workers = 1`), `parse.Input.dispatch_batch` runs a cursor worker through the checking pool
+(`Checkers::run`): the flush's cursor carries the pool's channel, mutex and `spawn` replies, and the started thread
+runs `threadEntryCode` on a lane of its own. Accordingly, this module builds a serial runtime on the caller lane
+(`CallerSerial`) over wildcard-free `QuietCursorOK` (matching `Host/ResourceReplay.lean`'s `SiteEffect`); the flush
+steps give the caller's and the thread's cursors, whose interleaved replay `non_vacuous_good`/`non_vacuous_bad`
+assemble. All non-flush steps are stated uniformly over `sessionEntryCode` with a `QuietCursorOK` cursor, so they hold
+identically whether `str_name`/`level`/`node` use `Body.lift` (`q = []`) or generated cores.
 -/
 
 @[expose] public section
@@ -36,7 +34,7 @@ open Aeneas Aeneas.Std Kernel Leap.EndStatement Leap.Host Leap.Host.Generated Le
 
 /-- Whether a site's leaf return consumes a read of its own (`returnInputs` is nonempty). -/
 def siteReadsOnReturn : Generated.Site → Bool
-  | .declaring_parse_Input_install | .pass_check_check_declaration_loop => true
+  | .declaring_parse_Input_install => true
   | _ => false
 
 /-- A wildcard-free replayable cursor on a lane with registered `(h, tls)` that leaves all
@@ -47,9 +45,8 @@ def QuietCursorOK {p : Nat} (h : WorkerHeap p) (tls : ThreadLocal p)
     (q : Cursor Generated.signature) : Prop :=
   ∀ r ∈ q,
     match r with
-    | ⟨.declaring_parse_Input_install, _, value, _⟩ => DeclaringReply tls value
-    | ⟨.pass_check_check_declaration_loop, captured, token, _⟩ =>
-        captured.StartsAt token ∧ passLocation h token = some ()
+    | ⟨.declaring_parse_Input_install, _, _, _⟩ => True
+    | ⟨.cancelPoll, _, _, _⟩ => True
     | ⟨.exclusive _, arg, reply, _⟩ => ArcReplyOK arg reply
     | ⟨.vecCapacity _, arg, reply, _⟩ => arg.val.length ≤ reply.val
     | ⟨.hintTailCapacity, arg, reply, _⟩ => arg.contents.entries.length ≤ reply.val
@@ -62,55 +59,43 @@ def QuietCursorOK {p : Nat} (h : WorkerHeap p) (tls : ThreadLocal p)
     | ⟨.catchWorker_parse_Input_recheck_0, _, (.Ok _, _), _⟩ => True
     | _ => False
 
-/-- A two-lane serial `ConcurrentRuntime` carries a caller lane `lane₀` and a distinct worker lane
-`lane₁` (both registered in `heap`), wires `code (.work cap) = workerEntryCode cap` and
-`code (.site k a) = siteEntryCode k a`, keeps `OpenPublic σ.log = []`, `now.public = endState pref`,
-every logged ticket below `now.nextTicket`, and both lanes idle. Because `atom` is not pinned to a
-single global lane beyond `σ.log.length`, appending either a quiet single-lane call or a two-lane
-dispatched-worker `flush` updates `atom` only at positions `≥ σ.log.length`. -/
-structure TwoLaneSerial (b : BuildIdentity) (pref : RustPrefix) (σ : ConcurrentRuntime) where
+/-- A serial `ConcurrentRuntime` on a caller lane `lane₀` (registered in `heap`) wires
+`code (.thread start) = threadEntryCode start` and `code (.site k a) = siteEntryCode k a`, keeps
+`OpenPublic σ.log = []`, `now.public = endState pref`, every logged ticket below `now.nextTicket`, the caller lane
+idle and no thread start pending. Because `atom` is not pinned beyond `σ.log.length`, appending a call updates `atom`
+only at positions `≥ σ.log.length`. -/
+structure CallerSerial (b : BuildIdentity) (pref : RustPrefix) (σ : ConcurrentRuntime) where
   serial : ExecToSerial b pref σ
   lane₀ : ResourceId σ.p .lane
-  lane₁ : ResourceId σ.p .lane
-  lanesNe : lane₀ ≠ lane₁
   tls₀ : ThreadLocal σ.p
-  tls₁ : ThreadLocal σ.p
   tls₀Init : tls₀.limits = ScopedLimits.initial σ.p
   lane₀Reg : σ.now.cells.heap.read ⟨.lane, lane₀, .threadLocal⟩ = some tls₀
-  lane₁Reg : σ.now.cells.heap.read ⟨.lane, lane₁, .threadLocal⟩ = some tls₁
   openEmpty : OpenPublic σ.log = []
   pubEq : σ.now.public = endState pref
   ticketsBelow : ∀ l ∈ σ.log, l.activation.ticket.serial < σ.now.nextTicket
   siteCode : ∀ k a, σ.code (.site k a) = siteEntryCode k a
-  workCode : ∀ cap, σ.code (.work cap) = workerEntryCode cap
+  threadCode : ∀ start, σ.code (.thread start) = threadEntryCode start
   lane₀Idle : σ.now.stack lane₀ = []
-  lane₁Idle : σ.now.stack lane₁ = []
-  workEmpty : σ.now.cells.work = WorkState.empty
+  threadsEmpty : σ.now.cells.threads = ThreadStarts.empty
 
-/-- Base two-lane serial runtime for the empty prefix `[]` (from `b.kernel = extractedImage`),
-instantiating 5-field `CellState` (`heap`, `DrawState.initial`, `WorkState.empty`,
-`OnceLockState.empty`, `StdMutexState.empty`), two registered lanes `⟨0⟩` and `⟨1⟩`, and
-`workerEntryCode` for worker activations. -/
-theorem twoLaneSerial_nil {b : BuildIdentity} (hb : b.kernel = extractedImage) :
-    ∃ σ : ConcurrentRuntime, Nonempty (TwoLaneSerial b List.nil σ) := by
+/-- Base caller serial runtime for the empty prefix `[]` (from `b.kernel = extractedImage`), with the caller lane
+`⟨0⟩` registered, no thread start pending, and `threadEntryCode` for thread activations. -/
+theorem callerSerial_nil {b : BuildIdentity} (hb : b.kernel = extractedImage) :
+    ∃ σ : ConcurrentRuntime, Nonempty (CallerSerial b List.nil σ) := by
   let code : CodeTable sessionABI := fun e =>
     match e with
     | .abi c args => sessionEntryCode c args
     | .site k a => siteEntryCode k a
-    | .work cap => workerEntryCode cap
+    | .thread start => threadEntryCode start
   let lane₀ : ResourceId 0 .lane := ⟨0⟩
-  let lane₁ : ResourceId 0 .lane := ⟨1⟩
   let tls₀ : ThreadLocal 0 := ThreadLocal.initial 0
-  let tls₁ : ThreadLocal 0 := ThreadLocal.initial 0
   let atom : AtomicExecution 0 :=
     { event := fun _ => none, initial := fun _ => none,
       source := fun _ => .initial, modificationBefore := fun _ _ _ => False }
-  let heap : WorkerHeap 0 :=
-    (Heap.empty.setEntry .lane lane₀ (some ⟨WorkerCell.threadLocal, tls₀⟩)).setEntry
-      .lane lane₁ (some ⟨WorkerCell.threadLocal, tls₁⟩)
+  let heap : WorkerHeap 0 := Heap.empty.setEntry .lane lane₀ (some ⟨WorkerCell.threadLocal, tls₀⟩)
   let r : Resources code 0 :=
     { «public» := HostState.empty
-      cells := ⟨heap, DrawState.initial 0, WorkState.empty, OnceLockState.empty, StdMutexState.empty,
+      cells := ⟨heap, DrawState.initial 0, ThreadStarts.empty, OnceLockState.empty, StdMutexState.empty,
         (CellState.empty 0).files⟩
       stack := fun _ => []
       nextTicket := 0 }
@@ -121,21 +106,17 @@ theorem twoLaneSerial_nil {b : BuildIdentity} (hb : b.kernel = extractedImage) :
   let σ : ConcurrentRuntime :=
     { p := 0, code := code, atom := atom, base := r, now := r, log := [],
       replay := .nil _ _,
-      start := ⟨rfl, rfl, (HeapAtStart.empty.startLane lane₀).startLane lane₁, rfl, rfl, rfl, rfl,
+      start := ⟨rfl, rfl, HeapAtStart.empty.startLane lane₀, rfl, rfl, rfl, rfl,
         FileState.empty_fresh⟩,
       pinned := ⟨fun _ _ => rfl, fun _ => rfl, fun _ _ => rfl⟩,
       disjoint := ⟨fun pre l h => absurd h (hnil pre l), fun pre l h => absurd h (hnil pre l)⟩,
       bracketed := ⟨fun pre l h => absurd h (hnil pre l), fun pre l h => absurd h (hnil pre l)⟩ }
   refine ⟨σ, ⟨⟨⟨hb, rfl, fun k hk => absurd hk (Nat.not_lt_zero _)⟩,
       fun pre l h => absurd h (hnil pre l)⟩,
-      lane₀, lane₁, fun h => by have := congrArg ResourceId.serial h; simp [lane₀, lane₁] at this,
-      tls₀, tls₁, rfl, ?_, ?_, rfl, rfl,
-      fun _ h => (nomatch h), fun _ _ => rfl, fun _ => rfl, rfl, rfl, rfl⟩⟩
-  · have hne : lane₁.serial ≠ lane₀.serial := by simp [lane₀, lane₁]
-    simp [σ, r, heap, Heap.read, Heap.setEntry_away _ _ _ _ _ _ (Or.inr hne), Heap.setEntry_here]
-    rfl
-  · simp [σ, r, heap, Heap.read, Heap.setEntry_here]
-    rfl
+      lane₀, tls₀, rfl, ?_, rfl, rfl,
+      fun _ h => (nomatch h), fun _ _ => rfl, fun _ => rfl, rfl, rfl⟩⟩
+  simp [σ, r, heap, Heap.read, Heap.setEntry_here]
+  rfl
 
 /-! #### Serial and two-lane replay infrastructure -/
 
@@ -238,9 +219,7 @@ theorem quietCursorOK_cellEffect {p : Nat} {cells : CellState p} {tls : ThreadLo
   sorry
 
 /-- Replays a `QuietCursorOK` cursor `q` as consecutive `beginSite`/`returnSite` pairs on any
-registered lane (`lane₀` for a public call or `lane₁` for a worker activation), leaving `cells`
-and `public` unchanged and advancing `nextTicket` by `q.length`. Shared by both
-`twoLaneSerial_snoc_quiet` and `twoLaneSerial_snoc_oneCursorWorker`. -/
+registered lane, leaving `cells` and `public` unchanged and advancing `nextTicket` by `q.length`. -/
 theorem quiet_pairs_replay {p : Nat} {code : CodeTable sessionABI}
     {atom : AtomicExecution p} {lane : ResourceId p .lane} {tls : ThreadLocal p}
     {owner : Activation p} (howner : owner.lane = lane)
@@ -269,11 +248,11 @@ theorem quiet_pairs_replay {p : Nat} {code : CodeTable sessionABI}
           nextTicket := j + q.length } := by
   sorry
 
-/-- Appends one quiet serial call event `ev` (no worker dispatch, cursor `q` satisfying
-`QuietCursorOK`) to a `TwoLaneSerial` runtime, updating `atom` only at positions `≥ σ.log.length`
-and preserving `workEmpty` and both lanes idle. -/
-theorem twoLaneSerial_snoc_quiet {b : BuildIdentity} {pref : RustPrefix} {σ : ConcurrentRuntime}
-    (hs : TwoLaneSerial b pref σ) {ev : CallEvent}
+/-- Appends one quiet serial call event `ev` (no pool use, cursor `q` satisfying
+`QuietCursorOK`) to a `CallerSerial` runtime, updating `atom` only at positions `≥ σ.log.length`
+and preserving `threadsEmpty` and the caller lane idle. -/
+theorem callerSerial_snoc_quiet {b : BuildIdentity} {pref : RustPrefix} {σ : ConcurrentRuntime}
+    (hs : CallerSerial b pref σ) {ev : CallEvent}
     {args : SessionArgs ev.call} {out : SessionWriteback ev.call args ev.ret}
     {q : Cursor Generated.signature}
     (hframe : HostFrameBetween (endState pref) ev.hostObs ev.pre)
@@ -282,42 +261,7 @@ theorem twoLaneSerial_snoc_quiet {b : BuildIdentity} {pref : RustPrefix} {σ : C
     (hleave : sessionLeaveState (endState pref) ev.call args ev.ret out = some (endState (pref ++ [ev])))
     (hbody : BodyEq ev (sessionArmWitness ev.call args ev.ret out) q)
     (hcur : QuietCursorOK σ.now.cells.heap hs.tls₀ q) :
-    ∃ σ' : ConcurrentRuntime, Nonempty (TwoLaneSerial b (pref ++ [ev]) σ') := by
-  sorry
-
-/-- Appends a single-worker (`workers = 1`, cursor closure) `flush` event `ev` to a
-`TwoLaneSerial` runtime whose `WorkState` is empty. Replays:
-1. `enterABI` and `qBefore` on `lane₀`;
-2. `beginSite` `.run_parse_Input_dispatch_loop`, `registerWork hnd cap`, `returnSite`
-   `.Ok hnd` on `lane₀`;
-3. `qMid` on `lane₀`;
-4. `enterWork hnd cap`, `qW` (running `workerEntryCode cap`), and
-   `leaveWork hnd cap val keep` (at position `sentAt`) on `lane₁`;
-5. `beginSite` `.wait`, `returnSite` `.Ok val` (with
-   `preds = [sentAt]` in `atom`) on `lane₀`;
-6. `qAfter` and `leaveABI` on `lane₀`.
-Concludes `ExecPinnedConcurrent b (pref ++ [ev])` (ready to close `Runs b`). -/
-theorem twoLaneSerial_snoc_oneCursorWorker {b : BuildIdentity} {pref : RustPrefix}
-    {σ : ConcurrentRuntime} (hs : TwoLaneSerial b pref σ) {ev : CallEvent}
-    {args : SessionArgs ev.call} {out : SessionWriteback ev.call args ev.ret}
-    {chk : Kernel.parse.checkers.Checkers} {cap : Kernel.parse.Work}
-    {hnd : Kernel.parse.checkers.Handle WorkerValue} {val : WorkerValue} {keep : Bool}
-    {tRun tWait : Nat}
-    {qBefore qMid qAfter qW : Cursor Generated.signature}
-    (hframe : HostFrameBetween (endState pref) ev.hostObs ev.pre)
-    (hret : RetainedFrame ev (sessionArmWitness ev.call args ev.ret out))
-    (hargs : sessionArgsAt (endState pref) ev.call = some args)
-    (hleave : sessionLeaveState (endState pref) ev.call args ev.ret out = some (endState (pref ++ [ev])))
-    (hbody : BodyEq ev (sessionArmWitness ev.call args ev.ret out)
-      (qBefore ++ [⟨.run_parse_Input_dispatch_loop, (chk, cap), .Ok hnd, tRun⟩] ++
-        qMid ++ [⟨.wait, hnd, .Ok val, tWait⟩] ++ qAfter))
-    (hW : let wEntry := workerEntryCode (A := sessionABI) cap
-      wEntry.body.eval wEntry.body.entry qW = Result.ok (wEntry.pack (val, keep), []))
-    (hqB : QuietCursorOK σ.now.cells.heap hs.tls₀ qBefore)
-    (hqM : QuietCursorOK σ.now.cells.heap hs.tls₀ qMid)
-    (hqA : QuietCursorOK σ.now.cells.heap hs.tls₀ qAfter)
-    (hqW : QuietCursorOK σ.now.cells.heap hs.tls₁ qW) :
-    ExecPinnedConcurrent b (pref ++ [ev]) := by
+    ∃ σ' : ConcurrentRuntime, Nonempty (CallerSerial b (pref ++ [ev]) σ') := by
   sorry
 
 /-! ### Concrete step evaluations for the two `NonVacuous` witness runs -/
@@ -508,7 +452,7 @@ theorem step_declare_def {b : BuildIdentity} (host : ExtractionAndHostPremises b
       job.value = some eProp ∧
       job.theorem = false ∧
       job.context ≠ synthetic.Context.LIVE ∧
-      DeclaringReply tls₀ job.limits ∧
+      job.limits.heartbeats = core.num.U64.MAX ∧ job.limits.max_rec_depth = 0#u32 ∧
       parse.Input.get_level inp' 0#u32 = Result.ok .Zero ∧
       (u = 0#u32 ∨ parse.Input.get_level inp' u = Result.ok (.Succ 0#u32)) ∧
       parse.Input.get_node inp' eProp = Result.ok (.«Sort» 0#u32) ∧
@@ -517,10 +461,11 @@ theorem step_declare_def {b : BuildIdentity} (host : ExtractionAndHostPremises b
 
 /-- Step 7a (`flush` on `def D : Type := Prop`): returns `.Ok ()` via `sessionEntryCode (.flush 0)`,
 starting from the concrete good-run state produced by `step_declare_def` (with initial unlimited
-`tls₀.limits` and non-live job context), dispatching one cursor worker (`workers = 1`) whose
-`workerEntryCode cap` checks `Prop : Type` cleanly on `qW` and returns `val` through `Handle::wait`. -/
+`tls₀.limits` and non-live job context), running one cursor worker (`workers = 1`) on a thread the pool starts with `start`, whose
+`threadEntryCode start` checks `Prop : Type` cleanly on `qT`, sends its result back, and ends when its task queue
+disconnects. -/
 theorem step_flush_good {b : BuildIdentity} (host : ExtractionAndHostPremises b)
-    {p : Nat} {tls₀ tls₁ : ThreadLocal p} {h : WorkerHeap p}
+    {p : Nat} {tls₀ : ThreadLocal p} {h : WorkerHeap p}
     {inp₄ inp₅ : parse.Input} {job : parse.Job} {nD l1 eProp eType : U32}
     (htls : tls₀.limits = ScopedLimits.initial p)
     (hreach : ReachedGoodPreDeclare h tls₀ inp₄ nD l1 eProp eType)
@@ -533,32 +478,26 @@ theorem step_flush_good {b : BuildIdentity} (host : ExtractionAndHostPremises b)
       job.decl.ty = eType ∧ job.decl.kind = .Definition eProp .Abbrev ∧
       job.decl.unsafe_ = false ∧ job.decl.«partial» = false ∧
       job.value = some eProp ∧ job.theorem = false ∧
-      job.context ≠ synthetic.Context.LIVE ∧ DeclaringReply tls₀ job.limits)
+      job.context ≠ synthetic.Context.LIVE ∧
+      job.limits.heartbeats = core.num.U64.MAX ∧ job.limits.max_rec_depth = 0#u32)
     (hzero : parse.Input.get_level inp₅ 0#u32 = Result.ok .Zero)
     (hl1 : parse.Input.get_level inp₅ l1 = Result.ok (.Succ 0#u32))
     (hprop : parse.Input.get_node inp₅ eProp = Result.ok (.«Sort» 0#u32))
     (htype : parse.Input.get_node inp₅ eType = Result.ok (.«Sort» l1)) :
-    ∃ (inp₆ : parse.Input) (chk : Kernel.parse.checkers.Checkers) (cap : Kernel.parse.Work)
-      (hnd : Kernel.parse.checkers.Handle WorkerValue) (val : WorkerValue) (keep : Bool)
-      (tRun tWait : Nat) (qBefore qMid qAfter qW : Cursor Generated.signature),
+    ∃ (inp₆ : parse.Input) (start : ThreadStart) (q qT : Cursor Generated.signature),
       let entry := sessionEntryCode (.flush 0) inp₅
-      let wEntry := workerEntryCode (A := sessionABI) cap
-      entry.body.eval entry.body.entry
-        (qBefore ++ [⟨.run_parse_Input_dispatch_loop, (chk, cap), .Ok hnd, tRun⟩] ++
-          qMid ++ [⟨.wait, hnd, .Ok val, tWait⟩] ++ qAfter) =
-        Result.ok (entry.pack ⟨.Ok (), inp₆⟩, []) ∧
-      wEntry.body.eval wEntry.body.entry qW = Result.ok (wEntry.pack (val, keep), []) ∧
-      QuietCursorOK h tls₀ qBefore ∧ QuietCursorOK h tls₀ qMid ∧
-      QuietCursorOK h tls₀ qAfter ∧ QuietCursorOK h tls₁ qW := by
+      let tEntry := threadEntryCode (A := sessionABI) start
+      entry.body.eval entry.body.entry q = Result.ok (entry.pack ⟨.Ok (), inp₆⟩, []) ∧
+      tEntry.body.eval tEntry.body.entry qT = Result.ok (tEntry.pack (), []) := by
   sorry
 
 /-- Step 7b (`flush` on `def D : Prop := Prop`): returns `.Err err` via
 `sessionEntryCode (.flush 0)`, starting from the concrete bad-run state produced by
 `step_declare_def` (with initial unlimited `tls₀.limits` and non-live job context), dispatching one
-cursor worker (`workers = 1`) whose `workerEntryCode cap` rejects `Prop : Prop` on `qW` and returns a
-normal `.Ok val` failure outcome through `Handle::wait`. -/
+cursor worker (`workers = 1`) on a thread the pool starts with `start`, whose `threadEntryCode start` rejects
+`Prop : Prop` on `qT`, sends the failure outcome back, and ends when its task queue disconnects. -/
 theorem step_flush_bad {b : BuildIdentity} (host : ExtractionAndHostPremises b)
-    {p : Nat} {tls₀ tls₁ : ThreadLocal p} {h : WorkerHeap p}
+    {p : Nat} {tls₀ : ThreadLocal p} {h : WorkerHeap p}
     {inp₂ inp₃ : parse.Input} {job : parse.Job} {nD eProp : U32}
     (htls : tls₀.limits = ScopedLimits.initial p)
     (hreach : ReachedBadPreDeclare h tls₀ inp₂ nD eProp)
@@ -571,27 +510,22 @@ theorem step_flush_bad {b : BuildIdentity} (host : ExtractionAndHostPremises b)
       job.decl.ty = eProp ∧ job.decl.kind = .Definition eProp .Abbrev ∧
       job.decl.unsafe_ = false ∧ job.decl.«partial» = false ∧
       job.value = some eProp ∧ job.theorem = false ∧
-      job.context ≠ synthetic.Context.LIVE ∧ DeclaringReply tls₀ job.limits)
+      job.context ≠ synthetic.Context.LIVE ∧
+      job.limits.heartbeats = core.num.U64.MAX ∧ job.limits.max_rec_depth = 0#u32)
     (hzero : parse.Input.get_level inp₃ 0#u32 = Result.ok .Zero)
     (hprop : parse.Input.get_node inp₃ eProp = Result.ok (.«Sort» 0#u32)) :
-    ∃ (err : KernelError) (inp₄ : parse.Input) (chk : Kernel.parse.checkers.Checkers) (cap : Kernel.parse.Work)
-      (hnd : Kernel.parse.checkers.Handle WorkerValue) (val : WorkerValue) (keep : Bool)
-      (tRun tWait : Nat) (qBefore qMid qAfter qW : Cursor Generated.signature),
+    ∃ (err : KernelError) (inp₄ : parse.Input) (start : ThreadStart) (q qT : Cursor Generated.signature),
       let entry := sessionEntryCode (.flush 0) inp₃
-      let wEntry := workerEntryCode (A := sessionABI) cap
-      entry.body.eval entry.body.entry
-        (qBefore ++ [⟨.run_parse_Input_dispatch_loop, (chk, cap), .Ok hnd, tRun⟩] ++
-          qMid ++ [⟨.wait, hnd, .Ok val, tWait⟩] ++ qAfter) =
-        Result.ok (entry.pack ⟨.Err err, inp₄⟩, []) ∧
-      wEntry.body.eval wEntry.body.entry qW = Result.ok (wEntry.pack (val, keep), []) ∧
-      QuietCursorOK h tls₀ qBefore ∧ QuietCursorOK h tls₀ qMid ∧
-      QuietCursorOK h tls₀ qAfter ∧ QuietCursorOK h tls₁ qW := by
+      let tEntry := threadEntryCode (A := sessionABI) start
+      entry.body.eval entry.body.entry q = Result.ok (entry.pack ⟨.Err err, inp₄⟩, []) ∧
+      tEntry.body.eval tEntry.body.entry qT = Result.ok (tEntry.pack (), []) := by
   sorry
 
 /-! ### Assembling `NonVacuous (Runs b)` -/
 
 /-- Left conjunct of `NonVacuous (Runs b)` (7-call accepting run `D : Type := Prop`), assembled via
-`twoLaneSerial_nil`, six `twoLaneSerial_snoc_quiet` steps, and `twoLaneSerial_snoc_oneCursorWorker`. -/
+`callerSerial_nil`, six `callerSerial_snoc_quiet` steps, and the flush's caller and thread cursors
+(`step_flush_good`) interleaved on the caller lane and the lane `spawn` starts. -/
 theorem non_vacuous_good {b : BuildIdentity} (host : ExtractionAndHostPremises b) :
     ∃ (threads : NonZeroUsize) (iid : InputId) (nD l1 eProp eType : U32),
       let sig : Kernel.declaration.Signature :=
@@ -609,7 +543,8 @@ theorem non_vacuous_good {b : BuildIdentity} (host : ExtractionAndHostPremises b
   sorry
 
 /-- Right conjunct of `NonVacuous (Runs b)` (5-call rejecting run `D : Prop := Prop`), assembled via
-`twoLaneSerial_nil`, four `twoLaneSerial_snoc_quiet` steps, and `twoLaneSerial_snoc_oneCursorWorker`. -/
+`callerSerial_nil`, four `callerSerial_snoc_quiet` steps, and the flush's caller and thread cursors
+(`step_flush_bad`) interleaved on the caller lane and the lane `spawn` starts. -/
 theorem non_vacuous_bad {b : BuildIdentity} (host : ExtractionAndHostPremises b) :
     ∃ (threads : NonZeroUsize) (iid : InputId) (nD eProp : U32) (err : KernelError),
       let sig : Kernel.declaration.Signature :=

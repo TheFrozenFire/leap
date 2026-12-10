@@ -926,7 +926,7 @@ theorem ExecToSerial.nil {b : BuildIdentity} (hb : b.kernel = extractedImage) :
     match e with
     | .abi c args => sessionEntryCode c args
     | .site k a => siteEntryCode k a
-    | .work cap => workerEntryCode cap
+    | .thread start => threadEntryCode start
   let atom : AtomicExecution 0 :=
     { event := fun _ => none, initial := fun _ => none, source := fun _ => .initial,
       modificationBefore := fun _ _ _ => False }

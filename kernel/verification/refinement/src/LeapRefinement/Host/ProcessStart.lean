@@ -63,18 +63,18 @@ structure ProcessStart {A : ABI} {code : CodeTable A} {p : Nat} (base : Resource
   «public» : base.public = pub
   heap : HeapAtStart base.cells.heap
   draws : base.cells.draws = DrawState.initial p
-  work : base.cells.work = WorkState.empty
+  threads : base.cells.threads = ThreadStarts.empty
   onceLocks : base.cells.onceLocks = OnceLockState.empty
   stdMutexes : base.cells.stdMutexes = StdMutexState.empty
   /-- The files the process finds: any paths, contents, handles and buffers, with fresh counters. -/
   files : base.cells.files.Fresh
 
-/-- The code a process runs: `entry` at the ABI, the generated worker entry for each submitted
+/-- The code a process runs: `entry` at the ABI, the generated code of each checking thread's start
 closure, and the generated code of every site. -/
 structure CodePinned {A : ABI} (code : CodeTable A)
     (entry : (c : A.Call) → (args : A.Args c) → EntryCode (Entry.abi c args)) : Prop where
   abi : ∀ c args, code (.abi c args) = entry c args
-  work : ∀ cap, code (.work cap) = workerEntryCode cap
+  thread : ∀ start, code (.thread start) = threadEntryCode start
   site : ∀ k a, code (.site k a) = siteEntryCode k a
 
 end Leap.Host.Occurrence

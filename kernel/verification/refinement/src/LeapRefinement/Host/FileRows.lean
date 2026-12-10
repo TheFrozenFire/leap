@@ -171,6 +171,10 @@ def FileEffect : (k : Site) → Arg k → Reply k → FileState → FileState �
         fs' = if fs.paths b.bytes = some i then fs else
           { fs with paths := fun q => if q = b.bytes then some i else if q = a.bytes then none else fs.paths q }
   | .fsRename, (a, b), .Err _, fs, fs' => agreeExcept fs fs' [a.bytes, b.bytes] [] [] []
+  | .removeFile, p, .Ok (), fs, fs' =>
+      -- POSIX `unlink`: the name goes; its file and the handles open on it stay.
+      fs.paths p.bytes ≠ none ∧ fs' = { fs with paths := fun q => if q = p.bytes then none else fs.paths q }
+  | .removeFile, _, .Err _, fs, fs' => fs' = fs
   | .bufNew, (_, f), w, fs, fs' =>
       w = ⟨f, fs.nextBuffer⟩ ∧ fs.handles f.handle ≠ none ∧
       fs' = { fs with
@@ -256,6 +260,17 @@ theorem fsRename_ok_fresh {fs fs' : FileState} {a : std.path.PathBuf} {b : std.p
       · cases e
       · exact hP q j e
 
+theorem removeFile_ok_fresh {fs fs' : FileState} {p : std.path.PathBuf} (hf : fs.Fresh)
+    (e : FileEffect .removeFile p (core.result.Result.Ok ()) fs fs') : fs'.Fresh := by
+  simp only [FileEffect] at e
+  obtain ⟨-, rfl⟩ := e
+  obtain ⟨hI, hH, hB, hP, hHI, hBH⟩ := hf
+  refine ⟨hI, hH, hB, fun q j e => ?_, hHI, hBH⟩
+  dsimp only at e
+  split at e
+  · cases e
+  · exact hP q j e
+
 theorem bufNew_fresh {fs fs' : FileState} {n : Std.Usize} {f : std.fs.File}
     {w : alloc.io.buffered.bufwriter.BufWriter std.fs.File} (hf : fs.Fresh)
     (e : FileEffect .bufNew (n, f) w fs fs') : fs'.Fresh := by
@@ -339,7 +354,7 @@ def FileRow (k : Site) (a : Arg k) (r : Reply k) (fs fs' : FileState) : Prop :=
 
 /-- The file sites. -/
 def isFileSite : Site → Bool
-  | .processId | .fileOpen | .fileSyncAll | .fsRename | .bufNew | .bufWriteAll | .bufFlush | .bufSeek
+  | .processId | .fileOpen | .fileSyncAll | .fsRename | .removeFile | .bufNew | .bufWriteAll | .bufFlush | .bufSeek
   | .bufStreamPosition | .bufIntoInner => true
   | _ => false
 

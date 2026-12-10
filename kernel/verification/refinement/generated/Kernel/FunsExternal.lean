@@ -1546,8 +1546,7 @@ axiom flat.mapped.Mapped.new :
 /-- `Mapped`'s `Clone`: the same handle (the std `Arc` clone). -/
 def flat.mapped.Mapped.Insts.CoreCloneClone.clone (m : flat.mapped.Mapped) : Result flat.mapped.Mapped := ok m
 
-/-- `Mapped::read`: the backing's bytes, which the end statement's premise on the caller's backing (`BackingBytes`)
-fixes. -/
+/-- `Mapped::read`: the bytes of the handle's backing, with nothing assumed. -/
 axiom flat.mapped.Mapped.read : flat.mapped.Mapped → Result (Slice Std.U8)
 
 /-- `mapped::aligned`: any answer; an unaligned image is only refused. -/

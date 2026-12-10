@@ -3,10 +3,11 @@ module
 public import LeapRefinement.Host.FileRows
 
 /-!
-# Controls of the file rows: a successful `rename`
+# Controls of the file rows: a successful `rename` and `remove_file`
 
 POSIX `rename`: when the two names already name the same file, the call succeeds and does nothing else; otherwise the
-new name takes the old name's file, the old name goes, and open handles are untouched.
+new name takes the old name's file, the old name goes, and open handles are untouched. POSIX `unlink`: the name goes,
+and its file and the handles open on it stay; a name that is not bound is no success.
 -/
 
 noncomputable section
@@ -57,5 +58,24 @@ example : FileEffect .fsRename (pa, pb) (core.result.Result.Ok ()) apart replace
 
 -- The handle open on the replaced file stays open.
 example : replaced.handles 0 = some ⟨1, 0, false⟩ := rfl
+
+/-- `apart` after unlinking `bb`: the name goes. -/
+def unlinked : FileState := { apart with paths := fun q => if q = pb.bytes then none else apart.paths q }
+
+def pbb : std.path.PathBuf := ⟨[98#u8, 98#u8]⟩
+
+-- Removing the second name.
+example : FileEffect .removeFile pbb (core.result.Result.Ok ()) apart unlinked := by
+  unfold FileEffect
+  exact ⟨by simp [apart, pbb], rfl⟩
+
+-- Its file and the handle open on it stay.
+example : unlinked.inodes 1 = some [] ∧ unlinked.handles 0 = some ⟨1, 0, false⟩ := ⟨rfl, rfl⟩
+
+-- Removing a name that is not bound is no success.
+example : ¬ FileEffect .removeFile ⟨[99#u8, 99#u8, 99#u8]⟩ (core.result.Result.Ok ()) apart apart := by
+  unfold FileEffect
+  rintro ⟨bound, -⟩
+  simp [apart] at bound
 
 end Leap.Host.FileRowsControls

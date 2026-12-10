@@ -37,7 +37,7 @@ structure DrawRecord (p : Nat) where
   answer : Option UInt64
 
 def DrawRecord.reply {p} (r : DrawRecord p) : ReplyAt Generated.signature :=
-  ⟨DrawSite, r.call.arg, r.answer.map (fun v => ⟨v.toBitVec⟩), r.call.ticket.serial⟩
+  ⟨DrawSite, r.call.arg, drawReply r.answer, r.call.ticket.serial⟩
 
 inductive DrawEvent (p : Nat) where
   | linearize (record : DrawRecord p)
@@ -54,7 +54,7 @@ def DrawState.mark {p} (s : DrawState p) (r : DrawRecord p) (returned : Bool) :=
   fun id => if id = r.call.ticket then some (r, returned) else s.issued id
 
 inductive DrawStep {p} : DrawState p → DrawEvent p → DrawState p → Prop where
-  | linearize {s r next} (counterArg : parse.transaction.CHECKPOINTS = .ok r.call.arg)
+  | linearize {s r next} (counterArg : parse.transaction.CHECKPOINTS = .ok r.call.arg.1)
       (fresh : s.issued r.call.ticket = none)
       (update : drawCheckpoint s.counter = (r.answer, next)) :
       DrawStep s (.linearize r) ⟨next, s.mark r false⟩

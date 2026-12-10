@@ -43,11 +43,8 @@ inductive Observation (A : ABI) (p : Nat) where
   | popScope (guardId : ResourceId p .scope)
   | flagWrite (flag : ResourceId p .flag) (value : Bool)
   | poll (flag : Flag p) (source : WriteId) (value : Bool)
-  | registerWork (handle : Kernel.parse.checkers.Handle WorkerValue) (capture : Kernel.parse.Work)
-  | enterWork (handle : Kernel.parse.checkers.Handle WorkerValue) (capture : Kernel.parse.Work)
-  | leaveWork (handle : Kernel.parse.checkers.Handle WorkerValue) (capture : Kernel.parse.Work)
-      (val : WorkerValue) (keep : Bool)
-  | disconnectWork (handle : Kernel.parse.checkers.Handle WorkerValue)
+  | enterThread (start : ThreadStart)
+  | leaveThread (start : ThreadStart)
   | onceLockInit (ticket : ResourceId p .invocation)
       (k : Generated.PageRecordKind) (l : Generated.OnceLockLevel)
       (cell : std.sync.once_lock.OnceLock (l.Value k)) (val : l.Value k)
@@ -124,7 +121,7 @@ private theorem direct_draw_return {A : ABI} {p : Nat} {owner : Activation p} {l
     {arg : Generated.Arg DrawSite} {answer : Generated.Reply DrawSite} {ticket : Nat}
     (read : directReply owner l = some ⟨DrawSite, arg, answer, ticket⟩) :
     l.drawEvent =
-      some (.returned ⟨⟨owner.lane, owner.ticket, ⟨ticket⟩, arg⟩, answer.map (fun x => ⟨x.bv⟩)⟩) := by
+      some (.returned ⟨⟨owner.lane, owner.ticket, ⟨ticket⟩, arg⟩, replyDraw answer⟩) := by
   obtain ⟨act, obs⟩ := l
   cases obs <;> simp only [directReply, reduceCtorEq] at read
   case returnSite reply =>
@@ -143,9 +140,9 @@ theorem cursorFor_draw_positions {A : ABI} {p : Nat} (owner : Activation p) (lab
     (right : (cursorFor owner labels)[j]? = some ⟨DrawSite, argR, answerR, ticketR⟩) :
     ∃ a b : Nat, a < b ∧
       (labels.map Label.drawEvent)[a]? =
-        some (some (.returned ⟨⟨owner.lane, owner.ticket, ⟨ticketL⟩, argL⟩, answerL.map (fun x => ⟨x.bv⟩)⟩)) ∧
+        some (some (.returned ⟨⟨owner.lane, owner.ticket, ⟨ticketL⟩, argL⟩, replyDraw answerL⟩)) ∧
       (labels.map Label.drawEvent)[b]? =
-        some (some (.returned ⟨⟨owner.lane, owner.ticket, ⟨ticketR⟩, argR⟩, answerR.map (fun x => ⟨x.bv⟩)⟩)) := by
+        some (some (.returned ⟨⟨owner.lane, owner.ticket, ⟨ticketR⟩, argR⟩, replyDraw answerR⟩)) := by
   obtain ⟨a, b, x, y, ordered, atX, atY, replyX, replyY⟩ :=
     filterMap_two_positions (directReply owner) labels order left right
   refine ⟨a, b, ordered, ?_, ?_⟩

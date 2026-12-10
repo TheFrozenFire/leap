@@ -24,6 +24,9 @@ abbrev MessageKind.Msg : MessageKind → Type
   | .task => Kernel.parse.checkers.Task
   | .result => WorkerValue
 
+/-- What a checking thread runs: the start closure `spawn` moves to it, and the pool it serves. -/
+abbrev ThreadStart := Kernel.parse.checkers.Checkers.start.closure × Kernel.parse.checkers.Checkers
+
 inductive EndRole where
   | sender | receiver
   deriving DecidableEq

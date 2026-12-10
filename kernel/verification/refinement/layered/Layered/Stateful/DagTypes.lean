@@ -224,10 +224,12 @@ theorem checkpoint_body_to_checkpoint_after_flush {inp inp' : parse.Input}
       | .Err e => r = .Err e ∧ inp' = inp1 ∧ q₁ = rest
       | .Ok () =>
           ∃ a drawAns ticket q₂,
-            parse.transaction.CHECKPOINTS = .ok a ∧
-            q₁ = ⟨.draw_parse_transaction_Input_checkpoint, a, drawAns, ticket⟩ :: q₂ ∧
-            (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint_after_flush inp1 drawAns).eval
-              (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint_after_flush inp1 drawAns).entry q₂ =
+            parse.transaction.CHECKPOINTS = .ok a.1 ∧
+            q₁ = ⟨.atomicUpdate, a, drawReply drawAns, ticket⟩ :: q₂ ∧
+            (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint_after_flush inp1
+              (drawAns.map (fun v => ⟨v.toBitVec⟩))).eval
+              (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint_after_flush inp1
+                (drawAns.map (fun v => ⟨v.toBitVec⟩))).entry q₂ =
               .ok ((r, inp'), rest) := by
   sorry
 

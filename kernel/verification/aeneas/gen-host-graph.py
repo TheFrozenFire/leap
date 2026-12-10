@@ -499,7 +499,7 @@ def emit_instructions(bodies, sites):
         ("mutexLock (m : MutexKind)", f".mutexLock m => {mutex}.Mutex m.Value",
          f".mutexLock m => core.result.Result ({mutex}.MutexGuard m.Value) "
          f"(std.sync.poison.PoisonError ({mutex}.MutexGuard m.Value))", f".mutexLock _, m => {mutex}.Mutex.lock m"),
-        ("mutexUnlock (k : PageRecordKind)", f".mutexUnlock k => {mutex}.MutexGuard (storage.page_cache.Residents k.Elem)",
+        ("mutexUnlock (m : MutexKind)", f".mutexUnlock m => {mutex}.MutexGuard m.Value",
          ".mutexUnlock _ => Unit", ".mutexUnlock _, g => storage.page_cache.unlock g"),
     ):
         ctors.append("  | " + ctor)
@@ -666,12 +666,16 @@ MODULE_ENTRIES = [
 ]
 
 
+# The closure a checking thread runs (`threadEntryCode`): `spawn`'s `closure_1` calls it on the thread `spawn` starts.
+THREAD_START = "parse.checkers.Checkers.start.closure.Insts.CoreOpsFunctionFnOnceTupleCheckersTuple.call_once"
+
+
 def site_reaching(bodies):
     """The functions on `Call` paths that reach a host site, below the whole-function sites, and the call graph."""
     graph = callees(bodies)
     calls = (ROOT / "src/LeapRefinement/EndStatement/Calls.lean").read_text()
-    # The work the checking pool runs (`workerEntryCode`) is called only by the opaque pool.
-    roots = sorted(n for n in set(re.findall(r"Kernel\.([\w.]+)", calls)) | {"parse.Work.run"} | set(MODULE_ENTRIES)
+    # A checking thread's start closure (`threadEntryCode`) runs on the lane `spawn` starts, which no body calls.
+    roots = sorted(n for n in set(re.findall(r"Kernel\.([\w.]+)", calls)) | {THREAD_START} | set(MODULE_ENTRIES)
                    if n in bodies)
     barrier = {"nbe.Store.size", "snapshot.pages.decoded_bytes", "storage.page_cache.unlock"}
     reach, stack = set(), list(roots)
@@ -920,15 +924,16 @@ def session_sources():
 
 
 def emit_unreached(header, bodies):
-    """`unreached` from the statement's entries: the session dispatch, the worker program and the module dispatch as
-    Lean constants, and the kernel functions they run (every function `sessionEntryCode` dispatches to, the pool's
-    work and the module entries), each of which must be a generated function. A control root reaches one item."""
+    """`unreached` from the statement's entries: the session dispatch, the thread program and the module dispatch as
+    Lean constants, and the kernel functions they run (every function `sessionEntryCode` dispatches to, a checking
+    thread's start closure and the module entries), each of which must be a generated function. A control root reaches
+    one item."""
     check_unused_table()
-    roots = sorted(session_sources() | {"parse.Work.run"} | set(MODULE_ENTRIES))
+    roots = sorted(session_sources() | {THREAD_START} | set(MODULE_ENTRIES))
     missing = [n for n in roots if n not in bodies]
     if missing:
         raise ValueError(f"statement roots that are no generated function: {missing}")
-    dispatches = ["Leap.EndStatement.sessionEntryCode", "Leap.Host.Occurrence.workerEntryCode",
+    dispatches = ["Leap.EndStatement.sessionEntryCode", "Leap.Host.Occurrence.threadEntryCode",
                   "Leap.EndStatement.armEquation"]
     # The opaque items are FunsExternal's, which declares them at the root.
     unused = ", ".join(UNUSED)
