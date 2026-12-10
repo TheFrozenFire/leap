@@ -861,6 +861,85 @@ def MeaningMatchesState (st : HostState) (ms : InputId → Meaning) : Prop :=
   (∀ iid, st.nextInputId ≤ iid → ms iid = defaultMeaning) ∧
   (∀ iid, (ms iid).name 0#u32 = some .anonymous ∧ (ms iid).level 0#u32 = some .zero)
 
+private theorem meaning_le_refl (m : Meaning) : m ≤ m :=
+  ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩
+
+private theorem hostSim_frameUpdateInput {pre post : HostState}
+    {k : InputId → Model.K} {g : InputId → RepGhost} {tids : InputId → List TokenId}
+    {ownerOf : Nat → U64} {ctr : InputId → Nat} {iid : InputId} {inp inp' : parse.Input}
+    (hsim : HostSim pre k g tids ownerOf ctr)
+    (hinp : pre.inputs iid = some inp)
+    (hf : FrameUpdateInput pre post iid inp')
+    (hinv' : if (k iid).failed then RepFailed inp' (k iid) (g iid) (ctr iid)
+             else Rep inp' (k iid) (g iid) (ctr iid)) :
+    HostSim post k g tids ownerOf ctr := by
+  obtain ⟨hinputs, hnext, htok, hnte, hact, hown, -⟩ := hf
+  refine ⟨fun j hj => ?_, fun j x hx => ?_, hsim.allInv, ⟨?_, ?_, ?_, ?_⟩⟩
+  · rw [hnext] at hj
+    obtain ⟨h1, h2, h3, h4, h5, h6⟩ := hsim.freshInputs j hj
+    have hne : j ≠ iid := by rintro rfl; rw [h1] at hinp; cases hinp
+    exact ⟨by simp only [hinputs j, hne, ↓reduceIte, h1], by rw [hact]; exact h2, h3, h4, h5, h6⟩
+  · rw [hinputs j] at hx
+    by_cases hj : j = iid
+    · subst hj; simp only [↓reduceIte, Option.some.injEq] at hx; subst hx; exact hinv'
+    · simp only [hj, ↓reduceIte] at hx; exact hsim.liveInv j x hx
+  · rw [hnte]; exact hsim.tokens.ownerInj
+  · intro tid cp hcp
+    rw [htok] at hcp
+    obtain ⟨oid, h1, h2, h3, h4⟩ := hsim.tokens.liveTokens tid cp hcp
+    exact ⟨oid, by rw [hnte]; exact h1, h2, by rw [hown]; exact h3, h4⟩
+  · intro tid oid hoid
+    rw [hown] at hoid
+    obtain ⟨cp, h1, h2, h3⟩ := hsim.tokens.tokenIdsMatch tid oid hoid
+    exact ⟨cp, by rw [htok]; exact h1, h2, by rw [hnte]; exact h3⟩
+  · intro j x hx
+    rw [hinputs j] at hx
+    have hex : ∃ y, pre.inputs j = some y := by
+      by_cases hj : j = iid
+      · subst hj; exact ⟨inp, hinp⟩
+      · simp only [hj, ↓reduceIte] at hx; exact ⟨x, hx⟩
+    obtain ⟨y, hy⟩ := hex
+    obtain ⟨h1, h2, h3, h4⟩ := hsim.tokens.inputMarks j y hy
+    exact ⟨by rw [hact]; exact h1, by rw [hact]; exact h2, by rw [hact, hnte]; exact h3,
+      fun pos oid m hp hm => by
+        rw [hact] at hp
+        obtain ⟨a, b, c⟩ := h4 pos oid m hp hm
+        exact ⟨a, b, fun cp hcp => c cp (by rw [← htok]; exact hcp)⟩⟩
+
+private theorem msPre_eq_of_pre_input {c : Call} {st pre : HostState} {obs : HostObs c}
+    {msPre : InputId → Meaning} {iid : InputId} {inp : parse.Input}
+    (hframe : HostFrameBetween st obs pre) (hms : MeaningMatchesState st msPre)
+    (hinp : pre.inputs iid = some inp) : msPre iid = meaningOfInput inp := by
+  have h1 := hframe.1 iid
+  rw [hinp] at h1
+  split at h1
+  · cases h1
+  · exact hms.1 iid inp h1.symm
+
+private theorem stepMeaningPost_other_of_frame {c : Call} {st pre post : HostState} {obs : HostObs c}
+    {msPre : InputId → Meaning} {iid j : InputId} {inp' : parse.Input}
+    (hframe : HostFrameBetween st obs pre) (hms : MeaningMatchesState st msPre)
+    (hf : FrameUpdateInput pre post iid inp') (hne : j ≠ iid) :
+    stepMeaningPost msPre post j = msPre j := by
+  unfold stepMeaningPost
+  rw [hf.1 j, ite_eq_right hne]
+  cases hp : pre.inputs j with
+  | none => rfl
+  | some x => exact (msPre_eq_of_pre_input hframe hms hp).symm
+
+private theorem stepMeaningPost_eq_of_same_meaning {c : Call} {st pre post : HostState} {obs : HostObs c}
+    {msPre : InputId → Meaning} {iid : InputId} {inp inp' : parse.Input}
+    (hframe : HostFrameBetween st obs pre) (hms : MeaningMatchesState st msPre)
+    (hinp : pre.inputs iid = some inp) (hf : FrameUpdateInput pre post iid inp')
+    (hmeq : meaningOfInput inp' = meaningOfInput inp) :
+    stepMeaningPost msPre post = msPre := by
+  funext j
+  by_cases hj : j = iid
+  · subst hj
+    unfold stepMeaningPost
+    rw [hf.1 j]; simp only [↓reduceIte, hmeq, ← msPre_eq_of_pre_input hframe hms hinp]
+  · exact stepMeaningPost_other_of_frame hframe hms hf hj
+
 theorem stepGraph_sim_newInput {st : HostState} {ev : CallEvent}
     {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
     {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat}
@@ -869,7 +948,79 @@ theorem stepGraph_sim_newInput {st : HostState} {ev : CallEvent}
     (hsim : HostSim st k g tids ownerOf ctr) (hms : MeaningMatchesState st msPre)
     (hstep : StepGraph st ev) :
     StepSimPost st ev msPre (stepMeaningPost msPre ev.post) k g tids ownerOf ctr := by
-  sorry
+  rcases ev with ⟨c, pre, ret, post, obs⟩
+  dsimp only at hcall
+  subst hcall
+  obtain ⟨hframe, inp', hnew, hret, hinputs, hnext, htok, hnte, hact, hown, -⟩ := hstep
+  dsimp only at hframe
+  have hsimPre := hostSim_frame_between hsim hframe
+  set id0 := pre.nextInputId
+  let g' : InputId → RepGhost := fun j => if j = id0 then ⟨fun _ => none, []⟩ else g j
+  have hfresh0 := hsimPre.freshInputs id0 (Nat.le_refl _)
+  have hgMarks : ∀ j, (g' j).marks = (g j).marks := by
+    intro j; dsimp only [g']
+    split
+    · rename_i hj; subst hj; exact hfresh0.2.2.2.1.symm
+    · rfl
+  have hmsEq : stepMeaningPost msPre post = msPre := by
+    funext j
+    unfold stepMeaningPost
+    rw [hinputs j]
+    by_cases hj : j = id0
+    · subst hj
+      simp only [↓reduceIte]
+      rw [meaningOfInput_new hnew, hms.2.1 id0 (by rw [← hframe.2.1])]
+    · simp only [hj, ↓reduceIte]
+      cases hp : pre.inputs j with
+      | none => rfl
+      | some x => exact (msPre_eq_of_pre_input hframe hms hp).symm
+  have hsimPost : HostSim post k g' tids ownerOf ctr := by
+    refine ⟨fun j hj => ?_, fun j x hx => ?_, hsimPre.allInv, ⟨?_, ?_, ?_, ?_⟩⟩
+    · rw [hnext] at hj
+      have hj' : id0 ≤ j := Nat.le_of_succ_le hj
+      have hne : j ≠ id0 := Nat.ne_of_gt hj
+      obtain ⟨h1, h2, h3, h4, h5, h6⟩ := hsimPre.freshInputs j hj'
+      exact ⟨by simp only [hinputs j, hne, ↓reduceIte, h1], by rw [hact]; exact h2, h3,
+        by rw [hgMarks]; exact h4, h5, h6⟩
+    · rw [hinputs j] at hx
+      by_cases hj : j = id0
+      · subst hj
+        simp only [↓reduceIte, Option.some.injEq] at hx
+        subst hx
+        rw [hfresh0.2.2.1, hfresh0.2.2.2.2.2]
+        dsimp only [Model.K.init, g']
+        simp only [↓reduceIte, Bool.false_eq_true]
+        exact rep_init (ctr := 0) hnew
+      · simp only [hj, ↓reduceIte] at hx
+        dsimp only [g']; simp only [hj, ↓reduceIte]
+        exact hsimPre.liveInv j x hx
+    · rw [hnte]; exact hsimPre.tokens.ownerInj
+    · intro tid cp hcp
+      rw [htok] at hcp
+      obtain ⟨oid, h1, h2, h3, h4⟩ := hsimPre.tokens.liveTokens tid cp hcp
+      exact ⟨oid, by rw [hnte]; exact h1, h2, by rw [hown]; exact h3, h4⟩
+    · intro tid oid hoid
+      rw [hown] at hoid
+      obtain ⟨cp, h1, h2, h3⟩ := hsimPre.tokens.tokenIdsMatch tid oid hoid
+      exact ⟨cp, by rw [htok]; exact h1, h2, by rw [hnte]; exact h3⟩
+    · intro j x hx
+      rw [hinputs j] at hx
+      by_cases hj : j = id0
+      · subst hj
+        rw [hact, hfresh0.2.1, hfresh0.2.2.2.2.1, hgMarks, hfresh0.2.2.2.1]
+        exact ⟨rfl, rfl, (fun _ h => nomatch h), (fun _ _ _ h => nomatch h)⟩
+      · simp only [hj, ↓reduceIte] at hx
+        obtain ⟨h1, h2, h3, h4⟩ := hsimPre.tokens.inputMarks j x hx
+        dsimp only [g']; simp only [hj, ↓reduceIte]
+        exact ⟨by rw [hact]; exact h1, by rw [hact]; exact h2, by rw [hact, hnte]; exact h3,
+          fun pos oid m hp hm => by
+            rw [hact] at hp
+            obtain ⟨a, b, c⟩ := h4 pos oid m hp hm
+            exact ⟨a, b, fun cp hcp => c cp (by rw [← htok]; exact hcp)⟩⟩
+  refine ⟨k, g', tids, ownerOf, ctr, hsimPost, fun _ => Nat.le_refl _, fun _ _ => rfl, fun _ _ => rfl,
+    fun i j => by simp [ModelEventSim, Call.targetInput], ?_, hgMarks, fun j _ => hgMarks j⟩
+  rw [hmsEq]
+  exact ⟨trivial, trivial, fun _ _ => meaning_le_refl _, fun _ _ => rfl, trivial, trivial⟩
 
 theorem stepGraph_sim_builders {st : HostState} {ev : CallEvent}
     {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
@@ -894,7 +1045,105 @@ theorem stepGraph_sim_inspect {st : HostState} {ev : CallEvent}
     (hsim : HostSim st k g tids ownerOf ctr) (hms : MeaningMatchesState st msPre)
     (hstep : StepGraph st ev) :
     StepSimPost st ev msPre (stepMeaningPost msPre ev.post) k g tids ownerOf ctr := by
-  sorry
+  rcases ev with ⟨c, pre, ret, post, obs⟩
+  dsimp only at hcall
+  subst hcall
+  obtain ⟨hframe, inp, hinp, hop, hf⟩ := hstep
+  have hsimPre := hostSim_frame_between hsim hframe
+  have hlive := hsimPre.liveInv iid inp hinp
+  have hsimPost := hostSim_frameUpdateInput hsimPre hinp hf hlive
+  have hmsEq : stepMeaningPost msPre post = msPre :=
+    stepMeaningPost_eq_of_same_meaning hframe hms hinp hf rfl
+  have hmsIid : msPre iid = meaningOfInput inp := msPre_eq_of_pre_input hframe hms hinp
+  have hp : RepPhysFailed inp (g iid).rows := by
+    split at hlive
+    · exact hlive.2.2.1
+    · exact hlive.2.2.1.core
+  refine ⟨k, g, tids, ownerOf, ctr, hsimPost, fun _ => Nat.le_refl _, fun _ _ => rfl, fun _ _ => rfl,
+    ?_, ?_, fun _ => rfl, fun _ _ => rfl⟩
+  · intro i j
+    by_cases hj : j = iid
+    · subst hj
+      cases op with
+      | getDecl rawName =>
+        cases ret with
+        | Err _ => simp [ModelEventSim, Call.targetInput]
+        | Ok rawRow =>
+          simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
+          have hmsNext : (if i + 1 ≤ i then msPre else stepMeaningPost msPre post) j = meaningOfInput inp := by
+            rw [ite_eq_right (by omega), hmsEq, hmsIid]
+          rw [hmsNext]
+          refine ⟨trivial, trivial, ?_⟩
+          cases hfail : (k j).failed with
+          | false =>
+            simp only [hfail, Bool.false_eq_true, ↓reduceIte] at hlive
+            obtain ⟨nm, hdn, row, hmem, hden, hnm⟩ := get_decl_rep_sim hlive hop
+            refine ⟨nm, eraseQuotMetaRow row, (meaningOfInput_name_iff hp).mpr hdn,
+              meaningOfInput_readRow_of_denotes hp hden, hnm, ?_, fun _ => ⟨row, hmem, hnm⟩⟩
+            intro r hr hrnm
+            obtain ⟨h, raw', hraw', hden'⟩ := hlive.2.2.2.1.complete r hr
+            have hdh : DenotesName inp h nm := by
+              rw [← hrnm, ← hlive.2.2.2.1.envRows.names h raw' hraw']; exact hden'.name
+            have hhit := (env_get_rows hlive.2.2.2.1.envRows rawName rawRow).mp hop
+            rw [DenotesName.inj hp.keys hdh hdn, hhit] at hraw'
+            cases Option.some.inj hraw'
+            have h1 := meaningOfInput_readRow_of_denotes hp hden
+            have h2 := meaningOfInput_readRow_of_denotes hp hden'
+            exact Option.some.inj (h1.symm.trans h2)
+          | true =>
+            simp only [hfail, ↓reduceIte] at hlive
+            obtain ⟨nm, row, hdn, hden, hnm, hall⟩ := get_decl_failed_sim hlive hop
+            refine ⟨nm, eraseQuotMetaRow row, (meaningOfInput_name_iff hp).mpr hdn,
+              meaningOfInput_readRow_of_denotes hp hden, hnm, ?_, fun h => by cases h⟩
+            intro r hr hrnm
+            have h1 := meaningOfInput_readRow_of_denotes hp hden
+            have h2 := meaningOfInput_readRow_of_denotes hp (hall r hr hrnm)
+            exact Option.some.inj (h1.symm.trans h2)
+      | _ => simp [ModelEventSim, Call.targetInput]
+    · simp only [ModelEventSim, Call.targetInput, ne_eq, Option.some.injEq, Ne.symm hj,
+        not_false_eq_true, ↓reduceIte]
+      exact ⟨trivial, trivial⟩
+  · rw [hmsEq]
+    refine ⟨trivial, ?_, fun _ _ => meaning_le_refl _, fun _ _ => rfl, trivial, trivial⟩
+    cases op with
+    | nameKey h =>
+      simp only [InspectionAgrees, hmsIid]
+      obtain ⟨hcell, hlt⟩ := name_key_phys_sim hp hop
+      obtain ⟨nm, hdn⟩ := denotesName_total_of_wf hp.keys hlt
+      refine ⟨nm, (meaningOfInput_readNameKey_iff hp).mpr ?_, (meaningOfInput_name_iff hp).mpr hdn⟩
+      cases hdn with
+      | root hc => rw [hcell] at hc; cases hc; rfl
+      | str hc hs hp' => rw [hcell] at hc; cases hc; exact ⟨_, _, hp', hs, rfl⟩
+      | num hc hp' => rw [hcell] at hc; cases hc; exact ⟨_, hp', rfl⟩
+    | getLevel h =>
+      simp only [InspectionAgrees, hmsIid]
+      obtain ⟨hcell, -⟩ := get_level_phys_sim hp hop
+      obtain ⟨lv, hdl⟩ := denotesLevel_total_of_wf hp (hp.terms.levels.mem.some_lt hcell)
+      refine ⟨lv, (meaningOfInput_readUniv_iff hp).mpr ?_, (meaningOfInput_level_iff hp).mpr hdl⟩
+      cases hdl with
+      | zero hc => rw [hcell] at hc; cases hc; rfl
+      | param hc hn => rw [hcell] at hc; cases hc; exact ⟨_, hn, rfl⟩
+      | succ hc ha => rw [hcell] at hc; cases hc; exact ⟨_, ha, rfl⟩
+      | max hc ha hb => rw [hcell] at hc; cases hc; exact ⟨_, _, ha, hb, rfl⟩
+      | imax hc ha hb => rw [hcell] at hc; cases hc; exact ⟨_, _, ha, hb, rfl⟩
+    | getNode h =>
+      simp only [InspectionAgrees, hmsIid]
+      obtain ⟨hcell, -⟩ := get_node_phys_sim hp hop
+      obtain ⟨tm, hdt⟩ := denotesTerm_total_of_wf hp (termCell_some_lt hp.terms.store.terms.store.packed hcell)
+      refine ⟨tm, (meaningOfInput_readNode_iff hp).mpr ?_, (meaningOfInput_term_iff hp).mpr hdt⟩
+      cases hdt with
+      | bound hc => rw [hcell] at hc; cases hc; rfl
+      | free hc => rw [hcell] at hc; cases hc; rfl
+      | sort hc hl => rw [hcell] at hc; cases hc; exact ⟨_, hl, rfl⟩
+      | const hc hn hls => rw [hcell] at hc; cases hc; exact ⟨_, _, hn, hls, rfl⟩
+      | app hc hf' ha => rw [hcell] at hc; cases hc; exact ⟨_, _, hf', ha, rfl⟩
+      | lam hc hd hb => rw [hcell] at hc; cases hc; exact ⟨_, _, hd, hb, rfl⟩
+      | pi hc hd hb => rw [hcell] at hc; cases hc; exact ⟨_, _, hd, hb, rfl⟩
+      | letE hc hty hv hb => rw [hcell] at hc; cases hc; exact ⟨_, _, _, hty, hv, hb, rfl⟩
+      | proj hc hn ha => rw [hcell] at hc; cases hc; exact ⟨_, _, hn, ha, rfl⟩
+      | natLit hc => rw [hcell] at hc; cases hc; rfl
+      | strLit hc => rw [hcell] at hc; cases hc; rfl
+    | _ => simp only [InspectionAgrees]
 
 /-- Both `ViewCallOp` arms (`declarationName`, `displayName`) under `ViewsIdle` (`rep_view_op_idle`). -/
 theorem stepGraph_sim_viewOp {st : HostState} {ev : CallEvent}
@@ -905,7 +1154,73 @@ theorem stepGraph_sim_viewOp {st : HostState} {ev : CallEvent}
     (hsim : HostSim st k g tids ownerOf ctr) (hms : MeaningMatchesState st msPre)
     (hstep : StepGraph st ev) :
     StepSimPost st ev msPre (stepMeaningPost msPre ev.post) k g tids ownerOf ctr := by
-  sorry
+  rcases ev with ⟨c, pre, ret, post, obs⟩
+  dsimp only at hcall
+  subst hcall
+  obtain ⟨hframe, inp, inp', hinp, hop, hf⟩ := hstep
+  have hsimPre := hostSim_frame_between hsim hframe
+  have hlive := hsimPre.liveInv iid inp hinp
+  have hmarks : RepMarks inp (k iid) (g iid) (ctr iid) := by
+    split at hlive
+    · exact hlive.2.2.2.2.1
+    · exact hlive.2.2.2.2.1
+  have heq : inp' = inp := rep_view_op_idle hmarks.views hop
+  subst heq
+  have hsimPost := hostSim_frameUpdateInput hsimPre hinp hf hlive
+  have hmsEq : stepMeaningPost msPre post = msPre :=
+    stepMeaningPost_eq_of_same_meaning hframe hms hinp hf rfl
+  refine ⟨k, g, tids, ownerOf, ctr, hsimPost, fun _ => Nat.le_refl _, fun _ _ => rfl, fun _ _ => rfl,
+    fun i j => by unfold ModelEventSim; split <;> exact ⟨rfl, rfl⟩, ?_, fun _ => rfl, fun _ _ => rfl⟩
+  rw [hmsEq]
+  exact ⟨trivial, trivial, fun _ _ => meaning_le_refl _, fun _ _ => rfl, trivial, trivial⟩
+
+private theorem release_checking_memory_err_eq {s s' : parse.Input} {e : error_ast.Error error.Diagnostic}
+    (h : parse.Input.release_checking_memory s = .ok (.Err e, s')) : s' = s := by
+  unfold parse.Input.release_checking_memory at h
+  obtain ⟨r, -, h⟩ := bind_eq_ok h
+  cases r with
+  | Err _ => exact (Prod.mk.inj (Result.ok_injective h)).2.symm
+  | Ok _ =>
+    simp only at h
+    obtain ⟨b, -, h⟩ := bind_eq_ok h
+    split at h
+    · obtain ⟨_, -, h⟩ := bind_eq_ok h
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      cases (Prod.mk.inj (Result.ok_injective h)).1
+    · obtain ⟨_, -, h⟩ := bind_eq_ok h
+      exact (Prod.mk.inj (Result.ok_injective h)).2.symm
+
+private theorem release_checking_memory_ok_shape {s s' : parse.Input}
+    (hu : InputUnpacked s)
+    (h : parse.Input.release_checking_memory s = .ok (.Ok (), s')) :
+    s.transaction_failed = false ∧ s' = { s with stores := s'.stores } := by
+  unfold parse.Input.release_checking_memory at h
+  obtain ⟨r, hr, h⟩ := bind_eq_ok h
+  cases r with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok _ =>
+    have htf : s.transaction_failed = false := by
+      unfold parse.transaction.Input.transaction_ready at hr
+      cases hflag : s.transaction_failed with
+      | false => rfl
+      | true =>
+        rw [hflag] at hr; simp only [↓reduceIte] at hr
+        obtain ⟨_, -, hr⟩ := bind_eq_ok hr
+        cases Result.ok_injective hr
+    simp only at h
+    obtain ⟨b, -, h⟩ := bind_eq_ok h
+    split at h
+    · obtain ⟨i, hi, h⟩ := bind_eq_ok h
+      obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      have hfr := Layered.Session.release_loop_frame s 0#usize i hi
+      have hui : InputUnpacked i := by
+        have h0 : InputUnpacked { i with stores := s.stores } := by rw [hfr]; exact hu
+        exact h0
+      obtain rfl : i = s1 := (trim_decoded_pages_unpacked arcGetMutLaw hui hs1).symm
+      exact ⟨htf, by rw [← hfr]⟩
+    · obtain ⟨_, -, h⟩ := bind_eq_ok h
+      cases (Prod.mk.inj (Result.ok_injective h)).1
 
 theorem stepGraph_sim_memory {st : HostState} {ev : CallEvent}
     {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
@@ -914,7 +1229,84 @@ theorem stepGraph_sim_memory {st : HostState} {ev : CallEvent}
     (hsim : HostSim st k g tids ownerOf ctr) (hms : MeaningMatchesState st msPre)
     (hstep : StepGraph st ev) :
     StepSimPost st ev msPre (stepMeaningPost msPre ev.post) k g tids ownerOf ctr := by
-  sorry
+  rcases ev with ⟨c, pre, ret, post, obs⟩
+  cases c with
+  | takeRelease iid =>
+    obtain ⟨hframe, inp, inp', hinp, hop, hf⟩ := hstep
+    have hsimPre := hostSim_frame_between hsim hframe
+    have hlive := hsimPre.liveInv iid inp hinp
+    have htr := rep_take_large_checking_release (k := k iid) (g := g iid) (ctr := ctr iid) hop
+    have hlive' : if (k iid).failed then RepFailed inp' (k iid) (g iid) (ctr iid)
+                  else Rep inp' (k iid) (g iid) (ctr iid) := by
+      cases hfk : (k iid).failed with
+      | true => simp only [hfk, ↓reduceIte] at hlive ⊢; exact htr.2 hlive
+      | false => simp only [hfk, Bool.false_eq_true, ↓reduceIte] at hlive ⊢; exact htr.1 hlive
+    have hshape : inp' = { inp with large_checking_release := false } := by
+      unfold parse.Input.take_large_checking_release core.mem.take Bool.Insts.CoreDefaultDefault at hop
+      simp only [core.default.DefaultBool.default, bind_ok] at hop
+      exact (Prod.mk.inj (Result.ok_injective hop)).2.symm
+    have hmeq : meaningOfInput inp' = meaningOfInput inp := by
+      have hp : RepPhysFailed inp (g iid).rows := by
+        split at hlive
+        · exact hlive.2.2.1
+        · exact hlive.2.2.1.core
+      have hp' : RepPhysFailed inp' (g iid).rows := by
+        split at hlive'
+        · exact hlive'.2.2.1
+        · exact hlive'.2.2.1.core
+      exact meaningOfInput_eq_of_mutual_arenasExtend hp' hp
+        (by rw [hshape]; exact ArenasExtend.refl inp)
+        (by rw [hshape]; exact ArenasExtend.refl inp)
+    have hsimPost := hostSim_frameUpdateInput hsimPre hinp hf hlive'
+    have hmsEq := stepMeaningPost_eq_of_same_meaning hframe hms hinp hf hmeq
+    refine ⟨k, g, tids, ownerOf, ctr, hsimPost, fun _ => Nat.le_refl _, fun _ _ => rfl, fun _ _ => rfl,
+      fun i j => by unfold ModelEventSim; split <;> exact ⟨rfl, rfl⟩, ?_, fun _ => rfl, fun _ _ => rfl⟩
+    rw [hmsEq]
+    exact ⟨trivial, trivial, fun _ _ => meaning_le_refl _, fun _ _ => rfl, trivial, trivial⟩
+  | releaseMem iid =>
+    obtain ⟨hframe, inp, inp', hinp, hop, hf⟩ := hstep
+    have hsimPre := hostSim_frame_between hsim hframe
+    have hlive := hsimPre.liveInv iid inp hinp
+    have hpair : (if (k iid).failed then RepFailed inp' (k iid) (g iid) (ctr iid)
+                  else Rep inp' (k iid) (g iid) (ctr iid)) ∧
+                 meaningOfInput inp' = meaningOfInput inp := by
+      cases ret with
+      | Err e =>
+        have heq := release_checking_memory_err_eq hop
+        subst heq
+        exact ⟨hlive, rfl⟩
+      | Ok u =>
+        cases u
+        have hu : InputUnpacked inp := by
+          split at hlive
+          · exact hlive.2.2.1.unpacked
+          · exact hlive.2.2.1.core.unpacked
+        obtain ⟨htf, hshape⟩ := release_checking_memory_ok_shape hu hop
+        cases hfk : (k iid).failed with
+        | true =>
+          simp only [hfk, ↓reduceIte] at hlive
+          rw [hlive.1] at htf; cases htf
+        | false =>
+          simp only [hfk, Bool.false_eq_true, ↓reduceIte] at hlive ⊢
+          obtain ⟨hp', hc', -⟩ := rep_phys_releaseMem hlive.2.2.1 hlive.2.2.2.2.2.1 hop
+          have hrep' : Rep inp' (k iid) (g iid) (ctr iid) := by
+            obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := hlive
+            refine ⟨by rw [hshape]; exact h1, h2, hp', ?_, ?_, hc', ?_⟩
+            · rw [hshape]; reframe_rep h4 with [ArenasExtend.refl inp]
+            · rw [hshape]; reframe_rep h5 with [ArenasExtend.refl inp]
+            · rw [hshape]; reframe_rep h7 with [ArenasExtend.refl inp]
+          have hmeq : meaningOfInput inp' = meaningOfInput inp :=
+            meaningOfInput_eq_of_mutual_arenasExtend hp'.core hlive.2.2.1.core
+              (by rw [hshape]; exact ArenasExtend.refl inp)
+              (by rw [hshape]; exact ArenasExtend.refl inp)
+          exact ⟨hrep', hmeq⟩
+    have hsimPost := hostSim_frameUpdateInput hsimPre hinp hf hpair.1
+    have hmsEq := stepMeaningPost_eq_of_same_meaning hframe hms hinp hf hpair.2
+    refine ⟨k, g, tids, ownerOf, ctr, hsimPost, fun _ => Nat.le_refl _, fun _ _ => rfl, fun _ _ => rfl,
+      fun i j => by unfold ModelEventSim; split <;> exact ⟨rfl, rfl⟩, ?_, fun _ => rfl, fun _ _ => rfl⟩
+    rw [hmsEq]
+    exact ⟨trivial, trivial, fun _ _ => meaning_le_refl _, fun _ _ => rfl, trivial, trivial⟩
+  | _ => exact hcall.elim
 
 /-- Single-step `StepGraph` simulation assembling the 8 pure `Implementation.lift` arms
 (`strName`, `numName`, `level`, `node`, `inspect`, `viewOp`, `releaseMem`, `takeRelease`). The

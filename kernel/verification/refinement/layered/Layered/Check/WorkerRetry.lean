@@ -62,28 +62,4 @@ theorem worker_readback_store {rows G Δ G'} {en out : nbe.Engine}
       rw [empty] at lookup
       cases lookup
 
-/-- Authorization resumes the worker at the same readable cells. The map returned by
-the verifier is installed on the actual saved store, preserving the ghost for its locals. -/
-theorem worker_retry_writeback (vf : VerifierFrame)
-    {t out : term.Terms} {ev ctx rows} {s : nbe.Store} {op verdict vs back updated} {G : Ghost}
-    (hs : StoreOK t.u.levels t.scope) (hl : LevelArenaWF t.u.levels) (hi : InstOK t)
-    (envOK : EnvOK t ev ctx rows) (dead : ctx.live = false)
-    (known : nbe.Known.new ev ctx = Result.ok ctx.known)
-    (resolutions : KnownResolutions ev ctx ctx.known) (closed : DeclsClosed t ev)
-    (receipts : VerdictsOK t ev ctx s.native) (key : s.verdict_known = ctx.known)
-    (store : StoreInv (staticWorld t ev ctx ctx.known) G s ev)
-    (locals : ∀ lid, G.locals s.context.val lid = none)
-    (take : nbe.Store.verdicts s = Result.ok (vs, back))
-    (authorize : native.authorized t ev ctx vs op = Result.ok (verdict, out, updated)) :
-    let resumed := back updated
-    StoreOK out.u.levels out.scope ∧ LevelArenaWF out.u.levels ∧ InstOK out ∧
-    TermArenasEq out.scope t.scope ∧ arenaVals out.u.levels = arenaVals t.u.levels ∧
-    StorageSameFork t.scope out.scope ∧ SameFork t.u.levels out.u.levels ∧ EnvOK out ev ctx rows ∧ DeclsClosed out ev ∧
-    staticWorld out ev ctx ctx.known = staticWorld t ev ctx ctx.known ∧
-    resumed.generation = s.generation ∧ resumed.verdict_known = ctx.known ∧
-    HolderOK out ev resumed.verdict_known resumed.native ∧
-    StoreInv (staticWorld out ev ctx ctx.known) G resumed ev ∧
-    ∀ lid, G.locals resumed.context.val lid = none := by
-  sorry
-
 end Layered.Check

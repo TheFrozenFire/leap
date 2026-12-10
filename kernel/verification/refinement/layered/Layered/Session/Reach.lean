@@ -3,7 +3,10 @@ import Layered.Check.InputPrefix
 import Layered.Check.StorePool
 import Layered.Check.EntryPhysCore
 import Layered.Check.VerdictProvenance
-import Layered.Check.WorkerCertificate
+import Layered.Check.WorkerCalls
+import Layered.Check.CheckSoundness
+import Layered.Check.TermStep
+import Layered.Check.DeclDerivesCert
 import Layered.Check.NdjsonDeps
 import Layered.Check.Transaction
 import LeapRefinement.Session.Invariant
