@@ -1,5 +1,6 @@
 import Layered.Stateful.Query
 import Layered.Check.AddTypedFlat
+import Layered.Check.IntoDecl
 import Layered.Check.QuotientDeclareSound
 
 /-!
@@ -227,7 +228,40 @@ theorem valid_expr_denotes {s : parse.Input} {rows : U32 → Option env.Decl} {e
     (hp : RepPhysFailed s rows)
     (hcall : declaration.Input.valid_expr s e = .ok (.Ok ())) :
     ∃ tm, DenotesTerm s e tm := by
-  sorry
+  unfold declaration.Input.valid_expr at hcall
+  simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at hcall
+  obtain ⟨o, ho, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases o with
+  | none =>
+    simp only [core.option.Option.is_none, ↓reduceIte] at hcall
+    obtain ⟨err, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    cases Result.ok_injective hcall
+  | some v =>
+    unfold scope_backend.Storage.try_view_node at ho
+    simp only [lift, bind_ok] at ho
+    obtain ⟨p, hp0, ho⟩ := Leap.Refinement.Fixpoint.bind_eq_ok ho
+    cases p with
+    | none =>
+      simp only [core.option.Option.map] at ho
+      cases Result.ok_injective ho
+    | some pn =>
+      have hcell : Leap.EndStatement.arenaCell s.t.scope.packed e.val = some pn := by
+        rw [← arenaCell_of_try_get hp0]
+        simp [U32.cast_Usize_val_eq]
+      exact denotesTerm_total_of_wf hp
+        (lt_arenaLen_of_cell hp.terms.store.terms.store.packed hcell)
+
+/-- A list each of whose members has a `P`-related witness has a `Forall₂`-related list. -/
+private theorem exists_forall₂ {α β : Type} {P : α → β → Prop} :
+    ∀ (l : List α), (∀ q ∈ l, ∃ b, P q b) → ∃ l', List.Forall₂ P l l' := by
+  intro l
+  induction l with
+  | nil => intro _; exact ⟨[], List.Forall₂.nil⟩
+  | cons a tl ih =>
+    intro h
+    obtain ⟨b, hb⟩ := h a (by simp)
+    obtain ⟨l', hl'⟩ := ih (fun q hq => h q (by simp [hq]))
+    exact ⟨b :: l', List.Forall₂.cons hb hl'⟩
 
 /-- `declaration.Signature.into_decl` validates the declaration name, every universe parameter name
 (requiring no duplicates), and the type expression handle, producing a `Model.Signature` denoted by
@@ -240,7 +274,40 @@ theorem into_decl_denotes {s : parse.Input} {rows : U32 → Option env.Decl}
       DenotesDeclSig s raw sig ∧ DenotesSig s d sig ∧
       d.params.val.Nodup ∧ d.kind = kind ∧ d.unsafe_ = u ∧ d.«partial» = p ∧
       d.identity = none := by
-  sorry
+  unfold declaration.Signature.into_decl at hcall
+  obtain ⟨r, hr, h1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases r with
+  | Err _ => cases Result.ok_injective h1
+  | Ok u0 =>
+    cases u0
+    simp only at h1
+    obtain ⟨iter, hiter, h2⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h1
+    unfold SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter at hiter
+    cases Result.ok_injective hiter
+    obtain ⟨sres, hs, h3⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h2
+    cases sres with
+    | inl r1 =>
+      cases Result.ok_injective h3
+      obtain ⟨e, he⟩ := Layered.Check.into_decl_loop_err raw s u p _ _ hs
+      cases he
+    | inr t =>
+      rcases t with ⟨i, i1, b, b1⟩
+      cases Result.ok_injective h3
+      obtain ⟨hall, hnd, hty, rfl, rfl, rfl, rfl⟩ :=
+        Layered.Check.into_decl_loop_ok raw s u p _ _ _ _ _ hs
+      obtain ⟨nm, hnm⟩ := valid_name_denotes hp hr
+      have hpar : ∀ q ∈ raw.params.val, ∃ n, DenotesName s q n := by
+        intro q hq
+        obtain ⟨x, hx⟩ := hall q (by simpa [Layered.Check.sliceRest, alloc.vec.Vec.val] using hq)
+        have hlen : q.val < Leap.EndStatement.arenaLen s.env.names :=
+          lt_arenaLen_of_cell hp.keys.tables.1 hx
+        exact denotesName_total_of_wf hp.keys (by rw [← hp.keys.tables.2.2.1]; exact hlen)
+      obtain ⟨names, hnames⟩ := exists_forall₂ raw.params.val hpar
+      obtain ⟨x, hx⟩ := hty
+      obtain ⟨tm, htm⟩ := denotesTerm_total_of_wf hp
+        (termCell_some_lt hp.terms.store.terms.store.packed hx)
+      exact ⟨⟨nm, names, tm⟩, ⟨hnm, hnames, htm⟩, ⟨hnm, hnames, htm⟩, hnd,
+        rfl, rfl, rfl, rfl⟩
 
 /-! ### Shared failed-core invariant (`IndFailCore`, `stateful-layer-m3-inductive.md` §1.1) -/
 
