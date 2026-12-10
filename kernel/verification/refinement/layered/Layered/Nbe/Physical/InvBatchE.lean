@@ -1869,7 +1869,7 @@ private theorem absent_arguments_loop1_spec {W G Δ} {en : nbe.Engine}
                 n i5 v5 ty0 value hints b5 b6 o2 value body arity used rest (absent ||| i14) iter1 i6
                 en.packed en.extra en.decl_meta en.env absent' h
                 rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-                rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+                rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
                 (by omega) (hend1.trans hend) hpis' habs'
             · simp only [hb1, ↓reduceIte] at hs3
               cases Result.ok_injective hs3
@@ -1880,7 +1880,7 @@ private theorem absent_arguments_loop1_spec {W G Δ} {en : nbe.Engine}
                 n i5 v5 ty0 value hints b5 b6 o2 value body arity used rest absent iter1 i6
                 en.packed en.extra en.decl_meta en.env absent' h
                 rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-                rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+                rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
                 (by omega) (hend1.trans hend) hpis' habs
           · simp only [hb0, ↓reduceIte] at hs3
             cases Result.ok_injective hs3

@@ -50,7 +50,9 @@ theorem HeapAtStart.createLane {p : Nat} {h : WorkerHeap p} (hs : HeapAtStart h)
     simp only [Heap.allocate]
     rw [Heap.setEntry_away _ _ _ _ _ _ (.inl (Ne.symm hk))]
     exact hs.1 k other hk
-  · show (h.allocate .lane .threadLocal (ThreadLocal.initial p)).2.entry .lane other = none ∨ _
+  · show (h.allocate .lane .threadLocal (ThreadLocal.initial p)).2.entry .lane other = none ∨
+      (h.allocate .lane .threadLocal (ThreadLocal.initial p)).2.entry .lane other =
+        some ⟨.threadLocal, ThreadLocal.initial p⟩
     simp only [Heap.allocate]
     by_cases same : h.next .lane = other.serial
     · have : (⟨h.next .lane⟩ : ResourceId p .lane) = other := by cases other; cases same; rfl

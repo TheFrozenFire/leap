@@ -1895,8 +1895,14 @@ theorem iterToList_of_runs {I T : Type _} {inst : core.iter.traits.iterator.Iter
     simp [ih]
 
 /-- The end-of-input rejection becomes the error `read_exact` gives on an empty input. -/
-theorem into_io_eof : ∃ e, Kernel.flat.Rejection.into_io .Eof = ok e :=
-  ⟨_, rfl⟩
+theorem into_io_eof : ∃ e, Kernel.flat.Rejection.into_io .Eof = ok e := by
+  refine ⟨_, ?_⟩
+  unfold Kernel.flat.Rejection.into_io
+  simp only [core.array.Array.index, core.ops.index.IndexSlice, core.slice.index.SliceIndexRangeFullSlice,
+    core.slice.index.SliceIndexRangeFullSlice.index, Std.bind_ok, lift, Array.to_slice_mut, Array.make,
+    Std.Array.empty, Std.Array.to_slice, Shared0SliceU8.Insts.AllocIoReadRead.read_exact,
+    core.result.Result.unwrap_err]
+  simp
 
 /-- An observation of a backing reads the backing's bytes. -/
 theorem observe_read {mapped : _root_.flat.mapped.Mapped} {all : Slice U8} {aligned : Bool}
