@@ -4,6 +4,7 @@ import Layered.Check.Checker
 import Layered.Check.EnvOKSteps
 import Layered.Check.WorldPrefix
 import Layered.Nbe.Physical.WorldTransport
+import Layered.Stateful.Reframe
 
 /-!
 # The Engine Invariant across Term Store Writes
@@ -114,19 +115,37 @@ theorem _root_.Layered.Nbe.Physical.Inv.level_step (hF : NativeAuthorizedFrame) 
 /-- Changing the engine's binder depth or recursion depth keeps `Inv`. -/
 theorem _root_.Layered.Nbe.Physical.Inv.with_depths {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} (h : Inv W G Δ en)
     (d depth : U32) : Inv W G Δ { en with d := d, depth := depth } := by
-  sorry
+  have hw : WorldMatches W { en with d := d, depth := depth } :=
+    { h.world with
+      knownReserved := fun k what n en' hc hk => by
+        obtain ⟨e1, he1⟩ := engine_known_ok_of_fields (en1 := { en with d := d, depth := depth }) (en2 := en) rfl rfl hk
+        exact h.world.knownReserved k what n e1 hc he1
+      knownDecl := fun k what n en' hc hk => by
+        obtain ⟨e1, he1⟩ := engine_known_ok_of_fields (en1 := { en with d := d, depth := depth }) (en2 := en) rfl rfl hk
+        exact h.world.knownDecl k what n e1 hc he1 }
+  reframe h using [] with [hw]
 
 /-- Changing the engine's reduction budget keeps `Inv`. -/
 theorem _root_.Layered.Nbe.Physical.Inv.with_budget {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine}
     (h : Inv W G Δ en) (b : limits.Budget) : Inv W G Δ { en with budget := b } := by
-  sorry
+  have hw : WorldMatches W { en with budget := b } :=
+    { h.world with
+      knownReserved := fun k what n en' hc hk => by
+        obtain ⟨e1, he1⟩ := engine_known_ok_of_fields (en1 := { en with budget := b }) (en2 := en) rfl rfl hk
+        exact h.world.knownReserved k what n e1 hc he1
+      knownDecl := fun k what n en' hc hk => by
+        obtain ⟨e1, he1⟩ := engine_known_ok_of_fields (en1 := { en with budget := b }) (en2 := en) rfl rfl hk
+        exact h.world.knownDecl k what n e1 hc he1 }
+  reframe h using [] with [hw]
 
 theorem OuterOK.with_budget {rows : U32 → Option env.Decl} {en : nbe.Engine} (h : OuterOK rows en)
     (b : limits.Budget) : OuterOK rows { en with budget := b } := by
-  sorry
+  have hW : engineWorld { en with budget := b } = engineWorld en := engineWorld_congr rfl rfl rfl rfl
+  exact ⟨h.store, h.levels, h.inst, h.nodes, h.env, h.known, by rw [hW]; exact h.nat⟩
 
 theorem OuterOK.with_depths {rows : U32 → Option env.Decl} {en : nbe.Engine} (h : OuterOK rows en)
     (d depth : U32) : OuterOK rows { en with d := d, depth := depth } := by
-  sorry
+  have hW : engineWorld { en with d := d, depth := depth } = engineWorld en := engineWorld_congr rfl rfl rfl rfl
+  exact ⟨h.store, h.levels, h.inst, h.nodes, h.env, h.known, by rw [hW]; exact h.nat⟩
 
 end Layered.Check
