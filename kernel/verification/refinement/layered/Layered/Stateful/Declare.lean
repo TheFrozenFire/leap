@@ -166,6 +166,40 @@ def DenotesInstallInput (s : parse.Input) (rawRow : env.Decl) (val : Option U32)
         rawRow.identity = none ∧ val = some vh ∧ isThm = false
   | _ => False
 
+/-- An occupied cell of a well-formed arena sits below its length. -/
+private theorem lt_arenaLen_of_cell {α : Type} [Leap.EndStatement.ArenaRecord α]
+    {a : Kernel.verified_arena.Arena α} (hw : ArenaWF a) {i : Nat} {x : α}
+    (h : Leap.EndStatement.arenaCell a i = some x) : i < Leap.EndStatement.arenaLen a := by
+  by_contra hc
+  rw [hw.past i (by omega)] at h
+  cases h
+
+/-- The name-key arena of a well-formed environment decodes every one of its cells: a key's parent
+slot is below it (`strParent`/`numParent`), so a strong induction on the index reaches `.Root`. -/
+private theorem nameKeyDenotes_of_tables {ev : env.Environment} (hk : NameKeysOK ev) :
+    ∀ (i : Nat) (n : U32) (k : env.NameKey), n.val = i →
+      Leap.EndStatement.arenaCell ev.name_keys n.val = some k →
+      ∃ nm, NameKeyDenotes (Leap.EndStatement.arenaCell ev.name_keys) n nm := by
+  intro i
+  induction i using Nat.strong_induction_on with
+  | _ i ih =>
+    intro n k hn hcell
+    have hlen : n.val < Leap.EndStatement.arenaLen ev.name_keys :=
+      lt_arenaLen_of_cell hk.tables.2.1 hcell
+    cases k with
+    | Root => exact ⟨.anonymous, .root hcell⟩
+    | Str p s =>
+      obtain ⟨str, hstr⟩ := hk.utf8 n.val p s hcell
+      have hp : p.val < i := by rw [← hn]; exact hk.strParent n.val p s hcell
+      obtain ⟨k', hcell'⟩ := hk.tables.2.1.cells p.val (by omega)
+      obtain ⟨nm, hnm⟩ := ih p.val hp p k' rfl hcell'
+      exact ⟨.str nm str, .str hcell hstr hnm⟩
+    | Num p kk =>
+      have hp : p.val < i := by rw [← hn]; exact hk.numParent n.val p kk hcell
+      obtain ⟨k', hcell'⟩ := hk.tables.2.1.cells p.val (by omega)
+      obtain ⟨nm, hnm⟩ := ih p.val hp p k' rfl hcell'
+      exact ⟨.num nm kk.val, .num hcell hnm⟩
+
 /-- `declaration.Input.valid_name` succeeds only on handles denoting a name in `s.env.names`. -/
 theorem valid_name_denotes {s : parse.Input} {rows : U32 → Option env.Decl} {nm : U32}
     (hp : RepPhysFailed s rows)

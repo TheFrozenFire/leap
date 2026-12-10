@@ -60,6 +60,7 @@ structure ImporterOK (entry : term.Terms) (i : error.Importer) : Prop where
   terms : ImportTermsOK i.target
   nodesKept : TermArenasExtend entry.scope i.target.scope
   levelsKept : ArenaExtends entry.u.levels i.target.u.levels
+  growth : TermArenaGrowth entry i.target
   mapKept : i.target.u.map.base.flat = entry.u.map.base.flat
   exprs : MemoBelow i.exprs (termLen i.target.scope)
   levels : MemoBelow i.levels (arenaLen i.target.u.levels)
@@ -231,7 +232,7 @@ theorem signatures_import_ok (hArc : ArcGetMutLaw) :
 theorem import_diag_terms_ok (hArc : ArcGetMutLaw) {e e' : error_ast.Error error.Diagnostic} {t' : term.Terms}
     (hc : ImportTermsOK entry) (h : error.ErrorDiagnostic.import e entry = Result.ok (e', t')) :
     ImportTermsOK t' ∧ TermArenasExtend entry.scope t'.scope ∧ ArenaExtends entry.u.levels t'.u.levels ∧
-      t'.u.map.base.flat = entry.u.map.base.flat := by
+      TermArenaGrowth entry t' ∧ t'.u.map.base.flat = entry.u.map.base.flat := by
   sorry
 
 theorem InputCore.importDiag (hArc : ArcGetMutLaw) {inp : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}

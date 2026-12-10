@@ -177,6 +177,55 @@ def piDoms : RawTerm → List RawTerm
   | .pi a b => a :: piDoms b
   | _ => []
 
+private theorem has_recursive_ctor_binders_decoded (t : term.Terms) :
+    ∀ (todo : alloc.vec.Vec U32) (ty : U32) (out : alloc.vec.Vec U32),
+      inductive.has_recursive_ctor_loop0_loop0 t todo ty = Result.ok out → TermStoreWF t.scope →
+      (∀ h ∈ todo.val, h ∈ out.val) ∧
+      (∀ raw, RawTermDenotes (termCell t.scope) ty raw → ∀ a ∈ piDoms raw,
+        ∃ h ∈ out.val, RawTermDenotes (termCell t.scope) h a) ∧
+      ((∀ x ∈ todo.val, ∃ raw, RawTermDenotes (termCell t.scope) x raw) →
+        (∃ raw, RawTermDenotes (termCell t.scope) ty raw) →
+        ∀ x ∈ out.val, ∃ raw, RawTermDenotes (termCell t.scope) x raw) := by
+  partial_induct inductive.has_recursive_ctor_loop0_loop0
+  intro loop ih todo ty out h hw
+  simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
+  obtain ⟨nv, hview, h⟩ := bind_eq_ok h
+  cases nv with
+  | Pi a b =>
+    obtain ⟨todo1, hpush, h⟩ := bind_eq_ok h
+    have vals := Layered.Nbe.vec_push hpush
+    obtain ⟨hkeep, hdoms, hdecoded⟩ := ih todo1 b out h hw
+    have readPi {raw} (hr : RawTermDenotes (termCell t.scope) ty raw) :
+        ∃ ra rb, raw = .pi ra rb ∧ RawTermDenotes (termCell t.scope) a ra ∧
+          RawTermDenotes (termCell t.scope) b rb := by
+      obtain ⟨n, hn⟩ := rawTermDenotes_cell hr
+      have hn' := view_node_cell hview hn
+      subst n
+      exact raw_inv hn hr
+    refine ⟨fun x hx => hkeep x (vals ▸ List.mem_append_left _ hx), ?_, ?_⟩
+    · intro raw hr dom hdom
+      obtain ⟨ra, rb, rfl, ha, hb⟩ := readPi hr
+      simp only [piDoms, List.mem_cons] at hdom
+      rcases hdom with rfl | hd
+      · exact ⟨a, hkeep a (by rw [vals]; simp), ha⟩
+      · exact hdoms rb hb dom hd
+    · intro hin hty
+      obtain ⟨raw, hr⟩ := hty
+      obtain ⟨ra, rb, _, ha, hb⟩ := readPi hr
+      refine hdecoded (fun x hx => ?_) ⟨rb, hb⟩
+      rw [vals, List.mem_append, List.mem_singleton] at hx
+      rcases hx with hx | rfl
+      · exact hin x hx
+      · exact ⟨ra, ha⟩
+  | _ =>
+    cases Result.ok_injective h
+    refine ⟨fun _ h => h, ?_, fun h _ => h⟩
+    intro raw hr dom hdom
+    cases raw <;> simp only [piDoms, List.not_mem_nil] at hdom
+    cases hr
+    have hn := view_node_cell hview ‹_›
+    simp only [reduceCtorEq, and_false, false_and, exists_false] at hn
+
 /-- The binder loop of `inductive::has_recursive_ctor` (`inductive.rs`) pushes a handle for every leading Π domain
 of the type it starts from, and keeps what it was given. -/
 theorem has_recursive_ctor_binders (t : term.Terms) :
@@ -185,7 +234,44 @@ theorem has_recursive_ctor_binders (t : term.Terms) :
       (∀ h ∈ todo.val, h ∈ out.val) ∧
       ∀ raw, RawTermDenotes (termCell t.scope) ty raw → ∀ a ∈ piDoms raw,
         ∃ h ∈ out.val, RawTermDenotes (termCell t.scope) h a := by
-  sorry
+  intro todo ty out h hw
+  obtain ⟨hkeep, hdoms, -⟩ := has_recursive_ctor_binders_decoded t todo ty out h hw
+  exact ⟨hkeep, hdoms⟩
+
+private theorem has_recursive_ctor_domains_decoded (t : term.Terms) :
+    ∀ (iter : core.slice.iter.Iter inductive.Ctor) (todo out : alloc.vec.Vec U32),
+      inductive.has_recursive_ctor_loop0 iter t todo = Result.ok out → TermStoreWF t.scope →
+      (∀ h ∈ todo.val, h ∈ out.val) ∧
+      (∀ c ∈ sliceRest iter, ∀ raw, RawTermDenotes (termCell t.scope) c.d.ty raw → ∀ a ∈ piDoms raw,
+        ∃ h ∈ out.val, RawTermDenotes (termCell t.scope) h a) ∧
+      ((∀ x ∈ todo.val, ∃ raw, RawTermDenotes (termCell t.scope) x raw) →
+        (∀ c ∈ sliceRest iter, ∃ raw, RawTermDenotes (termCell t.scope) c.d.ty raw) →
+        ∀ x ∈ out.val, ∃ raw, RawTermDenotes (termCell t.scope) x raw) := by
+  partial_induct inductive.has_recursive_ctor_loop0
+  intro loop ih iter todo out h hw
+  obtain ⟨⟨item, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  obtain ⟨hhead, htail⟩ := slice_next_rest hnext
+  cases hr : sliceRest iter with
+  | nil =>
+    simp only [hr, List.head?_nil] at hhead
+    subst item
+    cases Result.ok_injective h
+    exact ⟨fun _ h => h, by simp, fun h _ => h⟩
+  | cons c cs =>
+    simp only [hr, List.head?_cons, List.tail_cons] at hhead htail
+    subst item
+    obtain ⟨todo1, hbind, h⟩ := bind_eq_ok h
+    obtain ⟨hkeep, hdoms, hdecoded⟩ := has_recursive_ctor_binders_decoded t _ _ _ hbind hw
+    obtain ⟨hkeep', hdoms', hdecoded'⟩ := ih iter1 todo1 out h hw
+    refine ⟨fun x hx => hkeep' x (hkeep x hx), ?_, ?_⟩
+    · intro c' hc raw hraw a ha
+      rcases List.mem_cons.mp hc with rfl | hc
+      · obtain ⟨x, hx, hrx⟩ := hdoms raw hraw a ha
+        exact ⟨x, hkeep' x hx, hrx⟩
+      · exact hdoms' c' (by rwa [htail]) raw hraw a ha
+    · intro htodo hctors
+      exact hdecoded' (hdecoded htodo (hctors _ List.mem_cons_self)) (fun c' hc' =>
+        hctors c' (List.mem_cons_of_mem _ (by rwa [htail] at hc')))
 
 /-- The constructor loop of `inductive::has_recursive_ctor` (`inductive.rs`) collects a handle for every leading Π
 domain of every remaining constructor type. -/
@@ -195,17 +281,41 @@ theorem has_recursive_ctor_domains (t : term.Terms) :
       (∀ h ∈ todo.val, h ∈ out.val) ∧
       ∀ c ∈ sliceRest iter, ∀ raw, RawTermDenotes (termCell t.scope) c.d.ty raw → ∀ a ∈ piDoms raw,
         ∃ h ∈ out.val, RawTermDenotes (termCell t.scope) h a := by
-  sorry
+  intro iter todo out h hw
+  obtain ⟨hkeep, hdoms, -⟩ := has_recursive_ctor_domains_decoded t iter todo out h hw
+  exact ⟨hkeep, hdoms⟩
 
 /-- `inductive::has_recursive_ctor` (`inductive.rs:1179-1186`): when it reports no recursive
-constructor, no leading Π domain of any constructor type has an occurrence of `names`. -/
+constructor, no leading Π domain of any constructor type has an occurrence of `names`. Every constructor type denotes
+a term: the walk starts from all of them, and `view_node` reads a literal or constant tag without decoding it. -/
 theorem has_recursive_ctor_false {t : term.Terms} {ev : env.Environment}
     {ctors : Slice inductive.Ctor} {names : Slice U32} (hw : TermStoreWF t.scope)
+    (hden : ∀ c ∈ ctors.val, ∃ raw, RawTermDenotes (termCell t.scope) c.d.ty raw)
     (h : inductive.has_recursive_ctor t ev ctors names = Result.ok false) :
     ∀ c ∈ ctors.val, ∀ raw, RawTermDenotes (termCell t.scope) c.d.ty raw → ∀ a ∈ piDoms raw,
       ¬ Occ names.val (inductive.literal_has_occ ev (Array.to_slice term.NAT_LITERAL_NAMES) names = Result.ok true)
           (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = Result.ok true) a := by
-  sorry
+  unfold inductive.has_recursive_ctor at h
+  obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
+  cases Result.ok_injective hiter
+  obtain ⟨todo, hcollect, h⟩ := bind_eq_ok h
+  obtain ⟨-, hdoms, hdecoded⟩ := has_recursive_ctor_domains_decoded t _ _ _ hcollect hw
+  obtain ⟨empty, hempty, h⟩ := bind_eq_ok h
+  intro c hc raw hr a ha
+  obtain ⟨e, he, hre⟩ := hdoms c (by simpa [sliceRest] using hc) raw hr a ha
+  cases empty
+  · have den : ∀ x ∈ todo.val, ∃ raw, RawTermDenotes (termCell t.scope) x raw :=
+      hdecoded (by simp [alloc.vec.Vec.new]) (by simpa [sliceRest] using hden)
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    obtain ⟨seen, hs, h⟩ := bind_eq_ok h
+    obtain ⟨⟨b, todo', seen'⟩, hwalk, h⟩ := bind_eq_ok h
+    have hb : b = false := Result.ok_injective h
+    exact has_occ_walk_false hw hs hwalk hb den he hre
+  · have hn : todo.val = [] := by
+      unfold alloc.vec.Vec.is_empty at hempty
+      simpa using Result.ok_injective hempty
+    simp [hn] at he
 
 #print axioms has_recursive_ctor_false
 
@@ -941,8 +1051,46 @@ theorem declare_loop_frame :
           res.2.env.name_map = inp.env.name_map ∧ res.2.env.name_keys = inp.env.name_keys ∧
           res.2.env.name_intern = inp.env.name_intern ∧
           ∀ (n : U32) (d0 : env.Decl), rows n = some d0 → n ∉ (sliceRest iter).map (·.name) := by
-  sorry
-
+  partial_induct inductive.declare_loop
+  intro loop ih iter inp res h hok rows hrows
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  obtain ⟨hnx, hrest⟩ := slice_next_rest hnext
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases o with
+  | none =>
+    cases Result.ok_injective h
+    have hnil : sliceRest iter = [] := by
+      cases hr : sliceRest iter with
+      | nil => rfl
+      | cons _ _ => rw [hr] at hnx; simp at hnx
+    rw [hnil]
+    exact ⟨rfl, ContextProgress.refl _, rfl, rfl, rfl, rfl, fun _ _ _ h => by cases h⟩
+  | some d =>
+    simp only at h
+    obtain ⟨d1, hd1, hA⟩ := bind_eq_ok h
+    obtain ⟨⟨r, input1⟩, hins, hB⟩ := bind_eq_ok hA
+    try simp only [Aeneas.Std.uncurry_apply_pair] at hB
+    have := decl_clone_eq hd1
+    subst d1
+    cases r with
+    | Err _ => cases Result.ok_injective hB; cases hok
+    | Ok u =>
+      cases u
+      obtain ⟨hrec, hprog⟩ := insert_decl_frame hins
+      have hins' := insert_decl_env hins
+      obtain ⟨hnone, htab, hn, hm, hk, hint⟩ := env_insert_rows hrows hins'
+      obtain ⟨ihrec, ihprog, h3, h4, h5, h6, h7⟩ := ih iter1 input1 res hB hok _ htab
+      have hcons : sliceRest iter = d :: sliceRest iter1 := by
+        cases hr : sliceRest iter with
+        | nil => rw [hr] at hnx; simp at hnx
+        | cons x xs => rw [hr] at hnx hrest; simp at hnx; rw [hnx, hrest]; rfl
+      refine ⟨?_, ?_, by rw [h3]; exact hn, by rw [h4]; exact hm, by rw [h5]; exact hk, by rw [h6]; exact hint,
+        fun n d0 hn0 => ?_⟩
+      · rw [ihrec, hrec]
+      · exact ihprog.trans hprog
+      have hne : n ≠ d.name := fun he => by rw [he, hnone] at hn0; cases hn0
+      rw [hcons, List.map_cons, List.mem_cons, not_or]
+      exact ⟨hne, h7 n d0 ((Function.update_of_ne hne _ rows).trans hn0)⟩
 /-- `inductive::declare` (`inductive.rs:3014-3019`) at the input's own context: when an inserted name is a
 spelling, `insert_decl_arc` refreshes the context, and the invariant holds at the refreshed one, given that
 the name map's reserved lookups are sound (`EnvOK` at `LIVE`). Only `reservedNamed` reads the context.

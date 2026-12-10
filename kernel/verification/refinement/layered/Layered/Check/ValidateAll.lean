@@ -51,26 +51,68 @@ theorem check_dependencies_monotonic_loop_frame :
     ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) res,
       parse.Input.check_dependencies_monotonic_loop_loop todo self = Result.ok res →
         res.2.1.env = self.env ∧ res.2.1.t = self.t ∧ res.2.1.package_verdicts = self.package_verdicts := by
-  sorry
+  partial_induct parse.Input.check_dependencies_monotonic_loop_loop
+  intro loop ih todo self res h
+  unwind h
+  all_goals first
+    | (cases Result.ok_injective h; first | exact ⟨rfl, rfl, rfl⟩ | exact string_literal_support_frame ‹_›)
+    | (obtain ⟨e1, t1, c1⟩ := ih _ _ _ h
+       first
+         | exact ⟨e1, t1, c1⟩
+         | (obtain ⟨e2, t2, c2⟩ := string_literal_support_frame ‹_›
+            exact ⟨e1.trans e2, t1.trans t2, c1.trans c2⟩))
 
 private theorem check_dependencies_loop_frame' {todo : alloc.vec.Vec U32} {self : parse.Input}
     {res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32}
     (h : parse.Input.check_dependencies_loop_loop todo self = Result.ok res) :
     res.2.1.env = self.env ∧ res.2.1.t = self.t ∧ res.2.1.package_verdicts = self.package_verdicts := by
-  sorry
+  exact check_dependencies_loop_frame _ _ _ h
 
 private theorem check_dependencies_monotonic_loop_frame' {todo : alloc.vec.Vec U32} {self : parse.Input}
     {res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × alloc.vec.Vec U32}
     (h : parse.Input.check_dependencies_monotonic_loop_loop todo self = Result.ok res) :
     res.2.1.env = self.env ∧ res.2.1.t = self.t ∧ res.2.1.package_verdicts = self.package_verdicts := by
-  sorry
+  exact check_dependencies_monotonic_loop_frame _ _ _ h
 
 /-- `Input::check_dependencies` keeps the environment, the terms and the package verdicts. -/
 theorem check_dependencies_frame {self self' : parse.Input} {e : U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : parse.Input.check_dependencies self e = Result.ok (r, self')) :
     self'.env = self.env ∧ self'.t = self.t ∧ self'.package_verdicts = self.package_verdicts := by
-  sorry
+  unfold parse.Input.check_dependencies at h
+  by_cases hstream : self.recording_deps = true
+  · simp only [hstream, ↓reduceIte] at h
+    peel h as ⟨hit, hhit⟩
+    cases hit
+    · simp only [Bool.false_eq_true, ↓reduceIte] at h
+      unfold parse.Input.check_dependencies_monotonic at h
+      obtain ⟨⟨todo, rest⟩, _, h⟩ := bind_eq_ok h
+      obtain ⟨todo1, _, h⟩ := bind_eq_ok h
+      obtain ⟨memo, _, h⟩ := bind_eq_ok h
+      obtain ⟨todo2, _, h⟩ := bind_eq_ok h
+      obtain ⟨⟨res, out, todo3⟩, hloop, h⟩ := bind_eq_ok h
+      have hf := check_dependencies_monotonic_loop_frame' hloop
+      unwind h
+      all_goals (cases Result.ok_injective h; exact hf)
+    · cases Result.ok_injective h
+      exact ⟨rfl, rfl, rfl⟩
+  · simp only [hstream, ↓reduceIte, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
+    obtain ⟨len, _, h⟩ := bind_eq_ok h
+    obtain ⟨memo, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨hit, marked⟩, hmarked, h⟩ := bind_eq_ok h
+    have ⟨he, ht, hv⟩ := mark_dependency_frame hmarked
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    cases hit
+    · simp only [Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨⟨todo, rest⟩, _, h⟩ := bind_eq_ok h
+      peel h as ⟨todo1, htodo1⟩
+      peel h as ⟨todo2, htodo2⟩
+      obtain ⟨⟨res, out, todo3⟩, hloop, h⟩ := bind_eq_ok h
+      have ⟨he1, ht1, hv1⟩ := check_dependencies_loop_frame' hloop
+      cases Result.ok_injective h
+      exact ⟨he1.trans he, ht1.trans ht, hv1.trans hv⟩
+    · cases Result.ok_injective h
+      exact ⟨he, ht, hv⟩
 
 /-- Every reserved text has a reserved shape. -/
 theorem reserved_shape_reserved {x : Str} (hx : x ∈ reservedTexts) :
@@ -128,7 +170,104 @@ theorem validate_all_loop_safe {rows : U32 → Option env.Decl} :
           d.unsafe_ = false ∧ d.«partial» = false) ∧
       ∀ n ∈ it.remaining, ∃ d, rows n = some d ∧
         ∃ (t t' : term.Terms) (ctx : synthetic.Context), builtins.validate t inp.env ctx d = Result.ok (.Ok (), t') := by
-  sorry
+  partial_induct inductive.validate_all_loop0
+  intro loop ih it inp res h hok hrows hnw
+  obtain ⟨⟨o, it1⟩, hnext, h⟩ := bind_eq_ok h
+  unfold std.collections.hash.set.IntoIter.Insts.CoreIterTraitsIteratorIterator.next at hnext
+  split at hnext
+  · rename_i hrem
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+    cases Result.ok_injective h
+    exact ⟨rfl, rfl, .refl _, by simp [hrem], by simp [hrem]⟩
+  rename_i x xs hrem
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+  simp only [env.Environment.impl.decls, alloc.sync.Arc.deref, lift, bind_ok] at h
+  obtain ⟨o1, ho1, h⟩ := bind_eq_ok h
+  have hx := hrows.map x
+  unfold lookupDeclInMap at hx
+  rw [hx] at ho1
+  cases Result.ok_injective ho1
+  cases hrx : rows x with
+  | none =>
+    simp only [hrx, core.option.Option.ok_or_else] at h
+    unwind h
+    all_goals (cases Result.ok_injective h; cases hok)
+  | some val =>
+  simp only [hrx, core.option.Option.ok_or_else, bind_ok, alloc.sync.Arc.clone] at h
+  obtain ⟨⟨r1, input1⟩, hdep, h⟩ := bind_eq_ok h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  obtain ⟨hf1, hft1, hfc1⟩ := check_dependencies_frame hdep
+  cases r1 with
+  | Err e => cases Result.ok_injective h; cases hok
+  | Ok _ =>
+  try dsimp only at h
+  obtain ⟨sk, hsk, h⟩ := bind_eq_ok h
+  have hskr : ∀ q, sk = Sum.inr q → q.1 ≠ .Ok () := by
+    intro q hq
+    subst hq
+    split at hsk
+    · obtain ⟨_, _, hsk⟩ := bind_eq_ok hsk
+      obtain ⟨s1, hs1, hsk⟩ := bind_eq_ok hsk
+      split at hsk
+      · cases Result.ok_injective hsk
+      · cases Result.ok_injective hsk
+        exact (validate_rules_frame _ _ _ hs1).2 _ rfl
+    · cases Result.ok_injective hsk
+  have hsk' : ∀ p, sk = Sum.inl p → p.1.env = inp.env ∧ p.1.t = inp.t ∧ p.1.package_verdicts = inp.package_verdicts := by
+    intro p hp
+    subst hp
+    split at hsk
+    · obtain ⟨_, _, hsk⟩ := bind_eq_ok hsk
+      obtain ⟨s1, hs1, hsk⟩ := bind_eq_ok hsk
+      split at hsk
+      · cases Result.ok_injective hsk
+        obtain ⟨a, b, c⟩ := (validate_rules_frame _ _ _ hs1).1 _ rfl
+        exact ⟨a.trans hf1, b.trans hft1, c.trans hfc1⟩
+      · cases Result.ok_injective hsk
+    · cases Result.ok_injective hsk
+      exact ⟨hf1, hft1, hfc1⟩
+  split at h
+  · rename_i p
+    obtain ⟨input2, iter2⟩ := p
+    obtain ⟨he2, ht2, hc2⟩ : input2.env = inp.env ∧ input2.t = inp.t ∧ input2.package_verdicts = inp.package_verdicts := hsk' _ rfl
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨ctx, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨r2, t2⟩, hval, h⟩ := bind_eq_ok h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    cases r2 with
+    | Err e => cases Result.ok_injective h; cases hok
+    | Ok _ =>
+    try dsimp only at h
+    have hiter : iter2 = ⟨xs⟩ := by
+      split at hsk
+      · obtain ⟨_, _, hsk⟩ := bind_eq_ok hsk
+        obtain ⟨s1, hs1, hsk⟩ := bind_eq_ok hsk
+        split at hsk
+        · cases Result.ok_injective hsk; rfl
+        · cases Result.ok_injective hsk
+      · cases Result.ok_injective hsk; rfl
+    subst hiter
+    obtain ⟨hres, hresc, hrest_t, hrest, hrestV⟩ :=
+      ih _ _ _ h hok (by simpa [he2] using hrows) (by simpa [he2] using hnw)
+    refine ⟨hres.trans he2, hresc.trans hc2, by rw [← ht2]; exact .step hval hrest_t, fun n hn => ?_, fun n hn => ?_⟩
+    rotate_left
+    · simp only [hrem, List.mem_cons] at hn
+      rcases hn with rfl | hn
+      · exact ⟨val, hrx, _, _, _, by rw [← he2]; exact hval⟩
+      · obtain ⟨d, hd, t, t', c', hv⟩ := hrestV n hn
+        exact ⟨d, hd, t, t', c', by simpa [he2] using hv⟩
+    simp only [hrem, List.mem_cons] at hn
+    rcases hn with rfl | hn
+    · refine ⟨val, hrx, fun text hc ht => ?_⟩
+      obtain ⟨p, hp⟩ := reserved_shape_reserved ht
+      have hname := hrows.names n val hrx
+      refine validate_shape_safe (nm := text) ?_ hp hval
+      rw [he2]
+      exact arena_index_of_cell hnw (by rw [Layered.Terms.cast_usize_val, hname]; exact hc)
+    · obtain ⟨d, hd, hs⟩ := hrest n hn
+      exact ⟨d, hd, fun text hc ht => hs text (by simpa [he2] using hc) ht⟩
+  · cases Result.ok_injective h
+    exact absurd hok (hskr _ rfl)
 
 /-- `inductive::validate_all` (`inductive.rs:820-836`) keeps the environment, and every name of
 `used` has a row, which is safe when its name is reserved. -/

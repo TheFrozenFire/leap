@@ -342,6 +342,7 @@ theorem minor_premises_loop_ok (inds : Slice inductive.Ind) (params levels motiv
           Mq.Pairwise (fun a b => a.1.val < b.1.val) ∧ ∀ q ∈ Mq, ck.en.locals.val.length ≤ q.1.val := by
   sorry
 
+include hF in
 /-- `inductive.rs:minor_premises`: every constructor's minor premise and arguments satisfy `MinorCert`. -/
 theorem minor_premises_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ctors : Slice inductive.Ctor}
     {shapes : Slice (alloc.vec.Vec (Option (U32 × Usize)))} {inds : Slice inductive.Ind}
@@ -363,8 +364,20 @@ theorem minor_premises_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ctors
       opens.flatten.Pairwise (fun a b => a.1.val < b.1.val) ∧ (∀ q ∈ opens.flatten, ck.en.locals.val.length ≤ q.1.val) ∧
       ∃ Mq, List.Forall₂ (VarOK ck'.en.t.scope ck'.en.locals) ms.val Mq ∧
         Mq.Pairwise (fun a b => a.1.val < b.1.val) ∧ ∀ q ∈ Mq, ck.en.locals.val.length ≤ q.1.val := by
-  sorry
-
+  unfold inductive.minor_premises at h
+  obtain ⟨i, hi, h⟩ := bind_eq_ok h
+  unfold core.slice.Slice.iter at hi
+  cases Result.ok_injective hi
+  obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
+  simp only [core.iter.traits.iterator.Iterator.zip.trait_default, core.iter.traits.iterator.Iterator.zip.default,
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter, bind_ok] at hiter
+  cases Result.ok_injective hiter
+  obtain ⟨G', newM, newA, hq, hgR, hstR, hms, has, hl, opens, hlo, hc, hopw, hopf, Mq, hMq, hMqo, hMqf⟩ :=
+    minor_premises_loop_ok inds params levels motives _ _ _ _ _ h ms cas ck' rfl G Δ hinv ho hne hgI pqs hps
+      mqs hmq crs (by simpa [sliceRest] using hcr) (by simpa [sliceRest] using hlen)
+  simp [alloc.vec.Vec.new] at hms has
+  exact ⟨G', hq, hgR, hstR, by rw [hms, has, hl], opens, by rw [hms, hlo], by rw [hms, has]; exact hc, hopw, hopf, Mq,
+    by rw [hms]; exact hMq, hMqo, hMqf⟩
 #print axioms minor_premise_loop_ok
 #print axioms minor_premise_ok
 #print axioms minor_premises_ok

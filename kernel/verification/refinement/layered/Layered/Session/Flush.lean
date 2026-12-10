@@ -17,12 +17,12 @@ namespace Layered.Session
 
 /-! ### Terms -/
 
-/-- New terms with every node and level cell of the input's terms and the same level-interner base keep the core. -/
+/-- New terms with every node and level cell of the input's terms and the same arena backings keep the core. -/
 theorem InputCore.terms {inp : parse.Input} {rows : U32 → Option env.Decl} {k : Nat} {t' : term.Terms}
     (hc : InputCore inp rows k) (hok : StoreOK t'.u.levels t'.scope) (hlw : LevelArenaWF t'.u.levels)
     (hinst : InstOK t') (hcN : ∀ i, termCell t'.scope i = termCell inp.t.scope i)
     (hcL : ∀ i, arenaCell t'.u.levels i = arenaCell inp.t.u.levels i)
-    (hmap : t'.u.map.base.flat = inp.t.u.map.base.flat) :
+    (hback : TermsBackingKept inp.t t') :
     InputCore { inp with t := t' } rows k := by
   sorry
 
@@ -73,12 +73,12 @@ theorem settle_loop_terms (batch : parse.Batch) :
       StoreOK out.1.t.u.levels out.1.t.scope ∧ LevelArenaWF out.1.t.u.levels ∧ InstOK out.1.t ∧
       (∀ k, termCell out.1.t.scope k = termCell inp.t.scope k) ∧
       (∀ k, arenaCell out.1.t.u.levels k = arenaCell inp.t.u.levels k) ∧
-      out.1.t.u.map.base.flat = inp.t.u.map.base.flat := by
+      TermsBackingKept inp.t out.1.t := by
   sorry
 
 /-! ### Steps of a settlement -/
 
-/-- `b` keeps what the core reads of `a`: the views, root flag and fingerprint caches, every term cell with the terms' well-formedness and level-interner base, and an agreeing environment with the same checking cache and name arenas with the same backing. -/
+/-- `b` keeps what the core reads of `a`: the views, root flag and fingerprint caches, every term cell with the terms' well-formedness and arena backings, and an agreeing environment with the same checking cache, compact interner and name arenas with the same backing. -/
 structure SettleFrame (a b : parse.Input) : Prop where
   views : b.views = a.views
   root : b.root = a.root
@@ -88,9 +88,10 @@ structure SettleFrame (a b : parse.Input) : Prop where
   inst : InstOK b.t
   nodes : ∀ k, termCell b.t.scope k = termCell a.t.scope k
   levelCells : ∀ k, arenaCell b.t.u.levels k = arenaCell a.t.u.levels k
-  map : b.t.u.map.base.flat = a.t.u.map.base.flat
+  termsBacking : TermsBackingKept a.t b.t
   env : EnvAgrees b.env a.env
   cache : b.env.checking_cache = a.env.checking_cache
+  compact : b.env.compact_name_intern = a.env.compact_name_intern
   namesWF : ArenaWF b.env.names
   keysWF : ArenaWF b.env.name_keys
   backing : b.env.names.base.flat.isNone = a.env.names.base.flat.isNone ∧
@@ -102,17 +103,17 @@ theorem SettleFrame.trans {a b c : parse.Input} (h₁ : SettleFrame a b) (h₂ :
 /-- The core moves along a settlement frame. -/
 theorem InputCore.settle {a b : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}
     (hc : InputCore a rows k) (hf : SettleFrame a b) : InputCore b rows k := by
-  have h1 := hc.envAgree hf.env (.inr hf.cache) hf.namesWF hf.keysWF hf.backing
-  have h2 := h1.terms (t' := b.t) hf.store hf.levels hf.inst hf.nodes hf.levelCells hf.map
+  have h1 := hc.envAgree hf.env (.inr hf.cache) hf.namesWF hf.keysWF hf.backing hf.compact
+  have h2 := h1.terms (t' := b.t) hf.store hf.levels hf.inst hf.nodes hf.levelCells hf.termsBacking
   exact h2.congr rfl rfl hf.views hf.root hf.fingerprints
 
-/-- A settlement step that rewrites only terms with the same cells and well-formedness, or fields the core does not read. -/
+/-- A settlement step that rewrites only terms with the same cells, well-formedness and arena backings, or fields the core does not read. -/
 theorem SettleFrame.ofTerms {a : parse.Input} (hnt : FlushNameTablesOK a.env) {b : parse.Input}
     (hv : b.views = a.views) (hr : b.root = a.root) (hfp : b.fingerprints = a.fingerprints) (he : b.env = a.env)
     (hok' : StoreOK b.t.u.levels b.t.scope) (hlw' : LevelArenaWF b.t.u.levels) (hinst' : InstOK b.t)
     (hcN : ∀ k, termCell b.t.scope k = termCell a.t.scope k)
     (hcL : ∀ k, arenaCell b.t.u.levels k = arenaCell a.t.u.levels k)
-    (hm : b.t.u.map.base.flat = a.t.u.map.base.flat) : SettleFrame a b := by
+    (hback : TermsBackingKept a.t b.t) : SettleFrame a b := by
   sorry
 
 /-- Retiring the batch's environment snapshot is a settlement step. -/
