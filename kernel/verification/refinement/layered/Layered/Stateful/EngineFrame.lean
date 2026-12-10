@@ -730,20 +730,6 @@ theorem checker_bind_loop1_terms_frame (self : check.Checker) :
       TermsPhysOK out.1 ∧ TermsPrefix t out.1 ∧ out.2.val < termLen out.1.scope := by
   sorry
 
-/-- Name-blind `Checker.with_safety`: establishes `EngineTermsPhysOK` from `TermsPhysOK` and
-`StoreTermsIn` alone (zero `TermNamesIn` premise — used by `Nested::new_template` inside
-`check_zero_rank_inner`).
-Route: move below `engine_new_terms_phys_ok`. `Store::new_local_context` changes only `insts` and
-`context`, so `StoreTermsIn` is kept (unfold `StoreTermsIn`); `engine_new_terms_phys_ok` with
-`frozen = none`; `Engine::new` stores `t` and `ev` (unfold). -/
-theorem checker_with_safety_terms_phys_ok {t : term.Terms} {ev : env.Environment}
-    {ctx : synthetic.Context} {st : nbe.Store} {params : alloc.vec.Vec U32}
-    {u : Bool} {ck : check.Checker}
-    (ht : TermsPhysOK t) (hst : StoreTermsIn st t.scope)
-    (hcall : check.Checker.with_safety t ev ctx st params u = .ok ck) :
-    EngineTermsPhysOK ck.en ∧ ck.en.t = t ∧ ck.en.env = ev := by
-  sorry
-
 /-- Name-blind `Checker.bind`: uses only `abstract_range`/`abstract_free`/`Terms::node(Lam/Pi)`,
 preserving `EngineTermsPhysOK`, `TermsPrefix`, and output bound with zero `TermNamesIn` premise
 (covers `Nested.bind` inside `check_zero_rank_inner`).
@@ -1273,6 +1259,32 @@ theorem engine_new_terms_phys_ok {t : term.Terms}
       obtain ⟨t₀, hw₀, hpre, hfz'⟩ := hfz fz hfr
       rw [h1, h2]; exact frozen_prefix hw₀ hpre hfz'
   · rw [hf] at hfo; cases hfo
+
+/-- Name-blind `Checker.with_safety`: establishes `EngineTermsPhysOK` from `TermsPhysOK` and
+`StoreTermsIn` alone (zero `TermNamesIn` premise — used by `Nested::new_template` inside
+`check_zero_rank_inner`).
+Route: move below `engine_new_terms_phys_ok`. `Store::new_local_context` changes only `insts` and
+`context`, so `StoreTermsIn` is kept (unfold `StoreTermsIn`); `engine_new_terms_phys_ok` with
+`frozen = none`; `Engine::new` stores `t` and `ev` (unfold). -/
+theorem checker_with_safety_terms_phys_ok {t : term.Terms} {ev : env.Environment}
+    {ctx : synthetic.Context} {st : nbe.Store} {params : alloc.vec.Vec U32}
+    {u : Bool} {ck : check.Checker}
+    (ht : TermsPhysOK t) (hst : StoreTermsIn st t.scope)
+    (hcall : check.Checker.with_safety t ev ctx st params u = .ok ck) :
+    EngineTermsPhysOK ck.en ∧ ck.en.t = t ∧ ck.en.env = ev := by
+  unfold check.Checker.with_safety at hcall
+  obtain ⟨store1, hnl, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨en, hnew, hcall⟩ := bind_eq_ok hcall
+  cases Result.ok_injective hcall
+  have hst1 : StoreTermsIn store1 t.scope := by
+    unfold nbe.Store.new_local_context at hnl
+    obtain ⟨_, _, hnl⟩ := bind_eq_ok hnl
+    obtain ⟨_, _, hnl⟩ := bind_eq_ok hnl
+    obtain ⟨_, _, hnl⟩ := bind_eq_ok hnl
+    cases Result.ok_injective hnl
+    exact hst
+  obtain ⟨het, henv, -⟩ := engine_new_fields hnew
+  exact ⟨engine_new_terms_phys_ok ht hst1 (fun fz hfz => by cases hfz) hnew, het, henv⟩
 
 /-- A live context resolves the builtin names through the name table, inside the names arena. -/
 private theorem live_known_names {ev : env.Environment} {k : nbe.Known} (hk : NameKeysOK ev)
