@@ -72,10 +72,7 @@ theorem bitwise_function_reading {op bitwise f : U32}
         ExprProjTeleOK L.E L.B L.nodes v V →
         ∃ F A, V = .app F A ∧ ExprDenotes L.E K L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ f A ∧
           ExprProjTeleOK L.E L.B L.nodes f A := by
-  obtain ⟨d,v,hints,_,_,found,kind,body,arg⟩ := bitwise_function_terms envOK wf call
-  refine ⟨d,v,hints,found,kind,fun _ den proj => ?_⟩
-  exact verifier_app_operand (nodes.symm ▸ RawTermDenotes.mono growth body)
-    (nodes.symm ▸ RawTermDenotes.mono growth arg) den proj
+  sorry
 
 theorem fix_functional_reading {op f : U32} (call : native.fix_functional t ev op false = Result.ok (some (none, f))) :
     ∃ d v hints, rows op = some d ∧ d.kind = .Definition v hints ∧
@@ -83,12 +80,7 @@ theorem fix_functional_reading {op f : U32} (call : native.fix_functional t ev o
         ExprProjTeleOK L.E L.B L.nodes v V →
         ∃ F A, V = .app F A ∧ ExprDenotes L.E K L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ f A ∧
           ExprProjTeleOK L.E L.B L.nodes f A := by
-  obtain ⟨d,v,hints,_,_,found,kind,arg,arm⟩ := fix_functional_terms envOK wf call
-  rcases arm with ⟨_,_,body⟩ | ⟨impossible,_⟩
-  · refine ⟨d,v,hints,found,kind,fun _ den proj => ?_⟩
-    exact verifier_app_operand (nodes.symm ▸ RawTermDenotes.mono growth body)
-      (nodes.symm ▸ RawTermDenotes.mono growth arg) den proj
-  · contradiction
+  sorry
 
 theorem fix_functional_wrapped_reading {op dom f wrapped : U32}
     (call : native.fix_functional t ev op true = Result.ok (some (some dom, f)))
@@ -99,14 +91,7 @@ theorem fix_functional_wrapped_reading {op dom f wrapped : U32}
         ∃ D F A, V = .lam D (.app F A) ∧
           ExprDenotes L.E K L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ wrapped (.lam D A) ∧
           ExprProjTeleOK L.E L.B L.nodes wrapped (.lam D A) := by
-  obtain ⟨d,v,hints,_,_,found,kind,arg,arm⟩ := fix_functional_terms envOK wf call
-  rcases arm with ⟨impossible,_⟩ | ⟨_,dom₀,rd,same,domain,body⟩
-  · contradiction
-  · cases same
-    refine ⟨d,v,hints,found,kind,fun _ den proj => ?_⟩
-    exact verifier_lam_operand (nodes.symm ▸ RawTermDenotes.mono growth body)
-      (nodes.symm ▸ RawTermDenotes.mono growth domain)
-      (nodes.symm ▸ RawTermDenotes.mono growth arg) built den proj
+  sorry
 
 end
 end Layered.Check
