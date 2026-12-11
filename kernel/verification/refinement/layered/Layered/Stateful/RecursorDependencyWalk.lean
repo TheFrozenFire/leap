@@ -624,6 +624,107 @@ private theorem expressions_spec (t : term.Terms) (SN : Array (Option U32) 3#usi
         · simp [nodeConsts] at hm
         · cases hl
 
+/-! ### The second walk records only names reachable from the formers and constructors -/
+
+/-- A name mentioned at a node below `root` is mentioned at `root`. -/
+private theorem mentions_of_below {t : term.Terms} {root e : U32} (hb : NodeBelow (termCell t.scope) root e) :
+    ∀ {m}, MentionsName t e m → MentionsName t root m := by
+  induction hb with
+  | root => exact fun h => h
+  | @child u x c _ hx hc ih =>
+    intro m h
+    apply ih
+    cases x with
+    | App f a =>
+      simp only [nodeChildren, List.mem_cons, List.not_mem_nil, or_false] at hc
+      rcases hc with rfl | rfl
+      · exact .appL hx h
+      · exact .appR hx h
+    | Lam a b =>
+      simp only [nodeChildren, List.mem_cons, List.not_mem_nil, or_false] at hc
+      rcases hc with rfl | rfl
+      · exact .lamT hx h
+      · exact .lamB hx h
+    | Pi a b =>
+      simp only [nodeChildren, List.mem_cons, List.not_mem_nil, or_false] at hc
+      rcases hc with rfl | rfl
+      · exact .piT hx h
+      · exact .piB hx h
+    | Let a b d =>
+      simp only [nodeChildren, List.mem_cons, List.not_mem_nil, or_false] at hc
+      rcases hc with rfl | rfl | rfl
+      · exact .letT hx h
+      · exact .letV hx h
+      · exact .letB hx h
+    | Proj n i a =>
+      simp only [nodeChildren, List.mem_singleton] at hc
+      subst hc
+      exact .projArg hx h
+    | _ => simp [nodeChildren] at hc
+
+private theorem record_name_spec {L : List U32} {R : U32 → Prop} {names : alloc.vec.Vec U32}
+    {seen needed : NameSet} {missing : Usize} {n : U32} {out : alloc.vec.Vec U32 × NameSet × NameSet × Usize}
+    (h : inductive.dependencies.record_name names seen needed missing n = Result.ok out)
+    (hinv : ResInv L R needed missing) (hn : R n) :
+    ResInv L R out.2.2.1 out.2.2.2 ∧ ∀ y ∈ out.1.val, y ∈ names.val ∨ y = n := by
+  unfold inductive.dependencies.record_name at h
+  obtain ⟨⟨b, s1⟩, -, h⟩ := bind_eq_ok h
+  cases b with
+  | true =>
+    obtain ⟨⟨m1, n1⟩, hres, h⟩ := bind_eq_ok h
+    obtain ⟨v, hv, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    refine ⟨hinv.resolve hn hres, fun y hy => ?_⟩
+    rw [vpush_val hv] at hy
+    simpa using hy
+  | false =>
+    cases Result.ok_injective h
+    exact ⟨hinv, fun y hy => .inl hy⟩
+
+private theorem record_known_names_spec {L : List U32} {R : U32 → Prop} {slots : Slice (Option U32)}
+    (hR : ∀ n, some n ∈ slots.val → R n) :
+    ∀ names seen needed missing i out,
+      inductive.dependencies.record_known_names_loop slots names seen needed missing i = Result.ok out →
+      ResInv L R needed missing →
+      ResInv L R out.2.2.1 out.2.2.2 ∧ ∀ y ∈ out.1.val, y ∈ names.val ∨ some y ∈ slots.val := by
+  partial_induct inductive.dependencies.record_known_names_loop
+  intro loop ih names seen needed missing i out h hinv
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  split at hs
+  · split at hs
+    · obtain ⟨o, ho, hs⟩ := bind_eq_ok hs
+      obtain ⟨⟨v1, s1, n1, m1⟩, hrec, hs⟩ := bind_eq_ok hs
+      obtain ⟨i2, -, hs⟩ := bind_eq_ok hs
+      cases Result.ok_injective hs
+      have hmem := slice_mem ho
+      unfold inductive.dependencies.record_known_name at hrec
+      cases o with
+      | none =>
+        cases Result.ok_injective hrec
+        exact ih _ _ _ _ _ _ h hinv
+      | some x =>
+        obtain ⟨hinv', hnames⟩ := record_name_spec hrec hinv (hR x hmem)
+        obtain ⟨hfin, hout⟩ := ih _ _ _ _ _ _ h hinv'
+        refine ⟨hfin, fun y hy => ?_⟩
+        rcases hout y hy with hy | hy
+        · rcases hnames y hy with hy | rfl
+          · exact .inl hy
+          · exact .inr hmem
+        · exact .inr hy
+    · cases Result.ok_injective hs
+      cases Result.ok_injective h
+      exact ⟨hinv, fun y hy => .inl hy⟩
+  · cases Result.ok_injective hs
+    cases Result.ok_injective h
+    exact ⟨hinv, fun y hy => .inl hy⟩
+
+/-- In the second walk every queued node lies below a root of a row whose name satisfies `P`, every
+walked name satisfies `P`, and `missing` counts the collected names still needed. -/
+private def SlowInv (t : term.Terms) (rows : U32 → Option env.Decl) (P : U32 → Prop) (L : List U32)
+    (R : U32 → Prop) (todo names : List U32) (needed : NameSet) (missing : Usize) : Prop :=
+  ResInv L R needed missing ∧ (∀ x ∈ names, P x) ∧
+  ∀ e ∈ todo, ∃ n raw r, P n ∧ rows n = some raw ∧ r ∈ declRoots raw ∧ NodeBelow (termCell t.scope) r e
+
 theorem recursor_dependency_walk_sound : RecursorDependencyWalkSound := by
   sorry
 
