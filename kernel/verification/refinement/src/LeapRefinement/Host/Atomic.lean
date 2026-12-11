@@ -21,6 +21,26 @@ inductive Flag (process : Nat) where
   | allocated (id : ResourceId process .flag)
   deriving DecidableEq
 
+/-- The host cell of a flag, the `cell` of the `AtomicBool` the Lean values carry: `NEVER` is cell 1 (cell 0 is the
+checkpoint counter's), and an allocated flag `s` is cell `s + 2`. -/
+def Flag.toCell {p : Nat} : Flag p → Nat
+  | .never => 1
+  | .allocated id => id.serial + 2
+
+/-- The flag a host cell is, if any: the inverse of `Flag.toCell`. -/
+def Flag.ofCell {p : Nat} : Nat → Option (Flag p)
+  | 0 => none
+  | 1 => some .never
+  | n + 2 => some (.allocated ⟨n⟩)
+
+theorem Flag.ofCell_toCell {p : Nat} (f : Flag p) : Flag.ofCell f.toCell = some f := by
+  cases f <;> rfl
+
+theorem Flag.toCell_of_ofCell {p : Nat} {n : Nat} {f : Flag p} (h : Flag.ofCell n = some f) : f.toCell = n := by
+  match n, h with
+  | 1, h => cases h; rfl
+  | _ + 2, h => cases h; rfl
+
 inductive AtomicAction (p : Nat) where
   | other
   | read (flag : Flag p) (bit : Bool)

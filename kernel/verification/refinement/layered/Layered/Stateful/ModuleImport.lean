@@ -275,40 +275,18 @@ private theorem levelInternWrites {a a' : verified_arena.Arena level_ast.Univ}
 private theorem levelInternFlat {a a' : verified_arena.Arena level_ast.Univ}
     {m m' : verified_interner.Interner level_ast.Univ U32} {n : level_ast.Univ} {key : U32}
     (prior : FlatMapOK PairUnivU32.Insts.Leap_kernelStoragePageRecord lookupLevelMap m.base false (fun _ => True))
-    (valid : ∀ u id, lookupLevelMap m.base u = .ok (some id) →
-      id.val < arenaLen a ∧ arenaCell a id.val = some u)
-    (wf : Leap.Refinement.Levels.LevelArenaWF a)
     (call : verified_level_store.intern a m n = .ok (some key, a', m')) :
     m'.base.flat = m.base.flat ∧
-    FlatMapOK PairUnivU32.Insts.Leap_kernelStoragePageRecord lookupLevelMap m'.base false (fun _ => True) ∧
-    ∀ u id, lookupLevelMap m'.base u = .ok (some id) → id.val < arenaLen a' ∧ arenaCell a' id.val = some u := by
-  obtain ⟨wf', grows, cell⟩ := Leap.Refinement.Levels.intern_spec wf call
-  have preserve u id (hit : lookupLevelMap m.base u = .ok (some id)) :
-      id.val < arenaLen a' ∧ arenaCell a' id.val = some u := by
-    have old := grows _ _ (valid u id hit).2
-    exact ⟨wf'.mem.some_lt old, old⟩
+    FlatMapOK PairUnivU32.Insts.Leap_kernelStoragePageRecord lookupLevelMap m'.base false (fun _ => True) := by
   have same (eq : m'.base = m.base) : m'.base.flat = m.base.flat ∧
-      FlatMapOK PairUnivU32.Insts.Leap_kernelStoragePageRecord lookupLevelMap m'.base false (fun _ => True) ∧
-      ∀ u id, lookupLevelMap m'.base u = .ok (some id) → id.val < arenaLen a' ∧ arenaCell a' id.val = some u := by
-    refine ⟨congrArg storage.Map.flat eq, eq.symm ▸ prior, ?_⟩
-    intro u id hit
-    exact preserve u id (eq ▸ hit)
+      FlatMapOK PairUnivU32.Insts.Leap_kernelStoragePageRecord lookupLevelMap m'.base false (fun _ => True) :=
+    ⟨congrArg storage.Map.flat eq, eq.symm ▸ prior⟩
   rcases levelInternWrites call with rfl | ⟨found, eq, insert⟩
   · exact same rfl
   cases Option.some.inj eq
   rcases internerInsertBase insert with eq | put
   · exact same eq
-  · refine ⟨map_insert_flat put, prior.insert lawfulEq_universe lawfulEq_universe (fun _ => rfl) put, ?_⟩
-    intro u id hit
-    change storage.Map.get _ _ _ _ _ _ _ _ _ u = _ at hit
-    rw [map_get_insert _ _ _ _ _ _ _ _ lawfulEq_universe (f := fun x => x) (fun _ => rfl) lawfulEq_universe put u] at hit
-    by_cases eq : u = n
-    · subst u
-      simp only [↓reduceIte] at hit
-      cases Option.some.inj (Result.ok_injective hit)
-      exact ⟨wf'.mem.some_lt cell, cell⟩
-    · apply preserve
-      simpa only [lookupLevelMap, eq, ↓reduceIte] using hit
+  · exact ⟨map_insert_flat put, prior.insert lawfulEq_universe lawfulEq_universe (fun _ => rfl) put⟩
 
 
 private theorem FlatMapOK.of_unmapped {K V : Type} [DecidableEq K] {P : storage.PageRecord (K × V)}
@@ -697,15 +675,15 @@ private theorem tableLevelPacked {s : parse.Input} {u : term.Universes}
   obtain ⟨phys, termNames, pref, _⟩ := terms_level_phys_frame prior.terms.phys prior.termNames names termsCall
   obtain ⟨_, termLease⟩ := terms_level_backing termsCall
   obtain ⟨_, levelBase, _, _⟩ := level_intern_backing call
-  obtain ⟨mapFlat, mapPost, mapValid⟩ :=
-    levelInternFlat prior.levelMapFlat prior.terms.levelMapOK prior.terms.phys.levels call
+  obtain ⟨mapFlat, mapPost⟩ :=
+    levelInternFlat prior.levelMapFlat call
   obtain ⟨_, levelGrowth, _⟩ := Leap.Refinement.Levels.intern_spec prior.terms.phys.levels call
   have grow := levelArenaStep prior.terms.phys.levels phys.levels levelGrowth
   have levelsLe := arenaLen_le_of_extends prior.terms.phys.levels.mem phys.levels.mem levelGrowth
   obtain ⟨img, paired, base⟩ := prior.baseCoherence
   exact { prior with
     bounded := { prior.bounded with levels := phys.levels.mem.bounded }
-    terms := ⟨phys, mapValid, prior.terms.strsUtf8⟩
+    terms := ⟨phys, prior.terms.strsUtf8⟩
     termNames := termNames
     envHandles := envHandlesIn_mono_terms prior.terms.phys.store.terms.store phys.store.terms.store
       prior.terms.phys.levels.mem phys.levels.mem prior.envHandles pref
@@ -770,6 +748,8 @@ private theorem RepViews.tables_grow {s s' : parse.Input} {k : Model.KM}
     maskOwners := h.maskOwners
     fixedUnrelocated := h.fixedUnrelocated
     writerDisplay := ?_
+    viewsBases := views.symm ▸ h.viewsBases
+    localFlatNone := by rw [views]; exact h.localFlatNone
   }
   · intro idx
     simpa only [parse.views.Input.native_module_name, views] using h.nativesByIdx idx

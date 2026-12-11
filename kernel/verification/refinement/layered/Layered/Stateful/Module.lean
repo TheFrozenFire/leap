@@ -18,8 +18,15 @@ import Layered.Check.MapJournal
 import Layered.Check.ModuleInstallRows
 import Layered.Check.ModuleClosure
 import Layered.Check.ModuleCodec
+import Layered.Check.ModuleReader
+import Layered.Check.ModuleNameFrame
+import Layered.Check.ModuleManifestWrites
+import Layered.Check.ModuleManifest
+import Layered.Check.ModuleDirectImports
+import Layered.Check.GenerateInner
 import Layered.Check.WriterBootstrap
 import Layered.Check.QuoteInv
+import Layered.Check.QuotientCalls
 
 /-!
 # Milestone 6 module-views, artifact, and freeze/thaw simulation outline (`Layered.Stateful.Module`)
@@ -379,13 +386,11 @@ theorem PackedNameKeysOK.keyDisplayOK {ev : env.Environment} (h : PackedNameKeys
 
 /-- Flat-aware terms/levels invariant of `RepPacked` (`stateful-layer-m6.md` §5.1 / §5.2 I):
 carries the flat-aware `TermsPhysOK` (`StoreOK` with `TermStoreOK`/`CellMetaOK`/`FreeNamesOK`/
-`TermStoreWF` bounds, `LevelArenaWF`, and `InstOK`), level-map agreement, and UTF-8 validity of
-every string literal in `t.scope.strs` (`snapshot/decode.rs:132`). -/
+`TermStoreWF` bounds, `LevelArenaWF`, and `InstOK`) and UTF-8 validity of every string literal in
+`t.scope.strs` (`snapshot/decode.rs:132`). Level-map layout is carried by `RepPacked.levelMapFlat`
+(`verified_level_store::intern` validates every candidate hit against the level arena). -/
 structure PackedTermsPhysOK (t : term.Terms) : Prop where
   phys : TermsPhysOK t
-  levelMapOK : ∀ (u : level_ast.Univ) (id : U32),
-    lookupLevelMap t.u.map.base u = .ok (some id) →
-    id.val < arenaLen t.u.levels ∧ arenaCell t.u.levels id.val = some u
   strsUtf8 : ∀ (i : Nat) (str : alloc.sync.Arc String),
     arenaCell t.scope.strs i = some str →
     ∃ bs v, alloc.string.String.as_bytes str = .ok bs ∧
@@ -729,6 +734,10 @@ structure RepViews (s : parse.Input) (k : Model.KM) (rows : U32 → Option env.D
   fixedUnrelocated : Model.FixedNamesUnrelocated k
   writerDisplay : ∀ v, k.view = some v → (k.nativeNameOf v.module).isSome →
     WriterFixedCopyDisplay s k v.module rows
+  viewsBases :
+    FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord s.views.names ∧
+    FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord s.views.closures
+  localFlatNone : s.views.«local».flat = none
 
 /-- Checkpoint mark invariant for module-layer inputs (`RepM` / `RepMFailed`): identical to
 `MarkOK` in `Rep.lean` except that it uses `RepPacked` (allowing flat-backed storage) and drops
@@ -945,11 +954,7 @@ structure RepFrozen (fr : snapshot.thaw.Frozen) (k : Model.FrozenK) (s₀ : pars
   nameKeys : BaseMatchesArena env.NameKey.Insts.Leap_kernelStoragePageRecord
     fr.name_keys s₀.env.name_keys
   levelMap : FlatMapOK PairUnivU32.Insts.Leap_kernelStoragePageRecord
-    lookupLevelMap fr.level_map false (fun _ => True) ∧
-    ∀ u id, lookupLevelMap fr.level_map u = .ok (some id) →
-      id.val < fr.levels.len.val ∧
-      storage.Base.get level_ast.Univ.Insts.Leap_kernelStoragePageRecord fr.levels
-        ⟨BitVec.ofNat System.Platform.numBits id.val⟩ = .ok (some u)
+    lookupLevelMap fr.level_map false (fun _ => True)
   nameMap : FlatMapOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord
     lookupStrU32 fr.name_map false (fun _ => True) ∧
     ∀ nm, lookupStrU32 fr.name_map nm = lookupStrU32 s₀.env.name_map nm
@@ -1054,7 +1059,9 @@ theorem add_module_sim {mv mv' : parse.views.ModuleViews} {modIdx ord : U32}
     ord.val = mv.closures.len.val ∧
     mv'.closures.len.val = mv.closures.len.val + 1 ∧
     mv'.names.len.val = mv.names.len.val + 1 := by
-  sorry
+  obtain ⟨reg⟩ := Layered.Check.add_module_registration hcall
+  exact ⟨reg.ordinalAtEnd, Layered.Check.base_push_len_succ reg.closureAppend,
+    Layered.Check.base_push_len_succ reg.nameAppend⟩
 
 /-- View helper V2a (`ModuleViews.select_partial_axioms`): replaces each `(ownerMod, displayName)`
 partial definition in `closure(M) \ {M}` with an unsafe axiom in `env.decls` and records the
@@ -1080,6 +1087,81 @@ theorem select_partial_axioms_sim {mv mv' : parse.views.ModuleViews}
           axioms.val mv'.partial_definitions.val) := by
   sorry
 
+private def envNameFields' (e : env.Environment) :=
+  (e.names, e.name_map, e.name_keys, e.name_intern)
+
+private theorem replace_view_declaration_nameFields {e1 e2 : env.Environment}
+    {d : alloc.sync.Arc env.Decl}
+    (h : env.Environment.replace_view_declaration e1 d = Result.ok e2) :
+    envNameFields' e2 = envNameFields' e1 := by
+  unfold env.Environment.replace_view_declaration at h
+  iterate 6 obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  cases Result.ok_injective h
+  rfl
+
+private theorem nameKeysOK_congr {ev ev' : env.Environment} (h : NameKeysOK ev)
+    (hn : ev'.names = ev.names) (hm : ev'.name_map = ev.name_map)
+    (hk : ev'.name_keys = ev.name_keys) (hi : ev'.name_intern = ev.name_intern) :
+    NameKeysOK ev' := by
+  refine ⟨h.tables.congr hn hm hk hi, ?_, ?_, ?_, ?_⟩
+  · intro i p s hc; rw [hk] at hc; exact h.strParent i p s hc
+  · intro i p k hc; rw [hk] at hc; exact h.numParent i p k hc
+  · intro i p s hc; rw [hk] at hc; exact h.utf8 i p s hc
+  · intro sp hsp n q hden hnm
+    rw [hk] at hden
+    rw [hn] at hnm
+    have hg : nameGet ev' q = nameGet ev q := by unfold nameGet; rw [hm]
+    rw [hg]
+    exact h.spelling sp hsp n q hden hnm
+
+private theorem vec_drain_full_val {T A : Type _} {v v' : alloc.vec.Vec T}
+    {iter : alloc.vec.drain.Drain T A}
+    (h : alloc.vec.Vec.drain A (core.ops.range.RangeFull.Insts.CoreOpsRangeRangeBounds Std.Usize)
+      v () = Result.ok (iter, v')) : v'.val = [] := by
+  unfold alloc.vec.Vec.drain core.ops.range.RangeFull.Insts.CoreOpsRangeRangeBounds
+    core.ops.range.RangeFull.Insts.CoreOpsRangeRangeBounds.start_bound
+    core.ops.range.RangeFull.Insts.CoreOpsRangeRangeBounds.end_bound at h
+  simp only [bind_ok] at h
+  split at h
+  · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    simp
+  · exact absurd h (by simp)
+
+private theorem installedByKey_eq {declarations : List env.Decl} {rows rows₀ : U32 → Option env.Decl}
+    (hmask : ∀ h, (∀ d ∈ declarations, d.«name» ≠ h) → rows h = rows₀ h)
+    (horig : ∀ d ∈ declarations, rows₀ d.«name» = some d) :
+    Layered.Check.ModuleCodec.installedByKey declarations rows = rows₀ := by
+  funext key
+  simp only [Layered.Check.ModuleCodec.installedByKey]
+  cases found : declarations.find? (fun row => row.«name» == key) with
+  | none =>
+    have hfalse : ∀ d ∈ declarations, ¬((d.«name» == key) = true) := List.find?_eq_none.mp found
+    have outside : ∀ d ∈ declarations, d.«name» ≠ key := by
+      intro d member same
+      exact hfalse d member (by rw [same]; simp)
+    simp only [Option.orElse_none, hmask key outside]
+  | some d =>
+    have member := List.mem_of_find?_eq_some found
+    have hpred : ((d.«name» == key)) = true :=
+      List.find?_some (p := fun row : env.Decl => row.«name» == key) found
+    have keyAt : d.«name» = key := beq_iff_eq.mp hpred
+    rw [Option.orElse_some, ← keyAt]
+    exact (horig d member).symm
+
+private theorem restore_names_loop :
+    ∀ (iter : alloc.vec.drain.Drain (alloc.sync.Arc env.Decl) alloc.alloc.Global)
+      (e1 e2 : env.Environment),
+      parse.views.ModuleViews.restore_partial_definitions_loop iter e1 = Result.ok e2 →
+      envNameFields' e2 = envNameFields' e1 := by
+  partial_induct parse.views.ModuleViews.restore_partial_definitions_loop
+  intro loop ih iter e1 e2 h
+  obtain ⟨⟨o, iter1⟩, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  cases o with
+  | none => cases Result.ok_injective h; rfl
+  | some d =>
+    obtain ⟨e', replaced, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    exact (ih iter1 e' e2 h).trans (replace_view_declaration_nameFields replaced)
+
 /-- View helper V2b (`ModuleViews.restore_partial_definitions`): drains `partial_definitions` and
 restores every masked declaration back to its original `env.Decl` row in `env.decls`, recovering
 the pre-masking `EnvRows ev' rows₀`. -/
@@ -1091,7 +1173,26 @@ theorem restore_partial_definitions_sim {mv mv' : parse.views.ModuleViews}
     (hcall : parse.views.ModuleViews.restore_partial_definitions mv ev = .ok (mv', ev')) :
     ev'.names = ev.names ∧ ev'.name_keys = ev.name_keys ∧ NameKeysOK ev' ∧
     EnvRows ev' rows₀ ∧ mv'.partial_definitions.val = [] := by
-  sorry
+  have hcall₀ := hcall
+  unfold parse.views.ModuleViews.restore_partial_definitions at hcall
+  obtain ⟨⟨iter, drained⟩, drainAt, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨env2, hloop, hfinal⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  have hdrained : drained.val = [] := vec_drain_full_val drainAt
+  have hrestore := Layered.Check.ModuleCodec.restore_partial_rows Layered.Check.arcGetMutLaw hrows hcall₀
+  obtain ⟨hEnvRows, hNameKeys⟩ := hrestore
+  have hkeyEq : Layered.Check.ModuleCodec.installedByKey mv.partial_definitions.val.reverse rows = rows₀ :=
+    installedByKey_eq
+      (fun h hno => hmask h (fun d hd => hno d (List.mem_reverse.mpr hd)))
+      (fun d hd => horig d (List.mem_reverse.mp hd))
+  rw [hkeyEq] at hEnvRows
+  have hfields : envNameFields' env2 = envNameFields' ev :=
+    restore_names_loop iter ev env2 hloop
+  simp only [envNameFields', Prod.mk.injEq] at hfields
+  obtain ⟨h1, h2, h3, h4⟩ := hfields
+  obtain ⟨hview, henv⟩ := Prod.mk.inj (Result.ok_injective hfinal)
+  cases hview
+  cases henv
+  exact ⟨h1, h3, nameKeysOK_congr hkeys h1 h2 h3 h4, hEnvRows, hdrained⟩
 
 /-- View helper V3a (`parse.views.subsumes`): read-only structural/safety subsumption test
 between two installed copies `a`, `b` (`same_structure` + `prop_cheap`). -/
@@ -1099,16 +1200,172 @@ theorem subsumes_read_only {t : term.Terms} {ev : env.Environment} {a b : U32} {
     (hcall : parse.views.subsumes t ev a b = .ok res) :
     res = true → ∃ da db, env.Environment.get ev a = .ok (.Ok da) ∧
       env.Environment.get ev b = .ok (.Ok db) ∧ da.params = db.params := by
-  sorry
+  intro hres
+  unfold parse.views.subsumes at hcall
+  obtain ⟨r1, h1, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨r2, h2, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases r1 with
+  | Err e =>
+    rw [(Result.ok_injective hcall).symm] at hres
+    cases hres
+  | Ok da =>
+    cases r2 with
+    | Err e =>
+      rw [(Result.ok_injective hcall).symm] at hres
+      cases hres
+    | Ok db =>
+      obtain ⟨b2, hb2, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+      cases b2 with
+      | true =>
+        rw [(Result.ok_injective hcall).symm] at hres
+        cases hres
+      | false =>
+        exact ⟨da, db, h1, h2,
+          alloc.vec.Vec.ext da.params db.params (Layered.Check.vec_u32_ne_false hb2)⟩
+
+private theorem canonical_ranks_loop1_len (mv : parse.views.ModuleViews)
+    (dependents : alloc.vec.Vec (alloc.vec.Vec Usize)) :
+    ∀ (ready : alloc.vec.Vec Usize)
+      (indegree : alloc.vec.Vec Usize)
+      (ranks : alloc.vec.Vec Usize) (rank : Usize)
+      (out : alloc.vec.Vec Usize),
+      parse.views.ModuleViews.canonical_ranks_loop1 ready mv indegree dependents ranks rank = .ok out →
+      out.val.length = ranks.val.length := by
+  partial_induct parse.views.ModuleViews.canonical_ranks_loop1
+  intro loop ih ready indegree ranks rank out h
+  obtain ⟨⟨o, ready1⟩, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  cases o with
+  | none =>
+    cases Result.ok_injective h
+    rfl
+  | some modIdx =>
+    obtain ⟨⟨_, back⟩, hmut, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    simp only [lift, bind_ok] at h
+    obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    have hlen : (back rank).val.length = ranks.val.length := by
+      unfold alloc.vec.Vec.index_mut core.slice.index.SliceIndexUsizeSlice at hmut
+      obtain ⟨p, hp, hmut⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hmut
+      cases Result.ok_injective hmut
+      unfold core.slice.index.Usize.index_mut Slice.index_mut_usize at hp
+      obtain ⟨_, -, hp⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hp
+      cases Result.ok_injective hp
+      change (ranks.slice.set modIdx rank).val.length = ranks.slice.val.length
+      have hlenN : ∀ (xs : List Usize), (Data.ListN.ListN.fromList xs).toList.length = xs.length := by
+        intro xs
+        induction xs with
+        | nil => rfl
+        | cons _ _ ih => simp [Data.ListN.ListN.fromList, Data.ListN.ListN.toList, ih]
+      simp [Slice.set, Slice.setAtNat, Slice.from, Slice.val, hlenN]
+    exact (ih _ _ _ _ _ h).trans hlen
 
 /-- View helper V3b (`ModuleViews.canonical_ranks`): read-only Kahn topological sort over the
-current closure returning a positive rank for every module in `closure(current)`. -/
+current closure returning a rank vector of length `cur.val + 1`. -/
 theorem canonical_ranks_total {mv : parse.views.ModuleViews}
     {ranks : alloc.vec.Vec Usize} {cur : U32}
     (hcur : mv.current = some cur)
+    (hbound : cur.val < mv.closures.len.val)
     (hcall : parse.views.ModuleViews.canonical_ranks mv = .ok ranks) :
     ranks.val.length = cur.val + 1 := by
-  sorry
+  unfold parse.views.ModuleViews.canonical_ranks at hcall
+  rw [hcur] at hcall
+  simp only [core.option.Option.expect, Result.ofOption, lift, bind_ok] at hcall
+  obtain ⟨_, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨_, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨_, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨⟨_, _, _⟩, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨ranks0, hr0, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  have hlen := canonical_ranks_loop1_len mv _ _ _ _ _ _ hcall
+  have hcurVal : (UScalar.cast .Usize cur).val = cur.val := Layered.Terms.cast_usize_val cur
+  have hmax : cur.val + 1 ≤ Usize.max := by
+    have := mv.closures.len.hBounds
+    have hUm : Usize.max = 2 ^ UScalarTy.Usize.numBits - 1 := by
+      simp [Usize.max, Usize.numBits, UScalarTy.numBits]
+    omega
+  have hadd : (Usize.wrapping_add (UScalar.cast .Usize cur) 1#usize).val = cur.val + 1 := by
+    rw [Leap.Refinement.Models.usize_wrapping_add_val _ _ (by rw [hcurVal]; exact hmax), hcurVal]
+    rfl
+  have hr0Len : ranks0.val.length = (Usize.wrapping_add (UScalar.cast .Usize cur) 1#usize).val := by
+    unfold alloc.vec.from_elem at hr0
+    obtain ⟨l, -, hr0⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hr0
+    cases Result.ok_injective hr0
+    simpa [List.length_replicate] using l.property
+  rw [hlen, hr0Len, hadd]
+
+private theorem copies_index_lookup {mv : parse.views.ModuleViews} {display : U32}
+    {copies : alloc.vec.Vec U32}
+    (h : storage.Map.Insts.CoreOpsIndexIndexShared0QV.index U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket Std.U32)
+      PairU32VecU32.Insts.Leap_kernelStoragePageRecord mv.copies display = Result.ok copies) :
+    lookupCopiesMap mv.copies display = Result.ok (some copies) := by
+  unfold storage.Map.Insts.CoreOpsIndexIndexShared0QV.index at h
+  obtain ⟨o, hget, hexp⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  unfold lookupCopiesMap
+  cases o with
+  | none => simp [core.option.Option.expect] at hexp
+  | some v =>
+    simp only [core.option.Option.expect] at hexp
+    cases Result.ok_injective hexp
+    exact hget
+
+private theorem select_loop_mem (mv : parse.views.ModuleViews) (t : term.Terms) (env1 : env.Environment)
+    (display : U32) (copies : alloc.vec.Vec U32) :
+    ∀ (ranks : Option (alloc.vec.Vec Usize)) (chosen : Option U32) (i : Usize)
+      (r : core.result.Result (Option U32) (error_ast.Error error.Diagnostic))
+      (ranks' : Option (alloc.vec.Vec Usize)),
+      parse.views.ModuleViews.select_loop mv t env1 display ranks copies chosen i =
+        Result.ok (r, ranks') →
+      (∀ c, chosen = some c → c ∈ copies.val) →
+      ∀ c, r = core.result.Result.Ok (some c) → c ∈ copies.val := by
+  partial_induct parse.views.ModuleViews.select_loop
+  intro loop ih ranks chosen i r ranks' h hinv c hres
+  dsimp only at h
+  split at h
+  · obtain ⟨c0, hc0raw, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    have hc0 : alloc.vec.Vec.index_usize copies i = Result.ok c0 := by
+      simp only [alloc.vec.Vec.index_slice_index] at hc0raw
+      exact hc0raw
+    obtain ⟨i2, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨b, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    have hmem : c0 ∈ copies.val := by
+      obtain ⟨hbound, hval⟩ := Leap.Refinement.Models.vec_index_val hc0
+      exact hval ▸ List.getElem_mem hbound
+    by_cases hb : b = true
+    · simp only [hb, ↓reduceIte] at h
+      cases chosen with
+      | none =>
+        exact ih ranks (some c0) i2 r ranks' h
+          (fun c' hc' => by cases hc'; exact hmem) c hres
+      | some prev =>
+        obtain ⟨b1, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        by_cases hb1 : b1 = true
+        · simp only [hb1, ↓reduceIte] at h
+          obtain ⟨b2, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+          by_cases hb2 : b2 = true
+          · simp only [hb2, ↓reduceIte] at h
+            obtain ⟨ranks1, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+            iterate 4 obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+            split at h
+            · exact ih ranks1 (some c0) i2 r ranks' h
+                (fun c' hc' => by cases hc'; exact hmem) c hres
+            · exact ih ranks1 (some prev) i2 r ranks' h hinv c hres
+          · simp only [hb2, ↓reduceIte] at h
+            exact ih ranks (some c0) i2 r ranks' h
+              (fun c' hc' => by cases hc'; exact hmem) c hres
+        · simp only [hb1, ↓reduceIte] at h
+          obtain ⟨b2, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+          by_cases hb2 : b2 = true
+          · simp only [hb2, ↓reduceIte] at h
+            exact ih ranks (some prev) i2 r ranks' h hinv c hres
+          · simp only [hb2, ↓reduceIte] at h
+            iterate 8 obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+            cases hres
+    · simp only [hb, ↓reduceIte] at h
+      exact ih ranks chosen i2 r ranks' h hinv c hres
+  · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact hinv c (by injection hres)
 
 /-- View helper V3c (`ModuleViews.select`): read-only deterministic selection of the visible copy
 for one repeated display name `display`, using `subsumes` and `canonical_ranks`, preserving the
@@ -1120,7 +1377,40 @@ theorem select_one_sim {mv : parse.views.ModuleViews} {t : term.Terms} {ev : env
       ∀ h ∈ cs.val, h.val < arenaLen ev.names)
     (hcall : parse.views.ModuleViews.select mv t ev display ranks = .ok (r, ranks')) :
     ∀ chosen, r = .Ok (some chosen) → chosen.val < arenaLen ev.names := by
-  sorry
+  unfold parse.views.ModuleViews.select at hcall
+  obtain ⟨copies, hidx, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  have hlookup := copies_index_lookup hidx
+  intro chosen hres
+  exact hcopies display copies hlookup chosen
+    (select_loop_mem mv t ev display copies ranks none 0#usize r ranks' hcall
+      (fun c hc => by cases hc) chosen hres)
+
+/-- The `select_all` loop returns its input views unchanged. -/
+private theorem select_all_loop_frame (views : parse.views.ModuleViews) (terms : term.Terms)
+    (environment : env.Environment) :
+    ∀ (localMap : storage.Map U32 U32) (i : Usize) (ranks : Option (alloc.vec.Vec Usize))
+      (result : Sum ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
+        parse.views.ModuleViews) (parse.views.ModuleViews × storage.Map U32 U32)),
+      parse.views.ModuleViews.select_all_loop views terms environment localMap i ranks =
+        Result.ok result →
+      (match result with
+        | Sum.inl p => p.2 = views
+        | Sum.inr q => q.1 = views) := by
+  partial_induct parse.views.ModuleViews.select_all_loop
+  intro loop ih localMap i ranks result call
+  dsimp only at call
+  obtain ⟨n, -, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+  split at call
+  · obtain ⟨display, -, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨pair, -, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨r, ranks1⟩ := pair
+    cases r with
+    | Err e => cases Result.ok_injective call; rfl
+    | Ok val =>
+      obtain ⟨local1, -, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+      simp only [lift, bind_ok] at call
+      exact ih local1 _ ranks1 _ call
+  · cases Result.ok_injective call; rfl
 
 /-- View helper V3 (`ModuleViews.select_all`): chains `select_one_sim` over `mv.repeated` without
 mutating `t` or `env`, establishing deterministic `local` routing and `EqRouteImmutable`. -/
@@ -1128,7 +1418,30 @@ theorem select_all_sim {mv mv' : parse.views.ModuleViews} {t : term.Terms} {ev :
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hcall : parse.views.ModuleViews.select_all mv t ev = .ok (r, mv')) :
     mv'.current = mv.current ∧ mv'.partial_definitions = mv.partial_definitions := by
-  sorry
+  unfold parse.views.ModuleViews.select_all at hcall
+  obtain ⟨localMap, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨result, hloop, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  have frame := select_all_loop_frame mv t ev localMap 0#usize none result hloop
+  cases result with
+  | inl p =>
+    obtain ⟨status, after⟩ := p
+    have frame' : after = mv := frame
+    cases frame'
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    exact ⟨rfl, rfl⟩
+  | inr q =>
+    obtain ⟨after, lm⟩ := q
+    have frame' : after = mv := frame
+    cases frame'
+    dsimp only at hcall
+    obtain ⟨n, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    split at hcall
+    · simp only [lift, bind_ok] at hcall
+      obtain ⟨i1, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      exact ⟨rfl, rfl⟩
+    · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      exact ⟨rfl, rfl⟩
 
 /-- View helper V4 (`Input.enter_module_view`): chains V1 (`add_module`), V2 (`select_partial_axioms`),
 and V3 (`select_all`), opening `views.current` and updating `RepM` on `.Ok ()`, and rolling back
@@ -1240,6 +1553,75 @@ theorem display_name_repM_sim {s s' : parse.Input} {k : Model.KM} {g : RepGhost}
     (if k.failed then RepMFailed s' k g ctr else RepM s' k g ctr) ∧ ArenasExtend s s' := by
   sorry
 
+private theorem visible_constant_val {s : parse.Input} {n ret : U32}
+    (hcall : parse.views.Input.visible_constant s n = Result.ok ret) :
+    ret = n ∨ ∃ h, lookupModU32 s.views.local n = Result.ok (some h) ∧ ret = h := by
+  unfold parse.views.Input.visible_constant at hcall
+  obtain ⟨i, hi, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  by_cases hlen : i = 0#usize
+  · simp only [hlen, ↓reduceIte] at hcall
+    exact Or.inl (Result.ok_injective hcall).symm
+  · simp only [hlen, ↓reduceIte] at hcall
+    obtain ⟨o, hget, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨o1, hcopied, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    have ho1 : o1 = o := (Result.ok_injective hcopied).symm
+    rw [ho1] at hcall
+    have hret : ret = core.option.Option.unwrap_or o n := (Result.ok_injective hcall).symm
+    cases o with
+    | none =>
+      refine Or.inl ?_
+      rw [hret]
+      rfl
+    | some v =>
+      exact Or.inr ⟨v, hget, by rw [hret]; rfl⟩
+
+private theorem visible_constant_bound {s : parse.Input} {n ret : U32}
+    (hroute : ∀ d h, lookupModU32 s.views.local d = Result.ok (some h) →
+      h.val < arenaLen s.env.names)
+    (hcall : parse.views.Input.visible_constant s n = Result.ok ret) :
+    n.val < arenaLen s.env.names → ret.val < arenaLen s.env.names := by
+  intro hn
+  rcases visible_constant_val hcall with h | ⟨h, hget, hr⟩
+  · rw [h]; exact hn
+  · rw [hr]; exact hroute n h hget
+
+private theorem declared_val {s : parse.Input} {rows : U32 → Option env.Decl} (hrows : EnvRows s.env rows)
+    {n : U32} {b : Bool} (hcall : parse.views.Input.declared s n = Result.ok b) :
+    ∃ vis, parse.views.Input.visible_constant s n = Result.ok vis ∧
+      ((rows vis = none ∧ b = false) ∨
+       ((rows vis).isSome ∧ parse.views.ModuleViews.visible s.views vis = Result.ok b)) := by
+  unfold parse.views.Input.declared at hcall
+  obtain ⟨c, hvis, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨m, hdecls, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨bb, hck, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  unfold storage.Map.contains_key at hck
+  obtain ⟨o, hget, hck⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hck
+  have hm : m = alloc.sync.Arc.deref s.env.decls := (Result.ok_injective hdecls).symm
+  have hbb : bb = o.isSome := (Result.ok_injective hck).symm
+  have hge : Leap.EndStatement.lookupDeclInMap s.env.decls c = Result.ok o := by
+    unfold Leap.EndStatement.lookupDeclInMap
+    rw [hm] at hget
+    exact hget
+  have ho : o = rows c :=
+    (Result.ok_injective ((hrows.map c).symm.trans hge)).symm
+  refine ⟨c, hvis, ?_⟩
+  cases hsome : o.isSome with
+  | false =>
+    have hbb' : bb = false := by rw [hbb, hsome]
+    have hon : o = none := by
+      cases o with
+      | none => rfl
+      | some v => simp at hsome
+    rw [hbb'] at hcall
+    simp only [Bool.false_eq_true, ↓reduceIte] at hcall
+    exact Or.inl ⟨by rw [← ho, hon], (Result.ok_injective hcall).symm⟩
+  | true =>
+    have hbb' : bb = true := by rw [hbb, hsome]
+    have hpos : (o.isSome) = true := hsome
+    rw [hbb'] at hcall
+    simp only [↓reduceIte] at hcall
+    exact Or.inr ⟨by rw [ho] at hpos; exact hpos, hcall⟩
+
 /-- Read-only view queries (`visible_constant`, `declared`, `repeated`, `view_generation`):
 valid on both `RepM` and `RepMFailed`, do not mutate `s`, and reflect `RepPacked`/`RepViews`
 (`declared` short-circuits to `false` when `g.rows vis = none`, otherwise evaluates `visible`,
@@ -1252,7 +1634,15 @@ theorem view_queries_repM_sim {s : parse.Input} {k : Model.KM} {g : RepGhost} {c
       ∃ vis, parse.views.Input.visible_constant s n = .ok vis ∧
         ((g.rows vis = none ∧ b = false) ∨
          ((g.rows vis).isSome ∧ parse.views.ModuleViews.visible s.views vis = .ok b))) := by
-  sorry
+  by_cases hf : k.failed = true
+  · have hrep' : RepMFailed s k g ctr := by simpa [hf] using hrep
+    exact ⟨fun n ret hc hn =>
+        visible_constant_bound (fun d h hl => hrep'.routingBounds.1 d h hl) hc hn,
+      fun n b hc => declared_val hrep'.packed.envRows hc⟩
+  · have hrep' : RepM s k g ctr := by simpa [hf] using hrep
+    exact ⟨fun n ret hc hn =>
+        visible_constant_bound (fun d h hl => (hrep'.views.displayRouting.2.1 d h hl).1) hc hn,
+      fun n b hc => declared_val hrep'.packed.envRows hc⟩
 
 /-- View helper V6a (`Input.check_quotient_member`): read-only verification that a quotient
 primitive of `kind` (`ctor`/`lift`/`ind`) has the same module owner as its `Quot` type and is the
@@ -1262,8 +1652,8 @@ theorem check_quotient_member_sim {s : parse.Input} {k : Model.KM} {g : RepGhost
     (hrep : RepM s k g ctr)
     (hcall : parse.views.Input.check_quotient_member s quot kind display = .ok (.Ok ())) :
     storage.packed.OwnerMap.owner s.views.owners quot = .ok s.views.current ∧
-    parse.views.Input.quotient_member s quot kind display = .ok none := by
-  sorry
+    parse.views.Input.quotient_member s quot kind display = .ok none :=
+  Layered.Check.check_quotient_member_ok hcall
 
 /-- View helper V6b (`Input.check_quotient_members`): read-only verification of `Model.QuotUnique`
 across all `Quot.mk`, `Quot.lift`, and `Quot.ind` buckets (called on `load_bootstrap_mapped`). -/
@@ -1313,7 +1703,8 @@ theorem checkpoint_eq_checkpointWithDraw
     (hC : parse.transaction.CHECKPOINTS = .ok a)
     (hN : parse.transaction.next_checkpoint a = .ok o) :
     parse.transaction.Input.checkpoint s = checkpointWithDraw o s := by
-  sorry
+  simp only [parse.transaction.Input.checkpoint, checkpointWithDraw, hC, hN, bind_ok]
+  exact rfl
 
 /-- Lifted body-level `declareReply` simulation under `RepM`:
 - on `.Ok ()`, steps `KM.Step.declareIdentical`, `declareNow`, or `declareDeferred` (establishing
@@ -1733,7 +2124,9 @@ theorem open_module_artifact_eq_draw
     (hN : parse.transaction.next_checkpoint a = .ok o) :
     parse.artifact.Input.open_module_artifact s m imps =
       openModuleArtifactDraw o o s m imps := by
-  sorry
+  simp only [parse.artifact.Input.open_module_artifact, openModuleArtifactDraw,
+    parse.transaction.Input.checkpoint, checkpointWithDraw, hC, hN, bind_ok]
+  exact rfl
 
 theorem begin_module_artifact_eq_draw
     {a : core.sync.atomic.Atomic Std.U64 (core.sync.atomic.private.Align8 Std.U64)}
@@ -1742,7 +2135,10 @@ theorem begin_module_artifact_eq_draw
     (hN : parse.transaction.next_checkpoint a = .ok o) :
     parse.artifact.Input.begin_module_artifact s m =
       beginModuleArtifactDraw o o s m := by
-  sorry
+  simp only [parse.artifact.Input.begin_module_artifact, beginModuleArtifactDraw,
+    parse.artifact.Input.open_module_artifact, openModuleArtifactDraw,
+    parse.transaction.Input.checkpoint, checkpointWithDraw, hC, hN, bind_ok]
+  exact rfl
 
 theorem import_hashed_artifact_eq_draw {H : Type _}
     (inst : parse.artifact.SectionHasher H)
@@ -1753,7 +2149,10 @@ theorem import_hashed_artifact_eq_draw {H : Type _}
     (hN : parse.transaction.next_checkpoint a = .ok o) :
     parse.artifact.Input.import_hashed_artifact inst s m bytes expected_hash hasher =
       importHashedArtifactDraw inst o o s m bytes expected_hash hasher := by
-  sorry
+  simp only [parse.artifact.Input.import_hashed_artifact, importHashedArtifactDraw,
+    parse.artifact.Input.open_module_artifact, openModuleArtifactDraw,
+    parse.transaction.Input.checkpoint, checkpointWithDraw, hC, hN, bind_ok]
+  exact rfl
 
 theorem import_module_artifact_eq_draw
     {a : core.sync.atomic.Atomic Std.U64 (core.sync.atomic.private.Align8 Std.U64)}
@@ -1763,7 +2162,11 @@ theorem import_module_artifact_eq_draw
     (hN : parse.transaction.next_checkpoint a = .ok o) :
     parse.artifact.io.Input.import_module_artifact s m bytes expected_hash =
       importModuleArtifactDraw o o s m bytes expected_hash := by
-  sorry
+  simp only [parse.artifact.io.Input.import_module_artifact, importModuleArtifactDraw,
+    parse.artifact.Input.import_hashed_artifact, importHashedArtifactDraw,
+    parse.artifact.Input.open_module_artifact, openModuleArtifactDraw,
+    parse.transaction.Input.checkpoint, checkpointWithDraw, hC, hN, bind_ok]
+  exact rfl
 
 /-- A declaration is not a `BootstrapInductive` stand-in (`Kind::Axiom` with
 `Identity::Inductive { unsafe_: true }`, `artifact/decls.rs:52-55`). -/
@@ -1837,6 +2240,82 @@ theorem commit_artifact_checkpoint_sim {s s' : parse.Input} {k : Model.KM} {g : 
     (∀ err, r = .Err err → s'.transaction_failed = false) := by
   sorry
 
+private theorem option_shared_eq_true {o : Option U32} {x : U32}
+    (h : core.option.Option.Insts.CoreCmpPartialEqOption.eq
+      (core.cmp.PartialEqShared core.cmp.PartialEqU32) o (some x) = Result.ok true) :
+    o = some x := by
+  cases o <;> simp_all [core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+    core.cmp.impls.PartialEqU32.eq]
+
+private theorem option_arcstr_ne_false {o : Option Str} {x : Str}
+    (h : core.cmp.PartialEq.ne.trait_default
+      (core.option.Option.Insts.CoreCmpPartialEqOption
+        (core.cmp.PartialEqShared Str.Insts.CoreCmpPartialEqStr)) o (some x) = Result.ok false) :
+    o = some x := by
+  unfold core.cmp.PartialEq.ne.trait_default core.cmp.PartialEq.ne.default at h
+  obtain ⟨c, hc, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  have hc' : c = true := by simpa using (Result.ok_injective h)
+  subst hc'
+  cases o <;> simp_all [core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+    core.cmp.impls.PartialEqShared.eq, Str.Insts.CoreCmpPartialEqStr.eq]
+
+private theorem forall₂_flip {α β : Type} {R : α → β → Prop} {xs : List α} {ys : List β}
+    (h : List.Forall₂ R xs ys) : List.Forall₂ (fun b a => R a b) ys xs := by
+  induction h with
+  | nil => exact .nil
+  | cons hr _ ih => exact .cons hr ih
+
+private theorem forall₂_map_right {α β γ : Type} {R : α → γ → Prop} {f : β → γ}
+    {xs : List α} {ys : List β}
+    (h : List.Forall₂ (fun x y => R x (f y)) xs ys) : List.Forall₂ R xs (ys.map f) := by
+  induction h with
+  | nil => exact .nil
+  | cons hr _ ih => exact .cons hr ih
+
+private theorem mapGet_lookupArtifact
+    (m : storage.Map U32 (alloc.sync.Arc parse.artifact.Installed)) (key : U32) :
+    Layered.Check.moduleMapGet m key = lookupArtifactMap m key :=
+  rfl
+
+set_option maxHeartbeats 1200000 in
+-- `RepViews.artifactsMatch` unfolds several large record projections in one goal.
+private theorem directImportAt_to_sim {s : parse.Input} {k : Model.KM}
+    {rows : U32 → Option env.Decl} (hv : RepViews s k rows)
+    {tc : Array Std.U8 32#usize} {M : Model.ModuleArg} (htool : digestOfArray tc = M.toolchain)
+    {request : parse.artifact.manifest.Import} {art : alloc.sync.Arc parse.artifact.Installed}
+    (h : Layered.Check.ModuleCodec.DirectImportAt s tc request art) :
+    ∃ (idx32 : U32) (mArt : Model.Installed),
+      UInt32.ofNat idx32.val = UInt32.ofNat request.module.val ∧
+      lookupArtifactMap s.views.artifacts idx32 = .ok (some art) ∧
+      k.artifactOf (UInt32.ofNat request.module.val) = some mArt ∧
+      strToUTF8? art.«name» = some mArt.name ∧
+      digestOfArray art.hash = mArt.hash ∧ mArt.hash = digestOfArray request.hash ∧
+      digestOfArray art.toolchain = mArt.toolchain ∧ mArt.toolchain = M.toolchain := by
+  obtain ⟨hget, hhash, htc⟩ := h
+  have hget' : lookupArtifactMap s.views.artifacts request.module = .ok (some art) := by
+    rw [← mapGet_lookupArtifact]; exact hget
+  obtain ⟨o, ho, hsome, hmatch⟩ := hv.artifactsMatch request.module
+  rw [hget'] at ho
+  have hone : o = some art := (Result.ok_injective ho).symm
+  subst hone
+  have hisSome : (some art : Option (alloc.sync.Arc parse.artifact.Installed)).isSome = true := rfl
+  have hnotnone : k.artifactOf (UInt32.ofNat request.module.val) ≠ none := by
+    intro hnn
+    have := hsome.mp hisSome
+    rw [hnn] at this
+    simp at this
+  cases hk : k.artifactOf (UInt32.ofNat request.module.val) with
+  | none => exact absurd hk hnotnone
+  | some mArt =>
+    obtain ⟨hnm, hhashEq, htcEq, -, -, -, -⟩ := hmatch art mArt rfl hk
+    have hhash' : art.hash = request.hash := by simpa only [alloc.sync.Arc.deref] using hhash
+    have htc' : art.toolchain = tc := by simpa only [alloc.sync.Arc.deref] using htc
+    refine ⟨request.module, mArt, rfl, hget', rfl, hnm, hhashEq, ?_, htcEq, ?_⟩
+    · rw [← hhashEq, hhash']
+    · rw [← htcEq, htc', htool]
+
+set_option maxHeartbeats 2000000 in
+-- Unfolds `artifact_commit_imports` and `RepM`/`RepViews` projections for all direct imports.
 /-- Commit-side helper: `artifact_commit_imports` is read-only and verifies `views.current = some M.index`,
 `native_module_name M.index = some M.name`, and `imports.direct = views.direct_imports`. -/
 theorem artifact_commit_imports_sim {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
@@ -1863,7 +2342,104 @@ theorem artifact_commit_imports_sim {s : parse.Input} {k : Model.KM} {g : RepGho
           digestOfArray art.hash = mArt.hash ∧ mArt.hash = imp.2 ∧
           digestOfArray art.toolchain = mArt.toolchain ∧ mArt.toolchain = M.toolchain)
       imports.modules.val M.imports := by
-  sorry
+  unfold parse.artifact.Input.artifact_commit_imports at hcall
+  obtain ⟨cur, hcur, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases cur with
+  | false =>
+    simp only [Bool.false_eq_true, ite_false] at hcall
+    obtain ⟨_, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    exact absurd (Result.ok_injective hcall) (by intro h; cases h)
+  | true =>
+    simp only [ite_true] at hcall
+    obtain ⟨o, hnat, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨b1, hb1, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    cases b1 with
+    | true =>
+      simp only [ite_true] at hcall
+      obtain ⟨_, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+      exact absurd (Result.ok_injective hcall) (by intro h; cases h)
+    | false =>
+      simp only [Bool.false_eq_true, ite_false] at hcall
+      obtain ⟨r, hres, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+      cases r with
+      | Err e => exact absurd (Result.ok_injective hcall) (by intro h; cases h)
+      | Ok val =>
+        obtain ⟨b2, hb2, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+        cases b2 with
+        | true =>
+          simp only [ite_true] at hcall
+          obtain ⟨_, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+          exact absurd (Result.ok_injective hcall) (by intro h; cases h)
+        | false =>
+          simp only [Bool.false_eq_true, ite_false] at hcall
+          have hval : val = imports := by
+            have := Result.ok_injective hcall
+            simpa using this
+          subst hval
+          have hsome : ∃ c, s.views.current = some c ∧
+              lookupModU32 s.views.modules rawMod.index = .ok (some c) := by
+            cases hact : s.views.current with
+            | none =>
+              simp only [parse.views.Input.current_module_is, core.option.Option.is_some_and, hact,
+                Result.ok.injEq, Bool.false_eq_true] at hcur
+            | some c =>
+              refine ⟨c, rfl, ?_⟩
+              simp only [parse.views.Input.current_module_is, core.option.Option.is_some_and, hact]
+                at hcur
+              obtain ⟨o2, hget2, heq2⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcur
+              rw [option_shared_eq_true heq2] at hget2
+              exact hget2
+          obtain ⟨curOrd, hcurrent, hmodGet⟩ := hsome
+          refine ⟨?_, ?_, ?_, ?_, ?_⟩
+          · obtain ⟨o', hnat', hbind⟩ := hrep.views.nativesByIdx rawMod.index
+            have ho : o = some rawMod.«name» := option_arcstr_ne_false hb1
+            have ho' : o' = o := by
+              rw [hnat] at hnat'
+              exact (Result.ok_injective hnat').symm
+            rw [ho', ho] at hbind
+            simp only [Option.bind_some] at hbind
+            rw [hname] at hbind
+            rw [← hidx]
+            exact hbind.symm
+          · have hne : k.view ≠ none := by
+              intro hv
+              have hnn := hrep.views.viewMatch.1
+              rw [hcurrent] at hnn
+              exact absurd (hnn.mpr hv) (by simp)
+            cases hk : k.view with
+            | none => exact absurd hk hne
+            | some v =>
+              refine ⟨v, rfl, ?_⟩
+              obtain ⟨curOrd2, idx, hcur2, hidx2, hmod2, -⟩ := hrep.views.viewMatch.2.2.1 v hk
+              rw [hcurrent] at hcur2
+              injection hcur2 with hcur3
+              subst hcur3
+              have hinj := (hrep.views.registryMatch.2.2.2.2.2.2.1 idx rawMod.index curOrd curOrd
+                hmod2 hmodGet).1
+              have hidxEq : idx = rawMod.index := hinj.mp rfl
+              rw [← hidx2, hidxEq, hidx]
+          · have hdirval := Layered.Check.vec_u32_ne_false hb2
+            exact hdirval.symm
+          · have hres' := Layered.Check.ModuleCodec.resolve_imports_at hres
+            obtain ⟨hdir, -⟩ := hres'
+            rw [hdir, List.map_map, ← himpEq, List.map_map]
+            rfl
+          · have hres' := Layered.Check.ModuleCodec.resolve_imports_at hres
+            obtain ⟨-, hmods⟩ := hres'
+            rw [← himpEq]
+            have hstep : List.Forall₂
+                (fun (art : alloc.sync.Arc parse.artifact.Installed)
+                    (imp : parse.artifact.manifest.Import) =>
+                  ∃ (idx32 : U32) (mArt : Model.Installed),
+                    UInt32.ofNat idx32.val = UInt32.ofNat imp.module.val ∧
+                    lookupArtifactMap s.views.artifacts idx32 = .ok (some art) ∧
+                    k.artifactOf (UInt32.ofNat imp.module.val) = some mArt ∧
+                    strToUTF8? art.«name» = some mArt.name ∧
+                    digestOfArray art.hash = mArt.hash ∧ mArt.hash = digestOfArray imp.hash ∧
+                    digestOfArray art.toolchain = mArt.toolchain ∧ mArt.toolchain = M.toolchain)
+                val.modules.val rawMod.imports.val :=
+              (forall₂_flip hmods).imp (fun art imp h => directImportAt_to_sim hrep.views htool h)
+            exact forall₂_map_right hstep
 
 /-- Resolve one wire declaration reference `(slot, index)` against own-module handle table
 `ownNames` and `enc.imported` (`artifact/mod.rs:410-449`, `arena.rs:95-130`). -/
@@ -1965,6 +2541,10 @@ structure RepViewsPrePublish (s : parse.Input) (k : Model.KM) (M : Model.ModuleA
     ∃ h raw, DenotesName s h r.name ∧ rows h = some raw ∧ DenotesRow s raw r
   fixedUnrelocated : Model.FixedNamesUnrelocated k
   writerDisplay : WriterFixedCopyDisplay s k M.index rows
+  viewsBases :
+    FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord s.views.names ∧
+    FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord s.views.closures
+  localFlatNone : s.views.«local».flat = none
 
 /-- Model-level pre-publication state relation: `k` is the post-inner-commit state obtained from a
 valid (`KM.Inv`) pre-commit state `kPre` whose active view is `M` and whose top two marks are
@@ -2322,6 +2902,32 @@ theorem write_decl_encodes {enc enc' : parse.artifact.arena.Encoder}
         pl.params.length = r.params.length := by
   sorry
 
+private theorem directRefAt_iff {art : alloc.sync.Arc parse.artifact.Installed}
+    {p : String × ModuleWire.Digest} :
+    Layered.Check.ModuleCodec.DirectRefAt art p ↔
+      (strToUTF8? art.«name» = some p.1 ∧ digestOfArray art.hash = p.2) := by
+  constructor
+  · rintro ⟨h1, h2⟩
+    refine ⟨?_, ?_⟩
+    · simpa only [alloc.sync.Arc.as_ref] using h1
+    · have h2' := h2
+      simp only [alloc.sync.Arc.as_ref] at h2'
+      apply Vector.toArray_inj.mp
+      rw [h2']
+      simp only [digestOfArray]
+  · rintro ⟨h1, h2⟩
+    refine ⟨?_, ?_⟩
+    · simpa only [alloc.sync.Arc.as_ref] using h1
+    · rw [← h2]
+      simp only [digestOfArray, alloc.sync.Arc.as_ref]
+
+private theorem forall₂_translate {xs : List (alloc.sync.Arc parse.artifact.Installed)}
+    {ps : List (String × ModuleWire.Digest)}
+    (h : List.Forall₂ Layered.Check.ModuleCodec.DirectRefAt xs ps) :
+    List.Forall₂ (fun art pair => strToUTF8? art.«name» = some pair.1 ∧
+      digestOfArray art.hash = pair.2) xs ps :=
+  h.imp fun _ _ h => directRefAt_iff.mp h
+
 /-- Writer helper W4b (`manifest_written`, `manifest.write`): appends `MAGIC`, `VERSION`,
 `toolchain`, `provenance`, `nm`, `direct`, and `refs` so the appended suffix decodes via
 `ModuleWire.readManifestPrefix` followed by `ModuleWire.readVec 36 ModuleWire.readDependency`
@@ -2349,7 +2955,41 @@ theorem manifest_write_encodes {w w' : parse.artifact.wire.Writer} {nm : Str} {n
       List.Forall₂
         (fun art pair => strToUTF8? art.«name» = some pair.1 ∧ digestOfArray art.hash = pair.2)
         refs.val sparse := by
-  sorry
+  have names : ∀ entry ∈ direct.val ++ refs.val,
+      ∃ text, Leap.EndStatement.strToUTF8? (alloc.sync.Arc.as_ref (alloc.sync.Arc.as_ref entry).«name») = some text := by
+    intro entry hmem
+    have pick : ∀ {e : alloc.sync.Arc parse.artifact.Installed},
+        (strToUTF8? e.«name»).isSome →
+        ∃ text, Leap.EndStatement.strToUTF8? (alloc.sync.Arc.as_ref (alloc.sync.Arc.as_ref e).«name») = some text := by
+      intro e he
+      have he' : ∃ t, strToUTF8? e.«name» = some t := Option.isSome_iff_exists.mp he
+      simpa only [alloc.sync.Arc.as_ref] using he'
+    rcases List.mem_append.mp hmem with h | h
+    · exact pick (hdirUtf8 entry h)
+    · exact pick (hrefUtf8 entry h)
+  obtain ⟨middle, header, references, hname, htag, htool, hdirect, hsparse, hOut1, hOut2⟩ :=
+    Layered.Check.ModuleCodec.write_manifest_decoded hnm names hcall
+  obtain ⟨e1, hmid, hread1⟩ := hOut1
+  obtain ⟨e2, hfin, hread2⟩ := hOut2
+  have h1 : ModuleWire.readManifestPrefix (e1 ++ e2) = some (header, e2) := hread1 e2
+  have h2 : ModuleWire.readVec 36 ModuleWire.readDependency e2 = some (references, []) := by
+    have hh := hread2 ([] : ModuleWire.WireBytes)
+    rw [List.append_nil] at hh
+    exact hh
+  refine ⟨e1 ++ e2, header, references, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · change Layered.Check.ModuleCodec.writerBytes w' =
+      Layered.Check.ModuleCodec.writerBytes w ++ (e1 ++ e2)
+    rw [hfin, hmid, List.append_assoc]
+  · simp only [h1, h2, Bind.bind, Option.bind_some, guard, List.isEmpty_nil,
+      ↓reduceIte, Pure.pure]
+  · refine Vector.toArray_inj.mp ?_
+    rw [htool]
+    simp only [digestOfArray]
+  · rw [htag]
+    cases prov <;> rfl
+  · exact hname
+  · exact forall₂_translate hdirect
+  · exact forall₂_translate hsparse
 
 /-- Writer helper W4 (`block_order`, `decls.write_block`): encodes one owned entry `e` of `k`
 into `dir` (one `DirBlock` with `names.val.length` members, digest `addr`, and recursor parents
@@ -2531,7 +3171,19 @@ theorem import_manifest_read_sim {rd rd' : parse.artifact.wire.Reader}
       List.Forall₂
         (fun art pair => strToUTF8? art.«name» = some pair.1 ∧ digestOfArray art.hash = pair.2)
         direct.val hd.direct := by
-  sorry
+  obtain ⟨records, hreads, hname, htool, htag, _hsparse, hdirect⟩ :=
+    Layered.Check.ModuleCodec.read_manifest_fields hcall
+  refine ⟨records, ?_, ?_, ?_, ?_, ?_⟩
+  · have := hreads
+    rw [ModuleWire.reads] at this
+    exact this
+  · refine Vector.toArray_inj.mp ?_
+    rw [htool]
+    simp only [digestOfArray]
+  · rw [htag]
+    cases prov <;> rfl
+  · exact hname
+  · exact forall₂_translate hdirect
 
 private theorem fixedTest {a b : String}
     (ha : a.toByteArray.size ≤ U32.max) (hb : b.toByteArray.size ≤ U32.max) :
@@ -2899,6 +3551,64 @@ theorem import_check_relocation_sim {s : parse.Input} {rows : U32 → Option env
   intro fixed
   exact unrelocatedFixed hp.keys.keys hden fixed hcall
 
+private theorem rows_level_getElem {rows : parse.artifact.arena.Rows} {idx : Usize}
+    {key : U32} {flag : Bool}
+    (h : rows.level idx = Result.ok (some (key, flag))) :
+    rows.levels.val[idx.val]? = some key := by
+  unfold parse.artifact.arena.Rows.level at h
+  obtain ⟨o, ho, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  rw [Leap.Refinement.Models.slice_get_usize_spec] at ho
+  cases o with
+  | none => cases Result.ok_injective h
+  | some k =>
+    obtain ⟨o1, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases o1 with
+    | none => cases Result.ok_injective h
+    | some b =>
+      obtain ⟨rfl, _⟩ := Prod.mk.inj (Option.some.inj (Result.ok_injective h))
+      simpa only [alloc.vec.Vec.deref, Slice.from_val] using Result.ok_injective ho
+
+private theorem wireRow_index_toNat (row : parse.artifact.wire.Row) :
+    (Layered.Check.ModuleCodec.wireRow row).index.toNat = row.index.val := by
+  simp only [Layered.Check.ModuleCodec.wireRow]
+  exact Nat.mod_eq_of_lt row.index.bv.isLt
+
+private theorem wireRow_slot_toNat (row : parse.artifact.wire.Row) :
+    (Layered.Check.ModuleCodec.wireRow row).slot.toNat = row.slot.val := by
+  simp only [Layered.Check.ModuleCodec.wireRow]
+  exact Nat.mod_eq_of_lt row.slot.bv.isLt
+
+private theorem wireRow_slot_self (row : parse.artifact.wire.Row)
+    (h : row.slot = parse.artifact.wire.SELF_SLOT) :
+    (Layered.Check.ModuleCodec.wireRow row).slot = Model.selfSlot := by
+  have hv : row.slot.val = 4294967295 := by
+    rw [h]
+    simp [parse.artifact.wire.SELF_SLOT, core.num.U32.MAX, UScalar.ofNat, U32.rMax]
+  rw [show (Layered.Check.ModuleCodec.wireRow row).slot = UInt32.ofNat row.slot.val from rfl, hv]
+  simp only [Model.selfSlot]
+  decide
+
+private theorem cast_index_val (row : parse.artifact.wire.Row) :
+    (UScalar.cast .Usize row.index).val = (Layered.Check.ModuleCodec.wireRow row).index.toNat := by
+  rw [wireRow_index_toNat]
+  scalar_tac
+
+private theorem lit_val (n : Nat) (hn : n < 2 ^ System.Platform.numBits) :
+    (↑(⟨BitVec.ofNat System.Platform.numBits n⟩ : Usize) : Nat) = n := by
+  show (BitVec.ofNat System.Platform.numBits n).toNat = n
+  rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hn]
+
+private theorem cast_index_eq (row : parse.artifact.wire.Row) :
+    UScalar.cast .Usize row.index
+      = (⟨BitVec.ofNat System.Platform.numBits (Layered.Check.ModuleCodec.wireRow row).index.toNat⟩ : Usize) := by
+  apply UScalar.eq_of_val_eq
+  rw [cast_index_val]
+  rw [lit_val]
+  have hlt : (Layered.Check.ModuleCodec.wireRow row).index.toNat < 2 ^ System.Platform.numBits := by
+    rw [wireRow_index_toNat]
+    scalar_tac
+  exact hlt
+
 /-- Reader helper R5a (`arena.read_level` & `arena.read_child`): consumes one `ModuleWire.readRow`
 from `rd` and resolves `SELF_SLOT` in `arows` or `slot < imported.val.length` in `imported[slot]`. -/
 theorem import_read_level_sim {rd rd' : parse.artifact.wire.Reader}
@@ -2912,7 +3622,22 @@ theorem import_read_level_sim {rd rd' : parse.artifact.wire.Reader}
         (∃ ir, imported.val[wr.slot.toNat]? = some ir ∧
           storage.packed.MappedArtifactRows.level ir
             ⟨BitVec.ofNat System.Platform.numBits wr.index.toNat⟩ = .ok (some (lvl, poly)))) := by
-  sorry
+  obtain ⟨ref, hreads, hAt⟩ := Layered.Check.ModuleCodec.reader_level_fields hcall
+  refine ⟨Layered.Check.ModuleCodec.wireRow ref, ?_, ?_⟩
+  · have hrow := Layered.Check.ModuleCodec.readRow_of_raw hreads
+    simpa only [bytesOfU8List, Layered.Check.ModuleCodec.remainingBytes] using hrow
+  · unfold Layered.Check.ModuleCodec.LevelRowAt at hAt
+    by_cases hSelf : ref.slot = parse.artifact.wire.SELF_SLOT
+    · rw [ite_eq_left hSelf] at hAt
+      have hidx := rows_level_getElem hAt
+      rw [cast_index_val] at hidx
+      exact Or.inl ⟨wireRow_slot_self ref hSelf, hidx⟩
+    · rw [ite_eq_right hSelf] at hAt
+      obtain ⟨installed, hat, hlv⟩ := hAt
+      refine Or.inr ⟨installed, ?_, ?_⟩
+      · rw [wireRow_slot_toNat]; exact hat
+      · rw [cast_index_eq] at hlv
+        simpa only [parse.artifact.InstalledRows.level, bind_ok] using hlv
 
 theorem import_read_child_sim {rd rd' : parse.artifact.wire.Reader}
     {arows : parse.artifact.arena.Rows} {imported : Slice parse.artifact.InstalledRows}
@@ -2927,7 +3652,27 @@ theorem import_read_child_sim {rd rd' : parse.artifact.wire.Reader}
         (∃ ir, imported.val[wr.slot.toNat]? = some ir ∧
           storage.packed.MappedArtifactRows.term ir
             ⟨BitVec.ofNat System.Platform.numBits wr.index.toNat⟩ = .ok (some child))) := by
-  sorry
+  obtain ⟨ref, hreads, hres, _⟩ := Layered.Check.ModuleCodec.reader_child_fields hcall
+  have hps := Layered.Check.ModuleCodec.resolve_fields hres
+  refine ⟨Layered.Check.ModuleCodec.wireRow ref, ?_, ?_⟩
+  · have hrow := Layered.Check.ModuleCodec.readRow_of_raw hreads
+    simpa only [bytesOfU8List, Layered.Check.ModuleCodec.remainingBytes] using hrow
+  · rcases hps with ⟨hSelf, localRows, hTable, hAt⟩ | ⟨hSparse, installed, himp, hget⟩
+    · refine Or.inl ⟨wireRow_slot_self ref hSelf, ?_⟩
+      have hEq : localRows = alloc.vec.Vec.deref arows.terms := by
+        have h' := hTable
+        simp only [parse.artifact.arena.Rows.table] at h'
+        exact (Result.ok_injective h').symm
+      have htv : localRows.val = arows.terms.val := by
+        rw [hEq]
+        simp only [alloc.vec.Vec.deref, Slice.from_val]
+      rw [htv] at hAt
+      rw [wireRow_index_toNat]
+      exact hAt
+    · refine Or.inr ⟨installed, ?_, ?_⟩
+      · rw [wireRow_slot_toNat]; exact himp
+      · rw [cast_index_eq] at hget
+        simpa only [parse.artifact.InstalledRows.get, bind_ok] using hget
 
 /-! ### 5. Named simulation lemmas — F (`freeze_within` / `freeze` / `thaw` / `from_image`, `stateful-layer-m6.md` §5.2) -/
 
@@ -3389,7 +4134,7 @@ theorem frozen_renew_pages_eq {fr fr' : snapshot.thaw.Frozen} {k : Model.FrozenK
   obtain ⟨freeBounds, free, stored⟩ := bind_eq_ok stored
   cases Result.ok_injective stored
   have renewLevels := renewBase hfr.levels.1 lev
-  obtain ⟨mapLevel, readLevel, _, _⟩ := renewMap _ _ _ _ _ _ _ _ hfr.levelMap.1 lm
+  obtain ⟨mapLevel, _, _, _⟩ := renewMap _ _ _ _ _ _ _ _ hfr.levelMap lm
   obtain ⟨mapName, readName, nmapUndo, _⟩ := renewMap _ _ _ _ _ _ _ _ hfr.nameMap.1 nmap
   obtain ⟨mapIntern, readIntern, niUndo, _⟩ := renewMap _ _ _ _ _ _ _ _ hfr.nameIntern.1 ni
   obtain ⟨rows, flatDecls, declReads, declSame, declLen, tail⟩ := hfr.declsMatch
@@ -3408,7 +4153,7 @@ theorem frozen_renew_pages_eq {fr fr' : snapshot.thaw.Frozen} {k : Model.FrozenK
     levels := renewMatches hfr.levels lev
     names := renewMatches hfr.names nm
     nameKeys := renewMatches hfr.nameKeys nk
-    levelMap := ⟨mapLevel, ?_⟩
+    levelMap := mapLevel
     nameMap := ⟨mapName, ?_⟩
     nameIntern := ⟨mapIntern, ?_⟩
     declsMatch := ⟨rows, mapDecls, ?_, ?_, declLen'.trans declLen, tail⟩
@@ -3424,10 +4169,6 @@ theorem frozen_renew_pages_eq {fr fr' : snapshot.thaw.Frozen} {k : Model.FrozenK
   }
   · obtain ⟨sc, flushed, kept⟩ := hfr.freeBounds
     exact ⟨sc, flushed, renewMatches kept free⟩
-  · intro u id found
-    have old := hfr.levelMap.2 u id ((readLevel u).symm.trans found)
-    exact ⟨by simpa only [renewLevels.2.1] using old.1,
-      (renewLevels.2.2 _).trans old.2⟩
   · intro key
     exact (readName key).trans (hfr.nameMap.2 key)
   · intro key
@@ -4052,6 +4793,8 @@ private theorem thawedViewsOfReads {s s' : parse.Input} {k : Model.KM} {rows : U
     maskOwners := h.maskOwners
     fixedUnrelocated := h.fixedUnrelocated
     writerDisplay := ?_
+    viewsBases := by simpa only [views] using h.viewsBases
+    localFlatNone := by simpa only [views] using h.localFlatNone
   }
   · intro idx
     simpa only [parse.views.Input.native_module_name, views] using h.nativesByIdx idx
@@ -4380,26 +5123,9 @@ theorem thaw_sim {fr : alloc.sync.Arc snapshot.thaw.Frozen} {k : Model.FrozenK} 
     liveEnvOfReads oldRep.live table nameRead nodes lRead.len
       newKeys.keys.tables.2.2.2.2.2.1
   have hterms : PackedTermsPhysOK out.t := by
-    refine ⟨⟨store, levelsWF, loadedFreshInst ht sc _⟩, ?_, ?_⟩
-    · intro u id found
-      change lookupLevelMap lm.base u = .ok (some id) at found
-      rw [levelMap] at found
-      obtain ⟨inside, read⟩ := hfr.levelMap.2 u id found
-      have lvlen : arenaLen levels = fr.levels.len.val := by rw [lvEq]; simp [frozenArena, arenaLen, alloc.vec.Vec.new]
-      refine ⟨by change id.val < arenaLen levels; rwa [lvlen], ?_⟩
-      have fromBase : verified_arena.Arena.from_base fr.levels = .ok levels := by
-        rw [lvEq]; simp [verified_arena.Arena.from_base, frozenArena, lift, alloc.sync.Arc.new]
-      have got := arenaCell_of_try_get ((tryGetFromBase fromBase _).trans read)
-      change arenaCell levels id.val = some u
-      have index : (⟨BitVec.ofNat System.Platform.numBits id.val⟩ : Usize).val = id.val := by
-        change (BitVec.ofNat System.Platform.numBits id.val).toNat = id.val
-        rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt]
-        have idFit : id.val ≤ U32.max := by rw [Leap.Image.u32max_eq]; have h := id.hBounds; exact Nat.le_pred_of_lt h
-        exact Nat.lt_of_le_of_lt (Nat.le_trans idFit Layered.Terms.u32_max_le_usize_max)
-          Leap.Host.Transfer.usize_max_lt_pow
-      rwa [index] at got
-    · intro i str cell
-      exact oldRep.packed.terms.strsUtf8 i str (by rwa [sRead.cell] at cell)
+    refine ⟨⟨store, levelsWF, loadedFreshInst ht sc _⟩, ?_⟩
+    intro i str cell
+    exact oldRep.packed.terms.strsUtf8 i str (by rwa [sRead.cell] at cell)
   have termsLen : termLen out.t.scope = termLen s₀.t.scope := pRead.len
   have hfrThaw : k.thaw = k := by
     have nonroot := hfr.quiescent.2.1
@@ -4461,7 +5187,7 @@ theorem thaw_sim {fr : alloc.sync.Arc snapshot.thaw.Frozen} {k : Model.FrozenK} 
       levelsBase := by simpa only [tShape, lvEq, frozenArena] using hfr.levels.1
       namesBase := by simpa only [eShape, evNames, nmEq, frozenArena] using hfr.names.1
       nameKeysBase := by simpa only [eShape, evKeys, keyEq, frozenArena] using hfr.nameKeys.1
-      levelMapFlat := by simpa only [tShape, levelMap] using hfr.levelMap.1
+      levelMapFlat := by simpa only [tShape, levelMap] using hfr.levelMap
       nameMapFlat := by simpa only [eShape, evDisplay] using hfr.nameMap.1
       nameInternFlat := by simpa only [eShape, evIntern] using hfr.nameIntern.1
       declsFlat := by simpa only [eShape, evDecls] using flatDecls
@@ -5398,23 +6124,9 @@ private theorem artifactKey_injective :
   apply UScalar.eq_of_val_eq
   simpa only [artifactKey_value] using congrArg UInt32.toNat eq
 
-private theorem artifactLookupLocalKey {s : parse.Input}
-    (localOnly : s.views.artifacts.flat = none) {idx : U32}
-    {inst : parse.artifact.Installed}
-    (read : lookupArtifactMap s.views.artifacts idx = .ok (some inst)) :
-    idx ∈ s.views.artifacts.local.contents.entries.map Prod.fst := by
-  unfold lookupArtifactMap storage.Map.get at read
-  erw [hashMap_get_spec _ _ _ eqSpec_u32] at read
-  cases hloc : s.views.artifacts.local.contents.lookup idx with
-  | none =>
-    simp only [hloc, bind_ok, localOnly] at read
-    cases Result.ok_injective read
-  | some a =>
-    exact List.mem_map.mpr ⟨(idx, a), Leap.Image.finite_lookup_mem hloc, rfl⟩
-
 /-- Every model artifact has a concrete entry, including when the registry uses its local hash map. -/
 private theorem artifactCount_le {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    (hrep : RepM s k g ctr) (_hinv : k.Inv) {len : Usize}
+    (hrep : RepM s k g ctr) {len : Usize}
     (read : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
       U32.Insts.Leap_kernelStorageStableHash s.views.artifacts = .ok len) :
     k.artifacts.length ≤ len.val := by
@@ -5500,7 +6212,7 @@ private theorem registryCoversModules {s : parse.Input} {k : Model.KM} {g : RepG
           exact List.mem_map.mpr ⟨(_, ts, a), hm, rfl⟩
       · exact subset hj
     have tooMany := nodup'.length_le_of_subset subset'
-    have countLe := artifactCount_le hrep hinv count
+    have countLe := artifactCount_le hrep count
     simp only [ids, List.length_cons, List.length_map] at tooMany
     change k.artifacts.length ≤ sections.val.length at countLe
     omega
@@ -10452,19 +11164,9 @@ private theorem fromImageRepOfRead (w64 : System.Platform.numBits = 64)
     scFacts.abstract_empty scFacts.subst_empty scFacts.block_empty scFacts.values_empty
   have levelWF := thawedLevelWF oldL levelRead
   have hterms : PackedTermsPhysOK out.t := by
-    refine ⟨⟨store, levelWF, loadedFreshInst ht sc _⟩, ?_, ?_⟩
-    · intro u id h
-      change lookupLevelMap lm.base u = .ok (some id) at h
-      rw [levelEq] at h
-      have cell := levelSound _ _ h
-      refine ⟨?_, ?_⟩
-      · change id.val < arenaLen levels
-        rw [levelRead.len]
-        exact oldL.mem.some_lt cell
-      · change arenaCell levels id.val = some u
-        rwa [levelRead.cell]
-    · intro i str cell
-      exact old.terms.strsUtf8 i str (by rwa [sRead.cell] at cell)
+    refine ⟨⟨store, levelWF, loadedFreshInst ht sc _⟩, ?_⟩
+    intro i str cell
+    exact old.terms.strsUtf8 i str (by rwa [sRead.cell] at cell)
   have termLenEq : termLen out.t.scope = termLen s₀.t.scope := ndRead.len
   have cells : TermsCellsEq out.t s₀.t :=
     ⟨fun i x h => by rwa [nodes] at h, fun i x h => by rwa [nodes],
@@ -13465,12 +14167,31 @@ private theorem BootstrapNativeInv.transfer {k : Model.KM} {keys : List U32} {be
   exact ⟨by simpa only [parse.views.Input.native_module_name, byIdx] using prior.byIndex,
     by simpa only [parse.views.Input.native_module_index, byRaw] using prior.byText⟩
 
+private theorem flatBaseOK_of_flat_none {T : Type} (inst : storage.PageRecord T)
+    {b : storage.Base T} (hf : b.flat = none) (hl : BaseLenWF b) :
+    FlatBaseOK inst b := by
+  unfold BaseLenWF at hl
+  rw [hf] at hl
+  exact ⟨by omega, fun _ => hl.symm, fun fl hfl => by rw [hf] at hfl; cases hfl⟩
+
+private theorem base_push_flat_none {T : Type} {b b' : storage.Base T} {x : T}
+    (hf : b.flat = none) (h : storage.Base.push b x = .ok b') : b'.flat = none := by
+  unfold storage.Base.push at h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  rw [hf] at h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  rfl
+
 private structure BootstrapRegistryView (k : Model.KM) (s : parse.Input) (keys : List U32) : Prop where
   closures : BootstrapClosureInv k s.views keys
   names : BootstrapNameSlots k s.views
   natives : BootstrapNativeInv k s keys
   modulesUndo : s.views.modules.undo = none
   namesUndo : s.views.ordinals_by_name.undo = none
+  namesFlat : s.views.names.flat = none
+  closuresFlat : s.views.closures.flat = none
 
 private theorem BootstrapRegistryView.transfer {k : Model.KM} {keys : List U32} {before after : parse.Input}
     (prior : BootstrapRegistryView k before keys) (mods : after.views.modules = before.views.modules)
@@ -13481,9 +14202,11 @@ private theorem BootstrapRegistryView.transfer {k : Model.KM} {keys : List U32} 
     (byRaw : after.views.native_indices = before.views.native_indices) : BootstrapRegistryView k after keys := by
   refine ⟨prior.closures.transfer mods closure,
     prior.names.transfer mods closure names parents identities ordinals,
-    prior.natives.transfer byIdx byRaw, ?_, ?_⟩
+    prior.natives.transfer byIdx byRaw, ?_, ?_, ?_, ?_⟩
   · simpa only [mods] using prior.modulesUndo
   · simpa only [ordinals] using prior.namesUndo
+  · simpa only [names] using prior.namesFlat
+  · simpa only [closure] using prior.closuresFlat
 
 private theorem BootstrapRegistryView.register {k : Model.KM} {keys : List U32} {before after : parse.Input}
     {idx ord : U32} {nm : Str} {imports : Slice U32} {art : Model.Installed}
@@ -13504,7 +14227,9 @@ private theorem BootstrapRegistryView.register {k : Model.KM} {keys : List U32} 
       (by rw [rename]) (by rw [rename]) (by rw [rename])).of_registration add register model spelling,
     heldNative.transfer (by rw [viewFrame]) (by rw [viewFrame]),
     (map_insert_undo_none _ _ _ _ (by rw [rename]; exact prior.modulesUndo) register.moduleIndexInsert).1,
-    (map_insert_undo_none _ _ _ _ (by rw [rename]; exact prior.namesUndo) register.nameInsert).1⟩
+    (map_insert_undo_none _ _ _ _ (by rw [rename]; exact prior.namesUndo) register.nameInsert).1,
+    by rw [shape]; exact base_push_flat_none (by rw [rename]; exact prior.namesFlat) register.nameAppend,
+    by rw [shape]; exact base_push_flat_none (by rw [rename]; exact prior.closuresFlat) register.closureAppend⟩
 
 private theorem BootstrapRegistryReplay.views {old input out : parse.Input} {image : flat.Image} {k : Model.KM}
     {tc : BootstrapDigest} {mapping : Slice U32} {range : core.ops.range.Range Usize} {count : Usize}
@@ -14086,6 +14811,7 @@ private structure BootstrapInactive (s : parse.Input) : Prop where
   blocks : s.views.installed_blocks.val = []
   masked : s.views.partial_definitions.val = []
   localEmpty : ∀ n : U32, lookupModU32 s.views.«local» n = .ok none
+  localFlat : s.views.«local».flat = none
   mintedEmpty : ∀ n : U32, lookupModU32 s.views.minted n = .ok none
 
 private theorem BootstrapInactive.kept {s out : parse.Input} (prior : BootstrapInactive s)
@@ -14094,7 +14820,8 @@ private theorem BootstrapInactive.kept {s out : parse.Input} (prior : BootstrapI
     (mask : out.views.partial_definitions = s.views.partial_definitions)
     (localEmpty : out.views.«local» = s.views.«local») (mintedEmpty : out.views.minted = s.views.minted) : BootstrapInactive out := by
   exact ⟨current.trans prior.current, direct ▸ prior.direct, blocks ▸ prior.blocks, mask ▸ prior.masked,
-    by simpa only [localEmpty] using prior.localEmpty, by simpa only [mintedEmpty] using prior.mintedEmpty⟩
+    by simpa only [localEmpty] using prior.localEmpty, by simpa only [localEmpty] using prior.localFlat,
+    by simpa only [mintedEmpty] using prior.mintedEmpty⟩
 
 private theorem BootstrapRegistryReplay.inactive {old input out : parse.Input} {image : flat.Image}
     {tc : BootstrapDigest} {mapping : Slice U32} {range : core.ops.range.Range Usize} {count : Usize}
@@ -14241,7 +14968,7 @@ private theorem bootstrapSeedRegistry {k : Model.KM} {s : parse.Input}
       rw [empty] at found
       cases Result.ok_injective found
   have inactive : BootstrapInactive s := by
-    refine ⟨current, ?_, ?_, mask, localEmpty.get, mintedEmpty.get⟩
+    refine ⟨current, ?_, ?_, mask, localEmpty.get, localEmpty.1, mintedEmpty.get⟩
     · rw [shape]
       unfold alloc.vec.Vec.Insts.CoreDefaultDefault.default at directMade
       cases Result.ok_injective directMade
@@ -14251,7 +14978,9 @@ private theorem bootstrapSeedRegistry {k : Model.KM} {s : parse.Input}
       cases Result.ok_injective blocksMade
       rfl
   exact ⟨⟨observed, slots, natives, by rw [shape]; exact (Layered.Session.mapEmpty_default moduleMade).2,
-    by rw [shape]; exact (Layered.Session.mapEmpty_default ordinalsMade).2⟩, copyState, inactive,
+    by rw [shape]; exact (Layered.Session.mapEmpty_default ordinalsMade).2,
+    by rw [shape]; unfold storage.Base.Insts.CoreDefaultDefault.default storage.Base.new at namesMade; cases Result.ok_injective namesMade; rfl,
+    by rw [shape]; unfold storage.Base.Insts.CoreDefaultDefault.default storage.Base.new at closuresMade; cases Result.ok_injective closuresMade; rfl⟩, copyState, inactive,
     fun idx => by rw [shape]; exact (Layered.Session.mapEmpty_default artifactMade).1.get idx,
     by rw [shape]; exact (Layered.Session.mapEmpty_default artifactMade).2⟩
 
@@ -15335,6 +16064,9 @@ private theorem bootstrapRepViewsFromReplay (w64 : System.Platform.numBits = 64)
     maskOwners := by intro v matchView; cases matchView
     fixedUnrelocated := rep.fixedUnrelocated
     writerDisplay := by intro v matchView; cases matchView
+    viewsBases := ⟨flatBaseOK_of_flat_none _ registry.namesFlat registry.names.namesWell,
+      flatBaseOK_of_flat_none _ registry.closuresFlat registry.closures.order.length⟩
+    localFlatNone := inactive.localFlat
   }
   · intro idx
     change ∃ o, lookupArtifactMap out.views.artifacts idx = .ok o ∧
