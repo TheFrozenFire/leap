@@ -319,6 +319,143 @@ private theorem loop1_spec (names : alloc.vec.Vec U32) :
       have := hge; simp only [alloc.vec.Vec.len, UScalar.lt_equiv] at this ⊢; scalar_tac
     exact hpre j x (by omega) (by rw [List.getElem?_eq_getElem hj, hjx])
 
+/-! ### The first walk emits every name of the generated syntax -/
+
+private theorem vpush_val {v v' : alloc.vec.Vec U32} {x : U32}
+    (h : alloc.vec.Vec.push v x = Result.ok v') : v'.val = v.val ++ [x] := by
+  unfold alloc.vec.Vec.push at h
+  dsimp only at h
+  split at h
+  · cases Result.ok_injective h; simp
+  · simp at h
+
+/-- A child of `e` leads below `e` to everything below it. -/
+private theorem nodeBelow_cons {nodes : Nat → Option expr_ast.Node} {e c u : U32} {x : expr_ast.Node}
+    (hx : nodes e.val = some x) (hc : c ∈ nodeChildren x) (h : NodeBelow nodes c u) : NodeBelow nodes e u := by
+  induction h with
+  | root => exact .child .root hx hc
+  | child _ hy hd ih => exact .child ih hy hd
+
+/-- A mentioned name is a constant or projection owner of a node below. -/
+private theorem mentions_below {t : term.Terms} {m n : U32} (h : MentionsName t m n) :
+    ∃ u x, NodeBelow (termCell t.scope) m u ∧ termCell t.scope u.val = some x ∧ n ∈ nodeConsts x := by
+  induction h with
+  | const hx => exact ⟨_, _, .root, hx, by simp [nodeConsts]⟩
+  | projOwner hx => exact ⟨_, _, .root, hx, by simp [nodeConsts]⟩
+  | appL hx _ ih | appR hx _ ih | lamT hx _ ih | lamB hx _ ih | piT hx _ ih | piB hx _ ih
+  | letT hx _ ih | letV hx _ ih | letB hx _ ih | projArg hx _ ih =>
+    obtain ⟨u, y, hb, hy, hn⟩ := ih
+    exact ⟨u, y, nodeBelow_cons hx (by simp [nodeChildren]) hb, hy, hn⟩
+
+/-- The names the expression walk emits at the node `u`. -/
+private def OwnName (t : term.Terms) (SN CN : List (Option U32)) (u n : U32) : Prop :=
+  (∃ x, termCell t.scope u.val = some x ∧ n ∈ nodeConsts x) ∨
+  (∃ lit, termCell t.scope u.val = some (.Str lit) ∧
+    (some n ∈ SN ∨ (some n ∈ CN ∧ ∃ text, scope_backend.Storage.str_literal t.scope u = .ok text ∧
+      core.str.Str.is_empty text = .ok false)))
+
+private theorem dependencyTermName_own {t : term.Terms} {known : nbe.Known} {root n : U32}
+    (h : DependencyTermName t known root n) :
+    ∃ u, NodeBelow (termCell t.scope) root u ∧
+      OwnName t (recursorStringDependencies known) (recursorCharacterDependencies known) u n := by
+  rcases h with h | ⟨node, lit, hb, hc, hs⟩
+  · obtain ⟨u, x, hb, hx, hn⟩ := mentions_below h
+    exact ⟨u, hb, .inl ⟨x, hx, hn⟩⟩
+  · exact ⟨node, hb, .inr ⟨lit, hc, hs⟩⟩
+
+/-- Every reached node has emitted its names and has its children reached or pending, and every
+root is reached or pending. -/
+private def ExprInv (t : term.Terms) (SN CN : List (Option U32)) (R : List U32) (seen : NameSet) (todo names : List U32) : Prop :=
+  (∀ u, setMem seen u = true → (∀ n, OwnName t SN CN u n → n ∈ names) ∧
+    ∀ x c, termCell t.scope u.val = some x → c ∈ nodeChildren x → setMem seen c = true ∨ c ∈ todo) ∧
+  ∀ r ∈ R, setMem seen r = true ∨ r ∈ todo
+
+private theorem ExprInv.step {t : term.Terms} {SN CN : List (Option U32)}
+    {R : List U32} {seen seen' : NameSet} {todo todo' names names' : List U32} {e : U32} {x : expr_ast.Node}
+    (hinv : ExprInv t SN CN R seen (todo ++ [e]) names)
+    (hseen : ∀ q, setMem seen' q = true ↔ q = e ∨ setMem seen q = true)
+    (hx : termCell t.scope e.val = some x)
+    (htodo : ∀ y ∈ todo, y ∈ todo') (hch : ∀ c ∈ nodeChildren x, c ∈ todo')
+    (hnames : ∀ y ∈ names, y ∈ names') (hown : ∀ n, OwnName t SN CN e n → n ∈ names') :
+    ExprInv t SN CN R seen' todo' names' := by
+  have lift_todo : ∀ c, setMem seen c = true ∨ c ∈ todo ++ [e] → setMem seen' c = true ∨ c ∈ todo' := by
+    intro c hc
+    rcases hc with hc | hc
+    · exact .inl ((hseen c).2 (.inr hc))
+    · rcases List.mem_append.mp hc with hc | hc
+      · exact .inr (htodo c hc)
+      · simp only [List.mem_singleton] at hc; subst hc; exact .inl ((hseen _).2 (.inl rfl))
+  refine ⟨fun u hu => ?_, fun r hr => lift_todo r (hinv.2 r hr)⟩
+  rcases (hseen u).1 hu with rfl | hu
+  · refine ⟨hown, fun y c hy hc => ?_⟩
+    rw [hx] at hy; cases hy
+    exact .inr (hch c hc)
+  · obtain ⟨h1, h2⟩ := hinv.1 u hu
+    exact ⟨fun n hn => hnames n (h1 n hn), fun y c hy hc => lift_todo c (h2 y c hy hc)⟩
+
+private theorem ExprInv.skip {t : term.Terms} {SN CN : List (Option U32)}
+    {R : List U32} {seen seen' : NameSet} {todo names : List U32} {e : U32}
+    (hinv : ExprInv t SN CN R seen (todo ++ [e]) names) (he : setMem seen e = true)
+    (hseen : ∀ q, setMem seen' q = true ↔ q = e ∨ setMem seen q = true) :
+    ExprInv t SN CN R seen' todo names := by
+  have same : ∀ q, setMem seen' q = true ↔ setMem seen q = true := fun q => by
+    rw [hseen q]; constructor
+    · rintro (rfl | h); exacts [he, h]
+    · exact .inr
+  have lift_todo : ∀ c, setMem seen c = true ∨ c ∈ todo ++ [e] → setMem seen' c = true ∨ c ∈ todo := by
+    intro c hc
+    rcases hc with hc | hc
+    · exact .inl ((same c).2 hc)
+    · rcases List.mem_append.mp hc with hc | hc
+      · exact .inr hc
+      · simp only [List.mem_singleton] at hc; subst hc; exact .inl ((same _).2 he)
+  refine ⟨fun u hu => ?_, fun r hr => lift_todo r (hinv.2 r hr)⟩
+  obtain ⟨h1, h2⟩ := hinv.1 u ((same u).1 hu)
+  exact ⟨h1, fun y c hy hc => lift_todo c (h2 y c hy hc)⟩
+
+private theorem append_known_names_spec {slots : Slice (Option U32)} :
+    ∀ names i out, inductive.dependencies.append_known_names_loop slots names i = Result.ok out →
+      (∀ y ∈ names.val, y ∈ out.val) ∧ ∀ j n, i.val ≤ j → slots.val[j]? = some (some n) → n ∈ out.val := by
+  partial_induct inductive.dependencies.append_known_names_loop
+  intro loop ih names i out h
+  dsimp only at h
+  split at h
+  · rename_i hlt
+    obtain ⟨o, ho, h⟩ := bind_eq_ok h
+    obtain ⟨n1, hn1, h⟩ := bind_eq_ok h
+    obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
+    have hi2v : i2.val = i.val + 1 := by
+      simp only [lift] at hi2
+      cases Result.ok_injective hi2
+      exact Leap.Refinement.Models.usize_wrapping_add_val _ _ (by
+        have : slots.val.length ≤ Usize.max := slots.property
+        have := hlt; simp only [Slice.len, UScalar.lt_equiv] at this; simp; scalar_tac)
+    obtain ⟨hl, hr⟩ := ih _ _ _ h
+    obtain ⟨hlt', rfl⟩ := Leap.Refinement.Models.slice_index_val ho
+    have keep : ∀ y ∈ names.val, y ∈ n1.val := by
+      unfold inductive.dependencies.append_known_name at hn1
+      split at hn1
+      · cases Result.ok_injective hn1; exact fun y hy => hy
+      · rw [vpush_val hn1]; exact fun y hy => List.mem_append_left _ hy
+    refine ⟨fun y hy => hl y (keep y hy), fun j n hj hs => ?_⟩
+    rcases Nat.lt_or_eq_of_le hj with hj | rfl
+    · exact hr j n (by omega) hs
+    · rw [List.getElem?_eq_getElem hlt'] at hs
+      cases hs' : slots.val[i.val] with
+      | none => rw [hs'] at hs; cases hs
+      | some m =>
+        rw [hs'] at hs; cases hs
+        unfold inductive.dependencies.append_known_name at hn1
+        rw [hs'] at hn1
+        exact hl _ (by rw [vpush_val hn1]; simp)
+  · rename_i hge
+    cases Result.ok_injective h
+    refine ⟨fun y hy => hy, fun j n hj hs => ?_⟩
+    have : slots.val.length ≤ i.val := by
+      have := hge; simp only [Slice.len, UScalar.lt_equiv] at this; scalar_tac
+    have := (List.getElem?_eq_none_iff.mpr (by omega : slots.val.length ≤ j))
+    rw [this] at hs; cases hs
+
 theorem recursor_dependency_walk_sound : RecursorDependencyWalkSound := by
   sorry
 
