@@ -157,6 +157,131 @@ theorem storage.VacantEntry.insert_src {self : storage.VacantEntry env.NameKey U
     rw [hins', bind_ok]
     exact (body_lift_ok h).1
 
+/-- The twin's `Map::insert_if_absent` core. The kernel instantiates it once, at `Map (Arc Str) U32`; naming the
+hashed core here keeps the hash in one place. -/
+noncomputable def twinInsertIfAbsent :
+    storage.Map (alloc.sync.Arc Str) U32 → alloc.sync.Arc Str → U32 →
+    Body pureSignature (Bool × storage.Map (alloc.sync.Arc Str) U32) :=
+  Leap.Host.Twin.Body.Kernel.storage.Map.insert_if_absent.i4220855287.LeapRefinement.Host.Twin.Bodies.L000_1
+
+/-- A returning pure run of `Map::insert_if_absent` on a cursor of legal replies gives the source equation. Its
+hash-map arm is site-free and lifts whole; the other reads are `Map::contains_key` and `Map::insert` on the same map. -/
+theorem storage.Map.insert_if_absent_src {self : storage.Map (alloc.sync.Arc Str) U32}
+    {key : alloc.sync.Arc Str} {value : U32} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : Bool × storage.Map (alloc.sync.Arc Str) U32}
+    (hfm : ∀ fm, self.flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (twinInsertIfAbsent self key value).eval (twinInsertIfAbsent self key value).entry q = ok (r, rest)) :
+    storage.Map.insert_if_absent
+      (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+      (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+      alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash (core.clone.CloneArc Str)
+      PairArcStrU32.Insts.Leap_kernelStoragePageRecord self key value = ok r := by
+  unfold twinInsertIfAbsent at h
+  rw [Leap.Host.Twin.Body.Kernel.storage.Map.insert_if_absent.i4220855287.LeapRefinement.Host.Twin.Bodies.L000_1.eq_body] at h
+  unfold storage.Map.insert_if_absent
+  dsimp only
+  obtain ⟨s, c0, h⟩ := body_bind_lift_ok h
+  rw [c0, bind_ok]
+  cases s with
+  | inl u =>
+    dsimp only at h ⊢
+    obtain ⟨b1, mid, hck, h⟩ := body_bind_ok h
+    have hck' : storage.Map.contains_key
+        (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+        (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+        alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash
+        (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+        (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+        alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash
+        (core.borrow.Borrow.Blanket (alloc.sync.Arc Str))
+        PairArcStrU32.Insts.Leap_kernelStoragePageRecord self key = ok b1 :=
+      Leap.Host.Accessors.mapContainsKey_Arc_Str_U32_Global_ArcStr_Blanket_PairArcStrU32 hfm hq hck
+    obtain ⟨u0, hu0⟩ := body_prefix _ _ hck
+    have hq0 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hu0 ▸ hq)
+    rw [hck', bind_ok]
+    by_cases hb : b1 = true
+    · replace h := (body_dite_pos hb).symm.trans h
+      simp only [hb, ↓reduceIte]
+      exact (body_lift_ok h).1
+    · replace h := (body_dite_neg hb).symm.trans h
+      simp only [hb, ↓reduceIte]
+      obtain ⟨self1, mid2, hins, h⟩ := body_bind_ok h
+      have hins' : storage.Map.insert
+          (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+          (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+          alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash (core.clone.CloneArc Str)
+          PairArcStrU32.Insts.Leap_kernelStoragePageRecord self key value = ok self1 :=
+        Leap.Host.Accessors.mapInsert_Arc_Str_U32_Global_ArcStr_CloneArc_PairArcStrU32 hfm hq0 hins
+      rw [hins', bind_ok]
+      exact (body_lift_ok h).1
+  | inr p =>
+    dsimp only at h ⊢
+    exact (body_lift_ok h).1
+
+/-- The `Map` instantiations the kernel indexes at: `K = Q = U32`, differing only in `V`. -/
+inductive MapIndexKind where
+  | u32decl
+  | u32installed
+  | u32vec
+
+/-- The value type of a `MapIndexKind`. -/
+abbrev MapIndexKind.V : MapIndexKind → Type
+  | .u32decl => alloc.sync.Arc env.Decl
+  | .u32installed => alloc.sync.Arc parse.artifact.Installed
+  | .u32vec => alloc.vec.Vec U32
+
+/-- The page record of a `MapIndexKind`. -/
+abbrev MapIndexKind.record : (k : MapIndexKind) → storage.PageRecord (U32 × k.V)
+  | .u32decl => PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord
+  | .u32installed => PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord
+  | .u32vec => PairU32VecU32.Insts.Leap_kernelStoragePageRecord
+
+/-- The twin's `Map::index` core at each instantiation. -/
+noncomputable def twinMapIndex :
+    (k : MapIndexKind) → storage.Map U32 k.V → U32 → Body pureSignature k.V
+  | .u32decl =>
+    Leap.Host.Twin.Body.Kernel.storage.Map.Insts.CoreOpsIndexIndexShared0QV.index.U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl
+  | .u32installed =>
+    Leap.Host.Twin.Body.Kernel.storage.Map.Insts.CoreOpsIndexIndexShared0QV.index.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled
+  | .u32vec =>
+    Leap.Host.Twin.Body.Kernel.storage.Map.Insts.CoreOpsIndexIndexShared0QV.index.U32_Vec_EqU32_Blanket_PairU32VecU32
+
+/-- A returning pure run of `Map::index` on a cursor of legal replies gives the source equation: `Map::get` of the
+key, then an `expect`, so it goes on HostRef's `mapGet_` at each instantiation. -/
+theorem storage.Map.Insts.CoreOpsIndexIndexShared0QV.index_src (k : MapIndexKind)
+    {m : storage.Map U32 k.V} {key : U32} {own : Option InputId}
+    {q rest : Cursor pureSignature} {v : k.V}
+    (hfm : ∀ fm, m.flat = some fm →
+      FlatBaseOK (k.record) (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (twinMapIndex k m key).eval (twinMapIndex k m key).entry q = ok (v, rest)) :
+    storage.Map.Insts.CoreOpsIndexIndexShared0QV.index
+      U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+      U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+      (core.borrow.Borrow.Blanket Std.U32) (k.record) m key = ok v := by
+  unfold storage.Map.Insts.CoreOpsIndexIndexShared0QV.index
+  cases k with
+  | u32decl =>
+    simp only [twinMapIndex] at h
+    rw [Leap.Host.Twin.Body.Kernel.storage.Map.Insts.CoreOpsIndexIndexShared0QV.index.U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl.eq_body] at h
+    obtain ⟨o, mid, hget, h⟩ := body_bind_ok h
+    rw [Leap.Host.Accessors.mapGet_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl hfm hq hget, bind_ok]
+    exact (body_lift_ok h).1
+  | u32installed =>
+    simp only [twinMapIndex] at h
+    rw [Leap.Host.Twin.Body.Kernel.storage.Map.Insts.CoreOpsIndexIndexShared0QV.index.U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled.eq_body] at h
+    obtain ⟨o, mid, hget, h⟩ := body_bind_ok h
+    rw [Leap.Host.Accessors.mapGet_U32_Arc_Installed_EqU32_Blanket_PairU32ArcInstalled hfm hq hget, bind_ok]
+    exact (body_lift_ok h).1
+  | u32vec =>
+    simp only [twinMapIndex] at h
+    rw [Leap.Host.Twin.Body.Kernel.storage.Map.Insts.CoreOpsIndexIndexShared0QV.index.U32_Vec_EqU32_Blanket_PairU32VecU32.eq_body] at h
+    obtain ⟨o, mid, hget, h⟩ := body_bind_ok h
+    rw [Leap.Host.Accessors.mapGet_U32_Vec_EqU32_Blanket_PairU32VecU32 hfm hq hget, bind_ok]
+    exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
 
 end
