@@ -1,3 +1,4 @@
+import LeapRefinement.Transfer.Twin.DeclarationM4
 import LeapRefinement.Transfer.Twin.StringSchemaM4
 import LeapRefinement.Transfer.Twin.Error
 import LeapRefinement.Transfer.Twin.ErrorM4
@@ -723,5 +724,71 @@ theorem parse.Input.check_uninterpreted_expr_idle_src {s out : parse.Input}
   have wf : DepsReads s := ⟨terms, levels, names, idle, empty, unpackedNames, unpackedDecls⟩
   rw [uninterpreted_loop_src wf legalInspect walk, bind_ok]
   exact (body_lift_ok run).1
+
+set_option maxHeartbeats 1500000 in
+/-- Replay declaration universe checking given the fast parameter test. -/
+theorem parse.Input.check_universe_scope_idle_of_params_src
+    {s out : parse.Input} {root nm : U32} {params : Slice U32} {r : DepsResult}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (terms : TermStoreWF s.t.scope) (levels : ArenaWF s.t.u.levels) (names : ArenaWF s.env.names)
+    (idle : s.views.current = none)
+    (empty : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = Result.ok 0#usize)
+    (unpackedNames : s.env.name_map.flat = none) (unpackedDecls : s.env.decls.flat = none)
+    (paramsSrc : ∀ {q₁ rest₁ : Cursor pureSignature} {b : Bool} {s₁ : parse.Input},
+      AllReplies (LegalReply pureSessionProgram.closures o) q₁ →
+      (Twin.Body.Kernel.parse.Input.params_within_fast s root params).eval
+        (Twin.Body.Kernel.parse.Input.params_within_fast s root params).entry q₁ =
+        Result.ok ((b, s₁), rest₁) →
+      s.params_within_fast root params = Result.ok (b, s₁))
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : (Twin.Body.Kernel.parse.Input.check_universe_scope s root params nm).eval
+      (Twin.Body.Kernel.parse.Input.check_universe_scope s root params nm).entry q =
+        Result.ok ((r, out), rest)) :
+    s.check_universe_scope root params nm = Result.ok (r, out) := by
+  rw [Twin.Body.Kernel.parse.Input.check_universe_scope.eq_body] at run
+  rw [parse.Input.check_universe_scope.eq_def]
+  obtain ⟨store, derefRun, run⟩ := body_bind_lift_ok run
+  have storeEq : store = s.t.scope := (Result.ok_injective derefRun).symm
+  subst store
+  rw [derefRun, bind_ok]
+  obtain ⟨poly, _, read, run⟩ := body_bind_ok run
+  rw [scope_backend.Storage.polymorphic_at_src terms.packed legal read, bind_ok]
+  by_cases polymorphic : poly = true
+  · rw [ite_eq_left polymorphic]
+    replace run := (body_dite_pos polymorphic).symm.trans run
+    obtain ⟨_, pre⟩ := body_prefix _ _ read
+    replace legal := allReplies_suffix (pre ▸ legal)
+    obtain ⟨⟨accepted, next⟩, _, scopeRun, run⟩ := body_bind_ok run
+    have scopeSource := paramsSrc legal scopeRun
+    simp only [scopeSource, bind_ok, Aeneas.Std.uncurry_apply_pair]
+    by_cases valid : accepted = true
+    · rw [ite_eq_left valid]
+      exact (body_lift_ok ((body_dite_pos valid).symm.trans run)).1
+    rw [ite_eq_right valid]
+    replace run := (body_dite_neg valid).symm.trans run
+    obtain ⟨_, pre⟩ := body_prefix _ _ scopeRun
+    replace legal := allReplies_suffix (pre ▸ legal)
+    obtain ⟨_, emptyScope, run⟩ := body_bind_lift_ok run
+    rw [emptyScope, bind_ok]
+    have nextCore := params_within_fast_install_core scopeSource
+    have views : next.views = s.views := nextCore.2.2.2.2.2.2.2.1
+    obtain ⟨⟨checked, final⟩, _, exprRun, run⟩ := body_bind_ok run
+    have exprSource := parse.Input.check_uninterpreted_expr_idle_src
+      (nextCore.1.symm ▸ terms) (nextCore.1.symm ▸ levels) (nextCore.2.1.symm ▸ names)
+      (views.symm ▸ idle) (views.symm ▸ empty)
+      (nextCore.2.1.symm ▸ unpackedNames) (nextCore.2.1.symm ▸ unpackedDecls) legal exprRun
+    simp only [exprSource, bind_ok, Aeneas.Std.uncurry_apply_pair]
+    cases checked <;> dsimp only at run ⊢
+    · have failed := (body_lift_ok run).1
+      simp [fail] at failed
+    · obtain ⟨_, pre⟩ := body_prefix _ _ exprRun
+      obtain ⟨_, _, diag, run⟩ := body_bind_ok run
+      have finalTerms := (check_uninterpreted_expr_install_core exprSource).1.trans nextCore.1
+      rw [parse.Input.declaration_scope_error_src (finalTerms.symm ▸ terms.packed)
+        (allReplies_suffix (pre ▸ legal)) diag, bind_ok]
+      exact (body_lift_ok run).1
+  · rw [ite_eq_right polymorphic]
+    exact (body_lift_ok ((body_dite_neg polymorphic).symm.trans run)).1
 
 end Leap.Host.Transfer

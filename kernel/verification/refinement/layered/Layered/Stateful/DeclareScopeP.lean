@@ -1,3 +1,4 @@
+import LeapRefinement.Transfer.Twin.DeclarationM4
 import LeapRefinement.Transfer.Twin.VerifiedLevelScope
 import LeapRefinement.Transfer.Twin.ScopeBackend
 
@@ -238,5 +239,40 @@ theorem fast_mask_view_alt_src {s : scope_backend.StorageView} {e : U32}
       (Twin.Body.Kernel.scope_backend.StorageView.with_const_universe_args0TupleBoolBoolU128params_within_fastclosure_1 s e f).entry q = Result.ok (out, rest)) :
     scope_backend.StorageView.with_const_universe_args0TupleBoolBoolU128params_within_fastclosure_1 s e f = Result.ok out := by
   exact fast_mask_view_src levels packed args legal run
+
+/-- Read the polymorphic bit and dispatch to the parameter mask loop. -/
+theorem parse.Input.params_within_fast_of_loop_src
+    {s : parse.Input} {root : U32} {params : Slice U32} {out : Bool × parse.Input}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (packed : ArenaWF s.t.scope.packed)
+    (loopSrc : ∀ {it : core.slice.iter.Iter U32} {x : Sum (Bool × parse.Input) parse.Input}
+        {q rest : Cursor pureSignature}, AllReplies (LegalReply pureSessionProgram.closures o) q →
+      (Twin.Body.Kernel.parse.Input.params_within_fast_loop0 params s root 0#u128 it).eval
+        (Twin.Body.Kernel.parse.Input.params_within_fast_loop0 params s root 0#u128 it).entry q =
+        Result.ok (x, rest) →
+      parse.Input.params_within_fast_loop0 params s root 0#u128 it = Result.ok x)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : (Twin.Body.Kernel.parse.Input.params_within_fast s root params).eval
+      (Twin.Body.Kernel.parse.Input.params_within_fast s root params).entry q = Result.ok (out, rest)) :
+    s.params_within_fast root params = Result.ok out := by
+  rw [Twin.Body.Kernel.parse.Input.params_within_fast.eq_body] at run
+  rw [parse.Input.params_within_fast.eq_def]
+  obtain ⟨storage, derefRun, run⟩ := body_bind_lift_ok run
+  have eq : storage = s.t.scope := (Result.ok_injective derefRun).symm
+  subst storage
+  rw [derefRun, bind_ok]
+  obtain ⟨poly, _, read, run⟩ := body_bind_ok run
+  rw [scope_backend.Storage.polymorphic_at_src packed legal read, bind_ok]
+  by_cases polymorphic : poly = true
+  · rw [ite_eq_left polymorphic]
+    replace run := (body_dite_pos polymorphic).symm.trans run
+    obtain ⟨_, pre⟩ := body_prefix _ _ read
+    obtain ⟨_, iter, run⟩ := body_bind_lift_ok run
+    rw [iter, bind_ok]
+    obtain ⟨_, _, scan, run⟩ := body_bind_ok run
+    rw [loopSrc (allReplies_suffix (pre ▸ legal)) scan, bind_ok]
+    exact (body_lift_ok run).1
+  · rw [ite_eq_right polymorphic]
+    exact (body_lift_ok ((body_dite_neg polymorphic).symm.trans run)).1
 
 end Leap.Host.Transfer

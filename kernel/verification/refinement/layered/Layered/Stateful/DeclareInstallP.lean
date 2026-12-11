@@ -1,3 +1,4 @@
+import Layered.Nbe.AllocationBE
 import Layered.Stateful.DeclareP
 import Layered.Stateful.IdenticalP
 import LeapRefinement.Transfer.Twin.DeclarationM4
@@ -151,5 +152,28 @@ private theorem declare_constant_lowerP {s s' : parse.Input} {k : Model.K}
           by simp, by simp, by simp, by rw [hPre, hChecked, hLower]; simp only [List.append_assoc],
           bodyAt_of afterLower⟩
   | Inductive _ | Quotient _ _ | MutualDefinitions _ _ => exact single.elim
+
+set_option maxHeartbeats 1000000 in
+/-- A deferred install queues the job with the limits returned by the host. -/
+theorem deferred_install_queueP {after s' : parse.Input}
+    {row : alloc.sync.Arc env.Decl} {value : Option U32} {isThm : Bool}
+    {ctx : alloc.sync.Arc synthetic.Context} {result : DeclareResult} {q : Cursor pureSignature}
+    (run : bodyAt ((Body.read (σ := pureSignature) .limitsDeclaring ()).bind fun limits =>
+      Body.lift (do
+        let jobs ← alloc.vec.Vec.push after.jobs
+          ({ decl := row, value, «theorem» := isThm, limits, context := ctx } : parse.Job)
+        let count ← lift (Usize.wrapping_add after.count 1#usize)
+        Result.ok ((.Ok () : DeclareResult), { after with jobs, count }))) q = Result.ok (result, s')) :
+    result = .Ok () ∧
+    ∃ limits,
+      s'.jobs.val = after.jobs.val ++
+        [⟨row, value, isThm, limits, ctx⟩] ∧ s' = { after with count := s'.count, jobs := s'.jobs } := by
+  obtain ⟨_, run⟩ := of_bodyAt run
+  obtain ⟨limits, _, _, run⟩ := body_bind_ok run
+  have source := (body_lift_ok run).1
+  obtain ⟨_, append, source⟩ := bind_eq_ok source
+  obtain ⟨_, _, source⟩ := bind_eq_ok source
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective source).symm
+  exact ⟨rfl, limits, Layered.Nbe.vec_push_eq append, rfl⟩
 
 end Layered.Stateful
