@@ -11,7 +11,7 @@ noncomputable section
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Host Leap.Host.Occurrence Leap.Host.PureRun
 open Leap.Statement Leap.EndStatement Leap.Refinement.Terms
-open Leap.Host.Accessors (arena_try_get_transfer)
+open Leap.Host.Accessors (arena_try_get_transfer arena_index_transfer)
 open Leap.Host.Generated (PageRecordKind)
 
 namespace Leap.Host.Transfer
@@ -35,6 +35,77 @@ theorem env.Environment.unknown_constant_src {self : env.Environment} {n : U32} 
   cases o with
   | none => exact (body_lift_ok h).1
   | some nm => exact (body_lift_ok h).1
+
+/-- A returning pure run of `Environment::name_key` on a cursor of legal replies gives the source equation: one
+`Arena::index` of the name-key arena, at the end of the run. -/
+theorem env.Environment.name_key_src {self : env.Environment} {n : U32} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : env.NameKey}
+    (hw : ArenaWF self.name_keys)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.env.Environment.name_key self n).eval
+      (Leap.Host.Twin.Body.Kernel.env.Environment.name_key self n).entry q = ok (r, rest)) :
+    env.Environment.name_key self n = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.env.Environment.name_key.eq_body] at h
+  unfold env.Environment.name_key
+  obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
+  rw [hi, bind_ok]
+  exact arena_index_transfer .NameKey hw.base hq h
+
+/-- A returning pure run of `env::format_num_display` on a cursor of legal replies gives the source equation: the
+decimal's name pfx is one `Arena::index`, and both arms' tails are site-free. -/
+theorem env.format_num_display_src {names : verified_arena.Arena (alloc.sync.Arc Str)} {pre : U32}
+    {i : num_bigint.biguint.BigUint} {buf : String} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : alloc.sync.Arc Str × String}
+    (hw : ArenaWF names)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.env.format_num_display names pre i buf).eval
+      (Leap.Host.Twin.Body.Kernel.env.format_num_display names pre i buf).entry q = ok (r, rest)) :
+    env.format_num_display names pre i buf = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.env.format_num_display.eq_body] at h
+  unfold env.format_num_display
+  obtain ⟨buf1, hc, h⟩ := body_bind_lift_ok h
+  rw [hc, bind_ok]
+  by_cases hp : (pre != 0#u32) = true
+  · replace h := (body_dite_pos hp).symm.trans h
+    simp only [hp, ↓reduceIte]
+    obtain ⟨i1, hcast, h⟩ := body_bind_lift_ok h
+    rw [hcast, bind_ok]
+    obtain ⟨a, mid, hidx, h⟩ := body_bind_ok h
+    have hidx' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+        alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord names i1 = ok a :=
+      arena_index_transfer .ArcStr hw.base hq hidx
+    rw [hidx', bind_ok]
+    exact (body_lift_ok h).1
+  · replace h := (body_dite_neg hp).symm.trans h
+    simp only [hp, ↓reduceIte, Bool.false_eq_true]
+    exact (body_lift_ok h).1
+
+/-- A returning pure run of `env::format_str_display` on a cursor of legal replies gives the source equation: the
+non-zero pfx reads one `Arena::index`, and every other step is site-free. -/
+theorem env.format_str_display_src {names : verified_arena.Arena (alloc.sync.Arc Str)} {pre : U32}
+    {part : alloc.sync.Arc Str} {buf : String} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : alloc.sync.Arc Str × String}
+    (hw : ArenaWF names)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.env.format_str_display names pre part buf).eval
+      (Leap.Host.Twin.Body.Kernel.env.format_str_display names pre part buf).entry q = ok (r, rest)) :
+    env.format_str_display names pre part buf = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.env.format_str_display.eq_body] at h
+  unfold env.format_str_display
+  by_cases hp : pre = 0#u32
+  · replace h := (body_dite_pos hp).symm.trans h
+    simp only [hp, ↓reduceIte]
+    exact (body_lift_ok h).1
+  · replace h := (body_dite_neg hp).symm.trans h
+    simp only [hp, ↓reduceIte]
+    obtain ⟨i, h1, h⟩ := body_bind_lift_ok h
+    rw [h1, bind_ok]
+    obtain ⟨pfx, mid, hidx, h⟩ := body_bind_ok h
+    have hidx' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+        alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord names i = ok pfx :=
+      arena_index_transfer .ArcStr hw.base hq hidx
+    rw [hidx', bind_ok]
+    exact (body_lift_ok h).1
 
 end Leap.Host.Transfer
 
