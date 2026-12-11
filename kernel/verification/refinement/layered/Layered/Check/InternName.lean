@@ -6,8 +6,8 @@ import Layered.Check.InputShape
 # Interning Names
 
 `Environment::intern_name_in` (`env.rs:450-493`) finds a structural key in the interning table or gives
-it a fresh name: the key is appended to the key arena, its display text to the name arena, and any previously unseen
-display text to the name map.
+it a fresh name: the key is appended to the key arena and its display text to the name arena; a previously unseen
+display text enters the name map when the display is tracked.
 -/
 
 set_option autoImplicit false
@@ -37,10 +37,63 @@ theorem name_map_mut_eq {ev : env.Environment} {m : storage.Map (alloc.sync.Arc 
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hmm)
   exact ⟨rfl, fun _ => ⟨rfl, rfl, rfl, rfl⟩⟩
 
+private theorem names_index_extends {a b : verified_arena.Arena (alloc.sync.Arc Str)} (hx : ArenaExtends a b)
+    {i : Usize} {x : alloc.sync.Arc Str}
+    (h : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord
+      a i = Result.ok x) :
+    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord
+      b i = Result.ok x :=
+  index_cell_iff.mpr (hx _ _ (index_cell_iff.mp h))
+
+/-- `env::format_str_display` reads the name arena only at the prefix's cell. -/
+private theorem format_str_display_extend {a b : verified_arena.Arena (alloc.sync.Arc Str)} (hx : ArenaExtends a b)
+    {pre : U32} {part : alloc.sync.Arc Str} {buf : String} {r : alloc.sync.Arc Str × String}
+    (h : env.format_str_display a pre part buf = Result.ok r) : env.format_str_display b pre part buf = Result.ok r := by
+  unfold env.format_str_display at h ⊢
+  split at h
+  · rename_i h0
+    rw [if_pos h0]
+    exact h
+  · rename_i h0
+    rw [if_neg h0]
+    obtain ⟨i, hi, h⟩ := bind_eq_ok h
+    obtain ⟨pf, hpf, h⟩ := bind_eq_ok h
+    rw [hi, bind_ok, names_index_extends hx hpf, bind_ok]
+    exact h
+
+/-- `env::format_num_display` reads the name arena only at the prefix's cell. -/
+private theorem format_num_display_extend {a b : verified_arena.Arena (alloc.sync.Arc Str)} (hx : ArenaExtends a b)
+    {pre : U32} {i : num_bigint.biguint.BigUint} {buf : String} {r : alloc.sync.Arc Str × String}
+    (h : env.format_num_display a pre i buf = Result.ok r) : env.format_num_display b pre i buf = Result.ok r := by
+  unfold env.format_num_display at h ⊢
+  obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
+  rw [hb1, bind_ok]
+  split at h
+  · rename_i h0
+    rw [if_pos h0]
+    obtain ⟨j, hj, h⟩ := bind_eq_ok h
+    obtain ⟨pf, hpf, h⟩ := bind_eq_ok h
+    rw [hj, bind_ok, names_index_extends hx hpf, bind_ok]
+    exact h
+  · rename_i h0
+    rw [if_neg h0]
+    exact h
+
 theorem keyDisplay_extend {ev ev' : env.Environment} (hw : ArenaWF ev.names)
     (hw' : ArenaWF ev'.names) (hx : ArenaExtends ev.names ev'.names) {k : env.NameKey}
     {d : alloc.sync.Arc Str} (h : keyDisplay ev k = Result.ok (some d)) : keyDisplay ev' k = Result.ok (some d) := by
-  sorry
+  cases k with
+  | Root => simp [keyDisplay] at h
+  | Str pre part =>
+    simp only [keyDisplay] at h ⊢
+    obtain ⟨r, hr, h⟩ := bind_eq_ok h
+    rw [format_str_display_extend hx hr, bind_ok]
+    exact h
+  | Num pre i1 =>
+    simp only [keyDisplay] at h ⊢
+    obtain ⟨r, hr, h⟩ := bind_eq_ok h
+    rw [format_num_display_extend hx hr, bind_ok]
+    exact h
 
 /-- Interning a key the table lacks under the next name, appending the key and its display text to the
 arenas and the text to the name map, keeps the name tables consistent; only the display text's
@@ -100,63 +153,9 @@ theorem intern_fresh_tables {ev ev' : env.Environment} (hnt : NameTablesOK ev) {
 
 #print axioms intern_fresh_tables
 
-
-/-- `Environment::intern_name_in` (`env.rs:450-493`) on consistent name tables keeps them consistent; a
-text's lookup changes only for the key's display text. -/
-private theorem intern_name_spec {ev ev' : env.Environment} {key : env.NameKey} {n : U32} (hnt : NameTablesOK ev)
-    {buf buf' : String} {track : Bool}
-    (h : env.Environment.intern_name_in ev key buf track = Result.ok (n, ev', buf')) :
-    (NameTablesOK ev' ∧ (∀ q, nameGet ev' q = nameGet ev q ∨ ∃ d, keyDisplay ev key = Result.ok (some d) ∧ q = d ∧ nameGet ev' q = Result.ok (some n)) ∧
-      arenaCell ev'.name_keys n.val = some key ∧ ArenaExtends ev.name_keys ev'.name_keys) ∧
-      (arenaCell ev.name_keys n.val = some key ∨ ∃ d, keyDisplay ev key = Result.ok (some d)) := by
-  sorry
-
-theorem intern_name_tables {ev ev' : env.Environment} {key : env.NameKey} {n : U32} (hnt : NameTablesOK ev)
-    {buf buf' : String} {track : Bool}
-    (h : env.Environment.intern_name_in ev key buf track = Result.ok (n, ev', buf')) :
-    NameTablesOK ev' ∧ (∀ q, nameGet ev' q = nameGet ev q ∨ ∃ d, keyDisplay ev key = Result.ok (some d) ∧ q = d ∧ nameGet ev' q = Result.ok (some n)) ∧
-      arenaCell ev'.name_keys n.val = some key ∧ ArenaExtends ev.name_keys ev'.name_keys :=
-  (intern_name_spec hnt h).1
-
-/-- Interning either reads an existing key or builds a display in the
-predecessor arena. In the latter case the display reads its actual prefix. -/
-theorem intern_name_old_or_display {ev ev' : env.Environment} {key : env.NameKey} {n : U32}
-    (tables : NameTablesOK ev) {buf buf' : String} {track : Bool}
-    (run : env.Environment.intern_name_in ev key buf track = Result.ok (n, ev', buf')) :
-    arenaCell ev.name_keys n.val = some key ∨ ∃ display, keyDisplay ev key = Result.ok (some display) :=
-  (intern_name_spec tables run).2
-
-#print axioms intern_name_tables
-
-/-- After `Environment::intern_name_in` each key cell is an old cell or, on a fresh key, the interned key at the
-old length, which is the returned name, and whose text the name map answers for; the interning and name maps
-keep their flat tables. -/
-theorem intern_name_shape {ev ev' : env.Environment} {key : env.NameKey} {n : U32} (hnt : NameTablesOK ev)
-    {buf buf' : String} {track : Bool}
-    (h : env.Environment.intern_name_in ev key buf track = Result.ok (n, ev', buf')) :
-    (∀ i k, arenaCell ev'.name_keys i = some k →
-      arenaCell ev.name_keys i = some k ∨ (i = arenaLen ev.name_keys ∧ n.val = i ∧ k = key ∧
-        ∃ d m, arenaCell ev'.names i = some d ∧ nameGet ev' d = Result.ok (some m))) ∧
-    ev'.name_intern.flat = ev.name_intern.flat ∧ ev'.name_map.flat = ev.name_map.flat := by
-  sorry
-
-/-- The name `Environment::intern_name_in` returns is the key's interned name; the names grow and the rows
-are kept. -/
-theorem intern_name_facts {ev ev' : env.Environment} {key : env.NameKey} {n : U32} (hnt : NameTablesOK ev)
-    {buf buf' : String} {track : Bool}
-    (h : env.Environment.intern_name_in ev key buf track = Result.ok (n, ev', buf')) :
-    internGet ev' key = Result.ok (some n) ∧ ArenaExtends ev.names ev'.names ∧ DeclsKept ev ev' := by
-  obtain ⟨hnt', -, hcell, -⟩ := intern_name_tables hnt h
-  obtain ⟨m, hmv, hm⟩ := hnt'.2.2.2.2.2.2.2.1 n.val key hcell
-  have hmn : m = n := UScalar.eq_of_val_eq hmv
-  rw [hmn] at hm
-  exact ⟨hm, (intern_name_keep h hnt.1).2, intern_name_kept h⟩
-
-#print axioms intern_name_facts
 #print axioms nameKey_clone
 #print axioms lawfulEq_nameKey
 #print axioms keyDisplay_extend
-
 
 /-! ### Display texts and the known constants -/
 
@@ -220,11 +219,67 @@ theorem keyDisplay_lit {ev : env.Environment} {pre : U32} {p : String} {d : allo
     (hp : p.toByteArray.size + 8 ≤ U32.max) (h : keyDisplay ev (.Str pre (toStr p)) = Result.ok (some d)) :
     ∃ S : String, (S = p ∨ S = "«" ++ p ++ "»") ∧
       (StdModel.strOfString S = Result.ok d ∨ ∃ P : String, StdModel.strOfString (P.push '.' ++ S) = Result.ok d) := by
-  sorry
+  have hp0 : p.toByteArray.size ≤ U32.max := by omega
+  have hesc : ∀ P : String, ((P.push (Char.ofNat 171)) ++ p).push (Char.ofNat 187) = P ++ ("«" ++ p ++ "»") :=
+    fun P => by
+      simp only [String.push_eq_append, String.append_assoc]
+      rfl
+  simp only [keyDisplay] at h
+  obtain ⟨⟨d', b'⟩, hd, h⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  obtain rfl : d' = d := Option.some.inj (Result.ok_injective h)
+  unfold env.format_str_display at hd
+  simp only [lift, alloc.sync.Arc.deref, alloc.sync.Arc.clone, alloc.string.String.clear,
+    alloc.string.String.push, alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from, bind_ok] at hd
+  split at hd
+  · obtain ⟨b, -, hd⟩ := bind_eq_ok hd
+    split at hd
+    · obtain ⟨buf3, hb3, hd⟩ := bind_eq_ok hd
+      unfold alloc.string.String.push_str at hb3
+      obtain ⟨R, hR, hb3⟩ := bind_eq_ok hb3
+      simp only [Result.ok.injEq] at hb3
+      subst hb3
+      rw [stringOfStr_toStr hp0 hR] at hd
+      obtain ⟨s2, hs2, hd⟩ := bind_eq_ok hd
+      obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hd)
+      unfold alloc.string.String.as_str at hs2
+      rw [hesc, String.empty_append] at hs2
+      exact ⟨"«" ++ p ++ "»", .inr rfl, .inl hs2⟩
+    · obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hd)
+      exact ⟨p, .inl rfl, .inl (strOfString_toStr hp0)⟩
+  · obtain ⟨pf, -, hd⟩ := bind_eq_ok hd
+    obtain ⟨buf2, hb2, hd⟩ := bind_eq_ok hd
+    unfold alloc.string.String.push_str at hb2
+    obtain ⟨P0, -, hb2⟩ := bind_eq_ok hb2
+    simp only [Result.ok.injEq] at hb2
+    subst hb2
+    obtain ⟨b, -, hd⟩ := bind_eq_ok hd
+    split at hd
+    · obtain ⟨buf5, hb5, hd⟩ := bind_eq_ok hd
+      unfold alloc.string.String.push_str at hb5
+      obtain ⟨R, hR, hb5⟩ := bind_eq_ok hb5
+      simp only [Result.ok.injEq] at hb5
+      subst hb5
+      rw [stringOfStr_toStr hp0 hR] at hd
+      obtain ⟨s3, hs3, hd⟩ := bind_eq_ok hd
+      obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hd)
+      unfold alloc.string.String.as_str at hs3
+      rw [hesc, String.empty_append] at hs3
+      exact ⟨"«" ++ p ++ "»", .inr rfl, .inr ⟨P0, hs3⟩⟩
+    · obtain ⟨buf4, hb4, hd⟩ := bind_eq_ok hd
+      unfold alloc.string.String.push_str at hb4
+      obtain ⟨R, hR, hb4⟩ := bind_eq_ok hb4
+      simp only [Result.ok.injEq] at hb4
+      subst hb4
+      rw [stringOfStr_toStr hp0 hR] at hd
+      obtain ⟨s3, hs3, hd⟩ := bind_eq_ok hd
+      obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hd)
+      unfold alloc.string.String.as_str at hs3
+      rw [String.empty_append] at hs3
+      exact ⟨p, .inl rfl, .inr ⟨P0, hs3⟩⟩
 
 #print axioms keyDisplay_lit
 #print axioms known_new_of_texts
-
 
 theorem string_size_le (l : List Char) : (String.ofList l).toByteArray.size ≤ 4 * l.length := by
   induction l using List.reverseRecOn with
@@ -290,15 +345,6 @@ theorem recDisplay_safe {ev : env.Environment} {pre : U32} {d : alloc.sync.Arc S
     d ≠ toStr K := by
   obtain ⟨a, b, c, e, f⟩ := rec_safe K hK
   exact recDisplay_ne h a b c e f
-
-/-- `Environment::str_name` (`env.rs:441-448`) interns the structural key of a prefix and a component. Without a compact interning table: with one, `str_name` probes only that table and can append a key `name_intern` already holds. -/
-theorem str_name_tables {ev ev' : env.Environment} {pre n : U32} {part : Str} (hnt : NameTablesOK ev)
-    (hc : ev.compact_name_intern = none)
-    (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) :
-    NameTablesOK ev' ∧ (∀ q, nameGet ev' q = nameGet ev q ∨
-      ∃ d, keyDisplay ev (.Str pre part) = Result.ok (some d) ∧ q = d ∧ nameGet ev' q = Result.ok (some n)) ∧
-      arenaCell ev'.name_keys n.val = some (.Str pre part) ∧ ArenaExtends ev.name_keys ev'.name_keys := by
-  sorry
 
 private theorem insertIfAbsentFlat {K V : Type} {H : core.hash.Hash K} {E : core.cmp.Eq K}
     {S : storage.StableHash K} {C : core.clone.Clone K} {P : storage.PageRecord (K × V)}
@@ -546,5 +592,257 @@ theorem rec_name_unreserved {ev : env.Environment} {pre n : U32} (hnt : NameTabl
 #print axioms num_name_compact
 #print axioms reserved_recursor_names_loop_fixed
 #print axioms rec_name_unreserved
+
+/-- The display `env::format_str_display` builds does not depend on the scratch buffer it is given. -/
+private theorem format_str_display_buf {names : verified_arena.Arena (alloc.sync.Arc Str)} {pre : U32}
+    {part : alloc.sync.Arc Str} {buf buf' : String} {d : alloc.sync.Arc Str}
+    (h : env.format_str_display names pre part buf = Result.ok (d, buf')) :
+    ∃ b, env.format_str_display names pre part "" = Result.ok (d, b) := by
+  unfold env.format_str_display at h ⊢
+  split at h
+  · rename_i h0
+    rw [if_pos h0]
+    obtain ⟨s, hs, h⟩ := bind_eq_ok h
+    rw [hs, bind_ok]
+    obtain ⟨b, hb, h⟩ := bind_eq_ok h
+    rw [hb, bind_ok]
+    split at h
+    · rename_i hb1
+      rw [if_pos hb1]
+      simp only [alloc.string.String.clear, bind_ok, hs] at h ⊢
+      exact ⟨_, h⟩
+    · rename_i hb1
+      rw [if_neg hb1]
+      obtain ⟨a, ha, h⟩ := bind_eq_ok h
+      rw [ha, bind_ok]
+      cases Result.ok_injective h
+      exact ⟨_, rfl⟩
+  · rename_i h0
+    rw [if_neg h0]
+    simp only [alloc.string.String.clear, bind_ok] at h ⊢
+    exact ⟨_, h⟩
+
+/-- `env::format_num_display` clears its scratch buffer first. -/
+private theorem format_num_display_buf (names : verified_arena.Arena (alloc.sync.Arc Str)) (pre : U32)
+    (i : num_bigint.biguint.BigUint) (buf : String) :
+    env.format_num_display names pre i buf = env.format_num_display names pre i "" := by
+  simp only [env.format_num_display, alloc.string.String.clear, bind_ok]
+
+/-- `intern_name_in` on consistent name tables either reads an existing key, leaving the arenas, the name map
+and the interning lookups, or interns a fresh key at the next name. -/
+private theorem intern_name_in_peel {ev ev' : env.Environment} {key : env.NameKey} {n : U32}
+    (hnt : NameTablesOK ev) {buf buf' : String} {track : Bool}
+    (h : env.Environment.intern_name_in ev key buf track = Result.ok (n, ev', buf')) :
+    (ev'.names = ev.names ∧ ev'.name_keys = ev.name_keys ∧ ev'.name_map = ev.name_map ∧
+      (∀ k, internGet ev' k = internGet ev k) ∧ arenaCell ev.name_keys n.val = some key ∧
+      ev'.name_intern.flat = ev.name_intern.flat) ∨
+    ∃ display, n.val = arenaLen ev.names ∧ arenaLen ev.names < Usize.max ∧
+      keyDisplay ev key = Result.ok (some display) ∧ internGet ev key = Result.ok none ∧
+      verified_arena.Arena.push ev.name_keys key = Result.ok ev'.name_keys ∧
+      verified_arena.Arena.push ev.names display = Result.ok ev'.names ∧
+      (∀ k, internGet ev' k = if k = key then Result.ok (some n) else internGet ev k) ∧
+      (∀ q, nameGet ev' q = nameGet ev q ∨ q = display ∧ nameGet ev' q = Result.ok (some n)) ∧
+      (track = true → ∃ m, nameGet ev' display = Result.ok (some m)) ∧
+      ev'.name_intern.flat = ev.name_intern.flat ∧ ev'.name_map.flat = ev.name_map.flat := by
+  unfold env.Environment.intern_name_in at h
+  obtain ⟨i, hi, h⟩ := bind_eq_ok h
+  obtain ⟨r, hr, h⟩ := bind_eq_ok h
+  obtain ⟨n0, hn0, h⟩ := bind_eq_ok h
+  have hfresh : n0.val = arenaLen ev.names :=
+    (name_index_val hr hn0).trans (arena_len_of_bounded hnt.1.bounded hi)
+  obtain ⟨⟨e, back⟩, hent, h⟩ := bind_eq_ok h
+  cases e with
+  | Occupied found =>
+    cases Result.ok_injective h
+    refine .inl ⟨rfl, rfl, rfl, fun k => ?_, hnt.2.2.2.2.2.2.1 key _
+      (map_get_entry_occupied_val (hCV := fun _ => rfl) (hE := lawfulEq_nameKey) (he := hent)),
+      map_entry_occupied_flat hent⟩
+    unfold internGet
+    exact map_get_entry_occupied (H1 := env.NameKey.Insts.CoreHashHash)
+      (S1 := env.NameKey.Insts.Leap_kernelStorageStableHash) (hE := lawfulEq_nameKey)
+      (B := core.borrow.Borrow.Blanket env.NameKey) (f := id) (hB := fun _ => rfl) (hE1 := lawfulEq_nameKey)
+      (he := hent) (e := _) (q := k)
+  | Vacant entry =>
+    obtain ⟨⟨⟨key1, entry1⟩, wkb⟩, hwk, h⟩ := bind_eq_ok h
+    have hkk : key1 = key := map_entry_with_key (hC := nameKey_clone) (he := hent) (hwk := hwk)
+    have hnone : internGet ev key = Result.ok none := map_get_entry_vacant_none (hE := lawfulEq_nameKey) (he := hent)
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨(s : Sum (String × env.NameKey × alloc.sync.Arc Str) (U32 × env.Environment × String)), hs, h⟩ :=
+      bind_eq_ok h
+    cases s with
+    | inr p =>
+      exfalso
+      cases key1 with
+      | Root =>
+        obtain ⟨m, -, hm⟩ := hnt.2.2.2.2.2.2.2.1 0 _ hnt.2.2.2.1
+        rw [hkk, hnone] at hm
+        simp at hm
+      | Str pre part =>
+        obtain ⟨⟨_, _⟩, -, hs⟩ := bind_eq_ok hs
+        try simp only [Aeneas.Std.uncurry_apply_pair] at hs
+        cases Result.ok_injective hs
+      | Num pre i1 =>
+        obtain ⟨⟨_, _⟩, -, hs⟩ := bind_eq_ok hs
+        try simp only [Aeneas.Std.uncurry_apply_pair] at hs
+        cases Result.ok_injective hs
+    | inl t =>
+      obtain ⟨buf1, key2, display⟩ := t
+      have hkd : keyDisplay ev key1 = Result.ok (some display) ∧ key2 = key1 := by
+        cases key1 with
+        | Root => cases Result.ok_injective hs
+        | Str pre part =>
+          obtain ⟨⟨d, b1⟩, hfmt, hs⟩ := bind_eq_ok hs
+          try simp only [Aeneas.Std.uncurry_apply_pair] at hs
+          cases Result.ok_injective hs
+          obtain ⟨b, hb⟩ := format_str_display_buf hfmt
+          exact ⟨by simp [keyDisplay, hb], rfl⟩
+        | Num pre i1 =>
+          obtain ⟨⟨d, b1⟩, hfmt, hs⟩ := bind_eq_ok hs
+          try simp only [Aeneas.Std.uncurry_apply_pair] at hs
+          cases Result.ok_injective hs
+          rw [format_num_display_buf] at hfmt
+          exact ⟨by simp [keyDisplay, hfmt], rfl⟩
+      obtain ⟨hkd1, hkey⟩ := hkd
+      rw [hkk] at hkd1
+      try simp only [Aeneas.Std.uncurry_apply_pair] at h
+      obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
+      try simp only [lift] at hi1
+      cases Result.ok_injective hi1
+      obtain ⟨⟨⟩, hguard, h⟩ := bind_eq_ok h
+      have hb : arenaLen ev.names < Usize.max := hfresh ▸ name_index_room (Layered.Terms.massert_ok hguard)
+      obtain ⟨entry2, hins, h⟩ := bind_eq_ok h
+      try dsimp only at h
+      obtain ⟨⟨found, self1⟩, hrec, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      obtain ⟨-, hgi⟩ := map_get_entry_vacant (H1 := env.NameKey.Insts.CoreHashHash)
+        (S1 := env.NameKey.Insts.Leap_kernelStorageStableHash) (hC := nameKey_clone) (hE := lawfulEq_nameKey)
+        (B := core.borrow.Borrow.Blanket env.NameKey) (f := id) (hB := fun _ => rfl) (hE1 := lawfulEq_nameKey)
+        (he := hent) (hwk := hwk) (hins := hins)
+      obtain ⟨hIntern, hMap, -⟩ := recordNewNameTables hrec
+      rw [hkey, hkk] at hrec
+      obtain ⟨rfl, hkeys, hnames, hget, htrack⟩ := record_new_name_spec hrec
+      refine .inr ⟨display, hfresh, hb, hkd1, hnone, hkeys, hnames, fun k => ?_, fun q => ?_, htrack,
+        (congrArg storage.Map.flat hIntern).trans (map_entry_vacant_flat hent hwk hins), hMap⟩
+      · unfold internGet
+        rw [hIntern]
+        exact hgi k
+      · rcases hget q with e | ⟨eq, -, e⟩
+        · exact .inl e
+        · exact .inr ⟨eq, e⟩
+
+/-- `Environment::intern_name_in` (`env.rs:450-493`) on consistent name tables keeps them consistent; a
+text's lookup changes only for the key's display text. -/
+private theorem intern_name_spec {ev ev' : env.Environment} {key : env.NameKey} {n : U32} (hnt : NameTablesOK ev)
+    {buf buf' : String} {track : Bool}
+    (h : env.Environment.intern_name_in ev key buf track = Result.ok (n, ev', buf')) :
+    (NameTablesOK ev' ∧ (∀ q, nameGet ev' q = nameGet ev q ∨ ∃ d, keyDisplay ev key = Result.ok (some d) ∧ q = d ∧ nameGet ev' q = Result.ok (some n)) ∧
+      arenaCell ev'.name_keys n.val = some key ∧ ArenaExtends ev.name_keys ev'.name_keys) ∧
+      (arenaCell ev.name_keys n.val = some key ∨ ∃ d, keyDisplay ev key = Result.ok (some d)) := by
+  rcases intern_name_in_peel hnt h with ⟨hN, hK, hM, hig, hcell, -⟩ |
+    ⟨display, hfresh, hb, hkd, hnone, hkeys, hnames, hig, hng, -, -, -⟩
+  · refine ⟨⟨hnt.congr_get hN hM hK hig, fun q => .inl (by unfold nameGet; rw [hM]), by rw [hK]; exact hcell,
+      by rw [hK]; exact ArenaExtends.refl _⟩, .inl hcell⟩
+  · exact ⟨intern_fresh_tables hnt hfresh hb hkd hnone hkeys hnames rfl rfl hig hng, .inr ⟨_, hkd⟩⟩
+
+theorem intern_name_tables {ev ev' : env.Environment} {key : env.NameKey} {n : U32} (hnt : NameTablesOK ev)
+    {buf buf' : String} {track : Bool}
+    (h : env.Environment.intern_name_in ev key buf track = Result.ok (n, ev', buf')) :
+    NameTablesOK ev' ∧ (∀ q, nameGet ev' q = nameGet ev q ∨ ∃ d, keyDisplay ev key = Result.ok (some d) ∧ q = d ∧ nameGet ev' q = Result.ok (some n)) ∧
+      arenaCell ev'.name_keys n.val = some key ∧ ArenaExtends ev.name_keys ev'.name_keys :=
+  (intern_name_spec hnt h).1
+
+/-- Interning either reads an existing key or builds a display in the
+predecessor arena. In the latter case the display reads its actual prefix. -/
+theorem intern_name_old_or_display {ev ev' : env.Environment} {key : env.NameKey} {n : U32}
+    (tables : NameTablesOK ev) {buf buf' : String} {track : Bool}
+    (run : env.Environment.intern_name_in ev key buf track = Result.ok (n, ev', buf')) :
+    arenaCell ev.name_keys n.val = some key ∨ ∃ display, keyDisplay ev key = Result.ok (some display) :=
+  (intern_name_spec tables run).2
+
+#print axioms intern_name_tables
+
+/-- After `Environment::intern_name_in` each key cell is an old cell or, on a fresh key, the interned key at the
+old length, which is the returned name, beside its display cell; with every display tracked the name map answers
+for that display. The interning and name maps keep their flat tables. -/
+theorem intern_name_shape {ev ev' : env.Environment} {key : env.NameKey} {n : U32} (hnt : NameTablesOK ev)
+    {buf buf' : String} {track : Bool}
+    (h : env.Environment.intern_name_in ev key buf track = Result.ok (n, ev', buf')) :
+    (∀ i k, arenaCell ev'.name_keys i = some k →
+      arenaCell ev.name_keys i = some k ∨ (i = arenaLen ev.name_keys ∧ n.val = i ∧ k = key ∧
+        ∃ d, arenaCell ev'.names i = some d ∧ (track = true → ∃ m, nameGet ev' d = Result.ok (some m)))) ∧
+    ev'.name_intern.flat = ev.name_intern.flat ∧ ev'.name_map.flat = ev.name_map.flat := by
+  rcases intern_name_in_peel hnt h with ⟨hN, hK, hM, -, -, hIF⟩ |
+    ⟨display, hfresh, hb, -, -, hkeys, hnames, -, -, htrack, hIF, hMF⟩
+  · exact ⟨fun i k hc => .inl (by rw [← hK]; exact hc), hIF, by rw [hM]⟩
+  · have h3 := hnt.2.2.1
+    obtain ⟨-, -, -, cN, -⟩ := arena_push_wf hnt.1 hb hnames
+    obtain ⟨-, -, -, cK, oK⟩ := arena_push_wf hnt.2.1 (by rw [← h3]; exact hb) hkeys
+    refine ⟨fun i k hc => ?_, hIF, hMF⟩
+    by_cases hi : i = arenaLen ev.name_keys
+    · subst hi
+      rw [cK] at hc
+      cases hc
+      exact .inr ⟨rfl, by rw [hfresh, h3], rfl, display, by rw [← h3]; exact cN, htrack⟩
+    · rw [oK i hi] at hc
+      exact .inl hc
+
+/-- The name `Environment::intern_name_in` returns is the key's interned name; the names grow and the rows
+are kept. -/
+theorem intern_name_facts {ev ev' : env.Environment} {key : env.NameKey} {n : U32} (hnt : NameTablesOK ev)
+    {buf buf' : String} {track : Bool}
+    (h : env.Environment.intern_name_in ev key buf track = Result.ok (n, ev', buf')) :
+    internGet ev' key = Result.ok (some n) ∧ ArenaExtends ev.names ev'.names ∧ DeclsKept ev ev' := by
+  obtain ⟨hnt', -, hcell, -⟩ := intern_name_tables hnt h
+  obtain ⟨m, hmv, hm⟩ := hnt'.2.2.2.2.2.2.2.1 n.val key hcell
+  have hmn : m = n := UScalar.eq_of_val_eq hmv
+  rw [hmn] at hm
+  exact ⟨hm, (intern_name_keep h hnt.1).2, intern_name_kept h⟩
+
+#print axioms intern_name_facts
+
+/-- `Environment::str_name` (`env.rs:441-448`) interns the structural key of a prefix and a component. Without a compact interning table: with one, `str_name` probes only that table and can append a key `name_intern` already holds. -/
+theorem str_name_tables {ev ev' : env.Environment} {pre n : U32} {part : Str} (hnt : NameTablesOK ev)
+    (hc : ev.compact_name_intern = none)
+    (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) :
+    NameTablesOK ev' ∧ (∀ q, nameGet ev' q = nameGet ev q ∨
+      ∃ d, keyDisplay ev (.Str pre part) = Result.ok (some d) ∧ q = d ∧ nameGet ev' q = Result.ok (some n)) ∧
+      arenaCell ev'.name_keys n.val = some (.Str pre part) ∧ ArenaExtends ev.name_keys ev'.name_keys := by
+  unfold env.Environment.str_name at h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨n1, ev1, b1⟩, run, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  unfold env.Environment.str_name_in core.option.Option.as_mut at run
+  simp only [hc, bind_ok] at run
+  obtain ⟨a, ha, run⟩ := bind_eq_ok run
+  simp only [core.convert.IntoFrom.into, alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from,
+    Result.ok.injEq] at ha
+  subst ha
+  have hev : { ev with compact_name_intern := none } = ev := by
+    cases ev
+    simp_all
+  rw [hev] at run
+  exact intern_name_tables hnt run
+
+#print axioms str_name_tables
+
+theorem num_name_tables {ev ev' : env.Environment} {pre n : U32} {num : num_bigint.biguint.BigUint}
+    (hnt : NameTablesOK ev) (hc : ev.compact_name_intern = none)
+    (h : env.Environment.num_name ev pre num = Result.ok (n, ev')) :
+    NameTablesOK ev' ∧ (∀ q, nameGet ev' q = nameGet ev q ∨
+      ∃ d, keyDisplay ev (.Num pre num) = Result.ok (some d) ∧ q = d ∧ nameGet ev' q = Result.ok (some n)) ∧
+      arenaCell ev'.name_keys n.val = some (.Num pre num) ∧ ArenaExtends ev.name_keys ev'.name_keys := by
+  unfold env.Environment.num_name at h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨n1, ev1, b1⟩, run, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  unfold env.Environment.num_name_in core.option.Option.as_mut at run
+  simp only [hc, bind_ok] at run
+  change env.Environment.intern_name_in { ev with compact_name_intern := none } (.Num pre num) _ true =
+    Result.ok (n, ev', b1) at run
+  have hev : { ev with compact_name_intern := none } = ev := by
+    cases ev
+    simp_all
+  rw [hev] at run
+  exact intern_name_tables hnt run
 
 end Layered.Check

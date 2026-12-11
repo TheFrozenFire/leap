@@ -46,31 +46,6 @@ theorem constReserved_ascii : ∀ s ∈ constReservedStrings, ∀ c ∈ s.toList
   simp only [asciiB, List.all_eq_true, decide_eq_true_eq] at h
   exact h c hc
 
-def reservedStrings' : List String :=
-  ["False", "True", "True.intro", "Eq", "Eq.refl", "Nat", "Nat.zero", "Nat.succ", "Bool", "Bool.false", "Bool.true",
-   "Nonempty", "Nonempty.intro", "Iff", "Iff.intro", "propext", "Classical.choice", "Quot.sound", "Lean.trustCompiler"]
-
-def quotientStrings : List String := ["Quot", "Quot.mk", "Quot.lift", "Quot.ind"]
-
-theorem constReserved_mem : ∀ s ∈ constReservedStrings,
-    toStr s ∈ Layered.Builtins.reservedNames ∨ toStr s ∈ Layered.Builtins.quotientNames := by
-  have hr : Layered.Builtins.reservedNames = reservedStrings'.map toStr := rfl
-  have hq : Layered.Builtins.quotientNames = quotientStrings.map toStr := rfl
-  rw [hr, hq]
-  refine constReserved_cases ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
-  all_goals first
-    | exact .inl (List.mem_map_of_mem (by decide))
-    | exact .inr (List.mem_map_of_mem (by decide))
-
-/-- `validate` accepts an axiom, definition or opaque declaration only under a name text other than the eleven
-reserved spellings. -/
-theorem validate_const_name {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
-    {d : env.Decl} (hNWF : ArenaWF ev.names)
-    (hk : d.kind = .Axiom ∨ (∃ v hs, d.kind = .Definition v hs) ∨ d.kind = .Opaque)
-    (h : builtins.validate t ev ctx d = Result.ok (.Ok (), t')) :
-    ∀ q, arenaCell ev.names d.name.val = some q → ∀ s ∈ constReservedStrings, q ≠ toStr s := by
-  sorry
-
 /-- Captured names read in a view are the names the captured keys denote. -/
 theorem nameKeyDenotes_of_view {a : CapturedArenas} {n : U32} {nm : Lean.Name}
     (h : NameDenotes index (av a).key n nm) : NameKeyDenotes a.keys n nm := by

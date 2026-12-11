@@ -358,7 +358,11 @@ theorem elim_universe_ok {ctx : synthetic.Context} {rows' : U32 → Option env.D
     StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧ t'.scope = t.scope ∧
       ArenaExtends t.u.levels t'.u.levels ∧ arenaCell t'.u.levels elim.val = some (level_ast.Univ.Param n) ∧
       EnvOK t' ev' ctx rows' ∧ ArenaExtends ev.names ev'.names := by
-  sorry
+  obtain ⟨hk, hg, hkeep, hc⟩ := fresh_universe_interns hfu
+  obtain ⟨ht', hok', hlw', hinst', hxL, hcell⟩ := terms_level_ok hok hlw hinst hl
+  have hsc : t'.scope = t.scope := by rw [ht']
+  refine ⟨hok', hlw', hinst', hsc, hxL, hcell, ?_, (hkeep hE.namesWF).2⟩
+  exact (hE.intern hk hg hkeep hc).grow (by rw [hsc]; exact TermArenasExtend.refl _) hlw.mem hlw'.mem hxL
 
 /-- The fourth phase of `generate_inner` (`inductive.rs:1057-1060`): a fresh checker over the term store
 and the environment with the eliminator universe, under the recursors' universe parameters, at the
@@ -388,8 +392,19 @@ theorem generate_phase4 {rows2 : U32 → Option env.Decl} {ck5 : check.Checker} 
       ck7.en.t = inp.t ∧ ck7.en.env = inp.env ∧ ck7.en.context = ctx ∧ ck7.en.known = kn7 ∧
       ck7.en.locals.val = [] ∧ Δ7.params = v1.val ∧ Δ7.unsafe_ = unsafe_ ∧
       Δ7.partial_ = false := by
-  sorry
-
+  by_cases hr : ck5.en.s.generation = none ∨ ck5.en.s.generation = some ctx.generation
+  · obtain ⟨rfl, hauth7⟩ := hreuse hr
+    obtain ⟨G7, Δ7, hinv7, ho7, hX7, hst7, ht7, hev7, hctx7, hkn7', hloc7, hp7, hu7, hpa7, -⟩ :=
+      phase_selected_fresh hinv5 ho5 hok7 hlw7 hinst7 hE7 (fun _ _ h => h) hxN7 hxL7 hnames7 hkn7 hKO7 hauth7
+        hsel native nativeOld hNat hws
+    exact ⟨G7, Δ7, hinv7, ho7, fun _ => hX7, hst7, ht7, hev7, hctx7, hkn7', hloc7, hp7, hu7, hpa7⟩
+  · obtain ⟨g, hg, hne⟩ : ∃ g, ck5.en.s.generation = some g ∧ g ≠ ctx.generation := by
+      cases hgen : ck5.en.s.generation with
+      | none => exact absurd (.inl hgen) hr
+      | some g => exact ⟨g, rfl, fun e => hr (.inr (by rw [hgen, e]))⟩
+    obtain ⟨G7, Δ7, hinv7, ho7, hst7, ht7, hev7, hctx7, hkn7', hloc7, hp7, hu7, hpa7, -⟩ :=
+      phase_selected_fresh_reset hok7 hlw7 hinst7 hE7 hkn7 hKO7 hg hne hsel native nativeOld hNat hws
+    exact ⟨G7, Δ7, hinv7, ho7, fun h => absurd h hr, hst7, ht7, hev7, hctx7, hkn7', hloc7, hp7, hu7, hpa7⟩
 #print axioms generate_phase4
 
 /-- The last phase of `generate_inner` (`inductive.rs:1061-1072`): the generated recursors are declared
@@ -532,6 +547,28 @@ theorem declOut_rowOK {self : inductive.Recursors} {inds : List inductive.Ind}
 
 #print axioms declOut_rowOK
 
+private theorem captured_nat_reserved {entry : parse.Input} {checks : nbe.Store}
+    (p : PackageCapture entry checks) (track : CacheTracked entry)
+    {en : nbe.Engine} (he : en.env = entry.env) (hc : en.context = p.ctx)
+    (hk : en.known = p.ctx.known) (hE : EnvOK en.t entry.env p.ctx rows) :
+    NatReservedOK (engineWorld en) := by
+  apply natReservedOK_engine (rows := rows)
+  · simpa only [he, hc] using hE
+  · simpa only [he, hc, hk] using p.knownOK track.cached.1
+  · intro text fixed n resolves
+    rw [he, hc] at resolves
+    exact p.resolve_present track.cached track.total track.route hE.table text fixed n resolves
+
+private theorem generation_context_eq {before after : parse.Input}
+    (progress : ContextProgress after before)
+    (issued : before.context.generation.val ≤ before.generations.val)
+    (same : before.context.generation = after.context.generation) :
+    after.context = before.context := by
+  rcases progress.2 with equal | fresh
+  · exact equal
+  · rw [← same] at fresh
+    exact (Nat.not_lt_of_ge issued fresh).elim
+
 include hF in
 /-- `inductive::generate_inner` (`inductive.rs:991-1085`) on a non-nested block, along the calls of its run (`generate_inner_calls`). The input's cached context was captured fresh (`T`), its checking store and base verdicts hold their receipts, and its checking store satisfies the store invariant at the cached context. Each stage captures the context: the first capture returns the cached one, and every stage entry keeps a clean cache (`CacheTracked`), so each stage checker runs at a captured context whose known constants resolve as recorded and whose reserved `Nat` constructors are safe rows. A stage reuses the previous checker's store exactly when the two contexts share a generation, which makes them one context; otherwise its store starts afresh in its own world. Over an input whose term store and environment satisfy the invariants, the formers are checked and declared (phase 1), the constructors are checked and declared (phase 2), and whether the family eliminates only into `Prop` is decided (phase 3), with their certificates. The recursors' checker satisfies the premises of `recursor_declarations_ok` and runs `recursor_declarations` to the generated rows, whose types and rule right-hand sides are closed; the output's term store and environment satisfy the invariants, the positive verdicts of its checking store come from the input's checking store or its base verdicts, each under a key equal to the output's (`VerdictsFrom`), its name keys extend the input's, and its environment holds exactly the input's rows, the formers', the constructors' and the generated recursors'. The phase-5 entry package uses the stage-4 checker's store invariant over
 the recursor declaration postcondition, with receipts transported from the entry and base holders along
@@ -542,7 +579,7 @@ theorem generate_inner_ok {ctx : synthetic.Context} (hauth : AuthorizedMono) (hc
     {G : Ghost}
     (hokI : StoreOK inp.t.u.levels inp.t.scope) (hlwI : LevelArenaWF inp.t.u.levels) (hinstI : InstOK inp.t)
     (hEI : EnvOK inp.t inp.env ctx rows)
-    (hntI : NameTablesOK inp.env)
+    (hntI : NameTablesOK inp.env) (hcI : inp.env.compact_name_intern = none)
     (htys : ∀ i ∈ inds.val, i.d.ty.val < termLen inp.t.scope)
     (hctys : ∀ c ∈ ctors.val, c.d.ty.val < termLen inp.t.scope)
     (hfs : ∀ i ∈ inds.val, DeclFacts inp.t inp.env i.d)
@@ -727,7 +764,539 @@ theorem generate_inner_ok {ctx : synthetic.Context} (hauth : AuthorizedMono) (hc
       (∀ d ∈ decls.val, CountsBelow d) ∧
       SpellingAgrees { inp with t } p1.ctx ∧ SpellingAgrees before2 p2.ctx ∧
       SpellingAgrees before3 p3.ctx ∧ SpellingAgrees { before3 with t := t7, env := e7 } p4.ctx := by
-  sorry
+  let start : parse.Input := { inp with t }
+  have initial : CacheTracked inp := ⟨inp, T⟩
+  have entry1 : CacheTracked start := initial.congr rfl rfl rfl rfl
+  have cache := T.cached
+  have hEL := hEI.live_of_nameTables hntI
+  have envCtx1 := PackageCapture.envCtx p1 entry1.cached entry1.total entry1.route
+  have hK1 := p1.knownNew entry1.cached
+  have hKO1 := p1.knownOK entry1.cached.1
+  have hW1 : WorldOf inp.t inp.env p1.ctx p1.ctx.known (staticWorld inp.t inp.env p1.ctx p1.ctx.known) :=
+    worldOf_static _ _ _ _
+  obtain ⟨hsc0, _, _, _, hxLt0⟩ := (terms_param_levels_steps hpl).ok hokI hlwI hinstI
+  have hxNt0 : TermArenasExtend inp.t.scope t.scope := by rw [hsc0]; exact .refl _
+  have holderT := HolderOK.grow holder hxNt0 hxLt0 (IndexExtends.refl _) (IndexExtends.refl _) (rowsKept_refl _)
+  have baseT := HolderOK.grow base hxNt0 hxLt0 (IndexExtends.refl _) (IndexExtends.refl _) (rowsKept_refl _)
+  obtain ⟨_, _, _, _, key1, valid1, selected1⟩ :=
+    stage_store_frame (p1.resolutions entry1.cached.1) holderT baseT p1.selectStore
+  have hEI1 := envCtx1 _ _ hEL
+  have validAtStart : VerdictsOK inp.t inp.env p1.ctx p1.selected.native := fun m hm =>
+    NativeMatch.shrink hokI hlwI hEI1 hxNt0 hxLt0 (valid1 m hm)
+  have nativeStart := validAtStart.nativeOK_static (kn := p1.ctx.known) (reader := inp.env)
+    (s := p1.selected)
+  have oldStart : synthetic.Context.impl.known p1.ctx = Result.ok checksIn.verdict_known →
+      NativeOK (staticWorld inp.t inp.env p1.ctx p1.ctx.known) ⟨checksIn, inp.env⟩ := by
+    intro hk
+    have same : p1.ctx.known = checksIn.verdict_known := by
+      simpa [synthetic.Context.impl.known, p1.live entry1.cached] using hk
+    exact (holder p1.ctx (same ▸ (p1.resolutions entry1.cached.1).headsAt)).nativeOK_static
+  have hstStart : StoreInv (staticWorld inp.t inp.env p1.ctx p1.ctx.known) G checksIn inp.env := by
+    rw [p1.ctx_eq]
+    exact hst
+  obtain ⟨G1', hst1, _⟩ := stage_store_inv (.refl _) hstStart p1.selectStore nativeStart oldStart
+  obtain ⟨htc0, hevc0, hctxc0, hknc0, _⟩ := checker_with_safety_fields hws
+  have hknown0 := Result.ok_injective (hknc0.symm.trans hK1)
+  have nat1 : ∀ n, (staticWorld inp.t inp.env p1.ctx p1.ctx.known).authorized n →
+      NatReservedOK (staticWorld inp.t inp.env p1.ctx p1.ctx.known) := by
+    intro _ _
+    rw [← engineWorld_eq_staticWorld (en := { ck0.en with t := inp.t }) rfl hevc0 hctxc0 hknown0]
+    exact captured_nat_reserved p1 entry1 hevc0 hctxc0 hknown0 hEI1
+  have native1 := (p1.checker_native entry1.cached.1 holderT baseT htc0 hevc0 hctxc0).2
+  have store1 := checker_with_safety_store hws (by rw [key1]; exact hK1)
+  obtain ⟨G1, Δ1, ul, ds, hinv1, ho1, hX1, hev1, hctx1, hkn1, hpar1, huns1, hpart1, hxN1, hxL1, hrl,
+    hlv, hlvC, hall, hallC, hgI1, ⟨pqs, hrun, hTP, hlitP, hvfP⟩, hplen, hrecF, hrecord2,
+    hn2, hmap2, hkeys2, hint2, hres1, hils, hcs, hds, hsub1, hE2Live, hgen1, hnat1, hvk1, hxLt1⟩ :=
+    generate_phase1 hF hokI hlwI hinstI hEL envCtx1 hK1 hKO1 hW1 hst1 nat1 htys hctys hfs hi0 hpl hws native1
+      hfd hrec hdci
+  -- The second stage reads the context captured after declaring the formers.
+  let entered2 : parse.Input := { inp with t := ck1.en.t }
+  have tracked2 : CacheTracked before2 :=
+    declare_checked_inductives_trackP cacheTracked_trackPred hdci
+      (initial.congr (inp' := entered2) rfl rfl rfl rfl)
+  have hb2t : before2.t = ck1.en.t := congrArg parse.Input.t hrecord2
+  have hb2base : before2.base_verdicts = inp.base_verdicts := by rw [hrecord2]
+  have progress2 : ContextProgress before2 inp := by
+    have hf : ∀ i ∈ inds.val, DeclFacts entered2.t entered2.env i.d := fun i hi => by
+      obtain ⟨⟨raw, read, closed⟩, safe, bound⟩ := hfs i hi
+      exact ⟨⟨raw, read.mono hxN1.cells, closed⟩, safe, bound⟩
+    have hEnv : EnvOK entered2.t entered2.env synthetic.Context.LIVE rows :=
+      hEL.grow hxN1 hlwI.mem ho1.levels.mem hxL1
+    exact (declare_checked_inductives_ok hdci hEnv ho1.levels.mem hi0 hf).2.1
+  have envCtx2 := PackageCapture.envCtx p2 tracked2.cached tracked2.total tracked2.route
+  have hK2 := p2.knownNew tracked2.cached
+  have hKO2 := p2.knownOK tracked2.cached.1
+  obtain ⟨htc2, hevc2, hctxc2, hknc2⟩ := checker_continuing_fields hc2
+  have holder2 : HolderOK before2.t before2.env ck1.en.s.verdict_known ck1.en.s.native := by
+    rw [hb2t, hvk1, hnat1, store1.1, store1.2]
+    exact selected1.grow (by rw [hsc0]; exact hxN1) hxLt1 (by rw [hkeys2]; exact .refl _)
+      (by rw [hn2]; exact .refl _) (rowsKept_of_rows hEL.table hE2Live.table hsub1)
+  have base2 : HolderOK before2.t before2.env before2.base_verdicts.1 before2.base_verdicts.2 := by
+    rw [hb2base, hb2t]
+    exact base.grow hxN1 hxL1 (by rw [hkeys2]; exact .refl _) (by rw [hn2]; exact .refl _)
+      (rowsKept_of_rows hEL.table hE2Live.table hsub1)
+  have native2 := (p2.checker_native tracked2.cached.1 holder2 base2 htc2 hevc2 hctxc2).2
+  have nativeOld2 := p2.nativeOld tracked2.cached.1 holder2 htc2 hevc2 hctxc2
+  have hE2Ctx := envCtx2 _ _ hE2Live
+  have hNat2 : ∀ n, (engineWorld ck2.en).authorized n → NatReservedOK (engineWorld ck2.en) := by
+    intro _ _
+    exact captured_nat_reserved p2 tracked2 hevc2 hctxc2 (Result.ok_injective (hknc2.symm.trans hK2))
+      (by rw [htc2, hb2t]; exact hE2Ctx)
+  have reuse2 : (ck1.en.s.generation = none ∨ ck1.en.s.generation = some p2.ctx.generation) →
+      p2.ctx.known = ck1.en.known ∧
+        ∀ n, NativeMatch ck1.en.t ck1.en.env ck1.en.context n → NativeMatch ck1.en.t before2.env p2.ctx n := by
+    intro retained
+    have sameGen := retained_generation (hgen1.trans (stage_store_generation p1.selectStore)) retained
+    have sameCtx : p2.ctx = p1.ctx := by
+      rw [p2.ctx_eq, p1.ctx_eq] at sameGen ⊢
+      exact generation_context_eq progress2 cache.2.2.1 sameGen
+    refine ⟨by rw [sameCtx, hkn1], fun n hm => ?_⟩
+    rw [hev1, hctx1] at hm
+    rw [sameCtx]
+    exact NativeMatch.mono (.refl _) (.refl _)
+      (by rw [hkeys2]; exact .refl _) (by rw [hn2]; exact .refl _)
+      (fun text _ read => (resolve_nonlive_env (ev := inp.env) (p1.live entry1.cached) text).trans read)
+      (declsKept_of_rows hEL.table hE2Live.table hsub1) hm
+  obtain ⟨_, _, _, _, key2, _, selected2⟩ :=
+    stage_store_frame (p2.resolutions tracked2.cached.1) holder2 base2 p2.selectStore
+  have store2 := checker_continuing_store hc2 (by rw [key2]; exact hK2)
+  rw [hb2t] at hc2
+  obtain ⟨G3, Δ3, hinv3, ho3, hX13, hev3, hctx3, hk3, hpar3, huns3, hpart3,
+    hxN3, hxL3, hloc3, hcerts, hrecord3, progress3, hn3, hmap3, hkeys3, hint3,
+    hsub2, _, hE3Live, _, hgen3, hnat3, hvk3⟩ :=
+    generate_phase2 hF hinv1 ho1 hE2Live hE2Ctx hsub1
+      (by rw [hn2, hev1]; exact .refl _) hK2 hKO2 reuse2 p2.selectStore hc2 native2 nativeOld2 hNat2
+      (fun c hc => hflags c hc i0 (List.mem_of_getElem? hi0))
+      (fun c hc => (hctys c hc).trans_le
+        (arenaLen_le_of_extends hokI.terms.store.packed ho1.store.terms.store.packed hxN1.packed)) hrl
+      (by rw [vec_deref_val]; exact hrun) hvfP hcc hdc
+      (fun c hc => by
+        obtain ⟨⟨⟨raw, read, closed⟩, safe, bound⟩, fields⟩ := hcfs c hc
+        exact ⟨⟨⟨raw, read.mono hxN1.cells, closed⟩, by rw [hn2]; exact safe, by rw [hn2]; exact bound⟩, fields⟩)
+  -- The third stage uses the store and context after declaring the constructors.
+  have hb3t : before3.t = ck3.en.t := by rw [hrecord3]
+  have hb3base : before3.base_verdicts = before2.base_verdicts := by rw [hrecord3]
+  have tracked3 : CacheTracked before3 :=
+    declare_constructors_trackP cacheTracked_trackPred hdc
+      (tracked2.congr rfl rfl rfl rfl)
+  have envCtx3 := PackageCapture.envCtx p3 tracked3.cached tracked3.total tracked3.route
+  have hK3 := p3.knownNew tracked3.cached
+  have hKO3 := p3.knownOK tracked3.cached.1
+  obtain ⟨htc4, hevc4, hctxc4, hknc4⟩ := checker_continuing_fields hc4
+  have holder3 : HolderOK before3.t before3.env ck3.en.s.verdict_known ck3.en.s.native := by
+    rw [hb3t, hvk3, hnat3, store2.1, store2.2]
+    exact selected2.grow (by rw [hb2t]; exact hxN3) (by rw [hb2t]; exact hxL3)
+      (by rw [hkeys3]; exact .refl _) (by rw [hn3]; exact .refl _)
+      (rowsKept_of_rows hE2Live.table hE3Live.table hsub2)
+  have base3 : HolderOK before3.t before3.env before3.base_verdicts.1 before3.base_verdicts.2 := by
+    rw [hb3base, hb3t]
+    exact base2.grow (by rw [hb2t]; exact hxN3) (by rw [hb2t]; exact hxL3)
+      (by rw [hkeys3]; exact .refl _) (by rw [hn3]; exact .refl _)
+      (rowsKept_of_rows hE2Live.table hE3Live.table hsub2)
+  have native3 := (p3.checker_native tracked3.cached.1 holder3 base3 htc4 hevc4 hctxc4).2
+  have nativeOld3 := p3.nativeOld tracked3.cached.1 holder3 htc4 hevc4 hctxc4
+  have hE3Ctx := envCtx3 _ _ hE3Live
+  have hNat3 : ∀ n, (engineWorld ck4.en).authorized n → NatReservedOK (engineWorld ck4.en) := by
+    intro _ _
+    exact captured_nat_reserved p3 tracked3 hevc4 hctxc4 (Result.ok_injective (hknc4.symm.trans hK3))
+      (by rw [htc4, hb3t]; exact hE3Ctx)
+  have reuse3 : (ck3.en.s.generation = none ∨ ck3.en.s.generation = some p3.ctx.generation) →
+      p3.ctx.known = ck3.en.known ∧
+        ∀ n, NativeMatch ck3.en.t ck3.en.env ck3.en.context n → NativeMatch ck3.en.t before3.env p3.ctx n := by
+    intro retained
+    have sameGen := retained_generation (hgen3.trans (stage_store_generation p2.selectStore)) retained
+    have sameCtx : p3.ctx = p2.ctx := by
+      rw [p3.ctx_eq, p2.ctx_eq] at sameGen ⊢
+      exact generation_context_eq progress3 tracked2.cached.2.2.1 sameGen
+    refine ⟨by rw [sameCtx, hk3], fun n hm => ?_⟩
+    rw [hev3, hctx3] at hm
+    rw [sameCtx]
+    exact NativeMatch.mono (.refl _) (.refl _)
+      (by rw [hkeys3]; exact .refl _) (by rw [hn3]; exact .refl _)
+      (fun text _ read => (resolve_nonlive_env (ev := before2.env) (p2.live tracked2.cached) text).trans read)
+      (declsKept_of_rows hE2Live.table hE3Live.table hsub2) hm
+  obtain ⟨_, _, _, _, key3, _, selected3⟩ :=
+    stage_store_frame (p3.resolutions tracked3.cached.1) holder3 base3 p3.selectStore
+  have store3 := checker_continuing_store hc4 (by rw [key3]; exact hK3)
+  rw [hb3t] at hc4
+  have hxN13 := hxN1.trans hxN3
+  have hxL13 := hxL1.trans hxL3
+  obtain ⟨G5, Δ5, hinv5, ho5, hX35, hev5, hctx5, hk5, hpar5, huns5, hpart5, hxN5, hxL5,
+    hb, hgen5, hnat5, hvk5⟩ :=
+    generate_phase3 hF hinv3 ho3 hE3Ctx hsub2 (by rw [hn3, hev3]; exact .refl _)
+      hK3 hKO3 reuse3 p3.selectStore hc4 native3 nativeOld3 hNat3 heo
+      (fun c hc => (hctys c hc).trans_le
+        (arenaLen_le_of_extends hokI.terms.store.packed ho3.store.terms.store.packed hxN13.packed))
+      (by rw [vec_deref_val]; exact hrun.1.imp fun _ _ hv => hv.grow hxN3 hloc3)
+  rw [vec_deref_val] at hb
+  have hxN15 := hxN13.trans hxN5
+  have hxL15 := hxL13.trans hxL5
+  let rows2 := ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows
+  let rows3 := ctors.val.foldl
+    (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow i0.params c))) rows2
+  have hE5 : EnvOK ck5.en.t before3.env synthetic.Context.LIVE rows3 :=
+    hE3Live.grow hxN5 ho3.levels.mem ho5.levels.mem hxL5
+  -- the K-like flag
+  have hkeq : k = true ↔ inds.val.length = 1 ∧
+      universe.Terms.level_eq ck5.en.t res 0#u32 = Result.ok true ∧ ∃ c, ctors.val = [c] ∧ c.fields = 0#usize := by
+    split at hk
+    · rename_i hl1
+      have hl1' : inds.val.length = 1 := by
+        have : (Slice.len inds).val = 1 := by rw [hl1]; rfl
+        exact this
+      obtain ⟨b0, hb0, hk1⟩ := bind_eq_ok hk
+      split at hk1
+      · rename_i hbt
+        split at hk1
+        · rename_i hc1
+          obtain ⟨c, hc, hk2⟩ := bind_eq_ok hk1
+          obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hk2)
+          have hcl : ctors.val = [c] := by
+            have hlen : ctors.val.length = 1 := by
+              have : (Slice.len ctors).val = 1 := by rw [hc1]; rfl
+              exact this
+            obtain ⟨a, ha⟩ := List.length_eq_one_iff.mp hlen
+            have hg := slice_index_usize_eq hc
+            rw [ha] at hg ⊢
+            have hg' : ([a] : List inductive.Ctor)[0]? = some c := hg
+            simp only [List.getElem?_cons_zero, Option.some.injEq] at hg'
+            rw [hg']
+          refine ⟨fun hd => ⟨hl1', by rw [hb0, hbt], c, hcl, of_decide_eq_true hd⟩, ?_⟩
+          rintro ⟨-, -, c', hc', hf⟩
+          rw [hcl] at hc'
+          cases hc'
+          exact decide_eq_true hf
+        · rename_i hc1
+          obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hk1)
+          refine ⟨(fun h => by cases h), ?_⟩
+          rintro ⟨-, -, c', hc', -⟩
+          exact absurd (UScalar.eq_of_val_eq (by
+            change ctors.val.length = (1#usize).val; rw [hc']; rfl)) hc1
+      · rename_i hbf
+        obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hk1)
+        refine ⟨(fun h => by cases h), ?_⟩
+        rintro ⟨-, hlt, -⟩
+        rw [hlt] at hb0
+        cases Result.ok_injective hb0
+        exact absurd rfl hbf
+    · rename_i hl1
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hk)
+      refine ⟨(fun h => by cases h), ?_⟩
+      rintro ⟨hlen, -⟩
+      exact absurd (UScalar.eq_of_val_eq (by change inds.val.length = (1#usize).val; rw [hlen]; rfl)) hl1
+  have hnt3 : NameTablesOK before3.env := (hntI.congr hn2 hmap2 hkeys2 hint2).congr hn3 hmap3 hkeys3 hint3
+  have compact2 := (declare_checked_inductives_compact hdci).trans hcI
+  have compact3 := (declare_constructors_compact hdc).trans compact2
+  have hbranch : StoreOK t7.u.levels t7.scope ∧ LevelArenaWF t7.u.levels ∧ InstOK t7 ∧
+      t7.scope = ck5.en.t.scope ∧ t7.instance_params = ck5.en.t.instance_params ∧
+      ArenaExtends ck5.en.t.u.levels t7.u.levels ∧ EnvOK t7 e7 synthetic.Context.LIVE rows3 ∧
+      ArenaExtends before3.env.names e7.names ∧ NameTablesOK e7 ∧
+      nbe.Known.new e7 ctx = nbe.Known.new before3.env ctx ∧
+      (b = true → elim = 0#u32 ∧ recps = i0.d.params) ∧
+      (b = false → ∃ n, arenaCell t7.u.levels elim.val = some (level_ast.Univ.Param n) ∧
+        recps.val = n :: i0.d.params.val ∧ n ∉ i0.d.params.val) ∧
+      (b = true → e7 = before3.env ∧ t7 = ck5.en.t) ∧
+      (b = false → ∃ n, inductive.fresh_universe before3.env (alloc.vec.Vec.deref i0.d.params) = Result.ok (n, e7) ∧
+        term.Terms.level ck5.en.t (level_ast.Univ.Param n) = Result.ok (elim, t7)) := by
+    cases b with
+    | true =>
+      simp only [↓reduceIte] at hbr
+      have hb1 := Result.ok_injective hbr
+      simp only [Prod.mk.injEq] at hb1
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := hb1
+      exact ⟨ho5.store, ho5.levels, ho5.inst, rfl, rfl, .refl _, hE5, .refl _, hnt3, rfl,
+        (fun _ => ⟨rfl, rfl⟩), (fun h => by cases h), (fun _ => ⟨rfl, rfl⟩), (fun h => by cases h)⟩
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at hbr
+      obtain ⟨⟨n, e1⟩, hfu, run⟩ := bind_eq_ok hbr
+      obtain ⟨recps1, hins, run⟩ := bind_eq_ok run
+      obtain ⟨⟨elim1, t10⟩, hlev, run⟩ := bind_eq_ok run
+      have outEq := Result.ok_injective run
+      simp only [Prod.mk.injEq] at outEq
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := outEq
+      obtain ⟨hok', hlw', hinst', hsc, hxL, hcell, hE', hnm⟩ :=
+        elim_universe_ok ho5.store ho5.levels ho5.inst hE5 hfu hlev
+      obtain ⟨hknE, hnps, hntE, _⟩ := fresh_universe_ok (ctx := ctx) hauth hnt3 compact3 hfu
+      exact ⟨hok', hlw', hinst', hsc, by rw [(terms_level_ok ho5.store ho5.levels ho5.inst hlev).1],
+        hxL, hE', hnm, hntE, hknE, (fun h => by cases h),
+        (fun _ => ⟨n, hcell, vec_insert_zero hins, by simpa only [vec_deref_val] using hnps⟩),
+        (fun h => by cases h), (fun _ => ⟨n, hfu, hlev⟩)⟩
+  obtain ⟨hok7, hlw7, hinst7, hsc7, hip7, hxL7, hE7Live, hnm7, hnt7, hknE7, hbt, hbf, hbte, hbfe⟩ :=
+    hbranch
+  let entry4 : parse.Input := { before3 with t := t7, env := e7 }
+  have tracked4 : CacheTracked entry4 := by
+    cases b
+    · obtain ⟨n, hfu, _⟩ := hbfe rfl
+      exact (tracked3.fresh_universe compact3 hfu).congr rfl rfl rfl rfl
+    · exact tracked3.congr (hbte rfl).1 rfl rfl rfl
+  have maps4 : DeclsKept before3.env e7 ∧ IndexExtends before3.env.name_keys e7.name_keys := by
+    cases b
+    · obtain ⟨n, hfu, _⟩ := hbfe rfl
+      exact ⟨(fresh_universe_interns hfu).1,
+        IndexExtends.of_extends (fresh_universe_spell hnt3 compact3 hfu).2.2.2⟩
+    · rw [(hbte rfl).1]; exact ⟨DeclsKept.refl _, .refl _⟩
+  have hrk4 : RowsKept before3.env e7 := fun m d hd => ⟨d, (by rwa [maps4.1.1]), .refl d⟩
+  have hN57 : TermArenasExtend ck5.en.t.scope t7.scope := by rw [hsc7]; exact .refl _
+  have holder4 : HolderOK t7 e7 ck5.en.s.verdict_known ck5.en.s.native := by
+    rw [hvk5, hnat5, store3.1, store3.2]
+    exact selected3.grow (by rw [hb3t]; exact hxN5.trans hN57) (by rw [hb3t]; exact hxL5.trans hxL7)
+      maps4.2 (IndexExtends.of_extends hnm7) hrk4
+  have base4 : HolderOK t7 e7 before3.base_verdicts.1 before3.base_verdicts.2 :=
+    base3.grow (by rw [hb3t]; exact hxN5.trans hN57) (by rw [hb3t]; exact hxL5.trans hxL7)
+      maps4.2 (IndexExtends.of_extends hnm7) hrk4
+  have envCtx4 := PackageCapture.envCtx p4 tracked4.cached tracked4.total tracked4.route
+  have hK4 := p4.knownNew tracked4.cached
+  have hKO4 := p4.knownOK tracked4.cached.1
+  have hE7 := envCtx4 _ _ hE7Live
+  obtain ⟨htc7, hevc7, hctxc7, hknc7, _⟩ := checker_with_safety_fields hws7
+  have native4 := (p4.checker_native tracked4.cached.1 holder4 base4 htc7 hevc7 hctxc7).2
+  have nativeOld4 := p4.nativeOld tracked4.cached.1 holder4 htc7 hevc7 hctxc7
+  have hNat4 : ∀ n, (engineWorld ck7.en).authorized n → NatReservedOK (engineWorld ck7.en) := by
+    intro _ _
+    exact captured_nat_reserved p4 tracked4 hevc7 hctxc7 (Result.ok_injective (hknc7.symm.trans hK4))
+      (by rw [htc7]; exact hE7)
+  have hsame4 : p4.ctx = p3.ctx := p4.ctx_eq.trans p3.ctx_eq.symm
+  have reuse4 : (ck5.en.s.generation = none ∨ ck5.en.s.generation = some p4.ctx.generation) →
+      p4.ctx.known = ck5.en.known ∧
+        ∀ n, NativeMatch ck5.en.t ck5.en.env ck5.en.context n → NativeMatch t7 e7 p4.ctx n := by
+    intro _
+    refine ⟨by rw [hsame4, hk5], fun n hm => ?_⟩
+    rw [hev5, hctx5] at hm
+    rw [hsame4]
+    exact NativeMatch.mono hN57 hxL7 maps4.2 (IndexExtends.of_extends hnm7)
+      (fun text _ read => (resolve_nonlive_env (ev := before3.env) (p3.live tracked3.cached) text).trans read)
+      (fun _ _ hd => by rw [maps4.1.1]; exact hd) hm
+  have retained4 : ck5.en.s.generation = none ∨ ck5.en.s.generation = some p4.ctx.generation :=
+    .inr (by rw [hgen5, stage_store_generation p3.selectStore, hsame4])
+  obtain ⟨G7, Δ7, hinv7, ho7, hX57, _, ht7, hev7, hctx7, _, _, hp7, _, _⟩ :=
+    generate_phase4 hinv5 ho5 hok7 hlw7 hinst7 hE7 hN57 hxL7 (by rw [hev5]; exact hnm7)
+      hK4 hKO4 reuse4 p4.selectStore hws7 native4 nativeOld4 hNat4
+  change ck7.en.t = t7 at ht7
+  have hN57' : TermArenasExtend ck5.en.t.scope ck7.en.t.scope := by rw [ht7]; exact hN57
+  have htys7 : ∀ i ∈ inds.val, i.d.ty.val < termLen ck7.en.t.scope := fun i hi =>
+    (htys i hi).trans_le
+      (arenaLen_le_of_extends hokI.terms.store.packed ho7.store.terms.store.packed (hxN15.trans hN57').packed)
+  have hcls7 : ∀ i ∈ inds.val, RawScoped ck7.en.t.scope i.d.ty (fun _ => False) :=
+    fun i hi => RawScoped.of_closed (hfs i hi).1 (hxN15.trans hN57')
+  obtain ⟨crs, hcrs, hcrsc⟩ := ctorRaw_of_certs (Q := fun ck => ck.en.env = before2.env ∧ ck.en.context = p2.ctx)
+    (pqs := pqs) (by rw [vec_deref_val]; exact hrun.1.imp fun _ _ hv => hv.grow hxN3 hloc3) hTP
+    (hcerts.imp fun _ _ ⟨ck, he, hc, hcert⟩ => ⟨ck, ⟨he, hc⟩, hcert⟩) (fun c hc => by
+      obtain ⟨⟨⟨raw, read, closed⟩, _, _⟩, _⟩ := hcfs c hc
+      exact ⟨raw, read.mono hxN13.cells, freeBound_eq_zero_iff.mp closed⟩)
+  have hcrs7 : List.Forall₂ (CtorRaw ck7.en.t.scope) (ctors.val.zip shapes.val) crs :=
+    hcrs.imp fun _ _ h => h.mono (hxN5.trans hN57')
+  have hlen := hcerts.length_eq
+  have hg7 : GadgetsInv ck7.en.t rows3 ck7.gadgets := by rw [with_safety_gadgets hws7]; exact gadgetsInv_none
+  obtain ⟨G8, self, _, _, _, _, _, _, _, _, _, _, _, hq8, _, _, hsn, _, _, _, _, _, _, _, _, hcertsM, hIs, _, _, _,
+    hMiv, hMivLen, _, _, hcertsMin, hR, _, hdo, hTPR⟩ :=
+    recursor_declarations_ok hF hrd hinv7 ho7 htys7 (by simpa only [vec_deref_val] using hcrs7)
+      (by simpa only [vec_deref_val] using hlen) hrlen hcls7 hg7
+  have hcounts := recursor_declarations_counts hF hrd hinv7 ho7 htys7 (by simpa only [vec_deref_val] using hcrs7)
+      (by simpa only [vec_deref_val] using hlen) hrlen hcls7 hg7
+  have hcl := recursor_rows_closed hTPR hcertsM hIs hMiv hcertsMin hR
+    (by rw [← hcrs7.length_eq, hMiv.length_eq, hMivLen, List.length_zip, ← hlen, Nat.min_self])
+    (by rw [hMiv.length_eq, hMivLen]) hcrsc hdo
+  have hIE : ArenaExtends inp.env.names e7.names := by rw [← hn2, ← hn3]; exact hnm7
+  have hxN78 : TermArenasExtend t7.scope ck8.en.t.scope := ht7 ▸ hq8.xN
+  have hxL78 : ArenaExtends t7.u.levels ck8.en.t.u.levels := ht7 ▸ hq8.xL
+  have hN58 : TermArenasExtend ck5.en.t.scope ck8.en.t.scope := hN57.trans hxN78
+  have hL58 := hxL7.trans hxL78
+  have hE9Live := hE7Live.grow hxN78 hlw7.mem hq8.outer.levels.mem hxL78
+  have hE9 : EnvOK ck8.en.t e7 ctx rows3 := by
+    refine { hE9Live with reservedNamed := ?_ }
+    intro text n reserved read
+    cases hLive : ctx.live
+    · rw [resolve_nonlive_env (ev := inp.env) hLive] at read
+      exact hIE _ _ (hEI.reservedNamed text n reserved read)
+    · apply hE9Live.reservedNamed text n reserved
+      rwa [resolve_live_get _ _ _ (by simp [synthetic.Context.LIVE]),
+        ← resolve_live_get _ _ _ hLive]
+  have hrows : ∀ d ∈ (alloc.vec.Vec.deref decls).val, RowOK ck8.en.t e7 d := by
+    rw [vec_deref_val]
+    refine declOut_rowOK hdo hcl (fun n hn => ?_) (fun i n ind hni hind text hc ht => ?_)
+    · rw [hsn] at hn
+      exact (hrn n hn).trans_le (arenaLen_le_of_extends hEI.namesWF hE7Live.namesWF hIE)
+    · rw [hsn] at hni
+      obtain ⟨x, hx⟩ := arenaCell_of_lt hEI.namesWF (hrn n (List.mem_of_getElem? hni))
+      obtain rfl := Option.some.inj (hc.symm.trans (hIE _ _ hx))
+      exact hrsv i n ind hni hind text hx ht
+  let depInput : parse.Input := { before3 with t := ck8.en.t, env := e7 }
+  have trackedD : CacheTracked declared :=
+    declare_trackP cacheTracked_trackPred hdcl (tracked4.congr rfl rfl rfl rfl)
+  have withoutVal : (alloc.vec.Vec.deref without).val = (alloc.vec.Vec.deref decls).val.map clearRules :=
+    (vec_deref_val without).trans (without_rules_val hwr)
+  have hrowsW : ∀ d ∈ (alloc.vec.Vec.deref without).val, RowOK ck8.en.t e7 d := by
+    intro d hd
+    rw [withoutVal] at hd
+    obtain ⟨d0, hd0, rfl⟩ := List.mem_map.mp hd
+    exact (hrows d0 hd0).clear_rules
+  obtain ⟨hrecordD, progressD, hnD, hmD, hkD, hiD, freshD, hEDLive, hEDctx⟩ :=
+    declare_ok hdcl hE9Live hrowsW
+  have hDt : declared.t = ck8.en.t := by rw [hrecordD]
+  have hDb : declared.base_verdicts = inp.base_verdicts := by rw [hrecordD, hb3base, hb2base]
+  have key8 := (stage_store_from p4.selectStore).1
+  have store7 := checker_with_safety_store hws7 (by rw [key8]; exact hK4)
+  have from1 : VerdictsFrom ck1.en.s checksIn inp.base_verdicts :=
+    (VerdictsFrom.of_eq _ (hnat1.trans store1.1) (hvk1.trans store1.2)).trans (stage_store_from p1.selectStore).2
+  have from2 : VerdictsFrom ck3.en.s ck1.en.s inp.base_verdicts := by
+    rw [← hb2base]
+    exact (VerdictsFrom.of_eq _ (hnat3.trans store2.1) (hvk3.trans store2.2)).trans (stage_store_from p2.selectStore).2
+  have from3 : VerdictsFrom ck5.en.s ck3.en.s inp.base_verdicts := by
+    rw [← hb2base, ← hb3base]
+    exact (VerdictsFrom.of_eq _ (hnat5.trans store3.1) (hvk5.trans store3.2)).trans (stage_store_from p3.selectStore).2
+  have from4 : VerdictsFrom ck8.en.s ck5.en.s inp.base_verdicts := by
+    rw [← hb2base, ← hb3base]
+    exact (VerdictsFrom.of_eq _ (hq8.native.trans store7.1) (hq8.verdictKnown.trans store7.2)).trans
+      (stage_store_from p4.selectStore).2
+  have from8 := from4.trans (from3.trans (from2.trans from1))
+  let rowsD := ((alloc.vec.Vec.deref without).val.foldl
+    (fun (r : U32 → Option env.Decl) d => Function.update r d.name (some d)) rows3)
+  have hsubD : ∀ n d, rows3 n = some d → rowsD n = some d := by
+    intro n d hd
+    exact (foldl_update_not_mem _ _ (freshD n d hd)).trans hd
+  have hkeysI : IndexExtends inp.env.name_keys e7.name_keys := by
+    rw [← hkeys2, ← hkeys3]
+    exact maps4.2
+  have hrkD : RowsKept inp.env declared.env :=
+    rowsKept_of_rows hEL.table hEDLive.table (fun n d hd => hsubD n d (hsub2 n d (hsub1 n d hd)))
+  have hkeysD : IndexExtends inp.env.name_keys declared.env.name_keys := by rw [hkD]; exact hkeysI
+  have hnamesD : IndexExtends inp.env.names declared.env.names := by rw [hnD]; exact .of_extends hIE
+  have holderD : HolderOK declared.t declared.env ck8.en.s.verdict_known ck8.en.s.native := by
+    intro ctxt heads m mem
+    rw [hDt] at *
+    rcases from8 m mem with ⟨hm, key⟩ | ⟨hm, key⟩
+    · exact HolderOK.grow holder (hxN15.trans hN58) (hxL15.trans hL58) hkeysD hnamesD hrkD ctxt (key ▸ heads) m hm
+    · exact HolderOK.grow base (hxN15.trans hN58) (hxL15.trans hL58) hkeysD hnamesD hrkD ctxt (key ▸ heads) m hm
+  have baseD : HolderOK declared.t declared.env declared.base_verdicts.1 declared.base_verdicts.2 := by
+    rw [hDt, hDb]
+    exact base.grow (hxN15.trans hN58) (hxL15.trans hL58) hkeysD hnamesD hrkD
+  have he8 : ck8.en.env = e7 := hq8.env.trans hev7
+  have hc8 : ck8.en.context = p4.ctx := hq8.context.trans hctx7
+  have hk8 : ck8.en.known = p4.ctx.known :=
+    hq8.known.trans (Result.ok_injective (hknc7.symm.trans hK4))
+  have hst8 : StoreInv (staticWorld ck8.en.t e7 p4.ctx p4.ctx.known) G8 ck8.en.s e7 := by
+    have h := hq8.inv.toStoreInv
+    rw [engineWorld_eq_staticWorld rfl he8 hc8 hk8, he8] at h
+    exact h
+  have hE8c := hE7.grow hxN78 hlw7.mem hq8.outer.levels.mem hxL78
+  obtain ⟨_, _, _, _, _, _, _, hED8, _⟩ := declare_ok hdcl hE8c hrowsW
+  obtain ⟨_, _, _, _, _, valid4, _⟩ :=
+    stage_store_frame (p4.resolutions tracked4.cached.1) holder4 base4 p4.selectStore
+  have hv8 : VerdictsOK ck8.en.t e7 p4.ctx ck8.en.s.native := by
+    rw [← store7.1, ← hq8.native] at valid4
+    exact VerdictsOK.grow valid4 hxN78 hxL78 (.refl _) (.refl _) (fun _ _ _ h => h) (rowsKept_refl _)
+  have keepHeads : HeadsKept e7 p4.ctx declared.env p4.ctx :=
+    fun text _ _ h => (resolve_nonlive_env (ev := e7) (p4.live tracked4.cached) text).trans h
+  have keepNames : IndexExtends e7.names declared.env.names := by rw [hnD]; exact .refl _
+  have keepKeys : IndexExtends e7.name_keys declared.env.name_keys := by rw [hkD]; exact .refl _
+  have keepRows := rowsKept_of_rows hE8c.table hED8.table hsubD
+  have worldGrow : WorldExtends (staticWorld ck8.en.t e7 p4.ctx p4.ctx.known)
+      (staticWorld ck8.en.t declared.env p4.ctx p4.ctx.known) := by
+    let en0 : nbe.Engine := { ck8.en with env := e7, context := p4.ctx, known := p4.ctx.known }
+    let en1 : nbe.Engine := { en0 with env := declared.env }
+    rw [← engineWorld_eq_staticWorld (en := en0) rfl rfl rfl rfl,
+      ← engineWorld_eq_staticWorld (en := en1) rfl rfl rfl rfl]
+    exact engineWorld_extends_rows (.refl _) (.refl _) hE8c.table hED8.table hsubD hnD rfl
+      (fun _ hm => hm.grow (.refl _) (.refl _) keepKeys keepNames keepHeads keepRows)
+  have hstD : StoreInv (staticWorld ck8.en.t declared.env p4.ctx p4.ctx.known) G8 ck8.en.s declared.env := by
+    have valid := VerdictsOK.grow hv8 (.refl _) (.refl _) keepKeys keepNames keepHeads keepRows
+    exact (StoreInv.env_grow hst8 hE8c hED8 hsubD).mono_world_of_native worldGrow valid.nativeOK_static
+  have generation8 : ck8.en.s.generation = some p4.ctx.generation :=
+    hq8.generation.trans ((checker_with_safety_generation hws7).trans (stage_store_generation p4.selectStore))
+  have hEContextD : EnvOK ck8.en.t declared.env declared.context rowsD :=
+    hEDctx (p4.ctx_eq ▸ hE8c) hE9Live
+  have hNatD : NatReservedOK (staticWorld declared.t declared.env declared.context declared.context.known) := by
+    let en : nbe.Engine :=
+      { ck8.en with t := declared.t, env := declared.env, context := declared.context, known := declared.context.known }
+    rw [← engineWorld_eq_staticWorld (en := en) rfl rfl rfl rfl]
+    refine natReservedOK_engine (en := en) (hDt.symm ▸ hEContextD) trackedD.cached.1.knownOK ?_
+    intro text fixed n resolves
+    obtain ⟨o, spelled⟩ := spelling_returns hEDLive.table trackedD.total trackedD.route fixed
+    have eq := Result.ok_injective ((trackedD.cached.2.2.2 text fixed o spelled).symm.trans resolves)
+    exact (spelling_positive hEDLive.table (eq ▸ spelled)).2.1
+  have entryD : GenerationCheckInput declared ck8.en.s
+      (((alloc.vec.Vec.deref decls).val.map clearRules).foldl
+        (fun r d => Function.update r d.name (some d)) rows3) := by
+    rw [← withoutVal]
+    refine ⟨hDt.symm ▸ hq8.outer.store, hDt.symm ▸ hq8.outer.levels, hDt.symm ▸ hq8.outer.inst,
+      hDt.symm ▸ hEContextD, hDt.symm ▸ hEDLive, trackedD.cached.2.1, trackedD.cached.2.2.1, trackedD.cached.1,
+      fun _ => hNatD, ?_, holderD, baseD⟩
+    intro retained
+    have genEq := retained_generation generation8 retained
+    have contextEq : declared.context = p4.ctx := by
+      rw [p4.ctx_eq] at genEq ⊢
+      exact generation_context_eq progressD tracked4.cached.2.2.1 genEq
+    exact ⟨G8, ck8.en.s.native, by rw [hDt, contextEq]; exact hstD⟩
+  obtain ⟨hokO, hlwO, hinstO, hxNO, hxLO, hnO, hmO, hkO, hiO, hstO, hpresO, hEO, hfromO, hrecO, hprogO⟩ :=
+    generate_phase5 hccr hq8.outer.store hq8.outer.levels hq8.outer.inst hE9 hrows hwr rfl rfl hdcl entryD hcr hir
+  have hDeclRec : ∀ d ∈ decls.val, ∃ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind := by
+    intro d hd
+    obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hd
+    have hlenD : decls.val.length = inds.val.length := by simpa using hdo.length_eq
+    obtain ⟨_, _, _, _, _, _, _, rules, hdk, _⟩ := hdo.get (i := j) hj (by simp; omega)
+    exact ⟨_, _, _, _, rules, _, _, hdk⟩
+  have hDeclNames : ∀ (j : Nat) (hj : j < decls.val.length), recnames.val[j]? = some (decls.val[j]'hj).name := by
+    intro j hj
+    have hlenD : decls.val.length = inds.val.length := by simpa using hdo.length_eq
+    obtain ⟨_, _, hnm, _⟩ := hdo.get (i := j) hj (by simp; omega)
+    rw [hsn] at hnm
+    simpa using hnm
+  -- The second stage fills only the empty spelling slots its new rows supply.
+  have hk1s := p1.spellings entry1 hEL.table
+  rw [← hkn1] at hk1s
+  have hk3s := p2.spellings tracked2 hE2Live.table
+  rw [← hk3] at hk3s
+  have view3 : before2.views = start.views := by rw [hrecord2]
+  have hnt2 := hntI.congr hn2 hmap2 hkeys2 hint2
+  have hcls := known_classify (added := ds.map (·.name)) hEL.table hE2Live.table view3 hmap2 hnt2
+    (fun n h => by
+      obtain ⟨d, hd⟩ := Option.isSome_iff_exists.mp h
+      rw [hsub1 n d hd]; rfl)
+    (fun n h => by
+      by_cases hn : n ∈ ds.map (·.name)
+      · exact .inr hn
+      · rw [foldl_update_not_mem ds rows hn] at h; exact .inl h)
+    hk1s hk3s
+  have hX13k : WorldExtends (engineWorld ck1.en) (engineWorld { ck3.en with known := ck1.en.known }) :=
+    engineWorld_extends_known (added := ds.map (·.name)) hxN3 hxL3
+      (by rw [hev1]; exact hEL.table) (by rw [hev3]; exact hE2Live.table)
+      hsub1 (by rw [hev3, hn2, hev1]) (by rw [hev3, hkeys2, hev1])
+      (by rw [hev1, hctx1, hkn1]; exact p1.resolutions entry1.cached.1)
+      (by rw [hev3, hctx3, hk3]; exact p2.resolutions tracked2.cached.1)
+      hcls (by rw [hev1, hev3]; exact rowsKept_of_rows hEL.table hE2Live.table hsub1)
+  have scopes1 := p1.spelling_agrees entry1.cached entry1.total entry1.route hEL.table
+  have scopes2 := p2.spelling_agrees tracked2.cached tracked2.total tracked2.route hE2Live.table
+  have scopes3 := p3.spelling_agrees tracked3.cached tracked3.total tracked3.route hE3Live.table
+  have scopes4 := p4.spelling_agrees tracked4.cached tracked4.total tracked4.route hE7Live.table
+  rw [vec_deref_val] at hEO hpresO
+  refine ⟨G1, Δ1, ul, pqs, ds, G3, Δ3, G5, Δ5, G7, Δ7, hinv1,
+    by rw [← p1.ctx_eq]; exact hX1, ho1.env, ⟨hev1, by rw [hev3, hmap2]⟩,
+    hpar1, huns1, hpart1, hrl, hlv, hlvC, hall, ?_, hgI1, hrun, hlitP, hTP, hvfP, hplen, hrecF, hcs, hds, hils,
+    ⟨hinv3, ho3, hctx3, hk3, by rw [hev3, hn2, hev1], hloc3⟩,
+    ⟨hk1s, by simpa only [hn2] using hcls,
+      fun i text m ht hi => by rw [hev3]; exact slot_of_spelling hE2Live.table hk3s i text m ht hi⟩,
+    by rw [hev3]; exact hnt2, ho3.levels,
+    fun hs => hX13 (.inr (by rw [hgen1, stage_store_generation p1.selectStore, hs])),
+    hX13k, hxN1, hxN3, hxL3, hpar3, huns3, hpart3,
+    hcerts.imp fun _ _ ⟨ck, he, hc, cert⟩ => ⟨ck, by rw [he, hev3], hc, cert⟩,
+    hinv5, ho5.levels, fun hs => hX35 (.inr (by rw [hgen3, stage_store_generation p2.selectStore, hs])),
+    hxN5, hxL5, hpar5, huns5, hpart5, hb, hsc7, hip7, hxL7,
+    hinv7, hX57 retained4, ho7, ht7, hev7, hctx7,
+    fun h => ⟨by rw [(hbte h).1, hev5], (hbte h).2⟩,
+    fun h => by obtain ⟨n, fresh, lev⟩ := hbfe h; exact ⟨n, by rw [hev5]; exact fresh, lev⟩,
+    hp7, htys7, hcls7, ⟨crs, hcrs7⟩, hlen, hkeq, hbt, fun h => by rw [ht7]; exact hbf h,
+    hokO, hlwO, hinstO,
+    (hres1.trans_le (arenaLen_le_of_extends ho1.levels.mem hlwO.mem (((hxL3.trans hxL5).trans hL58).trans hxLO))),
+    (hxN15.trans hN58).trans hxNO, (hxL15.trans hL58).trans hxLO, hN58.trans hxNO, hL58.trans hxLO,
+    hxNO, hxLO, hq8.xL, by rw [hnO]; exact hIE, hnt7.congr hnO hmO hkO hiO,
+    by rw [known_new_name_map hmO, hknE7, known_new_name_map hmap3, known_new_name_map hmap2], hstO,
+    fun d hd => (hrows d (by simpa only [vec_deref_val] using hd)).mono hxNO hq8.outer.levels.mem hlwO.mem hxLO hnO,
+    fun n d hd => hpresO n d (hsub2 n d (hsub1 n d hd)), hEO, hDeclRec, hDeclNames,
+    (by rw [show depInput.base_verdicts = inp.base_verdicts by rw [hb3base, hb2base]] at hfromO
+        exact hfromO.trans from8),
+    by rw [hkO]; exact hkeysI, hrecO, hprogO, hcounts, scopes1, scopes2, scopes3, scopes4⟩
+  rw [← p1.ctx_eq]
+  exact hallC
 
 #print axioms generate_inner_ok
 #print axioms ctorRaw_of_certs

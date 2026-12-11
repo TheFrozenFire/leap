@@ -37,7 +37,15 @@ private theorem checker_new_fields {t : term.Terms} {ev : env.Environment} {s : 
       ck.en.locals.val = [] ∧ ck.en.s.verdict_known = ck.en.known ∧
       (s.verdict_known = ck.en.known → ck.en.s.native = s.native) ∧
       (s.verdict_known ≠ ck.en.known → ck.en.s.native.contents.entries = []) := by
-  sorry
+  unfold check.Checker.new check.Checker.with_safety at h
+  obtain ⟨s1, hctx1, h⟩ := bind_eq_ok h
+  obtain ⟨en, hen, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  obtain ⟨ht, hev, hctx, hkn, hn, hm, hl, _, hKey, hKeep, hClear, _⟩ := engine_new_fields hen
+  unfold nbe.Store.new_local_context at hctx1
+  iterate 3 obtain ⟨_, _, hctx1⟩ := bind_eq_ok hctx1
+  cases Result.ok_injective hctx1
+  exact ⟨ht, hev, hctx, knownOK_live hkn, hkn, hn, hm, hl, hKey, hKeep, hClear⟩
 
 /-- The private checker of a quotient primitive starts with no native verdicts. -/
 private theorem checker_new_default_native {t : term.Terms} {ev : env.Environment}

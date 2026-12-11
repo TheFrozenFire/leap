@@ -1,4 +1,5 @@
-import Layered.Check.PoolReaders
+import Layered.Check.StorePool
+import Layered.Check.PooledNameRows
 import Layered.Check.PoolRelease
 import Layered.Session.Alloc
 import Layered.Check.NestedRestore

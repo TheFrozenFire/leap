@@ -97,6 +97,7 @@ import Layered.Check.TermLevelsIn
 import Layered.Check.InputPrefix
 import Layered.Check.NameTables
 import Layered.Check.Transaction
+import Layered.Check.SavedBatch
 import Layered.Check.TypeFormers
 import Layered.Check.ValidateAllDeps
 import Layered.Check.VerifyRecsOk
@@ -170,10 +171,8 @@ import Layered.Check.FingerprintSpec
 import Layered.Check.FlushFields
 import Layered.Check.PageTrim
 import Layered.Check.QueryRetry
-import Layered.Check.PoolReaders
 import Layered.Check.PoolRelease
 import Layered.Check.PoolSeed
-import Layered.Check.SavedBatch
 import Layered.Check.WorkerDiagnostic
 import Layered.Check.WorkerJobSound
 import Layered.Check.WorkerRetry
@@ -194,6 +193,7 @@ import Layered.Check.ModuleDirectoryWrites
 import Layered.Check.ModuleEncoder
 import Layered.Check.ModuleFootprint
 import Layered.Check.ModuleLevelWrites
+import Layered.Check.ModuleTableWrites
 import Layered.Check.ModuleLiteralGuard
 import Layered.Check.ModuleManifest
 import Layered.Check.ModuleNameWrites
@@ -219,7 +219,16 @@ import Layered.Check.JobsReady
 import Layered.Check.ModuleDirectImports
 import Layered.Check.ModuleManifestWrites
 import Layered.Check.ModuleOwnerJournal
+import Layered.Check.ModulePacked
+import Layered.Check.ModulePayloadReads
+import Layered.Check.ModulePayloadWrites
+import Layered.Check.ModuleSectionWrites
+import Layered.Check.ModuleTermPlacement
+import Layered.Check.ModuleStructuralPlacement
+import Layered.Check.ModuleInstallRows
 import Layered.Stateful.PackedArenas
+import Layered.Stateful.RepStep
+import Layered.Stateful.EqualSound
 /-!
 # Layered Verification Root Target
 

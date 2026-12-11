@@ -33,60 +33,6 @@ open Layered.Check Layered.Builtins
 
 namespace Layered.Check
 
-private theorem staticWorld_decl_of_envOK_local {t : term.Terms} {ev : env.Environment}
-    {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl}
-    (hE : EnvOK t ev ctx rows) {n : U32} {d : DeclInfo}
-    (hd : (staticWorld t ev ctx kn).decl n = some d) :
-    ∃ dRaw, rows n = some dRaw ∧ d = declInfo dRaw := by
-  sorry
-
-private theorem cRowEdge_back_of_envOK {t₀ t₁ : term.Terms} {ev₀ ev₁ : env.Environment}
-    {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl}
-    (hE₀ : EnvOK t₀ ev₀ ctx rows)
-    (hDeclEq : ∀ n, (staticWorld t₁ ev₁ ctx kn).decl n = (staticWorld t₀ ev₀ ctx kn).decl n)
-    (hxN : TermArenasExtend t₀.scope t₁.scope)
-    {n m : U32} (he : CRowEdge (staticWorld t₁ ev₁ ctx kn) n m) :
-    CRowEdge (staticWorld t₀ ev₀ ctx kn) n m := by
-  sorry
-
-private theorem cFootprint_back_of_envOK {t₀ t₁ : term.Terms} {ev₀ ev₁ : env.Environment}
-    {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl}
-    {g : GenContextC} {K : U32 → Prop}
-    (hE₀ : EnvOK t₀ ev₀ ctx rows)
-    (hDeclEq : ∀ n, (staticWorld t₁ ev₁ ctx kn).decl n = (staticWorld t₀ ev₀ ctx kn).decl n)
-    (hxN : TermArenasExtend t₀.scope t₁.scope)
-    {n : U32} (hfp : CFootprint (staticWorld t₁ ev₁ ctx kn) g K n) :
-    CFootprint (staticWorld t₀ ev₀ ctx kn) g K n := by
-  induction hfp with
-  | ofKey hk => exact .ofKey hk
-  | ofSpelling hs => exact .ofSpelling hs
-  | step _ hedge ih => exact .step ih (cRowEdge_back_of_envOK hE₀ hDeclEq hxN hedge)
-
-/-- Preserves `WorldAgreesC` and yields a reflexive `DeclStreamStep` across any pure
-arena / name-table builder step (`str_name`, `num_name`, `level`, `node`) that leaves `decls`
-and `authorized` unchanged and preserves `Known`. -/
-theorem worldAgreesC_of_builder_step {t₀ t₁ : term.Terms} {ev₀ ev₁ : env.Environment}
-    {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl}
-    {g₀ : GenContextC} {K₀ : U32 → Prop} {L₀ : LogicalWorld}
-    (hE₀ : EnvOK t₀ ev₀ ctx rows)
-    (hL₀ : WorldAgreesC (staticWorld t₀ ev₀ ctx kn) g₀ K₀ L₀)
-    (hL₀nd : L₀.nodes = termCell t₀.scope)
-    (hL₀src : L₀.srcLevels = arenaCell t₀.u.levels)
-    (hDeclEq : ∀ n, (staticWorld t₁ ev₁ ctx kn).decl n = (staticWorld t₀ ev₀ ctx kn).decl n)
-    (hAuthEq : ∀ n, (staticWorld t₁ ev₁ ctx kn).authorized n = (staticWorld t₀ ev₀ ctx kn).authorized n)
-    (hNatOpEq : ∀ n op, (staticWorld t₁ ev₁ ctx kn).decl n ≠ none →
-      (staticWorld t₁ ev₁ ctx kn).natOp n = some op → (staticWorld t₀ ev₀ ctx kn).natOp n = some op)
-    (hxN : TermArenasExtend t₀.scope t₁.scope)
-    (hxL : ArenaExtends t₀.u.levels t₁.u.levels)
-    (hkm₁ : GenKnownMatch (staticWorld t₁ ev₁ ctx kn) g₀) :
-    let L₁ : LogicalWorld := LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B
-      (termCell t₁.scope) (arenaCell t₁.u.levels) L₀.ps L₀.hnodup L₀.unsafe_ L₀.partial_
-    WorldAgreesC (staticWorld t₁ ev₁ ctx kn) g₀ K₀ L₁ ∧
-    ∃ st : DeclStreamStep ⟨staticWorld t₀ ev₀ ctx kn, g₀, K₀, L₀⟩
-        ⟨staticWorld t₁ ev₁ ctx kn, g₀, K₀, L₁⟩,
-      Env.Prefix.ForallEnv (Metalean.StepOK Entry.SetSupported) st.stepPre := by
-  sorry
-
 private theorem classify_decl_meta_ok {d : env.Decl} {cls flags : U8} {hgt : U32}
     (h : env.classify_decl_meta d.kind = Result.ok (cls, flags, hgt)) :
     codeClass cls = classOf (some (declInfo d)) ∧
@@ -980,25 +926,15 @@ theorem flush_ok {inp inp' : parse.Input}
       parse.Input.clique_complete inp' = Result.ok (.Ok ()) := by
   sorry
 
-/-- Cell-level environment framing for `native.authorized`: two well-formed `(t, ev)` pairs with
-the same `rows`, `nodes`, `levels`, `names`, and `name_keys` cells (e.g. a frozen checking snapshot
-`pb.env` with a dense `checking_cache` versus the live `inp.env`) agree on `native.authorized` for
-any dead context `ctx`. -/
-def NativeAuthorizedEnvFrame : Prop :=
-  ∀ (t0 t1 : term.Terms) (ev0 ev1 : env.Environment) (ctx : synthetic.Context)
-    (rows : U32 → Option env.Decl) (n : U32),
-    ctx.live = false → EnvOK t0 ev0 ctx rows → EnvOK t1 ev1 ctx rows →
-    (∀ k, termCell t1.scope k = termCell t0.scope k) →
-    (∀ k, arenaCell t1.u.levels k = arenaCell t0.u.levels k) →
-    (∀ k, arenaCell ev1.names k = arenaCell ev0.names k) →
-    (∀ k, arenaCell ev1.name_keys k = arenaCell ev0.name_keys k) →
-    (NativeMatch t1 ev1 ctx n ↔ NativeMatch t0 ev0 ctx n)
-
-theorem nativeAuthorizedEnvFrame : NativeAuthorizedEnvFrame := by
+theorem storeInv_of_rows_extend {W : World} {G : Ghost} {s : nbe.Store}
+    {t t' : term.Terms} {ev ev' : env.Environment} {ctx ctx' : synthetic.Context}
+    {rows rows' : U32 → Option env.Decl}
+    (h : StoreInv W G s ev) (hE : EnvOK t ev ctx rows) (hE' : EnvOK t' ev' ctx' rows')
+    (hSub : ∀ n d, rows n = some d → rows' n = some d) :
+    StoreInv W G s ev' := by
   sorry
 
-#print axioms nativeAuthorizedEnvFrame
-
+/-- Two stores with equal term, level, name and name-key cells and live-free contexts read the same static world. -/
 theorem staticWorld_congr_env_cells
     {t0 t1 : term.Terms} {ev0 ev1 : env.Environment} {ctx : synthetic.Context}
     {kn : nbe.Known} {rows : U32 → Option env.Decl}
@@ -1009,14 +945,6 @@ theorem staticWorld_congr_env_cells
     (hcnE : ∀ k, arenaCell ev1.names k = arenaCell ev0.names k)
     (hckE : ∀ k, arenaCell ev1.name_keys k = arenaCell ev0.name_keys k) :
     staticWorld t1 ev1 ctx kn = staticWorld t0 ev0 ctx kn := by
-  sorry
-
-theorem storeInv_of_rows_extend {W : World} {G : Ghost} {s : nbe.Store}
-    {t t' : term.Terms} {ev ev' : env.Environment} {ctx ctx' : synthetic.Context}
-    {rows rows' : U32 → Option env.Decl}
-    (h : StoreInv W G s ev) (hE : EnvOK t ev ctx rows) (hE' : EnvOK t' ev' ctx' rows')
-    (hSub : ∀ n d, rows n = some d → rows' n = some d) :
-    StoreInv W G s ev' := by
   sorry
 
 end Layered.Check

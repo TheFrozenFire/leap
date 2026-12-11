@@ -1,6 +1,7 @@
 import Layered.Check.BuiltinsValidateFrame
 import Layered.Check.PoolRelease
-import Layered.Check.PoolReaders
+import Layered.Check.StorePool
+import Layered.Check.PooledNameRows
 import Layered.Check.Transaction
 import Layered.Check.EnvOKSteps
 import Layered.Session.Reach
@@ -42,17 +43,6 @@ theorem WorkerReturns.waited {d s} (returned : WorkerReturns d s) :
     simp only [Prod.mk.injEq, Option.some.injEq] at eq
     obtain ⟨_, rfl, _, _, _⟩ := eq
     exact ⟨_, _, _, _, wait⟩
-
-/-- The saved batch remains a local parameter throughout settlement. The only stores added to the pool come from handles in this iteration. -/
-theorem settle_pool (P : nbe.Store → Prop) (batch : parse.Batch) :
-    ∀ (iter : alloc.vec.into_iter.IntoIter parse.Dispatched) (inp : parse.Input) (seen : alloc.vec.Vec Bool)
-      (count : Usize) (coverage : Bool) (earliest panic1 : Option (Usize × error_ast.Error error.Diagnostic))
-      (out : parse.Input × alloc.vec.Vec Bool × Usize × Bool ×
-        Option (Usize × error_ast.Error error.Diagnostic) × Option (Usize × error_ast.Error error.Diagnostic)),
-      (∀ s ∈ inp.stores.val, P s) → (∀ d ∈ iter.val, ∀ s, WorkerReturns d s → P s) →
-      parse.Input.settle_batch_loop iter inp batch seen count coverage earliest panic1 = Result.ok out →
-      ∀ s ∈ out.1.stores.val, P s := by
-  sorry
 
 /-- A spawn failure joins the handles already launched and appends their returned stores. -/
 theorem abandoned_pool (P : nbe.Store → Prop) :
@@ -109,28 +99,6 @@ theorem select_in_reader {t : term.Terms} {reader : env.Environment} {ctx : synt
       rw [(reset gen hg diff).1]
       exact fun _ => rfl
 
-
-/-- A dead job context sees the same checking world on the actual frozen fork. -/
-theorem reader_at_fork {parent frozen child remaining : term.Terms} {lease : term.TermsLease}
-    {ev : env.Environment} {ctx : synthetic.Context} {rows : U32 → Option env.Decl} {s : nbe.Store}
-    {G : Ghost} {key : nbe.Known} {native : NativeVerdicts} (arc : ArcGetMutLaw) (live : ctx.live = false)
-    (wf : StoreOK parent.u.levels parent.scope) (levels : LevelArenaWF parent.u.levels)
-    (inst : InstOK parent) (envOK : EnvOK parent ev ctx rows)
-    (freeze : term.Terms.freeze parent = Result.ok frozen)
-    (fork : term.Terms.fork_leased frozen = Result.ok ((child, lease), remaining))
-    (pool : StoreInv (staticWorld parent ev ctx ctx.known) G s ev)
-    (receipt : HolderOK parent ev key native) :
-    StoreInv (staticWorld child ev ctx ctx.known) G s ev ∧ HolderOK child ev key native := by
-  sorry
-
-/-- An empty recheck, including a prefix in which every slot was seen, returns the popped store unchanged. -/
-theorem recheck_no_jobs (state : parse.RecheckState) (before : Usize) (base : term.TermsCheckpoint)
-    (seen : ∀ idx b, idx.val < before.val → Slice.index_usize state.seen idx = Result.ok b → b = true) :
-    ∀ t s pb progress idx result out pg,
-      parse.recheck_run_loop state t s pb before base progress idx = Result.ok (result, out, pg) →
-      result = none ∧ out = s ∧ pg = progress := by
-  sorry
-
 /-- On the session alphabet the base map has no entries, so an unselected seed satisfies the fresh alternative of the signed pool predicate. -/
 theorem seed_pool_fresh {base copy : NativeVerdicts} {key : nbe.Known} {s : nbe.Store}
     (empty : ∀ m yes, (m, yes) ∉ base.contents.entries)
@@ -151,38 +119,6 @@ theorem seed_pool_fresh {base copy : NativeVerdicts} {key : nbe.Known} {s : nbe.
   intro m yes hm
   exact (empty m yes (same ▸ hm)).elim
 
-
-/-- A local assertion on every store available to a particular detached batch. -/
-def SavedStore (t : term.Terms) (pb : parse.Batch) (s : nbe.Store) : Prop :=
-  HolderOK t pb.env s.verdict_known s.native ∧
-  ∀ job ∈ pb.jobs.val, s.generation = none ∨ s.generation = some job.context.generation →
-    ∃ G vs, StoreInv (staticWorld t pb.env job.context job.context.known) G { s with native := vs } pb.env ∧
-      ∀ lid, G.locals s.context.val lid = none
-
-/-- The detached batch's key receipt and the fresh store's value invariant suffice
-even when an empty recheck puts a seed with a populated map back in the pool. -/
-theorem saved_store_of_fresh {t : term.Terms} {pb : parse.Batch} {s : nbe.Store}
-    (receipt : HolderOK t pb.env s.verdict_known s.native)
-    (values : ∀ W reader, ∃ vs : NativeVerdicts, StoreInv W Ghost.init { s with native := vs } reader) :
-    SavedStore t pb s := by
-  sorry
-
-/-- Refusal and caught panic both return a default store. It is valid at every job of the saved batch. -/
-theorem saved_store_of_default {t pb s} (fresh : nbe.Store.Insts.CoreDefaultDefault.default = Result.ok s) :
-    SavedStore t pb s := by
-  sorry
-
-theorem refused_worker_saved_store {R : Type} (rangesInst : parse.Ranges R)
-    (catchWorker : ∀ {S O A F : Type} (inst : core.ops.function.FnOnce F (S × O) (A × O))
-      (s : S) (o o' : O) (f : F) (a : A),
-      parse.catch_worker inst s o f = Result.ok (.Ok a, o') → inst.call_once f (s, o) = Result.ok (a, o'))
-    {fork reader initial returned holderTerms pb order jobs ranges budget err lr panic covered flag}
-    (call : parse.worker_entry rangesInst fork reader initial jobs order ranges budget =
-      Result.ok ((.Err err, returned, lr, panic, covered), flag)) :
-    SavedStore holderTerms pb returned := by
-  exact saved_store_of_default (worker_entry_ok rangesInst catchWorker (fun _ _ => True) trivial
-    (fun _ _ _ _ _ _ _ _ _ _ _ _ => trivial) call).1
-
 private theorem extends_of_prefix {α : Type} [Leap.EndStatement.ArenaRecord α] {a b : verified_arena.Arena α}
     (wa : ArenaWF a) (wb : ArenaWF b) (pre : arenaVals a <+: arenaVals b) :
     ArenaExtends a b := by
@@ -202,15 +138,6 @@ private theorem init_verdict_known {s out : nbe.Store} (h : nbe.Store.init s = R
 
 private theorem clear_verdict_known {s out : nbe.Store} (h : nbe.Store.clear s = Result.ok out) :
     out.verdict_known = s.verdict_known := by
-  sorry
-
-/-- After a successful job the store can be read by the jobs with the same captured context. -/
-theorem saved_store_of_tag {t : term.Terms} {pb : parse.Batch} {s : nbe.Store} {tag : synthetic.Context} {G : Ghost}
-    (gen : s.generation = some tag.generation)
-    (unique : ∀ j ∈ pb.jobs.val, j.context.generation = tag.generation → j.context = tag)
-    (receipt : HolderOK t pb.env s.verdict_known s.native)
-    (inv : StoreInv (staticWorld t pb.env tag tag.known) G s pb.env)
-    (empty : ∀ lid, G.locals s.context.val lid = none) : SavedStore t pb s := by
   sorry
 
 /-- The worker returns its tagged store to the batch's original reader. A trim clears
@@ -248,59 +175,5 @@ theorem worker_store_at_base {parent child : term.Terms} {reader : env.Environme
       exact ⟨h, nat, g, clear_verdict_known clear⟩
   exact ⟨post.2.2.1.trans gen, post.2.2.2.trans key,
     by rw [post.2.2.2, key, post.2.1]; exact old.holder known, Ghost.init, post.1, fun _ => rfl⟩
-
-/-- On dispatch the jobs are the owner's former queue. Move an untouched or newly seeded
-store to the worker fork and its batch environment, using the snapshot's actual cells. -/
-theorem saved_store_of_dispatch {inp : parse.Input} {child : term.Terms} {pb : parse.Batch} {s rows}
-    (entry : StorePoolEntryOK inp rows s) (jobs : pb.jobs.val = inp.jobs.val)
-    (decls : pb.env.decls = inp.env.decls)
-    (names : ∀ i, arenaCell pb.env.names i = arenaCell inp.env.names i)
-    (keys : ∀ i, arenaCell pb.env.name_keys i = arenaCell inp.env.name_keys i)
-    (envAt : ∀ ctx rs, EnvOK inp.t inp.env ctx rs → EnvOK inp.t pb.env ctx rs)
-    (levels : LevelArenaWF inp.t.u.levels) (levels' : LevelArenaWF child.u.levels)
-    (nodes : ∀ i, termCell child.scope i = termCell inp.t.scope i)
-    (univs : ∀ i, arenaCell child.u.levels i = arenaCell inp.t.u.levels i) :
-    SavedStore child pb s := by
-  sorry
-
-/-- A waited dispatch starts on its actual fork of the frozen terms with a store valid in the saved
-batch. Dispatch may pop a pooled store or seed a fresh one with the owner's base receipts. -/
-theorem submitted_worker_start
-    (pool : ∀ (checkers : parse.checkers.Checkers) (work : parse.Work) (h : parse.checkers.Handle _) res,
-      parse.checkers.Checkers.run checkers work = Result.ok (.Ok h) →
-      parse.checkers.Handle.wait h = Result.ok (.Ok res) →
-      ∃ b, parse.Work.run work = Result.ok (res, b))
-    (arc : ArcGetMutLaw) {inp out : parse.Input} {budgets : Usize × Usize} {useNsLex : Bool} {rows}
-    {dispatched : alloc.vec.Vec parse.Dispatched} {pb : parse.Batch} {d : parse.Dispatched} {result}
-    (store : StoreOK inp.t.u.levels inp.t.scope) (levels : LevelArenaWF inp.t.u.levels) (inst : InstOK inp.t)
-    (tables : FlushNameTablesOK inp.env) (entries : ∀ s ∈ inp.stores.val, StorePoolEntryOK inp rows s)
-    (holder : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
-    (tail : inp.t.scope.free_tail.val = [])
-    (dispatch : inp.dispatch_batch budgets useNsLex = Result.ok (.Ok (dispatched, pb), out))
-    (member : d ∈ dispatched.val) (waited : parse.checkers.Handle.wait d.handle = Result.ok (.Ok result)) :
-    ∃ (work : parse.Work) (okFlag : Bool),
-      let t := work.terms
-      let s := work.store
-      SavedStore t pb s ∧ StoreOK t.u.levels t.scope ∧ LevelArenaWF t.u.levels ∧ InstOK t ∧
-      TermArenasEq t.scope inp.t.scope ∧ arenaVals t.u.levels = arenaVals inp.t.u.levels ∧
-      t.scope.free_tail.val = [] ∧
-      (∀ k, termCell t.scope k = termCell inp.t.scope k) ∧
-      (∀ k, arenaCell t.u.levels k = arenaCell inp.t.u.levels k) ∧
-      work.env = pb.env ∧ work.jobs = pb.jobs ∧ work.order = pb.order ∧
-      parse.Work.run work = Result.ok (result, okFlag) := by
-  sorry
-
-/-- Selection for a real member of the saved batch, after a physical freeze and fork. -/
-theorem select_saved_batch {t frozen child remaining : term.Terms} {lease : term.TermsLease}
-    {pb : parse.Batch} {job : parse.Job} {rows : U32 → Option env.Decl} {s out : nbe.Store}
-    (member : job ∈ pb.jobs.val) (saved : SavedStore t pb s)
-    (arc : ArcGetMutLaw) (live : job.context.live = false)
-    (wf : StoreOK t.u.levels t.scope) (levels : LevelArenaWF t.u.levels) (inst : InstOK t)
-    (envOK : EnvOK t pb.env job.context rows) (known : KnownResolutions pb.env job.context job.context.known)
-    (freeze : term.Terms.freeze t = Result.ok frozen)
-    (fork : term.Terms.fork_leased frozen = Result.ok ((child, lease), remaining))
-    (select : nbe.Store.for_context s job.context = Result.ok out) :
-    ∃ G', StoreInv (staticWorld child pb.env job.context job.context.known) G' out pb.env ∧ ∀ lid, G'.locals out.context.val lid = none := by
-  sorry
 
 end Layered.Check

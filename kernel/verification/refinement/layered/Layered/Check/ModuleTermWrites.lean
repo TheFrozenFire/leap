@@ -34,39 +34,139 @@ def TermKeyFields (encoder : Encoder) (source key : Node) : Prop :=
   | .App .., _ | .Lam .., _ | .Pi .., _ | .Let .., _ | .Proj .., _ => False
   | _, _ => source = key
 
-theorem term_key_fields {encoder : Encoder} {source key : Node}
-    (call : encoder.term_key source = Result.ok key) : TermKeyFields encoder source key := by
-  cases source with
-  | App a b | Lam a b | Pi a b =>
+private theorem decode_view_unpack_eq_view (s : scope_backend.Storage) (p : scope_backend.PackedNode) :
+    scope_backend.PackedNode.decode_view
+      scope_backend.Storage.unpack_packed.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322 p s =
+    scope_backend.Storage.view_packed s p := by
+  unfold scope_backend.Storage.view_packed scope_backend.PackedNode.decode_view
+  cases p.kind <;> rfl
+
+abbrev termNode (encoder : Encoder) (source : U32) : Result Node := do
+  let storage ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref encoder.input.t
+  scope_backend.Storage.unpack storage source
+
+theorem term_key_fields {encoder : Encoder} {expr : U32} {view : scope_backend.NodeView}
+    {s : scope_backend.Storage} {key : Node}
+    (hderef : term.Terms.Insts.CoreOpsDerefDerefStorage.deref encoder.input.t = Result.ok s)
+    (hview : scope_backend.Storage.view_node s expr = Result.ok view)
+    (call : encoder.term_key expr view = Result.ok key) :
+    ∃ node, termNode encoder expr = Result.ok node ∧ TermKeyFields encoder node key := by
+  unfold scope_backend.Storage.view_node at hview
+  obtain ⟨i, hi, hview⟩ := bind_eq_ok hview
+  obtain ⟨pn, hpn, hvp⟩ := bind_eq_ok hview
+  have hunpack : termNode encoder expr =
+      (scope_backend.Storage.unpack_packed s pn) := by
+    simp only [termNode, hderef, scope_backend.Storage.unpack, hi, hpn, bind_ok]
+  cases view with
+  | App a b =>
     unfold parse.artifact.arena.Encoder.term_key at call
     obtain ⟨x, left, call⟩ := bind_eq_ok call
     obtain ⟨y, right, call⟩ := bind_eq_ok call
     cases Result.ok_injective call
-    exact ⟨left, right⟩
+    refine ⟨.App a b, ?_, left, right⟩
+    rw [hunpack]; unfold scope_backend.Storage.unpack_packed
+    rw [decode_view_unpack_eq_view, hvp]; simp only [bind_ok]
+  | Lam a b =>
+    unfold parse.artifact.arena.Encoder.term_key at call
+    obtain ⟨x, left, call⟩ := bind_eq_ok call
+    obtain ⟨y, right, call⟩ := bind_eq_ok call
+    cases Result.ok_injective call
+    refine ⟨.Lam a b, ?_, left, right⟩
+    rw [hunpack]; unfold scope_backend.Storage.unpack_packed
+    rw [decode_view_unpack_eq_view, hvp]; simp only [bind_ok]
+  | Pi a b =>
+    unfold parse.artifact.arena.Encoder.term_key at call
+    obtain ⟨x, left, call⟩ := bind_eq_ok call
+    obtain ⟨y, right, call⟩ := bind_eq_ok call
+    cases Result.ok_injective call
+    refine ⟨.Pi a b, ?_, left, right⟩
+    rw [hunpack]; unfold scope_backend.Storage.unpack_packed
+    rw [decode_view_unpack_eq_view, hvp]; simp only [bind_ok]
   | Let a b c =>
     unfold parse.artifact.arena.Encoder.term_key at call
     obtain ⟨x, type, call⟩ := bind_eq_ok call
     obtain ⟨y, value, call⟩ := bind_eq_ok call
     obtain ⟨z, body, call⟩ := bind_eq_ok call
     cases Result.ok_injective call
-    exact ⟨type, value, body⟩
+    refine ⟨.Let a b c, ?_, type, value, body⟩
+    rw [hunpack]; unfold scope_backend.Storage.unpack_packed
+    rw [decode_view_unpack_eq_view, hvp]; simp only [bind_ok]
   | Proj parent field child =>
     unfold parse.artifact.arena.Encoder.term_key at call
     obtain ⟨row, childAt, call⟩ := bind_eq_ok call
     cases Result.ok_injective call
-    exact ⟨rfl, rfl, childAt⟩
-  | Bound i | Free i | «Sort» i =>
-    simpa [parse.artifact.arena.Encoder.term_key, expr_ast.Node.Insts.CoreCloneClone.clone,
-      core.clone.impls.CloneU32.clone, lift, bind_ok, TermKeyFields] using call
-  | Const parent args =>
-    cases args <;>
-      simpa [parse.artifact.arena.Encoder.term_key, expr_ast.Node.Insts.CoreCloneClone.clone,
-        expr_ast.universe_args.UniverseArgs.Insts.CoreCloneClone.clone,
-        core.clone.impls.CloneU32.clone, alloc.sync.Arc.clone, lift, bind_ok, TermKeyFields]
-        using call
-  | Nat value | Str value =>
-    simpa [parse.artifact.arena.Encoder.term_key, expr_ast.Node.Insts.CoreCloneClone.clone,
-      alloc.sync.Arc.clone, lift, bind_ok, TermKeyFields] using call
+    refine ⟨.Proj parent field child, ?_, rfl, rfl, childAt⟩
+    rw [hunpack]; unfold scope_backend.Storage.unpack_packed
+    rw [decode_view_unpack_eq_view, hvp]; simp only [bind_ok]
+  | Bound idx =>
+    unfold parse.artifact.arena.Encoder.term_key at call
+    simp only [hderef, bind_ok] at call
+    have hkey : termNode encoder expr = Result.ok key := by
+      simp only [termNode, hderef, bind_ok]; exact call
+    have hkeq : key = .Bound idx := by
+      rw [hunpack] at hkey; unfold scope_backend.Storage.unpack_packed at hkey
+      rw [decode_view_unpack_eq_view, hvp] at hkey; simp only [bind_ok] at hkey
+      exact (Result.ok_injective hkey).symm
+    exact ⟨key, hkey, by rw [hkeq]; rfl⟩
+  | Free idx =>
+    unfold parse.artifact.arena.Encoder.term_key at call
+    simp only [hderef, bind_ok] at call
+    have hkey : termNode encoder expr = Result.ok key := by
+      simp only [termNode, hderef, bind_ok]; exact call
+    have hkeq : key = .Free idx := by
+      rw [hunpack] at hkey; unfold scope_backend.Storage.unpack_packed at hkey
+      rw [decode_view_unpack_eq_view, hvp] at hkey; simp only [bind_ok] at hkey
+      exact (Result.ok_injective hkey).symm
+    exact ⟨key, hkey, by rw [hkeq]; rfl⟩
+  | «Sort» l =>
+    unfold parse.artifact.arena.Encoder.term_key at call
+    simp only [hderef, bind_ok] at call
+    have hkey : termNode encoder expr = Result.ok key := by
+      simp only [termNode, hderef, bind_ok]; exact call
+    have hkeq : key = .Sort l := by
+      rw [hunpack] at hkey; unfold scope_backend.Storage.unpack_packed at hkey
+      rw [decode_view_unpack_eq_view, hvp] at hkey; simp only [bind_ok] at hkey
+      exact (Result.ok_injective hkey).symm
+    exact ⟨key, hkey, by rw [hkeq]; rfl⟩
+  | Const n e =>
+    unfold parse.artifact.arena.Encoder.term_key at call
+    simp only [hderef, bind_ok] at call
+    have hkey : termNode encoder expr = Result.ok key := by
+      simp only [termNode, hderef, bind_ok]; exact call
+    rw [hunpack] at hkey; unfold scope_backend.Storage.unpack_packed at hkey
+    rw [decode_view_unpack_eq_view, hvp] at hkey
+    simp only [bind_ok] at hkey
+    obtain ⟨us, -, hkey⟩ := bind_eq_ok hkey
+    obtain ⟨v, -, hkey⟩ := bind_eq_ok hkey
+    obtain ⟨ua, -, hkey⟩ := bind_eq_ok hkey
+    cases Result.ok_injective hkey
+    exact ⟨.Const n ua, by simp only [termNode, hderef, bind_ok]; exact call, rfl⟩
+  | Nat =>
+    unfold parse.artifact.arena.Encoder.term_key at call
+    simp only [hderef, bind_ok] at call
+    have hkey : termNode encoder expr = Result.ok key := by
+      simp only [termNode, hderef, bind_ok]; exact call
+    rw [hunpack] at hkey; unfold scope_backend.Storage.unpack_packed at hkey
+    rw [decode_view_unpack_eq_view, hvp] at hkey
+    simp only [bind_ok] at hkey
+    obtain ⟨j, -, hkey⟩ := bind_eq_ok hkey
+    obtain ⟨a, -, hkey⟩ := bind_eq_ok hkey
+    obtain ⟨a1, -, hkey⟩ := bind_eq_ok hkey
+    cases Result.ok_injective hkey
+    exact ⟨.Nat a1, by simp only [termNode, hderef, bind_ok]; exact call, rfl⟩
+  | Str =>
+    unfold parse.artifact.arena.Encoder.term_key at call
+    simp only [hderef, bind_ok] at call
+    have hkey : termNode encoder expr = Result.ok key := by
+      simp only [termNode, hderef, bind_ok]; exact call
+    rw [hunpack] at hkey; unfold scope_backend.Storage.unpack_packed at hkey
+    rw [decode_view_unpack_eq_view, hvp] at hkey
+    simp only [bind_ok] at hkey
+    obtain ⟨j, -, hkey⟩ := bind_eq_ok hkey
+    obtain ⟨a, -, hkey⟩ := bind_eq_ok hkey
+    obtain ⟨a1, -, hkey⟩ := bind_eq_ok hkey
+    cases Result.ok_injective hkey
+    exact ⟨.Str a1, by simp only [termNode, hderef, bind_ok]; exact call, rfl⟩
 
 abbrev lookupTermKey (keys : TermKeyMap) (key : Node) : Result (Option U32) :=
   std.collections.hash.map.HashMap.get expr_ast.Node.Insts.CoreCmpEq
@@ -124,11 +224,6 @@ abbrev rememberTermId (encoder : Encoder) (source id : U32) :=
   std.collections.hash.map.HashMap.insert core.cmp.EqU32 U32.Insts.CoreHashHash
     rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher encoder.term_ids source id
 
-abbrev termNode (encoder : Encoder) (source : U32) : Result Node := do
-  let storage ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref encoder.input.t
-  let index ← lift (UScalar.cast .Usize source)
-  verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record storage.nodes index
-
 abbrev termIdPresent (encoder : Encoder) (source : U32) : Result Bool :=
   std.collections.hash.map.HashMap.contains_key core.cmp.EqU32 U32.Insts.CoreHashHash
     rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher (core.borrow.Borrow.Blanket U32)
@@ -173,8 +268,7 @@ private theorem term_loop_steps :
     case false =>
       simp only [Bool.false_eq_true, ↓reduceIte, Aeneas.Std.bind_assoc] at call
       obtain ⟨storage, deref, call⟩ := bind_eq_ok call
-      obtain ⟨index, cast, call⟩ := bind_eq_ok call
-      obtain ⟨node, read, call⟩ := bind_eq_ok call
+      obtain ⟨view, read, call⟩ := bind_eq_ok call
       cases ready
       case true =>
         simp only [↓reduceIte, Aeneas.Std.bind_assoc] at call
@@ -192,14 +286,13 @@ private theorem term_loop_steps :
           dsimp! only at call
           simp only [bind_ok] at call
           obtain ⟨following, slot, atRoot⟩ := ih _ _ _ _ _ call
-          have reads : termNode encoder source = Result.ok node := by
-            simp only [termNode, deref, cast, read, bind_ok]
-          exact ⟨.cons present reads (term_key_fields keyed) (record_term_fields recorded)
+          obtain ⟨node, reads, fields⟩ := term_key_fields deref read keyed
+          exact ⟨.cons present reads fields (record_term_fields recorded)
             remember following, slot, atRoot⟩
       case false =>
         simp only [Bool.false_eq_true, ↓reduceIte, Aeneas.Std.bind_assoc] at call
         obtain ⟨rest, _, call⟩ := bind_eq_ok call
-        cases node
+        cases view
         all_goals
           try dsimp! only at call
           try simp only [bind_ok, Aeneas.Std.bind_assoc] at call

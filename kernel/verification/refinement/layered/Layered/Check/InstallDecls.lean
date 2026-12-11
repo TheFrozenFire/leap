@@ -1,4 +1,6 @@
-import Layered.Check.RawInstall
+import Layered.Check.RawReaders
+import Layered.Check.NdjsonFootprint
+import Layered.Check.DeclInsertDeps
 import Layered.Check.DepForLiterals
 import Layered.Check.InstallUninterpreted
 import Layered.Check.CommitRewind

@@ -578,7 +578,22 @@ theorem TermRowsRead.store_ok {imports input reader rows needs literals records
     (store : StoreOK input.t.u.levels input.t.scope) (inst : InstOK input.t) :
     StoreOK out.t.u.levels out.t.scope ∧ InstOK out.t ∧ out.t.u = input.t.u ∧
       TermArenasExtend input.t.scope out.t.scope := by
-  sorry
+  induction trace with
+  | nil => exact ⟨store, inst, rfl, TermArenasExtend.refl _⟩
+  | @cons input reader rows needs literals literals' after need poly node record scope key termRows nextNeeds
+      rest out endReader outRows outNeeds outLiterals _ _ leaf intern _ _ _ ih =>
+    obtain ⟨live, closed⟩ := leaf.checked columns
+    obtain ⟨newStore, grows⟩ := storage_node_store_ok store closed live intern
+    obtain ⟨values, valuesAt, cached⟩ := inst
+    have newInst : InstOK { input.t with scope } :=
+      ⟨values, valuesAt, cached.mono grows (ArenaExtends.refl _)⟩
+    have sameColumns : UniverseOperandsOK input.t.u.levels { rows with terms := termRows } imports := by
+      intro reference level params found
+      have preserved : LevelRowAt rows imports reference level params := by
+        simpa only [LevelRowAt, parse.artifact.arena.Rows.level] using found
+      exact columns reference level params preserved
+    obtain ⟨final, finalInst, levelsAt, growth⟩ := ih sameColumns newStore newInst
+    exact ⟨final, finalInst, levelsAt, grows.trans growth⟩
 
 private theorem TermRowsRead.level_frame {imports input reader rows needs literals records
     out tail outRows outNeeds outLiterals}

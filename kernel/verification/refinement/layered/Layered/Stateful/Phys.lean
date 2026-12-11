@@ -1484,7 +1484,105 @@ theorem inst_go_names {names : verified_arena.Arena (alloc.sync.Arc Str)} (ps us
       StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → TermNamesIn t names →
       StoreOK out.2.1.u.levels out.2.1.scope ∧ LevelArenaWF out.2.1.u.levels ∧
         TermNamesIn out.2.1 names := by
-  sorry
+  partial_induct term.Terms.instantiate_levels.go
+  intro go ih t e cache out h hok hw hn
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs
+  cases Result.ok_injective hs
+  obtain ⟨b, -, h⟩ := bind_eq_ok h
+  split at h
+  · obtain ⟨o, -, h⟩ := bind_eq_ok h
+    cases o with
+    | some r => cases Result.ok_injective h; exact ⟨hok, hw, hn⟩
+    | none =>
+      obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+      unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs1
+      cases Result.ok_injective hs1
+      obtain ⟨nv, hnv, h⟩ := bind_eq_ok h
+      have hvn := go_view_names hok hn hnv
+      obtain ⟨s2, hstep, h⟩ := bind_eq_ok h
+      cases s2 with
+      | inr q =>
+        have hq : q.2.1 = t := by
+          cases nv with
+          | «Sort» _ | Const _ _ | App _ _ | Lam _ _ | Pi _ _ | Let _ _ _ | Proj _ _ _ =>
+            unwind hstep
+            all_goals cases Result.ok_injective hstep
+          | _ => cases Result.ok_injective hstep; rfl
+        cases Result.ok_injective h
+        rw [hq]; exact ⟨hok, hw, hn⟩
+      | inl q =>
+        obtain ⟨t2, cache1, nd⟩ := q
+        have hmid : StoreOK t2.u.levels t2.scope ∧ LevelArenaWF t2.u.levels ∧ TermNamesIn t2 names ∧
+            NodeNamesIn (arenaLen names) nd := by
+          cases nv with
+          | «Sort» l =>
+            obtain ⟨⟨i, t1⟩, hsl, hstep⟩ := bind_eq_ok hstep
+            cases Result.ok_injective hstep
+            obtain ⟨hok1, hw1, hn1⟩ := go_subst_level_step hok hw hn hsl
+            exact ⟨hok1, hw1, hn1, trivial⟩
+          | Const c empty =>
+            obtain ⟨⟨t1, ls⟩, hsel, hstep⟩ := bind_eq_ok hstep
+            cases Result.ok_injective hstep
+            split at hsel
+            · obtain ⟨ls1, -, hsel⟩ := bind_eq_ok hsel
+              cases Result.ok_injective hsel
+              exact ⟨hok, hw, hn, hvn⟩
+            · obtain ⟨s3, -, hsel⟩ := bind_eq_ok hsel
+              obtain ⟨args, -, hsel⟩ := bind_eq_ok hsel
+              obtain ⟨s4, -, hsel⟩ := bind_eq_ok hsel
+              obtain ⟨⟨ls1, t2'⟩, hsls, hsel⟩ := bind_eq_ok hsel
+              cases Result.ok_injective hsel
+              obtain ⟨hok1, hw1, hn1⟩ := go_subst_levels_step hok hw hn hsls
+              exact ⟨hok1, hw1, hn1, hvn⟩
+          | App a b1 =>
+            obtain ⟨⟨i, t1, c1⟩, h1, hstep⟩ := bind_eq_ok hstep
+            obtain ⟨⟨i1, t2', c2⟩, h2, hstep⟩ := bind_eq_ok hstep
+            cases Result.ok_injective hstep
+            obtain ⟨hok1, hw1, hn1⟩ := ih t a cache _ h1 hok hw hn
+            obtain ⟨hok2, hw2, hn2⟩ := ih t1 b1 c1 _ h2 hok1 hw1 hn1
+            exact ⟨hok2, hw2, hn2, trivial⟩
+          | Lam a b1 =>
+            obtain ⟨⟨i, t1, c1⟩, h1, hstep⟩ := bind_eq_ok hstep
+            obtain ⟨⟨i1, t2', c2⟩, h2, hstep⟩ := bind_eq_ok hstep
+            cases Result.ok_injective hstep
+            obtain ⟨hok1, hw1, hn1⟩ := ih t a cache _ h1 hok hw hn
+            obtain ⟨hok2, hw2, hn2⟩ := ih t1 b1 c1 _ h2 hok1 hw1 hn1
+            exact ⟨hok2, hw2, hn2, trivial⟩
+          | Pi a b1 =>
+            obtain ⟨⟨i, t1, c1⟩, h1, hstep⟩ := bind_eq_ok hstep
+            obtain ⟨⟨i1, t2', c2⟩, h2, hstep⟩ := bind_eq_ok hstep
+            cases Result.ok_injective hstep
+            obtain ⟨hok1, hw1, hn1⟩ := ih t a cache _ h1 hok hw hn
+            obtain ⟨hok2, hw2, hn2⟩ := ih t1 b1 c1 _ h2 hok1 hw1 hn1
+            exact ⟨hok2, hw2, hn2, trivial⟩
+          | Let a b1 c =>
+            obtain ⟨⟨i, t1, c1⟩, h1, hstep⟩ := bind_eq_ok hstep
+            obtain ⟨⟨i1, t2', c2⟩, h2, hstep⟩ := bind_eq_ok hstep
+            obtain ⟨⟨i2, t3', c3⟩, h3, hstep⟩ := bind_eq_ok hstep
+            cases Result.ok_injective hstep
+            obtain ⟨hok1, hw1, hn1⟩ := ih t a cache _ h1 hok hw hn
+            obtain ⟨hok2, hw2, hn2⟩ := ih t1 b1 c1 _ h2 hok1 hw1 hn1
+            obtain ⟨hok3, hw3, hn3⟩ := ih t2' c c2 _ h3 hok2 hw2 hn2
+            exact ⟨hok3, hw3, hn3, trivial⟩
+          | Proj n i a =>
+            obtain ⟨⟨i1, t1, c1⟩, h1, hstep⟩ := bind_eq_ok hstep
+            cases Result.ok_injective hstep
+            obtain ⟨hok1, hw1, hn1⟩ := ih t a cache _ h1 hok hw hn
+            exact ⟨hok1, hw1, hn1, hvn⟩
+          | _ => cases Result.ok_injective hstep
+        obtain ⟨hok2, hw2, hn2, hnd⟩ := hmid
+        obtain ⟨s3, -, h⟩ := bind_eq_ok h
+        obtain ⟨b1, -, h⟩ := bind_eq_ok h
+        split at h
+        · obtain ⟨⟨_, c2⟩, -, h⟩ := bind_eq_ok h
+          cases Result.ok_injective h
+          exact ⟨hok2, hw2, hn2⟩
+        · obtain ⟨⟨r, t3⟩, hnode, h⟩ := bind_eq_ok h
+          obtain ⟨⟨_, c2⟩, -, h⟩ := bind_eq_ok h
+          cases Result.ok_injective h
+          exact go_write_names hok2 hw2 hn2 hnd hnode
+  · cases Result.ok_injective h; exact ⟨hok, hw, hn⟩
 
 /-- `Terms.instantiate_levels` preserves `TermsPhysOK`, `TermNamesIn`, and `TermsPrefix` when `e`
 and all `us` are in range (`stateful-layer-frame.md` §2 `instance_levels` bound).
@@ -1499,7 +1597,56 @@ theorem terms_instantiate_levels_phys_frame {t t' : term.Terms}
     (hus : ∀ l ∈ us.val, l.val < arenaLen t.u.levels)
     (hcall : term.Terms.instantiate_levels t e ps us = .ok (res, t')) :
     TermsPhysOK t' ∧ TermNamesIn t' names ∧ TermsPrefix t t' ∧ res.val < termLen t'.scope := by
-  sorry
+  obtain ⟨vals, hvals⟩ := forall₂_of_forall_ph (R := Layered.Nbe.LvlEval (arenaCell t.u.levels)) us.val
+    (fun l hl => lvlEval_exists ht.levels l.val l rfl (hus l hl))
+  obtain ⟨hxt, hxl, hok', hw', hinst', hden⟩ :=
+    instantiate_levels_ok ht.store ht.levels hvals ht.inst hcall
+  obtain ⟨raw, hraw⟩ := ht.store.terms.decodes e he
+  obtain ⟨raw', hraw', -⟩ := hden raw hraw
+  obtain ⟨x, hxc⟩ := rawTermDenotes_cell hraw'
+  have hlt : res.val < termLen t'.scope := termCell_some_lt hok'.terms.store.packed hxc
+  have hpref : TermsPrefix t t' :=
+    termsPrefix_of_extend_ph ht.store.terms.store hok'.terms.store hxt ht.levels.mem hw'.mem hxl
+  have hn' : TermNamesIn t' names := by
+    unfold term.Terms.instantiate_levels at hcall
+    obtain ⟨b, -, hcall⟩ := bind_eq_ok hcall
+    split at hcall
+    · cases Result.ok_injective hcall; exact hn
+    · obtain ⟨s, -, hcall⟩ := bind_eq_ok hcall
+      obtain ⟨b1, -, hcall⟩ := bind_eq_ok hcall
+      split at hcall
+      · obtain ⟨b2, -, hcall⟩ := bind_eq_ok hcall
+        split at hcall
+        · cases Result.ok_injective hcall; exact hn
+        · obtain ⟨⟨cache, hm⟩, -, hcall⟩ := bind_eq_ok hcall
+          obtain ⟨b3, -, hcall⟩ := bind_eq_ok hcall
+          split at hcall
+          · obtain ⟨c1, -, hcall⟩ := bind_eq_ok hcall
+            obtain ⟨v, -, hcall⟩ := bind_eq_ok hcall
+            obtain ⟨v1, -, hcall⟩ := bind_eq_ok hcall
+            obtain ⟨v2, -, hcall⟩ := bind_eq_ok hcall
+            obtain ⟨v3, -, hcall⟩ := bind_eq_ok hcall
+            obtain ⟨⟨r1, self1, c2⟩, hgo, hcall⟩ := bind_eq_ok hcall
+            cases Result.ok_injective hcall
+            have h1 := (inst_go_names ps us _ e c1 _ hgo ht.store ht.levels ⟨hn.levels, hn.nodes⟩).2.2
+            exact ⟨h1.levels, h1.nodes⟩
+          · obtain ⟨b4, -, hcall⟩ := bind_eq_ok hcall
+            split at hcall
+            · obtain ⟨c1, -, hcall⟩ := bind_eq_ok hcall
+              obtain ⟨v, -, hcall⟩ := bind_eq_ok hcall
+              obtain ⟨v1, -, hcall⟩ := bind_eq_ok hcall
+              obtain ⟨v2, -, hcall⟩ := bind_eq_ok hcall
+              obtain ⟨v3, -, hcall⟩ := bind_eq_ok hcall
+              obtain ⟨⟨r1, self1, c2⟩, hgo, hcall⟩ := bind_eq_ok hcall
+              cases Result.ok_injective hcall
+              have h1 := (inst_go_names ps us _ e c1 _ hgo ht.store ht.levels ⟨hn.levels, hn.nodes⟩).2.2
+              exact ⟨h1.levels, h1.nodes⟩
+            · obtain ⟨⟨r1, self1, c2⟩, hgo, hcall⟩ := bind_eq_ok hcall
+              cases Result.ok_injective hcall
+              have h1 := (inst_go_names ps us _ e cache _ hgo ht.store ht.levels ⟨hn.levels, hn.nodes⟩).2.2
+              exact ⟨h1.levels, h1.nodes⟩
+      · cases Result.ok_injective hcall; exact hn
+  exact ⟨⟨hok', hw', hinst'⟩, hn', hpref, hlt⟩
 
 /-- `Terms.freeze` preserves `TermsPhysOK`, `TermNamesIn`, and the node and level arenas' values, and
 flushes the free tail. The host body reaches `Terms::freeze` through `termsFreezeBody_transfer`

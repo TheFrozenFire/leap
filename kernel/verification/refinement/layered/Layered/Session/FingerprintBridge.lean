@@ -34,7 +34,12 @@ theorem seed_eq : declaration.identical.SEED = ⟨BitVec.ofNat 128 specFpSeed⟩
 
 theorem name_key_cell {ev : env.Environment} (hwf : ArenaWF ev.name_keys) {n : U32} {k : env.NameKey}
     (h : env.Environment.name_key ev n = Result.ok k) : arenaCell ev.name_keys n.val = some k := by
-  sorry
+  unfold env.Environment.name_key at h
+  obtain ⟨i, hi, h⟩ := bind_eq_ok h
+  simp only [lift] at hi
+  have hiv : i.val = n.val := by rw [← Result.ok_injective hi, cast_usize_val]
+  rw [← hiv]
+  exact arenaCell_of_index h
 
 theorem nameFp_spec {ev : env.Environment} (hwf : ArenaWF ev.name_keys) {n : U32} {h : U128}
     (hn : NameFp ev n h) : SpecFpName (arenaCell ev.name_keys) n h.val := by
@@ -60,7 +65,8 @@ theorem nameFp_spec {ev : env.Environment} (hwf : ArenaWF ev.name_keys) {n : U32
 theorem level_cell {t : term.Terms} (hwf : ArenaWF t.u.levels) {l : U32} {x : level_ast.Univ}
     (h : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index Leap.EndStatement.ArenaRecord.record t.u.levels (UScalar.cast .Usize l) = Result.ok x) :
     arenaCell t.u.levels l.val = some x := by
-  sorry
+  rw [← cast_usize_val l]
+  exact arenaCell_of_index h
 
 theorem levelFp_spec {t : term.Terms} {ev : env.Environment} (hwfL : ArenaWF t.u.levels)
     (hwfK : ArenaWF ev.name_keys) {l : U32} {h : U128} (hl : LevelFp t ev l h) :
@@ -111,8 +117,7 @@ theorem constArgsFp_spec {t : term.Terms} {ev : env.Environment} (hwfL : ArenaWF
 
 theorem node_cell {t : term.Terms} (hwf : TermStoreWF t.scope) {e : U32} {x : expr_ast.Node}
     (h : termCell t.scope e.val = (some x)) :
-    termCell t.scope e.val = some x := by
-  sorry
+    termCell t.scope e.val = some x := h
 
 theorem as_slice_val {us : expr_ast.universe_args.UniverseArgs} {sl : Slice U32}
     (h : expr_ast.universe_args.UniverseArgs.as_slice us = Result.ok sl) : sl.val = Leap.EndStatement.UniverseArgs.toList us := by
@@ -244,7 +249,7 @@ theorem fingerprint_of_preInput {inp inp' : parse.Input} {k : Nat} (hv : ViewsId
     {r : core.result.Result U128 (error_ast.Error error.Diagnostic)}
     (h : declaration.identical.fingerprint_of inp e = Result.ok (r, inp')) :
     ∀ fp, r = .Ok fp → preInputFingerprint inp e fp := fun fp hr =>
-  exprFp_spec hv hwfN hwfL hwfK (((fingerprint_of_valid h).2 valid).2 fp hr).2
+  exprFp_spec hv hwfN hwfL hwfK (((fingerprint_of_valid h).2 hwfN valid).2 fp hr).2
 
 #print axioms fingerprint_of_preInput
 

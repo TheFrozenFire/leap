@@ -179,4 +179,29 @@ theorem KnownResolutions.knownOK {ev : env.Environment} {ctx : synthetic.Context
   · exact h 10 _ _ rfl rfl
   · exact h 11 _ _ rfl rfl
 
+/-- An accepted `Input::insert_decl` is an accepted `Environment::insert` of the same row: both wrap the row in an `Arc`
+and call `insert_arc`, and the refresh after a spelling does not change the environment. Route: unfold both sides to
+`insert_arc`; `refresh_context_progress` for the spelling branch's record. -/
+theorem insert_decl_env {inp out : parse.Input} {d : env.Decl}
+    (h : parse.Input.insert_decl inp d = Result.ok (.Ok (), out)) :
+    env.Environment.insert inp.env d = Result.ok (.Ok (), out.env) := by
+  unfold parse.Input.insert_decl at h
+  unfold env.Environment.insert
+  simp only [lift, bind_ok] at h ⊢
+  unfold parse.Input.insert_decl_arc at h
+  simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
+  obtain ⟨⟨r, e⟩, hins, h⟩ := bind_eq_ok h
+  rw [hins]
+  cases r with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok u =>
+    obtain ⟨b, -, h⟩ := bind_eq_ok h
+    cases b
+    · cases (Prod.mk.inj (Result.ok_injective h)).2; rfl
+    · simp only [↓reduceIte] at h
+      obtain ⟨self1, hr, h⟩ := bind_eq_ok h
+      cases (Prod.mk.inj (Result.ok_injective h)).2
+      obtain ⟨hrec, -⟩ := refresh_context_progress hr
+      rw [hrec]
+
 end Layered.Check

@@ -5,6 +5,7 @@ import Layered.Check.ModulePayloadReads
 import Layered.Check.ModuleClosure
 import Layered.Check.InstallUninterpreted
 import Layered.Check.EnvTransaction
+import Layered.Check.PackageContext
 
 /-! # Declaration map updates while publishing a decoded block -/
 
@@ -92,7 +93,7 @@ private theorem register_decoded_rows {directory : parse.artifact.decls.Director
     simp only [insertRowsResult, empty]
     exact ⟨before, by simp⟩
   | some row =>
-    obtain ⟨⟨status, env⟩, inserted, call⟩ := bind_eq_ok call
+    obtain ⟨⟨status, insertedInput⟩, inserted, call⟩ := bind_eq_ok call
     cases status with
     | Err _ =>
       cases Result.ok_injective call
@@ -102,7 +103,9 @@ private theorem register_decoded_rows {directory : parse.artifact.decls.Director
       simp only [lift, bind_ok] at call
       obtain ⟨display, _, call⟩ := bind_eq_ok call
       obtain ⟨next, registered, call⟩ := bind_eq_ok call
-      obtain ⟨keyFree, wrote, names, nameMap, nameKeys, nameIntern⟩ := env_insert_rows before inserted
+      obtain ⟨keyFree, wrote, names, nameMap, nameKeys, nameIntern⟩ :=
+        env_insert_rows before (insert_decl_env inserted)
+      obtain ⟨hrec, _⟩ := insert_decl_frame inserted
       have namesAt : envNameFields next.env = envNameFields input.env := by
         rw [register_artifact_keeps_env registered]
         simp only [envNameFields, names, nameMap, nameKeys, nameIntern]
@@ -115,8 +118,8 @@ private theorem register_decoded_rows {directory : parse.artifact.decls.Director
       | inl complete =>
         rcases complete with ⟨out, tail⟩
         obtain ⟨post, fresh, maskKept, namesKept⟩ := following
-        have registeredMask : moduleViewFields next.views = moduleViewFields input.views :=
-          register_artifact_keeps_view_fields (before := { input with env }) registered
+        have registeredMask : moduleViewFields next.views = moduleViewFields input.views := by
+          rw [register_artifact_keeps_view_fields (before := insertedInput) registered, hrec]
         obtain ⟨preceding, listEq⟩ := List.getLast?_eq_some_iff.mp itemEq.symm
         have restList : rest.val = preceding := by simp [restEq, listEq]
         refine ⟨?_, ?_, maskKept.trans registeredMask, namesKept.trans namesAt⟩
@@ -182,17 +185,20 @@ private theorem mutual_insert_rows {names : alloc.vec.Vec U32} {scope : alloc.ve
   · cases Result.ok_injective call
     rw [empty]
     exact ⟨rows, rfl, rfl, rfl, rfl⟩
-  · obtain ⟨⟨status, environment⟩, inserted, call⟩ := bind_eq_ok call
+  · obtain ⟨⟨status, insertedInput⟩, inserted, call⟩ := bind_eq_ok call
     cases status with
     | Err _ => cases Result.ok_injective call
     | Ok _ =>
       simp only [lift, bind_ok] at call
-      obtain ⟨_, next, names, nameMap, nameKeys, nameIntern⟩ := env_insert_rows rows inserted
+      obtain ⟨_, next, names, nameMap, nameKeys, nameIntern⟩ :=
+        env_insert_rows rows (insert_decl_env inserted)
+      obtain ⟨hrec, _⟩ := insert_decl_frame inserted
       obtain ⟨final, kept, terms, work, finalNames⟩ := ih rest _ output _ call next
-      have namesAt : envNameFields environment = envNameFields input.env := by
+      have namesAt : envNameFields insertedInput.env = envNameFields input.env := by
         simp only [envNameFields, names, nameMap, nameKeys, nameIntern]
       rw [order, List.map_cons, List.reverse_cons, installedByKey_append, installedByKey_singleton]
-      exact ⟨final, kept, terms, work, finalNames.trans namesAt⟩
+      exact ⟨final, kept.trans (by rw [hrec]), terms.trans (by rw [hrec]),
+        work.trans (by rw [hrec]), finalNames.trans namesAt⟩
 
 private theorem mutual_check_rows {decls : alloc.vec.Vec (env.Decl × U32)}
     {names : alloc.vec.Vec U32} {scope : alloc.vec.Vec (U32 × Usize)} :
@@ -262,11 +268,10 @@ private theorem mutual_check_rows {decls : alloc.vec.Vec (env.Decl × U32)}
         obtain ⟨next, nextDecls, nextNames, nextScope, nextIter⟩ := state
         have same : next.env = input.env ∧ next.views = input.views ∧ next.t = input.t ∧
             queuedWork next = queuedWork input ∧ nextDecls = decls ∧ nextNames = names ∧ nextScope = scope ∧ nextIter = rest := by
-          unwind checked using [check_uninterpreted_expr_sp, SPCapture.of_capture]
+          unwind checked using [check_uninterpreted_expr_sp]
           all_goals try (cases Result.ok_injective checked)
-          have frame : SPCapture _ input := SPCapture.trans (by assumption)
-            (SPCapture.of_sp (SPOnly.trans (by assumption) (by assumption)))
-          obtain ⟨_, _, _, _, _, nextAt⟩ := frame
+          have frame : SPOnly _ input := SPOnly.trans (by assumption) (by assumption)
+          obtain ⟨_, nextAt⟩ := frame
           refine ⟨?_, ?_, ?_, ?_, rfl, rfl, rfl, rfl⟩
           · simpa only [] using congrArg parse.Input.env nextAt
           · simpa only [] using congrArg parse.Input.views nextAt
@@ -510,7 +515,7 @@ private theorem replace_saved_row (arc : ArcGetMutLaw)
   · change lookupDeclInMap (back newMap) key = _
     rw [written]
     unfold lookupDeclInMap
-    rw [map_get_insert _ _ _ _ _ _ core.clone.CloneU32 lawfulEq_u32 (f := id) (fun _ => rfl)
+    rw [map_get_insert _ _ _ _ _ _ _ core.clone.CloneU32 lawfulEq_u32 (f := id) (fun _ => rfl)
       lawfulEq_u32 updated key]
     by_cases same : key = row.name
     · subst key
@@ -804,6 +809,7 @@ theorem select_all_keeps_view_fields {views after : parse.views.ModuleViews}
     obtain ⟨_, _, call⟩ := bind_eq_ok call
     split at call
     · simp only [lift, bind_ok] at call
+      obtain ⟨_, _, call⟩ := bind_eq_ok call
       cases Result.ok_injective call
       exact ⟨by simpa only [] using congrArg moduleViewFields kept.1,
         by simpa only [] using congrArg dependencyViews kept.1, kept.2⟩
@@ -860,12 +866,7 @@ theorem enter_module_mask_frame (arc : ArcGetMutLaw)
           | false =>
             obtain ⟨_, _, checked⟩ := bind_eq_ok checked
             split at checked
-            · obtain ⟨_, _, checked⟩ := bind_eq_ok checked
-              split at checked
-              · exact nomatch Result.ok_injective checked
-              · obtain ⟨_, _, checked⟩ := bind_eq_ok checked
-                cases Sum.inr.inj (Result.ok_injective checked)
-                exact ⟨_, rfl⟩
+            · exact nomatch Result.ok_injective checked
             · obtain ⟨_, _, checked⟩ := bind_eq_ok checked
               cases Sum.inr.inj (Result.ok_injective checked)
               exact ⟨_, rfl⟩
@@ -936,22 +937,67 @@ theorem enter_module_mask_frame (arc : ArcGetMutLaw)
                 have nativeKeys := (congrArg (fun f => f.2.2.2.2.2.2) owners).trans entryKeys
                 iterate 3 obtain ⟨_, _, call⟩ := bind_eq_ok call
                 split at call
-                · unfold parse.transaction.Input.clear_checking_stores_for_mask parse.Input.clear_dependencies at call
-                  simp only [Aeneas.Std.bind_assoc, bind_ok] at call
-                  iterate 3 obtain ⟨_, _, call⟩ := bind_eq_ok call
-                  cases Result.ok_injective call
-                  exact ⟨effective, effectiveRows,
-                    by rwa [keptMask],
-                    by rw [keptCurrent, current]; rfl, artifacts, blocks, views, owner, registration, modules, closures,
-                    keptCurrent.trans current, sameIdentity, nextRow, sameOwners, nativeNames, nativeKeys, rfl, rfl, fieldNames, localMap, rfl, journal⟩
-                · unfold parse.Input.clear_dependencies at call
+                · unfold parse.transaction.Input.clear_checking_stores_for_mask at call
+                  obtain ⟨mid, href, call⟩ := bind_eq_ok call
+                  obtain ⟨hmid, -⟩ := refresh_context_progress href
+                  unfold parse.Input.clear_dependencies at call
                   simp only [Aeneas.Std.bind_assoc, bind_ok] at call
                   iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
                   cases Result.ok_injective call
-                  exact ⟨effective, effectiveRows,
-                    by rwa [keptMask],
-                    by rw [keptCurrent, current]; rfl, artifacts, blocks, views, owner, registration, modules, closures,
-                    keptCurrent.trans current, sameIdentity, nextRow, sameOwners, nativeNames, nativeKeys, rfl, rfl, fieldNames, localMap, rfl, journal⟩
+                  have hmidE : mid.env = environment := by rw [hmid]
+                  obtain ⟨_, hmidV⟩ : ∃ v, mid.views = { selectedViews with direct_imports := v } := ⟨_, by rw [hmid]⟩
+                  have hmidT : mid.t = before.t := by rw [hmid]
+                  have hmidJ : mid.jobs = before.jobs := by rw [hmid]
+                  have hmidTr : mid.transaction = before.transaction := by rw [hmid]
+                  exact ⟨effective, by rw [hmidE]; exact effectiveRows,
+                    by rw [hmidV]; rwa [keptMask],
+                    by rw [hmidV, keptCurrent, current]; rfl,
+                    by rw [hmidV]; exact artifacts,
+                    by rw [hmidV]; exact blocks,
+                    views, owner, registration,
+                    by rw [hmidV]; exact modules,
+                    by rw [hmidV]; exact closures,
+                    by rw [hmidV]; exact keptCurrent.trans current,
+                    by rw [hmidV]; exact sameIdentity,
+                    by rw [hmidV]; exact nextRow,
+                    by rw [hmidV]; exact sameOwners,
+                    by rw [hmidV]; exact nativeNames,
+                    by rw [hmidV]; exact nativeKeys,
+                    hmidT, hmidJ,
+                    by rw [hmidE]; exact fieldNames,
+                    by rw [hmidV]; exact localMap,
+                    hmidTr,
+                    by rw [hmidE]; exact journal⟩
+                · obtain ⟨mid, href, call⟩ := bind_eq_ok call
+                  obtain ⟨hmid, -⟩ := refresh_context_progress href
+                  unfold parse.Input.clear_dependencies at call
+                  simp only [Aeneas.Std.bind_assoc, bind_ok] at call
+                  iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
+                  cases Result.ok_injective call
+                  have hmidE : mid.env = environment := by rw [hmid]
+                  obtain ⟨_, hmidV⟩ : ∃ v, mid.views = { selectedViews with direct_imports := v } := ⟨_, by rw [hmid]⟩
+                  have hmidT : mid.t = before.t := by rw [hmid]
+                  have hmidJ : mid.jobs = before.jobs := by rw [hmid]
+                  have hmidTr : mid.transaction = before.transaction := by rw [hmid]
+                  exact ⟨effective, by rw [hmidE]; exact effectiveRows,
+                    by rw [hmidV]; rwa [keptMask],
+                    by rw [hmidV, keptCurrent, current]; rfl,
+                    by rw [hmidV]; exact artifacts,
+                    by rw [hmidV]; exact blocks,
+                    views, owner, registration,
+                    by rw [hmidV]; exact modules,
+                    by rw [hmidV]; exact closures,
+                    by rw [hmidV]; exact keptCurrent.trans current,
+                    by rw [hmidV]; exact sameIdentity,
+                    by rw [hmidV]; exact nextRow,
+                    by rw [hmidV]; exact sameOwners,
+                    by rw [hmidV]; exact nativeNames,
+                    by rw [hmidV]; exact nativeKeys,
+                    hmidT, hmidJ,
+                    by rw [hmidE]; exact fieldNames,
+                    by rw [hmidV]; exact localMap,
+                    hmidTr,
+                    by rw [hmidE]; exact journal⟩
 
 private theorem restore_rows_loop (arc : ArcGetMutLaw) (saved : List env.Decl)
     {before after : env.Environment} {rows : U32 → Option env.Decl}

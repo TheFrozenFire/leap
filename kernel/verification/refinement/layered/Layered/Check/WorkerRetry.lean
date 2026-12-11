@@ -33,13 +33,37 @@ private theorem NodeBelow.back {a b : scope_backend.Storage} {root e : U32}
     (growth : TermArenasExtend a b) {raw} (decoded : RawTermDenotes (termCell a) root raw)
     (below : NodeBelow (termCell b) root e) :
     NodeBelow (termCell a) root e ∧ ∃ x, termCell a e.val = some x := by
-  sorry
-
+  suffices NodeBelow (termCell a) root e ∧ ∃ r, RawTermDenotes (termCell a) e r by
+    obtain ⟨path, _, denotes⟩ := this
+    exact ⟨path, rawTermDenotes_cell denotes⟩
+  induction below with
+  | root => exact ⟨.root, _, decoded⟩
+  | child _ cell child ih =>
+    obtain ⟨path, _, parent⟩ := ih
+    obtain ⟨x, old⟩ := rawTermDenotes_cell parent
+    have eq := Option.some.inj ((growth.cells _ _ old).symm.trans cell)
+    subst x
+    exact ⟨.child path old child, decode_child parent old child⟩
 /-- Diagnostic readback can append nodes between attempts. Every declaration root already
 decodes before the append, so the appended nodes introduce no new literal or constant dependency. -/
 theorem DeclsClosed.grow {t t' ev ctx rows} (closed : DeclsClosed t ev) (env : EnvOK t ev ctx rows)
-    (growth : TermArenasExtend t.scope t'.scope) : DeclsClosed t' ev := by
-  sorry
+    (growth : TermArenasExtend t.scope t'.scope) : DeclsClosed t' ev where
+  partialShape := closed.partialShape
+  blockMeta := closed.blockMeta
+  consts := by
+    intro m d row root member n h
+    obtain ⟨_, denotes, _⟩ := env.closed_root row member
+    exact closed.consts m d row root member n (constReach_back growth h denotes)
+  nat := by
+    intro m d row root member e k below cell
+    obtain ⟨_, denotes, _⟩ := env.closed_root row member
+    obtain ⟨path, x, old⟩ := below.back growth denotes
+    exact closed.nat m d row root member e k path (old.trans ((growth.cells _ _ old).symm.trans cell))
+  str := by
+    intro m d row root member e x below cell
+    obtain ⟨_, denotes, _⟩ := env.closed_root row member
+    obtain ⟨path, _, old⟩ := below.back growth denotes
+    exact closed.str m d row root member e x path (old.trans ((growth.cells _ _ old).symm.trans cell))
 
 /-- The state handed to authorization after diagnostic readback carries the actual
 verdicts and the value invariant of the same ghost that witnesses empty locals. -/
@@ -61,29 +85,5 @@ theorem worker_readback_store {rows G Δ G'} {en out : nbe.Engine}
       obtain ⟨_, lookup, _⟩ := post.inv.extra.openLocals _ _ h
       rw [empty] at lookup
       cases lookup
-
-/-- Authorization resumes the worker at the same readable cells. The map returned by
-the verifier is installed on the actual saved store, preserving the ghost for its locals. -/
-theorem worker_retry_writeback (vf : VerifierFrame)
-    {t out : term.Terms} {ev ctx rows} {s : nbe.Store} {op verdict vs back updated} {G : Ghost}
-    (hs : StoreOK t.u.levels t.scope) (hl : LevelArenaWF t.u.levels) (hi : InstOK t)
-    (envOK : EnvOK t ev ctx rows) (dead : ctx.live = false)
-    (known : nbe.Known.new ev ctx = Result.ok ctx.known)
-    (resolutions : KnownResolutions ev ctx ctx.known) (closed : DeclsClosed t ev)
-    (receipts : VerdictsOK t ev ctx s.native) (key : s.verdict_known = ctx.known)
-    (store : StoreInv (staticWorld t ev ctx ctx.known) G s ev)
-    (locals : ∀ lid, G.locals s.context.val lid = none)
-    (take : nbe.Store.verdicts s = Result.ok (vs, back))
-    (authorize : native.authorized t ev ctx vs op = Result.ok (verdict, out, updated)) :
-    let resumed := back updated
-    StoreOK out.u.levels out.scope ∧ LevelArenaWF out.u.levels ∧ InstOK out ∧
-    TermArenasEq out.scope t.scope ∧ arenaVals out.u.levels = arenaVals t.u.levels ∧
-    StorageSameFork t.scope out.scope ∧ SameFork t.u.levels out.u.levels ∧ EnvOK out ev ctx rows ∧ DeclsClosed out ev ∧
-    staticWorld out ev ctx ctx.known = staticWorld t ev ctx ctx.known ∧
-    resumed.generation = s.generation ∧ resumed.verdict_known = ctx.known ∧
-    HolderOK out ev resumed.verdict_known resumed.native ∧
-    StoreInv (staticWorld out ev ctx ctx.known) G resumed ev ∧
-    ∀ lid, G.locals resumed.context.val lid = none := by
-  sorry
 
 end Layered.Check

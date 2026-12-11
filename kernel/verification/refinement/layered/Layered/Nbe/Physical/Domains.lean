@@ -656,7 +656,7 @@ theorem instantiate_step {W : World} {fs : Proof.Core.Functions}
       cases o with
       | some v2 =>
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        have hhas := lossy_get_has nbe.V.Insts.CoreMarkerCopy nbe.V.Insts.CoreDefaultDefault ho
+        have hhas := lossy_get_has ho
         obtain ⟨p0, a0, vp0, va0, vr, hkEq, hp0, ha0, hv2, hsc, hu, hev⟩ :=
           hinv.cache.insts key v2 hhas
         obtain ⟨hpEq, haEq⟩ := pack_inj_u32_d (hkEq.symm.trans (pack_val hkey))

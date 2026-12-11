@@ -44,11 +44,6 @@ theorem arc_exclusive_mut_ok {T : Type}
     rcases Prod.mk.inj (Result.ok_injective h) with ⟨rfl, rfl⟩
     exact ⟨rfl, fun y => hback y⟩
 
-theorem arena_freeze_vals {α : Type} [Leap.EndStatement.ArenaRecord α] (hArc : ArcGetMutLaw) {a a' : verified_arena.Arena α}
-    (hwf : ArenaWF a) (h : verified_arena.Arena.freeze a = Result.ok (true, a')) :
-    ArenaWF a' ∧ arenaVals a' = arenaVals a := by
-  sorry
-
 /-- `storage.Base.append` (within the length bound): the length grows by the tail's, the tail is
 emptied, and the records land at the end of the materialized values (in memory) or of the flat
 tail (mapped). -/
@@ -328,6 +323,12 @@ theorem arena_freeze_wf {α : Type} [Leap.EndStatement.ArenaRecord α] (hArc : A
       · obtain ⟨v, hg⟩ := hchunks i hi1 hi2
         exact ⟨v, by rw [hget i hi2]; exact hg⟩
 
+theorem arena_freeze_vals {α : Type} [Leap.EndStatement.ArenaRecord α] (hArc : ArcGetMutLaw) {a a' : verified_arena.Arena α}
+    (hwf : ArenaWF a) (h : verified_arena.Arena.freeze a = Result.ok (true, a')) :
+    ArenaWF a' ∧ arenaVals a' = arenaVals a := by
+  obtain ⟨wf, _, cells⟩ := arena_freeze_wf hArc hwf h
+  exact ⟨wf, List.ext_getElem? fun k => by rw [← arenaCell_eq_vals wf, ← arenaCell_eq_vals hwf, cells]⟩
+
 theorem take_min_len {β : Type} (l : List β) (n m : Nat) (hm : m = min n l.length) :
     l.take m = l.take n := by
   subst hm
@@ -598,7 +599,75 @@ theorem env_begin_journaled (hArc : ArcGetMutLaw) {ev ev' : env.Environment} {n 
     (hwfK : ArenaWF ev.name_keys) (h : env.Environment.begin_transaction ev = Result.ok (.Ok n, ev')) :
     EnvJournaled ev' (snaps ++ [ev]) ∧ EnvAgrees ev' ev ∧ n.val = arenaLen ev.names ∧
       ArenaWF ev'.names ∧ ArenaWF ev'.name_keys ∧ ev'.checking_cache = none := by
-  sorry
+  obtain ⟨hjd, hfd, hjn, hfn, hji, hfi, hpw⟩ := hj
+  unfold env.Environment.begin_transaction at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨b, -, h⟩ := bind_eq_ok h
+  split at h
+  · obtain ⟨_, -, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+  obtain ⟨b1, -, h⟩ := bind_eq_ok h
+  split at h
+  · obtain ⟨_, -, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+  obtain ⟨⟨b2, a⟩, hfr, h⟩ := bind_eq_ok h
+  obtain ⟨_, hb2, h⟩ := bind_eq_ok h
+  rw [Layered.Terms.massert_ok hb2] at hfr
+  obtain ⟨⟨b3, a1⟩, hfr1, h⟩ := bind_eq_ok h
+  obtain ⟨_, hb3, h⟩ := bind_eq_ok h
+  rw [Layered.Terms.massert_ok hb3] at hfr1
+  obtain ⟨⟨m, back⟩, hex, h⟩ := bind_eq_ok h
+  obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok hArc hex
+  obtain ⟨md, hmd, h⟩ := bind_eq_ok h
+  obtain ⟨⟨m2, back1⟩, hex1, h⟩ := bind_eq_ok h
+  obtain ⟨rfl, hback1⟩ := arc_exclusive_mut_ok hArc hex1
+  obtain ⟨mn, hmn, h⟩ := bind_eq_ok h
+  obtain ⟨mi, hmi, h⟩ := bind_eq_ok h
+  obtain ⟨i, hi, h⟩ := bind_eq_ok h
+  obtain ⟨hn, hev⟩ := Prod.mk.inj (Result.ok_injective h)
+  cases hn
+  obtain ⟨hwfA, hvA⟩ := arena_freeze_vals hArc hwfN hfr
+  obtain ⟨hwfA1, hvA1⟩ := arena_freeze_vals hArc hwfK hfr1
+  have hD : ev'.decls = md := by rw [← hev, hback]
+  have hM : ev'.name_map = mn := by rw [← hev, hback1]
+  have hI : ev'.name_intern = mi := by rw [← hev]
+  have hN : ev'.names = a := by rw [← hev]
+  have hK : ev'.name_keys = a1 := by rw [← hev]
+  obtain ⟨hjd', hsd, hfd'⟩ := journaled_begin _ _ _ hjd hmd
+  obtain ⟨hjn', hsn, hfn'⟩ := journaled_begin _ _ _ hjn hmn
+  obtain ⟨hji', hsi, hfi'⟩ := journaled_begin _ _ _ hji hmi
+  have hlen : n.val = arenaLen ev.names := by
+    rw [arena_len_of_bounded hwfA.bounded hi, ← arenaVals_length hwfA, hvA, arenaVals_length hwfN]
+  have hvN' : arenaVals ev'.names = arenaVals ev.names := by rw [hN, hvA]
+  have hvK' : arenaVals ev'.name_keys = arenaVals ev.name_keys := by rw [hK, hvA1]
+  have cache : ev'.checking_cache = none := by rw [← hev]
+  unfold EnvJournaled EnvAgrees
+  rw [hD, hM, hI, hN, hK]
+  refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ⟨hsd, hfd', hsn, hfn', hsi, hfi', hvA, hvA1⟩, ?_, hwfA, hwfA1, cache⟩
+  · simpa only [List.map_append, List.map_cons, List.map_nil] using hjd'
+  · intro e he
+    rcases List.mem_append.mp he with he | he
+    · rw [hfd e he, hfd']
+    · rw [List.mem_singleton] at he; subst he; exact hfd'.symm
+  · simpa only [List.map_append, List.map_cons, List.map_nil] using hjn'
+  · intro e he
+    rcases List.mem_append.mp he with he | he
+    · rw [hfn e he, hfn']
+    · rw [List.mem_singleton] at he; subst he; exact hfn'.symm
+  · simpa only [List.map_append, List.map_cons, List.map_nil] using hji'
+  · intro e he
+    rcases List.mem_append.mp he with he | he
+    · rw [hfi e he, hfi']
+    · rw [List.mem_singleton] at he; subst he; exact hfi'.symm
+  · refine List.pairwise_append.mpr ⟨hpw, List.pairwise_singleton _ _, fun z hz w hw => ?_⟩
+    rw [List.mem_singleton] at hw
+    rw [hw]
+    rcases List.mem_append.mp hz with hz | hz
+    · exact namesPrefix_congr ((List.pairwise_append.mp hpw).2.2 z hz ev (List.mem_singleton_self ev)) hvN' hvK'
+    · rw [List.mem_singleton] at hz
+      rw [hz]
+      exact ⟨⟨[], by rw [hvN', List.append_nil]⟩, ⟨[], by rw [hvK', List.append_nil]⟩⟩
+  · exact hlen
 
 /-- `Environment::commit_transaction` closes the innermost checkpoint and keeps the environment's
 lookups. -/
@@ -732,13 +801,6 @@ theorem pairwise_snoc_extend {l : List env.Environment} {x y : env.Environment}
   obtain ⟨h1, h2⟩ := hlx z hz x (List.mem_singleton_self x)
   exact ⟨h1.trans hxy.1, h2.trans hxy.2⟩
 
-/-- `Environment::insert` (`env.rs:629-645`) keeps the environments at the open checkpoints. -/
-theorem env_insert_journaled {ev ev' : env.Environment} {d : env.Decl}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} {snaps : List env.Environment}
-    (hj : EnvJournaled ev snaps) (hi : env.Environment.insert ev d = Result.ok (r, ev')) :
-    EnvJournaled ev' snaps := by
-  sorry
-
 theorem name_map_mut_decls {ev : env.Environment} {m : storage.Map (alloc.sync.Arc Str) U32}
     {back : storage.Map (alloc.sync.Arc Str) U32 → env.Environment}
     (h : env.Environment.name_map_mut ev = Result.ok (m, back)) (m' : storage.Map (alloc.sync.Arc Str) U32) :
@@ -767,7 +829,16 @@ theorem map_default_undo {K V : Type} {m : storage.Map K V}
 
 theorem env_default_undo {ev : env.Environment} (h : env.Environment.Insts.CoreDefaultDefault.default = Result.ok ev) :
     ev.decls.undo = none ∧ ev.name_map.undo = none ∧ ev.name_intern.undo = none := by
-  sorry
+  unfold env.Environment.Insts.CoreDefaultDefault.default at h
+  obtain ⟨decls, declsRun, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨names, namesRun, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨interner, internerRun, h⟩ := bind_eq_ok h
+  iterate 5 obtain ⟨_, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  unfold alloc.sync.Arc.default at declsRun namesRun
+  exact ⟨map_default_undo declsRun, map_default_undo namesRun, map_default_undo internerRun⟩
 
 /-- `Environment::new` (`env.rs:308-315`) has an empty journal. -/
 theorem env_new_journaled {ev : env.Environment} (h : env.Environment.new = Result.ok ev) : EnvJournaled ev ([] : List _) := by
@@ -834,29 +905,6 @@ theorem arenaVals_prefix_of_extends {α : Type} [Leap.EndStatement.ArenaRecord �
 #print axioms env_new_journaled
 #print axioms arenaVals_prefix_of_extends
 
-/-- `Environment::intern_name_in` (`env.rs:450-493`) keeps the environments at the open checkpoints: it
-fills the interner through its entry and appends to the name arenas and the name map. -/
-theorem intern_name_journaled {ev ev' : env.Environment} {key : env.NameKey} {n : U32}
-    {snaps : List env.Environment} (hj : EnvJournaled ev snaps)
-    {buf buf' : String} {track : Bool}
-    (h : env.Environment.intern_name_in ev key buf track = Result.ok (n, ev', buf')) : EnvJournaled ev' snaps := by
-  sorry
-
-theorem str_name_journaled {ev ev' : env.Environment} {pre n : U32} {part : Str}
-    {snaps : List env.Environment} (hj : EnvJournaled ev snaps)
-    (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) : EnvJournaled ev' snaps := by
-  sorry
-
-theorem num_name_journaled {ev ev' : env.Environment} {pre n : U32} {num : num_bigint.biguint.BigUint}
-    {snaps : List env.Environment} (hj : EnvJournaled ev snaps)
-    (h : env.Environment.num_name ev pre num = Result.ok (n, ev')) : EnvJournaled ev' snaps := by
-  sorry
-
-#print axioms env_insert_journaled
-#print axioms intern_name_journaled
-
-/-! ### The declaration paths' other writers -/
-
 theorem EnvJournaled.congr {ev ev' : env.Environment} {snaps : List env.Environment} (hj : EnvJournaled ev snaps)
     (hd : ev'.decls = ev.decls) (hm : ev'.name_map = ev.name_map) (hi : ev'.name_intern = ev.name_intern)
     (hn : ev'.names = ev.names) (hk : ev'.name_keys = ev.name_keys) : EnvJournaled ev' snaps := by
@@ -864,6 +912,338 @@ theorem EnvJournaled.congr {ev ev' : env.Environment} {snaps : List env.Environm
   unfold EnvJournaled
   rw [hd, hm, hi]
   exact ⟨hjd, hfd, hjn, hfn, hji, hfi, pairwise_snoc_replace hpw (by rw [hn]) (by rw [hk])⟩
+
+/-- A push preserves the entire old prefix even when its length equals `Usize.max`. -/
+private theorem arena_push_prefix {α : Type} [ArenaRecord α] {a a' : verified_arena.Arena α} {x : α}
+    (wf : ArenaWF a) (run : verified_arena.Arena.push a x = .ok a') : arenaVals a <+: arenaVals a' := by
+  unfold verified_arena.Arena.push at run
+  obtain ⟨tail, push, out⟩ := bind_eq_ok run
+  have vals : tail.val = a.tail.val ++ [x] := vec_push_val push
+  cases Result.ok_injective out
+  have len : arenaLen { a with tail := tail } = arenaLen a + 1 := by
+    change a.base.len.val + tail.val.length = a.base.len.val + a.tail.val.length + 1
+    simp only [vals, List.length_append, List.length_singleton, Nat.add_assoc]
+  have keep : ∀ i < arenaLen a, arenaCell { a with tail := tail } i = arenaCell a i := by
+    intro i hi
+    apply arenaCell_congr
+    intro idx hidx
+    have bound := wf.bounded
+    change a.base.len.val + a.tail.val.length ≤ Usize.max at bound
+    change i < a.base.len.val + a.tail.val.length at hi
+    have bi : idx.val ≤ Usize.max := by scalar_tac
+    have bb : a.base.len.val ≤ Usize.max := by scalar_tac
+    have size : UScalar.size .Usize = Usize.max + 1 := by
+      simp only [UScalar.size_UScalarTyUsize, Usize.size, Usize.max]
+      have : 0 < 2 ^ Usize.numBits := by positivity
+      omega
+    have same : tail.val[(core.num.Usize.wrapping_sub idx a.base.len).val]? =
+        a.tail.val[(core.num.Usize.wrapping_sub idx a.base.len).val]? := by
+      rw [core.num.Usize.wrapping_sub_val_eq, size, vals]
+      by_cases ge : a.base.len.val ≤ idx.val
+      · have wrap : (idx.val + (Usize.max + 1 - a.base.len.val)) % (Usize.max + 1) =
+            idx.val - a.base.len.val := by
+          rw [show idx.val + (Usize.max + 1 - a.base.len.val) =
+            (idx.val - a.base.len.val) + (Usize.max + 1) by omega, Nat.add_mod_right,
+            Nat.mod_eq_of_lt (by omega)]
+        rw [wrap, List.getElem?_append_left (by omega)]
+      · rw [Nat.mod_eq_of_lt (by omega), List.getElem?_eq_none, List.getElem?_eq_none]
+        all_goals (try simp only [List.length_append, List.length_singleton]); omega
+    unfold verified_arena.Arena.try_get storage.Base.get_with_tail
+    simp only [alloc.sync.Arc.deref, lift, bind_ok, Leap.Refinement.Models.slice_get_usize_spec,
+      alloc.vec.Vec.deref, Slice.from_val, same]
+  unfold arenaVals
+  rw [len, List.range_succ, List.filterMap_append]
+  have eq : (List.range (arenaLen a)).filterMap (arenaCell { a with tail := tail }) =
+      (List.range (arenaLen a)).filterMap (arenaCell a) := by
+    apply List.filterMap_congr
+    intro n hn
+    exact keep n (List.mem_range.mp hn)
+  rw [eq]
+  exact List.prefix_append _ _
+
+private theorem EnvJournaled.names_write {ev ev' : env.Environment} {snaps : List env.Environment}
+    (hj : EnvJournaled ev snaps) (hd : ev'.decls = ev.decls) (hi : ev'.name_intern = ev.name_intern)
+    (hn : NamesPrefix ev ev')
+    (write : Journaled ev.name_map (snaps.map fun e => mapSnap e.name_map) →
+      Journaled ev'.name_map (snaps.map fun e => mapSnap e.name_map) ∧ ev'.name_map.flat = ev.name_map.flat) :
+    EnvJournaled ev' snaps := by
+  obtain ⟨hjd, hfd, hjm, hfm, hji, hfi, hpw⟩ := hj
+  obtain ⟨journal, flat⟩ := write hjm
+  unfold EnvJournaled
+  rw [hd, hi]
+  exact ⟨hjd, hfd, journal, fun e he => (hfm e he).trans flat.symm, hji, hfi, pairwise_snoc_extend hpw hn⟩
+
+private theorem name_map_write {ev : env.Environment} {snaps : List env.Environment}
+    {m m' : storage.Map (alloc.sync.Arc Str) U32} {back : storage.Map (alloc.sync.Arc Str) U32 → env.Environment}
+    {display : alloc.sync.Arc Str} {n : U32}
+    (hj : EnvJournaled ev snaps) (borrow : env.Environment.name_map_mut ev = .ok (m, back))
+    (ins : storage.Map.insert (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+      (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+      alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash (core.clone.CloneArc Str)
+      PairArcStrU32.Insts.Leap_kernelStoragePageRecord m display n = .ok m') : EnvJournaled (back m') snaps := by
+  obtain ⟨hm, hb⟩ := name_map_mut_eq borrow
+  obtain ⟨hmap, hnames, hkeys, hint⟩ := hb m'
+  apply hj.names_write (name_map_mut_decls borrow m') hint (by simp [NamesPrefix, hnames, hkeys])
+  rw [hm] at ins
+  rw [hmap]
+  exact fun j => journaled_insert _ _ _ _ lawfulKey_arcStr j ins
+
+private theorem journaled_insert_if_absent {K V : Type} [DecidableEq K] {H : core.hash.Hash K} {E : core.cmp.Eq K}
+    {SH : storage.StableHash K} {C : core.clone.Clone K} {P : storage.PageRecord (K × V)}
+    {m m' : storage.Map K V} {key : K} {value : V} {inserted : Bool} {snaps}
+    (lawful : LawfulKey E C) (hj : Journaled m snaps)
+    (h : storage.Map.insert_if_absent H E SH C P m key value = .ok (inserted, m')) :
+    Journaled m' snaps ∧ m'.flat = m.flat := by
+  unfold storage.Map.insert_if_absent at h
+  obtain ⟨step, stepRun, h⟩ := bind_eq_ok h
+  cases step with
+  | inl _ =>
+    peel h as ⟨present, _ignored⟩
+    by_cases found : present = true
+    · simp only [found] at h
+      cases Result.ok_injective h
+      exact ⟨hj, rfl⟩
+    · simp only [found] at h
+      obtain ⟨m2, insertRun, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      exact journaled_insert _ _ _ _ lawful hj insertRun
+  | inr out =>
+    obtain ⟨b, m2⟩ := out
+    cases Result.ok_injective h
+    cases flat : m.flat with
+    | some fl =>
+      simp only [flat, core.option.Option.is_none] at stepRun
+      cases Result.ok_injective stepRun
+    | none =>
+      cases undo : m.undo with
+      | some frame =>
+        simp only [flat, undo, core.option.Option.is_none] at stepRun
+        cases Result.ok_injective stepRun
+      | none =>
+        simp only [flat, undo, core.option.Option.is_none] at stepRun
+        obtain ⟨⟨slot, back⟩, _, stepRun⟩ := bind_eq_ok stepRun
+        cases slot
+        · cases Result.ok_injective stepRun
+          exact ⟨(journaled_none (by rfl)).mpr ((journaled_none undo).mp hj), rfl⟩
+        · obtain ⟨⟨_, _⟩, _, stepRun⟩ := bind_eq_ok stepRun
+          cases Result.ok_injective stepRun
+          exact ⟨(journaled_none (by rfl)).mpr ((journaled_none undo).mp hj), rfl⟩
+
+private theorem record_new_name_journaled {ev ev' : env.Environment} {n n' : U32}
+    {key : env.NameKey} {display : alloc.sync.Arc Str} {track : Bool} {snaps : List env.Environment}
+    (hj : EnvJournaled ev snaps) (hwN : ArenaWF ev.names) (hwK : ArenaWF ev.name_keys)
+    (h : env.Environment.record_new_name ev n key display track = .ok (n', ev')) :
+    EnvJournaled ev' snaps := by
+  unfold env.Environment.record_new_name at h
+  simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
+  obtain ⟨keys, pushedKey, h⟩ := bind_eq_ok h
+  have subKey := arena_push_prefix hwK pushedKey
+  have grow {names : verified_arena.Arena (alloc.sync.Arc Str)} {shown : alloc.sync.Arc Str}
+      (pushed : verified_arena.Arena.push ev.names shown = .ok names) :
+      EnvJournaled { ev with names := names, name_keys := keys, checking_cache := none } snaps :=
+    hj.names_write rfl rfl ⟨arena_push_prefix hwN pushed, subKey⟩ (fun j => ⟨j, rfl⟩)
+  obtain ⟨step, branch, h⟩ := bind_eq_ok h
+  cases step with
+  | inr p =>
+    cases track with
+    | true => cases Result.ok_injective branch
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at branch
+      obtain ⟨tracked, _, branch⟩ := bind_eq_ok branch
+      cases tracked with
+      | true => cases Result.ok_injective branch
+      | false =>
+        obtain ⟨names, pushed, branch⟩ := bind_eq_ok branch
+        cases Sum.inr.inj (Result.ok_injective branch)
+        cases Result.ok_injective h
+        exact grow pushed
+  | inl _ =>
+    obtain ⟨names, pushed, h⟩ := bind_eq_ok h
+    have kept := grow pushed
+    obtain ⟨held, _, h⟩ := bind_eq_ok h
+    cases held with
+    | true =>
+      simp only [↓reduceIte] at h
+      obtain ⟨found, _, h⟩ := bind_eq_ok h
+      cases found with
+      | true =>
+        cases Result.ok_injective h
+        exact kept
+      | false =>
+        obtain ⟨⟨m, back⟩, borrow, h⟩ := bind_eq_ok h
+        obtain ⟨m', inserted, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        exact name_map_write kept borrow inserted
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨⟨opened, back⟩, get, h⟩ := bind_eq_ok h
+      cases opened with
+      | none =>
+        rcases arcGetMutLaw _ _ _ get with ⟨_, eq⟩ | ⟨bad, _⟩
+        · peel h as ⟨found, _foundRun⟩
+          rw [eq] at h
+          cases found with
+          | true =>
+            cases Result.ok_injective h
+            exact kept
+          | false =>
+            obtain ⟨⟨m, back⟩, borrow, h⟩ := bind_eq_ok h
+            obtain ⟨m', inserted, h⟩ := bind_eq_ok h
+            cases Result.ok_injective h
+            exact name_map_write kept borrow inserted
+        · cases bad
+      | some m =>
+        rcases arcGetMutLaw _ _ _ get with ⟨bad, _⟩ | ⟨eq, restore⟩
+        · cases bad
+        · cases Option.some.inj eq
+          obtain ⟨⟨inserted, m'⟩, ins, h⟩ := bind_eq_ok h
+          simp only [restore] at h
+          cases inserted with
+          | false =>
+            cases Result.ok_injective h
+            exact kept.names_write rfl rfl (by exact ⟨List.prefix_rfl, List.prefix_rfl⟩)
+              (fun j => journaled_insert_if_absent lawfulKey_arcStr j ins)
+          | true =>
+            obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+            cases Result.ok_injective h
+            exact kept.names_write rfl rfl (by exact ⟨List.prefix_rfl, List.prefix_rfl⟩)
+              (fun j => journaled_insert_if_absent lawfulKey_arcStr j ins)
+
+/-- `Environment::intern_name_in` (`env.rs:450-493`) keeps the environments at the open checkpoints: it
+fills the interner through its entry and appends to the name arenas and the name map. -/
+theorem intern_name_journaled {ev ev' : env.Environment} {key : env.NameKey} {n : U32}
+    {snaps : List env.Environment} (hj : EnvJournaled ev snaps)
+    (hwN : ArenaWF ev.names) (hwK : ArenaWF ev.name_keys)
+    {buf buf' : String} {track : Bool}
+    (h : env.Environment.intern_name_in ev key buf track = Result.ok (n, ev', buf')) : EnvJournaled ev' snaps := by
+  obtain ⟨hjd, hfd, hjm, hfm, hji, hfi, hpw⟩ := hj
+  have changeIntern {m : storage.Map env.NameKey U32}
+      (kept : Journaled m (snaps.map fun e => mapSnap e.name_intern) ∧ m.flat = ev.name_intern.flat) :
+      EnvJournaled { ev with name_intern := m } snaps :=
+    ⟨hjd, hfd, hjm, hfm, kept.1, fun e he => (hfi e he).trans kept.2.symm,
+      pairwise_snoc_extend hpw ⟨List.prefix_rfl, List.prefix_rfl⟩⟩
+  unfold env.Environment.intern_name_in at h
+  iterate 3 obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨entry, back⟩, entryRun, h⟩ := bind_eq_ok h
+  obtain ⟨occupied, vacant⟩ := map_entry_journaled _ _ _ _ _ lawfulKey_nameKey hji entryRun
+  cases entry with
+  | Occupied found =>
+    cases Result.ok_injective h
+    exact changeIntern (occupied _ _ rfl)
+  | Vacant empty =>
+    obtain ⟨⟨⟨k, slot⟩, writeBack⟩, keyRun, h⟩ := bind_eq_ok h
+    obtain ⟨without, inserted⟩ := vacant empty k slot writeBack rfl keyRun
+    cases k <;> dsimp only at h
+    case Root =>
+      unwind h
+      cases Result.ok_injective h
+      exact changeIntern without
+    all_goals
+      peel h as ⟨pretty, _prettyRun⟩
+      obtain ⟨_, _⟩ := pretty
+      peel h as ⟨guard, _guardRun⟩
+      peel h as ⟨slot', add⟩
+      peel h as ⟨updated, recordRun⟩
+      obtain ⟨_, _⟩ := updated
+      cases Result.ok_injective h
+      exact record_new_name_journaled (changeIntern (inserted _ slot' add)) hwN hwK recordRun
+
+private theorem compact_str_journaled (part : Str)
+    (back : Option env.CompactNameIntern → Option env.CompactNameIntern) :
+    ∀ decls names nameMap keys nameIntern cache declsLedger namesLedger label undo written
+      pre buf track compact hash mask idx tail (out : U32 × env.Environment × String) (snaps : List env.Environment),
+      env.Environment.str_name_in_loop part back decls names nameMap keys nameIntern cache
+        declsLedger namesLedger label undo written pre buf track compact hash mask idx tail = .ok out →
+      ArenaWF names → ArenaWF keys →
+      EnvJournaled ⟨decls, names, nameMap, keys, nameIntern, some compact, cache, declsLedger,
+        namesLedger, label, undo, written⟩ snaps → EnvJournaled out.2.1 snaps := by
+  partial_induct env.Environment.str_name_in_loop
+  intro loop ih decls names nameMap keys nameIntern cache declsLedger namesLedger label undo written
+    pre buf track compact hash mask idx tail out snaps h hwN hwK hj
+  obtain ⟨n, res, buf'⟩ := out
+  change EnvJournaled res snaps
+  unwind h
+  all_goals
+    first
+    | exact ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h hwN hwK hj
+    | (obtain ⟨_, pair⟩ := Prod.mk.inj (Result.ok_injective h)
+       obtain ⟨e, _⟩ := Prod.mk.inj pair
+       rw [← e]
+       refine record_new_name_journaled ?_ hwN hwK (by assumption)
+       exact hj.congr rfl rfl rfl rfl rfl)
+    | (cases Result.ok_injective h; exact hj.congr rfl rfl rfl rfl rfl)
+
+private theorem compact_num_journaled
+    (back : Option env.CompactNameIntern → Option env.CompactNameIntern) :
+    ∀ decls names nameMap keys nameIntern cache declsLedger namesLedger label undo written
+      pre num buf track compact hash mask idx tail (out : U32 × env.Environment × String) (snaps : List env.Environment),
+      env.Environment.num_name_in_loop back decls names nameMap keys nameIntern cache
+        declsLedger namesLedger label undo written pre num buf track compact hash mask idx tail = .ok out →
+      ArenaWF names → ArenaWF keys →
+      EnvJournaled ⟨decls, names, nameMap, keys, nameIntern, some compact, cache, declsLedger,
+        namesLedger, label, undo, written⟩ snaps → EnvJournaled out.2.1 snaps := by
+  partial_induct env.Environment.num_name_in_loop
+  intro loop ih decls names nameMap keys nameIntern cache declsLedger namesLedger label undo written
+    pre num buf track compact hash mask idx tail out snaps h hwN hwK hj
+  obtain ⟨n, res, buf'⟩ := out
+  change EnvJournaled res snaps
+  unwind h
+  all_goals
+    first
+    | exact ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h hwN hwK hj
+    | (obtain ⟨_, pair⟩ := Prod.mk.inj (Result.ok_injective h)
+       obtain ⟨e, _⟩ := Prod.mk.inj pair
+       rw [← e]
+       refine record_new_name_journaled ?_ hwN hwK (by assumption)
+       exact hj.congr rfl rfl rfl rfl rfl)
+    | (cases Result.ok_injective h; exact hj.congr rfl rfl rfl rfl rfl)
+
+theorem str_name_journaled {ev ev' : env.Environment} {pre n : U32} {part : Str}
+    {snaps : List env.Environment} (hj : EnvJournaled ev snaps)
+    (hwN : ArenaWF ev.names) (hwK : ArenaWF ev.name_keys)
+    (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) : EnvJournaled ev' snaps := by
+  unfold env.Environment.str_name at h
+  obtain ⟨buf, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨_, _, _⟩, run, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  unfold env.Environment.str_name_in at run
+  cases ci : ev.compact_name_intern with
+  | none =>
+    simp only [ci, core.option.Option.as_mut, bind_ok, Aeneas.Std.uncurry_apply_pair] at run
+    peel run as ⟨arc, _arcRun⟩
+    refine intern_name_journaled (ev := { ev with compact_name_intern := none }) ?_ hwN hwK run
+    exact hj.congr rfl rfl rfl rfl rfl
+  | some compact =>
+    simp only [ci, core.option.Option.as_mut, bind_ok, Aeneas.Std.uncurry_apply_pair, lift] at run
+    peel run as ⟨hash, _hashRun⟩
+    peel run as ⟨tail, _tailRun⟩
+    exact compact_str_journaled _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ snaps run hwN hwK
+      (hj.congr rfl rfl rfl rfl rfl)
+
+theorem num_name_journaled {ev ev' : env.Environment} {pre n : U32} {num : num_bigint.biguint.BigUint}
+    {snaps : List env.Environment} (hj : EnvJournaled ev snaps)
+    (hwN : ArenaWF ev.names) (hwK : ArenaWF ev.name_keys)
+    (h : env.Environment.num_name ev pre num = Result.ok (n, ev')) : EnvJournaled ev' snaps := by
+  unfold env.Environment.num_name at h
+  obtain ⟨buf, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨_, _, _⟩, run, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  unfold env.Environment.num_name_in at run
+  cases ci : ev.compact_name_intern with
+  | none =>
+    simp only [ci, core.option.Option.as_mut, bind_ok, Aeneas.Std.uncurry_apply_pair] at run
+    refine intern_name_journaled (ev := { ev with compact_name_intern := none }) ?_ hwN hwK run
+    exact hj.congr rfl rfl rfl rfl rfl
+  | some compact =>
+    simp only [ci, core.option.Option.as_mut, bind_ok, Aeneas.Std.uncurry_apply_pair, lift] at run
+    peel run as ⟨hash, _hashRun⟩
+    peel run as ⟨tail, _tailRun⟩
+    exact compact_num_journaled _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ snaps run hwN hwK
+      (hj.congr rfl rfl rfl rfl rfl)
+
+#print axioms intern_name_journaled
+
+/-! ### The declaration paths' other writers -/
 
 /-- Writing the declaration map through `Environment::decls_mut` with a step that keeps its journal and
 flat base keeps the environment's journal. -/
@@ -883,10 +1263,99 @@ theorem EnvJournaled.decls_write {ev : env.Environment} {snaps : List env.Enviro
   exact ⟨hjd', fun e he => (hfd e he).trans hfd'.symm, hjn, hfn, hji, hfi,
     pairwise_snoc_replace hpw (by rw [hnames]) (by rw [hkeys])⟩
 
-/-- `inductive::replace` (`inductive.rs:1928-1930`) keeps the environment's journal. -/
+private theorem env_put_journaled {ev ev' : env.Environment} {d : alloc.sync.Arc env.Decl} {snaps}
+    (hj : EnvJournaled ev snaps) (put : env.Environment.put ev d = Result.ok ev') : EnvJournaled ev' snaps := by
+  unfold env.Environment.put at put
+  simp only [lift, alloc.sync.Arc.deref, bind_ok] at put
+  split at put
+  · obtain ⟨⟨m, back⟩, mutRun, put⟩ := bind_eq_ok put
+    obtain ⟨m', inserted, put⟩ := bind_eq_ok put
+    cases Result.ok_injective put
+    exact hj.decls_write mutRun (fun journal => journaled_insert _ _ _ _ lawfulKey_u32 journal inserted)
+  · obtain ⟨written, _, put⟩ := bind_eq_ok put
+    obtain ⟨⟨m, back⟩, mutRun, put⟩ := bind_eq_ok put
+    obtain ⟨m', inserted, put⟩ := bind_eq_ok put
+    cases Result.ok_injective put
+    have kept := hj.congr (ev' := { ev with written := some written }) rfl rfl rfl rfl rfl
+    exact kept.decls_write mutRun (fun journal => journaled_insert _ _ _ _ lawfulKey_u32 journal inserted)
+
+/-- `Environment::insert` (`env.rs:629-645`) keeps the environments at the open checkpoints. -/
+theorem env_insert_journaled {ev ev' : env.Environment} {d : env.Decl}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} {snaps : List env.Environment}
+    (hj : EnvJournaled ev snaps) (hi : env.Environment.insert ev d = Result.ok (r, ev')) :
+    EnvJournaled ev' snaps := by
+  unfold env.Environment.insert at hi
+  simp only [lift, alloc.sync.Arc.new, bind_ok] at hi
+  unfold env.Environment.insert_arc at hi
+  simp only [lift, alloc.sync.Arc.deref, bind_ok] at hi
+  by_cases anon : d.name = 0#u32
+  · simp only [anon, ↓reduceIte] at hi
+    obtain ⟨_, _, hi⟩ := bind_eq_ok hi
+    cases Result.ok_injective hi
+    exact hj
+  simp only [anon, ↓reduceIte] at hi
+  obtain ⟨b, _, hi⟩ := bind_eq_ok hi
+  obtain ⟨step, stepRun, hi⟩ := bind_eq_ok hi
+  have kept : EnvJournaled (match step with | .inl out => out | .inr out => out.2) snaps := by
+    by_cases held : b = true
+    · simp only [held, ↓reduceIte] at stepRun
+      cases Result.ok_injective stepRun
+      exact hj
+    · simp only [held, ↓reduceIte] at stepRun
+      obtain ⟨path, choosePath, stepRun⟩ := bind_eq_ok stepRun
+      have pathKept : EnvJournaled (match path with | .inl m => { ev with decls := m } | .inr out => out.2) snaps := by
+        by_cases noWrites : core.option.Option.is_none ev.written = true
+        · simp only [noWrites, ↓reduceIte] at choosePath
+          obtain ⟨⟨o, back⟩, getMut, choosePath⟩ := bind_eq_ok choosePath
+          rcases arcGetMutLaw ev.decls o back getMut with ⟨rfl, restore⟩ | ⟨rfl, restore⟩
+          · cases Result.ok_injective choosePath
+            exact hj.congr restore rfl rfl rfl rfl
+          · obtain ⟨⟨inserted, m⟩, insertRun, choosePath⟩ := bind_eq_ok choosePath
+            have h := journaled_insert_if_absent lawfulKey_u32 hj.1 insertRun
+            have journal : EnvJournaled { ev with decls := back (some m) } snaps := by
+              obtain ⟨_, flat, names, nameFlat, intern, internFlat, chain⟩ := hj
+              refine ⟨?_, ?_, names, nameFlat, intern, internFlat, ?_⟩
+              · rw [show ({ ev with decls := back (some m) } : env.Environment).decls = m from restore m]
+                exact h.1
+              · intro snap mem
+                change snap.decls.flat = (back (some m)).flat
+                rw [restore, h.2]
+                exact flat snap mem
+              · exact pairwise_snoc_replace chain rfl rfl
+            unwind choosePath
+            all_goals
+              cases Result.ok_injective choosePath
+              exact journal.congr rfl rfl rfl rfl rfl
+        · simp only [noWrites, ↓reduceIte] at choosePath
+          cases Result.ok_injective choosePath
+          exact hj
+      cases path <;> (cases Result.ok_injective stepRun; exact pathKept)
+  cases step with
+  | inr out =>
+    obtain ⟨_, _⟩ := out
+    cases Result.ok_injective hi
+    exact kept
+  | inl out =>
+    simp only [lift, alloc.sync.Arc.deref, bind_ok] at hi
+    obtain ⟨present, _, hi⟩ := bind_eq_ok hi
+    cases present
+    · simp only [Bool.false_eq_true, ↓reduceIte] at hi
+      obtain ⟨ev2, put, hi⟩ := bind_eq_ok hi
+      cases Result.ok_injective hi
+      exact env_put_journaled (kept.congr rfl rfl rfl rfl rfl) put
+    · simp only [↓reduceIte] at hi
+      unwind hi
+      cases Result.ok_injective hi
+      exact kept
+
+/-- `inductive::replace` keeps the environment's journal. -/
 theorem inductive_replace_journaled {inp out : parse.Input} {d : env.Decl} {snaps : List env.Environment}
     (hj : EnvJournaled inp.env snaps) (h : inductive.replace inp d = Result.ok out) : EnvJournaled out.env snaps := by
-  sorry
+  unfold inductive.replace at h
+  simp only [lift, alloc.sync.Arc.new, bind_ok] at h
+  obtain ⟨ev, put, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact env_put_journaled hj put
 
 /-- `Environment::replace_view_declaration` (`env.rs:651-656`) keeps the environment's journal. -/
 theorem replace_view_declaration_journaled (hArc : ArcGetMutLaw) {ev ev' : env.Environment}
@@ -983,13 +1452,85 @@ theorem arena_reserve_eq (hArc : ArcGetMutLaw) {α : Type} {a a' : verified_aren
         · exact (Result.ok_injective h3).symm
     · exact (Result.ok_injective h1).symm
 
-/-- `Environment::reserve_for_export` (`env.rs:317-328`) only reserves capacity: it keeps the
-environment's journal. -/
+private theorem decls_reserve_kept {ev : env.Environment} {m m' : storage.Map U32 (alloc.sync.Arc env.Decl)}
+    {back : storage.Map U32 (alloc.sync.Arc env.Decl) → env.Environment} {n : Usize}
+    (read : env.Environment.decls_mut ev = .ok (m, back))
+    (run : storage.Map.reserve U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash m n = .ok m')
+    {snaps} (hj : EnvJournaled ev snaps) : EnvJournaled (back m') snaps := by
+  obtain ⟨rfl⟩ := map_reserve_eq run
+  obtain ⟨hm, hd, _, hn, hmap, hk, hi⟩ := decls_mut_back read m
+  exact hj.congr (hd.trans hm) hmap hi hn hk
+
+private theorem enable_compact_journaled {ev ev' : env.Environment} {n : Usize}
+    (hj : EnvJournaled ev ([] : List _)) (h : env.Environment.enable_compact_name_intern ev n = .ok ev') :
+    EnvJournaled ev' ([] : List _) := by
+  unfold env.Environment.enable_compact_name_intern at h
+  unwind h
+  all_goals
+    first
+    | cases Result.ok_injective h; exact hj
+    | cases Result.ok_injective h
+      refine ⟨hj.1, by simp, hj.2.2.1, by simp, ?_, by simp, List.pairwise_singleton _ _⟩
+      exact (journaled_none (map_default_undo (by assumption))).mpr rfl
+
+/-- `Environment::reserve_for_export` (`env.rs:410-426`) keeps the environment's journal whenever
+`track = true` (which only reserves capacity) or no checkpoint is open (`snaps = []`, since
+`track = false` may enable compact interning and reset `name_intern` to a fresh map). -/
 theorem reserve_for_export_journaled (hArc : ArcGetMutLaw) {ev ev' : env.Environment} {nodes : Usize}
     {snaps : List env.Environment} (hj : EnvJournaled ev snaps)
-    {track : Bool} (h : env.Environment.reserve_for_export ev nodes track = Result.ok ev') : EnvJournaled ev' snaps := by
-  sorry
+    {track : Bool} (htrack : track = true ∨ snaps = [])
+    (h : env.Environment.reserve_for_export ev nodes track = Result.ok ev') : EnvJournaled ev' snaps := by
+  unfold env.Environment.reserve_for_export at h
+  peel h as ⟨len, _hl⟩
+  by_cases enough : len > 1#usize
+  · rw [ite_eq_left enough] at h
+    cases Result.ok_injective h
+    exact hj
+  rw [ite_eq_right enough] at h
+  simp only [alloc.sync.Arc.deref] at h
+  peel h as ⟨numDecls, _hd⟩
+  by_cases present : numDecls > 0#usize
+  · rw [ite_eq_left present] at h
+    cases Result.ok_injective h
+    exact hj
+  rw [ite_eq_right present] at h
+  peel h as ⟨estimateNames, _estimateNamesRun⟩
+  peel h as ⟨estimateDecls, _estimateDeclsRun⟩
+  peel h as ⟨names, hrN⟩
+  peel h as ⟨keys, hrK⟩
+  have en := arena_reserve_eq hArc hrN
+  have ek := arena_reserve_eq hArc hrK
+  subst names keys
+  cases track with
+  | true =>
+    simp only [↓reduceIte] at h
+    peel h as ⟨interner, hrI⟩
+    peel h as ⟨nb, hmutN⟩
+    obtain ⟨m, back⟩ := nb
+    peel h as ⟨m', hresN⟩
+    peel h as ⟨db, hmutD⟩
+    obtain ⟨d, backD⟩ := db
+    peel h as ⟨d', hresD⟩
+    cases Result.ok_injective h
+    have hi := map_reserve_eq hrI
+    subst interner
+    have hm := map_reserve_eq hresN
+    obtain ⟨hm0, hback⟩ := name_map_mut_eq hmutN
+    obtain ⟨hmap, hn, hk, hint⟩ := hback m'
+    have he := name_map_mut_decls hmutN m'
+    exact decls_reserve_kept hmutD hresD (hj.congr he (hmap.trans (hm.trans hm0)) hint hn hk)
+  | false =>
+    have none : snaps = ([] : List _) := htrack.resolve_left (by decide)
+    subst snaps
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    peel h as ⟨compact, hcompact⟩
+    peel h as ⟨db, hmutD⟩
+    obtain ⟨d, backD⟩ := db
+    peel h as ⟨d', hresD⟩
+    cases Result.ok_injective h
+    exact decls_reserve_kept hmutD hresD (enable_compact_journaled hj hcompact)
 
+#print axioms env_insert_journaled
 #print axioms inductive_replace_journaled
 #print axioms replace_view_declaration_journaled
 #print axioms verify_recs_loop1_journaled

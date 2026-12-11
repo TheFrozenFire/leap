@@ -25,21 +25,6 @@ namespace Layered.Stateful
 
 /-! ### What the steps keep of the representation -/
 
-/-- What interning and the transaction steps keep of an environment's representation: the ledgers'
-holders, the name arenas' leases, whether the arenas and maps are mapped, the compact interning
-table, the saved-declarations undo depth and the written set. -/
-def EnvBackingKept (ev ev' : env.Environment) : Prop :=
-  ev'.decls_ledger.holders = ev.decls_ledger.holders ∧
-  ev'.names_ledger.holders = ev.names_ledger.holders ∧
-  ev'.names.leases = ev.names.leases ∧ ev'.name_keys.leases = ev.name_keys.leases ∧
-  ev'.names.base.flat.isNone = ev.names.base.flat.isNone ∧
-  ev'.name_keys.base.flat.isNone = ev.name_keys.base.flat.isNone ∧
-  ev'.name_map.flat.isNone = ev.name_map.flat.isNone ∧
-  ev'.name_intern.flat.isNone = ev.name_intern.flat.isNone ∧
-  ev'.decls.flat.isNone = ev.decls.flat.isNone ∧
-  ev'.compact_name_intern = ev.compact_name_intern ∧
-  ev'.saved_decls_undo = ev.saved_decls_undo ∧ ev'.written = ev.written
-
 theorem Unleased.of_backing {s s' : parse.Input} (h : Unleased s) (he : EnvBackingKept s.env s'.env)
     (ht : TermsBackingKept s.t s'.t) : Unleased s' := by
   obtain ⟨e1, e2, e3, e4, -, -, -, -, -, -, e11, -⟩ := he
@@ -50,236 +35,8 @@ theorem Unleased.of_backing {s s' : parse.Input} (h : Unleased s) (he : EnvBacki
     by rw [t5]; exact h9, by rw [t6]; exact h10, by rw [t7]; exact h11, by rw [t15]; exact h12,
     by rw [t16]; exact h13, by rw [t19]; exact h14, by rw [t21]; exact h15, by rw [e11]; exact h16⟩
 
-theorem InputUnpacked.of_backing {s s' : parse.Input} (h : InputUnpacked s)
-    (he : EnvBackingKept s.env s'.env) (ht : TermsBackingKept s.t s'.t) : InputUnpacked s' := by
-  have keep : ∀ {β : Type} {o o' : Option β}, o'.isNone = o.isNone → o = none → o' = none := by
-    intro β o o' he ho
-    subst ho
-    simpa using he
-  obtain ⟨-, -, -, -, e5, e6, e7, e8, e9, -, -, -⟩ := he
-  obtain ⟨-, -, -, -, -, -, -, t8, t9, t10, t11, t12, t13, t14, -, -, -, -, -, t20, -, t22⟩ := ht
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14⟩ := h
-  exact ⟨keep t8 h1, keep t9 h2, keep t10 h3, keep t11 h4, keep t12 h5, keep t13 h6, keep t14 h7,
-    keep t20 h8, keep t22 h9, keep e5 h10, keep e6 h11, keep e7 h12, keep e8 h13, keep e9 h14⟩
-
 
 /-! ### Interning a name component -/
-
-private theorem map_insert_if_absent_flat {K V : Type} {hH : core.hash.Hash K} {hE : core.cmp.Eq K}
-    {hS : storage.StableHash K} {hC : core.clone.Clone K} {P : storage.PageRecord (K × V)}
-    {m m' : storage.Map K V} {k : K} {v : V} {b : Bool}
-    (h : storage.Map.insert_if_absent hH hE hS hC P m k v = Result.ok (b, m')) : m'.flat = m.flat := by
-  unfold storage.Map.insert_if_absent at h
-  obtain ⟨s, hs, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  cases s with
-  | inl _ =>
-    simp only at h
-    obtain ⟨b1, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-    split at h
-    · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h); rfl
-    · obtain ⟨m1, hm1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact map_insert_flat hm1
-  | inr p =>
-    simp only at h
-    cases Result.ok_injective h
-    split at hs
-    · dsimp only at hs
-      split at hs
-      · obtain ⟨⟨e, eb⟩, -, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
-        simp only [Aeneas.Std.uncurry_apply_pair] at hs
-        split at hs
-        · cases Result.ok_injective hs; rfl
-        · obtain ⟨_, -, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
-          cases Result.ok_injective hs; rfl
-      · cases Result.ok_injective hs
-    · cases Result.ok_injective hs
-
-/-- `record_new_name` with every display tracked pushes the key and the display and may rewrite the
-name map (keeping whether it is mapped), its ledger's label and the label counter; the checking
-cache is dropped. -/
-private theorem record_new_name_frame {ev ev' : env.Environment} {n n' : U32} {key : env.NameKey}
-    {display : alloc.sync.Arc Str}
-    (h : env.Environment.record_new_name ev n key display true = Result.ok (n', ev')) :
-    ∃ (names : verified_arena.Arena (alloc.sync.Arc Str)) (keys : verified_arena.Arena env.NameKey)
-      (map : alloc.sync.Arc (storage.Map (alloc.sync.Arc Str) U32)) (ledger : env.MapLedger) (label : U64),
-      ev' = { ev with
-        names := names
-        name_keys := keys
-        name_map := map
-        checking_cache := none
-        names_ledger := ledger
-        last_label := label } ∧
-      names.leases = ev.names.leases ∧ names.base = ev.names.base ∧
-      keys.leases = ev.name_keys.leases ∧ keys.base = ev.name_keys.base ∧
-      map.flat = ev.name_map.flat ∧ ledger.holders = ev.names_ledger.holders := by
-  unfold env.Environment.record_new_name at h
-  obtain ⟨a, ha, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨hal, hab⟩ := arena_push_backing ha
-  try simp only [↓reduceIte, bind_ok] at h
-  obtain ⟨a1, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨a2, ha2, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨ha2l, ha2b⟩ := arena_push_backing ha2
-  obtain ⟨b, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  split at h
-  · obtain ⟨m, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-    obtain ⟨b1, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-    split at h
-    · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨a2, a, ev.name_map, ev.names_ledger, ev.last_label, rfl, ha2l, ha2b, hal, hab, rfl, rfl⟩
-    · obtain ⟨⟨m1, back⟩, hmm, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-      obtain ⟨m2, hm2, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      unfold env.Environment.name_map_mut at hmm
-      obtain ⟨⟨i, i1⟩, -, hmm⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hmm
-      obtain ⟨⟨mm, mb⟩, hmk, hmm⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hmm
-      simp only [alloc.sync.Arc.make_mut] at hmk
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hmk)
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hmm)
-      exact ⟨a2, a, m2, _, i1, rfl, ha2l, ha2b, hal, hab, map_insert_flat hm2, rfl⟩
-  · obtain ⟨⟨o, gb⟩, hgm, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-    rw [alloc.sync.Arc.get_mut.eq_source] at hgm
-    simp only [alloc.sync.Arc.get_mut.source] at hgm
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hgm)
-    try simp only at h
-    obtain ⟨⟨b1, map1⟩, hia, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-    have hmf := map_insert_if_absent_flat hia
-    simp only [Aeneas.Std.uncurry_apply_pair] at h
-    split at h
-    · obtain ⟨⟨i, i1⟩, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨a2, a, map1, _, i1, rfl, ha2l, ha2b, hal, hab, hmf, rfl⟩
-    · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨a2, a, map1, ev.names_ledger, ev.last_label, rfl, ha2l, ha2b, hal, hab, hmf, rfl⟩
-
-/-- `intern_name_in` with every display tracked, at a non-root key: an existing key only rewrites the
-interning map; a fresh one also records the name (`record_new_name_frame`). -/
-private theorem intern_name_in_frame {ev ev' : env.Environment} {key : env.NameKey} {n : U32}
-    {buf buf' : String} (hk : key ≠ .Root)
-    (h : env.Environment.intern_name_in ev key buf true = Result.ok (n, ev', buf')) :
-    ∃ (names : verified_arena.Arena (alloc.sync.Arc Str)) (keys : verified_arena.Arena env.NameKey)
-      (map : alloc.sync.Arc (storage.Map (alloc.sync.Arc Str) U32)) (intern : storage.Map env.NameKey U32)
-      (cache : Option (alloc.sync.Arc env.CheckingCache)) (ledger : env.MapLedger) (label : U64),
-      ev' = { ev with
-        names := names
-        name_keys := keys
-        name_map := map
-        name_intern := intern
-        checking_cache := cache
-        names_ledger := ledger
-        last_label := label } ∧
-      (cache = ev.checking_cache ∨ cache = none) ∧
-      names.leases = ev.names.leases ∧ names.base = ev.names.base ∧
-      keys.leases = ev.name_keys.leases ∧ keys.base = ev.name_keys.base ∧
-      map.flat = ev.name_map.flat ∧ intern.flat = ev.name_intern.flat ∧
-      ledger.holders = ev.names_ledger.holders := by
-  unfold env.Environment.intern_name_in at h
-  obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨nn, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨⟨e, eb⟩, he, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  try simp only [Aeneas.Std.uncurry_apply_pair] at h
-  split at h
-  · rename_i found
-    obtain ⟨-, rfl, -⟩ := (by simpa using (Result.ok_injective h).symm :
-      n = found ∧ ev' = _ ∧ buf' = buf)
-    exact ⟨ev.names, ev.name_keys, ev.name_map, eb (.Occupied found), ev.checking_cache, ev.names_ledger,
-      ev.last_label, rfl, .inl rfl, rfl, rfl, rfl, rfl, rfl, map_entry_occupied_flat he, rfl⟩
-  · rename_i entry
-    obtain ⟨⟨⟨key1, entry1⟩, wkb⟩, hwk, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-    have hkey : key1 = key := by
-      apply map_entry_with_key (hC := nameKey_clone) (he := he) (hwk := hwk)
-    obtain ⟨(s : Sum (String × env.NameKey × alloc.sync.Arc Str) (U32 × env.Environment × String)), hs, h⟩ :=
-      Leap.Refinement.Fixpoint.bind_eq_ok h
-    cases s with
-    | inr t =>
-      cases key1 with
-      | Root => exact absurd hkey.symm hk
-      | Str pre part =>
-        obtain ⟨_, -, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
-        cases Result.ok_injective hs
-      | Num pre i1 =>
-        obtain ⟨_, -, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
-        cases Result.ok_injective hs
-    | inl t =>
-      obtain ⟨buf1, key2, display⟩ := t
-      simp only at h
-      obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-      obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-      obtain ⟨entry2, hins, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-      obtain ⟨⟨found, self1⟩, hrec, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-      obtain ⟨-, rfl, -⟩ := (by simpa using (Result.ok_injective h).symm :
-        n = found ∧ ev' = self1 ∧ buf' = buf1)
-      obtain ⟨names, keys, map, ledger, label, rfl, h1, h2, h3, h4, h5, h6⟩ := record_new_name_frame hrec
-      exact ⟨names, keys, map, _, none, ledger, label, rfl, .inr rfl, h1, h2, h3, h4, h5,
-        map_entry_vacant_flat he hwk hins, h6⟩
-
-/-- `Environment::str_name` (`env.rs:539-542`) without a compact interning table changes only the
-name tables, the checking cache (kept or dropped), the name map's ledger and the label counter. -/
-theorem str_name_frame {ev ev' : env.Environment} {pre n : U32} {part : Str}
-    (hc : ev.compact_name_intern = none) (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) :
-    ∃ (names : verified_arena.Arena (alloc.sync.Arc Str)) (keys : verified_arena.Arena env.NameKey)
-      (map : alloc.sync.Arc (storage.Map (alloc.sync.Arc Str) U32)) (intern : storage.Map env.NameKey U32)
-      (cache : Option (alloc.sync.Arc env.CheckingCache)) (ledger : env.MapLedger) (label : U64),
-      ev' = { ev with
-        names := names
-        name_keys := keys
-        name_map := map
-        name_intern := intern
-        checking_cache := cache
-        names_ledger := ledger
-        last_label := label } ∧
-      (cache = ev.checking_cache ∨ cache = none) ∧ EnvBackingKept ev ev' := by
-  have hev : ({ ev with compact_name_intern := none } : env.Environment) = ev := by
-    cases ev
-    cases hc
-    rfl
-  unfold env.Environment.str_name at h
-  obtain ⟨buf, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨⟨i, ev1, buf'⟩, hin, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-  unfold env.Environment.str_name_in at hin
-  rw [hc] at hin
-  simp only [core.option.Option.as_mut, bind_ok, Aeneas.Std.uncurry_apply_pair] at hin
-  obtain ⟨a, -, hin⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hin
-  rw [hev] at hin
-  obtain ⟨names, keys, map, intern, cache, ledger, label, rfl, hcache, h1, h2, h3, h4, h5, h6, h7⟩ :=
-    intern_name_in_frame (fun hr => by cases hr) hin
-  refine ⟨names, keys, map, intern, cache, ledger, label, rfl, hcache, rfl, h7, h1, h3,
-    by rw [h2], by rw [h4], by rw [h5], by rw [h6], rfl, rfl, rfl, rfl⟩
-
-/-- `Environment::num_name` (`env.rs`) without a compact interning table changes only the name
-tables, the checking cache (kept or dropped), the name map's ledger and the label counter. -/
-theorem num_name_frame {ev ev' : env.Environment} {pre n : U32} {num : num_bigint.biguint.BigUint}
-    (hc : ev.compact_name_intern = none) (h : env.Environment.num_name ev pre num = Result.ok (n, ev')) :
-    ∃ (names : verified_arena.Arena (alloc.sync.Arc Str)) (keys : verified_arena.Arena env.NameKey)
-      (map : alloc.sync.Arc (storage.Map (alloc.sync.Arc Str) U32)) (intern : storage.Map env.NameKey U32)
-      (cache : Option (alloc.sync.Arc env.CheckingCache)) (ledger : env.MapLedger) (label : U64),
-      ev' = { ev with
-        names := names
-        name_keys := keys
-        name_map := map
-        name_intern := intern
-        checking_cache := cache
-        names_ledger := ledger
-        last_label := label } ∧
-      (cache = ev.checking_cache ∨ cache = none) ∧ EnvBackingKept ev ev' := by
-  have hev : ({ ev with compact_name_intern := none } : env.Environment) = ev := by
-    cases ev
-    cases hc
-    rfl
-  unfold env.Environment.num_name at h
-  obtain ⟨buf, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨⟨i, ev1, buf'⟩, hin, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-  unfold env.Environment.num_name_in at hin
-  rw [hc] at hin
-  simp only [core.option.Option.as_mut, bind_ok, Aeneas.Std.uncurry_apply_pair] at hin
-  rw [hev] at hin
-  obtain ⟨names, keys, map, intern, cache, ledger, label, rfl, hcache, h1, h2, h3, h4, h5, h6, h7⟩ :=
-    intern_name_in_frame (fun hr => by cases hr) hin
-  refine ⟨names, keys, map, intern, cache, ledger, label, rfl, hcache, rfl, h7, h1, h3,
-    by rw [h2], by rw [h4], by rw [h5], by rw [h6], rfl, rfl, rfl, rfl⟩
 
 /-- A `contains_key` hit on the name map is a name `nameGet` finds. -/
 private theorem nameGet_of_contains {ev : env.Environment} {q : alloc.sync.Arc Str}
@@ -732,9 +489,10 @@ private theorem intern_name_in_keys {ev ev' : env.Environment} {key : env.NameKe
         | str hc _ _ => exact ⟨_, hc⟩
         | num hc _ => exact ⟨_, hc⟩
       obtain ⟨k, hk'⟩ := hk'
-      rcases hshape _ _ hk' with ho | ⟨-, -, -, d, m, hd', hm⟩
+      rcases hshape _ _ hk' with ho | ⟨-, -, -, d, hd', hm'⟩
       · exact absurd (hnt.2.1.some_lt ho) hold
-      · rw [hd'] at hq
+      · obtain ⟨m, hm⟩ := hm' rfl
+        rw [hd'] at hq
         cases hq
         have hmn := spelling_of_mapped hnt' hsp hd hd' hm
         subst hmn
@@ -805,7 +563,7 @@ private theorem interner_insert_backing {K V : Type} {hH : core.hash.Hash K} {hE
 
 /-- Interning a level keeps the level arena's leases and base, and the interner's leases and
 whether its base is mapped. -/
-private theorem level_intern_backing {a a' : verified_arena.Arena level_ast.Univ}
+theorem level_intern_backing {a a' : verified_arena.Arena level_ast.Univ}
     {m m' : verified_interner.Interner level_ast.Univ U32} {n : level_ast.Univ} {o : Option U32}
     (h : verified_level_store.intern a m n = Result.ok (o, a', m')) :
     a'.leases = a.leases ∧ a'.base = a.base ∧ m'.leases = m.leases ∧

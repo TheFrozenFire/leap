@@ -100,7 +100,7 @@ theorem SpellTrack.rowsPresent {e0 e : env.Environment} {rows0 rows rows' : U32 
 cache clean. -/
 theorem SpellTrack.cached {cap inp : parse.Input} {rows0 rows : U32 → Option env.Decl}
     (T : SpellTrack cap.env inp.env rows0 rows) (hr0 : EnvRows cap.env rows0) (hr : EnvRows inp.env rows)
-    (cache : CachedContextOK cap) (unpacked : cap.env.name_map.flat = none)
+    (cache : CachedContextOK cap) (nameMap : NameMapTotal cap.env)
     (hctx : inp.context = cap.context) (hv : inp.views = cap.views) (hgen : inp.generations = cap.generations) :
     CachedContextOK inp := by
   obtain ⟨hres, hlive, hle, hspell⟩ := cache
@@ -108,7 +108,7 @@ theorem SpellTrack.cached {cap inp : parse.Input} {rows0 rows : U32 → Option e
     fun text hst o ho => ?_⟩
   · rw [hctx, resolve_nonlive_env hlive]
     exact hres i text o ht (by rw [← hctx]; exact hk)
-  · obtain ⟨o', hn0⟩ := nameGet_total unpacked text
+  · obtain ⟨o', hn0⟩ := nameMap text
     have hn : nameGet inp.env text = Result.ok o' := (T.names text hst).trans hn0
     have hsp : parse.views.Input.spelling inp text = parse.views.Input.spelling cap text := by
       rw [spelling_rows hr hn, spelling_rows hr0 hn0]
@@ -126,24 +126,24 @@ wrote tracked rows. -/
 structure CacheTrack (cap inp : parse.Input) : Prop where
   cache : CachedContextOK cap
   route : SpellingRouteTotal cap
-  unpacked : cap.env.name_map.flat = none
+  capturedTotal : NameMapTotal cap.env
   track : ∃ rows0 rows, EnvRows cap.env rows0 ∧ EnvRows inp.env rows ∧ SpellTrack cap.env inp.env rows0 rows
   tables : NameTablesOK inp.env
-  flat : inp.env.name_map.flat = none
+  total : NameMapTotal inp.env
   context : inp.context = cap.context
   views : inp.views = cap.views
   generations : inp.generations = cap.generations
 
 theorem CacheTrack.cached {cap inp : parse.Input} (T : CacheTrack cap inp) : CachedContextOK inp := by
   obtain ⟨rows0, rows, hr0, hr, S⟩ := T.track
-  exact S.cached hr0 hr T.cache T.unpacked T.context T.views T.generations
+  exact S.cached hr0 hr T.cache T.capturedTotal T.context T.views T.generations
 
 /-- A fresh capture starts a track at itself. -/
 theorem CacheTrack.start {inp : parse.Input} {rows : U32 → Option env.Decl} (cache : CachedContextOK inp)
     (route : SpellingRouteTotal inp)
-    (unpacked : inp.env.name_map.flat = none) (hr : EnvRows inp.env rows) (hnt : NameTablesOK inp.env) :
+    (total : NameMapTotal inp.env) (hr : EnvRows inp.env rows) (hnt : NameTablesOK inp.env) :
     CacheTrack inp inp :=
-  ⟨cache, route, unpacked, ⟨rows, rows, hr, hr, SpellTrack.refl _ _⟩, hnt, unpacked, rfl, rfl, rfl⟩
+  ⟨cache, route, total, ⟨rows, rows, hr, hr, SpellTrack.refl _ _⟩, hnt, total, rfl, rfl, rfl⟩
 
 /-- Refreshing the context of a tracked input starts a track at its output. -/
 theorem CacheTrack.refresh {cap inp out : parse.Input} {force : Bool} (T : CacheTrack cap inp)
@@ -155,29 +155,29 @@ theorem CacheTrack.refresh {cap inp out : parse.Input} {force : Bool} (T : Cache
   have hviews : out.views = cap.views := by rw [hout]; exact T.views
   exact CacheTrack.start (inp := out) (rows := rows) hcache
     (SpellingRouteTotal.of_frame T.route hviews (fun text hst => by rw [henv]; exact S.names text hst))
-    (by rw [henv]; exact T.flat) (by rw [henv]; exact hrw) (by rw [henv]; exact T.tables)
+    (by rw [henv]; exact T.total) (by rw [henv]; exact hrw) (by rw [henv]; exact T.tables)
 /-- A step that keeps the environment and the context fields keeps the track. -/
 theorem CacheTrack.congr {cap inp inp' : parse.Input} (T : CacheTrack cap inp) (he : inp'.env = inp.env)
     (hc : inp'.context = inp.context) (hv : inp'.views = inp.views) (hg : inp'.generations = inp.generations) :
     CacheTrack cap inp' := by
   obtain ⟨rows0, rows, hr0, hrw, S⟩ := T.track
-  refine ⟨T.cache, T.route, T.unpacked, ⟨rows0, rows, hr0, ?_, ?_⟩, ?_, ?_,
+  refine ⟨T.cache, T.route, T.capturedTotal, ⟨rows0, rows, hr0, ?_, ?_⟩, ?_, ?_,
     hc.trans T.context, hv.trans T.views, hg.trans T.generations⟩
   · rw [he]; exact hrw
   · rw [he]; exact S
   · rw [he]; exact T.tables
-  · rw [he]; exact T.flat
+  · rw [he]; exact T.total
 /-- Writing a row whose name is not a spelling keeps the track; a spelling row goes through `CacheTrack.refresh`. -/
 theorem CacheTrack.insert {cap inp : parse.Input} {d : env.Decl} {e : env.Environment} (T : CacheTrack cap inp)
     (hns : synthetic.is_spelling inp.env d.name = Result.ok false)
     (hi : env.Environment.insert inp.env d = Result.ok (.Ok (), e)) : CacheTrack cap { inp with env := e } := by
   obtain ⟨rows0, rows, hr0, hrw, S⟩ := T.track
   obtain ⟨-, hrw', hn, hm, hk, hint⟩ := env_insert_rows hrw hi
-  refine ⟨T.cache, T.route, T.unpacked, ⟨rows0, _, hr0, hrw', S.insert hrw T.tables hns hi⟩,
+  refine ⟨T.cache, T.route, T.capturedTotal, ⟨rows0, _, hr0, hrw', S.insert hrw T.tables hns hi⟩,
     T.tables.congr hn hm hk hint, ?_, T.context, T.views, T.generations⟩
-  change e.name_map.flat = none
+  unfold NameMapTotal nameGet
   rw [hm]
-  exact T.flat
+  exact T.total
 /-- A write of a row whose name is not a spelling, refused or not, keeps the track. -/
 theorem CacheTrack.insertAny {cap inp : parse.Input} {d : env.Decl} {e : env.Environment}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} (T : CacheTrack cap inp)

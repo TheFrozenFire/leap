@@ -9,37 +9,12 @@ import Layered.Nbe.Sound.NatOpEquations
 import Layered.Check.KernelConsistent
 
 /-!
-# `parse.rs` Checking, Batch Settlement, Declaration-Stream & Consistency Soundness
+# Checking-result conclusions and iterator facts for `parse.rs`
 
-Provides four components for the top-level soundness proof chain:
-
-1. **Initial World & Seed `PUnit` Model (§1, wired to `parse.Input.new`):**
-   - `initLogicalWorld`, `initWorld_worldAgreesC`, `emptyWorld_worldAgreesC`, and
-     `input_new_worldAgreesC` proving `WorldAgreesC` for every freshly constructed
-     `parse.Input.new` (accounting for `Universes::default()`'s slot-`0` `Univ::Zero`).
-   - `punitModel : Env.Model.{0} punitEnv` and `punit_model_sound` (`punitEnv.Con` and
-     uninhabitability of `Expr.falseTy`).
-2. **Extracted `parse.rs` Checking, Worker Coverage, Settlement & Recheck (§2, wired to Rust):**
-   - `check_job_ok`, `check_one_ok`, and store-invariant-threaded Metalean soundness
-     `check_job_metalean_sound` (covering both same-generation store retention and cross-generation
-     reset via `store_for_context_inv`),
-     and `check_one_metalean_sound` (covering `Store::clear` / `Store::release_values` budget
-     rewinds).
-   - Worker-side coverage proofs `cover_spec`, `check_positions_{loop_,}ok`,
-     `worker_loop_{loop_,}ok`, `worker_run_ok`, and `worker_entry_ok` (parameterized by a normal
-     return of `catch_worker`, over `std::panic::catch_unwind`, being its closure's return), connecting every reported `covered` interval to `parse.check_one = .Ok ()`.
-   - Batch-settlement proofs `keep_earliest_spec`, `settle_worker_outcome_ok`,
-     `covered_indices_{inner_,outer_,}spec`, `all_true`, `settle_batch_loop_ok`,
-     `settle_batch_ok` (with `inp'` state framing), and cold `recheck_run_{loop_,}ok`.
-3. **Single-Step `WorldAgreesC` Preservation Combinators (§3):**
-   - `const_decl_step_{axiom,opaque,def}_sound`, `quot_decl_step_{type,member}_sound`, and
-     `inductive_block_step_sound` wrapping `worldAgrees_extend_step` + `rowReadsAsC_new_*` /
-     `ctorCoordKind_lift_step` / `reservedBuiltins_lift_step` / `nativeSound_lift_step`.
-4. **Multi-Step Declaration-Stream Combinators & End-Statement Consistency (§4):**
-   - `DeclStreamStep` (carrying `preEq` and `StepOK Entry.SetSupported`), `DeclStream`,
-     `declStream_worldAgreesC`, `declStream_classical_model_exists`, `declStream_consistent`,
-     and `kernel_consistent : Leap.EndStatement.KernelConsistentStmt` (the Metalean model-soundness
-     corollary of `FamilyOK D`; constructing `FamilyOK D` from a full `RustPrefix` is separate).
+`DeclMetaleanSound`, the closed `Metalean` typing and `EnvWF` conclusion of a checked declaration; `all_true`, the
+`Iterator::all` fact the settlement code reads; and the worker side of a flush: a checked job (`check_one_ok`), a
+worker's coverage of its claimed ranges (`cover_spec`, `check_positions_ok`, `worker_loop_ok`, `worker_run_ok`) and the
+settlement of one worker outcome (`keep_earliest_spec`, `settle_worker_outcome_ok`, `retire_snapshot_framing`).
 -/
 
 set_option autoImplicit false
@@ -53,52 +28,6 @@ open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 
 namespace Layered.Check
-
-/-! ### 2. Extracted `parse.rs` Worker, Coverage, and Batch-Settlement Soundness -/
-
-/-- A successful job selects its store at the captured context and checks the declaration there. -/
-theorem check_job_ok {t t' : term.Terms} {env1 : env.Environment}
-    {store store' : nbe.Store} {job : parse.Job}
-    (h : parse.check_job t env1 store job = Result.ok (t', store', .Ok ())) :
-    ∃ selected, nbe.Store.for_context store job.context = Result.ok selected ∧
-      check.check_declaration t env1 job.context selected job.decl job.value job.theorem job.limits =
-        Result.ok (t', store', .Ok ()) := by
-  sorry
-
-/-- An accepted job keeps its result or trims its store and rewinds the terms to the worker's checkpoint. -/
-theorem check_one_budget {t t' : term.Terms} {env1 : env.Environment}
-    {store store' : nbe.Store} {job : parse.Job} {base : term.TermsCheckpoint}
-    {budget budget' : parse.CheckingBudget}
-    (h : parse.check_one t env1 store job base budget = Result.ok ((t', store', .Ok ()), budget')) :
-    ∃ t1 store1,
-      parse.check_job t env1 store job = Result.ok (t1, store1, .Ok ()) ∧
-      ((t' = t1 ∧ store' = store1) ∨
-        ((nbe.Store.release_values store1 = Result.ok store' ∨ nbe.Store.clear store1 = Result.ok store') ∧
-          term.Terms.rewind t1 base = Result.ok t')) := by
-  sorry
-
-/-- `parse::check_one` (`parse.rs:2609-2636`) returns `.Ok ()` only when `parse::check_job`
-returns `.Ok ()` (the post-check memory-budget rewind/release cannot turn an `Err` into `Ok`). -/
-theorem check_one_ok {t t' : term.Terms} {env1 : env.Environment}
-    {store store' : nbe.Store} {job : parse.Job} {base : term.TermsCheckpoint}
-    {budget budget' : parse.CheckingBudget}
-    (h : parse.check_one t env1 store job base budget = Result.ok ((t', store', .Ok ()), budget')) :
-    ∃ t1 store1,
-      parse.check_job t env1 store job = Result.ok (t1, store1, .Ok ()) := by
-  sorry
-
-/-- A worker returns its threaded store on acceptance and the default store on refusal. -/
-def WorkerStorePost (accepted : Prop) (s : nbe.Store) {ε : Type} : core.result.Result Unit ε → Prop
-  | .Ok () => accepted
-  | .Err _ => nbe.Store.Insts.CoreDefaultDefault.default = Result.ok s
-
-/-- A refused check reports the failing job and returns a fresh store, regardless of the budget. -/
-theorem check_one_err_store {t t' : term.Terms} {env1 : env.Environment}
-    {store store' : nbe.Store} {job : parse.Job} {base : term.TermsCheckpoint} {err}
-    {budget budget' : parse.CheckingBudget}
-    (h : parse.check_one t env1 store job base budget = Result.ok ((t', store', .Err err), budget')) :
-    nbe.Store.Insts.CoreDefaultDefault.default = Result.ok store' := by
-  sorry
 
 /-- Closed `Metalean` typing and single-step `EnvWF` soundness conclusion for a checked declaration
 `(d, value, thm)` at world `W` and generation context `g`. -/
@@ -126,6 +55,75 @@ abbrev DeclMetaleanSound (W : World) (g : GenContextC) (d : env.Decl)
           (∀ v₂ : Expr L.ζ L.ps.length 0,
             ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) v v₂ →
             L.E[.nil] ⊢ v' ≡ v₂ : ty'))
+
+/-- Dual of `Iter.any_false`: `StdModel.all` with a stateless predicate answering `true` only on
+elements satisfying `Q` returns `true` only when every remaining element satisfies `Q`. -/
+theorem all_true {I P T : Type} {it : core.iter.traits.iterator.Iterator I T} {rest : I → List T}
+    (hit : NextPops it.next rest) {pred : core.ops.function.FnMut P T Bool} {Q : T → Prop} {p0 : P}
+    (hq : ∀ x b p', pred.call_mut p0 x = Result.ok (b, p') → p' = p0 ∧ (b = true → Q x)) :
+    ∀ (self : I) (p : P) (r : I), StdModel.all it pred self p = Result.ok (true, r) → p = p0 →
+      ∀ x ∈ rest self, Q x := by
+  partial_induct StdModel.all
+  intro loop ih self p r h hp x hx
+  subst hp
+  beta_reduce at h
+  obtain ⟨⟨item, self1⟩, hn, h⟩ := bind_eq_ok h
+  obtain ⟨ho, hrest⟩ := hit _ _ _ hn
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases hr : rest self with
+  | nil => rw [hr] at hx; cases hx
+  | cons y ys =>
+    rw [hr] at ho hrest hx
+    simp only [List.head?_cons] at ho
+    subst ho
+    simp only [List.tail_cons] at hrest
+    dsimp only at h
+    obtain ⟨⟨keep, p1⟩, hk, h⟩ := bind_eq_ok h
+    obtain ⟨rfl, hQ⟩ := hq y keep p1 hk
+    cases keep with
+    | false => simp [Aeneas.Std.uncurry_apply_pair] at h
+    | true =>
+      simp only [Aeneas.Std.uncurry_apply_pair, ↓reduceIte] at h
+      rcases List.mem_cons.mp hx with rfl | hx
+      · exact hQ rfl
+      · exact ih _ _ _ h rfl x (by rw [hrest]; exact hx)
+
+/-- An accepted job keeps its result or trims its store and rewinds the terms to the worker's checkpoint. -/
+theorem check_one_budget {t t' : term.Terms} {env1 : env.Environment}
+    {store store' : nbe.Store} {job : parse.Job} {base : term.TermsCheckpoint}
+    {budget budget' : parse.CheckingBudget}
+    (h : parse.check_one t env1 store job base budget = Result.ok ((t', store', .Ok ()), budget')) :
+    ∃ t1 store1,
+      parse.check_job t env1 store job = Result.ok (t1, store1, .Ok ()) ∧
+      ((t' = t1 ∧ store' = store1) ∨
+        ((nbe.Store.release_values store1 = Result.ok store' ∨ nbe.Store.clear store1 = Result.ok store') ∧
+          term.Terms.rewind t1 base = Result.ok t')) := by
+  obtain ⟨next, keep, jobRun, exit⟩ := check_one_checkpoint h
+  exact ⟨next, keep, jobRun, exit.imp (fun ⟨terms, storeEq, _⟩ => ⟨terms, storeEq⟩) And.symm⟩
+
+/-- `parse::check_one` (`parse.rs:2609-2636`) returns `.Ok ()` only when `parse::check_job`
+returns `.Ok ()` (the post-check memory-budget rewind/release cannot turn an `Err` into `Ok`). -/
+theorem check_one_ok {t t' : term.Terms} {env1 : env.Environment}
+    {store store' : nbe.Store} {job : parse.Job} {base : term.TermsCheckpoint}
+    {budget budget' : parse.CheckingBudget}
+    (h : parse.check_one t env1 store job base budget = Result.ok ((t', store', .Ok ()), budget')) :
+    ∃ t1 store1,
+      parse.check_job t env1 store job = Result.ok (t1, store1, .Ok ()) := by
+  obtain ⟨t1, store1, run, _⟩ := check_one_budget h
+  exact ⟨t1, store1, run⟩
+
+/-- A worker returns its threaded store on acceptance and the default store on refusal. -/
+def WorkerStorePost (accepted : Prop) (s : nbe.Store) {ε : Type} : core.result.Result Unit ε → Prop
+  | .Ok () => accepted
+  | .Err _ => nbe.Store.Insts.CoreDefaultDefault.default = Result.ok s
+
+/-- A refused check reports the failing job and returns a fresh store, regardless of the budget. -/
+theorem check_one_err_store {t t' : term.Terms} {env1 : env.Environment}
+    {store store' : nbe.Store} {job : parse.Job} {base : term.TermsCheckpoint} {err}
+    {budget budget' : parse.CheckingBudget}
+    (h : parse.check_one t env1 store job base budget = Result.ok ((t', store', .Err err), budget')) :
+    nbe.Store.Insts.CoreDefaultDefault.default = Result.ok store' := by
+  sorry
 
 private theorem vec_push_val' {α : Type} {v v' : alloc.vec.Vec α} {x : α}
     (h : alloc.vec.Vec.push v x = Result.ok v') : v'.val = v.val ++ [x] := by
@@ -241,7 +239,37 @@ theorem check_positions_loop_ok (jobs : Slice parse.Job) (order : Slice Usize)
           order.val[p]? = some orig_idx ∧
           jobs.val[orig_idx.val]? = some job ∧
           parse.check_one t0 env1 st0 job base bud0 = Result.ok ((t1, st1, .Ok ()), bud1)) := by
-  sorry
+  partial_induct parse.check_positions_loop
+  intro loop ih t store covered budget position t' store' res covered' budget' hI h
+  beta_reduce at h
+  split at h
+  · obtain ⟨orig_idx, horig, h⟩ := bind_eq_ok h
+    obtain ⟨job, hjob, h⟩ := bind_eq_ok h
+    obtain ⟨⟨⟨t1, st1, r1⟩, bud1⟩, hco, h⟩ := bind_eq_ok h
+    cases r1 with
+    | Err e =>
+      have hinj := Result.ok_injective h
+      simp only [Prod.mk.injEq] at hinj
+      obtain ⟨-, rfl, rfl, rfl, -⟩ := hinj
+      exact ⟨check_one_err_store hco, fun r p hr hlo hhi => .inl ⟨r, hr, hlo, hhi⟩⟩
+    | Ok u =>
+      cases u
+      obtain ⟨cov1, hcov1, h⟩ := bind_eq_ok h
+      obtain ⟨pos1, _, h⟩ := bind_eq_ok h
+      have hjobEq : jobs.val[orig_idx.val]? = some job := Layered.Nbe.slice_index_usize_eq hjob
+      have hI1 : I t1 st1 := hStep t t1 store st1 job budget bud1 hI (List.mem_of_getElem? hjobEq) hco
+      obtain ⟨hIend, hcovEnd⟩ := ih t1 st1 cov1 bud1 pos1 t' store' res covered' budget' hI1 h
+      refine ⟨hIend, fun r p hr hlo hhi => ?_⟩
+      rcases hcovEnd r p hr hlo hhi with ⟨r1, hr1, hlo1, hhi1⟩ | hchecked
+      · rcases cover_spec hcov1 r1 p hr1 hlo1 hhi1 with rfl | hold
+        · exact .inr ⟨orig_idx, job, t, t1, store, st1, budget, bud1, hI,
+            Layered.Nbe.slice_index_usize_eq horig, hjobEq, hco⟩
+        · exact .inl hold
+      · exact .inr hchecked
+  · have hinj := Result.ok_injective h
+    simp only [Prod.mk.injEq] at hinj
+    obtain ⟨rfl, rfl, rfl, rfl, -⟩ := hinj
+    exact ⟨hI, fun r p hr hlo hhi => .inl ⟨r, hr, hlo, hhi⟩⟩
 
 /-- `parse::check_positions` (`parse.rs:2582-2605`): threads step invariant `I` across all checked
 positions in `range` and certifies every newly covered position `p` in `covered'` passed
@@ -270,7 +298,15 @@ theorem check_positions_ok {t t' : term.Terms} {env1 : env.Environment}
         order.val[p]? = some orig_idx ∧
         jobs.val[orig_idx.val]? = some job ∧
         parse.check_one t0 env1 st0 job base bud0 = Result.ok ((t1, st1, .Ok ()), bud1)) := by
-  sorry
+  unfold parse.check_positions at h
+  rcases range with ⟨st, en⟩
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  obtain ⟨⟨t1, s1, r1, cov1, bud1⟩, hloop, h⟩ := bind_eq_ok h
+  have hinj := Result.ok_injective h
+  simp only [Prod.mk.injEq] at hinj
+  obtain ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩ := hinj
+  exact check_positions_loop_ok jobs order env1 base en I hStep t store covered budget st
+    t1 s1 r1 cov1 bud1 hI hloop
 
 /-- `parse::worker_loop` loop (`parse.rs:2503-2512`): threads step invariant `I` across all claimed
 ranges and certifies every newly covered position `p` in `covered'` passed `parse::check_one` with
@@ -301,7 +337,44 @@ theorem worker_loop_loop_ok {T0 : Type} (RangesInst : parse.Ranges T0)
           order.val[p]? = some orig_idx ∧
           jobs.val[orig_idx.val]? = some job ∧
           parse.check_one t0 env1 st0 job base bud0 = Result.ok ((t1, st1, .Ok ()), bud1)) := by
-  sorry
+  partial_induct parse.worker_loop_loop
+  intro loop ih ranges terms store progress covered terms' store' res ranges' progress' covered'
+    hI h
+  beta_reduce at h
+  obtain ⟨⟨o, ranges1⟩, _, h⟩ := bind_eq_ok h
+  cases o with
+  | none =>
+    have hinj := Result.ok_injective h
+    simp only [Prod.mk.injEq] at hinj
+    obtain ⟨rfl, rfl, rfl, -, -, rfl⟩ := hinj
+    exact ⟨hI, fun r p hr hlo hhi => .inl ⟨r, hr, hlo, hhi⟩⟩
+  | some range =>
+    rcases range with ⟨i, j⟩
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    obtain ⟨i1, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨⟨t1, st1, r1⟩, cov1, cb⟩, hcp, h⟩ := bind_eq_ok h
+    obtain ⟨hI1_ok, hcov1⟩ := check_positions_ok I hStep hI hcp
+    obtain ⟨b, hb, h⟩ := bind_eq_ok h
+    cases b with
+    | true =>
+      simp only [↓reduceIte] at h
+      have hinj := Result.ok_injective h
+      simp only [Prod.mk.injEq] at hinj
+      obtain ⟨rfl, rfl, rfl, -, -, rfl⟩ := hinj
+      exact ⟨hI1_ok, hcov1⟩
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      have hr1Ok : r1 = .Ok () := by
+        cases r1 with
+        | Err _ => simp [core.result.Result.is_err] at hb
+        | Ok u => cases u; rfl
+      have hI1 : I t1 st1 := by simpa only [hr1Ok, WorkerStorePost] using hI1_ok
+      obtain ⟨hIend, hcovEnd⟩ := ih ranges1 t1 st1 { «at» := i1, budget := cb } cov1
+        terms' store' res ranges' progress' covered' hI1 h
+      refine ⟨hIend, fun r p hr hlo hhi => ?_⟩
+      rcases hcovEnd r p hr hlo hhi with ⟨r1, hr1, hlo1, hhi1⟩ | hchecked
+      · exact hcov1 r1 p hr1 hlo1 hhi1
+      · exact .inr hchecked
 
 /-- `parse::worker_loop` (`parse.rs:2492-2512`): threads step invariant `I` and certifies every
 newly covered position `p` in `covered'` passed `parse::check_one` with `.Ok ()` on
@@ -331,7 +404,13 @@ theorem worker_loop_ok {T0 : Type} (RangesInst : parse.Ranges T0)
         order.val[p]? = some orig_idx ∧
         jobs.val[orig_idx.val]? = some job ∧
         parse.check_one t0 env1 st0 job base bud0 = Result.ok ((t1, st1, .Ok ()), bud1)) := by
-  sorry
+  unfold parse.worker_loop at h
+  obtain ⟨⟨t1, s1, r1, rg1, p1, cov1⟩, hloop, h⟩ := bind_eq_ok h
+  have hinj := Result.ok_injective h
+  simp only [Prod.mk.injEq] at hinj
+  obtain ⟨⟨rfl, rfl, rfl⟩, rfl, rfl, rfl⟩ := hinj
+  exact worker_loop_loop_ok RangesInst jobs order env1 base I hStep ranges terms store progress
+    covered t1 s1 r1 rg1 p1 cov1 hI hloop
 
 /-- `parse::worker_run` (`parse.rs:2538-2555`): starts from an empty `covered` vector and threads
 step invariant `I` from `(state.terms, state.store)`, so EVERY position `p` inside any interval
@@ -369,42 +448,6 @@ theorem worker_run_ok {R : Type} (RangesInst : parse.Ranges R)
   rcases hcov r p hr hlo hhi with ⟨r0, hr0, _, _⟩ | hchecked
   · simp [alloc.vec.Vec.new] at hr0
   · exact hchecked
-
-/-- `parse::worker_entry` (`parse.rs:2559-2578`): parameterized by `catch_worker` attribution
-(a normal return of `catch_worker`, over `std::panic::catch_unwind`, is its closure's return) and a step invariant `I : term.Terms → nbe.Store → Prop` holding
-at the worker's initial `(terms, store)`. Every position `p` inside any interval `r ∈ covered`
-returned by `worker_entry` passed `parse::check_one` with `.Ok ()` on `jobs[order[p]]` from a state
-`(t0, st0)` satisfying `I t0 st0` (with `term.Terms.checkpoint terms = Result.ok base`). -/
-theorem worker_entry_ok {T0 : Type} (RangesInst : parse.Ranges T0)
-    (hCatch : ∀ {S O R F : Type} (inst : core.ops.function.FnOnce F (S × O) (R × O))
-      (s : S) (o o' : O) (f : F) (r : R),
-      parse.catch_worker inst s o f = Result.ok (.Ok r, o') →
-      inst.call_once f (s, o) = Result.ok (r, o'))
-    {terms : term.Terms} {env1 : env.Environment} {store store' : nbe.Store}
-    {jobs : Slice parse.Job} {order : Slice Usize} {ranges : T0} {budgets : Usize × Usize}
-    {res : core.result.Result Unit (Usize × (error_ast.Error error.Diagnostic))}
-    {lr pan okFlag : Bool} {covered : alloc.vec.Vec (Usize × Usize)}
-    (I : term.Terms → nbe.Store → Prop)
-    (hI : I terms store)
-    (hStep : ∀ (base : term.TermsCheckpoint), term.Terms.checkpoint terms = Result.ok base →
-      ∀ (t0 t1 : term.Terms) (st0 st1 : nbe.Store) (job : parse.Job)
-        (bud0 bud1 : parse.CheckingBudget),
-        I t0 st0 → job ∈ jobs.val →
-        parse.check_one t0 env1 st0 job base bud0 = Result.ok ((t1, st1, .Ok ()), bud1) →
-        I t1 st1)
-    (h : parse.worker_entry RangesInst terms env1 store jobs order ranges budgets =
-      Result.ok ((res, store', lr, pan, covered), okFlag)) :
-    WorkerStorePost (∃ t, I t store') store' res ∧
-    ∀ (r : Usize × Usize) (p : Nat),
-      r ∈ covered.val → r.1.val ≤ p → p < r.2.val →
-      ∃ (base : term.TermsCheckpoint) (orig_idx : Usize) (job : parse.Job)
-        (t0 t1 : term.Terms) (st0 st1 : nbe.Store) (bud0 bud1 : parse.CheckingBudget),
-        I t0 st0 ∧
-        term.Terms.checkpoint terms = Result.ok base ∧
-        order.val[p]? = some orig_idx ∧
-        jobs.val[orig_idx.val]? = some job ∧
-        parse.check_one t0 env1 st0 job base bud0 = Result.ok ((t1, st1, .Ok ()), bud1) := by
-  sorry
 
 /-- `parse::keep_earliest` (`parse.rs:2407-2411`) never drops a failure: its output is always
 `some best` with `best.1.val ≤ failure.1.val` (and `≤ s.1.val` if `slot = some s`). -/
@@ -472,131 +515,6 @@ theorem settle_worker_outcome_ok
       simp only [bind_ok] at h
       cases Result.ok_injective h
 
-/-- Inner loop of `parse::covered_indices` (`parse.rs`): when it runs to the end of its range it preserves the
-slice length, keeps previously `true` entries `true`, and marks `seen[idx] = true` iff `idx` was already `true` or
-occurs in `sliceRest iter`. -/
-theorem covered_indices_inner_spec :
-    ∀ (iter : core.slice.iter.Iter Usize) (seen : Slice Bool) (count start end_ : Usize)
-      (ranges : core.slice.iter.Iter (Usize × Usize)) (start1 end1 : Usize) (seen' : Slice Bool)
-      (sl : Slice Usize) (count' : Usize),
-      parse.covered_indices_loop0_loop0 iter seen count start end_ ranges start1 end1 sl =
-        Result.ok (Sum.inl (seen', count')) →
-      seen'.val.length = seen.val.length ∧
-      (∀ idx : Nat, seen'.val[idx]? = some true ↔
-        seen.val[idx]? = some true ∨
-        (idx < seen.val.length ∧ ∃ u ∈ sliceRest iter, u.val = idx)) := by
-  sorry
-
-/-- Slice range indexing `order[start..end]` yields `order.val.extract start.val end_.val`. -/
-private theorem slice_index_range_val {α : Type} {order s : Slice α} {start end_ : Usize}
-    (h : core.slice.index.Slice.index (core.slice.index.SliceIndexRangeUsizeSlice α)
-      order { start := start, «end» := end_ } = Result.ok s) :
-    start.val ≤ end_.val ∧ end_.val ≤ order.val.length ∧
-      s.val = (order.val.drop start.val).take (end_.val - start.val) := by
-  unfold core.slice.index.Slice.index core.slice.index.SliceIndexRangeUsizeSlice
-    core.slice.index.SliceIndexRangeUsizeSlice.index at h
-  dsimp only at h
-  split at h
-  · rename_i hle
-    cases Result.ok_injective h
-    refine ⟨hle.1, hle.2, ?_⟩
-    simp [List.slice, List.take_drop]
-  · simp at h
-
-/-- Outer loop of `parse::covered_indices` (`parse.rs:2641-2650`): when returning a count, every
-entry marked `true` in `seen'` was either already `true` in `seen` or equals `order[p]` for some
-range `(start, end_) ∈ sliceRest iter` with `start ≤ p < end_ ≤ order.length`. -/
-theorem covered_indices_outer_spec (order : Slice Usize) :
-    ∀ (iter : core.slice.iter.Iter (Usize × Usize)) (seen seen' : Slice Bool) (count : Usize) (count' : Usize),
-      parse.covered_indices_loop0 order iter seen count = Result.ok (some count', seen') →
-      seen'.val.length = seen.val.length ∧
-      (∀ idx : Nat, seen'.val[idx]? = some true ↔
-        seen.val[idx]? = some true ∨
-        (idx < seen.val.length ∧
-          ∃ r ∈ sliceRest iter,
-            r.1.val ≤ r.2.val ∧ r.2.val ≤ order.val.length ∧
-            ∃ p, r.1.val ≤ p ∧ p < r.2.val ∧
-              ∃ u, order.val[p]? = some u ∧ u.val = idx)) := by
-  sorry
-
-/-- `parse::covered_indices` (`parse.rs:2640-2650`) returning a count characterizes `seen'`
-exactly in terms of `seen` and the worker-covered ranges in `covered`. -/
-theorem covered_indices_spec {order : Slice Usize} {covered : Slice (Usize × Usize)}
-    {seen seen' : Slice Bool}
-    {count : Usize} (h : parse.covered_indices order covered seen = Result.ok (some count, seen')) :
-    seen'.val.length = seen.val.length ∧
-    (∀ idx : Nat, seen'.val[idx]? = some true ↔
-      seen.val[idx]? = some true ∨
-      (idx < seen.val.length ∧
-        ∃ r ∈ covered.val,
-          r.1.val ≤ r.2.val ∧ r.2.val ≤ order.val.length ∧
-          ∃ p, r.1.val ≤ p ∧ p < r.2.val ∧
-            ∃ u, order.val[p]? = some u ∧ u.val = idx)) := by
-  sorry
-
-/-- Dual of `Iter.any_false`: `StdModel.all` with a stateless predicate answering `true` only on
-elements satisfying `Q` returns `true` only when every remaining element satisfies `Q`. -/
-theorem all_true {I P T : Type} {it : core.iter.traits.iterator.Iterator I T} {rest : I → List T}
-    (hit : NextPops it.next rest) {pred : core.ops.function.FnMut P T Bool} {Q : T → Prop} {p0 : P}
-    (hq : ∀ x b p', pred.call_mut p0 x = Result.ok (b, p') → p' = p0 ∧ (b = true → Q x)) :
-    ∀ (self : I) (p : P) (r : I), StdModel.all it pred self p = Result.ok (true, r) → p = p0 →
-      ∀ x ∈ rest self, Q x := by
-  partial_induct StdModel.all
-  intro loop ih self p r h hp x hx
-  subst hp
-  beta_reduce at h
-  obtain ⟨⟨item, self1⟩, hn, h⟩ := bind_eq_ok h
-  obtain ⟨ho, hrest⟩ := hit _ _ _ hn
-  simp only [Aeneas.Std.uncurry_apply_pair] at h
-  cases hr : rest self with
-  | nil => rw [hr] at hx; cases hx
-  | cons y ys =>
-    rw [hr] at ho hrest hx
-    simp only [List.head?_cons] at ho
-    subst ho
-    simp only [List.tail_cons] at hrest
-    dsimp only at h
-    obtain ⟨⟨keep, p1⟩, hk, h⟩ := bind_eq_ok h
-    obtain ⟨rfl, hQ⟩ := hq y keep p1 hk
-    cases keep with
-    | false => simp [Aeneas.Std.uncurry_apply_pair] at h
-    | true =>
-      simp only [Aeneas.Std.uncurry_apply_pair, ↓reduceIte] at h
-      rcases List.mem_cons.mp hx with rfl | hx
-      · exact hQ rfl
-      · exact ih _ _ _ h rfl x (by rw [hrest]; exact hx)
-
-/-- `parse::Input::settle_batch` loop (`parse.rs:1910-1924`): returning `(earliest = none,
-panic = none)` guarantees that:
-1. every dispatched worker in `iter` returned `.Ok (.Ok (), store, lr, pan, covered)` (zero
-   panics and zero checking errors), and
-2. every index `idx` marked `true` in `seen'` was either already `true` in `seen` or lies in
-   `pb.order[r.1..r.2]` for some dispatched worker's `covered` range whose `Handle.wait` returned
-   `.Ok (.Ok (), ...)`. -/
-theorem settle_batch_loop_ok (batch : parse.Batch) :
-    ∀ (iter : alloc.vec.into_iter.IntoIter parse.Dispatched) (inp : parse.Input)
-      (seen : alloc.vec.Vec Bool) (count : Usize) (coverage : Bool)
-      (earliest panic1 : Option (Usize × (error_ast.Error error.Diagnostic)))
-      (inp' : parse.Input) (seen' : alloc.vec.Vec Bool) (count' : Usize) (coverage' : Bool),
-      parse.Input.settle_batch_loop iter inp batch seen count coverage earliest panic1 =
-        Result.ok (inp', seen', count', coverage', none, none) →
-      earliest = none ∧ panic1 = none ∧
-      seen'.val.length = seen.val.length ∧
-      inp' = { inp with t := inp'.t
-                        large_checking_release := inp'.large_checking_release
-                        stores := inp'.stores } ∧
-      (∀ d ∈ iter.val, ∃ store lr pan covered,
-        parse.checkers.Handle.wait d.handle = Result.ok (.Ok (.Ok (), store, lr, pan, covered))) ∧
-      (∀ idx : Nat, seen'.val[idx]? = some true →
-        seen.val[idx]? = some true ∨
-          ∃ d ∈ iter.val, ∃ store lr pan covered,
-            parse.checkers.Handle.wait d.handle = Result.ok (.Ok (.Ok (), store, lr, pan, covered)) ∧
-            ∃ r ∈ covered.val,
-              r.1.val ≤ r.2.val ∧ r.2.val ≤ batch.order.val.length ∧
-              ∃ p, r.1.val ≤ p ∧ p < r.2.val ∧
-                ∃ u, batch.order.val[p]? = some u ∧ u.val = idx) := by
-  sorry
-
 private theorem retire_snapshot_framing {e e' : env.Environment} {lease : env.SnapshotLease}
     (h : env.Environment.retire_snapshot e lease = Result.ok e') :
     e'.decls = e.decls ∧ e'.name_map = e.name_map ∧ e'.checking_cache = e.checking_cache := by
@@ -607,102 +525,5 @@ private theorem retire_snapshot_framing {e e' : env.Environment} {lease : env.Sn
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
   exact ⟨rfl, rfl, rfl⟩
-
-/-- **Batch settlement soundness (`parse::Input::settle_batch`, `parse.rs`):** whenever `settle_batch` returns
-`.Ok ()` on the workers dispatched for `batch`:
-1. every dispatched worker returned `.Ok (.Ok (), ...)`,
-2. **every job index `idx < batch.jobs.val.length`** was covered by some dispatched worker's `covered` range in
-   `batch.order`, and
-3. `inp'` keeps `jobs`, `transaction_failed`, `views` and `transaction`, and retires `batch.snapshot` on
-   `inp.env` (keeping `env.decls`, `env.name_map` and `env.checking_cache`). -/
-theorem settle_batch_ok {inp inp' : parse.Input} {dispatched : alloc.vec.Vec parse.Dispatched} {batch : parse.Batch}
-    (h : parse.Input.settle_batch inp dispatched batch = Result.ok (.Ok (), inp')) :
-    (∀ d ∈ dispatched.val, ∃ store lr pan covered,
-      parse.checkers.Handle.wait d.handle = Result.ok (.Ok (.Ok (), store, lr, pan, covered))) ∧
-    (∀ idx : Nat, idx < batch.jobs.val.length →
-      ∃ d ∈ dispatched.val, ∃ store lr pan covered,
-        parse.checkers.Handle.wait d.handle = Result.ok (.Ok (.Ok (), store, lr, pan, covered)) ∧
-        ∃ r ∈ covered.val,
-          r.1.val ≤ r.2.val ∧ r.2.val ≤ batch.order.val.length ∧
-          ∃ p, r.1.val ≤ p ∧ p < r.2.val ∧
-            ∃ u, batch.order.val[p]? = some u ∧ u.val = idx) ∧
-    inp'.jobs = inp.jobs ∧
-    inp'.transaction_failed = inp.transaction_failed ∧
-    inp'.views = inp.views ∧
-    inp'.transaction = inp.transaction ∧
-    env.Environment.retire_snapshot inp.env batch.snapshot = Result.ok inp'.env ∧
-    inp'.env.decls = inp.env.decls ∧
-    inp'.env.name_map = inp.env.name_map ∧
-    inp'.env.checking_cache = inp.env.checking_cache := by
-  sorry
-
-/-- `parse::recheck_run` loop (`parse.rs:2666-2680`): threads a step invariant
-`I : term.Terms → nbe.Store → Prop` across rechecked jobs; returning `none` certifies that every
-unseen job index `orig_idx ≤ j < before` was checked by `parse::check_one` with `.Ok ()` from a
-state `(t0, st0)` satisfying `I t0 st0`. -/
-theorem recheck_run_loop_ok (state : parse.RecheckState) (before : Usize) (base : term.TermsCheckpoint)
-    (I : term.Terms → nbe.Store → Prop) :
-    ∀ (t : term.Terms) (s : nbe.Store) (pb : parse.Batch)
-      (progress : parse.Progress) (orig_idx : Usize)
-      (s' : nbe.Store) (progress' : parse.Progress),
-      I t s →
-      (∀ (t0 t1 : term.Terms) (st0 st1 : nbe.Store) (job : parse.Job)
-        (bud0 bud1 : parse.CheckingBudget),
-        I t0 st0 → job ∈ pb.jobs.val →
-        parse.check_one t0 pb.env st0 job base bud0 = Result.ok ((t1, st1, .Ok ()), bud1) →
-        I t1 st1) →
-      parse.recheck_run_loop state t s pb before base progress orig_idx =
-        Result.ok (none, s', progress') →
-      ∀ (j : Nat), orig_idx.val ≤ j → j < before.val →
-        state.seen.val[j]? = some false →
-        ∃ (job : parse.Job) (t0 t1 : term.Terms) (st0 st1 : nbe.Store)
-          (bud0 bud1 : parse.CheckingBudget),
-          I t0 st0 ∧
-          pb.jobs.val[j]? = some job ∧
-          parse.check_one t0 pb.env st0 job base bud0 = Result.ok ((t1, st1, .Ok ()), bud1) := by
-  sorry
-
-/-- `parse::recheck_run` (`parse.rs:2664-2680`): threads step invariant `I` from
-`(state.terms, state.store)`; returning `none` certifies every unseen job `< state.before` passed
-`parse::check_one` with `.Ok ()` from a state `(t0, st0)` satisfying `I t0 st0`. -/
-theorem recheck_run_ok {state : parse.RecheckState} {progress progress' : parse.Progress}
-    {s' : nbe.Store}
-    (I : term.Terms → nbe.Store → Prop)
-    (hI : I state.terms state.store)
-    (hStep : ∀ (t0 t1 : term.Terms) (st0 st1 : nbe.Store) (job : parse.Job)
-      (bud0 bud1 : parse.CheckingBudget),
-      I t0 st0 → job ∈ state.batch.jobs.val →
-      parse.check_one t0 state.batch.env st0 job state.base bud0 = Result.ok ((t1, st1, .Ok ()), bud1) →
-      I t1 st1)
-    (h : parse.recheck_run state progress = Result.ok ((none, s'), progress')) :
-    ∀ (j : Nat), j < state.before.val → state.seen.val[j]? = some false →
-      ∃ (job : parse.Job) (t0 t1 : term.Terms) (st0 st1 : nbe.Store)
-        (bud0 bud1 : parse.CheckingBudget),
-        I t0 st0 ∧
-        state.batch.jobs.val[j]? = some job ∧
-        parse.check_one t0 state.batch.env st0 job state.base bud0 = Result.ok ((t1, st1, .Ok ()), bud1) := by
-  sorry
-
-#print axioms input_new_worldAgreesC
-#print axioms check_job_ok
-#print axioms check_one_ok
-#print axioms cover_spec
-#print axioms check_positions_loop_ok
-#print axioms check_positions_ok
-#print axioms worker_loop_loop_ok
-#print axioms worker_loop_ok
-#print axioms worker_run_ok
-#print axioms worker_entry_ok
-#print axioms keep_earliest_spec
-#print axioms settle_worker_outcome_ok
-#print axioms covered_indices_inner_spec
-#print axioms covered_indices_outer_spec
-#print axioms covered_indices_spec
-#print axioms all_true
-#print axioms settle_batch_loop_ok
-#print axioms settle_batch_ok
-#print axioms recheck_run_loop_ok
-#print axioms recheck_run_ok
-
 
 end Layered.Check

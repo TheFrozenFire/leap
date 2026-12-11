@@ -30,7 +30,6 @@ public import LeapRefinement.Host.ArenaCapacity
 public import LeapRefinement.Host.WorkerEvents
 public import LeapRefinement.Host.WorkerProgram
 public import LeapRefinement.Host.ProcessStart
-public import LeapRefinement.Host.RunSlice
 public import LeapRefinement.EndStatement.ModuleCalls
 public import LeapRefinement.EndStatement.ModulePlans
 public import LeapRefinement.EndStatement.ModuleSources
@@ -57,3 +56,5 @@ public import LeapRefinement.Host.FileRowsControls
 public import LeapRefinement.Statement.PureHost
 public import LeapRefinement.Host.WellBehaved
 public import LeapRefinement.Host.RunDraws
+public import LeapRefinement.Host.RunCells
+public import LeapRefinement.Host.RunBridge

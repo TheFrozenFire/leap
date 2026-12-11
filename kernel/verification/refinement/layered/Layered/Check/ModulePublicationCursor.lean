@@ -2,6 +2,7 @@ import Layered.Check.ModuleDirectory
 import Layered.Check.QuotientPrimitiveFrame
 import Layered.Check.ModuleOwnerTrace
 import Layered.Check.IntoDecl
+import Layered.Check.PackageContext
 
 /-! # The cursor across artifact block publication -/
 
@@ -34,7 +35,15 @@ local macro "reject_publication " h:ident : tactic => `(tactic|
 theorem register_artifact_keeps_view_fields {before after : parse.Input} {key display : U32}
     (call : parse.views.Input.register_artifact_declaration before key display = Result.ok after) :
     moduleViewFields after.views = moduleViewFields before.views := by
-  sorry
+  unfold parse.views.Input.register_artifact_declaration at call
+  obtain ⟨⟨flag, views⟩, registered, call⟩ := bind_eq_ok call
+  simp only [uncurry] at call
+  have hv : after.views = views := by
+    split at call
+    · rw [(refresh_context_progress call).1]
+    · cases Result.ok_injective call; rfl
+  rw [hv]
+  exact (register_view_fields registered).1
 
 private theorem replayed_quotient_publication_frame {input after : parse.Input} {row : env.Decl} {display : U32}
     (call : quotient.check_replayed input row display = Result.ok (.Ok (), after)) :
@@ -132,10 +141,21 @@ private theorem replayed_quotient_publication_frame {input after : parse.Input} 
                 all_goals rw [checkedFrame]
                 all_goals exact ⟨kept, rfl, rfl⟩
 
+/-- Registering an artifact declaration changes only the module views and, when the registration refreshes the
+spelling context, the context and its generation. -/
 theorem register_artifact_keeps_input {before after : parse.Input} {key display : U32}
     (call : parse.views.Input.register_artifact_declaration before key display = Result.ok after) :
-    after = { before with views := after.views } := by
-  sorry
+    after = { before with views := after.views, context := after.context, generations := after.generations } := by
+  unfold parse.views.Input.register_artifact_declaration at call
+  obtain ⟨⟨flag, views⟩, -, call⟩ := bind_eq_ok call
+  simp only [uncurry] at call
+  split at call
+  · have h := (refresh_context_progress call).1
+    have hv : after.views = views := by rw [h]
+    rw [hv]
+    exact h
+  · cases Result.ok_injective call
+    rfl
 
 private theorem partial_registration_outputs {block : BlockReader} {number : U32}
     {reader : Reader} {group partialGroup : Group} {size start index : Usize} :
@@ -176,7 +196,48 @@ private theorem insert_registration_outputs {directory : Directory} {reader : Re
         (∀ out tail, result ≠ .inr (.Ok (), out, tail)) ∧
         (∀ out tail, result = .inl (out, tail) →
           OwnerRegistrations (declarations.val.reverse.map env.Decl.name) input.views out.views ∧ out.t = input.t ∧ queuedWork out = queuedWork input) := by
-  sorry
+  partial_induct parse.artifact.decls.BlockReader.read_block_loop0_loop1
+  intro loop ih declarations input index result call
+  dsimp only at call
+  obtain ⟨⟨item, rest⟩, popped, call⟩ := bind_eq_ok call
+  obtain ⟨remaining, last⟩ := Layered.Check.vec_pop_last popped
+  cases item with
+  | none =>
+    cases Result.ok_injective call
+    have empty := List.getLast?_eq_none_iff.mp last.symm
+    simp only [empty, List.reverse_nil, List.map_nil]
+    exact ⟨rfl, by simp, fun out tail h => by cases h; exact ⟨.nil, rfl, rfl⟩⟩
+  | some row =>
+    obtain ⟨rows, contents⟩ := List.getLast?_eq_some_iff.mp last.symm
+    have restOrder : rest.val = rows := by simp [remaining, contents]
+    obtain ⟨⟨status, inserted⟩, insertedAt, call⟩ := bind_eq_ok call
+    have insertFrame := (insert_decl_frame insertedAt).1
+    cases status with
+    | Err _ =>
+      cases Result.ok_injective call
+      exact ⟨rfl, by simp, by simp⟩
+    | Ok admitted =>
+      cases admitted
+      simp only [lift, bind_ok] at call
+      obtain ⟨_, _, call⟩ := bind_eq_ok call
+      obtain ⟨registeredInput, registered, call⟩ := bind_eq_ok call
+      obtain ⟨cursor, rejected, trace⟩ := ih _ _ _ _ call
+      refine ⟨cursor, rejected, fun out tail accepted => ?_⟩
+      obtain ⟨registrations, terms, work⟩ := trace out tail accepted
+      rw [contents, List.reverse_append, List.reverse_singleton, List.singleton_append, List.map_cons]
+      rw [restOrder] at registrations
+      have returned := register_artifact_keeps_input registered
+      have views : inserted.views = input.views := by rw [insertFrame]
+      have insertedT : inserted.t = input.t := by rw [insertFrame]
+      have insertedJobs : queuedWork inserted = queuedWork input := by
+        change inserted.jobs = input.jobs
+        rw [insertFrame]
+      have nextT : registeredInput.t = inserted.t := by rw [returned]
+      have nextJobs : queuedWork registeredInput = queuedWork inserted := by
+        change _ = inserted.jobs
+        rw [returned]
+      exact ⟨views ▸ OwnerRegistrations.artifact_cons (before := inserted) registered registrations,
+        terms.trans (nextT.trans insertedT), work.trans (nextJobs.trans insertedJobs)⟩
 
 private abbrev PartialNameMap :=
   core.iter.adapters.map.Map (core.slice.iter.Iter env.Decl)
