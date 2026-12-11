@@ -192,7 +192,6 @@ private theorem Derives.eval_node_inf {W : World} {Δ : Ctx} {σ : CEnv} {e : U3
   all_goals first
     | (cases hj; done)
     | (cases hj; exact Option.isSome_iff_exists.mpr ⟨_, by assumption⟩)
-    | (cases hj; rename_i ih; exact ih rfl)
 
 private theorem array16_update_zero_take {a : U32} {buf1 : Array U32 16#usize}
     (h : Array.update (Array.repeat 16#usize 0#u32) 0#usize a = ok buf1) : buf1.val.take 1 = [a] := by
@@ -200,7 +199,7 @@ private theorem array16_update_zero_take {a : U32} {buf1 : Array U32 16#usize}
   split at h
   · simp at h
   · cases Result.ok_injective h
-    simp [Array.repeat, Slice.from_val, Array.from_val]
+    simp [Array.repeat, Array.from_val]
 
 private theorem array_index_usize_get_inf {α : Type} {n : Usize} {a : Std.Array α n} {i : Usize} {x : α}
     (h : Std.Array.index_usize a i = ok x) : a.val[i.val]? = some x := by
