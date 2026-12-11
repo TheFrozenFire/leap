@@ -87,17 +87,17 @@ axiom core.sync.atomic.private.Align1 (T : Type _) : Type
 @[rust_type "core::sync::atomic::private::Align8"]
 axiom core.sync.atomic.private.Align8 (T : Type _) : Type
 
-/-- [core::sync::atomic::Atomic]
-    Source: '/rustc/library/core/src/sync/atomic.rs', lines 384:0-384:37
-    Name pattern: [core::sync::atomic::Atomic]
-    Visibility: public
-    An atomic is named by its host cell and remembers the value it was created with. -/
 /-- The host cell of an atomic: the static flag no one sets (`limits::NEVER`), or a cell the host allocated. -/
 inductive core.sync.atomic.AtomicCell where
   | never
   | allocated (serial : Nat)
   deriving DecidableEq
 
+/-- [core::sync::atomic::Atomic]
+    Source: '/rustc/library/core/src/sync/atomic.rs', lines 384:0-384:37
+    Name pattern: [core::sync::atomic::Atomic]
+    Visibility: public
+    An atomic is named by its host cell and remembers the value it was created with. -/
 @[rust_type "core::sync::atomic::Atomic"]
 structure core.sync.atomic.Atomic (T : Type) (Clause0_Storage : Type) : Type where
   /-- The host cell the atomic is. -/
