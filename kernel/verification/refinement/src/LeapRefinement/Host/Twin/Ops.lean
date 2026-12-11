@@ -2,6 +2,8 @@
 module
 
 public import LeapRefinement.Host.Generated.Recovers.TwinLower
+public import LeapRefinement.Host.BodyExpand
+public import LeapRefinement.Host.Recorded
 public import LeapRefinement.Host.Twin.Instructions
 
 /-! The two interpretations of a cut key (stateful-layer-plan §4.1): the fine host runs the key's
@@ -435,6 +437,16 @@ theorem fineOp.recovers : (k : cutSignature.Site) → (a : cutSignature.Arg k) �
   | .limitsDeclaring, () => Leap.Host.Generated.Body.TwinLower.limitsDeclaring.recovers
   | .cancelNever, () => Leap.Host.Generated.Body.TwinLower.cancelNever.recovers
   | .cancelPoll, t => Leap.Host.Generated.Body.TwinLower.cancelPoll.recovers t
+
+/-- The fine implementation of a twin body: the body expanded by each key's fine interpretation. -/
+def fineImpl {α : Type} {original : Result α} (b : BodyImplementation cutSource original) :
+    Leap.Host.Implementation Generated.sourceCall original :=
+  ⟨(b.body.expand fineOp).eval (b.body.expand fineOp).entry,
+    Body.expand_recovers_source b.recovers fineOp.recovers⟩
+
+/-- A fine implementation runs the expanded twin body. -/
+theorem fineImpl.core_eq {α : Type} {original : Result α} (b : BodyImplementation cutSource original) :
+    (fineImpl b).core = (b.body.expand fineOp).eval (b.body.expand fineOp).entry := rfl
 
 /-- A cut key's simple interpretation: its own read. -/
 def pureOp (k : cutSignature.Site) (a : cutSignature.Arg k) : Body pureSignature (cutSignature.Reply k) :=
