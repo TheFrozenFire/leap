@@ -199,7 +199,8 @@ structure JobOK (s : parse.Input) (rows : U32 → Option env.Decl) (job : parse.
   env    : EnvOK s.t s.env job.context rows
   closed : TermClosed s.t job.decl.ty ∧ ∀ e ∈ job.value.toList, TermClosed s.t e
   -- the reserved-name validation of the signature, run at declare (`validate_signature`, `parse.rs:1812`)
-  constName : ConstNameOK job.decl
+  constName : ∃ (t t' : term.Terms) (ctx : synthetic.Context),
+                builtins.validate t s.env ctx job.decl = .ok (.Ok (), t')
 
 structure RepJobs (s : parse.Input) (k : K) (g : RepGhost) : Prop where
   job        : ∀ j ∈ s.jobs.val, JobOK s g.rows j
