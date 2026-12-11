@@ -974,7 +974,7 @@ theorem insert_decl_core_phys {s s' : parse.Input} {rows : U32 → Option env.De
   have core : RepPhysFailed s' rows' := by
     refine ⟨table, NameKeysOK.congr_names phys.keys names nameMap keys intern,
       terms.symm ▸ phys.terms, ?_, ?_, ?_, ?_, ?_, terms.symm ▸ phys.freshBase,
-      compact.symm ▸ phys.compactNone, ?_, deps.symm ▸ phys.depsTail⟩
+      compact.symm ▸ phys.compactNone, ?_, deps.symm ▸ phys.depsTail, terms.symm ▸ phys.hintBasesUnpacked⟩
     · rw [terms, names]
       exact phys.termNames
     · rw [names]
