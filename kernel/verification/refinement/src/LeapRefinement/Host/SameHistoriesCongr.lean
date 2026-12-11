@@ -726,16 +726,16 @@ theorem Body.expand_bind (b : Body σ α) (g : α → Body σ β)
     Body.SameHistories ((b.bind g).expand op) ((b.expand op).bind fun v => (g v).expand op) := by
   refine Body.SameHistories.of_map (Body.expandBindFrame b g op) rfl ?_
   rintro ((f | ⟨k, a, res, h⟩) | ⟨v, (f | ⟨k, a, res, h⟩)⟩)
-  · show ((b.bind g).expand op).next (.caller (Sum.inl f)) = _
+  · change ((b.bind g).expand op).next (.caller (Sum.inl f)) = _
     erw [Body.expand_next_caller, Body.bind_next_inl, Body.bind_next_inl, Body.expand_next_caller]
     cases b.next f <;> rfl
-  · show ((b.bind g).expand op).next (.inOp k a (fun r => Sum.inl (res r)) h) = _
+  · change ((b.bind g).expand op).next (.inOp k a (fun r => Sum.inl (res r)) h) = _
     erw [Body.expand_next_inOp, Body.bind_next_inl, Body.expand_next_inOp]
     cases (op k a).next h <;> rfl
-  · show ((b.bind g).expand op).next (.caller (Sum.inr ⟨v, f⟩)) = _
+  · change ((b.bind g).expand op).next (.caller (Sum.inr ⟨v, f⟩)) = _
     erw [Body.expand_next_caller, Body.bind_next_inr, Body.bind_next_inr, Body.expand_next_caller]
     cases (g v).next f <;> rfl
-  · show ((b.bind g).expand op).next (.inOp k a (fun r => Sum.inr ⟨v, res r⟩) h) = _
+  · change ((b.bind g).expand op).next (.inOp k a (fun r => Sum.inr ⟨v, res r⟩) h) = _
     erw [Body.expand_next_inOp, Body.bind_next_inr, Body.expand_next_inOp]
     cases (op k a).next h <;> rfl
 
@@ -1204,7 +1204,7 @@ theorem Body.ReducesN.ofBody {b : Body Generated.signature α} {n : Nat} {f g : 
     MBody.ReducesN (MBody.ofBody (I := I) (In := In) (Out := Out) b) n f g := by
   induction r with
   | refl => exact .refl _
-  | step hf _ ih => exact .step (by show (Next.toMNext _ : MNext Generated.signature I In Out _ _) = _; rw [hf]; rfl) ih
+  | step hf _ ih => exact .step (by change (Next.toMNext _ : MNext Generated.signature I In Out _ _) = _; rw [hf]; rfl) ih
 
 /-- A simulation of bodies is one of their embeddings into a group. -/
 theorem Body.Simulation.ofBody {b b' : Body Generated.signature α} {R : b.Frame → b'.Frame → Prop}
@@ -1478,10 +1478,10 @@ theorem MBody.expand_ofBody (b : Body σ R) (op : (k : σ.Site) → σ.Arg k →
         fun y x => x = MBody.expandOfBodyFrame b op y := by
   refine MBody.Simulation.of_map _ ?_
   rintro (f | ⟨k, a, resume, g⟩)
-  · show (Next.toMNext (b.next f)).expandCaller _ _ = (Next.toMNext ((b.expand op).next (.caller f))).translate _ _
+  · change (Next.toMNext (b.next f)).expandCaller _ _ = (Next.toMNext ((b.expand op).next (.caller f))).translate _ _
     rw [Body.expand_next_caller]
     cases b.next f <;> rfl
-  · show (Next.toMNext ((op k a).next g)).translate _ _ =
+  · change (Next.toMNext ((op k a).next g)).translate _ _ =
       (Next.toMNext ((b.expand op).next (.inOp k a resume g))).translate _ _
     rw [Body.expand_next_inOp]
     cases (op k a).next g <;> rfl
@@ -1504,15 +1504,15 @@ theorem MBody.expand_bind {β : Type} (m : MBody σ I In Out R) (g : R → MBody
         fun y x => x = MBody.expandBindFrame m g op y := by
   refine MBody.Simulation.of_map _ ?_
   rintro ((f | ⟨k, a, res, h⟩) | ⟨v, (f | ⟨k, a, res, h⟩)⟩)
-  · show ((m.next f).translate Sum.inl _).expandCaller _ _ = (((m.next f).expandCaller _ _).translate Sum.inl _).translate _ _
+  · change ((m.next f).translate Sum.inl _).expandCaller _ _ = (((m.next f).expandCaller _ _).translate Sum.inl _).translate _ _
     cases m.next f <;> rfl
-  · show (Next.toMNext ((op k a).next h)).translate _ _ =
+  · change (Next.toMNext ((op k a).next h)).translate _ _ =
       (((Next.toMNext ((op k a).next h)).translate _ _).translate Sum.inl _).translate _ _
     cases (op k a).next h <;> rfl
-  · show (((g v).next f).translate _ MNext.done).expandCaller _ _ =
+  · change (((g v).next f).translate _ MNext.done).expandCaller _ _ =
       ((((g v).next f).expandCaller _ _).translate _ MNext.done).translate _ _
     cases (g v).next f <;> rfl
-  · show (Next.toMNext ((op k a).next h)).translate _ _ =
+  · change (Next.toMNext ((op k a).next h)).translate _ _ =
       (((Next.toMNext ((op k a).next h)).translate _ _).translate _ MNext.done).translate _ _
     cases (op k a).next h <;> rfl
 
@@ -1682,9 +1682,9 @@ theorem MBody.Equiv.ofBody_bind (b : Body Generated.signature α) (g : α → Bo
       ((MBody.ofBody b).bind fun v => MBody.ofBody (g v)) := by
   refine MBody.Equiv.of_map (fun x => x) rfl ?_
   rintro (f | ⟨v, h⟩)
-  · show (Next.toMNext ((b.next f).translate Sum.inl _)) = (((Next.toMNext (b.next f)).translate Sum.inl _)).translate _ _
+  · change (Next.toMNext ((b.next f).translate Sum.inl _)) = (((Next.toMNext (b.next f)).translate Sum.inl _)).translate _ _
     cases b.next f <;> rfl
-  · show (Next.toMNext (((g v).next h).translate _ Next.done)) =
+  · change (Next.toMNext (((g v).next h).translate _ Next.done)) =
       (((Next.toMNext ((g v).next h)).translate _ MNext.done)).translate _ _
     cases (g v).next h <;> rfl
 
