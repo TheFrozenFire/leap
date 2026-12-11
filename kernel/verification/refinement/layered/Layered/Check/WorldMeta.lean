@@ -251,7 +251,7 @@ private theorem maskP_of_packed {L : verified_arena.Arena level_ast.Univ} {s : s
         simp only at h
         have hcw := arenaCell_of_index (a := s.wide_masks) h
         rw [cast_usize_val] at hcw
-        rcases hm.mask hmax with hu | ⟨hz', -⟩ | ⟨-, -, w0, hw0, -, hmk⟩
+        rcases hm.mask hmax with hu | ⟨hz', -⟩ | ⟨-, -, w0, hw0, -, -, hmk⟩
         · exact absurd hu hall
         · exact absurd hz' hz
         · rw [hw0] at hcw; cases hcw; exact hmk

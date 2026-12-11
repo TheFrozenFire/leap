@@ -236,6 +236,7 @@ structure MetaExact (m : scope_backend.Meta) (raw : RawTerm) : Prop where
   free : m.free.val = raw.freeBound
   sbound : m.short_bound ≠ core.num.U16.MAX → m.short_bound.val = raw.looseBound
   lbound : m.short_bound = core.num.U16.MAX → m.support_or_bound.val = raw.looseBound
+  lboundGe : m.short_bound = core.num.U16.MAX → core.num.U16.MAX.val ≤ raw.looseBound
   mask : m.short_bound ≠ core.num.U16.MAX → MaskP m.support_or_bound raw.Occurs
   closed : m.key_support = .Closed ↔ m.short_bound = 0#u16
   masked : m.key_support = .Masked →
@@ -245,7 +246,7 @@ theorem MetaExact.congr {m : scope_backend.Meta} {r r' : RawTerm} (h : MetaExact
     (hf : r'.freeBound = r.freeBound) (hl : r'.looseBound = r.looseBound)
     (ho : ∀ i, r'.Occurs i ↔ r.Occurs i) : MetaExact m r' :=
   ⟨h.free.trans hf.symm, fun hne => (h.sbound hne).trans hl.symm, fun he => (h.lbound he).trans hl.symm,
-    fun hne => (h.mask hne).congr (fun i => (ho i).symm), h.closed, h.masked⟩
+    fun he => hl.symm ▸ h.lboundGe he, fun hne => (h.mask hne).congr (fun i => (ho i).symm), h.closed, h.masked⟩
 
 theorem MetaExact.loose_ok {m : scope_backend.Meta} {raw : RawTerm} {x : U64} (h : MetaExact m raw)
     (hx : scope_backend.Meta.loose m = ok x) : x.val = raw.looseBound := by
@@ -298,7 +299,7 @@ theorem meta_new_exact {l mk : U64} {f : U32} {p : Bool} {m : scope_backend.Meta
       have := congrArg UScalar.val he
       rw [hsb, u16max_val] at this
       omega
-    exact ⟨hf, fun _ => hsb.trans hl, fun h' => absurd h' hne, fun _ => hmk, hc,
+    exact ⟨hf, fun _ => hsb.trans hl, fun h' => absurd h' hne, fun h' => absurd h' hne, fun _ => hmk, hc,
       fun hk => ⟨hne, hm hk⟩⟩
   · rename_i hge
     obtain ⟨ks, hks, h⟩ := bind_eq_ok h
@@ -308,7 +309,11 @@ theorem meta_new_exact {l mk : U64} {f : U32} {p : Bool} {m : scope_backend.Meta
       have := massert_ok hass
       simp only [Bool.or_eq_true, decide_eq_true_eq] at this
       exact this.resolve_left hge
-    exact ⟨hf, fun h' => absurd rfl h', fun _ => hl, fun h' => absurd rfl h', hc,
+    have hge' : core.num.U16.MAX.val ≤ raw.looseBound := by
+      have hnl : ¬ l.val < (core.convert.num.FromU64U16.from core.num.U16.MAX).val := hge
+      rw [hmax] at hnl
+      rw [u16max_val, ← hl]; omega
+    exact ⟨hf, fun h' => absurd rfl h', fun _ => hl, fun _ => hge', fun h' => absurd rfl h', hc,
       fun hk => absurd hall (hm hk)⟩
 
 /-! ### Scope arithmetic -/
@@ -406,7 +411,7 @@ theorem meta_combine_exact {a b : scope_backend.Meta} {binder : Bool} {f : U32}
             have := congrArg UScalar.val he
             rw [u16_max_val, u16_sat_sub_val, bool_to_u16_true, u16max_val] at this
             omega
-          refine ⟨hf, fun _ => hsbv, fun he => absurd he hne, fun _ => ?_, hc,
+          refine ⟨hf, fun _ => hsbv, fun he => absurd he hne, fun he => absurd he hne, fun _ => ?_, hc,
             fun hk => ⟨hne, hm hk⟩⟩
           exact ((ha.mask hsa').or (under_maskP hrm (hb.mask hsb'))).congr
             (fun i => by rw [ho]; rfl)
@@ -427,7 +432,7 @@ theorem meta_combine_exact {a b : scope_backend.Meta} {binder : Bool} {f : U32}
             have := congrArg UScalar.val he
             rw [u16_max_val, u16_sat_sub_val, bool_to_u16_false, u16max_val] at this
             omega
-          refine ⟨hf, fun _ => hsbv, fun he => absurd he hne, fun _ => ?_, hc,
+          refine ⟨hf, fun _ => hsbv, fun he => absurd he hne, fun he => absurd he hne, fun _ => ?_, hc,
             fun hk => ⟨hne, hm hk⟩⟩
           exact ((ha.mask hsa').or (hb.mask hsb')).congr (fun i => by rw [ho]; rfl)
       · simp at hs
