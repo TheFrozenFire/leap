@@ -135,6 +135,10 @@ structure RepPhysFailed (s : parse.Input) (rows : U32 → Option env.Decl) : Pro
   compactNone : s.env.compact_name_intern = none
   unleased : Unleased s
   depsTail : MemoTailClear s.dependencies
+  /-- Mutable hint maps have ordinary in-memory bases. -/
+  hintBasesUnpacked :
+    (alloc.sync.Arc.deref s.t.scope.hints.heads.base).flat = none ∧
+    (alloc.sync.Arc.deref s.t.scope.hints.previous.base).flat = none
 
 /-- Part 1 (physical half) for an unpoisoned input (`Rep`, `stateful-layer-rep.md` §1). -/
 structure RepPhys (s : parse.Input) (rows : U32 → Option env.Decl) : Prop where
