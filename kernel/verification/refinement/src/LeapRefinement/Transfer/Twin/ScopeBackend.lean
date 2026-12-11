@@ -1112,4 +1112,43 @@ theorem scope_backend.Storage.push_node_slow_src {own : Option InputId} {self : 
   | none => exact (body_lift_ok h).1
   | some val => exact (body_lift_ok h).1
 
+/-- A returning twin run of `StorageView::decode_view` is the source's view of the packed node, at the view's own
+store. -/
+theorem scope_backend.StorageView.decode_view_src {own : Option InputId} {self : scope_backend.StorageView}
+    {p : scope_backend.PackedNode} {q rest : Cursor pureSignature} {r : scope_backend.NodeView}
+    (hw : ArenaWF self.storage.extra)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.StorageView.decode_view self p).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.StorageView.decode_view self p).entry q = ok (r, rest)) :
+    scope_backend.StorageView.decode_view self p = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.StorageView.decode_view.eq_body] at h
+  simp only [Leap.Host.Twin.Body.Kernel.scope_backend.PackedNode.decode_view.i1621744803.LeapRefinement.Host.Twin.Bodies.L003_7]
+    at h
+  unfold scope_backend.StorageView.decode_view scope_backend.PackedNode.decode_view
+  obtain ⟨pa, pb, pu, kind, flags, rng⟩ := p
+  cases kind <;> dsimp only at h ⊢
+  · exact (body_lift_ok h).1
+  · exact (body_lift_ok h).1
+  · exact (body_lift_ok h).1
+  · exact (body_lift_ok h).1
+  · exact (body_lift_ok h).1
+  · exact (body_lift_ok h).1
+  · exact (body_lift_ok h).1
+  · obtain ⟨a, mid, hc, h⟩ := body_bind_ok h
+    have hc' : scope_backend.StorageView.decode_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
+        self pb = ok a :=
+      scope_backend.StorageView.decode_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once_src
+        (c := self) hw hq hc
+    rw [hc', bind_ok]
+    exact (body_lift_ok h).1
+  · obtain ⟨a, mid, hc, h⟩ := body_bind_ok h
+    have hc' : scope_backend.StorageView.decode_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
+        self pb = ok a :=
+      scope_backend.StorageView.decode_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once_src
+        (c := self) hw hq hc
+    rw [hc', bind_ok]
+    exact (body_lift_ok h).1
+  · exact (body_lift_ok h).1
+  · exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
