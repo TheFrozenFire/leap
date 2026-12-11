@@ -6413,7 +6413,11 @@ pub(super) fn differing_extension_states<C: Core>(rt: &mut Rt<H<C>>, env0: Ref<'
     let (exts0, exts) = (checked.exts(), env.exts());
     if lean_states(exts0) || lean_states(exts) { return Ok(indices.to_vec()); }
     let (v0, v) = (exts_version(exts0)?, exts_version(exts)?);
-    let same_epoch = rt.host.exts.retired.is_empty() || checked.epoch() == env.epoch();
+    // The states can differ by retired records only if one environment sees a record the other does not: whether a
+    // record is still kept (some environment, an info tree's or a message's, holds its epoch) must not decide it.
+    let (e0, e1) = (checked.epoch(), env.epoch());
+    let exts_ = &rt.host.exts;
+    let same_epoch = e0 == e1 || exts_.retired.iter().all(|r| exts_.sees_epoch(e0, r.epoch) == exts_.sees_epoch(e1, r.epoch));
     if v == v0 && same_epoch { return Ok(Vec::new()); }
     sync_version(rt, v0)?;
     sync_version(rt, v)?;
