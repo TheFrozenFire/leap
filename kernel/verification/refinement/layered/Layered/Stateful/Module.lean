@@ -5057,7 +5057,8 @@ private theorem artifactCount_le {s : parse.Input} {k : Model.KM} {g : RepGhost}
     k.artifacts.length ≤ len.val := by
   obtain ⟨n, hn, hval⟩ := hrep.views.registryMatch.2.2.2.1
   have eq := Result.ok_injective (hn.symm.trans read)
-  omega
+  subst eq
+  exact Nat.le_of_eq hval.symm
 
 private theorem artifactOfLookup {s : parse.Input} {k : Model.KM} {rows : U32 → Option env.Decl}
     (views : RepViews s k rows) {idx : U32} {inst : parse.artifact.Installed}
