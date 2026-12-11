@@ -2402,6 +2402,90 @@ theorem import_directory_read_block_sim {dir dir' : parse.artifact.decls.Directo
 
 end
 
+section
+open Leap.Refinement.Fixpoint
+open Layered.Terms Layered.Check.ModuleCodec
+
+private def declarationKeys (blocks : List DirectoryBlockRead) : List U32 :=
+  blocks.flatMap (fun b => b.placed.map (·.key))
+
+private def displayKeys (blocks : List DirectoryBlockRead) : List U32 :=
+  blocks.flatMap (fun b => b.placed.map (·.display))
+
+private theorem declarationKeys_length (blocks : List DirectoryBlockRead) :
+    (declarationKeys blocks).length = (blocks.map fun b => b.placed.length).sum := by
+  induction blocks with
+  | nil => rfl
+  | cons head tail ih =>
+    simp only [declarationKeys, List.flatMap_cons, List.length_append, List.length_map,
+      List.map_cons, List.sum_cons] at ih ⊢
+    rw [ih]
+
+private theorem displayKeys_length (blocks : List DirectoryBlockRead) :
+    (displayKeys blocks).length = (declarationKeys blocks).length := by
+  simp [displayKeys, declarationKeys, List.length_flatMap, List.map_map]
+
+private def blockOffset (blocks : List DirectoryBlockRead) (index : Nat) : Nat :=
+  (declarationKeys (blocks.take index)).length
+
+private theorem DirectoryBlockSteps.sound {s out : parse.Input} {displays keys : List U32}
+    {blocks : List DirectoryBlockRead} {rows : U32 → Option env.Decl}
+    (steps : DirectoryBlockSteps s displays keys blocks out) (rep : RepPacked s rows)
+    (localRoute : LocalNameRoute s) (mintedRoute : MintedNameRoute s)
+    (align : displays.length = keys.length) (bounded : (keys ++ declarationKeys blocks).length ≤ Usize.max) :
+    ArenasExtend s out ∧ RepPacked out rows ∧ LocalNameRoute out ∧ MintedNameRoute out ∧
+    ∀ b block j item, blocks[b]? = some block → block.placed[j]? = some item →
+      DirectoryNamePlacement out (displays ++ displayKeys blocks) (keys ++ declarationKeys blocks)
+        (keys.length + blockOffset blocks b) j item := by
+  induction steps with
+  | nil =>
+    exact ⟨.refl _, rep, localRoute, mintedRoute, fun b _ _ _ hit _ => by simp at hit⟩
+  | @cons s middle out displays keys block tail start startAt placement rest ih =>
+    have fits : start.val + 0 + block.placed.length ≤ Usize.max := by
+      simp only [declarationKeys, List.flatMap_cons, List.length_append, List.length_map] at bounded
+      omega
+    obtain ⟨grow, phys, local', minted', here⟩ := directoryPlacementStepsSound placement rep localRoute mintedRoute
+      (by simp [align, startAt]) (by simp [startAt]) fits (fun p prior => by omega)
+    obtain ⟨grow', phys', local'', minted'', later⟩ :=
+      ih phys local' minted' (by simp [align]) (by simpa [declarationKeys, List.append_assoc] using bounded)
+    refine ⟨grow.trans grow', phys', local'', minted'', ?_⟩
+    intro b selected j item hit memberAt
+    cases b with
+    | zero =>
+      cases Option.some.inj hit
+      have head := here j item memberAt
+      have head' := head.extend (ds := displayKeys tail) (ks := declarationKeys tail) grow'
+      simpa only [declarationKeys, displayKeys, List.flatMap_cons, List.append_assoc,
+        blockOffset, List.take_zero, List.flatMap_nil, List.length_nil, Nat.add_zero, Nat.zero_add, startAt] using head'
+    | succ b =>
+      have laterAt : tail[b]? = some selected := hit
+      have result := later b selected j item laterAt memberAt
+      simpa only [declarationKeys, displayKeys, List.flatMap_cons, List.append_assoc,
+        List.length_append, List.length_map, blockOffset, List.take_succ_cons, Nat.add_assoc] using result
+
+private theorem RepViews.localNameRoute {s : parse.Input} {k : Model.KM} {rows : U32 → Option env.Decl}
+    (views : RepViews s k rows) : LocalNameRoute s := by
+  intro n h get
+  obtain ⟨bounded, route, _⟩ := views.displayRouting.2.1 n h get
+  rcases route with rfl | copy | minted
+  · exact ⟨bounded, bounded, fun d den => ⟨d, den, .same d⟩⟩
+  · obtain ⟨hBound, nBound, a, d, denA, denD, p⟩ := views.displayRouting.1 h n copy
+    exact ⟨nBound, hBound, fun nm den => ⟨a, denA, DenotesName.functional denD den ▸ p⟩⟩
+  · obtain ⟨hBound, nBound, a, d, denA, denD, p⟩ := views.displayRouting.2.2.1 h n minted
+    exact ⟨nBound, hBound, fun nm den => ⟨a, denA, DenotesName.functional denD den ▸ p⟩⟩
+
+private theorem DirectoryMembersAligned.offset_record {blocks : List DirectoryBlockRead}
+    (aligned : DirectoryMembersAligned blocks) (i : Nat) :
+    blockOffset blocks i = (((blocks.map DirectoryBlockRead.record).take i).map (·.members.length)).sum := by
+  unfold blockOffset
+  rw [declarationKeys_length, ← List.map_take, List.map_map]
+  apply congrArg List.sum
+  apply List.map_congr_left
+  intro b mem
+  simpa only [List.length_map, DirectoryBlockRead.record, Function.comp_apply] using
+    congrArg List.length (aligned b (List.mem_of_mem_take mem)).2.2.2
+
+set_option maxHeartbeats 1500000 in
 /-- Reader helper R4 (`directory_read`, `decls.read_directory`, `artifact/decls.rs:265-296`):
 on empty `arows.declarations`, consumes `ModuleWire.readVec 37 (ModuleWire.readDirBlock tag)` from
 `rd`, populating `dir` (`groups`/`sizes`/`addresses` matching `dirBlocks`) and allocating fresh,
@@ -2460,7 +2544,226 @@ theorem import_read_directory_sim {s s' : parse.Input} {rows : U32 → Option en
                   Model.lookupSelf decNames pm.display = some pdisp ∧
                   disp = .str pdisp suffix ∧
                   ν (off + j) = .str (ν (off + p)) suffix) := by
-  sorry
+  obtain ⟨blocks, parsed, ordering, aligned, columns, nodup, fields, frame, trace⟩ :=
+    directory_placement_steps hcall
+  obtain ⟨groups, sizes, decls, displays, flags, arities, ordinals, digests⟩ := columns
+  have decls' : arows'.declarations.val = declarationKeys blocks := by
+    simpa only [declarationKeys, hempty, List.nil_append] using decls
+  have displays' : dir.display.val = displayKeys blocks := displays
+  have lengths : (declarationKeys blocks).length = ((blocks.map DirectoryBlockRead.record).map (·.members.length)).sum := by
+    rw [declarationKeys_length, List.map_map]
+    congr 1
+    apply List.map_congr_left
+    intro b mem
+    simpa only [List.length_map, DirectoryBlockRead.record, Function.comp_apply] using congrArg List.length (aligned b mem).2.2.2
+  have bounded : (arows.declarations.val ++ declarationKeys blocks).length ≤ Usize.max := by
+    rw [hempty, List.nil_append, ← decls']
+    exact arows'.declarations.property
+  have alignedStart : emptyDirectory.display.val.length = arows.declarations.val.length := by
+    rw [hempty]
+    rfl
+  obtain ⟨grow, phys, _, _, place⟩ := DirectoryBlockSteps.sound trace hp hviews.localNameRoute
+    hviews.displayRouting.2.2.1 alignedStart bounded
+  simp only [hempty, List.nil_append, List.length_nil, Nat.zero_add, ← decls', ← displays'] at place
+  let records := blocks.map DirectoryBlockRead.record
+  have read : ModuleWire.readVec 37 (ModuleWire.readDirBlock (wireProvenanceOfRaw prov))
+      (bytesOfU8List rd.remaining.val) = some (records, bytesOfU8List rd'.remaining.val) := by
+    have same : provenanceView prov = wireProvenanceOfRaw prov := by cases prov <;> rfl
+    simpa only [ModuleWire.reads, same, remainingBytes, bytesOfU8List, records] using parsed
+  have blockAt {b : Nat} {bl : ModuleWire.DirBlock} (hit : records[b]? = some bl) :
+      ∃ raw, blocks[b]? = some raw ∧ raw.record = bl := by
+    simp only [records, List.getElem?_map] at hit
+    cases found : blocks[b]? with
+    | none => simp [found] at hit
+    | some raw => exact ⟨raw, rfl, Option.some.inj (by simpa only [found, Option.map_some] using hit)⟩
+  have memberAt {blk : DirectoryBlockRead} (inBlocks : blk ∈ blocks) {j : Nat} {dm : ModuleWire.DirMember}
+      (hit : blk.members[j]? = some dm) : ∃ item, blk.placed[j]? = some item ∧ item.wire = dm := by
+    have wire := (aligned blk inBlocks).2.2.2
+    rw [← wire, List.getElem?_map] at hit
+    cases found : blk.placed[j]? with
+    | none => simp [found] at hit
+    | some item => exact ⟨item, rfl, Option.some.inj (by simpa only [found, Option.map_some] using hit)⟩
+  have columnAt {α : Type} (collect : DirectoryBlockRead → DirectoryMemberRead → α)
+      {b j : Nat} {blk : DirectoryBlockRead} {item : DirectoryMemberRead}
+      (atBlock : blocks[b]? = some blk) (atRow : blk.placed[j]? = some item) :
+      (blocks.flatMap (fun x => x.placed.map (collect x)))[blockOffset blocks b + j]? = some (collect blk item) := by
+    clear * - atBlock atRow
+    induction b generalizing blocks with
+    | zero =>
+      cases blocks with
+      | nil => cases atBlock
+      | cons head tail =>
+        cases Option.some.inj atBlock
+        simp only [blockOffset, List.take_zero, declarationKeys, List.flatMap_nil, List.length_nil,
+          Nat.zero_add, List.flatMap_cons]
+        exact keepGetAfterAppend (by simpa only [List.getElem?_map, atRow, Option.map_some])
+    | succ b ih =>
+      cases blocks with
+      | nil => cases atBlock
+      | cons head tail =>
+        have tailAt : tail[b]? = some blk := atBlock
+        simp only [blockOffset, List.take_succ_cons, declarationKeys, List.flatMap_cons,
+          List.length_append, List.length_map, Nat.add_assoc]
+        rw [List.getElem?_append_right (by simp)]
+        simpa [blockOffset, declarationKeys] using ih (blocks := tail) tailAt
+  have keyAt {b j : Nat} {blk : DirectoryBlockRead} {item : DirectoryMemberRead}
+      (bAt : blocks[b]? = some blk) (mAt : blk.placed[j]? = some item) :
+      arows'.declarations.val[blockOffset blocks b + j]? = some item.key := by
+    rw [decls']
+    exact columnAt (fun _ x => x.key) bAt mAt
+  have dispAt {b j : Nat} {blk : DirectoryBlockRead} {item : DirectoryMemberRead}
+      (bAt : blocks[b]? = some blk) (mAt : blk.placed[j]? = some item) :
+      dir.display.val[blockOffset blocks b + j]? = some item.display := by
+    rw [displays']
+    exact columnAt (fun _ x => x.display) bAt mAt
+  have denFor {blk : DirectoryBlockRead} (inBlocks : blk ∈ blocks) {item : DirectoryMemberRead}
+      (inBlock : item ∈ blk.placed) {nm : Model.Name}
+      (get : Model.lookupSelf decNames item.wire.display = some nm) : DenotesName s' item.display nm := by
+    obtain ⟨_, _, ref, wire, resolved⟩ := fields blk inBlocks item inBlock
+    rw [wire] at get
+    exact localNameDenotes (hnames.imp (fun _ _ h => h.mono grow)) resolved get
+  have eachKey {key : U32} (mem : key ∈ arows'.declarations.val) :
+      ∃ (b j : Nat) (blk : DirectoryBlockRead) (item : DirectoryMemberRead), blocks[b]? = some blk ∧ blk.placed[j]? = some item ∧ item.key = key := by
+    rw [decls', declarationKeys] at mem
+    obtain ⟨blk, inBlocks, mem⟩ := List.mem_flatMap.mp mem
+    obtain ⟨item, inBlock, eq⟩ := List.mem_map.mp mem
+    obtain ⟨b, bAt⟩ := List.mem_iff_getElem?.mp inBlocks
+    obtain ⟨j, jAt⟩ := List.mem_iff_getElem?.mp inBlock
+    exact ⟨b, j, blk, item, bAt, jAt, eq⟩
+  have getNames (i : Nat) : ∃ n, ∀ h, arows'.declarations.val[i]? = some h →
+      DenotesName s' h n ∧ ∀ fn ∈ Model.fixedNames, ¬ Model.IsCopyOf fn n := by
+    cases hit : arows'.declarations.val[i]? with
+    | none => exact ⟨.anonymous, fun _ invalid => by cases invalid⟩
+    | some key =>
+      obtain ⟨b, j, blk, item, bAt, mAt, rfl⟩ := eachKey (List.mem_of_getElem? hit)
+      obtain ⟨d, a, dd, da, placed, noCopy, fixed, parents⟩ := place b blk j item bAt mAt
+      exact ⟨a, fun _ atKey => by cases Option.some.inj atKey; exact ⟨da, noCopy⟩⟩
+  choose ν νAt using getNames
+  have unique : arows'.declarations.val.Nodup := by rw [decls']; exact nodup
+  have offset (j : Nat) := DirectoryMembersAligned.offset_record aligned j
+  refine ⟨grow, phys, frame.2.2.2.2.1, frame.2.2.1, frame.2.2.2.1, frame.2.2.2.2.2,
+    records, read, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, unique, ?_, ν, ?_, ?_, ?_, ?_⟩
+  · intro b bl lookup
+    obtain ⟨blk, bAt, rfl⟩ := blockAt lookup
+    have inBlocks := List.mem_of_getElem? bAt
+    have orderedAt : blk.ordinal.val = b + 1 := by
+      have atIdx := congrArg (fun l : List Nat => l[b]?) ordering
+      rw [List.getElem?_map, bAt, Option.map_some, List.getElem?_range'] at atIdx
+      · simpa [Nat.add_comm] using atIdx
+      · exact (List.getElem?_eq_some_iff.mp bAt).1
+    rw [← offset, ← orderedAt]
+    refine ⟨?_, ?_, ?_⟩
+    · have formatted : blk.group = directoryGroup blk.record.group := by
+        change blk.group = directoryGroup (groupView blk.group)
+        cases blk.group <;> rfl
+      rw [groups]
+      change (blocks.map (·.group))[b]? = _
+      simp only [List.getElem?_map, bAt, Option.map_some, formatted]
+    · intro j bound
+      have inBlock : j < blk.placed.length := by
+        have len := congrArg List.length (aligned blk inBlocks).2.2.2
+        simp only [DirectoryBlockRead.record, List.length_map] at len bound
+        omega
+      let item := blk.placed[j]
+      have mAt : blk.placed[j]? = some item := List.getElem?_eq_some_iff.mpr ⟨inBlock, rfl⟩
+      have idx := congrArg (fun l : List Nat => l[j]?) (aligned blk inBlocks).2.1
+      have length : j < blk.size.val := by
+        have lengths := congrArg List.length (aligned blk inBlocks).2.1
+        simp only [List.length_map, List.length_range'] at lengths
+        omega
+      refine ⟨item.digest, item.member, ?_, ?_, ?_⟩
+      · rw [digests]
+        exact columnAt (fun _ x => (x.digest, x.member)) bAt mAt
+      · apply Vector.toArray_inj.mp
+        simpa only [digestOfArray, DirectoryBlockRead.record, Array.toArray_toList] using
+          congrArg List.toArray ((aligned blk inBlocks).2.2.1 item (List.mem_of_getElem? mAt))
+      · rw [List.getElem?_map, mAt, Option.map_some, List.getElem?_range'] at idx
+        · simpa using idx
+        · exact length
+    · intro j dm jAt
+      obtain ⟨item, mAt, eq⟩ := memberAt inBlocks jAt
+      obtain ⟨generated, arity, ref, same, resolved⟩ := fields blk inBlocks item (List.mem_of_getElem? mAt)
+      rw [eq] at generated arity same
+      refine ⟨ref, item.display, blk.ordinal, item.arity, ?_, ?_, resolved, dispAt bAt mAt, ?_, ?_, rfl, ?_, arity.symm⟩
+      · rw [same]
+        exact (Nat.mod_eq_of_lt (by scalar_tac)).symm
+      · rw [same]
+        exact (Nat.mod_eq_of_lt (by scalar_tac)).symm
+      · rw [generated, flags]
+        exact columnAt (fun _ x => x.generated) bAt mAt
+      · rw [ordinals]
+        exact columnAt (fun b _ => b.ordinal) bAt mAt
+      · rw [arities]
+        exact columnAt (fun _ x => x.arity) bAt mAt
+  · rw [displays', decls', displayKeys_length]
+  · simp [flags, decls', declarationKeys, emptyDirectory, List.length_flatMap]
+  · simp [ordinals, decls', declarationKeys, emptyDirectory, List.length_flatMap]
+  · simp [arities, decls', declarationKeys, emptyDirectory, List.length_flatMap]
+  · simp [groups, records, emptyDirectory]
+  · simp [sizes, records, emptyDirectory]
+  · rw [sizes]
+    have sizesOf : ∀ blocks : List DirectoryBlockRead, DirectoryMembersAligned blocks →
+        List.Forall₂ (fun sz (blk : ModuleWire.DirBlock) => sz.val = blk.members.length)
+          (blocks.map (·.size)) (blocks.map DirectoryBlockRead.record)
+      := by
+        intro blocks h
+        induction blocks with
+        | nil => exact .nil
+        | cons b rest ih =>
+          exact .cons (h b List.mem_cons_self).1.symm
+            (ih (fun raw mem => h raw (List.mem_cons_of_mem _ mem)))
+    exact sizesOf blocks aligned
+  · simp [digests, decls', declarationKeys, emptyDirectory, List.length_flatMap]
+  · rw [decls', lengths]
+  · intro h mem
+    obtain ⟨b, j, blk, item, bAt, jAt, rfl⟩ := eachKey mem
+    obtain ⟨d, a, dd, da, placed, fixed⟩ := place b blk j item bAt jAt
+    rw [decls', declarationKeys] at mem
+    have vacant := frame.1.2 item.key mem
+    rw [hp.envRows.map] at vacant
+    exact ⟨denotedNameIn phys.keys.keys da, Result.ok_injective vacant⟩
+  · intro i h hit
+    exact (νAt i h hit).1
+  · intro i j ib jb same
+    have hI : arows'.declarations.val[i]? = some arows'.declarations.val[i] := List.getElem?_eq_some_iff.mpr ⟨ib, rfl⟩
+    have hJ : arows'.declarations.val[j]? = some arows'.declarations.val[j] := List.getElem?_eq_some_iff.mpr ⟨jb, rfl⟩
+    have keyEq := DenotesName.inj phys.keys.keys ((νAt i _ hI).1) (same.symm ▸ (νAt j _ hJ).1)
+    exact List.nodup_iff_eq_of_getElem_eq.mp unique _ _ ib jb keyEq
+  · intro i ib
+    have hI : arows'.declarations.val[i]? = some arows'.declarations.val[i] := List.getElem?_eq_some_iff.mpr ⟨ib, rfl⟩
+    exact (νAt i _ hI).2
+  · intro allSelf b bl lookup
+    dsimp only
+    intro j dm d jAt named
+    obtain ⟨blk, bAt, rfl⟩ := blockAt lookup
+    have inBlocks := List.mem_of_getElem? bAt
+    obtain ⟨item, mAt, rfl⟩ := memberAt inBlocks jAt
+    rw [← offset]
+    obtain ⟨rawName, actual, rawDen, actDen, placed, _, fixed, parents⟩ := place b blk j item bAt mAt
+    have dEq := DenotesName.functional rawDen (denFor inBlocks (List.mem_of_getElem? mAt) named)
+    have aEq := DenotesName.functional actDen (νAt _ _ (keyAt bAt mAt)).1
+    subst rawName
+    subst actual
+    refine ⟨fixed, ?_⟩
+    intro p parentAt
+    obtain ⟨earlier, dh, ah, pd, pa, suffix, dAt, aAt, pdd, pda, dShape, aShape⟩ := parents p parentAt
+    have pi : p < blk.placed.length := earlier.trans (List.getElem?_eq_some_iff.mp mAt).1
+    let pm := blk.placed[p]
+    have pmAt : blk.placed[p]? = some pm := List.getElem?_eq_some_iff.mpr ⟨pi, rfl⟩
+    have pmWire : blk.members[p]? = some pm.wire := by
+      rw [← (aligned blk inBlocks).2.2.2, List.getElem?_map, pmAt]
+      rfl
+    have rawWire : blk.record ∈ records := List.mem_map_of_mem inBlocks
+    obtain ⟨disp, decoded⟩ := Option.isSome_iff_exists.mp (allSelf blk.record rawWire pm.wire (List.mem_of_getElem? pmWire))
+    have sameD : pm.display = dh := Option.some.inj ((dispAt bAt pmAt).symm.trans dAt)
+    have sameA : pm.key = ah := Option.some.inj ((keyAt bAt pmAt).symm.trans aAt)
+    subst dh
+    subst ah
+    have pEq := DenotesName.functional pdd (denFor inBlocks (List.mem_of_getElem? pmAt) decoded)
+    have paEq := DenotesName.functional pda (νAt _ _ (keyAt bAt pmAt)).1
+    exact ⟨earlier, pm.wire, disp, suffix, pmWire, decoded, pEq ▸ dShape, paEq ▸ aShape⟩
+
+end
 
 /-- Reader helper R5 (`terms_read`, `arena.read_terms`, `artifact/arena.rs:552-645`): on empty
 `arows.terms` over a writer-shaped wire table (`decodeTermTable decLevels tRecs = some decTerms`,
