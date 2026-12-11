@@ -74,3 +74,4 @@ public import LeapRefinement.Host.RunDraws
 public import LeapRefinement.Host.RunCells
 public import LeapRefinement.Host.RunBridge
 public import LeapRefinement.Host.EntrySameHistories
+public import LeapRefinement.Host.EntryReadsWithin
