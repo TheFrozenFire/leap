@@ -33,7 +33,7 @@ The directory also holds the documents of the proof this layer builds on (sectio
 | [module-interface.md](module-interface.md), [module-theory.md](module-theory.md), [module-refinement.md](module-refinement.md) | Module views and section artifacts. |
 | [image-interface.md](image-interface.md), [image-theory.md](image-theory.md) | Startup images, frozen inputs, freeze and thaw. |
 | [host-refinement.md](host-refinement.md) | The external declarations of the extraction and the linked library models: what the proof takes each to be, per pin. Read by the external-value check of the extraction. |
-| [kernel-end-statement.md](kernel-end-statement.md), [kernel-refinement.md](kernel-refinement.md) | The earlier end statement, whose premises and consistency corollary `src/LeapRefinement/EndStatement/` cites, and the refinement of the Rust kernel to it. |
+| [kernel-end-statement.md](kernel-end-statement.md), [kernel-refinement.md](kernel-refinement.md) | The signed statement `KernelSound`: the specification text `src/LeapRefinement/EndStatement/` transcribes for the call alphabets of milestones 1 to 3. The proof uses those definitions, and `kernel_sound` takes `ExtractionAndHostPremises` from there. And the refinement plan written for that statement. |
 
 ## 2. Kernel simplifications the relation relies on
 
