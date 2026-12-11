@@ -334,6 +334,23 @@ The stage rows are: after S3, or after N5's `declare_inductives`, the formers as
 
 At reservation, use the loop’s name-key equation for each primary recursor: its key has the corresponding former as parent and the component `rec`. With distinct formers and compact interning disabled, `reserved_recursor_names_nodup` gives distinct primary recursor handles. For a stage that installs a list of rows with distinct names, `foldl_update_nodup_get` gives the lookup of each member in the resulting map. Use `stage_store_generation` when handing a checker its store. At recursor generation, `recursor_declarations_counts` supplies `CountsBelow` for the generated rows; carry those bounds through `restore_recursors_counts` on the nested route. During auxiliary construction, use the frames of `instantiate_params` and `bind` at their calls inside `add_auxiliary_ctor` and retain the context and generation changes allowed by §1.5.
 
+At each accepted safe block stage, including inside the declaration save, the exact stage rows satisfy `EnvOK` at `Context::LIVE`. This fact comes from the entry representation, follows term and name growth and the `RowOK` of each installed row, and supplies the environment invariant at the captured context through `input_context_envOK`. The latter reads the current cache, name-map totality from unpacked storage, and the idle spelling route. Inside the save, carry the idle view and empty local routing map through the preserved views and rebuild the route at the current input. On successful restore, transport the original environment's invariant through the retained term and name growth and the restored declaration lookups with `EnvOK.restored`.
+
+| Stage | Supplies to the next stage |
+| --- | --- |
+| S0 | Successful `check_block_closed` gives closed types for the original formers and constructors. |
+| S2 | Consumes closed former types. The successful type-former and parameter-domain checks give the result and index level bounds, strictly increasing parameter indices, and `LocalsIn` for every returned local. |
+| S3 | Closed former types and the S2 level bounds give `RowOK` for the installed former rows. Arena growth carries constructor closedness and the S2 local-handle bounds into S4. |
+| S4 | Consumes closed constructor types, the former result bound and the continuing local-handle bounds. The recorded local slots and increasing parameter indices give the incoming `OpenedRun` and `ValueFree`. For each accepted constructor, `CtorCert` identifies its field count as the opened run length minus the parameter count. The run's strictly increasing U32 local indices bound its length by $2^{32}$. Use this bound for constructor insertion. The checker frame gives the all-locals bound for S5. |
+| S5 | Consumes the all-locals bound and the parameter and result denotations. The parameter denotations give free nodes and their local type slots for `VarOK`. The optional universe allocation preserves the live rows and supplies the elimination level. |
+| S6 | The generator supplies closed types and rule right-hand sides. Insert the rule-free recursors and use `install_rules_ok` for the checked full rows. |
+| N1 | The closedness projection of nested preparation carries the original closedness through copying, binding and replacing types, and supplies closed types for all expanded formers and constructors. |
+| N2 | `set_nested_count` leaves the type handles fixed and `recursor_names` only grows the name tables, so the expanded closedness carries to N3. |
+| N3 | The save starts with the same declaration reads. The expanded run supplies the S2–S6 facts at its own rows. The restore recovers the original live rows over the grown arenas. |
+| N5 | Consumes closed original types and N3's level denotations. The original constructor telescope check supplies the field-count bound by the S4 argument. The new former and constructor rows extend the live invariant. |
+| N6 | N3 supplies the closed restored types and right-hand sides through `restore_recursors_ok`. Its `RowOK` facts grow with the arenas to N6, which inserts the rule-free rows and installs the checked rules. |
+| S7 | The metadata update and validation carry the live environment invariant into the returned representation. |
+
 ### 2.5 The evidence at every host
 
 `Checks` asks `BlockCheckEv P (b.rename ν) (rs.map (·.rename ν))` at every host `(P, ν)` of the cone with `RecStable ν rs`. For a safe block, under the antecedent that the renamed row names are unbound at `P`:
