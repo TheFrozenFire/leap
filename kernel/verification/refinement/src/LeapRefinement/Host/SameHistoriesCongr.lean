@@ -1191,7 +1191,7 @@ theorem Next.shownM_toMNext {F : Type} (x : Next Generated.signature F α) :
 theorem Next.toMNext_eq_read {F : Type} {x : Next Generated.signature F α} {k : Generated.signature.Site}
     {a : Generated.signature.Arg k} {r : Generated.signature.Reply k → F}
     (h : x.toMNext (I := I) (In := In) (Out := Out) = .read k a r) : x = .read k a r := by
-  cases x <;> first | cases h | (cases h; rfl)
+  cases x <;> cases h <;> rfl
 
 theorem Next.toMNext_ne_call {F : Type} {x : Next Generated.signature F α} {j : I} {a : In j} {r : Out j → F} :
     x.toMNext (I := I) (In := In) (Out := Out) ≠ .call j a r := by
