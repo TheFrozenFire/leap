@@ -2098,6 +2098,15 @@ private theorem storage_intern_key {s s' : scope_backend.Storage} {sh : scope_st
     | exact storage_node_key h
     | scope_key_return h
 
+/-- Scope-store interning keeps the packed index and preserves unpacked hint bases. -/
+theorem storage_intern_hint_backing {s s' : scope_backend.Storage} {shape : scope_store.Shape}
+    {out : Option U32}
+    (call : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s shape = Result.ok (out, s')) :
+    s'.hints.packed = s.hints.packed ∧ (HintBasesUnpacked s.hints → HintBasesUnpacked s'.hints) := by
+  have kept := storage_intern_key call
+  simp only [scopeKey, Prod.mk.injEq] at kept
+  exact ⟨by tauto, HintBasesUnpacked.of_isNone (by tauto) (by tauto)⟩
+
 private theorem store_intern_key {s : scope_backend.Storage} {sh : scope_store.Shape}
     {r : Option U32 × scope_backend.Storage}
     (h : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s sh = Result.ok r) :

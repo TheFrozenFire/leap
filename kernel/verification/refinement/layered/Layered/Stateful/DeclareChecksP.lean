@@ -783,7 +783,7 @@ theorem parse.Input.check_universe_scope_idle_of_params_src
       simp [fail] at failed
     · obtain ⟨_, pre⟩ := body_prefix _ _ exprRun
       obtain ⟨_, _, diag, run⟩ := body_bind_ok run
-      have finalTerms := (check_uninterpreted_expr_install_core exprSource).1.trans nextCore.1
+      have finalTerms := (Layered.Check.check_uninterpreted_expr_install_core exprSource).1.trans nextCore.1
       rw [parse.Input.declaration_scope_error_src (finalTerms.symm ▸ terms.packed)
         (allReplies_suffix (pre ▸ legal)) diag, bind_ok]
       exact (body_lift_ok run).1

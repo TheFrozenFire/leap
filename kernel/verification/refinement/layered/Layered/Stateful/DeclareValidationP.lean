@@ -1,6 +1,10 @@
 import LeapRefinement.Transfer.Twin.ScopeBackend
 import LeapRefinement.Terms.Store
 import Layered.Check.Unwind
+import Layered.Stateful.DeclareSignatureP
+import Layered.Stateful.DeclareRewindP
+import Layered.Stateful.Query
+import Layered.Check.BuiltinsValidateFrame
 
 /-! Source replay for signature validation that leaves the term store unchanged. -/
 
@@ -8,11 +12,12 @@ namespace Leap.Host.Transfer
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Statement Leap.EndStatement
-open Leap.Refinement.Terms Leap.Host.Accessors Layered.Check
+open Leap.Refinement.Terms Leap.Host.Accessors Layered.Check Layered.Stateful
 
 private abbrev ValidationResult := core.result.Result Unit (error_ast.Error error.Diagnostic) × term.Terms
 
-private theorem builtins.validate_plain_src {ev : env.Environment} {t : term.Terms} {ctx : synthetic.Context} {d : env.Decl}
+/-- Replay validation when flags or the row kind skip the expected-type check. -/
+theorem builtins.validate_plain_src {ev : env.Environment} {t : term.Terms} {ctx : synthetic.Context} {d : env.Decl}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : ValidationResult}
     (plain : (d.unsafe_ = true ∨ d.partial = true) ∨
       (∃ value hints, d.kind = .Definition value hints) ∨ d.kind = .Opaque)
@@ -79,7 +84,8 @@ private theorem builtins.validate_plain_src {ev : env.Environment} {t : term.Ter
         all_goals cases Result.ok_injective impossible
 
 set_option maxHeartbeats 3000000 in
-private theorem builtins.validate_plain_terms {ev : env.Environment}
+/-- Non-computing validation preserves the terms on every returned verdict. -/
+theorem builtins.validate_plain_terms {ev : env.Environment}
     {t : term.Terms} {ctx : synthetic.Context} {d : env.Decl} {out : ValidationResult}
     (plain : (d.unsafe_ = true ∨ d.partial = true) ∨
       (∃ value hints, d.kind = .Definition value hints) ∨ d.kind = .Opaque)
@@ -152,5 +158,32 @@ theorem parse.validate_signature_noncomputing_src
   rw [sameCheck, bind_ok]
   simp only [Bool.false_eq_true, ↓reduceIte] at run ⊢
   exact (body_lift_ok run).1
+
+/-- Replay the signature check and restoration for an installable constant row. -/
+theorem parse.validate_signature_constant_src {s : parse.Input} {row : env.Decl} {ctx : synthetic.Context}
+    {out : ValidationResult} {k : Model.K} {g : Layered.Sim.RepGhost} {ctr : Nat}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (hrep : Rep s k g ctr)
+    (kind : row.kind = .Axiom ∨ (∃ value hints, row.kind = .Definition value hints) ∨ row.kind = .Opaque)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : (Twin.Body.Kernel.parse.validate_signature s.t s.env ctx row).eval
+      (Twin.Body.Kernel.parse.validate_signature s.t s.env ctx row).entry q = Result.ok (out, rest)) :
+    parse.validate_signature s.t s.env ctx row = Result.ok out := by
+  have phys := hrep.2.2.1.core
+  rcases kind with axiomKind | plain
+  · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, names, _, decls⟩ := phys.unpacked
+    refine parse.validate_signature_of_src (builtins.validate_axiom_unpacked_src axiomKind
+      phys.keys.tables.1 names decls (TermReplayOK.fromPhys phys)) ?_ legal run
+    intro checked rewound cp q rest _ validation legal rewind
+    obtain ⟨verdict, validation⟩ := validation
+    have grow := Layered.Check.builtins_validate_priv_ext phys.terms.store phys.terms.levels phys.terms.inst validation
+    have kept := Layered.Stateful.builtins_validate_backing validation
+    have base := grow.2.2.2.2.2.2.2.trans phys.freshBase.2
+    have hints := kept.hintBasesUnpacked phys.hintBasesUnpacked
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, map, _⟩ := kept
+    have levels : checked.u.map.base.flat = none :=
+      Option.isNone_iff_eq_none.mp (map.trans (Option.isNone_iff_eq_none.mpr (TermReplayOK.fromPhys phys).universeMap))
+    exact term.Terms.rewind_unpacked_src grow.1.terms.store base hints levels legal rewind
+  · exact parse.validate_signature_noncomputing_src (.inr plain) phys.keys.tables.1 legal run
 
 end Leap.Host.Transfer

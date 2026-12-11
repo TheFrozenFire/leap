@@ -1632,7 +1632,8 @@ private theorem install_immediate_pass {s s' : parse.Input} {k : Model.K} {g : R
         exact ⟨afterTy, ctx.deref, ts, out, goodTy.1, goodTy.2, validRun, insRun, count⟩
       | exact ⟨afterBody, ctx.deref, ts, out, goodBody.1, goodBody.2, validRun, insRun, count⟩
 
-private theorem insert_decl_refused {a b : parse.Input} {row : env.Decl} {err : error_ast.Error error.Diagnostic}
+/-- A refused declaration insertion leaves the input unchanged. -/
+theorem insert_decl_refused {a b : parse.Input} {row : env.Decl} {err : error_ast.Error error.Diagnostic}
     (call : parse.Input.insert_decl a row = .ok (.Err err, b)) : b = a := by
   unfold parse.Input.insert_decl parse.Input.insert_decl_arc at call
   simp only [lift, alloc.sync.Arc.new, alloc.sync.Arc.deref, bind_ok] at call
@@ -2043,7 +2044,8 @@ private theorem plain_row_admissible {s : parse.Input} {rows : U32 → Option en
   all_goals
     cases kind : d.kind <;> simp [kind, plainKind] at ordinary ⊢
 
-private theorem fingerprint_of_rep {a b : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+/-- Fingerprinting preserves the representation while updating its fingerprint cache. -/
+theorem fingerprint_of_rep {a b : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {e : U32} {r : core.result.Result U128 (error_ast.Error error.Diagnostic)}
     (call : declaration.identical.fingerprint_of a e = .ok (r, b))
     (hrep : Rep a k g ctr) : Rep b k g ctr := by
