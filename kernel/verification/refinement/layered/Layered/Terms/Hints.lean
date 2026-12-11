@@ -2553,38 +2553,56 @@ theorem try_push_inline_hints {sc s' : scope_backend.Storage}
 theorem pack_and_push_hints {sc s' : scope_backend.Storage} {node : expr_ast.Node}
     {mt : scope_backend.Meta} {o : Option U32}
     (h : scope_backend.Storage.pack_and_push sc node mt = ok (o, s')) : KeepsHints sc s' := by
-  unfold scope_backend.Storage.pack_and_push at h
-  obtain ⟨len, -, h⟩ := bind_eq_ok h
-  obtain ⟨o0, -, h⟩ := bind_eq_ok h
-  cases o0 with
-  | none => cases Result.ok_injective h; exact KeepsHints.refl _
-  | some val =>
-    dsimp only at h
-    obtain ⟨st, hst, h⟩ := bind_eq_ok h
-    cases st with
-    | inr p =>
-      cases Result.ok_injective h
-      cases node <;> simp only [lift, bind_ok] at hst <;> unwind hst <;>
-        first | (cases Result.ok_injective hst; exact KeepsHints.refl _) | skip
-    | inl t =>
-      obtain ⟨index, kind, a, b, pe, pl, pn, ps⟩ := t
+  cases o with
+  | none =>
+    rw [pack_and_push_none h]
+    exact KeepsHints.refl _
+  | some i =>
+    unfold scope_backend.Storage.pack_and_push at h
+    obtain ⟨len, -, h⟩ := bind_eq_ok h
+    obtain ⟨o0, -, h⟩ := bind_eq_ok h
+    cases o0 with
+    | none => cases (Prod.mk.inj (Result.ok_injective h)).1
+    | some val =>
       dsimp only at h
-      obtain ⟨extra1, -, h⟩ := bind_eq_ok h
-      obtain ⟨la1, -, h⟩ := bind_eq_ok h
-      obtain ⟨nats1, -, h⟩ := bind_eq_ok h
-      obtain ⟨strs1, -, h⟩ := bind_eq_ok h
-      obtain ⟨o1, -, h⟩ := bind_eq_ok h
-      obtain ⟨⟨u1, wm1⟩, -, h⟩ := bind_eq_ok h
-      obtain ⟨flags, -, h⟩ := bind_eq_ok h
-      obtain ⟨rng, -, h⟩ := bind_eq_ok h
-      obtain ⟨packed1, -, h⟩ := bind_eq_ok h
-      obtain ⟨fb1, -, h⟩ := bind_eq_ok h
-      rcases ite_ok h with ⟨-, h⟩ | ⟨-, h⟩
-      · obtain ⟨self1, hrec, h⟩ := bind_eq_ok h
-        obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact record_free_bound_hints hrec
-      · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact KeepsHints.refl _
+      obtain ⟨st, hst, h⟩ := bind_eq_ok h
+      cases st with
+      | inr p =>
+        have hp : p.1 = none := by
+          cases node <;> simp only [lift, bind_ok] at hst <;> unwind hst <;>
+            first | (cases Result.ok_injective hst <;> rfl) | skip
+        cases Result.ok_injective h
+        cases hp
+      | inl t =>
+        obtain ⟨index, kind, a, b, pe, pl, pn, ps⟩ := t
+        dsimp only at h
+        obtain ⟨rngv, -, h⟩ := bind_eq_ok h
+        obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+        cases s1 with
+        | inr p =>
+          have hp : p.1 = none := by
+            split at hs1 <;> simp only [wide_bit_eq, lift, bind_ok] at hs1 <;> unwind hs1 <;>
+              first | (cases Result.ok_injective hs1 <;> rfl) | skip
+          cases Result.ok_injective h
+          cases hp
+        | inl t1 =>
+          obtain ⟨u, pw, i1⟩ := t1
+          dsimp only at h
+          obtain ⟨a1, -, h⟩ := bind_eq_ok h
+          obtain ⟨a2, -, h⟩ := bind_eq_ok h
+          obtain ⟨a3, -, h⟩ := bind_eq_ok h
+          obtain ⟨a4, -, h⟩ := bind_eq_ok h
+          obtain ⟨a5, -, h⟩ := bind_eq_ok h
+          obtain ⟨flags, -, h⟩ := bind_eq_ok h
+          obtain ⟨a6, -, h⟩ := bind_eq_ok h
+          simp only [lift, bind_ok] at h
+          split at h
+          · obtain ⟨self1, hrec, h⟩ := bind_eq_ok h
+            obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+            have hk := record_free_bound_hints hrec
+            exact ⟨hk.1, hk.2⟩
+          · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+            exact ⟨rfl, rfl⟩
 
 theorem push_node_slow_hints {sc s' : scope_backend.Storage} {node : expr_ast.Node}
     {leaf : Bool} {o : Option U32}
@@ -2636,19 +2654,19 @@ theorem storage_node_hints {sc s' : scope_backend.Storage} {node : expr_ast.Node
               let th ← scope_backend.TermHints.insert self2.hints i1 val
               ok (some val, { self2 with hints := th })
             else ok (some val, self2)) = ok (some i, s') → HintChainsOK s' := by
-          intro self2 val hwf2 hx2 hf2 hlen2 hval2 hkh2 h
-          split at h
+          intro self2 val hwf2 hx2 hf2 hlen2 hval2 hkh2 ht
+          split at ht
           · rename_i huh
             subst huh
             simp only [↓reduceIte] at hhash
-            simp only [lift, bind_ok] at h
-            obtain ⟨th, hins, h⟩ := bind_eq_ok h
-            obtain ⟨hi, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+            simp only [lift, bind_ok] at ht
+            obtain ⟨th, hins, ht⟩ := bind_eq_ok ht
+            obtain ⟨hi, rfl⟩ := Prod.mk.inj (Result.ok_injective ht)
             cases Option.some.inj hi
             obtain ⟨old, hcell, hsame⟩ := hf2
             have hfpNew := fingerprint_packed_eq_node hwf2 hcell hsame hhash
             exact hh.of_insert hwf2 hx2 (by omega) (by omega) hkh2.1 hkh2.2 hfpNew rfl hins rfl
-          · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective ht)
             exact hh.of_arenas_extend hwf2 hx2 (by omega) hkh2.1 hkh2.2
         cases o with
         | none =>
