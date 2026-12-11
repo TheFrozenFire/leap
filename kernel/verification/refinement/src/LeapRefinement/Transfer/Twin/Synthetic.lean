@@ -20,7 +20,7 @@ namespace Leap.Host.Transfer
 /-- A returning pure run of `synthetic::is_protected` on a cursor of legal replies gives the source equation. -/
 theorem synthetic.is_protected_src {env1 : env.Environment} {n : U32} {own : Option InputId}
     {q rest : Cursor pureSignature} {r : Bool}
-    (hw : ArenaWF env1.names)
+    (hw : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord env1.names.base)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.synthetic.is_protected env1 n).eval
       (Leap.Host.Twin.Body.Kernel.synthetic.is_protected env1 n).entry q = ok (r, rest)) :
@@ -37,7 +37,7 @@ theorem synthetic.is_protected_src {env1 : env.Environment} {n : U32} {own : Opt
   rw [hi, bind_ok]
   obtain ⟨o, mid, ht, h⟩ := body_bind_ok h
   have ht' : verified_arena.Arena.try_get alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord
-      env1.names i = ok o := arena_try_get_transfer .ArcStr hw.base hq ht
+      env1.names i = ok o := arena_try_get_transfer .ArcStr hw hq ht
   rw [ht', bind_ok]
   exact (body_lift_ok h).1
 

@@ -89,7 +89,7 @@ theorem parse.views.ModuleViews.visible_src {self : parse.views.ModuleViews}
 `Body.mutual_spec` with the prefix-shaped spec. -/
 theorem parse.views.has_copy_component_loop_src {env1 : env.Environment} {n : U32}
     {own : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
-    (hw : ArenaWF env1.name_keys)
+    (hw : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord env1.name_keys.base)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.parse.views.has_copy_component_loop env1 n).eval
       (Leap.Host.Twin.Body.Kernel.parse.views.has_copy_component_loop env1 n).entry q = ok (out, rest)) :
@@ -98,13 +98,13 @@ theorem parse.views.has_copy_component_loop_src {env1 : env.Environment} {n : U3
   refine Body.mutual_spec
     (spec := fun (_ : Unit) (p : env.Environment × U32) (q : Cursor pureSignature) (out : Bool) mid =>
       (∃ used, q = used ++ mid) ∧
-        (ArenaWF p.1.name_keys → AllReplies (LegalReply pureClosures own) q →
+        (FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord p.1.name_keys.base → AllReplies (LegalReply pureClosures own) q →
           parse.views.has_copy_component_loop p.1 p.2 = ok out)) _ ?_ () (env1, n) q out rest h |>.2 hw hq
   intro _ p callCore hcall q' out' mid' hrun
   obtain ⟨env2, n2⟩ := p
   refine ⟨member_prefix (fun i x q w mid hs => (hcall i x q w mid hs).1) _ _ hrun, fun hw' hq' => ?_⟩
   obtain ⟨nk, mid1, hnk, hrun⟩ := bind_body_ok hrun
-  have hnk' : env.Environment.name_key env2 n2 = ok nk := env.Environment.name_key_src hw'.base hq' hnk
+  have hnk' : env.Environment.name_key env2 n2 = ok nk := env.Environment.name_key_src hw' hq' hnk
   obtain ⟨u, hu⟩ := body_prefix _ _ hnk
   have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hu ▸ hq')
   rw [parse.views.has_copy_component_loop]
@@ -116,7 +116,7 @@ theorem parse.views.has_copy_component_loop_src {env1 : env.Environment} {n : U3
   | inl pre =>
     dsimp only at hrun
     have hrec : (∃ used, mid1 = used ++ mid') ∧
-        (ArenaWF env2.name_keys → AllReplies (LegalReply pureClosures own) mid1 →
+        (FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord env2.name_keys.base → AllReplies (LegalReply pureClosures own) mid1 →
           parse.views.has_copy_component_loop env2 pre = ok out') :=
       hcall () (env2, pre) mid1 out' mid' (MBody.evalWith_call_ok hrun)
     exact hrec.2 hw' hq1
@@ -127,7 +127,7 @@ theorem parse.views.has_copy_component_loop_src {env1 : env.Environment} {n : U3
 /-- A returning pure run of `has_copy_component` gives the source equation. -/
 theorem parse.views.has_copy_component_src {env1 : env.Environment} {n : U32}
     {own : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
-    (hw : ArenaWF env1.name_keys)
+    (hw : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord env1.name_keys.base)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.parse.views.has_copy_component env1 n).eval
       (Leap.Host.Twin.Body.Kernel.parse.views.has_copy_component env1 n).entry q = ok (out, rest)) :
