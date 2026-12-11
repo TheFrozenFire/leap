@@ -1944,15 +1944,6 @@ core.sync.atomic.Atomic.mk	core.sync.atomic.Atomic	D	kernelmodel-helper	M1_PUBLI
 core.sync.atomic.Atomic.mk	core.sync.atomic.AtomicU64Align8U64.new	D	kernelmodel-helper	M1_M3_CALLBACKS	axiom-free
 core.sync.atomic.Atomic.mk	limits.NEVER	D	kernelmodel-helper	M1_PUBLIC	axiom-free
 core.sync.atomic.AtomicBoolAlign1U8.load	limits.CancelToken.poll	H	host-atomic	M1_PUBLIC	-
-core.sync.atomic.AtomicCell	core.sync.atomic.Atomic.mk	D	kernelmodel-helper	M1_PUBLIC	axiom-free
-core.sync.atomic.AtomicCell	core.sync.atomic.AtomicCell.allocated	D	kernelmodel-helper	M1_PUBLIC	axiom-free
-core.sync.atomic.AtomicCell	core.sync.atomic.AtomicCell.checkpoints	D	kernelmodel-helper	M1_PUBLIC	axiom-free
-core.sync.atomic.AtomicCell	core.sync.atomic.AtomicCell.never	D	kernelmodel-helper	M1_PUBLIC	axiom-free
-core.sync.atomic.AtomicCell.allocated	core.sync.atomic.AtomicCell	D	kernelmodel-helper	M1_PUBLIC	axiom-free
-core.sync.atomic.AtomicCell.checkpoints	core.sync.atomic.AtomicCell	D	kernelmodel-helper	M1_PUBLIC	axiom-free
-core.sync.atomic.AtomicCell.checkpoints	core.sync.atomic.AtomicU64Align8U64.new	D	kernelmodel-helper	M1_M3_CALLBACKS	axiom-free
-core.sync.atomic.AtomicCell.never	core.sync.atomic.AtomicCell	D	kernelmodel-helper	M1_PUBLIC	axiom-free
-core.sync.atomic.AtomicCell.never	limits.NEVER	D	kernelmodel-helper	M1_PUBLIC	axiom-free
 core.sync.atomic.AtomicU64Align8U64.fetch_update	Kernel.parse.transaction.next_checkpoint	H	host-atomic	M1_M3_CALLBACKS	-
 core.sync.atomic.AtomicU64Align8U64.new	Kernel.parse.transaction.CHECKPOINTS	D	linked-model-def	M1_M3_CALLBACKS	core.sync.atomic.private.Align8
 core.sync.atomic.private.Align1	core.sync.atomic.AtomicBoolAlign1U8.load	H	host-atomic	M1_PUBLIC	-
