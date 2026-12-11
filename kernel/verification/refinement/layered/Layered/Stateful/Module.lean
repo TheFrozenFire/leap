@@ -1088,10 +1088,13 @@ theorem select_partial_axioms_sim {mv mv' : parse.views.ModuleViews}
           axioms.val mv'.partial_definitions.val) := by
   sorry
 
+private def envNameFields' (e : env.Environment) :=
+  (e.names, e.name_map, e.name_keys, e.name_intern)
+
 private theorem replace_view_declaration_nameFields {e1 e2 : env.Environment}
     {d : alloc.sync.Arc env.Decl}
     (h : env.Environment.replace_view_declaration e1 d = Result.ok e2) :
-    Layered.Check.envNameFields e2 = Layered.Check.envNameFields e1 := by
+    envNameFields' e2 = envNameFields' e1 := by
   unfold env.Environment.replace_view_declaration at h
   iterate 6 obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   cases Result.ok_injective h
@@ -1150,7 +1153,7 @@ private theorem restore_names_loop :
     ∀ (iter : alloc.vec.drain.Drain (alloc.sync.Arc env.Decl) alloc.alloc.Global)
       (e1 e2 : env.Environment),
       parse.views.ModuleViews.restore_partial_definitions_loop iter e1 = Result.ok e2 →
-      Layered.Check.envNameFields e2 = Layered.Check.envNameFields e1 := by
+      envNameFields' e2 = envNameFields' e1 := by
   partial_induct parse.views.ModuleViews.restore_partial_definitions_loop
   intro loop ih iter e1 e2 h
   obtain ⟨⟨o, iter1⟩, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
@@ -1183,9 +1186,9 @@ theorem restore_partial_definitions_sim {mv mv' : parse.views.ModuleViews}
       (fun h hno => hmask h (fun d hd => hno d (List.mem_reverse.mpr hd)))
       (fun d hd => horig d (List.mem_reverse.mp hd))
   rw [hkeyEq] at hEnvRows
-  have hfields : Layered.Check.envNameFields env2 = Layered.Check.envNameFields ev :=
+  have hfields : envNameFields' env2 = envNameFields' ev :=
     restore_names_loop iter ev env2 hloop
-  simp only [Layered.Check.envNameFields, Prod.mk.injEq] at hfields
+  simp only [envNameFields', Prod.mk.injEq] at hfields
   obtain ⟨h1, h2, h3, h4⟩ := hfields
   obtain ⟨hview, henv⟩ := Prod.mk.inj (Result.ok_injective hfinal)
   cases hview
@@ -2212,11 +2215,11 @@ private theorem forall₂_map_right {α β γ : Type} {R : α → γ → Prop} {
 
 private theorem mapGet_lookupArtifact
     (m : storage.Map U32 (alloc.sync.Arc parse.artifact.Installed)) (key : U32) :
-    Layered.Check.moduleMapGet m key = lookupArtifactMap m key := by
-  unfold Layered.Check.moduleMapGet lookupArtifactMap Layered.Check.MapRecord.record
+    Layered.Check.moduleMapGet m key = lookupArtifactMap m key :=
   rfl
 
 set_option maxHeartbeats 1200000 in
+-- `RepViews.artifactsMatch` unfolds several large record projections in one goal.
 private theorem directImportAt_to_sim {s : parse.Input} {k : Model.KM}
     {rows : U32 → Option env.Decl} (hv : RepViews s k rows)
     {tc : Array Std.U8 32#usize} {M : Model.ModuleArg} (htool : digestOfArray tc = M.toolchain)
@@ -2252,9 +2255,10 @@ private theorem directImportAt_to_sim {s : parse.Input} {k : Model.KM}
     · rw [← hhashEq, hhash']
     · rw [← htcEq, htc', htool]
 
+set_option maxHeartbeats 2000000 in
+-- Unfolds `artifact_commit_imports` and `RepM`/`RepViews` projections for all direct imports.
 /-- Commit-side helper: `artifact_commit_imports` is read-only and verifies `views.current = some M.index`,
 `native_module_name M.index = some M.name`, and `imports.direct = views.direct_imports`. -/
-set_option maxHeartbeats 2000000 in
 theorem artifact_commit_imports_sim {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
     {imports : parse.artifact.ResolvedImports}
