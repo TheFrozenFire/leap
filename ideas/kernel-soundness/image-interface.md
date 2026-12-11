@@ -14,6 +14,8 @@
 
 Milestone 5 extends the [module interface](module-interface.md) to images. A file load starts a new logical base. A thaw starts a new input epoch with the logical history of its freeze producer. This distinction determines which later rollback, query and consistency statements follow for the new input. The [end statement](kernel-end-statement.md) §§1 and 4 supplies the observation and selection types. The [host interface](host-interface.md) supplies a common operational history across receivers, files and mappings. The Rust API pin is `574a24aeff`.
 
+This interface includes trusted export and standalone file acquisition. The stateful DAG alphabet includes the two mapped bootstrap loads, bootstrap publication, freeze and thaw. Each successful load takes its bytes from a successful writer in the family. Its accepted declarations and handle meanings inherit from that writer. [DAG calls and transcript guarantees](stateful-layer-m6.md#41-extended-calls-transcript-predicates-and-statement-unconditional-disjunctive-form)
+
 ## Calls, products and acquisitions
 
 Use the seven module operations and lifted session operations at the module pin, together with the eight public functions in `kernel/src/snapshot.rs`. Instantiate the module BLAKE3 wrappers at their actual calls. The standalone checking reader has its own consumer graph. The trusted reader invoked inside `create` is part of the image graph.
