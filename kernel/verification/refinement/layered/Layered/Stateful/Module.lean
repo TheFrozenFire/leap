@@ -4,6 +4,7 @@ import Layered.Stateful.Flush
 import Layered.Check.WriterDecodes
 import Model.Module.Dag
 import LeapRefinement.Image.Writer
+import LeapRefinement.Image.FreezeThaw
 import LeapRefinement.Host.Transfer.Exclusive
 
 /-!
@@ -2506,13 +2507,386 @@ theorem native_record_phys_frame {rows : U32 → Option env.Decl}
     HolderOK t' ev ctx.known vs' := by
   sorry
 
+section
+
+open Leap.Refinement.Fixpoint
+
+private theorem pagesRenewedNew {T : Type} (inst : storage.PageRecord T)
+    {p p' : storage.page_cache.Pages T}
+    (call : storage.page_cache.Pages.renewed p = .ok p') :
+    storage.page_cache.Pages.new inst p.cache.image p.cache.len = .ok p' := by
+  simpa only [storage.page_cache.Pages.renewed, storage.page_cache.Pages.new, lift,
+    alloc.sync.Arc.deref, alloc.sync.Arc.clone, bind_ok] using call
+
+private theorem baseShareFlat {T : Type} {b shared : storage.Base T} {flat : storage.Flat T}
+    (backed : b.flat = some flat) (call : storage.Base.share b = .ok shared) : shared = b := by
+  unfold storage.Base.share at call
+  simp only [backed, alloc.vec.Vec.is_empty, bind_ok] at call
+  obtain ⟨valuesOk, emptyValues, call⟩ := bind_eq_ok call
+  cases valuesOk
+  obtain ⟨tailOk, emptyTail, call⟩ := bind_eq_ok call
+  cases tailOk
+  have values : b.values = alloc.vec.Vec.new T := by
+    apply alloc.vec.Vec.ext
+    have := Layered.Terms.massert_ok emptyValues
+    simpa [alloc.vec.Vec.new] using this
+  have tail : flat.tail = alloc.vec.Vec.new T := by
+    apply alloc.vec.Vec.ext
+    have := Layered.Terms.massert_ok emptyTail
+    simpa [alloc.vec.Vec.new] using this
+  obtain ⟨iter, rawIter, call⟩ := bind_eq_ok call
+  have rest := slice_iter_rest rawIter
+  simp only [core.iter.traits.iterator.Iterator.map.default, bind_ok] at call
+  obtain ⟨chunks, collect, call⟩ := bind_eq_ok call
+  have chunkEq : chunks = flat.chunks := by
+    apply alloc.vec.Vec.ext
+    have mapped := collect_map_slice (inst := storage.Base.share.closure.Insts.CoreOpsFunctionFnMutTupleShared0ChunkChunk T)
+      (g := id) (fun _ x => ⟨(), by
+        cases x
+        simp [storage.Base.share.closure.Insts.CoreOpsFunctionFnMutTupleShared0ChunkChunk.call_mut,
+          lift, alloc.sync.Arc.clone]⟩) collect
+    simpa [rest] using mapped
+  have pages :
+      core.option.Option.map (storage.page_cache.Pages.share.Insts.CoreOpsFunctionFnOnceTupleShared0PagesPages T)
+        flat.pages () = .ok flat.pages := by
+    cases hp : flat.pages with
+    | none => rfl
+    | some pg =>
+      cases pg
+      simp [core.option.Option.map,
+        storage.page_cache.Pages.share.Insts.CoreOpsFunctionFnOnceTupleShared0PagesPages.call_once,
+        storage.page_cache.Pages.share, lift, alloc.sync.Arc.clone]
+  simp only [core.option.Option.as_ref, bind_ok] at call
+  rw [pages] at call
+  simp only [bind_ok] at call
+  have equal := Result.ok_injective call
+  rw [← equal, chunkEq]
+  cases b
+  simp only at backed ⊢
+  cases backed
+  cases flat
+  simp only at values tail ⊢
+  rw [values, tail]
+
+private theorem getBaseLoopEq {K V Q : Type} (H : core.hash.Hash K) (E : core.cmp.Eq Q)
+    (B : core.borrow.Borrow K Q) (P : storage.PageRecord (K × V)) (key : Q)
+    (flat flat' : storage.FlatMap K V)
+    (read : ∀ i, storage.Base.get P flat'.entries i = storage.Base.get P flat.entries i)
+    (slots : Slice U64) (hash : U32) (sl : storage.packed.HashSlots) :
+    ∀ (n : Nat) (s remaining : Usize), remaining.val = n → ∀ m1 m2 : storage.Map K V,
+      storage.Map.get_base_loop H E B P m1 key flat' slots hash s remaining flat'.entries sl =
+      storage.Map.get_base_loop H E B P m2 key flat slots hash s remaining flat.entries sl := by
+  intro n
+  induction n using Nat.strong_induction_on with
+  | h n ih =>
+    intro s remaining hn m1 m2
+    rw [storage.Map.get_base_loop.eq_1, storage.Map.get_base_loop.eq_1]
+    by_cases positive : remaining > 0#usize
+    · have hpos : (1#usize).val ≤ remaining.val := by
+        change 0 < remaining.val at positive
+        change 1 ≤ remaining.val
+        omega
+      have step (slot : Usize) :
+          storage.Map.get_base_loop H E B P m1 key flat' slots hash slot
+              (remaining.wrapping_sub 1#usize) flat'.entries sl =
+          storage.Map.get_base_loop H E B P m2 key flat slots hash slot
+              (remaining.wrapping_sub 1#usize) flat.entries sl := by
+        apply ih _ _ _ _ rfl
+        have sub := Leap.Refinement.Models.uscalar_wrapping_sub_val remaining 1#usize hpos
+        change (UScalar.wrapping_sub remaining 1#usize).val < n
+        rw [sub]
+        change remaining.val - 1 < n
+        change 1 ≤ remaining.val at hpos
+        omega
+      simp only [positive, ↓reduceIte]
+      congr 1
+      funext entry
+      by_cases empty : entry = 0#u64
+      · simp only [empty, ↓reduceIte, bind_ok]
+      · simp only [empty, ↓reduceIte, lift, bind_ok]
+        by_cases hit : UScalar.cast .U32 (UScalar.wrapping_shr_IScalar entry 32#i32) = hash
+        · simp only [hit, ↓reduceIte]
+          simp only [alloc.sync.Arc.deref,
+            storage.Base.Insts.CoreOpsIndexIndexUsizeT.index, read]
+          generalize (do
+            let id ← core.option.Option.expect (U32.checked_sub (UScalar.cast .U32 entry) 1#u32)
+              (toStr "invalid flat slot")
+            let (k, v) ← (do
+              let o ← storage.Base.get P flat.entries (UScalar.cast .Usize id)
+              core.option.Option.expect o (toStr "base index out of bounds"))
+            let t ← B.borrow k
+            let eq ← core.cmp.impls.PartialEqShared.eq E.partialEqInst t key
+            if eq then .ok (.inr (some v)) else .ok (.inl ()) :
+              Result (Unit ⊕ Option V)) = found
+          simp only [Aeneas.Std.bind_assoc]
+          congr 1
+          funext out
+          cases out with
+          | inl _ =>
+            simp only [bind_ok]
+            exact step _
+          | inr _ => rfl
+        · simp only [hit, ↓reduceIte, bind_ok]
+          exact step _
+    · simp only [positive, ↓reduceIte]
+
+
+private theorem renewMapShape {K V : Type} (H : core.hash.Hash K) (E : core.cmp.Eq K)
+    (S : storage.StableHash K) {m m' : storage.Map K V}
+    (call : storage.Map.renew_pages H E S m = .ok m') :
+    m' = m ∨ ∃ flat entries,
+      m.flat = some flat ∧ storage.Base.renew_pages flat.entries = .ok entries ∧
+        m' = { m with flat := some { flat with entries := entries } } := by
+  unfold storage.Map.renew_pages at call
+  cases hflat : m.flat with
+  | none =>
+    simp only [hflat] at call
+    exact .inl (Result.ok_injective call).symm
+  | some flat =>
+    simp only [hflat, lift, alloc.sync.Arc.deref, bind_ok] at call
+    obtain ⟨pages, found, call⟩ := bind_eq_ok call
+    cases pages with
+    | none =>
+      simp only [core.option.Option.is_some, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at call
+      exact .inl (Result.ok_injective call).symm
+    | some pg =>
+      simp only [core.option.Option.is_some, Option.isSome_some, ↓reduceIte] at call
+      obtain ⟨entries, shared, call⟩ := bind_eq_ok call
+      obtain ⟨entries', renewed, call⟩ := bind_eq_ok call
+      obtain ⟨idx, cloned, call⟩ := bind_eq_ok call
+      have idxEq : idx = flat.lookup := by
+        cases hidx : flat.lookup <;>
+          simp [storage.Lookup.Insts.CoreCloneClone.clone, hidx,
+            storage.packed.HashSlots.Insts.CoreCloneClone.clone,
+            storage.packed.DenseIndex.Insts.CoreCloneClone.clone, Leap.Image.data_clone_eq] at cloned
+        all_goals exact cloned.symm
+      have hasFlat : ∃ f, flat.entries.flat = some f := by
+        unfold storage.Base.Insts.Leap_kernelStoragePageCache.pages at found
+        cases hf : flat.entries.flat with
+        | none => simp [hf, core.option.Option.as_ref] at found
+        | some f => exact ⟨f, rfl⟩
+      obtain ⟨f, hf⟩ := hasFlat
+      have entriesEq := baseShareFlat hf shared
+      exact .inr ⟨flat, entries', rfl, by simpa only [entriesEq] using renewed,
+        by simpa only [lift, alloc.sync.Arc.new, bind_ok, idxEq] using (Result.ok_injective call).symm⟩
+
+private theorem getAfterEntryChange {K V Q : Type} (H : core.hash.Hash K) (E : core.cmp.Eq K)
+    (S : storage.StableHash K) (Hq : core.hash.Hash Q) (Eq : core.cmp.Eq Q)
+    (Sq : storage.StableHash Q) (B : core.borrow.Borrow K Q) (R : storage.PageRecord (K × V))
+    {m : storage.Map K V} {flat : storage.FlatMap K V} {entries : storage.Base (K × V)}
+    (old : m.flat = some flat)
+    (read : ∀ i, storage.Base.get R entries i = storage.Base.get R flat.entries i) (q : Q) :
+    storage.Map.get H E S Hq Eq Sq B R { m with flat := some { flat with entries := entries } } q =
+      storage.Map.get H E S Hq Eq Sq B R m q := by
+  have readIndex (i : Usize) :
+      storage.Base.Insts.CoreOpsIndexIndexUsizeT.index R entries i =
+        storage.Base.Insts.CoreOpsIndexIndexUsizeT.index R flat.entries i := by
+    unfold storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
+    rw [read]
+  have base :
+      storage.Map.get_base H E S Hq Eq Sq B R { m with flat := some { flat with entries := entries } } q =
+        storage.Map.get_base H E S Hq Eq Sq B R m q := by
+    unfold storage.Map.get_base
+    cases kind : flat.lookup with
+    | MappedHash hs =>
+      simp only [old, core.option.Option.as_ref, bind_ok, lift, alloc.sync.Arc.deref, kind]
+      congr 1
+      funext slots
+      congr 1
+      funext hash
+      congr 1
+      funext slot
+      have loop := getBaseLoopEq H Eq B R q flat { flat with entries := entries } read slots hash hs
+        (Slice.len slots).val slot (Slice.len slots) rfl { m with flat := some { flat with entries := entries } } m
+      simp only [kind] at loop
+      rw [loop]
+    | MappedDense di =>
+      simp only [old, core.option.Option.as_ref, bind_ok, lift, alloc.sync.Arc.deref, kind, readIndex]
+  unfold storage.Map.get
+  simp only [old, core.option.Option.is_none, Option.isNone_some, Bool.false_eq_true,
+    ↓reduceIte, base]
+
+
+private theorem renewPageFields {T : Type} {p p' : storage.page_cache.Pages T}
+    (call : storage.page_cache.Pages.renewed p = .ok p') :
+    p'.cache.image = p.cache.image ∧ p'.cache.len = p.cache.len := by
+  simp only [storage.page_cache.Pages.renewed, lift, alloc.sync.Arc.deref,
+    alloc.sync.Arc.clone, alloc.sync.Arc.new, bind_ok] at call
+  obtain ⟨cache, built, call⟩ := bind_eq_ok call
+  cases Result.ok_injective call
+  unfold storage.page_cache.Cache.new at built
+  iterate 8 obtain ⟨_, _, built⟩ := bind_eq_ok built
+  cases Result.ok_injective built
+  exact ⟨rfl, rfl⟩
+
+private theorem baseGetAfterRenew {T : Type} (R : storage.PageRecord T)
+    {b b' : storage.Base T} {flat : storage.Flat T} {p p' : storage.page_cache.Pages T}
+    {i : Usize} (old : b.flat = some flat) (hp : flat.pages = some p)
+    (new : b' = { b with flat := some { flat with pages := some p' } })
+    (read : i.val < flat.prefix_len.val → storage.page_cache.Pages.get R p' i =
+      storage.page_cache.Pages.get R p i) :
+    storage.Base.get R b' i = storage.Base.get R b i := by
+  rw [new]
+  unfold storage.Base.get storage.Base.get_packed
+  by_cases hpre : i.val < flat.prefix_len.val
+  · have pre : i < flat.prefix_len := hpre
+    simp only [old, core.option.Option.is_none, Option.isNone_some, Bool.false_eq_true,
+      ↓reduceIte, core.option.Option.as_ref, bind_ok, hp, pre, read hpre]
+  · have pre : ¬ i < flat.prefix_len := hpre
+    simp only [old, core.option.Option.is_none, Option.isNone_some, Bool.false_eq_true,
+      ↓reduceIte, core.option.Option.as_ref, bind_ok, pre]
+
+private theorem renewBase {T : Type} {R : storage.PageRecord T}
+    {b b' : storage.Base T} (valid : FlatBaseOK R b)
+    (call : storage.Base.renew_pages b = .ok b') :
+    FlatBaseOK R b' ∧ b'.len = b.len ∧
+      ∀ i, storage.Base.get R b' i = storage.Base.get R b i := by
+  unfold storage.Base.renew_pages at call
+  cases hflat : b.flat with
+  | none =>
+    rw [hflat] at call
+    cases Result.ok_injective call
+    exact ⟨valid, rfl, fun _ => rfl⟩
+  | some flat =>
+    simp only [hflat] at call
+    cases hp : flat.pages with
+    | none =>
+      rw [hp] at call
+      cases Result.ok_injective call
+      exact ⟨valid, rfl, fun _ => rfl⟩
+    | some p =>
+      rw [hp] at call
+      obtain ⟨p', renewed, call⟩ := bind_eq_ok call
+      have new := (Result.ok_injective call).symm
+      obtain ⟨image, len⟩ := renewPageFields renewed
+      obtain ⟨prefixLe, sealed, tail, values, _, pages, chunks⟩ := valid.flatOK flat hflat
+      obtain ⟨pLen, pRead⟩ := pages p hp
+      have pRead' := pRead.of_same image len
+        (Leap.Host.Transfer.pages_new_layoutOK R (pagesRenewedNew R renewed))
+      have read (i : Usize) : storage.Base.get R b' i = storage.Base.get R b i := by
+        apply baseGetAfterRenew R hflat hp new
+        intro hi
+        obtain ⟨v, decoded, got⟩ := pRead.get (by omega : i.val < p.cache.len.val)
+        obtain ⟨v', decoded', got'⟩ := pRead'.get (by rw [len]; omega : i.val < p'.cache.len.val)
+        rw [image, decoded] at decoded'
+        cases Result.ok_injective decoded'
+        exact got'.trans got.symm
+      refine ⟨⟨?_, ?_, ?_⟩, by rw [new], read⟩
+      · rw [new]
+        exact valid.valuesLe
+      · intro none
+        rw [new] at none
+        cases none
+      · intro next nextEq
+        rw [new] at nextEq
+        cases Option.some.inj nextEq
+        refine ⟨prefixLe, by rw [new]; exact sealed, by rw [new]; exact tail,
+          by rw [new]; exact values, fun _ => rfl, ?_, ?_⟩
+        · intro pg hpg
+          cases Option.some.inj hpg
+          exact ⟨by rw [len]; exact pLen, pRead'⟩
+        · intro i lo hi
+          rw [read]
+          exact chunks i lo hi
+
+private theorem renewMatches {T : Type} [ArenaRecord T] {R : storage.PageRecord T}
+    {b b' : storage.Base T} {a : verified_arena.Arena T} (valid : BaseMatchesArena R b a)
+    (call : storage.Base.renew_pages b = .ok b') :
+    BaseMatchesArena R b' a := by
+  obtain ⟨hb, len, read⟩ := renewBase valid.1 call
+  exact ⟨hb, by rw [len, valid.2.1], fun i hi => by
+    rw [read]
+    exact valid.2.2 i (by rwa [len] at hi)⟩
+
+private theorem renewMap {K V : Type} (H : core.hash.Hash K) (E : core.cmp.Eq K)
+    (S : storage.StableHash K) (Hq : core.hash.Hash K) (Eq : core.cmp.Eq K)
+    (Sq : storage.StableHash K) (B : core.borrow.Borrow K K) (R : storage.PageRecord (K × V))
+    {m m' : storage.Map K V}
+    (valid : FlatMapOK R (storage.Map.get H E S Hq Eq Sq B R) m)
+    (call : storage.Map.renew_pages H E S m = .ok m') :
+    FlatMapOK R (storage.Map.get H E S Hq Eq Sq B R) m' ∧
+      ∀ q, storage.Map.get H E S Hq Eq Sq B R m' q =
+        storage.Map.get H E S Hq Eq Sq B R m q := by
+  rcases renewMapShape H E S call with rfl | ⟨flat, entries, hflat, renewed, rfl⟩
+  · exact ⟨valid, fun _ => rfl⟩
+  obtain ⟨base, xs, n, read, unique, unshadowed⟩ := valid.flatOK flat hflat
+  obtain ⟨base', len, read'⟩ := renewBase base renewed
+  have get := getAfterEntryChange H E S Hq Eq Sq B R hflat read'
+  refine ⟨⟨?_, fun q => by rw [get]; exact valid.total q⟩, get⟩
+  intro next found
+  cases Option.some.inj found
+  refine ⟨base', xs, n.trans (congrArg UScalar.val len).symm, ?_, unique, ?_⟩
+  · intro i hi
+    rw [read']
+    exact read i hi
+  · intro k v hmem hl hr
+    rw [get]
+    exact unshadowed k v hmem hl hr
+
+
 /-- Freeze helper F1b (`Frozen.renew_pages`): replaces only shared image page caches without
 changing any logical record, preserving `RepFrozen fr k s₀`. -/
 theorem frozen_renew_pages_eq {fr fr' : snapshot.thaw.Frozen} {k : Model.FrozenK} {s₀ : parse.Input}
     (hfr : RepFrozen fr k s₀)
     (hcall : snapshot.thaw.Frozen.renew_pages fr = .ok fr') :
     RepFrozen fr' k s₀ := by
-  sorry
+  unfold snapshot.thaw.Frozen.renew_pages at hcall
+  obtain ⟨storage, stored, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨levels, lev, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨names, nm, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨keys, nk, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨levelMap, lm, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨nameMap, nmap, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨nameIntern, ni, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨decls, decl, hcall⟩ := bind_eq_ok hcall
+  cases Result.ok_injective hcall
+  unfold scope_backend.FrozenStorage.renew_pages at stored
+  obtain ⟨packed, p, stored⟩ := bind_eq_ok stored
+  obtain ⟨extra, e, stored⟩ := bind_eq_ok stored
+  obtain ⟨levelArgs, l, stored⟩ := bind_eq_ok stored
+  obtain ⟨wideMasks, w, stored⟩ := bind_eq_ok stored
+  obtain ⟨nats, nat, stored⟩ := bind_eq_ok stored
+  obtain ⟨strs, str, stored⟩ := bind_eq_ok stored
+  obtain ⟨freeBounds, free, stored⟩ := bind_eq_ok stored
+  cases Result.ok_injective stored
+  have renewLevels := renewBase hfr.levels.1 lev
+  obtain ⟨mapLevel, readLevel⟩ := renewMap _ _ _ _ _ _ _ _ hfr.levelMap.1 lm
+  obtain ⟨mapName, readName⟩ := renewMap _ _ _ _ _ _ _ _ hfr.nameMap.1 nmap
+  obtain ⟨mapIntern, readIntern⟩ := renewMap _ _ _ _ _ _ _ _ hfr.nameIntern.1 ni
+  obtain ⟨rows, flatDecls, declReads, tail⟩ := hfr.declsMatch
+  obtain ⟨mapDecls, readDecls⟩ := renewMap _ _ _ _ _ _ _ _ flatDecls decl
+  refine {
+    hfr with
+    packedNodes := renewMatches hfr.packedNodes p
+    extra := renewMatches hfr.extra e
+    levelArgs := renewMatches hfr.levelArgs l
+    wideMasks := renewMatches hfr.wideMasks w
+    nats := renewMatches hfr.nats nat
+    strs := renewMatches hfr.strs str
+    freeBounds := ?_
+    levels := renewMatches hfr.levels lev
+    names := renewMatches hfr.names nm
+    nameKeys := renewMatches hfr.nameKeys nk
+    levelMap := ⟨mapLevel, ?_⟩
+    nameMap := ⟨mapName, ?_⟩
+    nameIntern := ⟨mapIntern, ?_⟩
+    declsMatch := ⟨rows, mapDecls, ?_, tail⟩
+  }
+  · obtain ⟨sc, flushed, kept⟩ := hfr.freeBounds
+    exact ⟨sc, flushed, renewMatches kept free⟩
+  · intro u id found
+    have old := hfr.levelMap.2 u id ((readLevel u).symm.trans found)
+    exact ⟨by simpa only [renewLevels.2.1] using old.1,
+      (renewLevels.2.2 _).trans old.2⟩
+  · intro key
+    exact (readName key).trans (hfr.nameMap.2 key)
+  · intro key
+    exact (readIntern key).trans (hfr.nameIntern.2 key)
+  · intro key
+    exact (readDecls key).trans (declReads key)
+
+
+end
 
 /-- Freeze/thaw helper F1c (`env.Environment.from_loaded`): installs the frozen or loaded
 declaration map and name arenas in an environment with no checking cache. -/
