@@ -1005,4 +1005,19 @@ theorem scope_backend.Storage.try_meta_at.closure.Insts.CoreOpsFunctionFnOnceTup
     at h
   exact scope_backend.Storage.meta_from_packed_src hwp hwfb hwm hq h
 
+/-- The `decode_view` closure's `call_once` is `StorageView::extra_at`. -/
+theorem scope_backend.StorageView.decode_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once_src
+    {own : Option InputId} {c : scope_backend.StorageView.decode_view.closure} {idx : U32}
+    {q rest : Cursor pureSignature} {r : Array U32 2#usize}
+    (hw : ArenaWF c.storage.extra)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.StorageView.decode_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
+        c idx).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.StorageView.decode_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
+        c idx).entry q = ok (r, rest)) :
+    scope_backend.StorageView.decode_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once c idx = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.StorageView.decode_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once.eq_body]
+    at h
+  exact scope_backend.StorageView.extra_at_src hw hq h
+
 end Leap.Host.Transfer
