@@ -466,8 +466,10 @@ theorem simple_rollback_step {draws draws' : Draws} {pre post : SimpleState} {ev
 /-- end §1.3 (A), m1a §6.5: a `whnfUnder` step, given the pure-run query simulation `whnf_under_simP`. The bookkeeping around it:
 the entry's run is the body's run on the step's whole cursor (`rest = []`), whose replies obey the rules from the
 step's draws without handles. The target input's `HostSim.liveInv` arm selects the case: a represented input (`Rep`)
-uses `hP`; an already-failed input (`RepFailed`) refuses before reaching any site, which the step proves on the twin's
-body directly. The post-state's host state, meaning map and draws' invariant follow. -/
+uses `hP`. On an already-failed input (`RepFailed`) the query first validates its parameters and terms
+(`valid_name`, `valid_expr`, arena lookups that may read pages) and then refuses at `transaction_ready`; the step carries
+the validators' legal prefix into that refusal, which does not rely on the input being unpacked. The post-state's host
+state, meaning map and draws' invariant follow. -/
 theorem simple_whnf_step_of_P {draws draws' : Draws} {pre post : SimpleState} {ev : Event}
     {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
     {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat} {iid : InputId} {ps : List U32} {e : U32} {n : Usize}
@@ -489,8 +491,10 @@ theorem simple_whnf_step {draws draws' : Draws} {pre post : SimpleState} {ev : E
 /-- end §1.3 (A), m1a §6.5: a `inferUnder` step, given the pure-run query simulation `infer_under_simP`. The bookkeeping around it:
 the entry's run is the body's run on the step's whole cursor (`rest = []`), whose replies obey the rules from the
 step's draws without handles. The target input's `HostSim.liveInv` arm selects the case: a represented input (`Rep`)
-uses `hP`; an already-failed input (`RepFailed`) refuses before reaching any site, which the step proves on the twin's
-body directly. The post-state's host state, meaning map and draws' invariant follow. -/
+uses `hP`. On an already-failed input (`RepFailed`) the query first validates its parameters and terms
+(`valid_name`, `valid_expr`, arena lookups that may read pages) and then refuses at `transaction_ready`; the step carries
+the validators' legal prefix into that refusal, which does not rely on the input being unpacked. The post-state's host
+state, meaning map and draws' invariant follow. -/
 theorem simple_infer_step_of_P {draws draws' : Draws} {pre post : SimpleState} {ev : Event}
     {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
     {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat} {iid : InputId} {ps : List U32} {e : U32} {n : Usize}
@@ -512,8 +516,10 @@ theorem simple_infer_step {draws draws' : Draws} {pre post : SimpleState} {ev : 
 /-- end §1.3 (A), m1a §6.5: a `defEqUnder` step, given the pure-run query simulation `is_def_eq_under_simP`. The bookkeeping around it:
 the entry's run is the body's run on the step's whole cursor (`rest = []`), whose replies obey the rules from the
 step's draws without handles. The target input's `HostSim.liveInv` arm selects the case: a represented input (`Rep`)
-uses `hP`; an already-failed input (`RepFailed`) refuses before reaching any site, which the step proves on the twin's
-body directly. The post-state's host state, meaning map and draws' invariant follow. -/
+uses `hP`. On an already-failed input (`RepFailed`) the query first validates its parameters and terms
+(`valid_name`, `valid_expr`, arena lookups that may read pages) and then refuses at `transaction_ready`; the step carries
+the validators' legal prefix into that refusal, which does not rely on the input being unpacked. The post-state's host
+state, meaning map and draws' invariant follow. -/
 theorem simple_defEq_step_of_P {draws draws' : Draws} {pre post : SimpleState} {ev : Event}
     {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
     {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat} {iid : InputId} {ps : List U32} {a b : U32} {n : Usize}
