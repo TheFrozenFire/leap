@@ -1078,4 +1078,117 @@ theorem value_type_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     | _ => simp only [hsv, Option.some.injEq, reduceCtorEq] at *
 
 
+
+/-! ### Twin replay of `head_type_step` over the pure member -/
+
+private noncomputable abbrev headTypeMember :=
+  Leap.Host.Twin.Body.Kernel.nbe.Engine.head_type.member
+
+set_option maxRecDepth 100000 in
+/-- `head_type_step` over the twin's pure member. -/
+theorem head_type_stepP {W : World} {cl : PureClosures} {own : Option InputId}
+    {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
+      Core pureSignature (Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}
+    (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
+    (hValueType : ∀ q, AllReplies (LegalReply cl own) q →
+      ValueTypeSpec W (fun x1 x2 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.value_type.index) q (x1, x2)))
+    (hProjType : ∀ q, AllReplies (LegalReply cl own) q →
+      ProjTypeSpec W (fun x1 x2 x3 x4 x5 x6 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.projection_type.index) q (x1, x2, x3, x4, x5, x6)))
+    (hConstType : ∀ q, AllReplies (LegalReply cl own) q →
+      ConstTypeSpec W (fun x1 x2 x3 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.const_type.index) q (x1, x2, x3))) :
+    ∀ q, AllReplies (LegalReply cl own) q →
+      HeadTypeSpec W (fun en hd =>
+        atCursor (fun x => (headTypeMember x).evalWith cc (headTypeMember x).entry) q (en, hd)) := by
+  intro q hleg G Δ en en' hd ch r hinv hh hbel hallow h0
+  obtain ⟨rest, h⟩ := of_atCursor h0
+  dsimp only [headTypeMember] at h
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.head_type.member.eq_body] at h
+  cases hd with
+  | Var lv ty =>
+    dsimp only at h
+    obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    cases hh with
+    | rigid htyR =>
+      exact ⟨G, EnginePost.refl hinv, _, htyR,
+        fun _ hk => by cases hk with | neutral h1 _ => cases h1 with | rigid _ h2 => exact h2,
+        LocalOrigin.Refines.refl _, fun _ _ _ => .headRigid⟩
+  | Local lid =>
+    dsimp only at h
+    obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+    simp only [lift, bind_ok] at h
+    obtain ⟨li, hli, h⟩ := bind_eq_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    cases hh with
+    | loc hinfo htyR =>
+      have hget := vec_index_usize_eq hli
+      rw [cast_u32_usize_val, hinfo] at hget
+      cases hget
+      obtain ⟨c, ty0, hty0, hcl0, huTy, _, hheadOrig, _⟩ := hinv.localHead lid li hinfo
+      have htyEq : ty0 = _ := Reads.functional hty0 htyR
+      subst htyEq
+      have hho : headOrigin G (EngineRd en) (.Local lid) = .dependent c := by
+        simp [headOrigin, hinfo, hheadOrig]
+      rw [hho]
+      exact ⟨G, EnginePost.refl hinv, _, htyR, hcl0.scopedBy, huTy, fun _ _ _ => .headLoc⟩
+  | Proj n i s =>
+    dsimp only at h
+    cases hh with
+    | proj hsR =>
+      rename_i vs
+      have hsBel : vs.Below en.d.val := by
+        cases hbel with | neutral h1 _ => cases h1 with | proj h2 => exact h2
+      obtain ⟨⟨r0, self1⟩, q1, hvtT, h⟩ := bind_call_ok h
+      have hleg1 : AllReplies (LegalReply cl own) q1 := by
+        obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hvtT; exact allReplies_suffix hleg
+      obtain ⟨G1, hp1, hvtOut⟩ := hValueType q hleg hinv hsR hsBel hallow (atCursor_of hvtT)
+      cases r0 with
+      | Err e0 =>
+        dsimp only at h
+        obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact ⟨G1, hp1, (by receipt)⟩
+      | Ok val =>
+        dsimp only at h
+        obtain ⟨st, hstR, hscSt, huSt, hevSt⟩ := hvtOut
+        have hallowS1 : (G1.handles.val s).Allows Δ := by
+          rw [hp1.ghost.valOrigin hsR]; exact hallow
+        obtain ⟨G2, hp2, hptOut⟩ := hProjType q1 hleg1 hp1.inv (hsR.mono hp1.ext) hstR
+          (hp1.sameD ▸ hsBel) (hp1.sameD ▸ hscSt en.d.val hsBel)
+          hallowS1 (huSt Δ hallow) (atCursor_of (MBody.evalWith_call_ok h))
+        have hp12 := hp1.trans hp2
+        refine ⟨G2, hp12, ?_⟩
+        cases r with
+        | Err _ => receipt
+        | Ok t =>
+          obtain ⟨τ, htR, hscτ, huτ, hevτ⟩ := hptOut
+          simp only [Bool.false_eq_true, ↓reduceIte] at hevτ
+          have hsOrig1 : G1.handles.val s = G.handles.val s := hp1.ghost.valOrigin hsR
+          have hjoinRef : ((G1.handles.val s).join (G1.handles.val val)).Refines (G.handles.val s) := by
+            intro Δ' hΔ'
+            rw [hsOrig1]
+            exact (LocalOrigin.join_allows_refines hΔ' (huSt Δ' hΔ')).1
+          have hevSt2 := Evidence.mono_locals hp2.ghost.locals hevSt
+          refine ⟨τ, htR, ?_, huτ.trans hjoinRef, fun Δ' hcur hΔ' =>
+            .headProj (hevSt2 Δ' hcur hΔ') (hevτ Δ' hcur (hjoinRef Δ' hΔ'))⟩
+          intro k hk
+          have hsk : vs.Below k := by
+            cases hk with | neutral h1 _ => cases h1 with | proj h2 => exact h2
+          exact hscτ k ⟨hsk, hscSt k hsk⟩
+  | Const n levels c =>
+    dsimp only at h
+    cases hh with
+    | const hl =>
+      obtain ⟨G1, hp1, hctOut⟩ := hConstType q hleg hinv hl (atCursor_of (MBody.evalWith_call_ok h))
+      refine ⟨G1, hp1, ?_⟩
+      cases r with
+      | Err _ => receipt
+      | Ok t =>
+        obtain ⟨T, htR, hclT, hGt, hevCT⟩ := hctOut
+        exact ⟨T, htR, hclT.scopedBy, by rw [hGt]; exact LocalOrigin.Refines.independent _,
+          fun Δ' hcur _ => Derives.headConst_io (hevCT Δ' hcur trivial)⟩
+
 end Layered.Nbe.Physical

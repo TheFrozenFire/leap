@@ -1165,4 +1165,88 @@ theorem apply_many_loop_stepP {W : World} {c : PureClosures} {own : Option Input
     exact LocalOrigin.Refines.refl _
 
 
+
+/-! ### Twin replays of `apply_many_step` and `apply_spine_step` -/
+
+private noncomputable abbrev applyManyMember :=
+  Leap.Host.Twin.Body.Kernel.nbe.Engine.apply_many.member
+
+set_option maxRecDepth 100000 in
+/-- `apply_many_step` over the twin's pure member. -/
+theorem apply_many_stepP {W : World} {cl : PureClosures} {own : Option InputId}
+    {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
+      Core pureSignature (Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}
+    (hLoop : ∀ q, AllReplies (LegalReply cl own) q →
+      ApplyManyLoopSpec W (fun x1 x2 x3 x4 x5 x6 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.apply_many_loop0.index) q (x1, x2, x3, x4, x5, x6))) :
+    ∀ q, AllReplies (LegalReply cl own) q →
+      ApplyManySpec W (fun en f args =>
+        atCursor (fun x => (applyManyMember x).evalWith cc (applyManyMember x).entry) q (en, f, args)) := by
+  intro q hleg G Δ en en' f args vf argCodes r hinv hreadF hargs hbelF hbelArgs hallowF hallowArgs h0
+  obtain ⟨rest, h⟩ := of_atCursor h0
+  dsimp only [applyManyMember] at h
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.apply_many.member.eq_body] at h
+  have hcall := MBody.evalWith_call_ok h
+  have hres := hLoop q hleg hinv hreadF hargs (Nat.zero_le _) hbelF
+    (by simpa using hbelArgs) hallowF (by simpa using hallowArgs) (atCursor_of hcall)
+  simpa using hres
+
+private noncomputable abbrev applySpineMember :=
+  Leap.Host.Twin.Body.Kernel.nbe.Engine.apply_spine.member
+
+set_option maxRecDepth 100000 in
+/-- `apply_spine_step` over the twin's pure member. -/
+theorem apply_spine_stepP {W : World} {cl : PureClosures} {own : Option InputId}
+    {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
+      Core pureSignature (Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}
+    (hApplyMany : ∀ q, AllReplies (LegalReply cl own) q →
+      ApplyManySpec W (fun x1 x2 x3 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.apply_many.index) q (x1, x2, x3))) :
+    ∀ q, AllReplies (LegalReply cl own) q →
+      ApplySpineSpec W (fun en f sp =>
+        atCursor (fun x => (applySpineMember x).evalWith cc (applySpineMember x).entry) q (en, f, sp)) := by
+  intro q hleg G Δ en en' f sp vf args bvs r hinv hreadF hspR hbvs hbelF hbelArgs hallowF hallowBvs h0
+  obtain ⟨rest, h⟩ := of_atCursor h0
+  dsimp only [applySpineMember] at h
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.apply_spine.member.eq_body] at h
+  by_cases hsp0 : sp = 0#u32
+  · replace h := (evalWith_dite_pos hsp0).symm.trans h
+    obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    subst hsp0
+    have hargsNil : args = [] := by
+      cases hspR with
+      | @spine _ nd vs _ hnd hvs hlen _ _ =>
+        change (EngineRd en).s.spines.val[0]? = some nd at hnd
+        rw [hinv.cache.spines0] at hnd; cases hnd
+        exact List.eq_nil_of_length_eq_zero (by rw [← hlen, hvs]; rfl)
+    have hbvsNil : bvs = [] := by
+      obtain ⟨nd, hnd, hlen, _⟩ := hbvs
+      change (EngineRd en).s.spines.val[0]? = some nd at hnd
+      rw [hinv.cache.spines0] at hnd; cases hnd
+      exact List.eq_nil_of_length_eq_zero hlen
+    subst hargsNil; subst hbvsNil
+    refine ⟨G, EnginePost.refl hinv, vf, hreadF, fun _ hk => hk.1, ?_, fun _ _ _ => .applySpineNil⟩
+    simp [LocalOrigin.joinList, LocalOrigin.join_independent_right]
+    exact LocalOrigin.Refines.refl _
+  · replace h := (evalWith_dite_neg hsp0).symm.trans h
+    obtain ⟨vw, hvw, h⟩ := bind_lift_ok h
+    obtain ⟨sl, hsl, h⟩ := bind_lift_ok h
+    obtain ⟨sv, hsv, h⟩ := bind_lift_ok h
+    obtain ⟨sl1, hsl1, h⟩ := bind_lift_ok h
+    have hslVal : sl.val = bvs := view_args_spec hvw hbvs hsl
+    have hsl1Val : sl1.val = bvs := by
+      unfold smallvec.SmallVec.from_slice at hsv
+      cases Result.ok_injective hsv
+      unfold smallvec.SmallVec.Insts.CoreOpsDerefDerefSlice.deref at hsl1
+      cases Result.ok_injective hsl1
+      exact hslVal
+    obtain ⟨bvs', hbvs', hforB⟩ := SpineHandles.of_reads hspR
+    have hbvsEq : bvs' = bvs := hbvs'.functional hbvs
+    subst hbvsEq
+    have hcall := MBody.evalWith_call_ok h
+    have hres := hApplyMany q hleg hinv hreadF (hsl1Val.symm ▸ hforB) hbelF hbelArgs hallowF
+      (fun u hu => hallowBvs u (hsl1Val ▸ hu)) (atCursor_of hcall)
+    simpa [hsl1Val] using hres
+
 end Layered.Nbe.Physical

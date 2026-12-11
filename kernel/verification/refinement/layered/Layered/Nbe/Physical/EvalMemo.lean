@@ -1479,4 +1479,269 @@ theorem eval_under_args_mut_stepP {W : World} {cl : PureClosures} {own : Option 
           cases Result.ok_injective eq
           exact hfallback legalStage finish
 
+
+/-! ### Twin replays of `eval_memo_closure*`, `eval_memo_keyed*`, and `eval_under_args` -/
+
+private noncomputable abbrev evalMemoC0Member :=
+  Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once.member
+
+set_option maxRecDepth 100000 in
+/-- `eval_memo_closure_step` over the twin's pure member. -/
+theorem eval_memo_closure_stepP {W : World} {cl : PureClosures} {own : Option InputId}
+    {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
+      Core pureSignature (Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}
+    (hEvalCompound : ∀ q, AllReplies (LegalReply cl own) q →
+      EvalCompoundSpec W (fun x1 x2 x3 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_compound.index) q (x1, x2, x3))) :
+    ∀ q, AllReplies (LegalReply cl own) q →
+      EvalClosurePackedSpec W (fun c en =>
+        atCursor (fun x => (evalMemoC0Member x).evalWith cc (evalMemoC0Member x).entry) q (c, en)) := by
+  intro q hleg G Δ en en' c e σ r hinv hrep hbel hallow hpat h0
+  obtain ⟨rest, h⟩ := of_atCursor h0
+  dsimp only [evalMemoC0Member] at h
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once.member.eq_body] at h
+  exact hEvalCompound q hleg hinv hrep hbel hallow hpat (atCursor_of (MBody.evalWith_call_ok h))
+
+private noncomputable abbrev evalMemoC1Member :=
+  Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once.member
+
+set_option maxRecDepth 100000 in
+/-- `eval_memo_closure1_step` over the twin's pure member. -/
+theorem eval_memo_closure1_stepP {W : World} {cl : PureClosures} {own : Option InputId}
+    {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
+      Core pureSignature (Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}
+    (hEvalCompound : ∀ q, AllReplies (LegalReply cl own) q →
+      EvalCompoundSpec W (fun x1 x2 x3 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_compound.index) q (x1, x2, x3))) :
+    ∀ q, AllReplies (LegalReply cl own) q →
+      EvalClosurePackedSpec W (fun c en =>
+        atCursor (fun x => (evalMemoC1Member x).evalWith cc (evalMemoC1Member x).entry) q (c, en)) := by
+  intro q hleg G Δ en en' c e σ r hinv hrep hbel hallow hpat h0
+  obtain ⟨rest, h⟩ := of_atCursor h0
+  dsimp only [evalMemoC1Member] at h
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once.member.eq_body] at h
+  exact hEvalCompound q hleg hinv hrep hbel hallow hpat (atCursor_of (MBody.evalWith_call_ok h))
+
+private noncomputable abbrev evalMemoKeyedCMember :=
+  Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_memo_keyed.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once.member
+
+set_option maxRecDepth 100000 in
+/-- `eval_memo_keyed_closure_step` over the twin's pure member. -/
+theorem eval_memo_keyed_closure_stepP {W : World} {cl : PureClosures} {own : Option InputId}
+    {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
+      Core pureSignature (Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}
+    (hEvalCompound : ∀ q, AllReplies (LegalReply cl own) q →
+      EvalCompoundSpec W (fun x1 x2 x3 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_compound.index) q (x1, x2, x3))) :
+    ∀ q, AllReplies (LegalReply cl own) q →
+      EvalClosurePackedSpec W (fun c en =>
+        atCursor (fun x => (evalMemoKeyedCMember x).evalWith cc (evalMemoKeyedCMember x).entry) q (c, en)) := by
+  intro q hleg G Δ en en' c e σ r hinv hrep hbel hallow hpat h0
+  obtain ⟨rest, h⟩ := of_atCursor h0
+  dsimp only [evalMemoKeyedCMember] at h
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_memo_keyed.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once.member.eq_body] at h
+  exact hEvalCompound q hleg hinv hrep hbel hallow hpat (atCursor_of (MBody.evalWith_call_ok h))
+
+private noncomputable abbrev evalMemoKeyedMember :=
+  Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_memo_keyed.member
+
+set_option maxRecDepth 100000 in
+/-- `eval_memo_keyed_step` over the twin's pure member. -/
+theorem eval_memo_keyed_stepP {W : World} {cl : PureClosures} {own : Option InputId}
+    {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
+      Core pureSignature (Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}
+    (hScopedEval : ∀ q, AllReplies (LegalReply cl own) q →
+      ScopedEvalSpec W (fun x1 x2 x3 x4 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_eval.index) q (x1, x2, x3, x4)))
+    (hKeyedC : ∀ q, AllReplies (LegalReply cl own) q →
+      EvalClosurePackedSpec W (fun x1 x2 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_memo_keyed.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once.index) q (x1, x2))) :
+    ∀ q, AllReplies (LegalReply cl own) q →
+      ScopedEvalSpec W (fun en key e p =>
+        atCursor (fun x => (evalMemoKeyedMember x).evalWith cc (evalMemoKeyedMember x).entry) q (en, key, e, p)) := by
+  intro q hleg G Δ en en' key e p σ r hinv hrep hbel hnf hallow hpat h0
+  obtain ⟨rest, h⟩ := of_atCursor h0
+  dsimp only [evalMemoKeyedMember] at h
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_memo_keyed.member.eq_body] at h
+  by_cases hge : key ≥ en.first_trial_env
+  · replace h := (evalWith_dite_pos hge).symm.trans h
+    exact hScopedEval q hleg hinv hrep hbel hnf hallow hpat (atCursor_of (MBody.evalWith_call_ok h))
+  · replace h := (evalWith_dite_neg hge).symm.trans h
+    obtain ⟨eval_key, hkey, h⟩ := bind_lift_ok h
+    obtain ⟨pk, hpk, h⟩ := bind_lift_ok h
+    have hpkEq : pk = p.kind := (Result.ok_injective hpk).symm
+    subst hpkEq
+    obtain ⟨b, hb, h⟩ := bind_lift_ok h
+    by_cases hlp : p.kind = .Lam ∨ p.kind = .Pi
+    · have hbTrue : b = true := by
+        rcases hlp with hkd | hkd <;> (rw [hkd] at hb; exact (Result.ok_injective hb).symm)
+      subst hbTrue
+      replace h := (evalWith_dite_pos (p := ((true : Bool) = true)) rfl).symm.trans h
+      obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+      obtain ⟨⟨p1, t⟩, hprobe, h⟩ := bind_eq_ok h
+      have hpP := hinv.probeEval hprobe
+      set enP : nbe.Engine := { en with s := { en.s with eval := t } }
+      cases p1 with
+      | Found v =>
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        have hlive := table_key_pair_live (pack_val hkey)
+          (.inl (env_slot_lt_max hinv.clearable hrep.node.choose_spec.1))
+        have hhas : TableHas en.s.eval eval_key v :=
+          (probe_has hprobe).1 eval_key v ((probe_has hprobe).2 v rfl hlive)
+        obtain ⟨env0, e0, σ0, a, hkEq, hr0, hv1, hsc0, hu0, hev0⟩ :=
+          hinv.cache.eval eval_key v hhas
+        obtain ⟨henvEq, heEq⟩ := pack_inj_u32' (hkEq.symm.trans (pack_val hkey))
+        subst henvEq; subst heEq
+        have hσEq : σ0 = σ := Reads.functional hr0 hrep
+        subst hσEq
+        refine ⟨G, hpP, a, hv1.mono hpP.ext, hsc0, ?_, ?_⟩
+        · rw [evalOrigin_no_free hnf]; exact hu0
+        · rw [evalOrigin_no_free hnf]; exact hev0
+      | Vacant slot =>
+        obtain ⟨old, hvac, hempty⟩ := probe_vacant hprobe
+        change (if en.depth ≥ en.depth_limit then _ else _) = ok (r, en') at h
+        split at h
+        · obtain ⟨⟨f, self1⟩, hfd, h⟩ := bind_eq_ok h
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          have hpF := EnginePost.of_fail_depth_limit hpP.inv hfd
+          exact ⟨G, hpP.trans hpF, FailureIn.of_plain (fail_depth_limit_plain hfd)⟩
+        · obtain ⟨⟨d, b1⟩, hbin, h⟩ := bind_eq_ok h
+          obtain ⟨hdEq, hb1Eq⟩ := Prod.mk.inj (Result.ok_injective hbin)
+          subst hdEq; subst hb1Eq
+          obtain ⟨pk1, hpk1, h⟩ := bind_eq_ok h
+          have hpk1Eq : pk1 = p.kind := (Result.ok_injective hpk1).symm
+          subst hpk1Eq
+          obtain ⟨b2, hb2, h⟩ := bind_eq_ok h
+          obtain ⟨vw, hvw, hpAt⟩ := hpat
+          obtain ⟨nd, hndW, _, _, _, _, _, hL, hPi, _, _, _, _⟩ := hinv.world.packed vw e p hvw hpAt
+          rcases hlp with hkd | hkd
+          · have hb2T : b2 = true := by
+              rw [hkd] at hb2
+              unfold scope_backend.PackedKind.Insts.CoreCmpPartialEqPackedKind.eq at hb2
+              exact (Result.ok_injective hb2).symm
+            subst hb2T
+            simp only [↓reduceIte] at h
+            have hndEq := hL hkd; subst hndEq
+            obtain ⟨⟨v, self1⟩, hpush, h⟩ := bind_eq_ok h
+            obtain ⟨t1, ht1, h⟩ := bind_eq_ok h
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+            have hpushEval : self1.s.eval = t := by
+              have hEq := (push_spec hpush).2.2.2.1; rw [hEq]
+            obtain ⟨G1, hp1, hrV, hGv⟩ := Inv.of_push_lam hpP.inv (hrep.mono hpP.ext) hallow hndW hpush
+            have hkeyOrig : G1.handles.env key = G.handles.env key :=
+              hp1.ghost.envOrigin (hrep.mono hpP.ext)
+            have hGv' : G1.handles.val v = G1.handles.env key := by
+              rw [hGv, evalOrigin_no_free hnf, hkeyOrig]
+            have hscV : ScopedBy σ.Below (.lam p.a σ p.b) := fun _ hσB => .lam hσB
+            have huV : UsableBy (G1.handles.env key) (G1.handles.val v) := by
+              rw [hGv']; exact LocalOrigin.Refines.refl _
+            have hevV : Evidence W G1.locals (G1.handles.env key) (.eval σ e (.lam p.a σ p.b)) :=
+              fun _ _ _ => .lam hndW ⟨rfl, fun _ _ => rfl⟩ (CEnv.Restricts.refl σ)
+            have hp2 := hp1.inv.setEvalAt (hpushEval.symm ▸ hvac) hempty ht1 (pack_val hkey)
+              ((hrep.mono hpP.ext).mono hp1.ext) hrV hscV huV hevV
+            refine ⟨G1, (hpP.trans hp1).trans hp2, .lam p.a σ p.b, hrV.mono hp2.ext, hscV, ?_, ?_⟩
+            · rw [evalOrigin_no_free hnf]; exact huV
+            · rw [evalOrigin_no_free hnf]; exact hevV
+          · have hb2F : b2 = false := by
+              rw [hkd] at hb2
+              unfold scope_backend.PackedKind.Insts.CoreCmpPartialEqPackedKind.eq at hb2
+              exact (Result.ok_injective hb2).symm
+            subst hb2F
+            simp only [Bool.false_eq_true, ↓reduceIte] at h
+            have hndEq := hPi hkd; subst hndEq
+            obtain ⟨⟨v, self1⟩, hpush, h⟩ := bind_eq_ok h
+            obtain ⟨t1, ht1, h⟩ := bind_eq_ok h
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+            have hpushEval : self1.s.eval = t := by
+              have hEq := (push_spec hpush).2.2.2.1; rw [hEq]
+            obtain ⟨G1, hp1, hrV, hGv⟩ := Inv.of_push_pi hpP.inv (hrep.mono hpP.ext) hallow hndW hpush
+            have hkeyOrig : G1.handles.env key = G.handles.env key :=
+              hp1.ghost.envOrigin (hrep.mono hpP.ext)
+            have hGv' : G1.handles.val v = G1.handles.env key := by
+              rw [hGv, evalOrigin_no_free hnf, hkeyOrig]
+            have hscV : ScopedBy σ.Below (.pi p.a σ p.b) := fun _ hσB => .pi hσB
+            have huV : UsableBy (G1.handles.env key) (G1.handles.val v) := by
+              rw [hGv']; exact LocalOrigin.Refines.refl _
+            have hevV : Evidence W G1.locals (G1.handles.env key) (.eval σ e (.pi p.a σ p.b)) :=
+              fun _ _ _ => .pi hndW ⟨rfl, fun _ _ => rfl⟩ (CEnv.Restricts.refl σ)
+            have hp2 := hp1.inv.setEvalAt (hpushEval.symm ▸ hvac) hempty ht1 (pack_val hkey)
+              ((hrep.mono hpP.ext).mono hp1.ext) hrV hscV huV hevV
+            refine ⟨G1, (hpP.trans hp1).trans hp2, .pi p.a σ p.b, hrV.mono hp2.ext, hscV, ?_, ?_⟩
+            · rw [evalOrigin_no_free hnf]; exact huV
+            · rw [evalOrigin_no_free hnf]; exact hevV
+    · have hbFalse : b = false := by
+        cases hkd : p.kind with
+        | Lam => exact absurd (.inl hkd) hlp
+        | Pi => exact absurd (.inr hkd) hlp
+        | _ => rw [hkd] at hb; exact (Result.ok_injective hb).symm
+      subst hbFalse
+      replace h := (evalWith_dite_neg (p := ((false : Bool) = true)) Bool.false_ne_true).symm.trans h
+      obtain ⟨o, ho, h⟩ := bind_lift_ok h
+      cases o with
+      | some v =>
+        dsimp only at h
+        obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        obtain ⟨env0, e0, σ0, a, hkEq, hr0, hv1, hsc0, hu0, hev0⟩ :=
+          hinv.cache.eval eval_key v (table_get_has' ho)
+        obtain ⟨henvEq, heEq⟩ := pack_inj_u32' (hkEq.symm.trans (pack_val hkey))
+        subst henvEq; subst heEq
+        have hσEq : σ0 = σ := Reads.functional hr0 hrep
+        subst hσEq
+        refine ⟨G, EnginePost.refl hinv, a, hv1, hsc0, ?_, ?_⟩
+        · rw [evalOrigin_no_free hnf]; exact hu0
+        · rw [evalOrigin_no_free hnf]; exact hev0
+      | none =>
+        dsimp only at h
+        obtain ⟨⟨r1, self1⟩, q1, hguard, h⟩ := MBody.evalWith_bind_ok h
+        have hres1 : EvalResult W G Δ en self1 key e σ r1 :=
+          evalMemoGuardedResult hinv (fun hinv1 callRun =>
+            hKeyedC q hleg hinv1 hrep hbel hallow (packedAt_of_same_packed hpat rfl rfl)
+              (atCursor_of (MBody.evalWith_call_ok callRun))) hguard
+        obtain ⟨G1, hp1, hok1⟩ := hres1
+        obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+        cases r1 with
+        | Err f =>
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          exact ⟨G1, hp1, hok1⟩
+        | Ok val1 =>
+          obtain ⟨t', ht', h⟩ := bind_eq_ok h
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          obtain ⟨a, hvalR, hsc', hu', hev'⟩ := hok1
+          rw [evalOrigin_no_free hnf] at hu' hev'
+          have hp2 := hp1.inv.setEval ht' (pack_val hkey) (hrep.mono hp1.ext)
+            hvalR hsc' hu' hev'
+          refine ⟨G1, hp1.trans hp2, a, hvalR.mono hp2.ext, hsc', ?_, ?_⟩
+          · rw [evalOrigin_no_free hnf]; exact hu'
+          · rw [evalOrigin_no_free hnf]; exact hev'
+
+private noncomputable abbrev evalUnderArgsMember :=
+  Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_under_args.member
+
+set_option maxRecDepth 100000 in
+/-- `eval_under_args_step` over the twin's pure member. -/
+theorem eval_under_args_stepP {W : World} {cl : PureClosures} {own : Option InputId}
+    {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
+      Core pureSignature (Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}
+    (hMut : ∀ q, AllReplies (LegalReply cl own) q →
+      EvalUnderArgsMutSpec W (fun x1 x2 x3 x4 x5 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_under_args_mut.index) q (x1, x2, x3, x4, x5))) :
+    ∀ q, AllReplies (LegalReply cl own) q →
+      EvalUnderArgsSpec W (fun en env1 pushed body =>
+        atCursor (fun x => (evalUnderArgsMember x).evalWith cc (evalUnderArgsMember x).entry) q (en, env1, pushed, body)) := by
+  intro q hleg G Δ en en' env1 pushed body σ as_ o r
+    hinv hrep hbel hargs hargsBel hoAllow huEnv huPushed hdep h0
+  obtain ⟨rest, h⟩ := of_atCursor h0
+  dsimp only [evalUnderArgsMember] at h
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_under_args.member.eq_body] at h
+  obtain ⟨⟨r1, self1, env1', n'⟩, _, hmutT, h⟩ := bind_call_ok h
+  obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  have htake : pushed.val.take (Slice.len pushed).val = pushed.val := by
+    simp [Slice.len]
+  obtain ⟨G', hp', _, hres⟩ := hMut q hleg hinv hrep hbel
+    (by simp [Slice.len]) (htake.symm ▸ hargs) hargsBel hoAllow huEnv (htake.symm ▸ huPushed) hdep
+    (atCursor_of hmutT)
+  exact ⟨G', hp', hres⟩
+
 end Layered.Nbe.Physical
