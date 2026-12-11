@@ -4899,7 +4899,7 @@ local macro "quot_vars" : tactic => `(tactic|
 
 set_option maxHeartbeats 1500000 in
 -- The quotient signatures share a prefix and then build distinct binders for their four sorts.
-private theorem quotientTypePhysical {rows : U32 → Option env.Decl} {ck ck' : check.Checker} {d : env.Decl}
+theorem quotientTypePhysical {rows : U32 → Option env.Decl} {ck ck' : check.Checker} {d : env.Decl}
     {kind : Str} {quot mk eq u v : U32} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (pre : EnginePhysOK rows ck.en) (ty : d.ty.val < termLen ck.en.t.scope)
     (quotBound : quot.val < arenaLen ck.en.env.names) (mkBound : mk.val < arenaLen ck.en.env.names)
@@ -5101,7 +5101,7 @@ private theorem quotientEqReflRead {s : parse.Input} {eu eq : U32} {uNm eqNm : M
 
 set_option maxHeartbeats 1500000 in
 -- The two signature comparisons follow construction of the former and constructor schemas.
-private theorem quotientEqPhysical {rows : U32 → Option env.Decl}
+theorem quotientEqPhysical {rows : U32 → Option env.Decl}
     {ck ck' : check.Checker} {eq eu : U32} {eqInfo eqCtor : env.Decl} {rawInfo rawCtor : RawTerm}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (pre : EnginePhysOK rows ck.en)
@@ -5451,7 +5451,7 @@ private theorem quotientFailCore {s out : parse.Input} {k : Model.K} {g : RepGho
   obtain ⟨notFailed, _, phys, rows, marks, caches, _⟩ := rep
   exact ⟨notFailed, ext, g.rows, phys.core, rows.complete, marks, caches.baseHolder, caches.constant⟩
 
-private theorem quotientCheckerNew {ev : env.Environment} {rows : U32 → Option env.Decl}
+theorem quotientCheckerNew {ev : env.Environment} {rows : U32 → Option env.Decl}
     {t : term.Terms} {st : nbe.Store} {params : alloc.vec.Vec U32} {ck : check.Checker}
     (ht : TermsPhysOK t) (hn : TermNamesIn t ev.names) (hrows : EnvRows ev rows)
     (he : EnvNamesIn rows (arenaLen ev.names)) (keys : NameKeysOK ev)
@@ -5478,7 +5478,7 @@ private theorem quotientCheckerNew {ev : env.Environment} {rows : U32 → Option
     ⟨phys.names.tNames, phys.names.storeNames, phys.names.envRows, phys.names.envNames, phys.names.keys, phys.names.known,
       phys.names.ctxNames, phys.names.params, phys.names.failureNames⟩⟩, hT, hE⟩
 
-private theorem quotientCloneParams {ps ps' : alloc.vec.Vec U32}
+theorem quotientCloneParams {ps ps' : alloc.vec.Vec U32}
     (run : alloc.vec.CloneVec.clone core.clone.CloneU32 ps = .ok ps') : ps'.val = ps.val := by
   unfold alloc.vec.CloneVec.clone at run
   obtain ⟨slice, call, run⟩ := bind_eq_ok run
