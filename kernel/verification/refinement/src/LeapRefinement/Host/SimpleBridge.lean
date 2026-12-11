@@ -4,6 +4,8 @@ public import LeapRefinement.EndStatement.ToSimple
 public import LeapRefinement.Host.WellBehaved
 public import LeapRefinement.Host.RunDraws
 public import LeapRefinement.Host.Twin.Program
+public import LeapRefinement.Host.Twin.Ops
+public import LeapRefinement.Host.SameHistories
 
 /-! (B), the public-state rows: a fine run's public state seen by the simple host. A call's leave updates the simple
 view as `simpleLeaveState` does, and the caller's drops between two leaves are simple-host drops. -/
@@ -870,5 +872,94 @@ theorem Run.argsAtLeave (r : Run b H) (hc : r.WellBehavedCaller) {j : Nat} (hj :
           rw [← Option.some.inj hpub]
           exact setKey_ne' hne
       | _ => dsimp only at hpub; rw [hpub]
+
+/-! ### Obligation 2: the split -/
+
+/-- The activation stacks before position `j` replay the log's first `j` labels. -/
+theorem Run.history (r : Run b H) : ∀ j, j ≤ r.log.length →
+    ActivationHistory (r.log.take j) (r.states j).activations := by
+  intro j
+  induction j with
+  | zero => intro _; rw [List.take_zero, r.start.act]; exact ActivationHistory.empty r.code
+  | succ j ih =>
+    intro hj
+    rw [List.take_succ_eq_append_getElem (by omega)]
+    exact (ih (by omega)).step (r.step j (by omega)).stack
+
+/-- A public return: the pinned entry code finished on its activation's binds before the leave. -/
+theorem Run.finishedAtLeave (r : Run b H) {j : Nat} (hj : j < r.log.length) {owner : Activation r.p} {c : Call}
+    {a : SessionArgs c} {ret : CallReturn c} {out : SessionWriteback c a ret}
+    (hl : r.log[j] = ⟨owner, .leaveABI c a ret out⟩) :
+    (sessionEntryCode c a).body.finished (bindEvents owner (r.log.take j))
+      ((sessionEntryCode c a).pack ⟨ret, out⟩) := by
+  have step := (r.step j hj).stack
+  rw [hl] at step
+  have h := step.finished_abi (r.history j (Nat.le_of_lt hj))
+  unfold FinishedAt at h
+  rw [r.pinned.abi c a] at h
+  simpa [Entry.events, Entry.resourceLeaf] using h
+
+/-- Obligation 2, the split: a public return's fine run, carried to the expanded coarse body by obligation 1, is a
+returning run of the coarse body over a cursor realized by the cut keys' fine runs on the activation's replies. -/
+theorem Run.coarseCursor (r : Run b H) {j : Nat} (hj : j < r.log.length) {owner : Activation r.p} {c : Call}
+    {a : SessionArgs c} {ret : CallReturn c} {out : SessionWriteback c a ret}
+    (hl : r.log[j] = ⟨owner, .leaveABI c a ret out⟩)
+    (coarse : Body pureSignature (sessionEntryCode c a).Output)
+    (same : Body.SameHistories (sessionEntryCode c a).body (coarse.expand Twin.fineOp)) :
+    ∃ cs, coarse.eval coarse.entry cs = .ok ((sessionEntryCode c a).pack ⟨ret, out⟩, []) ∧
+      RealizedBy Twin.fineOp (cursorFor owner (r.log.take j)) cs [] := by
+  have hfin := same.finished_iff.1 (r.finishedAtLeave hj hl)
+  have hev := Body.finished_eval hfin []
+  rw [List.append_nil] at hev
+  rw [← bindEvents_replies]
+  exact Body.expand_split hev
+
+/-- The coarse entry of a session call: the cut-key body whose expansion obligation 1 compares with the pinned entry
+code, and whose returning runs are the pure program's entry runs on the simple arguments. -/
+structure CoarseEntry (c : Call) (a : SessionArgs c) where
+  body : Body pureSignature (sessionEntryCode c a).Output
+  pure : ∀ (cs : Cursor pureSignature) (ret : CallReturn c) (out : SessionWriteback c a ret),
+    body.eval body.entry cs = .ok ((sessionEntryCode c a).pack ⟨ret, out⟩, []) →
+    pureSessionProgram.entry c (SessionArgs.toSimple c a) cs =
+      .ok (simplePack c (SessionArgs.toSimple c a) ret (SessionWriteback.toSimple c a ret out), [])
+
+/-- Obligation 2 with the tie: a public return is a pure entry run over a coarse cursor realized by the cut keys' fine
+runs on the activation's replies. -/
+theorem Run.pureEntry (r : Run b H) {j : Nat} (hj : j < r.log.length) {owner : Activation r.p} {c : Call}
+    {a : SessionArgs c} {ret : CallReturn c} {out : SessionWriteback c a ret}
+    (hl : r.log[j] = ⟨owner, .leaveABI c a ret out⟩) (E : CoarseEntry c a)
+    (same : Body.SameHistories (sessionEntryCode c a).body (E.body.expand Twin.fineOp)) :
+    ∃ cs, pureSessionProgram.entry c (SessionArgs.toSimple c a) cs =
+        .ok (simplePack c (SessionArgs.toSimple c a) ret (SessionWriteback.toSimple c a ret out), []) ∧
+      RealizedBy Twin.fineOp (cursorFor owner (r.log.take j)) cs [] := by
+  obtain ⟨cs, hcs, hreal⟩ := r.coarseCursor hj hl E.body same
+  exact ⟨cs, E.pure cs ret out hcs, hreal⟩
+
+
+/-! ### The `k`-th step's arguments and leave state -/
+
+/-- The simple host resolves a call's handles in the simple view as the fine model resolves them. -/
+theorem simpleArgsAt_toSimple {st : HostState} {c : Call} {a : SessionArgs c} (h : sessionArgsAt st c = some a) :
+    simpleArgsAt st.toSimple c = some (SessionArgs.toSimple c a) := by
+  cases c <;> simp only [sessionArgsAt, simpleArgsAt, HostState.toSimple, SessionArgs.toSimple] at h ⊢ <;> exact h
+
+/-- The `k`-th step's arguments: a returned call's handles resolve in the simple view at its leave. -/
+theorem Run.simpleArgsAtLeave (r : Run b H) (hc : r.WellBehavedCaller) {j : Nat} (hj : j < r.log.length)
+    {owner : Activation r.p} {c : Call} {a : SessionArgs c} {ret : CallReturn c} {out : SessionWriteback c a ret}
+    (hl : r.log[j] = ⟨owner, .leaveABI c a ret out⟩) :
+    simpleArgsAt (r.states j).public.toSimple c = some (SessionArgs.toSimple c a) :=
+  simpleArgsAt_toSimple (r.argsAtLeave hc hj hl)
+
+/-- The `k`-th step's leave state: the leave updates the simple view as the simple host's leave does. -/
+theorem Run.simpleLeave (r : Run b H) {j : Nat} (hj : j < r.log.length) {owner : Activation r.p} {c : Call}
+    {a : SessionArgs c} {ret : CallReturn c} {out : SessionWriteback c a ret}
+    (hl : r.log[j] = ⟨owner, .leaveABI c a ret out⟩) :
+    simpleLeaveState (r.states j).public.toSimple c (SessionArgs.toSimple c a) ret
+      (SessionWriteback.toSimple c a ret out) = some (r.states (j + 1)).public.toSimple := by
+  have hpub := (r.step j hj).publicEffect
+  unfold PublicStep at hpub
+  rw [hl] at hpub
+  exact sessionLeaveState_toSimple hpub
+
 
 end Leap.EndStatement
