@@ -4843,7 +4843,11 @@ private theorem liveEnvOfReads {t t' : term.Terms} {ev ev' : env.Environment} {r
     (old : EnvOK t ev synthetic.Context.LIVE rows) (table : EnvRows ev' rows)
     (names : ArenaReads ev.names ev'.names) (nodes : termCell t'.scope = termCell t.scope)
     (levels : arenaLen t'.u.levels = arenaLen t.u.levels)
-    (nameSound : ∀ text n, nameGet ev' text = .ok (some n) → arenaCell ev'.names n.val = some text) :
+    (nameSound : ∀ text n, nameGet ev' text = .ok (some n) → arenaCell ev'.names n.val = some text)
+    (declsFlat : ∀ fm, (alloc.sync.Arc.deref ev'.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (nameMapFlat : ∀ fm, (alloc.sync.Arc.deref ev'.name_map).flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) :
     EnvOK t' ev' synthetic.Context.LIVE rows := by
   exact {
     table
@@ -4863,6 +4867,8 @@ private theorem liveEnvOfReads {t t' : term.Terms} {ev ev' : env.Environment} {r
       exact nameSound text n lookup
     rowsNamed := fun n d hd => by rw [names.len]; exact old.rowsNamed n d hd
     namesWF := names.wf old.namesWF
+    declsFlat := declsFlat
+    nameMapFlat := nameMapFlat
     quotKind := old.quotKind
   }
 
@@ -5278,6 +5284,8 @@ theorem thaw_sim {fr : alloc.sync.Arc snapshot.thaw.Frozen} {k : Model.FrozenK} 
   have newLive : EnvOK out.t out.env synthetic.Context.LIVE rows :=
     liveEnvOfReads oldRep.live table nameRead nodes lRead.len
       newKeys.keys.tables.2.2.2.2.2.1
+      (fun fm hfm => (flatDecls.flatOK fm (by simpa [out, evDecls] using hfm)).1)
+      (fun fm hfm => (hfr.nameMap.1.flatOK fm (by simpa [out, evDisplay] using hfm)).1)
   have hterms : PackedTermsPhysOK out.t := by
     refine ⟨⟨store, levelsWF, loadedFreshInst ht sc _⟩, ?_⟩
     intro i str cell
@@ -11420,6 +11428,8 @@ private theorem fromImageRepOfRead (w64 : System.Platform.numBits = 64)
   obtain ⟨_, _, failed, noTx, _, _, _, _, _, _, _, _, _, noJobs, _, _, _⟩ := input_new_rep hi
   have live := liveEnvOfReads (t' := out.t) hrep₀.live evRows namesRead nodes levelRead.len
     keysOK.keys.tables.2.2.2.2.2.1
+    (fun fm hfm => (declMapOK.flatOK fm (by simpa [out, evDecls] using hfm)).1)
+    (fun fm hfm => (nameMapOK.flatOK fm (by simpa [out, evDisplay] using hfm)).1)
   have partialShape : PartialShape out.env := by
     intro handle decl call
     rw [evRows.map] at call

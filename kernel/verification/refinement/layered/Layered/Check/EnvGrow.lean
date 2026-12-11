@@ -139,6 +139,8 @@ theorem EnvOK.env_congr {t : term.Terms} {ev ev' : env.Environment} {ctx : synth
     exact h.reservedNamed text n ht (by rw [← resolve_name_map hm]; exact hr)
   rowsNamed n d hd' := by rw [hn]; exact h.rowsNamed n d hd'
   namesWF := by rw [hn]; exact h.namesWF
+  declsFlat := by rw [hd]; exact h.declsFlat
+  nameMapFlat := by rw [hm]; exact h.nameMapFlat
   quotKind := h.quotKind
 
 end Layered.Check

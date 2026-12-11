@@ -2017,9 +2017,10 @@ private theorem param_levels_loop_spec :
     ∀ {iter : core.slice.iter.Iter U32} {u0 u1 : term.Universes}
       {acc levels : alloc.vec.Vec U32} {pre : List U32},
       LevelArenaWF u0.levels →
+      LevelMapFlatOK u0 →
       List.Forall₂ (LvlEval (arenaCell u0.levels)) acc.val (paramLevels pre) →
       term.Universes.param_levels_loop iter u0 acc = ok (levels, u1) →
-      LevelArenaWF u1.levels ∧ ArenaExtends u0.levels u1.levels ∧
+      LevelArenaWF u1.levels ∧ ArenaExtends u0.levels u1.levels ∧ LevelMapFlatOK u1 ∧
       List.Forall₂ (LvlEval (arenaCell u1.levels)) levels.val
         (paramLevels (pre ++ iter.slice.val.drop iter.i)) := by
   have hP : ∀ (iter : core.slice.iter.Iter U32) (u0 : term.Universes) (acc : alloc.vec.Vec U32)
@@ -2027,12 +2028,13 @@ private theorem param_levels_loop_spec :
       term.Universes.param_levels_loop iter u0 acc = ok res →
       ∀ (pre : List U32),
         LevelArenaWF u0.levels →
+        LevelMapFlatOK u0 →
         List.Forall₂ (LvlEval (arenaCell u0.levels)) acc.val (paramLevels pre) →
-        LevelArenaWF res.2.levels ∧ ArenaExtends u0.levels res.2.levels ∧
+        LevelArenaWF res.2.levels ∧ ArenaExtends u0.levels res.2.levels ∧ LevelMapFlatOK res.2 ∧
         List.Forall₂ (LvlEval (arenaCell res.2.levels)) res.1.val
           (paramLevels (pre ++ iter.slice.val.drop iter.i)) := by
     partial_induct term.Universes.param_levels_loop
-    · intro loop ih iter u0 acc res h pre hwf hfor
+    · intro loop ih iter u0 acc res h pre hwf hflat hfor
       dsimp only at h
       obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
       unfold core.slice.iter.IteratorSliceIter.next at hnext
@@ -2045,16 +2047,17 @@ private theorem param_levels_loop_spec :
         obtain ⟨⟨lv, uMid⟩, hlv, h⟩ := bind_eq_ok h
         obtain ⟨acc1, hpush, h⟩ := bind_eq_ok h
         obtain ⟨hwf1, hext1, hcell1⟩ := universes_level_spec hwf hlv
+        have hflat1 : LevelMapFlatOK uMid := universes_level_uFlat hflat hlv
         have hfor1 : List.Forall₂ (LvlEval (arenaCell uMid.levels)) acc1.val (paramLevels (pre ++ [p])) := by
           rw [vec_push_val hpush, paramLevels, List.map_append]
           exact forall₂_append_e (hfor.imp fun _ _ he => he.mono hext1) (.cons (.param hcell1) .nil)
-        obtain ⟨hwf2, hext2, hfor2⟩ := ih _ uMid acc1 res h (pre ++ [p]) hwf1 hfor1
+        obtain ⟨hwf2, hext2, hflat2, hfor2⟩ := ih _ uMid acc1 res h (pre ++ [p]) hwf1 hflat1 hfor1
         have hdropEq : pre ++ [p] ++ iter.slice.val.drop (iter.i + 1) =
             pre ++ iter.slice.val.drop iter.i := by
           rw [List.append_assoc, List.singleton_append, ← List.cons_getElem_drop_succ (h := hlt')]
           rfl
         rw [hdropEq] at hfor2
-        exact ⟨hwf2, hext1.trans hext2, hfor2⟩
+        exact ⟨hwf2, hext1.trans hext2, hflat2, hfor2⟩
       · rename_i hnlt
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
         have hresEq : (acc, u0) = res := Result.ok_injective h
@@ -2063,9 +2066,9 @@ private theorem param_levels_loop_spec :
           have : ¬ (iter.i < iter.slice.val.length) := by simpa [Slice.len] using hnlt
           omega
         rw [List.drop_eq_nil_of_le hge, List.append_nil]
-        exact ⟨hwf, .refl _, hfor⟩
-  intro iter u0 u1 acc levels pre hwf hfor h
-  exact hP iter u0 acc (levels, u1) h pre hwf hfor
+        exact ⟨hwf, .refl _, hflat, hfor⟩
+  intro iter u0 u1 acc levels pre hwf hflat hfor h
+  exact hP iter u0 acc (levels, u1) h pre hwf hflat hfor
 
 theorem Inv.of_param_levels {W G Δ} {en : nbe.Engine} {ps : Slice U32}
     {levels : alloc.vec.Vec U32} {u' : term.Universes}
@@ -2078,8 +2081,9 @@ theorem Inv.of_param_levels {W G Δ} {en : nbe.Engine} {ps : Slice U32}
   obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
   unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
   cases Result.ok_injective hiter
-  obtain ⟨hwf', hext', hfor'⟩ := param_levels_loop_spec (pre := []) hinv.levels .nil h
-  exact ⟨Inv.of_univ_growth hinv hwf' hext', hfor'.imp fun _ _ h => h⟩
+  obtain ⟨hwf', hext', hflat', hfor'⟩ :=
+    param_levels_loop_spec (pre := []) hinv.levels hinv.clearable.uFlat .nil h
+  exact ⟨Inv.of_univ_growth hinv hwf' hext' hflat', hfor'.imp fun _ _ h => h⟩
 
 /-! ### 7. `View` Predicates (`is_type`, `is_type_or_literal`, `nat_zero`, `nat_predecessor`) -/
 

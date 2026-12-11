@@ -1369,6 +1369,12 @@ theorem EnvOK.replace {t : term.Terms} {ctx : synthetic.Context} {rows : U32 →
     EnvOK t inp'.env ctx (Function.update rows d.name (some d)) ∧ inp' = { inp with env := inp'.env } := by
   obtain ⟨hty, hval, hrhs, hres, hfields, hsafe, hnamed, hquot⟩ := hrow
   obtain ⟨htab, hnames, hmap, -, -, -⟩ := replace_rows hE.table h
+  have hflatD : inp'.env.decls.flat = inp.env.decls.flat := by
+    unfold inductive.replace at h
+    simp only [lift, alloc.sync.Arc.new, bind_ok] at h
+    obtain ⟨e1, hpu, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact env_put_decls_flat_ok hpu
   have hinp : inp' = { inp with env := inp'.env } := by
     unfold inductive.replace at h
     simp only [lift, alloc.sync.Arc.new, bind_ok] at h
@@ -1389,6 +1395,7 @@ theorem EnvOK.replace {t : term.Terms} {ctx : synthetic.Context} {rows : U32 →
     fun n d' np ni nm nmin rules k' ind r hn hk' hm => ?_,
     fun n d' np ni ctors rec refl nst all res idx hn hk' => ?_, fun n d' parent cparams fields hn hk' => ?_,
     fun n d' text hn hc ht => ?_, fun text n ht hr => ?_, fun n d' hn => ?_, hnames ▸ hE.namesWF,
+    fun fm hfm => hE.declsFlat fm (hflatD ▸ hfm), hmap ▸ hE.nameMapFlat,
     fun n d' q hn hk' => ?_⟩, hinp⟩
   · rcases row n d' hn with ⟨-, rfl⟩ | e
     · exact hty

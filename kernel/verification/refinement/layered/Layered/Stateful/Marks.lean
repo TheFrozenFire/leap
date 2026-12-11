@@ -454,13 +454,16 @@ private theorem initEnvMaps {ev : env.Environment} (h : env.Environment.new = .o
 
 private theorem initLiveEnv {t : term.Terms} {ev : env.Environment}
     (h : env.Environment.new = .ok ev) (tables : NameTablesOK ev)
-    (decls : ∀ n, lookupDeclInMap ev.decls n = .ok none) :
+    (decls : ∀ n, lookupDeclInMap ev.decls n = .ok none)
+    (hfd : ev.decls.flat = none) (hfm : ev.name_map.flat = none) :
     EnvOK t ev synthetic.Context.LIVE (fun _ => none) := by
   have emptyRows : EnvRows ev (fun _ => none) := by
     constructor
     · exact decls
     all_goals simp [env_new_cache h]
-  refine ⟨emptyRows, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, tables.1, ?_⟩
+  refine ⟨emptyRows, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, tables.1,
+    (by intro fm h; simp [alloc.sync.Arc.deref, hfd] at h),
+    (by intro fm h; simp [alloc.sync.Arc.deref, hfm] at h), ?_⟩
   all_goals
     first
     | simp
@@ -483,7 +486,7 @@ theorem rep_init {threads : NonZeroUsize} {s : parse.Input} {ctr : Nat}
     headsLease, prevLease, levelsLease, mapLease, packedFlat, extraFlat, argsFlat, maskFlat,
     natsFlat, strsFlat, freeFlat, levelsFlat, mapFlat, hints, base, hintBases⟩ := terms_new_rep terms
   obtain ⟨decls, nameMapFlat, internFlat, declsFlat⟩ := initEnvMaps env
-  have live := initLiveEnv (t := s.t) env keys.tables decls
+  have live := initLiveEnv (t := s.t) env keys.tables decls declsFlat nameMapFlat
   have names : TermNamesIn s.t s.env.names := by
     constructor
     · intro i u read

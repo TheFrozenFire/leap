@@ -128,7 +128,7 @@ theorem reserved_recursor_names_loop_ok :
       inductive.reserved_recursor_names_loop iter inp recnames = Result.ok out →
       out.1.val.length = recnames.val.length + (sliceRest iter).length ∧ out.2 = { inp with env := out.2.env } ∧
       DeclsKept inp.env out.2.env ∧ NamesGrow inp.env out.2.env ∧ NamesKeep inp.env out.2.env ∧
-      NewCells inp.env out.2.env := by
+      NewCells inp.env out.2.env ∧ out.2.env.name_map.flat = inp.env.name_map.flat := by
   partial_induct inductive.reserved_recursor_names_loop
   intro loop ih iter inp recnames out h
   obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
@@ -143,7 +143,7 @@ theorem reserved_recursor_names_loop_ok :
       | nil => rfl
       | cons _ _ => rw [hr] at ho1; simp at ho1
     rw [hnil]
-    exact ⟨rfl, rfl, DeclsKept.refl _, NamesGrow.refl _, NamesKeep.refl _, NewCells.refl _⟩
+    exact ⟨rfl, rfl, DeclsKept.refl _, NamesGrow.refl _, NamesKeep.refl _, NewCells.refl _, rfl⟩
   | some n =>
     simp only at h1
     have hcons : sliceRest iter = n :: sliceRest iter1 := by
@@ -154,8 +154,10 @@ theorem reserved_recursor_names_loop_ok :
     try simp only [Aeneas.Std.uncurry_apply_pair] at h2
     obtain ⟨recnames1, hpush, h3⟩ := bind_eq_ok h2
     obtain ⟨hk, hg, hkeep, hc⟩ := str_name_interns hsn
-    obtain ⟨hlen, hout, hk2, hg2, hkeep2, hc2⟩ := ih iter1 { inp with env := e } recnames1 out h3
-    refine ⟨?_, by rw [hout], hk.trans hk2, hg.trans hg2, hkeep.trans hkeep2, hc.trans hkeep hc2 hkeep2⟩
+    have hmf1 : e.name_map.flat = inp.env.name_map.flat := str_name_map_flat hsn
+    obtain ⟨hlen, hout, hk2, hg2, hkeep2, hc2, hmf2⟩ := ih iter1 { inp with env := e } recnames1 out h3
+    refine ⟨?_, by rw [hout], hk.trans hk2, hg.trans hg2, hkeep.trans hkeep2, hc.trans hkeep hc2 hkeep2,
+      hmf2.trans hmf1⟩
     rw [hlen, Layered.Nbe.vec_push hpush, hcons]
     simp only [List.length_append, List.length_cons, List.length_nil]
     omega
@@ -171,9 +173,9 @@ theorem reserved_recursor_names_ok {t : term.Terms} {ctx : synthetic.Context} {r
   obtain ⟨iter, hiter, h1⟩ := bind_eq_ok h
   unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
   cases Result.ok_injective hiter
-  obtain ⟨hlen, hout, hk, hg, hkeep, hc⟩ := reserved_recursor_names_loop_ok _ inp _ (recnames, inp') h1
+  obtain ⟨hlen, hout, hk, hg, hkeep, hc, hmf⟩ := reserved_recursor_names_loop_ok _ inp _ (recnames, inp') h1
   exact ⟨by simpa [sliceRest, alloc.vec.Vec.with_capacity, alloc.vec.Vec.new] using hlen, hout,
-    (hkeep hE.namesWF).2, hE.intern hk hg hkeep hc⟩
+    (hkeep hE.namesWF).2, hE.intern hk hg hkeep hc hmf⟩
 
 #print axioms reserved_recursor_names_ok
 

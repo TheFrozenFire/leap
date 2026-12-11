@@ -2,7 +2,7 @@ import Layered.Nbe.Physical.EvalCore
 import Layered.Nbe.Physical.ApplySpine
 import LeapRefinement.Host.Twin.Bodies.L014_0
 import LeapRefinement.Host.PureRun
-import LeapRefinement.Host.Twin.Program
+import LeapRefinement.Host.Twin.Bodies.L021_1
 
 /-!
 # Batch A1 Application Spine Evaluation (`eval_lam_args`, `eval_app*`, `eval_term`)
@@ -2763,10 +2763,10 @@ section
 open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Statement Leap.EndStatement
 
 /-- The diagnostic body returns an error when evaluation failed. -/
-theorem _root_.Layered.Check.verdict_errP {o : Option InputId}
+theorem _root_.Layered.Check.verdict_errP {cl : PureClosures} {o : Option InputId}
     {q rest : Cursor pureSignature} {en en' : nbe.Engine} {f : nbe.Fail}
     {r : core.result.Result nbe.V (error_ast.Error error.Diagnostic)}
-    (_hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (_hq : AllReplies (LegalReply cl o) q)
     (h : (Twin.Body.Kernel.nbe.diagnostic.verdict.V en (.Err f)).eval
       (Twin.Body.Kernel.nbe.diagnostic.verdict.V en (.Err f)).entry q = ok ((r, en'), rest)) :
     ∃ e, r = .Err e := by
@@ -2797,10 +2797,10 @@ theorem _root_.Layered.Check.verdict_errP {o : Option InputId}
 
 /-- A successful term evaluation on a legal reply cursor returns a closed value. -/
 theorem eval_term_specP {W G Δ} {en en' : nbe.Engine} {e : U32} {v : nbe.V}
-    {o : Option InputId} {q : Cursor pureSignature}
-    (heval : ∀ q, AllReplies (LegalReply pureSessionProgram.closures o) q →
+    {cl : PureClosures} {o : Option InputId} {q : Cursor pureSignature}
+    (heval : ∀ q, AllReplies (LegalReply cl o) q →
       EvalFnSpec W (fun en env1 e => bodyAt (Twin.Body.Kernel.nbe.Engine.eval en env1 e) q))
-    (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (hq : AllReplies (LegalReply cl o) q)
     (hinv : Inv W G Δ en)
     (h : bodyAt (Twin.Body.Kernel.nbe.Engine.eval_term en e) q = ok (.Ok v, en')) :
     ∃ G' a, EnginePost W G Δ en en' G' ∧
@@ -2824,7 +2824,7 @@ theorem eval_term_specP {W G Δ} {en en' : nbe.Engine} {e : U32} {v : nbe.V}
     obtain ⟨a, read, bounded, usable, ev⟩ := evalPost
     exact ⟨G1, a, hp1, read, fun k => bounded k CEnv.Below.root, usable, ev⟩
   | Err f =>
-    have legalMid : AllReplies (LegalReply pureSessionProgram.closures o) mid := by
+    have legalMid : AllReplies (LegalReply cl o) mid := by
       obtain ⟨_, rfl⟩ := body_prefix _ _ evalRun
       exact allReplies_suffix hq
     obtain ⟨_, impossible⟩ := Layered.Check.verdict_errP legalMid verdictRun

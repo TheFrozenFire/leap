@@ -463,6 +463,8 @@ theorem EnvOK.agree {t t' : term.Terms} {ev ev' : env.Environment} {ctx : synthe
     rw [arenaLen_agree h.namesWF hwN' hE.2.2.2.2.2.2.1]
     exact h.rowsNamed n d hd
   namesWF := hwN'
+  declsFlat := fun fm hfm => h.declsFlat fm (hE.2.1 ▸ hfm)
+  nameMapFlat := fun fm hfm => h.nameMapFlat fm (hE.2.2.2.1 ▸ hfm)
   quotKind := h.quotKind
 
 theorem keyDisplay_agree {ev ev' : env.Environment} (hw : ArenaWF ev.names)

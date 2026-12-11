@@ -103,6 +103,8 @@ theorem envOK_of_cells_eq {t t' : term.Terms} {ev ev' : env.Environment}
         rw [hcnE']; exact hE.reservedNamed text n ht ((hResEq text).symm.trans hr)
       rowsNamed := fun n d hd => by rw [hln']; exact hE.rowsNamed n d hd
       namesWF := hwn'
+      declsFlat := by rw [hdecls]; exact hE.declsFlat
+      nameMapFlat := by rw [hnm]; exact hE.nameMapFlat
       quotKind := hE.quotKind }
 
 private theorem array_repeat_none_index {n idx : Usize} {res : Option U32}

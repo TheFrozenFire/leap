@@ -418,7 +418,7 @@ theorem Inv.of_alloc_local {W G Δ} {en self2 : nbe.Engine}
       hcl2.subst_ids, hcl2.subst_levels, hcl2.subst_lists, hcl2.eval, hcl2.consts,
       hcl2.const_infer, hcl2.const_lists, hcl2.const_subst_lists, hcl2.infer, hcl2.checked,
       hcl2.equal0, hcl2.equal1, hcl2.unequal0, hcl2.unequal1, hcl2.incongruent0, hcl2.incongruent1,
-      hcl2.valsBound, hcl2.envsBound, hcl2.listsBound, hcl2.substsBound, hcl2.initialized⟩
+      hcl2.valsBound, hcl2.envsBound, hcl2.listsBound, hcl2.substsBound, hcl2.initialized, hcl2.uFlat⟩
   refine ⟨G', ⟨?_, hx, hg,
     by dsimp only [en']; rw [heq], by dsimp only [en']; rw [heq],
     by dsimp only [en']; rw [heq], by dsimp only [en']; rw [heq],

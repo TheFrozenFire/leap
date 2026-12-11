@@ -1,5 +1,6 @@
 import Layered.Nbe.Physical.CacheOK
 import Layered.Nbe.WorldMono
+import LeapRefinement.Terms.Store
 
 /-!
 # Physical Evaluator State Invariant (`Inv`) and Primitive Preservation
@@ -272,6 +273,14 @@ structure WorldMatches (W : World) (en : nbe.Engine) : Prop where
   srcLevelCell : ∀ l x, Leap.EndStatement.arenaCell en.t.u.levels l.val = some x → W.srcLevel l = some x
   srcLevelArenaWF : LevelArenaWF en.t.u.levels
   nodeAvoids : ∀ (e : U32) (n : expr_ast.Node), W.node e = some n → ∃ N, Avoids W e N
+  storeWF : Leap.Refinement.Terms.TermStoreWF en.t.scope
+  namesWF : Leap.Refinement.Terms.ArenaWF en.env.names
+  declsFlat : ∀ fm, (alloc.sync.Arc.deref en.env.decls).flat = some fm →
+    Leap.Refinement.Terms.FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord
+      (alloc.sync.Arc.deref fm).entries
+  nameMapFlat : ∀ fm, (alloc.sync.Arc.deref en.env.name_map).flat = some fm →
+    Leap.Refinement.Terms.FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord
+      (alloc.sync.Arc.deref fm).entries
 
 /-- `nbe.View.impl.extra` depends only on `vw.extra` and `vw.t`. -/
 theorem view_extra_eq_of_fields {vw1 vw2 : nbe.View} {idx : U32}
@@ -470,6 +479,10 @@ theorem WorldMatches.of_same_static {W : World} {en en' : nbe.Engine}
   srcLevelCell := ht ▸ hw.srcLevelCell
   srcLevelArenaWF := ht ▸ hw.srcLevelArenaWF
   nodeAvoids := hw.nodeAvoids
+  storeWF := ht ▸ hw.storeWF
+  namesWF := henv ▸ hw.namesWF
+  declsFlat := henv ▸ hw.declsFlat
+  nameMapFlat := henv ▸ hw.nameMapFlat
   knownReserved k what n en2 hkind hkn := by
     obtain ⟨en0, hkn0⟩ := engine_known_ok_of_fields henv.symm hctx.symm hkn
     rw [hknown] at hkind
