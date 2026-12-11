@@ -1511,4 +1511,174 @@ theorem scope_backend.Storage.find_hinted_loop0_loop0_src
     replace step := (evalWith_dite_neg sameHash).symm.trans step
     exact ih () (next, s, hash, node, leaf) _ _ _ (MBody.evalWith_call_ok step) rfl legal
 
+set_option hygiene false in
+local macro "inlineRead" kind:term:max wf:term : tactic => `(tactic| (
+  obtain ⟨_, mid, get, run⟩ := body_bind_ok run
+  have source := arena_index_transfer $kind ($wf).base legal get
+  erw [source, bind_ok]
+  obtain ⟨_, pre⟩ := body_prefix _ _ get
+  replace legal := allReplies_suffix (pre ▸ legal)
+))
+
+set_option hygiene false in
+local macro "inlineLift" : tactic => `(tactic| (
+  obtain ⟨_, source, run⟩ := body_bind_lift_ok run
+  erw [source, bind_ok]
+))
+
+private theorem sourceBind {A B : Type} {step : Result A} {next : A → Result B} {a : A} {b : B}
+    (hStep : step = Result.ok a) (hNext : next a = Result.ok b) :
+    Aeneas.Std.bind step next = Result.ok b := by
+  rw [hStep, bind_ok]
+  exact hNext
+
+open Lean Elab Tactic Meta in
+local elab "inlineBranch " h:ident : tactic => withMainContext do
+  let decl ← getLocalDeclFromUserName h.getId
+  let some (_, lhs, _) := (← instantiateMVars decl.type).eq? | throwError "expected a run equation"
+  unless lhs.isAppOf ``Body.eval do throwError "expected a body evaluation"
+  let body := (lhs.getArg! (lhs.getAppNumArgs - 3)).consumeMData
+  if body.isAppOf ``dite then
+    let condition ← Term.exprToSyntax (body.getArg! 1)
+    evalTactic (← `(tactic| (
+      by_cases branch : $condition <;> first
+        | (replace $h := (body_dite_pos branch).symm.trans $h
+           try simp only [branch, ↓reduceIte])
+        | (replace $h := (body_dite_neg branch).symm.trans $h
+           try simp only [branch, ↓reduceIte])
+    )))
+  else
+    let discr ←
+      if body.isAppOf ``Option.casesOn then pure (body.getArg! 2)
+      else if body.isAppOf ``Sum.casesOn || body.isAppOf ``core.result.Result.casesOn then pure (body.getArg! 3)
+      else if body.isAppOf ``Option.rec || body.isAppOf ``Sum.rec || body.isAppOf ``core.result.Result.rec then
+        pure (body.getArg! (body.getAppNumArgs - 1))
+      else throwError "expected a branch"
+    let discr ← Term.exprToSyntax discr
+    evalTactic (← `(tactic| (
+      generalize choiceEq : $discr = choice at $h ⊢
+      cases choice <;> dsimp only [Aeneas.Std.uncurry_apply_pair] at $h ⊢
+    )))
+
+set_option hygiene false in
+local macro "inlineFree" : tactic => `(tactic| (
+  obtain ⟨_, mid, get, run⟩ := body_bind_ok run
+  have source := scope_backend.Storage.free_slow_src freeWF legal get
+  erw [source, bind_ok]
+  obtain ⟨_, pre⟩ := body_prefix _ _ get
+  replace legal := allReplies_suffix (pre ▸ legal)
+))
+
+set_option hygiene false in
+local macro "inlineBind" : tactic => `(tactic| (
+  obtain ⟨v, mid, step, continuation⟩ := body_bind_ok run
+  refine sourceBind (a := v) ?_ ?_
+  on_goal 1 =>
+    clear run
+    have run := step
+    clear step
+  on_goal 2 =>
+    obtain ⟨_, pre⟩ := body_prefix _ _ step
+    replace legal := allReplies_suffix (pre ▸ legal)
+    clear run
+    have run := continuation
+    clear continuation
+))
+
+set_option pp.maxSteps 900 in
+set_option maxHeartbeats 4000000 in
+/-- Replay the packed-node, mask and free-bound reads while assembling an inline binary node. -/
+theorem scope_backend.Storage.push_binary_inline_src
+    {s : scope_backend.Storage} {kind : scope_backend.PackedKind} {binder : Bool} {a b : U32}
+    {o : Option InputId} {q rest : Cursor pureSignature} {out : Option (Option U32) × scope_backend.Storage}
+    (packedWF : ArenaWF s.packed) (maskWF : ArenaWF s.wide_masks)
+    (freeWF : ArenaWF s.free_bounds)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : (Twin.Body.Kernel.scope_backend.Storage.push_binary_inline s kind binder a b).eval
+      (Twin.Body.Kernel.scope_backend.Storage.push_binary_inline s kind binder a b).entry q = Result.ok (out, rest)) :
+    s.push_binary_inline kind binder a b = Result.ok out := by
+  rw [Twin.Body.Kernel.scope_backend.Storage.push_binary_inline.eq_body] at run
+  rw [scope_backend.Storage.push_binary_inline.eq_def]
+  inlineLift
+  inlineRead .PackedNode packedWF
+  inlineLift
+  inlineRead .PackedNode packedWF
+  iterate 3 inlineLift
+  obtain ⟨phase, midPhase, run, finish⟩ := body_bind_ok run
+  refine sourceBind (a := phase) ?_ ?_
+  · clear finish
+    repeat' first
+      | exact (body_lift_ok run).1
+      | simpa only [*] using (body_lift_ok run).1
+      | exact scope_backend.Storage.free_slow_src freeWF legal run
+      | exact arena_index_transfer .U64 maskWF.base legal run
+      | inlineLift
+      | inlineRead .U64 maskWF
+      | inlineFree
+      | inlineBranch run
+      | inlineBind
+      | simp only [bind_assoc_eq, Aeneas.Std.bind_assoc, bind_ok, Aeneas.Std.uncurry_apply_pair]
+  · obtain ⟨_, prePhase⟩ := body_prefix _ _ run
+    replace legal := allReplies_suffix (prePhase ▸ legal)
+    clear run
+    have run := finish
+    clear finish
+    cases phase with
+    | inr out => exact (body_lift_ok run).1
+    | inl p =>
+      obtain ⟨_, _, _⟩ := p
+      dsimp only at run ⊢
+      repeat' first
+        | exact (body_lift_ok run).1
+        | simpa only [*] using (body_lift_ok run).1
+        | exact scope_backend.Storage.free_slow_src freeWF legal run
+        | inlineLift
+        | inlineRead .U64 maskWF
+        | inlineFree
+        | inlineBranch run
+        | inlineBind
+        | simp only [bind_assoc_eq, Aeneas.Std.bind_assoc, bind_ok, Aeneas.Std.uncurry_apply_pair]
+
+set_option hygiene false in
+local macro "inlineBinary" : tactic => `(tactic| (
+  obtain ⟨_, mid, call, run⟩ := body_bind_ok run
+  have source := scope_backend.Storage.push_binary_inline_src packedWF maskWF freeWF legal call
+  erw [source, bind_ok]
+  obtain ⟨_, pre⟩ := body_prefix _ _ call
+  replace legal := allReplies_suffix (pre ▸ legal)
+))
+
+set_option maxHeartbeats 6000000 in
+/-- Replay the optional inline construction of a node and its storage writeback. -/
+theorem scope_backend.Storage.try_push_inline_src
+    {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
+    {o : Option InputId} {q rest : Cursor pureSignature} {out : Option (Option U32) × scope_backend.Storage}
+    (packedWF : ArenaWF s.packed) (maskWF : ArenaWF s.wide_masks)
+    (freeWF : ArenaWF s.free_bounds)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : (Twin.Body.Kernel.scope_backend.Storage.try_push_inline s node leaf).eval
+      (Twin.Body.Kernel.scope_backend.Storage.try_push_inline s node leaf).entry q = Result.ok (out, rest)) :
+    s.try_push_inline node leaf = Result.ok out := by
+  rw [Twin.Body.Kernel.scope_backend.Storage.try_push_inline.eq_body] at run
+  rw [scope_backend.Storage.try_push_inline.eq_def]
+  obtain ⟨phase, _, run, finish⟩ := body_bind_ok run
+  refine sourceBind (a := phase) ?_ (body_lift_ok finish).1
+  clear finish
+  cases node <;> dsimp only at run ⊢
+  all_goals
+    repeat' first
+      | exact (body_lift_ok run).1
+      | simpa only [*] using (body_lift_ok run).1
+      | exact scope_backend.Storage.free_slow_src freeWF legal run
+      | exact arena_index_transfer .PackedNode packedWF.base legal run
+      | exact arena_index_transfer .U64 maskWF.base legal run
+      | inlineLift
+      | inlineRead .PackedNode packedWF
+      | inlineRead .U64 maskWF
+      | inlineFree
+      | inlineBinary
+      | inlineBranch run
+      | inlineBind
+      | simp only [bind_assoc_eq, Aeneas.Std.bind_assoc, bind_ok, Aeneas.Std.uncurry_apply_pair]
+
 end Leap.Host.Transfer
