@@ -28,6 +28,7 @@ private def SchemaDecl (W : Nbe.World) (n : U32) : Form → Prop
   | _ => True
 
 set_option maxHeartbeats 800000 in
+-- Induction generates a case for each evaluator judgment.
 private theorem schema_decl {W Δ form n} (derivation : Derives W Δ form) :
     SchemaDecl W n form := by
   induction derivation <;> simp only [SchemaDecl] at *
@@ -522,6 +523,7 @@ private theorem base_checks_nat_rows {rows Δ v out opName ev closure op deps} (
     exact (empty (by decide)).elim
 
 set_option maxHeartbeats 800000 in
+-- The three mutual steps unfold the extracted verifier bodies.
 /-- The first dependency of a successful run already needs both constructor rows. At the end of
 an empty dependency list, the operation's own schemas supply them. -/
 private theorem verify_nat_rows {ev ctx kn} (hk : nbe.Known.new ev ctx = Result.ok kn)
