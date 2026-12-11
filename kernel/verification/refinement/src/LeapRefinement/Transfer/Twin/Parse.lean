@@ -1,6 +1,7 @@
 module
 
 public import LeapRefinement.Host.Accessors
+public import LeapRefinement.Transfer.Twin.ScopeBackend
 public import LeapRefinement.Transfer.Twin.Env
 
 /-! Transfers for the `parse` sources. Each is a `keep(a)` row: the twin body's returning run on a cache
@@ -87,5 +88,23 @@ theorem parse.Input.get_decl_src {self : parse.Input} {n : U32} {own : Option In
   unfold Leap.Host.Twin.Body.Kernel.parse.Input.get_decl at h
   unfold parse.Input.get_decl
   exact Leap.Host.Transfer.env.Environment.get_src hfm hnames hq h
+
+/-- A returning pure run of `parse::Input::get_node` gives the source equation: the twin body is the
+`Terms::deref` lift followed by `Storage::unpack`. Since `deref` is a lift, `unpack`'s five `ArenaWF`
+premises are stated on the *deref'd* storage, i.e. they are hypothesis-skolemised through the lift. -/
+theorem parse.Input.get_node_src {self : parse.Input} {expr : U32} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : expr_ast.Node}
+    (hw : ∀ s, term.Terms.Insts.CoreOpsDerefDerefStorage.deref self.t = ok s →
+      ArenaWF s.packed ∧ ArenaWF s.extra ∧ ArenaWF s.level_args ∧ ArenaWF s.nats ∧ ArenaWF s.strs)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.Input.get_node self expr).eval
+      (Leap.Host.Twin.Body.Kernel.parse.Input.get_node self expr).entry q = ok (r, rest)) :
+    parse.Input.get_node self expr = ok r := by
+  unfold Leap.Host.Twin.Body.Kernel.parse.Input.get_node at h
+  unfold parse.Input.get_node
+  obtain ⟨s, ha, h⟩ := body_bind_lift_ok h
+  obtain ⟨hwp, hwe, hl, hn, hs⟩ := hw s ha
+  rw [ha, bind_ok]
+  exact Leap.Host.Transfer.scope_backend.Storage.unpack_src hwp hwe hl hn hs hq h
 
 end Leap.Host.Transfer
