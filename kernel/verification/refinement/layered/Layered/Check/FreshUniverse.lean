@@ -156,7 +156,15 @@ theorem keyDisplay_root_plain {ev : env.Environment} {part : Str} {d : alloc.syn
     (h : keyDisplay ev (.Str 0#u32 part) = Result.ok (some d)) (hne : part.val ≠ [])
     (hh : ∀ x, part.val.head? = some x → x.val ≠ 35) (hb : ∀ x ∈ part.val, x.val ≠ 46 ∧ x.val ≠ 194) :
     d = part := by
-  sorry
+  unfold keyDisplay at h
+  obtain ⟨⟨display, _⟩, hd, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  unfold env.format_str_display at hd
+  simp only [↓reduceIte, lift, alloc.sync.Arc.deref, alloc.sync.Arc.clone, bind_ok] at hd
+  obtain ⟨b, hb', hd⟩ := bind_eq_ok hd
+  have hoff := needs_escape_plain hb' hne hh hb
+  simp only [hoff, Bool.false_eq_true, ↓reduceIte] at hd
+  exact (Prod.mk.inj (Result.ok_injective hd)).1.symm
 
 /-- The whole range of a text is the text. -/
 theorem str_index_full {s out : Str} {e : Usize} (he : e.val = s.val.length)
@@ -253,7 +261,43 @@ theorem digitText_append {D E : String} (hD : DigitText D) (hE : DigitText E) : 
 /-- The decimal digit writer (`env.rs:707-710`) appends one decimal digit. -/
 theorem push_digit_digit {text out : String} {digit : Usize} (bound : digit.val < 10)
     (run : env.push_digit text digit = Result.ok out) : ∃ D, out = text ++ D ∧ DigitText D := by
-  sorry
+  unfold env.push_digit at run
+  obtain ⟨i, hi, run⟩ := bind_eq_ok run
+  have hiv : i.val = digit.val + 1 := by
+    rw [← Result.ok_injective hi]
+    exact Leap.Refinement.Models.usize_wrapping_succ_val digit bound (by scalar_tac)
+  obtain ⟨sd, hsd, run⟩ := bind_eq_ok run
+  simp only [Str.Insts.CoreOpsIndexIndex.index, core.ops.range.RangeUsize.Insts.CoreSliceIndexSliceIndexStrStr.index,
+    StdModel.strGet] at hsd
+  split at hsd
+  · simp only [bind_ok] at hsd
+    cases Result.ok_injective hsd
+    unfold alloc.string.String.push_str at run
+    obtain ⟨R, hR, run⟩ := bind_eq_ok run
+    cases Result.ok_injective run
+    refine ⟨R, rfl, ?_⟩
+    have hRs := strOfString_stringOfStr hR
+    -- the appended text is the digit's character
+    have hdig : ∀ d, d < 10 → ∀ (L : List U8) (hL : L.map (·.val) = [48, 49, 50, 51, 52, 53, 54, 55, 56, 57])
+        (x : Str), x.val = (L.take (d + 1)).drop d → ∀ R : String, StdModel.strOfString R = Result.ok x → DigitText R := by
+      intro d hd L hL x hx R hR
+      have hcases : d = 0 ∨ d = 1 ∨ d = 2 ∨ d = 3 ∨ d = 4 ∨ d = 5 ∨ d = 6 ∨ d = 7 ∨ d = 8 ∨ d = 9 := by omega
+      have hmap : x.val.map (·.val) = [48 + d] := by
+        rw [hx, List.map_drop, List.map_take, hL]
+        rcases hcases with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
+      have hval : ∀ (S : String), S.toByteArray.size ≤ U32.max → (∀ c ∈ S.toList, c.toNat < 128) →
+          S.toList.map Char.toNat = [48 + d] → R = S := by
+        intro S hS hSa hSl
+        refine (strOfString_eq_toStr hR hS).mp (Slice.ext _ _ ?_)
+        apply List.map_injective_iff.mpr (fun a b h => UScalar.eq_of_val_eq h)
+        rw [hmap, toStr_ascii hS hSa, hSl]
+      have hS := hval (String.singleton (Char.ofNat (48 + d)))
+      rcases hcases with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+        (rw [hS (lit_fits _ (by change 1 ≤ 1000; omega)) (by simp) (by rfl)]
+         simp [DigitText])
+    exact hdig digit.val bound _ digit_table _
+      (by simp only [Slice.from_val]; rw [hiv]) R hRs
+  · simp at hsd
 
 /-- The decimal writer (`env.rs:712-722`) appends decimal digits. -/
 theorem push_decimal_digits : ∀ text n out, env.push_decimal text n = Result.ok out → ∃ D, out = text ++ D ∧ DigitText D := by
@@ -292,7 +336,20 @@ def UniverseText (s : String) : Prop := s = "u" ∨ ∃ D, DigitText D ∧ s = "
 
 theorem universeText_chars {s : String} (h : UniverseText s) :
     s.toList.head? = some 'u' ∧ ∀ c ∈ s.toList, c.toNat < 128 ∧ c.toNat ≠ 46 := by
-  sorry
+  rcases h with rfl | ⟨D, hD, rfl⟩
+  · refine ⟨rfl, fun c hc => ?_⟩
+    change c ∈ ['u'] at hc
+    obtain rfl := List.mem_singleton.mp hc
+    decide
+  · refine ⟨by simp [String.toList_append], fun c hc => ?_⟩
+    rw [String.toList_append, List.mem_append] at hc
+    rcases hc with hc | hc
+    · have : "u_".toList = ['u', '_'] := by decide
+      rw [this] at hc
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+      rcases hc with rfl | rfl <;> decide
+    · have := hD c hc
+      omega
 
 /-- `fresh_universe`'s loop (`inductive.rs:1396-1400`) returns a tried text that is none of the
 parameters' names. -/
@@ -300,7 +357,49 @@ theorem fresh_universe_loop_ok (ps : Slice U32) (ev : env.Environment) (hwf : Ar
     ∀ (s : String) (idx : U64) (out : String), inductive.fresh_universe_loop ps ev s idx = Result.ok out →
       UniverseText s → UniverseText out ∧
         ∀ p ∈ ps.val, ∃ a, arenaCell ev.names p.val = some a ∧ ∀ enc, StdModel.strOfString out = Result.ok enc → a ≠ enc := by
-  sorry
+  partial_induct inductive.fresh_universe_loop
+  intro loop ih s idx out h hs
+  obtain ⟨it, hit, h⟩ := bind_eq_ok h
+  unfold core.slice.Slice.iter at hit
+  cases Result.ok_injective hit
+  obtain ⟨⟨b, it'⟩, hany, h⟩ := bind_eq_ok h
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  split at h
+  · obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+    have hs1' : s1 = "u_" := stringOfStr_toStr (lit_fits _ (by decide)) hs1
+    subst hs1'
+    obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+    obtain ⟨D, rfl, hD⟩ := push_decimal_digits _ _ _ hs2
+    obtain ⟨idx1, -, h⟩ := bind_eq_ok h
+    exact ih _ _ _ h (.inr ⟨D, hD, rfl⟩)
+  · rename_i hb
+    have hbf : b = false := by simpa using hb
+    subst hbf
+    cases Result.ok_injective h
+    refine ⟨hs, fun p hp => ?_⟩
+    unfold core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.any at hany
+    exact any_false (Q := fun x => ∃ a, arenaCell ev.names x.val = some a ∧
+        ∀ enc, StdModel.strOfString s = Result.ok enc → a ≠ enc) (p0 := (ev, s)) slice_pops
+      (fun x b' p' hx => by
+        simp only [inductive.fresh_universe.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut] at hx
+        obtain ⟨a, ha, hx⟩ := bind_eq_ok hx
+        simp only [env.Environment.impl.names] at ha
+        cases Result.ok_injective ha
+        obtain ⟨i, hi, hx⟩ := bind_eq_ok hx
+        simp only [lift] at hi
+        cases Result.ok_injective hi
+        obtain ⟨a1, ha1, hx⟩ := bind_eq_ok hx
+        have hcell := index_cell_iff.mp ha1
+        rw [cast_usize_val] at hcell
+        obtain ⟨s1, hs1, hx⟩ := bind_eq_ok hx
+        simp only [lift, alloc.sync.Arc.as_ref] at hs1
+        cases Result.ok_injective hs1
+        obtain ⟨b1, hb1, hx⟩ := bind_eq_ok hx
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hx)
+        refine ⟨rfl, fun hbf => ⟨a1, hcell, fun enc henc he => ?_⟩⟩
+        simp only [Shared0Str.Insts.CoreCmpPartialEqString.eq, henc, bind_ok] at hb1
+        cases Result.ok_injective hb1
+        simp [he] at hbf) _ _ _ hany rfl p (by simpa [sliceRest] using hp)
 
 /-! ### `fresh_universe` -/
 
@@ -317,7 +416,96 @@ theorem fresh_universe_ok {ctx : synthetic.Context} (hauth : AuthorizedMono) {ev
       (∀ m d, rs m = some d → rs' m = some d) →
       NativeMatch t ev ctx m →
       NativeMatch t' ev' ctx m := by
-  sorry
+  unfold inductive.fresh_universe at h
+  obtain ⟨s0, hs0, h⟩ := bind_eq_ok h
+  have hs0' : s0 = "u" := stringOfStr_toStr (lit_fits _ (by decide)) hs0
+  subst hs0'
+  obtain ⟨out, hout, h⟩ := bind_eq_ok h
+  obtain ⟨hU, hfree⟩ := fresh_universe_loop_ok ps ev hnt.1 _ _ _ hout (.inl rfl)
+  obtain ⟨enc, henc, h⟩ := bind_eq_ok h
+  simp only [alloc.string.String.Insts.CoreOpsDerefDerefStr.deref] at henc
+  obtain ⟨hhead, hchars⟩ := universeText_chars hU
+  have hmap := strOfString_ascii henc fun c hc => (hchars c hc).1
+  have hencHead : (enc.val.map (·.val)).head? = some 117 := by
+    rw [hmap, List.head?_map, hhead]; rfl
+  have hne : enc.val ≠ [] := fun he => by rw [he] at hencHead; simp at hencHead
+  have h35 : ∀ x, enc.val.head? = some x → x.val ≠ 35 := fun x hx => by
+    rw [List.head?_map, hx] at hencHead
+    simp at hencHead
+    omega
+  have hb : ∀ x ∈ enc.val, x.val ≠ 46 ∧ x.val ≠ 194 := fun x hx => by
+    have hm : x.val ∈ out.toList.map Char.toNat := by rw [← hmap]; exact List.mem_map_of_mem hx
+    obtain ⟨c, hc, hcx⟩ := List.mem_map.mp hm
+    have := hchars c hc
+    omega
+  have hfree' : ∀ p ∈ ps.val, ∃ a, arenaCell ev.names p.val = some a ∧ a ≠ enc := fun p hp => by
+    obtain ⟨a, ha, hae⟩ := hfree p hp
+    exact ⟨a, ha, hae enc henc⟩
+  unfold env.Environment.name at h
+  obtain ⟨m0, hm0, h⟩ := bind_eq_ok h
+  simp only [lift] at hm0
+  cases Result.ok_injective hm0
+  obtain ⟨o, ho, h⟩ := bind_eq_ok h
+  have hget : nameGet ev enc = Result.ok o := ho
+  cases o with
+  | some n0 =>
+    cases Result.ok_injective h
+    refine ⟨rfl, fun hn => ?_, hnt, fun t t' rs rs' m hok hlw hE hE' hxN hxL hrs ha => ?_⟩
+    · obtain ⟨a, ha, hae⟩ := hfree' n hn
+      have hc := hnt.2.2.2.2.2.1 enc n hget
+      rw [ha] at hc
+      exact hae (Option.some.inj hc)
+    · obtain ⟨h1, h2, h3, h4, h5⟩ := names_eq_steps (ev := ev) (ev' := ev) rfl rfl rfl
+      exact hauth ctx t t' ev ev rs rs' m hok hlw hE hE' hxN hxL hrs h1 h2 h3 h4 h5 ha
+  | none =>
+    obtain ⟨bytes, hbytes, h⟩ := bind_eq_ok h
+    simp only [core.str.Str.as_bytes] at hbytes
+    cases Result.ok_injective hbytes
+    have hpos : 0 < enc.val.length := List.length_pos_iff.mpr hne
+    have hstr := (name_loop_plain enc enc ev 0#u32 0#usize 0#usize (n, ev') h rfl (fun x hx => (hb x hx).1)
+      hpos).2 (Nat.zero_le _) rfl rfl
+    obtain ⟨hnt', hgets, hkey, hxk⟩ := str_name_tables hnt hc hstr
+    have same : ({ ev with compact_name_intern := none } : env.Environment) = ev := by
+      cases ev
+      cases hc
+      rfl
+    unfold env.Environment.str_name at hstr
+    obtain ⟨buf, _, hstr⟩ := bind_eq_ok hstr
+    obtain ⟨⟨j, e, buf'⟩, hin, hstr⟩ := bind_eq_ok hstr
+    obtain ⟨hn, he⟩ := Prod.mk.inj (Result.ok_injective hstr)
+    subst j e
+    unfold env.Environment.str_name_in at hin
+    rw [hc] at hin
+    simp only [core.option.Option.as_mut, bind_ok, Aeneas.Std.uncurry_apply_pair] at hin
+    obtain ⟨a, ha, hin⟩ := bind_eq_ok hin
+    simp only [core.convert.IntoFrom.into, alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from] at ha
+    cases Result.ok_injective ha
+    rw [same] at hin
+    obtain ⟨-, hxN', -⟩ := intern_name_facts hnt hin
+    have hdisp : ∀ ev0 d, keyDisplay ev0 (.Str 0#u32 enc) = Result.ok (some d) → d = enc :=
+      fun _ _ hd => keyDisplay_root_plain hd hne h35 hb
+    refine ⟨known_new_of_texts (fun K hK => ?_) _, fun hn => ?_, hnt',
+      fun t t' rs rs' m hok hlw hE hE' hxN hxL hrs ha => ?_⟩
+    · rcases hgets (toStr K) with h1 | ⟨d, hd, hq, -⟩
+      · exact h1
+      · rw [hdisp _ _ hd] at hq
+        exact absurd (by rw [hq]; exact hencHead) (knownTexts_head hK)
+    · obtain ⟨a, ha, hae⟩ := hfree' n hn
+      have hpos' : 0 < n.val := by
+        rcases Nat.eq_zero_or_pos n.val with h0 | h0
+        · rw [h0, hnt'.2.2.2.1] at hkey; cases hkey
+        · exact h0
+      obtain ⟨d, hd, hcd⟩ := hnt'.2.2.2.2.2.2.2.2 n.val _ hpos' hkey
+      rw [hdisp _ _ hd, hxN' _ _ ha] at hcd
+      exact hae (Option.some.inj hcd)
+    · exact hauth ctx t t' ev ev' rs rs' m hok hlw hE hE' hxN hxL hrs (intern_name_grow hin) (intern_name_keep hin)
+        (intern_name_cells hin) hxk (fun q a hq => by
+          rcases hgets q with h1 | ⟨d, hd, hqd, -⟩
+          · rw [h1]; exact hq
+          · rw [hdisp _ _ hd] at hqd
+            subst hqd
+            rw [hget] at hq
+            simp at hq) ha
 
 #print axioms fresh_universe_ok
 

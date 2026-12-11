@@ -87,7 +87,27 @@ theorem checker_continuing_ok {rows : U32 → Option env.Decl} {t : term.Terms} 
       Δ.context = s.context.val ∧ Δ.locals = G.locals s.context.val ∧ ck.en.locals = locals ∧
       ck.en.local_binders = lbs ∧ ck.en.t = t ∧ ck.en.env = ev ∧ ck.gadgets = none ∧
       Δ.params = params.val ∧ Δ.unsafe_ = unsafe_ ∧ Δ.partial_ = false := by
-  sorry
+  have h0 := h
+  unfold check.Checker.continuing at h0
+  obtain ⟨e, hnew, h0⟩ := bind_eq_ok h0
+  obtain ⟨e1, hil, h0⟩ := bind_eq_ok h0
+  cases Result.ok_injective h0
+  unfold nbe.Engine.initialize_locals at hil
+  obtain ⟨b, -, hil⟩ := bind_eq_ok hil
+  obtain ⟨_, -, hil⟩ := bind_eq_ok hil
+  cases Result.ok_injective hil
+  obtain ⟨ht, hev, hctx, hknew, hn, hm, -⟩ := engine_new_fields hnew
+  have hkn : e.known = kn := Result.ok_injective (hknew.symm.trans hK)
+  have hdm : DeclMetaClassAgrees e.decl_meta ev := by
+    rw [← hev]
+    exact engine_new_declMetaClass hE.table hnew
+  obtain ⟨ho, hWe⟩ := fresh_engine_outer (rows := rows) (ev := ev)
+    (en := { { e with locals := locals } with local_binders := lbs }) ht hev hctx hkn hn hm hdm hok hlw hinst hE
+    hKO hW hNat
+  have hwm : WorldMatches W _ := hWe ▸ ho.world
+  obtain ⟨G', Δ, hinv, hst, hGl, hctxs, hΔc, hΔl, hloc, hlb, hte, heve, -, -, hpar, huns, hpart⟩ :=
+    checker_continuing_inv hstore hopen h hwm
+  exact ⟨G', Δ, hWe ▸ hinv, ho, hWe, hst, hGl, hctxs, hΔc, hΔl, hloc, hlb, hte, heve, rfl, hpar, huns, hpart⟩
 
 theorem view_name_grow {vw1 vw2 : nbe.View} (hw1 : ArenaWF vw1.env.names)
     (hw2 : ArenaWF vw2.env.names) (hx : ArenaExtends vw1.env.names vw2.env.names) {n : U32} {s : Str}
@@ -131,7 +151,23 @@ theorem engineWorld_extends_grow {M F : nbe.Engine} {rows rows' : U32 → Option
     (hw : ArenaWF M.env.names) (hw' : ArenaWF F.env.names)
     (hnames : ArenaExtends M.env.names F.env.names) (hkn : F.known = M.known) (hauth : NativeAuthorizedPersists M F) :
     WorldExtends (engineWorld M) (engineWorld F) := by
-  sorry
+  refine {
+    node _ _ h := hxN.cells _ _ h
+    srcLevel _ _ h := hxL _ _ h
+    level _ _ h := engineWorld_level.mpr (LvlEval.mono hxL (engineWorld_level.mp h))
+    decl n d h := by
+      rw [engineWorld_decl_rows hE] at h
+      rw [engineWorld_decl_rows hE']
+      obtain ⟨d0, h0, rfl⟩ := Option.map_eq_some_iff.mp h
+      rw [hsub n d0 h0]
+      rfl
+    known := hkn
+    natOp n op h := nat_op_choose_eq (fun s hs => view_name_grow hw hw' hnames hs) h
+    authorized n h := by
+      simp only [engineWorld] at h ⊢
+      obtain ⟨⟨op, s, hs, hop⟩, ha⟩ := h
+      exact ⟨⟨op, s, view_name_grow hw hw' hnames hs, hop⟩, hauth n ha⟩
+  }
 
 theorem checker_continuing_fields {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ : Bool} {ck : check.Checker}
@@ -310,7 +346,19 @@ theorem checker_with_safety_extends {rows rows' : U32 → Option env.Decl} {M : 
       ck.en.t = t ∧ ck.en.env = ev ∧ ck.en.context = ctx ∧ ck.en.known = M.known ∧
       ck.en.locals.val = [] ∧ Δ.params = params.val ∧ Δ.unsafe_ = unsafe_ ∧
       Δ.partial_ = false ∧ ck.gadgets = none := by
-  sorry
+  obtain ⟨ht, hev, hctx, hknew, -, -, -, -⟩ := checker_with_safety_fields h
+  have hkn' : ck.en.known = M.known := Result.ok_injective (hknew.symm.trans hkn)
+  have hW : WorldOf t ev ctx M.known (engineWorld ck.en) := fun en ht' hev' hc' hk' =>
+    engineWorld_congr (ht'.trans ht.symm) (hev'.trans hev.symm) (hc'.trans hctx.symm) (hk'.trans hkn'.symm)
+  have hX : WorldExtends (engineWorld M) (engineWorld ck.en) :=
+    engineWorld_extends_grow (by rw [ht]; exact hxN) (by rw [ht]; exact hxL) hoM.env.table
+      (by rw [hev]; exact hE.table) hsub hoM.env.namesWF (by rw [hev]; exact hE.namesWF) (by rw [hev]; exact hnames)
+      hkn' (fun n ha => by rw [ht, hev, hctx]; exact hauth n ha)
+  have hst' : StoreInv (engineWorld ck.en) G s ev :=
+    (StoreInv.env_grow hst hoM.env hE hsub).mono_world_of_native hX native
+  obtain ⟨G', Δ, hinv, ho, -, hst2, ht2, hev2, hctx2, hkn2, hl, hpar, huns, hpart, hgad⟩ :=
+    checker_with_safety_ok (rows := rows') h hok hlw hinst hE hkn hKO hW hNat hst'
+  exact ⟨G', Δ, hinv, ho, hX, hst2, ht2, hev2, hctx2, hkn2, hl, hpar, huns, hpart, hgad⟩
 
 #print axioms NatReservedOK.mono_world
 #print axioms checker_with_safety_extends
