@@ -149,6 +149,23 @@ theorem closureOf'_congr {k k' : Model.KM} (h : k.artifacts = k'.artifacts) :
     Model.closureOf' k = Model.closureOf' k' := by
   funext i
   simp only [Model.closureOf', Model.closureReach, h]
+
+/-- Strip a duplicate at a name position: if the wire indices name a `Nodup` list, so do the wire
+names. -/
+theorem nodup_names_of {l : List SparseRef} (h : (l.map (·.2.1)).Nodup)
+    (key : ∀ p ∈ l, ∀ q ∈ l, p.1.1 = q.1.1 → p.2.1 = q.2.1) :
+    (l.map (fun r => r.1.1)).Nodup := by
+  induction l with
+  | nil => simp
+  | cons a t ih =>
+    rw [List.map_cons, List.nodup_cons] at h
+    obtain ⟨hnot, htail⟩ := h
+    rw [List.map_cons, List.nodup_cons]
+    refine ⟨?_, ih htail (fun p hp q hq he => key p (by simp [hp]) q (by simp [hq]) he)⟩
+    intro hmem
+    obtain ⟨b, hb, hbname⟩ := List.mem_map.mp hmem
+    have hstep : b.2.1 = a.2.1 := key b (by simp [hb]) a (by simp) hbname
+    exact hnot (by rw [← hstep]; exact List.mem_map_of_mem (f := fun r : SparseRef => r.2.1) hb)
 end ImportManifestRefsProof
 
 section
