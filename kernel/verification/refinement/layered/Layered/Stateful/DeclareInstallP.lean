@@ -263,9 +263,9 @@ private theorem install_dependenciesP {s s' : parse.Input} {k : Model.K} {g : Re
   intro accepted
   have success := accepted ▸ call
   have caches := hrep.2.2.2.2.2.1
-  have dep := dep_ok phys.terms.store.terms.store caches.entry.1.2.2 success
+  have dep := dep_ok phys.terms.store.terms.store phys.terms.store.cellsDecode caches.entry.1.2.2 success
   have literals := (plain_dependencies_literals caches.constant.1 phys.keys.tables
-    phys.terms.store.terms.store caches.entry.1.2.2 caches.literals success).2.2
+    phys.terms.store.terms.store phys.terms.store.cellsDecode caches.entry.1.2.2 caches.literals success).2.2
   refine ⟨?_, ⟨fun n reach => .inl (dep.2.2.2.2.2.1 n reach), literals⟩,
     ⟨(good accepted).2, terms, environment, dep.2.2.1⟩⟩
   intro other otherDen nm mem
