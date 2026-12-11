@@ -1018,6 +1018,9 @@ pub struct Exts {
     ir_owners: IrOwners,
     /// On-demand cache of IR declarations requested by `build_ir_decl` (only decls actually queried by the interpreter).
     build_ir_cache: NameMap<Ref<'static>>,
+    /// Under `LEAP_PROFILE_BUILD`: the instructions scope transitions took building states from the imports and applying
+    /// themselves, and the transitions.
+    scope_cost: [u64; 3],
     /// Changes of `ir_owners` and of the modules' headers, which `lean_module_idx` answers from.
     owners_revision: usize,
     /// `lean_module_idx`'s answers by native name, with the module, view and owners revision they hold for.
@@ -1393,6 +1396,7 @@ impl Exts {
             "entrySources": self.entry_sources.len(),
             "buildIRModules": self.module_ir_entries.len(), "buildIRDecls": self.build_ir_cache.len(),
             "irOwners": self.ir_owners.len(), "buildData": self.build_data.len(),
+            "scopeTransitions": {"count": self.scope_cost[2], "importInstructions": self.scope_cost[0], "applyInstructions": self.scope_cost[1]},
             "lazySimpTries": self.lazy_tries.counts().0, "lazySimpTriesBuilt": self.lazy_tries.counts().1})
     }
     /// Retain the immutable dependency folds, and the project folds the build plans a later reader for
@@ -8540,6 +8544,7 @@ fn apply_scope_transition<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
     for (i, scoped_ext) in scoped {
         let ext = scoped_ext.ref_handle().downcast::<lean::ScopedEnvExtension<Any, Any, Any>>().map_err(Trap)?
             .ext().to_env_extension().erase().to_owned();
+        let start = rt.categories.is_some().then(crate::instr::raw);
         let s = match rt.host.exts.base.get(&i) {
             Some(s) => s.clone(),
             None => {
@@ -8549,8 +8554,15 @@ fn apply_scope_transition<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
             }
         };
         let s = if pending_records(rt, i) { import_work(rt, |rt| catch_up(rt, i, s))? } else { s };
+        let built = rt.categories.is_some().then(crate::instr::raw);
         scope_catch_up(rt, i, s)?;
+        if let (Some(start), Some(built)) = (start, built) {
+            let cost = &mut rt.host.exts.scope_cost;
+            cost[0] += built - start;
+            cost[1] += crate::instr::raw() - built;
+        }
     }
+    rt.host.exts.scope_cost[2] += 1;
     Ok(())
 }
 
