@@ -367,7 +367,7 @@ fn ignores_imported_entries(name: &str) -> bool {
             | "Lean.Compiler.LCNF.UnreachableBranches.functionSummariesExt"
             | "_private.Lean.Compiler.LCNF.MonoTypes.0.Lean.Compiler.LCNF.trivialStructureInfoExt"
             | "Lean.Compiler.LCNF.monoTypeExt"
-            | "Lean.Compiler.LCNF.impureTypeExt"
+            | "_private.Lean.Compiler.LCNF.ToImpureType.0.Lean.Compiler.LCNF.impureTypeExt"
             | "_private.Lean.Compiler.LCNF.ToImpureType.0.Lean.Compiler.LCNF.impureTrivialStructureInfoExt"
             | "Lean.Compiler.LCNF.specExtension"
             | "_private.Lean.Compiler.ModPkgExt.0.Lean.modPkgExt"
@@ -8063,11 +8063,10 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
         | "Lean.Elab.PartialFixpoint.eqnInfoExt");
     // In file builds, build modules have their own `ModuleIdx` in `EnvironmentHeader` and `importedEntries`, so
     // `MapDeclarationExtension`/`TagDeclarationExtension` extensions (`addImportedFn := fun _ => pure {}`) look up
-    // imported entries via `getModuleEntries` as stock does. `classExtension`, `Match.Extension` and the specializer's
-    // cache fold imported entries into their state in `addImportedFn`, each by its `addEntryFn`.
+    // imported entries via `getModuleEntries` as stock does. Only `classExtension` and `Match.Extension` fold
+    // imported entries into their state in `addImportedFn`.
     let source_map = if super::file_build() {
-        matches!(name.as_str(), "Lean.classExtension" | "Lean.Meta.Match.Extension.extension"
-            | "_private.Lean.Compiler.LCNF.Specialize.0.Lean.Compiler.LCNF.Specialize.specCacheExt")
+        matches!(name.as_str(), "Lean.classExtension" | "Lean.Meta.Match.Extension.extension")
     } else {
         replay_map
     };
