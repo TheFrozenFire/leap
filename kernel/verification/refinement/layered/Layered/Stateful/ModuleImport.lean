@@ -8512,7 +8512,7 @@ private theorem replayDependencyTables {s s' : parse.Input}
     obtain ⟨_, _, _, _, _, _, _, _, _, same, tables⟩ := atSlot slot ir selected
     rw [← same] at read
     obtain ⟨_, _, _, _, _, ⟨_, _, _, _, _, _, bounded⟩, _⟩ := tables
-    exact bounded i h poly read
+    exact (bounded i h poly read).1
 
 private theorem replayDefaultRows {rows : parse.artifact.arena.Rows}
     (h : parse.artifact.arena.Rows.Insts.CoreDefaultDefault.default = .ok rows) :
