@@ -2624,12 +2624,11 @@ private theorem discard_decls_name_arenas {ev ev' : env.Environment} {saved : en
     cases Result.ok_injective h
     exact ⟨rfl, rfl⟩
 
-/-- m3-inductive §1.5: an auxiliary refusal commits the inner journal and restores the outer failure flag. Conditional
-on `hfresh`, the freshness of the expanded block's names, which no route supplies in general (a declaration named under
-`_nested` can be installed, and the auxiliary constructor names are not looked up): the refusal frame of
-`generate_nested` is proved from a form without it, taking the collisions from `insert_arc`'s refusal of a duplicate on
-the successful prefix of insertions. -/
-theorem with_saved_decls_gen_aux_reply_refused {s₀ s s' : parse.Input}
+/-- m3-inductive §1.5: an auxiliary refusal commits the inner journal and restores the outer failure flag, in the special
+case where every name of the expanded block is fresh. No kernel check establishes that freshness for the auxiliary
+formers and constructors, and a collision of one with an installed row is itself a refusal of this callback; the route's
+refusal frame uses `with_saved_decls_gen_aux_reply_refusal_frame`, not this lemma. -/
+private theorem with_saved_decls_gen_aux_reply_refused {s₀ s s' : parse.Input}
     {k : Model.K} {g : RepGhost} {ctr : Nat} {ds : List env.Decl} {checks : nbe.Store}
     {nst : inductive.Nested} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {aux : alloc.vec.Vec U32} {recmap : alloc.vec.Vec (U32 × U32)}
@@ -2691,6 +2690,30 @@ theorem with_saved_decls_gen_aux_reply_refused {s₀ s s' : parse.Input}
     · dsimp only [ArenasExtend, NamesPrefix] at grow ⊢
       simpa only [outNames, outKeys] using grow
     · simpa only [outNames] using store
+
+
+/-- m3-inductive §1.5, the refusal frame of the auxiliary callback on the route: an auxiliary refusal commits the inner
+journal and restores the outer failure flag, with freshness only for the submitted formers and constructors (S0) and the
+auxiliary recursor names (`recursor_names` tests `taken`, N2). A collision of an auxiliary former or constructor name
+with an installed row is a refusal by `insert_arc` (a duplicate), after a successful prefix of insertions. -/
+theorem with_saved_decls_gen_aux_reply_refusal_frame {s₀ s s' : parse.Input}
+    {k : Model.K} {g : RepGhost} {ctr : Nat} {ds : List env.Decl} {checks : nbe.Store}
+    {nst : inductive.Nested} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
+    {aux : alloc.vec.Vec U32} {recmap : alloc.vec.Vec (U32 × U32)}
+    {reply : DeclMapReply} {err : error_ast.Error error.Diagnostic}
+    {cap' : inductive.generate_nested.closure_1}
+    (hstage : BlockStageInv s₀ k g ctr ds s checks)
+    (hnst : NestedWF nst s) (hwf : BlockInputsWF s inds.val ctors.val)
+    (haux : ∀ n ∈ aux.val, n.val < arenaLen s.env.names)
+    (hrm : ∀ p ∈ recmap.val, p.1.val < arenaLen s.env.names ∧ p.2.val < arenaLen s.env.names)
+    (hfresh : (∀ ind ∈ inds.val, FreshOfAccepted k s ind.d.«name») ∧
+      (∀ c ∈ ctors.val, FreshOfAccepted k s c.d.«name») ∧
+      (∀ n ∈ aux.val, FreshOfAccepted k s n))
+    (hreply : ArcReplyOK s.env.decls reply)
+    (hcall : withSavedDeclsGenAuxReply reply s (checks, nst, inds, ctors, aux, recmap) =
+      .ok (.Err err, s', cap')) :
+    ArenasExtend s s' ∧ IndFailCore s₀ k g ctr s' ∧ StorePhysOK cap'.1 s'.t.scope s'.env.names := by
+  sorry
 
 /-- m3-inductive §1.4 and §2.4: `stage_store` over a store that is a `StoreInv` at a world `W` which the target
 world extends whenever the store's generation is kept, gives a `StoreInv` at the target world, keeping the ghost and
