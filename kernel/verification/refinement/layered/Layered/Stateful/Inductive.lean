@@ -1734,6 +1734,106 @@ theorem check_all_restored_phys_frame {s s' : parse.Input} {checks checks' : nbe
       HolderOK s'.t s'.env checks'.verdict_known checks'.native) := by
   sorry
 
+private theorem replace_phys {s s' : parse.Input} {rows : U32 → Option env.Decl} {d : env.Decl}
+    (phys : RepPhysFailed s rows) (names : DeclNamesIn (arenaLen s.env.names) d)
+    (handles : DeclHandlesIn s.t d)
+    (quot : ∀ str, d.kind = .Quot str → (quotKindOfStr? str).isSome)
+    (call : inductive.replace s d = .ok s') :
+    ArenasExtend s s' ∧ s'.t = s.t ∧ s'.env.names = s.env.names ∧
+      RepPhysFailed s' (Function.update rows d.name (some d)) := by
+  obtain ⟨envRows, hn, hm, hk, hi, ht⟩ := replace_rows phys.envRows call
+  obtain ⟨holders, ledger, undo, compact⟩ := replace_env_fields call
+  have ⟨declsFlat, deps⟩ :
+      s'.env.decls.flat = s.env.decls.flat ∧ s'.dependencies = s.dependencies := by
+    unfold inductive.replace at call
+    simp only [lift, alloc.sync.Arc.new, bind_ok] at call
+    obtain ⟨ev, put, done⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    cases Result.ok_injective done
+    exact ⟨env_put_decls_flat put, rfl⟩
+  have update (P : env.Decl → Prop) (hd : P d)
+      (hp : ∀ n old, rows n = some old → P old) :
+      ∀ n old, Function.update rows d.name (some d) n = some old → P old := by
+    intro n old present
+    by_cases same : n = d.name
+    · subst n
+      simp only [Function.update_self, Option.some.injEq] at present
+      exact present ▸ hd
+    · rw [Function.update_of_ne same] at present
+      exact hp n old present
+  have phys' : RepPhysFailed s' (Function.update rows d.name (some d)) := by
+    refine ⟨envRows, Layered.Session.NameKeysOK.congr_names phys.keys hn hm hk hi, ht ▸ phys.terms, ?_, ?_, ?_,
+      ?_, ?_, ht ▸ phys.freshBase, compact ▸ phys.compactNone, ?_,
+      deps ▸ phys.depsTail⟩
+    · rw [ht, hn]; exact phys.termNames
+    · rw [hn]; exact update _ names phys.envNames
+    · rw [ht]; exact update _ handles phys.envHandles
+    · intro n row str present
+      exact update (fun r => ∀ tag, r.kind = .Quot tag → (quotKindOfStr? tag).isSome)
+        quot (fun key old known tag => phys.quotValid key old tag known) n row present str
+    · unfold InputUnpacked at *
+      rw [ht, hn, hk, hm, hi, declsFlat]
+      exact phys.unpacked
+    · unfold Unleased at *
+      rw [ht, holders, ledger, hn, hk, undo]
+      exact phys.unleased
+  have termsPrefix : TermsPrefix s.t s'.t := ht.symm ▸ Layered.Check.TermsPrefix.refl _
+  have namesPrefix : NamesPrefix s.env s'.env := by
+    unfold NamesPrefix
+    rw [hn, hk]
+    exact NamesPrefix.refl _
+  exact ⟨arenasExtend_of_prefix_wf phys phys' termsPrefix namesPrefix, ht, hn, phys'⟩
+
+private theorem install_metadata_loop_phys (recursive reflexive : Bool) (nested : Usize)
+    (result : U32) :
+    ∀ (iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter inductive.Ind) (core.slice.iter.Iter U32))
+      (s s' : parse.Input),
+      inductive.install_inductive_metadata_loop iter s recursive reflexive nested result = .ok s' →
+      ∀ rows, RepPhysFailed s rows →
+      (∀ i ∈ sliceRest iter.fst, IndHandlesIn s.t i ∧ IndNamesIn (arenaLen s.env.names) i) →
+      result.val < arenaLen s.t.u.levels →
+      (∀ l ∈ sliceRest iter.snd, l.val < arenaLen s.t.u.levels) →
+      ∃ rows', ArenasExtend s s' ∧ s'.t = s.t ∧ RepPhysFailed s' rows' ∧
+        (∀ n d, rows n = some d → n ∉ (sliceRest iter.fst).map (·.d.name) → rows' n = some d) := by
+  partial_induct inductive.install_inductive_metadata_loop
+  intro loop ih iter s s' call rows phys hinds hresult hidx
+  obtain ⟨⟨o, iter'⟩, next, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+  rcases zip_slice_next next with ⟨rfl, _⟩ | ⟨ind, idx, rfl, hfst, hsnd⟩
+  · cases Result.ok_injective call
+    exact ⟨rows, ArenasExtend.refl _, rfl, phys, fun _ _ h _ => h⟩
+  · obtain ⟨d, clone, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨ctors, hctors, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨allNames, hall, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨ident, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨s₁, replace, rest⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    have same := decl_clone_eq clone
+    subst d
+    rw [vec_clone_ok (fun _ => rfl)] at hctors hall
+    cases Result.ok_injective hctors
+    cases Result.ok_injective hall
+    rw [hfst] at hinds
+    rw [hsnd] at hidx
+    obtain ⟨handles, names⟩ := hinds ind List.mem_cons_self
+    have idxBound := hidx idx List.mem_cons_self
+    let row : env.Decl := { ind.d with
+      kind := .Inductive ind.params ind.indices ind.ctors recursive reflexive nested ind.all result idx,
+      identity := some ident }
+    have hreplace : inductive.replace s row = .ok s₁ := replace
+    have hnames : DeclNamesIn (arenaLen s.env.names) row :=
+      ⟨names.1.1, names.1.2.1, names.2⟩
+    have hhandles : DeclHandlesIn s.t row := ⟨handles.1, hresult, idxBound⟩
+    obtain ⟨extend, ht, hn, phys₁⟩ := replace_phys phys hnames hhandles
+      (by intro tag h; cases h) hreplace
+    obtain ⟨rows', tail, ht', phys', keep⟩ := ih iter' s₁ s' rest _ phys₁
+      (fun i hi => by rw [ht, hn]; exact hinds i (List.mem_cons_of_mem _ hi))
+      (ht.symm ▸ hresult)
+      (fun l hl => ht.symm ▸ hidx l (List.mem_cons_of_mem _ hl))
+    refine ⟨rows', Layered.Sim.ArenasExtend.trans extend tail, ht'.trans ht, phys', ?_⟩
+    intro n raw present fresh
+    rw [hfst, List.map_cons, List.mem_cons, not_or] at fresh
+    exact keep n raw (by rw [Function.update_of_ne fresh.1]; exact present) fresh.2
+
 /-- S7.1 `install_inductive_metadata`: writes final `recursive`, `reflexive`, `nested`, `result`,
 and `index_levels` onto every primary former row, preserving `RepPhysFailed` and `ArenasExtend`. -/
 theorem install_inductive_metadata_frame {s s' : parse.Input} {rows : U32 → Option env.Decl}
@@ -1747,7 +1847,18 @@ theorem install_inductive_metadata_frame {s s' : parse.Input} {rows : U32 → Op
       indexLevels = .ok s') :
     ∃ rows', ArenasExtend s s' ∧ s'.t = s.t ∧ RepPhysFailed s' rows' ∧
       (∀ n d, rows n = some d → n ∉ inds.val.map (·.d.«name») → rows' n = some d) := by
-  sorry
+  unfold inductive.install_inductive_metadata at hcall
+  obtain ⟨i, hi, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  unfold core.slice.Slice.iter at hi
+  cases Result.ok_injective hi
+  obtain ⟨iter, hiter, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  simp only [core.iter.traits.iterator.Iterator.zip.trait_default,
+    core.iter.traits.iterator.Iterator.zip.default,
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter, bind_ok] at hiter
+  cases Result.ok_injective hiter
+  simpa only [sliceRest, Nat.zero_eq, List.drop_zero] using
+    install_metadata_loop_phys recursive reflexive nested result _ s s' hcall rows hp
+      (by simpa [sliceRest] using hinds) hres (by simpa [sliceRest] using hidx)
 
 /-- S7.2 `validate_all`: runs dependency marking (`DepUndoOK`) and `builtins::validate`
 (`ReservedOK`), preserving `RepPhysFailed`, `ArenasExtend`, and `s'.env = s.env`. -/
