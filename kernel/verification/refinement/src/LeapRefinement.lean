@@ -27,6 +27,10 @@ public import LeapRefinement.Host.Accessors
 public import LeapRefinement.Host.SameHistories
 public import LeapRefinement.Host.FinePages
 public import LeapRefinement.Host.SimpleBridge
+public import LeapRefinement.Host.FineReplies
+public import LeapRefinement.Host.SessionPages
+public import LeapRefinement.Host.SessionDraws
+public import LeapRefinement.Host.SessionCatch
 public import LeapRefinement.Host.Twin.FineProgram
 public import LeapRefinement.Host.Twin.RecoversAliases
 public import LeapRefinement.Host.Generated.RecoversAliases
@@ -69,3 +73,5 @@ public import LeapRefinement.Host.WellBehaved
 public import LeapRefinement.Host.RunDraws
 public import LeapRefinement.Host.RunCells
 public import LeapRefinement.Host.RunBridge
+public import LeapRefinement.Host.EntrySameHistories
+public import LeapRefinement.Host.EntryReadsWithin
