@@ -2862,14 +2862,14 @@ private theorem renewBaseUncached {T : Type} (R : storage.PageRecord T)
               { b with flat := some { fl with pages := some p' } } i =
               storage.Base.get_packed R b i := by
             unfold storage.Base.get_packed
-            simp only [hflat, core.option.Option.is_none, Option.isNone_some, Bool.false_eq_true,
-              ↓reduceIte, core.option.Option.as_ref, bind_ok,
-              show ¬ i < fl.prefix_len by omega]
+            simp only [hflat, core.option.Option.as_ref, bind_ok]
+            split
+            · rfl
+            · simp only [show ¬ i < fl.prefix_len by omega, ↓reduceIte]
           rw [hpacked, ho2, bind_ok]
           exact hget
         · rename_i hlt
-          simp only [hlt, ↓reduceIte, hp, core.option.Option.as_ref,
-            core.option.Option.expect, Result.ofOption, bind_ok,
+          simp only [hlt, ↓reduceIte, hp, bind_ok,
             storage.page_cache.Pages.decode_uncached,
             storage.page_cache.Cache.decode_uncached, lift, alloc.sync.Arc.deref] at hget ⊢
           rwa [image]
