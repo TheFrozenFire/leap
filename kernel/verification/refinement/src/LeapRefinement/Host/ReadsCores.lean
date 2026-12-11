@@ -418,7 +418,7 @@ def deriveMutualMembers (inst : Name) (sig : Expr) (siteTy : Expr) (fs : Array N
       let bIn := mkConst (baseB ++ `In)
       let bMembers := mkConst membersB
       let (stmt, value) ← withLocalDecl `P .implicit predTy fun P => do
-        let allPTy := mkAppN (mkConst ``AllP [Level.zero]) #[siteTy, P, sitesConst]
+        let allPTy := mkAppN (mkConst ``AllP) #[siteTy, P, sitesConst]
         withLocalDeclD `h allPTy fun h => do
           let motive ← withLocalDeclD `i I fun i => do
             mkLambdaFVars #[i] (← withLocalDeclD `x (mkApp bIn i) fun x => do
