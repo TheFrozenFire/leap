@@ -115,4 +115,46 @@ theorem scope_backend.Storage.loose_from_packed_src {own : Option InputId} {self
   · exact (body_lift_ok h).1
   · exact arena_index_transfer .U64 hw.base hq h
 
+/-- A returning twin run of the `Storage::level_args_at` loop is the source loop's result, for a well-formed level
+argument arena. -/
+theorem scope_backend.Storage.level_args_at_loop_src {own : Option InputId} {s : scope_backend.Storage}
+    {off len : Usize} {out : smallvec.SmallVec (Array U32 4#usize) U32} {i : Usize}
+    {q rest : Cursor pureSignature} {w : smallvec.SmallVec (Array U32 4#usize) U32}
+    (hw : ArenaWF s.level_args)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.level_args_at_loop s off len out i).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.level_args_at_loop s off len out i).entry q =
+        ok (w, rest)) :
+    scope_backend.Storage.level_args_at_loop s off len out i = ok w := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.level_args_at_loop.eq_body] at h
+  let spec : (i : Unit) →
+      (scope_backend.Storage × Usize × Usize × smallvec.SmallVec (Array U32 4#usize) U32 × Usize) →
+      Cursor pureSignature → smallvec.SmallVec (Array U32 4#usize) U32 → Cursor pureSignature → Prop :=
+    fun _ p q w _ =>
+      ArenaWF p.1.level_args → AllReplies (LegalReply pureClosures own) q →
+      scope_backend.Storage.level_args_at_loop p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2 = ok w
+  refine Body.mutual_spec (spec := spec) _ ?_ () (s, off, len, out, i) q w rest h hw hq
+  intro _ ⟨s', off', len', out', i'⟩ callCore hcall q' w' mid' hrun hw' hq'
+  dsimp only at hrun hw' ⊢
+  rw [scope_backend.Storage.level_args_at_loop]
+  by_cases hlt : i' < len'
+  · replace hrun := (evalWith_dite_pos hlt).symm.trans hrun
+    simp only [hlt, ↓reduceIte]
+    obtain ⟨o1, ho1, hrun⟩ := bind_lift_ok hrun
+    obtain ⟨i2, hi2, hrun⟩ := bind_lift_ok hrun
+    obtain ⟨v, mid1, hv, hrun⟩ := bind_body_ok hrun
+    have hv' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+        U32.Insts.Leap_kernelStoragePageRecord s'.level_args i2 = ok v :=
+      arena_index_transfer .U32 hw'.base hq' hv
+    obtain ⟨pre, hpre⟩ := body_prefix _ _ hv
+    have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hpre ▸ hq')
+    obtain ⟨o2, ho2, hrun⟩ := bind_lift_ok hrun
+    obtain ⟨i4, hi4, hrun⟩ := bind_lift_ok hrun
+    have hrec := hcall () (s', off', len', o2, i4) _ _ _ (MBody.evalWith_call_ok hrun) hw' hq1
+    simp only [ho1, hi2, hv', ho2, hi4, bind_ok]
+    exact hrec
+  · replace hrun := (evalWith_dite_neg hlt).symm.trans hrun
+    simp only [hlt, ↓reduceIte]
+    exact (MBody.evalWith_lift_ok hrun).1
+
 end Leap.Host.Transfer
