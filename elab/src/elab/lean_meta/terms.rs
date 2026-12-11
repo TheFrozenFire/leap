@@ -15,7 +15,7 @@ use lean_rt::view::{List, Nat, Opt};
 use lean_rt::views::{self as lean, DataValueView, ExprView, LevelView, LiteralView};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-mod levels;
+pub(super) mod levels;
 pub(super) mod constructors;
 pub(super) mod queries;
 mod sharing;
@@ -168,7 +168,7 @@ fn known_expr<C: Core>(h: &mut MetaHost<C>, e: E) -> R<Option<crate::expr::Expr>
 pub(super) fn has_fvar<C: Core>(rt: &mut Rt<H<C>>, o: E) -> R<bool> {
     Ok((expr_flags(rt, o)? >> 40) & 1 == 1)
 }
-fn has_mvar<C: Core>(rt: &mut Rt<H<C>>, o: E) -> R<bool> {
+pub(super) fn has_mvar<C: Core>(rt: &mut Rt<H<C>>, o: E) -> R<bool> {
     Ok((expr_flags(rt, o)? >> 41) & 1 == 1)
 }
 
@@ -625,7 +625,7 @@ pub fn level_eq<C: Core>(rt: &mut Rt<H<C>>, a: Ref<lean::Level>, b: Ref<lean::Le
         _ => unreachable!("levels of one constructor"),
     }
 }
-fn levels_eq<C: Core>(rt: &mut Rt<H<C>>, mut a: Ref<List<lean::Level>>, mut b: Ref<List<lean::Level>>) -> R<bool> {
+pub(super) fn levels_eq<C: Core>(rt: &mut Rt<H<C>>, mut a: Ref<List<lean::Level>>, mut b: Ref<List<lean::Level>>) -> R<bool> {
     loop {
         match (a.uncons(), b.uncons()) {
             (None, None) => return Ok(true),
@@ -2289,6 +2289,26 @@ fn beta<C: Core>(rt: &mut Rt<H<C>>, f: E, args: &[E]) -> R<Obj<lean::Expr>> {
     }
     let r = instantiate(rt, body, 0, &args[..k], true)?;
     apply(rt, r, &args[k..])
+}
+
+/// Lean's `Expr.headBeta`: peel leading `App`s and beta-reduce leading `Lam`s iteratively.
+pub(super) fn head_beta<C: Core>(rt: &mut Rt<H<C>>, mut e: Obj<lean::Expr>) -> R<Obj<lean::Expr>> {
+    loop {
+        let mut cur = e.borrow();
+        let mut rev_args: smallvec::SmallVec<[Obj<lean::Expr>; 4]> = smallvec::SmallVec::new();
+        while let ExprView::App(a) = cur.view(rt)? {
+            rev_args.push(a.arg(rt)?.to_owned());
+            cur = a.fn_(rt)?;
+        }
+        if rev_args.is_empty() || !matches!(cur.view(rt)?, ExprView::Lam(_)) {
+            return Ok(e);
+        }
+        rev_args.reverse();
+        let refs: smallvec::SmallVec<[E; 4]> = rev_args.iter().map(Obj::borrow).collect();
+        let reduced = beta(rt, cur, &refs)?;
+        drop(refs);
+        e = reduced;
+    }
 }
 
 /// Running a host replacement and the Lean code it replaces on the same arguments.

@@ -1,0 +1,206 @@
+# Stateful layer: the route
+
+By the two standing reviewers. Rust line references are to `kernel/src` at `f7b82d7bdb` unless a line names another revision; Lean references are to the revision `4a07cef17c` unless a branch is named. A claim is marked *read* (with file and line), *measured* (with the command) or *inferred*.
+
+The stateful layer is the proof that every state reachable through the kernel's call sequences satisfies what the per-call results assume. A Lean model of the kernel, written for this purpose, sits between the Rust and the theory. It covers the operations the kernel's callers use (declare, flush, query, checkpoint, commit, rollback, and the module and snapshot calls) and everything the Rust accepts. The Rust is shown to simulate it call by call, and the model is proved sound against the theory. Section 1 names the documents. Section 2 lists the properties of the pinned kernel the simulation relation relies on. Section 3 gives the model, the relation and the theorems. Section 4 gives the state of each milestone.
+
+## 1. The documents
+
+| File | Content |
+|---|---|
+| [kernel-end-statement-leap.md](kernel-end-statement-leap.md) | The end statement, in leap's calls and the calculus. |
+| [stateful-layer-m1a.md](stateful-layer-m1a.md) | The model `K`, its steps, its invariant and its soundness. |
+| [stateful-layer-m1b.md](stateful-layer-m1b.md) | Native arithmetic from verified schemas. |
+| [stateful-layer-m1c.md](stateful-layer-m1c.md) and `stateful-layer-m1c/` | Inductive and nested blocks: well-formedness and model support. |
+| [stateful-layer-fields.md](stateful-layer-fields.md) | Every field of the kernel's input state against every entry point. |
+| [stateful-layer-frame.md](stateful-layer-frame.md) | The physical half of the relation, handle denotation, the engine's physical frame. |
+| [stateful-layer-rep.md](stateful-layer-rep.md) | The relation's transactions, caches and pending jobs, and the failed input. |
+| [stateful-layer-m3-inductive.md](stateful-layer-m3-inductive.md) | The simulation of an inductive declaration. |
+| [stateful-layer-end.md](stateful-layer-end.md) | The three layers and the assembly to the end statement. |
+| [stateful-layer-m6.md](stateful-layer-m6.md) | Modules, snapshots and several processes. |
+| [stateful-layer-premises.md](stateful-layer-premises.md) | What the argument assumes and does not prove. |
+
+## 2. Kernel simplifications the relation relies on
+
+The kernel is frozen under Gregor's constraint of no trade-off against speed: a change lands only with same-VM A/B evidence and both reviewers' acceptance (section 4, row 0). The relation `Rep` of section 3.3 relies on four properties of the pinned kernel. Each spares the relation a clause.
+
+| ID | What the kernel does | What `Rep` does not need |
+|---|---|---|
+| S1 | `Input::install` never dispatches a batch. Jobs are dispatched and settled inside one `flush`, on that call's stack. | Any batch in flight across calls: no pending batch, no returned-worker state, no join owed by a poisoned input. |
+| S2 | The spelling context is refreshed eagerly wherever a spelling's resolution can change, and `Input::context` is a plain read (`parse/views.rs`). | A conditional context clause: `ContextOK` holds at every call boundary with no antecedent. |
+| S3 | The input retains the package verdicts in `package_verdicts`. A block takes those verdicts into a local checking store and returns its verdicts to the input. | A cross-call store invariant for the package: `HolderOK` of the verdicts is all. |
+| S5 | `Input::install` validates a declaration's signature synchronously (`validate_signature`), on its own term checkpoint. | A worker-side validation clause in the flush argument. |
+
+`Store::for_context` resets a store only when it has a generation that differs from the context's (`nbe.rs`), so a store without a generation is used as it is. The store clause of `Rep` therefore keeps both branches (`StorePoolEntryOK`, [stateful-layer-rep.md](stateful-layer-rep.md) §3).
+
+### What the kernel keeps, and the relation carries
+
+- **Failed inputs need no kernel support.** `RepFailed` and the physical engine frame lemma cover them.
+- **Workers' stores are reused across jobs and batches.** `StorePoolEntryOK` stays in `Rep`.
+- **The dependency memo and the checking cache stay.** `DepClosed`, the undo clause and `EnvRows` stay in `Rep`.
+- **Each stage of a block captures its context.** A block that declares a spelled name (`Nat`, `Bool`, `Eq`) needs its later stages to resolve that spelling; this is semantic and not a cache.
+
+## 3. The route: a clean model, its soundness, and a call-level simulation
+
+**Why this shape.** The model's checks are judgments of the calculus and not an evaluator, so an engine result simulates a check through a derivation, with no completeness proof over the Rust's caches. The relation is stated once, at call boundaries: every mutable cache that survives a call and affects whether a later call accepts has exactly one clause, and the field table is the test that none is missing. For a failed input, `RepFailed` keeps the physical invariant, a denoting physical row for every accepted model row, the saved marks and the cache facts needed by later calls. Those facts support builders, inspections and rollback. What happens between the entry and the return of one call is private to that call's proof. The end statement speaks of leap's calls and of the calculus only: neither the kernel's physical machinery nor the model appears in it.
+
+### 3.1 What the route is built on
+
+- **The typing calculus and its consistency** (`kernel/verification/metalean/Metalean`): the theory the model is proved sound against (`Env`, `EnvWF`, `Entry`, `EntryWF`, `Metalean.consistency`).
+- **The model and its soundness** (`refinement/theory/Model`): section 3.2 and milestones 1a to 1c.
+- **Engine refinement** (`layered/Layered/Nbe`): a Rust engine result gives a derivation, and `derives_sound` gives the judgment. Beside it stands one physical frame lemma for the engine on refused runs: the terms extend their previous contents and stay well formed under the engine's physical invariant and the entry point's argument bounds.
+- **Per-call lemmas** (`layered/Layered/Check`, `layered/Layered/Session`): the leaves the simulation theorems call, for constants, quotients, queries, inductive blocks, the journals and the arena rewind.
+- **The simulation** (`layered/Layered/Stateful`, `layered/Layered/Sim`), **the statement and its assembly** (`src/LeapRefinement/Statement`) and **the host** (`src/LeapRefinement/Host`, `layered/Layered/Host`): sections 3.3 and 3.4 and [stateful-layer-end.md](stateful-layer-end.md).
+
+### 3.2 The model
+
+The model says in Lean what the kernel does with each call, on abstract data: names are structural names, terms are trees over names, the environment is a list of rows. It has no handles, arenas, caches, journals or workers.
+
+**State.**
+
+```lean
+structure Row where            -- one installed row
+  name : Name;  params : List Name;  type : Term;  kind : Kind;  unsafeFlag partialFlag : Bool
+
+structure K where
+  entries : List (Decl × List Row × Bool)  -- each accepted declaration, the rows it installed, whether its checks are established
+  marks   : List Nat                        -- open checkpoints, innermost first: lengths of `entries`
+  failed  : Bool                            -- set by any refused mutating call, cleared only by rollback
+```
+
+`Decl` is the declaration as the caller submits it (axiom, definition, theorem, opaque constant, quotient member, mutual definitions, inductive block). `Kind` carries what a row of that kind holds (a definition's value and hints, a former's parameters, indices, constructors and flags, a constructor's owner and field count, a recursor's rules). Every field of `K` is determined by the calls made and their results.
+
+**The model has two kinds of content, and the split is the main design decision.**
+
+1. **What a call computes is fixed by the model.** `RowsOf : K → Decl → List Row → Prop` says which rows a declaration installs. For a constant, a flagged declaration, a mutual definition block and a quotient member it is a function of the declaration and the entries present: one row each, with the quotient's four members staged over four calls. The same holds for the test for an identical redeclaration, the test of a reserved name's shape and safety, and what checkpoint, commit and rollback do to `entries` and `marks`. For an inductive block the layout is a function (which rows, in which order, with which names, arities, flags, owners and rule schemas: the formers, the constructors, the auxiliary types of nested occurrences, the recursors), but the kernel runs its engine while it generates: it peels parameter and index telescopes up to conversion, decides elimination into `Prop`-only or all sorts, and unfolds definitions to find nested occurrences (`inductive.rs:1164-1240`, `3076-3079`, *read* by the second reviewer). The Rust may pick any representative the engine returns. So each such component of a generated row is fixed by a judgment (it is a reduct of, or convertible to, the term the layout names) and not by a syntactic normal form. `entries` holds flagged rows as well as safe ones, since duplicate tests and unsafe declarations see them. All of this is new Lean, written from the Rust stage by stage; it is where the model is the kernel stated cleanly, and it is what makes the model cover every declaration the Rust accepts by construction.
+2. **What a call checks is a judgment.** `Checks : K → Decl → Prop` is the conjunction of the typing and conversion facts the kernel establishes with its engine before it accepts: that an axiom's type is a type, that a definition's value has its type, the per-stage checks of a block (formers, constructors with positivity and universe conditions, the nested occurrences, the restored recursors, the computation rules). Each conjunct is a judgment of the typing calculus, stated for every well-formed environment that the entries before the declaration denote. It is stated that way because the kernel checks a block or a quotient member at once while safe constants before it may still be waiting for their own check (`declaration.rs:293-296`, *read* by the second reviewer: no flush precedes the block's check), and because a deferred constant is checked after later rows are installed. The model does not contain an evaluator.
+
+**Why judgments and not an evaluator.** If the model ran its own evaluation and the Rust had to be shown to reach the model's answers, every place where the Rust engine answers from a recorded result would need a proof that a fresh evaluation reaches the same answer: conversions concluded from an earlier one (`record_congruence`, `nbe.rs:741-748`, *read*) and memoized weak head normal forms (`Layered/Nbe/Physical/CacheOK.lean:837-839`, *read*). That is a completeness property of the model's evaluator, and nothing existing proves it; the engine refinement proves that every engine result is sound. With judgments, that refinement is the simulation of each check as it stands, and the model still covers all the Rust accepts, because a judgment asks only that the fact holds. This is the one place where the reading of "the Rust simulates the model" matters, and it is listed for confirmation in 3.6.
+
+**Operations**, as a relation `Step : K → Call → Outcome → K → Prop`. A mutating call other than rollback refuses a failed state; a refused mutating call sets `failed` and changes nothing else.
+
+| Call | `Ok` step |
+|---|---|
+| new input | No entries, no marks, not failed. |
+| builders, inspections | The state is unchanged. The model has no arenas: a builder's result is a handle, and what it denotes is part of the simulation relation. An inspection returns the projection of `entries`. |
+| declare, identical redeclaration | The state is unchanged, when the model's comparison of the declaration with the installed rows succeeds. |
+| declare, checked at once (flagged declarations, quotient members, inductive blocks, mutual definitions) | `RowsOf k d rs`, `Checks k d` holds where the kernel checks that kind (a flagged declaration installs rows and adds nothing to the logical environment), and `(d, rs, true)` is appended. Entries before it may still be unchecked. |
+| declare, deferred (safe constants) | `RowsOf k d rs` and `(d, rs, false)` is appended. |
+| flush | Every unchecked entry is marked checked, and `Checks` holds for each at its own position, that is, over the entries before it. |
+| query | Flush, then the answer is one the calculus admits over the environment the entries denote (the type, the normal form or the conversion reported). |
+| checkpoint | Flush, then push the length of `entries`. |
+| commit | Flush, then pop the mark. |
+| rollback | Truncate `entries` to the top mark, pop it, clear `failed`. Allowed in a failed state. |
+
+**Soundness of the model.** `Sound k`: the longest prefix of `entries` whose members are all checked denotes an environment of the calculus that is well formed, whose axioms are exactly the safe axioms among them, and in which every native operation the entries verify satisfies its defining equations. After a flush that prefix is the whole list, by induction along it: each entry's `Checks` is applied to the environment of the entries before it. The theorem is that every step preserves `Sound`. Its content is exactly the theory the kernel rests on, and nothing about the Rust:
+- for a constant, that `Checks` is the entry's well-formedness;
+- for a quotient, the four members' rows against the quotient entry;
+- for an inductive block, that rows satisfying `RowsOf`, under the block's `Checks`, are a well-formed inductive entry with its recursor rules: the inductive metatheory, including nested blocks in every universe the kernel accepts;
+- for a native operation, that the verified schema gives the equations, for all 14 operations;
+- for rollback, that a prefix of the entries denotes the prefix of the environment.
+
+Consistency of the reached environment follows from `Sound` by the calculus's consistency theorem, under the same hypotheses on axioms as today.
+
+### 3.3 The simulation relation
+
+`Rep s k` (when `k.failed = false`) and `RepFailed s k` (when `k.failed = true`) relate a Rust `parse::Input` to a model state `k : K`. Every mutable cache that survives a call and affects whether a later call accepts has one explicit clause below. The Lean text of part 1's physical half and of the handle denotation is in [stateful-layer-frame.md](stateful-layer-frame.md), and that of parts 2 to 4 and of the failed relation in [stateful-layer-rep.md](stateful-layer-rep.md); the paragraphs below summarise them.
+
+**`Rep s k` (unpoisoned input, `s.transaction_failed = false ∧ k.failed = false`)** has four parts:
+1. **Denotation & physical core:** `StoreOK`, `LevelArenaWF`, `InstOK`, `NameKeysOK`, `EnvRows s.env rows`, `InputUnpacked s`, `EnvNamesIn s.env`, no lease or holder outstanding, and `EnvOK s.t s.env LIVE rows`. Handle-to-tree denotation (`DenotesName`, `DenotesLevel`, `DenotesTerm` over `s.env.name_keys`, `s.t.u.levels`, `s.t.scope.nodes`) maps every valid handle of `s` to a structural name, level, or term tree — requiring `TermNamesIn` (every name handle inside a stored term or level is interned in `s.env.names`) as part of denotation, preserved monotonically when arenas grow and restricted faithfully on rewind. Every declared row of `s.env` denotes, in installation order, the corresponding `Row` of `k.entries` (both checked and unchecked, safe and flagged), with no extra or missing rows.
+2. **Transactions & undo:** `EnvJournaled s.env` matching `k.marks`: each open mark `n ∈ k.marks` corresponds to a saved checkpoint input `s_n` whose environment rows denote `k.entries.take n` and whose arenas satisfy `TermsPrefix` and `NamesPrefix` into `s`, with `DepUndoOK s` for each mark and `s.transaction` / parent links matching `k.marks`. Each saved input satisfies the facts that make a rollback to it return an input in `Rep` (`MarkOK`), among them the token's `count` and views mark. The journals that hold nothing on a session input are stated as idle at the depth of the marks: the module views (`ViewsIdle s k.marks.length`) and the three reader index maps (`IndexIdle`). The token itself is state of the host: `RepTokens` ties the host's token table to the marks, and the relation carries the value of the process-wide identity counter.
+3. **Caches (one clause per cross-call cache field of the [field table](stateful-layer-fields.md); section 2 says which clauses the kernel spares):**
+   - *Spelling context:* `s.context` resolves `synthetic::SPELLINGS` as `Input::spelling` with no condition (S2), and its generation is at most `s.generations`.
+   - *Worker stores & verdicts:* `StorePoolEntryOK` for `s.stores` (both branches, section 2), `HolderOK` for `s.base_verdicts` and `s.package_verdicts` (the block returns its verdicts, S3). Each pooled store also satisfies the syntactic `StorePhysOK` the physical frame lemma starts from.
+   - *Dependency, literal, scope & fingerprint memos:* `DepClosed s`, `LiteralAdmission s`, `string_package`, `FingerprintsValidFor s`, and `EntryPhys`. The seven universe-scope fields have no clause.
+4. **Pending jobs:** `s.jobs` matches the unchecked (`checked = false`) entries of `k.entries` in order, each job carrying `JobOf` (its stored context, closedness, dependencies over earlier entries, spelling agreement with the entries before its position, and `ConstNameOK`, established at `declare`, S5). No batch is in flight at a call boundary (S1).
+
+**What the field table has fixed** ([stateful-layer-fields.md](stateful-layer-fields.md), co-signed across 204 fields at `f7b82d7bdb`, *read*). These narrow the clauses above and are to be written into the Lean text of `Rep`.
+- *A query and a quotient member need no cache clause at entry beyond the verdict receipts.* A query flushes, then builds its own store from `base_verdicts` and the pooled stores' verdicts, runs at the live context and drops the store (`parse/query.rs:56-78`); it writes only `string_package` (not dependency marks: `check_string_literals` uses local scratch and `literal_dependencies`, `parse.rs:1739-1790`). A quotient member's checks run on default stores at the live context (`quotient.rs:222-234`).
+- *A flagged constant or a mutual definition block writes neither the dependency marks nor the universe-scope memos*, only `string_package`. An inductive block runs no universe-scope check and sets dependency marks only at its final validation (`inductive.rs:988-991`).
+- *Universe-scope tables persist across rollback:* `level_param_ids`, `param_mask_table` (initial `vec![0]`), and `param_mask_ids` are not scratch — they grow monotonically across `Dc` calls and survive rollback (only `level_masks` and `expr_param_ok` are cleared on rollback), but they need no clause in either relation: only a safe declaration consults them (`check_universe_scope`, `parse.rs:1249-1257`), and the engine then tests every universe level of every constant and sort against the declaration's parameters (`nbe.rs:4110-4119`, `:4401-4404`), so a wrong entry can make the kernel refuse or panic and never accept.
+- *Errors that do not poison the input:* only `declare` and `flush` wrap in `transaction_result`; a post-flush error in `query` (`parse/query.rs:58-78`) or `checkpoint` (`parse/transaction.rs:501,503`), a pre-flush error in `commit` (`:534,536`), and any error in `releaseMem` (`parse.rs:1880-1883`) leave `transaction_failed = false` and `Rep s' k` intact.
+- *The reader is outside this layer.* The signed call alphabet (`Call`, `EndStatement/Calls.lean:98-120`) has no NDJSON reader call, and only the reader writes the three index maps `names`, `levels`, `exprs`. So the relation states them as idle (`IndexIdle`: their initial contents, and a journal of the marks' depth with nothing logged) and not as a journal with contents.
+- *Constant on a session input:* the three reader index maps apart from their journal depth, `defer_submit`, `recording_deps`, the entries of `dep_graph`, `clique`, `Environment.written`, `Environment.checking_cache` (populated only on a worker's snapshot), `TermHints.packed`, `Storage.base_len`, `OwnerMap.base`, and three reader fields of `ModuleViews`. Their clause is "at its initial value".
+- *Idle views:* with no module open, every field of `ModuleViews` and `OwnerMap` is at its default except the journal depth of the six journaled maps, which equals the number of marks.
+- *No holder or lease survives a call:* the ledgers' holders are empty and every arena and interner is unleased at each quiescent boundary, a deferred declare included (S1).
+- *The checkpoint token is state outside the input.* Its nine fields and the process-wide identity counter have their own clauses (section 7 of the table).
+
+**`RepFailed s k` (poisoned input, `s.transaction_failed = true ∧ k.failed = true`)** states *only* what `rollback` and the non-`transaction_ready` public calls (`str_name`, `num_name`, `level`, `node`, `inspect`, `viewOp`, `take_large_checking_release`) read:
+- Physical arena well-formedness (`StoreOK`, `LevelArenaWF`, `InstOK`, `TermNamesIn`) and `TermsPrefix` / `NamesPrefix` extending every saved checkpoint `s_n` of `k.marks` (so every handle created at or before a mark still denotes the same abstract tree after rollback);
+- `EnvRows s.env rows` retaining every row of the checked prefix of `k.entries` (tolerating debris rows), `InputUnpacked s`, `NameKeysOK s.env`, `EnvNamesIn s.env`;
+- part 2 of `Rep` unchanged: `EnvJournaled s.env`, `DepUndoOK s`, `s.transaction` matching `k.marks`, `MarkOK` of each saved input, and the idle views and reader index maps;
+- `HolderOK` for `s.base_verdicts`, and the three facts about the spelling context that rollback keeps and the input it returns needs (`contextShape`: the context's known names are its resolutions, it is not live, and its generation is at most `generations`);
+- No batch is in flight (S1), so a failed input owes no join.
+- **Explicitly absent from `RepFailed`:** `EnvOK` (including `EnvOK.reservedSafe`), `StoreInv` on `checks` or `stores`, the conditional conjunct of `CachedContextOK`, `HolderOK` on `checks`, `LiteralAdmission`, `DepClosed`, `FingerprintsValidFor`, `JobOf`.
+
+### 3.4 The simulation theorems
+
+One per public entry point, all of one uniform shape:
+
+```lean
+-- Poisoning mutating entry point (declare, flush):
+Rep s k → call s = ok (r, s') →
+  ∃ k', Step k call r k' ∧
+    (r = .Ok _ → Rep s' k') ∧
+    (r = .Err _ → k' = { k with failed := true } ∧ RepFailed s' k')
+
+-- Flush-then-check entry point (query, checkpoint, commit) and releaseMem:
+-- An `Err` from the internal `flush()` poisons (`k'.failed = true ∧ RepFailed s' k'`);
+-- a non-flush `Err` (ill-typed query, unowned checkpoint, non-empty queue in `releaseMem`)
+-- leaves the input unpoisoned (`k'.failed = false ∧ Rep s' k'`).
+Rep s k → call s = ok (r, s') →
+  ∃ k', Step k call r k' ∧
+    (k'.failed = false → Rep s' k') ∧
+    (k'.failed = true → RepFailed s' k')
+
+-- Non-transaction_ready entry point (strName, numName, level, node, inspect, viewOp, takeRelease):
+(Rep s k ∨ RepFailed s k) → call s = ok (r, s') →
+  Step k call r k ∧ (k.failed = false → Rep s' k) ∧ (k.failed = true → RepFailed s' k)
+
+-- Rollback (owned):
+(Rep s k ∨ RepFailed s k) → rollback s cp = ok (.Ok (), s') →
+  ∃ k', Step k (.rollback cp) (.Ok ()) k' ∧ Rep s' k'
+```
+
+Where a call returns a value (a handle from a builder, a row or count from an inspection, a term or boolean from a query), the theorem includes that the returned physical value denotes the model's value at that state (and for builders, arena growth preserves denotation of all prior handles). Everything between entry and return of a single call (the four intra-block checker frames, half-built environments inside `generate_nested`, `ordered_ctors` / `IndFromBlock` / `CtorFromBlock`) is **strictly private** to that entry point's simulation proof and never appears in `K`, `Rep`, `RepFailed`, or any cross-milestone interface.
+
+**Where the theorems are applied.** In the assembled proof a theorem is applied inside one step of the simple host ([stateful-layer-end.md](stateful-layer-end.md) §1.3): the call's entry body runs on a reply cursor that obeys the rules, and the theorem must hold of that run. There are two cases. A function that reaches no reply site consumes nothing from the cursor, so its run inside the step is its source call, and a theorem about the source function applies as stated. A function that reaches a reply site has no source equation on a legal cursor: the extracted source gives each site one fixed answer, while the rules leave the answer free at each occurrence (the cancellation poll may answer `false` and later `true` on the same token). Its theorem is therefore about its pure body. At a function whose only site-reaching step is the reply itself, the body is that reply followed by the source's own continuation, and the theorem is the continuation's, for every reply the rule allows (the freshness of a drawn identity, either answer of an exclusive borrow, the outcome a waited handle returns, a cancelled or a continuing heartbeat). Above such a function the continuation calls other pure bodies, and the theorem is proved with the callees' theorems about their pure runs as hypotheses, by induction over the pure bodies where the functions are mutually recursive, as the evaluator's are. Both the semantic contracts and the failed-state frames are stated this way: a refused or cancelled run has no other description.
+
+**What a refused call that does not poison rests on.** After a refused query the input stays usable and nothing rewinds the term store, so the caches inside it (the substitution, abstraction and block caches, the instantiation memo) are read again by later calls. `Rep s' k` therefore needs the whole term-store invariant after a refused engine run, caches included, and not only that the arenas grew. The physical frame lemma of milestone 2 must conclude exactly that, from the term-store invariant at entry and nothing about the checker's logical state. The query's own value store is dropped at return, so nothing else of the refused run survives. A refused checkpoint has frozen the arenas and cleared the environment's checking cache and has changed nothing else (`parse/transaction.rs:501-503`, `env.rs:231-235`).
+
+**Recovered inner failures (listed explicitly):** Three places recover from an inner failure without poisoning the input and keep their own local invariant inside their call's proof: (1) cold `recheck` of a failed reordered batch (`parse.rs:1835, 1850-1869`, which still returns `Err` to the caller after `recheck`, so it only needs `RepFailed` at exit plus a valid `t.fork_leased()` and pooled store entering `recheck`); (2) `identical_redeclaration` (`declaration.rs:258`), which reads without mutating; and (3) `with_saved_decls` in `generate_nested` (`inductive.rs:3095`, `env.rs:717-721`), which restores `env.decls` on success and leaves debris on error (the error exits `declare` to `RepFailed`).
+
+### 3.5 Decisions settled by Gregor
+
+1. **Judgments, not an evaluator, inside `K` (Section 3.2) — decided.** `Checks` and the engine-dependent components of inductive `RowsOf` are calculus judgments so `Layered/Nbe` (`derives_sound`) simulates each check directly without a completeness proof over Rust's caches ([stateful-layer-m1a.md](stateful-layer-m1a.md)).
+2. **Zero unproved premises — standing rule.** No theorem takes an unproved premise about the kernel's own runs ([stateful-layer-premises.md](stateful-layer-premises.md)).
+3. **No trade-off against speed in the kernel — standing rule.** A kernel change lands only with same-VM A/B evidence and both reviewers' acceptance (section 2).
+4. **Level-zero nested inductive rank — decided (option (a)).** When all containers of a zero-capable nested block are ordinary, `group_order` + `has_own_prefix` + `Mask` supply the rank with no new kernel check (`N7a`). The new check R1–R4 is confined to zero-capable nested blocks that have at least one nested container (`N7b`, `N8`), assigned to the kernel lead; option (b) (type-directed Kuratowski set model or kind normalization) stays on record in `stateful-layer-m1c.md` §0.5 as a possible later replacement.
+5. **BLAKE3 collisions in the multi-process theorem (§1.6) — decided (unconditional disjunctive form).** Never assert universal collision-freeness (false by pigeonhole). State `kernel_sound_dag` unconditionally: either the family contains an explicit BLAKE3 collision between two distinct sections it wrote, or every run satisfies all four clauses. Record "nobody exhibits a BLAKE3 collision among the sections leap writes" once in the trusted base ([stateful-layer-premises.md](stateful-layer-premises.md) §0).
+
+### 3.6 The end statement
+
+The end statement is `kernel_sound` in [kernel-end-statement-leap.md](kernel-end-statement-leap.md) §1.4, with its multi-process companion in §1.6. It speaks solely in leap's calls, handle meanings (`Readable`), settled submitted declarations (`accepted`), Metalean typing and conversion (`EnvWF`, `Realizes`, `InspectAnswerHolds`, `QueryAnswerHolds`), and consistency under `StandardAxioms`. [stateful-layer-end.md](stateful-layer-end.md) gives its layers and its assembly from the milestones.
+
+## 4. State per milestone
+
+Every interface below is owned by the two standing reviewers: a signature change after signing needs both. The table gives each milestone's state, where it lives in Lean, and what is open, named by paper step. Paths are under `kernel/verification/refinement/`, and `L/` is `layered/Layered/`. The blueprint owner updates the state lines at each daily landing, and the reviewers check them with the skeleton reviews.
+
+| Milestone | Paper | State | Lean | Open, by paper step |
+|---|---|---|---|---|
+| **0. Kernel and extraction** | section 2 | Pinned | `generated/Kernel/`; the pinned kernel is the commit in `generated/Kernel/Generated.stamp` | The kernel is frozen: a change lands only as a soundness fix or a proof-driven fix both reviewers accept, with A/B evidence at the landed revision, and the extraction is pinned again at each landing. Not yet pinned: `claim_range` as extracted code over the standard library's mutex, and the limits functions as definitions over standard-library leaves; with that pin `Host/Claim.lean` leaves the statement. |
+| **1a. The model `K` and core soundness** | [stateful-layer-m1a.md](stateful-layer-m1a.md) | Done | `theory/Model/*.lean`: `Step.lean` (`inv_init`, `inv_step`, `sound_of_inv`), `Consistency.lean` (`K_consistent`) | None. |
+| **1b. Native operations** | [stateful-layer-m1b.md](stateful-layer-m1b.md) | Done | `theory/Model/Native/`: `Ops.lean` (`verified_eq`, `native_row_sound`) | None. |
+| **1c. Inductive and nested blocks** | [stateful-layer-m1c.md](stateful-layer-m1c.md) | Done | `theory/Model/Inductive/`: `Corresp.lean` (`block_wf`), `BlockSupport.lean` (`block_supported`) | None. |
+| **2. The relation `Rep`/`RepFailed`, the field table, the physical engine frame** | [stateful-layer-rep.md](stateful-layer-rep.md), [stateful-layer-frame.md](stateful-layer-frame.md), [stateful-layer-fields.md](stateful-layer-fields.md) | In progress | `L/Sim/RepModel.lean`, `L/Stateful/{Rep, Phys, Marks, RepStep, ErrorImport}.lean`, `L/Stateful/EnginePhys*.lean` (no open proof); `L/Stateful/EngineFrame.lean` | `frame` §3, the name half of the engine frame: the `engine_*_names_frame` lemmas and `build_diagnostic_phys_frame`. |
+| **3. Synchronous calls** | section 3.4, [stateful-layer-m1a.md](stateful-layer-m1a.md) §6, [stateful-layer-m3-inductive.md](stateful-layer-m3-inductive.md) | In progress | `L/Stateful/{CallFrames, Query, EqualSound, HostBridge}.lean` (no open proof); `L/Stateful/{Declare, Inductive, InductiveZeroRank}.lean`, `L/Stateful/Native/` | `m1a` §6.2–6.4, deferred install, mutual block, quotient members: `Declare`. `m3-inductive` §§1–2, inductive blocks: `Inductive`, `InductiveZeroRank`. `m1b` §6.3, native verdicts from the verifier's run: `Native`. |
+| **4. `flush`, `checkpoint`, `commit`, `rollback`** | [stateful-layer-rep.md](stateful-layer-rep.md) §2 and §4, [stateful-layer-frame.md](stateful-layer-frame.md) §4 | In progress | `L/Stateful/Marks.lean` (no open proof); `L/Stateful/Flush.lean` | `rep` §4 and `frame` §4, the worker loop, coverage, settlement and the pool: `Flush`. |
+| **5. Assembly to `kernel_sound`** | [stateful-layer-end.md](stateful-layer-end.md) | In progress | `src/LeapRefinement/Statement/{TraceSim, RealizesStep, ConsistencyBridge, AnswerSim, Weakening}.lean`, `L/Stateful/StepSim.lean` (no open proof); `src/LeapRefinement/Statement/{PureHost, NonVacuous}.lean`, `L/Host/Refinement.lean`, `src/LeapRefinement/Host/` | The generated pure program `pureSessionProgram` (`src/LeapRefinement/Host/Pure/Program.lean`, with the `Leap.Host.Pure` bodies and recoveries the generator emits): owner W3; on the branch `pure-tables`, not yet built and not yet on the port. Both layer theorems name this program, so they wait for it. `end` §1.3 (A), `pure_kernel_sound` over the simple host: not stated in Lean yet. `end` §1.3 (B), `kernel_refines_simple`: not stated in Lean yet; the per-call proofs in `L/Host/Refinement.lean` still need separate arguments for pure soundness (A) and host refinement (B), and the host replay files under `src/LeapRefinement/Host/` have open proofs. `end` §1.1(4), the two witness runs: `NonVacuous`. |
+| **6. Modules, snapshots, several processes** | [stateful-layer-m6.md](stateful-layer-m6.md) | Theory done, simulation in progress | `theory/Model/Module/` (no open proof); `L/Stateful/{Module, ModuleImport, DagSim}.lean`, `L/Host/PureM6.lean`; source lemmas `L/Check/Module*.lean`, `L/Check/Writer*.lean` | The generated multi-process program `pureM6Program` (`L/Host/PureProgramM6.lean`): owner W3; on the branch `pure-tables`, not yet built and not yet on the port. The multi-process layer (A) of `end` §1.3 names it and waits for it. `m6` §5, views, the writer's checkpoints, the receiver: `Module`, `ModuleImport`. `m6` §4.2, the steps of the multi-process induction: `DagSim`. `m6` §3, the source lemmas of the writer, receiver and image: `Check/Module*`, `Check/Writer*`. |
+
+The lemmas below the Stateful files that milestones 2 to 4 call are in `L/Terms/` and `L/Nbe/` (no open proof), `L/Session/` and `L/Check/` outside the module and writer files (both with open proofs). An open row there is proved when a proof on the route from the end theorems calls it.
+
+**Out of scope: the NDJSON reader and the export route.**
+
+- *Reader reachability.* In the production NDJSON reader, `Input::read_inner` calls `Input::fast_lines_block`, which calls `Input::fast_line_other`. Both helpers are opaque in the extraction. `src/LeapRefinement/Host/Unreached.lean` and `L/Stateful/M6Unreached.lean` check that the session, worker and multi-module entry points cannot reach either helper. Adding the NDJSON consumer to `Call` requires extracting both helpers ([kernel-end-statement-leap.md](kernel-end-statement-leap.md), row 13).
+- *What the reader and the export route owe before they join `Call`.* The proof modules of the reader and of the export route (`Check.ExportAdmission`, `ExportWorld`, `ExportMetalean`, `NdjsonRead`, `NdjsonFacts`, `NdjsonFastLine`) are not part of the proof tree; revision `81e7e80ebb` holds them. None of them states the admission of an export record, so the export route needs that statement first, and it may take no premise about the kernel's runs. The reader also reaches `native::authorized` by two routes the modelled entry points do not take: `inductive::add` from `Input::record` (`parse.rs:1586`) and `check_queued_with_order` from `read_inner` (`parse.rs:977`). Each needs what the modelled entry points have: it refuses a failed input first, and it supplies the premises of `native_authorized_phys_frame`.

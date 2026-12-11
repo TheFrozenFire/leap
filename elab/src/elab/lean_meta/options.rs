@@ -19,6 +19,7 @@ thread_local! {
     // How many scope snapshots Lean's commands gave back (`ScopeOptions::forwarded`).
     static SNAPSHOTS: Cell<u64> = const { Cell::new(0) };
     static SMART_UNFOLDING: Obj<lean::Name> = Obj::<lean::Name>::of_str("smartUnfolding");
+    static IGNORE_BORROW_ANNOTATION: Obj<lean::Name> = Obj::<lean::Name>::str(Obj::<lean::Name>::of_str("compiler"), Obj::string_of("ignoreBorrowAnnotation"));
 }
 
 /// The options Lean code's snapshot installs while native work runs, with where its source scope starts.
@@ -36,6 +37,10 @@ pub(super) const OPT_FLAGS_DEFAULT: u16 = 0x0ff;
 #[inline(always)]
 pub(super) fn core_diag(core: Ref<'_, lean::CoreContext>) -> bool {
     (core.option_flags() & OPT_FLAG_DIAG) != 0
+}
+
+pub(super) fn ignore_borrow_annotation(core: Ref<'_, lean::CoreContext>) -> bool {
+    IGNORE_BORROW_ANNOTATION.with(|key| bool_in(core.to_cold().options(), key.borrow(), false))
 }
 
 /// `Core.Context.optionFlags.smartUnfolding`.
