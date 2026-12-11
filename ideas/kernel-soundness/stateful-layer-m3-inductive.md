@@ -348,7 +348,7 @@ At each accepted safe block stage, including inside the declaration save, the ex
 | N2 | `set_nested_count` leaves the type handles fixed and `recursor_names` only grows the name tables, so the expanded closedness carries to N3. |
 | N3 | The save starts with the same declaration reads. The expanded run supplies the S2–S6 facts at its own rows. The restore recovers the original live rows over the grown arenas. |
 | N5 | Consumes closed original types and N3's level denotations. The original constructor telescope check supplies the field-count bound by the S4 argument. The new former and constructor rows extend the live invariant. |
-| N6 | The restored package checks supply closed recursor types and right-hand sides for rule-free insertion and full rule installation. |
+| N6 | N3 supplies the closed restored types and right-hand sides through `restore_recursors_ok`. Its `RowOK` facts grow with the arenas to N6, which inserts the rule-free rows and installs the checked rules. |
 | S7 | The metadata update and validation carry the live environment invariant into the returned representation. |
 
 ### 2.5 The evidence at every host
