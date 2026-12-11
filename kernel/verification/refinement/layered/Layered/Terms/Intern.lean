@@ -872,7 +872,8 @@ theorem intern_binary_ok {L : verified_arena.Arena level_ast.Univ} {s : scope_ba
 private theorem u64_from_u32_eq_cast (x : U32) :
     core.convert.num.FromU64U32.from x = UScalar.cast .U64 x := by
   apply UScalar.eq_of_val_eq
-  simp [core.convert.num.FromU64U32.from]
+  simp only [core.convert.num.FromU64U32.from]
+  scalar_tac
 
 theorem intern_bound_loop0_hints (s : scope_backend.Storage) (i : U32) (hash : U64) (tag : U32)
     (hwf : TermStoreWF s) (hc : HintChainsOK s)
@@ -919,7 +920,8 @@ theorem intern_bound_loop0_hints (s : scope_backend.Storage) (i : U32) (hash : U
           obtain ⟨th, hth, h⟩ := bind_eq_ok h
           cases Result.ok_injective h
           obtain ⟨hwf1, hx1, ⟨old, hold, hsame⟩, hlen1, hval1⟩ :=
-            commit_packed' hwf hidx hroom ha1 (.same hwf.extra) (.same hwf.nats) (.same hwf.strs)
+            commit_packed' (node := .Bound i) (S := { s with packed := a1 })
+              hwf hidx hroom ha1 (.same hwf.extra) (.same hwf.nats) (.same hwf.strs)
               ⟨hwf.level_args, .refl _, hwf.levelArgsBound⟩ ⟨hwf.wide_masks, .refl _, hwf.wideMasksBound⟩
               rfl ⟨_, rfl, NodeSame.refl _⟩
           exact HintChainsOK.of_insert hc hwf1 hx1 (by omega) (by omega) rfl rfl
@@ -956,7 +958,8 @@ theorem intern_bound_loop0_hints (s : scope_backend.Storage) (i : U32) (hash : U
                 have hwbd := hwf.wideMasksBound
                 obtain ⟨hwst, -, hwl1⟩ := SideStep.push hwf.wide_masks (by omega) hwa
                 obtain ⟨hwf1, hx1, ⟨old, hold, hsame⟩, hlen1, hval1⟩ :=
-                  commit_packed' hwf hidx hroom ha1 (.same hwf.extra) (.same hwf.nats) (.same hwf.strs)
+                  commit_packed' (node := .Bound i) (S := { s with packed := a1, wide_masks := wa })
+                    hwf hidx hroom ha1 (.same hwf.extra) (.same hwf.nats) (.same hwf.strs)
                     ⟨hwf.level_args, .refl _, hwf.levelArgsBound⟩
                     ⟨hwst.wf, hwst.ext, by change arenaLen wa < 2 ^ 31; omega⟩
                     rfl ⟨_, rfl, NodeSame.refl _⟩
@@ -976,7 +979,8 @@ theorem intern_bound_loop0_hints (s : scope_backend.Storage) (i : U32) (hash : U
               obtain ⟨th, hth, h⟩ := bind_eq_ok h
               cases Result.ok_injective h
               obtain ⟨hwf1, hx1, ⟨old, hold, hsame⟩, hlen1, hval1⟩ :=
-                commit_packed' hwf hidx hroom ha1 (.same hwf.extra) (.same hwf.nats) (.same hwf.strs)
+                commit_packed' (node := .Bound i) (S := { s with packed := a1 })
+                  hwf hidx hroom ha1 (.same hwf.extra) (.same hwf.nats) (.same hwf.strs)
                   ⟨hwf.level_args, .refl _, hwf.levelArgsBound⟩ ⟨hwf.wide_masks, .refl _, hwf.wideMasksBound⟩
                   rfl ⟨_, rfl, NodeSame.refl _⟩
               exact HintChainsOK.of_insert hc hwf1 hx1 (by omega) (by omega) rfl rfl
@@ -991,15 +995,15 @@ theorem intern_bound_loop0_hints (s : scope_backend.Storage) (i : U32) (hash : U
             | some val =>
               obtain ⟨th, hth, h⟩ := bind_eq_ok h
               cases Result.ok_injective h
-              obtain ⟨hwf1, hx1, ⟨old, hold, hsame⟩, hnew⟩ := hns
               have hkh := push_node_slow_hints hslow
-              have hlt1 : val.val < termLen self := termCell_some_lt hwf1.packed hold
-              have hge1 : termLen s ≤ val.val := by
-                by_contra hlt
-                have := push_node_slow_fresh hwf hslow
-                omega
-              exact HintChainsOK.of_insert hc hwf1 hx1 hge1 hlt1 hkh.1 hkh.2
-                (fingerprint_packed_eq_node hwf1 hold hsame hfp) htag hth rfl
+              unfold scope_backend.Storage.push_node_slow at hslow
+              obtain ⟨om, -, hslow⟩ := bind_eq_ok hslow
+              cases om with
+              | none => cases (Prod.mk.inj (Result.ok_injective hslow)).1
+              | some mt =>
+                obtain ⟨hwf1, hx1, ⟨old, hold, hsame⟩, hlen1, hval1, -⟩ := pack_and_push_spec hwf hslow
+                exact HintChainsOK.of_insert hc hwf1 hx1 (by omega) (by omega) hkh.1 hkh.2
+                  (fingerprint_packed_eq_node hwf1 hold hsame hfp) htag hth rfl
   | some id =>
     simp only [lift, bind_ok] at h
     obtain ⟨o, -, h⟩ := bind_eq_ok h
@@ -1127,14 +1131,15 @@ theorem intern_binary_loop0_hints (s : scope_backend.Storage)
             exact ⟨fun _ _ he => by cases he, fun p hp => by cases hp; exact hc⟩
           | some val =>
             cases Result.ok_injective hq8
-            obtain ⟨hwf1, hx1, hf1, -⟩ := hns
-            obtain ⟨old, hold, -⟩ := hf1
-            have hlt1 : val.val < termLen self1 := termCell_some_lt hwf1.packed hold
-            have hge1 : termLen s ≤ val.val := by
-              have := push_node_slow_fresh hwf hslow
-              omega
-            exact ⟨fun _ _ he => by cases he; exact ⟨hwf1, hx1, hge1, hlt1, push_node_slow_hints hslow, hf1⟩,
-              fun _ hp => by cases hp⟩
+            have hkh := push_node_slow_hints hslow
+            unfold scope_backend.Storage.push_node_slow at hslow
+            obtain ⟨om, -, hslow⟩ := bind_eq_ok hslow
+            cases om with
+            | none => cases (Prod.mk.inj (Result.ok_injective hslow)).1
+            | some mt =>
+              obtain ⟨hwf1, hx1, hf1, hlen1, hval1, -⟩ := pack_and_push_spec hwf hslow
+              exact ⟨fun _ _ he => by cases he; exact ⟨hwf1, hx1, by omega, by omega, hkh, hf1⟩,
+                fun _ hp => by cases hp⟩
         | some res =>
           cases res with
           | none =>
