@@ -3326,6 +3326,29 @@ theorem ArenasExtend.failOn {s s' : parse.Input} (h : ArenasExtend s s') :
     ArenasExtend s { s' with transaction_failed := true } := by
   sorry
 
+/-- m3-inductive §1.2 step 7 for the installed kinds (m1a §6.2–6.3): `install` installs the denoted row, checked
+now (`Immediate`) or deferred, or is refused with the failed core. -/
+theorem declare_install_sim {s s₁ : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {rawRow : env.Decl} {val : Option U32} {isThm fp : Bool} {d : Model.Decl}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hden : DenotesInstallInput s rawRow val isThm d) (hfp : fp = true → isThm = true)
+    (hnotInd : ∀ np ts, d ≠ .inductive np ts)
+    (hcall : parse.Input.install s rawRow val isThm fp = .ok (r, s₁)) :
+    ArenasExtend s s₁ ∧
+    (r = .Ok () → ∃ k' g', Model.Step k (.declare d) .ok k' ∧ Rep s₁ k' g' ctr) ∧
+    (∀ err, r = .Err err → IndFailCore s k g ctr s₁) := by
+  have hnf : k.failed = false := hrep.2.1
+  by_cases himm : Model.Immediate d
+  · obtain ⟨hext, hok, herr⟩ := install_immediate_sim hrep hinv hden hfp himm hcall
+    refine ⟨hext, fun hr => ?_, herr⟩
+    obtain ⟨sp, rs, g', hsp, hrows, hchecks, hrep'⟩ := hok hr
+    exact ⟨_, g', .declareNow hnf himm hsp hrows hchecks (fun np ts h => absurd h (hnotInd np ts)), hrep'⟩
+  · obtain ⟨hext, hok, herr⟩ := install_deferred_sim hrep hinv hden hfp himm hcall
+    refine ⟨hext, fun hr => ?_, herr⟩
+    obtain ⟨sp, rs, g', hsp, hrows, hrep'⟩ := hok hr
+    exact ⟨_, g', .declareDeferred hnf himm hsp hrows, hrep'⟩
+
 /-- m1a §6.2–6.3, m3-inductive §1.2 step 7: an axiom is validated by `into_decl` and installed by `install` (`declare_install_sim`, with `into_decl_denotes`). -/
 theorem declare_axiom_arm_sim {reply : env.Environment → DeclMapReply}
     {s s₁ : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
@@ -3407,7 +3430,7 @@ theorem declare_quotient_arm_sim {reply : env.Environment → DeclMapReply}
     (∀ err, result = .Err err → IndFailCore s k g ctr s₁) := by
   sorry
 
-/-- m1a §6.6, m3-inductive §1.2 step 7: a mutual definition block is installed by `mutual_definition_block` (`mutual_definition_block_sim`). -/
+/-- m1a §6.3, m3-inductive §1.2 step 7: a mutual definition block is installed by `mutual_definition_block` (`mutual_definition_block_sim`). -/
 theorem declare_mutual_arm_sim {reply : env.Environment → DeclMapReply}
     {s s₁ : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {result : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -3460,7 +3483,7 @@ theorem declare_inductive_arm_sim {reply : env.Environment → DeclMapReply}
     have hcore' := hIF hcore
     exact ⟨hcore'.2.1, (fun h => by cases h), fun _ _ => hcore'⟩
 
-/-- m3-inductive §1.2 step 7 with m1a §6.2–6.6 per kind: after `identical_redeclaration` returned `Ok(false)`,
+/-- m3-inductive §1.2 step 7 with m1a §6.2–6.4 per kind: after `identical_redeclaration` returned `Ok(false)`,
 `declare_inner` dispatches on the declaration's kind and either installs the rows of the denoted declaration or is
 refused with the failed core. -/
 theorem declare_inner_fresh_sim {reply : env.Environment → DeclMapReply}
@@ -3492,29 +3515,6 @@ theorem identical_quotient_name {k : Model.K} {sig : Model.Signature} {qk : Mode
     (hstdQuot : ∀ e ∈ k.entries, ∀ sig qk, e.decl = .quotient sig qk → sig.name = Model.quotName qk)
     (hid : Model.Identical k.entries (.quotient sig qk)) : sig.name = Model.quotName qk := by
   sorry
-
-/-- m3-inductive §1.2 step 7 for the installed kinds (m1a §6.2–6.3): `install` installs the denoted row, checked
-now (`Immediate`) or deferred, or is refused with the failed core. -/
-theorem declare_install_sim {s s₁ : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {rawRow : env.Decl} {val : Option U32} {isThm fp : Bool} {d : Model.Decl}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hden : DenotesInstallInput s rawRow val isThm d) (hfp : fp = true → isThm = true)
-    (hnotInd : ∀ np ts, d ≠ .inductive np ts)
-    (hcall : parse.Input.install s rawRow val isThm fp = .ok (r, s₁)) :
-    ArenasExtend s s₁ ∧
-    (r = .Ok () → ∃ k' g', Model.Step k (.declare d) .ok k' ∧ Rep s₁ k' g' ctr) ∧
-    (∀ err, r = .Err err → IndFailCore s k g ctr s₁) := by
-  have hnf : k.failed = false := hrep.2.1
-  by_cases himm : Model.Immediate d
-  · obtain ⟨hext, hok, herr⟩ := install_immediate_sim hrep hinv hden hfp himm hcall
-    refine ⟨hext, fun hr => ?_, herr⟩
-    obtain ⟨sp, rs, g', hsp, hrows, hchecks, hrep'⟩ := hok hr
-    exact ⟨_, g', .declareNow hnf himm hsp hrows hchecks (fun np ts h => absurd h (hnotInd np ts)), hrep'⟩
-  · obtain ⟨hext, hok, herr⟩ := install_deferred_sim hrep hinv hden hfp himm hcall
-    refine ⟨hext, fun hr => ?_, herr⟩
-    obtain ⟨sp, rs, g', hsp, hrows, hrep'⟩ := hok hr
-    exact ⟨_, g', .declareDeferred hnf himm hsp hrows, hrep'⟩
 
 /-- m3-inductive §1.2 steps 6–7 and the per-kind simulations: `declare_inner` either returns on an identical
 redeclaration, or installs the rows of the denoted declaration and restores `Rep`, or is refused with
