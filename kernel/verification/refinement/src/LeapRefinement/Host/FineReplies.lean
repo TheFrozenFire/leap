@@ -149,10 +149,10 @@ theorem gread_ok {σ : Signature} {k : σ.Site} {arg : σ.Arg k} {v : σ.Reply k
   have h' : takeReply (σ := σ) k arg q = ok (v, rest) := by rw [← Body.read_eval]; exact h
   exact (takeReply_ok_iff k arg v q rest).1 h'
 
-/-- The cut keys whose simple-host rule keeps the reply state, and constrains the reply at most through the fine
+/-- A proof-side classification: the cut keys whose simple-host rule keeps the reply state, and constrains the reply at most through the fine
 rows: memory, the claim queue, `BufWriter::new`, the mapped image, `Arc::get_mut`, the page cache except `pagesGet`,
 and limits. -/
-def _root_.Leap.Statement.PureSite.Stateless : PureSite → Bool
+def keepsReplyState : PureSite → Bool
   | .vecCapacity _ | .mapCapacity _ | .storeSize | .claimRange | .claimQueueNew | .bufNew | .mappedAligned
   | .arcGetMut _ | .pagesNew _ | .pagesTrim _ | .pagesShare _ | .pagesRenewed _ | .pagesBytes _ | .pagesIsShared _
   | .limitsDeclaring | .cancelNever | .cancelPoll => true
@@ -163,10 +163,10 @@ def _root_.Leap.Statement.PureSite.Stateless : PureSite → Bool
 /-- Obligation 3 at the keys that keep the reply state: a returning fine run on replies obeying their rows replies
 what the simple host's rule allows, in every reply state. -/
 theorem fineOp_replyOK_stateless (closures : PureClosures) (owner : Option InputId) {k : PureSite}
-    (hk : k.Stateless = true) {a : PureSite.Arg k} {q mid : Cursor Generated.signature} {v : PureSite.Reply k}
+    (hk : keepsReplyState k = true) {a : PureSite.Arg k} {q mid : Cursor Generated.signature} {v : PureSite.Reply k}
     (h : (Twin.fineOp k a).eval (Twin.fineOp k a).entry q = ok (v, mid)) (hq : AllReplies FineRowOK q)
     (σ : ReplyState) (t : Nat) : ReplyOK closures owner σ ⟨k, a, v, t⟩ σ := by
-  cases k <;> simp only [PureSite.Stateless, reduceCtorEq] at hk
+  cases k <;> simp only [keepsReplyState, reduceCtorEq] at hk
   case vecCapacity kind =>
     refine .vecCapacity ?_
     cases kind <;> (obtain ⟨t', rfl⟩ := gread_ok h) <;> exact hq _ List.mem_cons_self
@@ -216,12 +216,12 @@ theorem Run.pureEntry_stateless (hH : WellBehavedHost H) (r : Run b H) {j : Nat}
     (same : Body.SameHistories (sessionEntryCode c a).body (E.body.expand Twin.fineOp)) :
     ∃ cs, pureSessionProgram.entry c (SessionArgs.toSimple c a) cs =
         .ok (simplePack c (SessionArgs.toSimple c a) ret (SessionWriteback.toSimple c a ret out), []) ∧
-      (AllReplies (fun x : ReplyAt pureSignature => PureSite.Stateless x.site = true) cs →
+      (AllReplies (fun x : ReplyAt pureSignature => keepsReplyState x.site = true) cs →
         ∀ σ, SimpleReplies pureSessionProgram.closures (Call.targetInput c) σ cs σ) := by
   obtain ⟨cs, hentry, hreal⟩ := r.pureEntry hj hl E same
   refine ⟨cs, hentry, fun hst σ => simpleReplies_of_stateless ?_ σ⟩
   have hrow := r.cursor_fineRowOK hH (Nat.le_of_lt hj) owner
-  have key := RealizedBy.allReplies (P := fun x : ReplyAt pureSignature => PureSite.Stateless x.site = true → ∀ σ,
+  have key := RealizedBy.allReplies (P := fun x : ReplyAt pureSignature => keepsReplyState x.site = true → ∀ σ,
       ReplyOK pureSessionProgram.closures (Call.targetInput c) σ x σ)
     (fun k a q v mid run hq t hk σ =>
       fineOp_replyOK_stateless pureSessionProgram.closures (Call.targetInput c) hk run hq σ t) hreal hrow
