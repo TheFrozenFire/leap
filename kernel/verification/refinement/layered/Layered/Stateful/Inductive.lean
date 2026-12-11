@@ -2353,6 +2353,7 @@ theorem inductive_unsafe_block_body_sim {reply : env.Environment → DeclMapRepl
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
     (hwf : BlockInputsWF s inds.val ctors.val) (hhdr : BlockHeaderWF s header)
     (hden : DenotesBlockInputs s inds.val ctors.val header b)
+    (hidC : ∀ c ∈ ctors.val, c.d.identity = none)
     (hunsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = false)
     (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
     (hrun : checkBlockReply reply s inds ctors header .Generated = .ok (.Ok (), s')) :
@@ -2987,7 +2988,9 @@ theorem inductive_add_typed_eq_deviceReply
 /-- m3-inductive §1.1 and §2.2 S0 input lowering: `add_typed`'s loop validates every former and constructor
 signature by `into_decl`, `block_header` allocates the shared universe parameters, and `ordered_ctors` orders the
 constructors. Either the call is refused with the failed core, or it reaches `check_block` on lowered inputs that
-are well formed and denote the submitted block, with `Rep` kept across the level allocation. -/
+are well formed, whose constructors carry no identity (`into_decl`), with `Rep` kept across the level allocation;
+on acceptance the lowered inputs denote the submitted block (S0 `reserve_names` makes the former names distinct, so
+the lowering order matches the submitted lists). -/
 theorem add_typed_reply_lower {reply : env.Environment → DeclMapReply}
     {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {block : declaration.InductiveBlock} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -2997,7 +3000,8 @@ theorem add_typed_reply_lower {reply : env.Environment → DeclMapReply}
       (header : inductive.BlockHeader) (b : Model.BlockDecl),
       ArenasExtend s s₁ ∧ Rep s₁ k g ctr ∧
       BlockInputsWF s₁ inds.val ctors.val ∧ BlockHeaderWF s₁ header ∧
-      DenotesInductiveBlock s block b ∧ DenotesBlockInputs s₁ inds.val ctors.val header b ∧
+      (∀ c ∈ ctors.val, c.d.identity = none) ∧
+      (r = .Ok () → DenotesInductiveBlock s block b ∧ DenotesBlockInputs s₁ inds.val ctors.val header b) ∧
       checkBlockReply reply s₁ inds ctors header .Generated = .ok (r, s') := by
   sorry
 
@@ -3011,6 +3015,54 @@ theorem IndFailCore.of_rep_extend {s₀ s : parse.Input} {k : Model.K} {g : RepG
     exact marks
   · exact ⟨caches.baseHolder, caches.constant⟩
 
+/-- m3-inductive §2.1–2.5 (stages S0–S7 / N1–N6 of §2.2 under the intra-call invariant of §2.4): an accepted run
+on a safe block gives the installed rows `rs`, the entry spellings `sp` fixed at S0 (resolved before any row of the
+block, with the reverse coverage `add_typed_refs_in_cone` needs), the witness `syn` of §2.1 with `BlockLayoutPos`,
+freshness and reserved-name admissibility, the `BlockEv` fields at every host of the cone (§2.5), arena growth and
+`Rep` of the state extended by the checked entry. -/
+theorem check_block_reply_safe_run {reply : env.Environment → DeclMapReply}
+    {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
+    {header : inductive.BlockHeader} {b : Model.BlockDecl}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hwf : BlockInputsWF s inds.val ctors.val) (hhdr : BlockHeaderWF s header)
+    (hden : DenotesBlockInputs s inds.val ctors.val header b)
+    (hidC : ∀ c ∈ ctors.val, c.d.identity = none)
+    (hsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true)
+    (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
+    (hrun : checkBlockReply reply s inds ctors header .Generated = .ok (.Ok (), s')) :
+    ∃ (rs : List Model.Row) (sp : List Model.Name) (syn : Model.BlockSyn b) (g' : RepGhost),
+      sp ⊆ Model.spelledNames ∧
+      (∀ nm, nm ∈ Model.spelledNames → (∃ r ∈ Model.logical k.entries, r.name = nm) → nm ∈ sp) ∧
+      Model.BlockFresh (Model.logical k.entries) (Model.flaggedNames k.entries) rs ∧
+      (∀ r ∈ rs, Model.ReservedOK (Model.logical k.entries) r) ∧
+      Model.BlockLayoutPos (Model.logical k.entries) b syn rs ∧
+      (∀ (P : Model.Pred) (ν : Model.Renaming),
+        Model.Hosts P ν (Model.cone sp k.entries (.inductive b.params b.types) rs) → Model.RecStable ν rs →
+        (∀ r ∈ rs, (r.rename ν).name ∉ P.rows.map (·.name)) →
+        Nonempty (Model.BlockEv P (b.rename ν)
+          ((syn.keep fun n => (Model.coneClosed sp k.entries (.inductive b.params b.types) rs).contains n).rename ν))) ∧
+      ArenasExtend s s' ∧
+      Rep s' { k with entries := k.entries ++ [⟨(.inductive b.params b.types), rs, true, sp⟩] } g' ctr := by
+  sorry
+
+/-- m3-inductive §2.5 with m1c (`BlockRows`, `BlockCheckEv`, `blockLayoutPos_hosts`): freshness, reserved-name
+admissibility and the layout of a safe block give `RowsOf`; the layout carried to each host and the `BlockEv` there
+give `Checks`. -/
+theorem safe_block_rows_checks {k : Model.K} {b : Model.BlockDecl} {syn : Model.BlockSyn b}
+    {rs : List Model.Row} {sp : List Model.Name}
+    (hsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true)
+    (hfresh : Model.BlockFresh (Model.logical k.entries) (Model.flaggedNames k.entries) rs)
+    (hres : ∀ r ∈ rs, Model.ReservedOK (Model.logical k.entries) r)
+    (hpos : Model.BlockLayoutPos (Model.logical k.entries) b syn rs)
+    (hev : (∀ (P : Model.Pred) (ν : Model.Renaming),
+        Model.Hosts P ν (Model.cone sp k.entries (.inductive b.params b.types) rs) → Model.RecStable ν rs →
+        (∀ r ∈ rs, (r.rename ν).name ∉ P.rows.map (·.name)) →
+        Nonempty (Model.BlockEv P (b.rename ν)
+          ((syn.keep fun n => (Model.coneClosed sp k.entries (.inductive b.params b.types) rs).contains n).rename ν)))) :
+    Model.RowsOf k.entries (.inductive b.params b.types) rs ∧ Model.Checks sp k.entries (.inductive b.params b.types) rs := by
+  sorry
+
 /-- m3-inductive §2.6: an accepted `check_block` on a safe block (every former and constructor safe) runs the
 stages S0–S7 (flat route) or S0, S1, N1–N6, S7 (nested route) of §2.2 under the intra-call invariant of §2.4, and
 the witness of §2.1 gives `BlockRows` and `BlockCheckEv`: the installed rows `rs` satisfy `RowsOf`, `Checks` at a
@@ -3022,6 +3074,7 @@ theorem check_block_reply_safe_ok {reply : env.Environment → DeclMapReply}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
     (hwf : BlockInputsWF s inds.val ctors.val) (hhdr : BlockHeaderWF s header)
     (hden : DenotesBlockInputs s inds.val ctors.val header b)
+    (hidC : ∀ c ∈ ctors.val, c.d.identity = none)
     (hsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true)
     (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
     (hrun : checkBlockReply reply s inds ctors header .Generated = .ok (.Ok (), s')) :
@@ -3032,7 +3085,11 @@ theorem check_block_reply_safe_ok {reply : env.Environment → DeclMapReply}
       Model.RefsInCone sp k.entries (.inductive b.params b.types) rs ∧
       ArenasExtend s s' ∧
       Rep s' { k with entries := k.entries ++ [⟨.inductive b.params b.types, rs, true, sp⟩] } g' ctr := by
-  sorry
+  obtain ⟨rs, sp, syn, g', hsp, hcov, hfresh, hres, hpos, hev, hext, hrep'⟩ :=
+    check_block_reply_safe_run hrep hinv hwf hhdr hden hidC hsafe hreply hrun
+  obtain ⟨hrows, hchecks⟩ := safe_block_rows_checks hsafe hfresh hres hpos hev
+  exact ⟨rs, sp, g', hsp, hrows, hchecks,
+    add_typed_refs_in_cone hrep hinv hwf hhdr hden hsafe hreply hrun hrows hcov hchecks, hext, hrep'⟩
 
 /-- Body-level §1 ↔ §2 contract on acceptance (both `Arc::get_mut` branches of `save_decls`):
 `addTypedReply` validates all type and constructor handles via `into_decl`, installs `rs`,
@@ -3057,14 +3114,15 @@ theorem inductive_add_typed_body_ok {reply : env.Environment → DeclMapReply}
       ArenasExtend s s' ∧
       Rep s' { k with entries := k.entries ++ [⟨.inductive b.params b.types, rs, true, sp⟩] } g' ctr := by
   rcases add_typed_reply_lower hrep hrun with ⟨err, h, -⟩ | ⟨s₁, inds, ctors, header, b, hext, hrep₁, hwf, hhdr,
-      hdenB, hden, hcb⟩
+      hidC, hdens, hcb⟩
   · cases h
-  · cases hsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag))
+  · obtain ⟨hdenB, hden⟩ := hdens rfl
+    cases hsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag))
     · obtain ⟨rs, sp, g', hsp, hrows, hchecks, hext', hrep'⟩ :=
-        inductive_unsafe_block_body_sim hrep₁ hinv hwf hhdr hden hsafe hreply hcb
+        inductive_unsafe_block_body_sim hrep₁ hinv hwf hhdr hden hidC hsafe hreply hcb
       exact ⟨b, sp, rs, g', hdenB, hsp, hrows, hchecks, (fun h => by rw [hsafe] at h; cases h), hext.trans hext', hrep'⟩
     · obtain ⟨rs, sp, g', hsp, hrows, hchecks, hcone, hext', hrep'⟩ :=
-        check_block_reply_safe_ok hrep₁ hinv hwf hhdr hden hsafe hreply hcb
+        check_block_reply_safe_ok hrep₁ hinv hwf hhdr hden hidC hsafe hreply hcb
       exact ⟨b, sp, rs, g', hdenB, hsp, hrows, hchecks, fun _ => hcone, hext.trans hext', hrep'⟩
 
 /-- Body-level §1 ↔ §2 contract on refusal (both `Arc::get_mut` branches of `save_decls`): every
