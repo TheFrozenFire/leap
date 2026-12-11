@@ -5,6 +5,7 @@ import Layered.Stateful.FlushP
 import LeapRefinement.EndStatement.ToSimple
 import LeapRefinement.Host.Twin.Program
 import LeapRefinement.Host.PureRun
+import LeapRefinement.Host.Transfer.Initialization
 import LeapRefinement.Statement.AnswerSim
 
 /-!
@@ -1935,7 +1936,47 @@ theorem simple_newInput_step {draws draws' : Draws} {pre post : SimpleState} {ev
     (hstep : SimpleStep pureSessionProgram draws pre ev post draws')
     (hcall : ev.call = .newInput threads) :
     SimpleStepSim draws pre ev post draws' msPre k g tids ownerOf ctr := by
-  sorry
+  obtain ⟨c, ret⟩ := ev
+  change c = .newInput threads at hcall
+  subst c
+  obtain ⟨⟨⟩, q, out, staged, _, ran, replies, leave⟩ := hstep
+  intro hst hproj hsim hms hdraw
+  rw [← hproj] at leave
+  have hrun : (Twin.Body.Kernel.parse.Input.new threads).eval
+      (Twin.Body.Kernel.parse.Input.new threads).entry q = .ok (out, []) := by
+    simpa only [pureSessionProgram, pureSessionImpl, Occurrence.BodyImplementation.implementation,
+      simplePack, SimpleOutput] using ran
+  have hnew := Leap.Host.Transfer.input_new_src (SimpleReplies.allLegal replies) hrun
+  change (if ret = hst.nextInputId then some (hst.toSimple.allocInput out) else none) = some post at leave
+  split at leave
+  · rename_i hret
+    let hpost : HostState :=
+      { hst with inputs := (hst.toSimple.allocInput out).inputs
+                 nextInputId := hst.nextInputId + 1 }
+    let obs : HostObs (.newInput threads) := ⟨[], [], hst.limits, [], []⟩
+    let event : CallEvent := ⟨.newInput threads, hst, ret, hpost, obs⟩
+    have frame : HostFrameBetween hst obs hst := by
+      exact ⟨fun _ => by simp [obs], rfl, fun _ => by simp [obs], rfl,
+        fun _ => by simp [obs], fun _ => by simp [obs], rfl⟩
+    have graph : StepGraph hst event :=
+      ⟨frame, out, hnew, hret, fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    obtain ⟨k', g', tids', ownerOf', ctr', simulated⟩ :=
+      stepGraph_sim_newInput (ev := event) rfl hsim hms graph
+    have ownSame : ∀ oid, oid < hst.nextTokenEvent → ownerOf' oid = ownerOf oid :=
+      simulated.2.2.2.1
+    have ctrSame : ∀ iid, ctr' iid = ctr iid := fun iid =>
+      simulated.2.2.1 iid (fun _ h => by cases h)
+    have drawNext : DrawInv draws' hpost.nextTokenEvent ownerOf' ctr' := by
+      obtain ⟨oldOwner, oldCtr⟩ := drawInv_mono (SimpleReplies.draws_sub replies) hdraw
+      refine ⟨?_, ?_⟩
+      · intro oid hold
+        rw [ownSame oid hold]
+        exact oldOwner oid hold
+      · intro iid
+        rw [ctrSame iid]
+        exact oldCtr iid
+    exact ⟨hpost, obs, k', g', tids', ownerOf', ctr', Option.some.inj leave, simulated, drawNext⟩
+  · cases leave
 
 /-- end §1.3 (A): a step of one of the other calls (the builders, `inspect`, `viewOp`, `releaseMem`, `takeRelease`)
 of the simple host. -/
