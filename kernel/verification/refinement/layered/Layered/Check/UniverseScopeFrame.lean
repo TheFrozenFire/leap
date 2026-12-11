@@ -208,6 +208,14 @@ private theorem params_restore_frame' {i root decl_mask mask_id flat1 nodes_len 
     restoreUniverseScopeCaches i out.1 = i :=
   params_restore_frame i root decl_mask mask_id flat1 nodes_len sv last_prev last_inter_id decl_mask1 last_leaf_id s out h
 
+/-- The parameter scan updates its caches and preserves the term arenas. -/
+theorem params_within_fast_scan_terms {i root decl_mask mask_id flat nodes_len sv
+    last_prev last_inter_id last_leaf_mask last_leaf_id storage} {out}
+    (run : parse.Input.params_within_fast_loop0_loop1 i root decl_mask mask_id flat nodes_len sv
+      last_prev last_inter_id last_leaf_mask last_leaf_id storage = Result.ok out) :
+    out.1.t = i.t :=
+  restore_terms (params_restore_frame' run)
+
 set_option maxHeartbeats 20000000 in -- reason: outer parameter-scope loop with recording_deps split
 private theorem params_within_loop_frame (params : Slice U32) (root : U32) :
     ∀ (self : parse.Input) (decl_mask : U128) (iter : core.slice.iter.Iter U32) out,

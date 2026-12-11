@@ -214,6 +214,7 @@ import Layered.Check.ModuleUtf8
 import Layered.Check.ModuleWriterAssembly
 import Layered.Theorem
 import Layered.Stateful.DagSim
+import Layered.Stateful.DeclareInstallP
 import Layered.Stateful.PureSim
 import Layered.Stateful.M6Unreached
 import Layered.Check.DeclareDecls
