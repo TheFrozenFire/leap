@@ -1,6 +1,7 @@
 module
 
 public import LeapRefinement.Transfer.Twin.Storage
+public import LeapRefinement.Transfer.Twin.Env
 public import LeapRefinement.Models.Host
 
 /-! Transfer for `Environment::record_new_name`, the base of the name-interning chain. Its source-level helpers
@@ -274,5 +275,163 @@ theorem env.Environment.record_new_name_src {self : env.Environment} {n : U32} {
           rw [hfl]
           first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
           rfl
+
+private abbrev vacantEntryFlat {K V : Type} (entry : storage.VacantEntry K V) :=
+  match entry with
+  | .Local _ => none
+  | .Overlay map _ => map.flat
+
+/-- A vacant entry borrows the map's flat base, when there is one. -/
+private theorem vacantEntry_flat {K V : Type} {hash : core.hash.Hash K} {eq : core.cmp.Eq K}
+    {stable : storage.StableHash K} {cloneK : core.clone.Clone K} {cloneV : core.clone.Clone V}
+    {record : storage.PageRecord (K × V)} {m : storage.Map K V} {key : K}
+    {entry : storage.VacantEntry K V} {back : storage.Entry K V → storage.Map K V}
+    (h : storage.Map.entry hash eq stable cloneK cloneV record m key = ok (.Vacant entry, back)) :
+    vacantEntryFlat entry = m.flat := by
+  have overlay (run : storage.Map.overlay_entry hash eq stable cloneK cloneV record m key =
+      ok (.Vacant entry, back)) :
+      vacantEntryFlat entry = m.flat := by
+    unfold storage.Map.overlay_entry at run
+    obtain ⟨found, _, run⟩ := bind_eq_ok run
+    cases found with
+    | none =>
+      cases (Prod.mk.inj (Result.ok_injective run)).1
+      rfl
+    | some value =>
+      obtain ⟨_, _, run⟩ := bind_eq_ok run
+      cases (Prod.mk.inj (Result.ok_injective run)).1
+  unfold storage.Map.entry at h
+  dsimp only at h
+  by_cases flat : core.option.Option.is_none m.flat = true
+  · rw [ite_eq_left flat] at h
+    by_cases undo : core.option.Option.is_none m.undo = true
+    · rw [ite_eq_left undo] at h
+      unfold storage.Map.local_entry at h
+      obtain ⟨⟨localEntry, _⟩, _, h⟩ := bind_eq_ok h
+      cases localEntry with
+      | Occupied _ =>
+        obtain ⟨_, _, h⟩ := bind_eq_ok h
+        obtain ⟨_, _, h⟩ := bind_eq_ok h
+        cases (Prod.mk.inj (Result.ok_injective h)).1
+      | Vacant _ =>
+        cases (Prod.mk.inj (Result.ok_injective h)).1
+        symm
+        simpa [core.option.Option.is_none] using flat
+    · rw [ite_eq_right undo] at h
+      exact overlay h
+  · rw [ite_eq_right flat] at h
+    exact overlay h
+
+/-- Looking up the key of a vacant entry leaves the entry available for insertion. -/
+private theorem vacantEntry_with_key_entry {K V : Type} {hash : core.hash.Hash K}
+    {eq : core.cmp.Eq K} {stable : storage.StableHash K} {clone : core.clone.Clone K}
+    {entry entry' : storage.VacantEntry K V} {key : K}
+    {back : storage.VacantEntry K V → storage.VacantEntry K V}
+    (h : storage.VacantEntry.with_key hash eq stable clone entry = ok ((key, entry'), back)) :
+    entry' = entry := by
+  unfold storage.VacantEntry.with_key at h
+  cases entry with
+  | Local _ =>
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    exact (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).1).2.symm
+  | Overlay _ _ =>
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    exact (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).1).2.symm
+
+/-- Replay the map lookup and the display and name insertion calls of `Environment::intern_name_in`. -/
+theorem env.Environment.intern_name_in_src {self : env.Environment} {key : env.NameKey}
+    {buf : String} {track : Bool} {own : Option InputId} {q rest : Cursor pureSignature}
+    {r : U32 × env.Environment × String}
+    (hnames : ArenaWF self.names)
+    (hintern : ∀ fm, self.name_intern.flat = some fm →
+      FlatBaseOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hmap : ∀ fm, (alloc.sync.Arc.deref self.name_map).flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.env.Environment.intern_name_in self key buf track).eval
+      (Leap.Host.Twin.Body.Kernel.env.Environment.intern_name_in self key buf track).entry q = ok (r, rest)) :
+    env.Environment.intern_name_in self key buf track = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.env.Environment.intern_name_in.eq_body] at h
+  unfold Kernel.env.Environment.intern_name_in
+  obtain ⟨len, lenEq, h⟩ := body_bind_lift_ok h
+  obtain ⟨converted, convertedEq, h⟩ := body_bind_lift_ok h
+  obtain ⟨n, indexEq, h⟩ := body_bind_lift_ok h
+  obtain ⟨⟨entry, putEntry⟩, afterEntry, entryRun, h⟩ := body_bind_ok h
+  have entryEq := storage.Map.entry_src hintern hq entryRun
+  obtain ⟨_, consumed⟩ := body_prefix _ _ entryRun
+  have legalEntry := allReplies_suffix (consumed ▸ hq)
+  rw [lenEq, bind_ok, convertedEq, bind_ok, indexEq, bind_ok, entryEq, bind_ok]
+  cases entry with
+  | Occupied found => exact (body_lift_ok h).1
+  | Vacant entry =>
+    obtain ⟨⟨⟨lookupKey, keyed⟩, putKey⟩, keyEq, h⟩ := body_bind_lift_ok h
+    have entryId := vacantEntry_with_key_entry keyEq
+    have flatEq := vacantEntry_flat entryEq
+    change Std.bind (storage.VacantEntry.with_key env.NameKey.Insts.CoreHashHash
+      env.NameKey.Insts.CoreCmpEq env.NameKey.Insts.Leap_kernelStorageStableHash
+      env.NameKey.Insts.CoreCloneClone entry) _ = Result.ok r
+    rw [keyEq, bind_ok]
+    obtain ⟨display, afterDisplay, displayRun, h⟩ := body_bind_ok h
+    let formatName : Result ((String × env.NameKey × alloc.sync.Arc Str) ⊕ (U32 × env.Environment × String)) :=
+      match (generalizing := false) lookupKey with
+      | .Root =>
+        let updated := putEntry (.Vacant (putKey keyed))
+        ok (Sum.inr (0#u32, { self with name_intern := updated }, buf))
+      | .Str parent part => do
+        let (display, buffer) ← env.format_str_display self.names parent part buf
+        ok (Sum.inl (buffer, lookupKey, display))
+      | .Num parent part => do
+        let (display, buffer) ← env.format_num_display self.names parent part buf
+        ok (Sum.inl (buffer, lookupKey, display))
+    have formatted : formatName = ok display := by
+      unfold formatName
+      cases lookupKey with
+      | Root => exact (body_lift_ok displayRun).1
+      | Str parent part =>
+        obtain ⟨text, _, fmtRun, displayRun⟩ := body_bind_ok displayRun
+        have fmtEq := env.format_str_display_src hnames legalEntry fmtRun
+        change Std.bind (Kernel.env.format_str_display self.names parent part buf) _ = Result.ok display
+        rw [fmtEq, bind_ok]
+        exact (body_lift_ok displayRun).1
+      | Num parent part =>
+        obtain ⟨text, _, fmtRun, displayRun⟩ := body_bind_ok displayRun
+        have fmtEq := env.format_num_display_src hnames legalEntry fmtRun
+        change Std.bind (Kernel.env.format_num_display self.names parent part buf) _ = Result.ok display
+        rw [fmtEq, bind_ok]
+        exact (body_lift_ok displayRun).1
+    obtain ⟨_, consumedDisplay⟩ := body_prefix _ _ displayRun
+    have legalDisplay := allReplies_suffix (consumedDisplay ▸ legalEntry)
+    change Std.bind formatName _ = Result.ok r
+    rw [formatted, bind_ok]
+    cases display with
+    | inr out => exact (body_lift_ok h).1
+    | inl out =>
+      obtain ⟨buffer, name', text⟩ := out
+      obtain ⟨i, castEq, h⟩ := body_bind_lift_ok h
+      obtain ⟨_, assertEq, h⟩ := body_bind_lift_ok h
+      obtain ⟨inserted, afterInsert, insertRun, h⟩ := body_bind_ok h
+      have keyedOK : ∀ fm, vacantEntryFlat keyed = some fm →
+          FlatBaseOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
+        intro fm hf
+        rw [entryId, flatEq] at hf
+        exact hintern fm hf
+      have insertEq := storage.VacantEntry.insert_src (self := keyed) (value := n)
+        (by
+          intro fm hf
+          apply keyedOK fm
+          cases keyed <;> exact hf)
+        legalDisplay insertRun
+      obtain ⟨_, consumedInsert⟩ := body_prefix _ _ insertRun
+      have legalInsert := allReplies_suffix (consumedInsert ▸ legalDisplay)
+      obtain ⟨result, _, recordRun, h⟩ := body_bind_ok h
+      let updated := { self with name_intern := putEntry (.Vacant (putKey inserted)) }
+      have recordEq : env.Environment.record_new_name updated n name' text track = ok result :=
+        env.Environment.record_new_name_src hmap legalInsert recordRun
+      change Std.bind (lift (UScalar.cast .Usize n)) _ = Result.ok r
+      rw [castEq, bind_ok, assertEq, bind_ok, insertEq, bind_ok]
+      change Std.bind (Kernel.env.Environment.record_new_name updated n name' text track) _ = Result.ok r
+      rw [recordEq, bind_ok]
+      exact (body_lift_ok h).1
 
 end Leap.Host.Transfer
