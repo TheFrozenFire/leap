@@ -158,7 +158,7 @@ partial def proveMembers (g : MVarId) : MetaM Unit := g.withContext do
     let (i, g) ← g.intro1
     for sub in ← g.cases i do prove sub.mvarId
   else if dom.isAppOfArity ``Fin 1 then
-    match (← whnf dom.appArg!).nat? with
+    match ← evalNat dom.appArg! with
     | some 0 =>
       let gs ← applyConst g ``Body.Same.fin_zero
       unless gs.isEmpty do throwError "no members expected"
