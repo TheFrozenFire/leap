@@ -94,11 +94,21 @@ def DrawAt {A p} (s : DrawState p) (l : Label A p) (t : DrawState p) : Prop :=
   | none => t = s
   | some e => DrawStep s e t
 
+/-- The atomic action of a site return: an `AtomicBool::load` of a flag's cell reads that flag. -/
+def siteAction {p} (r : ReplyAt Generated.signature) : AtomicAction p :=
+  match r with
+  | ⟨.atomicBoolLoad, arg, bit, _⟩ =>
+      match Flag.ofCell arg.1.cell with
+      | some flag => .read flag bit
+      | none => .other
+  | _ => .other
+
 /-- A fixed label determines the visible atomic action at this position. -/
 def Label.action {A p} (l : Label A p) : AtomicAction p :=
   match l.observation with
   | .flagWrite id bit => .write (.allocated id) bit
   | .poll flag _ bit => .read flag bit
+  | .returnSite r => siteAction r
   | _ => .other
 
 /-- Per-site reply contract for `.exclusive k` (`host-interface.md:211`):
@@ -108,18 +118,48 @@ def ArcReplyOK {T : Type _} (a : Aeneas.Std.alloc.sync.Arc T)
   (∀ x, reply.1 = some x → x = a ∧ ∀ y, reply.2 (some y) = y) ∧
   (reply.1 = none → reply.2 none = a)
 
+open Aeneas.Std Kernel in
+/-- The cell an `AtomicBool::load` reads is a flag's, and an allocated flag's cell exists. -/
+def CellState.FlagLive {p : Nat} (s : CellState p) : Option (Flag p) → Prop
+  | some .never => True
+  | some (.allocated id) => (s.heap.read ⟨.flag, id, .externalFlag⟩).isSome
+  | none => False
+
+open Aeneas.Std Kernel in
+/-- `DECLARING.get()` on a lane: the one static key (`limits.DECLARING` is key 0), read as the lane's scoped limits.
+The reply's cancellation token is the cell of the lane's flag. -/
+def DeclaringReply {p : Nat} (tls : ThreadLocal p)
+    (k : std.thread.local.LocalKey (core.cell.Cell limits.Limits)) (l : limits.Limits) : Prop :=
+  k.key = 0 ∧ l.heartbeats = tls.limits.heartbeats ∧ l.max_rec_depth = tls.limits.depth ∧
+    Flag.ofCell l.cancel.flag.cell = some tls.limits.cancel
+
+open Aeneas.Std Kernel in
+/-- `DECLARING`'s initializer `Limits::none()` is a lane's initial scoped limits (`ThreadEvents.createLane_declaring`).
+`ScopedLimits.withLimits` follows `limits::with_limits` (`kernel/src/limits.rs:24-32`), which maps 0 heartbeats to
+`u64::MAX`. -/
+theorem limitsNone_declaringReply {p : Nat} {tls : ThreadLocal p} {l : limits.Limits}
+    (hinit : tls.limits = ScopedLimits.initial p) (h : limits.Limits.none = .ok l) :
+    DeclaringReply tls ⟨0⟩ l := by
+  unfold limits.Limits.none limits.CancelToken.never limits.NEVER at h
+  simp only [bind_ok] at h
+  obtain rfl := Result.ok_injective h
+  unfold DeclaringReply
+  rw [hinit]
+  exact ⟨rfl, rfl, rfl, rfl⟩
+
 /-- Explicit, wildcard-free replay transition for every `Generated.Site` return
 (`host-interface.md:206-245`). `draws` is checked separately by `DrawAt`. -/
 def SiteEffect {p : Nat} (owner : Activation p) (tls : ThreadLocal p) (pos : Nat)
     (s : CellState p) (r : ReplyAt Generated.signature)
     (t : CellState p) (preds : List Nat) : Prop :=
   match r with
-  | ⟨.localKeyGet, _, _, _⟩ =>
-      t = { s with draws := t.draws } ∧ preds = []
+  | ⟨.localKeyGet, k, reply, _⟩ =>
+      DeclaringReply tls k reply ∧ t = { s with draws := t.draws } ∧ preds = []
   | ⟨.atomicUpdate, _, _, _⟩ =>
       t = { s with draws := t.draws } ∧ preds = []
-  | ⟨.atomicBoolLoad, _, _, _⟩ =>
-      t = { s with draws := t.draws } ∧ preds = []
+  | ⟨.atomicBoolLoad, arg, _, _⟩ =>
+      -- The bit read is the atomic read `Label.action` records.
+      s.FlagLive (Flag.ofCell arg.1.cell) ∧ t = { s with draws := t.draws } ∧ preds = []
   | ⟨.mappedAligned, _, _, _⟩ =>
       t = { s with draws := t.draws } ∧ preds = []
   | ⟨.exclusive _, arg, reply, _⟩ =>
