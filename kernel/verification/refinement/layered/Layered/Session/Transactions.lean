@@ -142,6 +142,12 @@ def HintBasesUnpacked (hints : scope_backend.TermHints) : Prop :=
   (alloc.sync.Arc.deref hints.heads.base).flat = none ∧
   (alloc.sync.Arc.deref hints.previous.base).flat = none
 
+
+/-- The term-store hint chains use unpacked base maps. -/
+theorem _root_.Layered.Terms.HintChainsOK.hintBasesUnpacked {s : scope_backend.Storage}
+    (h : Layered.Terms.HintChainsOK s) : HintBasesUnpacked s.hints :=
+  ⟨h.headsFlat, h.prevFlat⟩
+
 theorem HintBasesUnpacked.of_isNone {hints hints' : scope_backend.TermHints}
     (heads : hints'.heads.base.flat.isNone = hints.heads.base.flat.isNone)
     (previous : hints'.previous.base.flat.isNone = hints.previous.base.flat.isNone)
