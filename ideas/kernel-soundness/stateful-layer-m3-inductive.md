@@ -20,6 +20,7 @@ theorem declare_inductive_sim
     {r : core.result.Result Unit error.Error}
     (hrep : Rep s k g ctr)
     (hinv : Inv k)
+    (hstd : StandardQuots k.entries)
     (hrun : declaration.Input.declare s (.Inductive block) = Result.ok (r, s')) :
     ∃ k' g',
       ArenasExtend s s' ∧
@@ -30,7 +31,7 @@ theorem declare_inductive_sim
         (∃ d, Step k (.declare d) .err k') ∧ k' = { k with failed := true } ∧ RepFailed s' k' g' ctr)
 ```
 
-The denotation of the block is a conclusion on acceptance, not a premise: the kernel validates the submitted block, and a refused argument need not denote anything, so a refusal is `Step.declareRefused` at an arbitrary declaration. In Lean this is the inductive case of `declare_body_sim` (`L/Stateful/Inductive.lean`), which covers all seven kinds of declaration.
+The denotation of the block is a conclusion on acceptance, not a premise: the kernel validates the submitted block, and a refused argument need not denote anything, so a refusal is `Step.declareRefused` at an arbitrary declaration. In Lean this is the inductive case of `declare_sim` (`L/Stateful/Inductive.lean`), which covers all seven kinds of declaration. `declare_sim` is about the source call and is `declare_body_sim` at the device reply of `Arc::get_mut`; `declare_body_sim` is stated for every reply that satisfies `ArcReplyOK`. `StandardQuots k.entries` (`src/LeapRefinement/Statement/ConsistencyBridge.lean`) says that every quotient entry carries its standard name. It holds on a single-process input, where the kernel accepts a quotient only under its primitive name, and the accepting conclusion of `declare_sim` gives it for the new entry.
 
 At `fd7185ea7f`, `struct Input` (`parse.rs:349-411`) has S1, S2, and S3 in place: there is no `pending`, `pending_batch`, `defer_submit`, `dep_graph`, `context_source`, `context_reset`, or `checks` field; `package_verdicts : (Known, FxHashMap<Name, bool>)` replaces `checks` (`:370`); and `rollback` calls `refresh_context(true)` (`parse/transaction.rs:607`) and `clear_checking_stores()` (`:582, 617-620`). Consequently, `RepCaches` replaces `checksShape`/`checksHolder` by `packageHolder : HolderOK s.t s.env s.package_verdicts.1 s.package_verdicts.2`, `RepCachesFailed` drops `contextShape` (keeping `baseHolder` and the constant-field clause `recording_deps = false ∧ env.written = none`), and `Unleased s` (`stateful-layer-frame.md:106-116`) includes `s.env.saved_decls_undo = 0#usize` (`env.rs:872, 891, 907`).
 
@@ -59,27 +60,27 @@ theorem add_typed_ok
     {block : declaration.InductiveBlock}
     (hrep : Rep s k g ctr) (hinv : Inv k)
     (hrun : inductive.add_typed s block = Result.ok (.Ok (), s₁)) :
-    ∃ (b : BlockDecl) (rs : List Row) (sp : List Name) (rows₁ : U32 → Option env.Decl),
+    ∃ (b : BlockDecl) (sp : List Name) (rs : List Row) (g' : RepGhost),
       DenotesInductiveBlock s block b ∧
       sp ⊆ spelledNames ∧
       RowsOf k.entries (.inductive b.params b.types) rs ∧
       Checks sp k.entries (.inductive b.params b.types) rs ∧
+      ((b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true →
+        RefsInCone sp k.entries (.inductive b.params b.types) rs) ∧
       ArenasExtend s s₁ ∧
-      s₁.count = s.count ∧
-      let k' := { k with entries := k.entries ++ [⟨.inductive b.params b.types, rs, true, sp⟩] }
-      Rep s₁ k' { g with rows := rows₁ } ctr
+      Rep s₁ { k with entries := k.entries ++ [⟨.inductive b.params b.types, rs, true, sp⟩] } g' ctr
 
 /-- §2 contract on refusal: `add_typed` preserves `IndFailCore` without needing `EnvOK`, `StoreInv`,
 `DepClosed`, `LiteralAdmission`, or `HolderOK` on `package_verdicts`. -/
 theorem add_typed_err
     {s s₁ : parse.Input} {k : K} {g : RepGhost} {ctr : Nat}
     {block : declaration.InductiveBlock} {err : error.Error}
-    (hrep : Rep s k g ctr)
+    (hrep : Rep s k g ctr) (hinv : Inv k)
     (hrun : inductive.add_typed s block = Result.ok (.Err err, s₁)) :
     IndFailCore s k g ctr s₁
 ```
 
-*Note on `add_typed_ok` and `s₁.count`:* `add_typed` never mutates `s.count`, and `finish_package` increments it by 1 (`parse.rs:1629`). Because `Rep` constrains only saved checkpoints' `MarkOK.count` (`stateful-layer-rep.md:64`) and not live `s.count`, `Rep` is invariant under `count += 1`.
+*Lean names and the count.* The two signatures are the source-level `inductive_add_typed_ok` and `inductive_add_typed_err`; the body-level `inductive_add_typed_body_ok` and `inductive_add_typed_body_err` take a reply function with `ArcReplyOK` in place of the source call. The cone clause holds for a block whose types and constructors are all safe (§2.9). `add_typed` is followed by `finish_package`, which on success adds one to `s.count` with wrapping and changes nothing else (`finish_package_frame`, `parse.rs:1629`); `Rep` constrains only the saved checkpoints' `MarkOK.count` (`stateful-layer-rep.md:64`) and not the live `s.count`, so `finish_package_frame` carries `Rep` across.
 
 ### 1.2 Wrapper dispatch (`Input::declare`, `declare_inner`, `finish_package`, `transaction_result`)
 
@@ -89,11 +90,11 @@ theorem add_typed_err
 
 1. `transaction_ready` (`parse/transaction.rs:492-498`) reads `s.transaction_failed`, which is `false` from `Rep s k g ctr`, and returns `Ok(())` without mutating `s`.
 2. `declaration.names()` (`declaration.rs:138-163`) and `fresh` (`:227`) are pure reads on `&self`.
-3. `self.is_root()` (`:228`) and `self.in_module()` (`:241`, `parse/views.rs:905-907`) are both `false` on a session input by `RepMarks.views` (`ViewsIdle`), so both `root_declaration` (`:229`) and `register_installed` (`:242`) are bypassed.
+3. `self.is_root()` (`:228`) is read before the inner call and is `false` on a session input by `RepMarks.views` (`ViewsIdle`), so `root_declaration` (`:229`) is bypassed. `self.in_module()` (`:241`, `parse/views.rs:905-907`) is read on the state the inner call leaves. It is `false` there: that state satisfies `Rep` after an acceptance and `IndFailCore` after a refusal, and both keep the views idle (`in_module_false`), so `register_installed` (`:242`) is bypassed.
 4. `screen_copy_names(&names)` (`:231`, `parse/views.rs:897-904`) is read-only. If it returns `Err`, `s` is unchanged (`IndFailCore s k g ctr s` holds trivially from `Rep s k g ctr`), and `transaction_result` (`:244`) sets `transaction_failed = true`, yielding `Step.declareRefused` and `RepFailed`.
 5. When `!fresh`, `check_dependency_visibility` (`:232-238`, `parse/views.rs:1010-1015`) is read-only and returns `Ok(())` unconditionally under `ViewsIdle` (`views.visible` is `true` when `views.current = none`).
 6. `declare_inner` (`:257-296`) first runs `identical_redeclaration(&declaration)` (§1.3). On `Ok(true)`, `declare_inner` returns `Ok(())` with `s' = s`, `transaction_result` returns `Ok(())` unchanged, and `Step.declareIdentical` closes the goal with `k' = k` and `Rep s k g ctr`. On `Err`, `s` is unchanged and `transaction_result` poisons to `RepFailed` (`Step.declareRefused`).
-7. Otherwise (`Ok(false)`), `declare_inner` calls `inductive::add_typed(self, block)` (`:294`) followed by `finish_package(result)` (`:295`, `parse.rs:1627-1631`). On `Ok(())` from `add_typed`, `finish_package` increments `s₁.count += 1` (leaving all `Rep` fields unaffected), `transaction_result` returns `Ok(())`, and `add_typed_ok` gives `Step.declare` (with `Immediate (.inductive …) = true`, installing `⟨.inductive b.params b.types, rs, true, sp⟩` checked) and `Rep s' k' g' ctr`. On `Err` from `add_typed`, `finish_package` propagates `Err` without mutating `s₁`, and `transaction_result` sets `s₁.transaction_failed = true`, turning `add_typed_err`'s `IndFailCore` directly into `RepFailed s' { k with failed := true } g' ctr` and `Step.declareRefused`.
+7. Otherwise (`Ok(false)`), `declare_inner` calls `inductive::add_typed(self, block)` (`:294`) followed by `finish_package(result)` (`:295`, `parse.rs:1627-1631`). On `Ok(())` from `add_typed`, `finish_package` increments `s₁.count += 1` (leaving all `Rep` fields unaffected), `transaction_result` returns `Ok(())`, and `add_typed_ok` gives `Step.declareNow` (with `Immediate (.inductive …) = true`, its cone premise supplied by the cone clause of `add_typed_ok`, installing `⟨.inductive b.params b.types, rs, true, sp⟩` checked) and `Rep s' k' g' ctr`. On `Err` from `add_typed`, `finish_package` propagates `Err` without mutating `s₁`, and `transaction_result` sets `s₁.transaction_failed = true`, turning `add_typed_err`'s `IndFailCore` directly into `RepFailed s' { k with failed := true } g' ctr` and `Step.declareRefused`.
 
 ### 1.3 Identical redeclaration (`identical_redeclaration` for `Declaration::Inductive`)
 
