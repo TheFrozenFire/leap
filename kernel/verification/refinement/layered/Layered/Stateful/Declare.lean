@@ -925,19 +925,19 @@ private theorem env_insert_backing {a b : env.Environment} {d : env.Decl}
     exact running rfl
 
 
-private theorem install_phys_frame {s s' : parse.Input} {rows : U32 → Option env.Decl} {d : env.Decl}
-    (phys : RepPhys s rows) (plain : s.env.written = none)
+private theorem insert_decl_core_phys {s s' : parse.Input} {rows : U32 → Option env.Decl} {d : env.Decl}
+    (phys : RepPhysFailed s rows) (plain : s.env.written = none)
     (namesOK : DeclNamesIn (arenaLen s.env.names) d) (handlesOK : DeclHandlesIn s.t d)
-    (ordinary : plainKind d.kind) (admissible : RowOK s.t s.env d)
+    (notSpecial : ∀ q, d.kind ≠ .Quot q)
     (call : parse.Input.insert_decl s d = .ok (.Ok (), s')) :
     let rows' := Function.update rows d.name (some d)
-    RepPhys s' rows' ∧ ArenasExtend s s' ∧ rows d.name = none := by
+    RepPhysFailed s' rows' ∧ ArenasExtend s s' ∧ rows d.name = none := by
   intro rows'
   have ins := insert_decl_env call
   obtain ⟨record, progress⟩ := insert_decl_frame call
   have terms : s'.t = s.t := by rw [record]
   have deps : s'.dependencies = s.dependencies := by rw [record]
-  obtain ⟨absent, table, names, nameMap, keys, intern⟩ := env_insert_rows phys.core.envRows ins
+  obtain ⟨absent, table, names, nameMap, keys, intern⟩ := env_insert_rows phys.envRows ins
   obtain ⟨flat, holders, ledger, undo, compact, _⟩ := env_insert_backing plain ins
   have origin {n x} (hit : rows' n = some x) : x = d ∨ rows n = some x := by
     change Function.update rows d.name (some d) n = some x at hit
@@ -947,36 +947,56 @@ private theorem install_phys_frame {s s' : parse.Input} {rows : U32 → Option e
       exact .inl hit.symm
     · rw [Function.update_of_ne atNew] at hit
       exact .inr hit
-  have notSpecial : ∀ q, d.kind ≠ .Quot q := by
-    intro q eq
-    rw [eq] at ordinary
-    exact ordinary
   have core : RepPhysFailed s' rows' := by
-    refine ⟨table, NameKeysOK.congr_names phys.core.keys names nameMap keys intern,
-      terms.symm ▸ phys.core.terms, ?_, ?_, ?_, ?_, ?_, terms.symm ▸ phys.core.freshBase,
-      compact.symm ▸ phys.core.compactNone, ?_, deps.symm ▸ phys.core.depsTail⟩
+    refine ⟨table, NameKeysOK.congr_names phys.keys names nameMap keys intern,
+      terms.symm ▸ phys.terms, ?_, ?_, ?_, ?_, ?_, terms.symm ▸ phys.freshBase,
+      compact.symm ▸ phys.compactNone, ?_, deps.symm ▸ phys.depsTail⟩
     · rw [terms, names]
-      exact phys.core.termNames
+      exact phys.termNames
     · rw [names]
       intro n x hit
       rcases origin hit with rfl | old
       · exact namesOK
-      · exact phys.core.envNames n x old
+      · exact phys.envNames n x old
     · rw [terms]
       intro n x hit
       rcases origin hit with rfl | old
       · exact handlesOK
-      · exact phys.core.envHandles n x old
+      · exact phys.envHandles n x old
     · intro n x q hit kind
       rcases origin hit with rfl | old
       · exact (notSpecial q kind).elim
-      · exact phys.core.quotValid n x q old kind
+      · exact phys.quotValid n x q old kind
     · unfold InputUnpacked
       rw [terms, names, nameMap, keys, intern, flat]
-      exact phys.core.unpacked
-    · simpa only [Unleased, terms, names, keys, holders, ledger, undo] using phys.core.unleased
-  have grow : ArenasExtend s s' := arenasExtend_of_prefix_wf phys.core core (terms.symm ▸ Layered.Check.TermsPrefix.refl s.t)
+      exact phys.unpacked
+    · simpa only [Unleased, terms, names, keys, holders, ledger, undo] using phys.unleased
+  have grow : ArenasExtend s s' := arenasExtend_of_prefix_wf phys core (terms.symm ▸ Layered.Check.TermsPrefix.refl s.t)
     ⟨by rw [names], by rw [keys]⟩
+  exact ⟨core, grow, absent⟩
+
+private theorem install_phys_frame {s s' : parse.Input} {rows : U32 → Option env.Decl} {d : env.Decl}
+    (phys : RepPhys s rows) (plain : s.env.written = none)
+    (namesOK : DeclNamesIn (arenaLen s.env.names) d) (handlesOK : DeclHandlesIn s.t d)
+    (ordinary : plainKind d.kind) (admissible : RowOK s.t s.env d)
+    (call : parse.Input.insert_decl s d = .ok (.Ok (), s')) :
+    let rows' := Function.update rows d.name (some d)
+    RepPhys s' rows' ∧ ArenasExtend s s' ∧ rows d.name = none := by
+  intro rows'
+  have ins := insert_decl_env call
+  obtain ⟨record, _⟩ := insert_decl_frame call
+  have terms : s'.t = s.t := by rw [record]
+  have notSpecial (q) (eq : d.kind = .Quot q) : False := by rw [eq] at ordinary; exact ordinary
+  obtain ⟨core, grow, absent⟩ := insert_decl_core_phys phys.core plain namesOK handlesOK notSpecial call
+  have table := core.envRows
+  have origin {n x} (hit : rows' n = some x) : x = d ∨ rows n = some x := by
+    change Function.update rows d.name (some d) n = some x at hit
+    by_cases atNew : n = d.name
+    · subst n
+      simp only [Function.update_self, Option.some.injEq] at hit
+      exact .inl hit.symm
+    · rw [Function.update_of_ne atNew] at hit
+      exact .inr hit
   refine ⟨⟨core, ?_, terms.symm ▸ phys.live.insert ins admissible⟩, grow, absent⟩
   intro n x hit partial_
   rw [table.map] at hit
@@ -1580,6 +1600,55 @@ private theorem insert_decl_refused {a b : parse.Input} {row : env.Decl} {err : 
       simp only [↓reduceIte] at call
       obtain ⟨_, _, call⟩ := bind_eq_ok call
       cases (Prod.mk.inj (Result.ok_injective call)).1
+
+/-- A successful row insertion preserves the failed core and only adds a row at an absent name. -/
+theorem IndFailCore.insert_decl {s₀ s s' : parse.Input} {k : Model.K} {g : RepGhost}
+    {ctr : Nat} {d : env.Decl} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : IndFailCore s₀ k g ctr s)
+    (namesOK : DeclNamesIn (arenaLen s.env.names) d) (handlesOK : DeclHandlesIn s.t d)
+    (notSpecial : ∀ q, d.kind ≠ .Quot q)
+    (call : parse.Input.insert_decl s d = .ok (r, s')) :
+    ArenasExtend s s' ∧ s'.t = s.t ∧ s'.env.names = s.env.names ∧ IndFailCore s₀ k g ctr s' := by
+  cases r with
+  | Err err =>
+    have eq := insert_decl_refused call
+    subst s'
+    exact ⟨ArenasExtend.refl _, rfl, rfl, h⟩
+  | Ok u =>
+    cases u
+    obtain ⟨unpoisoned, prior, rows, phys, forward, marks, caches⟩ := h
+    obtain ⟨core, grow, absent⟩ := insert_decl_core_phys phys caches.constant.2 namesOK handlesOK notSpecial call
+    obtain ⟨record, _⟩ := insert_decl_frame call
+    have ins := insert_decl_env call
+    obtain ⟨_, map, names, _, _, _⟩ := env_insert_rows phys.envRows ins
+    have written := (env_insert_backing caches.constant.2 ins).2.2.2.2.2
+    have terms : s'.t = s.t := by rw [record]
+    have base : s'.base_verdicts = s.base_verdicts := by rw [record]
+    have keep {n row} (hit : rows n = some row) : Function.update rows d.name (some d) n = some row := by
+      have ne : n ≠ d.name := by intro eq; rw [eq, absent] at hit; cases hit
+      simpa only [Function.update_of_ne ne] using hit
+    have kept : RowsKept s.env s'.env := by
+      intro n row read
+      have hit := Result.ok_injective ((phys.envRows.map n).symm.trans read)
+      exact ⟨row, (map.map n).trans (congrArg Result.ok (keep hit)), .refl _⟩
+    refine ⟨grow, terms, names, by rw [record]; exact unpoisoned, prior.trans grow, _, core, ?_, ?_, ?_⟩
+    · intro row member
+      obtain ⟨n, raw, read, denotes⟩ := forward row member
+      exact ⟨n, raw, keep read, denotes.mono grow⟩
+    · exact ⟨marks.mark, marks.views.congr (by rw [record]) (by rw [record]), by rw [record]; exact marks.readers,
+        by rw [record]; exact marks.transaction, marks.parents, marks.owners,
+        env_insert_journaled marks.journaled ins, terms.symm ▸ marks.chain,
+        pairwise_snoc_extend marks.nameChain grow.2.1, by intro m hm; unfold DepUndoAt; rw [show s'.dependencies = s.dependencies by rw [record],
+          show s'.dependency_undo = s.dependency_undo by rw [record]]; exact marks.depUndo m hm,
+        by rw [record]; exact marks.outermost, marks.depUndoDesc, marks.outermostUndo,
+        by rw [record]; exact marks.constant,
+        ⟨marks.model.lenEq, marks.model.markBounds, marks.model.markDesc, marks.model.markRows,
+          marks.model.markChecked⟩⟩
+    · refine ⟨?_, by rw [show s'.recording_deps = s.recording_deps by rw [record]]; exact ⟨caches.constant.1, written⟩⟩
+      rw [base]
+      exact caches.baseHolder.grow grow.2.2.1 grow.2.2.2.1
+        (IndexExtends.of_extends grow.2.2.2.2.2) (IndexExtends.of_extends grow.2.2.2.2.1) kept
+
 
 set_option maxHeartbeats 1500000 in
 private theorem install_immediate_error {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
