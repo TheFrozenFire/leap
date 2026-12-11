@@ -1,4 +1,4 @@
-import Layered.Stateful.EnginePhysFrame
+import Layered.Stateful.EngineNamesFacts
 import Layered.Stateful.EnginePhysInduction
 import Layered.Stateful.EngineKeyFrame
 import Layered.Check.Unwind
@@ -177,34 +177,6 @@ the known names, the context and the parameters. The public name frames below ar
 of a second induction over the evaluator's mutual fixpoint, alongside the term-handle frames of
 `Layered.Stateful.EnginePhysInduction`; the term half of each run is the matching `phys_kept`, and
 the fixed parts of `EngineNamesCore` are the matching `*_keeps_key`. -/
-
-/-- The parts of an engine an evaluator run keeps fixed. -/
-structure NamesKey where
-  env : env.Environment
-  known : nbe.Known
-  context : synthetic.Context
-  params : alloc.vec.Vec U32
-
-/-- The fixed parts of an engine. -/
-def NamesKey.of (en : nbe.Engine) : NamesKey := ⟨en.env, en.known, en.context, en.params⟩
-
-/-- Every source of the names an evaluator run can store, in a value, a level or the pending failure,
-is bounded by the environment's name count: the term cells of `t`, the declaration rows, the known
-names, the context and the parameters. -/
-structure NamesKeyOK (rows : U32 → Option env.Decl) (t : term.Terms) (k : NamesKey) : Prop where
-  terms : TermNamesIn t k.env.names
-  envRows : EnvRows k.env rows
-  envNames : EnvNamesIn rows (arenaLen k.env.names)
-  keys : NameKeysOK k.env
-  known : KnownNamesIn k.known k.env.names
-  context : ContextNamesIn k.context k.env.names
-  params : ∀ p ∈ k.params.val, p.val < arenaLen k.env.names
-
-/-- The name half of an engine at key `k`: its fixed parts are `k`'s, and every name handle in its
-store and pending failure is below `k`'s name count. -/
-def EngineNamesCore (k : NamesKey) (en : nbe.Engine) : Prop :=
-  en.env = k.env ∧ en.known = k.known ∧ en.context = k.context ∧ en.params = k.params ∧
-    StoreNamesOK en.s k.env.names ∧ ∀ f, en.failure = some f → FailureNamesOK f k.env.names
 
 /-- `EngineNamesOK` is the key's bound on its sources together with the engine's name half. Route:
 unfold both structures and `NamesKey.of`; the fields match one for one (`tNames` is `terms`,
