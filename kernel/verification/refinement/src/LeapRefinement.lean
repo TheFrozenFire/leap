@@ -25,6 +25,7 @@ public import LeapRefinement.Host.BodyExpand
 public import LeapRefinement.Host.PureRun
 public import LeapRefinement.Host.Twin.FineProgram
 public import LeapRefinement.Host.Twin.RecoversAliases
+public import LeapRefinement.Host.Generated.RecoversAliases
 public import LeapRefinement.Host.SessionABI
 public import LeapRefinement.Host.SessionProgram
 public import LeapRefinement.Host.ThreadEvents
