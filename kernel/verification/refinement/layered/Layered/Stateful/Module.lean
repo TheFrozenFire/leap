@@ -18,6 +18,7 @@ import Layered.Check.MapJournal
 import Layered.Check.ModuleInstallRows
 import Layered.Check.ModuleClosure
 import Layered.Check.ModuleCodec
+import Layered.Check.ModuleReader
 import Layered.Check.WriterBootstrap
 import Layered.Check.QuoteInv
 
@@ -1054,7 +1055,9 @@ theorem add_module_sim {mv mv' : parse.views.ModuleViews} {modIdx ord : U32}
     ord.val = mv.closures.len.val ∧
     mv'.closures.len.val = mv.closures.len.val + 1 ∧
     mv'.names.len.val = mv.names.len.val + 1 := by
-  sorry
+  obtain ⟨reg⟩ := Layered.Check.add_module_registration hcall
+  exact ⟨reg.ordinalAtEnd, Layered.Check.base_push_len_succ reg.closureAppend,
+    Layered.Check.base_push_len_succ reg.nameAppend⟩
 
 /-- View helper V2a (`ModuleViews.select_partial_axioms`): replaces each `(ownerMod, displayName)`
 partial definition in `closure(M) \ {M}` with an unsafe axiom in `env.decls` and records the
@@ -1099,7 +1102,28 @@ theorem subsumes_read_only {t : term.Terms} {ev : env.Environment} {a b : U32} {
     (hcall : parse.views.subsumes t ev a b = .ok res) :
     res = true → ∃ da db, env.Environment.get ev a = .ok (.Ok da) ∧
       env.Environment.get ev b = .ok (.Ok db) ∧ da.params = db.params := by
-  sorry
+  intro hres
+  unfold parse.views.subsumes at hcall
+  obtain ⟨r1, h1, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨r2, h2, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases r1 with
+  | Err e =>
+    rw [(Result.ok_injective hcall).symm] at hres
+    cases hres
+  | Ok da =>
+    cases r2 with
+    | Err e =>
+      rw [(Result.ok_injective hcall).symm] at hres
+      cases hres
+    | Ok db =>
+      obtain ⟨b2, hb2, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+      cases b2 with
+      | true =>
+        rw [(Result.ok_injective hcall).symm] at hres
+        cases hres
+      | false =>
+        exact ⟨da, db, h1, h2,
+          alloc.vec.Vec.ext da.params db.params (Layered.Check.vec_u32_ne_false hb2)⟩
 
 /-- View helper V3b (`ModuleViews.canonical_ranks`): read-only Kahn topological sort over the
 current closure returning a positive rank for every module in `closure(current)`. -/
@@ -1122,13 +1146,63 @@ theorem select_one_sim {mv : parse.views.ModuleViews} {t : term.Terms} {ev : env
     ∀ chosen, r = .Ok (some chosen) → chosen.val < arenaLen ev.names := by
   sorry
 
+/-- The `select_all` loop returns its input views unchanged. -/
+private theorem select_all_loop_frame (views : parse.views.ModuleViews) (terms : term.Terms)
+    (environment : env.Environment) :
+    ∀ (localMap : storage.Map U32 U32) (i : Usize) (ranks : Option (alloc.vec.Vec Usize))
+      (result : Sum ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
+        parse.views.ModuleViews) (parse.views.ModuleViews × storage.Map U32 U32)),
+      parse.views.ModuleViews.select_all_loop views terms environment localMap i ranks =
+        Result.ok result →
+      (match result with
+        | Sum.inl p => p.2 = views
+        | Sum.inr q => q.1 = views) := by
+  partial_induct parse.views.ModuleViews.select_all_loop
+  intro loop ih localMap i ranks result call
+  dsimp only at call
+  obtain ⟨n, -, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+  split at call
+  · obtain ⟨display, -, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨pair, -, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨r, ranks1⟩ := pair
+    cases r with
+    | Err e => cases Result.ok_injective call; rfl
+    | Ok val =>
+      obtain ⟨local1, -, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+      simp only [lift, bind_ok] at call
+      exact ih local1 _ ranks1 _ call
+  · cases Result.ok_injective call; rfl
+
 /-- View helper V3 (`ModuleViews.select_all`): chains `select_one_sim` over `mv.repeated` without
 mutating `t` or `env`, establishing deterministic `local` routing and `EqRouteImmutable`. -/
 theorem select_all_sim {mv mv' : parse.views.ModuleViews} {t : term.Terms} {ev : env.Environment}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hcall : parse.views.ModuleViews.select_all mv t ev = .ok (r, mv')) :
     mv'.current = mv.current ∧ mv'.partial_definitions = mv.partial_definitions := by
-  sorry
+  unfold parse.views.ModuleViews.select_all at hcall
+  obtain ⟨localMap, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨result, hloop, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  have frame := select_all_loop_frame mv t ev localMap 0#usize none result hloop
+  cases result with
+  | inl p =>
+    obtain ⟨status, after⟩ := p
+    have frame' : after = mv := frame
+    cases frame'
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    exact ⟨rfl, rfl⟩
+  | inr q =>
+    obtain ⟨after, lm⟩ := q
+    have frame' : after = mv := frame
+    cases frame'
+    dsimp only at hcall
+    obtain ⟨n, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    split at hcall
+    · simp only [lift, bind_ok] at hcall
+      obtain ⟨i1, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      exact ⟨rfl, rfl⟩
+    · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      exact ⟨rfl, rfl⟩
 
 /-- View helper V4 (`Input.enter_module_view`): chains V1 (`add_module`), V2 (`select_partial_axioms`),
 and V3 (`select_all`), opening `views.current` and updating `RepM` on `.Ok ()`, and rolling back
@@ -1313,7 +1387,8 @@ theorem checkpoint_eq_checkpointWithDraw
     (hC : parse.transaction.CHECKPOINTS = .ok a)
     (hN : parse.transaction.next_checkpoint a = .ok o) :
     parse.transaction.Input.checkpoint s = checkpointWithDraw o s := by
-  sorry
+  simp only [parse.transaction.Input.checkpoint, checkpointWithDraw, hC, hN, bind_ok]
+  exact rfl
 
 /-- Lifted body-level `declareReply` simulation under `RepM`:
 - on `.Ok ()`, steps `KM.Step.declareIdentical`, `declareNow`, or `declareDeferred` (establishing
@@ -1733,7 +1808,9 @@ theorem open_module_artifact_eq_draw
     (hN : parse.transaction.next_checkpoint a = .ok o) :
     parse.artifact.Input.open_module_artifact s m imps =
       openModuleArtifactDraw o o s m imps := by
-  sorry
+  simp only [parse.artifact.Input.open_module_artifact, openModuleArtifactDraw,
+    parse.transaction.Input.checkpoint, checkpointWithDraw, hC, hN, bind_ok]
+  exact rfl
 
 theorem begin_module_artifact_eq_draw
     {a : core.sync.atomic.Atomic Std.U64 (core.sync.atomic.private.Align8 Std.U64)}
@@ -1742,7 +1819,10 @@ theorem begin_module_artifact_eq_draw
     (hN : parse.transaction.next_checkpoint a = .ok o) :
     parse.artifact.Input.begin_module_artifact s m =
       beginModuleArtifactDraw o o s m := by
-  sorry
+  simp only [parse.artifact.Input.begin_module_artifact, beginModuleArtifactDraw,
+    parse.artifact.Input.open_module_artifact, openModuleArtifactDraw,
+    parse.transaction.Input.checkpoint, checkpointWithDraw, hC, hN, bind_ok]
+  exact rfl
 
 theorem import_hashed_artifact_eq_draw {H : Type _}
     (inst : parse.artifact.SectionHasher H)
@@ -1753,7 +1833,10 @@ theorem import_hashed_artifact_eq_draw {H : Type _}
     (hN : parse.transaction.next_checkpoint a = .ok o) :
     parse.artifact.Input.import_hashed_artifact inst s m bytes expected_hash hasher =
       importHashedArtifactDraw inst o o s m bytes expected_hash hasher := by
-  sorry
+  simp only [parse.artifact.Input.import_hashed_artifact, importHashedArtifactDraw,
+    parse.artifact.Input.open_module_artifact, openModuleArtifactDraw,
+    parse.transaction.Input.checkpoint, checkpointWithDraw, hC, hN, bind_ok]
+  exact rfl
 
 theorem import_module_artifact_eq_draw
     {a : core.sync.atomic.Atomic Std.U64 (core.sync.atomic.private.Align8 Std.U64)}
@@ -1763,7 +1846,11 @@ theorem import_module_artifact_eq_draw
     (hN : parse.transaction.next_checkpoint a = .ok o) :
     parse.artifact.io.Input.import_module_artifact s m bytes expected_hash =
       importModuleArtifactDraw o o s m bytes expected_hash := by
-  sorry
+  simp only [parse.artifact.io.Input.import_module_artifact, importModuleArtifactDraw,
+    parse.artifact.Input.import_hashed_artifact, importHashedArtifactDraw,
+    parse.artifact.Input.open_module_artifact, openModuleArtifactDraw,
+    parse.transaction.Input.checkpoint, checkpointWithDraw, hC, hN, bind_ok]
+  exact rfl
 
 /-- A declaration is not a `BootstrapInductive` stand-in (`Kind::Axiom` with
 `Identity::Inductive { unsafe_: true }`, `artifact/decls.rs:52-55`). -/
@@ -2542,6 +2629,64 @@ theorem import_check_relocation_sim {s : parse.Input} {rows : U32 → Option env
     dn ∈ Model.fixedNames → nm = disp := by
   sorry
 
+private theorem rows_level_getElem {rows : parse.artifact.arena.Rows} {idx : Usize}
+    {key : U32} {flag : Bool}
+    (h : rows.level idx = Result.ok (some (key, flag))) :
+    rows.levels.val[idx.val]? = some key := by
+  unfold parse.artifact.arena.Rows.level at h
+  obtain ⟨o, ho, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  rw [Leap.Refinement.Models.slice_get_usize_spec] at ho
+  cases o with
+  | none => cases Result.ok_injective h
+  | some k =>
+    obtain ⟨o1, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases o1 with
+    | none => cases Result.ok_injective h
+    | some b =>
+      obtain ⟨rfl, _⟩ := Prod.mk.inj (Option.some.inj (Result.ok_injective h))
+      simpa only [alloc.vec.Vec.deref, Slice.from_val] using Result.ok_injective ho
+
+private theorem wireRow_index_toNat (row : parse.artifact.wire.Row) :
+    (Layered.Check.ModuleCodec.wireRow row).index.toNat = row.index.val := by
+  simp only [Layered.Check.ModuleCodec.wireRow]
+  exact Nat.mod_eq_of_lt row.index.bv.isLt
+
+private theorem wireRow_slot_toNat (row : parse.artifact.wire.Row) :
+    (Layered.Check.ModuleCodec.wireRow row).slot.toNat = row.slot.val := by
+  simp only [Layered.Check.ModuleCodec.wireRow]
+  exact Nat.mod_eq_of_lt row.slot.bv.isLt
+
+private theorem wireRow_slot_self (row : parse.artifact.wire.Row)
+    (h : row.slot = parse.artifact.wire.SELF_SLOT) :
+    (Layered.Check.ModuleCodec.wireRow row).slot = Model.selfSlot := by
+  have hv : row.slot.val = 4294967295 := by
+    rw [h]
+    simp [parse.artifact.wire.SELF_SLOT, core.num.U32.MAX, UScalar.ofNat, U32.rMax]
+  rw [show (Layered.Check.ModuleCodec.wireRow row).slot = UInt32.ofNat row.slot.val from rfl, hv]
+  simp only [Model.selfSlot]
+  decide
+
+private theorem cast_index_val (row : parse.artifact.wire.Row) :
+    (UScalar.cast .Usize row.index).val = (Layered.Check.ModuleCodec.wireRow row).index.toNat := by
+  rw [wireRow_index_toNat]
+  scalar_tac
+
+private theorem lit_val (n : Nat) (hn : n < 2 ^ System.Platform.numBits) :
+    (↑(⟨BitVec.ofNat System.Platform.numBits n⟩ : Usize) : Nat) = n := by
+  show (BitVec.ofNat System.Platform.numBits n).toNat = n
+  rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hn]
+
+private theorem cast_index_eq (row : parse.artifact.wire.Row) :
+    UScalar.cast .Usize row.index
+      = (⟨BitVec.ofNat System.Platform.numBits (Layered.Check.ModuleCodec.wireRow row).index.toNat⟩ : Usize) := by
+  apply UScalar.eq_of_val_eq
+  rw [cast_index_val]
+  rw [lit_val]
+  have hlt : (Layered.Check.ModuleCodec.wireRow row).index.toNat < 2 ^ System.Platform.numBits := by
+    rw [wireRow_index_toNat]
+    scalar_tac
+  exact hlt
+
 /-- Reader helper R5a (`arena.read_level` & `arena.read_child`): consumes one `ModuleWire.readRow`
 from `rd` and resolves `SELF_SLOT` in `arows` or `slot < imported.val.length` in `imported[slot]`. -/
 theorem import_read_level_sim {rd rd' : parse.artifact.wire.Reader}
@@ -2555,7 +2700,22 @@ theorem import_read_level_sim {rd rd' : parse.artifact.wire.Reader}
         (∃ ir, imported.val[wr.slot.toNat]? = some ir ∧
           storage.packed.MappedArtifactRows.level ir
             ⟨BitVec.ofNat System.Platform.numBits wr.index.toNat⟩ = .ok (some (lvl, poly)))) := by
-  sorry
+  obtain ⟨ref, hreads, hAt⟩ := Layered.Check.ModuleCodec.reader_level_fields hcall
+  refine ⟨Layered.Check.ModuleCodec.wireRow ref, ?_, ?_⟩
+  · have hrow := Layered.Check.ModuleCodec.readRow_of_raw hreads
+    simpa only [bytesOfU8List, Layered.Check.ModuleCodec.remainingBytes] using hrow
+  · unfold Layered.Check.ModuleCodec.LevelRowAt at hAt
+    by_cases hSelf : ref.slot = parse.artifact.wire.SELF_SLOT
+    · rw [ite_eq_left hSelf] at hAt
+      have hidx := rows_level_getElem hAt
+      rw [cast_index_val] at hidx
+      exact Or.inl ⟨wireRow_slot_self ref hSelf, hidx⟩
+    · rw [ite_eq_right hSelf] at hAt
+      obtain ⟨installed, hat, hlv⟩ := hAt
+      refine Or.inr ⟨installed, ?_, ?_⟩
+      · rw [wireRow_slot_toNat]; exact hat
+      · rw [cast_index_eq] at hlv
+        simpa only [parse.artifact.InstalledRows.level, bind_ok] using hlv
 
 theorem import_read_child_sim {rd rd' : parse.artifact.wire.Reader}
     {arows : parse.artifact.arena.Rows} {imported : Slice parse.artifact.InstalledRows}
@@ -2570,7 +2730,27 @@ theorem import_read_child_sim {rd rd' : parse.artifact.wire.Reader}
         (∃ ir, imported.val[wr.slot.toNat]? = some ir ∧
           storage.packed.MappedArtifactRows.term ir
             ⟨BitVec.ofNat System.Platform.numBits wr.index.toNat⟩ = .ok (some child))) := by
-  sorry
+  obtain ⟨ref, hreads, hres, _⟩ := Layered.Check.ModuleCodec.reader_child_fields hcall
+  have hps := Layered.Check.ModuleCodec.resolve_fields hres
+  refine ⟨Layered.Check.ModuleCodec.wireRow ref, ?_, ?_⟩
+  · have hrow := Layered.Check.ModuleCodec.readRow_of_raw hreads
+    simpa only [bytesOfU8List, Layered.Check.ModuleCodec.remainingBytes] using hrow
+  · rcases hps with ⟨hSelf, localRows, hTable, hAt⟩ | ⟨hSparse, installed, himp, hget⟩
+    · refine Or.inl ⟨wireRow_slot_self ref hSelf, ?_⟩
+      have hEq : localRows = alloc.vec.Vec.deref arows.terms := by
+        have h' := hTable
+        simp only [parse.artifact.arena.Rows.table] at h'
+        exact (Result.ok_injective h').symm
+      have htv : localRows.val = arows.terms.val := by
+        rw [hEq]
+        simp only [alloc.vec.Vec.deref, Slice.from_val]
+      rw [htv] at hAt
+      rw [wireRow_index_toNat]
+      exact hAt
+    · refine Or.inr ⟨installed, ?_, ?_⟩
+      · rw [wireRow_slot_toNat]; exact himp
+      · rw [cast_index_eq] at hget
+        simpa only [parse.artifact.InstalledRows.get, bind_ok] using hget
 
 /-! ### 5. Named simulation lemmas — F (`freeze_within` / `freeze` / `thaw` / `from_image`, `stateful-layer-m6.md` §5.2) -/
 
@@ -5041,23 +5221,9 @@ private theorem artifactKey_injective :
   apply UScalar.eq_of_val_eq
   simpa only [artifactKey_value] using congrArg UInt32.toNat eq
 
-private theorem artifactLookupLocalKey {s : parse.Input}
-    (localOnly : s.views.artifacts.flat = none) {idx : U32}
-    {inst : parse.artifact.Installed}
-    (read : lookupArtifactMap s.views.artifacts idx = .ok (some inst)) :
-    idx ∈ s.views.artifacts.local.contents.entries.map Prod.fst := by
-  unfold lookupArtifactMap storage.Map.get at read
-  erw [hashMap_get_spec _ _ _ eqSpec_u32] at read
-  cases hloc : s.views.artifacts.local.contents.lookup idx with
-  | none =>
-    simp only [hloc, bind_ok, localOnly] at read
-    cases Result.ok_injective read
-  | some a =>
-    exact List.mem_map.mpr ⟨(idx, a), Leap.Image.finite_lookup_mem hloc, rfl⟩
-
 /-- Every model artifact has a concrete entry, including when the registry uses its local hash map. -/
 private theorem artifactCount_le {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    (hrep : RepM s k g ctr) (_hinv : k.Inv) {len : Usize}
+    (hrep : RepM s k g ctr) {len : Usize}
     (read : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
       U32.Insts.Leap_kernelStorageStableHash s.views.artifacts = .ok len) :
     k.artifacts.length ≤ len.val := by
@@ -5143,7 +5309,7 @@ private theorem registryCoversModules {s : parse.Input} {k : Model.KM} {g : RepG
           exact List.mem_map.mpr ⟨(_, ts, a), hm, rfl⟩
       · exact subset hj
     have tooMany := nodup'.length_le_of_subset subset'
-    have countLe := artifactCount_le hrep hinv count
+    have countLe := artifactCount_le hrep count
     simp only [ids, List.length_cons, List.length_map] at tooMany
     change k.artifacts.length ≤ sections.val.length at countLe
     omega
