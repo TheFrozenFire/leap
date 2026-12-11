@@ -76,13 +76,14 @@ structure ViewsIdle (inp : parse.Input) (k : Nat) : Prop where
   ownerUndo : match inp.views.owners.undo with
     | none => k = 0
     | some u => 0 < k ∧ u.entries.val = [] ∧ u.checkpoints.val = List.replicate k (0#usize, 0#usize)
+  copyMapsUnpacked : inp.views.minted.flat = none ∧ inp.views.copy_of.flat = none
 
 theorem ViewsIdle.congr {inp inp' : parse.Input} {k : Nat} (h : ViewsIdle inp k) (hv : inp'.views = inp.views)
     (hr : inp'.root = inp.root) : ViewsIdle inp' k := by
-  obtain ⟨v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13⟩ := h
+  obtain ⟨v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, copyMaps⟩ := h
   exact ⟨by rw [hr]; exact v1, by rw [hv]; exact v2, by rw [hv]; exact v3, by rw [hv]; exact v4,
     by rw [hv]; exact v5, by rw [hv]; exact v6, by rw [hv]; exact v7, by rw [hv]; exact v8, by rw [hv]; exact v9,
-    by rw [hv]; exact v10, by rw [hv]; exact v11, by rw [hv]; exact v12, by rw [hv]; exact v13⟩
+    by rw [hv]; exact v10, by rw [hv]; exact v11, by rw [hv]; exact v12, by rw [hv]; exact v13, by rw [hv]; exact copyMaps⟩
 
 /-- Every occupied cell of `a` is occupied by the same value in `b`. -/
 def CellsKept {α : Type} (a b : Nat → Option α) : Prop := ∀ i x, a i = some x → b i = some x

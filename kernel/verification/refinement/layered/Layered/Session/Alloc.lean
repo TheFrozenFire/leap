@@ -341,7 +341,8 @@ theorem input_new_core (hArc : ArcGetMutLaw)
           ownerLen := owner_idle_len hob hol
           ownerGet := owner_idle_get hob hol
           partialDefs := views_default_partial hmv
-          ownerUndo := by simp only [hou] }
+          ownerUndo := by simp only [hou]
+          copyMapsUnpacked := ⟨hmin.1, hco.1⟩ }
       fingerprints := FingerprintsValidFor.empty hf }
   · have hm := (hELive.table.map n).symm.trans hd
     cases Result.ok_injective hm

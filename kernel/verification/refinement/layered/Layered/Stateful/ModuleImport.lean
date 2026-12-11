@@ -752,6 +752,7 @@ private theorem RepViews.tables_grow {s s' : parse.Input} {k : Model.KM}
     writerDisplay := ?_
     viewsBases := views.symm ▸ h.viewsBases
     localFlatNone := by rw [views]; exact h.localFlatNone
+    copyMapsUnpacked := by rw [views]; exact h.copyMapsUnpacked
   }
   · intro idx
     simpa only [parse.views.Input.native_module_name, views] using h.nativesByIdx idx
