@@ -1290,14 +1290,14 @@ private theorem generate_nested_aux_outer_eq {s0 s1 : parse.Input} {ns : inducti
   have refresh {i o force} (h : parse.views.Input.refresh_context i force = Result.ok o) : GenFrame o i := by
     rw [(refresh_context_progress h).1]
     exact GenFrame.refl _
-  unfold parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1 at hw
+  erw [parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1.eq_def] at hw
   obtain ⟨⟨saved, envSaved⟩, _, hw⟩ := bind_eq_ok hw
   obtain ⟨⟨r, mid, c0⟩, guarded, hw⟩ := bind_eq_ok hw
   have midFrame : GenFrame mid s0 := by
-    unfold parse.Input.guarded0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1 at guarded
+    erw [parse.Input.guarded0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1.eq_def] at guarded
     simp only [core.mem.replace] at guarded
     obtain ⟨⟨_, returned, _⟩, called, guarded⟩ := bind_eq_ok guarded
-    unfold inductive.generate_nested.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6InputResultTupleBoolBoolU32VecU32VecDeclErrorDiagnostic.call_once at called
+    erw [inductive.generate_nested.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6InputResultTupleBoolBoolU32VecU32VecDeclErrorDiagnostic.call_once.eq_def] at called
     dsimp only at called
     obtain ⟨⟨_, _, _⟩, generated, called⟩ := bind_eq_ok called
     have frame := auxiliary generated
@@ -1823,7 +1823,7 @@ theorem declare_success_registration {inp inp' : parse.Input} {d : declaration.D
       simp only [↓reduceIte] at h
       rcases c with ⟨cb, cnames, cself1, cd⟩
       have hdi : declaration.Input.declare_inner inp d = Result.ok (.Ok (), cself1) := by
-        unfold core.result.Result.and_thenTupleErrorDiagnosticTupledeclareclosure_1 at hand
+        erw [core.result.Result.and_thenTupleErrorDiagnosticTupledeclareclosure_1.eq_def] at hand
         cases hr1c : r1 with
         | Err e =>
           simp only [hr1c, bind_ok] at hand
@@ -1843,7 +1843,7 @@ theorem declare_success_registration {inp inp' : parse.Input} {d : declaration.D
           simp at hand
           have hEqR : r1' = res ∧ i1 = cself1 :=
             ⟨congrArg Prod.fst hand, congrArg (fun x => x.2.2.2.1) hand⟩
-          unfold declaration.Input.declare.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once at hco
+          erw [declaration.Input.declare.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once.eq_def] at hco
           cases b with
           | false =>
             simp only [Bool.false_eq_true, not_false_eq_true, decide_true] at hco
@@ -2118,7 +2118,7 @@ private theorem declare_success_split {inp inp' : parse.Input} {d : declaration.
       simp only [↓reduceIte] at h
       rcases c with ⟨cb, cnames, cself1, cd⟩
       have hdi : declaration.Input.declare_inner inp d = Result.ok (.Ok (), cself1) := by
-        unfold core.result.Result.and_thenTupleErrorDiagnosticTupledeclareclosure_1 at hand
+        erw [core.result.Result.and_thenTupleErrorDiagnosticTupledeclareclosure_1.eq_def] at hand
         cases hr1c : r1 with
         | Err e =>
           simp only [hr1c, bind_ok] at hand
@@ -2138,7 +2138,7 @@ private theorem declare_success_split {inp inp' : parse.Input} {d : declaration.
           simp at hand
           have hEqR : r1' = res ∧ i1 = cself1 :=
             ⟨congrArg Prod.fst hand, congrArg (fun x => x.2.2.2.1) hand⟩
-          unfold declaration.Input.declare.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once at hco
+          erw [declaration.Input.declare.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once.eq_def] at hco
           cases b with
           | false =>
             simp only [Bool.false_eq_true, not_false_eq_true, decide_true] at hco

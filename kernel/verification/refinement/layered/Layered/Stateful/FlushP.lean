@@ -1187,8 +1187,8 @@ private theorem rep_release_loop {s out : parse.Input} {k : Model.K} {g : RepGho
       fun n d hd => by rw [declaration_identity_congr n rfl rfl rfl rfl]; exact hd⟩
   have hrel := release_loop_pool hloop
   obtain ⟨hfailed, hkfailed, hp, hrows, hmarks, hc, hjobs⟩ := hrep
-  obtain ⟨cached, pkg, base, pool, _, entry, lit, fps, cst⟩ := hc
-  refine ⟨hshape.symm ▸ hfailed, hkfailed, ?_, ?_, ?_, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩
+  obtain ⟨cached, pkg, base, pool, _, entry, lit, closed, fps, cst⟩ := hc
+  refine ⟨hshape.symm ▸ hfailed, hkfailed, ?_, ?_, ?_, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩
   · rw [hshape]; reframe_rep hp with [ArenasExtend.refl s, hFpa]
   · rw [hshape]; reframe_rep hrows with [ArenasExtend.refl s]
   · rw [hshape]; reframe_rep hmarks with [ArenasExtend.refl s]
@@ -1211,6 +1211,7 @@ private theorem rep_release_loop {s out : parse.Input} {k : Model.K} {g : RepGho
     exact storePhysOK_release_values run
   · rw [hshape]; reframe_rep entry with [ArenasExtend.refl s, hFpa]
   · rw [hshape]; reframe_rep lit with [ArenasExtend.refl s, hFpa]
+  · rw [hshape]; exact closed
   · rw [hshape]; reframe_rep fps with [ArenasExtend.refl s, hFpa]
   · rw [hshape]; reframe_rep cst with [ArenasExtend.refl s, hFpa]
   · rw [hshape]; reframe_rep hjobs with [ArenasExtend.refl s]

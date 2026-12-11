@@ -653,7 +653,7 @@ private theorem tableNamePacked {s : parse.Input} {ev : env.Environment}
       ⟨rfl, holders, nameLease, keyLease, congrArg (fun b => b.flat.isNone) nameBase,
         congrArg (fun b => b.flat.isNone) keyBase, congrArg Option.isNone nameFlat,
         congrArg Option.isNone keyFlat, rfl, rfl, rfl, rfl⟩
-      (by unfold TermsBackingKept; repeat' constructor)
+      (by unfold TermsBackingKept; repeat' (first | exact fun h => h | apply And.intro | rfl))
     compactNone := prior.compactNone
     namesBase := nameBase.symm ▸ prior.namesBase
     nameKeysBase := keyBase.symm ▸ prior.nameKeysBase

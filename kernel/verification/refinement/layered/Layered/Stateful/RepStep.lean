@@ -18,8 +18,8 @@ Provides three shared building blocks for `Marks`, `Declare`, `Inductive`, and `
 1. `RepFieldsEq` / `RepStep`: exact preservation of every `parse.Input` field read by `Rep` and
    `IndFailCore` (everything except `count`, `checkers`, `import_hints`, `stream_memo`,
    `large_checking_release`, `dep_todo`, and the six universe-scope memo fields), plus
-   `LiteralAdmission` monotonicity for `string_package`, with sorry-free transport theorems
-   `Rep.of_repStep` and `RepPhysFailed.of_repFields`;
+   `LiteralAdmission` monotonicity for `string_package`. The transport theorems
+   `Rep.of_repStep` and `RepPhysFailed.of_repFields` carry the representation across these steps.
 2. Per-pass frames for `string_literal_support`, `check_uninterpreted_expr`,
    `check_universe_scope`, `check_dependencies`, and `parse.validate_signature`;
 3. `Input::new` / `Input::new_root` fresh physical facts (`Unleased`, `compact_name_intern = none`,
@@ -131,7 +131,7 @@ theorem RepStep.of_count {s : parse.Input} (c : Usize) :
 
 theorem RepPhysFailed.of_repFields {s s' : parse.Input} {rows : U32 → Option env.Decl}
     (h : RepPhysFailed s rows) (hf : RepFieldsEq s s') : RepPhysFailed s' rows := by
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, h.quotValid, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, h.quotValid, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · rw [hf.env]; exact h.envRows
   · rw [hf.env]; exact h.keys
   · rw [hf.t]; exact h.terms
@@ -147,6 +147,7 @@ theorem RepPhysFailed.of_repFields {s s' : parse.Input} {rows : U32 → Option e
     unfold Unleased at hu ⊢
     rw [hf.t, hf.env]; exact hu
   · rw [hf.dependencies]; exact h.depsTail
+  · rw [hf.t]; exact h.hintBasesUnpacked
 
 theorem RepPhys.of_repFields {s s' : parse.Input} {rows : U32 → Option env.Decl}
     (h : RepPhys s rows) (hf : RepFieldsEq s s') : RepPhys s' rows :=
@@ -231,7 +232,7 @@ theorem RepCaches.of_repStep {s s' : parse.Input} {g : RepGhost}
   have hf := hs.fields
   have hr : s.recording_deps = false := h.constant.1
   have hr' : s'.recording_deps = false := hf.recording_deps.trans hr
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, hs.lit hr h.literals, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, hs.lit hr h.literals, ?_, ?_, ?_⟩
   · obtain ⟨h1, h2, h3, h4⟩ := h.cached
     refine ⟨by rw [hf.env, hf.context]; exact h1, by rw [hf.context]; exact h2,
       by rw [hf.context, hf.generations]; exact h3, ?_⟩
@@ -264,6 +265,7 @@ theorem RepCaches.of_repStep {s s' : parse.Input} {g : RepGhost}
       rcases hdep.closed u x hm hcell with hmem | ⟨hcs, hch⟩
       · exact .inl hmem
       · exact .inr ⟨fun n hn => (hdecl n).mpr (hcs n hn), hch⟩
+  · rw [hf.t, hf.env]; exact h.declsClosed
   · have hagree : FingerprintsAgree s s' :=
       ⟨fun _ _ h => hf.t ▸ h, fun _ _ h => hf.t ▸ h, fun _ _ h => hf.env ▸ h,
        fun n d h => by
@@ -660,6 +662,7 @@ theorem validate_signature_rep_frame {s : parse.Input} {k : Model.K} {g : RepGho
     obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hint, len, _⟩ := kept
     exact ⟨hint.trans hp.core.freshBase.1, len.trans hp.core.freshBase.2⟩
   obtain ⟨hp', hm', hc', hj'⟩ := rep_phys_after_refused_query hp hm hc hj ht' names fwd unpack fresh unlease
+    (kept.hintBasesUnpacked hp.core.hintBasesUnpacked)
   have namesPre : NamesPrefix s.env s.env := ⟨List.prefix_refl _, List.prefix_refl _⟩
   have fwdExt := arenasExtend_of_prefix_wf hp.core hp'.core fwd namesPre
   have revExt := arenasExtend_of_prefix_wf hp'.core hp.core rev namesPre
@@ -1150,10 +1153,12 @@ theorem rep_after_name_builder {s s' : parse.Input} {k : Model.K} {g : RepGhost}
        fun root nm hdm hlat => hspelled nm (hc.literals.memo root nm
          (by unfold DepMarked at hdm ⊢; rw [hrecEq, hdepsEq, show s'.stream_memo = s.stream_memo by rw [hshape]] at hdm; exact hdm)
          (by rw [htEq] at hlat; exact hlat))⟩
+    have hdeclsClosed' : DeclsClosed s'.t s'.env :=
+      declsClosed_of_agree hc.declsClosed (by rw [htEq]) (fun n => by rw [hdecls]) hspelled hp'.partialShape
     have hc' : RepCaches s' g :=
       ⟨hcached', by rw [show s'.package_verdicts = s.package_verdicts by rw [hshape]]; exact hholder hc.packageHolder,
        by rw [show s'.base_verdicts = s.base_verdicts by rw [hshape]]; exact hholder hc.baseHolder,
-       hpool', hpoolPhys', hentry', hlit',
+       hpool', hpoolPhys', hentry', hlit', hdeclsClosed',
        by rw [show s'.fingerprints = s.fingerprints by rw [hshape]]; exact hc.fingerprints.mono hFpa,
        ⟨by rw [hrecEq]; exact hc.constant.1, hwritten.trans hc.constant.2⟩⟩
     have hj' : RepJobs s' k g := by

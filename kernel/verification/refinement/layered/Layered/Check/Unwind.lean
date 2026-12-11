@@ -1,4 +1,7 @@
-import LeapRefinement.Fixpoint
+module
+
+public import LeapRefinement.Fixpoint
+public meta import Lean
 
 /-!
 # Unwinding an Accepted Call
@@ -16,6 +19,8 @@ before looking for the call or branch. When an `if` splits into two goals, use `
 `case isFalse` to select them. Use `rename_i` to name the branch's condition hypothesis.
 -/
 
+public section
+
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Leap.Refinement.Fixpoint
@@ -24,7 +29,7 @@ namespace Layered.Check
 
 open Lean Elab Tactic Meta in
 /-- Split a bound value of a product type into its components. -/
-partial def unwindDestruct (x : Ident) : TacticM Unit := withMainContext do
+meta partial def unwindDestruct (x : Ident) : TacticM Unit := withMainContext do
   let ty ← whnfR (← instantiateMVars (← getLocalDeclFromUserName x.getId).type)
   if ty.isAppOf ``Prod then
     let a := mkIdent (← mkFreshUserName `a)
@@ -35,7 +40,7 @@ partial def unwindDestruct (x : Ident) : TacticM Unit := withMainContext do
 
 open Lean Elab Tactic Meta in
 /-- Expose a product at a destructuring let and retain its equation. -/
-private def exposeProduct (h : Ident) (p : Expr) : TacticM Unit := do
+private meta def exposeProduct (h : Ident) (p : Expr) : TacticM Unit := do
   unless p.isAppOf ``Prod.mk do
     let v := mkIdent (← mkFreshUserName `v)
     let e := mkIdent (← mkFreshUserName `e)
@@ -45,13 +50,13 @@ private def exposeProduct (h : Ident) (p : Expr) : TacticM Unit := do
 
 open Lean Elab Tactic Meta in
 /-- Reduce `uncurry f p` in `h`, naming the components of `p` when it is a computed product. -/
-def unwindUncurry (h : Ident) (u : Expr) : TacticM Unit := do
+meta def unwindUncurry (h : Ident) (u : Expr) : TacticM Unit := do
   exposeProduct h (u.getArg! 4)
   evalTactic (← `(tactic| simp only [Aeneas.Std.uncurry_apply_pair] at $h:ident))
 
 open Lean Elab Tactic Meta in
 /-- Reduce an administrative expression at the head of the call or of a bound computation. -/
-private def unwindLet (h : Ident) (e : Expr) : TacticM Bool := do
+private meta def unwindLet (h : Ident) (e : Expr) : TacticM Bool := do
   let head := e.getAppFn
   if e.isLet || head.isLambda || head.isLet then
     evalTactic (← `(tactic| dsimp only at $h:ident))
@@ -69,7 +74,7 @@ private def unwindLet (h : Ident) (e : Expr) : TacticM Bool := do
 open Lean Elab Tactic Meta in
 /-- Reduce or split a branch `m` of `h`: a match with a single alternative (a tuple pattern) on a
 computed value names the value's components and reduces; any other branch is split. -/
-def unwindBranch (h : Ident) (m : Expr) : TacticM Unit := do
+meta def unwindBranch (h : Ident) (m : Expr) : TacticM Unit := do
   if let some app ← matchMatcherApp? m then
     if app.alts.size == 1 then
       for d in app.discrs do
@@ -94,7 +99,7 @@ def unwindBranch (h : Ident) (m : Expr) : TacticM Unit := do
 
 open Lean Elab Tactic Meta in
 /-- The function a lemma's last hypothesis `f .. = Result.ok ..` is about. -/
-def unwindLemmaHead (n : Name) : TacticM (Option Name) := withMainContext do
+meta def unwindLemmaHead (n : Name) : TacticM (Option Name) := withMainContext do
   let ty ← match (← getLCtx).findFromUserName? n with
     | some ld => instantiateMVars ld.type
     | none => pure (← getConstInfo (← realizeGlobalConstNoOverloadCore n)).type
@@ -107,7 +112,7 @@ open Lean Elab Tactic Meta in
 /-- One step of decomposing an accepted call `h : e = Result.ok v`: reduce or reassociate a bind of a value
 or of a bind, split a bound or outer branch, or bind an opaque first step and split the bound value
 into its components; fails once `e` is a value or an opaque call. -/
-def unwindStepCore (h : Ident) (lems : Array Ident) (ty : Expr) : TacticM Unit := withMainContext do
+meta def unwindStepCore (h : Ident) (lems : Array Ident) (ty : Expr) : TacticM Unit := withMainContext do
   let some (_, lhs, _) := ty.eq? | throwError "unwind: not an equation"
   let lhs := lhs.consumeMData
   if ← unwindLet h lhs then return
@@ -161,7 +166,7 @@ macro_rules
 syntax &"peel " ident &" as " "⟨" ident ", " ident "⟩" : tactic
 
 open Lean Elab Tactic Meta in
-private partial def peelAccepted (h x hx : Ident) : TacticM Unit := do
+private meta partial def peelAccepted (h x hx : Ident) : TacticM Unit := do
   -- Simplify administrative binds without unfolding the extracted calls themselves.
   evalTactic (← `(tactic| try simp only [Aeneas.Std.bind_assoc, bind_assoc_eq,
     bind_ok, bind_tc_ok, lift] at $h:ident))

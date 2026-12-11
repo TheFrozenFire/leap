@@ -1975,7 +1975,7 @@ theorem with_saved_decls_auxiliary_frame {inp inp' : parse.Input} {f c' : induct
       inp'.env.compact_name_intern = inp1.env.compact_name_intern ∧
       (CachedContextOK inp1 → CachedContextOK inp') := by
   obtain ⟨checks, ns, inds, ctors, names, recmap⟩ := f
-  unfold parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1 at h
+  erw [parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1.eq_def] at h
   obtain ⟨⟨saved, begun⟩, hsave, h⟩ := bind_eq_ok h
   obtain ⟨⟨r, checked, fDone⟩, hguard, h⟩ := bind_eq_ok h
   have hr : r = .Ok x := by
@@ -1988,9 +1988,11 @@ theorem with_saved_decls_auxiliary_frame {inp inp' : parse.Input} {f c' : induct
       obtain ⟨_, -, h⟩ := bind_eq_ok h
       exact (Prod.mk.inj (Result.ok_injective h)).1
   subst r
-  unfold parse.Input.guarded0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1 at hguard
-  unfold inductive.generate_nested.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6InputResultTupleBoolBoolU32VecU32VecDeclErrorDiagnostic.call_once at hguard
+  erw [parse.Input.guarded0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1.eq_def] at hguard
+  simp only [core.mem.replace] at hguard
   obtain ⟨⟨r, auxState, inner⟩, hclosure, hguard⟩ := bind_eq_ok hguard
+  erw [inductive.generate_nested.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6InputResultTupleBoolBoolU32VecU32VecDeclErrorDiagnostic.call_once.eq_def] at hclosure
+  dsimp only at hclosure
   obtain ⟨⟨rAux, generated, checksDone⟩, hgen, hclosure⟩ := bind_eq_ok hclosure
   cases Result.ok_injective hclosure
   cases Result.ok_injective hguard

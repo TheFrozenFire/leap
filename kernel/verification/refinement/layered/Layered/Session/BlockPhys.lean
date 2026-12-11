@@ -63,7 +63,7 @@ theorem declare_closure_route {b : Bool} {v : alloc.vec.Vec U32} {inp : parse.In
     (h : declaration.Input.declare.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once
       (b, v, inp, d) () = Result.ok (r, (b', v', i', d'))) :
     (i' = inp ∧ ∃ e, r = .Err e) ∨ declaration.Input.declare_inner inp d = Result.ok (r, i') := by
-  unfold declaration.Input.declare.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once
+  erw [declaration.Input.declare.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once.eq_def]
     at h
   unwind h
   all_goals
@@ -85,7 +85,7 @@ theorem and_then_declare_route {r1 : core.result.Result Unit (error_ast.Error er
     (h : core.result.Result.and_thenTupleErrorDiagnosticTupledeclareclosure_1 r1 (b, v, inp, d) =
       Result.ok (result, (cb, cv, ci, cd))) :
     (ci = inp ∧ ∃ e, result = .Err e) ∨ declaration.Input.declare_inner inp d = Result.ok (result, ci) := by
-  unfold core.result.Result.and_thenTupleErrorDiagnosticTupledeclareclosure_1 at h
+  erw [core.result.Result.and_thenTupleErrorDiagnosticTupledeclareclosure_1.eq_def] at h
   unwind h
   all_goals first
     | exact absurd ‹false = true› Bool.false_ne_true
