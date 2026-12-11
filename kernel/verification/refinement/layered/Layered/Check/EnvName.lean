@@ -1,5 +1,4 @@
 import Layered.Check.EnvOK
-import Layered.Check.InputShape
 
 /-!
 # Interning Names Keeps the Declarations
@@ -62,6 +61,18 @@ private theorem name_map_mut_kept {ev : env.Environment} {m : storage.Map (alloc
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
   exact ⟨rfl, rfl⟩
 
+private theorem record_name_decls_kept {ev ev' : env.Environment} {n n' : U32}
+    {key : env.NameKey} {display : alloc.sync.Arc Str} {track : Bool}
+    (call : env.Environment.record_new_name ev n key display track = .ok (n', ev')) :
+    DeclsKept ev ev' := by
+  unfold env.Environment.record_new_name at call
+  simp only [lift, bind_ok] at call
+  unwind call
+  all_goals (cases Result.ok_injective call; first
+    | exact ⟨rfl, .inr rfl⟩
+    | (obtain ⟨decls, cache⟩ := name_map_mut_kept (by assumption) (by assumption)
+       exact ⟨decls, .inr cache⟩))
+
 theorem intern_name_kept {ev ev' : env.Environment} {key : env.NameKey} {n : U32} {buf buf' : String}
     {track : Bool} (h : env.Environment.intern_name_in ev key buf track = Result.ok (n, ev', buf')) :
     DeclsKept ev ev' := by
@@ -91,9 +102,7 @@ private theorem str_name_in_loop_decls_kept (part : Str)
     | (cases Result.ok_injective call
        exact ⟨rfl, .inl rfl⟩)
     | (cases Result.ok_injective call
-       obtain ⟨_, _, _, _, _, eq, _⟩ := record_new_name_frame (by assumption)
-       rw [eq]
-       exact ⟨rfl, .inr rfl⟩)
+       exact record_name_decls_kept (by assumption))
 
 private theorem str_name_kept {before after : env.Environment} {pre key : U32} {text : Str}
     (call : env.Environment.str_name before pre text = Result.ok (key, after)) :
