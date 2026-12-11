@@ -4696,7 +4696,8 @@ private theorem writerStoreOfPacked {s : parse.Input} {rows : U32 → Option env
   have rowsAt (n : U32) (d : env.Decl) (found : lookupDeclInMap s.env.decls n = .ok (some d)) :
       rows n = some d := Result.ok_injective ((h.envRows.map n).symm.trans found)
   refine {
-    packedBound := h.bounded.packed
+    packedBound := store.packedBound
+    termStoreWF := store
     extraBound := store.extraLe.trans store.packedBound
     levelArgsBound := store.levelArgsBound
     wideMasksBound := store.wideMasksBound
