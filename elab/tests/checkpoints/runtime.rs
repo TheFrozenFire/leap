@@ -341,3 +341,8 @@ fn a_typeclass_loop_stops_at_its_budget_in_bounded_memory() {
 fn compiler_types_follow_the_saved_environment() {
     check_project(&[("CompPoly", include_str!("../fixtures/compiler_base_type_restore.lean"))]);
 }
+
+#[test]
+fn lowering_inlines_a_matcher_lean_code_registers() {
+    check_project(&[("CompPoly", include_str!("../fixtures/compiler_lean_matcher.lean"))]);
+}

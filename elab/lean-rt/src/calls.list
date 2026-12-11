@@ -262,6 +262,8 @@ Lean.simpLevelMax' as simp_level_max
 Lean.mkLevelIMax' as mk_level_imax
 Lean.simpLevelIMax' as simp_level_imax
 Lean.Meta.getMatcherInfoCore? as get_matcher_info_core
+Lean.Meta.Match.MatcherInfo.arity as matcher_arity
+Lean.Meta.Match.MatcherInfo.altNumParams as matcher_alt_num_params
 Lean.Meta.litToCtor as lit_to_ctor
 Lean.Meta.isOffset? as is_offset
 Lean.Meta.whnf as whnf
