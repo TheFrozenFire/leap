@@ -923,19 +923,6 @@ structure CoarseEntry (c : Call) (a : SessionArgs c) where
     pureSessionProgram.entry c (SessionArgs.toSimple c a) cs =
       .ok (simplePack c (SessionArgs.toSimple c a) ret (SessionWriteback.toSimple c a ret out), [])
 
-/-- Obligation 2 with the tie: a public return is a pure entry run over a coarse cursor realized by the cut keys' fine
-runs on the activation's replies. -/
-theorem Run.pureEntry (r : Run b H) {j : Nat} (hj : j < r.log.length) {owner : Activation r.p} {c : Call}
-    {a : SessionArgs c} {ret : CallReturn c} {out : SessionWriteback c a ret}
-    (hl : r.log[j] = ⟨owner, .leaveABI c a ret out⟩) (E : CoarseEntry c a)
-    (same : Body.SameHistories (sessionEntryCode c a).body (E.body.expand Twin.fineOp)) :
-    ∃ cs, pureSessionProgram.entry c (SessionArgs.toSimple c a) cs =
-        .ok (simplePack c (SessionArgs.toSimple c a) ret (SessionWriteback.toSimple c a ret out), []) ∧
-      RealizedBy Twin.fineOp (cursorFor owner (r.log.take j)) cs [] := by
-  obtain ⟨cs, hcs, hreal⟩ := r.coarseCursor hj hl E.body same
-  exact ⟨cs, E.pure cs ret out hcs, hreal⟩
-
-
 /-! ### The `k`-th step's arguments and leave state -/
 
 /-- The simple host resolves a call's handles in the simple view as the fine model resolves them. -/

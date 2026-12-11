@@ -491,6 +491,24 @@ def atomic_write(path, content):
     tmp.replace(path)
 
 
+def qualified():
+    """The qualified speed sessions (bench/qualified/run.sh: four balanced rounds on one exclusive VM, raw walls),
+    headline and milestone, each with its readings (score.json: medians, min–max and verdicts), its revisions and its
+    VM cost."""
+    for d in sorted((SCRATCH / 'qualified').glob('*-*')):
+        score, host = text(d / 'score.json'), text(d / 'host.json')
+        if not score or not host:
+            continue
+        s, h = json.loads(score), json.loads(host)
+        usage = json.loads(text(d / 'usage.json') or '{}')
+        units = {(u['unit'], u['cache']): {k: u.get(k) for k in ('median', 'min', 'max', 'verdict')} for u in s['units']}
+        yield {'run': d.name, 'time': h['started'], 'mode': h['mode'], 'main': h['main'], 'candidate': h['candidate'],
+               'rounds': s['rounds'], 'threshold': s['threshold'], 'mathlib': units.get(('mathlib', 'cold')),
+               'suite': {c: {k: s['suite'][c].get(k) for k in ('median', 'min', 'max', 'verdict', 'complete')} for c in ('cold', 'warm')},
+               'projects': {u: {c: units[(u, c)] for c in ('cold', 'warm')} for u, c in units if u != 'mathlib'},
+               'dollars': usage.get('dollars')}
+
+
 def main():
     HISTORY.parent.mkdir(parents=True, exist_ok=True)
     WEBROOT.mkdir(parents=True, exist_ok=True)
@@ -558,6 +576,7 @@ def main():
         data['spend'] = list(daily_spend())
         data['leanTestsLane'] = lean_tests_lane()
         data['velocity'] = velocity.velocity()
+        data['qualified'] = list(qualified())
         atomic_write(WEBROOT / 'data.json', json.dumps(data, sort_keys=True, separators=(',', ':')))
         atomic_write(WEBROOT / 'index.html', (HERE / 'index.html').read_text())
 

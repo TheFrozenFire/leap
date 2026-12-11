@@ -182,10 +182,6 @@ def classify_axiom(kind: str, name: str, defined_in: str, reachable_m3: bool) ->
     if name.startswith("flat."):
         return ("O", "unproved-flat-m4-only")
 
-    # The in-house opaque site: the work-queue claim (pinned by check-opaque-sources).
-    if name == "parse.claim_range":
-        return ("I", "in-house-claim")
-
     if name.startswith("core.result.Result.map_err"):
         return ("H", "host-monomorphized-map-err")
 

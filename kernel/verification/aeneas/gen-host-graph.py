@@ -16,7 +16,6 @@ from check_external_templates import linked_declarations, parse_template_decls, 
 # Monomorphic host operations. The receiver of a wait is selected by the
 # generated Dispatched field, including the complete worker outcome type.
 BOUNDARIES = {
-    "parse.claim_range": "claim",
     "parse.catch_worker": "catchWorker",
 }
 

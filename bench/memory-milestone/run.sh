@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# remote-run bench/memory-milestone/run.sh leap|stock root|user OUT: the memory milestone's measurement (WORKER-RULES:
+# remote-run bench/memory-milestone/run.sh leap|stock root|user|slice OUT: the memory milestone's measurement (WORKER-RULES:
 # peak memory below stock's), on a whole xlarge: a cold build of all of Mathlib at the shared Mathlib pin (ml-check's),
 # from empty caches and a dropped page cache, on 8 cores, by leap (this checkout's measured build, REMOTE_BUILD=measure,
 # in 8 lanes, over the artifact toolchain set its LeapMeta reads, with the helper programs a release bundles) or by stock's `lake build`. Shape root builds Mathlib
 # as the workspace (a fresh checkout of it with its packages); shape user builds it as a user does, as a dependency of a
 # fresh project whose one module imports Mathlib (`lake new NAME math`, Mathlib required at the pin, its manifest as
-# `lake update` writes it). The packages come from the shared pinned checkouts, not the network. Sampled: the build cgroup's anonymous memory (bench/cgroup-anon-peak.py: its peak and that peak's parts),
+# `lake update` writes it); shape slice builds as user does the closure of a few Mathlib modules instead (below). The packages come from the shared pinned checkouts, not the network. Sampled: the build cgroup's anonymous memory (bench/cgroup-anon-peak.py: its peak and that peak's parts),
 # the process tree's total Pss (bench/memory-census/peak.py) and the wall time. OUT/result.json: side, revision (leap's)
 # or Lean version (stock's), Mathlib pin, exit, wallSeconds, peakCgroup, peakCgroupPrivate, peakCgroupShmem,
 # peakCgroupMapped, peakPss (bytes), shape, the machine, the VM's reclaim over the run (vmstat's pgsteal and
@@ -14,7 +14,7 @@
 # other guests during the build).
 set -euo pipefail
 side=$1 shape=$2 out=$(realpath -m "$3")
-case $shape in root|user) ;; *) echo "run.sh leap|stock root|user OUT" >&2; exit 2 ;; esac
+case $shape in root|user|slice) ;; *) echo "run.sh leap|stock root|user|slice OUT" >&2; exit 2 ;; esac
 repo=$(pwd)
 shared=$HOME/code/leap-scratch
 mathlib=$(git -C "$shared/ml-check" rev-parse HEAD)
@@ -47,7 +47,14 @@ else
   fetch "$packages/mathlib" "$shared/ml-check" "$mathlib" "$mathlib_url"
   cp "$packages/mathlib/lean-toolchain" "$project/"
   printf -- '-- This module serves as the root of the `U` library.\n-- Import modules here that should be built as part of the library.\nimport U.Basic\n' > "$project/U.lean"
-  printf 'import Mathlib\n\ndef hello := "world"\n' > "$project/U/Basic.lean"
+  # Shape slice imports, instead of all of Mathlib, the base every Mathlib build starts with and a little mathematics
+  # (bench/mathlib-slices.md's 550-module union): profile-guided optimisation's training workload (bench/pgo.sh).
+  case $shape in
+    user) imports='import Mathlib' ;;
+    slice) imports=$(printf 'import Mathlib.%s\n' Algebra.Group.Basic Order.Basic Data.Nat.Basic Data.List.Basic Data.Finset.Basic \
+      Order.Filter.Basic Tactic.Ring Data.Rat.Defs GroupTheory.Perm.Basic) ;;
+  esac
+  printf '%s\n\ndef hello := "world"\n' "$imports" > "$project/U/Basic.lean"
   cat > "$project/lakefile.toml" <<EOF
 name = "u"
 version = "0.1.0"
@@ -151,18 +158,18 @@ calibrated=$(calibrate)
 counters > "$work/before"
 steal > "$work/steal-before"
 sync && echo 3 | sudo -n tee /proc/sys/vm/drop_caches > /dev/null
-start=$(date +%s)
 status=0
+# The build's window (bench/window.py: wall time, counters over the build's processes, CPU time, disk reads).
 XDG_RUNTIME_DIR=/run/user/$(id -u) PEAK=$out/peak PSS=$out/pss.json SAMPLER=$repo/bench/cgroup-anon-peak.py \
   PEAKPY=$repo/bench/memory-census/peak.py LOG=$out/build.out DIR=$project \
-  /usr/bin/systemd-run --user --scope -q --collect -p MemoryAccounting=yes bash -c '
+  python3 -B "$repo/bench/window.py" "$out/window.json" /usr/bin/systemd-run --user --scope -q --collect -p MemoryAccounting=yes bash -c '
     python3 -B "$SAMPLER" "/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup)/memory.stat" "$PEAK" & sampler=$!
     (cd "$DIR" && exec taskset -c 0-7 "$@") > "$LOG" 2>&1 & build=$!
     (if sudo -n true 2>/dev/null; then exec sudo -n python3 -B "$PEAKPY" "$build"; else exec python3 -B "$PEAKPY" "$build"; fi) > "$PSS" & pss=$!
     wait "$build"; status=$?
     kill "$sampler"; wait "$sampler" "$pss" || true
     exit "$status"' _ "${build[@]}" || status=$?
-wall=$(( $(date +%s) - start ))
+wall=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["wallSeconds"])' "$out/window.json")
 counters > "$work/after"
 steal > "$work/steal-after"
 calibrated="$calibrated $(calibrate)"
@@ -177,7 +184,7 @@ peak = [int(x) for x in (out / 'peak').read_text().split()]
 read = lambda p: {k: int(v) for k, v in (l.split() for l in Path(p).read_text().splitlines())}
 a, b = read(before), read(after)
 (out / 'result.json').write_text(json.dumps({
-    'side': side, 'shape': shape, 'revision': revision, 'mathlib': mathlib, 'exit': int(status), 'wallSeconds': int(wall),
+    'side': side, 'shape': shape, 'revision': revision, 'mathlib': mathlib, 'exit': int(status), 'wallSeconds': float(wall), 'window': json.loads((out / 'window.json').read_text()),
     'peakCgroup': peak[0], 'peakCgroupPrivate': peak[6], 'peakCgroupShmem': peak[7], 'peakCgroupMapped': peak[8],
     'peakPss': json.loads((out / 'pss.json').read_text())['peakPss'],
     'machine': {'cpu': cpu, 'cores': len([l for l in Path('/proc/cpuinfo').read_text().splitlines() if l.startswith('processor')])},

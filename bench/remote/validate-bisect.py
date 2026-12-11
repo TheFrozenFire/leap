@@ -6,7 +6,7 @@ after the previous run's revision up to OUT's, landing merges and the branch com
 endpoints are probed first, on the shared data the probes read: an item is bisected when it fails at OUT's revision
 and passes at the previous one; one that fails at both fails through the data (or another input that changed), not a
 commit. Each round runs probe.sh at SPLIT commits per group of items, chosen so that their ancestries split the group's
-candidates evenly, all at once on the workers' VMs, with only the parts the items need (a project's file build restricted to the item modules, a paired full-project build for peak PSS,
+candidates evenly, all at once, each on an ephemeral VM of its own (probe.sh), with only the parts the items need (a project's file build restricted to the item modules, a paired full-project build for peak PSS,
 the rc-check part, the fixture suite's item tests); a failure narrows an item's candidates to the probed commit's ancestry and a pass removes that
 ancestry, as git bisect does, until one commit is left: the first one the item fails at (a merge when only the two
 sides together fail). Writes OUT/culprits.txt (each culprit with the branch it landed from, the landing merge it came
@@ -42,7 +42,8 @@ prior_performance = previous / 'performance'
 head = (out / 'revision').read_text().strip()
 commits = git('rev-list', '--first-parent', '--reverse', f'{prev}..{head}').split()
 # No round starts after this; the ranges still open are reported unresolved. The time a round's probes wait for their
-# worker VMs does not count: each round moves the deadline by its longest wait (lease()'s "waited N s" in a probe's vm.log).
+# VMs to be made and seeded does not count: each round moves the deadline by its longest wait ("waited N s" in a probe's
+# vm.log).
 deadline = time.time() + 90 * 60
 
 
