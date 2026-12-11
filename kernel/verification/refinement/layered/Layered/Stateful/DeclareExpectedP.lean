@@ -47,6 +47,17 @@ theorem TermReplayOK.node_src {t : term.Terms} {node : expr_ast.Node}
     pre.packedHints pre.hints legal run
   exact ⟨source, pre.node source⟩
 
+/-- Replay level interning during reserved-signature construction. -/
+theorem TermReplayOK.level_src {t : term.Terms} {u : level_ast.Univ}
+    {out : U32 × term.Terms} {o : Option InputId} {q rest : Cursor pureSignature}
+    (pre : TermReplayOK t) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : (Twin.Body.Kernel.term.Terms.level t u).eval
+      (Twin.Body.Kernel.term.Terms.level t u).entry q = Result.ok (out, rest)) :
+    t.level u = Result.ok out ∧ TermReplayOK out.2 := by
+  have source := term.Terms.level_src pre.phys.levels.mem
+    (fun _ flat => by rw [pre.universeMap] at flat; cases flat) legal run
+  exact ⟨source, pre.level source⟩
+
 theorem TermReplayOK.succ_src {t : term.Terms} {u : U32}
     {out : U32 × term.Terms} {o : Option InputId} {q rest : Cursor pureSignature}
     (pre : TermReplayOK t) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
