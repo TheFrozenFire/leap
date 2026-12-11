@@ -13,6 +13,7 @@ import Layered.Check.PooledVerdicts
 import Layered.Check.RawReaders
 import Layered.Stateful.CallFrames
 import Layered.Session.ValidateMap
+import Layered.Check.VerifierNatRows
 
 /-!
 # Milestone 3 simulation blueprint: queries and inspections (`parse/query.rs`, `parse.rs`)
