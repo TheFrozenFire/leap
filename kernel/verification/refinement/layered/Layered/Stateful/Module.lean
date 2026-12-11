@@ -874,12 +874,14 @@ structure RepFrozen (fr : snapshot.thaw.Frozen) (k : Model.FrozenK) (s₀ : pars
     FlatMapOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord lookupDeclInMap fr.decls ∧
     (∀ n, lookupDeclInMap fr.decls n = .ok (rows n)) ∧
     (∀ n, lookupDeclInMap fr.decls n = lookupDeclInMap s₀.env.decls n) ∧
+    fr.decls.len = s₀.env.decls.len ∧
     (∀ h raw, rows h = some raw → raw.«name» = h) ∧
     QuotKindValid rows ∧
     (∀ r ∈ k.effectiveRows, ∃ h raw, rows h = some raw ∧ DenotesRow s₀ raw r) ∧
     (∀ h raw, rows h = some raw → ∃ r ∈ k.effectiveRows, DenotesRow s₀ raw r) ∧
     RepViews { s₀ with views := fr.views } k rows ∧
     OwnerMapOK fr.views.owners
+  viewsShared : parse.views.ModuleViews.share fr.views = .ok fr.views
   undoClear :
     fr.level_map.undo = none ∧
     fr.name_map.undo = none ∧
