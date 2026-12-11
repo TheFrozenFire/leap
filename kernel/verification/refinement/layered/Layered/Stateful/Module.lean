@@ -5052,7 +5052,7 @@ private theorem hintDefaultsReadFields {h : scope_backend.TermHints}
 
 private theorem defaultHintInterner {m : verified_interner.Interner U32 U32}
     (call : verified_interner.Interner.Insts.CoreDefaultDefault.default U32 U32 = .ok m) :
-    (∀ k, hintGet m k = .ok none) ∧
+    (∀ k, Layered.Check.hintGet m k = .ok none) ∧
     ∀ v, verified_interner.Interner.entries U32.Insts.CoreHashHash core.cmp.EqU32
       U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 core.clone.CloneU32
       PairU32U32.Insts.Leap_kernelStoragePageRecord m = .ok v → v.val = [] := by
@@ -5076,7 +5076,7 @@ private theorem defaultHintInterner {m : verified_interner.Interner U32 U32}
   have locEntries := empty hl
   have tailEntries := empty ht
   refine ⟨fun k => ?_, fun v listed => ?_⟩
-  · simp [hintGet, verified_interner.Interner.get, storage.Map.get, std.collections.hash.map.HashMap.get,
+  · simp [Layered.Check.hintGet, verified_interner.Interner.get, storage.Map.get, std.collections.hash.map.HashMap.get,
       locEntries, tailEntries, KernelModel.FiniteMap.search, lift, alloc.sync.Arc.deref,
       core.option.Option.is_none]
   · have locOrder : KernelModel.mapOrder loc = [] :=
@@ -5154,7 +5154,7 @@ private theorem hintBasesUnpackedOfDefault {s : scope_backend.Storage}
 
 private theorem hintChainsOfDefault {s : scope_backend.Storage}
     (call : scope_backend.TermHints.Insts.CoreDefaultDefault.default =
-      .ok { s.hints with packed := none }) : HintChainsOK s := by
+      .ok { s.hints with packed := none }) : Layered.Check.HintChainsOK s := by
   unfold scope_backend.TermHints.Insts.CoreDefaultDefault.default at call
   obtain ⟨head, hh, call⟩ := bind_eq_ok call
   obtain ⟨prev, hp, call⟩ := bind_eq_ok call
