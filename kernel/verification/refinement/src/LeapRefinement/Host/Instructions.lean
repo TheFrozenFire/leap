@@ -43,7 +43,6 @@ abbrev MutexKind.Value : MutexKind → Type
   | .handle => std.sync.mpsc.Receiver (MessageKind.result.Msg)
 
 inductive Site where
-  | claim_parse_Shared_Insts_Leap_kernelParseRanges_next_range
   | catchWorker_parse_worker_entry_0
   | catchWorker_parse_worker_entry_1
   | catchWorker_parse_Input_recheck_0
@@ -84,7 +83,6 @@ inductive Site where
   | localKeyGet
 
 def Arg : Site → Type
-  | .claim_parse_Shared_Insts_Leap_kernelParseRanges_next_range => Slice (std.sync.poison.mutex.Mutex (Std.Usize × Std.Usize)) × Std.Usize
   | .catchWorker_parse_worker_entry_0 => (parse.WorkerState parse.Cursor) × parse.Progress × Unit
   | .catchWorker_parse_worker_entry_1 => (parse.WorkerState parse.Shared) × parse.Progress × Unit
   | .catchWorker_parse_Input_recheck_0 => parse.RecheckState × parse.Progress × Unit
@@ -125,7 +123,6 @@ def Arg : Site → Type
   | .localKeyGet => std.thread.local.LocalKey (core.cell.Cell limits.Limits)
 
 def Reply : Site → Type
-  | .claim_parse_Shared_Insts_Leap_kernelParseRanges_next_range => (Option (Std.Usize × Std.Usize))
   | .catchWorker_parse_worker_entry_0 => core.result.Result ((core.result.Result Unit (Std.Usize × (error_ast.Error error.Diagnostic))) × nbe.Store × (alloc.vec.Vec (Std.Usize × Std.Usize))) Unit × parse.Progress
   | .catchWorker_parse_worker_entry_1 => core.result.Result ((core.result.Result Unit (Std.Usize × (error_ast.Error error.Diagnostic))) × nbe.Store × (alloc.vec.Vec (Std.Usize × Std.Usize))) Unit × parse.Progress
   | .catchWorker_parse_Input_recheck_0 => core.result.Result ((Option (Std.Usize × (error_ast.Error error.Diagnostic))) × nbe.Store) Unit × parse.Progress
@@ -168,7 +165,6 @@ def Reply : Site → Type
 abbrev signature : Signature := ⟨Site, Arg, Reply⟩
 
 def sourceCall : (k : signature.Site) → signature.Arg k → Result (signature.Reply k)
-  | .claim_parse_Shared_Insts_Leap_kernelParseRanges_next_range, (a0, a1) => parse.claim_range a0 a1
   | .catchWorker_parse_worker_entry_0, (s, o, f) => parse.catch_worker (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Cursor.Insts.Leap_kernelParseRanges) s o f
   | .catchWorker_parse_worker_entry_1, (s, o, f) => parse.catch_worker (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Shared.Insts.Leap_kernelParseRanges) s o f
   | .catchWorker_parse_Input_recheck_0, (s, o, f) => parse.catch_worker parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore s o f
