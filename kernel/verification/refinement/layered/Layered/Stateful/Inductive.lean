@@ -672,6 +672,18 @@ def withSavedDeclsReply {α : Type} (reply : DeclMapReply)
     let e1 ← env.Environment.discard_decls s1.env saved
     Result.ok (r, { s1 with env := e1 })
 
+private theorem save_decls_at_device (ev : env.Environment) :
+    env.Environment.save_decls ev = saveDeclsReply ev (deviceReply ev) := by
+  unfold env.Environment.save_decls saveDeclsReply deviceReply
+  rw [alloc.sync.Arc.get_mut.eq_source]
+  simp [alloc.sync.Arc.get_mut.source]
+
+private theorem saved_decls_uncurry {α β γ : Type} (f : α → β → γ) :
+    uncurry f = fun p => f p.1 p.2 := by
+  funext p
+  obtain ⟨a, b⟩ := p
+  rfl
+
 /-- Extraction pin: at `deviceReply`, `withSavedDeclsReply` equals `parse.Input.with_saved_decls`
 (`Funs.lean:122418-122440`). -/
 theorem with_saved_decls_eq_deviceReply {α F : Type}
@@ -680,7 +692,15 @@ theorem with_saved_decls_eq_deviceReply {α F : Type}
     (s : parse.Input) (f : F) :
     withSavedDeclsReply (deviceReply s.env) (inst.call_once f) s =
       parse.Input.with_saved_decls inst s f := by
-  sorry
+  unfold withSavedDeclsReply parse.Input.with_saved_decls
+  rw [save_decls_at_device]
+  simp only [parse.Input.guarded, core.mem.replace, saved_decls_uncurry]
+  congr 1
+  funext p
+  change Std.bind _ _ = Std.bind (Std.bind _ _) _
+  rw [Std.bind_assoc]
+  simp only [bind_ok]
+  congr 1
 
 /-- Body-level `with_saved_decls` on `.Err err` (both `Arc::get_mut` branches under `ArcReplyOK`):
 `discard_decls` releases the local save and folds any inner undo frame into the enclosing
@@ -727,7 +747,14 @@ theorem with_saved_decls_gen_aux_eq_deviceReply
     (s : parse.Input) (cap : inductive.generate_nested.closure_1) :
     withSavedDeclsGenAuxReply (deviceReply s.env) s cap =
       parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1 s cap := by
-  sorry
+  obtain ⟨checks, nested, inds, ctors, names, map⟩ := cap
+  unfold withSavedDeclsGenAuxReply
+    parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1
+  rw [save_decls_at_device]
+  simp only [parse.Input.guarded0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1,
+    inductive.generate_nested.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6InputResultTupleBoolBoolU32VecU32VecDeclErrorDiagnostic.call_once,
+    core.mem.replace, saved_decls_uncurry, Std.bind_assoc, bind_ok]
+  congr 1
 
 /-- Body-level spec for `withSavedDeclsGenAuxReply` (chaining `save_decls_reply_spec`,
 `generate_auxiliary_sim`, and `restore_decls_ok` / `discard_decls_err`) across both
