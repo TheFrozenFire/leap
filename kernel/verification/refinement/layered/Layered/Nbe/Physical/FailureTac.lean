@@ -188,7 +188,7 @@ theorem heartbeat_err {en en' : nbe.Engine} {u : nbe.Fail}
 
 /-- `charge_probe_err` over the twin's pure core: its heartbeat (a poll site) enters through
 `heartbeat_errP`. -/
-private theorem charge_probe_errP {c : PureClosures} {o : Option InputId} {q : Cursor pureSignature}
+theorem charge_probe_errP {c : PureClosures} {o : Option InputId} {q : Cursor pureSignature}
     {en en' : nbe.Engine} {u : nbe.Fail}
     (hq : AllReplies (LegalReply c o) q)
     (h : bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.charge_probe en) q = ok (.Err u, en')) :
