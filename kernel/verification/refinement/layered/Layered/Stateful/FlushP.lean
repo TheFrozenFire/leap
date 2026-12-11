@@ -3,6 +3,7 @@ import Layered.Stateful.Query
 import Layered.Stateful.Marks
 import LeapRefinement.Host.Twin.Program
 import LeapRefinement.Host.PureRun
+import LeapRefinement.Host.EntryReadsWithin
 import LeapRefinement.Host.Transfer.Initialization
 
 /-!
@@ -30,7 +31,8 @@ open Aeneas Aeneas.Std Result Kernel KernelModel
 open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Check Layered.Session Layered.Sim Layered.Nbe Layered.Nbe.Physical Layered.Stateful.HostBridge
 open Leap.Statement Leap.Host Leap.Host.PureRun
-open Leap.Host.Occurrence (Body)
+open Leap.Host.Occurrence (Body MBody)
+open Leap.Refinement.Fixpoint
 
 /-- A run of the pure body `b` that consumes the replies `used` and leaves `rest` unread, returning `a`. At a public
 entry `rest = []`; a nested run threads the reply state over `used`. -/
@@ -335,6 +337,51 @@ theorem check_one_phys_frameP
       JobCheckedOKP o s₀ g.rows ev job) ∧
     (∀ err, r = .Err err → ErrorPhysOK err ev.names) := by
   sorry
+private theorem TermsForkEq.trans {a b c : term.Terms}
+    (h : TermsForkEq a b) (h' : TermsForkEq b c) : TermsForkEq a c :=
+  ⟨⟨fun i x hh => h'.1.1 i x (h.1.1 i x hh),
+    fun i x hh => h.1.2.1 i x (h'.1.2.1 i x hh),
+    h.1.2.2.1.trans h'.1.2.2.1, h.1.2.2.2.trans h'.1.2.2.2⟩,
+    h.2.trans h'.2⟩
+
+private theorem termsIn_at_fork {t a : term.Terms} {st : nbe.Store}
+    (h : StoreTermsIn st t.scope) (hfork : TermsForkEq t a) : StoreTermsIn st a.scope :=
+  h.mono (Nat.le_of_eq hfork.1.2.2.1)
+
+private theorem storePhys_at_source {t a : term.Terms} {st : nbe.Store}
+    {names : verified_arena.Arena (alloc.sync.Arc Str)}
+    (h : StorePhysOK st t.scope names) (hfork : TermsForkEq t a) : StorePhysOK st a.scope names :=
+  ⟨termsIn_at_fork h.termsIn hfork, h.names⟩
+
+private theorem storePhys_at_fork {t a : term.Terms} {st : nbe.Store}
+    {names : verified_arena.Arena (alloc.sync.Arc Str)}
+    (h : StorePhysOK st a.scope names) (hfork : TermsForkEq t a) : StorePhysOK st t.scope names :=
+  ⟨h.termsIn.mono (Nat.le_of_eq hfork.1.2.2.1.symm), h.names⟩
+
+
+private theorem TermsForkEq.refl (t : term.Terms) : TermsForkEq t t :=
+  ⟨⟨fun _ _ h => h, fun _ _ h => h, rfl, rfl⟩, TermArenasEq.refl _⟩
+
+private theorem TermsForkEq.reverse_prefix {a b : term.Terms}
+    (h : TermsForkEq a b) : TermsPrefix b a := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · rw [h.2.packed]
+  · rw [h.2.extra]
+  · rw [h.2.level_args]
+  · rw [h.2.wide_masks]
+  · rw [h.2.nats]
+  · rw [h.2.strs]
+  · rw [h.1.2.2.2]
+
+private theorem index_slice {α : Type} {s : Slice α} {i : Usize} {x : α}
+    (h : Slice.index_usize s i = .ok x) : s.val[i.val]? = some x := by
+  unfold Slice.index_usize at h
+  split at h
+  · simp at h
+  next y hy =>
+    cases Result.ok_injective h
+    exact hy
+
 /-- frame §4, plan §4 row 5: Physical and coverage invariants for the worker position loop. -/
 theorem check_positions_phys_soundP
     {o : Option InputId} {q : Cursor pureSignature}
@@ -376,7 +423,87 @@ theorem check_positions_phys_soundP
     CoveredJobsCheckedP o s₀ g.rows ev jobs.val order.val covered'.val ∧
     (r = .Ok () → TermsForkEq t' t ∧ term.Terms.checkpoint t' = .ok base) ∧
     (∀ idx err, r = .Err (idx, err) → ErrorPhysOK err ev.names) := by
-  sorry
+  obtain ⟨rest, hrun⟩ := of_bodyAt hrun
+  rw [Leap.Host.Twin.Body.Kernel.parse.check_positions.eq_body] at hrun
+  obtain ⟨⟨terms, stOut, result, covOut, budOut⟩, mid, hloop, hout⟩ := body_bind_ok hrun
+  obtain ⟨hout, _⟩ := body_lift_ok hout
+  change Result.ok ((terms, stOut, result), covOut, budOut) = _ at hout
+  cases Result.ok_injective hout
+  let spec := fun (_ : Unit)
+    (args : Slice parse.Job × Slice Usize × term.Terms × env.Environment × nbe.Store ×
+      alloc.vec.Vec (Usize × Usize) × term.TermsCheckpoint × parse.CheckingBudget × Usize × Usize)
+    (cursor : Cursor pureSignature)
+    (out : term.Terms × nbe.Store × core.result.Result Unit (Usize × error_ast.Error error.Diagnostic) ×
+      alloc.vec.Vec (Usize × Usize) × parse.CheckingBudget)
+    (_ : Cursor pureSignature) =>
+    let (js, ord, terms, env, store, cov, cp, _, _, _) := args
+    js = jobs → ord = order → env = ev →
+    TermsPhysOK terms → TermNamesIn terms ev.names → TermsForkEq terms t →
+    StorePhysOK store terms.scope ev.names → StorePoolEntryOK s₀ g.rows store →
+    term.Terms.checkpoint terms = Result.ok cp →
+    CoveredJobsCheckedP o s₀ g.rows ev jobs.val order.val cov.val →
+    AllReplies (LegalReply pureSessionProgram.closures o) cursor →
+    TermsPhysOK out.1 ∧ TermNamesIn out.1 ev.names ∧ TermsPrefix t out.1 ∧
+    StorePhysOK out.2.1 s₀.t.scope ev.names ∧ StorePoolEntryOK s₀ g.rows out.2.1 ∧
+    CoveredJobsCheckedP o s₀ g.rows ev jobs.val order.val out.2.2.2.1.val ∧
+    (out.2.2.1 = core.result.Result.Ok () → TermsForkEq out.1 t ∧ term.Terms.checkpoint out.1 = Result.ok cp) ∧
+    (∀ idx err, out.2.2.1 = core.result.Result.Err (idx, err) → ErrorPhysOK err ev.names)
+  suffices known : spec () (jobs, order, t, ev, st, covered, base, budget, seg.2, seg.1)
+      q (t', st', r, covered', budget') mid by
+    obtain ⟨ht, hn, hpre, hstore, hpool, hcov, hfinal, herr⟩ :=
+      known rfl rfl rfl ht hn (TermsForkEq.refl t) hst hpool hcp hcov hq
+    refine ⟨ht, hn, hpre, hstore, hpool, hcov, ?_, herr⟩
+    intro hr
+    exact hfinal hr
+  rw [Leap.Host.Twin.Body.Kernel.parse.check_positions_loop.eq_body] at hloop
+  refine Body.mutual_spec (spec := spec) _ ?_ () _ _ _ _ hloop
+  intro _ args calls ih start out tail run
+  rcases args with ⟨js, ord, terms, env, store, cov, cp, available, stop, pos⟩
+  dsimp only [spec]
+  intro hj ho he termsOK namesOK fork storeOK storePool hcp hcovered hlegal
+  subst js ord env
+  dsimp only at run
+  by_cases inside : pos < stop
+  · replace run := (evalWith_dite_pos inside).symm.trans run
+    obtain ⟨index, hindex, run⟩ := bind_lift_ok run
+    obtain ⟨job, hjob, run⟩ := bind_lift_ok run
+    obtain ⟨⟨⟨nextTerms, nextStore, result⟩, nextBudget⟩, afterCheck, hcheck, run⟩ := bind_body_ok run
+    have mem : job ∈ jobs.val := List.mem_of_getElem? (index_slice hjob)
+    obtain ⟨hctx, hdecl, hty, hval⟩ := hjobs job mem
+    have hlen := fork.1.2.2.1
+    obtain ⟨hnext, hn, hp, hs, hpool, hfinish, herr⟩ :=
+      check_one_phys_frameP hrep (hjobsSub job mem) termsOK namesOK (fork.trans htEq) hrows hen hkeys hsnap
+        storeOK storePool hctx hcp ⟨hdecl, hlen ▸ hty⟩ (fun v hv => hlen ▸ hval v hv)
+        hlegal (bodyAt_of hcheck)
+    cases result with
+    | Ok u =>
+      cases u
+      obtain ⟨nextFork, nextCP, checked⟩ := hfinish rfl
+      obtain ⟨nextCov, hc, run⟩ := bind_lift_ok run
+      obtain ⟨_, _, run⟩ := bind_lift_ok run
+      obtain ⟨u, hcur⟩ := body_prefix _ _ hcheck
+      have hnextLegal : AllReplies (LegalReply pureSessionProgram.closures o) afterCheck :=
+        allReplies_suffix (hcur ▸ hlegal)
+      have hcov' : CoveredJobsCheckedP o s₀ g.rows ev jobs.val order.val nextCov.val := by
+        intro range hr i hlo hhi
+        rcases cover_spec hc range i hr hlo hhi with rfl | ⟨prior, hpr, hlo', hhi'⟩
+        · exact ⟨index, job, index_slice hindex, index_slice hjob, checked⟩
+        · exact hcovered prior hpr i hlo' hhi'
+      have hfork := nextFork.trans fork
+      exact ih () _ _ _ _ (MBody.evalWith_call_ok run) rfl rfl rfl hnext hn hfork
+        (storePhys_at_fork hs (hfork.trans htEq)) hpool nextCP hcov' hnextLegal
+    | Err err =>
+      obtain ⟨hval, _⟩ := MBody.evalWith_lift_ok run
+      cases Result.ok_injective hval
+      refine ⟨hnext, hn, fork.reverse_prefix.trans hp, hs, hpool, hcovered, by simp, ?_⟩
+      intro i e he
+      cases core.result.Result.Err.inj he
+      exact herr err rfl
+  · replace run := (evalWith_dite_neg inside).symm.trans run
+    obtain ⟨hval, _⟩ := MBody.evalWith_lift_ok run
+    cases Result.ok_injective hval
+    exact ⟨termsOK, namesOK, fork.reverse_prefix, storePhys_at_source storeOK (fork.trans htEq),
+      storePool, hcovered, fun _ => ⟨fork, hcp⟩, by simp⟩
 /-- rep §4, plan §4 row 5: Derive the model checks from the recorded legal job run. -/
 theorem check_job_sound_of_checkedOKP {o : Option InputId} {s : parse.Input} {k : Model.K} {g : RepGhost}
     {ctr : Nat} {ev : env.Environment} {j idx : Nat} {job : parse.Job} {e : Model.Entry}
@@ -391,6 +518,139 @@ theorem check_job_sound_of_checkedOKP {o : Option InputId} {s : parse.Input} {k 
   exact check_job_soundP hrep hinv hj hidx he ⟨ht, hn, hteq⟩ hsnapE ⟨hpool, hst⟩ hq hrun
 
 /-! ### The workers -/
+
+private abbrev WorkerLoopIn (R : Type) := Slice parse.Job × Slice Usize × R × term.Terms × env.Environment ×
+  nbe.Store × term.TermsCheckpoint × parse.Progress × alloc.vec.Vec (Usize × Usize)
+
+private abbrev WorkerLoopOut (R : Type) := term.Terms × nbe.Store ×
+  core.result.Result Unit (Usize × error_ast.Error error.Diagnostic) × R ×
+  parse.Progress × alloc.vec.Vec (Usize × Usize)
+
+private noncomputable def workerLoopBody {R : Type}
+    (next : R → MBody pureSignature Unit (fun _ => WorkerLoopIn R) (fun _ => WorkerLoopOut R)
+      (Option (Usize × Usize) × R)) (_ : Unit) (args : WorkerLoopIn R) :
+    MBody pureSignature Unit (fun _ => WorkerLoopIn R) (fun _ => WorkerLoopOut R) (WorkerLoopOut R) :=
+  let (jobs, order, ranges, terms, env, store, cp, progress, covered) := args
+  (next ranges).bind fun result =>
+    Option.casesOn result.1
+      (MBody.lift (.ok (terms, store, .Ok (), result.2, progress, covered))) fun range =>
+      (MBody.lift (Slice.index_usize order range.1)).bind fun index =>
+        (MBody.ofBody (Leap.Host.Twin.Body.Kernel.parse.check_positions
+          terms env store jobs order range covered cp progress.budget)).bind fun checked =>
+          (MBody.lift (core.result.Result.is_err checked.1.2.2)).bind fun bad =>
+            if _ : bad = true then
+              MBody.lift (.ok (checked.1.1, checked.1.2.1, checked.1.2.2, result.2,
+                { «at» := index, budget := checked.2.2 }, checked.2.1))
+            else
+              MBody.call () (jobs, order, result.2, checked.1.1, env, checked.1.2.1, cp,
+                { «at» := index, budget := checked.2.2 }, checked.2.1)
+
+private theorem workerLoop_frame {R : Type}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    {s₀ : parse.Input}
+    {k : Model.K}
+    {g : RepGhost}
+    {ctr : Nat}
+    {state : parse.WorkerState R}
+    {t' : term.Terms} {ranges' : R}
+    {prog prog' : parse.Progress}
+    {r : core.result.Result Unit (Usize × error_ast.Error error.Diagnostic)}
+    {st' : nbe.Store}
+    {covered : alloc.vec.Vec (Usize × Usize)}
+    (hrep : Rep s₀ k g ctr)
+    (hjobsSub : ∀ j ∈ state.jobs.val, j ∈ s₀.jobs.val)
+    (ht : TermsPhysOK state.terms)
+    (hn : TermNamesIn state.terms state.env.names)
+    (htEq : TermsForkEq state.terms s₀.t)
+    (hrows : EnvRows state.env g.rows)
+    (hen : EnvNamesIn g.rows (arenaLen state.env.names))
+    (hkeys : FlushNameKeysOK state.env)
+    (hsnap : EnvSnapshotOf state.env s₀.env)
+    (hst : StorePhysOK state.store state.terms.scope state.env.names)
+    (hpool : StorePoolEntryOK s₀ g.rows state.store)
+    (hcp : term.Terms.checkpoint state.terms = .ok state.base)
+    (hjobs : ∀ j ∈ state.jobs.val, ContextNamesIn j.context state.env.names ∧
+      DeclNamesIn (arenaLen state.env.names) j.decl ∧
+      j.decl.ty.val < termLen state.terms.scope ∧
+      ∀ v, j.value = some v → v.val < termLen state.terms.scope)
+    (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (next : R → MBody pureSignature Unit (fun _ => WorkerLoopIn R) (fun _ => WorkerLoopOut R)
+      (Option (Usize × Usize) × R))
+    (hnext : ∀ (calls : Unit → WorkerLoopIn R → Core pureSignature (WorkerLoopOut R)) rs start out tail,
+      (next rs).evalWith calls (next rs).entry start = .ok (out, tail) →
+        ∃ first, start = first ++ tail)
+    (hrun : let body := Body.mutual (workerLoopBody next) () (state.jobs, state.order,
+      state.ranges, state.terms, state.env, state.store, state.base, prog, alloc.vec.Vec.new _)
+      body.eval body.entry q = .ok ((t', st', r, ranges', prog', covered), rest)) :
+    StorePhysOK st' s₀.t.scope state.env.names ∧
+    StorePoolEntryOK s₀ g.rows st' ∧
+    CoveredJobsCheckedP o s₀ g.rows state.env state.jobs.val state.order.val covered.val ∧
+    (∀ idx err, r = .Err (idx, err) → ErrorPhysOK err state.env.names) := by
+  let spec := fun (_ : Unit) (args : WorkerLoopIn R) (cursor : Cursor pureSignature)
+    (out : WorkerLoopOut R) (_ : Cursor pureSignature) =>
+    let (jobs, order, _, terms, env, store, cp, _, covered) := args
+    jobs = state.jobs → order = state.order → env = state.env →
+    TermsPhysOK terms → TermNamesIn terms state.env.names → TermsForkEq terms s₀.t →
+    StorePhysOK store terms.scope state.env.names → StorePoolEntryOK s₀ g.rows store →
+    term.Terms.checkpoint terms = Result.ok cp →
+    CoveredJobsCheckedP o s₀ g.rows state.env state.jobs.val state.order.val covered.val →
+    AllReplies (LegalReply pureSessionProgram.closures o) cursor →
+    StorePhysOK out.2.1 s₀.t.scope state.env.names ∧ StorePoolEntryOK s₀ g.rows out.2.1 ∧
+    CoveredJobsCheckedP o s₀ g.rows state.env state.jobs.val state.order.val out.2.2.2.2.2.val ∧
+    ∀ idx err, out.2.2.1 = core.result.Result.Err (idx, err) → ErrorPhysOK err state.env.names
+  suffices known : spec () (state.jobs, state.order, state.ranges, state.terms, state.env,
+      state.store, state.base, prog, alloc.vec.Vec.new _) q (t', st', r, ranges', prog', covered) rest by
+    exact known rfl rfl rfl ht hn htEq hst hpool hcp (by simp [CoveredJobsCheckedP, alloc.vec.Vec.new]) hq
+  refine Body.mutual_spec (spec := spec) _ ?_ () _ _ _ _ hrun
+  intro _ args calls ih start out tail run
+  rcases args with ⟨jobs, order, ranges, terms, env, store, cp, progress, cov⟩
+  dsimp only [spec]
+  intro hj ho he termsOK namesOK fork storeOK storePool hcp hcov legal
+  subst jobs order env
+  dsimp only [workerLoopBody] at run
+  obtain ⟨⟨range, nextRanges⟩, mid, hstep, run⟩ := MBody.evalWith_bind_ok run
+  obtain ⟨_, hcur⟩ := hnext calls ranges start _ mid hstep
+  have legalMid : AllReplies (LegalReply pureSessionProgram.closures o) mid :=
+    allReplies_suffix (hcur ▸ legal)
+  cases range with
+  | none =>
+    obtain ⟨eq, _⟩ := MBody.evalWith_lift_ok run
+    cases Result.ok_injective eq
+    exact ⟨storePhys_at_source storeOK fork, storePool, hcov, by simp⟩
+  | some range =>
+    obtain ⟨_, _, run⟩ := bind_lift_ok run
+    obtain ⟨⟨⟨nextTerms, nextStore, result⟩, coverage, budget⟩, after, hcheck, run⟩ :=
+      bind_body_ok run
+    have hlen : termLen terms.scope = termLen state.terms.scope :=
+      fork.1.2.2.1.trans htEq.1.2.2.1.symm
+    obtain ⟨hnext, hn, _, hs, hpool, hcov', hfinish, herr⟩ :=
+      check_positions_phys_soundP hrep hjobsSub termsOK namesOK fork hrows hen hkeys hsnap
+        storeOK storePool hcp
+        (fun job mem => by
+          obtain ⟨hctx, hdecl, hty, hval⟩ := hjobs job mem
+          exact ⟨hctx, hdecl, hlen ▸ hty, fun v hv => hlen ▸ hval v hv⟩)
+        hcov legalMid (bodyAt_of hcheck)
+    obtain ⟨bad, hbad, run⟩ := bind_lift_ok run
+    cases result with
+    | Ok u =>
+      cases u
+      have hb : bad = false := (Result.ok_injective hbad).symm
+      subst bad
+      replace run := (evalWith_dite_neg Bool.false_ne_true).symm.trans run
+      obtain ⟨_, hcur⟩ := body_prefix _ _ hcheck
+      have legalAfter : AllReplies (LegalReply pureSessionProgram.closures o) after :=
+        allReplies_suffix (hcur ▸ legalMid)
+      obtain ⟨same, cp'⟩ := hfinish rfl
+      have nextFork := same.trans fork
+      exact ih () _ _ _ _ (MBody.evalWith_call_ok run) rfl rfl rfl hnext hn nextFork
+        (storePhys_at_fork hs nextFork) hpool cp' hcov' legalAfter
+    | Err failure =>
+      have hb : bad = true := (Result.ok_injective hbad).symm
+      subst bad
+      replace run := (evalWith_dite_pos rfl).symm.trans run
+      obtain ⟨eq, _⟩ := MBody.evalWith_lift_ok run
+      cases Result.ok_injective eq
+      exact ⟨hs, hpool, hcov', herr⟩
 
 /-- frame §4, plan §4 row 5: Physical and coverage invariants for the cursor worker closure supplied by `ReplyOK.catchOk`. -/
 theorem worker_catch_cursor_soundP
@@ -427,7 +687,24 @@ theorem worker_catch_cursor_soundP
     StorePoolEntryOK s₀ g.rows st' ∧
     CoveredJobsCheckedP o s₀ g.rows state.env state.jobs.val state.order.val covered.val ∧
     (∀ idx err, r = .Err (idx, err) → ErrorPhysOK err state.env.names) := by
-  sorry
+  change (Leap.Host.Twin.Body.PureSource.workerRunCursor state prog).eval
+    (Leap.Host.Twin.Body.PureSource.workerRunCursor state prog).entry q = _ at hrun
+  rw [Leap.Host.Twin.Body.PureSource.workerRunCursor.eq_body,
+    Leap.Host.Twin.Body.Kernel.parse.worker_run.i463125415.LeapRefinement.Host.Twin.Bodies.Sites.eq_body] at hrun
+  obtain ⟨⟨⟨terms, st, result⟩, ranges, progress, cov⟩, _, hmain, hout⟩ := body_bind_ok hrun
+  obtain ⟨hout, _⟩ := body_lift_ok hout
+  change Result.ok ((result, st, cov), progress) = _ at hout
+  cases Result.ok_injective hout
+  rw [Leap.Host.Twin.Body.Kernel.parse.worker_loop.i2696441044.LeapRefinement.Host.Twin.Bodies.Sites.eq_body] at hmain
+  obtain ⟨⟨final, s, r', rs, p, c⟩, _, hloop, hout⟩ := body_bind_ok hmain
+  obtain ⟨hout, _⟩ := body_lift_ok hout
+  change Result.ok ((final, s, r'), rs, p, c) = _ at hout
+  cases Result.ok_injective hout
+  rw [Leap.Host.Twin.Body.Kernel.parse.worker_loop_loop.i4026835481.LeapRefinement.Host.Twin.Bodies.Sites.eq_body] at hloop
+  apply workerLoop_frame hrep hjobsSub ht hn htEq hrows hen hkeys hsnap hst hpool hcp hjobs hq
+    (next := (fun rs => MBody.lift (parse.Cursor.Insts.Leap_kernelParseRanges.next_range rs))) (hrun := hloop)
+  intro calls rs start out tail hnext
+  exact ⟨[], by simpa using (MBody.evalWith_lift_ok hnext).2.symm⟩
 
 /-- frame §4, plan §4 row 5: Physical and coverage invariants for the shared worker closure supplied by `ReplyOK.catchOk`. -/
 theorem worker_catch_shared_soundP
@@ -464,7 +741,24 @@ theorem worker_catch_shared_soundP
     StorePoolEntryOK s₀ g.rows st' ∧
     CoveredJobsCheckedP o s₀ g.rows state.env state.jobs.val state.order.val covered.val ∧
     (∀ idx err, r = .Err (idx, err) → ErrorPhysOK err state.env.names) := by
-  sorry
+  change (Leap.Host.Twin.Body.PureSource.workerRunShared state prog).eval
+    (Leap.Host.Twin.Body.PureSource.workerRunShared state prog).entry q = _ at hrun
+  rw [Leap.Host.Twin.Body.PureSource.workerRunShared.eq_body,
+    Leap.Host.Twin.Body.Kernel.parse.worker_run.i2259731548.LeapRefinement.Host.Twin.Bodies.Sites.eq_body] at hrun
+  obtain ⟨⟨⟨terms, st, result⟩, ranges, progress, cov⟩, _, hmain, hout⟩ := body_bind_ok hrun
+  obtain ⟨hout, _⟩ := body_lift_ok hout
+  change Result.ok ((result, st, cov), progress) = _ at hout
+  cases Result.ok_injective hout
+  rw [Leap.Host.Twin.Body.Kernel.parse.worker_loop.i1799553023.LeapRefinement.Host.Twin.Bodies.Sites.eq_body] at hmain
+  obtain ⟨⟨final, s, r', rs, p, c⟩, _, hloop, hout⟩ := body_bind_ok hmain
+  obtain ⟨hout, _⟩ := body_lift_ok hout
+  change Result.ok ((final, s, r'), rs, p, c) = _ at hout
+  cases Result.ok_injective hout
+  rw [Leap.Host.Twin.Body.Kernel.parse.worker_loop_loop.i666036354.LeapRefinement.Host.Twin.Bodies.Sites.eq_body] at hloop
+  apply workerLoop_frame hrep hjobsSub ht hn htEq hrows hen hkeys hsnap hst hpool hcp hjobs hq
+    (next := (fun rs => MBody.ofBody (Leap.Host.Twin.Body.Kernel.parse.Shared.Insts.Leap_kernelParseRanges.next_range rs))) (hrun := hloop)
+  intro calls rs start out tail hnext
+  exact body_prefix _ _ (MBody.evalWith_ofBody_ok hnext)
 
 /-- rep §4, frame §4, plan §4 row 5: the work `dispatch_batch` hands out runs to a checked outcome on every legal run
 (the generated `Work.run` enters `worker_entry`, whose caught run is the worker closure's, `worker_catch_*_soundP`). -/
@@ -483,7 +777,34 @@ theorem catchRun_handles {o : Option InputId} {k : CatchKind} {a : k.Arg} {q : C
     (hq : SimpleReplies pureSessionProgram.closures o σ q σ')
     (hrun : pureSessionProgram.closures.catchRun k a q = .ok ((res, out'), [])) :
     σ'.handles = σ.handles := by
-  sorry
+  have hsites : ∀ reply ∈ q, catchCoarseSite reply.site = true := by
+    cases k <;> rcases a with ⟨state, progress, extra⟩
+    · change (Leap.Host.Twin.Body.PureSource.workerRunCursor state progress).eval
+        (Leap.Host.Twin.Body.PureSource.workerRunCursor state progress).entry q = _ at hrun
+      obtain ⟨pre, hq, hsites⟩ := (twinCatchCursor_sites state progress).eval_consumed hrun
+      rw [hq, List.append_nil]
+      exact hsites
+    · change (Leap.Host.Twin.Body.PureSource.workerRunShared state progress).eval
+        (Leap.Host.Twin.Body.PureSource.workerRunShared state progress).entry q = _ at hrun
+      obtain ⟨pre, hq, hsites⟩ := (twinCatchShared_sites state progress).eval_consumed hrun
+      rw [hq, List.append_nil]
+      exact hsites
+    · change (Leap.Host.Twin.Body.Kernel.parse.recheck_run state progress).eval
+        (Leap.Host.Twin.Body.Kernel.parse.recheck_run state progress).entry q = _ at hrun
+      obtain ⟨pre, hq, hsites⟩ := (twinCatchRecheck_sites state progress).eval_consumed hrun
+      rw [hq, List.append_nil]
+      exact hsites
+  clear hrun
+  induction q generalizing σ with
+  | nil => cases hq; rfl
+  | cons r rs ih =>
+    cases hq with
+    | cons hreply hrest =>
+      have hr := hsites r List.mem_cons_self
+      have ht := fun r hr => hsites r (List.mem_cons_of_mem _ hr)
+      clear hsites
+      cases hreply <;> simp only [catchCoarseSite] at hr <;> try contradiction
+      all_goals exact ih hrest ht
 
 /-- frame §4, plan §4 row 5: Physical invariants for the cold recheck closure on a legal cursor. -/
 theorem recheck_run_phys_frameP
@@ -517,7 +838,95 @@ theorem recheck_run_phys_frameP
     StorePhysOK st' s₀.t.scope state.batch.env.names ∧
     StorePoolEntryOK s₀ g.rows st' ∧
     (∀ idx err, oerr = some (idx, err) → ErrorPhysOK err state.batch.env.names) := by
-  sorry
+  obtain ⟨rest, hrun⟩ := of_bodyAt hrun
+  rw [Leap.Host.Twin.Body.Kernel.parse.recheck_run.eq_body] at hrun
+  obtain ⟨⟨found, store, progress⟩, mid, hloop, hout⟩ := body_bind_ok hrun
+  obtain ⟨hout, _⟩ := body_lift_ok hout
+  change Result.ok ((found, store), progress) = _ at hout
+  cases Result.ok_injective hout
+  let spec := fun (_ : Unit)
+    (args : parse.RecheckState × term.Terms × nbe.Store × parse.Batch × Usize ×
+      term.TermsCheckpoint × parse.Progress × Usize) (cursor : Cursor pureSignature)
+    (out : Option (Usize × error_ast.Error error.Diagnostic) × nbe.Store × parse.Progress)
+    (_ : Cursor pureSignature) =>
+    args.2.2.2.1 = state.batch →
+    TermsPhysOK args.2.1 → TermNamesIn args.2.1 state.batch.env.names →
+    TermsForkEq args.2.1 s₀.t →
+    StorePhysOK args.2.2.1 args.2.1.scope state.batch.env.names →
+    StorePoolEntryOK s₀ g.rows args.2.2.1 →
+    term.Terms.checkpoint args.2.1 = .ok args.2.2.2.2.2.1 →
+    AllReplies (LegalReply pureSessionProgram.closures o) cursor →
+    StorePhysOK out.2.1 s₀.t.scope state.batch.env.names ∧ StorePoolEntryOK s₀ g.rows out.2.1 ∧
+      ∀ idx err, out.1 = some (idx, err) → ErrorPhysOK err state.batch.env.names
+  suffices h : spec () (state, state.terms, state.store, state.batch, state.before, state.base, prog, 0#usize)
+      q (oerr, st', prog') mid by
+    exact h rfl ht hn htEq hst hpool hcp hq
+  rw [Leap.Host.Twin.Body.Kernel.parse.recheck_run_loop.eq_body] at hloop
+  refine Body.mutual_spec (spec := spec) _ ?_ () _ _ _ _ hloop
+  intro _ args calls ih start out tail run
+  rcases args with ⟨reader, t, st, batch, before, cp, p, idx⟩
+  intro hbatch tOK tNames tEq stOK stPool tcp hlegal
+  change batch = state.batch at hbatch
+  subst batch
+  dsimp only at run
+  by_cases inside : idx < before
+  · replace run := (evalWith_dite_pos inside).symm.trans run
+    obtain ⟨already, _, run⟩ := bind_lift_ok run
+    obtain ⟨step, cursor, hstep, run⟩ := MBody.evalWith_bind_ok run
+    cases already with
+    | true =>
+      replace hstep := (evalWith_dite_pos rfl).symm.trans hstep
+      obtain ⟨hvalue, hcur⟩ := MBody.evalWith_lift_ok hstep
+      cases Result.ok_injective hvalue
+      subst cursor
+      obtain ⟨_, _, run⟩ := bind_lift_ok run
+      exact ih () _ _ _ _ (MBody.evalWith_call_ok run) rfl tOK tNames tEq stOK stPool tcp hlegal
+    | false =>
+      replace hstep := (evalWith_dite_neg Bool.false_ne_true).symm.trans hstep
+      obtain ⟨jobsVec, hjobsVec, hstep⟩ := bind_lift_ok hstep
+      obtain ⟨job, hjob, hstep⟩ := bind_lift_ok hstep
+      obtain ⟨ev, hev, hstep⟩ := bind_lift_ok hstep
+      have hjv : jobsVec = state.batch.jobs := (Result.ok_injective hjobsVec).symm
+      have hev' : ev = state.batch.env := (Result.ok_injective hev).symm
+      subst jobsVec ev
+      obtain ⟨⟨⟨terms', store', result⟩, budget'⟩, afterCheck, hcheck, hstep⟩ := bind_body_ok hstep
+      obtain ⟨_, hcur⟩ := body_prefix _ _ hcheck
+      have hnextLegal : AllReplies (LegalReply pureSessionProgram.closures o) afterCheck :=
+        allReplies_suffix (hcur ▸ hlegal)
+      have jobIn : job ∈ state.batch.jobs.val := by
+        change Slice.index_usize (alloc.sync.Arc.deref state.batch.jobs).slice idx = .ok job at hjob
+        exact List.mem_of_getElem? (index_slice hjob)
+      obtain ⟨hctx, hdecl, hty, hval⟩ := hjobs job jobIn
+      have hlen : termLen t.scope = termLen state.terms.scope :=
+        tEq.1.2.2.1.trans htEq.1.2.2.1.symm
+      obtain ⟨termsOK, termsNames, _, storeOK, storePool, final, fail⟩ :=
+        check_one_phys_frameP hrep (hjobsSub job jobIn) tOK tNames tEq hrows hen hkeys hsnap
+          stOK stPool hctx tcp ⟨hdecl, hlen ▸ hty⟩
+          (fun v hv => hlen ▸ hval v hv) hlegal (bodyAt_of hcheck)
+      cases result with
+      | Ok u =>
+        cases u
+        obtain ⟨nextEq, nextCP, _⟩ := final rfl
+        obtain ⟨hvalue, hcur⟩ := MBody.evalWith_lift_ok hstep
+        cases Result.ok_injective hvalue
+        subst cursor
+        obtain ⟨_, _, run⟩ := bind_lift_ok run
+        have hnext := nextEq.trans tEq
+        exact ih () _ _ _ _ (MBody.evalWith_call_ok run) rfl termsOK termsNames hnext
+          (storePhys_at_fork storeOK hnext) storePool nextCP hnextLegal
+      | Err e =>
+        obtain ⟨hvalue, _⟩ := MBody.evalWith_lift_ok hstep
+        cases Result.ok_injective hvalue
+        obtain ⟨hvalue, _⟩ := MBody.evalWith_lift_ok run
+        cases Result.ok_injective hvalue
+        refine ⟨storeOK, storePool, ?_⟩
+        intro j err herr
+        cases Option.some.inj herr
+        exact fail e rfl
+  · replace run := (evalWith_dite_neg inside).symm.trans run
+    obtain ⟨hv, _⟩ := MBody.evalWith_lift_ok run
+    cases Result.ok_injective hv
+    exact ⟨storePhys_at_source stOK tEq, stPool, by simp⟩
 /-- frame §4, plan §4 row 5: A recheck consumes connected replies, including the closure run supplied by `ReplyOK.catchOk`. -/
 theorem recheck_phys_frameP
     {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
@@ -558,6 +967,285 @@ theorem dispatch_batch_phys_frameP
     (∀ err, r = .Err err →
       IndFailCore s₀ k g ctr { s' with transaction_failed := false }) := by
   sorry
+private theorem retireArena_fields {α : Type} {a a' : verified_arena.Arena α}
+    {lease : verified_arena.ArenaLease}
+    (h : verified_arena.Arena.retire a lease = .ok a') :
+    a' = { a with leases := a.leases.wrapping_sub 1#usize } := by
+  unfold verified_arena.Arena.retire at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨n, hn, h⟩ := bind_eq_ok h
+  change Result.ok (a.leases.wrapping_sub 1#usize) = .ok n at hn
+  cases Result.ok_injective hn
+  exact (Result.ok_injective h).symm
+
+private theorem retireInterner_fields {K V : Type} {h : core.hash.Hash K} {e : core.cmp.Eq K}
+    {s : storage.StableHash K} {c : core.clone.Clone K} {m m' : verified_interner.Interner K V}
+    {lease : verified_interner.InternerLease}
+    (run : verified_interner.Interner.retire h e s c m lease = .ok m') :
+    m' = { m with leases := m.leases.wrapping_sub 1#usize } := by
+  unfold verified_interner.Interner.retire at run
+  obtain ⟨_, _, run⟩ := bind_eq_ok run
+  obtain ⟨n, hn, run⟩ := bind_eq_ok run
+  change Result.ok (m.leases.wrapping_sub 1#usize) = .ok n at hn
+  cases Result.ok_injective hn
+  exact (Result.ok_injective run).symm
+
+private theorem BatchActiveP.retire_store
+    {s₀ s : parse.Input} {k : Model.K} {g : RepGhost} {ctr n : Nat} {batch : parse.Batch}
+    {t' : term.Terms} {lease : term.TermsLease} {stores : alloc.vec.Vec nbe.Store}
+    {large : Bool}
+    (h : BatchActiveP s₀ k g ctr batch s (n + 1))
+    (hretire : term.Terms.retire s.t lease = .ok t')
+    (hpool : ∀ st ∈ stores.val, StorePoolEntryOK s₀ g.rows st ∧ StorePhysOK st s₀.t.scope s₀.env.names) :
+    BatchActiveP s₀ k g ctr batch
+      { s with t := t', stores := stores, large_checking_release := s.large_checking_release || large } n := by
+  obtain ⟨ht, hn, hscope, _, _⟩ := terms_retire_phys_frame h.1.termsPhys h.1.termNames hretire
+  unfold term.Terms.retire at hretire
+  obtain ⟨scope', hscope', hretire⟩ := bind_eq_ok hretire
+  obtain ⟨u', hu', hretire⟩ := bind_eq_ok hretire
+  cases Result.ok_injective hretire
+  unfold scope_backend.Storage.retire at hscope'
+  obtain ⟨packed, hp, hscope'⟩ := bind_eq_ok hscope'
+  obtain ⟨extra, he, hscope'⟩ := bind_eq_ok hscope'
+  obtain ⟨args, ha, hscope'⟩ := bind_eq_ok hscope'
+  obtain ⟨wide, hw, hscope'⟩ := bind_eq_ok hscope'
+  obtain ⟨nats, hnat, hscope'⟩ := bind_eq_ok hscope'
+  obtain ⟨strs, hstr, hscope'⟩ := bind_eq_ok hscope'
+  obtain ⟨free, hf, hscope'⟩ := bind_eq_ok hscope'
+  obtain ⟨hints, hh, hscope'⟩ := bind_eq_ok hscope'
+  cases Result.ok_injective hscope'
+  unfold scope_backend.TermHints.retire at hh
+  obtain ⟨heads, hheads, hprev⟩ := bind_eq_ok hh
+  obtain ⟨previous, hprevious, hh'⟩ := bind_eq_ok hprev
+  cases Result.ok_injective hh'
+  unfold term.Universes.retire at hu'
+  obtain ⟨levels, hl, hu'⟩ := bind_eq_ok hu'
+  obtain ⟨map, hm, hu'⟩ := bind_eq_ok hu'
+  cases Result.ok_injective hu'
+  have := retireArena_fields hp
+  have := retireArena_fields he
+  have := retireArena_fields ha
+  have := retireArena_fields hw
+  have := retireArena_fields hnat
+  have := retireArena_fields hstr
+  have := retireArena_fields hf
+  have := retireInterner_fields hheads
+  have := retireInterner_fields hprevious
+  have := retireArena_fields hl
+  have := retireInterner_fields hm
+  subst packed extra args wide nats strs free heads previous levels map
+  have decrement (u : Usize) (hu : u.val = n + 1) :
+      (u.wrapping_sub 1#usize).val = n := by
+    have le : (1#usize).val ≤ u.val := by
+      change 1 ≤ u.val
+      rw [hu]
+      omega
+    have eq := Leap.Refinement.Models.uscalar_wrapping_sub_val u (1#usize) le
+    rw [hu] at eq
+    exact eq
+  have leases := h.1.termLeases
+  obtain ⟨np, ne, na, nw, nn, ns, nf, nh, nprev, nl, nm⟩ := leases
+  refine ⟨?_, hscope.trans h.2⟩
+  exact { h.1 with
+    termsPhys := ht
+    termNames := hn
+    termsEq := h.1.termsEq
+    envHandles := h.1.envHandles
+    unpacked := h.1.unpacked
+    termLeases := ⟨decrement _ np, decrement _ ne, decrement _ na, decrement _ nw,
+      decrement _ nn, decrement _ ns, decrement _ nf, decrement _ nh, decrement _ nprev,
+      decrement _ nl, decrement _ nm⟩
+    freshBase := h.1.freshBase
+    freeTailEmpty := h.1.freeTailEmpty
+    pool := hpool
+    untouched := h.1.untouched }
+
+private theorem settle_worker_outcomeP {o : Option InputId} {s₀ : parse.Input} {rows : U32 → Option env.Decl}
+    {batch : parse.Batch}
+    {received : Option ((core.result.Result Unit (Usize × error_ast.Error error.Diagnostic)) ×
+      nbe.Store × Bool × Bool × alloc.vec.Vec (Usize × Usize))}
+    {failure : Option (Usize × error_ast.Error error.Diagnostic)}
+    {mstore : Option nbe.Store} {largeRel lost : Bool}
+    {covered : alloc.vec.Vec (Usize × Usize)}
+    (hrec : ∀ outcome, received = some outcome → WorkerOutcomeOKP o s₀ rows batch outcome)
+    (hcall : parse.settle_worker_outcome received =
+      .ok (failure, mstore, largeRel, lost, covered)) :
+    (∀ st, mstore = some st → StorePhysOK st s₀.t.scope batch.env.names ∧
+      StorePoolEntryOK s₀ rows st) ∧
+    CoveredJobsCheckedP o s₀ rows batch.env batch.jobs.val batch.order.val covered.val ∧
+    (∀ idx err, failure = some (idx, err) → ErrorPhysOK err batch.env.names) := by
+  unfold parse.settle_worker_outcome at hcall
+  cases received with
+  | none =>
+    obtain ⟨err, herr, hcall⟩ := bind_eq_ok hcall
+    cases Result.ok_injective hcall
+    refine ⟨by simp, by simp [CoveredJobsCheckedP, alloc.vec.Vec.new], ?_⟩
+    intro idx e hf
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hf)
+    have hnone : errorStorage err = none := error_str_fact s₀.t herr
+    simp [ErrorPhysOK, hnone]
+  | some outcome =>
+    have hok := hrec outcome rfl
+    rcases outcome with ⟨r, st, large, panicked, cov⟩
+    rcases hok with ⟨hphys, hpool, hcov, herr⟩
+    cases r with
+    | Ok value =>
+      change Std.bind (Result.ok (none : Option (Usize × error_ast.Error error.Diagnostic)))
+        (fun o => Result.ok (o, some st, large, panicked, cov)) = _ at hcall
+      simp only [bind_ok] at hcall
+      cases Result.ok_injective hcall
+      exact ⟨fun _ h => Option.some.inj h ▸ ⟨hphys, hpool⟩, hcov, by simp⟩
+    | Err failure =>
+      change Std.bind (Result.ok (some failure))
+        (fun o => Result.ok (o, some st, large, panicked, cov)) = _ at hcall
+      simp only [bind_ok] at hcall
+      cases Result.ok_injective hcall
+      refine ⟨fun _ h => Option.some.inj h ▸ ⟨hphys, hpool⟩, hcov, ?_⟩
+      intro idx err hf
+      exact herr idx err (congrArg core.result.Result.Err (Option.some.inj hf))
+
+
+private theorem waitOutcomeP {owner : Option InputId} {before after : ReplyState}
+    {handle : WorkHandle} {ret : PureSite.Reply .handleWait} {ticket : Nat}
+    {received : Option WorkOutcome} {s₀ : parse.Input} {rows : U32 → Option env.Decl} {batch : parse.Batch}
+    (hreply : ReplyOK pureSessionProgram.closures owner before
+      ⟨.handleWait, handle, ret, ticket⟩ after)
+    (hreg : ∀ work, (handle, work) ∈ before.handles → WorkRunsOK owner s₀ rows batch work)
+    (hreceived : core.result.Result.ok ret = .ok received) :
+    (∀ out, received = some out → WorkerOutcomeOKP owner s₀ rows batch out) ∧
+    ∀ p ∈ after.handles, p ∈ before.handles := by
+  cases hreply with
+  | waitLost perm =>
+    have hnone : none = received := Result.ok_injective hreceived
+    subst received
+    exact ⟨by simp, fun p hp => perm.symm.subset (List.mem_cons_of_mem _ hp)⟩
+  | waitOk perm hq hrun =>
+    cases Result.ok_injective hreceived
+    refine ⟨?_, fun p hp => perm.symm.subset (List.mem_cons_of_mem _ hp)⟩
+    intro out hout
+    cases hout
+    exact hreg _ (perm.symm.subset List.mem_cons_self) _ _ _ _ _ rfl hq hrun
+
+private def settledPool (s : parse.Input) : Option nbe.Store → Result (alloc.vec.Vec nbe.Store)
+  | none => Result.ok s.stores
+  | some st => s.stores.push st
+
+private theorem pool_settle_push {s₀ s : parse.Input} {batch : parse.Batch} {k : Model.K}
+    {g : RepGhost} {ctr leases : Nat} {mstore : Option nbe.Store}
+    {stores : alloc.vec.Vec nbe.Store}
+    (hact : BatchActive s₀ k g ctr batch s leases)
+    (hmstore : ∀ st, mstore = some st → StorePhysOK st s₀.t.scope batch.env.names ∧
+      StorePoolEntryOK s₀ g.rows st)
+    (hrun : settledPool s mstore = Result.ok stores) :
+    ∀ st ∈ stores.val, StorePoolEntryOK s₀ g.rows st ∧ StorePhysOK st s₀.t.scope s₀.env.names := by
+  cases mstore with
+  | none =>
+    cases Result.ok_injective hrun
+    exact hact.pool
+  | some st =>
+    have hval := Layered.Check.vec_push_val hrun
+    intro v hmem
+    rw [hval, List.mem_append] at hmem
+    rcases hmem with hmem | hmem
+    · exact hact.pool v hmem
+    · obtain rfl := List.mem_singleton.mp hmem
+      obtain ⟨hphys, hpool⟩ := hmstore v rfl
+      have h₀ := hact.preRep.2.2.1.core
+      exact ⟨hpool, storePhysOK_mono h₀.terms.store.terms.store h₀.terms.store.terms.store
+        hact.batchEnvKeys.tables.1 h₀.keys.tables.1 hphys (Layered.Check.TermsPrefix.refl _)
+        ⟨by rw [hact.batchEnvSnap.2.2.1], by rw [hact.batchEnvSnap.2.2.2]⟩⟩
+
+private theorem keep_earliest_phys {old new : Option (Usize × error_ast.Error error.Diagnostic)}
+    {ix : Usize} {err : error_ast.Error error.Diagnostic}
+    {names : verified_arena.Arena (alloc.sync.Arc Str)}
+    (hOld : ∀ i e, old = some (i, e) → ErrorPhysOK e names)
+    (hNew : ErrorPhysOK err names)
+    (hrun : parse.keep_earliest old (ix, err) = .ok new) :
+    ∀ i e, new = some (i, e) → ErrorPhysOK e names := by
+  unfold parse.keep_earliest at hrun
+  cases old with
+  | none =>
+    simp only [core.option.Option.as_ref, core.option.Option.is_none_or, uncurry_apply_pair,
+      bind_ok, ↓reduceIte] at hrun
+    cases Result.ok_injective hrun
+    intro i e he
+    cases Option.some.inj he
+    exact hNew
+  | some old =>
+    rcases old with ⟨atOld, oldErr⟩
+    simp only [core.option.Option.as_ref, core.option.Option.is_none_or, uncurry_apply_pair,
+      parse.keep_earliest.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PairUsizeErrorDiagnosticBool.call_once,
+      bind_ok] at hrun
+    by_cases earlier : ix < atOld
+    · simp only [earlier, decide_true, ↓reduceIte] at hrun
+      cases Result.ok_injective hrun
+      intro i e he
+      cases Option.some.inj he
+      exact hNew
+    · simp only [earlier, decide_false, Bool.false_eq_true, ↓reduceIte] at hrun
+      cases Result.ok_injective hrun
+      exact hOld
+
+private theorem coverage_or_prior {o : Option InputId} {s₀ : parse.Input} {rows : U32 → Option env.Decl}
+    {batch : parse.Batch} {seen seen' : Slice Bool} {seg : Slice (Usize × Usize)} {count : Option Usize}
+    (hseen : ∀ (i : Nat) job, seen.val[i]? = some true → batch.jobs.val[i]? = some job →
+      JobCheckedOKP o s₀ rows batch.env job)
+    (hcov : CoveredJobsCheckedP o s₀ rows batch.env batch.jobs.val batch.order.val seg.val)
+    (hcall : parse.covered_indices (alloc.vec.Vec.deref (alloc.sync.Arc.deref batch.order)) seg seen =
+      .ok (count, seen')) :
+    seen'.val.length = seen.val.length ∧
+      ∀ (i : Nat) job, seen'.val[i]? = some true → batch.jobs.val[i]? = some job →
+        JobCheckedOKP o s₀ rows batch.env job := by
+  obtain ⟨hlen, hmarks⟩ := covered_indices_sound hcall
+  refine ⟨hlen, ?_⟩
+  intro i job hs hj
+  rcases hmarks i hs with hold | ⟨range, hmem, pos, ix, hlo, hhi, horig, heq⟩
+  · exact hseen i job hold hj
+  · obtain ⟨j, target, hj', hjob, checked⟩ := hcov range hmem pos hlo hhi
+    have horig' : batch.order.val[pos]? = some ix := by
+      rwa [Layered.Check.vec_deref_val] at horig
+    have same : j = ix := Option.some.inj (hj'.symm.trans horig')
+    subst j
+    rw [heq, hj] at hjob
+    cases Option.some.inj hjob
+    exact checked
+
+private abbrev FailureSlot := Option (Usize × error_ast.Error error.Diagnostic)
+
+private def FailureSlotOK (names : verified_arena.Arena (alloc.sync.Arc Str)) (x : FailureSlot) : Prop :=
+  ∀ idx err, x = some (idx, err) → ErrorPhysOK err names
+
+private theorem settleErrors_phys {names : verified_arena.Arena (alloc.sync.Arc Str)}
+    {failure earliest panic earliest' panic' : FailureSlot} {lost : Bool}
+    (hf : FailureSlotOK names failure) (he : FailureSlotOK names earliest)
+    (hp : FailureSlotOK names panic)
+    (hrun : (match failure with
+      | none => Result.ok (earliest, panic)
+      | some found => do
+        let (old, back) ←
+          if lost then Result.ok (panic, fun slot => (earliest, slot))
+          else Result.ok (earliest, fun slot => (slot, panic))
+        let new ← parse.keep_earliest old found
+        Result.ok (back new)) = .ok (earliest', panic')) :
+    FailureSlotOK names earliest' ∧ FailureSlotOK names panic' := by
+  cases failure with
+  | none =>
+    cases Result.ok_injective hrun
+    exact ⟨he, hp⟩
+  | some error =>
+    rcases error with ⟨idx, err⟩
+    cases lost
+    · change Std.bind (Result.ok (earliest, fun slot : FailureSlot => (slot, panic))) _ = _ at hrun
+      rw [bind_ok] at hrun
+      obtain ⟨new, hnew, hout⟩ := bind_eq_ok hrun
+      cases Result.ok_injective hout
+      exact ⟨keep_earliest_phys he (hf idx err rfl) hnew, hp⟩
+    · change Std.bind (Result.ok (panic, fun slot : FailureSlot => (earliest, slot))) _ = _ at hrun
+      rw [bind_ok] at hrun
+      obtain ⟨new, hnew, hout⟩ := bind_eq_ok hrun
+      cases Result.ok_injective hout
+      exact ⟨he, keep_earliest_phys hp (hf idx err rfl) hnew⟩
+
 /-- frame §4, plan §4 row 5: Joining abandoned work preserves the frame using the outcomes of its recorded handles. -/
 theorem join_abandoned_frameP
     {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
@@ -572,7 +1260,79 @@ theorem join_abandoned_frameP
     (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.join_abandoned s dispatched) used rest s') :
     BatchActiveP s₀ k g ctr batch s' 0 := by
-  sorry
+  rw [Leap.Host.Twin.Body.Kernel.parse.Input.join_abandoned.eq_body] at hrun
+  obtain ⟨iter, hiter, hrun⟩ := BodyRun.lift_bind hrun
+  have heq : iter = dispatched := (Result.ok_injective hiter).symm
+  subst iter
+  let spec := fun (_ : Unit) (args : alloc.vec.into_iter.IntoIter parse.Dispatched × parse.Input)
+      (cursor : Cursor pureSignature) (out : parse.Input) (tail : Cursor pureSignature) =>
+    ∃ consumed, cursor = consumed ++ tail ∧
+      ∀ σ σ', SimpleReplies pureSessionProgram.closures o σ consumed σ' →
+        BatchActiveP s₀ k g ctr batch args.2 args.1.val.length →
+        (∀ d ∈ args.1.val, ∀ work, (d.handle, work) ∈ σ.handles → WorkRunsOK o s₀ g.rows batch work) →
+        BatchActiveP s₀ k g ctr batch out 0
+  suffices known : spec () (dispatched, s) (used ++ rest) s' rest by
+    obtain ⟨consumed, hcur, post⟩ := known
+    have hu := List.append_cancel_right hcur
+    subst consumed
+    exact post σ σ' hq hact hreg
+  erw [Leap.Host.Twin.Body.Kernel.parse.Input.join_abandoned_loop.eq_body] at hrun
+  refine Body.mutual_spec (spec := spec) _ ?_ () _ _ _ _ hrun
+  intro _ args calls ih start out tail run
+  rcases args with ⟨it, inp⟩
+  dsimp only at run
+  obtain ⟨⟨item, it'⟩, hnext, run⟩ := bind_lift_ok run
+  unfold alloc.vec.into_iter.IteratorIntoIter.next at hnext
+  split at hnext
+  · rename_i hnil
+    cases Result.ok_injective hnext
+    obtain ⟨heq, hcur⟩ := MBody.evalWith_lift_ok run
+    cases Result.ok_injective heq
+    refine ⟨[], by simpa using hcur.symm, ?_⟩
+    intro σ σ' _ hact _
+    simpa [hnil] using hact
+  · rename_i d ds hcons
+    cases Result.ok_injective hnext
+    obtain ⟨ret, mid, hread, run⟩ := bind_body_ok run
+    obtain ⟨ticket, hcur⟩ := body_read_ok hread
+    obtain ⟨received, hrecv, run⟩ := bind_lift_ok run
+    obtain ⟨t, hretire, run⟩ := bind_lift_ok run
+    obtain ⟨⟨failure, mstore, large, lost, segments⟩, houtcome, run⟩ := bind_lift_ok run
+    have hnextLen : ds.length + 1 = it.val.length := by simp [hcons]
+    cases mstore with
+    | none =>
+      obtain ⟨usedNext, hnextCur, next⟩ := ih () _ _ _ _ (MBody.evalWith_call_ok run)
+      simp only [alloc.vec.Vec.from_val] at next
+      refine ⟨⟨.handleWait, d.handle, ret, ticket⟩ :: usedNext,
+        by rw [hcur, hnextCur]; rfl, ?_⟩
+      intro σ σ' hq hact hreg
+      cases hq with
+      | cons hreply htail =>
+        have hd : d ∈ it.val := hcons ▸ List.mem_cons_self
+        obtain ⟨_, hsub⟩ := waitOutcomeP hreply (hreg d hd) hrecv
+        have hact' := BatchActiveP.retire_store (large := large)
+          (hnextLen.symm ▸ hact) hretire hact.1.pool
+        apply next _ _ htail hact'
+        intro worker hw work hwork
+        exact hreg worker (hcons ▸ List.mem_cons_of_mem _ hw) work (hsub _ hwork)
+    | some store =>
+      obtain ⟨pool, hpool, run⟩ := bind_lift_ok run
+      obtain ⟨usedNext, hnextCur, next⟩ := ih () _ _ _ _ (MBody.evalWith_call_ok run)
+      simp only [alloc.vec.Vec.from_val] at next
+      refine ⟨⟨.handleWait, d.handle, ret, ticket⟩ :: usedNext,
+        by rw [hcur, hnextCur]; rfl, ?_⟩
+      intro σ σ' hq hact hreg
+      cases hq with
+      | cons hreply htail =>
+        have hd : d ∈ it.val := hcons ▸ List.mem_cons_self
+        obtain ⟨hrecd, hsub⟩ := waitOutcomeP hreply (hreg d hd) hrecv
+        obtain ⟨hstore, _, _⟩ := settle_worker_outcomeP hrecd houtcome
+        have hpool' := pool_settle_push (mstore := some store) hact.1 hstore hpool
+        have hact' := BatchActiveP.retire_store (large := large)
+          (hnextLen.symm ▸ hact) hretire hpool'
+        apply next _ _ htail hact'
+        intro worker hw work hwork
+        exact hreg worker (hcons ▸ List.mem_cons_of_mem _ hw) work (hsub _ hwork)
 /-- rep §4, frame §4, plan §4 row 5: The settlement loop preserves the physical frame and coverage as `ReplyOK.waitOk` supplies recorded worker outcomes. -/
 theorem settle_batch_loop_phys_and_coverageP
     {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
@@ -603,7 +1363,90 @@ theorem settle_batch_loop_phys_and_coverageP
       JobCheckedOKP o s₀ g.rows batch.env job) ∧
     (∀ idx err, earliest' = some (idx, err) → ErrorPhysOK err batch.env.names) ∧
     (∀ idx err, panic1' = some (idx, err) → ErrorPhysOK err batch.env.names) := by
-  sorry
+  let spec := fun (_ : Unit)
+    (args : alloc.vec.into_iter.IntoIter parse.Dispatched × parse.Input × parse.Batch ×
+      alloc.vec.Vec Bool × Usize × Bool × FailureSlot × FailureSlot)
+    (cursor : Cursor pureSignature)
+    (out : parse.Input × alloc.vec.Vec Bool × Usize × Bool × FailureSlot × FailureSlot)
+    (tail : Cursor pureSignature) =>
+    ∃ consumed, cursor = consumed ++ tail ∧
+      ∀ σ σ', SimpleReplies pureSessionProgram.closures o σ consumed σ' →
+        BatchActiveP s₀ k g ctr args.2.2.1 args.2.1 args.1.val.length →
+        args.2.2.2.1.val.length = args.2.2.1.jobs.val.length →
+        (∀ (i : Nat) job, args.2.2.2.1.val[i]? = some true → args.2.2.1.jobs.val[i]? = some job →
+          JobCheckedOKP o s₀ g.rows args.2.2.1.env job) →
+        FailureSlotOK args.2.2.1.env.names args.2.2.2.2.2.2.1 →
+        FailureSlotOK args.2.2.1.env.names args.2.2.2.2.2.2.2 →
+        (∀ d ∈ args.1.val, ∀ work, (d.handle, work) ∈ σ.handles → WorkRunsOK o s₀ g.rows args.2.2.1 work) →
+        BatchActiveP s₀ k g ctr args.2.2.1 out.1 0 ∧
+          out.2.1.val.length = args.2.2.1.jobs.val.length ∧
+          (∀ (i : Nat) job, out.2.1.val[i]? = some true → args.2.2.1.jobs.val[i]? = some job →
+            JobCheckedOKP o s₀ g.rows args.2.2.1.env job) ∧
+          FailureSlotOK args.2.2.1.env.names out.2.2.2.2.1 ∧
+          FailureSlotOK args.2.2.1.env.names out.2.2.2.2.2
+  suffices known : spec () (iter, s, batch, seen, covCount, covOk, earliest, panic1)
+      (used ++ rest) (s', seen', covCount', covOk', earliest', panic1') rest by
+    obtain ⟨consumed, hcur, post⟩ := known
+    have hu := List.append_cancel_right hcur
+    subst consumed
+    exact post σ σ' hq hact hseenLen hseen hfailErr.1 hfailErr.2 hreg
+  rw [Leap.Host.Twin.Body.Kernel.parse.Input.settle_batch_loop.eq_body] at hrun
+  refine Body.mutual_spec (spec := spec) _ ?_ () _ _ _ _ hrun
+  intro _ args calls ih start out tail run
+  rcases args with ⟨it, inp, b, flags, count, cov, ear, pan⟩
+  dsimp only at run
+  obtain ⟨⟨item, it'⟩, hnext, run⟩ := bind_lift_ok run
+  unfold alloc.vec.into_iter.IteratorIntoIter.next at hnext
+  split at hnext
+  · rename_i hnil
+    cases Result.ok_injective hnext
+    obtain ⟨heq, hcur⟩ := MBody.evalWith_lift_ok run
+    cases Result.ok_injective heq
+    refine ⟨[], by simpa using hcur.symm, ?_⟩
+    intro σ σ' _ hact hlen hseen he hp _
+    simpa [hnil] using And.intro hact (And.intro hlen (And.intro hseen (And.intro he hp)))
+  · rename_i d ds hcons
+    cases Result.ok_injective hnext
+    obtain ⟨ret, mid, hread, run⟩ := bind_body_ok run
+    obtain ⟨ticket, hcur⟩ := body_read_ok hread
+    obtain ⟨received, hrecv, run⟩ := bind_lift_ok run
+    obtain ⟨t, hretire, run⟩ := bind_lift_ok run
+    obtain ⟨⟨failure, mstore, large, lost, segments⟩, houtcome, run⟩ := bind_lift_ok run
+    obtain ⟨pool, hpool, run⟩ := bind_lift_ok run
+    obtain ⟨⟨ear', pan'⟩, herrors, run⟩ := bind_lift_ok run
+    obtain ⟨order, horder, run⟩ := bind_lift_ok run
+    obtain ⟨⟨flagsSlice, back⟩, hflags, run⟩ := bind_lift_ok run
+    obtain ⟨⟨updated, scanned⟩, hscan, run⟩ := bind_lift_ok run
+    have heqOrder : order = b.order := (Result.ok_injective horder).symm
+    subst order
+    change Result.ok (flags.slice, fun s : Slice Bool => ({ slice := s } : alloc.vec.Vec Bool)) =
+      .ok (flagsSlice, back) at hflags
+    cases Result.ok_injective hflags
+    have hnextLen : ds.length + 1 = it.val.length := by simp [hcons]
+    cases updated <;> try (obtain ⟨_, _, run⟩ := bind_lift_ok run)
+    all_goals
+      obtain ⟨usedNext, hnextCur, next⟩ := ih () _ _ _ _ (MBody.evalWith_call_ok run)
+      simp only [alloc.vec.Vec.from_val] at next
+      refine ⟨⟨.handleWait, d.handle, ret, ticket⟩ :: usedNext,
+        by rw [hcur, hnextCur]; rfl, ?_⟩
+      intro σ σ' hq hact hseenLen hseen he hp hreg
+      cases hq with
+      | cons hreply htail =>
+        have hd : d ∈ it.val := hcons ▸ List.mem_cons_self
+        obtain ⟨hrecd, hsub⟩ := waitOutcomeP hreply (hreg d hd) hrecv
+        obtain ⟨hstore, hchecked, hfailed⟩ := settle_worker_outcomeP hrecd houtcome
+        have hpool' := pool_settle_push (mstore := mstore) hact.1 hstore hpool
+        have hact' := BatchActiveP.retire_store (large := large)
+          (hnextLen.symm ▸ hact) hretire hpool'
+        have hsegments : CoveredJobsCheckedP o s₀ g.rows b.env b.jobs.val b.order.val segments.deref.val := by
+          rw [Layered.Check.vec_deref_val]
+          exact hchecked
+        obtain ⟨hnscan, hcheck⟩ := coverage_or_prior hseen hsegments hscan
+        obtain ⟨he', hp'⟩ := settleErrors_phys hfailed he hp herrors
+        apply next _ _ htail hact' (hnscan.trans hseenLen) hcheck he' hp'
+        intro worker hw work hwork
+        apply hreg worker (hcons ▸ List.mem_cons_of_mem _ hw) work
+        exact hsub _ hwork
 /-- frame §4, plan §4 row 5: Settle the batch while preserving the physical frame under connected replies. -/
 theorem settle_batch_phys_frameP
     {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
@@ -622,6 +1465,36 @@ theorem settle_batch_phys_frameP
     s'.transaction_failed = true ∧
     IndFailCore s₀ k g ctr { s' with transaction_failed := false } := by
   sorry
+local notation "settleMapError" =>
+  Leap.Host.Twin.Body.Kernel.core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1.i355998548.LeapRefinement.Host.Twin.Bodies.L039_0
+
+private theorem settleMapError_err {err : error_ast.Error error.Diagnostic}
+    {t t' : term.Terms} {used rest : Cursor pureSignature}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrun : BodyRun (settleMapError (.Err err) t) used rest (r, t')) :
+    ∃ e, r = .Err e := by
+  rw [Leap.Host.Twin.Body.Kernel.core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1.i355998548.LeapRefinement.Host.Twin.Bodies.L039_0.eq_body] at hrun
+  obtain ⟨⟨mid, b, t1⟩, hfirst, hout⟩ := BodyRun.bind_lift hrun
+  obtain ⟨⟨err', t2⟩, _, hret⟩ := BodyRun.bind_lift hfirst
+  change Result.ok (core.result.Result.Err err', false, t2) = _ at hret
+  cases Result.ok_injective hret
+  change Result.ok (core.result.Result.Err err', t1) = _ at hout
+  exact ⟨err', (Prod.mk.inj (Result.ok_injective hout)).1.symm⟩
+
+private theorem settle_abort {err : error_ast.Error error.Diagnostic}
+    {s out : parse.Input} {batch : parse.Batch}
+    {used rest : Cursor pureSignature}
+    (hrun : BodyRun ((Body.lift (parse.Input.release_batch s batch)).bind fun released =>
+      (settleMapError (.Err err) released.t).bind fun a =>
+        Body.lift (Result.ok (a.1, { released with t := a.2 }))) used rest (.Ok (), out)) :
+    False := by
+  obtain ⟨released, _, hrun⟩ := BodyRun.lift_bind hrun
+  obtain ⟨⟨r, t⟩, hmap, hout⟩ := BodyRun.bind_lift hrun
+  obtain ⟨e, rfl⟩ := settleMapError_err hmap
+  have he : (core.result.Result.Err e : core.result.Result Unit (error_ast.Error error.Diagnostic)) =
+      core.result.Result.Ok () := (Prod.mk.inj (Result.ok_injective hout)).1
+  cases he
+
 /-- rep §4, plan §4 row 5: Successful settlement verifies coverage of every queued job. -/
 theorem settle_batch_coverage_okP
     {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
@@ -637,7 +1510,76 @@ theorem settle_batch_coverage_okP
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.settle_batch s dispatched batch) used rest (.Ok (), s')) :
     ∀ (j : Nat) (job : parse.Job), batch.jobs.val[j]? = some job →
       JobCheckedOKP o s₀ g.rows batch.env job := by
-  sorry
+  rw [Leap.Host.Twin.Body.Kernel.parse.Input.settle_batch.eq_body] at hrun
+  obtain ⟨jobs, hjobs, hrun⟩ := BodyRun.lift_bind hrun
+  obtain ⟨seen, hseen, hrun⟩ := BodyRun.lift_bind hrun
+  obtain ⟨iter, hiter, hrun⟩ := BodyRun.lift_bind hrun
+  obtain ⟨⟨mid, seen', count, cov, earliest, panic⟩, first, last, rfl, hloop, htail⟩ :=
+    BodyRun.bind hrun
+  obtain ⟨_, hqFirst, _⟩ := SimpleReplies.split hq
+  have hj : jobs = batch.jobs := (Result.ok_injective hjobs).symm
+  have hi : iter = dispatched := (Result.ok_injective hiter).symm
+  subst jobs
+  subst iter
+  have hinit := alloc.vec.from_elem_spec core.clone.CloneBool false
+    (alloc.vec.Vec.len (alloc.sync.Arc.deref batch.jobs)) rfl
+  erw [hseen] at hinit
+  obtain ⟨hvalues, _⟩ := (Aeneas.Std.WP.spec_ok seen).mp hinit
+  have hlen₀ : seen.val.length = batch.jobs.val.length := by
+    change seen.val.length = (alloc.sync.Arc.deref batch.jobs).val.length
+    simp [hvalues]
+  obtain ⟨_, hlen, hcovered, _, _⟩ := settle_batch_loop_phys_and_coverageP
+    hact hlen₀ (by simp [hvalues, List.getElem?_replicate])
+      ⟨by simp, by simp⟩ hreg hqFirst hloop
+  have haveSeen : ∀ i job, batch.jobs.val[i]? = some job → seen'.val[i]? = some true →
+      JobCheckedOKP o s₀ g.rows batch.env job :=
+    fun i job hj hs => hcovered i job hs hj
+  cases panic with
+  | some panic =>
+    exact (settle_abort htail).elim
+  | none =>
+    cases earliest with
+    | some failure =>
+      rcases failure with ⟨idx, err⟩
+      change BodyRun (if _ : batch.reordered = true then
+        if _ : idx > 0#usize then _ else _ else _) _ _ _ at htail
+      split at htail
+      · split at htail
+        · obtain ⟨⟨_, _⟩, _, _, _, _, htail⟩ := BodyRun.bind htail
+          obtain ⟨_, _, htail⟩ := BodyRun.lift_bind htail
+          exact (settle_abort htail).elim
+        · exact (settle_abort htail).elim
+      · exact (settle_abort htail).elim
+    | none =>
+      change BodyRun (if _ : cov = true then
+        if _ : count = alloc.vec.Vec.len (alloc.sync.Arc.deref batch.jobs) then _ else _ else _) _ _ _ at htail
+      split at htail
+      · split at htail
+        · obtain ⟨scan, hscan, htail⟩ := BodyRun.lift_bind htail
+          obtain ⟨⟨all, final⟩, hall, htail⟩ := BodyRun.lift_bind htail
+          change BodyRun (if _ : all = true then _ else _) _ _ _ at htail
+          split at htail
+          next tall =>
+            subst all
+            have htrue : ∀ flag ∈ seen'.val, flag = true := by
+              rw [← slice_iter_rest hscan]
+              apply all_true (p0 := ()) (Q := fun flag : Bool => flag = true) slice_pops
+                (pred := parse.Input.settle_batch.closure.Insts.CoreOpsFunctionFnMutTupleShared0BoolBool)
+                (self := scan) (p := ()) (r := final) _ hall rfl
+              intro flag b p hp
+              obtain ⟨he, h⟩ := Prod.mk.inj (Result.ok_injective hp)
+              exact ⟨h.symm, fun h => he.trans h⟩
+            intro idx job hj
+            have hin : idx < seen'.val.length := by rw [hlen]; exact (List.getElem?_eq_some_iff.mp hj).1
+            exact haveSeen idx job hj (by
+              rw [List.getElem?_eq_getElem hin]
+              exact congrArg some (htrue _ (List.getElem_mem hin)))
+          · obtain ⟨_, _, htail⟩ := BodyRun.lift_bind htail
+            exact (settle_abort htail).elim
+        · obtain ⟨_, _, htail⟩ := BodyRun.lift_bind htail
+          exact (settle_abort htail).elim
+      · obtain ⟨_, _, htail⟩ := BodyRun.lift_bind htail
+        exact (settle_abort htail).elim
 /-- rep §4, plan §4 row 5: Successful settlement gives the model checks for the covered jobs. -/
 theorem settle_batch_soundP
     {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
@@ -676,7 +1618,61 @@ theorem check_queued_with_order_simP
     ArenasExtend s s' ∧
     (r = .Ok () → k.FlushOK ∧ ArenasExtend s' s ∧ Rep s' k.flushed g ctr ∧ s'.jobs.val = []) ∧
     (∀ err, r = .Err err → IndFailCore s k g ctr s') := by
-  sorry
+  rw [Leap.Host.Twin.Body.Kernel.parse.Input.check_queued_with_order.eq_body] at hrun
+  obtain ⟨empty, hempty, hrun⟩ := BodyRun.lift_bind hrun
+  cases empty
+  · rw [dite_eq_right Bool.false_ne_true] at hrun
+    erw [Leap.Host.Twin.Body.Kernel.parse.Input.guarded.i1379490956.LeapRefinement.Host.Twin.Bodies.L041_0.eq_body] at hrun
+    obtain ⟨⟨settled, out⟩, hbody, hret⟩ := BodyRun.bind_lift hrun
+    have hret' : Result.ok (settled, { out with transaction_failed := false }) = .ok (r, s') := by
+      simp only [core.mem.replace, hrep.1] at hret
+      exact hret
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hret')
+    erw [Leap.Host.Twin.Body.Kernel.parse.Input.check_queued_with_order.closure.Insts.CoreOpsFunctionFnOnceTupleMut2InputResultTupleErrorDiagnostic.call_once.eq_body]
+      at hbody
+    obtain ⟨⟨dispatched, mid⟩, first, last, rfl, hdispatch, hsettle⟩ := BodyRun.bind hbody
+    obtain ⟨_, hqDispatch, hqSettle⟩ := SimpleReplies.split hq
+    obtain ⟨hext, _, _, hsuccess, hrefuse⟩ := dispatch_batch_phys_frameP hrep hqDispatch hdispatch
+    cases dispatched with
+    | Err err =>
+      obtain ⟨hvalue, _⟩ := BodyRun.lift hsettle
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hvalue)
+      exact ⟨hext, by simp, fun _ _ => hrefuse err rfl⟩
+    | Ok payload =>
+      rcases payload with ⟨workers, batch⟩
+      obtain ⟨hact, hreg⟩ := hsuccess workers batch rfl
+      have register := fun d hd work hw => (hreg d hd).2 work hw
+      obtain ⟨hgrow, _, hfailed⟩ := settle_batch_phys_frameP hact register hqSettle hsettle
+      refine ⟨hgrow, ?_, fun _ _ => hfailed⟩
+      intro h
+      subst settled
+      obtain ⟨hflush, _, hback, hjobs, hrep'⟩ :=
+        settle_batch_soundP hinv hact register hqSettle hsettle
+      exact ⟨hflush, hback, hrep', hjobs⟩
+  · rw [dite_eq_left rfl] at hrun
+    obtain ⟨hvalue, _⟩ := BodyRun.lift hrun
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hvalue)
+    unfold alloc.vec.Vec.is_empty at hempty
+    have hjobs := List.isEmpty_iff.mp (Result.ok_injective hempty)
+    have hchecked := hrep.2.2.2.2.2.2.model.all_checked_of_empty hjobs
+    have he : k.entries.map (fun e => { e with checked := true }) = k.entries := by
+      calc
+        _ = k.entries.map id := List.map_congr_left (fun e he => by
+          have h := hchecked e he
+          cases e with
+          | mk decl rows checked spelled =>
+            change checked = true at h
+            subst checked
+            rfl)
+        _ = _ := List.map_id _
+    have hf : k.flushed = k := by
+      unfold Model.K.flushed
+      rw [he]
+    refine ⟨ArenasExtend.refl _, ?_, by simp⟩
+    intro _
+    refine ⟨?_, ArenasExtend.refl _, hf.symm ▸ hrep, hjobs⟩
+    intro idx e atIdx unchecked
+    exact (Bool.noConfusion (unchecked.symm.trans (hchecked e (List.mem_of_getElem? atIdx))))
 /-- rep §4, plan §4 row 5: Ordered flush starts without handles and consumes connected replies for the worker batch. -/
 theorem flush_with_order_simP
     {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
@@ -697,7 +1693,76 @@ theorem flush_with_order_simP
       (r = .Ok () → k' = k.flushed ∧ g' = g ∧ ArenasExtend s' s ∧
         s'.jobs.val = [] ∧ Rep s' k' g ctr) ∧
       (∀ err, r = .Err err → k' = { k with failed := true } ∧ g'.marks = g.marks ∧ RepFailed s' k' g' ctr) := by
-  sorry
+  rw [Leap.Host.Twin.Body.Kernel.parse.Input.flush_with_order.eq_body] at hrun
+  obtain ⟨ready, hready, hrun⟩ := BodyRun.lift_bind hrun
+  have hrdy : ready = .Ok () := by
+    simp only [parse.transaction.Input.transaction_ready, hrep.1, Bool.false_eq_true,
+      ↓reduceIte] at hready
+    exact (Result.ok_injective hready).symm
+  subst ready
+  obtain ⟨base, _, hrun⟩ := BodyRun.lift_bind hrun
+  obtain ⟨max, _, hrun⟩ := BodyRun.lift_bind hrun
+  obtain ⟨⟨checked, mid⟩, first, last, rfl, hcheck, hfinish⟩ := BodyRun.bind hrun
+  obtain ⟨_, hfirst, _⟩ := SimpleReplies.split hq
+  obtain ⟨hext, hok, herr⟩ := check_queued_with_order_simP hrep hinv hσ hfirst hcheck
+  change BodyRun ((Leap.Host.Twin.Body.Kernel.core.result.Result.and_then.i3263203804.LeapRefinement.Host.Twin.Bodies.L042_0
+    checked mid).bind fun result => Body.lift (parse.transaction.Input.transaction_result mid result)) _ _ _ at hfinish
+  obtain ⟨post, hand, htransaction⟩ := BodyRun.bind_lift hfinish
+  rw [Leap.Host.Twin.Body.Kernel.core.result.Result.and_then.i3263203804.LeapRefinement.Host.Twin.Bodies.L042_0.eq_body] at hand
+  cases checked with
+  | Ok u =>
+    cases u
+    obtain ⟨hflush, hback, hrep', hjobs⟩ := hok rfl
+    have hclique := hrep'.2.2.2.2.2.1.entry.2
+    obtain ⟨⟨result, flag⟩, hpair, hpost⟩ := BodyRun.bind_lift hand
+    change BodyRun ((Leap.Host.Twin.Body.Kernel.parse.Input.flush_with_order.closure.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once
+      mid ()).bind fun result => Body.lift (Result.ok (result, false))) _ _ _ at hpair
+    rw [Leap.Host.Twin.Body.Kernel.parse.Input.flush_with_order.closure.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once.eq_body,
+      Leap.Host.Twin.Body.Kernel.parse.Input.clique_complete.eq_body, hclique] at hpair
+    obtain ⟨value, hvalue, hpair⟩ := BodyRun.lift_bind hpair
+    have hv : value = core.result.Result.Ok () := (Result.ok_injective hvalue).symm
+    subst value
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (BodyRun.lift hpair).1)
+    change Result.ok (core.result.Result.Ok ()) = Result.ok post at hpost
+    have hpost' := (Result.ok_injective hpost).symm
+    subst post
+    have htrans : parse.transaction.Input.transaction_result mid (core.result.Result.Ok ()) =
+        .ok (.Ok (), mid) := by
+      simp [parse.transaction.Input.transaction_result, core.result.Result.is_err, bind_ok]
+    have hout := Result.ok_injective (htrans.symm.trans htransaction)
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj hout
+    exact ⟨k.flushed, g, .flush hrep.2.1 hflush, hext, fun _ => ⟨rfl, rfl, hback, hjobs, hrep'⟩, by simp⟩
+  | Err err =>
+    obtain ⟨⟨result, flag⟩, hpair, hpost⟩ := BodyRun.bind_lift hand
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (BodyRun.lift hpair).1)
+    change Result.ok (core.result.Result.Err err) = Result.ok post at hpost
+    have hpost' := (Result.ok_injective hpost).symm
+    subst post
+    have htrans : parse.transaction.Input.transaction_result mid (core.result.Result.Err err :
+        core.result.Result Unit (error_ast.Error error.Diagnostic)) =
+        .ok (.Err err, { mid with transaction_failed := true }) := by
+      simp [parse.transaction.Input.transaction_result, core.result.Result.is_err, bind_ok]
+    have hout := Result.ok_injective (htrans.symm.trans htransaction)
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj hout
+    obtain ⟨_, _, rows, hphys, hrows, hmarks, hcaches⟩ := herr err rfl
+    let ghost := { g with rows := rows }
+    have hphysical : RepPhysFailed { mid with transaction_failed := true } rows := by
+      cases hphys
+      constructor <;> assumption
+    have hmarks' : RepMarks { mid with transaction_failed := true } { k with failed := true } ghost ctr := by
+      rcases hmarks with ⟨hm, hv, hread, htr, hp, ho, hj, hchain, hnchain, hd, hout, hdesc, hl, hc, hmod⟩
+      refine ⟨hm, ?_, hread, htr, hp, ho, hj, hchain, hnchain, hd, hout, hdesc, hl, hc, ?_⟩
+      · exact hv.congr rfl rfl
+      · exact ⟨hmod.lenEq, hmod.markBounds, hmod.markDesc, hmod.markRows, hmod.markChecked⟩
+    have hforward : RepRowsForward { mid with transaction_failed := true } { k with failed := true } ghost := by
+      intro row hm
+      obtain ⟨key, raw, hrow, hden⟩ := hrows row hm
+      exact ⟨key, raw, hrow, hden.mono (show ArenasExtend mid
+        { mid with transaction_failed := true } from ArenasExtend.refl mid)⟩
+    have hcache : RepCachesFailed { mid with transaction_failed := true } := ⟨hcaches.baseHolder, hcaches.constant⟩
+    refine ⟨_, ghost, .flushRefused, hext, by simp, ?_⟩
+    intro _ _
+    exact ⟨rfl, rfl, rfl, rfl, hphysical, hforward, hmarks', hcache⟩
 
 /-! ### Checkpoint and rollback -/
 
@@ -772,7 +1837,17 @@ theorem rep_rollback_wrong_ownerP
     (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.rollback s cp) q = .ok (.Err err, s')) :
     s' = s := by
-  sorry
+  obtain ⟨rest, hrun⟩ := Leap.Host.PureRun.of_bodyAt hrun
+  rw [Leap.Host.Twin.Body.Kernel.parse.transaction.Input.rollback.eq_body] at hrun
+  obtain ⟨check, hcheck, hrun⟩ := Leap.Host.PureRun.body_bind_lift_ok hrun
+  have hown := (owns_checkpoint_iff hm hcheck).1
+  cases check with
+  | Ok u =>
+    obtain ⟨m, rest, hm', he⟩ := hown.mp (by cases u; rfl)
+    exact (hnot m rest hm' he).elim
+  | Err err₀ =>
+    obtain ⟨hout, _⟩ := Leap.Host.PureRun.body_lift_ok hrun
+    exact (Prod.mk.inj (Result.ok_injective hout)).2.symm
 
 section ReleaseMemory
 
