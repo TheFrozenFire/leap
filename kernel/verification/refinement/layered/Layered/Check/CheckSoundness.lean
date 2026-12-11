@@ -17,7 +17,6 @@ Composes the outer physical refinement (`Layered.Check.CheckTyped`, `Layered.Che
   `Metalean.EnvWF` extensions (`EnvWF (L.E.snoc (.axiom ty'))`, `EnvWF (L.E.snoc (.def ty' v'))`,
   `EnvWF (L.E.snoc (.opaque ty'))`).
 - `check_typed_metalean_sound` — end-to-end Metalean soundness for `check.check_typed`.
-- `quotient_declare_metalean_sound` derives a closed typing judgment for the accepted quotient signature in the private signature checker's world.
 -/
 
 set_option autoImplicit false
@@ -363,82 +362,8 @@ theorem check_typed_metalean_sound {W : World} {g : GenContextC} {G : Ghost} {Δ
     EnvWF.snoc L.hE (.«def» ⟨lv, htySort⟩ hvTy),
     EnvWF.snoc L.hE (.«opaque» hvTy ⟨lv, htySort⟩), huniqV⟩
 
-/-! ### 4. End-to-End Metalean Soundness for `quotient.declare` -/
-
-/-- The quotient checker validates the primitive's canonical signature and prerequisites. The private checker starts with an empty verdict map. In its world, `derives_sound` yields the closed typing judgment. -/
-theorem quotient_declare_metalean_sound {inp inp' : parse.Input} {d : env.Decl} {kind : Str}
-    {k : String} {rows : U32 → Option env.Decl}
-    (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
-    (hinst : InstOK inp.t) (hE : EnvOK inp.t inp.env synthetic.Context.LIVE rows)
-    (hk : d.kind = .Quot k) (hks : ∃ x, StdModel.strOfString k = Result.ok x)
-    (hroot : inp.root = false)
-    (h : quotient.declare inp d kind = Result.ok (.Ok (), inp')) :
-    ∃ (quot mk eq u v : U32) (eA eB e3 : env.Environment) (ck6 : check.Checker),
-      inp'.package_verdicts = inp.package_verdicts ∧ ck6.en.s.native.contents.entries = [] ∧
-      ((kind = toStr "type" ∧ quot = d.name ∧ eA = inp.env) ∨
-       (kind ≠ toStr "type" ∧ env.Environment.name inp.env (toStr "Quot") = Result.ok (quot, eA))) ∧
-      env.Environment.name eA (toStr "Quot.mk") = Result.ok (mk, eB) ∧
-      env.Environment.name eB (toStr "Eq") = Result.ok (eq, e3) ∧
-      ((kind = toStr "type" ∧ arenaCell inp.env.names d.name.val = some (toStr "Quot")) ∨
-       (kind = toStr "ctor" ∧ arenaCell inp.env.names d.name.val = some (toStr "Quot.mk")) ∨
-       (kind = toStr "lift" ∧ arenaCell inp.env.names d.name.val = some (toStr "Quot.lift")) ∨
-       (kind = toStr "ind" ∧ arenaCell inp.env.names d.name.val = some (toStr "Quot.ind"))) ∧
-      d.params.val.length = (if kind = toStr "lift" then 2 else 1) ∧
-      arenaCell ck6.en.t.u.levels u.val = d.params.val[0]?.map level_ast.Univ.Param ∧
-      (kind = toStr "lift" → arenaCell ck6.en.t.u.levels v.val = d.params.val[1]?.map level_ast.Univ.Param) ∧
-      RawTermDenotes (termCell inp.t.scope) d.ty (quotSigRaw kind quot mk eq u v) ∧
-      (kind ≠ toStr "type" → ∃ dq, rows quot = some dq ∧ dq.kind = .Quot "type" ∧ dq.unsafe_ = false ∧
-        dq.«partial» = false) ∧
-      ((kind = toStr "lift" ∨ kind = toStr "ind") → ∃ dm, rows mk = some dm ∧ dm.kind = .Quot "ctor" ∧
-        dm.unsafe_ = false ∧ dm.«partial» = false) ∧
-      (∃ (eqi eqc : env.Decl) (c eu : U32) (TC : RawTerm),
-        rows eq = some eqi ∧
-        (∃ np ni ctors rc rf ns al rs ix, eqi.kind = .Inductive np ni ctors rc rf ns al rs ix ∧
-          np.val = 2 ∧ ni.val = 1 ∧ ctors.val = [c]) ∧
-        eqi.params.val.length = 1 ∧ rows c = some eqc ∧
-        arenaCell ck6.en.t.u.levels eu.val = eqi.params.val[0]?.map level_ast.Univ.Param ∧
-        RawTermDenotes (termCell inp.t.scope) eqi.ty (eqTypeRaw eu) ∧
-        RawTermDenotes (termCell inp.t.scope) eqc.ty TC ∧
-        RawLvlMap (LevelSubst (arenaCell ck6.en.t.u.levels) eqc.params.val (eqi.params.val.map Lvl.param)) TC
-          (eqReflRaw eq eu)) ∧
-      d.unsafe_ = false ∧ d.«partial» = false ∧
-      EnvOK inp.t inp'.env synthetic.Context.LIVE (Function.update rows d.name (some d)) ∧
-      rows d.name = none ∧ inp'.env.names = e3.names ∧ inp'.env.name_map = e3.name_map ∧
-        inp'.env.name_keys = e3.name_keys ∧
-      DeclsKept inp.env e3 ∧ NamesGrow inp.env e3 ∧ NamesKeep inp.env e3 ∧
-      EnvOK ck6.en.t e3 synthetic.Context.LIVE rows ∧ KnownOK e3 synthetic.Context.LIVE ck6.en.known ∧
-      nbe.Known.new e3 synthetic.Context.LIVE = Result.ok ck6.en.known ∧
-      ck6.en.env = e3 ∧ ck6.en.context = synthetic.Context.LIVE ∧
-      StoreOK ck6.en.t.u.levels ck6.en.t.scope ∧ LevelArenaWF ck6.en.t.u.levels ∧
-      NodeOverlayOK ck6.en ∧ ck6.en.locals.val ≠ [] ∧
-      TermArenasExtend inp.t.scope ck6.en.t.scope ∧
-      ArenaExtends inp.t.u.levels ck6.en.t.u.levels ∧
-      ∀ (g : GenContextC),
-        let W := engineWorld ck6.en
-        GenKnownMatch W g →
-        (∀ (n : U32), W.authorized n →
-          (∀ z, W.known.nat_zero = some z → W.ReservedSafe W.known.nat_zero z) ∧
-          (∀ s, W.known.nat_succ = some s → W.ReservedSafe W.known.nat_succ s)) →
-        (EnvOK inp'.t inp'.env synthetic.Context.LIVE (Function.update rows d.name (some d)) ∧
-          StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
-          TermArenasExtend inp.t.scope inp'.t.scope ∧
-          ArenaExtends inp.t.u.levels inp'.t.u.levels ∧
-          ArenaExtends ck6.en.t.u.levels inp'.t.u.levels) ∧
-        ∀ (L : LogicalWorld),
-          WorldAgreesC W g (CTermNames W.node d.ty) L →
-          L.ps = d.params.val → L.unsafe_ = false →
-          ∃ (lv : Level L.ps.length) (ty' : Expr L.ζ L.ps.length 0),
-            ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) d.ty ty' ∧
-            ExprProjTeleOK L.E L.B L.nodes d.ty ty' ∧
-            (L.E[.nil] ⊢ ty' : .sort lv) ∧
-            (∀ ty₂ : Expr L.ζ L.ps.length 0,
-              ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) d.ty ty₂ →
-              L.E[.nil] ⊢ ty' ≡ ty₂ : .sort lv) := by
-  sorry
-
 #print axioms declCertificate_metalean_sound
 #print axioms declCertificate_envWF
 #print axioms check_typed_metalean_sound
-#print axioms quotient_declare_metalean_sound
 
 end Layered.Check

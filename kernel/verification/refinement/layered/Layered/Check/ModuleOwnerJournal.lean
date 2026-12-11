@@ -205,6 +205,31 @@ theorem owner_journal_insert {before after : storage.packed.OwnerMap} {key : U32
       rw [entriesAt, List.drop_append_of_le_length restores.1, undoOwners_append, mapAt]
       simpa [undoOwners] using restores.2
 
+/-- A registration writes at most one owner, so it keeps all open owner snapshots and the shared base. -/
+private theorem register_owner_journal {before after : parse.views.ModuleViews} {key display : U32}
+    {environment : env.Environment} {flag : Bool} {snapshots : List OwnerSnapshot}
+    (call : before.register key display environment = Result.ok (flag, after))
+    (prior : OwnerJournaled before.owners snapshots) :
+    OwnerJournaled after.owners snapshots ∧ after.owners.base = before.owners.base := by
+  unfold parse.views.ModuleViews.register at call
+  unwind call
+  all_goals cases Result.ok_injective call
+  all_goals first
+    | exact ⟨prior, rfl⟩
+    | exact owner_journal_insert prior ‹storage.packed.OwnerMap.insert _ _ _ = _›
+
+/-- A registration sequence inside a transaction keeps all open owner snapshots. -/
+theorem OwnerRegistrations.journal {before after : parse.views.ModuleViews} {keys : List U32}
+    {snapshots : List OwnerSnapshot} (run : OwnerRegistrations keys before after)
+    (prior : OwnerJournaled before.owners snapshots) :
+    OwnerJournaled after.owners snapshots ∧ after.owners.base = before.owners.base := by
+  induction run with
+  | nil => exact ⟨prior, rfl⟩
+  | cons write _ ih =>
+    obtain ⟨journaled, base⟩ := register_owner_journal write prior
+    obtain ⟨journaled', base'⟩ := ih journaled
+    exact ⟨journaled', base'.trans base⟩
+
 /-- The owner rollback restores exactly the signed checkpoint's earlier map and count. -/
 theorem owner_journal_rollback {before after : storage.packed.OwnerMap}
     {snapshots : List OwnerSnapshot} {saved : OwnerSnapshot}
