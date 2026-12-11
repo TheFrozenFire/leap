@@ -1928,7 +1928,7 @@ theorem terms_retire_phys_frame {t t' : term.Terms} {lease : term.TermsLease}
     ⟨(arena_retire_same ha).reads, (arena_retire_same ha1).reads, (arena_retire_same ha2).reads,
       (arena_retire_same ha3).reads, (arena_retire_same ha4).reads, (arena_retire_same ha5).reads,
       (arena_retire_same ha6).reads, rfl, fun _ => rfl,
-      by have h1 := (arena_retire_same ha).len; have h2 := ht.store.terms.freeBounds.baseLen; simp only [termLen] at h2 ⊢; omega,
+      by have h1 := (arena_retire_same ha).len; have h2 := ht.store.terms.freeBounds.baseLen; simp only [termLen, sRet] at h2 ⊢; omega,
       ht.store.terms.freeBounds.baseBelowTail⟩
   have hcR : HintChainsOK sRet :=
     ht.store.hints.of_retire (hS.wf ht.store.terms.store)
