@@ -390,4 +390,50 @@ theorem parse.views.ModuleViews.pop_ready_loop_src
       exact (MBody.evalWith_lift_ok hrun).1
   exact key.2 hb hq
 
+/-- `parse.views.ModuleViews.pop_ready` pops the heap root, sifts the last element down, and returns the root. -/
+theorem parse.views.ModuleViews.pop_ready_src
+    {self : parse.views.ModuleViews} {ready : alloc.vec.Vec Usize}
+    (hb : FlatBaseOK GetKind.ArcStr.kind.record self.names)
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {r : Option Usize × alloc.vec.Vec Usize}
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.views.ModuleViews.pop_ready self ready).eval
+      (Leap.Host.Twin.Body.Kernel.parse.views.ModuleViews.pop_ready self ready).entry q = ok (r, rest)) :
+    parse.views.ModuleViews.pop_ready self ready = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.parse.views.ModuleViews.pop_ready.eq_body] at h
+  unfold parse.views.ModuleViews.pop_ready
+  obtain ⟨e1, he1, h⟩ := body_bind_lift_ok h
+  rw [he1, bind_ok]
+  by_cases hc : e1 = true
+  · replace h := (body_dite_pos hc).symm.trans h
+    simp only [hc, ↓reduceIte]
+    exact (body_lift_ok h).1
+  · replace h := (body_dite_neg hc).symm.trans h
+    simp only [hc, ↓reduceIte, Bool.false_eq_true]
+    obtain ⟨f1, hf1, h⟩ := body_bind_lift_ok h
+    rw [hf1, bind_ok]
+    obtain ⟨pp, hpp, h⟩ := body_bind_lift_ok h
+    rw [hpp, bind_ok]
+    obtain ⟨m1, hm1, h⟩ := body_bind_lift_ok h
+    show Std.bind (core.option.Option.expect pp.1 (toStr "the ready heap is nonempty")) _ = Result.ok r
+    rw [hm1]
+    first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+    obtain ⟨e2, he2, h⟩ := body_bind_lift_ok h
+    rw [he2, bind_ok]
+    by_cases hc2 : e2 = true
+    · replace h := (body_dite_pos hc2).symm.trans h
+      simp only [hc2, ↓reduceIte]
+      exact (body_lift_ok h).1
+    · replace h := (body_dite_neg hc2).symm.trans h
+      simp only [hc2, ↓reduceIte, Bool.false_eq_true]
+      obtain ⟨lp, mid, hloop, h⟩ := body_bind_ok h
+      have hloop' : parse.views.ModuleViews.pop_ready_loop self pp.2 f1 m1 0#usize
+          (toStr "the ready heap is nonempty") = ok lp :=
+        parse.views.ModuleViews.pop_ready_loop_src hb hq hloop
+      obtain ⟨pre, hpre⟩ := body_prefix _ _ hloop
+      have hq1 : AllReplies (LegalReply pureClosures own) mid := by
+        rw [hpre] at hq; exact allReplies_suffix hq
+      rw [hloop', bind_ok]
+      exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
