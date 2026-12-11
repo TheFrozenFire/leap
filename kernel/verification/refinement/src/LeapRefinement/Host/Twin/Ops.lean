@@ -68,23 +68,23 @@ def fineOp : (k : cutSignature.Site) → cutSignature.Arg k → Body Generated.s
   | .arcGetMut .flatNativeModule, a => Leap.Host.Generated.Body.TwinLower.arcGetMut_flatNativeModule a
   | .arcGetMut .flatArtifact, a => Leap.Host.Generated.Body.TwinLower.arcGetMut_flatArtifact a
   | .arcGetMut .flatCopies, a => Leap.Host.Generated.Body.TwinLower.arcGetMut_flatCopies a
--- A placeholder until the fine reference-counting rows exist: the lifted source call.
+-- The lifted source call: no fine row constrains this reply, so host refinement is not provable at this key.
   | .arcStrongCount .flatLevel, a => Leap.Host.Generated.Body.TwinLower.arcStrongCount_flatLevel a
--- A placeholder until the fine reference-counting rows exist: the lifted source call.
+-- The lifted source call: no fine row constrains this reply, so host refinement is not provable at this key.
   | .arcStrongCount .flatDecl, a => Leap.Host.Generated.Body.TwinLower.arcStrongCount_flatDecl a
--- A placeholder until the fine reference-counting rows exist: the lifted source call.
+-- The lifted source call: no fine row constrains this reply, so host refinement is not provable at this key.
   | .arcStrongCount .flatName, a => Leap.Host.Generated.Body.TwinLower.arcStrongCount_flatName a
--- A placeholder until the fine reference-counting rows exist: the lifted source call.
+-- The lifted source call: no fine row constrains this reply, so host refinement is not provable at this key.
   | .arcStrongCount .flatU32, a => Leap.Host.Generated.Body.TwinLower.arcStrongCount_flatU32 a
--- A placeholder until the fine reference-counting rows exist: the lifted source call.
+-- The lifted source call: no fine row constrains this reply, so host refinement is not provable at this key.
   | .arcStrongCount .flatNameKey, a => Leap.Host.Generated.Body.TwinLower.arcStrongCount_flatNameKey a
--- A placeholder until the fine reference-counting rows exist: the lifted source call.
+-- The lifted source call: no fine row constrains this reply, so host refinement is not provable at this key.
   | .arcStrongCount .flatNativeModule, a => Leap.Host.Generated.Body.TwinLower.arcStrongCount_flatNativeModule a
--- A placeholder until the fine reference-counting rows exist: the lifted source call.
+-- The lifted source call: no fine row constrains this reply, so host refinement is not provable at this key.
   | .arcStrongCount .flatArtifact, a => Leap.Host.Generated.Body.TwinLower.arcStrongCount_flatArtifact a
--- A placeholder until the fine reference-counting rows exist: the lifted source call.
+-- The lifted source call: no fine row constrains this reply, so host refinement is not provable at this key.
   | .arcStrongCount .flatCopies, a => Leap.Host.Generated.Body.TwinLower.arcStrongCount_flatCopies a
--- A placeholder until the fine reference-counting rows exist: the lifted source call.
+-- The lifted source call: no fine row constrains this reply, so host refinement is not provable at this key.
   | .arcPtrEqImage, (a, b) => Leap.Host.Generated.Body.TwinLower.arcPtrEqImage a b
   | .pagesNew .ArrayU322, (img, len) => Leap.Host.Generated.Body.TwinLower.pagesNew_ArrayU322 img len
   | .pagesNew .PairArcStrU32, (img, len) => Leap.Host.Generated.Body.TwinLower.pagesNew_PairArcStrU32 img len
