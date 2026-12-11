@@ -33,7 +33,7 @@ Row N4 `check_zero_rank` / `check_zero_rank_inner` lives in `Layered.Stateful.In
 - §2.2 N1–N3, N5–N6, S7: nested discovery, group order, auxiliary generation, restoration,
   public constructors, occurrences, restored checks, metadata, validation;
 - §2.3: `may_have_nested_sound` (non-hitting characterization below `np` leading `Pi`s);
-- §§2.4–2.6: `IndStage`, `Mid`, body-level `save_decls`-chain frames (`generateNestedReply`,
+- §§2.4–2.6: `BlockStageInv`, body-level `save_decls`-chain frames (`generateNestedReply`,
   `checkBlockWithStoreReply`, `checkBlockReply`), and `inductive_unsafe_block_body_sim`;
 - §2.9: `ConeReachable` through `add_typed_refs_in_cone` (`RefsInCone`).
 -/
@@ -1737,26 +1737,6 @@ theorem may_have_nested_sound {s : parse.Input} {rows : U32 → Option env.Decl}
 
 /-! ### Flat/nested generation, intra-call `Mid`, and body-level `save_decls` chain (§§2.4–2.6) -/
 
-/-- Stages of an accepted `inductive.check_block` run (`stateful-layer-m3-inductive.md` §2.4). -/
-inductive IndStage where
-  | entry
-  | formersDeclared
-  | expandedDeclared
-  | ctorsDeclared
-  | recursorsNoRules
-  | finished
-
-/-- Intra-call accepted-path invariant (`stateful-layer-m3-inductive.md` §2.4):
-tracks the half-built environment `rows'` extending `g.rows` with stage-specific rows, closedness
-of every stage row, and `StorePhysOK` / `HolderOK` on the carried checking store. -/
-structure Mid (s : parse.Input) (stage : IndStage) (cur : parse.Input)
-    (g : RepGhost) (checks : nbe.Store) : Prop where
-  arenas : ArenasExtend s cur
-  rowsExist : ∃ rows', RepPhysFailed cur rows' ∧
-    ∀ h d, g.rows h = some d → rows' h = some d
-  storePhys : StorePhysOK checks cur.t.scope cur.env.names
-  storeHolder : HolderOK cur.t cur.env checks.verdict_known checks.native
-
 /-- S7.3a `declare_inductives`: installs the checked inductive formers into `s.env` while
 preserving `ArenasExtend` and `IndFailCore`.
 
@@ -3008,10 +2988,13 @@ def rowsAfter (rows : U32 → Option env.Decl) (ds : List env.Decl) : U32 → Op
   ds.foldl (fun r d => Function.update r d.name (some d)) rows
 
 /-- m3-inductive §2.4: after a stage of an accepted run on a safe block from `s`, the input `cur` has grown from `s`,
-its rows are the ghost's rows with the stage rows `ds` inserted, every stage row is in range, the failed-level core
+its rows are the ghost's rows with the fresh stage rows `ds` inserted (S0 freshness), every stage row is in range and
+closed (`DeclFacts`, the semantic handoff to the next stage), the failed-level core
 (physical part, forward rows, marks, caches) holds at those rows so that a refusing stage hands `IndFailCore` to the
 frames (`BlockStageInv.failCore`), the checker store `checks` is the `stage_store` one or one a checker left over the
-same terms, the cached context is well formed and has progressed from `s`'s, and the input is not poisoned. -/
+same terms (physically and as a `StoreInv` at every native world, as `stage_store_inv` consumes it), the base
+verdicts are held (`stage_store_spec`), the cached context is well formed and has progressed from `s`'s, and the
+input is not poisoned. -/
 structure BlockStageInv (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) (ds : List env.Decl)
     (cur : parse.Input) (checks : nbe.Store) : Prop where
   arenas : ArenasExtend s cur
@@ -3019,9 +3002,13 @@ structure BlockStageInv (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Na
   rowsForward : RepRowsForward cur k { g with rows := rowsAfter g.rows ds }
   marks : RepMarks cur k { g with rows := rowsAfter g.rows ds } ctr
   caches : RepCachesFailed cur
+  fresh : ∀ d ∈ ds, g.rows d.name = none
   stageRows : ∀ d ∈ ds, DeclNamesIn (arenaLen cur.env.names) d ∧ DeclHandlesIn cur.t d
+  stageFacts : ∀ d ∈ ds, Check.DeclFacts cur.t cur.env d
   store : StorePhysOK checks cur.t.scope cur.env.names
   holder : HolderOK cur.t cur.env checks.verdict_known checks.native
+  storeInv : ∀ W, NativeOK W ⟨checks, cur.env⟩ → StoreInv W Ghost.init checks cur.env
+  baseHolder : HolderOK cur.t cur.env cur.base_verdicts.1 cur.base_verdicts.2
   context : CachedContextOK cur
   progress : ContextProgress cur s
   unpoisoned : cur.transaction_failed = false
@@ -3035,22 +3022,24 @@ theorem BlockStageInv.failCore {s cur : parse.Input} {k : Model.K} {g : RepGhost
 
 /-- m3-inductive §2.4 with §1.5: inside `with_saved_decls` (N3), entered at `s₁` from a stage of the block started at
 `s₀`, the stage invariant of the expanded block's rows with the save held in the mode the declaration-map borrow chose
-(`SavedDeclsMode`, `EnvJournaledDuringSave`); the physical core is the during-save one, since `Unleased` does not hold
-while the save is held. The cached context and `transaction_failed` are left out deliberately: `guarded` sets the flag
+(the during-save physical core carries `SavedDeclsMode`; `EnvJournaledDuringSave`), with the same semantic handoff as
+`BlockStageInv`; the physical core is the during-save one, since `Unleased` does not hold while the save is held. The cached context and `transaction_failed` are left out deliberately: `guarded` sets the flag
 and a row inserted at a spelling may refresh the context inside the save (§1.5). -/
 structure BlockStageInvDuringSave (s₀ s : parse.Input) (saved : env.SavedDecls) (k : Model.K) (g : RepGhost)
     (ctr : Nat) (s₁ : parse.Input) (ds : List env.Decl) (cur : parse.Input) (checks : nbe.Store) : Prop where
   arenas₀ : ArenasExtend s₀ cur
   arenas₁ : ArenasExtend s₁ cur
   outer : OuterMarksUntouched s₁ cur
-  mode : SavedDeclsMode s saved cur.env
   phys : RepPhysFailedDuringSave s saved cur (rowsAfter g.rows ds)
   rowsForward : RepRowsForward cur k { g with rows := rowsAfter g.rows ds }
   journal : EnvJournaledDuringSave s saved g cur.env
   caches : RepCachesFailed cur
   stageRows : ∀ d ∈ ds, DeclNamesIn (arenaLen cur.env.names) d ∧ DeclHandlesIn cur.t d
+  stageFacts : ∀ d ∈ ds, Check.DeclFacts cur.t cur.env d
   store : StorePhysOK checks cur.t.scope cur.env.names
   holder : HolderOK cur.t cur.env checks.verdict_known checks.native
+  storeInv : ∀ W, NativeOK W ⟨checks, cur.env⟩ → StoreInv W Ghost.init checks cur.env
+  baseHolder : HolderOK cur.t cur.env cur.base_verdicts.1 cur.base_verdicts.2
 
 /-- m3-inductive §1.5 at an N3 stage: the during-save invariant gives the during-save failed core. -/
 theorem BlockStageInvDuringSave.failCore {s₀ s s₁ cur : parse.Input} {saved : env.SavedDecls} {k : Model.K}
@@ -3065,17 +3054,22 @@ prefix and are physically well formed, the scratch store reads only those terms,
 changed. Private to the proof of `check_zero_rank_restores_stage`. -/
 private structure BlockTemplateWindow (cur₀ cur : parse.Input) (scratch : nbe.Store) : Prop where
   termsPrefix : TermsPrefix cur₀.t cur.t
+  metaKept : TermsMetaKept cur₀.t cur.t
   terms : TermsPhysOK cur.t
   storeTerms : StoreTermsIn scratch cur.t.scope
   rest : cur = { cur₀ with t := cur.t }
 
 /-- m3-inductive §2.4, N4: `check_zero_rank` takes a checkpoint, runs the template groups in the name-blind window
 and rewinds the term store to the checkpoint on `Ok` and on `Err`: only the term store differs, its arenas are those
-of the input in both directions, and the stage invariant of the input holds again. -/
+of the input in both directions, and the stage invariant of the input holds again (its physical baseline is the
+stage's row map at N4 entry; the checker store's holder is restored against the rewound terms). The nested state's
+terms, the distinct mapping keys and the result level come from N1–N3. -/
 theorem check_zero_rank_restores_stage {s cur cur' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {ds : List env.Decl} {checks : nbe.Store} {nst : inductive.Nested} {result : U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : BlockStageInv s k g ctr ds cur checks)
+    (hnst : NestedTermsWF nst cur.t) (hnd : (nst.mapping.val.map Prod.fst).Nodup)
+    (hres : result.val < arenaLen cur.t.u.levels)
     (hcall : inductive.Nested.check_zero_rank nst cur result = .ok (r, cur')) :
     cur' = { cur with t := cur'.t } ∧ ArenasExtend cur cur' ∧ ArenasExtend cur' cur ∧
       BlockStageInv s k g ctr ds cur' checks := by
