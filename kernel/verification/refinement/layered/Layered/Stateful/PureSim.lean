@@ -136,7 +136,7 @@ theorem DeclareSimPost.source {s : parse.Input} {k : Model.K} {g : RepGhost} {ct
   obtain ⟨k', g', -, h⟩ := h
   exact ⟨k', g', h⟩
 
-/-- `FlushSimPost` is the conclusion of the source `flush_sim` with the marks of the witness ghost fixed. -/
+/-- Project the model step and represented state from the flush postcondition. -/
 theorem FlushSimPost.source {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} {s' : parse.Input}
     (h : FlushSimPost s k g ctr r s') :
@@ -149,7 +149,7 @@ theorem FlushSimPost.source {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr 
   obtain ⟨k', g', h1, h2, h3, h4⟩ := h
   exact ⟨k', g', h1, h2, h3, fun err he => ⟨(h4 err he).1, (h4 err he).2.2⟩⟩
 
-/-- `CheckpointSimPost` is the conclusion of the source `checkpoint_sim` with the marks of the witness ghost fixed. -/
+/-- Project the model step and represented state from the checkpoint postcondition. -/
 theorem CheckpointSimPost.source {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat} {tid : TokenId}
     {r : core.result.Result parse.transaction.Checkpoint (error_ast.Error error.Diagnostic)} {s' : parse.Input}
     (h : CheckpointSimPost s k g ctr tid r s') :
@@ -170,7 +170,7 @@ theorem CheckpointSimPost.source {s : parse.Input} {k : Model.K} {g : RepGhost} 
   obtain ⟨k', g', h1, h2, h3⟩ := h
   exact ⟨k', g', h1, h2, fun err he => ⟨(h3 err he).1, (h3 err he).2.2⟩⟩
 
-/-- `CommitSimPost` is the conclusion of the source `commit_checkpoint_owned_sim` with the marks of the witness ghost fixed. -/
+/-- Project the model step and represented state from the commit postcondition. -/
 theorem CommitSimPost.source {s : parse.Input} {k : Model.K} {m : SavedMark} {rest : List SavedMark} {rows : U32 → Option env.Decl}
     {ctr cut : Nat} {krest : List Nat}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} {s' : parse.Input}
@@ -218,9 +218,8 @@ theorem declare_body_simP {o : Option InputId} {q : Cursor pureSignature}
     DeclareSimPost s k g ctr raw r s' := by
   sorry
 
-/-- rep §4, frame §4, end §1.3 (A): `flush_sim` for the flush body's run on replies that obey the simple host's rules
-from a state without outstanding handles. The workers' runs are the generated `Work.run` sub-runs the `waitOk`
-replies carry, so no worker contract is assumed. -/
+/-- rep §4, frame §4, end §1.3 (A): Simulate the generated flush body on a legal reply derivation
+from a state without outstanding handles. The `waitOk` replies carry the workers' generated `Work.run` executions. -/
 theorem flush_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -259,7 +258,7 @@ theorem checkpoint_after_flush_owner {s s' : parse.Input} {o : U64} {q rest : Cu
   simp only [Result.ok.injEq, Prod.mk.injEq, core.result.Result.Ok.injEq] at hv
   rw [← hv.1]
 
-/-- rep §2, end §1.3 (A): `checkpoint_sim` for the checkpoint body's run on replies that obey the simple host's rules
+/-- rep §2, end §1.3 (A): Simulate the generated checkpoint body on a legal reply derivation
 from a state without outstanding handles. The input's counter is zero or bounded by one of its draws (`hctr`); a
 successful checkpoint's owner is the identity drawn in this run, fresh for the starting draws, so it exceeds the
 counter. -/
@@ -414,8 +413,7 @@ theorem commit_transaction_twin_src {e e' : env.Environment} {own : Option Input
   simp only [hb1, hu1, hs2, bind_ok]
   exact hv
 
-/-- rep §2, end §1.3 (A): `commit_checkpoint_owned_sim` for the commit body's run on replies that obey the simple
-host's rules from a state without outstanding handles. -/
+/-- rep §2, end §1.3 (A): Simulate the generated commit body on a legal reply derivation from a state without outstanding handles. -/
 theorem commit_checkpoint_owned_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     {rest' : List SavedMark} {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
@@ -582,7 +580,7 @@ def DefEqSimPost (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) (par
       (k'.failed = false → Rep s' k' g' ctr) ∧
       (k'.failed = true → RepFailed s' k' g' ctr))
 
-/-- `WhnfSimPost` is the conclusion of the source `whnf_under_sim` with the marks of the witness ghost fixed. -/
+/-- Project the model step and represented state from the weak-head normalization postcondition. -/
 theorem WhnfSimPost.source {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat} {params : alloc.vec.Vec U32} {e : U32}
     {n : Usize} {r : core.result.Result U32 (error_ast.Error error.Diagnostic)} {s' : parse.Input}
     (h : WhnfSimPost s k g ctr params e n r s') :
@@ -601,7 +599,7 @@ theorem WhnfSimPost.source {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr :
   obtain ⟨k', g', -, h⟩ := h
   exact ⟨k', g', h⟩
 
-/-- `InferSimPost` is the conclusion of the source `infer_under_sim` with the marks of the witness ghost fixed. -/
+/-- Project the model step and represented state from the type inference postcondition. -/
 theorem InferSimPost.source {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat} {params : alloc.vec.Vec U32} {e : U32}
     {n : Usize} {r : core.result.Result U32 (error_ast.Error error.Diagnostic)} {s' : parse.Input}
     (h : InferSimPost s k g ctr params e n r s') :
@@ -620,7 +618,7 @@ theorem InferSimPost.source {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr 
   obtain ⟨k', g', -, h⟩ := h
   exact ⟨k', g', h⟩
 
-/-- `DefEqSimPost` is the conclusion of the source `is_def_eq_under_sim` with the marks of the witness ghost fixed. -/
+/-- Project the model step and represented state from the definitional equality postcondition. -/
 theorem DefEqSimPost.source {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat} {params : alloc.vec.Vec U32} {a b : U32}
     {n : Usize} {r : core.result.Result Bool (error_ast.Error error.Diagnostic)} {s' : parse.Input}
     (h : DefEqSimPost s k g ctr params a b n r s') :
@@ -639,7 +637,7 @@ theorem DefEqSimPost.source {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr 
   obtain ⟨k', g', -, h⟩ := h
   exact ⟨k', g', h⟩
 
-/-- m1a §6.5, end §1.3 (A): `whnf_under_sim` for the body's run on replies that obey the simple host's rules from a
+/-- m1a §6.5, end §1.3 (A): Simulate the generated weak-head normalization query on a legal reply derivation from a
 state without outstanding handles (the query's flush reaches the pool and a catch site). -/
 theorem whnf_under_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
@@ -679,7 +677,7 @@ theorem whnf_under_simP {o : Option InputId} {used rest : Cursor pureSignature} 
       cases hr
       exact herr _ rfl
 
-/-- m1a §6.5, end §1.3 (A): `infer_under_sim` for the body's run on replies that obey the simple host's rules from a
+/-- m1a §6.5, end §1.3 (A): Simulate the generated type-inference query on a legal reply derivation from a
 state without outstanding handles. -/
 theorem infer_under_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
@@ -719,7 +717,7 @@ theorem infer_under_simP {o : Option InputId} {used rest : Cursor pureSignature}
       cases hr
       exact herr _ rfl
 
-/-- m1a §6.5, end §1.3 (A): `is_def_eq_under_sim` for the body's run on replies that obey the simple host's rules
+/-- m1a §6.5, end §1.3 (A): Simulate the generated definitional-equality query on a legal reply derivation
 from a state without outstanding handles. -/
 theorem is_def_eq_under_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
