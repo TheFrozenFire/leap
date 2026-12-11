@@ -22,9 +22,12 @@ set_option maxHeartbeats 4000000 in
 theorem cellEffect_mutexNext_le {A : ABI} {p : Nat} {pos : Nat} {s t : CellState p} {l : Label A p}
     {preds : List Nat} (heff : CellEffect s l pos t preds) : s.stdMutexes.nextId ≤ t.stdMutexes.nextId := by
   obtain ⟨th, td, tt, tol, tm, tf⟩ := t
-  obtain ⟨tls, -, heff⟩ := heff
   obtain ⟨act, obs⟩ := l
   cases obs
+  case envFile e =>
+    obtain ⟨_, -, ht, -⟩ := heff
+    exact Nat.le_of_eq (congrArg (fun c : CellState p => c.stdMutexes.nextId) ht).symm
+  all_goals obtain ⟨tls, -, heff⟩ := heff
   all_goals try (rename_i r; obtain ⟨site, arg, val, tk⟩ := r; cases site)
   all_goals try (rename_i m; cases m)
   all_goals try unfold SiteEffect at heff

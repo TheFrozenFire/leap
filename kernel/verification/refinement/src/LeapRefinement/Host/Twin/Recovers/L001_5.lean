@@ -6,8 +6,8 @@ public import LeapRefinement.Host.Twin.Recovers.L000_1
 public import LeapRefinement.Host.Twin.Recovers.L000_6
 public import LeapRefinement.Host.Twin.Recovers.L000_7
 import all Aeneas.Std.Alloc.Vec.IntoIter
-public meta import LeapRefinement.Host.DeriveBodies
-public meta import LeapRefinement.Host.ReadCheck
+meta import LeapRefinement.Host.DeriveBodies
+meta import LeapRefinement.Host.ReadCheck
 
 @[expose] public section
 noncomputable section
