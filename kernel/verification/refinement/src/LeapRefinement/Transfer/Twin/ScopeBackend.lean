@@ -1301,4 +1301,35 @@ theorem scope_backend.Storage.fingerprint_packed_src {self : scope_backend.Stora
     rw [offsetEq, bind_ok, dataEq, bind_ok]
     exact (body_lift_ok h).1
 
+/-- Replay the cached free-variable lookup and any resulting storage writeback. -/
+theorem scope_backend.Storage.free_variable_src {own : Option InputId} {self : scope_backend.Storage}
+    {var : U32} {q rest : Cursor pureSignature} {r : Option U32 × scope_backend.Storage}
+    (hw : ArenaWF self.packed)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.free_variable self var).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.free_variable self var).entry q = ok (r, rest)) :
+    scope_backend.Storage.free_variable self var = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.free_variable.eq_body] at h
+  unfold scope_backend.Storage.free_variable
+  obtain ⟨cached, cachedEq, cachedRun⟩ := body_bind_lift_ok h
+  rw [cachedEq, bind_ok]
+  obtain ⟨selected, _, checked, finish⟩ := body_bind_ok cachedRun
+  cases cached with
+  | none =>
+    have chosen : Sum.inl () = selected := Result.ok_injective (body_lift_ok checked).1
+    rw [← chosen] at finish
+    simp only [bind_ok]
+    exact (body_lift_ok finish).1
+  | some index =>
+    obtain ⟨offset, offsetEq, offsetRun⟩ := body_bind_lift_ok checked
+    obtain ⟨node, _, nodeRun, checkRun⟩ := body_bind_ok offsetRun
+    have nodeEq : verified_arena.Arena.try_get
+        scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord self.packed offset = ok node :=
+      arena_try_get_transfer .PackedNode hw.base hq nodeRun
+    dsimp only
+    rw [offsetEq, bind_ok, nodeEq, bind_ok]
+    have checkEq := (body_lift_ok checkRun).1
+    rw [checkEq, bind_ok]
+    exact (body_lift_ok finish).1
+
 end Leap.Host.Transfer
