@@ -194,6 +194,27 @@ theorem repPhysFailed_arenas_wf {s : parse.Input} {rows : U32 → Option env.Dec
   exact ⟨hs.packed, hs.extra, hs.level_args, hs.wide_masks, hs.nats, hs.strs, hs.free_bounds,
     hp.terms.levels.mem, hp.keys.tables.1, hp.keys.tables.2.1⟩
 
+/-- A prefix between well-formed term stores preserves the term and level cells. -/
+theorem termsCellsExtend_of_prefix {t t' : term.Terms}
+    (ht : TermsPhysOK t) (ht' : TermsPhysOK t') (pre : TermsPrefix t t') :
+    TermCellsExtend t t' ∧ ArenaExtends t.u.levels t'.u.levels := by
+  have a := ht.store.terms.store
+  have b := ht'.store.terms.store
+  exact ⟨⟨arenaExtends_of_prefix_ph a.packed b.packed pre.packed,
+    arenaExtends_of_prefix_ph a.extra b.extra pre.extra,
+    arenaExtends_of_prefix_ph a.level_args b.level_args pre.level_args,
+    arenaExtends_of_prefix_ph a.wide_masks b.wide_masks pre.wide_masks,
+    arenaExtends_of_prefix_ph a.nats b.nats pre.nats,
+    arenaExtends_of_prefix_ph a.strs b.strs pre.strs⟩,
+    arenaExtends_of_prefix_ph ht.levels.mem ht'.levels.mem pre.levels⟩
+
+/-- Extending only the terms preserves all arenas, including the unchanged name arenas. -/
+theorem arenasExtend_terms_of_prefix {s : parse.Input} {t : term.Terms}
+    (hs : TermsPhysOK s.t) (ht : TermsPhysOK t) (pre : TermsPrefix s.t t) :
+    ArenasExtend s { s with t } :=
+  let cells := termsCellsExtend_of_prefix hs ht pre
+  ⟨pre, ⟨⟨[], by simp⟩, ⟨[], by simp⟩⟩, cells.1, cells.2, ArenaExtends.refl _, ArenaExtends.refl _⟩
+
 /-- Prefix on `arenaVals` plus `RepPhysFailed` (`ArenaWF`) on both sides yields the full
 `ArenasExtend s₀ s` (`TermsPrefix`, `NamesPrefix`, and cell extension on every arena).
 Proof idea: `arenaCell_eq_vals` (`EnvTransaction.lean:49`) on each arena. -/
@@ -201,14 +222,10 @@ theorem arenasExtend_of_prefix_wf {s₀ s : parse.Input} {rows₀ rows : U32 →
     (hp₀ : RepPhysFailed s₀ rows₀) (hp : RepPhysFailed s rows)
     (ht : TermsPrefix s₀.t s.t) (hn : NamesPrefix s₀.env s.env) :
     ArenasExtend s₀ s := by
-  obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10⟩ := repPhysFailed_arenas_wf hp₀
-  obtain ⟨b1, b2, b3, b4, b5, b6, b7, b8, b9, b10⟩ := repPhysFailed_arenas_wf hp
-  exact ⟨ht, hn,
-    ⟨arenaExtends_of_prefix_ph a1 b1 ht.packed, arenaExtends_of_prefix_ph a2 b2 ht.extra,
-      arenaExtends_of_prefix_ph a3 b3 ht.level_args, arenaExtends_of_prefix_ph a4 b4 ht.wide_masks,
-      arenaExtends_of_prefix_ph a5 b5 ht.nats, arenaExtends_of_prefix_ph a6 b6 ht.strs⟩,
-    arenaExtends_of_prefix_ph a8 b8 ht.levels, arenaExtends_of_prefix_ph a9 b9 hn.1,
-    arenaExtends_of_prefix_ph a10 b10 hn.2⟩
+  obtain ⟨terms, levels⟩ := termsCellsExtend_of_prefix hp₀.terms hp.terms ht
+  exact ⟨ht, hn, terms, levels,
+    arenaExtends_of_prefix_ph hp₀.keys.tables.1 hp.keys.tables.1 hn.1,
+    arenaExtends_of_prefix_ph hp₀.keys.tables.2.1 hp.keys.tables.2.1 hn.2⟩
 
 /-- `TermNamesIn` is preserved when `names` grows (`NamesPrefix`). -/
 theorem termNamesIn_mono_names {t : term.Terms} {e₀ e : env.Environment}
