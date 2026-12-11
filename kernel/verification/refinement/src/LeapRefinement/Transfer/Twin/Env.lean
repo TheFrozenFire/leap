@@ -193,6 +193,90 @@ theorem env.Environment.get_src {self : env.Environment} {n : U32} {own : Option
     dsimp only at h ⊢
     exact (body_lift_ok h).1
 
+/-- A returning pure run of `Environment::recursor_family` on a cursor of legal replies gives the source equation.
+One `Arena::index` of the name-key arena; on the `Str` arm the byte tests are site-free and the whole `s1` computation
+(including `recursor_family_loop`) lifts as one step; the `inl` arm's `Map::get` is the decls map, and its whole
+`Kind` match is site-free. -/
+theorem env.Environment.recursor_family_src {self : env.Environment} {n : U32} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : Option U32}
+    (hw : ArenaWF self.name_keys)
+    (hfm : ∀ fm, (alloc.sync.Arc.deref self.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.env.Environment.recursor_family self n).eval
+      (Leap.Host.Twin.Body.Kernel.env.Environment.recursor_family self n).entry q = ok (r, rest)) :
+    env.Environment.recursor_family self n = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.env.Environment.recursor_family.eq_body] at h
+  unfold env.Environment.recursor_family
+  obtain ⟨i, hcast, h⟩ := body_bind_lift_ok h
+  rw [hcast, bind_ok]
+  obtain ⟨nk, mid0, hidx, h⟩ := body_bind_ok h
+  have hidx' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+      env.NameKey.Insts.Leap_kernelStoragePageRecord self.name_keys i = ok nk :=
+    arena_index_transfer .NameKey hw.base hq hidx
+  obtain ⟨u0, hu0⟩ := body_prefix _ _ hidx
+  have hq0 : AllReplies (LegalReply pureClosures own) mid0 := allReplies_suffix (hu0 ▸ hq)
+  rw [hidx', bind_ok]
+  cases nk with
+  | Root => dsimp only at h ⊢; exact (body_lift_ok h).1
+  | Num a b => dsimp only at h ⊢; exact (body_lift_ok h).1
+  | Str family part =>
+    dsimp only at h ⊢
+    obtain ⟨p1, c0, h⟩ := body_bind_lift_ok h
+    rw [c0, bind_ok]
+    obtain ⟨by1, c1, h⟩ := body_bind_lift_ok h
+    rw [c1, bind_ok]
+    by_cases d1 : by1.len < 3#usize
+    · replace h := (body_dite_pos d1).symm.trans h
+      simp only [d1, ↓reduceIte]
+      exact (body_lift_ok h).1
+    · replace h := (body_dite_neg d1).symm.trans h
+      simp only [d1, ↓reduceIte]
+      obtain ⟨b0, c2, h⟩ := body_bind_lift_ok h
+      rw [c2, bind_ok]
+      by_cases d2 : (b0 != 114#u8) = true
+      · replace h := (body_dite_pos d2).symm.trans h
+        simp only [d2, ↓reduceIte]
+        exact (body_lift_ok h).1
+      · replace h := (body_dite_neg d2).symm.trans h
+        simp only [d2, ↓reduceIte]
+        obtain ⟨b1, c3, h⟩ := body_bind_lift_ok h
+        rw [c3, bind_ok]
+        by_cases d3 : (b1 != 101#u8) = true
+        · replace h := (body_dite_pos d3).symm.trans h
+          simp only [d3, ↓reduceIte]
+          exact (body_lift_ok h).1
+        · replace h := (body_dite_neg d3).symm.trans h
+          simp only [d3, ↓reduceIte]
+          obtain ⟨b2, c4, h⟩ := body_bind_lift_ok h
+          rw [c4, bind_ok]
+          by_cases d4 : (b2 != 99#u8) = true
+          · replace h := (body_dite_pos d4).symm.trans h
+            simp only [d4, ↓reduceIte]
+            exact (body_lift_ok h).1
+          · replace h := (body_dite_neg d4).symm.trans h
+            simp only [d4, ↓reduceIte]
+            obtain ⟨s1, c5, h⟩ := body_bind_lift_ok h
+            rw [c5, bind_ok]
+            cases s1 with
+            | inl slot =>
+              dsimp only at h ⊢
+              obtain ⟨m, c6, h⟩ := body_bind_lift_ok h
+              rw [c6, bind_ok]
+              cases Result.ok_injective c6
+              obtain ⟨o, mid, hget, h⟩ := body_bind_ok h
+              have hget' : storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
+                  U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
+                  U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket Std.U32)
+                  PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref self.decls)
+                  family = ok o :=
+                Leap.Host.Accessors.mapGet_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl hfm hq0 hget
+              rw [hget', bind_ok]
+              exact (body_lift_ok h).1
+            | inr o =>
+              dsimp only at h ⊢
+              exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
 
 end
