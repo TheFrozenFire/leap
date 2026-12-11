@@ -3301,6 +3301,57 @@ theorem declare_and_then_reply_cases {reply : env.Environment → DeclMapReply}
     (∃ err, result = .Err err ∧ c.2.2.1 = s) ∨ declareInnerReply reply s raw = .ok (result, c.2.2.1) := by
   sorry
 
+/-- m3-inductive §1.2 step 7 with m1a §6.2–6.6 per kind: after `identical_redeclaration` returned `Ok(false)`,
+`declare_inner` dispatches on the declaration's kind (`install` for axioms, definitions, theorems and opaques,
+`add_typed` + `finish_package` for inductive blocks, `quotient::declare` + `finish_package` for quotients,
+`mutual_definition_block`) and either installs the rows of the denoted declaration or is refused with the failed
+core. -/
+theorem declare_inner_fresh_sim {reply : env.Environment → DeclMapReply}
+    {s s₁ : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {raw : declaration.Declaration} {result : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hstdQuot : ∀ e ∈ k.entries, ∀ sig qk, e.decl = .quotient sig qk → sig.name = Model.quotName qk)
+    (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
+    (hid : declaration.identical.Input.identical_redeclaration s raw = .ok (.Ok false))
+    (hcall : declareInnerReply reply s raw = .ok (result, s₁)) :
+    ArenasExtend s s₁ ∧
+    (result = .Ok () →
+      ∃ d k' g', DenotesDeclaration s raw d ∧
+        (∀ sig qk, d = .quotient sig qk → sig.name = Model.quotName qk) ∧
+        Model.Step k (.declare d) .ok k' ∧ Rep s₁ k' g' ctr) ∧
+    (∀ err, result = .Err err → IndFailCore s k g ctr s₁) := by
+  sorry
+
+/-- m3-inductive §1.3, m1a §6.4: an identical redeclaration of a quotient repeats an earlier quotient entry,
+whose name is canonical by the trace invariant. -/
+theorem identical_quotient_name {k : Model.K} {sig : Model.Signature} {qk : Model.QuotKind}
+    (hstdQuot : ∀ e ∈ k.entries, ∀ sig qk, e.decl = .quotient sig qk → sig.name = Model.quotName qk)
+    (hid : Model.Identical k.entries (.quotient sig qk)) : sig.name = Model.quotName qk := by
+  sorry
+
+/-- m3-inductive §1.2 step 7 for the installed kinds (m1a §6.2–6.3): `install` installs the denoted row, checked
+now (`Immediate`) or deferred, or is refused with the failed core. -/
+theorem declare_install_sim {s s₁ : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {rawRow : env.Decl} {val : Option U32} {isThm fp : Bool} {d : Model.Decl}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hden : DenotesInstallInput s rawRow val isThm d) (hfp : fp = true → isThm = true)
+    (hnotInd : ∀ np ts, d ≠ .inductive np ts)
+    (hcall : parse.Input.install s rawRow val isThm fp = .ok (r, s₁)) :
+    ArenasExtend s s₁ ∧
+    (r = .Ok () → ∃ k' g', Model.Step k (.declare d) .ok k' ∧ Rep s₁ k' g' ctr) ∧
+    (∀ err, r = .Err err → IndFailCore s k g ctr s₁) := by
+  have hnf : k.failed = false := hrep.2.1
+  by_cases himm : Model.Immediate d
+  · obtain ⟨hext, hok, herr⟩ := install_immediate_sim hrep hinv hden hfp himm hcall
+    refine ⟨hext, fun hr => ?_, herr⟩
+    obtain ⟨sp, rs, g', hsp, hrows, hchecks, hrep'⟩ := hok hr
+    exact ⟨_, g', .declareNow hnf himm hsp hrows hchecks (fun np ts h => absurd h (hnotInd np ts)), hrep'⟩
+  · obtain ⟨hext, hok, herr⟩ := install_deferred_sim hrep hinv hden hfp himm hcall
+    refine ⟨hext, fun hr => ?_, herr⟩
+    obtain ⟨sp, rs, g', hsp, hrows, hrep'⟩ := hok hr
+    exact ⟨_, g', .declareDeferred hnf himm hsp hrows, hrep'⟩
+
 /-- m3-inductive §1.2 steps 6–7 and the per-kind simulations: `declare_inner` either returns on an identical
 redeclaration, or installs the rows of the denoted declaration and restores `Rep`, or is refused with
 `IndFailCore` (before `transaction_result` sets `transaction_failed`). -/
@@ -3317,7 +3368,40 @@ theorem declare_inner_reply_sim {reply : env.Environment → DeclMapReply}
         (∀ sig qk, d = .quotient sig qk → sig.name = Model.quotName qk) ∧
         Model.Step k (.declare d) .ok k' ∧ Rep s₁ k' g' ctr) ∧
     (∀ err, result = .Err err → IndFailCore s k g ctr s₁) := by
-  sorry
+  have unchanged : ∀ (res : core.result.Result Unit (error_ast.Error error.Diagnostic)),
+      declareInnerReply reply s raw = .ok (res, s) → (res = .Ok () →
+        ∃ d k' g', DenotesDeclaration s raw d ∧
+          (∀ sig qk, d = .quotient sig qk → sig.name = Model.quotName qk) ∧
+          Model.Step k (.declare d) .ok k' ∧ Rep s k' g' ctr) →
+      ArenasExtend s s₁ ∧
+      (result = .Ok () →
+        ∃ d k' g', DenotesDeclaration s raw d ∧
+          (∀ sig qk, d = .quotient sig qk → sig.name = Model.quotName qk) ∧
+          Model.Step k (.declare d) .ok k' ∧ Rep s₁ k' g' ctr) ∧
+      (∀ err, result = .Err err → IndFailCore s k g ctr s₁) := by
+    intro res hres hok
+    rw [hres] at hcall
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    exact ⟨ArenasExtend.refl s, hok, fun _ _ => IndFailCore.of_rep hrep⟩
+  cases hid : declaration.identical.Input.identical_redeclaration s raw with
+  | ok r =>
+    cases r with
+    | Ok b =>
+      cases b with
+      | true =>
+        refine unchanged (.Ok ()) (by unfold declareInnerReply; simp only [hid, bind_ok, ↓reduceIte]) fun _ => ?_
+        obtain ⟨d, hden, hident⟩ := identical_redeclaration_sound hrep hid
+        exact ⟨d, k, g, hden, fun sig qk hd => identical_quotient_name hstdQuot (hd ▸ hident),
+          .declareIdentical hrep.2.1 hident, hrep⟩
+      | false => exact declare_inner_fresh_sim hrep hinv hstdQuot hreply hid hcall
+    | Err e =>
+      exact unchanged (.Err e) (by unfold declareInnerReply; simp only [hid, bind_ok]) fun h => by cases h
+  | fail e =>
+    unfold declareInnerReply at hcall
+    simp [hid] at hcall
+  | div =>
+    unfold declareInnerReply at hcall
+    simp [hid] at hcall
 
 /-- m3-inductive §1.2 step 4: an input that has not been mutated satisfies the failed core. -/
 theorem IndFailCore.of_rep {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
@@ -3371,8 +3455,8 @@ theorem declare_body_sim {reply : env.Environment → DeclMapReply}
           k' = { k with failed := true } ∧ RepFailed (Session.failOn (.Err err) s₁) k' g' ctr) := by
     intro s₁ err hext hcore
     obtain ⟨g', hfail⟩ := repFailed_of_indFailCore hcore
-    exact ⟨{ k with failed := true }, g', ArenasExtend.failOn hext, fun h => by cases h,
-      fun _ _ => ⟨⟨.inductive 0 [], .declareRefused⟩, rfl, hfail⟩⟩
+    exact ⟨{ k with failed := true }, g', ArenasExtend.failOn hext, (fun h => by cases h),
+      fun _ _ => ⟨⟨Model.Decl.inductive 0 [], .declareRefused⟩, rfl, hfail⟩⟩
   rcases declare_and_then_reply_cases hthen with ⟨err, rfl, hs⟩ | hinner
   · rw [hs]
     exact refused s err (ArenasExtend.refl s) (IndFailCore.of_rep hrep)
@@ -3380,7 +3464,7 @@ theorem declare_body_sim {reply : env.Environment → DeclMapReply}
     cases result with
     | Ok u =>
       obtain ⟨d, k', g', hden, hq, hstep, hrep'⟩ := hok rfl
-      exact ⟨k', g', hext, fun _ => ⟨d, hden, hq, hstep, hrep'⟩, fun err h => by cases h⟩
+      exact ⟨k', g', hext, fun _ => ⟨d, hden, hq, hstep, hrep'⟩, (fun err h => by cases h)⟩
     | Err err => exact refused _ err hext (herr err rfl)
 
 /-- Source-level corollary of `declare_flagged_body_sim` at `deviceReply`. -/
