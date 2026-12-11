@@ -1,0 +1,198 @@
+module
+
+public import LeapRefinement.Host.Accessors
+
+/-! Transfers for the `env` sources. `Environment::unknown_constant` reads the names arena through
+`Arena::try_get`, so its premise is `ArenaWF` and it goes on `Accessors.arena_try_get_transfer`. -/
+
+@[expose] public section
+
+noncomputable section
+
+open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Host Leap.Host.Occurrence Leap.Host.PureRun
+open Leap.Statement Leap.EndStatement Leap.Refinement.Terms
+open Leap.Host.Accessors (arena_try_get_transfer arena_index_transfer)
+open Leap.Host.Generated (PageRecordKind)
+
+namespace Leap.Host.Transfer
+
+/-- A returning pure run of `Environment::unknown_constant` on a cursor of legal replies gives the source equation. -/
+theorem env.Environment.unknown_constant_src {self : env.Environment} {n : U32} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : error_ast.Error error.Diagnostic}
+    (hw : ArenaWF self.names)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.env.Environment.unknown_constant self n).eval
+      (Leap.Host.Twin.Body.Kernel.env.Environment.unknown_constant self n).entry q = ok (r, rest)) :
+    env.Environment.unknown_constant self n = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.env.Environment.unknown_constant.eq_body] at h
+  unfold env.Environment.unknown_constant
+  obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
+  rw [hi, bind_ok]
+  obtain ⟨o, mid, ht, h⟩ := body_bind_ok h
+  have ht' : verified_arena.Arena.try_get alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord self.names i
+      = ok o := arena_try_get_transfer .ArcStr hw.base hq ht
+  rw [ht', bind_ok]
+  cases o with
+  | none => exact (body_lift_ok h).1
+  | some nm => exact (body_lift_ok h).1
+
+/-- A returning pure run of `Environment::name_key` on a cursor of legal replies gives the source equation: one
+`Arena::index` of the name-key arena, at the end of the run. -/
+theorem env.Environment.name_key_src {self : env.Environment} {n : U32} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : env.NameKey}
+    (hw : ArenaWF self.name_keys)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.env.Environment.name_key self n).eval
+      (Leap.Host.Twin.Body.Kernel.env.Environment.name_key self n).entry q = ok (r, rest)) :
+    env.Environment.name_key self n = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.env.Environment.name_key.eq_body] at h
+  unfold env.Environment.name_key
+  obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
+  rw [hi, bind_ok]
+  exact arena_index_transfer .NameKey hw.base hq h
+
+/-- A returning pure run of `env::format_num_display` on a cursor of legal replies gives the source equation: the
+decimal's name pfx is one `Arena::index`, and both arms' tails are site-free. -/
+theorem env.format_num_display_src {names : verified_arena.Arena (alloc.sync.Arc Str)} {pre : U32}
+    {i : num_bigint.biguint.BigUint} {buf : String} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : alloc.sync.Arc Str × String}
+    (hw : ArenaWF names)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.env.format_num_display names pre i buf).eval
+      (Leap.Host.Twin.Body.Kernel.env.format_num_display names pre i buf).entry q = ok (r, rest)) :
+    env.format_num_display names pre i buf = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.env.format_num_display.eq_body] at h
+  unfold env.format_num_display
+  obtain ⟨buf1, hc, h⟩ := body_bind_lift_ok h
+  rw [hc, bind_ok]
+  by_cases hp : (pre != 0#u32) = true
+  · replace h := (body_dite_pos hp).symm.trans h
+    simp only [hp, ↓reduceIte]
+    obtain ⟨i1, hcast, h⟩ := body_bind_lift_ok h
+    rw [hcast, bind_ok]
+    obtain ⟨a, mid, hidx, h⟩ := body_bind_ok h
+    have hidx' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+        alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord names i1 = ok a :=
+      arena_index_transfer .ArcStr hw.base hq hidx
+    rw [hidx', bind_ok]
+    exact (body_lift_ok h).1
+  · replace h := (body_dite_neg hp).symm.trans h
+    simp only [hp, ↓reduceIte, Bool.false_eq_true]
+    exact (body_lift_ok h).1
+
+/-- A returning pure run of `env::format_str_display` on a cursor of legal replies gives the source equation: the
+non-zero pfx reads one `Arena::index`, and every other step is site-free. -/
+theorem env.format_str_display_src {names : verified_arena.Arena (alloc.sync.Arc Str)} {pre : U32}
+    {part : alloc.sync.Arc Str} {buf : String} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : alloc.sync.Arc Str × String}
+    (hw : ArenaWF names)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.env.format_str_display names pre part buf).eval
+      (Leap.Host.Twin.Body.Kernel.env.format_str_display names pre part buf).entry q = ok (r, rest)) :
+    env.format_str_display names pre part buf = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.env.format_str_display.eq_body] at h
+  unfold env.format_str_display
+  by_cases hp : pre = 0#u32
+  · replace h := (body_dite_pos hp).symm.trans h
+    simp only [hp, ↓reduceIte]
+    exact (body_lift_ok h).1
+  · replace h := (body_dite_neg hp).symm.trans h
+    simp only [hp, ↓reduceIte]
+    obtain ⟨i, h1, h⟩ := body_bind_lift_ok h
+    rw [h1, bind_ok]
+    obtain ⟨pfx, mid, hidx, h⟩ := body_bind_ok h
+    have hidx' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+        alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord names i = ok pfx :=
+      arena_index_transfer .ArcStr hw.base hq hidx
+    rw [hidx', bind_ok]
+    exact (body_lift_ok h).1
+
+/-- A returning pure run of `Environment::get_opt` on a cursor of legal replies gives the source equation. The map
+read is `storage.Map::get` at the `(U32, Arc Decl)` instantiation, whose premise is the map's flat form being a
+well-formed flat base. -/
+theorem env.Environment.get_opt_src {self : env.Environment} {n : U32} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : Option env.Decl}
+    (hfm : ∀ fm, (alloc.sync.Arc.deref self.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.env.Environment.get_opt self n).eval
+      (Leap.Host.Twin.Body.Kernel.env.Environment.get_opt self n).entry q = ok (r, rest)) :
+    env.Environment.get_opt self n = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.env.Environment.get_opt.eq_body] at h
+  unfold env.Environment.get_opt
+  obtain ⟨o, h1, h⟩ := body_bind_lift_ok h
+  rw [h1, bind_ok]
+  obtain ⟨o1, h2, h⟩ := body_bind_lift_ok h
+  rw [h2, bind_ok]
+  cases o1 with
+  | none =>
+    dsimp only at h ⊢
+    obtain ⟨m, h3, h⟩ := body_bind_lift_ok h
+    rw [h3, bind_ok]
+    cases Result.ok_injective h3
+    obtain ⟨o2, mid, hget, h⟩ := body_bind_ok h
+    have hget' : storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
+        U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
+        U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket Std.U32)
+        PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref self.decls) n = ok o2 :=
+      Leap.Host.Accessors.mapGet_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl hfm hq hget
+    rw [hget', bind_ok]
+    exact (body_lift_ok h).1
+  | some dense =>
+    dsimp only at h ⊢
+    exact (body_lift_ok h).1
+
+
+/-- A returning pure run of `get`'s error closure on a cursor of legal replies gives the source equation: the closure
+destructures its captured pair and calls `Environment::unknown_constant`, so it is that transfer. -/
+theorem
+    env.Environment.get.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once_src
+    {c : env.Environment.get.closure} {u : Unit} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : error_ast.Error error.Diagnostic}
+    (hw : ArenaWF c.1.names)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.env.Environment.get.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once c u).eval
+      (Leap.Host.Twin.Body.Kernel.env.Environment.get.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once c u).entry q = ok (r, rest)) :
+    env.Environment.get.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once c u = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.env.Environment.get.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once.eq_body] at h
+  unfold env.Environment.get.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once
+  exact env.Environment.unknown_constant_src hw hq h
+
+/-- A returning pure run of `Environment::get` on a cursor of legal replies gives the source equation: `get_opt`, then
+`ok_or_else`'s match, whose error arm runs the `get` closure (a second `unknown_constant` read of the names arena). -/
+theorem env.Environment.get_src {self : env.Environment} {n : U32} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : core.result.Result env.Decl (error_ast.Error error.Diagnostic)}
+    (hfm : ∀ fm, (alloc.sync.Arc.deref self.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hnames : ArenaWF self.names)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.env.Environment.get self n).eval
+      (Leap.Host.Twin.Body.Kernel.env.Environment.get self n).entry q = ok (r, rest)) :
+    env.Environment.get self n = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.env.Environment.get.eq_body] at h
+  unfold env.Environment.get
+  obtain ⟨o, mid, hgo, h⟩ := body_bind_ok h
+  have hgo' : env.Environment.get_opt self n = ok o :=
+    env.Environment.get_opt_src hfm hq hgo
+  obtain ⟨u, hu⟩ := body_prefix _ _ hgo
+  have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hu ▸ hq)
+  rw [hgo', bind_ok]
+  cases o with
+  | none =>
+    simp only [core.option.Option.ok_or_else]
+    dsimp only at h ⊢
+    obtain ⟨a, mid2, hcl, h⟩ := body_bind_ok h
+    have hcl' : env.Environment.get.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once
+        (self, n) () = ok a :=
+      env.Environment.get.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once_src
+        hnames hq1 hcl
+    rw [hcl', bind_ok]
+    exact (body_lift_ok h).1
+  | some val =>
+    simp only [core.option.Option.ok_or_else]
+    dsimp only at h ⊢
+    exact (body_lift_ok h).1
+
+end Leap.Host.Transfer
+
+end
