@@ -1233,22 +1233,22 @@ private theorem canonical_ranks_loop1_len (mv : parse.views.ModuleViews)
       out.val.length = ranks.val.length := by
   partial_induct parse.views.ModuleViews.canonical_ranks_loop1
   intro loop ih ready indegree ranks rank out h
-  obtain ⟨⟨o, ready1⟩, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨o, ready1⟩, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   cases o with
   | none =>
     cases Result.ok_injective h
     rfl
   | some modIdx =>
-    obtain ⟨⟨_, back⟩, hmut, h⟩ := bind_eq_ok h
+    obtain ⟨⟨_, back⟩, hmut, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
     simp only [lift, bind_ok] at h
-    obtain ⟨_, -, h⟩ := bind_eq_ok h
-    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
     have hlen : (back rank).val.length = ranks.val.length := by
       unfold alloc.vec.Vec.index_mut core.slice.index.SliceIndexUsizeSlice at hmut
-      obtain ⟨p, hp, hmut⟩ := bind_eq_ok hmut
+      obtain ⟨p, hp, hmut⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hmut
       cases Result.ok_injective hmut
       unfold core.slice.index.Usize.index_mut Slice.index_mut_usize at hp
-      obtain ⟨_, -, hp⟩ := bind_eq_ok hp
+      obtain ⟨_, -, hp⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hp
       cases Result.ok_injective hp
       change (ranks.slice.set modIdx rank).val.length = ranks.slice.val.length
       have hlenN : ∀ (xs : List Usize), (Data.ListN.ListN.fromList xs).toList.length = xs.length := by
@@ -1269,12 +1269,12 @@ theorem canonical_ranks_total {mv : parse.views.ModuleViews}
     ranks.val.length = cur.val + 1 := by
   unfold parse.views.ModuleViews.canonical_ranks at hcall
   rw [hcur] at hcall
-  simp only [core.option.Option.expect, ofOption, lift, bind_ok] at hcall
-  obtain ⟨_, -, hcall⟩ := bind_eq_ok hcall
-  obtain ⟨_, -, hcall⟩ := bind_eq_ok hcall
-  obtain ⟨_, -, hcall⟩ := bind_eq_ok hcall
-  obtain ⟨⟨_, _, _⟩, -, hcall⟩ := bind_eq_ok hcall
-  obtain ⟨ranks0, hr0, hcall⟩ := bind_eq_ok hcall
+  simp only [core.option.Option.expect, Result.ofOption, lift, bind_ok] at hcall
+  obtain ⟨_, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨_, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨_, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨⟨_, _, _⟩, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨ranks0, hr0, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
   have hlen := canonical_ranks_loop1_len mv _ _ _ _ _ _ hcall
   have hcurVal : (UScalar.cast .Usize cur).val = cur.val := Layered.Terms.cast_usize_val cur
   have hmax : cur.val + 1 ≤ Usize.max := by
@@ -1287,7 +1287,7 @@ theorem canonical_ranks_total {mv : parse.views.ModuleViews}
     rfl
   have hr0Len : ranks0.val.length = (Usize.wrapping_add (UScalar.cast .Usize cur) 1#usize).val := by
     unfold alloc.vec.from_elem at hr0
-    obtain ⟨l, -, hr0⟩ := bind_eq_ok hr0
+    obtain ⟨l, -, hr0⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hr0
     cases Result.ok_injective hr0
     simpa [List.length_replicate] using l.property
   rw [hlen, hr0Len, hadd]
