@@ -330,6 +330,16 @@ def declareTheorem (nm : Name) (type value : Expr) : MetaM Unit := do
   if value.hasMVar then throwError "{nm} has metavariables"
   addDecl (.thmDecl (TheoremVal.mk ⟨nm, [], type⟩ value [nm]))
 
+/-- Declare a derived body and its one-layer equation `nm.eq_body`: the definition at its arguments, with the bodies it
+calls named rather than unfolded. -/
+def declareBody (nm : Name) (type value : Expr) : MetaM Unit := do
+  declare nm type value
+  let value ← instantiateMVars value
+  let (eq, proof) ← forallTelescope type fun xs _ => do
+    let lhs := mkAppN (mkConst nm) xs
+    pure (← mkForallFVars xs (← mkEq lhs (value.beta xs)), ← mkLambdaFVars xs (← mkEqRefl lhs))
+  declareTheorem (nm ++ `eq_body) eq proof
+
 /-! ### Bodies of derivations -/
 
 section bodies
@@ -756,7 +766,7 @@ partial def ensureCore (cx : Context) (f : Name) (us : List Level) (static : Arr
     else
       let value ← forallTelescope (← inferType key) fun xs _ => do
         mkLambdaFVars xs (← bodyOf (mkAppN implementation xs))
-      declare nm (← coreType cx.sig key) value
+      declareBody nm (← coreType cx.sig key) value
       modifyEnv (coreExt.addEntry · ((cx.inst, key), nm))
   cx.owner.set outer
   return nm
@@ -858,7 +868,7 @@ partial def mutualBodies (cx : Context) (fs : Array Name) : TacticM Unit := do
         let type ← withLocalDeclD `p A fun p => do
           mkForallFVars #[p] (mkAppN (mkConst ``Leap.Host.Occurrence.MBody) #[cx.sig, I, In, Out, out])
         let value ← withLocalDeclD `p A fun p => do mkLambdaFVars #[p] (← bodyOfM (mkApp member p))
-        declare localName type value
+        declareBody localName type value
   let membersMotive ← withLocalDeclD `i I fun i => do
     mkLambdaFVars #[i] (← withLocalDeclD `x (mkApp In i) fun x => do
       mkForallFVars #[x] (mkAppN (mkConst ``Leap.Host.Occurrence.MBody) #[cx.sig, I, In, Out, mkApp Out i]))
@@ -888,7 +898,7 @@ partial def mutualBodies (cx : Context) (fs : Array Name) : TacticM Unit := do
       else
         let value ← forallTelescope (← inferType key) fun xs _ => do
           mkLambdaFVars xs (← mkAppM ``Leap.Host.Occurrence.Body.mutual #[members, ← finLit n j, ← tuple xs])
-        declare core (← coreType cx.sig key) value
+        declareBody core (← coreType cx.sig key) value
         modifyEnv (coreExt.addEntry · ((cx.inst, key), core))
 
 end
