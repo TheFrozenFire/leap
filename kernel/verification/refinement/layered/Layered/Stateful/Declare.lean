@@ -4737,6 +4737,7 @@ theorem quotient_declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
     (hrowSafe : rawRow.unsafe_ = false ∧ rawRow.«partial» = false)
     (hkind : strToUTF8? kindStr = some (match qk with
       | .type => "type" | .ctor => "ctor" | .lift => "lift" | .ind => "ind"))
+    (hidentity : rawRow.identity = none)
     (hcall : quotient.declare s rawRow kindStr = .ok (r, s')) :
     ArenasExtend s s' ∧
     (r = .Ok () →
