@@ -42,7 +42,7 @@ theorem exact_of_default {m : scope_backend.Meta} {raw : RawTerm}
     have := congrArg UScalar.val he
     rw [u16max_val] at this
     cases this
-  refine ⟨hf, fun _ => ?_, fun he => absurd (hsb ▸ he) hne, fun _ => fun _ i => ?_, ?_, ?_⟩
+  refine ⟨hf, fun _ => ?_, fun he => absurd (hsb ▸ he) hne, fun he => absurd (hsb ▸ he) hne, fun _ => fun _ i => ?_, ?_, ?_⟩
   · change m.short_bound.val = _; rw [hsb, hl]; rfl
   · change (i < 64 ∧ m.support_or_bound.val.testBit i = true) ↔ _
     rw [hsob, Nat.zero_testBit]
@@ -54,7 +54,7 @@ theorem exact_of_default {m : scope_backend.Meta} {raw : RawTerm}
 
 theorem MetaExact.withPoly {m : scope_backend.Meta} {raw : RawTerm} (h : MetaExact m raw) (p : Bool) :
     MetaExact { m with polymorphic := p } raw :=
-  ⟨h.free, h.sbound, h.lbound, h.mask, h.closed, h.masked⟩
+  ⟨h.free, h.sbound, h.lbound, h.lboundGe, h.mask, h.closed, h.masked⟩
 
 theorem max_free_val {a b c : U32} (h : verified_metadata.max_free a b = ok c) :
     c.val = max a.val b.val := by
@@ -160,14 +160,16 @@ def MaskEnc (s : scope_backend.Storage) (u : U32) (raw : RawTerm) : Prop :=
     ((u &&& 2147483648#u32) = 0#u32 ∧ MaskP (core.convert.num.FromU64U32.from u) raw.Occurs) ∨
     ((u &&& 2147483648#u32) ≠ 0#u32 ∧ u ≠ scope_backend.U_ALL ∧
       ∃ w : U64, arenaCell s.wide_masks (u &&& 2147483647#u32).val = some w ∧
-        w ≠ scope_backend.ALL_VARIABLES ∧ MaskP w raw.Occurs)
+        2 ^ 31 ≤ w.val ∧ w ≠ scope_backend.ALL_VARIABLES ∧ MaskP w raw.Occurs)
 
 theorem MaskEnc.mono {s s' : scope_backend.Storage} {u : U32} {raw : RawTerm} (h : MaskEnc s u raw)
     (hw : ArenaExtends s.wide_masks s'.wide_masks) : MaskEnc s' u raw :=
-  h.imp id (Or.imp id fun ⟨a, b, w, c, d, e⟩ => ⟨a, b, w, hw _ _ c, d, e⟩)
+  h.imp id (Or.imp id fun ⟨a, b, w, c, d, e, f⟩ => ⟨a, b, w, hw _ _ c, d, e, f⟩)
 
 /-- The metadata fields of cell `e`, holding `p`, encode exact metadata for `raw`, and a cell not
-marked polymorphic mentions only levels closed in `L`. -/
+marked polymorphic mentions only levels closed in `L`. Also carries the packed-record wire-format
+invariants (`decodePacked`): wide loose bounds are `≥ u16::MAX`, wide masks are `≥ 2^31`, and
+unary kinds (`Bound`, `Free`, `Sort`, `Nat`, `Str`) leave `p.b = 0`. -/
 structure CellMetaOK (L : verified_arena.Arena level_ast.Univ) (s : scope_backend.Storage) (e : U32)
     (p : scope_backend.PackedNode) (raw : RawTerm) : Prop where
   freeInline : inlineFree p < scope_backend.FREE_SAT → (inlineFree p).val = raw.freeBound
@@ -175,9 +177,12 @@ structure CellMetaOK (L : verified_arena.Arena level_ast.Univ) (s : scope_backen
     ∃ f : U32, scope_backend.Storage.free_slow s e = ok f ∧ f.val = raw.freeBound ∧ 127 ≤ f.val
   short : p.rng ≠ core.num.U16.MAX → p.rng.val = raw.looseBound
   wideBound : p.rng = core.num.U16.MAX → (p.u &&& 2147483648#u32) ≠ 0#u32 ∧
-    ∃ w : U64, arenaCell s.wide_masks (p.u &&& 2147483647#u32).val = some w ∧ w.val = raw.looseBound
+    ∃ w : U64, arenaCell s.wide_masks (p.u &&& 2147483647#u32).val = some w ∧
+      w.val = raw.looseBound ∧ core.num.U16.MAX.val ≤ w.val
   mask : p.rng ≠ core.num.U16.MAX → MaskEnc s p.u raw
   poly : (p.flags &&& 1#u8) = 0#u8 → raw.LevelsOK (LevelClosedA (arenaCell L))
+  unaryB : (p.kind = .Bound ∨ p.kind = .Free ∨ p.kind = .Sort ∨ p.kind = .Nat ∨ p.kind = .Str) →
+    p.b = 0#u32
 
 /-- The saturated free-bound read of `Storage::meta_slow` is `Storage::free_slow`. -/
 theorem free_bound_lookup_expect {s : scope_backend.Storage} {e : U32} {p : scope_backend.PackedNode}
@@ -239,7 +244,7 @@ theorem meta_slow_exact {L : verified_arena.Arena level_ast.Univ} {s : scope_bac
     cases Result.ok_injective hmt
     simp only at h
     obtain ⟨w, hw', h⟩ := bind_eq_ok h
-    obtain ⟨-, w0, hw0, hwv⟩ := hm.wideBound hmax
+    obtain ⟨-, w0, hw0, hwv, -⟩ := hm.wideBound hmax
     have hcw := arenaCell_of_index (a := s.wide_masks) hw'
     rw [cast_usize_val, hw0] at hcw
     cases hcw
@@ -270,7 +275,7 @@ theorem meta_slow_exact {L : verified_arena.Arena level_ast.Univ} {s : scope_bac
         rw [cast_usize_val] at hcw
         refine ⟨meta_new_exact h ?_ ?_ hfv, hpoly true m (meta_new_poly h)⟩
         · rw [u16_to_u64_val]; exact hm.short hmax
-        · rcases hm.mask hmax with hu | ⟨hz', -⟩ | ⟨-, -, w0, hw0, -, hmk⟩
+        · rcases hm.mask hmax with hu | ⟨hz', -⟩ | ⟨-, -, w0, hw0, -, -, hmk⟩
           · exact absurd hu hall
           · exact absurd hz' hz
           · rw [hw0] at hcw; cases hcw; exact hmk
@@ -298,7 +303,7 @@ theorem CellMetaOK.meta_at {L : verified_arena.Arena level_ast.Univ} {s : scope_
       cases Result.ok_injective h
       obtain ⟨hcl, hmk⟩ := classify_spec hks
       have hnmax : p.rng ≠ core.num.U16.MAX := fun hmax => (hm.wideBound hmax).1 hz
-      refine ⟨⟨?_, fun _ => hm.short hnmax, fun hmax => absurd hmax hnmax, fun _ => ?_, hcl,
+      refine ⟨⟨?_, fun _ => hm.short hnmax, fun hmax => absurd hmax hnmax, fun hmax => absurd hmax hnmax, fun _ => ?_, hcl,
         fun hk => ⟨hnmax, hmk hk⟩⟩, fun hf0 => hm.poly (by simpa using hf0)⟩
       · rw [core.convert.num.FromU32U8.from_val_eq]; exact hm.freeInline hlt
       · rcases hm.mask hnmax with hu | ⟨-, hmk'⟩ | ⟨hnz, -⟩
@@ -632,9 +637,10 @@ theorem CellMetaOK.mono {L : verified_arena.Arena level_ast.Univ} {s s' : scope_
   freeInline := h.freeInline
   freeSat hs := let ⟨f, hf1, hf2, hf3⟩ := h.freeSat hs; ⟨f, hf _ hf1, hf2, hf3⟩
   short := h.short
-  wideBound hm := let ⟨hz, w, hw1, hw2⟩ := h.wideBound hm; ⟨hz, w, hw _ _ hw1, hw2⟩
+  wideBound hm := let ⟨hz, w, hw1, hw2, hw3⟩ := h.wideBound hm; ⟨hz, w, hw _ _ hw1, hw2, hw3⟩
   mask hm := (h.mask hm).mono hw
   poly := h.poly
+  unaryB := h.unaryB
 
 private theorem u8_ext {x y : U8} (h : x.bv = y.bv) : x = y := by
   cases x; cases y; cases h; rfl

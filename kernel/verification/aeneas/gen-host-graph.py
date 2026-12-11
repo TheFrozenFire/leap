@@ -617,7 +617,7 @@ def emit_rules():
 module
 
 public import LeapRefinement.Host.BodyComposition
-public meta import LeapRefinement.Host.ReadCheck
+meta import LeapRefinement.Host.ReadCheck
 
 @[expose] public section
 noncomputable section
@@ -818,20 +818,20 @@ def emit_bodies(out):
         core = header + ["public import LeapRefinement.Host.Generated.Rules",
                          "public import LeapRefinement.Host.Generated.Equations"]
         core += [f"public import LeapRefinement.Host.Generated.Bodies.{m}" for m in imports]
-        core += [LIBRARY_FIXPOINTS, "public meta import LeapRefinement.Host.DeriveBodies",
-                 "public meta import LeapRefinement.Host.Refused"]
+        core += [LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.DeriveBodies",
+                 "meta import LeapRefinement.Host.Refused"]
         core += options + [f"derive_host_bodies Generated {refused}", functions]
         (out / f"{name}.lean").write_text("\n".join(core) + "\n" + core_gates() + "\n")
         spec = header + [f"public import LeapRefinement.Host.Generated.Bodies.{name}"]
         spec += [f"public import LeapRefinement.Host.Generated.Recovers.{m}" for m in imports]
-        spec += [LIBRARY_FIXPOINTS, "public meta import LeapRefinement.Host.DeriveBodies",
-                 "public meta import LeapRefinement.Host.ReadCheck"]
+        spec += [LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.DeriveBodies",
+                 "meta import LeapRefinement.Host.ReadCheck"]
         spec += options + [f"derive_host_recovers Generated {refused}", functions, "", HEARTBEAT_CAP,
                            "-- The walk is linear in the module's recoveries, which the nbe block makes large.",
                            "check_host_reads Generated"]
         (recovers / f"{name}.lean").write_text("\n".join(spec) + "\n")
     (out.parent / "Equations.lean").write_text("\n".join(header + [
-        "public import Kernel", LIBRARY_FIXPOINTS, "public meta import LeapRefinement.Host.DeriveBodies", "",
+        "public import Kernel", LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.DeriveBodies", "",
         "/-! The unfolding equations of the kernel's `partial_fixpoint`s, realized once for every core module. -/", "",
         "realize_unfold_equations"]) + "\n")
     for d, what in ((out, "Bodies"), (recovers, "Recovers")):
@@ -953,8 +953,8 @@ def emit_unreached(header, bodies):
     unused = ", ".join(UNUSED)
     (ROOT / "src/LeapRefinement/Host/Unreached.lean").write_text("\n".join(header + [
         "public import LeapRefinement.Host.SessionProgram", "public import LeapRefinement.Host.WorkerProgram",
-        "public import LeapRefinement.Host.Boundary", "public meta import LeapRefinement.Host.Refused",
-        "public meta import LeapRefinement.Host.ReadCheck", "",
+        "public import LeapRefinement.Host.Boundary", "meta import LeapRefinement.Host.Refused",
+        "meta import LeapRefinement.Host.ReadCheck", "",
         "/-! The opaque in-house items the statement does not use: no constant the statement's entries reach names one. -/",
         "", f"unreached [{unused}] from [{', '.join(dispatches + [f'Kernel.{n}' for n in roots])}]", "",
         "-- A root that reaches one: the export-text reader's line loop calls the fast path.",
@@ -1017,14 +1017,14 @@ def emit_site_code(header, options, refused):
     (ROOT / "src/LeapRefinement/Host/SiteSources.lean").write_text("\n".join(sources) + "\n")
     functions = "  " + " ".join(f"SiteSource.{w}" for w in wrappers)
     core = header + ["public import LeapRefinement.Host.Generated.Bodies", "public import LeapRefinement.Host.SiteSources",
-                     LIBRARY_FIXPOINTS, "public meta import LeapRefinement.Host.DeriveBodies",
-                     "public meta import LeapRefinement.Host.Refused"]
+                     LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.DeriveBodies",
+                     "meta import LeapRefinement.Host.Refused"]
     core += options + [f"derive_host_bodies Generated {refused}", functions]
     out = ROOT / "src/LeapRefinement/Host/Generated"
     (out / "Bodies/Sites.lean").write_text("\n".join(core) + "\n" + core_gates() + "\n")
     spec = header + ["public import LeapRefinement.Host.Generated.Bodies.Sites",
                      "public import LeapRefinement.Host.Generated.Recovers", LIBRARY_FIXPOINTS,
-                     "public meta import LeapRefinement.Host.DeriveBodies", "public meta import LeapRefinement.Host.ReadCheck"]
+                     "meta import LeapRefinement.Host.DeriveBodies", "meta import LeapRefinement.Host.ReadCheck"]
     spec += options + [f"derive_host_recovers Generated {refused}", functions, "", HEARTBEAT_CAP,
                        "-- The walk is linear in the module's recoveries.", "check_host_reads Generated"]
     (out / "Recovers/Sites.lean").write_text("\n".join(spec) + "\n")
@@ -1035,7 +1035,7 @@ def emit_site_code(header, options, refused):
     (ROOT / "src/LeapRefinement/Host/SiteCode.lean").write_text("\n".join(header) + f"""
 public import LeapRefinement.Host.Generated.Recovers.Sites
 public import LeapRefinement.Host.DrawHistory
-public meta import LeapRefinement.Host.Refused
+meta import LeapRefinement.Host.Refused
 
 /-!
 # The code of every site
@@ -1199,7 +1199,7 @@ module
 
 public import LeapRefinement.EndStatement.Calls
 public import LeapRefinement.Host.Generated.Recovers
-public meta import LeapRefinement.Host.Refused
+meta import LeapRefinement.Host.Refused
 
 @[expose] public section
 noncomputable section
@@ -1304,7 +1304,7 @@ def emit_pure_rules(binders, arg_types, arms):
     `Rule.<site>.<kind>`."""
     lines = ["-- Generated by kernel/verification/aeneas/gen-host-graph.py.", "module", "",
              "public import LeapRefinement.Host.Twin.Instructions", "public import LeapRefinement.Host.BodyComposition",
-             "public meta import LeapRefinement.Host.ReadCheck", "", "@[expose] public section", "noncomputable section",
+             "meta import LeapRefinement.Host.ReadCheck", "", "@[expose] public section", "noncomputable section",
              "open Aeneas Aeneas.Std Result Kernel Leap.Host.Occurrence Leap.Statement",
              "open Leap.Host.Generated (PageRecordKind)", "namespace Leap.Host.Twin.Rule"]
     for ctor, kinds, pattern, rhs in arms:
@@ -1431,14 +1431,14 @@ def emit_pure():
         core = header + ["public import LeapRefinement.Host.Twin.Rules",
                          "public import LeapRefinement.Host.Generated.Equations"]
         core += [f"public import LeapRefinement.Host.Twin.Bodies.{m}" for m in imports]
-        core += [LIBRARY_FIXPOINTS, "public meta import LeapRefinement.Host.DeriveBodies",
-                 "public meta import LeapRefinement.Host.Refused"]
+        core += [LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.DeriveBodies",
+                 "meta import LeapRefinement.Host.Refused"]
         core += options + [f"derive_host_bodies Twin {refused}", functions]
         (out / f"{name}.lean").write_text("\n".join(core) + "\n" + gates + "\n")
         spec = header + [f"public import LeapRefinement.Host.Twin.Bodies.{name}"]
         spec += [f"public import LeapRefinement.Host.Twin.Recovers.{m}" for m in imports]
-        spec += [LIBRARY_FIXPOINTS, "public meta import LeapRefinement.Host.DeriveBodies",
-                 "public meta import LeapRefinement.Host.ReadCheck"]
+        spec += [LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.DeriveBodies",
+                 "meta import LeapRefinement.Host.ReadCheck"]
         spec += options + [f"derive_host_recovers Twin {refused}", functions, "", HEARTBEAT_CAP,
                            "-- The walk is linear in the module's recoveries.", "check_host_reads Twin"]
         (recovers / f"{name}.lean").write_text("\n".join(spec) + "\n")
@@ -1468,13 +1468,13 @@ def emit_pure():
     (ROOT / "src/LeapRefinement/Host/PureSources.lean").write_text("\n".join(sources) + "\n")
     functions = "  " + " ".join(f"PureSource.{w}" for w in wrappers)
     core = header + ["public import LeapRefinement.Host.Twin.Bodies", "public import LeapRefinement.Host.PureSources",
-                     LIBRARY_FIXPOINTS, "public meta import LeapRefinement.Host.DeriveBodies",
-                     "public meta import LeapRefinement.Host.Refused"]
+                     LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.DeriveBodies",
+                     "meta import LeapRefinement.Host.Refused"]
     core += options + [f"derive_host_bodies Twin {refused}", functions]
     (out / "Sites.lean").write_text("\n".join(core) + "\n" + gates + "\n")
     spec = header + ["public import LeapRefinement.Host.Twin.Bodies.Sites", "public import LeapRefinement.Host.Twin.Recovers",
-                     LIBRARY_FIXPOINTS, "public meta import LeapRefinement.Host.DeriveBodies",
-                     "public meta import LeapRefinement.Host.ReadCheck"]
+                     LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.DeriveBodies",
+                     "meta import LeapRefinement.Host.ReadCheck"]
     spec += options + [f"derive_host_recovers Twin {refused}", functions, "", HEARTBEAT_CAP,
                        "-- The walk is linear in the module's recoveries.", "check_host_reads Twin"]
     (recovers / "Sites.lean").write_text("\n".join(spec) + "\n")
@@ -1483,14 +1483,25 @@ def emit_pure():
             [f"public import LeapRefinement.Host.Twin.{what}.{name}" for name, _ in modules]) + "\n")
     (ROOT / "src/LeapRefinement/Host/Twin/Aliases.lean").write_text("\n".join(header + [
         "public import LeapRefinement.Host.Twin.Bodies", "public import LeapRefinement.Host.Twin.Bodies.Sites",
-        "public meta import LeapRefinement.Host.BodyAliases", "",
+        "meta import LeapRefinement.Host.BodyAliases", "",
         "/-! The specialized cores of the twin under stable names (`Body.<f>.<static suffix>`), each with `eq_body`. -/",
         "", "@[expose] public section", "noncomputable section", "", "host_body_aliases Twin"]) + "\n")
     (ROOT / "src/LeapRefinement/Host/Twin/RecoversAliases.lean").write_text("\n".join(header + [
         "public import LeapRefinement.Host.Twin.Aliases", "public import LeapRefinement.Host.Twin.Recovers",
-        "public import LeapRefinement.Host.Twin.Recovers.Sites", "public meta import LeapRefinement.Host.BodyAliases", "",
+        "public import LeapRefinement.Host.Twin.Recovers.Sites", "meta import LeapRefinement.Host.BodyAliases", "",
         "/-! The recoveries of the twin's specialized cores under their stable names. -/", "",
         "@[expose] public section", "noncomputable section", "", "host_recovers_aliases Twin"]) + "\n")
+    (ROOT / "src/LeapRefinement/Host/Generated/Aliases.lean").write_text("\n".join(header + [
+        "public import LeapRefinement.Host.Generated.Bodies", "public import LeapRefinement.Host.Generated.Bodies.TwinLower",
+        "meta import LeapRefinement.Host.BodyAliases", "",
+        "/-! The specialized fine cores under stable names (`Body.<f>.<static suffix>`), each with `eq_body`. -/",
+        "", "@[expose] public section", "noncomputable section", "", "host_body_aliases Generated"]) + "\n")
+    (ROOT / "src/LeapRefinement/Host/Generated/RecoversAliases.lean").write_text("\n".join(header + [
+        "public import LeapRefinement.Host.Generated.Aliases", "public import LeapRefinement.Host.Generated.Recovers",
+        "public import LeapRefinement.Host.Generated.Recovers.TwinLower",
+        "meta import LeapRefinement.Host.BodyAliases", "",
+        "/-! The recoveries of the specialized fine cores under their stable names. -/", "",
+        "@[expose] public section", "noncomputable section", "", "host_recovers_aliases Generated"]) + "\n")
     emit_twin_lowering(binders, arg_types, arms, "[" + ", ".join(sorted(REFUSED)) + "]")
     emit_pure_programs(mono, kinds)
     print(f"{len(mono)} monomorphic pure-site-reaching functions in {len(groups)} groups, {len(modules)} modules",
@@ -1571,13 +1582,13 @@ def emit_twin_lowering(binders, arg_types, arms, refused):
                "set_option maxRecDepth 100000 in"]
     functions = "  " + " ".join(f"TwinLower.{n}" for n in names)
     core = header + ["public import LeapRefinement.Host.Generated.Bodies", "public import LeapRefinement.Host.Twin.LowerSources",
-                     LIBRARY_FIXPOINTS, "public meta import LeapRefinement.Host.DeriveBodies",
-                     "public meta import LeapRefinement.Host.Refused"]
+                     LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.DeriveBodies",
+                     "meta import LeapRefinement.Host.Refused"]
     core += options + [f"derive_host_bodies Generated {refused}", functions]
     (ROOT / "src/LeapRefinement/Host/Generated/Bodies/TwinLower.lean").write_text("\n".join(core) + "\n" + core_gates() + "\n")
     spec = header + ["public import LeapRefinement.Host.Generated.Bodies.TwinLower",
                      "public import LeapRefinement.Host.Generated.Recovers", LIBRARY_FIXPOINTS,
-                     "public meta import LeapRefinement.Host.DeriveBodies", "public meta import LeapRefinement.Host.ReadCheck"]
+                     "meta import LeapRefinement.Host.DeriveBodies", "meta import LeapRefinement.Host.ReadCheck"]
     spec += options + [f"derive_host_recovers Generated {refused}", functions]
     (ROOT / "src/LeapRefinement/Host/Generated/Recovers/TwinLower.lean").write_text("\n".join(spec) + "\n")
     ops = header + ["public import LeapRefinement.Host.Generated.Recovers.TwinLower",

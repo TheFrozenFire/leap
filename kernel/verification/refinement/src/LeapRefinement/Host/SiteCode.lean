@@ -3,7 +3,7 @@ module
 
 public import LeapRefinement.Host.Generated.Recovers.Sites
 public import LeapRefinement.Host.DrawHistory
-public meta import LeapRefinement.Host.Refused
+meta import LeapRefinement.Host.Refused
 
 /-!
 # The code of every site
