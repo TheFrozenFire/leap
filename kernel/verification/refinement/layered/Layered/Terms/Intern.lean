@@ -1145,7 +1145,7 @@ theorem intern_binary_loop0_hints (s : scope_backend.Storage)
           | none =>
             cases (hpr : self = s)
             cases Result.ok_injective hs3
-            exact ⟨fun _ _ he => by cases he, fun p hp => by cases hp; exact hc⟩
+            exact ⟨fun _ _ he => nomatch he, fun p hp => by cases hp; exact hc⟩
           | some val =>
             cases Result.ok_injective hs3
             obtain ⟨hwf1, hx1, hf1, hlen1, hval1, -⟩ := hpr
