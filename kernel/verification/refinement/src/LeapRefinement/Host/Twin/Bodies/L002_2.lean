@@ -9,8 +9,8 @@ public import LeapRefinement.Host.Twin.Bodies.L000_9
 public import LeapRefinement.Host.Twin.Bodies.L001_2
 public import LeapRefinement.Host.Twin.Bodies.L001_7
 import all Aeneas.Std.Alloc.Vec.IntoIter
-public meta import LeapRefinement.Host.DeriveBodies
-public meta import LeapRefinement.Host.Refused
+meta import LeapRefinement.Host.DeriveBodies
+meta import LeapRefinement.Host.Refused
 
 @[expose] public section
 noncomputable section

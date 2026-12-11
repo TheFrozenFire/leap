@@ -4,7 +4,7 @@ module
 public import LeapRefinement.Host.Generated.Aliases
 public import LeapRefinement.Host.Generated.Recovers
 public import LeapRefinement.Host.Generated.Recovers.TwinLower
-public meta import LeapRefinement.Host.BodyAliases
+meta import LeapRefinement.Host.BodyAliases
 
 /-! The recoveries of the specialized fine cores under their stable names. -/
 

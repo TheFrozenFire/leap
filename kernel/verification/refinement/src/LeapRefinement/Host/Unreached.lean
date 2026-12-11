@@ -4,8 +4,8 @@ module
 public import LeapRefinement.Host.SessionProgram
 public import LeapRefinement.Host.WorkerProgram
 public import LeapRefinement.Host.Boundary
-public meta import LeapRefinement.Host.Refused
-public meta import LeapRefinement.Host.ReadCheck
+meta import LeapRefinement.Host.Refused
+meta import LeapRefinement.Host.ReadCheck
 
 /-! The opaque in-house items the statement does not use: no constant the statement's entries reach names one. -/
 

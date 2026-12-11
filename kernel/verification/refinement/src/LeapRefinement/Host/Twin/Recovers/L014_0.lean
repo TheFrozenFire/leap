@@ -32,8 +32,8 @@ public import LeapRefinement.Host.Twin.Recovers.L012_0
 public import LeapRefinement.Host.Twin.Recovers.L012_1
 public import LeapRefinement.Host.Twin.Recovers.L013_0
 import all Aeneas.Std.Alloc.Vec.IntoIter
-public meta import LeapRefinement.Host.DeriveBodies
-public meta import LeapRefinement.Host.ReadCheck
+meta import LeapRefinement.Host.DeriveBodies
+meta import LeapRefinement.Host.ReadCheck
 
 @[expose] public section
 noncomputable section
