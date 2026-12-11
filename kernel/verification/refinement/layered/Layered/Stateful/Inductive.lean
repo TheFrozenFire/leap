@@ -3491,7 +3491,60 @@ theorem declare_inner_fresh_sim {reply : env.Environment → DeclMapReply}
 theorem identical_quotient_name {k : Model.K} {sig : Model.Signature} {qk : Model.QuotKind} (hinv : Model.Inv k)
     (hstdQuot : ∀ e ∈ k.entries, ∀ sig qk, e.decl = .quotient sig qk → sig.name = Model.quotName qk)
     (hid : Model.Identical k.entries (.quotient sig qk)) : sig.name = Model.quotName qk := by
-  sorry
+  obtain ⟨_, row, _, found, signature, ⟨family, eqName, kind⟩, _, _⟩ := hid
+  obtain ⟨entry, present, member⟩ :=
+    List.mem_flatMap.mp (List.mem_of_find?_eq_some found)
+  obtain ⟨i, atEntry⟩ := List.mem_iff_getElem?.mp present
+  have layout := hinv.rows i entry atEntry
+  generalize decl : entry.decl = d at layout
+  cases d with
+  | quotient ownSig ownKind =>
+    have nameCanonical := hstdQuot entry present ownSig ownKind decl
+    obtain ⟨fam, mk, eq, _, _, _, _, _, _, _, _, _, _, rowEq⟩ := layout
+    rw [rowEq] at member
+    have same := List.mem_singleton.mp member
+    subst row
+    obtain rfl : ownKind = qk := (Model.Kind.quotient.inj kind).1
+    exact signature.1.trans nameCanonical
+  | «inductive» np types =>
+    exact absurd kind (Model.BlockRows.not_quotient layout row member qk family eqName)
+  | mutualDefs defs safety =>
+    obtain ⟨_, _, _, _, rowEq⟩ := layout
+    rw [rowEq] at member
+    obtain ⟨defn, _, rfl⟩ := List.mem_map.mp member
+    cases kind
+  | «axiom» _ unsafe_ | «opaque» _ _ unsafe_ =>
+    cases unsafe_ <;>
+      first
+      | obtain ⟨_, _, _, rowEq⟩ := layout
+        rw [rowEq] at member
+        have same := List.mem_singleton.mp member
+        subst row
+        cases kind
+      | obtain ⟨_, _, _, _, rowEq⟩ := layout
+        rw [rowEq] at member
+        have same := List.mem_singleton.mp member
+        subst row
+        cases kind
+  | definition _ _ _ safety =>
+    cases safety <;>
+      first
+      | obtain ⟨_, _, _, rowEq⟩ := layout
+        rw [rowEq] at member
+        have same := List.mem_singleton.mp member
+        subst row
+        cases kind
+      | obtain ⟨_, _, _, _, rowEq⟩ := layout
+        rw [rowEq] at member
+        have same := List.mem_singleton.mp member
+        subst row
+        cases kind
+  | «theorem» =>
+    obtain ⟨_, _, _, rowEq⟩ := layout
+    rw [rowEq] at member
+    have same := List.mem_singleton.mp member
+    subst row
+    cases kind
 
 /-- m3-inductive §1.2 step 7 for the installed kinds (m1a §6.2–6.3): `install` installs the denoted row, checked
 now (`Immediate`) or deferred, or is refused with the failed core. -/
