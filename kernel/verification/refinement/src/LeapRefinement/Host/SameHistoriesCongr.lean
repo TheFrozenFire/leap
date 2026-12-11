@@ -1,6 +1,7 @@
 module
 
 public import LeapRefinement.Host.SameHistories
+public import LeapRefinement.Host.BodyComposition
 
 /-! Proof rules for `Body.SameHistories`. A body's silent steps are deterministic, so what it shows after an event list
 is fixed from any frame on the way. Two bodies admit the same histories when a relation of their frames, holding at
@@ -368,8 +369,10 @@ theorem Body.Simulation.showsFrom (S : Body.Simulation b b' R) (S' : Body.Simula
       | read k' a' res' =>
         rw [hnx] at hsh
         simp only [Next.shown, Option.some.injEq, Shown.read.injEq] at hsh
-        obtain ⟨rfl, ha⟩ := hsh
-        cases ha
+        obtain ⟨hk, ha⟩ := hsh
+        subst k'
+        have ha := eq_of_heq ha
+        subst a'
         have hl' : rest.length ≤ N := by simp at hl; omega
         obtain ⟨g₂, hp₂, hs₂⟩ := ih rest (res v) (res' v) hl' (hres k a res res' hread hnx v) ⟨g, hp', hs⟩
         exact ⟨g₂, hn'.toPrefix.append (.enter (t := t) hnx (.leave hnx hp₂)), hs₂⟩
