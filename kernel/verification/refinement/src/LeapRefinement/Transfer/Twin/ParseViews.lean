@@ -136,6 +136,31 @@ theorem parse.views.has_copy_component_src {env1 : env.Environment} {n : U32}
   unfold parse.views.has_copy_component
   exact parse.views.has_copy_component_loop_src hw hq h
 
+/-- A returning pure run of `Input::visible_constant` gives the source equation. -/
+theorem parse.views.Input.visible_constant_src {self : parse.Input} {n : U32} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : U32}
+    (hfm : ∀ fm, self.views.local.flat = some fm →
+      FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord
+        (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.views.Input.visible_constant self n).eval
+      (Leap.Host.Twin.Body.Kernel.parse.views.Input.visible_constant self n).entry q = ok (r, rest)) :
+    parse.views.Input.visible_constant self n = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.parse.views.Input.visible_constant.eq_body] at h
+  unfold parse.views.Input.visible_constant
+  obtain ⟨a, ha, h⟩ := body_bind_lift_ok h
+  rw [ha, bind_ok]
+  by_cases hz : a = 0#usize
+  · replace h := (body_dite_pos hz).symm.trans h
+    simp only [hz, ↓reduceIte]
+    exact (body_lift_ok h).1
+  · replace h := (body_dite_neg hz).symm.trans h
+    simp only [hz, ↓reduceIte, Bool.false_eq_true]
+    obtain ⟨o, mid, hg, h⟩ := body_bind_ok h
+    have hg' := Leap.Host.Accessors.mapGet_U32_EqU32_Blanket_PairU32U32 hfm hq hg
+    rw [hg', bind_ok]
+    exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
 
 end
