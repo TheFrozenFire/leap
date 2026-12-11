@@ -189,6 +189,9 @@ contradiction (`noConfusion` on distinct `Site` constructors). -/
 partial def proveSiteProp (g : MVarId) : MetaM Unit := g.withContext do
   let (_, g) ← g.intros
   let ty ← whnf (← instantiateMVars (← g.getType))
+  if ty.isForall then
+    let (_, g) ← (← g.replaceTargetDefEq ty).intros
+    return ← proveSiteProp g
   if ty.isConstOf ``True then
     g.assign (mkConst ``True.intro)
     return
@@ -197,7 +200,7 @@ partial def proveSiteProp (g : MVarId) : MetaM Unit := g.withContext do
     return
   if (← observing? g.refl).isSome then return
   if (← observing? g.contradiction).isSome then return
-  -- Try `cases` on any hypothesis of the form `s₁ = s₂` or `s₁ = ctor ...` where constructors differ.
+  -- Try `cases` or `injection` on any `Eq` hypothesis where outer or nested constructors differ.
   let lctx ← getLCtx
   for decl in lctx do
     if decl.isImplementationDetail then continue
@@ -206,6 +209,11 @@ partial def proveSiteProp (g : MVarId) : MetaM Unit := g.withContext do
       if (← observing? do
           let subs ← g.cases decl.fvarId
           unless subs.isEmpty do throwError "not contradictory").isSome then
+        return
+      if (← observing? do
+          match ← Meta.injection g decl.fvarId with
+          | .solved => return
+          | .subgoal g' _ => proveSiteProp g').isSome then
         return
   throwError "reads_within: site property failed: {ty}"
 
