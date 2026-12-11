@@ -1,4 +1,6 @@
 import Layered.Nbe.Physical.Contracts
+import LeapRefinement.Host.PureRun
+import LeapRefinement.Host.Twin.Bodies.L014_0
 import Layered.Nbe.Physical.CoreBodiesB
 
 /-!
@@ -132,6 +134,148 @@ theorem const_type_step {W : World} {fs : Proof.Core.Functions}
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
             exact ⟨G2, hp12, (by receipt)⟩
           | Ok val2 =>
+            obtain ⟨⟨_, hm⟩, hins, h⟩ := bind_eq_ok h
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+            obtain ⟨T, hT, hscT, huT, hevT⟩ := hevOut
+            have hnfTy : ¬ HasFree W val.ty := hdiTy ▸ (hinv.world.declNoFree n di hdi).1
+            have hevOrig : evalOrigin W Δ G2.handles val1 val.ty = .independent := by
+              rw [evalOrigin_no_free hnfTy, hp2.ghost.envOrigin hrep1, hOrig1]
+            rw [hevOrig] at huT hevT
+            have hclT : Closed T := fun k => hscT k (hσBelAll k)
+            have hGval2 : G2.handles.val val2 = .independent := usableBy_indep_eq huT
+            have hevCT : Evidence W G2.locals .independent (.constType n us T) :=
+              fun Δ' hcur _ => .constType hdi hlen hroot1 (hdiTy ▸ hevT Δ' hcur trivial)
+            have hp3 := Inv.setConstTypes hp2.inv (hashmap_insert_mem_u32_list hins)
+              (hp12.ext.lvls hl) hT hclT hGval2 hevCT
+            exact ⟨G2, hp12.trans hp3, T, hT.mono hp3.ext, hclT, hGval2, hevCT⟩
+
+/-! ### Twin replay of `const_type_step` over the pure member -/
+
+open Leap.Host Leap.Host.PureRun Leap.Host.Occurrence Leap.Statement Leap.EndStatement
+
+/-- The twin's pure member of `nbe.Engine.const_type`. -/
+noncomputable abbrev constTypeMember :=
+  Leap.Host.Twin.Body.Kernel.nbe.Engine.const_type.member
+
+set_option maxRecDepth 100000 in
+/-- `const_type_step` over the twin's pure member. -/
+theorem const_type_stepP {W : World} {c : PureClosures} {o : Option InputId}
+    {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
+      Core pureSignature (Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}
+    (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
+    (hEval : ∀ q, AllReplies (LegalReply c o) q →
+      EvalFnSpec W (fun x1 x2 x3 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval.index) q (x1, x2, x3)))
+    (hDecl : ∀ {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {n : U32} {out} {q q' : Cursor pureSignature},
+      Inv W G Δ en →
+      (Leap.Host.Twin.Body.Kernel.nbe.Engine.decl en n).eval
+          (Leap.Host.Twin.Body.Kernel.nbe.Engine.decl en n).entry q = ok (out, q') →
+      AllReplies (LegalReply c o) q → nbe.Engine.decl en n = ok out)
+    (hUniv : ∀ {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {env1 : env.Environment} {n : U32}
+        {i i' : Usize} {out} {q q' : Cursor pureSignature},
+      Inv W G Δ en →
+      (Leap.Host.Twin.Body.Kernel.error.universe_arity env1 n i i').eval
+          (Leap.Host.Twin.Body.Kernel.error.universe_arity env1 n i i').entry q = ok (out, q') →
+      AllReplies (LegalReply c o) q → error.universe_arity env1 n i i' = ok out)
+    (hSubst : ∀ {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {n : U32} {levels : nbe.List} {out}
+        {q q' : Cursor pureSignature},
+      Inv W G Δ en →
+      (Leap.Host.Twin.Body.Kernel.nbe.Engine.subst_root en n levels).eval
+          (Leap.Host.Twin.Body.Kernel.nbe.Engine.subst_root en n levels).entry q = ok (out, q') →
+      AllReplies (LegalReply c o) q → nbe.Engine.subst_root en n levels = ok out) :
+    ∀ q, AllReplies (LegalReply c o) q →
+      ConstTypeSpec W (fun en n levels =>
+        atCursor (fun x => (constTypeMember x).evalWith cc (constTypeMember x).entry) q (en, n, levels)) := by
+  intro q hleg G Δ en en' n levels us r hinv hl h0
+  obtain ⟨rest, h⟩ := of_atCursor h0
+  dsimp only [constTypeMember] at h
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.const_type.member.eq_body] at h
+  obtain ⟨o, ho, h⟩ := bind_lift_ok h
+  cases o with
+  | some v =>
+    obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    have hmem := hashmap_get_mem_u32_list ho
+    obtain ⟨us0, T, hl0, hT, hcl, hGv, hev⟩ := hinv.cache.constTypes n levels v hmem
+    have husEq : us0 = us := lvlsReads_functional hl0 hl
+    subst husEq
+    exact ⟨G, EnginePost.refl hinv, T, hT, hcl, hGv, hev⟩
+  | none =>
+    obtain ⟨⟨rd, en1⟩, q2, hrdT, h⟩ := bind_body_ok h
+    have hrd : nbe.Engine.decl en n = ok (rd, en1) := hDecl hinv hrdT hleg
+    have hleg2 : AllReplies (LegalReply c o) q2 := by
+      obtain ⟨u, rfl⟩ := body_prefix _ _ hrdT; exact allReplies_suffix hleg
+    obtain ⟨hpD, hokD⟩ := hinv.of_decl hrd
+    dsimp only at h
+    cases rd with
+    | Err e =>
+      obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨G, hpD, (by receipt)⟩
+    | Ok val =>
+      obtain ⟨hen1, hget⟩ := hokD val rfl
+      subst en1
+      obtain ⟨vw, hvw, h⟩ := bind_lift_ok h
+      have hrd' : nbe.View.decl vw n = ok (some val) := by
+        unfold nbe.View.decl; rw [(view_spec hvw).2.2.2.2.1]; exact hget
+      obtain ⟨di, hdi, hdiP, hdiTy, _, _, _⟩ := hinv.world.decl vw n val hvw hrd'
+      obtain ⟨sl, hsl, h⟩ := bind_lift_ok h
+      by_cases hne : (alloc.vec.Vec.len val.params != Slice.len sl) = true
+      · rw [dif_pos hne] at h
+        obtain ⟨_, _, h⟩ := bind_lift_ok h
+        obtain ⟨_, _, h⟩ := bind_lift_ok h
+        obtain ⟨err, q3, herrT, h⟩ := bind_body_ok h
+        have herr : error.universe_arity en.env n (alloc.vec.Vec.len val.params) (Slice.len sl) = ok err :=
+          hUniv hinv herrT hleg2
+        obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+        obtain ⟨⟨_, en2⟩, hf, h⟩ := bind_eq_ok h
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact ⟨G, EnginePost.of_fail hinv hf, (by receipt)⟩
+      · rw [dif_neg hne] at h
+        have hlenVal : val.params.val.length = sl.val.length := by
+          simpa [bne_iff_ne] using hne
+        have ⟨sl0, hsl0, hfor0⟩ := hl
+        have hslEq : sl = sl0 := by
+          obtain ⟨_, hs, _, _, _, _, _⟩ := view_spec hvw
+          unfold nbe.View.levels at hsl
+          simp only [lift, bind_ok] at hsl
+          have hg := vec_index_usize_eq hsl
+          rw [hs, cast_u32_usize_val, hsl0] at hg
+          exact (Option.some.inj hg).symm
+        subst hslEq
+        have hlen : di.params.length = us.length := by
+          rw [hdiP, hlenVal, hfor0.length_eq]
+        obtain ⟨⟨r1, self1⟩, q4, hsrT, h⟩ := bind_body_ok h
+        have hsr : nbe.Engine.subst_root en n levels = ok (r1, self1) := hSubst hinv hsrT hleg2
+        have hleg4 : AllReplies (LegalReply c o) q4 := by
+          obtain ⟨u, rfl⟩ := body_prefix _ _ hsrT; exact allReplies_suffix hleg2
+        obtain ⟨G1, hp1, hsrOut⟩ := Inv.of_subst_root hinv hdi hl hlen hsr
+        dsimp only at h
+        cases r1 with
+        | Err e =>
+          obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          exact ⟨G1, hp1, (by receipt)⟩
+        | Ok val1 =>
+          obtain ⟨σ, hrep1, hroot1, hOrig1⟩ := hsrOut
+          have hσBelAll : ∀ k, σ.Below k := by
+            intro k
+            cases σ with
+            | mk f cells =>
+              have hnil : cells = [] := hroot1.1
+              subst hnil; exact CEnv.Below.root
+          obtain ⟨⟨r2, self2⟩, q5, hevalT, h⟩ := bind_call_ok h
+          have hleg5 : AllReplies (LegalReply c o) q5 := by
+            obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hevalT; exact allReplies_suffix hleg4
+          obtain ⟨G2, hp2, hevOut⟩ := (hEval q4 hleg4) hp1.inv hrep1 (hσBelAll self1.d.val)
+            (by rw [hOrig1]; trivial) (atCursor_of hevalT)
+          have hp12 := hp1.trans hp2
+          cases r2 with
+          | Err e =>
+            obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+            exact ⟨G2, hp12, (by receipt)⟩
+          | Ok val2 =>
+            obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
             obtain ⟨⟨_, hm⟩, hins, h⟩ := bind_eq_ok h
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
             obtain ⟨T, hT, hscT, huT, hevT⟩ := hevOut

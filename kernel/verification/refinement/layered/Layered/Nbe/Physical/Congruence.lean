@@ -1,4 +1,6 @@
 import Layered.Nbe.Physical.Contracts
+import LeapRefinement.Host.PureRun
+import LeapRefinement.Host.Twin.Bodies.L014_0
 import Layered.Nbe.Physical.CoreBodiesE
 import Layered.Nbe.Physical.InvBatchE
 
@@ -1072,6 +1074,87 @@ theorem congruent_body_step {W : World} {fs : Proof.Core.Functions}
           exact ⟨G, EnginePost.refl hinv, fun _ _ _ _ => .inl (.congBodyClosure (hscSound rfl))⟩
         | false =>
           exact ih.congruent_step hinv hxR hyR haxB hayB hxA hyA h
+
+/-! ### Twin replay of `congruent_body_step` over the pure member -/
+
+open Leap.Host Leap.Host.PureRun Leap.Host.Occurrence Leap.Statement Leap.EndStatement
+
+/-- The twin's pure member of `nbe.Engine.congruent_body`. -/
+noncomputable abbrev congruentBodyMember :=
+  Leap.Host.Twin.Body.Kernel.nbe.Engine.congruent_body.member
+
+set_option maxRecDepth 100000 in
+/-- `congruent_body_step` over the twin's pure member. -/
+theorem congruent_body_stepP {W : World} {c : PureClosures} {own : Option InputId}
+    {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
+      Core pureSignature (Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}
+    (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
+    (hCongruentStep : ∀ q, AllReplies (LegalReply c own) q →
+      CongruentBodySpec W (fun x1 x2 x3 x4 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.congruent_step.index) q (x1, x2, x3, x4)))
+    (hSameClosure : ∀ {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {x y : nbe.V} {out}
+        {q q' : Cursor pureSignature},
+      Inv W G Δ en →
+      (Leap.Host.Twin.Body.Kernel.nbe.Engine.same_closure en x y).eval
+          (Leap.Host.Twin.Body.Kernel.nbe.Engine.same_closure en x y).entry q = ok (out, q') →
+      AllReplies (LegalReply c own) q → nbe.Engine.same_closure en x y = ok out) :
+    ∀ q, AllReplies (LegalReply c own) q →
+      CongruentBodySpec W (fun en x y budget =>
+        atCursor (fun x => (congruentBodyMember x).evalWith cc (congruentBodyMember x).entry) q (en, x, y, budget)) := by
+  unfold CongruentBodySpec
+  intro q hleg G Δ en en' x y budget budget' ax ay r hinv hxR hyR haxB hayB hxA hyA h0
+  obtain ⟨rest, h⟩ := of_atCursor h0
+  dsimp only [congruentBodyMember] at h
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.congruent_body.member.eq_body] at h
+  obtain ⟨b, hb, h⟩ := bind_lift_ok h
+  cases b with
+  | true =>
+    rw [dif_pos rfl] at h
+    obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+    obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    have hxy : x = y := by
+      unfold nbe.V.Insts.CoreCmpPartialEqV.eq at hb
+      exact of_decide_eq_true (Result.ok_injective hb)
+    subst hxy
+    have haEq : ax = ay := hxR.functional hyR
+    subst haEq
+    exact ⟨G, EnginePost.refl hinv, fun _ _ _ _ => .inl .congBodyRefl⟩
+  | false =>
+    rw [dif_neg Bool.false_ne_true] at h
+    by_cases hbud0 : budget = 0#u32
+    · rw [dif_pos hbud0] at h
+      obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+      obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨G, EnginePost.refl hinv, fun hc => by cases hc⟩
+    · rw [dif_neg hbud0] at h
+      obtain ⟨bud1, hb1, h⟩ := bind_lift_ok h
+      obtain ⟨⟨r1, self1⟩, q2, hscT, h⟩ := bind_body_ok h
+      have hsc : nbe.Engine.same_closure en x y = ok (r1, self1) := hSameClosure hinv hscT hleg
+      have hleg2 : AllReplies (LegalReply c own) q2 := by
+        obtain ⟨u, rfl⟩ := body_prefix _ _ hscT; exact allReplies_suffix hleg
+      obtain ⟨hpSc, hokSc, hfiSc, hscSound⟩ := Inv.of_same_closure hinv hxR hyR hsc
+      dsimp only at h
+      cases r1 with
+      | Err e1 =>
+        obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+        obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact ⟨G, hpSc, hfiSc e1 rfl⟩
+      | Ok bSc =>
+        have hself1Eq := hokSc bSc rfl
+        subst hself1Eq
+        dsimp only at h
+        cases bSc with
+        | true =>
+          dsimp only at h
+          replace h := (evalWith_dite_pos (p := ((true : Bool) = true)) rfl).symm.trans h
+          obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+          obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          exact ⟨G, EnginePost.refl hinv, fun _ _ _ _ => .inl (.congBodyClosure (hscSound rfl))⟩
+        | false =>
+          dsimp only at h
+          replace h := (evalWith_dite_neg (p := ((false : Bool) = true)) Bool.false_ne_true).symm.trans h
+          exact (hCongruentStep q2 hleg2) hinv hxR hyR haxB hayB hxA hyA
+            (atCursor_of (MBody.evalWith_call_ok h))
 
 /-! ### 6. `congruent` -/
 

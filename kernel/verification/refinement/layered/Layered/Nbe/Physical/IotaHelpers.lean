@@ -1,4 +1,6 @@
 import Layered.Nbe.Physical.Contracts
+import LeapRefinement.Host.PureRun
+import LeapRefinement.Host.Twin.Bodies.L014_0
 import Layered.Nbe.Physical.CoreBodiesC2
 
 /-!
@@ -1374,6 +1376,149 @@ theorem proof_only_structure_step {W : World} {fs : Proof.Core.Functions}
           exact hfinish (by simpa using hloop.2 _ _ _ _ rfl)
     | _ =>
       rw [hkind] at h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨G, EnginePost.refl hinv, trivial⟩
+
+/-! ### Twin replay of `proof_only_structure_step` over the pure member -/
+
+open Leap.Host Leap.Host.PureRun Leap.Host.Occurrence Leap.Statement Leap.EndStatement
+
+/-- The twin's pure member of `nbe.Engine.proof_only_structure`. -/
+noncomputable abbrev proofOnlyMember :=
+  Leap.Host.Twin.Body.Kernel.nbe.Engine.proof_only_structure.member
+
+set_option maxRecDepth 100000 in
+/-- `proof_only_structure_step` over the twin's pure member. -/
+theorem proof_only_structure_stepP {W : World} {c : PureClosures} {own : Option InputId}
+    {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
+      Core pureSignature (Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}
+    (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
+    (hConstType : ∀ q, AllReplies (LegalReply c own) q →
+      ConstTypeSpec W (fun x1 x2 x3 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.const_type.index) q (x1, x2, x3)))
+    (hLoop : ∀ q, AllReplies (LegalReply c own) q →
+      ProofOnlyLoopSpec W (fun x1 x2 x3 x4 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.proof_only_structure_loop.index) q (x1, x2, x3, x4)))
+    (hDecl : ∀ {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {n : U32} {out} {q q' : Cursor pureSignature},
+      Inv W G Δ en →
+      (Leap.Host.Twin.Body.Kernel.nbe.Engine.decl en n).eval
+          (Leap.Host.Twin.Body.Kernel.nbe.Engine.decl en n).entry q = ok (out, q') →
+      AllReplies (LegalReply c own) q → nbe.Engine.decl en n = ok out) :
+    ∀ q, AllReplies (LegalReply c own) q →
+      ProofOnlySpec W (fun en induct ls sp =>
+        atCursor (fun x => (proofOnlyMember x).evalWith cc (proofOnlyMember x).entry) q (en, induct, ls, sp)) := by
+  unfold ProofOnlySpec
+  intro q hleg G Δ en en' induct ls sp us bvs targs o r hinv hlvls hspR hbvs htargsB hparamsLe hoA hbvsU h0
+  obtain ⟨rest, h⟩ := of_atCursor h0
+  dsimp only [proofOnlyMember] at h
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.proof_only_structure.member.eq_body] at h
+  obtain ⟨⟨rDecl, enD⟩, q2, hrDeclT, h⟩ := bind_body_ok h
+  have hrDecl : nbe.Engine.decl en induct = ok (rDecl, enD) := hDecl hinv hrDeclT hleg
+  have hleg2 : AllReplies (LegalReply c own) q2 := by
+    obtain ⟨u, rfl⟩ := body_prefix _ _ hrDeclT; exact allReplies_suffix hleg
+  obtain ⟨hpD, hokD⟩ := hinv.of_decl hrDecl
+  dsimp only at h
+  cases rDecl with
+  | Err e =>
+    obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨G, hpD, (by receipt)⟩
+  | Ok dInd =>
+    simp only [Prod.fst, Prod.snd] at h
+    obtain ⟨henD, hgetInd⟩ := hokD dInd rfl
+    subst enD
+    obtain ⟨vw, hvw⟩ : ∃ vw, nbe.Engine.view en = ok vw := ⟨_, rfl⟩
+    cases hkind : dInd.kind with
+    | Inductive params ni ctors rec refl nst all res idx =>
+      rw [hkind] at h
+      obtain ⟨di, hdi, _, _, hdiKind, _, _⟩ := decl_info_spec hinv hvw hgetInd
+      rw [hkind] at hdiKind
+      obtain ⟨ctor, hctor, h⟩ := bind_lift_ok h
+      have hctorAt : ctors.val[0]? = some ctor := vec_index_usize_eq hctor
+      obtain ⟨⟨rCt, self1⟩, q3, hctT, h⟩ := bind_call_ok h
+      have hleg3 : AllReplies (LegalReply c own) q3 := by
+        obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hctT; exact allReplies_suffix hleg2
+      obtain ⟨G1, hp1, hctPost⟩ := (hConstType q2 hleg2) hinv hlvls (atCursor_of hctT)
+      cases rCt with
+      | Err e =>
+        dsimp only at h
+        obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact ⟨G1, hp1, (by receipt)⟩
+      | Ok ty0 =>
+        dsimp only at h
+        obtain ⟨T0, hT0R, hT0Cl, hT0O, hT0Ev⟩ := hctPost
+        obtain ⟨i1, hi1, h⟩ := bind_lift_ok h
+        obtain ⟨spNode, hspNode, h⟩ := bind_lift_ok h
+        obtain ⟨i2, hi2, h⟩ := bind_lift_ok h
+        have hi1v : i1.val = sp.val := by
+          rw [← Result.ok_injective hi1]; exact cast_u32_usize_val sp
+        have hi2v : i2.val = spNode.start.val := by
+          rw [← Result.ok_injective hi2]; exact cast_u32_usize_val spNode.start
+        have hspGet : self1.s.spines.val[sp.val]? = some spNode := by
+          have := vec_index_usize_eq hspNode
+          rwa [hi1v] at this
+        have hbvs1 := hbvs.mono hp1.ext
+        have hfor0 : List.Forall₂ (ReadsVal (EngineRd en)) bvs targs := by
+          obtain ⟨bvs', hbvs', hfor'⟩ := SpineHandles.of_reads hspR
+          have : bvs = bvs' := SpineHandles.functional hbvs hbvs'
+          exact this ▸ hfor'
+        have hfor1 : List.Forall₂ (ReadsVal (EngineRd self1)) bvs targs :=
+          hfor0.imp (fun _ _ hr => hr.mono hp1.ext)
+        obtain ⟨_, hSpArgs1⟩ := spineHandles_get hbvs1 hspGet
+        have hparamsLeTargs : params.val ≤ targs.length := hparamsLe di params ni ctors rec refl nst all res idx hdi hdiKind
+        have hparamsLeBvs : params.val ≤ bvs.length := hfor0.length_eq ▸ hparamsLeTargs
+        have hbvsU1 : ∀ u ∈ bvs, UsableBy o (G1.handles.val u) := fun u hu => by
+          obtain ⟨_, hru⟩ := forall₂_mem_readsVal hfor0 hu
+          rw [hp1.ghost.valOrigin hru]; exact hbvsU u hu
+        obtain ⟨s1, q4, hs1T, h⟩ := bind_call_ok h
+        have hleg4 : AllReplies (LegalReply c own) q4 := by
+          obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hs1T; exact allReplies_suffix hleg3
+        have hloop := (hLoop q3 hleg3) hp1.inv (Nat.zero_le _) hparamsLeBvs
+          (fun j hj => by
+            have := hSpArgs1 j (Nat.lt_of_lt_of_le hj hparamsLeBvs)
+            rw [← hi2v] at this
+            simpa using this)
+          hfor1 (fun a ha => hp1.sameD.symm ▸ htargsB a ha) hT0R (hT0Cl _)
+          hoA (by rw [hT0O]; exact fun _ _ => trivial) hbvsU1 (atCursor_of hs1T)
+        have hfinish : ∀ {rX : core.result.Result Bool nbe.Fail},
+            ProofOnlyLoopPost W G1 Δ self1 en' o T0 (targs.take params.val) rX →
+            ∃ G', EnginePost W G Δ en en' G' ∧
+              match rX with
+              | .Err f => FailureIn W G' Δ en' f
+              | .Ok false => True
+              | .Ok true => Evidence W G'.locals o (.proofOnly induct us targs) := by
+          intro rX ⟨G2, hp2, hpost⟩
+          have hp12 := hp1.trans hp2
+          refine ⟨G2, hp12, ?_⟩
+          cases rX with
+          | Err _ => receipt
+          | Ok b =>
+            cases b with
+            | false => trivial
+            | true =>
+              obtain ⟨Tf, hMany, hFields⟩ := hpost
+              refine fun Δ' hcur hallow => ?_
+              exact .proofOnly hdi hdiKind hctorAt hparamsLeTargs
+                ((hT0Ev.mono_locals hp2.ghost.locals) Δ' hcur trivial)
+                (hMany Δ' hcur hallow) (hFields Δ' hcur hallow)
+        cases s1 with
+        | inl p =>
+          dsimp only at h
+          obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+          rcases p with ⟨r0, en0⟩
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          exact hfinish (by simpa using hloop.1 _ _ rfl)
+        | inr p =>
+          dsimp only at h
+          obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+          rcases p with ⟨r0, en0, it, bk⟩
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          exact hfinish (by simpa using hloop.2 _ _ _ _ rfl)
+    | _ =>
+      rw [hkind] at h
+      dsimp only at h
+      obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       exact ⟨G, EnginePost.refl hinv, trivial⟩
 
