@@ -2,6 +2,7 @@ module
 
 public import LeapRefinement.Transfer.Twin.Env
 public import LeapRefinement.Transfer.Twin.Term
+public import LeapRefinement.Transfer.Twin.VerifiedLevelScope
 
 /-! Transfers for the `nbe.Engine` sources, bottom-up by level. `unknown_decl` is
 `Environment::unknown_constant` followed by a site-free `Engine::fail`, so it goes on
@@ -79,6 +80,51 @@ theorem nbe.Engine.positive_under_loop_src {s : nbe.Store} {own : Option InputId
   · replace hrun := (evalWith_dite_neg hi).symm.trans hrun
     simp only [hi, ↓reduceIte]
     exact (MBody.evalWith_lift_ok hrun).1
+
+/-- A returning pure run of `check_constant`'s first closure on a cursor of legal replies gives the source
+equation: it destructures its capture, derefs the slice and reads `term::Universes::level_allowed`. -/
+theorem
+    nbe.Engine.check_constant.closure.Insts.CoreOpsFunctionFnMutTupleShared1U32Bool.call_mut_src
+    {c : nbe.Engine.check_constant.closure} {args : U32} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : Bool × nbe.Engine.check_constant.closure}
+    (hw : ArenaWF c.1.levels)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.Engine.check_constant.closure.Insts.CoreOpsFunctionFnMutTupleShared1U32Bool.call_mut c args).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.Engine.check_constant.closure.Insts.CoreOpsFunctionFnMutTupleShared1U32Bool.call_mut c args).entry q =
+      ok (r, rest)) :
+    nbe.Engine.check_constant.closure.Insts.CoreOpsFunctionFnMutTupleShared1U32Bool.call_mut c args = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.check_constant.closure.Insts.CoreOpsFunctionFnMutTupleShared1U32Bool.call_mut.eq_body] at h
+  unfold nbe.Engine.check_constant.closure.Insts.CoreOpsFunctionFnMutTupleShared1U32Bool.call_mut
+  obtain ⟨u, v⟩ := c
+  show (do let b ← u.level_allowed args v.deref
+           ok (decide ¬b = true, (u, v))) = ok r
+  obtain ⟨b, mid, hall, h⟩ := body_bind_ok h
+  have hall' : term.Universes.level_allowed u args v.deref = ok b :=
+    term.Universes.level_allowed_src hw hq hall
+  rw [hall', bind_ok]
+  exact (body_lift_ok h).1
+
+/-- The same for `check_constant`'s second closure (`closure_1`), which has the identical shape. -/
+theorem
+    nbe.Engine.check_constant.closure_1.Insts.CoreOpsFunctionFnMutTupleShared4Shared1U32Bool.call_mut_src
+    {c : nbe.Engine.check_constant.closure_1} {args : U32} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : Bool × nbe.Engine.check_constant.closure_1}
+    (hw : ArenaWF c.1.levels)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.Engine.check_constant.closure_1.Insts.CoreOpsFunctionFnMutTupleShared4Shared1U32Bool.call_mut c args).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.Engine.check_constant.closure_1.Insts.CoreOpsFunctionFnMutTupleShared4Shared1U32Bool.call_mut c args).entry q =
+      ok (r, rest)) :
+    nbe.Engine.check_constant.closure_1.Insts.CoreOpsFunctionFnMutTupleShared4Shared1U32Bool.call_mut c args = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.check_constant.closure_1.Insts.CoreOpsFunctionFnMutTupleShared4Shared1U32Bool.call_mut.eq_body] at h
+  unfold nbe.Engine.check_constant.closure_1.Insts.CoreOpsFunctionFnMutTupleShared4Shared1U32Bool.call_mut
+  obtain ⟨u, v⟩ := c
+  show (do let b ← u.level_allowed args v.deref
+           ok (decide ¬b = true, (u, v))) = ok r
+  obtain ⟨b, mid, hall, h⟩ := body_bind_ok h
+  have hall' : term.Universes.level_allowed u args v.deref = ok b :=
+    term.Universes.level_allowed_src hw hq hall
+  rw [hall', bind_ok]
+  exact (body_lift_ok h).1
 
 end Leap.Host.Transfer
 
