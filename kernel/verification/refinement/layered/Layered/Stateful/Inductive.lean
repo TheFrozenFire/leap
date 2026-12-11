@@ -3443,7 +3443,7 @@ theorem declare_body_sim {reply : env.Environment → DeclMapReply}
   · rw [hs]
     exact refused s err (ArenasExtend.refl s) (IndFailCore.of_rep hrep)
   · obtain ⟨hext, hok, herr⟩ := declare_inner_reply_sim hrep hinv hstdQuot hreply hinner
-    cases result with
+    cases r with
     | Ok u =>
       obtain ⟨d, k', g', hden, hq, hstep, hrep'⟩ := hok rfl
       exact ⟨k', g', hext, fun _ => ⟨d, hden, hq, hstep, hrep'⟩, (fun err h => by cases h)⟩
