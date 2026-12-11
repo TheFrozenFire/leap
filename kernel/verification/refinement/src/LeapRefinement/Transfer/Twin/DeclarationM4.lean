@@ -301,6 +301,39 @@ theorem env.Environment.has_root_src {s : env.Environment} {n : U32} {root : Str
   rw [Twin.Body.Kernel.env.Environment.has_root.eq_body] at run
   exact has_root_loop_src keys legal run
 
+theorem scope_backend.Storage.polymorphic_at_src {s : scope_backend.Storage} {root : U32}
+    {o : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
+    (packed : ArenaWF s.packed) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : (Twin.Body.Kernel.scope_backend.Storage.polymorphic_at s root).eval
+      (Twin.Body.Kernel.scope_backend.Storage.polymorphic_at s root).entry q = ok (out, rest)) :
+    s.polymorphic_at root = ok out := by
+  rw [Twin.Body.Kernel.scope_backend.Storage.polymorphic_at.eq_body] at run
+  rw [scope_backend.Storage.polymorphic_at.eq_def]
+  obtain ⟨index, castRun, run⟩ := body_bind_lift_ok run
+  obtain ⟨node, _, nodeRun, run⟩ := body_bind_ok run
+  have source : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+      scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord s.packed index = ok node :=
+    arena_index_transfer .PackedNode packed.base legal nodeRun
+  rw [castRun, bind_ok, source, bind_ok]
+  exact (body_lift_ok run).1
+
+theorem parse.Input.declaration_scope_error_src {s : parse.Input} {nm root : U32}
+    {err out : error_ast.Error error.Diagnostic}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (packed : ArenaWF s.t.scope.packed)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : (Twin.Body.Kernel.parse.Input.declaration_scope_error s err nm root).eval
+      (Twin.Body.Kernel.parse.Input.declaration_scope_error s err nm root).entry q = ok (out, rest)) :
+    parse.Input.declaration_scope_error s err nm root = ok out := by
+  rw [Twin.Body.Kernel.parse.Input.declaration_scope_error.eq_body] at run
+  rw [parse.Input.declaration_scope_error.eq_def]
+  obtain ⟨store, derefRun, run⟩ := body_bind_lift_ok run
+  have storeEq : store = s.t.scope := (Result.ok_injective derefRun).symm
+  subst store
+  obtain ⟨_, _, freeRun, run⟩ := body_bind_ok run
+  rw [derefRun, bind_ok, has_free_at_src packed legal freeRun, bind_ok]
+  exact (body_lift_ok run).1
+
 end Leap.Host.Transfer
 
 end

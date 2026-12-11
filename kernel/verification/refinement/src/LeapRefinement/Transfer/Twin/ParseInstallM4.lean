@@ -280,4 +280,68 @@ theorem parse.views.Input.reject_copy_name_src {s : parse.Input} {n : U32}
   · rw [ite_eq_right copy]
     exact (body_lift_ok ((body_dite_neg copy).symm.trans run)).1
 
+private abbrev SpellingIter := core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter Str)
+private abbrev SpellingHandles := Array (Option U32) 25#usize
+
+private theorem refresh_context_loop_idle_src {s : parse.Input}
+    {iter : SpellingIter} {handles out : SpellingHandles}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (idle : s.views.current = none) (empty : mapLen s.views.«local» = ok 0#usize)
+    (unpackedNames : s.env.name_map.flat = none) (unpackedDecls : s.env.decls.flat = none)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : (Twin.Body.Kernel.parse.views.Input.refresh_context_loop iter s handles).eval
+      (Twin.Body.Kernel.parse.views.Input.refresh_context_loop iter s handles).entry q = ok (out, rest)) :
+    parse.views.Input.refresh_context_loop iter s handles = ok out := by
+  rw [Twin.Body.Kernel.parse.views.Input.refresh_context_loop.eq_body] at run
+  refine Body.mutual_spec
+    (spec := fun (_ : Unit) (p : SpellingIter × parse.Input × SpellingHandles)
+      cursor (out : SpellingHandles) (_ : Cursor pureSignature) =>
+      p.2.1.views.current = none → mapLen p.2.1.views.«local» = ok 0#usize →
+      p.2.1.env.name_map.flat = none → p.2.1.env.decls.flat = none →
+      AllReplies (LegalReply pureSessionProgram.closures o) cursor →
+        parse.views.Input.refresh_context_loop p.1 p.2.1 p.2.2 = ok out)
+    _ ?_ () (iter, s, handles) q out rest run idle empty unpackedNames unpackedDecls legal
+  intro _ ⟨iter, s, handles⟩ cc ih cursor out tail run idle empty unpackedNames unpackedDecls legal
+  obtain ⟨⟨step, it⟩, iterRun, run⟩ := bind_lift_ok run
+  rw [parse.views.Input.refresh_context_loop.eq_def, iterRun, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  cases step with
+  | none => exact (MBody.evalWith_lift_ok run).1
+  | some p =>
+    obtain ⟨i, text⟩ := p
+    obtain ⟨nm, mid, lookup, run⟩ := bind_body_ok run
+    have read : parse.views.Input.spelling s text = ok nm :=
+      parse.views.Input.spelling_idle_src idle empty unpackedNames unpackedDecls legal lookup
+    change (do
+      let nm ← parse.views.Input.spelling s text
+      let hs ← handles.update i nm
+      parse.views.Input.refresh_context_loop it s hs) = ok out
+    rw [read, bind_ok]
+    obtain ⟨hs, update, run⟩ := bind_lift_ok run
+    change handles.update i nm = ok hs at update
+    rw [update, bind_ok]
+    obtain ⟨_, pre⟩ := body_prefix _ _ lookup
+    exact ih () (it, s, hs) mid out tail (MBody.evalWith_call_ok run)
+      idle empty unpackedNames unpackedDecls (allReplies_suffix (pre ▸ legal))
+
+/-- Refreshing a context from an idle module view resolves the same spellings as the source. -/
+theorem parse.views.Input.refresh_context_idle_src {s out : parse.Input} {force : Bool}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (idle : s.views.current = none)
+    (empty : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = ok 0#usize)
+    (unpackedNames : s.env.name_map.flat = none) (unpackedDecls : s.env.decls.flat = none)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : (Twin.Body.Kernel.parse.views.Input.refresh_context s force).eval
+      (Twin.Body.Kernel.parse.views.Input.refresh_context s force).entry q = ok (out, rest)) :
+    parse.views.Input.refresh_context s force = ok out := by
+  rw [Twin.Body.Kernel.parse.views.Input.refresh_context.eq_body] at run
+  rw [parse.views.Input.refresh_context.eq_def]
+  iterate 3
+    obtain ⟨_, liftRun, run⟩ := body_bind_lift_ok run
+    rw [liftRun, bind_ok]
+  obtain ⟨_, _, loop, run⟩ := body_bind_ok run
+  rw [refresh_context_loop_idle_src idle empty unpackedNames unpackedDecls legal loop, bind_ok]
+  exact (body_lift_ok run).1
+
 end Leap.Host.Transfer
