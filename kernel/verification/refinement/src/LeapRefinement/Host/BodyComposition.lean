@@ -631,6 +631,18 @@ def MBodyRecovers {I : Type} {In Out : I → Type}
     (∀ i x, RecoversOn P (target i x) (callCore i x)) →
     RecoversOn P original (m.evalWith callCore)
 
+/-- Every returning run of `core` satisfies `S` (start cursor, value, remaining cursor). -/
+def CoreSpec {α : Type} (S : Cursor σ → α → Cursor σ → Prop) (core : Core σ α) : Prop :=
+  ∀ q a rest, core q = ok (a, rest) → S q a rest
+
+/-- A local body of a recursive group satisfies `S` for every call oracle whose runs satisfy the members'
+specifications `spec`. `MBodyRecovers P target original` is the instance with
+`spec i x q w mid := ∃ used, q = used ++ mid ∧ (AllReplies P used → target i x = ok w)`. -/
+def MBodySpec {I : Type} {In Out : I → Type} (spec : ∀ i, In i → Cursor σ → Out i → Cursor σ → Prop)
+    {α : Type} (S : Cursor σ → α → Cursor σ → Prop) (m : MBody σ I In Out α) : Prop :=
+  ∀ (callCore : ∀ i, In i → Core σ (Out i)), (∀ i x, CoreSpec (spec i x) (callCore i x)) →
+    CoreSpec S (m.evalWith callCore)
+
 theorem Body.MatchesCore.eval_self {α : Type} (b : Body σ α) : b.MatchesCore (b.eval b.entry) :=
   fun _ _ _ => Iff.rfl
 
@@ -1024,34 +1036,31 @@ private theorem RunsN.unlift {i₀ j : I} {x₀ : In i₀} (a : In j) (base : Co
       | unwind e => exact absurd h (mstep_unwind hn)
       | abort e => exact absurd h (mstep_abort hn)
 
-variable {P : ReplyAt σ → Prop} {target : ∀ i, In i → Result (Out i)}
+variable {spec : ∀ i, In i → Cursor σ → Out i → Cursor σ → Prop}
 
-/-- The machine of member `j` at `a` as a call oracle, answering only where its run recovers
-`target j a`. -/
+/-- The machine of member `j` at `a` as a call oracle, answering only where its run satisfies `spec j a`. -/
 private noncomputable def guarded (bodies : ∀ i, In i → MBody σ I In Out (Out i))
-    (P : ReplyAt σ → Prop) (target : ∀ i, In i → Result (Out i)) (j : I) (a : In j)
+    (spec : ∀ i, In i → Cursor σ → Out i → Cursor σ → Prop) (j : I) (a : In j)
     (q : Cursor σ) : Result (Out j × Cursor σ) := by
   classical
   exact if h : ∃ p : Out j × Cursor σ,
-      (Body.mutual bodies j a).eval (Body.mutual bodies j a).entry q = ok p ∧
-        ∃ used, q = used ++ p.2 ∧ (AllReplies P used → target j a = ok p.1)
+      (Body.mutual bodies j a).eval (Body.mutual bodies j a).entry q = ok p ∧ spec j a q p.1 p.2
     then ok (Classical.choose h) else .div
 
-private theorem guarded_recovers (j : I) (a : In j) :
-    RecoversOn P (target j a) (guarded bodies P target j a) := by
+private theorem guarded_spec (j : I) (a : In j) : CoreSpec (spec j a) (guarded bodies spec j a) := by
   intro q w rest h
   unfold guarded at h
   split at h
   · rename_i hp
-    have spec := (Classical.choose_spec hp).2
-    rw [Result.ok_injective h] at spec
-    exact spec
+    have s := (Classical.choose_spec hp).2
+    rw [Result.ok_injective h] at s
+    exact s
   · exact (div_not_ok h).elim
 
 private theorem guarded_eq {j : I} {a : In j} {q mid : Cursor σ} {w : Out j}
     (run : (Body.mutual bodies j a).eval (Body.mutual bodies j a).entry q = ok (w, mid))
-    (cond : ∃ used, q = used ++ mid ∧ (AllReplies P used → target j a = ok w)) :
-    guarded bodies P target j a q = ok (w, mid) := by
+    (cond : spec j a q w mid) :
+    guarded bodies spec j a q = ok (w, mid) := by
   unfold guarded
   split
   · rename_i hp
@@ -1059,15 +1068,14 @@ private theorem guarded_eq {j : I} {a : In j} {q mid : Cursor σ} {w : Out j}
   · rename_i hp
     exact absurd ⟨(w, mid), run, cond⟩ hp
 
-/-- A machine run of member `i` at `x` with an empty stack is a local run of its body, with
-group-internal calls answered by `guarded`, as long as runs shorter than `n` recover. -/
+/-- A machine run of member `i` at `x` with an empty stack is a local run of its body, with group-internal calls
+answered by `guarded`, as long as runs shorter than `n` satisfy their specifications. -/
 private theorem walk (i : I) (x : In i) (n : Nat)
     (outer : ∀ j (a : In j) q w mid n₁, n₁ < n →
-      RunsN (Body.mutual bodies j a).step (Body.mutual bodies j a).entry q w mid n₁ →
-      ∃ used, q = used ++ mid ∧ (AllReplies P used → target j a = ok w)) :
+      RunsN (Body.mutual bodies j a).step (Body.mutual bodies j a).entry q w mid n₁ → spec j a q w mid) :
     ∀ m, m ≤ n → ∀ (f : (bodies i x).Frame) q out rest,
       RunsN (Body.mutual bodies i x).step ⟨i, x, f, .nil⟩ q out rest m →
-      (bodies i x).evalWith (guarded bodies P target) f q = ok (out, rest) := by
+      (bodies i x).evalWith (guarded bodies spec) f q = ok (out, rest) := by
   intro m
   induction m using Nat.strongRecOn with
   | ind m ih =>
@@ -1096,7 +1104,7 @@ private theorem walk (i : I) (x : In i) (n : Nat)
       cases Result.ok_injective ((mstep_call hn _ _).symm.trans h)
       obtain ⟨w, mid, n₁, n₂, small, pops, le⟩ :=
         RunsN.unlift a (.cons resume .nil) _ j a _ .nil _ _ _ tail
-      have called : guarded bodies P target j a q = ok (w, mid) :=
+      have called : guarded bodies spec j a q = ok (w, mid) :=
         guarded_eq small.repeat (outer j a _ _ _ n₁ (by omega) small)
       exact (repeat_more ((stepWith_call hn _).trans (bindCore_ok called))).trans
         (ih n₂ (by omega) (by omega) _ _ _ _ pops)
@@ -1185,6 +1193,27 @@ theorem MBodyRecovers.bind {I : Type} {In Out : I → Type}
   exact RecoversOn.bind (hb callCore recovers) (fun a => hg a callCore recovers) q y rest
     (by rw [bindCore_ok front]; exact back)
 
+/-- The induction over a recursive group's pure bodies: if every member's local body satisfies its specification
+whenever the group-internal calls satisfy theirs, the compiled `Body.mutual` satisfies its member's specification. -/
+theorem Body.mutual_spec {I : Type} {In Out : I → Type}
+    {spec : ∀ i, In i → Cursor σ → Out i → Cursor σ → Prop}
+    (bodies : ∀ i, In i → MBody σ I In Out (Out i))
+    (hrec : ∀ i x, MBodySpec spec (spec i x) (bodies i x))
+    (i₀ : I) (x₀ : In i₀) :
+    CoreSpec (spec i₀ x₀) ((Body.mutual bodies i₀ x₀).eval (Body.mutual bodies i₀ x₀).entry) := by
+  have main : ∀ n j (a : In j) q w mid,
+      RunsN (Body.mutual bodies j a).step (Body.mutual bodies j a).entry q w mid n → spec j a q w mid := by
+    intro n
+    induction n using Nat.strongRecOn with
+    | ind n ih =>
+      intro j a q w mid run
+      exact hrec j a (guarded bodies spec) (fun j' a' => guarded_spec j' a') q w mid
+        (walk j a n (fun j' a' q' w' mid' n₁ lt small => ih n₁ lt j' a' q' w' mid' small)
+          n le_rfl _ q w mid run)
+  intro q out rest run
+  obtain ⟨n, steps⟩ := runsN_of_repeat _ _ _ _ _ run
+  exact main n i₀ x₀ q out rest steps
+
 /-- Main recovery theorem for the explicit call-stack machine: if every member's local `MBody`
 recovers `target i x` under per-reply predicate `P`, then the compiled `Body.mutual` recovers
 `target i₀ x₀` under `P`. -/
@@ -1195,20 +1224,9 @@ theorem Body.mutual_recovers {I : Type} {In Out : I → Type}
     (hrec : ∀ i x, MBodyRecovers P target (target i x) (bodies i x))
     (i₀ : I) (x₀ : In i₀) :
     RecoversOn P (target i₀ x₀)
-      ((Body.mutual bodies i₀ x₀).eval (Body.mutual bodies i₀ x₀).entry) := by
-  have main : ∀ n j (a : In j) q w mid,
-      RunsN (Body.mutual bodies j a).step (Body.mutual bodies j a).entry q w mid n →
-      ∃ used, q = used ++ mid ∧ (AllReplies P used → target j a = ok w) := by
-    intro n
-    induction n using Nat.strongRecOn with
-    | ind n ih =>
-      intro j a q w mid run
-      exact hrec j a (guarded bodies P target) (fun j' a' => guarded_recovers j' a') q w mid
-        (walk j a n (fun j' a' q' w' mid' n₁ lt small => ih n₁ lt j' a' q' w' mid' small)
-          n le_rfl _ q w mid run)
-  intro q out rest run
-  obtain ⟨n, steps⟩ := runsN_of_repeat _ _ _ _ _ run
-  exact main n i₀ x₀ q out rest steps
+      ((Body.mutual bodies i₀ x₀).eval (Body.mutual bodies i₀ x₀).entry) :=
+  Body.mutual_spec (spec := fun i x q w mid => ∃ used, q = used ++ mid ∧ (AllReplies P used → target i x = ok w))
+    bodies (fun i x callCore hc => hrec i x callCore hc) i₀ x₀
 
 /-- A local `MBody` paired with its `sourceCall`-recovery proof against `target`. -/
 structure MBodyImpl {I : Type} {In Out : I → Type} (source : (k : σ.Site) → σ.Arg k → Result (σ.Reply k))
@@ -1291,5 +1309,110 @@ theorem eqRec_const {α : Sort _} {a : α} {β : Sort _} (m : β) {b : α} (h : 
 theorem eqRec_const_apply {α : Sort _} {a : α} {γ : Sort _} {δ : γ → Sort _} (f : (x : γ) → δ x) {b : α}
     (h : a = b) (x : γ) : @Eq.rec α a (fun _ _ => (x : γ) → δ x) f b h x = f x := by
   subst h; rfl
+
+section Combinators
+
+variable {I : Type} {In Out : I → Type} {spec : ∀ i, In i → Cursor σ → Out i → Cursor σ → Prop}
+
+theorem MBodySpec.mono {α : Type} {S S' : Cursor σ → α → Cursor σ → Prop} {m : MBody σ I In Out α}
+    (h : MBodySpec spec S m) (hS : ∀ q a rest, S q a rest → S' q a rest) : MBodySpec spec S' m :=
+  fun callCore hc q a rest run => hS q a rest (h callCore hc q a rest run)
+
+theorem MBodySpec.ofBody {α : Type} {S : Cursor σ → α → Cursor σ → Prop} {b : Body σ α}
+    (h : CoreSpec S (b.eval b.entry)) : MBodySpec spec S (MBody.ofBody b) := by
+  intro callCore _ q x rest run
+  have same : (MBody.ofBody (I := I) (In := In) (Out := Out) b).stepWith callCore = b.step := by
+    funext f q
+    have hb : (MBody.ofBody (I := I) (In := In) (Out := Out) b).next f = (b.next f).toMNext := rfl
+    unfold MBody.stepWith Body.step
+    rw [hb]
+    cases b.next f <;> rfl
+  unfold MBody.evalWith at run
+  rw [same] at run
+  exact h q x rest run
+
+theorem MBodySpec.call (j : I) (arg : In j) : MBodySpec spec (spec j arg) (MBody.call j arg) := by
+  intro callCore hc q x rest run
+  obtain ⟨n, steps⟩ := runsN_of_repeat _ _ _ _ _ run
+  have first := stepWith_call (callCore := callCore) (m := MBody.call j arg) (f := none) rfl q
+  cases steps with
+  | done h =>
+    obtain ⟨_, _, e⟩ := bind_eq_ok (first.symm.trans h)
+    cases Result.ok_injective e
+  | more h tail =>
+    obtain ⟨⟨v, mid⟩, hv, e⟩ := bind_eq_ok (first.symm.trans h)
+    cases Result.ok_injective e
+    cases tail with
+    | done h' =>
+      cases Result.ok_injective
+        ((stepWith_done (callCore := callCore) (m := MBody.call j arg) (f := some v) rfl _).symm.trans h')
+      exact hc j arg _ _ _ hv
+    | more h' _ =>
+      cases Result.ok_injective
+        ((stepWith_done (callCore := callCore) (m := MBody.call j arg) (f := some v) rfl _).symm.trans h')
+
+theorem MBodySpec.bind {α β : Type} {S₁ : Cursor σ → α → Cursor σ → Prop} {S₂ : α → Cursor σ → β → Cursor σ → Prop}
+    {b : MBody σ I In Out α} {g : α → MBody σ I In Out β}
+    (hb : MBodySpec spec S₁ b) (hg : ∀ a, MBodySpec spec (S₂ a) (g a)) :
+    MBodySpec spec (fun q y rest => ∃ a mid, S₁ q a mid ∧ S₂ a mid y rest) (b.bind g) := by
+  intro callCore hc q y rest run
+  obtain ⟨n, steps⟩ := runsN_of_repeat _ _ _ _ _ run
+  obtain ⟨a, mid, front, back⟩ := steps.split_mbind
+  exact ⟨a, mid, hb callCore hc q a mid front, hg a callCore hc mid y rest back⟩
+
+/-- Any body satisfies the trivial specification. -/
+theorem MBodySpec.true {α : Type} {S : Cursor σ → α → Cursor σ → Prop} {m : MBody σ I In Out α}
+    (h : ∀ q a rest, S q a rest) : MBodySpec spec S m :=
+  fun _ _ q a rest _ => h q a rest
+
+/-- A lifted source step consumes no reply and returns its value. -/
+theorem MBodySpec.lift {α : Type} (v : Result α) :
+    MBodySpec spec (fun q a rest => v = ok a ∧ rest = q) (MBody.lift (I := I) (In := In) (Out := Out) v) := by
+  refine MBodySpec.ofBody fun q a mid run => ?_
+  rw [Body.lift_eval] at run
+  unfold liftCore at run
+  obtain ⟨y, hy, he⟩ := bind_eq_ok run
+  cases Prod.mk.inj (Result.ok_injective he) with
+  | intro h1 h2 => subst h1; subst h2; exact ⟨hy, rfl⟩
+
+/-- An option match of local bodies is specified when both branches are. -/
+theorem MBodySpec.option_cases {γ α : Type} {S : Cursor σ → α → Cursor σ → Prop} {o : Option γ}
+    {none' : MBody σ I In Out α} {some' : γ → MBody σ I In Out α}
+    (h₁ : MBodySpec spec S none') (h₂ : ∀ n, MBodySpec spec S (some' n)) :
+    MBodySpec spec S (Option.casesOn (motive := fun _ => MBody σ I In Out α) o none' some') := by
+  cases o
+  · exact h₁
+  · exact h₂ _
+
+/-- A lifted source step consumes no reply: the rest of the body is specified for each value it returns. -/
+theorem MBodySpec.lift_bind {α β : Type} {S : Cursor σ → β → Cursor σ → Prop} {v : Result α}
+    {g : α → MBody σ I In Out β} (h : ∀ a, v = ok a → MBodySpec spec S (g a)) :
+    MBodySpec spec S ((MBody.lift v).bind g) := by
+  refine (MBodySpec.bind (S₁ := fun q a mid => v = ok a ∧ mid = q)
+    (S₂ := fun a q y rest => v = ok a → S q y rest) ?_ ?_).mono ?_
+  · exact MBodySpec.lift v
+  · intro a
+    by_cases hv : v = ok a
+    · exact (h a hv).mono fun _ _ _ s _ => s
+    · exact MBodySpec.true fun _ _ _ e => absurd e hv
+  · rintro q y rest ⟨a, mid, ⟨hv, rfl⟩, s⟩
+    exact s hv
+
+/-- A site read consumes exactly the next reply, at its site and argument. -/
+theorem MBodySpec.read_bind {β : Type} {S : Cursor σ → β → Cursor σ → Prop} {k : σ.Site} {arg : σ.Arg k}
+    {g : σ.Reply k → MBody σ I In Out β}
+    (h : ∀ v t, MBodySpec spec (fun q y rest => S (⟨k, arg, v, t⟩ :: q) y rest) (g v)) :
+    MBodySpec spec S ((MBody.read k arg).bind g) := by
+  refine (MBodySpec.bind (S₁ := fun q v mid => ∃ t, q = ⟨k, arg, v, t⟩ :: mid)
+    (S₂ := fun v q y rest => ∀ t, S (⟨k, arg, v, t⟩ :: q) y rest) ?_ ?_).mono ?_
+  · refine MBodySpec.ofBody fun q v mid run => ?_
+    rw [Body.read_eval] at run
+    exact (takeReply_ok_iff k arg v q mid).1 run
+  · intro v callCore hc q y rest run t
+    exact h v t callCore hc q y rest run
+  · rintro q y rest ⟨v, mid, ⟨t, rfl⟩, s⟩
+    exact s t
+
+end Combinators
 
 end Leap.Host.Occurrence
