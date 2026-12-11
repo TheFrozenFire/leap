@@ -3469,8 +3469,8 @@ theorem repFailed_of_indFailCore {s₀ s : parse.Input} {k : Model.K} {g : RepGh
 
 /-- `ArenasExtend` is transitive: each of its prefix and cell-extension clauses is. -/
 theorem ArenasExtend.trans {s₀ s₁ s₂ : parse.Input} (h₁ : ArenasExtend s₀ s₁) (h₂ : ArenasExtend s₁ s₂) :
-    ArenasExtend s₀ s₂ := by
-  sorry
+    ArenasExtend s₀ s₂ :=
+  Layered.Sim.ArenasExtend.trans h₁ h₂
 
 /-- `ArenasExtend` reads only the arenas, which setting `transaction_failed` leaves alone. -/
 theorem ArenasExtend.failOn {s s' : parse.Input} (h : ArenasExtend s s') :
