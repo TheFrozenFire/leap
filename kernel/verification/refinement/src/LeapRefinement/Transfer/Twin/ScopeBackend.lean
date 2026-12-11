@@ -461,4 +461,111 @@ theorem scope_backend.Storage.nodes_equal_loop_src {own : Option InputId} {s : s
     simp only [hlt, ↓reduceIte]
     exact (MBody.evalWith_lift_ok hrun).1
 
+/-- A returning twin run of the `Storage::free_bound_lookup_base` loop is the source loop's result. -/
+theorem scope_backend.Storage.free_bound_lookup_base_loop_src {own : Option InputId}
+    {s : scope_backend.Storage} {e : U32} {lo len : Usize}
+    {q rest : Cursor pureSignature} {w : U32 ⊕ Unit}
+    (hw : ArenaWF s.free_bounds)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.free_bound_lookup_base_loop s e lo len).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.free_bound_lookup_base_loop s e lo len).entry q =
+        ok (w, rest)) :
+    scope_backend.Storage.free_bound_lookup_base_loop s e lo len = ok w := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.free_bound_lookup_base_loop.eq_body] at h
+  let spec : (i : Unit) → (scope_backend.Storage × U32 × Usize × Usize) →
+      Cursor pureSignature → U32 ⊕ Unit → Cursor pureSignature → Prop :=
+    fun _ p q w _ =>
+      ArenaWF p.1.free_bounds → AllReplies (LegalReply pureClosures own) q →
+      scope_backend.Storage.free_bound_lookup_base_loop p.1 p.2.1 p.2.2.1 p.2.2.2 = ok w
+  refine Body.mutual_spec (spec := spec) _ ?_ () (s, e, lo, len) q w rest h hw hq
+  intro _ ⟨s', e', lo', len'⟩ callCore hcall q' w' mid' hrun hw' hq'
+  dsimp only at hrun hw' ⊢
+  rw [scope_backend.Storage.free_bound_lookup_base_loop]
+  by_cases hlt : lo' < len'
+  · replace hrun := (evalWith_dite_pos hlt).symm.trans hrun
+    simp only [hlt, ↓reduceIte]
+    obtain ⟨i, hi, hrun⟩ := bind_lift_ok hrun
+    obtain ⟨i1, hi1, hrun⟩ := bind_lift_ok hrun
+    obtain ⟨mid, hmid, hrun⟩ := bind_lift_ok hrun
+    obtain ⟨a, mid1, ha, hrun⟩ := bind_body_ok hrun
+    have ha' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+        ArrayU322.Insts.Leap_kernelStoragePageRecord s'.free_bounds mid = ok a :=
+      arena_index_transfer .ArrayU322 hw'.base hq' ha
+    obtain ⟨pre, hpre⟩ := body_prefix _ _ ha
+    have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hpre ▸ hq')
+    obtain ⟨id, hid, hrun⟩ := bind_lift_ok hrun
+    obtain ⟨bound, hbound, hrun⟩ := bind_lift_ok hrun
+    simp only [hi, hi1, hmid, ha', hid, hbound, bind_ok]
+    by_cases h1 : id < e'
+    · replace hrun := (evalWith_dite_pos h1).symm.trans hrun
+      simp only [h1, ↓reduceIte]
+      obtain ⟨lo1, hlo1, hrun⟩ := bind_lift_ok hrun
+      have hrec := hcall () (s', e', lo1, len') _ _ _ (MBody.evalWith_call_ok hrun) hw' hq1
+      simp only [hlo1, bind_ok]
+      exact hrec
+    · replace hrun := (evalWith_dite_neg h1).symm.trans hrun
+      simp only [h1, ↓reduceIte]
+      by_cases h2 : id > e'
+      · replace hrun := (evalWith_dite_pos h2).symm.trans hrun
+        simp only [h2, ↓reduceIte]
+        exact hcall () (s', e', lo', mid) _ _ _ (MBody.evalWith_call_ok hrun) hw' hq1
+      · replace hrun := (evalWith_dite_neg h2).symm.trans hrun
+        simp only [h2, ↓reduceIte]
+        exact (MBody.evalWith_lift_ok hrun).1
+  · replace hrun := (evalWith_dite_neg hlt).symm.trans hrun
+    simp only [hlt, ↓reduceIte]
+    exact (MBody.evalWith_lift_ok hrun).1
+
+/-- A returning twin run of the `Storage::same_packed` loop is the source loop's result. -/
+theorem scope_backend.Storage.same_packed_loop_src {own : Option InputId} {s : scope_backend.Storage}
+    {pn : scope_backend.PackedNode} {other : expr_ast.Node} {n : U32}
+    {us : expr_ast.universe_args.UniverseArgs} {slice : Slice U32} {off off1 len i : Usize}
+    {q rest : Cursor pureSignature} {w : Unit ⊕ Unit}
+    (hw : ArenaWF s.level_args)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.same_packed_loop s pn other n us slice off off1 len i).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.same_packed_loop s pn other n us slice off off1 len i).entry q =
+        ok (w, rest)) :
+    scope_backend.Storage.same_packed_loop s pn other n us slice off off1 len i = ok w := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.same_packed_loop.eq_body] at h
+  let spec : (i : Unit) →
+      (scope_backend.Storage × scope_backend.PackedNode × expr_ast.Node × U32 ×
+        expr_ast.universe_args.UniverseArgs × Slice U32 × Usize × Usize × Usize × Usize) →
+      Cursor pureSignature → Unit ⊕ Unit → Cursor pureSignature → Prop :=
+    fun _ p q w _ =>
+      ArenaWF p.1.level_args → AllReplies (LegalReply pureClosures own) q →
+      scope_backend.Storage.same_packed_loop p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2.1 p.2.2.2.2.2.1
+        p.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2 = ok w
+  refine Body.mutual_spec (spec := spec) _ ?_ () (s, pn, other, n, us, slice, off, off1, len, i) q w rest h hw hq
+  intro _ ⟨s', pn', other', n', us', sl', off', off1', len', i'⟩ callCore hcall q' w' mid' hrun hw' hq'
+  dsimp only at hrun hw' ⊢
+  rw [scope_backend.Storage.same_packed_loop]
+  by_cases hlt : i' < len'
+  · replace hrun := (evalWith_dite_pos hlt).symm.trans hrun
+    simp only [hlt, ↓reduceIte]
+    obtain ⟨i1, hi1, hrun⟩ := bind_lift_ok hrun
+    obtain ⟨i2, hi2, hrun⟩ := bind_lift_ok hrun
+    obtain ⟨v, mid1, hv, hrun⟩ := bind_body_ok hrun
+    have hv' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+        U32.Insts.Leap_kernelStoragePageRecord s'.level_args i2 = ok v :=
+      arena_index_transfer .U32 hw'.base hq' hv
+    obtain ⟨pre, hpre⟩ := body_prefix _ _ hv
+    have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hpre ▸ hq')
+    obtain ⟨u, hu, hrun⟩ := bind_lift_ok hrun
+    simp only [hi1, hi2, hv', hu, bind_ok]
+    by_cases hne : (v != u) = true
+    · replace hrun := (evalWith_dite_pos hne).symm.trans hrun
+      simp only [hne, ↓reduceIte]
+      exact (MBody.evalWith_lift_ok hrun).1
+    · replace hrun := (evalWith_dite_neg hne).symm.trans hrun
+      simp only [hne, ↓reduceIte, Bool.false_eq_true]
+      obtain ⟨i5, hi5, hrun⟩ := bind_lift_ok hrun
+      have hrec := hcall () (s', pn', other', n', us', sl', off', off1', len', i5) _ _ _
+        (MBody.evalWith_call_ok hrun) hw' hq1
+      simp only [hi5, bind_ok]
+      exact hrec
+  · replace hrun := (evalWith_dite_neg hlt).symm.trans hrun
+    simp only [hlt, ↓reduceIte]
+    exact (MBody.evalWith_lift_ok hrun).1
+
 end Leap.Host.Transfer
