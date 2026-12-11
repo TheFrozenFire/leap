@@ -1058,6 +1058,143 @@ private theorem decl_loop2_spec {t : term.Terms} {rows : U32 → Option env.Decl
     cases Result.ok_injective h
     exact ⟨SameWalk.refl _, hinv⟩
 
+private theorem SlowInv.push_root {t : term.Terms} {rows : U32 → Option env.Decl} {P : U32 → Prop}
+    {L : List U32} {R : U32 → Prop} {todo names : List U32} {needed : NameSet} {missing : Usize}
+    {n0 : U32} {d : env.Decl} {r : U32} (hn0 : P n0) (hrow : rows n0 = some d) (hr : r ∈ declRoots d)
+    (hinv : SlowInv t rows P L R todo names needed missing) :
+    SlowInv t rows P L R (todo ++ [r]) names needed missing := by
+  refine ⟨hinv.1, hinv.2.1, fun y hy => ?_⟩
+  rcases List.mem_append.mp hy with hy | hy
+  · exact hinv.2.2 y hy
+  · simp only [List.mem_singleton] at hy; subst hy
+    exact ⟨n0, d, _, hn0, hrow, hr, .root⟩
+
+private theorem SlowInv.record {t : term.Terms} {rows : U32 → Option env.Decl} {P : U32 → Prop}
+    {L : List U32} {R : U32 → Prop} (hPR : ∀ n, P n → R n) {todo : List U32} {names : alloc.vec.Vec U32}
+    {seen needed : NameSet} {missing : Usize} {x : U32} {out : alloc.vec.Vec U32 × NameSet × NameSet × Usize}
+    (h : inductive.dependencies.record_name names seen needed missing x = Result.ok out) (hx : P x)
+    (hinv : SlowInv t rows P L R todo names.val needed missing) :
+    SlowInv t rows P L R todo out.1.val out.2.2.1 out.2.2.2 := by
+  obtain ⟨hres, hnm⟩ := record_name_spec h hinv.1 (hPR x hx)
+  exact ⟨hres, fun y hy => (hnm y hy).elim (hinv.2.1 y) (fun h => by subst h; exact hx), hinv.2.2⟩
+
+private theorem quot_kind_lift_or_ind {kind : String} {sk : Str} {b b1 : Bool}
+    (hs : alloc.string.String.as_str kind = Result.ok sk)
+    (hb : Str.Insts.CoreCmpPartialEqStr.eq sk (toStr "lift") = Result.ok b)
+    (hb1 : (if b then Result.ok true else do
+        let b2 ← Str.Insts.CoreCmpPartialEqStr.eq sk (toStr "ind")
+        if b2 then Result.ok true else Result.ok false) = Result.ok b1)
+    (htrue : b1 = true) : kind = "lift" ∨ kind = "ind" := by
+  subst htrue
+  unfold alloc.string.String.as_str at hs
+  unfold Str.Insts.CoreCmpPartialEqStr.eq at hb
+  cases b with
+  | true =>
+    have heq : sk = toStr "lift" := by simpa using (Result.ok_injective hb).symm
+    subst heq
+    exact .inl (Layered.Check.strOfString_inj (Layered.Check.lit_fits _ (by decide)) hs
+      (Layered.Check.strOfString_toStr (Layered.Check.lit_fits _ (by decide))))
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at hb1
+    obtain ⟨b2, hb2, hb1⟩ := bind_eq_ok hb1
+    unfold Str.Insts.CoreCmpPartialEqStr.eq at hb2
+    cases b2 with
+    | true =>
+      have heq : sk = toStr "ind" := by simpa using (Result.ok_injective hb2).symm
+      subst heq
+      exact .inr (Layered.Check.strOfString_inj (Layered.Check.lit_fits _ (by decide)) hs
+        (Layered.Check.strOfString_toStr (Layered.Check.lit_fits _ (by decide))))
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at hb1
+      cases Result.ok_injective hb1
+
+/-- Expanding a dequeued row (`dependencies.rs:166-216`) keeps `SlowInv`: it queues the row's roots and
+records the names of its metadata and quotient prerequisites. -/
+private theorem declaration_resolving_spec {s : parse.Input} {rows : U32 → Option env.Decl}
+    {known : nbe.Known} {P : U32 → Prop} {L : List U32} {R : U32 → Prop}
+    (hstep : ∀ n raw m, P n → rows n = some raw → DependencyRowName s known raw m → P m)
+    (hPR : ∀ n, P n → R n) {n0 : U32} {d : env.Decl} (hn0 : P n0) (hrow : rows n0 = some d)
+    {dw : inductive.dependencies.DependencyWalk} {seen needed : NameSet} {missing : Usize}
+    {out : inductive.dependencies.DependencyWalk × NameSet × NameSet × Usize}
+    (h : inductive.dependencies.DependencyWalk.declaration_resolving dw s d seen needed missing = Result.ok out)
+    (hinv : SlowInv s.t rows P L R dw.terms_todo.val dw.names.val needed missing) :
+    SameWalk dw out.1 ∧ SlowInv s.t rows P L R out.1.terms_todo.val out.1.names.val out.2.2.1 out.2.2.2 := by
+  have hmeta : ∀ x, x ∈ declMeta d → P x := fun x hx => hstep n0 d x hn0 hrow (.inr (.inl hx))
+  unfold inductive.dependencies.DependencyWalk.declaration_resolving at h
+  obtain ⟨v, hv, h⟩ := bind_eq_ok h
+  have hinv1 : SlowInv s.t rows P L R v.val dw.names.val needed missing := by
+    rw [vpush_val hv]; exact hinv.push_root hn0 hrow (by simp [declRoots])
+  cases hk : d.kind with
+  | Definition value hints =>
+    rw [hk] at h
+    try dsimp only at h
+    obtain ⟨v1, hv1, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    refine ⟨SameWalk.refl _, ?_⟩
+    rw [vpush_val hv1]
+    exact hinv1.push_root hn0 hrow (by simp [declRoots, hk])
+  | Inductive i i1 ctors b b1 i2 all i3 i4 =>
+    rw [hk] at h
+    try dsimp only at h
+    obtain ⟨⟨dw1, d1, s1, n1, m1⟩, h0, h1⟩ := bind_eq_ok h
+    obtain ⟨-, htodo0, hsame0, hinv0⟩ := decl_loop0_spec (t := s.t) (rows := rows) (L := L) hPR
+      { dw with terms_todo := v } s d seen needed missing i i1 ctors b b1 i2 all i3 i4 0#usize _ h0
+      (fun x hx => hmeta x (by simp [declMeta, hk, hx])) hinv1
+    simp only [Aeneas.Std.uncurry_apply_pair] at h1
+    obtain ⟨-, hsame1, hinv2⟩ := decl_loop1_spec (t := s.t) (rows := rows) (L := L) hPR
+      dw1 s d1 s1 n1 m1 i i1 ctors b b1 i2 all i3 i4 0#usize _ h1
+      (fun x hx => hmeta x (by simp [declMeta, hk, hx])) hinv0
+    exact ⟨(SameWalk.refl _ |>.trans (show SameWalk dw { dw with terms_todo := v } from ⟨rfl, rfl, rfl⟩)).trans
+      (hsame0.trans hsame1), hinv2⟩
+  | Constructor induct a c =>
+    rw [hk] at h
+    try dsimp only at h
+    obtain ⟨⟨v1, s1, n1, m1⟩, hr, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact ⟨⟨rfl, rfl, rfl⟩, hinv1.record hPR hr (hmeta _ (by simp [declMeta, hk]))⟩
+  | Recursor i i1 i2 i3 rules b induct =>
+    rw [hk] at h
+    try dsimp only at h
+    obtain ⟨⟨v1, s1, n1, m1⟩, hr, h⟩ := bind_eq_ok h
+    have hinv2 := hinv1.record hPR hr (hmeta _ (by simp [declMeta, hk]))
+    obtain ⟨hsame, hinv3⟩ := decl_loop2_spec (t := s.t) (L := L) hPR hn0 hrow _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h
+      (fun r hr => ⟨hmeta _ (by simp [declMeta, hk]; exact .inr ⟨r, hr, rfl⟩),
+        by simp [declRoots, hk]; exact .inr ⟨r, hr, rfl⟩⟩) hinv2
+    exact ⟨(show SameWalk dw { dw with terms_todo := v, names := v1 } from ⟨rfl, rfl, rfl⟩).trans hsame, hinv3⟩
+  | Quot kind =>
+    rw [hk] at h
+    try dsimp only at h
+    obtain ⟨o, ho, h⟩ := bind_eq_ok h
+    obtain ⟨⟨v1, s1, n1, m1⟩, hr, h⟩ := bind_eq_ok h
+    have hinv2 : SlowInv s.t rows P L R v.val v1.val n1 m1 := by
+      cases o with
+      | none => cases Result.ok_injective hr; exact hinv1
+      | some x => exact hinv1.record hPR hr (hstep n0 d x hn0 hrow (.inr (.inr ⟨kind, hk, .inl ho⟩)))
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    split at h
+    · obtain ⟨sk, hsk, h⟩ := bind_eq_ok h
+      obtain ⟨b, hb, h⟩ := bind_eq_ok h
+      obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
+      split at h
+      · rename_i htrue
+        have hli := quot_kind_lift_or_ind hsk hb hb1 htrue
+        obtain ⟨o1, ho1, h⟩ := bind_eq_ok h
+        cases o1 with
+        | none => cases Result.ok_injective h; exact ⟨⟨rfl, rfl, rfl⟩, hinv2⟩
+        | some y =>
+          obtain ⟨⟨v2, s2, n2, m2⟩, hr2, h⟩ := bind_eq_ok h
+          cases Result.ok_injective h
+          exact ⟨⟨rfl, rfl, rfl⟩, hinv2.record hPR hr2
+            (hstep n0 d y hn0 hrow (.inr (.inr ⟨kind, hk, .inr ⟨hli, ho1⟩⟩)))⟩
+      · cases Result.ok_injective h; exact ⟨⟨rfl, rfl, rfl⟩, hinv2⟩
+    · cases Result.ok_injective h; exact ⟨⟨rfl, rfl, rfl⟩, hinv2⟩
+  | Axiom | Opaque =>
+    all_goals
+      rw [hk] at h
+      try dsimp only at h
+      cases Result.ok_injective h
+      exact ⟨⟨rfl, rfl, rfl⟩, hinv1⟩
+
 theorem recursor_dependency_walk_sound : RecursorDependencyWalkSound := by
   sorry
 
