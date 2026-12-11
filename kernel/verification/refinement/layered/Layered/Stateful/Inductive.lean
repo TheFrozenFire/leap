@@ -5548,7 +5548,947 @@ def BlockRouteOk (s₁ : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) (
         ((syn.keep fun n => (coneClosed sp k.entries (.inductive b.params b.types) rs).contains n).rename ν))) ∧
     RefsInCone sp k.entries (.inductive b.params b.types) rs
 
-/-- m3-inductive §2.2 flat route (S1 `false`, then S2–S6 through `generate`): composes `block_stage_route_flat`,
+/-- The wrapper adds diagnostics to refused runs. On acceptance its call equations are those
+of `generate_inner_calls` (m3-inductive §2.2, S2–S6). -/
+private theorem block_flat_generate_accepted {cur out : parse.Input} {checks outStore : nbe.Store}
+    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice U32}
+    {generated : alloc.vec.Vec env.Decl} {recursive reflexive : Bool} {result : U32}
+    {idx : alloc.vec.Vec U32}
+    (h : inductive.generate cur checks inds ctors recnames =
+      .ok (.Ok (generated, recursive, reflexive, result, idx), out, outStore)) :
+    inductive.generate_inner cur checks inds ctors recnames =
+      .ok (.Ok (generated, recursive, reflexive, result, idx), out, outStore) := by
+  unfold inductive.generate at h
+  obtain ⟨⟨r, cur', checks'⟩, hinner, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  change (do
+    let r' ← core.result.Result.map_err
+      inductive.generate.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic
+      r (cur', inds, ctors, recnames)
+    Result.ok (r', cur', checks')) = _ at h
+  obtain ⟨r', hmap, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  cases Result.ok_injective h
+  unfold core.result.Result.map_err at hmap
+  cases r with
+  | Ok val =>
+    cases Result.ok_injective hmap
+    exact hinner
+  | Err err =>
+    obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hmap
+    cases Result.ok_injective h
+
+private theorem block_flat_input_frame {s cur out : parse.Input} {checks outStore : nbe.Store}
+    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice U32}
+    {generated : alloc.vec.Vec env.Decl} {recursive reflexive : Bool} {result : U32}
+    {idx : alloc.vec.Vec U32}
+    (hfront : BlockInputFrame s cur)
+    (hmay : inductive.may_have_nested cur inds ctors .Generated = .ok false)
+    (hgen : inductive.generate cur checks inds ctors recnames =
+      .ok (.Ok (generated, recursive, reflexive, result, idx), out, outStore)) :
+    BlockInputFrame s out := by
+  have hnested : generateNestedReply deviceReply cur checks inds ctors recnames .Generated =
+      .ok (.Ok (generated, recursive, reflexive, 0#usize, result, idx), out, outStore) := by
+    unfold generateNestedReply
+    simp [hmay, hgen, bind_ok]
+  have hframe := generate_nested_reply_frame deviceReply_arcReplyOK hnested
+  unfold BlockInputFrame at hfront hframe ⊢
+  rw [hframe, hfront]
+
+private theorem flat_closed_dexpr {s : parse.Input} {e : U32} {t : Model.Term}
+    (h : DenotesTerm s e t) (hclosed : TermClosed s.t e) :
+    ∃ tr, t.toOpen.toClosedDExpr = some tr := by
+  induction h with
+  | bound | sort | const | natLit | strLit => exact ⟨_, rfl⟩
+  | free hc =>
+    obtain ⟨raw, hraw, hzero⟩ := hclosed
+    have hr := RawTermDenotes.functional hraw (.free hc)
+    subst raw
+    simp [RawTerm.freeBound] at hzero
+  | app hc _ _ ihf iha | pi hc _ _ ihf iha | lam hc _ _ ihf iha =>
+    obtain ⟨raw, hraw, hzero⟩ := hclosed
+    cases hraw <;> simp_all [RawTerm.freeBound, Model.Term.toOpen, OpenTerm.toClosedDExpr, Bind.bind]
+    all_goals
+      obtain ⟨d, hd⟩ := ihf ⟨_, by assumption, hzero.1⟩
+      obtain ⟨b, hb⟩ := iha ⟨_, by assumption, hzero.2⟩
+      simp_all
+  | letE hc _ _ _ ihA ihv ihb =>
+    obtain ⟨raw, hraw, hzero⟩ := hclosed
+    cases hraw <;> simp_all [RawTerm.freeBound, Model.Term.toOpen, OpenTerm.toClosedDExpr, Bind.bind]
+    all_goals
+      obtain ⟨d, hd⟩ := ihA ⟨_, by assumption, by tauto⟩
+      obtain ⟨v, hv⟩ := ihv ⟨_, by assumption, by tauto⟩
+      obtain ⟨b, hb⟩ := ihb ⟨_, by assumption, by tauto⟩
+      simp_all
+  | proj hc _ _ ih =>
+    obtain ⟨raw, hraw, hzero⟩ := hclosed
+    cases hraw <;> simp_all [RawTerm.freeBound, Model.Term.toOpen, OpenTerm.toClosedDExpr, Bind.bind]
+    all_goals
+      obtain ⟨d, hd⟩ := ih ⟨_, by assumption, hzero⟩
+      simp_all
+
+private theorem flat_seed_of_peels {s : parse.Input} {np : Nat} {e body : U32} {t : Model.Term}
+    (hpeel : PeelsPis s.t.scope np e body) (h : DenotesTerm s e t)
+    (hclosed : ∃ tr, t.toOpen.toClosedDExpr = some tr) :
+    ∃ seed, (t.toOpen.toClosedDExpr.bind (DExpr.peelPis np)) = some seed := by
+  induction hpeel generalizing t with
+  | zero =>
+    obtain ⟨tr, htr⟩ := hclosed
+    exact ⟨tr, by simp [htr, DExpr.peelPis]⟩
+  | succ hc _ ih =>
+    cases h <;> simp_all [Model.Term.toOpen, OpenTerm.toClosedDExpr, Bind.bind,
+      Option.bind_eq_some_iff, pure]
+    all_goals grind [DExpr.peelPis]
+
+private theorem flat_forall₂_choose {α β γ : Type} {xs : List α} {ys : List β}
+    {R : α → β → Prop} {S : β → γ → Prop} (rel : List.Forall₂ R xs ys)
+    (pick : ∀ x ∈ xs, ∀ y, R x y → ∃ z, S y z) : ∃ zs, List.Forall₂ S ys zs := by
+  induction rel with
+  | nil => exact ⟨List.nil, .nil⟩
+  | cons hxy _ ih =>
+    obtain ⟨z, hz⟩ := pick _ List.mem_cons_self _ hxy
+    obtain ⟨zs, hzs⟩ := ih (fun x hx => pick x (List.mem_cons_of_mem _ hx))
+    exact ⟨z :: zs, .cons hz hzs⟩
+
+private theorem block_flat_seeds {s₁ cur : parse.Input} {checks : nbe.Store}
+    {k : Model.K} {g : RepGhost} {ctr : Nat} {b : BlockDecl}
+    {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
+    {header : inductive.BlockHeader} {first : inductive.Ind} {ps : List Model.Name}
+    {recnames : alloc.vec.Vec U32} {used : NameSet}
+    (hfront : BlockFrontOut s₁ k g ctr inds ctors header b first ps recnames used cur checks)
+    (hmay : inductive.may_have_nested cur (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
+      .Generated = .ok false) :
+    ∃ seeds, BlockSeeds b seeds := by
+  have hfirst := hfront.inputs.2.1
+  have hne : 0 < (alloc.vec.Vec.deref inds).val.length := (List.getElem?_eq_some_iff.mp hfirst).1
+  have hfirst' : (alloc.vec.Vec.deref inds).val[0] = first :=
+    Option.some.inj ((List.getElem?_eq_getElem hne).symm.trans hfirst)
+  obtain ⟨_, _, _, _, _, _, _, hpeels⟩ :=
+    may_have_nested_sound hfront.stage.phys hfront.inputs.1 hne hmay
+  rw [hfirst', hfront.params.1] at hpeels
+  unfold BlockSeeds
+  obtain ⟨_, _, _, _, _, _, _, _, hsignature⟩ := hfront.denotes
+  apply flat_forall₂_choose hsignature
+  intro i _ model hfamily
+  obtain ⟨_, _, _, _, _, _, _, _, hctors⟩ := hfamily
+  apply flat_forall₂_choose hctors
+  intro (c, ci) hc cd hcd
+  have hc' : c ∈ ctors.val := List.mem_of_mem_filter (List.fst_mem_of_mem_zipIdx hc)
+  obtain ⟨body, hpeeled, _⟩ := hpeels c (by simpa only [vec_deref_val] using hc')
+  exact flat_seed_of_peels hpeeled hcd.1.2.2 (flat_closed_dexpr hcd.1.2.2 (hfront.closed.2 c hc'))
+
+private theorem block_flat_roots {cur : parse.Input} {b : BlockDecl}
+    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {header : inductive.BlockHeader}
+    {seeds : List (List (DExpr SessionHead))}
+    (hden : DenotesBlockInputs cur inds.val ctors.val header b) (hseeds : BlockSeeds b seeds) :
+    ∃ roots : BlockExpandedRoots b List.nil,
+      roots.outss = seeds ∧ BlockStageRootsDenote roots cur inds ctors (fun _ => .anonymous) ∧
+      BlockPrimaryRoots roots ∧
+      BlockFlatCtorInputs cur roots inds ctors ∧
+      ∀ j c, ((b.types[j.val]?).bind (·.ctors[c.val]?)).map (·.sig.type.toOpen) = some (roots.root j c) := by
+  have hcount : ∀ j : Fin b.types.length, (b.types[j]).ctors.length = ctorsOfT seeds j.val := by
+    intro j
+    have hj : j.val < seeds.length := hseeds.length_eq ▸ j.isLt
+    have h := forall₂_getElem hseeds j.val j.isLt hj
+    simpa [ctorsOfT, List.getElem?_eq_getElem hj] using h.length_eq
+  let primary (j : Fin (memberCountT b List.nil)) : Fin b.types.length := j.cast (Nat.add_zero _)
+  let roots : BlockExpandedRoots b List.nil :=
+    { outss := seeds
+      arity := fun j => ((b.types[j]?).map (·.indices)).getD 0
+      former := fun j => (b.types[primary j]).sig.type.toOpen
+      root := fun j c => ((b.types[primary j]).ctors[c.cast (hcount (primary j)).symm]).sig.type.toOpen }
+  obtain ⟨_, _, _, _, _, _, _, _, hsignature⟩ := hden
+  have hl := hsignature.length_eq
+  refine ⟨roots, rfl, ⟨by simpa [memberCountT] using hl, ?_, ?_, ?_⟩, ?_, ?_, ?_⟩
+  · intro j
+    have hi : j.val < inds.val.length := hl.symm ▸ (primary j).isLt
+    let i := inds.val[j.val]'hi
+    obtain ⟨hsig, _, _, _, _, _, harity, _, _⟩ :=
+      forall₂_getElem hsignature j.val hi (primary j).isLt
+    refine ⟨i, List.getElem?_eq_getElem hi, ?_, ?_, .name (b.types[primary j]).sig.name, ?_, hsig.1⟩
+    · change i.indices.val = ((b.types[j.val]?).map (·.indices)).getD 0
+      rw [List.getElem?_eq_getElem (show j.val < b.types.length from (primary j).isLt)]
+      exact harity
+    · simpa [i, roots, primary, OpenTerm.close_toOpen] using hsig.2.2
+    · rw [memberHeadT, dif_pos (show j.val < b.types.length from (primary j).isLt)]
+      rfl
+  · intro j
+    have hi : j.val < inds.val.length := hl.symm ▸ (primary j).isLt
+    let i := inds.val[j.val]'hi
+    have hc := (forall₂_getElem hsignature j.val hi (primary j).isLt).2.2.2.2.2.2.2.2
+    refine ⟨i, List.getElem?_eq_getElem hi, ?_⟩
+    change _ = ctorsOfT seeds j.val
+    rw [← show _ = ctorsOfT seeds j.val from hcount (primary j)]
+    simpa [i, primary] using hc.length_eq
+  · intro j c
+    have hi : j.val < inds.val.length := hl.symm ▸ (primary j).isLt
+    let i := inds.val[j.val]'hi
+    have hc := (forall₂_getElem hsignature j.val hi (primary j).isLt).2.2.2.2.2.2.2.2
+    let cs := ctors.val.filter (·.induct == i.d.name)
+    have hclen : cs.length = ctorsOfT seeds j.val := by
+      rw [← show _ = ctorsOfT seeds j.val from hcount (primary j)]
+      simpa [cs, i, primary] using hc.length_eq
+    have hcL : c.val < cs.length := by rw [hclen]; exact c.isLt
+    have hcR : c.val < (b.types[primary j]).ctors.length := by rw [hcount]; exact c.isLt
+    have hz : c.val < cs.zipIdx.length := by simpa using hcL
+    have hcs := (forall₂_getElem hc c.val hz hcR).1.2.2
+    refine ⟨i, cs[c.val], List.getElem?_eq_getElem hi, List.getElem?_eq_getElem hcL, ?_⟩
+    simpa [cs, i, roots, primary, OpenTerm.close_toOpen] using hcs
+  · intro j
+    rfl
+  · intro j
+    have hi : j.val < inds.val.length := hl.symm ▸ j.isLt
+    let i := inds.val[j.val]'hi
+    refine ⟨hcount j, fun c => ?_⟩
+    have hctors := (forall₂_getElem hsignature j.val hi j.isLt).2.2.2.2.2.2.2.2
+    let cs := ctors.val.filter (·.induct == i.d.name)
+    have hlen : cs.length = (b.types[j]).ctors.length := by simpa [cs, i] using hctors.length_eq
+    have hcz : c.val < cs.zipIdx.length := by
+      rw [List.length_zipIdx, hlen]
+      exact c.isLt
+    have hcL : c.val < cs.length := by simpa using hcz
+    obtain ⟨hsig, _, _, _, hindex, hparams, hfields, _⟩ :=
+      forall₂_getElem hctors c.val hcz c.isLt
+    refine ⟨i, cs[c.val], List.getElem?_eq_getElem hi, List.getElem?_eq_getElem hcL, ?_⟩
+    simpa [cs, i] using And.intro hsig (And.intro hfields (And.intro hparams hindex))
+  · intro j c
+    have hc : c.val < (b.types[primary j]).ctors.length := (hcount (primary j)).symm ▸ c.isLt
+    rw [List.getElem?_eq_getElem (show j.val < b.types.length from (primary j).isLt)]
+    change (((some b.types[primary j]).bind (·.ctors[c.val]?)).map (·.sig.type.toOpen)) = _
+    exact congrArg (Option.map (·.sig.type.toOpen)) (List.getElem?_eq_getElem hc)
+
+private theorem block_flat_inputs_mono {a z : parse.Input} {ra rz : U32 → Option env.Decl}
+    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {first : inductive.Ind}
+    (ha : RepPhysFailed a ra) (hz : RepPhysFailed z rz) (hx : ArenasExtend a z)
+    (h : BlockStageSafeInputs a inds ctors first) : BlockStageSafeInputs z inds ctors first := by
+  have hn := arenaLen_le_of_extends ha.keys.tables.1 hz.keys.tables.1 hx.2.2.2.2.1
+  have handle (d : env.Decl) (hd : DeclHandlesIn a.t d) : DeclHandlesIn z.t d :=
+    envHandlesIn_mono_terms ha.terms.store.terms.store hz.terms.store.terms.store
+      ha.terms.levels.mem hz.terms.levels.mem (rows := fun _ => some d)
+      (fun _ _ he => (Option.some.inj he) ▸ hd) hx.1 d.name d rfl
+  have named (d : env.Decl) (hd : DeclNamesIn (arenaLen a.env.names) d) :
+      DeclNamesIn (arenaLen z.env.names) d :=
+    envNamesIn_mono_names ha.keys.tables.1 hz.keys.tables.1 (rows := fun _ => some d)
+      (fun _ _ he => (Option.some.inj he) ▸ hd) hx.2.1 d.name d rfl
+  refine ⟨⟨?_, ?_⟩, h.2⟩
+  · intro i hi
+    have hc := h.1.1 i hi
+    refine ⟨handle i.d hc.1, named i.d hc.2.1,
+      fun n hn' => (hc.2.2.1 n hn').trans_le hn, fun n hn' => (hc.2.2.2 n hn').trans_le hn⟩
+  · intro c hc
+    have hd := h.1.2 c hc
+    exact ⟨handle c.d hd.1, named c.d hd.2.1, hd.2.2.trans_le hn⟩
+
+private theorem block_flat_primary_mono {a z : parse.Input} {b : BlockDecl}
+    {inds : Slice inductive.Ind} (hx : ArenasExtend a z)
+    (h : BlockPrimaryFormersDenote a inds b) : BlockPrimaryFormersDenote z inds b :=
+  h.imp fun _ _ hd => ⟨hd.1.mono hx, hd.2.1, hd.2.2.1, hd.2.2.2.imp (fun _ _ hn => hn.mono hx)⟩
+
+private theorem block_flat_roots_mono {a z : parse.Input} {b : BlockDecl}
+    {roots : BlockExpandedRoots b List.nil} {inds : Slice inductive.Ind}
+    {ctors : Slice inductive.Ctor} (hx : ArenasExtend a z)
+    (h : BlockStageRootsDenote roots a inds ctors (fun _ => .anonymous)) :
+    BlockStageRootsDenote roots z inds ctors (fun _ => .anonymous) := by
+  refine ⟨h.1, ?_, h.2.2.1, ?_⟩
+  · intro j
+    obtain ⟨i, hi, ha, ht, head, hh, hn⟩ := h.2.1 j
+    exact ⟨i, hi, ha, ht.mono hx, head, hh, hn.mono hx⟩
+  · intro j c
+    obtain ⟨i, d, hi, hd, ht⟩ := h.2.2.2 j c
+    exact ⟨i, d, hi, hd, ht.mono hx⟩
+
+private theorem block_flat_ctor_inputs_mono {a z : parse.Input} {b : BlockDecl}
+    {roots : BlockExpandedRoots b List.nil} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
+    (hx : ArenasExtend a z) (h : BlockFlatCtorInputs a roots inds ctors) :
+    BlockFlatCtorInputs z roots inds ctors := by
+  intro j
+  refine ⟨(h j).1, fun c => ?_⟩
+  obtain ⟨i, raw, hi, hd, hsig, hmeta⟩ := (h j).2 c
+  exact ⟨i, raw, hi, hd, hsig.mono hx, hmeta⟩
+
+private theorem block_flat_params_mono {a z : parse.Input} {params : alloc.vec.Vec U32}
+    {locals : alloc.vec.Vec (U32 × Option U32)} {P : List OpenBinderT} (hx : ArenasExtend a z)
+    (h : BlockStageParams a (fun _ => .anonymous) params locals P) :
+    BlockStageParams z (fun _ => .anonymous) params locals P :=
+  h.imp fun _ _ hp => ⟨hp.1.mono hx, hp.2.imp (fun _ ht => ⟨ht.1, ht.2.mono hx⟩)⟩
+
+/-- S0's gadget observation supplies the layout of the canonical gadgets before generation. -/
+private theorem block_flat_front_gadgets {s₁ cur : parse.Input} {k : Model.K}
+    {g : RepGhost} {ctr : Nat} {checks : nbe.Store}
+    (hrep : Rep s₁ k g ctr) (h : BlockStageInv s₁ k g ctr List.nil cur checks) :
+    ∃ unary binary, BlockStageGadgets cur unary binary ∧ GadgetsOK (logical k.entries) unary binary := by
+  sorry
+
+/-- S2 allocates the parameter universes and checks the formers. Its caller transports the
+submitted roots and the front's closedness over these local arena extensions. -/
+private theorem block_flat_formers_arenas {s₁ cur : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {checks store spare : nbe.Store} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
+    {first : inductive.Ind} {t : term.Terms} {levels params idx : alloc.vec.Vec U32}
+    {ck ck' : check.Checker} {res : U32}
+    (hstage : BlockStageInv s₁ k g ctr List.nil cur checks)
+    (hinputs : BlockStageSafeInputs cur inds ctors first)
+    (hlevels : term.Terms.param_levels cur.t (alloc.vec.Vec.deref first.d.params) = .ok (levels, t))
+    (hstore : parse.Input.stage_store { cur with t } checks cur.context = .ok (store, spare))
+    (hstart : check.Checker.with_safety t cur.env cur.context store first.d.params false = .ok ck)
+    (hrun : inductive.check_formers_and_domains ck inds ctors first.params (alloc.vec.Vec.new U32) =
+      .ok (.Ok (res, idx), ck', params)) : ArenasExtend cur { cur with t := ck'.en.t } := by
+  sorry
+
+/-- S4's positive check and constructor insertion extend S4's entry arenas. S5 reads the
+submitted roots and former result level there. -/
+private theorem block_flat_ctors_arenas {s₁ cur out : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {ds : List env.Decl} {prev ck ck' : check.Checker} {store rest : nbe.Store}
+    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {first : inductive.Ind}
+    {params levels names : alloc.vec.Vec U32} {res : U32} {reflexive : Bool}
+    {shapes : alloc.vec.Vec (alloc.vec.Vec (Option (U32 × Usize)))}
+    (hstage : BlockStageInv s₁ k g ctr ds cur prev.en.s)
+    (hinputs : BlockStageSafeInputs cur inds ctors first)
+    (hstore : parse.Input.stage_store cur prev.en.s cur.context = .ok (store, rest))
+    (hstart : check.Checker.continuing cur.t cur.env cur.context store first.d.params false
+      prev.en.locals prev.en.local_binders = .ok ck)
+    (hrun : inductive.check_ctors ck ctors inds (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels)
+      res (alloc.vec.Vec.deref names) .Positive = .ok (.Ok (reflexive, shapes), ck'))
+    (hdeclare : inductive.declare_constructors { cur with t := ck'.en.t } ctors first.params =
+      .ok (.Ok (), out)) : ArenasExtend cur out := by
+  sorry
+
+/-- S5's checker and optional elimination-universe allocation extend S5's entry arenas. S6
+reads the submitted roots and the reserved primary recursor heads there. -/
+private theorem block_flat_elim_arenas {s₁ cur : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {ds : List env.Decl} {prev ck ck' : check.Checker} {store rest : nbe.Store}
+    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {first : inductive.Ind}
+    {params recps : alloc.vec.Vec U32} {res elim : U32} {t : term.Terms} {ev : env.Environment}
+    {onlyProp : Bool}
+    (hstage : BlockStageInv s₁ k g ctr ds cur prev.en.s)
+    (hinputs : BlockStageSafeInputs cur inds ctors first)
+    (hstore : parse.Input.stage_store cur prev.en.s cur.context = .ok (store, rest))
+    (hstart : check.Checker.continuing cur.t cur.env cur.context store first.d.params false
+      prev.en.locals prev.en.local_binders = .ok ck)
+    (hrun : inductive.eliminates_only_into_prop ck inds ctors (alloc.vec.Vec.deref params) res =
+      .ok (.Ok onlyProp, ck'))
+    (huniv : (if onlyProp then Result.ok (ck'.en.t, cur.env, first.d.params, 0#u32) else do
+          let (n, env') ← inductive.fresh_universe cur.env (alloc.vec.Vec.deref first.d.params)
+          let recps' ← alloc.vec.Vec.insert first.d.params 0#usize n
+          let (elim', t') ← term.Terms.level ck'.en.t (.Param n)
+          Result.ok (t', env', recps', elim')) = .ok (t, ev, recps, elim)) :
+    ArenasExtend cur { cur with t, env := ev } := by
+  sorry
+
+
+private theorem block_flat_k_value {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
+    {ck : check.Checker} {res : U32} {kFlag : Bool}
+    (h : (if Slice.len inds = 1#usize then do
+          let isZero ← universe.Terms.level_eq ck.en.t res 0#u32
+          if isZero then
+            if Slice.len ctors = 1#usize then do
+              let c ← Slice.index_usize ctors 0#usize
+              Result.ok (ck, decide (c.fields = 0#usize))
+            else Result.ok (ck, false)
+          else Result.ok (ck, false)
+        else Result.ok (ck, false)) = .ok (ck, kFlag)) :
+    (if Slice.len inds = 1#usize then do
+          let isZero ← universe.Terms.level_eq ck.en.t res 0#u32
+          if isZero then
+            if Slice.len ctors = 1#usize then do
+              let c ← Slice.index_usize ctors 0#usize
+              Result.ok (decide (c.fields = 0#usize))
+            else Result.ok false
+          else Result.ok false
+        else Result.ok false) = .ok kFlag := by
+  by_cases hi : Slice.len inds = 1#usize
+  · rw [if_pos hi] at h ⊢
+    obtain ⟨z, hz, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    rw [hz, bind_ok]
+    cases z with
+    | false =>
+      exact congrArg (fun x => Result.ok x.2) (Result.ok_injective h)
+    | true =>
+      simp only [↓reduceIte] at h ⊢
+      by_cases hc : Slice.len ctors = 1#usize
+      · rw [if_pos hc] at h ⊢
+        obtain ⟨c, hc', h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        rw [hc', bind_ok]
+        exact congrArg (fun x => Result.ok x.2) (Result.ok_injective h)
+      · rw [if_neg hc] at h ⊢
+        exact congrArg (fun x => Result.ok x.2) (Result.ok_injective h)
+  · rw [if_neg hi] at h ⊢
+    exact congrArg (fun x => Result.ok x.2) (Result.ok_injective h)
+
+/-- Choose the final row denotations independently of the host. This lets the stage
+readings quantify over the cone of these same rows. -/
+private noncomputable def blockFlatRows (out : parse.Input) (ds : List env.Decl) : List Model.Row := by
+  classical
+  exact ds.filterMap fun d => if h : ∃ r, DenotesRow out d r then some (Classical.choose h) else none
+
+private def blockFlatSyn {b : BlockDecl} {roots : BlockExpandedRoots b List.nil}
+    (trees : BlockOpenedCtors roots) (pub : BlockPublicCtors b)
+    (ps recUniverses unary binary : List Model.Name) (onlyProp kFlag recursive reflexive : Bool)
+    (result elim : ULevel) (indexLevels : List ULevel)
+    (containers : List (Model.Name × ContainerAt SessionHead Model.Name))
+    (seeds : List (List (DExpr SessionHead))) (P : List OpenBinderT)
+    (genP : List (OpenBinderH GenHead))
+    (sorts : Fin (memberCountT b List.nil) → GenSortT (memberCountT b List.nil))
+    (pkg : GeneratedPackageT) : BlockSyn b where
+  universes := ps
+  onlyProp := onlyProp
+  recUniverses := recUniverses
+  elim := elim
+  kFlag := kFlag
+  recursive := recursive
+  reflexive := reflexive
+  resultLevel := result
+  indexLevels := indexLevels
+  unaryGadgets := unary
+  binaryGadgets := binary
+  containers := containers
+  seeds := seeds
+  registry := []
+  outss := roots.outss
+  arity := roots.arity
+  former := roots.former
+  pubRoot := pub.root
+  expandedRoot := roots.root
+  P := P
+  pubParams := pub.params
+  pubFields := pub.fields
+  pubRet := pub.ret
+  ctorParams := trees.params
+  fields := trees.fields
+  unannotated := trees.unannotated
+  ret := trees.ret
+  exits := trees.exits
+  args := trees.args
+  tails := trees.tails
+  genP := genP
+  genSorts := sorts
+  restored := pkg
+
+private def blockFlatGroups (rows : List Model.Row) : GroupPartition rows List.nil where
+  ngroups := 0
+  groupOf := Fin.elim0
+  groupNested := Fin.elim0
+  groupSibs := Fin.elim0
+  groupLevels := Fin.elim0
+  groupParams := Fin.elim0
+  entriesOK := fun a => Fin.elim0 a
+  occ := fun a => Fin.elim0 a
+  whole := fun a => Fin.elim0 a
+  complete := fun g => Fin.elim0 g
+
+/-- S6 preserves the entry-level invariants for the dependency memos and literal admissions. -/
+private theorem block_flat_entry_post {cur out : parse.Input} {checks outStore : nbe.Store}
+    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice U32}
+    {generated : alloc.vec.Vec env.Decl} {recursive reflexive : Bool} {result : U32}
+    {idx : alloc.vec.Vec U32}
+    (hentry : EntryPhys cur) (hlit : Layered.Session.LiteralAdmission cur)
+    (hgen : inductive.generate cur checks inds ctors recnames =
+      .ok (.Ok (generated, recursive, reflexive, result, idx), out, outStore)) :
+    EntryPhys out ∧ Layered.Session.LiteralAdmission out := by
+  sorry
+
+/-- S6's output grows the arenas of the elimination stage, where the composition has interpreted
+the result level and the reserve's names. -/
+private theorem block_flat_generate_arenas {s₁ cur out : parse.Input} {k : Model.K}
+    {g : RepGhost} {ctr : Nat} {ds : List env.Decl} {checks outStore store spare : nbe.Store}
+    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice U32}
+    {recps levels : alloc.vec.Vec U32} {elim : U32} {kFlag : Bool}
+    {generated without : alloc.vec.Vec env.Decl}
+    {shapes : alloc.vec.Vec (alloc.vec.Vec (Option (U32 × Usize)))}
+    {ck ck' : check.Checker} {declared checked : parse.Input} {checkedStore : nbe.Store}
+    (hmid : BlockStageInv s₁ k g ctr ds cur checks)
+    (hpost : BlockStageInv s₁ k g ctr (ds ++ generated.val) out outStore)
+    (hstore : parse.Input.stage_store cur checks cur.context = .ok (store, spare))
+    (hstart : check.Checker.with_safety cur.t cur.env cur.context store recps false = .ok ck)
+    (hrun : inductive.recursor_declarations ck inds ctors (alloc.vec.Vec.deref shapes) recnames
+      (alloc.vec.Vec.deref recps) (alloc.vec.Vec.deref levels) kFlag elim = .ok (.Ok generated, ck'))
+    (hwithout : inductive.without_rules (alloc.vec.Vec.deref generated) = .ok without)
+    (hdeclare : inductive.declare { cur with t := ck'.en.t } (alloc.vec.Vec.deref without) =
+      .ok (.Ok (), declared))
+    (hcheck : inductive.check_computation_rules declared ck'.en.s (alloc.vec.Vec.deref generated) =
+      .ok (.Ok (), checked, checkedStore))
+    (hinstall : inductive.install_rules checked checkedStore (alloc.vec.Vec.deref generated) =
+      .ok (out, outStore)) :
+    ArenasExtend cur out := by
+  sorry
+
+private theorem block_flat_header_levels {s₁ cur : parse.Input} {checks : nbe.Store}
+    {k : Model.K} {g : RepGhost} {ctr : Nat} {b : BlockDecl}
+    {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
+    {header : inductive.BlockHeader} {first : inductive.Ind} {ps : List Model.Name}
+    {recnames : alloc.vec.Vec U32} {used : NameSet}
+    (hfront : BlockFrontOut s₁ k g ctr inds ctors header b first ps recnames used cur checks) :
+    b.types ≠ [] ∧
+    (∀ i ∈ b.types, i.unsafeFlag = false ∧ i.sig.params = ps ∧
+      ∀ c ∈ i.ctors, c.unsafeFlag = false ∧ c.sig.params = ps) := by
+  have hsig := hfront.denotes.2.2.2.2.2.2.2.2
+  have hlen := hsig.length_eq
+  have hnonempty : b.types ≠ [] := by
+    intro he
+    exact hfront.denotes.1 (List.length_eq_zero_iff.mp (by simpa [he] using hlen))
+  have funNames {xs : List U32} {l r : List Model.Name}
+      (hl : List.Forall₂ (DenotesName cur) xs l) (hr : List.Forall₂ (DenotesName cur) xs r) :
+      l = r := by
+    induction hl generalizing r with
+    | nil => cases hr; rfl
+    | cons h _ ih =>
+      cases hr with
+      | cons h' ht => rw [DenotesName.functional h h', ih ht]
+  refine ⟨hnonempty, fun i hi => ?_⟩
+  obtain ⟨j, hj⟩ := List.mem_iff_get.mp hi
+  subst i
+  have hj' : j.val < inds.val.length := hlen.symm ▸ j.isLt
+  have hraw := List.getElem_mem (l := inds.val) (n := j.val) hj'
+  have hf := forall₂_getElem hsig j.val hj' j.isLt
+  have hflags := hfront.inputs.2.2.1 _ (by simpa only [vec_deref_val] using hraw)
+  have he := (hfront.metadata _ hraw).2.2
+  have hp := funNames hf.1.2.1 (he.symm ▸ hfront.params.2)
+  simp only [List.get_eq_getElem]
+  refine ⟨hf.2.2.2.2.2.2.2.1.symm.trans hflags.1, hp, ?_⟩
+  intro c hc
+  obtain ⟨x, hx⟩ := List.mem_iff_get.mp hc
+  subst c
+  simp only [List.get_eq_getElem]
+  have hcs := hf.2.2.2.2.2.2.2.2
+  have hx' : x.val < (ctors.val.filter (·.induct == inds.val[j.val].d.name)).zipIdx.length :=
+    hcs.length_eq.symm ▸ x.isLt
+  have hcx := forall₂_getElem hcs x.val hx' x.isLt
+  simp only [List.getElem_zipIdx] at hcx
+  have hmem : (ctors.val.filter (·.induct == inds.val[j.val].d.name))[x.val]'(by simpa using hx') ∈
+      ctors.val := (List.mem_filter.mp (List.getElem_mem _)).1
+  have hflags' := hfront.inputs.2.2.2 _ (by simpa only [vec_deref_val] using hmem)
+  have hparams : (b.types[j]).ctors[x].sig.params = ps := by
+    exact funNames hcx.1.2.1 ((hfront.ctorMetadata _ hmem).1.symm ▸ hfront.params.2)
+  exact ⟨hcx.2.2.2.2.2.2.2.symm.trans hflags'.1, hparams⟩
+
+private def blockFlatFinalRaw (first : inductive.Ind) (inds : alloc.vec.Vec inductive.Ind)
+    (ctors : alloc.vec.Vec inductive.Ctor) (generated : alloc.vec.Vec env.Decl)
+    (recursive reflexive : Bool) (res : U32) (idx : alloc.vec.Vec U32) : List env.Decl :=
+  blockFinalFormerRows inds.val recursive reflexive 0#usize res idx.val ++
+    blockCtorRows first (alloc.vec.Vec.deref ctors) ++ generated.val
+
+private def blockFlatStageRaw (first : inductive.Ind) (inds : alloc.vec.Vec inductive.Ind)
+    (ctors : alloc.vec.Vec inductive.Ctor) (names : alloc.vec.Vec U32) (generated : alloc.vec.Vec env.Decl)
+    (recursive : Bool) (res : U32) (idx : alloc.vec.Vec U32) : List env.Decl :=
+  blockFormerRows first (alloc.vec.Vec.deref inds) names recursive res idx ++
+    blockCtorRows first (alloc.vec.Vec.deref ctors) ++ generated.val
+
+/-- S6 installs the primary recursors in the order of the reserved names. The successful S3,
+S4 and S6 insertions collectively certify that these handles are nonzero and distinct from
+the former and constructor handles. -/
+private theorem block_flat_inserted_names {cur out : parse.Input} {checks outStore : nbe.Store}
+    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice U32}
+    {generated : alloc.vec.Vec env.Decl} {recursive reflexive : Bool} {res : U32}
+    {idx : alloc.vec.Vec U32}
+    (hgen : inductive.generate cur checks inds ctors recnames =
+      .ok (.Ok (generated, recursive, reflexive, res, idx), out, outStore))
+    (hcount : recnames.val.length = inds.val.length) :
+    generated.val.map (·.name) = recnames.val ∧
+    ∀ n ∈ inds.val.map (·.d.name) ++ ctors.val.map (·.d.name) ++ recnames.val, n.val ≠ 0 := by
+  sorry
+
+/-- The ordered row receipts needed at assembly. The former kinds here use the final metadata
+that S7 will write, interpreted over S6's output arenas. -/
+private structure BlockFlatRowsPost (out : parse.Input) (raw : List env.Decl)
+    (b : BlockDecl) (recursive reflexive : Bool) (res : ULevel) (idx : List ULevel)
+    (pkg : GeneratedPackageT) : Prop where
+  denotes : List.Forall₂ (DenotesRow out) raw (blockFlatRows out raw)
+  names : (blockFlatRows out raw).map (·.name) =
+    (b.types.map (·.sig.name)) ++
+      (b.types.flatMap fun i => i.ctors.map (·.sig.name)) ++
+      (b.types.map fun i => Lean.Name.str i.sig.name "rec")
+  distinct : ((blockFlatRows out raw).map (·.name)).Nodup
+  flags : ∀ r ∈ blockFlatRows out raw, r.unsafeFlag = false ∧ r.partialFlag = false
+  count : (blockFlatRows out raw).length = b.types.length + totalCtorsT b + memberCountT b List.nil
+  formers : ∀ j : Fin b.types.length, ∃ r, (blockFlatRows out raw)[j.val]? = some r ∧
+    SigEq (b.types[j]).sig r ∧ ∃ lev, idx[j.val]? = some lev ∧
+      r.kind = .former b.params (b.types[j]).indices ((b.types[j]).ctors.map (·.sig.name))
+        recursive reflexive 0 (b.types.map (·.sig.name)) res lev
+  ctors : List.Forall₂ (fun (ic : IndDecl × CtorDecl) (r : Model.Row) =>
+    SigEq ic.2.sig r ∧ r.kind = .ctor ic.1.sig.name b.params ic.2.fields)
+    (b.types.flatMap fun i => i.ctors.map (i, ·))
+    (((blockFlatRows out raw).drop b.types.length).take (totalCtorsT b))
+  package : InstalledPackageT (blockFlatRows out raw) b.types.length (totalCtorsT b) pkg
+
+/-- S6's installed rows must be read back in layout order. S3 describes the provisional former
+kinds before S7's metadata update, S4 checks constructor shapes, and S6 relates the concrete
+recursor vector to the generated member views. -/
+private theorem block_flat_installed_rows {s₁ cur out : parse.Input} {checks outStore : nbe.Store}
+    {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {b : BlockDecl} {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
+    {header : inductive.BlockHeader} {first : inductive.Ind} {ps : List Model.Name}
+    {recnames : alloc.vec.Vec U32} {used : NameSet} {generated : alloc.vec.Vec env.Decl}
+    {recursive reflexive : Bool} {res : U32} {idx : alloc.vec.Vec U32}
+    {result : ULevel} {indexLevels : List ULevel} {views : List GeneratedMemberG} {pkg : GeneratedPackageT}
+    (hfront : BlockFrontOut s₁ k g ctr inds ctors header b first ps recnames used cur checks)
+    (hpost : BlockStageInv s₁ k g ctr (blockFlatStageRaw first inds ctors header.names generated recursive res idx)
+      out outStore)
+    (hext : ArenasExtend cur out)
+    (hcount : idx.val.length = inds.val.length)
+    (hres : DenotesLevel out res result) (hidx : List.Forall₂ (DenotesLevel out) idx.val indexLevels)
+    (hnames : generated.val.map (·.name) = recnames.val)
+    (hgenerated : List.Forall₂ (DenotesGeneratedMember out (GenHead.close (fun _ => .anonymous)))
+      generated.val views)
+    (hpkg : views.mapM GeneratedMemberG.toMemberT? = some pkg) (hlevels : BlockPackageLevels pkg) :
+    BlockFlatRowsPost out (blockFlatFinalRaw first inds ctors generated recursive reflexive res idx)
+      b recursive reflexive result indexLevels pkg := by
+  sorry
+
+/-- The written former and constructor references checked in S2 and S4 are safe. The
+generated types and rules of S6 are covered by the block's dependency cone. -/
+private theorem block_flat_reference_post {s₁ cur out : parse.Input} {checks outStore : nbe.Store}
+    {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {b : BlockDecl} {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
+    {header : inductive.BlockHeader} {first : inductive.Ind} {ps sp : List Model.Name}
+    {recnames : alloc.vec.Vec U32} {used : NameSet} {generated : alloc.vec.Vec env.Decl}
+    {recursive reflexive : Bool} {res : U32} {idx : alloc.vec.Vec U32} {rs : List Model.Row}
+    (hfront : BlockFrontOut s₁ k g ctr inds ctors header b first ps recnames used cur checks)
+    (hinv : Model.Inv k) (hsp : BlockStageSpells k sp)
+    (hgen : inductive.generate cur checks (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
+        (alloc.vec.Vec.deref recnames) = .ok (.Ok (generated, recursive, reflexive, res, idx), out, outStore))
+    (hpost : BlockStageInv s₁ k g ctr (blockFlatStageRaw first inds ctors header.names generated recursive res idx)
+      out outStore)
+    (hrows : List.Forall₂ (DenotesRow out) (blockFlatFinalRaw first inds ctors generated recursive reflexive res idx) rs) :
+    (∀ d ∈ blockFinalFormerRows inds.val recursive reflexive 0#usize res idx.val ++
+        blockCtorRows first (alloc.vec.Vec.deref ctors), ∀ m, MentionsName out.t d.ty m →
+      ∃ d', rowsAfter g.rows (blockFlatStageRaw first inds ctors header.names generated recursive res idx) m = some d' ∧
+        d'.unsafe_ = false ∧ d'.«partial» = false) ∧
+    RefsInCone sp k.entries (.inductive b.params b.types) rs := by
+  sorry
+
+private theorem block_flat_primary_fresh {s₁ cur : parse.Input} {checks : nbe.Store}
+    {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {b : BlockDecl} {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
+    {header : inductive.BlockHeader} {first : inductive.Ind} {ps : List Model.Name}
+    {recnames : alloc.vec.Vec U32} {used : NameSet}
+    (hfront : BlockFrontOut s₁ k g ctr inds ctors header b first ps recnames used cur checks) :
+    ∀ n ∈ b.types.map (·.sig.name), n ∉ (logical k.entries).map (·.name) := by
+  intro n hn hrn
+  obtain ⟨i, hi, rfl⟩ := List.mem_map.mp hn
+  obtain ⟨r, hr, hname⟩ := List.mem_map.mp hrn
+  have hrall : r ∈ Model.allRows k.entries := (List.mem_filter.mp hr).1
+  have hforward : RepRowsForward cur k g := by
+    simpa [rowsAfter] using hfront.stage.rowsForward
+  obtain ⟨n, raw, hrow, hden⟩ := hforward r hrall
+  have hsig := hfront.denotes.2.2.2.2.2.2.2.2
+  obtain ⟨j, rfl⟩ := List.mem_iff_get.mp hi
+  have hj : j.val < inds.val.length := hfront.primaryCount.symm ▸ j.isLt
+  have hd := (forall₂_getElem hsig j.val hj j.isLt).1.1
+  have hlookup := hfront.stage.phys.envRows.names n raw (by simpa [rowsAfter] using hrow)
+  have hk := DenotesName.inj hfront.stage.phys.keys hd (hname ▸ hden.name)
+  have hn : inds.val[j.val].d.name ∈
+      (alloc.vec.Vec.deref inds).val.map (·.d.name) ++
+        (alloc.vec.Vec.deref ctors).val.map (·.d.name) ++ recnames.val := by
+    simp only [vec_deref_val, List.mem_append, List.mem_map]
+    exact Or.inl (Or.inl ⟨_, List.getElem_mem _, rfl⟩)
+  have hf := hfront.fresh.2 _ hn
+  rw [hk, hlookup, hrow] at hf
+  cases hf
+
+private theorem block_flat_private_names (forbidden : List Model.Name) :
+    ∃ priv : Nat → Model.Name, Function.Injective priv ∧ ∀ a, priv a ∉ forbidden := by
+  have hbound : ∃ bound : Nat, ∀ j : Nat, Lean.Name.num .anonymous j ∈ forbidden → j < bound := by
+    induction forbidden with
+    | nil => exact ⟨0, by simp⟩
+    | cons hd tl ih =>
+      obtain ⟨bound, hbound⟩ := ih
+      cases hd with
+      | anonymous =>
+        exact ⟨bound, fun j h => hbound j ((List.mem_cons.mp h).resolve_left (by intro h; cases h))⟩
+      | str _ _ =>
+        exact ⟨bound, fun j h => hbound j ((List.mem_cons.mp h).resolve_left (by intro h; cases h))⟩
+      | num _ n =>
+        refine ⟨max bound (n + 1), fun j h => ?_⟩
+        rcases List.mem_cons.mp h with h | h
+        · have hj := (Lean.Name.num.inj h).2
+          omega
+        · have := hbound j h
+          omega
+  obtain ⟨bound, hb⟩ := hbound
+  exact ⟨fun a => .num .anonymous (bound + a),
+    (fun _ _ h => Nat.add_left_cancel (Lean.Name.num.inj h).2),
+    fun a h => (Nat.not_lt_of_ge (Nat.le_add_right bound a)) (hb _ h)⟩
+
+open Leap.SessionTheory (FormerEv CtorEv PubCtorEv teleTake teleAt)
+
+private theorem block_flat_open_pi_rename {ν : Renaming} {n : Nat} {t : OpenTerm}
+    {ds : List OpenTerm} (h : openPiDoms n t = some ds) :
+    openPiDoms n (t.rename ν) = some (ds.map (OpenTerm.rename ν)) ∧
+    ∀ q ∈ ds, ∀ m ∈ q.allNames, m ∈ t.allNames := by
+  induction n generalizing t ds with
+  | zero =>
+    simp [openPiDoms] at h
+    subst ds
+    simp [openPiDoms]
+  | succ n ih =>
+    cases t <;> simp only [openPiDoms, Option.map_eq_some_iff, reduceCtorEq] at h
+    rename_i A B
+    obtain ⟨ds, hd, rfl⟩ := h
+    obtain ⟨hr, hnames⟩ := ih hd
+    refine ⟨?_, ?_⟩
+    · change Option.map (OpenTerm.rename ν A :: ·) (openPiDoms n (OpenTerm.rename ν B)) = _
+      rw [hr]
+      rfl
+    · intro q hq m hm
+      simp only [OpenTermH.allNames, List.mem_append]
+      rcases List.mem_cons.mp hq with rfl | hq
+      · exact Or.inl hm
+      · exact Or.inr (hnames q hq m hm)
+
+/-- In S4's public readings, the written domains come from the submitted constructor root,
+so their names are in the cone seed. A gadget occurring in such a domain survives
+`BlockSyn.keep`. -/
+private theorem block_flat_public_domains_at_host {host : Pred} {ν : Renaming}
+    {b : BlockDecl} {k : Model.K} {sp : List Model.Name} {rs : List Model.Row}
+    {ps unary binary : List Model.Name} {pub : BlockPublicCtors b}
+    {hps : ps.Nodup} {priv : Nat → Model.Name}
+    {fe : FormerEv host.E ps.length (memberCountT b List.nil)}
+    {hi : Function.Injective (blockPublicNames b ν)}
+    {hf : ∀ j, host.ρ.coord (blockPublicNames b ν j) = none}
+    {pubCtor : (j : Fin b.types.length) → Fin (b.types[j]).ctors.length → PubCtorEv fe j}
+    (hroot : ∀ j c, pub.root j c = (b.types[j]).ctors[c].sig.type)
+    (hgadgets : GadgetsOK (logical k.entries) unary binary)
+    (hread : BlockPublicReadings host ν ps unary binary pub hps priv fe hi hf pubCtor) :
+    let keep := fun n => (coneClosed sp k.entries (.inductive b.params b.types) rs).contains n
+    let ρpub := axRoles host.ρ (fun j : Fin b.types.length => fe.A (Fin.castAdd 0 j))
+      (blockPublicNames b ν) hi hf b.types.length (Nat.le_refl _)
+    ∀ j c, ∃ doms, openPiDoms (b.params + (pubCtor j c).nf) ((pub.root j c).rename ν).toOpen = some doms ∧
+      ∀ x : Fin (pubCtor j c).nf, ∃ (hx : b.params + x.val < doms.length) (u : OpenTerm),
+        UnannotatesT ((unary.filter keep).map ν.f) ((binary.filter keep).map ν.f)
+          (doms[b.params + x.val]'hx) u ∧
+        let Γ := fe.paramsUp b.types.length ++ teleTake (pubCtor j c).Wu x x.isLt.le
+        CertReads fe.pubEnv ρpub ps hps (LocalTele.ofCtx Γ) (fun _ => none)
+          (u.close priv) (teleAt (pubCtor j c).Wu x) := by
+  intro keep ρpub j c
+  obtain ⟨doms, hdoms, hreads⟩ := hread.2 j c
+  obtain ⟨hrename, hnames⟩ := block_flat_open_pi_rename (ν := ν) hdoms
+  have hkeep {ns : List Model.Name}
+      (hns : ∀ n ∈ ns, ∃ r ∈ logical k.entries, r.name = n ∧ True) :
+      ∀ n ∈ ns, n ∈ coneReach sp k.entries (.inductive b.params b.types) rs → keep n = true := by
+    intro n hn hr
+    obtain ⟨r, hr', rfl, _⟩ := hns n hn
+    exact List.contains_iff_mem.mpr (mem_coneClosed_of_row_mem_coneReach hr' hr)
+  have hkeepU := hkeep (fun n hn => let ⟨r, hr, hname, _⟩ := hgadgets.1 n hn; ⟨r, hr, hname, trivial⟩)
+  have hkeepB := hkeep (fun n hn => let ⟨r, hr, hname, _⟩ := hgadgets.2 n hn; ⟨r, hr, hname, trivial⟩)
+  refine ⟨doms.map (OpenTerm.rename ν), ?_, fun x => ?_⟩
+  · rw [← openTerm_rename_toOpen]
+    exact hrename
+  obtain ⟨hx, u, hu, htu⟩ := hreads x
+  have hreach : ∀ n ∈ (doms[b.params + x.val]'hx).allNames,
+      n ∈ coneReach sp k.entries (.inductive b.params b.types) rs := by
+    intro n hn
+    have hr := hnames _ (List.getElem_mem hx) n hn
+    rw [hroot, openTerm_allNames_toOpen] at hr
+    apply coneReach_seed
+    apply List.mem_append_left
+    apply List.mem_append_left
+    simp only [Decl.mentions, List.mem_flatMap, List.mem_append]
+    refine ⟨b.types[j], List.getElem_mem _, Or.inr ?_⟩
+    exact ⟨(b.types[j]).ctors[c], List.getElem_mem _, hr⟩
+  obtain ⟨_, hUn⟩ := unannotatesT_prune_rename (ν := ν) hkeepU hkeepB hu hreach
+  refine ⟨by simpa only [List.length_map] using hx, u.rename ν, ?_, htu⟩
+  simpa only [List.getElem_map] using hUn
+
+private def flatCastFormer {host : Pred} {ls p q : Nat} (h : q = p)
+    (fe : FormerEv host.E ls (p + 0)) : FormerEv host.E ls (q + 0) where
+  np := fe.np
+  params := fe.params
+  nidx := fun j => fe.nidx (j.cast (congrArg (· + 0) h))
+  indices := fun j => fe.indices (j.cast (congrArg (· + 0) h))
+  level := fe.level
+  A := fun j => fe.A (j.cast (congrArg (· + 0) h))
+  uA := fun j => fe.uA (j.cast (congrArg (· + 0) h))
+  params_wf := fe.params_wf
+  indices_wf := fun j => fe.indices_wf (j.cast (congrArg (· + 0) h))
+  A_typed := fun j => fe.A_typed (j.cast (congrArg (· + 0) h))
+  A_conv := fun j => fe.A_conv (j.cast (congrArg (· + 0) h))
+
+private def flatCastCtor {host : Pred} {ls p q : Nat} (h : q = p)
+    {fe : FormerEv host.E ls (p + 0)} {j : Fin (q + 0)}
+    (ev : CtorEv (p := p) (r := 0) fe (j.cast (congrArg (· + 0) h))) :
+    CtorEv (p := q) (r := 0) (flatCastFormer h fe) j := by
+  cases h
+  exact ev
+
+private def flatCastPublicCtor {host : Pred} {ls p q : Nat} (h : q = p)
+    {fe : FormerEv host.E ls (p + 0)} {j : Fin q}
+    (ev : PubCtorEv (p := p) (r := 0) fe (j.cast h)) :
+    PubCtorEv (p := q) (r := 0) (flatCastFormer h fe) j := by
+  cases h
+  exact ev
+
+private theorem flatCastCtor_nf {host : Pred} {ls p q : Nat} (h : q = p)
+    {fe : FormerEv host.E ls (p + 0)} {j : Fin (q + 0)}
+    (ev : CtorEv (p := p) (r := 0) fe (j.cast (congrArg (· + 0) h))) : (flatCastCtor h ev).nf = ev.nf := by
+  cases h
+  rfl
+
+private theorem flatCastPublicCtor_nf {host : Pred} {ls p q : Nat} (h : q = p)
+    {fe : FormerEv host.E ls (p + 0)} {j : Fin q}
+    (ev : PubCtorEv (p := p) (r := 0) fe (j.cast h)) : (flatCastPublicCtor h ev).nf = ev.nf := by
+  cases h
+  rfl
+
+private theorem block_flat_support_rename (ν : Renaming) (fs : List OpenBinderT) (g : Nat) :
+    supportFinsT (fs.map (OpenBinderT.rename ν)) g = supportFinsT fs g := by
+  have hDirect (i : Nat) : directSupportT (fs.map (OpenBinderT.rename ν)) i = directSupportT fs i := by
+    unfold directSupportT
+    apply List.filter_congr
+    intro j _
+    simp only [List.getElem?_map]
+    rcases fs[j]? with - | ⟨x, d⟩ <;> rcases fs[i]? with - | ⟨y, e⟩ <;>
+      simp only [Option.map_none, Option.map_some, OpenBinderT.rename, OpenTerm.rename, openTermH_freeIn_mapHead]
+  have hSupport : ∀ i, supportOfT (fs.map (OpenBinderT.rename ν)) i = supportOfT fs i := by
+    intro i
+    induction i using Nat.strong_induction_on with
+    | h i ih =>
+      rw [supportOfT, supportOfT]
+      congr 2
+      have hAttach {xs ys : List Nat} (he : xs = ys)
+          (f : {x // x ∈ xs} → List Nat) (f' : {x // x ∈ ys} → List Nat)
+          (hf : ∀ x : {x // x ∈ xs}, f x = f' ⟨x.val, he ▸ x.property⟩) :
+          xs.attach.flatMap f = ys.attach.flatMap f' := by
+        cases he
+        exact List.flatMap_congr fun x _ => hf x
+      apply hAttach (hDirect i)
+      intro j
+      exact congrArg (j.val :: ·) (ih j.val (mem_directSupportT j.property))
+  simp only [supportFinsT, hSupport]
+
+private theorem flatCastCtor_u {host : Pred} {ls p q : Nat} (h : q = p)
+    {fe : FormerEv host.E ls (p + 0)} {j : Fin (q + 0)}
+    (ev : CtorEv (p := p) (r := 0) fe (j.cast (congrArg (· + 0) h)))
+    (f : Fin (flatCastCtor (host := host) h ev).nf) :
+    (flatCastCtor (host := host) h ev).u f = ev.u (f.cast (flatCastCtor_nf (host := host) h ev)) := by
+  cases h
+  rfl
+
+private theorem block_flat_cast_ctor_root {host : Pred} {ps : List Model.Name} {hps : ps.Nodup}
+    {p q : Nat} (h : q = p) {fe : FormerEv host.E ps.length (p + 0)}
+    (names : Fin (p + 0) → Model.Name) (names' : Fin (q + 0) → Model.Name)
+    (hNames : ∀ i, names' i = names (i.cast (congrArg (· + 0) h)))
+    (hi : Function.Injective names) (hf : ∀ j, host.ρ.coord (names j) = none)
+    (hi' : Function.Injective names') (hf' : ∀ j, host.ρ.coord (names' j) = none)
+    {j : Fin (q + 0)} (ev : CtorEv (p := p) (r := 0) fe (j.cast (congrArg (· + 0) h))) {t : Model.Term}
+    (ht : CertReads fe.expEnv (axRoles host.ρ fe.A names hi hf (p + 0) (Nat.le_refl _)) ps hps
+      .nil (fun _ => none) t ev.ty) :
+    CertReads (flatCastFormer (host := host) h fe).expEnv
+      (axRoles host.ρ (flatCastFormer (host := host) h fe).A names' hi' hf' (q + 0) (Nat.le_refl _))
+      ps hps .nil (fun _ => none) t (flatCastCtor (host := host) h ev).ty := by
+  cases h
+  have hn : names' = names := funext hNames
+  subst names'
+  exact ht
+
+private theorem block_flat_cast_pub_root {host : Pred} {ps : List Model.Name} {hps : ps.Nodup}
+    {p q : Nat} (h : q = p) {fe : FormerEv host.E ps.length (p + 0)}
+    (names : Fin p → Model.Name) (names' : Fin q → Model.Name)
+    (hNames : ∀ i, names' i = names (i.cast h))
+    (hi : Function.Injective names) (hf : ∀ j, host.ρ.coord (names j) = none)
+    (hi' : Function.Injective names') (hf' : ∀ j, host.ρ.coord (names' j) = none)
+    {j : Fin q} (ev : PubCtorEv (p := p) (r := 0) fe (j.cast h)) {t : Model.Term}
+    (ht : CertReads fe.pubEnv (axRoles host.ρ (fun j => fe.A (Fin.castAdd 0 j)) names hi hf p (Nat.le_refl _))
+      ps hps .nil (fun _ => none) t ev.ty) :
+    CertReads (flatCastFormer (host := host) h fe).pubEnv
+      (axRoles host.ρ (fun j => (flatCastFormer (host := host) h fe).A (Fin.castAdd 0 j)) names' hi' hf' q
+        (Nat.le_refl _)) ps hps .nil (fun _ => none) t (flatCastPublicCtor (host := host) h ev).ty := by
+  cases h
+  have hn : names' = names := funext hNames
+  subst names'
+  exact ht
+
+private theorem block_flat_cast_ctor_fact {host : Pred} {ls p q : Nat} (h : q = p)
+    {fe : FormerEv host.E ls (p + 0)}
+    (names : Fin (p + 0) → Model.Name) (names' : Fin (q + 0) → Model.Name)
+    (hNames : ∀ i, names' i = names (i.cast (congrArg (· + 0) h)))
+    (hi : Function.Injective names) (hf : ∀ j, host.ρ.coord (names j) = none)
+    (hi' : Function.Injective names') (hf' : ∀ j, host.ρ.coord (names' j) = none)
+    {j : Fin (q + 0)} (ev : CtorEv (p := p) (r := 0) fe (j.cast (congrArg (· + 0) h)))
+    (claim : ∀ n (fe : FormerEv host.E ls (n + 0)) (j : Fin (n + 0)),
+      CtorEv (p := n) (r := 0) fe j →
+      (names : Fin (n + 0) → Model.Name) →
+      Function.Injective names → (∀ j, host.ρ.coord (names j) = none) → Prop)
+    (ht : claim p fe (j.cast (congrArg (· + 0) h)) ev names hi hf) :
+    claim q (flatCastFormer (host := host) h fe) j (flatCastCtor (host := host) h ev) names' hi' hf' := by
+  cases h
+  have hn : names' = names := funext hNames
+  subst names'
+  exact ht
+
+private theorem block_flat_cast_pub_fact {host : Pred} {ls p q : Nat} (h : q = p)
+    {fe : FormerEv host.E ls (p + 0)}
+    (names : Fin p → Model.Name) (names' : Fin q → Model.Name)
+    (hNames : ∀ i, names' i = names (i.cast h))
+    (hi : Function.Injective names) (hf : ∀ j, host.ρ.coord (names j) = none)
+    (hi' : Function.Injective names') (hf' : ∀ j, host.ρ.coord (names' j) = none)
+    {j : Fin q} (ev : PubCtorEv (p := p) (r := 0) fe (j.cast h))
+    (claim : ∀ n (fe : FormerEv host.E ls (n + 0)) (j : Fin n),
+      PubCtorEv (p := n) (r := 0) fe j →
+      (names : Fin n → Model.Name) →
+      Function.Injective names → (∀ j, host.ρ.coord (names j) = none) → Prop)
+    (ht : claim p fe (j.cast h) ev names hi hf) :
+    claim q (flatCastFormer (host := host) h fe) j (flatCastPublicCtor (host := host) h ev) names' hi' hf' := by
+  cases h
+  have hn : names' = names := funext hNames
+  subst names'
+  exact ht
+
+open Leap.SessionTheory (SupportEv SupportTyped supportThin supportField supportTele supportTeleW Qualifies)
+
+private structure FlatSupportData (host : Pred) (ps : List Model.Name) (hps : ps.Nodup)
+    {p : Nat} {fe : FormerEv host.E ps.length (p + 0)} {j : Fin p}
+    (ec : CtorEv (p := p) (r := 0) fe (Fin.castAdd 0 j))
+    (pc : PubCtorEv (p := p) (r := 0) fe j) (hnf : pc.nf = ec.nf)
+    (L : (g : Fin ec.nf) → List (Fin g.val))
+    (ids : List Nat) (ef pf : List OpenBinderT) (priv : Nat → Model.Name)
+    (en : Fin (p + 0) → Model.Name) (pn : Fin p → Model.Name)
+    (hei : Function.Injective en) (hpi : Function.Injective pn)
+    (hef : ∀ j, host.ρ.coord (en j) = none) (hpf : ∀ j, host.ρ.coord (pn j) = none) where
+  support : ∀ g, SupportEv fe ec pc hnf L g
+  inc : ∀ (g : Fin ec.nf) (i : Fin (L g).length),
+    Fin (fe.np + (L (supportField fe g ((L g).get i))).length) → Fin (fe.np + i)
+  inc_eq : ∀ g i v, (supportThin (np := fe.np) (L g) i.val i.isLt.le (inc g i v)).val =
+    (supportThin (np := fe.np) (L (supportField fe g ((L g).get i))) _ (Nat.le_refl _) v).val
+  typed : ∀ g, SupportTyped fe support inc g
+  read : ∀ g,
+    let ρexp := axRoles host.ρ fe.A en hei hef (p + 0) (Nat.le_refl _)
+    let ρpub := axRoles host.ρ (fun j => fe.A (Fin.castAdd 0 j)) pn hpi hpf p (Nat.le_refl _)
+    let exIds := (L g).filterMap fun i => (ef[i.val]?).map Prod.fst
+    let pubIds := (L g).filterMap fun i => (pf[i.val]?).map Prod.fst
+    (∃ id dom, ef[g.val]? = some (id, dom) ∧
+      let Γ := fe.paramsUp (p + 0) ++ supportTele fe support inc g
+      CertReads fe.expEnv ρexp ps hps (LocalTele.ofCtx Γ)
+        (localMapT (ids ++ exIds) (fe.np + (L g).length))
+        (OpenTerm.close priv dom) (support g).dom) ∧
+    ∃ id dom, pf[g.val]? = some (id, dom) ∧
+      let Γ := fe.paramsUp p ++ supportTeleW fe support inc g
+      CertReads fe.pubEnv ρpub ps hps (LocalTele.ofCtx Γ)
+        (localMapT (ids ++ pubIds) (fe.np + (L g).length))
+        (OpenTerm.close priv dom) (support g).domW
+
+private def flatCastSupportData {host : Pred} {ps : List Model.Name} {hps : ps.Nodup}
+    {p q : Nat} (h : q = p) {fe : FormerEv host.E ps.length (p + 0)} {j : Fin q}
+    {ec : CtorEv (p := p) (r := 0) fe (Fin.castAdd 0 (j.cast h))}
+    {pc : PubCtorEv (p := p) (r := 0) fe (j.cast h)}
+    {nf : pc.nf = ec.nf} {nf' : (flatCastPublicCtor (host := host) h pc).nf = (flatCastCtor (host := host) h
+      (j := Fin.castAdd 0 j) ec).nf}
+    {L : (g : Nat) → List (Fin g)} {ids : List Nat} {ef pf : List OpenBinderT} {priv : Nat → Model.Name}
+    {en : Fin (p + 0) → Model.Name} {pn : Fin p → Model.Name}
+    {en' : Fin (q + 0) → Model.Name} {pn' : Fin q → Model.Name}
+    (enEq : ∀ i, en' i = en (i.cast (congrArg (· + 0) h)))
+    (pnEq : ∀ i, pn' i = pn (i.cast h))
+    {hei : Function.Injective en} {hpi : Function.Injective pn}
+    {hef : ∀ j, host.ρ.coord (en j) = none} {hpf : ∀ j, host.ρ.coord (pn j) = none}
+    {hei' : Function.Injective en'} {hpi' : Function.Injective pn'}
+    {hef' : ∀ j, host.ρ.coord (en' j) = none} {hpf' : ∀ j, host.ρ.coord (pn' j) = none}
+    (data : FlatSupportData host ps hps ec pc nf (fun x => L x.val) ids ef pf priv en pn hei hpi hef hpf) :
+    FlatSupportData host ps hps (flatCastCtor (host := host) h (j := Fin.castAdd 0 j) ec)
+      (flatCastPublicCtor (host := host) h pc) nf' (fun x => L x.val) ids ef pf priv en' pn' hei' hpi' hef' hpf' := by
+  cases h
+  have he : en' = en := funext enEq
+  have hp : pn' = pn := funext pnEq
+  subst en' pn'
+  exact data
+
+set_option maxHeartbeats 2400000 in
+set_option backward.isDefEq.respectTransparency false in/-- m3-inductive §2.2 flat route (S1 `false`, then S2–S6 through `generate`): composes `block_stage_route_flat`,
 `block_stage_formers`, `block_stage_declare_formers`, `block_stage_ctors`, `block_stage_elimination` and
 `block_stage_generate`, with the public constructor fields of `syn` taken from S4 and the catalogue from S4's
 acceptance (§2.1). -/
@@ -5565,7 +6505,717 @@ private theorem block_route_flat {s₁ cur out : parse.Input} {k : Model.K} {g :
       (alloc.vec.Vec.deref recnames) = .ok (.Ok (generated, recursive, reflexive, result, idx), out, outStore)) :
     BlockRouteOk s₁ k g ctr sp inds ctors header b first generated recursive reflexive 0#usize result idx
       out outStore := by
-  sorry
+  obtain ⟨t, i, univs, levels, params, locals1, binders1, locals2, binders2, names, shapes, onlyProp,
+    kFlag, recPs, elim, p1, ck1, end1, t2, checks1, before2, p2, ck2, end2, t4, checks2, before3,
+    p3, ck3, end3, t6, checks3, t7, e7, p4, ck4, end4, t9, checks4, depCtx, known, without,
+    declared, checked, rulesChecks, hi, hUnivs, hNames, hl1, hb1, hl2, hb2, hLevels, hStart1,
+    hRun1, hParts1, hRecursive, hDeclare2, hStart2, hRun2, hParts2, hDeclare3, hStart3, hRun3,
+    hK, hParts3, hUniv, hStart4, hRun4, hParts4, hDepCtx, hKnown, hDeps, hWithout, hDeclare4,
+    hRules, hInstall⟩ := generate_inner_calls (block_flat_generate_accepted hgen)
+  have heFirst : i = first := by
+    have hi' := Layered.Nbe.slice_index_usize_eq hi
+    have hf := hfront.inputs.2.1
+    change (alloc.vec.Vec.deref inds).val[0]? = some i at hi'
+    rw [hi'] at hf
+    exact Option.some.inj hf
+  subst i
+  have hSafe : first.d.unsafe_ = false := hfront.inputs.2.2.1 _ (List.mem_of_getElem? hfront.inputs.2.1) |>.1
+  have hNames' : names.val = inds.val.map (·.d.name) := by simpa only [vec_deref_val] using hNames
+  have hn : names = header.names :=
+    alloc.vec.Vec.ext _ _ (hNames'.trans hfront.denotes.2.2.1.symm)
+  subst names
+  subst univs locals1 binders1 locals2 binders2
+  simp only [check.Checker.into_parts] at hParts1 hParts2 hParts3 hParts4
+  rcases Result.ok_injective hParts1 with ⟨⟩
+  rcases Result.ok_injective hParts2 with ⟨⟩
+  rcases Result.ok_injective hParts3 with ⟨⟩
+  rcases Result.ok_injective hParts4 with ⟨⟩
+  rw [p1.ctx_eq, hSafe] at hStart1
+  rw [p2.ctx_eq, hSafe] at hStart2
+  rw [p3.ctx_eq, hSafe] at hStart3
+  rw [p4.ctx_eq, hSafe] at hStart4
+  have hSel1 := p1.selectStore
+  have hSel2 := p2.selectStore
+  have hSel3 := p3.selectStore
+  have hSel4 := p4.selectStore
+  rw [p1.ctx_eq] at hSel1
+  rw [p2.ctx_eq] at hSel2
+  rw [p3.ctx_eq] at hSel3
+  rw [p4.ctx_eq] at hSel4
+  have hDepCtx' := input_context_eq hDepCtx
+  rw [hDepCtx'] at hKnown
+  have hk := block_flat_k_value hK
+  obtain ⟨seeds, hSeeds⟩ := block_flat_seeds hfront hmay
+  obtain ⟨roots, hOutss, hRoots, hRootsPrimary, hFlatInputs, hFlat⟩ :=
+    block_flat_roots (inds := alloc.vec.Vec.deref inds) (ctors := alloc.vec.Vec.deref ctors)
+      (by simpa only [vec_deref_val] using hfront.denotes) hSeeds
+  obtain ⟨unary, binary, hGadgets, hGadgetsOK⟩ := block_flat_front_gadgets hrep hfront.stage
+  let raw := blockFlatFinalRaw first inds ctors generated recursive reflexive result idx
+  let rs := blockFlatRows out raw
+  obtain ⟨hS2, hEnv2, hCtx2, hTag2, hLv2, hGad2, hResBound, hIdxBound, ⟨G1, Δ1, hInv1⟩,
+    res, indices, P, binders, hRes, hIndices, hIndicesLen, hIdxLen, hRootsFields, hPCount, hPNodup,
+    hParams2, hFormersOpen, hReads2⟩ :=
+    block_stage_formers (mode := .outer) (rs := rs) hsp hfront.stage hinv hfront.inputs hfront.primary
+      hRoots hRootsPrimary hGadgets hfront.params hfront.universes hLevels hSel1 hStart1 hRun1
+  have hExt2 := block_flat_formers_arenas hfront.stage hfront.inputs hLevels hSel1 hStart1 hRun1
+  have hInputs2 := block_flat_inputs_mono hfront.stage.phys hS2.phys hExt2 hfront.inputs
+  have hPrimary2 := block_flat_primary_mono hExt2 hfront.primary
+  have hRoots2 := block_flat_roots_mono hExt2 hRoots
+  have hClosed2 : ∀ i ∈ (alloc.vec.Vec.deref inds).val, TermClosed end1.en.t i.d.ty :=
+    fun i hi => termClosed_mono (hfront.closed.1 i (by simpa only [vec_deref_val] using hi)) hExt2.2.2.1
+  obtain ⟨hS3, hProgress3, hExt3, hDistinct, hRetained1, hLv3, hGad3, heads, formerRows,
+    hHeads, hFormerRows, hFormerMeta⟩ :=
+    block_stage_declare_formers (mode := .outer) hS2 hTag2 hInv1 ⟨rfl, hEnv2, hCtx2⟩ hLv2 hGad2
+      hInputs2 hClosed2 hPrimary2 hRoots2 hNames hIdxLen hIdxBound hRecursive hDeclare2
+  have hExt23 := hExt2.trans hExt3
+  have hInputs3 := block_flat_inputs_mono hfront.stage.phys hS3.phys hExt23 hfront.inputs
+  have hRoots3 := block_flat_roots_mono hExt23 hRoots
+  have hFlat3 := block_flat_ctor_inputs_mono hExt23 hFlatInputs
+  have hRec1 : inductive.has_recursive_ctor end1.en.t end1.en.env
+      (alloc.vec.Vec.deref ctors) (alloc.vec.Vec.deref header.names) = .ok recursive := by
+    rw [hEnv2]
+    exact hRecursive
+  have hTag1 : end1.en.s.generation = some end1.en.context.generation := by rw [hCtx2]; exact hTag2
+  obtain ⟨hS4, hEnv4, hCtx4, hTag4, ⟨G2, Δ2, hInv2, hRetained2⟩, hProgress4, hLv4, hGad4,
+    hParams4, hRefs4, trees, hTrees, hOrdinary, hShapes, hCounts, hReads4, hPublic4⟩ :=
+    block_stage_ctors (mode := .outer) (rs := rs) hsp hS3 hTag1 hInv1 hinv hInputs3 hRoots3 hDistinct
+      hRetained1 hLv3 hGad3 hRec1 (fun _ => hFlat3) (fun _ => hFlat)
+      (block_flat_params_mono hExt3 hParams2) ⟨hPCount, hPNodup⟩ hfront.params.1
+      (hfront.params.2.imp fun _ _ h => h.mono hExt23) (hRes.mono hExt3) hfront.universes
+      hSel2 hStart2 hRun2 hDeclare3
+  have hExt4 := block_flat_ctors_arenas hS3 hInputs3 hSel2 hStart2 hRun2 hDeclare3
+  have hExt234 := hExt23.trans hExt4
+  have hInputs4 := block_flat_inputs_mono hfront.stage.phys hS4.phys hExt234 hfront.inputs
+  have hRoots4 := block_flat_roots_mono hExt234 hRoots
+  have hTag2' : end2.en.s.generation = some end2.en.context.generation := by rw [hCtx4]; exact hTag4
+  obtain ⟨hS5, hTag5, hLv5, hGad5, hKFlag, ⟨recUniverses, elimLevel, hRecPs, hElim, hRecUnivs⟩,
+    hReads5⟩ :=
+    block_stage_elimination (mode := .outer) (rs := rs) hsp hS4 hinv hTag2' hInv2 hInputs4 hRoots4 hTrees
+      hCounts hParams4 hRetained2 hLv4 hGad4 (hfront.params.2.imp fun _ _ h => h.mono hExt234)
+      hfront.universes (hRes.mono (hExt3.trans hExt4)) hSel3 hStart3 hRun3 hk hUniv
+  have hExt5 := block_flat_elim_arenas hS4 hInputs4 hSel3 hStart3 hRun3 hUniv
+  have hExt2345 := hExt234.trans hExt5
+  have hInputs5 := block_flat_inputs_mono hfront.stage.phys hS5.phys hExt2345 hfront.inputs
+  have hRoots5 := block_flat_roots_mono hExt2345 hRoots
+  have hResolve : (∀ n, GenHead.close (fun _ => .anonymous) (.name n) = n) ∧
+      (∀ a, GenHead.close (fun _ => .anonymous) (.privFam a) = .anonymous) ∧
+      (∀ j : Fin b.types.length, ∃ n, (alloc.vec.Vec.deref recnames).val[j.val]? = some n ∧
+        DenotesName { before3 with t := t7, env := e7 } n (.str (b.types[j]).sig.name "rec")) := by
+    refine ⟨fun _ => rfl, fun _ => rfl, fun j => ?_⟩
+    obtain ⟨n, hn, hd⟩ := hfront.recnames.2 j
+    exact ⟨n, by simpa only [vec_deref_val] using hn, hd.mono hExt2345⟩
+  obtain ⟨hS6, genP, sorts, hGenerator, hGenerated, hPackage, hReads6⟩ :=
+    block_stage_generate (mode := .outer) (rs := rs) (recnames := alloc.vec.Vec.deref recnames)
+      (resolve := GenHead.close (fun _ => .anonymous)) (result := res)
+      hfront.universes hsp hS5 hTag5 hInputs5 hRoots5 hTrees hShapes hLv5 hGad5 hRecPs hElim
+      ⟨hResolve.1, hResolve.2.1, hResolve.2.2, (fun a => Fin.elim0 a), fun a => Fin.elim0 a⟩
+      hSel4 hStart4 hRun4 hKnown hDeps hWithout hDeclare4 hRules hInstall
+  have hExt6 := block_flat_generate_arenas hS5 hS6 hSel4 hStart4 hRun4 hWithout hDeclare4 hRules hInstall
+  have hExtAll := hExt2345.trans hExt6
+  have hExtFromS2 := hExt3.trans (hExt4.trans (hExt5.trans hExt6))
+  obtain ⟨hGeneratedNames, hNonzero⟩ :=
+    block_flat_inserted_names hgen (by simpa only [vec_deref_val, hfront.primaryCount] using hfront.recnames.1)
+  have hGenNames : generated.val.map (·.name) = recnames.val := by
+    simpa only [vec_deref_val] using hGeneratedNames
+  have hIndexTake : idx.val.take b.types.length = idx.val :=
+    List.take_of_length_le (by rw [hIdxLen, vec_deref_val, hfront.primaryCount])
+  have hIndicesFinal : List.Forall₂ (DenotesLevel out) idx.val indices := by
+    rw [← hIndexTake]
+    exact hIndices.imp fun _ _ h => h.mono hExtFromS2
+  obtain ⟨pkg, hPkg, hPackageLevels⟩ := hPackage rfl
+  have hRow := block_flat_installed_rows (reflexive := reflexive) hfront hS6 hExtAll
+    (by simpa only [vec_deref_val] using hIdxLen) (hRes.mono hExtFromS2)
+    hIndicesFinal hGenNames hGenerated hPkg hPackageLevels
+  have hRef := block_flat_reference_post hfront hinv hsp hgen hS6 hRow.denotes
+  obtain ⟨hEntry, hLit⟩ := block_flat_entry_post hfront.entry hfront.literals hgen
+  obtain ⟨containers, hCatalogue⟩ :=
+    block_catalogue hinv (rep_safe_row_refs hrep) (block_flat_primary_fresh hfront) (hRefs4 rfl seeds hSeeds)
+  have hUniformNames (i₀ : inductive.Ind) (tail : List inductive.Ind)
+      (he : (alloc.vec.Vec.deref inds).val = i₀ :: tail) :
+      List.Forall₂ (DenotesName cur) i₀.d.params.val ps := by
+    have hh := hfront.inputs.2.1
+    rw [he] at hh
+    cases Option.some.inj hh
+    exact hfront.params.2
+  have hQueue := block_stage_route_flat hfront.stage
+    (by simpa only [vec_deref_val] using hfront.denotes)
+    hfront.inputs.1 hUniformNames hSeeds hmay containers hCatalogue
+  obtain ⟨pub, dims, hPub, hPubEq, hReadsPub⟩ := hPublic4 rfl
+  let syn := blockFlatSyn trees pub ps recUniverses unary binary onlyProp kFlag recursive reflexive
+    res elimLevel indices containers seeds P genP sorts pkg
+  have hGroups : GroupOrderOK (logical k.entries) b syn :=
+    ⟨blockFlatGroups _, Fin.elim0, (fun g => Fin.elim0 g), fun a => Fin.elim0 a⟩
+  have hZero : ZeroCheckNestedOK (logical k.entries) b syn :=
+    ⟨blockFlatGroups _, Fin.elim0, fun h => False.elim (h.1 rfl)⟩
+  have hGenRestore : GenRestoreOK (logical k.entries) b syn rs := by
+    dsimp only [syn, blockFlatSyn]
+    refine ⟨(fun a => Fin.elim0 a), (fun a => Fin.elim0 a), ?_, ?_, _, ?_, hPkg, hRow.package⟩
+    · intro j
+      obtain ⟨hf, hr, hsort, hct, hctor⟩ := hGenerator.1 j
+      refine ⟨hf, hr, hsort, hct, fun c gc hc => ?_⟩
+      obtain ⟨hcn, hgc⟩ := hctor c gc hc
+      refine ⟨hcn, ?_⟩
+      simp only [famHead]
+      convert hgc using 2
+      all_goals
+        first
+        | rfl
+        | (congr 1; funext x
+           cases he : trees.exits j c x with
+           | ordinary => simp only [he]
+           | recursive t idx => cases t <;> simp only [he] <;> rfl)
+    · convert hGenerator.2 using 1
+      congr 1
+      funext j c g
+      by_cases hc : c.val < ctorsOfT roots.outss j.val
+      · rw [dite_eq_left hc, dite_eq_left hc]
+        by_cases hg : g.val < (trees.fields j ⟨c.val, hc⟩).length
+        · rw [dite_eq_left hg, dite_eq_left hg]
+          cases he : trees.exits j ⟨c.val, hc⟩ ⟨g.val, hg⟩ <;> simp only [he]
+        · rw [dite_eq_right hg, dite_eq_right hg]
+      · rw [dite_eq_right hc, dite_eq_right hc]
+    · rfl
+  obtain ⟨hNotEmpty, hSigFlags⟩ := block_flat_header_levels hfront
+  have hLayout : BlockLayoutPos (logical k.entries) b syn rs := by
+    refine ⟨hNotEmpty, hSigFlags, hfront.universes, hRecUnivs, hIndicesLen,
+      (fun hr => ⟨rfl, hOrdinary hr⟩), hKFlag, hRow.distinct, hRow.flags, hRow.count, hRow.formers,
+      hRow.ctors, hGadgetsOK, hCatalogue, hSeeds, ?_, ?_, hRootsFields, (fun a => Fin.elim0 a),
+      hPub.1, (fun j c => ⟨fun _ => hFlat j c, fun h => False.elim (h rfl)⟩),
+      hPCount, hPNodup, hPub.2, hTrees.1, hTrees.2.1, hTrees.2.2, hGenRestore,
+      hfront.uniform syn rfl, hGroups, hZero⟩
+    · change ReplaceQueueAt (fun hd => match hd with
+        | .name n => (containers.find? (·.1 == n)).map Prod.snd
+        | .priv _ => none)
+        ((b.types.map (·.sig.name)).map SessionHead.name) SessionHead.priv sessionLitSupport
+        b.params (ps.map RawUniv.param) List.nil seeds roots.outss List.nil
+      rw [hOutss]
+      exact hQueue
+    · simpa only [syn, blockFlatSyn, hOutss, memberCountT, List.length_nil, Nat.add_zero] using hSeeds.length_eq.symm
+  have hFresh : ∀ d ∈ generated.val, ∀ nm, DenotesName out d.name nm → FreshName k.entries nm := by
+    intro d hd nm hnm
+    have hmem : d.name ∈ recnames.val := hGenNames ▸ List.mem_map_of_mem hd
+    obtain ⟨j, hj⟩ := List.mem_iff_get.mp hmem
+    let j' : Fin b.types.length := j.cast hfront.recnames.1
+    obtain ⟨n, hn, hdn⟩ := hfront.recnames.2 j'
+    have hhn : recnames.val[j'.val]? = some d.name := by
+      simpa only [j', Fin.val_cast, List.get_eq_getElem, List.getElem?_eq_getElem j.isLt] using congrArg some hj
+    have he := Option.some.inj (hn.symm.trans hhn)
+    have hnm' := DenotesName.functional hnm ((he ▸ hdn).mono hExtAll)
+    subst nm
+    exact hfront.freshModel _ (List.mem_append_right _ hmem) _ (he ▸ hdn) (by intro h; cases h)
+  have hNamesIn : ∀ d ∈ blockFlatStageRaw first inds ctors header.names generated recursive result idx,
+      d.name.val ≠ 0 := by
+    intro d hd
+    apply hNonzero d.name
+    simp only [blockFlatStageRaw, blockFormerRows, blockCtorRows, List.mem_append, List.mem_map] at hd
+    rcases hd with (⟨⟨i, l⟩, hil, rfl⟩ | ⟨c, hc, rfl⟩) | hd
+    · exact List.mem_append_left _ (List.mem_append_left _
+        (List.mem_map_of_mem (List.of_mem_zip hil).1))
+    · exact List.mem_append_left _ (List.mem_append_right _ (List.mem_map_of_mem hc))
+    · exact List.mem_append_right _ (hGeneratedNames ▸ List.mem_map_of_mem hd)
+  have hLevelGrow := arenaLen_le_of_extends hS2.phys.terms.levels.mem hS6.phys.terms.levels.mem
+    hExtFromS2.2.2.2.1
+  refine ⟨recursive, syn, rs, hS6, block_flat_input_frame hfront.frame hmay hgen, hLit, hEntry,
+    (by simpa only [vec_deref_val] using hIdxLen), hResBound.trans_le hLevelGrow,
+    (fun lv hlv => (hIdxBound lv hlv).trans_le hLevelGrow), hRow.denotes,
+    rfl, rfl, rfl, hLayout, hFresh, hNamesIn, hRef.1, ?_, hRef.2⟩
+  intro closed host ν hHost hStable hFreshHost
+  let synHost := ((syn.keep fun n => (coneClosed sp k.entries (.inductive b.params b.types) rs).contains n).rename ν)
+  have hTransport : BlockLayoutPos host.rows (b.rename ν) synHost (rs.map (·.rename ν)) :=
+    blockLayoutPos_hosts hLayout host ν hHost hStable
+  have hHostNames : ∀ n ∈ blockRowNames (b.rename ν) synHost, n ∉ host.rows.map (·.name) := by
+    intro n hn
+    rw [← blockRowNames_eq_rs_map hTransport, List.map_map] at hn
+    obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hn
+    exact hFreshHost r hr
+  have hPrimNd : (b.types.map (·.sig.name)).Nodup := by
+    have h := hRow.distinct
+    rw [hRow.names] at h
+    exact (List.nodup_append.mp (List.nodup_append.mp h).1).1
+  obtain ⟨priv, hPrivInj, hPrivFresh⟩ :=
+    block_flat_private_names (host.rows.map (·.name) ++ blockRowNames (b.rename ν) synHost)
+  have hPubInj : Function.Injective (blockPublicNames b ν) := ν.inj.comp (primNamesFn_inj hPrimNd)
+  have hPubFree : ∀ j, host.ρ.coord (blockPublicNames b ν j) = none := by
+    intro j
+    apply coord_none_of_not_mem_rows
+    apply hHostNames
+    have hj : j.val < (b.rename ν).types.length := by simpa [BlockDecl.rename] using j.isLt
+    have hh := primNamesFn_mem_blockRowNames (b.rename ν) synHost ⟨j.val, hj⟩
+    simpa [primNamesFn, blockPublicNames, BlockDecl.rename, IndDecl.rename, Signature.rename] using hh
+  have hExpInj : Function.Injective (blockHostNames b (List.nil : Registry).length ν priv) := by
+    intro i j h
+    cases i using Fin.addCases with
+    | left i =>
+      cases j using Fin.addCases with
+      | left j =>
+        exact congrArg (Fin.castAdd _) (hPubInj (by simpa only [blockHostNames, blockPublicNames, Fin.append_left] using h))
+      | right a => exact Fin.elim0 a
+    | right a => exact Fin.elim0 a
+  have hExpFree : ∀ j, host.ρ.coord (blockHostNames b (List.nil : Registry).length ν priv j) = none := by
+    intro j
+    cases j using Fin.addCases with
+    | left j => simpa only [blockHostNames, blockPublicNames, Fin.append_left] using hPubFree j
+    | right a => exact Fin.elim0 a
+  obtain ⟨fe, hReadFormer, _⟩ := hReads2 closed host ν hHost hStable hFreshHost priv
+  obtain ⟨expCtor, dimExp, hReadExpanded⟩ :=
+    hReads4 closed host ν hHost hStable hFreshHost priv fe hReadFormer hExpInj hExpFree
+  obtain ⟨pubCtor, dimPub, hReadPublic⟩ :=
+    hReadsPub closed host ν hHost hStable hFreshHost priv fe hReadFormer hPubInj hPubFree
+  have hnfs : ∀ j c, (pubCtor j c).nf = (expCtor (Fin.castAdd _ j) (c.cast (dims j))).nf := by
+    intro j c
+    rw [dimPub, dimExp, (hPubEq j c).2.1]
+  obtain ⟨hElimination, hSupport⟩ :=
+    hReads5 closed host ν hHost hStable hFreshHost priv fe hReadFormer hExpInj hExpFree expCtor dimExp hReadExpanded
+  have hReadSupport := hSupport rfl pub dims (fun j c => (hPubEq j c).2.1)
+    hPubInj hPubFree pubCtor hReadPublic hnfs
+  have hReadBinders := hReads6 closed host ν hHost hStable hFreshHost priv fe hReadFormer
+  have hReadPublicPruned :=
+    block_flat_public_domains_at_host (k := k) (sp := sp) (rs := rs) hPub.1 hGadgetsOK hReadPublic
+  have hLen : (b.rename ν).types.length = b.types.length := by simp [BlockDecl.rename]
+  have hCtors (j : Nat) : ctorsOfT synHost.outss j = ctorsOfT roots.outss j := by
+    change ctorsOfT (roots.outss.map (·.map (DExpr.rename ν))) j = _
+    exact ctorsOfT_map roots.outss (DExpr.rename ν) j
+  have hPubCtors (j : Fin (b.rename ν).types.length) :
+      ((b.rename ν).types[j]).ctors.length = (b.types[j.cast hLen]).ctors.length := by
+    change ((b.types.map (IndDecl.rename ν))[j.val]).ctors.length = (b.types[j.val]).ctors.length
+    simp [IndDecl.rename]
+  have hPrimNdHost : ((b.rename ν).types.map (·.sig.name)).Nodup := by
+    simpa [BlockDecl.rename, IndDecl.rename, Signature.rename, List.map_map, Function.comp_def] using
+      hPrimNd.map ν.inj
+  let feHost : FormerEv host.E synHost.universes.length ((b.rename ν).types.length + synHost.registry.length) :=
+    flatCastFormer (host := host) hLen fe
+  let expHost (j : Fin (memberCountT (b.rename ν) synHost.registry)) (c : Fin (ctorsOfT synHost.outss j.val)) :
+      CtorEv feHost j :=
+    flatCastCtor (host := host) hLen (expCtor (j.cast (congrArg (· + 0) hLen)) (c.cast (hCtors j.val)))
+  let pubHost (j : Fin (b.rename ν).types.length) (c : Fin ((b.rename ν).types[j]).ctors.length) :
+      PubCtorEv feHost j :=
+    flatCastPublicCtor (host := host) hLen (pubCtor (j.cast hLen) (c.cast (hPubCtors j)))
+  have dimExpHost (j : Fin (memberCountT (b.rename ν) synHost.registry))
+      (c : Fin (ctorsOfT synHost.outss j.val)) :
+      (expHost j c).nf = (synHost.fields j c).length := by
+    change (flatCastCtor (host := host) hLen (expCtor (j.cast (congrArg (· + 0) hLen))
+      (c.cast (hCtors j.val)))).nf = ((trees.fields (j.cast (congrArg (· + 0) hLen))
+        (c.cast (hCtors j.val))).map (OpenBinderT.rename ν)).length
+    exact (flatCastCtor_nf (host := host) hLen _).trans (by simpa only [List.length_map] using dimExp _ _)
+  have dimPubHost (j : Fin (b.rename ν).types.length) (c : Fin ((b.rename ν).types[j]).ctors.length) :
+      (pubHost j c).nf = (synHost.pubFields j c).length := by
+    change (flatCastPublicCtor (host := host) hLen (pubCtor (j.cast hLen) (c.cast (hPubCtors j)))).nf =
+      ((pub.fields (j.cast hLen) (c.cast (hPubCtors j))).map (OpenBinderT.rename ν)).length
+    exact (flatCastPublicCtor_nf (host := host) hLen _).trans (by simpa only [List.length_map] using dimPub _ _)
+  have dimsHost (j : Fin (b.rename ν).types.length) :
+      ((b.rename ν).types[j]).ctors.length = ctorsOfT synHost.outss j.val :=
+    (hPubCtors j).trans ((dims (j.cast hLen)).trans (hCtors j.val).symm)
+  have nfHost (j : Fin (b.rename ν).types.length) (c : Fin ((b.rename ν).types[j]).ctors.length) :
+      (pubHost j c).nf =
+        (expHost (Fin.castAdd synHost.registry.length j) (c.cast (dimsHost j))).nf := by
+    change (flatCastPublicCtor (host := host) hLen (pubCtor (j.cast hLen) (c.cast (hPubCtors j)))).nf =
+      (flatCastCtor (host := host) hLen (expCtor (Fin.castAdd 0 (j.cast hLen))
+        (c.cast (hPubCtors j |>.trans (dims (j.cast hLen)))))).nf
+    rw [flatCastCtor_nf (host := host), flatCastPublicCtor_nf (host := host)]
+    exact hnfs _ _
+  have dimIdxHost (j : Fin (memberCountT (b.rename ν) synHost.registry)) :
+      feHost.nidx j = synHost.arity j.val := by
+    change (flatCastFormer (host := host) hLen fe).nidx j = roots.arity j.val
+    exact hReadFormer.2.1 _
+  have hPrivHost (a : Nat) :
+      priv a ∉ host.rows.map (·.name) ∧ priv a ∉ blockRowNames (b.rename ν) synHost :=
+    ⟨fun h => hPrivFresh a (List.mem_append_left _ h),
+      fun h => hPrivFresh a (List.mem_append_right _ h)⟩
+  have hNp : feHost.np = (b.rename ν).params := hReadFormer.1
+  have hpNames (j : Fin (b.rename ν).types.length) :
+      primNamesFn (b.rename ν) j = blockPublicNames b ν (j.cast hLen) := by
+    change ((b.types.map (IndDecl.rename ν))[j.val]).sig.name = ν.f (b.types[j.val]).sig.name
+    simp [IndDecl.rename, Signature.rename]
+  have heNames (j : Fin ((b.rename ν).types.length + synHost.registry.length)) :
+      expNamesFn (b.rename ν) synHost priv j =
+        blockHostNames b 0 ν priv (j.cast (congrArg (· + 0) hLen)) := by
+    cases j using Fin.addCases with
+    | left j =>
+      change expNamesFn (b.rename ν) synHost priv (Fin.castAdd _ j) =
+        blockHostNames b 0 ν priv (Fin.castAdd 0 (j.cast hLen))
+      simpa [expNamesFn, blockHostNames, blockPublicNames, Fin.append_left] using hpNames j
+    | right a => exact Fin.elim0 a
+  have heInj := expNamesFn_inj hPrimNdHost hPrivInj (fun a => (hPrivHost a).2)
+  have heFree (i : Fin ((b.rename ν).types.length + synHost.registry.length)) :
+      host.ρ.coord (expNamesFn (b.rename ν) synHost priv i) = none := by
+    rw [heNames]
+    exact hExpFree _
+  have hpInj := primNamesFn_inj hPrimNdHost
+  have hpFree := fun j => coord_none_of_not_mem_rows host (hHostNames _
+    (primNamesFn_mem_blockRowNames (b.rename ν) synHost j))
+  classical
+  let hostSupport (j : Fin (b.rename ν).types.length) (c : Fin ((b.rename ν).types[j]).ctors.length)
+      (hq : Qualifies feHost (fun j => ((b.rename ν).types[j]).ctors.length) j) :
+      FlatSupportData host ps hfront.universes
+        (expHost (Fin.castAdd 0 j) (c.cast (dimsHost j))) (pubHost j c) (nfHost j c)
+        (fun g => supportFinsT (synHost.pubFields j c) g.val) (synHost.P.map Prod.fst)
+        (synHost.fields (Fin.castAdd 0 j) (c.cast (dimsHost j))) (synHost.pubFields j c)
+        priv (expNamesFn (b.rename ν) synHost priv) (primNamesFn (b.rename ν)) heInj hpInj heFree hpFree := by
+    let j₀ := j.cast hLen
+    let c₀ : Fin (b.types[j₀]).ctors.length := c.cast (hPubCtors j)
+    let e := expCtor (Fin.castAdd 0 j₀) (c₀.cast (dims j₀))
+    let pc := pubCtor j₀ c₀
+    let oldFields := pub.fields j₀ c₀
+    let oldExpanded := trees.fields (Fin.castAdd 0 j₀) (c₀.cast (dims j₀))
+    let actP := oldFields.map (OpenBinderT.rename ν)
+    let actE := oldExpanded.map (OpenBinderT.rename ν)
+    have hq₀ : Qualifies fe (fun j => (b.types[j]).ctors.length) j₀ :=
+      ⟨hq.1, (hPubCtors j).symm.trans hq.2.1, hq.2.2⟩
+    let supports := hReadSupport j₀ c₀ hq₀
+    let ev := Classical.choose supports
+    let inc := Classical.choose (Classical.choose_spec supports)
+    have hp := Classical.choose_spec (Classical.choose_spec supports)
+    have hSource : FlatSupportData host ps hfront.universes e pc (hnfs j₀ c₀)
+        (fun g => supportFinsT oldFields g.val) (P.map Prod.fst) actE actP
+        priv _ _ hExpInj hPubInj hExpFree hPubFree := by
+      refine ⟨ev, inc, hp.1, (fun g => Classical.choice (hp.2.1 g)), fun g => ?_⟩
+      obtain ⟨⟨id, dom, hget, hread⟩, ⟨id', dom', hget', hread'⟩⟩ := hp.2.2 g
+      have hIds (xs : List OpenBinderT) (n : Nat) :
+          ((xs.map (OpenBinderT.rename ν))[n]?).map Prod.fst = (xs[n]?).map Prod.fst := by
+        simp [List.getElem?_map, OpenBinderT.rename, Option.map_map, Function.comp_def]
+      refine ⟨⟨id, OpenTerm.rename ν dom, ?_, ?_⟩, ⟨id', OpenTerm.rename ν dom', ?_, ?_⟩⟩
+      · change (oldExpanded.map (OpenBinderT.rename ν))[g.val]? = _
+        rw [List.getElem?_map, (show oldExpanded[g.val]? = some (id, dom) from hget)]
+        rfl
+      · simpa only [actE, hIds, oldExpanded, oldFields, List.length_nil, Nat.add_zero, ev, inc] using hread
+      · simp only [actP, oldFields, List.getElem?_map, hget', Option.map_some, OpenBinderT.rename]
+      · simpa only [actP, hIds, oldFields, List.length_nil, Nat.add_zero, ev, inc] using hread'
+    have hL : (fun g : Fin (expHost (Fin.castAdd 0 j) (c.cast (dimsHost j))).nf =>
+        supportFinsT (synHost.pubFields j c) g.val) =
+        (fun g : Fin (expHost (Fin.castAdd 0 j) (c.cast (dimsHost j))).nf =>
+          supportFinsT oldFields g.val) := by
+      funext g
+      change supportFinsT actP g.val = supportFinsT oldFields g.val
+      exact block_flat_support_rename ν oldFields g.val
+    rw [hL]
+    change FlatSupportData host ps hfront.universes
+      (flatCastCtor (host := host) hLen (j := Fin.castAdd 0 j) e) (flatCastPublicCtor (host := host) hLen pc)
+      (nfHost j c) (fun g => supportFinsT oldFields g.val) ((P.map (OpenBinderT.rename ν)).map Prod.fst)
+      actE actP priv (expNamesFn (b.rename ν) synHost priv) (primNamesFn (b.rename ν))
+      heInj hpInj heFree hpFree
+    simpa only [List.map_map, OpenBinderT.rename, Function.comp_def] using
+      flatCastSupportData (j := j) (ec := e) (pc := pc) (nf' := nfHost j c) hLen heNames hpNames hSource
+  refine ⟨{ universes_nodup := hfront.universes
+            primNames_nodup := hPrimNdHost
+            priv := priv
+            priv_inj := hPrivInj
+            priv_fresh := hPrivHost
+            names_fresh := hHostNames
+            fe := feHost
+            np_eq := hNp
+            entry := fun a => Fin.elim0 a
+            entryDecor := fun a => Fin.elim0 a
+            entryDecor_eq := fun a => Fin.elim0 a
+            ctor := expHost
+            pubCtor := pubHost
+            dims_idx := dimIdxHost
+            dims_ctor := dimExpHost
+            dims_pub := dimPubHost
+            dims_prim_ctors := dimsHost
+            dims_aux_ctors := fun a => Fin.elim0 a
+            dims_aux_nf := fun a => Fin.elim0 a
+            nf_eq := nfHost
+            support := fun j c hq => (hostSupport j c hq).support
+            inc := fun j c hq => (hostSupport j c hq).inc
+            inc_eq := fun j c hq => (hostSupport j c hq).inc_eq
+            supported := fun j c hq => (hostSupport j c hq).typed
+            reads := ?_
+            restrictedReads := fun j c hq => (hostSupport j c hq).read
+            elimination := ?_ }⟩
+  case refine_1 =>
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    · refine ⟨fun j => ?_, hReadFormer.2.2.2, ?_, ?_⟩
+      · exact hReadFormer.2.2.1 (j.cast (congrArg (· + 0) hLen))
+      · intro j c
+        have hfree := fun j => coord_none_of_not_mem_rows host (hHostNames _
+          (primNamesFn_mem_blockRowNames (b.rename ν) synHost j))
+        exact block_flat_cast_pub_root (host := host) hLen _ _ hpNames hPubInj hPubFree
+          (primNamesFn_inj hPrimNdHost) hfree _ (hReadPublic.1 (j.cast hLen) (c.cast (hPubCtors j)))
+      · intro j c
+        have hefree (i : Fin ((b.rename ν).types.length + synHost.registry.length)) :
+            host.ρ.coord (expNamesFn (b.rename ν) synHost priv i) = none := by
+          rw [heNames]
+          exact hExpFree _
+        exact block_flat_cast_ctor_root (host := host) hLen _ _ heNames hExpInj hExpFree
+          (expNamesFn_inj hPrimNdHost hPrivInj (fun a => (hPrivHost a).2)) hefree _
+            (hReadExpanded.1 (j.cast (congrArg (· + 0) hLen)) (c.cast (hCtors j.val)))
+    · intro j c
+      let j₀ := j.cast (congrArg (· + 0) hLen)
+      let c₀ : Fin (ctorsOfT roots.outss j₀.val) := c.cast (hCtors j.val)
+      let fs := (trees.fields j₀ c₀).map (OpenBinderT.rename ν)
+      let us := (trees.unannotated j₀ c₀).map (OpenTerm.rename ν)
+      let xs (g : Nat) := P.map Prod.fst ++ ((trees.fields j₀ c₀).take g).map Prod.fst
+      let claim (n : Nat) (f : FormerEv host.E ps.length (n + 0)) (i : Fin (n + 0))
+          (ev : CtorEv (p := n) (r := 0) f i) (names : Fin (n + 0) → Model.Name)
+          (hi : Function.Injective names) (hf : ∀ j, host.ρ.coord (names j) = none) :=
+        let ρ := axRoles host.ρ f.A names hi hf (n + 0) (Nat.le_refl _)
+        ∀ (g : Fin fs.length) (hDim : ev.nf = fs.length),
+          let gc : Fin ev.nf := ⟨g.val, by rw [hDim]; exact g.isLt⟩
+          let Γ := f.paramsUp (n + 0) ++ teleTake ev.Φ gc gc.isLt.le
+          CertReads f.expEnv ρ ps hfront.universes (LocalTele.ofCtx Γ) (localMapT (xs g.val) (f.np + g.val))
+            (OpenTerm.close priv (fs[g]).2) (ev.Φw gc) ∧
+          ∃ hu : g.val < us.length,
+            CertReads f.expEnv ρ ps hfront.universes (LocalTele.ofCtx Γ) (localMapT (xs g.val) (f.np + g.val))
+              (OpenTerm.close priv us[g.val]) (teleAt ev.Φ gc)
+      have hSrc : claim b.types.length fe j₀ (expCtor j₀ c₀) _ hExpInj hExpFree := by
+        intro g hDim
+        let g₀ : Fin (trees.fields j₀ c₀).length := g.cast (List.length_map _)
+        obtain ⟨hf, hu, htu⟩ := hReadExpanded.2.1 j₀ c₀ g₀
+        refine ⟨?_, by simpa [us, g₀] using hu, ?_⟩
+        · simpa only [fs, Fin.getElem_fin, List.getElem_map, OpenBinderT.rename, g₀, Fin.val_cast,
+            xs, List.length_nil, Nat.add_zero] using hf
+        · simpa only [us, List.getElem_map, g₀, Fin.val_cast, xs, List.length_nil, Nat.add_zero] using htu
+      intro g
+      have hh := block_flat_cast_ctor_fact (host := host) hLen _ _ heNames hExpInj hExpFree heInj heFree
+        (expCtor j₀ c₀) claim hSrc g (dimExpHost j c)
+      have hIds : synHost.P.map Prod.fst ++ ((synHost.fields j c).take g.val).map Prod.fst = xs g.val := by
+        change ((P.map (OpenBinderT.rename ν)).map Prod.fst) ++ (((trees.fields j₀ c₀).map
+          (OpenBinderT.rename ν)).take g.val).map Prod.fst = _
+        simp [xs, ← List.map_take, List.map_map, Function.comp_def, OpenBinderT.rename]
+      let ρ := axRoles host.ρ feHost.A (expNamesFn (b.rename ν) synHost priv) heInj heFree
+        ((b.rename ν).types.length + 0) (Nat.le_refl _)
+      let gc : Fin (expHost j c).nf := ⟨g.val, by rw [dimExpHost]; exact g.isLt⟩
+      let Γ := feHost.paramsUp ((b.rename ν).types.length + synHost.registry.length) ++ teleTake (expHost j c).Φ gc gc.isLt.le
+      change CertReads feHost.expEnv ρ ps hfront.universes (LocalTele.ofCtx Γ)
+          (localMapT (synHost.P.map Prod.fst ++ ((synHost.fields j c).take g.val).map Prod.fst)
+            (feHost.np + g.val))
+          (OpenTerm.close priv (fs[g]).2) ((expHost j c).Φw gc) ∧
+        ∃ hu : g.val < us.length,
+          CertReads feHost.expEnv ρ ps hfront.universes (LocalTele.ofCtx Γ)
+            (localMapT (synHost.P.map Prod.fst ++ ((synHost.fields j c).take g.val).map Prod.fst)
+              (feHost.np + g.val))
+            (OpenTerm.close priv us[g.val]) (teleAt (expHost j c).Φ gc)
+      rw [hIds]
+      exact hh
+    · intro j c g
+      let j₀ := j.cast (congrArg (· + 0) hLen)
+      let c₀ : Fin (ctorsOfT roots.outss j₀.val) := c.cast (hCtors j.val)
+      let g₀ : Fin (trees.fields j₀ c₀).length := g.cast (by
+        change ((trees.fields j₀ c₀).map (OpenBinderT.rename ν)).length = _
+        rw [List.length_map])
+      let shape : Option (Nat × List OpenTerm) := match trees.exits j₀ c₀ g₀ with
+        | .ordinary => none
+        | .recursive (.inl t) idx => some (t.val, idx.map (OpenTerm.rename ν))
+        | .recursive (.inr a) _ => Fin.elim0 a
+      let args := (trees.args j₀ c₀ g₀).map (OpenBinderT.rename ν)
+      let tail := OpenTerm.rename ν (trees.tails j₀ c₀ g₀)
+      let xs := P.map Prod.fst ++ ((trees.fields j₀ c₀).take g.val).map Prod.fst
+      let claim (n : Nat) (f : FormerEv host.E ps.length (n + 0)) (i : Fin (n + 0))
+          (ev : CtorEv (p := n) (r := 0) f i) (names : Fin (n + 0) → Model.Name)
+          (hi : Function.Injective names) (hf : ∀ j, host.ρ.coord (names j) = none) :=
+        let ρ := axRoles host.ρ f.A names hi hf (n + 0) (Nat.le_refl _)
+        ∀ hs : g.val < ev.nf,
+          let gc : Fin ev.nf := ⟨g.val, hs⟩
+          let Γ := f.paramsUp (n + 0) ++ teleTake ev.Φ gc gc.isLt.le
+          match shape, ev.exit gc with
+          | none, .ordinary O _ => CertReads f.expEnv ρ ps hfront.universes
+              (LocalTele.ofCtx Γ) (localMapT xs (f.np + g.val))
+              (OpenTerm.close priv (OpenTermH.bindRaw false args tail)) O
+          | some (t, idx), .recursive arity Δ t' κ _ _ =>
+            args.length = arity ∧ t = t'.val ∧
+            (∀ (i : Fin arity) (hi : i.val < args.length),
+              let Γi := Γ ++ teleTake Δ i.val i.isLt.le
+              CertReads f.expEnv ρ ps hfront.universes
+                (LocalTele.ofCtx Γi) (localMapT (xs ++ (args.take i.val).map Prod.fst) (f.np + g.val + i.val))
+                (OpenTerm.close priv (args[i.val]'hi).2) (teleAt Δ i)) ∧
+            (∀ (i : Fin (f.nidx t')) (hi : i.val < idx.length),
+              CertReads f.expEnv ρ ps hfront.universes
+                (LocalTele.ofCtx (Γ ++ Δ)) (localMapT (xs ++ args.map Prod.fst) (f.np + g.val + arity))
+                (OpenTerm.close priv idx[i.val]) (κ i))
+          | _, _ => False
+      have hSrc : claim b.types.length fe j₀ (expCtor j₀ c₀) _ hExpInj hExpFree := by
+        intro hs
+        have hOld := hReadExpanded.2.2.1 j₀ c₀ g₀
+        have hg : (⟨g.val, hs⟩ : Fin (expCtor j₀ c₀).nf) =
+            ⟨g₀.val, by rw [dimExp]; exact g₀.isLt⟩ := rfl
+        dsimp only [claim]
+        cases he : trees.exits j₀ c₀ g₀ with
+        | ordinary =>
+          have hBind : OpenTerm.rename ν (OpenTermH.bindRaw false (trees.args j₀ c₀ g₀)
+              (trees.tails j₀ c₀ g₀)) = OpenTermH.bindRaw false args tail := by
+            simp only [OpenTerm.rename, openTermH_mapHead_bindRaw, args, tail, OpenBinderT.rename]
+            rfl
+          cases hf : (expCtor j₀ c₀).exit ⟨g.val, hs⟩ <;>
+            simpa only [shape, he, hf, ← hg, hBind, g₀, xs, Fin.val_cast, List.length_nil, Nat.add_zero] using hOld
+        | recursive t idx =>
+          rcases t with t | a
+          · cases hf : (expCtor j₀ c₀).exit ⟨g.val, hs⟩ <;>
+              simpa [shape, he, hf, ← hg, args, tail, OpenBinderT.rename, ← List.map_take, List.map_map,
+                Function.comp_def, xs, g₀] using hOld
+          · exact Fin.elim0 a
+      have hNew0 : claim (b.rename ν).types.length feHost j (expHost j c)
+          (expNamesFn (b.rename ν) synHost priv) heInj heFree :=
+        block_flat_cast_ctor_fact (host := host) hLen _ _ heNames hExpInj hExpFree heInj heFree
+          (expCtor j₀ c₀) claim hSrc
+      have hNew := hNew0 (by rw [dimExpHost]; exact g.isLt)
+      have hIds : synHost.P.map Prod.fst ++ ((synHost.fields j c).take g.val).map Prod.fst = xs := by
+        change ((P.map (OpenBinderT.rename ν)).map Prod.fst) ++
+          (((trees.fields j₀ c₀).map (OpenBinderT.rename ν)).take g.val).map Prod.fst = _
+        simp [xs, ← List.map_take, List.map_map, Function.comp_def, OpenBinderT.rename]
+      have hExit : synHost.exits j c g = (match (trees.exits j₀ c₀ g₀).rename ν with
+        | .ordinary => .ordinary
+        | .recursive (.inl t) idx => .recursive (.inl (t.cast hLen.symm)) idx
+        | .recursive (.inr a) idx => .recursive (.inr a) idx) := by
+        dsimp only [synHost, syn, blockFlatSyn, BlockSyn.rename, BlockSyn.keep]
+        cases he : (trees.exits j₀ c₀ g₀).rename ν with
+        | ordinary => simp only [he]
+        | recursive t idx =>
+          rcases t with t | a
+          · simp only [he]
+          · exact Fin.elim0 a
+      let F : FormerEv host.E ps.length ((b.rename ν).types.length + 0) := feHost
+      let ev : CtorEv (p := (b.rename ν).types.length) (r := 0) F j := expHost j c
+      let gc : Fin ev.nf := ⟨g.val, by exact (dimExpHost j c).symm ▸ g.isLt⟩
+      let ρ := axRoles host.ρ F.A (expNamesFn (b.rename ν) synHost priv) heInj heFree
+        ((b.rename ν).types.length + 0) (Nat.le_refl _)
+      let Γ := F.paramsUp ((b.rename ν).types.length + 0) ++ teleTake ev.Φ gc gc.isLt.le
+      have hArgs : synHost.args j c g = args := rfl
+      have hTail : synHost.tails j c g = tail := rfl
+      simp only [synHost] at hExit hIds hArgs hTail
+      dsimp only [claim] at hNew
+      cases he : trees.exits j₀ c₀ g₀ with
+      | ordinary =>
+        cases hf : (expHost j c).exit ⟨g.val, by rw [dimExpHost]; exact g.isLt⟩ with
+        | ordinary O _ =>
+          simp only [hExit, he, FieldExitT.rename, hIds, hArgs, hTail, expAxRoles, hf, shape] at hNew ⊢
+          change CertReads F.expEnv ρ ps hfront.universes
+            (LocalTele.ofCtx Γ) (localMapT xs (F.np + g.val))
+            (OpenTerm.close priv (OpenTermH.bindRaw false args tail)) O
+          exact hNew
+        | recursive =>
+          simpa only [hExit, he, FieldExitT.rename, hIds, hArgs, hTail, expAxRoles, hf, shape] using hNew
+      | recursive t idx =>
+        rcases t with t | a
+        · cases hf : (expHost j c).exit ⟨g.val, by rw [dimExpHost]; exact g.isLt⟩ with
+          | ordinary =>
+            simpa only [hExit, he, FieldExitT.rename, hIds, hArgs, hTail, expAxRoles, hf, shape, Fin.val_cast]
+              using hNew
+          | recursive arity Δ t' κ _ _ =>
+            simp only [hExit, he, FieldExitT.rename, hIds, hArgs, hTail, expAxRoles, hf, shape, Fin.val_cast]
+              at hNew ⊢
+            let Δ₀ : Metalean.Ctx
+                (Leap.SessionTheory.famAxSigs host.ζ ps.length ((b.rename ν).types.length + 0))
+                ps.length (F.np + g.val) (F.np + g.val + arity) := Δ
+            refine ⟨hNew.1, hNew.2.1, ?_, ?_⟩
+            · intro i hi
+              change CertReads F.expEnv ρ ps hfront.universes
+                (LocalTele.ofCtx (Γ ++ teleTake Δ₀ i.val i.isLt.le))
+                (localMapT (xs ++ (args.take i.val).map Prod.fst) (F.np + g.val + i.val))
+                (OpenTerm.close priv (args[i.val]'hi).2) (teleAt Δ₀ i)
+              exact hNew.2.2.1 i hi
+            · intro i hi
+              change CertReads F.expEnv ρ ps hfront.universes
+                (LocalTele.ofCtx (Γ ++ Δ₀)) (localMapT (xs ++ args.map Prod.fst) (F.np + g.val + arity))
+                (OpenTerm.close priv (idx.map (OpenTerm.rename ν))[i.val]) (κ i)
+              exact hNew.2.2.2 i hi
+        · exact Fin.elim0 a
+    · intro j c
+      let j₀ := j.cast (congrArg (· + 0) hLen)
+      let c₀ : Fin (ctorsOfT roots.outss j₀.val) := c.cast (hCtors j.val)
+      let oldArgs := (trees.ret j₀ c₀).spine.2.drop b.params
+      let args := oldArgs.map (OpenTerm.rename ν)
+      let xs := P.map Prod.fst ++ (trees.fields j₀ c₀).map Prod.fst
+      let claim (n : Nat) (f : FormerEv host.E ps.length (n + 0)) (j : Fin (n + 0))
+          (ec : CtorEv (p := n) (r := 0) f j) (names : Fin (n + 0) → Model.Name)
+          (hi : Function.Injective names) (hf : ∀ j, host.ρ.coord (names j) = none) :=
+        let ρ := axRoles host.ρ f.A names hi hf (n + 0) (Nat.le_refl _)
+        ∀ i : Fin (f.nidx j), ∃ hi : i.val < args.length,
+          CertReads f.expEnv ρ ps hfront.universes
+            (LocalTele.ofCtx (f.paramsUp (n + 0) ++ ec.Φ))
+            (localMapT xs (f.np + ec.nf)) (OpenTerm.close priv args[i.val]) (ec.is i)
+      have hSrc : claim b.types.length fe j₀ (expCtor j₀ c₀) _ hExpInj hExpFree := by
+        intro i
+        obtain ⟨hi, hRead⟩ := hReadExpanded.2.2.2 j₀ c₀ i
+        exact ⟨by simpa only [args, List.length_map] using hi,
+          by simpa only [args, oldArgs, List.getElem_map, xs, List.length_nil, Nat.add_zero] using hRead⟩
+      have hNew := block_flat_cast_ctor_fact (host := host) hLen _ _ heNames hExpInj hExpFree heInj heFree
+        (expCtor j₀ c₀) claim hSrc
+      have hRet : (synHost.ret j c).spine.2.drop (b.rename ν).params = args := by
+        change (OpenTerm.rename ν (trees.ret j₀ c₀)).spine.2.drop b.params = args
+        simp only [args, oldArgs, OpenTerm.rename, openTermH_mapHead_spine, List.map_drop]
+      have hIds : synHost.P.map Prod.fst ++ (synHost.fields j c).map Prod.fst = xs := by
+        change ((P.map (OpenBinderT.rename ν)).map Prod.fst) ++
+          ((trees.fields j₀ c₀).map (OpenBinderT.rename ν)).map Prod.fst = _
+        simp [xs, List.map_map, Function.comp_def, OpenBinderT.rename]
+      let ρ := axRoles host.ρ feHost.A (expNamesFn (b.rename ν) synHost priv) heInj heFree
+        ((b.rename ν).types.length + 0) (Nat.le_refl _)
+      change ∀ i : Fin (feHost.nidx j),
+        ∃ hi : i.val < ((synHost.ret j c).spine.2.drop (b.rename ν).params).length,
+          CertReads feHost.expEnv ρ ps hfront.universes
+            (LocalTele.ofCtx (feHost.paramsUp ((b.rename ν).types.length + synHost.registry.length) ++ (expHost j c).Φ))
+            (localMapT (synHost.P.map Prod.fst ++ (synHost.fields j c).map Prod.fst) (feHost.np + (expHost j c).nf))
+            (OpenTerm.close priv ((synHost.ret j c).spine.2.drop (b.rename ν).params)[i.val]) ((expHost j c).is i)
+      rw [hRet, hIds]
+      exact hNew
+    · intro j c
+      let j₀ := j.cast hLen
+      let c₀ : Fin (b.types[j₀]).ctors.length := c.cast (hPubCtors j)
+      let claim (n : Nat) (f : FormerEv host.E ps.length (n + 0)) (i : Fin n)
+          (pc : PubCtorEv (p := n) (r := 0) f i) (names : Fin n → Model.Name)
+          (hi : Function.Injective names) (hf : ∀ j, host.ρ.coord (names j) = none) :=
+        let ρ := axRoles host.ρ (fun i => f.A (Fin.castAdd 0 i)) names hi hf n (Nat.le_refl _)
+        ∃ ds, openPiDoms (b.params + pc.nf) (synHost.pubRoot j c).toOpen = some ds ∧
+          ∀ x : Fin pc.nf, ∃ (hx : b.params + x.val < ds.length) (u : OpenTerm),
+            UnannotatesT synHost.unaryGadgets synHost.binaryGadgets ds[b.params + x.val] u ∧
+            CertReads f.pubEnv ρ ps hfront.universes
+              (LocalTele.ofCtx (f.paramsUp n ++ teleTake pc.Wu x x.isLt.le)) (fun _ => none)
+              (OpenTerm.close priv u) (teleAt pc.Wu x)
+      have hSrc : claim b.types.length fe j₀ (pubCtor j₀ c₀) _ hPubInj hPubFree :=
+        hReadPublicPruned j₀ c₀
+      have hfree := fun j => coord_none_of_not_mem_rows host (hHostNames _
+        (primNamesFn_mem_blockRowNames (b.rename ν) synHost j))
+      exact block_flat_cast_pub_fact (host := host) hLen _ _ hpNames hPubInj hPubFree
+        (primNamesFn_inj hPrimNdHost) hfree (pubCtor j₀ c₀) claim hSrc
+    · exact fun a => Fin.elim0 a
+    · obtain ⟨⟨hp, hParams⟩, hIndex⟩ := hReadBinders
+      refine ⟨⟨by simpa [synHost, syn, BlockSyn.rename, BlockSyn.keep, blockFlatSyn, feHost, flatCastFormer] using hp,
+        fun i => ?_⟩, fun j => ?_⟩
+      · obtain ⟨D, u, hD, hEq⟩ := hParams i
+        refine ⟨D, u, ?_, hEq⟩
+        simpa [synHost, syn, BlockSyn.rename, BlockSyn.keep, blockFlatSyn, feHost, flatCastFormer,
+          ← List.map_take, List.map_map, List.getElem_map, OpenBinderG.rename, Function.comp_def] using hD
+      · let j₀ := j.cast (congrArg (· + 0) hLen)
+        obtain ⟨hj, hBind⟩ := hIndex j₀
+        have hji : (synHost.genSorts j).indices.length = feHost.nidx j := by
+          change (((sorts j₀).indices).map (OpenBinderG.rename ν)).length = fe.nidx j₀
+          rw [List.length_map]
+          exact hj
+        refine ⟨hji, fun i => ?_⟩
+        obtain ⟨D, u, hD, hEq⟩ := hBind i
+        refine ⟨D, u, ?_, hEq⟩
+        simpa [synHost, syn, BlockSyn.rename, BlockSyn.keep, blockFlatSyn, feHost, flatCastFormer,
+          GenSortT.rename, j₀, ← List.map_take, List.map_map, List.getElem_map, OpenBinderG.rename, Function.comp_def] using hD
+  case refine_2 =>
+    intro hProp
+    obtain ⟨hLarge, hSingle⟩ := hElimination hProp
+    have hm : memberCountT (b.rename ν) synHost.registry = memberCountT b List.nil := hLen
+    refine ⟨fun h => hLarge (hm ▸ h), fun h => ?_⟩
+    rcases hSingle (hm ▸ h) with hLevel | hEmpty | ⟨j, c, hCounts, hFields⟩
+    · exact Or.inl hLevel
+    · refine Or.inr (Or.inl (fun j => ?_))
+      exact (hCtors j.val).trans (hEmpty (j.cast (congrArg (· + 0) hLen)))
+    · let j' := j.cast (congrArg (· + 0) hLen.symm)
+      let c' : Fin (ctorsOfT synHost.outss j'.val) := c.cast (hCtors j'.val).symm
+      refine Or.inr (Or.inr ⟨j', c', (hCtors j'.val).trans hCounts, fun x => ?_⟩)
+      have hFieldMap : synHost.fields j' c' = (trees.fields j c).map (OpenBinderT.rename ν) := by
+        change (trees.fields _ _).map (OpenBinderT.rename ν) = _
+        congr 2
+      let x₀ : Fin (trees.fields j c).length := x.cast (by rw [hFieldMap, List.length_map])
+      rcases hFields x₀ with hFixed | hSort
+      · apply Or.inl
+        have hRet : synHost.ret j' c' = OpenTerm.rename ν (trees.ret j c) := by
+          change OpenTerm.rename ν (trees.ret _ _) = _
+          congr 2
+        unfold BlockSyn.Fixed
+        rw [hRet]
+        have hId : ((synHost.fields j' c')[x]).1 = ((trees.fields j c)[x₀]).1 := by
+          simp only [Fin.getElem_fin, hFieldMap, List.getElem_map, x₀, Fin.val_cast, OpenBinderT.rename]
+        rw [hId]
+        simp only [OpenTerm.rename, openTermH_mapHead_spine, BlockDecl.rename, ← List.map_drop]
+        exact List.mem_map.mpr ⟨_, hFixed, rfl⟩
+      · apply Or.inr
+        change (flatCastCtor (host := host) hLen _).u _ = _
+        exact (flatCastCtor_u (host := host) hLen _ _).trans hSort
 
 /-- m3-inductive §2.2 nested route (S1 `true`, then N1–N6): composes `block_stage_discover`,
 `block_stage_group_names`, `block_stage_auxiliary` under the during-save invariant, `check_zero_rank_restores_stage`
