@@ -212,8 +212,8 @@ theorem flush_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ �
     (hσ : σ.handles = [])
     (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.flush s) used rest (r, s')) :
-    FlushSimPost s k g ctr r s' := by
-  sorry
+    FlushSimPost s k g ctr r s' :=
+  flush_with_order_simP hrep hinv hσ hq hrun
 
 /-- rep §2, end §1.3 (A): `checkpoint_sim` for the checkpoint body's run on replies that obey the simple host's rules
 from a state without outstanding handles. The input's counter is zero or bounded by one of its draws (`hctr`); a

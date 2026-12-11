@@ -316,7 +316,8 @@ theorem check_job_sound_of_checkedOKP {o : Option InputId} {s : parse.Input} {k 
     (hsnapE : EnvRows ev g.rows ∧ EnvSnapshotOf ev s.env ∧ FlushNameKeysOK ev)
     (hchk : JobCheckedOKP o s g.rows ev job) :
     Model.Checks e.spelled (k.entries.take idx) e.decl e.rows := by
-  sorry
+  obtain ⟨t, t', st, st', q, ht, hn, hteq, hst, hpool, hq, hrun⟩ := hchk
+  exact check_job_soundP hrep hinv hj hidx he ⟨ht, hn, hteq⟩ hsnapE ⟨hpool, hst⟩ hq hrun
 
 /-! ### The workers -/
 
