@@ -131,7 +131,7 @@ theorem RepStep.of_count {s : parse.Input} (c : Usize) :
 
 theorem RepPhysFailed.of_repFields {s s' : parse.Input} {rows : U32 → Option env.Decl}
     (h : RepPhysFailed s rows) (hf : RepFieldsEq s s') : RepPhysFailed s' rows := by
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, h.quotValid, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, h.quotValid, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · rw [hf.env]; exact h.envRows
   · rw [hf.env]; exact h.keys
   · rw [hf.t]; exact h.terms
@@ -147,6 +147,7 @@ theorem RepPhysFailed.of_repFields {s s' : parse.Input} {rows : U32 → Option e
     unfold Unleased at hu ⊢
     rw [hf.t, hf.env]; exact hu
   · rw [hf.dependencies]; exact h.depsTail
+  · rw [hf.t]; exact h.hintBasesUnpacked
 
 theorem RepPhys.of_repFields {s s' : parse.Input} {rows : U32 → Option env.Decl}
     (h : RepPhys s rows) (hf : RepFieldsEq s s') : RepPhys s' rows :=
@@ -661,6 +662,7 @@ theorem validate_signature_rep_frame {s : parse.Input} {k : Model.K} {g : RepGho
     obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hint, len, _⟩ := kept
     exact ⟨hint.trans hp.core.freshBase.1, len.trans hp.core.freshBase.2⟩
   obtain ⟨hp', hm', hc', hj'⟩ := rep_phys_after_refused_query hp hm hc hj ht' names fwd unpack fresh unlease
+    (kept.hintBasesUnpacked hp.core.hintBasesUnpacked)
   have namesPre : NamesPrefix s.env s.env := ⟨List.prefix_refl _, List.prefix_refl _⟩
   have fwdExt := arenasExtend_of_prefix_wf hp.core hp'.core fwd namesPre
   have revExt := arenasExtend_of_prefix_wf hp'.core hp.core rev namesPre

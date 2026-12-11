@@ -84,7 +84,7 @@ derive_core_phys_frame Kernel.nbe.Engine.sort_level
 derive_core_phys_frame Kernel.nbe.Engine.source_sort_level
 derive_core_phys_frame Kernel.nbe.Engine.ty_value
 
-local instance : DecidableEq scope_backend.PackedKind := fun a b => by
+local instance physPackedKindDecidableEq : DecidableEq scope_backend.PackedKind := fun a b => by
   cases a <;> cases b <;> first
   | exact isTrue rfl
   | exact isFalse (fun h => by cases h)

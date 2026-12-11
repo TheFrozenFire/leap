@@ -845,27 +845,38 @@ private theorem insert_if_absent_flat {K V : Type} {H : core.hash.Hash K} {E : c
       cases Result.ok_injective run
 
 private theorem env_insert_backing {a b : env.Environment} {d : env.Decl}
-    (plain : a.written = none)
     (call : env.Environment.insert a d = .ok (.Ok (), b)) :
     b.decls.flat = a.decls.flat ∧ b.decls_ledger.holders = a.decls_ledger.holders ∧
       b.names_ledger = a.names_ledger ∧ b.saved_decls_undo = a.saved_decls_undo ∧
-      b.compact_name_intern = a.compact_name_intern ∧ b.written = none := by
+      b.compact_name_intern = a.compact_name_intern ∧ (a.written = none → b.written = none) := by
   let Keep (x : env.Environment) :=
     x.decls.flat = a.decls.flat ∧ x.decls_ledger.holders = a.decls_ledger.holders ∧
       x.names_ledger = a.names_ledger ∧ x.saved_decls_undo = a.saved_decls_undo ∧
-      x.compact_name_intern = a.compact_name_intern ∧ x.written = none
+      x.compact_name_intern = a.compact_name_intern ∧ (a.written = none → x.written = none)
   change Keep b
   have putBack {out : env.Environment}
       (put : env.Environment.put { a with checking_cache := none } d = .ok out) :
       Keep out := by
     unfold env.Environment.put at put
-    simp only [plain, lift, alloc.sync.Arc.deref, bind_ok] at put
-    obtain ⟨⟨m, back⟩, borrow, put⟩ := bind_eq_ok put
-    obtain ⟨m', ins, put⟩ := bind_eq_ok put
-    cases Result.ok_injective put
-    obtain ⟨before, after, -, -⟩ := decls_mut_back borrow m'
-    obtain ⟨holders, ledger, undo, compact, written⟩ := decls_mut_back_fields borrow m'
-    exact ⟨by rw [after, map_insert_flat ins, before], holders, ledger, undo, compact, written⟩
+    cases writtenAt : a.written with
+    | none =>
+      simp only [writtenAt, lift, alloc.sync.Arc.deref, bind_ok] at put
+      obtain ⟨⟨m, back⟩, borrow, put⟩ := bind_eq_ok put
+      obtain ⟨m', ins, put⟩ := bind_eq_ok put
+      cases Result.ok_injective put
+      obtain ⟨before, after, -, -⟩ := decls_mut_back borrow m'
+      obtain ⟨holders, ledger, undo, compact, written⟩ := decls_mut_back_fields borrow m'
+      exact ⟨by rw [after, map_insert_flat ins, before], holders, ledger, undo, compact, fun _ => written⟩
+    | some items =>
+      simp only [writtenAt, lift, alloc.sync.Arc.deref, bind_ok] at put
+      obtain ⟨updated, _, put⟩ := bind_eq_ok put
+      obtain ⟨⟨m, back⟩, borrow, put⟩ := bind_eq_ok put
+      obtain ⟨m', ins, put⟩ := bind_eq_ok put
+      cases Result.ok_injective put
+      obtain ⟨before, after, -, -⟩ := decls_mut_back borrow m'
+      obtain ⟨holders, ledger, undo, compact, _⟩ := decls_mut_back_fields borrow m'
+      exact ⟨by rw [after, map_insert_flat ins, before], holders, ledger, undo, compact,
+        fun empty => by rw [empty] at writtenAt; cases writtenAt⟩
   unfold env.Environment.insert env.Environment.insert_arc at call
   simp only [lift, alloc.sync.Arc.new, alloc.sync.Arc.deref, bind_ok] at call
   by_cases anon : d.name = 0#u32
@@ -888,27 +899,35 @@ private theorem env_insert_backing {a b : env.Environment} {d : env.Decl}
       have keepsPath : match path with
           | .inl map => map = a.decls
           | .inr out => out.1 = .Ok () → Keep out.2 := by
-        simp only [plain, core.option.Option.is_none] at select
-        obtain ⟨⟨opened, back⟩, borrow, select⟩ := bind_eq_ok select
-        rcases arcGetMutLaw a.decls opened back borrow with ⟨rfl, restore⟩ | ⟨rfl, restore⟩
-        · cases Result.ok_injective select
-          exact restore
-        · obtain ⟨⟨added, m⟩, ins, select⟩ := bind_eq_ok select
-          cases added with
-          | true =>
-            obtain ⟨⟨_, _⟩, _, select⟩ := bind_eq_ok select
-            have eq := Result.ok_injective select
-            subst path
-            intro _
-            exact ⟨by change (back (some m)).flat = a.decls.flat
-                      rw [restore, insert_if_absent_flat ins], rfl, rfl, rfl, rfl, rfl⟩
-          | false =>
-            iterate 6 obtain ⟨_, _, select⟩ := bind_eq_ok select
-            have eq := Result.ok_injective select
-            subst path
-            intro no
-            change core.result.Result.Err _ = core.result.Result.Ok () at no
-            cases no
+        by_cases writtenAt : a.written = none
+        · simp only [writtenAt, core.option.Option.is_none] at select
+          obtain ⟨⟨opened, back⟩, borrow, select⟩ := bind_eq_ok select
+          rcases arcGetMutLaw a.decls opened back borrow with ⟨rfl, restore⟩ | ⟨rfl, restore⟩
+          · cases Result.ok_injective select
+            exact restore
+          · obtain ⟨⟨added, m⟩, ins, select⟩ := bind_eq_ok select
+            cases added with
+            | true =>
+              obtain ⟨⟨_, _⟩, _, select⟩ := bind_eq_ok select
+              have eq := Result.ok_injective select
+              subst path
+              intro _
+              exact ⟨by change (back (some m)).flat = a.decls.flat
+                        rw [restore, insert_if_absent_flat ins], rfl, rfl, rfl, rfl, fun _ => rfl⟩
+            | false =>
+              iterate 6 obtain ⟨_, _, select⟩ := bind_eq_ok select
+              have eq := Result.ok_injective select
+              subst path
+              intro no
+              change core.result.Result.Err _ = core.result.Result.Ok () at no
+              cases no
+        · have tracked : core.option.Option.is_none a.written = false := by
+            cases eq : a.written with
+            | none => exact (writtenAt eq).elim
+            | some _ => rfl
+          simp only [tracked, Bool.false_eq_true, ↓reduceIte] at select
+          cases Result.ok_injective select
+          rfl
       cases path with
       | inl m => cases Result.ok_injective choose; cases keepsPath; rfl
       | inr out => cases Result.ok_injective choose; exact keepsPath
@@ -931,6 +950,57 @@ private theorem env_insert_backing {a b : env.Environment} {d : env.Decl}
     exact running rfl
 
 
+/-- Installing an absent row preserves the physical invariants for either written-list mode. -/
+theorem insert_decl_core_phys {s s' : parse.Input} {rows : U32 → Option env.Decl} {d : env.Decl}
+    (phys : RepPhysFailed s rows)
+    (namesOK : DeclNamesIn (arenaLen s.env.names) d) (handlesOK : DeclHandlesIn s.t d)
+    (quotValid : ∀ q, d.kind = .Quot q → (quotKindOfStr? q).isSome)
+    (call : parse.Input.insert_decl s d = .ok (.Ok (), s')) :
+    let rows' := Function.update rows d.name (some d)
+    RepPhysFailed s' rows' ∧ ArenasExtend s s' ∧ rows d.name = none := by
+  intro rows'
+  have ins := insert_decl_env call
+  obtain ⟨record, progress⟩ := insert_decl_frame call
+  have terms : s'.t = s.t := by rw [record]
+  have deps : s'.dependencies = s.dependencies := by rw [record]
+  obtain ⟨absent, table, names, nameMap, keys, intern⟩ := env_insert_rows phys.envRows ins
+  obtain ⟨flat, holders, ledger, undo, compact, _⟩ := env_insert_backing ins
+  have origin {n x} (hit : rows' n = some x) : x = d ∨ rows n = some x := by
+    change Function.update rows d.name (some d) n = some x at hit
+    by_cases atNew : n = d.name
+    · subst n
+      simp only [Function.update_self, Option.some.injEq] at hit
+      exact .inl hit.symm
+    · rw [Function.update_of_ne atNew] at hit
+      exact .inr hit
+  have core : RepPhysFailed s' rows' := by
+    refine ⟨table, NameKeysOK.congr_names phys.keys names nameMap keys intern,
+      terms.symm ▸ phys.terms, ?_, ?_, ?_, ?_, ?_, terms.symm ▸ phys.freshBase,
+      compact.symm ▸ phys.compactNone, ?_, deps.symm ▸ phys.depsTail, terms.symm ▸ phys.hintBasesUnpacked⟩
+    · rw [terms, names]
+      exact phys.termNames
+    · rw [names]
+      intro n x hit
+      rcases origin hit with rfl | old
+      · exact namesOK
+      · exact phys.envNames n x old
+    · rw [terms]
+      intro n x hit
+      rcases origin hit with rfl | old
+      · exact handlesOK
+      · exact phys.envHandles n x old
+    · intro n x q hit kind
+      rcases origin hit with rfl | old
+      · exact quotValid q kind
+      · exact phys.quotValid n x q old kind
+    · unfold InputUnpacked
+      rw [terms, names, nameMap, keys, intern, flat]
+      exact phys.unpacked
+    · simpa only [Unleased, terms, names, keys, holders, ledger, undo] using phys.unleased
+  have grow : ArenasExtend s s' := arenasExtend_of_prefix_wf phys core (terms.symm ▸ Layered.Check.TermsPrefix.refl s.t)
+    ⟨by rw [names], by rw [keys]⟩
+  exact ⟨core, grow, absent⟩
+
 private theorem install_phys_frame {s s' : parse.Input} {rows : U32 → Option env.Decl} {d : env.Decl}
     (phys : RepPhys s rows) (plain : s.env.written = none)
     (namesOK : DeclNamesIn (arenaLen s.env.names) d) (handlesOK : DeclHandlesIn s.t d)
@@ -941,11 +1011,10 @@ private theorem install_phys_frame {s s' : parse.Input} {rows : U32 → Option e
     RepPhys s' rows' ∧ ArenasExtend s s' ∧ rows d.name = none := by
   intro rows'
   have ins := insert_decl_env call
-  obtain ⟨record, progress⟩ := insert_decl_frame call
+  obtain ⟨record, _⟩ := insert_decl_frame call
   have terms : s'.t = s.t := by rw [record]
-  have deps : s'.dependencies = s.dependencies := by rw [record]
-  obtain ⟨absent, table, names, nameMap, keys, intern⟩ := env_insert_rows phys.core.envRows ins
-  obtain ⟨flat, holders, ledger, undo, compact, _⟩ := env_insert_backing plain ins
+  obtain ⟨core, grow, absent⟩ := insert_decl_core_phys phys.core namesOK handlesOK quotValid call
+  have table := core.envRows
   have origin {n x} (hit : rows' n = some x) : x = d ∨ rows n = some x := by
     change Function.update rows d.name (some d) n = some x at hit
     by_cases atNew : n = d.name
@@ -954,32 +1023,6 @@ private theorem install_phys_frame {s s' : parse.Input} {rows : U32 → Option e
       exact .inl hit.symm
     · rw [Function.update_of_ne atNew] at hit
       exact .inr hit
-  have core : RepPhysFailed s' rows' := by
-    refine ⟨table, NameKeysOK.congr_names phys.core.keys names nameMap keys intern,
-      terms.symm ▸ phys.core.terms, ?_, ?_, ?_, ?_, ?_, terms.symm ▸ phys.core.freshBase,
-      compact.symm ▸ phys.core.compactNone, ?_, deps.symm ▸ phys.core.depsTail⟩
-    · rw [terms, names]
-      exact phys.core.termNames
-    · rw [names]
-      intro n x hit
-      rcases origin hit with rfl | old
-      · exact namesOK
-      · exact phys.core.envNames n x old
-    · rw [terms]
-      intro n x hit
-      rcases origin hit with rfl | old
-      · exact handlesOK
-      · exact phys.core.envHandles n x old
-    · intro n x q hit kind
-      rcases origin hit with rfl | old
-      · exact quotValid q kind
-      · exact phys.core.quotValid n x q old kind
-    · unfold InputUnpacked
-      rw [terms, names, nameMap, keys, intern, flat]
-      exact phys.core.unpacked
-    · simpa only [Unleased, terms, names, keys, holders, ledger, undo] using phys.core.unleased
-  have grow : ArenasExtend s s' := arenasExtend_of_prefix_wf phys.core core (terms.symm ▸ Layered.Check.TermsPrefix.refl s.t)
-    ⟨by rw [names], by rw [keys]⟩
   refine ⟨⟨core, ?_, terms.symm ▸ phys.live.insert ins admissible⟩, grow, absent⟩
   intro n x hit partial_
   rw [table.map] at hit
@@ -1194,7 +1237,7 @@ private theorem install_caches_jobs_frame_open {s s' : parse.Input} {g : RepGhos
   have ins := insert_decl_env call
   obtain ⟨record, progress⟩ := insert_decl_frame call
   obtain ⟨fresh, table, names, nameMap, keys, _⟩ := env_insert_rows phys.core.envRows ins
-  have written := (env_insert_backing hc.constant.2 ins).2.2.2.2.2
+  have written := (env_insert_backing ins).2.2.2.2.2 hc.constant.2
   have terms : s'.t = s.t := by rw [record]
   have hv : s'.views = s.views := by rw [record]
   have recEq : s'.recording_deps = s.recording_deps := by rw [record]
@@ -1719,7 +1762,7 @@ private theorem install_immediate_pass {s s' : parse.Input} {k : Model.K} {g : R
         exact ⟨afterTy, ctx.deref, ts, out, goodTy.1, goodTy.2.1, goodTy.2.2.1, goodTy.2.2.2.1, goodTy.2.2.2.2, validRun, insRun, count⟩
       | exact ⟨afterBody, ctx.deref, ts, out, goodBody.1, goodBody.2.1, goodBody.2.2.1, goodBody.2.2.2.1, goodBody.2.2.2.2, validRun, insRun, count⟩
 
-private theorem insert_decl_refused {a b : parse.Input} {row : env.Decl} {err : error_ast.Error error.Diagnostic}
+theorem insert_decl_refused {a b : parse.Input} {row : env.Decl} {err : error_ast.Error error.Diagnostic}
     (call : parse.Input.insert_decl a row = .ok (.Err err, b)) : b = a := by
   unfold parse.Input.insert_decl parse.Input.insert_decl_arc at call
   simp only [lift, alloc.sync.Arc.new, alloc.sync.Arc.deref, bind_ok] at call
@@ -1740,6 +1783,55 @@ private theorem insert_decl_refused {a b : parse.Input} {row : env.Decl} {err : 
       simp only [↓reduceIte] at call
       obtain ⟨_, _, call⟩ := bind_eq_ok call
       cases (Prod.mk.inj (Result.ok_injective call)).1
+
+/-- A successful row insertion preserves the failed core and only adds a row at an absent name. -/
+theorem IndFailCore.insert_decl {s₀ s s' : parse.Input} {k : Model.K} {g : RepGhost}
+    {ctr : Nat} {d : env.Decl} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : IndFailCore s₀ k g ctr s)
+    (namesOK : DeclNamesIn (arenaLen s.env.names) d) (handlesOK : DeclHandlesIn s.t d)
+    (notSpecial : ∀ q, d.kind ≠ .Quot q)
+    (call : parse.Input.insert_decl s d = .ok (r, s')) :
+    ArenasExtend s s' ∧ s'.t = s.t ∧ s'.env.names = s.env.names ∧ IndFailCore s₀ k g ctr s' := by
+  cases r with
+  | Err err =>
+    have eq := insert_decl_refused call
+    subst s'
+    exact ⟨ArenasExtend.refl _, rfl, rfl, h⟩
+  | Ok u =>
+    cases u
+    obtain ⟨unpoisoned, prior, rows, phys, forward, marks, caches⟩ := h
+    obtain ⟨core, grow, absent⟩ := insert_decl_core_phys phys namesOK handlesOK (fun q h => (notSpecial q h).elim) call
+    obtain ⟨record, _⟩ := insert_decl_frame call
+    have ins := insert_decl_env call
+    obtain ⟨_, map, names, _, _, _⟩ := env_insert_rows phys.envRows ins
+    have written := (env_insert_backing ins).2.2.2.2.2 caches.constant.2
+    have terms : s'.t = s.t := by rw [record]
+    have base : s'.base_verdicts = s.base_verdicts := by rw [record]
+    have keep {n row} (hit : rows n = some row) : Function.update rows d.name (some d) n = some row := by
+      have ne : n ≠ d.name := by intro eq; rw [eq, absent] at hit; cases hit
+      simpa only [Function.update_of_ne ne] using hit
+    have kept : RowsKept s.env s'.env := by
+      intro n row read
+      have hit := Result.ok_injective ((phys.envRows.map n).symm.trans read)
+      exact ⟨row, (map.map n).trans (congrArg Result.ok (keep hit)), .refl _⟩
+    refine ⟨grow, terms, names, by rw [record]; exact unpoisoned, prior.trans grow, _, core, ?_, ?_, ?_⟩
+    · intro row member
+      obtain ⟨n, raw, read, denotes⟩ := forward row member
+      exact ⟨n, raw, keep read, denotes.mono grow⟩
+    · exact ⟨marks.mark, marks.views.congr (by rw [record]) (by rw [record]), by rw [record]; exact marks.readers,
+        by rw [record]; exact marks.transaction, marks.parents, marks.owners,
+        env_insert_journaled marks.journaled ins, terms.symm ▸ marks.chain,
+        pairwise_snoc_extend marks.nameChain grow.2.1, by intro m hm; unfold DepUndoAt; rw [show s'.dependencies = s.dependencies by rw [record],
+          show s'.dependency_undo = s.dependency_undo by rw [record]]; exact marks.depUndo m hm,
+        by rw [record]; exact marks.outermost, marks.depUndoDesc, marks.outermostUndo,
+        by rw [record]; exact marks.constant,
+        ⟨marks.model.lenEq, marks.model.markBounds, marks.model.markDesc, marks.model.markRows,
+          marks.model.markChecked⟩⟩
+    · refine ⟨?_, by rw [show s'.recording_deps = s.recording_deps by rw [record]]; exact ⟨caches.constant.1, written⟩⟩
+      rw [base]
+      exact caches.baseHolder.grow grow.2.2.1 grow.2.2.2.1
+        (IndexExtends.of_extends grow.2.2.2.2.2) (IndexExtends.of_extends grow.2.2.2.2.1) kept
+
 
 set_option maxHeartbeats 1500000 in
 private theorem install_immediate_error {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
@@ -2977,8 +3069,8 @@ private theorem install_deferred_single {s out : parse.Input} {jobs : alloc.vec.
   have jobsGrow : ArenasExtend out final := ArenasExtend.refl out
   have finalPhys : RepPhys final rows'.rows := by
     obtain ⟨core, partialShape, live⟩ := newPhys
-    obtain ⟨table, named, terms, termNm, envNm, handles, quot, unpacked, freshBase, compact, lease, tail⟩ := core
-    exact ⟨⟨table, named, terms, termNm, envNm, handles, quot, unpacked, freshBase, compact, lease, tail⟩,
+    obtain ⟨table, named, terms, termNm, envNm, handles, quot, unpacked, freshBase, compact, lease, tail, hints⟩ := core
+    exact ⟨⟨table, named, terms, termNm, envNm, handles, quot, unpacked, freshBase, compact, lease, tail, hints⟩,
       partialShape, live⟩
   have finalMarks : RepMarks final k' rows' ctr := by
     obtain ⟨mark, views, reads, tx, parent, owners, journals, termPrefix, namePrefix, undo, outermost,
@@ -5736,9 +5828,10 @@ private theorem QuotTerms.rep {s : parse.Input} {k : Model.K} {g : RepGhost} {ct
   have envBacking : EnvBackingKept s.env s.env := by simp [EnvBackingKept]
   have unpacked : InputUnpacked { s with t } := InputUnpacked.of_backing phys.core.unpacked envBacking state.backing
   have unleased : Unleased { s with t } := Unleased.of_backing phys.core.unleased envBacking state.backing
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hint, base, _, _, _, _⟩ := state.backing
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hint, base, _⟩ := state.backing
   obtain ⟨out, marks', caches', jobs'⟩ := rep_phys_after_refused_query phys marks caches jobs state.terms
     state.names state.pref unpacked ⟨hint.trans phys.core.freshBase.1, base.trans phys.core.freshBase.2⟩ unleased
+    (state.backing.hintBasesUnpacked phys.core.hintBasesUnpacked)
   have ext := arenasExtend_of_prefix_wf phys.core out.core state.pref ⟨List.prefix_refl _, List.prefix_refl _⟩
   exact ⟨ext, notFailed, modelOK, out, rows.of_arenasExtend ext rows.envRows, marks', caches', jobs'⟩
 

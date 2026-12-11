@@ -34,7 +34,7 @@ theorem param_domains_closure_ok {G : Ghost} {Δ : Ctx} {np : Usize} {params : S
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) :
     s' = (np, params, c0) ∧ ck'.gadgets = ck.gadgets ∧ ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧
       (count = np → o = none) ∧ (count ≠ np → ∃ p, params.val[count.val]? = some p ∧ o = some p) := by
-  unfold inductive.check_ctor_param_domains.closure.Insts.CoreOpsFunctionFnMutTupleMut4CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut at h
+  erw [inductive.check_ctor_param_domains.closure.Insts.CoreOpsFunctionFnMutTupleMut4CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut.eq_def] at h
   change (if count = np then _ else _) = _ at h
   split at h
   · rename_i heq
@@ -218,7 +218,7 @@ theorem check_ctor_param_domains_loop_ok (params : Slice U32) (np : Usize) :
         | nil => rw [hr] at ho1; simp at ho1
         | cons x xs => rw [hr] at ho1; simp at ho1; rw [ho1]; exact List.mem_cons_self
       obtain ⟨rc, hrc⟩ := ho.decodes (htys c hc)
-      unfold check.Checker.telescope at htel
+      erw [check.Checker.telescope.eq_def] at htel
       obtain ⟨hg1, G1, hq1⟩ := param_domains_tele_loop_ok nativeAuthorizedFrame np params c ck _ _ _ _ htel rfl vs rest ck1 rfl G Δ hinv ho
         rc hrc pqs hps 0 (Nat.zero_le _) (by simp [alloc.vec.Vec.new])
       obtain ⟨hg', G', hq'⟩ := ih iter1 ck1 _ h ck' rfl G1 Δ hq1.inv hq1.outer

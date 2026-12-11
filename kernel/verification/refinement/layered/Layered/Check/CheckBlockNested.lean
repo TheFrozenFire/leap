@@ -152,7 +152,7 @@ private theorem capturedNatReserved {inp : parse.Input} {rows : U32 → Option e
 
 private abbrev DeclareResult := core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input
 
-private theorem declareInductivesFrame {inp out : parse.Input} {inds : Slice inductive.Ind}
+theorem declareInductivesFrame {inp out : parse.Input} {inds : Slice inductive.Ind}
     {recursive : Bool} {result : U32} {levels : Slice U32} {r}
     (h : inductive.declare_inductives inp inds recursive result levels = .ok (r, out))
     (track : CacheTracked inp) :
