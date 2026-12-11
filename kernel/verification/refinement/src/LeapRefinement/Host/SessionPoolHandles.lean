@@ -11,11 +11,11 @@ any returning coarse run starts with `[]` live handles, pushes `(h, work)` on ea
 returning `.Ok h`, leaves live handles unchanged on `.checkersRun` returning `.Err _`, removes a
 matching `(h, work)` (up to `List.Perm`) on each `.handleWait h`, and finishes with `[]` live handles.
 
-All 28 session calls pass through the single chokepoint `Kernel.parse.Input.check_queued_with_order`
+Every pool read of a session entry lies inside `Kernel.parse.Input.check_queued_with_order`
 (`dispatch_batch` → `dispatch` ×2 → `dispatch_loop` ×2 + `join_abandoned`, then `settle_batch` →
-`settle_batch_loop`). The six session calls above it (`flush`, `checkpoint`, `commitCp`, `whnfUnder`,
-`inferUnder`, `defEqUnder`) are closed compositionally; every other session call reads neither
-`.checkersRun` nor `.handleWait` (`reads_within`).
+`settle_batch_loop`). The six session calls that reach it (`flush`, `checkpoint`, `commitCp`,
+`whnfUnder`, `inferUnder`, `defEqUnder`) are closed compositionally; the remaining twenty-two
+session calls read neither `.checkersRun` nor `.handleWait` (`reads_within`).
 
 Paper reference: `ideas/kernel-soundness/stateful-layer-plan.md` §4.1, row 5. -/
 

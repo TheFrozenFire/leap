@@ -10,23 +10,21 @@ public import LeapRefinement.Host.SessionCatch
 public import LeapRefinement.Host.SessionPoolBody
 public import LeapRefinement.Host.SessionPoolHandles
 
-/-! End-to-end single-process host refinement (`(B)`): every run `r : Run b H` on a `WellBehavedHost H` with a
+/-! Single-process host refinement (`(B)`): every run `r : Run b H` on a `WellBehavedHost H` with a
 `WellBehavedCaller r` produces a transcript accepted by the simple host (`SimpleHost.RunsOf pureSessionProgram
 r.transcript`).
 
-Combines:
-- `Run.coarseCursor` (`SimpleBridge`) + `sessionEntry_sameHistories` (`EntrySameHistories`)
-- `coarseEntry_sessionSites` (`EntryReadsWithin`)
-- `Run.realized_noPagesGet` (`SessionPages`, unconditional)
-- `Run.callDraws_fresh`, `Run.fineDraws_cursorFor`, `Run.noDraws_of_noTarget`, `fineOp_preserves_fineDraws`
-  (`SessionDraws`, unconditional)
-- `Run.catchWorker_replyOK` (`SessionCatch`, unconditional)
-- `Run.checkersRun_replyOK`, `Run.handleWait_replyOK` (`SessionPoolBody`, unconditional)
-- `coarseEntry_handlesBalanced` (`SessionPoolHandles`, unconditional)
-- `fineOp_replyOK_stateless` (`FineReplies`)
-- `Run.simpleArgsAtLeave`, `Run.simpleLeave`, `Run.runsOf_of_steps` (`SimpleBridge`)
-
-into `Run.simpleStep` and `kernel_refines_simple` with zero interim premises and zero `sorry`.
+Assembles `Run.simpleStep` and `kernel_refines_simple` from:
+- `Run.coarseCursor` (`SimpleBridge`) and `sessionEntry_sameHistories` (`EntrySameHistories`),
+- `coarseEntry_sessionSites` (`EntryReadsWithin`),
+- `Run.realized_noPagesGet` (`SessionPages`),
+- `Run.callDraws_fresh`, `Run.fineDraws_cursorFor`, `Run.noDraws_of_noTarget`, and `fineOp_preserves_fineDraws`
+  (`SessionDraws`),
+- `Run.catchWorker_replyOK` (`SessionCatch`),
+- `Run.checkersRun_replyOK` and `Run.handleWait_replyOK` (`SessionPoolBody`),
+- `coarseEntry_handlesBalanced` (`SessionPoolHandles`),
+- `fineOp_replyOK_stateless` (`FineReplies`),
+- `Run.simpleArgsAtLeave`, `Run.simpleLeave`, and `Run.runsOf_of_steps` (`SimpleBridge`).
 
 Paper reference: `ideas/kernel-soundness/stateful-layer-plan.md` §4.1, row 5. -/
 
